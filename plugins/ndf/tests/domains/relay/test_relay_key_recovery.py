@@ -733,18 +733,18 @@ def test_5138_cleanup_keeps_a_mark_the_helper_did_not_make(tmp_path):
 def test_5138_cleanup_keeps_a_file_swapped_in_under_the_same_name(tmp_path, monkeypatch):
     """r4-2: 識別子を確かめる間に同じ名前へ置き換わったファイルは消さず、元の名前に残す。"""
     got, _, target = _linked_key(tmp_path)
-    real = os.rename
+    real, kept = os.rename, tmp_path / "kept.pin.json"
 
     def swap_first(src, dst, **kw):
-        if src == got.pin_file.name:
-            got.pin_file.unlink()
+        if src == got.pin_file.name:  # 元のファイルを残したまま置き換える（消すと空いた inode を新しいファイルが再利用しうる）
+            real(got.pin_file, kept)
             got.pin_file.write_text("利用者のファイル", encoding="utf-8")
         real(src, dst, **kw)
 
     monkeypatch.setattr(os, "rename", swap_first)
     account_choice.drop_made(None, got.pin_file, got.owned)
     monkeypatch.undo()
-    assert got.pin_file.read_text(encoding="utf-8") == "利用者のファイル"
+    assert got.pin_file.read_text(encoding="utf-8") == "利用者のファイル" and kept.exists()
     assert sorted(p.name for p in target.iterdir()) == sorted([got.pin_file.name, got.settings_file.name])
 
 
