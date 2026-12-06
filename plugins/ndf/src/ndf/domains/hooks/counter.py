@@ -75,7 +75,7 @@ class Counter:
         try:
             # 書く中身を先に作る。作れない値（UTF-8 で表せない字など）があれば、今のファイルを切り詰めずに残す
             payload = json.dumps(self.data, ensure_ascii=False).encode("utf-8")
-        except (TypeError, ValueError):  # noqa: NDF401 ファイル: 書けない状態は捨て、前の状態を残す
+        except (TypeError, ValueError):  # 書けない状態は捨て、前の状態を残す
             payload = None
         try:
             if payload is not None:
@@ -142,7 +142,7 @@ class Counter:
         """`seen[key]` へ `items` を足す予約をする。`confirm_seen` を呼ぶまで状態へ書かない。
 
         hook の出力を組み立て終えてから確定する（締め切りで出力が空になった呼び出しの案内を、案内済みにしない）。
-        `item` は照合用の識別子にし、パスなどを平文で置かない。
+        `item` は突き合わせ用の識別子にし、パスなどを平文で置かない。
         """
         if self.usable and items:
             self._pending.append((key, list(items), keep))

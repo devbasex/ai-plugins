@@ -14,9 +14,10 @@ from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 
-from ndf.adapters.transcript import ASSISTANT, read_tail
+from ndf.adapters.transcript import read_tail
 from ndf.domains.hooks import reply_wait, tables
 from ndf.domains.hooks.strict import _SHELLS, TOOL_INPUT
+from ndf.domains.hooks.transcript_tail import asked_since_prompt, last_assistant_text, last_assistant_uuid
 from ndf.values import DQUOTE_ESCAPABLE
 
 # 待ちのループ（本体と条件の位置を持たせる。`until` も `while_statement` として読まれる。`for` は数えない）
@@ -40,9 +41,6 @@ _EXPANDING = re.compile(r"[$`*?\[{~]")
 # `only_commands` が中の文を読むシェル（`zsh` は `-c` でも起動ファイルを読む）と、起動ファイルを読まないオプション
 _STEADY_SHELLS = _SHELLS - {"zsh"}
 _STEADY_OPTION = re.compile(r"-[cefuvx]+|--norc|--noprofile")
-
-# 人へ問う Tool の名前（会話の記録の `tool_use` の `name`）
-_ASK_TOOL = "AskUserQuestion"
 
 
 class ShellCommand(NamedTuple):
@@ -823,39 +821,6 @@ def _in_background(node: Any) -> bool:
     return False
 
 
-def asked_since_prompt(tail: str) -> bool:
-    """会話の記録の末尾を後ろから読み、利用者の入力に当たる前に `AskUserQuestion` の呼び出しがあれば真。
-
-    Tool の結果だけを持つ `user` の行と、Claude Code が書くメタの行（`isMeta` が真）は利用者の入力に数えない
-    （`ndf.domains.relay.context_records._user_text` と同じ条件）。末尾に利用者の入力が無ければ、読めた範囲で探す。
-    """
-    for line in reversed(tail.splitlines()):
-        if '"user"' not in line and _ASK_TOOL not in line:
-            continue
-        rec = tables.json_object(line)
-        if rec is None:
-            continue
-        content = _content(rec)
-        if _is_user_input(rec, content):
-            return False
-        if _asks(content):
-            return True
-    return False
-
-
-def context_tokens(tail: str) -> Optional[int]:
-    """会話の記録の末尾から、最後の応答の文脈の量（入力の token と cache の token の和）。無ければ None。"""
-    for line in reversed(tail.splitlines()):
-        if '"usage"' not in line:
-            continue
-        rec = tables.json_object(line)
-        usage = ((rec or {}).get("message") or {}).get("usage") if rec else None  # noqa: NDF501 ファイル: 応答でない行は usage を持たない
-        if isinstance(usage, dict):
-            keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-            return sum(int(usage.get(k) or 0) for k in keys)  # noqa: NDF501 ファイル: 無い項目は 0 token
-    return None
-
-
 @dataclass
 class HookContext:
     """1 回の事象の文脈。解析は遅延で 1 度だけ行う。"""
@@ -911,13 +876,13 @@ class HookContext:
     def last_reply(self) -> str:
         """最後の応答の本文。入力の `last_assistant_message` が無ければ会話の記録の末尾から読む。"""
         text = self.payload.get("last_assistant_message")
-        return text if isinstance(text, str) else _last_assistant_text(self.transcript_tail)
+        return text if isinstance(text, str) else last_assistant_text(self.transcript_tail)
 
     @cached_property
     def last_reply_id(self) -> Optional[str]:
         """会話の記録の最後の `assistant` の記録の `uuid`。中継の活動の記録（`activity.json` の `reply`）に書き、読む側
         （`observe.reply_id`。同じく最後の `assistant` の記録を選ぶ）が今の応答の記録かを突き合わせる。読めなければ None。"""
-        return _last_assistant_uuid(self.transcript_tail)
+        return last_assistant_uuid(self.transcript_tail)
 
     @cached_property
     def reply_code_lines(self) -> list[bool]:
@@ -965,59 +930,3 @@ class HookContext:
     def env_path(self, name: str) -> Optional[Path]:
         value = self.env.get(name)
         return Path(value) if value else None
-
-
-def _last_assistant_text(tail: str) -> str:
-    for line in reversed(tail.splitlines()):
-        rec = tables.json_object(line) if '"assistant"' in line else None
-        text = _record_text(rec) if rec else None
-        if text is not None:
-            return text
-    return ""
-
-
-def _last_assistant_uuid(tail: str) -> Optional[str]:
-    for line in reversed(tail.splitlines()):
-        rec = tables.json_object(line) if '"assistant"' in line else None
-        if rec and rec.get("type") == ASSISTANT:
-            uuid = rec.get("uuid")
-            return uuid if isinstance(uuid, str) else None
-    return None
-
-
-def _content(rec: dict[str, Any]) -> Any:
-    """会話の記録の 1 レコードの content。`message` が無い・形が違えば None。"""
-    message = rec.get("message")
-    return message.get("content") if isinstance(message, dict) else None
-
-
-def _items(content: Any, kind: str) -> list[dict[str, Any]]:
-    """content の要素のうち type が `kind` の dict。content が list でなければ空。"""
-    if not isinstance(content, list):
-        return []
-    return [c for c in content if isinstance(c, dict) and c.get("type") == kind]
-
-
-def _is_prompt(content: Any) -> bool:
-    """利用者の入力の content か（文字列か text の要素を持つ）。Tool の結果だけを持つ行は偽。"""
-    if isinstance(content, str):
-        return True
-    return bool(_items(content, "text"))
-
-
-def _is_user_input(rec: dict[str, Any], content: Any) -> bool:
-    """利用者の入力のレコードか。`user` の行のうち、メタの行（`isMeta` が真）と Tool の結果だけを持つ行は偽。"""
-    return rec.get("type") == "user" and not rec.get("isMeta") and _is_prompt(content)
-
-
-def _asks(content: Any) -> bool:
-    """`AskUserQuestion` の呼び出しを持つ content か。"""
-    return any(c.get("name") == _ASK_TOOL for c in _items(content, "tool_use"))
-
-
-def _record_text(rec: dict[str, Any]) -> Optional[str]:
-    """会話の記録の 1 レコードの本文。text の要素が無ければ None（文字列でない text だけなら空文字）。"""
-    texts = [c.get("text") for c in _items(_content(rec), "text")]
-    if not texts:
-        return None
-    return "\n".join(t for t in texts if isinstance(t, str))

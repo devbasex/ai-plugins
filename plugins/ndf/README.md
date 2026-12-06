@@ -137,7 +137,7 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 | `ask-forward` | PreToolUse（AskUserQuestion） | 質問を中継とオーガナイザーへ渡し、待ちの知らせを送信待ちへ書く |
 | `stop-wait` | Stop | 最後の応答が AskUserQuestion を使わずに本文で回答を待つなら書き直しを求める |
 | `relay-busy` | SessionStart・PreToolUse | 中継の下で、バックグラウンドの作業と監視の開始を記録する。作業の開始を記録できないときは、その呼び出しを拒否する |
-| `main-dir-write` | PreToolUse（Write・Edit・MultiEdit・NotebookEdit・apply_patch・Bash） | メインディレクトリ内の書き込み先が許可パスの外にあるとき、worktree で作業するよう案内する。`.ndf/worktree.json` で `guard.allow_paths` を省くと、`docs/` や `issues/` などの既定の許可パスを使う。Bash で調べるのは出力リダイレクト、`tee`、`sed -i`、`cp` と `mv` の宛先だけで、Python などのスクリプトが書き込むファイルは調べない。構文を解析できない Bash は、宛先を判定できなかったことを伝える。同じ宛先の案内はセッションごとに 1 回。どの場合も操作は止めない。worktree の中と、`.ndf/worktree.json` が無いか `ndf worktree guard` が受け付けないリポジトリでは何も出さない |
+| `main-dir-write` | PreToolUse（Write・Edit・MultiEdit・NotebookEdit・apply_patch・Bash） | メインディレクトリ内の書き込み先が許可パスの外にあるとき、worktree で作業するよう案内する。`.ndf/worktree.json` で `guard.allow_paths` を省くと、`docs/` や `issues/` などの既定の許可パスを使う。Bash で調べるのは出力リダイレクト、`tee`、`sed -i`、`cp` と `mv` の書き込み先だけで、Python などのスクリプトが書き込むファイルは調べない。構文を解析できない Bash は、書き込み先を判定できなかったことを伝える。同じ書き込み先の案内はセッションごとに 1 回。どの場合も操作は止めない。worktree の中と、`.ndf/worktree.json` が無いか `ndf worktree guard` が受け付けないリポジトリでは何も出さない |
 | `relay-marker` | Stop | 中継の下で、残るバックグラウンドの作業の件数を記録し、最後の応答の `ndf-next` のブロックを中継へ渡す（作業が残る間は渡さずに応答を続けさせる） |
 | `turn`・`session`・`unattended` | UserPromptSubmit・SessionStart ほか | 数え手の数え直し・hook の予算の検査・人のいない実行の報告 |
 

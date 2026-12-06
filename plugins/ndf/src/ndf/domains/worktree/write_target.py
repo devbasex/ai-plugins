@@ -20,6 +20,7 @@ from typing import Any, Optional
 
 from ndf.domains.hooks.context import _WORD_NODES, wrapper_options
 from ndf.domains.hooks.strict_shell import _REDIRECTIONS
+from ndf.values import filled
 
 # 書き込み先として扱わない語
 NOT_TARGET = frozenset({"", ";", "&&", "/dev/null", "/dev/stdout", "/dev/stderr"})
@@ -95,7 +96,7 @@ def _lexical(path: str) -> str:
 
 
 def resolve(paths: list[str], base: str) -> list[str]:
-    """書き込み先を、`base` を起点に実体のパスへ直す（hook の guard と `ndf worktree guard` が同じ規則で宛先を扱う）。"""
+    """書き込み先を、`base` を起点に実体のパスへ直す（hook の guard と `ndf worktree guard` が同じ規則で書き込み先を扱う）。"""
     return [normalize_path(p, base) for p in paths if p]
 
 
@@ -393,7 +394,7 @@ class _Wrap:
     """外側のラッパーから子のコマンドへ引き継ぐもの。
 
     - `where`: `env -C` の移動先（入れ子の `env` の分を実行の順につなぐ。空は元の位置、None は入力で決まり分からない）
-    - `appended`: 入力を引数の末尾に足す `xargs` の下か（末尾の引数で決まる `cp`・`mv` の宛先は分からない）
+    - `appended`: 入力を引数の末尾に足す `xargs` の下か（末尾の引数で決まる `cp`・`mv` の書き込み先は分からない）
     - `replace`: 置換のモードの `xargs` の置換の文字列（それを含む語は入力で決まる）
     """
 
@@ -445,6 +446,21 @@ def _targets(words: tuple[str, ...], sources: tuple[str, ...], wrap: _Wrap) -> l
     argv, src, applied = wrapper_options(words, sources)
     if not argv:
         return []
+    wrap = _wrapped(applied, wrap)
+    name, args = os.path.basename(argv[0]), list(argv[1:])
+    if name == "flock":
+        child = _flock_child(args)
+        return _targets(tuple(args[child:]), tuple(src[1 + child :]), wrap) if child else []
+    found = [(f, last) for f, last in _command_targets(name, args, wrap) if not wrap.by_input(f)]
+    if wrap.where is None:
+        return [(f, last) for f, last in found if f.startswith(("/", "~"))]  # 移動先が分からなければ絶対パスだけ
+    if not wrap.where:
+        return found
+    return [(f if not f or f.startswith(("/", "~")) else f"{wrap.where.rstrip('/')}/{f}", last) for f, last in found]
+
+
+def _wrapped(applied: list[tuple[str, str, str]], wrap: _Wrap) -> _Wrap:
+    """外したラッパー（`xargs`・`env -C`）が書き込み先の読み方を変える分を、`wrap` に重ねる。"""
     for name, opts in _invocations(applied):
         if name == "xargs":
             mode = _xargs_replace(opts)
@@ -453,28 +469,22 @@ def _targets(words: tuple[str, ...], sources: tuple[str, ...], wrap: _Wrap) -> l
             dirs = [v for f, v in opts if f in ("-C", "--chdir")]
             if dirs:
                 wrap = wrap.chdir(dirs[-1])  # 1 回の env では最後の -C だけが効く
-    name, args = os.path.basename(argv[0]), list(argv[1:])
-    if name == "flock":
-        child = _flock_child(args)
-        return _targets(tuple(args[child:]), tuple(src[1 + child :]), wrap) if child else []
+    return wrap
+
+
+def _command_targets(name: str, args: list[str], wrap: _Wrap) -> list[tuple[str, str]]:
+    """書き込むコマンド（`tee`・`sed -i`・`cp`・`mv`）の、（書き込み先, リンクの扱い）。ほかのコマンドは空。"""
     if name == "tee":
-        found = [(a, FOLLOW) for a in args if not a.startswith("-")]
-    elif name == "sed":
+        return [(a, FOLLOW) for a in args if not a.startswith("-")]
+    if name == "sed":
         last = FOLLOW if "--follow-symlinks" in args else KEEP  # GNU sed -i はリンク自体を置き換える
-        found = [(f, last) for f in sed_inplace_files(args)]
-    elif name in ("cp", "mv"):
-        if wrap.appended and not any(_target_dir(a) is not None for a in args):
-            return []  # 宛先は最後の引数で、xargs が入力を末尾に足す
-        no_dir = any(a == "--no-target-directory" or (a.startswith("-") and not a.startswith("--") and "T" in a) for a in args)
-        found = [(cp_mv_destination(args), FOLLOW if name == "cp" else (KEEP if no_dir else INTO_DIR))]
-    else:
+        return [(f, last) for f in sed_inplace_files(args)]
+    if name not in ("cp", "mv"):
         return []
-    found = [(f, last) for f, last in found if not wrap.by_input(f)]
-    if wrap.where is None:
-        return [(f, last) for f, last in found if f.startswith(("/", "~"))]  # 移動先が分からなければ絶対パスだけ
-    if not wrap.where:
-        return found
-    return [(f if not f or f.startswith(("/", "~")) else f"{wrap.where.rstrip('/')}/{f}", last) for f, last in found]
+    if wrap.appended and not any(_target_dir(a) is not None for a in args):
+        return []  # 書き込み先は最後の引数で、xargs が入力を末尾に足す
+    no_dir = any(a == "--no-target-directory" or (a.startswith("-") and not a.startswith("--") and "T" in a) for a in args)
+    return [(cp_mv_destination(args), FOLLOW if name == "cp" else (KEEP if no_dir else INTO_DIR))]
 
 
 def _xargs_replace(opts: list[tuple[str, str]]) -> Optional[str]:
@@ -486,7 +496,7 @@ def _xargs_replace(opts: list[tuple[str, str]]) -> Optional[str]:
     mode: Optional[str] = None
     for flag, value in opts:
         if flag == "-I":
-            mode = value or None
+            mode = value if filled(value) else None
         elif flag in ("-i", "--replace"):
             mode = value or XARGS_REPLACE
         elif flag in ("-L", "-l", "--max-lines") or (flag in ("-n", "--max-args") and value.strip() != "1"):
@@ -598,7 +608,7 @@ def _heredoc_arithmetic(n: Any) -> bool:
     return n.type == "command_substitution" and n.parent is not None and n.parent.type == "heredoc_body" and _text(n).startswith("$((")
 
 
-def _unreadable(root: Any) -> bool:
+def _unparsed_nodes(root: Any) -> bool:
     """構文木に、読み直せない ERROR か欠けた字句があるか。`<>` の割れとヒアドキュメントの本文の `$((…))` は数えない。"""
     if not root.has_error:
         return False
@@ -621,7 +631,7 @@ def scan(command: str, base: str = "") -> Optional[list[str]]:
     if not command:
         return []
     root = _parser().parse(command.encode("utf-8")).root_node
-    if _unreadable(root):
+    if _unparsed_nodes(root):
         return None
     walk = _Scan()
     walk.node(root, _Location(base if base else None, base if base else None))  # noqa: NDF501 利用者の入力: 起点の無いコマンドは保存先を決めない

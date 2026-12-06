@@ -26,11 +26,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import contracts, place_paths
+from ndf import contracts, identity, place_paths, values
 
-# 行の振り分けの述語と表の位置は `ndf.core.settings_rows` が持つ（hook も同じ規則を読む。#5059）
-from ndf.core.settings_rows import SECTION, TABLE, drops_in_place, moves_into_section, removes, renames_in_place  # noqa: F401
+# 行の振り分けの述語と表の位置は `ndf.values` が持つ（hook も同じ規則を読む。#5059）
+from ndf.values import drops_in_place, moves_into_section, removes, renames_in_place  # noqa: F401
 
+# 改名表（コントラクトの保存先からの相対パス）
+TABLE = values.SETTINGS_RENAMES_TABLE
+# ブランチ戦略のセクションの名前（`.ndf/project.json` の最上位のキー）
+SECTION = identity.BRANCH_STRATEGY_SECTION
 # 配列のすべての要素を指す参照トークン
 EVERY = "*"
 

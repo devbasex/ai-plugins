@@ -13,16 +13,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
-from ndf import contracts, identity
+from ndf import contracts, identity, values
 from ndf.contracts import facts, settings_renames
-from ndf.core import json_pointer, settings_rows
+from ndf.core import json_pointer
 
 MOVES = settings_renames.TABLE
 SECTION = settings_renames.SECTION
 # 利用先のリポジトリの設定の保存先（`.ndf`）
 DECL_DIR = identity.FIXED_WORDS["ndf_settings_dir"]
 # 表の file（ndf-files の ID）→ `.ndf/` の下のファイル名（表 ndf-files の path から引く）
-FILES = {id: facts.value("ndf-files", id, "path") for id in settings_rows.LEGACY_FILES}
+FILES = {id: facts.value("ndf-files", id, "path") for id in values.SETTINGS_LEGACY_FILES}
 # 系ごとの解析のサブコマンド（作成・移行のコマンドの文）
 COMMAND = {"10": 'python3 "$SCRIPTS/project-decl.py" branch-strategy', "11": "ndf project branch-strategy"}
 
@@ -82,7 +82,7 @@ def moves_from(rows: list, rel: str = MOVES) -> list[Move]:
                 r.get("transform"),
             )
             for r in rows
-            if settings_rows.concerns_section(r)
+            if values.concerns_section(r)
         ]
     except (KeyError, TypeError, AttributeError) as exc:
         raise LegacyTableError(f"{rel}: 移す行の表を読めない（{exc}）") from None

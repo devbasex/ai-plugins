@@ -6,27 +6,25 @@
 - 判定は `ndf worktree guard` と同じ `worktree.guard_decide`（許可パス・worktree の中か・パスの畳み方）と、
   書き込み先の推定 `worktree.write_target` を使う。Bash の構文木は 1 回だけ作る（`write_target.scan`）
 - 位置は git を起動せず、`.git` のファイルから求める（`hooks.strict.main_dir_of`。文脈の量の guard と同じ）。
-  開発用の worktree と git の外は、設定も構文も読まずに外す
-- worktree の設定（メインディレクトリの `.ndf/worktree.json`）が無い・`ndf worktree guard` が受け付けない（版が違う・旧いキーが
-  残る。`core.settings_rows.worktree_usable`）リポジトリでは何も出さない。設定は hook の import の表に収まる範囲で読む
+  開発 worktree と git の外は、設定も構文も読まずに外す
+- worktree の設定（メインディレクトリの `.ndf/worktree.json`）が無い・`ndf worktree guard` が受け付けない（バージョンが違う・旧いキーが
+  残る。`core.guard_decide.worktree_usable`）リポジトリでは何も出さない。設定は hook の import の表に収まる範囲で読む
 - 同じセッションで一度案内した書き込み先は、もう一度は案内しない（セッションの数え手の `seen`）。案内を出すときに、会話へ
-  名前を載せた宛先だけを案内済みにする。そのため案内の文は、前の guard の案内とつないでも注入の上限に収まる件数だけ名前を
+  名前を載せた書き込み先だけを案内済みにする。そのため案内の文は、前の guard の案内とつないでも注入の上限に収まる件数だけ名前を
   載せ（上限を超えた文は全文がノートのファイルへ書かれ、名前が会話から切れる）、残りは件数にまとめて後の呼び出しで案内する
 - この guard は PreToolUse の表の最後に置き、前の guard が止めた呼び出し（`svc.decided`）では案内も記録もしない。
   案内した後に Tool が失敗しても、案内は会話に入っているので案内済みのままにする
-- 記録は照合用のダイジェストで、パスを平文で残さず、件数に上限を置く
+- 記録は突き合わせ用のダイジェストで、パスを平文で残さず、件数に上限を置く
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import place_paths
-from ndf.core import settings_rows
+from ndf import place_paths, values
 from ndf.domains.hooks import budget, tables
 from ndf.domains.hooks.strict import _repo_root, main_dir_of
 from ndf.domains.hooks.verdict import Verdict, advise
@@ -43,8 +41,8 @@ SEEN_KEEP = 200
 JOINER = 2
 
 
-def _main_dir(cwd: str) -> Optional[Path]:
-    """`cwd` がメインディレクトリ（の下）なら、その実体のパス。開発用の worktree・git の外・求められなければ None。"""
+def _cwd_main_dir(cwd: str) -> Optional[Path]:
+    """`cwd` がメインディレクトリ（の下）なら、その実体のパス。開発 worktree・git の外・求められなければ None。"""
     root = _repo_root(Path(cwd))
     if root is None:
         return None
@@ -69,17 +67,17 @@ def _worktree_settings(main: Path) -> Optional[dict[str, Any]]:
     """worktree の共有設定。無い・読めない・`ndf worktree guard` が受け付けない設定なら None。"""
     try:
         data = json.loads((main / place_paths.file_rel("worktree")).read_text(encoding="utf-8"))
-        rows = tables.load(settings_rows.TABLE)["rows"]
+        rows = tables.load(values.SETTINGS_RENAMES_TABLE)["rows"]
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, tables.TableError, KeyError, TypeError):  # noqa: NDF401 ファイル: 設定が無い・読めないリポジトリでは案内しない（ndf worktree guard と同じ）
         return None
-    if not isinstance(data, dict) or not isinstance(rows, list) or not settings_rows.worktree_usable(data, rows):
+    if not isinstance(data, dict) or not isinstance(rows, list) or not guard_decide.worktree_usable(data, rows):
         return None
     return data
 
 
 def _digest(main: Path, rel: str) -> str:
     """案内済みかを照らす識別子（パスを状態のファイルへ平文で残さない。UTF-8 で表せない名前も符号化できる）。"""
-    return hashlib.sha256(f"{main}\0{rel}".encode("utf-8", "surrogatepass")).hexdigest()[:24]
+    return values.text_digest(f"{main}\0{rel}")[:24]
 
 
 def _room(ctx, svc) -> Optional[int]:
@@ -94,7 +92,7 @@ def check(ctx, svc) -> Verdict | None:
     if svc.decided:
         return None
     base = os.path.realpath(ctx.cwd)
-    main = _main_dir(base)
+    main = _cwd_main_dir(base)
     if main is None:
         return None
     targets, unread = _targets(ctx, base)

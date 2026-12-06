@@ -9,10 +9,12 @@
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional
 
-from ndf import identity
+from ndf import identity, values
+from ndf.core import json_pointer
 
 # 許可パスの既定（設定に guard.allow_paths の配列が無いとき）。知識と設定の保存先と、git の無視の設定のファイル
 GITIGNORE = ".gitignore"
@@ -27,6 +29,8 @@ DEFAULT_ALLOW_PATHS = (
     identity.FIXED_WORDS["ndf_settings_dir"] + "/",
     GITIGNORE,
 )
+# 読める worktree の設定（`.ndf/worktree.json`）のバージョン
+WORKTREE_VERSION = 1
 # 案内に並べるパスの上限（超えた分は件数へ丸める）
 MAX_LISTED = 5
 SUMMARY = "メインディレクトリを編集しています。開発は {wdir}/<ブランチ名> の worktree で行ってください"
@@ -129,20 +133,31 @@ def notice(paths: list[str], worktrees_rel: str, unread: bool = False, room: Opt
     if not paths:
         return None
     chosen: list[str] = []
-    best = _listing(summary, worktrees_rel, paths, chosen)
+    best = _notice_with(summary, worktrees_rel, paths, chosen)
     for p in paths:
         if len(chosen) == MAX_LISTED:
             break
-        trial = _listing(summary, worktrees_rel, paths, [*chosen, p])
+        trial = _notice_with(summary, worktrees_rel, paths, [*chosen, p])
         if room is None or len(trial.text) <= room:
             chosen, best = [*chosen, p], trial
     return best if room is None or len(best.text) <= room else None
 
 
-def _listing(summary: str, worktrees_rel: str, paths: list[str], chosen: list[str]) -> Notice:
+def _notice_with(summary: str, worktrees_rel: str, paths: list[str], chosen: list[str]) -> Notice:
     """`chosen` の名前を載せ、残りを件数にまとめた案内。"""
     lines = [f"- {p}" for p in chosen]
     rest = len(paths) - len(chosen)
     if rest:
         lines.append(f"- ほか {rest} 件" if chosen else f"- {rest} 件（パスが長いため名前を省いた）")
     return Notice(summary, CONTEXT.format(paths="\n".join(lines), wdir=worktrees_rel), tuple(chosen))
+
+
+def worktree_usable(data: Mapping[str, Any], rows: Iterable[Mapping[str, Any]]) -> bool:
+    """共有の worktree の設定 `data` を使えるか（バージョンが読めるバージョンで、ブランチ戦略へ移した旧いキーが残っていない）。
+
+    `rows` は改名表の行の並び。`ndf_settings.load` はこれが偽なら理由を添えて止め、hook の guard `main-dir-write` は何も出さない。
+    """
+    if data.get("version") != WORKTREE_VERSION:
+        return False
+    olds = (r.get("old") for r in rows if isinstance(r, Mapping) and r.get("file") == "worktree" and values.concerns_section(r))
+    return not any(isinstance(old, str) and json_pointer.has(data, old) for old in olds)
