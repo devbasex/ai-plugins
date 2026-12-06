@@ -1,9 +1,11 @@
 """macOS の Keychain の項目を `security` コマンドで読み書きする（#5138 の決定 4・8）。
 
 項目の名前は claude と同じ規則で組む（サービス名は設定ディレクトリの文字列のハッシュ、アカウント名は `USER`）。
-消すのは主キー（アカウント名とサービス名の組）の項目だけで、サービス名だけで消す分岐を持たない。サービス名は設定パスの
-ハッシュの先頭 32 ビットでオーナーを特定できないため（C4・Value 6）。消すときのアカウント名は今の `USER` から組み
-直さず、呼び手がログインのときに確定して記録した値を受け取る（`USER` の違う環境からの再開でも同じ項目を指す。Value 3）。
+読む・書く・消すは主キー（アカウント名とサービス名の組）の項目だけを指し、アカウント名は今の環境から組み直さずに
+呼び手から受け取る。呼び手はログインのときに `account_name` で確定して記録した値を、確定・再開・削除で同じく渡す
+（`USER` の違う環境からの再開でも同じ項目を指す。Value 3）。サービス名だけで消す分岐は持たない。サービス名は設定
+パスのハッシュの先頭 32 ビットでオーナーを特定できないため（C4・Value 6）。名前として使えないアカウント名は対象を
+特定できないので、`security` を起動せずに `failed` を返す。
 資格情報の値は起動引数に出さず、`security -i` の標準入力にだけ 16 進（`-X`）で渡す（I5）。1 行の上限を超える行は
 起動引数へ切り替えず、`security` を起動せずに `too_long` を返す。終了コードと打ち切りは決定 8 の表の種類へ分ける。
 `security` の標準エラーは結果に入れない。待ちの上限は呼び手が `relay.keychain`・`relay.keychain-prompt` から渡す。
@@ -84,15 +86,20 @@ def _run(args: list[str], stdin: Optional[str], seconds: float) -> Result:
     return Result("ok", value=done.stdout, code=0, seconds=elapsed)
 
 
-def _add_line(config_dir: str, environ: Mapping[str, str], payload: str) -> str:
+def _names_item(account: str) -> bool:
+    """`account` が項目のアカウント名として使える値（`account_name` が返しうる値）なら真。"""
+    return account.isascii() and _ACCOUNT_OK.fullmatch(account) is not None
+
+
+def _add_line(config_dir: str, account: str, payload: str) -> str:
     """`security -i` へ渡す書き込みの 1 行（改行を除く）。値は 16 進でだけ入る。"""
     hexed = payload.encode("utf-8").hex()
-    return f'add-generic-password -U -a "{account_name(environ)}" -s "{service_name(config_dir)}" -X "{hexed}"'
+    return f'add-generic-password -U -a "{account}" -s "{service_name(config_dir)}" -X "{hexed}"'
 
 
-def line_fits(config_dir: str, environ: Mapping[str, str], payload: str) -> bool:
+def line_fits(config_dir: str, account: str, payload: str) -> bool:
     """`write` が渡す 1 行が上限に収まれば真。`security` を起動しない。"""
-    return len(_add_line(config_dir, environ, payload).encode("utf-8")) <= LINE_LIMIT
+    return len(_add_line(config_dir, account, payload).encode("utf-8")) <= LINE_LIMIT
 
 
 def _password(out: str) -> Optional[str]:
@@ -115,9 +122,11 @@ def _utf8(raw: bytes) -> Optional[str]:
     return text if text.encode("utf-8") == raw else None
 
 
-def read(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
-    """項目の値を読む。16 進で出た値は元に戻し、戻せない出力は `failed`。"""
-    got = _run(["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir), "-w"], None, seconds)
+def read(config_dir: str, account: str, seconds: float) -> Result:
+    """主キーの項目の値を読む。16 進で出た値は元に戻し、戻せない出力は `failed`。"""
+    if not _names_item(account):
+        return Result("failed")
+    got = _run(["find-generic-password", "-a", account, "-s", service_name(config_dir), "-w"], None, seconds)
     if got.kind != "ok":
         return got
     value = _password(got.value)
@@ -126,19 +135,19 @@ def read(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
     return Result("ok", value=value, code=got.code, seconds=got.seconds)
 
 
-def write(config_dir: str, environ: Mapping[str, str], payload: str, seconds: float) -> Result:
-    """項目へ `payload`（JSON の文字列）を書く。1 行に収まらなければ `security` を起動せずに `too_long`。"""
-    if not line_fits(config_dir, environ, payload):
+def write(config_dir: str, account: str, payload: str, seconds: float) -> Result:
+    """主キーの項目へ `payload`（JSON の文字列）を書く。1 行に収まらなければ `security` を起動せずに `too_long`。"""
+    if not _names_item(account):
+        return Result("failed")
+    if not line_fits(config_dir, account, payload):
         return Result("too_long")
-    got = _run(["-i"], _add_line(config_dir, environ, payload) + "\n", seconds)
+    got = _run(["-i"], _add_line(config_dir, account, payload) + "\n", seconds)
     return Result(got.kind, code=got.code, seconds=got.seconds)
 
 
 def delete(config_dir: str, account: str, seconds: float) -> Result:
-    """主キー（`account` とサービス名）の項目だけを消す。`account` はログインのときに確定して記録したアカウント名で、
-    今の `USER` からは組み直さない。見つからなければ消えているとして `ok`。`account` が項目の名前として使えない値
-    （空・使えない文字）なら、対象を特定できないので `security` を起動せずに `failed`。"""
-    if not (account.isascii() and _ACCOUNT_OK.fullmatch(account)):
+    """主キーの項目だけを消す。見つからなければ消えているとして `ok`。"""
+    if not _names_item(account):
         return Result("failed")
     got = _run(["delete-generic-password", "-a", account, "-s", service_name(config_dir)], None, seconds)
     if got.kind == "not_found":

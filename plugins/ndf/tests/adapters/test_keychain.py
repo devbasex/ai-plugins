@@ -85,7 +85,7 @@ def test_account_name(environ: dict[str, str], expected: str) -> None:
 
 def test_read_returns_value_without_trailing_newline(fake) -> None:
     f = fake((0, SECRET + "\n"))
-    got = keychain.read(CONF, ENV, 10)
+    got = keychain.read(CONF, "alice", 10)
     assert (got.kind, got.value, got.code) == ("ok", SECRET, 0)
     assert f.calls[0]["args"] == [
         keychain.SECURITY,
@@ -103,26 +103,26 @@ def test_read_decodes_the_hex_that_security_prints_for_unprintable_values(fake) 
     # security は改行や非 ASCII を含む値を、全体の小文字の 16 進で出す（keychain_find.c の do_password_item_printing）
     value = '{\n  "claudeAiOauth": {"accessToken": "fake-access-value", "note": "日本語"}\n}'
     fake((0, value.encode().hex() + "\n"))
-    got = keychain.read(CONF, ENV, 10)
+    got = keychain.read(CONF, "alice", 10)
     assert (got.kind, got.value) == ("ok", value)
 
 
 def test_read_keeps_a_printable_value_made_of_hex_digits(fake) -> None:
     # 戻したバイトがすべて印字できるなら security は 16 進で出さないので、そのまま値とする
     fake((0, "7b7d\n"))
-    assert keychain.read(CONF, ENV, 10).value == "7b7d"
+    assert keychain.read(CONF, "alice", 10).value == "7b7d"
 
 
 @pytest.mark.parametrize("out", ["ff\n", "a\x01b\n"])
 def test_read_fails_on_output_it_cannot_restore(fake, out: str) -> None:
     fake((0, out))
-    got = keychain.read(CONF, ENV, 10)
+    got = keychain.read(CONF, "alice", 10)
     assert (got.kind, got.value) == ("failed", "")
 
 
 def test_result_repr_hides_the_value(fake) -> None:
     fake((0, SECRET))
-    got = keychain.read(CONF, ENV, 10)
+    got = keychain.read(CONF, "alice", 10)
     assert "fake-access-value" not in repr(got)
 
 
@@ -147,13 +147,13 @@ class FakeKeychain:
 def test_write_then_read_round_trips_a_multiline_json(monkeypatch: pytest.MonkeyPatch) -> None:
     value = '{\n  "claudeAiOauth": {"accessToken": "fake-access-value", "refreshToken": "fake-refresh-value"}\n}'
     monkeypatch.setattr(keychain.subprocess, "run", FakeKeychain())
-    assert keychain.write(CONF, ENV, value, 10).kind == "ok"
-    assert keychain.read(CONF, ENV, 10).value == value
+    assert keychain.write(CONF, "alice", value, 10).kind == "ok"
+    assert keychain.read(CONF, "alice", 10).value == value
 
 
 def test_write_passes_hex_on_stdin_only(fake) -> None:
     f = fake(0)
-    got = keychain.write(CONF, ENV, SECRET, 120)
+    got = keychain.write(CONF, "alice", SECRET, 120)
     assert got.kind == "ok"
     call = f.calls[0]
     assert call["args"] == [keychain.SECURITY, "-i"]
@@ -172,16 +172,16 @@ def _payload_for(line_bytes: int) -> str:
 
 def test_line_at_the_limit_is_passed(fake) -> None:
     payload = _payload_for(keychain.LINE_LIMIT)
-    assert keychain.line_fits(CONF, ENV, payload)
+    assert keychain.line_fits(CONF, "alice", payload)
     f = fake(0)
-    assert keychain.write(CONF, ENV, payload, 10).kind == "ok"
+    assert keychain.write(CONF, "alice", payload, 10).kind == "ok"
     assert len(f.calls[0]["input"].rstrip("\n").encode()) == keychain.LINE_LIMIT
 
 
 def test_line_over_the_limit_is_too_long_without_security(fake) -> None:
     # 16 進は 2 文字ずつ増えるので、上限を 1 バイト越える行はアカウント名を 1 文字長くして作る
     payload = _payload_for(keychain.LINE_LIMIT)
-    longer = {"USER": "alicex"}
+    longer = "alicex"
     assert not keychain.line_fits(CONF, longer, payload)
     f = fake(0)
     assert keychain.write(CONF, longer, payload, 10).kind == "too_long"
@@ -190,22 +190,16 @@ def test_line_over_the_limit_is_too_long_without_security(fake) -> None:
 
 def test_line_fits_does_not_start_security(fake) -> None:
     f = fake(0)
-    assert keychain.line_fits(CONF, ENV, SECRET)
+    assert keychain.line_fits(CONF, "alice", SECRET)
     assert f.calls == []
 
 
 DELETE = [keychain.SECURITY, "delete-generic-password", "-a", "alice", "-s", SERVICE]
 
 
-def test_delete_names_the_item_by_the_recorded_account(fake) -> None:
-    f = fake(0)
-    assert keychain.delete(CONF, "alice", 120).kind == "ok"
-    assert [c["args"] for c in f.calls] == [DELETE]
-
-
 def test_delete_uses_the_recorded_account_not_the_current_user(fake, monkeypatch: pytest.MonkeyPatch) -> None:
-    # USER の無い環境から再開しても、ログインのときに確定したアカウント名の項目を指す
-    monkeypatch.delenv("USER", raising=False)
+    # 今の USER が記録した名前と違っても、ログインのときに確定したアカウント名の項目を指す
+    monkeypatch.setenv("USER", "bob")
     f = fake(0)
     assert keychain.delete(CONF, "alice", 120).kind == "ok"
     assert [c["args"] for c in f.calls] == [DELETE]
@@ -220,9 +214,18 @@ def test_delete_treats_a_missing_item_as_deleted_without_other_lookups(fake) -> 
 
 
 @pytest.mark.parametrize("account", ["", "al ice", "アリス", 'a"b'])
-def test_delete_refuses_an_account_that_names_no_item(fake, account: str) -> None:
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda a: keychain.read(CONF, a, 10),
+        lambda a: keychain.write(CONF, a, SECRET, 10),
+        lambda a: keychain.delete(CONF, a, 10),
+    ],
+    ids=["read", "write", "delete"],
+)
+def test_an_account_that_names_no_item_is_refused_without_security(fake, call: Any, account: str) -> None:
     f = fake(0)
-    assert keychain.delete(CONF, account, 120).kind == "failed"
+    assert call(account).kind == "failed"
     assert f.calls == []
 
 
@@ -262,19 +265,19 @@ def test_exists_looks_up_by_service_only(fake, code: int, kind: str) -> None:
 )
 def test_outcomes_map_to_kinds(fake, outcome: Any, kind: str, code: Optional[int]) -> None:
     fake(outcome)
-    got = keychain.read(CONF, ENV, 10)
+    got = keychain.read(CONF, "alice", 10)
     assert (got.kind, got.code, got.value) == (kind, code, "")
 
 
 def test_timeout_reports_the_limit(fake) -> None:
     fake(subprocess.TimeoutExpired(cmd="security", timeout=10))
-    got = keychain.read(CONF, ENV, 10)
+    got = keychain.read(CONF, "alice", 10)
     assert (got.kind, got.code, got.seconds) == ("timeout", None, 10)
 
 
 def test_stderr_is_not_kept(fake) -> None:
     fake(1)
-    got = keychain.write(CONF, ENV, SECRET, 10)
+    got = keychain.write(CONF, "alice", SECRET, 10)
     assert "stderr" not in repr(got) and got.value == ""
 
 
