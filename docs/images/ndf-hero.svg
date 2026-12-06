@@ -1,27 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1460 500" width="1460" height="500" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 500" width="1600" height="500" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
 <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/></marker></defs>
-<rect x="1" y="1" width="1458" height="498" rx="16" fill="#f8fafc" stroke="#e2e8f0"/>
+<rect x="1" y="1" width="1598" height="498" rx="16" fill="#f8fafc" stroke="#e2e8f0"/>
 <text x="36" y="56" font-size="34" font-weight="800" fill="#1e293b">NDF</text>
 <text x="120" y="56" font-size="20" font-weight="500" fill="#475569">Point at an issue. Approve twice. Ship.</text>
-<text x="1424" y="54" text-anchor="end" font-size="13" fill="#64748b"><tspan fill="#b45309" font-weight="700">◆</tspan> human approval</text>
+<text x="1564" y="54" text-anchor="end" font-size="13" fill="#64748b"><tspan fill="#b45309" font-weight="700">◆</tspan> human approval</text>
 
 <text x="225.0" y="108" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b" letter-spacing="2">PLAN</text>
 <rect x="295" y="88" width="250" height="396" rx="8" fill="#eef2f7"/>
 <text x="420.0" y="108" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b" letter-spacing="2">DESIGN</text>
 <text x="745.0" y="108" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b" letter-spacing="2">UNITS · in parallel</text>
-<rect x="945" y="88" width="165" height="396" rx="8" fill="#eef2f7"/>
-<text x="1027.5" y="108" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b" letter-spacing="2">SPRINT</text>
-<text x="1190.0" y="108" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b" letter-spacing="2">RELEASE</text>
-<rect x="1270" y="88" width="170" height="396" rx="8" fill="#eef2f7"/>
-<text x="1355.0" y="108" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b" letter-spacing="2">LEARN</text>
-<rect x="24" y="122" width="1420" height="212" rx="12" fill="#14b8a6" fill-opacity=".06" stroke="#14b8a6" stroke-opacity=".35"/>
-<rect x="24" y="350" width="1420" height="120" rx="12" fill="#8b5cf6" fill-opacity=".06" stroke="#8b5cf6" stroke-opacity=".35"/>
+<rect x="945" y="88" width="305" height="396" rx="8" fill="#eef2f7"/>
+<text x="1097.5" y="108" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b" letter-spacing="2">SPRINT</text>
+<text x="1330.0" y="108" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b" letter-spacing="2">RELEASE</text>
+<rect x="1410" y="88" width="170" height="396" rx="8" fill="#eef2f7"/>
+<text x="1495.0" y="108" text-anchor="middle" font-size="11" font-weight="700" fill="#64748b" letter-spacing="2">LEARN</text>
+<rect x="24" y="122" width="1560" height="212" rx="12" fill="#14b8a6" fill-opacity=".06" stroke="#14b8a6" stroke-opacity=".35"/>
+<rect x="24" y="350" width="1560" height="120" rx="12" fill="#8b5cf6" fill-opacity=".06" stroke="#8b5cf6" stroke-opacity=".35"/>
 <text x="40" y="212" font-size="11" font-weight="700" fill="#0f766e" letter-spacing="1.5">LANE 1</text><text x="40" y="234" font-size="16" font-weight="700" fill="#1e293b">Sprint #120</text><text x="40" y="253" font-size="12" fill="#64748b">mode: standard</text>
 <text x="40" y="394" font-size="11" font-weight="700" fill="#6d28d9" letter-spacing="1.5">LANE 2</text><text x="40" y="416" font-size="16" font-weight="700" fill="#1e293b">Sprint #130</text><text x="40" y="435" font-size="12" fill="#64748b">mode: light</text>
 <rect x="165.0" y="207" width="120" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
 <text x="225" y="226" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Requirements</text><text x="225" y="241" text-anchor="middle" font-size="10" fill="#64748b">acceptance criteria</text>
 <rect x="308.0" y="207" width="104" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
-<text x="360" y="226" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Design</text><text x="360" y="241" text-anchor="middle" font-size="10" fill="#64748b">+ plan</text>
+<text x="360" y="226" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Design</text><text x="360" y="241" text-anchor="middle" font-size="10" fill="#64748b">+ design review</text>
 <polygon points="423.0,228 437.0,206 527.0,206 541.0,228 527.0,250 437.0,250" fill="#fef3c7" stroke="#d97706"/>
 <text x="482" y="226" text-anchor="middle" font-size="12" font-weight="700" fill="#92400e">◆ Approval</text><text x="482" y="241" text-anchor="middle" font-size="10" fill="#b45309">design</text>
 <text x="566" y="154" font-size="10" font-weight="700" fill="#0f766e">UNIT A</text>
@@ -42,35 +42,41 @@
 <text x="872" y="274" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Cross-review</text><text x="872" y="289" text-anchor="middle" font-size="10" fill="#64748b">Codex · Kiro</text>
 <path d="M672,276 C682.5,276 682.5,276 693,276" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
 <path d="M795,276 C802.5,276 802.5,276 810,276" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
-<rect x="953.0" y="207" width="150" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
-<text x="1028" y="226" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Cross-refactoring</text><text x="1028" y="241" text-anchor="middle" font-size="10" fill="#64748b">whole sprint</text>
-<polygon points="1131.0,228 1145.0,206 1235.0,206 1249.0,228 1235.0,250 1145.0,250" fill="#fef3c7" stroke="#d97706"/>
-<text x="1190" y="226" text-anchor="middle" font-size="12" font-weight="700" fill="#92400e">◆ Approval</text><text x="1190" y="241" text-anchor="middle" font-size="10" fill="#b45309">release</text>
-<rect x="1290.0" y="207" width="130" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
-<text x="1355" y="233" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Verify · Retro</text>
+<rect x="950.0" y="207" width="140" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
+<text x="1020" y="226" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Cross-refactoring</text><text x="1020" y="241" text-anchor="middle" font-size="10" fill="#64748b">whole sprint</text>
+<rect x="1115.0" y="207" width="120" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
+<text x="1175" y="226" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Quality gates</text><text x="1175" y="241" text-anchor="middle" font-size="10" fill="#64748b">seam review · tests</text>
+<polygon points="1271.0,228 1285.0,206 1375.0,206 1389.0,228 1375.0,250 1285.0,250" fill="#fef3c7" stroke="#d97706"/>
+<text x="1330" y="226" text-anchor="middle" font-size="12" font-weight="700" fill="#92400e">◆ Approval</text><text x="1330" y="241" text-anchor="middle" font-size="10" fill="#b45309">release</text>
+<rect x="1420.0" y="207" width="150" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
+<text x="1495" y="226" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Verify · Retro</text><text x="1495" y="241" text-anchor="middle" font-size="10" fill="#64748b">+ backlog</text>
 <path d="M275,228 C290.5,228 290.5,228 306,228" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
 <path d="M412,228 C416.5,228 416.5,228 421,228" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
 <path d="M541,228 C555.5,228 555.5,180 570,180" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
 <path d="M541,228 C555.5,228 555.5,276 570,276" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
-<path d="M932,180 C941.5,180 941.5,222 951,222" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
-<path d="M932,276 C941.5,276 941.5,234 951,234" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
-<path d="M1103,228 C1116.0,228 1116.0,228 1129,228" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
-<path d="M1249,228 C1268.5,228 1268.5,228 1288,228" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
+<path d="M932,180 C940.0,180 940.0,222 948,222" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
+<path d="M932,276 C940.0,276 940.0,234 948,234" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
+<path d="M1090,228 C1100.5,228 1100.5,228 1111,228" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
+<path d="M1235,228 C1252.0,228 1252.0,228 1269,228" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
+<path d="M1389,228 C1403.5,228 1403.5,228 1418,228" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
 <rect x="165.0" y="389" width="120" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
 <text x="225" y="408" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Requirements</text><text x="225" y="423" text-anchor="middle" font-size="10" fill="#64748b">acceptance criteria</text>
 <rect x="572.0" y="389" width="100" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
 <text x="622" y="408" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Edit</text><text x="622" y="423" text-anchor="middle" font-size="10" fill="#64748b">small fix</text>
 <rect x="812.0" y="389" width="120" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
 <text x="872" y="408" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Cross-review</text><text x="872" y="423" text-anchor="middle" font-size="10" fill="#64748b">Codex · Kiro</text>
-<polygon points="1131.0,410 1145.0,388 1235.0,388 1249.0,410 1235.0,432 1145.0,432" fill="#fef3c7" stroke="#d97706"/>
-<text x="1190" y="408" text-anchor="middle" font-size="12" font-weight="700" fill="#92400e">◆ Approval</text><text x="1190" y="423" text-anchor="middle" font-size="10" fill="#b45309">release</text>
-<rect x="1290.0" y="389" width="130" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
-<text x="1355" y="415" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Verify · Retro</text>
+<rect x="1115.0" y="389" width="120" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
+<text x="1175" y="408" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Quality gates</text><text x="1175" y="423" text-anchor="middle" font-size="10" fill="#64748b">tests</text>
+<polygon points="1271.0,410 1285.0,388 1375.0,388 1389.0,410 1375.0,432 1285.0,432" fill="#fef3c7" stroke="#d97706"/>
+<text x="1330" y="408" text-anchor="middle" font-size="12" font-weight="700" fill="#92400e">◆ Approval</text><text x="1330" y="423" text-anchor="middle" font-size="10" fill="#b45309">release</text>
+<rect x="1420.0" y="389" width="150" height="42" rx="8" fill="#fff" stroke="#cbd5e1"/>
+<text x="1495" y="408" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b">Backlog</text><text x="1495" y="423" text-anchor="middle" font-size="10" fill="#64748b">no verify · no retro</text>
 <path d="M285,410 C427.5,410 427.5,410 570,410" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="4 5" marker-end="url(#ar)"/>
 <path d="M672,410 C741.0,410 741.0,410 810,410" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
-<path d="M932,410 C1030.5,410 1030.5,410 1129,410" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
-<path d="M1249,410 C1268.5,410 1268.5,410 1288,410" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
+<path d="M932,410 C1022.5,410 1022.5,410 1113,410" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
+<path d="M1235,410 C1252.0,410 1252.0,410 1269,410" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
+<path d="M1389,410 C1403.5,410 1403.5,410 1418,410" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#ar)"/>
 <text x="420" y="402" text-anchor="middle" font-size="10" fill="#64748b" font-style="italic">no design for a small change</text>
-<path d="M1190,252 L1190,386" stroke="#d97706" stroke-width="1.2" stroke-dasharray="2 4"/>
-<text x="1198" y="322" font-size="10" fill="#b45309" font-style="italic">bundled into one</text><text x="1198" y="335" font-size="10" fill="#b45309" font-style="italic">release if ready together</text>
+<path d="M1330,252 L1330,386" stroke="#d97706" stroke-width="1.2" stroke-dasharray="2 4"/>
+<text x="1338" y="322" font-size="10" fill="#b45309" font-style="italic">bundled into one</text><text x="1338" y="335" font-size="10" fill="#b45309" font-style="italic">release if ready together</text>
 </svg>
