@@ -630,8 +630,8 @@ def test_an_approval_without_the_value_fails_with_the_names_and_is_not_relaunche
         # ただしマージで届いたと言えない手動の行は、まとめの PR の届け先にしない（r4-4）
         ({"store": "versioned", "delivery": ROW, "bundle": 900}, ("versioned", None)),
         ({"store": "none", "delivery": ROW, "bundle": 900}, ("none", None)),
-        # branch を明示した行も、オーガナイザーが照合した届け先として申告どおり記録する（PR 5212 の r10-3）。本番でないブランチの行を
-        # 返さないのは書き手の照合（計画は records --landed がマージ先で選ぶ。r5-4）で、回答を読む側は照らし直さない
+        # branch を明示した行も、オーガナイザーが確認した届け先として申告どおり記録する（PR 5212 の r10-3）。本番でないブランチの行を
+        # 返さないのは書き手の確認（計画は records --landed がマージ先で選ぶ。r5-4）で、回答を読む側は照らし直さない
         ({"store": "none", "delivery": {**PREVIEW, "branch": "main"}, "bundle": 900}, ("none", {**PREVIEW, "branch": "main"})),
         ({"store": "none", "delivery": {**PREVIEW, "branch": "preview"}, "bundle": 900}, ("none", {**PREVIEW, "branch": "preview"})),
     ],
@@ -642,7 +642,7 @@ def test_the_recorded_delivery_is_kept_only_when_it_reaches_production(reply, wa
 
 
 def test_5119_a_bundle_record_keeps_the_delivery_with_an_explicit_branch_as_answered():
-    """届け先は、オーガナイザー（計画の記録も外のオーガナイザーの回答のファイルも）が今回の承認対象と反映コミットを照合したもの。
+    """届け先は、オーガナイザー（計画の記録も外のオーガナイザーの回答のファイルも）が今回の承認対象と反映コミットを確認したもの。
     回答を読む時点の設定で照らし直さず、明示したブランチの行も申告どおり記録する（PR 5212 の r7-6・r7-7・r10-3）。"""
     row = {**PREVIEW, "branch": "main"}
     reply = {"result": "released", "store": "none", "delivery": row, "bundle": 900}
@@ -679,7 +679,7 @@ def test_current_an_approval_carries_the_version_the_record_pr_the_delivery_and_
 
 
 def test_5119_an_external_bundle_approval_carries_the_delivery_with_an_explicit_branch(st, new_table, flow, tmp_path, monkeypatch):
-    """外のオーガナイザーの回答のファイルが返した、明示したブランチの届け先も、照合済みとしてそのまま出力へ写す（PR 5212 の r10-3）。"""
+    """外のオーガナイザーの回答のファイルが返した、明示したブランチの届け先も、確認済みとしてそのまま出力へ写す（PR 5212 の r10-3）。"""
     row = {**PREVIEW, "branch": "main"}
     reply = {"result": "released", "version": "11.0.0", "bundle": 900, "store": "none", "delivery": row}
     a = _replied(st, new_table, flow, tmp_path, monkeypatch, reply)

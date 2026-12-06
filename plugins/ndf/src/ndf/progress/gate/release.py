@@ -268,8 +268,8 @@ def _recorded_where(reply: Mapping[str, Any]) -> tuple[Optional[str], Optional[d
     `fits_context`）だけ返す。外のオーガナイザーがベースブランチ向けの行を書いても、リリースの実績にしない。
 
     まとめの PR で入った回答の行は、`branch` を明示していても申告どおり返す。届け先は、承認の結果を書く信頼された書き手（オーガナイザー）が
-    今回の承認対象と反映コミットを照合したものである。計画は `records --landed` が確かめた PR のマージ先で行を選び
-    （`production_delivery.automatic_delivery`）、外のオーガナイザーは回答のファイルに照合済みの届け先を返す取り決め（スキーマ
+    今回の承認対象と反映コミットを突き合わせたものである。計画は `records --landed` が確かめた PR のマージ先で行を選び
+    （`production_delivery.automatic_delivery`）、外のオーガナイザーは回答のファイルに確認済みの届け先を返す取り決め（スキーマ
     `organizer-answer` の `delivery`）なので、回答を読む時点の設定は読み直さない。
     """
     kind = reply.get("store")
