@@ -752,9 +752,9 @@ def key_target(
     except OSError:  # noqa: NDF401 ファイル: 保存先を作れなければ固定できないので起動しない
         return "key_record"
     try:
-        # 開いている間は識別子が変わらないので 1 回だけ読み、実パス・書いた後・起動の直前の照合で使い回す
+        # 開いている間は識別子が変わらないので 1 回だけ読み、実パス・書いた後・起動の直前の確かめで使い回す
         ident = made_files.dev_ino(os.fstat(fd))
-    except OSError:  # noqa: NDF401 ファイル: 開いた保存先を確かめられなければ固定できないので起動しない
+    except OSError:  # 開いた保存先を確かめられなければ固定できないので起動しない
         os.close(fd)
         return "key_record"
     try:
