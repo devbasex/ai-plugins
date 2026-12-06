@@ -38,7 +38,9 @@ class Notice(NamedTuple):
     text: str
 
 
-def first_claude(start_pid: int, info: Callable[[int], Optional[tuple[int, bool]]] = procinfo.parent_and_claude) -> Optional[tuple[int, int]]:
+def first_claude(
+    start_pid: int, info: Callable[[int], Optional[tuple[int, bool]]] = procinfo.parent_and_claude
+) -> Optional[tuple[int, int]]:
     """`start_pid` から親をたどって最初に当たる claude の (pid, 親の pid)。当たらなければ None。"""
     pid = start_pid
     for _ in range(ANCESTOR_LIMIT):
@@ -63,7 +65,9 @@ def _wrapper_pid(directory: Path) -> Optional[int]:
     return pid if isinstance(pid, int) else None
 
 
-def position(environ: Mapping[str, str], start_pid: int, info: Callable[[int], Optional[tuple[int, bool]]] = procinfo.parent_and_claude) -> Position:
+def position(
+    environ: Mapping[str, str], start_pid: int, info: Callable[[int], Optional[tuple[int, bool]]] = procinfo.parent_and_claude
+) -> Position:
     """呼び手の claude とラッパーの位置。"""
     directory = signals.relay_dir(environ)
     if directory is None:
