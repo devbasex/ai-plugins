@@ -423,7 +423,9 @@ def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: fl
         body = None
         if rec["stage"] == "started":
             body = _resume_body(store, name, environ, rec)
-        account_register.register_mac(store, name, _pending_config(store, name), who, now, account_register.MacCommit(environ, body, settle, rec))
+        account_register.register_mac(
+            store, name, _pending_config(store, name), who, now, account_register.MacCommit(environ, body, settle, rec)
+        )
         return added
 
 
