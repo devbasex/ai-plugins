@@ -14,6 +14,7 @@ Keychain の項目だけを読み書きし、認証ファイルは読まない�
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -37,7 +38,7 @@ REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）
 _AUTH_TMP = reg.CRED_FILE + ".ndf-{what}.{tok}.tmp"
 EXPIRES_AT = "expiresAt"  # `claudeAiOauth` のアクセストークンの期限（ミリ秒）の欄
-REFUSED = "refused"  # 保留の欄。保留のトークンが使用率の API で 401 になり、項目のトークンで取れた組（`refused_hash`）
+SEAL = "seal"  # macOS の保留の欄。元の組を鍵にした中身の HMAC（`pending_seal`）
 
 
 class Fixed(Protocol):
@@ -359,6 +360,25 @@ def oauth_hash(oauth: Any) -> str:
     return hashlib.sha256(json.dumps(oauth, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def pending_seal(base: Mapping[str, Any], generation: str, oauth: Mapping[str, Any]) -> str:
+    """macOS の保留の `seal`。元の組（Keychain の項目のアクセストークンとリフレッシュトークン）を鍵にした、世代と新しい
+    `claudeAiOauth` の HMAC-SHA256。
+
+    鍵は Keychain の中にしか無いので、保留のファイルを書き換えられた別の利用者は合う値を作れない。置き場の権限を後から
+    締め直しても、中身が NDF の書いたままかをこれで確かめる。"""
+    key = f"{base.get('accessToken') or ''}\0{base.get('refreshToken') or ''}".encode()  # noqa: NDF501 ファイル: 欠けたトークンは空として鍵にする
+    body = json.dumps({"generation": generation, "claudeAiOauth": oauth}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
+
+
+def _sealed(pending: Mapping[str, Any], cur: Mapping[str, Any], generation: str) -> bool:
+    """macOS で、保留の `seal` が今の組（元の組と同じと確かめた後）で作り直した値と合うか。Linux は確かめずに真。"""
+    if not keeps_in_keychain():
+        return True
+    want = pending_seal(cur, generation, pending["claudeAiOauth"])
+    return hmac.compare_digest(str(pending.get(SEAL) or ""), want)  # noqa: NDF501 ファイル: 欠けた印は合わないとして扱う
+
+
 def _oauth_of(body: Any) -> dict[str, Any]:
     """`body` の `claudeAiOauth`。辞書でなければ空の辞書。"""
     o = body.get("claudeAiOauth") if isinstance(body, dict) else None
@@ -367,13 +387,6 @@ def _oauth_of(body: Any) -> dict[str, Any]:
 
 def _oauth_hash_of(body: Any) -> str:
     return oauth_hash(body.get("claudeAiOauth") if isinstance(body, dict) else None)
-
-
-def refused_hash(pending: Mapping[str, Any], item: Mapping[str, Any]) -> str:
-    """保留の `refused` の値。GET で送った 2 つのアクセストークン（保留と項目）の組の `pair_hash`（値を残さない）。
-
-    期限やリフレッシュトークンだけが変わっても、同じ認証ヘッダーへの拒否を見失わないよう、アクセストークンだけで作る。"""
-    return pair_hash(str(pending.get("accessToken") or ""), str(item.get("accessToken") or ""))  # noqa: NDF501 ファイル: 欠けたトークンは空として比べる
 
 
 def pair_hash(access: str, refresh: str) -> str:
@@ -396,6 +409,8 @@ def write_pending(local: Fixed, generation: str, before: dict[str, Any], oauth: 
     if isinstance(d, str):
         return False
     pending = {"generation": generation, "base": _pair_hash_of(before), "before": oauth_hash(before), "claudeAiOauth": oauth}
+    if keeps_in_keychain():
+        pending[SEAL] = pending_seal(before, generation, oauth)
     try:
         if not _pending_safe(d):
             return False  # Keychain の外に平文のトークンを置くので、本人だけが読めるディレクトリでなければ書かない
@@ -436,31 +451,6 @@ def pending_safe(local: Fixed) -> bool:
         os.close(d)
 
 
-def mark_refused(generation: str, local: Fixed, pending: dict[str, Any], item: dict[str, Any]) -> bool:
-    """保留のトークン `pending` が使用率の API で 401 になり、項目のトークン `item` で取れたことを保留の `refused` に書く。
-
-    呼ぶ側が登録の排他を持つ。保留が同じ世代で同じ `claudeAiOauth` のまま（読んだ後に置き換わっていない）ときだけ書き、
-    書けたら真。印は保留と一緒に消えるので、保留を当てるか捨てれば片付く。"""
-    if local.ids.get(reg.PENDING_FILE) is None:
-        return False
-    with refresh_lock(local.account) as got:
-        d = pin_dir(local) if got else NOT_LOCAL
-        if isinstance(d, str):
-            return False
-        try:
-            opened = _open_pending(d, local)
-            if not isinstance(opened, tuple):
-                return False
-            body, pst = _parse(_read_fd(opened[0])), opened[1]
-            if not isinstance(body, dict) or body.get("generation") != generation or body.get("claudeAiOauth") != pending:
-                return False
-            return _commit(d, _put(d, "pending", {**body, REFUSED: refused_hash(pending, item)}), reg.PENDING_FILE, pst)
-        except OSError:  # noqa: NDF401 ファイル: 書けなければ次の取得でもう 1 回だけ保留のトークンで試す
-            return False
-        finally:
-            os.close(d)
-
-
 @contextmanager
 def refresh_lock(config_dir: Path) -> Iterator[bool]:
     """claude と同じ更新の排他を待たずに取る。取れなければ偽を流し、残った排他を横取りしない。"""
@@ -478,7 +468,7 @@ def refresh_lock(config_dir: Path) -> Iterator[bool]:
 
 
 def apply_pending(generation: str, local: Fixed, target: Target) -> str:
-    """保留の更新を当てる。`written`（書いた）・`none`（無い・捨てた）・`kept`（残した）・`unwritable`・`untrusted`・`refused`（どれも残した）のどれか。
+    """保留の更新を当てる。`written`（書いた）・`none`（無い・捨てた）・`kept`・`unwritable`・`untrusted`（どれも残した）のどれか。
 
     呼ぶ側が登録の排他を持つ。読んだ資格情報も要る呼び手は `apply_pending_read` を使う。"""
     return apply_pending_read(generation, local, target)[0]
@@ -504,10 +494,9 @@ def apply_pending_read(generation: str, local: Fixed, target: Target) -> Applied
     `unwritable` は、当てる中身の書き込みの 1 行が `security` の上限を超えた保留である。保留を残し、項目の元の組が
     変わらない間、呼び手は同じ元の組で更新の API を呼ばない。行の長さはほかの欄（`mcpOAuth` など）でも変わるので、
     次の確かめでも読んだ中身で測り直し、収まれば当てる。
-    `untrusted` は、macOS で置き場（設定ディレクトリと保留のファイル）が本人だけの場所と確かめられない保留である。
-    他人が書き換えうる中身を読まず・当てず・消さずに残し、呼び手は今の資格情報で続け、同じ元の組で更新の API を呼ばない。
-    `refused` は、保留のトークンが使用率の API で 401 になり、項目のトークンで取れた組（`refused` の欄）のままの保留である。
-    当てずに残し、呼び手は今の資格情報で続ける。"""
+    `untrusted` は、macOS で置き場（設定ディレクトリと保留のファイル）が本人だけの場所と確かめられない保留か、中身の
+    `seal` が合わない保留である。当てず・使用率の取得に渡さず・消さずに残し、呼び手は今の資格情報で続け、同じ元の組で
+    更新の API を呼ばない。置き場で止めたときは資格情報を読まない（`auth` は None。要る呼び手だけが読む）。"""
     if local.ids.get(reg.PENDING_FILE) is None:
         return Applied("none")
     with refresh_lock(local.account) as got:
@@ -558,17 +547,22 @@ def _earlier(oauth: dict[str, Any], cur: Any) -> bool:
     return numbers and mine < now
 
 
-def _untrusted(local: Fixed, target: Target) -> Applied:
-    """信じられない置き場の保留は読まず・当てず・消さずに残し、今の資格情報を読んで返す（読めなければ `kept`）。"""
-    auth = read_auth(local, target)
-    return Applied("kept") if isinstance(auth, str) else Applied("untrusted", auth)
-
-
 def _open_pending(d: int, local: Fixed) -> Union[tuple[int, os.stat_result], str, None]:
-    """保留のファイルを開く。置き場かファイルを信じられなければ `untrusted`、確かめた実体でなければ None。"""
+    """保留のファイルを開く。置き場かファイルを信じられなければ `untrusted`、確かめた実体でなければ None。
+
+    macOS では開く前にファイルの持ち主とモードも見る。別の持ち主のファイル（バックアップからの復元など）は開けずに
+    終わることがあり、開けないことと実体の違いを分けるためである。"""
     if not _pending_safe(d):
         return "untrusted"
-    opened = _open_fixed(d, reg.PENDING_FILE, local.ids.get(reg.PENDING_FILE))
+    want = local.ids.get(reg.PENDING_FILE)
+    if keeps_in_keychain():
+        try:
+            st = os.stat(reg.PENDING_FILE, dir_fd=d, follow_symlinks=False)
+        except OSError:  # noqa: NDF401 ファイル: 無いか見えない保留は確かめた実体でない（呼び手が `kept` にする）
+            return None
+        if (st.st_dev, st.st_ino) == want and (st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077):
+            return "untrusted"
+    opened = _open_fixed(d, reg.PENDING_FILE, want)
     if opened is not None and not _pending_safe(opened[0]):
         os.close(opened[0])
         return "untrusted"
@@ -578,7 +572,7 @@ def _open_pending(d: int, local: Fixed) -> Union[tuple[int, os.stat_result], str
 def _apply(d: int, generation: str, local: Fixed, target: Target) -> Applied:
     opened = _open_pending(d, local)
     if opened == "untrusted":
-        return _untrusted(local, target)  # 中身を読む前に止め、壊れた・世代違いと見ても消さない
+        return Applied("untrusted")  # 中身を読む前に止め、壊れた・世代違いと見ても消さない。資格情報は要る呼び手が読む
     if not isinstance(opened, tuple):
         return Applied("kept")
     raw, pst = _read_fd(opened[0]), opened[1]
@@ -599,8 +593,8 @@ def _apply(d: int, generation: str, local: Fixed, target: Target) -> Applied:
             return out  # 適用済みか分からない旧版の保留は、当てずに消さずに残す
         if action == "apply":
             oauth = pending["claudeAiOauth"]
-            if pending.get(REFUSED) == refused_hash(oauth, _oauth_of(body)):
-                return Applied("refused", auth)  # 使用率の API が拒んだトークンで、取れている項目を上書きしない
+            if not _sealed(pending, _oauth_of(body), generation):
+                return Applied("untrusted", auth)  # 中身が NDF の書いたままと確かめられないので、当てず・使わずに残す
             if not write_fits(target, {**body, "claudeAiOauth": oauth}):
                 return Applied("unwritable", auth, dict(oauth))
             if not replace_auth(local, target, st, oauth, body):

@@ -791,9 +791,10 @@ def test_5138_macos_refresh_is_skipped_when_a_longer_response_would_not_fit(mac_
 
 
 def _put_pending(w: dict, before: dict, oauth: dict, **extra) -> None:
-    """`write_pending` と同じ形の保留を置く（`base` は元の組、`before` は元の全体のハッシュ）。"""
+    """`write_pending` と同じ形の保留を置く（`base` は元の組、`before` は元の全体のハッシュ、`seal` は macOS の中身の HMAC）。"""
     af = ad.account_files
     pending = {"generation": "g2", "base": af.pair_hash(before["accessToken"], before["refreshToken"])}
+    pending["seal"] = af.pending_seal(before, "g2", oauth)
     _write_json(_pending(w), {**pending, "before": af.oauth_hash(before), "claudeAiOauth": oauth, **extra})
     os.chmod(_pending(w), 0o600)  # `write_pending` と同じく本人だけが読み書きできる
 
@@ -805,7 +806,7 @@ def test_5138_macos_pending_that_does_not_fit_is_kept_without_relogin_or_retry(m
     _put_pending(mac_world, item.body["claudeAiOauth"], long)
     api = _Api()
     assert _fetch(mac_world, api, _Clock()).error is None
-    assert api.gets == [f"Bearer {NEW_ACCESS}"]  # 保留の新しい有効なトークンで取得を続ける
+    assert api.gets == [f"Bearer {ACCESS}"]  # 項目のトークンが使える間は、保留のトークンを送らない
     assert item.writes == [] and not reg.load(mac_world["store"], "work2").needs_relogin
     assert json.loads(_pending(mac_world).read_text(encoding="utf-8"))["claudeAiOauth"] == long  # 保留は残す
     assert item.reads == 1  # 保留の確かめで読んだ資格情報を取得に使い回す
@@ -874,40 +875,60 @@ def test_5138_macos_unwritable_pending_in_a_readable_dir_is_not_used_for_the_get
     assert api.gets == [f"Bearer {ACCESS}"]
 
 
-def test_5138_macos_pending_token_rejected_with_401_falls_back_to_the_item_token(mac_world):
+def test_5138_macos_pending_token_is_not_sent_while_the_item_token_is_usable(mac_world):
     item = mac_world["item"]
     item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
     _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": [*SCOPES, "x" * 5000]})
-    api = _Api(usage=[(401, {}), (200, _usage_body())])
-    assert _fetch(mac_world, api, _Clock()).error is None
-    assert api.gets == [f"Bearer {NEW_ACCESS}", f"Bearer {ACCESS}"] and api.posts == []
-    assert item.reads == 1  # 保留も項目も読み直さない
+    api = _Api(usage=[(401, {})])
+    _fetch(mac_world, api, _Clock())
+    assert api.gets == [f"Bearer {ACCESS}"] and api.posts == []  # 401 でも保留のトークンで取り直さない
+    assert _pending(mac_world).exists()
 
 
-def test_5138_macos_rejected_pending_token_is_not_sent_again_while_the_access_tokens_stay(mac_world):
+def test_5138_macos_refresh_kept_in_pending_sends_the_item_token_while_it_is_usable(mac_world):
     item = mac_world["item"]
-    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
-    _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": [*SCOPES, "x" * 5000]})
-    api = _Api(usage=[(401, {}), (200, _usage_body())])
-    assert _fetch(mac_world, api, _Clock()).error is None
-    item.body["claudeAiOauth"] = {**item.body["claudeAiOauth"], "expiresAt": LATER * 1000 + 1}  # アクセストークンは同じまま期限だけ変わる
-    assert _fetch(mac_world, api, _Clock(), force=True).error is None
-    assert api.gets == [f"Bearer {NEW_ACCESS}", f"Bearer {ACCESS}", f"Bearer {ACCESS}"]
-    assert "refused" in json.loads(_pending(mac_world).read_text(encoding="utf-8"))  # 印は保留の中に置き、保留と一緒に消える
-    assert set(_record(mac_world)) == {"at", "fetched_at", "error", "spend_limit_reached", "windows"}  # 取得の記録は増やさない
-
-
-def test_5138_macos_rejected_pending_is_not_applied_once_it_fits(mac_world):
-    item = mac_world["item"]
-    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
-    item.body["mcpOAuth"] = {"server": "x" * 1200}
-    _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": [*SCOPES, "y" * 1200]})
-    _fetch(mac_world, _Api(usage=[(401, {}), (200, _usage_body())]), _Clock())
-    item.body["mcpOAuth"] = {"server": "short"}  # 1 行に収まるようになった
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, NOW + 1)  # 期限間近だが、まだ期限内
+    item.write_kind = "failed"
     api = _Api()
-    assert _fetch(mac_world, api, _Clock(), force=True).error is None
-    assert item.writes == [] and _pending(mac_world).exists()  # 使用率の API が拒んだトークンで項目を上書きしない
-    assert api.gets == [f"Bearer {ACCESS}"]
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert len(api.posts) == 1 and api.gets == [f"Bearer {ACCESS}"]  # 保留に残した新しいトークンは送らない
+    assert json.loads(_pending(mac_world).read_text(encoding="utf-8"))["claudeAiOauth"]["accessToken"] == NEW_ACCESS
+
+
+def test_5138_macos_tampered_pending_is_not_applied_after_the_permissions_are_tightened(mac_world):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
+    _put_pending(mac_world, item.body["claudeAiOauth"], _oauth(NEW_ACCESS, NEW_REFRESH, LATER))
+    body = json.loads(_pending(mac_world).read_text(encoding="utf-8"))
+    body["claudeAiOauth"]["refreshToken"] = "fake-other-refresh"  # 権限が緩い間に別の利用者が書き換えた
+    _write_json(_pending(mac_world), body)
+    os.chmod(_pending(mac_world), 0o600)  # 起動の前の用意が権限を締め直した
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert item.writes == [] and _pending(mac_world).exists() and api.gets == [f"Bearer {ACCESS}"]
+
+
+def test_5138_macos_pending_of_another_owner_does_not_stop_the_fetch(mac_world, monkeypatch):
+    from ndf.domains.relay import procinfo
+
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
+    _put_pending(mac_world, item.body["claudeAiOauth"], _oauth(NEW_ACCESS, NEW_REFRESH, LATER))
+    monkeypatch.setattr(procinfo, "owner_only", lambda fd: True)  # 設定ディレクトリは本人だけの場所
+    other = os.getuid() + 1
+    monkeypatch.setattr(ad.account_files.os, "getuid", lambda: other)  # 保留はバックアップから別の持ち主のまま戻った
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert item.writes == [] and _pending(mac_world).exists() and api.gets == [f"Bearer {ACCESS}"]
+
+
+def test_5138_macos_untrusted_pending_at_launch_does_not_read_the_item(mac_world):
+    item = mac_world["item"]
+    _put_pending(mac_world, item.body["claudeAiOauth"], _oauth(NEW_ACCESS, NEW_REFRESH, LATER))
+    os.chmod(mac_world["acc"], 0o755)
+    local = ad.check_local(mac_world["store"], mac_world["acc"], mac_world["shared"] / ".claude.json")
+    assert ad.apply_pending("g2", local, _target(mac_world)) == "untrusted"
+    assert item.reads == 0 and _pending(mac_world).exists()  # 起動の前の用意は項目を読み直すので、ここでは読まない
 
 
 def test_5138_macos_pending_in_an_untrusted_dir_is_not_read_or_removed(mac_world):
