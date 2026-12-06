@@ -21,14 +21,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import identity
 from ndf.core import branch_strategy as bs
 from ndf.core import branch_strategy_legacy as legacy
 from ndf.core import places
-from ndf.domains.worktree import atomic
+from ndf.domains.worktree import atomic, guard_decide
 
-# 読める設定のバージョン
-VERSION = 1
+# 読める設定のバージョン（使えるかの規則は hook と共有する `guard_decide.worktree_usable`）
+VERSION = guard_decide.WORKTREE_VERSION
 # 個人設定から重ねる項目と、その値の型
 # セクションの名前（依存の用意・ローカルの動作検証・テスト環境）
 DEPS = "deps"
@@ -37,20 +36,6 @@ TESTENV = "testenv"
 LOCAL_KEYS: dict[str, type] = {"follow_branch": bool, LOCALENV: dict, TESTENV: dict}
 # 個人設定で反映しない項目のうち、報告もしないもの
 LOCAL_SILENT = ("version", "$schema")
-# guard の許可パスの既定（設定に guard.allow_paths の配列が無いとき）。知識と設定の保存先
-# git の無視の設定のファイルの名前
-GITIGNORE = ".gitignore"
-DEFAULT_ALLOW_PATHS = (
-    "issues/",
-    "docs/",
-    ".claude/",
-    ".codex/",
-    ".kiro/",
-    ".agents/",
-    ".serena/",
-    identity.FIXED_WORDS["ndf_settings_dir"] + "/",
-    GITIGNORE,
-)
 # スプリントの開始時のスナップショットを置く状態のファイルの名前（状態の保存先の下）
 SNAPSHOT_FILE = "branch-strategy.json"
 
@@ -90,11 +75,7 @@ class NdfSettings:
     @property
     def allow_paths(self) -> tuple[str, ...]:
         """guard が案内を出さないパス。配列があればそれ（空の配列は何も許さない）、無ければ既定。"""
-        guard = self.raw.get("guard")
-        items = guard.get("allow_paths") if isinstance(guard, dict) else None
-        if not isinstance(items, list):
-            return DEFAULT_ALLOW_PATHS
-        return tuple(x for x in items if isinstance(x, str) and x)
+        return guard_decide.allow_paths(self.raw)
 
     @property
     def follow_branch(self) -> bool:
@@ -147,10 +128,11 @@ def load(main_dir: Path) -> Optional[NdfSettings]:
     if not shared.exists():
         return None
     data = read_object(shared)
-    found = legacy.find_legacy({"worktree": data}, legacy.load_moves())
-    if found:
-        raise NdfSettingsError(legacy.legacy_reason(found, "11"))
-    if data.get("version") != VERSION:
+    rows = legacy.table_rows()
+    if not guard_decide.worktree_usable(data, rows):
+        found = legacy.find_legacy({"worktree": data}, legacy.moves_from(rows))
+        if found:
+            raise NdfSettingsError(legacy.legacy_reason(found, "11"))
         raise NdfSettingsError(f"{shared} の version が {VERSION} でない: {data.get('version')!r}")
     over, ignored = _local_overrides(local_file(main_dir))
     return NdfSettings(_merge(data, over), ignored)

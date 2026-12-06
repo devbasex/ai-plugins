@@ -8,7 +8,7 @@ from collections import Counter
 
 import pytest
 
-from ndf.domains.hooks import context, reply_wait
+from ndf.domains.hooks import context, reply_wait, transcript_tail
 from ndf.testing import weight
 
 from ._hooks import bash, call_entry, stop
@@ -423,8 +423,8 @@ def test_last_reply_kind_does_not_read_the_prose_lines_twice(monkeypatch):
 def test_context_tokens_sums_input_and_cache():
     usage = {"input_tokens": 10, "cache_read_input_tokens": 20, "cache_creation_input_tokens": 5}
     tail = "\n".join([json.dumps({"message": {"usage": {"input_tokens": 1}}}), json.dumps({"message": {"usage": usage}})])
-    assert context.context_tokens(tail) == 35
-    assert context.context_tokens("no usage") is None
+    assert transcript_tail.context_tokens(tail) == 35
+    assert transcript_tail.context_tokens("no usage") is None
 
 
 def test_last_reply_falls_back_to_the_transcript(tmp_path):
@@ -464,7 +464,7 @@ _EARLIER = _assistant([{"type": "text", "text": "前"}])
     ],
 )
 def test_last_assistant_text_reads_the_last_text_reply(lines, expected):
-    assert context._last_assistant_text("\n".join(lines)) == expected
+    assert transcript_tail.last_assistant_text("\n".join(lines)) == expected
 
 
 def test_last_reply_prefers_the_payload_message_over_the_transcript(tmp_path):
@@ -510,7 +510,7 @@ _META = json.dumps({"type": "user", "isMeta": True, "message": {"content": [{"ty
     ],
 )
 def test_asked_since_prompt_looks_back_to_the_last_user_input(lines, expected):
-    assert context.asked_since_prompt("\n".join(lines)) is expected
+    assert transcript_tail.asked_since_prompt("\n".join(lines)) is expected
 
 
 def test_asked_this_turn_reads_the_transcript_tail(tmp_path):
