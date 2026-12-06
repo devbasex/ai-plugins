@@ -258,7 +258,7 @@ plugins/ndf/
 | --- | --- | --- |
 | `_migration_move` | 次の操作が工程を動かす操作（開始・`Action.RESUME`）でない | None（調べない） |
 | `_migration_move` | `needs_scan` が「何も無い」を返す | None（`scan` を呼ばない） |
-| `_migration_move` | 作業場所に段階が `done` でない移行の記録がある | `ok` の結果で、`next` に続きの `migrate`（記録に `with_settings` があればそれも）を入れる。新しい候補は調べない |
+| `_migration_move` | 作業場所に段階が `done` でない移行の記録がある | `ok` の結果で、`next` に続きの `migrate`（記録に `with_settings` があればそれも）を入れる。新しい候補は調べない。記録の `with_settings` は承認の代わりにならず、追跡していない設定は続きの `migrate` が書く直前に承認と SHA-256 を確かめ直す（`migrate` の「追跡していない `.ndf/glossary.json` の書き換え」） |
 | `_migration_move` | 「承認待ち」か「移せない」に、スプリントの Issue の番号を名前に持つファイルがある | `stopped`（`needs_human`）。承認待ちなら `items` に一覧と `next` に `propose` と `answer` のコマンド。移せないならファイルと理由 |
 | `_migration_move` | 計画に「すぐ移せる」がある | `ok` の結果で、`next` に `ndf records issues migrate --root <作業場所>` を入れる。計画の設定の行が「すぐ移せる」ときだけ `--with-settings` を付ける。ほかの Issue の承認待ちは `d.warnings` に質問として足す |
 | `_migration_move` | 「承認待ち」がある（ほかの Issue のファイル・設定・書き先だけ） | None。人への質問と `propose` のコマンドを `d.warnings` へ足し、次の工程へ進む |
@@ -445,8 +445,12 @@ plugins/ndf/
   - 副作用: 1 つの `store.transaction` の中で、拒否の記録のステートマシン（階層 `repo`、名前 `issues`）が無ければ作り、事象を追記する。`issues_refused` には拒否の鍵だけを書き、作業場所とファイルのパスを書かない
 - `migrate`
   - 事前条件: `HEAD` にあるファイルを移すのは worktree だけ（決定 3）。メインディレクトリでは追跡していないファイルだけを扱う
+  - 追跡していない `.ndf/glossary.json` の書き換え: `with_settings` は、書き換えてよい理由ではなく、書き換えを試みる指示として扱う。次の工程を決める処理が返したコマンド・利用者や AI の直接の実行・移行の記録の `with_settings` を引き継いだ再開のどれでも、`migrate` 自身が書き込みの直前に次の 2 つを確かめる。1 つでも合わなければ設定を書かずに元のまま残し、設定の行を `left`（理由は `settings_unapproved`）で返して、ほかの移行は続ける
+    1. `issues_decide.approval` が、操作 `settings` の一覧に対する今の承認を返す（人の経路を持つ回答で、承認の後に拒否が無く、回答の SHA-256 が一覧のファイルから求め直した値と同じ）
+    2. 設定のファイルを開いて読んだ今の SHA-256 が、その一覧の「書き換える前」の SHA-256 と同じ。読んだ中身から書き換えた後の中身を作り、照合した記述子のファイルへ書く
+    - 追跡している設定は、この確かめをせずに 2 つ目のコミットへ載せる（決定 3。既存の承認ゲートで人が見る）
   - 事後条件: worktree では、作業場所の `issues/` の直下に、`left` で返したもの以外の旧い形のファイルが無い。メインディレクトリでは、追跡していない旧い形のファイルのうち `left` で返したもの以外が無い。メインディレクトリの追跡しているファイルは動かさず、結果にも載せない（決定 3 の表の 3 行目）。移行の記録の段階が `done`
-  - 副作用: 作業場所の追跡しない `.ndf/tmp/issues-migrate/`（保存先の表の `ndf-tmp`）に移行の記録を書く。ブランチを進める。利用者のインデックスを書き換える。ファイルを移す。参照のファイル（用語集の正本・生成先）を書き換える。`with_settings` のとき `.ndf/glossary.json` を書き換える
+  - 副作用: 作業場所の追跡しない `.ndf/tmp/issues-migrate/`（保存先の表の `ndf-tmp`）に移行の記録を書く。ブランチを進める。利用者のインデックスを書き換える。ファイルを移す。参照のファイル（用語集の正本・生成先）を書き換える。`with_settings` のとき `.ndf/glossary.json` を書き換える（追跡していなければ、上の 2 つの確かめが通ったときだけ）
 - `commit_moves`
   - 事後条件: 1 つ目のコミットと親の差分が `R100` だけで、2 つ目のコミットの差分が用語集の `pending_source` の値、`.ndf/glossary.json` の対象パスの値、`glossary.render` の生成先の文書だけである。そうでなければ何も残さずに止まる
   - 副作用: `GIT_INDEX_FILE` を一時のファイルに向けた `read-tree`・`update-index --index-info`・`write-tree`・`commit-tree`。一時のファイルは抜けるときに消す
@@ -484,6 +488,7 @@ plugins/ndf/
 | `migrate` | 移し元・移し先・`issues/`・Issue のディレクトリがリンクか、リポジトリの外を指す。所有者が違う | 手で置いた・別の利用者 | `scan` と移す直前（`open_resolved`・`check_owned`） | 止める | `stopped`（`precondition`）。何も書かない | 打ち直せる |
 | `migrate` | 移し先にファイルがある | 衝突 | `migration_plan` と `rename_noreplace` | 既定値で続ける | 行を `left`（`reason` が `conflict`）。ほかは移す | 次の `check` が `legacy_layout` で知らせる |
 | `migrate` | 参照の書き先（用語集の正本・生成先・設定）がリポジトリの外かリンク、所有者が違う | 設定で外を指した・手で置いた | 書き換える前の書き先の列挙（`glossary.layout`・`glossary.render`）と `open_resolved`・`check_owned` | 止める | `stopped`（`precondition`）。何も書かない | 打ち直せる |
+| `migrate` | `with_settings` だが、追跡していない設定に今の承認が無いか、設定の SHA-256 が承認した一覧の「書き換える前」と違う | 承認を取らずに打った・記録のフラグを引き継いだ再開・承認の後に利用者が設定を編集した | 設定を書く直前（`issues_decide.approval` と、開いた設定の SHA-256） | 既定値で続ける | 設定の行を `left`（`reason` が `settings_unapproved`）。設定は元のまま。ほかは移す | 次の工程を決める処理が設定の行を承認待ちに戻し、人に聞き直す |
 | `migrate` | ブランチが記録の元の `HEAD` と作ったコミットのどちらも指さない | 利用者がブランチを動かした | `migrate_resume` | 止める | `stopped`（`precondition`）。記録とブランチの状態 | 人が戻すか記録を消してから打ち直す |
 | `commit_moves` | 差分が `R100` だけでない、参照の差分が対象の値以外を変える | 想定外の内容 | `git diff --name-status -M100%` と値の比べ | 止める | `stopped`（`precondition`）。ブランチもインデックスも変えない | 記録は `built` まで書かないので、打ち直すと最初から作る |
 | `apply_moves` | ブランチを進めた後に止まる | 割り込み・ディスク | 段階ごとの記録と実際のブランチ | 止める | `stopped`（`interrupted`） | 打ち直すと `migrate_resume` が実際のブランチと記録から段階を決めて続ける |
