@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
+from ndf.adapters.ci import CANCELLED
 from ndf.adapters.git import GitError
 from ndf.contracts import result
 from ndf.core import approval_words, branch_strategy, merge_approval
@@ -207,6 +208,8 @@ MERGE, SETTLE = "merge", "settle"
 # PR の状態の語（`Ports.pull` の `state`）と、終わった workflow の実行の `status`（`Ports.cd_runs`。GitHub の語）
 PR_OPEN, PR_MERGED, PR_CLOSED = "open", "merged", "closed"
 RUN_COMPLETED, RUN_SUCCESS = "completed", "success"
+# 取り消された実行の結論（事実の表 `ci-outcomes` の取り消しの区分）
+RUN_CANCELLED = CANCELLED
 # 観測の値（`seen`）の、組み立ての実行を起動した記録があるかのキー
 DISPATCHED = "dispatched"
 # マージの起動の識別子の項目の名前は、CD の workflow の入力（#4795 からテンプレートが持つ）と起動の記録（`release_dispatched`）で同じ（#5119）
@@ -279,6 +282,9 @@ class Ports(NamedTuple):
       違い、リリース記録を持たないので、保存先から読む）と、そのコミットの設定の本番の自動の届け先 `delivery`（1 つに決まらなければ
       None）。`strict` の squash で閉じて入れた PR も読む。本番へ入っていなければ None
     - `in_queue(number)`: PR がマージキューに入っているか
+    - `on_production(commit)`: コミットが本番ブランチの先頭から辿れるか。承認の後の観測が、マージ済みの承認の対象の PR が本番へ入ったかを
+      確かめるときだけ読む（別のブランチへマージされた PR を本番へ入ったとしない）
+    - `cancel_cause(run)`: 取り消された CD の実行を取り消した主体（`human`・`operational`・`unknown`。`release-steps dispatch-merge` と同じ判定）
     - `squash_landed(number)`: 閉じた PR を `strict` の squash で本番へ入れたか（正規のコミットがあるか）。承認の後の観測が、閉じた承認の
       対象の PR の反映を確かめるときだけ読む（組み立てと片付けの照会を重くしない）
     - `dequeued_after(number, at)`: 時刻 `at` より後に、マージキューが PR を外したか（マージで外れたものは数えない）
@@ -310,6 +316,8 @@ class Ports(NamedTuple):
     bundle_landed: Callable[[int], Optional[Mapping[str, Any]]]
     in_queue: Callable[[int], bool]
     squash_landed: Callable[[int], bool]
+    on_production: Callable[[str], bool]
+    cancel_cause: Callable[[int], str]
     dequeued_after: Callable[[int, str], bool]
     now: Callable[[], str]
     new_dispatch: Callable[[], str]

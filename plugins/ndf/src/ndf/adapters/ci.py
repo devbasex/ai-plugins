@@ -49,7 +49,10 @@ PASSING = frozenset(facts.ids("ci-outcomes", outcome="passed"))
 # 失敗として数える結論（取り消しは含まない。cross-review のラウンドの始めの読み取りが取り消しを分ける。#4850 の決定 7）
 FAILING = frozenset(facts.ids("ci-outcomes", outcome="failed"))
 # ランナーの割り当てを待つ状態（ランナーの待ちは呼ぶ側の待ちの予算に数えない。#2719）。待つ状態のうち実行中と結果の届いていない状態を除く
-QUEUED_STATES = frozenset(facts.ids("ci-outcomes", outcome="pending")) - {"in_progress", "expected"}
+_PENDING = frozenset(facts.ids("ci-outcomes", outcome="pending"))
+QUEUED_STATES = _PENDING - {"in_progress", "expected"}
+# 取り消しの結論（表の区分が通過・失敗・待ちのどれでもない 1 つ）。承認の後のマージ（#5119）が、取り消された実行を分けるのに使う
+CANCELLED = next(i for i in facts.ids("ci-outcomes") if i not in PASSING | FAILING | _PENDING)
 # ファイルを決められない testcase の理由を、理由の文に並べる件数（残りは「ほか N 件」）
 UNRESOLVED_SHOWN = 3
 # 分割ジョブの名前の末尾（`pytest (0/2)`）

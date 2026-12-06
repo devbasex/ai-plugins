@@ -301,26 +301,73 @@ def test_5119_pull_heads_reads_only_the_heads_with_the_per_query_limit():
 
 
 def test_5119_the_version_and_delivery_of_a_landed_bundle_pr_are_read_from_the_landed_outputs(monkeypatch):
-    real = object.__new__(release_ports._Real)
-    real.root = "/r"
+    class _Hub:
+        repo = "o/r"
+
+    def bundle(outputs):
+        # 口は観測ごとに作るので、読みの結果ごとに作り直す
+        real = object.__new__(release_ports._Real)
+        real.root, real.hub, real._landed = "/r", _Hub(), {}
+        monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: outputs)
+        return real.bundle_landed(901)
+
+    row = {"target": "本番", "kind": "auto", "trigger": "マージ", "channel": "production", "versioned": True}
+    landed = {"version": "1.2.3", "included": [], "holders": [], "bundle": True}
+    assert bundle({**landed, "delivery": row}) == {"version": "1.2.3", "delivery": row}
+    assert bundle(landed) == {"version": "1.2.3", "delivery": None}
+    # 版上げの PR のリリース記録の読み（`bundle` を持たない）や、入っていない PR からは読まない
+    with pytest.raises(release_ports.ra.PortError):
+        bundle({"version": "1.2.3", "included": [5], "holders": [5]})
+    # 本番へ入っていない（人が閉じた PR など）なら None
+    assert bundle(None) is None
+
+
+def test_5119_one_observation_runs_records_landed_once_for_the_squash_check_and_the_record(monkeypatch):
+    """`strict` の squash で入った PR の反映の確かめと記録の材料は、同じ観測の中で `records --landed` を 1 回だけ打つ（r1-11）。"""
+    runs = []
+
+    def landed_outputs(root, repo, number):
+        runs.append(number)
+        return {"version": "1.0.1", "included": [11], "holders": [11]}
 
     class _Hub:
         repo = "o/r"
 
-    real.hub = _Hub()
-    row = {"target": "本番", "kind": "auto", "trigger": "マージ", "channel": "production", "versioned": True}
-    landed = {"version": "1.2.3", "included": [], "holders": [], "bundle": True}
-    monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: {**landed, "delivery": row})
-    assert real.bundle_landed(901) == {"version": "1.2.3", "delivery": row}
-    monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: landed)
-    assert real.bundle_landed(901) == {"version": "1.2.3", "delivery": None}
-    # 版上げの PR のリリース記録の読み（`bundle` を持たない）や、入っていない PR からは読まない
-    monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: {"version": "1.2.3", "included": [5], "holders": [5]})
-    with pytest.raises(release_ports.ra.PortError):
-        real.bundle_landed(901)
-    # 本番へ入っていない（人が閉じた PR など）なら None
-    monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: None)
-    assert real.bundle_landed(901) is None
+    monkeypatch.setattr(release_ports, "_landed_outputs", landed_outputs)
+    real = object.__new__(release_ports._Real)
+    real.root, real.hub, real._landed = "/r", _Hub(), {}
+    assert real.squash_landed(900) is True
+    assert real.release_record(900) == {"version": "1.0.1", "release": 11}
+    assert runs == [900]
+
+
+@pytest.mark.parametrize(
+    ("declared", "path", "ident"),
+    [
+        ("release-cd.yml", ".github/workflows/release-cd.yml", "release-cd.yml"),
+        (".github/workflows/ndf-release.yml", ".github/workflows/ndf-release.yml", "ndf-release.yml"),
+    ],
+)
+def test_5119_the_declared_workflow_is_read_under_the_workflows_directory(declared, path, ident, monkeypatch):
+    """設定の `release.cd.workflow`（ファイル名）は `.github/workflows/` の下で読み、REST の識別子にはファイル名を使う（r1-1）。"""
+    asked = []
+
+    class _Hub:
+        repo = "o/r"
+
+    real = object.__new__(release_ports._Real)
+    real.hub, real.release = _Hub(), {"cd": {"workflow": declared}}
+    real.strategy = type("S", (), {"production": "main"})()
+    text = "on:\n  workflow_dispatch:\n    inputs:\n      step: {}\n      dispatch: {}\n"
+
+    def contents_text(hub, repo, where, ref):
+        asked.append((where, ref))
+        return text
+
+    monkeypatch.setattr(release_ports.github_queue, "contents_text", contents_text)
+    assert real.workflow_inputs() == {"step", "dispatch"}
+    assert asked == [(path, "main")]
+    assert release_ports.workflow_path(declared) == path and release_ports.workflow_path(declared).rpartition("/")[2] == ident
 
 
 def test_5119_made_by_reads_the_assembled_notices_of_the_successful_jobs():

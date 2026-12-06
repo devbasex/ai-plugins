@@ -101,16 +101,6 @@ def read_state(hub: GitHub, args: DispatchArgs) -> Read | dict:
     return Read(state, workflow, pair.default_branch, since)
 
 
-def cancel_cause(hub: GitHub, run_id: int) -> str:
-    """取り消された実行のジョブと、取り消されたジョブの注記を読み、取り消した主体を決める（読めなければ `unknown`）。"""
-    try:
-        jobs = hub.run_jobs(run_id)
-        notes = [n for j in jobs if j.get("conclusion") == dd.CANCELLED_CONCLUSION for n in hub.check_annotations(int(j["id"]))]
-    except (GitHubError, KeyError, TypeError, ValueError):
-        return dd.cancel_cause_of(None)
-    return dd.cancel_cause_of(notes)
-
-
 def outage_of(status: Optional[str]) -> Optional[str]:
     """GitHub Actions の稼働状況が平常でなければその状態（障害の情報が無い・平常なら None）。"""
     return status if status is not None and status != OPERATIONAL else None
@@ -144,7 +134,9 @@ def _resolve(hub: GitHub, args: DispatchArgs, got: Read, judge: Callable[[dd.Dis
     action = judge(got.state)
     for _ in range(_RESOLVE):
         if action.kind == dd.NEED_CAUSE and action.run is not None:
-            got = got._replace(state=got.state._replace(cancel=cancel_cause(hub, action.run.run_id)))
+            got = got._replace(
+                state=got.state._replace(cancel=release_approval.cancel_cause(hub, action.run.run_id, dd.CANCELLED_CONCLUSION))
+            )
         elif action.kind == dd.NEED_STATUS:
             got = got._replace(state=got.state._replace(status=outage_of(actions_status(hub.api.config.base_url)), status_read=True))
         elif action.kind == dd.WRITE_REOPEN:

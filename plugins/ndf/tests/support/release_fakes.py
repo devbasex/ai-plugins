@@ -83,6 +83,9 @@ class FakeReleasePorts:
         self.dequeued = set()
         self.queue_calls = []
         self.dequeue_calls = []
+        # 本番ブランチから辿れないコミット（`Ports.on_production`）と、取り消された実行の id → 取り消した主体（`Ports.cancel_cause`）
+        self.off_production = set()
+        self.cancel_causes = {}
 
     def ports(self):
         return ra.Ports(
@@ -113,6 +116,8 @@ class FakeReleasePorts:
             # 閉じた PR は、リリース記録かまとめの PR のバージョンを持てば `strict` の squash で入れたとみなす
             squash_landed=lambda number: number in self.records or number in self.bundles,
             dequeued_after=self._dequeued_after,
+            on_production=lambda commit: commit not in self.off_production,
+            cancel_cause=lambda run: self.cancel_causes.get(run, "unknown"),
             now=self._now,
             new_dispatch=self._new_dispatch,
         )
@@ -134,8 +139,8 @@ class FakeReleasePorts:
         return self.dispatch_ids[-1]
 
     def merge_run(self, run_id=30, status="completed", conclusion="success", pr=900):
-        """最後のマージの起動に結び付く CD の実行（表示名が PR と起動の識別子に合う）。"""
-        title = f"ndf merge pr={pr} approval= dispatch={self.dispatch_ids[-1]}"
+        """最後のマージの起動に結び付く CD の実行（表示名が PR と起動の識別子に合う。識別子を渡していなければ `dispatch=` は空）。"""
+        title = f"ndf merge pr={pr} approval= dispatch={self.dispatch_ids[-1] if self.dispatch_ids else ''}"
         url = f"https://github.example/runs/{run_id}"
         return {**OWN_RUN, "id": run_id, "status": status, "conclusion": conclusion, "display_title": title, "html_url": url}
 
