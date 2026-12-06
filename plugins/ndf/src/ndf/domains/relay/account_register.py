@@ -419,7 +419,7 @@ def _write_final(store: Path, name: str, environ: Mapping[str, str], body: dict[
             _write_commit(commit_path(store, name), rec)
     got = account_files.item_write(ftarget, body, create=True, mark=mark)
     if _create_collided(got):
-        if _has_own_mark(ftarget, rec):
+        if final_written(ftarget, rec):
             return rec  # この確定が書いた後に止まった実行し直し
         # 新規の登録は誰の項目か分からない。登録し直しは、識別子の外れたこの名前の項目かもしれないので、利用者が確かめて消す手順を出す
         error = item_exists_failure(name) if old is None else unmarked_failure(ftarget)
@@ -432,18 +432,16 @@ def _create_collided(got: Union[keychain.Result, str]) -> bool:
     return not isinstance(got, str) and got.kind == "duplicate"
 
 
-def _has_own_mark(target: account_files.Target, rec: Mapping[str, Any]) -> bool:
-    """本登録の項目に、この確定の識別子が付いているか（値は読まない）。確かめられなければ決定 8 の文で `LoginError`。"""
+def final_written(target: account_files.Target, rec: Mapping[str, Any]) -> bool:
+    """実行し直しで、この確定の書いた本登録の項目が既にあるか（書き込みは済んでいる）。
+
+    本登録の項目に、この確定の識別子が付いているかを見る（値は読まない）。確かめられなければ決定 8 の文で `LoginError`。
+    """
     got = account_files.item_marked(target, rec["generation"])
     if account_files.item_missing(got):
         return False
     require_ok(got, target.name)
     return True
-
-
-def final_written(target: account_files.Target, rec: Mapping[str, Any]) -> bool:
-    """実行し直しで、この確定の書いた本登録の項目が既にあるか（書き込みは済んでいる）。"""
-    return _has_own_mark(target, rec)
 
 
 def _set_aside_broken(store: Path, name: str) -> None:
