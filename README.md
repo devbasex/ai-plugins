@@ -107,7 +107,7 @@ Claude Code では `/ndf:<Skill 名>` と打って呼びます。**Skill** は�
 
 | やりたいこと | 打つもの |
 | --- | --- |
-| 課題を、要求の整理からリリースまで進める | `/ndf:development-workflow #<課題番号>` |
+| 課題（GitHub の Issue や、Redmine などの課題管理ツールのチケット）を、要求の整理からリリースまで進める | `/ndf:development-workflow #<課題番号>` |
 | 変更をコミットして Pull Request を出す | `/ndf:pr` |
 | Pull Request を 2 つの AI にレビューさせ、指摘が出なくなるまで直す | `/ndf:cross-review <PR番号>` |
 | Pull Request に付いたレビューコメントに対応する | `/ndf:fix <PR番号>` |
