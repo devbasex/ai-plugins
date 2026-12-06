@@ -653,6 +653,13 @@ def _tell_waiting(
     return _told("waiting", key, _ASSEMBLY_MOVED)
 
 
+def _sent(started: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+    """世代の開始の記録 `started` の、起動の記録。無いか、GitHub が断った起動の記録（`refused`）なら None（起動していないものとして
+    扱い、起動し直す。PR 5319 の r1-4）。"""
+    got = started.get("dispatched")
+    return None if got is None or got.get("refused") else got
+
+
 def give_up(spec: Mapping[str, Any], batch: Sequence[str], failure: Mapping[str, Any]) -> dict[str, Any]:
     """失敗が続いた組み立てを打ち切り、理由を載せた `release_stuck` を開く。外は呼ばない（GitHub が読めなくても人へ戻す）。
 
@@ -667,7 +674,7 @@ def give_up(spec: Mapping[str, Any], batch: Sequence[str], failure: Mapping[str,
     if view.state != lane.RUNNING or now["phase"] not in (NONE, ASSEMBLING) or now["batch"] != wanted:
         return _moved_on("組み立てを打ち切る進みでない")
     if now["phase"] == ASSEMBLING and failure.get("step") != "launch":
-        if "dispatched" in view.assemblies[-1] or "made" in failure:
+        if _sent(view.assemblies[-1]) is not None or "made" in failure:
             step, detail = failure.get("step"), failure.get("detail")
             reason = f"まとめたリリースの組み立ての読み取りが失敗し続けている（{step}）: {detail}。打ち直しは続けるので、直れば自動で進む"
             return _tell_waiting(spec, view, wanted, failure, reason)
@@ -733,9 +740,7 @@ def _assembling_seen(started: Mapping[str, Any], ports: Ports, requests: Optiona
     まだ一覧に無ければ、誰が作ったかを決めずに待つ。待ちが上限を超えたら `unlisted` にする。
     """
     got = ports.plan_result(int(started["generation"]))
-    # GitHub が断った起動の記録（`refused`）は、起動していないものとして扱い、起動し直す（PR 5319 の r1-4）
-    dispatched = started.get("dispatched")
-    dispatched = None if dispatched is not None and dispatched.get("refused") else dispatched
+    dispatched = _sent(started)
     found = ports.open_bump() if got is None else None
     runs = ports.cd_runs(int(started["after"])) if got is None and (found is not None or dispatched) else []
     owner = None

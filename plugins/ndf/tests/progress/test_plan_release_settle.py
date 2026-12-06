@@ -119,7 +119,8 @@ def test_4304_settle_dispatches_the_merge_once_then_records_and_closes(opened, w
     first, ready, sid = _answered(opened, where, hub)
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
     assert hub.calls == [("dispatch", "merge", 900)]
-    assert read_plan(opened, pid).requests[ready].dispatched == {"step": "merge", "after": 20, "at": "n1", "attempt": 1, "dispatch": "d1"}
+    # 組み立ての起動が送る前に時計を 1 回読む（PR 5319 の r1-4）ので、マージの起動の時刻は n2
+    assert read_plan(opened, pid).requests[ready].dispatched == {"step": "merge", "after": 20, "at": "n2", "attempt": 1, "dispatch": "d1"}
     # 起動の記録の後は、実行の結果を待つ。実行の一覧はマージの起動の記録の `after` より後に絞る
     hub.runs = [{**OWN_RUN, "status": "in_progress", "conclusion": None}]
     hub.listed_after.clear()

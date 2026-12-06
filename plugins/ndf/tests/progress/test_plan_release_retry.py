@@ -367,7 +367,8 @@ def test_5119_the_merge_dispatch_is_recorded_before_it_is_sent(opened, where):
         return ports.dispatch(inputs)
 
     rs.advance_settle(where, ready, ports._replace(dispatch=send))
-    assert seen == [{"step": "merge", "after": 20, "at": "n1", "attempt": 1, "dispatch": "d1"}]
+    # 組み立ての起動が送る前に時計を 1 回読む（PR 5319 の r1-4）ので、マージの起動の時刻は n2
+    assert seen == [{"step": "merge", "after": 20, "at": "n2", "attempt": 1, "dispatch": "d1"}]
     assert _merges(hub) == [{"step": "merge", "pr": 900, "dispatch": "d1"}]
 
 
@@ -489,7 +490,7 @@ def test_5119_a_pull_the_queue_removed_after_the_dispatch_opens_release_stuck(op
     body = read_plan(opened, pid).requests[got["request"]].body
     assert (body["landed"], body["dequeued"], body["attempts"]) == ("not_landed", True, 1)
     # 除外のイベントは、起動の時刻より後を読む
-    assert hub.dequeue_calls == [(900, "n1")] and len(_merges(hub)) == 1
+    assert hub.dequeue_calls == [(900, "n2")] and len(_merges(hub)) == 1
 
 
 def test_5119_a_stale_approval_after_a_failed_merge_opens_release_stuck(opened, where):
@@ -594,7 +595,8 @@ def test_5119_a_merge_run_cancelled_by_a_person_is_not_dispatched_again(opened, 
 
 
 def test_5119_a_pull_merged_outside_the_production_branch_is_not_landed(opened, where):
-    """マージ済みでも、マージのコミットが本番ブランチから辿れなければ本番へ入ったとしない（r1-10）。"""
+    """マージ済みでも、マージのコミットが本番ブランチから辿れなければ本番へ入ったとしない（r1-10）。開いていない PR は本番へ入らないので、
+    待ち続けずに組み直しを案内して止める（PR 5319 の r1-5）。"""
     pid = where["plan_id"]
     hub = _settle_hub()
     first, ready, _sid = _answered(opened, where, hub)
@@ -603,10 +605,9 @@ def test_5119_a_pull_merged_outside_the_production_branch_is_not_landed(opened, 
     hub.records[900] = {"version": "1.0.1", "release": 11}
     hub.runs = [hub.merge_run()]
     hub.off_production.add("m1")
-    assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait"
+    got = rs.advance_settle(where, ready, hub.ports())
+    assert got["step"] == "stuck" and read_plan(opened, pid).requests[got["request"]].body["reason"] == rs.UNREACHABLE_PULL
     assert read_plan(opened, pid).requests[first].release is None
-    hub.off_production.clear()
-    assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
 
 
 def test_5119_the_pull_and_the_queue_are_read_in_one_call(opened, where):

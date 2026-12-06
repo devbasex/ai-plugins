@@ -45,7 +45,9 @@ def test_4304_the_assembly_plan_puts_the_guide_steps_before_the_material_and_pas
     assert plan[worker_kinds.PLAN_KEY]["values"]["guides"] == ["docs/release-guide.md"]
     assert plan["steps"][1]["run"][-1] == "release-guide" and plan["steps"][4]["run"][-1] == "release-material"
     # 作業場所は組み立ての時点の HEAD から作り、書き足しの後の HEAD は PR でなく作業場所から読む
-    assert plan["steps"][0]["run"][-1] == "c0"
+    assert plan["steps"][0]["run"][-2] == "c0"
+    # 作り直した作業場所を片付けで消さないよう、作った時に git ディレクトリへ目印を書く（PR 5319 の r1-8）
+    assert plan["steps"][0]["run"][-1] == release_ports.route.params()[release_ports.WORKTREE_MARK].default
     assert "approval-state" not in plan["steps"][2]["run"] and "rev-parse HEAD" in plan["steps"][2]["run"][2]
 
 

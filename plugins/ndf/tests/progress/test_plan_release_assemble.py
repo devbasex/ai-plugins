@@ -491,7 +491,7 @@ def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr
 
 
 def test_4304_a_pr_found_without_the_dispatch_record_launches_the_plan_without_dispatching_again(opened, where):
-    """起動した後、記録を書く前に落ちた: 開始の記録はあるのに起動の記録が無い。PR が見つかれば起動し直さない。"""
+    """起動の要求が失敗に見えた（断られた起動の記録だけがある）のに、版上げの PR が見つかれば起動し直さない。"""
     pid = where["plan_id"]
     first = release_request(opened, pid)
 
@@ -500,7 +500,7 @@ def test_4304_a_pr_found_without_the_dispatch_record_launches_the_plan_without_d
 
     got = ra.advance_assembly(where, [first], FakeReleasePorts().ports()._replace(dispatch=down))
     assert got == {"ok": False, "step": "start", "detail": "workflow を起動できない"}
-    assert "dispatched" not in read_plan(opened, pid).assemblies[-1]
+    assert read_plan(opened, pid).assemblies[-1]["dispatched"]["refused"] is True
     hub = FakeReleasePorts(bump=dict(BUMP))
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "launch"
     assert [c[0] for c in hub.calls] == ["start"]
