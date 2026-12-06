@@ -72,6 +72,10 @@ class VersionStore(Protocol):
 
     def require_consistent(self, unit: Unit) -> None: ...
 
+    def file_for(self, unit: Unit) -> Optional[str]: ...
+
+    def version_from(self, text: str) -> Optional[str]: ...
+
 
 def tags_at(repo_git: git_mod.Git, ref: str) -> list[str]:
     """`ref` から辿れるタグの名前（手元へ取得したタグだけ。順は不定）。"""
@@ -95,27 +99,17 @@ def _show(repo_git: git_mod.Git, ref: str, path: str) -> Optional[str]:
 def version_file(store: "VersionStore", unit: Unit) -> Optional[str]:
     """`unit` のバージョンを 1 つのファイルから読む種類なら、そのリポジトリの根からのパス。タグ・バージョンを持たない種類は None
     （`read` で読む）。呼び手は、ほかの blob と一緒に 1 回の `cat-file --batch` で読み、`version_in` で値にする。"""
-    if isinstance(store, PluginStore):
-        return plugins_mod.manifest_path(plugins_mod.Plugin(unit.name, unit.dir))
-    if isinstance(store, (JsonStore, PubspecStore)):
-        return store.path
-    return None
+    return store.file_for(unit)
 
 
 def version_in(store: "VersionStore", text: Optional[str]) -> Optional[str]:
     """`version_file` の中身 `text`（ファイルが無ければ None）のバージョン。各種類の `read` と同じ値を返し、git を起動しない。"""
-    if text is None:
-        return None
-    if isinstance(store, PluginStore):
-        try:
-            return plugins_mod.manifest_version(text, "プラグインの定義")
-        except plugins_mod.PluginsError as exc:
-            raise StoreError(str(exc)) from None
-    if isinstance(store, JsonStore):
-        return store._value(text)
-    if isinstance(store, PubspecStore):
-        return pubspec_version(text)
-    raise StoreError(f"保存先の種類 {store.kind} はファイルからバージョンを読まない")
+    return None if text is None else store.version_from(text)
+
+
+def _no_version_file(kind: str) -> StoreError:
+    """ファイルからバージョンを読まない種類（`tag`・`none`）へ `version_from` を呼んだときの誤り。"""
+    return StoreError(f"保存先の種類 {kind} はファイルからバージョンを読まない")
 
 
 def pubspec_version(text: str) -> Optional[str]:
@@ -194,6 +188,15 @@ class PluginStore:
         except plugins_mod.PluginsError as exc:
             raise StoreError(str(exc)) from None
 
+    def file_for(self, unit: Unit) -> Optional[str]:
+        return plugins_mod.manifest_path(plugins_mod.Plugin(unit.name, unit.dir))
+
+    def version_from(self, text: str) -> Optional[str]:
+        try:
+            return plugins_mod.manifest_version(text, "プラグインの定義")
+        except plugins_mod.PluginsError as exc:
+            raise StoreError(str(exc)) from None
+
 
 @dataclass
 class JsonStore:
@@ -250,6 +253,12 @@ class JsonStore:
     def require_consistent(self, unit: Unit) -> None:
         return None  # バージョンを 1 か所にだけ持つ
 
+    def file_for(self, unit: Unit) -> Optional[str]:
+        return self.path
+
+    def version_from(self, text: str) -> Optional[str]:
+        return self._value(text)
+
 
 @dataclass
 class PubspecStore:
@@ -295,6 +304,12 @@ class PubspecStore:
     def require_consistent(self, unit: Unit) -> None:
         return None  # バージョンを 1 か所にだけ持つ
 
+    def file_for(self, unit: Unit) -> Optional[str]:
+        return self.path
+
+    def version_from(self, text: str) -> Optional[str]:
+        return pubspec_version(text)
+
 
 @dataclass
 class TagStore:
@@ -339,6 +354,12 @@ class TagStore:
     def require_consistent(self, unit: Unit) -> None:
         return None  # バージョンを 1 か所にだけ持つ
 
+    def file_for(self, unit: Unit) -> Optional[str]:
+        return None  # タグから読む（`read`）
+
+    def version_from(self, text: str) -> Optional[str]:
+        raise _no_version_file(self.kind)
+
 
 @dataclass
 class NoneStore:
@@ -372,6 +393,12 @@ class NoneStore:
 
     def require_consistent(self, unit: Unit) -> None:
         return None  # バージョンを 1 か所にだけ持つ
+
+    def file_for(self, unit: Unit) -> Optional[str]:
+        return None  # バージョンを持たない
+
+    def version_from(self, text: str) -> Optional[str]:
+        raise _no_version_file(self.kind)
 
 
 # 種類 → アダプターのクラス（設定のスキーマの `version_store` の `oneOf` の種類と同じ集合。テストが照らす）

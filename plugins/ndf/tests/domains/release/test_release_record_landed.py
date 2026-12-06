@@ -110,6 +110,9 @@ class _BundleStore:
     def read(self, repo_git, ref, unit):
         return {"example": "11.2.1"}.get(unit.name)
 
+    def file_for(self, unit):
+        return None  # ファイルから読まない種類として `read` で読む
+
 
 def _bundle_cli(tmp_path, monkeypatch, capsys, pull, code=0, landed_section=None):
     """`landed_section` は入ったコミットの設定（None なら読めない設定）。"""
