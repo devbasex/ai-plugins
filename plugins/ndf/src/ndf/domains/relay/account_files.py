@@ -159,7 +159,7 @@ def prompt_seconds() -> float:
 
 def item_read(target: Target) -> Union[keychain.Result, str]:
     """登録用。対象の項目を読む。拒めば `security` を打たずに `not_account_local`。"""
-    return check_target(target) or keychain.read(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
+    return check_target(target) or keychain.read(target.config_dir, target.environ, prompt_seconds())
 
 
 def item_write(target: Target, body: dict[str, Any], create: bool = False, mark: Optional[str] = None) -> Union[keychain.Result, str]:
@@ -170,19 +170,19 @@ def item_write(target: Target, body: dict[str, Any], create: bool = False, mark:
     refused = check_target(target)
     if refused:
         return refused
-    return keychain.write(target.config_dir, target.environ, _dumps(body), limits.seconds(PROMPT_LIMIT), create=create, mark=mark)
+    return keychain.write(target.config_dir, target.environ, _dumps(body), prompt_seconds(), create=create, mark=mark)
 
 
 def item_delete(target: Target, mark: Optional[str] = None) -> Union[keychain.Result, str]:
     """登録用。対象の項目（アカウント名とサービス名の組）を消す。項目が無いのは `ok`。拒めば `not_account_local`。
 
     `mark` を渡すと、サービス名とその識別子で検索して見つけた項目だけを消す（識別子の違う項目には触れない）。"""
-    return check_target(target) or keychain.delete(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT), mark=mark)
+    return check_target(target) or keychain.delete(target.config_dir, target.environ, prompt_seconds(), mark=mark)
 
 
 def item_marked(target: Target, mark: str) -> Union[keychain.Result, str]:
     """登録用。対象の項目に `mark` の識別子が付いているか（値は読まない）。付いていれば `ok`、無ければ `not_found`。"""
-    return check_target(target) or keychain.exists(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT), mark=mark)
+    return check_target(target) or keychain.exists(target.config_dir, target.environ, prompt_seconds(), mark=mark)
 
 
 def item_present(target: Target, spent: float = 0.0) -> Union[keychain.Result, str]:
@@ -190,7 +190,7 @@ def item_present(target: Target, spent: float = 0.0) -> Union[keychain.Result, s
 
     `spent` は同じ操作の中で前の `security` の起動が使った秒数で、待つ上限（`PROMPT_LIMIT`）から引く（操作全体で 1 回分の上限を
     共有する）。残りが無ければ起動せずに `timeout`。"""
-    return check_target(target) or keychain.present(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT) - spent)
+    return check_target(target) or keychain.present(target.config_dir, target.environ, prompt_seconds() - spent)
 
 
 def item_deleted(got: Union[keychain.Result, str]) -> bool:
@@ -210,7 +210,7 @@ def item_absent(target: Target) -> Union[keychain.Result, str]:
     refused = check_target(target)
     if refused:
         return refused
-    got = keychain.exists(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
+    got = keychain.exists(target.config_dir, target.environ, prompt_seconds())
     if got.kind == "not_found":
         return keychain.Result("ok", code=got.code, seconds=got.seconds)
     return "refused" if got.kind == "ok" else got
