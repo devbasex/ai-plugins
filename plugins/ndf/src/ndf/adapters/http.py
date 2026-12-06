@@ -20,7 +20,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpcore
 import httpx
@@ -294,9 +294,23 @@ class _NotSent(Exception):
     """`before_send` が送らない理由を返した。"""
 
 
-def _left(deadline: float, error: type[Exception]) -> float:
+class Deadline:
+    """数え直せる期限（`time.monotonic` の絶対時刻 `at`）。接続と送受信の層が同じ 1 つを見る。
+
+    `request_json` の `send_timeout` は、要求のヘッダーを書き始めた時点で `at` をその時点からの上限へ置き直す
+    （接続にかかった時間で、送った後に応答を待てる時間が減らないようにする。#5215 の決定 6 の段階 5）。
+    """
+
+    def __init__(self, at: float) -> None:
+        self.at = at
+
+
+Limit = float | Deadline  # 固定の期限（絶対時刻）か、数え直せる期限
+
+
+def _left(deadline: Limit, error: type[Exception]) -> float:
     """期限までの残りの秒。残りが無ければ `error`（httpcore の例外。httpx が同じ名前の例外へ写す）。"""
-    left = deadline - time.monotonic()
+    left = (deadline.at if isinstance(deadline, Deadline) else deadline) - time.monotonic()
     if left <= 0:
         raise error("期限に達した")
     return left
@@ -327,7 +341,7 @@ class _DeadlineSocket:
     残りが無ければ `TimeoutError`（httpcore が同じ名前のタイムアウトへ写す）。
     """
 
-    def __init__(self, sock: socket.socket, deadline: float) -> None:
+    def __init__(self, sock: socket.socket, deadline: Limit) -> None:
         self._sock = sock
         self._deadline = deadline
         self._timeout: float | None = None
@@ -364,7 +378,7 @@ class _DeadlineSocket:
 class _DeadlineStream(httpcore.NetworkStream):
     """ソケット操作ごとに、待ちを期限までの残りに縮める接続。"""
 
-    def __init__(self, inner: httpcore.NetworkStream, deadline: float) -> None:
+    def __init__(self, inner: httpcore.NetworkStream, deadline: Limit) -> None:
         self._inner = inner
         self._deadline = deadline
 
@@ -419,7 +433,7 @@ class DeadlineBackend(httpcore.NetworkBackend):
     `resolve`（`socket.getaddrinfo` の形）と `connect`（アドレスと秒を受けてソケットを返す）はテストが差し替える。
     """
 
-    def __init__(self, deadline: float, resolve: Resolve = socket.getaddrinfo, connect: Connect | None = None) -> None:
+    def __init__(self, deadline: Limit, resolve: Resolve = socket.getaddrinfo, connect: Connect | None = None) -> None:
         self._deadline = deadline
         self._resolve = resolve
         self._connect = connect or _connect
@@ -469,7 +483,7 @@ class DeadlineBackend(httpcore.NetworkBackend):
         time.sleep(min(seconds, _left(self._deadline, httpcore.PoolTimeout)))
 
 
-def _deadline_transport(deadline: float, proxy: str | None = None) -> httpx.HTTPTransport:
+def _deadline_transport(deadline: Limit, proxy: str | None = None) -> httpx.HTTPTransport:
     """期限の層（`DeadlineBackend`）を通す httpx の転送。`proxy` があればそのプロキシを経由する。
 
     httpx は転送の層を差し替える口を持たないので、作った接続の溜まり（プロキシの溜まりを含む）の層を替える。
@@ -493,17 +507,85 @@ def _env_proxy(url: httpx.URL) -> str | None:
     return None
 
 
+class SendHooks(NamedTuple):
+    """要求のヘッダーの書き込みの前後に呼ぶ手（#5215 の決定 7）。
+
+    `on_start` は書き始める直前に呼ぶ最後の判定（止めるなら理由の文字列）、`on_send` はソケットへ書き終えた直後に呼ぶ記録。
+    どちらも httpcore の trace で呼ぶので、trace を呼ばない転送では呼ばれない。
+    """
+
+    on_start: Callable[[], str | None] | None = None
+    on_send: Callable[[], None] | None = None
+
+
 @dataclass(frozen=True)
 class RequestOptions:
     """`request_json` の任意の指定。`body` は JSON で送る本文、`before_send` は接続の前に呼ぶ送信前の判定、
-    `transport` はテストが渡す httpx の転送（期限の層とプロキシを通らない）。"""
+    `transport` はテストが渡す httpx の転送（期限の層とプロキシを通らない）、`hooks` はヘッダーの書き込みの前後の手。
+    `send_timeout` は要求のヘッダーを書き始めてから応答を読み終えるまでの上限で、渡すと `timeout` は接続
+    （名前解決・TCP・プロキシ・TLS）までの上限になる（更新の POST。#5215 の決定 6 の段階 5）。"""
 
     body: dict[str, Any] | None = None
     before_send: Callable[[], str | None] | None = None
     transport: httpx.BaseTransport | None = None
+    hooks: SendHooks | None = None
+    send_timeout: float | None = None
 
 
 _NO_OPTIONS = RequestOptions()
+_HEADERS = frozenset({"http11.send_request_headers", "http2.send_request_headers"})  # 要求のヘッダーを書く trace の名前
+
+
+_STARTED = {f"{h}.started": h for h in _HEADERS}
+_DONE = {f"{h}.complete": h for h in _HEADERS}
+
+
+def _send_trace(hooks: SendHooks, restart: Callable[[], None] | None = None) -> Callable[[str, dict[str, Any]], None]:
+    """要求 1 つの trace。ヘッダーを書き始める直前に `on_start`、書き終えた直後に `on_send` を呼ぶ。
+
+    `restart` は `on_start` が通した直後（ヘッダーを書き始める時点）に呼び、送ってからの期限を数え始める。
+
+    プロキシのトンネルの `CONNECT`（httpcore 1.0.9 の `method` は `bytes`）は除く。`.complete` には要求が載らないので、
+    `.started` で通した要求を覚えておき、その `.complete` でだけ `on_send` を呼ぶ（`.failed` では呼ばない）。
+    """
+    passed: list[str] = []
+
+    def trace(name: str, info: dict[str, Any]) -> None:
+        if name in _STARTED and getattr(info.get("request"), "method", None) != b"CONNECT":
+            if hooks.on_start is not None and (why := hooks.on_start()) is not None:
+                raise _NotSent(why)
+            if restart is not None:
+                restart()
+            passed.append(_STARTED[name])
+        elif name in _DONE and _DONE[name] in passed:
+            passed.remove(_DONE[name])
+            if hooks.on_send is not None:
+                hooks.on_send()
+
+    return trace
+
+
+def _request_hook(
+    options: RequestOptions, refusal: Callable[[], str | None], restart: Callable[[], None] | None = None
+) -> Callable[[httpx.Request], None]:
+    """httpx の要求のフック。送信前の判定が理由を返せば止め、`hooks` か `restart` があれば要求に trace を付ける。"""
+
+    def hook(request: httpx.Request) -> None:
+        if (why := refusal()) is not None:
+            raise _NotSent(why)
+        if options.hooks is not None or restart is not None:
+            request.extensions["trace"] = _send_trace(options.hooks or SendHooks(), restart)
+
+    return hook
+
+
+def _restarter(deadline: Deadline, send_timeout: float) -> Callable[[], None]:
+    """呼ばれた時点から `send_timeout` 秒へ `deadline` を置き直す手（ヘッダーを書き始めた時点で呼ぶ）。"""
+
+    def restart() -> None:
+        deadline.at = time.monotonic() + send_timeout
+
+    return restart
 
 
 def request_json(
@@ -515,25 +597,25 @@ def request_json(
 ) -> tuple[int, dict[str, Any] | None]:
     """1 回の要求を `method`（`GET`・`POST` など）で送り、`(状態, JSON の object)` を返す。`options.body` があれば JSON で送る。
 
-    `timeout` は呼んだ時刻からの往復全体の期限。環境変数のプロキシ（`HTTPS_PROXY`・`NO_PROXY` など）に従い、
+    `timeout` は呼んだ時刻からの往復全体の期限（`options.send_timeout` を渡せば、接続までの期限。ヘッダーを書き始めた時点から
+    応答を読み終えるまでは `send_timeout`）。環境変数のプロキシ（`HTTPS_PROXY`・`NO_PROXY` など）に従い、
     プロキシ越しの往復も同じ期限で縛る。転送は追わない（3xx はその状態を返し、転送先へ見出しを送らない）。
     接続先に当たるプロキシの設定だけを組み（`_env_proxy`）、その設定が使えなければ（読めない URL を含む）直接つながず `(0, None)`。
     期限に達した・接続・URL の失敗・見出しに送れない値がある・本文が 1 MiB を超えたときは `(0, None)`、
     本文が読めない・JSON の object でなければ `(状態, None)`。
     `options.before_send` は接続の前に呼び、文字列（送らない理由）が返れば送らずに `(-1, None)`。
+    `options.hooks.on_start` がヘッダーを書き始める直前に理由を返したときも、ヘッダーを書かずに `(-1, None)`。
     プロキシの設定が使えないときも呼び、理由が返れば `(0, None)` より `(-1, None)` を優先する。
     `options.transport` を渡すテストは期限の層とプロキシを通らない。
     """
-    deadline = time.monotonic() + timeout
+    deadline = Deadline(time.monotonic() + timeout)
+    restart = None if options.send_timeout is None else _restarter(deadline, options.send_timeout)
 
     def _refusal() -> str | None:
         """送信前の判定が返す送らない理由。判定が無ければ `None`。"""
         return None if options.before_send is None else options.before_send()
 
-    def hook(_request: httpx.Request) -> None:
-        if (why := _refusal()) is not None:
-            raise _NotSent(why)
-
+    hook = _request_hook(options, _refusal, restart)
     try:
         hdrs = httpx.Headers(headers)
     except UnicodeEncodeError:

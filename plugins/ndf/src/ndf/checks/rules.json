@@ -270,6 +270,9 @@
   "experimental": {
     "summary": "既定で動くもの（プラグインの根の下で配るファイル）が実験版の保存先を参照する"
   },
+  "legacy-entry": {
+    "summary": "古いエントリポイント（#5214 より前の NDF が置いた中継の複製と PATH のエントリポイント）の名前が、表 entry-legacy の除く箇所の外にある"
+  },
   "toolchain": {
     "summary": "Python と uv の指定が、配る構成の設定とリポジトリの設定の toolchain に合わない"
   },

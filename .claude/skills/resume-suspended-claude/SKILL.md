@@ -12,7 +12,7 @@ Claude Code is suspended. Run `fg` to bring it back.
 To undo typing, press ctrl+_.
 ```
 
-**`ndf relay`（`ndf-relay run`）の中の claude には、ペインへ `fg` を打っても効かない。** relay が
+**`ndf relay`（`ndf relay run`）の中の claude には、ペインへ `fg` を打っても効かない。** relay が
 外の端末の入力を内側の端末（claude の pty）へ流すため、`fg` はシェルに届かず、内側の端末に
 文字としてたまる。たまった文字は claude が戻ったときに **入力欄へ入る**。ペインへ `fg` を送らず、
 claude のプロセスへ直接 SIGCONT を送る。

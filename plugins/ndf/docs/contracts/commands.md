@@ -91,7 +91,7 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf document-rebuild gate` | `--gate`（string・必須・値 `design`・`release`）: 承認ゲートの種類<br>`--pr`（integer・任意）: 承認する PR の番号（省けば、設計は作業場所のブランチの PR、リリースは工程の入力の pr）<br>`--material`（string・任意）: リリースの承認資料のファイル（ndf release-steps materials の出力。--gate release だけ）<br>`--reviewed`（string・任意）: 設計のレビューを済ませた再レビュー待ちのコミット<br>`--no-doc-fix`（boolean・任意）: 文書を直させず、残った文として承認資料に書かせる<br>`--state-dir`（string・必須）: 起動指示・承認資料の作業用のコピー・worker の結果ファイルの保存先<br>`--out`（string・必須）: 結果 JSON を書くファイル |
+| `ndf document-rebuild gate` | `--gate`（string・必須・値 `design`・`release`）: 承認ゲートの種類<br>`--pr`（integer・任意）: 承認する PR の番号（省けば、設計は作業場所のブランチの PR、リリースは工程の入力の pr）<br>`--material`（string・任意）: リリースの承認資料のファイル（ndf release-steps materials の出力。--gate release だけ）<br>`--reviewed`（string・任意）: 設計の再レビューが終わったら、前の `gate` が返した `outputs.review_again.commit` を渡す。この実行では設計 PR の文書を修正せず、指摘を承認資料に載せる。<br>`--no-doc-fix`（boolean・任意）: 文書を直させず、残った文として承認資料に書かせる<br>`--state-dir`（string・必須）: 起動指示・承認資料の作業用のコピー・worker の結果ファイルの保存先<br>`--out`（string・必須）: 結果 JSON を書くファイル |
 | `ndf document-rebuild run` | `--base`（string・必須）: ベースブランチの名前（スプリントの PR のマージ先）<br>`--remote`（string・必須）: 起点の参照を探すリモートの名前<br>`--issue`（array of integer・必須）: 工程が扱う課題の番号（1 回以上）<br>`--kind`（array of string・必須・値 `design`・`plan`・`manuscript`）: 選ぶ文書の種類（1 回以上）<br>`--state-dir`（string・必須）: 起動指示と worker の結果ファイルの保存先<br>`--out`（string・必須）: 結果 JSON を書くファイル |
 
 結果の `metrics`: `readers`（array of reader）・`reads`（array of object）・`targets`（array of string）。`items` の要素: `doc`（string）・`id`（string）・`text`（string）
@@ -422,7 +422,6 @@
 | `ndf relay context resolve` | 引数を受けない |
 | `ndf relay decide` | 引数を受けない |
 | `ndf relay denials-reset` | `name`（string・必須・位置）: 拒否の通算を戻す名前つきのラッパー（レーンでは "$NDF_RELAY_NAME"） |
-| `ndf relay install` | `--replace-old`（boolean・任意）: 旧い NDF の複製を置き換える（旧いラッパーが動いていれば断る） |
 | `ndf relay ls` | `--activity`（boolean・任意）: 動いている行に conductor の活動（turn_done・moved・background）も載せる |
 | `ndf relay mark` | `session_id`（string・必須・位置） |
 | `ndf relay notice` | 引数を受けない |
@@ -430,11 +429,9 @@
 | `ndf relay restart` | `name`（string・必須・位置） |
 | `ndf relay run` | `--name`（string・任意）<br>`rest`（array of string・任意・位置）<br>`--prompt`（string・任意） |
 | `ndf relay spawn` | `--name`（string・任意）<br>`rest`（array of string・任意・位置）<br>`--cwd`（string・任意）<br>`--role`（string・任意）<br>`--plan`（string・任意）<br>`--seat`（string・任意）<br>`--held`（array of string・任意）: 起動の許可が数えた、実行中の行を持つレーンの名前（ラッパーの生死を問わない。ハブも数える）<br>`--replace`（boolean・任意）: 同じ名前のラッパーを、上限を判定してから止めて置き換える<br>`--seated`（boolean・任意）: 行を始めた起動の席を使う続きの起動（本数を判定しない） |
-| `ndf relay status` | 引数を受けない |
 | `ndf relay stop` | `name`（string・任意・位置）: 止めるラッパーの名前<br>`--all`（boolean・任意）: 動いている名前つきのラッパーをすべて止める |
-| `ndf relay uninstall` | 引数を受けない |
 
-結果の `metrics`: `accounts`（integer）・`by_version`（object）・`d_median`（number か null）・`decide_from`（integer）・`estimated_avoided_cost`（number）・`estimated_avoided_rewrites`（integer）・`estimated_avoided_tokens`（number）・`hit_rate_by_age`（object）・`inside`（boolean）・`keys`（integer）・`limit`（integer）・`limit_stopped_waits`（integer）・`logs`（integer）・`orphan_results`（integer）・`partial_waits`（integer）・`preempted_wakes`（integer）・`samples`（integer）・`skipped`（integer）・`source`（string）・`stopped`（integer）・`unmatched_stopped_waits`（integer）・`unmatched_wakes`（integer）・`unpriced_waits`（integer）・`usage_skipped`（integer）・`value`（integer）・`voided_waits`（integer）・`wait_seconds`（object）・`waits`（integer）・`wake_cost_median`（number か null）・`wakes`（integer）・`works`（integer）。`items` の要素: `account`（string か null）・`args`（array か null）・`at`（string）・`auto_compacts`（integer か string）・`background`（integer か null）・`band`（string か null）・`basis`（string か null）・`cap`（integer）・`capacity_declared`（object）・`context`（integer か null）・`cwd`（string か null）・`decide_from`（integer）・`details`（object）・`effective_limit`（integer か null）・`email`（string か null）・`estimate`（object か null）・`event`（string）・`expires_at`（string）・`five_hour`（number か null）・`handoff_calls`（number か null）・`handoff_output`（number か null）・`keys`（array）・`kind`（string）・`limit`（integer）・`missing`（array）・`model`（string か null）・`monthly_usd`（number か null）・`moved`（number か null）・`name`（string）・`ok`（boolean）・`org_name`（string か null）・`parts`（object）・`passed_once`（boolean）・`path`（string）・`pending`（array か null）・`percent`（number か null）・`pid`（integer か null）・`pinned`（boolean）・`plan`（string か null）・`position`（string）・`prompt`（string）・`provider`（string）・`quality`（object）・`reason`（string か null）・`refusal`（string）・`registered`（boolean）・`relay`（boolean）・`replaced`（boolean）・`restart_count`（integer）・`restarts`（object）・`restore_calls`（number か null）・`restore_context`（number か null）・`restores`（array）・`role`（string か null）・`run`（string）・`running`（boolean か integer）・`runtime`（string）・`samples`（object）・`seat`（string か null）・`session_id`（string か null）・`sessions`（integer）・`seven_day`（number か null）・`source`（string）・`sources`（object）・`stage`（string か null）・`stage_calls`（object）・`stage_expiries`（object）・`stall`（string か null）・`state`（string か null）・`status`（string か null）・`summary`（string）・`text`（string）・`transcript`（string か null）・`turn_done`（boolean か null）・`unknown_parts`（object）・`updated_at`（string か null）・`url`（string）・`use`（string）・`verdict`（string か null）・`version`（string）・`weekly_at`（number）・`window`（integer か null）・`work`（string）・`workflow`（string）
+結果の `metrics`: `accounts`（integer）・`by_version`（object）・`d_median`（number か null）・`decide_from`（integer）・`estimated_avoided_cost`（number）・`estimated_avoided_rewrites`（integer）・`estimated_avoided_tokens`（number）・`hit_rate_by_age`（object）・`inside`（boolean）・`keys`（integer）・`limit`（integer）・`limit_stopped_waits`（integer）・`logs`（integer）・`orphan_results`（integer）・`partial_waits`（integer）・`preempted_wakes`（integer）・`samples`（integer）・`skipped`（integer）・`source`（string）・`stopped`（integer）・`unmatched_stopped_waits`（integer）・`unmatched_wakes`（integer）・`unpriced_waits`（integer）・`usage_skipped`（integer）・`value`（integer）・`voided_waits`（integer）・`wait_seconds`（object）・`waits`（integer）・`wake_cost_median`（number か null）・`wakes`（integer）・`works`（integer）。`items` の要素: `account`（string か null）・`args`（array か null）・`at`（string）・`auto_compacts`（integer か string）・`background`（integer か null）・`band`（string か null）・`basis`（string か null）・`cap`（integer）・`capacity_declared`（object）・`context`（integer か null）・`cwd`（string か null）・`decide_from`（integer）・`details`（object）・`effective_limit`（integer か null）・`email`（string か null）・`error`（string か null）・`estimate`（object か null）・`event`（string）・`expires_at`（string）・`fetched_at`（string か null）・`five_hour`（number か null）・`handoff_calls`（number か null）・`handoff_output`（number か null）・`keys`（array）・`kind`（string）・`limit`（integer）・`missing`（array）・`model`（string か null）・`monthly_usd`（number か null）・`moved`（number か null）・`name`（string）・`ok`（boolean）・`org_name`（string か null）・`parts`（object）・`passed_once`（boolean）・`path`（string）・`pending`（array か null）・`percent`（number か null）・`pid`（integer か null）・`pinned`（boolean）・`plan`（string か null）・`position`（string）・`prompt`（string）・`provider`（string）・`quality`（object）・`reason`（string か null）・`refusal`（string）・`registered`（boolean）・`relay`（boolean）・`replaced`（boolean）・`restart_count`（integer）・`restarts`（object）・`restore_calls`（number か null）・`restore_context`（number か null）・`restores`（array）・`role`（string か null）・`run`（string）・`running`（boolean か integer）・`runtime`（string）・`samples`（object）・`seat`（string か null）・`session_id`（string か null）・`sessions`（integer）・`seven_day`（number か null）・`source`（string）・`sources`（object）・`stage`（string か null）・`stage_calls`（object）・`stage_expiries`（object）・`stall`（string か null）・`state`（string か null）・`status`（string か null）・`summary`（string）・`text`（string）・`transcript`（string か null）・`turn_done`（boolean か null）・`unknown_parts`（object）・`updated_at`（string か null）・`url`（string）・`use`（string）・`verdict`（string か null）・`version`（string）・`weekly_at`（number）・`window`（integer か null）・`work`（string）・`workflow`（string）
 
 ## `ndf release-steps`
 
@@ -489,6 +486,18 @@
 | `ndf samples verify` | `--peer`（string・任意）: この相手の見本だけを突き合わせる |
 
 結果の `metrics`: `calls`（object）・`samples`（integer）。`items` の要素: `detail`（string）・`kind`（string）・`peer`（string）・`sample`（string）
+
+## `ndf self`
+
+内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/self.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/self.result.schema.json)
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf self install` | `--dry-run`（boolean・任意）: 変える前の表示だけを出し、利用者の環境を変えない<br>`--no-claude-function`（boolean・任意）: ndf.sh に claude 関数を書かない |
+| `ndf self status` | 引数を受けない |
+| `ndf self uninstall` | `--dry-run`（boolean・任意）: 変える前の表示だけを出し、利用者の環境を変えない |
+
+結果の `metrics`: `claude_function`（boolean）・`dry_run`（boolean）・`ndf_path`（string）。`items` の要素: `action`（—）・`path`（string）・`reason`（string）
 
 ## `ndf settings`
 

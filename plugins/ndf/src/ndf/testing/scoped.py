@@ -11,12 +11,14 @@
 
 from __future__ import annotations
 
+import fnmatch
 import shlex
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any
 
-from ndf.testing import weight
+from ndf.testing import related, weight
 
 PATHS_SLOT = "{paths}"
 SCOPE_KEY = "scope_command"
@@ -28,12 +30,21 @@ NODE_SEPARATOR = "::"
 
 @dataclass(frozen=True)
 class Suite:
-    """範囲を打てる設定の suite 1 件: 名前・`scope_command`・`paths`（省けば `.`）・テストか（`kind` が `lint` でない）。"""
+    """範囲を打てる設定の suite 1 件: 名前・`scope_command`・`paths`（省けば `.`）・テストか（`kind` が `lint` でない）・
+    `runner` の集めるファイル名の形（表 `test-files` の列 `runners`。表に行が無ければ空で、名前で絞らない）。"""
 
     name: str
     template: str
     paths: tuple[str, ...]
     test: bool
+    collects: tuple[str, ...] = ()
+
+    def takes(self, path: str) -> bool:
+        """`path` が `paths` の中にあり、集めるファイル名の形があればそのどれかに当たるか。"""
+        if not in_scope(path, self.paths):
+            return False
+        name = PurePosixPath(path).name
+        return not self.collects or any(fnmatch.fnmatchcase(name, p) for p in self.collects)
 
 
 @dataclass(frozen=True)
@@ -113,20 +124,23 @@ def suite_of(raw: Any) -> Suite | None:
         return None
     paths = raw.get("paths")
     scope = tuple(str(p) for p in paths) if isinstance(paths, list) else (".",)
-    return Suite(str(raw["name"]), template, scope, weight.is_test_suite(raw))
+    runner = raw.get("runner")
+    collects = related.collected_names(runner) if isinstance(runner, str) else ()
+    return Suite(str(raw["name"]), template, scope, weight.is_test_suite(raw), collects)
 
 
 def scoped_runs(suites: Any, files: Sequence[str]) -> tuple[list[ScopedRun], list[str]]:
     """`files` を、範囲を打てるテストの suite（設定の順）へ当てたコマンドと、どの suite にも当たらないファイル。
 
     1 つのファイルは、当たる最初の suite だけへ入れる（同じテストを 2 度打たない）。当たるファイルの無い suite は打たない。
+    `runner` の集める名前が表 `test-files` にある suite には、その名前のファイルだけを入れる（pytest へ `.sh` を渡さない。#5239）。
     """
     rest = list(files)
     runs: list[ScopedRun] = []
     for s in (suite_of(r) for r in (suites if isinstance(suites, list) else [])):
         if s is None or not s.test:
             continue
-        taken = [f for f in rest if in_scope(f, s.paths)]
+        taken = [f for f in rest if s.takes(f)]
         if taken:
             runs.append(ScopedRun(s.name, fill_paths(s.template, taken), tuple(taken)))
             rest = [f for f in rest if f not in taken]

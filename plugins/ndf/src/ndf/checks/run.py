@@ -31,6 +31,7 @@ from ndf.checks import (
     facts,
     internal_names,
     invariants,
+    legacy_entry,
     limits_readers,
     lint,
     places,
@@ -63,10 +64,14 @@ CONTRACT_RULES: dict[str, Rule] = {contracts_split.RULE: contracts_split.check}
 # 検査が集めたプラグインのファイルを読み、`--only` に名前が無ければ当てない規則: 規則の名前 → 規則
 SELECTED_RULES: dict[str, Rule] = {
     experimental.RULE: experimental.check,
+    legacy_entry.RULE: legacy_entry.check,
     limits_readers.RULE: limits_readers.check,
     internal_names.RULE: internal_names.check,
     places.RULE: places.check,
 }
+# `SELECTED_RULES` のうち、集めたファイルの構文木を使わず、範囲の中の本文だけを読む規則。これだけを `--only` で選んだときは、
+# 範囲の外の本文の読み取りと構文解析（`unparsable`）をしない
+RAW_RULES = frozenset({legacy_entry.RULE})
 # 規則の一部だけを当てる名前。全体の規則が同じ違反を出すので、`--only` に名前があるときだけ当てる
 PARTIAL_RULES: dict[str, Rule] = {budget.JOBS_RULE: budget.check_jobs}
 # 全体の検査では `spec_docs.check` が同じ名前の違反を出し、単独では要る入力（項目の表・対応表・`children.json`）だけを読む規則
@@ -86,15 +91,17 @@ class Halted(CheckError):
         self.found = found
 
 
-def collect(plugin_root: Path, repo_root: Path) -> list[Source]:
+def collect(plugin_root: Path, repo_root: Path, walked: list[Path] | None = None) -> list[Source]:
     """プラグインの下の文字のファイル（`bin/`・`hooks/` の拡張子の無いスクリプトを含む）を、パスの昇順で返す。
+
+    `walked`（プラグインの下をたどったパス）を渡されるとそれを使い、渡されなければここでたどる。
 
     取得した他人のリポジトリを検査する経路があるため、解決した先がリポジトリの外のもの（外を指すシンボリックリンク）は
     集めない。どの規則も本文を読む前に（構文の確かめ `unparsable` を含む）外のファイルを見る範囲から除く。
     """
     root = repo_root.resolve()
     found = []
-    for path in sorted(walk(plugin_root)):
+    for path in sorted(walk(plugin_root) if walked is None else walked):
         rel = path.relative_to(plugin_root)
         if not (path.suffix in TEXT_SUFFIXES or rel.as_posix().startswith(SCRIPT_PREFIXES)):
             continue
@@ -267,6 +274,21 @@ def check(
     return _gather(_parts(scope, rules, only, written, metrics, base_ref), only)
 
 
+def _collect(scope: Scope) -> None:
+    """プラグインの下を 1 回だけたどり、たどったパス（`scope.walked`）と見るファイル（`scope.sources`）を置く。"""
+    scope.walked = sorted(walk(scope.plugin_root))
+    scope.sources = collect(scope.plugin_root, scope.repo_root, scope.walked)
+
+
+def _collect_selected(scope: Scope, named: set[str]) -> None:
+    """`named` に集めたファイルを読む規則（`SELECTED_RULES`）があれば集め、構文木を使う規則があれば構文も確かめる。"""
+    if not named & SELECTED_RULES.keys():
+        return
+    _collect(scope)
+    if named & (SELECTED_RULES.keys() - RAW_RULES):
+        unparsable(scope)
+
+
 def select(
     scope: Scope,
     rules: dict[str, Any],
@@ -285,12 +307,18 @@ def select(
     if only and written is None:
         named = set(only)
         if named <= alone.keys():
-            if named & SELECTED_RULES.keys():
-                scope.sources = collect(scope.plugin_root, scope.repo_root)
-                unparsable(scope)
+            _collect_selected(scope, named)
             return _gather(_chosen(alone, scope, rules, only), only)
-    scope.sources = collect(scope.plugin_root, scope.repo_root)
+    _collect(scope)
     return check(scope, rules, only, written, metrics, base_ref)
+
+
+def files_counted(scope: Scope, only: list[str] | None) -> int:
+    """結果に出すファイルの件数。範囲の中の本文だけを読む規則（`RAW_RULES`）だけを選んだ検査は、その規則が本文を読んだファイル
+    （プラグインの外の `README.md`・`.claude/skills` を含む）の数、ほかは集めたファイルの数。"""
+    if only and set(only) <= RAW_RULES:
+        return len(set(scope.scanned))
+    return len(scope.sources)
 
 
 def _git_stdout(root: Path, *args: str, stdin: str = "") -> bytes:
@@ -353,10 +381,11 @@ def main(argv: list[str]) -> int:
         return emit(str(exc), [], {}, "unknown")
     _print_findings(found)
     by_rule = dict(sorted(Counter(f.rule for f in found).items()))
-    metrics: dict[str, Any] = {"files": len(scope.sources), "findings": by_rule, **measured}
+    files = files_counted(scope, args.only)
+    metrics: dict[str, Any] = {"files": files, "findings": by_rule, **measured}
     if written is not None:
         metrics["written"] = len(written)
     if not found:
-        return emit(f"{len(scope.sources)} ファイルに違反なし", [], metrics)
+        return emit(f"{files} ファイルに違反なし", [], metrics)
     kind = "invalid" if "syntax" in by_rule else "check_failed"
     return emit(f"違反 {len(found)} 件", [f.as_item() for f in found], metrics, kind)

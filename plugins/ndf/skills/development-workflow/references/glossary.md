@@ -131,7 +131,7 @@ flowchart TB
 | インストール確認 | 隔離した HOME で ref からプラグインをインストールし、バージョンと中身が ref と一致するかを確かめる | プランの `verify` のステップ、`fast.verify` | [release-verification](../../release-verification/SKILL.md) |
 | リリース完了の確認 | 公開が済んだことを、リリース先の状態から読み取れる値 | `release` の結果 JSON の `items[]` | [completion-check.md](../../release/references/completion-check.md) の「用語」 |
 | スタックしたチェック | 実行が終わったのに pending のまま残った CI のチェック。1 度だけ再実行し、再び残れば止まる | `ndf ci watch`、`items` の `rerun` / `stuck` | [merged](../../merged/SKILL.md) の `merge-when-green` |
-| コピー | 元のファイルをそのまま別の場所へ置いたもの。ラッパーの起動の部品の複製（指す先は横の `relay.root`）・マイルストーンの説明から作る `mvv.md`・承認資料の `issues/approval-*.md` | `~/.claude/ndf/` の複製、`relay.root` | [relay.md](relay.md) の「始め方」 |
+| コピー | 元のファイルをそのまま別の場所へ置いたもの。マイルストーンの説明から作る `mvv.md`・承認資料の `issues/approval-*.md`。以前の NDF が置いたラッパーの起動の部品の複製は、片付けが消す | `mvv.md`、`issues/approval-*.md` | [relay.md](relay.md) の「始め方」 |
 | 抜粋 | 呼ぶ側が要る部分だけを Skill の本文から取り出したもの | `EXCERPTS.md` | [EXCERPTS.md](../../EXCERPTS.md) |
 | リリースコマンド | リポジトリが `.ndf/release.json`（リリースの設定）に書き、`release` がリリース種別に合わせて走らせる 1 つのコマンド | `steps[]`、出力の `コマンド: <name> → <終了コード>` | [release-steps.md](../../release/references/release-steps.md) |
 

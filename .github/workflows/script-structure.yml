@@ -20,8 +20,8 @@ name: Script structure
 # plugins/ndf/src/ndf/checks/README.md）と、lock・plugin.json・エントリポイントの構文・選べる値の検査を打つ。入れ替え（#3304）の
 # 前は ndf-next-checks.yml がパスで絞って打っていた。Pull Request では同じ形に、差分が NDF の検査の入力（NDF_PATHS）に
 # 当たるときだけ打つ（文書だけ・根の scripts/ だけの PR でプラグインの環境を作らない）。差分が NDF_PATHS に当たらず、設計レビューの
-# 項目の表（REVIEW_ITEMS_PATHS）かワークフロー（TOOLCHAIN_PATHS）に当たる PR では、当たった入力を読む規則だけを --only に並べて
-# ndf check を 1 回打つ。差分は 1 回だけ取る。
+# 項目の表（REVIEW_ITEMS_PATHS）・ワークフロー（TOOLCHAIN_PATHS）・プラグインの外の古い名前の検査の入力（LEGACY_ENTRY_PATHS）に当たる
+# PR では、当たった入力を読む規則だけを --only に並べて ndf check を 1 回打つ。差分は 1 回だけ取る。
 # merge queue と push では常にすべてを打つ
 #
 # lock と定義の一致の検査（uv lock --check）は、uv のプロジェクトごと（根・plugins/ndf・playwright-kit）に
@@ -69,6 +69,9 @@ env:
   REVIEW_ITEMS_PATHS: docs/specifications/ndf-review-items.md docs/specifications/ndf-review-items-11x.md
   # 規則 toolchain と CI のジョブの数の上限だけの入力（ワークフロー）。差分が NDF_PATHS に当たらずここに当たれば、この 2 つを打つ
   TOOLCHAIN_PATHS: .github/workflows
+  # 規則 legacy-entry（古いエントリポイントの名前。#5214）だけが読むプラグインの外の入力。差分が NDF_PATHS に当たらずここに当たれば、
+  # この規則だけを打つ（これだけを変えた PR でも、マージキューより前に落とす）
+  LEGACY_ENTRY_PATHS: README.md .claude/skills
 
 jobs:
   script-structure-check:
@@ -82,7 +85,7 @@ jobs:
         id: scope
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            for out in ndf review_items toolchain lock_root lock_ndf lock_playwright; do
+            for out in ndf review_items toolchain legacy_entry lock_root lock_ndf lock_playwright; do
               echo "$out=true" >> "$GITHUB_OUTPUT"
             done
             exit 0
@@ -102,11 +105,12 @@ jobs:
             done
             echo false
           }
-          # shellcheck disable=SC2086 # NDF_PATHS・REVIEW_ITEMS_PATHS・TOOLCHAIN_PATHS はパスを空白で区切った一覧
+          # shellcheck disable=SC2086 # NDF_PATHS・REVIEW_ITEMS_PATHS・TOOLCHAIN_PATHS・LEGACY_ENTRY_PATHS はパスを空白で区切った一覧
           {
             echo "ndf=$(touched $NDF_PATHS)"
             echo "review_items=$(touched $REVIEW_ITEMS_PATHS)"
             echo "toolchain=$(touched $TOOLCHAIN_PATHS)"
+            echo "legacy_entry=$(touched $LEGACY_ENTRY_PATHS)"
           } >> "$GITHUB_OUTPUT"
           pw=plugins/playwright-kit/skills/playwright-kit-ops
           {
@@ -175,13 +179,17 @@ jobs:
         # ラチェットの基準（plugins/ndf/src/ndf/checks/ratchet.json）を、変更の前（HEAD^1）の基準より上げていないかも見る
         run: plugins/ndf/bin/ndf check --ratchet-base HEAD^1
       # NDF の入力が変わらない PR は、当たった入力を読む規則だけを 1 回の起動で打つ（全体の検査は同じ規則を含む）。
-      # 設計レビューの項目の表: 行き先と生成済みの review_items の照合。ワークフロー: 規則 toolchain と CI のジョブの数の上限
+      # 設計レビューの項目の表: 行き先と生成済みの review_items の照合。ワークフロー: 規則 toolchain と CI のジョブの数の上限。
+      # README.md・.claude/skills: 規則 legacy-entry
       - name: Check only the rules whose inputs changed
-        if: steps.scope.outputs.ndf != 'true' && (steps.scope.outputs.review_items == 'true' || steps.scope.outputs.toolchain == 'true')
+        if: >-
+          steps.scope.outputs.ndf != 'true' && (steps.scope.outputs.review_items == 'true' || steps.scope.outputs.toolchain == 'true'
+          || steps.scope.outputs.legacy_entry == 'true')
         run: >-
           plugins/ndf/bin/ndf check
           ${{ steps.scope.outputs.review_items == 'true' && '--only review-items' || '' }}
           ${{ steps.scope.outputs.toolchain == 'true' && '--only toolchain --only budget-ci-jobs' || '' }}
+          ${{ steps.scope.outputs.legacy_entry == 'true' && '--only legacy-entry' || '' }}
       # 定義と lock の一致（IG5）。plugins/ndf の分は入れ替えの前は ndf-next-checks.yml が持っていた（#3304 で移した）
       - name: Check that the root lock matches its declaration
         if: steps.scope.outputs.lock_root == 'true'

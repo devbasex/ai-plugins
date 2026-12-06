@@ -15,7 +15,7 @@ from typing import Callable, Mapping, NamedTuple, Optional, Sequence
 
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
-from ndf.domains.relay import account_choice, account_decide, account_dir, accounts, session_env
+from ndf.domains.relay import account_choice, account_decide, account_dir, account_effective, accounts, session_env
 from ndf.domains.relay import account_registry as reg
 
 LSTAT = " (lstat)"  # `account_dir.ready` のスタンプのキーの末尾（その名前は lstat で比べる）
@@ -48,6 +48,10 @@ class Inputs:
     usage: Optional[UsageCache] = None
     launch: dict[str, LaunchCache] = field(default_factory=dict)
     names: tuple[str, ...] = ()
+    # 候補を読んだ回の登録済みアカウントの名前（再登録が要るものも含む）と、使用率を取りにいく名前と世代。取得の対象は起動の候補と
+    # 分け、再登録が要らなければ外した間の名前と起動の前の確かめに外れた名前も取る（受け入れ条件 7 は登録済みのアカウントの数だけ取る）
+    registered: tuple[str, ...] = ()
+    fetch: dict[str, str] = field(default_factory=dict)
     # 従量の接続の替え先の判定（名前 → キャッシュ。`account_choice.fallbacks` の `Probe`）と、この続きで認証に失敗した接続先
     fallback: dict[str, LaunchCache] = field(default_factory=dict)
     tried: frozenset[str] = frozenset()
@@ -60,8 +64,10 @@ class Inputs:
         """起動できる従量の接続（キャッシュの理由が None で `tried` に無いもの。`metered` の順）。"""
         return [n for n, c in self.fallback.items() if c.result is None and n not in self.tried]
 
-    def excluded(self, name: str) -> Optional[str]:
+    def excluded(self, name: str, rows: Optional[Sequence[account_decide.Usage]] = None) -> Optional[str]:
         """試す前に外す理由の符号（候補に無ければキャッシュの理由か `unusable`、上限なら `limited`）。外さなければ None。
+
+        `rows` を渡せば、上限をその行（今回の取得の結果。#5215）で判定し、行に無い名前は上限として外さない。
 
         従量の接続は、設定が無いか検証に外れれば `metered_unavailable`、`tried` にあれば `tried`（上限の観測は当てない）。
         API キー（`key:<名前>`）は、復帰先に無い（登録簿に無い・使い方が `off`）なら `key_missing`、ほかは従量の接続と同じ。
@@ -74,13 +80,14 @@ class Inputs:
         if name not in self.candidates():
             cached = self.launch.get(name)
             return cached.result if cached is not None and cached.result else "unusable"
-        rows = self.usage.rows if self.usage is not None else []
+        if rows is None:
+            rows = self.usage.rows if self.usage is not None else []
         return "limited" if any(u.name == name and u.limited for u in rows) else None
 
 
 def _stat(key: str) -> Optional[tuple]:
     lstat = key.endswith(LSTAT)
-    return account_dir.stat_stamp(key[: -len(LSTAT)] if lstat else key, lstat)  # 作る側と同じ形で比べる
+    return account_effective.stat_stamp(key[: -len(LSTAT)] if lstat else key, lstat)  # 作る側と同じ形で比べる
 
 
 def stamp(path: Path) -> Optional[tuple]:
@@ -113,6 +120,8 @@ class Reader:
         self.inputs = Inputs()
         self.tried: set[str] = set()  # この続きで認証に失敗した接続先（ラッパーの `Wrapper.tried` と同じ集合）
         self._accs: Optional[tuple[tuple, dict[str, reg.Account]]] = None  # 登録簿のスタンプと読んだ登録
+        # 登録簿と認証ファイルのスタンプと、名前ごとのリフレッシュトークンで更新できる最後の時刻（トークンそのものは覚えない）
+        self._ends: Optional[tuple[tuple, dict[str, Optional[float]]]] = None
         self._held: Optional[tuple[tuple, dict[str, float]]] = None  # 外した間の記録のスタンプと世代と、終わりの時刻
         # 従量の接続の設定のスタンプ（保存した設定の `metered.json`。環境変数の設定は起動の間に変わらないので空）と、そのときの判定と、
         # 判定のときに `claude` を解決した `PATH` と実パスの組（未検出は None。関所のバージョンに依る候補が無く解決しなければ空）と、
@@ -127,12 +136,24 @@ class Reader:
         """替え先の判定に使う親の環境。起動先の根が分かれば、実際の子と同じく `PATH` を `with_launched_ndf` でそろえる。"""
         return self.environ if self.launched_root is None else session_env.with_launched_ndf(self.environ, self.launched_root)
 
-    def _registered(self) -> dict[str, reg.Account]:
+    def _loaded(self) -> dict[str, reg.Account]:
         """登録済みアカウント。登録簿のディレクトリ・各登録のディレクトリと `account.json` のスタンプが同じなら読み直さない。"""
         stamp = self._registry_stamp()
         if self._accs is None or self._accs[0] != stamp:
-            self._accs = (stamp, account_choice.registered(self.store))
+            self._accs = (stamp, account_choice.loaded(self.store))
         return self._accs[1]
+
+    def _registered(self, accs: dict[str, reg.Account], now: float) -> dict[str, reg.Account]:
+        """`accs`（同じ見回りの `_loaded`）に、再登録が要るか（リフレッシュトークンの期限）を `now` で当てる（#5215）。
+
+        期限は登録簿と認証ファイルのスタンプが同じなら読み直さない。判定は、ファイルが同じでも呼ぶたびに `now` で行う。
+        認証ファイルの `stat` は候補を読むときだけ打ち、使用率だけを読む見回りでは打たない。保留のファイルの出し入れは
+        各登録のディレクトリのスタンプ（`_accs` のキー）が変わるので読み直す。
+        """
+        key = (self._accs[0] if self._accs is not None else None, tuple(_stat(str(self.store / n / reg.CRED_FILE)) for n in accs))
+        if self._ends is None or self._ends[0] != key:
+            self._ends = (key, account_choice.refresh_ends(self.store, accs, self.environ))
+        return account_choice.relogin_judged(accs, self._ends[1], now)
 
     def _registry_stamp(self) -> tuple:
         base = _stat(str(self.store))
@@ -150,13 +171,9 @@ class Reader:
             self._held = (key, accounts.held(self.state_dir, -math.inf, generations))
         return {n: until for n, until in self._held[1].items() if until > now}
 
-    def generations(self) -> dict[str, str]:
-        """登録済みアカウントの名前と今の登録の世代（登録簿のスタンプが同じなら読み直さない）。"""
-        return {n: a.generation for n, a in self._registered().items()}
-
     def recheck(self, name: str) -> Optional[str]:
         """1 つの名前へ `ready` を打ち直してキャッシュを置き換え、理由の符号（起動できれば None）を返す（子を止める直前の確かめ）。"""
-        acc = self._registered().get(name)
+        acc = self._loaded().get(name)
         if acc is None:
             return "unusable"
         got = self._probe(acc, None)
@@ -172,18 +189,22 @@ class Reader:
     def read(self, now: float, need_candidates: bool) -> Inputs:
         """使用率のキャッシュはスタンプが同じで `now < valid_until` なら使い、違えば使用率だけを読み直す（`ready` を打たない）。
 
-        登録と外した間はスタンプが変わったときだけ読み直し、同じ見回りの登録を候補の判定にも使う。起動できるかのキャッシュは、
-        `need_candidates` が真のときだけ名前ごとにスタンプを比べ、変わった名前にだけ `ready` を打ち直す。
+        登録と外した間はスタンプが変わったときだけ読み直し、同じ見回りの登録を候補の判定と取得の対象（`Inputs.fetch`）にも使う。
+        再登録が要るかの判定（認証ファイルの期限）と起動できるかのキャッシュは、`need_candidates` が真のときだけ行い、
+        起動できるかは名前ごとにスタンプを比べ、変わった名前にだけ `ready` を打ち直す。
         """
-        accs = self._registered()
-        generations = {n: a.generation for n, a in accs.items()}
+        loaded = self._loaded()
+        generations = {n: a.generation for n, a in loaded.items()}
         stamp = tuple((str(p), _stat(str(p))) for p in _usage_sources(self.state_dir, self.store, generations))
         old = self.inputs.usage
         if old is None or old.stamp != stamp or now >= old.valid_until:
             self.inputs.usage = _usage(self.state_dir, self.store, now, generations, stamp)
         if need_candidates:
+            accs = self._registered(loaded, now)
             held = self._held_until(generations, now)
             usable = {n: a for n, a in accs.items() if not a.needs_relogin and n not in held}
+            self.inputs.registered = tuple(accs)
+            self.inputs.fetch = {n: a.generation for n, a in accs.items() if not a.needs_relogin}
             self.inputs.names = tuple(usable)
             self.inputs.launch = {n: self._probe(a, self.inputs.launch.get(n)) for n, a in usable.items()}
             self.inputs.fallback = self._fallbacks(self.inputs.fallback)
