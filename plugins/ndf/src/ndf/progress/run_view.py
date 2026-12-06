@@ -362,14 +362,16 @@ class StageAnswers:
 def released_answer(answers: StageAnswers) -> Optional[Recorded]:
     """リリース承認ゲートへの最後の回答がオーガナイザーの承認で、次の事象が値を書いていれば、その記録済みの値（#4513）。
 
-    値は `product_version` と、同じ事象に書いた `delivery`・`release_store`（無ければ None）。ほかは None。
+    値は `product_version` と、同じ事象に書いた `delivery`・`release_store`・`release_bundle`（まとめの PR で入ったとき。#5119。
+    無ければ None）。ほかは None。
     """
     q = _released_payload(answers)
     if q is None:
         return None
     outputs = result.outputs_of(q)
     store_kind = q.get("release_store")
-    return recorded_of(outputs.get(PRODUCT_VERSION), outputs.get(DELIVERY), store_kind if isinstance(store_kind, str) else None)
+    kind = store_kind if isinstance(store_kind, str) else None
+    return recorded_of(outputs.get(PRODUCT_VERSION), outputs.get(DELIVERY), kind, outputs.get(RELEASE_BUNDLE))
 
 
 def released_bundle(answers: StageAnswers) -> Optional[str]:

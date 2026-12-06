@@ -161,24 +161,33 @@ def test_close_plan_accepts_every_pace_of_the_context_schema(
 
 
 @pytest.mark.parametrize(
-    ("context", "extra", "record", "bundle"),
+    ("context", "bundle"),
     [
-        ({"pr": 30, "release_bundle": "900"}, [], "0", 900),  # まとめの PR で入った: 記録なしで、まとめの PR を返す
-        ({"pr": 30, "release_bundle": "900"}, ["--record-pr", "12"], "12", 900),  # 明示の番号が先に効く
-        ({"pr": 30, "release_bundle": "900", "release_pr": "41"}, [], "{queue_record}", None),  # リリースの PR があれば記録を探す
-        ({"pr": 30}, [], "{queue_record}", None),  # まとめでない
+        ({"pr": 30, "release_bundle": "900"}, 900),  # まとめの PR で入った
+        ({"pr": 30, "release_bundle": "900", "release_pr": "41"}, None),  # リリース記録の PR があればまとめとして扱わない
+        ({"pr": 30}, None),  # まとめでない
     ],
 )
 def test_5119_close_plan_reads_the_bundle_from_the_context(
-    loop: Callable[..., dict], monkeypatch: pytest.MonkeyPatch, context: dict, extra: list[str], record: str, bundle: Any
+    loop: Callable[..., dict], monkeypatch: pytest.MonkeyPatch, context: dict, bundle: Any
 ) -> None:
-    """--machine の文脈から、まとめの PR で入ったリリースかを決める。リリース後テストは並びに残る（決定 5）。"""
+    """--machine の文脈から、まとめの PR の番号を読んで metrics の bundle に渡す（閉じる順と記録番号の判定は test_loop_sprint_decide）。"""
     seen: list[str] = []
     monkeypatch.setattr(loop_cli.command, "read_own_current", lambda cwd, machine_id: seen.append(machine_id) or machine_id)
     monkeypatch.setattr(loop_cli.command, "machine_context", lambda current: context)
-    got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "m1", *extra)
-    assert seen == ["m1"] and got["metrics"]["record_pr"] == record and got["metrics"].get("bundle") == bundle
-    assert "release-verification" in got["items"][0]["steps"]
+    got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "m1")
+    assert seen == ["m1"] and got["metrics"].get("bundle") == bundle
+
+
+@pytest.mark.parametrize("raw", ["0", "abc", "-3", "1.5"])
+def test_5119_close_plan_stops_on_a_bundle_that_is_not_a_positive_pr_number(
+    loop: Callable[..., dict], monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    """文脈の release_bundle が正の PR 番号でなければ、番号に変えずに停止の結果を返す（r1-13）。"""
+    monkeypatch.setattr(loop_cli.command, "read_own_current", lambda cwd, machine_id: machine_id)
+    monkeypatch.setattr(loop_cli.command, "machine_context", lambda current: {"pr": 30, "release_bundle": raw})
+    got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "m1")
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "precondition"
 
 
 def test_5119_close_plan_stops_when_the_machine_is_unreadable(loop: Callable[..., dict]) -> None:

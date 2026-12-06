@@ -221,6 +221,53 @@ def test_5119_reaches_asks_whether_the_commit_contains_the_other():
     assert real.hub.compared == [("saved-head", "merge-commit")]
 
 
+def test_5119_reaches_is_false_for_a_commit_github_does_not_have_and_fails_on_other_errors():
+    from ndf.adapters import github
+
+    class _Hub:
+        def __init__(self, status):
+            self.status = status
+
+        def compare_contains(self, base, head):
+            raise github.GitHubError("読めない", status=self.status)
+
+    real = object.__new__(release_ports._Real)
+    # 失われたコミット（404）は辿れない。認証や一時障害は打ち直す失敗のまま（r1-9）
+    real.hub = _Hub(404)
+    assert real.reaches("merge-commit", "lost-head") is False
+    real.hub = _Hub(401)
+    with pytest.raises(release_ports.ra.PortError):
+        real.reaches("merge-commit", "saved-head")
+
+
+def test_5119_pull_heads_reads_only_the_heads_with_the_per_query_limit():
+    """質問の間に HEAD を照らす観測と記録の前の判定は、本番ブランチとの比較（`landed`）を読まず、上限 `github.pull-heads-per-query` で照会する（r1-6）。"""
+
+    class _Hub:
+        def __init__(self):
+            self.asked = []
+
+        def nodes(self, numbers, node, fields, batch):
+            self.asked.append((tuple(numbers), node, batch))
+            return {
+                10: {"number": 10, "state": "OPEN", "merged": False, "headRefOid": "h1", "headRefName": "b", "baseRefName": "main"},
+                11: {
+                    "number": 11, "state": "MERGED", "merged": True, "headRefOid": "h2", "headRefName": "b", "baseRefName": "main",
+                    "mergeCommit": {"oid": "m2"},
+                },
+                12: {},
+            }  # fmt: skip
+
+        def compare_contains(self, base, head):
+            raise AssertionError("比較の照会は打たない")
+
+    real = object.__new__(release_ports._Real)
+    real.hub = _Hub()
+    got = real.pull_heads([10, 11, 12])
+    assert real.hub.asked == [((10, 11, 12), "pullRequest", "github.pull-heads-per-query")]
+    assert got == {10: {"state": "open", "head": "h1"}, 11: {"state": "merged", "head": "h2", "merge_commit": "m2"}, 12: None}
+
+
 def test_5119_the_version_of_a_landed_bundle_pr_is_read_from_the_landed_outputs(monkeypatch):
     real = object.__new__(release_ports._Real)
     real.root = "/r"
@@ -237,9 +284,9 @@ def test_5119_the_version_of_a_landed_bundle_pr_is_read_from_the_landed_outputs(
     monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: {"version": "1.2.3", "included": [5], "holders": [5]})
     with pytest.raises(release_ports.ra.PortError):
         real.bundle_version(901)
+    # 本番へ入っていない（人が閉じた PR など）なら None
     monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: None)
-    with pytest.raises(release_ports.ra.PortError):
-        real.bundle_version(901)
+    assert real.bundle_version(901) is None
 
 
 def test_5119_made_by_reads_the_assembled_notices_of_the_successful_jobs():

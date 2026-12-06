@@ -223,6 +223,8 @@ class Assemble:
 # 片付けの前）。質問の間も観測のたびに、まとめたスプリントの PR の HEAD を照らす（#5119 の I6）
 PHASE_READY, PHASE_ANSWERED, PHASE_SETTLING = "ready", "answered", "settling"
 SETTLE_PHASES = (PHASE_READY, PHASE_ANSWERED, PHASE_SETTLING)
+# 写しの `release` の、質問の間（`ready`）に HEAD を照らす PR（開始の記録の `prs`）がある世代かのキー。無ければ `Settle` を出さない
+WATCHED = "watched"
 
 
 @dataclass(frozen=True)

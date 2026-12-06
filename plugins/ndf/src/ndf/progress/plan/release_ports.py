@@ -33,7 +33,7 @@ from ruamel.yaml.error import YAMLError
 from ndf import cli as top
 from ndf import contracts
 from ndf.adapters import git, github, github_queue
-from ndf.adapters.github_pulls import Pull, head_in_repo
+from ndf.adapters.github_pulls import PIN_FIELDS, Pull, head_in_repo, pin_pull_of
 from ndf.contracts import causes, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, places, route
 from ndf.core.plan import assemble_decide, records, runner
@@ -203,12 +203,20 @@ def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]
     return {"version": got["version"], "release": min(included)}
 
 
-def landed_bundle_version(root: Path, repo: str, number: int) -> str:
-    """マージしたまとめの PR `number` が入ったコミットの、代表の単位のバージョン。入っていなければ `PortError`。"""
+def landed_bundle_version(root: Path, repo: str, number: int) -> Optional[str]:
+    """本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン。本番へ入っていなければ None（人が閉じた PR など）。
+    まとめの PR として読めなければ `PortError`。"""
     got = _landed_outputs(root, repo, number)
-    if got is None or not got.get("bundle"):
+    if got is None:
+        return None
+    if not got.get("bundle"):
         raise ra.PortError(f"まとめの PR #{number} が入ったコミットのバージョンを読めない")
     return str(got["version"])
+
+
+def _head_nodes(hub: github.GitHub, numbers: Sequence[int]) -> dict[int, dict]:
+    """PR の HEAD を読む項目（`PIN_FIELDS`）を、上限 `github.pull-heads-per-query` 件ずつの GraphQL の照会で読む。"""
+    return hub.nodes(numbers, "pullRequest", PIN_FIELDS, "github.pull-heads-per-query")
 
 
 def _now() -> str:
@@ -397,6 +405,21 @@ class _Real:
             got = self.hub.pulls(numbers)
             return {n: None if p is None else self._pull_state(p) for n, p in got.items()}
 
+    def pull_heads(self, numbers: Sequence[int]) -> dict[int, Optional[dict[str, Any]]]:
+        """番号ごとの PR の `state`・`head`（マージ済みなら `merge_commit` も）。無い番号は None。
+
+        質問の間に HEAD を照らす観測（I6）と記録の前の判定（I7）が読む。組み立て向けの `landed`（本番ブランチとの比較）は読まない。GraphQL の照会を
+        `github.pull-heads-per-query` 件ずつ打ち、REST の個別照会へは切り替えない（失敗は `PortError`。次の観測で打ち直す）。"""
+        with _github_failure("スプリントの PR の HEAD を読めない"):
+            raw = _head_nodes(self.hub, numbers)
+        return {n: self._head_state(pin_pull_of(v)) if v else None for n, v in raw.items()}
+
+    @staticmethod
+    def _head_state(p: Pull) -> dict[str, Any]:
+        if not p.merged:
+            return {"state": p.state, "head": p.head_sha}
+        return {"state": ra.PR_MERGED, "head": p.head_sha, "merge_commit": p.merge_sha}
+
     def _pull_state(self, p: Pull) -> dict[str, Any]:
         if not p.merged:
             return {"state": p.state, "head": p.head_sha}
@@ -430,16 +453,28 @@ class _Real:
                 and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
             ):
                 left.append(f"作業場所 {where}")
+        if not self._drop_local_branch(branch, published):
+            left.append(f"ローカルのブランチ {branch}")
+        return f"未 push か未コミットがあり得るので残した: {'・'.join(left)}" if left else ""
+
+    def _drop_local_branch(self, branch: str, published: Sequence[str]) -> bool:
+        """ローカルのブランチを、確かめた先頭のときだけ消す。無いか消せたら真、残したら偽。
+
+        強制削除（`branch -D`）は使わない。確かめた後に先頭が未公開のコミットへ進んでも消さないよう、確かめた先頭を条件にした
+        `update-ref -d` で消す。どこかの作業場所がチェックアウトしているブランチは消さずに残す（承認を経ない片付けで人の作業を消さない）。
+        """
         ref = f"refs/heads/{branch}"
+        repo = git.Git(self.root)
         try:
-            held = git.Git(self.root).commit_or_none(ref)
+            held = repo.commit_or_none(ref)
+            if held is None:
+                return True
+            checked_out = any(w.branch == branch for w in repo.worktrees())
         except git.GitError as exc:
             raise ra.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
-        if held is not None:
-            # `branch -D` は、どこかの作業場所がチェックアウトしているブランチを断る
-            if not (self._published(self.root, ref, published) and _run(["git", "branch", "-D", "--", branch], self.root).returncode == 0):
-                left.append(f"ローカルのブランチ {branch}")
-        return f"未 push か未コミットがあり得るので残した: {'・'.join(left)}" if left else ""
+        if checked_out or not self._published(self.root, held, published):
+            return False
+        return _run(["git", "update-ref", "-d", ref, held], self.root).returncode == 0
 
     def pushed_head(self, branch: str) -> Optional[str]:
         """書き足しの作業場所（`.worktrees/<branch>`）の HEAD のうち、リモートのブランチに含まれるもの。無ければ None。"""
@@ -459,12 +494,19 @@ class _Real:
         return landed_record(self.root, self.hub.repo, number)
 
     def reaches(self, commit: str, of: str) -> bool:
-        """コミット `commit` からコミット `of` へ辿れるか。GitHub の比較（`of` を起点にした比較の状態が `ahead` か `identical`）。"""
-        with _github_failure(f"コミット {commit} が {of} を含むかを比べられない"):
-            return self.hub.compare_contains(of, commit)
+        """コミット `commit` からコミット `of` へ辿れるか。GitHub の比較（`of` を起点にした比較の状態が `ahead` か `identical`）。
 
-    def bundle_version(self, number: int) -> str:
-        """まとめの PR `number` が本番へ入ったコミットの、代表の単位のバージョン。自分のサブコマンド `records --landed` が読む。"""
+        GitHub に無いコミット（比較が 404。force push で失われた HEAD など）は辿れないとして偽。ほかの失敗（認証・一時障害）は `PortError`。"""
+        try:
+            return self.hub.compare_contains(of, commit)
+        except github.GitHubError as exc:
+            if exc.status == HTTPStatus.NOT_FOUND:
+                return False
+            raise ra.PortError(f"コミット {commit} が {of} を含むかを比べられない: {exc}") from None
+
+    def bundle_version(self, number: int) -> Optional[str]:
+        """まとめの PR `number` が本番へ入ったコミットの、代表の単位のバージョン。入っていなければ None。
+        自分のサブコマンド `records --landed` が読む（`strict` の squash で閉じて入れた PR も読む）。"""
         return landed_bundle_version(self.root, self.hub.repo, number)
 
     def current_strategy(self) -> branch_strategy.Strategy:
@@ -498,6 +540,7 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         parent=real.parent,
         pull=real.pull,
         pulls=real.pulls,
+        pull_heads=real.pull_heads,
         close_pull=real.close_pull,
         branch_head=real.branch_head,
         delete_branch=real.delete_branch,

@@ -661,9 +661,10 @@ def _records_landed(args: argparse.Namespace) -> dict:
     strategy = _strategy(args)
     pull = (hub := _hub(args)).pull(args.pr)
     if branch_strategy.bundle_numbers(pull.head_ref) is not None:
-        return bundle_landed.result_of(TOOL, Path(args.root), strategy, hub.repo, pull, "not_applicable")
+        return bundle_landed.result_of(TOOL, Path(args.root), strategy, hub, pull)
     formats = names_decide.formats_of(strategy.section["release"])
-    version, included, holders = record.release_holders(hub, args.pr, strategy.production, formats)
+    # 種別の判定で読んだ PR を渡し、同じ PR を読み直さない
+    version, included, holders = record.release_holders(hub, args.pr, strategy.production, formats, pull)
     outputs = {"version": version, "included": list(included), "holders": list(holders)}
     detail = f"#{args.pr} の含めた PR {len(included)} 本のうち {len(holders)} 本が v{version} のリリース記録を持つ"
     return result.result(TOOL, result.OK, detail, outputs=outputs)

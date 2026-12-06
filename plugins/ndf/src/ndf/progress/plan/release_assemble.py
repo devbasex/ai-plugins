@@ -23,7 +23,7 @@ from ndf.progress import command, lane, model, store
 from ndf.progress.lane.types import DISPATCH_ASSEMBLE, RELEASE_STUCK
 from ndf.progress import plan as table
 from ndf.progress.plan import RELEASE_KIND, RELEASE_LEVELS, RELEASE_READY, RELEASED
-from ndf.progress.plan.run_acts import ASSEMBLE_PHASES, SETTLE_PHASES
+from ndf.progress.plan.run_acts import ASSEMBLE_PHASES, SETTLE_PHASES, WATCHED
 
 # スナップショットの `release.phase` の語
 NONE, ASSEMBLING = ASSEMBLE_PHASES
@@ -80,7 +80,7 @@ def phase(view: lane.PlanView) -> dict[str, Any]:
     """計画の記録から、スナップショットの `release`（`phase`・`batch`・`ready`）を作る。
 
     `batch` は、`none` のときだけ組み立ての対象（`targets`）で、ほかは最後の開始の記録の並び。`ready` は開いた
-    `release_ready` のキー（止まりでは中身の `ready`）。
+    `release_ready` のキー（止まりでは中身の `ready`）。`ready` の進みだけ、質問の間に HEAD を照らす PR がある世代か（`watched`）を持つ。
     """
     started = view.assemblies[-1] if view.assemblies else None
     batch = list(started["batch"]) if started is not None else []
@@ -90,7 +90,9 @@ def phase(view: lane.PlanView) -> dict[str, Any]:
         return _phase(LEFTOVER, batch, left.body.get("ready"))
     if (ready := _open_of(view, RELEASE_READY)) is not None:
         if ready.answer is None:
-            return _phase(READY, batch, ready.key)
+            # 質問の間に照らす PR（開始の記録の `prs`）がある世代か。無ければ観測は外へ接続しない（#5119 の I6）
+            pinned = next((a.get("prs") for a in view.assemblies if a["generation"] == ready.body.get("generation")), None)
+            return {**_phase(READY, batch, ready.key), WATCHED: bool(pinned)}
         done = all(view.requests[k].release is not None for k in batch if k in view.requests)
         return _phase(SETTLING if done else ANSWERED, batch, ready.key)
     if started is not None:
@@ -190,7 +192,7 @@ def next_settle(seen: Mapping[str, Any]) -> str:
     `seen` の項目: `open`（`release_ready` が開いている）・`answer`（回答の語。記録が無ければ None）・`dispatched`
     （有効な `release_dispatched` がある）・`landed`（承認の対象の PR が本番へ入り、結果の記録の材料がそろった。版上げの PR ではリリース
     記録がそろったこと、まとめの PR では PR が入ったこと）・`runs_done`（起動した実行が一覧にあり、すべて終わった）・`to_record`
-    （`release_recorded` の無いリクエストがある）・`moved`（まとめたスプリントの PR の HEAD が保存した `heads` と違うリクエストと理由。
+    （`release_recorded` の無いリクエストがある）・`entered`（承認の対象の PR がマージ済み。記録がそろったかとは別）・`moved`（まとめたスプリントの PR の HEAD が保存した `heads` と違うリクエストと理由。
     無ければ空）。
     HEAD が動いたときは、質問の間と、マージを起動する前の承認の後だけ質問を取り下げる（I6）。マージを起動した後と、本番へ入った後は
     取り下げない（入れた分の結果は記録の前の判定が決める）。回答の記録が無い間は、マージへも記録へも進まない（I10）。
@@ -208,7 +210,8 @@ def next_settle(seen: Mapping[str, Any]) -> str:
     else:
         return "close" if answer == APPROVED else "cleanup"
     if not seen["dispatched"]:
-        return "merge"
+        # 入った後に起動の記録が無い（起動の直後に中断した）ときは、起動し直さずに記録がそろうのを待つ
+        return "wait" if seen.get("entered") else "merge"
     return "stuck" if seen["runs_done"] else "wait"
 
 
@@ -267,6 +270,8 @@ class Ports(NamedTuple):
     - `pulls(numbers)`: 番号ごとの PR の `state` と `head`（`pull` と同じ形。無い番号は None）。マージ済みの PR は、マージコミットが
       本番ブランチの先頭から辿れるかの `landed` も持つ。GraphQL の一括照会（`GitHub.nodes`）で
       まとめて読む。起動の前と組み直しの前にスプリントの PR を照らすので、PR の数だけ REST を打たない（CD が渡された PR を確かめるときも同じ一括照会を使う）
+    - `pull_heads(numbers)`: 番号ごとの PR の `state`・`head`（マージ済みなら `merge_commit` も。無い番号は None）。`landed` を読まず、
+      GraphQL の照会 1 回に並べる数の上限は `github.pull-heads-per-query`。質問の間に HEAD を照らす観測（I6）と記録の前の判定（I7）が読む
     - `close_pull(number)`: PR を閉じる
     - `branch_head(branch)`: リモートのブランチの先頭のコミット。ブランチが無ければ None
     - `delete_branch(branch, commit)`: 先頭が `commit` のときだけリモートのブランチを削除する。断られたら偽
@@ -280,7 +285,7 @@ class Ports(NamedTuple):
     - `reaches(commit, of)`: コミット `commit` から、コミット `of` へ辿れるか（`of` が `commit` の祖先か同じコミット）。反映のコミットから
       スプリントの PR の HEAD に辿れるかの判定（I7）に使う
     - `bundle_version(number)`: 本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン（版上げの PR と違い、
-      リリース記録を持たないので、保存先から読む）
+      リリース記録を持たないので、保存先から読む）。`strict` の squash で閉じて入れた PR も読む。本番へ入っていなければ None
     """
 
     dispatch: Callable[[Mapping[str, Any]], str]
@@ -294,6 +299,7 @@ class Ports(NamedTuple):
     parent: Callable[[str], Optional[str]]
     pull: Callable[[int], Optional[Mapping[str, Any]]]
     pulls: Callable[[Sequence[int]], Mapping[int, Optional[Mapping[str, Any]]]]
+    pull_heads: Callable[[Sequence[int]], Mapping[int, Optional[Mapping[str, Any]]]]
     close_pull: Callable[[int], None]
     branch_head: Callable[[str], Optional[str]]
     delete_branch: Callable[[str, str], bool]
@@ -303,7 +309,7 @@ class Ports(NamedTuple):
     strategy: Callable[[], Optional[branch_strategy.Strategy]]
     workflow_inputs: Callable[[], frozenset[str]]
     reaches: Callable[[str, str], bool]
-    bundle_version: Callable[[int], str]
+    bundle_version: Callable[[int], Optional[str]]
 
 
 class Bundle(NamedTuple):

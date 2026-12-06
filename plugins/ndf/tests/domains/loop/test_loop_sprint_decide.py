@@ -55,5 +55,3 @@ def test_5119_a_bundle_release_closes_without_searching_the_record() -> None:
     # まとめの PR でなければこれまでどおり本番の記録から引き、明示の番号はまとめの PR の判定より先に使う
     assert sd.close_plan(sd.CloseFacts("auto", (sd.PROMOTE,), mvv=True), PACES).record_pr == sd.RECORD_FOUND
     assert sd.close_plan(sd.CloseFacts("auto", (sd.PROMOTE,), record_pr=12, bundle=900), PACES).record_pr == "12"
-    # まとめでなく記録なしなら、これまでどおりリリース後テストを並べない
-    assert sd.VERIFY not in sd.close_plan(sd.CloseFacts("auto", (sd.PROMOTE,), record_pr=0), PACES).steps

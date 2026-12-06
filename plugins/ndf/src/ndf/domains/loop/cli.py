@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -164,11 +165,17 @@ def _get(a: argparse.Namespace) -> dict[str, Any]:
 
 def machine_bundle(cwd: Path, machine_id: Optional[str]) -> Optional[int]:
     """ステートマシン `machine_id` の文脈が、まとめの PR で入ったリリース（`run_view.unrecorded_release`）なら、まとめの PR の番号。
-    ID が無ければ None（文脈を読まない）。"""
+    ID が無ければ None（文脈を読まない）。番号が正の整数でなければ `model.Refused`（呼び手が停止の結果にする）。"""
     if machine_id is None:
         return None
     context = command.machine_context(command.read_own_current(cwd, machine_id))
-    return int(context[run_view.RELEASE_BUNDLE]) if run_view.unrecorded_release(context) else None
+    if not run_view.unrecorded_release(context):
+        return None
+    raw = str(context[run_view.RELEASE_BUNDLE])
+    # 文脈のスキーマと同じ形（正の整数の 10 進）だけを番号として読む。ほかの値は読めない文脈として止める
+    if not re.fullmatch(r"[1-9][0-9]*", raw):
+        raise model.Refused(f"文脈の {run_view.RELEASE_BUNDLE} {raw!r} が正の PR 番号でない")
+    return int(raw)
 
 
 def _close_plan(a: argparse.Namespace) -> dict[str, Any]:

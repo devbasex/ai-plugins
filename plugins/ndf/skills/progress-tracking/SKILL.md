@@ -380,11 +380,14 @@ ndf records close-release --pr <記録の PR> --version <値> [--unit <リリー
 
 **まとめの PR で入った実行**（`ndf loop close-plan --machine <ステートマシンの ID>` の `metrics.bundle` がある。文脈に `release_bundle`
 があり `release_pr` が無い）も、設定によらずこのセクションで閉じる。まとめの PR はリリース記録を持たないので、このセクションの「本番の PR」をまとめの PR
-（`metrics.bundle` の番号）に、値を文脈の `product_version` に読み替え、次の 2 点だけを変える。表の `release` の行は当たらない。
+（`metrics.bundle` の番号）に、値を文脈の `product_version` に読み替え、次の 3 点を変える。表の `release` の行は当たらない。
 
 - 課題は、まとめの PR に入れたこのスプリントの PR（文脈の `pr`）から、`ndf release-steps records --pr <スプリントの PR> --pr-body-only` の出力で集める
 - 条件 1 は「まとめの PR の内容が本番ブランチに入っている（マージ済み）」とする。`## リリース記録` のコメントは探さず、`段階: 本番` のリリース記録より後
   （複数回のテストの扱いと条件 3）は、まとめの PR のマージより後と読む
+- 閉じた後の確認の表の整理は、下の段落の `--release <本番の PR> --version <値>` の代わりに
+  `ndf loop acceptance prune --issue <閉じた番号>... --no-release` で行う。まとめの PR には `--release` が読む対応の記録が無く、
+  `--release` を渡すと整理が止まり、打ち直しても終わらない。`--no-release` は確認の表を Issue のコメントへ残してから本文から消す
 
 `.ndf/project.json` の `workflow.close` で外した条件は、上の「手順」の 3 と同じ扱いにする。条件を満たした課題は、
 人に問わずに上の手順 4 のとおりに閉じ（コメントの記録の URL は本番の PR。本文の受け入れ条件へ `[x]` は付けない）、

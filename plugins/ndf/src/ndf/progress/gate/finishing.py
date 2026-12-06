@@ -18,6 +18,7 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
+from ndf.contracts.worker_kinds import PRODUCT_VERSION, Recorded
 from ndf.core import merge_approval
 from ndf.progress import (
     approval_decide,
@@ -58,6 +59,7 @@ from ndf.progress.run_view import (
     RELEASE_BUNDLE,
     StageAnswers,
     no_release_disables,
+    released_answer,
     released_bundle,
     work_root,
 )
@@ -277,8 +279,10 @@ def _release_facts(a: argparse.Namespace, v: run.View, read: _StageOutput, cwd: 
     # まとめの PR で入った根拠（`release_bundle`）は、この工程のリリース承認ゲートが記録した回答からだけ取る。手で書いた出力や
     # 前の改訂の文脈の値で差し替えると、反映を確かめていないバージョンを済んだと記録できる（#5119）
     context = {k: val for k, val in {**v.context(), **read.outputs}.items() if k != RELEASE_BUNDLE}
-    if (bundle := released_bundle(StageAnswers(v, read.stage.name))) is not None:
+    answers = StageAnswers(v, read.stage.name)
+    if (bundle := released_bundle(answers)) is not None:
         context[RELEASE_BUNDLE] = bundle
+        _same_bundle_version(a.stage, read.outputs, released_answer(answers))
     record_pr = a.record_pr if a.record_pr is not None else delivery_check.default_record_pr(context)
     asked = delivery_check.Asked(record_pr, a.no_release, delivery_check.stage_reopened_time(v, a.stage))
     got = delivery_check.check(shared_hub(cwd), cwd, context, asked, reader)
@@ -290,6 +294,21 @@ def _release_facts(a: argparse.Namespace, v: run.View, read: _StageOutput, cwd: 
     if got.cd_result is not None:
         facts["cd_result"] = got.cd_result
     return facts
+
+
+def _same_bundle_version(stage: str, outputs: Mapping[str, Any], recorded: Optional[Recorded]) -> None:
+    """まとめの PR の反映を根拠に終えるとき、手で書いた `product_version` が承認ゲートの記録したバージョンと同じかを確かめる。
+
+    まとめの PR にはリリース記録が無く、確かめ（`delivery_check.check`）はバージョンを比べない。違うバージョンを完了の記録に残すと、
+    リリース後テストが反映していないバージョンを対象にするので、違えば `model.Refused`。手で書いていなければ記録の値のまま進む。"""
+    written = outputs.get(PRODUCT_VERSION)
+    if written is None:
+        return
+    if recorded is None or str(written) != recorded.version:
+        had = "無い" if recorded is None else recorded.version
+        raise model.Refused(
+            f"工程 {stage} を終えられない: 手で書いた {PRODUCT_VERSION} {written} が、まとめの PR の反映で承認ゲートが記録したバージョン（{had}）と違う"
+        )
 
 
 def _standing_answer(v: run.View, read: _StageOutput, root: Path, reader: TargetReader, facts: Mapping[str, Any]) -> Optional[model.Event]:

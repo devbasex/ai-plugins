@@ -37,6 +37,7 @@ from ndf.contracts import causes, internal, result, worker_paths
 from ndf.contracts.worker_kinds import (
     DELIVERY,
     PRODUCT_VERSION,
+    Recorded,
     kind_gaps,
     kind_values,
     released_of,
@@ -475,12 +476,15 @@ def released_outcome(work: str, saved: Mapping[str, Any], strategy: Optional[bra
     作業の出力が `product_version` と `delivery` を持ち（今は `release`）、記録済みの値があるときだけ、承認の時点の保存先の種類で
     決める。`none` ならオーガナイザーが出し終えているので、記録した届け先があれば ok、無ければ止まる。`unknown` も止まる。
     `versioned` は起動する。種類が記録に無い（この変更の前に承認されたか、外のオーガナイザーが書かなかった）ときだけ、作業の時点の設定 `strategy` で決める。
-    届け先は今の設定から選び直さない（設定は後から直せるので、過去の届け先の根拠にならない）。
+    届け先は今の設定から選び直さない（設定は後から直せるので、過去の届け先の根拠にならない）。まとめの PR で入った記録（`bundle`）は、
+    種類によらず起動しない（`_bundle_outcome`）。
     """
     outputs = work_kinds()[work]["outputs"]
     recorded = released_of(saved)
     if recorded is None or PRODUCT_VERSION not in outputs or DELIVERY not in outputs:
         return None
+    if recorded.bundle is not None:
+        return _bundle_outcome(work, recorded)
     if recorded.with_number:
         return None
     unknown = recorded.store_unknown
@@ -503,6 +507,23 @@ def released_outcome(work: str, saved: Mapping[str, Any], strategy: Optional[bra
         f"{json.dumps(manual_finish_example(recorded.version), ensure_ascii=False)}。{MANUAL_FINISH_FILL}"
         "finish は書く前に同じ確かめをし、合わなければ何も書かずに断る。書かずに形だけ確かめたいときは、"
         "代わりに ndf progress check <ID> デプロイ --output <JSONファイル> を打てる"
+    )
+    return result.stopped(TOOL, "precondition", detail)
+
+
+def _bundle_outcome(work: str, recorded: Recorded) -> dict[str, Any]:
+    """まとめの PR で本番へ入った記録の結果 JSON（#5119）。まとめの PR はリリース記録を作らないので、記録を確かめる通常のリリースの
+    worker を起動しない。承認と一緒に届け先を記録していれば、反映した時点の版数とその届け先で ok、無ければ手で終える案内で止まる。"""
+    if recorded.delivery is not None and not recorded.store_unknown:
+        out = {PRODUCT_VERSION: recorded.version, DELIVERY: dict(recorded.delivery)}
+        summary = f"作業 {work} は、まとめの PR（#{recorded.bundle}）の反映でオーガナイザーが記録した値で終えた（worker を起動しない）"
+        return result.result(TOOL, result.OK, summary, outputs=out)
+    detail = (
+        f"まとめの PR（#{recorded.bundle}）で本番へ入ったが、承認の記録に届け先が無く、このリリースの届け先を記録から確かめられない"
+        "（まとめの PR はリリース記録を作らないので、worker を起動しない）。次の操作: 実際の届け先を確かめ、次の JSON をファイルに書き、"
+        "ndf progress finish <ID> デプロイ --output <JSONファイル> --reason <理由> で工程を終える: "
+        f"{json.dumps(manual_finish_example(recorded.version), ensure_ascii=False)}。{MANUAL_FINISH_FILL}"
+        "finish は承認ゲートが記録したまとめの PR とバージョンで確かめ、合わなければ何も書かずに断る"
     )
     return result.stopped(TOOL, "precondition", detail)
 

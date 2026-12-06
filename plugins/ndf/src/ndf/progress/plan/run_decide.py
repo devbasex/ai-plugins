@@ -98,6 +98,8 @@ from ndf.progress.plan.run_acts import (
     Assemble as Assemble,
     ASSEMBLE_PHASES as ASSEMBLE_PHASES,
     SETTLE_PHASES as SETTLE_PHASES,
+    WATCHED as WATCHED,
+    PHASE_READY as PHASE_READY,
     Settle as Settle,
     Assign as Assign,
     ASSIGN_PREFIX as ASSIGN_PREFIX,
@@ -898,13 +900,15 @@ def _after_order(state: RunState, act: Order, value: Optional[dict[str, Any]], p
 def _release_act(snap: Snapshot) -> list[Assemble | Settle]:
     """写しの `release` から出すまとめたリリースの手（#4304 の決定 11）。承認の質問を出している間と回答の記録の後（`ready`・`answered`・
     `settling`）は、区切りで止めた計画を含む動いている計画で `Settle`（質問の間は、まとめた PR の HEAD が動いていないかを照らす。
-    #5119 の I6）。組み立ての前（対象がある）か組み立て中は、動いている計画で `Assemble`。
+    #5119 の I6。照らす PR が無い世代では、質問の間は出さない）。組み立ての前（対象がある）か組み立て中は、動いている計画で `Assemble`。
     止まり（`stuck`）・残ったブランチの知らせ（`leftover`）の間は何もしない（I10）。"""
     got = snap.release
     if got is None:
         return []
     if got["phase"] in SETTLE_PHASES:
-        return [Settle(got["ready"])] if snap.state in WATCHED_STATES else []
+        # 質問の間に照らす PR が無い世代は、外へ接続する手を出さない（回答の記録の後は常に出す）
+        idle = got["phase"] == PHASE_READY and not got.get(WATCHED)
+        return [Settle(got["ready"])] if snap.state in WATCHED_STATES and not idle else []
     if snap.state != RUNNING or got["phase"] not in ASSEMBLE_PHASES or not got["batch"]:
         return []
     return [Assemble(tuple(got["batch"]))]

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -102,11 +103,14 @@ class Recorded(NamedTuple):
 
     `delivery` は承認と一緒に記録した届け先（記録できなければ None）。`store` は承認を記録した時点のバージョンの保存先の種類
     （`none`・`versioned`・`unknown`。この変更の前に承認された記録と、外のオーガナイザーが種類を書かなかった記録は None）。
+    `bundle` は、版上げの PR でなくまとめの PR で本番へ入ったときのまとめの PR の番号（文脈の `release_bundle`。#5119）。
+    まとめの PR はリリース記録を作らないので、記録を確かめる通常のリリースの worker を起動しない。
     """
 
     version: str
     delivery: Optional[dict[str, Any]]
     store: Optional[str]
+    bundle: Optional[int] = None
 
     @property
     def store_unknown(self) -> bool:
@@ -120,7 +124,7 @@ class Recorded(NamedTuple):
 
 
 # values.json に記録済みの値を残すキー（`VALUES_SHAPE` に足さない。直す前の NDF が書いた values.json も読む）
-RELEASED_KEYS = ("released_version", "released_delivery", "released_store")
+RELEASED_KEYS = ("released_version", "released_delivery", "released_store", "released_bundle")
 
 
 def store_kind_of(has_version_number: Optional[bool]) -> str:
@@ -146,17 +150,21 @@ def _released_fields(value: Optional[Recorded]) -> dict[str, Any]:
         fields["released_delivery"] = dict(value.delivery)
     if value.store is not None:
         fields["released_store"] = value.store
+    if value.bundle is not None:
+        fields["released_bundle"] = value.bundle
     return fields
 
 
-def recorded_of(version: Any, delivery: Any, store: Optional[str]) -> Optional[Recorded]:
+def recorded_of(version: Any, delivery: Any, store: Optional[str], bundle: Any = None) -> Optional[Recorded]:
     """記録済みの値の識別子と届け先を確かめた `Recorded`。`version` が空白だけでない文字列でなければ None。
 
     `delivery` がオブジェクトでなければ届け先は記録されていないものとする。`store` は呼び手が確かめた種類をそのまま入れる。
+    `bundle` は正の整数（10 進の文字列を含む）のときだけまとめの PR の番号として残す。
     """
     if not (isinstance(version, str) and version.strip()):
         return None
-    return Recorded(version, dict(delivery) if isinstance(delivery, dict) else None, store)
+    number = int(bundle) if re.fullmatch(r"[1-9][0-9]*", str(bundle)) else None
+    return Recorded(version, dict(delivery) if isinstance(delivery, dict) else None, store, number)
 
 
 def released_of(held: Mapping[str, Any]) -> Optional[Recorded]:
@@ -166,7 +174,8 @@ def released_of(held: Mapping[str, Any]) -> Optional[Recorded]:
     なければ種類は記録されていないものとする（手で書き換えた値で worker の起動の判断を誤らない）。
     """
     store = held.get("released_store")
-    return recorded_of(held.get("released_version"), held.get("released_delivery"), store if store in STORE_KINDS else None)
+    kind = store if store in STORE_KINDS else None
+    return recorded_of(held.get("released_version"), held.get("released_delivery"), kind, held.get("released_bundle"))
 
 
 def write_released(state_dir: Path, value: Optional[Recorded]) -> None:

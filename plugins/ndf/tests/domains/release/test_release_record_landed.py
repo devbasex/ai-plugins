@@ -128,3 +128,18 @@ def test_5119_records_landed_does_not_read_a_bundle_pr_that_is_not_merged_to_pro
     pull = _hub().pulls[RELEASE]._replace(number=901, head_ref="release/bundle-10-11", merged=False, state="open")
     (code, out), fetched = _bundle_cli(tmp_path, monkeypatch, capsys, pull)
     assert code != 0 and out["cause"]["kind"] == "not_applicable" and fetched == []
+
+
+def test_5119_records_landed_reads_a_bundle_pr_closed_by_a_strict_squash_at_the_squash_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`strict` の squash はまとめの PR をマージ済みにせず閉じる。正規の squash のコミットがあれば、そのコミットのバージョンを読む（r1-15）。"""
+    pull = _hub().pulls[RELEASE]._replace(number=901, head_ref="release/bundle-10-11", merged=False, state="closed", merge_sha="")
+    monkeypatch.setattr(release_cli.bundle_landed.record, "closed_squash", lambda hub, production, got: got._replace(merge_sha="s" * 40))
+    (code, out), fetched = _bundle_cli(tmp_path, monkeypatch, capsys, pull)
+    assert (code, out.get("outputs")) == (0, {"version": "11.2.1", "included": [], "holders": [], "bundle": True}), out
+    assert fetched == [("origin", "s" * 40)]
+    # 正規の squash が無い（人が閉じた）なら入っていない
+    monkeypatch.setattr(release_cli.bundle_landed.record, "closed_squash", lambda hub, production, got: None)
+    (code, out), fetched = _bundle_cli(tmp_path, monkeypatch, capsys, pull)
+    assert code != 0 and out["cause"]["kind"] == "not_applicable" and fetched == []

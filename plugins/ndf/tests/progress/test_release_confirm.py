@@ -300,6 +300,19 @@ def test_5119_a_handwritten_bundle_pr_does_not_stand_for_the_release(repo, st, e
     assert out["status"] == "stopped" and "リリース記録" in out["cause"]["detail"], out
 
 
+def test_5119_a_bundle_release_is_finished_only_with_the_version_the_gate_recorded():
+    """まとめの PR の反映を根拠に手で終えるときは、手で書いたバージョンを承認ゲートの記録したバージョンと比べる（r2-1）。"""
+    from ndf.contracts.worker_kinds import Recorded
+
+    recorded = Recorded("1.0.0", None, None)
+    finishing._same_bundle_version("deploy", {"product_version": "1.0.0"}, recorded)
+    finishing._same_bundle_version("deploy", {}, recorded)
+    with pytest.raises(model.Refused, match="1.0.0"):
+        finishing._same_bundle_version("deploy", {"product_version": "9.9.9"}, recorded)
+    with pytest.raises(model.Refused):
+        finishing._same_bundle_version("deploy", {"product_version": "1.0.0"}, None)
+
+
 def test_the_record_pull_of_a_hand_finish_is_read_again_by_next(repo, st, env, capsys):
     tid = _new(capsys, repo, env, st)
     env.hub.pulls_of[30] = merge_hub.pull(30, merged=True)

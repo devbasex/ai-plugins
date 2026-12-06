@@ -551,6 +551,9 @@ def _recorded_state(tmp_path, recorded):
         (worker_kinds.Recorded("1.2.3", None, None), _strategy("plugin_json"), None),
         (worker_kinds.Recorded("1.2.3", None, None), None, None),
         (None, _strategy("none"), None),
+        # まとめの PR で入った記録はリリース記録を持たないので、版数を持つリポジトリでも通常のリリースの worker を起動しない（#5119 の r2-4）
+        (worker_kinds.Recorded("main abc1234", ROW, "versioned", 900), _strategy("plugin_json"), "ok"),
+        (worker_kinds.Recorded("main abc1234", None, "versioned", 900), _strategy("plugin_json"), "stopped"),
     ],
 )
 def test_released_outcome_follows_the_store_kind_recorded_at_the_approval(tmp_path, recorded, strategy, want):
