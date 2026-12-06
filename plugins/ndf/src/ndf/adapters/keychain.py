@@ -55,10 +55,16 @@ def service_name(config_dir: Optional[str]) -> str:
     return f"{SERVICE}-{digest[:8]}"
 
 
+def _names_item(account: str) -> bool:
+    """`account` が項目のアカウント名として使える値なら真。`account_name` が記録する値を決める規則と、読む・書く・
+    消すが受け取る値を確かめる規則は、この 1 か所だけに置く。"""
+    return account.isascii() and _ACCOUNT_OK.fullmatch(account) is not None
+
+
 def account_name(environ: Mapping[str, str]) -> str:
     """claude が使う項目のアカウント名。`USER` が無いか英数字と `._-` 以外を含めば `claude-code-user`。"""
     user = environ.get("USER")
-    return user if user is not None and user.isascii() and _ACCOUNT_OK.fullmatch(user) else FALLBACK_ACCOUNT
+    return user if user is not None and _names_item(user) else FALLBACK_ACCOUNT
 
 
 def _kind(code: int) -> str:
@@ -84,11 +90,6 @@ def _run(args: list[str], stdin: Optional[str], seconds: float) -> Result:
     if done.returncode != 0:
         return Result(_kind(done.returncode), code=done.returncode, seconds=elapsed)
     return Result("ok", value=done.stdout, code=0, seconds=elapsed)
-
-
-def _names_item(account: str) -> bool:
-    """`account` が項目のアカウント名として使える値（`account_name` が返しうる値）なら真。"""
-    return account.isascii() and _ACCOUNT_OK.fullmatch(account) is not None
 
 
 def _add_line(config_dir: str, account: str, payload: str) -> str:
