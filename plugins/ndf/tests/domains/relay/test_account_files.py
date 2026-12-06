@@ -224,6 +224,25 @@ def test_5138_apply_pending_on_macos_discards_a_stale_pending_without_reading_th
     assert mac.calls == [] and not (w["acc"] / reg.PENDING_FILE).exists()
 
 
+def test_5138_apply_pending_keeps_a_pending_that_cannot_be_read_for_now(tmp_path, mac, monkeypatch):
+    """保留を一時的に読めないときは、壊れた保留と分けて残す（まだ当てていない新しいトークンを消さない。r2-2）。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local_of(w), "g1", ("k-a", "k-r"), {"accessToken": "n-a", "refreshToken": "n-r"})
+    monkeypatch.setattr(af, "_read_fd", lambda fd: (os.close(fd), None)[1])
+    assert af.apply_pending("g1", _local_of(w), _target(w)) == "kept"
+    assert (w["acc"] / reg.PENDING_FILE).exists() and mac.calls == []
+
+
+def test_5138_check_target_protects_the_saved_metered_storage_even_when_the_env_overrides_it(tmp_path, monkeypatch):
+    """環境変数の従量の接続の設定はこのプロセスの起動先だけを決める。別のプロセスが使う保存した設定の項目も守る（r2-1）。"""
+    w = _world(tmp_path)
+    acc = str(reg.child_config_dir(w["store"], "work1"))
+    saved = reg.MeteredDecl("p", {"CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_SECURESTORAGE_CONFIG_DIR": acc}, {}, "")
+    monkeypatch.setattr(af.reg, "load_metered", lambda store: (saved, None))
+    environ = _env(w, NDF_SUPERVISE_CLAUDE_FALLBACK="CLAUDE_CODE_USE_BEDROCK=1 AWS_PROFILE=prod")
+    assert af.check_target(af.Target(w["store"], "work1", environ)) == "not_account_local"
+
+
 def test_5138_linux_login_keeps_the_pending_config_under_the_pending_dir(tmp_path, monkeypatch):
     """Linux の途中の設定ディレクトリは、作る途中のディレクトリの下（字面の正規化で symlink の直後の `..` を畳まない。r1-7）。"""
     from ndf.domains.relay import account_login

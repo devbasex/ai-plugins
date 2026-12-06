@@ -98,15 +98,17 @@ def _same_place(a: Union[str, Path], b: Union[str, Path]) -> bool:
         return False
 
 
-def _metered_storage(store: Path, environ: Mapping[str, str]) -> Optional[str]:
-    """従量の接続の子へ渡す `CLAUDE_SECURESTORAGE_CONFIG_DIR`。子の起動と同じ優先順位と検証（`reg.choose_metered`）で選ぶ。
+def _metered_storages(store: Path, environ: Mapping[str, str]) -> list[str]:
+    """従量の接続の子へ渡しうる `CLAUDE_SECURESTORAGE_CONFIG_DIR` のすべて。検証は子の起動と同じ（`reg.choose_metered`）。
 
-    環境変数 `NDF_SUPERVISE_CLAUDE_FALLBACK` があればそれだけを、無ければ保存した設定を見る。使えない設定では従量の接続の
-    子を起動しないので None。"""
-    decl = reg.choose_metered(store, environ)
-    if decl is None or isinstance(decl, str):
-        return None
-    return decl[0].get("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+    このプロセスの環境変数 `NDF_SUPERVISE_CLAUDE_FALLBACK` の設定と、保存した設定（`metered.json`）の両方を見る。環境変数は
+    このプロセスの起動先だけを決め、環境変数を持たない別のプロセスは保存した設定で従量の接続の子を起動するため。
+    使えない設定では従量の接続の子を起動しないので入れない。"""
+    out = []
+    for decl in (reg.choose_metered(store, environ), reg.choose_metered(store, {})):
+        if decl is not None and not isinstance(decl, str) and "CLAUDE_SECURESTORAGE_CONFIG_DIR" in decl[0]:
+            out.append(decl[0]["CLAUDE_SECURESTORAGE_CONFIG_DIR"])
+    return out
 
 
 def _shared_services(store: Path, environ: Mapping[str, str]) -> set[str]:
@@ -120,9 +122,7 @@ def _shared_services(store: Path, environ: Mapping[str, str]) -> set[str]:
         if key in environ:
             dirs.append(environ[key])  # 子の中では共有の側の値を `NDF_SHARED_*` が持つ
             break
-    metered = _metered_storage(store, environ)
-    if metered is not None:
-        dirs.append(metered)
+    dirs.extend(_metered_storages(store, environ))
     return {keychain.service_name(None), *(keychain.service_name(d) for d in dirs)}
 
 
@@ -228,12 +228,27 @@ def _open_fixed(d: int, name: str, want: Optional[tuple[int, int]]) -> Optional[
     return fd, st
 
 
-def _load(fd: int) -> Any:
+def _read_fd(fd: int) -> Optional[bytes]:
+    """記述子 `fd` の中身を読んで閉じる。読めなければ（一時的な I/O の失敗）None。"""
     with os.fdopen(fd, "rb") as f:
         try:
-            return json.loads(f.read().decode("utf-8"))
-        except (OSError, ValueError):  # noqa: NDF401 ファイル: 壊れた中身は呼び手が理由にする
+            return f.read()
+        except OSError:  # noqa: NDF401 ファイル: 読めないことは呼び手が理由にする（壊れた中身とは分ける）
             return None
+
+
+def _parse(raw: Optional[bytes]) -> Any:
+    """JSON として読んだ値。読めなかった・壊れていれば None。"""
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except ValueError:  # noqa: NDF401 ファイル: 壊れた中身は呼び手が理由にする
+        return None
+
+
+def _load(fd: int) -> Any:
+    return _parse(_read_fd(fd))
 
 
 def read_auth(local: Fixed, target: Target) -> Union[tuple[dict[str, Any], Seen], str]:
@@ -376,7 +391,10 @@ def _apply(d: int, generation: str, local: Fixed, target: Target) -> str:
     opened = _open_fixed(d, reg.PENDING_FILE, local.ids.get(reg.PENDING_FILE))
     if opened is None:
         return "kept"
-    pending, pst = _load(opened[0]), opened[1]
+    raw, pst = _read_fd(opened[0]), opened[1]
+    if raw is None:
+        return "kept"  # 一時的に読めない保留は、まだ当てていない新しいトークンを持ちうるので消さない
+    pending = _parse(raw)
     pending = pending if isinstance(pending, dict) else {}
     oauth = pending.get("claudeAiOauth")
     out = "none"  # 再登録・利用者のログイン・claude の更新が後なので捨てる
