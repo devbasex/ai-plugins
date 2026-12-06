@@ -10,6 +10,7 @@ from typing import Callable
 import pytest
 from ndf.domains.relay import account_dir, wrapper
 from relay_children import Patrol
+from relay_hub_fakes import hub_context
 
 
 def _hold_lock(path: Path) -> int:
@@ -48,3 +49,11 @@ def patrol(tmp_path, monkeypatch):
     for p in made:
         for child in p.spawn.made + p.spawn.children:
             child.close()
+
+
+@pytest.fixture
+def ctx(tmp_path, hold_lock):
+    """偽の tmux と時計で動くリレーハブの文脈（test_relay_hub.py・test_relay_hub_versions.py が使う）。"""
+    c = hub_context(tmp_path, hold_lock)
+    yield c
+    c.tmux.close()
