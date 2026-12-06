@@ -50,10 +50,10 @@ progress/
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | レーンの変更・追加・計画の作成と始め直しで、ロックの直後に同期する | `plan/merge_sync` | `plan` | `change_lanes`、`change_lane`、`create_plan`、`start_plan`、`add_lane`、`close_request`（名前だけ: `_add_lane`・`_init`・`start_from`・`resume_plan`） |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | 設定ファイルを前処理で読み、診断を結果の `warnings` へ載せる | `plan/merge_sync` | `cli` | `_read_merge_files`、`_warn_merge_files`（名前だけ: `_cmd_set`・`_cmd_lane_add`・`_cmd_create`） |
 | `plugins/ndf/src/ndf/progress/plan/cli_parser.py` | 変更 | `ndf lanes set` の `--touches` の説明に、一覧のファイルの重なりを数えないことを足す | なし | `cli_parser` | `parser`（`help=` だけ） |
-| `plugins/ndf/src/ndf/progress/plan/touches.py` | 変更 | 観測で一覧を同期し、一覧が変わったら全行を比べ直す | `plan/merge_sync` | `touches` | `_one_round`、`_compare_body`、`compare_overlaps`、`_compared_pairs`、`Cycle.merge_read`（欄） |
+| `plugins/ndf/src/ndf/progress/plan/touches.py` | 変更 | 観測で一覧を同期し、一覧が変わったら全行を比べ直す | `plan/merge_sync` | `touches` | `_one_round`、`_compare_body`、`compare_overlaps`、`_compared_pairs`、`Cycle.merge_source`（欄） |
 | `plugins/ndf/src/ndf/progress/plan/touches_decide.py` | 変更 | 重なりの知らせに判定の材料を載せ、一覧が変わったとき作り直す | `lane/rules` | `touches_decide` | `_overlap_notice`、`overlap_notices`、`_kept_pairs` |
 | `plugins/ndf/src/ndf/progress/plan/run_order.py` | 変更 | 既定の順序の書き込みと、外す書き込みを行う | `lane/lift`、`lane/rules` | `run_order` | `write_order`、`write_lift` |
-| `plugins/ndf/src/ndf/progress/plan/run.py` | 変更 | 外す書き込みを耐久ステップにし、手の表へ載せる | `plan/run_order` | `run` | `lift_order`、`snapshot_of`（写しの `lifts` を求める） |
+| `plugins/ndf/src/ndf/progress/plan/run.py` | 変更 | 外す書き込みを耐久ステップにし、手の表へ載せる | `plan/run_order`、`lane/lift` | `run` | `lift_order`、`snapshot_of`（写しの `lifts` を `lift.lift_candidates` で求める） |
 | `plugins/ndf/src/ndf/progress/plan/run_acts.py` | 変更 | 手 `Lift` を足す | なし | `run_acts` | `Lift`（型。関数は無い） |
 | `plugins/ndf/src/ndf/progress/plan/run_decide.py` | 変更 | 観測の後に `Lift` を出し、結果を受ける | `plan/run_acts` | `run_decide` | `_lifts`、`_after_lift` |
 | `plugins/ndf/src/ndf/progress/plan/run_snapshot.py` | 変更 | 写しに「外す候補があり得るか」を足す | なし | `run_snapshot` | `Snapshot.lifts`（欄だけ） |
@@ -67,7 +67,7 @@ progress/
 
 満たす決定: 決定 1・決定 2・決定 3、受け入れ条件 1・8・9・10
 
-分け方の理由: 設定ファイルを読む処理（`read_merge_files`）と、計画の記録へ書く処理（`sync_merge_files`）を分ける。読む処理は DB のトランザクションの外で済ませ（ファイルの読み込みの間にロックを持たない）、書く処理だけをロックの下に置くためである。読んだ結果は `MergeFilesRead` の値にして渡す。これは、リリースの回答の前処理 `_read_delivered` が設定を先に読んで引数の名前空間へ置く前例（`plan/cli.py`）と同じ形である。
+分け方の理由: 設定ファイルを読む処理（`read_merge_files`）と、計画の記録へ書く処理（`sync_merge_files`）を分ける。読む処理は DB のトランザクションの外で済ませ（ファイルの読み込みの間にロックを持たない）、書く処理だけをロックの下に置くためである。読んだ結果は `MergeFilesRead` の値にし、入れ物 `MergeSource` に入れて渡す。これは、リリースの回答の前処理 `_read_delivered` が設定を先に読んで引数の名前空間へ置く前例（`plan/cli.py`）と同じ形である。
 
 ### 関数の仕様
 
@@ -76,25 +76,26 @@ progress/
 | `build_merge_files` | `lane/merge_files.py` | 新設 | `(lines: Sequence[str]) -> MergeFiles` | gitignore の書式の行から一覧を作る。否定のパターン（`!` で始まる行）の有無を持つ |
 | `MergeFiles.matches` | `lane/merge_files.py` | 新設 | `(self, path: str) -> bool` | パスが一覧に当たるか。一覧が空なら偽 |
 | `read_merge_files` | `plan/merge_sync.py` | 新設 | `(cwd: Path) -> MergeFilesRead` | 計画のリポジトリの主の作業ディレクトリの `.ndf/project.json` から、一覧と診断を求める。例外を出さない |
-| `sync_merge_files` | `plan/merge_sync.py` | 新設 | `(conn: sa.Connection, pid: str, read: MergeFilesRead, actor: str) -> MergeFilesRead` | 設定ファイルが `read` の後に変わっていれば読み直し、記録の最後の（一覧, 診断）と違うときだけ `merge_files_set` を追記する。実際に使った読み取り結果を返す |
-| `change_lanes` | `plan/__init__.py` | 変更 | `(conn, pid, changes, reason, request=None, merge: Optional[MergeFilesRead] = None) -> None` | 変える前は、ロックの後に読み直して変更前の検査を取った。変えた後は、ロックの直後に `merge` があれば同期し、変更前の検査を同期した後の一覧で取る |
+| `sync_merge_files` | `plan/merge_sync.py` | 新設 | `(conn: sa.Connection, pid: str, source: MergeSource, actor: str) -> None` | 設定ファイルが `source.read` の後に変わっていれば読み直して `source.read` を置き換え、記録の最後の（一覧, 診断）と違うときだけ `merge_files_set` を追記する |
+| `change_lanes` | `plan/__init__.py` | 変更 | `(conn, pid, changes, reason, request=None, merge: Optional[MergeSource] = None) -> None` | 変える前は、ロックの後に読み直して変更前の検査を取った。変えた後は、ロックの直後に `merge` があれば同期し、変更前の検査を同期した後の一覧で取る |
 | `change_lane` | `plan/__init__.py` | 変更 | `(conn, pid, name, changes, reason, request=None, merge=None) -> None` | 引数 `merge` を `change_lanes` へ渡す。返り値と断り方は変えない |
 | `create_plan` | `plan/__init__.py` | 変更 | `(conn, repo, doc, start, sprint_plans=None, source=None, merge=None) -> str` | 変える前は、レーンを書いた後に作成の検査を 1 回かけた。変えた後は、検査の前に `merge` を同期する |
 | `start_plan` | `plan/__init__.py` | 変更 | `(conn, pid, merge=None) -> str` | 変える前は、計画の状態を始めるだけだった。変えた後は、計画の状態を始めるのに加えて、`merge` があれば一覧を同期する。計画の検査はかけず、断らない |
 | `add_lane` | `plan/__init__.py` | 変更 | `(conn, pid, decl, request=None, sprint_plan=None, replace=None, merge=None) -> str` | ロックの直後に同期し、変更前の検査を同期した後の一覧で取る |
-| `_one_round` | `plan/touches.py` | 変更 | `(ctx: Cycle) -> None`（同じ） | 変える前は、設計の記録・比べ直し・差分の記録を順に行った。変えた後は、最初の比べ直しの前に `read_merge_files(Path(ctx.spec["cwd"]))` を 1 回だけ呼び、結果を `ctx.merge_read` に置く（ロックの外でファイルを読む） |
-| `compare_overlaps` | `plan/touches.py` | 変更 | `(ctx: Cycle, others: Optional[_Peers] = None) -> _Peers`（同じ） | 設定ファイルを読まない。1 周に 2 回呼ばれても、`ctx.merge_read` を `_compare_body` へ渡す |
-| `_compare_body` | `plan/touches.py` | 変更 | `(ctx, conn, peers, fresh) -> None`（同じ） | ロックを取った直後、計画を読む前に `sync_merge_files(conn, ctx.pid, ctx.merge_read, "workflow")` を呼び、返った値で `ctx.merge_read` を置き換える |
+| `_one_round` | `plan/touches.py` | 変更 | `(ctx: Cycle) -> None`（同じ） | 変える前は、設計の記録・比べ直し・差分の記録を順に行った。変えた後は、最初の比べ直しの前に `read_merge_files(Path(ctx.spec["cwd"]))` を 1 回だけ呼び、結果を入れた `MergeSource` を `ctx.merge_source` に置く（ロックの外でファイルを読む） |
+| `compare_overlaps` | `plan/touches.py` | 変更 | `(ctx: Cycle, others: Optional[_Peers] = None) -> _Peers`（同じ） | 設定ファイルを読まない。1 周に 2 回呼ばれても、同じ `ctx.merge_source` を `_compare_body` が使う |
+| `_compare_body` | `plan/touches.py` | 変更 | `(ctx, conn, peers, fresh) -> None`（同じ） | ロックを取った直後、計画を読む前に `sync_merge_files(conn, ctx.pid, ctx.merge_source, "workflow")` を呼ぶ。読み直したときは `sync_merge_files` が `ctx.merge_source.read` を置き換える |
 | `_lane_items` | `plan/status_view.py` | 変更 | シグネチャは同じ | 変える前は行ごとの状態だけを出した。変えた後は、レーンの `default_after` に最後の理由があれば、組ごとに「外さなかった理由」として出す |
 | `_plan_metrics` | `plan/status_view.py` | 変更 | シグネチャは同じ | 計画の出力に、一覧の診断（`merge_files_invalid`）があれば載せる |
-| `_read_merge_files` | `plan/cli.py` | 新設 | `(a: argparse.Namespace, cwd: Path) -> None` | `read_merge_files(cwd)` の結果を `a.merge_read` に置く。前処理の表 `_BEFORE` の `set`・`lane`・`init`・`start` に登録する |
-| `_warn_merge_files` | `plan/cli.py` | 新設 | `(out: dict[str, Any], a: argparse.Namespace) -> dict[str, Any]` | 診断があれば結果の `warnings` へ足して返す |
+| `_read_merge_files` | `plan/cli.py` | 新設 | `(a: argparse.Namespace, cwd: Path) -> None` | `read_merge_files(cwd)` の結果を入れた `MergeSource` を `a.merge_source` に置く。前処理の表 `_BEFORE` の `set`・`lane`・`init`・`start` に登録する。コマンドは同じ入れ物を `merge` 引数で渡す |
+| `_warn_merge_files` | `plan/cli.py` | 新設 | `(out: dict[str, Any], a: argparse.Namespace) -> dict[str, Any]` | コマンドの本体が返した後に `a.merge_source.read.invalid` を読み、診断があれば結果の `warnings` へ足して返す。同期がロックの下で読み直したときは置き換えた後の値を読むので、計画の検査が使った一覧と `warnings` が食い違わない |
 
 - `MergeFilesRead`: `(files: tuple[str, ...], invalid: Optional[str], path: Optional[Path], stamp: Optional[tuple[int, int, int]])` の `NamedTuple`。`merge_sync.py` が持つ。`path` は読んだ設定ファイル（主の作業ディレクトリを求められなければ `None`）、`stamp` は読む直前に取ったそのファイルの（`st_ino`, `st_mtime_ns`, `st_size`）で、ファイルが無ければ `None`
-- `Cycle.merge_read`: 観測の 1 周の文脈（`plan/touches.py` の `Cycle`）に足す欄。既定は `None` で、`_one_round` が最初の比べ直しの前に置く
+- `MergeSource`: `read: MergeFilesRead` を 1 つ持つ、書き換えられる入れ物（`dataclass`）。`merge_sync.py` が持つ。同期がロックの下で読み直したとき、呼び手が渡した入れ物の `read` を置き換える。これで、同期で実際に使った読み取り結果を、コマンドの結果（`warnings`）と観測の 2 回目の比べ直しが同じ方法で受け取る。`change_lanes`・`create_plan`・`start_plan`・`add_lane` は返り値を変えずに済む
+- `Cycle.merge_source`: 観測の 1 周の文脈（`plan/touches.py` の `Cycle`）に足す欄。既定は `None` で、`_one_round` が最初の比べ直しの前に置く
 - `sync_merge_files`
   - 事前条件: `lane.lock_plan` を取った後で、同じトランザクションの中で呼ぶ（読み直しと追記の間に、ほかの書き込みを入れないため）
-  - 手順: ロックの下で `read.path` の今の印（`stat`）を取り、`read.stamp` と違えば、ロックの下でそのファイルを読み直して `read` を置き換える。その後で記録の最後の値と比べる
+  - 手順: ロックの下で `source.read.path` の今の印（`stat`）を取り、`source.read.stamp` と違えば、ロックの下でそのファイルを読み直して `source.read` を置き換える。その後で記録の最後の値と比べる
   - 事後条件: 計画の最後の `merge_files_set` が、ロックを取った時点の設定ファイルの内容と等しい。等しければ何も書かない
   - 印を見る理由: 読み込みをロックの外に置くと、観測が古い一覧を読み、その後に設定を更新した利用者の `set` が新しい一覧を先に同期し、観測がロックを取った後に古い一覧を追記して巻き戻せる。ロックの下で印を見れば、後からロックを取った側は必ずその時点のファイルを書くので、同期の結果はロックを取った順だけで決まる。ロックの下で毎回ファイルを読み直さないのは、変わっていない通常の場合に、JSON の解析とパターンの検証を `stat` 1 回で済ませるためである。主の作業ディレクトリを求める `git` は、`path` を使い回してロックの下では呼ばない
   - 副作用: 計画のステートマシンへ `merge_files_set` を 1 件追記する。書き込み元 `actor` は、オーガナイザーのコマンドなら `organizer`、観測なら `workflow`
@@ -134,7 +135,7 @@ progress/
 | --- | --- | --- | --- |
 | オーガナイザーのコマンドの同期と、観測の同期 | 計画の `merge_files_set` | 計画のロック（`lane.lock_plan`）の下で、最後の値を読み直してから追記する | 同じ値なら書かない。2 つが同じ一覧を同時に書こうとしても、後の方が最後の値と等しいので書かない |
 | 設定ファイルの読み込み（ロックの外）と、別の処理の同期 | `.ndf/project.json` と計画の `merge_files_set` | ロックの下で設定ファイルの印（`stat`）を `MergeFilesRead.stamp` と比べ、違えば読み直してから比べる | 読んだ順とロックを取った順が逆になっても、後からロックを取った側がその時点の内容を書くので、古い一覧で巻き戻さない |
-| 観測の 1 周の中の 2 回の比べ直し | `Cycle.merge_read` | 1 周で 1 回だけ読み、2 回目は同じ結果を使う。ロックの下の印の比較は 2 回とも行う | 周の途中で設定が変わったときだけ、2 回目の同期で読み直す |
+| 観測の 1 周の中の 2 回の比べ直し | `Cycle.merge_source` | 1 周で 1 回だけ読み、2 回目は同じ結果を使う。ロックの下の印の比較は 2 回とも行う | 周の途中で設定が変わったときだけ、2 回目の同期で読み直す |
 | 同期と、#5299 の `change_lanes` | `change_lanes` の中のロックの直後 | 同じトランザクション。断られると同期の追記も戻る | 次の観測かコマンドで同期し直す |
 
 ### 既存の部品の再利用
@@ -153,8 +154,9 @@ progress/
 | --- | --- | --- | --- |
 | `build_merge_files` | 6 件の一覧が `docs/glossary/glossary.json` に当たり、`x/docs/glossary.md` に当たらない | 空の並び（`matches` が常に偽）・`!` を含む並び（`negated` が真）・`docs` と `!docs/private.md` | `!` だけの行で `ValueError` |
 | `read_merge_files` | 一覧を持つ設定を読む | ファイルが無い・キーが無い・空の並び | JSON の誤り・`null`・数を含む並び・不正なパターン・`GitError`。いずれも例外を出さず、空と診断を返す |
-| `sync_merge_files` | 一覧が変わったときだけ 1 件追記する | 初めから空の計画で不正な設定を読むと、`invalid` が `None` から誤りの文に変わるので書く。設定を直して空にすると `invalid` が消えるので書く。古い設定を読んだ `read` を、新しい設定で同期した後に渡すと、ロックの下で読み直して新しい一覧のまま何も書かない。ファイルが変わっていなければ読み直さない | ロックを取らずに呼ぶ（呼ぶ側の誤り） |
+| `sync_merge_files` | 一覧が変わったときだけ 1 件追記する | 初めから空の計画で不正な設定を読むと、`invalid` が `None` から誤りの文に変わるので書く。設定を直して空にすると `invalid` が消えるので書く。古い設定を読んだ入れ物を、新しい設定で同期した後に渡すと、ロックの下で読み直して新しい一覧のまま何も書かず、入れ物の `read` が新しい読み取り結果に置き換わる。ファイルが変わっていなければ読み直さない | ロックを取らずに呼ぶ（呼ぶ側の誤り） |
 | `_one_round`・`compare_overlaps` | 比べ直しを 2 回行う周（差分で新しいファイルを見つけた周）でも、設定ファイルを読むのは 1 回 | ― | ― |
+| `_warn_merge_files` | 同期の前に設定を直して不備が消えたとき、`set` の結果に `warnings` が載らない。前処理で正しい設定を読んだ後、同期の前に不正な設定へ変わったとき、`set` の結果の `warnings` に診断が載る | ― | ― |
 | `change_lanes`・`add_lane`・`create_plan`・`start_plan` | 同期の後の一覧で変更前の検査を取る。`start_plan` は同期だけで断らない | 同期だけで生じた誤りは変更前にも出るので新しい誤りに数えない | 断ったら同期の追記も残らない |
 
 ## マージで解ける重なりの判定と計画の検査 I13
@@ -240,7 +242,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
   - 事後条件: `design_files` が空でなく、`design_files` の各表示値に `design_pairs` の要素が 1 つ以上あり、すべての要素で `pair_solvable` が真のときだけ真。この変更の前に開いた、`design_pairs` の無い知らせでは偽。材料の無い表示値があれば偽
 - `_kept_pairs`
   - 事後条件: `design` の各表示値を次のように扱う。今回の観測の `overlap.design_pairs` にその表示値があれば、今回の組で置き換える。無ければ、`current.body["design_pairs"]` の同じ表示値の組を残す。`design` に無い表示値の組は含めない
-  - `design` に今回の全表示値を入れるのは、1 つの場合に限る。最後の知らせが `listed` で閉じ、今回の設計の重なりが一覧で解けなくなったため開き直す場合である（「分岐の条件と結果」の `_overlap_notice` の 3 行目）。それ以外は、開いている知らせ（`current`）が無いときも含め、従来どおり `waiting | newly` を `design` にする
+  - `design` に今回の全表示値を入れるのは、1 つの場合に限る。最後の知らせが `listed` で閉じ、今回の設計の重なりが一覧で解けなくなったため開き直す場合である（「分岐の条件と結果」の `_overlap_notice` の 1 行目。同じ観測で新しいファイルや新しい待ちがあっても、この場合に数える）。それ以外は、開いている知らせ（`current`）が無いときも含め、従来どおり `waiting | newly` を `design` にする
   - 開いている知らせが無い状態は、`listed` からの開き直しのほかに、差分で新しいファイルが見つかって初めて知らせを作る場合にも起きる。`current is None` だけで全表示値を入れると、後者で、既に処理した設計の重なりまで再び待ちの理由になる。そのため分岐の条件は、最後の知らせの `closed_rule` が `listed` であることで見る
   - 開き直しで全表示値を入れる理由: 開いている知らせが無いので引き継ぐ組が無く、新しいファイルも無いので、`waiting | newly` では `design` が空になる。すると知らせは `source: diff` になり、既定の順序が `base_sync` で閉じてしまう。これを防ぐためである
 
@@ -259,10 +261,14 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `default_order` | `design_files` が空・比較から外した作業を含む・`reorderable` が空・知らせのレーンと行の組が 2 つでない | 変えずに `base_sync` |
 | `default_order` | 上に当たらず、`design_listed` が真 | `listed`（`after` は足さない） |
 | `default_order` | 上に当たらず、`design_listed` が偽 | 今と同じ（`ordered` か `cycle` か `base_sync`） |
-| `_overlap_notice` | 新しいファイルか新しい待ちがある | 今と同じ（作る） |
+| `_overlap_notice` | `listed` からの開き直しに当たる（下の段落の条件） | 開く。`design` は今回の `overlap.design_pairs` の全表示値と `newly` を合わせたもの。新しいファイルか新しい待ちが同じ観測にあっても、この行を使う |
+| `_overlap_notice` | 上に無く、新しいファイルか新しい待ちがある | 今と同じ（作る。`design` は `waiting \| newly`） |
 | `_overlap_notice` | 上に無く、`current` があり、`_kept_pairs` が `current.body["design_pairs"]` と違う | 作り直す（今の知らせを閉じて新しい知らせを開く） |
-| `_overlap_notice` | 上に無く、最後の知らせが `closed_rule == listed` で閉じ、`overlap.design_pairs` に `pair_solvable` が偽の要素がある | 開く（`design` は今回の全表示値） |
 | `_overlap_notice` | 上のどれでもない | 出さない。一覧が変わった後もすべて解ける組と、`listed` 以外で閉じた組は、一覧が変わっただけでは開かない |
+
+`listed` からの開き直しの条件は、ほかの分岐と独立に、最初に求める。条件は、開いている知らせが無く、最後の知らせが `closed_rule == listed` で閉じ、`overlap.design_pairs` に `pair_solvable` が偽の要素があることである。新しいファイルか新しい待ちの有無は見ない。
+
+先に求める理由: 一覧から外した設計ファイルの重なりと、新しい差分の重なりを同じ観測で見つけると、新しいファイルがあるので「新しいファイルか新しい待ちがある」行にも当たる。その行を先に使うと、`listed` で閉じた知らせは開いていないので `waiting` が空で、差分だけなら `newly` も空になる。すると `design` が空で、知らせは `source: diff` になり、既定の順序が `base_sync` で閉じて、必要なレーンの順序が付かない。
 
 `write_order` が `listed` で閉じるときの理由は、設計書の「入出力のコントラクト」の語に従う。`ORDER_REASONS` に `LISTED` の項を足す（結果の語の定数 `ORDERED, BASE_SYNC, CYCLE` の並びにも `LISTED` を足す）。
 
@@ -276,7 +282,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | --- | --- | --- | --- |
 | `design_listed` | 設計の重なりがすべて一覧にあれば真 | 表示値が同じで組が違う（`docs/` と `docs`）・前の知らせから引き継いだ表示値・材料の無い表示値 | `design_pairs` の無い知らせは偽 |
 | `default_order` | `listed`・`ordered`・`cycle`・`base_sync` の優先順位が表のとおり | 差分だけの重なりに一覧の外があっても、設計の重なりがすべて解ければ `listed` | ― |
-| `_kept_pairs`・`_overlap_notice` | 表示値が増えなくても、組が変われば作り直す。引き継ぐ組だけなら作り直さない | `design` に無い表示値の組は保存しない。`listed` で閉じた後に一覧から外すと開く | `base_sync` で閉じた組は一覧が変わっても開かない |
+| `_kept_pairs`・`_overlap_notice` | 表示値が増えなくても、組が変われば作り直す。引き継ぐ組だけなら作り直さない | `design` に無い表示値の組は保存しない。`listed` で閉じた後に一覧から外すと開く。一覧から外した観測で差分の新しい重なりも見つかったときも、`design` に設計の全表示値が入り、既定の順序が `after` を足す | `base_sync` で閉じた組は一覧が変わっても開かない |
 | `write_order` | `listed` で足さずに閉じる。足すときは組を記録する | 同じ `ref` を `set` が先に書いた後は組を記録しない | ― |
 
 ## 足した `after` の記録
@@ -336,7 +342,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 
 満たす決定: 決定 4・決定 5、受け入れ条件 6・7、設計書の E6
 
-分け方の理由: 外す判断（候補を集める・検査して決める）は純粋な関数（`lift.py`）にし、書き込み（ロック・読み直し・追記）は `run_order.py` に置く。純粋な部分だけを単体で縛れるようにするためである。耐久ステップ・手・判断・写しは、既存の手 `Order` と同じ 4 つの部品（`run_acts`・`run_decide`・`run`・`run_snapshot`）に足す。手を出す条件は写しの `lifts`（参照先がまだ終わっていない足した組があるか）だけで見て、候補の計算は書き込みの側（ロックの下）で 1 回だけ行う。ロックの外で候補を計算して手に渡すと、観測した後に `set` が書かれたとき古い値で外してしまうためである（設計書の「外す手 `Lift` の手順」）。
+分け方の理由: 外す判断（候補を集める・検査して決める）は純粋な関数（`lift.py`）にし、書き込み（ロック・読み直し・追記）は `run_order.py` に置く。純粋な部分だけを単体で縛れるようにするためである。耐久ステップ・手・判断・写しは、既存の手 `Order` と同じ 4 つの部品（`run_acts`・`run_decide`・`run`・`run_snapshot`）に足す。手を出す条件は写しの `lifts`（写しを作った時点で外す候補があるか）だけで見る。外すものを決める計算は、書き込みの側（ロックの下）でやり直す。写しの候補を手に渡して外すものに使うと、観測した後に `set` が書かれたとき古い値で外してしまうためである（設計書の「外す手 `Lift` の手順」）。
 
 ### 関数の仕様
 
@@ -387,9 +393,16 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `RunState.lifted` | 欄（この観測の後に `Lift` を打ったか） | `plan/run_decide.py` | 偽。観測を打つたびに偽へ戻す |
-| `Snapshot.lifts` | 欄（動いている計画で、どれかのレーンが、参照先がまだ完了も中止もしていない足した組を持つか） | `plan/run_snapshot.py` | 偽。この欄の無い前の写しは偽で読む |
+| `Snapshot.lifts` | 欄（動いている計画で、写しを作った時点の `lift_candidates` が空でないか） | `plan/run_snapshot.py` | 偽。この欄の無い前の写しは偽で読む |
 
-`Snapshot.lifts` は `run.snapshot_of` が、写しを作るときに読んだ計画とレーンの行から求める。足した組ごとに `rules.after_met(ref, rows)` を見て、偽の組が 1 つでもあれば真にする。参照先がすべて完了か中止になった組は、`lift_candidates` の 1 つ目の条件で永久に候補から外れるのに、組の記録は畳み込みに残る。組があるだけで真にすると、計画が続く間、観測ごとに耐久ステップの起動・計画のロック・計画の読み直しが 1 回ずつ無駄に増える。`after_met` は写しを作るときに既に読んだ行だけで答えるので、DB の読み込みは増えない。
+`Snapshot.lifts` は、`run.snapshot_of` が `bool(lift.lift_candidates(view, rows))` で求める。写しと候補選定が同じ関数で判定するので、候補にならない組では `Lift` を出さない。
+
+- 写しの側で別の条件を書くと、候補選定と食い違う。例えば参照先の行だけを見ると、次の 2 種類の組で `lifts` が真になる。どちらも `lift_candidates` が候補から外すので、`Lift` を打っても何も外れない
+  - 参照先がすべて完了か中止になった組（4 つの条件の 1 つ目で外れる）。組の記録は畳み込みに残る
+  - 今の `basis`（判定の入力の印）で既に断った組（3 つ目の条件で外れる）
+- こうした組しか無い計画で `lifts` が真になると、計画が続く間、観測ごとに耐久ステップの起動・計画のロック・計画の読み直しが 1 回ずつ無駄に増える
+- `snapshot_of` が受ける `view` は `read_view` で読んだ値で、`input_seqs`・`checked`・`default_after` を持つ。`lift_candidates` はそれと既に読んだ行だけで答えるので、DB の読み込みは増えない。計画全体の検査（`plan_errors`）も呼ばない
+- 写しの候補は `Lift` を出すかの判断にだけ使い、手には渡さない。外すものは `write_lift` がロックの下で読み直して決める
 
 ### 並行と排他
 
@@ -425,4 +438,4 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `lift_decide` | 外しても新しい誤りが出なければ外す | 同じ鎖を支える 2 つの待ちを両方外すと I13 に当たるとき、辞書順で先の組だけが外れる。同じ辺を作る別の参照が残る組は外せる。入力の変更で別の経路が消え、外す前から同じ I13 の誤りが出るようになった組も、新しい誤りが無ければ外す | 新しい誤りが出る組は外さず理由つきで返す。候補が無いときは `plan_errors` を呼ばない |
 | `write_lift` | 外すと `lane_changed`（`default_order_lifted`）が書かれ、組が消える | 断った組だけが残り、`basis` が同じ観測では何も増えない。`touches_released` だけを書くと判定し直す。観測の後で `set` が同じレーンの `after` を書いた計画では外さない | 計画が動いていなければ `None` |
 | `_lifts`・`_after_lift` | 観測の後に 1 回だけ `Lift` が出る | 外したときは読み直す。観測を打つと再び出る | 値が `None` なら読み直す |
-| `snapshot_of` の `lifts` | 参照先がまだ終わっていない足した組があれば真 | 足した組の参照先がすべて完了か中止になった後も計画が動き続けるとき、`lifts` は偽で、観測の後に `Lift` が出ない。組の記録が残っていても同じ | ― |
+| `snapshot_of` の `lifts` | 外す候補がある計画で真 | 足した組の参照先がすべて完了か中止になった後も計画が動き続けるとき、`lifts` は偽で、観測の後に `Lift` が出ない。組の記録が残っていても同じ。`Lift` が組を断って `default_order_checked` を書いた後、判定の入力が変わらない次の観測では `lifts` が偽で、`Lift` が出ない。入力が変わる（`touches_released` を書くなど）と再び真になる | ― |

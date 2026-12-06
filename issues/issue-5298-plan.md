@@ -15,7 +15,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/progress/lane/waits.py`（新設） | `lane/rules.py` の待ちの判定の群（`lane_state`・`phase_of`・`occupants`・`registered_phases`・`spec_overlaps`・`implementation_wait`・`_has_released_end`・`_notice_waits`・`touches_wait`・`phase_wait`・`held_waits`）と、フェーズの待ちの規則の型 `PhaseWait` と表 `EXCLUSION_WAITS` を移す。振る舞いは変えない |
+| `plugins/ndf/src/ndf/progress/lane/waits.py`（新設） | `lane/rules.py` から、待ちの判定の群（`lane_state`・`phase_of`・`occupants`・`registered_phases`・`spec_overlaps`・`implementation_wait`・`_has_released_end`・`_notice_waits`・`touches_wait`・`phase_wait`・`held_waits`）、フェーズの待ちの規則の型 `PhaseWait` と表 `EXCLUSION_WAITS`、待ちの判定を呼ぶレーンの起動の判定（`next_row`・`_after_depth`・`_source_pending`・`wakeable_lanes`）と観測の急ぎの判定（`observation_urgent`）を移す。振る舞いは変えない |
 | `plugins/ndf/src/ndf/progress/plan/run_merged.py`（新設） | `plan/run.py` のマージの記録の読み方（`last_moved`・`merge_recorded`・`merge_counted`・`merged_rows`）を移す。振る舞いは変えない |
 | `plugins/ndf/src/ndf/progress/plan/deliver_decide.py`（新設） | `plan/run_decide.py` の届ける判断（`_reportable`・`_deliveries`・`_counted`・`_delivery_failure`・`_tick_deliveries`・`_after_deliver`）を移す。振る舞いは変えない |
 | `plugins/ndf/src/ndf/progress/plan/touches_peers.py`（新設） | `plan/touches.py` の相手の行の読み方（`_peer_sources`・`_named_side`・`_Peers`・`_read_peers`・`_dirty`・`_all_rows`・`_final_tried`・`_owed`）を移す。振る舞いは変えない |
@@ -34,7 +34,17 @@
 ### Task 1: 待ちの判定を `lane/rules.py` から `lane/waits.py` へ移す（プレリファクタリング）
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/waits.py`（新設）、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/tests/progress/test_run_hold.py`
-- **変更内容:** 「修正対象」の表の `lane/waits.py` の行の群を移し、`lane/__init__.py` の再公開を移した先から読む。型 `PhaseWait` と表 `EXCLUSION_WAITS` も、関数と一緒に `waits.py` へ移す。表のラムダは移した `implementation_wait`・`spec_overlaps` を呼び、移した `phase_wait` はその表を引くので、片方だけを `rules.py` に残すと `rules` と `waits` が互いを読む循環になる。`rules.py` には表を残さず、再公開もしない（同じ表を 2 つの名前で持たない）。テスト `test_run_hold.py` の `release_occupied` は `monkeypatch.setitem(rules.EXCLUSION_WAITS, ...)` で表を差し替えているので、参照を `waits.EXCLUSION_WAITS`（`from ndf.progress.lane import waits`）へ向け直す。呼び出し元（`plan/touches.py`・`plan/run.py`・`plan/status_view.py`）は `lane.<名前>` で読むので変えない。設計書の表に無いファイルを足すのは、上限の 1,000 行を超えるためである。`rules.py` は 905 行あり、Task 4・Task 5 の判定の追加（約 100 行）と #5299 の `ordered_since` の変更が加わる
+- **変更内容:** 「修正対象」の表の `lane/waits.py` の行の群を移し、`lane/__init__.py` の再公開を移した先から読む。移した後の依存は `waits` → `rules` の一方向にし、`rules.py` は `waits` を読まない。
+  - 移す範囲は、待ちの判定を呼ぶ関数まで広げる。待ちの判定だけを移すと、`rules.py` に残る次の 3 か所が `waits` を呼び、`waits` の `lane_state` は `rules.next_row` を呼ぶので、2 つのモジュールが互いを読む循環になる。`ndf lanes` を起動した時点で読み込みに失敗する
+    - `next_row` が `implementation_wait` を呼ぶ
+    - `wakeable_lanes` が `next_row` を呼ぶ（`_after_depth`・`_source_pending` は `wakeable_lanes` だけが使う）
+    - `observation_urgent` が `touches_wait` を呼ぶ
+  - 型 `PhaseWait` と表 `EXCLUSION_WAITS` も同じ理由で移す。表のラムダは `implementation_wait`・`spec_overlaps` を呼び、`phase_wait` はその表を引く。`rules.py` には表を残さず、再公開もしない（同じ表を 2 つの名前で持たない）
+  - `rules.py` に残すのは、計画の検査・重なりの判定と、`waits` が読む土台の関数（`after_met`・`touch_hit`・`seq_of`・`final_seq`・`_rows_of`・`_target`・`_rows_matching`・`_same_repo`・`_uses_design_touches`・`_observed_to_the_end`）である。`_observed_to_the_end` は、`rules.py` に残る `plan_complete` と、移す `observation_urgent` の両方が使うので `rules.py` に置く
+  - 移す前に `grep` で、`rules.py` に残る関数の中に移す名前の呼び出しが 0 件であることを確かめる。移した後に `python -c "import ndf.progress.lane"` が通ることで、循環が無いことを確かめる
+  - テスト `test_run_hold.py` の `release_occupied` は `monkeypatch.setitem(rules.EXCLUSION_WAITS, ...)` で表を差し替えているので、参照を `waits.EXCLUSION_WAITS`（`from ndf.progress.lane import waits`）へ向け直す
+  - 呼び出し元（`plan/touches.py`・`plan/run.py`・`plan/status_view.py`）は `lane.<名前>` で読むので変えない
+  - 設計書の表に無いファイルを足すのは、上限の 1,000 行を超えるためである。`rules.py` は 905 行あり、Task 4・Task 5 の判定の追加（約 100 行）と #5299 の `ordered_since` の変更が加わる。移すのは約 200 行（待ちの判定の群が約 120 行、起動の判定と観測の急ぎの判定が約 80 行）
 - **満たす受け入れ条件:** 無し（振る舞いを変えない）
 - **進め方:** 既存のテストを通したまま移す。テストは足さず、`test_run_hold.py` の参照の向け直しだけを行う
 
@@ -84,7 +94,7 @@
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 判定の分割 | Task 1 | 無し | 270 | 1 | 無し | 1 |  |
+| 判定の分割 | Task 1 | 無し | 420 | 1 | 無し | 1 |  |
 | 耐久ワークフローの分割 | Task 2 | 無し | 540 | 1 | 無し | 2 |  |
 | 一覧の同期 | Task 3 | 5298:1・5298:9・5298:10 | 450 | 3 | 複数のレーンの一括変更（#5299。#5299 が作る change_lanes のロックの直後に同期を入れ、#5299 が書き換えた cli_parser.py の parser() と test_plan.py を書き換える） | 5 |  |
 | 計画の検査 | Task 4 | 5298:2・5298:3・5298:8・5298:9 | 220 | 4 | 一覧の同期（I13 の判定が、計画の記録へ同期した一覧（PlanView の欄）を読む）、判定の分割（rules.py へ判定を足すと、待ちの判定を移す前は構造の検査の上限 1,000 行を超える） | 6 |  |
