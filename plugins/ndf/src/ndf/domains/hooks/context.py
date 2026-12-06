@@ -541,19 +541,33 @@ def _strip_wrappers(argv: tuple[str, ...], source: tuple[str, ...]) -> tuple[tup
     先頭がラッパーでなければ、語と字面をそのまま返す。ラッパーの後ろの語は、外側のシェルが引用とエスケープを解いた値
     （`shell_value`）で読む（`env -S "rm \\${D}"` の env が受け取るのは `rm ${D}`）。
     """
+    words, sources, _ = wrapper_options(argv, source)
+    return words, sources
+
+
+def wrapper_options(argv: tuple[str, ...], source: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...], list[tuple[str, str, str]]]:
+    """`_strip_wrappers` と同じ語と字面に、読んだラッパーとオプションを実行の順に添える。
+
+    3 つ目は（ラッパーの名前, オプション, 値）の並び。ラッパーごとに先頭へ（名前, "", ""）を置き、値を取るオプションと値を
+    付けて取るオプション（`xargs -i`・`--replace`。値が無ければ空）を続ける。`env -S` で分けた語のオプションも含む。
+    """
+    applied: list[tuple[str, str, str]] = []
     if not argv or os.path.basename(argv[0]) not in _WRAPPER_ARGS:
-        return argv, source
+        return argv, source, applied
     words: Optional[list[str]] = [_Word(shell_value(text), text) for text in source]
     while words and os.path.basename(words[0]) in _WRAPPER_ARGS:
-        words = _after_options(os.path.basename(words[0]), words[1:])
+        name = os.path.basename(words[0])
+        applied.append((name, "", ""))
+        words = _after_options(name, words[1:], applied)
     if not words:
-        return (), ()
-    return tuple(str(word) for word in words), tuple(getattr(word, "source", word) for word in words)
+        return (), (), applied
+    return tuple(str(word) for word in words), tuple(getattr(word, "source", word) for word in words), applied
 
 
-def _after_options(name: str, words: list[str]) -> Optional[list[str]]:
-    """ラッパー `name` のオプションと前置きの語を外した残り。読めなければ None。"""
+def _after_options(name: str, words: list[str], applied: Optional[list[tuple[str, str, str]]] = None) -> Optional[list[str]]:
+    """ラッパー `name` のオプションと前置きの語を外した残り。読めなければ None。`applied` へ読んだオプションを積む。"""
     opts = _WRAPPER_ARGS[name]
+    note = _Note(name, applied)
     rest: Optional[list[str]] = list(words)
     while rest and rest[0].startswith("-") and rest[0] != "-":
         word = rest.pop(0)
@@ -561,40 +575,56 @@ def _after_options(name: str, words: list[str]) -> Optional[list[str]]:
             break
         if opts.numeric and word[1:].isdigit():
             continue
-        rest = _long_option(opts, word, rest) if word.startswith("--") else _short_options(opts, word, rest)
+        rest = _long_option(opts, word, rest, note) if word.startswith("--") else _short_options(opts, word, rest, note)
     return None if rest is None else _after_lead(opts.lead, rest)
 
 
-def _long_option(opts: _Opts, word: str, rest: list[str]) -> Optional[list[str]]:
+class _Note(NamedTuple):
+    """読んだオプションを積む先（`wrapper_options`）。積む先が無ければ何もしない。"""
+
+    name: str
+    applied: Optional[list[tuple[str, str, str]]]
+
+    def __call__(self, flag: str, value: str) -> None:
+        if self.applied is not None:
+            self.applied.append((self.name, flag, str(value)))
+
+
+def _long_option(opts: _Opts, word: str, rest: list[str], note: _Note) -> Optional[list[str]]:
     name, eq, value = word.partition("=")
     if eq:
-        return _option_value(name, value, rest) if name in opts.values | opts.attached else None
-    if name in opts.flags | opts.attached:
+        return _option_value(name, value, rest, note) if name in opts.values | opts.attached else None
+    if name in opts.attached:
+        note(name, "")
+        return rest
+    if name in opts.flags:
         return rest
     if name in opts.values and rest:
-        return _option_value(name, rest[0], rest[1:])
+        return _option_value(name, rest[0], rest[1:], note)
     return None
 
 
-def _short_options(opts: _Opts, word: str, rest: list[str]) -> Optional[list[str]]:
+def _short_options(opts: _Opts, word: str, rest: list[str], note: _Note) -> Optional[list[str]]:
     for j, ch in enumerate(word[1:], start=2):
         flag = "-" + ch
         if flag in opts.stops:
             return None
         if flag in opts.attached:
+            note(flag, word[j:])
             return rest
         if flag in opts.values:
             tail = word[j:]
             if tail:
-                return _option_value(flag, tail, rest)
-            return _option_value(flag, rest[0], rest[1:]) if rest else None
+                return _option_value(flag, tail, rest, note)
+            return _option_value(flag, rest[0], rest[1:], note) if rest else None
         if flag not in opts.flags:
             return None
     return rest
 
 
-def _option_value(flag: str, value: str, rest: list[str]) -> Optional[list[str]]:
+def _option_value(flag: str, value: str, rest: list[str], note: _Note) -> Optional[list[str]]:
     """値を取ったオプションの後の残り。`env -S` は分けた語を残りの前に置く（オプションの読み取りへ戻す）。"""
+    note(flag, value)
     if flag not in ("-S", "--split-string"):
         return rest
     words = _split_env_string(value)

@@ -14,11 +14,11 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any, Optional
 
-from ndf.domains.hooks.context import _WORD_NODES, _strip_wrappers
+from ndf.domains.hooks.context import _WORD_NODES, wrapper_options
 from ndf.domains.hooks.strict_shell import _REDIRECTIONS
 
 # 書き込み先として扱わない語
@@ -60,20 +60,31 @@ def _parser() -> Any:
 
 
 def normalize_path(path: str, cwd: str) -> str:
-    """絶対パスへ直す。`.` と `..` を字面で畳み、実在する最も深い祖先だけを実体のパスへ直して残りを継ぎ足す。
+    """絶対パスへ直す。ファイルシステムと同じく先頭から 1 要素ずつたどり、実在するシンボリックリンクはその場で実体へ直す。
 
-    字面で畳むのは、存在しないパスで `..` が残ると前方一致の「配下か」の判定をすり抜けるため（`<対象>/a/../../外`）。
+    `..` はそこまでの実体の親へ戻る（`docs/link/../x` の `link` が `src/cache` を指せば `src/x`）。実在しない要素は字面のまま
+    つなぎ、`..` は字面で畳む（存在しないパスで `..` が残ると、前方一致の「配下か」の判定をすり抜ける。`<対象>/a/../../外`）。
     """
-    parts: list[str] = []
+    cur = "/"
     for part in (path if path.startswith("/") else f"{cwd}/{path}").split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            cur = os.path.dirname(cur) or "/"
+            continue
+        nxt = os.path.join(cur, part)
+        cur = os.path.realpath(nxt) if os.path.islink(nxt) else nxt
+    return cur
+
+
+def _lexical(path: str) -> str:
+    """`.` と `..` を字面で畳んだ絶対パス（bash の `cd` は既定で、リンクをたどる前に `..` を畳む）。"""
+    parts: list[str] = []
+    for part in path.split("/"):
         if part == "..":
             parts = parts[:-1]
         elif part not in ("", "."):
             parts.append(part)
-    for i in range(len(parts), 0, -1):
-        head = "/" + "/".join(parts[:i])
-        if os.path.isdir(head):
-            return "/".join([os.path.realpath(head), *parts[i:]])
     return "/" + "/".join(parts)
 
 
@@ -335,100 +346,141 @@ def _apply_cd(st: _Location, args: list[str]) -> None:
     if not dest or "$" in dest or dest.startswith("~"):
         st.cwd = None
     elif dest.startswith("/"):
-        st.cwd = normalize_path(dest, "/")
+        st.cwd = _lexical(dest)
     elif st.cwd is not None:
-        st.cwd = normalize_path(f"{st.cwd}/{dest}", "/")
+        st.cwd = _lexical(f"{st.cwd}/{dest}")
 
 
-# 子のコマンドを起動する `flock` のオプションのうち、値を取るもの・子をシェルの文字列で受けるもの
-FLOCK_VALUES = frozenset({"-w", "--timeout", "-E", "--conflict-exit-code"})
+# `flock` のオプション（util-linux）。値を取るもの・子をシェルの文字列で受けるもの・値を取らないもの
+FLOCK_VALUES = frozenset({"-w", "--wait", "--timeout", "-E", "--conflict-exit-code"})
 FLOCK_SCRIPT = frozenset({"-c", "--command"})
+FLOCK_FLAGS = frozenset(
+    {
+        "-s",
+        "--shared",
+        "-x",
+        "-e",
+        "--exclusive",
+        "-u",
+        "--unlock",
+        "-n",
+        "--nb",
+        "--nonblock",
+        "-o",
+        "--close",
+        "-F",
+        "--no-fork",
+        "--verbose",
+    }
+)
+# `xargs` の置換の文字列の既定（`-i`・`--replace` に値が無いとき）
+XARGS_REPLACE = "{}"
+
+
+@dataclass(frozen=True)
+class _Wrap:
+    """外側のラッパーから子のコマンドへ引き継ぐもの。`where` は `env -C` の移動先（実行の順に重ねる）。
+
+    `xargs` は入力を引数の末尾に足すか、`replace` の文字列を入力で置き換える。どちらになるかはオプションの順で決まるので、
+    どちらでも変わらない宛先だけを出す（置換の文字列を含む宛先と、末尾の引数で決まる `cp`・`mv` の宛先は出さない）。
+    """
+
+    where: str = ""
+    xargs: bool = False
+    replace: tuple[str, ...] = ()
+
+    def by_input(self, value: str) -> bool:
+        """`xargs` の入力で決まりうる語か。"""
+        return self.xargs and any(r in value for r in self.replace)
 
 
 def command_targets(words: list[str], sources: Optional[list[str]] = None) -> list[str]:
     """1 つのコマンドの語の並びから、`tee`・`sed -i`・`cp`・`mv` の書き込み先を語の順に並べる（正規化の前の字面）。
 
     `words` は引用を外した値、`sources` は構文木の字面（省くと `words`）。実行するコマンドの名前は、先頭のラッパー
-    （`env`・`timeout`・`xargs` ほか。`hooks.context` の表）と `flock <ロックファイル>` を外した最初の語で決める。
+    （`env`・`timeout`・`xargs` ほか。`hooks.context` の表と解析）と `flock <ロックファイル>` を外した最初の語で決める。
     引数に現れた `tee` などはコマンドとして読まない（`rg -n tee README.md` は書き込まない）。
-
-    - `env -C <dir>` の後の相対パスは `<dir>` から解く（外側のリダイレクトは元の位置のまま）
-    - `xargs` は入力を引数の末尾に足す・置換の文字列を入力で置き換えるので、それで決まる宛先は出さない
+    `env -C <dir>` の後の相対パスは `<dir>` から解く（外側のリダイレクトは元の位置のまま）。
     """
-    src = tuple(sources if sources is not None else words)
-    argv, rest_src = _strip_wrappers(tuple(words), src)
+    return _targets(tuple(words), tuple(sources if sources is not None else words), _Wrap())
+
+
+def _targets(words: tuple[str, ...], sources: tuple[str, ...], wrap: _Wrap) -> list[str]:
+    argv, src, applied = wrapper_options(words, sources)
     if not argv:
         return []
-    prefix = list(words[: len(words) - len(argv)]) if src[len(src) - len(rest_src) :] == rest_src else list(words)
+    for name, flag, value in applied:
+        if name == "xargs":
+            wrap = replace(wrap, xargs=True, replace=wrap.replace + _xargs_replace(flag, value))
+        elif name == "env" and flag in ("-C", "--chdir"):
+            if wrap.by_input(value):
+                return []
+            wrap = replace(wrap, where=value if value.startswith("/") or not wrap.where else f"{wrap.where}/{value}")
     name, args = os.path.basename(argv[0]), list(argv[1:])
     if name == "flock":
         child = _flock_child(args)
-        return _within(prefix, command_targets(child)) if child else []
-    xargs = _xargs_options(prefix)
+        return _targets(tuple(args[child:]), tuple(src[1 + child :]), wrap) if child else []
     if name == "tee":
         found = [a for a in args if not a.startswith("-")]
     elif name == "sed":
         found = sed_inplace_files(args)
     elif name in ("cp", "mv"):
-        appended = xargs is not None and xargs[1] is None and not any(_target_dir(a) is not None for a in args)
-        found = [] if appended else [cp_mv_destination(args)]
+        if wrap.xargs and not any(_target_dir(a) is not None for a in args):
+            return []  # 宛先は最後の引数で、xargs が入力を末尾に足すことがある
+        found = [cp_mv_destination(args)]
     else:
         return []
-    if xargs is not None and xargs[1] is not None:
-        found = [f for f in found if xargs[1] not in f]
-    return _within(prefix, found)
+    found = [f for f in found if not wrap.by_input(f)]
+    if not wrap.where:
+        return found
+    return [f if not f or f.startswith(("/", "~")) else f"{wrap.where.rstrip('/')}/{f}" for f in found]
 
 
-def _flock_child(args: list[str]) -> list[str]:
-    """`flock [オプション] <ロックファイル> <コマンド>…` の子のコマンドの語。シェルの文字列（`-c`）・子が無ければ空。"""
-    rest = list(args)
-    while rest and rest[0].startswith("-") and rest[0] != "-":
-        word = rest.pop(0)
+def _xargs_replace(flag: str, value: str) -> tuple[str, ...]:
+    """`xargs` の置換のオプション（`-I <s>`・`-i[s]`・`--replace[=s]`）の文字列。ほかのオプションは空。"""
+    if flag == "-I":
+        return (value,) if value else ()
+    if flag in ("-i", "--replace"):
+        return (value or XARGS_REPLACE,)
+    return ()
+
+
+def _flock_child(args: list[str]) -> int:
+    """`flock [オプション] <ロックファイル> <コマンド>…` の子のコマンドの位置（引数の添字）。
+
+    子が無い・シェルの文字列（`-c`）で受ける・読めないオプションなら 0。短いオプションはまとめた形（`-nw 5`）も読む。
+    """
+    k = 0
+    while k < len(args) and args[k].startswith("-") and args[k] != "-":
+        word = args[k]
+        k += 1
         if word == "--":
             break
-        if word in FLOCK_SCRIPT:
-            return []
-        if word in FLOCK_VALUES and rest:
-            rest.pop(0)
-    return rest[1:] if len(rest) > 1 and not rest[1].startswith("-") else []
+        took = _flock_option(word, args[k] if k < len(args) else None)
+        if took is None:
+            return 0
+        k += took
+    return k + 1 if k + 1 < len(args) else 0
 
 
-def _xargs_options(prefix: list[str]) -> Optional[tuple[int, Optional[str]]]:
-    """先頭のラッパーに `xargs` があれば（位置, 置換の文字列。`-I`・`-i`・`--replace` が無ければ None）。無ければ None。"""
-    at = next((k for k, w in enumerate(prefix) if os.path.basename(w) == "xargs"), None)
-    if at is None:
-        return None
-    replace: Optional[str] = None
-    opts = prefix[at + 1 :]
-    for k, w in enumerate(opts):
-        if w == "-I" and k + 1 < len(opts):
-            replace = opts[k + 1]
-        elif w in ("-i", "--replace"):
-            replace = "{}"
-        elif w.startswith("--replace="):
-            replace = w.split("=", 1)[1] or "{}"
-        elif w.startswith("-i") and len(w) > 2:
-            replace = w[2:]
-        elif w.startswith("-I") and len(w) > 2:
-            replace = w[2:]
-    return at, replace
-
-
-def _within(prefix: list[str], found: list[str]) -> list[str]:
-    """`env -C <dir>`（`--chdir`）があれば、相対の宛先を `<dir>` の下へ付け替える。"""
-    at = next((k for k, w in enumerate(prefix) if os.path.basename(w) == "env"), None)
-    opts = prefix[at + 1 :] if at is not None else []
-    where: Optional[str] = None
-    for k, w in enumerate(opts):
-        if w in ("-C", "--chdir") and k + 1 < len(opts):
-            where = opts[k + 1]
-        elif w.startswith("--chdir="):
-            where = w.split("=", 1)[1]
-        elif w.startswith("-C") and len(w) > 2:
-            where = w[2:]
-    if not where:
-        return found
-    return [f if not f or f.startswith(("/", "~")) else f"{where.rstrip('/')}/{f}" for f in found]
+def _flock_option(word: str, following: Optional[str]) -> Optional[int]:
+    """`flock` のオプション 1 語が、後ろから取る語の数（0 か 1）。子をシェルの文字列で受ける・知らない・値が無ければ None。"""
+    if word.startswith("--"):
+        name, eq, _ = word.partition("=")
+        if name in FLOCK_SCRIPT:
+            return None
+        if name in FLOCK_VALUES:
+            return 0 if eq else (1 if following is not None else None)
+        return 0 if name in FLOCK_FLAGS and not eq else None
+    for j, ch in enumerate(word[1:], start=2):
+        flag = "-" + ch
+        if flag in FLOCK_SCRIPT:
+            return None
+        if flag in FLOCK_VALUES:
+            return 0 if word[j:] else (1 if following is not None else None)
+        if flag not in FLOCK_FLAGS:
+            return None
+    return 0
 
 
 def _sed_kind(a: str) -> str:

@@ -132,12 +132,12 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 | `sleep` | PreToolUse（Bash） | 前景のループの中の `sleep` と前景の長い `sleep` の待ちを止め、Monitor か背景の起動を勧める |
 | `process-wait` | PreToolUse（Bash） | `pgrep -f` / `pkill -f` をループで繰り返す待ちを止め、完了マーカーのファイルか Monitor で待つよう勧める |
 | `full-test` | PreToolUse（Bash） | worker の中で、設定したテストの suite の全体の実行を止める |
-| `main-dir-write` | PreToolUse・PostToolUse（Write・Edit・MultiEdit・NotebookEdit・apply_patch・Bash） | メインディレクトリ内の書き込み先が許可パスの外にあるとき、worktree で作業するよう案内する。`.ndf/worktree.json` で `guard.allow_paths` を省くと、`docs/` や `issues/` などの既定の許可パスを使う。Bash で調べるのは出力リダイレクト、`tee`、`sed -i`、`cp` と `mv` の宛先だけで、Python などのスクリプトが書き込むファイルは調べない。構文を解析できない Bash は、宛先を判定できなかったことを伝える。同じ宛先の案内はセッションごとに 1 回。どの場合も操作は止めない。worktree の中と、`.ndf/worktree.json` が無いか `ndf worktree guard` が受け付けないリポジトリでは何も出さない |
 | `script-chain` | PreToolUse（Bash） | `ndf` のサブコマンドをシェルの演算子やループでつないで待つ呼び出しを止める |
 | `read-repeat` | PreToolUse（Read） | 同じファイルの同じ範囲を続けて読むのを止め、Grep を勧める |
 | `ask-forward` | PreToolUse（AskUserQuestion） | 質問を中継とオーガナイザーへ渡し、待ちの知らせを送信待ちへ書く |
 | `stop-wait` | Stop | 最後の応答が AskUserQuestion を使わずに本文で回答を待つなら書き直しを求める |
 | `relay-busy` | SessionStart・PreToolUse | 中継の下で、バックグラウンドの作業と監視の開始を記録する。作業の開始を記録できないときは、その呼び出しを拒否する |
+| `main-dir-write` | PreToolUse（Write・Edit・MultiEdit・NotebookEdit・apply_patch・Bash） | メインディレクトリ内の書き込み先が許可パスの外にあるとき、worktree で作業するよう案内する。`.ndf/worktree.json` で `guard.allow_paths` を省くと、`docs/` や `issues/` などの既定の許可パスを使う。Bash で調べるのは出力リダイレクト、`tee`、`sed -i`、`cp` と `mv` の宛先だけで、Python などのスクリプトが書き込むファイルは調べない。構文を解析できない Bash は、宛先を判定できなかったことを伝える。同じ宛先の案内はセッションごとに 1 回。どの場合も操作は止めない。worktree の中と、`.ndf/worktree.json` が無いか `ndf worktree guard` が受け付けないリポジトリでは何も出さない |
 | `relay-marker` | Stop | 中継の下で、残るバックグラウンドの作業の件数を記録し、最後の応答の `ndf-next` のブロックを中継へ渡す（作業が残る間は渡さずに応答を続けさせる） |
 | `turn`・`session`・`unattended` | UserPromptSubmit・SessionStart ほか | 数え手の数え直し・hook の予算の検査・人のいない実行の報告 |
 

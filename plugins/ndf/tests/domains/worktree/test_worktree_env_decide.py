@@ -122,16 +122,34 @@ def test_compose_values_and_volumes() -> None:
         ("env -S 'tee \"O Reilly.md\"'", ["/r/O Reilly.md"]),
         ("printf x | xargs /bin/cp README.md", []),
         ("xargs -I{} cp a {}", []),
-        ("xargs -I{} cp {} d", ["/r/d"]),
+        ("xargs -I{} cp {} d", []),  # 後ろの -n・-L で置換をやめると、d の後に入力が足される
         ("xargs cp -t d", ["/r/d"]),
         ("flock /tmp/build.lock tee README.md", ["/r/README.md"]),
         ("flock -w 5 l -c 'tee x'", []),
+        ("flock -nw 5 /tmp/build.lock tee README.md", ["/r/README.md"]),
+        ("flock /tmp/build.lock env -S 'tee \"O Reilly.md\"'", ["/r/O Reilly.md"]),
+        ("env -S '-C docs tee README.md'", ["/r/docs/README.md"]),
+        ("env -iC docs tee README.md", ["/r/docs/README.md"]),
+        ("env -C a env -C b tee R", ["/r/a/b/R"]),
+        ("xargs -I{} flock /tmp/build.lock cp src {}", []),
+        ("xargs -I{} env -C {} tee README.md", []),
+        ("xargs -I{} -n2 cp README.md fixed", []),
+        ("xargs -I{} tee {} t", ["/r/t"]),
         ("cat <<EOF\n$((1 > 0 && 1 * (2+3)))\nEOF\n", []),
         ("cat <<EOF\n$((1 + $(echo 2 > q)))\nEOF\n", ["/r/q"]),
     ],
 )
 def test_shell_targets(command: str, want: list[str]) -> None:
     assert write_target.shell_targets(command, "/r") == want
+
+
+def test_normalize_path_follows_links_before_parent_steps(tmp_path) -> None:
+    (tmp_path / "src" / "cache").mkdir(parents=True)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "shared").symlink_to(tmp_path / "src" / "cache")
+    root = str(tmp_path.resolve())
+    assert write_target.normalize_path("docs/shared/../code.py", root) == f"{root}/src/code.py"
+    assert write_target.shell_targets("cd docs/shared/..; echo > f", root) == [f"{root}/docs/f"]
 
 
 def test_scan_tells_unreadable_from_no_writes() -> None:

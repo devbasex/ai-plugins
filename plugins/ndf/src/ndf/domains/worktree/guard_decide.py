@@ -106,21 +106,30 @@ def flagged(targets: Iterable[str], base: str, where: Location) -> list[str]:
 class Notice:
     summary: str
     context: str
+    # 案内に名前を載せたパス（件数にまとめたパスは含まない）
+    listed: tuple[str, ...] = ()
+
+    @property
+    def text(self) -> str:
+        """hook が会話へ入れる文（要約と本文）。"""
+        return f"{self.summary}\n\n{self.context}"
 
 
-def listed_paths(paths: list[str]) -> list[str]:
-    """案内に名前を載せるパス（先頭から `MAX_LISTED` 件。残りは件数にまとめる）。"""
-    return paths[:MAX_LISTED]
+def notice(paths: list[str], worktrees_rel: str, unread: bool = False, room: Optional[int] = None) -> Optional[Notice]:
+    """案内の文。構文を読み切れなければ、その旨を先に返す。対象が無ければ `None`。
 
-
-def notice(paths: list[str], worktrees_rel: str, unread: bool = False) -> Optional[Notice]:
-    """案内の文。構文を読み切れなければ、その旨を先に返す。対象が無ければ `None`。"""
+    `room` を渡すと、`Notice.text` がその字数に収まるだけのパスを載せ、残りは件数にまとめる（hook の注入の上限で、名前を
+    載せたつもりのパスが切れないようにする）。1 件も載らなければ `None`。
+    """
     summary = SUMMARY.format(wdir=worktrees_rel)
     if unread:
-        return Notice(summary, UNREAD.format(wdir=worktrees_rel))
-    if paths:
-        listed = [f"- {p}" for p in listed_paths(paths)]
-        if len(paths) > MAX_LISTED:
-            listed.append(f"- ほか {len(paths) - MAX_LISTED} 件")
-        return Notice(summary, CONTEXT.format(paths="\n".join(listed), wdir=worktrees_rel))
+        got = Notice(summary, UNREAD.format(wdir=worktrees_rel))
+        return got if room is None or len(got.text) <= room else None
+    for count in range(min(len(paths), MAX_LISTED), 0, -1):
+        listed = [f"- {p}" for p in paths[:count]]
+        if len(paths) > count:
+            listed.append(f"- ほか {len(paths) - count} 件")
+        got = Notice(summary, CONTEXT.format(paths="\n".join(listed), wdir=worktrees_rel), tuple(paths[:count]))
+        if room is None or len(got.text) <= room:
+            return got
     return None

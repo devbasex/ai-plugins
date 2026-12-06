@@ -9,9 +9,12 @@
   開発用の worktree と git の外は、設定も構文も読まずに外す
 - worktree の設定（メインディレクトリの `.ndf/worktree.json`）が無い・`ndf worktree guard` が受け付けない（版が違う・旧いキーが
   残る。`core.settings_rows.worktree_usable`）リポジトリでは何も出さない。設定は hook の import の表に収まる範囲で読む
-- 同じセッションで一度案内した書き込み先は、もう一度は案内しない。案内に名前を載せた宛先だけを、PreToolUse が呼び出しごとに
-  覚え（セッションの数え手の `memo`）、同じ呼び出しの PostToolUse（Tool が実際に動いた後）で案内済みにする（`seen`）。
-  ほかの guard が止めた呼び出しでは案内済みにしない。記録は照合用のダイジェストで、パスを平文で残さず、件数に上限を置く
+- 同じセッションで一度案内した書き込み先は、もう一度は案内しない（セッションの数え手の `seen`）。案内を出すときに、会話へ
+  名前を載せた宛先だけを案内済みにする。そのため案内の文は、前の guard の案内とつないでも注入の上限に収まる件数だけ名前を
+  載せ（上限を超えた文は全文がノートのファイルへ書かれ、名前が会話から切れる）、残りは件数にまとめて後の呼び出しで案内する
+- この guard は PreToolUse の表の最後に置き、前の guard が止めた呼び出し（`svc.decided`）では案内も記録もしない。
+  案内した後に Tool が失敗しても、案内は会話に入っているので案内済みのままにする
+- 記録は照合用のダイジェストで、パスを平文で残さず、件数に上限を置く
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from typing import Any, Optional
 
 from ndf import place_paths
 from ndf.core import settings_rows
-from ndf.domains.hooks import tables
+from ndf.domains.hooks import budget, tables
 from ndf.domains.hooks.strict import _repo_root, main_dir_of
 from ndf.domains.hooks.verdict import Verdict, advise
 from ndf.domains.worktree import guard_decide, write_target
@@ -33,10 +36,11 @@ from ndf.domains.worktree import guard_decide, write_target
 EDIT_KEYS = {"Write": ("file_path",), "Edit": ("file_path",), "MultiEdit": ("file_path",), "NotebookEdit": ("notebook_path",)}
 # パッチの本文を読むキー（apply_patch）
 PATCH_KEYS = ("command", "patch", "input")
-# 案内した書き込み先を覚えるセッションの数え手のキーと、残す件数（呼び出しごとの控えと、案内済みの宛先）
+# 案内した書き込み先を覚えるセッションの数え手のキーと、残す件数
 SEEN_KEY = "main-dir-write"
-MEMO_KEEP = 8
 SEEN_KEEP = 200
+# 判定の文をつなぐ区切り（`dispatch.combine`）の字数
+JOINER = 2
 
 
 def _main_dir(cwd: str) -> Optional[Path]:
@@ -78,23 +82,16 @@ def _digest(main: Path, rel: str) -> str:
     return hashlib.sha256(f"{main}\0{rel}".encode("utf-8", "surrogatepass")).hexdigest()[:24]
 
 
-def _tool_use_id(ctx) -> Optional[str]:
-    value = ctx.payload.get("tool_use_id")
-    return value if isinstance(value, str) and value else None
-
-
-def _post(ctx, svc) -> None:
-    """PostToolUse: 同じ呼び出しの PreToolUse が案内した宛先を、案内済みにする。"""
-    item = _tool_use_id(ctx)
-    got = svc.counter.take(SEEN_KEY, item) if item is not None else None
-    ids = got.get("ids") if got is not None else None
-    if isinstance(ids, list):
-        svc.counter.mark_seen(SEEN_KEY, [x for x in ids if isinstance(x, str)], SEEN_KEEP)
+def _room(ctx, svc) -> Optional[int]:
+    """この guard の案内に使える字数（注入の上限から、前の guard の案内と区切りを引いた残り）。上限が無ければ None。"""
+    found = budget.budget_for(ctx.runtime, ctx.event)
+    if found is None:
+        return None
+    return found.inject_chars - (svc.advised + JOINER if svc.advised else 0)
 
 
 def check(ctx, svc) -> Verdict | None:
-    if ctx.event == "PostToolUse":
-        _post(ctx, svc)
+    if svc.decided:
         return None
     base = os.path.realpath(ctx.cwd)
     main = _main_dir(base)
@@ -109,11 +106,8 @@ def check(ctx, svc) -> Verdict | None:
     wdir = place_paths.rel("worktrees")
     where = guard_decide.Location(str(main), False, guard_decide.allow_paths(settings), wdir)
     fresh = [rel for rel in guard_decide.flagged(targets, base, where) if not svc.counter.seen(SEEN_KEY, _digest(main, rel))]
-    got = guard_decide.notice(fresh, wdir, unread=unread)
+    got = guard_decide.notice(fresh, wdir, unread=unread, room=_room(ctx, svc))
     if got is None:
         return None
-    item = _tool_use_id(ctx)
-    if item is not None and not unread:
-        listed = [_digest(main, rel) for rel in guard_decide.listed_paths(fresh)]
-        svc.counter.remember(SEEN_KEY, item, {"ids": listed}, MEMO_KEEP)
-    return advise(f"{got.summary}\n\n{got.context}")
+    svc.counter.mark_seen(SEEN_KEY, [_digest(main, rel) for rel in got.listed], SEEN_KEEP)
+    return advise(got.text)

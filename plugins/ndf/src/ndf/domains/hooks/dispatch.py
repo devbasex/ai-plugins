@@ -78,6 +78,8 @@ class GuardServices:
     params: dict = field(default_factory=dict)
     # 表の前の guard が変更要求か拒否を既に返したか（`run` が guard ごとに入れる）。stop-wait はモデルの判定を省く
     decided: bool = False
+    # 表の前の guard が返した案内の文をつないだ字数（`run` が guard ごとに入れる）。案内を注入の上限に収める guard が使う
+    advised: int = 0
 
 
 @dataclass(frozen=True)
@@ -139,7 +141,8 @@ def run(
                 continue
         began = clock()
         decided = any(v.kind in REASON_KINDS for v in verdicts)
-        got, error = _call(spec, ctx, replace(svc, params=spec.params, decided=decided))
+        advised = len("\n\n".join(v.text for v in verdicts if v.kind == "advise" and v.text))
+        got, error = _call(spec, ctx, replace(svc, params=spec.params, decided=decided, advised=advised))
         if got.kind == "deny" and _counted(spec) and not counter.allow_deny(deny_key(spec, got, ctx)):
             got = advise(f"{got.reason}{_DOWNGRADED}")
         outcome.runs.append(GuardRun(spec.name, round((clock() - began) * 1000, 3), got.kind, error))

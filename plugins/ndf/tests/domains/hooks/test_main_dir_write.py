@@ -100,31 +100,36 @@ def test_write_through_a_symlink_to_the_main_directory_is_advised(main_repo, tmp
     assert "README.md" in got
 
 
-def _post(cwd, tool, **tool_input):
-    return sample("claude", "PostToolUse", cwd, tool_name=tool, tool_input=tool_input)
-
-
-def test_same_target_is_advised_once_after_the_tool_ran(main_repo):
+def test_same_target_is_advised_once_per_session(main_repo):
     edit = {"file_path": "README.md", "old_string": "x", "new_string": "y"}
     assert "README.md" in _context(call_entry("claude", "PreToolUse", _tool(main_repo, "Edit", **edit)))
-    # ほかの guard が止めたなど、Tool が動かなかった呼び出しの案内は、案内済みにしない
-    assert "README.md" in _context(call_entry("claude", "PreToolUse", _tool(main_repo, "Edit", **edit)))
-    call_entry("claude", "PostToolUse", _post(main_repo, "Edit", **edit))
     assert call_entry("claude", "PreToolUse", _tool(main_repo, "Edit", **edit)) is None
     assert "src/a.py" in _context(call_entry("claude", "PreToolUse", _tool(main_repo, "Write", file_path="src/a.py", content="y")))
 
 
+def test_call_another_guard_denied_is_not_marked_as_advised(main_repo):
+    out = call_entry("claude", "PreToolUse", bash(main_repo, "sleep 600; echo y > README.md"))
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "README.md" in _context(call_entry("claude", "PreToolUse", _tool(main_repo, "Write", file_path="README.md", content="y")))
+
+
 def test_targets_folded_into_a_count_are_advised_later(main_repo):
-    command = "touch x; " + "; ".join(f"echo > f{i}" for i in range(6))
+    command = "; ".join(f"echo > f{i}" for i in range(6))
     assert "ほか 1 件" in _context(call_entry("claude", "PreToolUse", bash(main_repo, command)))
-    call_entry("claude", "PostToolUse", _post(main_repo, "Bash", command=command))
     assert "f5" in _context(call_entry("claude", "PreToolUse", bash(main_repo, command)))
+
+
+def test_long_paths_fit_the_injection_limit_and_the_rest_are_advised_later(main_repo):
+    names = [f"{'d' * 60}/{'n' * 60}{i}.py" for i in range(5)]
+    got = _context(call_entry("claude", "PreToolUse", bash(main_repo, "; ".join(f"echo > {n}" for n in names))))
+    assert "全文:" not in got and "ほか" in got
+    assert not list(state_dir().rglob("notes/*.md"))
+    assert names[4] in _context(call_entry("claude", "PreToolUse", _tool(main_repo, "Write", file_path=names[4], content="y")))
 
 
 def test_seen_targets_are_stored_as_digests(main_repo):
     name = "顧客\udcff.md"
-    call_entry("claude", "PreToolUse", _tool(main_repo, "Write", file_path=name, content="y"))
-    call_entry("claude", "PostToolUse", _post(main_repo, "Write", file_path=name, content="y"))
+    assert name in _context(call_entry("claude", "PreToolUse", _tool(main_repo, "Write", file_path=name, content="y")))
     text = "".join(p.read_text(encoding="utf-8") for p in (state_dir() / "hooks" / "sessions").glob("*.json"))
     assert "seen" in text and "顧客" not in text and str(main_repo) not in text
 
