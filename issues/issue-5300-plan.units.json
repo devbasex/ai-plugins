@@ -187,6 +187,8 @@
       "files": [
         "plugins/ndf/src/ndf/domains/records/issues_decide.py",
         "plugins/ndf/src/ndf/domains/records/issues_cmd.py",
+        "plugins/ndf/src/ndf/core/places.py",
+        "plugins/ndf/src/ndf/progress/command.py",
         "plugins/ndf/contracts/schemas/io/records.args.schema.json",
         "plugins/ndf/contracts/schemas/io/records.result.schema.json",
         "plugins/ndf/contracts/workflow/progress.json",
