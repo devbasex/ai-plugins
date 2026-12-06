@@ -429,14 +429,15 @@ def _level(started: Mapping[str, Any]) -> Optional[str]:
     return None if started["level"] == "" else str(started["level"])
 
 
-def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str) -> bool:
-    """組み立ての起動の記録（`release_dispatched`。`step` が `assemble`）を書く。観測の後に進みか世代が変わっていれば書かずに偽。"""
+def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str, refused: bool = False) -> bool:
+    """組み立ての起動の記録（`release_dispatched`。`step` が `assemble`）を書く。観測の後に進みか世代が変わっていれば書かずに偽。
+    `refused` は GitHub が起動の要求を断った印で、観測はその記録を起動していないものとして扱う（`_assembling_seen`）。"""
     with _plan_conn(spec) as conn:
         lane.lock_plan(conn, spec["plan_id"])
         view = lane.read_plan(conn, spec["plan_id"])[0]
         if view.state != lane.RUNNING or phase(view)["phase"] != ASSEMBLING or view.assemblies[-1]["generation"] != generation:
             return False
-        body = {"step": ASSEMBLE, "generation": generation, "at": at}
+        body = {"step": ASSEMBLE, "generation": generation, "at": at, **({"refused": True} if refused else {})}
         table._append(conn, spec["plan_id"], [model.EventDraft("release_dispatched", ACTOR, str(generation), payload=body)])
         return True
 
@@ -495,7 +496,11 @@ def _dispatch(
     step: str = "dispatch",
     requests: Optional[Mapping[str, lane.Request]] = None,
 ) -> dict[str, Any]:
-    """CD の workflow を `step=assemble` で起動し、起動の記録を書く。桁は開始の記録の値（無ければ workflow の既定）。
+    """CD の workflow を `step=assemble` で起動する。起動の要求を送る前に起動の記録を書く。桁は開始の記録の値（無ければ workflow の既定）。
+
+    記録を先に書くのは、GitHub が受理した直後に耐久ワークフローが落ちても、再開した観測が起動の記録を見て実行を待ち、同じ世代の
+    CD を 2 回起動しないためである（PR 5319 の r1-4。承認の後のマージの起動と同じ順）。GitHub が起動の要求を断ったときだけ、
+    断った印（`refused`）を付けた記録を書き足す。次の観測はその記録を起動していないものとして扱い、起動し直す。
 
     開始の記録の `prs` が空でなければ、入力 `prs` に空白でつないで載せる。`prs` のキーを持たない世代（このバージョンより前に書かれ、まだ起動して
     いない）は、そのまま起動せず、今の PR で分け直して次の世代として書いてから起動する（`requests` を渡されたときだけ）。
@@ -504,9 +509,14 @@ def _dispatch(
         return _regenerate(spec, started, ports, requests)
     generation = int(started["generation"])
     joined = " ".join(valued(started, "prs", []))
-    at = ports.dispatch({"step": ASSEMBLE, "level": _level(started), "prs": joined if joined != "" else None})
+    at = ports.now()
     if not _write_dispatched(spec, generation, at):
         return _moved_on("観測の後に組み立ての進みが変わった")
+    try:
+        ports.dispatch({"step": ASSEMBLE, "level": _level(started), "prs": joined if joined != "" else None})
+    except PortError:
+        _write_dispatched(spec, generation, at, refused=True)
+        raise
     return {"ok": True, "step": step, "generation": generation}
 
 
@@ -723,7 +733,9 @@ def _assembling_seen(started: Mapping[str, Any], ports: Ports, requests: Optiona
     まだ一覧に無ければ、誰が作ったかを決めずに待つ。待ちが上限を超えたら `unlisted` にする。
     """
     got = ports.plan_result(int(started["generation"]))
+    # GitHub が断った起動の記録（`refused`）は、起動していないものとして扱い、起動し直す（PR 5319 の r1-4）
     dispatched = started.get("dispatched")
+    dispatched = None if dispatched is not None and dispatched.get("refused") else dispatched
     found = ports.open_bump() if got is None else None
     runs = ports.cd_runs(int(started["after"])) if got is None and (found is not None or dispatched) else []
     owner = None

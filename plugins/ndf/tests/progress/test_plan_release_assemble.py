@@ -415,6 +415,29 @@ def where(progress_url, root, opened):
     return place(progress_url, root, opened)
 
 
+def test_pr_5319_the_assembly_dispatch_is_recorded_before_it_is_sent_and_a_refused_one_is_sent_again(opened, where):
+    """r1-4: 組み立ての起動は、送る前に記録を書く（受理の直後に落ちて再開しても、記録を見て実行を待ち、同じ世代を 2 回起動しない）。
+    GitHub が断った起動は、断った印を付けた記録を足し、次の観測で起動し直す。"""
+    pid = where["plan_id"]
+    first = release_request(opened, pid)
+    hub = FakeReleasePorts()
+    ports = hub.ports()
+    seen = []
+
+    def refused(inputs):
+        seen.append(read_plan(opened, pid).assemblies[-1].get("dispatched"))
+        raise shared.PortError("workflow を起動できない")
+
+    got = ra.advance_assembly(where, [first], ports._replace(dispatch=refused))
+    assert got["ok"] is False and seen == [{"step": "assemble", "generation": 1, "at": "n1"}]
+    assert read_plan(opened, pid).assemblies[-1]["dispatched"]["refused"] is True
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "dispatch"
+    assert hub.calls == [("dispatch", "assemble", None)]
+    # 受理された起動の記録があれば、実行が一覧に現れる前に再開しても起動し直さない
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    assert hub.calls == [("dispatch", "assemble", None)]
+
+
 def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr_then_launches_the_plan(opened, where):
     pid = where["plan_id"]
     first = release_request(opened, pid)
@@ -422,7 +445,7 @@ def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
     later = release_request(opened, pid)
     started = read_plan(opened, pid).assemblies
-    dispatched = {"step": "assemble", "generation": 1, "at": "t1"}
+    dispatched = {"step": "assemble", "generation": 1, "at": "n1"}
     assert started == ({"generation": 1, "batch": [first], "level": "", "after": 7, "prs": [], "dispatched": dispatched},)
     assert hub.calls == [("dispatch", "assemble", None)]
     # 版上げの PR が無く、実行が残っている間は待つ。起動の記録があるので、観測のたびに起動し直さない
