@@ -64,6 +64,9 @@ LANDED_DONE = {"landed": rs.LANDED, "recordable": True, "post_done": True}
         # キューが処理している間（unknown）は待ち、人にしか決められない状態になってから止める（r8-4・r8-6）
         ({**RETRY, "run_state": rs.UNLINKED, "cancelled_run": 0, "landed": rs.UNKNOWN}, "wait"),
         ({**RETRY, "run_state": rs.UNLINKED, "cancelled_run": 0}, "stuck"),
+        # 前のバージョンの起動の PR が本番へ入らずに開いていなければ、再開の後（unsent・running）でも待たずに止める（r10-1）
+        ({**RETRY, "run_state": rs.UNSENT, "landed": rs.UNKNOWN, "entered": True, "unreachable": True}, "stuck"),
+        ({**RETRY, "run_state": rs.RUNNING, "landed": rs.UNKNOWN, "entered": True, "unreachable": True}, "stuck"),
         # 本番の外へのマージなど、開いていない PR の反映を確かめられないときは待ち続けずに止める（r9-3・r9-4）
         ({**RETRY, "run_state": rs.UNLINKED, "cancelled_run": 0, "landed": rs.UNKNOWN, "entered": True}, "stuck"),
         ({**RETRY, **LANDED_DONE, "post_done": False, "run_state": rs.UNLINKED, "cancelled_run": 0}, "stuck"),
@@ -173,6 +176,22 @@ WITHOUT_ID = {"step": "merge", "after": 20, "at": "n1"}
             ("running", None, False, None),
         ),
         ({**WITHOUT_ID, "resumed": True, "resumed_run": 0}, [_run(run_id=32, conclusion="cancelled")], True, ("unsent", None, False, None)),
+        # 表示名から別の PR か識別子のある起動のマージと分かる実行は待たない。名前から外せない実行は待つ（r10-2）
+        (
+            {**WITHOUT_ID, "resumed": True, "resumed_run": 0},
+            [
+                _run(run_id=32, pr=901, dispatch="", status="in_progress", conclusion=None),
+                _run(run_id=33, status="queued", conclusion=None),
+            ],
+            True,
+            ("unsent", None, False, None),
+        ),
+        (
+            {**WITHOUT_ID, "resumed": True, "resumed_run": 0},
+            [{**_run(run_id=32, status="in_progress", conclusion=None), "display_title": "ndf release"}],
+            True,
+            ("running", None, False, None),
+        ),
     ],
 )
 def test_5119_the_dispatch_state_links_only_runs_of_the_same_dispatch(dispatched, runs, overdue, expected):
@@ -373,8 +392,8 @@ def test_5119_a_dispatch_recorded_without_an_identifier_stops_until_a_person_res
     again = rs.advance_settle(where, ready, hub.ports())
     assert again["step"] == "stuck" and _merges(hub) == []
     close_request(opened, pid, again["request"], resume_run=rs.UNKNOWN_RUN)
-    # 再開の後も、一覧への反映の上限までと、本番ブランチの実行（32）が動いている間は起動しない（r9-1）
-    assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait"
+    # 再開の後も、一覧への反映の上限までと、本番ブランチの実行（32）が動いている間は起動しない（r9-1）。上限までは一覧を読まない（r10-3）
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait" and hub.listed_after == []
     hub.late = True
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait" and _merges(hub) == []
     hub.runs = [{**OWN_RUN, "id": 30}, hub.merge_run(run_id=31, conclusion="cancelled"), hub.merge_run(run_id=32)]
@@ -384,6 +403,25 @@ def test_5119_a_dispatch_recorded_without_an_identifier_stops_until_a_person_res
         assert read_plan(opened, pid).requests[first].release is None
         hub.runs = [hub.merge_run(run_id=33)]
         assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
+
+
+def test_5119_a_dispatch_without_an_identifier_whose_pull_missed_production_is_not_resumed(opened, where):
+    """前のバージョンの起動で、承認の対象の PR が本番の外へマージされたときは、理由と組み直しを示して止め、--resume-run 0 の再開を受けない
+    （再開しても本番へ入らず待ち続けるため。r10-1）。"""
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    _first, ready, _sid = _answered(opened, where, hub)
+    with store.transaction(opened) as conn:
+        draft = model.EventDraft("release_dispatched", ra.ACTOR, ready, payload={"step": "merge", "after": 20, "at": "n0"})
+        table._append(conn, pid, [draft])
+    hub.pulls[900] = {"state": "merged", "head": "c1", "merge_commit": "m9"}
+    hub.off_production = {"m9"}
+    got = rs.advance_settle(where, ready, hub.ports())
+    stuck = read_plan(opened, pid).requests[got["request"]].body
+    assert got["step"] == "stuck" and stuck["reason"] == rs.UNREACHABLE_PULL and stuck["cancelled_run"] is None
+    with pytest.raises(model.Refused):
+        close_request(opened, pid, got["request"], resume_run=rs.UNKNOWN_RUN)
+    assert _merges(hub) == []
 
 
 def test_5119_two_observations_of_the_same_state_send_one_merge(opened, where):

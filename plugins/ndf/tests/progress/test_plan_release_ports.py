@@ -452,6 +452,29 @@ def test_5119_cd_runs_return_the_display_title_and_the_url():
     assert "name" not in got[0]
 
 
+def test_5119_cd_runs_read_the_next_page_until_they_reach_the_dispatch():
+    """1 ページ目が新しい実行で埋まり起動の前の実行まで届かなければ、次のページも読む（終わっていない古い実行を取りこぼさない。r10-4）。"""
+    from types import SimpleNamespace
+
+    def _page(first):
+        return [{"id": first - i, "status": "completed", "conclusion": "success"} for i in range(release_ports.LIST_LIMIT)]
+
+    pages = {1: _page(500), 2: [{"id": 400, "status": "in_progress", "conclusion": None}, {"id": 10, "status": "completed"}]}
+    asked = []
+
+    class _Runs:
+        repo = "o/r"
+
+        def rest(self, method, path, params=None):
+            asked.append(params["page"])
+            return {"workflow_runs": pages[params["page"]]}
+
+    real = object.__new__(release_ports._Real)
+    real.hub, real.workflow, real.strategy = _Runs(), "release-cd.yml", SimpleNamespace(production="prod")
+    got = real.cd_runs(10)
+    assert asked == [1, 2] and len(got) == release_ports.LIST_LIMIT + 1 and got[-1]["status"] == "in_progress"
+
+
 def test_5119_a_new_dispatch_id_is_made_each_time():
     real = object.__new__(release_ports._Real)
     first, second = real.new_dispatch(), real.new_dispatch()

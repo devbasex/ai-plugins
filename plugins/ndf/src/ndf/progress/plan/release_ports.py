@@ -304,10 +304,10 @@ class _Real:
             )
         return at
 
-    def _dispatched_runs(self) -> list[dict[str, Any]]:
-        """`workflow_dispatch` で本番ブランチに対して始まった CD の workflow の実行（GitHub の REST の形。新しい順の先頭 `LIST_LIMIT` 件）。
+    def _dispatched_runs(self, page: int = 1) -> list[dict[str, Any]]:
+        """`workflow_dispatch` で本番ブランチに対して始まった CD の workflow の実行（GitHub の REST の形。新しい順の `page` ページ目、`LIST_LIMIT` 件）。
         起動（`dispatch`）は本番ブランチを指定するので、ほかのブランチで手動で起動した実行は読まず、待ちにも使わない（r6-4・r6-5）。"""
-        params = {"event": DISPATCH_EVENT, "branch": self.strategy.production, "per_page": LIST_LIMIT}
+        params = {"event": DISPATCH_EVENT, "branch": self.strategy.production, "per_page": LIST_LIMIT, "page": page}
         with _github_failure("CD の workflow の実行を読めない"):
             body = self.hub.rest("GET", f"/repos/{self.hub.repo}/actions/workflows/{self.workflow}/runs", params=params)
         return list(body["workflow_runs"])
@@ -316,9 +316,20 @@ class _Real:
         return max((int(r["id"]) for r in self._dispatched_runs()), default=0)
 
     def cd_runs(self, after: int) -> list[dict[str, Any]]:
-        """`after` より後の実行。マージの起動に結び付けるのは表示名（`display_title`。`run-name` の値）で、`name`（workflow の名前）は使わない。"""
+        """`after` より後の実行をすべて。マージの起動に結び付けるのは表示名（`display_title`。`run-name` の値）で、`name`（workflow の名前）は使わない。
+
+        1 ページ目が `after` まで届かなければ（新しい実行で埋まった）次のページも読む。先頭の 1 ページだけでは、終わっていない古い実行を
+        取りこぼして終わったと読み違えるためである（r10-4）。ページ数は GitHub の一覧の上限（`github.list-pages`）までで、超えれば失敗にする。"""
         kept = ("id", "status", "conclusion", "created_at", "updated_at", "display_title", "html_url")
-        return [{k: r.get(k) for k in kept} for r in self._dispatched_runs() if int(r["id"]) > after]
+        got: list[dict[str, Any]] = []
+        for page in range(1, int(limits.value("github.list-pages", "count")) + 1):
+            rows = self._dispatched_runs(page)
+            got += [{k: r.get(k) for k in kept} for r in rows if int(r["id"]) > after]
+            if len(rows) < LIST_LIMIT or any(int(r["id"]) <= after for r in rows):
+                return got
+        raise ra.PortError(
+            f"CD の workflow の実行が、起動の後だけで一覧の上限（github.list-pages）のページを超える（起動の前の実行 {after}）"
+        )
 
     def now(self) -> str:
         return _now()
