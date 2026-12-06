@@ -56,7 +56,7 @@ plugins/ndf/
 | `_reaped` | `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | 変えない（`(child) -> bool`） | `reap(child, time.monotonic() + relay.child-exit, time.monotonic, 0.05)` を返す |
 
 - `reap`
-  - 事前条件: `child` は `isalive()`・`terminate(force)` を持つ。`fd` と `delayafterterminate` は無くてもよい（無ければ読まずに `tick` の秒ずつ待つ。テストの子と今の扱いをそろえる）
+  - 事前条件: `child` は `isalive()`・`terminate(force)` を持つ。`fd` の属性が無い子（テストの子）では、fd を読まずに `tick` の秒ずつ眠って `isalive()` を見る。`delayafterterminate` の属性が無い子では、待ちを縮めずに `terminate(force=True)` をそのまま打つ（今の `_terminate_by` と同じ）。2 つの属性の有無は別々に扱う
   - 事後条件: 真なら `child.isalive()` が偽。偽なら期限を過ぎ、最後の確かめでも真だった。`child.fd` は開いたまま（閉じない。決定 1）
   - 副作用: シグナルを送る。マスター側の fd を読む（読んだ分は捨て、端末へも画面の記録へも渡さない。決定 2）。`delayafterterminate` は呼ぶ間だけ `min(元の値, 残り / 4)` に縮め、終われば戻す（今の `_terminate_by` と同じ）
 
@@ -123,7 +123,7 @@ plugins/ndf/
 | `cwd_label` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 新設 | `cwd_label(environ: Mapping[str, str]) -> str` | `PWD` が絶対パスならその値、そうでなければ「（不明）」 |
 | `main` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | 変えない | 最初に `Path.cwd()` を打ち、`OSError` なら `ndf: 作業ディレクトリ <cwd_label> が無い。在るディレクトリへ移ってから打ち直す` を標準エラーへ出して `PRECONDITION` を返す |
 
-- `bin/ndf` の確かめ: プラグインの根と `plugin.json` を読んだ直後（uv を探す前）に `if ! pwd -P >/dev/null 2>&1; then stop_cwd_missing; fi` を置く。`root` の今の求め方（`cd -P "$(dirname "$self")"` の絶対パス。変えない）は作業ディレクトリに依らないので、確かめより前に置いてよい
+- `bin/ndf` の確かめ: プラグインの根と `plugin.json` を読んだ直後（uv を探す前）に `if ! pwd -P >/dev/null 2>&1; then stop_cwd_missing; fi` を置く。`root` の今の求め方（`cd -P "$(dirname "$self")"` の絶対パス。変えない）は作業ディレクトリに依らないので、確かめより前に置いてよい。`bin/ndf` を相対パスで打つと、消えた作業ディレクトリではシェルがファイルを見つけられず、このファイルに届かない。届いたときの `$self` は絶対パスか、PATH の上の絶対パスのリンクである
 
 ### 異常系の処理
 

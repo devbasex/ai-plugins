@@ -28,7 +28,7 @@ flowchart LR
 | --- | --- | --- |
 | A | 子（ラッパーが擬似端末の下で起動した claude のプロセス）を止めるとき、`wrapper_stop._stop_child` が `_terminate_by`（`PtyProcess.terminate(force=True)`。シグナル 4 つの後に `delayafterterminate` の秒を眠る）を打ち、偽なら `isalive()` を `time.sleep(tick)` で待つ。待つ間、マスター側を読まない | `launch_target._reaped` も同じ形である。これは起動の関所（登録したアカウントで子を起動するとき、子が claude になれたかを確かめてから使用の届けを開ける手順）で、子が claude になれなかったときに子を止める。ここも `terminate(force=True)` の後に `time.sleep(0.05)` で `isalive()` だけを待つ。擬似端末の子を止める箇所は、`grep -rn "terminate(force=True)" plugins/ndf/src/ndf` でこの 2 か所だけである（`progress/plan/keep.py` の `terminate()` は `subprocess.Popen` の子で、擬似端末を持たない） |
 | B | `account_login._read_pending_item` が途中の項目を読み、失敗なら `keychain_failure(got, name, fallback=<予備のファイルがあるか>)` で文を作る。`keychain_failure` は `security` の結果の種類で文を選ぶ純粋な関数で、`locked` の分岐を持つが、項目が無い（`not_found`）ときはロックを確かめない | `account_register` の 303 行目の `keychain_failure(got, name)` は予備のファイルを渡さない経路で、#5138 で落ちていない |
-| C | `bin/ndf` は `uv sync` の失敗をすべて「依存を用意できない（ネットワークを確かめる）」にまとめる。ランチャーの `main` は最初に `survey(environ, Path.cwd())` を打つ | relay の中の `_cwd`（`domains/relay/cli.py`）と `Wrapper._cwd_missing` は、消えた作業ディレクトリを `作業ディレクトリ {cwd} が無い` で止める（#3842）。エントリポイントの手前の 2 か所だけが、これを確かめない |
+| C | `bin/ndf` は `uv sync` の失敗をすべて「依存を用意できない（ネットワークを確かめる）」にまとめる。ランチャーの `main` は最初に `survey(environ, Path.cwd())` を打つ | relay の中の `_cwd`（`domains/relay/cli.py`）と `Wrapper._cwd_missing` は、消えた作業ディレクトリを `作業ディレクトリ {cwd} が無い` で止める（#3842）。それより先に動くエントリポイントの 2 つ（`bin/ndf` とランチャー）だけが、これを確かめない |
 
 ## 文脈と制約
 
