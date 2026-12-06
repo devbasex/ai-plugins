@@ -23,9 +23,9 @@
 | `plugins/ndf/src/ndf/core/places.py` | `resolve` に `migrate` を足し、`migration_pending` を足す |
 | `plugins/ndf/src/ndf/domains/loop/store.py` | `read_existing` を足す |
 | `plugins/ndf/src/ndf/domains/loop/cli.py`・`control_decide.py` | `loop start --row` が計画の排他の中で行が実行中かを確かめる。`loop stop` に `--row` を足し、結び付きが違えば断る |
-| `plugins/ndf/src/ndf/domains/relay/hub.py`・`cli.py` | `relay stop` に `--seat` を足し、ハブが登録の席と照らしてから止める |
+| `plugins/ndf/src/ndf/domains/relay/hub.py`・`cli.py` | `relay stop` に `--seat` を足す。席つきの停止は新しい要求の種別 `stop-seated` で送り、新しいハブが登録の席と照らしてから止める（旧版のハブは知らない種別として断る） |
 | `plugins/ndf/src/ndf/progress/plan/wait.py` | `read_seen` に終わりの取りこぼしの照合と照合後の読み直しを足し、`wait` が照合の時機（`MISSED_END_INTERVAL`）を測り、`report` が照合の結果を `warnings` へ写す |
-| `plugins/ndf/src/ndf/progress/plan/wait_decide.py` | `Seen.missed` を足し、`done` が照合の結果で待ちを終える |
+| `plugins/ndf/src/ndf/progress/plan/wait_decide.py` | `Seen.missed`・`MissedNotice` を足し、`done` が通知済みでない照合の警告で待ちを終え、`next_wait` が `--known-missed`・`--missed-checked-at` を付ける（閉じた行は既存の知らせで終える） |
 | `plugins/ndf/src/ndf/progress/command.py` | `LaneHooks` を足し、`_cmd_new`・`_cmd_cancel`・`_append` でレーンの口を打つ |
 | `plugins/ndf/src/ndf/progress/run.py` | `Env.ending` を足し、`append`・`_complete` が終端の前に口を打つ |
 | `plugins/ndf/src/ndf/progress/gate/answering.py` | `lane_hooks` を足し、`lane_env` に `ending` を足す |
@@ -35,7 +35,7 @@
 | `plugins/ndf/src/ndf/progress/plan/status_view.py` | `RecoveryRead`・`recovery_reads`・`recovery_items` |
 | `plugins/ndf/src/ndf/progress/plan/touches.py` | `_recovered_finals`・`_missed_loop_ends`・`_observed_rows`・`_sprint`・`_one_round` |
 | `plugins/ndf/contracts/workflow/progress.json` | 事象 `row_reattached` |
-| `plugins/ndf/docs/contracts/commands.md`・`plugins/ndf/contracts/schemas/io/lanes.args.schema.json` | 生成物（`ndf check --write-spec`）。公開の引数を変える Task 6・Task 7・Task 9 のそれぞれで作り直す |
+| `plugins/ndf/docs/contracts/commands.md`・`plugins/ndf/contracts/schemas/io/lanes.args.schema.json` | 生成物（`ndf check --write-spec`）。公開の引数を変える Task 6・Task 7・Task 8・Task 9 のそれぞれで作り直す |
 | `plugins/ndf/contracts/schemas/io/lanes.result.schema.json` | 手書きの結果スキーマ。`metrics.replayed`（Task 6）と `items` の `--recovery` の項目（Task 9）を足す |
 | `plugins/ndf/skills/development-workflow/references/parallel.md` | 誤った ID で残った行の直し方の手順 |
 | `plugins/ndf/tests/progress/test_lane.py`・`test_lane_launch.py`・`test_plan.py`・`test_plan_answer.py`・`test_plan_touches_retry.py`・`test_plan_run_recovery.py` | 設計書の「テスト設計」の各行 |
@@ -50,7 +50,7 @@
 - 行のスプリントの判定と計画の排他は、検索・回答・終端・復旧のすべてが使うので Task 1 で作る
 - 復旧の 2 つのコマンド（Task 6・Task 7）は、行の検索が誤った ID の行を返さなくなった後（Task 2）に置く。先に置くと、通常の終わりと復旧が同じ行を取り合う
 - `--recovery` の確かめ（Task 9）は、残りのコマンドとして `row cancel`・`row reattach` を組み立てるので、2 つのコマンドの後に置く
-- 引数の生成物（`commands.md`・`lanes.args.schema.json`）は、公開の引数を変える Task 6・Task 7・Task 9 のそれぞれで作り直す。NDF を変える Pull Request では `.github/workflows/script-structure.yml` が `ndf check` を打ち、生成物が引数の定義と合わなければ落ちるためである。手書きの結果スキーマも、結果のキーを足す Task 6・Task 9 で変える
+- 引数の生成物（`commands.md`・`lanes.args.schema.json`）は、公開の引数を変える Task 6・Task 7・Task 8・Task 9 のそれぞれで作り直す。NDF を変える Pull Request では `.github/workflows/script-structure.yml` が `ndf check` を打ち、生成物が引数の定義と合わなければ落ちるためである。手書きの結果スキーマも、結果のキーを足す Task 6・Task 9 で変える
 - オーガナイザーの手順（Task 10）は、手順が使うコマンドと出力がそろった後に書くので最後に置く
 
 ### Task 1: 再現のテストを置き、`row start` がその行のスプリントを指し終わっていない ID だけを受ける
@@ -105,10 +105,10 @@
 
 ### Task 8: 復旧で中止した行の最後の観測を早く書き、終わりを取りこぼした行を見守りの周と `ndf lanes wait`・`ndf lanes status` で閉じる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/src/ndf/progress/plan/wait.py`、`plugins/ndf/src/ndf/progress/plan/wait_decide.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/tests/progress/test_plan_touches_retry.py`、`plugins/ndf/tests/progress/test_plan_wait.py`
-- **変更内容:** 詳細設計書の「触る場所の観測と、終わりの取りこぼしの照合」。`_recovered_finals`・`_missed_loop_ends`・`lane.close_missed_end`・`MissedEnd`・`LaneRow.reattached` を足す。`close_missed_end` は計画の排他をセーブポイントの外で取り、開発ループの行は `_loop_guard` を通ったときだけ閉じ、結果を `MissedEnd` で返す。`_observed_rows`・`_sprint`・`_one_round` を変え、開発ループの行の照合は 1 周に 1 回にする。`wait.read_seen` と `_cmd_status` は、知らせと行の一覧を組む前に照合し、閉じた行があれば読み直す。`ndf lanes wait` は `Seen.missed` と `wait_decide.done` で待ちを終え、照合を 60 秒ごとに限る
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/src/ndf/progress/plan/wait.py`、`plugins/ndf/src/ndf/progress/plan/wait_decide.py`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/tests/progress/test_plan_touches_retry.py`、`plugins/ndf/tests/progress/test_plan_wait.py`
+- **変更内容:** 詳細設計書の「触る場所の観測と、終わりの取りこぼしの照合」。`_recovered_finals`・`_missed_loop_ends`・`lane.close_missed_end`・`MissedEnd`・`LaneRow.reattached` を足す。`close_missed_end` は計画の排他をセーブポイントの外で取り、開発ループの行は `_loop_guard` を通ったときだけ閉じ、結果を `MissedEnd` で返す。`_observed_rows`・`_sprint`・`_one_round` を変え、開発ループの行の照合は 1 周に 1 回にする。`wait.read_seen` と `_cmd_status` は、知らせと行の一覧を組む前に照合し、閉じた行があれば読み直す。`ndf lanes wait` は、閉じた行では既存の知らせで、照合の警告（`held`・`failed`）では `--known-missed` に無いもの（初めて出たか理由が変わった）だけで待ちを終える。通知済みの警告と最後に照合した時刻は `next` の `--known-missed`・`--missed-checked-at` で引き継ぎ、照合は呼び出しをまたいで 60 秒ごとに限る（返る時機は詳細設計書の「触る場所の観測と、終わりの取りこぼしの照合」の表）。`lanes wait` の生成物を作り直す
 - **満たす受け入れ条件:** 8
-- **進め方:** 設計書の「テスト設計」の決定 8・決定 7（見守りの照合）・決定 7（`ndf lanes wait`・`ndf lanes status` の照合）の行を先に置いて落とす。`ndf lanes wait` は `wait.wait` の入口から `clock` と `sleep` を差し替えて打ち、閉じた通知と警告が同じ応答で返ることを確かめる → 実装
+- **進め方:** 設計書の「テスト設計」の決定 8・決定 7（見守りの照合）・決定 7（`ndf lanes wait`・`ndf lanes status` の照合）の行を先に置いて落とす。`ndf lanes wait` は `wait.wait` の入口から `clock`・`wall`・`sleep` を差し替えて打ち、閉じた通知と警告が同じ応答で返ること、同じ警告では `next` で打ち直しても返らないこと、知らせが続いても照合の SQL が 60 秒あたり 1 回であることを確かめる → 実装 → `ndf check --write-spec` で生成物を作り直す
 
 ### Task 9: `ndf lanes status --recovery` で行のスプリントの候補と残りのコマンドを読み取り専用で返す
 
@@ -120,7 +120,7 @@
 ### Task 10: オーガナイザーの手順を書く
 
 - **対象ファイル:** `plugins/ndf/skills/development-workflow/references/parallel.md`
-- **変更内容:** `parallel.md` に次を書く。設計書の「誤った ID で残った行の直し方」の手順、`recovery_commands` の並びの表と、`relay stop`・`loop stop` を打つ直前の確かめ、候補が無い行を続けるときの `row add` とその前に確かめる依存（`dependents`。元の行の終わりで待ちが解ける作業）、誤って閉じたときの扱い。`dependents` が空でないときは順序を保てないので、閉じる前に先に進む作業を利用者に示し、入れ替わりを受け入れたときだけ閉じて足し直す（受け入れなければ閉じない）。手順が読むキー（`row_state`・`wrapper`・`loop.status`・`loop.row`・`recorded_id`）は結果スキーマと同じ名前と型で書く。生成物は Task 6・Task 7・Task 9 で作り直し済みである
+- **変更内容:** `parallel.md` に次を書く。設計書の「誤った ID で残った行の直し方」の手順、`recovery_commands` の並びの表と、`relay stop`・`loop stop` を打つ直前の確かめ、候補が無い行を続けるときの `row add` とその前に確かめる依存（`dependents`。元の行の終わりで待ちが解ける作業）、誤って閉じたときの扱い。`dependents` が空でないときは順序を保てないので、閉じる前に先に進む作業を利用者に示し、入れ替わりを受け入れたときだけ閉じて足し直す（受け入れなければ閉じない）。手順が読むキー（`row_state`・`wrapper`・`loop.status`・`loop.row`・`recorded_id`）は結果スキーマと同じ名前と型で書く。生成物は Task 6・Task 7・Task 8・Task 9 で作り直し済みである
 - **満たす受け入れ条件:** 10
 - **進め方:** テスト駆動にしない（手順書で、振る舞いを持たない）。`ndf check` が通ることで確かめる
 
@@ -132,7 +132,7 @@
 - 「行の検索と回答」は、同じ判定で通常の書き込みから誤った行を外す 2 つのタスクである。どちらも `sprint_row` の新しい約束を読むので束ねる
 - 「中止の印と行の中止」は、事象の決まりと畳み込み（Task 5）を、それを最初に使う `row cancel` と束ねる。単独では使われない部品だけの単位を作らないためである
 - 「触る場所の観測」は、終わりの取りこぼしの照合で `lane/__init__.py`・`plan/cli.py`・`lane/types.py`・`lane/fold.py` も書き換える。前後の単位と触るファイルが重なるので、並列にせず「行の付け直し」と「復旧の確かめ」の間に置く
-- 引数の生成物は、引数を変える単位（「中止の印と行の中止」「行の付け直し」「復旧の確かめ」）がそれぞれ作り直す。オーガナイザーの手順は、出力がそろう「復旧の確かめ」に含める
+- 引数の生成物は、引数を変える単位（「中止の印と行の中止」「行の付け直し」「触る場所の観測」「復旧の確かめ」）がそれぞれ作り直す。オーガナイザーの手順は、出力がそろう「復旧の確かめ」に含める
 
 「行の開始」「行の検索と回答」「中止の印と行の中止」「行の付け直し」「復旧の確かめ」の 5 つは目安の 400 行を超える（`render` の警告）。どれも上限の 1,000 行の内にある。タスクごとに分ける案は採らない。分けると Task 3・Task 5・Task 10 が受け入れ条件を持たないか、単独では使われない部品だけの単位になり、レビューで振る舞いを確かめられないためである。「行の開始」が超えるのは、既存のテストの準備を正規の名前にそろえる分（Task 1 の「既存のテストの準備」）を含むためで、新しい確かめと同じ Pull Request でないと既存のテストが落ちる。
 
