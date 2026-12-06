@@ -376,8 +376,14 @@ def check_config(local: Local, registered: reg.Account) -> Optional[str]:
     return None
 
 
-def _check_credentials(local: Local, target: account_files.Target) -> Optional[str]:
+def _check_credentials(local: Local, target: account_files.Target, ends: Optional[list[float]] = None) -> Optional[str]:
+    """資格情報で起動できるかの理由の符号（起動できれば None）。`ends` を渡すと、読めた資格情報のリフレッシュトークンで
+    更新できる最後の時刻（`refresh_end`）を足す。保留のファイルがあれば足さない（`refresh_until` と同じく、書き戻せば使える
+    登録を古い期限で外さない）。macOS のラッパーは、この値で再登録の判定を行い、期限のためだけに項目を読み直さない。"""
     got = account_files.read_auth(local, target)  # 保存先（Linux は認証ファイル、macOS は Keychain の項目）の関数で読む
+    seen = got[0].get("claudeAiOauth") if isinstance(got, tuple) else None
+    if ends is not None and isinstance(seen, dict) and local.ids.get(reg.PENDING_FILE) is None:
+        ends.append(refresh_end(seen))
     if got == NOT_LOCAL and not account_files.keeps_in_keychain() and local.ids.get(reg.CRED_FILE) is None:
         return "no_credentials"  # 確かめの時点で認証ファイルが無かった（置き換えられたのではない）
     if isinstance(got, str):
@@ -546,6 +552,13 @@ def check_account(
     `shared_file` は親の環境から解いた共有側の設定ファイル、`launch` は子が受け取る環境・作業ディレクトリ・起動引数。通れば `Checked`、
     使えなければ最初に外れた理由の符号を `Refused`（`str`）で返す。`Refused` は判定に当たった項目名と使った源の `stamps` を持つ。
     アカウントの設定ディレクトリは `target`（保存先の対象）が指す。"""
+    where = _Where(store, target.name, Path(target.config_dir), shared, shared_file, target)
+    return _account_checked(where, registered, launch)
+
+
+def _account_checked(w: _Where, registered: reg.Account, launch: Launch, ends: Optional[list[float]] = None) -> Union[Checked, str]:
+    """`check_account` の本体。`ends` は `_check_credentials` へ渡す（`ready` が同じ読み取りから期限を得る）。"""
+    store, shared, shared_file, target = w.store, w.shared, w.shared_file, w.target
     account = Path(target.config_dir)
     # 資格情報の源のスタンプは `ready` の `_probe_stamps` が取る。起動の直前の `prepare` は判定を使い回さないので、
     # ここで取ると macOS で既定の Keychain のパスを引く `security` を余分に起動するだけになる
@@ -553,7 +566,7 @@ def check_account(
     local = check_local(store, account, shared_file)
     if isinstance(local, str):
         return Refused(local, stamps=own)
-    reason = _check_credentials(local, target) or check_config(local, registered)
+    reason = _check_credentials(local, target, ends) or check_config(local, registered)
     if reason:
         return Refused(reason, stamps=own)
     resolved = effective_env(launch.env, account, launch.cwd, launch.argv, planned_links(shared, account)["settings.json"])
@@ -580,11 +593,13 @@ class Prepared:
 
 @dataclass
 class Probe:
-    """`ready` の返り。`reason` は None（起動できる）か理由の符号。`stamps` はその判定に使った源の `stat`（成功でも失敗でも）。"""
+    """`ready` の返り。`reason` は None（起動できる）か理由の符号。`stamps` はその判定に使った源の `stat`（成功でも失敗でも）。
+    `end` は同じ読み取りで得たリフレッシュトークンで更新できる最後の時刻（`refresh_until` と同じ値。判定できなければ None）。"""
 
     name: str
     reason: Optional[str]
     stamps: dict[str, Optional[tuple]]
+    end: Optional[float] = None
 
 
 class _Where(NamedTuple):
@@ -640,11 +655,13 @@ def ready(store: Path, name: str, environ: Mapping[str, str], launch: Launch, ke
     registered = _registered(store, name)
     if registered is None:
         return Probe(name, "not_registered", stamps)
-    got = check_account(store, registered, w.shared, w.shared_file, launch, w.target)
+    ends: list[float] = []
+    got = _account_checked(w, registered, launch, ends)
+    end = ends[0] if ends else None
     if isinstance(got, str):  # 失敗の返りは `Refused`（判定に使った源の `stamps` を持つ）
-        return Probe(name, str(got), {**stamps, **getattr(got, "stamps", {})})
+        return Probe(name, str(got), {**stamps, **getattr(got, "stamps", {})}, end)
     stamps.update(got.resolved.stamps)
-    return Probe(name, None if _projects_shared(w.shared, w.account) else "projects_not_shared", stamps)
+    return Probe(name, None if _projects_shared(w.shared, w.account) else "projects_not_shared", stamps, end)
 
 
 # ---------------------------------------------------------------- 起動の関所

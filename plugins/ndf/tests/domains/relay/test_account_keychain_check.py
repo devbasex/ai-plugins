@@ -317,10 +317,35 @@ def test_5138_10_relogin_expiry_is_read_again_when_the_default_keychain_changes(
 
 
 def test_5138_10_start_notes_and_candidates_share_one_relogin_judgment(tmp_path, mac, monkeypatch):
-    """起動の知らせ（`Reader.registered`）の後の候補の作成は、同じ期限を使い、項目を読み直さない。"""
+    """起動の知らせ（`Reader.registered`）の後の候補の作成は、同じ判定を使い、項目を読み直さない。"""
     w = _world(tmp_path)
     monkeypatch.setattr(li.time, "monotonic", lambda: 1000.0)
     reader = _reader(w)
     noted = reader.registered(0.0)
     reads = mac["reads"]
-    assert reader._registered(reader._loaded(), 0.0) == noted and mac["reads"] == reads
+    got = reader.read(0.0, True)
+    assert got.registered == tuple(noted) and got.candidates() == ["work1"] and mac["reads"] == reads
+
+
+def test_5138_10_one_keychain_read_gives_both_the_expiry_and_the_launch_judgment(tmp_path, mac, monkeypatch):
+    """macOS で両方のキャッシュが切れた見回りでも、Keychain の項目はアカウント 1 つにつき 1 回だけ読む。"""
+    w = _world(tmp_path)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(li.time, "monotonic", lambda: clock["t"])
+    reader = _reader(w)
+    reader.read(0.0, True)
+    clock["t"] += 61
+    reads = mac["reads"]
+    assert reader.read(0.0, True).candidates() == ["work1"]
+    assert mac["reads"] == reads + 1
+
+
+def test_5138_10_an_expired_refresh_token_in_the_item_is_judged_from_the_launch_read(tmp_path, mac, monkeypatch):
+    """期限を過ぎたリフレッシュトークンの項目は、起動の確かめと同じ読み取りで再登録が必要と判定され、候補に入らない。"""
+    w = _world(tmp_path)
+    monkeypatch.setattr(li.time, "monotonic", lambda: 1000.0)
+    mac["item"] = json.dumps({"claudeAiOauth": {"accessToken": ACCESS, "refreshToken": REFRESH, "refreshTokenExpiresAt": 5000}})
+    reader = _reader(w)
+    got = reader.read(10.0, True)
+    assert got.candidates() == [] and reader.registered(10.0)["work1"].needs_relogin
+    assert mac["reads"] == 1

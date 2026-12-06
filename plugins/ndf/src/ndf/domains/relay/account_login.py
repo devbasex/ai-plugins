@@ -149,22 +149,27 @@ def check_name(store: Path, name: str) -> None:
 _NOT_LOCAL_DIR = "のディレクトリが保存先の中の実体でない（symlink など）"
 
 
-def _admit(store: Path, name: str, environ: Mapping[str, str], now: float) -> None:
-    """登録の排他の中で、使用中でなく、登録済みなら登録し直せる形か（`account_relogin.relogin_block`）と本人を確かめられるか
+def _admit(store: Path, name: str, environ: Mapping[str, str], now: float) -> Optional[str]:
+    """登録の排他の中で、使用中でなく、登録済みなら登録し直せる形か（`account_relogin.relogin_admission`）と本人を確かめられるか
     （`_known_person`）を、同じ排他の中で 1 回読んだ登録で確かめる。
 
     使用中なら `AccountInUse`。登録済みでも、再登録が必要（`needs_relogin`）かログインが切れた登録は通す（登録し直し）。
-    macOS で中身の壊れた登録は通す（確定が元の記録を退避し、捨てるときは元へ戻す。`account_register._set_aside_broken`・`_restore_broken`）。"""
+    macOS で中身の壊れた登録は通す（確定が元の記録を退避し、捨てるときは元へ戻す。`account_register._set_aside_broken`・`_restore_broken`）。
+
+    返りは、macOS で `needs_relogin` の立っていない登録を通したときの本登録の項目の状態（`_Admitted.item`）。置き換えの前の
+    確かめ直し（`_relogin_moot`）が比べる元である。ログインの切れで通したときは、通す判断に読んだ値をそのまま使う。
+    確かめられない保留（`stuck`）で通したときは、判断に項目を読まないので、ここで 1 回読む。ほかは None。"""
     reg.refuse_in_use(store, name)
     try:
         old = reg.load(store, name)
     except reg.AccountError:
         if _broken_on_mac(store, name):
-            return
+            return None
         raise
     if old is None:
-        return
-    why = account_relogin.relogin_block(store, old, environ, now)
+        return None
+    admission = account_relogin.relogin_admission(store, old, environ, now)
+    why = admission.why
     if why == account_relogin.BUSY:
         raise LoginError("refused", f"{name} のトークンの更新の途中。何も変えていない。少し待って実行し直す")
     if why == account_relogin.LEFTOVER:
@@ -183,6 +188,12 @@ def _admit(store: Path, name: str, environ: Mapping[str, str], now: float) -> No
             f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}（アカウントのディレクトリを会話の履歴ごと消す）",
         )
     _known_person(store, old, environ)  # 本人を確かめられない登録は、ブラウザの認可の前に止める（コード側でも排他の中で確かめ直す）
+    if old.needs_relogin or not account_files.keeps_in_keychain():
+        return None
+    if admission.auth is not None:
+        return _item_state(admission.auth)
+    local = account_dir.check_local(store, Path(os.path.abspath(reg.account_dir(store, name))), account_dir.shared_config_file(environ))
+    return None if isinstance(local, str) else _item_state(account_dir.read_auth(local, _target(store, name, environ)))
 
 
 def _not_local_text(name: str, why: str) -> str:
@@ -536,32 +547,18 @@ def _finish(store: Path, name: str, code: str, environ: Mapping[str, str], now: 
 
     使用中なら認可コードを渡す前に止める（途中の状態を残し、子を終えた後に同じコードで実行し直せる）。"""
     with reg.locked(store, name):
-        _admit(store, name, environ, now)
-        return _pass_code(store, name, code, environ, now, _Step(settle, _admitted(store, name, environ)))
+        item = _admit(store, name, environ, now)
+        return _pass_code(store, name, code, environ, now, _Step(settle, _admitted(store, name, environ, item)))
 
 
-def _admitted(store: Path, name: str, environ: Mapping[str, str]) -> Optional[_Admitted]:
-    """`_admit` が通した時点の保存先（認可の前の認証ファイルと保留の実体、macOS は本登録の項目の状態）。置き換えの前の
-    確かめ直し（`_relogin_moot`）が比べる。macOS の項目は、確かめ直しが比べる登録（`needs_relogin` が立っていない登録）の
-    ときだけ読む（ほかの登録し直しと新しい登録で `security` を増やさない）。"""
+def _admitted(store: Path, name: str, environ: Mapping[str, str], item: Optional[str]) -> Optional[_Admitted]:
+    """`_admit` が通した時点の保存先（認可の前の認証ファイルと保留の実体と、`_admit` が返した macOS の本登録の項目の状態 `item`）。
+    置き換えの前の確かめ直し（`_relogin_moot`）が比べる。項目はここで読み直さない。"""
     final = reg.account_dir(store, name)
     if final.is_symlink() or not final.is_dir():
         return None
     local = account_dir.check_local(store, Path(os.path.abspath(final)), account_dir.shared_config_file(environ))
-    if isinstance(local, str):
-        return None
-    if not account_files.keeps_in_keychain() or not _rechecked(store, name):
-        return _Admitted(local)
-    return _Admitted(local, _item_state(account_dir.read_auth(local, _target(store, name, environ))))
-
-
-def _rechecked(store: Path, name: str) -> bool:
-    """置き換えの前に確かめ直す登録（`needs_relogin` が立っていない今の登録）か。読めない登録は確かめ直さない（`_replacing` と同じ）。"""
-    try:
-        old = reg.load(store, name)
-    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は確かめ直しの対象でない（`_register` が old を None にする）
-        return False
-    return old is not None and not old.needs_relogin
+    return None if isinstance(local, str) else _Admitted(local, item)
 
 
 def _item_state(auth: Union[tuple[dict[str, Any], Any], str]) -> Optional[str]:

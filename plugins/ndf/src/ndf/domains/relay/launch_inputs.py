@@ -45,6 +45,7 @@ class LaunchCache(NamedTuple):
     stamps: dict[str, Optional[tuple]]
     result: Optional[str]
     at: float = 0.0  # 判定のために読み始めた時刻（`time.monotonic()`。macOS の読み直しの比べに使う）
+    end: Optional[float] = None  # 同じ読み取りで得たリフレッシュトークンの期限（`Probe.end`。macOS の再登録の判定に使う）
 
 
 @dataclass
@@ -96,14 +97,19 @@ def _stat(key: str) -> Optional[tuple]:
     return account_effective.stat_stamp(key[: -len(LSTAT)] if lstat else key, lstat)  # 作る側と同じ形で比べる
 
 
-def _due_since(at: float) -> bool:
-    """macOS で、時刻 `at`（`time.monotonic()`）に読み始めた判定が `relay.keychain-recheck` を過ぎたか（Linux は常に偽）。"""
-    return account_files.keeps_in_keychain() and time.monotonic() - at >= limits.seconds(account_dir.RECHECK_LIMIT)
-
-
 def _recheck_due(old: LaunchCache) -> bool:
     """macOS で、判定を作ってから `relay.keychain-recheck` を過ぎたか（成功も `keychain_unavailable` も同じ。Linux は常に偽）。"""
-    return _due_since(old.at)
+    return account_files.keeps_in_keychain() and time.monotonic() - old.at >= limits.seconds(account_dir.RECHECK_LIMIT)
+
+
+def _recorded(accs: Mapping[str, reg.Account]) -> dict[str, reg.Account]:
+    """再登録の記録（`needs_relogin`）が立っていない登録。macOS では、この全員を起動の確かめに掛け、期限も同じ読み取りから得る。"""
+    return {n: a for n, a in accs.items() if not a.needs_relogin}
+
+
+def _judged(accs: dict[str, reg.Account], probed: Mapping[str, LaunchCache], now: float) -> dict[str, reg.Account]:
+    """macOS の再登録の判定。期限は起動の確かめのキャッシュ（`LaunchCache.end`）から取り、項目を読み直さない。"""
+    return account_choice.relogin_judged(accs, {n: c.end for n, c in probed.items() if n in accs}, now)
 
 
 def _still_valid(old: Optional[LaunchCache]) -> bool:
@@ -148,9 +154,9 @@ class Reader:
         self.inputs = Inputs()
         self.tried: set[str] = set()  # この続きで認証に失敗した接続先（ラッパーの `Wrapper.tried` と同じ集合）
         self._accs: Optional[tuple[tuple, dict[str, reg.Account]]] = None  # 登録簿のスタンプと読んだ登録
-        # 登録簿と資格情報の源のスタンプと、名前ごとのリフレッシュトークンで更新できる最後の時刻（トークンそのものは覚えない）と、
-        # 読み始めた時刻（`time.monotonic()`。macOS の読み直しの比べに使う）
-        self._ends: Optional[tuple[tuple, dict[str, Optional[float]], float]] = None
+        # 登録簿と認証ファイルのスタンプと、名前ごとのリフレッシュトークンで更新できる最後の時刻（トークンそのものは覚えない）。
+        # Linux だけが使う（macOS は起動の確かめのキャッシュの `LaunchCache.end` を使う）
+        self._ends: Optional[tuple[tuple, dict[str, Optional[float]]]] = None
         self._held: Optional[tuple[tuple, dict[str, float]]] = None  # 外した間の記録のスタンプと世代と、終わりの時刻
         # 従量の接続の設定のスタンプ（保存した設定の `metered.json`。環境変数の設定は起動の間に変わらないので空）と、そのときの判定と、
         # 判定のときに `claude` を解決した `PATH` と実パスの組（未検出は None。関所のバージョンに依る候補が無く解決しなければ空）と、
@@ -174,26 +180,23 @@ class Reader:
 
     def registered(self, now: float) -> dict[str, reg.Account]:
         """再登録の判定を `now` で当てた登録済みアカウント。起動の知らせ（`launch_target.start_notes`）が候補の作成と同じ判定を
-        使う（macOS で、知らせのためだけに資格情報の項目を読み直さない）。"""
-        return self._registered(self._loaded(), now)
+        使う（知らせのためだけに資格情報を読み直さない）。macOS では起動の確かめを打ってキャッシュに残し、続く候補の作成が使い回す。"""
+        loaded = self._loaded()
+        if not account_files.keeps_in_keychain():
+            return self._registered(loaded, now)
+        self.inputs.launch = self._start_probes(_recorded(loaded))()
+        return _judged(loaded, self.inputs.launch, now)
 
     def _registered(self, accs: dict[str, reg.Account], now: float) -> dict[str, reg.Account]:
-        """`accs`（同じ見回りの `_loaded`）に、再登録が要るか（リフレッシュトークンの期限）を `now` で当てる（#5215）。
+        """Linux: `accs`（同じ見回りの `_loaded`）に、再登録が要るか（リフレッシュトークンの期限）を `now` で当てる（#5215）。
 
-        期限は登録簿と資格情報の源のスタンプが同じなら読み直さない。判定は、源が同じでも呼ぶたびに `now` で行う。
-        源のスタンプは Linux では認証ファイル、macOS では既定の Keychain のファイル（`account_dir.credential_stamps`。引けていなければ
-        無し）で、macOS では起動の前の確かめと同じく `relay.keychain-recheck` を過ぎた期限も読み直す（Keychain の項目だけが
-        更新されても、古い期限で候補から外し続けない）。源の `stat` は候補を読むときだけ打ち、使用率だけを読む見回りでは打たない。
-        保留のファイルの出し入れは各登録のディレクトリのスタンプ（`_accs` のキー）が変わるので読み直す。
+        期限は登録簿と認証ファイルのスタンプが同じなら読み直さない。判定は、ファイルが同じでも呼ぶたびに `now` で行う。
+        認証ファイルの `stat` は候補を読むときだけ打ち、使用率だけを読む見回りでは打たない。保留のファイルの出し入れは
+        各登録のディレクトリのスタンプ（`_accs` のキー）が変わるので読み直す。macOS は `_judged` を使う。
         """
-        if account_files.keeps_in_keychain():
-            creds: tuple = tuple(sorted(account_dir.credential_stamps(self.store).items()))
-        else:
-            creds = tuple(_stat(str(self.store / n / reg.CRED_FILE)) for n in accs)
-        key = (self._accs[0] if self._accs is not None else None, tuple(accs), creds)
-        if self._ends is None or self._ends[0] != key or _due_since(self._ends[2]):
-            started = time.monotonic()
-            self._ends = (key, account_choice.refresh_ends(self.store, accs, self.environ), started)
+        key = (self._accs[0] if self._accs is not None else None, tuple(_stat(str(self.store / n / reg.CRED_FILE)) for n in accs))
+        if self._ends is None or self._ends[0] != key:
+            self._ends = (key, account_choice.refresh_ends(self.store, accs, self.environ))
         return account_choice.relogin_judged(accs, self._ends[1], now)
 
     def _registry_stamp(self) -> tuple:
@@ -233,6 +236,10 @@ class Reader:
         登録と外した間はスタンプが変わったときだけ読み直し、同じ見回りの登録を候補の判定と取得の対象（`Inputs.fetch`）にも使う。
         再登録が要るかの判定（認証ファイルの期限）と起動できるかのキャッシュは、`need_candidates` が真のときだけ行い、
         起動できるかは名前ごとにスタンプを比べ、変わった名前にだけ `ready` を打ち直す。
+
+        macOS では、再登録の記録が無い登録の全員を先に起動の確かめに掛け、期限もその読み取りから得る（`_judged`）。Keychain の
+        項目を、期限のためと起動できるかのために 2 回読まない。外した間の名前と期限の過ぎた名前の判定もキャッシュに残すが、
+        候補（`Inputs.names`）に入らないので起動の先には選ばれない。
         """
         loaded = self._loaded()
         generations = {n: a.generation for n, a in loaded.items()}
@@ -241,15 +248,24 @@ class Reader:
         if old is None or old.stamp != stamp or now >= old.valid_until:
             self.inputs.usage = _usage(self.state_dir, self.store, now, generations, stamp)
         if need_candidates:
-            accs = self._registered(loaded, now)
+            probed: Optional[dict[str, LaunchCache]] = None
+            if account_files.keeps_in_keychain():
+                launch = self._start_probes(_recorded(loaded))
+                self.inputs.fallback = self._fallbacks(self.inputs.fallback)
+                probed = launch()
+                accs = _judged(loaded, probed, now)
+            else:
+                accs = self._registered(loaded, now)
             held = self._held_until(generations, now)
             usable = {n: a for n, a in accs.items() if not a.needs_relogin and n not in held}
             self.inputs.registered = tuple(accs)
             self.inputs.fetch = {n: a.generation for n, a in accs.items() if not a.needs_relogin}
             self.inputs.names = tuple(usable)
-            launch = self._start_probes(usable)
-            self.inputs.fallback = self._fallbacks(self.inputs.fallback)
-            self.inputs.launch = launch()
+            if probed is None:
+                launch = self._start_probes(usable)
+                self.inputs.fallback = self._fallbacks(self.inputs.fallback)
+                probed = launch()
+            self.inputs.launch = probed
             self.inputs.tried = frozenset(self.tried)
         return self.inputs
 
@@ -341,4 +357,4 @@ class Reader:
         child = session_env.child_env(self.environ, self.state_dir, None, decided=True)
         launch = account_choice.launch_of(child, self.store, self.state_dir, acc, self.cwd, self.argv)
         got = account_dir.ready(self.store, acc.name, self.environ, launch, keychain_file)
-        return LaunchCache(got.stamps, got.reason, started)
+        return LaunchCache(got.stamps, got.reason, started, got.end)

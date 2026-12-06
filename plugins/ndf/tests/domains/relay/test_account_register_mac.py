@@ -745,7 +745,8 @@ def test_5138_mac_an_unverifiable_pending_with_an_unchanged_item_completes_regis
 
 
 def test_5138_mac_a_changed_item_while_waiting_is_not_replaced(mac, monkeypatch):
-    """`stuck` で通した登録し直しでも、認可を待つ間に本登録の項目が変わり使えるログインを持てば、置き換えない。"""
+    """`stuck` で通した登録し直しでも、通した後に本登録の項目が変わり使えるログインを持てば、置き換えない。比べる元は、
+    通す判断のときの項目の状態で、その後に読み直した値ではない。"""
     from ndf.domains.relay import procinfo
 
     monkeypatch.setattr(procinfo, "owner_only", lambda fd: True)
@@ -761,12 +762,36 @@ def test_5138_mac_a_changed_item_while_waiting_is_not_replaced(mac, monkeypatch)
     restored = json.dumps({"claudeAiOauth": {"accessToken": "back", "refreshToken": "back", "expiresAt": 0}})
     real = account_login._admitted
 
-    def then_restored(store, name, environ):
-        got = real(store, name, environ)
-        mac.items[final] = restored  # 認可を待つ間に Claude Code がログインを戻した
-        return got
+    def then_restored(store, name, environ, item):
+        mac.items[final] = restored  # 登録し直しを通した直後、比べる元を決める前に Claude Code がログインを戻した
+        return real(store, name, environ, item)
 
     monkeypatch.setattr(account_login, "_admitted", then_restored)
     with pytest.raises(account_login.LoginError, match="戻ったか"):
         _mac_login(mac)
     assert mac.items[final] == restored and pending.is_file()
+
+
+def test_5138_mac_a_login_restored_right_after_the_ended_check_is_not_replaced(mac, monkeypatch):
+    """ログインの切れで通した登録し直しは、通す判断に読んだ項目（切れた形）を比べる元にする。直後に Claude Code が
+    ログインを戻せば、戻った値を比べる元にせず、置き換えない（戻した資格情報を消さない）。"""
+    d = reg.account_dir(mac.store, "work1")
+    d.mkdir(parents=True)
+    reg.write(d / reg.ACCOUNT_FILE, {"name": "work1", "email": "a@example.com", "needs_relogin": False, "generation": "a" * 32})
+    (d / "settings.json").write_text("{}")
+    final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
+    ended = {"claudeAiOauth": {"accessToken": "", "refreshToken": "", "expiresAt": 0, "loginEnded": "time_limit"}}
+    mac.items[final] = json.dumps(ended)
+    mac.marks[final] = "a" * 32
+    _mac_start(mac)
+    restored = json.dumps({"claudeAiOauth": {"accessToken": "back", "refreshToken": "back", "expiresAt": 0}})
+    real = account_login._admitted
+
+    def then_restored(store, name, environ, item):
+        mac.items[final] = restored
+        return real(store, name, environ, item)
+
+    monkeypatch.setattr(account_login, "_admitted", then_restored)
+    with pytest.raises(account_login.LoginError, match="戻ったか"):
+        _mac_login(mac)
+    assert mac.items[final] == restored and not reg.load(mac.store, "work1").needs_relogin
