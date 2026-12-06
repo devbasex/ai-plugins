@@ -294,14 +294,17 @@ def _record(spec: Mapping[str, Any], ready: lane.Request, done: Mapping[str, Map
 
 
 def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapping[str, str], ports: ra.Ports) -> dict[str, Any]:
-    """HEAD が動いたまとめたリリースの質問を取り下げる（I6）。承認の対象の PR を閉じてブランチを消し（承認されなかったときと同じ
-    片付け。消せなければ `release_leftover`）、動いた PR のリクエストへ `returned` を書き、`release_ready` を閉じる。
-    動いていないリクエストは結果を持たないまま残り、次の組み立てで新しい PR に載る（承認は新しい PR で取り直す）。
+    """HEAD が動いたまとめたリリースの質問を取り下げる（I6）。承認の対象の PR を閉じ、動いた PR のリクエストへ `returned` を書き、
+    `release_ready` を閉じる。動いていないリクエストは結果を持たないまま残り、次の組み立てで新しい PR に載る（承認は新しい PR で取り直す）。
+
+    リモートのリリースブランチ・手元の作業場所・ローカルのブランチは消さない。取り下げは利用者の回答を待たずに起きるので、戻せない
+    削除をこの経路で行わない（release-steps.md は、ブランチの削除の前に人の承認を求める）。ブランチが残っていれば `release_leftover` を
+    開き、利用者の承認を得てから消す（development-workflow の parallel.md の「まとめたリリース」の 3）。
 
     回答の記録（`ndf lanes request answer`）と同じリクエストごとの排他を、確かめから書き込みまで持つ。回答は排他の中で証跡を
     GitHub へ書いてから計画へ記録するので、証跡だけが残って計画に無い回答を作らない。排他を取れなければ取り下げだけを次の観測まで
     待ち（`wait`。観測をすぐにやり直さず、ほかのレーンの手へ進む）、そのとき決め直す。
-    片付け（GitHub と `git push`）は計画の書き込みのトランザクションの外で行い、ほかのレーンの記録を待たせない。保存先は 1 回だけ開き、
+    PR を閉じる GitHub の呼び出しは計画の書き込みのトランザクションの外で行い、ほかのレーンの記録を待たせない。保存先は 1 回だけ開き、
     確かめと書き込みのトランザクションで使い回す。"""
     with store.open_store(spec["url"], Path(spec["root"])) as st, contextlib.ExitStack() as stack:
         try:
@@ -310,9 +313,25 @@ def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapp
             return {"ok": True, "step": "wait", "detail": "まとめたリリースの質問へ回答を書いているので、取り下げを次の観測まで待つ"}
         if not _unchanged(spec, ready, st):
             return ra._moved_on("観測の後にまとめたリリースの回答か起動の記録が変わった")
-        done, reason = ra.cleanup_bump(ready.body, ports)
-        leftover = None if done else _leftover_of(ready, reason, ports)
-        return _write_withdrawal(spec, ready, moved, leftover, st)
+        return _write_withdrawal(spec, ready, moved, _close_withdrawn(ready, ports), st)
+
+
+def _close_withdrawn(ready: lane.Request, ports: ra.Ports) -> Optional[dict[str, Any]]:
+    """取り下げた版上げの PR が開いていれば閉じる。ブランチは消さず、リモートに残っていれば `release_leftover` の中身を返す。"""
+    number, branch = ready.body.get("pr"), ready.body.get("branch")
+    if number is not None:
+        got = ports.pull(int(number))
+        if got is not None and got["state"] == ra.PR_OPEN:
+            ports.close_pull(int(number))
+    now = ports.branch_head(str(branch)) if branch else None
+    if now is None:
+        return None
+    reason = (
+        f"質問を取り下げたので、版上げのブランチ {branch} を消さずに残した。手元の作業場所とローカルのブランチ {branch} も残した。"
+        "消すときは利用者の承認を得る"
+    )
+    kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
+    return {"kind": ra.RELEASE_LEFTOVER, "ready": ready.key, "current_head": now, "reason": reason, **kept}
 
 
 def _unchanged(spec: Mapping[str, Any], ready: lane.Request, opened: store.Store) -> bool:
@@ -336,7 +355,7 @@ def _write_withdrawal(
         _close_waiting(conn, spec["plan_id"], view)
         out: dict[str, Any] = {"ok": True, "step": "withdraw"}
         if leftover is not None:
-            reason = f"取り下げたリリースのブランチを削除できない: {leftover['reason']}"
+            reason = f"取り下げたリリースのブランチが残っている: {leftover['reason']}"
             out["request"] = table.open_request(conn, spec["plan_id"], leftover, reason, ra.ACTOR)
         table.close_request(conn, spec["plan_id"], ready.key, "スプリントの PR の HEAD が動いたので質問を取り下げた", actor=ra.ACTOR)
     return out
@@ -363,7 +382,7 @@ def _finish_release(spec: Mapping[str, Any], ready: lane.Request, step: str, lef
 
 
 def _leftover_of(ready: lane.Request, reason: str, ports: ra.Ports) -> dict[str, Any]:
-    """削除できなかったブランチを知らせる `release_leftover` の中身（却下の片付けと、質問の取り下げが共有する）。"""
+    """削除できなかったブランチを知らせる `release_leftover` の中身（却下の片付け）。"""
     kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
     return {
         "kind": ra.RELEASE_LEFTOVER,

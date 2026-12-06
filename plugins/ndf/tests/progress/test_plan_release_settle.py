@@ -584,11 +584,15 @@ def test_5119_a_moved_head_withdraws_the_question_and_returns_the_request(opened
     view = read_plan(opened, pid)
     reason = "#10 の HEAD が h10 から h11 へ動いた"
     assert view.requests[first].release == {"result": "returned", "reason": reason, "batch": [first]}
-    assert view.requests[ready].closed is not None and ra.phase(view)["phase"] == "none"
-    # 承認の対象の PR を閉じてブランチを消す（承認されなかったときと同じ片付け）。マージの起動はしない
-    assert ("close", 900) in hub.calls and ("delete", "release/v1.0.1", "c1") in hub.calls
-    assert not any(c[0] == "dispatch" for c in hub.calls) and hub.branches == {}
+    assert view.requests[ready].closed is not None
+    # 承認の対象の PR は閉じる。回答を待たずに起きるので、リモートのブランチも手元も消さない。マージの起動もしない
+    assert hub.calls == [("close", 900)] and hub.discarded == [] and hub.branches == {"release/v1.0.1": "c1"}
     assert _row_a(opened, pid).answered_seq > 0
+    # 残ったブランチは `release_leftover` で知らせ、利用者の承認を得てから消す。開いている間は次の組み立てを始めない
+    left = view.requests[next(k for k, r in view.requests.items() if r.body.get("kind") == ra.RELEASE_LEFTOVER)]
+    shown = ("batch", "ready", "pr", "branch", "recorded_head", "current_head")
+    assert [left.body[k] for k in shown] == [[first], ready, 900, "release/v1.0.1", "c1", "c1"]
+    assert ra.phase(view)["phase"] == "leftover"
 
 
 def test_5119_a_rejection_recorded_after_the_observation_is_not_overwritten_by_the_withdrawal(opened, where):
