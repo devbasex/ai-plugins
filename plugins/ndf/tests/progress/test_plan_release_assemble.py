@@ -276,13 +276,16 @@ def test_cli_request_close_passes_the_level_and_refuses_other_words(no_git, caps
     body = {"version": 1, "name": "p0", "rules": [], "lanes": [{"name": "x", "touches": ["src/"], "input": {"kind": "loop", "loop": "lx"}}]}
     assert _cli(capsys, "init", _file(tmp_path / "p0.json", body))[0] == 0
     calls = []
-    monkeypatch.setattr(plan_cli, "close_request", lambda conn, pid, key, reason, level=None: calls.append((key, level)))
+    monkeypatch.setattr(
+        plan_cli, "close_request", lambda conn, pid, key, reason, level=None, resume_run=None: calls.append((key, level, resume_run))
+    )
     assert _cli(capsys, "request", "close", "p0", "request-1", "--reason", "組み直す", "--level", "major")[0] == 0
     assert _cli(capsys, "request", "close", "p0", "request-2", "--reason", "閉じる")[0] == 0
-    assert calls == [("request-1", "major"), ("request-2", None)]
+    assert _cli(capsys, "request", "close", "p0", "request-4", "--reason", "再開する", "--resume-run", "31")[0] == 0
+    assert calls == [("request-1", "major", None), ("request-2", None, None), ("request-4", None, 31)]
     assert plan_cli.main(["request", "close", "p0", "request-3", "--reason", "閉じる", "--level", "huge"]) == causes.exit_code("invalid")
     errs = contracts.schema_errors(
-        {"subcommand": "request close", "plan": "p0", "request": "r", "--reason": "x", "--level": "minor"},
+        {"subcommand": "request close", "plan": "p0", "request": "r", "--reason": "x", "--level": "minor", "--resume-run": 31},
         "schemas/io/lanes.args.schema.json",
     )
     assert errs == []

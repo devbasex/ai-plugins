@@ -362,13 +362,15 @@ def test_5119_a_pull_in_the_queue_or_a_running_merge_waits_and_reads_no_dequeue_
     hub = _settle_hub()
     _first, ready, _sid = _answered(opened, where, hub)
     rs.advance_settle(where, ready, hub.ports())
+    # PR とキューは観測ごとに同じ 1 回の照会で読む（r3-8）。除外のイベントは、実行中・キューにある間は読まない
+    hub.queue_calls.clear()
     hub.runs = [hub.merge_run(status="in_progress", conclusion=None)]
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait"
-    assert hub.queue_calls == [] and hub.dequeue_calls == []
+    assert hub.queue_calls == [900] and hub.dequeue_calls == []
     hub.runs = [hub.merge_run(conclusion="failure")]
     hub.queued.add(900)
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait"
-    assert hub.queue_calls == [900] and hub.dequeue_calls == []
+    assert hub.queue_calls == [900, 900] and hub.dequeue_calls == []
     assert len(_merges(hub)) == 1
 
 
@@ -510,6 +512,7 @@ def test_5119_the_pull_and_the_queue_are_read_in_one_call(opened, where):
     rs.advance_settle(where, ready, hub.ports())
     hub.runs = [hub.merge_run(conclusion="failure")]
     hub.pull_calls.clear()
+    hub.queue_calls.clear()
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
     assert hub.queue_calls == [900] and 900 not in hub.pull_calls
 
