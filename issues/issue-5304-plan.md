@@ -32,15 +32,15 @@
 
 ### Task 3: 修正の入力を組み、修正担当と相手役の指示へ入れる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/fix_brief.py`（新設）・`plugins/ndf/src/ndf/domains/crossreview/fixer.py`（`_fix_prompt`）・`plugins/ndf/src/ndf/domains/crossreview/reviewing.py`（`review_prompt`）・`plugins/ndf/tests/domains/crossreview/test_crossreview_fix_brief.py`（新設）・`plugins/ndf/tests/domains/crossreview/test_crossreview_review.py`
-- **変更内容:** 詳細設計書の「修正の入力」と「相手役への指示」（決定 1・2・3・5）。`find_docs` の範囲の確かめと承認済みの確かめ、`BriefInput` から指示の行を組むところまでを確かめる。`run` の引数から `BriefInput` を作る経路は Task 4
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/fix_brief.py`（新設）・`plugins/ndf/src/ndf/domains/crossreview/fixer.py`（`_fix_prompt`）・`plugins/ndf/src/ndf/domains/crossreview/reviewing.py`（`review_prompt`）・`plugins/ndf/src/ndf/domains/crossreview/drive.py`（`_Run` の欄 `brief`）・`plugins/ndf/tests/domains/crossreview/test_crossreview_fix_brief.py`（新設）・`plugins/ndf/tests/domains/crossreview/test_crossreview_review.py`
+- **変更内容:** 詳細設計書の「修正の入力」と「相手役への指示」（決定 1・2・3・5）。`find_docs` の範囲の確かめと承認済みの確かめ、`BriefInput` から指示の行を組むところまでを確かめる。`_fix_prompt` と `review_prompt` が読む `run.brief` は、このタスクで `_Run` の欄として足し、空の `BriefInput()` で初期化する。Task 3 だけをマージした時点でも、既定のレビューの起動が指示を組めるようにするためである（空の入力では、設計文書・範囲・脅威の見出しが出ず、直してよい範囲の文だけが入る）。`run` の引数から `BriefInput` を作って `run.brief` に入れる経路は Task 4
 - **満たす受け入れ条件:** 5304:5・5304:6（条件 1〜4 は、`run` の引数が指示へ届くことを Task 4 で確かめて満たす）
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 4: run に修正の入力の引数を足し、brief で同じ入力を出す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/cli_args.py`（`_run_parser`・`_brief_parser`）・`plugins/ndf/src/ndf/domains/crossreview/cli.py`（`_brief_input`・`cmd_brief`・`_run_config`）・`plugins/ndf/src/ndf/domains/crossreview/settings.py`（`outside_checkout`）・`plugins/ndf/src/ndf/domains/crossreview/drive.py`（`_start` の同期の後の `find_docs`）・`plugins/ndf/contracts/schemas/io/cross-review.args.schema.json`・`plugins/ndf/tests/domains/crossreview/test_crossreview_fix_brief.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_run.py`
-- **変更内容:** 詳細設計書の「設定と引数」のうち、`run` の 4 つの引数と `brief` の部分（決定 2・3・11、不変条件 I1）。`run` が同期の後に設計文書を探して `run.brief` を作る経路と、`--lint-log-dir` の境界の確かめを含む
+- **変更内容:** 詳細設計書の「設定と引数」のうち、`run` の 4 つの引数と `brief` の部分（決定 2・3・11、不変条件 I1）。`run` が同期の後に設計文書を探して `run.brief` を作る経路、`brief` のマージ先（`--base` か PR のマージ先）、`--lint-log-dir` の境界の確かめを含む
 - **満たす受け入れ条件:** 5304:1・5304:2・5304:3・5304:4（`run` に `--issue`・`--design-doc`・`--scope-file` を渡し、相手役と修正担当の指示まで届くことを `run` の入口から確かめる）
 - **進め方:** 失敗するテスト（`run` の引数が両方の指示に入る、`brief` の出力と修正担当への指示の修正の入力の部分が一致する）→ 通す最小の実装 → 整理
 
@@ -53,15 +53,15 @@
 
 ### Task 6: 設計の不足の見送りを取り込み、例外を人に問う区分へ置き換え、結果 JSON に載せる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/mvv_decide.py`（`DEFER_DESIGN_GAP`・`DEFER_HUMAN`・`DEFERS`・`_SETTLED_DEFERS`・`review_entry`）・`plugins/ndf/src/ndf/domains/crossreview/journal.py`（`FindingJournal.apply_fix`・`FindingJournal._design_exception`）・`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`（`design_gap_key`・`design_gaps_of`・`result_outputs`・`_finding_rows`・`_gap_cells`・`public_decision`）・`plugins/ndf/src/ndf/domains/crossreview/fixer.py`（`_defer_shape`）・`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`（`fixer_block`）・`plugins/ndf/contracts/schemas/io/cross-review.result.schema.json`・`plugins/ndf/tests/domains/crossreview/test_crossreview_design_gap.py`（新設）・`plugins/ndf/tests/domains/records/test_mvv_review_holds.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/mvv_decide.py`（`DEFER_DESIGN_GAP`・`DEFER_HUMAN`・`DEFERS`・`_SETTLED_DEFERS`・`review_entry`・`hold_key`）・`plugins/ndf/src/ndf/domains/crossreview/journal.py`（`FindingJournal.apply_fix`・`FindingJournal._design_exception`）・`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`（`design_gap_key`・`design_gaps_of`・`result_outputs`・`_finding_rows`・`_gap_cells`・`public_decision`）・`plugins/ndf/src/ndf/domains/crossreview/fixer.py`（`_defer_shape`）・`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`（`fixer_block`）・`plugins/ndf/contracts/schemas/io/cross-review.result.schema.json`・`plugins/ndf/tests/domains/crossreview/test_crossreview_design_gap.py`（新設）・`plugins/ndf/tests/domains/records/test_mvv_review_holds.py`
 - **変更内容:** 詳細設計書の「設計の不足の取り込みと報告」（決定 6・7、不変条件 I2）。`hold` は T7 に分けた
 - **満たす受け入れ条件:** 5304:7・5304:8・5304:9
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 7: hold で設計の不足を承認ゲートへ渡し、リリース承認ゲートの承認資料に開いた Issue を並べる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/journal.py`（`FindingJournal.hold`）・`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`（`_hold_parser`）・`plugins/ndf/src/ndf/domains/crossreview/cli.py`（`cmd_hold`）・`plugins/ndf/contracts/schemas/io/cross-review.args.schema.json`・`plugins/ndf/src/ndf/progress/gate/checks.py`（`check_design_gap_holds`・`MvvFacts`）・`plugins/ndf/src/ndf/progress/gate/asking.py`（`design_gap_lines`）・`plugins/ndf/src/ndf/adapters/github.py`（`GitHub.titled_issues`）・`plugins/ndf/src/ndf/domains/records/mvv_gate.py`（`release_gap_holds`・`_judge_pull`）・`plugins/ndf/tests/domains/crossreview/test_crossreview_design_gap.py`・`plugins/ndf/tests/progress/gate/test_gate_checks.py`・`plugins/ndf/tests/domains/records/test_mvv_gate.py`
-- **変更内容:** 詳細設計書の「設計の不足の取り込みと報告」の `hold` と、「承認ゲート」（決定 6・7）。`MvvFacts` の新しい欄を埋める呼び出し元（`mvv_gate._judge_pull`）で、対象のリリースに含まれる PR の保留を選び、一覧の読み取りの失敗を判定の前に渡す。確かめはリリース承認ゲートの入口（`_judge_pull`）から行う
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/journal.py`（`FindingJournal.hold`）・`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`（`_hold_parser`）・`plugins/ndf/src/ndf/domains/crossreview/cli.py`（`cmd_hold`）・`plugins/ndf/contracts/schemas/io/cross-review.args.schema.json`・`plugins/ndf/src/ndf/progress/gate/checks.py`（`check_design_gap_holds`・`MvvFacts`）・`plugins/ndf/src/ndf/progress/gate/asking.py`（`design_gap_lines`）・`plugins/ndf/src/ndf/adapters/github.py`（`GitHub.titled_issues`）・`plugins/ndf/src/ndf/domains/records/mvv_gate.py`（`release_gap_holds`・`_judge_pull`）・`plugins/ndf/src/ndf/domains/records/mvv_decide.py`（`review_recorded`）・`plugins/ndf/src/ndf/domains/records/mvv.py`（`record_answer`・`answered_holds`）・`plugins/ndf/src/ndf/domains/crossreview/drive_mvv.py`（`_record_mvv` で `pending` の指摘を終える）・`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`（`pending_holds_of`）・`plugins/ndf/tests/domains/crossreview/test_crossreview_design_gap.py`・`plugins/ndf/tests/progress/gate/test_gate_checks.py`・`plugins/ndf/tests/domains/records/test_mvv_gate.py`
+- **変更内容:** 詳細設計書の「設計の不足の取り込みと報告」の `hold` と、「承認ゲート」（決定 6・7）。`MvvFacts` の新しい欄とゲートの出力の `holds` を埋める呼び出し元（`mvv_gate._judge_pull`）で、今回の版に収録する PR（`release.record.included_pulls`）の回答の無い保留を選び、一覧の読み取りの失敗を判定の前に渡す。回答の照合のため、承認ゲートの回答の記録に提示した保留のキーを結び付ける。`hold` の途中の指摘は `outputs.pending_holds` に載せ、次の `run` でも終える。確かめはリリース承認ゲートの入口（`_judge_pull`）から行う
 - **満たす受け入れ条件:** 5304:11（条件 8 のうち `hold` の分はここのテストで縛る。条件の番号は T6 に載せた）
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
@@ -74,22 +74,22 @@
 
 ### Task 9: ラウンドの修正の後に静的解析を実行し、違反を同じラウンドで直させる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/round_tests.py`（`run_round_tests`・`LintResume`）・`plugins/ndf/src/ndf/domains/crossreview/drive_tests.py`（`lint_settings`・`lint_step`・`ensure_lint`・`lint_recorded`・`_round_tests`・`_fix_tests`・`after_tests`）・`plugins/ndf/contracts/limits/cross-review.test-fix-attempts.json`・`plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/round_tests.py`（`run_round_tests`・`LintResume`・`execute` の共有の期限）・`plugins/ndf/src/ndf/domains/crossreview/drive_tests.py`（`lint_settings`・`lint_step`・`ensure_lint`・`lint_recorded`・`_round_tests`・`_fix_tests`・`after_tests`）・`plugins/ndf/contracts/limits/cross-review.test-fix-attempts.json`・`plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py`
 - **変更内容:** 詳細設計書の「ラウンドの静的解析」のうち、テストの共有ループへ静的解析を足す部分（決定 9）
 - **満たす受け入れ条件:** 5304:14
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 10: 終わり方・再開・前回の結果に静的解析の結果と修正の入力を入れる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`（`ending`・`lint_resume`・`ResumeKeys`）・`plugins/ndf/src/ndf/domains/crossreview/scope_decide.py`（`reusable_record`・`same_inputs`）・`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`（`FINALS`・`_finish`）・`plugins/ndf/src/ndf/domains/crossreview/drive.py`（`_reusable`・`_round_ranges`・`_drive_rounds`）・`plugins/ndf/src/ndf/domains/crossreview/drive_resume.py`（`lint_resume`・`reuse`）・`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`（`result_outputs`）・`plugins/ndf/contracts/schemas/io/cross-review.result.schema.json`・`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_scope.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`（`ending`・`lint_resume`・`ResumeKeys`）・`plugins/ndf/src/ndf/domains/crossreview/scope_decide.py`（`reusable_record`・`same_inputs`）・`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`（`FINALS`・`_finish`）・`plugins/ndf/src/ndf/domains/crossreview/drive.py`（`_reusable`・`_round_ranges`・`_prepare_round`・`_drive_rounds`）・`plugins/ndf/src/ndf/domains/crossreview/drive_resume.py`（`tests_resume` の入力の照合・`lint_resume`・`reuse`）・`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`（`result_outputs`）・`plugins/ndf/contracts/schemas/io/cross-review.result.schema.json`・`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_scope.py`
 - **変更内容:** 詳細設計書の「終わり方・再開・前回の結果」（決定 9・12）。結果の `outputs.lint` もここで足す
 - **満たす受け入れ条件:** 5304:15
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 11: worker の作業 review-fix を足し、工程のプランのレビューの起動へ --issue と --lint-log-dir を渡す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/worker.py`（`KIND_RULES`・`_brief_gap`）・`plugins/ndf/contracts/worker/kinds.json`・`plugins/ndf/src/ndf/core/route/launch_scripts.py`（`review_launch`・`review_command`・`lint_log_dir`・`review_step_seconds`）・`plugins/ndf/src/ndf/core/route/__init__.py`（`_review_value`）・`plugins/ndf/src/ndf/progress/units_invoke.py`（`_review_command`）・`plugins/ndf/src/ndf/progress/invoke.py`（`_fill_review`）・`plugins/ndf/tests/worker/test_rules.py`・`plugins/ndf/tests/progress/test_invoke.py`・`plugins/ndf/tests/route/test_templates.py`
-- **変更内容:** 詳細設計書の「worker の作業 `review-fix` と工程のプランの起動」（決定 3・9・10・11）。既定の起動を作る共通の入口 `review_launch` まで新しい引数を伝え、工程の組み立て（設計と実装のプラン）から `--issue` と、後段の `lint` と同じ `--lint-log-dir` が入ることを確かめる。レビューのステップの外側の上限（`review_step_seconds`）もここで入れる
+- **対象ファイル:** `plugins/ndf/src/ndf/core/worker.py`（`KIND_RULES`）・`plugins/ndf/contracts/worker/kinds.json`・`plugins/ndf/src/ndf/progress/gate/entry.py`（`_work_handoff`・`_brief_gap`）・`plugins/ndf/tests/progress/gate/test_gate_work.py`・`plugins/ndf/src/ndf/core/route/launch_scripts.py`（`review_launch`・`review_command`・`lint_log_dir`・`review_step_seconds`）・`plugins/ndf/src/ndf/core/route/__init__.py`（`_review_value`）・`plugins/ndf/src/ndf/progress/units_invoke.py`（`_review_command`）・`plugins/ndf/src/ndf/progress/invoke.py`（`_fill_review`）・`plugins/ndf/tests/worker/test_rules.py`・`plugins/ndf/tests/progress/test_invoke.py`・`plugins/ndf/tests/route/test_templates.py`
+- **変更内容:** 詳細設計書の「worker の作業 `review-fix` と工程のプランの起動」（決定 3・9・10・11）。既定の起動を作る共通の入口 `review_launch` まで新しい引数を伝え、工程の組み立て（設計と実装のプラン）から `--issue` と、後段の `lint` と同じ `--lint-log-dir` が入ることを確かめる。`--lint-log-dir` の `{state_dir}` はプランの組み立てまで残し、後段の `lint` と同じ絶対パスに埋まることを確かめる。レビューのステップの外側の上限（`review_step_seconds`）もここで入れる。`review-fix` の `brief` の存在の確かめは、`ndf answer work` の起動口（`_work_handoff`）で報告を初期化する前に行う
 - **満たす受け入れ条件:** 5304:19
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
@@ -114,9 +114,9 @@
 | hold と承認ゲート | Task 7 | 5304:11 | 360 | 4 | 設計の不足の取り込み（hold が design_gap の指摘の行と出所 design_gap の保留を使い、同じテストファイル test_crossreview_design_gap.py を触る）、run の引数と brief（同じ引数のスキーマ cross-review.args.schema.json を触る） | 8 |  |
 | 静的解析の部品 | Task 8 | 5304:13 | 480 | 1 | 無し | 3 |  |
 | ラウンドの静的解析 | Task 9 | 5304:14 | 260 | 2 | 静的解析の部品（ラウンドの流れが round_lint の実行・判定・記録を呼ぶ）、退行テストと文の本文（CI だけの設定でテストを実行する退行テストを先に置き、同じテストファイル test_crossreview_round_tests.py を触る） | 6 |  |
-| 終わり方と再開 | Task 10 | 5304:15 | 380 | 4 | ラウンドの静的解析（終わり方 lint_failed と再開がラウンドの記録の lint を読む）、run の引数と brief（前回の結果を返す条件が run の設定に詰めた修正の入力の inputs_hash を照らす）、設計の不足の取り込み（同じ result_outputs と結果のスキーマ cross-review.result.schema.json を触る） | 9 |  |
+| 終わり方と再開 | Task 10 | 5304:15 | 420 | 5 | hold と承認ゲート（同じ report_decide.py の結果の組み立てに outputs.pending_holds を足し、終わり方と再開が result_outputs を変える）、ラウンドの静的解析（終わり方 lint_failed と再開がラウンドの記録の lint を読む）、run の引数と brief（前回の結果を返す条件が run の設定に詰めた修正の入力の inputs_hash を照らす）、設計の不足の取り込み（同じ result_outputs と結果のスキーマ cross-review.result.schema.json を触る） | 9 |  |
 | worker の review-fix と工程の起動 | Task 11 | 5304:19 | 160 | 4 | run の引数と brief（review-fix の入力が brief の出力で、起動へ足す --issue と --lint-log-dir が run の引数である） | 10 |  |
-| 手順書と用語集 | Task 12 | 5304:10 | 320 | 5 | 修正担当の上限と会話の記録（確定仕様が会話の記録を状態ファイルへ残す振る舞いを書く）、hold と承認ゲート（手順書が設計の不足の流れと hold の打ち方を書く）、終わり方と再開（手順書が静的解析の終わり方 lint_failed を書く）、worker の review-fix と工程の起動（手順書が worker へ頼む前に brief を打つことを書く） | 11 |  |
+| 手順書と用語集 | Task 12 | 5304:10 | 320 | 6 | 修正担当の上限と会話の記録（確定仕様が会話の記録を状態ファイルへ残す振る舞いを書く）、hold と承認ゲート（手順書が設計の不足の流れと hold の打ち方を書く）、終わり方と再開（手順書が静的解析の終わり方 lint_failed を書く）、worker の review-fix と工程の起動（手順書が worker へ頼む前に brief を打つことを書く） | 11 |  |
 
 ## 並列と直列
 
@@ -125,8 +125,9 @@
 | 1 | 退行テストと文の本文、修正担当の上限と会話の記録、静的解析の部品 | 退行テストと文の本文: 修正担当の上限と会話の記録、静的解析の部品<br>修正担当の上限と会話の記録: 退行テストと文の本文、修正の入力、設計の不足の取り込み、静的解析の部品、ラウンドの静的解析<br>静的解析の部品: 退行テストと文の本文、修正の入力、run の引数と brief、修正担当の上限と会話の記録、設計の不足の取り込み、hold と承認ゲート、worker の review-fix と工程の起動 | 無し |
 | 2 | 修正の入力、設計の不足の取り込み、ラウンドの静的解析 | 修正の入力: 修正担当の上限と会話の記録、設計の不足の取り込み、静的解析の部品、ラウンドの静的解析<br>設計の不足の取り込み: 修正の入力、run の引数と brief、修正担当の上限と会話の記録、静的解析の部品、ラウンドの静的解析、worker の review-fix と工程の起動<br>ラウンドの静的解析: 修正の入力、run の引数と brief、修正担当の上限と会話の記録、設計の不足の取り込み、hold と承認ゲート、worker の review-fix と工程の起動 | 退行テストと文の本文 → 修正の入力: 修正の入力が criteria_decide の文の本文と threat_scope の設定を読み、文書の基準の退行テストを先に通しておくため<br>退行テストと文の本文 → 設計の不足の取り込み: 見送りの区分 design_gap の説明と design_gap_howto を review-criteria.json と criteria_decide から読む<br>静的解析の部品 → ラウンドの静的解析: ラウンドの流れが round_lint の実行・判定・記録を呼ぶ<br>退行テストと文の本文 → ラウンドの静的解析: CI だけの設定でテストを実行する退行テストを先に置き、同じテストファイル test_crossreview_round_tests.py を触る |
 | 3 | run の引数と brief | run の引数と brief: 設計の不足の取り込み、静的解析の部品、ラウンドの静的解析 | 修正の入力 → run の引数と brief: brief と run の設定が fix_brief の BriefInput と行の組み立てを使い、同じテストファイル test_crossreview_fix_brief.py を触る<br>修正担当の上限と会話の記録 → run の引数と brief: 同じ drive._start を変え、移した drive_resume.py の後の drive.py に足す |
-| 4 | hold と承認ゲート、終わり方と再開、worker の review-fix と工程の起動 | hold と承認ゲート: 静的解析の部品、ラウンドの静的解析、終わり方と再開、worker の review-fix と工程の起動<br>終わり方と再開: hold と承認ゲート、worker の review-fix と工程の起動<br>worker の review-fix と工程の起動: 設計の不足の取り込み、hold と承認ゲート、静的解析の部品、ラウンドの静的解析、終わり方と再開 | 設計の不足の取り込み → hold と承認ゲート: hold が design_gap の指摘の行と出所 design_gap の保留を使い、同じテストファイル test_crossreview_design_gap.py を触る<br>run の引数と brief → hold と承認ゲート: 同じ引数のスキーマ cross-review.args.schema.json を触る<br>ラウンドの静的解析 → 終わり方と再開: 終わり方 lint_failed と再開がラウンドの記録の lint を読む<br>run の引数と brief → 終わり方と再開: 前回の結果を返す条件が run の設定に詰めた修正の入力の inputs_hash を照らす<br>設計の不足の取り込み → 終わり方と再開: 同じ result_outputs と結果のスキーマ cross-review.result.schema.json を触る<br>run の引数と brief → worker の review-fix と工程の起動: review-fix の入力が brief の出力で、起動へ足す --issue と --lint-log-dir が run の引数である |
-| 5 | 手順書と用語集 | 手順書と用語集: 無し | 修正担当の上限と会話の記録 → 手順書と用語集: 確定仕様が会話の記録を状態ファイルへ残す振る舞いを書く<br>hold と承認ゲート → 手順書と用語集: 手順書が設計の不足の流れと hold の打ち方を書く<br>終わり方と再開 → 手順書と用語集: 手順書が静的解析の終わり方 lint_failed を書く<br>worker の review-fix と工程の起動 → 手順書と用語集: 手順書が worker へ頼む前に brief を打つことを書く |
+| 4 | hold と承認ゲート、worker の review-fix と工程の起動 | hold と承認ゲート: 静的解析の部品、ラウンドの静的解析、worker の review-fix と工程の起動<br>worker の review-fix と工程の起動: 設計の不足の取り込み、hold と承認ゲート、静的解析の部品、ラウンドの静的解析 | 設計の不足の取り込み → hold と承認ゲート: hold が design_gap の指摘の行と出所 design_gap の保留を使い、同じテストファイル test_crossreview_design_gap.py を触る<br>run の引数と brief → hold と承認ゲート: 同じ引数のスキーマ cross-review.args.schema.json を触る<br>run の引数と brief → worker の review-fix と工程の起動: review-fix の入力が brief の出力で、起動へ足す --issue と --lint-log-dir が run の引数である |
+| 5 | 終わり方と再開 | 終わり方と再開: worker の review-fix と工程の起動 | hold と承認ゲート → 終わり方と再開: 同じ report_decide.py の結果の組み立てに outputs.pending_holds を足し、終わり方と再開が result_outputs を変える<br>ラウンドの静的解析 → 終わり方と再開: 終わり方 lint_failed と再開がラウンドの記録の lint を読む<br>run の引数と brief → 終わり方と再開: 前回の結果を返す条件が run の設定に詰めた修正の入力の inputs_hash を照らす<br>設計の不足の取り込み → 終わり方と再開: 同じ result_outputs と結果のスキーマ cross-review.result.schema.json を触る |
+| 6 | 手順書と用語集 | 手順書と用語集: 無し | 修正担当の上限と会話の記録 → 手順書と用語集: 確定仕様が会話の記録を状態ファイルへ残す振る舞いを書く<br>hold と承認ゲート → 手順書と用語集: 手順書が設計の不足の流れと hold の打ち方を書く<br>終わり方と再開 → 手順書と用語集: 手順書が静的解析の終わり方 lint_failed を書く<br>worker の review-fix と工程の起動 → 手順書と用語集: 手順書が worker へ頼む前に brief を打つことを書く |
 
 ## リファクタリングの時機
 

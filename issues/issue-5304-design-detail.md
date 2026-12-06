@@ -42,23 +42,26 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `domains/crossreview/settings.py` | 変更 | `threat_scope` を信頼できる置き方のときだけ読む | `criteria_decide` | `settings` | `read_settings`・`ReviewSettings`・`RunConfig` の欄 |
 | `domains/crossreview/cli_args.py` | 変更 | `run` へ引数を足し、`brief`・`hold` の引数を定義する | — | `cli_args` | `_run_parser`・`_brief_parser`（新設）・`_hold_parser`（新設） |
 | `domains/crossreview/cli.py` | 変更 | `brief`・`hold` を実行し、`run` の設定へ修正の入力を詰める | `fix_brief`・`journal` | `cli` | `_brief_input`・`cmd_brief`・`cmd_hold`（すべて新設）・`_run_config` |
-| `domains/crossreview/round_tests.py` | 変更 | テストの共有ループに静的解析の呼び出しを足す | — | `round_tests` | `run_round_tests`・`Executed`・`approved_test`（新設） |
+| `domains/crossreview/round_tests.py` | 変更 | テストの共有ループに静的解析の呼び出しを足し、選んだテストの 1 回の実行に共有の期限を設ける | — | `round_tests` | `run_round_tests`・`execute`・`Executed`・`approved_test`（新設） |
 | `domains/crossreview/drive_tests.py` | 変更 | 静的解析をテストと同じラウンドで実行して直させる | `round_lint` | `drive_tests` | `lint_settings`・`ensure_lint`・`lint_recorded`（すべて新設）・`_round_tests`・`_fix_tests`・`after_tests` |
-| `domains/crossreview/drive.py` | 変更 | 起動時に会話の記録を読み、同期の後に設計文書を探し、前回の結果と静的解析の再開を判定する | `drive_tests`・`drive_resume` | `drive` | `_start`・`_reusable`・`_round_ranges`・`_drive_rounds` |
+| `domains/crossreview/drive.py` | 変更 | 起動時に会話の記録を読み、同期の後に設計文書を探し、前回の結果と静的解析の再開を判定する | `drive_tests`・`drive_resume` | `drive` | `_start`・`_reusable`・`_round_ranges`・`_prepare_round`・`_drive_rounds` |
 | `domains/crossreview/drive_resume.py` | 新設 | 再開と前回の結果の再利用の経路を `drive.py` から移し、静的解析の再開を足す | `drive_tests`・`rounds_decide`・`scope_decide` | `drive_resume` | `tests_resume`（`drive._tests_resume` を移す）・`lint_resume`・`reuse`（再利用が選ばれた後の静的解析の確かめ） |
 | `domains/crossreview/rounds_decide.py` | 変更 | 静的解析の結果を終わり方と再開の判定へ入れる | — | `rounds_decide` | `ending`・`lint_resume`（新設） |
 | `domains/crossreview/scope_decide.py` | 変更 | 前回の結果を返す条件へ入力の照合を足す | — | `scope_decide` | `reusable_record` |
 | `domains/crossreview/finish_decide.py` | 変更 | 終わり方 `lint_failed` を足す | — | `finish_decide` | `FINALS`・`_finish` |
 | `domains/crossreview/journal.py` | 変更 | `design_gap` を取り込み、例外を人に問う区分へ置き換え、`hold` を行う | `mvv_decide` | `FindingJournal` | `apply_fix`・`hold`（新設）・`_design_exception`（新設） |
-| `domains/crossreview/report_decide.py` | 変更 | `outputs.design_gaps`・`outputs.lint` を作り、公開する行を作る入口で `design_gap` の欄を絞る | — | `report_decide` | `design_gap_key`・`design_gaps_of`・`_gap_cells`・`public_decision`（すべて新設）・`result_outputs`・`_finding_rows` |
+| `domains/crossreview/report_decide.py` | 変更 | `outputs.design_gaps`・`outputs.lint` を作り、公開する行を作る入口で `design_gap` の欄を絞る | — | `report_decide` | `design_gap_key`・`design_gaps_of`・`_gap_cells`・`public_decision`・`pending_holds_of`（すべて新設）・`result_outputs`・`_finding_rows` |
+| `domains/crossreview/drive_mvv.py` | 変更 | MVV の記録を書くときに、`hold` が途中で止まった指摘の出所付きの行も書き、保存を確かめて終える | `mvv` | `drive_mvv` | `_record_mvv` |
 | `domains/crossreview/store.py` | 変更 | 状態ファイルの `fixer_session` を読み書きできる形にする | — | `store` | 欄の定数 `FIXER_SESSION` |
 | `domains/crossreview/resume_decide.py` | 変更 | 会話の記録の読み込みと、新しい会話の理由を足す | — | `resume_decide` | `choose`・`previous_of`・`record_of`（新設） |
-| `domains/records/mvv_decide.py` | 変更 | 見送りの区分 `design_gap` を決めた区分に入れる | — | `mvv_decide` | `DEFER_DESIGN_GAP`・`DEFER_HUMAN`・`DEFERS`・`_SETTLED_DEFERS`・`review_entry` |
+| `domains/records/mvv_decide.py` | 変更 | 見送りの区分 `design_gap` を決めた区分に入れ、書き込みの重複の判定に出所を足す | — | `mvv_decide` | `DEFER_DESIGN_GAP`・`DEFER_HUMAN`・`DEFERS`・`_SETTLED_DEFERS`・`review_entry`・`review_recorded`・`hold_key`（新設） |
+| `domains/records/mvv.py` | 変更 | 承認ゲートの回答に、提示した保留のキーを結び付ける | `mvv_decide` | `mvv` | `record_answer`・`answered_holds`（新設） |
 | `progress/gate/checks.py` | 変更 | 出所 `design_gap` の保留が 1 件でもあれば、リリース承認ゲートを MVV 判定で省かない | — | `checks` | `check_design_gap_holds`（新設）・`MvvFacts` の欄 |
-| `domains/records/mvv_gate.py` | 変更 | リリース承認ゲートで、対象のリリースに含まれる出所 `design_gap` の保留と、ラベル `design-gap` の一覧を読めなかったことを `MvvFacts` へ渡す | `checks`・`adapters/github` | `mvv_gate` | `release_gap_holds`（新設）・`_judge_pull` |
+| `domains/records/mvv_gate.py` | 変更 | リリース承認ゲートで、今回の版に収録する PR の回答の無い出所 `design_gap` の保留と、ラベル `design-gap` の一覧を読めなかったことを、`MvvFacts` とゲートの出力へ渡す | `checks`・`adapters/github`・`domains/release/record` | `mvv_gate` | `release_gap_holds`（新設）・`_judge_pull` |
 | `progress/gate/asking.py`・`adapters/github.py` | 変更 | 承認資料に「開いている設計の不足」の欄を足す | — | `asking`・`GitHub` | `design_gap_lines`・`GitHub.titled_issues`（どちらも新設） |
 | `core/route/__init__.py`・`launch_scripts.py`・`progress/units_invoke.py`・`progress/invoke.py` | 変更 | 既定のレビューの起動へ `--issue` と `--lint-log-dir` を足し、レビューのステップの時間の上限を決める | — | `route`・`launch_scripts`・`units_invoke`・`invoke` | `review_launch`・`review_command`・`review_step_seconds`（新設）・`_review_value`・`_fill_review`・`_review_command` |
-| `core/worker.py`・`contracts/worker/kinds.json` | 変更 | 作業 `review-fix` を足し、起動の前に `brief` のファイルを開いて確かめる | — | `worker` | `KIND_RULES`・`_brief_gap`（新設）・`kinds.json` の行 |
+| `core/worker.py`・`contracts/worker/kinds.json` | 変更 | 作業 `review-fix` を足す | — | `worker` | `KIND_RULES`・`kinds.json` の行 |
+| `progress/gate/entry.py` | 変更 | `ndf answer work` の起動口で、報告を初期化する前に `brief` のファイルを開いて確かめる | — | `entry` | `_work_handoff`・`_brief_gap`（新設） |
 | 契約・設定・手順書・用語集 | 変更 | 値と文の本文を 1 か所に置く | — | — | 下の「契約・設定・手順書」の節 |
 
 ## 修正の入力（`fix_brief.py`）
@@ -88,14 +91,14 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
   - 事前条件: `worktree` は作業場所の根で、`run` では同期の後に呼ぶ。`args.issues` の要素は正の整数。`base` はマージ先（`--base`）。
   - 事後条件: 候補は、`issues/issue-<番号>-requirements.md`（`args.issues` の順）、`issues/` の直下の `*.md` のうち `core/issue_docs.design_issues` が返す番号の集合が `args.issues` と交わるもの（名前の昇順）、`args.design_docs`（渡された順）である。重複は先のものを残す。候補ごとに次の 2 つを確かめ、通ったものだけを `requirements` か `designs` に並べる。
     - 範囲の確かめ（自動の探索と明示の両方）: 作業場所から候補までのどの要素（`issues/` 自体を含む）もシンボリックリンクでなく、候補が通常ファイルで、`os.path.realpath` の結果が `os.path.realpath(worktree)` の下にあること。加えて、HEAD の木でその相対パスが通常ファイルの blob（モード `100644` か `100755`）として追跡されていること
-    - 承認済みかの確かめ（実装の PR だけ。`args.design_pr` が偽）: `git merge-base <base> HEAD` のコミットの同じパスの blob と、作業場所のファイルの中身が一致すること。一致しない（実装の PR が足したか変えた）候補は承認済みとして渡さず、`skipped` に入れる。設計の PR では、設計書そのものがレビューの対象なので確かめない
-  - 副作用: `worktree/issues/` のディレクトリ一覧、候補の `lstat`、`git ls-tree`・`git merge-base`・`git cat-file`（読むだけ）。
+    - 承認済みかの確かめ（実装の PR だけ。`args.design_pr` が偽）: 次の 2 つがどちらも成り立つこと。(a) `git merge-base <base> HEAD` のコミットと HEAD で、同じパスの blob の id が同じ（Git の blob どうしで比べる）。(b) 作業場所のファイルが HEAD と食い違わない（`git diff --quiet HEAD -- <パス>`。チェックアウト時の改行の変換と `.gitattributes` のフィルターを Git が考慮して比べる）。一致しない（実装の PR が足したか変えた）候補は承認済みとして渡さず、`skipped` に入れる。設計の PR では、設計書そのものがレビューの対象なので確かめない
+  - 副作用: `worktree/issues/` のディレクトリ一覧、候補の `lstat`、`git ls-tree`・`git merge-base`・`git rev-parse <コミット>:<パス>`・`git diff --quiet`（読むだけ）。
 - `fixer_lines`: 並びは、設計文書の見出し（`docs` の `requirements`・`designs` が空でなければ。1 行 1 パスと「承認済みの設計として扱う」旨の 1 文。設計の PR では「レビューの対象の設計文書」の見出しにする）、`scope_lines`、`threat_lines`、`criteria_decide.fixer_scope(design_pr)`、`design_pr` が偽のときだけ `criteria_decide.design_gap_howto()` とする。`skipped` のパスは行に出さない。副作用は無い。
 
 詳細設計で決めたこと:
 
 - 設計文書の見出しは `docs` が空なら出さない（受け入れ条件 2。空の見出しを出さない）。パスは作業場所の相対にする。絶対パスにすると、修正担当と worker の作業場所が違うときに指すものが変わる。
-- 承認済みの印は、マージ先との merge-base の中身と一致する文書にだけ付ける。スプリントの実装の PR では、設計承認ゲートを通った設計書がスプリントのブランチ（マージ先）に既にあるので、一致する。実装の PR が足した設計書や変えた設計書は、人の承認を受けていないので、修正の許可の範囲に使わせない。`skipped` に入れたパスは `run` の `warnings` に `DOC_CHANGED_BY_PR` として載せ、conductor が気づけるようにする。
+- 承認済みの印は、マージ先との merge-base の中身と一致する文書にだけ付ける。作業場所のバイト列と基点の生の blob を直に比べないのは、`.gitattributes` で改行を変換するプロジェクトでは、変えていない設計書でもバイト列が違うためである。スプリントの実装の PR では、設計承認ゲートを通った設計書がスプリントのブランチ（マージ先）に既にあるので、一致する。実装の PR が足した設計書や変えた設計書は、人の承認を受けていないので、修正の許可の範囲に使わせない。`skipped` に入れたパスは `run` の `warnings` に `DOC_CHANGED_BY_PR` として載せ、conductor が気づけるようにする。
 - 範囲の確かめで、作業場所の外を指すリンクや追跡されていないファイルを渡さない。PR の作成者がリンクを置くと、作業場所の外にある利用者の手元のファイルを修正担当や worker が読むことになるためである。
 
 ### 異常系の処理
@@ -112,7 +115,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `find_docs` | 要求仕様書・設計書・詳細設計書・分けた設計書が拾われ、`--design-doc` のパスが後ろに並ぶ | 番号の一部（`78` と `178`）を拾わない。同じパスが 2 回渡されても 1 回。実装の PR が変えた設計書は `skipped` に入り、設計の PR では入らない | 作業場所の外のパス・存在しないパス・外を指すリンク（明示）が `BriefInvalid`。`issues/` 自体が外を指すリンクなら自動の候補を 1 つも返さない |
+| `find_docs` | 要求仕様書・設計書・詳細設計書・分けた設計書が拾われ、`--design-doc` のパスが後ろに並ぶ | 番号の一部（`78` と `178`）を拾わない。同じパスが 2 回渡されても 1 回。実装の PR が変えた設計書は `skipped` に入り、設計の PR では入らない。`.gitattributes` で改行を変換する設計書も、変えていなければ承認済みになる | 作業場所の外のパス・存在しないパス・外を指すリンク（明示）が `BriefInvalid`。`issues/` 自体が外を指すリンクなら自動の候補を 1 つも返さない |
 | `fixer_lines` | 実装の PR と設計の PR で直してよい範囲の文が違う。同じ入力で `brief` の出力と一致する（I1） | `docs` が空なら見出しが出ない。`scope`・`threat` が空白だけなら出ない | — |
 | `reviewer_lines` | 範囲・脅威の行と、範囲を重くしない 1 文が入る | 両方が空でも 1 文は入る | — |
 | `inputs_hash` | 同じ入力で同じ値 | 空の入力でも値が決まる | — |
@@ -144,7 +147,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `RunConfig` | `settings.py` | 変更 | 欄 `brief_args: fix_brief.BriefArgs = BriefArgs()`・`lint_log_dir: str = ""` を足す | 起動の入力（設計文書の探索の結果は持たない） |
 | `outside_checkout` | `settings.py` | 変更 | シグネチャは同じ | 状態の保存先と同じ規則で、`lint_log_dir` も同期の前に実体のパスへ置き換え、作業場所の中なら止める |
 | `_brief_input` | `cli.py` | 新設 | `_brief_input(args: argparse.Namespace, threat: str, design_pr: bool) -> fix_brief.BriefArgs` | `--scope-file` を読み、`--issue`・`--design-doc` と合わせて同期の前の入力を作る（作業場所は読まない） |
-| `cmd_brief` | `cli.py` | 新設 | `cmd_brief(args: argparse.Namespace) -> int` | `find_docs` で探して修正の入力をファイルへ書き、パスを `outputs.brief` で返す |
+| `cmd_brief` | `cli.py` | 新設 | `cmd_brief(args: argparse.Namespace) -> int` | `find_docs` で探して修正の入力をファイルへ書き、パスを `outputs.brief` で返す。マージ先は `--base`、無ければ `--pr` の PR のマージ先から決める |
 | `cmd_hold` | `cli.py` | 新設 | `cmd_hold(args: argparse.Namespace) -> int` | 設計の不足の指摘を人に問う区分へ渡す。途中で止まった引き渡しは続きから終える |
 | `_run_config` | `cli.py` | 変更 | シグネチャは同じ | `brief_args`・`lint_log_dir` を詰め、`threat_ignored` を警告の元にする。信頼する設定（`threat_scope`）は今のとおり同期の前に読む |
 
@@ -158,9 +161,13 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
   - 書く前の確かめ: 次のどれかに当たれば書かずに `invalid` で止める。(1) `--out` がシンボリックリンク。(2) `--out` の実体が、`--scope-file` か、`find_docs` が返した文書か、`--design-doc` のパスの実体と同じ。(3) `--out` が既にあり、先頭の行が NDF の印 `<!-- ndf-cross-review-brief -->` でない（利用者のファイルを上書きしない）。印のある既存のファイルだけは作り直してよい。
   - 事後条件: `--out` のファイルは、印の行と見出し行（`PR #<番号> の修正の入力`）の次に、`fix_brief.fixer_lines` の出力と同じ行を持つ。同じディレクトリの仮のファイルに書いてから置き換える。
   - 副作用: `--out` のファイルを書く。
+  - マージ先の決め方: `find_docs` に渡す `base` は、`--base` があればその値（`run` と同じ意味）。無ければ `--pr` の PR のマージ先のブランチ（`gh pr view --json baseRefName` と同じ読み方）を、`run` と同じリモートで `<リモート>/<ブランチ>` にする。どちらも決まらなければ `invalid` で止める。既定のブランチは使わない。スプリントのブランチ宛ての実装の PR では、既定のブランチを基点にすると、設計承認ゲートを通った設計書が「PR が足した文書」に見えて落ちるためである
 - `cmd_hold`
   - 事前条件: 指摘が状態ファイルにあり、`defer` が `design_gap` か、前回の `hold` が途中で止まった印（`hold_state` が `pending`）を持つ。
-  - 手順: (1) 状態ファイルの指摘を `FindingJournal.hold` で書き換え、`hold_state` を `pending` にして保存する。(2) MVV の記録に、出所 `design_gap`・PR・HEAD・指摘の id の保留の行があるかを `mvv.review_rows` で探し、無ければ `mvv.record_review` で書く。(3) `record_review` が返す `ReviewWrite` の `missing` が空で `cause` が `None` のとき（または (2) で行が見つかったとき）だけ、`hold_state` を `done` にして保存する。
+  - 手順:
+    - (1) 指摘の `hold_state` が `pending` なら、この手順を飛ばして (2) から始める（`FindingJournal.hold` を呼ばない）。そうでなければ、`FindingJournal.hold` で指摘を書き換え、`hold_state` を `pending` にして保存する。`hold` が `None` を返せば `invalid` で止まる
+    - (2) MVV の記録に、出所 `design_gap` の保留の行があるかを `mvv.review_rows` で探す。照らすのは、対象リポジトリ・PR・HEAD・指摘の id・出所の 5 つである。無ければ `mvv.record_review` で書く
+    - (3) 書いた後に (2) と同じ 5 つで MVV の記録を読み直し、出所 `design_gap` の行が保存されているのを確かめたときだけ、`hold_state` を `done` にして保存する。`record_review` が返す `ReviewWrite` の `missing` が空で `cause` が `None` であることは前提として確かめるが、それだけでは完了としない
   - 事後条件: 状態ファイルの指摘の `defer` が人に問う区分（`mvv_decide.DEFER_HUMAN`）になり、`held_by` と `hold_state: done` が書かれ、MVV の記録に出所 `design_gap` の保留の行がちょうど 1 行ある。結果を出し直すので、`outputs.design_gaps` にその指摘は載らない。
   - 副作用: 状態ファイル（ロックを取って書く）・MVV の記録・結果 JSON。
 
@@ -170,6 +177,8 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 - `--lint-log-dir` の境界は状態の保存先と同じにする。合格の記録の置き場を PR が変えられる場所に置くと、PR 側が合格の記録を置き、後の `lint-reviewed` に静的解析を省かせられるためである。
 - `cmd_brief` の `--pr` は、出力ファイルの先頭の見出し行にだけ使う。`fix_brief` の行は PR の番号を含まないので、修正担当への指示と一致する（I1）。
 - `cmd_hold` の MVV の記録は、`drive_mvv._record_mvv` が呼ぶ `mvv.record_review` を、`hold` した指摘 1 件の行で呼ぶ。MVV のスナップショットは `run` と同じ読み方で作る。
+- 書き込みの重複の判定（`mvv_decide.review_recorded`）は、比べる欄（`_REVIEW_STATE`）に出所 `origin` を足す。これまでは出所を比べないので、同じ HEAD の通常の保留が先に記録されていると、出所付きの行を「書かなくてよい」と判定して省く。その場合、リリース承認ゲートは出所付きの行を見つけられない。
+- `hold_state` が `pending` の指摘は、`done` になるまで、結果の `outputs.pending_holds`（`key`・`id`・`pr`・`head`）に載る。`outputs.design_gaps` からは消えるので、交代した conductor もこの欄から打ち直す指摘を特定できる。次の `run` も、MVV の記録を書く処理（`drive_mvv._record_mvv`）で `pending` の指摘の出所付きの行を書き、(3) と同じ確かめが通れば `done` にする。
 
 ### 異常系の処理
 
@@ -181,12 +190,13 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `threat_scope_of` | 値が文字列でない | 設定の書き間違い | `read_settings` | `ReviewDeclInvalid`（今の設定の不正と同じ） | 今の設定の不正と同じ | 設定を直して再実行 |
 | `read_settings` | リンクか作業場所の中の実体 | PR が書き換えられる置き方 | `read_settings` | 値を読まず `threat_ignored`。`drive._start` が `warnings` に `THREAT_IGNORED` を載せる | 結果の `warnings` | 再実行しても同じ（置き方を直す） |
 | `cmd_brief` | `.ndf/review.json` が壊れている | 設定の不正 | `cmd_brief` | `invalid` | `invalid`（終了コード 2） | 設定を直して再実行 |
+| `cmd_brief` | マージ先を決められない（`--base` が無く、PR のマージ先も読めない） | 引数の不足・GitHub の失敗 | `cmd_brief` | `invalid`。既定のブランチで代えない | `invalid`（終了コード 2） | `--base` を渡して再実行 |
 | `cmd_brief` | `--out` を書けない | 権限・空き容量 | `cmd_brief` | `stopped`（`io`） | 終了コード 1 | 再実行できる |
 | `cmd_brief` | `--out` がリンク・入力と同じ実体・印の無い既存のファイル | 渡し間違い | `cmd_brief` の書く前の確かめ | `invalid`。書かない | 終了コード 2 | 別のパスを渡して再実行できる |
-| `cmd_hold` | 指摘が無い・`design_gap` でも `pending` でもない | id の違い・既に `hold` を終えた | `FindingJournal.hold` が `None` | `invalid` | 終了コード 2 | 何も書かない |
+| `cmd_hold` | 指摘が無い・`design_gap` でも `pending` でもない | id の違い・既に `hold` を終えた | 手順 (1) の `FindingJournal.hold` が `None`（`pending` の指摘には `hold` を呼ばない） | `invalid` | 終了コード 2 | 何も書かない |
 | `cmd_hold` | 状態ファイルを書けない | 権限・空き容量 | 手順 (1) | `stopped`（`io`） | 終了コード 1。conductor は先へ進めず人に問う（決定 6） | 何も変わらないので、同じ引数で再実行できる |
-| `cmd_hold` | MVV の記録を書けない（例外か、`ReviewWrite` の `missing` が空でないか `cause` がある） | 権限・空き容量・記録の壊れ | 手順 (2)・(3) | `stopped`（`io`）。`hold_state` は `pending` のまま残す | 終了コード 1。conductor は先へ進めず人に問う | 同じ引数で再実行すると、手順 (2) から続ける |
-| `cmd_hold` | 手順 (1) と (3) の間でプロセスが止まった | 中断・強制終了 | 次の `cmd_hold` が `pending` を見つける | 手順 (2) から続ける。MVV の記録に行が既にあれば書き足さない | 次の実行の結果 | 同じ引数で再実行できる |
+| `cmd_hold` | MVV の記録を書けない（例外か、`ReviewWrite` の `missing` が空でないか `cause` がある）・書いた後に出所付きの行が読めない | 権限・空き容量・記録の壊れ・重複の判定で省かれた | 手順 (2)・(3) | `stopped`（`io`）。`hold_state` は `pending` のまま残し、結果の `outputs.pending_holds` に載せる | 終了コード 1。conductor は先へ進めず人に問う | 同じ引数で再実行すると、手順 (2) から続ける |
+| `cmd_hold` | 手順 (1) と (3) の間でプロセスが止まった | 中断・強制終了 | 次の `cmd_hold` か次の `run` が `pending` を見つける | 手順 (2) から続ける。MVV の記録に出所付きの行が既にあれば書き足さない | `outputs.pending_holds` と次の実行の結果 | 同じ引数で再実行できる。次の `run` でも終わる |
 
 詳細設計で決めたこと: `cmd_hold` は、状態ファイルに途中の印（`hold_state: pending`）を先に残し、MVV の記録を確かめてから `done` にする。元に戻す方式では、間でプロセスが止まると戻す処理が走らず、区分だけが変わった指摘が残る。その指摘は `design_gap` でないので `hold` を打ち直せず、`outputs.design_gaps` からも消える。途中の印を残せば、打ち直しで続きから終えられる。`record_review` は書けなかった行を例外でなく `ReviewWrite.missing` と `cause` で返すので、例外の有無だけでは完了と判定しない。`pending` の指摘も `DEFER_HUMAN` なので、MVV の記録が書けるまでの間も、状態ファイルの上では保留に数える。
 
@@ -222,8 +232,8 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | --- | --- | --- | --- |
 | `threat_scope_of` | 文字列を返す | キー無し・空白だけは空文字 | 数値・配列は `ReviewDeclInvalid` |
 | `read_settings` | 通常ファイルで値を採る | `.ndf` がリンク・`review.json` がリンク・実体が作業場所の中で値を採らず `threat_ignored` | 形の違う値（リンクのときは検証しない） |
-| `cmd_brief` | `run` の指示と同じ行が出る（設計の PR と実装の PR） | `--issue` なし。印のある既存の出力は作り直せる | `--scope-file` が読めない・`--out` が書けない・`--out` が `--scope-file` と同じ実体・印の無い既存のファイル・リンクで `invalid` か `stopped`、元のファイルが変わらない |
-| `cmd_hold` | 区分が変わり MVV の記録が書かれ、`design_gaps` から外れる | 終えた指摘へ 2 回目の `hold` は `invalid` | MVV の記録が書けない（`ReviewWrite.missing` が空でない）と `pending` が残り、打ち直しで MVV の行が 1 行だけ書かれて `done` になる。手順 (1) の後に止めた場合も同じ |
+| `cmd_brief` | `run` の指示と同じ行が出る（設計の PR と実装の PR）。スプリントのブランチ宛ての実装の PR で、`--base` 無しでも PR のマージ先から設計書を承認済みとして渡す | `--issue` なし。印のある既存の出力は作り直せる | `--scope-file` が読めない・`--out` が書けない・`--out` が `--scope-file` と同じ実体・印の無い既存のファイル・リンクで `invalid` か `stopped`、元のファイルが変わらない |
+| `cmd_hold` | 区分が変わり MVV の記録に出所付きの行が書かれ、`design_gaps` から外れる | 終えた指摘へ 2 回目の `hold` は `invalid`。同じ HEAD の通常の保留が先に記録されていても、出所付きの行が書かれる | MVV の記録が書けない（`ReviewWrite.missing` が空でない）と `pending` が残って `outputs.pending_holds` に載り、`cmd_hold` の打ち直しか次の `run` で MVV の行が 1 行だけ書かれて `done` になる。手順 (1) の後に止めた場合も同じ |
 
 ## 相手役への指示（`reviewing.py`）
 
@@ -271,7 +281,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `record_of` | `resume_decide.py` | 新設 | `record_of(previous: Previous, pool: str, growth: int) -> dict[str, Any]` | 状態ファイルへ書く形にする |
 | `Resumed` | `resume_decide.py` | 新設 | `class Resumed(NamedTuple): previous: Optional[Previous]; growth: int; first: str` | 読んだ結果。`first` は最初の起動の理由（`FIRST` か `OTHER`） |
 
-- `_fix_prompt`: 変える前は、指示に設計文書・PR の範囲・脅威の範囲が無く、結果の形の `defer` は 3 つだけである。変えた後は、`criteria_decide.fixer_block(design_pr)` の次、`unit_block` の前に `fix_brief.fixer_lines(run.brief)` の行を入れる。`run.brief` は `drive._start` が同期の後に作った `BriefInput` で、`design_pr` には `run.cfg.every_section` が入っている。結果の形へは、 `_defer_shape(design_pr)` の文字列と、設計の PR でないときだけ `design_decision`・`design_missing` を足す。`fixer_block`・`_defer_shape`・`apply_fix` は、同じ値 `run.cfg.every_section` で設計の PR かを決める。
+- `_fix_prompt`: 変える前は、指示に設計文書・PR の範囲・脅威の範囲が無く、結果の形の `defer` は 3 つだけである。変えた後は、`criteria_decide.fixer_block(design_pr)` の次、`unit_block` の前に `fix_brief.fixer_lines(run.brief)` の行を入れる。`run.brief` は `drive._start` が同期の後に作った `BriefInput` で、`design_pr` には `run.cfg.every_section` が入っている。結果の形へは、 `_defer_shape(design_pr)` の文字列と、設計の PR でないときだけ `design_decision`・`design_missing` を足す。2 つの欄は、`design_gap` では必須、人に問う区分では設計の不足を例外として返すときに書く、と結果の形に書く（`journal.apply_fix` の取り込みと同じ条件）。`fixer_block`・`_defer_shape`・`apply_fix` は、同じ値 `run.cfg.every_section` で設計の PR かを決める。
 - `criteria_decide.fixer_block(design_pr)`: 変える前は、`review-criteria.json` の共通の `defer` の本文をそのまま読む。変えた後は、`design_pr` が真なら、`defer` の本文から `design_gap` の説明の文を除いて返す（`defer` の説明の中で `design_gap` の文を独立した項目に分けて置き、項目ごとに除けるようにする）。
 - `_remember`
   - 事前条件: `run.fixer_last` が `None` でない。
@@ -331,13 +341,13 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `LintNotRun` | `round_lint.py` | 新設 | `class LintNotRun(Exception)`（`cause`・`detail`・`ran` を持つ） | 止める suite を最後まで実行できなかった |
 | `approved` | `round_lint.py` | 新設 | `approved(g: git.Git, base: str) -> Approved` | マージ先のコミットの設定を読む |
 | `settings_digest` | `round_lint.py` | 新設 | `settings_digest(a: Approved) -> str` | suite の名前とコマンドの組と上限、止めない suite の集合（`test.lint_advisory_suites`）の sha256 |
-| `check` | `round_lint.py` | 新設 | `check(run: LintRun, a: Approved, budget: Budget, local_ok: bool) -> Checked` | 静的解析の唯一の入口。`local_ok` が偽なら suite を起動せず `untrusted` を返す。真なら `run_once` を呼んで `judge` する |
+| `check` | `round_lint.py` | 新設 | `check(run: LintRun, a: Approved, budget: Budget, local_ok: bool) -> Checked` | 静的解析の唯一の入口。`local_ok` が偽なら suite を起動せず `untrusted` を返す。真なら、実行の前に作業場所の木（`lint.tree_state`）を読んで合格の鍵を決め、`run_once` を呼んで `judge` する |
 | `run_once` | `round_lint.py` | 新設 | `run_once(run: LintRun, a: Approved, budget: Budget) -> list[lint.Ran]` | `lint.run_tracked` を 1 回呼ぶ（`check` からだけ呼ぶ） |
 | `judge` | `round_lint.py` | 新設 | `judge(ran: Sequence[lint.Ran], a: Approved) -> Judged` | 結果を `passed`・`failed`・`not_run` に分ける（純粋） |
 | `as_executed` | `round_lint.py` | 新設 | `as_executed(ran: Sequence[lint.Ran], head: str) -> list[round_tests.Executed]` | 落ちた suite を、出力の末尾つきでテストの失敗と同じ形にする |
 | `record_of` | `round_lint.py` | 新設 | `record_of(status: str, head: str, digest: str, ran: Sequence[lint.Ran], attempts: int) -> dict[str, Any]` | `rounds[].lint` の記録（純粋） |
-| `write_pass` | `round_lint.py` | 新設 | `write_pass(run: LintRun, a: Approved, ran: Sequence[lint.Ran], run_dir: Path) -> None` | すべて通った回に、push の前の静的解析と同じ形の suite の結果（`lint.json`）と合格の記録を書く |
-| `run_tracked` | `core/route/lint.py` | 新設 | `run_tracked(log_dir: Path, cwd: Path, suites, declared, runner, clock, env, timeout: float, deadline: float, advisory) -> Tracked` | 実行ディレクトリの割り当てを `log_dir` の排他ロックの中で行い、前の回から残った suite を `stop_leftover` で止め、`stop_on_sigterm` と追跡つきの runner の中で `run_lint_suites` を呼ぶ。`_lint` も同じ関数を呼ぶ |
+| `write_pass` | `round_lint.py` | 新設 | `write_pass(run: LintRun, key: lint.Key, ran: Sequence[lint.Ran], run_dir: Path) -> None` | すべて通った回に、push の前の静的解析と同じ形の suite の結果（`lint.json`）と合格の記録を書く |
+| `run_tracked` | `core/route/lint.py` | 新設 | `run_tracked(log_dir: Path, cwd: Path, suites, declared, runner, clock, env, timeout: float, deadline: float, advisory) -> Tracked` | 同じ作業場所の前の回から残った suite を止め、実行ディレクトリを短い排他の中で割り当て、その回の追跡つきの runner の中で `run_lint_suites` を呼ぶ。`_lint` も同じ関数を呼ぶ |
 | `run_round_tests` | `round_tests.py` | 変更 | `run_round_tests(run, start, carried, fix, previous=(), lint: Optional[LintStep] = None, resume: Optional[LintResume] = None) -> dict[str, Any]` | テストが通った後に `lint` を呼び、落ちていれば共有の数えで `fix` へ渡す。`LintNotRun` を捕まえ、通ったテストの記録と一緒に返す。`resume` があれば、テストを飛ばして静的解析から始める |
 | `LintResume` | `round_tests.py` | 新設 | `class LintResume(NamedTuple): attempts: int; tests: Mapping[str, Any]` | 再開するラウンドの共有の数えと、記録済みの通ったテストの記録 |
 | `Executed` | `round_tests.py` | 変更 | 欄 `lint: bool = False` を足す | 静的解析の違反を見分ける |
@@ -360,16 +370,19 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
   - 事後条件: `failed` は `skipped` でも時間切れでもなく落ちた止める suite。`not_run` は、止める suite の時間切れ・`unretried`・`skipped_by` が `not_found`・結果が返らなかったもののどれか。`failed` と `not_run` の両方があれば `not_run`。
 - `run_once`
   - 副作用: `lint.run_tracked` を通して suite のコマンドを作業場所で起動する。出力は `run_dir` の下のログに書かれ、`Ran.log` が指す。環境変数は `slots.allowed_env` で絞る。呼び出しの期限は「今の時刻 ＋ `budget.left()`」で、返った後に経過した秒を `budget.spend` で足す。
-- `run_tracked`（`core/route/lint.py`）: `_lint` の 879 行目（`stop_leftover`）と 898〜904 行目（`next_run_dir`・`stop_on_sigterm`・`_with_tracking`・`Session`・`run_lint_suites`）を移した関数である。`next_run_dir` の前に `log_dir` の下のロックファイルに排他ロック（`fcntl.flock`）を取り、`run_lint_suites` が返るまで持つ。前の回から残った suite が止められなければ（`stop_leftover` が理由を返せば）、起動せずにその理由を返し、`round_lint` は `LintNotRun` にする。
-- `write_pass`: 次の順に書く。(1) `ran` から `lint.verdict` と `as_lint` で結果を組み、`run_dir/lint.json`（`lint.RESULT_COPY`）に、`_lint` と同じ形（`items[].position` と `passed` を含む）で書く。(2) 鍵を `lint.current_key`・`lint.stamp_secret` で作り、`lint.write_stamp` と `lint.promote_stamp` で合格の記録を確定する。(1) を先に書くのは、`lint.passed_before` が合格の記録の指す `lint.json` の `items` を照らし合わせ、無ければ合格と認めないためである。`--lint-log-dir` が空なら何もしない。
+- `run_tracked`（`core/route/lint.py`）: `_lint` の 879 行目（`stop_leftover`）と 898〜904 行目（`next_run_dir`・`stop_on_sigterm`・`_with_tracking`・`Session`・`run_lint_suites`）を移した関数である。排他と追跡は次のように分ける。
+  - 排他: `log_dir` の下のロックファイルに排他ロック（`fcntl.flock`）を取るのは、`next_run_dir` で実行ディレクトリを割り当てる間と、合格の記録（`write_stamp`・`promote_stamp`・`drop_stamp`）を更新する間だけである。suite の実行中は持たない
+  - 追跡と回収: 子プロセスの追跡の記録は、その回の実行ディレクトリの下に、作業場所のパスを持ち主として書く。`stop_leftover` は、同じ `log_dir` の追跡の記録のうち、持ち主が今の作業場所のものだけを止める。別の作業場所の検査は止めず、並べて動かす
+  - 前の回から残った suite が止められなければ（`stop_leftover` が理由を返せば）、起動せずにその理由を返し、`round_lint` は `LintNotRun` にする
+- `write_pass`: `key` は、`check` が実行の前に `lint.tree_state` で読んだ木から `lint.current_key`・`lint.stamp_secret` で作った鍵である。次の順に書く。(1) 実行の後にもう一度 `lint.tree_state` を読み、実行の前と同じ木で未コミットの変更が無いことを確かめる。違えば合格の記録を書かずに終える（検査の途中でチェックアウトが変わった）。(2) `ran` から `lint.verdict` と `as_lint` で結果を組み、`run_dir/lint.json`（`lint.RESULT_COPY`）に、`_lint` と同じ形（`items[].position` と `passed` を含む）で書く。(3) 実行の前の鍵で、`lint.write_stamp` と `lint.promote_stamp` で合格の記録を確定する。(2) を先に書くのは、`lint.passed_before` が合格の記録の指す `lint.json` の `items` を照らし合わせ、無ければ合格と認めないためである。鍵を実行の前に決めるのは、`_lint` と同じく、検査した木だけに合格を記録するためである。`--lint-log-dir` が空なら何もしない。
 
 詳細設計で決めたこと:
 
 - 静的解析の出力の保存先は、`--lint-log-dir` があればそこ（`settings.outside_checkout` が確かめた実体のパス）、無ければ状態ファイルの隣の `lint/` とする。修正担当へ渡す出力の末尾は `Ran.log` のファイルから読むので、保存先が要る。
 - 出力の末尾の長さは、テストの失敗を渡す `round_tests._output_tail` と同じ上限にする（修正担当への入力が、テストと違反で同じ大きさになる）。
 - 1 ラウンドの静的解析の時間は、静的解析に使った時間だけを `lint.step_budget()` から差し引く（`Budget.used`）。間の修正担当と関連テストの時間は数えない。絶対時刻の期限にすると、修正担当が 3600 秒まで使った後に `step_budget`（既定 3570 秒）が残らず、違反を直しても次の静的解析を 1 本も起動できないためである。外側の時間（レビューのステップの上限）は、このラウンドの最大を含めて決める（「工程のプランの起動」の `review_step_seconds`）。
-- 実行ディレクトリの割り当ては `log_dir` の排他ロックの中で行う。`next_run_dir` は最大の番号を読んでから `mkdir` するので、同じ `log_dir` を使う 2 つの起動が同じ番号を選ぶと、片方が作成のエラーで止まるためである。
-- 中断の後の回収は `_lint` と同じ部品を使う。`run_tracked` が起動の前に `stop_leftover` で前の回の子を止め、`stop_on_sigterm` と追跡つきの runner で今の回の子を記録する。レビューを中断して打ち直したとき、前回の suite が作業場所で動き続けて新しい検査と重ならない。
+- 実行ディレクトリの割り当てと合格の記録の更新だけを、`log_dir` の排他ロックの中で行う。`next_run_dir` は最大の番号を読んでから `mkdir` するので、同じ `log_dir` を使う 2 つの起動が同じ番号を選ぶと、片方が作成のエラーで止まるためである。suite の実行中までロックを持つと、別の作業場所の独立した検査が直列になり、後から来た PR に先の検査の残り時間（既定の上限で最大 3,570 秒）が加わるので、持たない。
+- 中断の後の回収は `_lint` と同じ部品を使い、追跡を回ごと・作業場所ごとに分ける。`run_tracked` が起動の前に `stop_leftover` で同じ作業場所の前の回の子を止め、`stop_on_sigterm` と追跡つきの runner で今の回の子を記録する。レビューを中断して打ち直したとき、前回の suite が作業場所で動き続けて新しい検査と重ならない。別の作業場所の検査は止めない。
 - `LintNotRun` は `round_tests.NotRun` を継ぐ形にしない。`run_round_tests` は `NotRun` を「テストの `not_run` の記録」にするので、継ぐと静的解析の失敗がテストの記録に入る。
 - `lint_recorded` の照合は、`settings_digest`（止めない suite の集合を含む）と HEAD で行う。同じ HEAD のまま止めない suite を止める側に移すと指紋が変わり、前の `passed` を使わずに実行し直す。`untrusted` は、今回も `local_ok` が偽のときだけ引き継ぐ。
 
@@ -414,8 +427,8 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 別の PR の cross-review の静的解析、同じ工程の `lint-reviewed` | 作業場所（PR ごとに別）・合格の記録の場所 `--lint-log-dir` | 作業場所は PR ごとに別。記録の場所は、`lint.run_tracked` が実行ディレクトリの割り当てから `run_lint_suites` の終わりまで `log_dir` の排他ロックを取る（`_lint` も同じ関数を通る）。合格の記録の書き込みは `lint.write_stamp` の仮の記録と `promote_stamp` の置き換えに任せる | 後から来た起動はロックを待ってから次の番号を選ぶ。同じ HEAD と設定で打ち直すと、合格の記録があれば `lint-reviewed` は省く。`not_run` で止まったラウンドは `lint_resume` で静的解析から続く |
-| 中断した前の回の suite | 作業場所・`log_dir` の追跡の記録 | `run_tracked` が起動の前に `stop_leftover` で止める | 止められなければ起動せず `not_run` で止まる |
+| 別の PR の cross-review の静的解析、同じ工程の `lint-reviewed` | 作業場所（PR ごとに別）・合格の記録の場所 `--lint-log-dir` | 作業場所は PR ごとに別。記録の場所は、`lint.run_tracked` が実行ディレクトリの割り当ての間と、合格の記録の更新の間だけ `log_dir` の排他ロックを取る（`_lint` も同じ関数を通る）。suite の実行は並べて動く | 後から来た起動は短いロックを待ってから次の番号を選び、先の検査の終わりを待たない。同じ HEAD と設定で打ち直すと、合格の記録があれば `lint-reviewed` は省く。`not_run` で止まったラウンドは `lint_resume` で静的解析から続く |
+| 中断した前の回の suite | 作業場所・回ごとの追跡の記録 | `run_tracked` が起動の前に、持ち主が同じ作業場所の追跡の記録だけを `stop_leftover` で止める | 止められなければ起動せず `not_run` で止まる。別の作業場所の検査は止めない |
 | 同じ PR の cross-review の 2 重起動 | PR の状態ファイル | 既存の状態ファイルのロック | 後から起動した側が待つか止まる（既存の挙動） |
 
 ### ログと記録の出力
@@ -446,8 +459,8 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `check`・`lint_step` | `local_ok` が真なら suite を起動する | — | フォークか権限を確かめられない PR で、共有のループ・`ensure_lint`・`reuse`・`lint_resume` のどの経路でも suite を起動せず `untrusted` |
 | `ensure_lint` | 前のラウンドに同じ HEAD と設定の記録があれば実行しない | 記録が無い HEAD で 1 回実行し `lint` が残る。止めない suite の集合だけを変えると実行し直す。前の `untrusted` は今回 `local_ok` が真なら引き継がない | 落ちたら直させてテストから実行し直す |
 | `Budget` | 静的解析の時間だけが差し引かれる | 修正担当が長く動いても、次の呼び出しの残りは減らない | 合計が `step_budget` に達すると `not_run` |
-| `write_pass` | 通った回に `lint.json` と記録を書き、同じ鍵の `ndf route lint` が suite を起動せずに省く | 設定が違えば省かない。`--lint-log-dir` が空なら書かない | 書けなくても続く |
-| `run_tracked` | `_lint` と `run_once` が同じ関数を通る | 同じ `log_dir` で 2 つ同時に呼ぶと、別々の番号のディレクトリになる | 前の回の追跡の記録が残っていれば先に止める |
+| `write_pass` | 通った回に `lint.json` と実行の前の木の鍵で記録を書き、同じ鍵の `ndf route lint` が suite を起動せずに省く | 設定が違えば省かない。`--lint-log-dir` が空なら書かない。実行の途中で木が変わると書かない | 書けなくても続く |
+| `run_tracked` | `_lint` と `run_once` が同じ関数を通る | 同じ `log_dir` で別の作業場所から 2 つ同時に呼ぶと、別々の番号のディレクトリで並べて動く（後の呼び出しが先の suite の終わりを待たない） | 同じ作業場所の前の回の追跡の記録が残っていれば先に止め、別の作業場所の記録には触れない |
 | `after_tests` | 静的解析が `failed` なら `lint_failed` | テストが `failure` なら先に `test_failed` | `not_run` は `errored` |
 
 ## 終わり方・再開・前回の結果（`rounds_decide.py`・`scope_decide.py`・`finish_decide.py`・`drive.py`）
@@ -466,11 +479,13 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `lint_resume` | `rounds_decide.py` | 新設 | `lint_resume(last: Mapping[str, Any], now: ResumeKeys) -> bool` | 静的解析の `not_run` で止まったラウンドから続けるか |
 | `ResumeKeys` | `rounds_decide.py` | 新設 | `class ResumeKeys(NamedTuple): head: str; same_review: bool; inputs: Mapping[str, str]; lint_settings: str; test_settings: str` | 再開の条件に照らす今の値 |
 | `reusable_record` | `scope_decide.py` | 変更 | `reusable_record(record, basis, head, digest, inputs: Optional[Mapping[str, str]] = None) -> bool` | 記録の `inputs` が今の入力と同じときだけ真にする |
-| `same_inputs` | `scope_decide.py` | 新設 | `same_inputs(record: Mapping[str, Any], inputs: Mapping[str, str]) -> bool` | 記録の `inputs` があり、今の値と等しいか（純粋）。`reusable_record`・`_round_ranges`・`lint_resume` が使う |
+| `same_inputs` | `scope_decide.py` | 新設 | `same_inputs(record: Mapping[str, Any], inputs: Mapping[str, str]) -> bool` | 記録の `inputs` があり、今の値と等しいか（純粋）。`reusable_record`・`_round_ranges`・`_prepare_round`・`tests_resume`・`lint_resume` が使う |
 | `_reusable` | `drive.py` | 変更 | シグネチャは同じ（真偽値を返す純粋な判定のまま） | 入力の照合を加える。静的解析は実行しない |
 | `_round_ranges` | `drive.py` | 変更 | シグネチャは同じ | 前のラウンドの入力が今と違うか、記録が無いときは全差分を選ぶ |
-| `tests_resume`・`lint_resume` | `drive_resume.py` | 移す・新設 | `tests_resume(run, plan) -> Optional[dict[str, Any]]`（`drive._tests_resume` を移す）・`lint_resume(run, plan) -> Optional[dict[str, Any]]` | 静的解析から続けるラウンドの記録を返す |
-| `reuse` | `drive_resume.py` | 新設 | `reuse(run, launch) -> Optional[str]` | 計画が前回の結果の再利用を選んだ後に、今の HEAD と設定の静的解析の記録を確かめ、無ければ最後のラウンドで静的解析を 1 回実行して記録する。前回の結果を返してよければ `None`、終わり方が変わればその値 |
+| `_prepare_round` | `drive.py` | 変更 | シグネチャは同じ | 前のラウンドの入力が今と違えば、確認済みのセクション（`round_scope.reviewed`）を空にして相手役への指示（`review_scope`）に渡す |
+| `tests_resume`・`lint_resume` | `drive_resume.py` | 移す・新設 | `tests_resume(run, plan) -> Optional[dict[str, Any]]`（Task 5 で `drive._tests_resume` を振る舞いを変えずに移し、Task 10 で入力の照合を足す）・`lint_resume(run, plan) -> Optional[dict[str, Any]]` | 関連テストか静的解析から続けるラウンドの記録を返す |
+| `reuse` | `drive_resume.py` | 新設 | `reuse(run, launch) -> Reuse` | 計画が前回の結果の再利用を選んだ後に、今の HEAD と設定の静的解析の記録を確かめ、無ければ最後のラウンドで静的解析を 1 回実行して記録する。前回の結果を返すか、終わり方を変えるか、再利用を取り消すかを返す |
+| `Reuse` | `drive_resume.py` | 新設 | `class Reuse(NamedTuple): kind: str; final: Optional[str] = None`（`kind` は `RETURN`・`FINISH`・`REPLAN`） | `reuse` の結果 |
 | `_start` | `drive.py` | 変更 | シグネチャは同じ | 同期の後に `fix_brief.find_docs` で `run.brief` を作り、`fixer_session` を読み、`threat_ignored`・`DOC_CHANGED_BY_PR`・`DOC_OUTSIDE` の警告を載せる |
 | `_drive_rounds` | `drive.py` | 変更 | シグネチャは同じ | 再開の分岐に `drive_resume.lint_resume` を、再利用の分岐に `drive_resume.reuse` を足す |
 | `FINALS`・`_finish` | `finish_decide.py` | 変更 | `FINALS` へ `LINT_FAILED` を足す | `lint_failed` を `stopped`（`cause.kind` は `check_failed`）で返す |
@@ -483,8 +498,14 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
   - `verdict` は `errored`（修正の後の共有のループで止まった）か、`fin.REVIEWED`（`reuse` か `ensure_lint` の静的解析で止まった）
 - `reusable_record`: 変える前は HEAD・基点・相手役・重点・MVV・テストの記録だけを見る。変えた後は、`same_inputs` が偽なら偽（`inputs` の無い旧版の記録も偽）。`inputs` が `None` で渡された呼び出し（既存のテスト）は今のとおり判定する。
 - `_round_ranges`: 変える前は、前のラウンドの HEAD を差分の起点にし、設計の PR では確認済みのセクションを引き継ぐ。変えた後は、前のラウンドが `same_inputs` で今の入力（範囲・脅威・設計文書・`--purpose`）と一致しないとき、その記録を差分の起点にも確認済みのセクションにも使わず、全差分を選ぶ（`_Ranges(None)`）。HEAD が同じでも、範囲を変えれば相手役は新しい範囲で全差分を読む。
+- `_prepare_round`: 確認済みのセクションは、`_round_ranges` と別に `round_scope.reviewed` で読み、`review_scope` に渡している。`_round_ranges` が全差分を選んでも、この集合が残ると、相手役は以前の範囲でしか読んでいないセクションを確認済みとして扱う。そこで、前のラウンドが `same_inputs` で今の入力と一致しないときは、この集合を空にして渡す。
+- `tests_resume`（`drive_resume`）: 変える前は、関連テストの `not_run` から続ける条件に `same_review` までしか見ない。変えた後は、`scope_decide.same_inputs(最後のラウンド, 今の入力)` も条件に足す。入力が変わっていれば続けず、新しいラウンドで全差分のレビューに戻る。古い範囲のレビューと実行し直したテストだけで収束させないためである。
 - `_reusable`: `reusable_record` に `inputs_hash(run.brief)` を渡すだけにする。真偽値を返す純粋な判定のままにし、静的解析を実行しない。`_plan` はこれまでどおり、変更要求・判定待ちを先に見たうえで起動の方法を選ぶ。
-- `reuse`（`drive_resume`）: `_drive_rounds` が、計画が前回の結果の再利用を選んだ後にだけ呼ぶ。`drive_tests.lint_recorded` で今の HEAD と設定の合格の記録を探し、あれば `None`（前回の結果を返す）。無ければ、最後のラウンドの記録を使って `ensure_lint` を 1 回実行し、結果を最後のラウンドの `lint` に書いて保存する。`passed`・`none`・`untrusted` なら `None`。違反が残れば `lint_failed`、`not_run` なら停止（`errored`）を返す。`not_run` の記録は `lint_resume` が次の打ち直しで拾う。
+- `reuse`（`drive_resume`）: `_drive_rounds` が、計画が前回の結果の再利用を選んだ後にだけ呼ぶ。`drive_tests.lint_recorded` で今の HEAD と設定の合格の記録を探し、あれば `RETURN`（前回の結果を返す）。無ければ、最後のラウンドの記録を使って `ensure_lint` を 1 回実行し、結果を最後のラウンドの `lint` に書いて保存する。結果ごとの扱いは次のとおり。
+  - HEAD が変わらず `passed`・`none`・`untrusted`: `RETURN`
+  - 修正担当が違反を直して HEAD が進んだ: `REPLAN`。前回のレビューは新しい HEAD を読んでいないので、前回の結果を返さない。`_drive_rounds` は再利用を外して計画をやり直し（`_plan` に再利用の候補なしを渡す）、前回の HEAD を起点に新しい差分を読むラウンドへ進む。ラウンドの枠が残っていなければ、今の責了の判定（枠を使い切ったときの既存の終わり方）へ進む
+  - 違反が残った: `FINISH`（`lint_failed`）
+  - `not_run`: `FINISH`（停止。`errored`）。この記録は `lint_resume` が次の打ち直しで拾う
 
 詳細設計で決めたこと:
 
@@ -507,7 +528,9 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `lint_resume` | `not_run`・同じ HEAD・同じ条件で真 | HEAD が違う・テストが `failure` なら偽。入力・静的解析の指紋・テストの HEAD か指紋のどれか 1 つが違えば偽。ラウンドの枠を使い切った PR でも続く | `lint` が無い旧版の記録は偽 |
 | `reusable_record` | `inputs` が同じなら真 | `scope`・`threat`・`design_docs`・`purpose` のどれか 1 つが違えば偽 | `inputs` が無い記録は偽 |
 | `_round_ranges`（`run` の入口から） | 入力が同じなら前のラウンドの HEAD を起点にする | HEAD を変えずに `--scope-file` の中身だけを変えて打ち直すと、相手役へ全差分が渡る。`--purpose` を切り替えても全差分 | `inputs` の無い記録の次のラウンドは全差分 |
-| `_plan` と `reuse` | 再利用が選ばれ、記録が無ければ静的解析を 1 回実行して前回の結果を返す | 変更要求か判定待ちがある PR では、静的解析を実行せずにそれを処理する | 静的解析が `not_run` なら停止し、次の打ち直しで静的解析から続く |
+| `_plan` と `reuse` | 再利用が選ばれ、記録が無ければ静的解析を 1 回実行して前回の結果を返す | 変更要求か判定待ちがある PR では、静的解析を実行せずにそれを処理する。静的解析の直しで HEAD が進むと前回の結果を返さず、新しい差分を読むラウンドへ進む | 静的解析が `not_run` なら停止し、次の打ち直しで静的解析から続く |
+| `_prepare_round`（`run` の入口から） | 入力が同じなら確認済みのセクションを渡す | 設計の PR で HEAD を変えずに範囲だけを変えて打ち直すと、相手役への指示に以前の確認済みのセクションが出ない | — |
+| `tests_resume` | 関連テストの `not_run` から、同じ入力なら続く | 範囲を変えて打ち直すと続けず、新しいラウンドで全差分を読む | `inputs` の無い記録からは続けない |
 | `ending` | `lint` が `failed` で `lint_failed`、テストの落ちが先 | `lint` が空文字なら今のとおり | — |
 
 ## 設計の不足の取り込みと報告（`journal.py`・`mvv_decide.py`・`report_decide.py`）
@@ -527,7 +550,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `design_gap_key` | `report_decide.py` | 新設 | `design_gap_key(repo: str, origin_pr: int, fid: str) -> str` | 打ち直しで変わらない `<repo>#<元の PR>:<id>` |
 | `design_gaps_of` | `report_decide.py` | 新設 | `design_gaps_of(findings, repo: str, origin_pr: int, current_pr: int, head: str) -> list[dict[str, Any]]` | `outputs.design_gaps` の配列を作る |
 | `result_outputs` | `report_decide.py` | 変更 | `result_outputs(signed_off, tests, lint=None, design_gaps=()) -> dict[str, Any]` | `design_gaps`（無ければ空の配列）と `lint`（無ければ `None`）を必ず載せる |
-| `_finding_rows` | `report_decide.py` | 変更 | `_finding_rows(findings, repo=None, docs: Sequence[str] = ()) -> list[str]` | PR の記録のコメントへ出す指摘の表を作る入口。`defer` が `design_gap` の行は、`指摘`・`見送った理由` の欄を `_gap_cells` の値に置き換える |
+| `_finding_rows` | `report_decide.py` | 変更 | `_finding_rows(findings, repo=None, docs: Sequence[str] = ()) -> list[str]` | PR の記録のコメントへ出す指摘の表を作る入口。`defer` が `design_gap` の行と、`origin` が `design_gap` の行（例外として人に問う区分へ置き換えた行・`hold` で移した行）は、`指摘`・`見送った理由` の欄を `_gap_cells` の値に置き換える |
 | `_gap_cells` | `report_decide.py` | 新設 | `_gap_cells(f: Mapping[str, Any], docs: Sequence[str]) -> tuple[str, str]` | `design_gap` の行の公開する 2 つの欄。`指摘` は固定の文、`見送った理由` は `public_decision` の値と固定の文だけ |
 | `public_decision` | `report_decide.py` | 新設 | `public_decision(decision: str, docs: Sequence[str], headings: Mapping[str, Sequence[str]]) -> Optional[str]` | `design_decision` が「`docs` に含まれるパス ＋ そのファイルにある見出し」の形に合うときだけ、その値を返す。合わなければ `None`（載せない） |
 | `DEFER_DESIGN_GAP`・`DEFER_HUMAN`・`DEFERS`・`_SETTLED_DEFERS` | `mvv_decide.py` | 変更 | 定数 | `design_gap` を決めた区分（保留にしない）に入れる |
@@ -536,15 +559,16 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 - `apply_fix`（変える前は `design_gap` を知らない区分として、区分の無い見送りにする）
   - `design_pr` が真で `defer` が `design_gap` なら、見送りと認めず未解決（`unresolved`）として扱い、id を `replaced` に足して `warnings` に残す。設計の PR では修正担当が設計書を直せるので、直さずに収束させない。真偽値は `_fix_prompt` と同じ `run.cfg.every_section` を渡す。
   - `defer` が `design_gap` で、`_design_exception(row)` が真なら、行の `defer` を `DEFER_HUMAN` にし、`origin` を `design_gap` にし、id を `replaced` へ足す。`outputs.design_gaps` には載せない。
+  - 結果の形は、`design_decision` と `design_missing` を 2 つの区分で受ける。`design_gap` では両方が必須（どちらかが空なら上の欠け）。人に問う区分（`DEFER_HUMAN`）では省けるが、設計の不足を例外として返すときは書く（`_fix_prompt` の結果の形と `design_gap_howto` の文に、この条件を書く）。ほかの区分では読まない。
   - `defer` が `DEFER_HUMAN` で、`_design_exception(row)` が真で、`design_decision` か `design_missing` のどちらかが空でなければ、指示どおりに例外を人に問う区分で返した設計の不足として、`origin` を `design_gap` にする。置き換えた場合と同じく、MVV の記録の行に出所が写り、リリース承認ゲートの検査（`check_design_gap_holds`）に届く。`design_gap_howto` の文は、例外を人に問う区分で返すときも 2 つの根拠の欄を書くよう求める。
   - 例外でなく、`design_decision` と `design_missing` が両方とも空でなければ、`defer` を `design_gap` にして 2 つの欄を行へ残す。
   - 例外でなく、どちらかが空なら、見送りの理由（`reason`）を空にして区分を残さない（理由の無い見送りの欠け `skip_without_reason` になる。決定 6）。
 - `_design_exception`: 行の `protect` が空でなければ `protect`。行の `mvv` が `[CP][1-9][0-9]*` に一致すれば、その番号。どちらでもなければ `None`。
 - `hold`
-  - 事前条件: `fid` の行があり、`defer` が `design_gap`。
+  - 事前条件: `fid` の行があり、`defer` が `design_gap`。`hold_state` が `pending` の行には呼ばない（`cmd_hold` の手順 (1) が飛ばす）。
   - 事後条件: 行の `defer` が `DEFER_HUMAN`、`held_by` が `by`、`origin` が `design_gap`、`hold_reason` が `reason`。条件に合わなければ `None` を返し、何も変えない。
 - `design_gaps_of`: `defer` が `design_gap` の行だけを、`key`・`id`・`text`・`design_decision`・`design_missing`・`pr`（現在の PR）・`head` で並べる。`key` は元の PR の番号で作る（打ち直しで同じ指摘が同じ値になる）。
-- `_finding_rows`（変える前は、`deferred` の行で `_left_label` を呼ばず、`text` と `reason` をそのまま表へ出す）: `defer` が `design_gap` の行は、`指摘` の欄に「設計の不足として見送った（本文は手元の結果だけにある）」の固定の文を、`見送った理由` の欄に `public_decision` が返した値（`None` なら出さない）と固定の文を出す。修正担当の `reason` と `text` と `design_missing` は出さない。`docs` は `run.brief` の `requirements` と `designs`（公開されている作業場所の追跡されたファイル）で、`headings` はそのファイルの `#` で始まる見出しの行を読んで作る。PR の記録のコメントを作る経路はすべてこの入口を通る。
+- `_finding_rows`（変える前は、`deferred` の行で `_left_label` を呼ばず、`text` と `reason` をそのまま表へ出す）: `defer` が `design_gap` の行と、`origin` が `design_gap` の行（区分を人に問う区分へ変えた後の行）は、`指摘` の欄に「設計の不足として見送った（本文は手元の結果だけにある）」の固定の文を、`見送った理由` の欄に `public_decision` が返した値（`None` なら出さない）と固定の文を出す。修正担当の `reason` と `text` と `design_missing` は出さない。`docs` は `run.brief` の `requirements` と `designs`（公開されている作業場所の追跡されたファイル）で、`headings` はそのファイルの `#` で始まる見出しの行を読んで作る。PR の記録のコメントを作る経路はすべてこの入口を通る。
 
 詳細設計で決めたこと:
 
@@ -565,10 +589,10 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `apply_fix` | critical の `design_gap` が欠けにも保留にもならない | `protect` を持つ指摘・番号 `C2` の `mvv` を持つ指摘は人に問う区分になる。`Value 5` は例外にならない。指示どおり `needs_user` で返した例外（根拠の欄あり）にも出所 `design_gap` が付き、置き換えた応答と同じくリリース承認ゲートの検査が省かない理由を返す | 根拠の欄が空なら欠け。設計の PR で `design_gap` が返ると未解決になる |
-| `hold` | 区分・`held_by`・`origin` が書かれる | 2 回目は `None` | 無い id は `None` |
+| `hold` | 区分・`held_by`・`origin` が書かれる | `design_gap` でない行（`pending`・`done` の行を含む）は `None` で何も変えない。`pending` の行の打ち直しは `cmd_hold` の観点で確かめる | 無い id は `None` |
 | `design_gaps_of` | `key` が打ち直しで変わらない | 指摘が無ければ空の配列 | — |
 | `result_outputs` | `design_gaps`・`lint` が必ず載る | 前の回の値が残らない | — |
-| `_finding_rows` | `design_gap` の行に `design_missing`・指摘の本文・修正担当の `reason` が出ない | `design_decision` が渡した文書のパスと見出しに合えば出る | 合わない `design_decision`（作業場所の外のパス・無い見出し・自由な文）は出ない |
+| `_finding_rows` | `design_gap` の行と、例外の置き換えか `hold` で区分を変えた後の出所 `design_gap` の行に、`design_missing`・指摘の本文・修正担当の `reason`・`hold_reason` が出ない | `design_decision` が渡した文書のパスと見出しに合えば出る | 合わない `design_decision`（作業場所の外のパス・無い見出し・自由な文）は出ない |
 
 ## 承認ゲート（`checks.py`・`asking.py`・`github.py`）
 
@@ -585,14 +609,20 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `CHECKS_BY_GATE` | `checks.py` | 変更 | リリース承認ゲートの並びの末尾へ足す | 設計承認ゲートは `check_review_holds` が同じ保留を読む |
 | `design_gap_lines` | `asking.py` | 新設 | `design_gap_lines(rows: Optional[Sequence[tuple[int, str]]]) -> list[str]` | 欄「開いている設計の不足」の行。読めなければ読めなかったことを書く |
 | `titled_issues` | `github.py` | 新設 | `GitHub.titled_issues(labels: Sequence[str] = (), state: str = "OPEN") -> list[tuple[int, str]]` | ラベルと状態の Issue の（番号, 題）を、ページ送りですべて読む |
-| `release_gap_holds` | `domains/records/mvv_gate.py` | 新設 | `release_gap_holds(g: git.Git, rows: Sequence[Mapping[str, Any]], base: str, head: str) -> tuple[str, ...]` | MVV の記録の行から、出所 `design_gap` で答えの無い保留のうち、対象のリリースに含まれるものを選ぶ |
-| `_judge_pull` | `domains/records/mvv_gate.py` | 変更 | シグネチャは同じ | リリース承認ゲートでは、判定の前に `release_gap_holds` と `titled_issues` を呼び、`MvvFacts` の `design_gap_holds`・`design_gap_unread` を埋める。読んだ一覧は承認資料の欄にも渡す |
+| `release_gap_holds` | `domains/records/mvv_gate.py` | 新設 | `release_gap_holds(rows: Sequence[Mapping[str, Any]], repo: str, included: Optional[Sequence[int]], answered: AbstractSet[str]) -> tuple[Mapping[str, Any], ...]` | MVV の記録の行から、出所 `design_gap` の保留のうち、今回の版に収録する PR のもので、まだ人が回答していないものを選ぶ（純粋） |
+| `hold_key` | `domains/records/mvv_decide.py` | 新設 | `hold_key(repo: str, pr: int, fid: str) -> str` | 保留と回答を照らすキー `<対象リポジトリ>#<PR>:<指摘の id>`。`report_decide.design_gap_key` と同じ形で、そちらもこの関数を呼ぶ |
+| `record_answer` | `domains/records/mvv.py` | 変更 | `record_answer(root, answer, version, presented: Sequence[str] = ())` | 承認ゲートの回答を記録するとき、承認資料に提示した保留のキーの集合 `presented` を回答の記録に結び付けて書く |
+| `answered_holds` | `domains/records/mvv.py` | 新設 | `answered_holds(root: Path, repo: str) -> frozenset[str]` | 人が承認した回答の記録に結び付いた保留のキーの集合 |
+| `_judge_pull` | `domains/records/mvv_gate.py` | 変更 | シグネチャは同じ | リリース承認ゲートでは、判定の前に `release_gap_holds` と `titled_issues` を呼び、`MvvFacts` の `design_gap_holds`・`design_gap_unread` を埋める。選んだ保留はゲートの出力の `holds` にも渡し、読んだ一覧は承認資料の欄にも渡す |
 
 - `check_design_gap_holds`: 件数と、一覧を読めなかったことだけを固定の文で返す（指摘の本文は `check_review_holds` と同じく保留の欄にだけ置く）。
-- `release_gap_holds`: 変える前は、`review_prs` がリリース承認ゲートで空を返し、`_judge_pull` は `review_holds` にしか値を渡さない。変えた後は、`_judge_pull` がリリース承認ゲートのときだけ、`_read_records` で読んだ MVV の記録の行をこの関数に渡す。選ぶ規則は次のとおり。
-  - 出所が `design_gap` で、答え（承認ゲートでの人の回答）の記録が無い保留の行
-  - 行の `head` が、リリースの PR の HEAD（`head`）から辿れて、マージ先（`base`）から辿れない（`git merge-base --is-ancestor` で確かめる）。リリースに含まれる変更の保留だけを選ぶ
-  - 行の `head` のコミットが手元に無く辿れるか確かめられない行は、選ぶ側に倒す（スカッシュでマージした PR など。承認を省かない側）
+- `release_gap_holds`: 変える前は、`review_prs` がリリース承認ゲートで空を返し、`_judge_pull` は `review_holds` にしか値を渡さない。ゲートの出力（`gate_outcome`・`stopped`）へ渡す保留の `rec.holds` も、リリースでは `None` である。変えた後は、`_judge_pull` がリリース承認ゲートのときだけ、`_read_records` で読んだ MVV の記録の行をこの関数に渡す。選ぶ規則は次のとおり。
+  - 出所が `design_gap` で、対象リポジトリが `repo` の保留の行
+  - 行の PR が `included` に入る。`included` は、既存のリリース処理が前回の正式版から今回の版に収録すると決めた PR の番号（`domains/release/record.included_pulls`。組み立てがリリースのコミットに書いた「含む PR」の行から読む）である。PR の番号で選ぶので、スカッシュでマージした変更も、スプリントのブランチの中の PR も対象になる。コミットの祖先関係では選ばない（このリポジトリは、スプリントを取り込んだ後の `main` から版上げの PR を切るので、マージ先から辿れる変更も今回の版に入る）
+  - `included` が決められない（`None`）ときは、PR で絞らず、答えの無いすべての出所 `design_gap` の保留を選ぶ（承認を省かない側）
+  - 行のキー（`hold_key(repo, pr, 指摘の id)`）が `answered` に無い。`answered` は `mvv.answered_holds` が返す、人が承認した回答に結び付いた保留のキーの集合である
+- 回答との照合: 承認ゲートが保留を承認資料に提示するとき、提示した保留のキーの集合を、その回の回答の記録に結び付ける（`mvv.record_answer` の `presented`）。人が承認すると、その集合のキーが回答済みになる。照合は対象リポジトリ・PR・指摘の id のキーで行い、ゲートと PR の単位では行わない。これまでの `record_answer` は改訂の兆候にゲートと PR だけを書くので、どの保留に答えたかを照らせない。キーで照らせば、回答済みの保留を次のリリースで再び提示せず、別の指摘への回答で未回答の保留を外すこともない。変更要求で差し戻した回答では、提示した保留を回答済みにしない
+- ゲートの出力: `_judge_pull` は、選んだ保留を `MvvFacts` に渡すのに加えて、ゲートの出力の `holds`（`mm.gate_outcome` と `j.stopped` の引数。設計承認ゲートでは `rec.holds`）にも渡す。承認資料は、設計承認ゲートの保留と同じ組み立てで、保留ごとに PR へのリンク・指摘の id・例外の根拠（`protect` か番号）を載せる。指摘の本文と `design_missing` は、決定 6 の「公開しない欄」に従い、保存先の閲覧範囲を限れるとき（既存の `review_holds` が `hidden=publish.WITHHELD` で伏せる経路と同じ判定）だけ載せ、限れないときは件数と参照先だけを載せる。承認者が、どの変更について判断するのかを承認資料だけで分かるようにするためである
 - `_judge_pull` の順序: リリース承認ゲートでは、判定（`judge_with`）の前に `GitHub.titled_issues(["design-gap"])` を 1 回呼ぶ。`GitHubError` なら `design_gap_unread` を真にし、承認資料の欄には `None` を渡す（`design_gap_lines` が「読めなかった」と書く）。読めれば同じ並びを承認資料の欄に渡し、2 回読まない。
 - `titled_issues`: `issue_numbers` と同じ件数の確かめ（`totalCount` と合わなければ `GitHubError`）と、ページ数の上限（`github.list-pages`）を使う。ページのクエリ（`github_pulls.ISSUE_PAGE`）へ `title` を足す。
 
@@ -616,7 +646,9 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `check_design_gap_holds` | 保留が 1 件で理由を返す | 保留 0 件で `None`。一覧を読めなければ理由を返す | — |
-| `_judge_pull`（リリース承認ゲートの入口から） | `hold` で書いた保留と、`apply_fix` が出所を付けた保留（置き換えた応答と、指示どおりの応答）が、リリースに含まれる PR のものなら、判定の結果が「省かない」になる | リリースに含まれない PR の保留は選ばない。`head` を辿れない保留は選ぶ | `titled_issues` が `GitHubError` なら「省かない」になり、承認資料に「読めなかった」が出る |
+| `release_gap_holds` | 収録する PR の、回答の無い出所付きの保留を選ぶ | スカッシュでマージした PR・スプリントの中の PR も、収録する PR の番号に入れば選ぶ。回答済みのキーは選ばない。別の PR・別の指摘への回答では外れない | `included` が `None` なら PR で絞らない |
+| `record_answer`・`answered_holds` | 承認した回答に提示したキーが結び付く | 変更要求の回答では回答済みにならない | — |
+| `_judge_pull`（リリース承認ゲートの入口から） | `hold` で書いた保留と、`apply_fix` が出所を付けた保留（置き換えた応答と、指示どおりの応答）が、収録する PR のものなら、判定の結果が「省かない」になり、ゲートの出力の `holds` と承認資料に保留ごとの参照が載る | 収録しない PR の保留は選ばない。閲覧範囲を限れない保存先では、承認資料に本文が載らず件数と参照先だけが載る | `titled_issues` が `GitHubError` なら「省かない」になり、承認資料に「読めなかった」が出る |
 | `design_gap_lines` | 開いた Issue が番号と題で並ぶ | 0 件なら欄を出さない。閉じた Issue は並ばない | `None` なら読めなかったことが出る |
 | `titled_issues` | 番号と題を返す | 次のページがある | 件数が合わなければ `GitHubError` |
 
@@ -632,17 +664,19 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | --- | --- | --- | --- | --- |
 | `KIND_RULES["review-fix"]` | `core/worker.py` | 変更 | 定数 | 「入力 `brief` のファイルを読み、その範囲の決まりに従う」の 1 行 |
 | `review-fix` の行 | `contracts/worker/kinds.json` | 変更 | 作業の表の行 | 作業種別「修正」・必須の入力 `branch`・`brief`・省ける入力 `unit_file` |
-| `_brief_gap` | `core/worker.py` | 新設 | `_brief_gap(kind: str, inputs: Mapping[str, Any]) -> Optional[str]` | 作業が `review-fix` のとき、起動の前に `brief` の値のパスを通常ファイルとして開いて読めるかを確かめる。読めなければ理由を返す |
+| `_brief_gap` | `progress/gate/entry.py` | 新設 | `_brief_gap(kind: str, values: Mapping[str, Any], cwd: Path) -> Optional[str]` | 作業が `review-fix` のとき、`brief` の値のパス（相対なら作業場所 `cwd` から）を通常ファイルとして開いて読めるかを確かめる。読めなければ理由を返す |
+| `_work_handoff` | `progress/gate/entry.py` | 変更 | シグネチャは同じ | 差し込みの値（`values.json`）と作業場所を決めた後、報告の初期化と起動指示の書き込みの前に `_brief_gap` を呼ぶ。理由が返れば、前の報告一式を残して止まる（モデルの値の誤りと同じ扱い） |
 | `review_launch` | `core/route/launch_scripts.py` | 変更 | `review_launch(template_name: str, branch: str, base: str, issues: Sequence[int] = (), lint_log_dir: str = "") -> list[str]` | 受けた 2 つの値を `review_command` へそのまま渡す |
 | `review_command` | `core/route/launch_scripts.py` | 変更 | `review_command(template_name: str, base: str, issues: Sequence[int] = (), lint_log_dir: str = "") -> list[str]` | 既定のレビューの起動へ `--issue` と `--lint-log-dir` を足す |
 | `lint_log_dir` | `core/route/launch_scripts.py` | 新設 | `lint_log_dir() -> str` | 後段の `lint` のステップ（`contracts/templates/parts/steps.json`）の `run` から `--log-dir` の次の値（今は `{state_dir}/lint-logs`）を読んで返す。値を 2 か所に書かない |
 | `review_step_seconds` | `core/route/launch_scripts.py` | 新設 | `review_step_seconds() -> float` | レビューのステップの外側の上限。下の「外側の時間」 |
-| `_review_value` | `core/route/__init__.py` | 変更 | シグネチャは同じ | テンプレートの値の `issue`（スプリントの課題の番号）と `state_dir` を読み、`review_launch` へ `issues` と `in_state_dir(lint_log_dir(), state_dir)` を渡す。レビューのステップに `timeout` が無ければ `review_step_seconds()` を入れる |
+| `_review_value` | `core/route/__init__.py` | 変更 | シグネチャは同じ | テンプレートの値の `issue`（スプリントの課題の番号）を読み、`review_launch` へ `issues` と、`lint_log_dir()` の値（`{state_dir}/lint-logs`。差し込みを残したまま）を渡す。レビューのステップに `timeout` が無ければ `review_step_seconds()` を入れる |
 | `_fill_review` | `progress/invoke.py` | 変更 | シグネチャは同じ | 既定の起動を組み直すときも、`run.inputs["issues"]` と同じ `lint_log_dir` を `review_launch` へ渡す |
 | `_review_command` | `progress/units_invoke.py` | 変更 | シグネチャは同じ | 既定の起動だけに、スプリントの課題の番号を足す |
 
 - `review_command`: 変える前は `--base`・`--purpose` だけを足す。変えた後は、`issues` の各番号を `--issue <番号>`、`lint_log_dir` が空でなければ `--lint-log-dir <値>` として足す。`workflow.launch.review` で差し替えた起動には何も足さない（設定の説明に書く）。
 - 既定の起動を作る入口は `review_launch` で、`core/route/__init__._review_value`（プランを組むとき）と `progress/invoke._fill_review`（範囲がつなぎ目のステップで組み直すとき）の 2 か所から呼ばれる。どちらも同じ `issues` と `lint_log_dir` を渡すので、組み直しで新しい引数が落ちない。
+- `--lint-log-dir` の値の `{state_dir}` は、ルートを組む時点では展開しない。`{state_dir}` はプランを流す時点で決まる値で、プランの組み立て（`core/plan/assemble_decide`）が絶対パスで埋める。後段の `lint` のステップの `--log-dir` と同じ差し込みを残しておけば、同じ組み立てが両方を同じ絶対パスに埋める。ルートを組む時点で展開しようとすると、保存先がまだ決まらないので起動が止まるか、後段と違う場所になって合格の記録を引き継げない。
 
 外側の時間: レビューのステップ（`impl.json` と設計のテンプレートの `review`）は今 `timeout` を持たず、`core/plan/steps.py` がステップ全体を `supervise.run-step`（3600 秒）で打ち切る。修正担当 1 回の上限を 3600 秒にすると、相手役の後に修正担当が長く動いただけで、修正結果の取り込みや静的解析の前にステップが打ち切られる。そこで、レビューのステップの上限を、1 ラウンドの各工程の上限の和にする。
 
@@ -650,8 +684,10 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | --- | --- |
 | 相手役 1 回 | `monitor.phase.review` |
 | 修正担当（修正 1 回 ＋ テストと静的解析の直し） | `monitor.phase.fix` ×（1 ＋ `cross-review.test-fix-attempts`） |
-| 関連するテスト（直しの後ごと） | テストの 1 回の上限 ×（1 ＋ `cross-review.test-fix-attempts`） |
+| 関連するテスト（直しの後ごと） | 選んだテストの 1 回の実行（`round_tests.execute` の 1 回の呼び出し）の期限 `limits.seconds(round_tests.RUN_POLICY)` ×（1 ＋ `cross-review.test-fix-attempts`） |
 | 静的解析（1 ラウンドの合計） | `lint.step_budget()`（静的解析に使った時間だけを数える。`Budget`） |
+
+関連するテストは、これまで選んだコマンドを直列に実行し、コマンドごとに `RUN_POLICY` の上限を渡していた。コマンドが複数あると 1 回の実行の合計に上限が無く、外側の式に収まらない。この設計では、`round_tests.execute` の 1 回の呼び出しに共有の期限（呼び出しの始まりから `RUN_POLICY` 秒）を設け、各コマンドには「`RUN_POLICY` と期限までの残りの小さいほう」を渡す。残りが無くなれば、今のコマンドの時間切れと同じく `NotRun`（止まるまでに終えたコマンドの結果を `done` に持つ）で止まり、既存の `tests_resume` で同じラウンドから続く。前の実行で通ったコマンドは今のとおり再利用し、期限を使わない。
 
 `review_step_seconds()` は、この表の値を設定から読んで足す。新しい上限の値は足さない（値は各設定の 1 か所にある）。2 ラウンド目以降でステップが打ち切られた場合は、今のとおり状態ファイルのラウンドの記録と会話の記録（決定 10）から打ち直しで続ける。テンプレートでステップに `timeout` を明示したプロジェクトでは、その値を使う。
 
@@ -660,7 +696,8 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `review-fix` の入力 | `brief` のキーが無い・空 | `brief` を打たずに頼んだ | `contracts/worker_kinds.kind_gaps`（既存。値の有無だけを見る） | 今の必須の入力の欠けと同じ（`invalid`） | `invalid` | `brief` を打ってから頼み直す |
-| `review-fix` の入力 | `brief` の値のパスが無い・通常ファイルでない・読めない | パスの渡し間違い・消えたファイル | `core/worker._brief_gap`（起動の前） | `invalid`。worker を起動しない | `invalid`（理由に読めなかったパス） | 正しいパスで頼み直す |
+| `review-fix` の入力 | `brief` の値のパスが無い・通常ファイルでない・読めない | パスの渡し間違い・消えたファイル | `progress/gate/entry._work_handoff` が呼ぶ `_brief_gap`（報告の初期化の前） | `invalid`。報告を初期化せず、worker を起動しない | `invalid`（理由に読めなかったパス） | 正しいパスで頼み直す |
+| `round_tests.execute` | 選んだテスト全体の期限が尽きた | コマンドが多い・遅い | `execute` の期限 | `NotRun`（時間切れ）。終えたコマンドの結果を `done` に持つ | 今のテストの `not_run` と同じ | 打ち直しで `tests_resume` が同じラウンドから続け、通ったコマンドは再利用する |
 | `review_command` | `issues` が空 | 課題を持たない起動 | — | `--issue` を足さない | — | — |
 
 ### 単体テストの観点
@@ -670,8 +707,10 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `review_command` | 番号の数だけ `--issue` が並び、`--lint-log-dir` が足される | `issues` が空・`lint_log_dir` が空ならどちらも足さない | — |
 | 工程の組み立て（`route` で設計と実装のプランを組む） | 既定の `review` のステップに `--issue` と、後段の `lint` のステップの `--log-dir` と同じ `<state_dir>/lint-logs` の `--lint-log-dir` が入る。`_fill_review` で組み直しても残る | — | — |
 | `_review_value` | レビューのステップの `timeout` が、修正担当 1 回の上限より大きい値になる | テンプレートが `timeout` を持てばその値 | — |
+| 既定の実装プランの組み立て（`ndf route` で組んでプランの保存先を決めた後） | レビューの `--lint-log-dir` と後段の `lint` の `--log-dir` が、同じ絶対パスに埋まる | — | — |
+| `round_tests.execute` | 各コマンドに、上限と共有の期限の残りの小さいほうが渡る（時計は偽物を渡す） | 通ったコマンドの再利用は期限を使わない | 期限が尽きると `NotRun` で、終えたコマンドが `done` に入る |
 | `_review_command` | 既定の起動にだけ足される | 設定の起動には触れない | — |
-| `review-fix` | `brief` の入力が必須になる | `unit_file` は省ける | `brief` のキーなしで `invalid`（`kind_gaps`）。存在しないパスの `brief` で `invalid`（`_brief_gap`）、worker が起動しない |
+| `review-fix`（`ndf answer work` の入口から） | `brief` の入力が必須になる | `unit_file` は省ける | `brief` のキーなしで `invalid`（`kind_gaps`）。存在しないパスの `brief` で `invalid`（`_work_handoff` の `_brief_gap`）、報告が初期化されず worker が起動しない |
 
 ## 契約・設定・手順書
 
@@ -684,7 +723,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `contracts/data/review-criteria.json` | `fixer_scope`（`code`・`design`）・`reviewer_scope`・`design_gap_howto` を足し、`defer` の説明に `design_gap` を足す |
 | `contracts/limits/monitor.phase.fix.json`・`cross-review.test-fix-attempts.json` | `summary` を、cross-refactoring と cross-review の両方の修正の上限、テストと静的解析の両方の直しの回数と書き直す |
 | `contracts/schemas/ndf-settings/review.schema.json` | `threat_scope`（省ける文字列）を足す |
-| `contracts/schemas/io/cross-review.args.schema.json`・`cross-review.result.schema.json` | `run` の 4 つの引数、`brief`・`hold` の引数、`outputs.design_gaps`・`outputs.lint`、終わり方 `lint_failed` を足す |
+| `contracts/schemas/io/cross-review.args.schema.json`・`cross-review.result.schema.json` | `run` の 4 つの引数、`brief`・`hold` の引数、`outputs.design_gaps`・`outputs.pending_holds`・`outputs.lint`、終わり方 `lint_failed` を足す。`brief` には省ける `--base` を足す |
 | `docs/contracts/commands.md`・`ndf-settings.md` | 上のコマンドの入出力と、`workflow.launch.review` を差し替えたプロジェクトが `--issue`・`--round-pool` を自分で書く旨 |
 | `.ndf/review.json` | このリポジトリの `threat_scope`（#2773 で決めた範囲）を足す。設定の書き換え（C7）は、この PR が通る既存の承認ゲートで人が見る |
 | `skills/cross-review/SKILL.md`・`docs/02-fix-and-rotation.md`・`docs/03-rounds-and-tests.md`・`skills/development-workflow/references/parallel.md`・`agent-layers.md` | 設計の不足が返ったときの流れ・入れるバージョンの基準・`--issue`・`--design-doc`・`--scope-file` の渡し方・worker へ頼む前に `brief` を打つこと。例外に当たらないかを起票の前に読むこと |
