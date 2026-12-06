@@ -704,7 +704,8 @@ def _refresh_check(f: _Fetch, seen: str, held: ExitStack) -> Union[_Begun, tuple
     held.callback(f.gate.end_refresh)
     if not held.enter_context(_refresh_lock(local.account)):
         return "skipped", None  # 残った排他を待たず、横取りしない
-    o = _oauth_in(account_dir.read_auth(local, _target(f)))
+    auth = account_dir.read_auth(local, _target(f))
+    o = _oauth_in(auth)
     if isinstance(o, str):
         return (NOT_LOCAL if o == NOT_LOCAL else "error"), None
     at = f.clock()
@@ -713,6 +714,8 @@ def _refresh_check(f: _Fetch, seen: str, held: ExitStack) -> Union[_Begun, tuple
     refresh_expires = _expires(o, "refreshTokenExpiresAt")
     if refresh_expires is not None and refresh_expires <= at:
         return _revoked(f)
+    if not account_files.write_fits(_target(f), auth[0]):  # `_oauth_in` が通ったので auth は組
+        return "skipped", None  # 更新した後で書けないと新しいトークンを当てられないので、更新は claude 自身に任せる
     return _Begun(local, o)
 
 
@@ -798,6 +801,9 @@ def _reread(f: _Fetch, base: tuple[Any, Any], new: dict[str, Any]) -> tuple[str,
     if isinstance(auth, str):
         return _after_unread(f, local, base, auth, new)
     o = auth[0].get("claudeAiOauth")
-    if isinstance(o, dict) and (o.get("accessToken"), o.get("refreshToken")) == base:
+    pair = (o.get("accessToken"), o.get("refreshToken")) if isinstance(o, dict) else None
+    if pair == (new.get("accessToken"), new.get("refreshToken")):
+        return "ok", new  # 書き込みは当たっていた（応答の後の読み直しで見えただけ）。保留は書かない
+    if pair == base:
         return _keep(local, f, base, new)  # 更新先が旧い組を無効にしたかもしれないので、新しい組を捨てない
     return _replaced(o, f.clock())

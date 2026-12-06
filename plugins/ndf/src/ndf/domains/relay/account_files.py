@@ -206,6 +206,11 @@ def _replace_item(target: Target, seen: Seen, oauth: dict[str, Any]) -> bool:
     return got.kind == "ok"
 
 
+def write_fits(target: Target, body: dict[str, Any]) -> bool:
+    """今の中身 `body` を書き込みの 1 行にしたとき、`security` の 1 行の上限に収まるか。Linux は常に真（行の上限が無い）。"""
+    return not keeps_in_keychain() or keychain.line_fits(target.config_dir, target.environ, _dumps(body))
+
+
 def pin_dir(local: Fixed) -> Union[int, str]:
     """設定ディレクトリを `O_NOFOLLOW` で開き、確かめた実体と同じならその記述子を、違えば `not_account_local` を返す。"""
     try:

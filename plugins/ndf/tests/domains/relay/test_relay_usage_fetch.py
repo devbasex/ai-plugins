@@ -18,7 +18,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from ndf.adapters import claude_usage
+from ndf.adapters import claude_usage, keychain
 from ndf.domains.relay import account_dir as ad
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay import accounts
@@ -671,3 +671,100 @@ def test_5138_the_fetch_reads_the_credentials_of_its_own_account_dir(world, monk
     monkeypatch.setattr(ad, "read_auth", spy)
     assert _fetch(world, _Api(), _Clock()).error is None
     assert seen and all(t.config_dir == os.path.abspath(world["acc"]) and not t.pending for t in seen)
+
+
+class _Item:
+    """macOS の Keychain の項目 1 つの偽。読み書きを数え、`on_read` で読む直前に中身を替えられる。"""
+
+    def __init__(self, body: dict) -> None:
+        self.body = body
+        self.reads = 0
+        self.writes: list[dict] = []
+        self.write_kind = "ok"  # "ok" 以外は書き込みの失敗。`stored` が真なら失敗でも中身は替わる
+        self.stored = False
+        self.on_read = None
+
+    def read(self, config_dir, environ, seconds):
+        self.reads += 1
+        if self.on_read:
+            self.on_read(self)
+        return keychain.Result("ok", value=json.dumps(self.body))
+
+    def write(self, config_dir, environ, payload, seconds):
+        self.writes.append(json.loads(payload))
+        if self.write_kind == "ok" or self.stored:
+            self.body = json.loads(payload)
+        return keychain.Result(self.write_kind)
+
+
+@pytest.fixture
+def mac_world(world, monkeypatch):
+    """`world` の保存先を Keychain の偽の項目へ替える（認証ファイルは読まれないことを確かめるため中身を消す）。"""
+    item = _Item({"claudeAiOauth": _oauth(ACCESS, REFRESH, NOW - 10), "mcpOAuth": {"server": {"kept": True}}})
+    world["auth"].unlink()
+    monkeypatch.setattr(ad.account_files, "keeps_in_keychain", lambda: True)
+    monkeypatch.setattr(ad.account_files.keychain, "read", item.read)
+    monkeypatch.setattr(ad.account_files.keychain, "write", item.write)
+    world["item"] = item
+    return world
+
+
+def _pending(w: dict) -> Path:
+    return w["acc"] / reg.PENDING_FILE
+
+
+def test_5138_macos_refresh_reads_and_writes_only_the_keychain_item(mac_world):
+    item = mac_world["item"]
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert api.gets == [f"Bearer {NEW_ACCESS}"]
+    assert item.body["claudeAiOauth"]["accessToken"] == NEW_ACCESS and item.body["mcpOAuth"] == {"server": {"kept": True}}
+    assert not mac_world["auth"].exists() and not _pending(mac_world).exists()
+
+
+def test_5138_macos_refresh_does_not_write_when_the_pair_changed_before_the_write(mac_world):
+    item = mac_world["item"]
+    other = _oauth("fake-other-access", "fake-other-refresh", NOW - 10)
+
+    def swap(i: _Item) -> None:
+        if api.posts and i.reads == after_post + 1:  # POST の後の 2 回目の読み（書く直前の読み直し）で別の更新が書く
+            i.body = {**i.body, "claudeAiOauth": other}
+
+    after_post = 0
+
+    def mark() -> None:
+        nonlocal after_post
+        after_post = item.reads + 1  # 応答を当てる前の最初の読み直しが次の読み。その次が書く直前
+
+    item.on_read = swap
+    api = _Api(on_post=mark)
+    _fetch(mac_world, api, _Clock())
+    assert item.writes == [] and item.body["claudeAiOauth"] == other
+    assert not _pending(mac_world).exists()  # 別の更新が書いたので、保留は書かない
+
+
+def test_5138_macos_refresh_is_skipped_when_the_item_does_not_fit_one_write_line(mac_world):
+    item = mac_world["item"]
+    item.body["pad"] = "x" * 5000
+    api = _Api()
+    _fetch(mac_world, api, _Clock())
+    assert api.posts == [] and item.writes == []  # 更新の API を呼ばず、更新は claude 自身に任せる
+
+
+def test_5138_macos_refresh_whose_write_failed_but_landed_is_ok_without_pending(mac_world):
+    item = mac_world["item"]
+    item.write_kind, item.stored = "timeout", True  # 打ち切りの応答だが、項目は新しい組になっている
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert item.body["claudeAiOauth"]["refreshToken"] == NEW_REFRESH
+    assert not _pending(mac_world).exists()
+
+
+def test_5138_macos_refresh_whose_write_failed_keeps_the_new_pair_in_pending(mac_world):
+    item = mac_world["item"]
+    item.write_kind = "failed"
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert item.body["claudeAiOauth"]["refreshToken"] == REFRESH
+    pending = json.loads(_pending(mac_world).read_text(encoding="utf-8"))
+    assert pending["generation"] == "g2" and pending["claudeAiOauth"]["refreshToken"] == NEW_REFRESH
