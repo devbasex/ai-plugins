@@ -6,19 +6,7 @@
 
 ## 設計書に足すもの
 
-詳細設計を書く中で、設計書の「設計の結果」と「入出力のコントラクト」に無いものが 3 つ必要になった。この文書はこの 3 つを足した前提で書いている。設計書への反映は、設計書を直す工程に任せる。
-
-| 足すもの | 設計書の足す場所 | なぜ必要か |
-| --- | --- | --- |
-| `plugins/ndf/contracts/workflow/progress.json` | 「設計の結果」の触るファイル | 決定 3・5 は、移行と片付けへの人の回答をスプリントの記録へ追記し、拒否をスプリントに属さないリポジトリ単位で記録すると決めている。事象の種類と書き手は、この表に載っていないと `store.append_events` が拒む。この表に、事象 `issues_answered`（スプリント）と、階層 `repo` と事象 `issues_refused` を足す |
-| `plugins/ndf/src/ndf/progress/model.py` | 「設計の結果」の触るファイル | 階層 `repo` のステートマシンの識別子（`model.machine_id`）と、工程を持たない階層の扱いを足す。足す量は、上の表を変えた後にテストで決める |
-| `ndf records issues answer` | 「入出力のコントラクト」の表の 4 行目 | 決定 5 の「実行の条件」は、回答者が人（`--by human`）で、操作・作業場所・一覧の識別子に結び付いた承認を求める。今ある回答のコマンド（`ndf progress answer`・`ndf answer`）は、工程が回答を待っているときにしか書けない（`run.answer_draft`）。移行と片付けの質問は工程の待ちではないので、回答を書くコマンドが別に必要になる |
-
-`ndf records issues answer` の入出力は次のとおりである。
-
-| コマンド | 入力 | 出力（結果 JSON） |
-| --- | --- | --- |
-| `ndf records issues answer --operation migrate\|cleanup --root <ディレクトリ> --list <一覧の識別子> --value approved\|refused --by <回答者> [--machine <ID>]` | 人への質問の回答を記録する。`--machine` が無ければ、環境変数 `NDF_STAGE_INPUT` のスプリントを使う。`refused` は、一覧の行ごとにリポジトリ単位の拒否も記録する。ファイルには触れない | 記録した事象の番号（`metrics.seqs`）。回答を書けるスプリントが無ければ `precondition` |
+`contracts/workflow/progress.json`・`progress/model.py`・`ndf records issues answer` の 3 つは、設計書の「設計の結果」「入出力のコントラクト」と決定 5 へ反映した。
 
 ## モジュールマップ
 
