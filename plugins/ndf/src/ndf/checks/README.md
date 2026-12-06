@@ -104,7 +104,7 @@ data = os.environ.get("X", "")  # noqa: NDF502 利用者の入力: 未設定は�
 
 ### ラチェット
 
-`copy-dup` と `banned-word-migrating` は初日から 0 件にできないので、件数をラチェットの基準（`ratchet.json` の `rules.<規則>.max`）と比べる。件数が基準と同じなら違反に数えない。
+`copy-dup` と `banned-word-migrating` は初日から 0 件にできないので、件数をラチェットの基準（`ratchet.json` の `rules.<規則>.max`）と比べる。件数が基準と同じなら違反に数えない。件数が 0 で `ratchet.json` に行が無い規則は比べない（移行中の語を持たないリポジトリに行を求めない）。件数が 1 件以上で行が無ければ検査を止める（`config_broken`）。
 
 | 場合 | 結果 |
 | --- | --- |

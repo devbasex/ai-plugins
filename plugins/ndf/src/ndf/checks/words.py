@@ -17,7 +17,7 @@ import re
 from collections.abc import Collection, Mapping, Set
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from ndf import identity
 from ndf.checks.model import Finding, Scope, Source, read_json
@@ -49,12 +49,16 @@ class BannedWords:
 
 @dataclass(frozen=True)
 class Matcher:
-    """1 つの規則が行に当てるもの。正規表現・語 → 理由・廃止した語 → 当てない語の集まり。"""
+    """1 つの規則が行に当てるもの。正規表現・語 → 理由・廃止した語 → 当てない語の集まり。
+
+    `kept` があれば、当たった語のうち `kept` の語だけを当たりにする（ほかの語は、長い語を先に当てるためだけに正規表現へ入れる）。
+    """
 
     rule: str
     found: re.Pattern[str]
     words: Mapping[str, str]
     exempt: Mapping[str, Collection[str]]
+    kept: Optional[Collection[str]] = None
 
 
 def _read(path: Path) -> Any:
@@ -170,14 +174,16 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
 def migrating(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     """移行中の語の出現を 1 件ずつ拾う（件数はラチェットが基準と比べる）。除き方は `check` と同じ。
 
-    移行中の語のどれかを含む行だけに正規表現を当てる（ファイル全体に当てるより速い）。
+    移行中の語のどれかを含む行だけに正規表現を当てる（ファイル全体に当てるより速い）。正規表現にはほかの禁止する語も入れ、
+    移行中の語を含む長い廃止した語（`banned-word` が行ごとに落とす語）の中の出現を数えない。
     """
     conf = rules["words"]
     banned = banned_words(scope.repo_root, conf["glossary_config"])
-    found_pattern = pattern(banned.migrating, banned.standalone)
+    every = {**banned.reasons, **banned.migrating}
+    found_pattern = pattern(every, banned.standalone) if banned.migrating else None
     if found_pattern is None:
         return []
-    matcher = Matcher(MIGRATING_RULE, found_pattern, banned.migrating, banned.exempt)
+    matcher = Matcher(MIGRATING_RULE, found_pattern, every, banned.exempt, frozenset(banned.migrating))
     found = []
     for src in _text_sources(scope, conf):
         allowed = _examples(conf["examples"], scope.plugin_rel(src))
@@ -208,6 +214,7 @@ def _lines_with(text: str, words: Collection[str]) -> list[tuple[int, str]]:
 def _line_findings(matcher: Matcher, src: Source, no: int, line: str, allowed: set[str]) -> list[Finding]:
     """1 行の当たり。例として許した語（`allowed`）と当てない語（`matcher.exempt`）の中の出現を除く。"""
     hits = [m.group() for m in matcher.found.finditer(line) if m.group() not in allowed and not _exempt_hit(line, m, matcher.exempt)]
+    hits = hits if matcher.kept is None else [w for w in hits if w in matcher.kept]
     return [Finding(matcher.rule, src.rel, no, f"「{w}」: {matcher.words[w]}") for w in hits]
 
 

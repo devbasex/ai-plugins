@@ -77,11 +77,14 @@ def _verdict(count: int, limit: int, before: Optional[Baseline]) -> list[str]:
 
 
 def verdicts(counts: Mapping[str, int], current: Mapping[str, Baseline], base: Mapping[str, Baseline]) -> dict[str, str]:
-    """通らない規則の名前と理由（空なら通る）。`current` は今の基準、`base` は変更の前の基準（行の無い規則の引き上げは見ない）。"""
-    missing = sorted(set(counts) - set(current))
+    """通らない規則の名前と理由（空なら通る）。`current` は今の基準、`base` は変更の前の基準（行の無い規則の引き上げは見ない）。
+
+    件数が 0 で基準の行が無い規則は比べない（数えるものを持たないリポジトリに行を求めない）。
+    """
+    missing = sorted(rule for rule, count in counts.items() if rule not in current and count > 0)
     if missing:
         raise CheckError(f"ラチェットの基準が無い規則: {missing}")
-    reasons = {rule: _verdict(count, current[rule].max, base.get(rule)) for rule, count in counts.items()}
+    reasons = {rule: _verdict(count, current[rule].max, base.get(rule)) for rule, count in counts.items() if rule in current}
     return {rule: "。".join(why) for rule, why in reasons.items() if why}
 
 

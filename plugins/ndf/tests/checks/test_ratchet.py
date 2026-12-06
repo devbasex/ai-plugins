@@ -43,9 +43,10 @@ def test_the_count_must_equal_a_limit_that_never_rises(count, current, base, wor
     assert all(word in why["copy-dup"] for word in words)
 
 
-def test_a_rule_without_a_limit_stops():
+def test_a_rule_without_a_limit_stops_only_when_it_has_findings():
     with pytest.raises(CheckError, match="fresh"):
-        ratchet.verdicts({"fresh": 0}, limits(5), {})
+        ratchet.verdicts({"fresh": 1}, limits(5), {})
+    assert ratchet.verdicts({"fresh": 0, "copy-dup": 5}, limits(5), {}) == {}
 
 
 @pytest.mark.parametrize(
