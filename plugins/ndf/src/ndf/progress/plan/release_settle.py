@@ -67,6 +67,8 @@ def _after_dispatch(seen: Mapping[str, Any]) -> str:
     landed = seen["landed"]
     if not seen[ra.DISPATCHED]:
         return "wait" if seen["entered"] else ra.MERGE
+    if seen["run_state"] == UNLINKED:
+        return "stuck"
     if seen["run_state"] == RUNNING or landed == UNKNOWN:
         return "wait"
     if landed == LANDED and seen["post_done"]:
@@ -93,20 +95,19 @@ def retryable(seen: Mapping[str, Any]) -> bool:
 
 # 起動の状態の語（`dispatch_state`）と、本番へ入ったかの語（`landing`。`release_stuck` の `landed` にも使う）
 RUNNING, DONE, UNSENT = "running", "done", "unsent"
+# 識別子の無い起動の記録（前の NDF のバージョンの起動）で、人が実行を確かめるまで進めない状態。名前や時刻から実行を推測しない（r7-1〜r7-5）
+UNLINKED = "unlinked"
 LANDED, NOT_LANDED, UNKNOWN = "landed", "not_landed", "unknown"
 # CD の workflow の実行の表示名（`run-name`。GitHub の `display_title`）のうち、承認の後のマージの起動の形。`approval=` は空か数字、
 # `dispatch=` は起動の識別子（入力 `dispatch` を渡さない起動では空）
-_MERGE_RUN = re.compile(r"ndf merge pr=(?P<pr>\d+) approval=(?P<approval>\d*) dispatch=(?P<ident>\S*)")
+_MERGE_RUN = re.compile(r"ndf merge pr=(?P<pr>\d+) approval=\d* dispatch=(?P<ident>\S*)")
 
 
 def merge_run_matches(title: str, pr: int, dispatch: str) -> bool:
     """実行の表示名 `title` が、PR `pr` と起動の識別子 `dispatch` のマージの起動の形（`ndf merge pr=<pr> approval=<数字か空> dispatch=<dispatch>`）か。
-    `dispatch` が空の文字列なら、識別子を渡さずに起動した同じ PR のマージの形だけに合う。識別子の無い起動は `step` と `pr` だけを送り、
-    承認の ID も渡さないので、`approval=` も空の形に限る（ほかの PR・識別子か承認の ID のある起動・組み立てに合わない。r5-2）。"""
+    ほかの PR・ほかの起動・組み立ての実行には合わない。"""
     got = _MERGE_RUN.fullmatch(title)
-    if got is None or int(got["pr"]) != pr or got["ident"] != dispatch:
-        return False
-    return dispatch != "" or got["approval"] == ""
+    return got is not None and int(got["pr"]) == pr and got["ident"] == dispatch
 
 
 class Linked(NamedTuple):
@@ -122,37 +123,28 @@ def dispatch_state(dispatched: Mapping[str, Any], runs: Sequence[Mapping[str, An
     """マージの起動の記録 `dispatched` と、その `after` より後の実行 `runs`（起動先の本番ブランチの実行）から、結び付けた実行の状態
     （`Linked`）を決める。
 
-    起動の識別子（`dispatch`）を持つ記録は、表示名が PR と識別子に合う実行だけを結び付ける。持たない記録（この NDF のバージョンより前の
-    起動）は、別の起動と名前から言い切れない実行をすべて、その起動であり得る実行として見る。識別子と承認の ID が空の同じ PR のマージの形の
-    実行に加え、マージの形でない名前の実行（前のテンプレートや利用先の独自の `run-name` で始まった実行。名前はプロジェクトごとに違うので
-    決め打ちしない）も含める。別の PR・識別子か承認の ID のある起動の実行は、待ちにも完了にも使わない（r4-3・r4-4・r5-2・r6-2・r6-3）。
-    合う実行が無いまま一覧の待ちの上限（`overdue`）を過ぎれば起動未成立（`unsent`）。
+    起動の識別子（`dispatch`）を持つ記録は、表示名が PR と識別子に合う実行だけを結び付ける。合う実行が無いまま一覧の待ちの上限（`overdue`）を
+    過ぎれば起動未成立（`unsent`）。後処理が済んだのは、結び付けた実行がすべて成功で終わったときだけで、最後の実行が取り消されていれば
+    その id を返す（取り消した主体を確かめるまで打ち直さない）。
 
-    後処理が済んだのは、識別子で結び付けた実行がすべて成功で終わったときだけである。識別子の無い記録では、その起動と言い切れないので、
-    成功でも後処理は済んだとせず、終われば識別子を付けて打ち直す（r1-5・r3-3）。ただし、その起動であり得る実行のどれかが取り消されて
-    いれば、最も新しい取り消しの実行を返し、取り消した主体を確かめるまで打ち直さない（r4-1・r6-1）。
+    識別子を持たない記録（この NDF のバージョンより前の起動）は、どの実行がその起動かを名前でも時刻でも言い切れない（利用先の実行の名前は
+    組み立てや公開と同じことがあり、取り消しも誰のものか分からない）。推測で待ち・打ち直し・取り消しを決めると、二重の起動か、人が止めた
+    マージの打ち直しになるので、実行を読まずに `unlinked` を返し、人が CD の実行を確かめて止まりを閉じるまで進めない。閉じた後（`resumed`）は
+    結び付ける実行が無いものとして起動未成立（`unsent`）を返し、識別子を付けて起動し直す（r7-1〜r7-5。後方互換は求めない Value に沿い、
+    前のバージョンの記録のためだけの推測の仕組みを持たない）。
     """
     ident = ra.dispatch_id(dispatched)
     if ident is None:
-        linked = [r for r in runs if _maybe_legacy(r.get("display_title"), pr)]
-    else:
-        linked = [r for r in runs if r.get("display_title") is not None and merge_run_matches(str(r["display_title"]), pr, ident)]
-    url = str(linked[-1]["html_url"]) if ident is not None and linked and linked[-1].get("html_url") else None
+        return Linked(UNSENT if dispatched.get(RESUMED) else UNLINKED, None, False)
+    linked = [r for r in runs if r.get("display_title") is not None and merge_run_matches(str(r["display_title"]), pr, ident)]
+    url = str(linked[-1]["html_url"]) if linked and linked[-1].get("html_url") else None
     if not linked:
         return Linked(UNSENT if overdue else RUNNING, None, False)
     if any(r["status"] != ra.RUN_COMPLETED for r in linked):
         return Linked(RUNNING, url, False)
-    if ident is None:
-        return Linked(DONE, None, False, max((int(r["id"]) for r in linked if r["conclusion"] == ra.RUN_CANCELLED), default=None))
     last = max(linked, key=lambda r: int(r["id"]))
     cancelled = int(last["id"]) if last["conclusion"] == ra.RUN_CANCELLED else None
-    done = all(r["conclusion"] == ra.RUN_SUCCESS for r in linked)
-    return Linked(DONE, url, done, cancelled)
-
-
-def _maybe_legacy(title: Any, pr: int) -> bool:
-    """識別子の無い起動の実行であり得る表示名か。同じ PR の識別子の無いマージの形か、マージの形でない名前（名前の無い実行を含む）。"""
-    return title is None or _MERGE_RUN.fullmatch(str(title)) is None or merge_run_matches(str(title), pr, "")
+    return Linked(DONE, url, all(r["conclusion"] == ra.RUN_SUCCESS for r in linked), cancelled)
 
 
 def landing(pull: Optional[Mapping[str, Any]], state: Optional[str], queued: Optional[bool], dequeued: Optional[bool]) -> str:
@@ -251,6 +243,8 @@ def _merge_stuck(spec: Mapping[str, Any], ready: lane.Request, reason: str, fact
 def _stuck_reason(seen: Mapping[str, Any]) -> str:
     """人へ戻す理由の文（`next_settle` の止まりの行と同じ順で選ぶ）。本番へ入った後は、マージの打ち直しを案内しない。
     結び付けた実行が 1 つも無ければ、実行の URL ではなく、起動の要求が受理されなかったことと確かめる先を案内する。"""
+    if seen["run_state"] == UNLINKED:
+        return UNLINKED_DISPATCH
     if seen.get("cancelled_run") is not None:
         return (
             f"承認の後のマージの実行 {seen['cancelled_run']} が取り消された（人か、取り消した主体を確かめられない）。自動では起動し直さず、"
@@ -278,6 +272,12 @@ def _stuck_reason(seen: Mapping[str, Any]) -> str:
 UNBOUND_WORKFLOW = (
     "本番ブランチの CD の workflow（release.cd.workflow）が入力 dispatch を持たず、起動した実行を結び付けられないので、マージを起動しない。"
     f"{ra.DISPATCH_GUIDE}、この知らせを閉じる"
+)
+
+# 識別子の無い、前の NDF のバージョンの起動の記録で止めるときの理由。閉じると、識別子を付けてマージを起動し直す
+UNLINKED_DISPATCH = (
+    "前のバージョンの NDF が起動した承認の後のマージで、起動した CD の実行を特定できない。本番ブランチの CD のマージの実行が終わったこと"
+    "（実行中なら終わるのを待つ）と、取り消された実行があれば起動し直してよいことを確かめてから、この知らせを閉じる。閉じるとマージを起動し直す"
 )
 
 # 結び付けた実行が無いまま上限に達したときの、確かめる先（起動の要求の応答の本文は載せない）
@@ -740,7 +740,8 @@ def _observe_merge(ready: lane.Request, ports: ra.Ports) -> _Observed:
     resumed = dispatched is not None and bool(dispatched.get(RESUMED))
     linked, queued, dequeued, cancelled = Linked(None, None, False), None, None, None
     if dispatched is not None:
-        runs = ports.cd_runs(int(dispatched["after"]))
+        # 識別子の無い記録は実行を結び付けないので、実行の一覧を読まない
+        runs = ports.cd_runs(int(dispatched["after"])) if ra.dispatch_id(dispatched) is not None else []
         linked = dispatch_state(dispatched, runs, number, ports.overdue(str(dispatched["at"])))
         # 運用上の停止（時間の上限・ランナーの停止）だけを一時的な失敗として打ち直し、人か確かめられない取り消しは止める
         run = linked.cancelled
@@ -748,7 +749,7 @@ def _observe_merge(ready: lane.Request, ports: ra.Ports) -> _Observed:
             cancelled = run
     raw = ports.queued_pull(number)
     got = _with_landing(raw, number, ports)
-    if got is not None and got["state"] == ra.PR_OPEN and dispatched is not None and linked.state != RUNNING:
+    if got is not None and got["state"] == ra.PR_OPEN and dispatched is not None and linked.state not in (RUNNING, UNLINKED):
         queued = bool(got["queued"])
         if not queued and not resumed:
             dequeued = ports.dequeued_after(number, str(dispatched["at"]))
