@@ -388,29 +388,17 @@ def listing(directory: Path) -> Optional[list[str]]:
     return sorted(n for n in names if n.endswith(".json") and not n.startswith("."))
 
 
-def write_pin(
-    path: Path, files: Mapping[str, Optional[str]], dirs: Mapping[str, Optional[list[str]]], dir_fd: Optional[int] = None
-) -> tuple[int, int]:
-    """固定のファイルを `O_EXCL | O_NOFOLLOW`・0600 で書き、作ったファイルの識別子（`st_dev`・`st_ino`）を返す。
-    `files` はパス → 比べる範囲の SHA-256、`dirs` は名前の一覧を記録する場所。
+def pin_text(files: Mapping[str, Optional[str]], dirs: Mapping[str, Optional[list[str]]]) -> str:
+    """固定のファイルの本文。`files` はパス → 比べる範囲の SHA-256、`dirs` は名前の一覧を記録する場所。
 
-    `dir_fd` を渡せば、`path` はそのディレクトリの中の名前として作り、書けなかったときの削除も同じ記述子で行う（確かめたディレクトリの外へ書かない）。
-    作った後は、書き込み・クローズのどちらで失敗しても作ったファイルを消す。
+    作るのは `account_choice.key_target`（確かめた保存先の記述子へ `O_EXCL | O_NOFOLLOW`・0600 で書き、作ったファイルだけを消す）。
     """
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
-    try:
-        try:
-            st = os.fstat(fd)
-            _write_all(fd, json.dumps({"format": FORMAT, "files": dict(files), "dirs": dict(dirs)}).encode())
-        finally:
-            os.close(fd)
-    except OSError:
-        try:
-            os.unlink(path, dir_fd=dir_fd)
-        except FileNotFoundError:  # noqa: NDF401 ファイル: 先に消えた固定のファイルは消し終わったものとして扱う
-            pass
-        raise
-    return st.st_dev, st.st_ino
+    return json.dumps({"format": FORMAT, "files": dict(files), "dirs": dict(dirs)})
+
+
+def mark_text(pin: tuple[int, int]) -> str:
+    """払い出しのマーク（`.pin.ok`）の本文。固定のファイルの識別子（`st_dev`・`st_ino`）を書き、後始末が helper の作ったマークだけを消せるようにする。"""
+    return f"{pin[0]}:{pin[1]}"
 
 
 def read_pin(path: Path) -> Optional[dict[str, Any]]:

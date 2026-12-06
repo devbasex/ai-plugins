@@ -709,10 +709,50 @@ def test_5138_key_target_hands_paths_that_do_not_go_through_the_settings_link(tm
     d.unlink()
     d.symlink_to(other, target_is_directory=True)
     (other / got.pin_file.name).write_text("利用者のファイル", encoding="utf-8")
-    (target / got.pin_file.name.replace(".json", ".ok")).write_text("", encoding="utf-8")
-    assert account_choice.in_place(got)
+    (target / got.pin_file.name.replace(".json", ".ok")).write_text(_mark_of(got), encoding="utf-8")
+    assert account_choice.in_place(got.settings_file, got.pin_file, got.owned)
     account_choice.drop_made(got.settings_file, got.pin_file, got.owned)
     assert list(target.iterdir()) == [] and (other / got.pin_file.name).exists()
+
+
+def _mark_of(got):
+    """helper が作る払い出しのマークの本文（固定用ファイルの識別子）。"""
+    st = os.stat(got.pin_file)
+    return key_helper.mark_text((st.st_dev, st.st_ino))
+
+
+def test_5138_cleanup_keeps_a_mark_the_helper_did_not_make(tmp_path):
+    """r4-3: 本文が自分の固定用ファイルの識別子でない .pin.ok（利用者が置いた同名のファイル）は後始末で消さない。"""
+    got, _, target = _linked_key(tmp_path)
+    mark = target / got.pin_file.name.replace(".json", ".ok")
+    mark.write_text("利用者のファイル", encoding="utf-8")
+    account_choice.drop_made(got.settings_file, got.pin_file, got.owned)
+    assert [p.name for p in target.iterdir()] == [mark.name]
+
+
+def test_5138_cleanup_keeps_a_file_swapped_in_under_the_same_name(tmp_path, monkeypatch):
+    """r4-2: 識別子を確かめる間に同じ名前へ置き換わったファイルは消さず、元の名前に残す。"""
+    got, _, target = _linked_key(tmp_path)
+    real = os.rename
+
+    def swap_first(src, dst, **kw):
+        if src == got.pin_file.name:
+            got.pin_file.unlink()
+            got.pin_file.write_text("利用者のファイル", encoding="utf-8")
+        real(src, dst, **kw)
+
+    monkeypatch.setattr(os, "rename", swap_first)
+    account_choice.drop_made(None, got.pin_file, got.owned)
+    monkeypatch.undo()
+    assert got.pin_file.read_text(encoding="utf-8") == "利用者のファイル"
+    assert sorted(p.name for p in target.iterdir()) == sorted([got.pin_file.name, got.settings_file.name])
+
+
+def test_5138_the_wrapper_does_not_launch_when_the_files_are_no_longer_in_place(tmp_path, monkeypatch):
+    """r4-1: ラッパーも起動の直前に一時ファイルと固定用ファイルを照らし、差し替わっていれば key_record で起動しない。"""
+    monkeypatch.setattr(account_choice, "in_place", lambda settings_file, pin_file, owned: pin_file is None)
+    ended, spawn, _, _ = _run(tmp_path, [FakeChild([], 0)], wrapper.Choice(("key:key-main",), fixed=True))
+    assert spawn.calls == [] and ended.cause == "account_unavailable"
 
 
 def test_5138_cleanup_does_not_touch_a_namesake_after_the_directory_moved(tmp_path):
@@ -723,7 +763,7 @@ def test_5138_cleanup_does_not_touch_a_namesake_after_the_directory_moved(tmp_pa
     target.mkdir()
     for p in (got.settings_file, got.pin_file):
         p.write_text("利用者のファイル", encoding="utf-8")
-    assert not account_choice.in_place(got)
+    assert not account_choice.in_place(got.settings_file, got.pin_file, got.owned)
     assert account_choice.reverify(got, tmp_path) == "key_record"
     account_choice.drop_made(got.settings_file, got.pin_file, got.owned)
     assert got.settings_file.exists() and got.pin_file.exists()
@@ -762,6 +802,16 @@ def test_5138_key_target_does_not_delete_a_file_it_did_not_create(tmp_path, monk
     there.write_text("利用者のファイル", encoding="utf-8")
     got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, _key_src(tmp_path)), None)
     assert got == "key_record" and there.read_text(encoding="utf-8") == "利用者のファイル"
+
+
+def test_5138_the_sweep_does_not_count_a_longer_name_as_a_reference(tmp_path, monkeypatch):
+    """r4-5: 候補の名前の後ろに続きのある別の名前（`<名前>.bak`）を起動引数が使っていても、候補への参照としない。"""
+    d = tmp_path / "settings"
+    d.mkdir()
+    temp = _leftover(d, 1.0)
+    _sweep_sees(monkeypatch, [["claude", "--settings", f"/backup/{temp.name}.bak"]])
+    account_choice._sweep(d)
+    assert not temp.exists()
 
 
 def test_5138_the_sweep_removes_a_mark_left_without_its_pin(tmp_path, monkeypatch):

@@ -115,10 +115,20 @@ def _acc_key_helper(a: argparse.Namespace) -> int:
 
 
 def _mark_payout(pin: Path) -> bool:
-    """入れ子の `ndf plan` の払い出しのマーク（固定のファイルと同じ名前の `.pin.ok`。0600）を作る。作れなければ偽。"""
+    """入れ子の `ndf plan` の払い出しのマーク（固定のファイルと同じ名前の `.pin.ok`。0600）を作る。作れなければ偽。
+
+    本文には固定のファイルの識別子を書く（`key_helper.mark_text`）。後始末はこれが合うマークだけを消し、利用者が置いた同名のファイルを消さない。
+    """
     mark = pin.with_name(pin.name.removesuffix(".json") + ".ok")
     try:
-        os.close(os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+        st = os.stat(pin, follow_symlinks=False)
+        fd = os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            data = key_helper.mark_text((st.st_dev, st.st_ino)).encode()
+            if os.write(fd, data) != len(data):
+                return False
+        finally:
+            os.close(fd)
     except OSError:  # noqa: NDF401 ファイル: マークを作れなければキーを出さない
         return False
     return True

@@ -686,9 +686,25 @@ def _named(name: str, cmdlines: list[list[str]]) -> bool:
 
     `--settings` の値も、インラインの設定に埋めた `--pin` の値も拾う。名前は作り手の pid・開始時刻・乱数 16 桁を持ち、ほかのファイルと
     重ならない。パスの表記（実パス・シンボリックリンク）や、子と掃除の側で見えるファイルシステムの違い（マウントの名前空間）によらず、
-    名前が載っていれば参照とみなす。ファイルシステムへは問い合わせない。
+    名前が載っていれば参照とみなす。ファイルシステムへは問い合わせない。名前の前後がファイル名の文字に続く出現（`<名前>.bak` など）は、
+    別の名前なので参照としない。
     """
-    return any(name in word for words in cmdlines for word in words)
+    return any(_whole_name_in(word, name) for words in cmdlines for word in words)
+
+
+def _whole_name_in(word: str, name: str) -> bool:
+    """`word` に、前後がファイル名の文字（英数字・`.`・`_`・`-`・`~`）に続かない `name` の出現があれば真。"""
+    at = word.find(name)
+    while at >= 0:
+        end = at + len(name)
+        if (at == 0 or not _name_char(word[at - 1])) and (end == len(word) or not _name_char(word[end])):
+            return True
+        at = word.find(name, at + 1)
+    return False
+
+
+def _name_char(c: str) -> bool:
+    return c.isalnum() or c in "._-~"
 
 
 def _exists_at(fd: int, name: str) -> bool:
@@ -729,18 +745,22 @@ def _write_new(dir_fd: int, name: str, text: str) -> FileId:
     """`dir_fd` のディレクトリに `name` を新しく作って書き、作ったファイルの識別子を返す（確かめたディレクトリの外へ書かない）。
 
     作れなければ何も消さない（`EEXIST` の既存のファイルに触れない）。作った後は、書き込み・クローズのどちらで失敗しても、
-    作ったファイルを消して `OSError` を送る。
+    作ったファイルだけを消して（`_drop_at`）`OSError` を送る。識別子を読めなければ、まだ空のファイルを消さずに残す（次の起動の掃除が消す）。
     """
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
     try:
+        made = _ident(os.fstat(fd))
+    except OSError:
+        os.close(fd)
+        raise
+    try:
         try:
-            made = _ident(os.fstat(fd))
             if os.write(fd, text.encode()) != len(text.encode()):
                 raise OSError("一時ファイルの一部だけが書けた")
         finally:
             os.close(fd)
     except OSError:
-        _unlink_at(dir_fd, name)
+        _drop_at(dir_fd, name, made)
         raise
     return made
 
@@ -765,46 +785,83 @@ def _is(path: Path, want: Optional[FileId], follow: bool = True) -> bool:
         return False
 
 
-def in_place(built: Built) -> bool:
-    """子へ渡す一時ファイルと固定のファイルのパスが、今も `key_target` の作ったファイルを指すか（作っていなければ真）。"""
-    paths = [p for p in (built.settings_file, built.pin_file) if p is not None]
+def in_place(settings_file: Optional[Path], pin_file: Optional[Path], owned: Optional[Owned]) -> bool:
+    """子へ渡す一時ファイルと固定のファイルのパスが、今も `key_target` の作ったファイルを指すか（作っていなければ真）。
+
+    起動の直前に、入れ子の `ndf plan`（`reverify`）とラッパー（`_spawn_target`）が確かめる。
+    """
+    paths = [p for p in (settings_file, pin_file) if p is not None]
     if not paths:
         return True
-    owned = built.owned
     return owned is not None and all(_is(p.parent, owned.dir) and _is(p, owned.files.get(p.name), False) for p in paths)
 
 
 def drop_made(settings_file: Optional[Path], pin_file: Optional[Path], owned: Optional[Owned]) -> None:
     """`key_target` が作った一時ファイルと固定のファイル（とその払い出しのマーク）を消す（子の終わり・起動の失敗）。
 
-    パスの親を開き、作ったディレクトリだと確かめられたときだけ、その記述子で、作ったときと同じ識別子のファイルだけを消す。払い出しのマークは
-    入れ子の `ndf plan` が作るので、作ったディレクトリにある同じ名前のものを消す。ディレクトリを移した・差し替えたあとの同名のファイルには
-    触れない（移した先の残骸は、そこを `settings` にした次の起動の掃除が消す）。
+    パスの親を開き、作ったディレクトリだと確かめられたときだけ、その記述子で、作ったときと同じ識別子のファイルだけを消す（`_drop_at`）。
+    払い出しのマークは、本文が自分の固定のファイルの識別子（`key_helper.mark_text`）のもの、つまり helper が作ったものだけを消す。
+    ディレクトリを移した・差し替えたあとの同名のファイルには触れない（移した先の残骸は、そこを `settings` にした次の起動の掃除が消す）。
     """
     paths = [p for p in (settings_file, pin_file) if p is not None]
-    if owned is None or not paths:
+    if owned is None or not paths or any(p.parent != paths[0].parent for p in paths):
         return
     try:
         fd = os.open(paths[0].parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError:  # noqa: NDF401 ファイル: 開けない保存先の残骸は次の起動の掃除に任せる
         return
     try:
-        if _ident(os.fstat(fd)) != owned.dir:
+        if _fd_ident(fd) != owned.dir:
             return
         for p in paths:
-            if p.parent == paths[0].parent and _is_at(fd, p.name, owned.files.get(p.name)):
-                _unlink_at(fd, p.name)
-        if pin_file is not None and pin_file.parent == paths[0].parent:
-            _unlink_at(fd, pin_file.name.removesuffix(PIN_SUFFIX) + PIN_OK_SUFFIX)
+            _drop_at(fd, p.name, owned.files.get(p.name))
+        if pin_file is not None and pin_file.name in owned.files:
+            _drop_mark(fd, pin_file.name.removesuffix(PIN_SUFFIX) + PIN_OK_SUFFIX, owned.files[pin_file.name])
     finally:
         os.close(fd)
 
 
-def _is_at(fd: int, name: str, want: Optional[FileId]) -> bool:
+def _drop_mark(fd: int, name: str, pin: FileId) -> None:
+    """`fd` の払い出しのマーク `name` を、本文が固定のファイルの識別子 `pin` のときだけ消す。"""
     try:
-        return want is not None and _ident(os.stat(name, dir_fd=fd, follow_symlinks=False)) == want
+        mark = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+    except OSError:  # noqa: NDF401 ファイル: 無い・開けないマークは消さない
+        return
+    try:
+        mine = os.read(mark, 64).decode(errors="replace") == key_helper.mark_text(pin)
+        made = _ident(os.fstat(mark))
+    except OSError:  # noqa: NDF401 ファイル: 読めないマークは helper が作ったと確かめられないので消さない
+        return
+    finally:
+        os.close(mark)
+    if mine:
+        _drop_at(fd, name, made)
+
+
+def _drop_at(fd: int, name: str, want: Optional[FileId]) -> None:
+    """`fd` のディレクトリの `name` が識別子 `want` のファイルなら消す。違う・確かめられないなら残す。
+
+    名前で確かめてから名前で消すと、その間に置き換わったファイルを消しうる。そこで、先に乱数の名前へ移し（同じディレクトリの中の
+    rename は不可分）、移したものの識別子を確かめて、合えば消し、違えば元の名前へ戻す。戻すのは既にあるファイルを上書きしない
+    `link` で行い、元の名前が埋まっていれば乱数の名前のまま残す（どちらの場合も、作っていないファイルは消さない）。
+    """
+    if want is None:
+        return
+    aside = f".{name}.{secrets.token_hex(8)}.drop"
+    try:
+        os.rename(name, aside, src_dir_fd=fd, dst_dir_fd=fd)
+    except OSError:  # noqa: NDF401 ファイル: 無い・移せないファイルは消さない（先に消えたものは消し終わったもの）
+        return
+    try:
+        mine = _ident(os.stat(aside, dir_fd=fd, follow_symlinks=False)) == want
     except OSError:  # noqa: NDF401 ファイル: 確かめられなければ作ったものと扱わない
-        return False
+        mine = False
+    if not mine:
+        try:
+            os.link(aside, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+        except OSError:  # noqa: NDF401 ファイル: 戻せなければ乱数の名前のまま残す（消さない）
+            return
+    _unlink_at(fd, aside)
 
 
 def _launch_made(env: Mapping[str, str], store: Path, args: LaunchArgs, tail: list[str]) -> Union[Made, str]:
@@ -880,15 +937,15 @@ def _key_write(
             final = [final[0], "--settings", str(d / temp), *final[3:]]
         reason, resolved = verify(child, final, args.cwd, reg.shared_config_dir(env), child, _helper(helper))
         if reason is None:
-            made[pin_file.name] = key_helper.write_pin(Path(pin_file.name), resolved.pins, resolved.dirs, dir_fd=fd)
+            made[pin_file.name] = _write_new(fd, pin_file.name, key_helper.pin_text(resolved.pins, resolved.dirs))
             if _is(d, here):
                 owned = Owned(here, made)
                 return Built(child, final, None, resolved, d / temp if temp is not None else None, pin_file, gen, pin, owned)
             reason = "key_record"
     except OSError:  # ファイル: 一時ファイルか固定のファイルを書けなければ起動しない
         reason = "key_record"
-    for name in made:
-        _unlink_at(fd, name)
+    for name, want in made.items():
+        _drop_at(fd, name, want)
     return reason
 
 
@@ -932,7 +989,7 @@ def reverify(built: Built, cwd: Path) -> Optional[str]:
     キーの子の helper は、最初の確かめで通った `Built.resolved.helper` と同じであることを求める。子へ渡す一時ファイルと固定のファイルの
     パスが、作ったファイルを指さなくなっていれば（保存先を移した・差し替えた）`key_record` を返す（`in_place`）。
     """
-    if not in_place(built):
+    if not in_place(built.settings_file, built.pin_file, built.owned):
         return "key_record"
     helper = built.resolved.helper if built.resolved is not None else None
     return verify(built.env, built.argv, cwd, reg.shared_config_dir(built.env), built.env, _helper(helper))[0]
