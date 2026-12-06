@@ -180,6 +180,7 @@
 | [ndf-parallel-machine-plan-limit.md](ndf-parallel-machine-plan-limit.md) | 並列開発計画の同時実行の制御（マシン全体の稼働中のレーンの数とテストのスロットの 2 層・起動の許可と起動の待ち・リレーハブの置き換えの起動・通常の起動と再起動もラッパーの落ちたレーンを数える ndf lanes seats・ndf relay cap）（#3989・#4044） |
 | [ndf-parallel-cross-repo-lane.md](ndf-parallel-cross-repo-lane.md) | 別のリポジトリの改修が要るときの既定（相手のクローンを repo にしたレーンを足す）の決定と理由・常に成り立つ条件・テスト観点。手順は development-workflow の references/parallel-cross-repo.md が正 |
 | [ndf-ci-only-tests.md](ndf-ci-only-tests.md) | CI テストの宣言（`test.ci.only`）のあるリポジトリで手元のテストを止め、PR の CI の結果を待たずに読んで直し（`ci-watch.py peek`・改修の上限）、テストのチェックがそろってからマージすること。hook の照合と cross-refactoring の最終ゲートを含む。手順は `development-workflow` の SKILL.md が正 |
+| [ndf-pre-push-lint.md](ndf-pre-push-lint.md) | 実装のプランが単位の PR の 3 つの push の前に、設定の静的解析（`kind: lint` の suite）を `ndf route lint` で手元に走らせること。落ちたときに数えて直す輪、suite ごとの上限と打ち直し・`check_timeout`、止めない suite と push の前に打たない suite の設定、同じ内容の合格の再利用。手順は `development-workflow` の SKILL.md が正 |
 | [ndf-parallel-issue-bundles.md](ndf-parallel-issue-bundles.md) | 並列開発計画の課題のまとまり（まとまりごとの実装の Pull Request とレビュー、検査の規則 bundle・bundle-overlap） |
 | [ndf-parallel-plan-ledger.md](ndf-parallel-plan-ledger.md) | 並列開発計画の台帳（ledger.jsonl・checkpoint.json）と、失われた計画を start 1 回で作り直す仕組み・オーガナイザーの印の照合・リレーハブの起こす python の常に成り立つ条件・データの形・決定の理由・テスト観点。手順は development-workflow の references/parallel.md が正 |
 | [ndf-branch-flow-declaration.md](ndf-branch-flow-declaration.md) | **#3672 で読み手を削除（今の状態は文書の先頭）。** ブランチ運用の宣言（branch_flow）：スプリントの起点・文書の Pull Request の宛先・本番への取り込み方（ベースブランチを丸ごと出す / 選んだスプリントブランチを集める）、開始時のスナップショット、測定とずれの検出、本番チャネル宛の検査 |
