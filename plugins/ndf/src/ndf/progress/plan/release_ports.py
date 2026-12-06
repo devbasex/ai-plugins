@@ -529,7 +529,10 @@ class _Real:
         リモート名へ送ると `pushurl` や URL の読み替えで別のリポジトリにも届くので、送り先が照会したリポジトリの 1 件だけで、git が
         読み替えない URL であることを確かめ（`units_sync.push_url`）、その URL へ直接送る。`--no-follow-tags` で手元のタグを一緒に公開しない。
         """
-        url, errors = units_sync.push_url(git.Git(self.root), self.hub.repo)
+        try:
+            url, errors = units_sync.push_url(git.Git(self.root), self.hub.repo)
+        except git.GitError as exc:
+            url, errors = None, [f"push の設定を読めない: {exc}"]
         if url is None:
             return f"送り先を確かめられないので削除しない: {'・'.join(errors)}"
         ref = f"refs/heads/{branch}"
