@@ -47,7 +47,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 from ndf import identity
 from ndf.contracts import limits, named_cap
 from ndf.core import places
-from ndf.domains.relay import hub_decide, observe, registry, session_env, signals, switch_decide
+from ndf.domains.relay import hub_decide, observe, procinfo, registry, session_env, signals, switch_decide
 from ndf.domains.relay.tmux import Tmux
 
 LOCK_FILE = "hub.lock"
@@ -622,7 +622,7 @@ def _look() -> observe.Look:
     """活動を読む材料（#4036）。会話の記録は Stop の hook と同じ末尾の大きさ（`hook.transcript-tail`）だけ読む。
     会話の記録の場所はラッパーの状態の値を使うので、一覧を呼ぶ側の環境を渡さない。"""
     size = int(limits.value("hook.transcript-tail", "count"))
-    return observe.Look(time.time(), size, functools.cache(observe.process_children))
+    return observe.Look(time.time(), size, functools.cache(procinfo.children_map))
 
 
 def _session(state: Optional[Mapping[str, Any]], cwd: Any) -> dict[str, Any]:

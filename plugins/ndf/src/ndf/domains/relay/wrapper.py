@@ -766,7 +766,8 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
 
     def _tell_at_start(self) -> None:
         """再登録が要るアカウントを 1 つにつき 1 行、従量の接続の設定が壊れているか環境変数の設定を使えなければ 1 行出す（画面だけ）。"""
-        for line in launch_target.start_notes(self.store, self.s.environ, self.wall.now()):
+        now = self.wall.now()
+        for line in launch_target.start_notes(self.store, self.s.environ, now, self.reader.registered(now)):
             self._say(line)
 
     def _advance(self, prev: Optional[Section], kind: Optional[str], account: Optional[str], now: float) -> None:

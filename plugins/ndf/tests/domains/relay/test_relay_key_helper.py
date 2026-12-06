@@ -43,7 +43,8 @@ def at(t: float):
 def _pin(tmp_path):
     """確かめた設定への固定のファイル（比べる設定ファイルを持たない形。確かめはいつも通る）。"""
     path = tmp_path / "t.pin.json"
-    key_helper.write_pin(path, {}, {})
+    path.write_text(key_helper.pin_text({}, {}), encoding="utf-8")
+    path.chmod(0o600)
     return path
 
 

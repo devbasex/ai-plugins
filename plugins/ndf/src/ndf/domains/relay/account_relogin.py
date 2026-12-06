@@ -1,6 +1,6 @@
 """`ndf relay account add` の登録し直しの判定（#5238）。
 
-登録済みの名前への `add` を通すか（`relogin_block`）と、認可した本人が登録と同じか（`registered_person`・`same_owner`・`login_org`）を決める。
+登録済みの名前への `add` を通すか（`relogin_admission`）と、認可した本人が登録と同じか（`registered_person`・`same_owner`・`login_org`）を決める。
 どれも登録の排他の中で呼ぶ。保留の更新の扱いは一覧の取得と同じ手順（`account_dir.settled_local`）を使う。
 """
 
@@ -10,7 +10,7 @@ import json
 import os
 import stat
 from pathlib import Path
-from typing import Optional, Union
+from typing import Any, Mapping, NamedTuple, Optional, Union
 
 from ndf.domains.relay import account_dir, account_files
 from ndf.domains.relay import account_registry as reg
@@ -21,9 +21,19 @@ LIVE, BUSY, LEFTOVER = "live", "busy", "leftover"
 NOT_LOCAL, UNREADABLE, ORG_MISMATCH = account_dir.NOT_LOCAL, "unreadable", "org_mismatch"
 
 
-def relogin_block(store: Path, old: reg.Account, shared_file: Path, at: float) -> Optional[str]:
-    """登録済みの `old` へ登録し直しを進めてよければ None、止めるなら理由の符号（`LIVE`・`BUSY`・`LEFTOVER`・`NOT_LOCAL`）。
-    登録の排他の中で、使用中でないと確かめてから呼ぶ（`account_login._admit`）。
+class Admission(NamedTuple):
+    """`relogin_admission` の結果。`why` は止める理由の符号（進めてよければ None）。`auth` は、ログインの切れを確かめるために
+    読んだ資格情報（`read_auth` の返り）で、読まなかったときは None。登録し直しの確定（`account_login._relogin_moot`）は、
+    この値を比べる元にする（許可した後に読み直すと、その間に Claude Code が戻したログインを比べる元にしてしまう）。"""
+
+    why: Optional[str]
+    auth: Any = None
+
+
+def relogin_admission(store: Path, old: reg.Account, environ: Mapping[str, str], at: float) -> Admission:
+    """登録済みの `old` へ登録し直しを進めてよければ理由が None、止めるなら理由の符号（`LIVE`・`BUSY`・`LEFTOVER`・`NOT_LOCAL`）。
+    登録の排他の中で、使用中でないと確かめてから呼ぶ（`account_login._admit`）。`environ` は共有の設定ファイルと資格情報の保存先の
+    項目の名前を求める環境。
 
     呼ぶ側は同じ名前の取得の排他を持つ（`account add` の約束。`cli_account._fetching`）。
     登録し直しは、`needs_relogin` が立っているか、同じ世代の保留の更新を当ててもログインが切れている（回復しうる登録を置き換えない）か、
@@ -33,21 +43,24 @@ def relogin_block(store: Path, old: reg.Account, shared_file: Path, at: float) -
     `LEFTOVER`（Claude Code と共用の排他なので NDF が作ったと確かめられず、消さない。残すと登録し直した後の更新も止まる。#5243）。"""
     name = old.name
     account = Path(os.path.abspath(reg.account_dir(store, name)))
+    shared_file = account_dir.shared_config_file(environ)
+    target = account_files.Target(store, name, environ)
     if old.needs_relogin:
         local = account_dir.check_local(store, account, shared_file)
         if isinstance(local, str):
-            return NOT_LOCAL if os.path.lexists(account) else None  # ディレクトリの無い登録は新しく置く
-        return _lock_block(store, name, local.account)
-    got = account_dir.settled_local(store, account, old.generation, shared_file)
+            return Admission(NOT_LOCAL if os.path.lexists(account) else None)  # ディレクトリの無い登録は新しく置く
+        return Admission(_lock_block(store, name, local.account))
+    got = account_dir.settled_local(store, account, old.generation, shared_file, target)
     if got == "kept":
-        return _lock_block(store, name, account) or BUSY
+        return Admission(_lock_block(store, name, account) or BUSY)
     if got == "stuck":
-        return _lock_block(store, name, account)
+        return Admission(_lock_block(store, name, account))
     if isinstance(got, str):
-        return LIVE  # 実体が外れた登録は読まない（登録済みとして止める）
-    if not account_dir.login_ended(account_dir.read_auth(got), at):
-        return LIVE
-    return _lock_block(store, name, got.account)
+        return Admission(LIVE)  # 実体が外れた登録は読まない（登録済みとして止める）
+    auth = account_dir.read_auth(got, target)
+    if not account_dir.login_ended(auth, at):
+        return Admission(LIVE)
+    return Admission(_lock_block(store, name, got.account), auth)
 
 
 def _lock_block(store: Path, name: str, account: Path) -> Optional[str]:

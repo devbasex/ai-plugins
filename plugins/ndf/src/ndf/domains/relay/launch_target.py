@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional
 
 from ndf import process_group
 from ndf.contracts import limits
-from ndf.domains.relay import account_choice, account_decide, account_dir, account_effective, key_helper
+from ndf.domains.relay import account_choice, account_decide, account_dir, account_effective, key_helper, made_files
 from ndf.domains.relay import account_registry as reg
 
 # 起動先を試す起動（#3604 #3864 の決定 3・7）。理由の文に値・メールアドレス・パスを入れない
@@ -105,15 +105,12 @@ class Target:
     pin_file: Optional[Path] = None
     held: Optional[str] = None
     version: Optional[str] = None  # キーの子を起動したときに確かめた Claude Code のバージョン（見回りの関所の判定に使う）
+    owned: Optional[made_files.Owned] = None  # `settings_file`・`pin_file` を作ったディレクトリとファイル（後始末まで開いたまま）
     dropped: bool = False  # 起動時のプロンプトを子へ送らなかった（利用者が打ち直す。中継の入力として数えない。#5215）
 
     def drop_files(self) -> None:
-        """`--settings` の合成の一時ファイルと固定のファイル（とその払い出しのマーク）を消す（子の終わり・起動の失敗）。"""
-        for path in (self.settings_file, self.pin_file):
-            if path is not None:
-                path.unlink(missing_ok=True)
-        if self.pin_file is not None:
-            self.pin_file.with_name(self.pin_file.name.removesuffix(".json") + ".ok").unlink(missing_ok=True)
+        """`--settings` の合成の一時ファイルと固定のファイルを、作ったものだと確かめて消す（子の終わり・起動の失敗）。"""
+        made_files.drop_made(self.owned)
 
 
 class GateFailed(OSError):
@@ -223,11 +220,15 @@ def _declared_note(store: Path, environ: Mapping[str, str]) -> Optional[str]:
     return None
 
 
-def start_notes(store: Path, environ: Mapping[str, str], now: float) -> list[str]:
+def start_notes(store: Path, environ: Mapping[str, str], now: float, registered: Optional[Mapping[str, reg.Account]] = None) -> list[str]:
     """ラッパーの起動で出す知らせ。再登録が要るアカウントを 1 つにつき 1 行、従量の接続の設定が壊れていれば 1 行、
     環境変数の従量の接続の設定が読めないか提供元を 1 つに決められなければ 1 行（登録済みアカウントで起動しても、退避先が使えないことを先に伝える）。
+
+    `registered` は再登録の判定を当てた登録済みアカウント。ラッパーは候補の作成と同じ判定（`launch_inputs.Reader.registered`）を
+    渡し、macOS で資格情報の項目を案内のためだけに読み直さない。渡さなければここで読む（`account_choice.registered`）。
     """
-    lines = [RELOGIN_LINE.format(name=n) for n, a in account_choice.registered(store, now, environ).items() if a.needs_relogin]
+    accs = account_choice.registered(store, now, environ) if registered is None else registered
+    lines = [RELOGIN_LINE.format(name=n) for n, a in accs.items() if a.needs_relogin]
     lines += [METERED_BROKEN_LINE] if reg.load_metered(store)[1] is not None else []
     note = _declared_note(store, environ)
     return lines + ([note] if note is not None else [])
