@@ -26,7 +26,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -172,8 +171,8 @@ def machine_bundle(cwd: Path, machine_id: Optional[str]) -> Optional[int]:
     if not run_view.unrecorded_release(context):
         return None
     raw = str(context[run_view.RELEASE_BUNDLE])
-    # 文脈のスキーマと同じ形（正の整数の 10 進）だけを番号として読む。ほかの値は読めない文脈として止める
-    if not re.fullmatch(r"[1-9][0-9]*", raw):
+    # 番号の形は文脈のスキーマ（`release_bundle`）で確かめる。スキーマが断る値は読めない文脈として止める
+    if contracts.schema_errors({run_view.RELEASE_BUNDLE: raw}, definition.CONTEXT):
         raise model.Refused(f"文脈の {run_view.RELEASE_BUNDLE} {raw!r} が正の PR 番号でない")
     return int(raw)
 
