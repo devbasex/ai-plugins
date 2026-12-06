@@ -26,7 +26,7 @@ Claude Code / Codex 向けプラグイン。**
 複数の Issue を並べて進めることもできます。下の図は、設計が必要な Issue #120（モード standard）と、文言だけを直す Issue #130（モード light）を 2 つのレーンで同時に進める例です。Issue #120 は設計の承認の後、実装を 2 本に分けて並列で進めます。リリースは 2 つのレーンを 1 本にまとめます。
 
 ```mermaid
-flowchart TD
+flowchart LR
   subgraph L1["レーン 1: Issue #120（standard: 設計あり）"]
     A1[Issue #120] --> B1[要求と受け入れ条件]
     B1 --> C1[設計]
