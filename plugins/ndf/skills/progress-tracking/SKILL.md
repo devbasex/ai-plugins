@@ -155,8 +155,8 @@ ndf progress show <ステートマシンの ID>
   回答は 2 行にならず、欠けた証跡だけが PR へ書かれる。そのうえで同じ引数の `ndf ci merge` を打ち直し、`next` を打つ。
   打ち直しの後もまた証跡が無いと返したら、「質問し直す」へ進む。
 
-  **出し直す質問の確かめ。** `next` と `question` は承認資料と回答のコマンドを返すが、読み手役の確認の記録は作らない。記録と合わない質問は
-  Claude Code の hook が止めるので、利用者へ問う前に、`development-workflow` の `references/approval-answer.md` の
+  **出し直す質問の確かめ。** `next` と `question` は承認資料と回答のコマンドを返すが、読み手役の確認の記録は作らない。決まった形の質問は
+  `ndf records reading check` が書き出すので、利用者へ問う前に、`development-workflow` の `references/approval-answer.md` の
   「手で終えた設計の質問を読み手役の確認に通す」の手順 1・2 を今の設計 PR で通し、書き出された質問で問う。回答は、`next` か `question` が返した `routes` のコマンドで記録する
 
   **質問し直す。** `ndf progress question <ID> 設計 --pr <番号>` で今の対象の質問を作り、上の「出し直す質問の確かめ」を通してから、その承認資料で利用者へ問う。承認を

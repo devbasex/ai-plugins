@@ -2,14 +2,14 @@
   "template": "design-merge-approved",
   "purpose": "design_merge_approved",
   "summary": "承認した設計 PR のマージ: 承認の記録の PR を、承認した HEAD とマージ先のままのときだけマージする。マージ済みの場合も同じ対象かを確かめる",
-  "params": ["repo", "approved_repo", "approved_pr", "approved_head", "approved_base", "merge_method", "production_gate"],
+  "params": ["repo", "approved_repo", "approved_pr", "approved_head", "approved_base", "merge_method", "merge_method_require", "production_gate"],
   "plan": {
     "name": "design-merge-approved-{{approved_pr}}",
     "repo": "{{repo}}",
     "steps": [
       {
         "id": "merge",
-        "run": ["ndf", "ci", "merge", "--repo", "{{approved_repo}}", "--pr", "{{approved_pr}}", "--approved-head", "{{approved_head}}", "--approved-base", "{{approved_base}}", "--method", "{{merge_method}}", "--production-gate", "{{production_gate}}", "--verify-merged"]
+        "run": ["ndf", "ci", "merge", "--repo", "{{approved_repo}}", "--pr", "{{approved_pr}}", "--approved-head", "{{approved_head}}", "--approved-base", "{{approved_base}}", "--method", "{{merge_method}}", "{{merge_method_require}}", "--production-gate", "{{production_gate}}", "--verify-merged"]
       }
     ]
   }

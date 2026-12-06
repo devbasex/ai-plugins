@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 
 from ndf.adapters.transcript import read_tail
-from ndf.domains.hooks import reply_wait, tables
+from ndf.domains.hooks import reply_wait, strict_shell, tables
 from ndf.domains.hooks.strict import _SHELLS, TOOL_INPUT
 from ndf.domains.hooks.transcript_tail import asked_since_prompt, last_assistant_text, last_assistant_uuid
 from ndf.values import DQUOTE_ESCAPABLE
@@ -323,22 +323,8 @@ def _is_c_option(word: str) -> bool:
     return word.startswith("-") and not word.startswith("--") and "c" in word
 
 
-# ANSI-C 引用（`$'…'`）の中のエスケープ
-_ANSI_C_ESCAPES = {
-    "\\": "\\",
-    "'": "'",
-    '"': '"',
-    "?": "?",
-    "a": "\a",
-    "b": "\b",
-    "e": "\x1b",
-    "E": "\x1b",
-    "f": "\f",
-    "n": "\n",
-    "r": "\r",
-    "t": "\t",
-    "v": "\v",
-}
+# ANSI-C 引用（`$'…'`）の中のエスケープ（strict の字句の読みと同じ集まり）
+_ANSI_C_ESCAPES = strict_shell.ANSI_C_ESCAPES
 
 
 # ANSI-C 引用の数値のエスケープ（字・桁の上限・基数）

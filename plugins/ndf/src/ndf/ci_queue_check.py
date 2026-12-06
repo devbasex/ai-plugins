@@ -9,13 +9,14 @@ from collections.abc import Callable, Sequence
 from typing import Any, Optional
 
 from ndf.adapters.ci import poll
-from ndf.adapters.github import Authored, GitHub, Viewer
+from ndf.adapters.github import Authored, GitHub, Pull, Viewer
 from ndf.contracts import limits, result
 from ndf.core import merge_approval, release_approval, release_config
 from ndf.domains.release.dispatch_decide import epoch_of
 
 from ndf import ci_queue
 from ndf.ci_queue import MERGER, RETRY, TOOL, pr_items
+from ndf.ci_queue_expiry import valid_now
 
 _GROUP = re.compile(r"^(?:refs/heads/)?gh-readonly-queue/(?P<base>.+)/pr-(?P<number>\d+)-(?P<head>[0-9a-f]{40})$")
 
@@ -58,6 +59,16 @@ def _recent_enqueue(seen: Sequence[Authored], entry_at: Optional[str], trusts: C
             if e.comment_id in valid and posted is not None and at - window <= posted <= at:
                 return True
     return False
+
+
+def entry_approved(hub: GitHub, seen: Sequence[Authored], pull: Pull, oid: Optional[str], entry_at: Optional[str]) -> bool:
+    """追加時刻 `entry_at` のキューの項目に結び付いた承認が、今の HEAD・マージ先・設定のバージョン `oid` で有効か（#5133）。
+
+    キューの検査（`queue_check`）と同じく、結び付けを書いた信用するアカウント（`_entries_by_any`）を特定し、そのアカウントの提示と
+    回答で照らす（`ndf ci merge` を打ち直したアカウントの証跡だけには絞らない）。結び付けが記録した設定のバージョンも `oid` と比べる
+    （キューの検査がマージ先の設定のバージョンと比べるのと同じ）。結び付けが無ければ偽。"""
+    entry = _entries_by_any(seen, entry_at, hub.trusts)
+    return entry is not None and entry.config == oid and valid_now(hub, seen, Viewer("", entry.author_id), pull, oid, entry)
 
 
 def _binding(hub: GitHub, number: int, entry_at: Optional[str]) -> tuple[Optional[merge_approval.QueueEntry], Sequence[Authored]]:

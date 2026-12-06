@@ -64,6 +64,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `CODEX_PLUGIN_ROOT` | runtime | path | — | Codex のプラグインの根（ホストの推定） | 内部（予告なく変えてよい） |
 | `DEVBASE_SHELLRC_DIR` | user | path | — | devbase のシェルの設定のディレクトリ（devbase のイメージが /etc/environment で入れる）。値がディレクトリを指すとき、ndf self は uv のツール・実行ファイル・Python を <dir>/.ndf の下に置き、ndf.sh を <dir>/ndf.sh に置く。値が空か未設定か、ディレクトリを指さないときは devbase 以外として扱い、uv の既定の保存先を使い、ndf.sh を $XDG_CONFIG_HOME/ndf/ に置く。XDG_CONFIG_HOME が空か未設定なら、ndf.sh は ~/.config/ndf/ に置く。古いエントリポイントの片付けは、10.x の ndf-relay.sh をこの変数のディレクトリから探し、この変数が空か未設定なら ~/.shellrc.d から探す | 内部（予告なく変えてよい） |
 | `GH_CONFIG_DIR` | user | path | — | GitHub CLI の設定の保存先。無ければ XDG_CONFIG_HOME の下の gh | 内部（予告なく変えてよい） |
+| `GH_HOST` | user | string | — | GitHub CLI が、PR の URL などにホストが無いときに接続するホスト。gh pr merge を止める hook は、値が github.com 以外なら ndf ci merge のコマンドを示さない | 内部（予告なく変えてよい） |
 | `GH_REPO` | ndf | string | — | gh の対象の owner/repo。ndf cross-review run --repo が相手役と修正担当の gh へ渡す値を入れる。gh pr merge を止める hook は、利用者の置いた値をマージ先のリポジトリの判定に読む。ndf records requirements pr-body は、PR の作り先が --remote のリポジトリと同じかの判定に読む | 内部（予告なく変えてよい） |
 | `GH_TOKEN` | user | string | 秘密 | GitHub の API のトークン | 公開 |
 | `GITHUB_EVENT_PATH` | ci | path | — | GitHub Actions の事象の JSON。検査が PR 本文を読む | 内部（予告なく変えてよい） |

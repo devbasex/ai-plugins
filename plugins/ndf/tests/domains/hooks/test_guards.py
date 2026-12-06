@@ -711,7 +711,7 @@ def test_ask_writes_signals_without_waiting(tmp_path, monkeypatch):
     monkeypatch.setenv("NDF_ORGANIZER_DIR", str(organizer))
     monkeypatch.setenv("NDF_ORGANIZER_LANE", "lflow")
     questions = [{"question": "設計を承認するか", "header": "設計", "options": [], "multiSelect": False}]
-    # オーガナイザーのレーンの区分の無い質問は拒否する（#4304 の I3）ので区分を付ける。リポジトリの外なので reading-check は通す
+    # オーガナイザーのレーンの区分の無い質問は拒否する（#4304 の I3）ので区分を付ける
     tool_input = {"questions": questions, "metadata": {"source": LANE_SOURCE}}
     payload = sample("claude", "PreToolUse", tmp_path, tool_name="AskUserQuestion", tool_input=tool_input)
     assert call_entry("claude", "PreToolUse", payload) is None

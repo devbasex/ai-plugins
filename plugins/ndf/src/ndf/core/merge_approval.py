@@ -596,6 +596,13 @@ class TrailError(Exception):
 # 承認の後に対象が変わって止まるときの停止理由の種類（`ndf ci merge` と `release-steps answer --by mvv` が返す）。
 # 同じ種類を `core.plan.runner` も返す。子の表の向きでどちらも読めないので、停止理由の表の行から引く
 STALE_KIND = causes.row("approval_stale").kind
+# 提示に結び付いたマージが止まったときに添える再開の手順（`ndf ci merge`・キューの待ち・送信の直前の判定し直しが同じ文を使う）
+REMAKE = "資料と質問を作り直して提示し直す"
+
+
+def void_detail(number: int, approval: int, why: str) -> str:
+    """承認した回答が今の有効な回答でなくなったときの文（`ndf ci merge` とキューの待ちで同じ文）。"""
+    return f"#{number} の承認した回答 {approval} が、今の有効な回答ではない（{why}。{REMAKE}）"
 
 
 class JudgmentStale(TrailError):

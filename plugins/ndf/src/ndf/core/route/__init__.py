@@ -78,6 +78,7 @@ from ndf.core.route.lint_steps import LINT_STEPS, LINT_TEST_STEPS, plan_switches
 from ndf.core.route.lint_steps import declares_lint, has_lint_steps  # noqa: F401  呼び手は route の名前で受ける
 from ndf.core.route.repeat import append_key, cause_key, read_keys, repeated, streak
 from ndf.testing import declared
+from ndf.values import REQUIRE_METHOD_FLAG as REQUIRE_METHOD_FLAG
 
 TOOL = cli.tool_of(__name__)
 # テンプレートの保存先（contracts/ の下）と、テンプレートでない決まった名前のファイル
@@ -825,12 +826,20 @@ def merge_base(values: Mapping[str, Value]) -> Optional[str]:
     return held if isinstance(held, str) and held else None
 
 
+# `ndf ci merge` に足す、merge queue でも渡した方式でのマージを求めるフラグ（`REQUIRE_METHOD_FLAG`）を入れる差し込みの名前
+METHOD_REQUIRE = "merge_method_require"
+
+
 def derived_merge_method(t: Template, given: Mapping[str, Value], *, raise_passing: bool = False) -> dict[str, Value]:
     """省いた `merge_method` を `base` のブランチで許された方式から決めて足す（GitHub を呼ぶ。読めなければ足さない）。
+    渡された `merge_method` には、`merge_method_require` を省いていれば `--require-method` を入れる（利用者が選んだ方式）。
 
     `raise_passing` は `default_merge_method` へ渡す（真なら打ち直せば通りうる GitHub の失敗を上げる）。
     """
     out = dict(given)
+    if "merge_method" in out and _omitted(t, out, METHOD_REQUIRE):
+        # 利用者が渡した方式は、merge queue でもその方式でのマージを求める（補った方式はキューの方式に従う。既定の空の並び）
+        out[METHOD_REQUIRE] = [REQUIRE_METHOD_FLAG]
     base = merge_base(out)
     if _omitted(t, out, "merge_method") and "repo" in out and base:
         asked: dict[str, Any] = {"slug": str(out["approved_repo"])} if out.get("approved_repo") else {}

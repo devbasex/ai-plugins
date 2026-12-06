@@ -400,8 +400,8 @@ def _bound(hub: merge_hub.MergeHub, section: dict, value: str = "approved", reas
     return ["--approved-config", "c1", "--presentation", str(got.presentation), "--approval", str(done.origin)]
 
 
-def _merge_cmd(*bound: str) -> list[str]:
-    return [*APPROVED, "--method", "merge", *bound]
+def _merge_cmd(*bound: str, method: str = "merge") -> list[str]:
+    return [*APPROVED, "--method", method, *bound]
 
 
 def _cause(capsys, last_result) -> str:
@@ -579,10 +579,10 @@ def test_4795_strict_without_rules_fast_forwards_only_a_head_that_contains_the_t
     section = _section(method="strict", commit="rebase")
     hub = _bound_hub(monkeypatch, section, contains=False)
     args = _bound(hub, section)
-    assert ci_cli.main(_merge_cmd(*(args if bound else []))) == causes.exit_code("refused")
+    assert ci_cli.main(_merge_cmd(*(args if bound else []), method="rebase")) == causes.exit_code("refused")
     assert hub.refs == [] and "merge" not in hub.calls
     hub.contains = True
-    assert ci_cli.main(_merge_cmd(*(args if bound else []))) == 0
+    assert ci_cli.main(_merge_cmd(*(args if bound else []), method="rebase")) == 0
     assert hub.refs == [("main", hub.tip, merge_hub.HEAD)] and "merge" not in hub.calls
 
 
@@ -591,7 +591,7 @@ def test_4795_a_fast_forward_is_refused_when_the_tip_moved(monkeypatch, capsys, 
     section = _section(method="strict", commit="rebase")
     hub = _bound_hub(monkeypatch, section, ref_moved=True)
     args = _bound(hub, section)
-    assert ci_cli.main(_merge_cmd(*args)) == causes.exit_code("refused")
+    assert ci_cli.main(_merge_cmd(*args, method="rebase")) == causes.exit_code("refused")
     assert hub.refs == [] and "進んだ" in last_result(capsys.readouterr().out)["cause"]["detail"]
 
 
@@ -610,7 +610,7 @@ def test_4795_a_fast_forward_rechecks_the_answer_right_before_moving_the_ref(mon
         return real(*a, **k)  # type: ignore[arg-type]
 
     hub.branch_file_with = reread  # type: ignore[method-assign]
-    assert ci_cli.main(_merge_cmd(*args)) == causes.exit_code("approval_stale")
+    assert ci_cli.main(_merge_cmd(*args, method="rebase")) == causes.exit_code("approval_stale")
     assert hub.refs == []
 
 
@@ -620,7 +620,7 @@ def test_4795_a_fast_forward_refuses_an_undecided_premerge_risk(monkeypatch, cap
     hub = _bound_hub(monkeypatch, section)
     args = _bound(hub, section)
     hub.pulls_of[7] = hub.pulls_of[7]._replace(body="- [ ] 残リスク: 検証が止まっている。マージの前に決める\n")
-    assert ci_cli.main(_merge_cmd(*args)) == causes.exit_code("refused")
+    assert ci_cli.main(_merge_cmd(*args, method="rebase")) == causes.exit_code("refused")
     assert hub.refs == [] and "マージの前に決める" in last_result(capsys.readouterr().out)["cause"]["detail"]
 
 
@@ -629,8 +629,16 @@ def test_4795_a_fast_forward_refuses_a_pull_head_other_than_the_worktree_head(mo
     section = _section(method="strict", commit="rebase", deliveries="manual")
     hub = _bound_hub(monkeypatch, section)
     hub.pulls_of[7] = hub.pulls_of[7]._replace(head_sha="e" * 40)
-    assert ci_cli.main(["merge", "--branch", "sprint/x", "--method", "merge"]) == causes.exit_code("refused")
+    assert ci_cli.main(["merge", "--branch", "sprint/x", "--method", "rebase"]) == causes.exit_code("refused")
     assert hub.refs == [] and "e" * 12 in last_result(capsys.readouterr().out)["cause"]["detail"]
+
+
+def test_5133_a_mistyped_method_stops_before_the_fast_forward(monkeypatch, capsys, last_result) -> None:
+    """`--require-method` の無い規則の無い `strict` の早送りでも、対応しない方式名は参照を動かさずに `invalid` で止める（r4-4）。"""
+    section = _section(method="strict", commit="rebase", deliveries="manual")
+    hub = _bound_hub(monkeypatch, section)
+    assert ci_cli.main(["merge", "--branch", "sprint/x", "--method", "rebaes"]) == causes.exit_code("invalid")
+    assert hub.refs == [] and "rebaes" in last_result(capsys.readouterr().out)["cause"]["detail"]
 
 
 @pytest.mark.parametrize(
@@ -654,7 +662,7 @@ def test_4795_a_pull_that_moves_while_reading_the_pair_stops_like_a_moved_target
         return real(*a, **k)  # type: ignore[arg-type]
 
     hub.branch_file_with = reread  # type: ignore[method-assign]
-    cmd = _merge_cmd(*args) if approved else ["merge", "--pr", "7", "--method", "merge"]
+    cmd = _merge_cmd(*args, method="rebase") if approved else ["merge", "--pr", "7", "--method", "merge"]
     assert ci_cli.main(cmd) == causes.exit_code(kind)
     assert hub.refs == [] and _cause(capsys, last_result) == kind
 

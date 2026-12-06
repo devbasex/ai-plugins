@@ -14,7 +14,7 @@ from typing import Any, Optional
 # 足りないものを表す語（hook の止める理由と `ndf records reading check` の結果に出る）
 NO_RECORD = "no_record"
 HEAD_MOVED = "head_moved"
-# 1 つのブランチの名前（git check-ref-format の規則）。refspec に入れるので、`*` などのパターンと範囲の記号を受けない
+# 1 つのブランチの名前（git check-ref-format の規則）。記録の PR を 1 つのブランチに結び付けるため、`*` などのパターンと範囲の記号を受けない
 _BRANCH = re.compile(r"(?![./])(?!.*(?:\.\.|//|/\.|@\{|\.lock(?:/|\Z)))[^\x00-\x20\x7f~^:?*\[\\\ud800-\udfff]+(?<![./])")
 
 

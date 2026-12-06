@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/skills/development-workflow/references/production-merge.md",
+  "name": "org-name",
+  "kind": "not-a-violation",
+  "reason": "NDF 自身の確定仕様（docs/specifications/ndf-production-merge-approval.md）を公開リポジトリで開く URL。配布先には確定仕様が無いので、手順書から判定の表へたどれるようにする。対象リポジトリの前提でない（#5133）",
+  "count": 3
+}

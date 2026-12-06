@@ -15,9 +15,10 @@ from typing import Optional
 from ndf import contracts
 from ndf.contracts import facts
 from ndf.core.branch_strategy import Strategy
+from ndf.progress.model import branch_prefix
 
-# スプリントブランチの名前の接頭辞
-SPRINT_PREFIX = "sprint/"
+# スプリントブランチの名前の接頭辞（値は進行の表から読む。ブランチを作る側と同じ値）
+SPRINT_PREFIX = branch_prefix("sprint")
 # リリース方式の表（`contracts/domains/branch-flows.json`）
 FLOWS = "branch-flows"
 

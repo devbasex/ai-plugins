@@ -200,6 +200,8 @@
       "ndf.domains.hooks.tables.policy": {"arg": "name", "index": 0},
       "ndf.adapters.github._batches": {"arg": "batch", "index": 1},
       "ndf.adapters.github.GitHub.aliased": {"arg": "batch", "index": 1},
+      "ndf.adapters.github.GitHub.aliased_partial": {"arg": "batch", "index": 1},
+      "ndf.adapters.github.GitHub._aliased": {"arg": "batch", "index": 1},
       "ndf.adapters.github.GitHub.nodes": {"arg": "batch", "index": 3},
       "ndf.adapters.github._page_cap": {"arg": "name", "index": 0},
       "ndf.adapters.github._Counted": {"arg": "cap", "index": 2},

@@ -14,6 +14,8 @@ _Value = TypeVar("_Value")
 
 # `claude -p` の結果の行が持つ、その起動の費用（米ドル）の項目
 CLAUDE_COST_KEY = "total_cost_usd"
+# `ndf ci merge` に足すと、merge queue でも `--method` の方式でのマージを求めるフラグ（`ndf route` が組むプランと hook の案内が同じ値を使う）
+REQUIRE_METHOD_FLAG = "--require-method"
 # URL の userinfo（`user:pass@`）を探すパターン。誤りの文とバックアップで伏せる側と、値を保存しない側が同じ定義を使う。
 # `://` の直後の userinfo と `@`。1 つ目は `/`・`?`・`#` の手前の最後の `@` まで。2 つ目は `?`・`#` を符号化せずに持つ
 # パスワードも拾う（伏せ漏れより、伏せすぎと数えすぎを選ぶ）

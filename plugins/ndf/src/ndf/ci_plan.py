@@ -17,27 +17,32 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
-from typing import Any, Callable, NamedTuple, Optional, Protocol, Sequence
+from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf import ci_queue, ci_queue_merged
+from ndf import ci_queue, ci_queue_expiry, ci_queue_merged
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge, github_queue
 from ndf.adapters.ci import MOVED, NO_CHECKS, NO_CHECKS_KEY, Classifier, NoChecks, Reading, Watch, no_checks_limit, stop_when_unlisted
 from ndf.adapters.github import GitHub, MergeOutcome, Pull
-from ndf.adapters.github_rules import method_facts_of
+from ndf.adapters.github_rules import MethodFacts, method_facts_of
 from ndf.contracts import result
 from ndf.core import branch_strategy, merge_approval, merge_method, release_config
 from ndf.core.production_merge import Verdict
-from ndf.domains.release import land, route_decide
+from ndf.domains.release import land, merge_rejudge, route_decide
 
 
 class Rejudging(Protocol):
-    """マージの直前に読み直した設定で照らし直す関数（`ci_cli._Rejudge`）。`held.bound` は提示に結び付いたマージの照らす値。"""
+    """マージの直前に読み直した設定で照らし直す関数（`merge_rejudge.Rejudge`）。`held.bound` は提示に結び付いたマージの照らす値。"""
 
     held: Any
 
-    def __call__(self, text: Optional[str]) -> Optional[MergeOutcome]: ...
+    def __call__(
+        self, now: github_merge.FileAt, extra: Sequence[Optional[str]] = (), unread: Collection[int] = ()
+    ) -> Optional[MergeOutcome]: ...
+
+    def before_verify(self, room: Optional[int] = None) -> tuple[str, ...]: ...
 
 
 def add_bound_arguments(m: argparse.ArgumentParser) -> None:
@@ -234,10 +239,8 @@ def bound_of(args: argparse.Namespace, pull: Pull, pair: release_config.ConfigPa
     return merge_approval.BoundNow(args.presentation, args.approval, pull.head_sha, pull.base_ref, pair.base.oid, merger)
 
 
-def bound_void_detail(hub: GitHub, pull: Pull, bound: merge_approval.BoundNow, seen: list[github_mod.Authored]) -> Optional[str]:
-    """`bound` の承認した回答が今の有効な回答でなければ、停止理由の文面（再開の手順を添える）。有効なら None。"""
-    void = merge_approval.bound_void(seen, hub.viewer(), hub.trusts, bound)
-    return ci_queue.void_detail(pull.number, bound.approval, void) if void is not None else None
+# 回答が今も有効かの照らし合わせ（送信の直前の判定し直しと共有する規則なので、ドメインの `merge_rejudge` が持つ）
+bound_void_detail = merge_rejudge.bound_void_detail
 
 
 def bound_check(
@@ -328,8 +331,16 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
     if why is not None:
         return Plan(), _refused(pull, why)
     if method == merge_method.STRICT and not facts.present:
-        return Plan(tip, pull.base_ref, commit), None
+        return _fast_forward_plan(args, pull, commit, tip)
     return Plan(), None
+
+
+def _fast_forward_plan(args: argparse.Namespace, pull: Pull, commit: str, tip: str) -> tuple[Plan, Optional[dict]]:
+    """規則の無い `strict` の早送り。`--require-method` の `--method` が設定の `merge.commit` と違えば `refused`（#5133）。
+    `--require-method` の無い `--method`（`ndf route` が許された方式の先頭から補った値など）は、設定の `merge.commit` で進める。"""
+    if args.require_method and args.method != commit:
+        return Plan(), _refused(pull, f"指定した方式 {args.method} では早送りできない。設定の方式は {commit}")
+    return Plan(tip, pull.base_ref, commit), None
 
 
 def _queue_plan(
@@ -349,10 +360,20 @@ def _queue_plan(
     facts = method_facts_of(rules, pair.strict_protected, pair.protected)
     flow = merge_method.queue_workflow(rules)
     text = github_queue.rule_workflow_text(hub, flow.repository_id, flow.path, flow.sha) if flow is not None else None
-    why = merge_method.rule_refusal(merge_method.QUEUE, commit, facts, None)
+    why = merge_method.rule_refusal(merge_method.QUEUE, commit, facts, None) or _queue_method_mismatch(args, pull, facts)
     if why is not None:
         return Plan(), _refused(pull, why)
     return Plan(queue=True, route=merge_method.queue_route(rules, github_queue.actions_app_id(hub), text)), None
+
+
+def _queue_method_mismatch(args: argparse.Namespace, pull: Pull, facts: MethodFacts) -> Optional[str]:
+    """`--require-method` の方式が、規則から読んだ merge queue の方式と違う（読めないときも）ときの停止理由（`github_merge.queue_method_mismatch`）。
+
+    キューへの追加の前（`GitHub.merge` の `require_method`）だけでなく、PR が既にキューにあって追加を送らない再開でも止めるため、
+    送り方を決める時点でも照らす。止めるときは、既存の項目と承認の結び付けに手を加えない。"""
+    if not args.require_method:
+        return None
+    return github_merge.queue_method_mismatch(pull, args.method, facts.queue_method)
 
 
 def _never_sent(_before: Any) -> MergeOutcome:
@@ -424,15 +445,78 @@ def strict_fast_forward(
     early = github_merge.preflight(pull, pull.number, expect_head)
     if early is not None:
         return early
+    # 承認を省く送信は、確かめの前に読む履歴の差分の本文を同じ照会に並べる（#5133）。並べるのは同じ要求に収まる件数まで
+    extra = rejudge.before_verify(release_config.pair_room()) if rejudge.held.outside else ()
     try:
-        again = release_config.read_pair_of(hub, pull)
+        # 最終確認なので、今の設定の取得の誤り（`NOT_FOUND` を含む）を見落とさない
+        again = release_config.read_pair_of(hub, pull, extra, every_error=True)
     except release_config.PairMoved as exc:
         return MergeOutcome(False, github_merge.TARGET_MOVED, str(exc), pull.head_sha)
-    if again.base.oid != pair.base.oid or rejudge.held.bound is not None:
-        stop = rejudge(again.base.text)
+    if again.base.oid != pair.base.oid or rejudge.held.always_rejudge:
+        stop = rejudge(again.base, again.versions)
         if stop is not None:
             return stop
     return merge_method.fast_forward(hub, plan.branch, tip, pull, plan.commit, land.fast_forward_message(pull, tip))
+
+
+def queue_merge(args: argparse.Namespace, hub: GitHub, got: Any, rejudge: merge_rejudge.Rejudge, expect_head: str, route: str) -> dict:
+    """提示に結び付いたマージを merge queue で入れ、キューを出るまで待つ（`ci_queue.merge_bound`。#4795）。`got` は `ndf ci merge` が
+    読んだ PR・承認の対象・設定の組（`ci_cli._Reading`）で、送る直前の確かめの期待値（`expect`）と成功の結果（`merged`）を組む。"""
+    pull, pair = got.pull, got.pair
+    assert rejudge.held.bound is not None  # 呼び手は提示に結び付いたマージだけを渡す
+
+    kept: list[Expiry] = []  # 送る直前の停止で外した結果（外せない・外す前にマージ済みなら、止め方を変える）
+    unread: list[str] = []  # 送る直前の確かめの照会の失敗（承認と設定の有効性を確かめられなかった。失効は見つけていない）
+    release = releaser(args, hub, pull, route, kept)
+
+    def send(before: Any) -> MergeOutcome:
+        expect = got.expect(rejudge, True, before, queue_only=True, release=release)
+        before_count = len(kept)
+        try:
+            return hub.merge(pull.number, expect_head=expect_head, method=args.method, require_method=args.require_method, expect=expect)
+        except github_mod.GitHubError as exc:
+            if len(kept) == before_count:  # 確かめの照会の失敗で項目を扱っていない
+                raise
+            # 照会の失敗の後に項目を承認と追加時刻で扱った。外せなかった・外す前にマージされたなら、`finish` が止め方を決める
+            if not kept[-1].stale:
+                unread.append(str(exc))
+                return MergeOutcome(False, "refused", str(exc), pull.head_sha)
+            exc.args = (f"{exc}（キューの項目は {kept[-1].dequeue}）", *exc.args[1:])
+            raise
+
+    def finish(outcome: MergeOutcome) -> dict:
+        if kept and not kept[-1].stale:
+            if unread and kept[-1].dequeue != github_merge.DEQUEUE_MERGED:  # 失効は見つけていないので、承認の取り直しを案内しない
+                return _unverified_stop(pull, unread[-1], kept[-1])
+            # 外せなかった・外す前にマージされた: 打ち直しの案内か、マージ後の突き合わせ
+            return ci_queue.released_stop(waiting, outcome.detail, kept[-1])
+        return got.merged(args, outcome, rejudge)
+
+    bound, seconds, argv = rejudge.held.bound, ci_queue.wait_seconds(args), [ci_queue.TOOL, *args.argv]
+    waiting = ci_queue.Waiting(hub, pull, bound, hub.viewer(), seconds, send, finish, argv, route=route, expire=expire_entry)
+    return ci_queue.merge_bound(waiting, pair)
+
+
+def _unverified_stop(pull: Pull, error: str, found: Expiry) -> dict:
+    """送る直前の確かめの照会が失敗し、キューの項目を外せなかったときの `transient`。承認と設定の有効性を確かめられなかったことと、
+    項目の状態と操作を伝える（失効を見つけた停止 `ci_queue.released_stop` と違い、承認の取り直しは案内しない）。"""
+    if found.dequeue == github_merge.ENTRY_CHANGED:
+        # 外す前に差し替えを見つけた場合と、外した応答が別の項目だった場合（`ci_queue_expiry.confirmed_removal`）のどちらにも当たる案内
+        state = (
+            "キューの項目が、外そうとした項目から別の追加に入れ替わっていた（別の項目を外した可能性がある）。入れ替わった項目はこれ以上外さない。"
+            "キューの画面で PR の状態を確かめる"
+        )
+    elif found.dequeue == github_merge.ORIGIN_UNKNOWN:
+        state = ci_queue_expiry.ORIGIN_NOTE
+    else:
+        state = (
+            "キューの項目は外せていない（PR はキューに残っている可能性がある）。キューの画面で PR の状態を確かめ、"
+            "照会が通るようになったら同じコマンドを打ち直す（打ち直すと承認と設定を確かめ直す）"
+        )
+    detail = f"#{pull.number} の送信の直前の確かめの照会に失敗し、承認と設定がまだ有効かを確かめられなかった（{error}）。{state}"
+    return result.stopped(
+        ci_queue.TOOL, "transient", detail, instance=pull.head_sha, items=ci_queue.pr_items(pull.number), outputs={"dequeue": found.dequeue}
+    )
 
 
 # --- チェックの一覧が空の PR の見張り（#5230） ---------------------------------------------------------------
