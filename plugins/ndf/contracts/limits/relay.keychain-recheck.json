@@ -1,8 +1,0 @@
-{
-  "summary": "macOS で起動の前の確かめの判定（成功と keychain_unavailable）を使い回してよい上限と、既定の Keychain のパスを引けなかった後に引き直すまでの間隔（#5138 の「macOS の起動の前の確かめのスタンプ」）",
-  "seconds": 60,
-  "read_by": [
-    "ndf.domains.relay.launch_inputs",
-    "ndf.domains.relay.account_dir"
-  ]
-}
