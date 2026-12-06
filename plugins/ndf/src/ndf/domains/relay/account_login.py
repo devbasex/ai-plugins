@@ -119,8 +119,10 @@ def _identity(claude: str, config_dir: Path, environ: Mapping[str, str]) -> Opti
 def owner_of(store: Path, email: str, org_id: str, other_than: str) -> Optional[str]:
     """同じメールアドレスと組織で登録済みのアカウントの名前。どちらかの組織が分からなければ同じとみなす。"""
     for n in reg.names(store):
+        if n == other_than:  # 登録し直す名前自身（壊れていても読まない）
+            continue
         acc = reg.load(store, n)
-        if n == other_than or acc is None or acc.email.lower() != email.lower():
+        if acc is None or acc.email.lower() != email.lower():
             continue
         if not acc.org_id or not org_id or acc.org_id == org_id:
             return n
@@ -131,7 +133,10 @@ def check_name(store: Path, name: str) -> None:
     reg.check_name(name)
     if name in reg.key_names(store):
         raise LoginError("invalid", f"名前が登録済み API キーと重なる: {name}")
-    old = reg.load(store, name)
+    try:
+        old = reg.load(store, name)
+    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は、ログインし直しを待つ登録と同じく登録し直せる（確定が元の記録を退避する）
+        return
     if old is not None and not old.needs_relogin:
         raise LoginError("refused", f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}")
 
@@ -259,14 +264,16 @@ def _read_url(out: Path, proc: subprocess.Popen) -> Optional[str]:
     return None
 
 
-def _start(store: Path, name: str, environ: Mapping[str, str], now: float) -> Added:
-    """macOS は登録の排他を、前の途中の状態を捨てる前からログインの URL を読み終えるまで持つ（途中の項目を確かめて作るため）。"""
+def _start(store: Path, name: str, environ: Mapping[str, str], now: float, replace_item: bool = False) -> Added:
+    """macOS は登録の排他を、前の途中の状態を捨てる前からログインの URL を読み終えるまで持つ（途中の項目を確かめて作るため）。
+
+    `replace_item` は利用者の置き換えの指示（`account_register.REPLACE_OPTION`）。途中の状態に残し、確定へ渡す。"""
     hold = reg.locked(store, name) if account_files.keeps_in_keychain() else contextlib.nullcontext()
     with hold:
-        return _start_held(store, name, environ, now)
+        return _start_held(store, name, environ, now, replace_item)
 
 
-def _start_held(store: Path, name: str, environ: Mapping[str, str], now: float) -> Added:
+def _start_held(store: Path, name: str, environ: Mapping[str, str], now: float, replace_item: bool = False) -> Added:
     claude = _claude()
     d, config = reg.pending_dir(store, name), _pending_config(store, name)
     env = auth_env(environ, config)
@@ -297,6 +304,8 @@ def _start_held(store: Path, name: str, environ: Mapping[str, str], now: float) 
         expires = now + PENDING_TTL
         started = _start_time(proc.pid) or 0.0  # noqa: NDF501 外部コマンド: 開始の時刻を読めなければ 0（生きているとみなさない）
         row = {"version": 1, "name": name, "pid": proc.pid, "pid_start": started, "created_at": reg.iso_utc(now)}
+        if replace_item:
+            row["replace_item"] = True
         reg.write(d / PENDING_FILE, {**row, "expires_at": reg.iso_utc(expires), "expires": expires})
         url = _read_url(d / PENDING_OUT, proc)
         if url is None:
@@ -327,7 +336,9 @@ Settle = account_register.Settle
 
 
 def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
-    """呼ぶ側が登録の排他を持つ（`_finish` が認可コードを渡す前から持ち続ける）。"""
+    """呼ぶ側が登録の排他を持つ（`_finish` が認可コードを渡す前から持ち続ける）。
+
+    1 回目に利用者が置き換えを指示していれば（途中の状態の `replace_item`）、macOS の確定へ渡す。"""
     body: Optional[dict[str, Any]] = None
     if account_files.keeps_in_keychain():
         body = _read_pending_item(store, name, config_dir, environ)
@@ -340,7 +351,10 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
     if body is None:
         account_register.register_held(store, name, config_dir, ident, now, settle)
     else:
-        account_register.register_mac(store, name, config_dir, ident, now, account_register.MacCommit(environ, body, settle))
+        pending = _read_pending(store, name)
+        replace_item = pending is not None and bool(pending.get("replace_item"))
+        mac = account_register.MacCommit(environ, body, settle, replace_item=replace_item)
+        account_register.register_mac(store, name, config_dir, ident, now, mac)
     return Added(name, needs_code=False, email=ident.email, org_name=ident.org_name or None)  # noqa: NDF501 外部コマンド: 組織名の無い本人は null
 
 
@@ -517,15 +531,35 @@ def add(
     macOS で確定の記録（`commit.json`）が残っていれば、`code` によらず記録の続きから確定を続ける。
     """
     now = time.time() if now is None else now
+    resumed = _before_add(store, name, environ, now, settle)
+    if resumed is not None:
+        return resumed
+    if code is None:
+        reg.ensure_free(store, name)  # 使用中の名前ではログインを始めない（認可を済ませた後に拒まない）
+        return _start(store, name, environ, now)
+    return _finish(store, name, code, environ, now, settle)
+
+
+def start_replacing(store: Path, name: str, environ: Mapping[str, str], now: Optional[float] = None, settle: Settle = None) -> Added:
+    """`add` の 1 回目を、利用者の置き換えの指示（`account_register.REPLACE_OPTION`）つきで打つ。
+
+    指示は途中の状態に残し、2 回目の確定が受ける。確定の記録が残っていれば、`add` と同じく記録の続きから確定を続ける。"""
+    now = time.time() if now is None else now
+    resumed = _before_add(store, name, environ, now, settle)
+    if resumed is not None:
+        return resumed
+    reg.ensure_free(store, name)
+    return _start(store, name, environ, now, replace_item=True)
+
+
+def _before_add(store: Path, name: str, environ: Mapping[str, str], now: float, settle: Settle) -> Optional[Added]:
+    """登録の前の共通の確かめ。確定の記録が残っていれば続きから確定を続けてその結果を返し、無ければ名前を確かめて None。"""
     sweep_pending(store, now, raise_for=name)
     reg.check_name(name)
     if _commit_path(store, name).is_file():
         return _continue_commit(store, name, environ, now, settle)
     check_name(store, name)
-    if code is None:
-        reg.ensure_free(store, name)  # 使用中の名前ではログインを始めない（認可を済ませた後に拒まない）
-        return _start(store, name, environ, now)
-    return _finish(store, name, code, environ, now, settle)
+    return None
 
 
 def logout(store: Path, name: str, environ: Mapping[str, str]) -> bool:

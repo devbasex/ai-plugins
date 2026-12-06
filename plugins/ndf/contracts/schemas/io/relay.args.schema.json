@@ -20,6 +20,10 @@
         "--code": {
           "type": "string",
           "description": "認可コード。- なら標準入力の 1 行（引数と記録に残さない）"
+        },
+        "--replace-keychain-item": {
+          "type": "boolean",
+          "description": "macOS の登録し直しで、前の登録の識別子が無い Keychain の項目を新しいログインの資格情報で置き換える（1 回目に付ける）"
         }
       },
       "required": [
