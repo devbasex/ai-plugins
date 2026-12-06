@@ -22,7 +22,7 @@
         "配布",
         "昇格"
       ],
-      "skip_deprecated": [
+      "migrating": [
         "課題",
         "要る",
         "要ら",

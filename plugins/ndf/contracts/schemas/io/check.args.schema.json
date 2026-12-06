@@ -22,10 +22,6 @@
         "--ratchet-base": {
           "type": "string",
           "description": "ラチェットの基準が、この commit の基準より上がっていないかも見る"
-        },
-        "--diff-base": {
-          "type": "string",
-          "description": "移行中の廃止した語を、この commit から追加・変更した行で照らす"
         }
       }
     }

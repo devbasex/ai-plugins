@@ -131,36 +131,32 @@ def test_an_occurrence_is_exempted_only_inside_a_phrase():
 
 def migrating_glossary(plugin) -> None:
     (plugin.repo / ".ndf").mkdir()
-    config = {"source": "g.json", "check": {"banned": {"words": [], "skip_deprecated": ["旧い語", "旧る"]}}}
+    config = {"source": "g.json", "check": {"banned": {"words": [], "migrating": ["旧い語", "旧る"]}}}
     (plugin.repo / ".ndf" / "glossary.json").write_text(json.dumps(config, ensure_ascii=False))
     terms = [{"term": "新しい語", "deprecated": ["旧い語", "旧い語の表"]}, {"term": "新る", "deprecated_standalone": ["旧る"]}]
     (plugin.repo / "g.json").write_text(json.dumps({"terms": terms}, ensure_ascii=False))
-    plugin.write("skills/a/SKILL.md", "旧い語を書く\nここで旧る\n旧い語の表を見る\n")
+    plugin.write("skills/a/SKILL.md", "旧い語と旧い語を書く\nここで旧る\n旧い語の表を見る\n旧る日\n")
 
 
-def test_migrating_words_are_skipped_without_a_diff_base_but_words_containing_them_are_not(plugin, rules):
+def test_migrating_words_are_not_line_hits_but_words_containing_them_are(plugin, rules):
     migrating_glossary(plugin)
     found = words.check(plugin.scope(), rules)
-    assert [(f.line, f.detail) for f in found] == [(3, "「旧い語の表」: 廃止した語。「新しい語」と書く")]
+    assert [(f.rule, f.line, f.detail) for f in found] == [("banned-word", 3, "「旧い語の表」: 廃止した語。「新しい語」と書く")]
 
 
-def test_migrating_words_hit_only_on_lines_added_since_the_diff_base(plugin, rules, monkeypatch):
+def test_every_occurrence_of_a_migrating_word_is_counted_in_line_order(plugin, rules):
     migrating_glossary(plugin)
-    scope = plugin.scope()
-    scope.diff_base = "base"
-    rel = scope.rel(plugin.root / "skills/a/SKILL.md")
-    monkeypatch.setattr(words, "_added_lines", lambda s, base: {rel: frozenset({2})})
-    found = words.check(scope, rules)
-    assert sorted((f.line, f.detail) for f in found) == [
-        (2, "「旧る」: 廃止した語（単独の出現）。「新る」と書く（移行中の語。変更で追加した行だけを照らす）"),
-        (3, "「旧い語の表」: 廃止した語。「新しい語」と書く"),
+    found = words.migrating(plugin.scope(), rules)
+    suffix = "（移行中の語。件数をラチェットの基準より増やさない）"
+    assert [(f.rule, f.line, f.detail) for f in found] == [
+        ("banned-word-migrating", 1, f"「旧い語」: 廃止した語。「新しい語」と書く{suffix}"),
+        ("banned-word-migrating", 1, f"「旧い語」: 廃止した語。「新しい語」と書く{suffix}"),
+        ("banned-word-migrating", 2, f"「旧る」: 廃止した語（単独の出現）。「新る」と書く{suffix}"),
     ]
 
 
-def test_added_lines_are_read_from_the_new_side_of_each_hunk():
-    diff = (
-        "diff --git a/p/a.md b/p/a.md\n--- a/p/a.md\n+++ b/p/a.md\n@@ -3 +3,2 @@\n-x\n+y\n+z\n@@ -9,2 +10,0 @@\n-q\n-r\n"
-        "diff --git a/p/b.md b/p/b.md\n--- a/p/b.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-w\n"
-        "diff --git a/p/c.md b/p/c.md\n--- /dev/null\n+++ b/p/c.md\n@@ -0,0 +1 @@\n+v\n"
-    )
-    assert words.parse_added(diff) == {"p/a.md": frozenset({3, 4}), "p/c.md": frozenset({1})}
+def test_migrating_words_listed_as_examples_are_not_counted(plugin, rules):
+    migrating_glossary(plugin)
+    examples = {"skills/a/SKILL.md": {"words": ["旧い語"], "reason": "定めた値"}}
+    rules = {**rules, "words": {**rules["words"], "examples": examples}}
+    assert [f.line for f in words.migrating(plugin.scope(), rules)] == [2]

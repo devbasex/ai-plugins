@@ -1,6 +1,6 @@
 """ラチェット: 0 件にできない規則の件数を、規則ごとの基準の数（`ratchet.json`）と比べる。
 
-通るのは「件数 = 基準 ≦ 変更の前の基準」のときだけである。重複を減らす変更は、基準の更新（`ndf check --write-spec`）を
+通るのは「件数 = 基準 ≦ 変更の前の基準」のときだけである。件数を減らす変更は、基準の更新（`ndf check --write-spec`）を
 同じ変更に含める。基準を上げる経路は持たない。規則を読まず、規則の名前と件数だけを受け取る。
 """
 
@@ -68,7 +68,7 @@ def baseline(path: Path) -> dict[str, Baseline]:
 def _verdict(count: int, limit: int, before: Optional[Baseline]) -> list[str]:
     reasons = []
     if count > limit:
-        reasons.append(f"{count} 件で、基準の {limit} 件より増えた。重複を減らす（基準は上げない）")
+        reasons.append(f"{count} 件で、基準の {limit} 件より増えた。増やした箇所を直す（基準は上げない）")
     if count < limit:
         reasons.append(f"{count} 件で、基準の {limit} 件より減った。ndf check --write-spec で基準を下げてコミットする")
     if before is not None and limit > before.max:

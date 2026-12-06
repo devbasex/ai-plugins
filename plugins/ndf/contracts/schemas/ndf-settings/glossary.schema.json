@@ -95,9 +95,9 @@
                 "type": "string"
               }
             },
-            "skip_deprecated": {
+            "migrating": {
               "type": "array",
-              "description": "移行中の廃止した語。ndf check の banned-word は、この語をファイル全体では照らさず、--diff-base の commit から追加・変更した行だけで照らす（CI は HEAD^1 を渡す）。書いた語と同じ語だけを外し、含む語は外さない。移行を終える手順は plugins/ndf/src/ndf/checks/README.md にある",
+              "description": "移行中の廃止した語。既存の用例が多く、すぐには書き換えられない語を書く。ndf check の禁止語の検査は、この語を行ごとに落とさず、出現の件数が基準より増えたときに落とす。書いた語と同じ語だけが対象で、その語を含む別の廃止した語は行ごとに落とす",
               "items": {
                 "type": "string"
               }
