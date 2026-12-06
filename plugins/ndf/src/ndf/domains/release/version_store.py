@@ -108,10 +108,9 @@ def version_in(store: "VersionStore", text: Optional[str]) -> Optional[str]:
         return None
     if isinstance(store, PluginStore):
         try:
-            value = json.loads(text).get("version")
-        except (ValueError, AttributeError) as exc:
-            raise StoreError(f"プラグインの定義を読めない: {exc}") from None
-        return value if isinstance(value, str) else None
+            return plugins_mod.manifest_version(text, "プラグインの定義")
+        except plugins_mod.PluginsError as exc:
+            raise StoreError(str(exc)) from None
     if isinstance(store, JsonStore):
         return store._value(text)
     if isinstance(store, PubspecStore):

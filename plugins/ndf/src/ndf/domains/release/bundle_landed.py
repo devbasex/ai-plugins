@@ -53,7 +53,7 @@ def _read_landed(root: Path, strategy: Strategy, repo: str, pull: Pull) -> tuple
     """本番へ入ったまとめの PR `pull` が入ったコミット（`merge_sha`）の、代表の単位の（名前, バージョン）と、本番ブランチ（`pull` の
     マージ先）へのマージで自動で届く 1 行（設定を読めないか、1 つに決まらなければ None）。
 
-    バージョンの保存先の宣言と届け先は、どちらも入ったコミットの設定から読む（その間に設定が変わると、入れていない届け先を記録する）。
+    バージョンの保存先の設定と届け先は、どちらも入ったコミットの設定から読む（その間に設定が変わると、入れていない届け先を記録する）。
     設定・登録・保存先のファイルは 1 つの `cat-file --batch` で読み、git の起動は取得と合わせて 2 回にする。入ったコミットの設定を
     読めなければ、保存先は今の設定 `strategy` で読み、届け先は決めない（呼び手は手で終える案内で止まる）。"""
     repo_git = git_mod.Git(root)
@@ -65,7 +65,7 @@ def _read_landed(root: Path, strategy: Strategy, repo: str, pull: Pull) -> tuple
     try:
         with repo_git.object_reader() as read:
             got = [_text(g) for g in read(*paths, f"{sha}:{plugins_mod.MARKETPLACE.as_posix()}")]
-            landed = _strategy_of(got[: len(paths)], sha, repo_git)
+            landed = _landed_strategy(got[: len(paths)], sha, repo_git)
             declared = landed if landed is not None else strategy
             store = store_mod.load(root, declared, repo)
             registry = got[-1]
@@ -87,7 +87,7 @@ def _read_landed(root: Path, strategy: Strategy, repo: str, pull: Pull) -> tuple
     return name, version, delivery
 
 
-def _strategy_of(blobs: list[Optional[bytes]], commit: str, repo_git: git_mod.Git) -> Optional[Strategy]:
+def _landed_strategy(blobs: list[Optional[bytes]], commit: str, repo_git: git_mod.Git) -> Optional[Strategy]:
     """入ったコミット `commit` の設定（`config_paths` の順に読んだ blob から）。読めなければ None。"""
     try:
         return branch_strategy.load_from_blobs(blobs, commit, repo_git.cwd)
