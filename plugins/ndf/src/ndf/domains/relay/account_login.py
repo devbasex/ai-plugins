@@ -266,8 +266,7 @@ def discard_pending(store: Path, name: str, environ: Optional[Mapping[str, str]]
     if account_files.keeps_in_keychain() and (d / PENDING_FILE).is_file() and _pending_config(store, name).is_dir():
         got = account_files.item_delete(_target(store, name, os.environ if environ is None else environ, pending=True))
         # 保存先の拒否（文字列）も項目を消せていないので、ディレクトリを残す（保存先を直した後の実行し直しが同じ項目を消す）
-        if isinstance(got, str) or got.kind != "ok":
-            raise keychain_failure(got, name)
+        account_register.require_ok(got, name)
     reg.discard(d)
 
 
