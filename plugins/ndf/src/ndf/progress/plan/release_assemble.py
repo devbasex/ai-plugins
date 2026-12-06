@@ -23,6 +23,7 @@ from ndf.progress import command, lane, model, store
 from ndf.progress.lane.types import DISPATCH_ASSEMBLE, RELEASE_STUCK
 from ndf.progress import plan as table
 from ndf.progress.plan import RELEASE_KIND, RELEASE_LEVELS, RELEASE_READY, RELEASED
+from ndf.progress.plan import release_withdrawn
 from ndf.progress.plan.run_acts import ASSEMBLE_PHASES, SETTLE_PHASES, WATCHED
 
 # スナップショットの `release.phase` の語
@@ -281,6 +282,7 @@ class Ports(NamedTuple):
       最も小さいもの）。本番へ入っていないか、含めた PR のすべてがリリース記録を持つまで None
     - `strategy()`: 記録の時点のブランチ戦略の設定（`release_recorded` の保存先の種類と届け先を決める）
     - `pushed_head(branch)`: 書き足しの作業場所の HEAD。作業場所が無いか、HEAD がリモートのブランチに含まれなければ None
+    - `local_left(branch)`: 手元に残った書き足しの作業場所とローカルのブランチの場所と HEAD を並べた文（読むだけ）。無ければ空
     - `workflow_inputs()`: 本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前（`prs` を送れるかを確かめる）
     - `reaches(commit, of)`: コミット `commit` から、コミット `of` へ辿れるか（`of` が `commit` の祖先か同じコミット）。反映のコミットから
       スプリントの PR の HEAD に辿れるかの判定（I7）に使う
@@ -306,6 +308,7 @@ class Ports(NamedTuple):
     delete_branch: Callable[[str, str], bool]
     discard_local: Callable[[str, Sequence[str]], str]
     pushed_head: Callable[[str], Optional[str]]
+    local_left: Callable[[str], str]
     release_record: Callable[[int], Optional[Mapping[str, Any]]]
     strategy: Callable[[], Optional[branch_strategy.Strategy]]
     workflow_inputs: Callable[[], frozenset[str]]
@@ -441,14 +444,16 @@ def _plan_view(spec: Mapping[str, Any]) -> lane.PlanView:
 
 
 def _previous(view: lane.PlanView) -> Optional[dict[str, Any]]:
-    """片付ける版上げの記録: 閉じた `release_ready`・`release_stuck` のうち、PR かブランチを持つ最後のもの。無ければ None。
-
-    最後のものが質問を取り下げた `release_ready`（`withdrawn`）なら None。取り下げは利用者の回答を待たずに起きるので、その世代の
-    リモートのブランチ・手元の作業場所・ローカルのブランチは、知らせ（`release_leftover`）を閉じても自動では消さない。前の世代へも遡らない。
-    """
-    held = [r for r in view.requests.values() if r.closed is not None and r.body.get("kind") in (RELEASE_READY, RELEASE_STUCK)]
-    last = next((r for r in reversed(held) if r.body.get("pr") is not None or r.body.get("branch")), None)
+    """片付ける版上げの記録（`_last_bump`）。それが質問を取り下げた世代なら None で、前の世代へも遡らない。取り下げた世代の
+    ブランチと手元は、知らせを閉じても自動では消さない（`release_withdrawn`）。"""
+    last = _last_bump(view)
     return None if last is None or last.withdrawn else last.body
+
+
+def _last_bump(view: lane.PlanView) -> Optional[lane.Request]:
+    """閉じた `release_ready`・`release_stuck` のうち、PR かブランチを持つ最後のもの。無ければ None。"""
+    held = [r for r in view.requests.values() if r.closed is not None and r.body.get("kind") in (RELEASE_READY, RELEASE_STUCK)]
+    return next((r for r in reversed(held) if r.body.get("pr") is not None or r.body.get("branch")), None)
 
 
 def _released(view: lane.PlanView, record: Mapping[str, Any]) -> bool:
@@ -933,6 +938,10 @@ def _begin(spec: Mapping[str, Any], view: lane.PlanView, wanted: list[str], port
     """進みが `none`（組み立ての前）の 1 つ: 前の版上げのブランチの片付け、無ければ開始と起動。失敗は何も書かずに返す。"""
     step = "start"
     try:
+        # 取り下げた世代の残りがあれば、同じ名前のブランチで CD の組み立てが止まる前に、理由と再開の仕方を知らせる
+        if (left := release_withdrawn.left_of(_last_bump(view), ports)) is not None:
+            body = {"kind": RELEASE_STUCK, "batch": wanted, "step": CLEANUP, "reason": left[1], **_NOTHING_MADE}
+            return _told(CLEANUP, _open_in(spec, None, NONE, body, "質問を取り下げた版上げのブランチが残っている"), _ASSEMBLY_MOVED)
         record = _previous(view)
         # 出し終えた版上げのブランチは `release_ready` を閉じる時に扱う。ここで残っていても消さず、止めもしない
         unsettled = record is not None and not _released(view, record) and _bump_left(record, ports)

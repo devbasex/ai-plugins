@@ -593,13 +593,35 @@ def test_5119_a_moved_head_withdraws_the_question_and_returns_the_request(opened
     shown = ("batch", "ready", "pr", "branch", "recorded_head", "current_head")
     assert [left.body[k] for k in shown] == [[first], ready, 900, "release/v1.0.1", "c1", "c1"]
     assert ra.phase(view)["phase"] == "leftover"
-    # 知らせを閉じても、次の組み立ては取り下げた世代のブランチと手元を片付けの対象にしない（PR 5212 の r12-1・r12-2）
+    # 知らせを閉じても、次の組み立ては取り下げた世代のブランチと手元を消さない（PR 5212 の r12-1・r12-2）。残りがある間は、
+    # 同じ名前のブランチで CD の組み立てが止まる前に、理由と再開の仕方を載せた止まりを開き、CD を起動しない（r13-4）
     close_request(opened, pid, left.key)
     second = release_request(opened, pid)
     hub.calls.clear()
+    got = ra.advance_assembly(where, ra.phase(read_plan(opened, pid))["batch"], hub.ports())
+    stuck = read_plan(opened, pid).requests[got["request"]]
+    assert stuck.body["kind"] == ra.RELEASE_STUCK and "リモートのブランチ release/v1.0.1（HEAD c1）" in stuck.body["reason"]
+    assert hub.calls == [] and hub.discarded == [] and hub.branches == {"release/v1.0.1": "c1"}
+    # 利用者の承認を得てブランチを消し、止まりを閉じると組み直す
+    del hub.branches["release/v1.0.1"]
+    close_request(opened, pid, got["request"])
     assert ra.advance_assembly(where, ra.phase(read_plan(opened, pid))["batch"], hub.ports())["step"] == "start"
-    assert not any(c[0] in ("delete", "close") for c in hub.calls) and hub.discarded == []
-    assert hub.branches == {"release/v1.0.1": "c1"} and second in ra.phase(read_plan(opened, pid))["batch"]
+    assert hub.calls == [("dispatch", "assemble", None)] and hub.discarded == []
+    assert second in ra.phase(read_plan(opened, pid))["batch"]
+
+
+def test_5119_a_withdrawal_with_only_the_local_worktree_left_opens_release_leftover(opened, where):
+    """リモートのブランチが無くても、手元に作業場所かローカルのブランチが残っていれば、場所と HEAD を知らせる（r13-5）。消さない。"""
+    pid = where["plan_id"]
+    hub = _pinned_hub()
+    _first, ready = _asked(opened, where, hub)
+    hub.pulls[10] = {"state": "open", "head": "h11"}
+    hub.branches.clear()
+    hub.local["release/v1.0.1"] = "ローカルのブランチ release/v1.0.1（HEAD c1）"
+    got = rs.advance_settle(where, ready, hub.ports())
+    left = read_plan(opened, pid).requests[got["request"]]
+    assert left.body["kind"] == ra.RELEASE_LEFTOVER and left.body["current_head"] is None
+    assert "ローカルのブランチ release/v1.0.1（HEAD c1）" in left.body["reason"] and hub.discarded == []
 
 
 def test_5119_a_rejection_recorded_after_the_observation_is_not_overwritten_by_the_withdrawal(opened, where):

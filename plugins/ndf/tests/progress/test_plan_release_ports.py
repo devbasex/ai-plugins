@@ -129,6 +129,8 @@ def test_the_bump_worktree_is_looked_up_under_the_worktrees_place(tmp_path):
     assert real.pushed_head("release/v1.0.1") is None
     real.root.joinpath(".worktrees", "release", "v1.0.1").mkdir(parents=True)
     assert real.discard_local("release/v1.0.1", []) == ""
+    # 作業場所でない同名のディレクトリとローカルに無いブランチは、残りとして知らせない
+    assert real.local_left("release/v1.0.1") == ""
 
 
 def test_5119_open_bump_finds_a_bundle_pr_and_tells_it_did_not_bump():

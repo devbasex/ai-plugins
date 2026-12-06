@@ -52,6 +52,8 @@ class FakeReleasePorts:
         self.discarded = []
         self.left = ""
         self.pushed = None
+        # ブランチ名 → 手元に残った作業場所とローカルのブランチを並べた文（`Ports.local_left`）
+        self.local = {}
         self.latest = 7
         self.late = False
         self.listed_after = []
@@ -96,6 +98,7 @@ class FakeReleasePorts:
             delete_branch=self._delete,
             discard_local=self._discard,
             pushed_head=lambda branch: self.pushed,
+            local_left=lambda branch: self.local.get(branch, ""),
             release_record=lambda number: self.records.get(number),
             reaches=self._reaches,
             bundle_landed=lambda number: self.bundles.get(number),

@@ -735,6 +735,14 @@ def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: s
     _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason, payload=payload)])
 
 
+def withdraw_ready(conn: sa.Connection, pid: str, key: str, reason: str, actor: str) -> None:
+    """耐久ワークフローが HEAD の変化でまとめたリリースの質問（`release_ready`）を取り下げて閉じる（#5119 の I6）。
+
+    閉じる事象に `withdrawn` を載せ、次の組み立ての片付け（`release_assemble._previous`）の対象から外す。"""
+    _check_request(lane.read_plan(conn, pid)[0], key)
+    _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason, payload={"withdrawn": True})])
+
+
 # --- リクエストへの回答（`ndf lanes answer`。#4304） ----------------------------------------------------------
 
 # 利用者に問わずにレーンへ戻す回答の語と、回答した者の語

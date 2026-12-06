@@ -465,6 +465,18 @@ class _Real:
                 left.append(f"ローカルのブランチ {branch}")
         return f"未 push か未コミットがあり得るので残した: {'・'.join(left)}" if left else ""
 
+    def local_left(self, branch: str) -> str:
+        """手元に残った書き足しの作業場所（`.worktrees/<branch>`）とローカルのブランチの場所と HEAD を並べた文。無ければ空の文字列。"""
+        where = places.resolve("worktrees", self.root) / branch
+        try:
+            found = [
+                (f"作業場所 {where}", git.Git(where).commit_or_none("HEAD") if (where / ".git").exists() else None),
+                (f"ローカルのブランチ {branch}", git.Git(self.root).commit_or_none(f"refs/heads/{branch}")),
+            ]
+        except git.GitError as exc:
+            raise ra.PortError(f"手元の作業場所とブランチ {branch} を読めない: {exc}") from None
+        return "・".join(f"{what}（HEAD {head}）" for what, head in found if head is not None)
+
     def pushed_head(self, branch: str) -> Optional[str]:
         """書き足しの作業場所（`.worktrees/<branch>`）の HEAD のうち、リモートのブランチに含まれるもの。無ければ None。"""
         where = places.resolve("worktrees", self.root) / branch
@@ -535,6 +547,7 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         delete_branch=real.delete_branch,
         discard_local=real.discard_local,
         pushed_head=real.pushed_head,
+        local_left=real.local_left,
         release_record=real.release_record,
         strategy=real.current_strategy,
         workflow_inputs=real.workflow_inputs,

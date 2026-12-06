@@ -18,6 +18,7 @@ from ndf.progress import plan as table
 from ndf.progress.lane.types import RELEASE_STUCK
 from ndf.progress.plan import RELEASED
 from ndf.progress.plan import release_assemble as ra
+from ndf.progress.plan import release_withdrawn
 from ndf.progress.plan.run_acts import SETTLE_PHASES
 from ndf.progress.plan.run_decide import WATCHED_STATES
 
@@ -317,21 +318,17 @@ def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapp
 
 
 def _close_withdrawn(ready: lane.Request, ports: ra.Ports) -> Optional[dict[str, Any]]:
-    """取り下げた版上げの PR が開いていれば閉じる。ブランチは消さず、リモートに残っていれば `release_leftover` の中身を返す。"""
-    number, branch = ready.body.get("pr"), ready.body.get("branch")
+    """取り下げた版上げの PR が開いていれば閉じる。ブランチと手元は消さず、リモートか手元に残っていれば `release_leftover` の中身を返す。"""
+    number = ready.body.get("pr")
     if number is not None:
         got = ports.pull(int(number))
         if got is not None and got["state"] == ra.PR_OPEN:
             ports.close_pull(int(number))
-    now = ports.branch_head(str(branch)) if branch else None
-    if now is None:
+    left = release_withdrawn.left_in(ready.body, ports)
+    if left is None:
         return None
-    reason = (
-        f"質問を取り下げたので、版上げのブランチ {branch} を消さずに残した。手元の作業場所とローカルのブランチ {branch} も残した。"
-        "耐久ワークフローはこの世代のブランチを自動では消さない。消すときだけ、対象と HEAD を示して利用者の承認を得る"
-    )
     kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
-    return {"kind": ra.RELEASE_LEFTOVER, "ready": ready.key, "current_head": now, "reason": reason, **kept}
+    return {"kind": ra.RELEASE_LEFTOVER, "ready": ready.key, "current_head": left[0], "reason": left[1], **kept}
 
 
 def _unchanged(spec: Mapping[str, Any], ready: lane.Request, opened: store.Store) -> bool:
@@ -357,15 +354,7 @@ def _write_withdrawal(
         if leftover is not None:
             reason = f"取り下げたリリースのブランチが残っている: {leftover['reason']}"
             out["request"] = table.open_request(conn, spec["plan_id"], leftover, reason, ra.ACTOR)
-        # 取り下げた印（`withdrawn`）を付けて閉じ、次の組み立ての片付け（`release_assemble._previous`）の対象から外す
-        closed = model.EventDraft(
-            "request_closed",
-            ra.ACTOR,
-            ready.key,
-            reason="スプリントの PR の HEAD が動いたので質問を取り下げた",
-            payload={"withdrawn": True},
-        )
-        table._append(conn, spec["plan_id"], [closed])
+        table.withdraw_ready(conn, spec["plan_id"], ready.key, "スプリントの PR の HEAD が動いたので質問を取り下げた", ra.ACTOR)
     return out
 
 
