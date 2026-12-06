@@ -238,9 +238,13 @@ def test_update_stops_without_security_when_no_time_is_left(fake, monkeypatch: p
     assert len(f.calls) == 1
 
 
+# `-X ""` までの頭のバイト数が奇数になるよう 6 文字のアカウント名を使う（16 進は 2 文字ずつ増えるため）
+LIMIT_ENV = {"USER": "alicex"}
+
+
 def _payload_for(line_bytes: int) -> str:
-    """改行を除いた `create` の 1 行がちょうど `line_bytes` バイトになる、ASCII の資格情報。"""
-    head = len(f'add-generic-password -a "alice" -s "{SERVICE}" -X ""'.encode())
+    """改行を除いた `create` の 1 行（アカウント名は `LIMIT_ENV`）がちょうど `line_bytes` バイトになる、ASCII の資格情報。"""
+    head = len(f'add-generic-password -a "{LIMIT_ENV["USER"]}" -s "{SERVICE}" -X ""'.encode())
     hex_len = line_bytes - head
     assert hex_len % 2 == 0
     return "x" * (hex_len // 2)
@@ -248,16 +252,16 @@ def _payload_for(line_bytes: int) -> str:
 
 def test_line_at_the_limit_is_passed(fake) -> None:
     payload = _payload_for(keychain.LINE_LIMIT)
-    assert keychain.line_fits(CONF, ENV, payload)
+    assert keychain.line_fits(CONF, LIMIT_ENV, payload)
     f = fake(0)
-    assert keychain.create(CONF, ENV, payload, 10).kind == "ok"
+    assert keychain.create(CONF, LIMIT_ENV, payload, 10).kind == "ok"
     assert len(f.calls[0]["input"].rstrip("\n").encode()) == keychain.LINE_LIMIT
 
 
 def test_line_over_the_limit_is_too_long_without_security(fake) -> None:
     # 16 進は 2 文字ずつ増えるので、上限を 1 バイト越える行はアカウント名を 1 文字長くして作る
     payload = _payload_for(keychain.LINE_LIMIT)
-    longer = {"USER": "alicex"}
+    longer = {"USER": LIMIT_ENV["USER"] + "y"}
     assert not keychain.line_fits(CONF, longer, payload)
     f = fake(0)
     assert keychain.create(CONF, longer, payload, 10).kind == "too_long"
@@ -265,8 +269,9 @@ def test_line_over_the_limit_is_too_long_without_security(fake) -> None:
 
 
 def test_update_line_over_the_limit_is_too_long(fake) -> None:
+    # create で上限ちょうどの値は、update が足す `-U` と Keychain のファイルの分だけ上限を越える
     f = fake((0, ATTRS))
-    assert keychain.update(CONF, ENV, _payload_for(keychain.LINE_LIMIT), 10).kind == "too_long"
+    assert keychain.update(CONF, LIMIT_ENV, _payload_for(keychain.LINE_LIMIT), 10).kind == "too_long"
     assert len(f.calls) == 1
 
 
