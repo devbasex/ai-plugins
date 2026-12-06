@@ -14,7 +14,7 @@ import pytest
 from ndf import cli as top
 from ndf import identity
 from ndf.contracts import causes, limits
-from ndf.domains.relay import accounts, cli, cli_account, hub, markers, pending, registry, signals, switch_decide, wrapper
+from ndf.domains.relay import accounts, cli, cli_account, hub, markers, pending, procinfo, registry, signals, switch_decide, wrapper
 
 
 def test_relay_is_a_subcommand_of_ndf():
@@ -454,7 +454,7 @@ def test_cwd_reads_the_work_dir_as_path_cwd_while_it_exists(tmp_path, monkeypatc
     assert cli._cwd({}) == (tmp_path.resolve(), None)
 
 
-def _run_in_a_vanished_dir(tmp_path, monkeypatch, capsys, recreate=False, proc_readable=True, pwd=None):
+def _run_in_a_vanished_dir(tmp_path, monkeypatch, capsys, recreate=False, proc_readable=True, pwd=None, label=None):
     """作業ディレクトリへ入ってから消し、偽の起動と偽の更新で `ndf relay run` を打つ。返すのは終了コード・標準エラー・呼ばれた手・ラッパーの保存先。"""
     from ndf.domains.relay import claude_args, plugin_update, wrapper
 
@@ -464,8 +464,10 @@ def _run_in_a_vanished_dir(tmp_path, monkeypatch, capsys, recreate=False, proc_r
     gone.rmdir()
     if recreate:
         gone.mkdir()
-    if not proc_readable:
-        monkeypatch.setattr(cli, "PROC_CWD", str(tmp_path / "no-proc"))
+    if not proc_readable:  # OS からパスを得られない（前提 2 が成り立たない Mac）
+        monkeypatch.setattr(procinfo, "cwd_label", lambda: None)
+    elif label is not None:  # OS が返すパス（/proc の無い macOS の psutil）
+        monkeypatch.setattr(procinfo, "cwd_label", lambda: label)
     if pwd is None:
         monkeypatch.delenv("PWD", raising=False)
     else:
@@ -513,6 +515,18 @@ def test_run_in_a_vanished_work_dir_stops_with_one_line_and_exit_code_3(tmp_path
 def test_run_in_a_vanished_work_dir_says_unknown_when_the_path_cannot_be_read(tmp_path, monkeypatch, capsys):
     code, err, called, d, _ = _run_in_a_vanished_dir(tmp_path, monkeypatch, capsys, proc_readable=False)
     _assert_launch_refused(code, err, called, d, "（不明）")
+
+
+def test_5138_run_in_a_vanished_work_dir_shows_the_path_the_os_gives_without_proc(tmp_path, monkeypatch, capsys):
+    # 受け入れ条件 13（#5138）: /proc の無い OS でも、OS から得たパスを停止理由に出し、子を起動しない
+    code, err, called, d, _ = _run_in_a_vanished_dir(tmp_path, monkeypatch, capsys, label="/Users/u/gone", pwd="/elsewhere")
+    _assert_launch_refused(code, err, called, d, "/Users/u/gone")
+
+
+def test_5138_run_in_a_vanished_work_dir_falls_back_to_pwd_when_the_os_gives_no_path(tmp_path, monkeypatch, capsys):
+    # 受け入れ条件 13（#5138）: パスを得られない Mac では PWD を出し、子を起動しない
+    code, err, called, d, _ = _run_in_a_vanished_dir(tmp_path, monkeypatch, capsys, proc_readable=False, pwd="/Users/u/gone")
+    _assert_launch_refused(code, err, called, d, "/Users/u/gone")
 
 
 def test_run_in_a_vanished_work_dir_does_not_launch_in_a_dir_recreated_with_the_same_name(tmp_path, monkeypatch, capsys):
