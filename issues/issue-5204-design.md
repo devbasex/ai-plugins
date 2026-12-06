@@ -71,6 +71,10 @@ flowchart TB
 - 承認ゲートの変更要求で工程に入り直したときのラウンドの区分の名前の進み方（`<工程の id>.g<世代>.r<戻し回数>`）は変えない（受け入れ条件 17）
 - 後方互換は求めない（MVV の Value 4「普及のフェーズに入るまで、後方互換は求めない」）。`--stop-on-hold` と欠けの種類 `held_finding` は残さずに消してよい
 - 修正担当は PR のファイルを直してコミットするだけで、秘密の値・ruleset・本番の設定をその場で変えない（要求仕様の前提 2）
+- レビューの中の確かめは、実環境と利用者のデータに触れない経路だけで行う。この設計で番号の付いた指摘も修正担当へ渡るので、承認より前に、認証・利用者のデータなどを扱うコードの修正と、その関連するテストが走るようになるためである
+  - `ndf cross-review run` が走らせる関連するテストは、今と同じく手元の作業場所で、リポジトリのテストのファイルを実行するだけである。この設計は、走らせるテストの範囲も実行の仕方も変えない
+  - 修正担当は、移行・データの修正・検証のコマンドを実環境や利用者のデータへ向けて打たない（今の指示のとおり、テストも自分では打たない）
+  - 実環境で保護対象（共通原則の C1〜C4・C7 の対象）を操作しないと確かめられない指摘は、レビューの中で確かめない。修正担当は見送りの区分 `gate` で閉じ、承認資料に載せる。人が承認ゲートで、その操作と対象を承認の範囲に含めるかを決める
 - AI は利用者の設定（`.ndf/`）を承認なしに書き換えない（共通原則の C7）。#5198 の `extend` は元の clone の `.ndf/review.json` を PR を通さずに書き換えるので、承認ゲートでも人が見ない
 - H7 の経路の書き換えは #5198 のマージを前提にする。#5198 は利用者がリリースを承認済みで、この設計の実装の前に `main` へ入る（決定 12）
 
@@ -179,7 +183,7 @@ flowchart TB
 | 見送りの区分（`mvv_decide.py`・`review-criteria.json`・`fixer.py`） | 見送りの区分を `needs_decision`・`gate`・`decided`・`filed`・`not_applicable` にする。レビューの保留（承認ゲートを省かない保留）は決定 2 のとおりに数える |
 | 単位のレビューの起動（`launch_scripts.py`）と単位の結果（`units_invoke.py`） | `--stop-on-hold` を外す。単位ごとのレビューの `outputs.gate_findings` を工程の結果へ集める（各項目は判定した PR と head を持つ） |
 | 計画の質問と回答（`progress/plan/__init__.py`・`progress/plan/cli.py`） | `ndf lanes consult` で、指摘 1 件ごとに種類 `review_decision` のリクエストを開く。そのリクエストへの `--by organizer` の回答に、選んだ選択肢を許す |
-| 承認ゲートを省くかの検査（`progress/gate/checks.py`） | リリース承認ゲートの検査に、承認対象に入る（取り込まれずに閉じた単位の PR のものを除く）`outputs.gate_findings` の種類 `tests` の項目と、種類 `harm`・`settled` の未解決の項目が 1 件でもあれば省かない検査を足す（決定 10・決定 11） |
+| 承認ゲートを省くかの検査（`progress/gate/checks.py`） | リリース承認ゲートの検査に、承認対象に入る（取り込まれずに閉じた単位の PR のものを除く）`outputs.gate_findings` の種類 `redline`・`tests` の項目と、種類 `harm`・`settled` の未解決の項目が 1 件でもあれば省かない検査を足す（決定 9・決定 10・決定 11）。省かない理由は種類別の件数だけで、本文と理由は承認資料にだけ載る |
 | 承認資料（`progress/gate/asking.py`） | 欄「承認ゲートで見る指摘」を足し、スプリントの済んだステップの結果の `outputs.gate_findings` を集めて並べる。PR ごとに最後の head と照らして有効な項目（取り込まれた単位の PR の項目を含む）と、今の head では確かめていない項目を本文に並べ、保存先の閲覧範囲を限れないときは件数と参照先だけを載せる |
 | 工程の続け方（`progress/run_failed.py`・`progress/recover.py`。#5198 のマージ後） | `metrics.recovery` から質問の分類（`ask_source`）と `extend` を消し、選択肢を `round`・`reopen`・`cancel` にする。`ndf progress recover` は、呼び出した AI（`--by conductor`・`organizer`）の判断を `--via self`・`lane` で受け、`cancel` はオーガナイザーの回答だけで受ける（決定 11） |
 | 手順書と確定仕様 | 止まったときの判断の順と `ndf cross-review decide`・`ndf lanes consult` の使い方を書き、人へ戻す手順を消す。#5198 の工程の続け方の手順（progress-tracking と development-workflow の `approval-answer.md`）も同じ順へ書き換える |
@@ -345,8 +349,19 @@ critical の指摘を `fix` で直すときの「残り 2 以上」は、判断�
 | `consult` の入力 | `sprint_id`（位置・必須）・`--pr`（整数・必須）・`--round-pool`（文字列・任意）・`--finding`（文字列・必須。`decide` の `--finding` と同じ名前）・`--occurrence`（整数・必須。`decide` の `--occurrence` と同じ発生回）・`--question`（文字列・必須。何を決めてほしいか）・`--choices`（必須。`decide` が返した `outputs.choices` をカンマでつないだもの） |
 | `consult` の出力 | `status: ok`。`outputs.request`（開いたリクエストのキー）。同じ PR・ラウンドの区分・指摘・発生回の開いたリクエストがあれば使い直す。発生回が違えば別のリクエストを開く |
 | `consult` の失敗 | 下の表の条件で `Refused`（終了コード 4）。呼び出したレーンの conductor は「決められない」として、解き方の全体像の規則で選んだ選択（上限の内は `round`、上限に達したら既定の選択）を記録する（決定 8） |
-| `answer` の変更 | 種類 `review_decision` のリクエストへの `--by organizer` は、リクエストの `choices` のどれかを `--result` に受け、`--reason` を判断の理由にする。ほかの種類は今のまま |
+| `answer` の変更 | 種類 `review_decision` のリクエストへの `--by organizer` は、リクエストの `choices` のどれかを `--result` に受け、`--reason` を判断の理由にする。ほかの種類は今のまま。`review_decision` の回答は承認の記録を書かない（下の「レビューの判断を承認の記録から切り離す」） |
 | レーンへ戻る形 | 回答は今の回答の返送（`answered_row` が引くレーンの作業）でレーンへ届く。レーンの conductor は、リクエストの `pr`・`round_pool`・`finding`・`occurrence` と、回答の `result`・`reason` から `ndf cross-review decide --by organizer` を打つ。前の発生回への回答を打ち直しても、`decide` は新しい発生回へ当てない（「判断の打ち直しと当てた後の判断」） |
+
+#### レビューの判断を承認の記録から切り離す
+
+`review_decision` のリクエストへのオーガナイザーの回答から、人の名前で承認の記録（`ndf answer --by human` か `ndf release-steps answer`）を書く経路を作らない。今の `ndf lanes answer` は、回答が `returned` 以外なら、リクエストの本文の `source`（質問の分類）が承認ゲートの接頭辞かを `gate_question` で調べ、当たれば `_evidence_argv` が `ndf answer --by human` を組んで打つ。`review_decision` に承認ゲートの分類が混ざると、オーガナイザーの回答が人の承認として記録されてしまう。そこで、種類と選択肢をリクエストを開く側で決め、回答の側でも種類で経路を分ける。
+
+| 場所 | 決まり |
+| --- | --- |
+| `consult` の本文 | 種類 `review_decision` を `consult` が書き、呼び出し側から受けない。本文に `source` を持たせない |
+| `consult` の `--choices` | 指摘の形は `fix`・`skip`・`round`・`gate`、工程の続け方の形は `round`・`reopen:<戻し先>`・`cancel` の中の値だけを受ける。外の値・重複・空の並びは `invalid`（終了コード 2）で断り、計画へ書かない |
+| `answer` の受け付け | `review_decision` のリクエストへの回答は、承認ゲートの引数（`--gate` と、承認の材料の引数 `merge_approval.seen_argv` の値）を 1 つでも持てば `Refused` で断る。種類が `review_decision` で本文に `source` を持つリクエスト（`consult` の外で書かれたもの）への回答も、選択肢によらず断る |
+| `answer` の記録 | `_evidence_argv` は、本文の種類が `review_decision` なら `gate_question` を調べる前に「打つコマンドは無い」を返す。そのため `review_decision` の回答から `ndf answer` も `ndf release-steps answer` も打たない |
 
 `consult` が受けるのは、次の 2 つがそろったときだけである。
 
@@ -576,7 +591,7 @@ sequenceDiagram
 ### 決定 7: オーガナイザーの判断をレーンへ届けるため、`review_decision` のリクエストにだけ選んだ選択肢の回答を許す
 
 - **質問**: `ndf lanes answer --by organizer` で記録できる回答を、どの範囲まで広げるか
-- **選んだ案**: 種類 `review_decision` のリクエストに限り、問いの選択肢のどれかを `--result` に受ける。ほかの種類は `returned` だけのまま（承認は `--by human` だけ）
+- **選んだ案**: 種類 `review_decision` のリクエストに限り、問いの選択肢のどれかを `--result` に受ける。ほかの種類は `returned` だけのまま（承認は `--by human` だけ）。`review_decision` の回答は承認の記録を書く経路（`_evidence_argv`）に入れず、承認ゲートの分類や引数との混在を断る（「レビューの判断を承認の記録から切り離す」）
 - 採らなかった案: `--by organizer` にすべての回答を許す（承認ゲートとレッドラインの質問の回答まで AI が記録できるようになる）
 - **代償**: 回答の検査が、リクエストの種類で分岐する
 - 根拠: Value 1「任せても「必ず人の承認が要る操作」は人の手に残る」（MVV バージョン 11）
@@ -623,7 +638,9 @@ sequenceDiagram
   - `warnings` と `decisions` に、テストのコマンドと理由を載せる
   - `outputs.gate_findings` に種類 `tests` の項目として、失敗したテストの名前・コマンド・理由を載せ、承認する人が承認資料で見る
   - MVV の記録に、見送りの区分 `gate` の行（名前 `tests`）を書く。レビューの保留になるので、設計承認ゲートは MVV 判定で省かれない（決定 2）
-  - ただし、単位の実装のレビューは設計承認の後に走るので、そこで書いた保留は設計承認ゲートの判定に使われない。また、リリース承認ゲートを省くかの判定（`progress/gate/checks.py` の `may_skip`）はレビューの保留を読まない（読むようにする変更は #4105 の範囲）。そこで、リリース承認ゲートの検査（`CHECKS_BY_GATE` の `release`）に 1 つ足す。スプリントの済んだステップの結果の `outputs.gate_findings` のうち、決定 9 の規則で有効な項目と今の head では確かめていない項目のうち、種類 `tests`・`harm`（未解決のもの。直った記録は数えない）・`unreadable`（単位の記録を読めなかった。決定 9）・`settled`（判断の残らないまま `review_settled` で終えた。決定 11。後の起動で欠けが解けて閉じた記録は数えない）のものを数え、1 件でもあればリリース承認ゲートを省かない。省かない理由には、テストの名前と見送った理由（`unreadable` は単位の名前と読めなかった理由）を載せる
+  - ただし、単位の実装のレビューは設計承認の後に走るので、そこで書いた保留は設計承認ゲートの判定に使われない。また、リリース承認ゲートを省くかの判定（`progress/gate/checks.py` の `may_skip`）はレビューの保留を読まない（読むようにする変更は #4105 の範囲）。そこで、リリース承認ゲートの検査（`CHECKS_BY_GATE` の `release`）に 1 つ足す。スプリントの済んだステップの結果の `outputs.gate_findings` のうち、決定 9 の規則で有効な項目と今の head では確かめていない項目のうち、種類 `redline`（番号の付いた指摘。決定 9）・`tests`・`harm`（未解決のもの。直った記録は数えない）・`unreadable`（単位の記録を読めなかった。決定 9）・`settled`（判断の残らないまま `review_settled` で終えた。決定 11。後の起動で欠けが解けて閉じた記録は数えない）のものを数え、1 件でもあればリリース承認ゲートを省かない
+  - `redline` を数えるのは、設計承認の後の実装で単位の PR に足された認証・認可の変更（共通原則の C2）などを、リリース承認ゲートで必ず人が承認するためである。単位の PR の番号付きの指摘は設計承認ゲートの判定に使われないので、リリース承認ゲートを省けるようにする変更（#4105）が入った後も、この検査が人の承認を残す
+  - 省かない理由には、種類別の件数だけを載せる。省かない理由は PR のコメントにそのまま載り、承認資料と違って閲覧範囲を限れない。テストの名前・見送った理由・読めなかった理由には非公開の環境や利用者のデータの情報が入りうるので、閲覧範囲で載せ方を変える承認資料の欄「承認ゲートで見る指摘」だけに載せる
   - 理由には、次のどれに当たるかを書く（手順書で決める）。必須の CI が同じテストを実行する・差分と関係の無い既知の失敗（ベースのブランチでも落ちる）・どちらでもない（CI が無い、または CI がそのテストを実行しない）
   - 必須の CI が同じテストを実行するリポジトリでは、マージは今までどおり CI の結果で決まる。そうでないリポジトリでは、確かめていないことが承認資料に残り、承認する人が見る
 - 採らなかった案: テストの失敗に `gate` を許す（`skip` でも承認資料に載るので、選択肢を 2 つに分ける意味が無い）
@@ -742,9 +759,10 @@ sequenceDiagram
 | I3 | 前の発生回への回答の打ち直しは、未解決へ戻った後の新しい発生回に当たらない（当てた発生回なら `ok` で追記せず、そうでなければ `invalid`） | 発生回を見ずに最新の判断を当てると落ちる |
 | 18 | 判断の記録が無い状態で収束・責了した結果が、今と同じ要約・欠け・判断を返す | 判断の記録が空のときにも `DECIDED` を当てると落ちる |
 | 19 | 承認ゲートの質問（質問の分類が承認ゲートの接頭辞のレーンの質問）を `ndf lanes question` で開くと、種類は `lane_question` のまま、オーガナイザーが利用者へ中継するリクエストの並びに入る。そのリクエストへの `--by organizer` の回答は、今までどおり `returned` 以外を断る | 承認ゲートの質問を `review_decision` と同じに扱い、中継の並びから外すと落ちる |
+| 決定 7 | `review_decision` のリクエストへの `--by organizer` の回答（`gate` などの選択肢）では、`ndf answer` も `ndf release-steps answer` も打たれない（`_sub_result` が呼ばれない）。`--gate` か承認の材料の引数を添えた回答と、本文に `source` を持つ `review_decision` への回答は `Refused` で、何も記録しない。`consult` は選択肢の語の外の `--choices` を `invalid` で断る | `review_decision` の回答を `gate_question` の判定に通す・承認ゲートの引数を受ける・呼び出し側の選択肢をそのまま保存すると落ちる |
 | 決定 8 | `consult` が、断る条件の表のそれぞれ（スプリントの作業に当たらない・スプリントの作業が `pending`・`completed`・`cancelled`・計画が `paused`・`pending`・`completed`・`cancelled`）で `Refused` を返し、計画へ書かない。スプリントの作業と計画がどちらも `running` なら開く | 状態を見ずにスプリントの作業の有無だけで開くと落ちる |
 | 決定 1・`decide` の組の表 | 番号の付いた指摘への `skip` は見送りの区分 `gate` で閉じ、`outputs.gate_findings` に載る | 番号の付いた指摘の `skip` を `decided` にすると落ちる |
-| 決定 10（リリース承認ゲート） | 取り込まれた単位の PR の結果に、有効な種類 `tests` の項目が 1 件あると、MVV 判定が従うと出ても `may_skip` はリリース承認ゲートを省かず、理由にテストの名前と見送った理由が載る。取り込まれずに閉じた単位の PR の項目（古い判定）なら省く判定を変えない。今の head では確かめていない `tests` の項目は省かない理由に入る | `release` の検査を足さない・無効な項目でも省かないと落ちる |
+| 決定 10（リリース承認ゲート） | 取り込まれた単位の PR の結果に、有効な種類 `tests` か `redline`（C2 の番号の付いた指摘など）の項目が 1 件あると、MVV 判定が従うと出ても `may_skip` はリリース承認ゲートを省かず、理由に種類別の件数だけが載る（テストの名前・見送った理由は載らない）。取り込まれずに閉じた単位の PR の項目（古い判定）なら省く判定を変えない。今の head では確かめていない `tests` の項目は省かない理由に入る | `release` の検査を足さない・無効な項目でも省かないと落ちる |
 | 決定 10 | テストの失敗だけが残る結果で `tests` に `skip` を記録して打ち直すと `ok` になり、テストの状態は `failed` のまま、`warnings` にテストのコマンドと理由が載り、`outputs.gate_findings` に種類 `tests` でテストの名前と理由が載り、MVV の記録に保留の行が書かれる。判断していない指摘の欠けも残る結果では、`tests` だけが閉じ、結果は残る欠けで止まる | `warnings`・承認資料の項目・保留の行を落とす・テストを通ったと書く・`skip` で全体を `ok` にすると落ちる |
 | 20・決定 11 | #5198 の延長枠切れの停止の記録（設計 PR のドキュメントレビュー・未解決の指摘が残る）から組んだ `metrics.recovery` が、`ask_source` を持たず、`choices` の 1 番目が `round`、`extend` を含まない。`round` の `command` が `ndf progress retry`。`required` を読めない停止でも `choices` が空にならない。工程が出す停止の記録（`ndf progress show` の `gaps` と `metrics.recovery.review`）だけから `decide` の `--finding`・`--occurrence`・`--round-pool` を組んで打つと受け付けられ、`retry` → `next` でレビューが再開する。`undecided_finding` か `harm_unfixed` が残る停止では `sign_off` が偽 | `ask_source` を残す・`extend` を残す・`round` を推奨にしない・停止の事象で `occurrence` を落とす・`round_pool` を載せない・新しい欠けを数えないと落ちる |
 | 21・決定 11 | `consult` の工程の続け方の形（`--stage`・`--stop`）が `review_decision` のリクエストを `target: recovery` で開き、利用者へ中継する並びに入らない。`--by organizer` の `reopen:<戻し先>`・`cancel` の回答を受け、選択肢の外を断る。指摘の形の引数と同時に渡すと断る。レビューまで戻る停止とレビューまで戻らない停止のそれぞれで、手順書が組む `--choices` が停止の `metrics.recovery.choices` と同じで、戻らない停止への `round` の回答は断る | 工程の続け方の質問を中継の並びに入れる・指摘の形と混ぜて受ける・戻らない停止で `round` を示すと落ちる |

@@ -544,7 +544,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `gate_findings` | 番号の付いた指摘の `skip` が `kind: redline` で番号と本文つき（決定 1）。`record_tests_skip` が書いた行 `tests`（見送りの区分 `gate`）が `kind: tests` になる。`record_settled` が書いた行 `settled` が `kind: settled` になり、残った欠けの名前と理由が `text` に載り、`head` が None で、`resolved` が偽 | 後の起動で `fixed` になった行 `settled` は `kind: settled` で `resolved` が真。`needs_decision` の見送りは載らない。番号の付いた直した指摘も載る。ラウンド 1 で判定し、ラウンド 2 で確かめ直さなかった行の `head` はラウンド 1 の head のまま（ラウンド 2 の head にならない）。`judged_head` の無い行は `head` が None | — |
-| `record_tests_skip` から承認ゲートの検査まで | `tests` の `skip` を `record_tests_skip` で当てた行から `gate_findings` を組み、`asking.valid_findings`・`stage_inputs` を経て `check_gate_findings` が省かない理由（テストの名前と見送った理由）を返す | — | — |
+| `record_tests_skip` から承認ゲートの検査まで | `tests` の `skip` を `record_tests_skip` で当てた行から `gate_findings` を組み、`asking.valid_findings`・`stage_inputs` を経て `check_gate_findings` が省かない理由（種類別の件数。テストの名前と見送った理由は承認資料の欄にだけ載る）を返す | — | — |
 | `_finding_rows` | 判断で閉じた行に決めた者・理由・日時（I7） | — | 番号の列を落とすと落ちる |
 
 ## 見送りの区分（`mvv_decide.py`・`review-criteria.json`・`fixer.py`・`plan_runs.py`）
@@ -563,7 +563,7 @@ plugins/ndf/
 | `DEFER_NEEDS_DECISION`・`DEFER_GATE`・`DEFER_DECIDED` | 定数 | `domains/records/mvv_decide.py` | `"needs_decision"`・`"gate"`・`"decided"`（`DEFER_NEEDS_USER` を消す） |
 | `DEFERS` | 定数 | 同上 | 5 つの見送りの区分 |
 | `_SETTLED_DEFERS` | 定数 | 同上 | `filed`・`not_applicable`・`decided` |
-| `defer` の文 | データ | `plugins/ndf/contracts/data/review-criteria.json` | 5 つの見送りの区分の意味。`needs_decision` は「呼び出した AI の判断が要る」、`gate` は「承認ゲートで人が見るものに当たる」 |
+| `defer` の文 | データ | `plugins/ndf/contracts/data/review-criteria.json` | 5 つの見送りの区分の意味。`needs_decision` は「呼び出した AI の判断が要る」、`gate` は「承認ゲートで人が見るものに当たる（実環境や利用者のデータを操作しないと確かめられない指摘を含む）」。修正担当への指示に、移行・データの修正・検証のコマンドを実環境や利用者のデータへ向けて打たないことを足す（設計文書の「文脈と制約」） |
 | `CHANGE_REQUEST` | 定数 | `progress/plan_runs.py` | 反映できないときは見送りの区分 `gate` の見送りにする文 |
 | `defer` の値の並び | スキーマ | `plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json` | 5 つの見送りの区分 |
 
@@ -654,12 +654,13 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `consult_request` | `progress/plan/__init__.py` | 新設 | `(conn: sa.Connection, sprint_id: str, consult: Consult) -> tuple[str, bool]` | 断る条件を確かめ、種類 `review_decision` のリクエストを開くか、同じ組の開いたリクエストを使い直す |
-| `answerable_request` | 同上 | 変更 | `(view: lane.PlanView, key: str, answer: RequestAnswer) -> lane.Request` | 種類 `review_decision` への `--by organizer` は、本文の `choices` のどれかを受ける。ほかの種類は今のまま |
+| `answerable_request` | 同上 | 変更 | `(view: lane.PlanView, key: str, answer: RequestAnswer) -> lane.Request` | 種類 `review_decision` への `--by organizer` は、本文の `choices` のどれかを受ける。本文に `source` を持つ `review_decision` は断る。ほかの種類は今のまま |
+| `_evidence_argv` | `progress/plan/cli.py`（実装計画のプレリファクタリングの後は `cli_requests.py`） | 変更 | 今のまま | 本文の種類が `review_decision` なら、`gate_question` を調べる前に None を返す（承認の記録のコマンドを組まない）。`--gate` か `merge_approval.seen_argv` の値があれば `Refused` |
 | `_cmd_consult` | `progress/plan/cli.py` | 新設 | `(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]` | 引数を `Consult` にして `consult_request` を呼び、`outputs.request` を返す |
 | `_consult_parser` | 同上 | 新設 | `(sub: Any) -> None` | `consult` の引数（設計文書の `consult` の入力の表）を定義する |
 | `parser`・`COMMANDS` | 同上 | 変更 | 今のまま | `consult` を登録する |
 
-`Consult` は `dataclass(frozen=True)` で、`pr: int`・`round_pool: str`・`finding: str`・`occurrence: int`・`question: str`・`choices: tuple[str, ...]` を持つ。#5198 のマージ後は、工程の続け方の形のために `target: str`（`finding`・`recovery`）・`stage: Optional[str]`・`stop: Optional[int]` を足し、`target` が `recovery` のときは `pr`・`finding`・`occurrence` を持たない（`pr` と `occurrence` は 0、`finding` は空）。`_cmd_consult` は `--stage`・`--stop` と `--pr`・`--finding`・`--occurrence` のどちらか一方の組だけを受け、両方か片方の欠けた組は `invalid`（終了コード 2）で断る。工程の続け方の形で使い直すのは、同じスプリント・工程・停止の開いたリクエストである。リクエストの本文は `kind: "review_decision"`・`lane`・`sprint_state`（スプリントの ID。`answered_row` が回答を載せる作業を引く）と `Consult` の欄である。
+`Consult` は `dataclass(frozen=True)` で、`pr: int`・`round_pool: str`・`finding: str`・`occurrence: int`・`question: str`・`choices: tuple[str, ...]` を持つ。#5198 のマージ後は、工程の続け方の形のために `target: str`（`finding`・`recovery`）・`stage: Optional[str]`・`stop: Optional[int]` を足し、`target` が `recovery` のときは `pr`・`finding`・`occurrence` を持たない（`pr` と `occurrence` は 0、`finding` は空）。`_cmd_consult` は `--stage`・`--stop` と `--pr`・`--finding`・`--occurrence` のどちらか一方の組だけを受け、両方か片方の欠けた組は `invalid`（終了コード 2）で断る。工程の続け方の形で使い直すのは、同じスプリント・工程・停止の開いたリクエストである。リクエストの本文は `kind: "review_decision"`・`lane`・`sprint_state`（スプリントの ID。`answered_row` が回答を載せる作業を引く）と `Consult` の欄である。`kind` は `consult_request` が書き、`source`（質問の分類）は持たせない。`choices` は、`target` が `finding` なら `fix`・`skip`・`round`・`gate`、`recovery` なら `round`・`reopen:<戻し先>`・`cancel` の語だけを受け、外の値・重複・空の並びは `_cmd_consult` が `invalid`（終了コード 2）で断る（設計文書の「レビューの判断を承認の記録から切り離す」）。
 
 - `consult_request`
   - 事後条件: 開いたときは計画に `request_opened` が 1 件ある。使い直したときは何も書かない
@@ -675,7 +676,10 @@ plugins/ndf/
 | `consult_request` | 同じ PR・ラウンドの区分・指摘・発生回の開いたリクエストがある | そのキーを返す（新しく開かない） |
 | `answerable_request` | 種類 `review_decision`・`--by organizer`・`result` が `choices` にある | 受ける |
 | `answerable_request` | 種類 `review_decision`・`--by organizer`・`result` が `choices` に無い | `Refused` |
+| `answerable_request` | 種類 `review_decision` で、本文に `source` がある | `Refused`（選択肢によらない） |
 | `answerable_request` | ほかの種類・`--by organizer` | 今のまま（`returned` だけ） |
+| `_evidence_argv` | 種類 `review_decision` で、`--gate` も承認の材料の引数も無い | None（`ndf answer`・`ndf release-steps answer` を打たない） |
+| `_evidence_argv` | 種類 `review_decision` で、`--gate` か承認の材料の引数がある | `Refused`（何も記録しない） |
 
 `review_decision` は、レーンを持ち越すリクエストの並び（`progress/plan/run.py` の `ASKING_KINDS`）にも、利用者へ問う質問の種類にも入れない。この変更で、オーガナイザーの手順書に、この種類を利用者へ中継せずに回答すると書く（「手順書と確定仕様」の表）。
 
@@ -698,32 +702,34 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `consult_request` | スプリントの作業と計画が `running` なら開く | 同じ組なら使い直す。発生回が違えば別に開く | 断る条件の表のそれぞれで `Refused`、計画へ書かない（決定 8） |
-| `answerable_request` | `review_decision` へ選択肢と理由を記録でき、回答がレーンの作業へ返る（受け入れ条件 10） | — | 承認ゲートの質問（`lane_question`）への `--by organizer` は `returned` 以外を断る（受け入れ条件 19） |
+| `answerable_request` | `review_decision` へ選択肢と理由を記録でき、回答がレーンの作業へ返る（受け入れ条件 10） | — | 承認ゲートの質問（`lane_question`）への `--by organizer` は `returned` 以外を断る（受け入れ条件 19）。本文に `source` を持つ `review_decision` への回答を断る |
+| `_evidence_argv` | `review_decision` への `gate` の回答で None を返し、`_sub_result` が呼ばれない（承認の記録が書かれない） | — | `--gate` か承認の材料の引数を添えると `Refused` |
+| `_cmd_consult` | 指摘の形・工程の続け方の形の語だけの `--choices` を保存する | — | 語の外・重複・空の `--choices` を `invalid` で断り、計画へ書かない |
 
 ## 承認ゲートを省くかの検査（`progress/gate/checks.py`）
 
-満たす決定: 決定 10、受け入れ条件 3
+満たす決定: 決定 9・決定 10、受け入れ条件 3
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `MvvFacts` | `progress/gate/checks.py` | 変更 | 欄 `gate_findings: tuple[str, ...] = ()` を足す | 承認対象に入る種類 `tests`・`harm`（`resolved` が偽のもの）・`unreadable`・`settled`（`resolved` が偽のもの）の項目（有効な項目と、今の head では確かめていない項目）を、省かない理由の文として持つ。直った実害の記録と、欠けが解けて閉じた行 `settled` は数えない |
-| `check_gate_findings` | 同上 | 新設 | `(f: MvvFacts) -> Optional[str]` | 項目が 1 件でもあれば、件数とテストの名前・見送った理由を含む文を返す |
+| `MvvFacts` | `progress/gate/checks.py` | 変更 | 欄 `gate_findings: tuple[str, ...] = ()` を足す | 承認対象に入る種類 `redline`・`tests`・`harm`（`resolved` が偽のもの）・`unreadable`・`settled`（`resolved` が偽のもの）の項目（有効な項目と、今の head では確かめていない項目）の種類を、1 件に 1 つずつ持つ。テストの名前・見送りの理由・読めなかった理由などの本文は持たない。直った実害の記録と、欠けが解けて閉じた行 `settled` は数えない |
+| `check_gate_findings` | 同上 | 新設 | `(f: MvvFacts) -> Optional[str]` | 項目が 1 件でもあれば、種類別の件数と、内容は承認資料の欄「承認ゲートで見る指摘」にあることだけを述べる固定の文を返す（今の `check_review_holds` と同じ形）。テストの名前・見送りの理由・読めなかった理由は文に入れない |
 | `CHECKS_BY_GATE` | 同上 | 変更 | 定数 | `release` にだけ `check_gate_findings` を足す |
 
 今のコードでは、`may_skip` を呼ぶのは MVV 判定のステップ（`domains/records/mvv_gate.py` の `_skip_decision`）で、`MvvFacts` もそこで組む。判定のステップは工程の入力（`inputs`）だけを受け、工程の記録を読まない。そこでこの詳細設計では、有効な項目を工程の側で数えて入力に載せる。
 
-1. 工程の入力を組む `progress/stage_inputs.py` が、リリース承認ゲートの判定のステップの入力に `gate_findings` を足す。中身は、`asking.sprint_gate_findings` と `asking.valid_findings` で分けた項目のうち、有効な項目と今の head では確かめていない項目の、種類 `tests`・`harm`（`resolved` が偽のもの。直った記録は承認資料と履歴に残すが数えない）・`unreadable`・`settled`（判断の残らないまま `review_settled` で終えた欠けで、`resolved` が偽のもの。後の起動で欠けが解けて閉じた記録は承認資料と履歴に残すが数えない）のものを、テストの名前と見送った理由（`unreadable` は単位の名前と読めなかった理由）の文にした並びである。今の head で確かめていない見送りと、記録を読めなかった単位は、確かめた見送りよりも人が見る必要が高いので、数から外さない。今の `NO_SKIP` と同じ経路である
+1. 工程の入力を組む `progress/stage_inputs.py` が、リリース承認ゲートの判定のステップの入力に `gate_findings` を足す。中身は、`asking.sprint_gate_findings` と `asking.valid_findings` で分けた項目のうち、有効な項目と今の head では確かめていない項目の、種類 `tests`・`harm`（`resolved` が偽のもの。直った記録は承認資料と履歴に残すが数えない）・`unreadable`・`settled`（判断の残らないまま `review_settled` で終えた欠けで、`resolved` が偽のもの。後の起動で欠けが解けて閉じた記録は承認資料と履歴に残すが数えない）のものの種類の並びである。種類 `redline` は、番号の付いた指摘（承認対象の PR と、取り込まれた単位の PR の両方。設計承認の後の実装で単位の PR に足された認証・認可の変更（共通原則の C2）などを含む）である。本文と理由は並びに入れない。`mvv_gate` は省かない理由 `why` をそのまま PR のコメントに載せるが、PR のコメントは承認資料と違って閲覧範囲を限れない（`private` の判定を通らない）ためである。本文と理由は、閲覧範囲で載せ方を変える承認資料の欄だけで読める。今の head で確かめていない見送りと、記録を読めなかった単位は、確かめた見送りよりも人が見る必要が高いので、数から外さない。今の `NO_SKIP` と同じ経路である
 2. `mvv_gate.py` が入力の `gate_findings` を `MvvFacts.gate_findings` に入れてから `may_skip` を呼ぶ
 
-今のリリース承認ゲートは、MVV 判定では省かれない（`progress/model.py` の `MVV_SKIP_GATES` は `design` だけで、`mvv_gate._skip_decision` が理由 `RELEASE_KEPT` を足す）。この変更の後も省かない判定は変わらない。`check_gate_findings` の文は省かない理由の並びに載る。この文が省く判定を止めるのは、リリース承認ゲートを省けるようにする別の課題（#4105。この変更の範囲の外）が入った後である。
+今のリリース承認ゲートは、MVV 判定では省かれない（`progress/model.py` の `MVV_SKIP_GATES` は `design` だけで、`mvv_gate._skip_decision` が理由 `RELEASE_KEPT` を足す）。この変更の後も省かない判定は変わらない。`check_gate_findings` の文は省かない理由の並びに載る。この文が省く判定を止めるのは、リリース承認ゲートを省けるようにする別の課題（#4105。この変更の範囲の外）が入った後である。そのときも、有効な `redline` の項目が 1 件でもあれば `may_skip` が偽になるので、番号の付いた指摘のある変更は人のリリース承認を経ずに配布されない。
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check_gate_findings` | 直った実害の記録（`resolved` が真）と閉じた行 `settled`（`resolved` が真）だけなら None。前の工程の結果に `resolved` が偽の `settled` があっても、後の工程の結果に同じ PR・id の `resolved` が真の項目があれば None。有効な `tests` が 1 件あれば、MVV 判定の結果が「従う」でも `may_skip(facts, verdict, "release")` が偽で、理由にテストの名前と理由が載る | 項目が空なら None（取り込まれずに止まった単位の古い判定は工程の側で除いてある）。今の head では確かめていない `tests` の項目は省かない理由に入る | — |
+| `check_gate_findings` | 直った実害の記録（`resolved` が真）と閉じた行 `settled`（`resolved` が真）だけなら None。前の工程の結果に `resolved` が偽の `settled` があっても、後の工程の結果に同じ PR・id の `resolved` が真の項目があれば None。有効な `tests` が 1 件あれば、MVV 判定の結果が「従う」でも `may_skip(facts, verdict, "release")` が偽で、理由に種類別の件数が載る。取り込まれた単位の PR の有効な `redline`（C2 など）が 1 件あれば、`release` を省ける設定（`MVV_SKIP_GATES` に `release` を足した状態）でも `may_skip` が偽になる | 項目が空なら None（取り込まれずに止まった単位の古い判定は工程の側で除いてある）。今の head では確かめていない `tests` の項目は省かない理由に入る | 返す文に、テストの名前・見送りの理由・読めなかった理由の文字列が入らない（項目の本文に秘密に見える値を入れても、理由の文に出ない） |
 
 ## 実害が残るときの承認の断り（`progress/gate/answering.py`）
 
