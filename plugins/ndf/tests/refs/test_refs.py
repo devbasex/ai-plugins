@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from ndf.contracts import causes
+from ndf.contracts import causes, internal
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
 from ndf.core import refs
 from ndf.core.plan.queue_decide import Outcome
@@ -250,7 +250,7 @@ def test_the_key_a_plan_wrote_before_the_rename_reads_the_product_version(tmp_pa
 
 
 def test_version_does_not_read_a_stored_result_of_a_newer_version(tmp_path: Path) -> None:
-    write_result(tmp_path / "rel", OK, {"product_version": "1.2.3"}, version=2)
+    write_result(tmp_path / "rel", OK, {"product_version": "1.2.3"}, version=internal.version() + 1)
     src = refs.RepoSources(failing_hub(500))
     got = refs.resolve([refs.Ref("v", refs.VERSION, "rel")], refs.Context((), (), tmp_path), src)
     assert got.values == {} and got.unresolved["v"].cause == "precondition"

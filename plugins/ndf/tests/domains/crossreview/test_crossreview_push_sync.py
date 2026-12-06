@@ -64,10 +64,7 @@ def test_issue_2440_conflicting_push_is_undone_and_reported_as_diverged(
 
 
 class _Script:
-    """git の起動を順の回答で返す差し替え。
-
-    リモート名を読む `git worktree list` は順に数えず、設定の無いメインディレクトリで回答する（既定のリモート名になる）。
-    """
+    """git の起動を順の回答で返す差し替え。"""
 
     def __init__(self, answers: list[tuple[str, git.Completed]]):
         self.answers = answers
@@ -75,8 +72,6 @@ class _Script:
 
     def __call__(self, args: list[str], cwd):
         self.calls.append(args)
-        if args[:2] == ["worktree", "list"]:
-            return _ok(f"worktree {_NO_NDF_SETTINGS}\0HEAD {SHA}\0branch refs/heads/main\0\0")
         want, done = self.answers.pop(0)
         assert args[0] == want, (args, want)
         return done
@@ -86,7 +81,15 @@ def _ok(out: str = "") -> git.Completed:
     return git.Completed(0, out, "")
 
 
-def test_issue_2440_push_rejected_again_after_taking_in_stops_with_rejected_twice() -> None:
+@pytest.fixture
+def main_dirs(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """リモート名を読むときのメインディレクトリを、設定の無いディレクトリにする（既定のリモート名になる）。求めた回数を返す。"""
+    asked: list[Path] = []
+    monkeypatch.setattr(git, "main_worktree_of", lambda cwd: asked.append(cwd) or Path(_NO_NDF_SETTINGS))
+    return asked
+
+
+def test_issue_2440_push_rejected_again_after_taking_in_stops_with_rejected_twice(main_dirs: list[Path]) -> None:
     """#2440: マージの間にさらに別の push が入れば、再試行は 1 回だけで rejected_twice を返す。"""
     rejected = git.Completed(1, "", " ! [rejected]        HEAD -> feat/x (fetch first)")
     script = _Script(
@@ -103,11 +106,11 @@ def test_issue_2440_push_rejected_again_after_taking_in_stops_with_rejected_twic
     got = push.push_fix(git.Git(Path("."), script), BRANCH, None)
     assert (got.ok, got.rebased, got.reason) == (False, True, push.REJECTED_TWICE)
     assert script.answers == []
-    assert sum(c[:2] == ["worktree", "list"] for c in script.calls) == 1  # リモート名はエントリポイントで 1 回だけ求める
+    assert len(main_dirs) == 1  # リモート名はエントリポイントで 1 回だけ求める
     assert not any("--force" in c or "-f" in c for c in script.calls)
 
 
-def test_push_refused_by_a_hook_is_not_taken_in() -> None:
+def test_push_refused_by_a_hook_is_not_taken_in(main_dirs: list[Path]) -> None:
     script = _Script([("rev-parse", _ok(SHA)), ("push", git.Completed(1, "", "pre-push hook declined"))])
     with pytest.raises(git.GitError, match="pre-push"):
         push.push_fix(git.Git(Path("."), script), BRANCH, None)

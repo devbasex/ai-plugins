@@ -24,12 +24,17 @@ def _row(fid: str, text: str, round_no: int, outcome: str = fin.UNRESOLVED, reas
     }
 
 
+def _told(text: str = "A", **other) -> dict:
+    return {"text": text, "severity": "major", "impact": IMPACT, "by": "codex", **other}
+
+
 def _plain(rows) -> list[dict]:
     """行から発生の値（乱数）と直した時刻を外す。新しい行と再発の行は 12 字の発生の値を持ち、修正担当が直したと返した行は
     直した時刻を持つ。"""
     out = []
     for row in rows:
         row = dict(row)
+        row.pop(journal_mod.RAISERS, None)  # 挙げた席は test_crossreview_experiment が確かめる
         occurrence = row.pop(journal_mod.OCCURRENCE, None)
         assert occurrence is None or len(occurrence) == 12
         fixed_at = row.pop(REVIEW_FIXED_AT, None)
@@ -100,7 +105,7 @@ def test_apply_fix_takes_decided_outcomes_and_ignores_unknown_ids() -> None:
             "round": 2,
             "outcome": fin.SKIPPED,
             "reason": "後で",
-            "by": "rebuild",
+            "by": "handed",
             "defer": "filed",
         },
     ]
@@ -214,6 +219,26 @@ def test_issue_4014_fixed_finding_coming_back_without_impact_stays_major_with_th
     assert [f["id"] for f in open_] == ["r1-1"]
 
 
+def test_issue_4363_fixed_finding_coming_back_takes_the_impact_of_this_time() -> None:
+    """直した指摘が戻ると、本文は行のまま、1 文と位置は今回のものになり、内容が行と同じなら判定役へ渡る。"""
+    journal = drive.FindingJournal()
+    journal.enter(1, [_told(path="x.py", line=3)])
+    journal.rows["r1-1"]["outcome"] = fin.FIXED
+    journal.enter(2, [_told(impact="別の経路で保存が止まる", path="y.py", line=5, by="kiro")])
+    row = journal.rows["r1-1"]
+    assert (row["text"], row["impact"], row["path"], row["line"]) == ("A", "別の経路で保存が止まる", "y.py", 5)
+    assert journal.fresh == ["r1-1"]
+
+
+def test_issue_4363_finding_coming_back_without_impact_stays_major_and_is_not_asked() -> None:
+    """今回の 1 文が無いまま戻った指摘は重さを保ち、前の経路の 1 文で下げられないように判定役へ渡さない。"""
+    journal = drive.FindingJournal()
+    journal.enter(1, [{"text": "A", "severity": "major", "impact": IMPACT, "path": "x.py", "line": 3, "by": "codex"}])
+    journal.rows["r1-1"]["outcome"] = fin.FIXED
+    journal.enter(2, [{"text": "A", "severity": "major", "path": "y.py", "line": 5, "by": "kiro"}])
+    assert journal.rows["r1-1"]["severity"] == "major" and journal.fresh == []
+
+
 def test_issue_4014_carried_rows_are_not_rated_again() -> None:
     """#4014: 引き継いだ行は付け直さず、raised_severity を持たない。重要度の無い行は今のまま収束の妨げになり、
     相手役から出し直されても raised_severity を足さない。"""
@@ -225,6 +250,62 @@ def test_issue_4014_carried_rows_are_not_rated_again() -> None:
     journal.enter(1, [{"text": "A", "severity": "major", "by": "codex"}])
     assert "raised_severity" not in row and "severity" not in row
     assert not criteria_decide.downgraded(row)
+
+
+def test_issue_4363_enter_keeps_the_protect_kinds_of_the_reviewer() -> None:
+    """#4363: 相手役の `protect` のうち保護の種類だけを行に残し、当たらない指摘と形の違う値はキーを持たない。"""
+    journal = drive.FindingJournal()
+    journal.enter(
+        1,
+        [
+            {"text": "A", "protect": ["user_data", "速さ", "secret", "secret"], "by": "codex"},
+            {"text": "B", "protect": [], "by": "codex"},
+            {"text": "C", "protect": "secret", "by": "codex"},
+            {"text": "D", "by": "codex"},
+        ],
+    )
+    assert [r.get("protect") for r in journal.rows.values()] == [["secret", "user_data"], None, None, None]
+    assert ["protect" in r for r in journal.rows.values()] == [True, False, False, False]
+
+
+@pytest.mark.parametrize("rounds", [(1, 1), (1, 2)])
+def test_issue_4363_reraised_finding_adds_protect_kinds_and_never_drops_them(rounds: tuple[int, int]) -> None:
+    """#4363: 同じ指摘の出し直し（同じラウンドでも後のラウンドでも）は保護の種類を足し、`protect` の無い出し直しでは外さない。"""
+    first, second = rounds
+    journal = drive.FindingJournal()
+    one = {"text": "A", "protect": ["user_data"], "by": "codex"}
+    two = {"text": "A", "protect": ["authz"], "by": "kiro"}
+    if first == second:
+        journal.enter(first, [one, two])
+    else:
+        journal.enter(first, [one])
+        journal.enter(second, [two])
+    [row] = journal.rows.values()
+    assert row["protect"] == ["authz", "user_data"]
+    journal.enter(3, [{"text": "A", "by": "kiro"}])
+    assert row["protect"] == ["authz", "user_data"]
+
+
+def test_issue_4363_fixed_finding_coming_back_keeps_protect() -> None:
+    """#4363: 直した指摘が `protect` を書かずに戻っても、行の保護の種類は残る。"""
+    journal = drive.FindingJournal()
+    journal.enter(1, [{"text": "A", "severity": "major", "impact": IMPACT, "protect": ["secret"], "by": "codex"}])
+    journal.rows["r1-1"]["outcome"] = fin.FIXED
+    journal.enter(2, [{"text": "A", "severity": "major", "impact": IMPACT, "by": "kiro"}])
+    row = journal.rows["r1-1"]
+    assert (row["outcome"], row["protect"]) == (fin.UNRESOLVED, ["secret"])
+
+
+@pytest.mark.parametrize("protect", [[], ["secret"]])
+def test_issue_4363_protect_does_not_change_how_a_finding_is_rated(protect: list[str]) -> None:
+    """#4363: 今の下げ方の退行を防ぐ。`protect` の有無によらず、1 文のある major は重いままで修正担当へ渡り、1 文の無い major は
+    minor になる。"""
+    journal = drive.FindingJournal()
+    told = {"text": "A", "severity": "major", "impact": IMPACT, "protect": protect, "by": "codex"}
+    keys = journal.enter(1, [told, {"text": "B", "severity": "major", "protect": protect, "by": "codex"}])
+    assert [r["severity"] for r in journal.rows.values()] == ["major", "minor"]
+    assert keys == frozenset({"a"})
+    assert [r["text"] for r in journal.handable()] == ["A"]
 
 
 def test_occurrence_is_new_for_each_raise_and_written_for_older_rows() -> None:
@@ -277,37 +358,18 @@ def test_mvv_finding_is_held_at_a_blocking_severity_with_the_one_before() -> Non
     [row] = journal.handable()
     assert (row["mvv"], row["mvv_pinned"], row["judged_mvv"]) == ("Value 5", True, V11)
     assert (row["severity"], row["unpinned_severity"]) == ("major", "minor")
-    assert "redline" not in row and journal.warnings == []
+    assert journal.warnings == []
 
 
 @pytest.mark.parametrize("severity", ["major", "critical"])
 def test_mvv_finding_without_impact_is_not_lowered_but_warned(severity: str) -> None:
+    """1 文の無い重い指摘でも、MVV に反するなら重いまま修正担当へ渡り、下げた行に数えない（#4363 の受け入れ条件 5）。"""
     journal = _entered(_named("A", "Value 5", severity, impact=" "))
     [row] = journal.handable()
     assert (row["severity"], row["unpinned_severity"]) == (severity, "minor")
-    [warning] = journal.warnings
-    assert "r1-1" in warning and "起きること" in warning
-
-
-@pytest.mark.parametrize(("raised", "kept"), [("major", "major"), ("critical", "critical"), (None, "major")])
-@pytest.mark.parametrize("item", ["P1", "C7"])
-def test_redline_without_impact_is_not_lowered_but_warned(item: str, raised: str | None, kept: str) -> None:
-    journal = _entered(_named("A", item, raised, impact=" "))
-    [row] = journal.rows.values()
-    assert (row["severity"], row["raised_severity"], row["redline"]) == (kept, raised, True)
     assert not criteria_decide.downgraded(row)
     [warning] = journal.warnings
     assert "r1-1" in warning and "起きること" in warning
-
-
-@pytest.mark.parametrize("order", [("Value 5", "P1"), ("P1", "Value 5"), (None, "P1"), ("P1", None)])
-def test_redline_without_impact_keeps_its_severity_in_any_order(order: tuple[str | None, ...]) -> None:
-    journal = _entered(*(_named("A", m, impact=None) for m in order))
-    [row] = journal.rows.values()
-    assert (row["severity"], row["redline"]) == ("major", True)
-    assert not {"mvv_pinned", "unpinned_severity"} & set(row)
-    [warning] = journal.warnings
-    assert warning.count("r1-1") == 1
 
 
 @pytest.mark.parametrize("value", ["P9", "Value", 5, ["Value 5"]])
@@ -323,30 +385,6 @@ def test_unknown_mvv_item_is_an_ordinary_finding_with_a_warning(value: object) -
     assert journal.warnings == []
 
 
-@pytest.mark.parametrize(
-    "order",
-    [("Value 1", "C7", "P1"), ("P1", "Value 1", "C7"), ("C7", "P1", "Value 1")],
-)
-@pytest.mark.parametrize("rounds", ["同じラウンド", "後のラウンド"])
-def test_redline_wins_over_other_items_in_any_order(order: tuple[str, ...], rounds: str) -> None:
-    """必ず人の承認が要る操作と言われた指摘は、言われた順によらず、その番号をすべて残し、修正担当へ渡さず収束も止めない。"""
-    raised = [_named("A", m, "minor") for m in order]
-    journal = journal_mod.FindingJournal()
-    for no, batch in enumerate([raised] if rounds == "同じラウンド" else [[r] for r in raised], 1):
-        keys = journal.enter(no, batch, ITEMS, V11)
-    assert keys == frozenset() and journal.pending([]) == ([], [])
-    [row] = journal.rows.values()
-    got = {k: v for k, v in row.items() if "mvv" in k or "redline" in k or "severity" in k}
-    assert got == {
-        "mvv": "P1",
-        "redline": True,
-        "redline_items": ["P1", "C7"],
-        "judged_mvv": V11,
-        "severity": "minor",
-        "raised_severity": "minor",
-    }
-
-
 def test_first_item_in_the_mvv_is_kept_for_a_finding_named_with_two_values() -> None:
     got = [_entered(*(_named("A", m) for m in order)).rows["r1-1"]["mvv"] for order in (("Value 5", "Value 1"), ("Value 1", "Value 5"))]
     assert got == ["Value 1", "Value 1"]
@@ -356,16 +394,6 @@ def test_handable_omits_decided_and_light_findings() -> None:
     journal = _entered(_named("A", "Value 5"), _named("B"), _named("C", severity="nit"), _named("D"))
     journal.apply_fix([{"id": "r1-2", "outcome": fin.FIXED}, {"id": "r1-4", "outcome": fin.SKIPPED, "reason": "別"}], (), 1, mvv=V11)
     assert [r["text"] for r in journal.handable()] == ["A"]
-
-
-def test_finding_deferred_as_a_value_becomes_a_redline_when_it_is_raised_as_one() -> None:
-    """修正担当が MVV に反しないと見送った指摘でも、同じ MVV で必ず人の承認が要る操作と言われたら、人の判断を待つ指摘に戻す。"""
-    journal = _entered(_named("A", "Value 5"))
-    _decide(journal, fin.SKIPPED)
-    journal.enter(2, [_named("A", "P1")], ITEMS, V11)
-    [row] = journal.rows.values()
-    assert (row["redline"], row["redline_items"], row["outcome"]) == (True, ["P1"], fin.UNRESOLVED)
-    assert journal.revived == ["r1-1"] and journal.handable() == [] and journal.skipped_texts(V11) == []
 
 
 @pytest.mark.parametrize(
@@ -402,14 +430,13 @@ def test_deferring_records_the_mvv_and_fixing_forgets_it() -> None:
     assert "skipped_mvv" not in journal.rows["r1-1"]
 
 
-def test_issue_4090_6_redline_of_an_earlier_mvv_is_judged_again() -> None:
-    """前の MVV で必ず人の承認が要る操作だった指摘が、今の MVV で Value の項目に反すると出し直されたら、修正担当へ渡し収束を止める。"""
+def test_issue_4090_6_item_of_an_earlier_mvv_is_judged_again() -> None:
+    """前の MVV で `P1` に当たった指摘が、今の MVV で Value の項目に反すると出し直されたら、今の項目で判定し直して修正担当へ渡す。"""
     journal = _entered(_named("A", "P1"))
     assert len(journal.enter(2, [_named("A", "Value 5", "minor")], ITEMS, V12)) == 1
     [row] = journal.handable()
     assert (row["mvv"], row["mvv_pinned"], row["severity"], row["judged_mvv"]) == ("Value 5", True, "major", V12)
-    assert "redline" not in row and "redline_items" not in row
-    assert row["mvv_history"] == [{"judged_mvv": V11, "mvv": "P1", "redline_items": ["P1"], "outcome": fin.UNRESOLVED}]
+    assert row["mvv_history"] == [{"judged_mvv": V11, "mvv": "P1", "outcome": fin.UNRESOLVED}]
     # 同じ MVV で出し直されても履歴は増えない
     journal.enter(3, [_named("A", "Value 5")], ITEMS, V12)
     assert len(row["mvv_history"]) == 1
@@ -443,7 +470,7 @@ def test_issue_4090_6_restate_drops_classifications_of_an_earlier_mvv() -> None:
     assert journal.restate(V11) == []
     assert journal.restate(V12) == ["r1-1", "r1-2", "r1-4"]
     rows = journal.rows
-    assert all(not {"mvv", "mvv_pinned", "redline", "redline_items", "judged_mvv", "unpinned_severity"} & set(r) for r in rows.values())
+    assert all(not {"mvv", "mvv_pinned", "judged_mvv", "unpinned_severity"} & set(r) for r in rows.values())
     assert [(r["outcome"], r["severity"]) for r in rows.values()] == [
         (fin.UNRESOLVED, "minor"),
         (fin.SKIPPED, "minor"),
@@ -456,9 +483,9 @@ def test_issue_4090_6_restate_drops_classifications_of_an_earlier_mvv() -> None:
     assert journal.restate(V12) == []
 
 
-def test_findings_carry_the_mvv_item_and_whether_it_is_a_redline() -> None:
+def test_findings_carry_the_mvv_item() -> None:
     journal = _entered(_named("A", "Value 5"), _named("B", "P1"), _named("C"))
-    assert [(f.mvv, f.redline) for f in journal.findings()] == [("Value 5", False), ("P1", True), (None, False)]
+    assert [f.mvv for f in journal.findings()] == ["Value 5", "P1", None]
 
 
 def test_result_for_a_finding_made_by_ndf_is_not_taken_as_its_outcome() -> None:
@@ -479,22 +506,13 @@ def test_result_for_a_finding_made_by_ndf_is_not_taken_as_its_outcome() -> None:
     assert (journal.rows["n2"]["fixer_reason"], "skipped_mvv" in journal.rows["n2"]) == ("誤りでない", False)
 
 
-@pytest.mark.parametrize("outcome", [fin.FIXED, fin.SKIPPED])
-def test_result_for_a_redline_is_not_taken_as_its_outcome(outcome: str) -> None:
-    """必ず人の承認が要る操作に当たる指摘は、修正担当の結果では閉じず、人の承認を待つまま残る。"""
-    journal = _entered(_named("A", "P1"), _named("B"))
-    items = [{"id": "r1-1", "outcome": outcome, "reason": "ついでに扱った"}, {"id": "r1-2", "outcome": fin.FIXED}]
-    assert journal.apply_fix(items, (), 1, mvv=V11) == [items[1]]
-    row = journal.rows["r1-1"]
-    assert (row["outcome"], row["reason"], row["redline"]) == (fin.UNRESOLVED, None, True)
-    assert (row["fixer_reason"], "skipped_mvv" in row) == ("ついでに扱った", False)
-
-
-def test_resent_fix_does_not_restore_a_redline() -> None:
-    """送り直した修正の記録に id があっても、必ず人の承認が要る操作に当たる指摘は直したへ戻さない。"""
-    journal = _entered(_named("A", "P1"), _named("B"))
-    journal.restore_fixed(["r1-1", "r1-2", "nope"])
-    assert [r["outcome"] for r in journal.rows.values()] == [fin.UNRESOLVED, fin.FIXED]
+def test_finding_on_an_approval_required_operation_is_handed_to_the_fixer_and_closed_by_its_result() -> None:
+    """必ず人の承認が要る操作（`P1`）に当たる指摘も、ほかの指摘と同じく修正担当へ渡り、未解決の間は収束を止め、結果で閉じる。"""
+    journal = _entered(_named("A", "P1", "minor"), _named("B"))
+    assert [r["text"] for r in journal.handable()] == ["A", "B"]
+    items = [{"id": "r1-1", "outcome": fin.FIXED}, {"id": "r1-2", "outcome": fin.FIXED}]
+    assert journal.apply_fix(items, (), 1, mvv=V11) == items
+    assert [r["outcome"] for r in journal.rows.values()] == [fin.FIXED, fin.FIXED]
 
 
 def test_reviewer_finding_with_the_same_text_does_not_classify_a_finding_made_by_ndf() -> None:
@@ -528,7 +546,7 @@ def test_citation_errors_become_findings_for_the_fixer() -> None:
     [first, second] = [journal.rows["r2-n1"], journal.rows["r2-n2"]]
     assert (first["cited"], first["unknown"], first["line"], second["cited"]) == ("P1", ["P1"], 3, "Value 5")
     assert (first["severity"], first["judged_mvv"], first["by"]) == ("major", V11, "ndf")
-    assert not {"mvv", "mvv_pinned", "redline", "redline_items"} & set(first)
+    assert not {"mvv", "mvv_pinned"} & set(first)
     assert [f["id"] for f in journal.handable()] == ["r2-1", "r2-n1", "r2-n2"]
     assert [f.by_ndf for f in journal.findings()] == [False, True, True]
     assert journal.enter(2, [{"text": "次の指摘", "by": "kiro"}]) is not None and "r2-2" in journal.rows
@@ -584,3 +602,80 @@ def test_finding_without_a_key_is_replaced_by_a_new_one() -> None:
     assert journal.ingest_citations([_error()], V11, 1)
     assert not journal.ingest_citations([_error()], V11, 1)
     assert {fid: f["outcome"] for fid, f in journal.rows.items()} == {"t77": fin.FIXED, "r1-n1": fin.UNRESOLVED}
+
+
+# --- 未解決の指摘の確かめ直し（#4850 の決定 9・不変条件 I7）----------------------------------
+
+
+def _held(fid: str, severity: str = "major", **other) -> dict:
+    return {**_row(fid, f"指摘 {fid}", 1, by="codex"), "severity": severity, **other}
+
+
+def _resolved(*ids: str, seats=("codex", "kiro")) -> dict[str, frozenset[str]]:
+    return {seat: frozenset(ids) for seat in seats}
+
+
+def test_recheck_rows_are_the_open_findings_an_ai_may_close() -> None:
+    journal = drive.FindingJournal(
+        [
+            _held("r1-1"),
+            _held("r1-2", "critical"),
+            _held("r1-3", "minor"),
+            _held("r1-4", outcome=fin.FIXED),
+            _held("r1-n1", by="ndf"),
+            _held("r1-6", parked=True),
+        ]
+    )
+    assert [r["id"] for r in journal.recheck_rows()] == ["r1-1", "r1-2"]
+
+
+def test_apply_resolved_closes_the_findings_every_seat_listed() -> None:
+    journal = drive.FindingJournal([_held("r1-1"), _held("r1-2")])
+    got = journal.apply_resolved(_resolved("r1-1", "r9-9"), ["codex", "kiro"], True, frozenset())
+    assert got == ["r1-1"]
+    row = journal.rows["r1-1"]
+    assert (row["outcome"], row["reason"]) == (fin.FIXED, journal_mod.RECHECKED)
+    assert isinstance(row[REVIEW_FIXED_AT], str)
+    assert journal.rows["r1-2"]["outcome"] == fin.UNRESOLVED
+
+
+@pytest.mark.parametrize(
+    ("resolved", "head_ok", "raised"),
+    [
+        ({"codex": frozenset({"r1-1"}), "kiro": frozenset()}, True, frozenset()),
+        ({"codex": frozenset({"r1-1"})}, True, frozenset()),
+        (_resolved("r1-1"), False, frozenset()),
+        (_resolved("r1-1"), True, frozenset({"指摘 r1-1"})),
+    ],
+    ids=["1 席だけ", "1 席の結果が無い", "別の HEAD の回答", "同じラウンドで出し直し"],
+)
+def test_apply_resolved_keeps_the_finding_open_unless_every_condition_holds(resolved, head_ok, raised) -> None:
+    journal = drive.FindingJournal([{**_held("r1-1"), "key": "指摘 r1-1"}])
+    assert journal.apply_resolved(resolved, ["codex", "kiro"], head_ok, raised) == []
+    assert journal.rows["r1-1"]["outcome"] == fin.UNRESOLVED
+
+
+def test_apply_resolved_never_closes_ndf_or_parked_findings() -> None:
+    rows = [_held("r1-n1", by="ndf"), _held("r1-2", parked=True)]
+    journal = drive.FindingJournal(rows)
+    before = [dict(r) for r in journal.rows.values()]
+    assert journal.apply_resolved(_resolved("r1-n1", "r1-2"), ["codex", "kiro"], True, frozenset()) == []
+    assert list(journal.rows.values()) == before
+
+
+# --- 新しい指摘の出所（#4850 の決定 10）-------------------------------------------------------
+
+
+def test_mark_origins_writes_the_origin_on_the_named_rows() -> None:
+    journal = drive.FindingJournal([_held("r1-1"), _held("r2-1")])
+    journal.mark_origins({"r2-1": "fix"})
+    assert journal.rows["r2-1"]["origin"] == "fix" and "origin" not in journal.rows["r1-1"]
+
+
+def test_arrived_lists_new_and_returned_findings_and_a_returned_one_drops_its_old_origin() -> None:
+    journal = drive.FindingJournal([_row("r1-1", "直した", 1, fin.FIXED), _row("r1-2", "残る", 1)])
+    journal.rows["r1-1"]["origin"] = "earlier"
+    journal.enter(3, [_told("直した"), _told("残る"), _told("新しい")])
+    # 戻った指摘は今のラウンドの行になるので、新しい指摘の番号はその次になる
+    assert journal.arrived == frozenset({"r1-1", "r3-2"})
+    assert "origin" not in journal.rows["r1-1"]

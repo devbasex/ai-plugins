@@ -135,7 +135,7 @@ I1〜I5・I10 は [ndf-relay-account-config-dir.md](ndf-relay-account-config-dir
 無い）、`<設定ディレクトリ>/.oauth_refresh.lock` を `os.mkdir` で待たずに取れたときだけである。排他の中で認証ファイルを
 読み直し、別の期限内のトークンに替わっていれば宛先を呼ばずにそれを使う（`fresh`）。宛先 `https://platform.claude.com/v1/oauth/token`
 へ Claude Code と同じ形（`grant_type: refresh_token`・`refresh_token`・`client_id`・`scope`）で POST し（上限は
-`relay.oauth-refresh` の 3 秒）、`claudeAiOauth` の項目だけを書き換える。
+接続までと、送り始めてから応答までのそれぞれに `relay.oauth-refresh` の 3 秒）、`claudeAiOauth` の項目だけを書き換える。
 
 | 応答 | 扱い |
 | --- | --- |

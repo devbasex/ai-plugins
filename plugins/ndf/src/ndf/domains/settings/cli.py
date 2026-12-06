@@ -1,11 +1,11 @@
-"""サブコマンド `ndf settings`: 利用者の設定（`.ndf/`）を改名表に従って新しいキーへ書き換える（#3613）。
+"""サブコマンド `ndf settings`: 利用者の設定（`.ndf/`）を改名表に従って書き換える（キーの改名 #3613・項目の削除 #4882）。
 
     ndf settings migrate --root <リポジトリ>                       差分と差分のハッシュを示す（書かない）
     ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>  示した差分を承認した後に書く
 
 承認は対話の確認で受けない。差分を示す実行と書く実行に分け、書く実行は今の差分を作り直して、渡したハッシュと一致し、
 変換した中身が新しいスキーマに通るときだけ書く（利用者が見ていない差分を書かない）。差分は設定ファイルごとの
-JSON Patch（RFC 6902）の操作の列で、`move` と `replace` の直前に元の位置の今の値を持つ `test` を置く。
+JSON Patch（RFC 6902）の操作の列で、`move`・`replace`・`remove` の直前に元の位置の今の値を持つ `test` を置く。
 
 終了コード: 0 = 書き換えるものが無い・書いた / 10 = 差分を示した（gate。exit-codes.json の承認ゲートの区分）/ 1 = ハッシュが一致しない・スキーマに通らない
 （種類 `refused`）/ 2 = 設定を読めない・書けない・引数の誤り（種類 `invalid`）。
@@ -17,7 +17,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,10 +25,10 @@ from ndf import cli, contracts
 from ndf.contracts import result
 from ndf.domains.records import jsonfile
 from ndf.domains.settings import renames
+from ndf.values import SHA256_HEX
 
 TOOL = cli.tool_of(__name__)
 # --apply の値の形（plan が返す sha256 の 16 進）
-DIGEST = re.compile(r"[0-9a-f]{64}")
 # 書くときのインデント（人が書いた .ndf/ の実物と同じ）
 INDENT = 2
 # 書き換えの対象の設定のスキーマの保存先（contracts/schemas/ からの相対）
@@ -140,11 +139,11 @@ def apply(root: Path, digest: str) -> dict[str, Any]:
             done = "、".join(w["path"] for w in written) or "無し"
             return result.stopped(TOOL, "invalid", f"{t.rel} を書けない: {exc}。書き終えたファイル: {done}", items=written)
         written.append({"kind": "settings-file", "file": t.file, "path": t.rel, "operations": len(t.patch)})
-    return result.result(TOOL, result.OK, f"{len(written)} 件の設定を新しいキーへ書き換えた", written, {"files": len(written)})
+    return result.result(TOOL, result.OK, f"{len(written)} 件の設定を書き換えた", written, {"files": len(written)})
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="利用者の設定を新しいキーへ書き換える")
+    p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="利用者の設定の旧いキーを書き換える（改名と削除）")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("migrate", help="改名表に従い、旧いキーを持つ設定の差分を示す（--apply で承認した差分を書く）")
     m.add_argument("--root", required=True, help="リポジトリの根")
@@ -157,6 +156,6 @@ def main(argv: list[str]) -> int:
     root = Path(args.root)
     if args.apply is None:
         return result.emit(plan(root))
-    if not DIGEST.fullmatch(args.apply):
+    if not SHA256_HEX.fullmatch(args.apply):
         return result.emit(result.stopped(TOOL, "invalid", f"--apply の値は 64 桁の小文字の 16 進: {args.apply[:16]}"))
     return result.emit(apply(root, args.apply))

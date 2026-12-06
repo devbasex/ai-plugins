@@ -55,7 +55,7 @@ ndf progress new <スプリント名> --mode <モード> --issues <番号>... --
 | 1 | モードの工程の定義がその承認ゲートを持つ | 判定しない |
 | 2 | 機械の検査 1（下の一覧） | 判定しない（LLM を呼ばず、PR にコメントを書かない）。承認ゲートで人へ問う |
 | 3 | 判定する PR（設計は作業場所のブランチの開いた PR、リリースは文脈の `pr`）の本文と差分を読めて、差分の全体が材料に載る | LLM を呼ばずに人へ問う |
-| 4 | 進め方が `fast` か `auto` で、承認ゲートが設計承認ゲート | 判定は打ち、省かない |
+| 4 | 進め方が `fast` か `auto` で、承認ゲートが設計承認ゲートで、その承認ゲートに承認でない回答が残っていない | 判定は打ち、省かない |
 | 5 | 機械の検査 2〜7 がすべて通る | 判定は打ち、省かない |
 | 6 | LLM の判定（材料は NDF の共通原則・プロジェクト MVV・PR の本文・差分）が「従う」で、レッドライン（`boundary`）が空 | 人へ問う |
 
@@ -96,9 +96,23 @@ ndf progress new <スプリント名> --mode <モード> --issues <番号>... --
 **省いた回答も、回答を読む前に今の PR の head と照らす。** 判定の後に head が進んでいれば、承認ゲートは待ちへ戻り、人へ問う。
 レビューの approve（`gh pr review --approve`）は `fast` と `auto` でもしない（`AGENTS.md`）。
 
+**判定のコマンドは、どこから打っても判定の記録だけを書き、マージに使える承認の証跡は書かない。** 担い手 `mvv` の証跡は、
+`service:mvv` の承認を記録した `ndf progress next` が、判定した対象が今の対象と同じで、承認でない回答と利用者の却下が
+残っていないことを確かめてから書く。設計の判定が省けると出れば、本番へ反映される設計 PR も同じに扱う。
+
+### 手で終える設計の工程
+
+**プランを使わずに進めた設計の工程は、`ndf progress finish` が判定を打つ。** supervisor は打たず、工程の出力に `mvv_gate` を書かない。
+
+- `finish` は、有効な承認が無ければ、進め方によらず工程の判定のステップを入力の作業場所で打ち、出力の `design_pr` を `--expect-pr` で渡す。
+  打てない・失敗した判定と、判定する PR が違う場合は、省かずに人へ問う
+- 省けると出た工程も `finish` の時点では回答待ちである。次の `ndf progress next` が、判定した対象を今の対象と照らしてから承認を記録し、
+  その次の `next` が証跡を書いて、設計 PR が未マージならマージを案内する。対象が違えば人へ問う
+- 判定の結果は、`next` が返す承認資料の「MVV 判定」の欄に載る
+
 ### supervisor の経路の打ち方
 
-**プランを使わずに工程を進めるとき（supervisor の経路）は、`--machine` で同じ判定を打つ。**
+**プランを使わずに工程を進めるとき（supervisor の経路）、supervisor が打つのはリリースの判定だけである。** `--machine` で同じ判定を打つ。
 
 ```text
 ndf records mvv gate --gate <design か release> --machine <ステートマシンの ID> [--expect-pr <承認する PR の番号>]
@@ -107,16 +121,18 @@ ndf records mvv gate --gate <design か release> --machine <ステートマシ�
 - `--machine` は、ステートマシンの文脈から、プランが渡すのと同じ規則で判定の入力を組む。環境変数 `NDF_STAGE_INPUT` と両方を渡すと
   `invalid` で止まる。ID が無い・別のリポジトリのステートマシン・モードがその判定のステップを持たないときは `refused` で止まる
 - `NDF_STAGE_INPUT` は工程の入力の規約 `stage-in` の平らな形で、形が違えば `invalid`、キーが足りなければ `input_missing` で止まる
-- `--expect-pr` は `--gate release` だけで受ける（`design` では `invalid`）。判定する PR がその番号と違えば、判定せずに `not_applicable` で止まる
+- `--expect-pr` は承認する PR の番号である。判定する PR（`release` は文脈の `pr`、`design` は作業場所のブランチの開いた PR）がその番号と
+  違えば、判定せず PR にも書かずに `not_applicable` で止まる
+- `--no-skip` は承認ゲートを省かない指定である。`--machine` で打つと、同じ工程に承認でない回答が残る場合は、指定が無くても省かない
 
-**プランを使わずに承認ゲートを返す supervisor は、自分で MVV 判定を打ち、結果を承認資料に載せる（[agent-layers.md](agent-layers.md) の supervisor が守る規則 17）。** プランの経路
+**プランを使わずにリリース承認ゲートを返す supervisor は、自分で MVV 判定を打ち、結果を承認資料に載せる（[agent-layers.md](agent-layers.md) の supervisor が守る規則 17）。** プランの経路
 （判定のステップ `design-mvv`・`release-mvv` を持つプラン）では判定のステップが打つので、打たない。判定の条件は
 [上の「MVV 判定」](#mvv-判定)、承認資料への載せ方は [approval-request.md の「MVV 判定の欄」](approval-request.md#mvv-判定の欄) にある。
 
-打つ場所と保存先は、どちらの承認ゲートでも同じである。
+打つ場所と保存先は次のとおりである。
 
-- **打つ場所**: 起動指示の「作業場所」の worktree で打つ。設計承認ゲートでは、判定する PR がその worktree のブランチの開いた PR に決まる
-- **保存先**: 起動指示の「作業ディレクトリ」の下の `mvv-gate-design.json`・`mvv-gate-release.json`。結果 JSON は PR から取った
+- **打つ場所**: 起動指示の「作業場所」の worktree で打つ
+- **保存先**: 起動指示の「作業ディレクトリ」の下の `mvv-gate-release.json`。結果 JSON は PR から取った
   自由記述（判定の理由・保留の文）を含むので、コミットの対象になる worktree の中に置かない。作業ディレクトリが作業場所の worktree の
   下にある（`git -C <作業場所> rev-parse --show-toplevel` の下）なら、保存せずに `結果: 止まった` で返す（`理由` に作業ディレクトリが
   worktree の中にあることを書く）
@@ -125,19 +141,10 @@ ndf records mvv gate --gate <design か release> --machine <ステートマシ�
   ファイルの権限を引き継がない
 
 ```bash
-tmp=$(mktemp "<作業ディレクトリ>/.mvv-gate-design.XXXXXX") && { ndf records mvv gate --gate design --machine <ステートマシンの ID> > "$tmp"; mv -f "$tmp" "<作業ディレクトリ>/mvv-gate-design.json"; }
+tmp=$(mktemp "<作業ディレクトリ>/.mvv-gate-release.XXXXXX") && { ndf records mvv gate --gate release --machine <ステートマシンの ID> > "$tmp"; mv -f "$tmp" "<作業ディレクトリ>/mvv-gate-release.json"; }
 ```
 
 [agent-layers.md](agent-layers.md) の supervisor が守る規則 15 の工程の出力の JSON ファイルも、同じく `mktemp` で作ったファイルに書いてから置き換える。
-
-**設計承認ゲート:**
-
-1. 上のコマンドで判定を打ち、作業ディレクトリの `mvv-gate-design.json` に保存する
-2. 結果に `outputs.mvv_gate` がある場合だけ、その値を設計の工程の出力の JSON ファイル（agent-layers.md の規則 15）の `outputs.mvv_gate` へそのまま写す。
-   結果が `ok` でなくキーが無い場合は、工程の出力に判定を書かない
-3. 承認資料の「MVV 判定」の欄を組む。`outputs.mvv_gate` があれば同じ値から組む（[approval-request.md の「MVV 判定の欄」](approval-request.md#mvv-判定の欄)）。
-   キーが無ければ、同じセクションの「判定の結果 JSON が `ok` でないとき」の文を載せる。どちらの場合も承認ゲートは返し、人へ問う
-4. 承認資料の根拠の行を `ndf records mvv cite --gate design` で確かめる（[approval-request.md の「承認資料を組んだら」](approval-request.md#承認資料を組んだら)）
 
 **リリース承認ゲート（プランを使わず、本番系へ届く操作の前で `結果: 承認ゲート` を返す手動の経路。フェーズの表の「仕上げ」など）:**
 
@@ -155,7 +162,8 @@ tmp=$(mktemp "<作業ディレクトリ>/.mvv-gate-design.XXXXXX") && { ndf reco
    作業ディレクトリの `mvv-gate-release.json` に保存する。`--expect-pr` を渡すと、判定のコマンドが判定に使う入力の PR と比べ、違えば
    判定せずに（LLM を呼ばず、PR にコメントを書かずに）`not_applicable` で止まる
 3. 結果で承認資料の「MVV 判定」の欄を組む。`ok` なら「MVV 判定の欄」の手順で、`ok` でなければ同じセクションの「判定の結果 JSON が `ok` でないとき」の
-   文で載せる。どの結果でも承認ゲートは返す。結果の `outputs.mvv_gate` は工程の出力へは載せない
+   文で載せる。どの結果でも承認ゲートは返す。結果の `outputs.mvv_gate` は、承認ゲートを返す時点では工程の出力へ載せない。
+   リリースの後にデプロイの工程を終えるときに、その出力へ写す（[agent-layers.md](agent-layers.md) の supervisor が守る規則 15）
 4. 承認資料の根拠の行を `ndf records mvv cite --gate release` で確かめる
 
 **判定の中身を、フェーズレポートの本文へ写さない。** `終えた工程` にはファイルのパスだけを書き、`outputs.mvv_gate` の中身（判定の理由・
@@ -166,10 +174,14 @@ tmp=$(mktemp "<作業ディレクトリ>/.mvv-gate-design.XXXXXX") && { ndf reco
 
 承認ゲートで止まると、`ndf progress` の結果は質問（`metrics.gate.id`）と回答ごとのルート（そのまま打てる `ndf answer` の行）を返す。
 conductor は承認資料（[approval-request.md](approval-request.md) の形。「MVV 判定」の欄は今回の判定の出力から組む）を利用者へ示し、
-回答のルートを打つ。
+回答のルートを打つ。打つのは利用者に示した時点のルートである。ルートに含まれる `--head`・`--material-sha256`・`--presentation` は
+そのまま渡し、ルートに無いものは足さない（PR の無い承認ゲートでは `--head` が入らない）。
+資料を出し直した後に古いルートを打つと、回答は断られて承認ゲートは待ちのまま残る。
+
+次の例は PR がある承認ゲートのルートに、理由・回答者・冪等のキーを補った形である。
 
 ```text
-ndf answer <スプリントの ID> --gate <質問の id> --result <回答の語> --reason <理由> --by human --key <冪等のキー> [--notes <指摘ファイル>]
+ndf answer <スプリントの ID> --gate <質問の id> --result <回答の語> --head <見た head> --material-sha256 <見た資料の sha256> --presentation <提示の識別子> --reason <理由> --by human --key <冪等のキー> [--notes <指摘ファイル>]
 ```
 
 回答が直前の MVV 判定と食い違えば（「従う」を退けた・「従わない」か「判定できない」を通した）、改訂の兆候として

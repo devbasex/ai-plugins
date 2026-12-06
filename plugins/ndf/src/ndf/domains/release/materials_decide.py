@@ -4,9 +4,13 @@
 
 - 含む PR は PR ごとに CI の件数を出す。件数は PR の HEAD のチェックを GitHub から読んだ値で、手元の検査の状態や
   レーンの記録を読まない（並列リリースでも同じ値になる。#2655）。実行されなかったチェックは内訳に出す（#3169）
-- 「利用者向けの変化」はリリース対象のファイルの変化だけで決める。PR 本文の文は読まない（#2601）
+- 「利用者向けの変化」の件数の行と「利用者向けの変化なし」は、リリース対象のファイルの変化だけで決める。PR 本文の文は
+  読まない（#2601）。その後に、単位の振り分けの 3 行と、単位ごとの `### <単位> <バージョン>` と変更点のブロック（含む PR の本文から
+  組んだもの。`notes_decide`）を出す。ブロックは組んだものだけで、組まなかった材料（バージョンを上げない設定など）では出さない（#4882）
 - 「指示書と設定の変化」は指示書と `.ndf/` の下の変化を並べる（C7 の変更を人が見られる。#3110）
-- 「届き方」は設定のリリースの形の行（リリースの形の表の `reach`）と、設定の届け先（`release.deliveries`）のうち
+- 対象のコミットの行に並べて「マージ先:」「設定のバージョン:」の行を書く（`release_approval.material_lines`。#4795）。読み手役の確かめと
+  提示は、この 3 行を今の値と照らす
+- 「届き方」は承認の質問と同じ操作（`forms_decide.reach_line`。#4795）と、設定の届け先（`release.deliveries`）のうち
   そのチャネルの行（ストアの提出・業務文書の提出先など）を出す。バージョンを持たない保存先（`none`）では
   「バージョン」のセクションを出さない（#3615）
 """
@@ -14,21 +18,24 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
-from ndf.domains.release import approval_decide, changes_decide, checks_decide, forms_decide, version_decide
+from ndf.core import release_approval
+from ndf.domains.release import changes_decide, checks_decide, forms_decide, notes_decide, version_decide
 
 
 class PullFact(NamedTuple):
-    """含む PR 1 件の事実。"""
+    """含む PR 1 件の事実。`body` は PR の本文（変更点を組む材料。#4882）。"""
 
     number: int
     title: str
     tally: checks_decide.Tally
+    body: str = ""
 
 
 class Facts(NamedTuple):
-    """承認資料の材料。"""
+    """承認資料の材料。`notes` は単位ごとの変更点、`representative` は単位の外の PR を載せる代表の単位、`outside` はそこへ
+    載せた単位の外の PR、`unplaced` はどの単位の変更点にも載らない PR、`unmatched` は当たらなかった置き換える箇条（#4882）。"""
 
     channel: str
     planned: tuple[version_decide.Planned, ...]
@@ -36,9 +43,20 @@ class Facts(NamedTuple):
     changes: tuple[changes_decide.Change, ...]
     instructions: tuple[str, ...]
     head: str
-    form: forms_decide.Form
+    # 届き方の行を質問と同じ操作で組む承認の事実（#4795）。質問と同じく、リリースの PR の HEAD の設定から組む
+    approval: forms_decide.ApprovalFacts
     versioned: bool
+    # 資料を組んだときに読んだ PR のマージ先と、マージ先の `.ndf/project.json` の blob の oid（同じ照会の応答の値。#4795）
+    base: str
+    config_oid: str
     deliveries: tuple[forms_decide.Delivery, ...] = ()
+    notes: tuple[notes_decide.UnitNotes, ...] = ()
+    representative: str = ""
+    outside: tuple[int, ...] = ()
+    unplaced: tuple[int, ...] = ()
+    unmatched: tuple[notes_decide.Replace, ...] = ()
+    # PR 自身がリリースの設定を変えるときの、マージ先の設定での操作（変えなければ None。#4795）
+    before: Optional[str] = None
 
 
 # 範囲の起点の SHA を承認資料に出す桁数
@@ -75,13 +93,45 @@ def _distribution(changes: Sequence[changes_decide.Change]) -> list[str]:
     return [f"- {c.plugin}: リリース対象のファイル {len(c.distributed)} 件" for c in changes if c.distributed]
 
 
+def _notes(facts: Facts) -> list[str]:
+    """振り分けの 3 行と、単位ごとの見出しとブロック。組んだ変更点が無ければ何も出さない。"""
+    if not facts.notes:
+        return []
+    lines = notes_decide.placement_lines(facts.representative, facts.outside, facts.unplaced, facts.unmatched)
+    for n in facts.notes:
+        lines += ["", f"### {n.unit} {n.version}", n.block]
+    return lines
+
+
 def _instructions(paths: Sequence[str]) -> list[str]:
     return [f"- `{p}`" for p in paths] if paths else ["- 無し"]
 
 
-def checks_green(facts: Facts) -> bool:
-    """含む PR の CI がすべて通ったか（失敗も待ちも無い）。"""
-    return all(p.tally.green for p in facts.pulls)
+def _green(pulls: Sequence[PullFact]) -> bool:
+    return all(p.tally.green for p in pulls)
+
+
+def pull_sections(pulls: Sequence[PullFact]) -> list[str]:
+    """承認資料のセクション「含む PR」と「検査の結果」の行（`render` と `pull-checks` で同じ形）。"""
+    return ["## 含む PR", *_pulls(pulls), "", "## 検査の結果", f"- 含む PR の CI: {_verdict(pulls)}"]
+
+
+def _verdict(pulls: Sequence[PullFact]) -> str:
+    """「検査の結果」の 1 語。実行されたチェックの無い PR は、通ったと数えない。"""
+    if not pulls:
+        return "対象の PR は無い"
+    if not _green(pulls):
+        return "通っていないものがある"
+    unrun = [f"#{p.number}" for p in _ordered(pulls) if p.tally.ran == 0]
+    return f"実行されていない PR がある（{', '.join(unrun)}）" if unrun else "すべて通った"
+
+
+def _setting_change(facts: Facts) -> list[str]:
+    """PR 自身がリリースの設定を変えるときの、変更前と変更後の操作の行（変えなければ空）。変更後は届き方と同じ操作である。"""
+    if facts.before is None:
+        return []
+    after = forms_decide.operation(facts.approval)
+    return [f"- リリースの設定の変更: この PR はマージ後の操作を変える（変更前: {facts.before}。変更後: {after}）"]
 
 
 def render(facts: Facts) -> str:
@@ -90,21 +140,19 @@ def render(facts: Facts) -> str:
     lines = [
         f"# リリースの承認資料（{facts.channel}）",
         "",
-        f"{approval_decide.HEAD_LINE} `{facts.head}`",
+        *release_approval.material_lines(facts.head, facts.base, facts.config_oid),
         "",
         "## 届き方",
-        forms_decide.reach_line(facts.form),
+        forms_decide.reach_line(facts.approval),
+        *_setting_change(facts),
         *(forms_decide.delivery_line(d) for d in facts.deliveries),
         "",
         *versions,
-        "## 含む PR",
-        *_pulls(facts.pulls),
-        "",
-        "## 検査の結果",
-        f"- 含む PR の CI: {'すべて通った' if checks_green(facts) else '通っていないものがある'}",
+        *pull_sections(facts.pulls),
         "",
         "## 利用者向けの変化",
         *_distribution(facts.changes),
+        *_notes(facts),
         "",
         "## 指示書と設定の変化",
         *_instructions(facts.instructions),
@@ -114,6 +162,11 @@ def render(facts: Facts) -> str:
 
 def items(facts: Facts) -> list[dict]:
     """機械が読む項目（含む PR ごとの CI の件数。分母は実行されたチェック）。"""
+    return pull_items(facts.pulls)
+
+
+def pull_items(pulls: Sequence[PullFact]) -> list[dict]:
+    """含む PR ごとの機械が読む項目。"""
     return [
         {
             "kind": "pull",
@@ -123,5 +176,5 @@ def items(facts: Facts) -> list[dict]:
             "checks_skipped": p.tally.skipped,
             "failed": list(p.tally.failed),
         }
-        for p in _ordered(facts.pulls)
+        for p in _ordered(pulls)
     ]

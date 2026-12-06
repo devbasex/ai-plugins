@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from ndf.contracts import result
+from ndf.domains.crossreview import carry, cli, drive, drive_tests, fixer, journal, reviewed_pr, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.crossreview.settings import RunConfig
 
-from ._repos import run_cli
+from ._repos import previous_output, run_cli
 
 
 def _summary(tmp_path: Path, final: str, rounds: int, findings: list[dict]) -> Path:
@@ -38,6 +42,14 @@ def test_issue_2370_limit_with_no_unresolved_findings_moves_on_and_records_why(
     assert code == 0 and got["status"] == "ok"
     assert any(final in d["decision"] and "次の工程へ進む" in d["decision"] for d in got["decisions"])
     assert got["warnings"]
+
+
+@pytest.mark.parametrize("more", [{}, {"mvv": "Value 1"}], ids=["plain", "mvv"])
+def test_issue_3780_2_parked_findings_are_not_gaps(tmp_path: Path, capsys: pytest.CaptureFixture[str], more: dict) -> None:
+    parked = {"id": "F5", "text": "変えていない行", "outcome": fin.UNRESOLVED, "parked": True, **more}
+    code, got = run_cli(capsys, "finish", "--summary", str(_summary(tmp_path, fin.CONVERGED, 2, [FIXED, parked])))
+    assert (code, got["status"]) == (0, "ok")
+    assert got["outputs"]["gaps"] == [] and "未解決 0" in got["summary"]
 
 
 def test_issue_2370_unresolved_findings_stop_as_incomplete_with_gaps(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -128,17 +140,15 @@ def test_unread_reviewer_with_findings_left_is_still_a_valid_result(tmp_path: Pa
     assert [g["name"] for g in got["outputs"]["gaps"]] == ["F1"]
 
 
-@pytest.mark.parametrize("severity", ["major", "minor"])
-def test_redlines_are_not_gaps_but_are_counted(tmp_path: Path, capsys: pytest.CaptureFixture[str], severity: str) -> None:
-    """必ず人の承認が要る操作の指摘だけが残っていれば収束とし、件数を要約に載せる。"""
-    left = {"id": "F1", "text": "消す", "outcome": fin.UNRESOLVED, "severity": severity, "mvv": "P1", "redline": True}
-    shown = {**left, "id": "F2", "outcome": fin.SKIPPED}
-    code, got = run_cli(capsys, "finish", "--summary", str(_summary(tmp_path, fin.CONVERGED, 1, [left, shown])))
-    assert (code, got["status"]) == (0, "ok")
-    assert got["summary"].endswith("指摘 2 件（直した 0・見送った 1・未解決 0・人の承認を待つ 1）")
+def test_an_open_finding_on_an_approval_required_operation_stops_the_review(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """必ず人の承認が要る操作（`P1`）に当たる未解決の major は、ほかの MVV に反する指摘と同じく止まる（収束にしない）。"""
+    left = {"id": "F1", "text": "消す", "outcome": fin.UNRESOLVED, "severity": "major", "mvv": "P1"}
+    _, got = run_cli(capsys, "finish", "--summary", str(_summary(tmp_path, fin.CONVERGED, 1, [left])))
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "mvv_unresolved")
+    assert [g["name"] for g in got["outputs"]["gaps"]] == ["F1"]
 
 
-FAILED = {"rows": [{"key": "k", "outcome": "redline"}], "cause": "MVV の記録を書けない"}
+FAILED = {"rows": [{"key": "k", "outcome": "deferred"}], "cause": "MVV の記録を書けない"}
 OPEN_MVV = fin.Finding("F1", "反する", fin.UNRESOLVED, None, "major", "Value 5")
 
 
@@ -170,3 +180,431 @@ def test_unknown_words_are_invalid_and_an_error_before_any_round_is_work_stopped
 def test_malformed_summary_is_invalid(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code, got = run_cli(capsys, "finish", "--summary", str(_summary(tmp_path, fin.CONVERGED, 1, ["x"])))
     assert code != 0 and got["cause"]["kind"] == "invalid"
+
+
+def _held(outcome: str, defer: str | None = None, *, fid: str = "F1") -> fin.Finding:
+    reason = "理由" if outcome == fin.SKIPPED else None
+    return fin.Finding(fid, f"指摘 {fid}", outcome, reason, "major", defer=defer)
+
+
+@pytest.mark.parametrize(
+    ("found", "held"),
+    [
+        (_held(fin.SKIPPED, "needs_user"), True),
+        (_held(fin.SKIPPED), True),
+        (_held(fin.SKIPPED, "later"), True),
+        (_held(fin.SKIPPED, "filed"), False),
+        (_held(fin.SKIPPED, "not_applicable"), False),
+        (_held(fin.FIXED), False),
+    ],
+)
+def test_stop_on_hold_turns_findings_waiting_for_a_person_into_gaps(found: fin.Finding, held: bool) -> None:
+    """#4369 の決定 14: 区分が needs_user・無い・知らない値の見送りで incomplete になる。"""
+    review = fin.Review(fin.CONVERGED, 1, (found,))
+    assert fin.finish(review).status == "ok"
+    got = fin.finish(review, stop_on_hold=True)
+    assert (got.status == "ok", got.kind) == (not held, "incomplete" if held else None)
+    assert list(got.gaps) == ([{"kind": "held_finding", "name": "F1", "reason": "指摘 F1"}] if held else [])
+
+
+def test_stop_on_hold_adds_only_missing_names_and_leaves_other_endings() -> None:
+    """incomplete には同じ名前の欠けが無い指摘だけを足し、ほかの停止は変えない。記録の失敗はその後に当てる。"""
+    open_one = fin.Finding("F1", "止まる", fin.UNRESOLVED, None, "major")
+    red = _held(fin.SKIPPED, fid="F2")
+    no_reason = fin.Finding("F3", "名前", fin.SKIPPED, None)
+    got = fin.finish(fin.Review(fin.MAX_ROUNDS, 2, (open_one, red, no_reason)), stop_on_hold=True)
+    assert [(g["kind"], g["name"]) for g in got.gaps] == [
+        (fin.GAP_UNRESOLVED, "F1"),
+        (fin.GAP_NO_REASON, "F3"),
+        (fin.GAP_HELD, "F2"),
+    ]
+    limit = fin.finish(fin.Review(fin.MAX_ROUNDS, 2, (red,)), stop_on_hold=True)
+    assert limit.kind == "incomplete" and not limit.decisions and not limit.warnings
+    for review in (
+        fin.Review(fin.INCOMPLETE_REVIEWERS, 1, (red,)),
+        fin.Review(fin.CONVERGED, 1, (red, fin.Finding("F4", "反する", fin.UNRESOLVED, None, "major", "Value 5"))),
+    ):
+        assert fin.finish(review, stop_on_hold=True) == fin.finish(review)
+    failed = fin.finish(fin.Review(fin.CONVERGED, 1, (red,)), record_failed=FAILED, stop_on_hold=True)
+    assert failed.kind == fin.RECORD_FAILED and [g["name"] for g in failed.gaps] == ["F2"]
+
+
+def test_the_defer_kind_reaches_the_verdict_through_the_journal_and_the_summary() -> None:
+    """ジャーナルの行の区分は、要約を経ても残る。"""
+    rows = [{"id": "F1", "text": "止まる", "outcome": fin.SKIPPED, "reason": "後で", "defer": "filed"}]
+    found = journal.FindingJournal(rows).findings()
+    summary = fin.summary_of(fin.Review(fin.CONVERGED, 1, found), 7)
+    assert [f.defer for f in fin.as_review(summary).findings] == ["filed"]
+
+
+def _in_process_run(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    *extra: str,
+    head: str | None = "a" * 40,
+    read: str | None = "o/r#9",
+    saved: str | None = "saved/repo",
+) -> tuple[int, dict, list]:
+    """駆動と PR への記録を差し替えて `run` を打つ（git も相手役も起動しない）。HUB に渡った引数も返す。"""
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    cfg = RunConfig(tmp_path, "feat/x", "origin/main", 7, state, False, ("codex",))
+    made: list = []
+    review = fin.Review(fin.CONVERGED, 1, (_held(fin.SKIPPED, "needs_user"),))
+
+    def fake_drive(cfg_, launch, reader, clean, ci_for=None):
+        reader(7)
+        return drive.Outcome(review, state / "summary.json", (), (), head, reviewed_pr=read)
+
+    monkeypatch.setattr(cli, "_ready", lambda args, stack: (cfg, saved, SimpleNamespace(held=None)))
+    monkeypatch.setattr(cli.drive, "drive", fake_drive)
+    monkeypatch.setattr(cli, "_report", lambda *a: ([], []))
+    monkeypatch.setattr(cli, "HUB", lambda *a: made.append(a) or cli.Hub(None, None, lambda pr: None))
+    code, got = run_cli(capsys, "run", "--pr", "7", "--state-dir", str(state), "--base", "origin/main", *extra)
+    assert result.errors(got, code) == []
+    return code, got, made
+
+
+def test_issue_3780_run_stops_before_the_review_when_the_repository_differs_from_the_saved_state(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, got, made = _in_process_run(monkeypatch, capsys, tmp_path, "--repo", "o/r")
+    assert got["cause"]["kind"] == "precondition" and "--state-dir" in got["summary"] and not made
+
+
+def test_run_takes_the_given_repository(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """`--repo` は HUB と子の `gh` へ渡り（状態の対象は大文字小文字を区別せずに照らす）、読んだ PR は駆動の結果の値で書く。"""
+    monkeypatch.setenv("GH_REPO", "before/repo")
+    pr_out = tmp_path / "reviewed-pr"
+    head_out = tmp_path / "reviewed-head"
+    code, got, made = _in_process_run(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        "--repo",
+        "o/r",
+        "--stop-on-hold",
+        "--reviewed-pr-out",
+        str(pr_out),
+        "--reviewed-out",
+        str(head_out),
+        saved="O/R",
+    )
+    assert (code, got["cause"]["kind"]) == (6, "incomplete") and got["gaps"][0]["kind"] == fin.GAP_HELD
+    assert made == [("o/r", "O/R", tmp_path)] and os.environ["GH_REPO"] == "o/r"
+    assert pr_out.read_text(encoding="utf-8") == "o/r#9\n" and head_out.read_text(encoding="utf-8") == "a" * 40 + "\n"
+
+
+def test_run_empties_the_previous_reviewed_pr_and_writes_it_only_with_the_head(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """前の起動のファイルは空に戻し、HEAD を書かない起動は PR も書かない。引数が無ければ結果は今のまま。"""
+    pr_out = tmp_path / "reviewed-pr"
+    previous_output(pr_out, "o/r#1\n")
+    code, got, made = _in_process_run(
+        monkeypatch, capsys, tmp_path, "--reviewed-pr-out", str(pr_out), "--reviewed-out", str(tmp_path / "head"), head=None
+    )
+    assert (code, got["status"]) == (0, "ok") and pr_out.read_text(encoding="utf-8") == ""  # 同じファイルのまま空に戻す（r1-3）
+    assert made == [(None, "saved/repo", tmp_path)]
+
+
+@pytest.mark.parametrize("slug", ["norepo", "a/b/c", "/r"])
+def test_run_refuses_a_malformed_repository_and_keeps_the_previous_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, slug: str
+) -> None:
+    """起動できない打ち方では、前の起動の出力も消さない（PR 4638 の C4）。"""
+    monkeypatch.setenv("GH_REPO", "before/repo")
+    pr_out = tmp_path / "reviewed-pr"
+    (tmp_path / "state").mkdir()
+    previous_output(pr_out, "o/r#1\n")
+    code, got, made = _in_process_run(monkeypatch, capsys, tmp_path, "--repo", slug, "--reviewed-pr-out", str(pr_out))
+    assert got["cause"]["kind"] == "invalid" and not made and pr_out.read_text(encoding="utf-8") == "o/r#1\n"
+    assert os.environ["GH_REPO"] == "before/repo"
+
+
+def test_run_stops_when_the_reviewed_pr_cannot_be_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, got, _ = _in_process_run(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        "--repo",
+        "o/r",
+        "--reviewed-pr-out",
+        str(tmp_path / "no-such-dir" / "reviewed-pr"),
+        "--reviewed-out",
+        str(tmp_path / "head"),
+        saved=None,
+    )
+    assert got["cause"]["kind"] == "precondition"
+
+
+def test_run_writes_no_reviewed_pr_when_the_review_did_not_confirm_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR を読めないか head が一致しない回は、HEAD だけを書く。"""
+    pr_out, head_out = tmp_path / "reviewed-pr", tmp_path / "head"
+    _in_process_run(monkeypatch, capsys, tmp_path, "--reviewed-pr-out", str(pr_out), "--reviewed-out", str(head_out), read=None)
+    assert head_out.exists() and not pr_out.exists()
+
+
+def _reading_run(targets: list[str | None], pushed: set[str]) -> SimpleNamespace:
+    """読んだ PR を持つ起動（push の送り先は Git の境界を差し替える）。"""
+    pr = threads.ReadPr("o/r#9", "feat/x", "h0", "o/r")
+    g = SimpleNamespace(push_repos=lambda remote: targets)
+    return SimpleNamespace(cfg=SimpleNamespace(check_pr=True), read_pr=pr, pushed=pushed, g=g, remote="origin", warnings=[])
+
+
+@pytest.mark.parametrize(
+    ("head", "targets", "want"),
+    [
+        ("h0", ["other/r"], "o/r#9"),
+        ("h1", ["O/R"], "o/r#9"),
+        ("h1", ["other/r"], None),
+        ("h1", ["o/r", None], None),
+        ("h1", [], None),
+        ("local", ["o/r"], None),
+        (None, ["o/r"], None),
+    ],
+)
+def test_the_reviewed_pr_needs_the_reviewed_head_to_be_in_the_pull_request(
+    head: str | None, targets: list[str | None], want: str | None
+) -> None:
+    """読んだ head か、PR の head のリポジトリへ送った修正のコミットだけを PR の head と認める。"""
+    run = _reading_run(targets, {"h1"})
+    assert reviewed_pr.confirmed(run, head) == want
+    assert bool(run.warnings) == (head == "h1" and want is None)
+    run.read_pr = None
+    assert reviewed_pr.confirmed(run, head) is None
+
+
+@pytest.mark.parametrize(("read", "seen"), [("before", True), ("resent", True), ("elsewhere", False)])
+def test_the_pull_request_read_before_a_resend_is_still_the_reviewed_one(read: str, seen: bool) -> None:
+    """同期の前に読んだ head も、送り直した後に読んだ head も、同じ PR として扱う。"""
+    run = SimpleNamespace(cfg=SimpleNamespace(branch="feat/x"), synced_head="before", sent="resent")
+    pr = threads.ReadPr("o/r#9", "feat/x", read, "o/r")
+    assert reviewed_pr.seen(run, pr) == (pr if seen else None)
+    assert reviewed_pr.seen(run, pr._replace(branch="feat/y")) is None
+
+
+def test_a_round_of_another_pull_request_is_not_reused() -> None:
+    """読んだ PR の確認を求める起動は、同じ PR を読んだラウンドだけを使う。リポジトリ名の大文字小文字は区別しない。"""
+    state = {store.ROUNDS: [{"head": "h1", scope_decide.PR: "o/r#9"}]}
+    for pr, want in (("o/r#9", "h1"), ("o/r#10", None), (None, "h1")):
+        assert scope_decide.read_by_all_head(state, scope_decide.Basis(pr=pr)) == want
+    assert scope_decide.read_by_all_head({store.ROUNDS: [{"head": "h1"}]}, scope_decide.Basis(pr="o/r#9")) is None
+    assert scope_decide.read_by_all_head(state, scope_decide.Basis(pr="O/R#9")) == "h1"
+
+
+def test_without_the_request_the_push_targets_are_not_read() -> None:
+    """読んだ PR の確認を求めない起動は、git を起動せず、記録も出さない。"""
+    run = _reading_run(["o/r"], {"h1"})
+    run.cfg.check_pr = False
+    run.g.push_repos = lambda remote: pytest.fail("push の送り先を調べた")
+    assert reviewed_pr.confirmed(run, "h1") is None
+
+
+@pytest.mark.parametrize(
+    ("pr", "reason"),
+    [(None, "読めない"), (threads.ReadPr("o/r#9", "feat/x", "elsewhere", "o/r"), "elsewhere"[:9])],
+)
+def test_an_unconfirmed_pull_request_stops_before_the_reviewers(
+    monkeypatch: pytest.MonkeyPatch, pr: threads.ReadPr | None, reason: str
+) -> None:
+    """確認を求める起動は、PR を読めないか head が違えば、相手役を起動せずに理由を返す。"""
+    monkeypatch.setattr(carry, "reader", lambda cfg, reader_for, warnings: None)
+    monkeypatch.setattr(carry, "read_prior", lambda prs, warnings: carry.Prior(pr=pr))
+    cfg = SimpleNamespace(check_pr=True, branch="feat/x")
+    run = SimpleNamespace(cfg=cfg, data={}, synced_head="h0", sent="h0", read_pr=None, warnings=[])
+    with pytest.raises(drive.DriveStopped, match=reason) as stopped:
+        drive._drive_rounds(run, lambda spec: pytest.fail("相手役を起動した"), None)
+    assert stopped.value.kind == "precondition"
+    run.cfg.check_pr = False
+    assert reviewed_pr.why_unread(run, pr) is not None  # 状態に対象のリポジトリが無いので、確認が要る
+    run.data = {store.REPO_KEY: "o/r"}
+    assert reviewed_pr.why_unread(run, pr) is None
+
+
+def test_the_port_reports_the_pull_request_read_with_the_threads() -> None:
+    page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+    pull = {"baseRefName": "main", "headRefName": "feat/x", "headRefOid": "h0", "reviewThreads": page}
+    pull["headRepository"] = {"nameWithOwner": "fork/r"}
+    hub = SimpleNamespace(repo="o/r", repository=lambda query, variables: {"pullRequest": pull})
+    port = threads.GitHubPort(hub, None, 9, RuntimeError)
+    assert port.read_pr() is None
+    port.open_threads()
+    assert port.read_pr() == threads.ReadPr("o/r#9", "feat/x", "h0", "fork/r")
+
+
+def test_the_pull_request_stays_identified_when_a_later_thread_page_fails() -> None:
+    """一覧の続きを読めなくても、最初の応答で分かった PR は返し、一覧の失敗は注意にする。"""
+    page = {"pageInfo": {"hasNextPage": True, "endCursor": "c1"}, "nodes": []}
+    pull = {"baseRefName": "main", "headRefName": "feat/x", "headRefOid": "h0", "reviewThreads": page}
+    pull["headRepository"] = {"nameWithOwner": "o/r"}
+
+    def repository(query: str, variables: dict) -> dict:
+        if "c1" in variables.values():
+            raise RuntimeError("続きを読めない")
+        return {"pullRequest": pull}
+
+    port = threads.GitHubPort(SimpleNamespace(repo="o/r", repository=repository), None, 9, RuntimeError)
+    port.comments = lambda: []
+    warnings: list[str] = []
+    prior = carry.read_prior(port, warnings)
+    assert prior.pr == threads.ReadPr("o/r#9", "feat/x", "h0", "o/r") and prior.threads == []
+    assert len(warnings) == 1 and "続きを読めない" in warnings[0]
+
+
+# --- ラウンドテストの終わり方と前回の結果（#4850 の決定 6・不変条件 I3） -------------------------------
+
+
+def test_issue_4850_test_failed_stops_with_its_own_cause_and_keeps_the_gaps() -> None:
+    open_ = fin.Finding("r1-1", "止まる", fin.UNRESOLVED, None, "major")
+    verdict = fin.finish(fin.Review(fin.TEST_FAILED, 1, (open_,)))
+    assert (verdict.status, verdict.kind) == (result.STOPPED, fin.TEST_FAILED)
+    assert [g["name"] for g in verdict.gaps] == ["r1-1"]
+    assert fin.finish(fin.Review(fin.TEST_FAILED, 1, ())).kind == fin.TEST_FAILED
+
+
+def test_issue_4850_a_stop_from_the_round_tests_comes_before_every_other_ending() -> None:
+    """テストを実行できずに止まったら、終わり方や欠けによらずその停止理由で止まる。要約を書いて読み戻しても同じ。"""
+    review = fin.Review(fin.ERROR, 1, (), stop=("deps_missing", "pytest: 見つからない"), tests={"status": "not_run"})
+    verdict = fin.finish(fin.as_review(fin.summary_of(review, 7)))
+    assert (verdict.status, verdict.kind) == (result.STOPPED, "deps_missing") and "pytest" in verdict.summary
+    assert fin.as_review(fin.summary_of(review, 7)).tests == {"status": "not_run"}
+
+
+def _converged(tests: object = None, head: str = "h1") -> dict:
+    record = {"verdict": fin.CONVERGED, "head": head}
+    return record if tests is None else {**record, fin.TESTS: tests}
+
+
+@pytest.mark.parametrize("status", fin.TESTS_SETTLED)
+def test_issue_4850_reusable_record_needs_settled_tests_on_the_same_head_and_settings(status: str) -> None:
+    basis = scope_decide.Basis()
+    assert scope_decide.reusable_record(_converged({"head": "h1", "settings": "d", "status": status}), basis, "h1", "d")
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        _converged(),  # ラウンドテストを足す前の記録（テストの記録が無い）
+        _converged({"head": "h0", "settings": "d", "status": "passed"}),
+        _converged({"head": "h1", "settings": "other", "status": "passed"}),
+        _converged({"head": "h1", "settings": "d", "status": "failed"}),
+        _converged({"head": "h1", "settings": "d", "status": "passed"}, head="h0"),
+        {"verdict": drive.CHANGES_REQUIRED, "head": "h1", fin.TESTS: {"head": "h1", "settings": "d", "status": "passed"}},
+    ],
+)
+def test_issue_4850_reusable_record_refuses_a_record_without_matching_tests(record: dict) -> None:
+    assert not scope_decide.reusable_record(record, scope_decide.Basis(), "h1", "d")
+
+
+# --- 責了（#4850 の決定 3・不変条件 I4） ----------------------------------------------------------------
+
+SIGNED = {"commit": "h2", "self_review": "直した差分を読み直した", fin.MVV_CHECKED: True}
+
+
+def test_issue_4850_signed_off_is_ok_like_convergence_and_adds_no_notice() -> None:
+    """受け入れ条件 7: 責了はレビュー済みと同じに扱い、収束と同じく `status: ok` で判断も注意も足さない。"""
+    light = fin.Finding("r1-1", "語の揺れ", fin.UNRESOLVED, None, "minor")
+    verdict = fin.finish(fin.Review(fin.SIGNED_OFF, 4, (light,)))
+    assert (verdict.status, verdict.kind, verdict.decisions, verdict.warnings) == (result.OK, None, (), ())
+    assert fin.SIGNED_OFF in verdict.summary
+
+
+def test_issue_4850_the_summary_keeps_the_signed_off_commit() -> None:
+    review = fin.Review(fin.SIGNED_OFF, 1, (), signed_off=SIGNED, tests={"status": "passed"})
+    assert fin.as_review(fin.summary_of(review, 7)).signed_off == SIGNED
+    assert fin.as_review(fin.summary_of(fin.Review(fin.CONVERGED, 1, ()), 7)).signed_off is None
+
+
+def _signed(tests: object, commit: str = "h2", head: str = "h1", **extra: object) -> dict:
+    return {"verdict": fin.SIGNED_OFF, "head": head, fin.TESTS: tests, "signed_off": {**SIGNED, "commit": commit, **extra}}
+
+
+def test_issue_4850_reusable_record_reads_the_signed_off_commit_not_the_reviewed_head() -> None:
+    """前回の結果を返す条件の `signed_off` の列: 修正の前に読んだ head が今の HEAD と違っても、責了のコミットが等しければ真。"""
+    passed = {"head": "h2", "settings": "d", "status": "passed"}
+    assert scope_decide.reusable_record(_signed(passed), scope_decide.Basis(), "h2", "d")
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        _signed({"head": "h2", "settings": "d", "status": "passed"}, commit="h3"),
+        _signed({"head": "h1", "settings": "d", "status": "passed"}),  # 修正の前のテストでは代えない
+        _signed({"head": "h2", "settings": "other", "status": "passed"}),
+        _signed({"head": "h2", "settings": "d", "status": "failed"}),
+        _signed(None),
+        {"verdict": fin.SIGNED_OFF, "head": "h2", fin.TESTS: {"head": "h2", "settings": "d", "status": "passed"}},
+    ],
+)
+def test_issue_4850_reusable_record_refuses_a_signed_off_record_that_does_not_match(record: dict) -> None:
+    assert not scope_decide.reusable_record(record, scope_decide.Basis(), "h2", "d")
+
+
+def test_issue_4850_signed_off_reuse_needs_the_mvv_check_on_the_signed_off_commit() -> None:
+    """承認済みの MVV があるとき、責了のコミットで根拠の記述を確かめ終えていなければ返さない（修正の前の head の確かめでは代えない）。"""
+    approved = "approved:v1"
+    basis = scope_decide.Basis(mvv=approved)
+    passed = {"head": "h2", "settings": "d", "status": "passed"}
+    row = _signed(passed, **{fin.MVV_CHECKED: False})
+    row |= {fin.MVV_CHECKED: True, scope_decide.MVV: {scope_decide.MVV_ID: approved}}
+    assert not scope_decide.reusable_record(row, basis, "h2", "d")
+    row["signed_off"][fin.MVV_CHECKED] = True
+    assert scope_decide.reusable_record(row, basis, "h2", "d")
+
+
+def _pull(head_repo: object, login: object = "dev") -> dict:
+    return {"head": {"repo": head_repo}, "base": {"repo": {"full_name": "o/r"}}, "user": {"login": login}}
+
+
+@pytest.mark.parametrize(
+    ("pull", "want"),
+    [
+        (_pull({"full_name": "o/r"}), (False, "write")),
+        (_pull({"full_name": "fork/r"}), (True, "write")),
+        (_pull(None), (True, "write")),  # 消したフォークの PR は head の repo が null
+        (_pull({"full_name": "o/r"}, login=None), (False, None)),
+    ],
+)
+def test_issue_4850_the_port_reads_whether_the_pr_is_a_fork_and_the_author_permission(pull: dict, want: tuple) -> None:
+    """決定 5: ラウンドテストを手元で実行してよいかの材料（フォークか・作者の権限）を PR の REST の応答 1 回から読む。"""
+    asked: list[str] = []
+    hub = SimpleNamespace(repo="o/r", rest=lambda method, path: pull, permission=lambda login: asked.append(login) or "write")
+    assert threads.GitHubPort(hub, None, 9, RuntimeError).author_access() == want
+    assert asked == ([] if want[1] is None else ["dev"])
+
+
+@pytest.mark.parametrize("key", ["fix", drive_tests.TEST_FIXES])
+def test_issue_4850_a_rebased_send_is_not_signed_off(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    """指摘の修正でもテストの修正でも、origin の先頭へ載せ直して送れば、下に入ったコミットを誰も読んでいないので責了にしない。"""
+    pushed = fixer.push.PushResult(True, True, "theirs", "h2", None, ())
+    monkeypatch.setattr(fixer.push, "push_fix", lambda *_: pushed)
+    git_ = SimpleNamespace(rev_parse=lambda _: "h2", run=lambda *_: "h2\n")
+    run = SimpleNamespace(g=git_, cfg=SimpleNamespace(branch="b"), sent="h0", note=lambda *_: None, data={})
+    fix = {"self_review": "直した差分を読み直した"}
+    assert fixer.send_fix(run, 1, "h1", fix)
+    record = {key: fix if key == "fix" else [fix], fin.TESTS: {"head": "h2"}}
+    assert not drive_tests._sign_off(run, record)
+    assert fin.SIGNED not in record
+
+
+@pytest.mark.parametrize(
+    ("extension", "names"),
+    [
+        ({"required": 3, "unreviewed_fix": True}, [("no_extension_round", "extension_rounds>=3"), ("unreviewed_fix", "last_round")]),
+        ({"required": 1, "unreviewed_fix": False}, [("no_extension_round", "extension_rounds>=1")]),
+    ],
+)
+def test_issue_5120_extension_gap_carries_the_required_value_and_the_unread_fix(extension: dict, names: list) -> None:
+    """延長枠切れの欠けの名前は続けるのに要る値を持ち、最後の修正が読まれていなければ `last_round` の欠けを足す。要約を通しても変わらない。"""
+    review = fin.Review(fin.MAX_ROUNDS, 0, (), stop=("incomplete", "使い切った"), extension=extension)
+    again = fin.as_review(json.loads(json.dumps(fin.summary_of(review, 7))))
+    for item in (review, again):
+        got = fin.finish(item)
+        assert (got.status, got.kind) == ("stopped", "incomplete")
+        assert [(g["kind"], g["name"]) for g in got.gaps] == names

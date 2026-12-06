@@ -7,16 +7,20 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ndf import contracts
-from ndf.contracts import internal
+from ndf.contracts import internal, result
 from ndf.progress import model
 
 
 # --- 工程の定義の型 ----------------------------------------------------------------------
+
+
+# 承認ゲートのステップの種類と、その直前に置く読み手役のステップの種類（`gate` を書いてよい種類の並び。#4446）
+GATE_KIND, READING_KIND = contracts.schema_enum(model.NDF_SCHEMA, "/$defs/gated_kind")
 
 
 @dataclass(frozen=True)
@@ -34,13 +38,36 @@ class StepDef:
     output_ref: Optional[str] = None
 
 
+# 登録したパスの重なりで排他する規則（phases.json の exclusion。確定仕様化）。入る前に書くパスの登録が要る
+REGISTERED_PATHS = "registered_paths"
+# レーンの after を満たすまで入らない規則（phases.json の exclusion。実装）
+AFTER_TOUCHES = "after_touches"
+
+
 @dataclass(frozen=True)
-class StageDef:
-    """工程（工程表の行）。`name` が行のキー、`id` は工程の文書の名前。"""
+class PhaseDef:
+    """フェーズの表（`workflow/phases.json`）の 1 行。`context`・`carrier` は記録の値で、振る舞いを分けない（#4050）。"""
 
     id: str
     name: str
-    phase: str
+    exclusion: str
+    requires: tuple[str, ...]
+    context: str
+    carrier: str
+
+    @property
+    def registered(self) -> bool:
+        """入る前に書くパスの登録が要るフェーズか（排他の規則が登録したパスの重なり）。"""
+        return self.exclusion == REGISTERED_PATHS
+
+
+@dataclass(frozen=True)
+class StageDef:
+    """工程（工程表の行）。`name` が行のキー、`id` は工程の文書の名前。`phase` が None の工程（クリーンアップ）はフェーズの境にならない。"""
+
+    id: str
+    name: str
+    phase: Optional[str]
     steps: tuple[StepDef, ...]
     when: tuple[str, ...] = ()
     per_issue: bool = False
@@ -48,19 +75,37 @@ class StageDef:
     outputs: tuple[str, ...] = ()
     # 文脈にあるときだけ読むキー（無くても工程を流す。#3879 の gathered）
     optional_inputs: tuple[str, ...] = ()
+    # `outputs` のうち、出力に無くても工程を終えられるキー（あれば文脈へ書く）
+    optional_outputs: tuple[str, ...] = ()
     input_ref: Optional[str] = None
     output_ref: Optional[str] = None
+    # 実装計画のレビューの単位ごとに流す工程（#4369）
+    per_unit: bool = False
 
     @property
     def gates(self) -> tuple[str, ...]:
-        """工程が持つ承認ゲートの種類。1 つでもあれば工程を無効にできない（3364-2）。"""
-        return tuple(st.gate for st in self.steps if st.gate)
+        """工程が持つ承認ゲートの種類。1 つでもあれば工程を無効にできない（3364-2）。読み手役のステップの `gate` は数えない（#4446）。"""
+        return tuple(st.gate for st in self.steps if st.kind == GATE_KIND and st.gate)
 
     def before(self, step_id: str) -> Optional[str]:
         """ステップ `step_id` の直前のステップの id（先頭か、工程に無ければ None）。"""
         ids = [st.id for st in self.steps]
         at = ids.index(step_id) if step_id in ids else 0
         return ids[at - 1] if at > 0 else None
+
+    def mvv_before(self, step_id: str) -> Optional[str]:
+        """承認ゲート `step_id` の前の MVV 判定のステップの id。読み手役のステップがあればその直前、無ければ承認ゲートの直前（#4446）。"""
+        gate = next((st.gate for st in self.steps if st.id == step_id), None)
+        reading = self.reading_for(gate) if gate else None
+        return self.before(reading.id if reading is not None else step_id)
+
+    def gate_index(self, gate: Optional[str]) -> Optional[int]:
+        """承認ゲート `gate` のステップの、工程の中の位置。無ければ None。"""
+        return next((i for i, st in enumerate(self.steps) if st.kind == GATE_KIND and st.gate == gate), None)
+
+    def reading_for(self, gate: Optional[str]) -> Optional[StepDef]:
+        """同じ工程で、承認ゲート `gate` の前の読み手役のステップ。無ければ None（読み手役のステップの無い古い定義）。"""
+        return next((st for st in self.steps if st.kind == READING_KIND and st.gate == gate), None)
 
 
 @dataclass(frozen=True)
@@ -72,6 +117,8 @@ class Snapshot:
     sha256: str
     height: int
     stages: tuple[StageDef, ...]
+    # 作ったときのフェーズの表の写し。None は #4050 の前に作った旧形式のスナップショットで、工程を定義の並びのまま流す
+    phases: Optional[dict[str, PhaseDef]] = None
 
     def stage(self, name: str) -> StageDef:
         for s in self.stages:
@@ -104,7 +151,9 @@ def _frozen(value: Any) -> Any:
 
 def _stage_dict(s: StageDef) -> dict[str, Any]:
     steps = [{k: v for k, v in vars(st).items() if k != "stage"} for st in s.steps]
-    return {**{k: _plain(v) for k, v in vars(s).items() if k != "steps"}, "steps": steps}
+    # 空の `optional_outputs` は書かない。この欄を知らないバージョンの形の確かめ（定義に無い欄を拒む）が、欄を使わない定義を読めるようにする
+    held = {k: _plain(v) for k, v in vars(s).items() if k != "steps" and (k != "optional_outputs" or v)}
+    return {**held, "steps": steps}
 
 
 def _stage_from(raw: Mapping[str, Any]) -> StageDef:
@@ -122,13 +171,15 @@ def snapshot_dict(snap: Snapshot) -> dict[str, Any]:
         "sha256": snap.sha256,
         "height": snap.height,
         "stages": [_stage_dict(s) for s in snap.stages],
+        **({"phases": [{**vars(p), "requires": list(p.requires)} for p in snap.phases.values()]} if snap.phases is not None else {}),
     }
 
 
 def snapshot_from(raw: Mapping[str, Any]) -> Snapshot:
     """`snapshot_dict` の逆。`raw` は核（`internal.read_record` の `stage-snapshot`）を通した今の形。"""
     defs = tuple(_stage_from(s) for s in raw["stages"])
-    return Snapshot(raw["mode"], raw["definition_version"], raw["sha256"], raw["height"], defs)
+    phases = {p["id"]: PhaseDef(**{**p, "requires": tuple(p["requires"])}) for p in raw["phases"]} if "phases" in raw else None
+    return Snapshot(raw["mode"], raw["definition_version"], raw["sha256"], raw["height"], defs, phases)
 
 
 # --- 順序の決まり（I8〜I10） ---------------------------------------------------------------
@@ -183,9 +234,54 @@ def _duplicate_errors(steps: list[StepDef]) -> list[str]:
     return errs + [f"I10: 範囲 {r} のテストが {n} つある" for r, n in sorted(tests.items()) if n > 1]
 
 
+# --- 読み手役のステップと設計のレビューへの戻し（#4446） -------------------------------------------------
+
+
+# ステップを未了に戻す記録の status・読み手役が文書を直して push した出力のキー・読み手役のステップの結果ファイルの名前
+RESET, REVIEW_AGAIN, READING_OUT = "reset", "review_again", "gate.result.json"
+
+
+def review_again_of(report: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """読み手役のステップの結果の `outputs.review_again`（直した文書を push したコミットと文書のパス）。無ければ None。"""
+    outputs = report["outputs"] if isinstance(report.get("outputs"), dict) else {}
+    held = outputs[REVIEW_AGAIN] if REVIEW_AGAIN in outputs else None
+    return dict(held) if isinstance(held, dict) and isinstance(held.get("commit"), str) else None
+
+
+def review_again_steps(stage: StageDef, gate: Optional[str]) -> list[str]:
+    """設計のレビューへ戻すときに未了に戻すステップ。承認ゲート `gate` の前の最後のレビューから、ゲートの直前（読み手役か、
+    読み手役の無い古い定義では MVV 判定）まで。"""
+    ids = [st.id for st in stage.steps]
+    found = stage.gate_index(gate)
+    at = len(ids) if found is None else found
+    reviews = [i for i, st in enumerate(stage.steps[:at]) if st.kind == "review"]
+    return ids[reviews[-1] if reviews else max(at - 1, 0) : at]
+
+
+def reading_flags(stage: StageDef, again: Sequence[Mapping[str, Any]], finished_at: Mapping[str, int]) -> list[str]:
+    """読み手役のステップ（`ndf document-rebuild gate`）へ足す引数。`again` は同じ承認ゲートの前に戻した記録（事象の番号 `seq`・
+    コミット）、`finished_at` はステップごとの最後の終わりの事象の番号。最後に戻した後に設計のレビューが済んでいれば
+    `--reviewed <コミット>` を、戻した記録が 1 件以上あれば `--no-doc-fix`（往復の上限）を足す。"""
+    if not again:
+        return []
+    last = again[-1]
+    reviewed = any(st.id in finished_at and finished_at[st.id] > last["seq"] for st in stage.steps if st.kind == "review")
+    return [*(["--reviewed", str(last["commit"])] if reviewed else []), "--no-doc-fix"]
+
+
+def _reading_errors(steps: list[StepDef]) -> list[str]:
+    """読み手役のステップの直後は、同じ工程の同じ種類の承認ゲートにする（#4446）。"""
+    errs = []
+    for at, st in enumerate(steps):
+        nxt = steps[at + 1] if at + 1 < len(steps) else None
+        if st.kind == READING_KIND and (nxt is None or nxt.stage != st.stage or nxt.kind != GATE_KIND or nxt.gate != st.gate):
+            errs.append(f"I11: {_where(st)} の読み手役のステップの直後が、同じ工程の承認ゲート {st.gate} でない")
+    return errs
+
+
 def check_order(steps: list[StepDef]) -> list[str]:
     """モードの全ステップを並びの順に平らにした一覧で、順序・範囲・重複の決まりを確かめ、破った理由を返す。"""
-    return _range_errors(steps) + _after_release_errors(steps) + _duplicate_errors(steps)
+    return _range_errors(steps) + _after_release_errors(steps) + _duplicate_errors(steps) + _reading_errors(steps)
 
 
 def check_unique_stage_names(stages: Iterable[StageDef]) -> list[str]:
@@ -233,7 +329,12 @@ def resolve_enabled(
 def _refuse_disabled_gate(stage: StageDef, declared: Mapping[str, Mapping[str, Any]], disables: Mapping[str, str]) -> None:
     """承認ゲートの工程を、スプリントの引数かプロジェクトの設定で無効にしようとしていれば断る。"""
     off_by_project = stage.name in declared and not declared[stage.name]["enabled"]
-    if stage.gates and (stage.name in disables or off_by_project):
+    if stage.gates and off_by_project:
+        raise model.Refused(
+            f"{gate_refusal(stage)}: プロジェクトの設定（project.json）の workflow.stages から {stage.name} の項目を消して打ち直す"
+            "（承認ゲートの無いモードで外すときは ndf progress new の --disable を使う）"
+        )
+    if stage.gates and stage.name in disables:
         raise model.Refused(gate_refusal(stage))
 
 
@@ -272,10 +373,42 @@ def unknown_stages(snap: Snapshot, names: Iterable[str]) -> list[str]:
 OUTPUTS_EVENT = "outputs_recorded"  # 工程の出力をスプリントの文脈へ書く事象
 
 
+REOPENED_EVENT = "reopened"  # 工程を開き直す事象
+REDO_EVENT = "redo_recorded"  # マージ済みの設計を作り直す記録の事象（`ndf worktree remove` も読む）
+
+
+def taken_over(records: Mapping[int, Mapping[str, Any]], rec: Mapping[str, Any]) -> bool:
+    """記録 `rec` の作業場所を、後の開き直しの記録が引き継いで使っているか。作り直しが不要の記録は作業場所を持たない。"""
+    workspace = rec.get("workspace")
+    return workspace is not None and any(
+        n > rec["redo"] and r.get("created") and r.get("workspace") == workspace for n, r in records.items()
+    )
+
+
+# 開き直しの後も文脈に残す出力のキー（設計承認で外した課題は、開き直しても戻さない）
+KEPT_ON_REOPEN = ("issues",)
+
+
+def reopened_at(events: Iterable[model.Event]) -> dict[str, int]:
+    """工程 → 直近の開き直しの事象の番号。"""
+    return {ev.draft.row_key: ev.seq for ev in events if ev.draft.kind == REOPENED_EVENT and ev.draft.row_key is not None}
+
+
 def recorded_outputs(events: Iterable[model.Event], rev: int) -> list[Mapping[str, Any]]:
-    """改訂 `rev` で工程が書いた出力（古い順）。"""
-    drafts = [ev.draft for ev in events if ev.draft.kind == OUTPUTS_EVENT and ev.draft.rev == rev]
-    return [d.payload["outputs"] for d in drafts if d.payload is not None]
+    """改訂 `rev` で工程が書いた出力（古い順）。工程の直近の開き直しより前に書いた出力は `KEPT_ON_REOPEN` のキーだけを残す。"""
+    events = list(events)
+    cut = reopened_at(events)
+    out: list[Mapping[str, Any]] = []
+    for ev in events:
+        d = ev.draft
+        if d.kind != OUTPUTS_EVENT or d.rev != rev or d.payload is None:
+            continue
+        outputs = d.payload["outputs"]
+        if d.row_key is not None and d.row_key in cut and ev.seq < cut[d.row_key]:
+            outputs = {k: v for k, v in outputs.items() if k in KEPT_ON_REOPEN}
+        if outputs:
+            out.append(outputs)
+    return out
 
 
 def compose_context(initial: Mapping[str, Any], outputs: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
@@ -294,6 +427,71 @@ def keep_declared(declared: Iterable[str], outputs: Mapping[str, Any]) -> tuple[
     names = set(declared)
     kept = {k: v for k, v in outputs.items() if k in names}
     return kept, sorted(set(outputs) - set(kept))
+
+
+# 結果の items の PR で補う工程の出力のキー。プラン design は設計 PR を items にだけ載せ、outputs に design_pr を
+# 書かない（共通のステップ pr は番号を items に返す）。補わないと設計承認ゲートの質問が PR を持たず（#4495）、
+# 工程「設計」が「文脈のキー design_pr が無い」で失敗する（#4455）
+DESIGN_PR = "design_pr"
+ITEM_PR_OUTPUTS = (DESIGN_PR,)
+
+
+def step_outputs(stage: StageDef, done: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """工程 `stage` の済んだステップ（`done`: ステップの id → 結果）の outputs を、定義の順に重ねる。
+
+    工程が `ITEM_PR_OUTPUTS` のキーを出力に持ち、どのステップの outputs にも無ければ、種類が work（工程の成果物を作る作業。レビュー・記録・マージは除く）の
+    ステップの items の PR（番号が 1 つに決まるときだけ）で補う。outputs に明示した値は、どのステップのものでも補った値より
+    優先する。記録済みの結果（11.0.43 までに始めたステートマシン）にも効くよう、読む側で補う。"""
+    explicit, filled = _split_outputs(stage, done)
+    return {**filled, **explicit}
+
+
+def item_only_outputs(stage: StageDef, done: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """`step_outputs` のうち、どのステップの outputs にも無く items の PR から補った値だけ。"""
+    explicit, filled = _split_outputs(stage, done)
+    return {k: v for k, v in filled.items() if k not in explicit}
+
+
+def _split_outputs(stage: StageDef, done: Mapping[str, Mapping[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """済んだステップの outputs に明示した値と、items の PR から補える値の組。"""
+    explicit: dict[str, Any] = {}
+    filled: dict[str, Any] = {}
+    keys = set(stage.outputs) & set(ITEM_PR_OUTPUTS)
+    for st in stage.steps:
+        if st.id not in done:
+            continue
+        report = done[st.id]
+        if isinstance(report.get("outputs"), dict):
+            explicit.update(report["outputs"])
+        prs = set(result.pr_numbers(report)) if st.kind == "work" and keys else set()
+        if len(prs) == 1:
+            filled.update(dict.fromkeys(keys, next(iter(prs))))
+    return explicit, filled
+
+
+# 承認の記録を組む工程（定義の id）
+REVIEW_STAGE_ID = "document-review"
+# 設計の PR のレビューした対象を持つキー（結果の outputs と、後のステップの入力）
+REVIEWED_KEY = "reviewed"
+# 同じ工程の後のステップへ渡す出力のキー → それを出すステップ（承認の記録の材料。#3702 の決定 13）
+CARRIED_STEPS = {REVIEWED_KEY: "design-pr-review", "design_units": "units-check"}
+
+
+def carried_values(stage: StageDef, done: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """工程 `stage` の済んだステップ（`done`: ステップの id → 結果）から、後のステップへ渡す値を取る。出すステップの outputs
+    にあるキーだけを返す（null も値である）。"""
+    ids = {st.id for st in stage.steps}
+    out: dict[str, Any] = {}
+    for key, step in CARRIED_STEPS.items():
+        outputs = done[step].get("outputs") if step in ids and step in done else None
+        if isinstance(outputs, dict) and key in outputs:
+            out[key] = outputs[key]
+    return out
+
+
+def carried_inputs(stage: StageDef, context: Mapping[str, Any], done: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """文脈から `CARRIED_STEPS` のキーを除き、`carried_values` を重ねる。前の回や前の工程の値を混ぜないためである。"""
+    return {**{k: v for k, v in context.items() if k not in CARRIED_STEPS}, **carried_values(stage, done)}
 
 
 def outputs_draft(stage: StageDef, rev: int, outputs: Mapping[str, Any], actor: str) -> tuple[Optional[model.EventDraft], list[str]]:

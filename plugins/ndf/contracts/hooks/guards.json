@@ -190,12 +190,15 @@
       "suggests": [],
       "deny_key": "reason",
       "limits": ["hook.git-rev-parse", "hook.counter-lock"],
-      "params": {},
+      "params": {
+        "gate_prefix": "ndf-gate:",
+        "ask_prefix": "ndf-ask:"
+      },
       "fail_closed": false
     },
     {
       "name": "ask-forward",
-      "summary": "AskUserQuestion を中継とオーガナイザーへのシグナルファイルに書き、待ちの知らせを送信待ちへ書く。転送は待たない（docs/specifications/ndf-rebuild.md の決定 93・#3035）。中継の下で書けなければ質問を拒否する（#3814）。前の guard が止めた質問は書かない（#4285）",
+      "summary": "AskUserQuestion を中継とオーガナイザーへのシグナルファイルに書き、待ちの知らせを送信待ちへ書く。転送は待たない（docs/specifications/ndf-rebuild.md の決定 93・#3035）。中継の下で書けなければ質問を拒否する（#3814）。前の guard が止めた質問は書かない（#4285）。計画のレーンと外のオーガナイザーのレーンでは、区分の無い質問と、reading-check が no_record・head_moved とした質問を拒否し、起動ごとに数えて上限を越えたら denied.json に書く。通した質問には区分と検査の結果（reading）を載せる（#4304）",
       "module": "ndf.domains.hooks.guards.ask",
       "events": ["PreToolUse"],
       "tools": ["AskUserQuestion"],
@@ -232,6 +235,20 @@
       "suggests": [],
       "deny_key": "none",
       "limits": ["hook.ask-forward"],
+      "params": {},
+      "fail_closed": false
+    },
+    {
+      "name": "launch-answer",
+      "summary": "ndf launch-config show --question approve が残したリクエストと質問の中身と会話の id が一致する AskUserQuestion の回答を、launch-answers.jsonl へ追記する。NDF_AI_CHILD・NDF_FACTORY_RUN・NDF_RELAY_PLAN・NDF_ORGANIZER_DIR のある会話では書かない。止めない（#1959）",
+      "module": "ndf.domains.hooks.guards.launch_answer",
+      "events": ["PostToolUse"],
+      "tools": ["AskUserQuestion"],
+      "order": 61,
+      "strict": false,
+      "suggests": [],
+      "deny_key": "none",
+      "limits": [],
       "params": {},
       "fail_closed": false
     },

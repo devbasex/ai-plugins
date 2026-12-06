@@ -21,7 +21,7 @@
 
 ## 例: 10.17.9 を正式版として出すとき
 
-`release` の手順 3 で、版と `CHANGELOG.md` を上げた後、リリースの Pull Request を作る前に 1 行打つ。
+`release` の手順 3 で、版を上げた後、リリースの Pull Request を作る前に 1 行打つ。
 
 ```bash
 python3 "$SCRIPTS/release-steps.py" run --root . --stage production --version 10.17.9
@@ -131,7 +131,7 @@ GitHub へ出すのは `release` の既存の手順（リリースの Pull Reque
   記録はリリース対象の外の `docs/` の下に置くため、`release` の「リリースそのものを目的とする変更は対象外」の
   規定にもそのまま収まる
 - **判断の要らない部分はすべてスクリプトにする。** 集計・表・前の行との比・比べるときの注意は記録の
-  値と `CHANGELOG.md` から一意に決まる。決まらないのは「なぜその値になったか」で、同じ版の中の作業の
+  値と正式版のタグから一意に決まる。決まらないのは「なぜその値になったか」で、同じ版の中の作業の
   大きさの違いは会話の中身を知らないと書けない。読み取りまでスクリプトにしないのは、値の上下だけでは
   版の効果と作業の大きさの違いを読み分けられないためである
 - **しきい値は ±30% とする。** 10.17.x の 7 つの比では -17% と -7% の 2 つが内に入り、残る 5 つが超える。
@@ -215,7 +215,7 @@ release-steps.py check --root <dir>
 
 ```text
 token-usage-snapshot.py --released <版> [--until <ISO 8601>] [--min-version <版>] [--out <dir>]
-                        [--changelog <file>] [--claude-root <dir>] [--codex-root <dir>] [--kiro-root <dir>]
+                        [--repo <dir>] [--claude-root <dir>] [--codex-root <dir>] [--kiro-root <dir>]
 ```
 
 | 引数 | 既定 | 意味 |
@@ -224,7 +224,7 @@ token-usage-snapshot.py --released <版> [--until <ISO 8601>] [--min-version <�
 | `--until` | 実行した時刻（UTC・分で切り捨て） | 打ち切りの時刻。時間帯つきでなければ引数の誤り（2）。集計日はこの UTC の日付 |
 | `--min-version` | 前の記録の最後の版 | 表の最初の行 |
 | `--out` | `docs/metrics/ndf-token-usage` | 書き出す先 |
-| `--changelog` | `CHANGELOG.md` | 「表に出ない版」の判定に読む変更履歴 |
+| `--repo` | このリポジトリの根 | 「表に出ない版」の判定に読む正式版のタグのあるリポジトリ |
 | `--claude-root` / `--codex-root` / `--kiro-root` | `~/.claude/projects` / `~/.codex/sessions` / `~/.kiro/sessions/cli` | 読む記録 |
 
 | 終了コード | 意味 |
@@ -280,7 +280,7 @@ JSON として読めないファイルと `meta` を持たないファイルは�
 | 注意 | 判定 |
 | --- | --- |
 | PR を作った会話が 2 件以下の版 | 表の行のうち `sessions_with_pr` が 2 以下の版 |
-| `CHANGELOG.md` にあって表に出ない版 | `CHANGELOG.md` の `## [ndf <版>]` の見出しのうち、表の最初の行から配る版までに入り、表に行が無い版。変更履歴を読めなければ「確かめていない」と出す |
+| 正式版のタグにあって表に出ない版 | 正式版のタグ `ndf--v<版>` の版と配る版のうち、表の最初の行から配る版までに入り、表に行が無い版 |
 | 打ち切りの 30 分前以降にも行がある会話を含む版 | 会話の最後の行の時刻が打ち切りの 30 分前以降の会話を持つ版 |
 
 ```mermaid
@@ -289,7 +289,7 @@ sequenceDiagram
     participant RS as release-steps.py
     participant SN as token-usage-snapshot.py
     participant TU as token-usage.py
-    AG->>AG: 手順 3: 版と CHANGELOG を上げる
+    AG->>AG: 手順 3: 版を上げる
     AG->>RS: run --stage production --version 10.17.9
     alt 設定が無い
         RS-->>AG: 0（出力なし）

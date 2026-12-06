@@ -32,8 +32,8 @@ description: "Classify a change into 5 workflow modes and route it to the requir
 決まらないと、判定できないためである。`light` にも要求と受け入れ条件が掛かる。その費用は受け入れる。
 判定の入力が無いまま判定する状態のほうが高くつく。
 
-要求と受け入れ条件は、設計のプラン（`new sprint --design`）が持つ。課題の本文と仕様のコピーが一致すれば飛ばす。
-`--design` を渡さないときだけ supervisor で回す。判定の後のフェーズはプランで流す（`agent-layers.md` の表）。
+要求と受け入れ条件は、設計のプラン（`new sprint --design`）が持つ。今の実行の記録でその工程が完了しているときだけ飛ばす
+（要求仕様書のファイルがあることは飛ばす理由にしない。中止した前の試行のファイルと見分けられないため）。`--design` を渡さないときだけ supervisor で回す。判定の後のフェーズはプランで流す（`agent-layers.md` の表）。
 
 **モード判定は工程表の行を持たない。** 記録する工程の値を増やさないためである。
 
@@ -135,18 +135,19 @@ pace: fast
 | 作業場所の用意 | `worktree`（メインディレクトリで編集してよいパスだけなら不要） | `worktree`（メインディレクトリで編集してよいパスだけなら不要） | `worktree` | `worktree` | `worktree` |
 | 設計 | `design`（該当時） | `design`（該当時） | `design` | `design` | `design` |
 | 詳細設計 | — | — | `design` | `design` | — |
+| 計画 | — | — | `implementation-plan` | `implementation-plan` | — |
 | 素材の収集と出典の確定 | — | — | — | — | `document-sources` |
-| ドキュメント再構成 | — | — | `document-rebuild`（設計 Pull Request を分けた場合） | `document-rebuild` | `document-rebuild` |
-| ドキュメントレビュー | — | — | `pr` → `cross-review` → `merged`（設計 Pull Request を分けた場合） | `pr` → `cross-review` → `merged` | `pr` → `cross-review` → `merged` |
-| 計画 | — | `implementation-plan` | `implementation-plan` | `implementation-plan` | `implementation-plan`（執筆を分担する場合） |
+| ドキュメント再構成 | — | — | `document-rebuild` | `document-rebuild` | `document-rebuild` |
+| ドキュメントレビュー | — | — | `cross-review` → 承認とマージ（順は「工程ごとの決まり」の「ドキュメントレビュー」） | `cross-review` → 承認とマージ（順は「工程ごとの決まり」の「ドキュメントレビュー」） | `pr` → `cross-review` → `merged` |
+| 計画 | — | `implementation-plan` | — | — | `implementation-plan`（執筆を分担する場合） |
 | 実装 | 直接編集 | 実行 → [operation-run.md](references/operation-run.md) | `refactoring` | `tdd-cycle` | `document-drafting` |
 | `リファクタリング` | — | — | `cross-refactoring` | `cross-refactoring` | — |
 | `コードレビュー` | `cross-review` | `cross-review` | `pr-review` | `cross-review` | `cross-review` |
 | 完了判定 | `quality-gates` | `quality-gates` | `quality-gates` | `quality-gates` | `quality-gates` |
 | Pull Request | `pr` | `pr` | `pr` | `pr` | `pr` |
 | 確定仕様化 | — | `plan-to-spec`（実行で決まった設定が以後の判断の前提になる場合） | — | `plan-to-spec` | `plan-to-spec`（確定版を残す場合） |
-| クリーンアップ | `merged` | `merged` | `merged` | `merged` | `merged` |
 | デプロイ | `release` | `release` | `release` | `release` | `release` |
+| クリーンアップ | `merged` | `merged` | `merged` | `merged` | `merged` |
 | 体裁レビュー | — | — | — | — | `layout-review` |
 | リリース後テスト | — | `release-verification`（実行した経路とは別の経路で確かめられる場合） | `release-verification` | `release-verification` | `release-verification`（提出の後に確かめる経路がある場合） |
 | 振り返り | — | `retrospective`（実行の手順そのものを変えた場合） | `retrospective` | `retrospective` | `retrospective` |
@@ -163,8 +164,8 @@ pace: fast
 | --- | --- | --- |
 | 設計 | 設計 Pull Request を主題ごとに同時に開いて並列で回す（1 本の設計文書は 1,000 行以下）。設計承認ゲートでまとめて 1 回承認する | — |
 | 作業場所の用意（実装のフェーズ） | レビューの単位ごとに 1 つの worktree をスプリントブランチから切る | — |
-| 計画 | 課題。実装計画がレビューの単位とリファクタリングの時機を決める（欄の形は `implementation-plan`） | 実装の前の対象を決める |
-| 実装 | レビューの単位。準備のタスクを含む単位を最初に流してスプリントブランチへマージし、残りを並列に流す。単位ごとに単位の PR をスプリントブランチへ出し、その PR で `cross-review` を収束まで回してからマージする | 実装の前（準備のタスク）・実装の中（TDD の整理のステップ） |
+| 計画 | 課題。実装計画がレビューの単位（単位のファイル）とリファクタリングの時機を決める（欄の形は `implementation-plan`）。`standard`・`legacy-refactor` は設計のフェーズ（詳細設計の直後）で動き、設計 Pull Request に載せる | 実装の前の対象を決める |
+| 実装 | レビューの単位。先に要る単位をすべてマージした単位から始め、依存の無い単位は並列に流す。単位ごとに単位の PR をスプリントブランチへ出し、その PR で `cross-review` を収束まで回してからマージする | 実装の前（準備のタスク。後の単位の依存に理由つきで書く）・実装の中（TDD の整理のステップ） |
 | リファクタリング | スプリント。すべての単位を集めた後に `cross-refactoring` を予算付き（採る項目を選ぶ時間の上限。既定 60 分）で 1 回 | スプリントの終わり |
 | コードレビュー | スプリント。集めた時点（工程「実装」の出力 `gathered`）から後のコミット（つなぎ目）だけ。そこにコードのファイルが無ければ飛ぶ | — |
 | 完了判定 | スプリント（すべての課題の受け入れ条件を照らす） | — |
@@ -179,11 +180,11 @@ pace: fast
 | 設計 | **文書の要否は [document-roles.md の「省いてよい文書と条件」](../requirements-design/references/document-roles.md#省いてよい文書と条件) が決める。** 省いても工程の行は残す（扱いは下の「文書を省いたときの工程」）。設計書を省いたときも設計 Pull Request と設計承認ゲートは残し、この工程が実装計画を書いて載せる |
 | 詳細設計 | **文書の要否は [document-roles.md の「省いてよい文書と条件」](../requirements-design/references/document-roles.md#省いてよい文書と条件) が決める。** 省いても工程の行は残す（扱いは下の「文書を省いたときの工程」）。**設計の直後に置き、`standard`・`legacy-refactor` だけが通る。** モジュールマップ（ファイルの保存先）・クラスと関数の構造・関数ごとの責務と異常系の処理を、実装の前に決める（`design` の手順「詳細設計を書く」）。**`legacy-refactor` は常に `issues/issue-<番号の並び>-design-detail.md`（番号の並びは設計書と同じ）を別ファイルで書く。** **`standard` だけは書く先を 2 つの数で選ぶ。** 新設する関数が 2 つ以上か、シグネチャを変える関数があれば別ファイルで書き、それ以外は設計書の「どこを変えるか」のセクションへ畳む（条件は [document-roles.md の「詳細設計を別ファイルにする条件」](../requirements-design/references/document-roles.md#詳細設計を別ファイルにする条件)）。設計のプランは、詳細設計のステップの前に設計文書だけを 1 つの AI にレビューさせ、指摘を直してから詳細設計へ進む。**承認ゲートを増やさない。** 詳細設計は設計 Pull Request に載り、設計承認ゲートで設計とまとめて 1 回見る。畳んだときの工程の完了とレビュー対象・理由は [references/stage-notes.md](references/stage-notes.md) にある |
 | ドキュメント再構成 | 書き上げた設計文書を章立てから組み直す。`document-rebuild` が決める・測る・組み直す・整える・測り直すの手順を持ち、整える手順で `document-style` のセルフチェックとキーワードの確かめを通す（`document-style` はこの工程で掛かり、工程表に別の行を持たない）。**レビューの前に置く。** 後に置くと、レビュー担当が構成の指摘と内容の指摘を同時に出し、どちらの指摘なのかが混ざる |
-| ドキュメントレビュー | 設計だけを載せた Pull Request を、実装より先にマージする。新しい Skill は使わず `pr` → `cross-review` → `merged` を順に呼ぶ。**マージには人間の承認が要る**（止まり方は「自走で工程を通す」）。head のブランチ名は `design/` で始め、マージした後は実装用の worktree を作り直す |
-| 計画 | **文書の要否は [document-roles.md の「省いてよい文書と条件」](../requirements-design/references/document-roles.md#省いてよい文書と条件) が決める。** 省いても工程の行は残す（扱いは下の「文書を省いたときの工程」）。実装計画の「レビューの単位」の行が実行計画の実装の行と実装のプランになり、「リファクタリングの時機」の行が工程「実装」と「リファクタリング」へ渡る（`implementation-plan` の「欄の行が渡る先」） |
-| 実装 | **レビューの単位ごとに実装のプランを 1 本流し、単位の PR に `cross-review` を収束まで掛けてからスプリントブランチへマージする。** 工程「コードレビュー」の行を足さずに単位のレビューを置くためで、5 つのモードすべてで当たる。マージはレビューした HEAD でだけ行う。すべての単位をマージしたら、集めた時点を出力 `gathered` に書いて終える。組むコマンド・マージのコマンド・単位の欄が無いときの扱いは [references/agent-layers.md](references/agent-layers.md) の「実装のフェーズの単位」 |
+| ドキュメントレビュー | 設計 Pull Request は、実装より先にマージする。`standard`・`legacy-refactor` の設計 Pull Request には、設計文書、実装計画、単位のファイルを載せる。**マージには人間の承認が要る**（止まり方は「自走で工程を通す」）。**`standard`・`legacy-refactor` は、この Pull Request を `cross-review` → 単位のファイルの確かめ → CI → MVV 判定 → 承認の前の確認 → 設計承認ゲート → 承認した HEAD のマージ → 承認した文書のスプリントブランチへの反映 の順に通す。** 設計承認ゲートはここに 1 つだけある。ほかのモードは `pr` → `cross-review` → `merged` を順に呼ぶ。head のブランチ名は `design/` で始め、マージした後は実装用の worktree を作り直す |
+| 計画 | **文書の要否は [document-roles.md の「省いてよい文書と条件」](../requirements-design/references/document-roles.md#省いてよい文書と条件) が決める。** 省いても工程の行は残す（扱いは下の「文書を省いたときの工程」）。`standard`・`legacy-refactor` は詳細設計の直後に置き、実装計画と単位のファイルを書いて `ndf plan units render` を通し、設計 Pull Request に載せる。`operation`・`documentation` は実装のフェーズで書く。単位がスプリントの中の実装の単位と実装のプランになり、「リファクタリングの時機」の行が工程「実装」と「リファクタリング」へ渡る（`implementation-plan` の「欄の行が渡る先」） |
+| 実装 | **レビューの単位ごとに実装のプランを 1 本流し、単位の PR に `cross-review` を収束まで掛けてからスプリントブランチへマージする。** 工程「コードレビュー」の行を足さずに単位のレビューを置くためで、5 つのモードすべてで当たる。マージはレビューした HEAD でだけ行う。すべての単位をマージしたら、集めた時点を出力 `gathered` に書いて終える。流し方（工程を自動で進める経路と `ndf progress units run`）と、古いスプリントの扱いは [references/agent-layers.md](references/agent-layers.md) の「実装のフェーズの単位」 |
 | 実装（`operation`） | **実行そのものを指す。** 行は増やさない。呼ぶのは `tdd-cycle` でも `refactoring` でもなく、[references/operation-run.md](references/operation-run.md) が定める手順である。実行の範囲・記録・失敗したときの止め方はそちらが持つ。**「本番系へ届く操作」の承認ゲート（リリース承認ゲート）に当たる** |
-| リファクタリング | **CI テストの設定（`.ndf/project.json` の `test.ci.only`）があるリポジトリだけ通す。** 設定の無いリポジトリは手元のテストの負荷のため通さず、検査のプランは `assess`・`refactor` を持たずにコードレビューから始まる。設定のあるリポジトリの決まり: **差分にコードのファイルがあれば必ず通す。** `standard` と `legacy-refactor` のリファクタリングは `cross-refactoring` を通す。**すべての単位を集めた後に、スプリントで 1 回だけ通す**（リファクタリングの時機のスプリントの終わり）。実装計画の「リファクタリングの時機」のスプリントの終わりの候補は、プランを組むコードが `--candidates` で提案へ渡し、採るかは `cross-refactoring` が予算の中で決める（[references/stage-notes.md](references/stage-notes.md)）。**差分が文書のファイルだけなら飛ばし**、コードと文書が混ざった差分では範囲から文書のファイルを外す（条件は「差分の中身で選ぶ工程」） |
+| リファクタリング | **差分にコードのファイルがあり、テストを確かめる手段があれば必ず通す。** 手段は、必須のチェック（`ci.required_checks`。最終ゲートは CI を待ち、確かめるのはそのチェックが通ったことまで）か、CI テストの設定（`test.ci.only`）が無いか `false` のリポジトリの手元のテスト（`command` を持つテストの suite。最終ゲートで変更が残ればテスト全体を打ち、合格した SHA だけを送る。保護するファイルは `test.protected_files`、累計の上限は `test.local_total_minutes`）。どちらも無ければ理由 `tests_verifiable` を記録して飛ばす。止めたいリポジトリは `.ndf/project.json` に `{"workflow": {"stages": {"リファクタリング": {"enabled": false, "reason": "<理由>"}}}}` と書く（`reason` は必須。新しく作るスプリントから効く）。 `standard` と `legacy-refactor` のリファクタリングは `cross-refactoring` を通す。**すべての単位を集めた後に、スプリントで 1 回だけ通す**（リファクタリングの時機のスプリントの終わり）。実装計画の「リファクタリングの時機」のスプリントの終わりの候補は、プランを組むコードが `--candidates` で提案へ渡し、採るかは `cross-refactoring` が予算の中で決める（[references/stage-notes.md](references/stage-notes.md)）。**差分が文書のファイルだけなら飛ばし**、コードと文書が混ざった差分では範囲から文書のファイルを外す（条件は「差分の中身で選ぶ工程」） |
 | コードレビュー | **5 つのモードとも通す。** Pull Request を出す以上、その差分は誰かがレビューする。`light` も、**変えないことの確認**が要る。**単位の差分は工程「実装」の単位のレビューが見たので、この工程はつなぎ目（集めた時点 `gathered` から後のコミット）だけをレビューする。** つなぎ目にコードのファイルが無ければ工程を飛ぶ。`gathered` が無いスプリントでは、今のとおりスプリントの差分全体を見る。**明示的に呼ぶ**（自然文で「レビューして」とリクエストすると、Claude Code では組み込みの `code-review` が起動して判定の投稿経路が変わる） |
 | 完了判定 | **全体テストは差分にコードのファイルがあれば走らせる。** 文書のファイルだけなら飛ばし、テストが読む文書があれば対応するテストだけを走らせる。**振る舞いを決める文書を変えたら、コードレビューの後に振る舞いの確認を通す。** 静的解析と文書の検査はどの差分でも通す（条件は「差分の中身で選ぶ工程」）。**設計書を省いた変更で、差分を数え直して省く条件から外れたら、工程を失敗で返す**（判定は `quality-gates` の [design-match.md の「設計書を省いた変更」](../quality-gates/references/design-match.md#設計書を省いた変更)）。conductor は新しいステートマシンで工程「設計」から流し直す（下の「文書を省いたときの工程」） |
 | デプロイ | `release` は 5 つのモードすべてで通す。**環境へ届ける手順は CD が持ち、この工程が受け持つのは CD を起動するマージ・リリース承認ゲート・CD の結果の確かめである。** CD が無ければ CD の案内を出して手で行うステージへ進み、CD を置かない理由を記録したリポジトリには案内を出さない（`release`）。**マージはマージで、リリースに数えない。** **自動で進めてよいのは開発版のデプロイまでで、本番へのリリースは承認を得るまで進めない** |
@@ -196,13 +197,13 @@ pace: fast
 
 | 省いた文書 | 工程の扱い |
 | --- | --- |
-| 設計書 | 工程「設計」で実装計画（`issues/issue-<番号>-plan.md`。頭に `省いた文書: 設計書（<値>）` の行）を書き、要求仕様のコピーとともに設計 Pull Request に載せる。ドキュメント再構成・ドキュメントレビュー・設計承認ゲートは、その 2 つを対象に今のとおり通す。工程「詳細設計」と「計画」は、出力の `summary` に「設計 PR の実装計画に含めた」と書いて終える |
+| 設計書 | 工程「設計」で実装計画（`issues/issue-<番号>-plan.md`。頭に `省いた文書: 設計書（<値>）` の行）を書き、要求仕様書とともに設計 Pull Request に載せる。ドキュメント再構成・ドキュメントレビュー・設計承認ゲートは、その 2 つを対象に今のとおり通す。工程「詳細設計」は、出力の `summary` に「設計 PR の実装計画に含めた」と書いて終える。工程「計画」は、`standard`・`legacy-refactor` では本文を変えずに単位のファイルと 2 つの表だけを足し、ほかのモードでは `summary` に「設計 PR の実装計画に含めた」と書いて終える |
 | 詳細設計書 | 工程「詳細設計」は、出力の `summary` に「設計書の『どこを変えるか』に畳んだ」と書いて終える |
-| 実装計画 | 工程「計画」は、出力の `summary` に「省いた」と書いて終える。レビューの単位は課題 1 つ |
-| 実行計画 | 工程の行を持たない（`issue-plan-strategy` の `execution-plan.md` の「書かない」と同じ） |
+| 実装計画 | 工程「計画」は、出力の `summary` に「省いた」と書き、省いた課題の番号を `plan_omitted` に返して終える。レビューの単位は課題 1 つ |
+| スプリント実行計画 | 工程の行を持たない（`issue-plan-strategy` の `sprint-plan.md` の「書かない」と同じ） |
 
 **設計書を省くかは、要求と受け入れ条件の工程の終わりで決める。** その工程の supervisor は、要求仕様を書き終えたら、
-課題の本文と要求仕様から触るファイルと関数を読み、4 つの値を数えて工程の出力に載せる。出力は「設計書を省ける（<満たした条件の値>）」か
+Issue の報告と要求仕様書から触るファイルと関数を読み、4 つの値を数えて工程の出力に載せる。出力は「設計書を省ける（<満たした条件の値>）」か
 「設計書を省けない（<外れた条件と値>）」の 1 行で、工程「設計」は省けるときだけ設計書の代わりに実装計画を書く。
 設計書を省くスプリントも、設計 Pull Request と設計承認ゲートを残すので `--design <課題>` で起動する。
 課題が 2 つ以上のスプリントは条件を満たさないので、数えずに設計書を書く。
@@ -257,7 +258,7 @@ pace: fast
 CI でテストが走るリポジトリでは、手元でテストを走らせず、合否を PR の CI の結果で決める。
 
 1. **定義する。** 手順 0 の解析（設定の書き出し）は、テストの suite（`kind` が `test`）の `ci_jobs` のワークフローのファイルがリポジトリにあれば、`.ndf/project.json` に `test.ci.only: true` を書く。条件を満たさなくなれば解析が書いた値を消す。人が書いた値（`false` を含む）は書き換えない
-2. **手元でテストを走らせない。** 設定があれば、実装と検査のプランは範囲テスト・全体テスト（`test-limited`・`test-all`）を持たない。`ndf route test` は設定から静的解析を選ばないため、静的解析の suite のコマンドを `ndf route test "<静的解析のコマンド>"` の形（コマンドを 1 つの引数として引用符で囲む）で自分で渡す（渡したコマンドはそのまま走るので、テストの suite のコマンドを渡さない）。worker がテストの suite の全体を打つと hook の guard `full-test` が止める。静的解析は手元で走らせる
+2. **手元でテストを走らせない。** 設定があれば、実装と検査のプランは範囲テスト・全体テスト（`test-limited`・`test-all`）を持たない。worker がテストの suite の全体を打つと hook の guard `full-test` が止める。静的解析は、実装のプランが単位の PR の 3 つの push（`push`・`push-reviewed`・`push-fixed`）の前に、設定の `kind: lint` の suite を `ndf route lint` で手元で走らせる。落ちると `lint-fix` の worker が直してから同じ push へ進み、同じ原因の続きが上限を超えるか、suite が時間の上限を 2 回超えると止めて人へ戻す。suite 1 本の上限は `test.lint_suite_seconds`（既定 120 秒）で上げられる。静的解析のコマンドを起動指示や `ndf route test` へ自分で渡さない
 3. **CI の結果を待たずに監視して直す。** プランは `pr` の後・`doc-lint` の後・マージが落ちた後に `ndf ci watch` で CI のテストのチェックを読む。落ちていれば `ci-fix` が直して push し、同じ原因の続きが上限（`contracts/limits/supervise.step-rerun.json`）に当たれば止めて人へ戻す。マージはテストのチェックがすべて現れて通ったときだけ行う
 4. **PR を早く出す。** 設定のあるリポジトリの実装のプランは、実装の直後に Draft の PR を出す（`pr-draft`）。以後の push のたびに CI が走る
 
@@ -273,7 +274,7 @@ CI の結果の監視が読んだ結論と改修の回数は、プランの状�
 | 設計文書 | `design` が独立したファイルで作る。触る領域に該当するセクションをすべて埋める |
 | 設計判断の記録 | 設計文書の「決定の記録」のセクションへ書く |
 | ドキュメント再構成 | `document-rebuild` が章立てを文書の目的に合った読み手の問う順へ組み直し、`document-style` の規則で整え、前後の値を並べる |
-| ドキュメントレビュー | 設計だけを載せた Pull Request を `cross-review` へ通し、マージしてから実装へ進む |
+| ドキュメントレビュー | 設計と実装計画を載せた Pull Request を `cross-review` へ通し、設計承認ゲートの承認の後にマージしてから実装へ進む |
 | コントラクト・結合テスト | `tdd-cycle` の階層の使い分けに従う |
 
 **判定基準の側は変えない。** モードの定義は確定しており、このセクションは振り分け先を示す。
@@ -301,8 +302,9 @@ CI の結果の監視が読んだ結論と改修の回数は、プランの状�
 ## 並列開発（`--parallel`）
 
 **引数に `--parallel <計画名>` があれば、判定の手順へ進まず [references/parallel.md](references/parallel.md) の手順で進める。**
-このセッションはオーガナイザーになり、並列の計画のレーンを起動・監視し、リリースを 1 本にまとめる。
-並列の計画の作り方は [issue-plan-strategy の parallel-plan.md](../issue-plan-strategy/references/parallel-plan.md) にある。
+このセッションはオーガナイザーになり、並列開発計画（単独のスプリント実行計画ならレーン 1 つの計画）のレーンを起動・監視し、リリースを 1 本にまとめる。
+並列開発計画の作り方は [issue-plan-strategy の parallel-plan.md](../issue-plan-strategy/references/parallel-plan.md) に、スプリント実行計画の作り方は
+[sprint-plan.md](../issue-plan-strategy/references/sprint-plan.md) にある。
 
 ## 開発ループ（`--loop`）
 
@@ -340,9 +342,8 @@ CI の結果の監視が読んだ結論と改修の回数は、プランの状�
 
 | モード | 扱い |
 | --- | --- |
-| `standard`・`documentation` | 対象 |
-| `legacy-refactor` | 設計 Pull Request を分けたときだけ同じ扱いにする |
-| `light`・`operation` | **設計工程を条件付きで通る場合でも対象外である。** どちらも独立した設計文書を作らず、設計 Pull Request を出さない。承認ゲートが掛かるのは設計だけを載せた Pull Request のマージで、設計を書くこと自体には掛からない |
+| `standard`・`legacy-refactor`・`documentation` | 対象 |
+| `light`・`operation` | **設計工程を条件付きで通る場合でも対象外である。** どちらも独立した設計文書を作らず、設計 Pull Request を出さない。承認ゲートが掛かるのは設計 Pull Request のマージで、設計を書くこと自体には掛からない |
 
 **止める場所をドキュメントレビューに限るのは、そこが後から直す費用の変わり目だからである。**
 **マージ先が自動反映の本番チャネル（下のセクション）なら、承認資料に本番への反映を載せ、1 回の承認で両方を通す**
@@ -363,16 +364,15 @@ CI の結果の監視が読んだ結論と改修の回数は、プランの状�
 `release` の規則には、実装 Pull Request をマージする時点で読む `merged` と `pr` から辿れるようにしてある。
 
 **検証環境や開発版のチャネルへ入れるマージは取り消せるため、承認を求めない。**
-**Pull Request のマージ（実装・設計を問わない）がリリース承認ゲートに当たるのは、マージ先が自動反映の本番チャネルのときだけである。**
-自動反映の本番チャネルは、本番チャネルのうち、ブランチ戦略の設定の `release.deliveries` に `kind: auto` でそのブランチを
-`branch` に持つ行があるものである。マージで本番系への反映が自動で始まる。それ以外のマージ先へのマージは止めない。
+**Pull Request のマージ（実装・設計を問わない）は、本番へ届き得るときにリリース承認ゲートに当たる。** 本番へ届き得るのは次の 3 つの条件のいずれか一つに該当するときで、どれにも該当しなければ止めない。
+設定から本番チャネル（`branches.production`）を特定できない。本番チャネル宛てで本番に適用される自動反映の行（`release.deliveries` のうち `kind` が `manual` でなく、`channel` が `production`・省略・`null` の行）がある。
+本番チャネル宛てで `release.deliveries` が無いか配列でない。いずれか一つに該当し、現在の PR に有効な承認がない場合、Pull Request・ドキュメントレビュー・確定仕様化の工程はマージせずに先へ進む。
+デプロイの工程が承認を得てからマージする。単発のプラン（`fix`・`close`）は、同じ条件で承認待ちで止まる。
 判定の表・止める場所・承認の後の続け方は [references/production-merge.md](references/production-merge.md) にある。
 
-**マージからリリースまでの工程は、リリースの場合（CD の有無・レビュー必須の有無・迂回の設定）で 4 つに分かれる。**
-CD があり、レビューなしでマージできるなら、リリース承認をマージの前にリリースの PR の証跡のコメントで取り、NDF が `--admin` なしでマージして
-CD が反映する。CD があり、レビューが必須なら PR のレビューの承認をリリース承認とみなす。迂回の設定もあれば、利用者の証跡で承認を取り、NDF が管理者の迂回でマージする。
-CD が無ければ今の `release` の工程のまま、マージの後に手でリリースする。場合ごとの承認の場所とマージの主体は
-[references/production-merge.md](references/production-merge.md) の「リリースの場合ごとの承認の場所とマージの主体」にある。
+**マージからリリースまでの工程は、ブランチ戦略の設定（`approval.via`・`merge.actor`・`release.cd`）で決まる。** リリース承認を取る
+場所とマージする主体の分け方と、承認からマージまでの手順は
+[references/production-merge.md](references/production-merge.md) の「承認する場所とマージする主体」「承認からマージまでの手順」にある。
 
 **どのブランチが本番チャネルかは、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）の
 `branches.production` が決める。** 設定が無い・壊れているときは既定ブランチへ倒さずに止まる。
@@ -418,8 +418,7 @@ conductor がフェーズごとにプランをキューで流す（[references/w
 
 ### 会話をまたいで続ける
 
-**工程は 1 つの context window で通し切らなくてよい。** 判定したモードと通った工程は会話の外へ残るため、
-文脈を捨てても現在地から続けられる。**長い文脈のまま進めると、記録は残っているのに後の工程の判断だけが悪くなる。**
+**工程は 1 つの context window で通し切らなくてよい。** 判定したモードと通った工程は会話の外へ残るため、文脈を捨てても現在地から続けられる。**長い文脈のまま進めると、記録は残っているのに後の工程の判断だけが悪くなる。**
 カットポイント・委譲してよい対象・残量の見方は [references/context-window.md](references/context-window.md) にある。
 
 **conductor は、止められたときに次の工程を始める再開コマンドを出す。**
@@ -431,11 +430,12 @@ conductor がフェーズごとにプランをキューで流す（[references/w
 | 3 層で出す時点 | conductor がフェーズレポート（`## フェーズレポート`）かキューの done を受け取った時点（supervisor とプランは出さない）。`結果: 承認ゲート` なら、承認ゲートの承認とマージの後 |
 | 出す前に行うこと | 書き始める前に `ndf relay context record --event 引継ぎ開始 --work "<課題番号の並び>"` を打ち（hook は打たない。運用上限で止められた後も打てる）、引継ぎ文書（メインディレクトリの `.ndf/handoff/<名>.md`）を作るか更新する。対象の最後の工程（棚卸し。マイルストーンは閉じた後）の後に conductor が消す。規則は [references/handoff.md](references/handoff.md) |
 
+**棚卸しの報告を受けて工程を記録し終えたら、conductor は作業メモのフォルダも消す。** 消す前の確認とコマンドは [references/notes-dir.md](references/notes-dir.md) にある。
+
 出す時点・アナウンス・新しい会話が状態を戻す手順は、`context-window.md` の「新しい会話で戻す」にある。
 
 **カットポイントの再起動はラッパーが自動で行う（Claude Code だけ）。** 利用者が `claude` と打つと alias がラッパーを挟む。
-ラッパーは conductor が出した `ndf-next` のブロックを拾い、`/exit`・プラグインの更新・次のセッションの起動を行う。
-始め方・止め方・上限は [references/relay.md](references/relay.md)、利用上限でのアカウントの切り替えは [references/relay-accounts.md](references/relay-accounts.md)、バックグラウンドの作業が残る間の待ち方は [references/relay-background.md](references/relay-background.md) にある。
+ラッパーは conductor が出した `ndf-next` のブロックを拾い、`/exit`・プラグインの更新・次のセッションの起動を行う。始め方・止め方・上限は [references/relay.md](references/relay.md)、利用上限でのアカウントの切り替えは [references/relay-accounts.md](references/relay-accounts.md)、バックグラウンドの作業が残る間の待ち方は [references/relay-background.md](references/relay-background.md) にある。
 **ブロックの前に次の Bash を 1 回実行し、結果の `summary`（アナウンス）をブロックの直前へそのままコピーする**（運用上限で止められた後は打たない。guard が止める）。
 `metrics.inside` が偽か失敗ならラッパーの外である（書き方は `context-window.md` の「新しい会話で戻す」）。
 

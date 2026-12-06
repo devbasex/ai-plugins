@@ -46,7 +46,9 @@ AI が決める例:
 ## 質問の前に調べること
 
 `AskUserQuestion` の直前に、hook の guard `reading-check` が、読み手役が確認した記録（`ndf records reading add` の記録）を調べる。
-文の良し悪しは判定しない。記録を作る手順は [approval-request.md の「読み手役の確認」](approval-request.md#読み手役の確認) にある。
+文の良し悪しは判定しない。記録は、承認ゲートの質問では `ndf document-rebuild gate`（工程の読み手役のステップか、工程の外の承認では質問を出す AI が打つ）が、判断の質問では質問を出す AI が
+作る（[approval-request.md の「読み手役の確認」](approval-request.md#読み手役の確認)）。承認ゲートの質問が止められたら、`ndf records reading check --gate` で
+確かめ、合わなければ `ndf progress reread` か `ndf document-rebuild gate` を打ち直す。質問の文を直して出し直さない。
 
 | 区分 | hook が調べること |
 | --- | --- |
@@ -64,11 +66,17 @@ AI が決める例:
 `AskUserQuestion` を中継とオーガナイザーへコピーするだけである。区分に当たらない質問は出さずに自分で決め、決めたことと理由を
 その工程の報告（フェーズレポートの `理由`・作業の報告の「見つけたもの」・conductor の報告）に上の例の形で 1 行ずつ書く。
 
-## 並列の計画のレーン
+## 並列開発計画のレーン
 
-並列の計画（[parallel.md](parallel.md)）の下で区分つきの質問を出すのはオーガナイザーだけである。レーン（`NDF_RELAY_NAME` が計画のレーンにある）
+並列開発計画（[parallel.md](parallel.md)）の下で区分つきの質問を出すのはオーガナイザーだけである。レーン（`NDF_RELAY_NAME` が計画のレーンにある）
 と一時レーン（作業ディレクトリの役割のファイルが `helper`）が、hook の通す質問（承認ゲート・レッドライン・許された区分）を出すと、
 hook の guard `ask-forward` が質問を中継のシグナルファイルへ写し、中継のラッパーが `ndf lanes question` で計画へ質問のリクエストとして載せる。読み手役の記録が無く、guard `reading-check` が止めた質問は載せない。
+
+hook が区分の無い質問を拒否したら（レーンでは区分の無い質問を人へ回さない）、次の順で進む。
+
+1. 承認ゲート・レッドライン・費用・取り消せない操作などの区分に当たるなら、`metadata.source` に区分を付けて出し直す
+2. 当たらなければ推奨の選択肢で自分で決め、`ndf lanes decided <スプリントのステートマシンの ID> --questions <JSON のファイル> --choice <選んだ選択肢> --reason <理由>` で記録する。オーガナイザーへのリクエストは作られず、拒否の通算は 0 に戻る
+3. レーンの作業が無くて記録できないときは、決めたことと理由を今の工程の報告に書き、`ndf relay denials-reset "$NDF_RELAY_NAME"` を打つ
 
 送られたら、その作業を保留して別の作業へ進む。回答はオーガナイザーが送り、オーナーが読んで続ける。回答していないリクエストが閾値を超えると、
 レーンは区切りで止まり、閾値以下へ戻ると起きる（[parallel.md](parallel.md) の「回答待ちの停止」）。リクエストそのものは止めない。

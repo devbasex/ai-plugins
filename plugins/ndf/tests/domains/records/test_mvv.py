@@ -12,6 +12,7 @@ import pytest
 from ndf import identity
 from ndf.adapters import git
 from ndf.adapters.github import GitHubError
+from ndf.contracts import internal
 from ndf.contracts.internal import InternalError
 from ndf.domains.records import jsonl, mvv
 from ndf.domains.records import mvv_decide as md
@@ -138,7 +139,7 @@ def test_signals_count_the_rows_of_version_zero_and_report_the_rest(main_dir: Pa
 def test_record_answer_without_a_version_takes_the_worktree_ndf_settings(repo: Path) -> None:
     wt = repo / ".worktrees" / "w"
     rows = mvv.record_answer(wt, {"verdict": md.NOT_FOLLOW, "approved": True, "pr": 1}, None)
-    assert [(r["version"], r["mvv_version"]) for r in rows] == [(1, 2)]
+    assert [(r["version"], r["mvv_version"]) for r in rows] == [(internal.version(), 2)]
     assert mvv.signals(wt, "develop", warnings=[]).overrides == 1
     (wt / ".ndf" / "mvv.json").unlink()
     with pytest.raises(mvv.MvvError):

@@ -208,11 +208,11 @@
     },
     "parallel": {
       "type": "object",
-      "description": "並列の計画の設定",
+      "description": "並列開発計画の設定",
       "properties": {
         "answer_limit": {
           "type": "object",
-          "description": "並列の計画の回答待ちのリクエストの閾値",
+          "description": "並列開発計画の回答待ちのリクエストの閾値",
           "properties": {
             "plan": {
               "type": "integer",

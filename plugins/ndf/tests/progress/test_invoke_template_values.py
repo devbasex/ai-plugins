@@ -14,7 +14,10 @@ import pytest
 import strategy_fixture
 
 from ndf.core import route
-from ndf.progress import invoke, merge_pending
+from ndf.core.route import launch_scripts
+from ndf.progress import invoke, issue_values, merge_pending
+
+import scenes
 
 # 設定（`.ndf/project.json`）のうち、実装のプランの差し込みを埋める値（review の起動は持たない。既定の起動を補わせる）
 PROJECT = {
@@ -31,8 +34,11 @@ def _sprint_repo(tmp_path: Path) -> Path:
     return repo
 
 
+RUN = "5d1c9e0a44b7"
+
+
 def _impl_run(repo: Path, issues: list[int], **extra) -> invoke.StageRun:
-    inputs = {"issues": issues, "worktree": str(repo), "mode": "light", **extra}
+    inputs = {"issues": issues, "worktree": str(repo), "mode": "light", "run": RUN, **extra}
     return invoke.StageRun(invoke.PLAN, "impl", inputs, (), "none", "impl")
 
 
@@ -42,7 +48,7 @@ def filled(monkeypatch):
     held = route.params()
     monkeypatch.setattr(route, "params", lambda: {**held, "worker": replace(held["worker"], default=["ndf-worker"])})
     read: list[int] = []
-    monkeypatch.setattr(invoke, "issue_text", lambda location, n: read.append(n) or (f"#{n} の題", f"#{n} の本文"))
+    monkeypatch.setattr(issue_values, "issue_text", lambda location, n, repo=None: read.append(n) or (f"#{n} の題", f"#{n} の本文"))
     monkeypatch.setattr(route, "default_merge_method", lambda repo, base, remote=None, **_: read.append("merge_method") or "squash")
     return read
 
@@ -54,12 +60,13 @@ def _values(tmp_path: Path, run: invoke.StageRun, repo: Path) -> dict:
 
 
 def test_one_issue_fills_the_acceptance_of_the_issue_and_the_default_review(tmp_path, filled):
-    # 課題が 1 つなら、課題から写した issue で acceptance を --issue <issue> に補い、review は <リモート>/<base> から組む
+    # 課題が 1 つなら、課題から写した issue で acceptance を --issue <issue> に補い、review は <リモート>/<base> から組む。
+    # 工程の入力の実行を指す値とモードを --run・--mode に渡す（#4735 の決定 10）
     repo = _sprint_repo(tmp_path)
     got = _values(tmp_path, _impl_run(repo, [3092]), repo)
     assert filled == [3092]
-    assert got["issue"] == "3092" and got["acceptance"] == ["--issue", "3092"]
-    assert got["review"] == route.review_launch("impl", "sprint/s1", "origin/develop")
+    assert got["issue"] == "3092" and got["acceptance"] == ["--issue", "3092", "--run", RUN, "--mode", "light"]
+    assert got["review"] == launch_scripts.review_launch("impl", "sprint/s1", "origin/develop")
 
 
 def test_the_launch_values_are_the_same_as_the_single_route_on_the_same_values(tmp_path, filled):
@@ -73,7 +80,7 @@ def test_the_launch_values_are_the_same_as_the_single_route_on_the_same_values(t
 
 def test_an_acceptance_given_as_an_input_is_kept_as_is(tmp_path, filled):
     # 入力で渡した acceptance は補いで上書きしない（課題が 1 つでも --issue <issue> に戻さない）
-    given = ["--issue", "3092", "--criteria", "3092:1"]
+    given = ["--issue", "3092", "--criteria", "3092:1", "--criteria-digest", "3092:3f9a0c1b7d2e", "--run", RUN]
     repo = _sprint_repo(tmp_path)
     got = _values(tmp_path, _impl_run(repo, [3092], acceptance=given), repo)
     assert got["acceptance"] == given
@@ -107,15 +114,16 @@ def test_several_issues_fill_the_acceptance_with_an_issue_flag_for_each_issue(tm
     repo = _sprint_repo(tmp_path)
     got = _values(tmp_path, _impl_run(repo, [4, 3]), repo)
     assert got["issue"] == "3" and got["title"] == "#3 の題"
-    assert got["acceptance"] == ["--issue", "3", "--issue", "4"]
+    assert got["acceptance"] == ["--issue", "3", "--issue", "4", "--run", RUN, "--mode", "light"]
 
 
 def test_a_valid_acceptance_of_several_issues_fills_the_title_from_the_representative_issue(tmp_path, filled):
     # #3908 の決定 7: 形の合う acceptance なら検査を通り、title・body_file は代表の課題（番号の最も小さい #3）から決まる
     repo = _sprint_repo(tmp_path)
-    got = _values(tmp_path, _impl_run(repo, [4, 3], acceptance=["--issue", "3", "--issue", "4"]), repo)
+    given = ["--issue", "3", "--issue", "4", "--run", RUN]
+    got = _values(tmp_path, _impl_run(repo, [4, 3], acceptance=given), repo)
     assert filled == [3] and got["title"] == "#3 の題"
-    assert got["acceptance"] == ["--issue", "3", "--issue", "4"]
+    assert got["acceptance"] == given
 
 
 def test_a_missing_project_value_stops_before_reading_the_issue(tmp_path, filled):
@@ -157,10 +165,10 @@ def test_close_reads_the_issue_before_asking_github_for_the_merge_method(tmp_pat
 
 def test_a_failed_issue_read_does_not_ask_github_for_the_merge_method(tmp_path, filled, local, monkeypatch):
     # マージの方式は課題を読んだ後に GitHub に問う。課題を読めずに止まる試行では問い合わせない（PR 4289 の指摘）
-    def fail(location, n):
+    def fail(location, n, repo=None):
         raise invoke.github.GitHubError("読めない")
 
-    monkeypatch.setattr(invoke, "issue_text", fail)
+    monkeypatch.setattr(issue_values, "issue_text", fail)
     with pytest.raises(invoke.github.GitHubError):
         _close(tmp_path, local)
     assert filled == []
@@ -175,7 +183,7 @@ def test_a_retry_after_an_unknown_merge_method_asks_the_merge_method_before_the_
         with pytest.raises(invoke.TemplateValuesMissing) as got:
             _close(tmp_path, local)
         assert set(got.value.missing) == {"merge_method"}
-        invoke.clear_values([tmp_path / "w"])
+        issue_values.clear_values([tmp_path / "w"])
     got = _close(tmp_path, local)
     assert filled == [3092, "merge_method", "merge_method", "merge_method", 3092]
     assert got["merge_method"] == "squash" and not (tmp_path / "w" / merge_pending.PENDING_FILE).exists()
@@ -195,14 +203,14 @@ def test_a_retry_whose_issue_read_fails_after_the_merge_method_does_not_ask_it_a
     # 目印を消す（PR 4289 の指摘）
     pending = _pending(tmp_path)
 
-    def fail(location, n):
+    def fail(location, n, repo=None):
         raise invoke.github.GitHubError("読めない", status=502)
 
     with monkeypatch.context() as m:
-        m.setattr(invoke, "issue_text", fail)
+        m.setattr(issue_values, "issue_text", fail)
         with pytest.raises(invoke.github.GitHubError):
             _close(tmp_path, local)
-    invoke.clear_values([tmp_path / "w"])
+    issue_values.clear_values([tmp_path / "w"])
     got = _close(tmp_path, local)
     assert filled == ["merge_method", 3092]
     assert got["merge_method"] == "squash" and not pending.exists()
@@ -223,3 +231,70 @@ def test_a_rate_limit_on_the_merge_method_is_a_transient_stop_with_the_wait(tmp_
     stopped = invoke.plan_failure("close", got.value)
     assert stopped["cause"]["kind"] == "transient" and stopped["cause"]["retry_after"] == 60.0
     assert filled == [] and pending.exists()
+
+
+# --- 工程から組むプランの production_gate と承認の対象（#4409 の決定 4・5） ---
+
+from ndf.core import route as _route  # noqa: E402
+from ndf.progress import invoke as _invoke  # noqa: E402
+from ndf.progress import model as _model  # noqa: E402
+
+
+def _stage_run(name: str, gated: bool = True, approved=None) -> _invoke.StageRun:
+    return _invoke.StageRun("plan", name, {}, (), "none", "s", {}, approved=approved, gated=gated)
+
+
+def _stage_plans_choose_how_an_unapproved_production_merge_ends(name, gated, want):
+    t = _route.templates()[name]
+    assert _invoke._fill_production_gate(t, _stage_run(name, gated))["production_gate"] == want
+
+
+def _templates_outside_the_table_keep_the_stop_default():
+    assert "production_gate" not in _invoke._fill_production_gate(_route.templates()["fix"], _stage_run("fix"))
+
+
+def _release_takes_the_approved_head_and_base_from_the_answer():
+    """利用者の回答と MVV 判定が通した回答（`service:mvv`）のどちらの seen からも同じ値を作る。旧版の回答は空。"""
+    t = _route.templates()["release"]
+    user = {"head": "h", "material_sha256": "m", "repo": "o/r", "pr": 8, "base": "main", "production": True}
+    held = {
+        "gate": "release",
+        "skip": True,
+        "head": "h",
+        "target": {"repo": "o/r", "pr": 8, "base": "main", "head": "h", "production": True},
+    }
+    mvv, _ = _model.mvv_answer("release-gate", "listen", "approved", held, "q")
+    for seen in (user, mvv["seen"]):
+        got = _invoke._fill_production_gate(t, _stage_run("release", approved=seen))
+        assert (got["approved_head"], got["approved_base"]) == ("h", "main")
+    old = _invoke._fill_production_gate(t, _stage_run("release", approved={"head": "h", "material_sha256": None}))
+    assert (old["approved_head"], old["approved_base"]) == ("h", "")
+
+
+@pytest.mark.parametrize(
+    scenes.ARGS,
+    [
+        *[
+            scenes.scene(
+                _stage_plans_choose_how_an_unapproved_production_merge_ends,
+                id=scenes.label("stage_plans_choose_how_an_unapproved_production_merge_ends", i, v),
+                **dict(zip(("name", "gated", "want"), v)),
+            )
+            for i, v in enumerate(
+                [
+                    ("merge", False, "defer"),
+                    ("plan-to-spec", False, "defer"),
+                    ("design-merge", True, "stale"),
+                    ("design-merge", False, "defer"),
+                ]
+            )
+        ],
+        scenes.scene(_templates_outside_the_table_keep_the_stop_default, id="templates_outside_the_table_keep_the_stop_default"),
+        scenes.scene(
+            _release_takes_the_approved_head_and_base_from_the_answer, id="release_takes_the_approved_head_and_base_from_the_answer"
+        ),
+    ],
+)
+def test_production_gate_value_scenes(request, scene, values):
+    """工程のプランが渡す本番チャネルの承認の終え方と承認した対象の場面（#4409）。"""
+    scenes.play(request, scene, values)

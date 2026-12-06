@@ -12,7 +12,7 @@ import pytest
 
 from ndf.adapters import git
 from ndf.core.converge import worktree
-from ndf.domains.crossreview import criteria_decide, report_decide, store, threads
+from ndf.domains.crossreview import criteria_decide, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records import mvv
 
@@ -99,11 +99,18 @@ def test_approved_mvv_of_the_base_reaches_both_prompts_as_snapshots(
     fake = _fixing(tmp_path)
     code, got = _run(capsys, monkeypatch, fake, wt, "--base", "main")
     assert (code, got["status"]) == (0, "ok")
-    for agent in ("codex", "kiro", "claude"):
-        body, principles = _criterion_paths(_prompt(fake, agent), mvv_state)
-        assert "バージョン 11" in _prompt(fake, agent)
+    prompts = {agent: _prompt(fake, agent) for agent in ("codex", "kiro", "claude")}
+    for prompt in prompts.values():
+        body, principles = _criterion_paths(prompt, mvv_state)
+        assert "バージョン 11" in prompt
         assert (body.read_text(encoding="utf-8"), principles.read_bytes()) == (BODY, mvv.principles())
-    assert '"mvv"' in _prompt(fake, "codex").splitlines()[-1]
+    assert '"mvv"' in prompts["codex"].splitlines()[-1]
+    table = criteria_decide._table()
+    writing_of_criterion_5 = table["mvv"]["reviewer"].format(number=table["mvv_number"])
+    for agent in ("codex", "kiro"):
+        assert writing_of_criterion_5 in prompts[agent]
+        # 指示へ渡すのは本文の場所だけで、本文はコピーしない
+        assert "**一つ目**" not in prompts[agent]
 
 
 def test_unapproved_mvv_adds_nothing_to_the_prompts(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, mvv_state: Path) -> None:
@@ -279,40 +286,38 @@ REDLINE_BODY = BODY + "\n## 必ず人の承認が要る操作\n\n| # | 操作 | 
 
 @pytest.mark.parametrize("severity", ["minor", "major"])
 @pytest.mark.parametrize("item", ["P1", "C1"])
-def test_redline_findings_wait_for_a_person(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, item: str, severity: str) -> None:
-    """必ず人の承認が要る操作の指摘は、どの重さでも修正担当へ渡さず、収束を止めず、結果と PR の記録に残す。"""
+def test_findings_on_approval_required_operations_are_handed_to_the_fixer(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, item: str, severity: str
+) -> None:
+    """必ず人の承認が要る操作に当たる指摘も、ほかの MVV に反する指摘と同じく修正担当へ渡して直させ、直れば収束する。"""
     _push_base(repos, text=REDLINE_BODY)
     held = {"text": "人に聞く操作", "severity": severity, "impact": IMPACT, "mvv": item}
-    fake = Recording(tmp_path / "st", {"codex": [[{**MAJOR, "mvv": "Value 1"}, held], [held]], "kiro": [[], []]})
+    fake = Recording(tmp_path / "st", {"codex": [[{**MAJOR, "mvv": "Value 1"}, held], []], "kiro": [[], []]})
     code, got = _run(capsys, monkeypatch, fake, wt, "--base", "main")
     assert (code, got["status"], got["outputs"]["gaps"]) == (0, "ok", [])
-    assert got["summary"] == "2 ラウンドで converged。指摘 2 件（直した 1・見送った 0・未解決 0・人の承認を待つ 1）"
-    assert "止まる" in _prompt(fake, "claude") and "人に聞く操作" not in _prompt(fake, "claude")
+    assert got["summary"] == "2 ラウンドで converged。指摘 2 件（直した 2・見送った 0・未解決 0）"
+    assert "人に聞く操作" in _prompt(fake, "claude")
     rows = {r["text"]: r for r in _state(fake.state_dir)["findings"]}
-    assert (rows["人に聞く操作"]["mvv"], rows["人に聞く操作"]["outcome"]) == (item, fin.UNRESOLVED)
-    assert (rows["止まる"]["mvv"], rows["止まる"]["outcome"]) == ("Value 1", fin.FIXED)
-    body = report_decide.comment(PR, _state(fake.state_dir), fin.CONVERGED)
-    assert "未解決 0・人の承認を待つ 1）" in body
-    assert [line for line in body.splitlines() if "人に聞く操作" in line and report_decide.REDLINE_LABEL in line]
+    assert (rows["人に聞く操作"]["mvv"], rows["人に聞く操作"]["outcome"]) == (item, fin.FIXED)
 
 
 def test_new_mvv_drops_the_judgement_made_under_the_earlier_one(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """新しい MVV が承認された後の起動は、前の MVV で必ず人の承認が要る操作だった指摘の分類を外し、残りを普通の指摘として修正担当へ渡す。
-    前の MVV での見送りは「出し直さない」の一覧に載せない。"""
+    """新しい MVV が承認された後の起動は、前の MVV で決めた指摘の分類を外して履歴に残し、前の MVV での見送りは「出し直さない」の
+    一覧に載せない。"""
     _push_base(repos, text=REDLINE_BODY)
     raised = [{"text": "人に聞く操作", "severity": "major", "impact": IMPACT, "mvv": "P1"}, {**MAJOR, "mvv": "Value 1"}]
     skip = {"outcome": fin.SKIPPED, "reason": "反しない"}
     fake = Recording(tmp_path / "st", {"codex": [raised, []], "kiro": [[], []]}, decide=lambda fid: skip)
     _run(capsys, monkeypatch, fake, wt, "--base", "main")
-    assert "見送り済みの指摘（出し直さない）:\n- 止まる\n" in _prompt_of(fake, "round2-codex.out")
+    second = _prompt_of(fake, "round2-codex.out")
+    assert "見送り済みの指摘（出し直さない）:\n" in second and "- 人に聞く操作\n" in second and "- 止まる\n" in second
     _push_base(repos, 12)
     again = Recording(tmp_path / "st", {"codex": [["別の指摘"], []], "kiro": [[], []]})
     _, got = _run(capsys, monkeypatch, again, wt, "--base", "main")
     assert "見送り済みの指摘（出し直さない）" not in _prompt(again, "codex")
-    assert "人に聞く操作" in _prompt(again, "claude")
     assert any("MVV" in p["result"] and "2 件" in p["result"] for p in got["process"] if p["run"] == "start")
     rows = {r["text"]: r for r in _state(again.state_dir)["findings"]}
-    assert (rows["人に聞く操作"]["outcome"], rows["止まる"]["outcome"]) == (fin.FIXED, fin.SKIPPED)
+    assert (rows["人に聞く操作"]["outcome"], rows["止まる"]["outcome"]) == (fin.SKIPPED, fin.SKIPPED)
     assert [len(rows[t]["mvv_history"]) for t in ("人に聞く操作", "止まる")] == [1, 1]
 
 
@@ -386,7 +391,8 @@ def test_review_without_an_mvv_record_is_reused_only_when_there_is_no_mvv(
     _run(capsys, monkeypatch, _clean(tmp_path), wt, "--base", "main")
     path = store.state_pr(tmp_path / "st", PR).path
     data = store.read_object(path)
-    del data["rounds"][0]["mvv"], data["reviewed_mvv"]
+    # MVV を見分ける値だけを消す（比較元のブランチの記録は #3702 から照らすので残す）
+    del data["rounds"][0]["mvv"][scope_decide.MVV_ID], data["reviewed_mvv"]
     store.write_object(path, data)
     same = _clean(tmp_path)
     _run(capsys, monkeypatch, same, wt, "--base", "main")
@@ -445,13 +451,13 @@ def test_review_scope_compares_with_the_fetched_base(repos: Repos, wt: Path, tmp
 
 
 def test_review_scope_is_full_when_the_mvv_cannot_be_read(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """ベースの MVV の本文が承認された内容と違えば、前回の範囲を使わずに全差分を返し、理由を注意に載せる。"""
+    """ベースの MVV の本文が承認された内容と違えば、設計の PR は前回の範囲を使わずに全差分を返し、理由を注意に載せる。"""
     _push_base(repos)
     fake = _clean(tmp_path)
-    _run(capsys, monkeypatch, fake, wt, "--base", "main")
+    _run(capsys, monkeypatch, fake, wt, "--base", "main", "--purpose", "design")
     _push_base(repos, 12, text=BODY + "勝手に足した\n", approved=BODY)
     sh(wt, "fetch", "-q", "origin")
-    got = _scope_of(capsys, fake, wt)
+    got = _scope_of(capsys, fake, wt, "--purpose", "design")
     assert got["items"][0]["scope"] == "full"
     [warning] = got["warnings"]
     assert "全差分" in warning and "承認の記録と合わない" in warning
@@ -461,23 +467,37 @@ def test_review_scope_is_full_when_the_mvv_cannot_be_read(repos: Repos, wt: Path
 def test_review_scope_of_a_commit_base_reads_the_branch_run_recorded(
     form: str, repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
 ) -> None:
-    """`--base` がコミットなら、`review-scope` は `run` が記録した PR のマージ先のブランチの MVV を見る。記録が無ければ、
-    渡されたコミットの MVV で代用せずに全差分を返す。"""
+    """`--base` がコミットなら、設計の PR の `review-scope` は `run` が記録した PR のマージ先のブランチの MVV を見る。記録が
+    無ければ、渡されたコミットの MVV で代用せずに全差分を返す。"""
     gathered = _gathered_in_sprint_branch(repos)
     sh(wt, "fetch", "-q", "origin")
     base = gathered if form == "full" else gathered[:10]
     fake = _clean(tmp_path)
-    _run(capsys, monkeypatch, fake, wt, "--base", base)
+    _run(capsys, monkeypatch, fake, wt, "--base", base, "--purpose", "design")
     assert _state(fake.state_dir)["rounds"][0]["mvv"] == {"id": _identity(11), "mvv_branch": "main"}
-    assert _scope_of(capsys, fake, wt, "--base", base)["items"][0]["scope"] == "since"
+    assert _scope_of(capsys, fake, wt, "--base", base, "--purpose", "design")["items"][0]["scope"] == "since"
     path = store.state_pr(fake.state_dir, PR).path
     data = store.read_object(path)
     del data["rounds"][0]["mvv"]["mvv_branch"]
     store.write_object(path, data)
-    got = _scope_of(capsys, fake, wt, "--base", base)
+    got = _scope_of(capsys, fake, wt, "--base", base, "--purpose", "design")
     assert got["items"][0]["scope"] == "full" and "ブランチ" in got["warnings"][0]
     data["rounds"][0]["mvv"]["mvv_branch"] = "main"
     store.write_object(path, data)
     _push_base(repos, 12, text=BODY + "3. **三つ目**\n")
     sh(wt, "fetch", "-q", "origin")
-    assert _scope_of(capsys, fake, wt, "--base", base)["items"][0]["scope"] == "full"
+    assert _scope_of(capsys, fake, wt, "--base", base, "--purpose", "design")["items"][0]["scope"] == "full"
+
+
+def test_issue_4850_a_signed_off_commit_is_checked_for_citations_before_it_is_reused(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """承認済みの MVV があるとき、責了としたコミットで根拠の記述を確かめ終えて記録に残し、打ち直しは相手役を起動しない（#4850）。"""
+    _push_base(repos)
+    first = Recording(tmp_path / "st", {"codex": [[MAJOR]], "kiro": [[]]})
+    _run(capsys, monkeypatch, first, wt, "--base", "main", "--max-rounds", "1")
+    record = _state(first.state_dir)["rounds"][-1]
+    assert (record["verdict"], record["signed_off"][fin.MVV_CHECKED]) == (fin.SIGNED_OFF, True)
+    again = _clean(tmp_path)
+    code, got = _run(capsys, monkeypatch, again, wt, "--base", "main", "--max-rounds", "1")
+    assert (again.calls, got["status"]) == ([], "ok")

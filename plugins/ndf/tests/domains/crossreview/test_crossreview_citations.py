@@ -13,7 +13,7 @@ import pytest
 
 from ndf.adapters import git, markdown
 from ndf.contracts import result
-from ndf.domains.crossreview import changes, drive, fixer, store
+from ndf.domains.crossreview import changes, drive, drive_mvv, fixer, reviewing, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.changes import DiffFile, Target
 from ndf.domains.records import mvv
@@ -283,11 +283,11 @@ def test_only_the_round_that_reads_the_whole_diff_keeps_it(repos: Repos, wt: Pat
     """全差分を読むラウンドだけが全差分のファイルを残し、どのラウンドも head の Markdown の本文を持つ。相手役へ渡す差分は、
     利用者の設定によらない同じ形になる。"""
     sh(wt, "config", "diff.noprefix", "true")
-    prepared: list[drive._Prepared] = []
+    prepared: list[reviewing.Prepared] = []
     targets: list[Target] = []
     prepare = drive._prepare_round
 
-    def kept(run: Any, round_no: int) -> drive._Prepared:
+    def kept(run: Any, round_no: int) -> reviewing.Prepared:
         prepared.append(prepare(run, round_no))
         targets.append(run.last_target)
         return prepared[-1]
@@ -360,7 +360,7 @@ def test_wrong_version_is_handed_to_the_fixer_until_it_is_corrected(repos: Repos
     [row] = _by_ndf(fake.state_dir)
     assert (row["id"], row["severity"], row["outcome"]) == ("r1-n1", "major", fin.FIXED)
     assert (row["path"], row["line"], row["cited"], row["unknown"]) == ("doc.md", 2, "Value 1", [])
-    assert not {"mvv", "mvv_pinned", "redline"} & set(row)
+    assert not {"mvv", "mvv_pinned"} & set(row)
     [prompt] = [p for agent, _, p in fake.prompts if agent == "claude"]
     assert f"- r1-n1: {row['text']}（major・doc.md:2）" in prompt
     assert "doc.md" in row["text"] and "Value 1" in row["text"] and "バージョン 11" in row["text"]
@@ -370,7 +370,7 @@ def test_wrong_version_is_handed_to_the_fixer_until_it_is_corrected(repos: Repos
 @pytest.mark.parametrize("said", [fin.FIXED, fin.SKIPPED])
 def test_error_left_by_the_fixer_stops_whatever_it_answered(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, said: str) -> None:
     """修正担当が「直した」「見送った」と回答しても、根拠の記述が直っていなければ毎ラウンド同じ指摘として残り（相手役へ渡す差分が
-    狭まったラウンドでも PR 全体を確かめる）、上限で止まる。"""
+    狭まったラウンドでも PR 全体を確かめる）、最後のラウンドで終わって欠けに残る。"""
     _push_base(repos)
     _push_pr(repos, "doc.md", "# 設計", WRONG)
     fake = Fixer(tmp_path / "st", wt)
@@ -381,7 +381,8 @@ def test_error_left_by_the_fixer_stops_whatever_it_answered(repos: Repos, wt: Pa
     assert [(g["kind"], g["name"]) for g in got["outputs"]["gaps"]] == [(fin.GAP_MVV, "r1-n1")]
     assert "r1-n1" in got["summary"]
     rounds = [(r["scope"], r["verdict"]) for r in _state(fake.state_dir)["rounds"]]
-    assert rounds == [("full", drive.CHANGES_REQUIRED), ("since", drive.CHANGES_REQUIRED)]
+    # 最後のラウンドの修正は責了で終わるが、残った誤りは欠けにして止める（#4850 の決定 3）
+    assert rounds == [("full", drive.CHANGES_REQUIRED), ("since", fin.SIGNED_OFF)]
     [row] = _by_ndf(fake.state_dir)
     assert (row["outcome"], row["fixer_reason"]) == (fin.UNRESOLVED, "反しない")
     assert [len(prompt.split("- r1-n1: ")) for agent, _, prompt in fake.prompts if agent == "claude"] == [2, 2]
@@ -420,7 +421,7 @@ def test_issue_4090_4_failed_check_stops_without_any_finding(repos: Repos, wt: P
     again = Fixer(tmp_path / "st", wt)
     code, got = _base(capsys, monkeypatch, again, wt)
     assert (code, got["status"], sorted(again.calls)) == (0, "ok", ["codex", "kiro"])
-    assert [(r["scope"], r["mvv_checked"]) for r in _state(again.state_dir)["rounds"]] == [("full", False), ("full", True)]
+    assert [(r["scope"], r["mvv_checked"]) for r in _state(again.state_dir)["rounds"]] == [("full", False), ("since", True)]
 
 
 def test_issue_4090_4_failed_round_is_checked_again_before_the_verdict(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -429,13 +430,13 @@ def test_issue_4090_4_failed_round_is_checked_again_before_the_verdict(repos: Re
     _push_pr(repos, "doc.md", "# 設計", WRONG)
     read = changes._diff_files
     failing = _git_fails(monkeypatch, "_diff_files")
-    reviewed = drive._review_round
+    reviewed = reviewing.review_round
 
     def review_then_recover(*args: Any) -> Any:
         monkeypatch.setattr(changes, "_diff_files", read)
         return reviewed(*args)
 
-    monkeypatch.setattr(drive, "_review_round", review_then_recover)
+    monkeypatch.setattr(reviewing, "review_round", review_then_recover)
     fake = Fixer(tmp_path / "st", wt)
     _, got = _base(capsys, monkeypatch, fake, wt)
     assert (got["cause"]["kind"], len(failing)) == ("mvv_unresolved", 1)
@@ -448,14 +449,14 @@ def test_round_checked_only_at_the_end_is_reused_on_the_same_head(repos: Repos, 
     """ラウンドの中の確かめに失敗しても、同じ head の最後の確かめに成功して収束したら、打ち直しは相手役を起動せずに前回の結果を返す。"""
     _push_base(repos)
     _push_pr(repos, "doc.md", "# 設計", RIGHT)
-    read, reviewed = changes._diff_files, drive._review_round
+    read, reviewed = changes._diff_files, reviewing.review_round
     _git_fails(monkeypatch, "_diff_files")
 
     def review_then_recover(*args: Any) -> Any:
         monkeypatch.setattr(changes, "_diff_files", read)
         return reviewed(*args)
 
-    monkeypatch.setattr(drive, "_review_round", review_then_recover)
+    monkeypatch.setattr(reviewing, "review_round", review_then_recover)
     code, got = _base(capsys, monkeypatch, Fixer(tmp_path / "st", wt), wt)
     assert (code, got["status"]) == (0, "ok")
     assert [r["mvv_checked"] for r in _state(tmp_path / "st")["rounds"]] == [True]
@@ -633,7 +634,7 @@ def test_state_is_not_saved_again_when_the_last_check_changes_nothing(repos: Rep
     _push_base(repos)
     _push_pr(repos, "doc.md", "# 設計", WRONG)
     order: list[Any] = []
-    save, check = drive._save, drive._check_final_head
+    save, check = drive._save, drive_mvv._check_final_head
 
     def checked(*args: Any) -> Any:
         calls = count_git(monkeypatch)
@@ -643,7 +644,7 @@ def test_state_is_not_saved_again_when_the_last_check_changes_nothing(repos: Rep
         return got
 
     monkeypatch.setattr(drive, "_save", lambda run: order.append("save") or save(run))
-    monkeypatch.setattr(drive, "_check_final_head", checked)
+    monkeypatch.setattr(drive_mvv, "_check_final_head", checked)
     _base(capsys, monkeypatch, Fixer(tmp_path / "st", wt, ("doc.md", f"# 設計\n{RIGHT}\n")), wt)
     last = len(order) - 1 - order[::-1].index("check")
     assert order[last - 1 : last + 2] == ["save", "check", []]

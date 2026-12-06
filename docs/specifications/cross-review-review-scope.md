@@ -118,6 +118,9 @@ graph TD
 | `full` | code の Pull Request の全ラウンドと、設計 PR の 1 ラウンド目 | PR の base のブランチの今の先頭と head の merge base。求められなければ PR の `base.sha` |
 | `since_previous` | 設計 PR の 2 ラウンド目以降（`classifications.diff_scope`） | 同じ PR の 1 つ前のラウンドの `head_sha`。無いか今の head と同じなら `full` へ落とす |
 
+実装の PR の 2 ラウンド目以降は、相手役の全員が読んだ前のラウンドの head からの差分へ絞る（#3780）。全差分に戻す条件と、
+比較基点が変わったときの扱いは [cross-review-later-rounds-and-leftovers.md](cross-review-later-rounds-and-leftovers.md) にある。
+
 `since_previous` の前のラウンドは、最後にラウンドを足した時点（`--reopen`）より後のラウンドから探す。
 `round_in_pr` と同じ数え方である。
 

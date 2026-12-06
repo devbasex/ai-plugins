@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import io
 import json
 import os
@@ -14,7 +13,7 @@ import pytest
 from ndf import cli as top
 from ndf import identity
 from ndf.contracts import causes, limits
-from ndf.domains.relay import accounts, cli, cli_account, hub, markers, pending, registry, switch_decide, wrapper
+from ndf.domains.relay import accounts, cli, cli_account, hub, markers, pending, registry, signals, switch_decide, wrapper
 
 
 def test_relay_is_a_subcommand_of_ndf():
@@ -200,96 +199,14 @@ def test_pending_reports_why_the_list_could_not_be_read(tmp_path, runner):
     assert got.runs is None and got.note
 
 
-# 現状固定（I-018）: install・uninstall・status の結果 JSON（要約・項目・警告）と、--replace-old の断り
-@pytest.fixture
-def locations(tmp_path, monkeypatch):
+@pytest.mark.parametrize("action", ["install", "uninstall", "status"])
+def test_relay_no_longer_places_the_copy(action, tmp_path, monkeypatch, capsys):
+    # #5214 の受け入れ条件 5: 中継の複製とエントリポイントを置く・消す・見るサブコマンドは無い（導入は ndf self install）
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setenv("XDG_BIN_HOME", str(tmp_path / "bin"))
-    monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "old"))
-    return tmp_path / "claude" / "ndf" / "relay.py", tmp_path / "bin" / "ndf-relay"
-
-
-def _expect(copy, entry, states, warnings=None, wrote_version=False) -> dict:
-    ndf = entry.parent / "ndf"
-    if len(states) == 2:
-        states = (*states, states[1])
-    items = [{"path": str(copy), "state": states[0]}, {"path": str(entry), "state": states[1]}, {"path": str(ndf), "state": states[2]}]
-    if wrote_version:
-        # 複製を置き換えたときは relay.version に自分のバージョンを書いた行が足される（#3341 の規則 P3）
-        items.append({"path": str(copy.parent / "relay.version"), "version": identity.version_of(identity.load().root)})
-    out = {
-        "tool": "relay",
-        "status": "ok",
-        "summary": f"複製: {states[0]}（{copy}）・エントリポイント: {states[1]}（{entry}）・ndf: {states[2]}（{ndf}）",
-        "items": items,
-        "metrics": {},
-    }
-    if warnings:
-        out["warnings"] = warnings
-    return out
-
-
-def test_install_status_uninstall_report_both_locations(locations, monkeypatch, capsys, last_result):
-    copy, entry = locations
-    base = os.environ.get("PATH", "")
-    monkeypatch.setenv("PATH", base)
-    assert cli.main(["status"]) == 0
-    hint = f'{entry.parent} が PATH に無い。export PATH="{entry.parent}:$PATH" を足す'
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("absent", "absent"), [hint])
-    monkeypatch.setenv("PATH", f"{entry.parent}{os.pathsep}{base}")
-    assert cli.main(["install"]) == 0
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("ours", "ours"), wrote_version=True)
-    assert cli.main(["status"]) == 0
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("ours", "ours"))
-    assert cli.main(["uninstall"]) == 0
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("absent", "absent"))
-    assert not copy.exists() and not entry.exists() and not (entry.parent / "ndf").exists()
-
-
-def test_install_leaves_a_users_own_ndf_and_status_reports_it_as_foreign(locations, monkeypatch, capsys, last_result):
-    copy, entry = locations
-    monkeypatch.setenv("PATH", str(entry.parent))
-    mine = entry.parent / "ndf"
-    mine.parent.mkdir(parents=True)
-    mine.write_text("#!/bin/sh\necho mine\n", encoding="utf-8")
-    assert cli.main(["install"]) == 0
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("ours", "ours", "foreign"), wrote_version=True)
-    assert cli.main(["uninstall"]) == 0
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("absent", "absent", "foreign"))
-    assert mine.read_text(encoding="utf-8") == "#!/bin/sh\necho mine\n"
-
-
-def test_install_keeps_an_old_copy_and_replace_old_refuses_while_an_old_wrapper_runs(locations, tmp_path, monkeypatch, capsys, last_result):
-    copy, entry = locations
-    monkeypatch.setenv("PATH", str(entry.parent))
-    copy.parent.mkdir(parents=True)
-    copy.write_text("old\n", encoding="utf-8")
-    assert cli.main(["install"]) == 0
-    warn = "旧い NDF の複製がある。旧いラッパーを止めてから ndf relay install --replace-old で置き換える"
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("foreign", "ours"), [warn])
-    old = tmp_path / "old" / "relay" / "20261113T1"
-    old.mkdir(parents=True)
-    fd = os.open(old / registry.LOCK_FILE, os.O_RDWR | os.O_CREAT)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    try:
-        assert cli.main(["install", "--replace-old"]) == causes.exit_code("precondition")
-        why = "旧い NDF のラッパーが動いている: 20261113T1。止めてから置き換える"
-        assert last_result(capsys.readouterr().out) == {
-            "tool": "relay",
-            "status": "stopped",
-            "summary": why,
-            "items": [],
-            "metrics": {},
-            "cause": {"kind": "precondition", "detail": why},
-        }
-        assert copy.read_text(encoding="utf-8") == "old\n"
-        # --replace-old を付けなければ、旧いラッパーが動いていても断らずに旧い複製を残す
-        assert cli.main(["install"]) == 0
-        assert last_result(capsys.readouterr().out)["items"][0]["state"] == "foreign"
-    finally:
-        os.close(fd)
-    assert cli.main(["install", "--replace-old"]) == 0
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("ours", "ours"), wrote_version=True)
+    assert action not in cli.COMMANDS and action not in cli.HANDLERS
+    assert cli.main([action]) == causes.exit_code("invalid")
+    assert not (tmp_path / "claude").exists() and not (tmp_path / "bin").exists()
 
 
 @pytest.mark.parametrize(
@@ -545,25 +462,6 @@ def _fetched(store, name: str, generation: str, percent: float, resets: float, n
     from ndf.adapters import claude_usage
 
     accounts.write_fetch(accounts.fetch_path(store, name, generation), claude_usage.Usage(fetched_at=now, five_hour=(percent, resets)), now)
-
-
-def test_account_list_reads_the_fetch_record_of_the_current_generation(tmp_path, monkeypatch, capsys, last_result):
-    import time
-
-    store = tmp_path / "store"
-    monkeypatch.setenv("NDF_ACCOUNTS_DIR", str(store))
-    _registered(store, "work1", "g1")
-    _registered(store, "work2", "g2")
-    (store / "work3").mkdir()
-    (store / "work3" / "account.json").write_text("{", encoding="utf-8")  # 壊れた登録は一覧の警告に回り、止めない
-    later = time.time() + 3600
-    _fetched(store, "work1", "g1", 42.0, later, time.time())
-    _fetched(store, "work2", "old", 99.0, later, time.time())
-    assert cli.main(["account", "list"]) == 0
-    by = {r["name"]: r for r in last_result(capsys.readouterr().out)["items"]}
-    assert by["work1"]["percent"] == 42.0 and by["work1"]["state"] == "使える"
-    assert by["work2"]["percent"] is None and by["work2"]["state"] == "残量不明"
-    assert by["work3"]["state"] == "broken"
 
 
 def test_i8_account_use_releases_the_held_account(capsys):
@@ -891,3 +789,88 @@ def test_i10_add_and_remove_stop_while_the_account_is_in_use(tmp_path, monkeypat
     path.write_text(json.dumps(row))  # どちらも終わった残骸
     assert cli.main(["account", "add", "work1", "--code", "c"]) == 0
     assert account_registry.generation(store, "work1") != gen and not path.exists()
+
+
+# --- ndf relay answer: 開いている質問へ回答の 1 行を渡し、入力の結果を待つ（#4304 の Task 4） ---
+
+
+@pytest.fixture
+def answering(monkeypatch, hold_lock):
+    """動いているラッパー（錠を持つ）と、そこで開いている質問 Q。レーンの環境変数は外す（中継の中で走らせても断られない）。"""
+    monkeypatch.delenv("NDF_RELAY_PLAN", raising=False)
+    monkeypatch.delenv("NDF_ORGANIZER_DIR", raising=False)
+    d = registry.wrapper_dir(identity.load().state_dir, "lane-1")
+    fd = hold_lock(d / registry.LOCK_FILE)
+    payload = {"tool_use_id": "Q", "tool_input": {"questions": [{"question": "Q"}]}}
+    assert signals.write_question(d / signals.QUESTION_FILE, "s", payload, 0.1)
+    yield d
+    os.close(fd)
+
+
+ANSWER = ["answer", "lane-1", "--tool-use-id", "Q", "--line", "回答: 青"]
+
+
+def _no_wait(monkeypatch) -> None:
+    monkeypatch.setattr(limits, "value", lambda name, key, real=limits.value: 0.0 if key == "answer_seconds" else real(name, key))
+
+
+@pytest.mark.parametrize("env", ["NDF_RELAY_PLAN", "NDF_ORGANIZER_DIR"])
+def test_answer_from_a_lane_is_refused_without_writing(answering, monkeypatch, capsys, last_result, env):
+    monkeypatch.setenv(env, "p")
+    assert cli.main(ANSWER) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "refused"
+    assert not (answering / signals.ANSWER_FILE).exists()
+
+
+def test_answer_line_starting_with_a_dash_is_refused_without_writing(answering, capsys, last_result):
+    # 1 行は claude の起動の引数の最後に付くので、- で始まる行はオプションとして読まれる
+    assert cli.main([*ANSWER[:4], "--line=--dangerously-skip-permissions"]) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "invalid"
+    assert not (answering / signals.ANSWER_FILE).exists()
+
+
+def test_answer_succeeds_once_the_wrapper_has_entered_the_line(answering, monkeypatch, capsys, last_result):
+    def wrapper_enters(seconds):
+        got = signals.read_answer_signal(answering)
+        assert (got["tool_use_id"], got["line"]) == ("Q", "回答: 青")
+        assert signals.write_answer_result(answering, "Q", "entered")
+
+    monkeypatch.setattr(cli.time, "sleep", wrapper_enters)
+    assert cli.main(ANSWER) == 0
+    assert last_result(capsys.readouterr().out)["status"] == "ok"
+
+
+def test_answer_rerun_after_entered_succeeds_without_writing(answering, capsys, last_result):
+    assert signals.write_answer_result(answering, "Q", "entered")
+    assert cli.main(ANSWER) == 0
+    assert not (answering / signals.ANSWER_FILE).exists()
+
+
+@pytest.mark.parametrize("result", ["failed", None], ids=["failed", "timeout"])
+def test_answer_that_the_wrapper_could_not_enter_is_not_entered(answering, monkeypatch, capsys, last_result, result):
+    # failed と、上限（0 秒）までに結果の無い時間切れは not_entered で断る
+    _no_wait(monkeypatch)
+    real = signals.write_answer
+
+    def write_then_fail(*args):
+        got = real(*args)
+        if result is not None:
+            assert signals.write_answer_result(answering, "Q", result)
+        return got
+
+    monkeypatch.setattr(cli.signals, "write_answer", write_then_fail)
+    assert cli.main(ANSWER) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "not_entered"
+
+
+def test_answer_without_the_same_open_question_is_no_question(answering, capsys, last_result):
+    assert cli.main([*ANSWER[:3], "R", *ANSWER[4:]]) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "no_question"
+    assert not (answering / signals.ANSWER_FILE).exists()
+
+
+def test_answer_to_a_wrapper_that_is_not_running_is_no_question(monkeypatch, capsys, last_result):
+    monkeypatch.delenv("NDF_RELAY_PLAN", raising=False)
+    monkeypatch.delenv("NDF_ORGANIZER_DIR", raising=False)
+    assert cli.main(ANSWER) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "no_question"

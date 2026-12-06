@@ -1,4 +1,4 @@
-"""作業の結果の形のバージョンの確かめ（`invoke.read_report` と Skill の回答。#2339 の受け入れ条件 1）。"""
+"""作業の結果の形のバージョンの確かめ（`plan_runs.read_report` と Skill の回答。#2339 の受け入れ条件 1）。"""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ import subprocess
 import pytest
 
 from ndf.adapters import claude
-from ndf.contracts import result
-from ndf.progress import invoke
+from ndf.contracts import internal, result
+from ndf.progress import invoke, plan_runs
 
 
 def _report(**extra):
@@ -39,16 +39,16 @@ def _installed_plugins(monkeypatch):
 
 @pytest.mark.parametrize("extra", [{}, {"version": 1}])
 def test_read_report_takes_a_result_of_the_current_version(extra):
-    assert invoke.read_report(json.dumps(_report(**extra))) == _report(**extra)
+    assert plan_runs.read_report(json.dumps(_report(**extra))) == _report(**extra)
 
 
 def test_read_report_turns_a_result_of_a_newer_version_into_stopped():
-    got = invoke.read_report(json.dumps(_report(version=2)))
+    got = plan_runs.read_report(json.dumps(_report(version=internal.version() + 1)))
     assert got is not None and got["status"] == "stopped" and got["cause"]["kind"] == "precondition" and "outputs" not in got
 
 
 @pytest.mark.parametrize("of", [_of_process, _of_skill])
-@pytest.mark.parametrize(("version", "kind"), [(2, "precondition"), ("1", "bad_report")])
+@pytest.mark.parametrize(("version", "kind"), [(internal.version() + 1, "precondition"), ("1", "bad_report")])
 def test_a_result_of_a_newer_version_is_told_from_the_wrong_shape(tmp_path, of, version, kind):
     got = of(_report(version=version), tmp_path)
     assert got.cause is not None and got.cause["kind"] == kind and got.outputs == {}
@@ -56,4 +56,4 @@ def test_a_result_of_a_newer_version_is_told_from_the_wrong_shape(tmp_path, of, 
 
 @pytest.mark.parametrize("of", [_of_process, _of_skill])
 def test_a_result_of_the_current_version_passes_its_outputs(tmp_path, of):
-    assert of(_report(version=1), tmp_path).outputs == {"pr": 3}
+    assert of(_report(version=internal.version()), tmp_path).outputs == {"pr": 3}

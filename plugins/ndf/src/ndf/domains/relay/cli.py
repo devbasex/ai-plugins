@@ -1,6 +1,5 @@
 """`ndf relay` のサブコマンド。
 
-    ndf relay install [--replace-old] | uninstall | status   # 複製 ~/.claude/ndf/relay.py と PATH のエントリポイント ndf-relay・ndf
     ndf relay account use <名前> | show | clear               # 子の claude を起動するアカウントの指定（#2464）
     ndf relay account add | add-bedrock | add-api-key | api-key-monthly | api-key-use | list | capacity | remove | check
                                                               # アカウントと従量の接続の登録（旧い保存先と同じ。#3569）
@@ -8,6 +7,8 @@
     ndf relay spawn [--name <名前>] [--replace --seat <席> [--seated] [--held <名前>]...] [--cwd <dir>] [--role <役割>] [--plan <計画>] [-- <claude の引数>]
     ndf relay cap [--named <数> | --clear]                    # 同時に動かす数の上限（マシンの設定。#3989）
     ndf relay restart <名前> | stop <名前> | stop --all | ls   # リレーハブへのリクエストと一覧
+                                                              # （spawn は --replace なしのとき、restart は常に、実行中の行を
+                                                              # 持つレーンの名前を ndf lanes seats で読んで held に載せる。#4044）
     ndf relay notice                                          # カットポイントのアナウンス（ラッパーの直接の子か）
     ndf relay context resolve | record | calibrate | report   # 文脈の切り替えの 2 つの値・判定の記録・見込み・作業ごとの集計
     ndf relay cache report [--since <日時>]                   # 起床の記録の集計（#4068）
@@ -16,6 +17,8 @@
     ndf relay mark <session_id>                               # 子へ入力を送る前に中継のマーカーを立てる
                                                               # （docs/specifications/ndf-rebuild.md の決定 92）
     ndf relay decide < セグメントの状態の JSON                       # セグメントを切り替えるかの判断（#2962）
+    ndf relay answer <名前> --tool-use-id <ID> --line <1 行>   # 開いている質問へ回答の 1 行を渡す（#4304）
+    ndf relay denials-reset <名前>                            # レーンの区分の無い質問の拒否の通算を 0 に戻す（#4304）
 
 サブコマンドの説明は `COMMANDS` と `cli_account` の `ACCOUNT_COMMANDS`・`ACCOUNT_REGISTRY`、`cli_context` の `CONTEXT_COMMANDS`・`cli_cache` の `CACHE_COMMANDS` の表から作り、`--help` の一覧と実装が食い違わない（#2898）。
 """
@@ -29,33 +32,38 @@ import json
 import os
 import sys
 import termios
+import time
 import tty
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from ndf import cli, identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
-from ndf.contracts import causes, facts, limits, result
-from ndf.contracts import named_cap
+from ndf.contracts import causes, limits, named_cap, result
+from ndf.core import actors, places
 from ndf.domains.relay import (
     account_decide,
+    account_files,
+    account_fresh,
     accounts,
+    again,
     claude_args,
     context_thresholds,
     hub,
-    install,
     lane_question,
     markers,
     notice,
     pending,
     plugin_update,
     registry,
+    seats,
     session_env,
     signals,
     stop_signal,
     switch_decide,
     wrapper,
+    wrapper_ask,
 )
 from ndf.domains.relay import account_registry, cli_account, cli_cache, cli_context
 from ndf.domains.relay.tmux import Tmux
@@ -67,9 +75,6 @@ PROC_CWD = "/proc/self/cwd"
 DELETED_SUFFIX = " (deleted)"
 UNKNOWN_CWD = "（不明）"
 COMMANDS = {
-    "install": "中継の複製と PATH のエントリポイントを置く",
-    "uninstall": "置いた複製と PATH のエントリポイントを消す",
-    "status": "複製と PATH のエントリポイントの有無",
     "account": "子の claude を起動するアカウントの指定と、アカウント・従量の接続の登録",
     "run": "ラッパーを今の端末で動かす",
     "spawn": "名前つきのラッパーを tmux で起動する",
@@ -78,58 +83,23 @@ COMMANDS = {
     "ls": "名前つきのラッパーの一覧と状態",
     "cap": "同時に動かすラッパーとレーンの数の上限（マシンの設定）を出す・書く（--named）・消す（--clear）",
     "pending": "再起動の前に、待ちを抱えた実行の一覧を出す",
+    "answer": "名前つきのラッパーで開いている質問へ回答の 1 行を渡し、ラッパーが会話へ入力するのを待つ",
+    "denials-reset": "名前つきのラッパーで、レーンが自分で決めた区分の無い質問の拒否の通算を 0 に戻す",
     "mark": "子へ入力を送る前に中継のマーカーを立てる",
     "decide": "セグメントの状態の JSON（標準入力）から次の手を出す",
     "notice": "カットポイントのアナウンスの 1 文を出す（呼び手がラッパーの直接の子か）",
     "context": "文脈の切り替えの 2 つの値・判定の記録・費用の見込み・作業ごとの集計",
     "cache": "起床の記録（待ち・起床・当たり・費用・避けた書き直しの推定・取り合い）の集計",
 }
+# 打ち直しの環境変数の値が形のどれでもないか、元のコマンドと合わないときの文（値そのものは写さない。#5250）
+AGAIN_INVALID = (
+    f"{again.NAME} の値の形が違うか、元のコマンドと合わない。起動しない。止まったときの案内の 1 行に出た {again.NAME}=<値> を、"
+    "その案内を出した端末の履歴のコマンドに付ける"
+)
 
 
 def plugin_version(root: Path) -> str:
     return str(identity.read_manifest(root)["version"])
-
-
-def _status_items(got: install.Installed) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = [{"path": str(s.path), "state": s.state} for s in (got.copy, got.entry, got.ndf)]
-    if got.version is not None:
-        items.append({"path": str(got.copy.path.parent / install.VERSION_FILE), "version": got.version})
-    return items
-
-
-def _missing_code() -> int:
-    """複製がプラグインを見つけられないときの終了コード。"""
-    return causes.exit_code("precondition")
-
-
-def _do_install(replace_old: bool, code: int) -> install.Installed | int:
-    """複製とエントリポイントを置く。`--replace-old` で旧いラッパーが動いていれば、断った結果を出して終了コードを返す。"""
-    old = registry.legacy_running(os.environ)
-    if replace_old and old:
-        names = "・".join(r.name for r in old)
-        return result.emit(result.stopped(TOOL, "precondition", f"旧い NDF のラッパーが動いている: {names}。止めてから置き換える"))
-    root = identity.load().root
-    version = identity.version_of(root)
-    if version is None:
-        return result.emit(result.stopped(TOOL, "config_broken", f"plugin.json のバージョンを読めない: {root}"))
-    return install.install(os.environ, root, code, replace_old, version)
-
-
-def _emit_installed(got: install.Installed, foreign_warning: bool) -> int:
-    """保存先の状態の結果を出す。`foreign_warning` が真なら、旧い NDF の複製が残ったことも警告する。"""
-    summary = (
-        f"複製: {got.copy.state}（{got.copy.path}）・エントリポイント: {got.entry.state}（{got.entry.path}）"
-        f"・{install.NDF_NAME}: {got.ndf.state}（{got.ndf.path}）"
-    )
-    warnings = [] if got.on_path else [f'{got.entry.path.parent} が PATH に無い。export PATH="{got.entry.path.parent}:$PATH" を足す']
-    if foreign_warning and got.copy.state == "foreign":
-        warnings.append("旧い NDF の複製がある。旧いラッパーを止めてから ndf relay install --replace-old で置き換える")
-    return result.emit(result.result(TOOL, result.OK, summary, items=_status_items(got), warnings=warnings))
-
-
-def _install_run(args: argparse.Namespace) -> int:
-    got = _do_install(args.replace_old, _missing_code())
-    return got if isinstance(got, int) else _emit_installed(got, foreign_warning=True)
 
 
 def _pending_read(root: Path) -> pending.Pending:
@@ -160,8 +130,72 @@ def _decide() -> int:
     except (ValueError, TypeError) as exc:
         return result.emit(result.stopped(TOOL, "invalid", f"セグメントの状態の JSON の形が違う: {exc}"))
     step = switch_decide.decide(state)._asdict()
-    del step["busy"]  # 子を止める直前の読み直しの条件はラッパーの中だけの値
+    for internal in switch_decide.INTERNAL_FIELDS:  # ラッパーの中だけの値（子を止める直前の読み直しの条件・検出に当たる前の手）
+        del step[internal]
     return result.emit(result.result(TOOL, result.OK, step["reason"], items=[step]))
+
+
+def _answer(args: argparse.Namespace) -> int:
+    """`ndf relay answer`: 開いている質問へ回答の 1 行を渡し、ラッパーが同じ会話へ入力した結果を待つ（#4304）。
+
+    レーンの環境（`NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある）からは何も書かずに断る。この拒否は、レーンの AI が回答のつもりで
+    打ってしまう取り違えを防ぐものである。わざと変数を外して打つ（`env -u`）のは防がない。利用者のアカウントで動く AI による
+    偽装は脅威の対象に入れない、という前提（設計の決定 5 の「残る危険」）による。`-` で始まる行は、claude がオプションとして
+    読むので断る（`signals.dashed_line`）。同じ ID を入力済みなら打ち直しは成功で返す。
+    結果は `relay.lanes-ask` の `answer_seconds` まで待ち、`entered` なら成功、`failed` と時間切れは `not_entered` で断る。
+    """
+    if actors.relay_plan(os.environ) or os.environ.get("NDF_ORGANIZER_DIR"):
+        return result.emit(
+            result.stopped(TOOL, "refused", "レーンからは回答を渡せない（環境変数 NDF_RELAY_PLAN か NDF_ORGANIZER_DIR がある）")
+        )
+    if signals.dashed_line(args.line):
+        return result.emit(result.stopped(TOOL, "invalid", "回答の 1 行が - で始まる（claude の起動の引数でオプションとして読まれる）"))
+    directory = registry.wrapper_dir(identity.load().state_dir, args.name)
+    tid = args.tool_use_id
+    if _already_entered(directory, tid):
+        return result.emit(result.result(TOOL, result.OK, f"質問 {tid} への回答は入力済み"))
+    if not identity.lock_held(directory / registry.LOCK_FILE):
+        return result.emit(result.stopped(TOOL, "no_question", f"ラッパー {args.name} が動いていない"))
+    deadline = time.monotonic() + limits.value("relay.lanes-ask", "answer_seconds")
+    written = signals.write_answer(directory, tid, args.line, max(0.0, deadline - time.monotonic()))
+    if written == "no_question":
+        return result.emit(result.stopped(TOOL, "no_question", f"ラッパー {args.name} で質問 {tid} が開いていない"))
+    got = _wait_result(directory, tid, deadline) if written == "written" else None
+    if got is not None and got["result"] == "entered":
+        return result.emit(result.result(TOOL, result.OK, f"質問 {tid} への回答の 1 行を会話へ入力した"))
+    detail = got["detail"] if got is not None and got.get("detail") else "上限までに入力の結果が無い"
+    return result.emit(result.stopped(TOOL, "not_entered", f"質問 {tid} への回答を入力できなかった: {detail}"))
+
+
+def _denials_reset(args: argparse.Namespace) -> int:
+    """`ndf relay denials-reset`: レーンが区分の無い質問を自分で決めて報告に書いた後、拒否の通算を 0 に戻す（#4304）。
+
+    ラッパーが動いていなければ戻す記録も無いので、何もせずに成功で返す。
+    """
+    directory = registry.wrapper_dir(identity.load().state_dir, args.name)
+    if not identity.lock_held(directory / registry.LOCK_FILE):
+        return result.emit(result.result(TOOL, result.OK, f"ラッパー {args.name} が動いていないので、戻す記録は無い"))
+    if not signals.reset_denials(directory, float(limits.value("hook.ask-forward", "seconds")), total_only=True):
+        return result.emit(result.stopped(TOOL, "transient", f"ラッパー {args.name} の質問のファイルの排他を取れなかった。打ち直す"))
+    return result.emit(result.result(TOOL, result.OK, f"ラッパー {args.name} の区分の無い質問の拒否の通算を 0 に戻した"))
+
+
+def _already_entered(directory: Path, tool_use_id: str) -> bool:
+    got = signals.read_answer_result(directory)
+    return got is not None and got["tool_use_id"] == tool_use_id and got["result"] == "entered"
+
+
+def _wait_result(directory: Path, tool_use_id: str, deadline: float) -> Optional[dict[str, Any]]:
+    """同じ ID の回答の結果を `deadline`（`time.monotonic`）まで待つ。来なければ None。"""
+    tick = limits.value("relay.tick", "interval")
+    while True:
+        got = signals.read_answer_result(directory)
+        if got is not None and got["tool_use_id"] == tool_use_id:
+            return got
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        time.sleep(min(tick, left))
 
 
 def hub_context(environ: Mapping[str, str]) -> hub.Context:
@@ -179,14 +213,46 @@ def hub_context(environ: Mapping[str, str]) -> hub.Context:
         hub_wait=hub.Wait(
             limits.from_env(environ, "NDF_RELAY_HUB_WAIT", "relay.hub-wait", "seconds"), limits.value("relay.hub-poll", "interval")
         ),
+        save_wait=account_files.refresh_hold(),
         pending=lambda: _pending_read(ident.root)._asdict(),
     )
 
 
-def _outcome(got: hub.Outcome) -> int:
+def _outcome(got: hub.Outcome, warnings: Sequence[str] = ()) -> int:
     if got.ok:
-        return result.emit(result.result(TOOL, result.OK, got.summary, items=got.items))
-    return result.emit(result.stopped(TOOL, got.cause, got.summary, items=got.items))
+        return result.emit(result.result(TOOL, result.OK, got.summary, items=got.items, warnings=list(warnings)))
+    return result.emit(result.stopped(TOOL, got.cause, got.summary, items=got.items, warnings=list(warnings)))
+
+
+def _lane_seats(ctx: hub.Context) -> tuple[Optional[list[str]], bool, list[str]]:
+    """通常の起動と再起動の要求に載せる `held`（実行中の行を持つレーンのラッパーの名前）・`held_unknown`・結果に載せる警告を返す（#4044）。
+
+    登録簿の一覧を `ndf lanes seats` へ渡して名前を読む。登録簿か名前を読めなければ `held` は None で、`held_unknown` は真。
+    名前を読めても、読めない計画（`metrics.unreadable`。PostgreSQL の接続先を確かめられず開かなかった計画とバージョン 1 の索引の
+    計画を含む）が残るか、その有無を読めなければ、読めた名前を `held` にし、`held_unknown` も真にする（PR 5137 の r5-1）。ハブは `held` を
+    本数に数え、`held_unknown` なら登録簿にある名前への通常の起動を断る。読めなかった理由と読めない計画は警告にする。
+    """
+    try:
+        listed = hub.listing(ctx)
+    except (registry.RegistryError, OSError) as exc:  # 停止済みのラッパーの状態ファイルが読めなくても、起動の要求は送る
+        return None, True, [f"登録簿を読めないので、実行中の行を持つレーンを数えずに判定する: {exc}"]
+    got = seats.read(limits.seconds("relay.seats"), listed)
+    if got.names is None:
+        return None, True, [got.note]
+    warnings = []
+    if got.legacy is None:
+        warnings.append("サブコマンド lanes seats の metrics.legacy を読めない（バージョン 1 の索引の計画を数えたか分からない）")
+    elif got.legacy:
+        warnings.append(f"バージョン 1 の索引の計画 {got.legacy} 件を数えていない（その計画の次の起動の許可で書き直される）")
+    if got.unreadable is None:
+        warnings.append(
+            "サブコマンド lanes seats の metrics.unreadable を読めない（読めない計画があるか分からないので、登録簿にある名前の spawn を断る）"
+        )
+    elif got.unreadable:
+        warnings.append(
+            f"読めない計画の実行中の行を持つレーンを数えていない（登録簿にある名前の spawn を断る）: {'・'.join(got.unreadable)}"
+        )
+    return list(got.names), got.unreadable != (), warnings
 
 
 def _hub(args: argparse.Namespace) -> int:
@@ -196,8 +262,10 @@ def _hub(args: argparse.Namespace) -> int:
         return result.emit(result.result(TOOL, result.OK, f"名前つきのラッパー: {len(rows)} 本", items=rows))
     if args.action == "spawn":
         cwd = str(Path(args.cwd).resolve()) if args.cwd else os.getcwd()
-        # 置き換えは旧版のハブが通常の起動として処理できない種別で頼む（旧版は断り、頼む側が対応版のハブへ送り直す。hub.submit）
-        req = {"kind": hub.REPLACE if args.replace else "spawn", "name": args.name, "cwd": cwd, "role": args.role, "plan": args.plan}
+        # 置き換えと通常の起動は、旧版のハブが処理できない種別で頼む（旧版は断り、頼む側が対応版のハブへ送り直す。hub.submit）。
+        # 通常の起動の `held`・`held_unknown` を読まない旧版が、登録簿にある席と起動引数を上書きしないためである（PR 5137 の r5-2）
+        kind = hub.REPLACE if args.replace else hub.HELD_SPAWN
+        req = {"kind": kind, "name": args.name, "cwd": cwd, "role": args.role, "plan": args.plan}
         req["args"] = args.rest
         if args.replace:
             req.update({"seat": args.seat, "seated": args.seated, "held": args.held})
@@ -205,7 +273,16 @@ def _hub(args: argparse.Namespace) -> int:
         return _stop_all(ctx)
     else:
         req = {"kind": args.action, "name": args.name}
-    return _outcome(hub.submit(ctx, req))
+    warnings: list[str] = []
+    # 通常の起動と再起動も、ラッパーの落ちたレーンを本数に数える（置き換え・続きの起動は今のまま。#4044）
+    if args.action == "restart" or args.action == "spawn" and not args.replace:
+        held, unknown, warnings = _lane_seats(ctx)
+        if held is not None:
+            req["held"] = held
+        if unknown:
+            # 読めない計画が残ることを伝え、ハブに登録簿にある名前への通常の起動を断らせる（席を置き換えない。PR 5137 の r1-1・r5-1）
+            req["held_unknown"] = True
+    return _outcome(hub.submit(ctx, req), warnings)
 
 
 def _cap(args: argparse.Namespace) -> int:
@@ -226,7 +303,7 @@ def _cap(args: argparse.Namespace) -> int:
 def _stop_all(ctx: hub.Context) -> int:
     """動いているラッパーのすべてへ停止シグナルファイルを置き、tmux のセッションで動くものは名前つきの停止もリクエストする。
 
-    端末から直接起動したラッパー（`ndf-relay run`）は tmux のセッションを持たないため、シグナルファイルだけで止める（今の
+    端末から直接起動したラッパー（`ndf relay run`）は tmux のセッションを持たないため、シグナルファイルだけで止める（今の
     セッションが終わると次のセグメントを始めずに終わる）。シグナルファイルを置けない・止められないものがあれば止まった結果。
     """
     names = [r.name for r in registry.running(ctx.state_dir)]
@@ -291,8 +368,13 @@ def _session_args(rest: list[str], parsed: Optional[claude_args.Parsed]) -> dict
     }
 
 
-def wrapper_settings(name: str, rest: list[str], parsed: Optional[claude_args.Parsed] = None) -> wrapper.Settings:
-    """`parsed` があれば引数をセッションごとに分けて渡す（無ければ `rest` をすべてのセッションに付ける）。"""
+def wrapper_settings(
+    name: str, rest: list[str], parsed: Optional[claude_args.Parsed] = None, got: Optional[again.Again] = None
+) -> wrapper.Settings:
+    """`parsed` があれば引数をセッションごとに分けて渡す（無ければ `rest` をすべてのセッションに付ける）。
+
+    `got` は打ち直しの環境変数の値（種類を `Settings.again`、引継ぎのアカウントの名前を `Settings.handover` に置く。#5250）。
+    """
     ident = identity.load()
     environ = dict(os.environ)
     cwd, cwd_lost = _cwd(environ)
@@ -302,7 +384,7 @@ def wrapper_settings(name: str, rest: list[str], parsed: Optional[claude_args.Pa
         cwd=cwd,
         env=session_env.tool_env(environ),
         timeout=limits.seconds("relay.plugin-update"),
-        lock=identity.claude_config_root(environ) / facts.value("locations", "relay-plugin-update", "path"),
+        lock=places.resolve("relay-plugin-update", Path("."), environ),
         version=raw if isinstance(raw, str) else None,
     )
     return wrapper.Settings(
@@ -321,10 +403,20 @@ def wrapper_settings(name: str, rest: list[str], parsed: Optional[claude_args.Pa
         guards=account_decide.Guards(limits.value("relay.five-hour-guard", "count"), limits.value("relay.weekly-guard", "count")),
         transcript_bytes=int(limits.value("relay.transcript-tail", "count")),
         ask_plan=lane_question.plan_asker(environ, name, cwd, ident.root, limits.seconds("relay.lanes-ask")),
+        ask_retry=_ask_retry(),
         update=updater,
         confirm=updater.confirm,
         fetch=accounts.fetch_usage,
+        fresh=account_fresh.fetch_fresh_all,
+        again=got.kind if got is not None else None,
+        handover=got.handover if got is not None else None,
     )
+
+
+def _ask_retry() -> wrapper_ask.AskRetry:
+    """載せられない質問の打ち直しの値（`relay.lanes-ask`。#4304 の I4）。"""
+    attempts, first, cap = (limits.value("relay.lanes-ask", key) for key in ("attempts", "retry_seconds", "retry_max_seconds"))
+    return wrapper_ask.AskRetry(int(attempts), first, cap)
 
 
 def _passthrough(rest: list[str], parsed: claude_args.Parsed) -> int:
@@ -339,28 +431,101 @@ def _passthrough(rest: list[str], parsed: claude_args.Parsed) -> int:
         return 127
 
 
-def _run(args: argparse.Namespace) -> int:
-    name = args.name or os.environ.get("NDF_RELAY_NAME") or f"w{os.getpid()}"
-    parsed = claude_args.parse(args.rest, os.environ, sys.stdin.isatty() and sys.stdout.isatty())
+def _again_args(rest: list[str], got: again.Again) -> list[str]:
+    """打ち直しの値に従って、元の引数から起動の引数の列を作り直す（#5250 の決定 5）。合わなければ `again.AgainError`。
+
+    `start` は元のまま。ほかは最初の入力を外し、権限の設定などの引数（`carried`）を元の順のまま残す。元の引数は `NDF_RELAY` を
+    見ずに端末の起動として分ける（`NDF_RELAY=0` は作り直した列の起動のしかたを決めるだけ）。
+    """
+    if got.kind == "start":
+        return list(rest)
+    parsed = claude_args.parse(rest, {}, True)
     if parsed.passthrough:
-        return _passthrough(args.rest, parsed)
+        raise again.AgainError("元のコマンドが対話の起動でない")
+    carried, first = list(parsed.carried), list(parsed.first)
+    if got.kind == "new":
+        return carried
+    if got.kind == "resume" and got.session is not None:
+        return ["--resume", got.session, *carried]
+    session = got.session if got.kind == "first:" else parsed.resume or parsed.session_id
+    if session is None:
+        raise again.AgainError("元のコマンドに会話の指定が無い")
+    return ["--resume", session, *carried, *first]
+
+
+def _default_name(state_dir: Path) -> str:
+    """まだ使われていない状態ディレクトリを排他的に作り、その名前を返す（`w<pid>`、あれば `w<pid>-2`・`w<pid>-3` …。#5250）。"""
+    number = 1
+    while True:
+        name = f"w{os.getpid()}" + ("" if number == 1 else f"-{number}")
+        try:
+            registry.wrapper_dir(state_dir, name).mkdir(mode=0o700, parents=True, exist_ok=False)
+        except FileExistsError:
+            number += 1
+            continue
+        return name
+
+
+def _run(args: argparse.Namespace) -> int:
+    rest, got, raw = args.rest, None, os.environ.pop(again.NAME, None)  # 読んだら消す（子とほかの起動に渡さない）
+    if raw is not None:
+        try:
+            got = again.parse(raw)
+            rest = _again_args(args.rest, got)
+        except again.AgainError:
+            return result.emit(result.stopped(TOOL, "invalid", AGAIN_INVALID))
+    parsed = claude_args.parse(rest, os.environ, sys.stdin.isatty() and sys.stdout.isatty())
+    if parsed.passthrough:
+        return _passthrough(rest, parsed)
     try:  # 起動の副作用（`launch.json`・子の起動）の前に、子へ渡す名前をコントラクトから引けることを確かめる（#4126 の決定 3）
         signals.require_keys()
     except identity.EnvNameError as exc:
         return result.emit(result.stopped(TOOL, "config_broken", str(exc)))
+    # 打ち直しではラッパーの名前を使わず、まだ使われていない状態ディレクトリを使う（停止済みの別の起動を上書きしない。#5250）
+    named = None if got is not None else args.name or os.environ.get("NDF_RELAY_NAME")
+    name = named or _default_name(identity.load().state_dir)
+    prompt = (args.prompt or parsed.prompt) if got is None or got.kind == "start" else None
     tty_in = sys.stdin.isatty()
     saved = termios.tcgetattr(sys.stdin.fileno()) if tty_in else None
     if tty_in:
         tty.setraw(sys.stdin.fileno())
+        _isig(sys.stdin.fileno(), True)  # 最初のセグメントの使用率の取得が返るまで Ctrl+C で中断できる（#5215）
     try:
         w = wrapper.Wrapper(
-            wrapper_settings(name, args.rest, parsed), out=sys.stdout.buffer, stdin_fd=sys.stdin.fileno() if tty_in else None
+            wrapper_settings(name, rest, parsed, got), out=sys.stdout.buffer, stdin_fd=sys.stdin.fileno() if tty_in else None
         )
-        ended = w.run(args.prompt or parsed.prompt or "")  # noqa: NDF501 利用者の入力: 最初の 1 行が無ければ空の入力欄で始める
+        if tty_in:  # 使用率の取得が返った後に生の入力へ戻す（`LaunchSteps.raw_done`）
+            w.raw_done = lambda: _isig(sys.stdin.fileno(), False)
+        ended = w.run(prompt or "")  # noqa: NDF501 利用者の入力: 最初の 1 行が無ければ空の入力欄で始める
     finally:
         if saved is not None:
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved)
     return _ended(ended)
+
+
+def _isig(fd: int, on: bool) -> None:
+    """端末 `fd` の `ISIG`（Ctrl+C などを信号にする）を入れるか外す。
+
+    入れるときは Ctrl+C（`VINTR`）だけを信号にし、Ctrl+\\（`VQUIT` の SIGQUIT）と Ctrl+Z（`VSUSP`）の文字を無効にする。
+    既定の SIGQUIT は取得の中断の処理も端末の属性を戻す `finally` も通らずに終わり、始めたトークンの更新の保存を失うため（#5215）。
+    外すときは信号にしないので文字は戻さない（`_run` の終わりに元の属性へ戻す）。ほかの属性は変えない。
+    """
+    attrs = termios.tcgetattr(fd)
+    attrs[3] = attrs[3] | termios.ISIG if on else attrs[3] & ~termios.ISIG
+    if on:
+        off = bytes([_vdisable(fd)])
+        for key in (termios.VQUIT, termios.VSUSP):
+            attrs[6][key] = off
+    termios.tcsetattr(fd, termios.TCSANOW, attrs)
+
+
+def _vdisable(fd: int) -> int:
+    """端末の制御文字を無効にする値（`_POSIX_VDISABLE`。Linux は 0）。"""
+    try:
+        value = os.fpathconf(fd, "PC_VDISABLE")
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 端末から値を読めなければ Linux の値（0）で無効にする
+        return 0
+    return value if 0 <= value < 256 else 0
 
 
 def _ended(ended: wrapper.Ended) -> int:
@@ -386,7 +551,6 @@ def _parser() -> argparse.ArgumentParser:
     }
     cli_context.parser(sub, COMMANDS["context"])
     cli_cache.parser(sub, COMMANDS["cache"])
-    p["install"].add_argument("--replace-old", action="store_true", help="旧い NDF の複製を置き換える（旧いラッパーが動いていれば断る）")
     cli_account.parser(sub, COMMANDS["account"])
     for name in ("run", "spawn"):
         p[name].add_argument("--name")
@@ -411,6 +575,10 @@ def _parser() -> argparse.ArgumentParser:
     stop.add_argument("name", nargs="?", help="止めるラッパーの名前")
     stop.add_argument("--all", action="store_true", help="動いている名前つきのラッパーをすべて止める")
     p["mark"].add_argument("session_id")
+    p["answer"].add_argument("name", help="回答を渡す名前つきのラッパー")
+    p["answer"].add_argument("--tool-use-id", required=True, help="開いている質問の ID（AskUserQuestion の tool_use_id）")
+    p["answer"].add_argument("--line", required=True, help="会話へ入力する回答の 1 行（- で始まる行は断る）")
+    p["denials-reset"].add_argument("name", help='拒否の通算を戻す名前つきのラッパー（レーンでは "$NDF_RELAY_NAME"）')
     return parser
 
 
@@ -466,9 +634,6 @@ def _parse(argv: list[str]) -> argparse.Namespace:
 
 
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
-    "install": _install_run,
-    "uninstall": lambda a: _emit_installed(install.uninstall(os.environ, _missing_code()), foreign_warning=False),
-    "status": lambda a: _emit_installed(install.status(os.environ, _missing_code()), foreign_warning=False),
     "account": cli_account.run,
     "run": _run,
     "spawn": _hub,
@@ -479,6 +644,8 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "pending": lambda a: _pending(),
     "mark": lambda a: _mark(a.session_id),
     "decide": lambda a: _decide(),
+    "answer": _answer,
+    "denials-reset": _denials_reset,
     "notice": lambda a: _notice(),
     "context": lambda a: cli_context.CONTEXT_HANDLERS[a.context_action](a),
     "cache": lambda a: cli_cache.CACHE_HANDLERS[a.cache_action](a),

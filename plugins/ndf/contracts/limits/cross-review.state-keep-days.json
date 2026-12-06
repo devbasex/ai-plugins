@@ -1,0 +1,7 @@
+{
+  "summary": "cross-review の状態の保存先を、最後の更新から消さずに残す日数。過ぎて PR が閉じていれば消し、閉じていないか読めなければ、同じ日数が過ぎるまで読み直さない（#4850 の決定 1）",
+  "count": 30,
+  "read_by": [
+    "ndf.domains.crossreview.store"
+  ]
+}

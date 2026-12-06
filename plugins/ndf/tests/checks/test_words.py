@@ -79,3 +79,84 @@ def test_standalone_condition_applies_before_the_script_rules():
     assert found is not None
     assert found.search("xab") is not None
     assert found.search("字ab") is None
+
+
+def plan_glossary(plugin) -> None:
+    (plugin.repo / ".ndf").mkdir()
+    (plugin.repo / ".ndf" / "glossary.json").write_text(json.dumps({"source": "g.json", "check": {}}))
+    terms = [
+        {
+            "term": "スプリント実行計画",
+            "deprecated": ["実行計画"],
+            "deprecated_except": ["テスト実行計画", "SQL の実行計画", "クエリの実行計画"],
+        },
+    ]
+    (plugin.repo / "g.json").write_text(json.dumps({"terms": terms}, ensure_ascii=False))
+
+
+def test_term_names_and_deprecated_except_are_not_hits(plugin, rules):
+    plan_glossary(plugin)
+    text = "スプリント実行計画を書く\nテスト実行計画を見直す\nSQL の実行計画を読む\n実行計画を書く\n"
+    plugin.write("skills/a/SKILL.md", text)
+    found = words.check(plugin.scope(), rules)
+    assert [(f.line, f.detail) for f in found] == [(4, "「実行計画」: 廃止した語。「スプリント実行計画」と書く")]
+
+
+def test_a_quoted_old_name_is_skipped_only_in_the_example_file(plugin, rules):
+    plan_glossary(plugin)
+    examples = {"skills/a/SKILL.md": {"words": ["実行計画"], "reason": "移す前の表を旧い名前で指す"}}
+    rules = {**rules, "words": {**rules["words"], "examples": examples}}
+    plugin.write("skills/a/SKILL.md", "`実行計画` の表から移す\n")
+    plugin.write("skills/b/SKILL.md", "`実行計画` の表から移す\n")
+    found = words.check(plugin.scope(), rules)
+    assert [(f.path.split("/")[-2], f.line) for f in found] == [("b", 1)]
+
+
+def test_exempt_phrases_cover_term_names_containing_the_word_and_its_exceptions():
+    glossary = {
+        "terms": [
+            {"term": "スプリント実行計画", "deprecated": ["実行計画"], "deprecated_except": ["テスト実行計画"]},
+            {"term": "実行計画の表"},
+            {"term": "x"},
+        ]
+    }
+    assert words._exempt_from(glossary) == {"実行計画": frozenset({"スプリント実行計画", "実行計画の表", "テスト実行計画"})}
+
+
+def test_an_occurrence_is_exempted_only_inside_a_phrase():
+    line = "実行計画とスプリント実行計画"
+    assert words._exempted(line, 7, 11, ["スプリント実行計画"])
+    assert not words._exempted(line, 0, 4, ["スプリント実行計画"])
+
+
+def migrating_glossary(plugin) -> None:
+    (plugin.repo / ".ndf").mkdir()
+    config = {"source": "g.json", "check": {"banned": {"words": [], "migrating": ["旧い語", "旧る"]}}}
+    (plugin.repo / ".ndf" / "glossary.json").write_text(json.dumps(config, ensure_ascii=False))
+    terms = [{"term": "新しい語", "deprecated": ["旧い語", "旧い語の表"]}, {"term": "新る", "deprecated_standalone": ["旧る"]}]
+    (plugin.repo / "g.json").write_text(json.dumps({"terms": terms}, ensure_ascii=False))
+    plugin.write("skills/a/SKILL.md", "旧い語と旧い語を書く\nここで旧る\n旧い語の表を見る\n旧る日\n")
+
+
+def test_migrating_words_are_not_line_hits_but_words_containing_them_are(plugin, rules):
+    migrating_glossary(plugin)
+    found = words.check(plugin.scope(), rules)
+    assert [(f.rule, f.line, f.detail) for f in found] == [("banned-word", 3, "「旧い語の表」: 廃止した語。「新しい語」と書く")]
+
+
+def test_every_occurrence_of_a_migrating_word_is_counted_in_line_order(plugin, rules):
+    migrating_glossary(plugin)
+    found = words.migrating(plugin.scope(), rules)
+    suffix = "（移行中の語。件数をラチェットの基準より増やさない）"
+    assert [(f.rule, f.line, f.detail) for f in found] == [
+        ("banned-word-migrating", 1, f"「旧い語」: 廃止した語。「新しい語」と書く{suffix}"),
+        ("banned-word-migrating", 1, f"「旧い語」: 廃止した語。「新しい語」と書く{suffix}"),
+        ("banned-word-migrating", 2, f"「旧る」: 廃止した語（単独の出現）。「新る」と書く{suffix}"),
+    ]
+
+
+def test_migrating_words_listed_as_examples_are_not_counted(plugin, rules):
+    migrating_glossary(plugin)
+    examples = {"skills/a/SKILL.md": {"words": ["旧い語"], "reason": "定めた値"}}
+    rules = {**rules, "words": {**rules["words"], "examples": examples}}
+    assert [f.line for f in words.migrating(plugin.scope(), rules)] == [2]

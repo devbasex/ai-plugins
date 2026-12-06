@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 import pytest
-from ndf.domains.relay import accounts, markers, registry, signals, stop_signal, switch_decide, wrapper
+from ndf.domains.relay import accounts, again, markers, registry, signals, stop_signal, switch_decide, wrapper, wrapper_again
 from ndf.domains.relay.account_decide import Usage
 from ndf.domains.relay.plugin_update import Target, Updated
 from relay_children import (
@@ -30,6 +30,7 @@ from relay_children import (
     rows_of,
     run_wrapper,
 )
+from self_support import legacy_relay_copy
 
 
 def test_next_block_starts_a_new_session_with_the_block_and_a_relay_mark(tmp_path):
@@ -113,7 +114,7 @@ def test_i15_a_child_that_keeps_crashing_ends_on_the_spin_with_its_exit_code(tmp
     # 決定 13・I15（検出）: 子が 0 以外ですぐ終わる起動し直しが 3 つ続くと、次を起動せず end（spin）で子の終了コードで終わる
     children = [FakeChild([], 1), FakeChild([], 1), FakeChild([], 1), FakeChild([], 0)]
     ended, spawn, w = run_wrapper(tmp_path, children, spin=switch_decide.Spin(3, 120.0))
-    assert (ended.cause, ended.code) == ("spin", 1) and ended.reason.endswith(switch_decide.SPIN_REASON)
+    assert (ended.cause, ended.code) == ("spin", 1) and ended.reason.startswith(f"子が終了コード 1 で終わった。{switch_decide.SPIN_REASON}")
     assert [argv[1] for argv, _ in spawn.calls] == ["--session-id", "--resume", "--resume"]
     assert rows_of(w, "end")[-1]["cause"] == "spin"
 
@@ -207,7 +208,11 @@ def _spin_run(tmp_path, children, clock, markers=None, prepare=None):
     return ended, spawn, w, out.getvalue().decode()
 
 
-SPIN_SHOWN = wrapper.SPIN_LINE.format(seconds=120.0, count=3, again=wrapper.AGAIN_RUN)
+def _spin_shown(spawn) -> str:
+    """3 つ目のセグメント（2 つ目からの会話）で子が動いている間の 1 行（#5250。今の会話を開く値を AGAIN_RUN に入れる）。"""
+    return wrapper_again.SPIN_LINE.format(
+        seconds=120.0, count=3, again=wrapper_again.AGAIN_RUN.format(again=again.format("resume", spawn.calls[2][0][2]))
+    )
 
 
 def test_i15_spin_keeps_relaying_a_live_child_and_writes_one_stop_row(tmp_path):
@@ -219,7 +224,7 @@ def test_i15_spin_keeps_relaying_a_live_child_and_writes_one_stop_row(tmp_path):
     assert len(spawn.calls) == 3 and (ended.cause, ended.code) == ("spin", 0)
     assert last.exitstatus == 0 and last.written == []  # 止めず・入力も送らない
     assert [r["cause"] for r in rows_of(w, "stop")] == ["spin"]
-    assert shown.count(SPIN_SHOWN) == 1
+    assert shown.count(_spin_shown(spawn)) == 1
     assert rows_of(w, "end")[-1]["cause"] == "spin"
 
 
@@ -244,7 +249,7 @@ def test_i15_spin_hold_lifts_once_the_section_reaches_the_spin_seconds(tmp_path)
     children = [FakeChild([], None), FakeChild([], None), held, FakeChild([], 0)]
     ended, spawn, w, shown = _spin_run(tmp_path, children, clock, markers={0: "/goal 2", 1: "/goal 3", 2: "/goal 4"})
     assert ended.cause == "" and len(spawn.calls) == 4 and spawn.calls[3][0][-1] == "/goal 4"
-    assert [r["cause"] for r in rows_of(w, "stop")] == ["spin"] and shown.count(SPIN_SHOWN) == 1
+    assert [r["cause"] for r in rows_of(w, "stop")] == ["spin"] and shown.count(_spin_shown(spawn)) == 1
     assert w.spin_held is False and w.spin_told is False
 
 
@@ -370,6 +375,7 @@ def test_state_file_records_the_wrapper_and_the_section(tmp_path):
         "cwd": str(tmp_path),
         "state": "stopped",
         "reason": ended.reason,
+        "stall": None,
         "section": 1,
         "session_id": argv[2],
         "account": None,
@@ -589,11 +595,21 @@ def test_i2_failed_update_still_starts_the_next_section_with_one_line(tmp_path):
 
 def test_i7_another_major_stops_before_the_next_child_even_when_the_update_failed(tmp_path):
     # 受け入れ条件 11・I8: 起動先は更新の to ではなく確かめた target で判定する
+    # #5214 の受け入れ条件 5: 中継の複製を向け直さず、設定ディレクトリへ何も書かずに止まる
     target = Target("12.0.0", tmp_path / "cache" / "12.0.0")
+    # 以前の NDF の複製と、起動先より古い relay.version を置く（削除前の install.follow が relay.root を書き換える条件）
+    config = tmp_path / "config"
+    before = legacy_relay_copy(config, tmp_path / "cache" / VERSION, "11.0.0")
+    environ = {**make_settings(tmp_path).environ, "CLAUDE_CONFIG_DIR": str(config), "HOME": str(tmp_path / "home")}
     hands = Hands(updated=[Updated("failed", None, None, "NDF を更新できない: 終了コード 0・JSON の行が無い", target)])
-    ended, spawn, w, out = _run_hands(tmp_path, hands, [FakeChild([], 0)])
+    ended, spawn, w, out = _run_hands(tmp_path, hands, [FakeChild([], 0)], environ=environ)
     assert ended.cause == "precondition" and spawn.calls == []
-    assert wrapper.MAJOR_CHANGED_INSTALL_LINE.format(own=VERSION, launched="12.0.0", root=target.root) in out
+    assert (
+        wrapper_again.MAJOR_CHANGED_LINE.format(own=VERSION, launched="12.0.0", again=wrapper_again.MAJOR_AGAIN_RUN.format(again="start"))
+        in out
+    )
+    assert {f: f.read_bytes() for f in sorted((config / "ndf").iterdir())} == before
+    assert sorted(config.iterdir()) == [config / "ndf"] and not (tmp_path / "home").exists()
     assert registry.read_state(w.dir)["state"] == "stopped"
     # 起動しないので「次のセグメントを起動する」の 1 行は出さない（更新の失敗は記録に残す）
     assert out.count("ndf-relay:") == 1 and [r["result"] for r in _updates(w)] == ["failed"]
@@ -759,7 +775,8 @@ def test_failed_update_line_is_not_shown_when_a_stop_signal_holds_the_next_child
     assert ended.reason == wrapper.STOP_REASON and "ndf-relay:" not in out and [r["result"] for r in _updates(w)] == ["failed"]
 
 
-def test_i7_another_major_stops_a_hand_that_does_not_update(tmp_path):
+def test_i7_another_major_stops_a_hand_that_does_not_update(tmp_path, monkeypatch):
+    monkeypatch.setattr(wrapper.cli_floor, "require", lambda *a, **k: None)  # 手元の claude --version を打たない
     hands = Hands(updated=[_same()], targets=[Target("12.0.0", tmp_path / "cache" / "12.0.0")])
     ended, spawn, _, _ = _run_hands(tmp_path, hands, [FakeChild([], 1), FakeChild([], 0)])
     assert ended.cause == "precondition" and hands.order == ["update", "spawn", "confirm"] and len(spawn.calls) == 1
@@ -914,3 +931,56 @@ def test_a_missing_work_dir_starts_no_first_section(tmp_path, capsys):
     ended, spawn, w, _ = _run_hands(tmp_path, hands, [FakeChild([], 0)], cwd=gone)
     _assert_stopped_with(w, ended, wrapper.LAUNCH_FAILED.format(why=wrapper.NO_CWD.format(cwd=gone)), capsys)
     assert hands.order == [] and spawn.calls == []
+
+
+# --- 外のオーガナイザーへの停止の知らせ（#4304 の受け入れ条件 7） -------------------------------------------------------
+
+
+def _organizer_wrapper(tmp_path, organizer, lane="loop-a"):
+    env = {"NDF_STATE_HOME": str(tmp_path / "old"), "CLAUDE_CONFIG_DIR": str(tmp_path / "claude")}
+    if organizer is not None:
+        env.update({"NDF_ORGANIZER_DIR": str(organizer), "NDF_ORGANIZER_LANE": lane})
+    w = wrapper.Wrapper(make_settings(tmp_path, environ=env), spawn=Spawner([]), clock=clock_ticks())
+    w.dir.mkdir(parents=True)
+    return w
+
+
+def _notices(organizer):
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted((organizer / "notices").iterdir())]
+
+
+def test_a_stalled_lane_under_an_external_organizer_writes_a_stall_notice(tmp_path):
+    organizer = tmp_path / "org"
+    w = _organizer_wrapper(tmp_path, organizer)
+    w._write_state("stalled", "子の出力が止まった")
+    [notice] = _notices(organizer)
+    assert (notice["kind"], notice["lane"], notice["with"], notice["files"], notice["detail"]) == (
+        "lane_stalled",
+        "loop-a",
+        [],
+        [],
+        "子の出力が止まった",
+    )
+    assert notice["ndf_version"] == VERSION
+
+
+def test_the_same_stalled_state_is_written_once_and_a_second_stall_is_a_second_notice(tmp_path, monkeypatch):
+    organizer = tmp_path / "org"
+    w = _organizer_wrapper(tmp_path, organizer)
+    w._write_state("stalled", "子の出力が止まった")
+    w._write_state("stalled", "子の出力が止まった")
+    assert len(_notices(organizer)) == 1
+    w._write_state("running", "再開した")
+    monkeypatch.setattr(signals, "now_iso", lambda: "2099-01-01T00:00:00+00:00")
+    w._write_state("stalled", "また止まった")
+    assert len(_notices(organizer)) == 2
+
+
+def test_waiting_and_a_lane_without_an_organizer_write_no_notice(tmp_path):
+    organizer = tmp_path / "org"
+    w = _organizer_wrapper(tmp_path, organizer)
+    w._write_state("waiting", "質問を待っている")
+    assert not (organizer / "notices").exists()
+    plain = _organizer_wrapper(tmp_path / "plain", None)
+    plain._write_state("stalled", "止まった")
+    assert not (tmp_path / "plain" / "notices").exists()

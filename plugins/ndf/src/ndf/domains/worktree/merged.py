@@ -18,29 +18,40 @@ PR 1 件ごとに、メインディレクトリの排他（`mainlock`）を取�
 
 片付けの前に、メインディレクトリがベースブランチにいれば、`git fetch` で `refs/remotes/<リモート名>/<ベースブランチ>` を
 更新してから `git merge --ff-only <リモート名>/<ベースブランチ>` でマージする（`git branch -d` は HEAD に含まれたブランチだけを消す）。
+読み手役に読ませた承認資料のコピー（表 ndf-files の reading-materials）は、渡した PR に限らず、閉じた PR のものを消す。渡していない PR の状態は、渡した PR を読むクエリが
+100 件に満たない残りの分で読む。読めなかった PR のコピーは残し、次のクリーンアップで確かめる（#4446）。
 最後に `git worktree prune` を打ち、worktree の消えた割り当てのテスト環境を回収する（`testenv.reclaim`）。
 `git pull` は使わない（`FETCH_HEAD` をほかのセッションの fetch と取り合い、マージが止まる。#3317）。
 """
 
 from __future__ import annotations
 
+import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Optional, Protocol
+from typing import Any, Callable, Iterable, Mapping, Optional, Protocol
 
-from ndf.adapters.git import Git
+from ndf import identity
+from ndf.adapters.git import Git, picked_marker, same_worktree
 from ndf.adapters.github import Pull
+from ndf.contracts import facts
+from ndf.core import places
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.worktree import mainlock, merged_decide, ndf_settings, outcomes, removal, repo, testenv, trash
 
 # 未コミットの変更を理由に並べるパスの上限
 LISTED = 5
+# 消してよい承認資料のコピーの名前（<gate>-<PR の番号>.md）。ほかの名前のファイルは NDF が作ったものと扱わない
+MATERIAL_COPY = re.compile(r"(?:design|release)-([0-9]+)\.md")
 
 
 class PullsReader(Protocol):
     """番号ごとの PR を読むもの（`adapters.github.GitHub` が満たす。テストは差し替える）。"""
 
-    def pulls(self, numbers: Iterable[int]) -> dict[int, Optional[Pull]]: ...
+    repo: str
+
+    def pulls(self, numbers: Iterable[int], spare: Iterable[int] = ()) -> dict[int, Optional[Pull]]: ...
 
 
 @dataclass
@@ -127,6 +138,88 @@ def _clean_branch(main: Git, main_dir: Path, branch: str, rec: Record, merge: st
         _delete_branch(main, branch, rec)
 
 
+def remove_one(main: Git, branch: str, path: Path, rec: Record, delete_from: Git) -> None:
+    """ブランチ `branch` の worktree `path` を外し（未コミットは残す・追跡外は退避・`--force` なし）、`delete_from` の HEAD を
+    基準に `git branch -d` でブランチを消す。worktree が無いときは `_delete_branch` に進むので、呼び出し側はブランチを消して
+    よいことを先に確かめる。"""
+    real = os.path.realpath(path)
+    item = next((i for i in main.worktrees() if os.path.realpath(i.path) == real and i.branch == branch), None)
+    if item is None or _remove_worktree(main, item, rec):
+        _delete_branch(delete_from, branch, rec)
+
+
+def _moved_in(main: Git, redo: Mapping[str, Any]) -> set[str]:
+    """今の作業場所のブランチへ移したと確かめられるコミット。`cherry-pick -x` が残す元のコミットの行が、移す先のブランチの
+    開始時の HEAD より後のコミットにあるものと、移すと空になった（内容が入っていた）と記録したもの。移し終えていなければ空。"""
+    plan = redo["take_in"]
+    if plan is None:
+        return set()
+    text = main.log_of(f"{plan['start_head']}..refs/heads/{redo['branch']}", "--format=%B")
+    return {c for c in plan["commits"] if picked_marker(c) in text} | set(plan["empty"])
+
+
+def _redo_refusal(main: Git, redo: Mapping[str, Any], taken_over: bool) -> Optional[str]:
+    """作り直し用の作業場所を消さない理由（消してよければ None）。`mainlock` の中で、外す直前に呼ぶ。
+
+    作業場所を後の開き直しの記録が引き継いでいないことと、この作り直しの今の作業場所へのマージが済んでいることが要る。
+    記録のパスがあれば、記録のブランチの worktree で、NDF が作ったときの識別の値（`worktree_identity`）と同じであること。
+    ブランチが残るのに worktree が無ければ、そのブランチが NDF の作ったものか（利用者が同じ名前で作り直していないか）を
+    確かめられないので消さない。移す先（元の作業場所）の worktree が今も記録のブランチを checkout していて、ブランチの独自の
+    コミットがすべて、記録のマージ済みの PR の HEAD までか、移す先のブランチに入っていること。"""
+    if not redo.get("needed") or not redo.get("created"):
+        return "NDF が作った記録が無い"
+    if taken_over:
+        return "後の開き直しがこの作業場所を引き継いで使っている"
+    if not redo["done"]:
+        return "この作り直しのコミットは、まだ今の作業場所へマージし終えていない"
+    path, branch = os.path.realpath(redo["workspace"]["path"]), redo["workspace"]["branch"]
+    trees = main.worktrees()
+    item = next((i for i in trees if os.path.realpath(i.path) == path), None)
+    if (item is None and os.path.lexists(path)) or (item is not None and item.branch != branch):
+        return f"記録のパス {path} がブランチ {branch} の worktree でない"
+    present = item is not None and os.path.lexists(path)
+    if present and not same_worktree(Path(path), redo.get("identity")):
+        return f"記録のパス {path} の worktree は、NDF が作ったものと確かめられない（外した後に作り直されたか、識別の値を読めない）"
+    if not main.has_ref(f"refs/heads/{branch}"):
+        return None if item is None else f"ブランチ {branch} が無いのに worktree {path} がある"
+    if not present:
+        return f"worktree {path} が無く、ブランチ {branch} が NDF の作ったものと確かめられない。要らなければ中身を確かめて git branch -d {branch}"
+    target, into = os.path.realpath(redo["worktree"]), redo["branch"]
+    if not any(os.path.realpath(i.path) == target and i.branch == into for i in trees):
+        return f"マージする先の作業場所 {target} がブランチ {into} を checkout していない。戻してから打ち直す"
+    kept = [m["head"] for m in redo["merged"]]
+    outside = [f"^{sha}" for sha in (redo["start"], *kept) if main.commit_or_none(sha) is not None]
+    own = main.run("rev-list", "--first-parent", f"refs/heads/{branch}", *outside, f"^refs/heads/{into}").split()
+    moved = _moved_in(main, redo)
+    left = [c for c in own if c not in moved]
+    if left:
+        return f"ブランチ {branch} に、マージも cherry-pick もしていないコミットがある（{', '.join(c[:12] for c in left[:LISTED])}）"
+    return None
+
+
+# 作り直しの記録の読み取りの結果（対象の記録, 後の記録がその作業場所を引き継いでいるか）。記録が無ければ None
+RedoRead = Optional[tuple[Mapping[str, Any], bool]]
+
+
+def remove_redo(main: Git, read: Callable[[], RedoRead], wait: bool = True) -> tuple[Record, Optional[Mapping[str, Any]]]:
+    """`read` が返す作り直しの記録の作業場所とブランチを外し、クリーンアップの記録と読んだ作り直しの記録（無ければ None で、何もしない）を返す。
+
+    NDF が作り、後の記録が引き継いでおらず、今の作業場所へのマージが済み、全コミットがマージ済みの PR か今の作業場所に入っている
+    ときだけ消す。`read` は `mainlock` の中で 1 回だけ呼び、条件を確かめてそのまま外す（待つ間に引き継がれたか作り直された
+    worktree を対象にしない）。満たさなければ何も消さず、`stopped` に理由を書く。`wait` が偽なら排他を待たず、
+    取れなければすぐに `filelock.Timeout`。"""
+    rec = Record()
+    with mainlock.held(main, None if wait else 0):
+        got = read()
+        if got is None:
+            return rec, None
+        redo, taken_over = got
+        rec.stopped = _redo_refusal(main, redo, taken_over)
+        if rec.stopped is None:
+            remove_one(main, redo["workspace"]["branch"], Path(redo["workspace"]["path"]), rec, Git(Path(redo["worktree"])))
+    return rec, redo
+
+
 def _keep_reason(main: Git, branch: str, strategy: Strategy, remote: str) -> Optional[str]:
     """ブランチを残す理由（消してよければ `None`）。"""
     keep = merged_decide.long_lived_keep(branch, strategy.base, strategy.production)
@@ -171,12 +264,40 @@ def strategy_of(main_dir: Path, snapshot: Optional[Path]) -> Strategy:
     return ndf_settings.read_snapshot(snapshot) if snapshot is not None else ndf_settings.strategy(main_dir)
 
 
+def _material_copies(repo: str) -> dict[int, list[Path]]:
+    """リポジトリ `repo` の承認資料のコピーを PR の番号ごとに返す。
+
+    保存先は表（locations の mvv-state と ndf-files の reading-materials）から引く。このパッケージは、書く側の
+    `ndf.domains.records.reading` を読めない（子の表の依存の向き）。
+    """
+    var = facts.value("locations", "mvv-state", "env")
+    base = Path(os.environ[var]) if os.environ.get(var) else identity.load().state_dir / places.relpath("mvv-state")
+    pattern = facts.value("ndf-files", "reading-materials", "path")
+    found: dict[int, list[Path]] = {}
+    for path in sorted((base / pattern.replace("<repo>", repo.replace("/", "__"))).parent.glob("*.md")):
+        named = MATERIAL_COPY.fullmatch(path.name)
+        if named:
+            found.setdefault(int(named.group(1)), []).append(path)
+    return found
+
+
+def _drop_closed_copies(copies: dict[int, list[Path]], pulls: dict[int, Optional[Pull]]) -> None:
+    """閉じた PR（マージせずに閉じたものを含む）の承認資料のコピーを消す。開いている PR と読めない番号は残す。"""
+    for number, paths in copies.items():
+        pull = pulls.get(number)
+        if pull is not None and pull.state == "closed":
+            for path in paths:
+                path.unlink(missing_ok=True)
+
+
 def after_merge(main_dir: Path, numbers: list[int], hub: PullsReader, snapshot: Optional[Path] = None) -> Record:
     """マージの後のクリーンアップを行い、記録を返す。"""
     main = Git(main_dir)
     ndf_settings.load(main_dir)  # 旧いキーの残る worktree の設定では片付けない
     strategy = strategy_of(main_dir, snapshot)
-    pulls = hub.pulls(numbers)
+    copies = _material_copies(hub.repo)
+    pulls = hub.pulls(numbers, spare=copies)
+    _drop_closed_copies(copies, pulls)
     rec = Record()
     base = strategy.base
     remote = main.remote()  # エントリポイントで 1 回だけ求める（PR ごとに `git worktree list` を打たない）

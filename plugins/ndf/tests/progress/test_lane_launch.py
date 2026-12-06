@@ -53,6 +53,8 @@ def test_start_commands_create_the_sprint_under_the_lane_then_start_the_row():
     ]
     assert start["argv"][1:] == ["lanes", "row", "start", "p6", "a", "r2", "--sprint"] and start["ask"] == ["sprint"]
     assert going == {"argv": [launch.result.ENTRY, "progress", "next"], "ask": ["sprint"]}
+    new, *_ = launch.start_commands("p6", "a", "lane-id", _row(["--mode", "fast"]))
+    assert new["argv"].count("--mode") == 1 and new["argv"][-2:] == ["--mode", "fast"]
 
 
 def test_the_start_prompt_sets_the_goal_and_goes_on_past_starting_the_row():
@@ -69,11 +71,6 @@ def test_the_start_prompt_sets_the_goal_and_goes_on_past_starting_the_row():
     text = launch.start_prompt("p6", "lr", "lane-id", loop)
     assert text.startswith("/goal /ndf:development-workflow --loop lr -- ") and unattended.is_target(text)
     assert json.loads(text[text.index("[") :])[-1]["argv"][1:] == ["loop", "get", "lr"]
-
-
-def test_start_commands_keep_the_mode_given_by_the_row():
-    new, *_ = launch.start_commands("p6", "a", "lane-id", _row(["--mode", "fast"]))
-    assert new["argv"].count("--mode") == 1 and new["argv"][-2:] == ["--mode", "fast"]
 
 
 def test_sprint_names_of_two_plans_with_the_same_lane_do_not_collide():
@@ -119,13 +116,10 @@ def test_the_wrapper_name_differs_by_repo_and_by_the_plan_lane_boundary():
     assert signals.NAME_RE.match(launch.wrapper_name("o/r", "p" * 60, "l" * 60))
 
 
-def test_cancel_commands_cancel_the_running_sprint_then_end_the_lane_row():
+def test_cancel_and_resume_commands_of_a_sprint_row():
     cancel, end = launch.cancel_commands("s1")
     assert cancel["argv"][1:4] == ["progress", "cancel", "s1"]
     assert end["argv"][1:] == ["lanes", "row", "end", "s1", "--outcome", "cancelled"]
-
-
-def test_resume_commands_mark_the_next_then_run_next_on_the_sprint():
     mark, nxt = launch.resume_commands("s1")
     assert mark["argv"][1:] == ["lanes", "row", "resumed", "s1"]
     assert nxt["argv"][1:] == ["progress", "next", "s1"]
@@ -177,6 +171,8 @@ def test_replace_asks_the_hub_to_replace_and_continue_on_the_seat(tmp_path, monk
     """行を始める起動は `--replace --seat`、続きの起動は同じ席に `--seated` を足す（#3989 の決定 7）。"""
     run, calls = _fake_run(stdout=json.dumps({"tool": "relay", "status": "ok", "summary": "起動した"}) + "\n")
     monkeypatch.setattr(launch, "_run", lambda argv, _: run(argv))
+    # 導入先の選択（`claude plugin list` の子プロセス）は引数の検査に要らないので差し替える
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: tmp_path / "ndf")
     assert launch.replace("o/r", "p6", "a", tmp_path, "入力", seat)["ok"]
     argv = calls[0]
     at = argv.index("--name") + 2
@@ -365,6 +361,13 @@ def test_wrappers_reads_the_relay_list_as_it_is_now(kwargs, got):
     run, calls = _fake_run(**kwargs)
     assert launch.wrappers(run) == got
     assert calls[0][1:] == ["relay", "ls"]
+
+
+def test_4044_wrappers_by_name_indexes_the_listed_wrappers_by_name():
+    """`ndf relay ls` の items を名前で引ける形にする。name の無い要素は飛ばし、配列でなければ None。"""
+    assert launch.wrappers_by_name([_LISTED, {"x": 1}, "s"]) == {"w": _LISTED}
+    assert launch.wrappers_by_name([]) == {}
+    assert launch.wrappers_by_name({"name": "w"}) is None and launch.wrappers_by_name(None) is None
 
 
 def test_wrappers_asks_for_the_activity_only_when_told():
@@ -575,3 +578,49 @@ def test_3909_stop_still_uses_entry(tmp_path, monkeypatch):
     seen = []
     launch.stop("o/r", "p6", "a", run=_ok_run(seen))
     assert seen[0][0] == str(own / "bin" / "ndf")
+
+
+# --- #4575: 席が無い断りのパースと、選んだ導入先の使い回し（決定 6） ---------------------------------------------------
+
+
+def _refused(item):
+    return json.dumps({"tool": "relay", "status": "stopped", "summary": "断った", "cause": {"kind": "refused"}, "items": [item]})
+
+
+def test_4575_read_spawn_tells_no_seat_apart_from_the_cap():
+    assert launch.read_spawn(_refused({"refusal": "no-seat", "name": "w"}), "", 1) == {"ok": False, "no_seat": True, "detail": "断った"}
+    capped = launch.read_spawn(_refused({"refusal": "max-named", "running": 2, "cap": 2}), "", 1)
+    assert "waiting" in capped and "no_seat" not in capped
+    plain = json.dumps({"tool": "relay", "status": "stopped", "summary": "席が違う", "items": []})
+    assert launch.read_spawn(plain, "", 1) == {"ok": False, "detail": "席が違う"}
+    assert launch.read_spawn("", "壊れた", 1) == {"ok": False, "detail": "壊れた"}
+
+
+def test_4575_replace_launches_with_the_given_entry_without_choosing_again(tmp_path, monkeypatch):
+    run, calls = _fake_run(stdout=json.dumps({"tool": "relay", "status": "ok", "summary": "起動した"}) + "\n")
+    monkeypatch.setattr(launch, "_run", lambda argv, _: run(argv))
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: pytest.fail("導入先を選び直した"))
+    chosen = tmp_path / "bin" / "ndf"
+    assert launch.replace("o/r", "p6", "a", tmp_path, "入力", launch.Seat("s", entry=chosen))["ok"]
+    assert calls[0][0] == str(chosen)
+
+
+def test_4575_takeover_comes_first_in_the_inputs_of_a_loop_row():
+    """#4575 の決定 8: 開発ループの起動し直しは引き継ぎを並びの先頭に置く。回答の後は引き継ぎ・row resumed・loop get の順。"""
+    took = launch.takeover_command("s1", "lr")
+    assert took["argv"][1:] == ["loop", "start", "lr", "--row", "s1", "--takeover"] and took["ask"] == ["session"]
+    assert [c["argv"][1:3] for c in launch.resume_commands("s1", "lr", takeover=True)] == [
+        ["loop", "start"],
+        ["lanes", "row"],
+        ["loop", "get"],
+    ]
+    text = launch.goal_prompt("p6", "lr", "s1", "lr", takeover=True)
+    assert text.startswith("/goal /ndf:development-workflow --loop lr -- ")
+    assert json.loads(text[text.index("[") :]) == [took, {"argv": [launch.result.ENTRY, "loop", "get", "lr"]}]
+
+
+def test_4575_takeover_is_not_added_to_a_sprint_row_or_without_the_flag():
+    """スプリントの作業は引き継ぎを持たない。`takeover` が偽なら開発ループの並びも今と同じ。"""
+    assert launch.resume_commands("s1", takeover=True) == launch.resume_commands("s1")
+    assert launch.goal_prompt("p6", "a", "s1", takeover=True) == launch.goal_prompt("p6", "a", "s1")
+    assert launch.resume_commands("s1", "lr") == launch.resume_commands("s1", "lr", takeover=False)

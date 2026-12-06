@@ -1,5 +1,5 @@
 {
-  "summary": "設定のキーの改名表（#3613・#3672 の決定 3）。列は id・file（ndf-files の ID）・old・new_file・new（JSON Pointer）・values（旧い値 → 新しい値。無ければ値を変えない）・transform（値の形を変えて移す行）。new が null の行は移した後に消す旧いキー（remove の行）。new_file が project で new が /branch_strategy の下の行と remove の行は、解析の branch-strategy migrate と旧い設定の検査だけが読む（決定 10）。残りの行（同じファイルの中でキーの名前と値を改める行）は ndf settings migrate と設定を読む側の止める検査が読み、親のキーの行を子のキーの行より先に置き、子の行の old は親を改めた後の位置で書く。SSOT は plugins/ndf/contracts/data/ndf-settings-renames.json、10 系の scripts/data/ndf-settings-renames.json はコピー（scripts/check-ndf-contracts.py が 1 バイトの違いも落とす）",
+  "summary": "設定のキーの改名表（#3613・#3672 の決定 3）。列は id・file（ndf-files の ID）・old・new_file・new（JSON Pointer）・values（旧い値 → 新しい値。無ければ値を変えない）・transform（値の形を変えて移す行）。new が null の行は消す旧いキーで、new_file を持つ行（値は null）は移した後に消す行（remove の行）、キー new_file を持たない行は同じファイルの中でその場で消す行（#4882）。when（JSON Pointer → 値）を持つ行は、全部の値が一致する中身だけを消す。new_file が project で new が /branch_strategy の下の行と remove の行は、解析の branch-strategy migrate と旧い設定の検査だけが読む（決定 10）。残りの行（同じファイルの中でキーの名前と値を改める行と、その場で消す行）は ndf settings migrate と設定を読む側の止める検査が読み、親のキーの行を子のキーの行より先に置き、子の行の old は親を改めた後の位置で書く。SSOT は plugins/ndf/contracts/data/ndf-settings-renames.json、10 系の scripts/data/ndf-settings-renames.json はコピー（scripts/check-ndf-contracts.py が 1 バイトの違いも落とす）",
   "rows": [
     {
       "id": "worktree-base-branch",
@@ -207,6 +207,37 @@
       "new_file": "mvv",
       "new": "/versions/*/validation/checked_at",
       "issue": 3613
+    },
+    {
+      "id": "release-changelog",
+      "file": "release",
+      "old": "/changelog",
+      "new": null,
+      "issue": 4882
+    },
+    {
+      "id": "project-changelog-heading",
+      "file": "project",
+      "old": "/branch_strategy/release/changelog_heading",
+      "new": null,
+      "issue": 4882
+    },
+    {
+      "id": "review-limits-rounds",
+      "file": "review",
+      "old": "/limits/rounds",
+      "new": null,
+      "issue": 5120
+    },
+    {
+      "id": "instructions-released-changelog",
+      "file": "instructions",
+      "old": "/released",
+      "new": null,
+      "when": {
+        "/released/source": "changelog"
+      },
+      "issue": 4882
     }
   ]
 }

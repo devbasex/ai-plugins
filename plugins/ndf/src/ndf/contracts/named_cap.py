@@ -19,8 +19,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple, Optional, Union
 
-from ndf import contracts
-from ndf.contracts import facts, limits
+from ndf import contracts, place_paths
+from ndf.contracts import limits
 
 # 上限の設定の名前とキー（`ndf.progress.lane.machine.CAP_POLICY` はこれを指す）
 POLICY = ("relay.max-named", "count")
@@ -30,6 +30,9 @@ CAP_FILE_VERSION = 1
 MACHINE, FROM_ENV, FROM_LIMITS = "machine", "env", "limits"
 # リレーハブが本数の上限で断った結果の items の項目の値（耐久ワークフローの起動の手がこれを待ちとして読む。#3989 の決定 7）
 REFUSAL = "max-named"
+# リレーハブが、登録簿に行が無いか席が空の続きの起動（`--seated`）を断った結果の items の項目の値。頼む側は起動の許可を通して
+# `--seated` を外して打ち直す（#4575 の決定 6）
+NO_SEAT = "no-seat"
 _DIGITS = re.compile(r"^[1-9][0-9]*$")
 
 
@@ -46,7 +49,7 @@ class Cap(NamedTuple):
 
 def path(state_dir: Path) -> Path:
     """マシンの設定のパス（リレーハブの保存先の中）。"""
-    return state_dir / facts.value("locations", "relay-hub", "path") / FILE
+    return state_dir / place_paths.rel("relay-hub") / FILE
 
 
 def parse(raw: object, where: str) -> int:

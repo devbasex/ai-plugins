@@ -27,14 +27,16 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import time
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import process_group
+from ndf import contracts, process_group
 from ndf.adapters import git, run_log
 from ndf.contracts import exit_codes, limits, result
 from ndf.contracts.exit_codes import GATE, OK, STATUSES, STOPPED
@@ -46,6 +48,12 @@ STEPS_DIR = "steps"
 PID_SUFFIX = ".pid.json"
 LOG_SUFFIX = ".log"
 RUN_STEP_LIMIT = "supervise.run-step"
+# マージの結果の語（`ndf ci merge` の `metrics.merge`）。プランの結果の `metrics.merge` に引き継ぐ（#4304 の Task 7）
+MERGE_VALUES = contracts.schema_enum(contracts.schema_path("io/plan.result"), "/properties/metrics/properties/merge")
+# マージ済みを表す語（`ndf ci merge` がマージした・マージ済みだった）。済んだかの確かめで飛ばしたマージは `already` にする
+MERGED, ALREADY = "merged", "already"
+# マージを打つステップのコマンドの先頭
+MERGE_COMMAND = tuple(result.command("ci", "merge")["argv"])
 
 
 class StepRefused(Exception):
@@ -54,11 +62,15 @@ class StepRefused(Exception):
 
 @dataclass(frozen=True)
 class StepContext:
-    """ステップを打つ文脈。`values` は差し込みの値（`state_dir` など）。"""
+    """ステップを打つ文脈。`values` は差し込みの値（`state_dir` など）、`env` は子の環境に重ねる値（#1959 の「子へ渡す環境変数」）。
+
+    `env` の値が None の名前は、親から継いだ値を子の環境から外す（#2944）。
+    """
 
     plan: Plan
     state_dir: Path
     values: dict[str, str]
+    env: Mapping[str, Optional[str]] = field(default_factory=dict)
 
 
 def usable_worktree(path: Optional[str]) -> bool:
@@ -97,6 +109,27 @@ def ensure_previous_stopped(state_dir: Path, step_id: str) -> Optional[int]:
     return record["pid"]
 
 
+def running_steps(state_dir: Path) -> dict[str, float]:
+    """子のプロセスの記録（`steps/<ステップ>.pid.json`）が残り、その子が動いているステップと、子を起動した時刻（epoch 秒）。
+
+    記録は子が終わると消えるが、プランが中断されると残る。このホストの記録は子のプロセスの組が残るときだけ数える（#5230）。
+    別のホストの記録は確かめられないので数える。読めない記録は数えない。"""
+    found = {path.name.removesuffix(PID_SUFFIX): _live_start(path) for path in sorted((state_dir / STEPS_DIR).glob(f"*{PID_SUFFIX}"))}
+    return {step: at for step, at in found.items() if at is not None}
+
+
+def _live_start(path: Path) -> Optional[float]:
+    """子のプロセスの記録の起動の時刻。消えかけ・書きかけで読めないか、このホストの子が終わっていれば None。"""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        started, pid, host = record.get("started"), record.get("pid"), record.get("host")
+    except (OSError, ValueError, AttributeError):  # noqa: NDF401 ファイル: 消えかけ・書きかけの記録は数えない
+        return None
+    if host == socket.gethostname() and isinstance(pid, int) and not process_group.group_alive(pid):
+        return None
+    return float(started) if isinstance(started, (int, float)) else None
+
+
 def _write_pid(state_dir: Path, step_id: str, pid: int) -> Path:
     path = _pid_path(state_dir, step_id)
     write_json(path, {"pid": pid, "host": socket.gethostname(), "started": time.time()})
@@ -122,12 +155,6 @@ def last_json(stdout: str) -> Optional[dict[str, Any]]:
     return found if known else None
 
 
-def _prs(found: dict[str, Any]) -> list[int]:
-    """結果 JSON の items の PR の番号（`{"kind": "pr", "number": <整数>}`）。"""
-    items = found.get("items") if isinstance(found.get("items"), list) else []
-    return [i["number"] for i in items if isinstance(i, dict) and i.get("kind") == "pr" and type(i.get("number")) is int]
-
-
 def _plain(status: str, kind: Optional[str], summary: str, code: Optional[int]) -> dict[str, Any]:
     """結果 JSON を持たないステップの結果。"""
     return {
@@ -140,11 +167,16 @@ def _plain(status: str, kind: Optional[str], summary: str, code: Optional[int]) 
         "prs": [],
         "outputs": None,
         "gaps": None,
+        result.MISSING_OUTPUTS: None,
+        "merge": None,
     }
 
 
 def outcome_of(step: Step, code: int, stdout: str) -> dict[str, Any]:
-    """終了コードと標準出力からステップの結果を作る（`status`・`kind`・`retry_after`・`routes`・`summary`・`code`・`prs`・`outputs`・`gaps`）。"""
+    """終了コードと標準出力からステップの結果を作る（`status`・`kind`・`retry_after`・`routes`・`summary`・`code`・`prs`・`outputs`・`gaps`）。
+
+    結果 JSON を持つステップの結果は、承認の提示の欄と起動の値（`launch`）も持つ。
+    """
     found = last_json(stdout)
     if found is None:
         if code == exit_codes.code_of("ok"):
@@ -161,10 +193,57 @@ def outcome_of(step: Step, code: int, stdout: str) -> dict[str, Any]:
         "routes": found.get("routes") if found["status"] == GATE else None,
         "summary": str(found.get("summary")),
         "code": code,
-        "prs": _prs(found),
+        "prs": result.pr_numbers(found),
         "outputs": outputs if isinstance(outputs, dict) and outputs else None,
         "gaps": gaps if found["status"] == STOPPED and isinstance(gaps, list) and gaps else None,
+        result.MISSING_OUTPUTS: _missing_outputs(found),
+        "presented_id": _presented_id(found),
+        "presentation_path": _presentation_path(found),
+        "production": _gate_reaches_production(found),
+        "launch": _launch_values(found),
+        "merge": _merge_value(found),
     }
+
+
+def _merge_value(found: dict[str, Any]) -> Optional[str]:
+    """`ndf ci merge` の結果のマージの語（`metrics.merge`。#4304 の Task 7）。無いか知らない語なら None。"""
+    metrics = found.get("metrics")
+    got = metrics.get("merge") if isinstance(metrics, dict) else None
+    return got if got in MERGE_VALUES else None
+
+
+def _launch_values(found: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """worker の結果の起動の値と割り付け ID（`metrics.launch`。#2944）。無いか形が違えば None。"""
+    metrics = found.get("metrics")
+    got = metrics.get("launch") if isinstance(metrics, dict) else None
+    return got if isinstance(got, dict) and got else None
+
+
+def _missing_outputs(found: dict[str, Any]) -> Optional[list[str]]:
+    """判断を求めた結果が確かめを通さなかった必須の出力の名前（`metrics.missing_outputs`。#4513）。名前の並びでなければ None。"""
+    metrics = found.get("metrics")
+    got = metrics.get(result.MISSING_OUTPUTS) if isinstance(metrics, dict) else None
+    return list(got) if isinstance(got, list) and got and all(isinstance(n, str) for n in got) else None
+
+
+def _presented_id(found: dict[str, Any]) -> Optional[str]:
+    """承認待ちの結果の提示の識別子（`metrics.presented_id`。`ndf ci merge`・`ndf ci ask` が出す。#4409）。無ければ None。"""
+    metrics = found.get("metrics")
+    got = metrics.get("presented_id") if isinstance(metrics, dict) else None
+    return got if found["status"] == GATE and isinstance(got, str) and got else None
+
+
+def _presentation_path(found: dict[str, Any]) -> Optional[str]:
+    """承認待ちの結果の承認資料のパス（`presentation_path`）。無ければ None。"""
+    got = found.get("presentation_path")
+    return got if found["status"] == GATE and isinstance(got, str) and got else None
+
+
+def _gate_reaches_production(found: dict[str, Any]) -> Optional[bool]:
+    """承認待ちの結果の「この承認でマージが本番へ反映され得るか」（`metrics.production`）。無ければ None。"""
+    metrics = found.get("metrics")
+    got = metrics.get("production") if isinstance(metrics, dict) else None
+    return got if found["status"] == GATE and isinstance(got, bool) else None
 
 
 def _probe(ctx: StepContext, step: Step, timeout: float) -> Optional[dict[str, Any]]:
@@ -176,7 +255,9 @@ def _probe(ctx: StepContext, step: Step, timeout: float) -> Optional[dict[str, A
         return _stopped("precondition", f"ステップ {step.id} の probe を打てない: {exc}")
     found = outcome_of(step, done.returncode, done.stdout)
     if found["status"] == OK:
-        return {**found, "summary": f"済んでいた（{step.id} の probe）"}
+        # マージのステップを確かめで飛ばしたときは、マージ済みを確かめたのでマージの語を `already` にする（#4304 の Task 7）
+        merge = ALREADY if tuple(step.run[: len(MERGE_COMMAND)]) == MERGE_COMMAND else found["merge"]
+        return {**found, "summary": f"済んでいた（{step.id} の probe）", "merge": merge}
     not_yet = found["code"] == exit_codes.code_of("failed") and last_json(done.stdout) is None
     if found["kind"] == "not_applicable" or not_yet:
         return None
@@ -196,8 +277,9 @@ def _log_path(ctx: StepContext, step: Step) -> Path:
 def _launch(ctx: StepContext, step: Step) -> subprocess.Popen:
     args = assemble_decide.fill(step.run, ctx.values)
     _log_path(ctx, step).parent.mkdir(parents=True, exist_ok=True)
+    env = {k: v for k, v in {**os.environ, **ctx.env}.items() if v is not None} if ctx.env else None
     return subprocess.Popen(
-        args, cwd=workdir(ctx.plan, step), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
+        args, cwd=workdir(ctx.plan, step), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
     )
 
 

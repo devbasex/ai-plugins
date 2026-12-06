@@ -160,7 +160,7 @@ graph LR
 | I7 | 組み直しの規約 | 目安を超えた項目を直すために、手順 4 の後に手順 3 へ戻らない。I4・I5 の破れを直す戻り（手順 2 から）は先に効き、戻った後は手順 2〜4 を通し直す | 目安を超えた項目は理由と採らなかった直し方を残して終える |
 | I8 | 組み直しの規約 | 参照を 1 つ足しても、ほかの参照と `SKILL.md` の手順を変えない | `SKILL.md` に形式・目的の一覧を持たせない |
 | I9 | 組み直しの規約 | どの文書でも、キーワードごとに語・突き合わせた相手・判定が残る。確かめられなかった語も残る | 報告に「キーワードの確認: 無し」と書かず、欠けとして出す |
-| I10 | 組み直しの規約 | 組み直した文書について、読み手役の確認の結果（文書・立場・読んだコミット・回・合格か 2 回目にも残ったか）が報告に残る。読み手役を起動できなかったときは、その理由が残る | 「読み手役が確認した」と書かず、読ませていないことを報告に書く |
+| I10 | 組み直しの規約 | 組み直した文書について、読み手役の確認の結果（文書・立場・読んだコミット・回・合格か 2 回目にも残ったか）が報告に残る。読み手役を起動できなかったときは、読ませずに先へ進まず、理由を報告に残して止める | 自分で読み直して代えない |
 | I11 | 組み直しの規約 | 議論用の文書を組み直した後、提案が最初の章に「方針」として置かれない | 論点の章を最初へ戻す |
 
 **手順 3 の中の順（共通ルール → 他の Skill の規約 → `document-style` のセルフチェック → キーワード → 読み手役）は、
@@ -188,7 +188,7 @@ I7 を成り立たせるためにある。** 規則の点検を測り直しの�
 | 目的に要る章が欠けている・読み手役が前提や根拠の不足を返した | 書き足さず、「足すべき内容」として報告に控える（I4） |
 | 規約どうしが食い違う | 他の Skill の節を正本として従い、食い違いを `out-of-scope` で Issue にする。目的別ガイドが「行わない」とした事柄は例外で、先に効かせる |
 | 公式の出所が見つからない語 | 「確かめられなかった」と残し、語を変えない |
-| 読み手役を起動できない | 理由を報告に残し、書いた担当が読み手の立場で読み直す。「読み手役が確認した」とは書かず、記録も作らない（I10） |
+| 読み手役を起動できない | 理由を報告に残して止める。従来は書いた担当が読み直して進んでいた（[ndf-reading-check-before-approval-gate.md](ndf-reading-check-before-approval-gate.md)）（I10） |
 
 ## 運用
 
@@ -202,14 +202,13 @@ I7 を成り立たせるためにある。** 規則の点検を測り直しの�
 
 ## テスト観点
 
-`.md` の文言を照合するテストは書かない（`AGENTS.md`）。参照のつながりは既存の検査、手順の効き目は試行で見る。
+`.md` の文言を照合するテストは書かない（`AGENTS.md`）。参照のつながりはレビュー、手順の効き目は試行で見る。
 工程名とデプロイの基準は
 [test_document_rebuild_stage.py](https://github.com/devbasex/ai-plugins/blob/30f9608fda36c712afac43fc3893ac6c038a0145/plugins/ndf/skills/development-workflow/tests/test_document_rebuild_stage.py) とデプロイのテストが見る。
 
-- 共通ルール・文書系 Skill の表・形式別ガイドが指す節が実在すること（`scripts/check-markdown-links.py`・`scripts/check-cross-skill-refs.py`）。見出しを変えると落ちること（I1）
-- `layout-slide.md` と `format-slide.md` から `form-slide.md` の「ページの文言を書く」へのリンクが通ること（I1）
+- 人が見る観点: 共通ルール・文書系 Skill の表・形式別ガイドが指す節が実在し、`layout-slide.md` と `format-slide.md` が `form-slide.md` の「ページの文言を書く」を指していること（I1）
 - `document-drafting`・`document-sources`・`document-systems`・`document-style` の frontmatter に `user-invocable: false` があり、`python3 scripts/check-skill-frontmatter.py` が 0 で終わること。`SKILL.md` が 500 行・本文の上限・`description` の上限に収まること
-- 古い名前（`document-restructuring`・`markdown-writing`）を指す参照が、確定仕様・過去の記録・`CHANGELOG.md` の外に無いこと。`claude plugin validate .` と全体テストが通ること
+- 古い名前（`document-restructuring`・`markdown-writing`）を指す参照が、確定仕様・過去の記録の外に無いこと。`claude plugin validate .` と全体テストが通ること
 - `plugins/ndf/manifests/*-skills.txt` の差分が、改名した Skill の行の他に無いこと
 - 設計文書の題の決まりに「今の問題 → 直した後」の形が残らないこと（`design-writing.md`・`approval-request.md`）
 - 人が見る観点: 形式と目的の違う文書（議論用の文書・スライド・確定事項を伝える文書）で、前後の値の表・固定の章と出典の節が残ったか・キーワードの表・読み手役の結果が報告に出ること（I5・I9・I10）

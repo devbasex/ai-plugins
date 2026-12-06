@@ -24,8 +24,24 @@
       "stage": "ドキュメントレビュー",
       "phase": "design",
       "inputs": [
+        "issues",
         "worktree",
-        "branch"
+        "branch",
+        "mode"
+      ],
+      "optional_inputs": [
+        "pace",
+        "mvv_ref",
+        "mvv_gate",
+        "design_pr",
+        "plan_omitted",
+        "reviewed",
+        "design_units"
+      ],
+      "outputs": [
+        "mvv_gate",
+        "reviewed",
+        "design_units"
       ]
     }
   },
@@ -39,7 +55,10 @@
         "metadata": {
           "ndf": {
             "kind": "work",
-            "range": "none"
+            "range": "none",
+            "modes": [
+              "documentation"
+            ]
           }
         },
         "output": {
@@ -55,13 +74,16 @@
       "docs-review": {
         "call": "ndf.plan",
         "with": {
-          "plan": "cross-review"
+          "plan": "document-review"
         },
         "metadata": {
           "ndf": {
             "kind": "review",
             "range": "sprint_diff",
-            "subject": "docs"
+            "subject": "docs",
+            "modes": [
+              "documentation"
+            ]
           }
         },
         "output": {
@@ -82,7 +104,242 @@
         "metadata": {
           "ndf": {
             "kind": "merge",
-            "range": "none"
+            "range": "none",
+            "modes": [
+              "documentation"
+            ]
+          }
+        },
+        "output": {
+          "schema": {
+            "resource": {
+              "endpoint": "file:///workflow/stage-io.schema.json#/$defs/report"
+            }
+          }
+        }
+      }
+    },
+    {
+      "design-pr-review": {
+        "call": "ndf.plan",
+        "with": {
+          "plan": "design-pr-review"
+        },
+        "metadata": {
+          "ndf": {
+            "kind": "review",
+            "range": "sprint_diff",
+            "subject": "docs",
+            "modes": [
+              "standard",
+              "legacy-refactor"
+            ]
+          }
+        },
+        "output": {
+          "schema": {
+            "resource": {
+              "endpoint": "file:///workflow/stage-io.schema.json#/$defs/report"
+            }
+          }
+        }
+      }
+    },
+    {
+      "units-check": {
+        "call": "ndf.script",
+        "with": {
+          "argv": [
+            "ndf",
+            "plan",
+            "units",
+            "check",
+            "--design-gate"
+          ]
+        },
+        "metadata": {
+          "ndf": {
+            "kind": "record",
+            "range": "none",
+            "modes": [
+              "standard",
+              "legacy-refactor"
+            ]
+          }
+        },
+        "output": {
+          "schema": {
+            "resource": {
+              "endpoint": "file:///workflow/stage-io.schema.json#/$defs/report"
+            }
+          }
+        }
+      }
+    },
+    {
+      "docs-ci": {
+        "call": "ndf.plan",
+        "with": {
+          "plan": "docs-ci"
+        },
+        "metadata": {
+          "ndf": {
+            "kind": "work",
+            "range": "none",
+            "modes": [
+              "standard",
+              "legacy-refactor"
+            ]
+          }
+        },
+        "output": {
+          "schema": {
+            "resource": {
+              "endpoint": "file:///workflow/stage-io.schema.json#/$defs/report"
+            }
+          }
+        }
+      }
+    },
+    {
+      "design-mvv": {
+        "call": "ndf.script",
+        "with": {
+          "argv": [
+            "ndf",
+            "records",
+            "mvv",
+            "gate",
+            "--gate",
+            "design"
+          ]
+        },
+        "metadata": {
+          "ndf": {
+            "kind": "record",
+            "range": "none",
+            "modes": [
+              "standard",
+              "legacy-refactor"
+            ]
+          }
+        },
+        "output": {
+          "schema": {
+            "resource": {
+              "endpoint": "file:///workflow/stage-io.schema.json#/$defs/report"
+            }
+          }
+        }
+      }
+    },
+    {
+      "design-reading": {
+        "call": "ndf.script",
+        "with": {
+          "argv": [
+            "ndf",
+            "document-rebuild",
+            "gate",
+            "--gate",
+            "design"
+          ]
+        },
+        "metadata": {
+          "ndf": {
+            "kind": "reading",
+            "range": "none",
+            "gate": "design",
+            "modes": [
+              "standard",
+              "legacy-refactor"
+            ]
+          }
+        },
+        "output": {
+          "schema": {
+            "resource": {
+              "endpoint": "file:///workflow/stage-io.schema.json#/$defs/report"
+            }
+          }
+        }
+      }
+    },
+    {
+      "design-gate": {
+        "listen": {
+          "to": {
+            "one": {
+              "with": {
+                "type": "answered"
+              }
+            }
+          }
+        },
+        "metadata": {
+          "ndf": {
+            "kind": "gate",
+            "range": "none",
+            "gate": "design",
+            "modes": [
+              "standard",
+              "legacy-refactor"
+            ]
+          }
+        },
+        "output": {
+          "schema": {
+            "resource": {
+              "endpoint": "file:///workflow/stage-io.schema.json#/$defs/gate-answer"
+            }
+          }
+        }
+      }
+    },
+    {
+      "design-merge-approved": {
+        "call": "ndf.plan",
+        "with": {
+          "plan": "design-merge-approved"
+        },
+        "metadata": {
+          "ndf": {
+            "kind": "merge",
+            "range": "none",
+            "modes": [
+              "standard",
+              "legacy-refactor"
+            ]
+          }
+        },
+        "output": {
+          "schema": {
+            "resource": {
+              "endpoint": "file:///workflow/stage-io.schema.json#/$defs/report"
+            }
+          }
+        }
+      }
+    },
+    {
+      "design-sync": {
+        "call": "ndf.script",
+        "with": {
+          "argv": [
+            "ndf",
+            "progress",
+            "units",
+            "sync"
+          ]
+        },
+        "metadata": {
+          "ndf": {
+            "kind": "record",
+            "range": "none",
+            "modes": [
+              "standard",
+              "legacy-refactor"
+            ]
           }
         },
         "output": {

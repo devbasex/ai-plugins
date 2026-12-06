@@ -16,40 +16,89 @@ from typing import Any
 from ndf.adapters import ci
 from ndf.adapters.github import MERGE_QUEUE_PENDING, Authored, GitHubError, MergeOutcome, Pull
 from ndf.core.branch_strategy import Strategy
-from ndf.domains.release import approval_decide, land, trail
+from ndf.core import merge_approval, release_approval
+from ndf.domains.release import approval_decide, land, notes_decide, trail
 from ndf.domains.release import cli as release_cli
 
 from ._fakes import HEAD, OTHER, FakeHub, pull, section, strategy
 
+import merge_hub
+
+
+MAT = trail.material_digest("資料")
+
 
 def _trail(answer: str, sha: str, author: str = "octocat") -> Authored:
-    return Authored(author, "OWNER", approval_decide.render_trail(answer, sha, trail.USER_BY))
+    return Authored(author, "OWNER", approval_decide.render_trail(answer, sha, trail.USER_BY, MAT))
 
 
-def test_judge_uses_latest_trusted_answer_on_head() -> None:
-    comments = [
-        ("octocat", approval_decide.render_trail("approved", HEAD, "x"), True),
-        ("octocat", approval_decide.render_trail("rejected", HEAD, "x"), True),
-        ("mallory", approval_decide.render_trail("approved", HEAD, "x"), False),
-        ("octocat", approval_decide.render_request("資料", HEAD), True),
-    ]
-    got = approval_decide.judge(approval_decide.trails(comments), HEAD)
-    assert got.state == approval_decide.REJECTED and got.trail is not None and got.trail.order == 1
+def _asked(answer: str, sha: str, author: str = "octocat") -> list[Authored]:
+    """利用者が提示された資料（`MAT`）へ回答した証跡（提示と回答の 2 件。#4446）。"""
+    return [Authored(author, "OWNER", approval_decide.render_request("資料", sha, MAT)), _trail(answer, sha, author)]
+
+
+def test_judge_counts_user_answers_to_the_latest_material_and_mvv_answers_by_head() -> None:
+    # #4446: 利用者の回答は今の HEAD への最新の提示と同じ資料への、その提示より後の回答だけを数える。MVV 判定の回答は head だけで
+    # 数え、その後に提示があれば、その提示への利用者の回答で判定する。信用しない書き手の証跡と提示は数えない
+    other = trail.material_digest("別の資料")
+    shown = ("octocat", approval_decide.render_request("資料", HEAD, MAT), True)
+    mvv = ("octocat", approval_decide.render_trail("approved", HEAD, trail.MVV_BY), True)
+
+    def user(answer: str, material: str | None = MAT, author: str = "octocat", trusted: bool = True) -> tuple[str, str, bool]:
+        return (author, approval_decide.render_trail(answer, HEAD, trail.USER_BY, material), trusted)
+
+    def judged(comments: list[tuple[str, str, bool]]) -> approval_decide.Judgment:
+        return approval_decide.judge(approval_decide.trails(comments), approval_decide.presentations(comments), approval_decide.Now(HEAD))
+
+    got = judged([shown, user("approved"), user("rejected"), user("approved", author="mallory", trusted=False)])
+    assert got.state == approval_decide.REJECTED and got.trail is not None and got.trail.order == 2
+    assert judged([shown, user("approved")]).approved
+    # 前の資料への回答と、資料のハッシュの無いこの変更の前の形式の回答では承認にしない
+    assert judged([shown, user("approved", other)]).state == approval_decide.STALE
+    assert judged([shown, user("approved", None)]).state == approval_decide.STALE
+    # 資料を差し替えて提示し直すと、前の資料への回答では進まない
+    assert (
+        judged([shown, user("approved"), ("octocat", approval_decide.render_request("別", HEAD, other), True)]).state
+        == approval_decide.STALE
+    )
+    assert (
+        judged([mvv]).approved and judged([mvv, shown]).state == approval_decide.STALE and judged([mvv, shown, user("approved")]).approved
+    )
+    # 旧いバージョンの提示と回答は資料の SHA-256 の行を持たない。SHA-256 を持つ提示が足されるまで数える
+    old_shown = ("octocat", f"{approval_decide.REQUEST_MARK}\n{approval_decide.HEAD_LINE} `{HEAD}`\n", True)
+    assert judged([old_shown, user("approved", None)]).approved
+    assert judged([old_shown, user("approved", None), shown]).state == approval_decide.STALE
+    # SHA-256 を持つ提示が一度でもあれば、後から行の無い提示が最新になっても旧い回答は数えない
+    assert judged([old_shown, user("approved", None), shown, old_shown]).state == approval_decide.STALE
 
 
 def test_judge_reports_stale_and_missing() -> None:
-    stale = approval_decide.judge(approval_decide.trails([("octocat", approval_decide.render_trail("approved", OTHER, "x"), True)]), HEAD)
+    found = approval_decide.trails([("octocat", approval_decide.render_trail("approved", OTHER, trail.MVV_BY), True)])
+    stale = approval_decide.judge(found, [], approval_decide.Now(HEAD))
     assert stale.state == approval_decide.STALE and not stale.approved
-    assert approval_decide.judge([], HEAD).state == approval_decide.MISSING
+    assert approval_decide.judge([], [], approval_decide.Now(HEAD)).state == approval_decide.MISSING
     with pytest.raises(ValueError):
         approval_decide.render_trail("maybe", HEAD, "x")
 
 
+TRUNK = strategy("web-trunk")
+
+
+def _material(head: str = HEAD) -> str:
+    """対象のコミット・マージ先・設定のバージョン（`merge_hub` の既定の c1）の 3 行を持つ承認資料（#4795）。"""
+    return "\n".join(release_approval.material_lines(head, "main", "c1")) + "\n"
+
+
+def _answer_routes(hub: Any, material: str) -> trail.Shown:
+    shown = trail.present(hub, 7, material, TRUNK)
+    return trail.Shown(shown.head, trail.material_digest(material), shown.presentation, shown.after)
+
+
 def test_known_bug_answer_after_reapproval_reaches_the_record() -> None:
     """リリース 8 の事例: HEAD が動いた後の承認し直しの回答が、今の HEAD への承認として判定に届く。"""
-    hub = FakeHub(pulls={7: pull(head=HEAD)}, comments_of={7: [_trail("approved", OTHER)]})
+    hub = merge_hub.ReleaseHub(comments_of={7: _asked("approved", OTHER)})
     assert trail.read(hub, 7).judgment.state == approval_decide.STALE
-    got = trail.answer(hub, 7, "approved", "人", presented=HEAD)
+    got = trail.answer(hub, 7, "approved", trail.USER_BY, _answer_routes(hub, _material()), TRUNK)
     assert got.approved and trail.read(hub, 7).judgment.approved
 
 
@@ -57,28 +106,50 @@ def test_answer_is_refused_when_it_does_not_reach_the_record() -> None:
     """書いた回答が読み直しで見えなければ、回答したつもりで進めずに止める。"""
     hub = FakeHub(pulls={7: pull(head=HEAD)}, drop_comments=True)
     with pytest.raises(trail.TrailError, match="届いていない"):
-        trail.answer(hub, 7, "approved", "人", presented=HEAD)
+        trail.answer(hub, 7, "approved", trail.MVV_BY, trail.Shown(HEAD), TRUNK)
 
 
-def test_answer_is_refused_when_head_moved_since_presented() -> None:
-    hub = FakeHub(pulls={7: pull(head=HEAD)})
+def test_the_same_answer_given_twice_posts_one_trail() -> None:
+    """同じ回答の打ち直し（`ndf lanes answer` の再試行と MVV 判定の打ち直し）は証跡を重ねない。"""
+    hub = merge_hub.ReleaseHub()
+    shown = _answer_routes(hub, _material())
+    first, again = (trail.answer(hub, 7, "approved", trail.USER_BY, shown, TRUNK) for _ in range(2))
+    assert first.origin == again.origin
+
+    mvv = merge_hub.ReleaseHub()
+    first, again = (trail.answer(mvv, 7, "approved", trail.MVV_BY, trail.Shown(HEAD), TRUNK) for _ in range(2))
+    assert first.origin == again.origin and len(mvv.comments(7)) == 1
+
+
+def test_answer_is_refused_when_head_moved_or_the_material_is_not_the_latest_presented() -> None:
+    hub = merge_hub.ReleaseHub()
     with pytest.raises(trail.TrailError, match="動いた"):
-        trail.answer(hub, 7, "approved", "人", presented=OTHER)
+        trail.answer(hub, 7, "approved", trail.MVV_BY, trail.Shown(OTHER), TRUNK)
+    # #4446: MVV 判定の回答は資料のハッシュを受けず、利用者の回答は最新の提示の資料のハッシュが要る
+    with pytest.raises(trail.TrailError, match="受けない"):
+        trail.answer(hub, 7, "approved", trail.MVV_BY, trail.Shown(HEAD, MAT), TRUNK)
+    for given in (None, trail.material_digest("前の資料")):
+        with pytest.raises(trail.TrailError, match="最新の"):
+            trail.answer(hub, 7, "approved", trail.USER_BY, trail.Shown(HEAD, given, 1, 0), TRUNK)
     assert hub.comments(7) == []
 
 
 def test_present_refuses_material_for_another_commit() -> None:
     """資料が対象にしたコミットが今の HEAD でなければ提示しない。HEAD と同じなら提示して HEAD を返す。"""
-    for shown in (OTHER, None):
-        hub = FakeHub(pulls={7: pull(head=HEAD)})
-        material = "# 資料\n" if shown is None else f"{approval_decide.HEAD_LINE} `{shown}`\n"
+    for material in (_material(OTHER), "# 資料\n"):
+        hub = merge_hub.ReleaseHub()
         with pytest.raises(trail.TrailError):
-            trail.present(hub, 7, material)
+            trail.present(hub, 7, material, TRUNK)
         assert hub.comments_of == {}
-    hub = FakeHub(pulls={7: pull(head=HEAD)})
-    shown = trail.present(hub, 7, f"{approval_decide.HEAD_LINE} `{HEAD}`\n")
+    hub = merge_hub.ReleaseHub()
+    material = _material()
+    shown = trail.present(hub, 7, material, TRUNK)
     assert shown.head == HEAD and shown.asked
     assert approval_decide.REQUEST_MARK in hub.comments_of[7][0].body
+    # #4446: 同じ資料に回答があれば提示し直さず、資料が違えば回答があっても提示し直し、前の資料への回答では進まない
+    trail.answer(hub, 7, "approved", trail.USER_BY, trail.Shown(HEAD, trail.material_digest(material), shown.presentation, 0), TRUNK)
+    assert not trail.present(hub, 7, material, TRUNK).asked
+    assert trail.present(hub, 7, material + "足した判断の材料\n", TRUNK).asked and not trail.read(hub, 7).judgment.approved
 
 
 @pytest.mark.parametrize("tail", ["", "（版上げの PR の HEAD）", " 組み立ての後に 1 件足した"])
@@ -89,7 +160,7 @@ def test_material_head_reads_the_sha_before_a_note(tail: str) -> None:
 
 
 def test_check_posts_status_on_head() -> None:
-    hub = FakeHub(pulls={7: pull(head=HEAD)}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = FakeHub(pulls={7: pull(head=HEAD)}, comments_of={7: _asked("approved", HEAD)})
     trail.check(hub, 7)
     method, path, payload = hub.requests[-1]
     assert (method, path) == ("POST", f"/repos/o/r/statuses/{HEAD}")
@@ -129,17 +200,17 @@ def test_production_merge_needs_approval() -> None:
 def test_issue_1983_failed_ci_stops_without_retry() -> None:
     """#1983: 必須のチェックが落ちたら、打ち直さずに 1 回で止めて人へ戻す（マージしない）。"""
     calls: list[int] = []
-    hub = FakeHub(pulls={7: pull()}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = FakeHub(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)})
     done = _lander(hub, True, calls).land(7)
     assert not done.merged and done.kind == "test_failed" and calls == [1] and hub.merged == []
 
 
 def test_production_merge_rechecks_approval_after_waiting() -> None:
     """必須のチェックを待つ間に変更要求が足されたら、マージしない（待ちの後に証跡を読み直す）。"""
-    hub = FakeHub(pulls={7: pull()}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = FakeHub(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)})
 
     def wait(reader: Callable[[], ci.Reading], budget: float) -> ci.WatchResult:
-        hub.comments_of[7].append(_trail("rejected", HEAD))
+        hub.comments_of[7].extend(_asked("rejected", HEAD))
         return ci.WatchResult(_reading(False), 1, 0.0, 0.0)
 
     lander = _lander(hub, False, [])
@@ -148,7 +219,7 @@ def test_production_merge_rechecks_approval_after_waiting() -> None:
 
 
 def test_production_merge_then_sync_back_to_base() -> None:
-    hub = FakeHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = FakeHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: _asked("approved", HEAD)})
     hub.responses[("POST", "/repos/o/r/pulls")] = {"number": 8}
     done = _lander(hub, False, []).land(7)
     assert done.merged and done.sync_pr == 8 and hub.merged == [7, 8]
@@ -220,7 +291,7 @@ def test_required_check_with_a_named_app_counts_only_that_app() -> None:
 
     hub.runs = runs
     hub.pulls = {7: pull()}
-    hub.comments_of = {7: [_trail("approved", HEAD)]}
+    hub.comments_of = {7: _asked("approved", HEAD)}
     done = land.Lander(hub, strategy(), 1.0, wait=wait).land(7)
     assert readers[0]().missing == ["pytest"] and not done.merged and hub.merged == []
     hub.runs = [*runs, _run("pytest", 15368, 5)]
@@ -236,7 +307,7 @@ def _named_app_lander(hub: FakeHub) -> tuple[land.Lander, list[Callable[[], ci.R
         {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "pytest", "integration_id": 15368}]}}
     ]
     hub.pulls = {7: pull()}
-    hub.comments_of = {7: [_trail("approved", HEAD)]}
+    hub.comments_of = {7: _asked("approved", HEAD)}
     readers: list[Callable[[], ci.Reading]] = []
 
     def wait(reader: Callable[[], ci.Reading], budget: float) -> ci.WatchResult:
@@ -269,7 +340,7 @@ def test_named_app_check_is_matched_by_the_same_name_rule_as_the_wait(name: str)
 
 def test_sync_pr_uses_production_branch_as_head() -> None:
     """戻す PR は本番ブランチを head にして作る（リリースのブランチはマージの後に消えることがある）。"""
-    hub = FakeHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = FakeHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: _asked("approved", HEAD)})
     hub.responses[("POST", "/repos/o/r/pulls")] = {"number": 8}
     _lander(hub, False, []).land(7)
     made = [payload for method, path, payload in hub.requests if (method, path) == ("POST", "/repos/o/r/pulls")]
@@ -286,14 +357,78 @@ def test_merged_release_resumes_sync_with_open_pr() -> None:
 
 
 def test_sync_without_diff_is_done_but_other_422_raises() -> None:
-    """差分が無い 422 だけを「戻す差分なし」とし、ほかの 422 は隠さない。"""
-    hub = FakeHub(pulls={7: pull(merged=True)})
+    """差分が無い 422 だけを「戻す差分なし」とし、ほかの 422 は隠さずに停止で返す（本番のマージの SHA は残す。r6-5）。"""
+    hub = FakeHub(pulls={7: pull(merged=True)._replace(merge_sha="m1")})
     hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("No commits between develop and main", 422)
     done = _lander(hub, False, []).land(7)
     assert done.merged and done.sync_pr is None and hub.merged == []
     hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("Validation Failed: head invalid", 422)
-    with pytest.raises(GitHubError):
-        _lander(hub, False, []).land(7)
+    done = _lander(hub, False, []).land(7)
+    assert (done.merged, done.kind, done.production_sha) == (False, "github", "m1") and "head invalid" in done.detail
+
+
+def test_sync_reuses_the_pr_a_parallel_run_made_between_read_and_create() -> None:
+    """#4795: 別の PR の merge の実行が、読んでから作るまでの間に戻す PR を作ると、作る要求の 422 の後に読み直して使う。"""
+    hub = FakeHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")})
+    listed = iter([[], [{"number": 9}]])
+    rest = hub.rest
+
+    def racing(method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+        if (method, path) == ("GET", "/repos/o/r/pulls"):
+            hub.requests.append((method, path, payload))
+            return next(listed)
+        return rest(method, path, payload, params)
+
+    hub.rest = racing  # type: ignore[method-assign]
+    hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("Validation Failed: A pull request already exists", 422)
+    done = _lander(hub, False, []).land(7)
+    assert done.merged and done.sync_pr == 9 and hub.merged == [9]
+
+
+def test_sync_counts_the_pr_a_parallel_run_merged_first_as_done() -> None:
+    """#4795: 並んだ実行が同じ戻す PR を先にマージし、こちらのマージの要求が断られても、PR が入っていれば成功と扱う。"""
+    hub = FakeHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")})
+    hub.responses[("GET", "/repos/o/r/pulls")] = [{"number": 9}]
+
+    def lost(number: int, **_: Any) -> MergeOutcome:
+        hub.pulls[number] = pull(number=number, base="develop", merged=True)
+        return MergeOutcome(False, "unknown", "Pull Request is not mergeable", HEAD)
+
+    hub.merge = lost  # type: ignore[method-assign]
+    done = _lander(hub, False, []).land(7)
+    assert done.merged and done.kind is None and done.sync_pr == 9
+
+
+def test_sync_merges_again_with_the_new_head_when_a_parallel_run_moved_it() -> None:
+    """#4795: チェックを待つ間に並んだ実行の本番のマージで戻す PR の head が動き、マージが断られても、PR が開いたままなら
+    新しい head で 1 度だけマージし直す。head が動いていなければ読み直すだけで、断られた結果のまま止まる。"""
+    hub = FakeHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")})
+    hub.responses[("GET", "/repos/o/r/pulls")] = [{"number": 9}]
+    merge = hub.merge
+    heads: list[str | None] = []
+
+    def moved(number: int, expect_head: str | None = None, **kw: Any) -> MergeOutcome:
+        heads.append(expect_head)
+        if len(heads) == 1:
+            hub.pulls[number] = pull(number=number, head=OTHER, base="develop")
+            return MergeOutcome(False, "unknown", "Head branch was modified", HEAD)
+        return merge(number, expect_head=expect_head, **kw)
+
+    hub.merge = moved  # type: ignore[method-assign]
+    done = _lander(hub, False, []).land(7)
+    assert done.merged and done.kind is None and done.sync_pr == 9 and heads == [HEAD, OTHER] and hub.merged == [9]
+
+    hub = FakeHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")})
+    hub.responses[("GET", "/repos/o/r/pulls")] = [{"number": 9}]
+    sent: list[str | None] = []
+
+    def refused(number: int, expect_head: str | None = None, **_: Any) -> MergeOutcome:
+        sent.append(expect_head)
+        return MergeOutcome(False, "unknown", "Pull Request is not mergeable", HEAD)
+
+    hub.merge = refused  # type: ignore[method-assign]
+    done = _lander(hub, False, []).land(7)
+    assert not done.merged and done.kind == "unknown" and sent == [HEAD]
 
 
 # --- #3506: 迂回の設定（branch_strategy の merge.admin）のある本番のマージ ------------------------------------
@@ -328,7 +463,7 @@ def _admin_lander(hub: FakeHub, admin: bool = True, approvals: int = 1, failed: 
 
 
 def _mvv_trail(sha: str = HEAD) -> Authored:
-    return Authored("octocat", "OWNER", approval_decide.render_trail("approved", sha, trail.MVV_BY))
+    return Authored("octocat", "OWNER", approval_decide.render_trail("approved", sha, merge_approval.MVV_BY))
 
 
 def _records(hub: FakeHub, number: int = 7) -> list[str]:
@@ -337,7 +472,7 @@ def _records(hub: FakeHub, number: int = 7) -> list[str]:
 
 def test_admin_ndf_settings_merges_the_production_pr_with_the_bypass_and_records_it() -> None:
     """受け入れ条件 8・I7・I8: 設定があり承認数 1 なら、迂回でマージし、記録を置き、admin が真。戻す PR は迂回しない。"""
-    hub = AdminHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = AdminHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: _asked("approved", HEAD)})
     done = _admin_lander(hub).land(7)
     assert done.merged and done.admin and done.admin_record == "https://example.invalid/7" and done.record_error is None
     assert hub.admin_merged == [7] and hub.merged == [8] and hub.merge_methods == ["merge", "merge"]
@@ -345,18 +480,33 @@ def test_admin_ndf_settings_merges_the_production_pr_with_the_bypass_and_records
     assert HEAD in record and approval_decide.TRAIL_MARK not in record
 
 
+def test_a_resumed_admin_release_keeps_the_production_sha_when_the_trail_cannot_be_read() -> None:
+    """迂回の設定のマージ済みからの再開で、戻す PR の検索も利用者の証跡の読み直しも GitHub に断られても、確定した本番の
+    マージの SHA を停止の結果に残す（r13-7）。"""
+
+    class _Limited(AdminHub):
+        def comments(self, number: int) -> list[Authored]:
+            raise GitHubError("API rate limit exceeded", 403, retry_after=30.0)
+
+    hub = _Limited(pulls={7: pull(merged=True)._replace(merge_sha="m1")})
+    lander = _admin_lander(hub)
+    hub.responses[("GET", "/repos/o/r/pulls")] = GitHubError("API rate limit exceeded", 403, retry_after=30.0)
+    done = lander.land(7)
+    assert (done.merged, done.kind, done.production_sha) == (False, "infra_wait", "m1") and done.record_error is not None
+
+
 def test_admin_ndf_settings_stops_like_the_plain_merge_without_merging() -> None:
     """受け入れ条件 8（条件 2〜4）: 証跡が無い・チェックが落ちた・待つ間に変更を要求されたら止まり、迂回しない。"""
     hub = AdminHub(pulls={7: pull()})
     done = _admin_lander(hub).land(7)
     assert not done.merged and done.kind == "refused" and hub.admin_merged == [] and not done.admin
-    hub = AdminHub(pulls={7: pull()}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = AdminHub(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)})
     done = _admin_lander(hub, failed=True).land(7)
     assert not done.merged and done.kind == "test_failed" and hub.admin_merged == []
-    hub = AdminHub(pulls={7: pull()}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = AdminHub(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)})
 
     def wait(reader: Callable[[], ci.Reading], budget: float) -> ci.WatchResult:
-        hub.comments_of[7].append(_trail("rejected", HEAD))
+        hub.comments_of[7].extend(_asked("rejected", HEAD))
         return ci.WatchResult(_reading(False), 1, 0.0, 0.0)
 
     done = _admin_lander(hub, wait=wait).land(7)
@@ -364,8 +514,11 @@ def test_admin_ndf_settings_stops_like_the_plain_merge_without_merging() -> None
 
 
 def test_admin_ndf_settings_does_not_count_the_mvv_trail() -> None:
-    """I9: 利用者の証跡が無く MVV 判定の証跡だけなら refused で止まり、迂回しない。"""
+    """I9: 利用者の証跡が無く MVV 判定の証跡だけなら refused で止まり、迂回しない。再開の判断の判定（#4446）も同じで、何も書かない。"""
     hub = AdminHub(pulls={7: pull()}, comments_of={7: [_mvv_trail()]})
+    hub.files = {"main": (json.dumps({"version": 1, "branch_strategy": _admin_lander(hub).strategy.section}), "c1")}
+    assert not land.approval_state(hub, 7).read.judgment.approved
+    assert all(method == "GET" for method, _, _ in hub.requests)  # 規則の読み取りだけで、何も書かない
     done = _admin_lander(hub).land(7)
     assert not done.merged and done.kind == "refused" and hub.admin_merged == [] and hub.merged == []
 
@@ -373,13 +526,13 @@ def test_admin_ndf_settings_does_not_count_the_mvv_trail() -> None:
 @pytest.mark.parametrize(
     "rejection",
     [
-        Authored("octocat", "OWNER", approval_decide.render_trail("rejected", HEAD, trail.MVV_BY)),  # MVV 判定の変更要求
+        Authored("octocat", "OWNER", approval_decide.render_trail("rejected", HEAD, merge_approval.MVV_BY)),  # MVV 判定の変更要求
         Authored("octocat", "OWNER", approval_decide.render_trail("rejected", HEAD, trail.USER_BY).replace("担い手: user\n", "")),
     ],
 )
 def test_admin_ndf_settings_counts_rejections_by_any_trusted_author(rejection: Authored) -> None:
     """I9: 利用者の承認の後の変更要求は、担い手が user でなくても数えて refused で止まり、迂回しない。"""
-    hub = AdminHub(pulls={7: pull()}, comments_of={7: [_trail("approved", HEAD), rejection]})
+    hub = AdminHub(pulls={7: pull()}, comments_of={7: [*_asked("approved", HEAD), rejection]})
     done = _admin_lander(hub).land(7)
     assert not done.merged and done.kind == "refused" and hub.admin_merged == [] and hub.merged == []
 
@@ -404,7 +557,7 @@ def test_admin_record_ignores_records_by_untrusted_or_edited_comments() -> None:
     fake = trail.render_admin_record(HEAD, "")
     hub = AdminHub(
         pulls={7: pull()},
-        comments_of={7: [_trail("approved", HEAD), Authored("mallory", "NONE", fake), Authored("octocat", "OWNER", fake, edited=True)]},
+        comments_of={7: [*_asked("approved", HEAD), Authored("mallory", "NONE", fake), Authored("octocat", "OWNER", fake, edited=True)]},
     )
     wrote, url = trail.write_admin_record(hub, 7, HEAD)
     assert wrote and url == "https://example.invalid/7" and len(_records(hub)) == 3
@@ -420,7 +573,7 @@ def test_authored_from_rest_marks_edited_comments() -> None:
 @pytest.mark.parametrize("admin", [True, False])
 def test_without_the_bypass_the_merge_stays_as_it_was(admin: bool) -> None:
     """受け入れ条件 8（迂回しない）・I2b: 本番ブランチの承認数が 0 なら今のマージで、記録を置かず admin は偽。"""
-    hub = AdminHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = AdminHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: _asked("approved", HEAD)})
     done = _admin_lander(hub, admin=admin, approvals=0).land(7)
     assert done.merged and not done.admin and done.admin_record is None
     assert hub.admin_merged == [] and hub.merged == [7, 8] and _records(hub) == []
@@ -428,7 +581,7 @@ def test_without_the_bypass_the_merge_stays_as_it_was(admin: bool) -> None:
 
 def test_gate_with_a_ruleset_that_asks_for_review_stops_without_the_bypass() -> None:
     """#3672 の I10: approval.via が gate で迂回の設定が無いのに本番ブランチが承認を求めれば、食い違いとして止まる。"""
-    hub = AdminHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = AdminHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: _asked("approved", HEAD)})
     done = _admin_lander(hub, admin=False, approvals=1).land(7)
     assert not done.merged and done.kind == "refused" and "approval.via" in done.detail
     assert hub.admin_merged == [] and hub.merged == []
@@ -436,19 +589,19 @@ def test_gate_with_a_ruleset_that_asks_for_review_stops_without_the_bypass() -> 
 
 def test_admin_ndf_settings_stops_when_the_ruleset_cannot_be_bypassed() -> None:
     """#3672 の I10: 迂回の設定があっても、本番ブランチの ruleset を越えられなければ（never・exempt）入れない。"""
-    hub = AdminHub(pulls={7: pull()}, comments_of={7: [_trail("approved", HEAD)]}, bypass="exempt")
+    hub = AdminHub(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)}, bypass="exempt")
     done = _admin_lander(hub).land(7)
     assert not done.merged and done.kind == "refused" and "merge.admin" in done.detail and hub.admin_merged == []
 
 
 def test_merged_admin_release_resume_writes_the_missing_record_once() -> None:
     """I7: マージ済みの本番の PR の打ち直しは、利用者の証跡がマージした HEAD と一致し記録が無いときだけ書く。何度打っても 1 件。"""
-    hub = AdminHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = AdminHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")}, comments_of={7: _asked("approved", HEAD)})
     hub.responses[("GET", "/repos/o/r/pulls")] = [{"number": 9}]
     first = _admin_lander(hub).land(7)
     second = _admin_lander(hub).land(7)
     assert first.admin and first.admin_record and second.admin and len(_records(hub)) == 1 and hub.admin_merged == []
-    hub = AdminHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")}, comments_of={7: [_trail("approved", OTHER)]})
+    hub = AdminHub(pulls={7: pull(merged=True), 9: pull(number=9, base="develop")}, comments_of={7: _asked("approved", OTHER)})
     hub.responses[("GET", "/repos/o/r/pulls")] = [{"number": 9}]
     done = _admin_lander(hub).land(7)
     assert not done.admin and _records(hub) == []
@@ -456,7 +609,7 @@ def test_merged_admin_release_resume_writes_the_missing_record_once() -> None:
 
 def test_admin_record_failure_is_reported_apart_from_the_merge() -> None:
     """決定 7: 記録を書けなければ、マージは済んだまま record_error に理由を残す。"""
-    hub = AdminHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: [_trail("approved", HEAD)]}, fail_record=True)
+    hub = AdminHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: _asked("approved", HEAD)}, fail_record=True)
     done = _admin_lander(hub).land(7)
     assert done.merged and done.admin and done.admin_record is None and done.record_error and hub.admin_merged == [7]
 
@@ -483,7 +636,7 @@ def test_merge_reads_the_strategy_of_the_main_directory_not_the_worktree(tmp_pat
 
 def test_issue_3487_production_merge_stops_before_merging_with_untrusted_token() -> None:
     """#3487: 書く token が信用されなければ、本番ブランチへ入れる前に止まる（マージの後の記録が必ず落ちる）。"""
-    hub = FakeHub(pulls={7: pull()}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = FakeHub(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)})
     hub.trusted = set()
     done = _lander(hub, False, []).land(7)
     assert not done.merged and done.kind == "refused" and "NDF_RELEASE_TOKEN" in done.detail and hub.merged == []
@@ -499,11 +652,16 @@ class _QueueHub(FakeHub):
     reads: int = 0
 
     def merge(
-        self, number: int, expect_head: str | None = None, method: str | None = None, require_method: bool = False, jump: bool = False
+        self,
+        number: int,
+        expect_head: str | None = None,
+        method: str | None = None,
+        require_method: bool = False,
+        jump: bool = False,
     ) -> MergeOutcome:
         self.merged.append(number)
         self.queued.add(number)
-        return MergeOutcome(False, MERGE_QUEUE_PENDING, "キューへ入れた", self.pulls[number].head_sha)
+        return MergeOutcome(False, MERGE_QUEUE_PENDING, "キューへ入れた", self.pulls[number].head_sha, entry_at="2026-12-05T00:00:00Z")
 
     def pull(self, number: int) -> Pull:
         got = self.pulls[number]
@@ -530,16 +688,35 @@ def _queue_lander(hub: _QueueHub, now: list[float], budget: float, on_poll: Call
 
 def test_merge_queue_waits_until_merged_then_syncs() -> None:
     """マージキューへ入れたら、マージされるまで待ってから戻す PR へ進む（記録とタグが走る）。"""
-    hub = _QueueHub(pulls={7: pull()}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = _QueueHub(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)})
     hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("No commits between develop and main", 422)
     now = [0.0]
     done = _queue_lander(hub, now, 600.0).land(7)
     assert done.merged and done.kind is None and now[0] == 2 * land.QUEUE_POLL_SECONDS
 
 
+def test_the_merge_sha_read_from_the_queue_survives_a_failed_pull_read_afterwards() -> None:
+    """キューのマージを確かめた応答のマージのコミットを結果に残し、後で PR を読み直せなくても production_sha を返す（r13-6）。"""
+
+    class _Flaky(_QueueHub):
+        landed = False
+
+        def pull(self, number: int) -> Pull:
+            if self.landed and number == 7:
+                raise GitHubError("読めない", 502)
+            got = super().pull(number)
+            self.landed = got.merged
+            return got
+
+    hub = _Flaky(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)})
+    hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("No commits between develop and main", 422)
+    done = _queue_lander(hub, [0.0], 600.0).land(7)
+    assert done.merged and done.kind is None and done.production_sha == "c" * 40
+
+
 def test_merge_queue_stops_with_rerun_hint_when_budget_runs_out() -> None:
     """予算の内にキューがマージしなければ ci_pending で止まり、打ち直しを促す。"""
-    hub = _QueueHub(pulls={7: pull()}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = _QueueHub(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)})
     hub.merge_after = 10**6
     now = [0.0]
     done = _queue_lander(hub, now, 45.0).land(7)
@@ -551,7 +728,7 @@ def test_merge_queue_stops_with_rerun_hint_when_budget_runs_out() -> None:
 
 def test_one_budget_is_shared_by_the_release_pr_and_the_sync_pr() -> None:
     """待ちの予算は land のエントリポイントで 1 つに決め、戻す PR のチェックの待ちには本番の PR の待ちの残りだけを渡す。"""
-    hub = _QueueHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = _QueueHub(pulls={7: pull(), 8: pull(number=8, base="develop")}, comments_of={7: _asked("approved", HEAD)})
     hub.responses[("POST", "/repos/o/r/pulls")] = {"number": 8}
     now = [0.0]
     lander = _queue_lander(hub, now, 600.0)
@@ -568,7 +745,7 @@ def test_one_budget_is_shared_by_the_release_pr_and_the_sync_pr() -> None:
 
 def test_merge_queue_stops_at_once_when_the_queue_drops_the_pull() -> None:
     """キューが PR を外したら（merge_group の CI の失敗など）、予算を使い切らずに not_ci で止まる。"""
-    hub = _QueueHub(pulls={7: pull()}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = _QueueHub(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)})
     hub.merge_after, hub.leave_after = 10**6, 1
     now = [0.0]
     done = _queue_lander(hub, now, 3600.0).land(7)
@@ -578,10 +755,10 @@ def test_merge_queue_stops_at_once_when_the_queue_drops_the_pull() -> None:
 
 def test_merge_queue_dequeues_when_approval_is_revoked_while_waiting() -> None:
     """キューの待ちの間に変更要求が足されたら、キューから外して止まる（前の承認のままマージしない）。"""
-    hub = _QueueHub(pulls={7: pull()}, comments_of={7: [_trail("approved", HEAD)]})
+    hub = _QueueHub(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)})
     hub.merge_after = 10**6
     now = [0.0]
-    done = _queue_lander(hub, now, 3600.0, on_poll=lambda: hub.comments_of[7].append(_trail("rejected", HEAD))).land(7)
+    done = _queue_lander(hub, now, 3600.0, on_poll=lambda: hub.comments_of[7].extend(_asked("rejected", HEAD))).land(7)
     assert not done.merged and done.kind == "refused" and hub.dequeued == [7] and 7 not in hub.queued
 
 
@@ -698,3 +875,99 @@ def test_gate_gives_up_after_the_page_limit() -> None:
         lander._gate(pull())
     assert [v["after"] for v in _graphql_vars(hub)] == [None] + ["c1"] * (land.QUEUE_PAGES - 1)
     assert _compared_heads(hub) == [HEAD]
+
+
+# --- 本文の変更点のブロックとコミットの値の照らし合わせ（#4882 の決定 3・不変条件 I3） ---
+
+_BLOCK = notes_decide.render_block("ndf", "1.2.4", [5], ["- 変化した（#5）"], [])
+
+
+def _noted(body: str = f"## 利用者向けの変化\n{_BLOCK}\n", block: str = _BLOCK, comments: list[Authored] | None = None) -> FakeHub:
+    """版上げのコミットに `block` の SHA-256 の行を持ち、本文が `body` の PR #7（head は HEAD）。"""
+    message = f"版上げ\n\n{notes_decide.notes_trailer('ndf', '1.2.4', notes_decide.digest(block))}\n"
+    hub = FakeHub(pulls={7: pull(body=body)}, comments_of={7: list(comments or [])})
+    hub.files = {"main": (json.dumps({"version": 1, "branch_strategy": TRUNK.section}), "c1")}
+    hub.commits_of[HEAD] = [{"sha": HEAD, "commit": {"message": message}, "parents": [{"sha": OTHER}]}]
+    return hub
+
+
+def _with_body(hub: FakeHub, body: str) -> None:
+    hub.pulls[7] = hub.pulls[7]._replace(body=body)
+
+
+def _edited(body: str = _BLOCK) -> str:
+    return body.replace("変化した", "変化しだ")
+
+
+def test_judged_counts_the_answer_only_while_the_body_block_matches_the_commit() -> None:
+    """I3: 本文のブロックを 1 字変えると証跡があっても stale、戻すと approved。改行と行末の空白の違いは一致に数える。"""
+    hub = _noted(comments=_asked("approved", HEAD))
+    assert trail.read(hub, 7).judgment.approved
+    _with_body(hub, f"## 利用者向けの変化\n{_edited()}\n")
+    got = trail.read(hub, 7).judgment
+    assert got.state == approval_decide.STALE and "ndf 1.2.4" in got.detail
+    _with_body(hub, f"## 利用者向けの変化\n{_BLOCK}\n".replace("\n", "  \r\n"))
+    assert trail.read(hub, 7).judgment.approved
+
+
+def test_judged_does_not_compare_a_pull_without_the_notes_line() -> None:
+    """行の無い PR は照らさない（ブロックが無くても今の判定のまま）。"""
+    hub = FakeHub(pulls={7: pull(body="本文")}, comments_of={7: _asked("approved", HEAD)})
+    assert trail.read(hub, 7).judgment.approved
+
+
+def test_recorded_notes_reads_the_commits_once_per_head_and_raises_api_errors() -> None:
+    hub = _noted()
+    first = trail.recorded_notes(hub, hub.pull(7))
+    assert first == {("ndf", "1.2.4"): notes_decide.digest(_BLOCK)}
+    assert trail.recorded_notes(hub, hub.pull(7)) == first and hub.compared == [("main", HEAD)]
+
+    class Broken(FakeHub):
+        def compare_commits(self, base: str, head: str) -> list[dict]:
+            raise GitHubError("compare に失敗した")
+
+    with pytest.raises(GitHubError):
+        trail.recorded_notes(Broken(repo="o/broken", pulls={7: pull()}), pull())
+
+
+def test_present_refuses_a_stale_material_or_body_block_and_an_oversized_request() -> None:
+    material = f"{_material()}\n## 利用者向けの変化\n{_BLOCK}\n"
+    for hub, given in ((_noted(), _edited(material)), (_noted(body=_edited(f"{_BLOCK}\n")), material)):
+        with pytest.raises(trail.TrailError, match="ndf 1.2.4"):
+            trail.present(hub, 7, given, TRUNK)
+        assert hub.comments(7) == []
+    hub = _noted()
+    with pytest.raises(trail.TrailError, match="上限"):
+        trail.present(hub, 7, material + "あ" * 70000, TRUNK)
+    assert hub.comments(7) == []
+    assert trail.present(hub, 7, material, TRUNK).asked and approval_decide.REQUEST_MARK in hub.comments(7)[0].body
+
+
+def test_answer_does_not_write_when_the_body_block_differs() -> None:
+    hub = _noted(body=_edited(f"{_BLOCK}\n"))
+    with pytest.raises(trail.TrailError, match="ndf 1.2.4"):
+        trail.answer(hub, 7, "approved", trail.MVV_BY, trail.Shown(HEAD), TRUNK)
+    assert hub.comments(7) == []
+
+
+def _review_lander(hub: FakeHub) -> land.Lander:
+    s = section("web-develop")
+    s["approval"]["via"] = "review"
+    return land.Lander(hub, Strategy(s), 60.0)
+
+
+def test_review_approval_is_not_counted_while_the_body_block_differs() -> None:
+    """I3: GitHub のレビューの方式でも、本文のブロックが違えば承認と数えない。戻せば承認。"""
+    hub = _noted()
+    hub.reviews_of[7] = [{"state": "APPROVED", "commit_id": HEAD, "user": {"login": "octocat"}, "submitted_at": "2026-01-01T00:00:00Z"}]
+    lander = _review_lander(hub)
+    hub.files = {"main": (json.dumps({"version": 1, "branch_strategy": lander.strategy.section}), "c1")}
+    assert land.approval_state(hub, 7).read.judgment.approved
+    assert lander._review_refusal(pull(), hub.pull(7)) is None and lander._approved_at(7, HEAD)
+    _with_body(hub, _edited(f"{_BLOCK}\n"))
+    assert land.approval_state(hub, 7).read.judgment.state == approval_decide.STALE
+    refused = lander._review_refusal(pull(), hub.pull(7))
+    assert refused is not None and refused.kind == "refused" and "ndf 1.2.4" in refused.detail
+    assert not lander._approved_at(7, HEAD)
+    _with_body(hub, f"{_BLOCK}\n")
+    assert land.approval_state(hub, 7).read.judgment.approved and lander._approved_at(7, HEAD)

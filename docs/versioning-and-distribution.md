@@ -61,15 +61,15 @@ NDF が開発版チャネルを持つリポジトリで使う版の形として�
 
 | 版 | 形 | 意味 |
 | --- | --- | --- |
-| 正式版 | `11.0.39` | 利用者が常用してよい |
-| 開発版 | `11.1.0-dev.1` | 検証中。入れたくない利用者は取得を控えられる |
-| 公開前の確認版 | `11.1.0-rc.1` | 正式版の候補。残るのは確認だけ |
+| 正式版 | `11.3.0` | 利用者が常用してよい |
+| 開発版 | `11.4.0-dev.1` | 検証中。入れたくない利用者は取得を控えられる |
+| 公開前の確認版 | `11.4.0-rc.1` | 正式版の候補。残るのは確認だけ |
 
-- 接尾辞は**次に出す正式版の版数へ付ける**。`11.0.39` の次を開発するなら `11.1.0-dev.1`
+- 接尾辞は**次に出す正式版の版数へ付ける**。`11.3.0` の次を開発するなら `11.4.0-dev.1`
 - 連番は開発版を出すたびに増やす。**同じ版数で中身を差し替えない**。差し替えると、利用者の
   手元にある版と `main` の版が同じ番号で別物になり、何を確かめたのかが分からなくなる
-- **正式版を出すときは接尾辞を外す。** `11.1.0-dev.3` の次は `11.1.0`
-- 順序は semver に従い `11.1.0-dev.1` < `11.1.0-rc.1` < `11.1.0` になる
+- **正式版を出すときは接尾辞を外す。** `11.4.0-dev.3` の次は `11.4.0`
+- 順序は semver に従い `11.4.0-dev.1` < `11.4.0-rc.1` < `11.4.0` になる
 
 ## 11.0.0 の入れ替え
 
@@ -81,7 +81,7 @@ NDF が開発版チャネルを持つリポジトリで使う版の形として�
 | --- | --- |
 | 版数 | `plugins/ndf/.claude-plugin/plugin.json` と `.codex-plugin/plugin.json` の `version` が `11.0.0`（版上げの PR と入れ替えの PR は同じ 1 本） |
 | 出し方 | `release-cd.yml` の 1 本が、版上げの PR の承認の証跡の確かめ（commit status `ndf/release-approval`）・merge queue への投入・タグ `ndf--v11.0.0` と GitHub Release を持つ。`release-approval.yml`・`ndf-next*.yml` は無い |
-| 利用者の更新 | 同じ設定ディレクトリを使うコンテナは同じ日にまとめて上げる。手順（U1〜U5）は `CHANGELOG.md` の 11.0.0 の節にある |
+| 利用者の更新 | 同じ設定ディレクトリを使うコンテナは同じ日にまとめて上げる。手順（U1〜U5）は GitHub Release [ndf v11.0.0](https://github.com/devbasex/ai-plugins/releases/tag/ndf--v11.0.0) にある |
 | 10 系へ戻す | 10 系の中身（`ndf--v10.27.77` と同じ）を `11.0.1` として出す。版数を下げると取得元が中身を受け取らないため、戻す版も PATCH で上げる（#3341 の決定 10） |
 | 10 系のタグに留まる | 下の「利用者が過去の版へ戻る」の手順で `ndf--v10.27.77` へ固定する |
 | 11.x へ送ったもの | 保存期間の保持と待ちの通知は 11.0.0 で動かない。10 系のタグのスクリプトを打っていた CI の検査 4 本は、用語集の検査を 11 系の `ndf records glossary` へ移し、残りの 3 つ（設計 PR の本文の突き合わせ・指示書の検査・Issue の記載項目のテンプレート）はやめた |
@@ -157,8 +157,9 @@ ref の書き方は `owner/repo@ref` と `git-url#ref` の 2 つで、
 
 ## 正式版を出す
 
-**正式版のたびに、`main` から `release/v<版>` を切って版上げ・変更履歴・版数の記載・トークン消費の記録のコミットを積み、
-`main` 宛の Pull Request（版上げの PR）を作る。** 組み立ては `release-cd.yml` の `assemble`（`ndf release-steps assemble`）が行い、
+**正式版のたびに、`main` から `release/v<版>` を切って版上げ・版数の記載・トークン消費の記録のコミットを積み、
+`main` 宛の Pull Request（版上げの PR）を作る。** 変更点（利用者向けの変化と移行の手順）は、含む PR の本文から組んで
+版上げの PR の本文に載せる。 組み立ては `release-cd.yml` の `assemble`（`ndf release-steps assemble`）が行い、
 版数の記載とトークン消費の記録は `.ndf/release.json` の手順が書く。リリース承認はこの PR の HEAD に対して**マージの前に**取る。
 `main` へ直接コミットしない。スプリントの Pull Request も `main` から切って `main` へ出す。
 
@@ -201,7 +202,7 @@ plugins/ndf/bin/ndf release-steps answer --root . --pr <番号> --answer approve
 2 度試さないためである。判定は各 workflow の `ci-scope` のジョブ（チェックの名前は `pytest-scope`・
 `runtime-smoke-scope`）が `scripts/ci-heavy-skip.py` で行い、次のどちらかのときだけ省く。
 
-- 差分が版数と説明だけ（版上げの `release/v<版>` → `main`）。説明は `CHANGELOG.md`・
+- 差分が版数と説明だけ（版上げの `release/v<版>` → `main`）。説明は
   `README.md`・`AGENTS.md`・`plugins/**/README.md`・この文書・`docs/metrics/ndf-token-usage/`
   の記録で、`plugin.json` と `marketplace.json` は `version` / `description` の行だけ
 - 宛先のブランチへの push でその workflow を通ったコミットがあり、head がそこから版数と説明しか
@@ -222,7 +223,7 @@ plugins/ndf/bin/ndf release-steps answer --root . --pr <番号> --answer approve
 
 **正式版のリリースタグと GitHub Release は CD が作る。** タグは利用者が過去の版へ戻るときの目印になる。
 `main` へのマージで `.github/workflows/release-cd.yml` が `ndf release-steps publish --revision <マージのコミット>` を走らせ、
-そのコミットの `plugin.json` の版で `ndf--v<版>` のタグと、`CHANGELOG.md` の版の節を本文にした GitHub Release の
+そのコミットの `plugin.json` の版で `ndf--v<版>` のタグと、版上げの PR の本文の変更点を本文にした GitHub Release の
 うち足りないものを作る。版に接尾辞（開発版）があれば何も作らない。宣言は `.ndf/project.json` の `branch_strategy.release` にある。
 **公開したタグの更新と削除は ruleset で禁じる。**
 
@@ -254,8 +255,8 @@ gh workflow run release-cd.yml --ref main -f step=publish
 | `.claude-plugin/marketplace.json` の該当プラグインの `description` | 同上 |
 
 **plugin の README は版ごとの更新の節（`## vX.Y.Z へ更新するとき`）を持たない。** README は現行版の説明と、
-CHANGELOG.md を参照する固定の「`## 更新情報`」の節だけを持ち、版ごとの変更と移行の手順は CHANGELOG.md の版の節に
-置く。リリースの手順（`ndf release-steps assemble`）は README の版数だけをそろえ、ほかの記述に触れない。節が戻ると
+[GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) を参照する固定の「`## 更新情報`」の節だけを持ち、版ごとの変更と移行の手順は GitHub Release の
+本文に置く。リリースの手順（`ndf release-steps assemble`）は README の版数だけをそろえ、ほかの記述に触れない。節が戻ると
 `scripts/check-doc-staleness.py` が落とす（`plugins/*/README.md`・`plugins/mcp/*/README.md`）。
 
 **説明文書の本文が 5 箇所である。** いずれも利用者が読む入口にあり、古いまま残ると現行版を
@@ -319,13 +320,13 @@ Pull Request で上限に収まった指示書の読み込み量が版上げの�
 | 箇所 | 何を確かめるか |
 | --- | --- |
 | 接尾辞の付け忘れ・外し忘れ | 接尾辞の付いた版でもチェックは通る（形式としては妥当な版数のため）。出す前に版数を読み直す |
-| `CHANGELOG.md` の版の節 | その版で何が変わったかを書く。版数と日付は機械で確かめられるが、内容は書かないと残らない |
+| 版上げの PR の本文の変更点 | その版で何が変わったかが利用者に伝わるかを読む。伝わらなければ含む PR の本文を直して `ndf release-steps notes` を打つ |
 
 **バージョン更新時の手順**:
 1. `plugin.json`のバージョンをインクリメント
 2. 変更内容をドキュメント化
-3. `CHANGELOG.md` の先頭へその版の節を足す。書式は Keep a Changelog に従い、変更点を
-   `追加` / `変更` / `修正` / `削除` へ分類して 1〜2 行で書く。判断の理由は
+3. 版上げの PR の本文の変更点を読む。直すのは含む PR の本文の `## 利用者向けの変化` と `## 移行の手順` で、
+   ブロックは手で直さない（`release` の `references/release-steps.md` の「版上げの PR の変更点」）。判断の理由は
    確定仕様（`docs/specifications/`）が持つ
 4. Skill の数が増減した場合は、`README.md` と `plugins/ndf/README.md` に書かれた数を書き直す
 5. `python3 scripts/check-doc-staleness.py --root .` を実行し、説明文書に残った古い版数を

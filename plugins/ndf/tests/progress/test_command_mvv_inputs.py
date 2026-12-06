@@ -8,14 +8,17 @@ from pathlib import Path
 import pytest
 
 from ndf.core import durable
-from ndf.progress import command, definition, invoke, model, stage_inputs, store
+from ndf.progress import command, definition, invoke, model, run, stage_inputs, store
+from ndf.progress.gate import finishing
+
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
 SHA = "a" * 64
 WORKTREE_OUT = {"worktree": "/work/repo/.worktrees/sprint/s1", "branch": "sprint/s1"}
 
 
 def _run(capsys, last_result, *argv: str) -> dict:
-    assert command.main(list(argv)) == 0
+    assert finishing.main(list(argv)) == 0
     return last_result(capsys.readouterr().out)
 
 
@@ -62,6 +65,18 @@ def test_a_recorded_design_pr_is_not_added_to_the_inputs(repo, capsys, last_resu
     assert "design_pr" not in stage_inputs.stage_inputs_of(repo, tid, "design-mvv")
 
 
+@pytest.mark.parametrize("value", ["request_changes", "rejected"])
+def test_a_remaining_objection_keeps_the_design_gate(repo, capsys, last_result, tmp_path, value):
+    # #4520: --no-skip を付けずに --machine で打っても、否定の回答が残る間の判定は省かない
+    tid = _machine(repo, capsys, last_result, tmp_path)
+    payload = {"kind": invoke.LISTEN, "gate": "design", "step": "design-gate", "answer": value, "late": True}
+    root = command.store_root_of(Path.cwd())
+    with store.open_store(store.default_url(root), root) as st:
+        run._write(st, tid, model.EventDraft("answered", "conductor", "設計", reason="直して", payload=payload, rev=1))
+
+    assert stage_inputs.stage_inputs_of(repo, tid, "design-mvv")[model.NO_SKIP] is True
+
+
 def test_an_unknown_machine_is_refused(tmp_path, monkeypatch):
     # 保存先と空の DB はあるが、その ID のステートマシンが無い。保存先は一時ディレクトリに作り、Git で解かない
     root = _store_at(monkeypatch, tmp_path)
@@ -90,7 +105,7 @@ def test_a_machine_of_another_repo_is_refused_before_reading_it(repo, capsys, la
     with pytest.raises(model.Refused) as caught:
         stage_inputs.stage_inputs_of(repo, tid, "design-mvv")
     assert "このリポジトリのものでない" in str(caught.value)
-    assert "secret-owner" not in str(caught.value) and command.repo_id(repo, root) not in str(caught.value)
+    assert "secret-owner" not in str(caught.value) and command.repo_id(repo) not in str(caught.value)
     # 存在しない ID の文言とは必ず違う（ID を除いた文で比べる）。どちらにも所属を載せない
     with pytest.raises(model.Refused) as unknown:
         stage_inputs.stage_inputs_of(repo, "sprint:none", "design-mvv")

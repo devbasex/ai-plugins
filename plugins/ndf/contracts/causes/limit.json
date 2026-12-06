@@ -1,0 +1,7 @@
+{
+  "meaning": "組んだ本文が GitHub の本文の長さの上限を超え、何も書かずに止まった。outputs.excess の文字数が収まるまで、items の chars の大きい PR の本文を縮めて打ち直す",
+  "std_type": "validation",
+  "exit": "failed",
+  "route": "human",
+  "retry": null
+}

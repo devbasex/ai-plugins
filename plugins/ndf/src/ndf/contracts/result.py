@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Optional, TextIO
 
 from ndf import contracts, identity
@@ -23,6 +23,8 @@ from ndf.contracts import causes, exit_codes, facts, internal, text_view
 from ndf.contracts.exit_codes import GATE, OK, STATUSES, STOPPED
 
 SCHEMA = contracts.schema_path("result")
+# 判断を求めた結果の metrics で、確かめを通らなかった必須の出力の名前を載せるキー（worker・プラン・工程の進行が読み書きする。#4513）
+MISSING_OUTPUTS = "missing_outputs"
 
 
 # 任意の項目のうち配列のもの（置くときは写しの list にする）
@@ -87,12 +89,32 @@ def stopped(
     return result(tool, STOPPED, summary if summary is not None else detail, cause=c, **extra)
 
 
+def deps_missing(tool: str, detail: str, **extra: Any) -> dict[str, Any]:
+    """依存の欠け（コマンド・仮想環境が無い）で止まった結果。停止理由 `deps_missing` は人へ戻す。"""
+    return stopped(tool, "deps_missing", detail, **extra)
+
+
 def command(*args: str, ask: tuple[str, ...] = ()) -> dict[str, Any]:
     """`next`・`routes` の値（そのまま打てるコマンド）を組む。`args` はエントリポイントの名前の後ろの引数、`ask` は打つ側が埋めるキー。"""
     out: dict[str, Any] = {"argv": [ENTRY, *args]}
     if ask:
         out["ask"] = list(ask)
     return out
+
+
+def carry_cwd(out: dict[str, Any], cwd: object, tools: tuple[str, ...]) -> None:
+    """結果の後続コマンド（`next`・`routes`、止まった工程の続け方 `metrics.recovery` の `choices` と `pending`）のうち、
+    サブコマンドが `tools` のものへ `--cwd <cwd>` を足す。"""
+    routes = list(out["routes"].values()) if "routes" in out else []
+    nxt = [out["next"]] if "next" in out else []
+    metrics = out["metrics"] if isinstance(out.get("metrics"), dict) else {}
+    recovery = metrics["recovery"] if isinstance(metrics.get("recovery"), dict) else {}
+    listed = recovery["choices"] if isinstance(recovery.get("choices"), list) else []
+    chosen = [c["command"] for c in listed if isinstance(c, dict) and "command" in c]
+    pending = [recovery["pending"]] if "pending" in recovery else []
+    for cmd in [*nxt, *routes, *chosen, *pending]:
+        if cmd is not None and cmd["argv"][1] in tools:
+            cmd["argv"] = [*cmd["argv"], "--cwd", str(cwd)]
 
 
 def answer_errors(routes: object) -> list[str]:
@@ -110,6 +132,14 @@ def severity_errors(items: object) -> list[str]:
     words = [(i, word) for i, word in given if isinstance(word, str) and word]
     known = set(facts.ids(SEVERITIES)) if words else set()
     return [f"items/{i}/severity が重さの表（{facts.location(SEVERITIES)}）に無い" for i, word in words if word not in known]
+
+
+def pr_numbers(obj: Any) -> list[int]:
+    """結果 JSON の items の PR の番号（`{"kind": "pr", "number": <整数>}`）を並びの順に。items が無い・形が違えば空。
+
+    プランのステップの結果（`core.plan.steps`）と工程の出力の補い（`progress.stages.step_outputs`）が同じ規則で読む。"""
+    items = obj.get("items") if isinstance(obj, dict) and isinstance(obj.get("items"), list) else []
+    return [i["number"] for i in items if isinstance(i, dict) and i.get("kind") == "pr" and type(i.get("number")) is int]
 
 
 def item_fields() -> frozenset[str]:
@@ -167,6 +197,12 @@ def newer(obj: Any) -> bool:
     if isinstance(found, bool) or not isinstance(found, (int, float)):
         return False
     return found > internal.version() and found % 1 == 0  # JSON の 2.0 はスキーマでは整数
+
+
+def outputs_of(obj: Mapping[str, Any]) -> dict[str, Any]:
+    """結果や事象の `outputs`。dict でなければ空の dict。"""
+    found = obj.get("outputs")
+    return found if isinstance(found, dict) else {}
 
 
 def received(obj: Any) -> Optional[dict[str, Any]]:
@@ -234,9 +270,14 @@ def _format_for(stream: Optional[TextIO]) -> str:
         return JSON
 
 
-def _put_out(obj: dict[str, Any], stream: Optional[TextIO], columns: Optional[Sequence[text_view.Column]] = None) -> None:
-    """結果を出す形で 1 回書く。"""
-    text = text_view.render_text(obj, columns) if _format_for(stream) == TEXT else dumps_line(obj)
+def _put_out(
+    obj: dict[str, Any], stream: Optional[TextIO], columns: Optional[Sequence[text_view.Column]] = None, text: Optional[str] = None
+) -> None:
+    """結果を出す形で 1 回書く。文の形では `text` があればそれを、無ければ結果から組んだ文を出す。"""
+    if _format_for(stream) != TEXT:
+        text = dumps_line(obj)
+    elif text is None:
+        text = text_view.render_text(obj, columns)
     print(text, file=stream or sys.stdout)
 
 
@@ -250,16 +291,17 @@ def emit(
     code: Optional[int] = None,
     stream: Optional[TextIO] = None,
     columns: Optional[Sequence[text_view.Column]] = None,
+    text: Optional[str] = None,
 ) -> int:
     """結果を確かめて 1 行で出し、終了コードを返す。形が違えば元の結果を出さず、値を含まない誤りの文を標準エラーへ書き、代わりの `stopped`（invalid）を
     1 行で出して invalid の終了コードを返す。標準出力が端末なら文で出す（`_format_for`）。`columns` は文の items の表の列と見出し
-    （省けば items のキーを並べる。JSON には効かない）。"""
+    （省けば items のキーを並べる。JSON には効かない）。`text` は文の形で結果の代わりに出す文（人が次に打つ手順の案内など。JSON には効かない）。"""
     if code is None:
         code = code_for(obj)
     errs = _safe_errors(obj, code)
     if errs or code is None:
         return _emit_instead(errs or ["終了コードを決められない（stopped に cause が無い）"], stream)
-    _put_out(obj, stream, columns)
+    _put_out(obj, stream, columns, text)
     return code
 
 

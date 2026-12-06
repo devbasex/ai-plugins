@@ -10,8 +10,9 @@ from typing import Any, Optional
 import pytest
 
 from ndf.adapters import publish
-from ndf.adapters.github import PUBLIC, GitHubError
-from ndf.domains.crossreview import cli, drive, store
+from ndf.adapters.github import GitHubError
+from ndf.adapters.github_pulls import PUBLIC
+from ndf.domains.crossreview import cli, drive, drive_mvv, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.prior_decide import Remark
 from ndf.domains.records import jsonl, mvv
@@ -52,7 +53,7 @@ class Visibility:
 
 
 class Review:
-    """MVV に反する指摘の見送り・人の承認が要る操作の指摘・根拠の記述の誤りを 1 件ずつ残して収束するレビュー。"""
+    """MVV に反する指摘と必ず人の承認が要る操作に当たる指摘の見送り・根拠の記述の誤りを残して収束するレビュー。"""
 
     def __init__(self, repos: Repos, wt: Path, tmp_path: Path, capsys: Any, monkeypatch: Any, hub: Any):
         _push_base(repos, text=REDLINE_BODY)
@@ -102,27 +103,27 @@ def test_result_and_records_hold_the_findings_judged_by_the_mvv(review: Review, 
     head = sh(review.wt, "rev-parse", "HEAD").strip()
     assert review.asked[1] == [{"o/other"}]
     citation = {"id": "r1-n1", "path": "doc.md", "line": 2, "cited": CITED, "unknown": [CITED], "outcome": "fixed"}
-    assert {k: out[k] for k in ("version", "head", "findings", "citations", "redlines", "disputed")} == {
+    assert {k: out[k] for k in ("version", "head", "findings", "citations", "disputed")} == {
         "version": 11,
         "head": head,
         "findings": [],
         "citations": [citation],
-        "redlines": [{"id": "r1-2", "item": "P1", "text": REDLINE}],
-        "disputed": [{"id": "r1-1", "item": "Value 1", "reason": REASON}],
+        "disputed": [{"id": "r1-1", "item": "Value 1", "reason": REASON}, {"id": "r1-2", "item": "P1", "reason": REASON}],
     }
+    assert "redlines" not in out
     got = {r["id"]: (r["pr"], r["head"], r["sha256"], r["item"], r["outcome"], r.get("reason"), r.get("text")) for r in _reviews()}
     shared = (PR, head, out["sha256"])
     assert got == {
         "r1-n1": (*shared, CITED, "fixed", None, None),
         "r1-1": (*shared, "Value 1", "deferred", REASON, None),
-        "r1-2": (*shared, "P1", "redline", None, REDLINE),
+        "r1-2": (*shared, "P1", "deferred", REASON, None),
     }
-    assert [(s["kind"], s["id"]) for s in _records("mvv-signals")] == [("review_disputed", "r1-1")]
+    assert [(s["kind"], s["id"]) for s in _records("mvv-signals")] == [("review_disputed", "r1-1"), ("review_disputed", "r1-2")]
     assert {r["repo"] for r in _reviews()} == {str(repos.main.resolve())}
     # 前回の収束を返す打ち直しは、担当を起動せず、同じ結果を返し、記録を足さない
     seen = Visibility()
     assert review.run(seen)["outputs"]["mvv"] == out
-    assert (review.calls, seen.asked, len(_reviews()), len(_records("mvv-signals"))) == ([], [{"o/other"}], 3, 1)
+    assert (review.calls, seen.asked, len(_reviews()), len(_records("mvv-signals"))) == ([], [{"o/other"}], 3, 2)
 
 
 def test_fixed_finding_is_listed_without_a_reason(review: Review) -> None:
@@ -131,7 +132,7 @@ def test_fixed_finding_is_listed_without_a_reason(review: Review) -> None:
     _, got = _base(review.capsys, review.monkeypatch, fake, review.wt)
     out = got["outputs"]["mvv"]
     assert out["findings"] == [{"id": "r1-1", "item": "Value 1", "by": "codex", "outcome": "fixed"}]
-    assert out["redlines"] == out["disputed"] == [] and _records("mvv-signals") == []
+    assert out["disputed"] == [] and _records("mvv-signals") == []
 
 
 def test_issue_4090_7_unreachable_github_hides_the_free_text_and_the_records_are_completed_later(review: Review) -> None:
@@ -140,22 +141,21 @@ def test_issue_4090_7_unreachable_github_hides_the_free_text_and_the_records_are
     got = review.run(seen)
     out, hidden = got["outputs"]["mvv"], publish.WITHHELD
     assert review.asked == (1, [])
-    assert [(d["id"], d["reason"]) for d in out["disputed"]] == [("r1-1", hidden)]
-    assert [(r["id"], r["item"], r["text"]) for r in out["redlines"]] == [("r1-2", "P1", hidden)]
+    assert [(d["id"], d["item"], d["reason"]) for d in out["disputed"]] == [("r1-1", "Value 1", hidden), ("r1-2", "P1", hidden)]
     [citation] = out["citations"]
     assert [citation[k] for k in ("path", "cited", "unknown")] == [hidden, hidden, [hidden]]
     told = [w for w in got["warnings"] if w.startswith("MVV の")]
     assert len(told) == 2 and all("通信の障害" in w for w in told) and "o/other" not in json.dumps(out, ensure_ascii=False)
     assert LEAK not in json.dumps([out, told], ensure_ascii=False)
     written = _reviews()
-    # 承認ゲートの判定に要る行（見送り・レッドライン）を先に書く
-    assert [(r["outcome"], r["withheld"]) for r in written] == [("deferred", True), ("redline", True), ("fixed", True)]
+    # 承認ゲートの判定に要る行（見送り）を先に書く
+    assert [(r["outcome"], r["withheld"]) for r in written] == [("deferred", True), ("deferred", True), ("fixed", True)]
     assert "o/other" not in json.dumps(written) and hidden not in json.dumps(written, ensure_ascii=False)
-    assert len(_records("mvv-signals")) == 1
+    assert len(_records("mvv-signals")) == 2
     # 照会できないまま打ち直しても足さない。照会できれば、担当を起動せずに伏せない記録を足し、その後は照会できなくても足さない
     for error, count in ((seen.error, 3), (None, 6), (seen.error, 6)):
         review.run(Visibility(error))
-        assert (review.calls, len(_reviews()), len(_records("mvv-signals"))) == ([], count, 1)
+        assert (review.calls, len(_reviews()), len(_records("mvv-signals"))) == ([], count, 2)
     assert not any("withheld" in r for r in _reviews()[3:])
 
 
@@ -169,15 +169,15 @@ def _refuse(*_: Any) -> None:
 
 
 def test_records_that_cannot_be_written_stop_the_review_until_written(review: Review, monkeypatch: pytest.MonkeyPatch) -> None:
-    """受け入れ条件 5: 見送り・レッドラインの記録を書けなければ、収束でも STOPPED・mvv_record_failed で止まる。保存先のパスを含む
+    """受け入れ条件 5: 見送りの記録を書けなければ、収束でも STOPPED・mvv_record_failed で止まる。保存先のパスを含む
     原因は、認証情報を伏せて状態ファイルだけに残す。直して打ち直すと欠けた行を書いて収束し、注意を消す。"""
     path = mvv.record_path("mvv-validation")
     path.mkdir(parents=True)
     got = review.run(Visibility(), kind=STOP)
     assert len(got["outputs"]["mvv"]["citations"]) == 1 and "converged" in got["summary"]
-    assert got["warnings"].count(drive.RECORDS_UNWRITTEN) == 1
+    assert got["warnings"].count(drive_mvv.RECORDS_UNWRITTEN) == 1
     body = review.hub.comments[-1][2]
-    assert drive.RECORDS_UNWRITTEN in body and str(path) not in body + json.dumps(got, ensure_ascii=False)
+    assert drive_mvv.RECORDS_UNWRITTEN in body and str(path) not in body + json.dumps(got, ensure_ascii=False)
     error = _state(review.state)[store.MVV_RECORD_ERROR]
     assert error.startswith("追記: IsADirectoryError: ") and str(path) in error
     # 同じ head の打ち直しは、失敗が続く間は止まったまま PR のコメントを書き直さず、書けたら収束して失敗の注意を消す。また失敗したら止まる
@@ -185,17 +185,17 @@ def test_records_that_cannot_be_written_stop_the_review_until_written(review: Re
     review.run(Visibility(), kind=STOP)
     assert (review.calls, len(review.hub.comments)) == ([], written)
     path.rmdir()
-    assert drive.RECORDS_UNWRITTEN not in review.run(Visibility()).get("warnings", [])
+    assert drive_mvv.RECORDS_UNWRITTEN not in review.run(Visibility()).get("warnings", [])
     assert store.MVV_RECORD_ERROR not in _state(review.state) and len(_reviews()) == 3
     assert (review.calls, len(review.hub.comments)) == ([], written + 1)
-    assert drive.RECORDS_UNWRITTEN not in review.hub.comments[-1][2]
+    assert drive_mvv.RECORDS_UNWRITTEN not in review.hub.comments[-1][2]
     with monkeypatch.context() as broken:
         broken.setattr(mvv, "record_review", _refuse)
         review.run(Visibility(), kind=STOP)
     error = _state(review.state)[store.MVV_RECORD_ERROR]
     assert error.startswith("記録の書き込み: OSError: /mnt/held/records.jsonl") and TOKEN not in error
     assert (review.calls, len(review.hub.comments)) == ([], written + 2)
-    assert drive.RECORDS_UNWRITTEN in review.hub.comments[-1][2]
+    assert drive_mvv.RECORDS_UNWRITTEN in review.hub.comments[-1][2]
 
 
 def test_cause_that_cannot_be_saved_still_stops_the_review(review: Review, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -207,9 +207,9 @@ def test_cause_that_cannot_be_saved_still_stops_the_review(review: Review, monke
     monkeypatch.setattr(drive, "_save", lambda run: _refuse() if store.MVV_RECORD_ERROR in run.data else save(run))
     got = review.run(Visibility(), kind=STOP)
     assert len(got["outputs"]["mvv"]["citations"]) == 1
-    assert {drive.RECORDS_UNWRITTEN, drive.CAUSE_UNSAVED} <= set(got["warnings"])
+    assert {drive_mvv.RECORDS_UNWRITTEN, drive_mvv.CAUSE_UNSAVED} <= set(got["warnings"])
     body = review.hub.comments[-1][2]
-    assert drive.RECORDS_UNWRITTEN in body and FULL not in json.dumps(got, ensure_ascii=False) + body
+    assert drive_mvv.RECORDS_UNWRITTEN in body and FULL not in json.dumps(got, ensure_ascii=False) + body
     review.run(Visibility(), kind=STOP)
     assert (review.calls, len(review.hub.comments)) == ([], written + 1)
 
@@ -222,10 +222,11 @@ def test_findings_of_an_earlier_mvv_are_left_out(review: Review, repos: Repos) -
     _push_base(repos, 12)
     _, got = _base(review.capsys, review.monkeypatch, Fixer(review.state, review.wt), review.wt)
     out = got["outputs"]["mvv"]
-    assert (out["version"], out["findings"], out["redlines"], out["disputed"]) == (12, [], [], [])
+    assert (out["version"], out["findings"], out["disputed"]) == (12, [], [])
     now = [r for r in _reviews() if r["mvv_version"] == 12]
     assert [r["id"] for r in now if "item" in r] == [c["id"] for c in out["citations"]] == ["r3-n1"]
-    assert [(r["id"], r["outcome"], "defer" in r) for r in now if "item" not in r] == [("r1-1", "deferred", False)]
+    plain = [(r["id"], r["outcome"], "defer" in r) for r in now if "item" not in r]
+    assert plain == [("r1-1", "deferred", False), ("r1-2", "deferred", False)]
 
 
 def test_issue_4090_5_citation_error_reaches_the_result_and_the_records_after_starting_over(

@@ -17,9 +17,11 @@
       "version_pattern": "gh version (\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)",
       "min_version": "2.17.0",
       "help": [
-        {"args": ["--help"], "flags": ["api", "auth"]},
-        {"args": ["api", "--help"], "flags": ["--method"]},
-        {"args": ["auth", "--help"], "flags": ["token"]}
+        {"args": ["--help"], "flags": ["api", "auth", "repo"]},
+        {"args": ["api", "--help"], "flags": ["--method", "-i", "--paginate", "--jq"]},
+        {"args": ["auth", "--help"], "flags": ["token"]},
+        {"args": ["repo", "--help"], "flags": ["view"]},
+        {"args": ["repo", "view", "--help"], "flags": ["--json", "--jq"]}
       ]
     },
     {

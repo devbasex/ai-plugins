@@ -1,0 +1,49 @@
+"""触る場所の重なりの知らせに既定の順序を付ける書き込み（#4304 の決定 10）。耐久ステップ `run.order_overlap` が呼ぶ。"""
+
+from __future__ import annotations
+
+import dataclasses
+from typing import Any
+
+from ndf.progress import lane, model
+from ndf.progress import plan as table
+from ndf.progress.lane import rules
+
+# 既定の順序で足した `after` を表す、`lane_changed` の中身の `rule` の値と、知らせを閉じる理由
+ORDER_RULE = "default_order"
+ORDER_REASONS = {
+    rules.ORDERED: "既定の順序で、レーン {lane} を {after} の後にした",
+    rules.BASE_SYNC: "after は足さない（変えたファイルだけの重なり・マージ済みの作業・順序を付け直せるレーンが無い、のどれか）。後にマージする側がベースブランチをマージして直す",
+}
+
+
+def _adds_errors(view: lane.PlanView, rows: lane.Lanes, later: str, after: list[str]) -> bool:
+    """レーン `later` の `after` を `after` にすると、計画の検査に新しく当たる箇所が出るか。"""
+    spec = dataclasses.replace(view.lanes[later], after=tuple(after))
+    changed = dataclasses.replace(view, lanes={**view.lanes, later: spec})
+    return bool(set(lane.plan_errors(changed, rows)) - set(lane.plan_errors(view, rows)))
+
+
+def write_order(conn: Any, plan_id: str, request: str) -> dict[str, Any] | None:
+    """重なりの知らせに既定の順序（`rules.default_order`）を付ける。`after` を足して（`lane_changed`。中身に `rule`）閉じるか、
+    理由を書いて閉じる。輪になる・計画の検査に新しく当たる組は書かずに `{"left": True}`。
+
+    同じトランザクションで計画を読み直し、動いていない計画か、知らせが既に閉じていれば書かずに None。"""
+    lane.lock_plan(conn, plan_id)
+    view, rows = lane.read_view(conn, plan_id)
+    found = view.requests.get(request)
+    if view.state != lane.RUNNING or found is None or found.closed is not None:
+        return None
+    word, later, ref = rules.default_order(view, rows, found.body)
+    if word == rules.CYCLE:
+        return {"left": True}
+    out: dict[str, Any] = {"closed": True, "rule": word}
+    if later is not None and ref is not None:
+        after = list(dict.fromkeys([*view.lanes[later].after, ref]))
+        if _adds_errors(view, rows, later, after):
+            return {"left": True}
+        draft = model.EventDraft("lane_changed", model.WORKFLOW_ACTOR, later, payload={"after": after, "rule": ORDER_RULE})
+        table._append(conn, plan_id, [draft])
+        out = {**out, "lane": later, "after": ref}
+    table.close_request(conn, plan_id, request, ORDER_REASONS[word].format(lane=later, after=ref), model.WORKFLOW_ACTOR)
+    return out

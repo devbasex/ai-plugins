@@ -24,7 +24,8 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf.adapters import run_log
-from ndf.adapters.github import PUBLIC, UNKNOWN, GitHub, same_repo
+from ndf.adapters.github import GitHub, same_repo
+from ndf.adapters.github_pulls import PUBLIC, UNKNOWN
 
 # 落とした所の固定の文
 PRIVATE_REF_TEXT = "（非公開のリポジトリへの参照）"
@@ -58,11 +59,24 @@ _REPO_REF = re.compile(r"(?<![\w./-])(?P<repo>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)#\d+
 # リポジトリへの参照の形（URL を先に置き換えてから番号の形を見る）
 _REPO_PATTERNS = (_REPO_URL, _REPO_REF)
 _HOME = re.compile(r"/(?:home|Users)/[^/\s)\]>\"'`]+")
-_EMAIL = re.compile(r"(?<![\w.+-])(?P<local>[\w.+-]+)@(?P<domain>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
+_EMAIL = re.compile(r"(?<![\w.+-])(?P<local>[\w.+-]+)@(?P<domain>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![\w-])")
 # 由来の参照（`issue #12`・`PR #12`）。別のリポジトリへ書くときはリポジトリを足す（#3077）
 _BARE_REF = re.compile(r"^(?P<label>(?:issue|PR|pr|Issue)\s*)#(?P<number>\d+)$")
 # 公開の書き先へ、非公開のリポジトリの由来を書くときの固定の文（3391-2）。完全な参照は手元の引継ぎ文書だけに置く
 PRIVATE_ORIGIN = "非公開のリポジトリの課題"
+# `scrub` が落とした所へ置く固定の文ごとの、落とす前の値の形（`redacted_pattern`）。どれも短い側から一致させる
+_VALUE_SHAPES = {
+    run_log.MASK: r"[!-~]+?",
+    PRIVATE_REF_TEXT: r"[!-~]*?/[!-~]+?",
+    HOME_TEXT: r"""/(?:home|Users)/[^/\s)\]>"'`]+?""",
+    EMAIL_TEXT: r"[\w.+-]+?@[A-Za-z0-9.-]+?",  # 手元の部分は `_EMAIL` と同じ文字（日本語を含む）
+    ACCOUNT_TEXT: r"[A-Za-z0-9_.-]{3,}?",
+}
+_PLACEHOLDER = re.compile("(" + "|".join(map(re.escape, _VALUE_SHAPES)) + ")")
+# 認証ヘッダーの値は行末まで伏せるので、空白をまたぐ
+_HEADER_BEFORE = re.compile(r"(?i)authorization\s*[:=]\s*$")
+# 固定の文で始まる・終わる引用は、値の途中を候補にしない
+_VALUE_START, _VALUE_END = r"(?<![A-Za-z0-9_-])", r"(?![A-Za-z0-9_-])"
 
 
 class DropKind(StrEnum):
@@ -88,6 +102,8 @@ class Published(NamedTuple):
     number: int
     url: str
     dropped: dict[str, int]
+    # 書いたコメントの ID（REST の `id`。自分が書いたコメントを消すのに使う。#4580）。コメントでないか、読めなければ 0
+    comment_id: int = 0
 
 
 def local_accounts() -> frozenset[str]:
@@ -141,19 +157,22 @@ def _bare_repo(repo: str) -> re.Pattern[str]:
     )
 
 
-def _hidden_spans(text: str, private: set[str], bare: Optional[str] = None) -> list[tuple[int, int, bool]]:
+def _hidden_spans(
+    text: str, private: set[str], bare: Optional[str] = None, secrets: Optional[list[str]] = None
+) -> list[tuple[int, int, bool]]:
     """原文の上で伏せる範囲と、秘密を含むか（真なら秘密の伏せ字、偽なら非公開の参照の文）。重なる範囲は和にまとめる。
 
     秘密の範囲（`run_log.secret_spans`）と、秘密と重なる URL の全体（認証情報の付いた URL）と、`private` の参照の範囲を
     伏せ字をかける前の原文で求め、1 回で置き換える。参照を先に置き換えると参照の境界をまたぐ秘密の後半が残り、
     秘密を先に伏せると `ssh://...@github.com/<所有者>/<リポジトリ>` が参照の形に一致しなくなってリポジトリ名が残るためである。
+    `secrets` は照らす秘密の値（None なら秘密の環境変数の値。`[]` なら秘密の形だけ）。
     """
-    secrets = run_log.secret_spans(text)
-    marked = [(start, end, True) for start, end in secrets]
+    found = run_log.secret_spans(text, secrets)
+    marked = [(start, end, True) for start, end in found]
     lowered = {r.lower() for r in private}
     for pattern in _REPO_PATTERNS:
         for m in pattern.finditer(text):
-            if pattern is _REPO_URL and _overlaps(m.span(), secrets):
+            if pattern is _REPO_URL and _overlaps(m.span(), found):
                 marked.append((m.start(), m.end(), True))
             elif m["repo"].lower() in lowered:
                 marked.append((m.start(), m.end(), False))
@@ -162,8 +181,10 @@ def _hidden_spans(text: str, private: set[str], bare: Optional[str] = None) -> l
     return run_log.union_marked_spans(marked)
 
 
-def _drop_hidden(text: str, private: set[str], bare: Optional[str] = None) -> tuple[str, dict[str, int]]:
-    spans = _hidden_spans(text, private, bare)
+def _drop_hidden(
+    text: str, private: set[str], bare: Optional[str] = None, secrets: Optional[list[str]] = None
+) -> tuple[str, dict[str, int]]:
+    spans = _hidden_spans(text, private, bare, secrets)
     dropped = Counter[str](DropKind.SECRET if secret else DropKind.PRIVATE_REF for _, _, secret in spans)
     if dropped[DropKind.SECRET]:
         dropped[DropKind.SECRET] = 1
@@ -171,13 +192,17 @@ def _drop_hidden(text: str, private: set[str], bare: Optional[str] = None) -> tu
     return masked, dict(dropped)
 
 
+def _public_email(m: re.Match[str]) -> bool:
+    domain = m["domain"].lower()
+    return m[0].lower() in PUBLIC_EMAILS or domain == PUBLIC_EMAIL_DOMAIN or domain.endswith("." + PUBLIC_EMAIL_DOMAIN)
+
+
 def _drop_emails(text: str) -> tuple[str, int]:
     count = 0
 
     def repl(m: re.Match[str]) -> str:
         nonlocal count
-        domain = m["domain"].lower()
-        if m[0].lower() in PUBLIC_EMAILS or domain == PUBLIC_EMAIL_DOMAIN or domain.endswith("." + PUBLIC_EMAIL_DOMAIN):
+        if _public_email(m):
             return m[0]
         count += 1
         return EMAIL_TEXT
@@ -193,13 +218,21 @@ def _drop_accounts(text: str, accounts: Iterable[str]) -> tuple[str, int]:
     return pattern.subn(ACCOUNT_TEXT, text)
 
 
-def scrub(text: str, public: bool, private_repos: Iterable[str] = (), accounts: Iterable[str] = (), bare: Optional[str] = None) -> Scrubbed:
+def scrub(
+    text: str,
+    public: bool,
+    private_repos: Iterable[str] = (),
+    accounts: Iterable[str] = (),
+    bare: Optional[str] = None,
+    secrets: Optional[list[str]] = None,
+) -> Scrubbed:
     """書く本文から、書き先に出してはいけないものを落とす（上の表）。`public` は書き先が公開か。
 
     秘密（認証情報の付いた URL は全体）は書き先によらず落とし、非公開の参照は公開の書き先でだけ落とす。`bare` のリポジトリが
-    `private_repos` にあれば、その完全名が単独で現れる所も参照と同じに落とす（`_bare_repo`）。
+    `private_repos` にあれば、その完全名が単独で現れる所も参照と同じに落とす（`_bare_repo`）。`secrets` は照らす秘密の値
+    （None なら秘密の環境変数の値、`[]` なら秘密の形だけ。`_hidden_spans`）。
     """
-    text, dropped = _drop_hidden(text, set(private_repos) if public else set(), bare)
+    text, dropped = _drop_hidden(text, set(private_repos) if public else set(), bare, secrets)
     if public:
         steps = (
             (DropKind.HOME, lambda t: _HOME.subn(HOME_TEXT, t)),
@@ -211,6 +244,80 @@ def scrub(text: str, public: bool, private_repos: Iterable[str] = (), accounts: 
             if n:
                 dropped[kind] = n
     return Scrubbed(text, dropped)
+
+
+# 伏せ字の規則を当てる範囲を返す関数（本文 → 始まりと終わりの組。`Publisher.guarded` の `steady`）
+Steady = Callable[[str], Sequence[tuple[int, int]]]
+
+
+class SteadySecret(Exception):
+    """`steady` の範囲の内側に秘密の環境変数の値がある（値は持たない。打つ環境で結果が変わるので伏せずに止める。#4882）。"""
+
+
+class HitKind(StrEnum):
+    """`Publisher.locate` が返す、伏せ字の規則に当たった所の種類。"""
+
+    SECRET_SHAPE = "secret_shape"
+    SECRET_VALUE = "secret_value"
+    PRIVATE_REF = "private_ref"
+    HOME = "home"
+    EMAIL = "email"
+
+
+def whole(text: str) -> list[tuple[int, int]]:
+    """本文の全体を 1 つの範囲として返す（マーカーを持たない公開の Release の本文に使う `steady`）。"""
+    return [(0, len(text))]
+
+
+def _env_secret_spans(text: str) -> list[tuple[int, int]]:
+    """秘密の環境変数の値が現れる範囲（秘密の形は含めない）。"""
+    return [(m.start(), m.end()) for value in run_log.secret_values() for m in re.finditer(re.escape(value), text)]
+
+
+def _steady_scrub(
+    text: str, spans: Sequence[tuple[int, int]], public: bool, private: set[str], accounts: Iterable[str], bare: Optional[str]
+) -> Scrubbed:
+    """範囲の内側と外側に分けて `scrub` を当てる。内側は打つ環境に依らない規則（アカウント名を照らさず、秘密は形だけ）で伏せる。
+
+    内側の秘密の環境変数の値は呼び手（`Publisher.guarded`）が先に止める。外側は今の検査のまま。
+    """
+    pieces: list[tuple[str, bool]] = []
+    at = 0
+    for start, end in run_log.union_spans([(s, e) for s, e in spans if s < e]):
+        pieces += [(text[at:start], False), (text[start:end], True)]
+        at = end
+    pieces.append((text[at:], False))
+    parts: list[str] = []
+    dropped: Counter[str] = Counter()
+    for piece, inside in pieces:
+        if piece:
+            got = scrub(piece, public, private, () if inside else accounts, bare, [] if inside else None)
+            parts.append(got.text)
+            dropped.update(got.dropped)
+    if dropped[DropKind.SECRET]:
+        dropped[DropKind.SECRET] = 1
+    return Scrubbed("".join(parts), dict(dropped))
+
+
+def redacted_pattern(redacted: str) -> re.Pattern[str]:
+    """伏せた後の文 `redacted` を伏せる前の文の中から探す正規表現。固定の文の所は、その種類の値の形（`_VALUE_SHAPES`）に一致させる。
+
+    探す側は伏せ直さない。伏せる対象は実行する環境（アカウント名・秘密の環境変数）と前後の文字で変わり、
+    伏せ直すと前と同じ形にならないためである。値とその後ろの文字は 1 組ずつ確定し（アトミックグループ）、後ろが一致しなくても
+    前の値の長さを選び直さない。固定の文が多い引用で、割り当ての総当たりにならないようにする。
+    """
+    parts = _PLACEHOLDER.split(redacted)
+    out = [re.escape(parts[0]) if parts[0] else _VALUE_START if len(parts) > 1 else ""]
+    pending = ""
+    for before, mark, after in zip(parts[::2], parts[1::2], parts[2::2]):
+        header = mark == run_log.MASK and _HEADER_BEFORE.search(before)
+        pending += (".+?" if header else _VALUE_SHAPES[mark]) + re.escape(after)
+        if after:
+            out.append(f"(?>{pending})")
+            pending = ""
+    if len(parts) > 1 and not parts[-1]:
+        pending += _VALUE_END
+    return re.compile("".join([*out, pending]))
 
 
 # 参照先の公開範囲を確かめられず、どこを伏せるかを決められなかった自由記述の代わりに出す文
@@ -255,6 +362,8 @@ class Publisher:
     hub: GitHub
     accounts: frozenset[str] = field(default_factory=local_accounts)
     _visibility: Optional[str] = field(default=None, init=False)
+    # 参照先の公開範囲（小文字の名前ごと）。同じエントリポイントでは同じリポジトリを 1 回だけ問う
+    _seen: dict[str, str] = field(default_factory=dict, init=False)
 
     def visibility(self) -> str:
         """書き先の公開範囲（1 つのエントリポイントで 1 回だけ読む）。"""
@@ -275,6 +384,12 @@ class Publisher:
         """
         if not exposed:
             return set()
+        asked, tainted = self._sort_refs(texts, assume_public)
+        self._read_refs(asked)
+        return tainted | {r for r in asked if self._seen.get(r.lower()) != PUBLIC}
+
+    def _sort_refs(self, texts: Sequence[str], assume_public: bool) -> tuple[set[str], set[str]]:
+        """本文の参照を、公開範囲を照会するものと、秘密を含むので照会しないものに分ける（`_private_refs` の対象）。"""
         clean: set[str] = set()
         tainted: set[str] = set()
 
@@ -293,20 +408,55 @@ class Publisher:
                     sort(self.hub.repo, m.span(), secrets)
         # 照会の直前に same_repo と同じ規則（大文字・小文字を区別しない）で名前をまとめ、同じリポジトリを 1 回だけ問う
         dirty = {t.lower() for t in tainted}
-        asked = set({r.lower(): r for r in sorted(clean) if r.lower() not in dirty}.values())
-        seen = self.hub.visibilities(asked) if asked else {}
-        return tainted | {r for r, v in seen.items() if v != PUBLIC}
+        return set({r.lower(): r for r in sorted(clean) if r.lower() not in dirty}.values()), tainted
 
-    def guarded(self, *texts: str, assume_public: bool = False) -> tuple[list[str], dict[str, int]]:
+    def _read_refs(self, refs: set[str]) -> None:
+        unread = {r for r in refs if r.lower() not in self._seen}
+        if unread:
+            self._seen.update({r.lower(): v for r, v in self.hub.visibilities(unread).items()})
+
+    def _read_with_target(self, texts: Sequence[str]) -> None:
+        """書き先の公開範囲をまだ読んでいなければ、本文の参照先と同じ 1 回の照会で読む。"""
+        if self._visibility is not None:
+            return
+        refs, _ = self._sort_refs(texts, False)
+        got = self.hub.visibilities({self.hub.repo, *(r for r in refs if r.lower() not in self._seen)})
+        self._visibility = got[self.hub.repo]
+        self._seen.update({r.lower(): v for r, v in got.items()})
+
+    def guarded(self, *texts: str, assume_public: bool = False, steady: Optional[Steady] = None) -> tuple[list[str], dict[str, int]]:
         """書く本文（題と本文など）を検査した結果と、落とした所の種類ごとの件数の和。
 
         `assume_public` が真なら書き先の公開範囲を照会せず、公開の書き先として伏せる（受け手が書き先の閲覧者と限らない結果）。
+        `steady` を渡すと、それが返す範囲の内側を打つ環境に依らない規則で検査し（`_steady_scrub`）、内側に秘密の環境変数の値が
+        あれば `SteadySecret` を送出する（#4882）。省けば今の検査のまま。
         """
         exposed = True if assume_public else self.exposed()
         private = self._private_refs(texts, exposed, assume_public)
         bare = next((r for r in private if same_repo(r, self.hub.repo)), None) if assume_public else None
-        got = [scrub(text, exposed, private, self.accounts, bare) for text in texts]
+        if steady is None:
+            got = [scrub(text, exposed, private, self.accounts, bare) for text in texts]
+        else:
+            spans = [steady(text) for text in texts]
+            if any(_overlaps(hit, inner) for text, inner in zip(texts, spans) for hit in _env_secret_spans(text)):
+                raise SteadySecret("変更点のブロックに秘密の環境変数の値がある")
+            got = [_steady_scrub(text, inner, exposed, private, self.accounts, bare) for text, inner in zip(texts, spans)]
         return [g.text for g in got], dict(sum((Counter(g.dropped) for g in got), Counter()))
+
+    def locate(self, text: str) -> list[tuple[int, str]]:
+        """`text` の全体を `steady=whole` と同じ規則で調べ、当たった所の行番号（1 から）と種類（`HitKind`）を返す。
+
+        当たった値は返さず、何も書かない。秘密の環境変数の値も種類として返す（`guarded` では止まる所）。
+        """
+        exposed = self.exposed()
+        private = self._private_refs([text], exposed)
+        found: list[tuple[int, str]] = [(s, HitKind.SECRET_VALUE) for s, _ in _env_secret_spans(text)]
+        found += [(s, HitKind.SECRET_SHAPE) for s, _ in run_log.secret_spans(text, [])]
+        found += [(s, HitKind.PRIVATE_REF) for s, _, secret in _hidden_spans(text, private, None, []) if not secret]
+        if exposed:
+            found += [(m.start(), HitKind.HOME) for m in _HOME.finditer(text)]
+            found += [(m.start(), HitKind.EMAIL) for m in _EMAIL.finditer(text) if not _public_email(m)]
+        return sorted({(text.count("\n", 0, start) + 1, str(kind)) for start, kind in found})
 
     def origin(self, origin: str, source_repo: str) -> str:
         """由来の参照（`issue #12`）を、書き先の画面でも同じ課題を指す形にする（#3077）。
@@ -320,18 +470,43 @@ class Publisher:
         seen[self.hub.repo] = PUBLIC if self.exposed() else self.visibility()
         return qualified_ref(origin, source_repo, self.hub.repo, seen)
 
-    def create_issue(self, title: str, body: str, labels: Sequence[str] = ()) -> Published:
+    def create_issue(self, title: str, body: str, labels: Sequence[str] = (), mark: str = "") -> Published:
+        """`mark` は呼び手が生成した目印の行で、検査した本文の最後に足す（伏せると読み戻せない。入力の文を渡さない）。"""
         (safe_title, safe_body), dropped = self.guarded(title, body)
+        if mark:
+            safe_body = f"{safe_body.rstrip()}\n\n{mark}\n"
         made = self.hub.rest("POST", f"/repos/{self.hub.repo}/issues", {"title": safe_title, "body": safe_body, "labels": list(labels)})
         return Published(int(made["number"]), str(made["html_url"]), dropped)
 
     def comment(self, number: int, body: str) -> Published:
         (safe,), dropped = self.guarded(body)
         made = self.hub.rest("POST", f"/repos/{self.hub.repo}/issues/{int(number)}/comments", {"body": safe})
-        return Published(int(number), str(made["html_url"]), dropped)
+        made_id = made.get("id")
+        return Published(
+            int(number), str(made["html_url"]), dropped, made_id if isinstance(made_id, int) and not isinstance(made_id, bool) else 0
+        )
 
-    def edit_body(self, number: int, body: str) -> Published:
-        """Issue か PR の本文を書き換える（PR の本文も Issue の API で書ける）。"""
-        (safe,), dropped = self.guarded(body)
+    def comment_unchanged(
+        self, number: int, body: str, exposed_before: bool = False, steady: Optional[Steady] = None
+    ) -> Optional[Published]:
+        """検査しても変わらない本文だけをコメントで足す。伏せる所があれば何も書かずに None（本文のハッシュを別に持つ呼び手が、
+        持っているハッシュと違う本文を書かないため）。検査は 1 回だけ。
+
+        `exposed_before` は、呼び手が同じ書き先を公開（か読めない）と先に確かめていれば真にする。このときは書き先と参照先の公開範囲を
+        1 回の照会で読む。偽なら書き先を先に読み、非公開・内部の書き先では本文の参照先の名前を照会に含めない。"""
+        if exposed_before:
+            self._read_with_target([body])
+        (safe,), dropped = self.guarded(body, steady=steady)
+        if safe != body:
+            return None
+        made = self.hub.rest("POST", f"/repos/{self.hub.repo}/issues/{int(number)}/comments", {"body": body})
+        made_id = made.get("id")
+        return Published(
+            int(number), str(made["html_url"]), dropped, made_id if isinstance(made_id, int) and not isinstance(made_id, bool) else 0
+        )
+
+    def edit_body(self, number: int, body: str, steady: Optional[Steady] = None) -> Published:
+        """Issue か PR の本文を書き換える（PR の本文も Issue の API で書ける）。`steady` は `guarded` へ渡す。"""
+        (safe,), dropped = self.guarded(body, steady=steady)
         made = self.hub.rest("PATCH", f"/repos/{self.hub.repo}/issues/{int(number)}", {"body": safe})
         return Published(int(number), str(made["html_url"]), dropped)

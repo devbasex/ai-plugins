@@ -32,15 +32,16 @@ def output_of(result: subprocess.CompletedProcess) -> str:
 def repo(tmp_path: Path) -> Path:
     """git が追跡する `.md` を持つ最小のリポジトリ。
 
-    `EXEMPT` の指し先（`CHANGELOG.md`・`docs/archive/scripts-map/inventory.md`）を置く。
+    `EXEMPT` の指し先（`docs/archive/scripts-map/inventory.md`・`plugins/ndf/docs/contracts/commands.md`）を置く。
     **除外の指し先が無いこと自体を失敗として扱う**ため、置かないとチェックそのものが落ちる（#417 の 6）。
     """
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / "docs" / "archive" / "scripts-map").mkdir(parents=True)
     (tmp_path / "issues").mkdir()
     (tmp_path / "docs" / "short.md").write_text("x\n" * 10, encoding="utf-8")
-    (tmp_path / "CHANGELOG.md").write_text("x\n" * 900, encoding="utf-8")
     (tmp_path / "docs" / "archive" / "scripts-map" / "inventory.md").write_text("x\n" * 900, encoding="utf-8")
+    (tmp_path / "plugins" / "ndf" / "docs" / "contracts").mkdir(parents=True)
+    (tmp_path / "plugins" / "ndf" / "docs" / "contracts" / "commands.md").write_text("x\n" * 900, encoding="utf-8")
     subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True, capture_output=True)
     return tmp_path
 
@@ -91,15 +92,15 @@ def test_untracked_files_are_not_scanned(repo: Path) -> None:
 
 
 def test_an_exempt_document_over_the_limit_passes(repo: Path) -> None:
-    """書式が 1 ファイルを前提にする文書は外す（`CHANGELOG.md`）。"""
-    track(repo, "CHANGELOG.md", 900)
+    """書式が 1 ファイルを前提にする文書は外す。"""
+    track(repo, "docs/archive/scripts-map/inventory.md", 900)
     result = run(repo)
     assert result.returncode == 0, output_of(result)
 
 
 def test_an_exempt_document_under_the_limit_fails(repo: Path) -> None:
     """外したのに基準を下回っているなら、除外そのものが要らない。"""
-    track(repo, "CHANGELOG.md", 10)
+    track(repo, "docs/archive/scripts-map/inventory.md", 10)
     result = run(repo)
     assert result.returncode == 1
     assert "EXEMPT" in output_of(result)
@@ -152,8 +153,8 @@ def test_a_non_ascii_filename_is_scanned(repo: Path) -> None:
 def test_a_scan_that_is_empty_after_the_exclusions_is_a_failure(repo: Path) -> None:
     """`git ls-files` が非空でも、除外の後に 0 件ならチェックは働いていない（#417 の 2）。"""
     untrack(repo, "docs/short.md")
-    untrack(repo, "CHANGELOG.md")
     untrack(repo, "docs/archive/scripts-map/inventory.md")
+    untrack(repo, "plugins/ndf/docs/contracts/commands.md")
     track(repo, "issues/plan.md", 900)
     result = run(repo)
     assert result.returncode == 2, output_of(result)
@@ -161,7 +162,15 @@ def test_a_scan_that_is_empty_after_the_exclusions_is_a_failure(repo: Path) -> N
 
 def test_an_exemption_for_a_missing_file_fails(repo: Path) -> None:
     """除外は片方向ではない。指し先が無い除外は、除外そのものが古い（#417 の 6）。"""
-    untrack(repo, "CHANGELOG.md")
+    untrack(repo, "docs/archive/scripts-map/inventory.md")
+    result = run(repo)
+    assert result.returncode == 1, output_of(result)
+    assert "docs/archive/scripts-map/inventory.md" in output_of(result)
+
+
+def test_a_changelog_over_the_limit_fails(repo: Path) -> None:
+    """変更点はファイルに持たないので、`CHANGELOG.md` も行数の上限の対象である（#4882）。"""
+    track(repo, "CHANGELOG.md", 900)
     result = run(repo)
     assert result.returncode == 1, output_of(result)
     assert "CHANGELOG.md" in output_of(result)

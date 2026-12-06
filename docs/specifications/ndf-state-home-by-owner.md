@@ -5,7 +5,7 @@ NDF がリポジトリの外に書く状態は、持ち主（チェックアウ�
 旧の版の置き場（`~/.local/state/ndf`）の台帳と記録は読まず、更新したときに `state-home.py migrate` で一度だけ移す。
 
 例: devbase の `ai-plugins-dev-1` と `ai-plugins-dev-2` は `~/.claude`（volume `devbase_home_personal`）を共有し、`/work` は別の
-volume（`devbase_work_1`・`_2`）で、どちらにも `/work/ai-plugins` がある。両方で並列の計画 `p3` を流したとき:
+volume（`devbase_work_1`・`_2`）で、どちらにも `/work/ai-plugins` がある。両方で並列開発計画 `p3` を流したとき:
 
 | 状態 | dev-1 の置き場 | dev-2 の置き場 | 結果 |
 | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ volume（`devbase_work_1`・`_2`）で、どちらにも `/work/ai-plugins` が�
 
 すべての状態を `~/.local/state/ndf` に置いていた。devbase では `~/.local` は volume ではなくコンテナの書き込み層にあり、
 EC2 の再起動や `docker stop` → `start` では残るが、コンテナを作り直すと消える。2026-11-07 の `ai-plugins-dev-1` では、
-並列の計画 `p3` の耐久の記録・プランの状態 `sv/`（361 MB）・台帳など合計約 720 MB がここにあった。消えると `p3` は最初からになる。
+並列開発計画 `p3` の耐久の記録・プランの状態 `sv/`（361 MB）・台帳など合計約 720 MB がここにあった。消えると `p3` は最初からになる。
 
 永続の `~/.claude`（`/persistent/group/.claude` への symlink）へ丸ごと移すと、`~/.claude` を共有するコンテナの間で 2 つが混線する。
 

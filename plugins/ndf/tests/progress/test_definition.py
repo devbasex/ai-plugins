@@ -8,7 +8,10 @@ import dataclasses
 import pytest
 
 from ndf import contracts
+from ndf.contracts import internal
 from ndf.progress import definition, invoke, model, run, stages
+
+import scenes
 
 E = "file:///workflow/stage-io.schema.json#/$defs/"
 # .ndf/project.json の delivery の 1 行の形
@@ -21,7 +24,7 @@ def _stage_doc(name: str, row: str, steps: list[dict], **meta) -> dict:
         "document": {"dsl": "1.0.3", "namespace": "ndf", "name": name, "version": "1.0.0"},
         "input": {"schema": {"resource": {"endpoint": E + "stage-in"}}},
         "output": {"schema": {"resource": {"endpoint": E + "stage-out"}}},
-        "metadata": {"ndf": {"stage": row, "phase": "close", **meta}},
+        "metadata": {"ndf": {"stage": row, "phase": "verify", **meta}},
         "do": steps,
     }
 
@@ -51,11 +54,9 @@ def _errors(mode_doc: dict, stage_docs: dict) -> list[str]:
     return info.value.errors
 
 
-@pytest.mark.parametrize("mode", ["light", "operation", "legacy-refactor", "standard", "documentation"])
-def test_all_modes_pass_every_check(mode):
+def _all_modes_pass_every_check(mode):
     snap = definition.load_definition(mode)
     assert snap.stages and len(snap.sha256) == 64
-    assert snap.stages[-1].name == "棚卸し"
     # 工程とステップのすべてに入出力の規約があり、参照の指す先がある（受け入れ条件 8）
     for stage in snap.stages:
         assert definition.ref_target(stage.input_ref) is not None
@@ -63,19 +64,90 @@ def test_all_modes_pass_every_check(mode):
         assert stage.steps and all(definition.ref_target(st.output_ref) is not None for st in stage.steps)
 
 
-@pytest.mark.parametrize("mode", ["legacy-refactor", "standard"])
-def test_refactor_stage_takes_the_issues_to_read_their_implementation_plans(mode):
+def _refactor_stage_takes_the_issues_to_read_their_implementation_plans(mode):
     # #3879 構成要素 2: 実装計画のスプリントの終わりの候補を読むため、工程「リファクタリング」は課題の一覧を受ける
     assert definition.load_definition(mode).stage("リファクタリング").inputs == ("worktree", "branch", "issues")
 
 
-def test_standard_rows_run_from_requirements_to_backlog_and_hold_the_closing_stages():
-    names = [s.name for s in definition.load_definition("standard").stages]
-    assert names[0] == "要求と受け入れ条件" and names[-1] == "棚卸し"
-    assert len(names) == 18
-    # まとめの工程（確定仕様化・リリース後テスト・振り返り・棚卸し）も行にある
-    closing = [s.name for s in definition.load_definition("standard").stages if s.phase == "close"]
-    assert closing == ["確定仕様化", "リリース後テスト", "振り返り", "棚卸し"]
+# --- フェーズの表（#4050 の受け入れ条件 17・21） --------------------------------------------------------
+
+# #4050 の本文の「フェーズの順序」の図・設計文書の「7 つのフェーズと排他」・本文の「コンテキストの依存と担い手」の表
+PHASES = {
+    "design": ((), "none", "none", "lane"),
+    "implement": (("design",), "after_touches", "strong", "lane"),
+    "release": (("implement",), "organizer_batch", "weak", "organizer"),
+    "spec": (("implement",), "registered_paths", "medium", "lane"),
+    "verify": (("release",), "none", "weak", "organizer"),
+    "retrospective": (("verify",), "none", "strong", "lane"),
+    "backlog": (("retrospective", "spec"), "none", "weak", "organizer"),
+}
+
+
+def test_the_phase_table_holds_the_order_the_exclusion_and_the_carrier_of_the_seven_phases():
+    got = definition.load_phases()
+    assert {k: (p.requires, p.exclusion, p.context, p.carrier) for k, p in got.items()} == PHASES
+    assert all(p.id == k and p.name for k, p in got.items())
+
+
+def _phase_rows(**changed):
+    rows = [{"id": k, "name": k, "exclusion": e, "requires": list(r), "context": c, "carrier": w} for k, (r, e, c, w) in PHASES.items()]
+    return {"phases": [{**row, **changed[row["id"]]} if row["id"] in changed else row for row in rows]}
+
+
+@pytest.mark.parametrize(
+    ("changed", "word"),
+    [
+        ({"design": {"requires": ["backlog"]}}, "輪"),
+        ({"verify": {"requires": ["close"]}}, "close"),
+    ],
+    ids=["cycle", "unknown-id"],
+)
+def test_a_phase_table_with_a_cycle_or_an_unknown_requirement_is_refused(changed, word):
+    with pytest.raises(definition.WorkflowDefError) as info:
+        definition.phases_from(_phase_rows(**changed))
+    assert any(word in e for e in info.value.errors)
+
+
+@pytest.mark.parametrize("mode", definition.modes())
+def test_every_stage_is_in_one_of_the_seven_phases_and_only_the_cleanup_has_none(mode):
+    # 4050:17: 工程の定義の phase が 7 つのフェーズの値のどれかで、クリーンアップだけが phase を持たない
+    snap = definition.load_definition(mode)
+    assert {s.name for s in snap.stages if s.phase is None} == {"クリーンアップ"}
+    assert {s.phase for s in snap.stages if s.phase is not None} <= set(PHASES)
+    assert snap.phases == definition.load_phases()
+
+
+def test_the_closing_stages_have_their_own_phases():
+    got = {s.name: s.phase for s in definition.load_definition("documentation").stages}
+    want = {"デプロイ": "release", "確定仕様化": "spec", "体裁レビュー": "verify", "リリース後テスト": "verify"}
+    assert {k: got[k] for k in want} == want
+    assert (got["振り返り"], got["棚卸し"]) == ("retrospective", "backlog")
+
+
+def test_a_stage_whose_phase_is_not_in_the_table_is_refused():
+    docs = {"a": _stage_doc("a", "甲", [_step("work", "work", "none")], phase="close")}
+    assert any("close" in e for e in _errors(_mode_doc([("甲", "a")]), docs))
+
+
+def test_a_stage_without_a_phase_passes_and_is_kept_through_the_snapshot():
+    doc = _stage_doc("a", "甲", [_step("work", "work", "none")])
+    del doc["metadata"]["ndf"]["phase"]
+    snap = definition.build(_mode_doc([("甲", "a")]), {"a": doc})
+    assert snap.stages[0].phase is None
+    raw = {**stages.snapshot_dict(snap), "context": {}, "enablement": {}}
+    assert stages.snapshot_from(internal.read_record("stage-snapshot", raw)) == snap
+
+
+def test_a_snapshot_saved_before_the_phase_table_reads_without_phases_and_keeps_its_close_stages():
+    # 旧形式のスナップショット（phases を持たず、工程の phase に close が残る）は、突き合わせずに読む
+    snap = definition.load_definition("operation")
+    raw = {**stages.snapshot_dict(snap), "context": {}, "enablement": {}}
+    del raw["phases"]
+    for stage in raw["stages"]:
+        if stage["phase"] in ("spec", "verify", "retrospective", "backlog"):
+            stage["phase"] = "close"
+    old = stages.snapshot_from(internal.read_record("stage-snapshot", raw))
+    assert old.phases is None and old.stage("確定仕様化").phase == "close"
 
 
 def test_modes_are_ordered_by_height():
@@ -83,26 +155,196 @@ def test_modes_are_ordered_by_height():
     assert sorted(heights, key=heights.__getitem__) == ["light", "operation", "legacy-refactor", "standard", "documentation"]
 
 
+# モードごとの工程の並び（#3702）。ほかのモードは Task 1 の退行テストのまま。standard・legacy-refactor は設計の PR を開いたまま
+# 詳細設計・計画・再構成まで書き足し、ドキュメントレビューの終わりで 1 回だけ承認してマージする
+_DESIGN_GATED = ("設計", ("design", "design-review", "design-reading", "design-gate"))
+_DESIGN_PLAIN = ("設計", ("design", "design-review", "design-mvv", "design-merge"))
+_DESIGN_OPEN = ("設計", ("design", "design-review"))
+_DOCS_REVIEW = ("ドキュメントレビュー", ("docs-pr", "docs-review", "docs-merge"))
+_DESIGN_PR_REVIEW = (
+    "ドキュメントレビュー",
+    (
+        "design-pr-review",
+        "units-check",
+        "docs-ci",
+        "design-mvv",
+        "design-reading",
+        "design-gate",
+        "design-merge-approved",
+        "design-sync",
+    ),
+)
+_IMPLEMENT = (("実装", ("implement", "gathered")),)
+_CHECKS = (("コードレビュー", ("code-review",)), ("完了判定", ("quality-gates",)), ("Pull Request", ("pr", "pr-merge")))
+_DEPLOY = (("デプロイ", ("release-mvv", "release-reading", "release-gate", "release")), ("クリーンアップ", ("cleanup",)))
+_AFTER = (("リリース後テスト", ("release-verification",)), ("振り返り", ("retrospective",)), ("棚卸し", ("backlog",)))
+_REFACTOR = (("リファクタリング", ("refactor",)),)
+_START = (("要求と受け入れ条件", ("requirements",)), ("作業場所の用意", ("worktree",)))
+_DESIGN_DOCS = (
+    _DESIGN_OPEN,
+    ("詳細設計", ("design-detail",)),
+    ("計画", ("plan",)),
+    ("ドキュメント再構成", ("document-rebuild",)),
+    _DESIGN_PR_REVIEW,
+)
+_SPEC = (("確定仕様化", ("plan-to-spec",)),)
+CURRENT_ROWS = {
+    "standard": (*_START, *_DESIGN_DOCS, *_IMPLEMENT, *_REFACTOR, *_CHECKS, *_SPEC, *_DEPLOY, *_AFTER),
+    "legacy-refactor": (_START[1], *_DESIGN_DOCS, *_IMPLEMENT, *_REFACTOR, *_CHECKS, *_DEPLOY, *_AFTER),
+    "light": (*_START, _DESIGN_PLAIN, *_IMPLEMENT, *_CHECKS, *_DEPLOY, _AFTER[-1]),
+    "operation": (*_START, _DESIGN_PLAIN, ("計画", ("plan",)), *_IMPLEMENT, *_CHECKS, *_SPEC, *_DEPLOY, *_AFTER),
+    "documentation": (
+        *_START,
+        ("設計", ("design", "design-review", "design-mvv", "design-reading", "design-gate", "design-merge")),
+        ("素材の収集と出典の確定", ("document-sources",)),
+        ("ドキュメント再構成", ("document-rebuild",)),
+        _DOCS_REVIEW,
+        ("計画", ("plan",)),
+        *_IMPLEMENT,
+        *_CHECKS,
+        *_SPEC,
+        *_DEPLOY,
+        ("体裁レビュー", ("layout-review",)),
+        *_AFTER,
+    ),
+}
+# 設計承認ゲートがある工程
+_DESIGN_GATE_STAGE = {"standard": "ドキュメントレビュー", "legacy-refactor": "ドキュメントレビュー", "documentation": "設計"}
+SPLIT_MODES = ("standard", "legacy-refactor")
+
+
+@pytest.mark.parametrize("mode", sorted(CURRENT_ROWS))
+def test_each_mode_keeps_its_stages_steps_and_gate_positions(mode):
+    # #3702 の条件 1: 設計承認ゲートは 1 モードに高々 1 つで、本番の承認ゲートは工程「デプロイ」にある。ゲートの数は変わらない
+    snap = definition.load_definition(mode)
+    assert tuple((s.name, tuple(st.id for st in s.steps)) for s in snap.stages) == CURRENT_ROWS[mode]
+    gated = {s.name: s.gates for s in snap.stages if s.gates}
+    design = {_DESIGN_GATE_STAGE[mode]: ("design",)} if mode in _DESIGN_GATE_STAGE else {}
+    assert gated == {**design, "デプロイ": ("release",)}
+
+
+@pytest.mark.parametrize("mode", sorted(CURRENT_ROWS))
+def test_the_plan_stage_is_in_the_design_phase_only_when_the_design_gate_follows_it(mode):
+    # #3702 の条件 4: standard・legacy-refactor は工程「計画」が設計のフェーズにあり、operation・documentation は実装のフェーズに残る
+    plans = [s for s in definition.load_definition(mode).stages if s.name == "計画"]
+    want = {"standard": ["design"], "legacy-refactor": ["design"], "operation": ["implement"], "documentation": ["implement"]}
+    assert [s.phase for s in plans] == (want[mode] if mode in want else [])
+    for stage in plans:
+        assert "plan_omitted" in stage.outputs
+
+
+@pytest.mark.parametrize("mode", SPLIT_MODES)
+def test_the_design_gate_comes_after_the_design_documents_and_before_the_only_design_merge(mode):
+    # #3702 の条件 1・#4420 の条件 1: 承認ゲートで止まる時点の設計の PR に、詳細設計と実装計画がある（ゲートより前にマージが無い）
+    snap = definition.load_definition(mode)
+    ids = [st.id for st in snap.steps()]
+    gate = ids.index("design-gate")
+    for before in ("design", "design-detail", "plan", "document-rebuild", "design-pr-review", "units-check", "docs-ci"):
+        assert ids.index(before) < gate
+    assert ids.index("design-detail") < ids.index("plan") < ids.index("document-rebuild") < ids.index("design-pr-review")
+    assert [st.id for st in snap.steps() if st.kind == "merge" and st.id != "pr-merge"] == ["design-merge-approved"]
+    assert gate < ids.index("design-merge-approved")
+
+
+@pytest.mark.parametrize("mode", SPLIT_MODES)
+def test_nothing_is_written_or_reviewed_again_after_the_design_merge(mode):
+    # #4420 の条件 2: 詳細設計・再構成・レビューは設計の PR のマージの前に終わる。マージの後に残るのは承認した文書の反映だけ
+    review = definition.load_definition(mode).stage("ドキュメントレビュー")
+    ids = [st.id for st in review.steps]
+    assert ids[ids.index("design-merge-approved") + 1 :] == ["design-sync"]
+    after = [s.name for s in definition.load_definition(mode).stages]
+    after = after[after.index("ドキュメントレビュー") + 1 :]
+    assert not {"設計", "詳細設計", "計画", "ドキュメント再構成"} & set(after)
+
+
+@pytest.mark.parametrize("mode", SPLIT_MODES)
+def test_the_stages_of_the_split_design_declare_the_values_they_hand_over(mode):
+    snap = definition.load_definition(mode)
+    review = snap.stage("ドキュメントレビュー")
+    assert review.inputs == ("issues", "worktree", "branch", "mode")
+    assert {"pace", "mvv_ref", "mvv_gate", "design_pr", "plan_omitted", "reviewed", "design_units"} == set(review.optional_inputs)
+    assert review.outputs == ("mvv_gate", "reviewed", "design_units")
+    assert snap.stage("設計").outputs == ("design_pr",)
+    assert snap.stage("計画").inputs == ("issues", "worktree", "mode")
+    assert "plan_omitted" in snap.stage("実装").optional_inputs
+    assert {st.args["plan"] for st in review.steps if st.call == "ndf.plan"} == {"design-pr-review", "docs-ci", "design-merge-approved"}
+    scripts = {st.id: st.args["argv"][1:] for st in review.steps if st.call == "ndf.script"}
+    assert scripts["units-check"] == ["plan", "units", "check", "--design-gate"]
+    assert scripts["design-sync"] == ["progress", "units", "sync"]
+
+
+def test_the_document_review_of_documentation_needs_only_the_worktree_and_writes_no_context():
+    review = definition.load_definition("documentation").stage("ドキュメントレビュー")
+    assert review.inputs == ("worktree", "branch") and review.outputs == ()
+
+
+def test_plan_omitted_and_the_review_values_are_in_the_sprint_context():
+    properties = contracts.load_schema(definition.CONTEXT)["properties"]
+    assert {"plan_omitted", "reviewed", "design_units"} <= set(properties)
+    plan = definition.load_definition("standard").stage("計画")
+    assert definition.validate_stage_output(plan, {"steps": [], "summary": "x", "outputs": {"plan_omitted": [3702]}}) == []
+    assert definition.validate_stage_output(plan, {"steps": [], "summary": "x", "outputs": {"plan_omitted": [0]}})
+    assert definition.validate_stage_output(plan, {"steps": [], "summary": "x"})
+
+
+@pytest.mark.parametrize("mode", ["operation", "documentation"])
+def test_the_plan_of_the_implement_phase_finishes_without_plan_omitted_and_still_writes_it(mode):
+    plan = definition.load_definition(mode).stage("計画")
+    assert definition.validate_stage_output(plan, {"steps": [], "summary": "x"}) == []
+    draft, dropped = stages.outputs_draft(plan, 1, {"plan_omitted": [3702]}, "conductor")
+    assert draft is not None and draft.payload == {"outputs": {"plan_omitted": [3702]}} and dropped == []
+
+
 def test_gate_steps_name_which_gate_they_are():
+    # before はゲートの直前のステップを返す（#4446 の Task 1）。ゲートのある工程は test_each_mode_keeps_its_current_stages_steps_and_gate_positions
+    for name in ("ドキュメントレビュー", "デプロイ"):
+        stage = definition.load_definition("standard").stage(name)
+        ids = [st.id for st in stage.steps]
+        at = next(st.id for st in stage.steps if st.kind == "gate")
+        assert stage.before(at) == ids[ids.index(at) - 1] and stage.before(ids[0]) is None
     # #1516: 設計の承認ゲートと本番の承認ゲートを書き分ける語が、ステップの定義から引ける
     snap = definition.load_definition("standard")
     gates = {st.gate: model.gate_label(st.gate) for st in snap.steps() if st.kind == "gate"}
-    assert set(gates) == {"design", "release"}
     assert gates["design"] != gates["release"]
-    assert snap.stage("設計").steps[[st.kind for st in snap.stage("設計").steps].index("gate")].gate == "design"
 
 
 def test_design_hands_the_review_result_to_the_gate_without_a_final_judge():
     # SF5: 設計の工程はレビューの結果をそのまま設計承認ゲートへ渡し、最後の判定を置かない。
     # #2935: 承認は承認ゲートのステップの回答（gate-answer）で受け、ラベルの有無をステップの入力にしない
-    # #3745: レビューと承認ゲートの間に置くのは MVV 判定のステップ（ndf records mvv gate）だけ
-    steps = definition.load_definition("standard").stage("設計").steps
+    # #3745・#4446: レビューと承認ゲートの間に置くのは MVV 判定（ndf records mvv gate）と読み手役（ndf document-rebuild gate）だけ
+    steps = definition.load_definition("standard").stage("ドキュメントレビュー").steps
     kinds = [st.kind for st in steps]
     between = steps[kinds.index("review") + 1 : kinds.index("gate")]
-    assert [st.args["argv"][1:4] for st in between] == [["records", "mvv", "gate"]]
-    assert kinds[kinds.index("gate") + 1 :] == ["merge"]
+    argvs = [st.args["argv"][1:4] for st in between if st.id in ("design-mvv", "design-reading")]
+    assert argvs == [["records", "mvv", "gate"], ["document-rebuild", "gate", "--gate"]]
+    assert [st.id for st in between] == ["units-check", "docs-ci", "design-mvv", "design-reading"]
+    assert kinds[kinds.index("gate") + 1 :] == ["merge", "record"]
     gate = steps[kinds.index("gate")]
     assert gate.output_ref.endswith("#/$defs/gate-answer") and not gate.args
+
+
+@pytest.mark.parametrize("mode", ["standard", "light"])
+def test_reading_step_sits_between_the_mvv_judge_and_the_gate_and_is_not_counted_as_a_gate(mode):
+    # #4446 の決定 2: MVV 判定は読み手役のステップを飛ばして探す。設計承認ゲートの無いモードには読み手役も無い。
+    # ステップの並び（design-mvv・design-reading・design-gate など）は test_each_mode_keeps_its_current_stages_steps_and_gate_positions が確かめる
+    snap = definition.load_definition(mode)
+    design_stage = "ドキュメントレビュー" if mode == "standard" else "設計"
+    for name, gate, mvv in ((design_stage, "design", "design-mvv"), ("デプロイ", "release", "release-mvv")):
+        if name not in [s.name for s in snap.stages]:
+            continue
+        stage = snap.stage(name)
+        ids = [st.id for st in stage.steps]
+        if f"{gate}-gate" not in ids:
+            assert stage.reading_for(gate) is None and all(st.kind != "reading" for st in stage.steps)
+            continue
+        assert stage.mvv_before(f"{gate}-gate") == mvv
+        assert stage.reading_for(gate).id == f"{gate}-reading" and stage.reading_for(gate).args["argv"][-1] == gate
+    # 読み手役のステップの無い古い定義でも、MVV 判定は承認ゲートの直前のステップ
+    old = dataclasses.replace(snap.stage("デプロイ"), steps=tuple(st for st in snap.stage("デプロイ").steps if st.kind != "reading"))
+    assert old.mvv_before("release-gate") == "release-mvv" and old.reading_for("release") is None
+    # 読み手役のステップを承認ゲートの後ろへ入れ替えると、定義の検査で落ちる
+    swapped = _stage_doc("x", "行", [_step("g", "gate", "none", gate="release"), _step("r", "reading", "none", gate="release")])
+    assert any("I11:" in e for e in _errors(_mode_doc([("行", "x")]), {"x": swapped}))
 
 
 def test_refactoring_suspension_is_not_a_code_constant():
@@ -342,8 +584,7 @@ def test_optional_inputs_must_be_keys_of_the_sprint_context():
     assert definition.build(_mode_doc([("行", "x")]), {"x": good}).stage("行").optional_inputs == ("gathered",)
 
 
-@pytest.mark.parametrize("mode", ["light", "operation", "legacy-refactor", "standard", "documentation"])
-def test_code_review_reviews_the_seam_after_gathering(mode):
+def _code_review_reviews_the_seam_after_gathering(mode):
     # #3879 構成要素 2: 実装が gathered を書き、コードレビューはそれを任意の入力に取り、つなぎ目にコードがあるときだけ流す
     snap = definition.load_definition(mode)
     stage = snap.stage("コードレビュー")
@@ -369,6 +610,11 @@ def test_context_schema_holds_the_closed_vocabulary():
         "product_version",
         "release_pr",
         "gathered",
+        "run",
+        "requirements_docs",
+        "plan_omitted",
+        "reviewed",
+        "design_units",
     }
     modes = [m for name in ("mvv_mode", "gated_mode") for m in contracts.schema_enum(definition.CONTEXT, f"/$defs/{name}")]
     assert sorted(modes) == sorted(definition.modes())
@@ -377,6 +623,14 @@ def test_context_schema_holds_the_closed_vocabulary():
 def test_snapshot_round_trips_through_json():
     snap = definition.load_definition("documentation")
     assert stages.snapshot_from(stages.snapshot_dict(snap)) == snap
+
+
+def test_the_snapshot_writes_optional_outputs_only_for_the_stages_that_have_them():
+    # この欄を知らないバージョンは定義に無い欄を拒むので、空なら書かない
+    for mode in definition.modes():
+        saved = stages.snapshot_dict(definition.load_definition(mode))["stages"]
+        held = {s["name"]: s["optional_outputs"] for s in saved if "optional_outputs" in s}
+        assert held == ({"計画": ["plan_omitted"]} if mode in ("operation", "documentation") else {})
 
 
 def test_gate_stage_with_a_condition_is_refused():
@@ -392,8 +646,7 @@ def _listen_steps(mode: str) -> list[stages.StepDef]:
     return [st for st in definition.load_definition(mode).steps() if st.call in invoke.CALLS and invoke.is_listen(st)]
 
 
-@pytest.mark.parametrize("mode", ["light", "operation", "legacy-refactor", "standard", "documentation"])
-def test_current_listen_steps_offer_the_answer_enum_of_their_output_contract(mode):
+def _current_listen_steps_offer_the_answer_enum_of_their_output_contract(mode):
     # 現状固定: 承認ゲートのステップの選択肢は出力の規約（gate-answer）の metrics.answer の enum の順
     listen = _listen_steps(mode)
     assert listen
@@ -401,12 +654,9 @@ def test_current_listen_steps_offer_the_answer_enum_of_their_output_contract(mod
         assert run.choices(run.Move(run.Action.GATE, None, st, run.StepProgress())) == ["approved", "rejected", "request_changes"]
 
 
-def test_current_standard_has_listen_steps_for_both_gates():
-    gates = {st.gate for st in _listen_steps("standard")}
-    assert gates == {"design", "release"}
-
-
 def test_current_listen_step_without_output_contract_offers_nothing():
+    # standard は両方の承認ゲートの listen のステップを持ち、出力の規約の無い listen のステップは選択肢を出さない
+    assert {st.gate for st in _listen_steps("standard")} == {"design", "release"}
     st = dataclasses.replace(_listen_steps("standard")[0], output_ref=None)
     assert run.choices(run.Move(run.Action.GATE, None, st, run.StepProgress())) == []
 
@@ -441,12 +691,12 @@ def test_current_non_listen_step_offers_the_known_routes_of_the_waiting_report()
 _find_enum = definition.find_enum
 
 
-def test_current_find_enum_reads_the_own_property_before_the_children():
+def _current_find_enum_reads_the_own_property_before_the_children():
     tree = {"properties": {"answer": {"enum": ["a"]}, "inner": {"properties": {"answer": {"enum": ["b"]}}}}}
     assert _find_enum(tree, "answer") == ["a"]
 
 
-def test_current_find_enum_walks_nested_objects_and_arrays_in_order_and_takes_the_first():
+def _current_find_enum_walks_nested_objects_and_arrays_in_order_and_takes_the_first():
     tree = {
         "allOf": [
             {"properties": {"other": {"enum": ["x"]}}},
@@ -457,13 +707,167 @@ def test_current_find_enum_walks_nested_objects_and_arrays_in_order_and_takes_th
     assert _find_enum(tree, "answer") == ["first", "second"]
 
 
-def test_current_find_enum_without_the_property_or_its_enum_is_none():
+def _current_find_enum_without_the_property_or_its_enum_is_none():
     assert _find_enum({"properties": {"answer": {"type": "string"}}}, "answer") is None
     assert _find_enum({"properties": {"answer": "not a node"}, "items": [1, "s", None]}, "answer") is None
     assert _find_enum({"properties": ["answer"]}, "answer") is None
     assert _find_enum(None, "answer") is None and _find_enum([], "answer") is None
 
 
-def test_current_find_enum_keeps_an_empty_enum_and_stops_there():
+def _current_find_enum_keeps_an_empty_enum_and_stops_there():
     tree = {"items": [{"properties": {"answer": {"enum": []}}}, {"properties": {"answer": {"enum": ["later"]}}}]}
     assert _find_enum(tree, "answer") == []
+
+
+def _cleanup_runs_right_after_deploy(mode):
+    """#4409 の決定 6: 5 つのモードで、クリーンアップはデプロイの直後にある（スプリントの PR はデプロイでマージされる）。"""
+    ids = [s.id for s in definition.load_definition(mode).stages]
+    assert ids.index("cleanup") == ids.index("deploy") + 1
+
+
+@pytest.mark.parametrize(
+    scenes.ARGS,
+    [
+        *[
+            scenes.scene(_all_modes_pass_every_check, id=scenes.label("all_modes_pass_every_check", i, (v,)), mode=v)
+            for i, v in enumerate(["light", "operation", "legacy-refactor", "standard", "documentation"])
+        ],
+        *[
+            scenes.scene(
+                _refactor_stage_takes_the_issues_to_read_their_implementation_plans,
+                id=scenes.label("refactor_stage_takes_the_issues_to_read_their_implementation_plans", i, (v,)),
+                mode=v,
+            )
+            for i, v in enumerate(["legacy-refactor", "standard"])
+        ],
+        *[
+            scenes.scene(
+                _code_review_reviews_the_seam_after_gathering,
+                id=scenes.label("code_review_reviews_the_seam_after_gathering", i, (v,)),
+                mode=v,
+            )
+            for i, v in enumerate(["light", "operation", "legacy-refactor", "standard", "documentation"])
+        ],
+        *[
+            scenes.scene(
+                _current_listen_steps_offer_the_answer_enum_of_their_output_contract,
+                id=scenes.label("current_listen_steps_offer_the_answer_enum_of_their_output_contract", i, (v,)),
+                mode=v,
+            )
+            for i, v in enumerate(["light", "operation", "legacy-refactor", "standard", "documentation"])
+        ],
+        *[
+            scenes.scene(_cleanup_runs_right_after_deploy, id=scenes.label("cleanup_runs_right_after_deploy", i, (v,)), mode=v)
+            for i, v in enumerate(["standard", "light", "operation", "documentation", "legacy-refactor"])
+        ],
+    ],
+)
+def test_mode_definition_scenes(request, scene, values):
+    """モードごとの工程の定義の場面（検査・リファクタリングの入力・境目のレビュー・承認ゲートの回答・クリーンアップの位置）。"""
+    scenes.play(request, scene, values)
+
+
+@pytest.mark.parametrize(
+    scenes.ARGS,
+    [
+        scenes.scene(
+            _current_find_enum_reads_the_own_property_before_the_children, id="current_find_enum_reads_the_own_property_before_the_children"
+        ),
+        scenes.scene(
+            _current_find_enum_walks_nested_objects_and_arrays_in_order_and_takes_the_first,
+            id="current_find_enum_walks_nested_objects_and_arrays_in_order_and_takes_the_first",
+        ),
+        scenes.scene(
+            _current_find_enum_without_the_property_or_its_enum_is_none, id="current_find_enum_without_the_property_or_its_enum_is_none"
+        ),
+        scenes.scene(_current_find_enum_keeps_an_empty_enum_and_stops_there, id="current_find_enum_keeps_an_empty_enum_and_stops_there"),
+    ],
+)
+def test_find_enum_scenes(request, scene, values):
+    """出力のコントラクトの木から回答の enum を探す _find_enum の場面。"""
+    scenes.play(request, scene, values)
+
+
+@pytest.mark.parametrize(("stage", "mode"), [("リリース後テスト", "standard"), ("体裁レビュー", "documentation")])
+def test_the_after_release_stages_take_a_distribution_id_that_is_not_a_version_number(stage, mode):
+    # #4513 の受け入れ条件 4: バージョン番号を持たないリポジトリの product_version で、後の工程の入力が組める
+    s = definition.load_definition(mode).stage(stage)
+    assert invoke.resolve_inputs(s, {"product_version": "main abc1234"}) == {"product_version": "main abc1234"}
+    with pytest.raises(invoke.StageInputInvalid):
+        invoke.resolve_inputs(s, {"product_version": "main\nabc1234"})
+
+
+def test_required_outputs_reads_the_nested_required_keys_of_the_contract():
+    # #4513: release-result は allOf の 2 つ目に入れ子で outputs.product_version を必須とする
+    step = next(st for st in definition.load_definition("standard").stage("デプロイ").steps if st.id == "release")
+    assert definition.required_outputs(step.output_ref) == ("product_version",)
+    gate = next(st for st in definition.load_definition("standard").stage("デプロイ").steps if st.id == "release-gate")
+    assert definition.required_outputs(gate.output_ref) == ()
+    with pytest.raises(contracts.ContractError):
+        definition.required_outputs("file:///workflow/no-such.schema.json#/$defs/x")
+
+
+def test_a_stage_declaring_per_unit_is_kept_through_the_snapshot_and_old_snapshots_read_false():
+    steps = [_step("work", "work", "none")]
+    docs = {"a": _stage_doc("a", "甲", steps, per_unit=True), "b": _stage_doc("b", "乙", steps)}
+    snap = definition.build(_mode_doc([("甲", "a"), ("乙", "b")]), docs)
+    assert [s.per_unit for s in snap.stages] == [True, False]
+    raw = {**stages.snapshot_dict(snap), "context": {}, "enablement": {}}
+    assert stages.snapshot_from(internal.read_record("stage-snapshot", raw)) == snap
+    for stage in raw["stages"]:
+        del stage["per_unit"]
+    assert [s.per_unit for s in stages.snapshot_from(raw).stages] == [False, False]
+
+
+def test_per_unit_is_declared_only_as_true():
+    docs = {"a": _stage_doc("a", "甲", [_step("work", "work", "none")], per_unit=False)}
+    assert any("per_unit" in e or "True was expected" in e for e in _errors(_mode_doc([("甲", "a")]), docs))
+
+
+# --- モードで流れるステップに合わせた入出力（#3702） -------------------------------------------------
+
+
+def _modal_doc(name: str, *step_modes: tuple[str, list[str]]) -> dict:
+    meta = {
+        "stage": "x",
+        "phase": "design",
+        "inputs": ["issues", "worktree", "branch", "mode"],
+        "optional_inputs": ["mvv_gate", "reviewed", "design_units"],
+        "outputs": ["mvv_gate", "reviewed", "design_units"],
+    }
+    do = [
+        {step: {"call": "ndf.script", "metadata": {"ndf": {"kind": "record", "range": "none", "modes": modes}}}}
+        for step, modes in step_modes
+    ]
+    return {"document": {"name": name}, "metadata": {"ndf": meta}, "do": do}
+
+
+REVIEW_STEPS = (
+    ("docs-pr", ["documentation"]),
+    ("design-pr-review", ["standard"]),
+    ("units-check", ["standard"]),
+    ("design-mvv", ["standard"]),
+)
+
+
+def test_the_document_review_of_a_mode_without_the_design_pr_review_needs_only_the_worktree():
+    stage = definition._stage_def(_modal_doc("document-review", *REVIEW_STEPS), "documentation")
+
+    assert stage.inputs == ("worktree", "branch")
+    assert stage.outputs == ()
+    assert stage.optional_inputs == ("mvv_gate",)
+
+
+def test_the_document_review_of_standard_keeps_its_inputs_and_outputs():
+    stage = definition._stage_def(_modal_doc("document-review", *REVIEW_STEPS), "standard")
+
+    assert stage.inputs == ("issues", "worktree", "branch", "mode")
+    assert stage.outputs == ("mvv_gate", "reviewed", "design_units")
+    assert stage.optional_inputs == ("mvv_gate", "reviewed", "design_units")
+
+
+def test_other_stages_keep_their_inputs_and_lose_only_the_outputs_no_step_writes():
+    stage = definition._stage_def(_modal_doc("design", ("design", ["standard"])), "standard")
+
+    assert stage.inputs == ("issues", "worktree", "branch", "mode")
+    assert stage.outputs == ()

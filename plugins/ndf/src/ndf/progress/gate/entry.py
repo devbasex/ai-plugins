@@ -2,7 +2,10 @@
 
 ndf answer <ステートマシン> --gate <質問の id> --result <回答> --reason <理由> --by <回答した者> --key <冪等のキー>
            [--notes <指摘ファイル>] [--head <見た head の SHA>] [--material-sha256 <見た承認資料の sha256>]
+           [--body-sha256 <見た PR の本文の sha256>] [--title-sha256 <見た PR の題の sha256>]
+           [--presentation <見た資料の提示の識別子>]
            [--drop <課題の番号>...]
+           [--require-presented]   # 提示した質問の routes が持つ値がそろっていなければ断る（ndf lanes answer が付ける）
 ndf answer ask [--gate design|release]   # プランの中の承認ゲート（テンプレートの {{gate}}）。回答を待つ結果 JSON を返す
 ndf answer list <ステートマシン>                 # 書いた回答（選択肢・指摘・理由・回答した者・時刻）を古い順に返す
 ndf answer head <ステートマシン> [--gate release] # 承認で見た PR の head（マージの側が --expect-head へ渡して照らす。#2147）
@@ -19,66 +22,223 @@ import logging
 import os
 import shlex
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from string import Template
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts, identity
+from ndf.adapters import claude_choice
 from ndf.adapters.git import Git, GitError
-from ndf.contracts import result, worker_paths
-from ndf.contracts.worker_kinds import kind_gaps, kind_values, values_in, work_dir_of, work_kinds
-from ndf.core import route
-from ndf.progress import command, invoke, model, run, store
-from ndf.progress.gate.answering import Answer, Observe, answer, git_docs_only, github_observe, lane_env, recheck
+from ndf.adapters.github import GitHub
+from ndf.contracts import causes, internal, result, worker_paths
+from ndf.contracts.worker_kinds import (
+    DELIVERY,
+    PRODUCT_VERSION,
+    kind_gaps,
+    kind_values,
+    released_of,
+    values_in,
+    work_dir_of,
+    work_kinds,
+)
+from ndf.core import branch_strategy, merge_approval, places, route
+from ndf.progress import carry, command, invoke, model, reopening, requirements_stage, run, stages, store, units_cli
+from ndf.progress.gate import carrying
+from ndf.progress.gate.answering import (
+    Answer,
+    Observe,
+    Outward,
+    Post,
+    answer,
+    github_observe,
+    github_post,
+    lane_env,
+    no_post,
+    shared_hub,
+)
 from ndf.progress.gate.asking import (
+    DESIGN_GATE,
     RELEASE_GATE,
     TOOL,
+    Question,
     Target,
+    busy_result,
     gate_result,
+    judged_elsewhere,
     material_path,
-    material_sha256,
+    present_material,
     question,
-    write_material,
+    gate_summary,
+    read_presented,
+    showing,
+    waiting,
+    with_presented_pr,
 )
+from ndf.progress.gate import delivery_check, design, finishing, mvv_trail
+from ndf.progress.gate.rechecking import Recheck, git_docs_only, recheck, reread, standing, verifier
 from ndf.progress.gate.records import answers, approved_head
 from ndf.progress.gate.release import request_release, take_reply
+from ndf.progress.gate.targets import TargetReader
 from ndf.progress.plan import external
+from ndf.progress.records import github_records, sync_records
+
+
+class Carried(Exception):
+    """流し直した設計承認ゲートが、会話で受けた回答を引き継いで回答を記録した（`present` が上げ、`_progress` が続きを流す）。"""
+
+    def __init__(self, summary: str) -> None:
+        super().__init__(summary)
+        self.summary = summary
+
+
+# 会話の回答を引き継ぐ口（質問を渡し、回答を記録したら回答の要約、しなければ None）
+Take = Callable[[Question], Optional[str]]
+
+
+class Presenting(NamedTuple):
+    """`present` の振る舞いの指定。`again` は打った操作と引き継ぐ引数、`take` は会話の回答を引き継ぐ口（無ければ引き継がない）。"""
+
+    again: Sequence[str] = ("next",)
+    take: Optional[Take] = None
+
+
+def stale_hint(st: store.Store, v: run.View, m: run.Move, out: dict[str, Any], cwd: Path, observe: Observe) -> dict[str, Any]:
+    """`approval_stale` で止まった工程の結果に、会話で受けた回答を書くファイルの場所と、今の対象で組んだ質問の文・承認資料を足す。
+
+    会話のセッションは、利用者へこの質問の文と資料を見せ、回答を受けたら `carry_path` へ会話の回答を書く（書き方は development-workflow の
+    production-merge.md）。ファイルへ写す対象の値は `metrics.carry` にキー名のまま置く。読み込み済みの会話の回答のファイルが残っていれば
+    消す（`retry --carry` が消せなかった分）。設計承認ゲートの工程だけが対象で、ほかは結果のままにする。MVV 判定がゲートを省いた工程も
+    結果のままにする（流し直しで判定を打ち直すので、利用者に問わない）。残っている MVV 判定が今の対象と違う工程も質問と資料を足さない
+    （判定の載らない資料で回答を受けない。流し直しで判定を打ち直し、省けなければ承認ゲートがその判定を載せて質問する）。"""
+    assert m.stage is not None
+    gate = next((s for s in m.stage.steps if s.kind == stages.GATE_KIND and s.gate == DESIGN_GATE), None)
+    outputs: dict[str, Any] = {"carry_path": str(run.carry_path(st.root, v.machine_id))}
+    file = Path(outputs["carry_path"])
+    data, sha, _why = carry.read(file)
+    held = carrying.live_carry(v, m.stage.name)
+    if file.exists() and held is not None and held[1] == sha:
+        file.unlink(missing_ok=True)
+    if gate is None:
+        return out
+    prog = run.step_progress(v, m.stage.name)
+    if gate.id not in prog.held and model.mvv_skip(prog.done, m.stage.mvv_before(gate.id), gate.gate) is not None:
+        return out
+    try:
+        repo: Optional[str] = Git(cwd).remote_repo()
+    except GitError:
+        repo = None
+    try:
+        preview = question(v, replace(m, action=run.Action.GATE, step=gate, progress=run.step_progress(v, m.stage.name)), repo=repo)
+        seen = observe(preview)
+        asked = replace(preview, target=replace(seen, material=None))
+        if judged_elsewhere(v, asked):
+            why = "残っている MVV 判定が今の対象と違うので、会話では回答を受けず、routes の retry と next で判定を打ち直す（省けなければ承認ゲートが質問する）"
+            return {**out, "summary": f"{out['summary']}。{why}"}
+        path, material_sha, _held = present_material(st.root, v, asked, private=st.private)
+    except (model.Refused, OSError) as exc:
+        return command.with_warnings(out, after=[f"今の対象で質問と資料を組めなかった: {exc}"])
+    outputs.update({"carry_question": gate_summary(asked), "carry_material_path": str(path), "carry_material_sha256": material_sha})
+    t = asked.target
+    copied = {"repo": t.repo, "pr": t.pr, "base": t.base, "head": t.head, "question": gate_summary(asked)}
+    out = {
+        **out,
+        "outputs": {**(out["outputs"] if isinstance(out.get("outputs"), dict) else {}), **outputs},
+        "metrics": {**out["metrics"], "carry": {**copied, model.MATERIAL_KEY: material_sha}},
+    }
+    if data is not None:
+        out["summary"] = f"{out['summary']}。会話で受けた回答のファイルがあるので、質問し直さずに routes の retry を打つ"
+    else:
+        out["summary"] = (
+            f"{out['summary']}。利用者が会話で回答するときは、outputs の carry_question と承認資料を見せ、回答を outputs.carry_path へ"
+            "書いてから routes の retry を打つ（書き方は development-workflow の production-merge.md の「設計 PR の回答を会話で受けたとき」）"
+        )
+    return out
 
 
 def present(
-    st: store.Store, machine_id: str, cwd: Path, out: dict[str, Any], observe: Observe, env: Optional[Mapping[str, str]] = None
+    st: store.Store,
+    machine_id: str,
+    cwd: Path,
+    out: dict[str, Any],
+    observe: Observe,
+    how: Presenting = Presenting(),
 ) -> dict[str, Any]:
     """`ndf progress` の結果（next・wait・work）が承認ゲート（`ndf.listen`）の待ちなら、質問・承認資料・回答ごとのルートの結果に
-    差し替える。リリース承認ゲートならレーンのリリースのリクエストも出す（`request_release`）。"""
+    差し替える。リリース承認ゲートならレーンのリリースのリクエストも出す（`request_release`）。
+
+    提示の書き換えとリクエストの発行は `showing` の中で行う。`showing` が書かなければ、質問を作らずに
+    `ndf progress <again の先頭> <ID> <again の残り>` を案内する（`busy_result`）。`how.again` は打った操作と引き継ぐ引数で、
+    `reread` だけは `wait`。
+
+    `approval_stale` で止まった結果には、会話で受けた回答を書くファイルの場所と、今の対象の質問の文・承認資料を足す（`stale_hint`）。
+    `how.take` があれば、質問と資料を組んだ後・回答を待つ前に、会話で受けた回答を引き継ぐ（記録したら `Carried` を上げる）。"""
     v = run.read(st, machine_id)
     m = run.decide(v)
+    if m.action == run.Action.FAILED and m.stage is not None and out["status"] == result.STOPPED:
+        kind = causes.kind_of(out.get("cause"))
+        return stale_hint(st, v, m, out, cwd, observe) if kind == run.APPROVAL_STALE else out
     if out["status"] != result.GATE or m.action != run.Action.GATE or m.step is None or not invoke.is_listen(m.step):
         return out
     try:
         repo: Optional[str] = Git(cwd).remote_repo()
     except GitError:
         repo = None
-    asked = question(v, m, repo=repo)
-    # 資料を書く前に PR の今の head を読み、その head の資料があれば書かずにハッシュも使い直す（#3959）
-    seen = observe(asked)
-    q = replace(asked, target=Target(seen.head))
-    if seen.material is None:
-        path = write_material(st.root, v, q, private=st.private)
-        seen = Target(seen.head, material_sha256(path))
-    else:
-        path = material_path(st.root, q)
-    q = replace(q, target=seen)
+    asked = with_presented_pr(st.root, question(v, m, repo=repo))
     metrics = dict(out["metrics"]) if isinstance(out.get("metrics"), dict) else {}
     warned = list(out["warnings"]) if "warnings" in out else []
+
+    def current(q: Question) -> Target:
+        # 承認の記録が読んだ対象の PR に当てられなければ、資料を書く前に工程の先頭へ戻す（#3702）
+        seen = observe(q)
+        why = design.outdated(v, q, seen)
+        if why is not None:
+            raise _Outdated(why)
+        return seen
+
     try:
-        sent = request_release(st, v, q, env if env is not None else os.environ)
-    except (model.Refused, external.ExchangeError, OSError) as exc:
-        sent, warned = None, [*warned, f"リリースのリクエストを出せなかった（人が ndf answer で回答する）: {exc}"]
+        with showing(st, v, asked, current) as shown:
+            if shown is None:
+                again = how.again
+                return command.with_warnings(busy_result(machine_id, cwd, again[0], machine_id, *again[1:]), before=warned)
+            q, path = shown
+            taken = how.take(q) if how.take is not None else None
+            if taken is not None:
+                raise Carried(taken)
+            try:
+                sent = request_release(st, v, q, os.environ)
+            except (model.Refused, external.ExchangeError, OSError) as exc:
+                sent, warned = None, [*warned, f"リリースのリクエストを出せなかった（人が ndf answer で回答する）: {exc}"]
+    except _Outdated as exc:
+        return _restart(st, v, asked, out, exc.why)
     if sent is not None:
         metrics["release_request"] = sent
     return command.with_warnings(gate_result(q, metrics, path), before=warned)
+
+
+class _Outdated(Exception):
+    """承認ゲートの質問の記録が、読んだ対象の PR に当てられない（`why` は理由）。資料を書かずに工程の先頭へ戻す。"""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why)
+        self.why = why
+
+
+def _restart(st: store.Store, v: run.View, q: Question, out: Mapping[str, Any], why: str) -> dict[str, Any]:
+    """承認の記録が今の PR に当てられないので、資料を出さずに工程の先頭へ戻し、`ndf progress next` を案内する（#3702）。
+
+    読んだ後に待ちが変わっていれば何も書かない。"""
+
+    def build(now: run.View) -> list[model.EventDraft]:
+        held = waiting(now)
+        return design.reset(now, held, why) if held is not None and held.id == q.id else []
+
+    run.append(st, v.machine_id, build)
+    summary = f"{why}。承認資料は出さず、{design.RESTARTED}"
+    got = result.result(TOOL, result.OK, summary, metrics=out.get("metrics"), next=result.command("progress", "next", v.machine_id))
+    return command.with_warnings(got, before=list(out["warnings"]) if "warnings" in out else [])
 
 
 # --- サブコマンド ndf answer ----------------------------------------------------------------------------
@@ -154,17 +314,54 @@ def _arg(value: Any) -> str:
     return shlex.quote(str(value))
 
 
-def _outputs_of(kind: str, result_file: Path) -> str:
-    """結果ファイルに必ず入れる `outputs` のキーと `ndf contracts emit --outputs` の見本（無ければ「無し」の 1 行）。"""
+def _outputs_of(kind: str, result_file: Path, version_number: bool = False) -> str:
+    """結果ファイルに必ず入れる `outputs` のキーと `ndf contracts emit --outputs` の見本（無ければ「無し」の 1 行）。
+
+    出力に `product_version` を持つ作業には、返す値の形を 1 行で書く。形は `version_number`（`_work_handoff` が決め、
+    `work_argv` の `--require-version-number` と同じ値）に従う（#4513）。
+    """
     names = work_kinds()[kind]["outputs"]
     if not names:
         return "結果ファイルに必ず入れる outputs: 無し"
     shown = _arg(json.dumps({n: "<値>" for n in names}, ensure_ascii=False))
     sample = f'ndf contracts emit --tool worker --status ok --summary "<1 行>" --outputs {shown} --out {_arg(result_file)}'
-    return f"結果ファイルに必ず入れる outputs: {'・'.join(names)}\n見本: {sample}"
+    lines = [f"結果ファイルに必ず入れる outputs: {'・'.join(names)}", f"見本: {sample}"]
+    if PRODUCT_VERSION in names:
+        lines.append(VERSION_NUMBER_LINE if version_number else DISTRIBUTION_ID_LINE)
+    return "\n".join(lines)
 
 
-def work_prompt(kind: str, saved: Mapping[str, Any], workdir: Path, paths: worker_paths.ReportPaths) -> str:
+# 起動指示に書く product_version の形の 1 行（#4513）
+VERSION_NUMBER_LINE = "product_version はバージョン番号（例 1.2.3）"
+DISTRIBUTION_ID_LINE = "product_version は出したものを指す空白だけでない 1 行の文字列（例 main abc1234）。バージョン番号を作らない"
+
+
+def _version_aware(kind: str) -> bool:
+    """作業の出力に `product_version` があるか（作業の定義の `outputs` で決め、作業の名前を比べない）。"""
+    return PRODUCT_VERSION in work_kinds()[kind]["outputs"]
+
+
+def _strategy_at(workdir: Path) -> Optional[branch_strategy.Strategy]:
+    """作業場所のリポジトリのブランチ戦略の設定。読めなければ None（バージョン番号を持つ扱い）。
+
+    根は `command.settings_root`（`git rev-parse --show-toplevel` を 1 回）で決める。作業場所（`--cwd` は任意の場所を指せる）に
+    `.ndf/project.json` があっても根とはみなさない（#4513）。
+    """
+    try:
+        return branch_strategy.load(command.settings_root(workdir))
+    except (branch_strategy.StrategyError, GitError, OSError) as exc:  # 設定: 読めなければバージョン番号を持つ扱いで形を確かめる
+        log.info("ブランチ戦略の設定を読めないのでバージョン番号を持つ扱いにする", extra={"workdir": str(workdir), "error": str(exc)})
+        return None
+
+
+def _needs_version_number(strategy: Optional[branch_strategy.Strategy]) -> bool:
+    """設定が無いか、バージョンの保存先の種類が `none` でなければ、`product_version` をバージョン番号の形で確かめる。"""
+    return strategy is None or strategy.has_version_number
+
+
+def work_prompt(
+    kind: str, saved: Mapping[str, Any], workdir: Path, paths: worker_paths.ReportPaths, *, version_number: bool = False
+) -> str:
     """共通のテンプレート（`contracts/worker/prompt.md`）と作業の定義と `values.json` の中身から起動指示の本文を組む。
 
     差し込みの欠けは `substitute` が `KeyError` で止める（決定 6）。作業が読む値の内訳の欠けは 1 つの字面に隠れるので、
@@ -176,7 +373,7 @@ def work_prompt(kind: str, saved: Mapping[str, Any], workdir: Path, paths: worke
         "work": spec["work"],
         "summary": spec["summary"],
         "inputs": _inputs_of(kind, saved),
-        "outputs": _outputs_of(kind, paths.result),
+        "outputs": _outputs_of(kind, paths.result, version_number),
         "workdir": str(workdir),
         "steps": _steps_of(kind),
         "skills": _skills_of(kind),
@@ -213,6 +410,7 @@ def work_argv(
     *,
     prompt_file: Optional[str] = None,
     result_dir_id: Optional[tuple[int, int]] = None,
+    version_number: bool = False,
 ) -> list[str]:
     """作業名を `ndf worker run` の必須の引数へ合わせる。4 つのファイルの名前は `report_paths` が持つ（字面を持たない）。
 
@@ -227,7 +425,8 @@ def work_argv(
     files = ("--prompt-file", prompt_file or str(paths.prompt), "--result-file", str(paths.result))
     held = ("--result-dir-id", f"{result_dir_id[0]}:{result_dir_id[1]}") if result_dir_id is not None else ()
     required = [arg for name in spec["outputs"] for arg in ("--require-output", name)]
-    return ["run", "--kind", kind, *files, *held, "--cwd", str(cwd), "--state-dir", str(state_dir), *required]
+    shape = ["--require-version-number"] if version_number else []
+    return ["run", "--kind", kind, *files, *held, "--cwd", str(cwd), "--state-dir", str(state_dir), *required, *shape]
 
 
 def work_parser() -> argparse.ArgumentParser:
@@ -264,6 +463,78 @@ def _work_dir(kind: str, saved: Mapping[str, Any], cwd: Optional[str]) -> Path:
     return Path(found).resolve()
 
 
+class Released(NamedTuple):
+    """worker を起動せずに終えるときの結果 JSON（`ok` か `stopped`。#4513）。`_cmd_work` がそのまま出す。"""
+
+    outcome: dict[str, Any]
+
+
+def released_outcome(work: str, saved: Mapping[str, Any], strategy: Optional[branch_strategy.Strategy]) -> Optional[dict[str, Any]]:
+    """記録済みの値で、worker を起動せずに返す結果 JSON（`ok` か `stopped`）。起動するときは None（#4513）。
+
+    作業の出力が `product_version` と `delivery` を持ち（今は `release`）、記録済みの値があるときだけ、承認の時点の保存先の種類で
+    決める。`none` ならオーガナイザーが出し終えているので、記録した届け先があれば ok、無ければ止まる。`unknown` も止まる。
+    `versioned` は起動する。種類が記録に無い（この変更の前に承認されたか、外のオーガナイザーが書かなかった）ときだけ、作業の時点の設定 `strategy` で決める。
+    届け先は今の設定から選び直さない（設定は後から直せるので、過去の届け先の根拠にならない）。
+    """
+    outputs = work_kinds()[work]["outputs"]
+    recorded = released_of(saved)
+    if recorded is None or PRODUCT_VERSION not in outputs or DELIVERY not in outputs:
+        return None
+    if recorded.with_number:
+        return None
+    unknown = recorded.store_unknown
+    if recorded.store is None and _needs_version_number(strategy):
+        return None
+    if not unknown and recorded.delivery is not None:
+        out = {PRODUCT_VERSION: recorded.version, DELIVERY: dict(recorded.delivery)}
+        summary = f"作業 {work} はオーガナイザーが出した値で終えた（worker を起動しない。バージョン番号を持たないリポジトリ）"
+        return result.result(TOOL, result.OK, summary, outputs=out)
+    if unknown:
+        why = "承認を記録した時点で設定を読めず"
+    elif recorded.store is None:
+        why = "承認の記録に届け先が無く"
+    else:
+        why = "承認を記録した時点で本番の届け先が 1 つに決まらず"
+    detail = (
+        f"オーガナイザーが出した後だが、{why}、このリリースの届け先が記録から確かめられない（worker を起動しない）。"
+        "設定を直して retry しても終わらない。次の操作: 実際の届け先を確かめ、次の JSON をファイルに書き、"
+        "ndf progress finish <ID> デプロイ --output <JSONファイル> --reason <理由> で工程を終える: "
+        f"{json.dumps(manual_finish_example(recorded.version), ensure_ascii=False)}。{MANUAL_FINISH_FILL}"
+        "finish は書く前に同じ確かめをし、合わなければ何も書かずに断る。書かずに形だけ確かめたいときは、"
+        "代わりに ndf progress check <ID> デプロイ --output <JSONファイル> を打てる"
+    )
+    return result.stopped(TOOL, "precondition", detail)
+
+
+# 手で終える出力の例（`manual_finish_example`）の置き換える所の説明。SSOT はここで、詳細設計書は写さずにここを指す
+MANUAL_FINISH_FILL = (
+    "outputs.delivery は、実際にリリースした先に対応する届け先のオブジェクト全体で置き換える"
+    "（設定 project.json の branch_strategy.release.deliveries の 1 行と同じ形）。"
+    "outputs.mvv_gate は、ndf progress show <ID> の metrics.history で payload.step が release-mvv の最後の記録から、"
+    "payload.report.outputs.mvv_gate をそのままコピーする。"
+)
+
+
+def manual_finish_example(version: str) -> dict[str, Any]:
+    """届け先が記録から決まらずに止まったデプロイの工程を、`ndf progress finish` で手で終える出力の例（#4513）。
+
+    工程の出力の規約（`stage-io.schema.json` の `stage-out`）が必須とする `summary`・`steps` と、デプロイの工程の `outputs` の
+    3 つ（`product_version`・`delivery`・`mvv_gate`）を持つ。`product_version` は記録済みのリリースの識別子を入れる。`delivery` と
+    `mvv_gate` は値全体を置き換える目印の文字列にする（届け先の一部だけを固定値で示すと、利用者が実際と違う属性を残しうる）。
+    `finish` は文脈にある値で出力の欠けを補わないので、記録済みの `mvv_gate` も入れる。
+    """
+    return {
+        "summary": "届け先を確かめてデプロイの工程を手で終えた",
+        "steps": [],
+        "outputs": {
+            PRODUCT_VERSION: version,
+            DELIVERY: "<実際にリリースした先に対応する届け先のオブジェクト>",
+            "mvv_gate": "<記録済みの mvv_gate のオブジェクト>",
+        },
+    }
+
+
 class WorkHandoff(NamedTuple):
     """`ndf worker run` へ渡すもの。保存先は開いて解いた場所（`state_dir`）とその `(st_dev, st_ino)`（`dir_id`）。
 
@@ -276,22 +547,28 @@ class WorkHandoff(NamedTuple):
     workdir: Path
     prompt: str
     fd: int
+    mode: Optional[str] = None  # 工程の入力のモード（#2944）
+    # 起動指示に書いた product_version の形。`work_argv` の `--require-version-number` へ同じ値で渡す（#4513）
+    version_number: bool = False
 
 
-def _work_handoff(kind: str, state_dir: Path, cwd: Optional[str]) -> WorkHandoff:
+def _work_handoff(kind: str, state_dir: Path, cwd: Optional[str]) -> WorkHandoff | Released:
     """作業の名前と差し込みの値を確かめ、作業場所を決め、起動指示を書いて、`ndf worker run` へ渡すものを返す。
 
     保存先は祖先のリンクを解きながら 1 回だけ開き（`open_resolved`。macOS の `/tmp`・`/var` を経る保存先も開く。`..` が打ち消す
     要素がリンクなら止める）、`values.json` の読み取り（`values_in`）と報告の初期化・起動指示の書き込みを同じ記述子で
-    行う。読んだ場所と書く場所が食い違わない。起動指示を継ぐ記述子（`_held_prompt`）は初期化より先に用意し、用意できなければ
-    前の報告一式を残して止まる。起動指示とコマンドの見本のパスは解いた場所で組む（worker の
+    行う。読んだ場所と書く場所が食い違わない。記録済みの値で終える作業は、起動指示も報告の初期化もせずに `Released` を返す
+    （#4513）。起動指示を継ぐ記述子（`_held_prompt`）は初期化より先に用意し、用意できなければ
+    前の報告一式を残して止まる。モデルと effort の値の誤り（`claude_choice.precheck_values`。`precondition`）も初期化の前に
+    確かめ、誤りなら前の報告一式を残して止まる（#2944）。起動指示とコマンドの見本のパスは解いた場所で組む（worker の
     `ndf worker append`・`ndf contracts emit --out` がリンクを経ずに開ける）。
     """
     _known(kind)
     worker_paths.report_paths(state_dir, kind, resolve=False)  # 名前の形を開く前に確かめる
     with worker_paths.open_resolved(state_dir) as wd:
         paths = worker_paths.report_paths(wd.path, kind, resolve=False)
-        saved = values_in(wd)
+        # 移し替えの前に書いた値の旧位置のパスは、確かめ・作業場所の決定・起動指示の前に読み替える
+        saved = places.relocated(values_in(wd), places.read_pair(Path(cwd) if cwd else Path.cwd()))
         if saved is None:
             raise WorkUnready(
                 f"保存先 {state_dir} に差し込みの値（{invoke.VALUES_FILE}）が無い（工程が組むか、ndf route render・run で組んだプランを"
@@ -301,11 +578,27 @@ def _work_handoff(kind: str, state_dir: Path, cwd: Optional[str]) -> WorkHandoff
         if gaps:
             raise invoke.KindInputsMissing(saved["plan"], gaps)
         workdir = _work_dir(kind, saved, cwd)
-        body = work_prompt(kind, saved, workdir, paths)
+        recorded = released_of(saved)
+        aware = _version_aware(kind)
+        # 承認の時点の種類が記録にあれば、作業の時点の設定で決め直さない（読まない）
+        strategy = _strategy_at(workdir) if aware and (recorded is None or recorded.store is None) else None
+        finished = released_outcome(kind, saved, strategy) if aware else None
+        if finished is not None:
+            return Released(finished)
+        if recorded is not None and recorded.store is not None:
+            version_number = aware and recorded.with_number
+        else:
+            version_number = aware and _needs_version_number(strategy)
+        # モデルと effort の値の誤り（`ndf worker run` が起動の前に止まるもの）を、前の報告一式を初期化する前に確かめる（#2944）
+        retry = os.environ.get(identity.env_name("retry-cause"))
+        claude_choice.precheck_values(cwd=workdir, retry=None if retry == "" else retry)
+        body = work_prompt(kind, saved, workdir, paths, version_number=version_number)
         fd = _held_prompt(body)  # 前の報告一式を初期化する前に用意する（用意できなければ何も消さずに止まる）
         try:
             _write_prompt(wd, paths, body)
-            return WorkHandoff(kind, wd.path, worker_paths.dir_id(wd), workdir, body, fd)
+            given = saved["inputs"].get("mode")
+            mode = given if isinstance(given, str) else None
+            return WorkHandoff(kind, wd.path, worker_paths.dir_id(wd), workdir, body, fd, mode=mode, version_number=version_number)
         except BaseException:
             os.close(fd)
             raise
@@ -356,9 +649,23 @@ def _cmd_work(argv: list[str], exec_: Callable[[str, list[str]], Any] = os.execv
         kind = next(c for t, c in WORK_STOPS if isinstance(exc, t))
         items = exc.items if isinstance(exc, invoke.KindInputsMissing) else []
         return result.emit(result.stopped(TOOL, kind, str(exc), items=items))
+    except internal.InternalError as exc:  # モデルと effort の値の誤り（`claude_choice.precheck_values`）。前の報告一式は残っている
+        return result.emit(result.stopped(TOOL, exc.kind, str(exc)))
+    if isinstance(handoff, Released):
+        log.info("worker を起動せずに作業を終えた", extra={"kind": a.kind, "status": handoff.outcome["status"]})
+        return result.emit(handoff.outcome)
     fd = handoff.fd
     try:
-        args = work_argv(handoff.kind, handoff.state_dir, handoff.workdir, prompt_file=f"/dev/fd/{fd}", result_dir_id=handoff.dir_id)
+        args = work_argv(
+            handoff.kind,
+            handoff.state_dir,
+            handoff.workdir,
+            prompt_file=f"/dev/fd/{fd}",
+            result_dir_id=handoff.dir_id,
+            version_number=handoff.version_number,
+        )
+        if handoff.mode:  # 工程の入力のモードは `--mode` で渡す（使用量ログと実験の記録に残す。#2944）
+            args += ["--mode", handoff.mode]
         # -I: 作業場所と呼び出し元の PYTHONPATH の ndf.py・ndf/ を NDF の src より先に読まない。置き換えた先も、呼び出し元が読む
         # 今の標準出力・標準エラーの文字コードで書く（プランのステップはロケールで読む。#4029）
         argv = invoke.ndf_command("worker", *args, keep_streams=True)
@@ -368,10 +675,38 @@ def _cmd_work(argv: list[str], exec_: Callable[[str, list[str]], Any] = os.execv
     return 0
 
 
+def _missing_presented(a: argparse.Namespace, root: Path) -> list[str]:
+    """提示した質問の routes が固定する値のうち、渡されていない引数。routes の値は提示の記録から決める。
+
+    省いた値は照らさずに通るので、`--require-presented` ではそろっていなければ断る（#4304）。
+    """
+    asked = Question(a.gate, a.machine_id, "", "", None, ())
+    shown = read_presented(root, asked)
+    material = material_path(root, replace(asked, target=shown)).exists()
+    # `merge_approval.SEEN_FLAGS` の順
+    held = (shown.head, material, shown.body, shown.title, shown.presentation)
+    return [flag for (flag, got), kept in zip(merge_approval.seen_pairs(a), held, strict=True) if kept and not got]
+
+
 def _cmd_give(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
-    seen = Target(a.head, a.material_sha256)
+    missing = _missing_presented(a, st.root) if a.require_presented else []
+    if missing:
+        detail = f"承認ゲートの引数が足りない: {' '.join(missing)}（提示した質問の routes の値をそのまま渡す。今の値では埋めない）"
+        return result.stopped(TOOL, "invalid", detail)
+    seen = Target(a.head, a.material_sha256, presentation=a.presentation, body=a.body_sha256, title=a.title_sha256)
     given = Answer(a.gate, a.result, a.reason, a.by, a.key, Path(a.notes) if a.notes else None, seen, tuple(a.drop))
-    return answer(st, a.machine_id, given, github_observe(cwd, st.root))
+    hub = shared_hub(cwd)
+    revoke = finishing.revoker(hub, "回答を記録しない")
+    try:
+        observe, post = github_observe(cwd, st.root, hub), github_post(cwd, hub)
+        out = answer(st, a.machine_id, given, observe, post, Outward(revoke, delivery_check.released(hub)))
+    except store.Conflict as exc:  # 追記の直前に事象が増えた。打ち直すと投稿済みの証跡を使う
+        return result.stopped(TOOL, "transient", f"{exc}。同じコマンドを打ち直す")
+    # 開き直した工程の終了のマーカーを課題と PR の本文から外す（同じキーの送り直しは書き直さない）
+    if out["items"] and not out["metrics"].get("replayed"):
+        _, errors = sync_records(run.read(st, a.machine_id), cwd, github_records)
+        return command.with_warnings(out, after=[f"{e}（ndf progress resync {a.machine_id} で揃える）" for e in errors])
+    return out
 
 
 def parser() -> argparse.ArgumentParser:
@@ -383,9 +718,10 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--by", required=True, help="回答した者（human・conductor・organizer か service:<主体>）")
     ap.add_argument("--key", required=True, help="冪等のキー（同じキーの回答し直しは書かない）")
     ap.add_argument("--notes", help="変更要求（request_changes）の指摘ファイル")
-    ap.add_argument("--head", help="見た PR の head の SHA")
-    ap.add_argument("--material-sha256", help="見た承認資料の sha256")
+    merge_approval.add_seen_arguments(ap)
     ap.add_argument("--drop", type=int, nargs="*", default=[], help="設計承認ゲートで外す課題の番号")
+    ap.add_argument("--require-presented", action="store_true", help="提示した質問の routes が持つ値がそろっていなければ断る")
+    command.add_cwd([ap])
     return ap
 
 
@@ -423,23 +759,85 @@ def ask_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _drive_env(st: store.Store, cwd: Path, reader: TargetReader, revoke: reopening.Revoke, hub: Callable[[], GitHub]) -> run.Env:
+    """レーンの行を終え、記録した承認を今の対象に照らし、境界の前になる承認を取り消せて、MVV の承認の証跡を書ける `Env`。"""
+    env = lane_env(run.Env(facts=command.facts_of), cwd)
+    trail = partial(mvv_trail.ensure, hub)
+    confirm = delivery_check.held_check(hub, cwd, reader)
+    env = replace(env, standing=standing(reader, st.root), confirm=confirm, forget=reader.forget, revoke=revoke, mvv_trail=trail)
+    return replace(env, pull_of=finishing.pull_reader(hub), pulls_of_head=finishing.head_pulls_reader(hub))
+
+
 def _progress(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Optional[Observe] = None) -> dict[str, Any]:
     """`ndf progress` の工程を流すサブコマンド。レーンの行を終える `Env` で流し、回答を読む前に対象を見直し、承認ゲートの
     待ちは質問と回答ごとのルートの結果にする。"""
-    seen = observe if observe is not None else github_observe(cwd, st.root)
-    took = _took(st, a.machine_id, seen)
-    why = recheck(st, a.machine_id, seen, git_docs_only(cwd))
-    out = run.COMMANDS[a.action](run.with_env(a, lane_env(run.Env(facts=command.facts_of))), cwd, st)
-    return command.with_warnings(present(st, a.machine_id, cwd, out, seen), before=[w for w in (took, why) if w])
+    hub = shared_hub(cwd)
+    reader = TargetReader(hub)  # 1 回の呼び出しで、対象の PR とマージ先の設定を 1 回だけ読む
+    seen = observe if observe is not None else github_observe(cwd, st.root, hub, reader)
+    post = github_post(cwd, hub) if observe is None else no_post
+    take = partial(_took, st, a.machine_id, seen, post)
+    viewer = (lambda: hub().viewer()) if observe is None else (lambda: None)
+
+    def carried(q: Question) -> Optional[str]:
+        return carrying.take_carry(st, a.machine_id, q, carrying.Taking(seen, post, viewer))
+
+    revoke = finishing.revoker(hub, "承認の待ちを書き直さない")
+    # 承認の取り消しと待ちの書き直しは、工程を進める操作だけが作業の排他の中で行う（`verify`）。ほかは違いを知らせるだけ
+    docs_only = git_docs_only(cwd)
+    advancing = a.action in ("next", "work")
+    # リリースのリクエストへの回答を書くのも、工程を進める操作では排他の中にし、照らすときと同じ読み取りを使う
+    before: list[Optional[str]] = []
+    if not advancing:
+        before = [take(), recheck(st, a.machine_id, seen, docs_only, revoke, Recheck(advancing=False))]
+    verify = verifier(st, seen, docs_only, revoke, reader.forget, take if advancing else lambda: None)
+    env = replace(_drive_env(st, cwd, reader, revoke, hub), verify=verify)
+    # 打ち直しでも、指定された待ちの上限を使う
+    again = (a.action, "--timeout", str(a.timeout)) if a.action == "wait" else (a.action,)
+    for _ in range(2):  # 会話の回答を引き継いだら、回答を読んで続きを流す（1 回の next でマージまで進む）
+        out = run.COMMANDS[a.action](run.with_env(a, env), cwd, st)
+        if a.action == "wait":
+            reader.forget()  # 待ちの間に PR が変わりうるので、承認資料は読み直した対象で作る（`work` はステップを流すたびに捨てる）
+        try:
+            return command.with_warnings(
+                present(st, a.machine_id, cwd, out, seen, Presenting(again, carried)), before=[w for w in before if w]
+            )
+        except Carried as done:
+            before.append(done.summary)
+            reader.forget()  # 記録した回答で続きを流すので、対象を読み直す
+    raise model.Refused("会話で受けた回答を引き継いだが、続きを流せなかった。ndf progress next を打ち直す")
 
 
-def _took(st: store.Store, machine_id: str, observe: Observe) -> Optional[str]:
+def _took(st: store.Store, machine_id: str, observe: Observe, post: Post = no_post) -> Optional[str]:
     """リリースのリクエストへの回答を承認ゲートの回答として書く。書けなければ理由を警告に返す（待ちは残る）。"""
     try:
-        got = take_reply(st, machine_id, os.environ, observe)
+        got = take_reply(st, machine_id, os.environ, observe, post)
     except (model.Refused, external.ExchangeError) as exc:
         return f"リリースのリクエストへの回答を承認ゲートの回答にできなかった: {exc}"
     return got["summary"] if got is not None else None
+
+
+def _cmd_reread(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Optional[Observe] = None) -> dict[str, Any]:
+    """`ndf progress reread <ID>`: 承認の前の確認をやり直し、承認ゲートの待ちを今の対象（head・本文・題）で出し直す（#4446）。"""
+    seen = observe if observe is not None else github_observe(cwd, st.root)
+    hub = shared_hub(cwd)
+    reader, revoke = TargetReader(hub), finishing.revoker(hub, "承認の待ちを書き直さない")
+    verify = verifier(st, seen, git_docs_only(cwd), revoke, reader.forget)
+    out = reread(st, a.machine_id, cwd, replace(_drive_env(st, cwd, reader, revoke, hub), verify=verify))
+    # 待ちの書き直しと読み手役のステップは済んでいるので、提示の競合では打ち直さず、今の待ちを表示する `wait` を案内する
+    return present(st, a.machine_id, cwd, out, seen, Presenting(("wait",)))
+
+
+def reread_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog=f"{result.ENTRY} progress reread", description="承認の前の確認をやり直し、承認ゲートの待ちを出し直す")
+    ap.add_argument("machine_id", help="承認ゲートで人の回答を待っているスプリントのステートマシンの ID")
+    return ap
+
+
+def move_parser() -> argparse.ArgumentParser:
+    prog = f"{result.ENTRY} progress {requirements_stage.ACTION}"
+    ap = requirements_stage.add_parser(argparse.ArgumentParser(prog=prog, description="要求仕様書を記録と照らして worktree へ移す"))
+    command.add_cwd([ap])
+    return ap
 
 
 Dispatch = Callable[[argparse.Namespace, Path], dict[str, Any]]
@@ -466,12 +864,28 @@ def main(argv: list[str]) -> int:
     return command.run_main(parser(), lambda a, cwd: command.with_store(cwd, _cmd_give, a), argv)
 
 
+def _progress_units(argv: list[str]) -> int:
+    """`ndf progress units`。`ndf progress next` と同じ `Env` を `units_cli` へ渡す。"""
+    env = lane_env(run.Env(facts=command.facts_of))
+    return command.run_main(
+        command.parser(extra=(units_cli.add_parsers,)),
+        lambda a, cwd: units_cli.handle_units(run.with_env(a, env), cwd),
+        argv,
+    )
+
+
 def progress_main(argv: list[str]) -> int:
     """サブコマンド `ndf progress`（サブコマンドの表の `progress` の行が `ndf.progress.gate.progress_cli` を指す）。
 
-    工程を流すサブコマンド（next・wait・answer・resync・work・show）は、スプリントの完了と同じトランザクションでレーンの行を
-    終える `Env`（`lane_env`。決定 17）で流す。ほか（new・disable など）は `command` へ渡す。P1b（`run`）はレーンを読まない
+    `reread` は承認ゲートの待ちの出し直し（#4446）、`move-requirements` は要求仕様書の移送（#4735）。工程を流すサブコマンド（next・wait・answer・resync・work・show）は、スプリントの完了と同じトランザクションでレーンの行を
+    終える `Env`（`lane_env`。決定 17）で流し、`units`（`units_cli`）にも同じ `Env` を渡す。ほか（new・disable・finish など）は `finishing.main` へ渡す。`retry` の `--carry` は会話で受けた回答のファイルを工程の状態へ読み込む（`carry.retry_failed`。#4795）。P1b（`run`）はレーンを読まない
     """
     if argv and argv[0] in run.COMMANDS:
         return command.run_main(run.parser(), lambda a, cwd: command.with_store(cwd, _progress, a), argv)
-    return command.main(argv)
+    if argv and argv[0] == "reread":
+        return command.run_main(reread_parser(), lambda a, cwd: command.with_store(cwd, _cmd_reread, a), argv[1:])
+    if argv and argv[0] == requirements_stage.ACTION:
+        return command.run_main(move_parser(), lambda a, cwd: command.with_store(cwd, requirements_stage.move_requirements, a), argv[1:])
+    if argv and argv[0] == "units":
+        return _progress_units(argv)
+    return finishing.main(argv, (units_cli.add_parsers,))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from ndf.progress import lane, plan, store
@@ -131,3 +132,114 @@ def test_read_seen_of_a_stopped_plan_is_ended_without_a_notice(opened):
         plan.stop_plan(conn, pid, "やめる")
         seen = wait.read_seen(conn, pid, after, datetime.now(UTC))
     assert seen == Seen(state="cancelled", ended=True, notices=(), last_seq=after, stalls=())
+
+
+# --- 待ちの知らせと行の終わりの知らせ（#4050 の Task 8・受け入れ条件 11） ------------------------------
+
+
+def test_lane_held_and_lane_row_ended_are_notices():
+    events = [
+        {"seq": 2, "kind": "lane_held", "row_key": "b"},
+        {"seq": 3, "kind": "lane_row_ended", "row_key": "a"},
+        {"seq": 4, "kind": "row_held", "row_key": "r1"},
+    ]
+    assert [e["seq"] for e in wait_decide.notices(events, 0)] == [2, 3]
+
+
+def test_wait_returns_a_hold_once_with_the_lane_the_row_and_what_it_waits_for(opened):
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, doc(decl("a", [[1]]), decl("b", [[2]], after=("a",))), True)
+        view, events = lane.read_plan(conn, pid)
+        after = events[-1].seq
+        sids = {}
+        for name in ("a", "b"):
+            sids[name] = store.create_machine(conn, ("sprint", REPO, f"{name}-r1"), view.lanes[name].machine_id, None, [])
+            lane.start_row(conn, pid, name, "r1", sids[name])
+        item = lane.HoldItem("実装", "implement", ("a",))
+        lane.hold_phases(conn, sids["b"], [item])
+        seen = wait.read_seen(conn, pid, after, datetime.now(UTC))
+        lane.hold_phases(conn, sids["b"], [item])  # 同じ待ちの打ち直し
+        again = wait.read_seen(conn, pid, seen.last_seq, datetime.now(UTC))
+    assert [n["kind"] for n in seen.notices] == ["lane_held"]
+    body = seen.notices[0]["payload"]
+    assert (body["lane"], body["row"], body["waiting"]) == ("b", "r1", {"implement": ["a"]})
+    assert again.notices == ()
+
+
+def test_wait_returns_the_end_of_a_row_whoever_ends_it(opened):
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, doc(decl("a", [[1], [2]])), True)
+        view, events = lane.read_plan(conn, pid)
+        after = events[-1].seq
+        for key, actor in (("r1", "workflow"), ("r2", "conductor")):
+            sid = store.create_machine(conn, ("sprint", REPO, f"a-{key}"), view.lanes["a"].machine_id, None, [])
+            lane.start_row(conn, pid, "a", key, sid)
+            lane.end_row(conn, sid, "completed", actor)
+        seen = wait.read_seen(conn, pid, after, datetime.now(UTC))
+    ended = [n["payload"]["row"] for n in seen.notices if n["kind"] == "lane_row_ended"]
+    assert ended == ["r1", "r2"]
+
+
+# --- 見守りプロセスが居ないことの知らせ（#4304 の Task 16） ---------------------------------------------
+
+
+def _run_wait(states, keeper_known=False):
+    """見回りの結果の並びを与えて `wait` を回す。並びを読み切った読みが、上限の秒に達する読み。"""
+    reads = iter(states)
+    slept = []
+    ticks = iter([0] * len(states) + [10**6])
+    seen = wait.wait(
+        lambda: replace(_seen(last=1), keeper=next(reads)),
+        [],
+        100,
+        sleep=slept.append,
+        clock=lambda: next(ticks),
+        keeper_known=keeper_known,
+    )
+    return seen, len(slept)
+
+
+def test_keeper_step_returns_whether_to_warn_and_whether_the_flag_stays():
+    assert wait_decide.keeper_step("up", False) == (False, False)
+    assert wait_decide.keeper_step("up", True) == (False, False)
+    assert wait_decide.keeper_step("restarted", True) == (False, False)
+    assert wait_decide.keeper_step("down", False) == (True, True)
+    assert wait_decide.keeper_step("down", True) == (False, True)
+
+
+def test_wait_of_a_restartable_plan_does_not_return_on_a_restart():
+    """起動し直せる計画は居なくなっても `restarted` で、警告では返らない（上限まで待つ）。"""
+    seen, slept = _run_wait(["up", "restarted", "up"])
+    assert seen.keeper_warn is False
+    assert slept == 2
+
+
+def test_wait_returns_with_a_warning_when_the_keeper_is_down_at_the_start():
+    seen, slept = _run_wait(["down"])
+    assert (seen.keeper_warn, seen.keeper_known, slept) == (True, True, 0)
+    out = wait.report("p6", seen, [], seen.keeper_known)
+    assert "p6" in out["warnings"][0] and out["next"]["argv"][-1] == "--keeper-down-known"
+
+
+def test_wait_returns_when_the_keeper_goes_down_while_waiting_but_not_while_it_is_up():
+    seen, slept = _run_wait(["up", "up", "down"])
+    assert (seen.keeper_warn, slept) == (True, 2)
+
+
+def test_wait_with_the_flag_does_not_return_on_a_down_keeper_and_keeps_the_flag():
+    reads = iter(["down", "down", "down"])
+    clock = iter([0, 0, 1, 2])
+    seen = wait.wait(
+        lambda: replace(_seen(last=1), keeper=next(reads)), [], 2, sleep=lambda s: None, clock=lambda: next(clock), keeper_known=True
+    )
+    assert (seen.keeper_warn, seen.keeper_known) == (False, True)
+    out = wait.report("p6", seen, [], seen.keeper_known)
+    assert out["warnings"] == [] and out["next"]["argv"][-1] == "--keeper-down-known"
+
+
+def test_the_flag_stops_working_once_the_keeper_was_seen_up_and_down_again_returns():
+    seen, slept = _run_wait(["down", "up", "down"], keeper_known=True)
+    assert (seen.keeper_warn, slept) == (True, 2)
+    seen, _ = _run_wait(["up"], keeper_known=True)
+    out = wait.report("p6", seen, [], seen.keeper_known)
+    assert "--keeper-down-known" not in out["next"]["argv"] and out["warnings"] == []

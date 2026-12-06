@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "issues": [
+    5009
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "工程の一覧の今のキーと値を縛る退行テスト",
+      "files": [
+        "plugins/ndf/tests/progress/test_progress_show_cause.py"
+      ],
+      "lines": 40,
+      "criteria": [
+        "5009:6"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "失敗した工程の項目に原因を載せる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/command.py::_cause",
+        "plugins/ndf/src/ndf/progress/command.py::_row",
+        "plugins/ndf/contracts/schemas/io/progress.result.schema.json",
+        "plugins/ndf/tests/progress/test_progress_show_cause.py"
+      ],
+      "lines": 130,
+      "criteria": [
+        "5009:1",
+        "5009:2",
+        "5009:3",
+        "5009:4",
+        "5009:5"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "コマンドの規約の文書を作り直す",
+      "files": [
+        "plugins/ndf/docs/contracts/commands.md"
+      ],
+      "lines": 0,
+      "criteria": [
+        "5009:7"
+      ],
+      "after": [
+        "T2"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "工程の一覧の原因",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3"
+      ],
+      "after": []
+    }
+  ]
+}

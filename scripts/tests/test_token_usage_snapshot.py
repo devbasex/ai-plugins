@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "token-usage-snapshot.py"
 WT = "/tmp/ndf-worktrees/acme--secret-repo/pr7"
@@ -85,7 +88,35 @@ def record(out: Path, name: str, released: str, until: str | None, versions: lis
     (out / f"{name}.md").write_text("# 前の記録\n", encoding="utf-8")
 
 
-def build(tmp: Path) -> dict:
+@pytest.fixture(scope="module")
+def tag_repo(tmp_path_factory) -> Path:
+    """正式版のタグを持つリポジトリ（CHANGELOG.md を置かない）。配る版 10.3.0 のタグはまだ打たれていない。
+
+    中身はどのテストでも同じで、スクリプトはタグを読むだけなので、git の起動を 1 回にまとめる。
+    """
+    repo = tmp_path_factory.mktemp("repo")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@e"]
+    subprocess.run([*git, "init", "-q"], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "c"], cwd=repo, check=True)
+    for tag in ("ndf--v10.0.0", "ndf--v10.1.0", "ndf--v10.1.5", "ndf--v10.2.0", "ndf--v10.2.1-dev.1", "mcp-x--v1.0.0"):
+        subprocess.run([*git, "tag", tag], cwd=repo, check=True)
+    return repo
+
+
+def load_snapshot():
+    """スクリプトを子のプロセスにせず読み込む。`@dataclass` がモジュールを引けるよう先に登録する。"""
+    name = "token_usage_snapshot"
+    if name in sys.modules:
+        return sys.modules[name]
+    sys.path.insert(0, str(SCRIPT.parent))
+    spec = importlib.util.spec_from_file_location(name, SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def build(tmp: Path, repo: Path) -> dict:
     claude = tmp / "claude"
     session(claude, "aaaaaaaa-0000-0000-0000-000000000001", "10.0.0", 0, 2, 1)
     session(claude, "aaaaaaaa-0000-0000-0000-000000000002", "10.1.0", 10, 2, 2)
@@ -110,19 +141,13 @@ def build(tmp: Path) -> dict:
     record(out, "2026-08-01", "9.0.0", None, ["9.0.0", "10.0.0"])  # 打ち切りの時刻を持たない記録は最も古い
     record(out, "2026-09-05", "10.1.0", "2026-09-05T00:00:00Z", ["10.0.0", "10.1.0-dev.1", "10.1.0"])
     record(out, "2026-09-20", "10.9.0", "2026-09-20T00:00:00Z", ["10.9.0"])  # 打ち切りより後の記録は取らない
-    changelog = tmp / "CHANGELOG.md"
-    changelog.write_text(
-        "# Changelog\n\n## [ndf 10.3.0] - x\n\n## [mcp-x 1.0.0] - x\n\n## [ndf 10.2.0] - x\n\n"
-        "## [ndf 10.1.5] - x\n\n## [ndf 10.1.0] - x\n\n## [ndf 10.0.0] - x\n",
-        encoding="utf-8",
-    )
     return {
         "claude": tmp / "claude",
         "codex": tmp / "codex",
         "kiro": tmp / "kiro",
         "usage": tmp / "usage",  # 手元の帳簿を読まない
         "out": out,
-        "changelog": changelog,
+        "repo": repo,
     }
 
 
@@ -140,8 +165,8 @@ def run(env: dict, *args: str, until: str | None = UNTIL) -> subprocess.Complete
         str(env["usage"]),
         "--out",
         str(env["out"]),
-        "--changelog",
-        str(env["changelog"]),
+        "--repo",
+        str(env["repo"]),
         *args,
     ]
     if until:
@@ -163,8 +188,8 @@ def section(md: str, head: str) -> str:
 # --- AC6: 2 つのファイルと名前 ---------------------------------------------------
 
 
-def test_writes_md_and_json_named_by_until_date(tmp_path):
-    env = build(tmp_path)
+def test_writes_md_and_json_named_by_until_date(tmp_path, tag_repo):
+    env = build(tmp_path, tag_repo)
     ok(env, "--released", "10.3.0")
     data = json.loads((env["out"] / "2026-09-10.json").read_text(encoding="utf-8"))
     assert (env["out"] / "2026-09-10.md").exists()
@@ -175,9 +200,9 @@ def test_writes_md_and_json_named_by_until_date(tmp_path):
     assert set(data) == {"per_pr", "per_role", "external", "meta"}
 
 
-def test_ledger_rows_join_the_record(tmp_path):
+def test_ledger_rows_join_the_record(tmp_path, tag_repo):
     """計画が起動した claude -p の使用量も、token-usage.py の通常の実行と同じく記録へ入る。"""
-    env = build(tmp_path)
+    env = build(tmp_path, tag_repo)
     row = {"at": _ts(21), "ndf_version": "10.2.0", "kind": "work", "model": "claude-opus-5", "usage": U, "seconds": 60.0}
     lost = row | {"at": _ts(300)}  # どの会話の範囲にも入らない行
     _jsonl(env["usage"] / "x.jsonl", [row, lost])
@@ -190,16 +215,16 @@ def test_ledger_rows_join_the_record(tmp_path):
     assert "寄せ先の無い帳簿の行: 1 件" in (env["out"] / "2026-09-10.md").read_text(encoding="utf-8")
 
 
-def test_other_version_on_same_date_gets_suffix(tmp_path):
-    env = build(tmp_path)
+def test_other_version_on_same_date_gets_suffix(tmp_path, tag_repo):
+    env = build(tmp_path, tag_repo)
     record(env["out"], "2026-09-10", "10.2.5", "2026-09-10T01:00:00Z", ["10.1.0", "10.2.0"])
     ok(env, "--released", "10.3.0")
     assert json.loads((env["out"] / "2026-09-10.json").read_text())["meta"]["released"] == "10.2.5"
     assert json.loads((env["out"] / "2026-09-10-2.json").read_text())["meta"]["released"] == "10.3.0"
 
 
-def test_without_previous_and_min_version_is_two(tmp_path):
-    env = build(tmp_path)
+def test_without_previous_and_min_version_is_two(tmp_path, tag_repo):
+    env = build(tmp_path, tag_repo)
     for f in env["out"].iterdir():
         f.unlink()
     assert run(env, "--released", "10.3.0").returncode == 2
@@ -209,9 +234,9 @@ def test_without_previous_and_min_version_is_two(tmp_path):
     assert {r["version"] for r in data["per_pr"]} == {"10.2.0", "10.3.0"}
 
 
-def test_empty_previous_record_passes_its_floor_on(tmp_path):
+def test_empty_previous_record_passes_its_floor_on(tmp_path, tag_repo):
     # 前の記録が行を持たない（会話の記録の無い CI で書いた）ときは、その記録の表の始まりを引き継ぐ
-    env = build(tmp_path)
+    env = build(tmp_path, tag_repo)
     for f in env["out"].iterdir():
         f.unlink()
     meta = {"until": "2026-09-01T00:00:00Z", "released": "10.2.0", "min_version": "10.2.0"}
@@ -225,8 +250,8 @@ def test_empty_previous_record_passes_its_floor_on(tmp_path):
 # --- AC7: 表と注意 ---------------------------------------------------------------
 
 
-def test_table_starts_at_last_version_of_previous_record(tmp_path):
-    env = build(tmp_path)
+def test_table_starts_at_last_version_of_previous_record(tmp_path, tag_repo):
+    env = build(tmp_path, tag_repo)
     ok(env, "--released", "10.3.0")
     data = json.loads((env["out"] / "2026-09-10.json").read_text())
     assert [r["version"] for r in data["per_pr"]] == ["10.1.0", "10.2.0", "10.3.0"]
@@ -236,8 +261,8 @@ def test_table_starts_at_last_version_of_previous_record(tmp_path):
     assert " - |" in rows[0] and "+100%" in rows[1] and "+25%" in rows[2]
 
 
-def test_md_has_layer_table_and_rebuild_command(tmp_path):
-    env = build(tmp_path)
+def test_md_has_layer_table_and_rebuild_command(tmp_path, tag_repo):
+    env = build(tmp_path, tag_repo)
     ok(env, "--released", "10.3.0")
     md = (env["out"] / "2026-09-10.md").read_text()
     assert "| 10.2.0 | conductor | 1 |" in section(md, "版と層ごとの呼び出しとキャッシュ")
@@ -245,32 +270,51 @@ def test_md_has_layer_table_and_rebuild_command(tmp_path):
     assert "--min-version 10.1.0" in section(md, "作り方")
 
 
-def test_notes_list_each_mechanical_case(tmp_path):
-    env = build(tmp_path)
+def test_notes_list_each_mechanical_case(tmp_path, tag_repo):
+    env = build(tmp_path, tag_repo)
     session(env["claude"], "aaaaaaaa-0000-0000-0000-000000000005", "10.2.0", 40, 4, 5)
     session(env["claude"], "aaaaaaaa-0000-0000-0000-000000000006", "10.2.0", 60, 4, 6)
     ok(env, "--released", "10.3.0")
     lines = section((env["out"] / "2026-09-10.md").read_text(), "比べるときの注意").splitlines()
     few = next(line for line in lines if "2 件以下" in line)
     assert "10.1.0" in few and "10.3.0" in few and "10.2.0" not in few
-    missing = next(line for line in lines if "CHANGELOG.md" in line)
+    missing = next(line for line in lines if "表に出ない版" in line)
     assert "10.1.5" in missing and "10.2.0" not in missing and "10.0.0" not in missing
+    assert "-dev" not in missing and "1.0.0" not in missing
     live = next(line for line in lines if "進行中" in line)
     assert "10.3.0" in live and "10.1.0" not in live and "10.2.0" not in live
+
+
+def test_versions_missing_from_the_table_come_from_tags_without_changelog():
+    """「表に出ない版」は正式版のタグから作り、CHANGELOG.md に触れず「読めない」と書かない。"""
+    snap = load_snapshot()
+    diffs = [({"version": v, "sessions_with_pr": 3}, 0.0, None) for v in ("10.1.0", "10.2.0", "10.3.0")]
+    s = snap.Snapshot("10.3.0", UNTIL, 0.0, "2026-09-10", "10.1.0", None, diffs, [], {}, [], {"10.0.0", "10.1.0", "10.1.5", "10.2.0"})
+    lines = snap.notes(s)
+    missing = next(line for line in lines if "表に出ない版" in line)
+    assert "10.1.5" in missing and "10.2.0" not in missing and "10.0.0" not in missing
+    assert not any("CHANGELOG" in line or "読めない" in line for line in lines)
+
+
+def test_changelog_argument_is_gone(capsys):
+    snap = load_snapshot()
+    with pytest.raises(SystemExit) as e:
+        snap.main(["--released", "10.3.0", "--changelog", "CHANGELOG.md"])
+    assert e.value.code == 2 and "--changelog" in capsys.readouterr().err
 
 
 # --- AC8: 差の大きい版 -----------------------------------------------------------
 
 
-def test_only_versions_beyond_30_percent_are_listed(tmp_path):
-    env = build(tmp_path)
+def test_only_versions_beyond_30_percent_are_listed(tmp_path, tag_repo):
+    env = build(tmp_path, tag_repo)
     p = ok(env, "--released", "10.3.0")
     [line] = [x for x in p.stdout.splitlines() if x.startswith("差の大きい版:")]
     assert "10.2.0" in line and "10.3.0" not in line and "10.1.0" not in line
 
 
-def test_no_large_difference_prints_none(tmp_path):
-    env = build(tmp_path)
+def test_no_large_difference_prints_none(tmp_path, tag_repo):
+    env = build(tmp_path, tag_repo)
     p = ok(env, "--released", "10.3.0", "--min-version", "10.3.0")
     assert "差の大きい版: 無し" in p.stdout.splitlines()
 
@@ -278,8 +322,8 @@ def test_no_large_difference_prints_none(tmp_path):
 # --- AC9: 走らせ直し -------------------------------------------------------------
 
 
-def test_rerun_with_same_until_rewrites_same_name_identically(tmp_path):
-    env = build(tmp_path)
+def test_rerun_with_same_until_rewrites_same_name_identically(tmp_path, tag_repo):
+    env = build(tmp_path, tag_repo)
     ok(env, "--released", "10.3.0")
     first = (env["out"] / "2026-09-10.json").read_text()
     names = sorted(f.name for f in env["out"].iterdir())
@@ -289,8 +333,8 @@ def test_rerun_with_same_until_rewrites_same_name_identically(tmp_path):
     assert json.loads(first)["meta"]["previous"] == "2026-09-05.json"
 
 
-def test_rerun_with_other_until_same_version_uses_same_name(tmp_path):
-    env = build(tmp_path)
+def test_rerun_with_other_until_same_version_uses_same_name(tmp_path, tag_repo):
+    env = build(tmp_path, tag_repo)
     ok(env, "--released", "10.3.0")
     ok(env, "--released", "10.3.0", until="2026-09-10T13:00:00Z")
     assert not (env["out"] / "2026-09-10-2.json").exists()
@@ -302,8 +346,8 @@ def test_rerun_with_other_until_same_version_uses_same_name(tmp_path):
 # --- AC10: 秘匿 ------------------------------------------------------------------
 
 
-def test_outputs_carry_no_body_path_repository_or_session_id(tmp_path):
-    env = build(tmp_path)
+def test_outputs_carry_no_body_path_repository_or_session_id(tmp_path, tag_repo):
+    env = build(tmp_path, tag_repo)
     p = ok(env, "--released", "10.3.0")
     for text in ((env["out"] / "2026-09-10.json").read_text(), (env["out"] / "2026-09-10.md").read_text(), p.stdout):
         for secret in ("secret-repo", "acme", "aaaaaaaa-0000", "/work/", "/tmp/ndf-worktrees", "Base directory", str(tmp_path)):
@@ -327,3 +371,19 @@ def test_layer_rows_keep_ledger_roles_out_of_p_and_rewrites():
     assert row[4] == "7.0" and row[9] == "1.00"  # k は全起動、書き直しは席の 2 起動で割る
     [only] = mod.layer_rows([ledger])
     assert only[3] == "-" and only[7] == "-" and only[9] == "-"
+
+
+def test_no_comparable_version_says_the_difference_was_not_computed():
+    """比べる版が無いときに、差が ±30% の内だったと書かない（観測値の無い状態を「差が小さい」と読ませない）。"""
+    import importlib.util
+
+    sys.path.insert(0, str(SCRIPT.parent))
+    spec = importlib.util.spec_from_file_location("token_usage_snapshot", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod  # dataclass が自分のモジュールを引く
+    spec.loader.exec_module(mod)
+    assert mod._reading_lines([], []) == ["前の版と比べられる版が無いため、版ごとの差は算出できなかった（PR を作った会話のある版: 0 件）。"]
+    one = [({"version": "1.0.0"}, 1.0, None)]
+    assert mod._reading_lines([], one)[0].endswith("（PR を作った会話のある版: 1 件）。")
+    two = [({"version": "1.0.0"}, 1.0, None), ({"version": "1.0.1"}, 1.1, 0.1)]
+    assert mod._reading_lines([], two)[0].startswith("差の大きい版は無い")

@@ -22,9 +22,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import run_log
-from ndf.cli import CHILD_ENCODING, ndf_command
+from ndf.child_command import CHILD_ENCODING, ndf_command
 from ndf.contracts import result
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
+from ndf.core import places
 from ndf.core.plan import files, model, queue_decide, runner, steps, wait_decide
 
 QUEUE_SUFFIX = ".queue"
@@ -42,11 +43,8 @@ class Entry:
 
 
 def stable_dir(cwd: Path) -> Path:
-    """消えない作業ディレクトリ（共通の git ディレクトリの親。主のチェックアウトの根）。"""
-    out = subprocess.run(
-        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=cwd, capture_output=True, text=True, check=True
-    )
-    return Path(out.stdout.strip()).resolve().parent
+    """消えない作業ディレクトリ（メインディレクトリ）。求められなければ `places.PlaceError`。"""
+    return places.main_dir(cwd)
 
 
 def queue_dir(first: Path, given: Optional[str], cwd: Path) -> Path:
@@ -73,7 +71,7 @@ def _from_record(name: str, row: dict[str, Any]) -> queue_decide.Outcome:
 
 def _outcome(entry: Entry, out: dict[str, Any]) -> queue_decide.Outcome:
     cause = out["cause"] if isinstance(out.get("cause"), dict) else {}
-    prs = tuple(i["number"] for i in out["items"] if isinstance(i, dict) and i.get("kind") == "pr")
+    prs = tuple(result.pr_numbers(out))
     step = next((i.get("step") for i in out["items"] if isinstance(i, dict) and i.get("kind") == "plan"), None)
     return queue_decide.Outcome(
         entry.plan.name, out["status"], cause.get("kind"), str(out["summary"]), out.get("routes"), prs, entry.plan.release, step

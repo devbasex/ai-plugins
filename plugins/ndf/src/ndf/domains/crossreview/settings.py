@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from dataclasses import dataclass, field, replace
@@ -14,13 +13,40 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf.adapters import git
-from ndf.contracts import facts, limits
+from ndf.contracts import limits
+from ndf.core import places
 from ndf.core.converge import participants
 from ndf.domains.crossreview import criteria_decide, scope_decide
 from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.records import mvv
 
-# ラウンドの上限の既定の方針（contracts/limits/）
+# ラウンドの上限の既定の方針（contracts/limits/）。実装の PR と、設計の PR で分ける（#3780）
 MAX_ROUNDS = "cross-review.max-rounds"
+DESIGN_MAX_ROUNDS = "cross-review.max-rounds.design"
+# 予備延長枠の基本の大きさの既定の方針（#4850 の決定 4。`.ndf/review.json` の `limits.extension_rounds` を書かないとき）
+EXTENSION_ROUNDS = "cross-review.extension-rounds"
+# `.ndf/review.json` が秒と費用の上限を書かないときの既定の方針（#2468）
+MAX_SECONDS = "cross-review.max-seconds"
+MAX_USD = "cross-review.max-usd"
+# 11.0.54 までの状態の移行で判定待ちのラウンドの種類を決める上限（旧版の既定。新規のレビューの既定と分ける。#5120）
+LEGACY_MAX_ROUNDS = "cross-review.legacy-max-rounds"
+LEGACY_DESIGN_MAX_ROUNDS = "cross-review.legacy-max-rounds.design"
+
+
+def default_max_rounds(every_section: bool) -> int:
+    """`--max-rounds` を省いたときの上限（`every_section` なら設計の PR の値）。"""
+    return int(limits.value(DESIGN_MAX_ROUNDS if every_section else MAX_ROUNDS, "count"))
+
+
+def default_extension_rounds() -> int:
+    """`limits.extension_rounds` を書かないときの予備延長枠の基本の大きさ（#4850 の決定 4・#5120）。"""
+    return int(limits.value(EXTENSION_ROUNDS, "count"))
+
+
+def legacy_max_rounds(every_section: bool) -> int:
+    """11.0.54 までの状態の移行に渡す上限（`every_section` なら設計の PR の値）。設定の値も新規のレビューの既定も使わない
+    （既定を上げると、旧版が旧い上限で回した判定待ちが移行で別の種類になる。#5120）。"""
+    return int(limits.value(LEGACY_DESIGN_MAX_ROUNDS if every_section else LEGACY_MAX_ROUNDS, "count"))
 
 
 class DriveStopped(Exception):
@@ -36,8 +62,13 @@ class RunConfig:
     """1 回の起動の引数。`purpose` は PR の目的（設計のプランのテンプレートの purpose ならセクションを必ず詳細レビューへ通す）。
     `base_commit` は起動の始めに `base` が指していたコミット（#4090。MVV を読むコミットとは違うことがある）。差分と
     前回の結果を再利用できるかはこれで決め、
-    名前の `base` は取得と表示にだけ使う。`reviewers` は起動の前に決めた席（`participants.review_seats`。書き換えない）、
-    `may_fill` は席を埋めてよいか（名指しが 1 者なら偽）、`prefilled` は `allowed` のために起動の前に埋めた席（#3955）。"""
+    名前の `base` は取得と表示にだけ使う。
+    `target_commit` は起動の始めに取得したマージ先の先頭（`--base` がコミットなら PR のマージ先。差分から差し引く。#4850）、`reviewers` は起動の前に決めた席（`participants.review_seats`。書き換えない）、
+    `may_fill` は席を埋めてよいか（名指しが 1 者なら偽）、`prefilled` は `allowed` のために起動の前に埋めた席（#3955）。
+    `unit` はレビューの単位の指示の中身（単位の経路でなければ空。#4369）。`check_pr` は読んだ PR の確認を呼び手が求めるか
+    （`--reviewed-pr-out` か `--follow-base`。真なら同じ PR を読んだラウンドだけを差分の起点と収束の再利用に使う。#4369・PR 4638 の r1-7）。`follow_base` は
+    `base` でなく PR の今のマージ先を比較元にするか（`--follow-base`。真なら同じマージ先のラウンドだけを差分の起点と
+    収束の再利用に使う。#3702）。"""
 
     worktree: Path
     branch: str
@@ -46,31 +77,55 @@ class RunConfig:
     state_dir: Path
     every_section: bool
     reviewers: tuple[str, ...]
-    max_rounds: int = field(default_factory=lambda: int(limits.value(MAX_ROUNDS, "count")))
+    max_rounds: int = field(default_factory=lambda: default_max_rounds(False))
+    # 予備延長枠の基本の大きさ（設定の `limits.extension_rounds`、書かれなければコントラクトの既定。#5120）
+    extension_rounds: int = field(default_factory=default_extension_rounds)
     handed: tuple[fin.Handed, ...] = ()
     fixer: str = participants.FIXER
     # 実行者のメインディレクトリと、そこから同期の前に読んだレビューの設定（認可と同じ解決を使う。PR 3944 の r4-1・r4-4）
     main: Optional[Path] = None
     settings: ReviewSettings = field(default_factory=lambda: ReviewSettings())
     base_commit: Optional[str] = None
+    target_commit: Optional[str] = None
     may_fill: bool = True
     prefilled: tuple[scope_decide.Filled, ...] = ()
+    unit: str = ""
+    check_pr: bool = False
+    follow_base: bool = False
+    # その PR の承認ゲートの変更要求の回数（`--gate-rejections`。予備延長枠の大きさに足す。#4850 の決定 4）
+    gate_rejections: int = 0
+    # 区分の名前（`--round-pool`。ラウンドをこの区分だけで数える。空は既定の区分。#5042）
+    round_pool: str = ""
 
 
 def settings_path(root: Path, file_id: str) -> Path:
     """設定のファイル（表 ndf-files の行）のパス（`root` の下）。"""
-    where = facts.value("ndf-files", file_id, "location")
-    return root / facts.value("locations", where, "path") / facts.value("ndf-files", file_id, "path")
+    return root / places.file_relpath(file_id)
 
 
 class ReviewSettings(NamedTuple):
     """実行者のメインディレクトリの `.ndf/review.json`（同期の前に読む。PR 3944 の r4-1）。`focus` は重点（基準 3。#3941）、
     `raw` はファイルのバイト列（無ければ None。PR の head の同じパスと比べる）。`fixer_sessions` は修正担当の会話を
-    保存して続けるか（#4013。既定は偽）。"""
+    保存して続けるか（#4013。既定は偽）。`limits` はラウンドの数と費用と時間の上限で、`read_settings` が書かれない値の既定を入れて返す（#2468・#5120）。"""
 
     focus: tuple[str, ...] = ()
     raw: Optional[bytes] = None
     fixer_sessions: bool = False
+    limits: criteria_decide.ProjectLimits = criteria_decide.ProjectLimits()
+    limits_ignored: bool = False  # リンクを通した設定のため limits を読まなかった（警告に載せる）
+
+
+def _with_defaults(declared: criteria_decide.ProjectLimits) -> criteria_decide.ProjectLimits:
+    """書かれた上限に、書かれていないラウンドの数・秒・費用の既定（`contracts/limits/`）を足す（#2468・#5120）。
+    既定のファイルは書かれていない項目の分だけ開く（PR 5156 の r1-5）。"""
+    d = declared
+    return d._replace(
+        design_rounds=default_max_rounds(True) if d.design_rounds is None else d.design_rounds,
+        code_rounds=default_max_rounds(False) if d.code_rounds is None else d.code_rounds,
+        extension_rounds=default_extension_rounds() if d.extension_rounds is None else d.extension_rounds,
+        seconds=limits.value(MAX_SECONDS, "seconds") if d.seconds is None else d.seconds,
+        usd=limits.value(MAX_USD, "count") if d.usd is None else d.usd,
+    )
 
 
 def _inside(path: Path, tree: Path) -> bool:
@@ -78,18 +133,24 @@ def _inside(path: Path, tree: Path) -> bool:
     return path == tree or tree in path.parents
 
 
-def read_settings(main: Path, worktree: Path) -> ReviewSettings:
-    """`main` の下の `.ndf/review.json`。無ければ空。読めない・形が違えば `ReviewDeclInvalid`。
+def read_settings(main: Path, worktree: Path, defaults: bool = True) -> ReviewSettings:
+    """`main` の下の `.ndf/review.json`。無ければ上限の既定だけを持つ。読めない・形が違えば `ReviewDeclInvalid`。
+
+    `defaults` が偽なら、書かれていない上限を既定で埋めず None のまま返す（検証はする）。上限を使わない `review-scope` が
+    既定のファイルを開かないため（PR 5156 の r1-5）。
 
     `fixer_sessions` が真の設定は、たどった先の実体がレビューする `worktree` の外にあるときだけ受ける（PR が書き換えられる
-    場所の値で会話の保存を有効にしない。#4013）。"""
+    場所の値で会話の保存を有効にしない。#4013）。`limits` は、`.ndf` と `review.json` のどちらもシンボリックリンクでない
+    ときだけ読む。どちらかがリンクなら、キーの有無も値も見ずに既定を使う（リンク先は PR が書き換えられることがあり、PR に
+    上限を変えさせず、形の違う値でレビューを止めさせもしない。#2468）。"""
     path = settings_path(main, "review")  # 表 ndf-files の行
     try:
         present = participants.setting_present(path)
     except participants.SettingUnreadable as exc:
         raise criteria_decide.ReviewDeclInvalid(str(exc)) from exc
+    fill = _with_defaults if defaults else (lambda declared: declared)
     if not present:
-        return ReviewSettings()
+        return ReviewSettings(limits=fill(criteria_decide.ProjectLimits()))
     real = Path(os.path.realpath(path))
     try:
         raw = real.read_bytes()
@@ -98,28 +159,25 @@ def read_settings(main: Path, worktree: Path) -> ReviewSettings:
         raise criteria_decide.ReviewDeclInvalid(f"{path} を読めない: {exc}") from exc
     focus = criteria_decide.focus_of(parsed, str(path))
     saved = criteria_decide.fixer_sessions_of(parsed, str(path))
+    # 信頼できる置き方かを先に決め、リンクを通した設定の limits は検証もしない
+    linked = path.parent.is_symlink() or path.is_symlink()
+    declared = criteria_decide.ProjectLimits() if linked else criteria_decide.project_limits_of(parsed, str(path))
     tree = Path(os.path.realpath(worktree))
     if saved and _inside(real, tree):
         raise criteria_decide.ReviewDeclInvalid(
             f"{path} の実体 {real} がレビューする worktree {tree} の中にある。PR が書き換えられる場所の "
             f"{criteria_decide.FIXER_SESSIONS} で会話の保存を有効にしないので、メインディレクトリに通常のファイルとして置く"
         )
-    return ReviewSettings(focus, raw, saved)
+    return ReviewSettings(focus, raw, saved, fill(declared), linked)
 
+
+LIMITS_IGNORED = "メインディレクトリの .ndf か review.json がシンボリックリンクなので、limits は読まず既定の上限を使う（リンク先は PR が書き換えられることがある）"
 
 # PR の head のレビューの設定が実行者の設定と違うときの注意（PR 3944 の r3-1）
 FOCUS_DIFFERS = (
     "PR の head の {pr_path}（ファイルの種類か中身）が実行者の {trusted} と違う。重点は実行者の設定を使い、PR での設定の変更は"
     "指示として使わずレビューの対象として扱う"
 )
-# Git のツリーで通常のファイルを表すモード
-REGULAR_MODES = ("100644", "100755")
-
-
-def blob_id(raw: bytes, width: int) -> str:
-    """`raw` を Git の blob にしたときの ID（`width` 桁。64 桁なら SHA-256 のリポジトリ）。"""
-    algo = hashlib.sha256 if width == 64 else hashlib.sha1
-    return algo(b"blob %d\0" % len(raw) + raw).hexdigest()
 
 
 def proposed_differs(g: git.Git, head: str, raw: Optional[bytes]) -> bool:
@@ -131,9 +189,9 @@ def proposed_differs(g: git.Git, head: str, raw: Optional[bytes]) -> bool:
     if not entry:
         return raw is not None
     mode, kind, oid = entry.split("\t", 1)[0].split()
-    if raw is None or kind != "blob" or mode not in REGULAR_MODES:
+    if raw is None or kind != "blob" or mode not in git.REGULAR_MODES:
         return True
-    return oid != blob_id(raw, len(oid))
+    return oid != mvv.blob_id(raw, len(oid))
 
 
 def outside_checkout(cfg: RunConfig) -> RunConfig:

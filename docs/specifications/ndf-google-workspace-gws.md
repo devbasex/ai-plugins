@@ -28,7 +28,7 @@
 | Drive の操作の対応表（エクスポート・ダウンロード・アップロード・フォルダの共有範囲の確認・公開リンクの付与・pptx の Google Slides への変換と同じ URL のままの差し替え）と、エクスポートの MIME | 同上の「操作の対応表」 |
 | Google Slides のページの ID とサムネイルの取得（サムネイルはスクリプト `slides-thumbnails.py`。契約はスライドの生成スクリプトの確定仕様の「外部連携」） | 同上の「操作の対応表」と [ndf-slide-generation.md](ndf-slide-generation.md#外部連携) |
 | Drive の素材の取り込みと PDF の取得の経路 | `document-systems` の [`references/system-gdrive.md`](../../plugins/ndf/skills/document-systems/references/system-gdrive.md) |
-| playwright-kit の利用者向けの移行の案内 | [`plugins/playwright-kit/README.md`](../../plugins/playwright-kit/README.md) と根の `CHANGELOG.md` の playwright-kit 3.0.0 |
+| playwright-kit の利用者向けの移行の案内 | [`plugins/playwright-kit/README.md`](../../plugins/playwright-kit/README.md) （3.0.0 の移行の手順の全文は、タグ `ndf--v11.0.61` の時点の変更履歴の playwright-kit 3.0.0 のセクションにある） |
 
 この文書が扱うのは、Skill に書かない確認のスクリプトの契約（失敗の形を含む）、常に成り立つ条件、消えた約束、
 決定の理由、テスト観点である。
@@ -182,7 +182,7 @@ playwright-kit の Skill の名前は変えない。`playwright-evidence` は報
 | login を呼ばない（I2） | すべての引数の組と状態で、スタブの gws に記録された引数が `auth status` だけであること |
 | 資格情報を写さない（I4） | gws の JSON に余分のキーを混ぜても、結果にその値が現れないこと |
 | npm が無い（I5） | `uninstallable`・`stopped`・終了コード 3 になること |
-| 旧名が残らない | `git grep -E "google-auth\|google-drive\|gdrive_fetch\|google_auth"` が履歴の文書（`CHANGELOG.md`・`docs/development-history/`・`issues/`・`docs/archive/version-decisions/*.md`）と `plugins/ndf/scripts/tests/fixtures/wait_notice_corpus.json` の外で 0 件であること |
+| 旧名が残らない | `git grep -E "google-auth\|google-drive\|gdrive_fetch\|google_auth"` が履歴の文書（`docs/development-history/`・`issues/`・`docs/archive/version-decisions/*.md`）と `plugins/ndf/scripts/tests/fixtures/wait_notice_corpus.json` の外で 0 件であること |
 | playwright-kit（I7） | `pytest --help` に `--pwk-drive-folder` が無く、渡すと未知の引数で止まること（`test_pytest_plugin_bootstrap.py`）。`git grep -niE "drive" plugins/playwright-kit` の残りが mp4 の理由の説明と移行の案内だけであること |
 | 配る Skill の一覧（I6） | manifests 4 つに `google-workspace` が 1 行ずつあり、2 つの `plugin.json` と食い違わないこと |
 | 手動（I8 を含む） | gws の無い環境から導入・認証・Doc のエクスポートまで通ること。対応表の操作を打ち、フォルダを指定しないアップロードの直後のファイルが非公開であること |

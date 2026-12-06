@@ -1,0 +1,7 @@
+{
+  "summary": "cross-review のラウンドで、落ちた関連するテストを修正担当に直させる回数の上限（#4850 の決定 6）。使い切っても落ちれば test_failed で終える",
+  "count": 2,
+  "read_by": [
+    "ndf.domains.crossreview.round_tests"
+  ]
+}

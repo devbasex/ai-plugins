@@ -9,8 +9,33 @@ from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import Any, Optional
 
-from ndf.progress import model
-from ndf.progress.lane.types import PENDING, PLAN_ROW, LaneRow, LaneSpec, PlanView, Request
+from ndf.progress import definition, model, stages
+from ndf.progress.lane.types import (
+    DISPATCH_ASSEMBLE,
+    IDLE_ADJUSTED,
+    IDLE_LISTED,
+    LANE_ROW_ENDED,
+    PENDING,
+    PLAN_ROW,
+    RELEASE_STUCK,
+    ROW_DRIFT_REVIEWED,
+    ROW_ENTERED,
+    ROW_HELD,
+    FAILURES,
+    TOUCHES_COMPARED,
+    UNVERIFIED,
+    TOUCHES_FOUND,
+    TOUCHES_RETRY,
+    DONE_STATES,
+    RUNNING,
+    IdleFold,
+    LaneRow,
+    LaneSpec,
+    PlanView,
+    Request,
+    RowTouches,
+    ScopeChange,
+)
 
 
 # 記録に残る 11.0.13 までのレーンの plans・計画の max_lanes・max_plans は読まない（#3989 の決定 2）
@@ -24,6 +49,10 @@ def _spec(name: str, body: Mapping[str, Any]) -> LaneSpec:
         touches=tuple(body["touches"]),
         after=tuple(body["after"]),
         repo=body.get("repo"),
+        idle=None if body.get("idle") is None else int(body["idle"]),
+        sprint_plan=body.get("sprint_plan"),
+        goal=body.get("goal"),
+        touches_from_design=bool(body.get("touches_from_design")),
     )
 
 
@@ -41,25 +70,144 @@ def _plan_base(machine_id: str, body: Mapping[str, Any], state: str, repo: Optio
         rules=tuple(body["rules"]),
         formats=dict(body["formats"]),
         ndf_version=body.get("ndf_version"),
+        source=body.get("source"),
     )
 
 
-def _fold_plan_event(view: PlanView, d: model.EventDraft) -> PlanView:
+def _scope_change(view: PlanView, seq: int, lane: str, body: Mapping[str, Any]) -> PlanView:
+    """レーンの追加と変更の、触る場所と `after` を `scope_log` に積む。"""
+    files, after = (None if k not in body else tuple(body[k]) for k in ("touches", "after"))
+    if files is None and after is None:
+        return view
+    return replace(view, scope_log=(*view.scope_log, ScopeChange(seq, lane, files=files, after=after)))
+
+
+def _fold_touches(view: PlanView, ev: model.Event) -> PlanView:
+    """`touches_found` を行ごとに畳み込む。設計の記録は置き換え、差分は和を足す（読めなかった差分は和を消さない）。"""
+    body, lane = ev.draft.payload, ev.draft.row_key
+    key = (lane, body["row"])
+    held = view.touches[key] if key in view.touches else RowTouches()
+    files = body.get("files")
+    if body["source"] == "design":
+        design = None if files is None else tuple(files)
+        got = replace(held, design_seq=ev.seq, design_pr=body.get(stages.DESIGN_PR), design=design, seq=ev.seq)
+        retries = {k: v for k, v in view.retries.items() if k != (lane, body["row"], "design")}
+        view = replace(view, retries=retries, scope_log=(*view.scope_log, ScopeChange(ev.seq, lane, row=body["row"], files=design)))
+    else:
+        sources = body["from"] if "from" in body else []
+        assigned = body["pulls"] if "pulls" in body else []
+        read = {(f["repo"], int(f["pr"]), f["base"], f["head"]) for f in sources}
+        pulls = {(p["repo"], int(p["pr"])) for p in assigned}
+        got = replace(
+            held,
+            changed=held.changed if files is None else held.changed | set(files),
+            read=held.read | read,
+            pulls=held.pulls | pulls,
+            final_seq=ev.seq if body.get("final") else held.final_seq,
+            seq=ev.seq,
+        )
+    return replace(view, touches={**view.touches, key: got})
+
+
+def _fold_retry(view: PlanView, ev: model.Event) -> PlanView:
+    body = ev.draft.payload
+    key = (ev.draft.row_key, body["row"], body["source"])
+    got = (int(body[FAILURES]), body.get(stages.DESIGN_PR))
+    return replace(view, retries={**view.retries, key: got})
+
+
+def _fold_compared(view: PlanView, ev: model.Event) -> PlanView:
+    body = ev.draft.payload
+    seen = dict(body["seen"])
+    return replace(
+        view,
+        seen=seen,
+        fresh_seen=seen if body["fresh"] else view.fresh_seen,
+        design_overlaps=tuple(body["design_overlaps"]),
+        places=tuple(body["places"]),
+        owed={o["plan_id"]: dict(o) for o in body["owed"]},
+    )
+
+
+def _with_request(view: PlanView, key: str, **changes: Any) -> PlanView:
+    """リクエスト `key` の項目を変えた畳み込み。"""
+    return replace(view, requests={**view.requests, key: replace(view.requests[key], **changes)})
+
+
+def _fold_closed(view: PlanView, d: model.EventDraft) -> PlanView:
+    """`request_closed` を畳み込む。中身に `release` の無い閉じ方は、記録済みのリリースの結果を残す。
+
+    まとめたリリースの止まりを閉じたら、`ready` が指すリクエストの起動の記録を空に戻す（マージを起動し直せる）。
+    """
+    request = view.requests[d.row_key]
+    changes: dict[str, Any] = {"closed": d.reason}
+    if d.payload is not None:
+        changes.update({k: v for k, v in d.payload.items() if k in ("release", "level")})
+    view = _with_request(view, d.row_key, **changes)
+    ready = request.body.get("ready") if request.body.get("kind") == RELEASE_STUCK else None
+    return _with_request(view, ready, dispatched=None) if ready in view.requests else view
+
+
+def _fold_request_event(view: PlanView, d: model.EventDraft) -> PlanView:
+    """リクエスト 1 件に記録を足す事象（行のキーはリクエストのキー）。"""
+    body, key = d.payload, d.row_key
+    if d.kind == "request_closed":
+        return _fold_closed(view, d)
+    if d.kind == "request_answered":
+        return _with_request(view, key, answer=dict(body))
+    if d.kind == "answer_delivered":
+        return _with_request(view, key, delivered=body["via"])
+    if d.kind == "release_recorded":
+        return _with_request(view, key, release=dict(body))
+    if d.kind == "release_dispatched":
+        return _with_request(view, key, dispatched=dict(body))
+    return view
+
+
+def _fold_progress_event(view: PlanView, d: model.EventDraft) -> PlanView:
+    """触る場所の解放・レーンが決めた記録・組み立ての開始の事象。ほかの事象はリクエストの事象として畳む。"""
+    body, key = d.payload, d.row_key
+    if d.kind == "touches_released":
+        return replace(view, released=view.released | {(key, body["row"])})
+    if d.kind == "touches_restored":
+        return replace(view, released=view.released - {(key, body["row"])})
+    if d.kind == "lane_decided":
+        return replace(view, decided=(*view.decided, {"lane": key, **body}))
+    if d.kind == "release_assembly_started":
+        return replace(view, assemblies=(*view.assemblies, dict(body)))
+    if d.kind == "release_dispatched" and body.get("step") == DISPATCH_ASSEMBLE:
+        # 組み立ての起動の記録は、同じ世代の開始の記録の `dispatched` に置く（#4304 の決定の記録の前提 6）
+        got = tuple({**a, "dispatched": dict(body)} if a["generation"] == body["generation"] else a for a in view.assemblies)
+        return replace(view, assemblies=got)
+    return _fold_request_event(view, d)
+
+
+def _fold_plan_event(view: PlanView, ev: model.Event) -> PlanView:
+    d = ev.draft
     body, key = d.payload, d.row_key
     if d.kind == "lane_added":
-        return replace(view, lanes={**view.lanes, key: _spec(key, body)})
+        added = replace(view, lanes={**view.lanes, key: _spec(key, body)})
+        return _scope_change(added, ev.seq, key, body)
     if d.kind == "lane_changed":
         if key == PLAN_ROW:
             # 計画の上限の変更の事象（11.0.13 までの max_lanes・max_plans。#3989 で廃止）は計画の状態を変えない
             return view
-        return replace(view, lanes={**view.lanes, key: _changed_spec(view.lanes[key], body)})
+        changed = replace(view, lanes={**view.lanes, key: _changed_spec(view.lanes[key], body)})
+        return _scope_change(changed, ev.seq, key, body)
+    if d.kind == TOUCHES_FOUND:
+        return _fold_touches(view, ev)
+    if d.kind == TOUCHES_RETRY:
+        return _fold_retry(view, ev)
+    if d.kind == TOUCHES_COMPARED:
+        return _fold_compared(view, ev)
+    if d.kind == "plan_completed" and body and UNVERIFIED in body:
+        return replace(view, unverified=tuple(body[UNVERIFIED]))
     if d.kind == "request_opened":
         req = Request(key, body.get("lane"), dict(body["body"]), d.reason)
         return replace(view, requests={**view.requests, key: req})
-    if d.kind == "request_closed":
-        done = None if body is None else body.get("release")
-        return replace(view, requests={**view.requests, key: replace(view.requests[key], closed=d.reason, release=done)})
-    return view
+    if d.kind in ("touches_released", "touches_restored"):
+        view = replace(view, release_seqs={**view.release_seqs, (key, body["row"]): ev.seq})
+    return _fold_progress_event(view, d)
 
 
 def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = None) -> PlanView:
@@ -70,8 +218,25 @@ def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = 
     state = model.table_state("plan", events)
     view = _plan_base(machine_id, created[0].draft.payload, state, repo)
     for ev in events:
-        view = _fold_plan_event(view, ev.draft)
-    return view
+        view = _fold_plan_event(view, ev)
+    return replace(view, idle=fold_idle(events))
+
+
+def fold_idle(events: Iterable[model.Event]) -> IdleFold:
+    """計画の事象から、最後の一覧（`idle_listed`）・課題ごとの最後の調整（`idle_adjusted`）・最後の行の終わりの番号を求める。"""
+    got = IdleFold()
+    for ev in events:
+        d = ev.draft
+        if d.kind == IDLE_LISTED:
+            got = replace(got, listed=dict(d.payload), listed_seq=ev.seq, idle_seq=ev.seq)
+        elif d.kind == IDLE_ADJUSTED:
+            issue, how = int(d.payload["issue"]), d.payload["how"]
+            rest = {k: v for k, v in got.adjusted.items() if k != issue}
+            adjusted = rest if how == "clear" else {**rest, issue: (how, ev.seq)}
+            got = replace(got, adjusted=adjusted, touched={**got.touched, issue: ev.seq}, idle_seq=ev.seq)
+        elif d.kind == LANE_ROW_ENDED:
+            got = replace(got, ended_seq=ev.seq, ended_at=ev.at)
+    return got
 
 
 def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
@@ -79,17 +244,64 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     d = ev.draft
     row = rows.get(d.row_key)
     if d.kind == "row_added":
-        return LaneRow(d.row_key, dict(d.payload["input"]), PENDING, reason=d.reason)
+        # 作業から作った行だけが作業の名前と触る場所を持つ（欄の無い事象は None として読む。#4550）
+        touches = d.payload.get("touches")
+        seed = {"work": d.payload.get("work"), "touches": None if touches is None else tuple(touches)}
+        return LaneRow(d.row_key, dict(d.payload["input"]), PENDING, reason=d.reason, added_seq=ev.seq, **seed)
     if row is None:
         return None
     if d.kind == "row_answered":
         return replace(row, answered_seq=ev.seq, answered_at=ev.at)
     if d.kind == "row_resumed":
         return replace(row, resumed_seq=ev.seq)
+    if d.kind == ROW_ENTERED:
+        return _apply_entered(row, ev)
+    if d.kind == ROW_HELD:
+        return _apply_held(row, ev)
+    if d.kind == ROW_DRIFT_REVIEWED:
+        return replace(row, drift_reviewed=True)
+    if d.kind == "row_recovery_requested":
+        return replace(row, recovery_seq=ev.seq)
     sprint = d.payload.get("sprint_id") if d.payload else None
     if d.state is None:
         return row
-    return replace(row, state=d.state, sprint_id=sprint if sprint is not None else row.sprint_id, reason=d.reason)
+    gated = bool(d.payload.get("gated")) if d.kind == "row_started" and d.payload else row.gated
+    return replace(
+        _stamped_by_state(row, ev), state=d.state, sprint_id=sprint if sprint is not None else row.sprint_id, reason=d.reason, gated=gated
+    )
+
+
+def _apply_entered(row: LaneRow, ev: model.Event) -> LaneRow:
+    """`row_entered`: 入った工程と仕様のパス。実装の工程なら実装の開始も当てる。"""
+    d = ev.draft
+    phase, paths = d.payload["phase"], d.payload.get("paths")
+    spec = tuple(paths) if paths is not None else row.spec_paths
+    row = replace(row, phase=phase, entered_seq=ev.seq, entered={**row.entered, phase: ev.seq}, spec_paths=spec)
+    return _implementing(row, ev.seq, d.payload) if phase == definition.implementation_phase() else row
+
+
+def _apply_held(row: LaneRow, ev: model.Event) -> LaneRow:
+    """`row_held`: 待ちの番号・時刻・中身。待ちの基点は最初に得た値を保つ。"""
+    d = ev.draft
+    paths = d.payload.get("paths")
+    held = (tuple(d.payload["phase"]), None if paths is None else tuple(paths))
+    base = row.hold_base if row.hold_base is not None or "base_sha" not in d.payload else (d.payload["ref"], d.payload["base_sha"])
+    return replace(row, held_seq=ev.seq, held_at=ev.at, held=dict(d.payload), held_phase=held[0], held_paths=held[1], hold_base=base)
+
+
+def _stamped_by_state(row: LaneRow, ev: model.Event) -> LaneRow:
+    """状態を変える事象の、開始の番号と時刻・終わりの時刻（#4295）。"""
+    if ev.draft.kind == "row_started":
+        row = replace(row, started_seq=ev.seq, started_at=ev.at)
+    if ev.draft.state in DONE_STATES:
+        return replace(row, ended_at=ev.at)
+    return replace(row, ended_at=None) if ev.draft.state == RUNNING else row
+
+
+def _implementing(row: LaneRow, seq: int, payload: Mapping[str, Any]) -> LaneRow:
+    """実装の `row_entered`: 実装の開始の番号と、変わったファイル（待った行だけ。読めなければ null）と確認の要否。"""
+    drift = payload.get("drift")
+    return replace(row, implementing_seq=seq, drift=None if drift is None else tuple(drift), review=bool(payload.get("review")))
 
 
 def _placed(order: list[str], key: str, index: Optional[int]) -> list[str]:

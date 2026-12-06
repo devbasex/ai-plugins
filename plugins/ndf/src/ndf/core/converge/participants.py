@@ -5,8 +5,9 @@
   `review_args` を持てば `default_seat` が偽でも入れる
 - 相手役は読むだけの起動で、指摘を最後の 1 行の JSON（`{"findings": [...]}`）で返す。起動の引数は表の
   `review_args` が持つ（`{workdir}` は worktree に置き換える）。質問は最後の引数で渡す
-- `{sandbox}` は表の `sandbox_args` に広げる。ユーザー名前空間を作れない環境では `unsandboxed_args` に広げる
-  （codex のサンドボックスがコマンドを打てず差分を読めない。#3893）
+- `{sandbox}` は安全装置の引数（`launch_settings.safety_args` の review）に広げる。サンドボックスが使えない環境で外す引数に
+  なるのは、起動の設定で承認したときだけで、承認が無ければどの担当も起動せずに止まる。外す起動は、起動の直前の照らし直しを
+  `Launch.verify` に入れる（#3893・#1959）
 - リポジトリのランタイムの設定（`.ndf/runtimes.json` の `allowed`。メインディレクトリから読む）があれば、相手役をその中から
   選び、外の名前を名指せば `UnknownParticipant`。修正担当が外なら起動の前に `FixerNotAllowed`（#3941。`declared_allowed`）
 - 始める前に担当すべての学習の設定のバックアップを確かめる（`unready`）。無いか期限切れならその場で確かめ、
@@ -22,18 +23,20 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 from ndf import contracts
-from ndf.adapters import agents, claude, training
+from ndf.adapters import agents, claude, launch_settings, training, transcript
 from ndf.contracts import facts, limits
+from ndf.core import places
 
-RUNTIMES = "runtimes"
+RUNTIMES = launch_settings.RUNTIMES
 REVIEW_ARGS = "review_args"
 SANDBOX = "{sandbox}"
 # 修正担当: `claude -p` を打つランタイム（claude のアダプターの実行ファイルの行）
-FIXER = next(r["id"] for r in facts.rows(RUNTIMES) if r["executable"] == claude.CLAUDE)
+FIXER = next(r["id"] for r in facts.rows(RUNTIMES) if agents.executable(r["id"]) == claude.CLAUDE)
 # 相手役・修正担当 1 回の監視の上限
 REVIEW_TIMEOUT = "monitor.phase.review"
 # 読むだけの claude に許す Tool
@@ -179,8 +182,7 @@ def setting_present(path: Path) -> bool:
 def declared_allowed(main: Path) -> Optional[frozenset[str]]:
     """メインディレクトリ `main` の `.ndf/runtimes.json` の `allowed`。設定が無ければ None。パスがあるのに読めない
     （`setting_present`）・形が違えば `UnknownParticipant`（認可の設定を黙って無視しない）。"""
-    location = facts.value("ndf-files", POLICY_FILE, "location")
-    path = main / facts.value("locations", location, "path") / facts.value("ndf-files", POLICY_FILE, "path")
+    path = main / places.file_relpath(POLICY_FILE)
     try:
         present = setting_present(path)
     except SettingUnreadable as exc:
@@ -207,18 +209,17 @@ def unready(runtimes: Sequence[str]) -> list[str]:
     return list(refused_runtimes(runtimes).values())
 
 
-def _sandbox_args(row: dict[str, Any]) -> list[str]:
-    """`{sandbox}` に入れる引数。名前空間を作れない環境で `unsandboxed_args` を持つ行はそれを、ほかは `sandbox_args`。"""
-    if "unsandboxed_args" in row and not agents.user_namespaces():
-        return list(row["unsandboxed_args"])
-    return list(row["sandbox_args"]) if "sandbox_args" in row else []
+def _sandbox_args(agent: str, worktree: Path) -> launch_settings.SafetyArgs:
+    """`{sandbox}` に入れる引数と、外す引数のときの起動の直前の照らし直し。止める状況は `precondition` を送る。"""
+    return launch_settings.safety_args(agent, "review", worktree)
 
 
-def _review_args(row: dict[str, Any], worktree: Path) -> tuple[str, ...]:
+def _review_args(agent: str, row: dict[str, Any], worktree: Path) -> tuple[tuple[str, ...], Optional[Callable[[], Optional[str]]]]:
+    safety = _sandbox_args(agent, worktree) if SANDBOX in row[REVIEW_ARGS] else launch_settings.SafetyArgs([])
     out: list[str] = []
     for a in row[REVIEW_ARGS]:
-        out += _sandbox_args(row) if a == SANDBOX else [a.replace("{workdir}", str(worktree))]
-    return tuple(out)
+        out += safety.args if a == SANDBOX else [a.replace("{workdir}", str(worktree))]
+    return tuple(out), safety.verify
 
 
 def _review_limit(timeout: Optional[float]) -> float:
@@ -229,9 +230,18 @@ def _review_limit(timeout: Optional[float]) -> float:
 def review_launch(agent: str, worktree: Path, prompt: str, stem: Path, timeout: Optional[float] = None) -> agents.Launch:
     """相手役 `agent` の読むだけの 1 回の起動。出力は `stem` の名前のファイルへ書く。"""
     row = facts.row(RUNTIMES, agent)
-    args = _review_args(row, worktree)
+    args, verify = _review_args(agent, row, worktree)
     limit = timeout if timeout is not None else limits.seconds(REVIEW_TIMEOUT)
-    return agents.Launch(agent, (row["executable"], *args, prompt), worktree, agents.AgentPaths.at(stem), limit)
+    return agents.Launch(agent, (agents.executable(agent), *args, prompt), worktree, agents.AgentPaths.at(stem), limit, verify=verify)
+
+
+def _reading_call(system: str, readable: Sequence[Path]) -> claude.ClaudeCall:
+    """`READ_TOOLS` だけを許した、会話を残さない最小構成の呼び出し。"""
+    return claude.ClaudeCall(system=system, permission=claude.Permission.TOOLS, tools=READ_TOOLS, readable=tuple(readable))
+
+
+def _launch_call(call: claude.ClaudeCall, workdir: Path, prompt: str, stem: Path, timeout: Optional[float]) -> agents.Launch:
+    return agents.Launch(FIXER, (*claude.claude_args(call), prompt), workdir, agents.AgentPaths.at(stem), _review_limit(timeout))
 
 
 def read_only_launch(
@@ -239,8 +249,12 @@ def read_only_launch(
 ) -> agents.Launch:
     """`READ_TOOLS` だけを許した、会話を残さない最小構成の `claude -p` の 1 回の起動（修正担当とは別のプロセスと会話）。
     `readable` を渡すと、読める場所を `workdir` とそれらだけに限る（#3955）。`timeout` を省けば相手役の監視の上限。"""
-    call = claude.ClaudeCall(system=system, permission=claude.Permission.TOOLS, tools=READ_TOOLS, readable=tuple(readable))
-    return agents.Launch(FIXER, (*claude.claude_args(call), prompt), workdir, agents.AgentPaths.at(stem), _review_limit(timeout))
+    return _launch_call(_reading_call(system, readable), workdir, prompt, stem, timeout)
+
+
+def traced_launch(system: str, workdir: Path, prompt: str, stem: Path, readable: Sequence[Path]) -> agents.Launch:
+    """`read_only_launch` と同じ起動で、出力を 1 歩ごとの行にする（呼び出した Tool を `read_files` で確かめる起動が使う）。"""
+    return _launch_call(replace(_reading_call(system, readable), stream=True), workdir, prompt, stem, None)
 
 
 class ClaudeReader(NamedTuple):
@@ -259,34 +273,86 @@ def reading_launch(
     return read_only_launch(reader.system, workdir, prompt, stem, timeout, readable=reader.readable)
 
 
+def with_choice(spec: agents.Launch, choice: Optional[Any]) -> agents.Launch:
+    """相手役か修正担当の起動 `spec` に、選んだ値（`claude_choice.pick_values` の Choice）の引数と環境を、最後の引数（質問）の前に足す。
+
+    ランタイムの表に `usage_args` があれば（codex）、使用量を出力から取る引数も足し、回答を `agents.codex_answer_path` へ書かせる。
+    `choice` が None の起動（cross-refactoring・値を選ばない起動）は変えない。
+    """
+    if choice is None:
+        return spec
+    row = facts.row(RUNTIMES, spec.agent)
+    usage = row["usage_args"] if "usage_args" in row else []
+    answer = str(agents.codex_answer_path(spec.paths.out))
+    added = (*choice.cli_args(), *(a.replace("{answer}", answer) for a in usage))
+    return agents.adding_env(replace(spec, argv=(*spec.argv[:-1], *added, spec.argv[-1])), choice.env_changes())
+
+
 class ClaudeAnswer(NamedTuple):
     """claude の `--output-format json` の出力を 1 回読んだもの。`text` は結果を探す本文（外側の JSON の `result`。外側が JSON で
-    なければ出力のまま）、`denials` は外側の JSON の `permission_denials` の要素（辞書だけ）。"""
+    なければ出力のまま）、`denials` は外側の JSON の `permission_denials` の要素（辞書だけ）。`verified` は、外側の JSON が
+    文字列の `result` と、辞書だけの並びの `permission_denials` を持つか（偽なら、本文と拒否の一覧のどちらかが欠けうる）。"""
 
     text: str
     denials: tuple[dict[str, Any], ...]
+    verified: bool = False
+
+
+def _json_dict(text: str) -> Optional[dict[str, Any]]:
+    """`text` の全体が JSON の辞書ならその辞書、ほかは None。"""
+    try:
+        found = json.loads(text)
+    except ValueError:  # noqa: NDF401 外部コマンド: 途中で切れた出力と、JSON でない行
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def _result_payload(raw: str) -> Optional[dict[str, Any]]:
+    """claude の出力の外側の JSON。出力の全体か、1 歩ごとの行の出力（stream-json）の最後の結果の行で、どちらでもなければ None。"""
+    payload = _json_dict(raw)
+    if payload is not None:
+        return payload
+    last = _json_dict(raw.strip().split("\n")[-1])
+    return last if last is not None and last.get("type") == "result" else None
 
 
 def claude_answer(out: Path) -> ClaudeAnswer:
-    """claude の出力を 1 回だけ読み、本文と拒否を取り出す（読めなければ `OSError`）。"""
+    """claude の出力を 1 回だけ読み、本文と拒否を取り出す（読めなければ `OSError`）。外側の JSON は `_result_payload` で探し、本文の JSON は解析しない。"""
     raw = out.read_text(encoding="utf-8", errors="replace")
-    try:
-        payload = json.loads(raw)
-    except ValueError:  # 外側が JSON でなければ（途中で切れた出力）そのまま探す
-        payload = None
-    if not isinstance(payload, dict):
+    payload = _result_payload(raw)
+    if payload is None:
         return ClaudeAnswer(raw, ())
     body = payload.get("result")
     denials = payload.get("permission_denials")
-    found = tuple(d for d in denials if isinstance(d, dict)) if isinstance(denials, list) else ()
-    return ClaudeAnswer(body if isinstance(body, str) else raw, found)
+    found = agents.claude_denials(payload)
+    verified = isinstance(body, str) and isinstance(denials, list) and len(found) == len(denials)
+    return ClaudeAnswer(agents.claude_body(payload, raw), found, verified)
+
+
+def read_files(out: Path, workdir: Path) -> frozenset[Path]:
+    """1 歩ごとの行の出力（stream-json）から、`Read` で最後の行まで読んだファイル。相対パスは claude の作業ディレクトリ
+    `workdir` から解決する。出力を読めなければ空。"""
+    try:
+        lines = out.read_text(encoding="utf-8", errors="replace").split("\n")
+    except OSError:  # 出力の無い起動は、読んだファイルが無い
+        return frozenset()
+    return transcript.whole_reads(lines, workdir)
+
+
+def recordable_output(data: bytes) -> bytes:
+    """1 歩ごとの行の出力を、保存してよい項目だけにする（`transcript.recordable`）。"""
+    return "".join(f"{line}\n" for line in transcript.recordable(data.decode("utf-8", errors="replace").split("\n"))).encode()
 
 
 def answer_text(runtime: str, out: Path) -> str:
-    """担当の出力から結果を探す本文。claude は `--output-format json` の外側の JSON の `result` を本文にし、ほかは出力の末尾。"""
-    if runtime != FIXER:
-        return agents.tail(out)
-    return claude_answer(out).text
+    """担当の出力から結果を探す本文。claude は `--output-format json` の外側の JSON の `result` を本文にする。codex の
+    `--json` の出力（使用量を取る起動）は回答のファイル（`agents.codex_answer_path`）があればその本文を使う。ほかは出力の末尾
+    （前の起動の回答のファイルが残っていても読まない）。"""
+    if runtime == FIXER:
+        return claude_answer(out).text
+    answer = agents.codex_answer_path(out)
+    written = runtime == "codex" and answer.is_file() and bool(agents.codex_events(out))
+    return agents.tail(answer if written else out)
 
 
 # `READ_TOOLS` の Tool ごとの、読む場所を指す引数の名前（相対パスは claude の作業ディレクトリから解決される）

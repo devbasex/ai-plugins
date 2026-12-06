@@ -1,6 +1,6 @@
 """ラチェット: 0 件にできない規則の件数を、規則ごとの基準の数（`ratchet.json`）と比べる。
 
-通るのは「件数 = 基準 ≦ 変更の前の基準」のときだけである。重複を減らす変更は、基準の更新（`ndf check --write-spec`）を
+通るのは「件数 = 基準 ≦ 変更の前の基準」のときだけである。件数を減らす変更は、基準の更新（`ndf check --write-spec`）を
 同じ変更に含める。基準を上げる経路は持たない。規則を読まず、規則の名前と件数だけを受け取る。
 """
 
@@ -40,7 +40,7 @@ class Baseline:
 COLUMNS = frozenset(f.name for f in fields(Baseline))
 
 
-def limits_of(data: bytes, where: str) -> dict[str, Baseline]:
+def baselines_of(data: bytes, where: str) -> dict[str, Baseline]:
     """基準のファイルの中身 `data` の、規則ごとの基準。壊れている・知らないバージョン・形が違うときは `CheckError`（`where` は出所）。"""
     try:
         doc = contracts.parse_file(Path(where), data.decode("utf-8"))
@@ -60,7 +60,7 @@ def limits_of(data: bytes, where: str) -> dict[str, Baseline]:
 def baseline(path: Path) -> dict[str, Baseline]:
     """規則ごとの基準。ファイルが無い・壊れている・形が違うときは `CheckError`。"""
     try:
-        return limits_of(path.read_bytes(), str(path))
+        return baselines_of(path.read_bytes(), str(path))
     except OSError as exc:
         raise CheckError(f"ラチェットの基準を読めない: {path}: {exc}") from exc
 
@@ -68,7 +68,7 @@ def baseline(path: Path) -> dict[str, Baseline]:
 def _verdict(count: int, limit: int, before: Optional[Baseline]) -> list[str]:
     reasons = []
     if count > limit:
-        reasons.append(f"{count} 件で、基準の {limit} 件より増えた。重複を減らす（基準は上げない）")
+        reasons.append(f"{count} 件で、基準の {limit} 件より増えた。増やした箇所を直す（基準は上げない）")
     if count < limit:
         reasons.append(f"{count} 件で、基準の {limit} 件より減った。ndf check --write-spec で基準を下げてコミットする")
     if before is not None and limit > before.max:
@@ -77,11 +77,14 @@ def _verdict(count: int, limit: int, before: Optional[Baseline]) -> list[str]:
 
 
 def verdicts(counts: Mapping[str, int], current: Mapping[str, Baseline], base: Mapping[str, Baseline]) -> dict[str, str]:
-    """通らない規則の名前と理由（空なら通る）。`current` は今の基準、`base` は変更の前の基準（行の無い規則の引き上げは見ない）。"""
-    missing = sorted(set(counts) - set(current))
+    """通らない規則の名前と理由（空なら通る）。`current` は今の基準、`base` は変更の前の基準（行の無い規則の引き上げは見ない）。
+
+    件数が 0 で基準の行が無い規則は比べない（数えるものを持たないリポジトリに行を求めない）。
+    """
+    missing = sorted(rule for rule, count in counts.items() if rule not in current and count > 0)
     if missing:
         raise CheckError(f"ラチェットの基準が無い規則: {missing}")
-    reasons = {rule: _verdict(count, current[rule].max, base.get(rule)) for rule, count in counts.items()}
+    reasons = {rule: _verdict(count, current[rule].max, base.get(rule)) for rule, count in counts.items() if rule in current}
     return {rule: "。".join(why) for rule, why in reasons.items() if why}
 
 

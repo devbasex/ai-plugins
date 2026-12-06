@@ -323,3 +323,125 @@ def test_judge_lanes_reads_activity_only_for_lanes_whose_wrapper_runs():
 def test_probes_read_no_activity_by_default():
     probes = _Probes({"w-a": ALIVE}, {"s1": _idle()})
     assert liveness.judge_lanes({"a": [RUNNING_ROW]}, probes.build(), 10**9)["a"].kind == liveness.ALIVE
+
+
+# --- 待ちの行（#4050 の Task 8） ------------------------------------------------------------------------
+
+HELD_ROW = LaneRow("r1", {"kind": "sprint", "issues": [1]}, "running", sprint_id="s1", held_seq=5, held_phase=("implement",))
+
+
+def test_a_held_row_past_the_idle_threshold_is_held_not_a_stall():
+    verdict = liveness.judge(HELD_ROW, liveness.SPRINT_IDLE, ALIVE, True, _quiet(), 1000.0 + liveness.idle_after() + 60)
+    assert verdict.kind == liveness.HELD and not verdict.stall and liveness.HELD not in liveness.STALL_KINDS
+
+
+def test_a_row_that_entered_the_phase_it_waited_for_is_judged_as_before():
+    entered = LaneRow(**{**HELD_ROW.__dict__, "entered": {"implement": 7}, "entered_seq": 7, "phase": "implement"})
+    verdict = liveness.judge(entered, liveness.SPRINT_IDLE, ALIVE, True, _quiet(), 1000.0 + liveness.idle_after() + 60)
+    assert verdict.kind == liveness.IDLE_CONDUCTOR
+
+
+def test_judge_lanes_reads_no_sprint_wait_for_a_held_row():
+    read = []
+    probes = liveness.Probes(wrapper_name=lambda n: n, wrappers=lambda: {}, sprint=lambda sid: read.append(sid))
+    got = liveness.judge_lanes({"a": [HELD_ROW]}, probes)
+    assert got["a"].kind == liveness.HELD and read == []
+
+
+# --- 指示のあった作業の分類（#4575 の Task 4・設計書の「指示のあった作業の分類」） -------------------------------
+
+
+def _materials(listed=True, running=False, cancelled=False, awaiting=False, asking=False, sprint=liveness.SPRINT_IDLE):
+    """分類の材料。`sprint` を呼んだ回数を `asked` に数える。"""
+    asked = []
+
+    def read():
+        asked.append(sprint)
+        return sprint
+
+    return liveness.Materials(listed, running, cancelled, awaiting, asking, read), asked
+
+
+@pytest.mark.parametrize(
+    ("given", "want", "reads_sprint"),
+    [
+        # 順 1: 一覧を読めない
+        ({"listed": False, "running": True}, liveness.CARRY, False),
+        # 順 2: 期待する名前のラッパーが動いている
+        ({"running": True, "asking": True}, liveness.DONE, False),
+        # 順 3: 質問かリリース承認のリクエストが開いている
+        ({"asking": True}, liveness.CARRY, False),
+        # 順 4: スプリントの記録を読めない・工程の処理が動いている
+        ({"sprint": liveness.SPRINT_UNKNOWN}, liveness.CARRY, True),
+        ({"sprint": liveness.SPRINT_WORKING}, liveness.CARRY, True),
+        # 順 5
+        ({}, liveness.LOST, True),
+    ],
+)
+def test_4575_classify_follows_the_order_of_the_table(given, want, reads_sprint):
+    m, asked = _materials(**given)
+    assert liveness.classify(m) == want
+    assert bool(asked) == reads_sprint
+
+
+@pytest.mark.parametrize("which", [{"cancelled": True}, {"awaiting": True}])
+def test_4575_a_stopped_plan_and_a_row_awaiting_its_next_skip_the_open_request(which):
+    """中止した計画と回答の後の続きを待つ作業は順 3 を当てない（受け入れ条件 9・12）。"""
+    m, asked = _materials(asking=True, **which)
+    assert liveness.classify(m) == liveness.LOST and asked
+
+
+@pytest.mark.parametrize(("cancelled", "want"), [(True, liveness.LOST), (False, liveness.CARRY)])
+def test_4575_a_working_sprint_is_carried_only_while_the_plan_is_not_stopped(cancelled, want):
+    m, _ = _materials(cancelled=cancelled, sprint=liveness.SPRINT_WORKING)
+    assert liveness.classify(m) == want
+
+
+def test_4575_an_unreadable_sprint_is_carried_even_in_a_stopped_plan():
+    m, _ = _materials(cancelled=True, sprint=liveness.SPRINT_UNKNOWN)
+    assert liveness.classify(m) == liveness.CARRY
+    m, asked = _materials(listed=False, sprint=liveness.SPRINT_UNKNOWN)
+    assert liveness.classify(m) == liveness.CARRY and not asked
+
+
+@pytest.mark.parametrize(
+    ("out", "want"),
+    [("working", True), ("idle", False), ("gate", False), ("other_stop", False)],
+)
+def test_4575_working_result_is_true_only_for_a_wait_timeout_stop(out, want):
+    made = {
+        "working": _working,
+        "idle": _idle,
+        "gate": _gate,
+        "other_stop": lambda: result.stopped("progress", "check_failed", "工程が失敗した"),
+    }[out]()
+    assert liveness.working_result(made) is want
+    assert (liveness.sprint_wait(made) == liveness.SPRINT_WORKING) is want
+
+
+# --- 質問の止まり（#4304 の受け入れ条件 4・I4） ---------------------------------------------------------------
+
+ASK = {"name": "w", "running": True, "state": "stalled", "stall": "ask", "reason": "計画のリクエストへ載せられない質問で子を止めた"}
+
+
+@pytest.mark.parametrize("sprint", [liveness.SPRINT_GATE, liveness.SPRINT_IDLE, liveness.SPRINT_WORKING, liveness.SPRINT_UNKNOWN])
+def test_a_question_stall_wins_over_the_gate_wait_and_is_a_stall(sprint):
+    verdict = liveness.judge(RUNNING_ROW, sprint, ASK, True)
+    assert verdict.kind == liveness.ASK_STALLED and verdict.stall and "載せられない" in verdict.reason
+
+
+def test_a_question_stall_after_an_answer_is_still_resuming():
+    assert liveness.judge(AWAITING_ROW, liveness.SPRINT_GATE, ASK, True).kind == liveness.RESUMING
+
+
+def test_a_question_stall_is_not_a_candidate_for_the_goal_relaunch():
+    from ndf.progress.plan import run, run_decide
+
+    probes = liveness.Probes(
+        wrapper_name=lambda name: "w",
+        wrappers=lambda: {"w": ASK},
+        sprint=lambda _sid: _gate(),
+        account_ok=lambda: True,
+    )
+    got = run._judge({"a": [RUNNING_ROW]}, run_decide.RUNNING, probes, {})
+    assert [s[1] for s in got.stalls] == ["stall:a/r1:ask_stalled"] and got.relaunch == []

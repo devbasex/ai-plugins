@@ -15,7 +15,7 @@
 | Skill の追加・改善 | 新しい工程の手順、既存 Skill の記述の誤りの修正 |
 | ランタイム対応 | 4 つの CLI のいずれかでの挙動の違いへの対処 |
 | 実機での検証 | 手元の環境で導入し、書かれたとおりに動くかを確かめた結果の報告 |
-| 文書の改善 | 説明の不足の補い、用語の統一、リンク切れの修正 |
+| 文書の改善 | 説明の不足の補い、用語の統一 |
 
 **実機での検証は、コードの変更と同じくらい役に立ちます。** 開発者が持っていないランタイムや
 OS の組み合わせは、報告がないと分かりません。
@@ -55,8 +55,9 @@ cd .worktrees/feature/<名前>
 
 ## 手元での検証
 
-**Pull Request を出す前に、次の 5 つをこの順で実行します。** 継続的統合が実行するものと同じ
-チェックです。リポジトリの根から実行します。
+**Pull Request を出す前に、次の 4 つをこの順で実行します。** どれも継続的統合が実行するチェックですが、
+継続的統合のチェックはこれで全部ではありません。変更した場所によって追加するコマンドは、下のコードの後に
+書いています。リポジトリの根から実行します。
 
 ```bash
 # 1. テスト（継続的統合と同じ範囲を 1 回の起動で回す。-n auto でコア数だけ並列に回す）
@@ -68,14 +69,11 @@ python3 scripts/check-skill-frontmatter.py
 # 3. 説明文書に書かれた版数・Skill 数の整合
 python3 scripts/check-doc-staleness.py
 
-# 4. 文書間のリンク
-python3 scripts/check-markdown-links.py --root .
-
-# 5. formatter と静的解析（ruff format --check・ruff check・shellcheck -S warning）
+# 4. formatter と静的解析（ruff format --check・ruff check・shellcheck -S warning）
 bash scripts/check-lint.sh
 ```
 
-**5 は git が追跡する Python と sh の全体を検査します。** 版と設定は根の `pyproject.toml`
+**4 は git が追跡する Python と sh の全体を検査します。** 版と設定は根の `pyproject.toml`
 （`[tool.ruff]` と `[dependency-groups] lint`）と `uv.lock` が固定し、継続的統合の `lint.yml` も
 同じコマンドを呼びます。違反があれば 1、`uv` が無いなど検査の仕組みが落ちたら 2 で終わります。
 `bash scripts/check-lint.sh --fix` は、ruff が自動で直せる違反を直して整形してから検査します
@@ -101,7 +99,20 @@ bash scripts/build-runtime-plugins.sh --check
 bash scripts/validate-runtime-plugins.sh
 ```
 
-`plugins/ndf/skills/` だけを触った場合は 1〜5 で足ります。
+`plugins/ndf/skills/` だけを触った場合は、1〜4 に加えて次の 4 つを実行します。継続的統合の
+`Runtime plugin validation` は Skill の本文も調べますが、その多くは 1〜4 では調べられません。
+`validate-runtime-plugins.sh` は、Skill からプラグインの外を指す相対リンク、廃止したスクリプトの呼び出し方
+（`$SCRIPTS/<名前>.py` など）、Markdown の行数の上限（500 行）などをまとめて調べます。残りの 3 つは、
+継続的統合では別のジョブです。
+
+```bash
+bash scripts/validate-runtime-plugins.sh
+python3 scripts/check-skill-repo-assumptions.py
+python3 scripts/check-skill-shell-vars.py
+python3 scripts/check-repo-secrets.py
+```
+
+継続的統合には、このほかのワークフローの検査もあります。手元で通っても、Pull Request の結果を確かめてください。
 
 ## 一括の整形と git blame
 
@@ -188,7 +199,7 @@ Skill 執筆規約の「上限値」にあります。
 
 ## Pull Request を出す
 
-1. 手元での検証の 5 つを通します
+1. 手元での検証の 4 つを通します
 2. `main` 宛ての Pull Request を作ります
 3. 本文に、変更の要約・関連する issue・検証した手段と結果・影響するランタイムを書きます
 4. 継続的統合の結果を確かめます

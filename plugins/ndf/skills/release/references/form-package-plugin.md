@@ -33,6 +33,8 @@
 上げる幅は workflow の入力の `level`（`patch`・`minor`・`major`）で、承認資料（`materials`）に単位ごとのバージョンの行が出る。
 
 **本番ブランチへのマージの後に、workflow の `record` が含めた PR の各々へリリース記録を書き、`publish` がタグと GitHub Release を作る。**
+作るのは `release.tag` に書式がある設定のタグと、`release.github_release` が真の設定の GitHub Release で、`tag` が `null` なら
+どちらも作らない。
 CD の結果の読み方と記録の置き方は [release-steps.md](release-steps.md) の「デプロイの後にリリース記録を置く」にある。
 
 **リリースの手順（`ndf release-steps`）は、次の値を設定と origin から読む。** リポジトリごとの値を手順に埋め込まない。
@@ -45,9 +47,8 @@ CD の結果の読み方と記録の置き方は [release-steps.md](release-step
 | 導入元の `owner/repo` | `origin` の URL（`--repo` で替えられる） |
 | マーケットプレイスの名前 | `.claude-plugin/marketplace.json` の `name`（無ければリポジトリ名） |
 
-**次の 3 つは、この形を選んだリポジトリが守る約束であり、設定では変えない。** リポジトリのルートの `CHANGELOG.md` と
-見出し `## [<プラグイン> <基底のバージョン>]`、プラグインの保存先 `plugins/<名前>/.claude-plugin/plugin.json`（MCP は
-`plugins/mcp/<名前>/`）、バージョンの形 `X.Y.Z[-dev.N]`。
+**次の 2 つは、この形を選んだリポジトリが守る約束であり、設定では変えない。** プラグインの保存先
+`plugins/<名前>/.claude-plugin/plugin.json`（MCP は `plugins/mcp/<名前>/`）と、バージョンの形 `X.Y.Z[-dev.N]`。
 
 ## このリポジトリでの例
 
@@ -210,12 +211,16 @@ rm -rf "${ISO:?}"
 
 ### リリースタグを打つ
 
-**公開の処理は `ndf release-steps publish --revision <SHA>` が持つ。** `--revision` のコミットの `plugin.json` のバージョンで、リリースタグと
-GitHub Release（題は `<プラグイン> v<バージョン>`、本文は変更履歴のバージョンのセクション）のうち足りないものを作り、そろっていれば何も変えない。
-バージョンに接尾辞があるときは何も作らない。同じ名前のタグが別のコミットにあるときは何も作らず `refused`（1）で止まり、既存のタグを書き換えない。
-リリースの workflow は本番ブランチへの push でこのコマンドを呼ぶ。workflow が失敗したときと外したときは、本番チャネルのコミットを渡して同じコマンドを打つ。
+このセクションは `release.tag` に書式がある設定だけに当たる。
 
-手で打つときの形（`claude plugin tag` で手元の HEAD へ打たない。workflow の公開が別のコミットを指すタグで止まる）:
+**公開の処理は `ndf release-steps publish --revision <SHA>` が持つ。** `--revision` のコミットの `plugin.json` のバージョンで、リリースタグと
+GitHub Release（題は `<プラグイン> v<バージョン>`、本文は版上げの PR の本文の変更点（[release-steps.md](release-steps.md) の「版上げの PR の変更点」））のうち足りないものを作り、そろっていれば何も変えない。
+バージョンに接尾辞があるときは何も作らない。同じ名前のタグが別のコミットにあるときは何も作らず `refused`（1）で止まり、既存のタグを書き換えない。
+リリースの workflow は本番ブランチへの push でこのコマンドを呼ぶ。**workflow が失敗したときは、手元で打たず、原因を直して
+その実行を再実行する**（[release-steps.md](release-steps.md) の「公開が止まったとき」）。
+
+手で打つのは、workflow を置かないか外したリポジトリに限り、人の承認を得てから行う。その形は次のとおり（`claude plugin tag` で
+手元の HEAD へ打たない。後で workflow を置くと、公開が別のコミットを指すタグで止まる）:
 
 ```bash
 ndf release-steps publish --root . --revision <本番チャネルのコミット>
@@ -247,7 +252,7 @@ git rev-parse HEAD                            # 送ったコミット
 | 対象だけを固定 | 別名のマーケットプレイスを 1 つ作り、`git-subdir` で対象のパスと `ref` / `sha` を直接指す | 利用者が定義ファイルを持つ必要がある |
 
 `release.deliveries` の行が `publishes_release: true` のリポジトリでは、CD を外す手順も承認資料の「取り消しの手段」へ書く。
-ワークフローを無効にし、ブランチ戦略の設定の `release.deliveries` を手動の行へ戻し、手元で
+ワークフローを無効にし、ブランチ戦略の設定の `release.deliveries` を手動の行へ戻し、人の承認を得てから手元で
 `ndf release-steps publish --root . --revision <SHA>` を打つ。
 この手順はリリースタグと GitHub Release の作り方を戻すもので、利用者へ届いたバージョンは戻らない。
 

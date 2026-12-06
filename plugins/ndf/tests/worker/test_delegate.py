@@ -28,7 +28,7 @@ class FakeClaude:
         self.write_on = write_on
         self.failure = failure
 
-    def __call__(self, argv, prompt, timeout, cwd):
+    def __call__(self, argv, prompt, timeout, cwd, options=None):
         self.calls.append((argv, prompt))
         if self.failure is not None:
             return claude.ClaudeReply.failed("", "上限", 0.1, self.failure)
@@ -77,7 +77,7 @@ def test_the_launch_passes_the_work_kind_only_while_it_runs(tmp_path, monkeypatc
     h = _handoff(tmp_path)
     seen = []
 
-    def fake(argv, prompt, timeout, cwd):
+    def fake(argv, prompt, timeout, cwd, options=None):
         seen.append(os.environ.get(identity.WORKER_KIND_ENV))
         h.result_file.write_text("{}", encoding="utf-8")
         return claude.ClaudeReply(True, None, "終えた", 0.5)
@@ -175,11 +175,11 @@ def test_an_ok_report_without_a_required_output_is_incomplete(tmp_path):
     path.write_text(json.dumps({"status": "ok", "summary": "済んだ", "outputs": {"worktree": "/r/.worktrees/b"}}), encoding="utf-8")
     with worker_paths.open_workdir(tmp_path) as wd:
         report = worker._read_result(wd, path.name)
-    checked, outputs = worker_outcome.require_outputs(report, ["worktree", "branch"])
+    checked, outputs, _ = worker_outcome.require_outputs(report, ["worktree", "branch"])
     got = worker_outcome.outcome_of("worktree", path, checked, [], {"attempts": 1}, outputs=outputs)
     assert result.errors(got) == [] and got["status"] == "stopped" and got["cause"]["kind"] == "incomplete"
     assert [(g["kind"], g["name"]) for g in got["gaps"]] == [("output", "branch")] and outputs is None
-    checked, outputs = worker_outcome.require_outputs(report, ["worktree"])
+    checked, outputs, _ = worker_outcome.require_outputs(report, ["worktree"])
     got = worker_outcome.outcome_of("worktree", path, checked, [], {"attempts": 1}, outputs=outputs)
     assert got["status"] == "ok" and got["outputs"] == {"worktree": "/r/.worktrees/b"}
     assert "outputs" not in worker_outcome.outcome_of("worktree", path, report, [], {"attempts": 1})
@@ -188,7 +188,7 @@ def test_an_ok_report_without_a_required_output_is_incomplete(tmp_path):
 def test_an_ok_report_with_a_malformed_required_output_is_incomplete(tmp_path):
     # PR 4307 の r8-1: 必須の名前があっても、値が結果 JSON の outputs の形に合わなければ欠けにして渡さない
     report = {"status": "ok", "summary": "済んだ", "outputs": {"worktree": "", "branch": 3}}
-    checked, outputs = worker_outcome.require_outputs(report, ["worktree", "branch"])
+    checked, outputs, _ = worker_outcome.require_outputs(report, ["worktree", "branch"])
     got = worker_outcome.outcome_of("worktree", tmp_path / "r.json", checked, [], {"attempts": 1}, outputs=outputs)
     assert result.errors(got) == [] and got["cause"]["kind"] == "incomplete" and outputs is None
     assert [(g["kind"], g["name"]) for g in got["gaps"]] == [("output", "worktree"), ("output", "branch")]
@@ -237,7 +237,7 @@ def _replies(h, *bodies):
     """呼び出しごとに `bodies` の順で結果ファイルを書く worker（None は書かない）。"""
     calls = []
 
-    def fake(argv, prompt, timeout, cwd):
+    def fake(argv, prompt, timeout, cwd, options=None):
         calls.append(prompt)
         body = bodies[len(calls) - 1]
         if body is not None:
@@ -341,7 +341,7 @@ def _run_with(work, monkeypatch, call, kind="impl"):
 
 
 def _ok_writer(work, body, calls):
-    def fake(argv, prompt, timeout, cwd):
+    def fake(argv, prompt, timeout, cwd, options=None):
         calls.append(prompt)
         (work / "out.json").write_text(json.dumps(body), encoding="utf-8")
         return claude.ClaudeReply(True, None, "終えた", 0.5)
@@ -389,7 +389,7 @@ def test_run_stops_as_bad_report_when_the_result_turns_into_a_link_during_the_ca
     work, outside = _outside(tmp_path)
     calls = []
 
-    def fake(argv, prompt, timeout, cwd):
+    def fake(argv, prompt, timeout, cwd, options=None):
         calls.append(prompt)
         (work / "out.json").symlink_to(outside)
         return claude.ClaudeReply(True, None, "終えた", 0.5)
@@ -403,7 +403,7 @@ def test_run_stops_as_bad_report_when_the_result_turns_into_a_link_during_the_ca
 
 @pytest.mark.parametrize("kind", ["impl", "ci-fix"])
 def test_run_stops_as_bad_report_on_a_result_that_is_not_utf8(tmp_path, monkeypatch, capsys, kind):
-    def fake(argv, prompt, timeout, cwd):
+    def fake(argv, prompt, timeout, cwd, options=None):
         (tmp_path / "out.json").write_bytes(b'{"status": "ok", "summary": "\xff"}')
         return claude.ClaudeReply(True, None, "終えた", 0.5)
 
@@ -446,7 +446,7 @@ def test_the_launch_passes_the_opened_result_dir_only_while_it_runs(tmp_path, mo
     h = _handoff(tmp_path)
     seen = []
 
-    def fake(argv, prompt, timeout, cwd):
+    def fake(argv, prompt, timeout, cwd, options=None):
         seen.append(os.environ.get(identity.WORKER_RESULT_DIR_ENV))
         h.result_file.write_text('{"status": "ok"}', encoding="utf-8")
         return claude.ClaudeReply(True, None, "終えた", 0.5)
@@ -553,7 +553,7 @@ def test_run_from_answer_work_takes_only_a_private_result_file(tmp_path, monkeyp
     monkeypatch.chdir(work)
     real = worker.delegate
 
-    def writer(argv, prompt, timeout, cwd):
+    def writer(argv, prompt, timeout, cwd, options=None):
         (work / "out.json").write_text(json.dumps({"status": "ok", "summary": "済んだ"}), encoding="utf-8")
         (work / "out.json").chmod(mode)
         return claude.ClaudeReply(True, None, "終えた", 0.5)

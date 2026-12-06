@@ -10,13 +10,13 @@ NDF を外から呼ぶ面（設定・サブコマンド・環境変数・受け�
 
 | ページ | 件数 |
 | --- | --- |
-| [設定（.ndf/）](ndf-settings.md) | 公開 17・内部 1 |
-| [サブコマンドの引数と結果](commands.md) | 公開 0・内部 30 |
-| [終了コードと停止理由](exit-codes.md) | 終了コード 11・停止理由 39 |
-| [環境変数](env.md) | 公開 10・内部 76 |
-| [受け渡しのファイル](files.md) | 公開 12・内部 63 |
-| [hook の入出力](hooks.md) | 公開 6・内部 11 |
-| [Skill と起動スクリプト](skills.md) | 公開 1・内部 48 |
+| [設定（.ndf/）](ndf-settings.md) | 公開 17・内部 2 |
+| [サブコマンドの引数と結果](commands.md) | 公開 1・内部 34 |
+| [終了コードと停止理由](exit-codes.md) | 終了コード 11・停止理由 46 |
+| [環境変数](env.md) | 公開 10・内部 152 |
+| [受け渡しのファイル](files.md) | 公開 16・内部 79 |
+| [hook の入出力](hooks.md) | 公開 8・内部 9 |
+| [Skill と起動スクリプト](skills.md) | 公開 1・内部 49 |
 
 ## 規約の保存先（公開する面の表の種類 spec）
 
@@ -32,4 +32,5 @@ NDF を外から呼ぶ面（設定・サブコマンド・環境変数・受け�
 
 | 行 | 種類 | 名前 | 出所 |
 | --- | --- | --- | --- |
+| `command-request-status` | command | `progress` | 外のオーガナイザーがリリースのリクエストを利用者へ示す前の有効性の確かめ（#4520） |
 | `gate-record` | command | `gate` | sprint-state.py gate と gate-rejections.py record に渡す承認ゲートの名前（volareinc/nd-factory#183） |

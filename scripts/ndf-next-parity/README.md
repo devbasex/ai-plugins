@@ -15,6 +15,7 @@
 | `schema.json` | 2 つのファイルの形（JSON Schema） |
 | `table.py` | 読み手。形の確かめ（`shape_errors`）・エントリポイントの一覧（`entrypoints`）・利用者のコマンドの移行先（`user_commands`） |
 | `trial/` | 試走（T2 #3411）の記録（`<日付>.json`）と、行ごとの `trial` を書く確かめ（`probe.py`） |
+| `field/` | NDF 11.x の実地の結果（#3692）。記録（`records/*.json`）・確かめる対象（`targets.json`）・根拠の文書（`local-logs.md`・`runs.md`）と、一覧と判定のコマンド（`report.py`）。下の「実地の結果」 |
 
 ## 対応表の行
 
@@ -93,3 +94,68 @@ cd scripts/ndf-next-parity && uv run --frozen --project ../../plugins/ndf-next p
 移行先の子が直したら、試走を流し直して記録を足し、このコマンドを打ち直す。コマンドは `trial/` の記録をすべて読む。行の `record` は、その行を最後に `passed` に載せた記録で、どの記録にも載らない行は最新の記録になる。
 
 同じ名前の旧いスクリプト（cross-review と cross-refactoring の `drive.py`）は `now` のパスで区別する。本文が名前だけで書いていれば、本文の置かれた Skill の下のスクリプトを呼ぶとみなす。
+
+## 実地の結果
+
+NDF 11.x を導入した環境で実際の Issue の作業か検証の手順に使ったとき、機能が通った・落ちた・未実行（実行して確かめていない。失敗ではない）のどれだったかを、対応表の行ごとに読めるようにする（#3692）。対応表は書き換えず、`field/records/` の記録に 1 件ずつ足していく。行の今の結果は、コマンドが記録から導く。
+
+例: 書き方を示すための作り物の記録である。11.0.63 を入れた環境の lorg のレーンが、PR 5026 の作業で `non-regression:1`（2 つの承認ゲート）を通したとすると、次の 1 件を足す。
+
+```json
+{"row": "non-regression:1", "result": "passed", "at": "2026-12-01T00:00:00Z", "ndf": "11.0.63", "runtime": "claude", "lane": "lorg", "pr": 5026, "evidence": "https://github.com/devbasex/ai-plugins/pull/5026"}
+```
+
+### 記録の形
+
+記録のファイルは `{"version": 1, "observations": [...]}` の形にする。形は `schema.json` の `observation` が決め、`table.field_errors` が確かめる。
+
+| 項目 | 通った・落ちた | 未実行 | 中身 |
+| --- | --- | --- | --- |
+| `row` / `defect` / `feature` | どれか 1 つ | どれか 1 つ | 対象。対応表の行の id、`targets.json` の不具合の Issue の番号、`targets.json` の機能の名前 |
+| `result` | 必須 | 必須 | `passed`・`failed`・`not_run`。不具合では `passed` が「再び起きない」、`failed` が「まだ起きる」 |
+| `at` | 必須 | 必須 | 使った（未実行と判断した）UTC の日時（`YYYY-MM-DDTHH:MM:SSZ`） |
+| `ndf` | 必須 | — | 使った NDF のバージョン（`X.Y.Z`）。`targets.json` の `from_version` 以上 |
+| `runtime` | 必須 | — | `claude`・`codex` |
+| `lane` | 必須 | — | レーンの名前。レーンの外で使ったときは `organizer` |
+| `pr` | 必須 | — | 使った作業の Pull Request の番号。Pull Request を作らない操作は `null` |
+| `evidence` | 必須 | — | 根拠の場所（下の「根拠にできるもの」） |
+| `reason` | `failed` は必須 | 必須 | 何が起きたか、未実行の理由 |
+| `issue` / `fix_pr` | `failed` はどちらかが必須 | — | 起票した Issue / 直した Pull Request |
+
+- 結果が変わったら新しい記録を足す。足した記録は、書き誤りの訂正のほかは直さない
+- 今の結果は、通った・落ちたの記録のうち `at` が最も新しいものである（同じ日時なら落ちた）。どちらも無いときだけ未実行の記録を使う。落ちた記録の番号は、後で通っても一覧に残る
+- 対応表に作らない理由（`not_built`）を持つ行は、記録を書かなくてよい。一覧はその理由で「未実行」と出す
+- 認証情報・実在のアカウント名・個人を特定できる情報・作業場所のパスを書かない
+
+`targets.json` は、開始バージョン（`from_version`）・確認し直す不具合（`defects` の `issue` と `viewpoint`）・対応表の行に無いが必ず確かめる機能（`features`）を持つ。要求仕様が変わったときだけ直す。
+
+### 根拠にできるもの
+
+| 根拠 | 書き方 |
+| --- | --- |
+| このリポジトリの GitHub の Issue・Pull Request・コメント | `https://github.com/devbasex/ai-plugins/...` の URL |
+| 手元の記録（使用量の記録・hook の判定の記録）の集計 | `field/local-logs.md`（見出しを指すときは `#<見出し>` を付ける）。件数・期間・取り方を書いてから指す |
+| 検証の手順で実行した結果 | `field/runs.md#run-<連番>`。実行 1 回に見出し 1 つで、日時・NDF のバージョン・ランタイム・打ったコマンドと入力・終了コードと成否を判断した出力の行を書いてから指す |
+
+手元のパスとほかのリポジトリの URL は根拠にできない（誰でも開けないため）。
+
+### 一覧と判定のコマンド
+
+```bash
+cd scripts/ndf-next-parity && uv run --frozen --project ../.. --all-extras python -m parity.field.report [--final-version <X.Y.Z>]
+```
+
+| 指定 | 標準出力 | 終了コード |
+| --- | --- | --- |
+| 無し | 件数と、対応表の全行・表に無い機能・不具合の 3 つの表（Markdown） | 0。形の誤りがあれば、誤りを標準エラーへ出して一覧を出さずに 2 |
+| `--final-version` | 同じ一覧 | 欠けが無ければ 0。欠けがあれば 1 行ずつ標準エラーへ出して 1。形の誤りと `--final-version` の形の違い（`v` や `-rc.N` を付けた値）は 2 |
+
+`--final-version` が欠けと数えるのは次のとおりである。欠けの行は `条件1:` のように受け入れ条件の番号で始まる。
+
+| 受け入れ条件 | 欠けと数えるもの |
+| --- | --- |
+| 1 | 記録の無い対応表の行（`not_built` を除く）と、記録の無い `targets.json` の機能 |
+| 2 | 退行させないものの 5 行のうち、指定したバージョン以上の通った・落ちたの記録の中で最も新しいものが `passed` でない行（記録が無い行と、Issue を持つ落ちた記録を含む） |
+| 3 | 指定したバージョン以上の通った・落ちたの記録が無い不具合 |
+
+一覧はファイルとしてコミットしない（記録と同じ事実を 2 か所に持たないため）。

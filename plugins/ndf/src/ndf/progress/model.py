@@ -32,8 +32,14 @@ NDF_SCHEMA = "workflow/ndf.schema.json"
 # 承認ゲートを MVV 判定で省ける進め方（文脈の pace の一部）・省いた回答の回答した者・判定の結果を持つ文脈のキー
 MVV_PACES = contracts.schema_enum(CONTEXT, "/$defs/mvv_pace")
 MVV_SERVICE, MVV_KEY = "service:mvv", "mvv_gate"
+# 判定の入力に、省かない判定のときだけ足すキー（工程の定義の inputs ではない。`ndf records mvv gate` が読む）
+NO_SKIP = "no_skip"
+# 起きたリリースの追認の回答を示す payload のキー（事前の承認と取り違えない。#4520）
+AFTER_RELEASE = "after_release"
 # 承認ゲートの区分 → その手前の MVV 判定のステップの id（工程の定義 stages/design.json・deploy.json の `<区分>-mvv`。表は 1 か所）
 MVV_GATE_STEPS = {gate: f"{gate}-mvv" for gate in contracts.schema_enum(CONTEXT, "/$defs/mvv_gate/properties/gate")}
+# 承認ゲートが人の回答を待つと決まった工程の MVV 判定へ渡す引数（`ndf records mvv gate`。判定は打つが省かない。#4795）
+ASK_HUMAN_FLAG = "--ask-human"
 # MVV 判定で省いてよい承認ゲートの区分。リリース承認ゲートは保留を読む PR の範囲が決まるまで省かない（#3959 の決定 3。#4105 が足す）
 MVV_SKIP_GATES: tuple[str, ...] = ("design",)
 # 承認ゲートの質問の id の長さ（sha256 の頭）
@@ -164,6 +170,26 @@ def mvv_skip(done: Mapping[str, Mapping[str, Any]], before: Optional[str], gate:
     return held if isinstance(held, dict) and held.get("gate") == gate and held.get("skip") is True else None
 
 
+def release_gate() -> str:
+    """リリース承認ゲートの区分の語（コントラクト `workflow/progress.json` の gates の行。表に無ければ `StopIteration`）。
+    import の時点で表を読まない（スキーマの定数を読み直すときに、ほかのコントラクトを開かない）。"""
+    return next(g for g in table()["gates"] if g == "release")
+
+
+def reading_skip(
+    done: Mapping[str, Mapping[str, Any]], before: Optional[str], gate: Optional[str], waiting_gate: bool, in_lane: bool
+) -> bool:
+    """読み手役のステップを打たずに済ませるか（#4446 の決定 2）。
+
+    直前の MVV 判定が同じゲートを省くと決めたとき（承認ゲートの待ちの記録 `waiting_gate` があれば人に問うので打つ）と、
+    計画のレーンの行にあるスプリントのリリース承認ゲートの前（リリースはまとめたリリースに入り、オーガナイザーが問う直前に
+    版上げの PR を読み手役に読ませる）で済ませる。設計承認ゲートの前はレーンでも打つ。
+    """
+    if not waiting_gate and mvv_skip(done, before, gate) is not None:
+        return True
+    return gate == release_gate() and in_lane
+
+
 def hold_checked(held: Any) -> bool:
     """判定の出力 `held` がレビューの保留を確かめて 0 件だったか（`holds` が空のリスト）。"""
     return isinstance(held, dict) and isinstance(held.get("holds"), list) and not held["holds"]
@@ -195,6 +221,10 @@ def _outputs(report: Mapping[str, Any]) -> Mapping[str, Any]:
     return got if isinstance(got, dict) else {}
 
 
+# 見た対象（事象の `seen`）で、承認資料のハッシュを持つキー
+MATERIAL_KEY = "material_sha256"
+
+
 def mvv_answer(step: str, kind: str, answer: str, held: Optional[Mapping[str, Any]], gate_id: str) -> tuple[dict[str, Any], str]:
     """MVV 判定で承認ゲートを省いた回答の事象の payload と理由。回答した者は `MVV_SERVICE`、判定の結果（`mvv_skip`）を `MVV_KEY` に添える。
 
@@ -203,6 +233,9 @@ def mvv_answer(step: str, kind: str, answer: str, held: Optional[Mapping[str, An
     """
     gate = held.get("gate") if held is not None else None
     head = held.get("head") if held is not None else None
+    # 判定した PR の承認の対象（`mvv_gate.target`）を、人の回答と同じ形で見た対象に残す（デプロイのマージが読む。#4409）
+    target = held.get("target") if held is not None and isinstance(held.get("target"), dict) else {}
+    bound = {k: target[k] for k in ("repo", "pr", "base", "production") if k in target}
     payload = {
         "answer": answer,
         "step": step,
@@ -212,7 +245,7 @@ def mvv_answer(step: str, kind: str, answer: str, held: Optional[Mapping[str, An
         "gate": gate,
         "gate_id": gate_id,
         # 形は gate.Target.as_dict（承認資料は作らないので sha256 は無い）
-        "seen": {"head": head if isinstance(head, str) else None, "material_sha256": None},
+        "seen": {"head": head if isinstance(head, str) else None, MATERIAL_KEY: None, **bound},
         MVV_KEY: dict(held) if held is not None else None,
     }
     return payload, f"MVV 判定で承認ゲート {gate} を省いた"
@@ -255,6 +288,22 @@ def mvv_stored_view(held: Any) -> Any:
 def branch_prefix(kind: str) -> str:
     """ブランチの接頭辞（sprint・issue・design・release）。"""
     return table()["branch_prefixes"][kind]
+
+
+# 設計ブランチの接頭辞の後: `issue-` を 1 つ外した先頭の、`-` で区切って続く数字だけの語の並び
+DESIGN_HEAD = re.compile(r"(?:issue-)?([0-9]+(?:-[0-9]+)*)(?=-|$)")
+
+
+def design_branch_issues(head: str) -> frozenset[int]:
+    """設計ブランチの head（`design/issue-2489`・`design/4049-4050-x`）が持つ課題の番号。設計ブランチでなければ空集合（#4050 の決定 27）。
+
+    接頭辞の後から `issue-` を 1 つ外し、先頭から `-` で区切って続く数字だけの語を集める（最初の数字でない語で止まる）。
+    """
+    prefix = branch_prefix("design")
+    if not head.startswith(prefix):
+        return frozenset()
+    m = DESIGN_HEAD.match(head[len(prefix) :])
+    return frozenset(int(n) for n in m.group(1).split("-")) if m else frozenset()
 
 
 def is_terminal(state: Optional[str]) -> bool:

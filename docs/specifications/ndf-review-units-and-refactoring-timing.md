@@ -30,7 +30,7 @@ ndf route render implement --set branch=u1 --set base=sprint/x --set issue=1 \
 | 工程が動く単位の詳細・リファクタリングの 3 つの時機と候補の渡し方・つなぎ目のレビュー | [development-workflow の references/parallel-work.md](../../plugins/ndf/skills/development-workflow/references/parallel-work.md)・[stage-notes.md](../../plugins/ndf/skills/development-workflow/references/stage-notes.md) |
 | 実装のフェーズの supervisor が単位ごとに打つコマンドと、単位のマージ・`gathered` の記録 | [development-workflow の references/agent-layers.md](../../plugins/ndf/skills/development-workflow/references/agent-layers.md) |
 | 実装計画の「レビューの単位」「リファクタリングの時機」の欄の形と、欄の行の行き先 | [implementation-plan の SKILL.md](../../plugins/ndf/skills/implementation-plan/SKILL.md)・[references/plan-template.md](../../plugins/ndf/skills/implementation-plan/references/plan-template.md) |
-| 実行計画の実装の行の作り方（仮の行から単位の行へ置き直す） | [issue-plan-strategy の references/execution-plan.md](../../plugins/ndf/skills/issue-plan-strategy/references/execution-plan.md) |
+| スプリント実行計画（当時は Markdown の表）の実装の行の作り方（仮の行から単位の行へ置き直す） | [issue-plan-strategy の references/sprint-plan.md](../../plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md) |
 | 省いてよい文書と条件 | [requirements-design の references/document-roles.md](../../plugins/ndf/skills/requirements-design/references/document-roles.md)（理由は [ndf-development-document-roles.md](ndf-development-document-roles.md)） |
 | 設計書を省いた変更の数え直しと流し直しの判定 | [quality-gates の references/design-match.md](../../plugins/ndf/skills/quality-gates/references/design-match.md) |
 | コマンドの引数・停止理由・結果 JSON | 契約 `plugins/ndf/contracts/`（生成物は [plugins/ndf/docs/contracts/](../../plugins/ndf/docs/contracts/index.md)） |
@@ -67,8 +67,9 @@ graph LR
 | Pull Request | 単位（スプリントブランチ宛て）とスプリント（ベースブランチ宛て） | — |
 
 進め方（`pace`）の `normal`・`auto`・`fast` に同じく当たる。単位のレビューは、工程「コードレビュー」を持つ
-5 つのモードのすべてに当たる（`operation` では実行の記録を載せた PR が対象）。工程「リファクタリング」は、今と同じく
-`standard`・`legacy-refactor` で CI テストの設定があるリポジトリだけに当たる。
+5 つのモードのすべてに当たる（`operation` では実行の記録を載せた PR が対象）。工程「リファクタリング」は
+`standard`・`legacy-refactor` に当たり、差分にコードのファイルがあってテストを確かめる手段（必須のチェックか、CI テストの設定が
+無いか `false` のリポジトリの手元のテスト）があれば通す（#4566）。手段が無ければ理由 `tests_verifiable` を記録して飛ぶ。
 
 ## 用語
 
@@ -82,13 +83,13 @@ graph LR
 | 語 | 何か | 誰が書く・組むか |
 | --- | --- | --- |
 | 実装計画 | 課題ごとの Markdown の文書（`issues/issue-<番号>-plan.md`）。レビューの単位とリファクタリングの時機の欄を持つ | 工程「計画」で `implementation-plan` |
-| 実行計画 | スプリントの行の表。行 1 つが 1 本の PR・1 つの worktree | conductor |
+| スプリント実行計画 | スプリントの行の表。行 1 つが 1 本の PR・1 つの worktree | conductor |
 | 実装のプラン | 実装のテンプレート（`contracts/templates/impl.json`）から組んだ `ndf plan` の JSON | supervisor が `ndf route render implement` で組む |
 
 ## 背景
 
 工程表は、課題の PR をレビューなしでスプリントブランチへ集め、スプリントの PR に cross-review を 1 回だけ掛けて
-いた。並列の計画のレーンが出した PR [#3870](https://github.com/devbasex/ai-plugins/pull/3870) は課題 3 件を 1 本に
+いた。並列開発計画のレーンが出した PR [#3870](https://github.com/devbasex/ai-plugins/pull/3870) は課題 3 件を 1 本に
 まとめ、追加と削除で 4,127 行になり、レビュー担当が差分の全体をつかめず、どの指摘がどの課題のものかを人が追え
 なかった（[#3879](https://github.com/devbasex/ai-plugins/issues/3879)）。リファクタリングの置き場も工程表からは
 実装の後の 1 か所しか読めず、工程の要否と、[#3868](https://github.com/devbasex/ai-plugins/issues/3868) が決めた
@@ -105,7 +106,7 @@ Martin Fowler の [Preparatory Refactoring](https://martinfowler.com/articles/pr
 
 | 決めたこと | 理由 |
 | --- | --- |
-| 実装計画のレビューの単位 1 つを実行計画の実装の行 1 つにし、supervisor が単位ごとの値を渡して実装のプランを組む。実装計画を省いた課題と、単位の欄が無い実装計画の課題は、課題 1 つを 1 単位にする | ステートマシンに単位ごとの行を足すと、行のキーとステートマシンの形と記録の読み手を作り直す。行は工程の通過を、単位の成否は実装のプランの結果を持てば足りる |
+| 実装計画のレビューの単位 1 つをスプリント実行計画の実装の行 1 つにし、supervisor が単位ごとの値を渡して実装のプランを組む。実装計画を省いた課題と、単位の欄が無い実装計画の課題は、課題 1 つを 1 単位にする | ステートマシンに単位ごとの行を足すと、行のキーとステートマシンの形と記録の読み手を作り直す。行は工程の通過を、単位の成否は実装のプランの結果を持てば足りる |
 | 単位のレビューは工程表に行を足さず、実装のテンプレートの `pr` の後に置く。工程「実装」は単位の PR のレビューとマージまでを持つ | 行を足すと 5 つのモードの文書・工程表の検査・ステートマシンの行・フェーズの表を同時に変える。どの単位で止まったかを 1 本のプランの結果で読める |
 | レビューの判定をレビューした HEAD にひも付け、CI の後に HEAD が変わっていたら、変わった分だけを差分のレビューに掛けてから CI を待ち直す。マージはレビューした HEAD を `--reviewed` に渡し、PR の head と違えば止まる | CI の直しやスプリントブランチの取り込みでも振る舞いは変わり得て、それらは集めた時点より前なので、つなぎ目のレビューにも入らない |
 | レビューした HEAD は cross-review が `--reviewed-out` で書く（最後のラウンドでレビュー担当が読んだ HEAD） | 直しを送った後の HEAD を書くと、最後のラウンドの直しがレビューを経ないまま「レビューした HEAD」になる |

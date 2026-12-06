@@ -2,6 +2,6 @@
   "path": "plugins/ndf/src/ndf/testing/scoped.py",
   "name": "pytest",
   "kind": "not-a-violation",
-  "reason": "テストの部品の説明で pytest を例に出す（部品は pytest に依らない）",
-  "count": 2
+  "reason": "コメントと docstring で、テストの id の区切りと実行器の絞り込みを pytest を例に説明する。値は設定と表 test-files から読み、コードは pytest を仮定しない（#5239）",
+  "count": 3
 }

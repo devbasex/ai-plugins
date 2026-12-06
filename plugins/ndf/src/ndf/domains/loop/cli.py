@@ -13,7 +13,7 @@
     ndf loop get <名前> [--field <名前>]                      # 読むだけ。次の 1 手を next に返す
     ndf loop close-plan --pace <P> --route <ステップ>... [--mvv] [--record-pr <N>] [--retrospective-due]
     ndf loop review-args --purpose design|code --pr <N> --state-dir <D> --base <B>
-    ndf loop acceptance record|show|check --issue <N> ...      # 受け入れ条件の確認の区分（#2144・#1682。`acceptance`）
+    ndf loop acceptance record|show|check|new-run --issue <N> --run <値> ...  # 受け入れ条件の確認の区分（#2144・#1682・#4735。`acceptance`）
     ndf loop design-tests (--issue <N>... | --design <パス>...)   # 設計に名前の出るテストが HEAD にあるか（#2118。`design_tests`）
     ndf loop check-trigger --base <B> [--head <H>] [--exclude <SHA>...] [--threshold <N>]   # 検査のトリガーの行数（#3087。`check_trigger`）
 
@@ -37,6 +37,7 @@ from ndf import cli, contracts, identity
 from ndf.adapters import git, github
 from ndf.adapters.git import GitError
 from ndf.contracts import facts, limits, result
+from ndf.core import places
 from ndf.domains.loop import acceptance, acceptance_decide, check_trigger, design_tests
 from ndf.domains.loop import control_decide as ctl
 from ndf.domains.loop import lap_decide, select_decide, sprint_decide, store
@@ -189,8 +190,11 @@ def _named(sub: Any, cmd: str, help_text: str, write: Optional[Write] = None, se
 
 
 def _add_writes(sub: Any) -> None:
-    t = _named(sub, "start", "オーナーのキーを取る", lambda s, c, a: ctl.start(s, c, limits.seconds(LEASE_POLICY), a.row), True)
+    t = _named(sub, "start", "オーナーのキーを取る", lambda s, c, a: ctl.start(s, c, limits.seconds(LEASE_POLICY), a.row, a.takeover), True)
     t.add_argument("--row", default=None, help="結び付けるレーンの行のステートマシンの ID（`ndf progress new --loop` の結果）")
+    t.add_argument(
+        "--takeover", action="store_true", help="同じ作業のループなら、ほかのセッションの期限内のキーも引き継ぐ（--row が要る。#4575）"
+    )
     s = _named(sub, "select", "候補から課題を選んで周を始める", _select, True)
     s.add_argument("--candidates", type=Path, required=True, help="候補の行の JSON の配列のファイル")
     s.add_argument("--first", type=int, nargs="*", default=[], help="先頭に選ぶ課題（直して出し直すと回答した課題）")
@@ -266,6 +270,8 @@ def _run(a: argparse.Namespace) -> dict[str, Any]:
         return result.stopped(TOOL, "store_in_use", f"開発ループの記録の排他を取れない: {exc}")
     except GitError as exc:
         return result.stopped(TOOL, ctl.PRECONDITION, f"git のリポジトリの中で打つ: {exc}")
+    except places.PlaceError as exc:
+        return result.stopped(TOOL, exc.kind, exc.detail)
     except github.GitHubError as exc:
         kind = "infra_wait" if exc.retry_after is not None else "unknown"
         return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)

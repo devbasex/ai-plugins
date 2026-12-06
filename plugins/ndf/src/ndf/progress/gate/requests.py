@@ -1,0 +1,209 @@
+"""出したリリースのリクエストの記録と取り下げ（`ndf.progress.gate` の部品。#4520 の決定 9）。
+
+記録はステートマシンの事象 `request_issued` で持つ。開き直しは、開き直す工程のリクエストを取り下げる: 計画の
+ステートマシンへ出した分は事象で閉じ、外のオーガナイザーへ書いたファイルは、NDF が作ったと確かめられ中身が記録と
+一致するものだけを消す。取り下げをファイルの有無で見分けられない分は、`current_request` でリクエストの ID の有効性を確かめる。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Optional
+
+from ndf.progress import command, lane, model, plan, run, store
+from ndf.progress.gate.asking import (
+    RELEASE_GATE,
+    RELEASE_KIND,
+    Question,
+    material_path,
+    read_presented,
+    request_id,
+    waiting,
+)
+from ndf.progress.plan import external
+from ndf.progress.run_view import ANSWERED, REQUEST_ISSUED
+
+# 承認資料の隣に置く、リクエストを出したときに見た対象のファイル名の末尾
+SEEN_SUFFIX = ".seen.json"
+# 取り下げの対象の工程と承認ゲート
+Gates = Collection[tuple[str, str]]
+
+
+@dataclass(frozen=True)
+class Sent:
+    """出すリクエスト 1 件の出し先と中身。`sink` は `file`・`plan`・`none` で、`path` はファイルのときだけ持つ。"""
+
+    sink: str
+    body: Mapping[str, Any]
+    path: Optional[Path] = None
+
+
+@dataclass(frozen=True)
+class Issued:
+    """出したリクエスト 1 件の記録。`path` はファイルで出したときだけ持ち、`created` は NDF が新しく作った記録。"""
+
+    stage: str
+    ident: str
+    path: Optional[Path]
+    body: Mapping[str, Any]
+    created: bool
+
+
+def record_issued(st: store.Store, v: run.View, q: Question, sent: Sent, created: bool = False) -> None:
+    """事象 `request_issued` を追記する。同じ ID・発行先・`created` の組は 2 度書かない。追記がぶつかれば打ち直す。
+
+    `v` に記録があれば、トランザクションを開かない（同じ質問を表示し直すたびに履歴を読み直さない）。"""
+    ident = request_id(q)
+    where = None if sent.path is None else str(sent.path)
+    payload = {
+        "stage": q.stage,
+        "gate_id": q.id,
+        "id": ident,
+        "sink": sent.sink,
+        "path": where,
+        "body": dict(sent.body),
+        "created": created,
+    }
+    key = f"{REQUEST_ISSUED}:{v.machine_id}:{ident}:{where}:{created}"
+    if any(ev.draft.dedupe_key == key for ev in v.events):
+        return
+    draft = model.EventDraft(REQUEST_ISSUED, run.ACTOR, None, payload=payload, dedupe_key=key, rev=v.rev)
+    attempts = command.append_attempts()
+    for attempt in range(1, attempts + 1):
+        try:
+            with store.transaction(st) as conn:
+                store.append_events(conn, v.machine_id, [draft], store.last_seq(conn, v.machine_id))
+            return
+        except store.Conflict:
+            if attempt == attempts:
+                raise
+
+
+def issued(v: run.View, stages: Collection[str]) -> list[Issued]:
+    """指定の工程が、その工程の直近の開き直しより後に出したリクエストの記録を古い順に返す（前の分は取り下げ済み）。"""
+    since = {stage: v.last_reopened(stage) for stage in stages}
+    out = []
+    for ev in v.events:
+        if ev.draft.kind != REQUEST_ISSUED:
+            continue
+        p = run.event_payload(ev)
+        if p.get("stage") in since and ev.seq > since[p["stage"]]:
+            path = None if p["path"] is None else Path(p["path"])
+            out.append(Issued(str(p["stage"]), str(p["id"]), path, p["body"], p["created"] is True))
+    return out
+
+
+def withdraw_files(records: Sequence[Issued]) -> list[str]:
+    """NDF が作ったと確かめられ、中身が記録と一致するリクエストのファイルを消し、残したものと無いものを警告にする。
+
+    消すファイルを消せなければ `model.Refused`（呼び手は何も記録しない。打ち直すと残りを消す）。"""
+    files: dict[Path, list[Issued]] = {}
+    for r in records:
+        if r.path is not None:
+            files.setdefault(r.path, []).append(r)
+    warnings = []
+    for path, held in files.items():
+        what = f"リクエスト {held[-1].ident}（{path}）"
+        made = [r for r in held if r.created]
+        if not path.exists():
+            warnings.append(f"{what} のファイルが無い（取り下げ済みか、回収されたか、別の機械で出した）")
+        elif not made:
+            warnings.append(f"{what} は未取り下げ: NDF が作ったと確かめられないので消していない")
+        elif not any(external.same_body(path, r.body) for r in made):
+            warnings.append(f"{what} は未取り下げ: 中身が出したときと違うので消していない")
+        else:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                raise model.Refused(f"{what} を消せないので、開き直さない（打ち直すと残りを消す）: {exc}") from None
+    return warnings
+
+
+def unrecorded_requests(v: run.View, gates: Gates, root: Path, env: Mapping[str, str], known: Collection[str] = ()) -> list[str]:
+    """記録の無い改修前のリクエストを、見た対象のファイル（`.seen.json`）から探して警告にする（消さない）。
+
+    `known` は計画のステートマシンにあるリクエストの ID（計画の事象で閉じるので、警告しない）。"""
+    return unrecorded_warnings(unrecorded_candidates(v, gates, root, env), known)
+
+
+# 記録の無いリクエストの候補（ID, 警告の文）
+Unrecorded = list[tuple[str, str]]
+
+
+def unrecorded_candidates(v: run.View, gates: Gates, root: Path, env: Mapping[str, str]) -> Unrecorded:
+    """`unrecorded_requests` のうちファイルを探す側。ファイルの探索と存在の確かめはここで済ませ、DB の書き込みのトランザクションの
+    前に呼べるようにする（トランザクションの中では、見つけた ID を計画の記録と照らすだけにする）。"""
+    recorded = {r.ident for r in issued(v, [stage for stage, _ in gates])}
+    organizer = external.organizer_dir(env)
+    idents = [ident for stage, gate in gates if gate == RELEASE_GATE for ident in _seen_idents(v, stage, root)]
+    return [(ident, _unrecorded_warning(ident, organizer)) for ident in idents if ident not in recorded]
+
+
+def unrecorded_warnings(candidates: Unrecorded, known: Collection[str] = ()) -> list[str]:
+    """候補のうち、計画のステートマシンにあるリクエストの ID（`known`）でないものの警告。"""
+    return [text for ident, text in candidates if ident not in known]
+
+
+def _seen_idents(v: run.View, stage: str, root: Path) -> list[str]:
+    """直近の開き直しより後に回答したか、今待っている質問の、見た対象のファイルがあるリクエストの ID。"""
+    since = v.last_reopened(stage)
+    asked = [run.event_payload(e).get("gate_id") for e in v.row_events(stage) if e.seq > since and e.draft.kind == ANSWERED]
+    now = waiting(v)
+    if now is not None and now.stage == stage:
+        asked.append(now.id)
+    out: list[str] = []
+    for qid in dict.fromkeys(str(i) for i in asked if i):
+        folder = material_path(root, Question(qid, v.machine_id, stage, "", RELEASE_GATE, ())).parent
+        seen = sorted(folder.glob(f"{qid}*{SEEN_SUFFIX}"))
+        out.extend(f"{RELEASE_KIND}-{p.name.removesuffix(SEEN_SUFFIX)}" for p in seen)
+    return out
+
+
+def _unrecorded_warning(ident: str, organizer: Optional[Path]) -> str:
+    path = None if organizer is None else external.request_path(organizer, ident)
+    where = f"（{path}）" if path is not None and path.exists() else ""
+    return f"リクエスト {ident}{where} は発行先の記録が無いので消していない。ファイルで出していれば、消すかを決める"
+
+
+# スプリントを持つレーンの計画の ID と、このステートマシンのリリースのリクエスト
+PlanRequests = tuple[Optional[str], list[lane.Request]]
+
+
+def plan_requests(conn: Any, machine_id: str, gates: Gates) -> PlanRequests:
+    """開き直す承認ゲート `gates` で取り下げうる、計画のリクエストを探す。
+
+    リリース承認ゲートが無ければ探さずに（None, 空）。レーンの外でも（None, 空）。"""
+    if not any(gate == RELEASE_GATE for _, gate in gates):
+        return None, []
+    found = lane.sprint_row(conn, machine_id)
+    if found is None:
+        return None, []
+    view, _ = lane.read_plan(conn, found[0])
+    ours = [r for r in view.requests.values() if r.body.get("kind") == RELEASE_KIND and r.body.get("sprint_state") == machine_id]
+    return found[0], ours
+
+
+def close_plan_requests(conn: Any, v: run.View, gates: Gates, found: PlanRequests) -> None:
+    """開き直すリリース承認ゲートの、開いている計画のリクエストを閉じる（開き直しと同じトランザクション）。
+
+    `found` は同じトランザクションで `plan_requests` が返した値。"""
+    plan_id, ours = found
+    if plan_id is None:
+        return
+    names = {stage for stage, gate in gates if gate == RELEASE_GATE}
+    # 開き直さない工程が出したと記録にあるリクエストは残す
+    others = [s.name for s in v.snap.stages if s.name not in names]
+    kept = {r.ident for r in issued(v, others)}
+    for r in ours:
+        if r.closed is None and r.release is None and r.body.get("id") not in kept:
+            plan.close_request(conn, plan_id, r.key, "承認ゲートの工程を開き直した", run.ACTOR)
+
+
+def current_request(v: run.View, root: Path) -> Optional[str]:
+    """今待っているリリース承認の質問と、提示した対象から作るリクエストの ID。待っていなければ None。"""
+    q = waiting(v)
+    if q is None or q.gate != RELEASE_GATE:
+        return None
+    return request_id(replace(q, target=read_presented(root, q)))

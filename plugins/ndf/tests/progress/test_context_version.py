@@ -58,10 +58,26 @@ def _given_to_verification(current: command.Current) -> dict:
 def test_the_released_version_goes_from_the_record_to_the_verification_input(monkeypatch):
     made = record_decide.Record(VERSION, 50, (11,))
     monkeypatch.setattr(release_cli, "_hub", lambda args: None)
-    monkeypatch.setattr(release_cli, "_strategy", lambda args: argparse.Namespace(section={"release": {}}))
+    monkeypatch.setattr(
+        release_cli,
+        "_strategy",
+        lambda args: argparse.Namespace(section={"release": {}}, version_store={"kind": "file"}, has_version_number=True),
+    )
     monkeypatch.setattr(names_decide, "formats_of", lambda section: None)
     monkeypatch.setattr(record, "write", lambda *a: (made, []))
-    report = release_cli.cmd_record(argparse.Namespace(pr=50, production="main", production_sha=None))
+    report = release_cli.cmd_record(
+        argparse.Namespace(
+            pr=50,
+            production="main",
+            production_sha=None,
+            correct_targets=False,
+            version=None,
+            environment=[],
+            target=[],
+            observed=[],
+            reason=None,
+        )
+    )
 
     deploy = _snapshot().stage("デプロイ")
     step = next(st for st in deploy.steps if st.id == "release")
@@ -87,13 +103,13 @@ def test_a_sprint_released_before_the_rename_resumes_with_the_same_version(monke
     assert current.snapshot == _snapshot()
     assert _given_to_verification(current) == {"product_version": VERSION}
     merged = command.machine_context(current)
-    assert merged["version"] == 1
+    assert merged["version"] == internal.version()
     assert command.facts_of(("release_record",), merged, tmp_path) == {"release_record": True}
 
 
 def test_outputs_without_a_version_keep_the_version_of_the_context(monkeypatch, tmp_path):
     current = _read(monkeypatch, _doc(), [_recorded(1, {"pr": 3}), _recorded(2, {"pr": 4})])
-    assert command.machine_context(current) == {**INITIAL, "version": 1, "pr": 4}
+    assert command.machine_context(current) == {**INITIAL, "version": internal.version(), "pr": 4}
     assert command.facts_of(("release_record",), command.machine_context(current), tmp_path) == {"release_record": False}
 
 
@@ -103,7 +119,7 @@ def test_only_the_outputs_of_the_given_revision_are_composed():
 
 
 def test_a_context_of_a_newer_version_stops_both_readers(monkeypatch):
-    doc = {**_doc(), "context": {**INITIAL, "version": 2}}
+    doc = {**_doc(), "context": {**INITIAL, "version": internal.version() + 1}}
     current = _read(monkeypatch, doc, [])
     for read in (run.View("m", 1, current.snapshot, current.raw, []).context, lambda: command.machine_context(current)):
         with pytest.raises(internal.InternalError) as exc:
@@ -116,7 +132,7 @@ def test_a_context_of_a_newer_version_stops_both_readers(monkeypatch):
 
 def test_a_snapshot_of_a_newer_version_is_not_read(monkeypatch):
     with pytest.raises(internal.InternalError) as exc:
-        _read(monkeypatch, {**_doc(), "version": 2}, [])
+        _read(monkeypatch, {**_doc(), "version": internal.version() + 1}, [])
     assert exc.value.kind == "precondition"
 
 

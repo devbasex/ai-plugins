@@ -1,0 +1,155 @@
+"""触る場所の重なりの知らせに既定の順序を付ける（#4304 の決定 10）。
+
+判断（`run_decide`）は DB を使わずに確かめる。`run_order.write_order` は `opened`（SQLite と PostgreSQL）で確かめる。
+重なりの知らせ（`touches_overlap`）を開く実装は #4295 が持つので、知らせの中身（`lanes`・`rows`・`reorderable`）を直接与える。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from ndf.progress import lane, plan, store
+from ndf.progress.lane import rules
+from ndf.progress.plan import run, run_decide, run_order
+from ndf.progress.plan.run_decide import Done, Launch, Observe, Order, Policy, Release, RunState, Sleep
+from plan_decls import REPO
+from plan_decls import decl as _decl
+from plan_decls import doc as _doc
+
+POLICY = Policy(poll=30.0, attempts=2)
+
+
+def _snap(*overlaps, state="running", wakeable=(), merged=()):
+    snap = run_decide.snapshot(state, False, list(wakeable), [["a", "r1", "s1"]])
+    snap = run_decide.with_merged(run_decide.with_halts(run_decide.with_stalls(snap, []), []), list(merged))
+    return run_decide.with_progress(snap, [], list(overlaps))
+
+
+def _step(state, done):
+    nxt = run_decide.decide(POLICY, state, done)
+    return nxt.act, nxt.state
+
+
+# --- 判断（純粋） ----------------------------------------------------------------------------------
+
+
+def test_4304_an_overlap_is_ordered_after_releasing_touches_and_before_launching():
+    act, state = _step(RunState(), Done(Observe(), _snap("q1", "q2", merged=[["a", "r1", "s1", False]], wakeable=[["c", "r1"]])))
+    assert act == Release("a", "r1", "s1")
+    act, state = _step(state, Done(act, True))
+    assert act == Order("q1")
+    act, state = _step(state, Done(act, {"closed": True}))
+    assert act == Order("q2")
+    # 1 回の観測で同じ手を 2 回出さず、順序を付け終えたら今のとおり起動へ進む
+    act, state = _step(state, Done(act, {"closed": True}))
+    assert act == Launch("c", "r1")
+
+
+@pytest.mark.parametrize("plan_state", ["paused", "cancelled"])
+def test_4304_a_plan_that_is_not_running_does_not_order_overlaps(plan_state):
+    act, _ = _step(RunState(), Done(Observe(), _snap("q1", state=plan_state)))
+    assert not isinstance(act, Order)
+
+
+def test_4304_an_overlap_left_open_is_not_ordered_again():
+    act, state = _step(RunState(), Done(Observe(), _snap("q1")))
+    act, state = _step(state, Done(act, {"left": True}))
+    assert act == Sleep(30.0)
+    # 次の観測でも同じ知らせは開いたままだが、順序を付け直さない
+    act, state = _step(state, Done(Observe(), _snap("q1")))
+    assert act == Sleep(30.0)
+
+
+def test_4304_an_order_the_plan_could_not_take_leads_to_reading_again():
+    act, state = _step(RunState(), Done(Observe(), _snap("q1")))
+    act, _ = _step(state, Done(act, None))
+    assert isinstance(act, Observe)
+
+
+def test_4304_a_snapshot_recorded_before_the_overlaps_existed_has_none():
+    snap = run_decide.snapshot("running", False, [], [])
+    snap.pop("overlaps")
+    assert run_decide.Snapshot.of(snap).overlaps == []
+
+
+# --- 状態機械を読む・書く ------------------------------------------------------------------------------
+
+
+def _create(st, doc):
+    with store.transaction(st) as conn:
+        return plan.create_plan(conn, REPO, doc, True)
+
+
+def _notice(st, pid, reorderable):
+    body = {
+        "kind": rules.TOUCHES_OVERLAP,
+        "lane": "a",
+        "row": "r1",
+        "with": {"plan": "p6", "lane": "b", "row": "r1"},
+        "lanes": ["a", "b"],
+        "rows": ["r1", "r1"],
+        "design_files": ["src/a/x.py"],
+        "reorderable": reorderable,
+    }
+    with store.transaction(st) as conn:
+        return plan.open_request(conn, pid, body, "触る場所が重なった", "workflow")
+
+
+def _read(st, pid):
+    with store.transaction(st) as conn:
+        view, _ = lane.read_plan(conn, pid)
+        return view, [e.draft for e in store.read_events(conn, pid)]
+
+
+def _two(after_of_a=()):
+    return _doc(_decl("a", [[1]], after=after_of_a), _decl("b", [[2]], touches=("src/b",)))
+
+
+def test_4304_write_order_adds_the_after_with_the_rule_and_closes_the_notice(opened):
+    pid = _create(opened, _two())
+    key = _notice(opened, pid, ["a", "b"])
+    with store.transaction(opened) as conn:
+        assert run_order.write_order(conn, pid, key) == {"closed": True, "rule": "ordered", "lane": "b", "after": "a/r1"}
+        # 耐久ステップの回復で 2 回目を打っても、閉じた知らせには書かない
+        assert run_order.write_order(conn, pid, key) is None
+    view, drafts = _read(opened, pid)
+    assert view.lanes["b"].after == ("a/r1",)
+    assert view.requests[key].closed is not None
+    changed = [d for d in drafts if d.kind == "lane_changed"]
+    assert [(d.row_key, d.actor, d.payload) for d in changed] == [("b", "workflow", {"after": ["a/r1"], "rule": "default_order"})]
+
+
+def test_4304_write_order_closes_a_notice_without_a_reorderable_lane_with_the_reason(opened):
+    pid = _create(opened, _two())
+    key = _notice(opened, pid, [])
+    with store.transaction(opened) as conn:
+        assert run_order.write_order(conn, pid, key) == {"closed": True, "rule": "base_sync"}
+    view, drafts = _read(opened, pid)
+    assert view.requests[key].closed is not None and view.lanes["b"].after == ()
+    assert not [d for d in drafts if d.kind == "lane_changed"]
+    assert "ベースブランチ" in next(d.reason for d in drafts if d.kind == "request_closed")
+
+
+def test_4304_write_order_leaves_a_notice_whose_after_would_make_a_cycle(opened):
+    pid = _create(opened, _two(after_of_a=("b",)))
+    key = _notice(opened, pid, ["a", "b"])
+    with store.transaction(opened) as conn:
+        assert run_order.write_order(conn, pid, key) == {"left": True}
+    view, _ = _read(opened, pid)
+    assert view.requests[key].closed is None and view.lanes["b"].after == ()
+
+
+def test_4304_write_order_is_not_written_once_the_plan_is_stopped(opened):
+    pid = _create(opened, _two())
+    key = _notice(opened, pid, ["a", "b"])
+    with store.transaction(opened) as conn:
+        plan.stop_plan(conn, pid, "止める")
+    with store.transaction(opened) as conn:
+        assert run_order.write_order(conn, pid, key) is None
+
+
+def test_4304_the_snapshot_carries_the_open_overlap_notices(opened):
+    pid = _create(opened, _two())
+    key = _notice(opened, pid, [])
+    with store.transaction(opened) as conn:
+        assert run.read_snapshot(conn, pid)["overlaps"] == [key]

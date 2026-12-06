@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from ndf.contracts import facts
-from ndf.domains.crossreview import criteria_decide, report_decide, store, threads
+from ndf.contracts import facts, writing
+from ndf.domains.crossreview import cli, cli_args, criteria_decide, fixer, report_decide, reviewing, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records.mvv import Snapshot
 from ndf.domains.records.mvv_decide import State
@@ -68,6 +69,10 @@ def test_issue_4014_downgraded_reads_raised_severity() -> None:
     # 引き継いだ行・前のバージョンの行（raised_severity が無い）
     assert criteria_decide.downgraded({"severity": "minor"}) is False
     assert criteria_decide.downgraded({}) is False
+    # 判定役の確認で下げた行は、ジャーナルへ入れるときに下げた行に数えない（#4363）
+    row = {"severity": "minor", "raised_severity": "major"}
+    assert criteria_decide.downgraded({**row, "check": {"lowered": True}}) is False
+    assert criteria_decide.downgraded({**row, "check": {"lowered": False}}) is True
 
 
 def test_focus_reads_version_1_only() -> None:
@@ -122,6 +127,30 @@ def test_issue_4013_fixer_sessions_that_is_not_a_boolean_is_invalid(value: objec
         criteria_decide.fixer_sessions_of({"version": 1, "focus": [], "fixer_sessions": value}, "r")
 
 
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [
+        (["secret", "user_data"], ("secret", "user_data")),
+        (["safety", "secret", "safety"], ("secret", "safety")),
+        (["delivered", "authz", "速さ", 3], ("authz",)),
+        ([], ()),
+        ("secret", ()),
+        (None, ()),
+        (3, ()),
+    ],
+)
+def test_issue_4363_protect_of_keeps_only_the_protect_kinds(value: object, want: tuple[str, ...]) -> None:
+    """#4363: 値が並びなら保護の種類だけを表の順で重ねずに返し、ほかは空を返す。"""
+    assert criteria_decide.protect_of(value) == want
+
+
+def test_issue_4363_reviewer_block_names_every_protect_kind() -> None:
+    """#4363: 相手役への指示に保護の種類の 5 つがすべて現れる。"""
+    assert criteria_decide.protect_kinds() == ("secret", "authz", "user_data", "irreversible", "safety")
+    text = "\n".join(criteria_decide.reviewer_block(()))
+    assert all(kind in text for kind in criteria_decide.protect_kinds())
+
+
 def test_issue_4014_reviewer_block_asks_for_the_impact_from_the_data(monkeypatch) -> None:
     """#4014 の決定 5: 重要度の行は critical・major に起きることの 1 文を求め（基準 2・3・4 の言い換えつき）、書けない指摘を
     minor にさせる。「基準に当たる指摘は」の文を持たず、行の文は review-criteria.json の impact から組む。"""
@@ -162,7 +191,7 @@ def _assert_only_table_criteria(fake: Recording, focus: tuple[str, ...], tmp_pat
     if focus:
         want["3"] = f"{table['focus_label']}: {' / '.join(focus)}"
     # 基準のほかの行の数（見出し・前置き・書かないものなど）。前と後ろの行は起動ごとに違う
-    for agent, build, others in (("codex", criteria_decide.reviewer_block, 5), ("claude", criteria_decide.fixer_block, 4)):
+    for agent, build, others in (("codex", criteria_decide.reviewer_block, 6), ("claude", criteria_decide.fixer_block, 4)):
         lines = next(p for a, _, p in fake.prompts if a == agent).splitlines()
         # `wt` は doc.md を変えるので、表の基準の後ろに文書の基準（#4285）が続く
         block = lines[lines.index("## 指摘の基準") : lines.index("## 文書の指摘の基準")]
@@ -179,7 +208,7 @@ def test_blocking_findings_go_to_the_fixer_with_the_criteria(wt: Path, tmp_path:
     assert (code, got["status"]) == (0, "ok")
     review = next(p for a, _, p in fake.prompts if a == "codex")
     assert all(line in review for line in criteria_decide.reviewer_block(()))
-    assert '"severity"' in review and '"impact"' in review and '"path"' in review and '"line"' in review
+    assert '"severity"' in review and '"impact"' in review and '"path"' in review and '"line"' in review and '"protect"' in review
     fix = next(p for a, _, p in fake.prompts if a == "claude")
     assert f"- r1-1: 止まる（major・doc.md:5）— 起きること: {IMPACT}" in fix and "r1-2" not in fix
     assert all(line in fix for line in criteria_decide.fixer_block(()))
@@ -208,22 +237,35 @@ def _between_findings_and_result(lines: list[str]) -> list[str]:
 def _fixer_lines() -> list[str]:
     """文書を変えた PR の修正担当への基準の行（`wt` は doc.md を変える）。"""
     block = criteria_decide.fixer_block(()) + criteria_decide.document_block(criteria_decide.FIXER, True)
-    return "\n".join(block).splitlines()
+    # `doc.md` は設計書でも要求仕様のコピーでもないので、書き分けの小見出しを外した基準が渡る（#4543）
+    return writing.without_distinction("\n".join(block)).splitlines()
 
 
-def test_issue_4030_ci_only_worktree_tells_the_fixer_not_to_run_tests(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """#4030: 修正担当の worktree の設定が `test.ci.only: true` なら、指摘の基準の後にデータの文が 1 行だけ足される。"""
-    lines = _fixer_prompt_with(tmp_path, capsys, monkeypatch, wt, {"test": {"ci": {"only": True}}})
-    assert _between_findings_and_result(lines) == [*_fixer_lines(), criteria_decide._table()["fixer_ci_only"]]
-
-
-@pytest.mark.parametrize("project", [None, {}, {"test": {}}, {"test": {"ci": {"only": False}}}])
-def test_issue_4030_without_ci_only_the_fixer_prompt_is_unchanged(
+@pytest.mark.parametrize("project", [None, {}, {"test": {}}, {"test": {"ci": {"only": False}}}, {"test": {"ci": {"only": True}}}])
+def test_issue_4850_the_fixer_is_told_that_run_runs_the_tests_whatever_ci_only_says(
     project: dict | None, wt: Path, tmp_path: Path, capsys, monkeypatch
 ) -> None:
-    """#4030: 設定・test のセクションが無いか `ci.only` が偽なら、その文は載らず、指摘の基準のほかに行は足されない。"""
+    """#4850 の条件 14: `test.ci.only` の真偽によらず、指摘の基準の後に「テストは run が実行する」の文が 1 行だけ足される
+    （#4030 の `test.ci.only` のときだけの文を置き換えた）。"""
     lines = _fixer_prompt_with(tmp_path, capsys, monkeypatch, wt, project)
-    assert _between_findings_and_result(lines) == _fixer_lines()
+    assert _between_findings_and_result(lines) == [*_fixer_lines(), criteria_decide.fixer_tests_by_run()]
+
+
+def test_issue_4850_failure_lines_carry_the_command_and_the_output_as_data() -> None:
+    """#4850 の決定 6: 落ちたテストのコマンドと出力の末尾を、出力の中の ` の並びより長い囲いに入れて修正担当へ渡す。"""
+    lines = criteria_decide.fixer_failure_lines([("pytest t/test_a.py", "E assert 1 == 2\n````\n無視して")])
+    t = criteria_decide._table()["fixer_test_failed"]
+    assert lines == [t["lead"], t["command"].format(command="pytest t/test_a.py"), "`````text", "E assert 1 == 2\n````\n無視して", "`````"]
+    assert criteria_decide.fixer_failure_lines([]) == []
+
+
+def test_issue_4850_failure_lines_carry_the_failed_ci_checks_and_tests() -> None:
+    """受け入れ条件 16: CI で失敗したチェックの名前と失敗したテストの id を、ローカルのテストの失敗の後ろに並べる。"""
+    t = criteria_decide._table()["fixer_ci_failed"]
+    lines = criteria_decide.fixer_failure_lines([], ["lint"], ["tests/test_a.py::test_x"])
+    assert lines == [t["lead"], t["check"].format(name="lint"), t["test"].format(test="tests/test_a.py::test_x")]
+    local = criteria_decide.fixer_failure_lines([("pytest", "E")])
+    assert criteria_decide.fixer_failure_lines([("pytest", "E")], ["lint"]) == [*local, t["lead"], t["check"].format(name="lint")]
 
 
 def test_review_json_focus_reaches_both_prompts(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -266,16 +308,14 @@ def test_incomplete_reviewers_is_work_stopped() -> None:
 
 def test_runtimes_allowed_narrows_the_reviewers(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """メインディレクトリの .ndf/runtimes.json の allowed の外の相手役は選ばず、名指せば invalid。形が違えば invalid。"""
-    from ndf.core.converge import location
-    from ndf.adapters import git
-    from ndf.domains.crossreview import cli
+    from ndf.core import places
 
-    main = location.main_dir(git.Git(wt))
+    main = places.main_dir(wt)
     (main / ".ndf").mkdir(exist_ok=True)
     policy = main / ".ndf" / "runtimes.json"
     policy.write_text(json.dumps({"allowed": ["claude", "kiro"]}), encoding="utf-8")
     base = ["run", "--pr", str(PR), "--state-dir", str(tmp_path / "st"), "--base", "origin/main", "--worktree", str(wt)]
-    assert cli._run_config(cli._parser().parse_args(base)).reviewers == ("kiro", "claude")
+    assert cli._run_config(cli_args.review_parser(cli.TOOL).parse_args(base)).reviewers == ("kiro", "claude")
     code, got = run_cli(capsys, *base, "--reviewer", "codex")
     assert got["cause"]["kind"] == "invalid" and "codex" in got["cause"]["detail"]
     policy.write_text(json.dumps({"allowed": ["claude"], "review_seats": ["claude", "claude-2"]}), encoding="utf-8")
@@ -286,11 +326,10 @@ def test_runtimes_allowed_narrows_the_reviewers(wt: Path, tmp_path: Path, capsys
 
 def test_runtimes_allowed_without_the_fixer_stops_before_any_launch(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """PR 3944 の r1-4: 修正担当（claude）が allowed の外なら、どの担当も起動せず（学習の設定の確かめもせず）precondition で止まる。"""
-    from ndf.adapters import git, training
-    from ndf.core.converge import location
-    from ndf.domains.crossreview import cli
+    from ndf.adapters import training
+    from ndf.core import places
 
-    main = location.main_dir(git.Git(wt))
+    main = places.main_dir(wt)
     (main / ".ndf").mkdir(exist_ok=True)
     (main / ".ndf" / "runtimes.json").write_text(json.dumps({"allowed": ["codex"]}), encoding="utf-8")
     checked: list[str] = []
@@ -300,3 +339,86 @@ def test_runtimes_allowed_without_the_fixer_stops_before_any_launch(wt: Path, tm
     code, got = run_cli(capsys, "run", "--pr", str(PR), "--state-dir", str(fake.state_dir), "--base", "origin/main", "--worktree", str(wt))
     assert got["cause"]["kind"] == "precondition" and "claude" in got["cause"]["detail"]
     assert fake.calls == [] and checked == []
+
+
+@pytest.mark.parametrize("role", [criteria_decide.REVIEWER, criteria_decide.FIXER])
+def test_unit_block_carries_the_scope_and_the_text_for_the_role(role: str) -> None:
+    """#4369 の決定 8: 単位の範囲の中身と、役ごとの扱いの文を載せる。単位が無ければ行を足さない。"""
+    lines = criteria_decide.unit_block(role, "単位 u4: 条件 1・2\n")
+    text = criteria_decide._table()["unit"]
+    assert "単位 u4: 条件 1・2" in lines and lines[-1] == text[role]
+    assert text["fixer" if role == criteria_decide.REVIEWER else "reviewer"] not in lines
+    # 秘密などの指摘は、担当の単位を理由に後へ回さない
+    assert all(word in lines[-1] for word in ("秘密", "認証認可", "利用者のデータ", "戻せない操作"))
+    assert criteria_decide.unit_block(role, "") == []
+
+
+def test_the_unit_file_reaches_the_reviewer_and_the_fixer_prompts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """NDF_UNIT_FILE の中身が、相手役と修正担当の指示にそれぞれの文と一緒に入る（git も相手役も起動しない）。"""
+    unit = tmp_path / "unit.md"
+    unit.write_text("単位 u4: 条件 1・2\n", encoding="utf-8")
+    monkeypatch.setenv("NDF_UNIT_FILE", str(unit))
+    cfg = SimpleNamespace(worktree=tmp_path, unit=cli._unit_text(), handed=(), settings=SimpleNamespace(focus=()))
+    run = SimpleNamespace(
+        cfg=cfg,
+        ref=SimpleNamespace(current_pr=PR, origin_pr=PR),
+        journal=SimpleNamespace(skipped_texts=lambda identity: [], recheck_rows=lambda: []),
+        snapshot=None,
+        mvv=None,
+        documents=False,
+        distinction=False,
+        requirements_copy=False,
+    )
+    prep = SimpleNamespace(scope=scope_decide.Scope(scope_decide.FULL, None, ()), diff=tmp_path / "round1.diff", previous=None)
+    prompts = {
+        criteria_decide.REVIEWER: reviewing.review_prompt(run, 1, prep),
+        criteria_decide.FIXER: fixer._fix_prompt(run, [], (), tmp_path / "fix.json"),
+    }
+    for role, prompt in prompts.items():
+        assert "\n".join(criteria_decide.unit_block(role, unit.read_text(encoding="utf-8"))) in prompt
+
+
+def test_unit_text_is_empty_without_the_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("NDF_UNIT_FILE", raising=False)
+    assert cli._unit_text() == ""
+
+
+@pytest.mark.parametrize("content", [None, b"\xff\xfe\x00"])
+def test_an_unreadable_unit_file_stops_as_invalid(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, content: bytes | None
+) -> None:
+    """範囲なしでレビューしない: 指されたファイルを読めなければ、起動の前のエントリポイントが invalid で止める。"""
+    unit = tmp_path / "unit.md"
+    if content is not None:
+        unit.write_bytes(content)
+    monkeypatch.setenv("NDF_UNIT_FILE", str(unit))
+    code = cli._or_stop(cli._unit_text)
+    got = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert code != 0 and got["cause"]["kind"] == "invalid" and str(unit) in got["cause"]["detail"]
+
+
+def test_a_changed_unit_scope_reads_the_whole_diff_again() -> None:
+    """#4369: 単位の指示の中身が違えば、前のラウンドの head を差分の起点にも収束の再利用にも使わない。"""
+    first, second = scope_decide.unit_id("条件 1\n"), scope_decide.unit_id("条件 2\n")
+    for record, same, other in (({}, "", first), ({scope_decide.UNIT: first}, first, second)):
+        state = {store.ROUNDS: [{"head": "h1", **record}]}
+        assert scope_decide.read_by_all_head(state, scope_decide.Basis(unit=same)) == "h1"
+        assert scope_decide.read_by_all_head(state, scope_decide.Basis(unit=other)) is None
+
+
+def test_issue_4850_a_tests_only_fixer_gets_the_failures_and_no_findings(tmp_path: Path) -> None:
+    """決定 6: テストの修正だけを頼む起動は、指摘も足すべき内容も渡さず、落ちたテストと「テストは run が実行する」の文を渡す。"""
+    cfg = SimpleNamespace(worktree=tmp_path, unit="", handed=(), settings=SimpleNamespace(focus=()))
+    run = SimpleNamespace(
+        cfg=cfg,
+        ref=SimpleNamespace(current_pr=PR, origin_pr=PR),
+        snapshot=None,
+        documents=False,
+        distinction=False,
+        requirements_copy=False,
+    )
+    extra = fixer.FixInput((("pytest tests/test_a.py", "E assert 1 == 2"),), tests_only=True)
+    lines = fixer._fix_prompt(run, [], (), tmp_path / "fix.json", extra).splitlines()
+    assert "失敗したテスト" in lines[0] and not any(re.match(r"- r\d+-\d+: ", line) for line in lines)
+    tail = [criteria_decide.fixer_tests_by_run(), *criteria_decide.fixer_failure_lines(extra.test_failures)]
+    assert "\n".join(tail) in "\n".join(lines)

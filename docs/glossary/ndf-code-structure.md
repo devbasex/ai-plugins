@@ -39,7 +39,7 @@ NDF のスクリプトの構造・エントリポイントとコントラクト�
 | 重複の基準 | — | 移行の前に拾った重複の組と、組ごとの扱いの一覧。ラチェットの基準になる | — | — | `docs/specifications/ndf-rebuild-data-and-smells.md` |
 | 公開の関数 | — | モジュールの外から呼ばれる関数。詳細設計の「関数の仕様」に書くのは公開の関数だけである | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
 | 非公開の関数 | — | 公開の関数だけが呼ぶ関数。名前が `_` で始まる | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
-| チェックアウトの保存先 | — | <git の共通ディレクトリ>/<プラグイン名>/state/。どの worktree からも同じ所に解決し、ステートマシンの DB と実行のキーごとの耐久の記録とバックアップを置く（#1142 の作り直し） | — | — | `docs/specifications/ndf-next-terms-and-settings-renames.md` |
+| チェックアウトの保存先 | — | <メインディレクトリ>/.ndf/var/state/。どの worktree からも同じ所に解決し、ステートマシンの DB と実行のキーごとの耐久の記録とバックアップを置く（#1142 の作り直し） | — | — | `docs/specifications/ndf-file-locations.md` |
 | 形の番号 | — | チェックアウトの保存先の format.json と耐久の記録のアプリのバージョンが持つ整数。読み書きの形が変わるときだけ上げ、NDF のバージョンとは別に動く | — | — | `docs/specifications/ndf-rebuild.md` |
 | 公開する面 | — | 外の呼び手が頼ってよい面（サブコマンド・環境変数・受け渡しのファイル・hook・設定とそのスキーマの保存先）。名前と意味をバージョンで約束し、公開する面の表に載る | — | — | `docs/specifications/ndf-next-declarations-and-io-contracts.md` |
 | 内部の面 | — | NDF の中だけで使い、形を約束しない面。公開する面の表に載らない | — | — | `docs/specifications/ndf-next-declarations-and-io-contracts.md` |

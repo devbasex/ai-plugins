@@ -14,7 +14,7 @@ NDF が実装の前に書く 5 つの文書（要求仕様・設計書・詳細�
 | 設計書のテンプレート・承認する人が読む欄・`legacy-refactor` の書き方 | テンプレートは [design の references/design-template.md](../../plugins/ndf/skills/design/references/design-template.md)、欄の書き方は [design-writing.md](../../plugins/ndf/skills/design/references/design-writing.md) |
 | 成果物の要否・決定の形・詳細設計 | [design の references/deliverables.md](../../plugins/ndf/skills/design/references/deliverables.md)・[decisions.md](../../plugins/ndf/skills/design/references/decisions.md)・[detailed-design.md](../../plugins/ndf/skills/design/references/detailed-design.md)・[detail-template.md](../../plugins/ndf/skills/design/references/detail-template.md)、課題をまとめる条件は [design の SKILL.md](../../plugins/ndf/skills/design/SKILL.md) |
 | 実装計画のフォーマット（レビューの単位・リファクタリングの時機を含む） | [implementation-plan の SKILL.md](../../plugins/ndf/skills/implementation-plan/SKILL.md)・[references/plan-template.md](../../plugins/ndf/skills/implementation-plan/references/plan-template.md) と [references/pre-refactoring.md](../../plugins/ndf/skills/implementation-plan/references/pre-refactoring.md) |
-| 実行計画の `目標:` の行と、2 つの計画の読み手 | [issue-plan-strategy の references/execution-plan.md](../../plugins/ndf/skills/issue-plan-strategy/references/execution-plan.md)・[parallel-plan.md](../../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md) |
+| スプリント実行計画（当時は Markdown の表）の `目標:` の行と、2 つの計画の読み手 | [issue-plan-strategy の references/sprint-plan.md](../../plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md)・[parallel-plan.md](../../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md) |
 | 工程「詳細設計」を別ファイルにするか畳むか | [development-workflow の SKILL.md](../../plugins/ndf/skills/development-workflow/SKILL.md) と [references/stage-notes.md](../../plugins/ndf/skills/development-workflow/references/stage-notes.md) |
 | 承認資料の項目の出所と、設計文書が 2 本以上のときの組み方 | [development-workflow の references/approval-request.md](../../plugins/ndf/skills/development-workflow/references/approval-request.md)。設計 PR の本文は [pr の SKILL.md](../../plugins/ndf/skills/pr/SKILL.md) |
 | 実装と設計の突き合わせ（畳んだ詳細設計・省いた文書の照合） | [quality-gates の references/design-match.md](../../plugins/ndf/skills/quality-gates/references/design-match.md) |
@@ -76,7 +76,7 @@ NDF が実装の前に書く 5 つの文書（要求仕様・設計書・詳細�
 | [Rust の RFC](https://github.com/rust-lang/rfcs/blob/master/0000-template.md)・[PEP 1](https://peps.python.org/pep-0001/)・[KEP](https://github.com/kubernetes/enhancements/blob/master/keps/NNNN-kep-template/README.md) | 提案本文の早い位置に要約を置く。小さな変更・不具合には設計の文書が要らない | 要約に見出しを付ける（下の決定の表） |
 | [IEEE 1016](https://seng.cankaya.edu.tr/wp-content/uploads/sites/53/2024/09/IEEE-SDD-1016-2009.pdf)・[CMS の SDD](https://www.cms.gov/files/document/sddpdf) | 詳細設計の観点は当たるときだけ使い、構成要素ごとに満たす要求を持つ。ソースのコメントにある情報は参照で足りる | 12 の観点を節にする（変更ごとの文書には多すぎる） |
 | [Google の Small CLs](https://google.github.io/eng-practices/review/developer/small-cls.html) | 変更を依存で分けた自己完結の単位にし、1,000 行を超える単位を作らない | 目安を 100 行にする（cross-review の呼び出しが増える） |
-| [Scrum Guide](https://scrumguides.org/scrum-guide.html)・[Shape Up](https://basecamp.com/shapeup/1.5-chapter-06) | 実行計画に目標を 1 つ置く | かける時間の上限（NDF の工程は時間でなく工程で区切る） |
+| [Scrum Guide](https://scrumguides.org/scrum-guide.html)・[Shape Up](https://basecamp.com/shapeup/1.5-chapter-06) | スプリント実行計画に目標を 1 つ置く | かける時間の上限（NDF の工程は時間でなく工程で区切る） |
 | [ISO/IEC/IEEE 29148](https://standards.ieee.org/ieee/29148/6937/)・[IPA の要件定義ガイド](https://www.ipa.go.jp/archive/publish/tn20191220.html)・ユーザーストーリー | 受け入れ条件を観測でき・テストできる形に保つ（今の形と同じ） | SRS のセクションの並び（製品全体を書く文書で、1 つの変更には大きすぎる） |
 
 実例の数では、課題 1 つの設計書 8 件の節は中央値 35・最大 45 で、要約を持つものは 0 だった。詳細設計 8 件は
@@ -99,7 +99,7 @@ NDF が実装の前に書く 5 つの文書（要求仕様・設計書・詳細�
 | 読み手役に、要求仕様なら「何が起きて誰が困ったか・何を満たせば終わりか」、設計書なら「どう解くか・何を採らなかったか、なぜか」を言い直させ、問いごとに照合先と照らす。不合格なら書き手が直して 1 回だけ読み直させ（最大 2 回）、2 回目も不合格なら報告に残す | 言えるまで繰り返すと費用の上限が無くなる。設計書には組になる要求仕様のコピーを渡し、それ以外のリンク先は読ませない（SSOT を読めば言える文書が合格し、今の姿の書き足りなさを拾えない）。言い直しだけで合格とする決め方は、#4285 で「判断や作業を誤らせる文」が 1 件も無いことも求める形に変わった（[ndf-writing-criteria-and-reading-check.md](ndf-writing-criteria-and-reading-check.md)） |
 | 要求仕様の見出しは今の記載項目の名前（事象・期待する結果・再現手順・環境・目的・対象範囲など）を使い、新しいセクションだけを「該当時」の項目として [ndf-issue-items.md](ndf-issue-items.md) に足す。原文のセクションは定義どおり「依頼（原文）」と書く | 名前を言い換えると、定義・フォーム・骨格・テンプレートと移し替えの後の検査を同時に直すことになる。足すセクションを必須にすると、人がフォームで起票するときにも求めることになる |
 | 課題のラベルが必須とする項目は、変更の種類によらず書く。種類の順に無い項目は、種類ごとの中心の後ろ・「なぜ困るか」の前に、記載項目の定義の順で置く | ラベル `bug` の課題を機能追加として書くと、事象・期待する結果・再現手順・環境が本文から落ち、本文の検査で欠けになる |
-| 実行計画の `状態` `開始` の行に続けて `目標:` の 1 行を置き、行を足す・外す見直しの理由を目標に照らして書く。並列の計画（JSON）は変えない | 目標が無いと、見直しの基準が行の依存だけになる。並列の計画に欄を足すとスキーマとコードの変更になり、レーンの目標はレーンが流すスプリントの実行計画が持つ |
+| スプリント実行計画の `状態` `開始` の行に続けて `目標:` の 1 行を置き、行を足す・外す見直しの理由を目標に照らして書く。並列開発計画（JSON）は変えない | 目標が無いと、見直しの基準が行の依存だけになる。並列開発計画に欄を足すとスキーマとコードの変更になり、レーンの目標はレーンが流すスプリント実行計画が持つ |
 | 実装計画に「レビューの単位」の欄を置く。1 課題を 1 単位とし、見込みの差分が 1,000 行を超える課題は依存の向きで分ける。目安は 1 単位 400 行以下で、1,000 行を超える単位は作らない | スプリントの PR で 1 回だけ通すと、レビュー担当が読み切れない大きさになる（#3870 は 4,127 行）。行数だけで機械的に切ると、単位が単独でテストを通らない |
 | 実装計画に「リファクタリングの時機」の欄を置き、実装の前（準備）・実装の中（TDD のステップ）・スプリントの終わり（単位をまたぐ `cross-refactoring`）の 3 つに分ける | 実装の後に 1 回だけだと、単位ごとのレビューにしたとき単位をまたぐ重複を見る場所が無くなる。単位ごとに `cross-refactoring` を通すと局所の最適になり、呼び出しも増える |
 | 文書を省いてよい条件を、課題の数・公開インタフェースに触れるか・触るファイルの数・新設する関数とシグネチャを変える関数の数の 4 つの値だけで書く。要求仕様は省かず、新規作成は設計書と実装計画を省かず、設計書と実装計画は両方を省かない | 言葉の条件（軽微な修正など）は書き手ごとに判断が割れる。4 つの値は今ある文書のセクションから数えられ、実装の後は差分から数え直せる。両方を省くと、不具合の根本原因と直す場所を書く文書が無くなる |
@@ -163,7 +163,7 @@ NDF が実装の前に書く 5 つの文書（要求仕様・設計書・詳細�
   行と順が一致すること
 - 次の設計 PR の `document-rebuild` の報告に、問いごとの言い直しと合否と、不合格の理由（回答なし・欠落・
   食い違い）が載ること（リリース後テストで確かめる）
-- CI の必須のチェック（`check-skill-frontmatter`・`check-markdown-links`・`check-doc-line-limit` を含む）が通ること
+- CI の必須のチェック（`check-skill-frontmatter`・`check-doc-line-limit` を含む）が通ること
 
 ## 関連リンク
 

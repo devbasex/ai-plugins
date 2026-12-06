@@ -16,15 +16,19 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from http import HTTPStatus
 from typing import Any, NamedTuple, Optional
 
 import httpx
+from githubkit import GitHub as Client
 from githubkit.exception import GitHubException, RateLimitExceeded, RequestError, RequestFailed, SecondaryRateLimitExceeded
 from githubkit.retry import RETRY_DEFAULT, RetryOption
+from githubkit.throttling import BaseThrottler
 
 from ndf.adapters import write_gate
 from ndf.adapters.write_gate import WriteGate
@@ -58,6 +62,46 @@ class Failure(NamedTuple):
     hinted: bool = False
     reasons: tuple[str, ...] = ()
     recorded: bool = False  # `retry_after` 以上の待ちを同じ応答について知らせ済み（`tell` が知らせ直さない）
+    types: tuple[str, ...] = ()  # GraphQL の誤りの種類（`errors[].type`）
+
+
+class GitHubError(Exception):
+    """GitHub の要求が失敗した。`status` は HTTP の状態（届かなければ 0）、`retry_after` は上限の回復までの秒、
+    `quota` は上限に当たったスロット（`rest`・`graphql`。上限でなければ None）。`unreached` は要求が GitHub へ届かなかったマーカーで、
+    状態が 0 でも届いて断られた失敗（GraphQL の誤り・repository が null・ページの上限・認証が無い）は False。
+    `secondary` は二次レート制限か、`hinted` は GitHub が待ちの秒を示したか、`reasons` は拒否の理由の全文（切り詰めない。`of` が書く）。
+    `recorded` は同じ応答について待ちの終わりを知らせ済みか（`_translating` が知らせ直さない）。"""
+
+    secondary = hinted = recorded = False
+    reasons: tuple[str, ...] = ()
+    types: tuple[str, ...] = ()  # GraphQL の誤りの種類（`of` が書く）
+
+    def __init__(
+        self, detail: str, status: int = 0, retry_after: Optional[float] = None, quota: Optional[str] = None, unreached: bool = False
+    ) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.retry_after = retry_after
+        self.quota = quota
+        self.unreached = unreached
+
+    @property
+    def passing(self) -> bool:
+        """打ち直せば通りうる失敗（不達・5xx・上限）か。状態が 0 でも相手が受けて断った失敗（GraphQL の誤り・認証が無い）は偽。"""
+        return self.unreached or self.status >= 500 or self.retry_after is not None or self.status == 429
+
+    @property
+    def recoverable(self) -> bool:
+        """打ち直せば通りうる失敗（`passing`）か、上限に当たった失敗（`quota` がある。待ちの秒が無い 403 も）か。"""
+        return self.passing or self.quota is not None
+
+    @classmethod
+    def of(cls, failure: Failure) -> GitHubError:
+        """写した失敗（`Failure`）から作る。"""
+        made = cls(failure.detail, failure.status, failure.retry_after, failure.quota, failure.unreached)
+        made.secondary, made.hinted, made.reasons, made.recorded = failure.secondary, failure.hinted, failure.reasons, failure.recorded
+        made.types = failure.types
+        return made
 
 
 class Limit(NamedTuple):
@@ -249,6 +293,46 @@ def client_options(gate: Optional[WriteGate], remaining: Optional[Callable[[], f
     return {"throttler": throttler, **hooks}
 
 
+class _ThenCall(BaseThrottler):
+    """順番を `inner` で取った後、送る直前に `call` を呼ぶ throttler（`once_client`）。`call` が例外を出せば、要求を送らずに出る。
+    そのときは順番に `write_gate.Unsent` で知らせて予約を取り消させ（送らなかった試行で次の書き込みの間隔を延ばさない）、
+    呼び手へは `call` の出した例外をそのまま返す。"""
+
+    def __init__(self, inner: BaseThrottler, call: Callable[[], None]) -> None:
+        self.inner, self.call = inner, call
+
+    def _call(self) -> None:
+        try:
+            self.call()
+        except Exception as exc:  # noqa: BLE001 ネットワーク: 送らずに出る理由はどの例外でも、予約を取り消してから元の例外へ戻す
+            raise write_gate.Unsent(exc) from None
+
+    @contextmanager
+    def acquire(self, request: httpx.Request) -> Iterator[None]:
+        try:
+            with self.inner.acquire(request):
+                self._call()
+                yield
+        except write_gate.Unsent as unsent:
+            raise unsent.cause from None
+
+    @asynccontextmanager
+    async def async_acquire(self, request: httpx.Request) -> AsyncIterator[None]:
+        try:
+            async with self.inner.async_acquire(request):
+                self._call()
+                yield
+        except write_gate.Unsent as unsent:
+            raise unsent.cause from None
+
+
+def once_client(api: Client, before_send: Callable[[], None]) -> Client:
+    """`api` と同じ設定で、失敗（5xx・上限）を再試行で送り直さず、書き込みの順番（throttler）を取った後・送る直前に `before_send` を
+    呼ぶクライアント。結果の分からない書き込みを、呼び手が今の状態を読み直して確かめるときに使う（#5099 の r2-3）。"""
+    config = dataclasses.replace(api.config, throttler=_ThenCall(api.config.throttler, before_send), auto_retry=None)
+    return type(api)(api.auth, config=config)
+
+
 class RetryWithin:
     """githubkit の再試行の判断（既定の判断に、上限の待ちの残りを足す）。
 
@@ -315,11 +399,11 @@ def failure_of(exc: RequestFailed | RequestError | write_gate.Busy, label: str, 
     return Failure(f"GitHub が断った（{status}）: {label}{body}", status, reasons=reasons)
 
 
-def graphql_failure(messages: str, response: httpx.Response) -> Failure:
+def graphql_failure(messages: str, response: httpx.Response, types: tuple[str, ...] = ()) -> Failure:
     """GraphQL の HTTP 200 の誤り（`messages` は誤りの `message` を `; ` でつないだ文）の写し。二次レート制限なら上限として写す。"""
     limit = limit_of(HTTPStatus.OK, response.headers, messages, time.time())
     if limit is None:
-        return Failure(f"GraphQL の誤り: {messages}")
+        return Failure(f"GraphQL の誤り: {messages}", types=types)
     detail = f"GitHub の上限（{GRAPHQL} のスロット・secondary rate limit）: {GRAPHQL}: {messages}"
     recorded = _recorded(response, limit.seconds)
     return Failure(detail, 0, limit.seconds, GRAPHQL, secondary=True, hinted=limit.hinted, reasons=(messages,), recorded=recorded)

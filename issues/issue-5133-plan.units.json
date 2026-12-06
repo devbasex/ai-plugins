@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "issues": [5133],
+  "tasks": [
+    {"id": "T1", "title": "変えない振る舞いを退行テストで縛る", "files": ["plugins/ndf/tests/domains/hooks/test_strict.py", "plugins/ndf/tests/adapters/test_ci_cli.py", "plugins/ndf/tests/adapters/test_ci_cli_queue_check.py"], "lines": 60, "criteria": ["5133:2", "5133:5", "5133:6", "5133:7"], "after": []},
+    {"id": "T2", "title": "工程の PR の見分けを作る", "files": ["plugins/ndf/src/ndf/domains/release/process_pulls.py", "plugins/ndf/src/ndf/domains/release/names_decide.py::fits_branch_form", "plugins/ndf/src/ndf/domains/release/names_decide.py::_pattern", "plugins/ndf/src/ndf/domains/release/names_decide.py::_LOOSE_VERSION_FORM", "plugins/ndf/src/ndf/domains/worktree/merged_decide.py::SPRINT_PREFIX", "plugins/ndf/tests/domains/release/test_process_pulls.py"], "lines": 330, "criteria": ["5133:3", "5133:4", "5133:5"], "after": []},
+    {"id": "T3", "title": "承認の要否を判定の値と見分けで決める", "files": ["plugins/ndf/src/ndf/core/production_merge.py::needs_approval", "plugins/ndf/src/ndf/core/production_merge.py::reaches_production", "plugins/ndf/src/ndf/core/production_merge.py::_NEEDS_APPROVAL", "plugins/ndf/src/ndf/core/production_merge.py::_REACHES", "plugins/ndf/tests/core/test_production_merge.py"], "lines": 50, "criteria": ["5133:3", "5133:4"], "after": []},
+    {"id": "T4", "title": "PR を開いてからの設定の版を GitHub から読む", "files": ["plugins/ndf/src/ndf/adapters/github_pulls.py::Pull", "plugins/ndf/src/ndf/adapters/github_pulls.py::PULL_FIELDS", "plugins/ndf/src/ndf/adapters/github_pulls.py::FILES_AT", "plugins/ndf/src/ndf/adapters/github.py::GitHub.files_at", "plugins/ndf/src/ndf/core/release_config.py::effective_commits", "plugins/ndf/src/ndf/core/release_config.py::config_versions", "plugins/ndf/src/ndf/core/release_config.py::versions_since", "plugins/ndf/src/ndf/core/release_config.py::Versions", "plugins/ndf/src/ndf/core/release_config.py::read_pair", "plugins/ndf/src/ndf/adapters/github_merge.py::FileAt", "plugins/ndf/tests/adapters/test_github_pull.py", "plugins/ndf/tests/core/test_release_config.py"], "lines": 230, "criteria": ["5133:3", "5133:4"], "after": []},
+    {"id": "T5", "title": "ndf ci merge で工程の外の PR の承認を省く", "files": ["plugins/ndf/src/ndf/ci_cli.py::_add_merge", "plugins/ndf/src/ndf/ci_cli.py::_invalid_args", "plugins/ndf/src/ndf/ci_cli.py::_target", "plugins/ndf/src/ndf/ci_cli.py::_head_target", "plugins/ndf/src/ndf/ci_cli.py::_held_mismatch", "plugins/ndf/src/ndf/ci_cli.py::_before_reading", "plugins/ndf/src/ndf/ci_cli.py::_send_merge", "plugins/ndf/src/ndf/ci_cli.py::_outside", "plugins/ndf/src/ndf/ci_cli.py::_approved_by", "plugins/ndf/src/ndf/ci_cli.py::_approval_of", "plugins/ndf/src/ndf/ci_cli.py::_merge", "plugins/ndf/src/ndf/ci_cli.py::_Held", "plugins/ndf/src/ndf/ci_cli.py::_Rejudge", "plugins/ndf/src/ndf/ci_plan.py::strict_fast_forward", "plugins/ndf/src/ndf/adapters/github_merge.py::MergeExpect", "plugins/ndf/src/ndf/adapters/github_merge.py::verify", "plugins/ndf/src/ndf/adapters/github.py::GitHub.open_pulls_of_head", "plugins/ndf/src/ndf/adapters/github.py::GitHub.merge", "plugins/ndf/tests/adapters/test_ci_cli.py"], "lines": 430, "criteria": ["5133:1", "5133:3", "5133:4", "5133:5"], "after": ["T1", "T2", "T3", "T4"]},
+    {"id": "T6", "title": "hook が止めるのを automatic だけにし、止めるときに対象を付けた ndf ci merge を案内する", "files": ["plugins/ndf/src/ndf/domains/hooks/strict.py", "plugins/ndf/contracts/domains/env.json", "plugins/ndf/contracts/hooks/guards.json", "plugins/ndf/tests/domains/hooks/test_strict.py"], "lines": 430, "criteria": ["5133:1", "5133:2", "5133:3", "5133:6", "5133:7"], "after": ["T1", "T5"]},
+    {"id": "T7", "title": "手順書と確定仕様に、工程の外の PR の扱いを書く", "files": ["plugins/ndf/skills/development-workflow/references/production-merge.md", "plugins/ndf/skills/development-workflow/SKILL.md", "plugins/ndf/README.md", "docs/specifications/ndf-production-merge-approval.md"], "lines": 150, "criteria": ["5133:1", "5133:3", "5133:4"], "after": ["T5", "T6"]}
+  ],
+  "units": [
+    {"name": "工程の PR の見分け", "tasks": ["T1", "T2", "T3"], "after": []},
+    {"name": "設定の版の読み取り", "tasks": ["T4"], "after": []},
+    {"name": "ndf ci merge の承認の省略", "tasks": ["T5"], "after": [
+      {"unit": "工程の PR の見分け", "reason": "承認の判定が process_pulls.judge と needs_approval の outside を使い、test_ci_cli.py を同じく触る"},
+      {"unit": "設定の版の読み取り", "reason": "_outside が config_versions と Pull の作成時刻を読む"}
+    ]},
+    {"name": "hook の案内", "tasks": ["T6"], "after": [
+      {"unit": "ndf ci merge の承認の省略", "reason": "案内する --pr-head と --match-head-commit が ndf ci merge にそろってから案内する"},
+      {"unit": "工程の PR の見分け", "reason": "test_strict.py を同じく触る"},
+      {"unit": "読み手役の guard を外す", "issue": 5132, "reason": "guards.json を同じく触る"}
+    ]},
+    {"name": "手順書と確定仕様", "tasks": ["T7"], "after": [
+      {"unit": "ndf ci merge の承認の省略", "reason": "手順書が ndf ci merge の承認を省く振る舞いと引数を書く"},
+      {"unit": "hook の案内", "reason": "手順書が hook の案内に従って打ち直す手順を書く"}
+    ]}
+  ]
+}

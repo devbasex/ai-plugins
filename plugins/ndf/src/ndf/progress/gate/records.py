@@ -15,8 +15,10 @@ from typing import Any, Optional
 
 from ndf import identity
 from ndf.contracts import facts
-from ndf.progress import invoke, model, run
-from ndf.progress.gate.asking import REJECTING, Answer, Question, Target, accepted_path, sprint_issues
+from ndf.core import places
+from ndf.progress import approval_decide, invoke, model, run, stages
+from ndf.progress.gate.asking import REJECTING, Answer, Question, Target, sprint_issues
+from ndf.progress.run_view import AFTER_RELEASE, read_accepted_head
 
 # --- 変更要求の記録 ---------------------------------------------------------------------------------
 
@@ -25,7 +27,7 @@ def mvv_state_dir() -> Path:
     """MVV の記録とスナップショットの保存先（表 locations の mvv-state。環境変数があればその位置、無ければ状態の保存先）。"""
     var = facts.value("locations", "mvv-state", "env")
     # 環境変数があれば identity を読まない。状態の保存先を解けなければ IdentityError のまま
-    return Path(os.environ[var]) if os.environ.get(var) else identity.load().state_dir / facts.value("locations", "mvv-state", "path")
+    return Path(os.environ[var]) if os.environ.get(var) else identity.load().state_dir / places.relpath("mvv-state")
 
 
 def mvv_record_path(file_id: str) -> Path:
@@ -43,7 +45,7 @@ def rejection_row(v: run.View, q: Question, a: Answer) -> dict[str, Any]:
     ctx = v.context()
     issues = sprint_issues(v)
     # 設計承認の PR は工程の終わりまで文脈に無いので、質問が持つ PR（待っている工程の済んだステップの出力）も載せる
-    prs = sorted({n for n in (ctx.get("design_pr"), ctx.get("pr"), q.pr) if isinstance(n, int)})
+    prs = sorted({n for n in (ctx.get(stages.DESIGN_PR), ctx.get("pr"), q.pr) if isinstance(n, int)})
     return {
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
         "gate": q.gate if q.gate else "plan",
@@ -72,7 +74,7 @@ def record_answer(v: run.View, q: Question, a: Answer, where: Callable[[], Path]
 
 def rejections(events: Iterable[model.Event]) -> dict[str, int]:
     """承認しなかった回答（承認しない・変更要求）を承認ゲートの区分ごとに数える（gate-rejections の SSOT は事象）。"""
-    answered = (run.payload_of(ev) for ev in events if ev.draft.kind == run.ANSWERED)
+    answered = (run.event_payload(ev) for ev in events if ev.draft.kind == run.ANSWERED)
     unapproved = (p for p in answered if p.get("answer") in REJECTING and p.get("kind") == invoke.LISTEN)
     return dict(Counter(str(p["gate"]) if p.get("gate") else "plan" for p in unapproved))
 
@@ -86,7 +88,8 @@ def answers(v: run.View) -> list[dict[str, Any]]:
     for ev in v.events:
         if ev.draft.kind != run.ANSWERED:
             continue
-        p = run.payload_of(ev)
+        p = run.event_payload(ev)
+        seen = Target.from_dict(p.get("seen"))
         out.append(
             {
                 "seq": ev.seq,
@@ -97,9 +100,14 @@ def answers(v: run.View) -> list[dict[str, Any]]:
                 "gate_id": p.get("gate_id"),
                 "answer": p["answer"],
                 "notes": p.get("notes"),
-                "head": Target.from_dict(p.get("seen")).head,
+                "head": seen.head,
+                # 承認の対象の PR とマージ先（MVV 判定が書いた承認は承認資料を作らないので、マージの引数はここから取る）
+                "pr": seen.pr,
+                "base": seen.base,
                 "reason": ev.draft.reason,
                 "by": p["by"] if "by" in p else ev.draft.actor,
+                # 起きたリリースの追認は、事前の承認と取り違えないように示す（#4520）
+                **({AFTER_RELEASE: True, "note": "追認"} if p.get(AFTER_RELEASE) is True else {}),
             }
         )
     return out
@@ -110,15 +118,35 @@ def approved_head(v: run.View, kind: str, root: Optional[Path] = None) -> Option
 
     マージの側は、これを `--expect-head` へ渡し、承認の後に進んだ head をマージしない（#2147）。変更要求の後の承認だけを読む。
     承認の後に文書だけが加わって出し直さなかった（#3020）なら、そのときの head を返す（`root` は状態の保存先）。
+    工程の直近の開き直し・手で終えた回答待ち・質問の出し直しより前の回答と、工程の今の対象と違う PR を見た回答は読まない
+    （`approved_seen` と同じ境界と対象の確かめ）。
+    最後の回答が工程を閉じるだけの確認（`closes_only`）でも None を返す。
+    最後の回答の後に却下か変更要求の投稿を試みた記録があれば None（`counted_approval` と同じ失効条件）。
     最後の回答が数えない MVV 判定の回答（`model.mvv_answer_void`）なら、その前の回答へさかのぼらずに None を返す（#3959 の決定 3）。
     """
-    got = [ev for ev in v.events if ev.draft.kind == run.ANSWERED and run.payload_of(ev).get("gate") == kind]
-    if not got or model.mvv_answer_void(run.payload_of(got[-1]), kind):
+    answered = (ev for ev in v.events if ev.draft.kind == run.ANSWERED and run.event_payload(ev).get("gate") == kind)
+    # 境界より前の承認は読まない（工程ごとの境界は 1 回だけ求める）
+    cuts: dict[str, int] = {}
+    got = []
+    for ev in answered:
+        stage = str(ev.draft.row_key)
+        if stage not in cuts:
+            cuts[stage] = approval_decide.approval_boundary(v.stage_events(stage), str(run.event_payload(ev).get("step")))
+        if ev.seq > cuts[stage]:
+            got.append(ev)
+    if not got:
         return None
-    last = next(a for a in answers(v) if a["seq"] == got[-1].seq)
-    if last["answer"] != run.APPROVED:
+    last = got[-1]
+    p = run.event_payload(last)
+    # 失効条件は `approval_decide.latest_stands` の 1 か所で決める（数えない MVV 判定の回答はこの区分だけの条件）
+    if model.mvv_answer_void(p, kind) or not approval_decide.latest_stands(v, str(last.draft.row_key), last):
         return None
-    accepted = accepted_path(root, v.machine_id, str(last["gate_id"])) if root is not None and last["gate_id"] else None
-    if accepted is not None and accepted.exists():
-        return str(json.loads(accepted.read_text(encoding="utf-8"))["head"])
-    return str(last["head"]) if last["head"] else None
+    if p["answer"] != run.APPROVED:
+        return None
+    gate_id = p.get("gate_id")
+    if root is not None and gate_id:
+        carried = read_accepted_head(run.work_root(root, v.machine_id), str(gate_id))
+        if carried is not None:
+            return carried
+    head = Target.from_dict(p.get("seen")).head
+    return str(head) if head else None

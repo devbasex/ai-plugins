@@ -312,7 +312,6 @@ cross-refactoring のマージ処理が従う契約を、ここで定める。**
 | 判定が理由の行を出し、可否が偽の理由で起動し直さずに止めること | 同 `tests/test_judge_no_result_reason.py` |
 | 結果なしの記録と、判定の起動し直しの出口が変わらないこと | 同 `tests/test_state_no_result.py` |
 | 文書の分量が分割の基準を超えないこと | `python3 scripts/check-doc-line-limit.py` |
-| 参照のリンクが解決できること | `python3 scripts/check-markdown-links.py` |
 
 ### リリース後テストで確かめる観点
 

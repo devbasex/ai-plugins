@@ -17,18 +17,22 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.contracts import internal, worker_paths
 
 KINDS_FILE = "worker/kinds.json"
+# 出したものを指す値の文脈のキー（作業の outputs・まとめたリリースの回答が書く。#4513）
+PRODUCT_VERSION = "product_version"
+# 届け先の文脈のキー（作業 release の outputs・オーガナイザーの承認の記録が書く。#4513）
+DELIVERY = "delivery"
 NO_SOURCES: Mapping[str, str] = MappingProxyType({})
 
 
 @contracts.cached_reader
 def work_kinds() -> dict[str, dict[str, Any]]:
-    """作業の名前 → 定義（`work`・`summary`・`skills`・`excerpt`・`inputs`・`cwd`・`outputs`）。"""
+    """作業の名前 → 定義（`work`・`summary`・`skills`・`excerpt`・`inputs`・`optional_inputs`（持つ作業だけ）・`cwd`・`outputs`・`distinction`（持つ作業だけ））。"""
     return contracts.load_json(KINDS_FILE)["kinds"]
 
 
@@ -37,14 +41,17 @@ def _filled(value: Any) -> bool:
 
 
 def kind_values(kind: str, values: Mapping[str, Any], inputs: Mapping[str, Any]) -> dict[str, Any]:
-    """作業の定義の `inputs` の名前ごとの値。差し込みの値（`values`）にあればそれを、無ければ工程の入力（`inputs`）を取る。"""
+    """作業の定義の `inputs` の名前ごとの値。差し込みの値（`values`）にあればそれを、無ければ工程の入力（`inputs`）を取る。
+    空でよい入力（`optional_inputs`）は、値が空でないときだけ足す（欠けの検査には数えない。#4369）。"""
+    spec = work_kinds()[kind]
+    optional = spec["optional_inputs"] if "optional_inputs" in spec else ()
     out: dict[str, Any] = {}
-    for name in work_kinds()[kind]["inputs"]:
+    for name in (*spec["inputs"], *optional):
         if name in values:
             out[name] = values[name]
         elif name in inputs:
             out[name] = inputs[name]
-    return out
+    return {n: v for n, v in out.items() if n not in optional or _filled(v)}
 
 
 def work_dir_of(kind: str, values: Mapping[str, Any]) -> Optional[str]:
@@ -88,10 +95,107 @@ def kind_gaps(
 VALUES_FILE = "values.json"
 # values.json のキー → 値の型（形が違えば読まなかったものとして扱う）
 VALUES_SHAPE = {"plan": str, "values": dict, "inputs": dict, "local_tests": bool, "at": str}
+# 前のバージョンが書いた値に無くてよいキー → 無いときの値（`VALUES_SHAPE`・`PLAN_SHAPE` に入れない。#5007 の決定 5）。
+# 静的解析のステップを持たない前のバージョンのプランを、止まった所から続けるため、`lint` が無ければ偽として読む
+OPTIONAL_FLAGS: Mapping[str, bool] = MappingProxyType({"lint": False})
 
 
-def write_values(state_dir: Path, plan: str, values: Mapping[str, Any], inputs: Mapping[str, Any], local_tests: bool) -> None:
-    """プランの名前・差し込みの値・工程の入力・手元のテストを含めるか・書いた時刻を `<保存先>/values.json` へ書く。
+class Recorded(NamedTuple):
+    """記録済みの値（#4513）。まとめたリリースでオーガナイザーが記録したリリースの識別子・届け先・承認の時点の保存先の種類。
+
+    `delivery` は承認と一緒に記録した届け先（記録できなければ None）。`store` は承認を記録した時点のバージョンの保存先の種類
+    （`none`・`versioned`・`unknown`。この変更の前に承認された記録と、外のオーガナイザーが種類を書かなかった記録は None）。
+    """
+
+    version: str
+    delivery: Optional[dict[str, Any]]
+    store: Optional[str]
+
+    @property
+    def store_unknown(self) -> bool:
+        """承認の時点で設定を読めず、保存先の種類が決まらなかったか。"""
+        return self.store == store_kind_of(None)
+
+    @property
+    def with_number(self) -> bool:
+        """承認の時点でバージョン番号を持つリポジトリだったか。"""
+        return self.store == store_kind_of(True)
+
+
+# values.json に記録済みの値を残すキー（`VALUES_SHAPE` に足さない。直す前の NDF が書いた values.json も読む）
+RELEASED_KEYS = ("released_version", "released_delivery", "released_store")
+
+
+def store_kind_of(has_version_number: Optional[bool]) -> str:
+    """承認を記録する時点のバージョンの保存先の種類。設定を読めなければ（None）`unknown`。
+
+    種類の語（`none`・`versioned`・`unknown`）はここだけに置く（`Recorded.store`・`released_store` に残す）。最上位の定数にしないのは、
+    テスト環境の値（`testing.testenv.NONE`）や参照の置き換えの目印（`core.refs._PLACEHOLDERS`）と同じ文字列でも別の事実だからである。
+    """
+    if has_version_number is None:
+        return "unknown"
+    return "versioned" if has_version_number else "none"
+
+
+# 保存先の 3 つの種類（`none`・`versioned`・`unknown` の順。語は `store_kind_of` が持つ）
+STORE_KINDS = (store_kind_of(False), store_kind_of(True), store_kind_of(None))
+
+
+def _released_fields(value: Optional[Recorded]) -> dict[str, Any]:
+    if value is None:
+        return {}
+    fields: dict[str, Any] = {"released_version": value.version}
+    if value.delivery is not None:
+        fields["released_delivery"] = dict(value.delivery)
+    if value.store is not None:
+        fields["released_store"] = value.store
+    return fields
+
+
+def recorded_of(version: Any, delivery: Any, store: Optional[str]) -> Optional[Recorded]:
+    """記録済みの値の識別子と届け先を確かめた `Recorded`。`version` が空白だけでない文字列でなければ None。
+
+    `delivery` がオブジェクトでなければ届け先は記録されていないものとする。`store` は呼び手が確かめた種類をそのまま入れる。
+    """
+    if not (isinstance(version, str) and version.strip()):
+        return None
+    return Recorded(version, dict(delivery) if isinstance(delivery, dict) else None, store)
+
+
+def released_of(held: Mapping[str, Any]) -> Optional[Recorded]:
+    """読んだ `values.json` の記録済みの値。`released_version` が空白だけでない文字列でなければ None。
+
+    `released_delivery` がオブジェクトでなければ届け先は記録されていないものとし、`released_store` が 3 つの種類のどれでも
+    なければ種類は記録されていないものとする（手で書き換えた値で worker の起動の判断を誤らない）。
+    """
+    store = held.get("released_store")
+    return recorded_of(held.get("released_version"), held.get("released_delivery"), store if store in STORE_KINDS else None)
+
+
+def write_released(state_dir: Path, value: Optional[Recorded]) -> None:
+    """既にある `values.json` の記録済みの値のキー（`RELEASED_KEYS`）だけを書き換える。ほかのキーは元のまま。
+
+    `value` が None なら 3 つのキーを消す。書き方は `write_values` と同じ（開いた保存先の記述子を起点に、ほかの利用者が
+    書き込めないファイルとして公開する）。`values.json` が無い・形が違えば `OSError`（呼び手の `plan_failure` が precondition にする）。
+    """
+    with worker_paths.open_resolved(state_dir) as wd:
+        held = values_in(wd)
+        if held is None:
+            raise OSError(f"保存先 {state_dir} に {VALUES_FILE} が無いので記録済みの値を書けない")
+        kept = {k: v for k, v in held.items() if k not in RELEASED_KEYS}
+        body = {**kept, **_released_fields(value)}
+        worker_paths.write_file(wd, VALUES_FILE, json.dumps(body, ensure_ascii=False), private=True)
+
+
+def write_values(
+    state_dir: Path,
+    plan: str,
+    values: Mapping[str, Any],
+    inputs: Mapping[str, Any],
+    shape: tuple[bool, bool],
+    released: Optional[Recorded] = None,
+) -> None:
+    """プランの名前・差し込みの値・工程の入力・`shape`（手元のテストを含めるか, 静的解析のステップを含めるか）・書いた時刻を `<保存先>/values.json` へ書く。
 
     保存先はあった要素までを祖先のリンクを解きながら確かめ（`worker_paths.resolve_existing`。macOS の `/tmp`・`/var` も通る）、
     無い残りの要素はリンクをたどらずに作って 1 回だけ開く（`worker_paths.open_workdir(create=True)`。解いた時点の観測と開いた
@@ -101,9 +205,12 @@ def write_values(state_dir: Path, plan: str, values: Mapping[str, Any], inputs: 
     直さないので、共有の保存先で名前をリンクへ差し替えられても、呼んだ利用者の別のファイルを切り詰めることもアクセス権を
     変えることも無い。公開したファイルは `read_values` と `ndf answer work` の `read_file(owned=True)` を通る。
     書けなければ `OSError`・`worker_paths.EntryError` をそのまま上げる（呼び手の `plan_failure` が precondition にする）。
+    `released` が None でなければ記録済みの値（`RELEASED_KEYS`）も同じ書き込みで書く（#4513）。
     """
+    local_tests, lint = shape
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    held = {"plan": plan, "values": dict(values), "inputs": dict(inputs), "local_tests": local_tests, "at": at}
+    held = {**plan_values(plan, values, local_tests, lint), "inputs": dict(inputs), "at": at}
+    held.update(_released_fields(released))
     with worker_paths.open_or_create(state_dir) as wd:
         worker_paths.write_file(wd, VALUES_FILE, json.dumps(held, ensure_ascii=False), private=True)
 
@@ -138,15 +245,17 @@ def values_in(wd: worker_paths.WorkDir) -> Optional[dict[str, Any]]:
 
 
 def _has_shape(held: Any, shape: Mapping[str, type]) -> bool:
-    """辞書で、`shape` のキーをどれもその型で持つか（ほかのキーは見ない）。"""
-    return isinstance(held, dict) and all(isinstance(held.get(k), t) for k, t in shape.items())
+    """辞書で、`shape` のキーをどれもその型で持ち、`OPTIONAL_FLAGS` のキーがあれば真偽値か（ほかのキーは見ない）。"""
+    if not isinstance(held, dict) or not all(isinstance(held.get(k), t) for k, t in shape.items()):
+        return False
+    return all(isinstance(held[k], bool) for k in OPTIONAL_FLAGS if k in held)
 
 
 def values_of(held: Any) -> Optional[dict[str, Any]]:
     """`values.json` の中身を読んだ値。辞書でない・キーか型が `VALUES_SHAPE` と違えば None。工程の入力の旧い名前は今の名前へ移す。"""
     if not _has_shape(held, VALUES_SHAPE):
         return None
-    return {**held, "inputs": internal.stage_values(held["inputs"])}
+    return {**OPTIONAL_FLAGS, **held, "inputs": internal.stage_values(held["inputs"])}
 
 
 # 単発のプラン（`ndf route render・run`）が既定の worker の入力を持つ、プランの最上位のキー（PR 4319 の指摘 r2-2・r2-3）
@@ -155,9 +264,9 @@ PLAN_KEY = "work_values"
 PLAN_SHAPE = {k: t for k, t in VALUES_SHAPE.items() if k != "at"}
 
 
-def plan_values(plan: str, values: Mapping[str, Any], local_tests: bool) -> dict[str, Any]:
+def plan_values(plan: str, values: Mapping[str, Any], local_tests: bool, lint: bool) -> dict[str, Any]:
     """単発のプランに `PLAN_KEY` で持たせる入力（単発のプランは工程の入力を持たないので `inputs` は空）。"""
-    return {"plan": plan, "values": dict(values), "inputs": {}, "local_tests": local_tests}
+    return {"plan": plan, "values": dict(values), "inputs": {}, "local_tests": local_tests, "lint": lint}
 
 
 def plan_values_error(raw: Mapping[str, Any]) -> Optional[str]:
@@ -166,7 +275,7 @@ def plan_values_error(raw: Mapping[str, Any]) -> Optional[str]:
         return None
     if _has_shape(raw[PLAN_KEY], PLAN_SHAPE):
         return None
-    return f"{PLAN_KEY} は {', '.join(PLAN_SHAPE)} を持つ辞書にする"
+    return f"{PLAN_KEY} は {', '.join(PLAN_SHAPE)} を持つ辞書にする（{', '.join(OPTIONAL_FLAGS)} は、あれば真偽値）"
 
 
 def hand_plan_values(state_dir: Path, raw: Mapping[str, Any]) -> bool:
@@ -179,5 +288,5 @@ def hand_plan_values(state_dir: Path, raw: Mapping[str, Any]) -> bool:
     if PLAN_KEY not in raw:
         return False
     held = raw[PLAN_KEY]
-    write_values(state_dir, held["plan"], held["values"], held["inputs"], held["local_tests"])
+    write_values(state_dir, held["plan"], held["values"], held["inputs"], (held["local_tests"], bool({**OPTIONAL_FLAGS, **held}["lint"])))
     return True

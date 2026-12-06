@@ -12,6 +12,7 @@ import os
 import stat
 import string
 import subprocess
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,8 +21,10 @@ from typing import Any, Optional
 from ndf import cli, contracts, identity
 from ndf.adapters import git
 from ndf.contracts import result
-from ndf.core import issue_docs
+from ndf.core import issue_docs, start_point
+from ndf.domains.docrebuild import gate_decide
 from ndf.domains.docrebuild import select_decide as sd
+from ndf.domains.records import mvv, reading
 from ndf.domains.docrebuild.select_decide import Inspection, Target
 
 log = logging.getLogger(__name__)
@@ -32,14 +35,16 @@ WORK_KIND = TOOL
 RESULT_SCHEMA = contracts.schema_path("io/document-rebuild.result")
 PROMPT_TEMPLATE = "contracts/worker/document-rebuild.md"
 SKILL = "skills/document-rebuild/SKILL.md"
-REQUIREMENTS_FILE = "issues/issue-{number}-requirements.md"
 ADD_PREFIX, READER_PREFIX = contracts.schema_enum(RESULT_SCHEMA, "/$defs/id_prefix")
 # `git diff A...B` で分岐点が無いときの終了コード（設計書の実測）
 NO_MERGE_BASE = 128
-WORKTREE_REMOTE = f"{git.WORKTREE_NDF_SETTINGS} の remote"
 # 確かめの記録の verdict（すべて）と、読み手役の確かめの verdict
 VERDICTS = contracts.schema_enum(RESULT_SCHEMA, "/$defs/reader/properties/verdict")
 CHECKED = contracts.schema_enum(RESULT_SCHEMA, "/$defs/reader/properties/checks/items/properties/verdict")
+
+# 読み手役を立てられなかった記録の verdict と、その欠けの理由の頭（#4446 の決定 5。ok で進めずに止める）
+NOT_RUN = gate_decide.NOT_RUN
+NOT_RUN_GAP = "読み手役を立てられなかった"
 
 Runner = Callable[[list[str], Path], "subprocess.CompletedProcess[str]"]
 
@@ -82,43 +87,12 @@ class BadReport(Stop):
     kind = "bad_report"
 
 
-def _resolve(g: git.Git, ref: str) -> Optional[str]:
-    """参照のコミットの SHA。読めなければ None、git の失敗は `Precondition`。"""
-    try:
-        return g.commit_or_none(ref)
-    except git.GitError as exc:
-        raise Precondition(f"{ref} を読めない: {exc}") from None
-
-
 def _head_sha(g: git.Git) -> str:
     """`HEAD` の SHA。読めなければ `Precondition`。"""
     try:
         return g.rev_parse("HEAD")
     except git.GitError as exc:
         raise Precondition(f"HEAD を読めない: {exc}") from None
-
-
-def start_point(g: git.Git, base: str, remote: str) -> tuple[str, str]:
-    """起点の参照の名前と SHA（設計書の「処理の流れ」の表）。
-
-    リモート追跡ブランチが読めればそれを使う。読めないときは、求めた名前のリモートが登録済みか、リモートが 1 つも
-    無いときだけ手元の参照を使う。ほかの名前のリモートだけがあるとき・どちらも読めないときは `Precondition`。
-    """
-    tracking = f"refs/remotes/{remote}/{base}"
-    sha = _resolve(g, tracking)
-    if sha is not None:
-        return tracking, sha
-    try:
-        names = g.run("remote").split()
-    except git.GitError as exc:
-        raise Precondition(f"登録済みのリモートを読めない: {exc}") from None
-    if names and remote not in names:
-        raise Precondition(f"リモート {remote} が登録されていない（登録済み: {', '.join(names)}）。{WORKTREE_REMOTE} を直す")
-    local = f"refs/heads/{base}"
-    sha = _resolve(g, local)
-    if sha is None:
-        raise Precondition(f"起点の参照 {tracking} と {local} をどちらも読めない")
-    return local, sha
 
 
 def diff_paths(g: git.Git, start: str, head: str) -> list[str]:
@@ -174,26 +148,36 @@ def inspect(cwd: Path, found: Sequence[Target]) -> Inspection:
 
 
 def requirements_of(cwd: Path, targets: Sequence[Target]) -> dict[str, list[str]]:
-    """設計書ごとの、組になる要求仕様のコピー（作業場所の通常ファイルのもの）。
+    """設計書ごとの、組になる要求仕様書（作業場所の通常ファイルのもの）。
 
-    組になるのは、設計書の名前に含まれる課題の番号すべての要求仕様である（`issue-7-8-design.md` なら課題 7 と 8）。
-    工程の `--issue` が課題 7 だけでも、課題 8 の要求仕様を落とさない。設計書でない対象と、コピーが 1 つも無い設計書は含めない。
+    組になるのは、設計書の名前に含まれる番号ごとの `issue-<番号>-requirements.md` だけである（`issue-7-8-design.md` なら
+    課題 7 と 8 の要求仕様書。`issue-7-8-requirements.md` は要求仕様書でないので組にしない）。工程の `--issue` が課題 7 だけでも、
+    課題 8 の要求仕様書を落とさない。設計書でない対象と、要求仕様書が 1 つも無い設計書は含めない。
+
+    作業場所の外を読み手役に渡さないため、`issues/` か要求仕様書がシンボリックリンクなら組にしない。
     """
+    designs = [t for t in targets if t.kind == "design"]
+    if not designs or os.path.islink(cwd / "issues"):
+        return {}
     out: dict[str, list[str]] = {}
-    for t in targets:
-        if t.kind != "design":
-            continue
-        paths = [REQUIREMENTS_FILE.format(number=n) for n in sorted(issue_docs.design_issues(t.path))]
-        found = [rel for rel in paths if _is_regular(cwd / rel)]
+    for t in designs:
+        paths = [issue_docs.requirements_path(n) for n in sorted(issue_docs.design_issues(t.path))]
+        found = [rel for rel in paths if regular_file(cwd, rel)]
         if found:
             out[t.path] = found
     return out
 
 
+def regular_file(cwd: Path, rel: str) -> bool:
+    """作業場所の `rel` が、途中のディレクトリを含めてシンボリックリンクを経由しない通常ファイルか。"""
+    linked = any(os.path.islink(cwd / p) for p in Path(rel).parents if p != Path("."))
+    return not linked and _is_regular(cwd / rel)
+
+
 def _is_regular(path: Path) -> bool:
     try:
         return stat.S_ISREG(os.lstat(path).st_mode)
-    except OSError:  # noqa: NDF401 ファイル: 無い・確かめられない要求仕様は起動指示に載せない
+    except OSError:  # noqa: NDF401 ファイル: 無い・確かめられないものは通常ファイルと扱わない
         return False
 
 
@@ -202,16 +186,16 @@ def _root() -> Path:
 
 
 def _target_line(t: Target, requirements: Mapping[str, Sequence[str]]) -> str:
-    """対象 1 件の行。設計書には、その設計書と組になる要求仕様のコピーを次の行に添える（無ければ「無し」）。"""
+    """対象 1 件の行。設計書には、その設計書と組になる要求仕様書を次の行に添える（無ければ「無し」）。"""
     line = f"- `{t.path}`（{t.kind}）"
     if t.kind != "design":
         return line
     paired = "・".join(f"`{r}`" for r in requirements[t.path]) if t.path in requirements else "無し"
-    return f"{line}\n  - 組になる要求仕様のコピー: {paired}"
+    return f"{line}\n  - 組になる要求仕様書: {paired}"
 
 
 def prompt_text(targets: Sequence[Target], requirements: Mapping[str, Sequence[str]], skill: Path) -> str:
-    """起動指示のテンプレートへ対象（設計書ごとの要求仕様のコピーを添える）と手順書のパスを差し込む。読めなければ `Precondition`。"""
+    """起動指示のテンプレートへ対象（設計書ごとの要求仕様書を添える）と手順書のパスを差し込む。読めなければ `Precondition`。"""
     path = _root() / PROMPT_TEMPLATE
     try:
         template = string.Template(path.read_text(encoding="utf-8"))
@@ -233,13 +217,16 @@ def _worker_result(done: subprocess.CompletedProcess[str]) -> dict[str, Any]:
     return got
 
 
-def run_worker(args: RunArgs, prompt: str, runner: Runner) -> tuple[dict[str, Any], Path]:
-    """起動指示を保存先へ書き、`ndf worker run` を 1 回打ち、標準出力の結果 JSON と worker の結果ファイルのパスを返す。"""
-    prompt_file = args.state_dir / f"{WORK_KIND}.prompt.md"
-    result_file = args.state_dir / f"{WORK_KIND}.result.json"
+def run_worker_at(state_dir: Path, cwd: Path, kind: str, prompt: str, runner: Runner) -> tuple[dict[str, Any], Path]:
+    """起動指示を保存先へ書き、`ndf worker run` を 1 回打ち、標準出力の結果 JSON と worker の結果ファイルのパスを返す。
+
+    保存先は `state_dir`、`ndf worker run --kind` の値は `kind`（gate も使う）。
+    """
+    prompt_file = state_dir / f"{kind}.prompt.md"
+    result_file = state_dir / f"{kind}.result.json"
     try:
-        args.state_dir.mkdir(parents=True, exist_ok=True)
-        prompt_file.write_text(prompt, encoding="utf-8")
+        state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        mvv.write_private(prompt_file, prompt)
     except OSError as exc:
         raise Precondition(f"起動指示を保存先 {prompt_file} へ書けない: {exc.strerror or exc}") from None
     argv = [
@@ -247,17 +234,17 @@ def run_worker(args: RunArgs, prompt: str, runner: Runner) -> tuple[dict[str, An
         "worker",
         "run",
         "--kind",
-        WORK_KIND,
+        kind,
         "--prompt-file",
         str(prompt_file),
         "--result-file",
         str(result_file),
         "--cwd",
-        str(args.cwd),
+        str(cwd),
         "--state-dir",
-        str(args.state_dir),
+        str(state_dir),
     ]
-    return _worker_result(runner(argv, args.cwd)), result_file
+    return _worker_result(runner(argv, cwd)), result_file
 
 
 def added_items(raw: Any, targets: Sequence[Target]) -> list[dict[str, str]]:
@@ -309,6 +296,9 @@ def _record_gap(rec: Mapping[str, Any], kind: str) -> Optional[str]:
     usable_kind = kind == "manuscript" or (kind == "plan") == (verdict == "self")
     if not usable_kind:
         return f"{kind} に {verdict} は使えない"
+    if verdict == NOT_RUN:
+        why = rec.get("reason") if _filled(rec.get("reason")) else "理由なし"
+        return f"{NOT_RUN_GAP}（{why}）"
     if verdict not in CHECKED:
         if checks:
             return f"{verdict} の checks が空でない"
@@ -408,6 +398,16 @@ def _read_report(path: Path) -> dict[str, Any]:
     return report
 
 
+def worker_report(out: Mapping[str, Any], result_file: Path) -> tuple[Optional[dict[str, Any]], dict[str, Any]]:
+    """worker の状態を確かめ、(`stopped` の結果, 結果ファイルの中身) を返す。
+
+    `ok` で終えていれば前者は None。そうでなければ結果ファイルは読まず後者は空。読めなければ `BadReport`。
+    """
+    if out.get("status") != result.OK:
+        return _worker_stopped(out), {}
+    return None, _read_report(result_file)
+
+
 def _reader_summary(
     raw: Any, targets: Sequence[Target], skipped: Sequence[str]
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[str]]:
@@ -422,6 +422,11 @@ def _reader_summary(
     return readers, found, warnings
 
 
+def not_run_detail(noun: str, names: Sequence[str]) -> str:
+    """読み手役を立てられなかったときの停止の文。`noun` は並べるものの呼び名（文書・対象）。"""
+    return f"{NOT_RUN_GAP}{noun}がある: {'・'.join(names)}。読み手役を立てられる環境に直してから打ち直す"
+
+
 def _checked(report: Mapping[str, Any], targets: Sequence[Target], skipped: Sequence[str]) -> dict[str, Any]:
     """worker の結果ファイルを確かめて `ok` か `stopped` の結果にする（確かめの順は足すべき内容が先）。"""
     try:
@@ -431,12 +436,62 @@ def _checked(report: Mapping[str, Any], targets: Sequence[Target], skipped: Sequ
     metrics = report.get("metrics")
     raw = metrics.get("readers") if isinstance(metrics, dict) else None
     gaps = reader_gaps(raw, targets)
+    not_run = [g["name"] for g in gaps if g["reason"].startswith(NOT_RUN_GAP)]
+    if not_run:
+        return result.stopped(TOOL, "precondition", not_run_detail("文書", not_run))
     if gaps:
         return result.stopped(TOOL, "incomplete", f"確かめの記録が欠けた文書が {len(gaps)} 件ある", gaps=gaps)
     readers, found, warnings = _reader_summary(raw, targets, skipped)
     paths = [t.path for t in targets]
     summary = f"{len(paths)} 件の文書を組み直した（足すべき内容 {len(added)} 件・読み手役の不合格 {len(found)} 件）"
     return result.result(TOOL, result.OK, summary, [*added, *found], {"targets": paths, "readers": readers}, warnings=warnings)
+
+
+def new_check_id() -> str:
+    """確認の id（1 回の実行ごと）。"""
+    return uuid.uuid4().hex
+
+
+def record_reads(g: git.Git, branch: str, report: Mapping[str, Any], targets: Sequence[Target], *, remote: str) -> None:
+    """読み手役が読んだ文書を読ませたものの記録へ追記し、完了の行を書く（#4446 の Task 3。受け入れ条件 1）。
+
+    文書は作業場所のブランチで引けるよう `branch` を付け、中身は `git hash-object` の blob の SHA で持つ。worker 自身が読み直した
+    文書（`self`）は書かない。書けなければ `Precondition`（完了の行が無いので、次の gate は全体を読ませる）。
+    """
+    metrics = report.get("metrics")
+    raw = metrics.get("readers") if isinstance(metrics, dict) else []
+    read = [(t.path, _records_of(raw, t.path)[0]) for t in targets]
+    read = [(path, rec) for path, rec in read if rec["verdict"] in CHECKED]
+    try:
+        repo = g.remote_repo(remote)
+        blobs = g.run("hash-object", "--", *(path for path, _ in read)).split() if read else []
+        check = new_check_id()
+        base = {"repo": repo, "check": check, "branch": branch, "gate": None, "pr": None}
+        for (path, rec), blob in zip(read, blobs, strict=True):
+            for row in _read_rows(rec):
+                reading.append_doc({"kind": "read", **base, "name": path, "hash": blob, "reader": reading.ENGINEER, **row})
+        reading.append_doc(reading.done_row(base))
+    except (git.GitError, OSError, ValueError, reading.ReadingInvalid) as exc:
+        raise Precondition(f"読ませた文書を記録できない: {exc}") from None
+
+
+def _read_rows(rec: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """確かめ 1 件の記録を、回ごとの行（回・合否・残った文の引用）にする。2 回目の不合格は `remained`。"""
+    out: list[dict[str, Any]] = []
+    for i, check in enumerate(rec["checks"], 1):
+        row: dict[str, Any] = {"round": i, "verdict": gate_decide.row_verdict(i, check["verdict"] == "pass")}
+        if row["verdict"] == reading.REMAINED:
+            row["quotes"] = [{"quote": check["reason"], "why": ""}]
+        out.append(row)
+    return out
+
+
+def checked_out(g: git.Git) -> str:
+    """作業場所のブランチの名前。読めなければ `Precondition`。"""
+    try:
+        return g.run("branch", "--show-current").strip()
+    except git.GitError as exc:
+        raise Precondition(f"作業場所のブランチを読めない: {exc}") from None
 
 
 def start_and_changes(g: git.Git, base: str, remote: str) -> tuple[str, list[str]]:
@@ -446,7 +501,10 @@ def start_and_changes(g: git.Git, base: str, remote: str) -> tuple[str, list[str
     """
     try:
         head = _head_sha(g)
-        ref, start = start_point(g, base, remote)
+        try:
+            ref, start = start_point.resolve(g, base, remote)
+        except start_point.StartPointError as exc:
+            raise Precondition(exc.detail) from None
         try:
             changed = diff_paths(g, start, head)
         except Precondition as exc:
@@ -458,8 +516,9 @@ def start_and_changes(g: git.Git, base: str, remote: str) -> tuple[str, list[str
 
 def drive(args: RunArgs, *, git_of: Callable[[Path], git.Git] = git.Git, runner: Runner = _run) -> dict[str, Any]:
     """起点 → 差分 → 選択 → 起動 → 確かめの順に進め、結果 JSON を返す。"""
+    g = git_of(args.cwd)
     try:
-        ref, changed = start_and_changes(git_of(args.cwd), args.base, args.remote)
+        ref, changed = start_and_changes(g, args.base, args.remote)
         found = sd.candidates(changed, args.issues, args.kinds)
         chosen = sd.select(found, inspect(args.cwd, found))
         log.info("組み直す文書を選んだ", extra={"start_ref": ref, "candidates": len(found), "targets": len(chosen.targets)})
@@ -467,12 +526,15 @@ def drive(args: RunArgs, *, git_of: Callable[[Path], git.Git] = git.Git, runner:
             summary = f"組み直す文書が無い（種類: {'・'.join(args.kinds)}・起点: {ref}）"
             return result.result(TOOL, result.OK, summary, [], {"targets": []}, warnings=chosen.skipped)
         prompt = prompt_text(chosen.targets, requirements_of(args.cwd, chosen.targets), _root() / SKILL)
-        out, result_file = run_worker(args, prompt, runner)
+        out, result_file = run_worker_at(args.state_dir, args.cwd, WORK_KIND, prompt, runner)
         attempts = out["metrics"].get("attempts") if isinstance(out.get("metrics"), dict) else None
         log.info("組み直す worker が終えた", extra={"worker_status": out.get("status"), "attempts": attempts})
-        if out.get("status") != result.OK:
-            return _worker_stopped(out)
-        report = _read_report(result_file)
+        stopped, report = worker_report(out, result_file)
+        if stopped is not None:
+            return stopped
+        got = _checked(report, chosen.targets, chosen.skipped)
+        if got["status"] == result.OK:
+            record_reads(g, checked_out(g), report, chosen.targets, remote=args.remote)
     except Stop as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)
-    return _checked(report, chosen.targets, chosen.skipped)
+    return got

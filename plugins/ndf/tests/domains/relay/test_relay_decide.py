@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import io
 import json
 
 import pytest
@@ -416,6 +417,33 @@ def test_4527_start_picks_the_longest_and_skips_a_limited_pin():
     assert (none.kind, none.account, none.order) == ("keep", None, ())  # 既定のログイン
 
 
+def test_5215_5_start_puts_the_unknown_names_after_every_fetched_name():
+    # 受け入れ条件 #5215 の 5: 取れなかった名前は、取れて上限でない名前より先に選ばない（中は明示 → 名前の順）
+    rows = [use("main", None, 79), use("gmail", None, 32), use("team", None, 100, limited=True)]
+    pool = Pool(["zeta", "gmail", "main", "team", "alpha"], unknown=frozenset({"zeta", "alpha"}))
+    assert choose("start", None, rows, pool, G).order == ("gmail", "main", "alpha", "zeta")
+    explicit = pool._replace(explicit=("zeta",))
+    assert choose("start", None, rows, explicit, G).order == ("gmail", "main", "zeta", "alpha")  # 明示でも取れた名前の後
+
+
+def test_5215_5_start_tries_only_the_unknown_names_when_every_fetched_name_is_limited():
+    rows = [use("team", None, 100, limited=True)]
+    pool = Pool(["team", "beta", "alpha"], unknown=frozenset({"beta", "alpha"}), explicit=("beta",))
+    assert choose("start", None, rows, pool, G).order == ("beta", "alpha")
+
+
+@pytest.mark.parametrize(
+    "explicit, order",
+    [(("work2", "work1"), ("work2", "work1")), (("gone", "work1"), ("work1",)), ((), ())],
+    ids=["explicit-in-order", "explicit-not-a-candidate", "no-explicit"],
+)
+def test_5215_6_start_tries_only_the_explicit_names_when_nothing_was_fetched(explicit, order):
+    # 受け入れ条件 #5215 の 6: どれも取れなければ、明示の名前（環境変数 → 指定の順）のうち候補にあるものだけ。無ければ既定のログイン
+    pool = Pool(["work1", "work2", "work3"], unknown=frozenset({"work1", "work2", "work3"}), explicit=explicit)
+    got = choose("start", None, [], pool, G)
+    assert got.order == order and got.kind == ("switch" if order else "keep") and got.account == (order[0] if order else None)
+
+
 def test_4404_running_keeps_inside_and_moves_only_when_it_cannot_continue():
     rows = [use("main", None, 79), use("gmail", None, 32)]
     keep = choose("running", "main", rows, Pool(["main", "gmail"]), G)
@@ -475,9 +503,9 @@ def test_choose_refuses_an_unknown_scene():
 
 def test_restart_judges_limits_before_stopping_and_excludes_the_target():
     # 上限 3 で 3 本が動いているとき、そのうち 1 本の restart は通る（#2753）
-    assert hub_decide.restart(hub_decide.Lanes(3, 3, True)).kind == "go"
+    assert hub_decide.replace(hub_decide.Lanes(3, 3, True)).kind == "go"
     # 動いていない 1 本の restart は上限に数える
-    assert hub_decide.restart(hub_decide.Lanes(3, 3, False)).kind == "refuse"
+    assert hub_decide.replace(hub_decide.Lanes(3, 3, False)).kind == "refuse"
     assert hub_decide.spawn(hub_decide.Lanes(3, 3, False)).kind == "refuse"
 
 
@@ -485,7 +513,9 @@ def test_started_needs_the_wrapper_location_a_live_process_and_registration():
     ok = hub_decide.started(hub_decide.Started(True, True, True), "t1")
     assert ok.kind == "go"
     missing = hub_decide.started(hub_decide.Started(False, False, False), "t1")
-    assert missing.kind == "refuse" and "ndf relay install" in missing.reason  # 何も出さずに失敗しない（#2583）
+    # 何も出さずに失敗しない（#2583）。端末用のランチャーでは消えたプラグインは戻らないので、プラグインの入れ直しを示す（#5214）
+    assert missing.kind == "refuse" and "claude plugin install" in missing.reason and "ndf self install" not in missing.reason
+    assert "同じ作業ディレクトリと CLAUDE_CONFIG_DIR" in missing.reason  # 端末のランチャーは両方で導入の候補を絞る
     assert hub_decide.started(hub_decide.Started(True, False, False), "t1").kind == "refuse"  # #2563
     assert hub_decide.started(hub_decide.Started(True, True, False), "t1").kind == "refuse"
 
@@ -631,3 +661,14 @@ ALL_AT_ONCE = {**OVER, **STALL, **AT_GUARD}
 )
 def test_4049_10_the_record_is_needed_only_where_the_chosen_step_depends_on_it(changes, needed):
     assert switch_decide.needs_background(state(**changes)) is needed
+
+
+@pytest.mark.parametrize("spin", [True, False], ids=["spin", "restart"])
+def test_decide_result_carries_only_the_public_fields(monkeypatch, capsys, last_result, spin):
+    # #5250: 検出に当たる前の手（spun）と読み直しの条件（busy）はラッパーの中だけの値で、ndf relay decide の結果に出さない
+    data = {"question": False, "next_block": None, "child_alive": False, "child_exit": 1, "spin": spin}
+    assert switch_decide.decide(switch_decide.SectionState(**data)).spun == ("restart" if spin else None)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(data)))
+    assert cli.main(["decide"]) == 0
+    (item,) = last_result(capsys.readouterr().out)["items"]
+    assert set(item) == {"kind", "reason", "prompt", "account"}

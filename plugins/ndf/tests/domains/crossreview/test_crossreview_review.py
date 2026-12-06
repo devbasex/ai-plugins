@@ -9,10 +9,13 @@ from pathlib import Path
 
 import pytest
 
+from ndf.adapters.github import Viewer
 from ndf.domains.crossreview import finish_decide as fin
-from ndf.domains.crossreview import journal, prior_decide, report_decide, store, threads
+from ndf.domains.crossreview import drive, journal, prior_decide, report_decide, reviewing, store, threads
 
+from ._judge import holding
 from .conftest import FakePort
+from .test_crossreview_run import Fake, _run, _state
 
 HEAD1, HEAD2 = "a" * 40, "b" * 40
 # 収束の妨げになる重さの指摘が下げられないための 1 文（#4014）
@@ -331,22 +334,29 @@ def test_open_threads_keep_only_our_replies_other_than_the_first_comment() -> No
             }
             return {"pullRequest": {"reviewThreads": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [node]}}}
 
-        def graphql(self, query, variables):
-            return {"viewer": {"login": "bot"}}
+        def viewer(self):
+            return Viewer("bot", 1)
 
     [thread] = threads.GitHubPort(Hub(), _Guard(), 7, _Refused).open_threads()
     assert thread.trusted and thread.replies == ("直した",)
 
 
+# 入り口が取る状態のロックの文脈の代わり（公開の手順だけを確かめる。ロックそのものは test_crossreview_store が確かめる）
+HELD = store.Held(7, -1, Path("pr-7.lock"))
+
+
 def _state_dir(tmp_path: Path) -> Path:
     state_dir = tmp_path / "st"
-    store.write_object(store.state_pr(state_dir, 7).path, {"pr": 7, **_data(_finding("r1-1", 1, "a.py", 3), _finding("r1-2", 1, "a.py"))})
+    store.write_object(
+        store.state_pr(state_dir, 7).path,
+        {"pr": 7, "target_repo": "o/r", **_data(_finding("r1-1", 1, "a.py", 3), _finding("r1-2", 1, "a.py"))},
+    )
     return state_dir
 
 
 def test_concurrent_reports_on_one_pr_write_each_thread_once(tmp_path: Path) -> None:
     """不変条件 I4: 同じ PR への 2 つの公開を同時に走らせても、どの指摘のスレッドも 1 回だけ作る。"""
-    from ndf.domains.crossreview import cli
+    from ndf.domains.crossreview import cli, cli_report
 
     held, count, arrived, both = threading.Lock(), threading.Lock(), [], threading.Event()
 
@@ -366,8 +376,10 @@ def test_concurrent_reports_on_one_pr_write_each_thread_once(tmp_path: Path) -> 
             return super().open_threads()
 
     state_dir, port = _state_dir(tmp_path), Racing()
-    hub = cli.Hub(lambda pr, body, previous: "https://github.com/o/r/pull/7#issuecomment-1", port.at, port.at, publishing=publishing)
-    runs = [threading.Thread(target=cli._post_report, args=(state_dir, 7, None, (), lambda: hub)) for _ in range(2)]
+    hub = cli.Hub(
+        lambda pr, body, previous: "https://github.com/o/r/pull/7#issuecomment-1", port.at, port.at, publishing=publishing, repo="o/r"
+    )
+    runs = [threading.Thread(target=cli_report._post_report, args=(HELD, state_dir, None, (), lambda: hub)) for _ in range(2)]
     for run in runs:
         run.start()
     for run in runs:
@@ -378,7 +390,7 @@ def test_concurrent_reports_on_one_pr_write_each_thread_once(tmp_path: Path) -> 
 def test_report_is_not_written_without_the_publishing_lock(tmp_path: Path) -> None:
     from filelock import Timeout
 
-    from ndf.domains.crossreview import cli
+    from ndf.domains.crossreview import cli, cli_report
 
     @contextlib.contextmanager
     def busy(pr):
@@ -386,19 +398,20 @@ def test_report_is_not_written_without_the_publishing_lock(tmp_path: Path) -> No
         yield
 
     port = FakePort()
-    hub = cli.Hub(lambda pr, body, previous: "url", port.at, port.at, publishing=busy)
-    with pytest.raises(cli.ReportFailed):
-        cli._post_report(_state_dir(tmp_path), 7, None, (), lambda: hub)
+    hub = cli.Hub(lambda pr, body, previous: "url", port.at, port.at, publishing=busy, repo="o/r")
+    with pytest.raises(cli_report.ReportFailed):
+        cli_report._post_report(HELD, _state_dir(tmp_path), None, (), lambda: hub)
     assert port.opened == []
 
 
 def test_report_writes_occurrences_of_older_findings_before_the_threads(tmp_path: Path) -> None:
     """前のバージョンの指摘（発生の値が無い）には、スレッドを作る前に値を書いて状態ファイルへ保存する。"""
-    from ndf.domains.crossreview import cli
+    from ndf.domains.crossreview import cli, cli_report
 
     state_dir = tmp_path / "st"
     path = store.state_pr(state_dir, 7).path
-    store.write_object(path, {"pr": 7, "rounds": [{"round": 1, "head": HEAD1}], "findings": [_finding("r1-1", 1, "a.py", 3)]})
+    state = {"pr": 7, "target_repo": "o/r", "rounds": [{"round": 1, "head": HEAD1}], "findings": [_finding("r1-1", 1, "a.py", 3)]}
+    store.write_object(path, state)
     seen: list = []
 
     class Peek(FakePort):
@@ -407,6 +420,73 @@ def test_report_writes_occurrences_of_older_findings_before_the_threads(tmp_path
             return super().open_review(commit, comments)
 
     port = Peek()
-    cli._post_report(state_dir, 7, None, (), lambda: cli.Hub(lambda pr, b, p: "url", port.at, port.at))
+    cli_report._post_report(HELD, state_dir, None, (), lambda: cli.Hub(lambda pr, b, p: "url", port.at, port.at, repo="o/r"))
     assert seen and seen[0] == store.read_object(path)["findings"][0]["occurrence"]
     assert seen[0] in port.batches[0][1][0].body
+
+
+# --- 未解決の指摘の確かめ直し（#4850 の受け入れ条件 19・決定 9）--------------------------------
+
+
+def _recheck(tmp_path: Path, codex: list, kiro: list) -> Fake:
+    """round 1 で挙げた指摘を修正担当が決めずに残し、round 2 の相手役の回答を `codex`・`kiro` にする偽物。"""
+    script = {"codex": [["語の定義が無い"], *codex], "kiro": [[], *kiro]}
+    return Fake(tmp_path / "st", script, decide=lambda fid: None)
+
+
+def test_issue_4850_19_a_finding_every_seat_lists_as_resolved_becomes_fixed(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    answer = {"findings": [], "resolved": ["r1-1"]}
+    fake = _recheck(tmp_path, [answer], [answer])
+    code, got = _run(capsys, monkeypatch, fake, wt)
+    assert (code, got["status"], got["outputs"]["gaps"]) == (0, "ok", [])
+    # 要約の未解決の指摘は、今のコミットに残っている数（0 件）になる
+    summary = store.read_object(fake.state_dir / drive.SUMMARY_NAME)
+    assert [f["outcome"] for f in summary["findings"]] == [fin.FIXED]
+    state = _state(fake.state_dir)
+    [row] = state["findings"]
+    assert (row["outcome"], row["reason"]) == (fin.FIXED, journal.RECHECKED)
+    assert state["rounds"][-1]["verdict"] == fin.CONVERGED
+    first, second = (n for n, agent in enumerate(fake.calls) if agent == "codex")
+    prompts = [s.argv[-1] for s in fake.launches]
+    assert '"resolved"' not in prompts[first]
+    assert "- r1-1（" in prompts[second] and "語の定義が無い" in prompts[second] and '"resolved"' in prompts[second]
+
+
+@pytest.mark.parametrize(
+    "kiro",
+    [[], {"findings": ["語の定義が無い"], "resolved": ["r1-1"]}],
+    ids=["1 席だけが挙げる", "同じラウンドで出し直される"],
+)
+def test_issue_4850_19_a_finding_stays_open_without_every_seat(wt: Path, tmp_path: Path, capsys, monkeypatch, kiro) -> None:
+    fake = _recheck(tmp_path, [{"findings": [], "resolved": ["r1-1"]}], [kiro])
+    _run(capsys, monkeypatch, fake, wt, "--max-rounds", "2")
+    [row] = _state(fake.state_dir)["findings"]
+    assert row["outcome"] == fin.UNRESOLVED
+
+
+def test_issue_4850_19_the_resolved_answers_survive_an_interrupted_judge(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """判定役の待ちで中断した打ち直しは、保存した `resolved` で指摘を閉じる。"""
+    answer = {"findings": ["保存が止まる"], "resolved": ["r1-1"]}
+    first = _recheck(tmp_path, [answer], [{"findings": [], "resolved": ["r1-1"]}])
+
+    def interrupted_later(asked: dict):
+        if len(first.judged) > 1:
+            raise KeyboardInterrupt
+        return holding(asked)
+
+    first.verdict = interrupted_later
+    with pytest.raises(KeyboardInterrupt):
+        _run(capsys, monkeypatch, first, wt, "--max-rounds", "3")
+    second = Fake(first.state_dir, {})
+    _run(capsys, monkeypatch, second, wt, "--max-rounds", "3")
+    rows = {r["id"]: r for r in _state(second.state_dir)["findings"]}
+    assert (rows["r1-1"]["outcome"], rows["r1-1"]["reason"]) == (fin.FIXED, journal.RECHECKED)
+
+
+def test_the_recheck_line_hides_credentials_quoted_in_a_finding() -> None:
+    """指摘が引用した資格情報の値は、次のラウンドの指示（別のランタイムの引数）へ渡さない。"""
+    token = "ghp_" + "Zq7x" * 9
+    row = {"id": "r1-1", "text": f"config のトークン {token} がコミットされている", "path": f"{token}.env", "line": 3}
+    line = reviewing._recheck_line(row)
+    assert line.startswith("- r1-1（") and "がコミットされている" in line
+    assert "ghp_" not in line and "Zq7x" not in line

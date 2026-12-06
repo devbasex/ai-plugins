@@ -35,13 +35,13 @@ RECORD_PREFIXES = (
 
 # 書式が 1 ファイルであることを前提にする文書。理由を値に書く。
 EXEMPT: dict[str, str] = {
-    "CHANGELOG.md": (
-        "Keep a Changelog は最新の版が先頭にあり、版の見出しを上から辿れることを前提にする。"
-        "分割すると『最新の版で何が変わったか』を探す入口が増える（#399）"
-    ),
     "docs/archive/scripts-map/inventory.md": (
         "スクリプト 618 本をファイル単位で 1 つの表に並べる一覧で、置き場をまたいで見比べることを前提にする。"
         "分けると利用先・利用元をたどるたびに文書を行き来する（利用者の指示、2026-11-11）"
+    ),
+    "plugins/ndf/docs/contracts/commands.md": (
+        "ndf check --write-spec がサブコマンドの表（cli.COMMANDS）から 1 ページに生成する規約のページで、手で分けられない。"
+        "目次（index.md）も 1 ページを指す。分けるのは生成の側の変更になる（#1959 で ndf launch-config を足して 501 行になった）"
     ),
 }
 

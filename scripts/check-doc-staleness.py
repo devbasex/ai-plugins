@@ -14,8 +14,8 @@
 周囲の固定の語で位置を決めた 6 種類を突き合わせの対象へ入れる。
 
 plugin の README（`plugins/*/README.md`・`plugins/mcp/*/README.md`）は版ごとの更新の節
-（`## v<版> へ更新するとき`）を持たない（F）。更新情報は CHANGELOG.md の版の節が正本で、README は
-現行版の説明と CHANGELOG.md を参照する固定の節だけを持つ（#1867）。配布の手順は README に触れない
+（`## v<版> へ更新するとき`）を持たない（F）。更新情報は版ごとの GitHub Release が持ち、README は
+現行版の説明と GitHub Releases を参照する固定の節だけを持つ（#1867・#4882）。配布の手順は README に触れない
 ため、人の手で戻った節は版を上げても古いまま残る。それをここで止める。
 
 **すべての版数を現行版へ揃えるわけではない。** 変更履歴・履歴の説明・意図的に前の版を指す
@@ -802,8 +802,8 @@ def check_upgrade_heading(root: Path, report: Report) -> None:
                 line = body.count("\n", 0, m.start()) + 1
                 report.add(
                     f"{path.relative_to(root).as_posix()}:{line}",
-                    f"版ごとの更新の節がある（{m.group(0).strip()}）。更新情報は CHANGELOG.md の版の節へ書き、"
-                    "README は CHANGELOG.md を参照する固定の節だけを持つ",
+                    f"版ごとの更新の節がある（{m.group(0).strip()}）。更新情報は GitHub Release が持ち、"
+                    "README は GitHub Releases を参照する固定の節だけを持つ",
                 )
 
 

@@ -4,21 +4,28 @@
 なって、溜まったリクエストを古い順に 1 本ずつ処理する（常駐のプロセスを持たない）。結果は `results/<id>.json` へ書き、
 頼んだ側が読んで消す。登録簿 `registry.json` を書くのは排他を持つリレーハブだけである。
 
-- 再起動は、止める前に上限を判定し、通ったときだけ止めてから起動する（#2753。`hub_decide.restart`）。上限は名前つきの
+- 本数は、起動の種類によらず、動いているラッパーと要求の `held`（実行中の行を持つレーンの名前。ラッパーの生死を問わない）の和集合で
+  数える（#4044 の決定 1）。`held` は、置き換えの起動では起動の許可が、通常の起動と再起動では頼む側が載せる。`held` の無い要求は
+  動いているラッパーだけを数える。`held` にある名前の通常の起動は、席を消さないよう断り、再起動へ案内する。頼む側が名前を
+  読めなかったか、読めない計画が残る要求（`held_unknown`）では、登録簿にある名前の通常の起動を同じく断る（PR 5137 の r1-1・r5-1）。
+  頼む側は通常の起動を種別 `spawn-held` で頼み、旧版のハブに `held` を読まずに処理させない（r5-2）
+- 再起動は、止める前に上限を判定し、通ったときだけ止めてから起動する（#2753。`_over_cap` が対象を除いた本数で判定する）。上限は名前つきの
   ラッパーの数だけで、1 日の起動の回数を持たない（#3864 の決定 13。暴走止めはラッパーの再起動ループの検出が持つ）
 - 本数の上限は判定のたびにマシンの設定 → 頼む側が要求に載せた値（頼む側の環境変数 → 上限の設定）の順で読む（#3989 の決定 4）。
   上限で断った結果の `items` に `{"refusal": "max-named", "running", "cap"}` の項目を載せる
-- 置き換えの起動（`spawn --replace --seat <席>`。要求の種別は `replace`）は、止める前に対象を除いた本数で判定する。本数には、
-  起動の許可が数えた実行中の行を持つレーン（要求の `held`。ラッパーの生死を問わない）との和集合で数える。続きの起動（`--seated`）は、行を始める起動が
+- 置き換えの起動（`spawn --replace --seat <席>`。要求の種別は `replace`）は、止める前に対象を除いた本数で判定する。続きの起動（`--seated`）は、行を始める起動が
   登録簿に書いた席と同じ席なら本数を判定しない。席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が同じなら初回の
   続きの起動で席を書く（#3989 の決定 3・7）
-- 置き換えの種別を知らない旧版のハブが処理すると「知らないリクエスト」で返るので、頼む側は同じ中身を新しい要求 ID で書き直し（旧版は結果を
+- 置き換えの種別（と通常の起動の種別 `spawn-held`）を知らない旧版のハブが処理すると「知らないリクエスト」で返るので、頼む側は同じ中身を新しい要求 ID で書き直し（旧版は結果を
   書いてから要求を消すので、同じパスへの書き直しはその削除に消される）、対応版のハブが
   処理するまで待つ（旧版が通常の起動として席を書かずに起動しない）
 - 一覧は登録簿の行に加え、登録簿に無く錠を持つラッパーも `registered: false` で載せる（ハブが数えるラッパーをすべて載せる）
 - 起動が「起動した」を返すのは、ラッパーの錠が取られ、tmux のセッションが残っているときだけ（#2563）
 - ラッパーの保存先（プラグインの `bin/ndf`）が無ければ、理由と打ち直しのコマンドを返す（#2583）
-- バージョンの違うラッパーが動いていれば起動しない（3341-2。`hub_decide.mixed`）
+- バージョンの違うラッパーが動いていれば起動しない（3341-2。`hub_decide.mixed`）。バージョンが未記録の今のバージョンの保存先のラッパーは
+  起動の途中のこともあるので、記録を短く待ってから判定する（`registry.for_mix`。#4575 の決定 7）
+- 登録簿に行が無いか席が空の続きの起動は、`items` に `{"refusal": "no-seat", "name"}` を載せて断る。頼む側は起動の許可を通して
+  `--seated` を外し、許可が数えた `--held` を渡して打ち直す（#4575 の決定 6）。席が空でも役か計画が要求と違う行は項目なしで断る
 - 再起動の結果に、待ちを抱えた実行の一覧（`ndf plan pending`）を載せる（docs/specifications/ndf-rebuild.md の決定 86）
 - リクエストには頼んだ側の導入（プラグインの根とバージョン）を載せ、起動・再起動はリレーハブ自身ではなくその導入の
   `bin/ndf` とバージョンで行う（#3909。更新前に起動したコマンドがリレーハブでも、新しい導入を選んだ頼みを旧版で起動しない）。
@@ -38,7 +45,8 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 
 from ndf import identity
-from ndf.contracts import facts, limits, named_cap
+from ndf.contracts import limits, named_cap
+from ndf.core import places
 from ndf.domains.relay import hub_decide, observe, registry, session_env, signals, switch_decide
 from ndf.domains.relay.tmux import Tmux
 
@@ -52,6 +60,11 @@ RETIRED_KEYS = ("starts",)
 REQUESTS_DIR = "requests-v2"
 # 置き換えの起動の要求の種別と、知らない種別への回答の頭（旧版のハブも同じ文で返す）
 REPLACE = "replace"
+# 頼む側が `held`・`held_unknown` を載せる通常の起動の要求の種別。旧版のハブはこれらを読まずに登録簿の席と起動引数を上書きするので、
+# 旧版が知らない種別にして断らせ、頼む側が対応版のハブへ送り直す（PR 5137 の r5-2）。種別 `spawn` は旧版の頼む側の要求として受ける
+HELD_SPAWN = "spawn-held"
+# 旧版のハブが断ったら送り直す種別
+RESENT_KINDS = (REPLACE, HELD_SPAWN)
 UNKNOWN_KIND = "知らないリクエスト"
 
 
@@ -99,6 +112,9 @@ class Context:
     started: Wait
     stop_wait: Wait
     hub_wait: Wait
+    # 止めたラッパーが使用率の取得の途中なら、始めた認証の保存（POST の応答と登録の排他の待ち）を終えてから終わる。
+    # `stop` はその最長（`account_files.refresh_hold`）を `stop_wait` に足して待つ（#5215）
+    save_wait: float = 0.0
     pending: Callable[[], Mapping[str, Any]] = field(default=lambda: {"runs": [], "note": ""})
     sleep: Callable[[float], None] = time.sleep
     monotonic: Callable[[], float] = time.monotonic
@@ -107,7 +123,7 @@ class Context:
 
 
 def hub_dir(state_dir: Path) -> Path:
-    return state_dir / facts.value("locations", "relay-hub", "path")
+    return state_dir / places.relpath("relay-hub")
 
 
 def submit(ctx: Context, request: Mapping[str, Any]) -> Outcome:
@@ -155,14 +171,14 @@ def _write_request(base: Path, payload: Mapping[str, Any]) -> tuple[Path, Path]:
 
 
 def _unknown_to_older_hub(request: Mapping[str, Any], data: Mapping[str, Any]) -> bool:
-    """置き換えの要求を、その種別を知らない旧版のハブが断った回答か。"""
+    """置き換えか通常の起動の要求を、その種別を知らない旧版のハブが断った回答か。"""
     kind = request.get("kind")
-    return kind == REPLACE and data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}"
+    return kind in RESENT_KINDS and data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}"
 
 
 def _carries_cap(request: Mapping[str, Any]) -> bool:
     """要求に頼む側の上限を載せるか（再起動と、席を指定しない起動）。"""
-    return request.get("kind") in ("restart", "spawn") or (request.get("kind") == REPLACE and not request.get("seated"))
+    return request.get("kind") in ("restart", "spawn", HELD_SPAWN) or (request.get("kind") == REPLACE and not request.get("seated"))
 
 
 def _requested_cap(environ: Mapping[str, str]) -> dict[str, Any]:
@@ -227,10 +243,10 @@ def handle(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     """リクエスト 1 本を処理する。起動・再起動は頼んだ側の導入で行う（`requester`）。"""
     kind = req.get("kind")
     try:
-        if kind in ("spawn", REPLACE):
+        if kind in ("spawn", HELD_SPAWN, REPLACE):
             return spawn(requester(ctx, req), req)
         if kind == "restart":
-            return restart(requester(ctx, req), str(req["name"]))
+            return restart(requester(ctx, req), req)
         if kind == "stop":
             return stop(ctx, str(req["name"]))
     except (registry.RegistryError, named_cap.NamedCapError) as exc:
@@ -273,25 +289,11 @@ def _next_name(taken: set[str]) -> str:
 def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     """新しく起動する。`replace` なら同じ名前のラッパーを、止める前に上限を判定してから置き換える（#3989 の決定 7）。"""
     entries = registry.read_registry(hub_dir(ctx.state_dir))
-    running = registry.all_running(ctx.state_dir, ctx.environ)
-    replacing, seated, seat = req.get("kind") == REPLACE, bool(req.get("seated")), req.get("seat")
-    names = {r.name for r in running}
-    name = str(req.get("name") or _next_name(names | set(entries)))
-    registry.wrapper_dir(ctx.state_dir, name)  # 名前の形を tmux を起動する前に確かめる（違えば RegistryError）
-    target = name in names or ctx.tmux.has(name)
-    # 置き換えでは対象を除いてバージョンの混在を判定する（対象だけが旧版なら置き換えで直る）
-    others = [r for r in running if r.name != name] if replacing else running
-    refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
-    if refused is not None:
-        return refused
-    if target and not replacing:
-        return Outcome(False, f"{name} は既に動いている", "refused")
-    if seated:
-        refused = _seated_ok(entries, name, str(seat), req)
-    else:
-        refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
-    if refused is not None:
-        return refused
+    replacing, seat = req.get("kind") == REPLACE, req.get("seat")
+    admitted = _spawn_admitted(ctx, req, entries, replacing)
+    if isinstance(admitted, Outcome):
+        return admitted
+    name, target = admitted
     entry: dict[str, Any] = {k: req.get(k) for k in ("cwd", "args", "role", "plan")}
     # 席を持たない起動も `seat` のキーを書く（キーの無い行は席を書く前のバージョンの行として扱う。_seated_ok）
     entry["seat"] = seat if replacing else None
@@ -307,6 +309,52 @@ def spawn(ctx: Context, req: Mapping[str, Any]) -> Outcome:
         entries[name] = {**entry, "version": ctx.version}
         registry.save_registry(hub_dir(ctx.state_dir), entries)
     return got
+
+
+def _asked_name(req: Mapping[str, Any]) -> Optional[str]:
+    """要求が名前を指定していればその名前（文字列にする）。無いか空なら None（ハブが名前を付ける）。"""
+    raw = req.get("name")
+    return None if raw is None or raw == "" else str(raw)
+
+
+def _spawn_admitted(
+    ctx: Context, req: Mapping[str, Any], entries: Mapping[str, Mapping[str, Any]], replacing: bool
+) -> Union[Outcome, tuple[str, bool]]:
+    """起動の前の判定（名前の形・バージョンの混在・同じ名前の稼働・席か本数の上限）。通れば（名前, 対象が動いているか）、断るならその結果。"""
+    asked = _asked_name(req)
+    if asked is not None:
+        registry.wrapper_dir(ctx.state_dir, asked)  # 名前の形を記録を待つ前に確かめる（違えば RegistryError）
+    skip = asked if replacing else None
+    # 混在の判定・本数の上限・対象の稼働は、記録を待った後の同じ一覧で判定する（#4575 の決定 7）
+    # 置き換えでは対象を除いてバージョンの混在を判定する（対象だけが旧版なら置き換えで直る）
+    running, mix = registry.checked_mix(ctx.state_dir, ctx.environ, ctx.version, skip, ctx.monotonic, ctx.sleep)
+    names = {r.name for r in running}
+    name = asked if asked is not None else _next_name(names | set(entries))
+    registry.wrapper_dir(ctx.state_dir, name)  # 名前の形を tmux を起動する前に確かめる（違えば RegistryError）
+    target = name in names or ctx.tmux.has(name)
+    refused = _refused(mix, "precondition")
+    if refused is not None:
+        return refused
+    if target and not replacing:
+        return Outcome(False, f"{name} は既に動いている", "refused")
+    held = _held(req)
+    # 実行中の行を持つレーンを通常の起動で起動すると、登録簿の席が消えて次の続きの起動が断られる（#4044 の決定 1）
+    if not replacing and name in held:
+        return Outcome(False, f"{name} は実行中の行を持つレーンのラッパー。`ndf relay restart {name}` で起動し直す", "refused")
+    # 頼む側が名前を読めなければ、どの登録が実行中の行を持つか分からない。登録簿にある名前は席と起動引数を置き換えない（PR 5137 の r1-1）
+    if not replacing and req.get("held_unknown") is True and name in entries:
+        # 断った後に耐久ワークフローがレーンを起動し直しうるので、restart だけを案内しない（PR 5137 の r5-6）
+        why = (
+            f"{name} は登録簿にあり、実行中の行を持つレーンか確かめられない。作業を続けるなら計画の再開の手順（`ndf lanes`）を使う。"
+            f"登録時の引数で起動し直すなら、対象を確かめて `ndf relay restart {name}`。動いている作業を打ち切るなら、先に利用者の承認を得る"
+        )
+        return Outcome(False, why, "refused")
+    if req.get("seated"):
+        refused = _seated_ok(entries, name, str(req.get("seat")), req)
+    else:
+        # 本数はどの起動の種類でも要求の held との和集合で数える（#4044 の決定 1）。通常の起動は対象が無いので held から除かない
+        refused = _over_cap(ctx, running, name if replacing else None, held)
+    return (name, target) if refused is None else refused
 
 
 def _replace_ready(ctx: Context, name: str, entry: Mapping[str, Any], target: bool) -> Optional[Outcome]:
@@ -344,14 +392,39 @@ def _seated_ok(entries: Mapping[str, Mapping[str, Any]], name: str, seat: str, r
 
     席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が要求と同じなら通し、起動の後に席を書く。更新の前から実行中の行の
     続き（回答の後の next・/goal の入れ直し・中止）を断らないためである。頼む側は実行中の行を読んでから続きの起動を打つ。
+
+    行が無いか席が空で断るときは `items` に `no-seat` の項目を載せ、頼む側に起動の許可を通した打ち直しを促す。別の席を持つ行と、
+    役か計画が違う `seat` のキーの無い行は、項目なしで断る（後者は今と同じ扱い。別の作業の行を打ち直しで置き換えさせない。#4575 の決定 6）。
+    席が空の行でも、登録の役か計画が値を持ち要求と違えば、別の作業の行として項目なしで断る（席も役も計画も無い手で起動した行だけを
+    `no-seat` にする）。項目なしの断りでは不一致の中身と確かめる先（`ndf relay ls`）を書く。`no-seat` の理由には、上限の判定を伴う打ち直しを
+    計画の起動の経路に任せることだけを書き、`--seated` を外す指示は書かない（それは頼む側が守る取り決めで、外すときは起動の許可が数えた `--held`
+    も渡す。利用者が直接外すと実行中の作業を持つレーンが数に入らず上限を超える）。
     """
     entry = entries.get(name)
-    if entry is not None and "seat" not in entry and all(entry.get(k) == req.get(k) for k in ("role", "plan")):
+    legacy = entry is not None and "seat" not in entry
+    if legacy and all(entry.get(k) == req.get(k) for k in ("role", "plan")):
         return None
-    if entry is None or entry.get("seat") != seat:
-        held = None if entry is None else entry.get("seat")
-        return Outcome(False, f"{name} の席 {seat} は登録簿に無い（登録簿の席: {held}）。--seated を外して上限の判定を受ける", "refused")
-    return None
+    if entry is not None and entry.get("seat") == seat:
+        return None
+    # 別の作業の行を持つ名前では、打ち直すと上限に空きがあればその作業のラッパーを止めて置き換えるので、不一致の中身と確かめる先だけを示す
+    check = f"`ndf relay ls` で {name} の登録（role・plan・seat）を確かめる。別の作業のレーンなら止めずに残す"
+    if legacy:
+        got = {k: entry.get(k) for k in ("role", "plan")}
+        asked = {k: req.get(k) for k in ("role", "plan")}
+        return Outcome(False, f"{name} の登録は席を書く前のバージョンのもので、役割・計画 {got} が要求 {asked} と違う。{check}", "refused")
+    held = None if entry is None else entry.get("seat")
+    if held:
+        return Outcome(False, f"{name} の登録の席は {held} で、要求の席 {seat} と違う。{check}", "refused")
+    # 席が空でも、登録の役か計画が値を持ち要求と違えば別の作業の行である。`no-seat` を返すと頼む側の打ち直しが置き換えるので、項目なしで断る
+    differs = (
+        {} if entry is None else {k: entry.get(k) for k in ("role", "plan") if entry.get(k) is not None and entry.get(k) != req.get(k)}
+    )
+    if differs:
+        asked = {k: req.get(k) for k in differs}
+        return Outcome(False, f"{name} の登録は席が空で、役割・計画 {differs} が要求 {asked} と違う。{check}", "refused")
+    items = [{"refusal": named_cap.NO_SEAT, "name": name}]
+    why = f"{name} の登録に席 {seat} が無い（登録が無いか席が空）。上限の判定を伴う続きの起動は、計画の起動の経路（`ndf lanes run`）が打ち直す"
+    return Outcome(False, why, "refused", items)
 
 
 def _preflight(ctx: Context, name: str, entry: Mapping[str, Any]) -> Optional[Outcome]:
@@ -369,23 +442,24 @@ def _workdir(ctx: Context, entry: Mapping[str, Any]) -> Path:
     return Path(str(entry.get("cwd") or ctx.state_dir))
 
 
-def restart(ctx: Context, name: str) -> Outcome:
-    """止める前に上限とバージョンを判定し、通ったときだけ止めてから起動する。"""
+def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
+    """止める前に上限とバージョンを判定し、通ったときだけ止めてから起動する。本数は要求の `held` も数える（対象は除く）。"""
+    name = str(req["name"])
     entries = registry.read_registry(hub_dir(ctx.state_dir))
     entry = entries.get(name)
     if entry is None:
         return Outcome(False, f"{name} は登録簿に無い。spawn で起動する", "invalid")
-    running = registry.all_running(ctx.state_dir, ctx.environ)
-    others = [r for r in running if r.name != name]
-    refused = _refused(hub_decide.mixed(ctx.version, others), "precondition")
+    # 混在の判定・本数の上限・対象の稼働は、記録を待った後の同じ一覧で判定する（#4575 の決定 7）
+    running, mix = registry.checked_mix(ctx.state_dir, ctx.environ, ctx.version, name, ctx.monotonic, ctx.sleep)
+    refused = _refused(mix, "precondition")
     if refused is not None:
         return refused
     target = any(r.name == name for r in running)
-    limit = _max_named(ctx)
-    lanes = hub_decide.Lanes(_own_count(running), limit, target)
-    decided = hub_decide.restart(lanes)
-    if not decided.ok:
-        return _cap_refusal(decided.reason, hub_decide.others_running(lanes), limit)
+    # 上限の集計（`_over_cap`）はバージョンの記録のあるラッパーだけを数え、差し引くのも集計に含めた対象のときだけにする。止める対象
+    # かどうか（`target`）とは分ける（バージョンが未記録の対象を 2 回引いて上限を超えて起動しない）
+    refused = _over_cap(ctx, running, name, _held(req))
+    if refused is not None:
+        return refused
     env = _checked_env(ctx, name, entry)
     if isinstance(env, Outcome):
         return env
@@ -432,11 +506,6 @@ def _refused(d: hub_decide.Decision, cause: str) -> Optional[Outcome]:
     return None if d.ok else Outcome(False, d.reason, cause)
 
 
-def _own_count(running: list[hub_decide.Running]) -> int:
-    """動いているラッパーのうち、この NDF のもの（バージョンを持つもの）の数。"""
-    return len([r for r in running if r.version is not None])
-
-
 def _with_pending(got: Outcome, pending: Mapping[str, Any]) -> Outcome:
     """再起動の結果へ、待ちを抱えた実行の件数（読めなければその理由）と一覧を足す。"""
     note = pending.get("note")
@@ -448,13 +517,14 @@ def _with_pending(got: Outcome, pending: Mapping[str, Any]) -> Outcome:
 
 
 def stop(ctx: Context, name: str) -> Outcome:
-    """tmux のセッションを止め、ラッパーの錠が空くまで待つ。"""
+    """tmux のセッションを止め、ラッパーの錠が空くまで待つ（上限は `stop_wait` と認証の保存の最長 `save_wait` の和）。"""
     lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
     if not identity.lock_held(lock) and not ctx.tmux.has(name):
         return Outcome(True, f"{name} は動いていない")
     killed = ctx.tmux.kill(name)
-    if not _wait_until(ctx, ctx.stop_wait, lambda: not identity.lock_held(lock)):
-        return Outcome(False, f"{name} が {ctx.stop_wait.seconds:g} 秒で終わらない（tmux: {killed.detail}）", "wait_timeout")
+    wait = Wait(ctx.stop_wait.seconds + ctx.save_wait, ctx.stop_wait.interval)
+    if not _wait_until(ctx, wait, lambda: not identity.lock_held(lock)):
+        return Outcome(False, f"{name} が {wait.seconds:g} 秒で終わらない（tmux: {killed.detail}）", "wait_timeout")
     return Outcome(True, f"{name} を止めた")
 
 
@@ -478,6 +548,12 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
     refused = _preflight(ctx, name, entry)
     if refused is not None:
         return refused
+    # 前の起動の状態ファイルを `wrapper.prev.json` へ移す（既にあれば上書き）。残すと、起動したばかりのラッパーが書くまで前回の
+    # バージョンが読める。消さずに移すのは、前回のセッションや終わった理由を起動に失敗した後も残すため（#4575 の決定 7、利用者の決定）
+    # 対象のロックは空いていて、ハブの排他の下なので、確かめてから移す間にほかの書き手は無い
+    directory = registry.wrapper_dir(ctx.state_dir, name)
+    if (directory / registry.STATE_FILE).exists():
+        (directory / registry.STATE_FILE).replace(directory / registry.PREV_STATE_FILE)
     ndf = identity.entrypoint(ctx.plugin_root)
     cwd = _workdir(ctx, entry)
     args = [str(a) for a in entry.get("args") or []]  # noqa: NDF501 利用者の入力: 引数が無ければ claude の既定
@@ -488,16 +564,32 @@ def _launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str,
 
 
 def _confirm(ctx: Context, name: str) -> Outcome:
-    """ラッパーが錠を取り、tmux のセッションが残るまで待つ。"""
-    lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
-    _wait_until(ctx, ctx.started, lambda: identity.lock_held(lock))
-    facts = hub_decide.Started(True, ctx.tmux.has(name), identity.lock_held(lock))
+    """ラッパーが起動を続けているか、起動せずに終わったと確定するまで待つ。
+
+    ラッパーは錠を取っただけでは判定で断って終わることがある（記録を待つ間は錠を持ったまま。#4575 の決定 7）。判定と停止要求の処理を
+    通った状態を起動の成功とし、今回のラッパーが書いた `stopped` か、状態を書いた後に錠を放したことを終わりとして、期限を待たずに
+    記録された理由を返す。毎回の確かめは `registry.start_seen` の 1 回の観測（状態ファイルを読んでから錠を見る）で判定する。
+    """
+    directory = registry.wrapper_dir(ctx.state_dir, name)
+    lock = directory / registry.LOCK_FILE
+    seen = [registry.START_UNKNOWN]
+
+    def settled() -> bool:
+        seen[0] = registry.start_seen(directory, lock)
+        return seen[0].up or seen[0].ended is not None
+
+    _wait_until(ctx, ctx.started, settled)
+    last = seen[0]
+    if last.ended is not None:
+        return Outcome(False, f"{name} のラッパーが起動せずに終わった: {last.ended}", "precondition", [{"name": name}])
+    facts = hub_decide.Started(True, ctx.tmux.has(name), last.up)
     got = hub_decide.started(facts, name)
     return Outcome(got.ok, got.reason, "" if got.ok else "precondition", [{"name": name}])
 
 
 def listing(ctx: Context, activity: bool = False) -> list[dict[str, Any]]:
-    """登録簿の各行に、動いているか・ラッパーの状態（`stalled` など。#3243）と理由を足す。
+    """登録簿の各行に、動いているか・ラッパーの状態（`stalled` など。#3243）と理由・止まりの原因（`stall`。質問の止まりは `ask`。
+    #4304）を足す。止まっているラッパーの行の `stall` は None。
 
     `activity` が真（`ndf relay ls --activity`）なら、動いている行に conductor の活動（`turn_done`・`moved`・`background`。
     #4036）も載せる。偽なら活動を読まず 3 つとも None。/proc の親の一覧はシェルの生死を確かめる行まで進んだときに 1 度だけ読み、
@@ -512,6 +604,7 @@ def listing(ctx: Context, activity: bool = False) -> list[dict[str, Any]]:
         state = registry.read_state(registry.wrapper_dir(ctx.state_dir, name))
         status = (state or {}).get("state") if name in running else "stopped"  # noqa: NDF501 ファイル: 状態が無ければ起動の途中
         row = {"name": name, "running": name in running, "state": status, "reason": (state or {}).get("reason")}  # noqa: NDF501 ファイル: 状態が無ければ理由も無い
+        row["stall"] = (state or {}).get("stall") if name in running else None  # noqa: NDF501 ファイル: 状態が無ければ止まりの原因も無い
         listed = {**row, **_current(entries[name]), "registered": True} if name in entries else {**row, "registered": False}
         session = _session(state, listed.get("cwd"))
         wrapper = registry.wrapper_dir(ctx.state_dir, name)

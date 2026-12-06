@@ -195,7 +195,7 @@ ndf-next の形のプラグインは、Skill の一覧を `manifests/skills.json
 - 判定は `command.range_diff_kinds` の `docs_only_diff` で、工程の条件と同じものを使う（I8a）
 - `docs.behavior` の既定は空である。空の並びのとき `git diff` を打たない（打つと全体が返り、すべてが振る舞いの文書に当たる）
 - 結果 JSON は範囲と件数（変えたファイル・文書・振る舞いの文書）だけを出し、ファイルの名前の一覧を出さない
-- リリース承認ゲートの承認を次へ持ち越す判定（`progress/gate/answering.py` の `git_docs_only`）は、`docs.behavior` を宣言して
+- リリース承認ゲートの承認を次へ持ち越す判定（`progress/gate/rechecking.py` の `git_docs_only`）は、`docs.behavior` を宣言して
   いないリポジトリでは文書だけと見なさず、承認を出し直す。どの文書が振る舞いを決めるかが分からないまま持ち越すと、
   Skill の本文の変更が人の承認を経ずに通るためである
 - ai-plugins は `.ndf/project.json` の `docs.behavior` に `**/skills/**/*.md`・`**/agents/*.md` を書く。今の NDF の既定と
@@ -260,7 +260,7 @@ ndf-next の形のプラグインは、Skill の一覧を `manifests/skills.json
 | --- | --- |
 | `form` | リリースの形（利用者へ届く仕組みの種類）。リリースの形の表 `contracts/domains/release-forms.json` の行を指し、表が届き方と扱い（`supported`）を持つ。扱わない形（`desktop`）では `materials`・`assemble`・`publish` が何もせずに `precondition` で止まり、表の理由を出す |
 | `version_store` | バージョンの保存先（`plugin`・`json`・`pubspec`・`tag`・`none`）。種類ごとの保存先のアダプター（`domains/release/version_store.py`）が、バージョンの単位の一覧・バージョンの読み書き・書き換えてよいパスを同じインタフェースで持つ。バージョンの単位は、保存先 `plugin` ではマーケットプレイスに登録したプラグイン 1 つ、ほかではリポジトリ全体の 1 つ |
-| `tag`・`branch`・`changelog_heading` | 名前の書式。タグ・リリースブランチ・CHANGELOG の見出しを作り、同じ書式で読み戻す。`tag` は既定を持たない（`null` はタグを作らない）。`branch` の既定は `release/v{version}`、見出しの既定は `## [{plugin} {version}] - {date}` |
+| `tag`・`branch` | 名前の書式。タグ・リリースブランチの名前を作り、同じ書式で読み戻す。`tag` は既定を持たない（`null` はタグを作らない）。`branch` の既定は `release/v{version}`。変更点は版上げの PR の本文に載り、リポジトリのファイルには書かない（[release-steps.md](../../plugins/ndf/skills/release/references/release-steps.md) の「版上げの PR の変更点」） |
 
 - 材料の収集・組み立て・タグは保存先の種類の名前で分岐せず、アダプターのインタフェースだけを呼ぶ。種類を足すときは、アダプター 1 つと `version_store.KINDS` とスキーマの行を足す
 - 範囲の起点（承認資料とリリースブランチに集める差分の古い側の端）は、リリース方式ごとに次の表のとおり決まる（`domains/release/since_decide.py` の区分）。`trunk` の `release_pr` と `release_branch` は別の方式で、どちらもバージョンの単位ごとの前のリリースを起点にする。前のリリースの起点は、前のバージョンのタグ、無ければ今のバージョンが保存先に入ったコミット、それも無ければ本番ブランチの最初のコミットである。`trunk` で本番ブランチの HEAD を起点にしないのは、ベースブランチと本番ブランチが同じなので範囲が空になるためである

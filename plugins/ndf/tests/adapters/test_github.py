@@ -15,7 +15,7 @@ import pytest
 from githubkit.exception import RateLimitExceeded, RequestFailed
 from githubkit.response import Response
 
-from ndf.adapters import git, github
+from ndf.adapters import git, github, github_merge, github_pulls
 
 from ._github_helpers import RouteServer, graphql_pull_node, hub, pull_json
 
@@ -99,22 +99,26 @@ def test_merge_proceeds_when_premerge_risk_is_checked() -> None:
 
 
 @pytest.mark.parametrize(
-    ("status", "after", "kind"),
+    ("status", "after", "kind", "behind"),
     [
-        (405, _pull(mergeable_state="dirty"), "base_conflict"),
-        (405, _pull(mergeable_state="blocked"), "not_ci"),
-        (405, _pull(mergeable_state="clean"), "unknown"),
-        (409, _pull(head=OTHER), "refused"),
+        (405, _pull(mergeable_state="dirty"), "base_conflict", False),
+        (405, _pull(mergeable_state="blocked"), "not_ci", False),
+        (405, _pull(mergeable_state="behind"), "not_ci", True),
+        (405, _pull(mergeable_state="clean"), "unknown", False),
+        (409, _pull(head=OTHER), "refused", False),
+        # 送った後に HEAD かマージ先が変わった PR の `behind` は、断りの理由と読まない
+        (409, _pull(head=OTHER, mergeable_state="behind"), "refused", False),
+        (405, {**_pull(mergeable_state="behind"), "base": {"ref": "main"}}, "not_ci", False),
     ],
 )
-def test_merge_refusal_is_classified_from_merge_state(status: int, after: dict, kind: str) -> None:
+def test_merge_refusal_is_classified_from_merge_state(status: int, after: dict, kind: str, behind: bool) -> None:
     # SF4: 拒否の理由は読み直した mergeStateStatus で決め、標準エラーの文を読まない
     server = Server({
         ("GET", f"/repos/{REPO}/pulls/7"): [httpx.Response(200, json=_pull()), httpx.Response(200, json=after)],
         ("PUT", f"/repos/{REPO}/pulls/7/merge"): [httpx.Response(status, json={"message": "no"})],
     })  # fmt: skip
     out = _hub(server).merge(7)
-    assert (out.merged, out.kind) == (False, kind)
+    assert (out.merged, out.kind, out.behind) == (False, kind, behind)
 
 
 @pytest.mark.parametrize(("in_queue", "enqueued", "jump"), [(False, 1, False), (False, 1, True), (True, 0, True)])
@@ -262,6 +266,10 @@ def test_pulls_batches_numbers_into_one_query_per_hundred() -> None:
     assert len(queries) == 2
     assert [len(_aliases(q)) for q in queries] == [100, 50]
     assert got[150] is not None and got[150].head_ref == "b150" and got[150].state == "open"
+    # ついでに読む番号は、クエリの残りに入る分だけを足し、呼び出しの回数を変えない
+    queries.clear()
+    got = hub.pulls(range(1, 100), spare=[1, 200, 201])
+    assert len(queries) == 1 and 200 in got and 201 not in got
 
 
 def test_nodes_keeps_read_numbers_when_only_not_found_errors() -> None:
@@ -317,6 +325,19 @@ def test_open_pulls_of_head_pages_until_two_same_repo_candidates() -> None:
     assert [v["after"] for v in seen] == [None, "c1", "c2"] and all(v["head"] == "design/x" for v in seen)
 
 
+def test_open_pulls_of_head_filters_the_base_on_github_and_stops_at_the_first_candidate() -> None:
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        conn = {"pageInfo": {"hasNextPage": True, "endCursor": "c1"}, "nodes": [{**_pr_node(5), "isCrossRepository": False}]}
+        return httpx.Response(200, json={"data": {"repository": {"pullRequests": conn}}})
+
+    got = _hub(handler).open_pulls_of_head("unit/a", enough=1, base="sprint/x")
+    assert [p.number for p in got] == [5] and len(sent) == 1
+    assert "baseRefName: $base" in sent[0]["query"] and sent[0]["variables"]["base"] == "sprint/x"
+
+
 def test_nodes_refuses_unknown_node() -> None:
     hub, _ = _hub_graphql(lambda q: {})
     with pytest.raises(ValueError):
@@ -333,7 +354,7 @@ def test_nodes_refuses_unknown_node() -> None:
     ],
 )
 def test_premerge_risks(body: str, risks: list[str]) -> None:
-    assert github.premerge_risks(body) == risks
+    assert github_merge.premerge_risks(body) == risks
 
 
 def test_token_prefers_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -588,15 +609,17 @@ def test_default_client_falls_back_without_waiting_for_the_rate_limit_reset() ->
     assert got[7] is not None and got[7].head_sha == HEAD
 
 
-def test_pulls_do_not_fall_back_past_the_rest_fallback_limit() -> None:
+@pytest.mark.parametrize(("numbers", "fallback"), [(range(1, 50), True), ([7], False)], ids=["past-the-limit", "issue-3702-not-allowed"])
+def test_pulls_do_not_fall_back_past_the_rest_fallback_limit(numbers, fallback: bool) -> None:
+    """上限を超える件数と、`rest_fallback=False`（#3702）は、GraphQL の利用枠の失敗を REST へ読み替えずにそのまま上げる。"""
     seen: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.path)
-        return _limited(request)
+        return _limited(request) if request.url.path == "/graphql" else httpx.Response(200, json=_pull())
 
     with pytest.raises(github.GitHubError) as err:
-        _hub(handler).pulls(range(1, 50))
+        _hub(handler).pulls(numbers, rest_fallback=fallback)
     assert err.value.quota == github.GRAPHQL and seen == ["/graphql"]
 
 
@@ -617,7 +640,7 @@ def test_visibilities_read_every_repo_in_one_query_and_unknown_is_not_public() -
 
     hub, queries = _hub_graphql(answer)
     got = hub.visibilities(["a/pub", "b/priv", "c/gone"])
-    assert got == {"a/pub": "PUBLIC", "b/priv": "PRIVATE", "c/gone": github.UNKNOWN}
+    assert got == {"a/pub": "PUBLIC", "b/priv": "PRIVATE", "c/gone": github_pulls.UNKNOWN}
     assert len(queries) == 1
 
 
@@ -636,7 +659,7 @@ def test_visibilities_read_every_repo_in_one_query_and_unknown_is_not_public() -
     ],
 )  # fmt: skip
 def test_ruleset_merge_methods(rules: list[dict], methods: list[str] | None) -> None:
-    assert github.ruleset_merge_methods(rules) == methods
+    assert github_merge.ruleset_merge_methods(rules) == methods
 
 
 @pytest.mark.parametrize(
@@ -645,12 +668,16 @@ def test_ruleset_merge_methods(rules: list[dict], methods: list[str] | None) -> 
      ("squash", ["merge"], None), (None, [], None)],
 )  # fmt: skip
 def test_pick_merge_method(declared: str | None, allowed: list[str], chosen: str | None) -> None:
-    assert github.pick_merge_method(declared, allowed) == chosen
+    assert github_merge.pick_merge_method(declared, allowed) == chosen
 
 
 def test_merge_methods_keep_their_order_and_landing_checks() -> None:
     # 現状固定: 設定が無いときに選ぶ順と、方式ごとの「基底に含まれたか」の確かめ方
-    assert list(github.MERGE_METHODS.items()) == [("squash", github.MERGED), ("merge", github.ANCESTRY), ("rebase", github.MERGED)]
+    assert list(github_merge.MERGE_METHODS.items()) == [
+        ("squash", github_merge.MERGED),
+        ("merge", github_merge.ANCESTRY),
+        ("rebase", github_merge.MERGED),
+    ]
 
 
 def _allowed(rules: object, settings: object, branch: str = "develop") -> tuple[list[str], list[str]]:
@@ -776,7 +803,7 @@ def test_merge_refuses_a_declared_method_the_branch_does_not_allow() -> None:
         ("GET", f"/repos/{REPO}/rules/branches/develop"): [httpx.Response(200, json=rules)],
     })  # fmt: skip
     out = _hub(server).merge(7, method="merge")
-    assert (out.merged, out.kind) == (False, github.METHOD_REFUSED) and "squash" in out.detail
+    assert (out.merged, out.kind) == (False, github_merge.METHOD_REFUSED) and "squash" in out.detail
     assert server.sent("PUT") == []
 
 

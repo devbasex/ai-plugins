@@ -1,0 +1,7 @@
+{
+  "summary": "止まった工程への回答（ndf progress recover）が、同じステートマシンへの別の recover と重なったときに、待たずに記録だけを読んで返す読み取りの締め切りの秒",
+  "seconds": 2,
+  "read_by": [
+    "ndf.progress.recover"
+  ]
+}

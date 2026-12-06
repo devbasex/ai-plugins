@@ -15,7 +15,7 @@ PostToolUse では、文脈の量が判断開始の値（`decide_from`）以上�
 計測のマーカー `under_relay` は判定したときだけ書く（判定しなかった行と中継の外を見分ける。#2789）。
 
 サブエージェント（入力の `agent_id`）と、メインディレクトリに `.ndf` の無い会話は判定せず、会話の記録も読まない（#3995 の 3995:15）。
-メインディレクトリは `.git` と管理ディレクトリの `commondir` だけから求め、git のコマンドを起動しない。
+メインディレクトリは `strict.main_dir_of` で git のディレクトリのファイルから求め、git のコマンドを起動しない。
 """
 
 from __future__ import annotations
@@ -29,12 +29,13 @@ from typing import Optional
 
 from ndf import identity
 from ndf.domains.hooks import tables
-from ndf.domains.hooks.context import DQUOTE_ESCAPABLE, context_tokens
+from ndf.domains.hooks.context import context_tokens
 from ndf.domains.hooks.guards.shell import background_call
-from ndf.domains.hooks.strict import _repo_root
+from ndf.domains.hooks.strict import _repo_root, main_dir_of
 from ndf.domains.relay.context_thresholds import Thresholds, thresholds
 from ndf.domains.relay.signals import keys_known, relay_dir
 from ndf.domains.hooks.verdict import Verdict, advise, deny, passing
+from ndf.values import DQUOTE_ESCAPABLE
 
 # 運用上限で通す Bash に許さない形: 変数の展開・コマンド置換（`$`・バッククォート）とプロセス置換
 _SUBSTITUTION = re.compile(r"[$`]|[<>]\(")
@@ -56,43 +57,10 @@ _BLANKS = frozenset(" \t")
 _METACHARS = frozenset(" \t\n;&|()<>")
 
 
-def _gitdir(dot: Path) -> Optional[Path]:
-    """`gitdir: <X>` のファイルが指す管理ディレクトリの実パス（`X` は `.git` を持つディレクトリから解く）。"""
-    try:
-        line = dot.read_text(encoding="utf-8").strip()
-    except OSError:  # noqa: NDF401 ファイル: .git を読めなければメインディレクトリは求められない
-        return None
-    if not line.startswith("gitdir:"):
-        return None
-    return Path(os.path.realpath(dot.parent / line[len("gitdir:") :].strip()))
-
-
-def _main_of(root: Path) -> Optional[Path]:
-    """`.git` を持つ `root` のメインディレクトリ。共通の git のディレクトリの親はメインディレクトリとみなさない。"""
-    dot = root / ".git"
-    if dot.is_dir():
-        return root
-    gitdir = _gitdir(dot)
-    if gitdir is None:
-        return None
-    try:
-        text = (gitdir / "commondir").read_text(encoding="utf-8")
-    except FileNotFoundError:  # commondir が無いのは管理ディレクトリを外に保存するメインディレクトリ（--separate-git-dir）
-        return root
-    except OSError:  # noqa: NDF401 ファイル: commondir を読めなければメインディレクトリは求められない
-        return None
-    common = Path(os.path.realpath(gitdir / text.strip()))
-    parent = common.parent
-    candidate = parent / ".git"
-    if candidate.is_dir():
-        return parent if Path(os.path.realpath(candidate)) == common else None
-    return parent if candidate.is_file() and _gitdir(candidate) == common else None
-
-
 def _main(cwd: str) -> Optional[str]:
     """`cwd` を含むリポジトリのメインディレクトリの実パス。求められないか `.ndf` のディレクトリが無ければ None。"""
     root = _repo_root(Path(os.path.realpath(cwd)))
-    main = _main_of(root) if root is not None else None
+    main = main_dir_of(root) if root is not None else None
     return str(main) if main is not None and (main / identity.FIXED_WORDS["ndf_settings_dir"]).is_dir() else None
 
 

@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 
 import httpx
 import pytest
+from githubkit import GitHub as Client
 from githubkit.exception import RateLimitExceeded, RequestFailed, SecondaryRateLimitExceeded
 from githubkit.response import Response
 from githubkit.throttling import LocalThrottler
@@ -135,7 +138,7 @@ def test_a_write_over_the_budget_is_not_sent_and_carries_the_wait(tmp_path: Path
     assert err.value.quota == github.REST and not err.value.secondary
 
 
-# _translated（GitHub.rest）
+# _as_github_error（GitHub.rest）
 
 
 def _rest_failure(response: httpx.Response) -> tuple[github.GitHubError, _Gate]:
@@ -377,3 +380,32 @@ def test_a_retry_shares_again_only_when_the_backoff_grows() -> None:
     assert gate.blocked == [FIRST_WAIT, github_limits.backoff(1)]
     error = github.GitHubError.of(github_limits.failure_of(failed, "POST /issues", False, time.time()))
     assert error.recorded
+
+
+class _Recording(LocalThrottler):
+    """順番を取った・放したことを `events` へ書く throttler。"""
+
+    def __init__(self, events: list[str]) -> None:
+        super().__init__(1)
+        self.events = events
+
+    @contextmanager
+    def acquire(self, request: httpx.Request) -> Iterator[None]:
+        self.events.append(f"turn {request.method}")
+        yield
+        self.events.append(f"done {request.method}")
+
+
+def test_a_write_sent_once_is_not_resent_and_calls_before_send_inside_its_turn() -> None:
+    """`sending_once` の書き込みは 5xx でも共通の再試行で送り直さず、`before_send` は書き込みの順番を取った後・送る前に呼ぶ（#5099 の r2-3）。"""
+    events: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        events.append(f"send {request.method}")
+        return httpx.Response(502, json={"message": "boom"})
+
+    api = Client("t", transport=httpx.MockTransport(handler), http_cache=False, throttler=_Recording(events))
+    with pytest.raises(github.GitHubError) as err:
+        github.GitHub(REPO, api).sending_once(lambda: events.append("check")).rest("PUT", "/x", {"a": 1})
+    assert err.value.status == 502
+    assert events == ["turn PUT", "check", "send PUT", "done PUT"]

@@ -35,7 +35,7 @@ NDF_SRC = Path(__file__).resolve().parents[3]
 # 名前が `NDF_` で始まる変数も同じ扱い（`account_registry.check_decl` と同じ規則）
 METERED_FIXED = frozenset(n for c in ("set", "drop", "account-set") for n in facts.ids("env", child=c))
 # API キーの子が親から受け継ぐ接続先とヘッダー（起動の前の確かめが許す接続先と比べ、当たればそのキーを候補から外す）
-KEY_KEPT = ("ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS")
+KEY_KEPT = (str(facts.row("env", "ANTHROPIC_BASE_URL")["id"]), *facts.ids("env", keeper="header"))
 
 
 def _set_values(environ: Mapping[str, str], state_dir: Path, account: Optional[str], decided: bool) -> dict[str, Optional[str]]:
@@ -114,6 +114,11 @@ def _without_auth(env: Mapping[str, str]) -> dict[str, str]:
     """`account-drop` の変数（認証の変数）を外した写し。"""
     drop = set(facts.ids("env", child="account-drop"))
     return {k: v for k, v in env.items() if k not in drop}
+
+
+def inherited_auth(env: Mapping[str, str]) -> list[str]:
+    """既定のログインの子が `env` から引き継ぐ認証・提供元・設定の選択（`account-drop`）と接続先の変数の名前（名前の順。#5215）。"""
+    return sorted(n for n in (*facts.ids("env", child="account-drop"), KEY_KEPT[0]) if n in env)
 
 
 def account_env(env: Mapping[str, str], config_dir: Path, generation: str) -> dict[str, str]:

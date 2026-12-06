@@ -18,78 +18,14 @@ import pytest
 from ndf.contracts import limits, named_cap
 from ndf.domains.relay import hub, registry, switch_decide
 from ndf.domains.relay.tmux import Done, Tmux, new_session_args
-
-VERSION = "11.0.0-dev.4"
-
-
-class FakeTmux:
-    """セッションを作ると、ラッパーの代わりに錠を持ち状態を書く（`boots` が偽なら何もしない）。"""
-
-    def __init__(self, state_dir: Path, hold, boots: bool = True):
-        self.state_dir = state_dir
-        self.hold = hold
-        self.boots = boots
-        self.sessions: dict[str, int] = {}
-        self.started: list[tuple[str, dict]] = []
-        self.commands: list[list[str]] = []
-
-    def has(self, name):
-        return name in self.sessions
-
-    def start(self, name, cwd, command, env):
-        self.started.append((name, dict(env)))
-        self.commands.append(list(command))
-        if self.boots:
-            d = registry.wrapper_dir(self.state_dir, name)
-            fd = self.hold(d / registry.LOCK_FILE)
-            registry.write_state(d, {"version": VERSION, "state": "running", "reason": "セグメント 1 を始めた"})
-            self.sessions[name] = fd
-        return Done(True, "")
-
-    def kill(self, name):
-        fd = self.sessions.pop(name, None)
-        if fd is not None:
-            os.close(fd)
-        return Done(True, "")
-
-    def close(self):
-        for name in list(self.sessions):
-            self.kill(name)
-
-
-class Clock:
-    def __init__(self):
-        self.now = 0.0
-
-    def __call__(self):
-        return self.now
-
-    def sleep(self, seconds):
-        self.now += seconds
+from relay_hub_fakes import VERSION, hub_context
 
 
 @pytest.fixture
 def ctx(tmp_path, hold_lock):
-    root = tmp_path / "plugin"
-    (root / "bin").mkdir(parents=True)
-    (root / "bin" / "ndf").write_text("#!/bin/sh\n", encoding="utf-8")
-    clock = Clock()
-    tmux = FakeTmux(tmp_path / "state", hold_lock)
-    c = hub.Context(
-        state_dir=tmp_path / "state",
-        plugin_root=root,
-        version=VERSION,
-        environ={"NDF_STATE_HOME": str(tmp_path / "old"), "GIT_ASKPASS": "/vscode", "NDF_RELAY_MAX_NAMED": "2"},
-        tmux=tmux,
-        started=hub.Wait(1.0, 0.1),
-        stop_wait=hub.Wait(1.0, 0.1),
-        hub_wait=hub.Wait(5.0, 0.1),
-        pending=lambda: {"runs": [{"id": "r1"}], "note": ""},
-        sleep=clock.sleep,
-        monotonic=clock,
-    )
+    c = hub_context(tmp_path, hold_lock)
     yield c
-    tmux.close()
+    c.tmux.close()
 
 
 def test_spawn_confirms_the_wrapper_is_up_and_registers_it(ctx):
@@ -156,10 +92,11 @@ def test_spawn_that_never_comes_up_is_not_reported_as_started(ctx):
 
 
 def test_missing_wrapper_location_says_how_to_recover(ctx):
-    # プラグインの更新でバージョンの保存先が消えたら、理由と打ち直しを返す（#2583）
+    # プラグインの更新でバージョンの保存先が消えたら、理由と打ち直しを返す（#2583）。
+    # 端末用のランチャーでは消えたプラグインは戻らないので、プラグインの入れ直しを示す（#5214）
     (ctx.plugin_root / "bin" / "ndf").unlink()
     got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
-    assert (got.ok, got.cause) == (False, "precondition") and "ndf relay install" in got.summary
+    assert (got.ok, got.cause) == (False, "precondition") and "claude plugin install" in got.summary
 
 
 def test_restart_at_the_limit_goes_through_and_lists_pending_runs(ctx):
@@ -271,6 +208,13 @@ def test_secret_values_never_reach_the_tmux_arguments():
     joined = " ".join(argv)
     assert "NDF_RELAY_NAME=t1" in joined and not any(v in joined for v in ("ghp_secret", "sk-secret", "aws"))
     assert passed == env
+
+
+def test_tmux_args_omit_values_that_may_hold_credentials():
+    env = {"ANTHROPIC_BASE_URL": "https://user:token@proxy", "AWS_PROFILE": "prod", "ANTHROPIC_MODEL": "arn:m", "NDF_RELAY_NAME": "t1"}
+    joined = " ".join(new_session_args("t1", Path("/w"), ["ndf"], env))
+    assert "NDF_RELAY_NAME=t1" in joined and "token@proxy" not in joined and "AWS_PROFILE" not in joined
+    assert "ANTHROPIC_MODEL" not in joined
 
 
 def test_tmux_runner_failures_are_reported():
@@ -502,9 +446,13 @@ def test_a_continuing_start_keeps_its_seat_even_over_the_cap(ctx):
 
 @pytest.mark.parametrize(("name", "seat"), [("t9", "lane:x:r1"), ("t1", "lane:x:r2")])
 def test_a_continuing_start_without_the_same_seat_is_refused(ctx, name, seat):
+    # 登録簿に行が無い続きの起動は `no-seat` の項目を添え（頼む側が起動の許可を通して打ち直す）、別の席を持つ行は項目なしで断る（#4575 の決定 6）
     assert hub.submit(ctx, _replace("t1")).ok
     got = hub.submit(ctx, _replace(name, seat=seat, seated=True))
     assert got.cause == "refused" and "席" in got.summary and len(ctx.tmux.started) == 1
+    assert got.items == ([] if name == "t1" else [{"refusal": named_cap.NO_SEAT, "name": name}])
+    # 理由は `--seated` を外す指示を書かない（外すのは頼む側が守る取り決め。利用者が直接外すと `--held` が渡らない）
+    assert "--seated" not in got.summary and ("ndf lanes run" in got.summary) == (name != "t1")
 
 
 def test_a_replacing_start_registers_no_starts(ctx):
@@ -541,6 +489,16 @@ def test_listing_shows_a_wrapper_outside_the_registry(ctx, hold_lock):
     assert rows["t1"]["registered"] is True and rows["t1"]["version"] == VERSION
 
 
+def test_listing_carries_the_stall_of_a_running_wrapper(ctx):
+    # 質問の止まり（stall: "ask"）を一覧の行に載せる（#4304）。止まっているラッパーの行には載せない
+    _spawned(ctx, "t1")
+    d = registry.wrapper_dir(ctx.state_dir, "t1")
+    registry.write_state(d, {**registry.read_state(d), "state": "stalled", "stall": "ask"})
+    assert [(r["state"], r["stall"]) for r in hub.listing(ctx)] == [("stalled", "ask")]
+    registry.write_state(d, {**registry.read_state(d), "state": "waiting", "stall": None})
+    assert [r["stall"] for r in hub.listing(ctx)] == [None]
+
+
 # 現状固定（I-002）: 上限の断りの項目の running は対象を除いた本数。対象が止まっていれば除かない
 def test_a_restart_refused_by_the_cap_names_the_count_without_the_running_target(ctx):
     named_cap.write(ctx.state_dir, 3)
@@ -558,6 +516,34 @@ def test_a_restart_of_a_stopped_target_counts_every_running_wrapper(ctx):
     named_cap.write(ctx.state_dir, 1)
     got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
     assert got.cause == "refused" and got.items == [{"refusal": "max-named", "running": 2, "cap": 1}]
+    named_cap.write(ctx.state_dir, 3)
+    assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
+
+
+# 現状固定（I-001）: restart の上限の断りの理由は、対象を除いた本数と上限を書き、対象を止めないことを添える
+@pytest.mark.parametrize("stopped, cap, others", [(False, 2, 2), (True, 1, 2)])
+def test_a_restart_refused_by_the_cap_says_the_others_and_keeps_the_target(ctx, stopped, cap, others):
+    named_cap.write(ctx.state_dir, 3)
+    _spawned(ctx, "t1", "t2", "t3")
+    if stopped:
+        assert hub.submit(ctx, {"kind": "stop", "name": "t1"}).ok
+    named_cap.write(ctx.state_dir, cap)
+    got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
+    assert (got.ok, got.cause) == (False, "refused")
+    assert got.summary == f"対象を除いて {others} 本が動いており、上限 {cap} 本を超える。対象は止めない"
+    assert got.items == [{"refusal": "max-named", "running": others, "cap": cap}]
+    assert ctx.tmux.has("t1") is not stopped and len(ctx.tmux.started) == 3
+
+
+# 現状固定（I-001）: バージョンが未記録の対象は数えも差し引きもしない（他の 2 本だけを数え、上限 3 なら通る）
+def test_a_restart_of_an_unrecorded_target_counts_only_the_others(ctx):
+    named_cap.write(ctx.state_dir, 3)
+    _spawned(ctx, "t1", "t2", "t3")
+    (registry.wrapper_dir(ctx.state_dir, "t1") / registry.STATE_FILE).unlink()
+    named_cap.write(ctx.state_dir, 2)
+    got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
+    assert got.summary == "対象を除いて 2 本が動いており、上限 2 本を超える。対象は止めない"
+    assert got.items == [{"refusal": "max-named", "running": 2, "cap": 2}] and ctx.tmux.has("t1")
     named_cap.write(ctx.state_dir, 3)
     assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
 
@@ -583,18 +569,27 @@ def test_a_replacing_start_counts_the_seats_the_admission_held(ctx):
 
 
 def test_a_running_row_from_before_the_seats_continues_and_gets_its_seat(ctx):
-    """席を書く前のバージョンが書いた行（seat のキーが無い）は、役と計画が同じ続きの起動を通して席を書く。役か計画が違えば断る。"""
+    """席を書く前のバージョンが書いた行（seat のキーが無い）は、役と計画が同じ続きの起動を通して席を書く。役か計画が違えば、
+    `no-seat` の項目なしで断る（頼む側に打ち直しで別の作業の行を置き換えさせない。#4575 の決定 6）。"""
     assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "lane", "plan": "p6"}).ok
     entries = registry.read_registry(hub.hub_dir(ctx.state_dir))
     assert entries["t1"]["seat"] is None
     entries["t1"].pop("seat")
     registry.save_registry(hub.hub_dir(ctx.state_dir), entries)
-    assert hub.submit(ctx, _replace("t1", seated=True, role="lane", plan="other")).cause == "refused"
+    for other in ({"role": "lane", "plan": "other"}, {"role": "other", "plan": "p6"}):
+        got = hub.submit(ctx, _replace("t1", seated=True, **other))
+        assert (got.cause, got.items) == ("refused", [])
+        # 別の作業の行では `--seated` を外す案内を出さない（外すと上限に空きがあれば別の作業を置き換える）
+        assert "--seated" not in got.summary and "ndf relay ls" in got.summary
     assert hub.submit(ctx, _replace("t1", seated=True, role="lane", plan="p6")).ok
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t1"]["seat"] == "lane:x:r1"
     # 席を持たずに今のバージョンが起動した行（seat が null）は、続きの起動に使えない
     assert hub.submit(ctx, {"kind": "spawn", "name": "t2", "role": "lane", "plan": "p6"}).ok
     assert hub.submit(ctx, _replace("t2", seated=True, role="lane", plan="p6")).cause == "refused"
+    # 断られた頼む側は、上限の判定を受ける置き換え（--seated なし）で席を書き、その後の続きの起動が通る（#4836）
+    assert hub.submit(ctx, _replace("t2", role="lane", plan="p6")).ok
+    assert registry.read_registry(hub.hub_dir(ctx.state_dir))["t2"]["seat"] == "lane:x:r1"
+    assert hub.submit(ctx, _replace("t2", seated=True, role="lane", plan="p6")).ok
 
 
 def test_a_replace_answered_by_an_older_hub_is_written_again_until_this_hub_handles_it(ctx, monkeypatch):
@@ -616,6 +611,9 @@ def test_a_replace_answered_by_an_older_hub_is_written_again_until_this_hub_hand
 
     monkeypatch.setattr(hub, "drain", older_then_real)
     assert hub.submit(ctx, _replace("t1")).ok and len(calls) == 1 and ctx.tmux.has("t1")
+    # held を載せた通常の起動も、旧版のハブが断ったら書き直して対応版のハブで処理する（PR 5137 の r5-2）
+    calls.clear()
+    assert hub.submit(ctx, {"kind": hub.HELD_SPAWN, "name": "t2", "held": []}).ok and len(calls) == 1 and ctx.tmux.has("t2")
 
 
 def test_the_late_delete_by_an_older_hub_does_not_remove_the_rewritten_request(ctx, monkeypatch):
@@ -701,3 +699,230 @@ def test_4036_a_stopped_row_carries_no_activity(ctx):
     ctx.tmux.kill("t1")
     row = hub.listing(ctx, activity=True)[0]
     assert row["running"] is False and (row["turn_done"], row["moved"], row["background"]) == (None, None, None)
+
+
+# --- #4575: 席が無い続きの起動の断りと、起動の直後のバージョンの確認 ---------------------------------------------------
+
+
+def test_4575_a_wrapper_of_another_major_blocks_spawn_and_restart(ctx):
+    """現状固定: メジャーバージョンの違うラッパーが動いていれば、起動も再起動も断る。"""
+    _spawned(ctx, "t1", "t2")
+    registry.write_state(registry.wrapper_dir(ctx.state_dir, "t2"), {"version": "10.9.0", "state": "running"})
+    named_cap.write(ctx.state_dir, 3)
+    spawn = hub.submit(ctx, {"kind": "spawn", "name": "t3"})
+    restart = hub.submit(ctx, {"kind": "restart", "name": "t1"})
+    assert spawn.cause == restart.cause == "precondition" and "t2（10.9.0）" in spawn.summary
+    assert ctx.tmux.has("t1") and len(ctx.tmux.started) == 2
+
+
+def test_4575_a_continuing_start_on_an_empty_seat_is_refused_with_no_seat(ctx):
+    """席が空の登録への続きの起動は、`no-seat` の項目を添えて断る（行が無い場合は上の別席のテストが確かめる。決定 6）。"""
+    _spawned(ctx, "t1")
+    got = hub.submit(ctx, _replace("t1", seated=True))
+    assert (got.cause, got.items) == ("refused", [{"refusal": named_cap.NO_SEAT, "name": "t1"}])
+    assert len(ctx.tmux.started) == 1
+
+
+@pytest.mark.parametrize("other", [{"role": "lane", "plan": "other"}, {"role": "other", "plan": "p6"}])
+def test_4575_an_empty_seat_of_another_work_is_refused_without_no_seat(ctx, other):
+    """席が空でも、登録の役か計画が要求と違う行は別の作業の行なので、`no-seat` の項目なしで断る（打ち直しで置き換えさせない。決定 6）。"""
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t1", "role": "lane", "plan": "p6"}).ok
+    got = hub.submit(ctx, _replace("t1", seated=True, **other))
+    assert (got.cause, got.items) == ("refused", []) and "ndf relay ls" in got.summary
+    assert ctx.tmux.has("t1") and len(ctx.tmux.started) == 1
+    got = hub.submit(ctx, _replace("t1", seated=True, role="lane", plan="p6"))
+    assert got.items == [{"refusal": named_cap.NO_SEAT, "name": "t1"}]
+
+
+def _bare(hold_lock, ctx, name):
+    """錠だけを持ち、バージョンをまだ書いていないラッパー（起動の途中）。閉じるのは呼んだ側。"""
+    return hold_lock(registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE)
+
+
+def test_4575_a_wrapper_that_records_its_version_late_does_not_block_spawn(ctx, hold_lock):
+    """起動したばかりでバージョンが未記録の同じバージョンのラッパーがいても、記録を読み直して通す（受け入れ条件 14）。"""
+    fd = _bare(hold_lock, ctx, "t2")
+    slept = []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        registry.write_state(registry.wrapper_dir(ctx.state_dir, "t2"), {"version": VERSION, "state": "running"})
+
+    ctx.sleep = sleep
+    try:
+        got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
+    finally:
+        os.close(fd)
+    assert got.ok, got.summary
+    assert slept == [limits.value(registry.VERSION_WAIT, "interval")]
+
+
+def test_4575_a_wrapper_that_never_records_its_version_is_refused_at_the_deadline(ctx, hold_lock):
+    """記録されないままなら、上限の秒まで読み直してから旧い NDF として断る（時計は偽物）。"""
+    fd = _bare(hold_lock, ctx, "t2")
+    try:
+        got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
+    finally:
+        os.close(fd)
+    assert got.cause == "precondition" and "t2（旧い NDF）" in got.summary and ctx.tmux.started == []
+    assert ctx.monotonic.now >= limits.seconds(registry.VERSION_WAIT)
+
+
+def test_4575_the_cap_counts_a_wrapper_that_recorded_its_version_while_waiting(ctx, hold_lock):
+    """記録を待つ間にバージョンを書いたラッパーは、本数の上限でも数える（待った後の一覧で上限を判定する）。"""
+    named_cap.write(ctx.state_dir, 1)
+    fd = _bare(hold_lock, ctx, "t2")
+
+    def sleep(seconds):
+        registry.write_state(registry.wrapper_dir(ctx.state_dir, "t2"), {"version": VERSION, "state": "running"})
+
+    ctx.sleep = sleep
+    try:
+        got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
+    finally:
+        os.close(fd)
+    assert got.cause == "refused" and got.items[0]["refusal"] == named_cap.REFUSAL and ctx.tmux.started == []
+
+
+def test_4575_a_recorded_wrapper_of_another_major_is_refused_without_waiting(ctx, hold_lock):
+    """記録済みの別メジャーのラッパーで断ることが決まれば、未記録のラッパーがいても待たない。"""
+    _spawned(ctx, "t2")
+    registry.write_state(registry.wrapper_dir(ctx.state_dir, "t2"), {"version": "10.9.0", "state": "running"})
+    fd = _bare(hold_lock, ctx, "t3")
+    try:
+        got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
+    finally:
+        os.close(fd)
+    assert got.cause == "precondition" and "t2（10.9.0）" in got.summary and ctx.monotonic.now == 0
+
+
+def test_4575_an_old_ndf_lock_is_refused_without_waiting(ctx, hold_lock, tmp_path):
+    """旧い NDF 10.x のロックは、バージョンが未記録のラッパーが同時にいても待たずに断る。"""
+    old = hold_lock(tmp_path / "old" / "relay" / "20261113T1" / registry.LOCK_FILE)
+    fd = _bare(hold_lock, ctx, "t3")
+    try:
+        got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
+    finally:
+        os.close(fd)
+        os.close(old)
+    assert got.cause == "precondition" and "旧い NDF" in got.summary and ctx.monotonic.now == 0
+    # 断ることが決まっているので、記録の途中の同じ保存先のラッパーは停止の対象として案内しない
+    assert "t3" not in got.summary
+
+
+def test_4575_an_old_ndf_lock_that_appears_while_waiting_is_refused(ctx, hold_lock, tmp_path):
+    """今のバージョンの記録を待つ間に動き出した 10.x のラッパーも、旧い保存先を読み直して判定に入れる。"""
+    fd = _bare(hold_lock, ctx, "t2")
+    held = []
+
+    def sleep(seconds):
+        registry.write_state(registry.wrapper_dir(ctx.state_dir, "t2"), {"version": VERSION, "state": "running"})
+        held.append(hold_lock(tmp_path / "old" / "relay" / "20261113T1" / registry.LOCK_FILE))
+
+    ctx.sleep = sleep
+    try:
+        got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
+    finally:
+        os.close(fd)
+        for h in held:
+            os.close(h)
+    assert got.cause == "precondition" and "20261113T1（旧い NDF）" in got.summary and ctx.tmux.started == []
+
+
+def test_4575_a_wrapper_still_checking_the_versions_is_not_reported_as_started(ctx):
+    """錠を取っても混在の判定を通っていない（状態が `starting` のまま）ラッパーは、起動したと返さない。"""
+    start = ctx.tmux.start
+
+    def checking(name, cwd, command, env):
+        done = start(name, cwd, command, env)
+        registry.write_state(registry.wrapper_dir(ctx.state_dir, name), {"version": VERSION, "state": registry.STARTING})
+        return done
+
+    ctx.tmux.start = checking
+    got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
+    assert not got.ok and got.cause == "precondition"
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_4575_a_wrapper_that_ended_without_starting_is_answered_without_waiting(ctx, held):
+    """今回のラッパーが `stopped` を書いた（錠を持ったまま）か、状態を書いた後に錠を放したら、期限を待たずに記録された理由を返す。"""
+    start = ctx.tmux.start
+
+    def refused(name, cwd, command, env):
+        done = start(name, cwd, command, env)
+        d = registry.wrapper_dir(ctx.state_dir, name)
+        state = "stopped" if held else registry.STARTING
+        registry.write_state(d, {"version": VERSION, "state": state, "reason": "t2（10.9.0）が動いている"})
+        if not held:
+            os.close(ctx.tmux.sessions.pop(name))
+        return done
+
+    ctx.tmux.start = refused
+    got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
+    assert (got.ok, got.cause) == (False, "precondition") and "t2（10.9.0）が動いている" in got.summary
+    assert ctx.monotonic.now == 0 and "t1" not in registry.read_registry(hub.hub_dir(ctx.state_dir))
+
+
+def test_4575_a_restart_of_an_unrecorded_target_does_not_pass_the_cap_twice(ctx):
+    """バージョンが未記録の対象は上限の集計に入らないので、差し引かない（上限 2 で他が 2 本なら断る）。"""
+    named_cap.write(ctx.state_dir, 3)
+    _spawned(ctx, "t1", "t2", "t3")
+    (registry.wrapper_dir(ctx.state_dir, "t1") / registry.STATE_FILE).unlink()
+    named_cap.write(ctx.state_dir, 2)
+    got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
+    assert got.cause == "refused" and got.items[0]["refusal"] == named_cap.REFUSAL and len(ctx.tmux.started) == 3
+
+
+def test_4575_the_replaced_target_is_neither_waited_for_nor_refused(ctx, hold_lock, tmp_path):
+    """置き換え対象は、今のバージョンの一覧でも旧版の一覧でも待つ対象と断りの対象に入れない。同じ名前の旧版のラッパーだけが動く
+    環境では置き換えを通し、対象以外の旧版が動けば待たずに断る。"""
+    _spawned(ctx, "t1")
+    (registry.wrapper_dir(ctx.state_dir, "t1") / registry.STATE_FILE).unlink()
+    assert hub.submit(ctx, _replace("t1")).ok and ctx.monotonic.now == 0
+    same = hold_lock(tmp_path / "old" / "relay" / "t1" / registry.LOCK_FILE)
+    try:
+        assert hub.submit(ctx, _replace("t1")).ok
+    finally:
+        os.close(same)
+    other = hold_lock(tmp_path / "old" / "relay" / "x" / registry.LOCK_FILE)
+    try:
+        got = hub.submit(ctx, _replace("t1"))
+    finally:
+        os.close(other)
+    assert got.cause == "precondition" and ctx.monotonic.now == 0
+
+
+def test_4575_a_restart_stops_an_unrecorded_running_target_before_launching(ctx):
+    """バージョンが未記録の対象が動いていても、restart は待たずに通し、対象を止めてから起動する（除く前の一覧で稼働を確かめる）。"""
+    _spawned(ctx, "t1")
+    (registry.wrapper_dir(ctx.state_dir, "t1") / registry.STATE_FILE).unlink()
+    got = hub.submit(ctx, {"kind": "restart", "name": "t1"})
+    assert got.ok, got.summary
+    assert len(ctx.tmux.started) == 2 and ctx.tmux.has("t1") and ctx.monotonic.now == 0
+
+
+def test_4575_the_state_file_of_the_previous_start_is_moved_before_launching(ctx):
+    """同じ名前の前の起動の状態ファイルは、tmux を起動する前に `wrapper.prev.json` へ移す（起動したばかりのラッパーを前回の
+    バージョンで読まず、前回の中身は残す。既にある `wrapper.prev.json` は上書きする）。"""
+    d = registry.wrapper_dir(ctx.state_dir, "t3")
+    registry.write_state(d, {"version": "10.9.0", "state": "stopped", "reason": "前回"})
+    (d / registry.PREV_STATE_FILE).write_text('{"version": "10.8.0"}', encoding="utf-8")
+    seen = []
+    start = ctx.tmux.start
+
+    def watched(name, cwd, command, env):
+        seen.append(registry.read_state(registry.wrapper_dir(ctx.state_dir, name)))
+        return start(name, cwd, command, env)
+
+    ctx.tmux.start = watched
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t3"}).ok
+    assert seen == [None] and registry.read_state(d)["version"] == VERSION
+    prev = json.loads((d / registry.PREV_STATE_FILE).read_text(encoding="utf-8"))
+    assert (prev["version"], prev["reason"]) == ("10.9.0", "前回")
+
+
+def test_4575_launching_without_a_previous_state_file_leaves_no_prev_file(ctx):
+    """前の起動の状態ファイルが無ければ、何も移さずに起動する。"""
+    d = registry.wrapper_dir(ctx.state_dir, "t3")
+    assert hub.submit(ctx, {"kind": "spawn", "name": "t3"}).ok
+    assert not (d / registry.PREV_STATE_FILE).exists()

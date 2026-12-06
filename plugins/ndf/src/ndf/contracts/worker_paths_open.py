@@ -328,12 +328,12 @@ def _entry_fixed(parent: int, child: Optional[os.stat_result]) -> bool:
         return False
     if sys.platform == "darwin" and acl_lets_change_darwin(parent):
         return False
-    if not _others_write(up):
+    if not others_write(up):
         return True
     return child is not None and bool(up.st_mode & stat.S_ISVTX) and child.st_uid in (0, me)
 
 
-def _others_write(st: os.stat_result) -> bool:
+def others_write(st: os.stat_result) -> bool:
     """モードが、呼んだ利用者だけの個人グループ（`_private_group`）を除くグループかほかの利用者に書き込みを許すか。"""
     return bool(st.st_mode & 0o002 or (st.st_mode & 0o020 and not _private_group(st.st_gid)))
 
@@ -393,7 +393,7 @@ def check_owned(wd: WorkDir, names: Iterable[str]) -> None:
         st = _lstat(wd, name)
         if st is not None and stat.S_ISLNK(st.st_mode):
             raise EntryUnsafe(name, "symlink")
-        if st is not None and (st.st_uid not in (0, os.geteuid()) or _others_write(st)):
+        if st is not None and (st.st_uid not in (0, os.geteuid()) or others_write(st)):
             raise EntryUnsafe(name, "foreign")
 
 
@@ -577,12 +577,24 @@ def held_dir_id(directory: Path) -> Optional[tuple[int, int]]:
     worker の中で保存先を開き直して書く手（`ndf contracts emit --out`・`ndf worker append`・`ndf worker draft`）が、開いた
     場所を `check_dir_id` で突き合わせるのに使う。worker の外か、別の場所へ書くとき・値の形が違うときは None（突き合わせない）。
     """
+    held = held_dir()
+    if held is None or held[0] != directory:
+        return None
+    return held[1]
+
+
+def held_dir() -> Optional[tuple[Path, tuple[int, int]]]:
+    """`ndf worker run` が渡した結果の保存先（`identity.WORKER_RESULT_DIR_ENV`）のパスと `(st_dev, st_ino)`。
+
+    worker の外か、値の形が違えば None。保存先の配下だけを書く手（`ndf worker write`）は、None なら書かずに止める。
+    この値は呼び出し元が変えられるので、開いた場所との一致を確かめるのに使い、`ndf worker run` が起動したプロセスだという証明には使わない。
+    """
     raw = os.environ.get(identity.WORKER_RESULT_DIR_ENV, "")
     dev, _, rest = raw.partition(":")
     ino, _, path = rest.partition(":")
-    if not (dev.isdigit() and ino.isdigit() and path) or Path(path) != directory:
+    if not (dev.isdigit() and ino.isdigit() and path and Path(path).is_absolute()):
         return None
-    return int(dev), int(ino)
+    return Path(path), (int(dev), int(ino))
 
 
 @contextlib.contextmanager
@@ -597,6 +609,29 @@ def open_subdir(wd: WorkDir, name: str, *, create: bool = False) -> Iterator[Wor
     try:
         _check_created(fd, path)
         yield WorkDir(path, fd, made)
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def open_existing_subdir(wd: WorkDir, name: str) -> Iterator[WorkDir]:
+    """`wd` の直下の既存のディレクトリ `name` を、作らず、リンクをたどらずに `wd.fd` から開き、抜けるときに閉じる。
+
+    読むだけの手が使う。`open_subdir` と違って所有者を問わない（root の持ち物の読み取り専用のチェックアウトも開く）ので、
+    ほかの利用者が差し替えられないことは呼ぶ側が `check_unshared` で確かめる。無ければ `FileNotFoundError`、リンクか
+    ディレクトリでなければ `EntryUnsafe`（`symlink`・`other`）。
+    """
+    path = wd.path / name
+    try:
+        fd = _lookup(wd.fd, name)
+    except OSError as e:
+        if e.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise EntryUnsafe(str(path), _refused_kind(wd.fd, name)) from None
+        raise
+    if fd is None:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
+    try:
+        yield WorkDir(path, fd)
     finally:
         os.close(fd)
 

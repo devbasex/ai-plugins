@@ -1,8 +1,9 @@
 {
-  "summary": "AskUserQuestion の判定で中継へのシグナルファイルを書く排他の待ちの上限。転送は中継が待ち、hook は待たない（docs/specifications/ndf-rebuild.md の決定 93）",
+  "summary": "AskUserQuestion の判定で中継へのシグナルファイルを書く排他の待ちの上限。転送は中継が待ち、hook は待たない（docs/specifications/ndf-rebuild.md の決定 93）。ndf relay denials-reset が拒否の記録を戻す排他の待ちも同じ値（#4304）",
   "seconds": 0.3,
   "read_by": [
     "ndf.domains.hooks.budget",
-    "ndf.domains.hooks.guards.ask"
+    "ndf.domains.hooks.guards.ask",
+    "ndf.domains.relay.cli"
   ]
 }

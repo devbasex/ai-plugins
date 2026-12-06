@@ -10,17 +10,20 @@ from pathlib import Path
 
 import pytest
 import sprint_fixture
+from impl_plan_shape import assert_no_local_tests, impl_routes, no_lint_ndf_settings, routes_of
 from sprint_fixture import sprint_repo as _sprint_repo
 
-from ndf import cli
+from ndf import child_command
 from ndf.adapters import github
 from ndf.contracts import result
 from ndf.core import route
+from ndf.core.route import launch_scripts
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import records as plan_records
 from ndf.core.plan import runner as plan_runner
-from ndf.progress import definition, invoke, model, stages
+from ndf.progress import definition, invoke, issue_values, model, plan_runs, stages
+from ndf.progress import skill_invoke as skills
 
 
 # 定義の読み込みは工程の文書をスキーマで確かめるため 1 回 0.3 秒ほどかかる。スナップショットは不変なのでモードごとに 1 回だけ読む
@@ -109,8 +112,8 @@ def test_stage_run_refuses_an_unknown_call_and_a_missing_name():
 
 
 def test_listen_step_is_not_invoked():
-    # 設計承認ゲート（listen）は standard の設計のステップ（light の設計はゲートを持たない。#3425）
-    s = definition.load_definition("standard").stage("設計")
+    # 設計承認ゲート（listen）は standard のドキュメントレビューのステップ（light の設計はゲートを持たない。#3425・#3702）
+    s = definition.load_definition("standard").stage("ドキュメントレビュー")
     run = invoke.stage_run(s, next(st for st in s.steps if st.kind == "gate"), {})
     assert run.kind == invoke.LISTEN
     with pytest.raises(model.Refused):
@@ -119,10 +122,10 @@ def test_listen_step_is_not_invoked():
 
 def test_read_report_takes_the_last_line_and_refuses_bad_shapes():
     good = result.result("plan", "ok", "済んだ")
-    assert invoke.read_report(f"途中の行\n{json.dumps(good)}\n") == good
-    assert invoke.read_report("") is None
-    assert invoke.read_report("JSON でない") is None
-    assert invoke.read_report(json.dumps({"status": "ok"})) is None
+    assert plan_runs.read_report(f"途中の行\n{json.dumps(good)}\n") == good
+    assert plan_runs.read_report("") is None
+    assert plan_runs.read_report("JSON でない") is None
+    assert plan_runs.read_report(json.dumps({"status": "ok"})) is None
 
 
 def test_finished_keeps_only_declared_outputs_and_warns_about_the_rest():
@@ -159,6 +162,12 @@ def _plan_template(monkeypatch, name: str = "design", params: tuple[str, ...] = 
     return t
 
 
+@pytest.fixture(autouse=True)
+def _in_a_repository(tmp_path):
+    """`runner.prepare` は作業ディレクトリのリポジトリから作業場所の保存先を求める。"""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+
+
 def _plan_file(tmp_path: Path, name: str = "design") -> Path:
     """プランの実行（runner）へ直に渡すプランのファイル。"""
     path = tmp_path / f"{name}-plan.json"
@@ -177,7 +186,7 @@ def test_plan_argv_passes_inputs_and_the_answer(tmp_path, monkeypatch):
     assert json.loads((tmp_path / "design.json").read_text()) == {"name": "design", "steps": STEPS}
     assert argv[argv.index("--state-dir") + 1] == str(tmp_path)
     assert argv[argv.index("--set") + 1] == "issues=[1, 2]"
-    assert argv[-2:] == ["--answer", "approved"]
+    assert argv[-4:] == ["--answer", "approved", "--by", invoke.PLAN_ANSWER_BY]
     assert argv[1] == "-I"
 
 
@@ -266,7 +275,7 @@ def test_template_values_missing_from_every_source_stop_as_precondition_by_name(
     # 課題を読む前に止まるので、課題の出所の差し込み（title・body_file・issue）はまだ挙げない（PR 4289 の r2-1）
     repo = _sprint_repo(tmp_path)
     sprint_fixture.without_worker(monkeypatch)
-    monkeypatch.setattr(invoke, "issue_text", lambda *a: pytest.fail("課題が 2 つなら課題から写さない"))
+    monkeypatch.setattr(issue_values, "issue_text", lambda *a: pytest.fail("課題が 2 つなら課題から写さない"))
     monkeypatch.setattr(route, "default_merge_method", lambda repo, base, remote=None, **_: "squash")
     got = invoke.invoke(_stage_run_of(name, repo, [1, 2]), repo, tmp_path / "w", runner=lambda *a: pytest.fail("打たない"))
     assert got.status == "stopped" and got.cause["kind"] == "precondition"
@@ -277,7 +286,7 @@ def test_template_values_missing_from_every_source_stop_as_precondition_by_name(
     assert named.get("worker") == invoke.FROM_DEFAULT
 
 
-def _filled_plan(tmp_path, monkeypatch, name):
+def _filled_plan(tmp_path, monkeypatch, name, *, generation=0, resets=0, stage_id=""):
     """テンプレート `name` を、課題 #3092・設定 `PROJECT`・差し替えた既定（worker と gate）で埋めたプランを組む。
 
     課題の題と本文は課題から、テストのコマンド・必須のチェック・レビューと組み直しの起動は設定から、worker の起動は
@@ -289,11 +298,11 @@ def _filled_plan(tmp_path, monkeypatch, name):
     held = route.params()
     patched = {n: replace(p, default=defaults[n]) if n in defaults else p for n, p in held.items()}
     monkeypatch.setattr(route, "params", lambda: patched)
-    monkeypatch.setattr(invoke, "issue_text", lambda location, n: (f"#{n} の題", f"#{n} の本文"))
+    monkeypatch.setattr(issue_values, "issue_text", lambda location, n, repo=None: (f"#{n} の題", f"#{n} の本文"))
     monkeypatch.setattr(route, "default_merge_method", lambda repo, base, remote=None, **_: "squash")
     work = tmp_path / "w"
     work.mkdir()
-    run = _stage_run_of(name, repo, [3092])
+    run = replace(_stage_run_of(name, repo, [3092]), stage_id=stage_id, generation=generation, resets=resets)
     argv = invoke.plan_argv(run, work, None, repo)
     plan = json.loads(Path(argv[argv.index("next") + 1]).read_text())
     return plan, json.dumps(plan, ensure_ascii=False), repo, work
@@ -306,19 +315,20 @@ def test_template_values_fill_the_worker_from_the_default_and_the_branch_from_th
     assert "ndf-worker" in text and "{{" not in text
 
 
-def test_impl_with_an_acceptance_of_several_issues_does_not_ask_for_the_issue(tmp_path, monkeypatch):
+def test_impl_with_an_acceptance_of_several_issues_takes_the_representative_issue(tmp_path, monkeypatch):
     # PR 3888 の指摘: 受け入れ条件（acceptance）を入力で渡せば、課題をまとめた単位でも issue を求めない。
     # 題と本文は代表の課題（番号の最も小さい #3）からコピーする（#3908 の決定 7）
     repo = _sprint_repo(tmp_path, PROJECT)
     sprint_fixture.with_worker(monkeypatch)
-    monkeypatch.setattr(invoke, "issue_text", lambda location, n: (f"#{n} の題", f"#{n} の本文"))
+    monkeypatch.setattr(issue_values, "issue_text", lambda location, n, repo=None: (f"#{n} の題", f"#{n} の本文"))
     monkeypatch.setattr(route, "default_merge_method", lambda repo, base, remote=None, **_: "squash")
     run = _stage_run_of("impl", repo, [4, 3])
-    run = replace(run, inputs={**run.inputs, "acceptance": ["--issue", "3", "--issue", "4"]})
+    run = replace(run, inputs={**run.inputs, "acceptance": ["--issue", "3", "--issue", "4", "--run", "5d1c9e0a44b7"]})
     work = tmp_path / "w"
     work.mkdir()
     got = invoke.template_values(route.choose("implement"), run, work, repo, project=PROJECT, local_tests=True)
-    assert "issue" not in got and got["title"] == "#3 の題"
+    # 実装の前の確かめ（guard）が読む issue は代表の課題になる（#3702）
+    assert got["issue"] == "3" and got["title"] == "#3 の題"
 
 
 def test_quality_gates_builds_for_a_sprint_with_several_issues(tmp_path, monkeypatch):
@@ -326,7 +336,7 @@ def test_quality_gates_builds_for_a_sprint_with_several_issues(tmp_path, monkeyp
     repo = _sprint_repo(tmp_path, PROJECT)
     held = route.params()
     monkeypatch.setattr(route, "params", lambda: {n: replace(p, default=["ndf-worker"]) if n == "worker" else p for n, p in held.items()})
-    monkeypatch.setattr(invoke, "issue_text", lambda *a: pytest.fail("完了判定は課題の題と本文を読まない"))
+    monkeypatch.setattr(issue_values, "issue_text", lambda *a: pytest.fail("完了判定は課題の題と本文を読まない"))
     work = tmp_path / "w"
     work.mkdir()
     argv = invoke.plan_argv(_stage_run_of("quality-gates", repo, [1, 2]), work, None, repo)
@@ -339,7 +349,7 @@ def test_quality_gates_builds_for_a_sprint_with_several_issues(tmp_path, monkeyp
 def test_template_values_fill_the_title_and_the_body_file_from_the_issue(tmp_path, monkeypatch, name):
     _, text, _, work = _filled_plan(tmp_path, monkeypatch, name)
     assert "#3092 の題" in text
-    body = work / invoke.ISSUE_BODY_FILE.format(number=3092)
+    body = work / issue_values.ISSUE_BODY_FILE.format(number=3092)
     assert body.read_text() == "#3092 の本文" and str(body) in text
 
 
@@ -383,12 +393,12 @@ def test_test_command_joins_every_test_suite_in_declared_order():
 
 def test_ci_only_ndf_settings_builds_the_impl_plan_without_local_tests(tmp_path, monkeypatch):
     # #3473: テストを CI に寄せる設定（test.ci.only）があれば、実装のプランは手元でテストを打たない。テストの suite が
-    # 設定に無くても test_command を求めず、worker の後は push へ、CI の修正の後は CI の前の push（push-fixed）へ進む
+    # 設定に無くても test_command を求めず、worker の後はマージ先のマージと push へ、CI の修正の後は CI の前の push（push-fixed）へ進む
     project = {**PROJECT, "test": {"ci": {"only": True}, "suites": [{"name": "lint", "kind": "lint", "command": "ruff check"}]}}
     repo = _sprint_repo(tmp_path, project)
     held = route.params()
     monkeypatch.setattr(route, "params", lambda: {n: replace(p, default=["ndf-worker"]) if n == "worker" else p for n, p in held.items()})
-    monkeypatch.setattr(invoke, "issue_text", lambda location, n: (f"#{n} の題", f"#{n} の本文"))
+    monkeypatch.setattr(issue_values, "issue_text", lambda location, n, repo=None: (f"#{n} の題", f"#{n} の本文"))
     work = tmp_path / "w"
     work.mkdir()
     argv = invoke.plan_argv(_stage_run_of("impl", repo, [3473]), work, None, repo)
@@ -397,17 +407,28 @@ def test_ci_only_ndf_settings_builds_the_impl_plan_without_local_tests(tmp_path,
     assert not {"test", "ci-local"} & set(ids)
     assert not any(s["run"][:3] == ["ndf", "route", "test"] for s in plan["steps"])
     by_id = {s["id"]: s for s in plan["steps"]}
-    assert ids[ids.index("work") + 1] == "acceptance" and ids[ids.index("acceptance") + 1] == "push"
-    assert by_id["fix"]["next"] == "push" and by_id["ci-fix"]["next"] == "push-fixed"
+    assert ids[ids.index("work") + 1] == "acceptance" and ids[ids.index("acceptance") + 1 :][:3] == ["base-merge", "lint", "push"]
+    assert by_id["fix"]["next"] == "base-merge" and by_id["ci-fix"]["next"] == "lint-fixed"
+
+
+@pytest.mark.parametrize("ci_only", [False, True])
+def test_stage_built_impl_plan_without_lint_suites_keeps_its_steps(tmp_path, monkeypatch, ci_only):
+    # #5007 の条件 7・8: 静的解析の suite を持たない設定では、工程から組む実装のプランのステップとルートは単発のエントリポイントと同じまま変わらず、
+    # CI テストの設定があれば手元でテストを打たない
+    monkeypatch.setitem(PROJECT, "test", no_lint_ndf_settings(ci_only))
+    plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "impl")
+    assert routes_of(plan) == impl_routes(ci_only)
+    if ci_only:
+        assert_no_local_tests(plan)
 
 
 def test_the_impl_plan_checks_the_acceptance_records_of_the_issue_after_the_worker(tmp_path, monkeypatch):
     # #1682: 実装のプランは worker の後に、課題の受け入れ条件の確認の区分を照らす（記録の無い条件が残れば止まる）
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "impl")
     ids = [s["id"] for s in plan["steps"]]
-    check = next(s for s in plan["steps"] if s["id"] == "acceptance")
+    got = next(s for s in plan["steps"] if s["id"] == "acceptance")["run"]
     assert ids[ids.index("work") + 1] == "acceptance"
-    assert check["run"] == ["ndf", "loop", "acceptance", "check", "--issue", "3092"]
+    assert got[:7] == ["ndf", "loop", "acceptance", "check", "--issue", "3092", "--run"] and got[8:] == ["--mode", "light"]
 
 
 def test_review_without_a_ndf_settings_runs_cross_review_with_the_pr_made_before_the_step(tmp_path, monkeypatch):
@@ -421,7 +442,7 @@ def test_review_without_a_ndf_settings_runs_cross_review_with_the_pr_made_before
     head = review["run"][:4]
     assert head[:2] == ["sh", "-c"] and head[3] == "sprint/s1"
     rest = review["run"][4:]
-    assert rest[1:4] == ["cross-review", "run", "--state-dir"] and rest[rest.index("--purpose") + 1] == "design"
+    assert rest[1:3] == ["cross-review", "run"] and "--state-dir" not in rest and rest[rest.index("--purpose") + 1] == "design"
     assert rest[rest.index("--base") + 1] == "develop" and "--pr" not in rest and rest[-2] == "--findings"
 
 
@@ -441,7 +462,7 @@ def test_impl_review_starts_from_the_remote_base_like_the_single_route(tmp_path,
     monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "impl")
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"][8:] == route.review_launch("impl", "sprint/s1", "origin/develop")
+    assert review["run"][5:] == launch_scripts.review_launch("impl", "sprint/s1", "origin/develop")
 
 
 # 打つ時点にブランチの PR の番号を読み、--pr に足して打つシェルの文
@@ -456,8 +477,50 @@ def test_review_without_a_ndf_settings_is_the_fixed_launch_of_cross_review(tmp_p
     review = next(s for s in plan["steps"] if s["id"] == "review")
     assert review["run"] == [
         "sh", "-c", REVIEW_WITH_PR, "sprint/s1",
-        "ndf", "cross-review", "run", "--state-dir", "{state_dir}/cross-review", "--base", "develop", "--purpose", "code",
+        "ndf", "cross-review", "run", "--base", "develop", "--purpose", "code",
     ]  # fmt: skip
+
+
+def _round_pool_of(review):
+    """レビューの起動の並びから `--round-pool` の値を取る（無ければ None）。"""
+    return next((review[i + 1] for i, a in enumerate(review) if a == "--round-pool"), None)
+
+
+@pytest.mark.parametrize("name", ["cross-review", "impl"])
+def test_review_gets_the_round_pool_that_carries_the_resets_of_the_reader_back(tmp_path, monkeypatch, name):
+    # #5042 の決定 2・4: 読み手役の戻し回数が区分の名前に入ってレビューまで届き、--gate-rejections は渡さない
+    held = PROJECT["workflow"]
+    monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
+    plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, name, generation=1, resets=2, stage_id="stage-x")
+    review = next(s for s in plan["steps"] if s["id"] == "review")["run"]
+    assert _round_pool_of(review) == "stage-x.g1.r2"
+    assert "--gate-rejections" not in review
+
+
+@pytest.mark.parametrize(
+    ("review", "by_default", "added"),
+    [
+        (["my-review"], False, False),
+        (["ndf", "cross-review", "run", "--round-pool", "mine"], False, False),  # 設定の起動は、並びが同じ形でも触らない
+        (["ndf", "cross-review", "run"], True, True),
+    ],
+)
+def test_round_pool_is_added_only_to_the_default_launch(review, by_default, added):
+    # #5042 の決定 4: 起動の並びの形でなく、既定の起動を組んだかで決める
+    run_ = invoke.StageRun("plan", "impl", {}, (), "", "s", stage_id="document-review", generation=2, resets=1)
+    expected = {"review": [*review, "--round-pool", "document-review.g2.r1"]} if added else {}
+    assert plan_runs.pool_values(run_, {"review": review}, by_default=by_default) == expected
+
+
+def test_the_round_pool_name_changes_with_each_reentry_of_the_stage():
+    # 世代（変更要求・開き直し）と戻し回数（読み手役の戻し）の全組み合わせで名前が変わり、同じ入りなら同じ名前になる。リポジトリは作らない
+    names = {
+        plan_runs.pool_name(invoke.StageRun("plan", "impl", {}, (), "", "s", stage_id="d", generation=g, resets=r))
+        for g in (0, 1)
+        for r in (0, 1)
+    }
+    assert names == {"d.g0.r0", "d.g0.r1", "d.g1.r0", "d.g1.r1"}
+    assert plan_runs.pool_name(invoke.StageRun("plan", "impl", {}, (), "", "s")) == ""
 
 
 def _code_review_plan(tmp_path, monkeypatch, repo: Path, context: dict) -> dict:
@@ -476,7 +539,8 @@ def test_current_code_review_stage_without_gathered_reviews_from_the_base_branch
     repo = _sprint_repo(tmp_path)
     plan = _code_review_plan(tmp_path, monkeypatch, repo, {"issues": [1], "worktree": str(repo), "branch": "sprint/s1", "mode": "standard"})
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"] == route.review_launch("cross-review", "sprint/s1", "develop")
+    pool = f"{_stage('コードレビュー', 'standard').id}.g0.r0"
+    assert review["run"] == [*launch_scripts.review_launch("cross-review", "sprint/s1", "develop"), "--round-pool", pool]
 
 
 def _gathered_repo(tmp_path: Path, project: dict | None = None) -> tuple[Path, str]:
@@ -506,7 +570,8 @@ def test_code_review_with_gathered_reviews_from_the_gathered_commit(tmp_path, mo
     repo, gathered = _gathered_repo(tmp_path)
     plan = _code_review_plan(tmp_path, monkeypatch, repo, _seam_context(repo, gathered))
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"] == route.review_launch("cross-review", "sprint/s1", gathered)
+    pool = f"{_stage('コードレビュー', 'standard').id}.g0.r0"
+    assert review["run"] == [*launch_scripts.review_launch("cross-review", "sprint/s1", gathered), "--round-pool", pool]
 
 
 def test_code_review_with_gathered_appends_the_base_to_the_launch_of_the_ndf_settings(tmp_path, monkeypatch):
@@ -563,7 +628,7 @@ def test_an_issue_by_an_untrusted_author_is_not_written_and_stops_as_preconditio
     # 題と本文は欠けとして、信用しない出所を挙げて止まり、本文のファイルは書かない
     repo = _sprint_repo(tmp_path, PROJECT)
     sprint_fixture.with_worker(monkeypatch)  # 課題に依存しない差し込みがそろわないと課題を読まない
-    monkeypatch.setattr(invoke, "issue_text", lambda location, n: None)
+    monkeypatch.setattr(issue_values, "issue_text", lambda location, n, repo=None: None)
     monkeypatch.setattr(route, "default_merge_method", lambda repo, base, remote=None, **_: "squash")
     work = tmp_path / "w"
     work.mkdir()
@@ -571,17 +636,17 @@ def test_an_issue_by_an_untrusted_author_is_not_written_and_stops_as_preconditio
     assert got.status == "stopped" and got.cause["kind"] == "precondition"
     named = {i["key"]: i["source"] for i in got.report["items"]}
     assert named["title"] == invoke.FROM_UNTRUSTED_ISSUE and named["body_file"] == invoke.FROM_UNTRUSTED_ISSUE
-    assert not (work / invoke.ISSUE_BODY_FILE.format(number=3092)).exists()
+    assert not (work / issue_values.ISSUE_BODY_FILE.format(number=3092)).exists()
 
 
 def test_a_sprint_of_several_issues_takes_the_values_from_the_smallest_numbered_issue(tmp_path, monkeypatch):
     # #3908 の決定 7: 課題が 2 件以上なら、番号の最も小さい課題を代表にして title・body_file・issue をコピーする
     repo = _sprint_repo(tmp_path, PROJECT)
-    monkeypatch.setattr(invoke, "issue_text", lambda location, n: (f"#{n} の題", f"#{n} の本文"))
+    monkeypatch.setattr(issue_values, "issue_text", lambda location, n, repo=None: (f"#{n} の題", f"#{n} の本文"))
     work = tmp_path / "w"
     work.mkdir()
-    got = invoke._issue_values(_stage_run_of("impl", repo, [4211, 3908]), work, repo)
-    body = work / invoke.ISSUE_BODY_FILE.format(number=3908)
+    got = issue_values.issue_values(_stage_run_of("impl", repo, [4211, 3908]).inputs, work, repo)
+    body = work / issue_values.ISSUE_BODY_FILE.format(number=3908)
     assert got == {"title": "#3908 の題", "body_file": str(body), "issue": "3908"}
     # 残りの課題（#4211）の閉鎖参照は足さない。設計の PR にも同じ本文が渡り、課題を閉じるのはスプリントの PR の
     # 本文と「スプリントを閉じる」である（`/ndf:pr`。#3908 の r2-2・r2-3）
@@ -593,9 +658,9 @@ def test_the_sprint_pr_refers_to_every_bundled_issue(tmp_path):
     run = invoke.StageRun(invoke.PLAN, "pr", {"issues": [4211, 3908]}, (), "none", "pr")
     pr = route.templates()["pr"]
     assert invoke._fill_refs(pr, {}, run) == {"refs": ["3908", "4211"]}
-    # 渡した値は上書きせず、`refs` を持たないテンプレートと課題の無い入力には足さない
+    # 渡した値は上書きせず、`refs` を持たないテンプレートと課題の無い入力には足さない。実装のプランは本文を要求仕様書から作る課題として受ける（#4735）
     assert invoke._fill_refs(pr, {"refs": ["1"]}, run) == {}
-    assert invoke._fill_refs(route.templates()["impl"], {}, run) == {}
+    assert [invoke._fill_refs(route.templates()[n], {}, run) for n in ("merged", "impl")] == [{}, {"refs": ["3908", "4211"]}]
     assert invoke._fill_refs(pr, {}, replace(run, inputs={})) == {}
 
 
@@ -605,16 +670,16 @@ def test_the_issue_is_read_once_and_later_calls_use_the_copy_in_the_work_dir(tmp
     repo = _sprint_repo(tmp_path, PROJECT)
     reads = []
 
-    def read(location, n):
+    def read(location, n, repo=None):
         reads.append(n)
         return (f"#{n} の題（{len(reads)} 回目）", f"#{n} の本文（{len(reads)} 回目）")
 
-    monkeypatch.setattr(invoke, "issue_text", read)
+    monkeypatch.setattr(issue_values, "issue_text", read)
     work = tmp_path / "w"
     work.mkdir()
     run = _stage_run_of("impl", repo, [3092])
-    first = invoke._issue_values(run, work, repo)
-    again = invoke._issue_values(run, work, repo)
+    first = issue_values.issue_values(run.inputs, work, repo)
+    again = issue_values.issue_values(run.inputs, work, repo)
     assert reads == [3092] and first == again and first["title"] == "#3092 の題（1 回目）"
     assert Path(first["body_file"]).read_text() == "#3092 の本文（1 回目）"
 
@@ -635,17 +700,17 @@ def test_a_failure_to_read_the_issue_stops_with_its_reason_not_as_missing_values
     repo = _sprint_repo(tmp_path, PROJECT)
     sprint_fixture.with_worker(monkeypatch)  # 課題に依存しない差し込みがそろわないと課題を読まない
 
-    def fail(location, n):
+    def fail(location, n, repo=None):
         raise error
 
-    monkeypatch.setattr(invoke, "issue_text", fail)
+    monkeypatch.setattr(issue_values, "issue_text", fail)
     monkeypatch.setattr(route, "default_merge_method", lambda repo, base, remote=None, **_: "squash")
     work = tmp_path / "w"
     work.mkdir()
     got = invoke.invoke(_stage_run_of("impl", repo, [3092]), repo, work, runner=lambda *a: pytest.fail("打たない"))
     assert got.status == "stopped" and got.cause["kind"] == kind
     assert str(error) in got.cause["detail"]
-    assert not (work / invoke.ISSUE_BODY_FILE.format(number=3092)).exists()
+    assert not (work / issue_values.ISSUE_BODY_FILE.format(number=3092)).exists()
 
 
 def test_the_issue_text_is_withheld_unless_the_author_is_trusted(monkeypatch):
@@ -665,9 +730,9 @@ def test_the_issue_text_is_withheld_unless_the_author_is_trusted(monkeypatch):
     monkeypatch.setattr(invoke.github, "GitHub", Hub)
     monkeypatch.setattr(invoke.github, "client", lambda: None)
     monkeypatch.setattr(invoke.git.Git, "remote_repo", lambda self: "o/r")
-    assert invoke.issue_text(Path("."), 1) is None
+    assert issue_values.issue_text(Path("."), 1) is None
     authored = github.Authored("owner", "OWNER", "本文")
-    assert invoke.issue_text(Path("."), 1) == ("題", "本文")
+    assert issue_values.issue_text(Path("."), 1) == ("題", "本文")
 
 
 def test_every_template_value_has_one_source():
@@ -792,7 +857,7 @@ def test_release_result_takes_the_version_from_the_outputs_of_the_plan_result(tm
     # PR 3464 の指摘: プランの結果はバージョンを outputs に集め、metrics には回とステップの数だけを載せる
     work = tmp_path / "w"
     inv = plan_runner.prepare(tmp_path / "root", _plan_file(tmp_path, "release"), None, str(work), tmp_path)
-    plan_records._add_outputs(work, {"product_version": "11.0.0"})
+    plan_records._add_outputs(work, "b", "ok", {"product_version": "11.0.0"})
     out = plan_runner.final_result(inv, {"status": result.OK, "kind": None, "detail": "", "last": "b", "count": 2}, "SUCCESS")
     step = next(s for s in _stage("デプロイ").steps if s.id == "release")
     assert "product_version" not in out["metrics"]
@@ -849,9 +914,9 @@ def test_plan_is_run_with_the_package_on_the_import_path_and_the_notes(tmp_path,
     got = invoke.invoke(run, tmp_path, tmp_path / "w", runner=runner)
     assert got.outputs == {"worktree": "/w", "branch": "sprint/s"}
     # #4029: src は子の argv（sys.path）で渡し、PYTHONPATH には入れない（プランのステップへ渡らない）
-    assert seen["argv"][: len(cli.ndf_command())] == cli.ndf_command()
+    assert seen["argv"][: len(child_command.ndf_command())] == child_command.ndf_command()
     assert seen["env"].get("PYTHONPATH") == os.environ.get("PYTHONPATH")
-    assert seen["env"][invoke.NOTES_ENV] == "直す所"
+    assert seen["env"][plan_runs.NOTES_ENV] == "直す所"
     assert (tmp_path / "w").is_dir()
 
 
@@ -885,7 +950,7 @@ def test_script_argv_runs_a_subcommand_of_this_plugin_with_the_same_python():
 
 def test_skill_prompt_names_the_skill_and_carries_the_notes():
     run = invoke.StageRun("skill", "design", {"issues": [5]}, (), "none", "s", {"skill": "design"}, notes="ここを直す")
-    prompt = invoke.skill_prompt(run)
+    prompt = skills.skill_prompt(run)
     assert prompt.startswith("/") and ":design" in prompt.splitlines()[0]
     assert '"issues": [5]' in prompt and prompt.endswith("ここを直す")
 
@@ -897,103 +962,15 @@ def test_skill_prompt_names_the_skill_and_carries_the_notes():
 def test_skill_failures_map_to_causes(failure, kind):
     from ndf.adapters import claude
 
-    assert invoke._skill_cause(claude.Failure(failure) if failure else None) == kind
+    assert skills._skill_cause(claude.Failure(failure) if failure else None) == kind
 
 
-# --- 現状固定: _call_skill（I-025。`invoke` の call_claude で差し替えた `claude -p` の呼び出しと、回答から結果への写し） ---------------------
+def test_unit_review_command_gets_the_round_pool_only_when_it_is_the_default():
+    # #5042: 単位の経路も、既定の起動だけに区分の名前を足し、設定（workflow.launch.review）の起動は触らない
+    from ndf.progress import units_invoke
 
-
-def _skill_run() -> invoke.StageRun:
-    return invoke.StageRun("skill", "design", {"issues": [5]}, ("pr",), "none", "s", {"skill": "design"})
-
-
-def _reply(**kw):
-    from ndf.adapters import claude
-
-    return claude.ClaudeReply(**{"ok": True, "answer": None, "raw": "", "cost": 0.0, **kw})
-
-
-@pytest.fixture
-def calls():
-    """`claude.call_claude` を差し替え、受けた引数を残す。回答は `calls.reply` に置く。"""
-    # 差し替えは `invoke` の `call_claude` へ偽物を渡して行う。回答は `box["reply"]` に置く
-    seen: list[dict] = []
-    box = {"reply": _reply()}
-
-    def fake(argv, prompt, timeout, cwd=None):
-        seen.append({"argv": list(argv), "prompt": prompt, "timeout": timeout, "cwd": cwd})
-        return box["reply"]
-
-    return box, seen, fake
-
-
-def test_skill_calls_claude_call_claude_by_default():
-    import inspect
-
-    from ndf.adapters import claude
-
-    assert inspect.signature(invoke.invoke).parameters["call_claude"].default is claude.call_claude
-
-
-def test_skill_is_called_with_full_permission_the_result_schema_and_the_implement_limit(tmp_path, calls, monkeypatch):
-    from ndf import contracts
-    from ndf.adapters import claude
-    from ndf.contracts import limits
-
-    # 導入済みの一覧を読めた（外す登録が無い）起動に固定する。読めないときの知らせは次のテストが見る
-    monkeypatch.setattr(claude, "list_plugins", lambda **k: [])
-    box, seen, fake = calls
-    run = _skill_run()
-    box["reply"] = _reply(answer=result.result("skill", "ok", "済んだ", outputs={"pr": 3}))
-    got = invoke.invoke(run, tmp_path, tmp_path / "w", call_claude=fake)
-    schema = contracts.load_json(contracts.schema_path("result"))
-    want = claude.claude_args(claude.ClaudeCall(system=invoke.SKILL_SYSTEM, permission=claude.Permission.FULL, json_schema=schema))
-    assert seen == [{"argv": want, "prompt": invoke.skill_prompt(run), "timeout": limits.seconds(invoke.SKILL_LIMIT), "cwd": tmp_path}]
-    assert got.status == "ok" and got.outputs == {"pr": 3} and got.warnings == ()
-    # Skill の作業はプランの保存先を作らない
-    assert not (tmp_path / "w").exists()
-
-
-def test_skill_carries_the_notice_of_an_unreadable_plugin_list_into_its_warnings(tmp_path, calls, monkeypatch):
-    """導入済みの一覧を読めずに旧い NDF を外さずに起動したことを、工程の結果の warnings に残す（I10a）。"""
-    from ndf.adapters import claude
-
-    unreadable = claude.PluginArgs(["--plugin-dir", "p"], claude.LIST_UNREADABLE)
-    monkeypatch.setattr(claude, "plugin_args", lambda root, cwd=None: unreadable)
-    box, _, fake = calls
-    box["reply"] = _reply(answer=result.result("skill", "ok", "済んだ", outputs={"pr": 3}))
-    assert invoke.invoke(_skill_run(), tmp_path, tmp_path, call_claude=fake).warnings == (claude.LIST_UNREADABLE,)
-    box["reply"] = _reply(ok=False, error="落ちた")
-    assert invoke.invoke(_skill_run(), tmp_path, tmp_path, call_claude=fake).warnings == (claude.LIST_UNREADABLE,)
-
-
-@pytest.mark.parametrize(
-    ("failure", "kind"),
-    [(None, "transient"), ("usage_limit", "usage_limit"), ("timeout", "interrupted"), ("no_slot", "precondition")],
-)
-def test_skill_that_cannot_answer_stops_with_the_cause_of_the_failure(tmp_path, calls, failure, kind):
-    from ndf.adapters import claude
-
-    box, _, fake = calls
-    box["reply"] = _reply(ok=False, error="落ちた", failure=claude.Failure(failure) if failure else None)
-    got = invoke.invoke(_skill_run(), tmp_path, tmp_path, call_claude=fake)
-    assert got.status == "stopped" and got.outputs == {}
-    assert got.report["tool"] == "skill"
-    assert got.cause == {"kind": kind, "detail": "Skill design を回せない: 落ちた"}
-
-
-@pytest.mark.parametrize("answer", [None, "文字列", [1], {"status": "ok"}])
-def test_skill_answer_that_is_not_a_result_is_bad_report(tmp_path, calls, answer):
-    box, _, fake = calls
-    box["reply"] = _reply(answer=answer)
-    got = invoke.invoke(_skill_run(), tmp_path, tmp_path, call_claude=fake)
-    assert got.status == "stopped" and got.cause["kind"] == "bad_report" and got.outputs == {}
-    assert got.cause["detail"] == "作業 skill design が結果 JSON を返さない: 回答が結果 JSON の形に合わない"
-
-
-def test_skill_answer_keeps_only_declared_outputs(tmp_path, calls):
-    box, _, fake = calls
-    box["reply"] = _reply(answer=result.result("skill", "ok", "済んだ", outputs={"pr": 3, "branch": "b"}))
-    got = invoke.invoke(_skill_run(), tmp_path, tmp_path, call_claude=fake)
-    # outputs のキーは文脈の閉じた語彙なので、設定に無いキーは語彙の中の別のキーで確かめる
-    assert got.outputs == {"pr": 3} and got.warnings and "branch" in got.warnings[0]
+    run_ = invoke.StageRun("plan", "impl", {}, (), "", "s", stage_id="implement", generation=1, resets=0)
+    default = units_invoke._review_command({}, "origin/develop", run_)
+    assert default[-2:] == ("--round-pool", "implement.g1.r0")
+    held = {"workflow": {"launch": {"review": ["ndf", "cross-review", "run"]}}}
+    assert units_invoke._review_command(held, "origin/develop", run_) == ("ndf", "cross-review", "run")

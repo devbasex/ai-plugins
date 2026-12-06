@@ -9,9 +9,11 @@
 用意の後に、git の状態が変わっていないこと（依存物は git が無視するパスに置く）と、ハードリンクで複製したファイルが
 その場で書き換えられていないこと（メインディレクトリの同じファイルも変わる）を確かめる。
 
-用意したマーカーは `<worktree の git ディレクトリ>/ndf-deps` に、今の HEAD と設定の中身の要約を書く。`if_unprepared` では
+用意したマーカーは worktree の `.ndf/tmp/ndf-deps`（保存先の表の行 `ndf-tmp`）に、今の HEAD と設定の中身の要約を書く。
+マーカーとそのフォルダがリンクなら、たどって読み書きせずに `DepsError` にする。`if_unprepared` では
 マーカーが今のものと同じなら何もしない。マーカーが別の HEAD・設定のもの（前に用意した worktree）なら、既にある複製の複製先は
-そのまま使い、無い複製先の複製と `run` だけをやり直す。
+そのまま使い、無い複製先の複製と `run` だけをやり直す。前の位置（`<worktree の git ディレクトリ>/ndf-deps`）の
+マーカーだけがある worktree も前に用意したものとして同じに扱う（前のマーカーは有るかを見るだけで、書かず移さない）。
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters.git import Git
+from ndf.core import places
 from ndf.domains.worktree import container, ndf_settings, repo
 
 # 設定のセクションと、その中の手順の名前（行う順）
@@ -35,7 +38,7 @@ LINK_STEP = "copy_from_main"
 COPY_STEPS = (LINK_STEP, "copy_as_real")
 RUN_STEP = "run"
 STEPS = (*COPY_STEPS, RUN_STEP)
-# マーカーのファイルの名前（worktree の git ディレクトリの下）
+# マーカーのファイルの名前（保存先の表の行 `ndf-tmp` の下）
 MARK = "ndf-deps"
 # 失敗の後に返す出力の末尾の行数
 TAIL_LINES = 20
@@ -91,7 +94,28 @@ def mark_key(worktree: Git, main_dir: Path) -> str:
 
 
 def mark_file(worktree: Git) -> Path:
-    return Path(worktree.run("rev-parse", "--absolute-git-dir").strip()) / MARK
+    """マーカーのファイル（フォルダを用意する）。求められないか、保存先の途中がリンクなら `DepsError`。
+
+    保存先は worktree の中で、ブランチの中身がリンクを置ける。たどると worktree の外のファイルを書き換えうる。
+    """
+    cwd = worktree.workdir()
+    try:
+        folder = places.resolve("ndf-tmp", cwd)
+        _refuse_links(folder.parent, folder, folder / MARK)
+        return places.prepare("ndf-tmp", cwd) / MARK
+    except places.PlaceError as exc:
+        raise DepsError(f"マーカーの保存先を用意できない: {exc}") from exc
+
+
+def _has_old_mark(worktree: Git) -> bool:
+    """前の位置（worktree の git ディレクトリ）のマーカーがあるか。あれば複製先は前の用意が作ったものである。"""
+    return (places.git_dir(worktree.workdir()) / MARK).is_file()
+
+
+def _refuse_links(*paths: Path) -> None:
+    for path in paths:
+        if path.is_symlink():
+            raise DepsError(f"マーカーの保存先がシンボリックリンクなので書かない: {path}")
 
 
 def _same_tree(src: Path, dest: Path) -> bool:
@@ -271,14 +295,14 @@ def prepare(worktree: Path, if_unprepared: bool = False, shell: Optional[contain
     out = Prepared(steps=sum(len(v) for v in steps.values()))
     if out.steps == 0:
         return out
-    redo = if_unprepared and previous is not None
+    redo = if_unprepared and (previous is not None or _has_old_mark(wt))
     marker.unlink(missing_ok=True)
     before, since = wt.run("status", "--porcelain"), time.time()
     _do_steps(main_dir, worktree, steps, redo, out, shell if shell is not None else container.Shell())
     if not out.failed:
         _verify(wt, worktree, steps, before, since, out)
-    if not out.failed:
-        marker.write_text(key + "\n", encoding="utf-8")
+    if not out.failed:  # `run` がフォルダを消すかリンクに替えうるので、書く直前に用意し直す
+        mark_file(wt).write_text(key + "\n", encoding="utf-8")
     out.seconds = round(time.monotonic() - started, 1)
     return out
 

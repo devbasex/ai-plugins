@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
+import re
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import strategy_fixture
 
 from ndf.contracts import worker_kinds
 from ndf.core import route
+from ndf.core.route import launch_scripts
 from ndf.core.plan import model
 
 from ._flow import git
@@ -47,7 +50,7 @@ def test_run_is_one_entrypoint_for_immediate_fix(tmp_path, monkeypatch):
     assert route.main(["run", *_fix_args(out, tmp_path)]) == 0
     assert called == [["next", str(out)]]
     ids = [s["id"] for s in json.loads(out.read_text())["steps"]]
-    assert ids == ["test", "push", "pr", "conflict-check", "ci", "merge"]
+    assert ids == ["test", "push", "pr", "conflict-check", "ci", "merge", "approve-merge", "reject-merge"]
 
 
 def _impl_args(out: Path, repo: Path, *extra: str) -> list[str]:
@@ -66,12 +69,25 @@ def _step(out: Path, step_id: str) -> dict:
 def test_render_implement_checks_the_acceptance_of_the_issue(tmp_path):
     """現状固定（#3879 Task 4）: 今の supervisor の呼び方（acceptance を渡さない）では、課題の受け入れ条件をすべて照らす。"""
     out = tmp_path / "impl.json"
-    assert route.main(["render", *_impl_args(out, tmp_path)]) == 0
-    assert _step(out, "acceptance")["run"] == ["ndf", "loop", "acceptance", "check", "--issue", "1"]
+    assert route.main(["render", *_impl_args(out, tmp_path, "--set", f"run={RUN}", "--set", "mode=standard")]) == 0
+    assert _step(out, "acceptance")["run"] == ["ndf", "loop", "acceptance", "check", "--issue", "1", "--run", RUN, "--mode", "standard"]
+
+
+def test_render_implement_without_a_run_issues_a_random_run(tmp_path):
+    """#4735 の決定 10: ステートマシンを使わずに組むプランは、組むたびに無作為な実行を指す値を発行してプランに持つ。"""
+    found = []
+    for name in ("a.json", "b.json"):
+        out = tmp_path / name
+        assert route.main(["render", *_impl_args(out, tmp_path)]) == 0
+        argv = _step(out, "acceptance")["run"]
+        assert argv[4:7] == ["--issue", "1", "--run"] and re.fullmatch(r"[0-9a-f]{12}", argv[7]) and len(argv) == 8
+        found.append(argv[7])
+    assert found[0] != found[1]
 
 
 # 設計書の決定 1 のコマンドの acceptance（課題 1 の条件 1・2 だけを照らす）
-_UNIT_ACCEPTANCE = ["--issue", "1", "--criteria", "1:1", "--criteria", "1:2"]
+RUN = "5d1c9e0a44b7"
+_UNIT_ACCEPTANCE = ["--issue", "1", "--criteria", "1:1", "--criteria", "1:2", "--criteria-digest", "1:3f9a0c1b7d2e", "--run", RUN]
 
 
 def test_render_implement_with_the_command_of_decision_1(tmp_path):
@@ -79,14 +95,14 @@ def test_render_implement_with_the_command_of_decision_1(tmp_path):
     out = tmp_path / "impl.json"
     extra = [x for v in _UNIT_ACCEPTANCE for x in ("--add", f"acceptance={v}")]
     assert route.main(["render", *_impl_args(out, tmp_path, *extra)]) == 0
-    assert _step(out, "review")["run"][8:] == route.review_launch("impl", "u1", "origin/sprint/x")
+    assert _step(out, "review")["run"][5:] == launch_scripts.review_launch("impl", "u1", "origin/sprint/x")
     assert _step(out, "acceptance")["run"] == ["ndf", "loop", "acceptance", "check", *_UNIT_ACCEPTANCE]
 
 
 def test_render_implement_takes_an_acceptance_of_several_issues_without_an_issue(tmp_path):
     """PR 3888 の指摘: acceptance を渡せば issue は要らない（単独の課題を持たない、課題を束ねた単位も組める）。"""
     out = tmp_path / "impl.json"
-    acceptance = ["--issue", "3", "--issue", "4"]
+    acceptance = ["--issue", "3", "--issue", "4", "--run", RUN]
     args = _impl_args(out, tmp_path)
     at = args.index("issue=1")
     del args[at - 1 : at + 1]
@@ -112,7 +128,7 @@ def test_render_implement_with_the_default_worker_holds_the_values_for_answer_wo
 
 def test_plan_values_go_to_the_state_dir_chosen_at_run_time(tmp_path):
     """PR 4319 の指摘 r2-2: プランが持つ worker の入力は、実行の選んだ保存先（--state-dir で上書きした先）の values.json になる。"""
-    raw = {"name": "impl", worker_kinds.PLAN_KEY: worker_kinds.plan_values("impl", {"branch": "u1"}, False)}
+    raw = {"name": "impl", worker_kinds.PLAN_KEY: worker_kinds.plan_values("impl", {"branch": "u1"}, False, False)}
     assert worker_kinds.hand_plan_values(tmp_path / "elsewhere", raw)
     held = worker_kinds.read_values(tmp_path / "elsewhere")
     assert held is not None and held["plan"] == "impl" and held["values"] == {"branch": "u1"} and held["local_tests"] is False
@@ -199,10 +215,12 @@ def test_render_does_not_write_through_an_existing_symlink(tmp_path):
     assert not out.is_symlink() and _mode(out) == 0o600
 
 
-def test_needed_asks_for_the_issue_only_to_build_the_default_acceptance():
+def test_the_implement_issue_is_filled_from_the_acceptance_for_the_guard():
+    """課題を束ねた単位は `issue` を渡さなくても組める。実装の前の確かめ（guard）が読む `issue` は acceptance の最小の番号にする。"""
     t = route.choose("implement")
     assert "issue" in route.needed(t)
-    assert "issue" not in route.needed(t, given={"acceptance": ["--issue", "3", "--issue", "4"]})
+    assert route.launch_values(t, {"acceptance": ["--issue", "4", "--issue", "3"]})["issue"] == "3"
+    assert "issue" not in route.launch_values(t, {"issue": "9", "acceptance": ["--issue", "3"]})
 
 
 def test_render_implement_refuses_an_acceptance_without_an_issue(tmp_path, capsys, last_result):
@@ -226,23 +244,34 @@ def test_launch_values_fill_the_review_from_the_remote_base_for_impl():
     """#3879 構成要素 4: 実装のテンプレートのレビューの起点は <リモート>/<base>。リモートが無ければ既定のリモート。"""
     given = {"branch": "u1", "base": "sprint/x", "remote": "upstream", "issue": "1"}
     got = route.launch_values(_launch_template("impl"), given)
-    assert got["review"] == route.review_launch("impl", "u1", "upstream/sprint/x")
-    assert got["acceptance"] == ["--issue", "1"]
+    assert got["review"] == launch_scripts.review_launch("impl", "u1", "upstream/sprint/x")
+    assert got["acceptance"][:3] == ["--issue", "1", "--run"]
+    assert route.launch_values(_launch_template("impl"), {**given, "run": RUN, "mode": "light"})["acceptance"] == [
+        "--issue", "1", "--run", RUN, "--mode", "light",
+    ]  # fmt: skip
     without = {k: v for k, v in given.items() if k != "remote"}
-    assert route.launch_values(_launch_template("impl"), without)["review"] == route.review_launch("impl", "u1", "origin/sprint/x")
+    assert route.launch_values(_launch_template("impl"), without)["review"] == launch_scripts.review_launch("impl", "u1", "origin/sprint/x")
 
 
 def test_launch_values_keep_the_base_for_other_templates_and_skip_given_values():
     """実装でないテンプレートの起点は base のまま。値を渡した差し込みは補わない。"""
     given = {"branch": "d1", "base": "develop", "remote": "origin", "issue": "1"}
-    assert route.launch_values(_launch_template("design"), given)["review"] == route.review_launch("design", "d1", "develop")
+    assert route.launch_values(_launch_template("design"), given)["review"] == launch_scripts.review_launch("design", "d1", "develop")
     assert route.launch_values(_launch_template("design"), {**given, "review": ["r"], "acceptance": ["--issue", "2"]}) == {}
     assert route.launch_values(_launch_template("design"), {"base": "develop"}) == {}
 
 
 @pytest.mark.parametrize(
     "acceptance",
-    [["--criteria", "1:2"], ["--issue"], ["--issue", "1", "--criteria"], ["--issue", "--criteria", "1:1"]],
+    [
+        ["--criteria", "1:2", "--run", RUN],
+        ["--issue", "1"],
+        ["--issue", "--run", RUN],
+        ["--issue", "1", "--criteria", "--run", RUN],
+        ["--issue", "--criteria", "1:1", "--run", RUN],
+        ["--issue", "1", "--run"],
+        ["--issue", "1", "--run", RUN, "--criteria-digest"],
+    ],
 )
 def test_check_acceptance_refuses_a_list_without_an_issue_or_a_value(acceptance):
     with pytest.raises(route.RouteError, match="acceptance"):
@@ -250,8 +279,8 @@ def test_check_acceptance_refuses_a_list_without_an_issue_or_a_value(acceptance)
 
 
 def test_check_acceptance_passes_a_list_with_an_issue_and_the_values():
-    route.check_acceptance({"acceptance": ["--issue", "1", "--criteria", "1:1", "--criteria", "1:2"]})
-    route.check_acceptance({"acceptance": ["--issue", "3", "--issue", "4"]})
+    route.check_acceptance({"acceptance": _UNIT_ACCEPTANCE})
+    route.check_acceptance({"acceptance": ["--issue", "3", "--issue", "4", "--run", RUN, "--mode", "standard"]})
     route.check_acceptance({})
 
 
@@ -265,7 +294,7 @@ def test_render_fills_the_default_review_on_the_single_route(tmp_path):
     ]  # fmt: skip
     assert route.main(["render", *args]) == 0
     review = _step(out, "review")["run"]
-    assert review[: len(route.review_launch("design", "d1", "develop"))] == route.review_launch("design", "d1", "develop")
+    assert review[: len(launch_scripts.review_launch("design", "d1", "develop"))] == launch_scripts.review_launch("design", "d1", "develop")
 
 
 def test_render_drops_local_tests_when_repo_declares_ci_only(tmp_path):
@@ -467,3 +496,34 @@ def test_omitted_merge_method_is_first_allowed_on_base(tmp_path, monkeypatch):
     assert route.derived(t, given, repo)["merge_method"] == "merge"
     assert seen == [("o/r", "main")]
     assert route.derived(t, {**given, "merge_method": "squash"}, repo)["merge_method"] == "squash"
+
+
+def test_design_pr_review_takes_the_base_of_the_design_pr_for_the_design_check(tmp_path, monkeypatch):
+    """#3702 と main の #2912: 設計 PR のレビューの設計の検査の起点（base）は、設定のベースブランチでなく設計 PR の今のマージ先。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "remote", "add", "origin", "https://github.com/o/r.git")
+    seen: list[tuple[str, int]] = []
+
+    class FakeHub:
+        def __init__(self, slug, _client):
+            self.slug = slug
+
+        def pull(self, number):
+            seen.append((self.slug, number))
+            return SimpleNamespace(base_ref="sprint/s1")
+
+    monkeypatch.setattr(route.github, "GitHub", FakeHub)
+    monkeypatch.setattr(route.github, "client", lambda: None)
+    t = route.choose("design_pr_review")
+    given = {"repo": str(repo), "branch": "d1", "remote": "origin", "design_pr": "12"}
+    assert "base" not in route.derived_locally(t, given, repo)
+    got = route.launch_values(t, given)
+    assert got["base"] == "sprint/s1" and seen == [("o/r", 12)]
+    assert got["review"] == launch_scripts.review_launch("design-pr-review", "12", "sprint/s1")
+    seen.clear()
+    assert "base" not in route.launch_values(t, {**given, "base": "develop"}) and seen == []
+    # 設定の起動を渡しても、base を省けば設計 PR の番号を求める
+    assert "design_pr" in route.needed(t, given={"review": ["r"]})
+    assert "design_pr" not in route.needed(t, given={"review": ["r"], "base": "develop"})

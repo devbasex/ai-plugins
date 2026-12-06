@@ -6,7 +6,10 @@ import json
 import pytest
 
 from ndf import contracts
-from ndf.contracts import exit_codes, result
+from ndf.contracts import exit_codes, internal, result
+
+# 読めるバージョンより 1 つ新しい結果の形のバージョン
+NEWER = internal.version() + 1
 
 GAP = {"kind": "record", "name": "x", "reason": "書けなかった"}
 GO = result.command("go")
@@ -29,6 +32,9 @@ def _stopped(kind="test_failed", **extra):
         (_stopped("wait_timeout", next=result.command("test-slot", "run", "--", "pytest")), 3),
         (result.result("t", "ok", "済んだ", outputs={"pr": 3, "issues": [1, 2], "branch": "feat/x", "product_version": "11.0.0-dev.3"}), 0),
         (result.result("t", "ok", "済んだ", run_id="r1"), 0),
+        # バージョン番号を持たないリポジトリの出したものを指す値（#4513 の受け入れ条件 3）。形は ndf worker run が確かめる
+        (result.result("t", "ok", "済んだ", outputs={"product_version": "main abc1234"}), 0),
+        (result.result("t", "ok", "済んだ", outputs={"product_version": "ndf v11.0.0"}), 0),
         ({**result.result("t", "ok", "済んだ"), "version": 1}, 0),
     ],
 )
@@ -53,8 +59,11 @@ def test_valid_results(obj, code):
         # outputs は閉じた語彙の型付きの欄（#3367）
         (result.result("t", "ok", "済んだ", outputs={"pr": "12"}), 0),
         (result.result("t", "ok", "済んだ", outputs={"anything": 1}), 0),
-        (result.result("t", "ok", "済んだ", outputs={"product_version": "ndf v11.0.0"}), 0),
-        (result.result("t", "ok", "済んだ", outputs={"version": "11.0.0"}), 0),
+        # 空文字・空白だけの product_version は受け付けない（#4513 の受け入れ条件 5）
+        (result.result("t", "ok", "済んだ", outputs={"product_version": ""}), 0),
+        (result.result("t", "ok", "済んだ", outputs={"product_version": " \t"}), 0),
+        # version は records --landed の版上げのバージョン（#4304）。空文字は受け付けない
+        (result.result("t", "ok", "済んだ", outputs={"version": ""}), 0),
         (_stopped(gaps=[GAP]), 1),
         (_stopped("incomplete"), 6),
         (_stopped("no_such_kind"), 1),
@@ -62,7 +71,7 @@ def test_valid_results(obj, code):
         (_stopped(), 10),
         (result.result("t", "ok", "済んだ"), 1),
         ({**result.result("t", "ok", "済んだ"), "extra": 1}, 0),
-        *[({**result.result("t", "ok", "済んだ"), "version": v}, 0) for v in (0, 2, 2.0, "1", True, None)],
+        *[({**result.result("t", "ok", "済んだ"), "version": v}, 0) for v in (0, NEWER, float(NEWER), "1", True, None)],
         ({"tool": "t", "status": "ok", "summary": "s", "items": []}, 0),
         (_stopped(process=[{"run": " ", "result": "x"}]), 1),
         ("not an object", None),
@@ -154,15 +163,26 @@ def test_emit_puts_out_an_unchecked_result_when_the_causes_are_unreadable(contra
 
 
 def test_a_result_of_a_newer_version_is_received_as_stopped():
-    got = result.received({**result.result("t", "ok", "済んだ"), "version": 2})
+    got = result.received({**result.result("t", "ok", "済んだ"), "version": NEWER})
     assert got is not None and got["tool"] == "ndf" and got["cause"]["kind"] == "precondition" and "プラグインを更新する" in got["summary"]
     assert result.received(result.result("t", "ok", "済んだ")) == result.result("t", "ok", "済んだ")
     assert result.received({**result.result("t", "ok", "済んだ"), "version": "1"}) is None
 
 
-@pytest.mark.parametrize(("version", "ok"), [("10.27.57", True), ("11.0.0-dev.2", True), ("ndf v10.27.57", False), ("v10.27.57", False)])
-def test_release_verification_version_is_bare(version, ok):
-    # #3115: 対象のバージョンは前置きを持たない版数だけで、本番のバージョンと文字列のまま検証できる
+@pytest.mark.parametrize(
+    ("version", "ok"),
+    [
+        ("10.27.57", True),
+        ("11.0.0-dev.2", True),
+        ("main abc1234", True),
+        ("main\nabc1234", False),
+        ("a\r", False),
+        ("", False),
+        (" ", False),
+    ],
+)
+def test_release_verification_version_is_one_line_distribution_id(version, ok):
+    # #3115: 本番のバージョンと文字列のまま検証できる。#4513: バージョン番号の形でないリリースの識別子も受け、1 行に限る（文脈の定義を参照する）
     record = {"version": version, "issues": [{"number": 3115, "result": "passed", "evidence": "PR #3102"}]}
     assert (contracts.schema_errors(record, contracts.schema_path("release-verification")) == []) is ok
 

@@ -1,7 +1,7 @@
 """リレーハブの起動と再起動の判断（#2563・#2583・#2753）。時計とプロセスを読まない純粋な関数。
 
 - 置き換えの起動（spawn --replace）は、止める前に対象を除いた本数で上限を判定する。日次の再起動の回数は見ない（#3989 の決定 7）
-- 再起動（restart）は、止める前に上限を判定する。上限の数には再起動する対象を数えない（止めた後に上限で
+- 再起動（restart）は、止める前に置き換えの起動と同じ判定（`replace`）で上限を判定する。上限の数には再起動する対象を数えない（止めた後に上限で
   断ってレーンが止まったまま残ることが無い。#2753）。上限は名前つきのラッパーの数だけで、1 日の起動の回数を持たない
   （#3864 の決定 13）
 - 起動（spawn・restart）が「起動した」を返すのは、ラッパーのプロセスが生きていて、保存先の一覧に載ったときだけ
@@ -52,14 +52,6 @@ def _over_limit_without_target(lanes: Lanes) -> Optional[Decision]:
     if others + 1 > lanes.max_named:
         return Decision(REFUSE, f"対象を除いて {others} 本が動いており、上限 {lanes.max_named} 本を超える。対象は止めない")
     return None
-
-
-def restart(lanes: Lanes) -> Decision:
-    """再起動してよいか。止める前に、名前つきのラッパーの数だけで判定する（#3864 の決定 13）。"""
-    refused = _over_limit_without_target(lanes)
-    if refused is not None:
-        return refused
-    return Decision(GO, "止めてから起動し直す")
 
 
 def replace(lanes: Lanes) -> Decision:
@@ -116,7 +108,10 @@ def started(facts: Started, name: str) -> Decision:
     if not facts.wrapper_present:
         return Decision(
             REFUSE,
-            f"{name} のラッパーの保存先が無い（プラグインの更新でバージョンの保存先が消えた）。ndf relay install で置き直してから打ち直す",
+            f"{name} のラッパーの保存先が無い（プラグインの更新で、要求したセッションが読み込んだバージョンの保存先が消えた）。"
+            "更新後のプラグインを読み込んだ新しいセッションか、端末から打ち直す。"
+            "端末から打つときは、要求したときと同じ作業ディレクトリと CLAUDE_CONFIG_DIR を使う（プロジェクトのスコープの導入は、そのプロジェクトの中でしか選ばれない）。"
+            "有効な NDF のプラグインが無ければ、claude plugin install でプラグインを入れ直してから打ち直す",
         )
     if not facts.process_alive:
         return Decision(REFUSE, f"{name} のラッパーが立ち上がらなかった（プロセスが無い）")

@@ -21,7 +21,10 @@ from ndf import contracts
 from ndf.adapters.github import GitHubError
 from ndf.contracts import causes, result
 from ndf.core import route
-from ndf.progress import command, definition, gate, invoke, model, records, run, stages, store
+from ndf.progress import command, definition, gate, invoke, issue_values, model, records, run, stages, store
+from ndf.progress.gate import finishing
+
+pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
 ISSUE = 3092
 
@@ -62,7 +65,16 @@ class Fake:
 
     def __call__(self, r, cwd, work_dir, answer):
         self.calls.append(
-            SimpleNamespace(step=r.step, answer=answer, notes=r.notes, inputs=r.inputs, work_dir=work_dir, retries=r.retries, again=r.again)
+            SimpleNamespace(
+                step=r.step,
+                answer=answer,
+                notes=r.notes,
+                inputs=r.inputs,
+                work_dir=work_dir,
+                retries=r.retries,
+                again=r.again,
+                argv=r.args.get("argv"),
+            )  # fmt: skip
         )
         queued = self.script.get(r.step)
         return queued.pop(0)(r) if queued else self.ok(r)
@@ -85,7 +97,9 @@ class Records:
 
 
 @pytest.fixture
-def env(repo):
+def env(repo, monkeypatch):
+    # 「通した工程」の確認の表は要求仕様書を読む（リモートの無い試験のリポジトリでは読めない）ので、本文の保存先と一緒に差し替える
+    monkeypatch.setattr(records, "pr_tables", lambda v, cwd: [])
     fake, recs, launched, slept = Fake(repo), Records(), [], []
     e = run.Env(
         facts=lambda words, ctx, cwd: {w: True for w in words},
@@ -125,7 +139,12 @@ def test_work_flows_rows_until_the_design_gate_and_returns_routes(repo, st, env,
     assert result.code_for(out) == 10
     labels = _labels(st, tid)
     assert labels["要求と受け入れ条件"] == labels["作業場所の用意"] == "finished" and labels["設計"] == "running"
-    assert [c.step for c in env.fake.calls] == ["requirements", "worktree", "design", "design-review", "design-mvv"]
+    assert [c.step for c in env.fake.calls] == ["requirements", "worktree", "design", "design-review", "design-mvv", "design-reading"]
+    # 読み手役のステップは保存先と結果ファイルを argv に足して打つ（#4446）
+    reading = env.fake.calls[-1]
+    assert reading.work_dir.name == "design-reading-g0"
+    assert reading.argv == ["ndf", "document-rebuild", "gate", "--gate", "design", "--state-dir", str(reading.work_dir),
+                            "--out", str(reading.work_dir / stages.READING_OUT)]  # fmt: skip
     # 作業場所の用意の出力が文脈に入り、設計の入力に届く（MVV 判定の材料のモード・進め方・承認済み MVV の参照も）
     assert env.fake.calls[2].inputs == {"issues": [ISSUE], "worktree": str(repo), "mode": "standard", "pace": "normal", "mvv_ref": None}
 
@@ -191,13 +210,53 @@ def test_revise_needs_a_notes_file_and_reruns_the_stage_with_the_notes(repo, st,
     out = lanes.turn(st, tid, repo, env.env)
     assert out["status"] == "gate" and out["metrics"]["stage"] == "設計"
     rerun = env.fake.calls[before:]
-    assert [c.step for c in rerun] == ["design", "design-review", "design-mvv"] and {c.notes for c in rerun} == {
+    assert [c.step for c in rerun] == ["design", "design-review", "design-mvv", "design-reading"] and {c.notes for c in rerun} == {
         "セクション 2 の根拠が足りない"
     }
     assert rerun[0].work_dir.name == "design-g1"
 
 
 JUDGED = "a" * 40
+
+
+def _review_again(commit: str):
+    """読み手役のステップが文書を直して push した偽の結果（outputs.review_again）。"""
+    again = {"commit": commit, "docs": ["issues/issue-9999-design.md"]}
+    return lambda r: invoke.finished(r, result.result("script", "ok", "文書を直した", outputs={"review_again": again}))
+
+
+def test_a_reading_step_that_pushed_fixed_docs_runs_the_design_review_again(repo, st, env, capsys):
+    # #4446: review_again を受けたら、設計のレビュー・MVV 判定・読み手役を未了に戻して設計のレビューから流し直す。
+    # 戻した記録が工程に残り、レビューの後の読み手役には --reviewed <コミット> と --no-doc-fix（往復の上限）を渡す
+    tid = _new(capsys)
+    pushed = "c" * 40
+    env.fake.script["design-reading"] = [_review_again(pushed)]
+    out = lanes.turn(st, tid, repo, env.env)
+    assert out["status"] == "gate" and out["metrics"]["stage"] == "設計", out
+    steps = [c.step for c in env.fake.calls]
+    assert steps[2:] == ["design", "design-review", "design-mvv", "design-reading", "design-review", "design-mvv", "design-reading"]
+    first, second = env.fake.calls[5], env.fake.calls[-1]
+    assert second.argv[-3:] == ["--reviewed", pushed, "--no-doc-fix"] and "--reviewed" not in first.argv
+    # 流し直したステップは別の保存先で打つ（プランが前の回の結果を返さない）
+    assert env.fake.calls[6].work_dir.name == "design-review-g0-r1" and second.work_dir.name == "design-reading-g0-r1"
+    resets = [e.draft.payload for e in run.read(st, tid).events if e.draft.kind == "step_recorded" and e.draft.payload["status"] == "reset"]
+    assert [p["step"] for p in resets] == ["design-review", "design-mvv", "design-reading"]
+    assert resets[0]["review_again"]["commit"] == pushed and resets[0]["gate"] == "design"
+
+
+def test_a_sprint_in_a_lane_skips_only_the_release_reading(repo, st, env, capsys):
+    # #4446: 計画のレーンの行のスプリントはリリース承認ゲートの前の読み手役を済ませ、設計承認ゲートの前はレーンでも打つ
+    # （model.reading_skip）
+    tid = _new(capsys)
+    lane = run.Env(**{**vars(env.env), "in_lane": lambda _st, _tid: True})
+    assert lanes.turn(st, tid, repo, lane)["metrics"]["stage"] == "設計"
+    _approve(st, tid, "設計")
+    out = lanes.turn(st, tid, repo, lane)
+    assert out["status"] == "gate" and out["metrics"]["stage"] == "デプロイ"
+    called = [c.step for c in env.fake.calls]
+    assert "design-reading" in called and "release-reading" not in called and called[-1] == "release-mvv"
+    reading = run.step_progress(run.read(st, tid), "デプロイ").done["release-reading"]
+    assert reading["status"] == "ok" and "レーン" in reading["summary"]
 
 
 def _mvv(kind: str, skip: bool, why: list[str]):
@@ -225,6 +284,9 @@ def test_a_skippable_mvv_verdict_passes_the_design_gate_as_service_mvv(repo, st,
     out = lanes.turn(st, tid, repo, env.env)
     # 設計承認ゲートは人へ問わずに通り、次に人を待つのはリリース承認ゲート（判定は省かない）
     assert out["status"] == "gate" and out["metrics"]["stage"] == "デプロイ"
+    # 省くと決めた承認ゲートの前の読み手役は打たずに済ませ、省かないリリース承認ゲートの前では打つ（#4446）
+    called = [c.step for c in env.fake.calls]
+    assert "design-reading" not in called and called[-2:] == ["release-mvv", "release-reading"]
     assert _labels(st, tid)["設計"] == "finished"
     (answered,) = [e for e in run.read(st, tid).events if e.draft.kind == "answered"]
     p = answered.draft.payload
@@ -275,7 +337,7 @@ def test_the_dedicated_mvv_verdict_that_keeps_the_gate_wins_over_an_earlier_skip
 
 
 def test_new_writes_the_approved_mvv_reference_into_the_context(repo, st, capsys):
-    (repo / ".ndf").mkdir()
+    (repo / ".ndf").mkdir(exist_ok=True)
     sha = "a" * 64
     (repo / ".ndf" / "mvv.json").write_text(json.dumps({"versions": [{"version": 1, "sha256": "b" * 64}, {"version": 2, "sha256": sha}]}))
     tid = _new(capsys)
@@ -334,7 +396,7 @@ def test_failures_that_need_a_decision_return_routes_and_the_exit_code_of_the_ca
     assert _labels(st, tid)["作業場所の用意"] == "failed"
     # 失敗の行は conductor が retry で戻すまで流さない。戻せば失敗したステップから流し直す
     assert run.advance(st, tid, repo, env.env)["cause"]["kind"] == "test_failed"
-    _main(capsys, command.main, "retry", tid, "作業場所の用意", "--reason", "直した")
+    _main(capsys, finishing.main, "retry", tid, "作業場所の用意", "--reason", "直した")
     assert lanes.turn(st, tid, repo, env.env)["status"] == "gate"
     assert [c.retries for c in env.fake.calls if c.step == "worktree"] == [0, 1]
 
@@ -356,7 +418,7 @@ def test_retry_after_a_stage_output_that_breaks_the_contract_runs_the_steps_agai
     failed = [e for e in run.read(st, tid).events if e.draft.kind == "failed"][-1]
     assert failed.draft.payload["step"] is None  # 工程全体の出力の検査で落ちた
     before = len(env.fake.calls)
-    _main(capsys, command.main, "retry", tid, "作業場所の用意", "--reason", "作り直す")
+    _main(capsys, finishing.main, "retry", tid, "作業場所の用意", "--reason", "作り直す")
     assert lanes.turn(st, tid, repo, env.env)["status"] == "gate"
     again = env.fake.calls[before:]
     assert [c.step for c in again][0] == "worktree"
@@ -366,13 +428,32 @@ def test_retry_after_a_stage_output_that_breaks_the_contract_runs_the_steps_agai
     assert _labels(st, tid)["作業場所の用意"] == "finished"
 
 
+def test_retry_keeps_the_steps_when_the_saved_output_passes_the_current_contract(repo, st, env, capsys, monkeypatch):
+    # 切り戻し先のバージョンが拒んだ出力は、戻したバージョンの retry → next がステップを流し直さずに受け取る
+    tid = _new(capsys)
+    with monkeypatch.context() as older:
+        real = definition.check_stage_output
+        older.setattr(
+            definition,
+            "check_stage_output",
+            lambda stage, obj, *a, **k: (["知らないキー"], []) if stage.name == "作業場所の用意" else real(stage, obj, *a, **k),
+        )
+        assert lanes.turn(st, tid, repo, env.env)["cause"]["kind"] == "bad_report"
+        assert _labels(st, tid)["作業場所の用意"] == "failed"
+    before = len(env.fake.calls)
+    _main(capsys, finishing.main, "retry", tid, "作業場所の用意", "--reason", "戻した")
+    assert lanes.turn(st, tid, repo, env.env)["status"] == "gate"
+    assert "worktree" not in [c.step for c in env.fake.calls[before:]]
+    assert _labels(st, tid)["作業場所の用意"] == "finished"
+
+
 def test_a_plan_gate_in_a_step_with_an_output_contract_is_recorded_as_waiting():
     # PR 3464 の指摘: 承認ゲートの待ちの結果は出力を持たないので、出力の規約で bad_report にしない
     s = next(s for s in definition.load_definition("standard").stages if any(st.id == "release" for st in s.steps))
     step = next(st for st in s.steps if st.id == "release")
     assert step.output_ref
     gate = invoke.StageResult(result.result("plan", "gate", "承認を待つ", routes={"approved": None}), {})
-    draft = run._step_draft(SimpleNamespace(rev=1), s, step, run.StepProgress(), gate)
+    (draft,) = run._step_draft(SimpleNamespace(rev=1), s, step, run.StepProgress(), gate)
     assert draft.kind == run.STEP_EVENT and draft.payload["status"] == "waiting"
 
 
@@ -387,7 +468,7 @@ def test_retry_after_a_failed_step_keeps_the_steps_that_finished(repo, st, env, 
     assert failed.draft.payload["step"] == "implement"
     prog = run.step_progress(run.read(st, tid), stage)
     done = dict(prog.done)
-    _main(capsys, command.main, "retry", tid, stage, "--reason", "直した")
+    _main(capsys, finishing.main, "retry", tid, stage, "--reason", "直した")
     run.advance(st, tid, repo, env.env)  # 行を始め直す（作業は起動するだけ）
     assert run.step_progress(run.read(st, tid), stage).done == done
 
@@ -397,7 +478,7 @@ def test_finish_by_hand_writes_the_outputs_to_the_context_like_the_workflow(repo
     out_file = tmp_path / "worktree.json"
     outputs = {"worktree": str(repo), "branch": "sprint/s1"}
     out_file.write_text(json.dumps({"steps": [], "summary": "手で用意した", "outputs": outputs}))
-    code, out = _main(capsys, command.main, "finish", tid, "作業場所の用意", "--output", str(out_file), "--reason", "手で行った")
+    code, out = _main(capsys, finishing.main, "finish", tid, "作業場所の用意", "--output", str(out_file), "--reason", "手で行った")
     assert code == 0, out
     v = run.read(st, tid)
     assert v.rows["作業場所の用意"].state == "finished"
@@ -428,7 +509,7 @@ def test_false_condition_disables_the_row_with_the_word(repo, st, env, capsys):
 
 def test_stage_enabled_by_the_project_runs_even_when_the_condition_is_false(repo, st, env, capsys):
     # 設定 > 定義の条件: workflow.stages の enabled=true は code_in_diff が偽でも行を飛ばさない
-    (repo / ".ndf").mkdir()
+    (repo / ".ndf").mkdir(exist_ok=True)
     (repo / ".ndf" / "project.json").write_text(json.dumps({"workflow": {"stages": {"リファクタリング": {"enabled": True}}}}))
     tid = _new(capsys, "standard")
     env.env = run.Env(**{**vars(env.env), "facts": lambda words, ctx, cwd: {w: w != "code_in_diff" for w in words}})
@@ -477,7 +558,7 @@ def test_prod_branch_cannot_be_decided_without_the_strategy(repo):
 
 def test_facts_of_reads_a_ndf_settings_that_is_not_an_object_as_empty_and_refuses_broken_json(repo):
     # 現状固定（I-018）: 設定の読み方は command._declared と同じ（オブジェクトでなければ空、読めなければ ContractError）
-    (repo / ".ndf").mkdir()
+    (repo / ".ndf").mkdir(exist_ok=True)
     (repo / ".ndf" / "project.json").write_text("[1]")
     assert command.facts_of(("ci_declared",), {}, repo) == {"ci_declared": False}
     (repo / ".ndf" / "project.json").write_text("{")
@@ -857,7 +938,7 @@ def test_values_that_cannot_be_cleared_stop_as_precondition_before_started(repo,
     def fail(state_dirs):
         raise PermissionError("読み取り専用")
 
-    monkeypatch.setattr(invoke, "clear_values", fail)
+    monkeypatch.setattr(issue_values, "clear_values", fail)
     tid = _new(capsys)
     out = run.advance(st, tid, repo, env.env)
     assert out["status"] == "stopped" and out["cause"]["kind"] == "precondition"
@@ -897,14 +978,14 @@ def test_a_retry_clears_the_values_of_the_last_try_and_prepares_the_step_it_runs
     assert _labels(st, tid)["設計"] == "failed"
     dirs = [_step_dir(st, tid, "design", step) for step in ("design", "design-review", "design-merge")]
     for d in dirs:
-        invoke.write_values(d, "古い", {}, {}, True)
+        invoke.write_values(d, "古い", {}, {}, (True, False))
     # 課題のコピーも消す。残すと新しい試行が GitHub で直した題・本文を使わない
-    copies = [dirs[0] / invoke.ISSUE_BODY_FILE.format(number=ISSUE), dirs[0] / invoke.ISSUE_TITLE_FILE.format(number=ISSUE)]
+    copies = [dirs[0] / issue_values.ISSUE_BODY_FILE.format(number=ISSUE), dirs[0] / issue_values.ISSUE_TITLE_FILE.format(number=ISSUE)]
     for c in copies:
         c.write_text("{}", encoding="utf-8")
     prepared = []
     recording = run.Env(**{**vars(env.env), "prepare": lambda r, work_dir, cwd: prepared.append((r.name, work_dir))})
-    _main(capsys, command.main, "retry", tid, "設計", "--reason", "設定を直した")
+    _main(capsys, finishing.main, "retry", tid, "設計", "--reason", "設定を直した")
     run.advance(st, tid, repo, recording)
     assert [d for d in dirs if (d / invoke.VALUES_FILE).exists()] == [] and [c for c in copies if c.exists()] == []
     assert prepared == [("design-merge", dirs[2])]

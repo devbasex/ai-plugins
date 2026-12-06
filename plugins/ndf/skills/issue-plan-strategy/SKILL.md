@@ -1,6 +1,6 @@
 ---
 name: issue-plan-strategy
-description: "Turn an issue into a plan, write the execution plan for several issues, and run them through a release branch and multiple PRs. Use when designing or executing a plan, or when several issues are handed over at once（issueのplanを作って・planを実行・multi-PRで進めて・実行計画を作って・複数の課題をまとめて進めて）."
+description: "Turn an issue into a plan, write the sprint plan for several issues, and run them through a release branch and multiple PRs. Use when designing or executing a plan, or when several issues are handed over at once（issueのplanを作って・planを実行・multi-PRで進めて・スプリント実行計画を作って・複数の課題をまとめて進めて）."
 argument-hint: "[issue-path-or-url] (例: issues/i16.md, https://github.com/org/repo/issues/123)"
 allowed-tools:
   - Bash
@@ -32,25 +32,27 @@ allowed-tools:
 - GitHub Issue URL / `#番号`: `gh issue view <num> --json title,body,labels` で取得
 - それ以外の文字列: そのまま issue 本文として扱う
 
-## 実行計画
+## スプリント実行計画
 
-**複数の課題を渡されたら、最初の supervisor を起動する前に実行計画を書く。** バンドルごとの依存・触るファイルと
-セクションを 1 つの表に置き、工程の終わりごとに読み直して、着手できる行を起動する。
-**課題が 1 件で Pull Request も 1 本のときは書かない。**
+**複数の課題のまとまりを渡されたら、最初のスプリントを始める前にスプリント実行計画を書く。** 作業（課題のまとまり 1 つを
+流すスプリント 1 つ）ごとの課題・触る場所・依存を JSON に並べ、`ndf lanes start <スプリント実行計画>` で始める。
+作業はレーンの行に展開され、耐久ワークフローが 1 つずつ起動する。**課題のまとまりが 1 つなら書かない**（課題 1 件を
+複数の Pull Request に分けるときも、`ndf progress new` で始める）。
 
-置く場所（メインディレクトリの `issues/execution-plan-<キー>.md`、開いている間はコミットしない）・
-行の形・見直す 4 つの契機と手順・閉じ方は
-[references/execution-plan.md](references/execution-plan.md) が持つ。
+同時に流せる作業は別のスプリント実行計画にして並列開発計画の別のレーンから指すこと・置く場所（メインディレクトリの
+`.ndf/parallel/<計画名>/`、コミットしない）・始め方・見直し方・閉じ方・Markdown の表から移す手順は
+[references/sprint-plan.md](references/sprint-plan.md) が持つ。
 
 **並行の可否そのものはこの Skill が決めない。** 依存と本数の必須ルール・変更重複の目安（別のセクション / 足すだけ /
 書き換え）は
 [parallel-work.md](../development-workflow/references/parallel-work.md) にある。
 
-## 並列の計画
+## 並列開発計画
 
-1 つのリポジトリで複数の開発ループかスプリントを tmux のレーンとして同時に進めるときは、並列の計画を 1 度書く。
-レーンごとの名前・最初の入力・触る場所・プランの本数・依存を計画の設定のファイル 1 つに置き、計画とレーンの
-ステートマシンを作る（`ndf lanes init <計画の設定のファイル>`）。形と検査は [references/parallel-plan.md](references/parallel-plan.md) にある。
+1 つのリポジトリで複数の開発ループかスプリントを tmux のレーンとして同時に進めるときは、並列開発計画を 1 度書く。
+レーンごとの名前・最初の入力（`input`・`rows` か、スプリント実行計画を指す `sprint_plan`）・触る場所・依存を JSON の
+ファイル 1 つに置き、計画とレーンのステートマシンを作る（`ndf lanes init <並列開発計画> [<スプリント実行計画>...]`）。
+2 つの計画は同じ JSON の形で、共通の項目の書き方が同じである。形と検査は [references/parallel-plan.md](references/parallel-plan.md) にある。
 
 ## Step 0: 作成フェーズか実行フェーズか判定
 
@@ -121,8 +123,9 @@ base branch: <ベースブランチ>
 ```
 
 **依存は工程の対で書く。** 「B の設計が A の決定を読む」（`A:収束`）と「B の実装が A の実装を
-前提にする」（`A:マージ`）は別の依存で、**後者は B の設計を止めない**。この表は実行計画の
-「行」の初期値になる（[references/execution-plan.md](references/execution-plan.md)）。
+前提にする」（`A:マージ`）は別の依存で、**後者は B の設計を止めない**。NDF のスプリントでは、PR の単位と順序は
+実装計画のレビューの単位の表が持ち、スプリント実行計画には書かない（[references/sprint-plan.md](references/sprint-plan.md) の
+「書く時点と、書かないとき」）。
 
 ## Step 2: 単一 PR で足りるか判定
 
@@ -239,14 +242,15 @@ EOF
 ```bash
 # メインディレクトリ (default branch のまま) で
 main_dir=$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)")
+ndf places path worktrees --prepare --cwd "$main_dir"   # .worktrees/ を用意して git に無視させる
 git worktree add "$main_dir/.worktrees/feature/<PLAN-ID>-schema" feature/<PLAN-ID>-schema
 git worktree add "$main_dir/.worktrees/feature/<PLAN-ID>-ui"     feature/<PLAN-ID>-ui
 
 # それぞれの worktree で別ターミナル / 別エージェントを起動
 ```
 
-`.worktrees/` が `.gitignore` に登録されていないと、worktree の中身が追跡対象に入る。
-**作成より先に登録する** (手順は `/ndf:worktree`)。
+`git worktree add` を直接打つ前に、上の `ndf places path worktrees --prepare` で `.worktrees/` を用意する
+(中の `*` の `.gitignore` が無視させる。根の `.gitignore` の登録は要らない。手順は `/ndf:worktree`)。
 
 ガイドライン:
 
@@ -389,7 +393,7 @@ git checkout release/<PLAN-ID>
 
 - `/ndf:implementation-plan` — plan ファイルのフォーマット (本 skill が依存)
 - `/ndf:development-workflow` — 並行の必須ルールと変更重複の目安（`references/parallel-work.md`）
-- `/ndf:backlog-refinement` — マイルストーンの説明へ書く課題グループ（実行計画のバンドルの初期値）
+- `/ndf:backlog-refinement` — マイルストーンの説明へ書く課題グループ（スプリント実行計画の作業の初期値）
 - `/ndf:pr` — 通常の PR 作成 / 更新
 - `/ndf:cherry-pick-pr` — 検証ブランチへの cherry-pick PR とブランチ汚染を避ける原則
 - `/ndf:pr-review` / `/ndf:cross-review` — レビュー（`--branch` で PR 前のセルフレビュー）

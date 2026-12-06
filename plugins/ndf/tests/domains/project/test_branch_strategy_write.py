@@ -20,7 +20,7 @@ from ndf.core import branch_strategy_legacy as legacy
 from ndf.domains.project import strategy_measure, strategy_migrate
 from ndf.domains.project import strategy_write as bw
 
-from ._branch_strategy import fake_api, git, history_repo, make_repo, run_cli
+from ._branch_strategy import fake_api, history_repo, make_repo, run_cli
 
 REPO_ROOT = Path(__file__).resolve().parents[5]  # このリポジトリ（ai-plugins）の根
 
@@ -127,14 +127,14 @@ def test_remove_section(tmp_path):
     assert bw.plan_remove(root).diff == []
 
 
-def test_lock_is_shared_with_the_10_series(tmp_path, monkeypatch):
-    """錠は git の共通ディレクトリの `ndf-branch-strategy.lock`（10 系と同じ実ファイル）で、取られていれば書かない。"""
+def test_lock_is_under_the_main_ndf_var_and_blocks_the_write(tmp_path, monkeypatch):
+    """錠はメインディレクトリの `.ndf/var/locks/branch-strategy.lock` で、取られていれば書かない。"""
     root = make_repo(tmp_path, {"project.json": {"version": 1}})
     plan = bw.plan_write(root, section("docs"))
-    common = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
-    assert bw.lock_path(root) == common / "ndf-branch-strategy.lock"
+    lock = Path(root).resolve() / ".ndf" / "var" / "locks" / "branch-strategy.lock"
+    assert bw.lock_path(root) == bw.lock_at(root) == lock
     monkeypatch.setattr(bw.limits, "seconds", lambda name: 0.1)
-    with FileLock(str(common / "ndf-branch-strategy.lock")):
+    with FileLock(str(lock)):
         with pytest.raises(bw.WriteError) as e:
             bw.commit_plan(root, plan, plan.digest)
     assert "別の実行" in e.value.reason
@@ -179,7 +179,8 @@ def test_migrate_remove_row_only_clears_the_key_the_check_found(tmp_path):
 @pytest.mark.skipif(not (REPO_ROOT / ".ndf" / "project.json").is_file(), reason="プラグインだけを写した実行にはリポジトリの設定が無い")
 def test_ai_plugins_section_is_the_plugin_row_with_its_measured_facts():
     """ai-plugins の `.ndf/project.json` のセクションは、`init --kind plugin` に ai-plugins の測った事実を渡した結果と一致する。
-    移行が持ち込んだ利用者の値（届け先 `release.deliveries`・レビューの単位 `reviews`）だけが init の外にある。"""
+    移行が持ち込んだ利用者の値（届け先 `release.deliveries`・レビューの単位 `reviews`）と、既定を持たず利用者が書く
+    マージの起動のしかた（`release.cd.merge_on`。#4795 の設計書の「入出力のコントラクト」）だけが init の外にある。"""
     declared = json.loads((REPO_ROOT / ".ndf" / "project.json").read_text(encoding="utf-8"))[bs.SECTION]
     facts = {"production": "main", "plugin": "ndf", "runtimes": ["claude", "codex"], "workflow": "release-cd.yml", "merge_queue": True}
     init, questions = bw.init_values("plugin", facts, bw.load_presets())
@@ -187,4 +188,25 @@ def test_ai_plugins_section_is_the_plugin_row_with_its_measured_facts():
     carried = copy.deepcopy(declared)
     carried.pop("reviews", None)
     carried["release"].pop("deliveries", None)
+    carried["release"]["cd"].pop("merge_on", None)
     assert carried == init
+
+
+FLOW = {
+    "stages": {"確定仕様化": {"enabled": False, "reason": "別の場所で管理する"}},
+    "close": {
+        "release_verification": {"required": False, "reason": "監視で確かめる"},
+        "retrospective_line": {"required": False, "reason": "週次の会で行う"},
+    },
+}
+
+
+def test_issue_4580_branch_strategy_write_and_remove_keep_the_flow(tmp_path):
+    """受け入れ条件 13・I3: ブランチ戦略の書き出しと削除は、利用者の流れの設定（workflow）を書き換えない。"""
+    root = make_repo(tmp_path, {"project.json": {"version": 1, "workflow": FLOW}})
+    plan = bw.plan_write(root, section("web-trunk"))
+    bw.commit_plan(root, plan, plan.digest)
+    assert json.loads((root / ".ndf" / "project.json").read_text(encoding="utf-8"))["workflow"] == FLOW
+    plan = bw.plan_remove(root)
+    bw.commit_plan(root, plan, plan.digest)
+    assert json.loads((root / ".ndf" / "project.json").read_text(encoding="utf-8"))["workflow"] == FLOW

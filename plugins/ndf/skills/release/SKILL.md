@@ -19,7 +19,7 @@ CD はブランチへのマージを起点に環境へ反映する、NDF の工�
 | `release.deliveries` の設定 | 工程の進み方 |
 | --- | --- |
 | CD がある（`kind: auto`） | 版上げ・タグ・公開の手順を NDF は打たない。リリースの Pull Request をリリース承認ゲートの後にマージし、CD の結果を読んでリリース記録へ残す |
-| `release.form` でバージョンを上げて出す形 | 版上げと変更履歴は `release/v<バージョン>` の Pull Request で行う。行の `publishes_release` が真なら、タグと GitHub Release は CD が作る |
+| `release.form` でバージョンを上げて出す形 | 版上げは `release/v<バージョン>` の Pull Request で行い、変更点はその本文に載る。行の `publishes_release` が真なら、タグと GitHub Release は CD が作る |
 | CD が無い（設定が無い・不明、または理由の無い手動の行） | CD の案内を出し、今の経路のまま手で行うステージへ進む。案内は承認ゲートを増やさず、工程を止めない |
 | あえて CD を置かない（手動の行に `manual_reason` がある） | 案内を出さず、`trigger` の手順で手で届ける |
 
@@ -36,17 +36,25 @@ CD はブランチへのマージを起点に環境へ反映する、NDF の工�
 | `approval.via: gate`・`merge.actor: human` | 同上 | `merge` が人のマージの記録を書く | 人 |
 | `approval.via: review` | リリースの PR のレビューの承認。証跡は書かない | GitHub | workflow の `merge`。write 以上の人の最新の承認のレビューのコミットが HEAD と一致したときだけ |
 
-**`merge.actor: ndf` では、会話のセッションはリリースの PR をマージしない（`ndf ci merge` を打たない）。** `answer` の証跡のコメントで
-workflow の `merge` が起動し、必須のチェックを待ってから入れる。セッションが先にマージを打つと、workflow と取り合う。
-`answer` の後は、PR がマージされ、タグと GitHub Release ができたことを確かめ（`gh release view <タグ>`）、
-`ndf worktree merged <リリースの PR>` でクリーンアップする。マージの記録の名前は workflow が使う token（`NDF_RELEASE_TOKEN`）のオーナーになる。
+**上の表の「workflow の `merge`」は、`release.cd` があり、PR を CD の workflow が扱うときである。** 会話のセッションがだれの
+マージを待つかは、`present`・`answer` の結果の `outputs.merger` で分ける（表と手順は
+[承認する場所とマージする主体](../development-workflow/references/production-merge.md#承認する場所とマージする主体)）。
+
+- `workflow`・`workflow_dispatch`: 会話のセッションは `ndf ci merge` を打たない（workflow と取り合う）。マージの記録の名前は
+  workflow が使う token のオーナーになる
+- `ndf_ci_merge`（`release.cd` が `null`、または workflow が扱わない PR）: 会話のセッションが結果の `next` の
+  `ndf ci merge` を打つ
+
+マージの後は、PR がマージされたことを確かめる。`release.tag` に書式があればタグを、`release.github_release` が真なら
+GitHub Release も確かめ（`gh release view <タグ>`）、`ndf worktree merged <リリースの PR>` でクリーンアップする。
 
 承認の対象の PR は `approval.target` が決める（`release_pr` は版上げのリリースの PR、`production_pr` は本番の PR）。マージの方式は
 `merge.method`（`merge-queue`・`strict`・`direct`）で、管理者の迂回は `merge.method: direct` で `merge.admin: true` のときだけ使う。
 迂回でマージするときは利用者の証跡（`--by user`）だけを数え、MVV 判定はこの承認を代えない。
 
 承認したコミットとリリースの PR の HEAD が違えば（承認の後のコミット・スプリントの組み直し）マージされず、承認を取り直す。
-マージの後のタグと GitHub Release は workflow の `publish` が作り、会話の中でタグを打たない。
+CD の workflow がある設定では、マージの後のタグと GitHub Release（`release.tag`・`release.github_release` が決める）は workflow の
+`publish` が作り、会話の中でタグを打たない。
 
 ## リリースの形
 
@@ -170,13 +178,18 @@ Pull Request が最後かどうかを判断できない。
 （バージョンの比較の URL・リリース対象の差分・**取り消しの手段とその限界**）。
 
 **承認資料の機械で作れる部分は `ndf release-steps materials` が組む。** 打ち方と `status` の読み方は
-[references/release-steps.md](references/release-steps.md) にある。
+[references/release-steps.md](references/release-steps.md) にある。判断の要る部分の書き足しと読み手役の確認は
+`ndf document-rebuild gate --gate release --pr <リリースの PR> --material <承認資料> --state-dir <保存先> --out <結果のファイル>` が行う
+（工程では読み手役のステップが打つ）。提示と質問には結果の `outputs.material` の資料を使い、会話のセッションは読み手役を起動しない
+（[approval-request.md の「読み手役の確認」](../development-workflow/references/approval-request.md#読み手役の確認)）。
 
 **承認の対象はリリースの PR の HEAD（40 桁）である。** 置き方は「リリースの場合」で変わる。
 
 - 証跡で承認する設定（`approval.via: gate`）: `ndf release-steps present --pr <リリースの PR> --material <承認資料>` で資料を PR へ置き、
-  承認を得たら `ndf release-steps answer --pr <リリースの PR> --answer approved --presented <present の outputs.head> --by user` で証跡を書く。
-  MVV 判定で通したときは `--by mvv` で書く。誰がいつ承認したかは証跡のコメントの作成者と作成時刻で読む
+  承認を得たら `present` の routes の `answer`（提示した HEAD と資料の SHA-256 などを固定する）に `--by user` を足して証跡を書き、
+  [承認からマージまでの手順](../development-workflow/references/production-merge.md#承認からマージまでの手順)で進む。
+  承認の後に再開するときは、`present` の前に今の判定を読む（[release-steps.md](references/release-steps.md) の「承認を得たリリースを再開するとき」）。
+  MVV 判定で通したときは `--by mvv` で書く（`--material-sha256` は渡さない）。誰がいつ承認したかは証跡のコメントの作成者と作成時刻で読む
 - レビューで承認する設定（`approval.via: review`）: リリースの PR のレビューの承認がリリース承認である
 変更の要求を受けたら、その場で変更要求の記録へ 1 行書く（[approval-request.md](../development-workflow/references/approval-request.md) の「回答を記録する」）。
 
@@ -225,6 +238,10 @@ Pull Request が最後かどうかを判断できない。
 
 **版数を持たないリリースもある。** サービスでリビジョンだけで運用している場合がこれにあたる。
 その場合は何が出ているかを一意に指せる値（リビジョン・ビルド番号）を記録の対象にする。
+設定の `release.version_store.kind` が `none` のリポジトリでは、デプロイの工程の `product_version` は出したものを指す
+空白だけでない 1 行の値（例: `main abc1234`）にする。バージョン番号を作らない。値の形は worker の起動指示の 1 行が示す。
+まとめたリリースの後は、デプロイの工程が worker を起動せず、オーガナイザーが `ndf lanes release --version` で記録した値と、
+承認と一緒に記録した届け先で終わる（届け先が記録から決まらなければ `precondition` で止まり、`ndf progress finish` で手で終える）。
 
 ### 3. バージョンと説明文書を更新する
 
@@ -236,17 +253,19 @@ Pull Request が最後かどうかを判断できない。
 置く**（下の「出力物」）。**workflow でリリースする形は除く。** その形では workflow の `record` が含めた PR の各々へ記録を書き、
 リリースの PR は記録を持たない。
 
-**版数と変更履歴の見出しは workflow の `ndf release-steps assemble` が上げる**（バージョンの保存先はブランチ戦略の設定の
+**版数は workflow の `ndf release-steps assemble` が上げる**（バージョンの保存先はブランチ戦略の設定の
 `release.version_store`。打ち方は [references/release-steps.md](references/release-steps.md)）。設定が扱わない形では、
 リポジトリにバージョンを上げる手順があればそれに従う。
 
-**変更履歴（CHANGELOG.md のバージョンのセクション）の本文は、`assemble` が作ったリリースの PR のブランチで LLM が
-各 PR の本文の `## 利用者向けの変化` と `## 移行の手順` から組み直す**（組み方は references の「CHANGELOG の本文」）。
-plugin の README はデプロイで変えない。質は実装の PR の本文で決まる（`pr` の Skill）。
+**変更点（利用者向けの変化と移行の手順）は、`assemble` が各 PR の本文の `## 利用者向けの変化` と `## 移行の手順` から
+機械で組み、版上げの PR の本文に載せる。** `publish` はそれを GitHub Release の本文にする。LLM は本文を組み直さず、
+`CHANGELOG.md` も書かない。plugin の README はデプロイで変えない。質は実装の PR の本文で決まる（`pr` の Skill）。
+組み方・組み直し・上限を超えたとき・置き換える箇条は [references/release-steps.md](references/release-steps.md) の
+「版上げの PR の変更点」にある。
 
-**LLM が確かめ、書くのは次の 2 つである。**
+**LLM が確かめるのは次の 2 つである。**
 
-- **変更履歴のバージョンのセクション（移行の手順を含む）に載せたコマンドを、対象のランタイムごとに実行して確かめる。** 合否は終了コードで
+- **版上げの PR の本文の「移行の手順」に載せたコマンドを、対象のランタイムごとに実行して確かめる。** 合否は終了コードで
   見て、確かめたコマンドと終了コードを完了報告へ残す
 
   | 確かめ方 | 対象 |
@@ -254,8 +273,8 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
   | そのまま実行する | 利用者の設定を書き換えないもの（一覧・検証・版数の表示） |
   | 設定ディレクトリを隔離して実行する | 取得元の登録と導入を伴うもの |
   | `--help` で副コマンドの存在を確かめる | 隔離しても実行できないもの |
-- **組み直した変更履歴のセクションを読み、利用者に伝わらない箇条があれば直す。** 判断の理由はリポジトリの
-  知識の側に置く
+- **版上げの PR の本文の変更点を読み、利用者に伝わらない箇条があれば、含む PR の本文を直して
+  `ndf release-steps notes --pr <版上げの PR>` を打つ。** ブロックは手で直さない。判断の理由はリポジトリの知識の側に置く
 
 **バージョンごとの判断を開発の指示書へ書くリポジトリでは、リリース済みバージョンの段落を退避する。** リリースした時点で
 その段落は過去の記録になる。指示書に残すと、**その内容を全セッションと全サブエージェントが
@@ -268,7 +287,7 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 確かめる観点・指示書チェックの設定の書き方・観点の調べ直しは
 [references/instruction-files.md](references/instruction-files.md) にある。
 
-**リポジトリが設定したリリースの手順（`.ndf/release.json` の `steps`）は、`assemble` がバージョンと変更履歴を上げた後に走らせ**、
+**リポジトリが設定したリリースの手順（`.ndf/release.json` の `steps`）は、`assemble` がバージョンを上げた後に走らせ**、
 書いたファイルをリリースの Pull Request へ入れる。リリースの設定が無ければ何もしない。手順に `guide` があれば、
 リリースの PR のブランチでその手引きに従って判断の要る部分だけを書き足す。**`assemble` が止まったら通ったとしない。**
 リリースの設定の書き方と止まり方は [references/release-steps.md](references/release-steps.md) にある。
@@ -280,18 +299,39 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 
 **CD の形では、公開は CD が行う。** この手順は「マージの前に承認を取り、マージの後に CD の結果を読む」になる（下の「CD の結果を確かめる」）。
 
-**ブランチ戦略の設定でリリースする形では、組み立てからタグまでを workflow が行う**（置き方は
+**ブランチ戦略の設定でリリースし、CD の workflow がある形では、組み立てから公開までを workflow が行う**（置き方は
 [references/release-workflow.md](references/release-workflow.md)、打ち方は [references/release-steps.md](references/release-steps.md)）。
 会話のセッションは workflow を起動し、承認を取り、結果を読む。`stopped` なら `summary` を報告して止まる。
 
+**`release.cd` が `null` の形では workflow が無いので、組み立てと公開も会話のセッションが打つ。**
+
+- 組み立て（下の 1 の代わり）: `ndf release-steps assemble --root . --channel production --level <patch|minor|major> --base <ベースブランチ> --production <本番ブランチ>`
+  （開発版とリリース方式ごとの引数は [references/release-workflow.md](references/release-workflow.md) の「ほかの CI から呼ぶ」）
+- 承認とマージ（下の 2・3）: マージは `outputs.merger` に従う
+- ベースブランチへ戻す: 本番ブランチへのマージの後に、版上げをベースブランチへ戻す設定がある。当たる設定と打つコマンドは
+  [ベースブランチへ戻す](../development-workflow/references/production-merge.md#ベースブランチへ戻す)にある
+- 公開（下の 4 の代わり）: マージの後にリリース記録を置く。置き方は設定で分かれる。`release.tag` に書式があれば、続けて
+  `ndf release-steps publish --root . --revision <本番ブランチへ入ったコミット>` を打つ
+
+  | 設定 | リリース記録の置き方 |
+  | --- | --- |
+  | 版上げの PR を作る（`approval.target` が `release_pr` で、`release.version_store.kind` が `none` でない） | `ndf release-steps record --root . --pr <リリースの PR> --production <本番ブランチ> --production-sha <本番へ入れたコミット>` を打つ |
+  | `release.version_store.kind` が `none` | `record` に `--version` と `--environment` を付け、反映を確かめた届け先ごとに打つ（[バージョン番号を持たないリポジトリで届け先ごとに記録する](references/release-steps.md#バージョン番号を持たないリポジトリで届け先ごとに記録する)） |
+  | 上のどちらでもない（`approval.target` が `production_pr` で、バージョンの保存先がある） | `record` は打たない（版上げの PR が無く止まる）。下の「出力物」の `## リリース記録` を、本番の PR へコメントで足し、続けて `ndf release-steps record-acceptance --pr <本番の PR> --version <値> --commit <本番ブランチへ入ったコミット> --release-pr <本番の PR> --included <含めた PR>...` で対応の記録を足す |
+
+  表の 3 行目の設定では、機械が読むリリース記録を書けない。リリース後テストと課題を閉じる工程も進め方が変わるので、
+  [機械が読むリリース記録を書けない設定](../progress-tracking/SKILL.md#機械が読むリリース記録を書けない設定)に従う。
+
 1. 組み立て: `gh workflow run <workflow> -f step=assemble -f level=<patch|minor|major>`（開発版は `-f channel=dev`）
 2. 承認: 「公開前の提示と承認」のとおり `present` で見せ、承認を得てから `answer` を打つ
-3. マージ: 証跡のコメントで workflow の `approval-check` と `merge` が動く。承認の判定をコメント以外で打ち直したときは
-   `gh workflow run <workflow> -f step=merge -f pr=<リリースの PR>` で起動する。承認と HEAD が一致しなければマージされず、承認を取り直す
-4. 公開: 本番ブランチへの push で workflow の `publish` がタグと GitHub Release を作り、`record` がリリース記録を書く
+3. マージ: `outputs.merger` で分ける（[承認からマージまでの手順](../development-workflow/references/production-merge.md#承認からマージまでの手順)）。
+   承認と HEAD が一致しなければマージされず、承認を取り直す
+4. 公開: 本番ブランチへの push で workflow の `publish` が `release.tag` のタグと、`release.github_release` が真なら GitHub Release を
+   作り、`record` がリリース記録を書く。`tag` が `null` ならタグも GitHub Release も作らず、`release.deliveries` の届け先を確かめる
 
-**タグと GitHub Release は workflow の `publish` が作る。** 手元からタグを打たない。
+**CD の workflow がある形では、タグと GitHub Release は workflow の `publish` が作る。** 手元からタグを打たない。
 リリースの手順は全体テストを流し直さない。テストは CI の必須チェックが受け持ち、マージはその通過を待つ。
+`publish` が止まったときは、その実行を再実行する（直し方は [references/release-steps.md](references/release-steps.md) の「公開が止まったとき」）。
 
 **提出は公開ではない形がある。** ストアの審査を経るものは、審査を通って初めて利用者へ届く。
 待っている間はこの工程が続いている状態で、`release-verification` はまだ始められない。
@@ -302,6 +342,9 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 #### CD の結果を確かめる
 
 本番チャネルへのマージの後に、CD の workflow の実行の結果を読み、リリース記録へ残す（読み方と値の意味は [references/release-steps.md](references/release-steps.md) の「デプロイの後にリリース記録を置く」）。
+**バージョン番号を持たないリポジトリでは、反映を確かめた届け先ごとに `ndf release-steps record --version` を打ち、CD の結果を
+`record` が読む**（打つ時点と結果の読み方は [references/release-steps.md](references/release-steps.md) の「バージョン番号を持たないリポジトリで届け先ごとに記録する」）。
+記録した届け先から、ほかの届け先を待たずにリリース後テストを始める。
 **失敗なら `段階: 反映失敗` を書いて止まり、この工程は完了にならない。未確定なら成功と書かず、リリース後テストが本番の状態を直接確かめる。**
 
 #### 済んだことを確かめる
@@ -310,7 +353,7 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 実装の都合でログの語は変わるため、出ると見込んだ語が出ないだけで待ちが残る。
 
 何を照会すれば済んだと言えるか（リリース完了の確認）は形で決まる。形ごとのファイル（`form-<形>.md`）の
-「リリース完了の確認」に従う。workflow でリリースする形では、`merge` と `publish` の結果 JSON の `items[]`（マージした Pull Request・タグ・GitHub Release）と
+「リリース完了の確認」に従う。workflow でリリースする形では、`merge` と `publish` の結果 JSON の `items[]`（マージした Pull Request と、設定で作るタグ・GitHub Release）と
 `ndf release-steps records` が読んだリリース記録がその照会の結果である。公開物を CD が作る形では、CD の workflow の実行の結果がその照会の結果である。
 
 **操作がその場で終わらないときは、待ち方の決まりを
@@ -342,10 +385,12 @@ plugin の README はデプロイで変えない。質は実装の PR の本文�
 - 説明文書の記載が新しいバージョンと一致している（チェックがあればそれを通す）
 - **設定されたリリースコマンドが 0 で終わり、`guide:` が指す手引きの判断を済ませている。** リリースの設定が
   無ければ当てはまらない
-- **変更履歴のバージョンのセクションに載せたコマンドを対象のランタイムごとに実行し、終了コードが 0 である。** チェックが
+- **版上げの PR の本文の「移行の手順」に載せたコマンドを対象のランタイムごとに実行し、終了コードが 0 である。** チェックが
   見るのは版数だけで、コマンドが動くかは見ていない。隔離しても実行できないものは `--help` で
   副コマンドの存在を確かめ、その旨を残す
 - 届き方が完了報告に書かれている
+- バージョン番号を持たないリポジトリでは、`record` の結果の `complete` が真で、デプロイの工程が始めたリリース後テストが
+  すべて記録を書いている
 
 ## 出力物
 
@@ -390,6 +435,18 @@ CD の形のバージョンは `main 1a2b3c4 → main 5d6e7f8` のようにリ�
 `スプリント:` の 2 行だけを書き（`バージョン:` は書かない）、置く場所は Pull Request を作らない形と同じにする。
 **この記録が無いと、スプリント課題が閉じられない**（閉じる条件と読み方は `progress-tracking` の
 「スプリントを閉じる」が持つ）。
+
+**デプロイの工程を `ndf progress finish` で手で終えるときは、`finish` がこの記録と CD の実行を読む。** 記録と CD の条件は
+[references/release-steps.md の「手で終えるデプロイの工程」](references/release-steps.md#手で終えるデプロイの工程) にある。
+`finish` を打つのは conductor で、supervisor はフェーズレポートの `終えた工程` のデプロイの行で次の 2 つを伝える
+（`development-workflow` の `references/agent-layers.md` の supervisor が守る規則 15）。
+
+- 記録を置いた PR が文脈の既定（`release_pr`、無ければ `pr`）と異なる場合は、その行に ` --record-pr <番号>` を書く。conductor はその番号を `finish --record-pr` に渡す
+- デプロイなしで終える場合は、その行に ` --no-release` を書く。conductor は `finish --no-release` を打つ
+
+リリースの承認をステートマシンへ記録する手順（問う前に承認の対象を照らす条件を含む）は、`development-workflow` の
+`references/approval-answer.md` の「supervisor の承認ゲートの回答」に従う。`finish --no-release` が回答待ちを返したら、
+同じファイルの「デプロイなしで終える承認」に従う。
 
 ## モードごとの要否
 

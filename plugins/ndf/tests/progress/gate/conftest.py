@@ -60,8 +60,11 @@ def new_table(capsys):
 
 @pytest.fixture
 def flow(repo, st, env):
-    """`next` を打ち、起動した作業を同じプロセスで流す。`with_env` は既定の偽の作業の代わりに使う `Env`。"""
-    return SimpleNamespace(turn=lambda tid, with_env=None: lanes.turn(st, tid, repo, with_env if with_env is not None else env))
+    """`next` を打ち、起動した作業を同じプロセスで流す。`with_env` は既定の偽の作業の代わりに使う `Env`、`spec_paths` は `--spec-paths` の登録。"""
+    return SimpleNamespace(
+        turn=lambda tid, with_env=None, spec_paths=None: lanes.turn(st, tid, repo, with_env if with_env is not None else env, spec_paths),
+        repo=repo,
+    )
 
 
 @pytest.fixture

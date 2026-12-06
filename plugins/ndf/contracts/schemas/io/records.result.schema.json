@@ -36,6 +36,18 @@
         "prompt": {
           "type": "string",
           "description": "読み手役への指示の文（reading prompt）"
+        },
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["head", "base", "title_sha256", "body_sha256"],
+          "properties": {
+            "head": {"type": "string"},
+            "base": {"type": "string"},
+            "title_sha256": {"type": "string"},
+            "body_sha256": {"type": "string"}
+          },
+          "description": "記録と照らした PR の HEAD・マージ先・題と本文の sha256（本文が無い PR は空文字で計算する）。同じ 1 回の取得の値（reading check）"
         }
       }
     },
@@ -70,11 +82,36 @@
           },
           "path": {
             "type": "string",
-            "description": "書いた・今と違うファイルか、コミットに入れるパス（glossary render・spec）か、読めない行のある記録のパス（usage stop・mvv signals・mvv gate）"
+            "description": "書いた・今と違うファイルか、コミットに入れるパス（glossary render・spec）か、読めない行のある記録のパス（usage stop・mvv signals・mvv gate）か、要求仕様書のパス（requirements show・stamp）"
           },
           "reason": {
             "type": "string",
-            "description": "語を決められない理由（spec）か、記録・判定の理由（cleanup-stage・close-check）"
+            "description": "語を決められない理由（spec）か、記録・判定の理由（cleanup-stage・close-check・close-release）"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["worktree", "history", "tree", "release"],
+            "description": "要求仕様書を読んだ先（requirements show）。作業場所・このブランチで消した要求仕様書の最後の内容・起点コミットのツリー・リリースしたバージョンの順"
+          },
+          "commit": {
+            "type": ["string", "null"],
+            "description": "要求仕様書を読んだコミット。作業場所のファイルなら null（requirements show）"
+          },
+          "criteria_digest": {
+            "type": "string",
+            "description": "要求仕様書の条件一覧のハッシュ値（requirements show・stamp）"
+          },
+          "body": {
+            "type": "string",
+            "description": "要求仕様書の本文（requirements show。--out を渡さないとき）"
+          },
+          "body_path": {
+            "type": "string",
+            "description": "本文を書いたファイルのパス（requirements show --out）"
+          },
+          "number": {
+            "type": "integer",
+            "description": "受け入れ条件の番号（requirements stamp）"
           },
           "files": {
             "type": "array",
@@ -180,11 +217,11 @@
           },
           "issue": {
             "type": "integer",
-            "description": "課題の番号（cleanup-stage・close-check）"
+            "description": "課題の番号（cleanup-stage・close-check・close-release）か、要求仕様書の Issue の番号（requirements show・stamp）"
           },
           "result": {
             "type": "string",
-            "description": "工程の記録の結果（cleanup-stage）"
+            "description": "工程の記録の結果（cleanup-stage）か、Issue ごとの結果（close-release: closed・already_closed・not_closed・gate・reopened・failed）"
           },
           "closable": {
             "type": "boolean",
@@ -192,7 +229,15 @@
           },
           "name": {
             "type": "string",
-            "description": "確かめの名前（preflight）"
+            "description": "確かめの名前（preflight）か、指摘した行の「パス:行」（design check）"
+          },
+          "rule": {
+            "type": "string",
+            "description": "指摘の規則（design check の unnamed_redline）"
+          },
+          "text": {
+            "type": "string",
+            "description": "指摘した行の文（design check）か、受け入れ条件の文（requirements stamp）"
           },
           "status": {
             "type": "string",
@@ -234,6 +279,10 @@
           "missing": {
             "type": "string",
             "description": "質問を出す前に足りないもの（reading check）"
+          },
+          "changed": {
+            "type": "string",
+            "description": "承認資料で見た対象と違った項目（head・base・title_sha256・body_sha256。reading check）"
           },
           "error": {
             "type": "string",

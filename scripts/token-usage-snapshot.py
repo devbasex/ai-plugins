@@ -26,7 +26,6 @@ import importlib.util
 import json
 import math
 import os
-import re
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
@@ -37,7 +36,6 @@ REPO = Path(__file__).resolve().parents[1]
 THRESHOLD = 0.30  # 前の行との比がこれを超えた版だけ読み取りを求める（決定 2）
 FEW_SESSIONS = 2  # PR を作った会話がこの件数以下の版は、作業の中身の違いが版の違いより大きい
 LIVE_WINDOW = 1800  # 打ち切りのこの秒数前以降にも行がある会話は、進行中を含みうる（未確認 U1）
-CHANGELOG_RE = re.compile(r"^## \[ndf ([^\]\s]+)\]", re.M)
 
 
 def load_token_usage():
@@ -180,25 +178,22 @@ class Snapshot:
     large: list[str]
     by_version: dict
     sessions: list
-    changelog: Path
+    tagged: set[str]  # 正式版のタグの版（release_map.load_releases）
 
 
 def notes(snap: Snapshot) -> list[str]:
-    diffs, sessions, changelog, until = snap.diffs, snap.sessions, snap.changelog, snap.until
+    diffs, sessions, until = snap.diffs, snap.sessions, snap.until
     shown = {r["version"] for r, _, _ in diffs}
     few = [f"{r['version']}（{r['sessions_with_pr']} 件）" for r, _, _ in diffs if r["sessions_with_pr"] <= FEW_SESSIONS]
     out = [f"- **PR を作った会話が {FEW_SESSIONS} 件以下の版:** {', '.join(few) or '無し'}。作業の中身の違いが版の違いより大きい"]
-    try:
-        listed = CHANGELOG_RE.findall(changelog.read_text(encoding="utf-8"))
-    except OSError:
-        out.append(f"- **CHANGELOG.md にあって表に出ない版:** 確かめていない（{changelog.name} を読めない）")
-    else:
-        lo, hi = tu.version_key(snap.floor), tu.version_key(snap.released)
-        missing = sorted({v for v in listed if safe_key(v) is not None and lo <= safe_key(v) <= hi and v not in shown}, key=tu.version_key)
-        out.append(
-            f"- **CHANGELOG.md にあって表に出ない版:** {', '.join(missing) or '無し'}。"
-            "その版で始めた PR つきの会話が無い（会話の版は最初に読んだ版で決まる）"
-        )
+    # 配る版のタグは記録を書いた後に打たれるので、配る版を足す
+    lo, hi = tu.version_key(snap.floor), tu.version_key(snap.released)
+    listed = snap.tagged | {snap.released}
+    missing = sorted({v for v in listed if safe_key(v) is not None and lo <= safe_key(v) <= hi and v not in shown}, key=tu.version_key)
+    out.append(
+        f"- **正式版のタグにあって表に出ない版:** {', '.join(missing) or '無し'}。"
+        "その版で始めた PR つきの会話が無い（会話の版は最初に読んだ版で決まる）"
+    )
     live = sorted({s.version for s in sessions if s.end >= until - LIVE_WINDOW}, key=tu.version_key)
     out.append(
         f"- **打ち切りの {LIVE_WINDOW // 60} 分前以降にも行がある会話を含む版:** {', '.join(live) or '無し'}。"
@@ -226,9 +221,12 @@ def _diff_table_rows(diffs) -> list[list[str]]:
     ]
 
 
-def _reading_lines(large: list[str]) -> list[str]:
+def _reading_lines(large: list[str], diffs: list) -> list[str]:
+    """読み取りの節の本文。前の行と比べられた版が無ければ、差が小さいとは書かず、算出できなかったと書く。"""
     if large:
         return [f"差の大きい版: {', '.join(large)}。手引き（README.md）に従い、版ごとに 1〜3 行をここへ書く。"]
+    if not any(ratio is not None for _, _, ratio in diffs):
+        return [f"前の版と比べられる版が無いため、版ごとの差は算出できなかった（PR を作った会話のある版: {len(diffs)} 件）。"]
     return [f"差の大きい版は無い（すべて ±{THRESHOLD:.0%} の内）。読み取りは要らない。"]
 
 
@@ -279,7 +277,7 @@ def render(snap: Snapshot) -> str:
         ["ndf の版", "層", "起動", "P", "k", "書き込み 5 分", "書き込み 1 時間", "書き直し", "うち 5 分超", "1 起動あたりの書き直し"],
         layer_rows(by_version["per_role"]),
     )
-    out += ["", "## 読み取り", "", *_reading_lines(large)]
+    out += ["", "## 読み取り", "", *_reading_lines(large, diffs)]
     body = tu.render_md(by_version, ["version"])
     body = "\n".join("#" + line if line.startswith("## ") else line for line in body.splitlines())
     out += ["", "## 集計の出力", "", body]
@@ -339,7 +337,7 @@ def build(args, floor: str, prev, until_s: str, until: float, date: str) -> tupl
             large,
             by_version,
             sessions,
-            args.changelog,
+            {r.version for r in tu.release_map.load_releases(args.repo)},
         )
     )
     return full, md, large
@@ -360,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--until", help="打ち切りの時刻（ISO 8601・時間帯つき）。既定は実行した時刻（UTC・分で切り捨て）")
     ap.add_argument("--min-version", help="表の最初の行。既定は前の記録の最後の版")
     ap.add_argument("--out", type=Path, default=REPO / "docs/metrics/ndf-token-usage")
-    ap.add_argument("--changelog", type=Path, default=REPO / "CHANGELOG.md")
+    ap.add_argument("--repo", type=Path, default=REPO, help="正式版のタグを読むリポジトリ（既定 %(default)s）")
     ap.add_argument("--claude-root", type=Path, default=home / ".claude/projects")
     ap.add_argument("--codex-root", type=Path, default=home / ".codex/sessions")
     ap.add_argument("--kiro-root", type=Path, default=home / ".kiro/sessions/cli")

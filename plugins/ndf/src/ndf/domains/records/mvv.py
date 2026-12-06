@@ -23,7 +23,9 @@ from ndf import contracts, identity
 from ndf.adapters import git as git_mod
 from ndf.adapters import markdown, publish, run_log
 from ndf.adapters.github import GitHub, GitHubError, Pull
+from ndf.adapters.github_pulls import previous_name
 from ndf.contracts import internal, worker_paths
+from ndf.core import places
 from ndf.core.converge import oscillation
 from ndf.domains.records import files, jsonl
 from ndf.domains.records import mvv_decide as md
@@ -83,17 +85,14 @@ def record_path(file_id: str) -> Path:
 
 @cache
 def repo_key(root: Path) -> str:
-    """記録の `repo`（メインディレクトリの絶対パス。worktree から呼んでも同じ）。git の外なら `MvvError`。
+    """記録の `repo`（メインディレクトリの絶対パス。worktree から呼んでも同じ）。求められなければ `MvvError`。
 
-    git は 1 回だけ起動する（プロセスの中で覚える）。
+    git の起動はプロセスの中で覚える。
     """
     try:
-        entries = git_mod.Git(root).worktrees()
-    except git_mod.GitError as exc:
+        return str(places.main_dir(root))
+    except places.PlaceError as exc:
         raise MvvError(f"メインディレクトリを解けない: {exc}") from exc
-    if not entries:
-        raise MvvError(f"メインディレクトリを解けない: {root}")
-    return str(entries[0].path)
 
 
 def decl_path() -> str:
@@ -134,9 +133,10 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _blob_id(data: bytes) -> str:
-    """Git の blob の id（Git を起動せずに元のバイト列から求める）。"""
-    return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+def blob_id(raw: bytes, width: int = 40) -> str:
+    """`raw` を Git の blob にしたときの ID（Git を起動しない。`width` 桁。64 桁なら SHA-256 のリポジトリ）。"""
+    algo = hashlib.sha256 if width == 64 else hashlib.sha1
+    return algo(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
 
 
 def _commit_of(g: git_mod.Git, ref: str) -> str:
@@ -150,7 +150,7 @@ def _decl_blob(g: git_mod.Git, commit: str) -> Optional[str]:
     """コミットのツリーにある設定の blob の名前。エントリが無いと確かめられたときだけ None（読めなければ `MvvError`）。"""
     where = f"{commit} の {decl_path()}"
     try:
-        listed = g.run("ls-tree", "-z", "--full-tree", commit, "--", decl_path())
+        listed = g.run("ls-tree", "-z", git_mod.FULL_TREE, commit, "--", decl_path())
     except git_mod.GitError as exc:
         raise MvvError(f"{where} があるかを確かめられない: {exc}") from exc
     if not listed:
@@ -218,6 +218,13 @@ def _write_verified(path: Path, data: bytes, sha256: str) -> Path:
     return path
 
 
+def write_private(path: Path, text: str) -> Path:
+    """`path` を所有者だけが読める（0600）中身 `text` のファイルにする。排他的に作った一時ファイルから置き換えるので、
+    `path` がシンボリックリンクでも先のファイルへは書かない。"""
+    data = text.encode("utf-8")
+    return _write_verified(path, data, _sha256(data))
+
+
 def mismatch_detail(blobs: Mapping[str, str]) -> str:
     """本文が承認の後に変わったことを伝える文。`blobs` は `Snapshot.blobs`（最後が本文）。"""
     return f"ベースの MVV の本文が承認の記録と合わない: {list(blobs)[-1]}"
@@ -283,10 +290,10 @@ def _read(g: git_mod.Git, root: Path, ref: str, allow_mismatch: bool) -> tuple[S
         raise MvvError(f"{commit} の MVV の設定（{decl_path()}）を読めない: {held}")
     decl = decl_from(raw, commit, root)
     if md.status(decl, None) == md.State.UNAPPROVED:
-        return _without_approval(md.State.UNAPPROVED, {decl_path(): _blob_id(raw)}, commit), b"", b""
+        return _without_approval(md.State.UNAPPROVED, {decl_path(): blob_id(raw)}, commit), b"", b""
     path = md.body_path(decl)
     body = guess if path == usual and guess is not None else _blob(g, f"{commit}:{path}", f"{commit} の MVV の本文（{path}）")
-    blobs = {decl_path(): _blob_id(raw), path: _blob_id(body)}
+    blobs = {decl_path(): blob_id(raw), path: blob_id(body)}
     body = md.approved_form(decl, body)
     sha = _sha256(body)
     state = md.status(decl, sha)
@@ -509,6 +516,12 @@ def _private_lock(path: Path) -> Any:
     return jsonl.lock(path)
 
 
+def append_private(path: Path, row: Mapping[str, Any], kind: str) -> dict[str, Any]:
+    """錠を取り、種類 `kind` の 1 行を所有者だけが読めるファイル（0600）へ足して、書いた行を返す。"""
+    with _private_lock(path):
+        return _append_record(path, row, kind)
+
+
 def record_failure(row: Mapping[str, Any]) -> str:
     """失敗の診断の記録（表 ndf-files の mvv-gate-failures）へ 1 行足し、行の識別子を返す。書けなければ例外をそのまま投げる。
 
@@ -534,15 +547,17 @@ def record_key(text: str) -> str:
 
 
 class ReviewTarget(NamedTuple):
-    """`record_review` が書く記録の `repo`（`repo_key` の値）・`pr`・`head`（レビューした PR とその head）。"""
+    """`record_review` が書く記録の `repo`（`repo_key` の値）・`pr`・`head`（レビューした PR とその head）・`target`（その PR の
+    GitHub の `<所有者>/<リポジトリ>`。分からなければ None で、記録に `github_repo` を書かない）。"""
 
     repo: str
     pr: int
     head: str
+    target: Optional[str]
 
 
 class ReviewWrite(NamedTuple):
-    """`record_review` の結果。`written` は足した行の数、`missing` は記録に無いままの必須の行（`redline`・`deferred`）、
+    """`record_review` の結果。`written` は足した行の数、`missing` は記録に無いままの必須の行（`deferred`）、
     `cause` は最初の失敗の原因（`failure_cause` の形。失敗が無ければ None）。"""
 
     written: int
@@ -562,13 +577,14 @@ def failure_cause(step: str, exc: BaseException) -> str:
 def _review_rows_of(target: ReviewTarget, snapshot: Snapshot, found: Sequence[md.Judged], clean: Any) -> list[dict[str, Any]]:
     # 同じ秒の中でも、直した時刻（`md.REVIEW_FIXED_AT`）との前後を見分けられるよう、時刻はマイクロ秒まで書く
     shared = {"at": jsonl.now_exact(), "repo": target.repo, "pr": target.pr, "mvv_version": snapshot.version, "sha256": snapshot.sha256}
+    named = {} if target.target is None else {md.REVIEW_TARGET: md.review_target(target.target)}
     texts = [t for f in found for t in f.free_texts] if clean is not None else []
     shown = dict(zip(texts, clean(texts), strict=True)) if clean is not None and texts else {}
     keyed = [(record_key(str(f.row["text"])), f) for f in found]
     reviews = [{**md.review_entry(f, shown if clean is not None else None), "key": key} for key, f in keyed]
     # 必須の行を先に書く（後の通常の行の失敗で、必須の行が欠けない）
     ordered = sorted(md.one_per_key(reviews), key=lambda e: e["outcome"] not in md.REVIEW_REQUIRED)
-    return [{**shared, "kind": md.MVV_REVIEW, "head": target.head, **e} for e in ordered]
+    return [{**shared, **named, "kind": md.MVV_REVIEW, "head": target.head, **e} for e in ordered]
 
 
 def unwritable(snapshot: Snapshot, rows: Sequence[Mapping[str, Any]], cause: str) -> ReviewWrite:
@@ -589,16 +605,17 @@ class HoldIndex:
     keys: set[str] = field(default_factory=set)
 
 
-def _of_pr_rows(repo: str, pr: int) -> Callable[[Mapping[str, Any]], bool]:
-    return lambda row: row.get("kind") == md.MVV_REVIEW and row.get("repo") == repo and row.get("pr") == pr
+def _of_pr_rows(entry: Mapping[str, Any]) -> Callable[[Mapping[str, Any]], bool]:
+    """`entry` と同じ PR の指摘の記録か（`_of_pr` と同じ照らし方で、種類は指摘の記録に限る）。"""
+    return _of_pr({**entry, "kind": md.MVV_REVIEW})
 
 
-def _skip_unheld(index: HoldIndex, repo: str, pr: int, resolving: dict[str, str], entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _skip_unheld(index: HoldIndex, resolving: dict[str, str], entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """候補 `index` に無いキーの、直した通常の指摘の記録を `entries` と `resolving` から外す。`index` は `size` より後に足された
     行だけを読んで更新する（足された行の PR のキーはすべて候補に足す）。確かめられなければ何も外さない。"""
     if index.size < 0:
         return entries
-    tail = jsonl.read_rows_after(record_path("mvv-validation"), index.size, kind="mvv-validation", wanted=_of_pr_rows(repo, pr))
+    tail = jsonl.read_rows_after(record_path("mvv-validation"), index.size, kind="mvv-validation", wanted=_of_pr_rows(entries[0]))
     if tail is None or tail[1]:
         index.size = -1
         return entries
@@ -641,7 +658,7 @@ def record_review(
     # 通常の指摘を直した記録は、同じキーの保留が通常の指摘の見送りで、その見送りより後に直したときだけ書く（追記の前の読み取りで照らす）
     resolving = {record_key(str(f.row["text"])): str(f.row[md.REVIEW_FIXED_AT]) for f in found if f.plain and f.outcome == md.REVIEW_FIXED}
     if resolving and index is not None:
-        entries = _skip_unheld(index, target.repo, target.pr, resolving, entries)
+        entries = _skip_unheld(index, resolving, entries)
         if not entries:
             return ReviewWrite(0, (), None)
     wrote, left, cause = _append_reviews(entries, resolving, index)
@@ -655,8 +672,10 @@ def record_review(
 
 
 def _of_pr(entry: Mapping[str, Any]) -> Callable[[Mapping[str, Any]], bool]:
-    """`entry` と同じ種類・リポジトリ・PR の記録か。"""
-    return lambda row: all(row.get(k) == entry[k] for k in ("kind", "repo", "pr"))
+    """`entry` と同じ種類・リポジトリ・PR の記録か。GitHub のリポジトリ（`github_repo`）も比べ、無いものどうしは同じとする
+    （見送りの兆候は持たない）。"""
+    named = entry.get(md.REVIEW_TARGET)
+    return lambda row: all(row.get(k) == entry[k] for k in ("kind", "repo", "pr")) and row.get(md.REVIEW_TARGET) == named
 
 
 def _append_missing(
@@ -696,7 +715,7 @@ def _append_reviews(
 ) -> tuple[int, list[dict[str, Any]], Optional[str]]:
     """指摘の記録のうち、同じキーの最後の記録（時刻の順。同じ時刻なら追記の順）と違うものを足す。直した通常の指摘の記録で
     キーが `resolving`（キー → 直した時刻）にあるものは、同じキーの保留を解けるときだけ足す（`md.plain_fix_clears`）。
-    レッドライン・見送りなど、ほかの終わり方の記録には照らさない。`index` は読んだ記録から確かな候補に更新する。"""
+    見送りなど、ほかの終わり方の記録には照らさない。`index` は読んだ記録から確かな候補に更新する。"""
     left: set[str] = set()
 
     def missing(held: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -798,10 +817,7 @@ COMPARE_FILES_CAP = 300
 # 比較の API を読む権限が無いときの HTTP の状態。非公開のリポジトリで権限が無いと 404、明示の拒否は 403（手元の git で読む）
 COMPARE_DENIED = (403, 404)
 # 手元の git で比較を読み直すときの差分の形（手元の Git の設定で出力の形が変わらないよう固定する。#3959）
-LOCAL_DIFF = (
-    "--merge-base", "--patch", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
-    "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-M",
-)  # fmt: skip
+LOCAL_DIFF = ("--merge-base", "--patch", "--ignore-submodules=none", "--submodule=short", "-M", *git_mod.FIXED_DIFF)
 
 
 def compare_files(hub: GitHub, g: git_mod.Git, remote: str, base: str, head: str) -> list[dict[str, Any]]:
@@ -848,8 +864,7 @@ def _local_files(g: git_mod.Git, remote: str, base: str, head: str) -> list[dict
 
 def changed_of(rows: list[dict[str, Any]]) -> list[Changed]:
     """GitHub の files の行 → 機械の検査の変えたファイル（名前を変えた前のパスを持つ）。"""
-    return [Changed(str(f["filename"]), f["previous_filename"] if "previous_filename" in f else None,
-                    f["status"] == "renamed") for f in rows]  # fmt: skip
+    return [Changed(str(f["filename"]), previous_name(f), f["status"] == "renamed") for f in rows]  # fmt: skip
 
 
 def pr_facts(hub: GitHub, number: int, base: MvvFacts, rows: list[dict[str, Any]], pull: Optional[Pull] = None) -> MvvFacts:

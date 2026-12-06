@@ -10,20 +10,37 @@ import json
 import pytest
 
 from ndf.core import loop
-from ndf.progress import lane, plan, store
-from ndf.progress.lane import launch, liveness
+from ndf.progress import command, lane, plan, store
+from ndf.progress.lane import launch, liveness, machine
+from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import run, run_decide
 from ndf.progress.plan.run_decide import Complete, Done, Launch, Observe, Policy, Report, RunState, Sleep, Withdraw
-from plan_decls import REPO
+from plan_decls import NO_SEAT, REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
 
 POLICY = Policy(poll=30.0, attempts=2)
 
 
-def _snap(state="running", complete=False, wakeable=(), running=(), reported=(), answered=(), stalls=(), halts=(), judged=True):
+def _snap(
+    state="running",
+    complete=False,
+    wakeable=(),
+    running=(),
+    reported=(),
+    answered=(),
+    stalls=(),
+    halts=(),
+    judged=True,
+    released=(),
+    idle=(),
+    listed_seq=0,
+    free=None,
+    relist=None,
+):
     snap = run_decide.snapshot(state, complete, list(wakeable), list(running), list(reported), list(answered))
-    return run_decide.with_halts(run_decide.with_stalls(snap, stalls, judged=judged), halts)
+    snap = run_decide.with_released(run_decide.with_halts(run_decide.with_stalls(snap, stalls, judged=judged), halts), released)
+    return run_decide.with_idle(snap, list(idle), listed_seq, free, relist)
 
 
 @pytest.fixture(autouse=True)
@@ -80,6 +97,47 @@ def test_a_row_with_an_answer_but_no_next_wakes_its_conductor_once_per_answer():
     # 次の回答が載れば、新しいキーで再起動する
     act, state, _ = _step(state, Done(Observe(), _snap(running=[("a", "r1", "s1")], answered=[("a", "r1", "s1", 9)])))
     assert act == Launch("a", "r1", resume="s1", seq=9)
+
+
+# --- 待ちが解けた行の起動し直し（#4050 の Task 9・受け入れ条件 4） ----------------------------------------
+
+RELEASED = [("b", "r1", "sb", 9)]
+HELD_RUNNING = [("b", "r1", "sb")]
+
+
+def test_a_row_whose_wait_cleared_is_relaunched_once_on_its_own_seat():
+    act, state, _ = _step(RunState(), Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED)))
+    # 回答の後の next と同じ続きの起動（行を始めた席のまま。上限の判定を通さない）
+    assert act == Launch("b", "r1", resume="sb", seq=9) and act.key == "next:sb:9" and act.continues
+    act, state, _ = _step(state, Done(act, {"ok": True, "detail": "起動した"}))
+    assert act == Sleep(30.0)
+    act, state, _ = _step(state, Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED)))
+    assert act == Sleep(30.0) and state.started == ("next:sb:9",)
+
+
+def test_a_row_still_waiting_is_not_relaunched():
+    act, _, _ = _step(RunState(), Done(Observe(), _snap(running=HELD_RUNNING)))
+    assert act == Sleep(30.0)
+
+
+def test_a_row_with_an_answer_and_a_cleared_wait_gets_one_continuation():
+    snap = _snap(running=HELD_RUNNING, answered=[("b", "r1", "sb", 7)], released=RELEASED)
+    act, state, _ = _step(RunState(), Done(Observe(), snap))
+    assert act == Launch("b", "r1", resume="sb", seq=7)
+    act, state, _ = _step(state, Done(act, {"ok": True, "detail": "起動した"}))
+    assert act == Sleep(30.0)
+
+
+def test_a_relaunch_that_keeps_failing_is_reported_once_and_not_retried():
+    act, state, _ = _step(RunState(), Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED)))
+    act, state, _ = _step(state, Done(act, {"ok": False, "detail": "tmux が無い"}))
+    assert act == Sleep(30.0)
+    act, state, _ = _step(state, Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED)))
+    act, state, _ = _step(state, Done(act, {"ok": False, "detail": "tmux が無い"}))
+    assert act == Report("b", "next:sb:9", "next:sb:9: tmux が無い") and state.failed == ("next:sb:9",)
+    act, state, _ = _step(state, Done(act, "request-1"))
+    act, state, _ = _step(state, Done(Observe(), _snap(running=HELD_RUNNING, released=RELEASED, reported=["next:sb:9"])))
+    assert act == Sleep(30.0)
 
 
 def test_a_stopped_plan_does_not_wake_a_row_for_its_answer():
@@ -334,8 +392,9 @@ def test_complete_plan_is_written_when_all_rows_are_done_and_the_run_finishes():
     assert act == Complete()
     _, state, finished = _step(state, Done(act, True))
     assert finished and state.outcome == "completed"
+    # 完了を書けなかった（排他の中の読み直しで一覧か作り直しの待ちが残った）ら、次の観測までの間を置く（#4050 の Task 12）
     act, _, finished = _step(state, Done(Complete(), False))
-    assert act == Observe() and not finished
+    assert act == Sleep(30.0) and not finished
 
 
 def test_a_stopped_plan_cancels_running_sprints_then_ends_as_stopped():
@@ -414,6 +473,18 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "relaunch": [],
         "stall_requests": [],
         "halts": [],
+        "released": [],
+        "idle": [],
+        "listed_seq": 0,
+        "relist": None,
+        "free": None,
+        "assigned": [],
+        "works": [],
+        "deliveries": [],
+        "merged": [],
+        "overlaps": [],
+        "release": None,
+        "urgent": False,
     }
     assert list(snap) == [
         "state",
@@ -428,6 +499,18 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "relaunch",
         "stall_requests",
         "halts",
+        "released",
+        "idle",
+        "listed_seq",
+        "relist",
+        "free",
+        "assigned",
+        "works",
+        "deliveries",
+        "merged",
+        "overlaps",
+        "release",
+        "urgent",
     ]
 
 
@@ -481,16 +564,21 @@ def _start(conn, pid, lane_name, key):
     return sid
 
 
-def test_snapshot_reads_both_tables_and_follows_after(opened):
-    """計画の状態は計画とレーンのステートマシンから読める（受け入れ条件 4）。b は a の行 r1 の後に起動できる。生死の材料（found）を渡さない読みは判定しない（judged が偽）。"""
+def test_snapshot_reads_both_tables_and_follows_after(opened, monkeypatch):
+    """計画の状態は計画とレーンのステートマシンから読める（受け入れ条件 4）。スプリントの行の b は after を見ずに起動でき、
+    after の起点の a が先に並ぶ（#4050 の決定 2）。生死の材料（found）を渡さない読みは判定しない（judged が偽）。
+    空き（free）は自分の計画の稼働中のレーンを上限から引いた数である（#4050 の Task 12）。"""
+    monkeypatch.setattr(machine, "cap", lambda *a, **k: 4)
     pid = _create(opened, _doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",), after=("a/r1",))))
-    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r1")], judged=False)
+    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r1"), ("b", "r1")], judged=False, free=4)
     with store.transaction(opened) as conn:
         sid = _start(conn, pid, "a", "r1")
-    assert _snapshot(opened, pid) == _snap(running=[("a", "r1", sid)], judged=False)
+    assert _snapshot(opened, pid) == _snap(wakeable=[("b", "r1")], running=[("a", "r1", sid)], judged=False, free=3)
     with store.transaction(opened) as conn:
         lane.end_row(conn, sid, "completed", "conductor")
-    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r2"), ("b", "r1")], judged=False)
+    # 終わったスプリントの行は、最後の観測が済むまで読み直しのたびに観測する（#4295）
+    ended = _snap(wakeable=[("a", "r2"), ("b", "r1")], judged=False, free=4)
+    assert _snapshot(opened, pid) == {**ended, "urgent": True}
 
 
 def test_first_input_starts_the_row_with_the_lane_table_as_parent(opened):
@@ -514,6 +602,39 @@ def test_snapshot_lists_a_running_row_whose_answer_has_no_next_and_drops_it_afte
         lane.record_resumed(conn, sid, "conductor")
     assert '"resumed"' in text and '"next"' in text and sid in text
     assert _snapshot(opened, pid)["answered"] == []
+
+
+def test_a_row_answered_only_by_the_answered_command_is_launched_to_continue(st, repo, capsys):
+    """`ndf lanes answered` だけで回答した行には、回答の後の起動の手が出る（#4304 の退行テスト）。"""
+    rid = command.repo_id(repo)
+    with store.transaction(st) as conn:
+        pid = plan.create_plan(conn, rid, _doc(_decl("a", [[1]])), True)
+        sid = _start(conn, pid, "a", "r1")
+    assert plan_cli.main(["answered", sid, "--answer", "はい"]) == 0
+    capsys.readouterr()
+    snap = _snapshot(st, pid)
+    ((_, _, _, seq),) = snap["answered"]
+    act, _, _ = _step(RunState(), Done(Observe(), snap))
+    assert act == Launch("a", "r1", resume=sid, seq=seq)
+
+
+def test_snapshot_lists_a_held_row_once_its_wait_clears_until_it_enters_the_phase(opened):
+    pid = _create(opened, _doc(_decl("a", [[1]]), _decl("b", [[2]], after=("a",))))
+    with store.transaction(opened) as conn:
+        sa_, sb = _start(conn, pid, "a", "r1"), _start(conn, pid, "b", "r1")
+        held = lane.hold_phases(conn, sb, [lane.HoldItem("実装", "implement", ("a",))]).record["seq"]
+    assert _snapshot(opened, pid)["released"] == []
+    with store.transaction(opened) as conn:
+        lane.end_row(conn, sa_, "completed", "workflow")
+    assert _snapshot(opened, pid)["released"] == [["b", "r1", sb, held]]
+    # 起動し直した conductor の row resumed では外れず、実装の開始で外れる
+    with store.transaction(opened) as conn:
+        lane.record_resumed(conn, sb, "conductor")
+    assert _snapshot(opened, pid)["released"] == [["b", "r1", sb, held]]
+    with store.transaction(opened) as conn:
+        draft = lane.model.EventDraft(lane.ROW_ENTERED, "conductor", "r1", payload={"phase": "implement", "stage": "実装", "review": False})
+        lane.checked_write(conn, pid, "b", [draft])
+    assert _snapshot(opened, pid)["released"] == []
 
 
 def test_snapshot_relaunches_a_stalled_wrapper_only_while_the_account_is_usable(opened):
@@ -697,3 +818,172 @@ def test_loop_without_dbos_gives_the_same_decisions():
 
     final = loop.run(lambda s, d: run_decide.decide(POLICY, s, d), perform, RunState())
     assert final.as_result() == {"outcome": "completed", "launched": ["a/r1"], "failed": [], "errors": []}
+
+
+# --- 現状固定（#4575 の Task 1）: 再開の指示の項目を持たない記録から、前と同じ操作の列が出る ---------------------------
+
+
+def _replay(snaps, launched):
+    """読み直しのたびに `snaps` を 1 つずつ JSON を通して渡し（記録から読み戻した形）、出た操作の列を返す。起動の結果は `launched`
+    から順に取り、知らせは `request-<番号>`、閉じる・完了は真を返す。読み直しの材料が尽きるか、終われば止める。"""
+    snaps, launched = list(snaps), list(launched)
+    acts, state, done = [], RunState(), None
+    while True:
+        nxt = run_decide.decide(POLICY, state, done)
+        state = nxt.state
+        if nxt.finished:
+            return [*acts, ("finished", state.outcome)]
+        act = nxt.act
+        acts.append(act)
+        if isinstance(act, Observe):
+            if not snaps:
+                return acts
+            done = Done(act, json.loads(json.dumps(snaps.pop(0))))
+        elif isinstance(act, Launch):
+            done = Done(act, launched.pop(0))
+        elif isinstance(act, Report):
+            done = Done(act, f"request-{len(acts)}")
+        else:
+            done = Done(act) if isinstance(act, Sleep) else Done(act, True)
+
+
+def test_4575_a_record_without_recovery_items_replays_into_the_same_acts():
+    """11.0.52 が残した形の写し（指示の項目が無い）の並びから、起動・回答の後の起動・止まりの知らせ・中止・終わりが今と同じ順で出る。
+    指示の無い消えたレーン（ラッパーが止まった a）は知らせだけで、起動の操作を出さない（受け入れ条件 6・非機能の移行性）。"""
+    ok = {"ok": True, "detail": "起動した"}
+    running = [("a", "r1", "s1"), ("b", "r1", "s2")]
+    stall = ("a", "stall:a/r1:stalled", "レーン a の行 r1: ラッパーが止まった", None, "r1")
+    snaps = [
+        _snap(wakeable=[("a", "r1"), ("b", "r1")]),
+        _snap(running=running, answered=[("b", "r1", "s2", 3)]),
+        _snap(running=running, stalls=[stall]),
+        _snap(running=running, reported=["stall:a/r1:stalled"], stalls=[stall]),
+        _snap(state="cancelled", running=[("a", "r1", "s1")]),
+        _snap(state="cancelled"),
+    ]
+    got = _replay(snaps, [ok, {"ok": False, "detail": "tmux が無い"}, ok, ok, ok])
+    reports = [(a.lane, a.key, a.kind) for a in got if isinstance(a, Report)]
+    assert reports == [("a", "stall:a/r1:stalled", run_decide.LANE_STALLED)]
+    assert [a for a in got if not isinstance(a, Report)] == [
+        Observe(),
+        Launch("a", "r1"),
+        Launch("b", "r1"),
+        Sleep(30.0),
+        Observe(),
+        Launch("b", "r1", resume="s2", seq=3),
+        Sleep(30.0),
+        Observe(),
+        Sleep(30.0),
+        Observe(),
+        Sleep(30.0),
+        Observe(),
+        Launch("a", "r1", cancel="s1"),
+        Sleep(30.0),
+        Observe(),
+        ("finished", "stopped"),
+    ]
+    assert isinstance(got[8], Report)
+
+
+# --- #4575 の Task 3: 席が無い続きの起動は、起動の許可を通して席の指定を外して打ち直す（決定 6・受け入れ条件 13） ----------------
+
+
+@pytest.fixture
+def lane_launch(fake_launch_lane):
+    """`launch_lane` の読み取りを偽にし、`installed_entry` と `replace` の呼び出しを数える。`replace` は `answers` を順に返す。"""
+    fake = fake_launch_lane(record=lambda seat: (seat, seat.entry))
+
+    def launch_with(cap, *results, how=None):
+        return fake.launch_with({"resume": "s1", "seq": 3} if how is None else how, *results, cap=cap)
+
+    return launch_with, fake.seen, fake.entry
+
+
+def test_4575_a_continuing_start_without_a_seat_is_launched_through_the_admission(lane_launch):
+    launch_with, seen, chosen = lane_launch
+    got = launch_with(3, NO_SEAT, {"ok": True, "detail": "起動した"})
+    assert got == {"ok": True, "detail": "起動した", "no_seat": True}
+    (first, first_entry), (again, again_entry) = seen["replace"]
+    assert (first.seated, again.seated, again.seat, again.held) == (True, False, "lane:a:r1", ("w-b",))
+    # 席なしの打ち直しは、同じステップで選んだ導入先を使い、選び直さない
+    assert first_entry == again_entry == chosen and seen["entry"] == 1
+
+
+def test_4575_a_continuing_start_without_a_seat_waits_at_the_cap_without_failing(lane_launch):
+    launch_with, seen, _ = lane_launch
+    got = launch_with(1, NO_SEAT)
+    assert got["ok"] is False and got["no_seat"] is True and got["waiting"]["reason"] == launch.MACHINE_LANES
+    assert len(seen["replace"]) == 1 and seen["entry"] == 1
+
+
+def test_4044_a_start_and_a_retry_without_a_seat_write_the_same_version_2_index(lane_launch, tmp_path):
+    """行を始める起動と、シートが無い続きの起動の打ち直しは、同じ形のバージョン 2 の索引（保存先と接続先）を書く（_place）。"""
+    launch_with, _, _ = lane_launch
+    assert launch_with(3, {"ok": True, "detail": "起動した"}, how={})["ok"]
+    (first,) = machine.indexed()
+    machine.unindex_plan("plan:own")
+    assert launch_with(3, NO_SEAT, {"ok": True, "detail": "起動した"})["ok"]
+    (again,) = machine.indexed()
+    assert (
+        first
+        == again
+        == machine.PlanPlace(
+            "plan:own", str(tmp_path), "p6", str(tmp_path / "store"), {"url": f"sqlite:///{tmp_path}/state.db", "exact": True}
+        )
+    )
+
+
+def test_4575_other_refusals_of_a_continuing_start_are_returned_as_they_are(lane_launch):
+    launch_with, seen, _ = lane_launch
+    assert launch_with(3, {"ok": False, "detail": "席が違う"}) == {"ok": False, "detail": "席が違う"}
+    assert len(seen["replace"]) == 1
+
+
+def test_4575_a_start_of_a_row_chooses_the_entry_in_replace_as_now(lane_launch):
+    launch_with, seen, _ = lane_launch
+    assert launch_with(3, {"ok": True, "detail": "起動した"}, how={})["ok"]
+    assert seen["entry"] == 0 and seen["replace"][0][1] is None and seen["replace"][0][0].seated is False
+
+
+@pytest.mark.parametrize(
+    ("snap", "act"),
+    [
+        (_snap(running=[("a", "r1", "s1")], answered=[("a", "r1", "s1", 3)]), Launch("a", "r1", resume="s1", seq=3)),
+        (_snap(state="cancelled", running=[("a", "r1", "s1")]), Launch("a", "r1", cancel="s1")),
+    ],
+)
+def test_4575_a_continuing_start_waiting_at_the_cap_opens_no_launch_failed(snap, act):
+    """席なしの打ち直しが上限で待てば、回答の後の起動も中止の起動も失敗に数えず、「起動に失敗した」を開かず、次の読み直しで打ち直す。"""
+    capped = {
+        "ok": False,
+        "no_seat": True,
+        "waiting": {"reason": launch.MACHINE_LANES, "machine_lanes": 1, "cap": 1, "unreadable": []},
+        "detail": "待つ",
+    }
+    state = RunState()
+    for _ in range(POLICY.attempts + 1):
+        got, state, _ = _step(state, Done(Observe(), snap))
+        assert got == act
+        got, state, _ = _step(state, Done(act, capped))
+        assert got == Sleep(30.0)
+    assert state.failed == () and state.count(act.key) == 0 and state.unreported == ()
+
+
+def test_4304_deliver_release_and_assemble_come_out_from_the_reads_alone():
+    """受け入れ条件 8: 回答の記録のほかにオーガナイザーのコマンドが無くても、返送・触る場所を外す・組み立ての手が出る。"""
+    snap = run_decide.snapshot("running", False, [], [["a", "r1", "s1"]])
+    snap = run_decide.with_halts(run_decide.with_stalls(snap, []), [])
+    snap = run_decide.with_progress(snap, [["request-1", "a", "r1", False, False, False]], [])
+    snap = run_decide.with_merged(snap, [["b", "r1", "s2", False]])
+    snap = run_decide.with_release(snap, {"phase": "none", "batch": ["request-3"], "ready": None})
+    state, done, acts = RunState(), Done(Observe(), snap), []
+    for result in ({"ok": True}, True, {"ok": True, "step": "start"}, None):
+        act, state, _ = _step(state, done)
+        acts.append(act)
+        done = Done(act, result)
+    assert acts == [
+        run_decide.Deliver("request-1", "a", "r1"),
+        run_decide.Release("b", "r1", "s2"),
+        run_decide.Assemble(("request-3",)),
+        Sleep(30.0),
+    ]

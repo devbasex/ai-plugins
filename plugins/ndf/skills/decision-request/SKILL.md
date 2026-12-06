@@ -28,7 +28,8 @@ description: "Before asking the user to decide or approve, lay out the findings,
 
 ## 示すもの
 
-**質問の前の応答の本文に、次の 5 つを書く。**
+**質問の前の応答の本文に、次の 5 つを書く。** 今の状態と、選んだ後に変わることは、
+[文書の書き方の基準の「現状と改善の案の書き分け」](../../contracts/data/writing-criteria.md#現状と改善の案の書き分け)に従って書き分ける。
 
 | # | 項目 | 書くこと |
 | ---: | --- | --- |
@@ -55,7 +56,8 @@ description: "Before asking the user to decide or approve, lay out the findings,
 
 ## 出す前に読ませる
 
-**質問の文と、その直前に示す材料を、読み手役に読ませてから出す。** 読み手役は、会話の経緯を知らずに、承認する人の立場で読む AI である。
+**判断の質問は、質問の文と、その直前に示す材料を、読み手役に読ませてから出す。** 承認ゲートの質問は工程のステップが読ませるので、
+問う側は読み手役を自分で起動しない。読み手役は、会話の経緯を知らずに、承認する人の立場で読む AI である。
 手順と記録は `development-workflow` の
 [approval-request.md の「読み手役の確認」](../development-workflow/references/approval-request.md#読み手役の確認) にある。読ませた記録が無いと、
 Claude Code では hook が質問を止める。

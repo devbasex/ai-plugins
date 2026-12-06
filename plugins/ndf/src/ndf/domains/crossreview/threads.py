@@ -6,7 +6,8 @@
 - 場所: 相手役が返した `path`・`line`（#3941）があればそこに付ける。無ければ指摘の `section`（`<パス>#<シンボル>`）のパスに、
   本文の先頭の `<名前>:<行>` が同じファイルを指せばその行に付ける。行の分からない指摘はファイルに付ける（`subject_type: file`）。
   場所が分からない・PR の差分に無いファイルの指摘はスレッドにしない（中身は記録のコメントの「指摘」の表に載る）
-- 行の分かる指摘は、付けるコミット（指摘のラウンドの head）ごとに 1 つのレビューでまとめて書く（#4016 の決定 4）。
+- 行の分かる指摘は、付けるコミット（指摘のラウンドの head。位置を置き換えた指摘は `placed_round` の head）
+  ごとに 1 つのレビューでまとめて書く（#4016 の決定 4）。
   レビューが行の位置で断られた組だけを 1 件ずつの書き込みへ落とす（決定 5）
 - この実行で閉じた（直した・見送った）指摘は、閉じた理由を最初のコメントへ入れて返信を省く（決定 6）。前の実行の
   スレッドを持つ指摘が閉じたときだけ返信する。閉じた指摘のスレッドは 1 件ずつ resolve する（決定 9）
@@ -14,6 +15,7 @@
   書かずに状態ファイルの記録を PR から戻す（保存の前に落ちた打ち直しで二重に書かない。不変条件 I4）
 - 未解決の指摘: スレッドを開いたまま残す（次の実行が `prior_decide.carried` で引き継ぐ）
 - 収束の妨げにならない重さ（`minor`・`nit`）の指摘はスレッドにしない（記録のコメントの表にだけ載る。#3941）
+- 線引きで直さずに残した指摘（`parked`）はスレッドにしない（#3780）
 - 書く操作が GitHub の二次レート制限に当たったら待って打ち直す（`patient`）。書き込みの間隔と、内容を作る書き込みを
   数えるウィンドウの上限はマシン全体の `WriteGate`（`github.write-spacing`・`github.content-window.minute`・
   `github.content-window.hour`）が持つ
@@ -28,8 +30,9 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, NamedTuple, Optional, Protocol, TypeVar
 
+from ndf.adapters.github_pulls import target_of
 from ndf.contracts import limits
-from ndf.domains.crossreview import criteria_decide, journal, prior_decide, report_decide, store, throttle_decide
+from ndf.domains.crossreview import criteria_decide, journal, leftover_decide, prior_decide, report_decide, store, throttle_decide
 from ndf.domains.crossreview import finish_decide as fin
 
 T = TypeVar("T")
@@ -38,8 +41,8 @@ T = TypeVar("T")
 THREADS = report_decide.THREADS
 # 指摘の発生の値（`journal` が書く）
 OCCURRENCE = journal.OCCURRENCE
-# 本文の先頭の `<名前>:<行>`
-_LOCATION = re.compile(r"^\s*`?([\w./-]+):(\d+)")
+# 指摘が指すファイルのパスと行（線引きも同じ読み方で投稿の位置を確かめる）
+location = leftover_decide.location
 # 最初のコメントと返信の本文に置く発生の値の行
 OCCURRENCE_LINE = "<!-- ndf-occurrence: {value} -->"
 _OCCURRENCE = re.compile(r"<!-- ndf-occurrence: (\S+) -->")
@@ -86,12 +89,30 @@ class Port(Protocol):
     def resolve(self, comment_id: int) -> None: ...
 
 
+class ReadPr(NamedTuple):
+    """スレッドと同じ応答から実際に読んだ PR。`ident` は `<所有者>/<リポジトリ>#<番号>`、`branch`・`head` は head ブランチと
+    その先頭のコミット、`head_repo` は head ブランチのあるリポジトリ（応答に無ければ空）。"""
+
+    ident: str
+    branch: str
+    head: str
+    head_repo: str
+
+
 class Reader(Protocol):
     """PR のコメントを読む口（テストは偽物）。失敗は例外。`comments` は PR コメント（引き継ぎの確かめに要る記録のコメントを
     含む）、`reviews` はインラインのレビューコメントとレビュー本文（相手役へ渡す参考資料にだけ使う）。`base` は PR の
-    マージ先のブランチの名前。"""
+    マージ先のブランチの名前、`repo` はその PR のベースリポジトリ（`<所有者>/<リポジトリ>`）、`fetched` は対象のリポジトリを
+    作業場所のリモートの URL から決めたときのその値（それ以外は None）、`read_pr` は `open_threads` が読んだ PR（読めていなければ
+    None。要求を足さない）。"""
 
     def base(self) -> str: ...
+
+    def repo(self) -> str: ...
+
+    def fetched(self) -> Optional[str]: ...
+
+    def read_pr(self) -> Optional[ReadPr]: ...
 
     def comments(self) -> list[prior_decide.Remark]: ...
 
@@ -99,24 +120,15 @@ class Reader(Protocol):
 
     def open_threads(self) -> list[prior_decide.Thread]: ...
 
+    def author_access(self) -> tuple[bool, Optional[str]]: ...
 
-def location(finding: Mapping[str, Any]) -> tuple[Optional[str], Optional[int]]:
-    """指摘が指すファイルのパスと行（分からなければ None）。相手役が返した `path`・`line` を先に使う。"""
-    given = finding.get("path")
-    if isinstance(given, str) and given.strip():
-        line = finding.get("line")
-        return given.strip(), line if type(line) is int and line > 0 else None
-    section = finding.get("section")
-    path = section.split("#", 1)[0] if isinstance(section, str) and section else None
-    if not path:
-        return None, None
-    text = finding.get("text")
-    found = _LOCATION.match(text) if isinstance(text, str) else None
-    if found is None:
-        return path, None
-    named = found.group(1)
-    same = named == path or path.endswith("/" + named)
-    return path, int(found.group(2)) if same else None
+
+def _side_repo(pull: Mapping[str, Any], side: str) -> Optional[str]:
+    """PR の応答の `head`・`base` のリポジトリの `<所有者>/<名前>`（無ければ None）。"""
+    ref = pull.get(side)
+    repo = ref.get("repo") if isinstance(ref, dict) else None
+    name = repo.get("full_name") if isinstance(repo, dict) else None
+    return name if isinstance(name, str) else None
 
 
 def _round_head(rounds: Sequence[Mapping[str, Any]], round_no: Any) -> Optional[str]:
@@ -124,6 +136,11 @@ def _round_head(rounds: Sequence[Mapping[str, Any]], round_no: Any) -> Optional[
         if r.get("round") == round_no and isinstance(r.get("head"), str):
             return str(r["head"])
     return None
+
+
+def _placed_head(rounds: Sequence[Mapping[str, Any]], finding: Mapping[str, Any]) -> Optional[str]:
+    """指摘の `path`・`line` の基準のコミット（位置を置き換えた指摘は置き換えたラウンド、ほかは指摘のラウンドの head）。"""
+    return _round_head(rounds, finding.get(journal.PLACED_ROUND) or finding.get("round"))
 
 
 def _fix_commit(rounds: Sequence[Mapping[str, Any]], finding: Mapping[str, Any]) -> Optional[str]:
@@ -213,6 +230,11 @@ def restored(finding: Mapping[str, Any], thread: prior_decide.Thread) -> Optiona
     return {"comment": thread.comment, "replied": mark.closed or _replied(thread, occurrence), "resolved": thread.resolved}
 
 
+def mark_settled(mark: dict[str, Any]) -> None:
+    """指摘の記録を、返信も resolve も済んだ（し直さない）にする。"""
+    mark |= {"replied": True, "resolved": True}
+
+
 def refreshed(finding: Mapping[str, Any], mark: Mapping[str, Any], thread: prior_decide.Thread) -> dict[str, Any]:
     """最初のコメントの id を持つ指摘の記録を、同じ id のスレッドの返信と resolve の状態で更新する（`comment` は変えない）。"""
     own = finding_of(thread.body)
@@ -222,12 +244,14 @@ def refreshed(finding: Mapping[str, Any], mark: Mapping[str, Any], thread: prior
 
 def _wanted(finding: Any, done: Mapping[str, Any], settled: set[str]) -> bool:
     """この実行でスレッドを扱う指摘か。最初のコメントの id を持つ指摘は扱い、無い指摘は収束の妨げになる重さで、
-    巻き直しの前に閉じていないものだけ扱う（PR 3944 の r5-3）。"""
+    線引きで直さずに残しておらず（#3780）、巻き直しの前に閉じていないものだけ扱う（PR 3944 の r5-3）。"""
     if not isinstance(finding, Mapping) or not isinstance(finding.get("id"), str):
         return False
     if _has_comment(done.get(finding["id"])):
         return True
-    return criteria_decide.blocking(criteria_decide.severity_of(finding.get("severity"))) and finding["id"] not in settled
+    if finding.get(journal.PARKED) or finding["id"] in settled:
+        return False
+    return criteria_decide.blocking(criteria_decide.severity_of(finding.get("severity")))
 
 
 def _has_comment(mark: Any) -> bool:
@@ -293,7 +317,7 @@ class _Sync:
             if _has_comment(self.done.get(finding["id"])):
                 continue
             path, line = location(finding)
-            commit = _round_head(self.rounds, finding.get("round"))
+            commit = _placed_head(self.rounds, finding)
             if path is None or commit is None or path not in changed:
                 # 場所が分からない・差分に無い指摘はスレッドにしない。中身は記録のコメントの「指摘」の表に載る
                 self.done.pop(finding["id"], None)
@@ -319,7 +343,7 @@ class _Sync:
     def single(self, finding: Mapping[str, Any]) -> bool:
         """1 件をスレッドにする（行 → ファイルの付け直しは口が行う）。作れたら真。"""
         path, line = location(finding)
-        commit = _round_head(self.rounds, finding.get("round"))
+        commit = _placed_head(self.rounds, finding)
         closed = closing(finding, self.rounds)
         try:
             made = self.port.open_thread(str(path), line, str(commit), opening(finding, closed))
@@ -439,14 +463,17 @@ class GitHubPort:
     ):
         """`errors` は GitHub が断ったときの例外の型（`github.GitHubError`）。`sleep` はテストが差し替える。
         `block`（`WriteGate.block`）へ二次レート制限の打ち直しの待ちを毎回知らせ、ほかのプロセスの書き込みも止める（#4016）。
-        信頼できる書き手は、今の実行の認証の login（GraphQL の `viewer`。1 回だけ読む）と同じ書き手だけである。"""
+        信頼できる書き手は、今の実行の認証の login（`GitHub.viewer`。起票と読み取りを共有する）と同じ書き手だけである。
+        `fetched_repo` は、対象のリポジトリを作業場所のリモートの URL から決めたときに作り手が入れるその値（`Reader.fetched`）。"""
         self.hub, self.publisher, self.pr, self.errors = hub, publisher, int(pr), errors
+        self.fetched_repo: Optional[str] = None
         self.sleep, self.block = sleep, block
-        self._me: Optional[str] = None
         self._pr_head: Optional[str] = None
         self._files: Optional[frozenset[str]] = None
         self._threads: Optional[dict[int, tuple[str, bool]]] = None
         self._base: Optional[str] = None
+        # スレッドと同じ応答から読んだ head ブランチ・その先頭・head のリポジトリ
+        self._read: tuple[str, str, str] = ("", "", "")
         # `base` が先に読んだスレッド（次の `open_threads` が 1 回だけ使う）
         self._ahead: Optional[list[prior_decide.Thread]] = None
 
@@ -511,6 +538,29 @@ class GitHubPort:
         if not self._base:
             raise self.errors(f"PR #{self.pr} のマージ先のブランチを読めない（応答に無い）")
         return self._base
+
+    def repo(self) -> str:
+        """PR のベースリポジトリ（`<所有者>/<リポジトリ>`。読む先のリポジトリで、要求を足さない）。"""
+        return str(self.hub.repo)
+
+    def fetched(self) -> Optional[str]:
+        """対象のリポジトリを作業場所のリモートの URL から決めたときのその値（それ以外は None）。"""
+        return self.fetched_repo
+
+    def author_access(self) -> tuple[bool, Optional[str]]:
+        """PR がフォークからのものか（head と base のリポジトリが違う）と、PR の作者の対象リポジトリでの権限（`GitHub.permission`）。
+        ラウンドテストが PR のコードを手元で実行してよいかを決める（`round_tests.may_run_locally`。#4850 の決定 5）。読めなければ例外。"""
+        raw = self.hub.rest("GET", f"/repos/{self.hub.repo}/pulls/{self.pr}")
+        # 消したフォークの PR は head の repo が null になる。名前を読めなければフォークとみなす（実行しない側）
+        head, base = _side_repo(raw, "head"), _side_repo(raw, "base")
+        user = raw.get("user")
+        login = user.get("login") if isinstance(user, dict) else None
+        return head is None or head != base, self.hub.permission(login) if isinstance(login, str) and login else None
+
+    def read_pr(self) -> Optional[ReadPr]:
+        """スレッドの一覧と同じ応答から読んだ PR（読んでいないか、応答に head が無ければ None。要求を足さない）。"""
+        branch, head, head_repo = self._read
+        return ReadPr(f"{self.hub.repo}#{self.pr}", branch, head, head_repo) if branch and head else None
 
     def changed(self) -> frozenset[str]:
         """PR の変更ファイル（1 回だけ読み、`open_thread` と共有する）。"""
@@ -619,9 +669,7 @@ class GitHubPort:
         """書き手が今の実行の認証の login と同じか（cross-review 自身が書いたもの）。PR にコメントできるほかの人が同じ書式で
         書いた本文を、修正担当へ渡さない（PR 3944 の r1-3）。"""
         login = _text(author.get("login")) if isinstance(author, Mapping) else ""
-        if self._me is None:
-            self._me = _text(self.hub.graphql(VIEWER, {})["viewer"]["login"])
-        return bool(login) and login == self._me
+        return bool(login) and login == self.hub.viewer().login
 
     def _thread_of(self, comment_id: int) -> tuple[str, bool]:
         if self._threads is None or comment_id not in self._threads:
@@ -640,7 +688,10 @@ class GitHubPort:
         while True:
             repo = self.hub.repository(THREADS_QUERY, {"pr": self.pr, "after": after})
             pull = repo["pullRequest"]
-            self._base = _text(pull.get("baseRefName"))
+            self._base, head = target_of(pull)
+            fork = pull.get("headRepository")
+            head_repo = _text(fork.get("nameWithOwner")) if isinstance(fork, Mapping) else ""
+            self._read = _text(pull.get("headRefName")), head, head_repo
             page = pull["reviewThreads"]
             for node in page["nodes"]:
                 first = node["comments"]["nodes"]
@@ -682,7 +733,7 @@ FILES_PAGE = 100
 # 一覧を読み切るページの上限の方針
 LIST_PAGES = "github.list-pages"
 THREADS_QUERY = """query($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){
-pullRequest(number:$pr){baseRefName reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor}
+pullRequest(number:$pr){baseRefName headRefName headRefOid headRepository{nameWithOwner} reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor}
 nodes{id isResolved path line comments(first:1){nodes{databaseId body author{login}}}
 replies:comments(last:20){nodes{databaseId body author{login}}}}}}}}"""
 # 行の位置の誤りの理由（1 件ずつなら書ける。`pull_request_review_thread.path` の `could not be resolved` を含む）
@@ -717,6 +768,4 @@ def path_unresolved(status: int, reasons: Sequence[str]) -> bool:
     return _unprocessable(status, reasons, (_PATH_UNRESOLVED,))
 
 
-# 今の実行の認証の login
-VIEWER = "query{viewer{login}}"
 RESOLVE = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}"

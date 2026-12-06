@@ -59,10 +59,12 @@ def test_issue_4013_fixer_without_saved_sessions_never_keeps_a_conversation(
     state = _state(fake.state_dir)
     assert [f["outcome"] for f in state["findings"]] == [fin.FIXED, fin.FIXED]
     assert all(
-        set(f)
+        # 前の head からの差分で出た指摘は出所も持つ（#4850 の決定 10）
+        set(f) - {fin.ORIGIN}
         # 直した指摘は直した時刻を持つ（見送りの記録との前後を照らす。#3959）
         == {"by", "id", "key", "outcome", "reason", "round", "section", "text", "severity", "impact", "raised_severity", "occurrence"}
-        | {REVIEW_FIXED_AT}
+        # 重い指摘は判定役の確認の結果を持つ（#4363）
+        | {REVIEW_FIXED_AT, "check"}
         for f in state["findings"]
     )
     # 相手役の引数は質問のほかは participants が組んだとおり（受け入れ条件 5）
@@ -287,7 +289,8 @@ def test_issue_4013_saved_sessions_inside_the_reviewed_worktree_stop_before_any_
     code, got = run_cli(capsys, *argv, "--branch", BRANCH, "--reviewer", "codex")
     assert got["cause"]["kind"] == "invalid" and "claude" not in fake.calls
     (wt / ".ndf" / "review.json").write_text(json.dumps({"version": 1, "focus": ["重点"]}), encoding="utf-8")
-    assert settings.read_settings(repos.main, wt) == settings.ReviewSettings(("重点",), (wt / ".ndf" / "review.json").read_bytes())
+    got = settings.read_settings(repos.main, wt)
+    assert (got.focus, got.raw, got.fixer_sessions) == (("重点",), (wt / ".ndf" / "review.json").read_bytes(), False)
 
 
 def test_issue_4013_saved_sessions_in_the_reviewed_worktree_itself_stop(repos: Repos) -> None:

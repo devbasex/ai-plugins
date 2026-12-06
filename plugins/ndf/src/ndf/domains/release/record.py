@@ -15,6 +15,11 @@
 - 読む側（`read`）は write 以上の権限を持つ書き手の記録だけを読む
 - 書く前に、書く token の書き手を読む側が信用するかを確かめ、信用されなければ 1 件も書かずに `RecordError` で止まる。
   信用されない書き手（Actions の `github.token` の github-actions[bot] など）の記録は読まれず、打ち直しで重なるため
+- 閉じる手順の読み取り（`read_release`。#4580）は `record_read` にある
+- 版上げの PR の探し方（`bump_pull`。#4882）は、公開と組み立て（単位の外の PR を集める範囲）が共有する。公開するコミットの
+  `commits/<SHA>/pulls` から選び、無ければリリースブランチの名前で閉じた PR を引き、PR のコミットの `Ndf-Notes` の行で選ぶ
+- 記録の PR（含めた PR のうち番号が最も小さい PR）の記録には、リリースの対応の記録（`acceptance`）を入れる（#4735。
+  `acceptance_record`）。同じ値と単位の有効な対応の記録が既にあれば作り直さない
 """
 
 from __future__ import annotations
@@ -24,8 +29,11 @@ from typing import Any, NamedTuple, NoReturn, Optional
 
 from ndf import contracts
 from ndf.adapters.github import GitHub, Pull, text_of
+from ndf.adapters.github_pulls import PER_PAGE
 from ndf.adapters.publish import Publisher
-from ndf.domains.release import included_decide, names_decide, record_decide
+from ndf.contracts import worker_kinds
+from ndf.domains.release import acceptance_record, acceptance_record_decide, included_decide, names_decide, notes_decide, record_decide
+from ndf.domains.release.record_read import Selection, candidates
 
 # リリース後テストの記録のスキーマ
 VERIFICATION_SCHEMA = contracts.schema_path("release-verification")
@@ -56,6 +64,51 @@ class RecordElsewhere(RecordError):
         self.items = [{"kind": "pull", "number": n} for n in holders]
 
 
+class NotRecordPull(RecordElsewhere):
+    """渡した PR は値のリリース記録を持つが記録の PR（含めた PR のうち番号が最も小さい PR）でない（#4580）。"""
+
+    def __init__(self, number: int, version: str, holder: int) -> None:
+        RecordError.__init__(
+            self,
+            f"#{number} は値 {version} の記録の PR でない。リリース後テストの記録は記録の PR（含めた PR のうち番号が最も小さい "
+            f"#{holder}）へ書く。--pr に #{holder} を渡す",
+        )
+        self.holders = (holder,)
+        self.items = [{"kind": "pull", "number": holder}]
+
+
+class RecordsRequired(RecordError):
+    """対応の記録がある値のテストの記録に、`records` の出力（`--records`）が無い（#4735）。行に確認対象のハッシュ値を書けない。"""
+
+    items: list[dict[str, Any]] = []
+
+    def __init__(self, number: int, version: str) -> None:
+        super().__init__(
+            f"#{number} に値 {version} の対応の記録がある。行に確認対象のハッシュ値を書くため、release-steps records の出力を保存して "
+            "--records に渡す"
+        )
+
+
+class RetestWithoutReason(RecordError):
+    """今の判定が不合格の届け先と課題の組をテストし直す行に、理由（`retest_reason`）が無い（#4580）。`items` はその組。"""
+
+    def __init__(self, pairs: Sequence[tuple[str, int]]) -> None:
+        listed = ", ".join(f"{name} の #{issue}" for name, issue in pairs)
+        super().__init__(
+            f"今の判定が不合格の組（{listed}）をテストし直す行に retest_reason が無い。不合格の原因がリリースした変更でなく"
+            "検証の側にあり、それが直ったときだけ、理由を書いて打ち直す"
+        )
+        self.items = [{"kind": worker_kinds.DELIVERY, "name": name, "number": issue, "result": "failed"} for name, issue in pairs]
+
+
+class ManyBumpPulls(Exception):
+    """公開するコミットに当たる版上げの PR が 2 つ以上ある（同じリリースブランチの名前の PR が同じコミットで本番へ入ったと読める）。"""
+
+    def __init__(self, revision: str, numbers: Sequence[int]) -> None:
+        self.numbers = tuple(sorted(numbers))
+        super().__init__(f"コミット {revision} で本番へ入った版上げの PR が 2 つ以上ある: {_listed(self.numbers)}。PR を確かめる")
+
+
 class Written(NamedTuple):
     """PR 1 本の結果（`WRITTEN` か `KEPT`）。"""
 
@@ -73,7 +126,7 @@ class Records(NamedTuple):
     verifications: tuple[dict[str, Any], ...]
 
 
-def _release_commits(hub: GitHub, pull: Pull) -> list[dict]:
+def release_commits(hub: GitHub, pull: Pull) -> list[dict]:
     """リリースの PR `pull` のコミット。マージコミットが読めなければ `RecordError`。
 
     PR のコミットは `pulls/<番号>/commits`（250 件で切れる）ではなく、マージコミットの第 1 親（マージ前の本番
@@ -86,7 +139,7 @@ def _release_commits(hub: GitHub, pull: Pull) -> list[dict]:
     return hub.compare_commits(parents[0], pull.head_sha)
 
 
-def _included(commits: Sequence[dict], pull: Pull, production: str, formats: names_decide.NameFormats) -> list[int]:
+def included_pulls(commits: Sequence[dict], pull: Pull, production: str, formats: names_decide.NameFormats) -> list[int]:
     """リリースの PR `pull` に含めた PR の番号（小さい順）。
 
     組み立て（`assemble`）がリリースのコミットへ書いた「含む PR」の行（`record_decide.INCLUDED_TRAILER`）を、HEAD から
@@ -98,6 +151,32 @@ def _included(commits: Sequence[dict], pull: Pull, production: str, formats: nam
     if approved is not None:
         return approved
     return included_decide.numbers(record_decide.first_parent_subjects(commits, pull.head_sha), (production,), formats.is_release_branch)
+
+
+def pinned_included(hub: GitHub, number: int, production: str, formats: names_decide.NameFormats) -> list[int]:
+    """開いている版上げの PR `number` の今の HEAD の含む PR（リリース記録の書き先と同じ、組み立てのコミットの行の番号）。
+
+    組み立ての後に積んだコミットが、承認資料の収集の規則（`included_decide`）で行に無い PR かスプリントのマージを足して
+    いれば `RecordError`（行は書き換わらないので、承認資料と記録の書き先がずれる）。行が無いときも `RecordError`。"""
+    pull = hub.pull(number)
+    commits = hub.compare_commits(pull.base_ref, pull.head_sha)
+    approved = record_decide.approved_included(commits, pull.head_sha)
+    after = record_decide.subjects_after_approved(commits, pull.head_sha)
+    if approved is None or after is None:
+        raise RecordError(f"#{number} に組み立てが書いた含む PR の行が無い（版上げの PR を渡す）")
+    added = sorted(set(included_decide.numbers(after, (production,), formats.is_release_branch)) - set(approved))
+    merged = [s for s in after if included_decide.is_unit_merge(s, formats.is_release_branch)]
+    if added or merged:
+        found = ", ".join([*(f"#{n}" for n in added), *merged])
+        steps = (
+            "組み立ての対象のブランチに入れる変更（機能の修正など）だけを、ファイル名でなく変更の目的で選んで退避し"
+            "（版上げのコミット・guide に従った追記など、このバージョンのために作った内容は退避せず、組み立て直した後に作り直す）、"
+            "版上げの PR を閉じてそのブランチを消し（削除は戻せないので、方法にかかわらず実行の前に人の承認を得る）、"
+            "退避した変更を組み立ての対象のブランチ宛ての PR にしてプロジェクトの手順でレビュー・マージし（直接コミットや直接の push はしない）、"
+            "マージを確かめてから assemble で組み立て直す"
+        )
+        raise RecordError(f"#{number} に組み立ての後で含む PR が増えた（{found}）。{steps}")
+    return approved
 
 
 def _tree(commit: Any) -> str:
@@ -134,6 +213,116 @@ def landed_squash(hub: GitHub, production: str, sha: str) -> Optional[Pull]:
     return pull._replace(merge_sha=sha)
 
 
+def commit_pull_rows(hub: GitHub, revision: str) -> list[Any]:
+    """コミット `revision` を含む PR の一覧の行（`commits/<SHA>/pulls`。REST の形のまま。読めた形が配列でなければ空）。"""
+    rows = hub.rest("GET", f"/repos/{hub.repo}/commits/{revision}/pulls")
+    return rows if isinstance(rows, list) else []
+
+
+def merged_into(row: Any, production: str) -> bool:
+    """PR の一覧の行（REST の形）が、本番ブランチ `production` 宛てのマージ済みの PR か。"""
+    if not isinstance(row, dict) or row.get("merged_at") is None:
+        return False
+    return isinstance(row.get("base"), dict) and text_of(row["base"].get("ref")) == production
+
+
+def merged_at_commit(row: Any, production: str, revision: str) -> bool:
+    """PR の一覧の行が、本番ブランチ `production` 宛てのマージ済みの PR で、マージのコミットが `revision` か。"""
+    return merged_into(row, production) and text_of(row.get("merge_commit_sha")) == revision
+
+
+def _landed_with(row: Any, production: str, revision: str, merge: Mapping[str, Any]) -> bool:
+    """PR の一覧の行が、コミット `revision` で本番ブランチへ入ったマージ済みの PR か。`merge.commit` が `rebase` ならマージの
+    コミットの一致を求めない（積み直すと、版数を変えたコミットの後に別のコミットが並ぶ）。"""
+    if merge["commit"] == "rebase":
+        return merged_into(row, production)
+    return merged_at_commit(row, production, revision)
+
+
+def _strict_landed(hub: GitHub, production: str, revision: str, merge: Mapping[str, Any]) -> Optional[Pull]:
+    """`strict` の squash で、NDF がマージ済みにせずに閉じて入れた PR（`landed_squash`）。ほかの方式では読まずに None。"""
+    if merge["commit"] == "rebase" or merge["method"] != "strict":
+        return None
+    return landed_squash(hub, production, revision)
+
+
+class BumpPull(NamedTuple):
+    """版上げの PR と、探す途中で読んだその PR のコミット（`release_commits`。名前で引いたときだけ読む。読んでいなければ None）。"""
+
+    pull: Pull
+    commits: Optional[list[dict]]
+
+    def release_commits(self, hub: GitHub) -> list[dict]:
+        """PR のコミット。探す途中で読んでいればそれを使い、読み直さない。"""
+        return self.commits if self.commits is not None else release_commits(hub, self.pull)
+
+
+def bump_pull(
+    hub: GitHub,
+    formats: names_decide.NameFormats,
+    revision: str,
+    production: str,
+    released: Sequence[tuple[str, str]],
+    merge: Mapping[str, Any],
+) -> Optional[BumpPull]:
+    """コミット `revision` で本番ブランチ `production` へ入った版上げの PR。無ければ None。
+
+    `commits/<SHA>/pulls` の行から `_landed_with` で選び、無ければ `strict` の squash の PR（`_strict_landed`）、それも無ければ
+    リリースブランチの名前で引く（`_by_branch_name`。1 つの API の応答だけに預けない）。`released` は出した (単位, バージョン)、
+    `merge` は設定の `branch_strategy.merge`。閉じただけの PR は返さない。`released` が空なら名前では引かない
+    （版上げに見えないコミット）。"""
+    hit = next((r for r in commit_pull_rows(hub, revision) if _landed_with(r, production, revision, merge)), None)
+    if hit is not None:
+        return BumpPull(hub.pull(int(hit["number"])), None)
+    landed = _strict_landed(hub, production, revision, merge)
+    if landed is not None:
+        return BumpPull(landed, None)
+    return _by_branch_name(hub, formats, revision, production, released, merge)
+
+
+def _has_notes(commits: Sequence[dict], released: Sequence[tuple[str, str]]) -> bool:
+    """PR のコミット（`release_commits`）のどれかに、出した単位とバージョンの `Ndf-Notes` の行があるか。"""
+    wanted = set(released)
+    return any(wanted & set(notes_decide.notes_of_message(text_of(c["commit"]["message"]))) for c in commits)
+
+
+def _by_branch_name(
+    hub: GitHub,
+    formats: names_decide.NameFormats,
+    revision: str,
+    production: str,
+    released: Sequence[tuple[str, str]],
+    merge: Mapping[str, Any],
+) -> Optional[BumpPull]:
+    """出したバージョンのリリースブランチの名前の閉じた PR のうち、コミット `revision` で本番へ入った PR（`_landed_with`）で、
+    PR のコミットに出した単位とバージョンの `Ndf-Notes` の行があるもの。2 つ以上なら `ManyBumpPulls`。
+
+    `strict` の squash で閉じた PR は呼び手が `_strict_landed` で先に選ぶので、ここでは見ない。読んだ PR のコミットは結果と一緒に返す。"""
+    owner = hub.repo.partition("/")[0]
+    found: list[Pull] = []
+    for branch in sorted({formats.branch_of(version) for _unit, version in released}):
+        query = {"state": "closed", "base": production, "head": f"{owner}:{branch}"}
+        for row in hub.pages(f"/repos/{hub.repo}/pulls", query):
+            if _landed_with(row, production, revision, merge):
+                found.append(hub.pull(int(row["number"])))
+    read = (BumpPull(p, release_commits(hub, p)) for p in found)
+    picked = [b for b in read if _has_notes(b.release_commits(hub), released)]
+    if len(picked) > 1:
+        raise ManyBumpPulls(revision, [b.pull.number for b in picked])
+    return picked[0] if picked else None
+
+
+def closed_squash(hub: GitHub, production: str, pull: Pull) -> Optional[Pull]:
+    """閉じた PR `pull` を `strict` の squash で本番ブランチ `production` へ入れた正規のコミット（`landed_squash`）があれば、
+    マージのコミットをそれにした PR。無ければ None。開いた PR・マージ済みの PR・本番宛てでない PR は GitHub を読まない。"""
+    if pull.state != "closed" or pull.merged or pull.base_ref != production:
+        return None
+    for row in hub.compare_commits(pull.head_sha, production):
+        if record_decide.landed_trailers(text_of(row["commit"]["message"])) == (pull.number, pull.head_sha):
+            return landed_squash(hub, production, text_of(row["sha"]))
+    return None
+
+
 def _landed_by(hub: GitHub, number: int, production: str, production_sha: Optional[str]) -> Optional[Pull]:
     """PR `number` を `strict` の squash で本番へ入れたコミット `production_sha` が正規のもの（`landed_squash`）なら、
     マージのコミットを `production_sha` にしたその PR。そうでなければ None。"""
@@ -141,6 +330,16 @@ def _landed_by(hub: GitHub, number: int, production: str, production_sha: Option
         return None
     landed = landed_squash(hub, production, production_sha)
     return landed if landed is not None and landed.number == number else None
+
+
+def landed_commit(hub: GitHub, number: int, production: str, production_sha: Optional[str]) -> tuple[Pull, str]:
+    """確かめ 1。本番ブランチ `production` へ入った PR `number`（マージ済みか、`production_sha` が正規の squash）と、反映したコミット
+    （GitHub が返さなければ空）。head の名前は問わない。入っていなければ `NotReleased`。"""
+    pull = hub.pull(number)
+    landed = pull if pull.merged else _landed_by(hub, number, production, production_sha)
+    if landed is None or pull.base_ref != production:
+        raise NotReleased(f"#{number} は {production} へマージした PR でない（{pull.base_ref}・merged={pull.merged}）")
+    return landed, landed.merge_sha
 
 
 def released(
@@ -156,31 +355,81 @@ def released(
     `strict` の squash は PR を閉じる（マージ済みにならない）ので、本番へ入れたコミット `production_sha` が正規の squash
     （`landed_squash`）なら、マージしたものとして読む。単位ごとのリリース記録は、組み立てがリリースのコミットへ書いた単位ごとの
     行（単位が 2 つ以上のとき）から、その単位のバージョンとその単位の範囲の PR で組む（行が無ければ空）。"""
-    pull = hub.pull(number)
-    landed = pull if pull.merged else _landed_by(hub, number, production, production_sha)
-    if landed is None or pull.base_ref != production:
-        raise NotReleased(f"#{number} は {production} へマージしたリリースの PR でない（{pull.base_ref}・merged={pull.merged}）")
+    landed, _commit = landed_commit(hub, number, production, production_sha)
     version = formats.branch_version(landed.head_ref)
     if version is None:
         raise NotReleased(f"#{number} の head {landed.head_ref} はリリースブランチ（{formats.branch}）でない")
-    commits = _release_commits(hub, landed)
-    made = record_decide.Record(version, number, tuple(_included(commits, landed, production, formats)))
+    commits = release_commits(hub, landed)
+    made = record_decide.Record(version, number, tuple(included_pulls(commits, landed, production, formats)))
     by_unit = tuple(record_decide.Record(v, number, nums, unit) for unit, v, nums in record_decide.approved_units(commits, landed.head_sha))
     return landed, made, by_unit
 
 
-def _trusted_bodies(hub: GitHub, number: int) -> list[str]:
-    """PR `number` のコメントのうち、信用する書き手（`GitHub.trusts`）の本文（古い順）。"""
-    return [c.body for c in hub.comments(number) if hub.trusts(c)]
+def _squashed_commit(hub: GitHub, production: str, number: int) -> Optional[str]:
+    """本番ブランチ `production` の直近のコミット（1 ページ）のうち、trailer が PR `number` を指すもの。無ければ None。
+    正規の squash かは呼び手が確かめる（`released` の中の `landed_squash`）。"""
+    rows = hub.rest("GET", f"/repos/{hub.repo}/commits", params={"sha": production, "per_page": PER_PAGE})
+    for row in rows if isinstance(rows, list) else []:
+        pointed = record_decide.landed_trailers(text_of(row["commit"]["message"]))
+        if pointed is not None and pointed[0] == number:
+            return str(row["sha"])
+    return None
 
 
-def _require_trusted_writer(hub: GitHub) -> None:
+def release_holders(
+    hub: GitHub, number: int, production: str, formats: names_decide.NameFormats
+) -> tuple[str, tuple[int, ...], tuple[int, ...]]:
+    """本番ブランチへマージした版上げの PR `number` の（バージョン, 含めた PR, そのバージョンのリリース記録を持つ PR）。番号は小さい順。
+
+    そうでなければ `NotReleased`。単位ごとのリリースの行があれば、PR はその単位のバージョンの記録を持つかで確かめる（`write` と
+    同じ対象）。`records --landed` が読み、耐久ワークフローがまとめたリリースの結果を確かめる（#4304）。
+
+    `strict` の squash は PR を閉じる（マージ済みにならない）ので、マージ済みと読めないときだけ、本番へ入れたコミットを
+    本番ブランチから探して読み直す。"""
+    try:
+        _pull, made, by_unit = released(hub, number, production, formats)
+    except NotReleased:
+        sha = _squashed_commit(hub, production, number)
+        if sha is None:
+            raise
+        _pull, made, by_unit = released(hub, number, production, formats, sha)
+    wanted: dict[int, set[str]] = {}
+    for rec in by_unit or (made,):
+        for n in rec.included:
+            wanted.setdefault(n, set()).add(rec.version)
+    holders = []
+    for n, versions in sorted(wanted.items()):
+        found = record_decide.records(_trusted_bodies(hub, n))
+        if all(record_decide.has_record_of(found, v) for v in versions):
+            holders.append(n)
+    return made.version, tuple(sorted(wanted)), tuple(holders)
+
+
+def _trusted_bodies(hub: GitHub, number: int, comments: Optional[Sequence[Any]] = None) -> list[str]:
+    """PR `number` のコメントのうち、信用する書き手（`GitHub.trusts`）の本文（古い順）。`comments` を渡すと取得せずにそれを読む。"""
+    return [c.body for c in (hub.comments(number) if comments is None else comments) if hub.trusts(c)]
+
+
+def require_trusted_writer(hub: GitHub) -> None:
     """書く token の書き手が読む側（`GitHub.trusts`）に信用されなければ `RecordError`。"""
     if not hub.token_trusted():
         raise RecordError(
             "記録を書く token の書き手が write 以上の権限を持つ利用者でなく、書いた記録は読まれない。"
             "利用者の token（workflow では secrets.NDF_RELEASE_TOKEN）で書く"
         )
+
+
+def holder_record(hub: GitHub, rec: record_decide.Record, release: Optional[Pull], commit: str) -> Optional[record_decide.Record]:
+    """記録の PR（`rec.included` の最も小さい番号）へ書くリリース記録。既に同じ値と単位の記録があれば None（書かない）。
+
+    記録の PR に同じ値と単位の有効な対応の記録が無ければ、対応の記録（`acceptance_record.build_map`）を入れる（#4735）。
+    含めた PR が未マージなら `AcceptanceError`。"""
+    comments = acceptance_record.trusted_comments(hub, rec.included[0])
+    if record_decide.has_version([c.body for c, trusted in comments if trusted], rec.version, rec.unit):
+        return None
+    if acceptance_record_decide.valid_map(comments, rec.version, rec.unit) is not None:
+        return rec
+    return rec._replace(acceptance=acceptance_record.build_map(hub, rec, release, commit).as_json())
 
 
 def write(
@@ -191,14 +440,22 @@ def write(
     production_sha: Optional[str] = None,
 ) -> tuple[record_decide.Record, list[Written]]:
     """リリースの PR `number` に含めた PR の各々へ、まだ無ければリリース記録を書く。書く token が信用されなければ `RecordError`。
-    `production_sha` は本番へ入れたコミット（`strict` の squash で閉じた PR を読むため。`released`）。"""
-    _pull, made, by_unit = released(hub, number, production, formats, production_sha)
-    _require_trusted_writer(hub)
+    `production_sha` は本番へ入れたコミット（`strict` の squash で閉じた PR を読むため。`released`）。
+
+    単位ごとに、記録の PR へ対応の記録入りの記録を最初に書き、残りの PR へは記録だけを書く。記録の PR へ書く記録は、どの PR へも
+    書く前にすべての単位の分を作る（含めた PR が未マージなら何も書かずに `AcceptanceError`。#4735）。"""
+    landed, made, by_unit = released(hub, number, production, formats, production_sha)
+    require_trusted_writer(hub)
+    units = [rec for rec in by_unit or (made,) if rec.included]  # 単位ごとの行があれば、PR へはその単位のバージョンの記録を書く
+    holders = [holder_record(hub, rec, landed, landed.merge_sha) for rec in units]
     publisher = Publisher(hub)
     out = []
-    for rec in by_unit or (made,):  # 単位ごとの行があれば、PR へはその単位のバージョンの記録を書く
+    for rec, first in zip(units, holders):
+        out.append(Written(rec.included[0], KEPT if first is None else WRITTEN))
+        if first is not None:
+            publisher.comment(rec.included[0], record_decide.render_record(first))
         body = record_decide.render_record(rec)
-        for n in rec.included:
+        for n in rec.included[1:]:
             if record_decide.has_version(_trusted_bodies(hub, n), rec.version, rec.unit):
                 out.append(Written(n, KEPT))
                 continue
@@ -279,19 +536,135 @@ def write_verification(
     number: int,
     payload: Mapping[str, Any],
     names: Callable[[], tuple[Optional[str], names_decide.NameFormats]] = _no_names,
+    unversioned: bool = False,
+    targets: Optional[Mapping[int, str]] = None,
 ) -> str:
     """リリース後テストの記録を、同じバージョンのリリース記録を持つ PR `number` へ書く。書いたコメントの URL を返す。
+
+    `targets` は `records` の出力の Issue ごとの確認対象のハッシュ値（#4735）。あれば各行の `target` に書き、再テストの理由の検査は
+    ハッシュ値が今と同じ行だけを見る。無いのに PR `number` が値の対応の記録を持てば `RecordsRequired` で何も書かない。
 
     形がスキーマ `release-verification` に合わない・PR が同じバージョンの信用するリリース記録を持たない・書く token が
     信用されなければ `RecordError`。記録を持たないときだけ `names()` で本番ブランチと書式を読み、`number` がリリースの PR で
     含めた PR が記録を持てば、その番号を持つ `RecordElsewhere` で止まる（何も書かない。#3852）。
+    `unversioned`（バージョン番号を持たないリポジトリ）なら `_check_unversioned` の確かめを通してから書く（#4580）。
     """
     errors = contracts.schema_errors(dict(payload), VERIFICATION_SCHEMA)
     if errors:
         raise RecordError(f"リリース後テストの記録の形が違う: {'; '.join(errors)}")
-    version = payload["version"]
-    found = record_decide.records(_trusted_bodies(hub, number))
-    if record_decide.has_record_of(found, version):
-        _require_trusted_writer(hub)
-        return Publisher(hub).comment(number, record_decide.render_verification(payload)).url
-    _raise_without_record(hub, number, version, found, names)
+    comments = hub.comments(number)  # PR のコメントは 1 回だけ読み、以下の確かめで共有する
+    if targets is None:
+        _require_no_acceptance(hub, number, payload["version"], payload.get("unit"), comments)
+    else:
+        payload = _with_targets(payload, targets)
+    if unversioned:
+        _check_unversioned(hub, number, payload, targets, comments)
+    else:
+        version = payload["version"]
+        found = record_decide.records(_trusted_bodies(hub, number, comments))
+        if not record_decide.has_record_of(found, version):
+            _raise_without_record(hub, number, version, found, names)
+    require_trusted_writer(hub)
+    return Publisher(hub).comment(number, record_decide.render_verification(payload)).url
+
+
+def _require_no_acceptance(hub: GitHub, number: int, version: str, unit: Optional[str], comments: Optional[Sequence[Any]] = None) -> None:
+    """PR `number` が値 `version`・単位 `unit` の対応の記録を持てば `RecordsRequired`（編集された記録も持つものとして扱う）。
+    `comments` を渡すと、PR のコメントを取得せずにそれを読む。"""
+    rows = hub.comments(number) if comments is None else comments
+    candidates_of = acceptance_record_decide.candidate_comments(rows, version, unit, hub.trusts)
+    try:
+        held = acceptance_record_decide.valid_maps(candidates_of, version, unit)[1] is not None
+    except acceptance_record_decide.AcceptanceError:
+        held = True
+    if held:
+        raise RecordsRequired(number, version)
+
+
+def _with_targets(payload: Mapping[str, Any], targets: Mapping[int, str]) -> dict[str, Any]:
+    """行ごとに `target` へ確認対象のハッシュ値を書いた記録。対応の記録に無い Issue の行があれば `RecordError`。"""
+    outside = sorted({row["number"] for row in payload["issues"] if row["number"] not in targets})
+    if outside:
+        listed = "・".join(f"#{n}" for n in outside)
+        raise RecordError(f"{listed} は --records の対応の記録の対象に無い。対象の Issue だけを書くか、records から打ち直す")
+    return {**payload, "issues": [{**row, "target": targets[row["number"]]} for row in payload["issues"]]}
+
+
+def _check_unversioned(
+    hub: GitHub,
+    number: int,
+    payload: Mapping[str, Any],
+    held: Optional[Mapping[int, str]] = None,
+    comments: Optional[Sequence[Any]] = None,
+) -> None:
+    """バージョン番号を持たないリポジトリのテストの記録を書く前の確かめ（#4580）。どれかに当たれば `RecordError` で何も書かない。
+
+    1. `environments` がある
+    2. 同じ値・同じ単位のリリース記録が PR `number` にある。値に単位が 2 つ以上あれば `unit` が要る
+    3. PR `number` が記録の PR（代表の `included` のうち最小）である。違えば `NotRecordPull`
+    4. `environments` のどれも、正の一覧にあり反映の記録がある（`record_decide.complete_of` で数える記録）
+    5. 今の判定（`record_decide.pair_verdict`）が不合格の組の行は `retest_reason` を持つ。無ければ `RetestWithoutReason`。
+       `held`（Issue ごとの確認対象のハッシュ値）があれば、ハッシュ値が今と同じ行だけで判定する（#4735）
+
+    `comments` を渡すと、PR `number` のコメントを取得せずにそれを読む（`write_verification` が 1 回だけ読むため）。"""
+    version, unit, environments = payload["version"], payload.get("unit"), payload.get("environments")
+    _require_environments(environments)
+    got = candidates(hub, number, Selection(version, None, None), comments=comments)
+    _require_unit(got, version, unit)
+    targets = got.authoritative.get(version)
+    mine = [r for r in got.releases if r.unit == unit]
+    rep = _unversioned_representative(number, version, unit, mine, targets)
+    _require_record_pull(number, version, rep)
+    _require_reflected(environments, mine, rep, targets)
+    _require_retest_reasons(got, unit, environments, payload["issues"], held)
+
+
+def _require_environments(environments: Any) -> None:
+    """確かめ 1: `environments` がある。"""
+    if not environments:
+        raise RecordError("バージョンの保存先が none のリポジトリのリリース後テストの記録には environments（テストした届け先）が要る")
+
+
+def _require_unit(got: Any, version: str, unit: Optional[str]) -> None:
+    """確かめ 2 の前半: 値に単位があれば `unit` が要る。"""
+    units = sorted({r.unit for r in got.releases if r.unit is not None})
+    if unit is None and units:
+        raise RecordError(f"値 {version} のリリースは単位を持つ（{', '.join(units)}）。unit にテストした単位の名前を書く")
+
+
+def _unversioned_representative(number: int, version: str, unit: Optional[str], mine: list, targets: Any) -> Any:
+    """確かめ 2 の後半: 同じ値・同じ単位のリリース記録の代表を返す。無ければ `RecordError`。"""
+    rep = record_decide.representative(mine, targets)
+    if rep is None or rep.targets is None or targets is None:
+        where = f"値 {version}" + (f"・単位 {unit}" if unit is not None else "")
+        raise RecordError(f"#{number} は{where}のバージョンの無いリリース記録を持たない。先に release-steps record --version を打つ")
+    return rep
+
+
+def _require_record_pull(number: int, version: str, rep: Any) -> None:
+    """確かめ 3: PR `number` が記録の PR（代表の `included` のうち最小）である。"""
+    if number != min(rep.included):
+        raise NotRecordPull(number, version, min(rep.included))
+
+
+def _require_reflected(environments: Any, mine: list, rep: Any, targets: Any) -> None:
+    """確かめ 4: `environments` のどれも、正の一覧にあり反映の記録がある。"""
+    _complete, missing = record_decide.complete_of(mine, rep, targets)
+    outside = [e for e in environments if e not in targets or e in missing]
+    if outside:
+        raise RecordError(f"反映の記録が無い届け先がある（{', '.join(outside)}）。先にその届け先の release-steps record を打つ")
+
+
+def _require_retest_reasons(
+    got: Any, unit: Optional[str], environments: Any, issues: Any, targets: Optional[Mapping[int, str]] = None
+) -> None:
+    """確かめ 5: 今の判定が不合格の組の行は `retest_reason` を持つ。`targets` があれば、ハッシュ値が今と同じ行だけで判定する。"""
+    checks = record_decide.current_checks([v for v in got.verifications if v.get("unit") == unit], targets)
+    failed = [
+        (e, row["number"])
+        for e in environments
+        for row in issues
+        if not row.get("retest_reason") and record_decide.pair_verdict(checks, e, row["number"]) == "failed"
+    ]
+    if failed:
+        raise RetestWithoutReason(failed)

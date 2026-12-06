@@ -29,9 +29,12 @@
           "type": "string",
           "description": "計画の状態（init・start・status・wait）"
         },
-        "run_pid": {
-          "type": "integer",
-          "description": "切り離して起動した耐久ワークフローの pid（start）"
+        "keep_pid": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "切り離して起動した見守りプロセスの pid（start）。見守りプロセスが動いていれば起動せず null"
         },
         "lane_machine_id": {
           "type": "string",
@@ -57,7 +60,7 @@
             "string",
             "null"
           ],
-          "description": "リクエストのキー（request close・question）"
+          "description": "リクエストのキー（request close・question・answer）"
         },
         "opened": {
           "type": "boolean",
@@ -72,7 +75,7 @@
         },
         "result": {
           "type": "string",
-          "description": "まとめたリリースの回答（release）"
+          "description": "回答の語（release・answer）"
         },
         "seq": {
           "type": [
@@ -111,7 +114,7 @@
           "items": {
             "type": "object"
           },
-          "description": "開いているリクエスト（status）"
+          "description": "開いているリクエスト（status）。answer（回答の記録）と delivered（回答を渡した記録の via）は記録のあるリクエストだけ"
         },
         "closed_requests": {
           "type": "array",
@@ -119,6 +122,13 @@
             "type": "object"
           },
           "description": "閉じたリクエストと回答（status）"
+        },
+        "decided": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "レーンが自分で決めた質問の記録（status）。lane・row・questions・choice・reason"
         },
         "complete": {
           "type": "boolean",
@@ -135,12 +145,19 @@
           },
           "description": "リリースの回答 → リクエストの数（status）"
         },
+        "formats": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "打った NDF の形の番号（status）。名前 → 番号。見守りプロセスが導入済みのバージョンの値を読み、計画が記録した値と違うバージョンへは移らない"
+        },
         "outcome": {
           "type": [
             "string",
             "null"
           ],
-          "description": "耐久ワークフローの終わり方（run）"
+          "description": "耐久ワークフローの終わり方（run）か、見守りプロセスの終わり方（keep）"
         },
         "launched": {
           "type": "array",
@@ -184,6 +201,84 @@
         "current_id": {
           "type": "string",
           "description": "既にあるステートマシンの ID（refused で止まったときだけ）"
+        },
+        "issue": {
+          "type": "integer",
+          "description": "調整した課題の番号（idle set）"
+        },
+        "how": {
+          "type": "string",
+          "description": "一覧の調整の種類 pin・exclude・clear（idle set）"
+        },
+        "reused": {
+          "type": "boolean",
+          "description": "計画に変化が無く前の一覧を使い回したか（idle refresh）"
+        },
+        "superseded": {
+          "type": "boolean",
+          "description": "後に始めた作り直しが先に書いたので、この一覧を書かなかったか（idle refresh）"
+        },
+        "listed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "今の一覧を作った時刻（idle refresh・idle show。一覧が無ければ null）"
+        },
+        "milestones": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "読んだマイルストーンの番号（idle refresh）"
+        },
+        "items": {
+          "type": "integer",
+          "description": "書いた一覧の件数（idle refresh）"
+        },
+        "found": {
+          "type": "integer",
+          "description": "マイルストーンの開いた Issue の数（idle refresh）"
+        },
+        "designed": {
+          "type": "integer",
+          "description": "設計のある課題の数（idle refresh）"
+        },
+        "free": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "マシン全体の空き。上限 − 稼働中の数で、上限を読めなければ null（idle show）"
+        },
+        "lanes": {
+          "type": "integer",
+          "description": "マシンの稼働中のレーンと動いているラッパーの数（idle show）"
+        },
+        "cap": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "マシン全体の上限（idle show。読めなければ null）"
+        },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "一覧から外した課題（idle show）"
+        },
+        "unreadable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "読めない計画（seats）。<作業ディレクトリ>:<計画の名前>"
+        },
+        "legacy": {
+          "type": "integer",
+          "description": "バージョン 1 の索引の計画の件数（seats）。開かずに unreadable に載る"
         }
       }
     },
@@ -198,12 +293,27 @@
             "type": "string",
             "description": "レーンの名前（status）"
           },
+          "name": {
+            "type": "string",
+            "description": "実行中の行を持つレーンのラッパーの名前（seats）"
+          },
           "state": {
             "type": [
               "string",
               "null"
             ],
             "description": "レーンの状態（status）か事象の後の状態（wait）"
+          },
+          "touches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "レーンが触る場所の予測（status）"
+          },
+          "goal": {
+            "type": "string",
+            "description": "レーンが指したスプリント実行計画の目標（status。指すレーンだけ）"
           },
           "after": {
             "type": "array",
@@ -217,7 +327,7 @@
             "items": {
               "type": "object"
             },
-            "description": "レーンの行（status）"
+            "description": "レーンの行（status）。行は今のフェーズ phase を持ち、フェーズの待ちの行だけが held（phase・waiting・stage・since）を持つ。work はスプリント実行計画の作業から作った行の作業の名前（その行だけ）"
           },
           "liveness": {
             "type": "object",
@@ -282,6 +392,37 @@
               "null"
             ],
             "description": "事象の中身（wait）"
+          },
+          "order": {
+            "type": "integer",
+            "description": "一覧の順位（1 が先頭。idle）"
+          },
+          "issue": {
+            "type": "integer",
+            "description": "課題の番号（idle）"
+          },
+          "title": {
+            "type": "string",
+            "description": "課題の題（idle）"
+          },
+          "milestone": {
+            "type": "string",
+            "description": "課題のマイルストーンの名前（idle）"
+          },
+          "milestone_order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "マイルストーンの連番（名前の先頭の 2 桁。無ければ null。idle）"
+          },
+          "item_seq": {
+            "type": "integer",
+            "description": "項目を書いた idle_listed の事象の番号（項目の世代。idle）"
+          },
+          "pinned": {
+            "type": "boolean",
+            "description": "先頭へ出した課題か（idle）"
           }
         }
       }

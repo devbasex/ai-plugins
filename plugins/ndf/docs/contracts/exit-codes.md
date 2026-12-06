@@ -25,9 +25,11 @@
 | 種類 | 意味 | 標準の型 | 終了コード | ルート | 再試行の方針 | 尽きたとき |
 | --- | --- | --- | --- | --- | --- | --- |
 | `account_unavailable` | 中継のラッパーが、上限か認証の失敗の後に替え先も今のアカウントも用意できず、子を起動せずに会話を送らずに止まった | configuration | 3（precondition） | human | — | — |
+| `approval_stale` | 承認の後に承認の対象（HEAD・マージ先）が変わった、または有効な承認が無い。承認ゲートを持つ工程を流し直して質問し直す | validation | 1（failed） | conductor | — | — |
 | `bad_report` | 呼んだ作業が結果 JSON を返さなかった・形が違った | validation | 2（unreadable） | conductor | — | — |
 | `base_conflict` | ベースブランチと衝突 | runtime | 4（base_conflict） | step | — | — |
 | `check_failed` | テスト以外のチェック（静的解析・文書の検査・PR の本文の検査）が落ちた | validation | 1（failed） | step | — | — |
+| `check_timeout` | 静的解析の suite が時間切れになった。直す worker へは回さず、人が見直してから打ち直す。suite ごとの上限を打ち直しでも超えた場合は、上限（test.lint_suite_seconds）か検査を見直す。ステップ全体の上限に当たって打てなかった・打ち直せなかった場合は、検査の数か所要時間を見直す | timeout | 1（failed） | human | — | — |
 | `ci_pending` | CI のチェックが終わっていない | timeout | 1（failed） | retry | cause.ci-pending | step |
 | `config_broken` | プラグインの定義（plugin.json）かコントラクトのファイルが読めず、起動できない | configuration | 2（unreadable） | human | — | — |
 | `deploy_failed` | CD の結果が失敗 | runtime | 5（cd_failed） | human | — | — |
@@ -35,17 +37,22 @@
 | `fix_limit` | 改修・収束の回数の上限 | runtime | 1（failed） | human | — | — |
 | `format_mismatch` | 計画が記録した形の番号（保存先・耐久の記録・ステートマシンの表のバージョン）が自分のものと違い、レーンを起動しなかった。計画と同じ形の NDF で打ち直す | configuration | 2（unreadable） | human | — | — |
 | `format_newer` | 保存先・ステートマシンの表・耐久の記録の形のバージョンが自分より新しい。何も書いていない。新しい NDF で打ち直す | configuration | 2（unreadable） | human | — | — |
+| `github` | GitHub の API の誤り（読めない・書けない。404 とレート制限を含む）で、版上げの PR の組み立てなどが何も書かずに止まった。誤りが収まってから打ち直す | communication | 1（failed） | conductor | — | — |
 | `incomplete` | 手順は終わったが欠けが残る（結果は gaps を持つ） | runtime | 6（incomplete） | conductor | — | — |
-| `infra_wait` | 基盤の待ち（Runner が付かない・GitHub の API の上限・作業マシンのメモリが足りずテストを止めた） | communication | 75（infra_wait） | retry | cause.infra-wait | step |
+| `infra_wait` | 基盤の待ち（Runner が付かない・GitHub の API の上限・GitHub が PR をマージできるかの計算を終えない・作業マシンのメモリが足りずテストを止めた） | communication | 75（infra_wait） | retry | cause.infra-wait | step |
 | `input_missing` | 工程の入力のキーがスプリントの文脈に無く、工程を始めなかった | configuration | 3（precondition） | conductor | — | — |
 | `interrupted` | 期限・シグナル・遅れの見張りで打ち切った | timeout | 1（failed） | conductor | — | — |
 | `invalid` | 読めない・呼び出しの誤り・結果の形の誤り | validation | 2（unreadable） | conductor | — | — |
+| `limit` | 組んだ本文が GitHub の本文の長さの上限を超え、何も書かずに止まった。outputs.excess の文字数が収まるまで、items の chars の大きい PR の本文を縮めて打ち直す | validation | 1（failed） | human | — | — |
 | `merge_method` | マージの方式がマージ先のブランチで許されていない | configuration | 1（failed） | human | — | — |
-| `mvv_record_failed` | cross-review が、承認ゲートの判定に要る MVV の記録の行（redline・deferred）を書けなかった。記録が無いと承認ゲートが PR を省けるため、収束にせず止まる（原因は状態ファイルの mvv_record_error にある） | runtime | 1（failed） | conductor | — | — |
+| `mvv_record_failed` | cross-review が、承認ゲートの判定に要る MVV の記録の行（deferred）を書けなかった。記録が無いと承認ゲートが PR を省けるため、収束にせず止まる（原因は状態ファイルの mvv_record_error にある） | runtime | 1（failed） | conductor | — | — |
 | `mvv_unresolved` | プロジェクト MVV に反する指摘か、PR が足した MVV の根拠の記述の誤りが残った。または、根拠の記述を確かめられなかった（欠けは結果の outputs.gaps にある） | runtime | 1（failed） | conductor | — | — |
 | `needs_human` | 判断の呼び出しの回答が 2 回とも形に合わなかった | runtime | 1（failed） | human | — | — |
+| `no_checks` | 待機期限（設定の ci.no_checks_seconds。無ければ上限の設定 ci.no-checks）までに、対象コミットのチェック実行（check run）が 1 件も見つからなかった。ワークフローの実行状況と、外部 CI の結果の登録先を確認する | timeout | 3（precondition） | conductor | — | — |
+| `no_question` | 回答を渡す質問が開いていない（質問が閉じた・替わった・ラッパーが動いていない）。返送は起動し直しで渡す | validation | 3（precondition） | step | — | — |
 | `not_applicable` | 正常な否定の結果（立たない・変更なし・飛ばしてよい）。ルートはプランの on_cause が書く | validation | 3（precondition） | conductor | — | — |
 | `not_ci` | マージが CI 以外の理由（保護の規則・権限）で断られた | authorization | 1（failed） | human | — | — |
+| `not_entered` | ラッパーが回答の 1 行を会話へ入力できなかったか、上限までに入力の結果が無い。返送は起動し直しで渡す | runtime | 1（failed） | step | — | — |
 | `precondition` | 前提が無い（設定・認証・対象のファイル） | configuration | 3（precondition） | human | — | — |
 | `push_rejected` | push 前の検査（pre-push の hook）が push を断った | validation | 1（failed） | step | — | — |
 | `refused` | 不変条件で操作を断った | validation | 1（failed） | human | — | — |

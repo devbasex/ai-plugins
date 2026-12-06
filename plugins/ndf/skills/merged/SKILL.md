@@ -108,13 +108,14 @@ ndf worktree --cwd <メインディレクトリ> merged <PR番号>...
 
 - `items[]` の `kind` は `pr` / `main_dir` / `worktree` / `branch`、`result` は `removed`（worktree を外した）/ `deleted`（ブランチを消した。`restore` が戻し方）/ `absent`（ローカルに無い。削除済みとして扱う）/ `kept`（MERGED でない・メインディレクトリが checkout している・スプリントブランチを残す など。`reason` を報告へ載せる）/ `stopped` / `pulled` を取る
 - **Pull Request の head のリモートブランチは消さない。** 残っていれば「マージ済みブランチの整理」の手順 4 の条件で消す
-- worktree の未追跡・無視されたファイルは `<共通の git ディレクトリ>/ndf/worktree-trash/` へ退避してから外す。退避先は `reason` に載る（`退避先 <パス>`。退避するものが残らなければ `退避するものは無かった` で、退避先を作らない）
+- worktree の未追跡・無視されたファイルは `<メインディレクトリ>/.ndf/var/worktree-trash/` へ退避してから外す。退避先は `reason` に載る（`退避先 <パス>`。退避するものが残らなければ `退避するものは無かった` で、退避先を作らない）
 - 作り直せる生成物（パスのどこかに `.venv`・`node_modules`・`__pycache__`・`.pytest_cache`・`.mypy_cache`・`.ruff_cache` のディレクトリがあるもの、同じ階層に `Cargo.toml`・`pom.xml`・`dbt_project.yml` がある `target` のディレクトリ）は退避せずに捨て、`reason` の `（捨てた: <相対パス>, …）` に載る。設定が隣に無い `target` は作り直せると決められないため通常の退避へ回す
 - **退避先は、そのブランチを含むバージョンが本番へ出たときに `release` のクリーンアップが回収の候補として挙げ、人の承認（`ndf-ask:redline:C4`）を得てから消す**（`ndf worktree trash --ref <本番に出たコミット>` が候補を挙げ、承認の後に `--yes --only <承認した退避先>...` を付けて、その名前の退避先だけを消す。候補を挙げた後に増えた退避先は消さない）。退避先は Git に無い利用者のファイルを含み消すと戻せないため、本番の承認だけでは消さない（共通原則の C3・C4）。それまでは残す。退避先とブランチの対応は退避先の隣のジャーナル `<退避先>.json`（`branch`・`head`・`merge_commit`・`discarded`）が持ち、`head` か `merge_commit` が本番のコミットに含まれれば候補になる。ジャーナルの無い退避先は消さずに件数だけを報告する
 - 追跡ファイルの未コミットの変更（modified / staged / 削除）は退避の対象でなく `--force` が消すため、残っていれば外さず `kept` にする（`reason` に件数とファイル名）。コミットするか捨ててから、もう一度実行する
 - worktree を外す直前に開いた公開を閉じ、テスト環境を破棄する（ボリュームも既定で消す。`.ndf/worktree.json` の `testenv.discard_volumes` が `false` なら残す）。公開を閉じられなければ `kept` で、`reason` に環境名・URL・打ち直しのコマンドが載る。破棄できなければ worktree は外れ、`reason` に環境名が載る
 - 片付けの最後に、worktree の消えた割り当てのテスト環境を回収する（全体で 300 秒まで。ボリュームは上の破棄と同じ設定に従う）。結果は `swept` が `true` の行で `items` に載る（`result` は `reclaimed` / `released` / `failed` / `foreign` / `exposed` / `deferred` / `unseen`）。回収の失敗で `status` と終了コードは変わらない。結果の読み方は `worktree` の `references/test-execution.md` の「クリーンアップ」にある
 - 外す worktree は、PR の head のブランチを checkout したものだけである。レビュー worktree（`cross-review` / `cross-refactoring` が使う一時の worktree）はこのコマンドの対象に入らない
+- 読み手役に読ませた承認資料のコピー（NDF の状態の保存先の `reading-materials/`）は、同じリポジトリの閉じた PR のものを消す（引数で渡していない PR も対象）。渡していない PR の状態は、GitHub の呼び出しを増やさない範囲で確かめる。確かめられなかった PR のコピーは残し、次のクリーンアップで確かめる。消したコピーは `items` に載らない
 - 片付けの後に、PR が閉じる課題の本文へ工程「クリーンアップ」の記録を付けるときは `ndf records cleanup-stage <PR番号>...` を打つ（記録済みの課題は打ち直さない）
 
 ### マージから行うとき

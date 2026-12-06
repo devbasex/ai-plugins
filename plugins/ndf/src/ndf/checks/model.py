@@ -35,6 +35,8 @@ SRC_DIR = "src"
 CONTRACTS = contracts.DEFAULT_DIR.name
 # 見るファイルを集めるときに降りないディレクトリ（依存の環境・キャッシュ）
 SKIP_DIRS = frozenset({"__pycache__", ".venv", ".pytest_cache", ".git", ".ruff_cache"})
+# 設定の `toolchain` のうち、照らすワークフローを並べるキー（`toolchain` の規則も同じキーを読む）
+WORKFLOWS_KEY = "workflows"
 # `ReusedAnchorWarning` の文の、2 つ目の定義の位置（行の抜粋は字下げされ、行頭の語に当たらない）
 REUSED_ANCHOR_AT = re.compile(r'^second occurrence\s+in "[^"\n]*", line (\d+), column (\d+)', re.MULTILINE)
 
@@ -124,6 +126,12 @@ class Scope:
     plugin_root: Path
     plugin_name: str
     sources: list[Source] = field(default_factory=list)
+    # 見るファイルを集めたときにたどったプラグインの下のパス（拡張子で絞る前）。規則がプラグインの下をたどり直さないために持つ
+    walked: list[Path] = field(default_factory=list)
+    # 範囲の中の本文だけを読む規則（`run.RAW_RULES`）が本文を読んだファイル。その規則だけを選んだ検査が結果のファイルの件数に使う
+    scanned: list[Path] = field(default_factory=list)
+    # 1 回の検査の中で、複数の規則が使う値を 1 回だけ作って置く場所（規則のモジュールが自分の名前のキーで置く）
+    shared: dict[str, Any] = field(default_factory=dict)
 
     @cached_property
     def settings(self) -> dict[str, Any]:
@@ -137,9 +145,9 @@ class Scope:
     def workflows(self) -> list[Workflow]:
         """設定の `toolchain.workflows` に当たるワークフロー（キーが無ければ空）。規則の数によらず、読みと解析は 1 ファイル 1 回だけ。"""
         toolchain = self.settings.get("toolchain")
-        if not isinstance(toolchain, dict) or "workflows" not in toolchain:
+        if not isinstance(toolchain, dict) or WORKFLOWS_KEY not in toolchain:
             return []
-        return [read_workflow(p) for p in self.repo_files(toolchain["workflows"])]
+        return [read_workflow(p) for p in self.repo_files(toolchain[WORKFLOWS_KEY])]
 
     def rel(self, path: Path) -> str:
         return path.relative_to(self.repo_root).as_posix()
@@ -402,6 +410,7 @@ def load_rules(path: Path = RULES_PATH) -> dict[str, Any]:
             "child_deps",
             "contracts_split",
             "experimental",
+            "legacy-entry",
             "toolchain",
             "budget",
         )

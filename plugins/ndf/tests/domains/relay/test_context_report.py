@@ -10,6 +10,7 @@ import json
 import pytest
 
 from ndf import identity
+from ndf.contracts import internal
 from ndf.contracts.internal import InternalError
 from ndf.domains.relay import cli, context_records, context_report, registry
 from ndf.domains.relay.context_thresholds import Thresholds
@@ -331,7 +332,7 @@ def test_append_and_read_skip_broken_lines(tmp_path):
     rows, skipped = context_records.read("o__r", env)
     assert [r["at"] for r in rows] == [early["at"], late["at"]]
     assert skipped == 1
-    assert {r["version"] for r in rows} == {1}
+    assert {r["version"] for r in rows} == {internal.version()}
     assert rows[0]["verdict"] == "再起動" and rows[0]["reason"] == "手動" and rows[0]["limit"] == 600_000
 
 

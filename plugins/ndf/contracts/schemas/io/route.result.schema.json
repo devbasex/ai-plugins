@@ -47,6 +47,60 @@
         "same_cause": {
           "type": "integer",
           "description": "同じ原因の上限（streak）"
+        },
+        "failed_suites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "落ちた静的解析の suite の名前（lint）。同じ原因のキーに入る"
+        },
+        "timed_out_suites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "上限を超えた止める suite の名前（lint）"
+        },
+        "skipped_suites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "飛ばした suite の名前（lint）"
+        },
+        "advisory_failed_suites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "落ちたか上限を超えた止めない suite の名前（lint）"
+        },
+        "unrun_suites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "ステップ全体の上限で打たなかった止める suite の名前（lint）"
+        },
+        "unretried_suites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "suite の上限で時間切れになり、ステップ全体の上限で打ち直せなかった止める suite の名前（lint）"
+        },
+        "seconds": {
+          "type": "number",
+          "description": "suite を打った経過秒（lint）"
+        },
+        "lint": {
+          "type": "boolean",
+          "description": "ndf route lint の結果か（lint。--result を消す・置き換える前に、ほかのサブコマンドの結果と見分ける）"
+        },
+        "reused": {
+          "type": "boolean",
+          "description": "同じ内容で通った結果を使ったか（lint）"
         }
       }
     },
@@ -60,6 +114,7 @@
           "kind": {
             "type": "string",
             "enum": [
+              "lint_run",
               "path",
               "template",
               "test_run"
@@ -87,7 +142,12 @@
           },
           "suite": {
             "type": "string",
-            "description": "テストの suite（test_run）"
+            "description": "テストの suite（test_run）。lint_run は認証情報を伏せた名前"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "push の前に打つ静的解析の suite の一覧の中の位置（1 から）（lint_run）。一覧は `test.suites` から、テストの suite・`name` か `command` が空か形の違う要素・`test.lint_ci_only_suites` に名前のある suite を除き、設定の順に並べたもの（`ndf.testing.scoped.lint_suites`）。`test.suites` 全体の添字ではない。合格の回の結果と突き合わせるのに使う"
           },
           "command": {
             "type": "string",
@@ -100,10 +160,76 @@
           "passed": {
             "type": "boolean",
             "description": "通ったか（test_run）"
+          },
+          "log": {
+            "type": "string",
+            "description": "suite の出力のファイル（lint_run）"
+          },
+          "seconds": {
+            "type": "number",
+            "description": "その回の経過秒（lint_run）"
+          },
+          "retried": {
+            "type": "boolean",
+            "description": "上限を超えて打ち直したか（lint_run）"
+          },
+          "first_seconds": {
+            "type": "number",
+            "description": "打ち直す前の 1 回目の経過秒（lint_run）"
+          },
+          "timed_out": {
+            "type": "boolean",
+            "description": "上限を超えたか（lint_run）"
+          },
+          "skipped": {
+            "type": "boolean",
+            "description": "飛ばしたか（lint_run）"
+          },
+          "advisory": {
+            "type": "boolean",
+            "description": "落ちても push を止めない suite か（lint_run）"
+          },
+          "reason": {
+            "type": "string",
+            "description": "飛ばした理由（lint_run）"
+          },
+          "skipped_by": {
+            "type": "string",
+            "enum": [
+              "not_found",
+              "budget"
+            ],
+            "description": "飛ばした訳: コマンドが見つからない・ステップ全体の期限（lint_run）"
+          },
+          "limit": {
+            "type": "number",
+            "description": "渡した上限の秒数（lint_run）"
+          },
+          "capped": {
+            "type": "boolean",
+            "description": "ステップ全体の残りに合わせて上限を縮めたか（lint_run）"
+          },
+          "retired_from": {
+            "type": "string",
+            "description": "退避した旧い状態の保存先（テストのスロットが止まったとき）"
+          },
+          "retired_to": {
+            "type": "string",
+            "description": "退避した先（テストのスロットが止まったとき）"
           }
         },
-        "required": [
-          "kind"
+        "anyOf": [
+          {
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "required": [
+              "retired_from",
+              "retired_to"
+            ]
+          }
         ]
       }
     }

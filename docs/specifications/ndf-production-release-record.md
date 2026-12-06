@@ -10,8 +10,8 @@
 - **`pace: normal` のスプリントでも、`new sprint` がリリース承認ゲートと本番のステージ（計画名 `release-prod`）まで目録へ書き出す。**
   リリース承認ゲートの後に conductor が組み立てるコマンドは無く、目録の「本番」のステージの `command`（`--done` を含む。#1426）を打つだけで
   リリースが流れる（#1914。「`pace: normal` のスプリントの本番のステージ」）
-- **並列の計画のレーンでは、本番のステージをリリースの依頼のプランに置き換える。** レーンはリリース承認ゲートを置かず、リリースを
-  オーガナイザーへ頼む（#2436。下の「並列の計画のレーンの本番のステージ」）
+- **並列開発計画のレーンでは、本番のステージをリリースの依頼のプランに置き換える。** レーンはリリース承認ゲートを置かず、リリースを
+  オーガナイザーへ頼む（#2436。下の「並列開発計画のレーンの本番のステージ」）
 
 例: 版 `10.17.30`（本番のリリースの PR は #1268。記録が無く、課題を手で閉じた版である）を今のプランで出したとき。
 直前の正式版は `10.17.29`。スプリントの PR は実際には 13 本あるが、説明のため #1260 と #1262 の 2 本に絞る。
@@ -243,9 +243,9 @@ stateDiagram-v2
 プランの「版」の欄の `系列` に開発版のプランの名前 `release` を入れる。キューが本番のプランを流す直前に、開発版のプランの版の記録（`version.json`）の
 `base` で埋める（#2164）。
 
-### 並列の計画のレーンの本番のステージ
+### 並列開発計画のレーンの本番のステージ
 
-プランを組む時点に、ラッパーの名前（`NDF_RELAY_NAME`）が動いている並列の計画のレーンに当たれば（`supervise_lib/sprint.py` の `parallel_lane`）、
+プランを組む時点に、ラッパーの名前（`NDF_RELAY_NAME`）が動いている並列開発計画のレーンに当たれば（`supervise_lib/sprint.py` の `parallel_lane`）、
 本番のステージを組む 4 か所（`fast_sprint_plans`・`auto_sprint_plans`・`close_waves`・`sprint_plans`）はどれも `prod_plans` を通り、
 計画名 `release-prod` の本番のリリースプランの代わりに計画名 `release-request` のリリースの依頼のプラン（`parallel_release.plan_release_request`）を置く。
 `pace: normal` の `sprint_plans` は、レーンのとき `リリース承認ゲート` のステージも置かない。リリース承認ゲートはオーガナイザーがまとめたリリースで出す。
@@ -374,7 +374,7 @@ sequenceDiagram
 | リリースの Pull Request の記録（I7） | `record --promote` がマージ済みの PR があればその PR へ書き、無ければ書かずに 3 で終わること。書いた記録を `parse_record` が `本番` で読むこと。本文に `段階: 検証（… 承認待ちのため未実施）` を置いた PR に記録をコメントで足すと `本番` として読むこと |
 | 本番チャネルへ入れるリリースプラン | normal と fast / auto の両方で、マージの後に `cd-result` と `record`（`pr_from: release_pr_url`・`on_fail: judge-record`）があり、`judge-record` の `choices` が `record` と `stop` だけであること |
 | まとめのプラン（I9） | 雛形とリリースの Pull Request で届く経路で、マージ → `release-verify` → `close`（`--with-verification`）がこの順で並び、どの経路でも `close` が `--record-pr {queue_record}` であること。none だけの経路は `0` で、`release-verify` が無いこと |
-| normal の本番のステージ（N1〜N3） | 雛形・本番のブランチありの `new sprint` の `ステージ` が「… 検査・リリース・`リリース承認ゲート`・本番」の順で、「本番」が `then_of` を持たず `command` を持ち、プランの名前が `release-prod`、`release` のステップが `--channel prod` と `--version 10.18.0`（`10.18.0-dev.1` を渡す）、`changelog` の `--prs` が `{queue_pr:check}` であること（`test_supervise.py` の `test_normal_sprint_puts_gate_2_and_prod_after_the_dev_release`） |
+| normal の本番のステージ（N1〜N3） | 雛形・本番のブランチありの `new sprint` の `ステージ` が「… 検査・リリース・`リリース承認ゲート`・本番」の順で、「本番」が `then_of` を持たず `command` を持ち、プランの名前が `release-prod`、`release` のステップが `--channel prod` と `--version 10.18.0`（`10.18.0-dev.1` を渡す）であること（`test_supervise.py` の `test_normal_sprint_puts_gate_2_and_prod_after_the_dev_release`） |
 | 本番を単独で流す | 一時ディレクトリに検査のプランとその報告（PR 番号つき）と本番のプランだけを置き、前のステージの結果を渡さずに `fill_queue_pr` を当てると、`{queue_pr:check}` がすべてその番号になること（`test_prod_plan_queued_alone_takes_the_check_pr`） |
 | リリース承認ゲートの文（N4・N5） | `--state` ありで「`リリース承認ゲート`」の `gate` が `sprint-state.py` の `gate` のコマンド（`"リリース承認ゲート"`・`--by user`）を含み、「デプロイ」が `note` を持たず、本番のプランが `mvv`・`note`・`handoff` を持たないこと。`--state` なしで `gate` が `sprint-state.py` を含まないこと（`test_project_mvv_normal.py`） |
 | 本番のブランチが無いとき（N6） | 本番のブランチの無い宣言の normal の `new sprint` が成功し、最後のステージが「デプロイ」で、`--state` ありでは「デプロイ」が `normal_gate_2` の文の `note` を持つこと（`test_supervise_new.py` の `test_normal_sprint_without_a_production_branch_keeps_gate_2_on_the_release`）。雛形の無い経路と `fast` / `auto` の目録は変わらないこと |

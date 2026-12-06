@@ -48,7 +48,7 @@ CD の宣言があるリポジトリの `release --channel prod` は、リリー
 
 | 語 | 指すもの |
 | --- | --- |
-| デプロイの PR | この版の `release/v<版>` → ベースブランチの Pull Request（開発版の接尾辞を外す bump・changelog・他のプラグインの bump を含む） |
+| デプロイの PR | この版の `release/v<版>` → ベースブランチの Pull Request（開発版の接尾辞を外す bump・他のプラグインの bump を含む。変更点は PR の本文に載る） |
 | 本番チャネルの PR | `release/v<版>` → 本番チャネルの Pull Request。`release/v<版>` は先にベースブランチへ取り込み、先頭をベースブランチの祖先にしてから出す |
 | 承認資料 | `issues/approval-<プラグイン>-v<版>.md`。`approval-facts` が書く |
 | 導入の確認の承認資料 | 本番チャネルへ入れるリリースプランの `verify` ステップ（`release-steps.py verify-facts`）が書く `approval-verify.md`。確かめたコミットの行を 1 行持つ |
@@ -59,7 +59,7 @@ CD の宣言があるリポジトリの `release --channel prod` は、リリー
 `develop` / `main` を埋め込まない。
 
 **比べた先端は `origin/release/v<版>` の先端とする。** ベースブランチの先端は比べる相手に入れない。 本番のリリースプランは、「起点のコミット」が
-あればそのコミット（並列の計画のまとめたリリースでは承認したコミット）から、無ければ `origin/<ベースブランチ>` から `release/v<版>` を切り、
+あればそのコミット（並列開発計画のまとめたリリースでは承認したコミット）から、無ければ `origin/<ベースブランチ>` から `release/v<版>` を切り、
 版上げのコミットを積む。`release/v<版>` を切った後にベースブランチへ入った変更は比べる相手に入らず、本番チャネルにも入らない。
 その変更は次のデプロイで出る。
 
@@ -428,7 +428,7 @@ sequenceDiagram
 
 | 項目 | 内容 |
 | --- | --- |
-| デプロイの PR のコミット数 | `gh pr view --json commits` は 250 件までを返す。超えるデプロイの PR では I3 が外のコミットと誤り、止まる側に倒れる。デプロイの PR は bump・changelog・説明文・消費の記録の数件である |
+| デプロイの PR のコミット数 | `gh pr view --json commits` は 250 件までを返す。超えるデプロイの PR では I3 が外のコミットと誤り、止まる側に倒れる。デプロイの PR は bump・説明文・消費の記録の数件である |
 | 照合で止まった後の続き（`fast` / `auto`） | 人が `--from promote-approved` を選ぶと、`prepare` が書いた承認したコミットのままなら、導入の確認と MVV 判定の後に進んでいない先端としてマージされる。`promote` が `head_moved` で止まった後は承認資料の先端とリリースの Pull Request の先端も違うため、`promote-approved` も止まる |
 | 書き出し済みのプラン | 版の更新の前に書き出したプランの `promote-approved` は `--approved-from` を持たず 2 で止まる。`--from promote` で流し直すと、書き出し済みの `promote` は `--out` を持たないため資料は既定の置き場へ書かれ、`next` の手で打つ形で続ける |
 | 経路 `merge` の `merge-approved` | 宛先が自動反映の本番チャネルのとき、`merge-when-green` のリリース承認ゲートの停止も先端を資料へ残さず、`--from merge-approved` は今の先端をマージする（この文書の範囲外。#2147） |

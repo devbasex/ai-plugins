@@ -44,7 +44,7 @@ ndf worktree init
 | `.claude/` `.codex/` `.kiro/` `.agents/` | 各ランタイムの設定 |
 | `.serena/` | コードインテリジェンスの設定と索引 |
 | `.ndf/` | この設定ファイル |
-| `.gitignore` | worktree の登録そのものに必要 |
+| `.gitignore` | git の無視の設定 |
 
 差し替えるときは `guard.allow_paths` を書く。**空の配列は「何も許可しない」という
 指定になる**（既定へは戻らない）。
@@ -104,7 +104,7 @@ worktree の仕組みが読む値は次のとおりである。
   正式版から分岐したまま進む
 - 変えた設定は、それから始めるスプリントにだけ効く。動いているスプリントは、開始時に目録（`sprint.json`）の
   `ブランチ戦略` へ書いたセクションの全体のまま進む
-- スプリントに属さないリリース（並列の計画のまとめたリリース・`ndf route render release`）は、本番ブランチの先頭
+- スプリントに属さないリリース（並列開発計画のまとめたリリース・`ndf route render release`）は、本番ブランチの先頭
   （`origin/<本番ブランチ>`）の設定で組む。ベースブランチの Pull Request だけではリリースの範囲の決め方を変えられない
 - 既存のリポジトリの使い方から案を作る・設定と実際の使い方のずれを見るときは `ndf project branch-strategy measure` を打つ
   （`development-workflow` の `references/project-analysis.md` の「ブランチ戦略の設定」）
@@ -120,7 +120,7 @@ worktree の仕組みが読む値は次のとおりである。
 | `reviews.<種類>.diff` | `pr`（PR の差分全体）・`unchecked`（未検査の差分）・`resolution`（衝突の解消の差分）・`none`（掛けない） | 対象の差分 |
 
 `release` の行は、リリース方式（`release_strategy`）が `release_branch` のときだけ持てる。
-書いていない種類の既定値は、課題のまとまりの記録（並列の計画のレーンのまとまり）の有無で決まる。
+書いていない種類の既定値は、課題のまとまりの記録（並列開発計画のレーンのまとまり）の有無で決まる。
 
 | 種類 | まとまりの記録あり | まとまりの記録なし |
 | --- | --- | --- |
@@ -138,7 +138,7 @@ worktree の仕組みが読む値は次のとおりである。
   `release` の `pr` の 3 つで、`release` の `resolution` は衝突の解消の差分しか見ないため数えない
 - 書いていない種類の既定値が、書いた行と同じ実装の差分を cross-review する（同じ差分を 2 回レビューする）
 
-リファクタリングを止める条件（CI テストの設定の無いリポジトリ・リファクタリングの無いモード）は設定より先に効き、
+リファクタリングを止める条件（差分が文書のファイルだけ・テストを確かめる手段の無いリポジトリ・`workflow.stages` で無効にしたリポジトリ・リファクタリングの無いモード）は設定より先に効き、
 `cross-refactoring` を選んでも外れる。リリースブランチの PR のレビューは、開発版のデプロイのプランが承認資料より前に
 掛ける（`release` の `references/release-steps.md`）。
 
@@ -311,6 +311,7 @@ worktree レジストリの定義は [`../schemas/registry.schema.json`](../sche
 | --- | --- | --- |
 | `.ndf/worktree.json` | する | リポジトリの運用。clone した全員で同じ値のまま残る |
 | `.ndf/worktree.local.json` | **しない** | 各自の機械に依存する値 |
+| `.ndf/launch.json` | する | 非対話の起動で工程ごとに足す Tool・許可・MCP と、安全装置を外してよいランタイム。**承認はこのファイルに無く、各自の機械の状態の保存先に残る**ので、clone した各自が `/ndf:launch-config` で承認する。書き換えも同じ Skill で行う |
 
 ```json
 {

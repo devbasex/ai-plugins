@@ -1,0 +1,10 @@
+{
+  "summary": "push の前に打つ静的解析の suite 1 本ごとの手元の上限（秒。#5007。test.lint_suite_seconds で上書きできる）と、ステップ全体の上限からの取り置き（margin: CLI の起動と結果の書き出しの分）。count は落ちている間に残す回のディレクトリの数（同じ原因の上限で止まるまでに同じ原因で落ちる回の数）",
+  "seconds": 120,
+  "margin": 20,
+  "count": 3,
+  "read_by": [
+    "ndf.core.route.lint",
+    "ndf.testing.means"
+  ]
+}

@@ -9,6 +9,7 @@ from typing import Any
 
 import git_sandbox
 import pytest
+import strategy_fixture
 
 from ndf import cli
 from ndf.adapters.github import GitHubError
@@ -89,12 +90,10 @@ def test_the_key_changes_with_what_the_person_reads(change: dict) -> None:
     assert rd.question_key([{**QUESTION, **change}]) != rd.question_key([QUESTION])
 
 
-def test_the_key_ignores_the_header_and_outer_spaces() -> None:
+def test_the_key_ignores_the_header_and_outer_spaces_and_keeps_the_boundary_of_the_texts() -> None:
     padded = {**QUESTION, "header": "別", "question": f" {QUESTION['question']}\n"}
     assert rd.question_key([padded]) == rd.question_key([QUESTION])
 
-
-def test_the_key_keeps_the_boundary_of_the_texts() -> None:
     def one(label: str, description: str) -> str:
         return rd.question_key([{"question": "q", "options": [{"label": label, "description": description}]}])
 
@@ -159,7 +158,8 @@ def test_add_fills_the_row_and_keeps_no_text(repo: Path, capsys, last_result) ->
     "change",
     [
         {"reads": [READS[1]]},
-        {"reads": [{**READS[0], "result": "remained"}]},
+        {"reads": [{**READS[0], "result": "failed"}]},
+        {"reads": [{**READS[0], "name": "material", "result": "remained"}]},
         {"prs": [{"number": 7, "branch": "design/x"}]},
         {"prs": [{**PRS[0], "branch": "*"}]},
         {"questions": []},
@@ -197,62 +197,115 @@ def test_rows_stop_on_a_newer_version(repo: Path) -> None:
         reading.rows()
 
 
-# --- 承認の手順の確かめ ---------------------------------------------------------------------------------
+# --- 承認の手順の確かめ（突き合わせそのものは tests/domains/docrebuild/test_docrebuild_gate.py が gate の記録で確かめる） ---------
 
 
-@pytest.mark.parametrize(("head", "words"), [(HEAD, []), (MOVED, [rd.HEAD_MOVED])])
-def test_check_compares_with_the_heads_on_github(
-    head: str, words: list[str], repo: Path, capsys, last_result, monkeypatch, fetched
+class _Hub:
+    """GitHub の偽物（題・本文・head を返す。`broken` なら読めない）。"""
+
+    def __init__(self, broken: bool = False) -> None:
+        self.broken, self.fetches = broken, 0
+
+    def repository(self, query: str, variables: Any = None) -> dict:
+        self.fetches += 1
+        if self.broken:
+            raise GitHubError("502", 502)
+        node = {"number": 7, "url": "u", "title": "題", "body": "本文", "headRefOid": HEAD, "headRefName": "design/x", "baseRefName": "main",
+                "changedFiles": 1, "additions": 1, "deletions": 0, "commits": {"totalCount": 1}, "comments": {"nodes": []}}  # fmt: skip
+        return {"found": node}
+
+
+@pytest.mark.parametrize(("broken", "kind"), [(False, "precondition"), (True, "unknown")])
+def test_check_writes_the_rebuilt_question_and_names_what_is_missing(
+    broken: bool, kind: str, repo: Path, capsys, last_result, monkeypatch, fetched
 ) -> None:
-    reading.add(ENTRY, repo)
-    asked = _hub(monkeypatch, {7: head})
-    code, got = _run(capsys, last_result, repo, "check", {"questions": [QUESTION], "prs": [7]})
-    assert asked == [{7}]
-    assert fetched == [("origin", "+refs/heads/design/x:refs/remotes/origin/design/x")]
-    assert [i["missing"] for i in got["items"]] == words
-    assert (code == 0) is (words == []) and ("cause" not in got or got["cause"]["kind"] == "precondition")
+    """`check --gate --pr` は PR を 1 回だけ読み、題から作り直した質問を --questions-out へ書く。記録が無ければ no_record、読めなければ unknown。"""
+    hub = _Hub(broken)
+    monkeypatch.setattr(records_cli, "_repo_hub", lambda repo: hub)
+    code = cli.main(["records", "--cwd", str(repo), "reading", "check", "--gate", "design", "--pr", "7", "--questions-out", "q.json"])
+    got = last_result(capsys.readouterr().out)
+    assert result.errors(got, code) == [] and got["cause"]["kind"] == kind and hub.fetches == 1
+    if broken:
+        return
+    assert got["items"] == [{"missing": rd.NO_RECORD}] and fetched == []
+    written = json.loads((repo / "q.json").read_text(encoding="utf-8"))["questions"]
+    assert written == reading.gate_questions("design", 7, "題", None)
+    assert cli.main(["records", "--cwd", str(repo), "reading", "check", "--file", "entry.json"]) != 0
 
 
-@pytest.mark.parametrize(("recorded", "prs", "word"), [(False, [7], rd.NO_RECORD), (True, [7, 8], "no_pr")])
-def test_check_returns_what_the_record_lacks_without_reading_github(
-    recorded: bool, prs: list[int], word: str, repo: Path, capsys, last_result, monkeypatch, fetched
+class _ReleaseHub(_Hub):
+    """`_Hub` に、マージ先と PR の HEAD の設定を 1 回で読む照会（`branch_file_with`）を足した偽物。"""
+
+    def __init__(self, base_text: str, head_text: str) -> None:
+        super().__init__()
+        self.base_text, self.head_text, self.pairs = base_text, head_text, 0
+
+    def branch_file_with(self, base: str, path: str, selections: dict[str, str]):
+        from ndf.adapters.github import FileAt
+
+        self.pairs += 1
+        pull = {"number": 7, "state": "OPEN", "merged": False, "headRefOid": HEAD, "headRefName": "design/x", "baseRefName": base, "body": "",
+                "mergeStateStatus": "CLEAN", "author": None, "authorAssociation": "OWNER", "mergeCommit": None}  # fmt: skip
+        got = {"head": {"oid": "h1", "text": self.head_text}, "pull": pull, "default": {"name": "main"}, "strict": None}
+        return FileAt("o/r", self.base_text, "c1"), {k: got.get(k) for k in selections}, []
+
+
+def _project(target: str, tag=None) -> str:
+    deliveries = [
+        {"target": target, "kind": "auto", "trigger": "main へのマージ", "branch": "main", "channel": "production", "versioned": True}
+    ]
+    release = {
+        "form": "package-plugin",
+        "version_store": {"kind": "none"},
+        "tag": tag,
+        "github_release": tag is not None,
+        "cd": None,
+        "deliveries": deliveries,
+    }
+    return json.dumps({"version": 1, "branch_strategy": {**strategy_fixture.section("web-trunk"), "release": release}})
+
+
+def test_4795_check_builds_the_release_question_from_the_settings_of_the_pr_head(repo: Path, capsys, last_result, monkeypatch) -> None:
+    """I2（設定の取得元）: 手元・マージ先・PR の HEAD の設定を違う届け先にすると、質問は PR の HEAD の設定から組まれる（照会は 1 回）。"""
+    (repo / ".ndf").mkdir()
+    (repo / ".ndf" / "project.json").write_text(_project("手元の届け先", tag="v{version}"), encoding="utf-8")
+    hub = _ReleaseHub(_project("マージ先の届け先"), _project("HEAD の届け先"))
+    monkeypatch.setattr(records_cli, "_repo_hub", lambda repo: hub)
+    cli.main(["records", "--cwd", str(repo), "reading", "check", "--gate", "release", "--pr", "7", "--questions-out", "q.json"])
+    got = last_result(capsys.readouterr().out)
+    assert got["cause"]["kind"] == "precondition" and got["items"] == [{"missing": rd.NO_RECORD}] and hub.pairs == 1, got
+    (q,) = json.loads((repo / "q.json").read_text(encoding="utf-8"))["questions"]
+    assert "HEAD の届け先" in q["question"] and "マージ先の届け先" not in q["question"] and "手元" not in q["question"]
+    assert "タグ" not in q["question"]
+
+
+def test_4795_check_stops_when_the_pr_head_has_no_settings(repo: Path, capsys, last_result, monkeypatch) -> None:
+    """受け入れ条件 4: PR の HEAD に設定が無ければ、質問を作らずに precondition で止まる。"""
+    hub = _ReleaseHub(_project("マージ先の届け先"), None)  # type: ignore[arg-type]
+    monkeypatch.setattr(records_cli, "_repo_hub", lambda repo: hub)
+    cli.main(["records", "--cwd", str(repo), "reading", "check", "--gate", "release", "--pr", "7", "--questions-out", "q.json"])
+    got = last_result(capsys.readouterr().out)
+    assert got["cause"]["kind"] == "precondition" and "質問を作れない" in got["cause"]["detail"] and not (repo / "q.json").exists()
+
+
+@pytest.mark.parametrize("changed", [[], ["base"], ["head", "body_sha256"]])
+def test_check_returns_the_target_it_read_and_names_what_differs_from_the_material(
+    changed: list, repo: Path, capsys, last_result, monkeypatch, fetched
 ) -> None:
-    if recorded:
-        reading.add(ENTRY, repo)
-    asked = _hub(monkeypatch, {7: HEAD, 8: HEAD})
-    _, got = _run(capsys, last_result, repo, "check", {"questions": [QUESTION], "prs": prs})
-    assert got["items"] == [{"missing": word}] and got["cause"]["kind"] == "precondition"
-    assert (asked, fetched) == ([], [])
-
-
-def test_check_without_a_pull_request_does_not_read_github(repo: Path, capsys, last_result, monkeypatch, fetched) -> None:
-    reading.add({**ENTRY, "prs": []}, repo)
-    asked = _hub(monkeypatch, {})
-    code, got = _run(capsys, last_result, repo, "check", {"questions": [QUESTION], "prs": []})
-    assert (code, got["status"], asked, fetched) == (0, "ok", [], [])
-
-
-def test_check_stops_as_unknown_when_github_cannot_be_read(repo: Path, capsys, last_result, monkeypatch) -> None:
-    def broken(numbers: Any) -> dict:
-        raise GitHubError("502", 502)
-
-    monkeypatch.setattr(records_cli, "_repo_hub", lambda repo: SimpleNamespace(pulls=broken))
-    reading.add(ENTRY, repo)
-    _, got = _run(capsys, last_result, repo, "check", {"questions": [QUESTION], "prs": [7]})
-    assert got["status"] == "stopped" and got["cause"]["kind"] == "unknown"
-
-
-@pytest.mark.parametrize(
-    ("heads", "prs", "kind"), [({}, [7, 8], "unknown"), ({7: HEAD}, [7], "unknown"), ({7: MOVED}, [7, 8], "precondition")]
-)
-def test_check_does_not_pass_a_pull_request_without_a_head(
-    heads: dict[int, str], prs: list[int], kind: str, repo: Path, capsys, last_result, monkeypatch
-) -> None:
-    """GitHub が None を返した PR は、確かめられていない。head が違うと分かった PR があれば、そちらを先に知らせる。"""
-    reading.add({**ENTRY, "prs": [*PRS, {"number": 8, "branch": "design/y", "head": HEAD}]}, repo)
-    _hub(monkeypatch, heads)
-    _, got = _run(capsys, last_result, repo, "check", {"questions": [QUESTION], "prs": prs})
-    assert got["status"] == "stopped" and got["cause"]["kind"] == kind
+    """`check` は記録と照らした PR の対象を metrics.target に返し、渡した対象と違う項目があれば記録より先にそれで止まる。"""
+    hub = _Hub()
+    monkeypatch.setattr(records_cli, "_repo_hub", lambda repo: hub)
+    target = {"head": HEAD, "base": "main", "title_sha256": reading.sha256("題"), "body_sha256": reading.sha256("本文")}
+    given = {k: ("x" if k in changed else v) for k, v in target.items()}
+    flags = [a for k, v in given.items() for a in (f"--{k.replace('_', '-')}", v)]
+    if changed:  # 対象が違えば、記録を探さない（記録の PR のブランチの git fetch もしない）
+        monkeypatch.setattr(reading, "rows", lambda: pytest.fail("対象が違うのに記録を読んだ"))
+    code = cli.main(
+        ["records", "--cwd", str(repo), "reading", "check", "--gate", "design", "--pr", "7", "--questions-out", "q.json", *flags]
+    )
+    got = last_result(capsys.readouterr().out)
+    assert result.errors(got, code) == [] and got["metrics"]["target"] == target and hub.fetches == 1
+    assert got["items"] == ([{"changed": k} for k in changed] if changed else [{"missing": rd.NO_RECORD}])
 
 
 # --- 読み手役への指示 -----------------------------------------------------------------------------------
@@ -321,3 +374,80 @@ def test_the_prompt_keeps_the_given_text_and_order() -> None:
     first = next(i for i, line in enumerate(lines) if line.endswith(" position の説明 "))
     assert lines[first : first + 3] == [f"- {label}:  {key} の説明 " for key, label in reading.READER.items()]
     assert entry == before
+
+
+_PROMPT = {"files": ["a.md"], "reader": READER, "questions_kind": "none"}
+
+
+def test_issue_4543_the_prompt_has_the_distinction_unless_it_is_false() -> None:
+    section = writing.types_section()
+    stripped = writing.without_distinction(section)
+    assert section in reading.prompt(_PROMPT)
+    assert reading.prompt({**_PROMPT, "distinction": True}) == reading.prompt(_PROMPT)
+    without = reading.prompt({**_PROMPT, "distinction": False})
+    assert stripped in without and section not in without
+    assert without == reading.prompt(_PROMPT).replace(section, stripped)
+
+
+@pytest.mark.parametrize("value", ["false", None, 0, 1])
+def test_issue_4543_the_distinction_must_be_a_boolean(value: Any) -> None:
+    with pytest.raises(reading.ReadingInvalid, match="^distinction は"):
+        reading.prompt({**_PROMPT, "distinction": value})
+
+
+def test_issue_4543_unpaired_markers_stop_the_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    broken = f"{writing.TYPES_HEADING}\n{writing.DISTINCTION_BEGIN}\n"
+    monkeypatch.setattr(writing, "criteria", lambda: broken)
+    with pytest.raises(writing.CriteriaBroken):
+        reading.prompt({**_PROMPT, "distinction": False})
+
+
+# --- 承認資料の変更点のブロック（#4882 の受け入れ条件 2。読み手役に読ませず、戻すと 1 字も変わらない） -----------------
+
+_BLOCK_A = (
+    "<!-- ndf:release-notes ndf 11.0.60 #12 #13 -->\n### ndf 11.0.60\n\n#### 利用者向けの変化\n\n- 速くなった（#12）\n"
+    "<!-- ndf:release-notes-end -->"
+)
+_BLOCK_B = "<!-- ndf:release-notes kit 2.1.0 none -->\n### kit 2.1.0\n\n#### 利用者向けの変化\n\n- 無し\n<!-- ndf:release-notes-end -->"
+_NOTES = f"# リリース\n\n前の文。\n\n{_BLOCK_A}\n\n間の文。\n\n{_BLOCK_B}\n\n後の文。\n"
+
+
+def test_issue_4882_masked_notes_hide_the_blocks_and_restore_to_the_same_text() -> None:
+    masked, kept = reading.mask_notes(_NOTES)
+    assert kept == (_BLOCK_A, _BLOCK_B)
+    assert "速くなった" not in masked and "release-notes" not in masked
+    assert reading.notes_mark("ndf", "11.0.60") in masked.splitlines() and reading.notes_mark("kit", "2.1.0") in masked.splitlines()
+    assert reading.restore_notes(masked, kept) == _NOTES
+    # 目印の外を直しても戻せる
+    assert reading.restore_notes(masked.replace("間の文。", "直した文。"), kept) == _NOTES.replace("間の文。", "直した文。")
+
+
+def test_issue_4882_text_without_blocks_is_kept_as_is() -> None:
+    assert reading.mask_notes("# 本文\n\n- 中身\n") == ("# 本文\n\n- 中身\n", ())
+    assert reading.restore_notes("# 本文\n\n- 中身\n", ()) == "# 本文\n\n- 中身\n"
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda m: m.replace(reading.notes_mark("kit", "2.1.0") + "\n", ""),
+        lambda m: m.replace(reading.notes_mark("kit", "2.1.0"), reading.notes_mark("kit", "2.2.0")),
+        lambda m: m.replace("読む対象外）", "読む対象外。）", 1),
+        lambda m: m + reading.notes_mark("kit", "2.1.0") + "\n",
+    ],
+    ids=["removed", "changed-version", "changed-words", "added"],
+)
+def test_issue_4882_a_changed_mark_is_not_restored(edit: Any) -> None:
+    masked, kept = reading.mask_notes(_NOTES)
+    assert reading.restore_notes(edit(masked), kept) is None
+
+
+def test_issue_4882_the_read_hash_is_taken_from_the_masked_text() -> None:
+    section = f"\n\n{reading.BEGIN}\n- 残った\n{reading.END}\n"
+    text = _NOTES + section
+    read, whole = reading.material_hashes(text, section, masked=True)
+    assert read == reading.sha256(reading.mask_notes(_NOTES)[0]) and whole == reading.sha256(text)
+    assert reading.material_hashes(text, section) == (reading.sha256(_NOTES), reading.sha256(text))
+    done = {reading.MATERIAL_SHA: read, reading.MATERIAL_FILE_SHA: whole}
+    assert reading.material_matches(text, section, done, masked=True)
+    assert not reading.material_matches(text.replace("速くなった", "速くなった。"), section, done, masked=True)
