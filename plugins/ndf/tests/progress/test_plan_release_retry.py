@@ -89,7 +89,10 @@ LANDED_DONE = {"landed": rs.LANDED, "recordable": True, "post_done": True}
         ({**LANDED_DONE}, "record"),
         ({"landed": rs.LANDED, "recordable": True, "entered": True}, "record"),
         ({"landed": rs.LANDED, "entered": True}, "wait"),
-        ({"landed": rs.NOT_LANDED, "closed": True, "entered": True}, "wait"),
+        # 本番へ入らないまま開いていない PR は、起動の前でも待たずに止める（PR 5319 の r1-5）
+        ({"landed": rs.NOT_LANDED, "closed": True, "entered": True, "unreachable": True}, "stuck"),
+        ({"landed": rs.UNKNOWN, "entered": True, "unreachable": True}, "stuck"),
+        ({**RETRY, "landed": rs.UNKNOWN, "entered": True, "unreachable": True}, "stuck"),
         ({"answer": "rejected"}, "record"),
         ({**RETRY, **LANDED_DONE, "to_record": False}, "close"),
         ({"answer": "rejected", "to_record": False}, "cleanup"),

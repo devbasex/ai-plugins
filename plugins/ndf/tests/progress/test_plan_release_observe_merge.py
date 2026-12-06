@@ -209,6 +209,21 @@ def test_i004_a_legacy_dispatch_whose_pull_closed_without_landing_is_unreachable
     assert got.linked.state == rs.UNLINKED
 
 
+def test_pr_5319_a_pull_closed_before_the_first_dispatch_is_unreachable():
+    """r1-5: 承認の記録の後、初回の起動より前に人が閉じた PR は、起動の記録が無くても待たずに止める（`unreachable`）。"""
+    closed = {"state": shared.PR_CLOSED, "head": "h1", "queued": False}
+    got = rs._observe_merge(_ready(None), _Ports(queued_pull=closed, squash_landed=False))
+    assert (got.unreachable, got.landed, got.cancelled) == (True, rs.NOT_LANDED, None)
+
+
+def test_pr_5319_a_pull_merged_outside_production_after_an_identified_dispatch_is_unreachable():
+    """r1-5: 識別子のある起動の後に、本番の外へマージされた PR は、実行が終わっても `unknown` のまま待たずに止める。"""
+    merged = {"state": shared.PR_MERGED, "head": "h1", "merge_commit": "m1", "queued": False}
+    ports = _Ports(overdue=False, cd_runs=[_run(101)], queued_pull=merged, on_production=False)
+    got = rs._observe_merge(_ready(_dispatched()), ports)
+    assert (got.unreachable, got.landed) == (True, rs.UNKNOWN)
+
+
 def test_i004_a_merged_pull_on_production_is_landed():
     merged = {"state": shared.PR_MERGED, "head": "h1", "merge_commit": "m1", "queued": False}
     ports = _Ports(overdue=False, cd_runs=[_run(101)], queued_pull=merged, on_production=True)

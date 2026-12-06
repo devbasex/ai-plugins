@@ -592,19 +592,28 @@ def test_5119_a_merged_pr_whose_dispatch_was_not_recorded_is_not_withdrawn_and_w
 
 
 def test_5119_a_pr_closed_without_landing_is_withdrawn_when_a_head_moves_and_never_gets_a_merge(opened, where):
-    """承認の後に対象の PR がマージされずに閉じられた（本番へ入っていない）。HEAD が動けば取り下げ、動かなくても閉じた PR へ
-    マージを起動しない（r3-7）。"""
+    """承認の後に対象の PR がマージされずに閉じられた（本番へ入っていない）。HEAD が動けば取り下げ、閉じた PR へマージを起動しない（r3-7）。"""
     pid = where["plan_id"]
     hub = _pinned_hub()
     first, ready = _asked(opened, where, hub)
     _answer(opened, where, ready)
     hub.pulls[900] = {"state": "closed", "head": "c1"}
-    assert rs.advance_settle(where, ready, hub.ports()) == {"ok": True, "step": "wait"}
-    assert not any(c[0] == "dispatch" for c in hub.calls) and hub.head_batches == [(10,)]
     hub.pulls[10] = {"state": "open", "head": "h11"}
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "withdraw"
     assert read_plan(opened, pid).requests[first].release["result"] == "returned"
     assert not any(c[0] == "dispatch" for c in hub.calls)
+
+
+def test_pr_5319_a_pr_closed_before_the_first_dispatch_stops_with_the_reason_instead_of_waiting(opened, where):
+    """r1-5: 承認の記録の後、初回の起動より前に閉じられた PR は、HEAD が動いていなくても待ち続けず、組み直しの理由を添えて止める。"""
+    pid = where["plan_id"]
+    hub = _pinned_hub()
+    _first, ready = _asked(opened, where, hub)
+    _answer(opened, where, ready)
+    hub.pulls[900] = {"state": "closed", "head": "c1"}
+    got = rs.advance_settle(where, ready, hub.ports())
+    assert got["step"] == "stuck" and not any(c[0] == "dispatch" for c in hub.calls)
+    assert read_plan(opened, pid).requests[got["request"]].body["reason"] == rs.UNREACHABLE_PULL
 
 
 def test_5119_a_bump_pr_landed_by_squash_is_judged_from_its_head(opened, where):

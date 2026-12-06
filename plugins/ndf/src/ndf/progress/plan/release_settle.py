@@ -66,7 +66,8 @@ def next_settle(seen: Mapping[str, Any]) -> str:
     人へ戻す（`stuck`）のは、上限・証跡が古い・キューからの除外・反映の無いクローズ・人による取り消しだけである。HEAD が動いたときは、
     質問の間・マージの起動の前・安全に実行し直せる候補（`retryable`）でだけ取り下げる（I6）。回答の記録が無い間は、マージへも記録へも
     進まない（I10）。起動の記録は起動の要求の前に書くので、起動の記録の無いまま開いていない PR は、ほかの手で入れたか人が閉じたもので
-    ある。そこへはマージを起動せず、結び付ける実行が無いので後処理も判定せずに記録の材料を待つ（#5119 の r1-4・r3-7）。
+    ある。そこへはマージを起動せず、本番へ入っていれば、結び付ける実行が無いので後処理も判定せずに記録の材料を待つ（#5119 の r1-4・r3-7）。
+    本番へ入らないまま開いていない PR（`unreachable`）は、起動の記録の有無によらず止める（PR 5319 の r1-5）。
     """
     if not seen["open"]:
         return "done"
@@ -87,11 +88,11 @@ def next_settle(seen: Mapping[str, Any]) -> str:
 def _after_dispatch(seen: Mapping[str, Any]) -> str:
     """承認され、結果の記録へ進めないときの次の 1 つ（起動・待ち・止まり・実行し直し）。"""
     landed = seen["landed"]
+    if seen.get("unreachable"):
+        # PR が本番へ入らずに開いていない。起動の前でも後でも、再開の前でも後でも、待たずに理由を知らせる（r10-1・PR 5319 の r1-5）
+        return "stuck"
     if not seen[ra.DISPATCHED]:
         return "wait" if seen["entered"] else shared.MERGE
-    if seen.get("unreachable"):
-        # 前のバージョンの起動で PR が本番へ入らずに開いていない。再開の前でも後でも、待たずに理由を知らせる（r10-1）
-        return "stuck"
     if seen["run_state"] == UNLINKED:
         # 前のバージョンの起動は、開いた PR をキューが処理している間だけ待つ。本番の外へのマージなど、反映を確かめられない状態では
         # 待ち続けずに人へ戻す（r9-3・r9-4）
@@ -324,9 +325,9 @@ UNLINKED_DISPATCH = (
 
 # 前のバージョンの起動で、承認の対象の PR が本番へ入らずに開いていないときの理由。再開しても本番へは入らないので、組み直しを案内する
 UNREACHABLE_PULL = (
-    "前のバージョンの NDF が起動した承認の後のマージで、承認の対象の PR が本番ブランチへ入らないまま開いていない（本番の外へマージされたか、"
-    "閉じられた）。マージを起動し直しても本番へは入らないので再開できない。PR のマージ先と状態を確かめ、承認の質問（release_ready）を"
-    " ndf lanes request close で閉じて、まとめたリリースを組み直す"
+    "承認の対象の PR が本番ブランチへ入らないまま開いていない（本番の外へマージされたか、閉じられた）。マージを起動しても本番へは"
+    "入らないので、自動では進めない。PR のマージ先と状態を確かめ、承認の質問（release_ready）を ndf lanes request close で閉じて、"
+    "まとめたリリースを組み直す"
 )
 
 # 結び付けた実行が無いまま上限に達したときの、確かめる先（起動の要求の応答の本文は載せない）
@@ -773,8 +774,8 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
 
 class _Observed(NamedTuple):
     """承認の後のマージの観測。`pull` は反映のコミットを足した承認の対象の PR、`dequeued` は起動の後の除外、`cancelled` は人か
-    確かめられない主体が取り消した実行の id（無ければ None）、`landed` は `landing` の語。`unreachable` は、前のバージョンの起動（再開の
-    前も後も）で承認の対象の PR が本番へ入らずに開いていない（本番の外へのマージ・人が閉じた）こと。再開しても入らないので、再開（`--resume-run 0`）を
+    確かめられない主体が取り消した実行の id（無ければ None）、`landed` は `landing` の語。`unreachable` は、起動の前後と起動の記録の版によらず、
+    承認の対象の PR が本番へ入らずに開いていない（本番の外へのマージ・人が閉じた）こと（PR 5319 の r1-5）。再開しても入らないので、再開（`--resume-run 0`）を
     受けず（`cancelled` は None）、理由と組み直しを案内する（r10-1）。"""
 
     linked: Linked
@@ -805,8 +806,9 @@ def _observe_merge(ready: lane.Request, ports: shared.Ports) -> _Observed:
         if not queued and not resumed and linked.state != UNLINKED:
             dequeued = ports.dequeued_after(number, str(dispatched["at"]))
     landed = landing(got, linked.state, queued, dequeued)
-    legacy = dispatched is not None and dispatch_id(dispatched) is None
-    if legacy and got is not None and got["state"] != shared.PR_OPEN and landed != LANDED:
+    # 本番へ入らないまま開いていない PR（人が閉じた・本番の外へマージされた）は、起動の記録と識別子の有無によらず、待たずに止める。
+    # 起動の前に閉じた PR へは起動せず、本番の外へのマージは実行が終わっても反映しない（PR 5319 の r1-5）
+    if got is not None and got["state"] != shared.PR_OPEN and landed != LANDED:
         return _Observed(linked, got, bool(dequeued), None, landed, unreachable=True)
     return _Observed(linked, got, bool(dequeued), cancelled, landed)
 
@@ -832,7 +834,7 @@ def _observe_run(dispatched: Mapping[str, Any], number: int, ports: shared.Ports
 def _with_landing(got: Optional[Mapping[str, Any]], number: int, ports: shared.Ports) -> Optional[Mapping[str, Any]]:
     """承認の対象の PR に、反映のコミット（`landing_commit`）を足す。マージ済みなら本番ブランチから辿れるマージのコミット、閉じた PR は
     `strict` の squash で本番へ入れたと確かめたときだけ HEAD（squash のコミットの木は PR の HEAD の木と同じ）。人が閉じた PR・開いた PR・
-    本番ブランチから辿れないマージは None（本番ブランチの外へのマージは `unknown` として待つ）。"""
+    本番ブランチから辿れないマージは None（本番ブランチの外へのマージは `unknown` で、`_observe_merge` が `unreachable` として止める）。"""
     if got is None:
         return None
     if got["state"] == shared.PR_MERGED:
