@@ -671,7 +671,7 @@ def test_5138_key_target_keeps_a_leftover_when_the_dir_opens_to_others_during_th
     s, _, env = child_env(tmp_path)
     d = account_choice.settings_path(s.state_dir)
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
-    left = _leftover(d, 1.0)
+    left = _leftover(d, 3.0)  # 外したプロセス（2.0 に開始）の後に始まった作り手の候補。権限を確かめ直さなければ消える
     shut = [True]
 
     def listing():
