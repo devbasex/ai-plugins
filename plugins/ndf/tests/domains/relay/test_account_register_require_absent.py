@@ -72,5 +72,5 @@ def test_require_absent_uses_the_given_name_in_the_retry(tmp_path, monkeypatch):
 
 
 def test_account_login_uses_the_same_require_absent():
-    """account_login は同じ関数を取り込んで使う（I19 の確かめを 1 か所に持つ）。"""
+    """account_login は同じ関数を import して使う（I19 の確かめを 1 か所に持つ）。"""
     assert account_login.require_absent is account_register.require_absent

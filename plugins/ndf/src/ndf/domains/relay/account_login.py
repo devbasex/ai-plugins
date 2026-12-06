@@ -59,7 +59,7 @@ class Added(NamedTuple):
     @classmethod
     def done(cls, name: str, email: Optional[str], org_name: Optional[str]) -> "Added":
         """登録を終えた結果（認可コードは不要）。組織名の無い本人は `org_name` を None にそろえる。"""
-        return cls(name, needs_code=False, email=email, org_name=org_name or None)  # noqa: NDF501 外部コマンド・ファイル: 組織名の無い本人は null
+        return cls(name, needs_code=False, email=email, org_name=org_name or None)  # noqa: NDF501 外部コマンド: 組織名の無い本人は null
 
 
 def _claude() -> str:

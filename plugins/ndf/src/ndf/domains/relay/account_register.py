@@ -334,10 +334,8 @@ def commit_keys(store: Path, name: str, environ: Mapping[str, str]) -> dict[str,
     }
 
 
-def _new_commit(
-    store: Path, name: str, environ: Mapping[str, str], who: reg.Identity, now: float, body: dict[str, Any], path: Path
-) -> dict[str, Any]:
-    """確定の記録を stage=started で作って書き、返す。今の登録が無ければ先に本登録の項目の不在を確かめる。"""
+def _new_commit(store: Path, name: str, environ: Mapping[str, str], who: reg.Identity, now: float, body: dict[str, Any]) -> dict[str, Any]:
+    """確定の記録を stage=started で作って返す（書くのは呼び手）。今の登録が無ければ先に本登録の項目の不在を確かめる。"""
     old = current_generation(store, name)
     if old is None:
         require_absent(account_files.Target(store, name, environ), name)  # 利用者や別のアカウントの項目へ書かない（I19）
@@ -354,7 +352,6 @@ def _new_commit(
         "started_at": reg.iso_utc(now),
         "stage": "started",
     }
-    _write_commit(path, rec)
     return rec
 
 
@@ -380,7 +377,8 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
         raise LoginError("precondition", "確定に使う資格情報が無い")
     if rec is None:
         assert body is not None
-        rec = _new_commit(store, name, environ, who, now, body, path)
+        rec = _new_commit(store, name, environ, who, now, body)
+        _write_commit(path, rec)
     entered = rec["stage"]
     if rec["stage"] == "started":
         if not mac.final_written:

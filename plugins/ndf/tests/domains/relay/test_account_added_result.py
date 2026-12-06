@@ -49,7 +49,7 @@ def test_continue_commit_before_placing_returns_the_identity_of_the_commit(mac, 
     with pytest.raises(_Crash):
         _mac_login(mac)
     monkeypatch.setattr(account_register, "_write_commit", real)
-    _who(monkeypatch, "ignored")  # 続きは本人を問い直さず、確定の記録の本人を使う
+    _who(monkeypatch, "ignored")  # 続きは本人を確かめ直さず、確定の記録の本人を使う
     assert account_login.add(mac.store, "work1", None, mac.env, now=99999.0) == _done(expected)
 
 

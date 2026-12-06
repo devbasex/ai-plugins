@@ -84,7 +84,7 @@ def _login_name() -> Optional[str]:
 
 def _kind(code: int) -> str:
     """終了コードの種類（決定 8 の表）。表に無い 0 以外は `failed`。"""
-    return _KINDS.get(code, "failed")
+    return _KINDS[code] if code in _KINDS else "failed"
 
 
 def _run(args: list[str], stdin: Optional[str], seconds: float) -> Result:
@@ -266,13 +266,13 @@ def claim_default_lookup(retry_after: float) -> bool:
     真を受けた呼び手は `default_keychain_path` を必ず 1 回打つ（その終わりで記録を消す）。"""
     global _lookup_pending
     with _pending_lock:
-        if _lookup_pending or _default_path is not None or _retry_wait(_default_failed_at, retry_after):
+        if _lookup_pending or _default_path is not None or _default_lookup_waits(_default_failed_at, retry_after):
             return False
         _lookup_pending = True
         return True
 
 
-def _retry_wait(failed_at: Optional[float], retry_after: float) -> bool:
+def _default_lookup_waits(failed_at: Optional[float], retry_after: float) -> bool:
     """前の失敗（`failed_at`）から `retry_after` 秒の内なら真。失敗が無ければ偽。"""
     return failed_at is not None and time.monotonic() - failed_at < retry_after
 
