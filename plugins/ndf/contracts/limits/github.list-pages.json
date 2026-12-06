@@ -8,6 +8,7 @@
     "ndf.domains.backlog.issues_gh",
     "ndf.domains.backlog.settle",
     "ndf.domains.crossreview.leftover",
-    "ndf.domains.crossreview.threads"
+    "ndf.domains.crossreview.threads",
+    "ndf.progress.plan.release_ports"
   ]
 }

@@ -735,6 +735,18 @@ def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: s
     _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason, payload=payload)])
 
 
+def resume_cancelled(conn: sa.Connection, pid: str, key: str, reason: str, run: int) -> None:
+    """取り消された CD の実行 `run` で止まった `release_stuck`（`key`）を閉じ、その実行の再開を指示する（`ndf lanes request close
+    --resume-run`）。止まりの `cancelled_run` が `run` のときだけ受け、閉じる事象に `resume_run` を載せる（#5119 の r3-5）。"""
+    view, _ = lane.read_plan(conn, pid)
+    _check_request(view, key)
+    if view.requests[key].body.get("cancelled_run") != run:
+        raise model.Refused(
+            f"--resume-run は、取り消された実行で止まった {key} の実行の id（cancelled_run）と同じ値にする（渡された値: {run}）"
+        )
+    _append(conn, pid, [model.EventDraft("request_closed", "organizer", key, reason=reason, payload={"resume_run": run})])
+
+
 # --- リクエストへの回答（`ndf lanes answer`。#4304） ----------------------------------------------------------
 
 # 利用者に問わずにレーンへ戻す回答の語と、回答した者の語

@@ -155,7 +155,7 @@
 | `ndf lanes move` | `plan`（string・必須・位置）<br>`from_lane`（string・必須・位置）<br>`row`（string・必須・位置）<br>`to_lane`（string・必須・位置）<br>`--reason`（string・必須） |
 | `ndf lanes question` | `plan`（string・必須・位置）<br>`--wrapper`（string・必須）: 質問を出したレーンのラッパーの名前（NDF_RELAY_NAME）<br>`--question`（string・必須）: hook が書いた質問のファイル（question.json） |
 | `ndf lanes release` | `plan`（string・必須・位置）<br>`requests`（array of string・必須・位置）<br>`--result`（string・必須・値 `released`・`rejected`）<br>`--reason`（string・必須）<br>`--version`（string・任意）<br>`--release`（string・任意） |
-| `ndf lanes request close` | `plan`（string・必須・位置）<br>`request`（string・必須・位置）<br>`--reason`（string・必須）<br>`--level`（string・任意・値 `major`・`minor`・`patch`）: release_ready を閉じて組み直すときに上げる桁（省けば直前に指定した桁を保つ） |
+| `ndf lanes request close` | `plan`（string・必須・位置）<br>`request`（string・必須・位置）<br>`--reason`（string・必須）<br>`--level`（string・任意・`--resume-run` と一緒に指定しない・値 `major`・`minor`・`patch`）: release_ready を閉じて組み直すときに上げる桁（省けば直前の桁を保つ）<br>`--resume-run`（integer・任意・`--level` と一緒に指定しない）: 取り消された CD の実行で止まった release_stuck を閉じて再開する実行の id |
 | `ndf lanes row add` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`--issues`（array of integer・必須）<br>`--index`（integer・任意）: 並びの位置（0 が先頭）<br>`--args`（array of string・任意）<br>`--reason`（string・必須） |
 | `ndf lanes row cancel` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`row`（string・必須・位置）: 行のキー（r1 など）<br>`--reason`（string・必須） |
 | `ndf lanes row carry` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`row`（string・必須・位置）: 行のキー（r1 など）<br>`--issues`（array of integer・必須）<br>`--reason`（string・必須） |

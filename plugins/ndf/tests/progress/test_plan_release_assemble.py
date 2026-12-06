@@ -237,41 +237,6 @@ def test_next_assembly_follows_the_table(changes, expected):
     assert ra.next_assembly({**SEEN, **changes}) == expected
 
 
-# --- next_settle --------------------------------------------------------------------------------------
-
-MOVED = {"request-1": "#10 の HEAD が a から b へ動いた"}
-BASE = {"open": True, "answer": "approved", "dispatched": False, "landed": False, "runs_done": False, "to_record": True}
-
-
-@pytest.mark.parametrize(
-    ("changes", "expected"),
-    [
-        ({}, "merge"),
-        ({"dispatched": True}, "wait"),
-        ({"dispatched": True, "runs_done": True}, "stuck"),
-        ({"dispatched": True, "landed": True}, "record"),
-        ({"landed": True}, "record"),
-        ({"answer": "rejected"}, "record"),
-        ({"dispatched": True, "landed": True, "to_record": False}, "close"),
-        ({"answer": "rejected", "to_record": False}, "cleanup"),
-        ({"open": False}, "done"),
-        ({"open": False, "answer": "rejected"}, "done"),
-        ({"answer": None}, "wait"),
-        ({"answer": None, "landed": True}, "wait"),
-        # I6: 質問の間とマージの起動の前に HEAD が動いたら取り下げる。反映済み・起動済み・却下では取り下げない
-        ({"answer": None, "moved": MOVED}, "withdraw"),
-        ({"moved": MOVED}, "withdraw"),
-        ({"moved": {}}, "merge"),
-        ({"moved": MOVED, "dispatched": True}, "wait"),
-        ({"moved": MOVED, "landed": True}, "record"),
-        ({"moved": MOVED, "answer": "rejected"}, "record"),
-        ({"moved": MOVED, "open": False}, "done"),
-    ],
-)
-def test_next_settle_follows_the_table(changes, expected):
-    assert ra.next_settle({**BASE, **changes}) == expected
-
-
 # --- 組み直しの桁（close_request の level と ndf lanes request close --level） ------------------------------
 
 
@@ -312,15 +277,17 @@ def test_cli_request_close_passes_the_level_and_refuses_other_words(no_git, caps
     assert _cli(capsys, "init", _file(tmp_path / "p0.json", body))[0] == 0
     calls = []
     monkeypatch.setattr(plan_cli, "close_request", lambda conn, pid, key, reason, level=None: calls.append((key, level)))
+    monkeypatch.setattr(plan_cli, "resume_cancelled", lambda conn, pid, key, reason, run: calls.append((key, run)))
     assert _cli(capsys, "request", "close", "p0", "request-1", "--reason", "組み直す", "--level", "major")[0] == 0
     assert _cli(capsys, "request", "close", "p0", "request-2", "--reason", "閉じる")[0] == 0
-    assert calls == [("request-1", "major"), ("request-2", None)]
+    assert _cli(capsys, "request", "close", "p0", "request-4", "--reason", "再開する", "--resume-run", "31")[0] == 0
+    assert calls == [("request-1", "major"), ("request-2", None), ("request-4", 31)]
     assert plan_cli.main(["request", "close", "p0", "request-3", "--reason", "閉じる", "--level", "huge"]) == causes.exit_code("invalid")
-    errs = contracts.schema_errors(
-        {"subcommand": "request close", "plan": "p0", "request": "r", "--reason": "x", "--level": "minor"},
-        "schemas/io/lanes.args.schema.json",
-    )
-    assert errs == []
+    # 実行時に断る --level と --resume-run の同時指定は、引数のスキーマも通さない（r5-5）
+    closing = {"subcommand": "request close", "plan": "p0", "request": "r", "--reason": "x"}
+    schema = "schemas/io/lanes.args.schema.json"
+    assert contracts.schema_errors({**closing, "--resume-run": 31}, schema) == []
+    assert contracts.schema_errors({**closing, "--level": "minor", "--resume-run": 31}, schema) != []
 
 
 # --- 手 Assemble（判断。純粋） -------------------------------------------------------------------------

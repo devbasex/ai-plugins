@@ -45,7 +45,7 @@ ACTOR = "keeper"
 ALREADY, GAVE_UP, MIGRATED = "already", "gave_up", "migrated"
 # 見守りプロセスが `run.log` へ足す 1 行の頭（子の出力の最後の結果 JSON を読むとき、この行は読み飛ばす）
 NOTE_PREFIX = "ndf lanes keep: "
-LIMITS = "parallel-run.keep"
+LIMITS = keep_decide.LIMITS
 # 中継とレーンの 1 回の起動だけに意味がある変数の区分（名前が NDF_ の行）
 _SESSION_AREAS = ("relay", "organizer")
 # クエリを持つ URL。引数の名前では、キーを載せているかを言い切れないので、名前を問わない

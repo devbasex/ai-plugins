@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import git
-from ndf.adapters.github_pulls import Pull, merge_commit_of, same_repo, target_of, text_of
+from ndf.adapters.github_pulls import PIN_FIELDS, Pull, merge_commit_of, same_repo, target_of, text_of
 from ndf.adapters.github_rules import PULL_REQUEST_RULE
 
 # マージの方式 → 「基底に含まれたか」の確かめ方（3378-2）。ancestry は head が基底の祖先か、merged は PR がマージ済み
@@ -194,6 +194,20 @@ def entry_of(node: Any) -> Optional[str]:
     entry = node.get("mergeQueueEntry") if isinstance(node, dict) else None
     at = entry.get("enqueuedAt") if isinstance(entry, dict) else None
     return at if isinstance(at, str) and at else None
+
+
+# PR の HEAD を読む項目（`PIN_FIELDS`）と、キューに入っているかを同じ応答で読む照会（`github_queue.queued_pull`。照会の間にキューが
+# マージした PR を、開いたままキューに無いと読み違えない。#5119）
+QUEUED_PULL_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {"
+    f" pullRequest(number: $number) {{ {PIN_FIELDS} isInMergeQueue }} }} }}"
+)
+
+
+def queued_of(node: Any) -> Optional[bool]:
+    """PR の節点の、キューに入っているか（読めなければ None）。"""
+    got = node.get("isInMergeQueue") if isinstance(node, dict) else None
+    return got if isinstance(got, bool) else None
 
 
 def dequeue_decision(node: Any, entry_at: Optional[str]) -> Optional[Dequeued]:

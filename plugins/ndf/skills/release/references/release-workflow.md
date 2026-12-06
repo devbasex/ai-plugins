@@ -41,6 +41,8 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
    `actions: read`、`NDF_TAG`）
 2. `.ndf/project.json` の `release.cd` に `merge_on: dispatch` を書く
 
+### 入力 prs が無い写し
+
 **`prs` の入力が無い写しは、既存の workflow に入力 `prs` を追加し、`prs` を受けるバージョンの NDF を呼ぶように書き換える。**
 組み立てを起動するときに `prs` にスプリントの PR を指定すると、workflow がその値を `ndf release-steps assemble --prs` に渡す。
 `prs` が無い写しでは、本番ブランチへまだ入っていないスプリントの PR をマージしてリリースを組み立てられない。
@@ -52,6 +54,37 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
    組み立て・マージ・公開のどれも動かなくなる
 3. ファイル全体をテンプレートで置き換える場合は、写しに書いてあった本番ブランチの名前（`on.push.branches`）と秘密の名前を
    引き継ぐ（「テンプレートの置き方」の表）
+
+### 入力 dispatch が無い写し
+
+**入力 `dispatch` が無い写しは、その workflow に入力 `dispatch` と `run-name` の 2 か所だけを足す。** 起動の条件（`on:`）、
+ジョブ、`.ndf/project.json` の `release.cd.merge_on` は変えない。まとめたリリースでは、承認の後に NDF がマージの CD を起動する。
+NDF は起動ごとに識別子を入力 `dispatch` で渡し、実行の名前（`run-name`）に載った PR の番号と識別子で、その起動の実行を見分ける。
+入力が無い写しでは実行を見分けられないので、NDF は承認を求める前にリリースを止め、この手順を案内する。
+
+足す先は、`.ndf/project.json` の `release.cd.workflow` が指す本番ブランチの workflow である。
+
+1. `on.workflow_dispatch.inputs` に次の入力を足す。値は実行の名前にだけ使い、ジョブへは渡さない
+
+   ```yaml
+         dispatch:
+           description: NDF が起動ごとに渡す識別子（実行の名前にだけ使う）
+           required: false
+           default: ""
+   ```
+
+2. ファイルの先頭の階層に `run-name` を置く。`step` が `merge` の実行の名前を、次の形にする。写しに入力 `approval` が無ければ、
+   `approval={1}` を `approval=` に変え、`inputs.approval` を引数から消して番号を詰める。それ以外の実行の名前は `||` の後ろの値に
+   なるので、写しの元の名前を残すときはそこへ書く
+
+   ```yaml
+   run-name: ${{ inputs.step == 'merge' && format('ndf merge pr={0} approval={1} dispatch={2}', inputs.pr, inputs.approval, inputs.dispatch) || 'ndf release' }}
+   ```
+
+3. 本番へ入っていない PR をまとめるリリースで、写しに入力 `prs` も無い場合は、上の「入力 prs が無い写し」の手順で `prs` も足す。
+   止まっているリリースの知らせには、足りない入力がすべて載っている
+4. 必要な変更をすべて本番ブランチへ入れてから、止まっているリリースの知らせを閉じる。`dispatch` だけを足す場合、`uses:` の参照の
+   NDF のタグは上げなくてよい（入力 `dispatch` は再利用可能なワークフローへ渡さない）
 
 ## テンプレートの置き方
 

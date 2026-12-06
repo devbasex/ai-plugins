@@ -20,7 +20,8 @@ import os
 import re
 import subprocess
 import time
-from collections.abc import Iterator, Mapping, Sequence
+import uuid
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from http import HTTPStatus
@@ -33,10 +34,10 @@ from ruamel.yaml.error import YAMLError
 
 from ndf import cli as top
 from ndf import contracts
-from ndf.adapters import git, git_remote, git_untracked, github, github_queue
+from ndf.adapters import ci, git, git_remote, git_untracked, github, github_queue
 from ndf.adapters.github_pulls import PIN_FIELDS, Pull, head_in_repo, pin_pull_of
 from ndf.contracts import causes, limits, result, worker_kinds
-from ndf.core import branch_strategy, durable, places, route
+from ndf.core import branch_strategy, durable, places, release_approval, route
 from ndf.core.plan import assemble_decide, records, runner
 from ndf.core.plan.files import read_json
 from ndf.progress import command
@@ -54,6 +55,8 @@ LAUNCH_LIMITS = "parallel-run.release-plan"
 LISTING_LIMITS = "parallel-run.release-listing"
 # 外のコマンドを待つ秒の上限（GitHub の 1 回の呼び出し）と、一覧を読む件数の上限（gh の既定は 20〜30 件で、開いた PR を取りこぼす）
 TIMEOUT, LIST_LIMIT = 120, 100
+# CD の workflow を置くディレクトリ（設定の `release.cd.workflow` はこの下のファイル名。GitHub の workflow の識別子と同じ）
+WORKFLOWS_DIR = ".github/workflows"
 # 手引きを持つ手順を探す段階（本番の組み立てで流す手順）と、手引きの入力の名前（作業 `release-guide` の inputs）
 PRODUCTION_STAGE, GUIDES = "production", "guides"
 
@@ -125,6 +128,11 @@ def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, 
     if work is not None:
         plan[worker_kinds.PLAN_KEY] = work
     return plan
+
+
+def workflow_path(declared: str) -> str:
+    """設定の CD の workflow（`.github/workflows/` の下のファイル名か、そのパス）の、リポジトリの根からのパス（Contents API で読む）。"""
+    return declared if declared.startswith(f"{WORKFLOWS_DIR}/") else f"{WORKFLOWS_DIR}/{declared}"
 
 
 def is_bump_branch(release: Mapping[str, Any], ref: str) -> bool:
@@ -202,12 +210,15 @@ def _landed_outputs(root: Path, repo: str, number: int) -> Optional[dict[str, An
     return dict(out["outputs"])
 
 
-def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]]:
+def landed_record(
+    root: Path, repo: str, number: int, read: Optional[Callable[[int], Optional[dict[str, Any]]]] = None
+) -> Optional[dict[str, Any]]:
     """マージした版上げの PR `number` の `version` と、リリース記録の PR `release`（含めた PR のうち番号が最も小さいもの）。
 
-    含めた PR のすべてがリリース記録を持つまでと、本番へ入っていない間は None。
+    含めた PR のすべてがリリース記録を持つまでと、本番へ入っていない間は None。`read` は `records --landed` を読む関数（観測の中で読んだ
+    結果を使い回す。無ければ打つ）。
     """
-    got = _landed_outputs(root, repo, number)
+    got = read(number) if read is not None else _landed_outputs(root, repo, number)
     if got is None:
         return None
     included = got["included"]
@@ -216,10 +227,13 @@ def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]
     return {"version": got["version"], "release": min(included)}
 
 
-def landed_bundle(root: Path, repo: str, number: int) -> Optional[dict[str, Any]]:
+def landed_bundle(
+    root: Path, repo: str, number: int, read: Optional[Callable[[int], Optional[dict[str, Any]]]] = None
+) -> Optional[dict[str, Any]]:
     """本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン `version` と本番の自動の届け先 `delivery`（1 つに
-    決まらなければ None）。本番へ入っていなければ None（人が閉じた PR など）。まとめの PR として読めなければ `PortError`。"""
-    got = _landed_outputs(root, repo, number)
+    決まらなければ None）。本番へ入っていなければ None（人が閉じた PR など）。まとめの PR として読めなければ `PortError`。
+    `read` は `landed_record` と同じ。"""
+    got = read(number) if read is not None else _landed_outputs(root, repo, number)
     if got is None:
         return None
     if not got.get("bundle"):
@@ -237,6 +251,27 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# マージキューが PR を外した事象を、新しい順に読む件数と照会（GitHub の `RemovedFromMergeQueueEvent`）。マージで外れた事象も同じ型で
+# 残るので（理由 `merged`）、それは除外に数えない（このリポジトリの PR のタイムラインで確かめた。#5119）
+DEQUEUED_EVENTS = 20
+DEQUEUED_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {"
+    f" pullRequest(number: $number) {{ timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: {DEQUEUED_EVENTS}) {{"
+    " nodes { ... on RemovedFromMergeQueueEvent { removedAt: createdAt reason } } } } } }"
+)
+MERGED_REASON = "merged"
+
+
+def dequeued_since(nodes: Sequence[Mapping[str, Any]], at: str) -> bool:
+    """除外の事象 `nodes`（`removedAt`（GitHub の `createdAt`）・`reason`）のうち、時刻 `at` より後で、マージで外れたものでない事象があるか。"""
+    since = datetime.fromisoformat(at)
+    return any(
+        datetime.fromisoformat(str(n["removedAt"])) > since and str(n.get("reason")).lower() != MERGED_REASON
+        for n in nodes
+        if n.get("removedAt")
+    )
+
+
 class _Real:
     """1 つの計画の組み立ての口。`root` はリポジトリの根、`base` は世代の保存先を置くディレクトリ。"""
 
@@ -250,7 +285,10 @@ class _Real:
         except (command.FactUnknown, git.GitError, github.GitHubError) as exc:
             raise ra.PortError(f"組み立ての口を用意できない: {exc}") from None
         self.release = self.strategy.section["release"]
-        self.workflow = quote(str(self.release["cd"]["workflow"]), safe="")
+        # REST の workflow の識別子はファイル名（設定がパスならファイル名へ戻す）
+        self.workflow = quote(workflow_path(str(self.release["cd"]["workflow"])).rpartition("/")[2], safe="")
+        # 1 回の観測（口は観測ごとに作る）の中で読んだ `records --landed` の結果（PR の番号 → `outputs`。本番へ入っていなければ None）
+        self._landed: dict[int, Optional[dict[str, Any]]] = {}
 
     def generation_dir(self, generation: int) -> Path:
         return self.base / f"{GENERATION_PREFIX}{generation}"
@@ -266,9 +304,10 @@ class _Real:
             )
         return at
 
-    def _dispatched_runs(self) -> list[dict[str, Any]]:
-        """`workflow_dispatch` で始まった CD の workflow の実行（GitHub の REST の形。新しい順の先頭 `LIST_LIMIT` 件）。"""
-        params = {"event": DISPATCH_EVENT, "per_page": LIST_LIMIT}
+    def _dispatched_runs(self, page: int = 1) -> list[dict[str, Any]]:
+        """`workflow_dispatch` で本番ブランチに対して始まった CD の workflow の実行（GitHub の REST の形。新しい順の `page` ページ目、`LIST_LIMIT` 件）。
+        起動（`dispatch`）は本番ブランチを指定するので、ほかのブランチで手動で起動した実行は読まず、待ちにも使わない（r6-4・r6-5）。"""
+        params = {"event": DISPATCH_EVENT, "branch": self.strategy.production, "per_page": LIST_LIMIT, "page": page}
         with _github_failure("CD の workflow の実行を読めない"):
             body = self.hub.rest("GET", f"/repos/{self.hub.repo}/actions/workflows/{self.workflow}/runs", params=params)
         return list(body["workflow_runs"])
@@ -277,8 +316,67 @@ class _Real:
         return max((int(r["id"]) for r in self._dispatched_runs()), default=0)
 
     def cd_runs(self, after: int) -> list[dict[str, Any]]:
-        kept = ("id", "status", "conclusion", "created_at", "updated_at")
-        return [{k: r[k] for k in kept} for r in self._dispatched_runs() if int(r["id"]) > after]
+        """`after` より後の実行をすべて。マージの起動に結び付けるのは表示名（`display_title`。`run-name` の値）で、`name`（workflow の名前）は使わない。
+
+        1 ページ目が `after` まで届かなければ（新しい実行で埋まった）次のページも読む。先頭の 1 ページだけでは、終わっていない古い実行を
+        取りこぼして終わったと読み違えるためである（r10-4）。ページ数は GitHub の一覧の上限（`github.list-pages`）までで、超えれば失敗にする。"""
+        kept = ("id", "status", "conclusion", "created_at", "updated_at", "display_title", "html_url")
+        got: list[dict[str, Any]] = []
+        for page in range(1, int(limits.value("github.list-pages", "count")) + 1):
+            rows = self._dispatched_runs(page)
+            got += [{k: r.get(k) for k in kept} for r in rows if int(r["id"]) > after]
+            if len(rows) < LIST_LIMIT or any(int(r["id"]) <= after for r in rows):
+                return got
+        raise ra.PortError(
+            f"CD の workflow の実行が、起動の後だけで一覧の上限（github.list-pages）のページを超える（起動の前の実行 {after}）"
+        )
+
+    def now(self) -> str:
+        return _now()
+
+    def new_dispatch(self) -> str:
+        """マージの起動ごとに新しく作る識別子。回数から作らないので、止まりを閉じて回数が 1 に戻っても前の起動と重ならない。"""
+        return uuid.uuid4().hex
+
+    def queued_pull(self, number: int) -> Optional[dict[str, Any]]:
+        """PR `number` の `pull` と同じ形の状態に、マージキューに入っているか（`queued`）を足す。どちらも GraphQL の同じ応答から読むので、
+        照会の間にキューがマージした PR を、開いたままキューに無いと読み違えない（照会は 1 回）。PR が無ければ None。"""
+        with _github_failure(f"PR #{number} とマージキューを読めない"):
+            got = github_queue.queued_pull(self.hub, number)
+        return None if got is None else {**self._head_state(got[0]), "queued": got[1]}
+
+    def approval_lapsed(self, number: int) -> Optional[str]:
+        """承認の対象の PR `number` の承認が、CD のマージと同じ判定（自分のサブコマンド `release-steps approval-state`。マージ先・設定の
+        バージョン・マージ主体・承認の取り消し・資料の不一致を含む）で今は有効でなければ、判定の理由の文（失効の種類があれば添える）。
+        有効なら None。何も書かない。
+
+        費用: 呼ぶのは、開いた PR が本番へ入らずに実行が終わった打ち直しの候補で、打ち直し 1 回につき 1 回（上限は `Policy.attempts`）。
+        1 回で NDF の起動 1 回と、PR・マージ先の設定・コメントの GitHub への照会が少なくとも 3 回増える。採らなかった案: (1) 同じプロセスで
+        判定を呼ぶ（`progress` は `domains` を読まない層の決まりで、判定の本体は `domains.release.land` にある。`records --landed` と同じ
+        子のプロセスの形にした）。(2) CD の実行の `outputs.stale` を読む（ジョブの出力は API で読めず、ログか成果物を読む必要があり、
+        照会が増える）。(3) PR の HEAD だけで決める（HEAD が同じままの失効を見逃し、断られる CD を上限まで打ち直す）。"""
+        argv = [str(lane_launch.entry()), top.tool_of("ndf.domains.release.cli"), "approval-state", "--pr", str(number)]
+        done = _run([*argv, "--root", str(self.root), "--repo", self.hub.repo], self.root)
+        out = lane_launch.last_json(done.stdout)
+        outputs = out.get("outputs") if out is not None and out.get("status") == result.OK else None
+        state = outputs.get("state") if isinstance(outputs, dict) else None
+        if not isinstance(state, str):
+            why = out.get("summary") if out is not None else done.stderr.strip()[-300:]
+            raise ra.PortError(f"#{number} の承認の判定を読めない: {why}")
+        if state == ra.APPROVED:
+            return None
+        kind = outputs.get("stale")
+        return str(out["summary"]) if kind is None else f"{out['summary']}（失効の種類: {kind}）"
+
+    def dequeued_after(self, number: int, at: str) -> bool:
+        """時刻 `at` より後に、マージキューが PR `number` を外したか（マージで外れた事象は数えない）。"""
+        with _github_failure(f"PR #{number} のマージキューからの除外を読めない"):
+            got = self.hub.repository(DEQUEUED_QUERY, {"number": int(number)}).get("pullRequest")
+        items = got.get("timelineItems") if isinstance(got, dict) else None
+        nodes = items.get("nodes") if isinstance(items, dict) else None
+        if not isinstance(nodes, list):
+            raise ra.PortError(f"PR #{number} のマージキューからの除外を読めない（応答に事象の並びが無い）")
+        return dequeued_since([n for n in nodes if isinstance(n, dict)], at)
 
     def made_by(self, run: int) -> list[dict[str, Any]]:
         """CD の実行 `run` の成功したジョブが注記（`ASSEMBLED_NOTICE`）で残した、作った PR の `pr`・`branch`・`head`。
@@ -316,8 +414,8 @@ class _Real:
         }
 
     def workflow_inputs(self) -> frozenset[str]:
-        """本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前。"""
-        path = str(self.release["cd"]["workflow"])
+        """本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前。設定のファイル名は `.github/workflows/` の下で読む。"""
+        path = workflow_path(str(self.release["cd"]["workflow"]))
         with _github_failure("CD の workflow を読めない"):
             text = github_queue.contents_text(self.hub, self.hub.repo, path, self.strategy.production)
         if text is None:
@@ -411,6 +509,25 @@ class _Real:
         state = {"state": ra.PR_MERGED if got.merged else got.state, "head": got.head_sha}
         return {**state, "merge_commit": got.merge_sha} if got.merged else state
 
+    def landed_outputs(self, number: int) -> Optional[dict[str, Any]]:
+        """`records --landed` の結果（`_landed_outputs`）。同じ観測の中では同じ PR を 1 回だけ読み、反映の確かめと記録の材料が共有する。"""
+        if number not in self._landed:
+            self._landed[number] = _landed_outputs(self.root, self.hub.repo, number)
+        return self._landed[number]
+
+    def squash_landed(self, number: int) -> bool:
+        """閉じた PR `number` を `strict` の squash で本番へ入れたか（自分のサブコマンド `records --landed` が正規のコミットを確かめる）。"""
+        return self.landed_outputs(number) is not None
+
+    def on_production(self, commit: str) -> bool:
+        """コミット `commit` が本番ブランチの先頭から辿れるか（比較の照会 1 回。別のブランチへマージされた PR を本番へ入ったとしない）。"""
+        with _github_failure(f"コミット {commit} が本番ブランチ {self.strategy.production} にあるかを読めない"):
+            return self.hub.compare_contains(commit, self.strategy.production)
+
+    def cancel_cause(self, run: int) -> str:
+        """取り消された実行 `run` を取り消した主体（`release-steps dispatch-merge` と同じ注記の集め方と判定）。"""
+        return release_approval.cancel_cause_of(ci.cancelled_notes(self.hub, run))
+
     def pulls(self, numbers: Sequence[int]) -> dict[int, Optional[dict[str, Any]]]:
         """番号ごとの PR の `state` と `head` を、GraphQL の一括照会（`GitHub.pulls` が `GitHub.nodes` で読む）で読む。無い番号は None。
 
@@ -503,7 +620,7 @@ class _Real:
         return head if self._published(where, head, ["FETCH_HEAD"]) else None
 
     def release_record(self, number: int) -> Optional[dict[str, Any]]:
-        return landed_record(self.root, self.hub.repo, number)
+        return landed_record(self.root, self.hub.repo, number, self.landed_outputs)
 
     def reaches(self, commit: str, of: str) -> bool:
         """コミット `commit` からコミット `of` へ辿れるか。GitHub の比較（`of` を起点にした比較の状態が `ahead` か `identical`）。
@@ -519,7 +636,7 @@ class _Real:
     def bundle_landed(self, number: int) -> Optional[dict[str, Any]]:
         """まとめの PR `number` が本番へ入ったコミットのバージョンと届け先（`landed_bundle`）。入っていなければ None。
         自分のサブコマンド `records --landed` が読む（`strict` の squash で閉じて入れた PR も読む）。"""
-        return landed_bundle(self.root, self.hub.repo, number)
+        return landed_bundle(self.root, self.hub.repo, number, self.landed_outputs)
 
     def current_strategy(self) -> branch_strategy.Strategy:
         try:
@@ -574,4 +691,12 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         workflow_inputs=real.workflow_inputs,
         reaches=real.reaches,
         bundle_landed=real.bundle_landed,
+        queued_pull=real.queued_pull,
+        approval_lapsed=real.approval_lapsed,
+        squash_landed=real.squash_landed,
+        on_production=real.on_production,
+        cancel_cause=real.cancel_cause,
+        dequeued_after=real.dequeued_after,
+        now=real.now,
+        new_dispatch=real.new_dispatch,
     )

@@ -1,10 +1,10 @@
 """まとめたリリースの組み立て（#4304 の詳細設計の「まとめたリリースの組み立て」）。
 
 計画の記録（`lane.PlanView`）と観測の値から、まとめたリリースの進みと次の 1 つを決める。判断の関数は外を呼ばない。
-進みの語は `PHASES`、組み立ての次の 1 つは `next_assembly`、承認の後の次の 1 つは `next_settle` が返す。
+進みの語は `PHASES`、組み立ての次の 1 つは `next_assembly` が返す（承認の後の次の 1 つは `release_settle.next_settle`）。
 
 組み立てを進める `advance_assembly`・承認の後を進める `advance_settle`・片付けの `cleanup_bump` は、外への呼び出し（GitHub・git・組み立てのプラン）を `Ports` から受け、
-1 回の呼び出しで `next_assembly`・`next_settle` の 1 つだけを行って返る。耐久ステップが長く止まると、レーンの起動と返送も止まるためである。
+1 回の呼び出しで次の 1 つだけを行って返る。耐久ステップが長く止まると、レーンの起動と返送も止まるためである。
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
+from ndf.adapters.ci import CANCELLED
 from ndf.adapters.git import GitError
 from ndf.contracts import result
 from ndf.core import approval_words, branch_strategy, merge_approval
@@ -186,35 +187,6 @@ def next_assembly(seen: Mapping[str, Any]) -> str:
     return "ready" if seen["status"] in PRESENTED_STATUSES and seen["presented"] else "stuck"
 
 
-def next_settle(seen: Mapping[str, Any]) -> str:
-    """承認の質問の間と承認の後の次の 1 つ（`withdraw`・`merge`・`wait`・`stuck`・`record`・`close`・`cleanup`・`done`）。
-
-    `seen` の項目: `open`（`release_ready` が開いている）・`answer`（回答の語。記録が無ければ None）・`dispatched`
-    （有効な `release_dispatched` がある）・`landed`（承認の対象の PR が本番へ入り、結果の記録の材料がそろった。版上げの PR ではリリース
-    記録がそろったこと、まとめの PR では PR が入ったこと）・`runs_done`（起動した実行が一覧にあり、すべて終わった）・`to_record`
-    （`release_recorded` の無いリクエストがある）・`entered`（承認の対象の PR がもう開いていない。記録がそろったかとは別）・`moved`（まとめたスプリントの PR の HEAD が保存した `heads` と違うリクエストと理由。
-    無ければ空）。
-    HEAD が動いたときは、質問の間と、マージを起動する前の承認の後だけ質問を取り下げる（I6）。マージを起動した後と、本番へ入った後は
-    取り下げない（入れた分の結果は記録の前の判定が決める）。回答の記録が無い間は、マージへも記録へも進まない（I10）。
-    """
-    if not seen["open"]:
-        return "done"
-    answer = seen["answer"]
-    if seen.get("moved") and answer in (None, APPROVED) and not seen["dispatched"] and not seen["landed"]:
-        return "withdraw"
-    if answer not in (APPROVED, REJECTED):
-        return "wait"
-    if seen["to_record"]:
-        if answer == REJECTED or seen["landed"]:
-            return "record"
-    else:
-        return "close" if answer == APPROVED else "cleanup"
-    if not seen["dispatched"]:
-        # 閉じた PR に起動の記録が無い（起動の直後に中断したか、手で閉じた）ときは、マージを起動せずに記録がそろうのを待つ
-        return "wait" if seen.get("entered") else "merge"
-    return "stuck" if seen["runs_done"] else "wait"
-
-
 # --- 組み立てを進める（外を呼ぶ） ---------------------------------------------------------------------
 
 # 組み立てのプラン（`TEMPLATE`）のステップのうち、組み立てが出力を読むもの。手引きに沿った書き足しの 4 つ（作業場所・
@@ -236,8 +208,28 @@ MERGE, SETTLE = "merge", "settle"
 # PR の状態の語（`Ports.pull` の `state`）と、終わった workflow の実行の `status`（`Ports.cd_runs`。GitHub の語）
 PR_OPEN, PR_MERGED, PR_CLOSED = "open", "merged", "closed"
 RUN_COMPLETED, RUN_SUCCESS = "completed", "success"
+# 取り消された実行の結論（事実の表 `ci-outcomes` の取り消しの区分）
+RUN_CANCELLED = CANCELLED
 # 観測の値（`seen`）の、組み立ての実行を起動した記録があるかのキー
 DISPATCHED = "dispatched"
+
+
+def dispatch_id(record: Mapping[str, Any]) -> Optional[str]:
+    """起動の記録か起動の入力 `record` の、マージの起動の識別子。持たなければ None。"""
+    got = record.get("dispatch")
+    return None if got is None else str(got)
+
+
+def takes_dispatch(inputs: frozenset[str]) -> bool:
+    """CD の workflow の入力の名前 `inputs` が、マージの起動の識別子を受けるか。"""
+    return "dispatch" in inputs
+
+
+def with_dispatch(body: Mapping[str, Any], ident: str) -> dict[str, Any]:
+    """`body` の写しに識別子 `ident` を足す（項目の名前は CD の workflow の入力と起動の記録 `release_dispatched` で同じ）。"""
+    return {**body, "dispatch": ident}
+
+
 # 開いた版上げの PR を誰が作ったかの語（`bump_owner`）
 OWN, WAIT, FOREIGN = "own", "wait", "foreign"
 # 書き足しの worker が push し得るステップ。ここで止まると `GUIDE_HEAD` の出力が無いので、作業場所の HEAD を読む
@@ -255,8 +247,8 @@ class Ports(NamedTuple):
     - `dispatch(inputs)`: CD の workflow（`release.cd.workflow`）を `workflow_dispatch` で起動し、起動の直前の時刻（ISO 8601 の UTC）を
       返す。`inputs` は workflow の入力（組み立ては `step`・`level`、マージは `step`・`pr`。値が None の入力は付けない）
     - `latest_run()`: `workflow_dispatch` で始まった CD の workflow の実行のうち、最新のものの id。無ければ 0
-    - `cd_runs(after)`: id が `after` より大きい（後に始まった）同じ実行の（`id`・`status`・`conclusion`・`created_at`・`updated_at`）の並び。
-      手元の時計で絞らないのは、時計が GitHub より進んでいると自分の実行が外れるためである
+    - `cd_runs(after)`: id が `after` より大きい（後に始まった）同じ実行の（`id`・`status`・`conclusion`・`created_at`・`updated_at`・
+      `display_title`（`run-name` の値）・`html_url`）の並び。手元の時計で絞らないのは、時計が GitHub より進んでいると自分の実行が外れるためである
     - `made_by(run)`: CD の実行 `run`（id）が作った PR の `pr`・`branch`・`head` の並び（組み立てが実行の結果に残した注記。
       `ndf.values.ASSEMBLED_NOTICE`）。無ければ空
     - `overdue(at)`: 起動の記録の時刻 `at`（手元の時計）から、実行が一覧に現れるのを待つ上限の秒を超えたか
@@ -266,7 +258,7 @@ class Ports(NamedTuple):
     - `plan_result(generation)`: その世代のプランの結果。起動していなければ None、流れている間は `status` が None の辞書。
       終われば `status`・`step`（止まったステップ）・`summary`・`steps`（ステップ → 出力）・`values`（起動の `pr`・`branch`・`assembled_head`）
     - `parent(commit)`: コミットの親
-    - `pull(number)`: PR の `state`（`open`・`closed`・`merged`）と `head`。PR が無ければ None
+    - `pull(number)`: PR の `state`（`open`・`closed`・`merged`）と `head`（マージ済みなら `merge_commit` も）。PR が無ければ None
     - `pulls(numbers)`: 番号ごとの PR の `state` と `head`（`pull` と同じ形。無い番号は None）。マージ済みの PR は、マージコミットが
       本番ブランチの先頭から辿れるかの `landed` も持つ。GraphQL の一括照会（`GitHub.nodes`）で
       まとめて読む。起動の前と組み直しの前にスプリントの PR を照らすので、PR の数だけ REST を打たない（CD が渡された PR を確かめるときも同じ一括照会を使う）
@@ -288,6 +280,15 @@ class Ports(NamedTuple):
     - `bundle_landed(number)`: 本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン `version`（版上げの PR と
       違い、リリース記録を持たないので、保存先から読む）と、そのコミットの設定の本番の自動の届け先 `delivery`（1 つに決まらなければ
       None）。`strict` の squash で閉じて入れた PR も読む。本番へ入っていなければ None
+    - `queued_pull(number)`: `pull` の形に、マージキューに入っているか（`queued`）を足した PR（GraphQL の 1 回の照会で同時に読む）
+    - `approval_lapsed(number)`: CD のマージと同じ判定（`release-steps approval-state`）で承認が今は有効でなければ、その理由の文。有効なら None
+    - `on_production(commit)`: コミットが本番ブランチの先頭から辿れるか（マージ済みの承認の対象の PR が本番へ入ったかを確かめるときだけ読む）
+    - `cancel_cause(run)`: 取り消された CD の実行を取り消した主体（`human`・`operational`・`unknown`。`release-steps dispatch-merge` と同じ判定）
+    - `squash_landed(number)`: 閉じた PR を `strict` の squash で本番へ入れたか（正規のコミットがあるか）。承認の後の観測が、閉じた承認の
+      対象の PR の反映を確かめるときだけ読む（組み立てと片付けの照会を重くしない）
+    - `dequeued_after(number, at)`: 時刻 `at` より後に、マージキューが PR を外したか（マージで外れたものは数えない）
+    - `now()`: 手元の時計の今（ISO 8601 の UTC）。マージの起動の記録を、起動の要求を送る前に書くために使う
+    - `new_dispatch()`: マージの起動ごとに新しく作る識別子（CD の入力 `dispatch` と起動の記録の `dispatch`）
     """
 
     dispatch: Callable[[Mapping[str, Any]], str]
@@ -312,6 +313,14 @@ class Ports(NamedTuple):
     workflow_inputs: Callable[[], frozenset[str]]
     reaches: Callable[[str, str], bool]
     bundle_landed: Callable[[int], Optional[Mapping[str, Any]]]
+    queued_pull: Callable[[int], Optional[Mapping[str, Any]]]
+    approval_lapsed: Callable[[int], Optional[str]]
+    squash_landed: Callable[[int], bool]
+    on_production: Callable[[str], bool]
+    cancel_cause: Callable[[int], str]
+    dequeued_after: Callable[[int, str], bool]
+    now: Callable[[], str]
+    new_dispatch: Callable[[], str]
 
 
 class Bundle(NamedTuple):
@@ -600,8 +609,9 @@ def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str) -> bool
         return True
 
 
-# 古いテンプレートの写しに `prs` を足す手順の手引き（`prs` の入力を持たない CD の workflow で止めるときの理由に添える）
-WORKFLOW_GUIDE = "release Skill の release-workflow.md"
+# 古いテンプレートの写しの手引き（止めるときの理由に添え、足りない入力はまとめて示す。r6-6）。`dispatch` は起動の条件と設定を変えずに足す（r5-4）
+WORKFLOW_GUIDE = "release Skill の release-workflow.md（テンプレートは assets/workflows/ndf-release.yml）"
+DISPATCH_GUIDE = "release Skill の release-workflow.md の「入力 dispatch が無い写し」の手順で入力 dispatch と run-name を足してから"
 PRS_INPUT = "prs"
 
 
@@ -610,7 +620,8 @@ def _blocker(bundle: Bundle, ports: Ports, before_start: bool) -> Optional[str]:
 
     起動の条件は残りの起動だけに課し、出し直し（`bundle.returned`）には課さない。呼び手は理由があっても `returned` を書く。
     残りが無ければ起動しないので、外を読まない。`before_start` なら、起動の前から開いている版上げの PR も確かめる。
-    `prs` を付けるときは、設定が対象外か、本番ブランチの workflow が入力 `prs` を持たなければ止める。
+    `prs` を付けるときのブランチ戦略の対象外は、外を読まずに先に止める。workflow の定義（Contents API）は 1 回だけ読み、入力 `dispatch`（無ければ承認を
+    求める前に止める）と `prs` を確かめる。全 PR が本番に入っていても読むのは承認の後まで不足に気づけないためで、開始と組み直しに 1 回ずつ（r5-3）。
     """
     if not bundle.kept:
         return None
@@ -619,21 +630,22 @@ def _blocker(bundle: Bundle, ports: Ports, before_start: bool) -> Optional[str]:
             f"組み立ての起動の前から版上げの PR #{bump['pr']}（ブランチ {bump['branch']}）が開いている。"
             "この組み立てが作ったものではないので使わない。PR を閉じるかマージしてから、このリクエストを閉じる"
         )
-    if not bundle.prs:
-        return None
-    strategy = ports.strategy()
-    why = "ブランチ戦略の設定を読めない" if strategy is None else branch_strategy.bundle_unsupported(strategy)
+    strategy = ports.strategy() if bundle.prs else None
+    why = ("ブランチ戦略の設定を読めない" if strategy is None else branch_strategy.bundle_unsupported(strategy)) if bundle.prs else None
     if why is not None:
         return (
             f"{why}。この設定では、スプリントの PR をプロジェクトで定めた承認とマージの手順で先にマージしてから、このリクエストを閉じる"
             "（リリース承認ゲートの回答を待たずに本番ブランチへマージしない）"
         )
-    if PRS_INPUT not in ports.workflow_inputs():
-        return (
-            f"本番ブランチの CD の workflow が入力 {PRS_INPUT} を持たない（古いテンプレートの写し）。{WORKFLOW_GUIDE} の手順で写しを置き換えてから、"
-            "このリクエストを閉じる"
-        )
-    return None
+    inputs = ports.workflow_inputs()
+    missing = ([] if takes_dispatch(inputs) else ["dispatch"]) + ([PRS_INPUT] if bundle.prs and PRS_INPUT not in inputs else [])
+    if not missing:
+        return None
+    sections = "".join(f"「入力 {n} が無い写し」" for n in missing)
+    return (
+        f"本番ブランチの CD の workflow が入力 {'・'.join(missing)} を持たない（古いテンプレートの写し）。{WORKFLOW_GUIDE} の {sections} の手順で"
+        "足りない入力をすべて足し、本番ブランチへ入れてから、このリクエストを閉じる"
+    )
 
 
 def _stuck_returning(spec: Mapping[str, Any], bundle: Bundle, generation: Optional[int], expect: str, why: str) -> dict[str, Any]:
