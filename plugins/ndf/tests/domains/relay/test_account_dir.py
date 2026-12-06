@@ -15,10 +15,9 @@ import pytest
 from ndf.domains.relay import account_effective
 from ndf.domains.relay import account_dir as ad
 from ndf.domains.relay import account_registry as reg
+from relay_account_world import ACCESS, REFRESH, _world
 from relay_children import _json
 
-ACCESS = "fake-access-value-3604"
-REFRESH = "fake-refresh-value-3604"
 KEY = "fake-key-value-3604"
 HEADER = "Authorization: Bearer fake-header-value-3604"
 SECRETS = (ACCESS, REFRESH, KEY, "fake-header-value-3604")
@@ -41,30 +40,11 @@ def _stamp(path: Path) -> tuple[int, bytes]:
     return path.stat().st_mtime_ns, path.read_bytes()
 
 
-def _world(tmp_path: Path, name: str = "work1", *, org: str = "o1") -> dict:
-    """共有の設定ディレクトリ・登録の保存先・使える登録済みアカウントを 1 つ作る。"""
-    shared = tmp_path / "shared"
-    shared.mkdir(exist_ok=True)
-    _json(shared / ".claude.json", {"projects": {}})
-    _json(shared / ".credentials.json", {"claudeAiOauth": {"accessToken": "shared-access", "refreshToken": "shared-refresh"}})
-    store = shared / "ndf" / "accounts"
-    acc = store / name
-    acc.mkdir(parents=True)
-    row = {"name": name, "email": f"{name}@example.com", "needs_relogin": False}
-    if org:
-        row["org_id"] = org
-    _json(acc / reg.ACCOUNT_FILE, row)
-    _json(acc / reg.CRED_FILE, {"claudeAiOauth": {"accessToken": ACCESS, "refreshToken": REFRESH}})
-    _json(acc / reg.CONFIG_FILE, {"oauthAccount": {"emailAddress": f"{name}@example.com", "organizationUuid": "o1"}, "userID": "u"})
-    cwd = tmp_path / "work"
-    cwd.mkdir(exist_ok=True)
-    return {"shared": shared, "store": store, "acc": acc, "cwd": cwd, "shared_file": shared / ".claude.json"}
-
-
 def _check(w: dict, name: str = "work1", env=None, argv=("claude",)):
     registered = reg.load(w["store"], name)
     launch = ad.Launch(env or {}, w["cwd"], list(argv))
-    return ad.check_account(w["store"], w["store"] / name, registered, w["shared"], w["shared_file"], launch)
+    target = ad.account_files.Target(w["store"], name, {"CLAUDE_CONFIG_DIR": str(w["shared"])})
+    return ad.check_account(w["store"], registered, w["shared"], w["shared_file"], launch, target)
 
 
 def _overrides(w: dict, env=None, argv=("claude",), cwd=None):
@@ -609,7 +589,7 @@ def test_r1_11_a_refusal_carries_the_items_and_stamps(tmp_path, iso):
     assert got.items == ["apiKeyHelper（利用者の設定）"] and str(w["shared"] / "settings.json") in got.stamps
     _no_cred(w["acc"])
     early = _check(w)
-    assert early == "no_credentials" and str(w["acc"] / reg.CRED_FILE) in early.stamps
+    assert early == "no_credentials" and str(ad.config_file(w["acc"], True)) in early.stamps
 
 
 def test_r1_12_a_lost_creation_race_reuses_the_shared_items(tmp_path, monkeypatch):

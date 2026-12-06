@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from ndf.contracts import result
-from ndf.domains.relay import account_dir, account_login, account_registry, account_relogin, cli, launch_target
+from ndf.domains.relay import account_dir, account_files, account_login, account_registry, account_relogin, cli, launch_target
 
 URL = "https://claude.ai/oauth/authorize?code=true&client_id=test-client&state=test-state"
 # リフレッシュトークンの期限切れで Claude Code がログインを終えた認証ファイルの形（#5238 の「今回」）
@@ -110,7 +110,7 @@ def test_5236_3_a_login_that_ended_before_the_code_says_why_and_how_to_retry(tmp
     text = str(got.value)
     assert got.value.kind == "refused"
     assert "ブラウザ" in text and "ndf relay account add gmail" in text and "--code" in text
-    assert not account_login.pending_dir(tmp_path, "gmail").exists()
+    assert not account_registry.pending_dir(tmp_path, "gmail").exists()
 
 
 # ---------------------------------------------------------------- #5238: ログインの切れた登録の登録し直し
@@ -156,7 +156,7 @@ def test_5238_an_ended_login_reached_through_a_symlink_is_not_read(tmp_path, log
 def test_5238_a_pending_refresh_that_cannot_be_applied_keeps_the_registration(tmp_path, login, monkeypatch):
     """同じ登録の保留の更新を当てられない（`kept`）なら、古い認証ファイルだけで登録し直しを始めない。"""
     _registered(tmp_path, "main", ENDED)
-    monkeypatch.setattr(account_dir, "apply_pending", lambda generation, local: "kept")
+    monkeypatch.setattr(account_dir, "apply_pending_read", lambda generation, local, target: account_files.Applied("kept"))
     with pytest.raises(account_login.LoginError) as got:
         account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
     assert got.value.kind == "refused" and login.envs == []
@@ -186,7 +186,7 @@ def test_5238_registering_again_keeps_the_capacity(tmp_path, login):
 def test_5238_a_pending_refresh_that_can_never_be_checked_does_not_block_registering_again(tmp_path, login, monkeypatch):
     """中身を確かめられずに残った保留（`stuck`）は待っても当てられないので、登録し直しを通す（保留は backups/ へ移る）。"""
     _registered(tmp_path, "main", LIVE)
-    monkeypatch.setattr(account_dir, "apply_pending", lambda generation, local: "stuck")
+    monkeypatch.setattr(account_dir, "apply_pending_read", lambda generation, local, target: account_files.Applied("stuck"))
     assert account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW).needs_code
 
 
@@ -194,7 +194,9 @@ def test_5238_an_account_in_use_is_refused_before_the_pending_refresh_is_applied
     """使用中の登録への add は、保留の更新を当てる（認証ファイルへ書く）前に止める。"""
     _registered(tmp_path, "main", ENDED)
     applied: list = []
-    monkeypatch.setattr(account_dir, "apply_pending", lambda generation, local: applied.append(generation) or "none")
+    monkeypatch.setattr(
+        account_dir, "apply_pending_read", lambda generation, local, target: applied.append(generation) or account_files.Applied("none")
+    )
 
     def in_use(store, name):
         raise account_registry.AccountInUse("使用中")
@@ -209,7 +211,9 @@ def test_5238_the_pending_refresh_is_checked_with_the_generation_read_under_the_
     """保留の確かめに渡す世代は、登録の排他の中で読んだ今の登録の世代。"""
     _registered(tmp_path, "main", ENDED)
     seen: list = []
-    monkeypatch.setattr(account_dir, "apply_pending", lambda generation, local: seen.append(generation) or "none")
+    monkeypatch.setattr(
+        account_dir, "apply_pending_read", lambda generation, local, target: seen.append(generation) or account_files.Applied("none")
+    )
     account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
     assert seen == ["g1"]
 
@@ -222,7 +226,7 @@ def _config(d: Path, email: str, org: str = "") -> None:
 def _code_after_login(store: Path, name: str, login: "_Login", org: str = "") -> account_login.Added:
     account_login.add(store, name, None, {"PATH": "/bin"}, now=NOW)
     if org:
-        _config(account_login.pending_dir(store, name) / account_login.PENDING_CONFIG, "main@example.com", org)
+        _config(account_login._pending_config(store, name), "main@example.com", org)
     login.alive = False
     return account_login.add(store, name, "test-code", {"PATH": "/bin"}, now=NOW)
 
@@ -302,7 +306,7 @@ def _orphaned(store: Path, generation: str) -> Path:
     """ログインの切れた登録に、更新の途中で終わったプロセスの残骸（保留の更新とオーナーのいない更新の排他）を置く。"""
     d = _registered(store, "main", ENDED)
     local = account_dir.check_local(store, d, account_dir.shared_config_file({"PATH": "/bin"}))
-    assert account_dir.write_pending(local, generation, ("", ""), NEW_OAUTH)
+    assert account_dir.write_pending(local, generation, {"accessToken": "", "refreshToken": ""}, NEW_OAUTH)
     (d / account_dir.REFRESH_LOCK).mkdir()
     return d
 
@@ -380,7 +384,7 @@ def test_5238_a_login_recovered_while_waiting_is_not_replaced(tmp_path, login, m
     assert json.loads((d / account_registry.CRED_FILE).read_text()) == LIVE
 
 
-def _stuck_without_credentials(store: Path, base: tuple) -> Path:
+def _stuck_without_credentials(store: Path, base: dict) -> Path:
     """保留を残したまま認証ファイルが無い登録（`_admit` は保留を確かめられない `stuck` として登録し直しを通す）。"""
     d = _registered(store, "main", ENDED)
     local = account_dir.check_local(store, d, account_dir.shared_config_file({"PATH": "/bin"}))
@@ -398,7 +402,7 @@ def _stuck_without_credentials(store: Path, base: tuple) -> Path:
 )
 def test_5238_credentials_restored_while_waiting_are_not_replaced(tmp_path, login, monkeypatch, restored):
     """`stuck` で通した登録し直しでも、排他の中で認証ファイルと保留を確かめ直し、ログインが戻った・保留を当てられるなら置き換えない。"""
-    d = _stuck_without_credentials(tmp_path, ("", ""))
+    d = _stuck_without_credentials(tmp_path, {"accessToken": "", "refreshToken": ""})
     account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
 
     def restore(p):
@@ -431,7 +435,7 @@ def test_5238_a_matching_pending_that_cannot_refresh_does_not_stop_registering_a
     d = _registered(tmp_path, "main", ENDED)
     local = account_dir.check_local(tmp_path, d, account_dir.shared_config_file({"PATH": "/bin"}))
     dead = {**NEW_OAUTH, "refreshTokenExpiresAt": 1_000}
-    assert account_dir.write_pending(local, "g1", ("", ""), dead)
+    assert account_dir.write_pending(local, "g1", {"accessToken": "", "refreshToken": ""}, dead)
     (d / account_registry.CRED_FILE).unlink()
     account_login.add(tmp_path, "main", None, {"PATH": "/bin"}, now=NOW)
 
@@ -456,7 +460,7 @@ def test_5238_credentials_replaced_and_unreadable_while_checking_stop_registerin
         tmp = d / "replaced.tmp"
         tmp.write_text(json.dumps(ENDED), encoding="utf-8")
         os.replace(tmp, d / account_registry.CRED_FILE)
-        monkeypatch.setattr(account_login.account_dir, "read_auth", lambda local: account_dir.NOT_LOCAL)
+        monkeypatch.setattr(account_login.account_dir, "read_auth", lambda local, target: account_dir.NOT_LOCAL)
         return True
 
     monkeypatch.setattr(account_login, "_wait_exit", replaced)
