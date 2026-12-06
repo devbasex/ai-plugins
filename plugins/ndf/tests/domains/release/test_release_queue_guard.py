@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 from types import SimpleNamespace
 from typing import Any
 
@@ -29,23 +30,34 @@ def _rules(grouping: str = "ALLGREEN", required: bool = True, pinned: bool = Tru
 
 
 class _Hub:
-    """github.com の API で、固定した定義（`flow`）と NDF のタグのソース（`sources`。タグ → 本文）を返す偽物。"""
+    """github.com の API で、固定した定義（`flow`）と NDF のタグのソース（`sources`。タグ → 本文）を返す偽物。タグはコミット
+    `_commit(tag)` を指し（`annotated` なら注釈付きのタグのオブジェクトを経て）、ソースはそのコミットの SHA でだけ読める。"""
 
-    def __init__(self, flow: str, sources: dict[str, str]) -> None:
+    def __init__(self, flow: str, sources: dict[str, str], annotated: bool = False) -> None:
         self.api = SimpleNamespace(config=SimpleNamespace(base_url="https://api.github.com"))
-        self.flow, self.sources = flow, sources
+        self.flow, self.annotated = flow, annotated
+        self.sources = {_commit(tag): text for tag, text in sources.items()}
+        self.tags = {tag: _commit(tag) for tag in sources}
 
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
         ref = (params or {}).get("ref")
+        name = path.rsplit("/", 1)[-1]
         if path == "/repositories/1":
             return {"full_name": _FLOW_REPO}
         if path.startswith(f"/repos/{_FLOW_REPO}/contents/") and ref == _FLOW_SHA:
             return {"content": base64.b64encode(self.flow.encode()).decode()}
-        if path.startswith(f"/repos/{_NDF}/git/ref/tags/") and path.rsplit("/", 1)[-1] in self.sources:
-            return {"object": {"sha": "a" * 40}}
+        if path.startswith(f"/repos/{_NDF}/git/ref/tags/") and name in self.tags:
+            target = {"type": "tag", "sha": "t" + self.tags[name][1:]} if self.annotated else {"type": "commit", "sha": self.tags[name]}
+            return {"object": target}
+        if path.startswith(f"/repos/{_NDF}/git/tags/t"):
+            return {"object": {"type": "commit", "sha": next(c for c in self.sources if c[1:] == name[1:])}}
         if path.startswith(f"/repos/{_NDF}/contents/") and ref in self.sources:
             return {"content": base64.b64encode(self.sources[ref].encode()).decode()}
         raise GitHubError("無い（偽の 404）", status=404)
+
+
+def _commit(tag: str) -> str:
+    return hashlib.sha1(tag.encode()).hexdigest()
 
 
 def _flow(tag: str) -> str:
@@ -55,8 +67,9 @@ def _flow(tag: str) -> str:
 _CHECKS_BUNDLES = "def bundle_refusal(hub, head_ref, group_head):\n"
 
 
-def test_pr_5319_a_queue_check_pinned_to_a_bundle_aware_tag_passes() -> None:
-    hub = _Hub(_flow("ndf--v11.3.0"), {"ndf--v11.3.0": _CHECKS_BUNDLES})
+@pytest.mark.parametrize("annotated", [False, True])
+def test_pr_5319_a_queue_check_pinned_to_a_bundle_aware_tag_passes(annotated: bool) -> None:
+    hub = _Hub(_flow("ndf--v11.3.0"), {"ndf--v11.3.0": _CHECKS_BUNDLES}, annotated=annotated)
     assert queue_guard.bundle_check_problem(hub, _rules()) is None  # type: ignore[arg-type]
 
 
@@ -71,6 +84,19 @@ def test_pr_5319_a_queue_check_pinned_to_a_bundle_aware_tag_passes() -> None:
         # NDF のリリースタグでない ref・別のリポジトリから取得する定義は信頼しない
         (_rules(), _flow("main"), {"main": _CHECKS_BUNDLES}, "リリースタグ"),
         (_rules(), _flow("ndf--v11.3.0").replace(_NDF, "evil/ai-plugins"), {"ndf--v11.3.0": _CHECKS_BUNDLES}, "リリースタグ"),
+        # 検査の失敗を握りつぶす定義・別の step の ref を足した定義は、テンプレートと同一でないので信頼しない（r2-4）
+        (
+            _rules(),
+            _flow("ndf--v11.3.0").replace("    timeout-minutes", "    continue-on-error: true\n    timeout-minutes"),
+            {"ndf--v11.3.0": _CHECKS_BUNDLES},
+            "同一でない",
+        ),
+        (
+            _rules(),
+            _flow("ndf--v11.3.0").replace("        with:\n          version", "        with:\n          ref: main\n          version"),
+            {"ndf--v11.3.0": _CHECKS_BUNDLES},
+            "同一でない",
+        ),
     ],
 )
 def test_pr_5319_a_queue_check_that_does_not_check_bundles_is_refused(

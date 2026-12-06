@@ -1,7 +1,0 @@
-{
-  "path": "plugins/ndf/src/ndf/ci_setup.py",
-  "name": "tag-form",
-  "kind": "not-a-violation",
-  "reason": "NDF 自身のリリースタグの形（ndf--v<版>）。キュー用ワークフローの固定先に入れる値が NDF のタグか確かめる正規表現で、対象リポジトリのタグではない",
-  "count": 1
-}

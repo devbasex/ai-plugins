@@ -6,38 +6,27 @@
 
 1. キューの検査を照らせる構成（`merge_method.queue_checkable`）: グループの方式が `ALLGREEN`、必須のチェック `ndf-release-config` の
    発行元が GitHub Actions、`workflows` の規則が配ったテンプレートと同じ形の定義をコミットの SHA で固定している
-2. 固定した定義が、配ったテンプレートと同じ NDF のリポジトリを、NDF のリリースタグの書式の `ref` で取得する
-3. そのタグの `ndf ci queue-check` が、まとめの PR の版数を確かめる（ソースに `bundle_refusal` がある）。`ndf--v11.2.0` のように
-   まとめの PR より前のタグを固定した検査は、版数を確かめずに通すためである
+2. 固定した定義が、`NDF_TAG` を NDF のリリースタグに置き換えた配ったテンプレートと同一である（`merge_method.pinned_tag`）。
+   同一なら、取得するのはテンプレートの NDF のリポジトリとそのタグで、検査の失敗は必須のチェックの失敗になる
+3. そのタグが指すコミットの `ndf ci queue-check` が、まとめの PR の版数を確かめる（ソースに `bundle_refusal` がある）。
+   まとめの PR より前の NDF のタグを固定した検査は、版数を確かめずに通すためである。ソースはタグを解決したコミットの SHA で
+   読む（名前で読み直すと、確かめた後にタグが付け替えられたとき別のコミットを読む）
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Optional
 
 from ndf import identity
 from ndf.adapters import github_queue
-from ndf.adapters.github import GitHub, GitHubError
+from ndf.adapters.github import GitHub
 from ndf.core import merge_method
 
-# NDF のリリースタグの書式（`ci_setup` の固定先の確かめと同じ）
-_TAG = re.compile(r"ndf--v\d+\.\d+\.\d+")
 # キューの検査のソース（リポジトリの根から）と、まとめの PR の版数を確かめる関数の定義
 _QUEUE_CHECK_SOURCE = (Path(__file__).resolve().parents[2] / "ci_queue_check.py").relative_to(identity.ROOT.parents[1]).as_posix()
 _BUNDLE_CHECK = "def bundle_refusal("
-
-
-# 定義の `actions/checkout` が取得する NDF のリポジトリと ref の行
-_FETCHED_REPO = re.compile(r"^\s*repository:\s*(\S+)\s*$", re.M)
-_FETCHED_REF = re.compile(r"^\s*ref:\s*(\S+)\s*$", re.M)
-
-
-def _pinned_line(pattern: re.Pattern[str], text: str) -> Optional[str]:
-    found = pattern.search(text)
-    return found.group(1) if found else None
 
 
 def bundle_check_problem(hub: GitHub, rules: Sequence[dict]) -> Optional[str]:
@@ -49,15 +38,13 @@ def bundle_check_problem(hub: GitHub, rules: Sequence[dict]) -> Optional[str]:
     if missing:
         return f"キューの検査がまとめの PR の版数を確かめる構成でない（{'、'.join(missing)}）"
     assert text is not None
-    template = (identity.ROOT / merge_method.QUEUE_TEMPLATE).read_text(encoding="utf-8")
-    ndf_repo, tag = _pinned_line(_FETCHED_REPO, template), _pinned_line(_FETCHED_REF, text)
-    if ndf_repo is None or _pinned_line(_FETCHED_REPO, text) != ndf_repo or tag is None or not _TAG.fullmatch(tag):
-        return f"固定したキューの検査の定義が、NDF（{ndf_repo}）のリリースタグを取得していない（ref: {tag}）"
-    try:
-        hub.rest("GET", f"/repos/{ndf_repo}/git/ref/tags/{tag}")
-    except GitHubError as exc:
-        return f"固定したキューの検査の NDF のタグ {tag} を解決できない（{exc}）"
-    source = github_queue.repo_file_text(hub, ndf_repo, _QUEUE_CHECK_SOURCE, tag)
+    ndf_repo, tag = merge_method.template_ndf_repo(), merge_method.pinned_tag(text)
+    if ndf_repo is None or not merge_method.RELEASE_TAG.fullmatch(tag):
+        return f"固定したキューの検査の定義が、NDF_TAG を NDF（{ndf_repo}）のリリースタグに置き換えた配ったテンプレートと同一でない"
+    commit = github_queue.tag_commit(hub, ndf_repo, tag)
+    if commit is None:
+        return f"固定したキューの検査の NDF のタグ {tag} をコミットへ解決できない"
+    source = github_queue.repo_file_text(hub, ndf_repo, _QUEUE_CHECK_SOURCE, commit)
     if source is None or _BUNDLE_CHECK not in source:
         return f"固定したキューの検査の NDF（{tag}）は、まとめの PR の版数を確かめない。まとめの PR を扱う NDF のタグに固定し直す"
     return None

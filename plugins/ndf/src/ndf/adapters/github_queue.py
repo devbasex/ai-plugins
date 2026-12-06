@@ -497,6 +497,10 @@ def contents_text(hub: GitHub, repo: str, path: str, ref: str) -> Optional[str]:
     return base64.b64decode(text_of(got.get("content"))).decode("utf-8", errors="replace")
 
 
+# 注釈付きのタグをたどる回数の上限（タグを指すタグの連なり。git は連なりを許すが、リリースタグはタグのオブジェクト 1 つで足りる）
+_TAG_DEPTH = 4
+
+
 def rule_workflow_text(hub: GitHub, repository_id: int, path: str, sha: str) -> Optional[str]:
     """規則の `workflows` の 1 件が指すリポジトリ（ID）の、SHA `sha` の `path` のファイルの本文。読めなければ None。"""
     try:
@@ -505,6 +509,25 @@ def rule_workflow_text(hub: GitHub, repository_id: int, path: str, sha: str) -> 
         return None
     name = text_of(repo.get("full_name")) if isinstance(repo, dict) else ""
     return repo_file_text(hub, name, path, sha) if name else None
+
+
+def tag_commit(hub: GitHub, repo: str, tag: str) -> Optional[str]:
+    """リポジトリ `repo` のタグ `tag` が指すコミットの SHA。注釈付きのタグはタグのオブジェクトをたどる。解決できなければ None。
+
+    呼び手は、タグの名前でなくこの SHA でソースを読む。名前で読み直すと、確かめた後にタグが付け替えられたとき別のコミットを読む。"""
+    try:
+        got = hub.rest("GET", f"/repos/{repo}/git/ref/tags/{quote(tag)}")
+        for _ in range(_TAG_DEPTH):
+            target = got.get("object") if isinstance(got, dict) else None
+            kind, sha = (text_of(target.get("type")), text_of(target.get("sha"))) if isinstance(target, dict) else ("", "")
+            if kind == "commit" and sha:
+                return sha
+            if kind != "tag" or not sha:
+                return None
+            got = hub.rest("GET", f"/repos/{repo}/git/tags/{sha}")
+    except GitHubError:  # noqa: NDF401 ネットワーク: 解決できないタグは確かめられないとして呼び手が止める
+        return None
+    return None
 
 
 def repo_file_text(hub: GitHub, repo: str, path: str, ref: Optional[str] = None) -> Optional[str]:

@@ -32,16 +32,13 @@ from ndf.ci_queue import TOOL
 from ndf.contracts import result
 from ndf.core import branch_strategy, merge_approval, places, production_merge
 from ndf.core import ruleset_permission as rp
-from ndf.core.merge_method import ALLGREEN, MERGE_QUEUE_RULE, QUEUE_CHECK, QUEUE_TEMPLATE, QUEUE_TEMPLATE_NAME, WORKFLOWS_RULE
-from ndf.core.merge_method import queue_checkable, queue_workflow
+from ndf.core.merge_method import ALLGREEN, MERGE_QUEUE_RULE, QUEUE_CHECK, QUEUE_TEMPLATE_NAME, WORKFLOWS_RULE
+from ndf.core.merge_method import RELEASE_TAG, pinned_tag, queue_checkable, queue_workflow, template_ndf_repo
 from ndf.values import WORKFLOWS_DIR
 
 SUBCOMMAND = ("ci", "queue-setup")
 # 状態の語（`outputs.missing` の `state`）。blocked は利用者が直せない、pending は手順を踏めば足せる
 BLOCKED, PENDING = "blocked", "pending"
-# テンプレートの中で、NDF のリリースタグ名を入れる場所を示す文字列
-NDF_TAG = "NDF_TAG"
-_TAG = re.compile(r"ndf--v\d+\.\d+\.\d+")
 # テンプレートが呼ぶコマンドのソース（リポジトリの根から）と、そのソースにあるはずの引数
 _QUEUE_CHECK_SOURCE = Path(ci_queue_check.__file__).resolve().relative_to(identity.ROOT.parents[1]).as_posix()
 _QUEUE_CHECK_ARGS = ('"queue-check"', '"--repo"', '"--group-head"', '"--group-base"', '"--head-ref"')
@@ -483,12 +480,11 @@ def _b_rules(template: TemplateFacts, app_id: int, current: Sequence[dict] = ())
 
 
 def _tag_supports(hub: GitHub, ndf_repo: str, tag: str) -> bool:
-    """タグ `tag` が NDF のリリースタグとして解決でき、そのバージョンのソースにテンプレートが呼ぶコマンドと引数があるか。"""
-    try:
-        hub.rest("GET", f"/repos/{ndf_repo}/git/ref/tags/{tag}")
-    except GitHubError:  # noqa: NDF401 ネットワーク: 解決できないタグは B3 を満たさない
+    """タグ `tag` が NDF のリリースタグとして解決でき、そのバージョンのソースにテンプレートが呼ぶコマンドと引数があるか。解決できないタグは B3 を満たさない。"""
+    commit = github_queue.tag_commit(hub, ndf_repo, tag)
+    if commit is None:
         return False
-    source = github_queue.repo_file_text(hub, ndf_repo, _QUEUE_CHECK_SOURCE, tag)
+    source = github_queue.repo_file_text(hub, ndf_repo, _QUEUE_CHECK_SOURCE, commit)
     return source is not None and all(a in source for a in _QUEUE_CHECK_ARGS)
 
 
@@ -510,13 +506,11 @@ def template_facts(hub: GitHub, target: Target) -> Optional[TemplateFacts]:
     )
     if text is None:
         return facts._replace(problem="固定先にコピーが無い")
-    template = (identity.ROOT / QUEUE_TEMPLATE).read_text(encoding="utf-8")
-    ref = re.search(r"^\s*ref:\s*(\S+)\s*$", text, re.M)
-    tag = ref.group(1) if ref else ""
-    if not tag or NDF_TAG in text or text != template.replace(NDF_TAG, tag):
-        return facts._replace(tag=tag, problem="コピーが配ったテンプレートと違う（NDF_TAG の置換のほかに差がある、または NDF_TAG が残る）")
-    ndf = re.search(r"^\s*repository:\s*(\S+)\s*$", template, re.M)
-    ok = bool(_TAG.fullmatch(tag)) and ndf is not None and _tag_supports(hub, ndf.group(1), tag)
+    tag = pinned_tag(text)
+    if not tag:
+        return facts._replace(problem="コピーが配ったテンプレートと違う（NDF_TAG の置換のほかに差がある、または NDF_TAG が残る）")
+    ndf = template_ndf_repo()
+    ok = bool(RELEASE_TAG.fullmatch(tag)) and ndf is not None and _tag_supports(hub, ndf, tag)
     problem = "" if ok else f"置換したタグ {tag} を、ndf ci queue-check を持つ NDF のリリースタグとして解決できない"
     return facts._replace(same=True, tag=tag, tag_ok=ok, problem=problem)
 
