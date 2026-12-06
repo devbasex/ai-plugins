@@ -247,7 +247,7 @@ def sweep_pending(store: Path, now: float, raise_for: Optional[str] = None) -> s
     return gone
 
 
-def _settled(store: Path, name: str) -> bool:
+def _commit_settled(store: Path, name: str) -> bool:
     """確定の後始末まで済んでいるか（本登録の `account.json` の世代が記録と同じで、前の世代の片付けの成功を記録が示す）。
 
     残るのは捨て損ねた途中のディレクトリだけである。世代が同じでも片付けが済んでいなければ、打ち直しが記録から片付け直すので残す。"""
@@ -259,26 +259,30 @@ def _settled(store: Path, name: str) -> bool:
     )
 
 
+def _discard_settled(store: Path, name: str) -> bool:
+    """後始末まで済んだ確定の、残った途中のディレクトリだけを消して真。Keychain の項目には触れない。消せなければ偽（見送る）。"""
+    try:
+        reg.discard(reg.pending_dir(store, name))
+    except OSError:  # noqa: NDF401 ファイル: 消せない別の名前のディレクトリは見送り、指定された名前の登録を続ける
+        return False
+    return True
+
+
 def _discard_expired(store: Path, name: str, now: float, strict: bool = False) -> bool:
     """その名前の登録の排他の中で期限を確かめ直し、過ぎていれば捨てて真。排他を持つ処理があれば待たずに偽。
 
     項目を消せなければ偽（`strict` なら、その `LoginError` を投げる）。
 
-    確定の記録（`commit.json`）のあるディレクトリは、後始末まで済んだもの（`_settled`）だけをディレクトリごと消し、Keychain の
+    確定の記録（`commit.json`）のあるディレクトリは、後始末まで済んだもの（`_commit_settled`）だけをディレクトリごと消し、Keychain の
     項目には触れない（途中の項目は確定が突き合わせて消し終えており、今その名前にある項目は NDF が作ったと確かめられない）。
-    消せなければ見送る。後始末の済んでいない記録は、打ち直しが続けるので残す。"""
+    消せなければ見送る。後始末の済んでいない記録は、打ち直しが続けるので残す。登録する名前（`strict`）は、記録があれば
+    打ち直しの続きが登録済みとして返すので捨てない。"""
     try:
         with reg.locked(store, name, wait=0):
             if not _expired(store, name, now):
                 return False
             if _commit_path(store, name).exists():
-                if strict or not _settled(store, name):
-                    return False  # 確定か後始末の途中は打ち直しが続ける。登録する名前（strict）は、打ち直しの続きが登録済みとして返す
-                try:
-                    reg.discard(reg.pending_dir(store, name))
-                except OSError:  # noqa: NDF401 ファイル: 消せない別の名前のディレクトリは見送り、指定された名前の登録を続ける
-                    return False
-                return True
+                return not strict and _commit_settled(store, name) and _discard_settled(store, name)
             discard_pending(store, name)
             return True
     except reg.AccountLockTimeout:  # noqa: NDF401 ファイル: 処理中の登録は見送る
@@ -467,7 +471,7 @@ def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: fl
     外れれば確定を捨てて止まる（削除された登録を復活させない・重なる登録を確定しない）。"""
     with reg.locked(store, name):
         if not _commit_path(store, name).is_file():
-            return _registered(store, name)
+            return _registered_result(store, name)
         rec = account_register.read_commit(store, name)
         if rec is None:  # 読めない記録は続きが分からない。途中の状態を捨てて 1 回目からやり直す
             discard_pending(store, name, environ)
@@ -488,7 +492,7 @@ def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: fl
         return added
 
 
-def _registered(store: Path, name: str) -> Optional[Added]:
+def _registered_result(store: Path, name: str) -> Optional[Added]:
     """登録済みの結果（確定が済んだ登録）。登録が無いか、登録し直しを待つ（`needs_relogin`）か、読めなければ None。"""
     try:
         acc = reg.load(store, name)
@@ -606,44 +610,32 @@ def _own_mark(store: Path, name: str) -> Optional[str]:
     """今の登録の確定が本登録の項目へ付けた識別子（登録の世代）。識別子に使えない世代（旧い登録）や読めない登録は None。"""
     try:
         gen = reg.generation(store, name)
-    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は項目の持ち主を確かめられない
+    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は世代が分からない（項目を識別子で絞れない）
         return None
     return gen if keychain.valid_mark(gen) else None
 
 
-def check_item(store: Path, name: str, environ: Mapping[str, str]) -> Union[bool, tuple[str, str]]:
-    """本登録の項目を消してよいか。呼ぶ側が登録の排他を持ち、ログアウトより前に呼ぶ。
-
-    まず対象がアカウント専用のディレクトリかを確かめ（I1。`security` は打たない）、拒めば (原因の種類, 文)。通れば、その名前の
-    項目に今の登録の世代の識別子が付いているかを引く（値は読まない）。付いていれば真（ログアウトと削除の対象）。付いていなければ
-    偽で、項目が無いか、識別子の無い旧い登録の項目か、別のアカウントが同じ名前で作った項目なので、ログアウトも削除もせずに残す
-    （ログアウトはサービス名だけで項目を消すため）。引けなければ (原因の種類, 文)。"""
-    target = _target(store, name, environ)
-    refused = account_files.check_target(target)
-    if refused is not None:
-        err = keychain_failure(refused, name, remove=True)
-        return err.kind, str(err)
-    mark = _own_mark(store, name)
-    if mark is None:
-        return False
-    got = account_files.item_marked(target, mark)
-    if account_files.item_missing(got):
-        return False
-    if isinstance(got, str) or got.kind != "ok":
-        err = keychain_failure(got, name, remove=True)
-        return err.kind, str(err)
-    return True
-
-
-def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[tuple[str, str]]:
-    """本登録の項目のうち、今の登録の世代の識別子が付いたものだけを消す（ログアウトで消せなかったときの後始末）。
-
-    消せたか項目が無ければ None、失敗なら (原因の種類, 文)。識別子の違う項目には触れない。"""
-    mark = _own_mark(store, name)
-    if mark is None:
-        return None
-    got = account_files.item_delete(_target(store, name, environ), mark=mark)
-    if not isinstance(got, str) and (got.kind == "ok" or account_files.item_missing(got)):
-        return None
+def _removal_failure(got: Union[keychain.Result, str], name: str) -> tuple[str, str]:
     err = keychain_failure(got, name, remove=True)
     return err.kind, str(err)
+
+
+def check_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[tuple[str, str]]:
+    """本登録の項目を消してよい対象か（I1。`security` は打たない）。拒めば (原因の種類, 文)。"""
+    refused = account_files.check_target(_target(store, name, environ))
+    return None if refused is None else _removal_failure(refused, name)
+
+
+def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> Union[bool, tuple[str, str]]:
+    """本登録の項目のうち、今の登録の世代の識別子が付いたものだけを消す（`security` の起動は 1 回）。
+
+    削除そのものを識別子で絞るので、同じサービス名でアカウント名か識別子の違う項目には触れず、事前の照会も打たない。
+    この登録の項目を消せたか、もう無ければ真。世代が識別子に使えない（旧い登録・壊れた登録）なら項目を絞れないので、
+    消さずに偽（項目は残る）。失敗なら (原因の種類, 文)。"""
+    mark = _own_mark(store, name)
+    if mark is None:
+        return False
+    got = account_files.item_delete(_target(store, name, environ), mark=mark)
+    if not isinstance(got, str) and (got.kind == "ok" or account_files.item_missing(got)):
+        return True
+    return _removal_failure(got, name)

@@ -279,7 +279,7 @@ def _acc_capacity(store: Path, a: argparse.Namespace) -> int:
 
 
 def _item_ops(store: Path, name: str) -> Optional[account_registry.ItemOps]:
-    """macOS（本登録の項目が Keychain にある）のときだけ、項目の対象と持ち主の確かめと、この登録の項目だけの削除を返す。"""
+    """macOS（本登録の項目が Keychain にある）のときだけ、項目の対象の確かめと、今の登録の世代で絞った項目の削除を返す。\n\n    渡すと `remove_account` は `release`（ログアウト）を呼ばない。"""
     if not account_login.account_files.keeps_in_keychain():
         return None
     return account_registry.ItemOps(
@@ -337,10 +337,10 @@ def _acc_remove(store: Path, a: argparse.Namespace) -> int:
     if got.item_kept:
         warnings.insert(
             0,
-            "Keychain の項目がこの登録のものと確かめられなかったので、ログアウトせず項目も残した（登録は外した）。"
+            "Keychain の項目を登録の世代で絞れない旧い登録なので、項目は消さずに残した（登録は外した）。"
             "不要なら利用者がキーチェーンアクセスで確かめて消す",
         )
-    elif not got.logged_out:
+    elif got.logged_out is False:
         warnings.insert(0, "claude auth logout が通らなかった（登録は外した）")
     return result.emit(result.result(TOOL, result.OK, f"外した: {name}", items=[item], warnings=warnings))
 

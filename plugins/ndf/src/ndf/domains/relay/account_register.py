@@ -20,7 +20,7 @@ from ndf.domains.relay import account_registry as reg
 
 COMMIT_FILE = "commit.json"  # macOS の確定の記録（途中のディレクトリに置く。トークンの値を持たない）
 STAGES = ("started", "item_written", "placing")
-SETTLED = "settled"  # 確定の記録の印: 前の世代の片付け（settle）まで済んだ（残ったディレクトリだけを掃除が消してよい）
+SETTLED = "settled"  # 確定の記録のキー: 前の世代の片付け（settle）まで済んだ（残ったディレクトリだけを掃除が消してよい）
 # 登録し直しで、確定が今の壊れた account.json を取り除いた先（途中のディレクトリの中）。あれば確定自身が取り除いた証拠になる
 BROKEN_ACCOUNT_FILE = "broken-account.json"
 # 確定の後始末（前の世代・新しい世代を受ける）。偽を返せば片付けに失敗した（macOS は確定の記録を残し、打ち直しが片付け直す）
@@ -497,7 +497,7 @@ def finish_commit(store: Path, name: str, rec: Mapping[str, Any], settle: Settle
     間で止まっても打ち直しが記録から後始末を続ける。どちらも打ち直しても結果が変わらない。
 
     片付けが済んだら、ディレクトリを消す前に記録へ `SETTLED` を書く。ディレクトリを消せずに残ったとき、ほかの名前の登録の掃除は
-    この印のある記録だけを消す（世代が同じだけでは片付けの成否が分からない）。"""
+    このキーが真の記録だけを消す（世代が同じだけでは片付けの成否が分からない）。"""
     if settle is not None and settle(rec["old_generation"], rec["generation"]) is False:
         return False
     try:
