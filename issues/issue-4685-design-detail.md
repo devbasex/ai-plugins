@@ -10,8 +10,11 @@
 plugins/ndf/
 ├── contracts/workflow/progress.json          事象 row_reattached を足す
 ├── contracts/schemas/io/lanes.args.schema.json  生成物（ndf check --write-spec）
+├── contracts/schemas/io/lanes.result.schema.json  手書きの結果スキーマ。復旧の応答と --recovery の項目を足す
 ├── docs/contracts/commands.md                生成物（ndf check --write-spec）
 ├── skills/development-workflow/references/parallel.md  オーガナイザーの手順
+├── src/ndf/core/places.py                  * 保存先のパスを、移し替えも作成もせずに求める
+├── src/ndf/domains/loop/store.py           * ループの記録を、保存先の準備をせずに読む
 └── src/ndf/progress/
     ├── store.py              * スプリントのステートマシンを ID・親と名前でまとめて読む
     ├── command.py              ndf progress new・cancel にレーンの口を通す
@@ -25,13 +28,16 @@ plugins/ndf/
     ├── plan/__init__.py        回答の宛先
     ├── plan/cli.py           * row end・resumed・cancel・reattach、lanes status --recovery
     ├── plan/status_view.py   * --recovery の欄を組む
-    └── plan/touches.py         復旧で中止した行の最後の観測、見守りの照合
+    ├── plan/touches.py         復旧で中止した行の最後の観測、見守りの照合
+    └── plan/wait.py            ndf lanes wait の読み直しでの照合
 ```
 
 依存の向きは、次の 2 本の一方向である。
 
-- `store` ← `command` ← `run` ← `lane.types` ← `lane.fold` ← `lane` ← `lane.launch` ← `plan` ← `plan.status_view`・`plan.touches` ← `plan.cli`
+- `store` ← `command` ← `run` ← `lane.types` ← `lane.fold` ← `lane` ← `lane.launch` ← `plan` ← `plan.status_view`・`plan.touches`・`plan.wait` ← `plan.cli`
 - `gate.answering` ← `gate.entry`
+
+`core.places` と `domains.loop.store` は、どちらも `ndf.progress` を読み込まない（`domains.loop.store` が読むのは `core.places`・`contracts`・`domains.loop.record_decide` で、その先の `domains.release` と `core` のモジュールも `ndf.progress` を読まないことを `grep` で確かめた）。このため、`lane.launch` と `plan.cli` から最上位で読み込んでも循環しない。
 
 `command` と `run` は `lane` を読み込めない（`lane` が `command` を読み込むため）。このため、`ndf progress new`・`cancel` と完了の書き込みは、`gate` が組んだ口（関数）を引数で受けて `lane` を呼ぶ。既存の `run.Env.ended`（`gate.answering.lane_env`）と同じ渡し方である。
 
@@ -49,16 +55,20 @@ plugins/ndf/
 | `src/ndf/progress/run.py` | 変更 | 工程を流すサブコマンド | `command` | `Env`・モジュール | `Env.ending`（欄を足す）、`append`（変更）、`_complete`（変更） |
 | `src/ndf/progress/gate/answering.py` | 変更 | レーンへの口を組む | `lane`・`run` | モジュール | `lane_hooks`（新設）、`lane_env`（変更） |
 | `src/ndf/progress/gate/entry.py` | 変更 | `ndf progress` の入口 | `answering`・`command` | モジュール | `progress_main`（変更） |
-| `src/ndf/progress/lane/types.py` | 変更 | レーンの型と定数 | `model` | モジュール | `digest_of`（移す）、`sprint_name`（移す）、`OwnSprint`（新設）、`LaneRow.recovered`（欄を足す） |
+| `src/ndf/progress/lane/types.py` | 変更 | レーンの型と定数 | `model` | モジュール | `digest_of`（移す）、`sprint_name`（移す）、`OwnSprint`（新設）、`LaneRow.recovered`・`LaneRow.reattached`（欄を足す） |
 | `src/ndf/progress/lane/fold.py` | 変更 | 事象の畳み込み | `types` | モジュール | `_row_from`（変更） |
-| `src/ndf/progress/lane/__init__.py` | 変更 | レーンのステートマシンの書き込み | `store`・`command`・`types`・`fold` | モジュール | `lock_plan`・`own_sprints`（新設）・`names_own_sprint`（新設）・`RowChange`・`start_row`・`sprint_row`・`end_found`（新設）・`end_row`・`record_answer_at`（新設）・`record_answer`・`record_resumed`・`_mark`・`_locked_row`・`cancel_row`・`reattach_row`（新設）・`lock_sprint_plan`（新設）・`guard_new_sprint`（新設） |
-| `src/ndf/progress/lane/launch.py` | 変更 | 行を始める・止めるコマンドの並び | `lane`・`types` | モジュール | `RecoveryTarget`（新設）、`recovery_commands`（新設）、`loop_state`（新設）、`sprint_name`・`_digest`（`types` から読む） |
+| `src/ndf/progress/lane/__init__.py` | 変更 | レーンのステートマシンの書き込み | `store`・`command`・`types`・`fold` | モジュール | `lock_plan`・`own_sprints`（新設）・`names_own_sprint`（新設）・`RowChange`・`start_row`・`sprint_row`・`end_found`（新設）・`end_row`・`record_answer_at`（新設）・`record_answer`・`record_resumed`・`_mark`・`_locked_row`・`cancel_row`・`reattach_row`（新設）・`lock_sprint_plan`（新設）・`guard_new_sprint`（新設）・`_loop_guard`（新設）・`close_missed_end`（新設） |
+| `src/ndf/progress/lane/launch.py` | 変更 | 行を始める・止めるコマンドの並び | `lane`・`types`・`domains.loop.store` | モジュール | `LoopSeen`（新設）、`loop_seen`（新設）、`RecoveryTarget`（新設）、`recovery_commands`（新設）、`sprint_name`・`_digest`（`types` から読む） |
+| `src/ndf/core/places.py` | 変更 | 保存先のパス | 無し（変えない） | モジュール | `resolve`（引数 `migrate` を足す）、`migration_pending`（新設） |
+| `src/ndf/domains/loop/store.py` | 変更 | ループの記録の保存先 | `places` | モジュール | `read_existing`（新設） |
 | `src/ndf/progress/plan/__init__.py` | 変更 | 計画のステートマシンの書き込み | `lane` | モジュール | `answered_row`、`answer_request` |
-| `src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes` | `plan`・`lane`・`launch`・`status_view` | モジュール | `_cmd_status`、`_row_change`、`_row_end`、`_row_resumed`、`_row_cancel`、`_row_reattach`（新設）、`_arg_by`（新設）、`_record_request_answer`、`_recovery_view`（新設） |
+| `src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes` | `plan`・`lane`・`launch`・`status_view` | モジュール | `_dispatch`、`_cmd_status`、`_row_change`、`_row_end`、`_row_resumed`、`_row_cancel`、`_row_reattach`（新設）、`_arg_by`（新設）、`_record_request_answer`、`_recovery_where`（新設）、`_recovery_view`（新設） |
 | `src/ndf/progress/plan/status_view.py` | 変更 | `ndf lanes status` の出力 | `lane`・`launch` | モジュール | `RecoveryRead`（新設）、`recovery_reads`（新設）、`recovery_items`（新設） |
 | `src/ndf/progress/plan/touches.py` | 変更 | 触る場所の観測 | `lane`・`store` | モジュール | `_observed_rows`、`_sprint`、`_recovered_finals`（新設） |
+| `src/ndf/progress/plan/wait.py` | 変更 | `ndf lanes wait` の読み取り | `lane` | モジュール | `read_seen`（終わりの取りこぼしの照合を足す） |
 | `skills/development-workflow/references/parallel.md` | 変更 | オーガナイザーの手順 | 無し | — | — |
 | `docs/contracts/commands.md`・`contracts/schemas/io/lanes.args.schema.json` | 変更 | 生成物 | 無し | — | — |
+| `contracts/schemas/io/lanes.result.schema.json` | 変更 | `ndf lanes` の結果のスキーマ（手書き） | 無し | — | `metrics.replayed`、`items` の復旧の項目 |
 | `tests/progress/test_lane.py` ほか設計書の「設計の結果」のテスト | 変更 | テスト | — | — | — |
 
 ## 行のスプリントの判定
@@ -160,7 +170,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `sprint_row` | `lane/__init__.py` | 変更 | `(conn, sprint_id: str, lock: bool = False) -> Optional[tuple[str, str, LaneRow]]` | `lock` が真なら計画を特定した後に排他を取ってからレーンを読み、記録された ID が一致し `names_own_sprint` が真の行だけを返す |
-| `end_found` | `lane/__init__.py` | 新設 | `(conn, found: tuple[str, str, LaneRow], outcome: str, actor: str, payload: Optional[dict] = None) -> Optional[dict[str, Any]]` | 選んだ行が実行中なら `row_ended` と（計画が終わっていなければ）`lane_row_ended` を書き、次に始める行を返す |
+| `end_found` | `lane/__init__.py` | 新設 | `(conn, found: tuple[str, str, LaneRow], outcome: str, actor: str, payload: Optional[dict] = None, reason: Optional[str] = None) -> Optional[dict[str, Any]]` | 選んだ行が実行中なら `row_ended` と（計画が終わっていなければ）`lane_row_ended` を書き、次に始める行を返す。`reason` は `row_ended` の `EventDraft.reason` に入れる |
 | `end_row` | `lane/__init__.py` | 変更 | `(conn, sprint_id, outcome, actor) -> Optional[dict]`（変えない） | `sprint_row(lock=True)` と `end_found` を呼ぶ。返り値の約束は変えない |
 | `record_answer_at` | `lane/__init__.py` | 新設 | `(conn, found: tuple[str, str, LaneRow], answer: dict, actor: str) -> int` | 選んだ行へ `row_answered` を書く |
 | `_mark` | `lane/__init__.py` | 変更 | 変えない | `sprint_row(lock=True)` で探す |
@@ -173,7 +183,7 @@ plugins/ndf/
   - 事後条件: 行が実行中だったなら、行は `outcome` で終わっている。終わっていた行には何も書かない（2 回目の `row end` が `ok` のままになる）
   - 副作用: `checked_write` と `store.append_latest`
 
-`end_found` の `payload` は、復旧の中止が `recovery`・`by`・`caller` を `row_ended` に足すための引数である。通常の終わりは `None` で、今と同じ `{"sprint_id": …}` だけを書く。
+`end_found` の `payload` と `reason` は、復旧の中止が `row_ended` に記録を足すための引数である。`payload` には `recovery`・`by`・`caller` を足し、`reason` には利用者が承認した中止の理由（`change.reason`）を渡す。理由は payload ではなく事象の理由の欄（`EventDraft.reason`）に入れる。ほかの事象と同じ欄に置けば、`_last_recovery` が読んだ事象の `reason` と要求の理由をそのまま比べられ、監査の読み手も同じ欄を読むだけで済むためである。通常の終わりは `payload`・`reason` とも `None` で、今と同じ `{"sprint_id": …}` だけを書く。
 
 `begin_implementation` は変えない。排他の外の `sprint_row` は下調べで、書く行は `_begin_locked` が `_locked_row` で選び直す（決定 2）。`_locked_row` の確かめが変わるだけである。
 
@@ -236,13 +246,26 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `RowChange` | `lane/__init__.py` | 変更 | `dataclass(actor, reason=None, index=None, caller: Optional[str] = None, by: Optional[str] = None)` | 呼び出し元の役割と承認の印を運ぶ |
+| `RowChange` | `lane/__init__.py` | 変更 | `dataclass(actor, reason=None, index=None, caller: Optional[str] = None, by: Optional[str] = None, loop: Optional[Callable[[str, Collection[str]], LoopSeen]] = None)` | 呼び出し元の役割と承認の印と、開発ループの状態を読む口を運ぶ |
+| `_loop_guard` | `lane/__init__.py` | 新設 | `(lane: str, row: LaneRow, ids: Collection[str], change: RowChange) -> None` | 開発ループの行を閉じる操作で、ループが「未作成」か「停止済み」でなければ `Refused` |
 | `cancel_row` | `lane/__init__.py` | 変更 | `(conn, plan_id, lane, key, change) -> Optional[dict[str, Any]]` | 最初に `lock_plan`。未着手の行なら今のとおり `row_cancelled` を書いて `None`。それ以外は I4 → 打ち直し → I3 → 行のスプリントの順に確かめ、実行中の行を `end_found` で中止にして「復旧の応答」を返す |
 | `_recovery_guard` | `lane/__init__.py` | 新設 | `(lane: str, row: LaneRow, change: RowChange) -> None` | 呼び出し元が `organizer` で `by` が `human` でなければ `Refused`（I4） |
 | `_last_recovery` | `lane/__init__.py` | 新設 | `(conn, view: PlanView, lane: str, key: str, kind: str) -> Optional[model.Event]` | 行の最後の復旧の事象（`row_reattached` か、復旧の印つきの `row_ended`）を読む |
 | `_recovery_answer` | `lane/__init__.py` | 新設 | `(conn, plan_id, lane, key, seq: int, replayed: bool) -> dict[str, Any]` | 「復旧の応答」（`row`・`seq`・`sprint_id`・`state`・`next_row`・`replayed`）を今の行から組む |
 
 `cancel_row` の返り値の型を `None` から `Optional[dict]` へ変えるのは、実行中の行の中止だけが「復旧の応答」を返すためである。未着手の行の中止は `None` を返し、既存の呼び手は返り値を読まないので変わらない。
+
+`RowChange.loop` は、開発ループの行を閉じる前にループの状態を読む口である。CLI の `_row_change` が `launch.loop_seen` を作業場所で包んで渡す。`lane` は作業場所を知らないので、口として受ける。口が `None`（CLI を通らない呼び出し）で開発ループの行を閉じようとすると、ループの状態を確かめられないので断る。`_loop_guard` は次のとおりに判定する。`ids` は、行に記録された ID と行のスプリントの ID である。
+
+| ループの状態（`LoopSeen.status`） | 意味 | 閉じる操作 |
+| --- | --- | --- |
+| `absent` | ループの記録が無い（作られていない） | 通す |
+| `stopped` | ループが止まっている | 通す |
+| `running` | 止まっていないループが、`ids` のどれかに結び付いている | `Refused`。summary に `ndf loop stop` を先に打つこと |
+| `foreign` | 止まっていないループが、`ids` のどれにも結び付いていない（同じ名前の別の作業） | `Refused`。summary に、ループが別の作業に結び付いていて対象を確定できないこと |
+| `unreadable` | ループの記録を読めない | `Refused`。summary に、ループの状態を読めないこと |
+
+閉じる操作は、実行中の行への `row cancel` と、付け直し先が終わっている `row reattach`（行も終える）である。付け直し先が動いている `row reattach` は行を閉じないので、`_loop_guard` を呼ばない。この判定は `_recovery_guard` と I4 の後、ほかの判定の前に、計画の排他の中で行う。ループの記録はファイルで、計画の排他とは別の錠で守られる。このため、判定の後にループが動き出す隙は残る。ただし、ループを動かす `ndf loop start --takeover` は記録された ID と違う行を断るので、閉じた行のために同じループが再び動くことは無い。
 
 ### 分岐の条件と結果
 
@@ -256,9 +279,10 @@ plugins/ndf/
 | `cancel_row` | 実行中で、記録された ID のステートマシンが実在する | `Refused`。行のスプリントを指すなら `ndf progress cancel` の手順、指さないなら「この変更の範囲で直す手段が無い」（決定 4） |
 | `cancel_row` | 実行中で、記録された ID が無く、行のスプリントが 1 つある | `Refused`。summary に `row reattach` と打ち切りの手順 |
 | `cancel_row` | 実行中で、記録された ID が無く、候補が 2 つ以上 | `Refused`。summary に候補の ID |
-| `cancel_row` | 実行中で、記録された ID が無く、行のスプリントも無い | `end_found(..., CANCELLED, "conductor", {"sprint_id", "recovery": True, "by", "caller"})`、応答（`replayed` 偽） |
+| `cancel_row` | 実行中の開発ループの行で、`_loop_guard` が断る | `Refused`（ループの状態の表のとおり） |
+| `cancel_row` | 実行中で、記録された ID が無く、行のスプリントも無い | `end_found(..., CANCELLED, "conductor", {"sprint_id", "recovery": True, "by", "caller"}, reason=change.reason)`、応答（`replayed` 偽） |
 
-この順は決定 6（役割を先に）と決定 9（打ち直しを次に）に従う。記録された ID の実在は `machines_by_id`、行のスプリントは `own_sprints` で読み、どちらも 1 回の SQL である。
+この順は決定 6（役割を先に）と決定 9（打ち直しを次に）に従う。打ち直しの比べは、`_last_recovery` が読んだ `row_ended` の事象の `reason` の欄と payload の `by` を、要求の `change.reason`・`change.by` と比べる。記録された ID の実在は `machines_by_id`、行のスプリントは `own_sprints` で読み、どちらも 1 回の SQL である。
 
 ### 異常系の処理
 
@@ -271,8 +295,9 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `cancel_row` | 行のスプリントが無い実行中の行が中止になり、`lane_row_ended` と印が残る | 中止した計画では `lane_row_ended` を書かない。同じ要求の打ち直しで `replayed` 真・同じ `seq` | 役割・印の不備（実行中・打ち直しとも前回の内容を載せない）、実在する ID、行のスプリントあり、候補 2 つ、印の無い終わった行、内容の違う打ち直し |
+| `cancel_row` | 行のスプリントが無い実行中の行が中止になり、`lane_row_ended` と印が残る。保存した `row_ended` の事象を読み、`reason` の欄が要求の理由に等しい | 中止した計画では `lane_row_ended` を書かない。同じ理由の打ち直しで `replayed` 真・同じ `seq`、事象が増えない | 役割・印の不備（実行中・打ち直しとも前回の内容を載せない）、実在する ID、行のスプリントあり、候補 2 つ、印の無い終わった行、保存した事象と理由の違う打ち直しで `Refused` |
 | `_recovery_guard` | `organizer`・`human` で通る | 無し | `conductor`・`workflow`・印無しで `Refused` |
+| `_loop_guard` | `absent`・`stopped` で通る | 付け直し先が動いている `row reattach` では呼ばれない | `running`・`foreign`・`unreadable`・口が `None` で `Refused`、事象が増えない |
 
 ## `reattach_row`
 
@@ -311,6 +336,7 @@ plugins/ndf/
 | `reattach_row` | 行が実行中でない | `Refused` |
 | `reattach_row` | 記録された ID のステートマシンが実在する | `Refused`（決定 4） |
 | `reattach_row` | `_own_refusal` が文を返す（終わっていることは除く） | `Refused`（I1） |
+| `reattach_row` | 開発ループの行で付け直し先が終わっていて（打ち直しの閉じる分岐を含む）、`_loop_guard` が断る | `Refused`（`cancel_row` のループの状態の表のとおり） |
 | `reattach_row` | 初回で、付け直し先が終わっている | `row_reattached`、`_close_if_ended` |
 | `reattach_row` | 初回で、付け直し先が動いている | `row_reattached`、`_redeliver_answer` |
 
@@ -336,7 +362,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `reattach_row` | 動いている付け直し先で `sprint_id` が変わり開始の番号は変わらない | 付け直し先が完了・中止なら行も同じ終わり方。中止した計画で `lane_row_ended` を書かない。旧版の書き手を模した並びで打ち直すと閉じて `replayed` 偽 | 役割・印の不備、内容の違う打ち直し、実行中でない、実在する ID、I1 を満たさない |
+| `reattach_row` | 動いている付け直し先で `sprint_id` が変わり開始の番号は変わらない | 付け直し先が完了・中止なら行も同じ終わり方。中止した計画で `lane_row_ended` を書かない。旧版の書き手を模した並びで打ち直すと閉じて `replayed` 偽 | 役割・印の不備、内容の違う打ち直し、実行中でない、実在する ID、I1 を満たさない、開発ループの行で付け直し先が終わっていてループが止まっていない |
 | `_redeliver_answer` | 計画にだけある回答を 1 件届け直す | 閉じたリクエスト・行に届いた回答は届け直さない | 対象が無ければ何も書かない |
 
 ## 回答の宛先
@@ -349,11 +375,11 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `answered_row` | `plan/__init__.py` | 変更 | `(conn, pid, rows, request) -> Optional[tuple[str, str, LaneRow]]` | 作業の ID（`sprint_state`）がある分岐は `sprint_row`（I2）で、無い分岐は実行中の行の記録された ID を `names_own_sprint` で確かめて選ぶ。返りに行を足す |
+| `answered_row` | `plan/__init__.py` | 変更 | `(conn, pid, rows, request) -> Optional[tuple[str, str, LaneRow]]` | 作業の ID（`sprint_state`）がある分岐は `sprint_row`（I2）で探し、見つけた行の計画の ID（返りの 1 つ目）が `pid` に等しいときだけ返す（今の比べを保つ）。無い分岐は実行中の行の記録された ID を `names_own_sprint` で確かめて選ぶ。返りは（計画の ID, レーン, 行） |
 | `answer_request` | `plan/__init__.py` | 変更 | `(conn, pid, key, answer, expected: Optional[tuple[str, str]] = None) -> tuple[bool, bool]` | 行への記録が要るリクエストで宛先が決まらないか、`expected` と違えば、何も書かずに `Refused`。決まれば計画へ書き、`record_answer_at` へ選んだ行を渡す |
 | `_record_request_answer` | `plan/cli.py` | 変更 | 変えない | 排他の外で決めた宛先（行のキー, スプリントの ID）を `answer_request` の `expected` へ渡す |
 
-`answered_row` の返りに行を足すのは、`answer_request` が `record_answer_at` へ行を渡すためである。作業の ID が無い分岐で `names_own_sprint` を使うには、実行中の行のスプリントの記録を 1 件読む（`store.read_machine`）。
+`answered_row` の返りに行を足すのは、`answer_request` が `record_answer_at` へ行を渡すためである。`record_answer_at` は渡された計画・レーン・行へそのまま書き、計画を確かめ直さない。このため、別の計画の行を宛先にしないことは `answered_row` の計画の ID の比べだけが守る。比べで外れたリクエストは宛先が決まらないとして扱い、`answer_request` は計画にもレーンにも書かずに断る。作業の ID が無い分岐で `names_own_sprint` を使うには、実行中の行のスプリントの記録を 1 件読む（`store.read_machine`）。
 
 ### 異常系の処理
 
@@ -366,8 +392,8 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `answered_row` | 両方の分岐で正しい行を返す | `release_ready` は `None` | 誤った ID の行で `None` |
-| `answer_request` | 計画とレーンへ書き、`sprint_row` を呼び直さない | `release_ready` は計画にだけ書く。同じ回答の 2 回目は書かない | 宛先が決まらない・`expected` と違うで `Refused`、何も書かない |
+| `answered_row` | 両方の分岐で正しい行を返す | `release_ready` は `None` | 誤った ID の行で `None`。作業の ID が別の計画の行を指すと `None` |
+| `answer_request` | 計画とレーンへ書き、`sprint_row` を呼び直さない | `release_ready` は計画にだけ書く。同じ回答の 2 回目は書かない | 宛先が決まらない・`expected` と違うで `Refused`、何も書かない。作業の ID が別の計画の行を指すリクエストで `Refused`、どちらの計画にもどちらの計画のレーンにも事象が増えない |
 
 ## `ndf progress new` とスプリントの終端の書き込み
 
@@ -394,7 +420,7 @@ plugins/ndf/
 - `_cmd_new`・`_cmd_cancel`
   - 事前条件: `a.lane_hooks` が無ければ `command.NO_LANE`（何もしない口）を使う。`gate.entry` を通らない呼び出し（テストなど）も今のとおり動く
 - `guard_new_sprint`
-  - 副作用: `parent` が `None` か、レーンでなければ何もしない（SQL は親の記録を 1 件読むだけ）。名前の当たる行は、計画の全レーンの行の `sprint_name(...)` と比べて探す
+  - 副作用: `parent` が `None` か、レーンでなければ何もしない（SQL は親の記録を 1 件読むだけ）。親がレーンなら、計画の排他を取った後に、計画の名前を得るための `read_plan` と、親のレーンの事象だけの `store.read_events(conn, 親の ID)` を 1 回ずつ読み、`fold_lane` で畳む。既存の `_lane_rows` は全レーンを読む（`read_view` を呼ぶ）ので使わない。名前の当たる行は、親のレーンの行の `sprint_name(計画, 親のレーン, 行のキー)` と比べて探す。行のスプリントの名前はレーンを含むので、ほかのレーンの行と当たることは無い。同じ親と名前の既存のスプリントは `machines_by_name` に 1 組だけ渡して読む。ほかのレーンの事象は読まない
 
 この変更で、`ndf progress cancel` の中止の口が `end_row` を呼ぶようになる。このため、続けて conductor が打つ `row end --outcome cancelled` は、終わった行への 2 回目として `ok` を返す（決定 7）。`launch.cancel_commands` は変えない。
 
@@ -417,7 +443,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `guard_new_sprint` | 未着手の行のスプリントを作れる | 親がレーンでなければ何もしない | 実行中・終わった行の名前、同じ親と名前の既存（リポジトリのキー違い）で `Refused` |
+| `guard_new_sprint` | 未着手の行のスプリントを作れる | 親がレーンでなければ何もしない。レーンが 3 本の計画で、読むレーンの事象が親のレーンの 1 本だけ（読み取りを数える差し替え） | 実行中・終わった行の名前、同じ親と名前の既存（リポジトリのキー違い）で `Refused` |
 | `_cmd_cancel` | 中止だけで行が中止になり、続く `row end --outcome cancelled` が `ok` | 計画の外のスプリントは今のとおり | 無し |
 | `_complete` | 親がレーンの完了で、終端を書く前に計画の排他を取る | 付け直し先を先に終えても後に終えても、行が同じ終わり方 | 無し |
 
@@ -434,7 +460,7 @@ plugins/ndf/
 | `_row_end` | `plan/cli.py` | 変更 | 変えない | `sprint_row(lock=True)` を 1 回だけ呼び、無ければ `_no_row` の文で `Refused`、あれば `end_found` |
 | `_row_resumed` | `plan/cli.py` | 変更 | 変えない | `record_resumed` が `None` なら `_no_row` の文で `Refused` |
 | `_no_row` | `plan/cli.py` | 新設 | `(sprint_id: str) -> str` | 「行を書かなかった。`sprint:<キー>:<名前>` の形のスプリントのステートマシンの ID を渡す」の文 |
-| `_row_change` | `plan/cli.py` | 変更 | 変えない | `caller=caller_actor(os.environ)`・`by=a.by` を足す |
+| `_row_change` | `plan/cli.py` | 変更 | 変えない | `caller=caller_actor(os.environ)`・`by=getattr(a, "by", None)`・`loop`（`launch.loop_seen` を作業場所で包んだ口。作業場所は `_dispatch` が `a.cwd` に置く）を足す。`by` は既存の `reason`・`index` と同じく、引数に無いサブコマンド（`row add`・`row move`）では `None` にする |
 | `_row_cancel` | `plan/cli.py` | 変更 | 変えない | `cancel_row` が応答を返せばそれを結果の欄に、`None` なら今のとおり `row` を返す |
 | `_row_reattach` | `plan/cli.py` | 新設 | `(a, conn, pid) -> dict[str, Any]` | `reattach_row` を呼び、「復旧の応答」を結果の欄に載せる |
 | `_arg_by` | `plan/cli.py` | 新設 | `(p, required: bool) -> Any` | `--by`（`choices=["human"]`）を足す。`cancel` は任意、`reattach` は必須 |
@@ -456,52 +482,72 @@ plugins/ndf/
 | `_row_end` | 正しい ID で `ok`・`next_row`、検索は 1 回（数える差し替え） | 2 回目も `ok` | 誤った ID で `stopped`、事象が増えない |
 | `_row_resumed` | 正しい ID で `seq` | 無し | 誤った ID で `stopped` |
 | `_row_reattach` | 応答の形 | 打ち直しの `replayed` | 役割の差し替えで `conductor`・`workflow` を断る |
+| `_row_change` | `row cancel --by human` で `by` が `human` | `--by` を持たない `row add`・`row move` の引数で例外にならず `by` が `None` | 無し |
 
 ## `ndf lanes status --recovery`
 
 満たす決定: 決定 3・決定 4・決定 10、受け入れ条件 8（付け直しの前に、記録も保存先も変えないコマンドで確かめる）
 
-分け方の理由: 次の 3 つを分ける。
+`--recovery` は、保存先の準備も見守りプロセスの起動もせずに、計画の状態と復旧の一覧を返す。既存の `_dispatch` は、サブコマンドを打つ前に `_where` で保存先を準備し（`prepare_checkout_store` と `open_store`。旧い形式の保存先の退避などをしうる）、打った後に `_ensure_keeper` で保存先を開いて見守りプロセスを起動しうる。このため `_cmd_status` の中で分けても、準備と起動は避けられない。`--recovery` は `_dispatch` の入口で分け、この 2 つを通さない。
 
+分け方の理由: 次の 4 つを分ける。
+
+- CLI の入口で分け、準備をせずに保存先を求める部分（`_dispatch`・`_recovery_where`）
 - DB を読む部分（`recovery_reads`）
-- 外のプロセス（ラッパーの一覧・`ndf loop get`）を読む部分（`_recovery_view`）
-- 両方から欄を組む純粋な部分（`recovery_items`）
+- DB の外（ラッパーの一覧・ループの記録）を読む部分（`_recovery_view`・`launch.loop_seen`）
+- 両方から項目を組む純粋な部分（`recovery_items`）
 
-`ndf lanes status` の既存の流れ（DB を閉じてから生死の材料を読む）と同じ順にするためである。
+DB を閉じてから DB の外を読むのは、`ndf lanes status` の既存の流れ（DB を閉じてから生死の材料を読む）と同じ順にするためである。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_cmd_status` | `plan/cli.py` | 変更 | 変えない | `a.recovery` なら `_recovery_view` へ渡し、そうでなければ今のとおり |
-| `_recovery_view` | `plan/cli.py` | 新設 | `(a, where: run.Where) -> dict[str, Any]` | `store.open_existing(read_only=True)` で開いて `recovery_reads` を読み、閉じてからラッパーと開発ループの状態を読み、`recovery_items` の結果を欄 `recovery` に載せる |
-| `RecoveryRead` | `plan/status_view.py` | 新設 | `NamedTuple(lane, row: LaneRow, kind, recorded: Optional[MachineRow], own: OwnSprint, plan_done: bool)` | DB から読んだ 1 行分の材料 |
-| `recovery_reads` | `plan/status_view.py` | 新設 | `(conn, view: PlanView, rows) -> list[RecoveryRead]` | 実行中のスプリントの行と開発ループの行の記録された ID を `machines_by_id` の 1 回で、対象の行の候補を `own_sprints` の 1 回で読み、復旧の対象と終わりの取りこぼしの行を返す |
-| `recovery_items` | `plan/status_view.py` | 新設 | `(view: PlanView, reads: list[RecoveryRead], wrappers: Optional[dict], loops: Mapping[str, Optional[dict]]) -> list[dict[str, Any]]` | 設計書の欄 `recovery` の各行を組み、`launch.recovery_commands` の並びを載せる |
-| `loop_state` | `lane/launch.py` | 新設 | `(loop: str, run: Optional[Any] = None) -> Optional[dict[str, Any]]` | `ndf loop get <ループ>` を打ち、`status` と `row` を返す。読めなければ `None` |
+| `_dispatch` | `plan/cli.py` | 変更 | 変えない | `_BEFORE_STORE` の確かめの次、`_where` を呼ぶ前に、`a.action` が `status` で `a.recovery` が真なら `_recovery_view(a, cwd)` の結果をそのまま返す。`_where`・`_BEFORE`・`_AFTER`・`_ensure_keeper` を通らない |
+| `_cmd_status` | `plan/cli.py` | 変更（この節の分は無い） | 変えない | `--recovery` の分岐を持たない（`_dispatch` が先に分ける）。終わりの取りこぼしの照合を足す変更は「触る場所の観測と、終わりの取りこぼしの照合」にある |
+| `_recovery_where` | `plan/cli.py` | 新設 | `(cwd: Path) -> run.Where` | 保存先のパスを `places.resolve(places.STATE, cwd, migrate=False)` で求める。フォルダを作らず、前の版の置き場からの移し替えもしない。リポジトリの識別は既存の `command.repo_id`（git を読むだけ）で求める |
+| `_recovery_view` | `plan/cli.py` | 新設 | `(a, cwd: Path) -> dict[str, Any]` | `_recovery_where` で保存先を求め、下の異常系の表の止まりを確かめる。`store.open_existing(read_only=True)` で開いて計画の状態と `recovery_reads` を読み、閉じてからラッパーの一覧とループの記録を読み、結果を返す |
+| `resolve` | `core/places.py` | 変更 | `(name, cwd, env=None, migrate: bool = True) -> Path` | `migrate` が偽なら `_ensure_migrated` を呼ばない。既定の振る舞いは変えない |
+| `migration_pending` | `core/places.py` | 新設 | `(cwd: Path) -> bool` | 前の版の置き場（`_legacy_dir`）に、移す記録が残っているか（`legacy_store.pending`）。読むだけで移さない |
+| `read_existing` | `domains/loop/store.py` | 新設 | `(name: str, cwd: Path) -> Optional[list[dict[str, Any]]]` | ループの記録を `places.resolve(places.STATE, cwd, migrate=False)` の下から読む。フォルダを作らない。記録のファイルが無ければ `None`。形の違う行は既存の `LoopStore.read` と同じく `StoreError` |
+| `LoopSeen` | `lane/launch.py` | 新設 | `NamedTuple(status: str, row: Optional[str])` | ループの状態。`status` は `absent`・`stopped`・`running`・`foreign`・`unreadable`（意味は「`cancel_row`」の節の表）。`row` はループに結び付いた行の ID |
+| `loop_seen` | `lane/launch.py` | 新設 | `(loop: str, cwd: Path, ids: Collection[str]) -> LoopSeen` | `read_existing` で読んだ記録を、既存の `record_decide.fold` で同じプロセスの中で畳む。子プロセスを起動しない。`ids` は行に記録された ID と行のスプリントの ID |
+| `RecoveryRead` | `plan/status_view.py` | 新設 | `NamedTuple(lane, row: LaneRow, kind, recorded: Optional[MachineRow], own: OwnSprint, missed: bool, dependents: tuple[str, ...])` | DB から読んだ 1 行分の材料。`missed` は終わりの取りこぼし。`dependents` は、この行を `after` で参照する未着手の行（`<レーン>/<行>`） |
+| `recovery_reads` | `plan/status_view.py` | 新設 | `(conn, view: PlanView, rows) -> list[RecoveryRead]` | 実行中のスプリントの行と開発ループの行の記録された ID を `machines_by_id` の 1 回で、対象の行の候補を `own_sprints` の 1 回で読み、復旧の対象・対象外・終わりの取りこぼしの行を返す。`dependents` は読んだ行の `after` から求め、SQL を足さない |
+| `recovery_items` | `plan/status_view.py` | 新設 | `(view: PlanView, reads: list[RecoveryRead], wrappers: Optional[dict], loops: Mapping[str, LoopSeen]) -> list[dict[str, Any]]` | 設計書の「`--recovery` の項目」の各行を組み、`launch.recovery_commands` の並びを載せる |
 
+- 返す結果: `metrics` に計画の `plan_id`・`plan`・`state`（既存の欄）を、`items` に復旧の一覧の各行を載せる（設計書の「入出力のコントラクト」）
 - `recovery_reads` が載せる行
-  - 復旧の対象: 記録された ID のステートマシンが無い行、親がそのレーンでない行、行のスプリントの名前と違う行
-  - 取りこぼし: 記録された ID が行のスプリントを指し、行は実行中なのにそのスプリントが終わっている行
-- `_recovery_view` の副作用: DB は読み取り専用。ラッパーの一覧（`launch.wrappers`）を 1 回、開発ループの行ごとに `ndf loop get` を 1 回起動する
+  - 復旧の対象: 記録された ID のステートマシンが無い行
+  - 対象外: 記録された ID のステートマシンが実在し、親がそのレーンでないか、行のスプリントの名前と違う行（`recorded_exists` が真）
+  - 取りこぼし: 記録された ID が行のスプリントを指し、行は実行中なのにそのスプリントが終わっている行（`missed` が真）
+- `_recovery_view` の副作用: DB を読み取り専用で 1 回開く。ラッパーの一覧（`launch.wrappers`。`ndf relay ls` の子プロセス）を 1 回起動する。ループの記録は、開発ループの行ごとにファイルを 1 つ読むだけで、子プロセスを起動しない。保存先のフォルダ・管理ファイル・DB を作らず、見守りプロセスを起動しない
+
+ループの状態を `ndf loop get` の子プロセスで読む案は採らない。開発ループの行 1 つごとに CLI の起動が 1 回増え、しかも `loop get` は `places.prepare` で保存先を準備するためである。同じプロセスで既存の `fold` を呼べば、読むのはファイル 1 つで済み、起動は増えない。`ndf relay ls` だけは子プロセスのまま残す。ラッパーの一覧は relay のハブが持ち、同じプロセスから読む公開の関数が無いためである。起動は 1 回の照会につき 1 回に限り、既存の `ndf lanes status` が生死の材料を読む回数と同じである。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_recovery_view` | 保存先の準備が要る | DB が無い・形の番号が違う・旧い形式の保存先がある | `store.open_existing` の `StoreNotReady`・`StoreFormatNewer` | 止める | `stopped`。summary に「ふつうの `ndf lanes status` を先に打つ」 | 何も変えていない |
-| `_recovery_view` | ラッパーの一覧を読めない | `ndf relay ls` の失敗 | `launch.wrappers` が `None` | 既定値で続ける（ラッパーは「不明」） | `abort_commands` の先頭に `relay stop` を入れる（止める必要があるかを判断できないので、止める側へ倒す。動いていなければ `ok` で返る） | 読むだけ |
-| `loop_state` | ループを読めない | ループが無い・コマンドの失敗 | 終了コードと JSON | `None` を返す | 行の `loop` は `null`、`continue_blocked` に「ループの状態を読めない」 | 読むだけ |
+| `_recovery_view` | 前の版の置き場に記録が残っている | 前の版の置き場から `.ndf/var` へまだ移していない | `places.migration_pending` | 止める | `stopped`。summary に移す元と先のパスと、「移せば記録は今の形のまま読める。移す元と先を利用者に示して承認を得てから、ふつうの `ndf lanes status <計画>` で移し、`--recovery` を打ち直す」 | 何も変えていない |
+| `_recovery_view` | 計画の記録が無い | 保存先のフォルダが無いか空（`identity.holds_data` が偽。`_check_start` と同じ確かめ） | 開く前 | 止める | `stopped`。summary に「この作業場所に計画の記録が無い。復旧する行は無い」 | 何も変えていない |
+| `_recovery_view` | 旧い形式の保存先 | 前の形の番号の保存先が残っている | `store.open_existing` の `StoreNotReady` | 止める | `stopped`。summary に保存先のパスと、「ふつうの `ndf lanes status` は旧い形式の保存先を退避して新しい保存先を作る。退避した後は、元の計画を通常の保存先から読めない。この手順では直せないので、打たずに利用者へ報告する」 | 何も変えていない |
+| `_recovery_view` | 新しい形式の保存先 | 新しい版の NDF が書いた | `StoreFormatNewer` | 止める | `stopped`。summary に記録の形の番号と、「記録を書いた版以上の NDF で打つ」 | 何も変えていない |
+| `_recovery_view` | ラッパーの一覧を読めない | `ndf relay ls` の失敗 | `launch.wrappers` が `None` | ラッパーを「不明」として続ける | 打ち切りの並びを空にし、`abort_blocked` に「ラッパーの状態を読めない」。続ける並びはラッパーを止めないので出す | 読むだけ。打ち直せる |
+| `loop_seen` | ループの記録を読めない | 形の違う行・ファイルを読めない | `StoreError`・`OSError` | `unreadable` を返す | 両方の並びを空にし、`abort_blocked`・`continue_blocked` に「ループの状態を読めない」 | 読むだけ |
 
-ラッパーの一覧を読めないときの扱いは設計書の決定に無いので、ここで決めた。`ndf relay stop` は動いていないラッパーに `ok` を返すので、入れても害が無く、抜くと次の行の作業を止め損なうためである。
+ラッパーの一覧を読めないときに止めるコマンドを出さないのは、`ndf relay stop` がラッパーの名前（レーンごとに 1 つ）で、その時点で動いているセッションを止めるためである。状態が分からないまま止めると、対象の行の後に始まった次の行のセッションを止めることがある。
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `recovery_reads` | 名前だけの ID・リポジトリのキーが無い ID・候補 0・候補 2・候補が終わっている・実在する別のスプリントを、スプリントの行と開発ループの行で正しく載せる | 正しい行は載せない。取りこぼしの行は載せる。行の数によらず SQL は 2 回 | 無し |
-| `recovery_items` | 欄の値が設計書の表のとおり | 計画が終わっていれば `continue_commands` が空 | ループに結び付いた行の ID が候補と違えば `continue_blocked` |
-| `_recovery_view` | `open_existing(read_only=True)` を呼び `open_store` を呼ばない | 事象が増えない。ふつうの `ndf lanes status` の出力は変わらない | 旧い形式の保存先で `stopped`、ファイルと DB が変わらない |
+| `_dispatch` | CLI の入口（`main`）から `status --recovery` を打つと `_recovery_view` を呼ぶ | `--recovery` の無い `status` は今のとおり `_where` と `_ensure_keeper` を通る | `status --recovery` で `prepare_checkout_store`・`open_store`・`keep.ensure` が 1 回も呼ばれない（差し替えで数える） |
+| `_recovery_where` | フォルダを作らずにパスを返す | 無し | 前の版の置き場に記録を置くと `stopped`、どちらの置き場のファイルの一覧も変わらない |
+| `loop_seen` | 5 つの状態をそれぞれ返す | ループの記録が無い作業場所で `absent`、保存先のフォルダも管理ファイルも作らない | 形の違う行で `unreadable`。子プロセスを起動しない（`subprocess.run` の差し替えが 0 回） |
+| `recovery_reads` | 名前だけの ID・リポジトリのキーが無い ID・候補 0・候補 2・候補が終わっている・実在する別のスプリントを、スプリントの行と開発ループの行で正しく載せる。`after` で参照する未着手の行を `dependents` に載せる | 正しい行は載せない。取りこぼしの行は載せる。行の数によらず SQL は 2 回 | 無し |
+| `recovery_items` | 項目の値が設計書の表のとおり | 計画が終わっていれば `continue_commands` が空 | ループに結び付いた行の ID が候補と違えば `continue_blocked`。対象外の行と取りこぼしの行で `abort_commands`・`continue_commands` が空 |
+| `_recovery_view` | `open_existing(read_only=True)` を呼び `open_store` を呼ばない。`metrics.state` に計画の状態が載る | 事象が増えない。ふつうの `ndf lanes status` の出力は変わらない | 上の表の 4 つの止まりで `stopped`、保存先のファイルと DB が変わらない |
 
 ## `launch.recovery_commands`
 
@@ -513,22 +559,41 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `RecoveryTarget` | `lane/launch.py` | 新設 | `NamedTuple(plan, lane, row, wrapper: Optional[str], loop: Optional[str], loop_row: Optional[str], candidate: Optional[str], candidate_done: bool, decided: bool, plan_done: bool, lane_stopped: bool)` | 並びを組む材料。`wrapper` は動いているラッパーの名前（動いていなければ `None`）、`loop` は止まっていないループの名前 |
-| `recovery_commands` | `lane/launch.py` | 新設 | `(t: RecoveryTarget) -> tuple[list[dict], list[dict], Optional[str]]` | 打ち切りの並び・続ける並び・続けられない理由を返す |
+| `WrapperSeen` | `lane/launch.py` | 新設 | `NamedTuple(status: str, name: str)` | レーンのラッパーの状態。`status` は `stopped`（動いていない）・`running`（対象の行を動かしている）・`foreign`（同じ名前のラッパーが別の行を動かしている）・`unknown`（一覧を読めない） |
+| `RecoveryTarget` | `lane/launch.py` | 新設 | `NamedTuple(plan, lane, row, kind, recorded: str, recorded_exists: bool, missed: bool, recorded_state: Optional[str], wrapper: WrapperSeen, loop: Optional[LoopSeen], candidate: Optional[str], candidate_done: bool, decided: bool, plan_done: bool, lane_stopped: bool)` | 並びを組む材料。`loop` は開発ループの行だけが持つ |
+| `Recovery` | `lane/launch.py` | 新設 | `NamedTuple(abort: list[dict], abort_blocked: Optional[str], cont: list[dict], continue_blocked: Optional[str], close: list[dict])` | 打ち切りの並び・打ち切れない理由・続ける並び・続けられない理由・取りこぼしを閉じる並び |
+| `recovery_commands` | `lane/launch.py` | 新設 | `(t: RecoveryTarget) -> Recovery` | 上の 5 つを返す |
+
+ラッパーが対象の行を動かしているかは、ラッパーの一覧の項目の `args` で見分ける。`args` は起動したときの最初の入力で、行を始めるコマンドの並び（`row start <計画> <レーン> <行>` を含む）である。
 
 ### 分岐の条件と結果
 
+上の行ほど先に判定し、当たった行の結果で決める。打ち切りと続けるの判定は別々に行う。
+
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `recovery_commands`（打ち切り） | `wrapper` がある | 先頭に `relay stop <wrapper>` |
-| 同上 | `loop` がある | 次に `loop stop <loop> --by organizer --reason <理由> --now` |
+| `recovery_commands`（共通） | `missed`（終わりの取りこぼし） | 打ち切りと続けるの並びは空、理由は「行の終わりの取りこぼし」。`close` に `lanes row end <recorded> --outcome <recorded_state>` |
+| 同上 | `recorded_exists`（対象外） | 打ち切りと続けるの並びは空、理由は「記録された ID が実在するスプリントを指す。この手順では直せない」 |
+| 同上 | `decided` が偽 | 打ち切りと続けるの並びは空、理由は「行のスプリントを決められない」 |
+| 同上 | `loop` が `unreadable` / `foreign` | 打ち切りと続けるの並びは空、理由は「ループの状態を読めない」/「ループが別の作業に結び付いている」 |
+| `recovery_commands`（打ち切り） | `wrapper` が `unknown` / `foreign` | 空、理由は「ラッパーの状態を読めない」/「同じ名前のラッパーが別の行を動かしている」 |
+| 同上 | `wrapper` が `running` | 先頭に `relay stop <ラッパーの名前>` |
+| 同上 | `loop` が `running` | 次に `loop stop <ループ> --by organizer --reason <理由> --now` |
 | 同上 | `candidate` があり `candidate_done` が偽 | 次に `progress cancel <candidate> --reason <理由>` |
 | 同上 | `candidate` がある / 無い | 最後に `lanes row reattach … --sprint <candidate> --reason <理由> --by human` / `lanes row cancel … --reason <理由> --by human` |
-| 同上 | `decided` が偽 | 打ち切りの並びも空（候補を決められない行は両方のコマンドで断られるため） |
-| `recovery_commands`（続ける） | `plan_done` | 空、理由「計画が終わっている」 |
-| 同上 | `candidate` が無い / `decided` が偽 | 空、理由「行のスプリントが無い」/「行のスプリントを決められない」 |
-| 同上 | 開発ループの行で `loop_row` が `candidate` と違う | 空、理由「ループに結び付いた行の ID が候補と違う」 |
+| `recovery_commands`（続ける） | `plan_done` | 空、理由は「計画が終わっている」 |
+| 同上 | `candidate` が無い | 空、理由は「行のスプリントが無い」 |
+| 同上 | 開発ループの行で `loop.row` が `candidate` と違う | 空、理由は「ループに結び付いた行の ID が候補と違う」 |
 | 同上 | ほか | `lanes row reattach …` と、`lane_stopped` なら `lanes start --resume <plan>` |
+
+対象外・取りこぼし・決められない行の並びを空にするのは、最後の行の操作（`row reattach`・`row cancel`）がこれらの行を断るためである。並びを出すと、断られる前の `relay stop`・`loop stop`・`progress cancel` でラッパーやスプリントだけが止まる。
+
+`relay stop` は、承認を得た後に状況が変わっても、名前だけでその時点のラッパーを止める。このため、`abort_commands` の `relay stop` には次の約束を付け、`parallel.md` の手順に書く。
+
+- `relay stop` を打つ直前に `--recovery` を打ち直し、対象の行が同じ `recorded_id` のまま一覧に残り、その行の `wrapper.status` が `running` のままかを確かめる
+- 違えば（行が終わった、ラッパーが `foreign` になったなど）、打たずに利用者へ戻す
+
+レーンの行は 1 つずつ始まり、次の行は対象の行が終わった後でなければ始まらない。このため、直前の確かめで対象の行が実行中なら、その時点で動いているラッパーは対象の行のものである。確かめと `relay stop` の間に対象の行が終わる隙は残る。次の行のラッパーは見守りプロセスが次の周で起動するので、隙は見守りの周の間隔より短い。
 
 打ち切りの並びの理由の文は、既存の `STOP_REASON` に倣い定数 `RECOVERY_REASON` に置く。`--reason` の値はオーガナイザーが利用者の承認の後に差し替えてよい値で、`result.command` の `ask` に `reason` を載せて示す。
 
@@ -542,7 +607,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `recovery_commands` | すべてが動いている状態で 4 つの並び | ラッパーが動き・ループが止まり・候補が動く状態で `relay stop` の後 `progress cancel` から始まり `loop stop` を含まない。候補が終わっていれば `row reattach` だけ | 候補を決められない・計画が終わっている・ループの結び付きの食い違いで続ける並びが空 |
+| `recovery_commands` | すべてが動いている状態で 4 つの並び | ラッパーが動き・ループが止まり・候補が動く状態で `relay stop` の後 `progress cancel` から始まり `loop stop` を含まない。候補が終わっていれば `row reattach` だけ。取りこぼしの行で `close` に `row end` だけ | 対象外の行・取りこぼしの行・候補を決められない行で、`relay stop`・`loop stop`・`progress cancel` を含め両方の並びが空。ラッパーが `unknown`・`foreign` で打ち切りの並びが空。ループが `unreadable`・`foreign` で両方が空。計画が終わっている・ループの結び付きの食い違いで続ける並びが空 |
 
 ## 事象の決まりと行の畳み込み
 
@@ -556,7 +621,8 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `progress.json` の `events` | `contracts/workflow/progress.json` | 変更 | `{"level": "lane", "kind": "row_reattached", "actors": ["conductor"], "scope": "row", "from": ["running"], "state": "running"}` を足す | 付け直しの事象の決まり |
 | `LaneRow.recovered` | `lane/types.py` | 新設（欄） | `bool = False` | 復旧の印つきの `row_ended` で終わった行か |
-| `_row_from` | `lane/fold.py` | 変更 | 変えない | 状態を持つ事象の経路で、`row_ended` の payload の `recovery` を `recovered` に写す。`row_reattached` は既存の経路のまま（`started_seq`・`started_at` を変えない） |
+| `LaneRow.reattached` | `lane/types.py` | 新設（欄） | `bool = False` | 付け直した後に終わっていない行か（「触る場所の観測と、終わりの取りこぼしの照合」が使う） |
+| `_row_from` | `lane/fold.py` | 変更 | 変えない | 状態を持つ事象の経路で、`row_ended` の payload の `recovery` を `recovered` に写す。`row_reattached` で `reattached` を真にし、`row_ended` で偽に戻す。`row_reattached` の `sprint_id` は既存の経路のまま写す（`started_seq`・`started_at` を変えない） |
 
 `row_reattached` の理由の必須は、決まりの表に理由の必須の欄が無いので、`reattach_row` が書く前に確かめる（CLI の `--reason` も必須）。
 
@@ -564,31 +630,51 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_row_from` | `row_reattached` で `sprint_id` が変わり開始の番号・時刻は変わらない。復旧の印つきの `row_ended` で `recovered` が真 | 印の無い `row_ended` で偽 | 無し |
+| `_row_from` | `row_reattached` で `sprint_id` が変わり開始の番号・時刻は変わらず、`reattached` が真。復旧の印つきの `row_ended` で `recovered` が真 | 印の無い `row_ended` で `recovered` が偽。付け直した後の `row_ended` で `reattached` が偽 | 無し |
 | 旧版の読み手 | 11.3.1 のタグの `fold.py` で同じ並びを畳み、新しい ID を読める（手元で確かめて PR に書く） | 無し | 無し |
 
-## 触る場所の観測
+## 触る場所の観測と、終わりの取りこぼしの照合
 
 満たす決定: 決定 7・決定 8、受け入れ条件 8（付け直した行を「読めない」としない）
 
-分け方の理由: 復旧で中止した行の最後の観測を書く処理（`_recovered_finals`）と、読んだスプリントが終わっていれば行を閉じる照合を分ける。前者はスプリントを読まずに済ませるため、`_observed_rows` の読み取りの前に回す。後者は読み取りと同じトランザクションで書くため、`_observed_rows` の読み取りの関数の中に置く。
+分け方の理由: 次の 3 つを分ける。
+
+- 復旧で中止した行の最後の観測を書く処理（`_recovered_finals`）。スプリントを読まずに済ませるため、`_observed_rows` の読み取りの前に回す
+- 終わりを取りこぼした行を 1 行ずつ閉じる処理（`lane.close_missed_end`）。見守りプロセスと、新版の `ndf lanes wait`・`ndf lanes status` が使うので、`lane` に置く
+- どの行を照合の候補にするかを決める処理。見守りプロセスでは `_observed_rows` の読み取りの中に置く。観測がすでにスプリントを読んでいるので、読み取りを増やさないためである
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `_recovered_finals` | `plan/touches.py` | 新設 | `(ctx: Cycle) -> list[model.EventDraft]` | `recovered` が真で最後の観測の無いスプリントの行に、`_unreadable_final` の下書き（理由「復旧で中止した行」）を作る |
-| `_observed_rows` | `plan/touches.py` | 変更 | 変えない | `recovered` の行を読む対象から外し、`_recovered_finals` の下書きを `_record` で書く。読み取りの関数の中で、行が実行中で読んだスプリントが終わっていれば、計画の排他を取り `end_found(…, 書き手 workflow)` で閉じる |
-| `_sprint` | `plan/touches.py` | 変更 | `(conn, sprint_id) -> tuple[Mapping, bool, Optional[str]]` | 全体の状態を返りに足す（照合に使う。読み取りは増えない） |
+| `_observed_rows` | `plan/touches.py` | 変更 | 変えない | `recovered` の行を読む対象から外し、`_recovered_finals` の下書きを `_record` で書く。読み取りの中で、行が実行中で読んだスプリントが終わっていれば、その行の記録された ID を照合の候補に集める。読み取りの後、同じトランザクションで候補ごとに `close_missed_end` を呼ぶ。付け直した開発ループの行（`LaneRow.reattached` が真の実行中の行。欄は「事象の決まりと行の畳み込み」で足す）も、`machines_by_id` を 1 回打って候補に足す（当たる行が無ければ SQL を打たない） |
+| `_sprint` | `plan/touches.py` | 変更 | `(conn, sprint_id) -> tuple[Mapping, bool, Optional[str]]` | 全体の状態を返りに足す（候補を集めるのに使う。読み取りは増えない） |
+| `close_missed_end` | `lane/__init__.py` | 新設 | `(conn, sprint_id: str, actor: str) -> bool` | 終わりを取りこぼした 1 行を、行ごとの境界（`conn.begin_nested()` のセーブポイント）の中で閉じる。閉じたら真 |
+
+`close_missed_end` は、周の先頭で読んだ値を信じずに、計画の排他の中で次の順に読み直してから閉じる。
+
+1. `sprint_row(conn, sprint_id, lock=True)` で計画の排他を取り、行を選び直す。`sprint_row` は、記録された ID が一致し、その ID が行のスプリントを指す（親がそのレーンで、名前が行のスプリントの名前に等しい。I2）行だけを返す。記録された ID が実在する別のスプリントを指す旧い行は、ここで外れる
+2. 選んだ行が実行中でなければ、何もせずに偽を返す（ほかの書き手が先に閉じた）
+3. `machines_by_id` でそのスプリントの全体の状態を、排他の中で読み直す。完了か中止でなければ偽を返す
+4. `end_found(found, 状態, actor)` で閉じる
+
+1〜4 は `conn.begin_nested()` のセーブポイントの中で行う。`end_found` は `row_ended` と `lane_row_ended` を順に書くので、後の書き込みで `model.Refused`・`Conflict`・書き込みの拒否が起きたら、セーブポイントまで戻して前の書き込みも消す。戻した行は実行中のまま残るので、次の照合でもう一度候補になる。SQLAlchemy は SQLite と PostgreSQL のどちらでも `begin_nested` を SAVEPOINT として送る。
 
 - `_observed_rows`
-  - 副作用: 照合で行を閉じるとき、読み取りの接続（`_on_own_db`。`open_existing` は書ける開き方）で `row_ended` と `lane_row_ended` を書く。書いた行は、同じ周では終わった行として扱い直さず、次の周で最後の観測の対象になる
+  - 副作用: 照合で行を閉じるとき、読み取りの接続（`_on_own_db`。`open_existing` は書ける開き方）で `row_ended` と `lane_row_ended` を書く。書き手は `workflow`。書いた行は、同じ周では終わった行として扱い直さず、次の周で最後の観測の対象になる
+- 新版の `ndf lanes wait`（`wait.read_seen`）とふつうの `ndf lanes status`（`_cmd_status`）
+  - どちらも既に全レーンの行を読んでいる。そのうち `reattached` が真の実行中の行だけについて、記録された ID の状態を `machines_by_id` で 1 回読む。当たる行が無ければ SQL を打たない
+  - 終わっていれば `close_missed_end(…, "conductor")` で閉じ、閉じた行をどちらも結果の `warnings` に載せる（`ndf lanes wait` は `Seen` に閉じた行の並びを足し、`_cmd_wait` が `warnings` へ写す）
+  - 旧版の見守りプロセスが動き続ける間と、見守りプロセスが観測しない開発ループの行は、この経路で閉じる。`ndf lanes wait` は、計画が動く間オーガナイザーが繰り返し打って知らせを待つコマンドで、読み直しのたびに照合する。このため、付け直した後に旧版の書き手が終わりを確定しても、オーガナイザーの手順による確認を待たずに閉じる
+
+付け直していない行の取りこぼしは、ふつうの `ndf lanes status` では照合しない。照合の対象を付け直した行に絞るのは、旧版の書き手と同時に確定して取りこぼすのが付け直した行だけで（決定 7）、ほかの行のために `ndf lanes status` のたびに SQL を足さないためである。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_observed_rows`（照合） | 行を閉じる書き込みの違反 | 既存の決まり | `checked_write` | その行の照合を止め、ほかの行は続ける（標準エラーへ `_tell`） | 見守りのログだけ | 次の周で打ち直す |
+| `close_missed_end` | 行を閉じる書き込みの違反・衝突 | 既存の決まり、同時の書き込み | `checked_write`・`store.append_latest` | セーブポイントまで戻し、偽を返す。ほかの行は続ける（見守りでは標準エラーへ `_tell`、`ndf lanes status` では `warnings`） | 見守りのログか `warnings` だけ | 行は実行中のまま残るので、次の照合で打ち直す |
 | `_recovered_finals` | 最後の観測の書き込みの失敗 | 計画が動いていない | `record_touches` | 既存の `_record` の扱い | 既存のとおり | 次の周で打ち直す |
 
 照合の失敗で周全体を止めないのは、照合が観測の付け足しで、ほかの行の観測を遅らせないためである。
@@ -598,17 +684,31 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_recovered_finals` | 復旧で中止したスプリントの行に 1 回目で `files: null` | 開発ループの行には書かない。最後の観測が付いた行には書かない | 無し |
-| `_observed_rows`（照合） | 旧版の書き手を模した並びで、行がスプリントと同じ終わり方で閉じ、書き手が `workflow`、`lane_row_ended` が書かれる | 行のスプリントを読む回数が照合の前と同じ | 違反で他の行が続く |
+| `_observed_rows`（照合） | 旧版の書き手を模した並びで、行がスプリントと同じ終わり方で閉じ、書き手が `workflow`、`lane_row_ended` が書かれる。付け直した開発ループの行も閉じる | 行のスプリントを読む回数が照合の前と同じ。付け直した開発ループの行が無ければ SQL が増えない | 無し |
+| `close_missed_end` | 排他の中で読み直した行とスプリントで閉じる | 候補を集めた後に別の書き手が閉じていれば何も書かない | 記録された ID が実在する別のスプリントを指す行で、そのスプリントが終わっていても閉じない。`lane_row_ended` の書き込みで例外を起こす差し替えで、`row_ended` も残らず、行は実行中のまま、ほかの候補の行は閉じる |
+| `_cmd_status`・`wait.read_seen`（照合） | 付け直した後にスプリントだけが終わった並び（旧版の書き手を模す）で、行が閉じ `warnings` に載る。開発ループの行も閉じる | 付け直した行が無い計画で SQL が増えない | 無し |
 
-## 生成物とオーガナイザーの手順
+## 生成物・結果のスキーマとオーガナイザーの手順
 
 満たす決定: 決定 3・決定 7、受け入れ条件 10
 
-分け方の理由: 関数を持たない。生成物は `ndf check --write-spec` で作り直し、手で書かない。
+分け方の理由: 関数を持たない。引数の生成物は `ndf check --write-spec` で作り直し、手で書かない。結果のスキーマは手で書く。
 
-- `commands.md`・`lanes.args.schema.json`: `row reattach` と `row cancel --by`・`lanes status --recovery` が載る
-- `parallel.md`: 次を書く
-  - 設計書の「誤った ID で残った行の直し方」の 7 つの手順
-  - `recovery_commands` の並びの表
-  - 候補が無い行を続けるときの `row add`
-  - 誤って閉じたときの扱い
+公開の引数を変える単位は、その単位の中で生成物を作り直す。NDF を変える Pull Request では `.github/workflows/script-structure.yml` が `ndf check` を打ち、生成物が CLI の引数の定義と合わなければ落ちるためである。
+
+| 生成物・スキーマ | 変える中身 | 変える単位（実装計画のタスク） |
+| --- | --- | --- |
+| `commands.md`・`lanes.args.schema.json`（生成物） | `row cancel --by` | Task 6 |
+| 同上 | `row reattach` | Task 7 |
+| 同上 | `lanes status --recovery` | Task 9 |
+| `lanes.result.schema.json`（手書き） | `metrics` に `replayed`（真偽値。復旧の応答の打ち直しで何も書かなかったか）を足す。`row`・`seq`・`sprint_id`・`state`・`next_row` は既にある | Task 6 |
+| 同上 | `items` の要素に、`--recovery` の項目のキー（設計書の「`--recovery` の項目」の表）を足す。既存の `lane`・`state` は意味を説明に足して使い回し、ほかのキーは新しく足す | Task 9 |
+
+結果のスキーマは `metrics` と `items` の要素を閉じている（載せていないキーを持つと通らない）。キーを足さないと、結果をスキーマで検証する呼び出し元が、`replayed` や復旧の項目を含む結果を拒む。このため Task 6・Task 9 は、CLI が実際に出した JSON を `lanes.result.schema.json` で検証するテストを置く（`row cancel` の実行中の行の応答と打ち直しの応答、`status --recovery` の結果）。
+
+`parallel.md`（Task 10）には次を書く。
+
+- 設計書の「誤った ID で残った行の直し方」の手順
+- `recovery_commands` の並びの表と、`relay stop` を打つ直前の確かめ
+- 候補が無い行を続けるときの `row add` と、その前に確かめる依存
+- 誤って閉じたときの扱い
