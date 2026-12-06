@@ -89,7 +89,7 @@ plugins/ndf/
 | `src/ndf/core/places.py` | 変更 | 保存先のパス | 無し（変えない） | モジュール | `resolve`（引数 `migrate` を足す）、`migration_pending`（新設） |
 | `src/ndf/domains/loop/store.py` | 変更 | ループの記録の保存先 | `places` | モジュール | `read_existing`（新設） |
 | `src/ndf/domains/loop/cli.py`・`control_decide.py` | 変更 | `ndf loop start`・`stop` | `ndf.progress.lane`（既に `ndf.progress` を読む） | モジュール | `start --row` が計画の排他の中で行が実行中かを確かめる（「`cancel_row`」の節）、`stop` に `--row` を足す（「`launch.recovery_commands`」の節） |
-| `src/ndf/domains/relay/hub.py`・`cli.py` | 変更 | リレーハブ | 変えない | モジュール | `relay stop` に `--seat` を足す。付けたときは受付箱へ要求を書かず、`hub.stop_seated`（新設）が `hub.lock` を取ってその中で登録の `seat` と照らしてから止め、停止理由 `stop_not_started`・`stop_started`・`stop_unconfirmed` を返す（「`launch.recovery_commands`」の節の「席つきの停止はハブの排他の中で直接行う」） |
+| `src/ndf/domains/relay/hub.py`・`cli.py`・`tmux.py` | 変更 | リレーハブ | 変えない | モジュール | `relay stop` に `--seat` を足す。付けたときは受付箱へ要求を書かず、`hub.stop_seated`（新設）が `hub.lock` を取り、動いているセッションの席（環境変数 `NDF_RELAY_SEAT`）とセッション ID を 1 回の tmux 呼び出しで読み（`Tmux.seat_of`、新設）、席が合えばそのセッション ID を指して止める（`Tmux.kill_id`、新設）。停止理由 `stop_not_started`・`stop_started`・`stop_unconfirmed` を返す。`spawn_env` は席を `NDF_RELAY_SEAT` に入れる（「`launch.recovery_commands`」の節の「席つきの停止はハブの排他の中で直接行う」） |
 | `src/ndf/progress/plan/__init__.py` | 変更 | 計画のステートマシンの書き込み | `lane` | モジュール | `answered_row`、`answer_request` |
 | `src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes` | `plan`・`lane`・`launch`・`status_view` | モジュール | `_dispatch`、`_cmd_status`、`_row_change`、`_row_end`、`_row_resumed`、`_row_cancel`、`_row_reattach`（新設）、`_arg_by`（新設）、`_record_request_answer`、`_recovery_where`（新設）、`_recovery_view`（新設） |
 | `src/ndf/progress/plan/status_view.py` | 変更 | `ndf lanes status` の出力 | `lane`・`launch` | モジュール | `RecoveryRead`（新設）、`recovery_reads`（新設）、`recovery_items`（新設） |
@@ -698,7 +698,7 @@ DB を閉じてから DB の外を読むのは、`ndf lanes status` の既存の
 
 - `relay stop <ラッパーの名前> --seat <席>`: 決まりは次のとおりである
   - `abort_commands` の `relay stop` には、`--recovery` が対象の行の席（`<レーンのステートマシンの ID>:<行のキー>`）を `--seat` で付ける
-  - `--seat` つきの停止は、受付箱へ要求を書かない。CLI が自分で受付箱の排他（`hub.lock`）を取り、その中で登録の `seat` を照らしてから止める（下の「席つきの停止はハブの排他の中で直接行う」）
+  - `--seat` つきの停止は、受付箱へ要求を書かない。CLI が自分で受付箱の排他（`hub.lock`）を取り、その中で動いているセッション自身の席を照らしてから、そのセッション ID を指して止める（下の「席つきの停止はハブの排他の中で直接行う」）
   - **名前だけの `stop` へは落とさない。**
   - 席は行ごとに決まり、同じ行の再開の起動は同じ席を持つ。席が同じ起動は承認した行の作業なので、止めてよい
   - `--seat` の無い既存の `relay stop` は今のとおり受付箱を通し、名前で止める
@@ -711,34 +711,52 @@ DB を閉じてから DB の外を読むのは、`ndf lanes status` の既存の
 
 #### 席つきの停止はハブの排他の中で直接行う
 
-席つきの停止は、受付箱に要求を残さず、CLI が受付箱の排他を持っている間に照合と停止を済ませる。結果は、その CLI の 1 回の呼び出しで決まる。
+この設計では、`relay stop --seat` を実行した CLI が `hub.lock` を取り、停止対象を確認してから止める。受付箱に停止要求は書かない。停止対象は、登録簿ではなく、動いている tmux のセッション自身が持つ席とセッション ID で確かめる。
 
-これまでの `ndf relay stop` は、要求を受付箱へ書いてハブの結果を待ち、待ちの上限に達すると要求のファイルを消すだけだった。停止の要求を受付箱に置くと、待ちの上限で戻った後に、別のハブが既に読んだ要求や、後から処理される要求が残る。それを追うには、期限・着手の印・照会・結果の後始末・照会の繰り返しの上限・旧版のハブとの行き違いの扱いがすべて必要になる。同じ行の再開の起動は同じ席を持つので、残った要求が後から新しいラッパーを止めるおそれもある。この設計では、要求を残さない形にして、これらをまとめて不要にする。
+これまでの `ndf relay stop` は、要求を受付箱へ書いてハブの結果を待ち、待ちの上限に達すると要求のファイルを消すだけだった。停止の要求を受付箱に置くと、待ちの上限で戻った後に、別のハブが既に読んだ要求や、後から処理される要求が残る。同じ行の再開の起動は同じ席を持つので、残った要求が後から新しいラッパーを止めるおそれがある。また、登録簿の `seat` は、11.3.1 の `hub.spawn` が起動の確かめに成功した後にしか書き換えない。置き換え先のセッションが作られたのに起動の確かめが期限切れになると、登録簿には前の行の席が残ったまま、新しいラッパーが動き続ける。このため、登録簿の席では、動いているセッションがどの行のものかを確かめられない。
 
-成り立つ理由は次の 2 つである。
+この設計が成り立つ理由は次の 3 つである。
 
 - ハブは常駐せず、受付箱の排他（`hub.lock`。`fcntl.flock` の錠）を取った CLI が、その中で要求を処理する。旧版（11.3.1）の `drain` も同じ `hub.lock` を取る（`git show ndf--v11.3.1:plugins/ndf/src/ndf/domains/relay/hub.py` で確かめた）。このため、排他を持つ間は、新旧どちらのハブも置き換えの起動（`replace`）や停止を処理しない
-- `flock` の錠は、持つプロセスが落ちると外れる。CLI が停止の途中で落ちても、受付箱にも結果の置き場にも何も残らない
+- この変更の後の起動は、`spawn_env` が席を環境変数 `NDF_RELAY_SEAT` に入れ、既存の `NDF_RELAY_ROLE`・`NDF_RELAY_PLAN` と同じく `new-session -e` でセッションの環境へ渡す（`contracts/domains/env.json` に行を足す）。席はセッションが作られた時点でセッション自身に付くので、起動の確かめの成否や登録簿の書き換えに左右されない。席を持たない起動は空の値を入れる
+- tmux のセッション ID（`$<番号>`）は、同じ tmux サーバーの中で使い回されない。停止先をこの ID で指せば、停止のコマンドが遅れて届いても、同じ名前で後から作られたセッションには届かない。CLI が落ちて排他が解けた後に、CLI が起動した `kill-session` の子プロセスだけが残った場合も同じである
 
-`relay stop --seat` は次の順で進める。
+`relay stop --seat` は、最初に決める 1 つの締切（下の「戻るまでの上限」）の中で、次の順で進める。
 
-1. `hub.lock` を、既存の待ちの上限 `relay.hub-wait` の秒数まで取りにいく（`signals.held(path, wait)`）。取れなければ、何もせずに `stop_not_started` を返す。要求を書いていないので、後から実行される停止は無い
-2. 排他の中で、登録の `seat` を読む。登録が無いか、`seat` が渡した席と違うか、席を確かめられない登録（`seat` が `null` か、キーが無い）なら、止めずに `refused`（「別の起動に入れ替わった」）を返す。席が合っても `running` が偽なら、止めずに `ok`（「動いていない」）を返す
-3. 席が合えば、既存の `hub.stop` と同じ手順で止める。`tmux.kill` の返り値 `Done.ok` が偽なら、ラッパーの終了を待たずに、`stop_unconfirmed`（停止の指示が通ったか分からない）を返す。真なら、既存の上限（`relay.stop-wait` の秒数と、認証の保存の最長 `save_wait` の和）までラッパーの錠が空くのを待つ。空けば `ok`、空かなければ `stop_started`（停止の指示は通ったが、終了を確かめられない）を返す
+1. `hub.lock` を取る。既存のハブへの要求と同じ間隔 `relay.hub-poll`（0.5 秒）で、待たずに取る試み（`signals.held(path, 0)`）を締切まで繰り返す。既存の `_wait_until(ctx, ctx.hub_wait, …)` を使い、`signals.held(path, wait)` の 0.01 秒間隔の待ちは使わない。取れなければ、何もせずに `stop_not_started` を返す
+2. 排他の中で、tmux を 1 回だけ呼び、名前でセッション ID とセッションの環境の席を同時に読む（`display-message -p -t =<名前> '#{session_id}' \; show-environment -t =<名前> NDF_RELAY_SEAT`。tmux は 1 回の呼び出しのコマンドの並びを続けて処理するので、2 つの値は同じセッションのものになる）
+   - セッションが無ければ、ラッパーの錠を見る。空いていれば `ok`（「動いていない」）、持たれていれば止めずに `stop_unconfirmed`（状態が分からない）を返す
+   - 席が渡した席と違えば、止めずに `refused`（「別の起動に入れ替わった」）を返す
+   - 席の値が空か、変数が無ければ、止めずに `refused`（「席を確かめられない起動」）を返す。旧版が起動したセッションと、席を持たない起動がこれに当たる
+3. 席が合えば、手順 2 で読んだセッション ID を指して止める（`kill-session -t <セッション ID>`。名前では指さない）。`Done.ok` が偽なら、ラッパーの終了を待たずに `stop_unconfirmed`（停止の指示が通ったか分からない）を返す。真なら、ラッパーの錠が空くのを待つ。空けば `ok`、空かなければ `stop_started`（停止の指示は通ったが、終了を確かめられない）を返す
 4. 排他を解く
 
-CLI が戻るまでの時間は、手順 1 の `relay.hub-wait` と手順 3 の停止の待ちの和で上限が決まる。手順 1 で待つ間は、ほかの要求の処理を引き受けない（`drain` を呼ばない）。このため、ほかの要求の処理時間が積み上がって戻りが遅れることは無い。どちらの上限も既存の値で、新しい値は足さない。
+戻るまでの上限は、`relay.hub-wait`（120 秒）＋ tmux の呼び出し 2 回分の `relay.tmux`（10 秒 × 2）＋ 既存の停止の待ち（`relay.stop-wait` の秒数と、認証の保存の最長 `save_wait` の和）である。CLI は始めにこの和で締切を 1 つ決め、手順 1 の待ちは `relay.hub-wait`、手順 2・3 の tmux はそれぞれ `relay.tmux`、手順 3 の錠の待ちは残りの時間の内に収める。どれも既存の値で、新しい値は足さない。手順 1 で待つ間は、ほかの要求の処理を引き受けない（`drain` を呼ばない）ので、ほかの要求の処理時間が積み上がって戻りが遅れることは無い。
 
-既存の `hub.stop` は、`tmux.kill` の成否によらず錠が空くのを待ち、空かなければ `wait_timeout` を返す。席つきの停止では、上の手順 3 のとおり、指示が通らなかった場合と、通った後に終了を待ちきれなかった場合を分ける。`--seat` の無い既存の停止は変えない。
+既存の `hub.stop` は、名前で `kill-session` を打ち、その成否によらず錠が空くのを待ち、空かなければ `wait_timeout` を返す。席つきの停止は、上のとおりセッション ID で止め、指示が通らなかった場合と、通った後に終了を待ちきれなかった場合を分ける。`--seat` の無い既存の停止は変えない。
 
-結果を受けたオーガナイザーは、次のとおりに進める。どの結果でも残った停止の要求は無いので、同じ席へ打ち直しても停止が 2 つ重なることは無い。打ち直すのは、`--recovery` を打ち直して、設計書の手順 7 の照合（同じ行で、`recorded_id` が同じで、並びが利用者の承認したものと同じ）が通ったときだけである。並びが変わっていれば、打たずに利用者へ戻す。
+結果を受けたオーガナイザーは、次のとおりに進める。`relay stop --seat` は、1 つの復旧の中で打ち直さない。`ok` 以外の結果では、`--recovery` を打ち直して状態を読み、続けられる場合だけ続ける。それ以外は利用者へ戻すので、繰り返しは起きない。
+
+続けられるのは、`--recovery` を打ち直した結果で、次の 3 つがすべて成り立つときだけである。
+
+- 対象の行が `items` に残っていて、その `recorded_id` が承認のときと同じである
+- `wrapper` が `stopped` である
+- 今の打ち切りの並びから、止まったと確かめた `relay stop` を除いた残りが、利用者が承認した並びの残り（`relay stop` より後ろ）と同じである
+
+対象の行が消えた、`--recovery` が止まった、`wrapper` が `stopped` 以外、のどれかなら、残りのコマンドを打たずに利用者へ戻す。
 
 | 結果 | オーガナイザーの次の操作 |
 | --- | --- |
 | `ok` | 並びの続きを打つ |
-| `refused` | 別の起動に入れ替わった。`--recovery` を打ち直し、照合が通らなければ利用者へ戻す |
-| `stop_not_started` | 何も止めていない。`--recovery` を打ち直し、照合が通れば `relay stop --seat` を打ち直してよい |
-| `stop_unconfirmed` | 停止の指示が通ったか分からない。`--recovery` を打ち直してラッパーの状態を読み、止まっていれば並びの続きへ、まだ動いていれば照合が通ったときだけ `relay stop --seat` を打ち直す |
+| `refused`・`stop_not_started`・`stop_unconfirmed`・`stop_started` | 打ち直さない。`--recovery` を打ち直し、上の 3 つが成り立てば並びの続きを打つ。成り立たなければ、今の状態（`--recovery` の項目）と停止の結果を添えて利用者へ戻す |
+
+3 つの停止理由は `contracts/causes/` に 1 種類 1 ファイルで登録する。`relay` の `_outcome` が呼ぶ `result.stopped` は、表に無い種類を断るためである。生成物の `docs/contracts/exit-codes.md` も `ndf check --write-spec` で作り直す。結果 JSON に新しい項目は足さない（`metrics` を変えないので、`relay.result.schema.json` も変えない）。
+
+| 停止理由 | 意味 | `exit` | `route` | `retry` |
+| --- | --- | --- | --- | --- |
+| `stop_not_started` | 受付箱の排他を待ちの上限までに取れず、何も止めていない | `precondition` | `conductor` | `null`（打ち直さない。オーガナイザーが状態を読んで続けるか利用者へ戻す） |
+| `stop_started` | 停止の指示は通ったが、ラッパーの終了を待ちきれなかった | `precondition` | `conductor` | `null` |
+| `stop_unconfirmed` | 停止の指示（`kill-session`）が失敗したか、セッションが無いのにラッパーの錠が持たれていて、ラッパーが止まったか分からない | `precondition` | `conductor` | `null` |
 | `stop_started` | 停止の指示は通った。打ち直さず、`--recovery` を打ち直してラッパーの状態を読む。止まっていれば並びの続きへ進み、まだ動いていれば利用者へ戻す |
 
 3 つの停止理由は `contracts/causes/` に 1 種類 1 ファイルで登録する。`relay` の `_outcome` が呼ぶ `result.stopped` は、表に無い種類を断るためである。生成物の `docs/contracts/exit-codes.md` も `ndf check --write-spec` で作り直す。結果 JSON に新しい項目は足さない（`metrics` を変えないので、`relay.result.schema.json` も変えない）。
@@ -760,7 +778,7 @@ CLI が戻るまでの時間は、手順 1 の `relay.hub-wait` と手順 3 の�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `recovery_commands` | すべてが動いている状態で、打ち切りの並びが `relay stop --seat <席>`・`loop stop … --now --row <loop.row>`・`progress cancel`・`row reattach` の 4 つを順に持つ（先に当たった条件で止めない）。`relay stop` の `--seat` と `loop stop` の `--row` の値が、渡した行の席と `loop.row` に等しい。候補が終わっている状態では、ラッパー（動いている・止まっている）とループ（動いている・止まっている）の 4 通りの組み合わせのどれでも、並びが `progress cancel` を含まず、動いているものの停止を含み、最後が `row reattach` | ラッパーが動き・ループが止まり・候補が動く状態で `relay stop` の後 `progress cancel` から始まり `loop stop` を含まない。候補が終わっていて、ラッパーとループがどちらも止まっていれば `row reattach` だけ（どちらかが動いていれば、その停止の後に `row reattach`）。取りこぼしのスプリントの行で `close` に `row end` だけ。取りこぼしの開発ループの行は、ループが `stopped` なら `close` に `row end`、`running` なら `close` が空で理由が載る | 対象外の行・取りこぼしの行・候補を決められない行で、`relay stop`・`loop stop`・`progress cancel` を含め両方の並びが空。ラッパーが `unknown`・`foreign` で打ち切りの並びが空。ループが `unreadable`・`foreign` で両方が空。計画が終わっている・ループの結び付きの食い違い・止めたループ・候補のスプリントが終わっている（完了・中止）で続ける並びが空 |
-| `relay stop --seat`（`hub.stop_seated`） | 登録の `seat` が渡した席と同じなら、`hub.lock` を持ったまま止めて `ok`。受付箱に要求のファイルも結果のファイルも書かない | `--seat` が無ければ今のとおり受付箱を通して名前で止める（`wait_timeout` も今のとおり）。登録はあるが `running` が偽なら止めずに `ok` | 登録の `seat` が違う・`seat` が `null` かキーが無い・登録が無いで、止めずに `refused`（`tmux` の停止を呼ばない）。`hub.lock` を別の持ち主が持つ（差し替えで模す）と、`tmux` の停止を呼ばず、`drain` も呼ばずに `stop_not_started` で、受付箱にファイルが増えない。待ちの上限は 0 秒に近い値へ差し替え、実時間を待たない。`tmux.kill` が `Done.ok` 偽を返すと、錠の待ちに入らずに `stop_unconfirmed`。`Done.ok` 真で錠が空かないと `stop_started`（`wait_timeout` にならない）。CLI の入口（`ndf relay stop --seat`）から 3 つの停止理由がそれぞれ結果 JSON の `cause.kind` に載り、`result.stopped` が断らない（ハブの戻り値だけでなく、出力した JSON を `relay.result.schema.json` で確かめる） |
+| `relay stop --seat`（`hub.stop_seated`） | 動いているセッションの `NDF_RELAY_SEAT` が渡した席と同じなら、`hub.lock` を持ったまま、手順 2 で読んだセッション ID を指して止めて `ok`（`kill-session` の引数が名前でなくセッション ID であることを、差し替えた tmux で確かめる）。受付箱に要求のファイルも結果のファイルも書かない。`spawn_env` が席を `NDF_RELAY_SEAT` に入れ、席の無い起動では空の値を入れる | `--seat` が無ければ今のとおり受付箱を通して名前で止める（`wait_timeout` も今のとおり）。セッションが無くラッパーの錠が空いていれば止めずに `ok`。登録簿の `seat` が前の行の席のまま残り、セッションの席が次の行の席の状態（起動の確かめの期限切れを模す）では、止めずに `refused` | セッションの席が違う・空・変数が無い（旧版の起動を模す）で、止めずに `refused`（`kill-session` を呼ばない）。`hub.lock` を別の持ち主が持つ（差し替えで模す）と、`kill-session` も `drain` も呼ばずに `stop_not_started` で、受付箱にファイルが増えない。錠の取得は `relay.hub-poll` の間隔で試み、試みの回数が締切 ÷ 間隔を超えない（差し替えた時計で数え、実時間を待たない）。`kill-session` が `Done.ok` 偽を返すと、錠の待ちに入らずに `stop_unconfirmed`。セッションが無くラッパーの錠が持たれていると `stop_unconfirmed`。`Done.ok` 真で錠が空かないと `stop_started`（`wait_timeout` にならない）。どの経路も、差し替えた時計で、戻るまでの時間が上の締切を超えない。CLI の入口（`ndf relay stop --seat`）から 3 つの停止理由がそれぞれ結果 JSON の `cause.kind` に載り、`result.stopped` が断らない（ハブの戻り値だけでなく、出力した JSON を `relay.result.schema.json` で確かめる） |
 | `control_decide.stop`（`--row` つき） | 今の結び付きが `--row` と同じなら周を閉じて止める | `--row` が無ければ今のとおり | 結び付きが違えば何も追記せずに断る |
 | `WrapperSeen` を組む部分 | `running` が真で登録の `seat` が対象の行を指せば `running`。行の開始の登録と、`resume_commands`・`goal_prompt` を最初の入力にした再開の登録の両方で同じ | 名前の項目が無ければ `stopped`。対象の行の `seat` を持つ登録が残っていても、`running` が偽なら `stopped` で、レーンが止まっていれば続ける並びに `lanes start --resume` が載る | `seat` が別の行で `foreign`。`seat` が `null`・`seat` のキーが無い旧い登録・一覧を読めないで `unknown` |
 
