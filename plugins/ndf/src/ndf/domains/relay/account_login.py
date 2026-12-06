@@ -626,24 +626,31 @@ def check_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[t
     return None if refused is None else _removal_failure(refused, name)
 
 
-def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[tuple[str, str]]:
-    """本登録の項目のうち、今の登録の確定が付けた識別子（登録の世代）を持つものだけを消す。消せたか無ければ None、止まれば (原因の種類, 文)。
+def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> reg.Purged:
+    """本登録の項目のうち、今の登録の確定が付けた識別子（登録の世代）を持つものだけを消す。
 
     削除はサービス名と識別子で検索して見つけた項目そのものを消す 1 回の `security` の起動で、上限の時間も 1 回分である
     （`keychain.delete` の `mark`）。削除の直前に利用者が同じ主キーの項目を作り直しても、識別子の無いその項目は消さない
-    （自動で消すのは NDF が作ったものだけ。Value 6）。識別子の無い・違う項目が残っていても触れない。登録の世代が識別子に
-    使えない（旧い登録・壊れた登録）ときは、消してよい項目を選べないので、`security` を打たず、項目にも登録にも触れずに止まる。"""
+    （自動で消すのは NDF が作ったものだけ。Value 6）。登録の世代が識別子に使えない（旧い登録・壊れた登録）ときは削除を打たない。
+    識別子の項目を消せなかった（見つからない・旧い登録）ときだけ、主キーの項目が残るかをもう 1 回引く。残っていれば消さずに
+    `Purged.left`（利用者への知らせ）を返し、呼び手は登録を外して知らせる（利用者に打ち直しを求めない。Value 1）。
+    `security` が失敗すれば `Purged.blocked`（原因の種類, 文）で、呼び手は登録を外さずに止まる。"""
     target = _target(store, name, environ)
     mark = _own_mark(store, name)
-    if mark is None:
-        key = account_files.item_key(target)
-        return (
-            "refused",
-            f"この登録は Keychain の項目に付けた識別子を持たない（旧い登録か、登録の記録が読めない）ので、消してよい項目を選べない。"
-            f"項目にも登録にも触れていない。キーチェーンアクセスで、アカウント名 {key['account']} とサービス名 {key['service']} の"
-            f"両方が一致する項目を確かめ、不要なら消してから ndf relay account remove {name} をやり直す",
-        )
-    got = account_files.item_delete(target, mark=mark)
-    if not isinstance(got, str) and (got.kind == "ok" or account_files.item_missing(got)):
-        return None
-    return _removal_failure(got, name)
+    if mark is not None:
+        got = account_files.item_delete(target, mark=mark)
+        if isinstance(got, str) or got.kind != "ok":
+            return reg.Purged(blocked=_removal_failure(got, name))
+        if account_files.item_deleted(got):
+            return reg.Purged()  # 主キーの項目は識別子の付いたこの項目だった（主キーは一意）
+    left = account_files.item_present(target)
+    if account_files.item_missing(left):
+        return reg.Purged()
+    if isinstance(left, str) or left.kind != "ok":
+        return reg.Purged(blocked=_removal_failure(left, name))
+    key = account_files.item_key(target)
+    return reg.Purged(
+        left=f"Keychain に、この登録の確定が付けた識別子を持たない項目（アカウント名 {key['account']}・サービス名 {key['service']}）が"
+        f"残っている。NDF が作ったと確かめられないので消していない（登録は外した）。不要なら、キーチェーンアクセスでアカウント名と"
+        f"サービス名の両方が一致する項目を確かめて消す"
+    )

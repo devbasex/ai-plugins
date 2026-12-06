@@ -242,7 +242,7 @@ def test_5138_remove_account_purge_failure_keeps_the_registration_and_the_rerun_
     order, fail = [], [True]
     ops = reg.ItemOps(
         guard=lambda: order.append("guard"),
-        purge=lambda: order.append("purge") or (("precondition", "ロック") if fail[0] else None),
+        purge=lambda: order.append("purge") or reg.Purged(blocked=("precondition", "ロック") if fail[0] else None),
     )
     got = reg.remove_account(store, "work1", _no_release, item=ops)
     assert order == ["guard", "purge"] and got.blocked == ("precondition", "ロック") and reg.names(store) == ["work1"]
@@ -251,12 +251,12 @@ def test_5138_remove_account_purge_failure_keeps_the_registration_and_the_rerun_
     assert got == reg.Removal(leftovers=False, kept=False) and reg.names(store) == []
 
 
-def test_5138_remove_account_keeps_the_registration_when_the_item_is_not_its_own(tmp_path):
+def test_5138_remove_account_unregisters_and_reports_an_item_it_left(tmp_path):
     store = tmp_path / "store"
     _account(store, "work1", generation="g1")
-    refused = ("refused", "この登録の確定で作られたと確かめられない")
-    got = reg.remove_account(store, "work1", _no_release, item=reg.ItemOps(guard=lambda: None, purge=lambda: refused))
-    assert got.blocked == refused and reg.names(store) == ["work1"]
+    left = "識別子を持たない項目が残っている"
+    got = reg.remove_account(store, "work1", _no_release, item=reg.ItemOps(guard=lambda: None, purge=lambda: reg.Purged(left=left)))
+    assert got == reg.Removal(leftovers=False, kept=False, item_left=left) and reg.names(store) == []
 
 
 def test_5138_remove_account_leftovers_branch_touches_neither_guard_nor_purge(tmp_path, monkeypatch):

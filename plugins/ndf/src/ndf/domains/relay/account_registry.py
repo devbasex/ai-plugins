@@ -475,17 +475,24 @@ class Removal(NamedTuple):
     kept: bool  # 残りを消した後も、同じ名前の今の登録が残っている（残りの後に登録し直された）
     logged_out: Optional[bool] = None  # 今の登録を外したときのログアウトの成否（残りだけを消したときは None）
     blocked: Optional[tuple[str, str]] = None  # 対象の確かめか項目の削除で止まった (原因の種類, 文)。登録は外していない
+    item_left: Optional[str] = None  # 登録は外したが、NDF が作ったと確かめられない項目を消さずに残した知らせ（macOS）
+
+
+class Purged(NamedTuple):
+    """本登録の項目の削除（`ItemOps.purge`）の結果。"""
+
+    blocked: Optional[tuple[str, str]] = None  # 失敗した (原因の種類, 文)。登録を外さずに止まる
+    left: Optional[str] = None  # NDF が作ったと確かめられず消さずに残した項目の知らせ。登録は外し、利用者へ知らせる
 
 
 class ItemOps(NamedTuple):
     """本登録の項目（macOS）の削除に使う 2 つの操作。
 
     `guard` は対象の確かめ（I1。`security` を打たない）で、拒めば (原因の種類, 文)、通れば None。
-    `purge` は項目が今の登録の確定で作られたと確かめてから消す操作で、消せたかもう無ければ None、確かめられないか失敗なら
-    (原因の種類, 文)。"""
+    `purge` は今の登録の確定が付けた識別子を持つ項目だけを消す操作で、結果は `Purged`。"""
 
     guard: Callable[[], Optional[tuple[str, str]]]
-    purge: Callable[[], Optional[tuple[str, str]]]
+    purge: Callable[[], Purged]
 
 
 def remove_account(
@@ -509,10 +516,11 @@ def remove_account(
     省けばここで見る。
 
     `item`（macOS。本登録の項目）を渡すと、2 の分岐で `release` を呼ばない。`release` が打つ `claude auth logout` はサービス名
-    だけで項目を消し、同じサービス名でアカウント名の違う項目まで消しうるためである。資格情報の削除は `purge`（項目の識別子が
-    今の登録の世代と同じと確かめてから主キーで消す）に任せ、設定ディレクトリは登録を外す手順（`_unregister`）が片付ける。
-    `guard`（対象の確かめ）が拒めば `purge` も呼ばない。どちらかが (原因の種類, 文) を返せば、登録を外さずに `Removal.blocked`
-    で返す（識別子が違う・無いなど、今の登録の項目と確かめられないときも止まり、項目にも登録にも触れない）。
+    だけで項目を消し、同じサービス名でアカウント名の違う項目まで消しうるためである。資格情報の削除は `purge` に任せ、設定
+    ディレクトリは登録を外す手順（`_unregister`）が片付ける。`purge` はサービス名と今の登録の世代（識別子）で選んだ項目を直接
+    消し（`security` の 1 回の起動）、識別子の項目が無ければ何も消さない。`guard`（対象の確かめ）が拒むか、`purge` が
+    `Purged.blocked` を返せば、登録を外さずに `Removal.blocked` で返す。それ以外は登録を外す。識別子を持たない項目が主キーに
+    残っていれば（`Purged.left`）、消さずに `Removal.item_left` で知らせる。
 
     登録も残りも無ければ `NotRegistered`、消え残れば `OSError`（打ち直すと 1 から）。
     """
@@ -531,11 +539,12 @@ def remove_account(
             out = release()
             _unregister(store, name, settle)
             return Removal(leftovers=False, kept=False, logged_out=out)
-        blocked = item.guard() or item.purge()
-        if blocked:
-            return Removal(leftovers=False, kept=False, blocked=blocked)
+        blocked = item.guard()
+        purged = Purged(blocked=blocked) if blocked else item.purge()
+        if purged.blocked:
+            return Removal(leftovers=False, kept=False, blocked=purged.blocked)
         _unregister(store, name, settle)
-        return Removal(leftovers=False, kept=False)
+        return Removal(leftovers=False, kept=False, item_left=purged.left)
 
 
 def _refuse_shared_dir(store: Path, name: str) -> None:

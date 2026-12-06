@@ -182,6 +182,16 @@ def item_marked(target: Target, mark: str) -> Union[keychain.Result, str]:
     return check_target(target) or keychain.exists(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT), mark=mark)
 
 
+def item_present(target: Target) -> Union[keychain.Result, str]:
+    """登録用。対象の主キーの項目があるかを引く（値は読まない）。あれば `ok`、無ければ `not_found`。拒めば `not_account_local`。"""
+    return check_target(target) or keychain.present(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
+
+
+def item_deleted(got: Union[keychain.Result, str]) -> bool:
+    """`item_delete` の結果が、項目を見つけて消したか。"""
+    return not isinstance(got, str) and keychain.deleted(got)
+
+
 def item_key(target: Target) -> dict[str, str]:
     """対象の項目のアカウント名とサービス名（確定の記録に残し、再開で同じ項目を指しているかを比べる）。"""
     return {"account": keychain.account_name(target.environ), "service": keychain.service_name(target.config_dir)}

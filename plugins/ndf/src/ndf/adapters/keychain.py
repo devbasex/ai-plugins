@@ -192,7 +192,7 @@ def delete(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Op
     """主キーの項目だけを 1 回の起動で消す。見つからなければ消えているとして `ok`（打ち直しても結果が変わらない）。
 
     `mark` を渡すと、サービス名とその識別子で検索して見つけた項目だけを消す（`_marked_args`。起動は 1 回）。識別子の違う
-    項目は見つからないものとして残す。"""
+    項目は見つからないものとして残す。消したときは `code` が 0、見つからなかったときは `code` が 44（`deleted` で見分ける）。"""
     if mark is not None:
         args = ["delete-generic-password", *_marked_args(config_dir, mark)]
     else:
@@ -200,6 +200,17 @@ def delete(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Op
     got = _run(args, None, seconds)
     kind = "ok" if got.kind == "not_found" else got.kind
     return Result(kind, code=got.code, seconds=got.seconds)
+
+
+def deleted(got: Result) -> bool:
+    """`delete` の結果が、項目を見つけて消したか（見つからずに `ok` になったのではない）。"""
+    return got.kind == "ok" and got.code == 0
+
+
+def present(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
+    """主キー（アカウント名とサービス名）の項目があるかを引く（値は読まない）。あれば `ok`、無ければ `not_found`。"""
+    got = _run(["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)], None, seconds)
+    return Result(got.kind, code=got.code, seconds=got.seconds)
 
 
 def exists(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Optional[str] = None) -> Result:
