@@ -655,7 +655,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `consult_request` | `progress/plan/__init__.py` | 新設 | `(conn: sa.Connection, sprint_id: str, consult: Consult) -> tuple[str, bool]` | 断る条件を確かめ、種類 `review_decision` のリクエストを開くか、同じ組の開いたリクエストを使い直す |
+| `consult_request` | `progress/plan/__init__.py` | 新設 | `(conn: sa.Connection, sprint_id: str, consult: Consult) -> tuple[str, bool]` | 断る条件を確かめ、種類 `review_decision` のリクエストを開くか、同じ組の同じ対象のリクエスト（開いていても閉じていても）のキーを返す |
 | `answerable_request` | 同上 | 変更 | `(view: lane.PlanView, key: str, answer: RequestAnswer) -> lane.Request` | 種類 `review_decision` への `--by organizer` は、本文の `choices` のどれかか `undecided` を受ける。本文に `source` を持つ `review_decision` は断る。ほかの種類は今のまま |
 | `_review_answer_args` | `progress/plan/cli.py`（実装計画のプレリファクタリングの後は `cli_requests.py`） | 新設 | `(a: argparse.Namespace, request: lane.Request) -> None` | 種類 `review_decision` のリクエストへの回答が、承認の記録へ渡る引数（`--gate`・`--notes`・`--drop`・`merge_approval.seen_argv` の値）を 1 つでも持てば `Refused`。ほかの種類では何もしない |
 | `_record_request_answer` | 同上 | 変更 | 今のまま | `answerable_request` の直後、回答が記録済みかを見る前に `_review_answer_args` を呼ぶ。記録済みの回答と同じ結果をもう一度送ったときも検査を通る |
