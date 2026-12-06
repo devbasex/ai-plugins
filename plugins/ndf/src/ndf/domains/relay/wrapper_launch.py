@@ -27,6 +27,7 @@ from ndf.domains.relay import (
     key_helper,
     launch_inputs,
     launch_target,
+    made_files,
     signals,
     stop_signal,
     switch_decide,
@@ -297,7 +298,21 @@ class LaunchSteps:
             gen = got.generation
             floor = account_choice.claude_version(got.env, self.s.cwd) if helper is not None else None  # `cli_floor` の記録から読む
             target = Target(
-                name, None, gen, reason, (), None, child, final, got.resolved, helper, got.settings_file, got.pin_file, held, floor
+                name,
+                None,
+                gen,
+                reason,
+                (),
+                None,
+                child,
+                final,
+                got.resolved,
+                helper,
+                got.settings_file,
+                got.pin_file,
+                held,
+                floor,
+                got.owned,
             )
         else:
             links = p.links
@@ -324,6 +339,8 @@ class LaunchSteps:
                 account_dir.release(self.store, target.account, target.lease)
             stop_signal.drop_stop(self.dir)
             raise Halt(Ended("", STOP_REASON))
+        if not made_files.in_place(target.settings_file, target.pin_file, target.owned):
+            raise launch_target.GateFailed("key_record")  # 用意の後に保存先が差し替わった: 確かめていない設定で起動しない
         try:
             return launch_target.spawn(self.spawn, target, self.s.cwd, self.store)
         except launch_target.GateFailed:

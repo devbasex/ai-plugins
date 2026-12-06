@@ -21,7 +21,7 @@ from typing import Callable, Mapping, Optional, Union
 
 from ndf import identity
 from ndf.adapters.claude import AccountRefused, AccountRun, Failure
-from ndf.domains.relay import account_choice, account_dir, launch_target, session_env
+from ndf.domains.relay import account_choice, account_dir, launch_target, made_files, session_env
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import KEY_PREFIX
 
@@ -36,17 +36,9 @@ CHANGED_WHY = {
 }
 
 
-def _drop(*paths: Optional[Path]) -> None:
-    for path in paths:
-        if path is not None:
-            path.unlink(missing_ok=True)
-
-
 def _files(built: account_choice.Built) -> Callable[[bool], None]:
-    """合成の一時ファイルと固定のファイル（とその払い出しのマーク）を消す後始末。"""
-    pin = built.pin_file
-    ok = pin.with_name(pin.name.removesuffix(account_choice.PIN_SUFFIX) + account_choice.PIN_OK_SUFFIX) if pin is not None else None
-    return lambda _launched: _drop(built.settings_file, pin, ok)
+    """合成の一時ファイルと固定のファイルを、作ったものだと確かめて消す後始末（払い出しのマークは掃除が消す）。"""
+    return lambda _launched: made_files.drop_made(built.owned)
 
 
 def _refused(name: str, code: str) -> AccountRefused:
