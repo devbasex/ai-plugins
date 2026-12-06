@@ -108,14 +108,14 @@
 ### Task 7: 人に聞く一覧を保存する `propose` と、回答を記録する `answer`
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/contracts/schemas/io/records.result.schema.json`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`、`plugins/ndf/tests/progress/test_model.py`
-- **変更内容:** `propose`・`answer`・`approval`・`resent`・`refusal_key`・`refused` を作る。`propose` は `--machine` か `NDF_STAGE_INPUT` のスプリントを契機にした一覧を保存し、識別子と一覧のファイルの SHA-256 を返す。同じ依頼の打ち直しには同じ一覧を返す。片付けの一覧は、行ごとに条件と行き先を求める。`answer` は質問に添えた SHA-256（`--sha256`）・一覧のスプリント・回答の経路（`--via`・`--answer-id`）を確かめ、1 つのトランザクションで、事象 `issues_answered` をスプリントへ、拒否の行ごとの拒否の鍵を `issues_refused` でリポジトリ単位（階層 `repo`）へ追記する（決定 5）。結果のスキーマの `metrics` に `list`・`sha256`・`seqs` を、`items` の要素に一覧の行の欄（`target`・`sha256`・`condition`・`destination`）を足す。`model.py` の変え方は詳細設計書のとおりテストで決める
+- **変更内容:** `propose`・`answer`・`approval`・`resent`・`refusal_key`・`refused` を作る。`propose` は `--machine` か `NDF_STAGE_INPUT` のスプリントを契機にした一覧を保存し（両方あれば一致し、このリポジトリのスプリントで、`--root` が worktree ならそのスプリントの worktree であることを確かめる）、識別子と一覧のファイルの SHA-256 を返す。同じ依頼の打ち直しには同じ一覧を返す。片付けの一覧は、行ごとに条件と行き先を求める。`answer` は質問に添えた SHA-256（`--sha256`）・一覧のスプリント・回答の経路（`--via`・`--answer-id`）を確かめ、1 つのトランザクションで、事象 `issues_answered` をスプリントへ、拒否の行ごとの拒否の鍵（メインディレクトリの秘密の値による HMAC-SHA256）を `issues_refused` でリポジトリ単位（階層 `repo`）へ追記する（決定 5）。結果のスキーマの `metrics` に `list`・`sha256`・`seqs` を、`items` の要素に一覧の行の欄（`target`・`sha256`・`condition`・`destination`）を足す。`model.py` の変え方は詳細設計書のとおりテストで決める
 - **満たす受け入れ条件:** 無し（Task 8・9 が人の承認を読むための記録）
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。拒否が次のスプリントでも読め、別の作業場所の同じファイルに当たらないこと、拒否の記録にパスが現れないこと、`--by human` だけで経路の無い回答が承認にならないこと、質問の後に一覧を書き換えると承認にならないこと、回答の後は同じ中身の一覧でも識別子が別になり、結果を受け取らずに打ち直すと同じ識別子になること、行き先の無い片付けの候補が混ざると一覧を保存しないこと、拒否の追記の途中で失敗するとどちらの記録も残らないこと、承認を拒否で覆した後の元の承認の再送で拒否が最新のまま残ること、`propose` と `answer` の結果がスキーマの検証を通ることを先に縛る
 
 ### Task 8: 追跡していないファイルを退避して片付ける `cleanup`
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`
-- **変更内容:** `cleanup`・`purge`・`cleanup_resume`・`purge_rows`・`list_disposal` を作る。人の承認があるファイルだけを退避先へ移して照合し、`--purge` で照合済みの行だけを消す（決定 5）。`--purge --machine` はスプリントの契機（クリーンアップの完了か中止）を工程の記録で確かめ、そのスプリントを契機にした一覧を扱い、消す直前に退避先のファイルの識別と SHA-256 を確かめ直す。消した後に、役目を終えた一覧のファイルと退避の記録を消す。スプリントを閉じる手順からの呼び出しは Task 12 で手順書に書く
+- **変更内容:** `cleanup`・`purge`・`cleanup_resume`・`purge_rows`・`list_disposal` を作る。人の承認があるファイルだけを退避先へ移して照合し、`--purge` で照合済みの行だけを消す（決定 5）。`--purge --machine` はスプリントの契機（スプリントの完了か中止。クリーンアップの工程の完了では足りない）を工程の記録で確かめ、そのスプリントを契機にした一覧を扱い、消す直前に退避先のファイルの識別と SHA-256 を確かめ直す。消す行は「削除中」と削除用の名前を記録してから名前を変え、止まった後は `purge_resume` で続ける。消した行を `.ndf/var/issues-purged.jsonl` と事象 `issues_purged` に残す。消した後に、最新の有効な回答と退避先に残る文書で一覧の扱いを決め、退避の記録、一覧のファイルの順に消す。通常の候補の Issue の開閉は、退避の前に作業場所ごとに 1 回だけ調べる。スプリントの完了と中止の処理からの呼び出しは Task 10 で足す
 - **満たす受け入れ条件:** 13
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「`cleanup` の実行の条件と状態」「片付けの承認と退避」「追跡しているファイルの片付け」の行を先にテストにする。契機の前の `--purge` で何も消えないこと、途中で止めた `--purge` の打ち直しで残りだけが消えること、照合の後に退避先を編集した行が消えないこと、行き先が消えた行を移さないこと、`--purge` の後に役目を終えた一覧のファイルが消え「衝突で保全」の行が残る一覧は残ることを含める
 
@@ -128,10 +128,10 @@
 
 ### Task 10: 再開の入口で移行の計画を見る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/tests/progress/test_run.py`
-- **変更内容:** `_migration_move` を新設し、`_drive` の `_compared_move` の後、`play_move` の前で呼ぶ。すぐ移せるものがあれば `migrate` のコマンドを、承認待ちがあれば質問を返す（決定 3 の「だれが、いつ `migrate` を打つか」）
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/tests/progress/test_run.py`、`plugins/ndf/tests/progress/test_command.py`
+- **変更内容:** `_migration_move` を新設し、`_drive` の `_compared_move` の後、`play_move` の前で呼ぶ。すぐ移せるものがあれば `migrate` のコマンドを、承認待ちがあれば質問を返す（決定 3 の「だれが、いつ `migrate` を打つか」）。スプリントを完了にする `_complete` と中止する `_cmd_cancel` が、事象 `completed`・`cancelled` を書いた後に `issues_cmd.purge` を呼ぶ。削除の処理が止まっても完了と中止は取り消さず、結果の `next` に同じスプリントの `ndf records issues cleanup --purge --machine <ID>` を入れて打ち直せるようにする（決定 5 の「完全な削除」）
 - **満たす受け入れ条件:** 無し（非機能の条件「移行性」）
-- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「再開の入口」「記録した旧い形のパス」の行を先にテストにする
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「再開の入口」「記録した旧い形のパス」の行と、完了と中止の後に退避先の文書と役目を終えた一覧が片付くこと、削除の処理が止まったときに `next` に打ち直しのコマンドが入ることを先にテストにする
 
 ### Task 11: 確定仕様化が空になった Issue のディレクトリを消す
 
@@ -143,7 +143,7 @@
 ### Task 12: 手順書・README・用語集を新しい配置に合わせる
 
 - **対象ファイル:** 設計の結果に載る `plugins/ndf/skills/` の下の手順書 28 本、`plugins/ndf/contracts/worker/document-rebuild.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/src/ndf/checks/README.md`、`scripts/ndf-next-parity/README.md`、`issues/README.md`、`docs/glossary/glossary.json`
-- **変更内容:** パスの例を `issue_docs` が返す形にする。`worktree` に `check` と結果ごとの扱い・片付けの手順と、マージの後のクリーンアップ（スプリントを閉じる手順）から打つ `cleanup --purge` と中断の後の打ち直しを、`restart` と `development-workflow` に `migrate`・`propose`・`answer` を足す（詳細設計書の「手順書 28 本」）。`issues/README.md` に新しい配置・番号を持たない文書の置き場所・閉じた Issue の文書の扱いを書き、「1 つの issue につき 1 ファイル」の記述を消す。用語集に 2 つの語を足す
+- **変更内容:** パスの例を `issue_docs` が返す形にする。`worktree` に `check` と結果ごとの扱い・片付けの手順と、完全な削除は NDF が完了と中止の後に呼ぶことと止まったときの打ち直しを、`restart` と `development-workflow` に `migrate`・`propose`・`answer` を足す（詳細設計書の「手順書 28 本」）。`issues/README.md` に新しい配置・番号を持たない文書の置き場所・閉じた Issue の文書の扱いを書き、「1 つの issue につき 1 ファイル」の記述を消す。用語集に 2 つの語を足す
 - **満たす受け入れ条件:** 14
 - **進め方:** 文書なのでテスト駆動にしない（`.md` の文言を照らすテストは書かない）。書いた後に、手順書に書いたコマンドを打って結果を確かめる
 

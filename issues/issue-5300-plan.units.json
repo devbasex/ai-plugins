@@ -241,7 +241,9 @@
       "title": "再開の入口で移行の計画を見る",
       "files": [
         "plugins/ndf/src/ndf/progress/run.py",
-        "plugins/ndf/tests/progress/test_run.py"
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/tests/progress/test_run.py",
+        "plugins/ndf/tests/progress/test_command.py"
       ],
       "lines": 350,
       "criteria": [],
