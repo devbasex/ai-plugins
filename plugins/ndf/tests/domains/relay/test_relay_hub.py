@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 
+import psutil
 import pytest
 
 from ndf.contracts import limits, named_cap
@@ -740,15 +741,22 @@ def test_4036_a_row_without_the_state_file_carries_none(ctx):
 
 def test_4036_a_running_row_carries_the_conductor_activity(ctx, tmp_path, monkeypatch):
     """`activity` を求めた一覧だけが、動いている行に conductor の活動を載せる。会話の記録はラッパーが状態に書いた場所を
-    （一覧を呼ぶ側の `CLAUDE_CONFIG_DIR` に依らず）、末尾の hook.transcript-tail の大きさだけ読む。"""
-    from ndf.domains.relay import observe
+    （一覧を呼ぶ側の `CLAUDE_CONFIG_DIR` に依らず）、末尾の hook.transcript-tail の大きさだけ読む。
+    同じ応答の活動の記録があれば、`/proc` の無い macOS でも conductor のシェルを数えて `background` に載せる（#5138 の受け入れ条件 4）。"""
+    from ndf.domains.relay import observe, procinfo, signals
+    from proc_fakes import fake_mac
 
     _spawned(ctx, "t1")
     transcript = tmp_path / "wrapper-cfg" / "projects" / "-w" / "s1.jsonl"
     state = {"state": "running", "session_id": "s1", "cwd": "/w", "pid": 42, "transcript": str(transcript)}
     registry.write_state(registry.wrapper_dir(ctx.state_dir, "t1"), state)
     transcript.parent.mkdir(parents=True)
-    ended = {"type": "assistant", "timestamp": "2026-11-23T00:00:00Z", "message": {"stop_reason": "end_turn", "content": []}}
+    ended = {
+        "type": "assistant",
+        "uuid": "r1",
+        "timestamp": "2026-11-23T00:00:00Z",
+        "message": {"stop_reason": "end_turn", "content": []},
+    }
     transcript.write_text(json.dumps(ended) + "\n", encoding="utf-8")
     sizes = []
     real = observe._turn
@@ -760,6 +768,17 @@ def test_4036_a_running_row_carries_the_conductor_activity(ctx, tmp_path, monkey
     # 活動の記録が無いのでバックグラウンドの作業の数は確かめられない
     assert row["background"] is None
     assert sizes == [int(limits.value("hook.transcript-tail", "count"))]
+    # 同じ応答の活動の記録（シェル 2 件）と、`/proc` の無い macOS のラッパー（42）→ claude（43）→ シェル 2 つ
+    shells = [{"id": "b1", "type": "shell"}, {"id": "b2", "type": "shell"}]
+    assert signals.write_activity(registry.wrapper_dir(ctx.state_dir, "t1"), shells, "s1", reply="r1")
+    monkeypatch.setattr(procinfo, "PROC", tmp_path / "no-proc")
+    mac = fake_mac(monkeypatch)
+    mac(42, ppid=1, name="python3", cmdline=["ndf", "relay"])
+    mac(43, ppid=42, name="2.1.332", exe="/Users/u/.local/share/claude/versions/2.1.332", cmdline=psutil.AccessDenied)
+    snapshot = "/Users/u/.claude/shell-snapshots/snapshot-bash-1-x.sh"
+    for pid in (50, 51):
+        mac(pid, ppid=43, name="bash", cmdline=["/bin/bash", "-c", f"source {snapshot} 2>/dev/null || true && eval 'sleep 45'"])
+    assert hub.listing(ctx, activity=True)[0]["background"] == 2
 
 
 def test_4036_a_stopped_row_carries_no_activity(ctx):

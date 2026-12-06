@@ -177,13 +177,8 @@ def test_a_conductor_idle_after_its_subagent_finished_is_a_stall(tmp_path, mac):
 
 
 def test_a_conductor_idle_after_its_shell_finished_is_a_stall(tmp_path, mac):
-    """バックグラウンドのシェルの終わりを最初に確かめた時刻から閾値を過ぎた（受け入れ条件 1 のシェルの取りこぼし）。"""
-    got = _judged(tmp_path, mac, SHELL_TASK, seen_at="2026-11-23T00:02:00+00:00", now_after=120 + liveness.idle_after())
-    assert got.kind == liveness.IDLE_CONDUCTOR
-
-
-def test_5138_a_lane_whose_listed_shells_all_ended_without_proc_is_a_stall(tmp_path, mac):
-    """#5138 の受け入れ条件 5: `/proc` の無い macOS で一覧のシェル 2 つがすべて終わり、応答を終えて 10 分を過ぎたレーンは止まり。"""
+    """バックグラウンドのシェルの終わりを最初に確かめた時刻から閾値を過ぎた（受け入れ条件 1 のシェルの取りこぼし）。
+    `/proc` の無い macOS で一覧のシェル 2 つがすべて終わり、応答を終えて 10 分を過ぎたレーンも止まり（#5138 の受け入れ条件 5）。"""
     got = _judged(tmp_path, mac, SHELL_TASK * 2, seen_at="2026-11-23T00:02:00+00:00", now_after=120 + liveness.idle_after())
     assert liveness.idle_after() == 600
     assert got.kind == liveness.IDLE_CONDUCTOR

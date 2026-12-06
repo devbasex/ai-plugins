@@ -98,11 +98,14 @@ def live_shells(wrapper_pid: int, children: Optional[Mapping[int, list[int]]]) -
 
 
 def _is_conductor(pid: int) -> bool:
-    """名前か実行ファイルで claude か（`procinfo.is_claude`）、起動引数の先頭の basename が `claude` なら真（#5138 の決定 1 の OR）。"""
-    if procinfo.is_claude(pid):
-        return True
+    """起動引数の先頭の basename が `claude` か、名前か実行ファイルで claude（`procinfo.is_claude`）なら真（#5138 の決定 1 の OR）。
+
+    起動引数で決まれば名前と実行ファイルは読まない（Linux の読み取りを `cmdline` 1 回に保つ）。
+    """
     args = procinfo.args(pid)
-    return args is not None and _name(args) == "claude"
+    if args is not None and _name(args) == "claude":
+        return True
+    return procinfo.is_claude(pid)
 
 
 def _children_of(children: Mapping[int, list[int]], pid: int) -> list[int]:
