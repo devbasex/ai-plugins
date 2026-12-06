@@ -32,7 +32,7 @@ import httpx
 from ndf.adapters import claude_usage
 from ndf.contracts import facts, limits
 from ndf.core import places
-from ndf.domains.relay import account_decide, account_dir, account_registry, signals
+from ndf.domains.relay import account_decide, account_dir, account_files, account_registry, signals
 
 NAME_RE = signals.NAME_RE
 WINDOWS = account_registry.WINDOWS
@@ -478,18 +478,23 @@ def _local_of(f: _Fetch) -> Union[account_dir.Local, str]:
     return account_dir.check_local(f.store, account, account_dir.shared_config_file(os.environ))
 
 
+def _target(f: _Fetch) -> account_files.Target:
+    """資格情報の保存先の対象。`_local_of` と同じく、このプロセス（ラッパー）の環境から項目の名前を求める。"""
+    return account_files.Target(f.store, f.name, os.environ)
+
+
 def _ready(f: _Fetch) -> Union[account_dir.Local, str]:
     """実体を確かめて保留の更新を当てる。`Local` か `not_account_local`・`kept`（保留を当てられない）。登録の排他の中で呼ぶ。"""
     local = _local_of(f)
     if isinstance(local, str):
         return local
-    applied = account_dir.apply_pending(f.generation, local)
+    applied = account_dir.apply_pending(f.generation, local, _target(f))
     if applied == "kept":
         return "kept"
     return _local_of(f) if applied == "written" else local
 
 
-def _oauth_in(auth: Union[tuple[dict[str, Any], os.stat_result], str]) -> Union[dict[str, Any], str]:
+def _oauth_in(auth: Union[tuple[dict[str, Any], account_files.Seen], str]) -> Union[dict[str, Any], str]:
     """`read_auth` の返りの `claudeAiOauth` の写し。外れれば `not_account_local`、アクセストークンが無ければ `token`。"""
     if isinstance(auth, str):
         return NOT_LOCAL if auth == NOT_LOCAL else "token"
@@ -572,7 +577,7 @@ def _credentials(f: _Fetch) -> Union[dict[str, Any], str, None]:
             local = _ready(f)
             if isinstance(local, str):
                 return "token" if local == "kept" else local
-            return _oauth_in(account_dir.read_auth(local))
+            return _oauth_in(account_dir.read_auth(local, _target(f)))
     except account_registry.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければ呼ばず、次の見回りで判定し直す
         return None
 
@@ -699,7 +704,7 @@ def _refresh_check(f: _Fetch, seen: str, held: ExitStack) -> Union[_Begun, tuple
     held.callback(f.gate.end_refresh)
     if not held.enter_context(_refresh_lock(local.account)):
         return "skipped", None  # 残った排他を待たず、横取りしない
-    o = _oauth_in(account_dir.read_auth(local))
+    o = _oauth_in(account_dir.read_auth(local, _target(f)))
     if isinstance(o, str):
         return (NOT_LOCAL if o == NOT_LOCAL else "error"), None
     at = f.clock()
@@ -743,7 +748,7 @@ def _refresh_apply(f: _Fetch, base: tuple[Any, Any], got: str, new: Optional[dic
     local = _local_of(f)
     if isinstance(local, str):
         return local, None
-    auth = account_dir.read_auth(local)
+    auth = account_dir.read_auth(local, _target(f))
     if isinstance(auth, str):
         return (NOT_LOCAL, None) if auth == NOT_LOCAL else ("changed", None)
     body, st = auth
@@ -756,7 +761,7 @@ def _refresh_apply(f: _Fetch, base: tuple[Any, Any], got: str, new: Optional[dic
         return _revoked(f)
     if got != "ok" or new is None:
         return "error", None
-    if account_dir.replace_auth(local, st, new, body):
+    if account_dir.replace_auth(local, _target(f), st, new, body):
         return "ok", new
     return _reread(f, base, new)  # 書けなかったか、比べた後に誰かが書いた
 
@@ -775,7 +780,7 @@ def _reread(f: _Fetch, base: tuple[Any, Any], new: dict[str, Any]) -> tuple[str,
     local = _local_of(f)
     if isinstance(local, str):
         return local, None
-    auth = account_dir.read_auth(local)
+    auth = account_dir.read_auth(local, _target(f))
     if isinstance(auth, str):
         return (NOT_LOCAL, None) if auth == NOT_LOCAL else ("changed", None)
     o = auth[0].get("claudeAiOauth")

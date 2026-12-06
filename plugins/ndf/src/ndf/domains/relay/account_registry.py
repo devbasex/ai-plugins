@@ -173,6 +173,21 @@ def account_dir(store: Path, name: str) -> Path:
     return store / name
 
 
+def pending_dir(store: Path, name: str) -> Path:
+    """登録の途中の状態を置くディレクトリ（`<保存先>/.pending-<名前>`）。"""
+    return store / f".pending-{name}"
+
+
+def child_config_dir(store: Path, name: str, pending: bool = False) -> Path:
+    """子の claude へ渡す設定ディレクトリ。本登録は `abspath(store)/<名前>`、登録の途中は `abspath(store)/.pending-<名前>/config`。
+
+    Keychain の項目の名前はこの文字列から組むので、子へ渡す側と NDF が項目を引く側はどれもここで求める（I17）。symlink を解かない。
+    途中のディレクトリの下の名前 `config` は最上位の定数に持たない（const-fact が別の表の id と数える）。"""
+    if pending:
+        return Path(os.path.abspath(pending_dir(store, name))) / "config"
+    return Path(os.path.abspath(account_dir(store, name)))
+
+
 def valid_name(name: str) -> bool:
     return bool(name) and bool(NAME_RE.fullmatch(name)) and name != METERED
 

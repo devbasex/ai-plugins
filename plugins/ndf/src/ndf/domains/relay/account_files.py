@@ -1,4 +1,8 @@
-"""登録済みアカウントの認証ファイルと保留の更新の読み書き（`account_dir` の部品。#3604 #3864）。
+"""登録済みアカウントの資格情報と保留の更新の読み書き（`account_dir` の部品。#3604 #3864 #5138）。
+
+資格情報の保存先は OS で選ぶ（`keeps_in_keychain`）。Linux は設定ディレクトリの認証ファイル、macOS は claude と同じ
+Keychain の項目だけを読み書きし、認証ファイルは読まない（#5138 の決定 4・5）。項目に触れる前に、対象がアカウント専用の
+ディレクトリで共有の設定と別であることを `check_target` で確かめる（I1）。保留の更新は OS によらずファイルに置く。
 
 - `pin_dir` で設定ディレクトリを記述子に固定し、以後はその記述子からの相対で開く・置き換える・消す（名前を辿らない）
 - 開いたファイルは `fstat` で通常のファイル・リンク数 1・`check_local` が確かめた `(st_dev, st_ino)` と確かめてから読む
@@ -14,13 +18,21 @@ import json
 import os
 import secrets
 import stat
+import sys
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Any, Iterator, Optional, Protocol, Union
+from typing import Any, Iterator, Mapping, NamedTuple, Optional, Protocol, Union
 
+from ndf.adapters import keychain
+from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
 
 NOT_LOCAL = "not_account_local"
+KEYCHAIN_UNAVAILABLE = "keychain_unavailable"
+QUIET_LIMIT = "relay.keychain"  # 利用者の操作なしに打つ経路（起動の前の確かめ・使用率の取得）の待ちの上限
+PROMPT_LIMIT = "relay.keychain-prompt"  # 利用者がその場で操作する経路（登録・削除）の待ちの上限
+# `read_auth` の返りの 2 つ目。Linux は読んだ認証ファイルの fstat、macOS は組の `pair_hash`。呼び手は中身を見ない
+Seen = Union[os.stat_result, str]
 REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（ディレクトリ）
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）
 _AUTH_TMP = reg.CRED_FILE + ".ndf-{what}.{tok}.tmp"
@@ -31,6 +43,128 @@ class Fixed(Protocol):
 
     account: Path
     ids: dict[str, Optional[tuple[int, int]]]
+
+
+class Target(NamedTuple):
+    """資格情報の保存先の対象。項目の名前を求める元の文字列（`config_dir`）と、確かめに使う値をまとめる。"""
+
+    store: Path
+    name: str
+    environ: Mapping[str, str]
+    pending: bool = False
+
+    @property
+    def config_dir(self) -> str:
+        return str(reg.child_config_dir(self.store, self.name, self.pending))
+
+
+def keeps_in_keychain() -> bool:
+    """資格情報を Keychain に置く OS か（macOS）。呼び手は OS を直に見ない。"""
+    return sys.platform == "darwin"
+
+
+def _guard(target: Target) -> Optional[str]:
+    """対象が保存先の直下の専用ディレクトリか（登録済みは `<保存先>/<名前>`、登録の途中は `<保存先>/.pending-<名前>/config`）。
+
+    どのパスの要素も symlink でなく、実パスが保存先の実パスの下にあれば None、外れれば `not_account_local`。"""
+    store = os.path.realpath(target.store)
+    config = Path(target.config_dir)
+    if target.pending:
+        links, parent = (config.parent, config), Path(os.path.realpath(config)).parent.parent
+    else:
+        links, parent = (config,), Path(os.path.realpath(config)).parent
+    if any(p.is_symlink() for p in links) or str(parent) != store:
+        return NOT_LOCAL
+    return None
+
+
+def _shared_services(store: Path, environ: Mapping[str, str]) -> set[str]:
+    """共有の側の子（アカウントを指定しない子・従量の接続の子・API キーの子）が使う項目のサービス名の集合。
+
+    登録済みアカウントの子の中では `CLAUDE_CONFIG_DIR` がアカウント自身を指すので、共有の側の値を `NDF_SHARED_*` から復元する。"""
+    dirs: list[str] = [str(reg.shared_config_dir(environ))]
+    if "NDF_SHARED_CONFIG_DIR" not in environ and "CLAUDE_CONFIG_DIR" in environ:
+        dirs.append(environ["CLAUDE_CONFIG_DIR"])  # claude は文字列のままハッシュにする（末尾の `/` を畳まない）
+    for key in ("NDF_SHARED_SECURESTORAGE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"):
+        if key in environ:
+            dirs.append(environ[key])  # 子の中では共有の側の値を `NDF_SHARED_*` が持つ
+            break
+    decl, _ = reg.load_metered(store)
+    if decl is not None and "CLAUDE_SECURESTORAGE_CONFIG_DIR" in decl.env:
+        dirs.append(decl.env["CLAUDE_SECURESTORAGE_CONFIG_DIR"])
+    return {keychain.service_name(None), *(keychain.service_name(d) for d in dirs)}
+
+
+def check_target(target: Target) -> Optional[str]:
+    """対象がアカウント専用のディレクトリで、共有の設定と別か（I1）。外れれば `not_account_local`、通れば None。
+
+    共有の設定ディレクトリとは実パスで、共有の側の項目とはサービス名で比べ、どちらかが一致すれば拒む。項目に触れない。"""
+    refused = _guard(target)
+    if refused:
+        return refused
+    if os.path.realpath(target.config_dir) == os.path.realpath(reg.shared_config_dir(target.environ)):
+        return NOT_LOCAL
+    if keychain.service_name(target.config_dir) in _shared_services(target.store, target.environ):
+        return NOT_LOCAL
+    return None
+
+
+def item_read(target: Target) -> Union[keychain.Result, str]:
+    """登録用。対象の項目を読む。拒めば `security` を打たずに `not_account_local`。"""
+    return check_target(target) or keychain.read(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
+
+
+def item_write(target: Target, body: dict[str, Any]) -> Union[keychain.Result, str]:
+    """登録用。対象の項目へ `body` を書く。拒めば `security` を打たずに `not_account_local`。"""
+    return check_target(target) or keychain.write(target.config_dir, target.environ, _dumps(body), limits.seconds(PROMPT_LIMIT))
+
+
+def item_delete(target: Target) -> Union[keychain.Result, str]:
+    """登録用。対象の項目（アカウント名とサービス名の組）を消す。項目が無いのは `ok`。拒めば `not_account_local`。"""
+    return check_target(target) or keychain.delete(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
+
+
+def item_absent(target: Target) -> Union[keychain.Result, str]:
+    """新しく項目を作る前の確かめ（決定 9。I19）。同じサービス名の項目が無ければ `ok`、あれば `refused`、見られなければその結果。
+
+    呼び手が登録の排他を持つ。値は読まない。"""
+    refused = check_target(target)
+    if refused:
+        return refused
+    got = keychain.exists(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
+    if got.kind == "not_found":
+        return keychain.Result("ok", code=got.code, seconds=got.seconds)
+    return "refused" if got.kind == "ok" else got
+
+
+def _dumps(body: dict[str, Any]) -> str:
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+
+
+def _read_item(target: Target) -> Union[tuple[dict[str, Any], str], str]:
+    """macOS の `read_auth`。本登録の項目だけを読み、(中身, 組の `pair_hash`) か理由の符号を返す。"""
+    refused = check_target(target)
+    if refused:
+        return refused
+    got = keychain.read(target.config_dir, target.environ, limits.seconds(QUIET_LIMIT))
+    if got.kind == "not_found":
+        return "no_credentials"
+    if got.kind != "ok":
+        return KEYCHAIN_UNAVAILABLE
+    try:
+        body = json.loads(got.value)
+    except ValueError:  # noqa: NDF401 ファイル: 壊れた項目は資格情報が無いとして呼び手が理由にする
+        return "no_credentials"
+    return (body, _pair_of(body)) if isinstance(body, dict) else "no_credentials"
+
+
+def _replace_item(target: Target, seen: Seen, oauth: dict[str, Any]) -> bool:
+    """macOS の `replace_auth`。書く直前に読み直し、組が `seen` のままのときだけ `claudeAiOauth` を替えて書く。"""
+    now = _read_item(target)
+    if isinstance(now, str) or now[1] != seen:
+        return False
+    got = keychain.write(target.config_dir, target.environ, _dumps({**now[0], "claudeAiOauth": oauth}), limits.seconds(QUIET_LIMIT))
+    return got.kind == "ok"
 
 
 def pin_dir(local: Fixed) -> Union[int, str]:
@@ -67,8 +201,12 @@ def _load(fd: int) -> Any:
             return None
 
 
-def read_auth(local: Fixed) -> Union[tuple[dict[str, Any], os.stat_result], str]:
-    """認証ファイルを読む唯一の手順。(中身, 読んだ記述子の fstat) か理由の符号（`not_account_local`・`no_credentials`）。"""
+def read_auth(local: Fixed, target: Target) -> Union[tuple[dict[str, Any], Seen], str]:
+    """資格情報を読む唯一の手順。(中身, `Seen`) か理由の符号（`not_account_local`・`no_credentials`・`keychain_unavailable`）。
+
+    Linux は `local` の認証ファイルを、macOS は `target` の項目を読む。"""
+    if keeps_in_keychain():
+        return _read_item(target)
     d = pin_dir(local)
     if isinstance(d, str):
         return d
@@ -119,10 +257,15 @@ def _sig(st: os.stat_result) -> tuple[int, int, int, int]:
     return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
 
 
-def replace_auth(local: Fixed, seen: os.stat_result, oauth: dict[str, Any], body: dict[str, Any]) -> bool:
-    """`body` の `claudeAiOauth` だけを `oauth` に替えて置き換える。認証ファイルが `seen` のままのときだけ書いて真。
+def replace_auth(local: Fixed, target: Target, seen: Seen, oauth: dict[str, Any], body: dict[str, Any]) -> bool:
+    """`body` の `claudeAiOauth` だけを `oauth` に替えて置き換える。資格情報が `seen` のままのときだけ書いて真。
 
-    呼ぶ側が登録の排他を持つ。比べて違えば（読んだ後に誰かが書いた）書かずに偽。書けないときも偽。"""
+    呼ぶ側が登録の排他を持つ。比べて違えば（読んだ後に誰かが書いた）書かずに偽。書けないときも偽。
+    macOS は書く直前に項目を読み直し、読み直した中身の `claudeAiOauth` だけを替える（`body` は使わない）。"""
+    if keeps_in_keychain():
+        return _replace_item(target, seen, oauth)
+    if not isinstance(seen, os.stat_result):
+        return False
     d = pin_dir(local)
     if isinstance(d, str):
         return False
@@ -178,7 +321,7 @@ def refresh_lock(config_dir: Path) -> Iterator[bool]:
             os.rmdir(lock)
 
 
-def apply_pending(generation: str, local: Fixed) -> str:
+def apply_pending(generation: str, local: Fixed, target: Target) -> str:
     """保留の更新を当てる。`written`（書いた）・`none`（無い・捨てた）・`kept`（残した）のどれか。呼ぶ側が登録の排他を持つ。"""
     if local.ids.get(reg.PENDING_FILE) is None:
         return "none"
@@ -189,24 +332,24 @@ def apply_pending(generation: str, local: Fixed) -> str:
         if isinstance(d, str):
             return "kept"
         try:
-            return _apply(d, generation, local)
+            return _apply(d, generation, local, target)
         finally:
             os.close(d)
 
 
-def _apply(d: int, generation: str, local: Fixed) -> str:
+def _apply(d: int, generation: str, local: Fixed, target: Target) -> str:
     opened = _open_fixed(d, reg.PENDING_FILE, local.ids.get(reg.PENDING_FILE))
     if opened is None:
         return "kept"
     pending, pst = _load(opened[0]), opened[1]
     pending = pending if isinstance(pending, dict) else {}
-    auth = read_auth(local)
+    auth = read_auth(local, target)
     if isinstance(auth, str):
         return "kept"
     body, st = auth
     oauth = pending.get("claudeAiOauth")
     if pending.get("generation") == generation and pending.get("base") == _pair_of(body) and isinstance(oauth, dict):
-        if not replace_auth(local, st, oauth, body):
+        if not replace_auth(local, target, st, oauth, body):
             return "kept"
         out = "written"
     else:

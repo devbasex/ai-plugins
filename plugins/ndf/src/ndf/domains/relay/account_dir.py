@@ -8,8 +8,7 @@
 - 用意（`prepare`）は排他の中で保留の更新の当て直し → 確かめ → symlink → `.claude.json` の同期 → 使用の届けの順に行い、
   書き戻し（`settle`）は排他の中で確かめ直してから同期し、使用の届けを消す。届けのある間、登録・削除は止まる（I10）
 
-同期の本体は `account_sync`、認証ファイルと保留の更新の読み書きは `account_files` にある（行数の上限のため分けた）。
-ここから同じ名前で引ける。
+同期の本体は `account_sync`、資格情報と保留の更新の読み書きは `account_files` にあり（行数の上限のため分けた）、同じ名前で引ける。
 
 10 系の `scripts/lib/claude_account_dir.py` の symlink の作りを移し、確かめと認証の上書きを足した。
 """
@@ -735,11 +734,12 @@ class _Where(NamedTuple):
     account: Path
     shared: Path
     shared_file: Path
+    target: account_files.Target
 
 
 def _where(store: Path, name: str, environ: Mapping[str, str]) -> _Where:
-    account = Path(os.path.abspath(reg.account_dir(store, name)))
-    return _Where(store, name, account, reg.shared_config_dir(environ), shared_config_file(environ))
+    target = account_files.Target(store, name, environ)
+    return _Where(store, name, Path(target.config_dir), reg.shared_config_dir(environ), shared_config_file(environ), target)
 
 
 def _registered(store: Path, name: str) -> Optional[reg.Account]:
@@ -910,7 +910,7 @@ def _checked(w: _Where, registered: reg.Account, launch: Launch) -> Union[Checke
     if os.path.lexists(w.account / reg.PENDING_FILE):
         local = check_local(w.store, w.account, w.shared_file)
         if not isinstance(local, str):
-            apply_pending(registered.generation, local)
+            apply_pending(registered.generation, local, w.target)
     got = check_account(w.store, w.account, registered, w.shared, w.shared_file, launch)
     if isinstance(got, str) and got in RELOGIN_REASONS:
         with suppress(reg.AccountError, OSError):  # noqa: NDF402 ファイル: `needs_relogin` を書けなくても起動は同じ理由で飛ばす（次の起動で試す）
