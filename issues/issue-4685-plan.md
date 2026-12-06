@@ -16,13 +16,14 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/progress/store.py` | `MachineRow`・`machines_by_id`・`machines_by_name` を足す。`store.transaction` の終わりで計画の排他の記録（`conn.info`）を消す |
-| `plugins/ndf/src/ndf/progress/lane/types.py` | `sprint_name`・`digest_of` を `launch.py` から移す。`OwnSprint` と `LaneRow.recovered` を足す |
+| `plugins/ndf/src/ndf/progress/lane/types.py` | `sprint_name`・`digest_of` を `launch.py` から移す。`OwnSprint`・`MissedEnd`・`LaneRow.recovered`・`LaneRow.reattached` を足す |
 | `plugins/ndf/src/ndf/progress/lane/fold.py` | `_row_from` で復旧の印を行に覚える |
 | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 行のスプリントの判定（`own_sprints`・`names_own_sprint`）、`lock_plan` の 1 回化、`lock_sprint_plan`・`guard_new_sprint`、`start_row`・`sprint_row`・`end_found`・`end_row`・`record_answer_at`・`record_answer`・`record_resumed`・`_mark`・`_locked_row`、`RowChange`・`cancel_row`・`reattach_row` と補助の関数 |
 | `plugins/ndf/src/ndf/progress/lane/launch.py` | `sprint_name`・`_digest` を `types` から読む。`LoopSeen`・`loop_seen`・`WrapperSeen`・`RecoveryTarget`・`Recovery`・`recovery_commands`・`RECOVERY_REASON` を足す |
 | `plugins/ndf/src/ndf/core/places.py` | `resolve` に `migrate` を足し、`migration_pending` を足す |
 | `plugins/ndf/src/ndf/domains/loop/store.py` | `read_existing` を足す |
-| `plugins/ndf/src/ndf/progress/plan/wait.py` | `read_seen` に終わりの取りこぼしの照合を足す |
+| `plugins/ndf/src/ndf/progress/plan/wait.py` | `read_seen` に終わりの取りこぼしの照合と照合後の読み直しを足し、`wait` が照合の時機（`MISSED_END_INTERVAL`）を測り、`report` が照合の結果を `warnings` へ写す |
+| `plugins/ndf/src/ndf/progress/plan/wait_decide.py` | `Seen.missed` を足し、`done` が照合の結果で待ちを終える |
 | `plugins/ndf/src/ndf/progress/command.py` | `LaneHooks` を足し、`_cmd_new`・`_cmd_cancel`・`_append` でレーンの口を打つ |
 | `plugins/ndf/src/ndf/progress/run.py` | `Env.ending` を足し、`append`・`_complete` が終端の前に口を打つ |
 | `plugins/ndf/src/ndf/progress/gate/answering.py` | `lane_hooks` を足し、`lane_env` に `ending` を足す |
@@ -30,7 +31,7 @@
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | `answered_row`・`answer_request` |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | `_row_end`・`_row_resumed`・`_no_row`、`_row_change`・`_row_cancel`・`_row_reattach`・`_arg_by`、`_record_request_answer`、`_dispatch`・`_cmd_status`・`_recovery_where`・`_recovery_view` |
 | `plugins/ndf/src/ndf/progress/plan/status_view.py` | `RecoveryRead`・`recovery_reads`・`recovery_items` |
-| `plugins/ndf/src/ndf/progress/plan/touches.py` | `_recovered_finals`・`_observed_rows`・`_sprint` |
+| `plugins/ndf/src/ndf/progress/plan/touches.py` | `_recovered_finals`・`_missed_loop_ends`・`_observed_rows`・`_sprint`・`_one_round` |
 | `plugins/ndf/contracts/workflow/progress.json` | 事象 `row_reattached` |
 | `plugins/ndf/docs/contracts/commands.md`・`plugins/ndf/contracts/schemas/io/lanes.args.schema.json` | 生成物（`ndf check --write-spec`）。公開の引数を変える Task 6・Task 7・Task 9 のそれぞれで作り直す |
 | `plugins/ndf/contracts/schemas/io/lanes.result.schema.json` | 手書きの結果スキーマ。`metrics.replayed`（Task 6）と `items` の `--recovery` の項目（Task 9）を足す |
@@ -53,7 +54,7 @@
 ### Task 1: 再現のテストを置き、`row start` がその行のスプリントを指し終わっていない ID だけを受ける
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/support/plan_rows.py`、下の「既存のテストの準備」の各ファイル
-- **変更内容:** 詳細設計書の「行のスプリントの判定」「計画の排他（`lock_plan`）」「`start_row`」。`machines_by_id`・`machines_by_name`・`OwnSprint`・`own_sprints`・`_own_refusal` を足し、`sprint_name`・`digest_of` を `types` へ移す。`lock_plan` を同じトランザクションで 1 回だけ SQL を送る形にし、`store.transaction` の終わりで記録を消す
+- **変更内容:** 詳細設計書の「行のスプリントの判定」「計画の排他（`lock_plan`）」「`start_row`」。`machines_by_id`・`machines_by_name`・`OwnSprint`・`own_sprints`・`_own_refusal` を足し、`sprint_name`・`digest_of` を `types` へ移す。`lock_plan` を同じトランザクションで 1 回だけ SQL を送る形にし、`store.transaction` の終わりで記録を消す。セーブポイントの中で初めて取った計画は記録に残さない
 - **既存のテストの準備:** 既存のテストの多くは、`sa`・`sb`・`a-1` のような正規でない名前でスプリントを作り、正常系の準備として `start_row` を呼ぶ。この Task の確かめで、これらは準備の段階で `stopped` になる。このため、行のスプリントを正規の名前（`sprint_name(計画, レーン, 行のキー)`）とレーンの親で作って `start_row` まで進める準備の関数を `tests/support/plan_rows.py` に置き、次のファイルの正常系の準備をそれにそろえる。`tests/progress/gate/conftest.py`、`test_lane_begin_locked.py`、`test_lane_liveness.py`、`test_lane_machine.py`、`test_lane.py`、`test_plan_answer.py`、`test_plan_assign.py`、`test_plan_deliver.py`、`test_plan_idle.py`、`test_plan_lane_add.py`、`test_plan_progress_events.py`、`test_plan.py`、`test_plan_release_settle.py`、`test_plan_run_deliver.py`、`test_plan_run.py`、`test_plan_run_relaunch.py`、`test_plan_run_release.py`、`test_plan_run_seat.py`、`test_plan_run_stall.py`、`test_plan_start_recovery.py`、`test_plan_touches.py`、`test_plan_wait.py`、`test_requests.py`、`test_run_hold.py`（いずれも `plugins/ndf/tests/progress/` の下。一覧は `grep -rln "start_row(" plugins/ndf/tests` で得た）。誤った ID の旧い記録を模すテストは、`start_row` を通さずに `row_started` の事象を直接書いて作る（新しい確かめで断られる経路を準備に使わない）
 - **満たす受け入れ条件:** 1、2、5
 - **進め方:** 設計書の「テスト設計」の 1・I1（終わったスプリント）・2 のテストを先に置き、今のコードで落ちることを見る → `start_row` に確かめを足して通す → 整理。`lock_plan` は PostgreSQL の方言を模した接続で SQL の回数を数えるテストから始める
@@ -102,28 +103,28 @@
 
 ### Task 8: 復旧で中止した行の最後の観測を早く書き、終わりを取りこぼした行を見守りの周と `ndf lanes wait`・`ndf lanes status` で閉じる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/src/ndf/progress/plan/wait.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/tests/progress/test_plan_touches_retry.py`、`plugins/ndf/tests/progress/test_plan_wait.py`
-- **変更内容:** 詳細設計書の「触る場所の観測と、終わりの取りこぼしの照合」。`_recovered_finals`・`lane.close_missed_end`・`LaneRow.reattached` を足し、`_observed_rows`・`_sprint`・`wait.read_seen`・`_cmd_status` を変える
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/src/ndf/progress/plan/wait.py`、`plugins/ndf/src/ndf/progress/plan/wait_decide.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/tests/progress/test_plan_touches_retry.py`、`plugins/ndf/tests/progress/test_plan_wait.py`
+- **変更内容:** 詳細設計書の「触る場所の観測と、終わりの取りこぼしの照合」。`_recovered_finals`・`_missed_loop_ends`・`lane.close_missed_end`・`MissedEnd`・`LaneRow.reattached` を足す。`close_missed_end` は計画の排他をセーブポイントの外で取り、開発ループの行は `_loop_guard` を通ったときだけ閉じ、結果を `MissedEnd` で返す。`_observed_rows`・`_sprint`・`_one_round` を変え、開発ループの行の照合は 1 周に 1 回にする。`wait.read_seen` と `_cmd_status` は、知らせと行の一覧を組む前に照合し、閉じた行があれば読み直す。`ndf lanes wait` は `Seen.missed` と `wait_decide.done` で待ちを終え、照合を 60 秒ごとに限る
 - **満たす受け入れ条件:** 8
-- **進め方:** 設計書の「テスト設計」の決定 8・決定 7（見守りの照合）・決定 7（`ndf lanes wait`・`ndf lanes status` の照合）の行を先に置いて落とす → 実装
+- **進め方:** 設計書の「テスト設計」の決定 8・決定 7（見守りの照合）・決定 7（`ndf lanes wait`・`ndf lanes status` の照合）の行を先に置いて落とす。`ndf lanes wait` は `wait.wait` の入口から `clock` と `sleep` を差し替えて打ち、閉じた通知と警告が同じ応答で返ることを確かめる → 実装
 
 ### Task 9: `ndf lanes status --recovery` で行のスプリントの候補と残りのコマンドを読み取り専用で返す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/core/places.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/progress/test_plan.py`
-- **変更内容:** 詳細設計書の「`ndf lanes status --recovery`」「`launch.recovery_commands`」。`_dispatch` の入口で分け、`_recovery_where`・`places.migration_pending`・`_recovery_view` を足す。`status --recovery` の生成物を作り直し、結果のスキーマの `items` に `--recovery` の項目を足す
+- **変更内容:** 詳細設計書の「`ndf lanes status --recovery`」「`launch.recovery_commands`」。`_dispatch` の入口で分け、`_recovery_where`・`places.migration_pending`・`_recovery_view` を足す。DB の URL は通常の経路と同じ `store.default_url` で求め、ローカルの保存先の有無は SQLite に限って確かめる。ラッパーが対象の行を動かしているかは、`ndf relay ls` の登録の `seat` で見分ける。`dependents` は既存の待ちの判定で求める。`status --recovery` の生成物を作り直し、結果のスキーマの `items` に `--recovery` の項目を足す
 - **満たす受け入れ条件:** 8
 - **進め方:** 設計書の「テスト設計」の状態の読み取りの行（値・読み取り専用・残りのコマンド・依存）と結果のスキーマの `status --recovery` の分を先に置いて落とす → 実装 → `ndf check --write-spec` で生成物を作り直す。`recovery_commands` は状態の組み合わせを並べたテストで縛る
 
 ### Task 10: オーガナイザーの手順を書く
 
 - **対象ファイル:** `plugins/ndf/skills/development-workflow/references/parallel.md`
-- **変更内容:** `parallel.md` に次を書く。設計書の「誤った ID で残った行の直し方」の手順、`recovery_commands` の並びの表と `relay stop` を打つ直前の確かめ、候補が無い行を続けるときの `row add` とその前に確かめる依存（`dependents`）、誤って閉じたときの扱い。生成物は Task 6・Task 7・Task 9 で作り直し済みである
+- **変更内容:** `parallel.md` に次を書く。設計書の「誤った ID で残った行の直し方」の手順、`recovery_commands` の並びの表と、`relay stop`・`loop stop` を打つ直前の確かめ、候補が無い行を続けるときの `row add` とその前に確かめる依存（`dependents`。元の行の終わりで待ちが解ける作業）、誤って閉じたときの扱い。`dependents` が空でないときは順序を保てないので、閉じる前に先に進む作業を利用者に示し、入れ替わりを受け入れたときだけ閉じて足し直す（受け入れなければ閉じない）。手順が読むキー（`row_state`・`wrapper`・`loop.status`・`loop.row`・`recorded_id`）は結果スキーマと同じ名前と型で書く。生成物は Task 6・Task 7・Task 9 で作り直し済みである
 - **満たす受け入れ条件:** 10
 - **進め方:** テスト駆動にしない（手順書で、振る舞いを持たない）。`ndf check` が通ることで確かめる
 
 ## レビューの単位
 
-分け方の理由: 1 つの課題だが、見込みの差分は合わせて約 3,700 行で上限の 1,000 行を超えるので、タスクの依存の向きで 7 つに分ける。どの単位も、それより前の単位がマージされていれば単独でテストが通り、終えた後も動く。
+分け方の理由: 1 つの課題だが、見込みの差分は合わせて約 3,800 行で上限の 1,000 行を超えるので、タスクの依存の向きで 7 つに分ける。どの単位も、それより前の単位がマージされていれば単独でテストが通り、終えた後も動く。
 
 - 「行の開始」は根本原因の入口の直しと、後のすべての単位が使う共有の部品（行のスプリントの判定・計画の排他）を持つ
 - 「行の検索と回答」は、同じ判定で通常の書き込みから誤った行を外す 2 つのタスクである。どちらも `sprint_row` の新しい約束を読むので束ねる
@@ -140,7 +141,7 @@
 | スプリントの終端と排他 | Task 4 | 4685:6 | 350 | 3 | 行の開始（guard_new_sprint が machines_by_name と sprint_name を使い、lock_sprint_plan が lock_plan の 1 回化を前提にする）、行の検索と回答（lane/__init__.py と test_lane.py を両方が書き換える。中止の口が呼ぶ end_row は検索を絞った後の約束で動く） | 3 |  |
 | 中止の印と行の中止 | Task 5・6 | 4685:7・4685:9 | 650 | 4 | スプリントの終端と排他（row cancel の「行のスプリントが無い」の判定は、スプリントの作成が計画の排他に入った後でないと判定の後に候補が現れうる。lane/__init__.py と test_lane.py を両方が書き換える）、行の検索と回答（cancel_row が end_found で行を終え、plan/cli.py と test_plan.py を両方が書き換える） | 4 |  |
 | 行の付け直し | Task 7 | 4685:8・4685:9 | 460 | 5 | 中止の印と行の中止（reattach_row が事象 row_reattached と RowChange の caller・by・_recovery_guard・_last_recovery を使い、lane/__init__.py・plan/cli.py・test_lane.py を両方が書き換える） | 5 |  |
-| 触る場所の観測 | Task 8 | 4685:8 | 320 | 6 | 行の付け直し（照合が LaneRow.reattached を row_reattached の畳み込みで読み、lane/__init__.py・plan/cli.py・lane/types.py・lane/fold.py を両方が書き換える） | 6 |  |
+| 触る場所の観測 | Task 8 | 4685:8 | 400 | 6 | 行の付け直し（照合が LaneRow.reattached を row_reattached の畳み込みで読み、lane/__init__.py・plan/cli.py・lane/types.py・lane/fold.py を両方が書き換える） | 6 |  |
 | 復旧の確かめ | Task 9・10 | 4685:8・4685:10 | 750 | 7 | 触る場所の観測（plan/cli.py の _cmd_status と _dispatch、lane/__init__.py を両方が書き換える。recovery_commands が組み立てる row reattach は、その前の行の付け直しで入る） | 7 |  |
 
 ## 並列と直列
