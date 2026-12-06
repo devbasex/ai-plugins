@@ -19,7 +19,6 @@ import errno
 import glob
 import json
 import os
-import secrets
 import stat
 import sys
 import time
@@ -41,6 +40,11 @@ from ndf.domains.relay.account_files import read_auth as read_auth
 from ndf.domains.relay.account_files import refresh_lock as refresh_lock
 from ndf.domains.relay.account_files import replace_auth as replace_auth
 from ndf.domains.relay.account_files import write_pending as write_pending
+from ndf.domains.relay.account_lease import acquire as acquire
+from ndf.domains.relay.account_lease import attach as attach
+from ndf.domains.relay.account_lease import drop_lease, new_lease
+from ndf.domains.relay.account_lease import in_use as in_use
+from ndf.domains.relay.account_lease import release as release
 from ndf.domains.relay.account_sync import LOCK_STALE as LOCK_STALE
 from ndf.domains.relay.account_sync import ONBOARDING_KEYS as ONBOARDING_KEYS
 from ndf.domains.relay.account_sync import SHARED_KEYS as SHARED_KEYS
@@ -690,7 +694,6 @@ def credential_stamps(account: Path) -> dict[str, Optional[tuple]]:
 
 def check_account(
     store: Path,
-    account: Path,
     registered: reg.Account,
     shared: Path,
     shared_file: Path,
@@ -700,7 +703,9 @@ def check_account(
     """起動の前の確かめ（読むだけ）。実体 → 認証ファイル → 設定ファイルの形式と本人 → 認証の上書きの順に見る。
 
     `shared_file` は親の環境から解いた共有側の設定ファイル、`launch` は子が受け取る環境・作業ディレクトリ・起動引数。通れば `Checked`、
-    使えなければ最初に外れた理由の符号を `Refused`（`str`）で返す。`Refused` は判定に当たった項目名と使った源の `stamps` を持つ。"""
+    使えなければ最初に外れた理由の符号を `Refused`（`str`）で返す。`Refused` は判定に当たった項目名と使った源の `stamps` を持つ。
+    アカウントの設定ディレクトリは `target`（保存先の対象）が指す。"""
+    account = Path(target.config_dir)
     own = {**credential_stamps(account), str(config_file(account, True)): stat_stamp(config_file(account, True))}
     local = check_local(store, account, shared_file)
     if isinstance(local, str):
@@ -791,98 +796,11 @@ def ready(store: Path, name: str, environ: Mapping[str, str], launch: Launch) ->
     registered = _registered(store, name)
     if registered is None:
         return Probe(name, "not_registered", stamps)
-    got = check_account(store, w.account, registered, w.shared, w.shared_file, launch, w.target)
+    got = check_account(store, registered, w.shared, w.shared_file, launch, w.target)
     if isinstance(got, str):  # 失敗の返りは `Refused`（判定に使った源の `stamps` を持つ）
         return Probe(name, str(got), {**stamps, **getattr(got, "stamps", {})})
     stamps.update(got.resolved.stamps)
     return Probe(name, None if _projects_shared(w.shared, w.account) else "projects_not_shared", stamps)
-
-
-# ---------------------------------------------------------------- 使用の届け（I10）
-
-
-def _who(pid: int) -> dict[str, Any]:
-    return {"pid": pid, "start": reg.proc_start(pid)}
-
-
-def _lease_path(store: Path, name: str, lease: str) -> Path:
-    return reg.lease_dir(store, name) / f"{lease}.json"
-
-
-def _new_lease(store: Path, name: str, generation: str) -> str:
-    """`starting` の届けを書いて ID を返す。呼ぶ側が登録の排他を持つ。"""
-    lease = secrets.token_hex(8)
-    d = reg.lease_dir(store, name)
-    d.mkdir(mode=0o700, parents=True, exist_ok=True)
-    reg.write(d / f"{lease}.json", {"generation": generation, "state": "starting", "owner": _who(os.getpid()), "child": None})
-    return lease
-
-
-def _drop_lease(store: Path, name: str, lease: Optional[str]) -> None:
-    if lease:
-        with suppress(OSError):  # noqa: NDF402 ファイル: 消せない届けはオーナーが死んだ後に残骸として消される
-            _lease_path(store, name, lease).unlink(missing_ok=True)
-
-
-def in_use(store: Path, name: str) -> bool:
-    """その名前に生きている使用の届けがあるか（残骸は消す）。呼ぶ側が登録の排他を持つ。"""
-    return bool(reg.live_leases(store, name))
-
-
-def attach(store: Path, name: str, lease: str, child_pid: int) -> Optional[str]:
-    """関所で止めた子の pid を届けに書き、`running` にする。書けなければ理由の符号（`child_unknown`・`lease_lost`・
-    `lock_timeout`・`write_failed`）。子の開始時刻を取れなければ `child_unknown`（起動の失敗として呼び手が子を止めて回収する）。"""
-    path = _lease_path(store, name, lease)
-    child = _who(child_pid)
-    if child["start"] is None:
-        return "child_unknown"
-    try:
-        with reg.locked(store, name):
-            try:
-                row = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):  # noqa: NDF401 ファイル: 無い・読めない届けは消されたものとする
-                return "lease_lost"
-            if not isinstance(row, dict):
-                return "lease_lost"
-            reg.write(path, {**row, "state": "running", "child": child})
-    except reg.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければ呼び手が子を止めて回収する
-        return "lock_timeout"
-    except OSError:  # noqa: NDF401 ファイル: 書けない届けは呼び手が子を止めて回収する
-        return "write_failed"
-    return None
-
-
-def release(store: Path, name: str, lease: str) -> None:
-    """同期をせずに届けを消す（子の起動の失敗・`attach` の失敗・`acquire` で取った届けの子が終わった後）。
-
-    登録の排他を待ちきれなくても届けは消す（自分の届けを消すだけで、使用中を空きへ変える向きにしか動かない）。"""
-    try:
-        with reg.locked(store, name):
-            _drop_lease(store, name, lease)
-    except reg.AccountLockTimeout:  # 待ちきれなくても、子を回収した後の届けは残さない
-        _drop_lease(store, name, lease)
-
-
-def acquire(store: Path, name: str, config_dir: Path, generation: str) -> str:
-    """用意をせずに届けを取る（`ndf plan` の `claude -p`）。設定ディレクトリと世代が今の登録と同じときだけ書く。
-
-    名前が無い・パスが違う（`config_mismatch`）・世代が違う（`reregistered`）・排他の待ち切れ・書けないときは `AccountError`。"""
-    try:
-        with reg.locked(store, name):
-            registered = reg.load(store, name)
-            if registered is None:
-                raise reg.NotRegistered(f"not_registered: アカウント {name} は登録されていない")
-            if os.path.realpath(config_dir) != os.path.realpath(reg.account_dir(store, name)):
-                raise reg.AccountError(f"config_mismatch: CLAUDE_CONFIG_DIR がアカウント {name} の設定ディレクトリでない")
-            if registered.generation != generation:
-                raise reg.AccountError(f"reregistered: アカウント {name} は起動した後に登録し直された")
-            if registered.needs_relogin:  # 認証ファイルを置き換えた直後に止まった登録し直しは、旧世代のままでも別アカウントの認証を持つ
-                raise reg.AccountError(f"needs_relogin: アカウント {name} は登録し直しが要る")
-            return _new_lease(store, name, generation)
-    except reg.AccountLockTimeout as exc:
-        raise reg.AccountError(f"lock_timeout: アカウント {name} の排他を取れない") from exc
-    except OSError as exc:
-        raise reg.AccountError(f"write_failed: アカウント {name} の使用の届けを書けない") from exc
 
 
 # ---------------------------------------------------------------- 起動の関所
@@ -925,7 +843,7 @@ def _checked(w: _Where, registered: reg.Account, launch: Launch) -> Union[Checke
         local = check_local(w.store, w.account, w.shared_file)
         if not isinstance(local, str):
             apply_pending(registered.generation, local, w.target)
-    got = check_account(w.store, w.account, registered, w.shared, w.shared_file, launch, w.target)
+    got = check_account(w.store, registered, w.shared, w.shared_file, launch, w.target)
     if isinstance(got, str) and got in RELOGIN_REASONS:
         with suppress(reg.AccountError, OSError):  # noqa: NDF402 ファイル: `needs_relogin` を書けなくても起動は同じ理由で飛ばす（次の起動で試す）
             reg.mark_relogin(w.store, w.name)
@@ -964,7 +882,7 @@ def _prepare_locked(w: _Where, launch: Launch) -> Prepared:
         return _refused(w, NOT_LOCAL, links)
     try:
         reg.secure(w.store, w.name)
-        lease = _new_lease(w.store, w.name, registered.generation)
+        lease = new_lease(w.store, w.name, registered.generation)
     except OSError:
         return _refused(w, "io_error", links)
     return Prepared(True, None, w.account, links, sync, registered.generation, got.resolved, lease)
@@ -1007,7 +925,7 @@ def settle(store: Path, name: str, environ: Mapping[str, str], generation: str, 
             try:
                 return _settle_locked(w, generation)
             finally:
-                _drop_lease(store, name, lease)
+                drop_lease(store, name, lease)
     except reg.AccountLockTimeout:  # 書き戻せなければ次の起動の前の同期でそろえる
-        _drop_lease(store, name, lease)  # 子は終わっている。届けを残すと再登録・削除・更新が止まり続ける
+        drop_lease(store, name, lease)  # 子は終わっている。届けを残すと再登録・削除・更新が止まり続ける
         return "lock_timeout"

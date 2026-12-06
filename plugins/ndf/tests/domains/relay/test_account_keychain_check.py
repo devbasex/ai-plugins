@@ -24,7 +24,7 @@ def _target(w: dict) -> af.Target:
 
 def _check(w: dict):
     launch = ad.Launch({}, w["cwd"], ["claude"])
-    return ad.check_account(w["store"], w["acc"], reg.load(w["store"], "work1"), w["shared"], w["shared_file"], launch, _target(w))
+    return ad.check_account(w["store"], reg.load(w["store"], "work1"), w["shared"], w["shared_file"], launch, _target(w))
 
 
 @pytest.fixture
