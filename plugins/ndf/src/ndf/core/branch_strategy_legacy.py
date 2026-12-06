@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
-from ndf import contracts, identity
+from ndf import contracts, identity, values
 from ndf.contracts import facts, settings_renames
 from ndf.core import json_pointer
 
@@ -22,7 +22,7 @@ SECTION = settings_renames.SECTION
 # 利用先のリポジトリの設定の保存先（`.ndf`）
 DECL_DIR = identity.FIXED_WORDS["ndf_settings_dir"]
 # 表の file（ndf-files の ID）→ `.ndf/` の下のファイル名（表 ndf-files の path から引く）
-FILES = {id: facts.value("ndf-files", id, "path") for id in ("project", "worktree", "supervise", "release")}
+FILES = {id: facts.value("ndf-files", id, "path") for id in values.SETTINGS_LEGACY_FILES}
 # 系ごとの解析のサブコマンド（作成・移行のコマンドの文）
 COMMAND = {"10": 'python3 "$SCRIPTS/project-decl.py" branch-strategy', "11": "ndf project branch-strategy"}
 
@@ -52,17 +52,24 @@ class Found:
     pointer: str
 
 
-def _concerns_section(row: dict) -> bool:
-    if settings_renames.removes(row):
-        return row.get("file") in FILES
-    return settings_renames.moves_into_section(row)
-
-
 def load_moves(path: Optional[str] = None) -> list[Move]:
     """表のうち、セクション `branch_strategy` へ移す行と、旧い 4 か所の `remove` の行だけを返す。
 
     `path` はコントラクトの保存先（`contracts/`）からの相対パス。省けば移す行の表。"""
     rel = path or MOVES
+    return moves_from(table_rows(rel), rel)
+
+
+def table_rows(rel: str = MOVES) -> list:
+    """改名表の行の並び。無い・読めない・形が違えば `LegacyTableError`（`load_moves` と `ndf_settings.load` が 1 回だけ読む）。"""
+    try:
+        return settings_renames.rows(LegacyTableError, rel)
+    except (KeyError, TypeError) as exc:
+        raise LegacyTableError(f"{rel}: 移す行の表を読めない（{exc}）") from None
+
+
+def moves_from(rows: list, rel: str = MOVES) -> list[Move]:
+    """読んだ表の行（`settings_renames.rows`）から、`load_moves` と同じ行を返す（表を読み直さない）。"""
     try:
         return [
             Move(
@@ -74,8 +81,8 @@ def load_moves(path: Optional[str] = None) -> list[Move]:
                 dict(r["values"]) if r.get("values") else {},
                 r.get("transform"),
             )
-            for r in settings_renames.rows(LegacyTableError, rel)
-            if _concerns_section(r)
+            for r in rows
+            if values.concerns_section(r)
         ]
     except (KeyError, TypeError, AttributeError) as exc:
         raise LegacyTableError(f"{rel}: 移す行の表を読めない（{exc}）") from None

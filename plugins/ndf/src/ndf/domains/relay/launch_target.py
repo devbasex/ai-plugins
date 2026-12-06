@@ -15,14 +15,14 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional
 
 from ndf import process_group
 from ndf.contracts import limits
-from ndf.domains.relay import account_choice, account_dir, key_helper
+from ndf.domains.relay import account_choice, account_decide, account_dir, account_effective, key_helper
 from ndf.domains.relay import account_registry as reg
 
 # 起動先を試す起動（#3604 #3864 の決定 3・7）。理由の文に値・メールアドレス・パスを入れない
 SKIP_LINE = "ndf-relay: アカウント {name} で起動しない（{why}）。次の候補で起動する"
 SKIP_WHY = {
     "limited": "上限に当たっている",
-    "unusable": "再登録が要るか、外した間か、登録が無い",
+    "unusable": f"{reg.RELOGIN_STATE}か、外した間か、登録が無い",
     "metered_unavailable": "従量の接続の設定が無い",
     "metered_unclassified": "従量の接続の設定の提供元を 1 つに決められない（API キーと別の資格情報やヘッダーの併用など）",
     "key_record": "API キーの払い出しの記録か、確かめた設定への固定のファイルを作れない",
@@ -36,7 +36,7 @@ SKIP_WHY = {
     "key_gate": "設定の変更を反映の前に拒む hook が働かない（Claude Code のバージョン・--bare・--safe-mode・hook の無効化・簡易の起動）",
     "tried": "この続きで認証に失敗した",
 }
-RELOGIN_LINE = "ndf-relay: アカウント {name} は再登録が要る。ndf relay account add {name} で登録し直す"
+RELOGIN_LINE = f"ndf-relay: アカウント {{name}} は{reg.RELOGIN_STATE}。ndf relay account add {{name}} で登録し直す"
 METERED_BROKEN_LINE = "ndf-relay: 従量の接続の設定が読めないか壊れている。ndf relay account check metered で確かめて設定し直す"
 METERED_EMPTY_LINE = (
     "ndf-relay: 従量の接続の環境変数（NDF_SUPERVISE_CLAUDE_FALLBACK）が空なので、従量の接続へ替えない。KEY=VALUE を書くか、環境変数を外す"
@@ -67,12 +67,16 @@ class Choice(NamedTuple):
     `fixed` が真なら `names` の起動先に固定する（同じ会話を続ける起動し直し・引継ぎ）。除外を当てずに用意を試し、
     用意も起動もできなければ既定のログインへ落とさずに止める（別の認証で同じ会話を `--resume` しない）。
     `last` が真なら `names` が尽きたら `fallback` も既定のログインも起動せずに止める（認証に失敗した今のアカウントへ戻さない）。
+    `rows` は `names` の上限を判定する今回の取得の結果の行（None は記録で判定する）。`hold` は、登録済みの OAuth の候補が
+    1 件以上ある最初のセグメントか。真なら既定のログインへ替えたときに起動時のプロンプトと先行入力を送らない（#5215）。
     """
 
     names: tuple[str, ...]
     fallback: Optional[str] = None
     fixed: bool = False
     last: bool = False
+    rows: Optional[tuple[account_decide.Usage, ...]] = None
+    hold: bool = False
 
 
 @dataclass(frozen=True)
@@ -95,12 +99,13 @@ class Target:
     lease: Optional[str]
     env: dict[str, str]
     argv: list[str]
-    resolved: Optional[account_dir.Resolved]
+    resolved: Optional[account_effective.Resolved]
     helper: Optional[key_helper.Record] = None
     settings_file: Optional[Path] = None
     pin_file: Optional[Path] = None
     held: Optional[str] = None
     version: Optional[str] = None  # キーの子を起動したときに確かめた Claude Code のバージョン（見回りの関所の判定に使う）
+    dropped: bool = False  # 起動時のプロンプトを子へ送らなかった（利用者が打ち直す。中継の入力として数えない。#5215）
 
     def drop_files(self) -> None:
         """`--settings` の合成の一時ファイルと固定のファイル（とその払い出しのマーク）を消す（子の終わり・起動の失敗）。"""
@@ -218,11 +223,11 @@ def _declared_note(store: Path, environ: Mapping[str, str]) -> Optional[str]:
     return None
 
 
-def start_notes(store: Path, environ: Mapping[str, str]) -> list[str]:
+def start_notes(store: Path, environ: Mapping[str, str], now: float) -> list[str]:
     """ラッパーの起動で出す知らせ。再登録が要るアカウントを 1 つにつき 1 行、従量の接続の設定が壊れていれば 1 行、
     環境変数の従量の接続の設定が読めないか提供元を 1 つに決められなければ 1 行（登録済みアカウントで起動しても、退避先が使えないことを先に伝える）。
     """
-    lines = [RELOGIN_LINE.format(name=n) for n, a in account_choice.registered(store).items() if a.needs_relogin]
+    lines = [RELOGIN_LINE.format(name=n) for n, a in account_choice.registered(store, now, environ).items() if a.needs_relogin]
     lines += [METERED_BROKEN_LINE] if reg.load_metered(store)[1] is not None else []
     note = _declared_note(store, environ)
     return lines + ([note] if note is not None else [])

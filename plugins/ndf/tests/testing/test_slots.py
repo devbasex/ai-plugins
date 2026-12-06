@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import contextlib
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -112,3 +115,57 @@ def test_gate_keeps_the_locations_retired_before_preparing_failed(tmp_path, monk
 
     assert held.index is None
     assert held.retired == [{"retired_from": "/s/p", "retired_to": "/s/p.v10-20261114"}]
+
+
+def _fake_launch(monkeypatch: pytest.MonkeyPatch, waited: float) -> dict[str, Any]:
+    """子のプロセスを起動しない `Popen` と、時計を `waited` 秒進めるスロットの待ちに差し替える。受けた値を返す辞書へ書く。"""
+    seen: dict[str, Any] = {}
+    clock = [0.0]
+
+    class FakePopen:
+        returncode = 0
+        pid = 4242
+        stdout = stderr = None
+
+        def __init__(self, command: str, **kwargs: Any) -> None:
+            seen["kwargs"] = kwargs
+
+        def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+            seen["timeout"] = timeout
+            return "", ""
+
+    @contextlib.contextmanager
+    def fake_gate(command: Any, cwd: Path, *, options: Any = None):
+        seen["interrupted"] = options.interrupted
+        clock[0] += waited
+        yield slots.Held()
+
+    monkeypatch.setattr(slots.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(slots, "gate", fake_gate)
+    monkeypatch.setattr(slots.time, "monotonic", lambda: clock[0])
+    return seen
+
+
+def test_run_command_counts_the_slot_wait_when_asked_and_starts_nothing_once_it_is_used_up(tmp_path, monkeypatch):
+    seen = _fake_launch(monkeypatch, 20.0)
+    started: list[Any] = []
+    slots.run_command("lint", tmp_path, 30, suites=[], launch=slots.Launch(on_start=started.append, count_wait=True))
+    assert seen["timeout"] == 10.0 and len(started) == 1
+    seen = _fake_launch(monkeypatch, 30.0)
+    with pytest.raises(subprocess.TimeoutExpired):
+        slots.run_command("lint", tmp_path, 30, suites=[], launch=slots.Launch(count_wait=True))
+    assert "kwargs" not in seen
+
+
+def test_run_command_passes_the_interruption_to_the_wait_and_starts_nothing_once_interrupted(tmp_path, monkeypatch):
+    seen = _fake_launch(monkeypatch, 0.0)
+    stop = lambda: True  # noqa: E731
+    with pytest.raises(KeyboardInterrupt):
+        slots.run_command("lint", tmp_path, 30, suites=[], launch=slots.Launch(interrupted=stop))
+    assert seen["interrupted"] is stop and "kwargs" not in seen
+
+
+def test_run_command_counts_from_the_slot_by_default_and_reads_undecodable_output_with_replacements(tmp_path, monkeypatch):
+    seen = _fake_launch(monkeypatch, 20.0)
+    slots.run_command("lint", tmp_path, 30, suites=[])
+    assert seen["timeout"] == 30 and seen["kwargs"]["errors"] == "replace"

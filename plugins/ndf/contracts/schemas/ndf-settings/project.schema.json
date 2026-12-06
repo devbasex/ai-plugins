@@ -1367,6 +1367,12 @@
     "Ci": {
       "additionalProperties": false,
       "properties": {
+        "no_checks_seconds": {
+          "description": "CI の待ち（ndf ci watch・ndf ci merge --required）で、PR の HEAD のチェックの一覧が空のまま待つ上限の秒。外部の CI がチェックを遅れて登録するプロジェクトは延ばす。省けば上限の設定 ci.no-checks",
+          "exclusiveMinimum": 0,
+          "title": "No Checks Seconds",
+          "type": "number"
+        },
         "required_checks": {
           "default": [],
           "items": {
@@ -2288,6 +2294,42 @@
           "default": null,
           "description": "手元の経路のリファクタリングの最終ゲートで、テスト全体の実行の累計の上限（分。#4566）。書けば suite 1 つの上限も累計の残りだけになる",
           "title": "Local Total Minutes"
+        },
+        "lint_suite_seconds": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "静的解析の suite 1 本ごとの手元の上限（秒。#5007）。書かなければ NDF の既定（route.lint）",
+          "title": "Lint Suite Seconds"
+        },
+        "lint_advisory_suites": {
+          "default": [],
+          "description": "落ちても push を止めない静的解析の suite の名前（#5007）。CI で必須のチェックにしていない静的解析を挙げる",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Lint Advisory Suites",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "lint_ci_only_suites": {
+          "default": [],
+          "description": "push の前に手元で打たず、CI だけで確かめる静的解析の suite の名前（#5007）。手元で打つと CI の結果より遅い suite を挙げる。挙げる前に、同じコマンドを打つ CI のジョブとステップが、ブランチやパスの絞り込みによらずどの PR でも動くことを確かめる。動かない PR があると、その PR ではこの検査が手元でも CI でも走らない。認証情報や公開してはいけない情報を見つける検査は、push の後では間に合わないので挙げない。`kind` は `lint` のままで、cross-refactoring の検証は変わらない",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Lint Ci Only Suites",
+          "type": "array",
+          "uniqueItems": true
         }
       },
       "required": [

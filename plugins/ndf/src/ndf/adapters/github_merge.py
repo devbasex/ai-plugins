@@ -72,7 +72,7 @@ MERGE_QUEUE_REFUSED_STATUS = 405
 MERGE_QUEUE_PENDING = "ci_pending"
 MERGE_QUEUE_STATE_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $branch: String!) { repository(owner: $owner, name: $name) {"
-    " pullRequest(number: $number) { id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt } }"
+    " pullRequest(number: $number) { id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt } baseRefName }"
     " mergeQueue(branch: $branch) { configuration { mergeMethod } } } }"
 )
 # 確かめの項目（PR のマージ先・HEAD・ベースリポジトリと、マージ先の設定の blob の oid と本文。#4409 の決定 8）
@@ -147,6 +147,8 @@ class MergeOutcome(NamedTuple):
     behind: bool = False
     # キューへ入れた・既にあった項目の追加時刻（`mergeQueueEntry { enqueuedAt }`。キューの待ちだけが持つ。#4795）
     entry_at: Optional[str] = None
+    # `entry_at` の項目が、この要求の前からキューにあったか（偽ならこの要求が入れた項目。外すときの根拠が違う）
+    queued_before: bool = False
 
 
 class FileAt(NamedTuple):
@@ -189,6 +191,11 @@ class Dequeued(NamedTuple):
     entry_at: Optional[str] = None
     cause: Optional[str] = None
     retry_after: Optional[float] = None
+
+
+def queued_in(node: Any) -> bool:
+    """PR の節点が、今マージキューに入っていると読めるか（`isInMergeQueue` が真。読めなければ偽）。"""
+    return isinstance(node, dict) and node.get("isInMergeQueue") is True
 
 
 def entry_of(node: Any) -> Optional[str]:
@@ -256,12 +263,20 @@ def queue_merge_method(queue: Any) -> Optional[str]:
     return got.lower() if isinstance(got, str) else None
 
 
-def preflight(pull: PullFacts, number: int, expect_head: Optional[str]) -> Optional[MergeOutcome]:
-    """マージの要求を送らずに返す結果（マージ済み・HEAD の食い違い・決めていない残リスク）。送ってよければ None。"""
+def preflight(pull: PullFacts, number: int, expect_head: Optional[str], expect_base: Optional[str] = None) -> Optional[MergeOutcome]:
+    """マージの要求を送らずに返す結果（マージ済み・HEAD かマージ先の食い違い・決めていない残リスク）。送ってよければ None。
+    マージ先 `expect_base` を決めた呼び手（`merge_onto`）には、マージ済みの PR も、マージ先と HEAD が決めたものと同じときだけ
+    マージ済みと返す（別のブランチか別の HEAD のマージを、決めたマージの完了としない）。"""
     if pull.merged:
+        moved = expect_head is not None and not git.sha_matches(expect_head, pull.head_sha)
+        if expect_base is not None and (pull.base_ref != expect_base or moved):
+            detail = f"#{number} は {pull.base_ref} へ HEAD {pull.head_sha[:12]} でマージ済みで、決めたマージ先 {expect_base}・HEAD {expect_head} のマージでない"
+            return MergeOutcome(False, "refused", detail, pull.head_sha)
         return MergeOutcome(True, None, f"#{number} は既にマージ済み", pull.head_sha, pull.merge_sha)
     if expect_head and not git.sha_matches(expect_head, pull.head_sha):
         return MergeOutcome(False, "refused", f"#{number} の HEAD が {expect_head} でない（今は {pull.head_sha}）", pull.head_sha)
+    if expect_base is not None and pull.base_ref != expect_base:
+        return MergeOutcome(False, "refused", f"#{number} のマージ先が {expect_base} でない（今は {pull.base_ref}）", pull.head_sha)
     risks = premerge_risks(pull.body)
     if risks:
         return MergeOutcome(False, "refused", f"#{number} の本文にマージの前に決める残リスクがある: {' / '.join(risks)}", pull.head_sha)
@@ -340,6 +355,15 @@ class Failure(Protocol):
     quota: Optional[str]
 
 
+class NotSent(Exception):
+    """送る直前の照らし合わせ（`github_queue.send_guard`）で、読み直した PR がマージ済みか、HEAD かマージ先が決めたものから
+    変わっていた。`outcome` は送らずに返す結果（`preflight`）。"""
+
+    def __init__(self, outcome: "MergeOutcome") -> None:
+        super().__init__(outcome.detail)
+        self.outcome = outcome
+
+
 @dataclass(frozen=True)
 class MergeRoute:
     """マージの要求の打ち方。`send` が要求を打ってマージコミット（応答に無ければ空）を返し、`refused` が真とみなした誤りは断られたとして扱う。`how` は成功の文に
@@ -352,6 +376,27 @@ class MergeRoute:
     jump: bool = False
     # 真なら `send` を打たず、キューへの追加だけを送る（`GitHub.merge` の `queue_only`。#4795）
     queue_only: bool = False
+    # 決めたマージ先（`merge_onto`。マージ先が違えば送らない）と、呼び手が読んだ PR（あれば最初の読み直しをやめる）
+    base: Optional[str] = None
+    held: Optional["Pull"] = None
+    # 書き込みを送り直す前に、今の設定と承認を照らす（`Onto.recheck`）
+    recheck: Optional[Callable[[Any], Optional["MergeOutcome"]]] = None
+
+
+class Onto(NamedTuple):
+    """`GitHub.merge_onto` の送り方。マージ先 `base` へ、HEAD `expect_head` のまま方式 `method` で入れる。`jump` はキューの
+    先頭へ、`queue_only` はキューへの追加だけを送る。`pull` は呼び手が読んだ PR（あれば最初の読み直しをやめる。送る直前の照らし
+    合わせが、書き込みの順番を取った後に読み直す）。`recheck` は、書き込みを送り直すときに、書き込みの順番を取る前に、渡した
+    送り直さない接続で今の設定と承認を照らし、送らずに返す結果を返す（`github_queue.send_guarded`。その後のマージ先と HEAD の
+    変化は、順番を取った後の照らし合わせが PR を読み直して照らす）。"""
+
+    base: str
+    expect_head: str
+    method: str
+    jump: bool = False
+    queue_only: bool = False
+    pull: Optional["Pull"] = None
+    recheck: Optional[Callable[[Any], Optional["MergeOutcome"]]] = None
 
 
 def refused_by_graphql(exc: Failure) -> bool:

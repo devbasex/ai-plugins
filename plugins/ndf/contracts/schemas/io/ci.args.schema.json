@@ -139,6 +139,10 @@
           "type": "number",
           "description": "--required で待つ合計の秒"
         },
+        "--no-checks": {
+          "type": "number",
+          "description": "PR の HEAD のチェックの一覧が空のまま待つ上限の秒。過ぎたら PR を読み直し、衝突していれば衝突の停止理由で止まり、していなければ CI が始まらない停止理由で止まる。省けば作業場所のプロジェクトの設定の ci.no_checks_seconds、無ければ上限の設定 ci.no-checks"
+        },
         "--approved-config": {
           "type": "string",
           "description": "提示が固定したマージ先の設定のバージョン（blob の oid）。今の設定と違えば、承認が要るかによらず approval_stale で止まる（#4795）"
@@ -310,6 +314,10 @@
         "--budget": {
           "type": "number",
           "description": "待ちの合計の秒（ランナーの割り当ての待ちは数えない）"
+        },
+        "--no-checks": {
+          "type": "number",
+          "description": "PR の HEAD のチェックの一覧が空のまま待つ上限の秒。過ぎたら PR を読み直し、衝突していれば衝突の停止理由で止まり、していなければ CI が始まらない停止理由で止まる。省けば作業場所のプロジェクトの設定の ci.no_checks_seconds、無ければ上限の設定 ci.no-checks"
         },
         "--after-merge": {
           "type": "boolean",

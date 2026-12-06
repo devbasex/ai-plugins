@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import json
 import socket
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -532,3 +533,130 @@ def test_refresh_oauth_unreadable_number_is_error(raw: bytes) -> None:
     t = _respond(200, content=raw)
     assert http.request_json("POST", "https://x.test/a", {}, 5, http.RequestOptions(transport=t)) == (200, None)
     assert claude_usage.refresh_oauth(OAUTH, NOW, 3, transport=t) == ("error", None)
+
+
+# ---- on_start・on_send（#5215 の決定 7）----
+
+
+class _Traced(httpx.BaseTransport):
+    """httpcore と同じく trace に要求のヘッダーの書き込みを知らせる偽の転送（`method` は bytes）。
+
+    `connect` なら先にプロキシのトンネルの CONNECT を知らせ、`fail` ならヘッダーの書き込みを `.failed` で失敗させる。
+    """
+
+    def __init__(self, inner: httpx.BaseTransport, connect: bool = False, fail: bool = False) -> None:
+        self.inner, self.connect, self.fail = inner, connect, fail
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        import httpcore
+
+        trace = request.extensions.get("trace")
+        if trace is not None:
+            if self.connect:
+                trace("http11.send_request_headers.started", {"request": httpcore.Request(b"CONNECT", "http://proxy.test/")})
+                trace("http11.send_request_headers.complete", {"return_value": None})
+            trace("http11.send_request_headers.started", {"request": httpcore.Request(request.method.encode(), str(request.url))})
+            if self.fail:
+                trace("http11.send_request_headers.failed", {"exception": OSError("write")})
+                raise httpx.WriteError("write")
+            trace("http11.send_request_headers.complete", {"return_value": None})
+        return self.inner.handle_request(request)
+
+
+def _hooks(order: list[str], start: str | None = None) -> http.SendHooks:
+    return http.SendHooks(on_start=lambda: order.append("start") or start, on_send=lambda: order.append("send"))
+
+
+def _ordered(order: list[str], start: str | None = None, **kw: Any) -> http.RequestOptions:
+    def before() -> None:
+        order.append("before")
+
+    transport = _Traced(_respond(200, {"ok": True}), **kw)
+    return http.RequestOptions(before_send=before, transport=transport, hooks=_hooks(order, start))
+
+
+def test_request_json_calls_before_start_and_send_in_order() -> None:
+    order: list[str] = []
+    assert http.request_json("GET", "https://x.test/", {}, 3, _ordered(order)) == (200, {"ok": True})
+    assert order == ["before", "start", "send"]
+
+
+def test_request_json_on_start_refusal_sends_nothing() -> None:
+    order: list[str] = []
+    calls: list[httpx.Request] = []
+    options = http.RequestOptions(transport=_Traced(_respond(200, {}, calls)), hooks=_hooks(order, "stopped"))
+    assert http.request_json("GET", "https://x.test/", {}, 3, options) == (-1, None)
+    assert order == ["start"] and calls == []
+
+
+def test_request_json_skips_the_proxy_connect_and_failed_writes() -> None:
+    order: list[str] = []
+    assert http.request_json("GET", "https://x.test/", {}, 3, _ordered(order, connect=True))[0] == 200
+    assert order == ["before", "start", "send"]  # CONNECT のヘッダーでは呼ばない
+    order.clear()
+    assert http.request_json("GET", "https://x.test/", {}, 3, _ordered(order, fail=True)) == (0, None)
+    assert order == ["before", "start"]  # ヘッダーを書けなかったので記録しない
+
+
+def test_request_json_send_timeout_counts_from_the_start_of_the_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 接続（プロキシの CONNECT を含む）までは `timeout`、ヘッダーを書き始めてからは `send_timeout` で数える（決定 6 の段階 5）
+    made: list[http.Deadline] = []
+    at_start: list[float] = []
+
+    class Seen(http.Deadline):
+        def __init__(self, at: float) -> None:
+            super().__init__(at)
+            made.append(self)
+
+    monkeypatch.setattr(http, "Deadline", Seen)
+    hooks = http.SendHooks(on_start=lambda: at_start.append(made[0].at) or None)
+    options = http.RequestOptions(transport=_Traced(_respond(200, {}), connect=True), hooks=hooks, send_timeout=600)
+    before = time.monotonic()
+    assert http.request_json("POST", "https://x.test/", {}, 1, options)[0] == 200
+    assert at_start[0] <= time.monotonic() + 1 < before + 600 <= made[0].at
+    made.clear()
+    assert http.request_json("POST", "https://x.test/", {}, 1, http.RequestOptions(transport=_Traced(_respond(200, {}))))[0] == 200
+    assert made[0].at <= time.monotonic() + 1  # 渡さなければ呼んだ時刻からの 1 つの期限のまま
+
+
+def test_request_json_does_not_record_unsent_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[str] = []
+    options = http.RequestOptions(hooks=http.SendHooks(on_send=lambda: sent.append("x")))
+    assert http.request_json("GET", "http://127.0.0.1:9/", {}, 1, options)[0] == 0  # 接続できない（trace が呼ばれない）
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.test:bad")  # プロキシの設定が使えない（接続しない）
+    assert http.request_json("GET", "https://usage.invalid/", {}, 1, options) == (0, None)
+    assert sent == []
+
+
+def test_request_json_real_connection_calls_on_start_and_on_send() -> None:
+    """本物の httpcore の trace で、ヘッダーの書き込みの前後に 1 回ずつ呼ばれる。"""
+    payload = json.dumps({"five_hour": None}).encode()
+    head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(payload)
+    url, stop = _drip_server.start(head + payload, b"", every=5, count=0)
+    order: list[str] = []
+    try:
+        options = http.RequestOptions(before_send=lambda: order.append("before") or None, hooks=_hooks(order))
+        assert http.request_json("GET", url, {}, 3, options) == (200, {"five_hour": None})
+        assert order == ["before", "start", "send"]
+        order.clear()
+        assert http.request_json("GET", url, {}, 3, http.RequestOptions(hooks=_hooks(order, "stopped"))) == (-1, None)
+        assert order == ["start"]
+    finally:
+        stop()
+
+
+def test_get_usage_on_start_refusal_is_the_reason() -> None:
+    sent: list[bool] = []
+    transport = _Traced(_respond(200, _body()))
+    status, u = claude_usage.get_usage(TOKEN, NOW, 5, lambda: None, transport, http.SendHooks(lambda: "stopped", lambda: sent.append(True)))
+    assert (status, u.error, sent) == (-1, "stopped", [])
+    status, u = claude_usage.get_usage(TOKEN, NOW, 5, lambda: None, transport, http.SendHooks(lambda: None, lambda: sent.append(True)))
+    assert status == 200 and u.error is None and sent == [True]
+
+
+def test_refresh_oauth_on_start_refusal_sends_no_body() -> None:
+    calls: list[httpx.Request] = []
+    got = claude_usage.refresh_oauth(
+        OAUTH, NOW, 3, _Traced(_respond(200, {"access_token": "fake-new", "expires_in": 60}, calls)), lambda: "skipped"
+    )
+    assert got == ("skipped", None) and calls == []

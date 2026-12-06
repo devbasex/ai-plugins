@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import os
 import sys
 
 from ndf import contracts, identity
@@ -34,6 +35,12 @@ log = logging.getLogger(__name__)
 
 # argparse が使い方の誤りで終わるときの終了コード
 ARGPARSE_USAGE_EXIT = 2
+# ランチャー（cli/src/ndf_cli）が起動のたびに渡す、自分のパッケージの .py のファイルすべてのダイジェストの環境変数
+LAUNCHER_DIGEST_ENV = identity.env_name("launcher-digest")
+# ランチャーの食い違いの確かめを持つモジュール
+ENTRY_MODULE = "ndf.domains.entry.cli"
+# 状態の保存先を用意せずに呼ぶサブコマンド。`self` は保存先を使わず、`--dry-run` と `status` が保存先を作り・退避しないようにする
+UNPREPARED = frozenset({"self"})
 # 結果 JSON の tool の名前（サブコマンドへ渡す前に止まったとき）
 TOOL = "cli"
 
@@ -67,6 +74,7 @@ COMMANDS: dict[str, str] = {
     "release-steps": "ndf.domains.release.cli",
     "route": "ndf.core.route",
     "samples": "ndf.domains.samples.cli",
+    "self": "ndf.domains.entry.cli",
     "settings": "ndf.domains.settings.cli",
     "statusline": "ndf.domains.statusline.cli",
     "test-slot": "ndf.testing.command",
@@ -175,18 +183,34 @@ def _prepare(ident: identity.PluginIdentity) -> int | None:
     return None
 
 
+def _launcher_hint(ident: identity.PluginIdentity, digest: str | None) -> None:
+    """入れたランチャーがプラグインのランチャーと違えば、入れ直しの 1 行を標準エラーへ書く（#5214 の決定 3）。"""
+    if digest is None:  # ランチャーを通さない起動では確かめのモジュールを読まない
+        return
+    # 上の層のモジュールは名前で読む（`_call` と同じ。依存の向き: checks/children.json）
+    hint = importlib.import_module(ENTRY_MODULE).launcher_hint(ident.root, digest, ident.name, str(ident.manifest["version"]))
+    if hint is not None:
+        print(hint, file=sys.stderr)
+
+
 def _run(args: list[str]) -> int:
+    # ランチャーが渡す値は読んだ直後に自分の環境から外す（子の ndf へ引き継がない）
+    digest = os.environ.pop(LAUNCHER_DIGEST_ENV, None)
     try:
         ident = identity.load()
     except identity.IdentityError as exc:
         return _stop(TOOL, "config_broken", str(exc))
+    _launcher_hint(ident, digest)
+    if args == ["--version"]:
+        print(f"{ident.name} {ident.manifest['version']}")
+        return 0
     if not args or args[0] in ("-h", "--help"):
         print(_usage(ident.name))
         return 0
     module = COMMANDS.get(args[0])
     if module is None:
         return _unknown(ident, args[0])
-    stopped = _prepare(ident)
+    stopped = None if args[0] in UNPREPARED else _prepare(ident)
     if stopped is not None:
         return stopped
     return _call(args[0], module, args[1:])

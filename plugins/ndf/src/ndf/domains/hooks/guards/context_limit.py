@@ -20,21 +20,21 @@ PostToolUse では、文脈の量が判断開始の値（`decide_from`）以上�
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import shlex
 from pathlib import Path
 from typing import Optional
 
-from ndf import identity
+from ndf import identity, values
 from ndf.domains.hooks import tables
-from ndf.domains.hooks.context import DQUOTE_ESCAPABLE, context_tokens
 from ndf.domains.hooks.guards.shell import background_call
 from ndf.domains.hooks.strict import _repo_root, main_dir_of
+from ndf.domains.hooks.transcript_tail import context_tokens
+from ndf.domains.hooks.verdict import Verdict, advise, deny, passing
 from ndf.domains.relay.context_thresholds import Thresholds, thresholds
 from ndf.domains.relay.signals import keys_known, relay_dir
-from ndf.domains.hooks.verdict import Verdict, advise, deny, passing
+from ndf.values import DQUOTE_ESCAPABLE
 
 # 運用上限で通す Bash に許さない形: 変数の展開・コマンド置換（`$`・バッククォート）とプロセス置換
 _SUBSTITUTION = re.compile(r"[$`]|[<>]\(")
@@ -330,7 +330,7 @@ def _tool_use_id(ctx) -> Optional[str]:
 
 def _cwd_digest(cwd: str) -> str:
     """覚えた値の `cwd` を照らすのに使うダイジェスト（作業ディレクトリのパスを状態ファイルへ平文で残さない）。"""
-    return hashlib.sha256(cwd.encode("utf-8", "surrogatepass")).hexdigest()
+    return values.text_digest(cwd)
 
 
 def _remember(ctx, svc, tokens: int) -> None:

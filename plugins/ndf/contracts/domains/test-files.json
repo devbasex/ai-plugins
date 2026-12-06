@@ -1,11 +1,12 @@
 {
-  "summary": "テストのファイルの見分け方。名前の行はファイル名（ディレクトリを除く）全体を fnmatch の形で大文字と小文字を分けて照らし、部分一致では見ない（latest_version.py・contest_rules.ts はテストでない）。保存先の行はパスのディレクトリの 1 ステップの名前と比べる。役割が test の行のどれか 1 つに当たればテストのファイル。リリースは役割を問わずすべての行をリリース対象外の既定にする。cross-review・cross-refactoring・試走の候補・リリースが同じ表を読む",
+  "summary": "テストのファイルの見分け方。名前の行はファイル名（ディレクトリを除く）全体を fnmatch の形で大文字と小文字を分けて照らし、部分一致では見ない（latest_version.py・contest_rules.ts はテストでない）。保存先の行はパスのディレクトリの 1 ステップの名前と比べる。役割が test の行のどれか 1 つに当たればテストのファイル。リリースは役割を問わずすべての行をリリース対象外の既定にする。列 runners は範囲のテストが実行器へ渡すファイルを絞る。cross-review・cross-refactoring・試走の候補・リリースが同じ表を読む",
   "owner": "D2（contracts/domains）",
   "columns": {
     "where": {"type": "string", "summary": "照らす所。name はファイル名、dir はディレクトリの 1 ステップの名前"},
     "pattern": {"type": "string", "summary": "where が name なら fnmatch の形、dir なら名前そのもの"},
     "language": {"type": "string", "summary": "名前の形の慣習を持つ言語（dir の行は言語を持たない）", "ref": "domains/languages", "optional": true},
-    "role": {"type": "string", "summary": "ファイルの役割。省けば test（テストそのもの）、support はテストを支えるファイル（テストとして流さないが、リリース対象外に数える）", "optional": true}
+    "role": {"type": "string", "summary": "ファイルの役割。省けば test（テストそのもの）、support はテストを支えるファイル（テストとして流さないが、リリース対象外に数える）", "optional": true},
+    "runners": {"type": "array", "summary": "名前の行で、その形のファイルを集める実行器（設定の suite の runner）の並び。範囲のテストは、行を持つ実行器の suite へその行に当たるファイルだけを入れる（行の無い実行器は suite の paths の中のすべて）", "optional": true}
   },
   "rows": [
     {"id": "dir-test", "where": "dir", "pattern": "test"},
@@ -13,8 +14,8 @@
     {"id": "dir-spec", "where": "dir", "pattern": "spec"},
     {"id": "dir-specs", "where": "dir", "pattern": "specs"},
     {"id": "dir-jest", "where": "dir", "pattern": "__tests__"},
-    {"id": "python-prefix", "where": "name", "pattern": "test_*.py", "language": "python"},
-    {"id": "python-suffix", "where": "name", "pattern": "*_test.py", "language": "python"},
+    {"id": "python-prefix", "where": "name", "pattern": "test_*.py", "language": "python", "runners": ["pytest"]},
+    {"id": "python-suffix", "where": "name", "pattern": "*_test.py", "language": "python", "runners": ["pytest"]},
     {"id": "python-conftest", "where": "name", "pattern": "conftest.py", "language": "python", "role": "support"},
     {"id": "go-suffix", "where": "name", "pattern": "*_test.go", "language": "go"},
     {"id": "php-suffix", "where": "name", "pattern": "*Test.php", "language": "php"},

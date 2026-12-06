@@ -546,23 +546,6 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
-          "const": "install",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "--replace-old": {
-          "type": "boolean",
-          "description": "旧い NDF の複製を置き換える（旧いラッパーが動いていれば断る）"
-        }
-      },
-      "required": [
-        "subcommand"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
           "const": "ls",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -718,19 +701,6 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
-          "const": "status",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        }
-      },
-      "required": [
-        "subcommand"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
           "const": "stop",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -742,19 +712,6 @@
         "--all": {
           "type": "boolean",
           "description": "動いている名前つきのラッパーをすべて止める"
-        }
-      },
-      "required": [
-        "subcommand"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
-          "const": "uninstall",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
         }
       },
       "required": [

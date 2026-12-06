@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import shlex
 import unicodedata
 from collections.abc import Callable, Sequence
 from typing import Any, Union
@@ -65,10 +66,13 @@ def _cell_source(value: Any) -> str:
 
 
 def command_line(value: dict[str, Any]) -> str:
-    """`next`・`routes` の値をそのまま打てる 1 行にする（打つ側が埋めるキーは `<キー>`）。"""
-    words = [str(w) for w in value["argv"]]
+    """`next`・`routes` の値をそのまま打てる 1 行にする（打つ側が埋めるキーは `<キー>`）。
+
+    引数は 1 つずつシェル用に引用する。空白やシェルの特殊文字を含む値（回答の文・ステートマシンの ID など）を貼り付けても、
+    元の引数の並びに戻り、別の操作として実行されない。"""
+    words = shlex.join(str(w) for w in value["argv"])
     asked = [f"<{k}>" for k in value["ask"]] if "ask" in value else []
-    return " ".join(words + asked)
+    return " ".join([words, *asked])
 
 
 def _columns_of(rows: list[dict[str, Any]], given: Sequence[Column] | None) -> list[Column]:
@@ -106,7 +110,8 @@ def _item_lines(items: list[Any], given: Sequence[Column] | None) -> list[str]:
 
 def _tail_lines(obj: dict[str, Any]) -> list[str]:
     """表の後ろの行（警告・停止理由・次のコマンド・回答ごとのコマンド）。"""
-    lines = [f"警告: {cell_text(w)}" for w in obj["warnings"]] if "warnings" in obj else []
+    # 警告は対応に要る ID・パス・コマンドを含むので、表のセルの幅で切らずに全文を出す（改行だけ空白にする）
+    lines = [f"警告: {' '.join(str(w).split())}" for w in obj["warnings"]] if "warnings" in obj else []
     if "cause" in obj:
         lines += ["", f"停止理由: {obj['cause']['kind']}", f"  {obj['cause']['detail']}"]
     if "next" in obj:

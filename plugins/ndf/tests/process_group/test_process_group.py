@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 
 import pytest
@@ -40,3 +41,29 @@ def test_stopping_a_finished_detached_group_does_nothing():
     proc.wait()
     process_group.stop_detached_group(proc.pid)
     assert not process_group.group_alive(proc.pid)
+
+
+def test_a_second_interrupt_while_stopping_still_kills_and_reaps(monkeypatch):
+    """止める猶予の間に 2 度目の中断（Ctrl+C）が届いても、組へ SIGKILL を送って直接の子を回収してから伝える（#5215。PR 5235 の r3-1）。"""
+    sent, waited = [], []
+
+    class Proc:
+        pid = 424242
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            waited.append(timeout)
+            return -9
+
+    def killpg(pgid, sig):
+        if sig == 0:
+            raise KeyboardInterrupt  # 猶予の間に終わったかを見るところへ届いた 2 度目の Ctrl+C
+        sent.append((pgid, sig))
+
+    monkeypatch.setattr(os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(os, "killpg", killpg)
+    with pytest.raises(KeyboardInterrupt):
+        process_group.stop_group(Proc())
+    assert sent == [(424242, signal.SIGTERM), (424242, signal.SIGKILL)] and len(waited) == 1

@@ -18,7 +18,7 @@ from ndf.domains.crossreview.fixer import Launcher
 
 CHANGES_REQUIRED = fixgate_decide.CHANGES_REQUIRED
 # ラウンドの記録のテストの修正の並びのキー（#4850 の決定 6）
-TEST_FIXES = "test_fixes"
+TEST_FIXES = rd.TEST_FIXES
 # ラウンドの記録の CI の読み取りのキー（#4850 の決定 7）
 CI_KEY = "ci"
 # CI の結果を読めないときの注意（待たずに進む。#4850 の決定 7）
@@ -103,19 +103,41 @@ def after_tests(run: Any, round_no: int, record: dict[str, Any], start: str, lau
     """ラウンドテストを回し、終わり方か、次へ進むなら None を返す（`rounds_decide.ending`）。テストの修正を送れないか、テストを
     実行できなければ `errored`。テストの修正が入ったラウンドは収束にせず、次のラウンドの相手役にその差分を読ませる（不変条件 I3）。
     最後のラウンドで critical の無い修正が入れば責了（`_sign_off`）で、責了の条件がそろわなければ `errored`（不変条件 I4）。
-    修正の前の判定は、レビューの判定（`changes_required` なら修正担当が直した）と、ラウンドの記録の種類と critical の有無から読む。"""
+    修正の前の判定は、レビューの判定（`changes_required` なら修正担当が直した）と、ラウンドの記録の種類と critical の有無から読む。
+    修正のコミットが入ったか（責了の判定に使う）と、コミットは無いが相手役が確かめ直すものが残るか（次のラウンドへ進むだけ）を
+    分けて（`_round_change`）、初回も止まったテストの再開も同じ条件で決める（#5120）。"""
     reviewed = record["verdict"]
     status = _round_tests(run, round_no, record, start, launch)
     if status == fin.ERROR:
         record["verdict"] = fin.ERROR
         return fin.ERROR
     pre = rd.PreFix.FIX if reviewed == CHANGES_REQUIRED else rd.PreFix.TEST
-    critical, fixed = bool(record.get(rd.CRITICAL_KEY)), bool(record.get("fix"))
-    ended = rd.ending(rd.resumed_slot(record), pre, critical, fixed, status, _self_review(record) is not None)
+    critical = bool(record.get(rd.CRITICAL_KEY))
+    ended = rd.ending(rd.resumed_slot(record), pre, critical, _round_change(run, record), status, _self_review(record) is not None)
     if ended == fin.SIGNED_OFF and not _sign_off(run, record):
         ended = fin.ERROR
     record["verdict"] = CHANGES_REQUIRED if ended is None else ended
     return ended
+
+
+def _round_change(run: Any, record: dict[str, Any]) -> rd.Change:
+    """ラウンドに入った変更。相手役がまだ読んでいない修正のコミット（`rounds_decide.unreviewed_fix`）があれば `FIX`、無くても
+    確かめ直すもの（`_left_to_recheck`）が残れば `RECHECK`、どちらも無ければ `NONE`。"""
+    if rd.unreviewed_fix(record):
+        return rd.Change.FIX
+    return rd.Change.RECHECK if _left_to_recheck(run, record) else rd.Change.NONE
+
+
+def _left_to_recheck(run: Any, record: dict[str, Any]) -> bool:
+    """修正担当を起動したラウンドに、相手役が確かめ直すものが残るか。修正担当がまだ決めていない指摘か足すべき内容、コミットの無い
+    「直した」の報告（相手役が同じ HEAD で解消を確かめるまで済んだとしない）、ラウンドの始めに読んだ CI の失敗（解消した根拠が
+    無い）のどれか。修正担当を起動していないラウンドは偽（全件を見送って何も残らなければ、テストが通れば収束する）。"""
+    fix = record.get("fix")
+    if not fix:
+        return False
+    if store.list_of(fix, "fixed") or round_ci.ci_input(record.get(CI_KEY)).failed:
+        return True
+    return any(run.journal.pending(run.cfg.handed))
 
 
 def resume_tests(run: Any, launch: Launcher, record: dict[str, Any]) -> Optional[str]:
@@ -180,20 +202,29 @@ def _round_tests(run: Any, round_no: int, record: dict[str, Any], start: str, la
 
 
 def _fix_tests(run: Any, round_no: int, record: dict[str, Any], failed: Sequence[round_tests.Executed], launch: Launcher) -> Optional[bool]:
-    """落ちたテストを修正担当に直させて送る。直した結果を書かなければ偽、送れなければ None（呼び手は `errored` で終える）。
-    修正の記録は `record["test_fixes"]` に足し、指摘の修正の無いラウンドでは `record["fix"]` にも置く（次の起動が修正の記録の
-    欠けで止まらず、送れなかったコミットを送り直せる）。"""
+    """落ちたテストを修正担当に直させて送る。直した結果を書かない、または HEAD を進めなければ偽、送れなければ None（呼び手は
+    `errored` で終える）。HEAD を進めない修正（worktree だけの変更・過去の SHA の報告）は PR に届かないので、worktree で
+    テストを掛け直して PR の HEAD の成功と記録しない（`failed` で終える）。
+    修正の記録には、修正担当の起動の前後で HEAD が進んだか（`rd.ADVANCED`）を残す。修正の記録は `record["test_fixes"]` に足し、指摘の修正の無いラウンドでは `record["fix"]` にも置く（次の起動が修正の記録の
+    欠けで止まらず、送れなかったコミットを送り直せる）。修正担当の後の HEAD は 1 回だけ読み、送るかの判定にも使う。"""
     before = run.g.rev_parse("HEAD")
     run.save()
     extra = fixer.FixInput(tuple((e.command, e.output) for e in failed), tests_only=True, self_review=wants_self_review(record))
     fix = fixer.run_fixer(run, round_no, (), (), launch, extra)
     if fix is None:
         return False
+    # 修正担当の起動の前後で HEAD が進んだか。進んでいなければ、報告したコミット（過去の SHA のことがある）を未読の修正の根拠に
+    # しない（`rd.unreviewed_fix`。指摘の修正の `fixer.check_advanced` と同じコントラクト。#5120）
+    after = run.g.rev_parse("HEAD")
+    fix[rd.ADVANCED] = after != before
     record.setdefault(TEST_FIXES, []).append(fix)
     record.setdefault("fix", fix)
     run.save()
     fixer.consume(store.fix_result_path(run.cfg.state_dir, run.ref), round_no, f"tests{len(record[TEST_FIXES])}-round")
-    if not fixer.send_fix(run, round_no, before, fix):
+    if not fix[rd.ADVANCED]:
+        # 送るコミットが無い。worktree で掛け直して通っても PR の HEAD の成功ではない（Value 13）
+        return False
+    if not fixer.send_fix(run, round_no, before, fix, head=after):
         return None
     if "pushed" in fix:
         run.pushed.add(run.sent)

@@ -18,4 +18,4 @@ AI エージェントが実施する前提で、作業の A・H・L・C を類�
 | 着手前の 6 項目 | — | 要件の確定度・必要な情報の取得・変更の波及・検証のしやすさ・環境の準備・手戻りの見込み。それぞれ軽・重・判定できないの 3 値で、加点して時間へ換算せず、類似の実績を選ぶ材料と説明に使う | — | — | `docs/specifications/ndf-estimate.md` |
 | 見積もりの完了条件 | — | 見積もる作業がどこまで終われば完了かを、supervise のフェーズの名前（設計・実装・検査・開発版のデプロイ・リリース）で表したもの | — | — | `docs/specifications/ndf-estimate.md` |
 | 尺度を超える | — | A の見込みと Size 1 の基準との比が、尺度の最大を超えたときの Size の値。最大へ潰さず、分割を検討するマーカーにする | — | — | `docs/specifications/ndf-estimate.md` |
-| Size 1 の基準 | — | Size を A の見込みから丸めるときの単位の秒。設定が無ければ、実績のある課題のうち A の小さい 4 分の 1 の中央値 | — | — | `docs/specifications/ndf-estimate.md` |
+| Size 1 の基準 | — | Size を A の見込みから丸めるときの基準の秒。設定が無ければ、実績のある Issue のうち A の小さい 4 分の 1 の中央値 | — | — | `docs/specifications/ndf-estimate.md` |
