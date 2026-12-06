@@ -30,7 +30,7 @@ plugins/ndf/
         └── requirements_stage.py    # 記録のパスを対応付けて照らす
 ```
 
-依存の向き: `issues_cmd` → `issues_decide` → `issue_docs` の一方向で、`issue_docs` はどこにも依存しない（今の `inputs_decide` だけ）。`progress/run.py` は `issues_decide`（計画を作る）と `issues_cmd` の読み取りの関数（作業場所を調べる）を呼ぶ。`issues_cmd` は `progress` を呼ばず、事象の追記は `progress.store` の関数だけを使う。循環は無い。
+依存の向き: `issues_cmd` → `issues_decide` → `issue_docs` の一方向である。`issue_docs` が依存するのは、今と同じ `inputs_decide` だけである。`progress/run.py` は `issues_decide`（計画を作る）と `issues_cmd` の読み取りの関数（作業場所を調べる）を呼ぶ。`issues_cmd` は `progress` を呼ばず、事象の追記は `progress.store` の関数だけを使う。循環は無い。
 
 分け方の理由: 決定 3 の「パスの形の唯一の定義」を `issue_docs` に置き、判定（`issues_decide`）とファイル・GitHub・Git の読み書き（`issues_cmd`）を分ける。判定を純粋な関数にすると、`check` と `migrate` と次の工程を決める処理が同じ計画を使い、テストでファイルと GitHub を用意せずに分岐を縛れる。既存の `*_decide.py` と `*_cmd.py` の分け方（`requirements_decide`・`requirements_cmd`）に合わせた。
 
@@ -123,7 +123,7 @@ plugins/ndf/
 | `REQUIREMENTS_PATH` | 定数（正規表現） | `core/issue_docs.py` | `issues/([1-9][0-9]*)/requirements\.md` |
 | `LEGACY_PATH` | 定数（正規表現） | `core/issue_docs.py` | `^issues/issue-([1-9][0-9]*(?:-[1-9][0-9]*)*)-([^/]+)$` |
 
-数字は ASCII だけを使い、`fullmatch` でパス全体と合わせる。今の `REQUIREMENTS_PATH` の扱い（`\d` が全角数字に当たる、`$` が末尾の改行の前に当たる）を、ほかの正規表現にも広げる。`DESIGN_FILE` を `fullmatch` に変えても、使っている側（`mvv_gate`・`design_check`）は `match` で呼んでいて `$` で終わるので、当たる範囲は変わらない。
+数字は ASCII だけを使い、`fullmatch` でパス全体と合わせる。`\d` は全角数字に当たり、`$` は末尾の改行の前に当たる。今の `REQUIREMENTS_PATH` はこの 2 つを避ける書き方をしており、同じ書き方をほかの正規表現にも広げる。`DESIGN_FILE` を `fullmatch` に変えても、使っている側（`mvv_gate`・`design_check`）は `match` で呼んでいて `$` で終わるので、当たる範囲は変わらない。
 
 ### 既存の部品の再利用
 
@@ -206,7 +206,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `worktree_candidates`・`design_files`・`_render` | `EntryUnsafe` | Issue のディレクトリがリンク、ほかの利用者が差し替えられる | `open_existing_subdir`・`check_unshared` | 止める | 今と同じ `precondition` | 読むだけ・書く前に止まるので後始末は無い。直して打ち直せる |
+| `worktree_candidates`・`design_files`・`_render` | `EntryUnsafe` | Issue のディレクトリがリンク、ほかの利用者が書き込める | `open_existing_subdir`・`check_unshared` | 止める | 今と同じ `precondition` | 読むだけ・書く前に止まるので後始末は無い。直して打ち直せる |
 | `tree_candidates` | 両方の形がある | 移行で衝突して旧い形を残したコミット | `chosen_path` | 既定値で続ける（新しい形を採る） | 結果の `warnings` に旧い形のパス | 無し |
 | `move_one` | 対応付けたパスに本文が無い | メインディレクトリで移行の前後が食い違う | 本文の読み出し | 止める | 今の `MoveStopped`（`precondition`） | 移送の段階の記録は今と同じなので、打ち直せる |
 | `_History` | Issue のディレクトリのツリーを読めない | 部分クローンで欠けた・浅い履歴 | `cat-file` の結果 | 止める | 今と同じ `RequirementsError("precondition")` | 取得の後で打ち直せる |
@@ -218,7 +218,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `Tree.listing` | 新しい形のコミットと作業場所の両方で `issues/5300/plan.md` が並ぶ | 番号を持たない直下の文書も並ぶ | Issue のディレクトリがリンクで `UnitsFileError` |
 | `tree_candidates`・`lookup` | 旧い形だけのコミットを `--ref` で読む | 両方の形で新しい形と警告 | ツリーを読めない |
-| `_History`・`_choose` | 移行をまたいで本文を直し、確定仕様化で消した履歴から確定仕様化の直前の本文 | 前のコミットから新しい形があり、後で旧い形だけを消した履歴を削除に数えない。`requirements.md` を 2 つの番号が持つコミットで取り違えない | Git の子プロセスの数が、候補のコミットの数によらず今の上限に収まる |
+| `_History`・`_choose` | 旧い形で書き、`migrate` で移し、新しい形で本文を直し、確定仕様化で消した履歴から、消す直前の本文を返す | 前のコミットから新しい形があり、後で旧い形だけを消した履歴を削除に数えない。`requirements.md` を 2 つの番号が持つコミットで取り違えない | Git の子プロセスの数が、候補のコミットの数によらず今の上限に収まる |
 | `release_docs`・`_results_documents` | 旧い形のコミットの SHA から当時の文書を読む | 両方の形のコミットで、`--ref`・ブランチの起点・リリースの記録が同じ本文 | — |
 | `_last_step`・`move_one` | 旧い形で記録した後に `migrate` を打ち、`move-requirements` の打ち直しが移送済みで終わる | 移送の前にメインディレクトリを移しても初回の移送が通る | 対応付けたパスに本文が無くて止まる |
 | `_design_numbers`・`_designs`・`gate_doc`・`_documents`・`requirements_of`・`design_files` | 新しい形から拾う | まとめた設計のどの番号でも拾う。`design-detail.md` を設計書に数えない（`design_paths`） | 旧い名前の `-design.md` を切り落として詳細設計のパスを作ると落ちる |
@@ -233,26 +233,26 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_migration_move` | `progress/run.py` | 新設 | `(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]` | 手が工程を始めるときに、調べる作業場所の移行の計画を作り、`migrate` のコマンド・人への質問・止まりのどれかを結果として返す。返す物が無ければ警告を足して None を返す |
+| `_migration_move` | `progress/run.py` | 新設 | `(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]` | 次の操作（`Move`）が工程の開始であるときに、調べる作業場所の移行の計画を作り、`migrate` のコマンド・人への質問・止まりのどれかを結果として返す。返す物が無ければ警告を足して None を返す |
 | `_drive` | `progress/run.py` | 変更 | 変えない | `_compared_move` の後、`play_move` の前に `_migration_move` を呼び、結果があればそれを返す |
 
 - `_migration_move`
   - 事前条件: `v` は `_compared_move` が照らした後の記録
-  - 事後条件: 返す結果は次の表のどれか。None のときは `d.warnings` に「移せない」ものの理由が入っている
+  - 事後条件: 返す結果は次の表のどれか。「移せない」だけで None を返すときは、`d.warnings` にその理由が入っている
   - 副作用: 作業場所の `issues/` と `git ls-files` を読む。GitHub を読まない。ファイルを書かない
 
 ### 分岐の条件と結果
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `_migration_move` | 手が工程を始める手でない | None（調べない） |
+| `_migration_move` | 次の操作が工程の開始でない | None（調べない） |
 | `_migration_move` | 計画に「すぐ移せる」がある | `ok` の結果で、`next` に `ndf records issues migrate --root <作業場所> --with-settings`（worktree のとき）を入れる |
 | `_migration_move` | 「すぐ移せる」が無く、「承認待ち」がある | `stopped`（`needs_human`）。`items` に移す一覧、`next` に `ndf records issues answer --operation migrate ...` |
 | `_migration_move` | 「承認待ち」か「移せない」に、スプリントの Issue の番号を名前に持つファイルがある | `stopped`（`needs_human`）。ファイルと理由 |
 | `_migration_move` | 「移せない」だけ | None。理由を `d.warnings` へ |
 | `_migration_move` | 何も無い | None |
 
-調べる作業場所は、スプリントの文脈に worktree のパスがあればその worktree、無ければ `d.cwd` のメインディレクトリである（決定 3）。手が工程を始めるときだけ調べるのは、1 回の `_drive` で手が最大で工程の数の 3 倍ほど回り、そのたびに作業場所を走査しないためである。
+調べる作業場所は、スプリントの文脈に worktree のパスがあればその worktree、無ければ `d.cwd` のメインディレクトリである（決定 3）。次の操作が工程の開始であるときだけ調べる。1 回の `_drive` では次の操作を決める処理が最大で工程の数の 3 倍ほど繰り返されるので、そのたびに作業場所を走査しないためである。
 
 ### 異常系の処理
 
@@ -405,7 +405,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `scan` | `issues/` か Issue のディレクトリがリンク、ほかの利用者が差し替えられる | 手で置いた・別の利用者 | `open_resolved`・`check_unshared` | 呼び出し元へ返す | 呼び出し元が `precondition` で止まる（次の工程を決める処理は警告にする） | 読むだけなので打ち直せる |
+| `scan` | `issues/` か Issue のディレクトリがリンク、ほかの利用者が書き込める | 手で置いた・別の利用者 | `open_resolved`・`check_unshared` | 呼び出し元へ返す | 呼び出し元が `precondition` で止まる（次の工程を決める処理は警告にする） | 読むだけなので打ち直せる |
 | `scan` | `git ls-files` が失敗 | Git の誤り | 終了コード | 呼び出し元へ返す | 同上 | 同上 |
 | `issue_states` | 読めない選択がある | GitHub の失敗・権限 | `aliased_partial` の `Unread` | 呼び出し元へ返す（読めなかった番号として） | `check` が `github` にする | 同上 |
 | `check` | 開閉を一部か全部読めない | GitHub の失敗 | `issue_states` の `Unread` | 呼び出し元へ返す | `stopped`（`github`）。`unreadable` の行と、読めた分の行 | 何も書かないので打ち直せる |
@@ -432,7 +432,7 @@ plugins/ndf/
 | 同じ一覧への 2 つの `cleanup` | 退避の記録・退避先 | 一覧ごとのファイルのロック（`.ndf/var/issues-cleanup/<一覧の識別子>/lock`） | 取れなければ `store_in_use`。退避の記録から続ける |
 | `check` と `migrate`・`cleanup` | 作業場所のファイル | 取らない | `check` は読むだけなので、途中の状態を見ても次の `check` で正しい結果になる |
 
-ロックをファイルに置くのは、移送（`requirements_stage.move_one`）が同じ形でロックを取っていて、プロセスが落ちてもロックが残らないためである。
+ロックはファイルのロックで取る。プロセスが落ちてもロックが残らないためである。要求仕様書を worktree へ移す処理（`requirements_stage.move_one`）も同じ形でロックを取っている。
 
 ### ログと記録の出力
 
