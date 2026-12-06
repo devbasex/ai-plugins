@@ -34,13 +34,18 @@ class LoginError(Exception):
         self.kind = kind
 
 
-def keychain_failure(got: Union[keychain.Result, str], name: str, fallback: bool = False) -> LoginError:
+def keychain_failure(got: Union[keychain.Result, str], name: str, fallback: bool = False, remove: bool = False) -> LoginError:
     """`security` の失敗を、原因の種類と利用者への文にする（決定 8 の表）。値と標準エラーは文に入れない。
 
     `got` が文字列のときは、対象がアカウント専用のディレクトリでない（`not_account_local`）。`fallback` は、項目が無いときに
-    予備のファイルがあったことを添える。"""
-    retry = f"ndf relay account add {name} をやり直す"
+    予備のファイルがあったことを添える。`remove` は削除の失敗で、打ち直す案内を `account remove` にする。"""
+    retry = f"ndf relay account {'remove' if remove else 'add'} {name} をやり直す"
     if isinstance(got, str):
+        if remove:
+            return LoginError(
+                "refused",
+                "資格情報の保存先が専用のディレクトリでない。項目には触れていない（ログアウトも登録の削除もしていない）。保存先を直してから ndf relay account remove をやり直す",
+            )
         return LoginError(
             "refused", "資格情報の保存先が専用のディレクトリでない。項目には触れていない。別の名前で ndf relay account add をやり直す"
         )

@@ -312,7 +312,19 @@ def _acc_remove(store: Path, a: argparse.Namespace) -> int:
     # 残りは取得の排他を待つ前に見た（上の seen）。待つ間にほかの端末が残りを片付けても、この呼び出しは残りの後始末だけで返す
     with _fetching(store, name):
         forget = _forget_after(identity.load().state_dir, store, name, warnings)
-        got = account_registry.remove_account(store, name, release, forget, seen=seen)
+        mac = account_login.account_files.keeps_in_keychain()
+        got = account_registry.remove_account(
+            store,
+            name,
+            release,
+            forget,
+            seen=seen,
+            guard=(lambda: account_login.check_item(store, name, os.environ)) if mac else None,
+            purge=(lambda: account_login.purge_item(store, name, os.environ)) if mac else None,
+        )
+    if got.blocked:
+        kind, detail = got.blocked
+        return result.emit(result.stopped(TOOL, kind, detail, items=[{"name": name, "kind": "oauth"}]))
     item = {"name": name, "kind": "oauth"}
     if got.leftovers:
         # 前の削除が消し残した世代だけを消した。今の登録は外していない（外すのは残りが無くなった後の削除）

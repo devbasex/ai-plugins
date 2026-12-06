@@ -861,3 +861,71 @@ def test_5138_a_broken_registration_is_refused_off_macos(tmp_path, monkeypatch):
     (d / reg.ACCOUNT_FILE).write_text("{broken")
     with pytest.raises(reg.AccountError):
         account_login.check_name(tmp_path, "work1")
+
+
+def test_5138_11_sweep_removes_a_finished_commit_dir_but_keeps_one_still_committing(mac, monkeypatch):
+    real = _crash_before(monkeypatch, "placing")
+    _mac_start(mac)
+    with pytest.raises(_Crash):
+        _mac_login(mac)
+    monkeypatch.setattr(account_register, "_write_commit", real)
+    assert account_login.sweep_pending(mac.store, now=99999.0) == set()  # 確定の途中は期限を過ぎても捨てない
+    assert (reg.pending_dir(mac.store, "work1") / "commit.json").is_file()
+    got = account_login.add(mac.store, "work1", None, mac.env, now=99999.0)  # 打ち直しが確定を終える
+    assert got.email == "a@example.com"
+
+
+def test_5138_11_sweep_removes_the_dir_of_a_finished_commit(mac, monkeypatch):
+    _mac_start(mac)
+    real = account_register.reg.discard
+    monkeypatch.setattr(account_register.reg, "discard", lambda path: (_ for _ in ()).throw(OSError("busy")))
+    _mac_login(mac)
+    monkeypatch.setattr(account_register.reg, "discard", real)
+    assert (reg.pending_dir(mac.store, "work1") / "commit.json").is_file()
+    assert account_login.sweep_pending(mac.store, now=99999.0) == {"work1"}
+    assert not reg.pending_dir(mac.store, "work1").exists() and reg.load(mac.store, "work1").email == "a@example.com"
+
+
+def test_5138_11_sweep_keeps_a_commit_of_another_generation(mac, monkeypatch):
+    _mac_start(mac)
+    real = account_register.reg.discard
+    monkeypatch.setattr(account_register.reg, "discard", lambda path: (_ for _ in ()).throw(OSError("busy")))
+    _mac_login(mac)
+    monkeypatch.setattr(account_register.reg, "discard", real)
+    rec = account_register.read_commit(mac.store, "work1")
+    account_register._write_commit(account_register.commit_path(mac.store, "work1"), {**rec, "generation": "f" * 32})
+    assert account_login.sweep_pending(mac.store, now=99999.0) == set()
+    assert reg.pending_dir(mac.store, "work1").exists()
+
+
+def test_5138_11_discard_keeps_the_directory_when_the_pending_item_cannot_be_deleted(mac):
+    _mac_start(mac)
+    mac.items[mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env)] = "x"
+    mac.fail["delete"] = "locked"
+    with pytest.raises(account_login.LoginError, match="ロックを解除"):
+        account_login.discard_pending(mac.store, "work1", mac.env)
+    assert reg.pending_dir(mac.store, "work1").exists()
+    del mac.fail["delete"]
+    account_login.discard_pending(mac.store, "work1", mac.env)
+    assert not reg.pending_dir(mac.store, "work1").exists() and _mac_item(mac, pending=True) is None
+
+
+def test_5138_remove_purge_item_deletes_only_the_final_item_and_treats_absent_as_done(mac):
+    _registered_for_relogin(mac)
+    assert account_login.check_item(mac.store, "work1", mac.env) is None and mac.calls == []  # security を打たない
+    assert account_login.purge_item(mac.store, "work1", mac.env) is None and _mac_item(mac) is None
+    assert account_login.purge_item(mac.store, "work1", mac.env) is None  # 既に無い
+
+
+def test_5138_remove_purge_item_reports_a_failure_with_the_remove_guidance(mac):
+    _registered_for_relogin(mac)
+    mac.fail["delete"] = "locked"
+    kind, text = account_login.purge_item(mac.store, "work1", mac.env)
+    assert kind == "precondition" and "ロックを解除" in text and "account remove work1" in text and _mac_item(mac) is not None
+
+
+def test_5138_remove_check_item_refuses_a_shared_target(mac, monkeypatch):
+    _registered_for_relogin(mac)
+    monkeypatch.setattr(account_login.account_files, "check_target", lambda target: "not_account_local")
+    kind, text = account_login.check_item(mac.store, "work1", mac.env)
+    assert kind == "refused" and "remove" in text

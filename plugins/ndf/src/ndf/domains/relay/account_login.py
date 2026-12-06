@@ -246,14 +246,20 @@ def sweep_pending(store: Path, now: float, raise_for: Optional[str] = None) -> s
     return gone
 
 
+def _committed(store: Path, name: str) -> bool:
+    """確定が済んでいるか（確定の記録の世代が、本登録の `account.json` の世代と同じ）。残るのは捨て損ねた途中のディレクトリだけ。"""
+    rec = account_register.read_commit(store, name)
+    return rec is not None and account_register.current_generation(store, name) == rec["generation"]
+
+
 def _discard_expired(store: Path, name: str, now: float, strict: bool = False) -> bool:
     """その名前の登録の排他の中で期限を確かめ直し、過ぎていれば捨てて真。排他を持つ処理があれば待たずに偽。
 
     項目を消せなければ偽（`strict` なら、その `LoginError` を投げる）。"""
     try:
         with reg.locked(store, name, wait=0):
-            if not _expired(store, name, now) or _commit_path(store, name).exists():
-                return False  # 確定の途中（commit.json がある）は捨てない。打ち直しが続ける
+            if not _expired(store, name, now) or (_commit_path(store, name).exists() and (strict or not _committed(store, name))):
+                return False  # 確定の途中（commit.json があり、本登録の世代が違う）は捨てない。打ち直しが続ける。登録する名前（strict）は、確定が済んでいても打ち直しの続きが登録済みとして返す
             discard_pending(store, name)
             return True
     except reg.AccountLockTimeout:  # noqa: NDF401 ファイル: 処理中の登録は見送る
@@ -556,3 +562,21 @@ def logout(store: Path, name: str, environ: Mapping[str, str]) -> bool:
         return False
     p = _auth(claude, reg.account_dir(store, name), environ, "logout")
     return p is not None and p.returncode == 0
+
+
+def check_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[tuple[str, str]]:
+    """本登録の項目を消してよい対象か（I1。`security` は打たない）。拒めば (原因の種類, 文)。"""
+    refused = account_files.check_target(_target(store, name, environ))
+    if refused is None:
+        return None
+    err = keychain_failure(refused, name, remove=True)
+    return err.kind, str(err)
+
+
+def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[tuple[str, str]]:
+    """本登録の項目を消す。消せたか項目が無ければ None、失敗なら (原因の種類, 文)。"""
+    got = account_files.item_delete(_target(store, name, environ))
+    if not isinstance(got, str) and (got.kind == "ok" or account_files.item_missing(got)):
+        return None
+    err = keychain_failure(got, name, remove=True)
+    return err.kind, str(err)
