@@ -678,7 +678,7 @@ def _exists_at(fd: int, name: str) -> bool:
     """`fd` のディレクトリに `name` があるか（リンクをたどらない。読めなければ在るとして消さない側へ倒す）。"""
     try:
         os.stat(name, dir_fd=fd, follow_symlinks=False)
-    except FileNotFoundError:
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 無いと分かったので消してよい側を返す
         return False
     except OSError:  # noqa: NDF401 ファイル: 有無を確かめられなければ固定のファイルを消さない
         return True
