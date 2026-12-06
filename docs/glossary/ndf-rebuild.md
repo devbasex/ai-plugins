@@ -24,7 +24,7 @@
 | 初期構成 | — | 新しいディレクトリに最初に置く `plugin.json`・依存の lock・エントリポイント・CI のジョブ・テストの保存先（#1142 の子 X0）。スケルトン（SKILL.md の bash）とは別 | — | — | `docs/specifications/ndf-rebuild.md` |
 | レビューの項目 | — | 設計レビューの Issue の本文（進行のセクションより前）にある、取り消し線の無いチェックボックスの行 1 つ（#1142 の作り直し） | — | — | `docs/specifications/ndf-rebuild.md` |
 | ルートの表 | — | レビューの項目ごとに、ルートの子・順番・新設か追補か・要求の行を持つ 1 つの表（#1142 の作り直し） | — | — | `docs/specifications/ndf-rebuild.md` |
-| 追補の単位 | — | 閉じた子へ足す作業を、元の子の名前に + を付けて別の子にしたもの（例: X1+） | — | — | `docs/specifications/ndf-rebuild-review-scope.md` |
+| 追補の子 | — | 閉じた子へ足す作業を、元の子の名前に + を付けて別の子にしたもの（例: X1+） | 追補の単位 | — | `docs/specifications/ndf-rebuild-review-scope.md` |
 | 要求の行 | — | #1142 の要求仕様の行番号か受け入れ条件の番号。レビューの項目の根拠になる | — | — | `docs/specifications/ndf-rebuild-review-scope.md` |
 | 目的の物差し | — | 作り直しの目的（AI の判断をスクリプトへ移す・使用量を減らす）を測るスクリプトと規則 | — | — | `docs/specifications/ndf-rebuild-review-scope.md` |
 | 選択の記録 | — | ルートを選ぶたびに 1 行残す事象。選んだ主体（スクリプト・conductor・人）・規則の番号・ルートを持ち、目的の物差しが数える（#1142 の作り直し） | — | — | `docs/specifications/ndf-rebuild-measure.md` |

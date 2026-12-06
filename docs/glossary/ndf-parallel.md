@@ -14,7 +14,7 @@
 | リリースの提示のリクエスト | `release_ready` | 耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト（release_ready） | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
 | バンドル | `bundle` | 1 本の設計 Pull Request で決める Issue の集合 | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
 | Issue グループ | — | マイルストーンの説明に書く、触る場所の見込みと依存で分けた Issue の集合。スプリント実行計画を書くときの作業の候補。スプリント実行計画の JSON では、Issue グループ 1 つを作業 1 つ（works[].issues）にし、Issue グループの依存を作業の after にする | 課題グループ | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
-| 変更重複 | — | 2 つの Pull Request が同じファイルを触ること。セクション（見出し）・関数の単位で程度を分ける | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
+| 変更重複 | — | 2 つの Pull Request が同じファイルを触ること。セクション（見出し）・関数ごとに程度を分ける | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
 | 並行度 | — | 対象の Pull Request のうち、2 本以上が同時に開いていた時間の割合 | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
 | 予備メモリ | — | 同じ VM に常駐する他のプロセスの揺れのために空けておくメモリ。既に動いているオーケストレーターの本体と担当は MemAvailable から引かれているため含めない | — | — | `docs/specifications/ndf-execution-plan-and-parallel-capacity.md` |
 | エピック | `epic` | 複数のスプリント・レーン・バージョンにまたがる作業のまとまり。並列開発計画 1 つか、続く複数の並列開発計画で進める | — | — | — |
@@ -98,7 +98,7 @@
 | Issue のまとまり | — | 並列開発計画のレーンに行（input・rows）を直接書くときは、同じスプリントの中で 1 つの実装の Pull Request としてレビューする Issue の組。1 つのスプリントに複数のまとまりを置け、まとまりごとに実装の Pull Request を作る。スプリント実行計画では、この組を 1 つの作業として書き、1 つのスプリントで進める。そのスプリントで作る実装の Pull Request の分け方は、スプリントの中の実装計画で決める。1 件の Issue だけのまとまりもある | 課題のまとまり | — | `docs/specifications/ndf-parallel-issue-bundles.md` |
 | 代表の Issue | — | Issue のまとまりの先頭の Issue。まとまりの設計文書と実装の Pull Request はこの Issue の番号で作り、ほかの Issue の受け入れ条件をマージする | 代表の課題 | — | `docs/specifications/ndf-parallel-issue-bundles.md` |
 | 疎なまとまり | — | 触る場所の見込みが互いに重ならない、Issue のまとまりの組 | — | — | `docs/specifications/ndf-parallel-issue-bundles.md` |
-| まとまりの単位のレビュー | — | 1 つの Issue のまとまりの Issue が変えた差分だけを範囲にした cross-review | — | — | `docs/specifications/ndf-parallel-issue-bundles.md` |
+| まとまりごとのレビュー | — | 1 つの Issue のまとまりの Issue が変えた差分だけを範囲にした cross-review | まとまりの単位のレビュー | — | `docs/specifications/ndf-parallel-issue-bundles.md` |
 | 起動の待ち | — | 行を始める起動をせず、次の周で実行し直すこと。マシン全体の稼働中のレーンとほかの動いている名前つきのラッパーの数に 1 を足すと上限を超えるとき・起動の排他を取れないとき・ラッパーの一覧を読めず自分の計画だけで上限を超えるときに耐久ワークフローが置く。起動の失敗に数えない | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | 起動の排他 | — | 同じマシンの耐久ワークフローが、稼働中の数を数えてからレーンを起動するまでを 1 つずつ行うための排他（<状態の保存先>/parallel/admit.lock） | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | 1 スプリントのレーン | — | 並列開発計画のレーンのうち、最初の入力が Issue の番号（`/goal /ndf:development-workflow #<課題>`）のもの。開発ループのレーン・一時レーンと区別する | — | — | `docs/specifications/ndf-parallel-lane-end-and-verify-close.md` |
@@ -125,11 +125,11 @@
 | マシンの設定 | — | 同時に動かす稼働中のレーンと名前つきのラッパーの数の上限を、マシンごとに状態の保存先（relay/hub/cap.json）へ置く値。ndf relay cap が書き、リレーハブと耐久ワークフローが判定のたびに環境変数と上限の設定より先に読む | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | 稼働中のレーン | — | 実行中の行を持つか、ラッパーが動いているレーン。承認ゲート・質問の回答を待つ行を持つレーンを含む。マシン全体の同時実行の上限はこの数とほかの名前つきのラッパーを 1 本ずつ数える | マシンのプランの本数 | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | 起動の許可 | — | 耐久ワークフローが行を始める起動の前に、マシンの起動の排他の中で稼働中の数を数え、上限に収まるときだけ起動させる判定。収まらなければ起動の待ちに置く | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
-| 変えたファイル | `changed_files` | 単位の PR の差分に現れたファイル。計画を進める耐久ワークフローが拾ってレーンの行に記録し、重なりの知らせだけに使う。レーンの触る場所には足さない。計画の検査（I13）では断らない | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
+| 変えたファイル | `changed_files` | ユニットの PR の差分に現れたファイル。計画を進める耐久ワークフローが拾ってレーンの行に記録し、重なりの知らせだけに使う。レーンの触る場所には足さない。計画の検査（I13）では断らない | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
 | 重なりの知らせ | `touches_overlap` | 同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えるリクエスト。別の計画のレーンとの重なりも含む | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
 | 消えたレーン | — | 再開の判定で、実行中の作業（スプリントか開発ループ）を持ち、ラッパーが動いていないと確かめられ、記録の読み取りの失敗・動いている工程の処理・回答待ちによる持ち越しにも当たらないレーン | — | — | `plugins/ndf/skills/development-workflow/references/parallel.md` |
 | 再開の指示 | `row_recovery_requested` | 実行中か区切りで止めた計画に ndf lanes start を実行するか、--instructed を付けずに ndf lanes run で監視を再開したときに、実行中の作業へ記録する指示。耐久ワークフローは、指示のあった作業のレーンが消えていれば 1 回だけ起動し直す | — | — | `plugins/ndf/skills/development-workflow/references/parallel.md` |
-| フェーズ | — | 並列開発計画が排他と順序を決める単位で、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
+| フェーズ | — | 並列開発計画が排他と順序を決める区切りで、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | フェーズの排他 | — | ほかのレーンの行との間で、同じフェーズに入ってよいかを決める規則。`none`・`after_touches`・`registered_paths`・`organizer_batch` の 4 種類 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | フェーズの順序 | — | 同じ行の中で、どのフェーズが終わった後に始めてよいか。フェーズの表の `requires` が持ち、排他とは別に判定する | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | フェーズの待ち | — | 行がフェーズの最初の工程の手前で、そのフェーズの排他が許すまで止まっている状態。レーンのステートマシンの `row_held` で表す。実装の待ちはその 1 つ | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |

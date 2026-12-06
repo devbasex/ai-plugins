@@ -42,7 +42,7 @@ release が走らせるリリースの種別・リリースコマンド・公開
 | 承認の外のコミット | — | 承認したコミットから比べた HEAD までに入ったコミットのうち、このバージョンのデプロイの PR のものでないもの。リリース対象（`plugins/`・`.claude-plugin/`）に触れるものがあればリリースは承認ゲートで止まる | — | — | `docs/specifications/ndf-release-approved-commit.md` |
 | 承認の記録 | — | 承認資料の欄の 1 つ。リリース承認ゲートを承認したときの承認したコミットの SHA と、承認した者・時刻を持つ。承認資料を書き直すと消え、承認し直すまでリリースは通らない | — | — | `docs/specifications/ndf-release-approved-commit.md` |
 | 更新情報のセクション | — | plugin の README の `## 更新情報` のセクション。バージョンを名乗らず、GitHub Releases の一覧（バージョンごとの変更点）を参照する固定の案内だけを持つ。リリースの手順は書かない | 更新情報の節 | — | `docs/specifications/ndf-release-readme-update-info.md` |
-| 変更点 | — | 版上げの PR の本文に、NDF が単位ごとに組んでマーカーで囲んで載せる、利用者向けの変化の一覧と移行の手順の一覧。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT で、その単位の GitHub Release の本文になる | バージョンのセクション、版の節 | — | `docs/specifications/ndf-release-notes-github-release.md` |
+| 変更点 | — | 版上げの PR の本文に、NDF がパッケージごとに組んでマーカーで囲んで載せる、利用者向けの変化の一覧と移行の手順の一覧。そのバージョンの利用者向けの変化と移行の手順の全件の SSOT で、そのパッケージの GitHub Release の本文になる | バージョンのセクション、版の節 | — | `docs/specifications/ndf-release-notes-github-release.md` |
 | 範囲の終点 | — | 変更点と承認資料の「含む PR」に並べる PR の範囲の、新しい側の端のコミット。出すバージョンのコミット（リリースのブランチの先頭か、承認に出すコミット）を指す | — | — | — |
 | リリースタグ | — | 正式版を出したときに本番チャネルのコミットへ打つタグ `<プラグイン>--v<バージョン>`。リリースタグのあるバージョンの GitHub Release は工程から書き換えない | — | — | — |
 | 子の箇条 | — | PR 本文の箇条書きで、前の項目より字下げした箇条。親の項目の一部として読む | — | — | `docs/specifications/ndf-release-readme-update-info.md` |
@@ -51,7 +51,7 @@ release が走らせるリリースの種別・リリースコマンド・公開
 | 補足の表 | — | リリース後テストの記録のうち、Issue の表でない表（例: 主なテストの実行の表）。Issue を閉じる判定にも承認資料にも使わない | — | — | `docs/specifications/ndf-sprint-close-acceptance-criteria.md` |
 | 版数を上げないリリース | — | 版数を変えず、既定ブランチへのマージかコミットの反映で本番へ届けるリリース | 版数を上げない配布 | — | `docs/specifications/ndf-production-release-record.md` |
 | 範囲の PR | — | 直前の正式版のタグから範囲の終点までに、ベースブランチへ merge commit か squash merge で入った PR と、スプリント経由の PR の和。`--prs` で渡した番号は、マージコミットが範囲の終点の祖先であるものだけを含む。版上げの PR と、PR でない番号（squash の件名の `(#N)` が Issue を指すもの）は含まない | — | — | `docs/specifications/ndf-release-approval-included-prs.md` |
-| 版上げの PR | — | head が release/v<バージョン> で、版数を書き、本文に承認資料と単位ごとの変更点を持ち、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk の通常の版上げでは、本番ブランチから切り、版数と設定の手順が書くファイルを変える。trunk の並列開発のまとめたリリースでは、それに加えて、まだ本番ブランチに入っていないまとめたスプリントの PR も入れる。ほかのリリース方式ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ | — | — | `docs/specifications/ndf-release-approval-included-prs.md` |
+| 版上げの PR | — | head が release/v<バージョン> で、版数を書き、本文に承認資料とパッケージごとの変更点を持ち、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk の通常の版上げでは、本番ブランチから切り、版数と設定の手順が書くファイルを変える。trunk の並列開発のまとめたリリースでは、それに加えて、まだ本番ブランチに入っていないまとめたスプリントの PR も入れる。ほかのリリース方式ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ | — | — | `docs/specifications/ndf-release-approval-included-prs.md` |
 | まとめの PR | — | 並列開発のまとめたリリースで、まとめたスプリントの PR がどれもバージョンを上げないときに、版上げの PR の代わりに作る本番ブランチ宛ての PR。head は release/bundle-<番号>-<番号> で、スプリントの PR を入れたコミットだけを持ち、バージョンを変えない | — | — | — |
 | 合格の行 | — | リリース後テストの表で、`結果` の列が `合格` で始まる行 | — | — | `docs/specifications/ndf-sprint-close-acceptance-criteria.md` |
 | 手で足したセクション | — | 承認資料の `## ` のセクションのうち、デプロイのステップ（approval-facts・notes --approval・changed-plugins --approval）が書く見出しに当たらないもの。作り直しの後も見出しと中身が残る | 手で足した節 | — | `plugins/ndf/skills/release/references/release-steps.md` |
@@ -105,7 +105,7 @@ release が走らせるリリースの種別・リリースコマンド・公開
 | 修正ステップ | — | CI が落ちたときにコードを直して push するプランのステップ（テンプレートの `ci-fix`・`fix-push`・`fix-base` と、それに続く `push`） | 直しのステップ | — | — |
 | fix の worker | — | 要求での修正ステップの呼び方。CI が落ちたときにコードを直して push するステップ（テンプレートの `ci-fix` とそれに続く `push`） | — | — | — |
 | リリースブランチ | — | ndf-next のリリース方式の行 `trunk` では、版上げの PR の head になるブランチ（`release/v<バージョン>`）。main へのマージの後に CD が main の HEAD から作り、版上げの PR のマージで消える。行 `merge_base_branch`・`release_branch` では `ndf-workflow` の同じ語の意味（本番チャネルへ入れる変更を集めるブランチ） | — | — | — |
-| 版上げのコミット | — | 版上げの PR の中で、バージョンの保存先のファイル（と設定の手順が書くファイル）を変え、単位ごとの変更点の SHA-256 の行を持つコミット。リリースの工程が版上げの PR のマージの前に入れる | — | — | — |
+| 版上げのコミット | — | 版上げの PR の中で、バージョンの保存先のファイル（と設定の手順が書くファイル）を変え、パッケージごとの変更点の SHA-256 の行を持つコミット。リリースの工程が版上げの PR のマージの前に入れる | — | — | — |
 | バージョン種別のラベル | — | main 宛ての PR がバージョン種別（MAJOR・MINOR・PATCH）を示すラベル（`release:major` など）。CD がマージの時点に読んでバージョンを上げる | 上げ幅のラベル、上げ幅の宣言 | — | — |
 | 検証ブランチ | — | main 宛ての開いた PR を集めて組む使い捨てのブランチ（ai-plugins では `verify/next`）。検証用マーケットプレイスが指し、main へ戻さない | 検証用ブランチ、検証の ref | — | — |
 | 検証用マーケットプレイス | — | 正式版のマーケットプレイスと違う名前で検証ブランチを指すマーケットプレイス。名前が違うので正式版と両方を登録できる。検証環境の種類の 1 つ | 2 つ目のマーケットプレイス | — | — |
@@ -120,15 +120,15 @@ release が走らせるリリースの種別・リリースコマンド・公開
 | ルールセット変更の許可 | — | ルールセットを変える `ndf ci queue-setup --apply` を打ってよいという利用者の許可を、変更の内容の識別子とともに Issue か PR のコメントへ書いた記録。記録が無いか、変更の内容が違えば、ルールセットを変えない | — | — | — |
 | 固定先 | — | 組織のルールセットの `workflows` の規則がコミットの SHA で固定する、merge queue の検査のコピー（`ndf-release-queue-check.yml`）を置くリポジトリ。検査を足す対象のリポジトリとは別にする | — | — | — |
 | 自己外し | — | NDF だけで照らす経路で、`ndf ci merge` が自分の入れた項目を merge queue から外すこと。外す前に理由を PR のコメントへ記録し、同じ承認で外した通算に上限がある | — | — | — |
-| バージョンの保存先 | — | リリースの単位のバージョンを持つファイルと、その読み書きのアダプタ（`plugin`・`json` など）。`.ndf/project.json` のセクション `branch_strategy` の `release.version_store` で選ぶ | — | — | — |
+| バージョンの保存先 | — | パッケージのバージョンを持つファイルと、その読み書きのアダプタ（`plugin`・`json` など）。`.ndf/project.json` のセクション `branch_strategy` の `release.version_store` で選ぶ | — | — | — |
 | リリースのワークフロー | — | 本番リリースのパイプライン。本番チャネルへ変更を届ける手順の並び | 本番のプラン | — | `docs/specifications/ndf-next-terms-and-settings-renames.md` |
 | 本番のマージ | — | 承認済みのコミットを、検査がそろうのを待ってから、ブランチ戦略の設定のマージの主体と方式（land_approved）で本番ブランチへ入れること。結果は入れた・merge queue へ入れた・人のマージを待つ・止まったのどれか | — | — | `docs/specifications/ndf-release-production-land-and-trunk-sprint.md` |
 | 名前の書式 | — | リリースタグ・リリースブランチの名前を、バージョン（と必要ならプラグインの名前）から作る書式。`.ndf/project.json` のセクション `branch_strategy` の `release` で変えられ、無ければ今の形になる | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
 | リリース対象外のファイル | — | バージョンを上げるかの判定で数えないファイル（テストなど）。既定は `contracts/domains/test-files.json` の行から作り、設定の `undistributed` で足せる | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
 | リリースの形の表 | — | リリースの形ごとの届き方と、ndf-next での扱い（扱う / 11.x へ回す理由）を持つ表（`plugins/ndf-next/contracts/domains/release-forms.json`）。設定の `release.form` の値ごとに 1 行 | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
-| バージョンの単位 | — | 1 つのバージョンを持つリリースの対象。バージョンの保存先 `plugin` ではマーケットプレイスに登録したプラグイン 1 つ、ほかの保存先ではリポジトリ全体の 1 つ。選んで集めるリリース方式の「リリースの単位」（スプリントブランチ）とは別 | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
-| 保存先のアダプター | — | バージョンの保存先の種類ごとに、バージョンの単位の一覧・バージョンの読み書き・書き換えてよいパスを同じインタフェースで持つ部品（`plugins/ndf-next/src/ndf/domains/release/version_store.py`） | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
-| 前のリリースの起点 | — | 前に出したバージョンの位置を表すコミット。前のバージョンのタグ、無ければ本番ブランチで今のバージョンが入ったコミット、それも無ければ本番ブランチの最初のコミット。バージョンの単位ごとに決まる。範囲の起点に使うのは、リリース方式が `trunk` の `release_pr` のときと、`release_branch`（選んだスプリントを集める方式）のときだけである。この 2 つは別の方式である | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
-| 範囲の起点 | — | 承認資料とリリースブランチに集める差分の範囲の、古い側の端のコミット。リリース方式で決まる。`merge_base_branch` は本番ブランチの HEAD、`trunk` の `release_pr` はバージョンの単位ごとの前のリリースの起点、`release_branch`（選んだスプリントを集める方式）も同じくバージョンの単位ごとの前のリリースの起点、`production_pr` は本番の PR と本番ブランチの分岐点 | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
+| パッケージ | — | 1 つのバージョンを持つリリースの対象。バージョンの保存先 `plugin` ではマーケットプレイスに登録したプラグイン 1 つ、ほかの保存先ではリポジトリ全体の 1 つ。選んで集めるリリース方式の「リリースするスプリント」（スプリントブランチ）とは別 | バージョンの単位 | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
+| 保存先のアダプター | — | バージョンの保存先の種類ごとに、パッケージの一覧・バージョンの読み書き・書き換えてよいパスを同じインタフェースで持つ部品（`plugins/ndf-next/src/ndf/domains/release/version_store.py`） | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
+| 前のリリースの起点 | — | 前に出したバージョンの位置を表すコミット。前のバージョンのタグ、無ければ本番ブランチで今のバージョンが入ったコミット、それも無ければ本番ブランチの最初のコミット。パッケージごとに決まる。範囲の起点に使うのは、リリース方式が `trunk` の `release_pr` のときと、`release_branch`（選んだスプリントを集める方式）のときだけである。この 2 つは別の方式である | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
+| 範囲の起点 | — | 承認資料とリリースブランチに集める差分の範囲の、古い側の端のコミット。リリース方式で決まる。`merge_base_branch` は本番ブランチの HEAD、`trunk` の `release_pr` はパッケージごとの前のリリースの起点、`release_branch`（選んだスプリントを集める方式）も同じくパッケージごとの前のリリースの起点、`production_pr` は本番の PR と本番ブランチの分岐点 | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
 | 再利用可能なワークフロー | — | GitHub Actions で `workflow_call` を持ち、ほかのリポジトリの workflow から `uses:` で呼べる workflow。NDF のリリースでは ai-plugins の `.github/workflows/ndf-release-reusable.yml` | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
 | 経路を動かすバージョン | — | リリース後に確かめる受け入れ条件の経路を実際に動かすコードのバージョン。配ったバージョンか、利用者の手元の旧いバージョンのどちらか。確かめる処理が配ったバージョンで初めて入り、配ったバージョンを更新元として動かす必要がある経路だけは、確かめる時点が次のリリースの後になる | — | — | `docs/specifications/ndf-post-release-records-close-gate-and-handoff-sections.md` |

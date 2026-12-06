@@ -31,12 +31,12 @@
 | ループの 1 回 | — | 開発ループの 1 回分。次のスプリントの選定・スプリント 1 つ・棚卸しと止まる条件の判定からなり、スプリントと 1 対 1 | 周回 | — | `docs/specifications/ndf-workflow-development-loop.md` |
 | 選定 | — | 開発ループの 1 回で、実装する Issue を棚卸しの順位と記録から選ぶ処理。選ばなかった Issue には落選の理由を残す | — | — | `docs/specifications/ndf-loop-select-prerequisites.md` |
 | 前提の Issue | — | ある Issue が依存する、別の open の Issue。棚卸しが記録した依存と並列の組の依存から順位の算出が合成した辺の先にある。閉じるまで、依存する Issue は選定で選ばれない | 前提の課題 | — | `docs/specifications/ndf-loop-select-prerequisites.md` |
-| ループの予算 | — | 開発ループが使ってよい量の上限。ループの回数・費用・経過時間で数える。どの単位も設定に数を書いたときだけ効き、書かない・null は無制限である | — | — | `docs/specifications/ndf-workflow-development-loop.md` |
+| ループの予算 | — | 開発ループが使ってよい量の上限。ループの回数・費用・経過時間で数える。どの上限も設定に数を書いたときだけ効き、書かない・null は無制限である | — | — | `docs/specifications/ndf-workflow-development-loop.md` |
 | 止まる条件 | — | 開発ループを止める、機械で判定できる条件。予算を超えた・同じ失敗が続いた・着手できる Issue が無い・MVV の外の Issue しか残らない・利用者が止めた | — | — | `docs/specifications/ndf-workflow-development-loop.md` |
 | ループの記録 | — | 開発ループの 1 回ごとの選定・承認ゲートの判定・バージョン・費用と秒・止まる条件の判定を持つ記録。メインディレクトリの .ndf/loop/<名>/loop.json が SSOT で、laps.md はそこから描画する | — | — | `docs/specifications/ndf-workflow-development-loop.md` |
-| スプリント MVV | — | スプリント単位の MVV。プロジェクト MVV の範囲での具体化 | ミッション MVV | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
-| 予算の既定 | — | 開発ループの予算の単位ごとの既定の値。リポジトリの .ndf/pace.json の loop.budget の値で、設定が無い単位は無制限。既定へ戻す指示を受けた単位はこの値へ戻る | — | — | `docs/specifications/ndf-development-loop-limits.md` |
-| 既定へ戻す指示 | — | 開発ループの予算の単位に、数の代わりに渡す値 default（`--budget-usd default`）。NDF が反映の時点の予算の既定でその単位を上書きする | — | — | `docs/specifications/ndf-workflow-development-loop.md` |
+| スプリント MVV | — | スプリントごとの MVV。プロジェクト MVV の範囲での具体化 | ミッション MVV | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
+| 予算の既定 | — | 開発ループの予算の項目ごとの既定の値。リポジトリの .ndf/pace.json の loop.budget の値で、設定が無い項目は無制限。既定へ戻す指示を受けた項目はこの値へ戻る | — | — | `docs/specifications/ndf-development-loop-limits.md` |
+| 既定へ戻す指示 | — | 開発ループの予算の項目に、数の代わりに渡す値 default（`--budget-usd default`）。NDF が反映の時点の予算の既定でその項目を上書きする | — | — | `docs/specifications/ndf-workflow-development-loop.md` |
 | 予算の履歴 | — | 開発ループの記録が持つ、予算の上書きの記録（`budget_history`）。予算が変わったときだけ、時刻・前の値・後の値の 1 行を足す | — | — | `docs/specifications/ndf-development-loop-limits.md` |
 | 人の判断待ちの行 | — | 開発ループの記録が持つ、人の回答（承認・変更要求・直して出し直す）を待つ Issue の行（`waiting`）。`sprint-state.py loop answer` で回答を書く。着手の前の Issue の状態を指す「人の判断待ち」とは別の語 | — | — | `docs/specifications/ndf-workflow-development-loop.md` |
 | 出し直しの指摘 | — | 設計承認ゲートで人が「直して出し直す」と回答したときに `--note` に渡したファイルの全文。レビューの担当が書く指摘ファイルとは別のもの | — | — | `docs/specifications/ndf-loop-human-answer-delivery.md` |
