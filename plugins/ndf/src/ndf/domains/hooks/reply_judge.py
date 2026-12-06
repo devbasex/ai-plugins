@@ -402,7 +402,7 @@ def endpoint_scope(env: Mapping[str, str], launch: Launch) -> str:
 
     材料は、親の起動引数のうち `endpoint.flags` に当たるオプションの名前（子はこの名前があれば値によらず拒む
     ので値は入れない）・プロジェクトの根・`CLAUDE_CONFIG_DIR`（設定の層の保存先）・`ANTHROPIC_CONFIG_DIR`（子の
-    `account_dir.effective_env` がプロファイルを読む保存先。相対パスはプロジェクトの根から解くので値のまま。`endpoint.flags`
+    `account_effective.effective_env` がプロファイルを読む保存先。相対パスはプロジェクトの根から解くので値のまま。`endpoint.flags`
     のオプションがあれば子はプロファイルを読む前に拒むので入れない）・名前が
     `endpoint.env_names` に前方一致する環境変数の名前（値は入れない）・親の実行ファイルの実パスと `[st_dev, st_ino]`
     （子は同一性が合わなければ `endpoint` を返すので、差し替えを検出した旧版の休みで新版の判定を止めない。`endpoint.flags`

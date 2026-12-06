@@ -961,10 +961,10 @@ def test_cli_row_by_plan_refuses_an_unknown_plan(repo, capsys, argv):
     assert out["cause"]["detail"].startswith("計画のステートマシン ") and out["cause"]["detail"].endswith(":nothing は無い")
 
 
-def test_lane_question_copies_the_reading_into_the_request(opened):
+def test_lane_question_copies_the_source_but_not_the_reading_into_the_request(opened):
     pid = _two(opened)
     wrapper = launch.wrapper_name(REPO, "p6", "b")
     with store.transaction(opened) as conn:
         key, _ = plan.ask_request(conn, pid, wrapper, {**QUESTION, "source": "gate:design", "reading": "ok"})
     view, _ = _view(opened, pid)
-    assert (view.requests[key].body["source"], view.requests[key].body["reading"]) == ("gate:design", "ok")
+    assert view.requests[key].body["source"] == "gate:design" and "reading" not in view.requests[key].body

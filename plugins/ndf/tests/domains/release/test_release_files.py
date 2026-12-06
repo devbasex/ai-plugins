@@ -758,7 +758,7 @@ def test_pr_5197_publish_reads_no_registration_of_a_commit_that_makes_no_tag(tmp
 
 
 def test_pr_5197_publish_keeps_a_newer_latest_across_a_tag_format_change(tmp_path: Path) -> None:
-    """PR 5197 の r3-6: タグの書式を変えた後に、古い書式のコミットのバージョンを公開し直しても、今の書式で読んだ Latest が同じ単位のより
+    """PR 5197 の r3-6: タグの書式を変えた後に、古い書式のコミットのバージョンを公開し直しても、今の書式で読んだ Latest が同じユニットのより
     新しいバージョンなら Latest にしない。"""
     root, _ = _bumped_repo(tmp_path)
     before = git_sandbox.sh(root, "rev-parse", "HEAD^").strip()
@@ -791,7 +791,7 @@ def _tag_setting(hub: FakeHub, tag: str, form: str | None) -> None:
 def test_pr_5197_publish_reads_the_latest_version_with_the_tag_format_at_its_commit(tmp_path: Path) -> None:
     """PR 5197 の r4-3・r5-6: 失敗した古い実行を再実行すると、公開するコミットも作業場所の HEAD も古いタグの書式で、新しい書式の
     Latest のタグを読めない。そのときはタグが指すコミットの設定の書式でタグを読む。人が編集できる Release の名前（ここでは古い
-    バージョンに書き換えた）は根拠にせず、同じ単位のより新しいバージョンなら Latest にしない。"""
+    バージョンに書き換えた）は根拠にせず、同じユニットのより新しいバージョンなら Latest にしない。"""
     root, _ = _bumped_repo(tmp_path)
     before = git_sandbox.sh(root, "rev-parse", "HEAD^").strip()
     git_sandbox.sh(root, "reset", "-q", "--soft", "HEAD^")
@@ -819,8 +819,8 @@ def test_pr_5197_publish_reads_the_latest_version_with_the_tag_format_at_its_com
     ],
 )
 def test_pr_5197_latest_is_judged_by_the_tag_format_at_its_commit(tag: str, form: str | None, want: str) -> None:
-    """PR 5197 の r5-6・r5-10: 既知の書式で読めない Latest のタグは、タグが指すコミットの設定の書式で読む。同じ単位のより新しい
-    バージョンだけ Latest にせず、別の単位・より古いバージョン・設定が無いタグなら Latest にする（Release の名前は読まない）。"""
+    """PR 5197 の r5-6・r5-10: 既知の書式で読めない Latest のタグは、タグが指すコミットの設定の書式で読む。同じユニットのより新しい
+    バージョンだけ Latest にせず、別のユニット・より古いバージョン・設定が無いタグなら Latest にする（Release の名前は読まない）。"""
     hub = FakeHub()
     hub.responses[("GET", "/repos/o/r/releases/latest")] = {"tag_name": tag, "name": "kit v9.9.9"}
     _tag_setting(hub, tag, form)

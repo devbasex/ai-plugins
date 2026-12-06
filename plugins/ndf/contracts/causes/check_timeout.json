@@ -1,0 +1,7 @@
+{
+  "meaning": "静的解析の suite が時間切れになった。直す worker へは回さず、人が見直してから打ち直す。suite ごとの上限を打ち直しでも超えた場合は、上限（test.lint_suite_seconds）か検査を見直す。ステップ全体の上限に当たって打てなかった・打ち直せなかった場合は、検査の数か所要時間を見直す",
+  "std_type": "timeout",
+  "exit": "failed",
+  "route": "human",
+  "retry": null
+}

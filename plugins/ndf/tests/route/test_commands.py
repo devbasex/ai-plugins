@@ -106,8 +106,8 @@ def test_ci_only_plans_drop_local_test_steps_and_follow_on():
     assert "test_command" not in route.needed(route.choose("implement"), local_tests=False)
     impl = route.render(route.choose("implement"), {k: v for k, v in values("implement").items() if k != "test_command"}, local_tests=False)
     by_id = {s["id"]: s for s in impl["steps"]}
-    assert by_id["fix"]["next"] == "base-merge" and by_id["ci-fix"]["next"] == "push-fixed"
-    assert by_id["ci-fix-before-review"]["next"] == "push"
+    assert by_id["fix"]["next"] == "base-merge" and by_id["ci-fix"]["next"] == "lint-fixed"
+    assert by_id["ci-fix-before-review"]["next"] == "lint"
     check = route.render(route.choose("check"), values("check"), local_tests=False)
     assert {s["id"]: s for s in check["steps"]}["fix"]["next"] == "refactor"
 
@@ -121,6 +121,25 @@ def test_route_test_reads_any_non_signal_failure_as_test_failed(tmp_path, monkey
         found = last_result(capsys.readouterr().out)
         assert (found["cause"]["kind"], found["metrics"]["exit_code"]) == ("test_failed", code)
         assert json.loads(out.read_text(encoding="utf-8")) == found
+
+
+def test_route_test_clears_the_causes_log_only_when_the_tests_pass(tmp_path, monkeypatch, capsys):
+    """PR 5191 の指摘 r3-4: 通ったテストは同じ原因の記録を消し、落ちの続きを区切る。落ちたときは残す。"""
+    log = tmp_path / "causes.jsonl"
+    log.write_text('{"key": "test_failed"}\n', encoding="utf-8")
+    monkeypatch.setattr(local_tests, "_run_passing", lambda argv: (1, None))
+    assert route.main(["test", "--causes-log", str(log), "--", "make test"]) == 1 and log.exists()
+    monkeypatch.setattr(local_tests, "_run_passing", lambda argv: (0, None))
+    assert route.main(["test", "--causes-log", str(log), "--", "make test"]) == 0 and not log.exists()
+    capsys.readouterr()
+
+
+def test_route_test_refuses_the_causes_log_with_failed_from(tmp_path, capsys, last_result):
+    """PR 5191 の指摘 r4-7: --failed-from の打ち方では記録を消さないので、--causes-log と組めば打たずに invalid で止まる。"""
+    log = tmp_path / "causes.jsonl"
+    log.write_text('{"key": "test_failed"}\n', encoding="utf-8")
+    route.main(["test", "--failed-from", str(tmp_path / "ci.json"), "--causes-log", str(log)])
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "invalid" and log.exists()
 
 
 def test_route_test_passes_signal_and_slot_results_through(tmp_path, monkeypatch, capsys):
@@ -372,13 +391,14 @@ def _serve_pull(monkeypatch, head: str, body: str) -> list[dict]:
             query = json.loads(request.content)["query"]
             # マージ先（develop）の設定は本番チャネル（main）でないので、承認の証跡を求めない（#4409）
             config = {"oid": "c1", "text": json.dumps({"branch_strategy": {"branches": {"base": "develop", "production": "main"}}})}
-            if "config: object" in query:
+            at_tip = {"target": {"oid": "t" * 40, "file": {"object": config}}}
+            if "pullRequest(number: $number)" in query:
                 pr = {"baseRefName": "develop", "headRefOid": head}
-                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "pullRequest": pr, "config": config}}})
-            if "object(expression" in query:
+                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "pullRequest": pr, "config": at_tip}}})
+            if "config: ref" in query:
                 # `release_config.read_pair` は同じ要求のエイリアスで PR の状態も読む（#4795）
                 pulls = {a: node for a in re.findall(r"(a\d+): pullRequest\(number", query)}
-                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "object": config, **pulls}}})
+                return httpx.Response(200, json={"data": {"repository": {"nameWithOwner": _REPO, "config": at_tip, **pulls}}})
             aliases = re.findall(r"(a\d+): pullRequests", query)
             return httpx.Response(200, json={"data": {"repository": {a: {"nodes": [node]} for a in aliases}}})
         if request.method == "PUT":
@@ -397,7 +417,10 @@ def _serve_pull(monkeypatch, head: str, body: str) -> list[dict]:
 
 def _merge_step(monkeypatch, tmp_path, body: str) -> tuple[int, list[dict], str]:
     """テンプレートの merge のステップの run を、feat/x の作業場所で打つ（GitHub は `_serve_pull` が回答する）。"""
-    step = step_of(plan_of("immediate_fix", branch="feat/x", merge_method="merge", production_gate="stop"), "merge")
+    # `merge_method_require` は `ndf route` が必ず埋める差し込み。見本の文字列のままだと `ndf ci merge` が知らない引数で止まるので、
+    # 方式を補ったときと同じ空の並びを渡す（このテストが確かめるのは残リスクの行で、方式が一致するかではない）
+    plan = plan_of("immediate_fix", branch="feat/x", merge_method="merge", merge_method_require=[], production_gate="stop")
+    step = step_of(plan, "merge")
     assert list(step.run[:3]) == ["ndf", "ci", "merge"]
     repo = repo_with_base(tmp_path, {"a.py": "a = 1\n"})
     git(repo, "remote", "add", "origin", f"https://github.com/{_REPO}.git")

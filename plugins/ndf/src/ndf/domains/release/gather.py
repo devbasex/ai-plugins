@@ -154,7 +154,7 @@ def included_commits(
     リリースブランチからのマージを除く。#3615 の決定 8）。版上げの PR かまとめの PR を本番ブランチへ入れたマージ（#5119）は、
     それ自体の番号を数えず、中のスプリントの PR の番号を数える（スプリントの PR を 1 本ずつ入れたときと同じ番号の集合）。
     スプリント経由の PR は、スプリントブランチの側の自分のコミットを指す。`inner` を渡すと、マージの内側（第 1 親..第 2 親）の読みを
-    親の組ごとに覚え、起点の違う範囲で同じマージに当たっても `git log` を打ち直さない（PR 5197 の r1-19）。"""
+    親の組ごとに覚え、起点の違う範囲で同じマージに当たっても `git log` を実行し直さない（PR 5197 の r1-19）。"""
     seen = inner if inner is not None else {}
     rows = _first_parent_rows(repo_git, f"{since}..{until}")
     for _sha, parents, subject in list(rows):

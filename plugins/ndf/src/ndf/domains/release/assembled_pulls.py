@@ -46,7 +46,7 @@ def open_releases(hub: GitHub, production: str, base: str, formats: names_decide
 
 
 def require_kept(repo_git: git_mod.Git, repo_name: str, before: str, after: str, what: str, hint: str) -> None:
-    """`what`（まとめの PR か、入れたスプリントの PR）が `before` から `after` で版数を変えていないこと。変えていれば、変えた単位と
+    """`what`（まとめの PR か、入れたスプリントの PR）が `before` から `after` で版数を変えていないこと。変えていれば、変えたユニットと
     `hint`（次の手）を書いた `AssembleError`。確かめられなくても `AssembleError`（確かめていないものを通さない）。"""
     try:
         drift = tagging.bundle_drift(repo_git, repo_name, before, after)
@@ -76,16 +76,17 @@ def pinned_bundle_tip(repo_git: git_mod.Git, ref: str, config: release_config.Co
     フィールドで読むので、照会の間にマージ先が進むと組が食い違いうる。固定した SHA の設定のファイルの blob が照会の設定の blob と
     同じことも確かめる（PR 5197 の r4-4）。ブランチ名がまとめの書式なら、分類の前にこの組を確かめる。分類を先にすると、照会の間に
     本番が `merge-queue` へ移り、設定の本文だけが移行前の値だったとき、正規のまとめの PR を版上げの PR として扱う（PR 5197 の r5-3）。
-    どちらかが違う・読めなければ `AssembleError`（打ち直す）。"""
+    どちらかが違う・読めなければ `AssembleError`（実行し直す）。"""
     if not names_decide.is_bundle_branch(config.pull.head_ref):
         return None
     got = repo_git.rev_parse(ref)
-    if got != config.base_sha:
-        shown = config.base_sha[:12] or "読めない"
-        raise AssembleError(f"設定の照会で読んだマージ先の先頭（{shown}）と、取得した {ref}（{got[:12]}）が違う。打ち直す")
+    # 設定の本文と同じ照会で読んだマージ先の先頭（`FileAt.tip`）で確かめる（承認資料の設定と同じコミット。PR 5197 の r3-8）
+    if got != config.base.tip:
+        shown = config.base.tip[:12] if config.base.tip else "読めない"
+        raise AssembleError(f"設定の照会で読んだマージ先の先頭（{shown}）と、取得した {ref}（{got[:12]}）が違う。実行し直す")
     blob = next((oid for _, kind, oid, _ in repo_git.tree_entries(got, production_merge.PROJECT_FILE) if kind == "blob"), None)
     if blob != config.base.oid:
-        raise AssembleError(f"設定の照会で読んだ設定が、マージ先の先頭 {got[:12]} の設定と違う（照会の間にマージ先が進んだ）。打ち直す")
+        raise AssembleError(f"設定の照会で読んだ設定が、マージ先の先頭 {got[:12]} の設定と違う（照会の間にマージ先が進んだ）。実行し直す")
     text = config.base.text
     if text is None:
         return None
@@ -100,7 +101,7 @@ def require_bundle_kept(repo_git: git_mod.Git, repo_name: str, tip_ref: str, unt
     """既にあるまとめの PR #`number` の今の HEAD `until` を本番ブランチ `tip_ref` へ入れても、版数が変わらないこと（変われば `AssembleError`）。
 
     承認資料が使う本番ブランチの先頭（`tip_ref` を解決したコミット）と PR の HEAD をメモリの上でマージしたツリーを、本番ブランチの先頭と
-    比べる。分岐点と比べると、分岐の後に本番ブランチで登録した単位の定義の版数を PR 側で変えたものを、両側を合わせて初めて現れる
+    比べる。分岐点と比べると、分岐の後に本番ブランチで登録したユニットの定義の版数を PR 側で変えたものを、両側を合わせて初めて現れる
     変化として見落とす（PR 5197 の r2-4）。組み立ての後に積まれたコミットも数える（PR 5197 の r1-16）。衝突してマージできなければ、
     確かめられないので止まる。"""
     tip = repo_git.rev_parse(tip_ref)
@@ -124,7 +125,7 @@ def require_queue_takes_bundle(hub: GitHub, production: str, strategy: Strategy)
 
     読むのはブランチに当たる規則の一覧（`hub.branch_rules`）だけで、ruleset ごとの取得・ブランチの取得・従来の保護の詳細の取得は
     打たない。キューの方式とマージ方式は一覧の `merge_queue` の規則に載っており、迂回の可否と従来の保護はここでは使わない。従来の保護の
-    詳細は管理の権限が要るので、読めない実行者でも組み立てを止めない（PR 5197 の r6-8）。"""
+    詳細は管理の権限が必要なので、読めない実行者でも組み立てを止めない（PR 5197 の r6-8）。"""
     try:
         rules = github_rules.rule_facts_of(hub.branch_rules(production), ())
     except GitHubError as exc:

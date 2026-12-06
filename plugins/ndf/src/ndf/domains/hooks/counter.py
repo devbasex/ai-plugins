@@ -35,6 +35,8 @@ class Counter:
         self.path = path
         self.data = data
         self._fd = fd
+        # `mark_seen` の予約（`confirm_seen` で書く）
+        self._pending: list[tuple[str, list[str], int]] = []
 
     @property
     def usable(self) -> bool:
@@ -71,9 +73,15 @@ class Counter:
         if self._fd is None:
             return
         try:
-            os.lseek(self._fd, 0, os.SEEK_SET)
-            os.ftruncate(self._fd, 0)
-            os.write(self._fd, json.dumps(self.data, ensure_ascii=False).encode("utf-8"))
+            # 書く中身を先に作る。作れない値（UTF-8 で表せない字など）があれば、今のファイルを切り詰めずに残す
+            payload = json.dumps(self.data, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError):  # 書けない状態は捨て、前の状態を残す
+            payload = None
+        try:
+            if payload is not None:
+                os.lseek(self._fd, 0, os.SEEK_SET)
+                os.ftruncate(self._fd, 0)
+                os.write(self._fd, payload)
         finally:
             fcntl.flock(self._fd, fcntl.LOCK_UN)
             os.close(self._fd)
@@ -123,6 +131,40 @@ class Counter:
         counts = self.data["counts"]
         counts[key] = counts.get(key, 0) + 1  # noqa: NDF502 ファイル: 初めてのキーは 0 回
         return counts[key]
+
+    def seen(self, key: str, item: str) -> bool:
+        """`seen[key]` に `item` があるか。数えない数え手は偽（覚えられないので毎回知らせる）。"""
+        found = self.data.get("seen")
+        items = found.get(key) if isinstance(found, dict) else None
+        return self.usable and isinstance(items, list) and item in items
+
+    def mark_seen(self, key: str, items: list[str], keep: int) -> None:
+        """`seen[key]` へ `items` を足す予約をする。`confirm_seen` を呼ぶまで状態へ書かない。
+
+        hook の出力を組み立て終えてから確定する（締め切りで出力が空になった呼び出しの案内を、案内済みにしない）。
+        `item` は突き合わせ用の識別子にし、パスなどを平文で置かない。
+        """
+        if self.usable and items:
+            self._pending.append((key, list(items), keep))
+
+    @property
+    def seen_reserved(self) -> bool:
+        """`mark_seen` の予約があり、`confirm_seen` で書くものがあるか。"""
+        return bool(self._pending)
+
+    def confirm_seen(self) -> None:
+        """予約した `seen` を書く。新しい順に `keep` 件だけ残す。利用者の入力で数え直さず、セッションの間は覚える。
+
+        `seen` は `_fresh` に足さない（`memo` と同じ理由）。
+        """
+        for key, items, keep in self._pending:
+            found = self.data.get("seen")
+            if not isinstance(found, dict):
+                found = self.data["seen"] = {}
+            old = found.get(key)
+            kept = [x for x in (old if isinstance(old, list) else []) if x not in items]
+            found[key] = [*kept, *items][-keep:]
+        self._pending = []
 
     def remember(self, key: str, item: str, value: dict, keep: int) -> None:
         """`memo[key]` に今の入力の番号を添えて `item` の値を置く。入力の替わった値と、`keep` を超えた古い値を消す。

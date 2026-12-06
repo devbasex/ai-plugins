@@ -4,6 +4,10 @@
 入れる。見回りと端末の中継を止めない。ファイルを書くのは取得の中だけで、このスレッドは画面と `log.jsonl` に書かない
 （返りを読む見回り（`FetchSteps._drain_fetch`）が書く）。止めるとき（`close`）は未開始の取得を捨て、`FetchGate` を閉じて
 新しい GET と更新を始めさせず、送り始めた往復が終わるのを待つ。
+
+上限を見た直後の取り直しが取得の排他を取れなければ（`accounts.LOCK_BUSY`）、取得のスレッドは `accounts.Busy` を返りの
+キューへ入れて次の仕事へ進む。見回りのスレッドだけが保留（`Fetcher.held`）を読み書きし、`relay.usage-busy-retry` を
+過ぎた見回りの 1 回で頼んだ時刻のまま入れ直す（#5215 の決定 7）。
 """
 
 from __future__ import annotations
@@ -20,42 +24,54 @@ from ndf.domains.relay import accounts, launch_inputs
 # 使用率の API の応答の形が変わったときの 1 行（値と本文は出さない）
 SHAPE_LINE = "ndf-relay: 使用率の API の応答の形が変わった。最後に取れた値で続ける"
 
-Fetch = Callable[..., Optional[claude_usage.Usage]]  # `accounts.fetch_usage` の形（テストは偽物を渡す）
-Result = Union[claude_usage.Usage, Exception, None]
+Fetch = Callable[..., Union[claude_usage.Usage, accounts.LockBusy, None]]  # `accounts.fetch_usage` の形（テストは偽物を渡す）
+Result = Union[claude_usage.Usage, accounts.Busy, Exception, None]
 
 
 class Fetcher:
-    """ラッパー 1 つの取得のスレッド。`busy` は取得の途中の名前、`tried` は名前ごとに最後にキューへ入れた登録の世代と時刻（壁時計）。"""
+    """ラッパー 1 つの取得のスレッド。`busy` は取得の途中の名前、`tried` は名前ごとに最後にキューへ入れた登録の世代と時刻（壁時計）。
+
+    `held` は排他を取れずに保留した取り直し（名前 → (対象と頼んだ時刻, 次に試す時刻)）で、見回りのスレッドだけが読み書きする。
+    """
 
     def __init__(self, fetch: Fetch):
         self.fetch = fetch
         self.gate = accounts.FetchGate()
-        self.jobs: queue.Queue[Optional[tuple[accounts.FetchTarget, float, bool]]] = queue.Queue()
+        self.jobs: queue.Queue[Optional[tuple[accounts.FetchTarget, float, bool, Optional[float]]]] = queue.Queue()
         self.done: queue.Queue[tuple[str, Result]] = queue.Queue()
         self.busy: set[str] = set()
         self.tried: dict[str, tuple[str, float]] = {}
+        self.held: dict[str, tuple[accounts.Busy, float]] = {}
         self.shape_told = False
         self.thread: Optional[threading.Thread] = None
         self.closed = False
 
-    def put(self, target: accounts.FetchTarget, now: float, force: bool = False) -> None:
-        """取り直すアカウントをキューへ入れる（初めてならスレッドを始める）。`force` なら取り直しの間隔を待たない。"""
+    def put(self, target: accounts.FetchTarget, now: float, force: bool = False, since: Optional[float] = None) -> None:
+        """取り直すアカウントをキューへ入れる（初めてならスレッドを始める）。`force` なら取り直しの間隔を待たない。
+
+        `since` は取り直しを頼んだ時刻（その後の成功が記録にあれば GET を打たない）。`force` で渡さなければ `now` を
+        頼んだ時刻にするので、最初の投入でも、排他を取った時点で、頼んだ時刻の後の成功を使い回す。保留から入れ直すときは
+        最初に頼んだ時刻を渡す。
+        """
+        if force and since is None:
+            since = now
         if self.thread is None:
             self.thread = threading.Thread(target=self._work, name="ndf-relay-usage-fetch", daemon=True)
             self.thread.start()
         self.busy.add(target.name)
         self.tried[target.name] = (target.generation, now)
-        self.jobs.put((target, now, force))
+        self.jobs.put((target, now, force, since))
 
     def _work(self) -> None:
         while True:
             job = self.jobs.get()
             if job is None:
                 return
-            target, now, force = job
+            target, now, force, since = job
             got: Result
             try:
-                got = self.fetch(target, now, force, self.gate)
+                raw = self.fetch(target, now, force, self.gate) if since is None else self.fetch(target, now, force, self.gate, since=since)
+                got = accounts.Busy(target, now if since is None else since) if raw is accounts.LOCK_BUSY else raw
             except Exception as exc:  # noqa: BLE001 ネットワーク: スレッドを止めず、返りのキューで見回りへ渡す（見回りが記録する）
                 got = exc
             self.done.put((target.name, got))
@@ -93,6 +109,7 @@ class FetchSteps:
     store: Path
     fetcher: Optional[Fetcher]
     due_memo: dict[str, tuple[tuple, float]]
+    wall: Any  # 壁時計（`now()`）
     _log: Callable[[Mapping[str, Any]], None]
     _say: Callable[[str], None]
     _inputs: Callable[[float, bool], launch_inputs.Inputs]
@@ -104,14 +121,20 @@ class FetchSteps:
         取得の記録のスタンプと `tried` が同じ間は、その時刻を再利用する（見回りごとに取得の記録を開かない）。
         """
         f = self.fetcher
-        usage = self._inputs(now, False).usage if f is not None else None
-        if f is None or usage is None:
+        if f is None:
+            return
+        for name, (busy, at) in list(f.held.items()):
+            if at <= now:  # 保留から外してから入れ直す（再び排他を取れなければ `_drain_fetch` が保留へ戻す）
+                del f.held[name]
+                f.put(busy.target, now, force=True, since=busy.since)
+        usage = self._inputs(now, False).usage
+        if usage is None:
             return
         interval = limits.seconds("relay.usage-fetch")
         for name, gen in usage.generations.items():
             last = f.tried.get(name)
             tried = last[1] if last is not None and last[0] == gen else None  # 登録し直した名前は旧い世代の投入時刻を使わない
-            if name in f.busy:
+            if name in f.busy or name in f.held:
                 continue
             path = accounts.fetch_path(self.store, name, gen)
             key = (gen, launch_inputs.stamp(path), tried)
@@ -132,6 +155,9 @@ class FetchSteps:
         for name, got in f.results():
             if isinstance(got, Exception):
                 failed.append({"account": name, "error": type(got).__name__})
+                continue
+            if isinstance(got, accounts.Busy):  # 排他を取れなかった取り直しを保留し、間隔を置いて入れ直す
+                f.held[name] = (got, self.wall.now() + limits.seconds("relay.usage-busy-retry"))
                 continue
             if got is None:
                 continue

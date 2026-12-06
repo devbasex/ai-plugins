@@ -1,5 +1,5 @@
 {
-  "summary": "見守りプロセス（ndf lanes keep。#4304）が異常に終わった耐久ワークフローを起動し直す間隔（seconds から倍々に広げ max_seconds で頭打ち）と、起動し直しをやめる失敗の回数（attempts）と、失敗の回数を 0 に戻すまでに子が動き続ける秒（stable_seconds。見回りの間隔より長くする）。承認の後のマージを打ち直す上限（#5119 の決定 6）にも attempts を使う",
+  "summary": "見守りプロセス（ndf lanes keep。#4304）が異常に終わった耐久ワークフローを起動し直す間隔（seconds から倍々に広げ max_seconds で頭打ち）と、起動し直しをやめる失敗の回数（attempts）と、失敗の回数を 0 に戻すまでに子が動き続ける秒（stable_seconds。見回りの間隔より長くする）。承認の後のマージを実行し直す上限（#5119 の決定 6）にも attempts を使う",
   "seconds": 5,
   "max_seconds": 300,
   "attempts": 5,

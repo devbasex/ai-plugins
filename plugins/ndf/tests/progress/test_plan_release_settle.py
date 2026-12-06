@@ -753,8 +753,8 @@ def test_5119_a_bundle_pr_is_recorded_when_it_got_in_with_the_version_of_the_mer
         ("neither", {}, ("returned", "承認の対象の PR に入っていなかった")),
     ],
 )
-def test_5119_verdict_of_follows_the_two_tables(path, reach, expected):
-    assert rs.verdict_of(path, reach, version="1.2.3", saved="a", current="b") == expected
+def test_5119_pull_outcome_follows_the_two_tables(path, reach, expected):
+    assert rs.pull_outcome(path, reach, version="1.2.3", saved="a", current="b") == expected
 
 
 def _lane_request(key, heads, prs=None):

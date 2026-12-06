@@ -12,7 +12,9 @@ from typing import Any
 import git_sandbox
 from strategy_fixture import KINDS, section  # noqa: F401 代表の 5 種の設定（10 系のテストも同じファイルを読む）
 
+from ndf.adapters import github_merge
 from ndf.adapters.github import Authored, FileAt, GitHubError, MergeOutcome, PermissionUnknown, Pull, Viewer
+from ndf.adapters.github_merge import Dequeued
 from ndf.adapters.github_rules import RuleFacts, rule_facts_of
 from ndf.core.branch_strategy import Strategy
 
@@ -75,6 +77,8 @@ class FakeHub:
     # マージキューに入っている PR と、キューから外した PR
     queued: set[int] = field(default_factory=set)
     dequeued: list[int] = field(default_factory=list)
+    # `dequeue` が外さずに返す結果（外せなかった失敗など。None なら外す）
+    dequeue_result: Dequeued | None = None
     # キューへ入れるときの先頭への指定（`merge` の jump）
     merge_jumps: list[bool] = field(default_factory=list)
     # 当たった ruleset の迂回の可否（規則があるときだけ使う）と、ruleset を読めないことにするフラグ
@@ -228,6 +232,27 @@ class FakeHub:
             return None
         return {"oid": oid.stdout.strip(), "text": self._git("show", expr).stdout}
 
+    def _config_at(self, base: str, path: str) -> tuple[str | None, dict[str, str] | None]:
+        """マージ先 `base` の HEAD と、その設定 `path` の blob を 1 回の `git cat-file --batch` で読む（無ければ None）。"""
+        assert self.origin is not None, "設定の照会には origin（bare のリポジトリ）を渡す"
+        asked = f"refs/heads/{base}\nrefs/heads/{base}:{path}\n".encode()
+        out = subprocess.run(
+            ["git", "--git-dir", str(self.origin), "cat-file", "--batch"], input=asked, capture_output=True, check=False
+        ).stdout
+        found: list[tuple[str, bytes] | None] = []
+        at = 0
+        while at < len(out):
+            end = out.index(b"\n", at)
+            head, at = out[at:end].split(), end + 1
+            if len(head) != 3:  # `<名前> missing` など
+                found.append(None)
+                continue
+            size = int(head[2])
+            found.append((head[0].decode(), out[at : at + size]))
+            at += size + 1
+        tip, blob = (found + [None, None])[:2]
+        return (tip[0] if tip else None), ({"oid": blob[0], "text": blob[1].decode()} if blob else None)
+
     def _pull_node(self, number: int) -> dict[str, Any] | None:
         merged = False
         if number in self.pulls:
@@ -247,26 +272,22 @@ class FakeHub:
 
     def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list]:
         """`GitHub.branch_file_with` の代わり。`origin` のマージ先 `base` のファイルと、選択の `object(expression)`・
-        `pullRequest(number)`・`ref(qualifiedName)` を読む（照会の回数は `file_reads` に残す）。"""
+        `pullRequest(number)` を読み、マージ先の HEAD を `FileAt.tip` に入れる（照会の回数は `file_reads` に残す）。"""
         self.file_reads.append(base)
         if self.origin is None:
             return self._files_with(base, selections)
-        found = self._blob(f"refs/heads/{base}:{path}")
+        tip, found = self._config_at(base, path)
         out: dict[str, Any] = {}
         for key, sel in selections.items():
             expr = re.search(r'object\(expression: "([^"]+)"\)', sel)
             number = re.search(r"pullRequest\(number: (\d+)\)", sel)
-            ref = re.search(r'ref\(qualifiedName: "([^"]+)"\) \{ target', sel)
             if expr:
                 out[key] = self._blob(expr.group(1))
             elif number:
                 out[key] = self._pull_node(int(number.group(1)))
-            elif ref:
-                tip = self._git("rev-parse", "--verify", "--quiet", ref.group(1))
-                out[key] = {"target": {"oid": tip.stdout.strip()}} if tip.returncode == 0 else None
             else:
                 out[key] = {"name": "main"} if key == "default" else None
-        return FileAt(self.repo, found["text"] if found else None, found["oid"] if found else None), out, []
+        return FileAt(self.repo, found["text"] if found else None, found["oid"] if found else None, tip), out, []
 
     def _files_with(self, base: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list]:
         """`files` から設定の照会の応答を返す（PR の状態・HEAD の設定・既定のブランチ。ほかの選択は None）。"""
@@ -336,12 +357,26 @@ class FakeHub:
         self.enqueued_prs.append(number)
         return self.merge(number, expect_head=expect_head, method=method, require_method=require_method, jump=jump)
 
+    def merge_onto(self, number: int, onto: Any) -> MergeOutcome:
+        """`GitHub.merge_onto` の代わり。マージ先が `onto.base` でなければ送らずに断り、ほかは `enqueue`・`merge` と同じに扱う。"""
+        if self.pulls[number].base_ref != onto.base:
+            return MergeOutcome(False, "refused", f"#{number} のマージ先が {onto.base} でない", self.pulls[number].head_sha)
+        send = self.enqueue if onto.queue_only else self.merge
+        return send(number, expect_head=onto.expect_head, method=onto.method, require_method=True, jump=onto.jump)
+
     def in_merge_queue(self, number: int) -> bool:
         return number in self.queued
 
-    def dequeue(self, number: int) -> None:
-        self.queued.discard(number)
+    def dequeue(self, number: int, entry_at: str | None = None, keep: Any = None) -> Dequeued:
+        """`GitHub.dequeue` の代わり。`dequeue_result` があればそれを返し（外さない）、`keep` が今のマージ先と HEAD で真なら外さない。"""
         self.dequeued.append(number)
+        if self.dequeue_result is not None:
+            return self.dequeue_result
+        now = self.pulls[number]
+        if keep is not None and keep(now.base_ref, now.head_sha):
+            return Dequeued(github_merge.SUPERSEDED)
+        self.queued.discard(number)
+        return Dequeued(github_merge.REMOVED, None, entry_at)
 
 
 def not_found() -> GitHubError:

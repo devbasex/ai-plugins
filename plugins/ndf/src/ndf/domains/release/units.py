@@ -57,7 +57,7 @@ def _record_contained(repo_git: git_mod.Git, sha: str, subject: str) -> None:
 
 
 def _merge_unit(repo_git: git_mod.Git, unit: str, sha: str, branch: str, subject: str, record: bool) -> None:
-    """HEAD へ単位 `unit`（固定した SHA `sha`）を件名 `subject` で `--no-ff` でマージする。衝突が残れば取り消して `UnitsError`
+    """HEAD へユニット `unit`（固定した SHA `sha`）を件名 `subject` で `--no-ff` でマージする。衝突が残れば取り消して `UnitsError`
     （文言の `branch` は組むブランチの名前）。既に入っていれば、`record` が偽なら飛ばし、真なら件名だけのマージコミットを足す
     （`_record_contained`）。"""
     if repo_git.is_ancestor(sha, "HEAD"):
@@ -74,8 +74,8 @@ def _merge_unit(repo_git: git_mod.Git, unit: str, sha: str, branch: str, subject
 
 
 class Pins(NamedTuple):
-    """組む元の SHA: 本番ブランチ（`production`）と、入れる単位ごと（`units`。入れる順）の名前・SHA・マージの件名。
-    件名が None ならリリースの単位の件名（`merge_subject`）で入れ、既に入っていれば飛ばす。件名があれば（スプリントの PR）、既に
+    """組む元の SHA: 本番ブランチ（`production`）と、入れるユニットごと（`units`。入れる順）の名前・SHA・マージの件名。
+    件名が None ならリリースするユニットの件名（`merge_subject`）で入れ、既に入っていれば飛ばす。件名があれば（スプリントの PR）、既に
     入っていても件名だけのマージコミットを足す。"""
 
     production: str
@@ -99,7 +99,7 @@ def build(repo_git: git_mod.Git, pins: Pins, branch: str) -> str:
     if done.returncode != 0:
         raise UnitsError(f"{pins.production} から {branch} を切れない: {done.stderr.strip()}")
     for unit, sha, subject in pins.units:
-        # 件名を持つ単位（スプリントの PR）は、既に入っていても件名を残す
+        # 件名を持つユニット（スプリントの PR）は、既に入っていても件名を残す
         _merge_unit(repo_git, unit, sha, branch, subject if subject is not None else merge_subject(unit, branch), subject is not None)
     return repo_git.rev_parse("HEAD")
 

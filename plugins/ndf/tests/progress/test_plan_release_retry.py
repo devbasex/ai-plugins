@@ -1,5 +1,5 @@
-"""まとめたリリースの承認の後のマージの打ち直し（#5119 の決定 6）: 実行の結び付け・本番へ入ったかの判定・`next_settle` の判定表・
-打ち直しと止まりの中身。git・GitHub・workflow の呼び出しは `Ports` で差し替える。"""
+"""まとめたリリースの承認の後のマージの実行し直し（#5119 の決定 6）: 実行の結び付け・本番へ入ったかの判定・`next_settle` の判定表・
+実行し直しと止まりの中身。git・GitHub・workflow の呼び出しは `Ports` で差し替える。"""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ BASE = {
     "limit": 3,
     "entered": False,
 }
-# 起動した実行が終わり、本番へ入っていない（打ち直しの候補）
+# 起動した実行が終わり、本番へ入っていない（実行し直しの候補）
 RETRY = {"dispatched": True, "attempts": 1, "run_state": rs.DONE, "landed": rs.NOT_LANDED}
 # 本番へ入り、記録の材料と後処理がそろった
 LANDED_DONE = {"landed": rs.LANDED, "recordable": True, "post_done": True}
@@ -70,10 +70,10 @@ LANDED_DONE = {"landed": rs.LANDED, "recordable": True, "post_done": True}
         # 本番の外へのマージなど、開いていない PR の反映を確かめられないときは待ち続けずに止める（r9-3・r9-4）
         ({**RETRY, "run_state": rs.UNLINKED, "cancelled_run": 0, "landed": rs.UNKNOWN, "entered": True}, "stuck"),
         ({**RETRY, **LANDED_DONE, "post_done": False, "run_state": rs.UNLINKED, "cancelled_run": 0}, "stuck"),
-        # 反映済みでも、後処理（実行の成功）が欠ければ記録へ進まずに打ち直す
+        # 反映済みでも、後処理（実行の成功）が欠ければ記録へ進まずに実行し直す
         ({**RETRY, **LANDED_DONE}, "record"),
         ({**RETRY, **LANDED_DONE, "post_done": False}, "merge"),
-        # 反映と後処理の成功を観測した後は、記録の材料を待つだけで打ち直さず、上限でも止めない（r1-3・r1-4）
+        # 反映と後処理の成功を観測した後は、記録の材料を待つだけで実行し直さず、上限でも止めない（r1-3・r1-4）
         ({**RETRY, **LANDED_DONE, "recordable": False}, "wait"),
         ({**RETRY, **LANDED_DONE, "recordable": False, "attempts": 3}, "wait"),
         # 人か確かめられない主体の取り消しは、反映の有無によらず止める（r1-6）
@@ -95,13 +95,13 @@ LANDED_DONE = {"landed": rs.LANDED, "recordable": True, "post_done": True}
         ({"open": False, "answer": "rejected"}, "done"),
         ({"answer": None}, "wait"),
         ({"answer": None, **LANDED_DONE}, "wait"),
-        # I6: 質問の間とマージの起動の前、打ち直しの候補で HEAD が動いたら取り下げる。反映済み・実行中・却下では取り下げない
+        # I6: 質問の間とマージの起動の前、実行し直しの候補で HEAD が動いたら取り下げる。反映済み・実行中・却下では取り下げない
         ({"answer": None, "moved": MOVED}, "withdraw"),
         ({"moved": MOVED}, "withdraw"),
         ({"moved": {}}, "merge"),
         ({**RETRY, "moved": MOVED}, "withdraw"),
         ({**RETRY, "landed": rs.UNKNOWN, "moved": MOVED}, "wait"),
-        # 起動の後は、安全に打ち直せる候補でだけ取り下げる。実行中・除外・閉じた PR・取り消し・上限では取り下げない（r1-7）
+        # 起動の後は、安全に実行し直せる候補でだけ取り下げる。実行中・除外・閉じた PR・取り消し・上限では取り下げない（r1-7）
         ({**RETRY, "closed": True, "run_state": rs.RUNNING, "moved": MOVED}, "wait"),
         ({**RETRY, "closed": True, "moved": MOVED}, "stuck"),
         ({**RETRY, "dequeued": True, "moved": MOVED}, "stuck"),
@@ -247,7 +247,7 @@ def test_5119_a_pull_landed_by_squash_after_the_merge_is_recorded(opened, where)
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
 
 
-# --- 打ち直しと止まり（advance_settle） ---
+# --- 実行し直しと止まり（advance_settle） ---
 
 
 def _limited(monkeypatch, limit=2):
@@ -267,7 +267,7 @@ def test_5119_a_failed_merge_run_is_dispatched_again_up_to_the_limit_then_releas
     hub.pulls[10] = {"state": "merged", "head": "h10", "landed": True, "merge_commit": "m0"}
     first, ready, _sid = _answered(opened, where, hub, extra={"prs": [10]})
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
-    # 実行が失敗で終わり、PR は開いたままキューにも無い（not_landed）。人を呼ばずに同じ merge を打ち直す
+    # 実行が失敗で終わり、PR は開いたままキューにも無い（not_landed）。人を呼ばずに同じ merge を実行し直す
     hub.runs = [hub.merge_run(conclusion="failure")]
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
     assert read_plan(opened, pid).requests[ready].dispatched["attempt"] == 2
@@ -288,7 +288,7 @@ def test_5119_a_failed_merge_run_is_dispatched_again_up_to_the_limit_then_releas
     assert (stuck["kind"], stuck["step"], stuck["ready"], stuck["batch"]) == (ra.RELEASE_STUCK, "merge", ready, [first])
     assert set(stuck) == {"kind", "step", "reason", "ready", "generation", "batch", "pr", "branch", "recorded_head", *rs.STUCK_FACTS}
     assert len([c for c in hub.calls if c[0] == "dispatch"]) == 2
-    # 止まりを閉じると回数は 1 に戻るが、識別子は前の起動と重ならない（起動の記録は残り、前の実行の結果から打ち直す）
+    # 止まりを閉じると回数は 1 に戻るが、識別子は前の起動と重ならない（起動の記録は残り、前の実行の結果から実行し直す）
     close_request(opened, pid, got["request"])
     assert read_plan(opened, pid).requests[ready].dispatched["dispatch"] == "d2"
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
@@ -297,7 +297,7 @@ def test_5119_a_failed_merge_run_is_dispatched_again_up_to_the_limit_then_releas
 
 
 def test_5119_a_merge_landed_but_whose_run_failed_after_it_is_merged_again_before_recording(opened, where):
-    """反映済みでリリース記録もそろっても、実行が後処理（ベースブランチへ戻す処理）の失敗で終われば、記録へ進まずに merge を打ち直す。"""
+    """反映済みでリリース記録もそろっても、実行が後処理（ベースブランチへ戻す処理）の失敗で終われば、記録へ進まずに merge を実行し直す。"""
     pid = where["plan_id"]
     hub = _settle_hub()
     first, ready, _sid = _answered(opened, where, hub)
@@ -323,7 +323,7 @@ def test_5119_a_merge_whose_dispatch_was_refused_is_recorded_and_dispatched_agai
     view = read_plan(opened, pid)
     assert view.requests[ready].dispatched["dispatch"] == "d1"
     assert not any(r.body.get("kind") == ra.RELEASE_STUCK for r in view.requests.values())
-    # 合う実行が現れない間は待ち、一覧の待ちの上限を過ぎたら起動未成立として打ち直す（知らせは開かない）
+    # 合う実行が現れない間は待ち、一覧の待ちの上限を過ぎたら起動未成立として実行し直す（知らせは開かない）
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait"
     hub.late = True
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
@@ -482,8 +482,8 @@ def test_5119_a_stale_approval_after_a_failed_merge_opens_release_stuck(opened, 
 
 
 def test_5119_an_approval_the_cd_judges_lapsed_with_the_same_head_is_not_merged_again(opened, where):
-    """HEAD が同じでも、CD と同じ判定で承認が有効でなければ同じ承認で打ち直さず、承認の取り直しとして止める（r1-8・r3-13）。
-    判定は打ち直しの候補でだけ読む。"""
+    """HEAD が同じでも、CD と同じ判定で承認が有効でなければ同じ承認で実行し直さず、承認の取り直しとして止める（r1-8・r3-13）。
+    判定は実行し直しの候補でだけ読む。"""
     pid = where["plan_id"]
     hub = _settle_hub()
     _first, ready, _sid = _answered(opened, where, hub)
@@ -508,7 +508,7 @@ def test_5119_a_landed_release_whose_runs_keep_failing_is_stuck_without_asking_t
     hub.runs = [hub.merge_run(conclusion="failure")]
     got = rs.advance_settle(where, ready, hub.ports())
     body = read_plan(opened, pid).requests[got["request"]].body
-    assert body["landed"] == "landed" and "本番へは入った" in body["reason"] and "打ち直" not in body["reason"]
+    assert body["landed"] == "landed" and "本番へは入った" in body["reason"] and "実行し直" not in body["reason"]
 
 
 def test_5119_closing_the_stuck_after_a_failed_post_step_merges_again_instead_of_recording(opened, where, monkeypatch):
@@ -529,7 +529,7 @@ def test_5119_closing_the_stuck_after_a_failed_post_step_merges_again_instead_of
 
 
 def test_5119_a_landed_release_whose_run_succeeded_waits_for_the_record_without_dispatching_or_stopping(opened, where, monkeypatch):
-    """本番反映と後処理の成功を見た後は、記録の材料の未着だけで CD を打ち直さず、上限の試行でも止まりを開かない（r1-3・r1-4）。"""
+    """本番反映と後処理の成功を見た後は、記録の材料の未着だけで CD を実行し直さず、上限の試行でも止まりを開かない（r1-3・r1-4）。"""
     pid = where["plan_id"]
     _limited(monkeypatch, 1)
     hub = _settle_hub()
@@ -548,7 +548,7 @@ def test_5119_a_landed_release_whose_run_succeeded_waits_for_the_record_without_
 
 @pytest.mark.parametrize(("cause", "expected"), [("human", "stuck"), ("unknown", "stuck"), ("operational", "merge")])
 def test_5119_a_merge_run_cancelled_by_a_person_is_not_dispatched_again(opened, where, cause, expected):
-    """人か確かめられない主体が取り消した実行は打ち直さずに止め、運用上の停止だけを打ち直す（r1-6・r2-7）。閉じると再開する。"""
+    """人か確かめられない主体が取り消した実行は実行し直さずに止め、運用上の停止だけを実行し直す（r1-6・r2-7）。閉じると再開する。"""
     pid = where["plan_id"]
     hub = _settle_hub()
     _first, ready, _sid = _answered(opened, where, hub)

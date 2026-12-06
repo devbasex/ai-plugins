@@ -534,6 +534,20 @@ def _close_streams(proc: subprocess.Popen[str]) -> None:
             stream.close()
 
 
+@dataclass(frozen=True)
+class Launch:
+    """`run_command` の起動の周りの指定（#5007）。
+
+    `on_start` は起動した直後の `Popen` を渡して呼ぶ（外から組を止める呼び手が組の番号を書き留める）。`count_wait` が真なら、
+    上限をスロットの待ちも含めて呼んだ時から数え、待ちで使い切れば子を起動せずに時間切れにする。`interrupted` が真を返したら、
+    スロット・メモリの待ちを抜け（`GateOptions.interrupted`）、子を作る直前にも確かめて、起動せずに `KeyboardInterrupt` を送る。
+    """
+
+    on_start: Callable[[subprocess.Popen[str]], None] | None = None
+    count_wait: bool = False
+    interrupted: Callable[[], bool] | None = None
+
+
 def run_command(
     command: str,
     cwd: Path,
@@ -541,6 +555,7 @@ def run_command(
     *,
     suites: Sequence[Mapping[str, object]] | None = None,
     env: Mapping[str, str] | None = None,
+    launch: Launch | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """シェルのコマンド 1 つを、重ければスロットの下で、自分のプロセスの組で起動して終わりを待つ（出力は捕まえる）。
 
@@ -548,18 +563,33 @@ def run_command(
     例外をそのまま送る（時間切れは `subprocess.TimeoutExpired`）。待ちの諦めと
     メモリの停止は `Stopped` を送る（落ちたコマンドとして数えない）。`suites` は重さの判定に使う設定（省けば `cwd` から読む）。
     `env` は子へ渡す環境（スロットの変数を足して渡す。省けば親の環境 `os.environ`。絞るときは `allowed_env` で作る）。
+    `launch` は起動の周りの指定（`Launch`。省けば上限はスロットを取った後から数え、起動を知らせない）。
+    出力は今の文字コードで読めない並びを代替文字にして読む（落ちた検査の診断を失わない）。
     """
-    with gate(command, cwd, options=GateOptions(suites=suites)) as held:
-        proc = subprocess.Popen(
-            command, shell=True, cwd=cwd, env={**(os.environ if env is None else env), **held.env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, start_new_session=True, preexec_fn=held.preexec,
-        )  # fmt: skip
-        held.watch(proc)
+    launch = launch or Launch()
+    ends = time.monotonic() + timeout if launch.count_wait else None
+    stopping = launch.interrupted or (lambda: False)
+    with gate(command, cwd, options=GateOptions(suites=suites, interrupted=stopping)) as held:
+        if stopping():
+            raise KeyboardInterrupt  # 待ちの後、子を作る前に中断を受けていた
+        left = timeout if ends is None else ends - time.monotonic()
+        if left <= 0:
+            raise subprocess.TimeoutExpired(command, timeout, output="", stderr="")
+        proc: subprocess.Popen[str] | None = None
         try:
-            out, err = proc.communicate(timeout=timeout)
+            proc = subprocess.Popen(
+                command, shell=True, cwd=cwd, env={**(os.environ if env is None else env), **held.env}, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True, preexec_fn=held.preexec,
+            )  # fmt: skip
+            if launch.on_start is not None:
+                launch.on_start(proc)
+            held.watch(proc)
+            out, err = proc.communicate(timeout=left)
         except BaseException:
-            # 自分の組で起動した子は端末の中断を受けないため、止めずにスロットだけ返すと別の検証と並んで動き続ける
-            process_group.stop_group(proc, grace_key=STOP_TEST)
-            _close_streams(proc)
+            # 自分の組で起動した子は端末の中断を受けないため、止めずにスロットだけ返すと別の検証と並んで動き続ける。
+            # 起動から追跡の登録までに割り込まれた（シグナルの例外）ときも、ここで組を止める
+            if proc is not None:
+                process_group.stop_group(proc, grace_key=STOP_TEST)
+                _close_streams(proc)
             raise
     return subprocess.CompletedProcess(command, proc.returncode, out, err)

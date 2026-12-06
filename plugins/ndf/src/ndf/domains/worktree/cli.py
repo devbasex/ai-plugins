@@ -46,6 +46,7 @@ from ndf.domains.worktree import (
     setup,
     testenv,
     trash,
+    write_target,
 )
 from ndf.progress import command, model, stages, store
 
@@ -169,7 +170,7 @@ def _guard(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     wdir = places.relpath("worktrees")  # 案内では保存先を作らない
     location = guard_decide.Location(str(where.main_dir), where.in_worktree, decl.allow_paths, wdir)
     base = os.path.realpath(args.base if args.base is not None else args.cwd)
-    paths = guard_decide.flagged(args.paths, base, location)
+    paths = guard_decide.flagged(write_target.resolve(args.paths, base), base, location)
     got = guard_decide.notice(paths, wdir, unread=args.unread and not where.in_worktree)
     if got is None:
         return result.result(TOOL, result.OK, "案内は要らない")

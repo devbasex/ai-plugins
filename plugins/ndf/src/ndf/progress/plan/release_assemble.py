@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
-from ndf.adapters.ci import CANCELLED
 from ndf.adapters.git import GitError
 from ndf.contracts import result
 from ndf.core import approval_words, branch_strategy, merge_approval
@@ -177,7 +176,7 @@ def next_assembly(seen: Mapping[str, Any]) -> str:
             return "launch"
         if seen["foreign"]:
             return "stuck"
-        if not seen["dispatched"]:
+        if not seen[DISPATCHED]:
             return "dispatch"
         if not seen["runs_done"]:
             return "wait"
@@ -208,26 +207,14 @@ MERGE, SETTLE = "merge", "settle"
 # PR の状態の語（`Ports.pull` の `state`）と、終わった workflow の実行の `status`（`Ports.cd_runs`。GitHub の語）
 PR_OPEN, PR_MERGED, PR_CLOSED = "open", "merged", "closed"
 RUN_COMPLETED, RUN_SUCCESS = "completed", "success"
-# 取り消された実行の結論（事実の表 `ci-outcomes` の取り消しの区分）
-RUN_CANCELLED = CANCELLED
-# 観測の値（`seen`）の、組み立ての実行を起動した記録があるかのキー
-DISPATCHED = "dispatched"
-
-
-def dispatch_id(record: Mapping[str, Any]) -> Optional[str]:
-    """起動の記録か起動の入力 `record` の、マージの起動の識別子。持たなければ None。"""
-    got = record.get("dispatch")
-    return None if got is None else str(got)
+# 観測の値（`seen`）の、組み立ての実行を起動した記録があるかのキーと、マージの起動の識別子の項目の名前（CD の workflow の入力と、
+# 起動の記録 `release_dispatched` で同じ）
+DISPATCHED, DISPATCH_INPUT = "dispatched", "dispatch"
 
 
 def takes_dispatch(inputs: frozenset[str]) -> bool:
     """CD の workflow の入力の名前 `inputs` が、マージの起動の識別子を受けるか。"""
-    return "dispatch" in inputs
-
-
-def with_dispatch(body: Mapping[str, Any], ident: str) -> dict[str, Any]:
-    """`body` の写しに識別子 `ident` を足す（項目の名前は CD の workflow の入力と起動の記録 `release_dispatched` で同じ）。"""
-    return {**body, "dispatch": ident}
+    return DISPATCH_INPUT in inputs
 
 
 # 開いた版上げの PR を誰が作ったかの語（`bump_owner`）
@@ -277,7 +264,7 @@ class Ports(NamedTuple):
     - `workflow_inputs()`: 本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前（`prs` を送れるかを確かめる）
     - `reaches(commit, of)`: コミット `commit` から、コミット `of` へ辿れるか（`of` が `commit` の祖先か同じコミット）。反映のコミットから
       スプリントの PR の HEAD に辿れるかの判定（I7）に使う
-    - `bundle_landed(number)`: 本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン `version`（版上げの PR と
+    - `bundle_landed(number)`: 本番へ入ったまとめの PR `number` が入ったコミットの、代表のユニットのバージョン `version`（版上げの PR と
       違い、リリース記録を持たないので、保存先から読む）と、そのコミットの設定の本番の自動の届け先 `delivery`（1 つに決まらなければ
       None）。`strict` の squash で閉じて入れた PR も読む。本番へ入っていなければ None
     - `queued_pull(number)`: `pull` の形に、マージキューに入っているか（`queued`）を足した PR（GraphQL の 1 回の照会で同時に読む）
@@ -559,7 +546,7 @@ def _open_in(
 def _return_requests(conn: Any, plan_id: str, view: lane.PlanView, rows: lane.Lanes, returned: Mapping[str, str]) -> None:
     """リクエストごとに `release_recorded`（`result` が `returned`・`reason`）を書き、開いたリクエストはレーンの作業へ回答 `returned` を載せる。
 
-    結果の無いリクエストにだけ書く（同じ観測の打ち直しで重ねない）。レーンは `returned` を受けて新しい HEAD でリクエストを出し直す。
+    結果の無いリクエストにだけ書く（同じ観測の実行し直しで重ねない）。レーンは `returned` を受けて新しい HEAD でリクエストを出し直す。
     """
     for key, reason in returned.items():
         request = view.requests[key]
@@ -626,7 +613,6 @@ def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str) -> bool
 
 # 古いテンプレートの写しの手引き（止めるときの理由に添え、足りない入力はまとめて示す。r6-6）。`dispatch` は起動の条件と設定を変えずに足す（r5-4）
 WORKFLOW_GUIDE = "release Skill の release-workflow.md（テンプレートは assets/workflows/ndf-release.yml）"
-DISPATCH_GUIDE = "release Skill の release-workflow.md の「入力 dispatch が無い写し」の手順で入力 dispatch と run-name を足してから"
 PRS_INPUT = "prs"
 
 
@@ -653,7 +639,7 @@ def _blocker(bundle: Bundle, ports: Ports, before_start: bool) -> Optional[str]:
             "（リリース承認ゲートの回答を待たずに本番ブランチへマージしない）"
         )
     inputs = ports.workflow_inputs()
-    missing = ([] if takes_dispatch(inputs) else ["dispatch"]) + ([PRS_INPUT] if bundle.prs and PRS_INPUT not in inputs else [])
+    missing = ([] if takes_dispatch(inputs) else [DISPATCH_INPUT]) + ([PRS_INPUT] if bundle.prs and PRS_INPUT not in inputs else [])
     if not missing:
         return None
     sections = "".join(f"「入力 {n} が無い写し」" for n in missing)
@@ -773,7 +759,6 @@ def _moved_on(detail: str) -> dict[str, Any]:
 
 # 知らせを開く前に進みが変わっていたときの文（組み立て・承認の後）
 _ASSEMBLY_MOVED = "観測の後に組み立ての進みが変わった"
-_SETTLE_MOVED = "観測の後にまとめたリリースの進みが変わった"
 
 
 def _told(step: str, key: Optional[str], moved: str) -> dict[str, Any]:
@@ -942,7 +927,7 @@ def _assembling_seen(started: Mapping[str, Any], ports: Ports, requests: Optiona
         "bump": found if owner == OWN else None,
         "foreign": foreign,
         "other": found if foreign else None,
-        "dispatched": dispatched is not None or owner == WAIT,
+        DISPATCHED: dispatched is not None or owner == WAIT,
         "unlisted": got is None and dispatched is not None and not runs and ports.overdue(str(dispatched["at"])),
         "runs_done": runs_done,
         "moved": bundle is not None and bool(bundle.returned),

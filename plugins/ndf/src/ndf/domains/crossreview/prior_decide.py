@@ -75,7 +75,6 @@ class Carried(NamedTuple):
     section: Optional[str] = None
     mvv: Optional[str] = None
     mvv_pinned: Optional[bool] = None
-    redline_items: Optional[Sequence[str]] = None
     judged_mvv: Optional[str] = None
     unpinned_severity: Optional[str] = None
     thread: Optional[int] = None
@@ -169,11 +168,9 @@ def _opt_text(value: object) -> Optional[str]:
 
 def _marks_of(item: Mapping[str, Any]) -> dict[str, Any]:
     """一覧の 1 件が持つ MVV の判定と保護の種類（形の違う値は None、保護の種類は空）。"""
-    redlines = item.get(report_decide.REDLINE_ITEMS)
     return {
         report_decide.MVV: _opt_text(item.get(report_decide.MVV)),
         report_decide.PINNED: True if item.get(report_decide.PINNED) is True else None,
-        report_decide.REDLINE_ITEMS: [i for i in redlines if isinstance(i, str)] if isinstance(redlines, list) else None,
         report_decide.JUDGED: _opt_text(item.get(report_decide.JUDGED)),
         report_decide.UNPINNED: criteria_decide.severity_of(item.get(report_decide.UNPINNED)),
         criteria_decide.PROTECT: criteria_decide.protect_of(item.get(criteria_decide.PROTECT)),

@@ -22,9 +22,13 @@ SHORT_SHA = re.compile(r"^[0-9a-f]{7,40}$")
 _SHORTSTAT = re.compile(r"(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?")
 # scp の形のリモートの URL（`[<利用者>@]<ホスト>:<パス>`）
 _SCP_URL = re.compile(r"^(?:[^@/:]+@)?(?P<host>[^/:]+):(?P<path>.+)$")
+# scp の形のリモートの URL のホストだけを読む形（`host_of_url` が使う）。`_SCP_URL` と違い、先頭からの部分一致で
+# コロンの後のパスは空でよく、空白の後ろは見ない。利用者とホストには空白を含めず、ホストには `@` を含めてよい
+_SCP_HOST = re.compile(r"(?:[^@/\s]+@)?([^:/\s]+):")
 # GitHub のリモートの URL のスキームと、そのスキームで GitHub を指すホスト（`ssh.github.com` は SSH を 443 番で使う接続先）
-_SSH_HOSTS = frozenset({"github.com", "ssh.github.com"})
-_GITHUB_HOSTS = {"https": frozenset({"github.com"}), "http": frozenset({"github.com"}), "git": frozenset({"github.com"}), "ssh": _SSH_HOSTS}
+GITHUB_HOST = "github.com"
+_SSH_HOSTS = frozenset({GITHUB_HOST, f"ssh.{GITHUB_HOST}"})
+_GITHUB_HOSTS = {"https": frozenset({GITHUB_HOST}), "http": frozenset({GITHUB_HOST}), "git": frozenset({GITHUB_HOST}), "ssh": _SSH_HOSTS}
 # git の引数に渡してよい GitHub の URL の 3 つの形（全体一致で使う）。方式は小文字だけを受け（git は `HTTPS://` を `remote-HTTPS` という
 # 別の helper で読もうとして失敗する）、ホスト名だけ大文字小文字を区別しない。`re.ASCII` は `ı` などの別の文字が大文字小文字の同一視で一致するのを防ぐ。クエリ・`#`・空白・`%`・余分なパスの要素はどの形にも合わない
 _TARGET_REPO_PATH = r"(?P<owner>[A-Za-z0-9_.-]+)/(?P<name>[A-Za-z0-9_.-]+)/?"
@@ -166,6 +170,18 @@ def repo_of_url(url: str) -> Optional[str]:
         return None
     found = _REPO_PATH.match(path)
     return f"{found.group('owner')}/{found.group('name')}" if found else None
+
+
+def host_of_url(url: str) -> Optional[str]:
+    """git の URL（https・ssh・scp の形）のホスト（小文字）。読めなければ None。"""
+    tail = url.strip()
+    if "://" in tail:
+        try:
+            return urlsplit(tail).hostname
+        except ValueError:  # noqa: NDF401 利用者の入力: 形の違う URL はホストを読めない
+            return None
+    found = _SCP_HOST.match(tail)
+    return found.group(1).lower() if found else None
 
 
 class GitHubTarget(NamedTuple):

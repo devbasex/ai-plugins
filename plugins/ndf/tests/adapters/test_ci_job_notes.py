@@ -14,7 +14,7 @@ from ndf.values import ASSEMBLED_NOTICE
 
 
 class _Hub:
-    """ジョブの並びと、ジョブごとの注記を返す。`fail` に挙げた段で例外を投げる。"""
+    """ジョブの並びと、ジョブごとの注記を返す。`fail` に挙げたステップで例外を投げる。"""
 
     def __init__(self, jobs: list[dict[str, Any]], notes: dict[int, list[str]], fail: Optional[tuple[str, Exception]] = None):
         self.jobs = jobs

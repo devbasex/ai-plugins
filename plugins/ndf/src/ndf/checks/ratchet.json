@@ -3,8 +3,13 @@
   "rules": {
     "copy-dup": {
       "max": 640,
-      "measured": "2026-12-03",
-      "commit": "fc91f35907587f03b14fe1d5b6349036e89718a6"
+      "measured": "2026-12-05",
+      "commit": "ab13452eda57701d103880b7fed8fe60456e178b"
+    },
+    "banned-word-migrating": {
+      "max": 7024,
+      "measured": "2026-12-06",
+      "commit": "e1f4e3608a1ac2703f4583cf6fe9bb50f001ad1d"
     }
   }
 }

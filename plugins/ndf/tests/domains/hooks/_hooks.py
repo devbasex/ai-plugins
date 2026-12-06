@@ -5,12 +5,12 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 
 from ndf import identity
-from ndf.domains.hooks import context, main, tables
+from ndf.domains.hooks import context, main, strict, tables
 from ndf.domains.relay import signals
 
 SAMPLES = Path(__file__).resolve().parent / "samples"
@@ -193,3 +193,18 @@ def deny_reason(out: Any) -> str | None:
 def advise_text(out: Any) -> str | None:
     spec = (out or {}).get("hookSpecificOutput") or {}
     return spec.get("additionalContext")
+
+
+def merge_verdict(cwd: Path, command: str, gh_host: Optional[str] = "github.com") -> Any:
+    """`strict` の guard の判定。`GH_HOST` は既定で github.com（ホストを書かない `-R` のマージ先を github.com と決める）。
+    ホストを決められない場面は None を渡す。"""
+    return strict.check(bash(cwd, command), str(cwd), gh_host=gh_host)
+
+
+def merge_denial_reason(tmp_path: Path, command: str, gh_host: Optional[str] = "github.com", **kwargs: Any) -> str:
+    """自動で本番へ届く worktree（origin は owner/repo）で打った `gh pr merge` を止めた理由。止めなければ失敗する。
+    `GH_HOST` は `merge_verdict` と同じく既定で github.com。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=AUTO)
+    got = strict.check(bash(repo, command), str(repo), gh_host=gh_host, **kwargs)
+    assert got is not None and got.kind == "deny", command
+    return got.reason

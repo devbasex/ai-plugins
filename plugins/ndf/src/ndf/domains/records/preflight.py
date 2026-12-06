@@ -58,7 +58,7 @@ def ndf_settings_checked(root: Path) -> pd.Checked:
     return pd.Checked(pd.NDF_SETTINGS, result.result(TOOL, result.OK, "プロジェクトの設定を読めた", warnings=warnings))
 
 
-def sha256_of(path: Path, decl: Mapping[str, Any]) -> Optional[str]:
+def body_sha256(path: Path, decl: Mapping[str, Any]) -> Optional[str]:
     """本文の sha256（改行は承認の記録と合う形にそろえる。`mvv_decide.approved_form`）。"""
     try:
         return hashlib.sha256(md.approved_form(decl, path.read_bytes())).hexdigest()
@@ -85,7 +85,7 @@ def _mvv_state_of(root: Path, decl: Optional[Mapping[str, Any]]) -> tuple[str, O
         body = mvv_body(root, decl)
     except md.MvvError as exc:
         return md.State.UNREADABLE, f"{files.relpath('mvv')}: {exc}"
-    return md.status(decl, sha256_of(body, decl)), None
+    return md.status(decl, body_sha256(body, decl)), None
 
 
 def mvv_state(root: Path) -> str:

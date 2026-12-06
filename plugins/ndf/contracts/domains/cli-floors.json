@@ -20,6 +20,7 @@
         {"args": ["--help"], "flags": ["api", "auth", "repo"]},
         {"args": ["api", "--help"], "flags": ["--method", "-i", "--paginate", "--jq"]},
         {"args": ["auth", "--help"], "flags": ["token"]},
+        {"args": ["auth", "token", "--help"], "flags": ["--hostname"]},
         {"args": ["repo", "--help"], "flags": ["view"]},
         {"args": ["repo", "view", "--help"], "flags": ["--json", "--jq"]}
       ]

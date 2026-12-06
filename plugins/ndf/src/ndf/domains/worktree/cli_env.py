@@ -196,4 +196,4 @@ def run_testenv(tool: str, args: argparse.Namespace) -> dict[str, Any]:
     except testenv.TestenvError as exc:
         return result.stopped(tool, "precondition", str(exc))
     except container.ContainerError as exc:
-        return result.stopped(tool, "deps_missing", str(exc))
+        return result.deps_missing(tool, str(exc))

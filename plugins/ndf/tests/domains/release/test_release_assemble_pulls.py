@@ -31,7 +31,7 @@ def _trunk_target(*pins: assemble.PullPin) -> assemble.Target:
 def _trunk_origin(
     tmp_path: Path, sprints: dict[int, dict[str, str]], parents: dict[int, int] | None = None, extra: dict[str, str] | None = None
 ) -> tuple[Path, dict[int, str]]:
-    """本番（main）に単位 a・b（前のタグ付き）がある origin と、main へ入れていないスプリントの PR（番号 → 変えるファイル）の HEAD。
+    """本番（main）にユニット a・b（前のタグ付き）がある origin と、main へ入れていないスプリントの PR（番号 → 変えるファイル）の HEAD。
     `extra` は最初のコミットへ足すファイル。
 
     各 PR の HEAD は origin の `refs/pull/<番号>/head` へ置く（PR の HEAD の取得先）。`parents`（番号 → 親の PR の番号）に載る PR は、
@@ -111,7 +111,7 @@ def test_issue_5119_unmerged_sprint_pull_makes_nothing_to_release_without_prs(tm
 
 def test_issue_5119_assemble_puts_unmerged_sprint_pulls_in_the_release_pull(tmp_path: Path) -> None:
     """受け入れ条件 1・2・6: main に入っていないスプリントの PR を渡すと、版上げの PR を作り、承認資料に PR がすべて載り、
-    上げる単位は PR の変化から決まり、PR の HEAD はすべて版上げの PR の HEAD の祖先になる。"""
+    上げるユニットは PR の変化から決まり、PR の HEAD はすべて版上げの PR の HEAD の祖先になる。"""
     work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}, 13: {"pb/y.py": "y\n"}})
     hub = _trunk_hub(tmp_path, heads)
     built = assemble.assemble(work, hub, _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
@@ -132,7 +132,7 @@ def test_issue_5119_assemble_puts_unmerged_sprint_pulls_in_the_release_pull(tmp_
 
 
 def test_issue_5119_only_the_changed_unit_is_bumped(tmp_path: Path) -> None:
-    """上げる単位はスプリントの PR の変化から決まり、変えていない単位は上げない。"""
+    """上げるユニットはスプリントの PR の変化から決まり、変えていないユニットは上げない。"""
     work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}})
     built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))
     assert [p.plugin for p in built.facts.planned] == ["a"]
@@ -217,7 +217,7 @@ def _remote_subjects(work: Path, branch: str) -> list[str]:
 
 @pytest.mark.parametrize("rules", [[_queue_rule("HEADGREEN")], []])
 def test_pr_5197_a_bundle_pull_is_not_made_where_the_queue_cannot_take_it(tmp_path: Path, rules: list[dict]) -> None:
-    """上げる単位が無いとき、本番ブランチの merge queue のグループの方式が `ALLGREEN` でなければ（キューが無い場合を含む）、承認の後に
+    """上げるユニットが無いとき、本番ブランチの merge queue のグループの方式が `ALLGREEN` でなければ（キューが無い場合を含む）、承認の後に
     キューへ入れられないので、まとめの PR を作らずに理由を添えて止まる（利用者へ示さない）。"""
     work, heads = _trunk_origin(tmp_path, {12: {"issues/a.md": "a\n"}})
     hub = _trunk_hub(tmp_path, heads)
@@ -262,7 +262,7 @@ def test_issue_5119_pulls_without_a_version_change_make_a_bundle_pull(tmp_path: 
     # 版数のファイルは本番ブランチと同じ
     assert json.loads(git_sandbox.sh(work, "show", "origin/release/bundle-12-13:pa/.claude-plugin/plugin.json"))["version"] == "1.0.0"
     body = next(p for m, path, p in hub.requests if m == "PATCH")["body"]
-    assert "#12" in body and "#13" in body and "バージョンを上げる単位は無い" in body
+    assert "#12" in body and "#13" in body and "バージョンを上げるユニットは無い" in body
 
 
 def test_issue_5119_materials_of_an_existing_bundle_pull_list_the_bundled_pulls(tmp_path: Path) -> None:
@@ -276,8 +276,8 @@ def test_issue_5119_materials_of_an_existing_bundle_pull_list_the_bundled_pulls(
     facts = assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN))
     assert facts.planned == () and facts.head == built.facts.head
     assert [p.number for p in facts.pulls] == [12, 13]
-    assert "バージョンを上げる単位は無い" in materials_decide.render(facts)
-    # PR 5197 の r1-16: 組み立ての後に版数を変えるコミットが積まれたら、上げる単位の無い資料を返さない
+    assert "バージョンを上げるユニットは無い" in materials_decide.render(facts)
+    # PR 5197 の r1-16: 組み立ての後に版数を変えるコミットが積まれたら、上げるユニットの無い資料を返さない
     git_sandbox.sh(work, "switch", "-q", "--detach", built.facts.head)
     later = commit_files(work, {"pb/.claude-plugin/plugin.json": json.dumps({"name": "b", "version": "9.9.9"})}, "後から版数を変えた")
     git_sandbox.sh(work, "push", "-q", "-f", "origin", f"{later}:refs/pull/90/head")
@@ -342,7 +342,7 @@ def test_pr_5197_materials_of_a_bundle_pull_check_the_production_commit_of_the_q
     real = assembled_pulls.require_bundle_kept
     monkeypatch.setattr(assembled_pulls, "require_bundle_kept", lambda g, repo, tip, *rest: tips.append(tip) or real(g, repo, tip, *rest))
     assemble.collect(work, hub, target, Strategy(TRUNK_PLUGIN), config)
-    assert config.base_sha and tips == [config.base_sha]
+    assert config.base.tip and tips == [config.base.tip]
     git_sandbox.sh(work, "switch", "-q", "--detach", "origin/main")
     moved = commit_files(work, {"docs/later.md": "later\n"}, "照会の後に本番が進んだ")
     git_sandbox.sh(work, "push", "-q", "origin", f"{moved}:refs/heads/main")
@@ -372,7 +372,7 @@ def test_pr_5197_materials_of_a_bundle_pull_stop_when_the_queried_setting_is_not
 
 def test_pr_5197_materials_classify_a_bundle_pull_with_the_queried_setting(tmp_path: Path) -> None:
     """PR 5197 の r4-5: まとめの PR かは、照会で固定したマージ先の設定で決める。手元の設定がマージ方式の移行の前（`strict`）でも、
-    マージ先が `merge-queue` なら、まとめの PR として上げる単位の無い資料を返す。"""
+    マージ先が `merge-queue` なら、まとめの PR として上げるユニットの無い資料を返す。"""
     work, hub, target = _existing_bundle(tmp_path)
     local = {**TRUNK_PLUGIN, "merge": {**TRUNK_PLUGIN["merge"], "method": "strict"}}
     facts = assemble.collect(work, hub, target, Strategy(local))
@@ -408,7 +408,7 @@ def test_pr_5197_materials_of_a_bundle_pull_use_the_queried_setting_and_tip_when
     monkeypatch.setattr(assembled_pulls, "require_bundle_kept", lambda *a: kept.append(a[-1]) or real_kept(*a))
     facts = assemble.collect(work, hub, target, Strategy(local), config)
     assert facts.planned == () and [p.number for p in facts.pulls] == [12]
-    assert kept == [90] and starts == [config.base_sha]
+    assert kept == [90] and starts == [config.base.tip]
 
 
 def test_issue_5119_assembled_result_of_a_bundle_pull_has_no_product_version() -> None:
@@ -422,7 +422,7 @@ def test_issue_5119_assembled_result_of_a_bundle_pull_has_no_product_version() -
 
 
 def test_issue_5119_mixed_pulls_make_a_release_pull_for_the_changed_unit_only(tmp_path: Path) -> None:
-    """受け入れ条件 4: 上げる変化を持つ PR と持たない PR が混ざれば、版上げの PR に両方が入り、上げる PR の単位だけ上がる
+    """受け入れ条件 4: 上げる変化を持つ PR と持たない PR が混ざれば、版上げの PR に両方が入り、上げる PR のユニットだけ上がる
     （まとめの PR にはならない）。"""
     work, heads = _trunk_origin(tmp_path, {12: {"pa/x.py": "x\n"}, 13: {"issues/b.md": "b\n"}})
     built = assemble.assemble(work, _trunk_hub(tmp_path, heads), _trunk_target(*_pins(heads)), Strategy(TRUNK_PLUGIN))

@@ -57,7 +57,7 @@ def landing_of(strategy: Strategy) -> Landing:
 
 
 def bundle_pull_unsupported(strategy: Strategy) -> Optional[str]:
-    """設定がまとめの PR（上げる単位が無いまとめ。#5119）を作って入れる対象でなければ理由の文、対象なら None。
+    """設定がまとめの PR（上げるユニットが無いまとめ。#5119）を作って入れる対象でなければ理由の文、対象なら None。
 
     `bundle_unsupported` の対象のうち、`merge.method` が `merge-queue` の設定だけである。まとめの PR が版数を変えないことは、
     本番へそのまま進むコミットとその第 1 親で確かめないと、確かめの後に本番ブランチが進んだときに外れる。両方を固定できるのは

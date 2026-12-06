@@ -81,6 +81,7 @@
       {"name": "ndf.contracts.named_cap.CAP_FILE_VERSION", "kind": "implementation", "reason": "マシンの設定ファイルの形の版。上限の値ではなく、読み手の形を変えるときだけ変える"},
       {"name": "ndf.core.durable_locks.PG_HEARTBEAT_SECONDS", "kind": "implementation", "reason": "ロックを持つ接続が idle_session_timeout（PG_IDLE_SESSION_MS）に切られないよう打つ問い合わせの間隔。接続の設定と組で決まる"},
       {"name": "ndf.domains.project.items.MAX_EVIDENCE", "kind": "implementation", "reason": "プロジェクトの測定の質問に添える根拠の件数。表示の量の都合で決めた値で、上限の設定の数と同じなのは偶然"},
+      {"name": "ndf.domains.project.measure_repo.MAX_LIBRARIES", "kind": "implementation", "reason": "プロジェクトの測定が素材の候補として拾う依存の件数。表示の量の都合で決めた値で、延長ラウンドの数（cross-review.extension-rounds）と同じなのは偶然（#2315）"},
       {"name": "ndf.domains.records.mvv.COMPARE_FILES_CAP", "kind": "external", "reason": "GitHub の比較の API が files を返す上限の件数（GitHub REST API の仕様）"},
       {"name": "ndf.domains.relay.account_login.POLL_INTERVAL", "kind": "implementation", "reason": "ログインの締め切りまで条件を見直す間隔。プロセスを止める猶予の方針とは別の事実で、値が同じなのは偶然"},
       {"name": "ndf.domains.relay.keep_cache.MAX_CHECKS", "kind": "implementation", "reason": "眠る hook 1 つが 1 回の眠りで世代を確かめる回数の守り（#4068）。利用者が設定した間隔の値を拒む境で、上限の設定の値ではない"},
@@ -199,6 +200,8 @@
       "ndf.domains.hooks.tables.policy": {"arg": "name", "index": 0},
       "ndf.adapters.github._batches": {"arg": "batch", "index": 1},
       "ndf.adapters.github.GitHub.aliased": {"arg": "batch", "index": 1},
+      "ndf.adapters.github.GitHub.aliased_partial": {"arg": "batch", "index": 1},
+      "ndf.adapters.github.GitHub._aliased": {"arg": "batch", "index": 1},
       "ndf.adapters.github.GitHub.nodes": {"arg": "batch", "index": 3},
       "ndf.adapters.github._page_cap": {"arg": "name", "index": 0},
       "ndf.adapters.github._Counted": {"arg": "cap", "index": 2},
@@ -268,6 +271,9 @@
   },
   "experimental": {
     "summary": "既定で動くもの（プラグインの根の下で配るファイル）が実験版の保存先を参照する"
+  },
+  "legacy-entry": {
+    "summary": "古いエントリポイント（#5214 より前の NDF が置いた中継の複製と PATH のエントリポイント）の名前が、表 entry-legacy の除く箇所の外にある"
   },
   "toolchain": {
     "summary": "Python と uv の指定が、配る構成の設定とリポジトリの設定の toolchain に合わない"

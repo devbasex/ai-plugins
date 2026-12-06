@@ -104,7 +104,7 @@ def test_pr_body_only_with_any_read_option_is_refused(tmp_path: Path, calls: lis
 
 def test_pr_body_only_returns_that_pull_body_alone() -> None:
     hub = FakeHub(trusted={"octocat"})
-    # 既定は --bodies と同じ課題の API で読み、PR の API の権限を求めない（PR 5212 の r8-1）
+    # 既定は --bodies と同じ Issue の API で読み、PR の API の権限を求めない（PR 5212 の r8-1）
     hub.bodies_of[7] = Authored("octocat", "OWNER", "Closes #9")
     got = record_read.pr_body_only(hub, 7)
     assert got["bodies"] == [{"number": 7, "author": "octocat", "trusted": True, "body": "Closes #9"}]
