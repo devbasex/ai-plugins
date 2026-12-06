@@ -30,6 +30,9 @@ from ndf.contracts import facts
 from ndf.progress.lane import rules
 from ndf.progress.plan import RELEASE_RESULTS, release_answer_errors
 
+# 外のオーガナイザーのリリースの回答の形（released の回答の bundle）
+ANSWER_SCHEMA = contracts.schema_path("internal/organizer-answer")
+
 # リクエストの ID（ファイル名になる。区切りや `..` を含めない）
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
@@ -225,10 +228,9 @@ def read_answer(root: Path, ident: str) -> Optional[dict[str, Any]]:
         raise ExchangeError(
             f"回答 {path.name} の version が product_version の形に合わない（1 行のリリースの識別子で回答のファイルを書き直す）: {'; '.join(errs)}"
         )
-    bundle = body.get("bundle")
-    # まとめの PR の番号は文脈の release_bundle と同じ正の整数だけを受け、リンクなどは文脈へ書く前に断る（PR 5212 の r9-7）
-    if bundle is not None and (isinstance(bundle, bool) or not isinstance(bundle, int) or bundle < 1):
+    # 文脈へ写す項目（released の回答の bundle）の形はスキーマが持つ。誤りの文は値を写さず、項目と形だけを示す（PR 5212 の r10-1）
+    if contracts.schema_errors(body, ANSWER_SCHEMA):
         raise ExchangeError(
-            f"回答 {path.name} の bundle {bundle!r} がまとめの PR の番号（正の整数）でない（番号で回答のファイルを書き直す）"
+            f"回答 {path.name} の bundle がまとめの PR の番号（正の整数か、その 10 進の文字列）でない（番号で回答のファイルを書き直す）"
         )
     return body

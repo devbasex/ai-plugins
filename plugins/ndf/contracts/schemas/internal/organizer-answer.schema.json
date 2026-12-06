@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "organizer-answer.schema.json",
+  "title": "外のオーガナイザーのリリースの回答",
+  "description": "外のオーガナイザー（サービス）が書くリリースの回答（表 ndf-files の organizer-answer）。読み手は ndf.progress.plan.external.read_answer。result と version の規則は読み手のコード（RELEASE_RESULTS・release_answer_errors）が持ち、ここは出力として文脈へ写す bundle の形を持つ。ほかの項目は足してよい",
+  "type": "object",
+  "if": {"required": ["result"], "properties": {"result": {"const": "released"}}},
+  "then": {
+    "properties": {
+      "bundle": {
+        "description": "まとめの PR で入ったリリースの、まとめの PR の番号（文脈の release_bundle へ写す）。正の整数か、正の整数の 10 進の文字列。まとめの PR でなければ省くか null。released の回答だけで確かめ、却下の回答では読まない",
+        "oneOf": [
+          {"type": "null"},
+          {"type": "integer", "minimum": 1},
+          {"type": "string", "pattern": "^[1-9][0-9]*$"}
+        ]
+      }
+    }
+  }
+}

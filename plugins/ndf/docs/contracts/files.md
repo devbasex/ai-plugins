@@ -118,7 +118,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `launch-answers` | — | — |
 | `launch-questions` | — | — |
 | `loop-record` | service | — |
-| `organizer-answer` | — | `result` |
+| `organizer-answer` | — | `result`・`bundle` |
 | `organizer-batch` | — | `step`・`lanes` |
 | `organizer-lane` | service | `lane`・`sprint_state`・`touches`・`after_proposed`・`at`・`ndf_version` |
 | `organizer-notice` | service | `kind`・`id`・`lane`・`with`・`files`・`detail`・`at`・`ndf_version` |
