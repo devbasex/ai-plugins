@@ -482,6 +482,14 @@ def _oauth_of(body: Any) -> dict[str, Any]:
     return o if isinstance(o, dict) else {}
 
 
+def has_access_token(oauth: Any) -> bool:
+    """`oauth` が空でない文字列のアクセストークンを持つ `claudeAiOauth`（辞書）か。"""
+    if not isinstance(oauth, dict):
+        return False
+    token = oauth.get("accessToken")
+    return isinstance(token, str) and bool(token)
+
+
 def _oauth_hash_of(body: Any) -> str:
     return oauth_hash(body.get("claudeAiOauth") if isinstance(body, dict) else None)
 

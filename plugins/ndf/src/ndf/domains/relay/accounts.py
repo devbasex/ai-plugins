@@ -517,7 +517,7 @@ def _oauth_in(auth: Union[tuple[dict[str, Any], account_files.Seen], str]) -> Un
     if isinstance(auth, str):
         return NOT_LOCAL if auth == NOT_LOCAL else "token"
     o = auth[0].get("claudeAiOauth")
-    if not isinstance(o, dict) or not isinstance(o.get("accessToken"), str) or not o["accessToken"]:
+    if not account_files.has_access_token(o):
         return "token"
     return dict(o)
 
