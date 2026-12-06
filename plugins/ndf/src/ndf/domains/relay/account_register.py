@@ -494,8 +494,7 @@ def delete_own_pending(store: Path, name: str, environ: Mapping[str, str], rec: 
     got = account_files.item_read(target)
     if account_files.item_missing(got):
         return
-    if isinstance(got, str) or got.kind != "ok":
-        raise keychain_failure(got, name)
+    require_ok(got, name)
     try:
         body = json.loads(got.value)
     except ValueError:  # noqa: NDF401 外部コマンド: JSON でない項目は、この確定が読んだ項目ではない
