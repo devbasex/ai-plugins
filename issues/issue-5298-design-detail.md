@@ -34,7 +34,7 @@ progress/
 分け方の理由:
 
 - 一覧の型（`lane/merge_files.py`）は、`pathspec` に触れる唯一のファイルにする。`PlanView` が一覧を持つので型は `lane/types` から読まれ、`rules.py` と `fold.py` は `pathspec` を知らずに済む（決定 2）
-- 外す判断（`lane/lift.py`）は、`rules.py` から分ける。`rules.py` は 905 行あり、候補を集める処理と検査の繰り返しを足すと主題が混ざる。`lift.py` は計画の検査（`rules.plan_errors`）と判定（`rules.merge_solvable`）を読む純粋な関数だけを持ち、書き込みは `plan/run_order.py` が行う（決定 5）
+- 外す判断（`lane/lift.py`）は、`rules.py` から分ける。`rules.py` は 905 行あり、候補を集める処理と検査の繰り返しを足すと主題が混ざる。`lift.py` は、計画の検査（`rules.plan_errors`）と判定（`rules.merge_solvable`）を読む純粋な関数だけを持つ。書き込みは `plan/run_order.py` が行う（決定 5）
 - 設定ファイルの読み込みと同期（`plan/merge_sync.py`）は、`plan/__init__.py`（906 行）とは別にする。読むのは `plan/__init__.py` と `plan/touches.py` の両方なので、どちらにも置かず 1 か所にする（決定 3）
 
 | パス | 種類 | 役割 | 依存する先 | クラスまたはモジュール | 新設・変更するメソッドと関数 |
@@ -79,7 +79,7 @@ progress/
 | `start_plan` | `plan/__init__.py` | 変更 | `(conn, pid, merge=None) -> str` | 変える前は、計画の状態を始めるだけだった。変えた後は、`merge` があれば同期だけを行う。計画の検査では断らない |
 | `add_lane` | `plan/__init__.py` | 変更 | `(conn, pid, decl, request=None, sprint_plan=None, replace=None, merge=None) -> str` | ロックの直後に同期し、変更前の検査を同期した後の一覧で取る |
 | `compare_overlaps` | `plan/touches.py` | 変更 | `(ctx: Cycle, others: Optional[_Peers] = None) -> _Peers` | 変える前は、比べ直しをそのまま開いた DB で行った。変えた後は、開く前に `read_merge_files(Path(ctx.spec["cwd"]))` で設定ファイルを読み、`_compare_body` へ渡す（ロックの外でファイルを読む） |
-| `_compare_body` | `plan/touches.py` | 変更 | `(ctx, conn, peers, fresh, read: MergeFilesRead) -> None` | ロックを取った直後、計画を読む前に `sync_merge_files(conn, ctx.pid, read, "workflow")` を打つ |
+| `_compare_body` | `plan/touches.py` | 変更 | `(ctx, conn, peers, fresh, read: MergeFilesRead) -> None` | ロックを取った直後、計画を読む前に `sync_merge_files(conn, ctx.pid, read, "workflow")` を呼ぶ |
 | `_lane_items` | `plan/status_view.py` | 変更 | シグネチャは同じ | 変える前は行ごとの状態だけを出した。変えた後は、レーンの `default_after` に最後の理由があれば、組ごとに「外さなかった理由」として出す |
 | `_plan_metrics` | `plan/status_view.py` | 変更 | シグネチャは同じ | 計画の出力に、一覧の診断（`merge_files_invalid`）があれば載せる |
 | `_read_merge_files` | `plan/cli.py` | 新設 | `(a: argparse.Namespace, cwd: Path) -> None` | `read_merge_files(cwd)` の結果を `a.merge_read` に置く。前処理の表 `_BEFORE` の `set`・`lane`・`init`・`start` に登録する |
@@ -106,7 +106,7 @@ progress/
 | `sync_merge_files` | 書き込みの衝突 | 別の書き込みと同時 | `store.append_latest` | 呼び出し元へ返す（トランザクションごと戻る） | 呼び出したコマンドの失敗と同じ | 打ち直せる |
 | `change_lanes` ほか | 変更が断られた | 変更後に新しい誤り | 変更後の検査 | `model.Refused`（同期の追記もトランザクションごと戻る） | 今と同じ（状態 `stopped`） | 次の観測かコマンドで同期し直す |
 
-主の作業ディレクトリを求められないときの扱い（表の 5 行目）は、設計書の失敗の表に無い。ここで決める。空の一覧にするのは、「空は検査を厳しくする向き」という設計書の考え方に合わせるためである。診断を付けるのは、利用者が一覧が働かない理由を `ndf lanes status` で読めるようにするためである。
+主の作業ディレクトリを求められないとき（`git` が `GitError` を返すとき）の扱いは、設計書の失敗の表に無い。ここで決める。空の一覧にするのは、「空は検査を厳しくする向き」という設計書の考え方に合わせるためである。診断を付けるのは、利用者が一覧が働かない理由を `ndf lanes status` で読めるようにするためである。
 
 ### 内部のデータと定数
 
@@ -173,6 +173,10 @@ progress/
   - 副作用: 無し
 - `Overlap.design_pairs`: `tuple[dict[str, Any], ...] = ()` の欄を足す（設計書の「`design_pairs` の形」の 4 欄）。`a`・`b` は `{"value": ..., "literal": 真偽}` である
 
+### 異常系の処理
+
+判定の関数は例外を出さない。一覧は畳み込みで検証済み（設計書の「一覧の同期の失敗」）で、`MergeFiles.matches` に不正な入力は無い。`overlap_path` は `touches_meet` が真の組だけを受ける。偽の組が来ても、含まれる側が決まらないので `None` を返し、数える側（誤りにする側）へ倒れる。
+
 ### 分岐の条件と結果
 
 | 関数 | 条件の組み合わせ | 結果 |
@@ -188,10 +192,6 @@ progress/
 
 I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id_pair_errors` へ渡した。変えた後は、組（`_touch_pairs`）を作り、組が空なら進まず、あれば `_id_pair_errors` へそのまま渡す。リポジトリごとに `same_repo = (repo == view.repo)` を決めて `merge_solvable` を当て、残った組が無ければそのリポジトリのレーンの組は誤りにしない。`repo == view.repo` は、`view.lane_repo` が「`repo` を宣言しないレーンは計画のリポジトリ」と決めているので、宣言の無いレーンも計画のリポジトリのレーンとして数える。
 
-### 異常系の処理
-
-判定の関数は例外を出さない。一覧は畳み込みで検証済み（設計書の「一覧の同期の失敗」）で、`MergeFiles.matches` に不正な入力は無い。`overlap_path` は `touches_meet` が真の組だけを受ける。偽の組が来ても、含まれる側が決まらないので `None` を返し、数える側（誤りにする側）へ倒れる。
-
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
@@ -204,7 +204,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 
 満たす決定: 決定 4、受け入れ条件 4・5
 
-分け方の理由: 知らせへ載せる材料は、観測が重なりを作る段（`rules._hits`・`overlap_pairs`）で `Touch` のまま取る。表示値に直してから載せると、同じ表示値の別の重なりを見分けられないためである（設計書の「`design_pairs` の形」）。知らせを作り直すかの判断（`_kept_pairs` を含む）は、既存の `_overlap_notice` と同じ純粋な層（`touches_decide.py`）に置き、観測の読み書き（`touches.py`）は変えない。既定の順序の判断（`rules.default_order`）は、今の関数に結果の語 `listed` を足す。分け直すと、`cycle` や `base_sync` との優先順位が散る。
+分け方の理由: 知らせへ載せる材料は、観測が重なりを作る段（`rules._hits`・`overlap_pairs`）で `Touch` のまま取る。表示値に直してから載せると、同じ表示値の別の重なりを見分けられないためである（設計書の「`design_pairs` の形」）。知らせを作り直すかの判断（`_kept_pairs` を含む）は、既存の `_overlap_notice` と同じ純粋な層（`touches_decide.py`）に置く。観測の読み書き（`touches.py`）は変えない。既定の順序の判断（`rules.default_order`）は、今の関数に結果の語 `listed` を足す。分け直すと、`cycle` や `base_sync` との優先順位が散る。
 
 ### 関数の仕様
 
@@ -222,8 +222,16 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 - `design_listed`
   - 事後条件: `design_files` が空でなく、`design_files` の各表示値に `design_pairs` の要素が 1 つ以上あり、すべての要素で `pair_solvable` が真のときだけ真。この変更の前に開いた、`design_pairs` の無い知らせでは偽。材料の無い表示値があれば偽
 - `_kept_pairs`
-  - 事後条件: `design` の各表示値について、今回の観測の `overlap.design_pairs` にその表示値があれば今回の組で置き換え、無ければ `current.body["design_pairs"]` の同じ表示値の組を残す。`design` に無い表示値の組は含めない
+  - 事後条件: `design` の各表示値を次のように扱う。今回の観測の `overlap.design_pairs` にその表示値があれば、今回の組で置き換える。無ければ、`current.body["design_pairs"]` の同じ表示値の組を残す。`design` に無い表示値の組は含めない
   - `current` が無い（知らせを `listed` で閉じた後の作り直し）とき、`design` は今回の `overlap.design_pairs` の全表示値にする。開いている知らせが無いので引き継ぐ組が無く、新しいファイルも無いので `design` が空になり、`source: diff` の知らせになって既定の順序が `base_sync` で閉じる誤りを防ぐためである
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `write_order` | 計画が動いていない・知らせが閉じている | 古い写し | 読み直した後 | `None` を返す（今と同じ） | なし | 読み直して従う |
+| `write_order` | `after` を足すと輪になる・検査に新しく当たる | 今と同じ | `rules.default_order`・`_adds_errors` | `{"left": True}` を返す（今と同じ） | なし | 開いたまま残る |
+| `default_order` | `design_pairs` の無い、この変更の前の知らせ | 前の形 | `design_listed` | すべての値をマージで解けないとして数える | なし | 今と同じ向き（`after` を足す） |
 
 ### 分岐の条件と結果
 
@@ -241,15 +249,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 
 #### 足した組を記録する条件
 
-設計書の「足した組を記録する条件」に従う。`write_order` は、ロックの下で `after` を読み直し、`ref` が書き込みの直前の `after` に無いときだけ `lane_changed` の中身に `ref` と、後にした側の行のキー `row` を載せて書く。後にした側の行は、知らせの中身（`lanes`・`rows`）から `rows[lanes.index(later)]` で求める（別のレーンの組なのでレーンの名前は重ならない）。既に `after` にあれば `lane_changed` を書かずに知らせを閉じる。
-
-### 異常系の処理
-
-| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `write_order` | 計画が動いていない・知らせが閉じている | 古い写し | 読み直した後 | `None` を返す（今と同じ） | なし | 読み直して従う |
-| `write_order` | `after` を足すと輪になる・検査に新しく当たる | 今と同じ | `rules.default_order`・`_adds_errors` | `{"left": True}` を返す（今と同じ） | なし | 開いたまま残る |
-| `default_order` | `design_pairs` の無い、この変更の前の知らせ | 前の形 | `design_listed` | すべての値をマージで解けないとして数える | なし | 今と同じ向き（`after` を足す） |
+設計書の「足した組を記録する条件」に従う。`write_order` は、ロックの下で `after` を読み直す。`ref` が書き込みの直前の `after` に無いときだけ、`lane_changed` の中身に `ref` と、後にした側の行のキー `row` を載せて書く。後にした側の行は、知らせの中身（`lanes`・`rows`）から `rows[lanes.index(later)]` で求める（別のレーンの組なのでレーンの名前は重ならない）。既に `after` にあれば `lane_changed` を書かずに知らせを閉じる。
 
 ### 単体テストの観点
 
@@ -327,7 +327,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `lift_decide` | `lane/lift.py` | 新設 | `(view: PlanView, lanes: Lanes) -> LiftDecision` | 候補がなければ空。あれば手順 3・4 のとおり、変更前の検査 1 回と候補ごとの検査で、外すもの・外さないもの（理由つき）を決める |
 | `write_lift` | `plan/run_order.py` | 新設 | `(conn: Any, plan_id: str) -> dict[str, Any] | None` | ロックの下で読み直し、`lift_decide` の結果を追記する |
 | `lift_order` | `plan/run.py` | 新設 | `(spec: dict[str, Any]) -> dict[str, Any] | None` | `write_lift` を打つ耐久ステップ（`order_overlap` と同じ形） |
-| `_lifts` | `plan/run_decide.py` | 新設 | `(state: RunState, snap: Snapshot) -> list[Lift]` | 動いている計画で、写しの `lifts` が真で、この観測の後にまだ `Lift` を打っていないときだけ `Lift` を 1 つ返す |
+| `_lifts` | `plan/run_decide.py` | 新設 | `(state: RunState, snap: Snapshot) -> list[Lift]` | 動いている計画で、写し（`Snapshot`）の `lifts` が真で、この観測の後にまだ `Lift` を打っていないときだけ `Lift` を 1 つ返す |
 | `_after_lift` | `plan/run_decide.py` | 新設 | `(state, act, value, policy) -> loop.Next[Act, RunState]` | 結果を受け、1 件以上外したなら読み直し、そうでなければ次の判断へ進む |
 
 - `LiftCandidate`: `(lane: str, row: str, ref: str)` の `NamedTuple`（`lift.py`）
@@ -338,8 +338,17 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
   - 事後条件: 候補が無ければ `plan_errors` を呼ばない。あれば `plan_errors` を、変更前の 1 回と候補ごとの 1 回、合わせて最大 N + 1 回だけ呼ぶ。候補を並べた順に、それまでに外すと決めた分を当てた `PlanView`（レーンの `after` の並びから `ref` を 1 件除いたもの）で検査する
 - `write_lift`
   - 事前条件: なし（ロックの取得は関数の中）
-  - 事後条件: `view.state` が動いている状態でなければ、何も書かずに `None`。外したものごとに `lane_changed`（`rule: default_order_lifted`・`after`・`ref`）を順に追記する。外さなかった組が 1 件以上あれば、`default_order_kept`（理由が組の最後の理由と違うものだけ）と `default_order_checked` を追記する。`default_order_checked` の `basis` は、外した `lane_changed` を書いた後に計画を読み直して取る（外した事象で印が進んだ後の値にして、同じ組を次の観測で無駄に判定し直さない）
+  - 事後条件: `view.state` が動いている状態でなければ、何も書かずに `None`。外したものごとに `lane_changed`（`rule: default_order_lifted`・`after`・`ref`）を順に追記する。外さなかった組が 1 件以上あれば、`default_order_kept`（理由が組の最後の理由と違うものだけ）と `default_order_checked` を追記する。`default_order_checked` の `basis` は、外した `lane_changed` を書いた後に計画を読み直して取る。外した事象で印が進んだ後の値にして、同じ組を次の観測で無駄に判定し直さないためである
   - 副作用: 計画のロック（`lane.lock_plan`）・事象の追記
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `write_lift` | 計画が動いていない | 止めた・終わった | 読み直した後 | `None` を返す（書かない） | なし | 次の観測で打つ |
+| `write_lift` | 書き込みの衝突 | 別の書き込みと同時 | `store.append_latest` | 呼び出し元へ返す。トランザクションごと戻る | 耐久ステップの失敗として再試行される | 打ち直せる。外した事象は 1 件ずつ検査を通っているので、一部だけ残ることは無い（同じトランザクション） |
+| `lift_decide` | 検査で例外 | 計画の中身が壊れている | `plan_errors` | 呼び出し元へ返す。外さない | 耐久ステップの失敗 | 次の観測で打ち直す |
+| `_after_lift` | 値が `None` | 計画が動いていない | 受けた値 | 読み直して従う | なし | ― |
 
 ### 分岐の条件と結果
 
@@ -353,24 +362,6 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | 2 つの行のどちらも `touches_unsettled` が偽 | 候補にしない（保留） |
 
 比較から外した行（`view.released`）を重なり無しとして扱うのは、I13 が同じ行を比べる対象から外す（`_origins`）のと合わせるためである。設計書はこの扱いを書いていないので、ここで決める。外せるかどうかの検査は、手順 4 の検査が最終の判断をするので、この扱いで外しすぎても I13 に新しく当たれば外さない。
-
-### 異常系の処理
-
-| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `write_lift` | 計画が動いていない | 止めた・終わった | 読み直した後 | `None` を返す（書かない） | なし | 次の観測で打つ |
-| `write_lift` | 書き込みの衝突 | 別の書き込みと同時 | `store.append_latest` | 呼び出し元へ返す。トランザクションごと戻る | 耐久ステップの失敗として再試行される | 打ち直せる。外した事象は 1 件ずつ検査を通っているので、一部だけ残ることは無い（同じトランザクション） |
-| `lift_decide` | 検査で例外 | 計画の中身が壊れている | `plan_errors` | 呼び出し元へ返す。外さない | 耐久ステップの失敗 | 次の観測で打ち直す |
-| `_after_lift` | 値が `None` | 計画が動いていない | 受けた値 | 読み直して従う | なし | ― |
-
-### ログと記録の出力
-
-| 関数 | 出すもの | 書き先 | 出さないもの |
-| --- | --- | --- | --- |
-| `write_lift` | 外した組ごとの `lane_changed`（`rule: default_order_lifted`・`reason`）・`default_order_kept`（理由が変わった組だけ）・`default_order_checked`（外さなかった組があるとき 1 件） | 計画のステートマシン（進捗記録） | 計画の検査の全文。理由には当たった規則と組だけを載せる |
-| `write_order` | `lane_changed`（`rule: default_order`・`ref`・`row`）・閉じるイベントの `rule` | 計画のステートマシン | ― |
-
-外した `lane_changed` の `reason` は「重なりの元が無くなったので、既定の順序で足した after {ref} を外した」に、一覧に入ったか（重なりが 1 つ以上あり、すべて解ける）、相手の触る場所から消えたか（重なりが無い）の別を添える。外さなかった `default_order_kept` の `reason` は、設計書のとおり、当たった規則と組を添える。当たった規則と組は、新しく出た誤りの文（`plan_errors` が返す文）を、辞書順の先頭 1 件だけ載せる。複数あっても読み手に必要なのは「何が当たったか」の例なので、長くしない。
 
 ### 内部のデータと定数
 
@@ -386,6 +377,15 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `Lift` と、オーガナイザーの `set` | レーンの `after` | `write_lift` が `lane.lock_plan` を取ってから読み直す | `set` が先に `after` を書いたレーンは、組が畳み込みで消えている（I38）ので候補にならない。`Lift` が先なら、`set` は外した後の状態を読む |
 | `Lift` と、`write_order` | レーンの `after`・`default_after` | どちらも `lane.lock_plan` | 同じ組を外した後に同じ組を足し直すことは、重なりが戻れば起こりうる。そのときは重なりの知らせが開き直され、`write_order` が足す |
 | 耐久ワークフローの再起動 | `RunState.lifted` | 写しは耐久の記録に残る。`Lift` は同じ入力で打ち直しても、外した組は組から消えており、断った組は `basis` が同じなら省かれる | 打ち直せる |
+
+### ログと記録の出力
+
+| 関数 | 出すもの | 書き先 | 出さないもの |
+| --- | --- | --- | --- |
+| `write_lift` | 外した組ごとの `lane_changed`（`rule: default_order_lifted`・`reason`）・`default_order_kept`（理由が変わった組だけ）・`default_order_checked`（外さなかった組があるとき 1 件） | 計画のステートマシン（進捗記録） | 計画の検査の全文。理由には当たった規則と組だけを載せる |
+| `write_order` | `lane_changed`（`rule: default_order`・`ref`・`row`）・閉じるイベントの `rule` | 計画のステートマシン | ― |
+
+外した `lane_changed` の `reason` は、「重なりの元が無くなったので、既定の順序で足した after {ref} を外した」に次の別を添える。一覧に入ったか（重なりが 1 つ以上あり、すべて解ける）、相手の触る場所から消えたか（重なりが無い）である。外さなかった `default_order_kept` の `reason` は、設計書のとおり、当たった規則と組を添える。当たった規則と組は、新しく出た誤りの文（`plan_errors` が返す文）を、辞書順の先頭 1 件だけ載せる。複数あっても読み手に必要なのは「何が当たったか」の例なので、長くしない。
 
 ### 既存の部品の再利用
 

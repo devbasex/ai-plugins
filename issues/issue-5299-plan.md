@@ -11,7 +11,7 @@
 
 ## 修正対象
 
-設計書の「どこを変えるか」から引き写した。準備のリファクタリングで新設する `plan/cli_parser.py` だけは表に無く、Task 1 に足す理由を書く。
+設計書の「どこを変えるか」から引き写した。プレリファクタリングで新設する `plan/cli_parser.py` だけは表に無い。足す理由は Task 1 に書く。
 
 | ファイル | 変える中身 |
 | --- | --- |
@@ -32,10 +32,10 @@
 
 分け方と順番の理由: `cli.py` は 990 行あり、この課題の `_cmd_set` と `parser()` の変更と、後から #5298 が足す設定の前処理で、構造の検査の上限（1 ファイル 1,000 行。`plugins/ndf/src/ndf/checks/rules.json` の `structure.max_lines`）を超える。積む前に引数の定義を別のモジュールへ移す（Task 1）。機能追加なので、次に 1 本の `set` の今の振る舞いを既存のテストで縛ったまま、共通の本体 `change_lanes` へ切り替え、`--from` を足す（Task 2）。一括の変更の境目（Task 3）は、`change_lanes` が `batch` を書くことを前提にするので最後に置く。
 
-### Task 1: 引数の定義を `cli.py` から `cli_parser.py` へ移す（準備のリファクタリング）
+### Task 1: 引数の定義を `cli.py` から `cli_parser.py` へ移す（プレリファクタリング）
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/cli_parser.py`（新設）
-- **変更内容:** `parser()` と、それだけが使う引数の定義の関数と定数を `cli_parser.py` へ移し、`cli.py` は `from ndf.progress.plan.cli_parser import parser` で同じ名前を公開し続ける（`ndf check --write-spec` と既存のテストは `cli.parser` を読む）。設計書の表に無いファイルを足すのは、`cli.py` が上限の 1,000 行に近く、Task 2 と #5298 の変更を積むと上限を超えるためである
+- **変更内容:** `parser()` と、それだけが使う引数の定義の関数と定数を `cli_parser.py` へ移す。`cli.py` は `from ndf.progress.plan.cli_parser import parser` で同じ名前を公開し続ける（`ndf check --write-spec` と既存のテストは `cli.parser` を読む）。設計書の表に無いファイルを足すのは、`cli.py` が上限の 1,000 行に近く、Task 2 と #5298 の変更を積むと上限を超えるためである
 - **満たす受け入れ条件:** 無し（振る舞いを変えない）
 - **進め方:** 既存のテストと `ndf check`（生成物の差分が 0 件）を通したまま移す。テストは足さない
 
@@ -73,7 +73,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（準備のリファクタリング） | `plan/cli.py` の引数の定義を `plan/cli_parser.py` へ移す（Task 1） | `cli.py` は 990 行で、構造の検査の上限 1,000 行まで 10 行しかない。この課題の `_cmd_set`・`parser()` の変更と #5298 の設定の前処理（`_read_merge_files`・`_warn_merge_files`）で上限を超える。触る `src` のファイル 7 つのうち `cli.py` を触るタスクは Task 2 の 1 つだが、#5298 の Task 3 も同じファイルを触る。`cli.py` を覆うテストは `test_plan.py` のテスト関数 61 個ほか |
+| 実装の前（プレリファクタリング） | `plan/cli.py` の引数の定義を `plan/cli_parser.py` へ移す（Task 1） | `cli.py` は 990 行で、構造の検査の上限 1,000 行まで 10 行しかない。この課題の `_cmd_set`・`parser()` の変更と #5298 の設定の前処理（`_read_merge_files`・`_warn_merge_files`）で上限を超える。触る `src` のファイル 7 つのうち `cli.py` を触るタスクは Task 2 の 1 つだが、#5298 の Task 3 も同じファイルを触る。`cli.py` を覆うテストは `test_plan.py` のテスト関数 61 個ほか |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `plan/__init__.py` の `change_lanes` と、#5298 が同じ関数に差し込む同期と記録の解除 | 2 つの課題の単位が同じ関数を順に書き換えるので、手順の段の分け方が両方の変更の後にも読める形かを、単位をまたいで見る |
 

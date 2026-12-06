@@ -11,7 +11,7 @@
 
 ## 修正対象
 
-詳細設計書の「モジュールマップ」と、設計書の「設計の結果」の触るファイルから引き写した。準備のリファクタリングで新設する `lane/waits.py`・`plan/run_merged.py`・`plan/deliver_decide.py`・`plan/touches_peers.py` と、その呼び出し元だけは表に無く、Task 1・Task 2 に足す理由を書く。
+詳細設計書の「モジュールマップ」と、設計書の「設計の結果」の触るファイルから引き写した。プレリファクタリングで新設する `lane/waits.py`・`plan/run_merged.py`・`plan/deliver_decide.py`・`plan/touches_peers.py` と、その呼び出し元だけは表に無い。足す理由は Task 1・Task 2 に書く。
 
 | ファイル | 変える中身 |
 | --- | --- |
@@ -48,17 +48,17 @@
 
 分け方と順番の理由: 機能追加なので、各タスクは「一覧が空なら今と同じ」（受け入れ条件 8）を既存のテストで縛ったまま積む。上限の 1,000 行に近い 4 つのモジュールへ積む前に、振る舞いを変えずに分ける（Task 1・Task 2）。機能の順は、詳細設計書の依存の向き（`lane/merge_files` ← `lane/types` ← `lane/fold`・`lane/rules` ← `lane/lift` ← `plan/run_order` ← `plan/run`）に合わせる。一覧を計画の記録へ載せる（Task 3）までは、どの判定も一覧を読めないので最初に置く。計画の検査（Task 4）と知らせ・既定の順序（Task 5）は、同じ判定 `merge_solvable` を使う側で、検査が先である。足した `after` を外す（Task 7）には、何を足したかの記録（Task 6）が要る。#5299 の共通の本体 `change_lanes` に同期と記録の解除を差し込むので、Task 3 と Task 6 は #5299 の後に置く。
 
-### Task 1: 待ちの判定を `lane/rules.py` から `lane/waits.py` へ移す（準備のリファクタリング）
+### Task 1: 待ちの判定を `lane/rules.py` から `lane/waits.py` へ移す（プレリファクタリング）
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/waits.py`（新設）、`plugins/ndf/src/ndf/progress/lane/__init__.py`
-- **変更内容:** 「修正対象」の表の `lane/waits.py` の行の群を移し、`lane/__init__.py` の再公開を移した先から読む。呼び出し元（`plan/touches.py`・`plan/run.py`・`plan/status_view.py`）は `lane.<名前>` で読むので変えない。設計書の表に無いファイルを足すのは、`rules.py` が 905 行あり、Task 4・Task 5 の判定の追加（約 100 行）と #5299 の `ordered_since` の変更で上限の 1,000 行を超えるためである
+- **変更内容:** 「修正対象」の表の `lane/waits.py` の行の群を移し、`lane/__init__.py` の再公開を移した先から読む。呼び出し元（`plan/touches.py`・`plan/run.py`・`plan/status_view.py`）は `lane.<名前>` で読むので変えない。設計書の表に無いファイルを足すのは、上限の 1,000 行を超えるためである。`rules.py` は 905 行あり、Task 4・Task 5 の判定の追加（約 100 行）と #5299 の `ordered_since` の変更が加わる
 - **満たす受け入れ条件:** 無し（振る舞いを変えない）
 - **進め方:** 既存のテストを通したまま移す。テストは足さない
 
-### Task 2: 耐久ワークフローの 3 つのモジュールから、まとまった群を移す（準備のリファクタリング）
+### Task 2: 耐久ワークフローの 3 つのモジュールから、まとまった群を移す（プレリファクタリング）
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_merged.py`（新設）、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/deliver_decide.py`（新設）、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/src/ndf/progress/plan/touches_peers.py`（新設）と、移した名前の呼び出し元（`plugins/ndf/src/ndf/progress/plan/run_snapshot.py`、`plugins/ndf/src/ndf/progress/gate/lane_notice.py`、`plugins/ndf/tests/progress/test_plan_run_release.py`、`plugins/ndf/tests/progress/test_plan_tick_deliveries.py`、`plugins/ndf/tests/progress/test_plan_run_recovery.py`）
-- **変更内容:** 「修正対象」の表の `run_merged.py`・`deliver_decide.py`・`touches_peers.py` の行の群を移し、呼び出し元の参照を移した先へ向け直す。`deliver_decide.py` は名前の末尾を `_decide` にし、判断のモジュールの禁止の import の検査に載せる。設計書の表に無いファイルを足すのは、`run.py`（996 行）・`run_decide.py`（972 行）・`touches.py`（964 行）が、Task 5・Task 7 の追加で上限の 1,000 行を超えるためである
+- **変更内容:** 「修正対象」の表の `run_merged.py`・`deliver_decide.py`・`touches_peers.py` の行の群を移し、呼び出し元の参照を移した先へ向け直す。`deliver_decide.py` は名前の末尾を `_decide` にし、判断のモジュールの禁止の import の検査に載せる。設計書の表に無いファイルを足すのは、上限の 1,000 行を超えるためである。`run.py`（996 行）・`run_decide.py`（972 行）・`touches.py`（964 行）に、Task 5・Task 7 の追加が加わる
 - **満たす受け入れ条件:** 無し（振る舞いを変えない）
 - **進め方:** 既存のテストを通したまま移す。テストは参照の向け直しだけで、足さない
 
@@ -126,7 +126,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（準備のリファクタリング） | `lane/rules.py` の待ちの判定を `lane/waits.py` へ（Task 1）。`plan/run.py`・`plan/run_decide.py`・`plan/touches.py` のまとまった群を `plan/run_merged.py`・`plan/deliver_decide.py`・`plan/touches_peers.py` へ（Task 2） | 構造の検査の上限（1 ファイル 1,000 行。`plugins/ndf/src/ndf/checks/rules.json` の `structure.max_lines`）に対し、`rules.py` 905 行・`run.py` 996 行・`run_decide.py` 972 行・`touches.py` 964 行で、この課題の追加で超える。機能の 5 タスクのうち `rules.py` を 2 つ（Task 4・Task 5）、`run.py`・`run_decide.py` を 1 つ（Task 7）、`touches.py` を 1 つ（Task 5）が触る。覆うテストの関数の数は `test_lane_scope.py` 6・`test_lane_order.py` 3・`test_plan_run_order.py` 10・`test_plan.py` 61・`test_plan_touches.py` 36 |
+| 実装の前（プレリファクタリング） | `lane/rules.py` の待ちの判定を `lane/waits.py` へ（Task 1）。`plan/run.py`・`plan/run_decide.py`・`plan/touches.py` のまとまった群を `plan/run_merged.py`・`plan/deliver_decide.py`・`plan/touches_peers.py` へ（Task 2） | 構造の検査の上限（1 ファイル 1,000 行。`plugins/ndf/src/ndf/checks/rules.json` の `structure.max_lines`）に対し、`rules.py` 905 行・`run.py` 996 行・`run_decide.py` 972 行・`touches.py` 964 行で、この課題の追加で超える。機能の 5 タスクのうち `rules.py` を 2 つ（Task 4・Task 5）、`run.py`・`run_decide.py` を 1 つ（Task 7）、`touches.py` を 1 つ（Task 5）が触る。覆うテストの関数の数は `test_lane_scope.py` 6・`test_lane_order.py` 3・`test_plan_run_order.py` 10・`test_plan.py` 61・`test_plan_touches.py` 36 |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `plan/__init__.py` の `change_lanes`（#5299 と Task 3・Task 6 が順に書き換える）と、`lane/fold.py`・`lane/types.py`（Task 3・Task 5・Task 6・Task 7 と #5299 が欄を足す） | 複数の単位が同じ関数と型へ順に足すので、足した後の段の分け方と欄の並びを、単位をまたいで見る |
 
