@@ -1,0 +1,161 @@
+"""書き足しの作業場所とローカルのブランチの片付け（`release_ports._Real.discard_local`）の今の振る舞い。
+
+実際の git のリポジトリで、作業場所 `.worktrees/<branch>` とローカルのブランチのうち失うものの無いものだけが消え、
+残したものが理由の文字列に並ぶことを確かめる（I-010 で作業場所とブランチの削除を分ける前の固定）。"""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+from ndf.progress.plan import release_ports
+
+BRANCH = "release/v1.0.1"
+KEPT = "未 push か未コミット・追跡していないファイルがあり得るので残した: "
+
+
+def _git(cwd, *args):
+    done = subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.strip()
+
+
+def _real(root):
+    real = object.__new__(release_ports._Real)
+    real.root, real.base = root, root
+    return real
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """コミット 1 つの main と、そこから 1 つ進めたブランチ `BRANCH` を持つリポジトリ。"""
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    root.joinpath(".gitignore").write_text(".worktrees/\n", encoding="utf-8")
+    _git(root, "add", ".gitignore")
+    _git(root, "commit", "-q", "-m", "base")
+    _git(root, "branch", BRANCH)
+    return root
+
+
+def _add_worktree(root):
+    where = root / ".worktrees" / "release" / "v1.0.1"
+    _git(root, "worktree", "add", "-q", str(where), BRANCH)
+    where.joinpath("bump.txt").write_text("x\n", encoding="utf-8")
+    _git(where, "add", "bump.txt")
+    _git(where, "commit", "-q", "-m", "bump")
+    return where
+
+
+def _has_branch(root):
+    return (
+        subprocess.run(["git", "rev-parse", "--verify", "-q", f"refs/heads/{BRANCH}"], cwd=str(root), capture_output=True).returncode == 0
+    )
+
+
+def test_a_published_clean_worktree_and_its_branch_are_both_removed(repo):
+    where = _add_worktree(repo)
+    head = _git(where, "rev-parse", "HEAD")
+    assert _real(repo).discard_local(BRANCH, [head]) == ""
+    assert not where.exists()
+    assert not _has_branch(repo)
+
+
+def test_a_head_contained_in_a_later_published_commit_counts_as_published(repo):
+    where = _add_worktree(repo)
+    head = _git(where, "rev-parse", "HEAD")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge", head)
+    later = _git(repo, "rev-parse", "HEAD")
+    assert _real(repo).discard_local(BRANCH, ["unknown", later]) == ""
+    assert not where.exists() and not _has_branch(repo)
+
+
+def test_an_unpublished_worktree_and_branch_are_both_kept_with_the_reason(repo):
+    where = _add_worktree(repo)
+    base = _git(repo, "rev-parse", "main")
+    got = _real(repo).discard_local(BRANCH, [base])
+    assert got == f"{KEPT}作業場所 {where}・ローカルのブランチ {BRANCH}"
+    assert where.exists() and _has_branch(repo)
+
+
+def test_a_worktree_with_an_untracked_file_is_kept_and_so_is_its_checked_out_branch(repo):
+    where = _add_worktree(repo)
+    head = _git(where, "rev-parse", "HEAD")
+    where.joinpath("note.txt").write_text("user\n", encoding="utf-8")
+    got = _real(repo).discard_local(BRANCH, [head])
+    assert got == f"{KEPT}作業場所 {where}・ローカルのブランチ {BRANCH}"
+    assert where.joinpath("note.txt").exists() and _has_branch(repo)
+
+
+def test_a_worktree_with_an_uncommitted_change_is_kept(repo):
+    where = _add_worktree(repo)
+    head = _git(where, "rev-parse", "HEAD")
+    where.joinpath("bump.txt").write_text("changed\n", encoding="utf-8")
+    got = _real(repo).discard_local(BRANCH, [head])
+    assert got.startswith(KEPT) and f"作業場所 {where}" in got
+    assert where.joinpath("bump.txt").read_text(encoding="utf-8") == "changed\n"
+
+
+def test_without_a_worktree_a_published_branch_is_removed(repo):
+    head = _git(repo, "rev-parse", BRANCH)
+    assert _real(repo).discard_local(BRANCH, [head]) == ""
+    assert not _has_branch(repo)
+
+
+def test_without_a_worktree_an_unpublished_branch_is_kept(repo):
+    _git(repo, "checkout", "-q", BRANCH)
+    repo.joinpath("more.txt").write_text("y\n", encoding="utf-8")
+    _git(repo, "add", "more.txt")
+    _git(repo, "commit", "-q", "-m", "more")
+    _git(repo, "checkout", "-q", "main")
+    base = _git(repo, "rev-parse", "main")
+    assert _real(repo).discard_local(BRANCH, [base]) == f"{KEPT}ローカルのブランチ {BRANCH}"
+    assert _has_branch(repo)
+
+
+def test_a_branch_checked_out_in_the_main_directory_is_kept(repo):
+    _git(repo, "checkout", "-q", BRANCH)
+    head = _git(repo, "rev-parse", "HEAD")
+    assert _real(repo).discard_local(BRANCH, [head]) == f"{KEPT}ローカルのブランチ {BRANCH}"
+    assert _has_branch(repo)
+
+
+def test_an_unreadable_worktree_list_keeps_the_branch(monkeypatch, repo):
+    head = _git(repo, "rev-parse", BRANCH)
+    real_run = release_ports._run
+
+    def run(argv, cwd):
+        if list(argv[:3]) == ["git", "worktree", "list"]:
+            return subprocess.CompletedProcess(argv, 1, "", "broken")
+        return real_run(argv, cwd)
+
+    monkeypatch.setattr(release_ports, "_run", run)
+    assert _real(repo).discard_local(BRANCH, [head]) == f"{KEPT}ローカルのブランチ {BRANCH}"
+    assert _has_branch(repo)
+
+
+def test_nothing_to_discard_returns_an_empty_reason(repo):
+    _git(repo, "branch", "-D", BRANCH)
+    assert _real(repo).discard_local(BRANCH, ["c1"]) == ""
+
+
+def test_an_empty_published_list_keeps_everything(repo):
+    where = _add_worktree(repo)
+    assert _real(repo).discard_local(BRANCH, []) == f"{KEPT}作業場所 {where}・ローカルのブランチ {BRANCH}"
+    assert where.exists() and _has_branch(repo)
+
+
+def test_an_unreadable_branch_fails_as_a_port_error(monkeypatch, repo):
+    def broken(self, ref):
+        raise release_ports.git.GitError("壊れた参照")
+
+    monkeypatch.setattr(release_ports.git.Git, "commit_or_none", broken)
+    with pytest.raises(release_ports.shared.PortError, match=f"ローカルのブランチ {BRANCH} を読めない"):
+        _real(repo).discard_local(BRANCH, ["c1"])
