@@ -474,7 +474,7 @@ def _parse_body(text: str) -> Optional[dict[str, Any]]:
 def _read_pending_item(store: Path, name: str, config_dir: Path, environ: Mapping[str, str]) -> dict[str, Any]:
     """macOS: ログインした資格情報の入った途中の項目を読む。読めない・項目が無い・1 行に収まらないときは決定 8 の文で止まる。"""
     got = account_files.item_read(_target(store, name, environ, pending=True))
-    if isinstance(got, str) or got.kind != "ok":
+    if account_register.keychain_failed(got):
         raise keychain_failure(got, name, fallback=(config_dir / reg.CRED_FILE).is_file())
     body = _parse_body(got.value)
     if body is None:
