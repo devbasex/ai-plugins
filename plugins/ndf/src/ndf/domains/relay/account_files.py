@@ -200,9 +200,22 @@ def item_absent(target: Target) -> Union[keychain.Result, str]:
     return "refused" if got.kind == "ok" else got
 
 
+MARK_HEX = 32  # 登録の確定が項目へ付ける識別子（確定の世代）の長さ（16 進の文字数）
+
+
+def new_mark() -> str:
+    """登録の確定の世代。本登録の項目の識別子にも使う（長さは `MARK_HEX`）。"""
+    return secrets.token_hex(MARK_HEX // 2)
+
+
 def fits(target: Target, body: dict[str, Any]) -> bool:
-    """`item_write` が `body` を書く 1 行が上限に収まれば真。`security` を打たない（登録が確定を始める前に確かめる）。"""
-    return keychain.line_fits(target.config_dir, target.environ, _dumps(body))
+    """`item_write` が `body` を識別子つきで書く 1 行が上限に収まれば真。`security` を打たない（登録が確定を始める前に確かめる）。"""
+    return keychain.line_fits(target.config_dir, target.environ, _dumps(body), mark="0" * MARK_HEX)
+
+
+def body_digest(body: dict[str, Any]) -> str:
+    """項目の中身の SHA-256（値は持たない）。claude が作る途中の項目は識別子を付けられないので、確定が読んだ項目かを中身で見分ける。"""
+    return hashlib.sha256(_dumps(body).encode("utf-8")).hexdigest()
 
 
 def _dumps(body: dict[str, Any]) -> str:

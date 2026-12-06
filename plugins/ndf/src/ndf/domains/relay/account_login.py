@@ -455,7 +455,7 @@ def _recheck_commit(store: Path, name: str, environ: Mapping[str, str], rec: dic
 
     まず、この環境の項目（`USER` から決まるアカウント名と、保存先のパスから決まるサービス名）が確定を始めたときと同じかを見る。
     違えば別の項目を扱うことになるので、何も消さずに記録を残して止まる。同じなら、確定を始めたときの登録の世代が今も同じか
-    （壊れていた登録は、確定自身が `account.json` を消した記録 `removed_broken` があるときだけ、無い状態も同じとみなす）、
+    （壊れていた登録は、確定自身が `account.json` を途中のディレクトリへ移したときだけ、無い状態も同じとみなす）、
     名前が API キーと重ならないか、同じメールアドレスと組織の別の登録が無いかを見て、外れれば確定を捨てる。"""
     if account_register.commit_keys(store, name, environ) != rec["keychain"]:
         raise LoginError(
@@ -464,19 +464,19 @@ def _recheck_commit(store: Path, name: str, environ: Mapping[str, str], rec: dic
             f"確定を始めたときと同じ USER と保存先で ndf relay account add {name} を打ち直す",
         )
     old = rec["old_generation"]
-    if current != old and not (old == "" and current is None and rec.get("removed_broken")):
+    if current != old and not (old == "" and current is None and account_register.set_aside_by_commit(store, name)):
         account_register.abandon(
-            store, name, environ, rec, _start_over(name, f"確定を止めている間に {name} の登録が外されたか置き換わった")
+            _target(store, name, environ), rec, _start_over(name, f"確定を止めている間に {name} の登録が外されたか置き換わった")
         )
     if name in reg.key_names(store):
         account_register.abandon(
-            store, name, environ, rec, LoginError("invalid", f"名前が登録済み API キーと重なる: {name}。途中の登録を捨てた")
+            _target(store, name, environ), rec, LoginError("invalid", f"名前が登録済み API キーと重なる: {name}。途中の登録を捨てた")
         )
     who = account_register.commit_identity(rec)
     owner = owner_of(store, who.email, who.org_id, other_than=name)
     if owner:
         account_register.abandon(
-            store, name, environ, rec, LoginError("refused", f"同じメールアドレスと組織で登録済み: {owner}。途中の登録を捨てた")
+            _target(store, name, environ), rec, LoginError("refused", f"同じメールアドレスと組織で登録済み: {owner}。途中の登録を捨てた")
         )
 
 
@@ -487,12 +487,13 @@ def _resume_body(store: Path, name: str, environ: Mapping[str, str], rec: dict[s
     途中のディレクトリを消す。`account_register.abandon`）1 回目からのやり直しを案内する。"""
     got = account_files.item_read(_target(store, name, environ, pending=True))
     if account_files.item_missing(got):
-        account_register.abandon(store, name, environ, rec, _start_over(name, "途中の資格情報が無くなっていた"))
+        account_register.abandon(_target(store, name, environ), rec, _start_over(name, "途中の資格情報が無くなっていた"), pending=False)
     if isinstance(got, str) or got.kind != "ok":
         raise keychain_failure(got, name)  # 途中の項目も記録も消さない（ロックを解除して打ち直す）
     body = _parse_body(got.value)
     if body is None:
-        account_register.abandon(store, name, environ, rec, _start_over(name, "途中の資格情報を読み解けなかった"))
+        # 読み解けない項目も残すと同じ名前の登録が毎回断られるので消す（同じ排他の中で今読んだ、この名前の途中の項目）
+        account_register.abandon(_target(store, name, environ), rec, _start_over(name, "途中の資格情報を読み解けなかった"), pending=True)
     return body
 
 

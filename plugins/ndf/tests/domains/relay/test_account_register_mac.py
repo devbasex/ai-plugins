@@ -73,7 +73,8 @@ class _Mac:
         from ndf.adapters import keychain
 
         key = self._key(config_dir, environ)
-        dup = create and key in self.items
+        # -U は -G の値も更新先を探す条件にする（Apple の keychain_add.c）。識別子の違う項目は見つからず、作ろうとして重なる
+        dup = key in self.items and (create or (mark is not None and self.marks.get(key) != mark))
         res = self._res("write", keychain.Result("duplicate", code=45) if dup else keychain.Result("ok"))
         if res.kind == "ok":
             self.items[key] = payload
@@ -538,7 +539,7 @@ def test_5138_mac_dropping_a_commit_deletes_only_the_item_with_its_mark(mac, mon
     mac.items.pop(mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env))
     with pytest.raises(account_login.LoginError, match="1 回目からやり直す"):
         account_login.add(mac.store, "work1", None, mac.env, now=1002.0)
-    assert json.loads(mac.items[final]) == BODY and mac.calls[-2:] == ["delete", "delete"]  # 途中の項目と、識別子で絞った本登録の項目
+    assert json.loads(mac.items[final]) == BODY and mac.calls[-2:] == ["read", "delete"]  # 無かった途中の項目と、識別子で絞った本登録の項目
 
 
 def test_5138_mac_a_rerun_under_another_user_keeps_the_commit(mac, monkeypatch):
@@ -559,7 +560,7 @@ def test_5138_mac_a_rerun_under_another_user_keeps_the_commit(mac, monkeypatch):
 
 @pytest.mark.parametrize("removed_by_commit", [False, True])
 def test_5138_mac_a_broken_registration_resumes_only_when_the_commit_removed_it(mac, removed_by_commit):
-    """前の登録が壊れていた確定は、確定自身が account.json を消した記録があるときだけ、登録が無い状態から続ける。"""
+    """前の登録が壊れていた確定は、確定自身が account.json を途中のディレクトリへ移したときだけ、登録が無い状態から続ける。"""
     mac.store.mkdir()
     rec = {
         "old_generation": "",
@@ -569,8 +570,49 @@ def test_5138_mac_a_broken_registration_resumes_only_when_the_commit_removed_it(
         "keychain": account_register.commit_keys(mac.store, "work1", mac.env),
     }
     if removed_by_commit:
-        rec["removed_broken"] = True
+        reg.pending_dir(mac.store, "work1").mkdir()
+        (reg.pending_dir(mac.store, "work1") / account_register.BROKEN_ACCOUNT_FILE).write_text("{")
         account_login._recheck_commit(mac.store, "work1", mac.env, rec, None)
     else:
         with pytest.raises(account_login.LoginError, match="登録が外されたか置き換わった"):
             account_login._recheck_commit(mac.store, "work1", mac.env, rec, None)
+
+
+def test_5138_mac_relogin_replaces_the_item_and_marks_it_with_the_new_generation(mac):
+    """登録し直しは前の項目を主キーで消してから、新しい世代の識別子を付けて作る（-U は識別子の違う項目を更新できない）。"""
+    _registered_for_relogin(mac)
+    _mac_start(mac)
+    assert _mac_login(mac).email == "a@example.com"
+    final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
+    assert json.loads(mac.items[final]) == BODY and mac.marks[final] == reg.generation(mac.store, "work1")
+    assert not reg.load(mac.store, "work1").needs_relogin
+
+
+def test_5138_mac_register_measures_the_line_with_the_mark(mac):
+    """決定 8: 識別子を足すと 1 行に収まらない資格情報は、書き込みを始めずに長さ超過で止まる。"""
+    from ndf.adapters import keychain
+    from ndf.domains.relay import account_files
+
+    config = str(reg.child_config_dir(mac.store, "work1"))
+    n = 3000
+    while not keychain.line_fits(config, mac.env, account_files._dumps({"claudeAiOauth": {"accessToken": "x" * n}})):
+        n -= 1
+    body = {"claudeAiOauth": {"accessToken": "x" * n}}  # 識別子なしなら収まる最大の長さ
+    _mac_start(mac)
+    with pytest.raises(account_login.LoginError, match="1 行に収まらない"):
+        _mac_login(mac, body=body)
+    assert "write" not in mac.calls and reg.names(mac.store) == []
+
+
+def test_5138_mac_a_rerun_after_the_pending_delete_keeps_a_later_pending_item(mac, monkeypatch):
+    """途中の項目を消した後、記録を書く前に止まった打ち直しは、後から同じ名前で作られた途中の項目を消さない。"""
+    _mac_start(mac)
+    real = _crash_before(monkeypatch, "placing")
+    with pytest.raises(_Crash):
+        _mac_login(mac)
+    monkeypatch.setattr(account_register, "_write_commit", real)
+    assert json.loads((reg.pending_dir(mac.store, "work1") / "commit.json").read_text())["stage"] == "item_written"
+    later = mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env)
+    mac.items[later] = json.dumps({"claudeAiOauth": {"accessToken": "later", "refreshToken": "later"}})
+    assert account_login.add(mac.store, "work1", None, mac.env, now=1002.0).email == "a@example.com"
+    assert later in mac.items and json.loads(_mac_item(mac)) == BODY
