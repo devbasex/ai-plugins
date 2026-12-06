@@ -664,6 +664,26 @@ def test_5138_key_target_fails_when_the_path_it_hands_no_longer_points_at_what_i
     assert list(d.iterdir()) == [] and list(moved.iterdir()) == []
 
 
+def test_5138_key_target_keeps_a_leftover_when_the_dir_opens_to_others_during_the_listing(tmp_path, monkeypatch):
+    """r11-1: 起動前の確かめの後、プロセスの列挙の間に保存先を別の UID が辿れるようになったら、外したプロセスがあるときは候補を消さない。"""
+    store = register(tmp_path)
+    put_book(store)
+    s, _, env = child_env(tmp_path)
+    d = account_choice.settings_path(s.state_dir)
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    left = _leftover(d, 1.0)
+    shut = [True]
+
+    def listing():
+        shut[0] = False  # 列挙の間に ACL・ボリュームの所有権の設定が変わる
+        return procinfo.Sweep([], 2.0)
+
+    monkeypatch.setattr(procinfo, "sweep_cmdlines", listing)
+    monkeypatch.setattr(procinfo, "shuts_out_others", lambda fd: shut[0])
+    account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, key_src(tmp_path)), None)
+    assert left.exists()
+
+
 def test_5138_the_wrapper_does_not_launch_when_the_files_are_no_longer_in_place(tmp_path, monkeypatch):
     """r4-1: ラッパーも起動の直前に一時ファイルと固定用ファイルを照らし、差し替わっていれば key_record で起動しない。"""
     monkeypatch.setattr(made_files, "in_place", lambda settings_file, pin_file, owned: pin_file is None)

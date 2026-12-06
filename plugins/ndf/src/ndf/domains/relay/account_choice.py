@@ -625,11 +625,10 @@ def _sweep(d: Path) -> None:
         os.close(fd)
 
 
-def _sweep_in(fd: int, shut_out: bool = False) -> None:
+def _sweep_in(fd: int) -> None:
     """`fd` で開いたディレクトリの中の残骸を消す。
 
-    参照の突き合わせはパスの文字列でなく、起動引数に載った候補のファイル名で行う（`_named`）。`shut_out` は、呼び出し元が同じ `fd` を
-    別の UID が辿れないと確かめ済みか（`key_target`）。真なら `procinfo.shuts_out_others` を打ち直さない。
+    参照の突き合わせはパスの文字列でなく、起動引数に載った候補のファイル名で行う（`_named`）。
     """
     try:
         names = os.listdir(fd)
@@ -649,7 +648,7 @@ def _sweep_in(fd: int, shut_out: bool = False) -> None:
     if sweep is None:
         return
     cmdlines, since = sweep
-    if since is not None and not shut_out and not procinfo.shuts_out_others(fd):
+    if since is not None and not procinfo.shuts_out_others(fd):
         return
     for n in temps:
         if not _candidate_blocked(n[: -len(".json")], since) and not _named(n, cmdlines):
@@ -743,56 +742,45 @@ def key_target(
     except OSError:  # noqa: NDF401 ファイル: 保存先を作れなければ固定できないので起動しない
         return "key_record"
     try:
-        # 開いている間は識別子が変わらないので 1 回だけ読み、実パス・書いた後・起動の直前の確かめで使い回す
-        ident = made_files.dev_ino(os.fstat(fd))
-    except OSError:  # 開いた保存先を確かめられなければ固定できないので起動しない
-        os.close(fd)
-        return "key_record"
-    try:
         # 別の UID が読みうる保存先へは、元の --settings の秘密を写した一時ファイルを書かない。確かめた記述子を閉じずに、
         # 掃除・書き込み・失敗時の削除をすべてその記述子で行う（確かめた後に settings のリンク先が替わっても、確かめていない場所へ書かない）
         if start is None or not procinfo.shuts_out_others(fd):
             return "key_record"
-        _sweep_in(fd, shut_out=True)
+        _sweep_in(fd)
         # 子へ渡すパスは、差し替えうる settings を通らない実パスにする（リンクを切り替えても作ったディレクトリを指す）
         real = Path(os.path.realpath(d))
-        if not _same_dir(real, ident):
+        if not _same_dir(real, fd):
             return "key_record"
         return _key_write(
             env,
             store,
             LaunchArgs(cwd, argv, None if registry else decl),
             record,
-            (real, fd, ident),
+            (real, fd),
             f"{os.getpid()}-{start:.2f}-{secrets.token_hex(8)}",
         )
     finally:
         os.close(fd)
 
 
-def _same_dir(path: Path, ident: tuple[int, int]) -> bool:
-    """`path`（リンクをたどる）が、開いているディレクトリ（識別子 `ident`）と同じだと確かめられたら真。"""
+def _same_dir(path: Path, fd: int) -> bool:
+    """`path`（リンクをたどる）が、開いているディレクトリ `fd` と同じだと確かめられたら真。"""
     try:
-        return made_files.dev_ino(os.stat(path)) == ident
+        return made_files.dev_ino(os.stat(path)) == made_files.dev_ino(os.fstat(fd))
     except OSError:  # noqa: NDF401 ファイル: 確かめられなければ子へ渡すパスを信じない
         return False
 
 
 def _key_write(
-    env: Mapping[str, str],
-    store: Path,
-    args: LaunchArgs,
-    record: Optional[tuple[Path, str]],
-    at: tuple[Path, int, tuple[int, int]],
-    stem: str,
+    env: Mapping[str, str], store: Path, args: LaunchArgs, record: Optional[tuple[Path, str]], at: tuple[Path, int], stem: str
 ) -> Union[Built, str]:
-    """`key_target` の続き。確かめた保存先 `at`（実パスと開いた記述子とその識別子）に、合成の一時ファイルと固定のファイルを記述子で書く。
+    """`key_target` の続き。確かめた保存先 `at`（実パスと開いた記述子）に、合成の一時ファイルと固定のファイルを記述子で書く。
 
     作ったファイルは開いたまま `Built.owned` に持たせ、後始末（`drop_made`）まで閉じない。書いた後に実パスが開いたディレクトリを指すと
     確かめられなければ、子へ渡すパスが書いたファイルを指さないので、作ったファイルを消して `key_record` を返す。失敗のときに消すのは、
     この呼び出しが作ったファイルだけである。
     """
-    d, fd, ident = at
+    d, fd = at
     pin_file = d / f"{stem}{PIN_SUFFIX}"
     got = _launch_made(env, store, args, _tail(pin_file, record))
     if isinstance(got, str):
@@ -807,8 +795,8 @@ def _key_write(
         reason, resolved = verify(child, final, args.cwd, reg.shared_config_dir(env), child, _helper(helper))
         if reason is None:
             made[pin_file.name] = made_files.write_new(fd, pin_file.name, key_helper.pin_text(resolved.pins, resolved.dirs))
-            if _same_dir(d, ident):
-                owned = made_files.Owned(os.dup(fd), made, ident)
+            if _same_dir(d, fd):
+                owned = made_files.Owned(os.dup(fd), made)
                 return Built(child, final, None, resolved, d / temp if temp is not None else None, pin_file, gen, pin, owned)
             reason = "key_record"
     except OSError:  # ファイル: 一時ファイルか固定のファイルを書けなければ起動しない

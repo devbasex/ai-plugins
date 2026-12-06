@@ -33,8 +33,8 @@ def close_owned(monkeypatch):
     made: list[made_files.Owned] = []
     real = made_files.Owned.__init__
 
-    def keep(self, dir_fd, files, dir_id):
-        real(self, dir_fd, files, dir_id)
+    def keep(self, dir_fd, files):
+        real(self, dir_fd, files)
         made.append(self)
 
     monkeypatch.setattr(made_files.Owned, "__init__", keep)
