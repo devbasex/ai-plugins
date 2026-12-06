@@ -1,8 +1,11 @@
-"""アカウントの使用の届け（I10）。用意（`account_dir.prepare`）が書き、書き戻し・子の終了・登録の削除が読む（#3604 #3864）。
+"""登録済みアカウントの使用の届けの読み書き（`account_dir` の部品。I10、#3604 #3864）。
 
-届けは `account_registry.lease_dir` が返すディレクトリ（登録の保存先の `.leases/<名前>/`）の `<ID>.json` の 1 ファイルで、`starting`（用意の中）→ `running`（子の pid を書いた後）と進む。
-生きている届けのある間、登録・削除は止まる。書き換えは登録の排他（`account_registry.locked`）の中で行う。
-`account_dir` と同じ名前で引ける（行数の上限のため分けた）。
+- 届けは登録の保存先の `.leases/<名前>/`（`account_registry.lease_dir`）に 1 件 1 ファイル（`<ID>.json`）で置く
+- 用意（`account_dir.prepare`）が `starting` で書き、関所で止めた子の pid を `attach` で書いて `running` にする
+- 生きている届けのある間、登録・削除は止まる。オーナーと子が死んだ届けは残骸として消される（`account_registry.live_leases`）
+- 書き換えは登録の排他（`account_registry.locked`）の中で行う。書き戻し・子の終了・登録の削除が読む
+
+`account_dir` の行数の上限（1,000 行）のため分けた。`account_dir` が同じ名前で引く。
 """
 
 from __future__ import annotations

@@ -17,7 +17,7 @@ import pytest
 from ndf import contracts
 from ndf.adapters import claude
 from ndf.domains.hooks import judge_child as rj
-from ndf.domains.relay import account_dir
+from ndf.domains.relay import account_effective
 
 
 @pytest.fixture
@@ -54,22 +54,22 @@ def answered(text: str) -> claude.ClaudeReply:
     return claude.ClaudeReply(True, None, text, 0.0)
 
 
-def _resolved(**kwargs) -> account_dir.Resolved:
+def _resolved(**kwargs) -> account_effective.Resolved:
     """空の実効値（渡した欄だけ埋める）。"""
     base = {"env": {}, "origin": {}, "helper": None, "helper_origin": None, "unresolved": [], "stamps": {}}
-    return account_dir.Resolved(**{**base, **kwargs})
+    return account_effective.Resolved(**{**base, **kwargs})
 
 
 class FakeResolve:
     """偽の実効値の解き手。渡った引数を覚える。"""
 
-    def __init__(self, resolved: account_dir.Resolved) -> None:
+    def __init__(self, resolved: account_effective.Resolved) -> None:
         self.resolved = resolved
         self.keys = None
         self.calls = 0
 
-    def __call__(self, env, config_dir, cwd, argv, user_settings=None, extra=account_dir.Extra()):
-        # 署名は実物の `account_dir.effective_env` と同じ（キーは `extra.keys` で渡る）
+    def __call__(self, env, config_dir, cwd, argv, user_settings=None, extra=account_effective.Extra()):
+        # 署名は実物の `account_effective.effective_env` と同じ（キーは `extra.keys` で渡る）
         del env, config_dir, cwd, argv, user_settings
         self.calls += 1
         self.keys = list(extra.keys)
@@ -209,7 +209,7 @@ def test_endpoint_refusal_passes_the_setting_keys_and_allows_a_clean_environment
 
 
 def test_endpoint_refusal_allows_a_connection_variable_that_comes_from_the_child_environment():
-    resolve = FakeResolve(_resolved(origin={"ANTHROPIC_BASE_URL": account_dir.CHILD_ENV}))
+    resolve = FakeResolve(_resolved(origin={"ANTHROPIC_BASE_URL": account_effective.CHILD_ENV}))
     assert rj.endpoint_refusal({}, ("claude",), Path("/w"), resolve) is None
 
 
@@ -239,7 +239,7 @@ def test_fake_resolve_has_the_signature_of_the_real_one():
 
     assert (
         inspect.signature(FakeResolve.__call__).parameters.keys() - {"self"}
-        == inspect.signature(account_dir.effective_env).parameters.keys()
+        == inspect.signature(account_effective.effective_env).parameters.keys()
     )
 
 
@@ -263,8 +263,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     etc = tmp_path / "etc" / "claude-code"
     etc.mkdir(parents=True)
-    monkeypatch.setattr(account_dir, "MANAGED_FILES", (etc / "managed-settings.json",))
-    monkeypatch.setattr(account_dir, "MANAGED_DIR", etc / "managed-settings.d")
+    monkeypatch.setattr(account_effective, "MANAGED_FILES", (etc / "managed-settings.json",))
+    monkeypatch.setattr(account_effective, "MANAGED_DIR", etc / "managed-settings.d")
     project = tmp_path / "project"
     project.mkdir()
     return SimpleNamespace(home=home, project=project)
@@ -300,7 +300,7 @@ def test_endpoint_refusal_with_the_real_resolver_names_an_oauth_variable_of_the_
 
 @pytest.mark.parametrize("name", ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES"])
 def test_endpoint_refusal_with_the_real_resolver_names_an_oauth_variable_of_the_managed_settings(isolated, name):
-    account_dir.MANAGED_FILES[0].write_text(json.dumps({"env": {name: "x"}}), encoding="utf-8")
+    account_effective.MANAGED_FILES[0].write_text(json.dumps({"env": {name: "x"}}), encoding="utf-8")
     assert rj.endpoint_refusal({"HOME": str(isolated.home)}, ("claude",), isolated.project) == name
 
 

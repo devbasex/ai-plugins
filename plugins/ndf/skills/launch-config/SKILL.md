@@ -152,7 +152,7 @@ ndf launch-config show --question approve --candidate <候補のパス>
    - `files`: 書いたファイルのパスを 1 要素にした配列
    - `reader`: `position`・`words`・`knowledge` の 3 つの空でない文字列を持つオブジェクト。読み手は起動の設定を承認する利用者
    - `questions_kind`: `none`
-2. **確認を記録する。** `ndf records reading add --file <JSON>` を打つ。記録が無いと、hook の guard `reading-check` が質問を止める。
+2. **確認を記録する。** `ndf records reading add --file <JSON>` を打つ。記録は、読み手役が確かめた質問の記録として残す。hook は記録が無くても質問を止めない。
    JSON には次の 3 つのキーだけを入れる。
    - `questions`: `input` の `questions` をそのまま
    - `prs`: 空の配列

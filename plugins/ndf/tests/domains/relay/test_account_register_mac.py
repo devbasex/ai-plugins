@@ -168,7 +168,7 @@ def test_5138_mac_a_failed_write_keeps_the_state_and_a_rerun_continues(mac):
 
 
 def test_5138_mac_a_failed_pending_delete_keeps_the_commit_and_a_rerun_deletes_it(mac):
-    """途中の項目を消せなければ記録（placing）と途中の config を残し、打ち直しが突き合わせて消してから登録を終える。"""
+    """途中の項目を消せなければ記録（placing）と途中の config を残し、実行し直しが突き合わせて消してから登録を終える。"""
     _mac_start(mac)
     mac.fail["delete"] = "locked"
     with pytest.raises(account_login.LoginError):
@@ -182,7 +182,7 @@ def test_5138_mac_a_failed_pending_delete_keeps_the_commit_and_a_rerun_deletes_i
 
 
 def test_5138_mac_a_partial_relogin_placement_keeps_the_files_already_moved(mac, monkeypatch):
-    """登録し直しで設定のファイルを 1 つ移した後に止まり、打ち直すと、移ったファイルを消さずに残りを移す。"""
+    """登録し直しで設定のファイルを 1 つ移した後に止まり、実行し直すと、移ったファイルを消さずに残りを移す。"""
     d = _registered_for_relogin(mac)
     _mac_start(mac)
     (reg.pending_dir(mac.store, "work1") / "config" / reg.CONFIG_FILE).write_text('{"oauthAccount": {"emailAddress": "new"}}')
@@ -270,7 +270,7 @@ def _stop_at_started(mac):
 
 
 def test_5138_mac_a_rerun_does_not_overwrite_an_item_created_by_another_registration(mac):
-    """I19: 止まっている間に名前の衝突した別の登録が本登録の項目を作ったら、打ち直しはそれを上書きも削除もしない。"""
+    """I19: 止まっている間に名前の衝突した別の登録が本登録の項目を作ったら、実行し直しはそれを上書きも削除もしない。"""
     _stop_at_started(mac)
     final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
     mac.items[final] = "someone-elses"
@@ -284,7 +284,7 @@ def test_5138_mac_a_rerun_does_not_overwrite_an_item_created_by_another_registra
 
 
 def test_5138_mac_a_rerun_refuses_an_owner_registered_meanwhile(mac):
-    """止まっている間に同じ本人が別の名前で登録されたら、打ち直しは確定せずに途中の状態を捨てる。"""
+    """止まっている間に同じ本人が別の名前で登録されたら、実行し直しは確定せずに途中の状態を捨てる。"""
     _stop_at_started(mac)
     other = reg.account_dir(mac.store, "work2")
     other.mkdir()
@@ -296,7 +296,7 @@ def test_5138_mac_a_rerun_refuses_an_owner_registered_meanwhile(mac):
 
 
 def test_5138_mac_a_rerun_does_not_revive_a_removed_registration(mac, monkeypatch):
-    """登録し直しを止めている間に登録が外されたら、打ち直しは登録を戻さず、この確定が書いた項目を消す。"""
+    """登録し直しを止めている間に登録が外されたら、実行し直しは登録を戻さず、この確定が書いた項目を消す。"""
     _registered_for_relogin(mac)
     _mac_start(mac)
     real = _crash_before(monkeypatch, "placing")
@@ -323,7 +323,7 @@ def test_5138_mac_a_replaced_pending_item_is_not_written_nor_deleted(mac, replac
 
 
 def test_5138_mac_a_rerun_removes_the_old_config_the_new_login_did_not_create(mac, monkeypatch):
-    """Value 3: 新しいログインが .claude.json を作らなかった登録し直しは、置く直前で止まって打ち直しても前の oauthAccount を残さない。"""
+    """Value 3: 新しいログインが .claude.json を作らなかった登録し直しは、置く直前で止まって実行し直しても前の oauthAccount を残さない。"""
     d = _registered_for_relogin(mac)
     (d / reg.CONFIG_FILE).write_text('{"oauthAccount": {"emailAddress": "old"}}')
     _mac_start(mac)
@@ -341,7 +341,7 @@ def test_5138_mac_a_rerun_removes_the_old_config_the_new_login_did_not_create(ma
 
 
 def test_5138_mac_a_rerun_after_placement_still_settles_the_old_generation(mac):
-    """Value 3・6: 前の世代の片付けに失敗したら確定の記録を残し、打ち直しが片付けを続ける。"""
+    """Value 3・6: 前の世代の片付けに失敗したら確定の記録を残し、実行し直しが片付けを続ける。"""
     _registered_for_relogin(mac)
     _mac_start(mac)
     mac.items[mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env)] = json.dumps(BODY)
@@ -354,7 +354,7 @@ def test_5138_mac_a_rerun_after_placement_still_settles_the_old_generation(mac):
 
 
 def test_5138_mac_an_expired_pending_item_that_cannot_be_deleted_is_tried_once(mac):
-    """期限切れの途中の項目を消せなければ、同じ名前の登録はその失敗で止まり、同じ削除を打ち直さない。"""
+    """期限切れの途中の項目を消せなければ、同じ名前の登録はその失敗で止まり、同じ削除を実行し直さない。"""
     _mac_start(mac)
     mac.fail["delete"] = "locked"
     mac.calls.clear()
@@ -482,7 +482,7 @@ def test_5138_mac_register_measures_the_line_with_the_mark(mac):
 
 
 def test_5138_mac_a_rerun_after_the_pending_delete_keeps_a_later_pending_item(mac, monkeypatch):
-    """途中の項目を消すときに止まった打ち直しは（記録は placing）、後から同じ名前で作られた途中の項目を消さない。"""
+    """途中の項目を消すときに止まった実行し直しは（記録は placing）、後から同じ名前で作られた途中の項目を消さない。"""
     from ndf.domains.relay import account_files
 
     _mac_start(mac)
@@ -520,7 +520,7 @@ def _crash_on_final_write(monkeypatch):
 
 
 def test_5138_mac_a_relogin_rerun_after_the_old_item_was_deleted_does_not_delete_a_later_item(mac, monkeypatch):
-    """登録し直しで前の項目を消した後に止まった打ち直しは、その間に同じ名前で作られた項目を消さずに止まる。"""
+    """登録し直しで前の項目を消した後に止まった実行し直しは、その間に同じ名前で作られた項目を消さずに止まる。"""
     _registered_for_relogin(mac)
     _mac_start(mac)
     restore = _crash_on_final_write(monkeypatch)
@@ -536,7 +536,7 @@ def test_5138_mac_a_relogin_rerun_after_the_old_item_was_deleted_does_not_delete
 
 
 def test_5138_mac_a_relogin_rerun_keeps_the_item_it_already_wrote(mac, monkeypatch):
-    """Value 3: 本登録の項目を書いた後に止まった登録し直しは、打ち直しで項目を消し直さず、次の手順から続ける。"""
+    """Value 3: 本登録の項目を書いた後に止まった登録し直しは、実行し直しで項目を消し直さず、次の手順から続ける。"""
     _registered_for_relogin(mac)
     _mac_start(mac)
     real = _crash_before(monkeypatch, "item_written")
@@ -551,7 +551,7 @@ def test_5138_mac_a_relogin_rerun_keeps_the_item_it_already_wrote(mac, monkeypat
 
 @pytest.mark.parametrize("replaced", [False, True])
 def test_5138_mac_a_rerun_from_item_written_deletes_only_its_own_pending_item(mac, monkeypatch, replaced):
-    """item_written からの打ち直しは途中の項目を突き合わせ、この確定の項目だけを消す（置き換わった項目には触れない）。"""
+    """item_written からの実行し直しは途中の項目を突き合わせ、この確定の項目だけを消す（置き換わった項目には触れない）。"""
     _mac_start(mac)
     real = _crash_before(monkeypatch, "placing")
     with pytest.raises(_Crash):
@@ -566,7 +566,7 @@ def test_5138_mac_a_rerun_from_item_written_deletes_only_its_own_pending_item(ma
 
 
 def test_5138_mac_a_stop_before_the_pending_delete_still_deletes_it_on_rerun(mac, monkeypatch):
-    """Value 3・6: placing を書いて途中の項目を消す前に止まっても、打ち直しはこの確定の途中の項目を消してから成功を返す。"""
+    """Value 3・6: placing を書いて途中の項目を消す前に止まっても、実行し直しはこの確定の途中の項目を消してから成功を返す。"""
     from ndf.domains.relay import account_files
 
     _mac_start(mac)
@@ -602,7 +602,7 @@ def _crash_on_final_delete(monkeypatch):
 
 
 def test_5138_mac_a_relogin_rerun_before_the_old_item_was_deleted_continues(mac, monkeypatch):
-    """Value 3: 前の項目を消す前に止まった登録し直しは、打ち直しで前の世代の識別子が付いた項目を消し、確定を続ける。"""
+    """Value 3: 前の項目を消す前に止まった登録し直しは、実行し直しで前の世代の識別子が付いた項目を消し、確定を続ける。"""
     _registered_for_relogin(mac)
     _mac_start(mac)
     restore = _crash_on_final_delete(monkeypatch)
@@ -616,7 +616,7 @@ def test_5138_mac_a_relogin_rerun_before_the_old_item_was_deleted_continues(mac,
 
 
 def test_5138_mac_a_relogin_delete_that_timed_out_after_deleting_does_not_delete_a_later_item(mac):
-    """削除の結果が打ち切りで分からなくても、打ち直しは前の世代の識別子が付いていない項目を消さずに止まる。"""
+    """削除の結果が打ち切りで分からなくても、実行し直しは前の世代の識別子が付いていない項目を消さずに止まる。"""
     _registered_for_relogin(mac)
     _mac_start(mac)
     mac.after["delete"] = "timeout"  # 前の項目は消えたが、結果は打ち切りで返る
@@ -646,7 +646,7 @@ def test_5138_mac_a_rerun_without_the_pending_item_keeps_the_final_item_already_
 
 
 def test_5138_mac_a_rerun_before_writing_does_not_look_up_the_mark_first(mac):
-    """本登録の項目へ書く前に止まった新規登録の打ち直しは、作成を先に試し、識別子の検索を挟まない。"""
+    """本登録の項目へ書く前に止まった新規登録の実行し直しは、作成を先に試し、識別子の検索を挟まない。"""
     _stop_at_started(mac)
     mac.calls.clear()
     assert account_login.add(mac.store, "work1", None, mac.env, now=1002.0).email == "a@example.com"
@@ -689,7 +689,7 @@ def test_5138_mac_a_broken_registration_keeps_its_record_and_can_start_again(mac
 
 def test_5138_mac_relogin_with_an_unmarked_item_does_not_guide_to_a_deletion(mac):
     """登録し直しで識別子の外れた項目に重なれば、調べるための項目の名前と別の名前での登録を案内する。
-    項目や登録を消すコマンドは案内しない（確かめた対象に結び付かず、後で打ち直すと登録し直した後の登録まで消すため）。"""
+    項目や登録を消すコマンドは案内しない（確かめた対象に結び付かず、後で実行し直すと登録し直した後の登録まで消すため）。"""
     from ndf.adapters import keychain
 
     d = _registered_for_relogin(mac)
@@ -706,7 +706,7 @@ def test_5138_mac_relogin_with_an_unmarked_item_does_not_guide_to_a_deletion(mac
 
 
 def test_5138_a_broken_registration_is_refused_off_macos(tmp_path, monkeypatch):
-    """macOS 以外の登録し直しは壊れた記録を退避せずに消すので、壊れた登録は名前の確かめで止める（今までどおり）。"""
+    """macOS 以外の登録し直しは壊れた記録を退避せずに消すので、壊れた登録は登録の排他の中の確かめ（`_admit`）で止める（今までどおり）。"""
     from ndf.domains.relay import account_files
 
     monkeypatch.setattr(account_files, "keeps_in_keychain", lambda: False)
@@ -714,4 +714,4 @@ def test_5138_a_broken_registration_is_refused_off_macos(tmp_path, monkeypatch):
     d.mkdir(parents=True)
     (d / reg.ACCOUNT_FILE).write_text("{broken")
     with pytest.raises(reg.AccountError):
-        account_login.check_name(tmp_path, "work1")
+        account_login._admit(tmp_path, "work1", {}, 0.0)

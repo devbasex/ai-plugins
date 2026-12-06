@@ -22,8 +22,8 @@ from types import SimpleNamespace
 
 from ndf.domains.relay import (
     account_choice,
+    account_effective,
     account_decide,
-    account_dir,
     cli,
     key_helper,
     launch_inputs,
@@ -874,7 +874,7 @@ def test_d12_a_metered_key_child_stops_when_its_declared_endpoint_is_replaced(tm
 
 def _managed(data, dropin=False):
     """管理の設定（`managed-settings.json` か `managed-settings.d` の 1 ファイル）を書く（conftest が一時の場所へ向けてある）。"""
-    path = account_dir.MANAGED_DIR / "90-fake.json" if dropin else account_dir.MANAGED_FILES[0]
+    path = account_effective.MANAGED_DIR / "90-fake.json" if dropin else account_effective.MANAGED_FILES[0]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data), encoding="utf-8")
 

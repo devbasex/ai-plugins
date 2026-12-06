@@ -23,6 +23,9 @@ from ndf.adapters.github_rules import REQUIRED_RULE, MethodFacts
 from ndf.adapters.publish import Publisher
 
 DIRECT, STRICT, QUEUE = "direct", "strict", "merge-queue"
+# `merge-queue` の承認と設定を照らす経路。`CHECKED` はキューの検査（`ndf ci queue-check`）、`SELF` は NDF だけで照らす経路（#5099）。
+# 追加の記録の「経路:」の値と結果の `outputs.queue_check` の値でもある
+CHECKED, SELF = "checked", "self"
 # 早送りの `merge.commit` の値（`rebase` はマージのコミットを作らずに head そのものへ進める）
 REBASE, SQUASH, MERGE = "rebase", "squash", "merge"
 
@@ -167,9 +170,6 @@ def queue_checkable(rules: Sequence[dict], actions_app_id: Optional[int], workfl
     return missing
 
 
-def queue_refusal(rules: Sequence[dict], actions_app_id: Optional[int], workflow_text: Optional[str]) -> Optional[str]:
-    """照らせない構成なら、キューへ追加せずに止まるときの停止理由（直し方を添える）。照らせれば None。"""
-    missing = queue_checkable(rules, actions_app_id, workflow_text)
-    if not missing:
-        return None
-    return f"merge queue の検査で承認と設定のバージョンを照らせない構成なので、キューへ入れない（直し方: {'、'.join(missing)}）"
+def queue_route(rules: Sequence[dict], actions_app_id: Optional[int], workflow_text: Optional[str]) -> str:
+    """キューの承認と設定を照らす経路。キューの検査が照らせる構成（`queue_checkable` が空）なら `CHECKED`、欠けていれば NDF だけで照らす `SELF`（#5099）。"""
+    return SELF if queue_checkable(rules, actions_app_id, workflow_text) else CHECKED

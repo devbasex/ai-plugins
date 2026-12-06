@@ -360,7 +360,7 @@ def test_wrong_version_is_handed_to_the_fixer_until_it_is_corrected(repos: Repos
     [row] = _by_ndf(fake.state_dir)
     assert (row["id"], row["severity"], row["outcome"]) == ("r1-n1", "major", fin.FIXED)
     assert (row["path"], row["line"], row["cited"], row["unknown"]) == ("doc.md", 2, "Value 1", [])
-    assert not {"mvv", "mvv_pinned", "redline"} & set(row)
+    assert not {"mvv", "mvv_pinned"} & set(row)
     [prompt] = [p for agent, _, p in fake.prompts if agent == "claude"]
     assert f"- r1-n1: {row['text']}（major・doc.md:2）" in prompt
     assert "doc.md" in row["text"] and "Value 1" in row["text"] and "バージョン 11" in row["text"]

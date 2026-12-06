@@ -13,6 +13,9 @@ ndf lanes run <計画> [--instructed]              計画を進める耐久ワ�
                                                  再開の指示を書く（start が切り離して打つ --instructed は書かない）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
 ndf lanes status <計画>                          計画とレーンのステートマシンから計画の状態を出す
+ndf lanes report <計画>                          状況の報告の材料（レーンのグループ・課題の題・開いた PR・空き・リリースの後のマージ）を出す
+ndf lanes seats                                  実行中の行を持つレーンのラッパーの名前を出す（標準入力の登録簿の一覧と、計画の索引から。
+                                                 `ndf relay spawn`・`restart` が頼む。Git と子プロセスを使わない）
 ndf lanes lane add <計画> <lane.json> [<スプリント実行計画のファイル>] [--replace <レーン>/<行>] [--request <リクエスト>]
                                                  レーンを足す。スプリント実行計画を指すレーンは、そのファイルを渡す。--replace は
                                                  作業から作った行を中止し、足すレーンへ移す（同じトランザクションで書く）
@@ -51,15 +54,16 @@ import json
 import logging
 import os
 import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional, TextIO
 
 import sqlalchemy as sa
 
 from ndf import contracts, identity
-from ndf.cli import ndf_command
+from ndf.child_command import ndf_command
 from ndf.adapters import github, launch_records
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, limits, result
@@ -105,8 +109,8 @@ from ndf.progress.plan import (
     stop_plan,
 )
 from ndf.progress.command import FactUnknown
-from ndf.progress.lane import launch
-from ndf.progress.plan import external, idle, keep, run, run_decide, wait
+from ndf.progress.lane import launch, machine
+from ndf.progress.plan import external, idle, keep, report, run, run_decide, wait
 
 log = logging.getLogger(__name__)
 
@@ -201,6 +205,32 @@ def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     if warnings:
         out.setdefault("warnings", []).extend(warnings)
     return out
+
+
+def _cmd_seats(stdin: Optional[TextIO] = None) -> dict[str, Any]:
+    """実行中の行を持つレーンのラッパーの名前を返す（`ndf relay spawn`・`restart` が頼む。#4044）。
+
+    標準入力の `ndf relay ls` の `items`（登録簿の一覧）から、計画の索引にある計画だけを読む。子プロセスは起動しない
+    （Git も `ndf relay ls` も呼ばない）。端末なら待たずに止める。読めない計画は読めた分で続け、`metrics.unreadable` に載せる。
+    `items` の要素は共通の結果の規約でオブジェクトに限るので、名前は `{"name": ...}` で返す。"""
+    src = stdin if stdin is not None else sys.stdin
+    detail = "登録簿の一覧（ndf relay ls の items の JSON 配列）を標準入力に渡す"
+    if src.isatty():
+        return result.stopped(TOOL, "invalid", detail)
+    try:
+        listed = launch.wrappers_by_name(json.load(src))
+    except ValueError:
+        listed = None
+    if listed is None:
+        return result.stopped(TOOL, "invalid", detail)
+    seated = machine.machine_seats(listed)
+    return result.result(
+        TOOL,
+        result.OK,
+        f"実行中の行を持つレーンのラッパー: {len(seated.names)} 本",
+        items=[{"name": n} for n in sorted(seated.names)],
+        metrics={"unreadable": list(seated.unreadable), "legacy": seated.legacy},
+    )
 
 
 def _cmd_lane_add(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
@@ -710,6 +740,8 @@ def parser() -> argparse.ArgumentParser:
     init.set_defaults(resume=None)
     _start_args(sub.add_parser("start"))
     sub.add_parser("status").add_argument("plan")
+    sub.add_parser("report").add_argument("plan")
+    sub.add_parser("seats")
     _lanes_run_args(sub.add_parser("run"))
     kp = sub.add_parser("keep")
     kp.add_argument("plan")
@@ -804,8 +836,13 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
     check = _BEFORE_STORE.get(a.action)
     if check is not None:
         check(a, cwd)
+    if a.action == "seats":
+        return _cmd_seats()
     if a.action == "keep":
         return _cmd_keep(a, _where(cwd))
+    if a.action == "report":
+        # 読むだけのコマンドなので、ほかのサブコマンドと違い見守りプロセスを起動し直さない
+        return report.command_report(a.plan, _where(cwd))
     if a.action in SESSIONS:
         where = _where(cwd)
         return _ensure_keeper(a, SESSIONS[a.action](a, where), where)

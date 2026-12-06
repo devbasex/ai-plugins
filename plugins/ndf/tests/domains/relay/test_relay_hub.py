@@ -87,10 +87,11 @@ def test_spawn_that_never_comes_up_is_not_reported_as_started(ctx):
 
 
 def test_missing_wrapper_location_says_how_to_recover(ctx):
-    # プラグインの更新でバージョンの保存先が消えたら、理由と打ち直しを返す（#2583）
+    # プラグインの更新でバージョンの保存先が消えたら、理由と打ち直しを返す（#2583）。
+    # 端末用のランチャーでは消えたプラグインは戻らないので、プラグインの入れ直しを示す（#5214）
     (ctx.plugin_root / "bin" / "ndf").unlink()
     got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
-    assert (got.ok, got.cause) == (False, "precondition") and "ndf relay install" in got.summary
+    assert (got.ok, got.cause) == (False, "precondition") and "claude plugin install" in got.summary
 
 
 def test_restart_at_the_limit_goes_through_and_lists_pending_runs(ctx):
@@ -533,14 +534,6 @@ def test_a_restart_of_an_unrecorded_target_counts_only_the_others(ctx):
     assert hub.submit(ctx, {"kind": "restart", "name": "t1"}).ok
 
 
-# 現状固定（I-001）: restart は要求の held を数えない（置き換えの起動と違い、動いているラッパーだけで判定する）
-def test_a_restart_ignores_held_names_in_the_request(ctx):
-    named_cap.write(ctx.state_dir, 2)
-    spawned(ctx, "t1", "t2")
-    got = hub.submit(ctx, {"kind": "restart", "name": "t1", "held": ["x1", "x2"]})
-    assert got.ok, got.summary
-
-
 def test_a_replacing_start_of_a_name_not_running_counts_every_running_wrapper(ctx):
     spawned(ctx, "t1", "t2")
     got = hub.submit(ctx, replace_request("t3"))
@@ -604,6 +597,9 @@ def test_a_replace_answered_by_an_older_hub_is_written_again_until_this_hub_hand
 
     monkeypatch.setattr(hub, "drain", older_then_real)
     assert hub.submit(ctx, replace_request("t1")).ok and len(calls) == 1 and ctx.tmux.has("t1")
+    # held を載せた通常の起動も、旧版のハブが断ったら書き直して対応版のハブで処理する（PR 5137 の r5-2）
+    calls.clear()
+    assert hub.submit(ctx, {"kind": hub.HELD_SPAWN, "name": "t2", "held": []}).ok and len(calls) == 1 and ctx.tmux.has("t2")
 
 
 def test_the_late_delete_by_an_older_hub_does_not_remove_the_rewritten_request(ctx, monkeypatch):

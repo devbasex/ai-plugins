@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import datetime
+from itertools import chain
+from types import MappingProxyType
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import github_merge
-from ndf.adapters.github import FileAt, GitHub, GitHubError
+from ndf.adapters.github import FileAt, GitHub, GitHubError, branch_file_room
 from ndf.adapters.github_pulls import PULL_FIELDS, Pull, text_of
 from ndf.core import production_merge
 
@@ -27,6 +30,8 @@ class PullState(NamedTuple):
     in_queue: bool
     merged_at: Optional[str]
     enqueued_at: Optional[str]
+    # マージのコミット（`mergeCommit { oid }`。マージされていなければ空。マージ後の突き合わせが PR を読み直さずに使う。#5099）
+    merge_sha: str = ""
 
 
 class ConfigPair(NamedTuple):
@@ -39,6 +44,8 @@ class ConfigPair(NamedTuple):
     strict_protected: bool
     # マージ先に従来のブランチ保護があるか（`merge.method` の確かめで、規則の無い `strict` の早送りと分ける。#4795）
     protected: bool = False
+    # 同じ照会に並べて読んだバージョンの本文（`read_pair` の `extra` の順。読めないバージョンは None。#5133）
+    versions: tuple[Optional[str], ...] = ()
 
 
 class BaseConfig(NamedTuple):
@@ -80,17 +87,34 @@ def _selections(number: int, base_ref: str, head_sha: str) -> dict[str, str]:
     }
 
 
-def read_pair_of(hub: GitHub, pull: PullRefs) -> ConfigPair:
-    """PR `pull` の番号・マージ先・HEAD で `read_pair` を読む。"""
-    return read_pair(hub, pull.number, pull.base_ref, pull.head_sha)
+def pair_room() -> int:
+    """`read_pair` の同じ照会に並べられるバージョンの本文の件数（`branch_file_room`。既存の選択 `_selections` の後ろに並べる）。
+    これを超えて並べると、超えた分が PR とマージ先を確かめた後の要求へ回る。"""
+    return branch_file_room(len(_selections(0, "", "")))
 
 
-def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigPair:
+def read_pair_of(hub: GitHub, pull: PullRefs, extra: Sequence[str] = (), every_error: bool = False) -> ConfigPair:
+    """PR `pull` の番号・マージ先・HEAD で `read_pair` を読む。`extra` は同じ照会に並べて本文を読むコミット。
+
+    `every_error` は、送信の直前の最終確認（早送り）が渡す。`NOT_FOUND` も誤りとして扱い、今の設定の取得の誤りで返った `file: null` を
+    ファイルが無い応答と取り違えない（`GitHub.graphql` の `every_error`）。"""
+    return read_pair(hub, pull.number, pull.base_ref, pull.head_sha, extra, every_error)
+
+
+def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str, extra: Sequence[str] = (), every_error: bool = False) -> ConfigPair:
     """PR `number` のマージ先 `base_ref` と HEAD `head_sha` の設定・PR の状態・既定のブランチ・従来の保護の最新化の要否を 1 回で読む。
 
     照会の失敗は `GitHubError`、応答に PR が無ければ `GitHubError`、応答の PR のマージ先か HEAD が引数と違えば `PairMoved`
     （打ち直さない。呼び出し元が止まり、コマンドを打ち直すと新しい ref と SHA で読む）。"""
-    base, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, _selections(number, base_ref, head_sha))
+    selections = _selections(number, base_ref, head_sha)
+    aliases = [github_merge.version_alias(i) for i in range(len(extra))]
+    for alias, sha in zip(aliases, extra):
+        selections[alias] = github_merge.version_selection(sha, production_merge.PROJECT_FILE)
+    # 並べたバージョンの本文だけに誤りが返っても、設定と PR がそろっていれば使う（読めないバージョンは None）
+    tolerate: dict[str, Any] = {"tolerate": aliases} if extra else {}
+    if every_error:
+        tolerate["every_error"] = True
+    base, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections, **tolerate)
     node = got.get("pull")
     if not isinstance(node, dict):
         raise GitHubError(f"#{number} の PR の状態を読めない")
@@ -110,6 +134,7 @@ def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str) -> ConfigP
         text_of(default.get("name")) if isinstance(default, dict) else "",
         isinstance(rule, dict) and rule.get("requiresStrictStatusChecks") is True,
         isinstance(rule, dict),
+        github_merge.versions_of(got, len(extra)),
     )
 
 
@@ -125,23 +150,18 @@ def _pull_of(node: dict[str, Any]) -> PullState:
         pull.queued,
         node.get("mergedAt") if isinstance(node.get("mergedAt"), str) else None,
         entry.get("enqueuedAt") if isinstance(entry, dict) and isinstance(entry.get("enqueuedAt"), str) else None,
+        pull.merge_sha,
     )
 
 
 def read_base(hub: GitHub, base_ref: str) -> BaseConfig:
     """マージ先 `base_ref` の `.ndf/project.json` と HEAD のコミットの SHA を 1 回の照会で読む（PR がまだ無い集計で使う）。
 
-    照会の失敗は `GitHubError`、応答に HEAD の SHA が無ければ `GitHubError`。"""
-    ref = json.dumps(f"refs/heads/{base_ref}")
-    base, got, _ = hub.branch_file_with(
-        base_ref, production_merge.PROJECT_FILE, {"tip": f"ref(qualifiedName: {ref}) {{ target {{ oid }} }}"}
-    )
-    tip = got.get("tip")
-    target = tip.get("target") if isinstance(tip, dict) else None
-    oid = target.get("oid") if isinstance(target, dict) else None
-    if not isinstance(oid, str) or not oid:
+    照会の失敗は `GitHubError`、応答に HEAD の SHA が無ければ `GitHubError`。HEAD は設定と同じ照会が読む `FileAt.tip` を使う。"""
+    base, _, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, {})
+    if not base.tip:
         raise GitHubError(f"マージ先 {base_ref} の HEAD のコミットを読めない")
-    return BaseConfig(base, base_ref, oid)
+    return BaseConfig(base, base_ref, base.tip)
 
 
 def release_differs(base: Mapping[str, Any], head: Mapping[str, Any]) -> bool:
@@ -189,3 +209,121 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
         return found.get("oid") if isinstance(found, dict) and isinstance(found.get("oid"), str) else None
 
     return QueueGroup(_pull_of(node), oid("group"), oid("base"), oid("head"))
+
+
+class Versions(NamedTuple):
+    """PR を開いてから確かめた設定（`.ndf/project.json`）のバージョンの本文（ファイルが無いものは None、形が違うものは文字列のまま）と、
+    履歴の HEAD（ID が `last_id` の項目の更新後のコミット）と、読んだ更新のうち最も新しい項目の ID。
+
+    `unread` が空でなければ、本文の照会の一部が失敗し、`texts` は読めたバージョンだけ（古い順）で、`unread` は本文を読めなかった
+    コミット（古い順）である。送信の直前の差分（`versions_since`）は、`unread` を新しい更新のコミットとともに返して読み直させる。読めた分には、失敗した要求の前の
+    要求で読めた本文と、失敗と同じ応答で GitHub が返した本文の両方を含む。呼び手は、読めた分で工程の PR と確定できれば承認を求め、
+    確定できなければ判定できないとき（設計書の決定 5）として扱う。読めた根拠を失敗で捨てない（#5133）。"""
+
+    texts: list[Optional[str]]
+    tip: str
+    last_id: int
+    unread: tuple[str, ...] = ()
+
+
+class Since(NamedTuple):
+    """送信の直前に履歴の差分を読んだ結果。本文を確かめ済みのバージョン（`texts`）、本文をまだ読んでいないコミット（`commits`）、
+    読んだ履歴の最も新しい更新後のコミット（`tip`）とその項目の ID。"""
+
+    texts: list[Optional[str]]
+    commits: list[str]
+    tip: str
+    last_id: int
+
+
+def _time(value: Any) -> Optional[datetime]:
+    """ISO 8601 の時刻（`...Z` を含む）を読む。形が違えば None。"""
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else None
+    except ValueError:  # noqa: NDF401 ネットワーク: GitHub が返した時刻の形が違えば None で返し、その項目を起点にしない
+        return None
+
+
+def _opened_before(update: dict, created_at: str) -> bool:
+    """更新 `update` の時刻が PR を開いた時刻 `created_at` より前か。時刻を読めなければ偽。"""
+    done, opened = _time(update.get("timestamp")), _time(created_at)
+    if done is None or opened is None:
+        return False
+    return done < opened if done.tzinfo is not None and opened.tzinfo is not None else False
+
+
+def effective_commits(updates: Iterable[dict], since: Callable[[dict], bool], tip: str) -> Optional[tuple[list[str], int, dict]]:
+    """ブランチの更新（新しい順）から、起点（`since` が真を返す最初の項目）の時点のコミットとそれ以後のコミットを古い順に返し、
+    読んだ最も新しい項目の ID と起点の項目を添える。起点より新しい項目が無ければコミットは空。
+
+    特定できなければ None: 起点に当たらないまま一覧が終わる（空を含む）・隣り合う項目がつながらない（その時点で読むのをやめる）・
+    読んだ項目の `after` のどれも `tip` でない。"""
+    seen: list[dict] = []
+    for item in updates:
+        before, after = item.get("before"), item.get("after")
+        if not isinstance(before, str) or not isinstance(after, str) or not isinstance(item.get("id"), int):
+            return None
+        if seen and seen[-1]["before"] != after:
+            return None
+        seen.append(item)
+        if since(item):
+            break
+    else:
+        return None
+    if not any(i["after"] == tip for i in seen):
+        return None
+    origin = seen[-1]
+    commits = [i["after"] for i in reversed(seen)] if len(seen) > 1 else []
+    return commits, seen[0]["id"], origin
+
+
+# `config_versions` の `known` の既定（呼び手が読み済みの本文が無い）
+NOTHING_KNOWN: Mapping[str, Optional[str]] = MappingProxyType({})
+
+
+def config_versions(
+    hub: GitHub, base_ref: str, created_at: str, tip: Optional[str], known: Mapping[str, Optional[str]] = NOTHING_KNOWN
+) -> Optional[Versions]:
+    """PR を開いてからマージ先 `base_ref` で有効だった設定のバージョンを返す。更新履歴の照会の失敗と、有効だったバージョンを特定できないとき
+    （履歴の抜け・開いた時点まで遡れない・`tip` が履歴に無い・`created_at` か `tip` が空）は None。
+    読めないバージョン（ファイルが無い・形が違う）を含んでも None にせず、それも含めて返す。本文の照会が失敗したバージョンは
+    除き、そのコミットを `unread` に入れて返す（最初の要求で失敗しても None にしない）。
+    `known`（コミット → 呼び手が読み済みの設定の本文）にあるコミットは照会せず、その本文を使う（取得済みの本文を選び直さない）。"""
+    if not created_at or not tip:
+        return None
+    try:
+        found = effective_commits(hub.branch_activity(base_ref), lambda u: _opened_before(u, created_at), tip)
+        if found is None:
+            return None
+        commits, last_id, origin = found
+    except GitHubError:  # noqa: NDF401 ネットワーク: 照会に失敗したら None で返し、承認を求めない（設計書の決定 5）
+        return None
+    # 読み済みでない全履歴を 1 回で渡し、同じコミットの本文を履歴全体で 1 回だけ照会させる（分割は `files_at` が行う）
+    need = [commit for commit in commits if commit not in known]
+    texts, unread = hub.files_at(need, production_merge.PROJECT_FILE) if need else ([], set())
+    by_commit = {**dict(zip(need, texts)), **known}
+    read = [by_commit[commit] for commit in commits if commit not in unread]
+    missed = tuple(dict.fromkeys(commit for commit in commits if commit in unread))
+    return Versions(read, commits[-1] if commits else origin["after"], last_id, missed)
+
+
+def versions_since(hub: GitHub, base_ref: str, created_at: str, held: Versions) -> Optional[Since]:
+    """更新履歴を 1 回だけ読み、前回の確認位置（ID が `held.last_id` の項目）か PR を開く前の項目の、先に当たった方までの差分を返す。
+    設定の本文は読まない。履歴に抜けがある・どちらにも当たらない・失敗したときは None（全件を読み直さない）。"""
+    updates = iter(hub.branch_activity(base_ref))
+    try:
+        first = next(updates, None)
+        if first is None or not isinstance(first.get("after"), str):
+            return None
+        found = effective_commits(
+            chain([first], updates), lambda u: u.get("id") == held.last_id or _opened_before(u, created_at), first["after"]
+        )
+    except GitHubError:  # noqa: NDF401 ネットワーク: 照会に失敗したら None で返し、承認を求めない（設計書の決定 5）
+        return None
+    if found is None:
+        return None
+    commits, last_id, origin = found
+    if origin["id"] == held.last_id:
+        # 前回に本文を読めなかったコミットも読み直させる（確認位置を進めても未取得のバージョンを落とさない。#5133）
+        return Since(held.texts, [*held.unread, *commits[1:]], first["after"], last_id)
+    return Since([], commits, first["after"], last_id)

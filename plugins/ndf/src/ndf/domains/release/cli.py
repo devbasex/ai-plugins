@@ -39,13 +39,15 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import ci_queue, cli
+from ndf.values import REQUIRE_METHOD_FLAG
 from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
 from ndf.adapters import publish as publish_mod
-from ndf.adapters import github_merge
+from ndf.adapters import ci, github_merge
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
 from ndf.core import branch_strategy, json_pointer, merge_approval, places, release_approval, release_config, requirements_history
+from ndf.core.production_merge import PROJECT_FILE
 from ndf.core.requirements_decide import RequirementsError
 from ndf.domains.release import (
     acceptance_record,
@@ -236,34 +238,38 @@ class Approved(NamedTuple):
     terms: trail.MergeTerms = trail.MergeTerms()
 
 
-def _merge_settings(text: Optional[str]) -> tuple[Optional[str], list[str]]:
-    """マージ先の `.ndf/project.json` の本文の `merge.commit` と `ci.required_checks`。読めない・無い値は空（設定の検査は
-    `ndf ci merge` が行う）。"""
+def _merge_settings(text: Optional[str]) -> tuple[Optional[str], list[str], float]:
+    """マージ先の `.ndf/project.json` の本文の `merge.commit`・`ci.required_checks` と、`ci.no_checks_seconds` から解いた
+    チェックの一覧が空のまま待つ上限の秒（項目が無ければ上限の設定 `ci.no-checks` の既定値）。読めない・無い値は空（設定の検査は `ndf ci merge` が行う）。"""
     try:
         project = json.loads(text) if text is not None else None
     except ValueError:  # 壊れた設定は値が無いとして扱う（`ndf ci merge` が止める）
-        return None, []
+        return None, [], ci.no_checks_from(None)
     commit = json_pointer.value_of(project, f"/{branch_strategy.SECTION}/merge/commit")
     checks = json_pointer.value_of(project, "/ci/required_checks")
     required = [c for c in checks if isinstance(c, str) and c] if isinstance(checks, list) else []
-    return (commit if isinstance(commit, str) and commit else None), required
+    return (commit if isinstance(commit, str) and commit else None), required, ci.no_checks_from(project)
 
 
 def merge_command(repo: str, pr: int, approved: Approved) -> dict:
     """主体が `ndf_ci_merge` のときに次に打つ `ndf ci merge`（打つ側は引数を足さない）。承認した HEAD とマージ先を固定し、
     提示を指す利用者の回答なら設定のバージョン・提示・回答に結び付ける。方式と必須のチェックはマージ先の設定の値で、
-    必須のチェックがあれば工程の CI の待ちと同じ秒（`ci_budget` の既定）を添える。"""
+    必須のチェックがあれば工程の CI の待ちと同じ秒（`ci_budget` の既定）と、マージ先の設定から解いたチェックの一覧が空のまま
+    待つ上限の秒を常に添える（打つ場所の設定によって打ち切りの時刻が変わらない）。設定の方式には `--require-method` を添え、
+    投入の直前のキューの方式が設定と違えばマージせずに止める。"""
     head, base, terms = approved
     argv = ["merge", "--repo", repo, "--pr", str(pr), "--approved-head", head, "--approved-base", base]
     if terms.config is not None:
         argv += ["--approved-config", terms.config, "--presentation", str(terms.presentation), "--approval", str(terms.approval)]
-    commit, required = _merge_settings(terms.project)
-    if commit is not None:
-        argv += ["--method", commit]
+    commit, required, no_checks = _merge_settings(terms.project)
+    if commit is not None:  # 設定の方式は、投入の直前に読んだキューの方式とも照らす（違えば入れずに止める）
+        argv += ["--method", commit, REQUIRE_METHOD_FLAG]
     if required:
         for name in required:
             argv += ["--required", name]
         argv += ["--budget", ci_queue.default_budget()]
+        # チェックの一覧が空のまま待つ上限も、マージ先の設定の値で待つ（打つ場所の作業場所の設定を読ませない）
+        argv += ["--no-checks", repr(no_checks)]
     return result.command("ci", *argv)
 
 
@@ -419,7 +425,8 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     hub = _hub(args)
     # 本番のブランチ・承認とマージの方式は、判定で読むマージ先の設定で決める（手元の設定を読まない。#4795）
     pull = hub.pull(args.pr)
-    pair, strategy = land.config_of(hub, pull)
+    pair, project = land.read_release_settings(hub, pull)
+    strategy = branch_strategy.of_project(project)
     cd = strategy.section["release"].get("cd")
     # 人がマージした後の打ち直しは本番へ何も入れず、承認の ID も無いので通す（ベースブランチへ戻すために打つ）
     human_merged = strategy.merge_actor == "human" and pull.merged
@@ -435,6 +442,7 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         hub,
         strategy,
         args.budget,
+        no_checks=ci.no_checks_of(pull.base_ref, project, lambda b: hub.branch_file(b, PROJECT_FILE).text),
         config_oid=str(pair.base.oid),
         approval=approval,
         output=written,
@@ -460,7 +468,7 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         detail = f"{detail}。迂回の記録を書けなかった（本番は出ている）: {done.record_error}"
     if done.merged and done.kind is None and done.record_error is None:
         return result.result(TOOL, result.OK, detail, outputs=outputs)
-    return result.stopped(TOOL, done.kind if done.kind else "unknown", detail, outputs=outputs)
+    return result.stopped(TOOL, done.kind if done.kind else "unknown", detail, retry_after=done.retry_after, outputs=outputs)
 
 
 def cmd_dispatch_merge(args: argparse.Namespace) -> dict:

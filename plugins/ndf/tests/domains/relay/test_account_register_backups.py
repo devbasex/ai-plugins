@@ -174,7 +174,7 @@ def test_replace_on_relogin_refuses_a_symlinked_backups(tmp_path):
     staging = _staging(tmp_path)
     with pytest.raises(reg.AccountError) as got:
         account_register._replace_on_relogin(staging, final, 7.0)
-    assert str(got.value) == f"{backups} が symlink なので旧形式の設定を退避できない"
+    assert str(got.value) == f"{backups} が symlink なので {reg.LEGACY_CONFIG_FILE} を退避できない"
     assert (final / reg.LEGACY_CONFIG_FILE).read_text() == "legacy"
     assert not (final / reg.CRED_FILE).exists()  # 認証のファイルは置き換えずに止まる
     assert staging.is_dir()

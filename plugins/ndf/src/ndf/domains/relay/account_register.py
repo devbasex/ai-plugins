@@ -23,7 +23,7 @@ STAGES = ("started", "item_written", "placing")
 SETTLED = "settled"  # 確定の記録のキー: 前の世代の片付け（settle）まで済んだ（残ったディレクトリだけを掃除が消してよい）
 # 登録し直しで、確定が今の壊れた account.json を取り除いた先（途中のディレクトリの中）。あれば確定自身が取り除いた証拠になる
 BROKEN_ACCOUNT_FILE = "broken-account.json"
-# 確定の後始末（前の世代・新しい世代を受ける）。偽を返せば片付けに失敗した（macOS は確定の記録を残し、打ち直しが片付け直す）
+# 確定の後始末（前の世代・新しい世代を受ける）。偽を返せば片付けに失敗した（macOS は確定の記録を残し、実行し直しが片付け直す）
 Settle = Optional[Callable[[Optional[str], str], Optional[bool]]]
 
 
@@ -39,7 +39,7 @@ def keychain_failure(got: Union[keychain.Result, str], name: str, fallback: bool
     """`security` の失敗を、原因の種類と利用者への文にする（決定 8 の表）。値と標準エラーは文に入れない。
 
     `got` が文字列のときは、対象がアカウント専用のディレクトリでない（`not_account_local`）。`fallback` は、項目が無いときに
-    予備のファイルがあったことを添える。`remove` は削除の失敗で、打ち直す案内を `account remove` にする。"""
+    予備のファイルがあったことを添える。`remove` は削除の失敗で、実行し直す案内を `account remove` にする。"""
     retry = f"ndf relay account {'remove' if remove else 'add'} {name} をやり直す"
     if isinstance(got, str):
         if remove:
@@ -86,7 +86,7 @@ def unmarked_failure(target: account_files.Target) -> LoginError:
     """登録し直しで、本登録の項目に前の登録の識別子が付いていない（claude が作り直したなど）。項目には触れない。
 
     前の登録の項目かを NDF は確かめられないので、登録し直しの中では消さない（Value 6。I19）。項目や登録を消す手順は
-    案内しない。案内のコマンドは確かめた登録や項目に結び付かず、後で打ち直すと同じ名前で登録し直した後の有効な
+    案内しない。案内のコマンドは確かめた登録や項目に結び付かず、後で実行し直すと同じ名前で登録し直した後の有効な
     登録や項目まで消すため。案内するのは、調べるための項目の名前と、別の名前での登録である。"""
     key = account_files.item_key(target)
     return LoginError(
@@ -109,7 +109,7 @@ def _move_aside(src: Path, backups: Path, stem: str) -> Path:
     """`src` を `backups/<stem>` へ移す。同じ名前があれば `-1`・`-2`… を足し、既存のバックアップを上書きしない。
 
     移し先を `O_EXCL` で空のまま作ってから、その自分で作った空のファイルへ `os.replace` で移す。既にある名前は作れずに
-    次の名前へ進むので上書きせず、ハードリンクも要らない（ハードリンク非対応のファイルシステムでも退避できる）。"""
+    次の名前へ進むので上書きせず、ハードリンクも不要（ハードリンク非対応のファイルシステムでも退避できる）。"""
     for i in range(1000):
         dst = backups / (stem if i == 0 else f"{stem}-{i}")
         try:
@@ -131,29 +131,54 @@ def _replace_on_relogin(staging: Path, final: Path, now: float, config_moved: bo
     置き換えの前に今の登録へ `needs_relogin` を立てる（読めなければ `account.json` を消す）。途中で止まって新しい認証と
     旧い本人・世代が混ざっても、起動と使用率の取得はその登録を飛ばす。`needs_relogin` は最後に置く新しい `account.json` で外れる。
     旧形式の `.config.json` は `backups/` へ移す（残すと Claude Code が先に読み、次の起動も `legacy_config` で止まる）。
+    前の登録の保留の更新（`.ndf-oauth-pending.json`）も消さずに `backups/` へ移す（残すと新しい登録の取得が検証できない保留で止まる）。
     `config_moved` は macOS の確定で、置く手順に入る前の `staging` に `.claude.json` があったこと（確定の記録の `config_staged`）。
     真なら `staging` に無い `.claude.json` は既に移ったものとして `final` の側を消さない。偽なら新しいログインが作らなかったので、
     再開でも前の `oauthAccount` を消す。
     """
     _mark_current_relogin(final.parent, final.name, final)  # 新しい account.json は最後に置く
-    legacy = final / reg.LEGACY_CONFIG_FILE
-    if legacy.exists() or legacy.is_symlink():
-        backups = final / reg.BACKUPS_DIR
-        if backups.is_symlink():
-            raise reg.AccountError(f"{backups} が symlink なので旧形式の設定を退避できない")
-        backups.mkdir(mode=0o700, exist_ok=True)
-        _move_aside(legacy, backups, f"{reg.LEGACY_CONFIG_FILE}.{int(now)}")
-    # 同期のバックアップ・途中の記録・アカウント側の一時ファイルも消し、次の同期を最初の同期にする
-    for f in (reg.USAGE_FILE, reg.BASE_FILE, reg.BASE_NEXT_FILE):
-        (final / f).unlink(missing_ok=True)
-    for tmp in final.glob(reg.SYNC_TMP_FORMAT.format(path=reg.CONFIG_FILE, round="*")):
-        tmp.unlink(missing_ok=True)
+    _move_leftovers(final, now)
+    _clear_sync(final)
     for f in reg.REPLACED_ON_RELOGIN:
         if (staging / f).exists():
             os.replace(staging / f, final / f)
         elif f == reg.CONFIG_FILE and not config_moved:  # 前の oauthAccount を残さない（移し済みのファイルは消さない）
             (final / f).unlink(missing_ok=True)
     shutil.rmtree(staging, ignore_errors=True)
+
+
+def _move_leftovers(final: Path, now: float) -> None:
+    """旧形式の設定と、前の登録の保留の更新を `backups/` へ移す。
+
+    保留は消さない（検証できずに残した新しいトークンの唯一の保存先でありうる。#5215 の C4）。移せば、新しい登録の使用率の
+    取得は前の保留に止められない。
+    """
+    for left in (reg.LEGACY_CONFIG_FILE, reg.PENDING_FILE):
+        src = final / left
+        if not (src.exists() or src.is_symlink()):
+            continue
+        backups = final / reg.BACKUPS_DIR
+        if backups.is_symlink():
+            raise reg.AccountError(f"{backups} が symlink なので {left} を退避できない")
+        backups.mkdir(mode=0o700, exist_ok=True)
+        _move_aside(src, backups, f"{left}.{int(now)}")
+
+
+def _clear_sync(final: Path) -> None:
+    """同期のバックアップ・途中の記録・アカウント側の一時ファイルを消し、次の同期を最初の同期にする。"""
+    for f in (reg.USAGE_FILE, reg.BASE_FILE, reg.BASE_NEXT_FILE):
+        (final / f).unlink(missing_ok=True)
+    for tmp in final.glob(reg.SYNC_TMP_FORMAT.format(path=reg.CONFIG_FILE, round="*")):
+        tmp.unlink(missing_ok=True)
+
+
+def _capacity(store: Path, name: str) -> dict[str, float]:
+    """前の登録のスロットの大きさの設定（`account capacity`）。前の登録が無いか壊れていれば空。"""
+    try:
+        prev = reg.load(store, name)
+    except reg.AccountError:  # 壊れた前の登録は設定を読めないので引き継がない
+        return {}
+    return dict(prev.declared) if prev is not None else {}
 
 
 def register(store: Path, name: str, staging: Path, who: reg.Identity, now: float, settle: Settle = None) -> str:
@@ -176,12 +201,13 @@ def register_held(
 ) -> str:
     """`register` の本体。呼ぶ側が登録の排他（`locked(store, name)`）を持つ（`account add` が認可コードを渡す前から持ち続ける）。
 
-    macOS は資格情報を Keychain の項目に置くので `register_mac` で確定する。"""
+    同じ名前の登録し直しは、呼ぶ側が前の登録と同じ本人と確かめてから呼ぶ（`account_login._same_owner`）。前の登録の `account capacity` の
+    スロットの大きさの設定を引き継ぐ。macOS は資格情報を Keychain の項目に置くので `register_mac` で確定する。"""
     reg.refuse_in_use(store, name)
     final = reg.account_dir(store, name)
     old = current_generation(store, name)
     new = secrets.token_hex(16)
-    reg.write(staging / reg.ACCOUNT_FILE, _row(name, who, now, new))
+    reg.write(staging / reg.ACCOUNT_FILE, _row(store, name, who, now, new))
     _place(store, name, staging, final, now)
     if settle is not None:
         settle(old, new)
@@ -196,7 +222,9 @@ def current_generation(store: Path, name: str) -> Optional[str]:
         return ""
 
 
-def _row(name: str, who: reg.Identity, now: float, generation: str) -> dict[str, Any]:
+def _row(store: Path, name: str, who: reg.Identity, now: float, generation: str) -> dict[str, Any]:
+    """新しい登録の `account.json` の行。前の登録の `account capacity` のスロットの大きさの設定を引き継ぐ（`_capacity`）。"""
+    capacity = _capacity(store, name)
     row: dict[str, Any] = {
         "name": name,
         "email": who.email,
@@ -207,6 +235,8 @@ def _row(name: str, who: reg.Identity, now: float, generation: str) -> dict[str,
     }
     if who.org_id:
         row.update(org_id=who.org_id, org_name=who.org_name)
+    if capacity:
+        row["capacity"] = capacity
     return row
 
 
@@ -288,13 +318,13 @@ def _mark_current_relogin(store: Path, name: str, final: Path) -> None:
 class MacCommit:
     """macOS の確定へ渡す値。`body` は stage=started で本登録の項目へ書く中身（途中の項目から読んだもの）。
 
-    `rec` を渡すと、その記録の `stage` の続きから確定を続ける（打ち直し。I20）。"""
+    `rec` を渡すと、その記録の `stage` の続きから確定を続ける（実行し直し。I20）。"""
 
     environ: Mapping[str, str]
     body: Optional[dict[str, Any]]
     settle: Settle = None
     rec: Optional[dict[str, Any]] = None
-    final_written: bool = False  # 打ち直しで、この確定の識別子の付いた本登録の項目があると確かめた（書き込みを飛ばす）
+    final_written: bool = False  # 実行し直しで、この確定の識別子の付いた本登録の項目があると確かめた（書き込みを飛ばす）
 
 
 def commit_keys(store: Path, name: str, environ: Mapping[str, str]) -> dict[str, Any]:
@@ -315,8 +345,8 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
     項目を消すのは、この確定の項目と確かめられたときだけである。本登録の項目は、新しい世代を識別子（`security` の
     generic attribute）として付けて書き、識別子で確かめる。途中の項目は claude が作るので識別子を付けられず、確定を始めたときに
     読んだ中身の SHA-256（`pending_digest`）と突き合わせる。この処理の中で読んで突き合わせた途中の項目は、残っている間はほかの登録が
-    同じ名前の項目を作れない（I19）ので、読み直さずに消す。item_written・placing からの打ち直しでは、止まっている間に置き換わった
-    かもしれないので読み直して突き合わせる。突き合わせられない項目には触れない（started からの打ち直しで、途中の項目が無いか
+    同じ名前の項目を作れない（I19）ので、読み直さずに消す。item_written・placing からの実行し直しでは、止まっている間に置き換わった
+    かもしれないので読み直して突き合わせる。突き合わせられない項目には触れない（started からの実行し直しで、途中の項目が無いか
     突き合わせられなかったと呼び手が確かめた場合は `body` が None で、読み直さない）。"""
     environ, body, settle, rec = mac.environ, mac.body, mac.settle, mac.rec
     reg.refuse_in_use(store, name)
@@ -352,15 +382,15 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
     if rec["stage"] == "item_written":
         # 置く前の途中の config に .claude.json があったかを残す（再開で、移し済みと新しいログインが作らなかったを分ける）
         rec = _advance_to(path, {**rec, "config_staged": (staging / reg.CONFIG_FILE).exists()}, "placing")
-    # 途中の config が残るうちに途中の項目を消す（I1 の確かめが config を見る）。placing で止まった打ち直しも、消す前に止まった
+    # 途中の config が残るうちに途中の項目を消す（I1 の確かめが config を見る）。placing で止まった実行し直しも、消す前に止まった
     # かもしれないので突き合わせて消す（この確定の項目を残したまま成功を返さない）
     if entered != "started":
         delete_own_pending(store, name, environ, rec)
     elif body is not None:
         require_ok(account_files.item_delete(ptarget), name)  # この処理の中で読んで突き合わせた項目
-    # started で body が無いのは、打ち直しが途中の項目を読んで、無いか突き合わせられないと確かめた場合（読み直さず触れない）
+    # started で body が無いのは、実行し直しが途中の項目を読んで、無いか突き合わせられないと確かめた場合（読み直さず触れない）
     ident = commit_identity(rec)
-    reg.write(staging / reg.ACCOUNT_FILE, {**_row(name, ident, now, rec["generation"]), "registered_at": rec["started_at"]})
+    reg.write(staging / reg.ACCOUNT_FILE, {**_row(store, name, ident, now, rec["generation"]), "registered_at": rec["started_at"]})
     _place(store, name, staging, final, now, config_moved=bool(rec.get("config_staged")))
     finish_commit(store, name, rec, settle)
     return rec["generation"]
@@ -371,7 +401,7 @@ def _write_final(store: Path, name: str, environ: Mapping[str, str], body: dict[
 
     登録し直しは今の登録へ needs_relogin を立て、前の登録が作った項目（前の世代を識別子に持つ項目）だけを消してから作る
     （`security` の `-U` は `-G` の値も更新先を探す条件にするので、識別子の違う前の項目を更新できない）。識別子で絞って消すので
-    値は読まない。消し終えたら記録へ `old_item_deleted` を書き、打ち直しは同じ削除を打たない（書く前に止まっても、消し直しは
+    値は読まない。消し終えたら記録へ `old_item_deleted` を書き、実行し直しは同じ削除を打たない（書く前に止まっても、消し直しは
     見つからずに何もしない）。今の登録が壊れていれば、needs_relogin を書けないので
     `account.json` を途中のディレクトリへ移す（移した先のファイルが、確定自身が取り除いた証拠になる）。壊れた登録は世代が
     分からないので、前の項目を消さない。
@@ -385,12 +415,12 @@ def _write_final(store: Path, name: str, environ: Mapping[str, str], body: dict[
         _mark_current_relogin(store, name, reg.account_dir(store, name))
         if keychain.valid_mark(old) and not rec.get("old_item_deleted"):
             require_ok(account_files.item_delete(ftarget, mark=old), name)
-            rec = {**rec, "old_item_deleted": True}  # 打ち直しが同じ削除を打たない（書く前に止まっても、消し直しは何もしない）
+            rec = {**rec, "old_item_deleted": True}  # 実行し直しが同じ削除を打たない（書く前に止まっても、消し直しは何もしない）
             _write_commit(commit_path(store, name), rec)
     got = account_files.item_write(ftarget, body, create=True, mark=mark)
     if _create_collided(got):
         if _has_own_mark(ftarget, rec):
-            return rec  # この確定が書いた後に止まった打ち直し
+            return rec  # この確定が書いた後に止まった実行し直し
         # 新規の登録は誰の項目か分からない。登録し直しは、識別子の外れたこの名前の項目かもしれないので、利用者が確かめて消す手順を出す
         error = item_exists_failure(name) if old is None else unmarked_failure(ftarget)
         abandon(ftarget, rec, error, final=False, pending=True)
@@ -412,7 +442,7 @@ def _has_own_mark(target: account_files.Target, rec: Mapping[str, Any]) -> bool:
 
 
 def final_written(target: account_files.Target, rec: Mapping[str, Any]) -> bool:
-    """打ち直しで、この確定の書いた本登録の項目が既にあるか（書き込みは済んでいる）。"""
+    """実行し直しで、この確定の書いた本登録の項目が既にあるか（書き込みは済んでいる）。"""
     return _has_own_mark(target, rec)
 
 
@@ -457,7 +487,7 @@ def delete_own_pending(store: Path, name: str, environ: Mapping[str, str], rec: 
     """途中の項目を、中身がこの確定の読んだもの（記録の `pending_digest`）のときだけ消す。無ければ何もしない。
 
     途中の項目が残っている間は、同じ名前の項目をほかの登録が作れない（I19 の確かめで断られる）ので、読んでから消すまでに
-    置き換わらない。読めなければ決定 8 の文で `LoginError`（記録を残し、打ち直しが突き合わせ直す）。"""
+    置き換わらない。読めなければ決定 8 の文で `LoginError`（記録を残し、実行し直しが突き合わせ直す）。"""
     if not reg.child_config_dir(store, name, pending=True).is_dir():
         return  # 途中の config が無ければ項目を指せない（I1）
     target = account_files.Target(store, name, environ, pending=True)
@@ -500,8 +530,8 @@ def abandon(
 def finish_commit(store: Path, name: str, rec: Mapping[str, Any], settle: Settle) -> bool:
     """確定の後始末。前の世代の記録を片付けて（`settle`）から、途中のディレクトリ（確定の記録を含む）を消す。
 
-    片付けに失敗すれば（`settle` が偽を返す）記録を残して偽を返す。打ち直しが記録から片付け直す。記録を消すのは最後なので、
-    間で止まっても打ち直しが記録から後始末を続ける。どちらも打ち直しても結果が変わらない。
+    片付けに失敗すれば（`settle` が偽を返す）記録を残して偽を返す。実行し直しが記録から片付け直す。記録を消すのは最後なので、
+    間で止まっても実行し直しが記録から後始末を続ける。どちらも実行し直しても結果が変わらない。
 
     片付けが済んだら、ディレクトリを消す前に記録へ `SETTLED` を書く。ディレクトリを消せずに残ったとき、ほかの名前の登録の掃除は
     このキーが真の記録だけを消す（世代が同じだけでは片付けの成否が分からない）。"""
@@ -510,6 +540,6 @@ def finish_commit(store: Path, name: str, rec: Mapping[str, Any], settle: Settle
     try:
         _write_commit(commit_path(store, name), {**rec, SETTLED: True})
         reg.discard(reg.pending_dir(store, name))
-    except OSError:  # noqa: S110 ファイル: 登録は済んだ。残った途中のディレクトリは打ち直しか掃除が消す
+    except OSError:  # noqa: S110 ファイル: 登録は済んだ。残った途中のディレクトリは実行し直しか掃除が消す
         pass
     return True

@@ -13,6 +13,7 @@ Keychain の項目だけを読み書きし、認証ファイルは読まない�
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import hmac
 import json
@@ -20,13 +21,16 @@ import os
 import secrets
 import stat
 import sys
+import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator, Mapping, NamedTuple, Optional, Protocol, Union
 
-from ndf.adapters import keychain
+from ndf.adapters import claude_usage, keychain
 from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
+from ndf.domains.relay import signals
+from ndf.values import EXPIRES_AT, SHA256_HEX, filled
 
 NOT_LOCAL = "not_account_local"
 KEYCHAIN_UNAVAILABLE = "keychain_unavailable"
@@ -35,9 +39,89 @@ PROMPT_LIMIT = "relay.keychain-prompt"  # 利用者がその場で操作する�
 # `read_auth` の返りの 2 つ目。Linux は読んだ認証ファイルの fstat、macOS は `claudeAiOauth` の `oauth_hash`。呼び手は中身を見ない
 Seen = Union[os.stat_result, str]
 REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（ディレクトリ）
+FETCH_LOCKS = ".fetch-locks"  # 取得の排他の錠の保存先（登録簿の下。アカウントのディレクトリの外）
+
+
+def refresh_post_max() -> float:
+    """トークンの更新の POST 1 回の最長の秒（更新の側と、更新の排他・取得の排他を待つ側が同じ値を使う）。
+
+    POST は、接続までと送り始めてから応答までを別に `relay.oauth-refresh` で縛るので 2 つ分（#5215 の決定 6 の段階 5）。
+    一覧・最初のセグメントの取得もラッパーの見回りも同じ（接続が遅くても、送った後に応答を読む時間を残す）。
+    """
+    return limits.seconds("relay.oauth-refresh") * 2
+
+
+def refresh_hold() -> float:
+    """NDF の更新が更新の排他とマーカーの錠を持つ最長（POST の最長と、保存の前の登録の排他の待ち）。
+
+    マーカーの錠は登録の排他の中で取るので、`prepare` がマーカーを見つけるのは取った後である。保存は登録の排他の中で行うので、
+    `prepare` が保存の途中のマーカーを見るのは、登録の排他を待ち切れずに保留へ書く（`_keep`）ときだけである。
+    """
+    return refresh_post_max() + limits.seconds("claude-accounts.lock")
+
+
+def _refreshing_path(store: Path, name: str) -> Path:
+    """マーカーの錠（`<登録簿>/.fetch-locks/refresh/<名前>.lock`）。名前は `.` を含みうるので、取得の排他の錠と別の保存先に置く。"""
+    return Path(store) / FETCH_LOCKS / "refresh" / f"{name}.lock"
+
+
+@contextmanager
+def ndf_refreshing(store: Path, name: str) -> Iterator[bool]:
+    """NDF の更新が更新の排他（`.oauth_refresh.lock`）を持つ間、マーカーの錠（`flock`）を持つ。取れたかを流す。
+
+    更新の排他より先に取り、後に放す（`ExitStack` の逆順）。取るのも確かめるのも登録の排他の中なので取り合わない。
+    マーカーは、送る前の準備（認証ファイルの読み直し・接続）から POST・保存（保留の書き込みを含む）の終わりまで持つ。POST を
+    送らずに終わる更新でも、その準備の間は持つ。オーナーが死ねば OS が解く。
+    """
+    path = _refreshing_path(store, name)
+    os.makedirs(path.parent, mode=0o700, exist_ok=True)
+    with signals.held(path, 0) as got:
+        yield got
+
+
+def _held_by_other(path: Path) -> bool:
+    """錠のファイル `path` の `flock` をほかが今持っているか。ファイルが無ければ偽（作らない）。"""
+    if not path.exists():
+        return False
+    with signals.held(path, 0) as got:
+        return not got
+
+
+class RefreshWait(enum.Enum):
+    """`prepare` が更新の排他（`.oauth_refresh.lock`）を見てどうするか。"""
+
+    GO = "go"  # 排他が無いか、オーナーがいないか、待つ上限を過ぎた。認証ファイルを読んで続ける
+    WAIT = "wait"  # 更新の途中でありうる。登録の排他を放して 0.1 秒後に確かめ直す
+    GIVE_UP = "give_up"  # NDF の更新が上限を過ぎても終わらない。認証ファイルを読まずに、この候補を見送る
+
+
+def refresh_wait(config_dir: Path, store: Path, name: str, found: Optional[float], fetch_held: bool = False) -> RefreshWait:
+    """`prepare` が起動を待つか。登録の排他の中で呼ぶ（使用の届けを読む）。
+
+    `found` は更新の排他を最初に見つけた単調時計の時刻（None は見つけた初回）。オーナーで次のように分ける。
+    - NDF の更新がマーカーの錠（`ndf_refreshing`）を持つ: 送る前の準備・POST・保存の途中なので待つ。上限はマーカーを持つ期間の最長
+      （`refresh_hold`）で、過ぎたら `GIVE_UP`。保留へ書く途中か、オーナーのプロセスが止められている。認証ファイルに
+      触れずにこの候補を見送り、呼び手が次の候補を確かめる
+    - NDF の取得の排他（`flock`）が持たれているか、生きている使用の届けがある: マーカーを持たない更新（マーカーを足す前のバージョンのラッパーと、
+      そのアカウントで動く claude）でありうる。GET だけの取得と見分けられないので、更新の途中とみなして、見つけてから
+      `refresh_hold` まで待ち、過ぎれば残骸として続ける（マーカーを足す前のバージョンの確定仕様と同じ扱い）
+    - どれも無い: オーナーのいない残骸として、見つけた初回から待たずに続ける
+
+    `fetch_held` は呼び手自身がその名前の取得の排他を持つこと（`account add`）。自分の持つ排他は更新の証拠にしない。
+    """
+    if not os.path.lexists(Path(config_dir) / REFRESH_LOCK):
+        return RefreshWait.GO
+    waited = 0.0 if found is None else time.monotonic() - found
+    if _held_by_other(_refreshing_path(store, name)):
+        return RefreshWait.WAIT if waited < refresh_hold() else RefreshWait.GIVE_UP
+    if waited >= refresh_hold():
+        return RefreshWait.GO
+    fetching = not fetch_held and _held_by_other(Path(store) / FETCH_LOCKS / f"{name}.lock")
+    return RefreshWait.WAIT if fetching or reg.any_live_lease(store, name) else RefreshWait.GO
+
+
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）
 _AUTH_TMP = reg.CRED_FILE + ".ndf-{what}.{tok}.tmp"
-EXPIRES_AT = "expiresAt"  # `claudeAiOauth` のアクセストークンの期限（ミリ秒）の欄
 SEAL = "seal"  # macOS の保留の欄。元の組をキーにした中身の HMAC（`pending_seal`）
 
 
@@ -558,24 +642,34 @@ def pending_safe(local: Fixed) -> bool:
 
 @contextmanager
 def refresh_lock(config_dir: Path) -> Iterator[bool]:
-    """claude と同じ更新の排他を待たずに取る。取れなければ偽を流し、残った排他を横取りしない。"""
-    lock = Path(config_dir) / REFRESH_LOCK
+    """claude と同じ更新の排他を待たずに取る。取れなければ偽を流し、残った排他を横取りしない。
+
+    設定ディレクトリを `O_NOFOLLOW` で記述子に固定し、作るのも放すのもその記述子の下で行う（`_lock_in`。途中でパスが差し替わっても、
+    差し替え先の排他を外さない）。"""
     try:
-        os.mkdir(lock, 0o700)
+        d = os.open(config_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError:
-        yield False  # 持たれている（か作れない）排他は取れないとして流す
+        yield False  # 開けないディレクトリの排他は取れないとして流す
         return
     try:
-        yield True
+        with _lock_in(d, 0) as why:
+            yield why is None
     finally:
-        with suppress(OSError):  # noqa: NDF402 ファイル: 消えた排他はそのまま
-            os.rmdir(lock)
+        os.close(d)
 
 
 def apply_pending(generation: str, local: Fixed, target: Target) -> str:
-    """保留の更新を当てる。`written`（書いた）・`none`（無い・捨てた）・`kept`・`unwritable`・`untrusted`（どれも残した）のどれか。
+    """保留の更新を当てる。呼ぶ側が登録の排他を持つ。結果は次のどれか。読んだ資格情報も必要な呼び手は `apply_pending_read` を使う。
 
-    呼ぶ側が登録の排他を持つ。読んだ資格情報も要る呼び手は `apply_pending_read` を使う。"""
+    - `written`（書いた）・`none`（無い・検証して不一致と確かめたので捨てた。適用済みか分からない旧版の保留は当てずに残す）
+    - `kept`（更新の排他が持たれているなど、今は当てられずに残した。待てば当てうる）
+    - `stuck`（保留か資格情報の中身を確かめられずに残した。待っても当てられない）
+    - `unwritable`（当てる中身の書き込みの 1 行が `security` の上限を超えた）・`untrusted`（macOS で保存先か中身を確かめられない）
+
+    `kept` と `stuck` の呼び手は今の資格情報を使わない。確かめられない保留を消すと新しいトークンを失いうる（C4）。今の資格情報で
+    続けると古いリフレッシュトークンで更新して拒否され、ログインの切れを誤って記録しうる・次の更新の保留で上書きしうるからである。
+    残った保留は登録し直しで `backups/` へ移る（`account_register`）ので、`stuck` は登録し直せば取得が止まらない（`account add` が通す）。
+    `unwritable`・`untrusted` の呼び手は今の資格情報で続け、同じ元の組で更新の API を呼ばない。"""
     return apply_pending_read(generation, local, target)[0]
 
 
@@ -594,30 +688,148 @@ class Applied(NamedTuple):
 def apply_pending_read(generation: str, local: Fixed, target: Target) -> Applied:
     """保留の更新を当て、結果と、確かめに読んだ資格情報を返す。呼ぶ側が登録の排他を持つ。
 
-    保留は次の順に判定する（`_pending_action`）。資格情報を読むのは世代が同じ保留があるときだけで、その読みを呼び手が使い回す
-    ので、保留の確かめや片付けのためだけに `security` を打たない。
+    更新の排他は確かめた実体の記述子の下で取り、放す（`_lock_in`）。保留の判定は `_judge` が行う。資格情報を読むのは世代が
+    同じ確かめられる保留があるときだけで、その読みを呼び手が使い回すので、保留の確かめや片付けのためだけに `security` を打たない。
     `unwritable` は、当てる中身の書き込みの 1 行が `security` の上限を超えた保留である。保留を残し、項目の元の組が
     変わらない間、呼び手は同じ元の組で更新の API を呼ばない。行の長さはほかの欄（`mcpOAuth` など）でも変わるので、
     次の確かめでも読んだ中身で測り直し、収まれば当てる。
     `untrusted` は、macOS で保存先（設定ディレクトリと保留のファイル）が本人だけの場所と確かめられない・読む権限が無い
     保留か、中身の文字列を UTF-8 に変換できない保留か、中身の `seal` が合わない保留である。当てず・使用率の取得に
-    渡さず・消さずに残し、呼び手は今の資格情報で続け、同じ元の組で更新の API を呼ばない。保存先で止めたときは資格情報を読まない（`auth` は None。要る呼び手だけが読む）。"""
+    渡さず・消さずに残し、呼び手は今の資格情報で続ける。保存先で止めたときは資格情報を読まない（`auth` は None）。"""
     if local.ids.get(reg.PENDING_FILE) is None:
         return Applied("none")
-    with refresh_lock(local.account) as got:
-        if not got:
-            return Applied("kept")
-        d = pin_dir(local)
-        if isinstance(d, str):
-            return Applied("kept")
+    d = pin_dir(local)
+    if isinstance(d, str):
+        return Applied("kept")
+    try:
+        with _lock_in(d, 0) as why:
+            if why is not None:
+                return Applied("kept")
+            got = _apply(d, generation, local, target)
+    finally:
+        os.close(d)
+    # 確かめた後にディレクトリが差し替わっていれば、古い記述子の下の読めなさを根拠にしない（今は当てない）
+    return Applied("kept") if got.result == "stuck" and not dir_unchanged(local) else got
+
+
+def dir_unchanged(local: Fixed) -> bool:
+    """アカウントのディレクトリのパスが、確かめた時点の実体（`ids["dir"]`）のままか。"""
+    try:
+        st = os.lstat(local.account)
+    except OSError:  # noqa: NDF401 ファイル: 調べられないディレクトリは変わったとみなす
+        return False
+    return (st.st_dev, st.st_ino) == local.ids.get("dir")
+
+
+BUSY = "lock_held"  # `held_refresh_lock` が更新の排他を待ち切れなかった
+
+
+@contextmanager
+def held_refresh_lock(local: Fixed, wait: float) -> Iterator[Optional[str]]:
+    """確かめた実体の記述子（`pin_dir`）の下で更新の排他（Claude Code と共用）を `wait` 秒まで待って取り、抜けるまで持つ。
+
+    取れて実体が確かめた時点のままなら None を流す（解放も同じ記述子の下で行う）。ほかが持ち続ければ `BUSY`、実体が変わって
+    いれば `not_account_local`、作れなければ原因の文（権限・容量など。利用者が直せる）を流す。"""
+    d = pin_dir(local)
+    if isinstance(d, str):
+        yield d
+        return
+    try:
+        with _lock_in(d, wait) as why:
+            yield NOT_LOCAL if why is None and not dir_unchanged(local) else why
+    finally:
+        os.close(d)
+
+
+@contextmanager
+def _lock_in(d: int, wait: float) -> Iterator[Optional[str]]:
+    """記述子 `d` の下に更新の排他を作り（ほかが持てば `wait` 秒まで待つ）、抜けるときに同じ記述子の下で放す。作り方と放し方の 1 か所。
+
+    取れれば None、待ち切れなければ `BUSY`、作れなければ原因の文を流す（取れなかったときは放さない）。"""
+    why = _take_lock_at(d, wait)
+    if why is not None:
+        yield why
+        return
+    try:
+        yield None
+    finally:
+        with suppress(OSError):  # noqa: NDF402 ファイル: 消えた排他はそのまま
+            os.rmdir(REFRESH_LOCK, dir_fd=d)
+
+
+def _take_lock_at(d: int, wait: float) -> Optional[str]:
+    deadline = time.monotonic() + wait
+    while True:
         try:
-            return _apply(d, generation, local, target)
-        finally:
-            os.close(d)
+            os.mkdir(REFRESH_LOCK, 0o700, dir_fd=d)
+            return None
+        except FileExistsError:
+            if time.monotonic() >= deadline:
+                return BUSY
+            time.sleep(0.1)
+        except OSError as exc:
+            return exc.strerror or type(exc).__name__
+
+
+def _checkable(pending: Any) -> bool:
+    """保留の中身で検証と書き戻しができるか。次のすべてを満たすときだけ真。
+
+    世代が登録と同じ形（`GEN_RE`）、`base` が SHA-256 の 16 進 64 文字、新しいアクセストークンが更新の応答を受け取るときと同じ
+    形（`claude_usage.sendable_token`）、リフレッシュトークンが空でない文字列、`expiresAt` が正の整数のミリ秒で、浮動小数へ
+    直しても有限（浮動小数の最大値以下。期限の比べで溢れない）。
+    """
+    if not isinstance(pending, dict):
+        return False
+    gen, base, oauth = pending.get("generation"), pending.get("base"), pending.get("claudeAiOauth")
+    if not (isinstance(gen, str) and reg.GEN_RE.fullmatch(gen) and isinstance(base, str) and SHA256_HEX.fullmatch(base)):
+        return False
+    if not isinstance(oauth, dict):
+        return False
+    expires = oauth.get(EXPIRES_AT)
+    expires_ok = isinstance(expires, int) and not isinstance(expires, bool) and 0 < expires <= sys.float_info.max
+    return claude_usage.sendable_token(oauth.get("accessToken")) and filled(oauth.get("refreshToken")) and expires_ok
+
+
+def _strict_pair(body: Any) -> Optional[str]:
+    """資格情報のトークンの組の検証用の値。`claudeAiOauth` が無い・トークンのキーが無い・文字列でなければ None（検証できない）。
+
+    明示の空文字は、キーがある値として検証に使う（ログインを終えた資格情報はトークンを空文字で持つ）。"""
+    oauth = body.get("claudeAiOauth") if isinstance(body, dict) else None
+    if not isinstance(oauth, dict):
+        return None
+    access, refresh = oauth.get("accessToken"), oauth.get("refreshToken")
+    if not (isinstance(access, str) and isinstance(refresh, str)):
+        return None
+    return pair_hash(access, refresh)
+
+
+def _cred_in_place(d: int, local: Fixed) -> bool:
+    """認証ファイルが確かめた時点のままか（無かったなら今も無い、あったなら同じ実体の通常のファイル）。記述子 `d` の下で見る。
+
+    ディレクトリの差し替わりは `apply_pending_read` が `stuck` のすべての経路で確かめる。"""
+    want = local.ids.get(reg.CRED_FILE)
+    try:
+        st = os.stat(reg.CRED_FILE, dir_fd=d, follow_symlinks=False)
+    except FileNotFoundError:
+        return want is None
+    except OSError:  # noqa: NDF401 ファイル: 調べられない認証ファイルは変わったとみなす（今は当てない）
+        return False
+    return want is not None and stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and (st.st_dev, st.st_ino) == want
+
+
+def _unread_verdict(d: int, local: Fixed, why: str) -> str:
+    """資格情報を読めなかった（`read_auth` の理由の符号 `why`）ときの判定。`stuck`（待っても当てられない）か `kept`（今は当てない）。
+
+    Linux は、確かめた後に実体が変わったなら `kept`、確かめた実体のまま読めない（無いまま・開けない・中身が読めない）なら `stuck`。
+    macOS は、項目が無い・壊れている（`no_credentials`）ときだけ `stuck` で、Keychain のロック・拒否・応答なし（`keychain_unavailable`）は
+    待てば読めうるので `kept`。"""
+    if keeps_in_keychain():
+        return "stuck" if why == "no_credentials" else "kept"
+    return "stuck" if why != NOT_LOCAL or _cred_in_place(d, local) else "kept"
 
 
 def _pending_action(pending: dict[str, Any], body: dict[str, Any]) -> str:
-    """読んだ資格情報 `body` に対して保留をどう扱うか。`apply`（当てる）・`discard`（要らないので捨てる）・`hold`（当てずに残す）のどれか。
+    """読んだ資格情報 `body` に対して保留をどう扱うか。`apply`（当てる）・`discard`（不要なので捨てる）・`hold`（当てずに残す）のどれか。
 
     1. 今の組が保留の元の組（`base`）と違えば捨てる。claude か NDF の後の更新・ログインが新しい組を書いたか、
        保留の新しい組が既に保存されている
@@ -678,49 +890,86 @@ def _open_pending(d: int, local: Fixed) -> Union[tuple[int, os.stat_result], str
     return opened
 
 
-def _use_pending(pending: dict[str, Any], generation: str, local: Fixed, target: Target) -> tuple[Applied, bool]:
-    """読んだ保留 `pending` を当てるかを決め、結果と、保留のファイルを消してよいかを返す。"""
-    # 世代の違う・壊れた保留は資格情報を読まずに捨てる（macOS で読めないまま残すと、取得のたびに `security` を打ち直す）
-    if pending.get("generation") != generation or not isinstance(pending.get("claudeAiOauth"), dict):
-        return Applied("none"), True  # 再登録・利用者のログイン・claude の更新が後なので捨てる
+class _Verdict(NamedTuple):
+    """保留の判定（`_judge`）。`kind` は次のどれか。
+
+    `kept`・`stuck`・`untrusted`（当てずに残す）、`apply`（当てる）、`discard`（捨てる）、`hold`（適用済みか分からない旧版の保留。
+    当てずに消さずに残す）。`auth` は判定に読んだ資格情報。"""
+
+    kind: str
+    pending: Any = None
+    pst: Optional[os.stat_result] = None
+    auth: Optional[tuple[dict[str, Any], Seen]] = None
+
+
+def _judge(d: int, generation: str, local: Fixed, target: Target) -> _Verdict:
+    """保留を当てられるかを読むだけで決める（書き戻しの `_apply` と、登録し直しの確かめ直しの `applicable_pending` が共有する）。"""
+    opened = _open_pending(d, local)
+    if opened == "untrusted":
+        return _Verdict("untrusted")  # 中身を読む前に止め、壊れた・世代違いと見ても消さない。資格情報は必要な呼び手が読む
+    if not isinstance(opened, tuple):
+        return _Verdict("kept")
+    raw, pst = _read_fd(opened[0]), opened[1]
+    if raw is None:
+        return _Verdict("kept")  # 一時的に読めない保留は、まだ当てていない新しいトークンを持ちうるので消さない
+    pending = _parse(raw)
+    if not encodable(pending):
+        # ハッシュと HMAC を計算できない。macOS は確かめられない保留（`untrusted`）、Linux は検証できない保留（`stuck`）として残す
+        return _Verdict("untrusted" if keeps_in_keychain() else "stuck")
+    if not _checkable(pending):
+        return _Verdict("stuck")  # 確かめられない保留は消さず、今の資格情報も使わない（登録し直しで backups/ へ移る）
+    if pending["generation"] != generation:
+        # 世代の違う保留は資格情報を読まずに捨てる（再登録・利用者のログインが後。macOS で `security` を実行し直さない）
+        return _Verdict("discard", pending, pst)
     auth = read_auth(local, target)
     if isinstance(auth, str):
-        return Applied("kept"), False
-    body, st = auth
-    action = _pending_action(pending, body)
-    if action == "hold":
-        return Applied("none", auth), False  # 適用済みか分からない旧版の保留は、当てずに消さずに残す
-    if action != "apply":
-        return Applied("none", auth), True
-    oauth = pending["claudeAiOauth"]
-    if not _sealed(pending, _oauth_of(body)):
-        return Applied("untrusted", auth), False  # 中身が NDF の書いたままと確かめられないので、当てず・使わずに残す
-    if not write_fits(target, {**body, "claudeAiOauth": oauth}):
-        return Applied("unwritable", auth, dict(oauth)), False
-    if not replace_auth(local, target, st, oauth, body):
-        return Applied("kept"), False
-    return Applied("written"), True
+        return _Verdict(_unread_verdict(d, local, auth))
+    if _strict_pair(auth[0]) is None:
+        # 資格情報のトークンの組を読めなければ検証できない。保留に有効なトークンがありうるので今の資格情報も使わない
+        return _Verdict("stuck")
+    action = _pending_action(pending, auth[0])
+    if action == "apply" and not _sealed(pending, _oauth_of(auth[0])):
+        return _Verdict("untrusted", pending, pst, auth)  # 中身が NDF の書いたままと確かめられないので、当てず・使わずに残す
+    return _Verdict(action, pending, pst, auth)
 
 
 def _apply(d: int, generation: str, local: Fixed, target: Target) -> Applied:
-    opened = _open_pending(d, local)
-    if opened == "untrusted":
-        return Applied("untrusted")  # 中身を読む前に止め、壊れた・世代違いと見ても消さない。資格情報は要る呼び手が読む
-    if not isinstance(opened, tuple):
-        return Applied("kept")
-    raw, pst = _read_fd(opened[0]), opened[1]
-    if raw is None:
-        return Applied("kept")  # 一時的に読めない保留は、まだ当てていない新しいトークンを持ちうるので消さない
-    pending = _parse(raw)
-    if not encodable(pending):
-        if keeps_in_keychain():
-            return Applied("untrusted")  # ハッシュと HMAC を計算できないので、確かめられない保留として当てず・消さずに残す
-        pending = None  # Linux は壊れた保留と同じく捨てる
-    out, remove = _use_pending(pending if isinstance(pending, dict) else {}, generation, local, target)
-    if not remove:
-        return out
+    v = _judge(d, generation, local, target)
+    if v.kind in ("kept", "stuck"):
+        return Applied(v.kind)
+    if v.kind == "untrusted":
+        return Applied("untrusted", v.auth)
+    if v.kind == "hold":
+        return Applied("none", v.auth)  # 適用済みか分からない旧版の保留は、当てずに消さずに残す
+    if v.kind == "apply" and v.auth is not None:
+        body, st = v.auth
+        oauth = v.pending["claudeAiOauth"]
+        if not write_fits(target, {**body, "claudeAiOauth": oauth}):
+            return Applied("unwritable", v.auth, dict(oauth))
+        if not replace_auth(local, target, st, oauth, body):
+            return Applied("kept")
+        out = Applied("written")
+    else:
+        out = Applied("none", v.auth)  # 再登録・利用者のログイン・claude の更新が後なので捨てる
     with suppress(OSError):  # noqa: NDF402 ファイル: 消えた保留はそのまま
         now = os.stat(reg.PENDING_FILE, dir_fd=d, follow_symlinks=False)
-        if (now.st_dev, now.st_ino) == (pst.st_dev, pst.st_ino):
+        if v.pst is not None and (now.st_dev, now.st_ino) == (v.pst.st_dev, v.pst.st_ino):
             os.unlink(reg.PENDING_FILE, dir_fd=d)
     return out
+
+
+def applicable_pending(generation: str, local: Fixed, target: Target) -> Optional[dict[str, Any]]:
+    """保留が今の資格情報へ当てられる（`_judge` が `apply`）なら、保留の `claudeAiOauth`。当てられなければ None。
+    読むだけで、書き戻しも削除もしない（更新できるかは呼び手が今の時刻で確かめる）。
+
+    呼ぶ側が更新の排他を持つときに使う（`apply_pending` は自分で排他を取るので、排他の中では呼べない）。"""
+    if local.ids.get(reg.PENDING_FILE) is None:
+        return None
+    d = pin_dir(local)
+    if isinstance(d, str):
+        return None
+    try:
+        v = _judge(d, generation, local, target)
+    finally:
+        os.close(d)
+    return dict(v.pending["claudeAiOauth"]) if v.kind == "apply" else None

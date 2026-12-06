@@ -13,8 +13,8 @@
 
 | 種類（`rounds[].kind`） | 上限 |
 | --- | --- |
-| 通常ラウンド（`normal`） | `--max-rounds`（省くと設計の PR は 3、ほかは 4） |
-| 延長ラウンド（`extension`） | 予備延長枠。上限は `cross-review.extension-rounds`（既定は 2）。既定の区分だけ、`--gate-rejections` と記録 `gate_rejections` の大きいほうを足す。名前付きの区分には足さない |
+| 通常ラウンド（`normal`） | `--max-rounds`（省くと設定の `limits.design_rounds`（設計の PR）・`limits.code_rounds`（ほか）。設定が無ければ設計の PR は 5、ほかは 10） |
+| 延長ラウンド（`extension`） | 予備延長枠。上限は設定の `limits.extension_rounds`（無ければ `cross-review.extension-rounds` の既定 15）。既定の区分だけ、`--gate-rejections` と記録 `gate_rejections` の大きいほうを足す。名前付きの区分には足さない |
 
 起動で何を回すかは、次の表を上から当てて決める。
 
@@ -38,7 +38,12 @@
 
 延長ラウンドの理由は `rounds[].extended` に残る。延長ラウンドの範囲も、通常ラウンドと同じ規則（[01](01-state-and-review.md) の「範囲」）で決める。
 **延長ラウンドが要るのに予備延長枠が残らなければ、相手役も修正担当も起動せず、`stopped`・`incomplete`（欠けの種類
-`no_extension_round`）で人へ戻す。**
+`no_extension_round`）で終わる。**
+ただし、未解決の指摘が 0 件で、`critical` の指摘が無く、CI が通っていれば、人へ戻さない。
+このとき読まれていないのは、最後のラウンドの修正と、その後に足したコミットだけである。
+呼び出した AI（並列開発計画ではレーンの conductor）がその差分を読み、大きな問題が無ければ責了としてレビューを終え、次へ進む。
+決めたことと読んだ差分は、記録に残す（並列開発計画のレーンでは `ndf lanes decided`）。
+未解決の指摘か `critical` が残るときだけ、人へ戻す。
 
 ## 最後のラウンドと責了
 

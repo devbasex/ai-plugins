@@ -32,7 +32,17 @@ from ndf import identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
 from ndf.contracts import limits
-from ndf.domains.relay import account_decide, account_dir, accounts, claude_args, key_helper, made_files, procinfo, session_env
+from ndf.domains.relay import (
+    account_decide,
+    account_dir,
+    account_effective,
+    accounts,
+    claude_args,
+    key_helper,
+    made_files,
+    procinfo,
+    session_env,
+)
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import KEY_PREFIX
 
@@ -68,7 +78,7 @@ class Built(NamedTuple):
     env: dict[str, str]
     argv: list[str]
     prepared: Optional[account_dir.Prepared]
-    resolved: Optional[account_dir.Resolved]
+    resolved: Optional[account_effective.Resolved]
     settings_file: Optional[Path] = None
     pin_file: Optional[Path] = None
     generation: str = ""
@@ -108,14 +118,38 @@ def _load(store: Path, name: str) -> Optional[reg.Account]:
         return None
 
 
-def registered(store: Path) -> dict[str, reg.Account]:
-    """読める登録済みアカウント（名前の順）。壊れた登録は登録が無いとして飛ばす（起動の前の確かめと同じ）。"""
+def loaded(store: Path) -> dict[str, reg.Account]:
+    """読める登録済みアカウント（名前の順。認証ファイルは読まない）。壊れた登録は登録が無いとして飛ばす（起動の前の確かめと同じ）。"""
     return {n: a for n in reg.names(store) if (a := _load(store, n)) is not None}
 
 
-def usable(store: Path, state_dir: Path, now: float) -> dict[str, reg.Account]:
+def refresh_ends(store: Path, accs: Mapping[str, reg.Account], environ: Mapping[str, str]) -> dict[str, Optional[float]]:
+    """再登録が記録されていない登録の、リフレッシュトークンで更新できる最後の時刻（`account_dir.refresh_until`）。
+
+    再登録の判定に要る値だけを返し、トークンそのものは返さない（呼び手が覚えてよい。#5215）。
+    """
+    return {n: account_dir.refresh_until(store, n, environ) for n, a in accs.items() if not a.needs_relogin}
+
+
+def relogin_judged(accs: Mapping[str, reg.Account], ends: Mapping[str, Optional[float]], now: float) -> dict[str, reg.Account]:
+    """登録済みアカウントに時刻 `now` で再登録の判定を当てる（`ends` は `refresh_ends` の返り）。
+
+    リフレッシュトークンで更新できない登録（一覧と同じ `account_dir.refresh_dead`。ログインが期限で終わった形も当たる）は、
+    `needs_relogin` を立てた形で返す。起動の候補から外し、起動の知らせで再登録の 1 行を出す（待っても直らない。#5215）。
+    """
+    dead = {n for n, end in ends.items() if end is not None and end <= now}
+    return {n: a._replace(needs_relogin=True) if n in dead else a for n, a in accs.items()}
+
+
+def registered(store: Path, now: float, environ: Mapping[str, str]) -> dict[str, reg.Account]:
+    """読める登録済みアカウント（名前の順）。再登録が要るかは `now` で判定する（`relogin_judged`）。`environ` は親の環境。"""
+    accs = loaded(store)
+    return relogin_judged(accs, refresh_ends(store, accs, environ), now)
+
+
+def usable(store: Path, state_dir: Path, now: float, environ: Mapping[str, str]) -> dict[str, reg.Account]:
     """再登録が要らず、外した間でない登録済みアカウント（起動できるかを確かめる前の候補）。"""
-    accs = registered(store)
+    accs = registered(store, now, environ)
     held = accounts.held(state_dir, now, {n: a.generation for n, a in accs.items()})
     return {n: a for n, a in accs.items() if not a.needs_relogin and n not in held}
 
@@ -136,7 +170,7 @@ def candidates(env: Mapping[str, str], store: Path, state_dir: Path, now: float,
     child = session_env.child_env(env, state_dir, None, decided=True)
     return [
         n
-        for n, a in usable(store, state_dir, now).items()
+        for n, a in usable(store, state_dir, now, env).items()
         if account_dir.ready(store, n, env, launch_of(child, store, state_dir, a, cwd, argv)).reason is None
     ]
 
@@ -403,7 +437,7 @@ def _provider(env: Mapping[str, str]) -> Optional[list[str]]:
     return None if any(v is None for _, v in on) else [k for k, v in on if v]
 
 
-def _gate_off(r: account_dir.Resolved, env: Mapping[str, str], argv: Sequence[str], cwd: Path, key: Helper) -> bool:
+def _gate_off(r: account_effective.Resolved, env: Mapping[str, str], argv: Sequence[str], cwd: Path, key: Helper) -> bool:
     """キーの子の関所（`config-gate`）が働かないか（別冊の「起動できるバージョン」「起動の前の確かめ」）。"""
     found = key.version if key.version is not None else claude_version(env, cwd, key.exe_of)
     if found is None or not semver.Version.is_valid(found) or semver.Version.parse(found) < semver.Version.parse(GATE_FLOOR):
@@ -420,7 +454,7 @@ def verify(
     config_dir: Path,
     expected: Mapping[str, str],
     key: Optional[Helper] = None,
-) -> tuple[Optional[str], account_dir.Resolved]:
+) -> tuple[Optional[str], account_effective.Resolved]:
     """最終の環境・起動引数・作業ディレクトリで `effective_env` を 1 回だけ打ち、従量の実効値の確かめを当てる。
 
     返りは（理由の符号か None、打った `Resolved`）。理由は `metered_overridden`・`key_gate` で、値を含まない。`key` はキーの子で
@@ -429,7 +463,9 @@ def verify(
     `key_overridden`。相対の `config_dir` は子と同じく `cwd` から解く（固定のファイルにもその絶対パスが入る。#4136）。
     """
     helper = key.command if key is not None else None
-    r = account_dir.effective_env(env, (cwd / config_dir).absolute(), cwd, argv, extra=account_dir.Extra(pin=helper is not None))
+    r = account_effective.effective_env(
+        env, (cwd / config_dir).absolute(), cwd, argv, extra=account_effective.Extra(pin=helper is not None)
+    )
     if (expected.get("NDF_CLAUDE_ACCOUNT") or "").startswith(KEY_PREFIX):  # noqa: NDF501 利用者の入力: 無い名前は登録簿のキーでない
         if not (helper is not None and r.helper == helper and r.helper_origin == "--settings" and _key_ok(r, expected)):
             return "key_overridden", r
@@ -449,7 +485,7 @@ def verify(
     return ("key_gate" if key is not None and _gate_off(r, env, argv, cwd, key) else None), r
 
 
-def _key_ok(r: account_dir.Resolved, expected: Mapping[str, str]) -> bool:
+def _key_ok(r: account_effective.Resolved, expected: Mapping[str, str]) -> bool:
     """登録簿のキーの子の実効値（詳細設計書の「起動の前の実効値の確かめ」）。提供元の選択がどれも偽、認証の値とヘッダーが空、
     接続先が既定（`DEFAULT_API_URL`）か空、ほかの確かめの変数が期待値と同じ、解けない源が無い。"""
     raw = r.env.get("ANTHROPIC_BASE_URL") or ""  # noqa: NDF501 利用者の入力: 無い接続先は既定の接続先
@@ -457,7 +493,7 @@ def _key_ok(r: account_dir.Resolved, expected: Mapping[str, str]) -> bool:
         not r.unresolved
         and all(reg.provider_on(r.env.get(k)) is False for k in reg.PROVIDER_ENV)
         and not any(r.env.get(k) for k in (*reg.AUTH_ENV, "ANTHROPIC_CUSTOM_HEADERS"))
-        and (raw == "" or raw.rstrip("/") == account_dir.DEFAULT_API_URL)  # 空かは元の値で見る（`/` だけの値を空と読まない）
+        and (raw == "" or raw.rstrip("/") == account_effective.DEFAULT_API_URL)  # 空かは元の値で見る（`/` だけの値を空と読まない）
         and all((r.env.get(k) or "") == (expected.get(k) or "") for k in _KEY_SAME)  # noqa: NDF501 利用者の入力: 無いと空文字を同じに読む
     )
 
@@ -483,7 +519,7 @@ class Read(NamedTuple):
 
 def read_before(store: Path) -> Read:
     """`metered.json` と `api-keys.json` のスタンプを、設定と登録簿を読む前に取る。"""
-    return Read(store, {str(p): account_dir.stat_stamp(p) for p in (reg.metered_path(store), reg.book_path(store))})
+    return Read(store, {str(p): account_effective.stat_stamp(p) for p in (reg.metered_path(store), reg.book_path(store))})
 
 
 def fallbacks(
@@ -504,7 +540,7 @@ def fallbacks(
     if not read.keys and metered is not None and _is_key(metered):
         metered = None
     source = _settings_source(argv, cwd)
-    extra = {str(source): account_dir.stat_stamp(source)} if source is not None else {}  # 通ったか外れたかによらず依存先に入れる
+    extra = {str(source): account_effective.stat_stamp(source)} if source is not None else {}  # 通ったか外れたかによらず依存先に入れる
     path = str(reg.book_path(read.store))
     # 元の `--settings` と登録簿は 1 回だけ読み、名前ごとに違う helper の合成と確かめだけを当てる
     book = _book(read.store)
@@ -515,7 +551,7 @@ def fallbacks(
     def exe_in(env: Mapping[str, str]) -> Callable[[], Optional[str]]:
         exe = read.exe_for(env) if read.exe_for is not None else cli_floor.resolve(CLAUDE, env, cwd)
         if exe is not None:  # 関所の働くバージョンかは実行ファイルで決まるので、置き換わったら判定し直す
-            extra[exe] = account_dir.stat_stamp(Path(exe))
+            extra[exe] = account_effective.stat_stamp(Path(exe))
         return lambda: exe
 
     exe_of = exe_in(environ) if gated else None
@@ -572,7 +608,7 @@ def drift(
     （`key_off`）を確かめ、どの子も同じ起動引数で `verify` を打ち直す。helper の期待値は起動のときの `started.helper` で、
     `--settings` のファイルを読み直した値にしない（ファイルの helper の置き換えを当てる）。
     """
-    stamps = {str(reg.book_path(store)): account_dir.stat_stamp(reg.book_path(store))}
+    stamps = {str(reg.book_path(store)): account_effective.stat_stamp(reg.book_path(store))}
     wait = None
     if target.startswith(KEY_PREFIX):
         book = _book(store)  # 無いか読めない登録簿のキーは消されたとして扱う。世代と使い方は同じ読み取りから照らす
@@ -831,7 +867,7 @@ def target_env(env: Mapping[str, str], target: str, store: Path, state_dir: Path
         child, final = got.child, got.argv
         reason, resolved = verify(child, final, cwd, reg.shared_config_dir(env), child)
         return reason if reason is not None else Built(child, final, None, resolved, pin=got.pin)
-    acc = registered(store).get(target)
+    acc = loaded(store).get(target)
     if acc is None:
         return "not_registered"
     prepared = account_dir.prepare(store, target, env, launch_of(env, store, state_dir, acc, cwd, argv))
@@ -860,7 +896,7 @@ def guards() -> account_decide.Guards:
 
 def _limited_rows(store: Path, now: float, name: str) -> list[account_decide.Usage]:
     """今のアカウントを上限とした使用率の行（上限を見た直後で、取得の記録はまだ上限を写していないことがある）。"""
-    rows, _ = accounts.usage_rows(store, now, {n: a.generation for n, a in registered(store).items()})
+    rows, _ = accounts.usage_rows(store, now, {n: a.generation for n, a in loaded(store).items()})
     mine = account_decide.Usage(name, None, None, None, None, True)
     return [r._replace(limited=True) if r.name == name else r for r in rows] + ([] if any(r.name == name for r in rows) else [mine])
 
@@ -881,7 +917,7 @@ def retry_env(
     登録済みアカウントの名前でない・`wait_reset`・`target_env` が理由の符号を返したら None（符号は標準エラーの 1 行）。
     """
     store = reg.store_dir(env)
-    account = registered(store).get(env.get("NDF_CLAUDE_ACCOUNT") or "")  # noqa: NDF501 利用者の入力: 名前の無い環境は打ち直さない
+    account = registered(store, now, env).get(env.get("NDF_CLAUDE_ACCOUNT") or "")  # noqa: NDF501 利用者の入力: 名前の無い環境は打ち直さない
     gen = inherited_generation(env) if account is not None else None
     if account is None or gen is None:
         return None

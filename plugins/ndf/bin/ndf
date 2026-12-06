@@ -88,6 +88,8 @@ if got != want:
   fi
 fi
 
+# 使った uv のパス。`ndf self install` が同じ uv で入れる（PATH に uv が無く、ここで入れた uv の場合も同じ）
+export NDF_UV_BIN="$uv_bin"
 export NDF_CALLER_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-}"
 for held in UV_PROJECT_ENVIRONMENT VIRTUAL_ENV UV_RUN_RECURSION_DEPTH PATH PYTHONPATH UV_ISOLATED; do
   if [ -n "${!held+set}" ]; then export "NDF_CALLER_$held=${!held}"; else unset "NDF_CALLER_$held"; fi

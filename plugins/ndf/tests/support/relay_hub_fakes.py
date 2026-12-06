@@ -1,7 +1,6 @@
-"""リレーハブのテストに共通する偽物と補助（#5138）。
+"""リレーハブのテストに共通する偽物と補助（#5138）: tmux の代わりに錠を持つ `FakeTmux`、進めるだけの時計、ハブの文脈の組み立て。
 
-test_relay_hub.py・test_relay_hub_versions.py が共有する。tmux は偽物に差し替え、ラッパーの代わりに錠を持つ。
-時計は進めるだけの偽物で、眠らない。
+test_relay_hub.py・test_relay_hub_versions.py などが共有する。時計は進めるだけの偽物で、眠らない。
 """
 
 from __future__ import annotations
@@ -62,18 +61,17 @@ class Clock:
 
 
 def hub_context(tmp_path: Path, hold_lock) -> hub.Context:
-    """偽の tmux と時計で動くリレーハブの文脈（上限 2 本）。tmux を閉じるのは呼んだ側（`ctx.tmux.close()`）。"""
+    """偽の tmux と時計を持つハブの文脈（上限 2 本、待ちの一覧は 1 件）。閉じるのは呼んだ側（`ctx.tmux.close()`）。"""
     root = tmp_path / "plugin"
     (root / "bin").mkdir(parents=True)
     (root / "bin" / "ndf").write_text("#!/bin/sh\n", encoding="utf-8")
     clock = Clock()
-    tmux = FakeTmux(tmp_path / "state", hold_lock)
     return hub.Context(
         state_dir=tmp_path / "state",
         plugin_root=root,
         version=VERSION,
         environ={"NDF_STATE_HOME": str(tmp_path / "old"), "GIT_ASKPASS": "/vscode", "NDF_RELAY_MAX_NAMED": "2"},
-        tmux=tmux,
+        tmux=FakeTmux(tmp_path / "state", hold_lock),
         started=hub.Wait(1.0, 0.1),
         stop_wait=hub.Wait(1.0, 0.1),
         hub_wait=hub.Wait(5.0, 0.1),

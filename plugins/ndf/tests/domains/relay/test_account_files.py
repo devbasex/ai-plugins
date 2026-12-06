@@ -218,7 +218,12 @@ def test_5138_read_and_replace_auth_on_macos_refuse_a_pending_target_without_run
 
 def test_5138_apply_pending_on_macos_discards_a_stale_pending_without_reading_the_item(tmp_path, mac):
     w = _world(tmp_path)
-    ad.write_pending(_local_of(w), "g0", {"accessToken": "k-a", "refreshToken": "k-r"}, {"accessToken": "n-a", "refreshToken": "n-r"})
+    ad.write_pending(
+        _local_of(w),
+        "g0",
+        {"accessToken": "k-a", "refreshToken": "k-r"},
+        {"accessToken": "n-a", "refreshToken": "n-r", "expiresAt": 4_102_444_800_000},
+    )
     mac.fail = "locked"
     assert af.apply_pending("g1", _local_of(w), _target(w)) == "none"
     assert mac.calls == [] and not (w["acc"] / reg.PENDING_FILE).exists()
@@ -332,7 +337,12 @@ def test_5138_apply_pending_on_macos_writes_the_pending_refresh_to_the_item(tmp_
     w = _world(tmp_path)
     t = _target(w)
     af.item_write(t, {"claudeAiOauth": {"accessToken": "k-a", "refreshToken": "k-r"}})
-    ad.write_pending(_local_of(w), "g1", {"accessToken": "k-a", "refreshToken": "k-r"}, {"accessToken": "n-a", "refreshToken": "n-r"})
+    ad.write_pending(
+        _local_of(w),
+        "g1",
+        {"accessToken": "k-a", "refreshToken": "k-r"},
+        {"accessToken": "n-a", "refreshToken": "n-r", "expiresAt": 4_102_444_800_000},
+    )
     assert af.apply_pending("g1", _local_of(w), t) == "written"
     assert af.read_auth(_local_of(w), t)[0]["claudeAiOauth"]["accessToken"] == "n-a"
     assert not (w["acc"] / reg.PENDING_FILE).exists()

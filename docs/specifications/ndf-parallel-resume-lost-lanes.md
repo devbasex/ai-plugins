@@ -255,7 +255,7 @@
 | 読み直しの操作（`Observe`） | `settled`（済んだ指示の `<ID>:<番号>`） | 空 |
 | 判断の状態（`RunState`） | `handled`（済んだ指示）・`forgotten`（前の起動の記録を忘れた指示） | 空 |
 | 判定の後の読み（`run_decide.Recovered`） | `works`・`answered`・`ended`・`lanes`・`state`・`wakeable` | 1 回の読み直しの中だけで使い、記録しない |
-| 上限の設定（`plugins/ndf/contracts/limits/relay.version-wait.json`） | `seconds` 5・`interval` 0.1 | — |
+| 上限の設定（`plugins/ndf/contracts/limits/relay.wrapper-version-wait.json`） | `seconds` 5・`interval` 0.1 | — |
 | ラッパーの状態ファイルの状態 | `starting`（`registry.STARTING`） | — |
 | 前の起動の状態ファイル | `<状態の保存先>/relay/wrappers/<名前>/wrapper.prev.json` | 無くてよい |
 

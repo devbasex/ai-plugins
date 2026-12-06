@@ -32,7 +32,7 @@ def test_5138_11_sweep_removes_a_finished_commit_dir_but_keeps_one_still_committ
     monkeypatch.setattr(account_register, "_write_commit", real)
     assert account_login.sweep_pending(mac.store, now=99999.0) == set()  # 確定の途中は期限を過ぎても捨てない
     assert (reg.pending_dir(mac.store, "work1") / "commit.json").is_file()
-    got = account_login.add(mac.store, "work1", None, mac.env, now=99999.0)  # 打ち直しが確定を終える
+    got = account_login.add(mac.store, "work1", None, mac.env, now=99999.0)  # 実行し直しが確定を終える
     assert got.email == "a@example.com"
 
 
@@ -114,7 +114,7 @@ def test_5138_11_discard_keeps_the_directory_when_the_target_is_refused(mac, mon
     monkeypatch.setattr(account_login.account_files, "check_target", lambda target: "not_account_local")
     with pytest.raises(account_login.LoginError):
         account_login.discard_pending(mac.store, "work1", mac.env)
-    assert reg.pending_dir(mac.store, "work1").exists()  # 保存先を直した後の打ち直しが同じ項目を消す
+    assert reg.pending_dir(mac.store, "work1").exists()  # 保存先を直した後の実行し直しが同じ項目を消す
     monkeypatch.setattr(account_login.account_files, "check_target", real)
     account_login.discard_pending(mac.store, "work1", mac.env)
     assert not reg.pending_dir(mac.store, "work1").exists()

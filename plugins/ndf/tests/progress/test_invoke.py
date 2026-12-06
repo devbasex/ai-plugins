@@ -10,9 +10,10 @@ from pathlib import Path
 
 import pytest
 import sprint_fixture
+from impl_plan_shape import assert_no_local_tests, impl_routes, no_lint_ndf_settings, routes_of
 from sprint_fixture import sprint_repo as _sprint_repo
 
-from ndf import cli
+from ndf import child_command
 from ndf.adapters import github
 from ndf.contracts import result
 from ndf.core import route
@@ -406,8 +407,19 @@ def test_ci_only_ndf_settings_builds_the_impl_plan_without_local_tests(tmp_path,
     assert not {"test", "ci-local"} & set(ids)
     assert not any(s["run"][:3] == ["ndf", "route", "test"] for s in plan["steps"])
     by_id = {s["id"]: s for s in plan["steps"]}
-    assert ids[ids.index("work") + 1] == "acceptance" and ids[ids.index("acceptance") + 1 :][:2] == ["base-merge", "push"]
-    assert by_id["fix"]["next"] == "base-merge" and by_id["ci-fix"]["next"] == "push-fixed"
+    assert ids[ids.index("work") + 1] == "acceptance" and ids[ids.index("acceptance") + 1 :][:3] == ["base-merge", "lint", "push"]
+    assert by_id["fix"]["next"] == "base-merge" and by_id["ci-fix"]["next"] == "lint-fixed"
+
+
+@pytest.mark.parametrize("ci_only", [False, True])
+def test_stage_built_impl_plan_without_lint_suites_keeps_its_steps(tmp_path, monkeypatch, ci_only):
+    # #5007 の条件 7・8: 静的解析の suite を持たない設定では、工程から組む実装のプランのステップとルートは単発のエントリポイントと同じまま変わらず、
+    # CI テストの設定があれば手元でテストを打たない
+    monkeypatch.setitem(PROJECT, "test", no_lint_ndf_settings(ci_only))
+    plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "impl")
+    assert routes_of(plan) == impl_routes(ci_only)
+    if ci_only:
+        assert_no_local_tests(plan)
 
 
 def test_the_impl_plan_checks_the_acceptance_records_of_the_issue_after_the_worker(tmp_path, monkeypatch):
@@ -902,7 +914,7 @@ def test_plan_is_run_with_the_package_on_the_import_path_and_the_notes(tmp_path,
     got = invoke.invoke(run, tmp_path, tmp_path / "w", runner=runner)
     assert got.outputs == {"worktree": "/w", "branch": "sprint/s"}
     # #4029: src は子の argv（sys.path）で渡し、PYTHONPATH には入れない（プランのステップへ渡らない）
-    assert seen["argv"][: len(cli.ndf_command())] == cli.ndf_command()
+    assert seen["argv"][: len(child_command.ndf_command())] == child_command.ndf_command()
     assert seen["env"].get("PYTHONPATH") == os.environ.get("PYTHONPATH")
     assert seen["env"][plan_runs.NOTES_ENV] == "直す所"
     assert (tmp_path / "w").is_dir()

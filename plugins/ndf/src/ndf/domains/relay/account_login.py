@@ -1,4 +1,4 @@
-"""`ndf relay account add <名前>`: OAuth のアカウントの登録（旧い `relay.py account add` を移した。#3569）。
+"""`ndf relay account add <名前>`: OAuth のアカウントの登録（旧い NDF の中継の複製の `account add` を移した。#3569）。
 
 結果 JSON を出すサブコマンドなので、登録は 2 回に分ける。1 回目（`--code` なし）は `claude auth login` を新しいセッションで
 起動して生かしておき（待機中のログイン。標準入力は FIFO）、認可の URL と期限を返す。2 回目（`--code`）は認可コードの
@@ -15,13 +15,15 @@ import functools
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
 import psutil
 
@@ -29,7 +31,7 @@ from ndf import identity
 from ndf.adapters import claude as claude_adapter
 from ndf.adapters import cli_floor, keychain
 from ndf.contracts import facts, limits
-from ndf.domains.relay import account_files, account_register
+from ndf.domains.relay import account_dir, account_files, account_register, account_relogin
 from ndf.domains.relay.account_register import COMMIT_FILE, LoginError, keychain_failure, require_absent  # noqa: F401
 from ndf.domains.relay import account_registry as reg
 
@@ -38,11 +40,14 @@ POLL_INTERVAL = 0.1  # 締め切りまで条件を見直す間隔（秒）
 PENDING_FIFO, PENDING_OUT, PENDING_FILE = "code.fifo", "login.out", "pending.json"
 URL_RE = re.compile(r"https://[^\s\x07\x1b\"'<>]+")
 # CSI（色など）と OSC（端末のリンク `ESC ] 8 ;; URL BEL 表示 ESC ] 8 ;; BEL` など）を落とす。OSC を残すとリンクの URL と表示の URL が BEL でつながって 1 本に読まれる
+# 子の `claude auth login` がブラウザを開くコマンド（`BROWSER`）。何もしないコマンドにし、登録の経路を `--code` の 1 つにする。
+# 開くと、localhost へ戻る認可で子が認可コードを待たずにログインを終え、登録されないまま残る（#5236）
+NO_BROWSER = "/usr/bin/true"
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 
 
 class Added(NamedTuple):
-    """登録の結果。`needs_code` なら認可コードが要る（`url` と `expires_at` を持つ）。"""
+    """登録の結果。`needs_code` なら認可コードが必要（`url` と `expires_at` を持つ）。"""
 
     name: str
     needs_code: bool
@@ -81,6 +86,7 @@ def auth_env(environ: Mapping[str, str], config_dir: Path) -> dict[str, str]:
     )
     env = {k: v for k, v in environ.items() if k not in drop}
     env["CLAUDE_CONFIG_DIR"] = str(config_dir)
+    env["BROWSER"] = NO_BROWSER
     return env
 
 
@@ -118,29 +124,64 @@ def _identity(claude: str, config_dir: Path, environ: Mapping[str, str]) -> Opti
 
 def owner_of(store: Path, email: str, org_id: str, other_than: str) -> Optional[str]:
     """同じメールアドレスと組織で登録済みのアカウントの名前。どちらかの組織が分からなければ同じとみなす。"""
+    who = reg.Identity(email, org_id, "")
     for n in reg.names(store):
         if n == other_than:  # 登録し直す名前自身（壊れていても読まない）
             continue
         acc = reg.load(store, n)
-        if acc is None or acc.email.lower() != email.lower():
-            continue
-        if not acc.org_id or not org_id or acc.org_id == org_id:
+        if acc is not None and reg.same_person(acc, who):
             return n
     return None
 
 
 def check_name(store: Path, name: str) -> None:
+    """登録できる名前の形か（登録の排他を取らずに確かめられるものだけ。登録済みかは `_admit` が排他の中で確かめる）。"""
     reg.check_name(name)
     if name in reg.key_names(store):
         raise LoginError("invalid", f"名前が登録済み API キーと重なる: {name}")
+
+
+_NOT_LOCAL_DIR = "のディレクトリが保存先の中の実体でない（symlink など）"
+
+
+def _admit(store: Path, name: str, environ: Mapping[str, str], now: float) -> None:
+    """登録の排他の中で、使用中でなく、登録済みなら登録し直せる形か（`account_relogin.relogin_block`）と本人を確かめられるか
+    （`_known_person`）を、同じ排他の中で 1 回読んだ登録で確かめる。
+
+    使用中なら `AccountInUse`。登録済みでも、再登録が必要（`needs_relogin`）かログインが切れた登録は通す（登録し直し）。
+    macOS で中身の壊れた登録は通す（確定が元の記録を退避し、捨てるときは元へ戻す。`account_register._set_aside_broken`・`_restore_broken`）。"""
+    reg.refuse_in_use(store, name)
     try:
         old = reg.load(store, name)
     except reg.AccountError:
         if _broken_on_mac(store, name):
-            return  # 確定が元の記録を退避し、捨てるときは元へ戻す（account_register._set_aside_broken・_restore_broken）
+            return
         raise
-    if old is not None and not old.needs_relogin:
-        raise LoginError("refused", f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}")
+    if old is None:
+        return
+    why = account_relogin.relogin_block(store, old, environ, now)
+    if why == account_relogin.BUSY:
+        raise LoginError("refused", f"{name} のトークンの更新の途中。何も変えていない。少し待って実行し直す")
+    if why == account_relogin.LEFTOVER:
+        lock = shlex.quote(str(account_relogin.refresh_lock_path(store, name)))
+        raise LoginError(
+            "refused",
+            f"{name} の更新の排他 {lock} が残っていて、オーナー（NDF か、同じ設定ディレクトリで動く Claude Code）を確かめられない。"
+            f"何も変えていない。{name} を使う Claude Code と NDF（レーン・ラッパー・ndf relay account list などの使用率の取得）を"
+            f"すべて止めてから rmdir {lock} で消し、実行し直す（止める前に消すと、取り直した別の更新と重なる）",
+        )
+    if why == account_relogin.NOT_LOCAL:
+        raise LoginError("refused", _not_local_text(name, _NOT_LOCAL_DIR))
+    if why is not None:
+        raise LoginError(
+            "refused",
+            f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}（アカウントのディレクトリを会話の履歴ごと消す）",
+        )
+    _known_person(store, old, environ)  # 本人を確かめられない登録は、ブラウザの認可の前に止める（コード側でも排他の中で確かめ直す）
+
+
+def _not_local_text(name: str, why: str) -> str:
+    return f"{name} のアカウント{why}。何も書いていない。ndf relay account list で {name} の状態を確かめ、直してから実行し直す"
 
 
 def _broken_on_mac(store: Path, name: str) -> bool:
@@ -197,6 +238,15 @@ def _alive(p: dict[str, Any]) -> bool:
     return _start_time(p["pid"]) == p["pid_start"]
 
 
+def waiting_until(store: Path, name: str, now: float) -> Optional[str]:
+    """待機中のログインが生きていて期限内なら、その期限（ISO 8601）。無い・終わった・期限切れなら None（読むだけ）。"""
+    p = _read_pending(store, name)
+    if p is None or not _alive(p) or _expired(store, name, now):
+        return None
+    until = p.get("expires_at")
+    return until if isinstance(until, str) else None
+
+
 def discard_pending(store: Path, name: str, environ: Optional[Mapping[str, str]] = None) -> None:
     """待機中のログインを止め（自分のセッションのグループへ SIGTERM → SIGKILL）、登録の途中の状態を消す。
 
@@ -215,7 +265,7 @@ def discard_pending(store: Path, name: str, environ: Optional[Mapping[str, str]]
     d = reg.pending_dir(store, name)
     if account_files.keeps_in_keychain() and (d / PENDING_FILE).is_file() and _pending_config(store, name).is_dir():
         got = account_files.item_delete(_target(store, name, os.environ if environ is None else environ, pending=True))
-        # 保存先の拒否（文字列）も項目を消せていないので、ディレクトリを残す（保存先を直した後の打ち直しが同じ項目を消す）
+        # 保存先の拒否（文字列）も項目を消せていないので、ディレクトリを残す（保存先を直した後の実行し直しが同じ項目を消す）
         if isinstance(got, str) or got.kind != "ok":
             raise keychain_failure(got, name)
     reg.discard(d)
@@ -236,7 +286,7 @@ def sweep_pending(store: Path, now: float, raise_for: Optional[str] = None) -> s
 
     捨てるのはその名前の登録の排他の中で期限を確かめ直してから。排他を持つ処理（認可コードを渡してログインの終わりを
     待っている `_finish` など）があれば待たずに見送る（ログインを止めず、登録の途中の資格情報を消さない）。
-    `raise_for` の名前は、途中の項目を消せない失敗（`LoginError`）を呼び手へ投げる（その名前の登録が同じ削除を打ち直さない）。"""
+    `raise_for` の名前は、途中の項目を消せない失敗（`LoginError`）を呼び手へ投げる（その名前の登録が同じ削除を実行し直さない）。"""
     gone: set[str] = set()
     if not store.is_dir():
         return gone
@@ -250,7 +300,7 @@ def sweep_pending(store: Path, now: float, raise_for: Optional[str] = None) -> s
 def _commit_settled(store: Path, name: str) -> bool:
     """確定の後始末まで済んでいるか（本登録の `account.json` の世代が記録と同じで、前の世代の片付けの成功を記録が示す）。
 
-    残るのは捨て損ねた途中のディレクトリだけである。世代が同じでも片付けが済んでいなければ、打ち直しが記録から片付け直すので残す。"""
+    残るのは捨て損ねた途中のディレクトリだけである。世代が同じでも片付けが済んでいなければ、実行し直しが記録から片付け直すので残す。"""
     rec = account_register.read_commit(store, name)
     return (
         rec is not None
@@ -275,8 +325,8 @@ def _discard_expired(store: Path, name: str, now: float, strict: bool = False) -
 
     確定の記録（`commit.json`）のあるディレクトリは、後始末まで済んだもの（`_commit_settled`）だけをディレクトリごと消し、Keychain の
     項目には触れない（途中の項目は確定が突き合わせて消し終えており、今その名前にある項目は NDF が作ったと確かめられない）。
-    消せなければ見送る。後始末の済んでいない記録は、打ち直しが続けるので残す。登録する名前（`strict`）は、記録があれば
-    打ち直しの続きが登録済みとして返すので捨てない。"""
+    消せなければ見送る。後始末の済んでいない記録は、実行し直しが続けるので残す。登録する名前（`strict`）は、記録があれば
+    実行し直しの続きが登録済みとして返すので捨てない。"""
     try:
         with reg.locked(store, name, wait=0):
             if not _expired(store, name, now):
@@ -376,7 +426,15 @@ def _wait_exit(p: dict[str, Any]) -> bool:
 Settle = account_register.Settle
 
 
-def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
+class _Step(NamedTuple):
+    """認可コードを渡す前に決めて、登録の確定まで引き継ぐもの。`admitted` は `_admit` が通した時点の保存先の実体
+    （`account_dir.check_local`。ディレクトリが無い・symlink・確かめられなければ None）。"""
+
+    settle: Settle = None
+    admitted: Optional[account_dir.Local] = None
+
+
+def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, str], now: float, step: _Step = _Step()) -> Added:
     """呼ぶ側が登録の排他を持つ（`_finish` が認可コードを渡す前から持ち続ける）。"""
     body: Optional[dict[str, Any]] = None
     if account_files.keeps_in_keychain():
@@ -384,13 +442,23 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
     ident = _identity(_claude(), config_dir, environ)
     if ident is None or (body is None and not (config_dir / reg.CRED_FILE).is_file()):
         raise LoginError("refused", "ログインが通らなかった。登録しない")
+    if not ident.org_id:  # 重複の判定と登録の両方に、補った組織の ID を使う
+        ident = ident._replace(org_id=account_relogin.login_org(config_dir, ident.email))
     owner = owner_of(store, ident.email, ident.org_id, other_than=name)
     if owner:
         raise LoginError("refused", f"同じメールアドレスと組織で登録済み: {owner}")
-    if body is None:
-        account_register.register_held(store, name, config_dir, ident, now, settle)
-    else:
-        account_register.register_mac(store, name, config_dir, ident, now, account_register.MacCommit(environ, body, settle))
+    try:
+        old = reg.load(store, name)
+    except reg.AccountError:  # 壊れた登録は本人を比べられない。今までどおり置き換える（register_held が扱う）
+        old = None
+    if old is not None:
+        _same_owner(store, old, ident, environ)
+    with _replacing(store, name, old, environ, now, step.admitted):
+        if body is None:
+            account_register.register_held(store, name, config_dir, ident, now, step.settle)
+        else:
+            mac = account_register.MacCommit(environ, body, step.settle)
+            account_register.register_mac(store, name, config_dir, ident, now, mac)
     return Added(name, needs_code=False, email=ident.email, org_name=ident.org_name or None)  # noqa: NDF501 外部コマンド: 組織名の無い本人は null
 
 
@@ -416,16 +484,133 @@ def _read_pending_item(store: Path, name: str, config_dir: Path, environ: Mappin
     return body
 
 
+def _known_person(store: Path, old: reg.Account, environ: Mapping[str, str]) -> reg.Identity:
+    """登録の本人（`account_relogin.registered_person`。分からない項目は空）。実体が外れた・設定ファイルを読めない・登録簿と
+    設定ファイルの組織が違うなら止める。"""
+    name = old.name
+    prev = account_relogin.registered_person(store, old, account_dir.shared_config_file(environ))
+    if isinstance(prev, reg.Identity):
+        return prev
+    why = {
+        account_relogin.NOT_LOCAL: _NOT_LOCAL_DIR,
+        account_relogin.UNREADABLE: "の設定ファイルを読めず、本人を確かめられない",
+        account_relogin.ORG_MISMATCH: "の登録簿とアカウントの設定ファイルで組織が違い、本人を確かめられない",
+    }[prev]
+    raise LoginError("refused", _not_local_text(name, why))
+
+
+def _same_owner(store: Path, old: reg.Account, ident: reg.Identity, environ: Mapping[str, str]) -> None:
+    """登録し直しで、認可した本人が登録と同じかを確かめる（`account_relogin.same_owner`）。違うか確かめられなければ止める。
+
+    登録し直しは同じ本人の認証の置き換えだけ。本人を替えるのは remove の後の add（明示の操作）に限る。"""
+    name = old.name
+    prev = _known_person(store, old, environ)
+    if account_relogin.same_owner(prev, ident):
+        return
+    if not prev.email or prev.email.lower() == ident.email.lower():
+        what = f"認可先の組織（{ident.org_id or '確かめられない'}）が {name} の登録の組織（{prev.org_id}）と同じと確かめられない"
+    else:
+        what = f"認可した本人（{ident.email}）が {name} の登録（{prev.email}）と違う"
+    raise LoginError(
+        "refused",
+        f"{what}。登録を変えていない。同じ本人・組織で認可し直すか別の名前で add する。"
+        f"{name} の本人を替えるなら ndf relay account remove {name}（アカウントのディレクトリを会話の履歴ごと消す）の後に add する",
+    )
+
+
 def _finish(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
     """使用中の確かめから登録を終えるまで登録の排他を持ち続ける（使用の届けは同じ排他の中で書くので、その間に使用が始まらない）。
 
-    使用中なら認可コードを渡す前に止める（途中の状態を残し、子を終えた後に同じコードで打ち直せる）。"""
+    使用中なら認可コードを渡す前に止める（途中の状態を残し、子を終えた後に同じコードで実行し直せる）。"""
     with reg.locked(store, name):
-        reg.refuse_in_use(store, name)
-        return _pass_code(store, name, code, environ, now, settle)
+        _admit(store, name, environ, now)
+        return _pass_code(store, name, code, environ, now, _Step(settle, _admitted(store, name, environ)))
 
 
-def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, settle: Settle) -> Added:
+def _admitted(store: Path, name: str, environ: Mapping[str, str]) -> Optional[account_dir.Local]:
+    """`_admit` が通した時点の保存先の実体（認可の前の認証ファイルと保留の実体）。置き換えの前の確かめ直しが比べる。"""
+    final = reg.account_dir(store, name)
+    if final.is_symlink() or not final.is_dir():
+        return None
+    local = account_dir.check_local(store, Path(os.path.abspath(final)), account_dir.shared_config_file(environ))
+    return None if isinstance(local, str) else local
+
+
+@contextmanager
+def _replacing(
+    store: Path, name: str, old: Optional[reg.Account], environ: Mapping[str, str], now: float, admitted: Optional[account_dir.Local]
+) -> Iterator[None]:
+    """登録し直しの置き換えの間だけ、Claude Code と共用の更新の排他を、確かめた保存先の実体の下で持つ（同じ設定ディレクトリの
+    更新と置き換えが重ならない）。ログインの終わりの待ちと本人の確かめは含めない。新しく置く登録（ディレクトリが無いか symlink）は
+    持たない（symlink は置き換えで外し、リンク先には触れない）。
+
+    ログインの切れで登録し直す登録（`needs_relogin` が立っていない）は、排他を取った後に認証ファイルと保留を確かめ直し、待つ間に
+    Claude Code がログインを戻していれば・保留の更新が増えていれば置き換えない（`_admit` の判定はコードを渡す前のもの）。"""
+    final = reg.account_dir(store, name)
+    if final.is_symlink() or not final.is_dir():
+        yield
+        return
+    account, shared = Path(os.path.abspath(final)), account_dir.shared_config_file(environ)
+    local = account_dir.check_local(store, account, shared)
+    if isinstance(local, str):
+        raise LoginError("refused", _not_local_text(name, _NOT_LOCAL_DIR))
+    wait = account_files.refresh_post_max()
+    with account_files.held_refresh_lock(local, wait) as why:
+        if why == account_files.BUSY:
+            raise LoginError(
+                "refused",
+                f"{name} のトークンの更新が {wait:g} 秒で終わらず、認証ファイルを置き換えられない。登録していない。"
+                f"少し待って ndf relay account add {name} からやり直す",
+            )
+        if why == account_files.NOT_LOCAL:
+            raise LoginError("refused", _not_local_text(name, _NOT_LOCAL_DIR))
+        if why is not None:
+            raise LoginError(
+                "precondition",
+                f"{name} の更新の排他を作れない（{why}）。登録していない。保存先の書き込みの権限と空き容量を確かめてから "
+                f"ndf relay account add {name} からやり直す",
+            )
+        target = _target(store, name, environ)
+        if old is not None and not old.needs_relogin and _relogin_moot(store, (account, shared), admitted, old, now, target):
+            raise LoginError(
+                "refused",
+                f"{name} のログインが登録し直しの途中で戻ったか（同じ設定ディレクトリの Claude Code の更新）、保留の更新が増えた。"
+                f"登録し直していない。ndf relay account list で {name} の状態を確かめる",
+            )
+        yield
+
+
+def _relogin_moot(
+    store: Path,
+    where: tuple[Path, Path],
+    admitted: Optional[account_dir.Local],
+    old: reg.Account,
+    now: float,
+    target: account_files.Target,
+) -> bool:
+    """更新の排他の中で取り直した認証ファイルと保留を、`_admit` が通した時点の実体（`admitted`）と比べ、置き換えを止めるか。
+
+    止めるのは次のどれか。認可の前の実体が無い・ディレクトリを確かめ直せない・ディレクトリか保留が変わった。認証ファイルが変わって
+    いて、確かめられない（読めない・差し替わった）か、使えるログインを持つ（Claude Code が戻した。`account_dir.login_usable`）か、
+    保留が当てられて今の時刻で更新できる（`account_files.applicable_pending`）。認証ファイルが認可の前のまま（同じ実体か、無いまま）
+    なら、`_admit` が登録し直しを通した状態が続いているので止めない（変わっていない同じトークンを回復とみなさない）。
+    `where` は (アカウントの設定ディレクトリ, 共有の設定ファイル)、`target` は資格情報の保存先の対象。macOS は資格情報が Keychain の
+    項目にあり認証ファイルの実体で変化を見られないので、いつも項目を読み直して比べる。"""
+    local = account_dir.check_local(store, *where)
+    if admitted is None or isinstance(local, str) or local.ids.get("dir") != admitted.ids.get("dir"):
+        return True  # 実体を確かめ直せなければ置き換えない
+    if local.ids.get(reg.PENDING_FILE) != admitted.ids.get(reg.PENDING_FILE):
+        return True
+    if not account_files.keeps_in_keychain() and local.ids.get(reg.CRED_FILE) == admitted.ids.get(reg.CRED_FILE):
+        return False
+    auth = account_dir.read_auth(local, target)
+    if isinstance(auth, str) or account_dir.login_usable(auth, now):
+        return True
+    pending = account_files.applicable_pending(old.generation, local, target)
+    return pending is not None and not account_dir.refresh_dead(pending, now)
+
+
+def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, step: _Step) -> Added:
     p = _read_pending(store, name)
     try:
         if p is None:
@@ -436,28 +621,32 @@ def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], no
         try:
             fd = os.open(reg.pending_dir(store, name) / PENDING_FIFO, os.O_WRONLY | os.O_NONBLOCK)
         except OSError as exc:
-            raise LoginError("refused", f"待機中のログインが終わっていた。ndf relay account add {name} からやり直す") from exc
+            raise LoginError(
+                "refused",
+                f"待機中のログイン（claude auth login）が認可コードを受ける前に終わっていた（ブラウザの認可で終わったか、止められた）。"
+                f"登録していない。ndf relay account add {name} を --code なしで実行し直し、出た URL で認可したコードを --code で渡す",
+            ) from exc
         try:
             os.write(fd, (code + "\n").encode())
         finally:
             os.close(fd)
         if not _wait_exit(p):
             raise LoginError("refused", "claude auth login が終わらなかった。登録しない")
-        return _register(store, name, _pending_config(store, name), environ, now, settle)
+        return _register(store, name, _pending_config(store, name), environ, now, step)
     finally:
-        # 確定の記録を書いた後の失敗は途中の状態を捨てない（打ち直しが記録の続きから確定を続ける）
+        # 確定の記録を書いた後の失敗は途中の状態を捨てない（実行し直しが記録の続きから確定を続ける）
         if not _commit_path(store, name).exists():
             _discard_after(store, name, environ)
 
 
 def _discard_after(store: Path, name: str, environ: Mapping[str, str]) -> None:
-    """失敗の後始末。失敗で抜けている間は、捨てられない失敗で元の失敗を隠さない（途中の状態は次の打ち直しが捨て直す）。"""
+    """失敗の後始末。失敗で抜けている間は、捨てられない失敗で元の失敗を隠さない（途中の状態は次の実行し直しが捨て直す）。"""
     if sys.exc_info()[0] is None:
         discard_pending(store, name, environ)
         return
     try:
         discard_pending(store, name, environ)
-    except LoginError:  # noqa: S110 外部コマンド: 項目を消せない失敗。元の失敗を隠さず、次の打ち直しが捨て直す
+    except LoginError:  # noqa: S110 外部コマンド: 項目を消せない失敗。元の失敗を隠さず、次の実行し直しが捨て直す
         pass
 
 
@@ -508,7 +697,7 @@ def _start_over(name: str, why: str) -> LoginError:
 
 
 def _recheck_commit(store: Path, name: str, environ: Mapping[str, str], rec: dict[str, Any], current: Optional[str]) -> None:
-    """打ち直しの前に、1 回目の登録と同じ確かめをし直す。外れれば `LoginError`。
+    """実行し直しの前に、1 回目の登録と同じ確かめをし直す。外れれば `LoginError`。
 
     まず、この環境の項目（`USER` から決まるアカウント名と、保存先のパスから決まるサービス名）が確定を始めたときと同じかを見る。
     違えば別の項目を扱うことになるので、何も消さずに記録を残して止まる。同じなら、確定を始めたときの登録の世代が今も同じか
@@ -518,7 +707,7 @@ def _recheck_commit(store: Path, name: str, environ: Mapping[str, str], rec: dic
         raise LoginError(
             "precondition",
             f"確定を始めたときと Keychain の項目の名前が違う（USER か保存先の指定が違う）。途中の登録はそのまま残した。"
-            f"確定を始めたときと同じ USER と保存先で ndf relay account add {name} を打ち直す",
+            f"確定を始めたときと同じ USER と保存先で ndf relay account add {name} を実行し直す",
         )
     old = rec["old_generation"]
     if current != old and not (old == "" and current is None and account_register.set_aside_by_commit(store, name)):
@@ -538,7 +727,7 @@ def _recheck_commit(store: Path, name: str, environ: Mapping[str, str], rec: dic
 
 
 def _resume_started(store: Path, name: str, environ: Mapping[str, str], rec: dict[str, Any]) -> tuple[Optional[dict[str, Any]], bool]:
-    """`stage=started` の打ち直しの続け方。(本登録の項目へ書く中身, 書き込みが済んでいるか)。
+    """`stage=started` の実行し直しの続け方。(本登録の項目へ書く中身, 書き込みが済んでいるか)。
 
     途中の項目が無いか突き合わせられなくても、本登録の項目にこの確定の識別子が付いていれば書き終えているので続ける
     （書き終えた資格情報を捨てない）。付いていなければ書き込みは済んでいないので、途中の項目にも本登録の項目にも触れずに
@@ -554,11 +743,11 @@ def _resume_started(store: Path, name: str, environ: Mapping[str, str], rec: dic
 def _resume_body(
     store: Path, name: str, environ: Mapping[str, str], rec: dict[str, Any]
 ) -> tuple[Optional[dict[str, Any]], Optional[LoginError]]:
-    """`stage=started` の打ち直しで、本登録の項目へ書く中身を途中の項目から読み直す。(中身, None) か (None, 続けられない理由)。
+    """`stage=started` の実行し直しで、本登録の項目へ書く中身を途中の項目から読み直す。(中身, None) か (None, 続けられない理由)。
 
     項目が無いか、中身が確定を始めたときに読んだもの（記録の `pending_digest`）と違えば続きに使えない。中身の違う項目は、
     止まっている間に置き換わったもので、この登録の資格情報と確かめられないので本登録へ書かない。読めなければ途中の項目も
-    記録も消さずに決定 8 の文で止まる（ロックを解除して打ち直す）。"""
+    記録も消さずに決定 8 の文で止まる（ロックを解除して実行し直す）。"""
     got = account_files.item_read(_target(store, name, environ, pending=True))
     if account_files.item_missing(got):
         return None, _start_over(name, "途中の資格情報が無くなっていた")
@@ -578,6 +767,8 @@ def add(
 ) -> Added:
     """`code` が無ければ待機中のログインを起動して認可コードを求め、あれば渡して登録する。
 
+    呼ぶ側は同じ名前の取得の排他を持つ（`cli_account._fetching`）。登録し直しの判定は、その排他を更新の証拠にしない。
+
     `settle` は登録の排他の中で前の世代の記録を片付ける呼び出し（`account_register.register` の `settle`）。
     macOS で確定の記録（`commit.json`）が残っていれば、`code` によらず記録の続きから確定を続ける。
     """
@@ -590,7 +781,8 @@ def add(
             return done
     check_name(store, name)
     if code is None:
-        reg.ensure_free(store, name)  # 使用中の名前ではログインを始めない（認可を済ませた後に拒まない）
+        with reg.locked(store, name):  # 使用中・登録し直せない名前ではログインを始めない（認可を済ませた後に拒まない）
+            _admit(store, name, environ, now)
         return _start(store, name, environ, now)
     return _finish(store, name, code, environ, now, settle)
 
@@ -633,11 +825,11 @@ def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> reg.Purged
     （`keychain.delete` の `mark`）。削除の直前に利用者が同じ主キーの項目を作り直しても、識別子の無いその項目は消さない
     （自動で消すのは NDF が作ったものだけ。Value 6）。登録の世代が識別子に使えない（旧い登録・壊れた登録）ときは削除を打たない。
     識別子の項目を消せなかった（見つからない・旧い登録）ときだけ、主キーの項目が残るかをもう 1 回引く。残っていれば消さずに
-    `Purged.left`（利用者への知らせ）を返し、呼び手は登録を外して知らせる（利用者に打ち直しを求めない。Value 1）。
+    `Purged.left`（利用者への知らせ）を返し、呼び手は登録を外して知らせる（利用者に実行し直しを求めない。Value 1）。
     `security` が失敗すれば `Purged.blocked`（原因の種類, 文）で、呼び手は登録を外さずに止まる。
 
     2 回目の起動は、識別子の項目が見つからないときだけ増える。待つ上限は削除と合わせて 1 回分（`relay.keychain-prompt`）を
-    共有する。採らなかった案: 引かずに「残っているかもしれない」と毎回知らせる（起動は増えないが、項目が無い普通の打ち直しでも
+    共有する。採らなかった案: 引かずに「残っているかもしれない」と毎回知らせる（起動は増えないが、項目が無い普通の実行し直しでも
     確かめられない警告を出し、claude の更新で識別子が外れた資格情報が残っても、残ったかどうかを利用者が自分で調べることになる）。"""
     target = _target(store, name, environ)
     mark = _own_mark(store, name)

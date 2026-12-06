@@ -216,7 +216,7 @@ def test_delete_removes_the_primary_key_item(fake) -> None:
 
 
 def test_delete_treats_a_missing_item_as_deleted_without_retrying_by_service(fake) -> None:
-    # サービス名だけで打ち直すと、ハッシュが一致した別の設定ディレクトリの項目まで消しうる（決定 4・9）
+    # サービス名だけで実行し直すと、ハッシュが一致した別の設定ディレクトリの項目まで消しうる（決定 4・9）
     f = fake(44)
     got = keychain.delete(CONF, ENV, 120)
     assert (got.kind, got.code) == ("ok", 44)

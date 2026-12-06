@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, NamedTuple
 
 from ndf import contracts, identity
+from ndf.values import filled
 
 # リリース記録のマーカー
 RECORD_MARK = f"<!-- {identity.FIXED_WORDS['workflow_namespace']}:release-record -->"
@@ -105,10 +106,6 @@ def _numbers(value: Any) -> tuple[int, ...] | None:
     if not isinstance(value, list) or not all(_is_int(n) and n > 0 for n in value):
         return None
     return tuple(value)
-
-
-def filled(value: Any) -> bool:
-    return isinstance(value, str) and bool(value)
 
 
 def name_list(value: Any) -> tuple[str, ...] | None:

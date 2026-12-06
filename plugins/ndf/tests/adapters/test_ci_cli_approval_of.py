@@ -72,8 +72,8 @@ def _wire(
         calls.cd_stale.append((now, seen))
         return SimpleNamespace(detail=old) if old is not None else None
 
-    def approved_by(args, hub, pull, target, verdict, seen):
-        calls.approved_by.append(seen)
+    def approved_by(args, hub, pull, target, verdict, read):
+        calls.approved_by.append(read.seen)
         return approved
 
     monkeypatch.setattr(ci_cli.ci_plan, "bound_check", bound_check)
@@ -84,7 +84,7 @@ def _wire(
 
 
 def _call(args: SimpleNamespace, hub: _Hub, pair: Any = None):
-    return ci_cli._approval_of(args, hub, _pull(), TARGET, pair or _pair(), Verdict.AUTOMATIC)
+    return ci_cli._approval_of(args, hub, ci_cli._Reading(_pull(), TARGET, pair or _pair()), Verdict.AUTOMATIC)
 
 
 def test_a_bound_stop_is_returned_without_the_cd_check_or_the_trail(monkeypatch) -> None:

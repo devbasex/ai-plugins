@@ -405,7 +405,7 @@ def test_5138_macos_pending_with_the_same_access_token_is_not_retried_after_401(
     _put_pending(mac_world, item.body["claudeAiOauth"], same)
     api = _Api(usage=[(401, {})])
     _fetch(mac_world, api, _Clock())
-    assert api.gets == [f"Bearer {ACCESS}"]  # 同じ認証ヘッダーで打ち直さない
+    assert api.gets == [f"Bearer {ACCESS}"]  # 同じ認証ヘッダーで実行し直さない
 
 
 def test_5138_a_previous_version_pending_with_other_changes_is_kept_without_rolling_back(world):

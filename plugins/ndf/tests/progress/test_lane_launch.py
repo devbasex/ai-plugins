@@ -363,6 +363,13 @@ def test_wrappers_reads_the_relay_list_as_it_is_now(kwargs, got):
     assert calls[0][1:] == ["relay", "ls"]
 
 
+def test_4044_wrappers_by_name_indexes_the_listed_wrappers_by_name():
+    """`ndf relay ls` の items を名前で引ける形にする。name の無い要素は飛ばし、配列でなければ None。"""
+    assert launch.wrappers_by_name([_LISTED, {"x": 1}, "s"]) == {"w": _LISTED}
+    assert launch.wrappers_by_name([]) == {}
+    assert launch.wrappers_by_name({"name": "w"}) is None and launch.wrappers_by_name(None) is None
+
+
 def test_wrappers_asks_for_the_activity_only_when_told():
     """conductor の活動（#4036）は生死の判定が求めたときだけ `--activity` で読ませる。"""
     run, calls = _fake_run(stdout=json.dumps({"status": "ok", "items": []}))

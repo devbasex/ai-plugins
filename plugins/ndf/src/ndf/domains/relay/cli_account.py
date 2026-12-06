@@ -10,15 +10,28 @@ import getpass
 import json
 import os
 import shutil
+import signal
 import sys
+import threading
 import time
+from warnings import catch_warnings, simplefilter
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 
 from ndf import cli, identity
 from ndf.contracts import result
-from ndf.domains.relay import account_files, account_login, account_metered, account_registry, accounts, key_helper
+from ndf.domains.relay import (
+    account_files,
+    account_fresh,
+    account_login,
+    account_metered,
+    account_registry,
+    accounts,
+    key_helper,
+    launch_target,
+)
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(f"{__package__}.cli")
@@ -199,8 +212,42 @@ def _fetching(store: Path, name: str) -> Iterator[None]:
         yield
 
 
+def _local_time(iso: str) -> str:
+    """ISO 8601 の時刻を利用者の時刻帯の `月-日 時:分` にする。"""
+    return datetime.fromisoformat(iso).astimezone().strftime("%m-%d %H:%M")
+
+
+def _code_retry(store: Path, name: str) -> str:
+    """認可コードの入力を読まずに止めたときの打ち直しの手順。待機中のログインの有無と期限で分ける（`name` は検査済み）。"""
+    until = account_login.waiting_until(store, name, time.time())
+    if until is None:
+        return f"待機中のログインが無いか期限が切れている。ndf relay account add {name} を --code なしで打って始め直す"
+    return f"待機中のログインは {_local_time(until)} まで残っている。それまでに ndf relay account add {name} --code - を打ち直して貼る"
+
+
+def _code_guide(name: str, url: str, expires_at: str) -> str:
+    """端末で出す、認可コードを渡す手順の案内（#5236 の事象 2）。URL は単独の 1 行に 1 回、期限は利用者の時刻帯で出す。"""
+    until = _local_time(expires_at)
+    return "\n".join(
+        [
+            f"{name} のログインを始めました。{until} までに次の 2 つを行ってください。",
+            "",
+            "1. 次の URL をブラウザで開いて認可する",
+            f"   {url}",
+            "",
+            "2. 表示された認可コードを、次のコマンドを打って貼る（画面には出ません）",
+            f"   ndf relay account add {name} --code -",
+        ]
+    )
+
+
 def _acc_add(store: Path, a: argparse.Namespace) -> int:
-    code = (sys.stdin.readline() if a.code == "-" else a.code) if a.code is not None else None
+    account_registry.check_name(a.name)  # 案内に埋める前に名前を確かめる（通らない入力は案内へ入れない）
+    code = (
+        (_stdin_secret("認可コード（表示しない）: ", lambda: _code_retry(store, a.name)) if a.code == "-" else a.code)
+        if a.code is not None
+        else None
+    )
     warnings: list[str] = []
     forget = _forget_after(identity.load().state_dir, store, a.name, warnings)
     with _fetching(store, a.name):
@@ -210,7 +257,8 @@ def _acc_add(store: Path, a: argparse.Namespace) -> int:
         return result.emit(
             result.stopped(
                 TOOL, "input_missing", detail, items=[{"name": a.name, "kind": "oauth", "url": got.url, "expires_at": got.expires_at}]
-            )
+            ),
+            text=_code_guide(a.name, got.url, got.expires_at),
         )
     who = f"{got.email}・{got.org_name}" if got.org_name else got.email
     return result.emit(
@@ -234,17 +282,41 @@ def _acc_bedrock(store: Path, a: argparse.Namespace) -> int:
 
 def _acc_api_key(store: Path, a: argparse.Namespace) -> int:
     usd = account_metered.amount(a.monthly)
-    key = account_metered.read_key(a.key_file, "" if a.key_file else _stdin_key())
+    key = account_metered.read_key(
+        a.key_file,
+        "" if a.key_file else _stdin_secret("API キーの値（表示しない）: ", lambda: "登録していない。打ち直すか --key-file で渡す"),
+    )
     row = account_metered.add_api_key(store, os.environ, account_metered.KeyRequest(a.name, a.account, key, usd))
     note = "組織に買ったクレジットか自動チャージがあると、月の API クレジットを使い切った後もそちらから払われる（Console の spend limit で抑える）"
     return result.emit(result.result(TOOL, result.OK, f"登録した: {a.name}（アカウント {a.account}）", items=[row], warnings=[note]))
 
 
-def _stdin_key() -> str:
-    """標準入力のキーの 1 行。端末からは旧版と同じく表示せずに読む（画面と端末の記録へ残さない）。"""
-    if sys.stdin.isatty():
-        return getpass.getpass("API キーの値（表示しない）: ", stream=sys.stderr)
-    return sys.stdin.readline()
+class SecretUnread(Exception):
+    """端末から秘密を読まずに止めた。`kind` は結果の原因の種類（`precondition`・`input_missing`）。"""
+
+    def __init__(self, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+def _stdin_secret(prompt: str, again: Callable[[], str]) -> str:
+    """標準入力の秘密の 1 行（API キー・認可コード）。端末からは表示せずに読む（画面と端末の記録へ残さない）。
+
+    端末の表示を止められない（`getpass.GetPassWarning`。止めずに読むと貼った値が画面に出る）なら読む前に、入力が閉じられた
+    （Ctrl+D の `EOFError`）なら、`again` が組む打ち直しの手順を添えて `SecretUnread` で止める。"""
+    if not sys.stdin.isatty():
+        return sys.stdin.readline()
+    with catch_warnings():
+        simplefilter("error", getpass.GetPassWarning)  # 表示を止められないと分かった時点（読む前）で例外にする
+        try:
+            return getpass.getpass(prompt, stream=sys.stderr)
+        except getpass.GetPassWarning as exc:
+            raise SecretUnread(
+                "precondition", f"端末の表示を止められないので読まなかった（貼ると画面に出る）。表示を止められる端末で次を行う: {again()}"
+            ) from exc
+        except EOFError as exc:
+            print(file=sys.stderr)  # 閉じた入力の行を終える
+            raise SecretUnread("input_missing", f"入力が閉じられた（値を受け取っていない）。{again()}") from exc
 
 
 def _acc_monthly(store: Path, a: argparse.Namespace) -> int:
@@ -260,12 +332,73 @@ def _acc_use(store: Path, a: argparse.Namespace) -> int:
     return result.emit(result.result(TOOL, result.OK, f"API キーの使い方: {row['use']}（閾値 {row['weekly_at']:g}%）", items=[row]))
 
 
+class _Terminated(KeyboardInterrupt):
+    """一覧の取得の間に受けた `SIGTERM`。中断（`KeyboardInterrupt`）と同じ後始末（新しい開始を止め、始めた認証の書き込みの保存を待つ）を通す。"""
+
+
+class _StopRequests:
+    """一覧の取得の間に受けた中断（`SIGINT`）と終了の要求（`SIGTERM`）。
+
+    最初の 1 つだけを例外にして後始末へ移らせ、後から届いたものは覚えるだけにする。後から届いた分まで例外にすると、
+    後始末へ移る途中や保存を待つ間に抜けてしまい、新しいトークンを保存できない。
+
+    ハンドラーは標準エラーへ書かない。読み手が止まって満杯になったパイプへの書き込みはブロックする。そうなると、
+    後始末（新しい取得の停止）へ移れず、保存が済んでも終われない。
+    """
+
+    def __init__(self) -> None:
+        self.stopping = False  # 後始末へ移った（後から届いたものは例外にしない）
+        self.terminate = False  # `SIGTERM` を受けた（保存を待った後に送り直す）
+
+    def on_signal(self, signum: int, frame: Any) -> None:
+        if signum == signal.SIGTERM:
+            self.terminate = True
+        if not self.stopping:
+            self.stopping = True
+            raise _Terminated() if signum == signal.SIGTERM else KeyboardInterrupt()
+
+
+# 囲んだ間だけハンドラーを替えるシグナルと、替えてよい元のハンドラー（既定の扱いのときだけ替え、無視やほかのハンドラーを上書きしない）
+_STOP_SIGNALS = ((signal.SIGINT, signal.default_int_handler), (signal.SIGTERM, signal.SIG_DFL))
+
+
+@contextmanager
+def _stop_after_saving() -> Iterator[None]:
+    """囲んだ間だけ、中断と終了の要求を `_StopRequests` で受ける。抜けるときにハンドラーを戻し、`SIGTERM` を受けていれば送り直す。
+
+    既定の扱いのままだと、`SIGTERM` は、認可サーバーが旧トークンを無効にしてから新しいトークンを保存するまでの間でも
+    すぐに終わり、新しいトークンを失う（再ログインが要る）。送り直しは、`fetch_fresh_all` が始めた書き込みの保存を待って
+    抜けた後に行う。主スレッドでなければハンドラーを替えられないので、何もしない。
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    stop = _StopRequests()
+    replaced = {s: default for s, default in _STOP_SIGNALS if signal.getsignal(s) is default}
+    for s in replaced:
+        signal.signal(s, stop.on_signal)
+    try:
+        yield
+    finally:
+        stop.stopping = True  # 抜ける間に届いたものは覚えるだけにする
+        for s, previous in replaced.items():
+            signal.signal(s, previous)
+        if stop.terminate:
+            signal.raise_signal(signal.SIGTERM)  # 保存を待った後に、元の扱いで終わる
+
+
 def _acc_list(store: Path, a: argparse.Namespace) -> int:
     state_dir = identity.load().state_dir
-    now = time.time()
-    rows, warnings = account_registry.list_rows(
-        store, os.environ, accounts.pinned(state_dir), lambda generations: accounts.usages(store, now, generations)
-    )
+    since, deadline = time.time(), account_fresh.fresh_deadline(time.monotonic())  # 打った時刻より後に取れた値だけを出す
+
+    def fetched(generations: Mapping[str, str]) -> tuple[list[Any], Mapping[str, account_fresh.Fresh]]:
+        with _stop_after_saving():
+            got = account_fresh.fetch_fresh_all(store, generations, since, deadline)
+        return account_fresh.fresh_rows(got)[0], got
+
+    rows, warnings = account_registry.list_rows(store, os.environ, accounts.pinned(state_dir), fetched)
+    # 待っても直らない行には直し方を 1 行添える（起動の知らせと同じ文。#5215 の受け入れ条件 3）
+    warnings += [launch_target.RELOGIN_LINE.format(name=r["name"]) for r in rows if r.get("state") == account_registry.RELOGIN_STATE]
     metrics = {"accounts": sum(r["kind"] == "oauth" for r in rows), "keys": sum(r["kind"] == "api_key" for r in rows)}
     summary = f"登録: アカウント {metrics['accounts']} 件・API キー {metrics['keys']} 件" if rows else "登録済みのアカウントは無い"
     return result.emit(
@@ -377,7 +510,7 @@ def _account_registry(args: argparse.Namespace) -> int:
         return ACCOUNT_REGISTRY_HANDLERS[args.account_action](account_registry.store_dir(os.environ), args)
     except account_metered.MeteredError as exc:
         return result.emit(result.stopped(TOOL, exc.kind, str(exc), items=exc.items))
-    except account_login.LoginError as exc:
+    except (account_login.LoginError, SecretUnread) as exc:
         return result.emit(result.stopped(TOOL, exc.kind, str(exc)))
     except account_registry.NotRegistered as exc:
         return result.emit(result.stopped(TOOL, "refused", str(exc)))

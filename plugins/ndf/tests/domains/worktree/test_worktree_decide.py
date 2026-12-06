@@ -15,7 +15,7 @@ from ndf.domains.worktree import cleanup_decide as cd
 from ndf.domains.worktree import ndf_settings, guard_decide, repo, session_decide
 
 MAIN = "/r/main"
-LOCATION = guard_decide.Location(MAIN, False, ndf_settings.DEFAULT_ALLOW_PATHS, ".worktrees")
+LOCATION = guard_decide.Location(MAIN, False, guard_decide.DEFAULT_ALLOW_PATHS, ".worktrees")
 
 
 @pytest.mark.parametrize(

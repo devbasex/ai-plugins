@@ -36,47 +36,6 @@ def _parked(**other) -> tuple[journal_mod.FindingJournal, dict]:
     return journal, row
 
 
-def _waits_for_a_human(journal: journal_mod.FindingJournal, row: dict) -> None:
-    """直さずに残さず、未解決のまま人の判断を待つ（修正担当へも渡さない）。"""
-    assert PARKED not in row
-    assert (row["redline"], row["outcome"]) == (True, fin.UNRESOLVED)
-    assert journal.handable() == []
-
-
-# --- 必ず人の承認が要る操作の指摘は直さずに残さない -------------------------------------------
-
-
-def test_issue_3780_5_redline_with_a_filed_kind_on_an_unchanged_line_is_never_parked() -> None:
-    journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(mvv="P1", **UNCHANGED)], ITEMS, V11)
-    journal.rows["r2-1"]["check"] = {"tracks": ["delivered"]}
-    assert journal.sort(TOUCHED) == frozenset()
-    _waits_for_a_human(journal, journal.rows["r2-1"])
-
-
-def test_issue_3780_5_redline_raised_on_a_checked_finding_is_not_parked() -> None:
-    journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(**UNCHANGED)], ITEMS, V11)
-    journal.rows["r2-1"]["check"] = {"tracks": ["delivered"]}
-    journal.enter(3, [_told(mvv="P1", **UNCHANGED)], ITEMS, V11)
-    assert journal.sort(TOUCHED) == frozenset()
-    _waits_for_a_human(journal, journal.rows["r2-1"])
-
-
-def test_issue_3780_5_redline_raised_on_a_parked_finding_unparks_it() -> None:
-    journal, row = _parked()
-    journal.enter(3, [_told(mvv="P1", **UNCHANGED)], ITEMS, V11)
-    # 線引きをしないラウンドでも外れる
-    _waits_for_a_human(journal, row)
-    assert journal.sort(TOUCHED) == frozenset()
-    _waits_for_a_human(journal, row)
-
-
-def test_issue_3780_5_redline_row_proceeds_even_when_marked_parked() -> None:
-    row = {"round": 2, "by": "codex", "severity": "major", "redline": True, PARKED: True, **UNCHANGED}
-    assert leftover_decide.proceeds(row | {"check": {"tracks": ["delivered"]}}, TOUCHED)
-
-
 # --- 線引き --------------------------------------------------------------------------------
 
 
@@ -286,13 +245,6 @@ def test_a_report_without_a_path_keeps_the_place_and_its_commit(again: dict) -> 
     journal.sort(TOUCHED, {"r2-1"})
     assert PARKED not in row
     assert (row["path"], row["line"]) == ("a.py", 5) and journal_mod.PLACED_ROUND not in row
-
-
-def test_a_parked_finding_unparked_by_the_approval_item_takes_the_place_of_that_report() -> None:
-    journal, row = _parked()
-    journal.enter(3, [_told(**UNCHANGED), _told(mvv="P1", path="a.py", line=7)], ITEMS, V11)
-    _waits_for_a_human(journal, row)
-    assert (row["round"], row["line"], row[journal_mod.PLACED_ROUND]) == (2, 7, 3)
 
 
 @pytest.mark.parametrize("sorted_", [pytest.param(True, id="sorted"), pytest.param(False, id="not-sorted")])
@@ -618,30 +570,26 @@ def test_issue_3780_a_base_change_that_adds_files_is_not_sorted(
     assert fake.calls.count("claude") == fixes
 
 
-def test_issue_4850_18_findings_outside_the_pr_changes_are_parked_but_not_an_unknown_redline() -> None:
-    """#4850 の条件 18: マージ先の変更への指摘と帰属を判定できない指摘は残し、判定できない `redline` の指摘は残さない。出し直しの
-    どれかが PR の変更を指せば残さない。"""
+def test_issue_4850_18_findings_outside_the_pr_changes_are_parked() -> None:
+    """#4850 の条件 18: マージ先の変更への指摘と帰属を判定できない指摘は残す。出し直しのどれかが PR の変更を指せば残さない。"""
     journal = journal_mod.FindingJournal()
     journal.enter(
         2,
         [
             _told("main の行", severity="critical", path="base.py", line=1),
             _told("判定できない行", path="unknown.py", line=1),
-            _told("判定できない承認の要る行", path="unknown.py", line=2),
             _told("PR の行", path="pr.py", line=1),
             _told("両方の行", path="base.py", line=2),
             _told("両方の行", path="pr.py", line=2),
         ],
     )
-    journal.rows["r2-3"][fin.REDLINE] = True
     parked = journal.park_merged(list(journal.rows), lambda row: row["path"].removesuffix(".py"))
     assert parked == ["r2-1", "r2-2"]
     assert [leftover_decide._parked_reason(journal.rows[fid]) for fid in parked] == [
         leftover_decide.PARKED_BASE,
         leftover_decide.PARKED_UNKNOWN,
     ]
-    # `redline` は修正担当へ渡さず人の承認を待つ。直さずに残した扱いにはしない
-    assert PARKED not in journal.rows["r2-3"] and [r["id"] for r in journal.handable()] == ["r2-4", "r2-5"]
+    assert [r["id"] for r in journal.handable()] == ["r2-3", "r2-4"]
 
 
 @pytest.mark.parametrize(
