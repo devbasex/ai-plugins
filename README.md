@@ -1,14 +1,27 @@
-# AI Plugins
+<div align="center">
 
-Claude Code と Codex に Install するプラグインのマーケットプレイスです。中心は **NDF**（`ndf` プラグイン）で、
-開発の工程を AI エージェントへ任せるための手順・hook・実行の仕組みをまとめて配ります。
+# AI Plugins — NDF
 
-## このリポジトリの目的
+### 課題を渡したら、あなたが見るのは「承認 2 回」だけ。
 
-**人が見るのは 2 つの承認だけにして、残りの開発の工程を AI エージェントが進められるようにする。** そのための
-手順と仕組みを、チームのだれもが同じ形で使えるプラグインとして配ることが、このリポジトリの目的です。
+**要求の整理から設計・実装・レビュー・リリース・振り返りまで、開発の工程を AI エージェントが進める
+Claude Code / Codex 向けプラグイン。**
 
-NDF が受け持つのは次の流れです。
+[![Release](https://img.shields.io/github/v/release/devbasex/ai-plugins?filter=ndf--v*&label=ndf)](https://github.com/devbasex/ai-plugins/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![Claude Code](https://img.shields.io/badge/Claude%20Code-plugin-d97757)](#claude-code)
+[![Codex](https://img.shields.io/badge/Codex-plugin-000000)](#codex)
+
+[Install](#install) · [使ってみる](#使ってみる) · [並行開発](#並行開発) · [何が入っているか](#何が入っているか) · [リリースノート](https://github.com/devbasex/ai-plugins/releases)
+
+</div>
+
+```text
+/goal /ndf:development-workflow #123
+```
+
+この 1 行で、課題 123 の要求の整理・設計・実装・レビュー・リリースまでが進みます。止まって人に尋ねるのは、
+設計を決めるときと、本番へ出すときの 2 回だけです。
 
 ```mermaid
 flowchart LR
@@ -21,10 +34,17 @@ flowchart LR
   G2 --> F[リリース後の確認・振り返り]
 ```
 
-- **変更の大きさに合った工程だけを通す。** 文言の直しにも設計とレビューを課すことはしません。`development-workflow` が変更をモードに振り分け、要る工程だけを起動します
-- **承認は 2 つだけ。** 設計 PR のマージと、本番へ届く操作です。それ以外の取り消せる操作は止めずに進め、何をしたかを報告します
-- **決まりはスクリプトと hook で守る。** 手順書に書くだけにしません。止めるべき操作（本番への直接のマージなど）は hook が止め、進み具合は結果 JSON で記録します
-- **複数の作業を並べて進める。** 1 つのリポジトリで複数のスプリントを同時に流し、リリースは 1 本にまとめます（下の「並行開発」）
+## なぜ NDF か
+
+AI のコーディング支援は実装には強い一方で、「何を作るか」「どこまで確かめたか」「いつ出してよいか」は人が見張り続けることになりがちです。
+NDF は、その見張りを工程と仕組みに置き換えます。
+
+- **承認は 2 回だけ。** 設計 PR のマージと、本番へ届く操作です。それ以外の取り消せる操作は止めずに進め、何をしたかを報告します
+- **変更の大きさに合った工程だけを通す。** 文言の直しに設計とレビューを課すことはしません。`development-workflow` が変更を 5 つのモードに振り分け、要る工程だけを起動します
+- **複数の AI が互いにレビューする。** Pull Request を Codex と Kiro がレビューし、Claude が直す往復を、未解決の指摘が無くなるまで回します（`/ndf:cross-review`）
+- **決まりは手順書でなく、スクリプトと hook で守る。** 本番への直接のマージのような止めるべき操作は hook が止め、進み具合は記録に残ります
+- **複数のスプリントを並べて進める。** 1 つのリポジトリで複数の作業を tmux の中で同時に流し、リリースは 1 本にまとめます（下の「並行開発」）
+- **Claude Code と Codex の両方で使える。** 同じプラグイン `ndf` を、どちらにも Install できます
 
 このリポジトリが持つのは、プラグイン（`plugins/`）とマーケットプレイスの定義（`.claude-plugin/marketplace.json`）だけです。
 
