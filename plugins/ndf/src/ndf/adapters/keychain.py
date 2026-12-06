@@ -1,0 +1,183 @@
+"""macOS の Keychain の項目を `security` コマンドで読み書きする（#5138 の決定 4・8）。
+
+項目の名前は claude と同じ規則で組む（サービス名は設定ディレクトリの文字列のハッシュ、アカウント名は子へ渡す環境の
+`USER` から `account_name` で求める）。NDF は claude と同じ項目を指す。読む・書く・消すは主キー（アカウント名と
+サービス名の組）の項目だけを指す。消すをサービス名だけで打ち直すと、ハッシュが偶然一致した別の設定ディレクトリの
+項目まで消しうるので打ち直さない（決定 4・9）。
+資格情報の値は起動引数に出さず、`security -i` の標準入力にだけ 16 進（`-X`）で渡す（I5）。1 行の上限を超える行は
+起動引数へ切り替えず、`security` を起動せずに `too_long` を返す。終了コードと打ち切りは決定 8 の表の種類へ分ける。
+`security` の標準エラーは結果に入れない。待ちの上限は呼び手が `relay.keychain`・`relay.keychain-prompt` から渡す。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import pwd
+import re
+import subprocess
+import time
+import unicodedata
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+SECURITY = "/usr/bin/security"
+SERVICE = "Claude Code-credentials"
+FALLBACK_ACCOUNT = "claude-code-user"
+# 対話モードの 1 行を読む領域は 4096 バイトで、改行と終端の文字を除いた大きさ（決定 4）
+LINE_LIMIT = 4094
+_ACCOUNT_OK = re.compile(r"[A-Za-z0-9._-]+")
+_KINDS = {36: "locked", 128: "denied", 51: "denied", 44: "not_found"}
+_HEX = re.compile(r"(?:[0-9a-fA-F]{2})+")
+
+# 既定の Keychain のパス。引けた値か、引けなかった時刻のどちらかを持つ
+_default_path: Optional[Path] = None
+_default_failed_at: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class Result:
+    """`security` の結果。`kind` は ok・locked・denied・not_found・unavailable・timeout・failed・too_long。"""
+
+    kind: str
+    value: str = field(default="", repr=False)
+    code: Optional[int] = None
+    seconds: float = 0.0
+
+
+def service_name(config_dir: Optional[str]) -> str:
+    """claude が使う項目のサービス名。設定ディレクトリがあれば、NFC 正規化した文字列の SHA-256 の先頭 8 桁を足す。"""
+    if config_dir is None:
+        return SERVICE
+    digest = hashlib.sha256(unicodedata.normalize("NFC", config_dir).encode("utf-8")).hexdigest()
+    return f"{SERVICE}-{digest[:8]}"
+
+
+def account_name(environ: Mapping[str, str]) -> str:
+    """claude が使う項目のアカウント名。claude と同じく `USER` を使い、無いか空ならプロセスの利用者名を使う。
+    利用者名を引けないか、名前が英数字と `._-` 以外を含めば `claude-code-user`。"""
+    user = environ.get("USER") or _login_name()
+    return user if user is not None and user.isascii() and _ACCOUNT_OK.fullmatch(user) else FALLBACK_ACCOUNT
+
+
+def _login_name() -> Optional[str]:
+    """プロセスの実効 UID の利用者名（claude が使う Node の `os.userInfo().username` と同じ）。引けなければ None。"""
+    try:
+        return pwd.getpwuid(os.geteuid()).pw_name
+    except (KeyError, OSError):  # noqa: NDF401 ファイル: 利用者のデータベースに無ければ claude と同じ予備の名前にする
+        return None
+
+
+def _kind(code: int) -> str:
+    """終了コードの種類（決定 8 の表）。表に無い 0 以外は `failed`。"""
+    if code in _KINDS:
+        return _KINDS[code]
+    return "failed"
+
+
+def _run(args: list[str], stdin: Optional[str], seconds: float) -> Result:
+    """`/usr/bin/security` を打つ。上限を越えたらプロセスを止めて `timeout`（`subprocess.run` が止める）。
+    上限が残っていなければ起動せずに `timeout`（子を起動してから打ち切りを判定させない）。"""
+    if seconds <= 0:
+        return Result("timeout")
+    began = time.monotonic()
+    try:
+        done = subprocess.run([SECURITY, *args], input=stdin, capture_output=True, text=True, timeout=seconds, check=False)
+    except subprocess.TimeoutExpired:
+        return Result("timeout", seconds=seconds)
+    except OSError:
+        return Result("unavailable", seconds=time.monotonic() - began)
+    elapsed = time.monotonic() - began
+    if done.returncode != 0:
+        return Result(_kind(done.returncode), code=done.returncode, seconds=elapsed)
+    return Result("ok", value=done.stdout, code=0, seconds=elapsed)
+
+
+def _add_line(config_dir: str, environ: Mapping[str, str], payload: str) -> str:
+    """`security -i` へ渡す書き込みの 1 行（改行を除く）。値は 16 進でだけ入る。"""
+    hexed = payload.encode("utf-8").hex()
+    return f'add-generic-password -U -a "{account_name(environ)}" -s "{service_name(config_dir)}" -X "{hexed}"'
+
+
+def line_fits(config_dir: str, environ: Mapping[str, str], payload: str) -> bool:
+    """`write` が渡す 1 行が上限に収まれば真。`security` を起動しない。"""
+    return len(_add_line(config_dir, environ, payload).encode("utf-8")) <= LINE_LIMIT
+
+
+def _password(out: str) -> Optional[str]:
+    """`find-generic-password -w` の標準出力を元の値へ戻す。`security` は印字できないバイト（改行・非 ASCII）を
+    含む値を全体の 16 進で出すので、16 進で、戻したバイトに印字できないものがあるときだけ 16 進として読む。
+    戻せなければ None。"""
+    text = out[:-1] if out.endswith("\n") else out
+    if _HEX.fullmatch(text):
+        raw = bytes.fromhex(text)
+        if any(not 0x20 <= b <= 0x7E for b in raw):
+            return _utf8(raw)
+    if any(not " " <= c <= "~" for c in text):
+        return None
+    return text
+
+
+def _utf8(raw: bytes) -> Optional[str]:
+    """UTF-8 として読めるバイトなら文字列、読めなければ None（置き換えて読み、元のバイトへ戻るかで見る）。"""
+    text = raw.decode("utf-8", "replace")
+    return text if text.encode("utf-8") == raw else None
+
+
+def read(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
+    """主キーの項目の値を読む。16 進で出た値は元に戻し、戻せない出力は `failed`。"""
+    args = ["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir), "-w"]
+    got = _run(args, None, seconds)
+    if got.kind != "ok":
+        return got
+    value = _password(got.value)
+    if value is None:
+        return Result("failed", code=got.code, seconds=got.seconds)
+    return Result("ok", value=value, code=got.code, seconds=got.seconds)
+
+
+def write(config_dir: str, environ: Mapping[str, str], payload: str, seconds: float) -> Result:
+    """主キーの項目へ `payload`（JSON の文字列）を書く。1 行に収まらなければ `security` を起動せずに `too_long`。"""
+    if not line_fits(config_dir, environ, payload):
+        return Result("too_long")
+    got = _run(["-i"], _add_line(config_dir, environ, payload) + "\n", seconds)
+    return Result(got.kind, code=got.code, seconds=got.seconds)
+
+
+def delete(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
+    """主キーの項目だけを 1 回の起動で消す。見つからなければ消えているとして `ok`（打ち直しても結果が変わらない）。"""
+    args = ["delete-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)]
+    got = _run(args, None, seconds)
+    kind = "ok" if got.kind == "not_found" else got.kind
+    return Result(kind, code=got.code, seconds=got.seconds)
+
+
+def exists(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
+    """サービス名だけで項目を引く（値は読まない）。見つかれば `ok`、無ければ `not_found`。`environ` は使わない。"""
+    got = _run(["find-generic-password", "-s", service_name(config_dir)], None, seconds)
+    return Result(got.kind, code=got.code, seconds=got.seconds)
+
+
+def default_keychain_path(seconds: float, retry_after: float) -> Optional[Path]:
+    """既定の Keychain のファイルのパス。引けた値はプロセスの間持つ。引けなければ None を返し、失敗から
+    `retry_after` 秒を過ぎるまでは `security` を打たずに None を返す。"""
+    global _default_path, _default_failed_at
+    if _default_path is not None:
+        return _default_path
+    if _default_failed_at is not None and time.monotonic() - _default_failed_at < retry_after:
+        return None
+    got = _run(["default-keychain", "-d", "user"], None, seconds)
+    text = got.value.strip().strip('"').strip() if got.kind == "ok" else ""
+    if not text:
+        _default_failed_at = time.monotonic()
+        return None
+    _default_path, _default_failed_at = Path(text), None
+    return _default_path
+
+
+def reset_default_keychain_path() -> None:
+    """持った既定の Keychain のパスと失敗の時刻を消す（テストが状態を戻すため）。"""
+    global _default_path, _default_failed_at
+    _default_path, _default_failed_at = None, None

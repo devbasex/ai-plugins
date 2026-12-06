@@ -6,11 +6,11 @@ import math
 import os
 
 from ndf import identity
-from ndf.domains.relay import cli, hub, notice, registry, stop_signal
+from ndf.domains.relay import cli, hub, notice, procinfo, registry, stop_signal
 from ndf.domains.relay.tmux import Tmux
 
 
-def _tree(table: dict[int, tuple[int, str]]):
+def _tree(table: dict[int, tuple[int, bool]]):
     return lambda pid: table.get(pid)
 
 
@@ -34,13 +34,50 @@ def test_direct_child_even_through_a_shell(tmp_path, hold_lock):
     try:
         env = {"NDF_RELAY_DIR": str(directory)}
         # 呼び手（bash 30）→ claude 20 → ラッパー 100
-        tree = _tree({30: (20, "bash"), 20: (100, "claude"), 100: (1, "python3")})
+        tree = _tree({30: (20, False), 20: (100, True), 100: (1, False)})
         pos = notice.position(env, 30, tree)
         assert pos == notice.Position(notice.RELAY, 100, 20)
         # conductor が起動した claude -p（孫）が先に当たると直接の子でない
-        grand = _tree({40: (30, "claude"), 30: (20, "bash"), 20: (100, "claude")})
+        grand = _tree({40: (30, True), 30: (20, False), 20: (100, True)})
         assert notice.position(env, 40, grand).kind == notice.NOT_CHILD
         assert notice.position(env, 50, _tree({})).kind == notice.NOT_CHILD
+    finally:
+        os.close(fd)
+
+
+def test_5138_native_install_claude_named_by_version_is_a_direct_child(tmp_path, hold_lock, monkeypatch):
+    """名前が `2.1.332`・実行ファイルが `…/claude/versions/2.1.332` の親も、ラッパーの直接の子と判定する。"""
+    directory, fd = _wrapper(tmp_path, hold_lock, 100)
+    try:
+        env = {"NDF_RELAY_DIR": str(directory)}
+        procs = {
+            30: (20, "bash", "/bin/bash"),
+            20: (100, "2.1.332", "/home/u/.local/share/claude/versions/2.1.332"),
+            100: (1, "python3", "/usr/bin/python3"),
+        }
+
+        class FakeProcess:
+            def __init__(self, pid):
+                if pid not in procs:
+                    raise procinfo.psutil.NoSuchProcess(pid)
+                self.pid = pid
+
+            def ppid(self):
+                return procs[self.pid][0]
+
+            def name(self):
+                return procs[self.pid][1]
+
+            def exe(self):
+                return procs[self.pid][2]
+
+        monkeypatch.setattr(procinfo.psutil, "Process", FakeProcess)
+        assert notice.position(env, 30) == notice.Position(notice.RELAY, 100, 20)
+        assert notice.first_claude(99) is None
+        # 同じ形の claude の親がラッパーでない（fork したセッションなど）なら外
+        procs[20] = (77, "2.1.332", "/home/u/.local/share/claude/versions/2.1.332")
+        procs[77] = (1, "zsh", "/bin/zsh")
+        assert notice.position(env, 30) == notice.Position(notice.NOT_CHILD, 100, 20)
     finally:
         os.close(fd)
 
