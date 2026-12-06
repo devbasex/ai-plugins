@@ -1,0 +1,499 @@
+{
+  "version": 1,
+  "issues": [
+    5300
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "パスの形を持つ読み手を issue_docs の呼び出しへ寄せる",
+      "files": [
+        "plugins/ndf/src/ndf/core/issue_docs.py",
+        "plugins/ndf/src/ndf/core/plan/units_files.py",
+        "plugins/ndf/src/ndf/core/plan/cli.py",
+        "plugins/ndf/src/ndf/progress/units_sync.py",
+        "plugins/ndf/src/ndf/progress/plan/idle.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/drive.py",
+        "plugins/ndf/src/ndf/domains/loop/design_tests.py",
+        "plugins/ndf/src/ndf/domains/materials/collect.py",
+        "plugins/ndf/src/ndf/domains/records/requirements_cmd.py"
+      ],
+      "lines": 300,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "issue_docs に新しい形のパスの関数を足す",
+      "files": [
+        "plugins/ndf/src/ndf/core/issue_docs.py",
+        "plugins/ndf/tests/core/test_issue_docs.py"
+      ],
+      "lines": 350,
+      "criteria": [],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "過去のコミットと工程の記録を新旧の両方の形で読む",
+      "files": [
+        "plugins/ndf/src/ndf/core/requirements_docs.py::tree_candidates",
+        "plugins/ndf/src/ndf/core/requirements_docs.py::lookup",
+        "plugins/ndf/src/ndf/core/requirements_decide.py",
+        "plugins/ndf/src/ndf/core/requirements_history.py",
+        "plugins/ndf/src/ndf/core/design_results.py",
+        "plugins/ndf/src/ndf/progress/requirements_stage.py",
+        "plugins/ndf/tests/core/test_requirements_docs.py",
+        "plugins/ndf/tests/core/test_requirements_history.py",
+        "plugins/ndf/tests/core/test_design_results.py",
+        "plugins/ndf/tests/progress/test_requirements_stage.py"
+      ],
+      "lines": 750,
+      "criteria": [],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "書く側と作業場所を読む側を新しい形へ切り替える",
+      "files": [
+        "plugins/ndf/src/ndf/core/issue_docs.py",
+        "plugins/ndf/src/ndf/core/requirements_docs.py::worktree_candidates",
+        "plugins/ndf/src/ndf/core/requirements_docs.py::_listed",
+        "plugins/ndf/src/ndf/core/plan/units_files.py",
+        "plugins/ndf/src/ndf/core/plan/cli.py",
+        "plugins/ndf/src/ndf/progress/units_read.py",
+        "plugins/ndf/src/ndf/progress/units_invoke.py",
+        "plugins/ndf/src/ndf/progress/plan/idle.py",
+        "plugins/ndf/src/ndf/progress/issue_values.py",
+        "plugins/ndf/src/ndf/core/run_trailer_decide.py",
+        "plugins/ndf/src/ndf/domains/records/requirements_cmd.py",
+        "plugins/ndf/contracts/data/review-criteria.json",
+        "plugins/ndf/contracts/schemas/io/loop.args.schema.json",
+        "plugins/ndf/contracts/worker/kinds.json",
+        "plugins/ndf/contracts/workflow/context.schema.json",
+        "plugins/ndf/contracts/workflow/review-units.schema.json",
+        "scripts/check-plugin-refs.py",
+        "scripts/launch-document-rebuild.sh",
+        "scripts/legacy-branch-decl.json",
+        "scripts/measure/const-facts.py",
+        "scripts/ndf-next-parity/parity/features.json",
+        "scripts/tests/test_ci_heavy_skip.py",
+        "plugins/ndf/tests/adapters/test_git.py",
+        "plugins/ndf/tests/core/plan/test_inputs.py",
+        "plugins/ndf/tests/core/plan/test_inputs_check_rows.py",
+        "plugins/ndf/tests/core/plan/test_review_units.py",
+        "plugins/ndf/tests/core/plan/test_units_decide.py",
+        "plugins/ndf/tests/core/plan/test_units_files.py",
+        "plugins/ndf/tests/core/test_issue_body.py",
+        "plugins/ndf/tests/core/test_issue_body_read_many.py",
+        "plugins/ndf/tests/core/test_issue_docs.py",
+        "plugins/ndf/tests/core/test_places.py",
+        "plugins/ndf/tests/core/test_requirements_docs.py",
+        "plugins/ndf/tests/core/test_run_trailer.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_documents.py",
+        "plugins/ndf/tests/domains/docrebuild/test_docrebuild_checked.py",
+        "plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py",
+        "plugins/ndf/tests/domains/docrebuild/test_docrebuild_run.py",
+        "plugins/ndf/tests/domains/docrebuild/test_docrebuild_select.py",
+        "plugins/ndf/tests/domains/hooks/fixtures/wait-corpus.json",
+        "plugins/ndf/tests/domains/loop/test_acceptance_release.py",
+        "plugins/ndf/tests/domains/loop/test_loop_acceptance.py",
+        "plugins/ndf/tests/domains/loop/test_loop_design_tests.py",
+        "plugins/ndf/tests/domains/materials/test_materials_cli.py",
+        "plugins/ndf/tests/domains/records/test_design_check.py",
+        "plugins/ndf/tests/domains/records/test_mvv_gate.py",
+        "plugins/ndf/tests/domains/records/test_mvv_gate_bound.py",
+        "plugins/ndf/tests/domains/records/test_mvv_gate_table.py",
+        "plugins/ndf/tests/domains/records/test_requirements_cmd.py",
+        "plugins/ndf/tests/domains/release/test_acceptance_record.py",
+        "plugins/ndf/tests/progress/gate/test_gate_answer.py",
+        "plugins/ndf/tests/progress/gate/test_gate_design_record.py",
+        "plugins/ndf/tests/progress/gate/test_gate_reread_direct.py",
+        "plugins/ndf/tests/progress/test_command.py",
+        "plugins/ndf/tests/progress/test_design_record.py",
+        "plugins/ndf/tests/progress/test_invoke_issue_copies.py",
+        "plugins/ndf/tests/progress/test_invoke_refactor.py",
+        "plugins/ndf/tests/progress/test_plan_idle.py",
+        "plugins/ndf/tests/progress/test_run.py",
+        "plugins/ndf/tests/progress/test_units_invoke.py",
+        "plugins/ndf/tests/progress/test_units_parallel.py",
+        "plugins/ndf/tests/progress/test_units_run.py",
+        "plugins/ndf/tests/progress/test_units_sync.py",
+        "plugins/ndf/tests/progress/test_units_unit_file.py",
+        "plugins/ndf/tests/support/sprint_fixture.py",
+        "scripts/tests/test_ci_heavy_skip.py"
+      ],
+      "lines": 900,
+      "criteria": [
+        "5300:2",
+        "5300:3",
+        "5300:15"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "閉じた Issue の文書を見つける検査",
+      "files": [
+        "plugins/ndf/src/ndf/domains/records/issues_decide.py",
+        "plugins/ndf/src/ndf/domains/records/issues_cmd.py",
+        "plugins/ndf/src/ndf/domains/records/cli.py",
+        "plugins/ndf/contracts/schemas/io/records.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/records.result.schema.json",
+        ".github/workflows/issues-stale.yml",
+        "plugins/ndf/tests/domains/records/test_issues_decide.py",
+        "plugins/ndf/tests/domains/records/test_issues_cmd.py"
+      ],
+      "lines": 800,
+      "criteria": [
+        "5300:10",
+        "5300:11",
+        "5300:12",
+        "5300:13"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "追跡しているファイルを新しい形へ移す migrate",
+      "files": [
+        "plugins/ndf/src/ndf/domains/records/issues_decide.py",
+        "plugins/ndf/src/ndf/domains/records/issues_cmd.py",
+        "plugins/ndf/contracts/schemas/io/records.args.schema.json",
+        "plugins/ndf/tests/domains/records/test_issues_decide.py",
+        "plugins/ndf/tests/domains/records/test_issues_cmd.py"
+      ],
+      "lines": 850,
+      "criteria": [
+        "5300:1"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "移行と片付けへの人の回答を記録する answer",
+      "files": [
+        "plugins/ndf/src/ndf/domains/records/issues_decide.py",
+        "plugins/ndf/src/ndf/domains/records/issues_cmd.py",
+        "plugins/ndf/contracts/schemas/io/records.args.schema.json",
+        "plugins/ndf/contracts/workflow/progress.json",
+        "plugins/ndf/src/ndf/progress/model.py",
+        "plugins/ndf/tests/domains/records/test_issues_cmd.py",
+        "plugins/ndf/tests/progress/test_model.py"
+      ],
+      "lines": 450,
+      "criteria": [],
+      "after": [
+        "T6"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "追跡していないファイルを退避して片付ける cleanup",
+      "files": [
+        "plugins/ndf/src/ndf/domains/records/issues_decide.py",
+        "plugins/ndf/src/ndf/domains/records/issues_cmd.py",
+        "plugins/ndf/contracts/schemas/io/records.args.schema.json",
+        "plugins/ndf/tests/domains/records/test_issues_decide.py",
+        "plugins/ndf/tests/domains/records/test_issues_cmd.py"
+      ],
+      "lines": 650,
+      "criteria": [
+        "5300:13"
+      ],
+      "after": [
+        "T7"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "用語集の参照と追跡していないファイルを移す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/records/issues_decide.py",
+        "plugins/ndf/src/ndf/domains/records/issues_cmd.py",
+        "plugins/ndf/tests/domains/records/test_issues_decide.py",
+        "plugins/ndf/tests/domains/records/test_issues_cmd.py"
+      ],
+      "lines": 500,
+      "criteria": [
+        "5300:5"
+      ],
+      "after": [
+        "T8"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "再開の入口で移行の計画を見る",
+      "files": [
+        "plugins/ndf/src/ndf/progress/run.py",
+        "plugins/ndf/tests/progress/test_run.py"
+      ],
+      "lines": 350,
+      "criteria": [],
+      "after": [
+        "T9",
+        "T4"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "確定仕様化が空になった Issue のディレクトリを消す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/records/spec.py",
+        "plugins/ndf/tests/domains/records/test_spec.py"
+      ],
+      "lines": 200,
+      "criteria": [
+        "5300:4"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "手順書・README・用語集を新しい配置に合わせる",
+      "files": [
+        "plugins/ndf/skills/design/references/decisions.md",
+        "plugins/ndf/skills/design/references/deliverables.md",
+        "plugins/ndf/skills/design/references/design-template.md",
+        "plugins/ndf/skills/design/references/design-writing.md",
+        "plugins/ndf/skills/design/references/detailed-design.md",
+        "plugins/ndf/skills/design/references/detail-template.md",
+        "plugins/ndf/skills/design/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/approval-request.md",
+        "plugins/ndf/skills/development-workflow/references/glossary.md",
+        "plugins/ndf/skills/development-workflow/references/stage-notes.md",
+        "plugins/ndf/skills/development-workflow/SKILL.md",
+        "plugins/ndf/skills/document-rebuild/SKILL.md",
+        "plugins/ndf/skills/fix/SKILL.md",
+        "plugins/ndf/skills/implementation-plan/references/plan-template.md",
+        "plugins/ndf/skills/implementation-plan/SKILL.md",
+        "plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md",
+        "plugins/ndf/skills/issue-plan-strategy/SKILL.md",
+        "plugins/ndf/skills/pr-review/SKILL.md",
+        "plugins/ndf/skills/pr/SKILL.md",
+        "plugins/ndf/skills/quality-gates/references/definition-of-done.md",
+        "plugins/ndf/skills/quality-gates/references/design-match.md",
+        "plugins/ndf/skills/requirements-design/references/document-roles.md",
+        "plugins/ndf/skills/requirements-design/references/glossary-format.md",
+        "plugins/ndf/skills/requirements-design/references/in-progress-work.md",
+        "plugins/ndf/skills/requirements-design/references/spec-template.md",
+        "plugins/ndf/skills/requirements-design/SKILL.md",
+        "plugins/ndf/skills/restart/SKILL.md",
+        "plugins/ndf/skills/worktree/SKILL.md",
+        "plugins/ndf/contracts/worker/document-rebuild.md",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/src/ndf/checks/README.md",
+        "scripts/ndf-next-parity/README.md",
+        "issues/README.md",
+        "docs/glossary/glossary.json"
+      ],
+      "lines": 650,
+      "criteria": [
+        "5300:14"
+      ],
+      "after": [
+        "T4",
+        "T10",
+        "T11"
+      ]
+    },
+    {
+      "id": "T13",
+      "title": "このリポジトリの文書を移し、溜まった文書を片付ける",
+      "files": [
+        ".ndf/glossary.json",
+        "docs/glossary/glossary.json"
+      ],
+      "lines": 60,
+      "criteria": [
+        "5300:1",
+        "5300:6",
+        "5300:7",
+        "5300:8",
+        "5300:9"
+      ],
+      "after": [
+        "T12"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "パスの形を issue_docs へ寄せる",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "新しい形のパスの定義",
+      "tasks": [
+        "T2"
+      ],
+      "after": [
+        {
+          "unit": "パスの形を issue_docs へ寄せる",
+          "reason": "どちらも issue_docs.py を触り、新しい関数は準備で寄せた定数の隣に足す"
+        }
+      ]
+    },
+    {
+      "name": "履歴を新旧の形で読む",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "新しい形のパスの定義",
+          "reason": "旧い形と新しい形の対応付け（legacy_parts・migrated_path・chosen_path）を使う"
+        }
+      ]
+    },
+    {
+      "name": "新しい形への切り替え",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "履歴を新旧の形で読む",
+          "reason": "切り替えで新しい形の文書を持つコミットが生まれる前に、履歴を読む側が新しい形を読めなければならない"
+        }
+      ]
+    },
+    {
+      "name": "閉じた Issue の検査",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "新しい形のパスの定義",
+          "reason": "Issue のディレクトリの番号を読む関数（issue_dir_numbers・dir_numbers・legacy_parts）を使う"
+        }
+      ]
+    },
+    {
+      "name": "追跡しているファイルの移行",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "閉じた Issue の検査",
+          "reason": "同じ issues_decide.py・issues_cmd.py に足し、検査が決めた走査（scan）と結果の形を使う"
+        }
+      ]
+    },
+    {
+      "name": "人の回答の記録",
+      "tasks": [
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "追跡しているファイルの移行",
+          "reason": "同じ issues_decide.py・issues_cmd.py に足し、拒否の退避に rename_noreplace を使う"
+        }
+      ]
+    },
+    {
+      "name": "追跡していないファイルの片付け",
+      "tasks": [
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "人の回答の記録",
+          "reason": "同じ issues_decide.py・issues_cmd.py に足し、退避の承認を answer の記録から読む"
+        }
+      ]
+    },
+    {
+      "name": "参照と追跡していないファイルの移行",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "追跡していないファイルの片付け",
+          "reason": "同じ issues_decide.py・issues_cmd.py に足し、追跡していないファイルの移行の承認を answer の記録から読み、上書きしない移動を共有する"
+        }
+      ]
+    },
+    {
+      "name": "再開の入口の移行",
+      "tasks": [
+        "T10"
+      ],
+      "after": [
+        {
+          "unit": "参照と追跡していないファイルの移行",
+          "reason": "移行の計画（承認待ち・移せないものの分類を含む）がそろってから再開の入口に入れる"
+        },
+        {
+          "unit": "新しい形への切り替え",
+          "reason": "test_run.py の旧い形のパスを切り替えで直した後に足す"
+        }
+      ]
+    },
+    {
+      "name": "確定仕様化の空のディレクトリ",
+      "tasks": [
+        "T11"
+      ],
+      "after": [
+        {
+          "unit": "新しい形のパスの定義",
+          "reason": "空になったディレクトリが Issue のディレクトリかを dir_numbers で決める"
+        }
+      ]
+    },
+    {
+      "name": "手順書と README",
+      "tasks": [
+        "T12"
+      ],
+      "after": [
+        {
+          "unit": "新しい形への切り替え",
+          "reason": "手順書のパスの例を切り替えた後の issue_docs の形に合わせる"
+        },
+        {
+          "unit": "再開の入口の移行",
+          "reason": "手順書が migrate・answer・check を再開の入口とともに説明する"
+        },
+        {
+          "unit": "確定仕様化の空のディレクトリ",
+          "reason": "確定仕様化の手順に空のディレクトリの扱いを書く"
+        }
+      ]
+    },
+    {
+      "name": "このリポジトリの文書の移行と片付け",
+      "tasks": [
+        "T13"
+      ],
+      "after": [
+        {
+          "unit": "手順書と README",
+          "reason": "docs/glossary/glossary.json を同じく触り、移行と片付けは手順書に書いたとおりに打つ"
+        }
+      ]
+    }
+  ]
+}

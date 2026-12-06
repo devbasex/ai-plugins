@@ -1,0 +1,204 @@
+# issues/: Issue ごとのディレクトリにまとめ、閉じた Issue の文書が残ったら見つけるの実装計画（#5300）
+
+受け入れ条件のハッシュ値: #5300=15b748abe566
+
+## 関連リンク
+
+- 要求仕様: [issue-5300-requirements.md](./issue-5300-requirements.md)
+- 設計書: [issue-5300-design.md](./issue-5300-design.md)、詳細設計書: [issue-5300-design-detail.md](./issue-5300-design-detail.md)
+- モード: `standard`（公開インタフェースが変わり、触るファイルが 128 あるため。要求仕様書の「影響」の表）
+
+## 修正対象
+
+触るファイルは、詳細設計書の[モジュールマップ](./issue-5300-design-detail.md#モジュールマップ)と、設計書の[設計の結果](./issue-5300-design.md#設計の結果)の表から引き写した。関数ごとの仕様は詳細設計書の各セクションにある。
+
+| ファイル | 変える中身 |
+| --- | --- |
+| `plugins/ndf/src/ndf/core/issue_docs.py` | パスの形の唯一の定義にする。新しい形の関数を足し、既存の関数と定数を新しい形にする |
+| `plugins/ndf/src/ndf/domains/records/issues_decide.py`（新設） | 閉じた Issue の文書・移行の計画・再開の段階を決める純粋な判定 |
+| `plugins/ndf/src/ndf/domains/records/issues_cmd.py`（新設） | `ndf records issues check`・`migrate`・`cleanup`・`answer` |
+| `plugins/ndf/src/ndf/domains/records/cli.py` | `issues` の 4 つのコマンドを登録する |
+| `plugins/ndf/src/ndf/domains/records/spec.py` | 確定仕様化の後に空になった Issue のディレクトリを消す |
+| `plugins/ndf/src/ndf/core/requirements_docs.py`・`requirements_decide.py`・`requirements_history.py`・`design_results.py`・`progress/requirements_stage.py` | 過去のコミットと工程の記録を、新旧の両方の形で読む（決定 3 の「履歴を読む経路」） |
+| `plugins/ndf/src/ndf/core/plan/units_files.py`・`core/plan/cli.py`・`progress/units_sync.py`・`progress/units_read.py`・`progress/units_invoke.py`・`progress/plan/idle.py`・`domains/docrebuild/gate.py`・`domains/docrebuild/drive.py`・`domains/loop/design_tests.py`・`domains/materials/collect.py`・`domains/records/requirements_cmd.py` | 自前の正規表現と定数をやめて `issue_docs` を呼び、Issue のディレクトリを 1 階層下りて読む |
+| `plugins/ndf/src/ndf/progress/run.py` | 次の工程を始める前に、作業場所の移行の計画を見る |
+| `plugins/ndf/src/ndf/progress/model.py`・`plugins/ndf/contracts/workflow/progress.json` | 事象 `issues_answered`・`issues_refused` と階層 `repo` |
+| `plugins/ndf/contracts/schemas/io/records.args.schema.json`・`records.result.schema.json` | 4 つのコマンドの引数と、結果の `items` の欄 |
+| `.github/workflows/issues-stale.yml`（新設） | 週 1 回と手動で `check` を打つ |
+| 手順書 28 本・`issues/README.md`・ほかの契約とスクリプトの文 | パスの例を新しい形にし、`check`・`migrate`・`cleanup`・`answer` の使い方を足す |
+| `.ndf/glossary.json`・`docs/glossary/glossary.json` | 用語集の検査の対象パスと保存元を新しい形にする（`migrate --with-settings` が書き換える） |
+| `issues/` の下の文書 | このリポジトリの文書を新しい形へ移し、閉じた Issue の文書を片付ける（決定 7） |
+
+`docs/glossary/glossary.json` は、設計書の用語の表にある 2 つの語（Issue のディレクトリ・閉じた Issue の文書）を足すために Task 12 でも触る。
+
+## タスク分解
+
+分け方と順番の理由: 1 回で全部の読み手を切り替えると、コードの直しとテストのパスの直しが合わせて 1,000 行を超える。そこで、パスの形を変える作業を次の 4 段に分ける。どの段の後もテストが通り、NDF が動く。
+
+1. 振る舞いを変えずに、自前でパスの形を持つ読み手を `issue_docs` の呼び出しへ寄せる（Task 1）
+2. `issue_docs` に新しい形の関数を足す（Task 2）
+3. 過去のコミットと工程の記録を読む側を、新旧の両方の形で読めるようにする（Task 3）
+4. 書く側と作業場所を読む側を、新しい形へ切り替える（Task 4）
+
+3 を 4 より先に置くのは、4 で新しい形の文書を持つコミットが生まれた時点で、履歴を読む側が新しい形を読めなければならないためである。順を逆にすると、4 の中で履歴を読むテストが落ちる。
+
+新しいコマンドは、依存の向き（詳細設計書の「`issues_cmd` → `issues_decide` → `issue_docs`」）に沿って、検査（Task 5）→ 追跡しているファイルの移行（Task 6）→ 人の回答の記録（Task 7）→ 追跡していないファイルの片付け（Task 8）→ 参照と追跡していないファイルの移行（Task 9）→ 再開の入口（Task 10）の順に作る。検査を最初にするのは、残りのコマンドが使う走査（`scan`）と結果の形を検査が先に決めるためである。追跡していないファイルの移行（Task 9）は、移す前に人の承認が要るので、承認の記録（Task 7）の後に置く。
+
+確定仕様化（Task 11）は `issue_docs` の新しい関数だけを使うので、新しいコマンドと並列に進められる。手順書（Task 12）はすべてのコマンドの形が決まってから書く。このリポジトリの文書の移行と片付け（Task 13）は、`migrate`・`check`・`cleanup`・`finalize` がそろわないと打てないので最後に置く。決定 7 は「実装の最初のユニットで片付ける」と書いているが、片付けに使うコマンドはこの変更で作るため、コマンドがそろう最後の単位で行う。片付けを配置の変更と同じスプリントの Pull Request に載せるという決定 7 の選択は変わらない。
+
+### Task 1: パスの形を持つ読み手を `issue_docs` の呼び出しへ寄せる
+
+- **対象ファイル:** `plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/core/plan/units_files.py`、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/progress/units_sync.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/drive.py`、`plugins/ndf/src/ndf/domains/loop/design_tests.py`、`plugins/ndf/src/ndf/domains/materials/collect.py`、`plugins/ndf/src/ndf/domains/records/requirements_cmd.py`
+- **変更内容:** 準備のリファクタリング（下の「リファクタリングの時機」）。`units_files` の `_UNITS_PATH`・`_DESIGN_PATH`・`UNITS_SUFFIX`・`PLAN_SUFFIX`、`units_sync._DOCUMENT`、`gate.GATE_DESIGNS`、`collect.design_files`・`design_tests._designs`・`requirements_cmd._FOLDER`・`idle._design_numbers` が自前で持つ旧い形のパスを、`issue_docs` の関数と定数を呼ぶ形にする。パスの形はまだ旧いままで、振る舞いは変えない
+- **満たす受け入れ条件:** 無し（Task 4 で切り替える箇所を `issue_docs` の 1 か所にするための準備）
+- **進め方:** 既存のテストを退行テストとして使い、テストの差分を 0 件に保ったまま置き換える。関数ごとに既存のテストが無い読み手には、置き換える前に今の振る舞いを縛るテストを足す
+
+### Task 2: `issue_docs` に新しい形のパスの関数を足す
+
+- **対象ファイル:** `plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/tests/core/test_issue_docs.py`
+- **変更内容:** `dir_name`・`doc_path`・`issue_dir_numbers`・`dir_numbers`・`legacy_parts`・`migrated_path`・`current_path`・`chosen_path` を新設する（詳細設計書の「issue_docs」）。既存の関数と定数はまだ変えない
+- **満たす受け入れ条件:** 無し（Task 3〜5 と Task 11 が使う部品）
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。`123` が `1234` に当たらないこと、名前に番号が 2 つ以上ある要求仕様書の行き先が無いことを境界値として先に縛る
+
+### Task 3: 過去のコミットと工程の記録を新旧の両方の形で読む
+
+- **対象ファイル:** `plugins/ndf/src/ndf/core/requirements_docs.py::tree_candidates`、`plugins/ndf/src/ndf/core/requirements_docs.py::lookup`、`plugins/ndf/src/ndf/core/requirements_decide.py`、`plugins/ndf/src/ndf/core/requirements_history.py`、`plugins/ndf/src/ndf/core/design_results.py`、`plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/tests/core/test_requirements_docs.py`、`plugins/ndf/tests/core/test_requirements_history.py`、`plugins/ndf/tests/core/test_design_results.py`、`plugins/ndf/tests/progress/test_requirements_stage.py`
+- **変更内容:** 決定 3 の「履歴を読む経路」。`--ref`・ブランチの起点・リリースの記録・設計の対象範囲の 4 つの読み方が、番号ごとに新旧の両方を候補にし、`chosen_path` で選ぶ。`requirements_history` は basename ではなく Issue の番号で候補をまとめ、配置の変更を削除に数えない。`requirements_stage` は記録のパスを新しい形へ対応付けて照らす
+- **満たす受け入れ条件:** 無し（要求仕様書の非機能の条件「移行性」を満たす。番号の付いた条件は持たない）
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テストは決定 3 の「履歴を読む経路」の 8 つのテストを先に書く。Git の子プロセスの起動の回数を数えるテストも含める
+
+### Task 4: 書く側と作業場所を読む側を新しい形へ切り替える
+
+- **対象ファイル:** `plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/core/requirements_docs.py::worktree_candidates`、`plugins/ndf/src/ndf/core/requirements_docs.py::_listed`、`plugins/ndf/src/ndf/core/plan/units_files.py`、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/progress/units_read.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/issue_values.py`、`plugins/ndf/src/ndf/core/run_trailer_decide.py`、`plugins/ndf/src/ndf/domains/records/requirements_cmd.py`、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/io/loop.args.schema.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/review-units.schema.json`、`scripts/check-plugin-refs.py`、`scripts/launch-document-rebuild.sh`、`scripts/legacy-branch-decl.json`、`scripts/measure/const-facts.py`、`scripts/ndf-next-parity/parity/features.json`、`scripts/tests/test_ci_heavy_skip.py`、設計の結果に載るテスト（下の「エンジニア向けの補足」）
+- **変更内容:** `issue_docs` の `design_issues`・`plan_issues`・`requirements_issue`・`requirements_path` と定数 `DESIGN_FILE`・`PLAN_FILE`・`PLAN_PATH`・`REQUIREMENTS_FILE`・`REQUIREMENTS_PATH` を新しい形にする。`Tree.listing` と要求仕様書の作業場所の読み方が、Issue のディレクトリを 1 階層下りる。契約とスクリプトの旧い形のパスを新しい形にする。テストの旧い形のパスを新しい形に直す
+- **満たす受け入れ条件:** 2・3・15
+- **進め方:** 要求仕様書・設計書・実装計画・単位のファイルが新しい形のパスに置かれる失敗するテストを先に書き、切り替える。切り替えた後、旧い形のパスを持つ既存のテストを直して全部を通す
+
+エンジニア向けの補足: 直すテストは、設計書の「設計の結果」に載るテストのうち、Task 3・5〜11 に載せたもの（`test_requirements_history.py`・`test_design_results.py`・`test_requirements_stage.py`・`test_issues_cmd.py`・`test_issues_decide.py`）を除いた 44 本である（`test_issue_docs.py`・`test_requirements_docs.py`・`test_run.py` は、Task 2・Task 3・Task 10 とも重なる）。単位のファイルの `files` に 1 本ずつ載せた。
+
+### Task 5: 閉じた Issue の文書を見つける検査
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/contracts/schemas/io/records.result.schema.json`、`.github/workflows/issues-stale.yml`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`
+- **変更内容:** `issues_decide` の `issue_dirs`・`stale_items`・`legacy_items`・`verdict`、`issues_cmd` の `scan`・`issue_states`・`check`・`add_parsers`（`check` だけ）を作り、`ndf records issues check` を登録する。週 1 回のワークフローを置く。必須のチェックの照合（`required-checks-check`）に当たるかを打って確かめ、当たれば除外へ書く（設計書の「未確認のまま残ること」）
+- **満たす受け入れ条件:** 10・11・12・13
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。設計書のテスト設計の「10・11」「12」「13」「`check` の結果の形」「`check` の照会の回数」の行を先にテストにする
+
+### Task 6: 追跡しているファイルを新しい形へ移す `migrate`
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`
+- **変更内容:** `migration_plan`（追跡しているファイルの分類）・`migrate_resume`・`migrate`・`commit_moves`・`apply_moves`・`rename_noreplace` を作る。移行は 2 つのコミットに分け、1 つ目は名前の変更だけにする（決定 3 の「移行のコミットの作り方」）
+- **満たす受け入れ条件:** 1
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「`migrate` の冪等」「`migrate` の衝突」「`migrate` が動かす範囲」「`migrate` の残すファイル」「移行のコミット」「リンクの境界」の行を先にテストにする
+
+### Task 7: 移行と片付けへの人の回答を記録する `answer`
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`、`plugins/ndf/tests/progress/test_model.py`
+- **変更内容:** `answer` と `refused` を作る。事象 `issues_answered` をスプリントへ、拒否の行ごとの `issues_refused` をリポジトリ単位（階層 `repo`）へ追記する（決定 5）。`model.py` の変え方は詳細設計書のとおりテストで決める
+- **満たす受け入れ条件:** 無し（Task 8・9 が人の承認を読むための記録）
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。拒否が次のスプリントでも読め、別の作業場所の同じファイルに当たらないことを先に縛る
+
+### Task 8: 追跡していないファイルを退避して片付ける `cleanup`
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`
+- **変更内容:** `cleanup`・`cleanup_resume`・`purge_rows` を作る。人の承認があるファイルだけを退避先へ移して照合し、`--purge` で照合済みの行だけを消す（決定 5）
+- **満たす受け入れ条件:** 13
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「`cleanup` の実行の条件と状態」「片付けの承認と退避」「追跡しているファイルの片付け」の行を先にテストにする
+
+### Task 9: 用語集の参照と追跡していないファイルを移す
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`
+- **変更内容:** `ref_rewrites` を作り、`migration_plan` に承認待ちと移せないものの分類を足す。`migrate` が承認済みの一覧にある追跡していないファイルを移し、用語集の `pending_source` を書き換え、`--with-settings` で `.ndf/glossary.json` の対象パスを旧い形の glob と一致するときだけ新しい形にする
+- **満たす受け入れ条件:** 5
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「5（用語集の検査）」「`migrate` の用語集」の行を先にテストにする
+
+### Task 10: 再開の入口で移行の計画を見る
+
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/tests/progress/test_run.py`
+- **変更内容:** `_migration_move` を新設し、`_drive` の `_compared_move` の後、`play_move` の前で呼ぶ。すぐ移せるものがあれば `migrate` のコマンドを、承認待ちがあれば質問を返す（決定 3 の「だれが、いつ `migrate` を打つか」）
+- **満たす受け入れ条件:** 無し（非機能の条件「移行性」）
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「再開の入口」「記録した旧い形のパス」の行を先にテストにする
+
+### Task 11: 確定仕様化が空になった Issue のディレクトリを消す
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/spec.py`、`plugins/ndf/tests/domains/records/test_spec.py`
+- **変更内容:** `finalize` が消す前に境界を確かめ、消した後に `_remove_empty_dirs` で空の Issue のディレクトリを消す（決定 6）。新しい形のパスを `--remove` に渡したとき、用語集の語が確定仕様へ付け替わることも確かめる（設計書の「未確認のまま残ること」）。`test_spec.py` は設計の結果に無いが、詳細設計書がこのテストで確かめると定めているので足す
+- **満たす受け入れ条件:** 4
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理
+
+### Task 12: 手順書・README・用語集を新しい配置に合わせる
+
+- **対象ファイル:** 設計の結果に載る `plugins/ndf/skills/` の下の手順書 28 本、`plugins/ndf/contracts/worker/document-rebuild.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/src/ndf/checks/README.md`、`scripts/ndf-next-parity/README.md`、`issues/README.md`、`docs/glossary/glossary.json`
+- **変更内容:** パスの例を `issue_docs` が返す形にする。`worktree` に `check` と結果ごとの扱い・片付けの手順を、`restart` と `development-workflow` に `migrate` と `answer` を足す（詳細設計書の「手順書 28 本」）。`issues/README.md` に新しい配置・番号を持たない文書の置き場所・閉じた Issue の文書の扱いを書き、「1 つの issue につき 1 ファイル」の記述を消す。用語集に 2 つの語を足す
+- **満たす受け入れ条件:** 14
+- **進め方:** 文書なのでテスト駆動にしない（`.md` の文言を照らすテストは書かない）。書いた後に、手順書に書いたコマンドを打って結果を確かめる
+
+### Task 13: このリポジトリの文書を移し、溜まった文書を片付ける
+
+- **対象ファイル:** `.ndf/glossary.json`、`docs/glossary/glossary.json`、`issues/` の下の文書
+- **変更内容:** 決定 7 の手順 1〜7。スプリントの作業場所で `migrate --with-settings` を打って追跡している文書を移し、`check` で閉じた Issue の文書を見つけ、開いている Issue のうち確定仕様化だけが残ったものを 3 つの確かめで決めて、`finalize` か `git rm` で片付ける。片付けた文書の一覧を Pull Request の本文に載せる。メインディレクトリの追跡していない 5 つは、行き先を確かめた一覧を作って人の承認を求め、承認されたものだけを `cleanup` で片付ける
+- **満たす受け入れ条件:** 1・6・7・8・9
+- **進め方:** コマンドを打って確かめる作業で、テスト駆動にしない。マージの前に `git ls-tree --name-only` で、直下に `issue-` で始まるファイルと閉じた 11 件の文書が無いことを確かめる
+
+## レビューの単位
+
+分け方の理由: 1 つの課題を 1 単位にすると見込みが約 6,800 行になり上限の 1,000 行を超えるので、タスクの依存の向きで 13 単位に分けた。パスの形を変える作業は、振る舞いを変えない準備 → 新しい関数 → 履歴の読み方 → 切り替えの 4 単位にし、どの単位の後もテストが通るようにした。新しいコマンドは `issues_decide` と `issues_cmd` を共有するので、コマンドごとに単位を分けて直列にした。行数は追加と削除の和で、Task 13 で `migrate` が移すファイル（名前の変更だけで中身の差分は 0 行）と片付けで消す文書（`issues/` の下）と、`migrate` が書き換える `docs/glossary/glossary.json` の `pending_source` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues' ':(exclude)docs/glossary/glossary.json'`）。
+
+| 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| パスの形を issue_docs へ寄せる | Task 1 | 無し | 300 | 1 | 無し | 1 |  |
+| 新しい形のパスの定義 | Task 2 | 無し | 350 | 2 | パスの形を issue_docs へ寄せる（どちらも issue_docs.py を触り、新しい関数は準備で寄せた定数の隣に足す） | 2 |  |
+| 履歴を新旧の形で読む | Task 3 | 無し | 750 | 3 | 新しい形のパスの定義（旧い形と新しい形の対応付け（legacy_parts・migrated_path・chosen_path）を使う） | 3 |  |
+| 新しい形への切り替え | Task 4 | 5300:2・5300:3・5300:15 | 900 | 4 | 履歴を新旧の形で読む（切り替えで新しい形の文書を持つコミットが生まれる前に、履歴を読む側が新しい形を読めなければならない） | 6 |  |
+| 閉じた Issue の検査 | Task 5 | 5300:10・5300:11・5300:12・5300:13 | 800 | 3 | 新しい形のパスの定義（Issue のディレクトリの番号を読む関数（issue_dir_numbers・dir_numbers・legacy_parts）を使う） | 4 |  |
+| 追跡しているファイルの移行 | Task 6 | 5300:1 | 850 | 4 | 閉じた Issue の検査（同じ issues_decide.py・issues_cmd.py に足し、検査が決めた走査（scan）と結果の形を使う） | 7 |  |
+| 人の回答の記録 | Task 7 | 無し | 450 | 5 | 追跡しているファイルの移行（同じ issues_decide.py・issues_cmd.py に足し、拒否の退避に rename_noreplace を使う） | 8 |  |
+| 追跡していないファイルの片付け | Task 8 | 5300:13 | 650 | 6 | 人の回答の記録（同じ issues_decide.py・issues_cmd.py に足し、退避の承認を answer の記録から読む） | 9 |  |
+| 参照と追跡していないファイルの移行 | Task 9 | 5300:5 | 500 | 7 | 追跡していないファイルの片付け（同じ issues_decide.py・issues_cmd.py に足し、追跡していないファイルの移行の承認を answer の記録から読み、上書きしない移動を共有する） | 10 |  |
+| 再開の入口の移行 | Task 10 | 無し | 350 | 8 | 参照と追跡していないファイルの移行（移行の計画（承認待ち・移せないものの分類を含む）がそろってから再開の入口に入れる）、新しい形への切り替え（test_run.py の旧い形のパスを切り替えで直した後に足す） | 11 |  |
+| 確定仕様化の空のディレクトリ | Task 11 | 5300:4 | 200 | 3 | 新しい形のパスの定義（空になったディレクトリが Issue のディレクトリかを dir_numbers で決める） | 5 |  |
+| 手順書と README | Task 12 | 5300:14 | 650 | 9 | 新しい形への切り替え（手順書のパスの例を切り替えた後の issue_docs の形に合わせる）、再開の入口の移行（手順書が migrate・answer・check を再開の入口とともに説明する）、確定仕様化の空のディレクトリ（確定仕様化の手順に空のディレクトリの扱いを書く） | 12 |  |
+| このリポジトリの文書の移行と片付け | Task 13 | 5300:1・5300:6・5300:7・5300:8・5300:9 | 60 | 10 | 手順書と README（docs/glossary/glossary.json を同じく触り、移行と片付けは手順書に書いたとおりに打つ） | 13 |  |
+
+## 並列と直列
+
+| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
+| --- | --- | --- | --- |
+| 1 | パスの形を issue_docs へ寄せる | パスの形を issue_docs へ寄せる: 無し | 無し |
+| 2 | 新しい形のパスの定義 | 新しい形のパスの定義: 無し | パスの形を issue_docs へ寄せる → 新しい形のパスの定義: どちらも issue_docs.py を触り、新しい関数は準備で寄せた定数の隣に足す |
+| 3 | 履歴を新旧の形で読む、閉じた Issue の検査、確定仕様化の空のディレクトリ | 履歴を新旧の形で読む: 閉じた Issue の検査、追跡しているファイルの移行、人の回答の記録、追跡していないファイルの片付け、参照と追跡していないファイルの移行、確定仕様化の空のディレクトリ<br>閉じた Issue の検査: 履歴を新旧の形で読む、新しい形への切り替え、確定仕様化の空のディレクトリ<br>確定仕様化の空のディレクトリ: 履歴を新旧の形で読む、新しい形への切り替え、閉じた Issue の検査、追跡しているファイルの移行、人の回答の記録、追跡していないファイルの片付け、参照と追跡していないファイルの移行、再開の入口の移行 | 新しい形のパスの定義 → 履歴を新旧の形で読む: 旧い形と新しい形の対応付け（legacy_parts・migrated_path・chosen_path）を使う<br>新しい形のパスの定義 → 閉じた Issue の検査: Issue のディレクトリの番号を読む関数（issue_dir_numbers・dir_numbers・legacy_parts）を使う<br>新しい形のパスの定義 → 確定仕様化の空のディレクトリ: 空になったディレクトリが Issue のディレクトリかを dir_numbers で決める |
+| 4 | 新しい形への切り替え、追跡しているファイルの移行 | 新しい形への切り替え: 閉じた Issue の検査、追跡しているファイルの移行、人の回答の記録、追跡していないファイルの片付け、参照と追跡していないファイルの移行、確定仕様化の空のディレクトリ<br>追跡しているファイルの移行: 履歴を新旧の形で読む、新しい形への切り替え、確定仕様化の空のディレクトリ | 履歴を新旧の形で読む → 新しい形への切り替え: 切り替えで新しい形の文書を持つコミットが生まれる前に、履歴を読む側が新しい形を読めなければならない<br>閉じた Issue の検査 → 追跡しているファイルの移行: 同じ issues_decide.py・issues_cmd.py に足し、検査が決めた走査（scan）と結果の形を使う |
+| 5 | 人の回答の記録 | 人の回答の記録: 履歴を新旧の形で読む、新しい形への切り替え、確定仕様化の空のディレクトリ | 追跡しているファイルの移行 → 人の回答の記録: 同じ issues_decide.py・issues_cmd.py に足し、拒否の退避に rename_noreplace を使う |
+| 6 | 追跡していないファイルの片付け | 追跡していないファイルの片付け: 履歴を新旧の形で読む、新しい形への切り替え、確定仕様化の空のディレクトリ | 人の回答の記録 → 追跡していないファイルの片付け: 同じ issues_decide.py・issues_cmd.py に足し、退避の承認を answer の記録から読む |
+| 7 | 参照と追跡していないファイルの移行 | 参照と追跡していないファイルの移行: 履歴を新旧の形で読む、新しい形への切り替え、確定仕様化の空のディレクトリ | 追跡していないファイルの片付け → 参照と追跡していないファイルの移行: 同じ issues_decide.py・issues_cmd.py に足し、追跡していないファイルの移行の承認を answer の記録から読み、上書きしない移動を共有する |
+| 8 | 再開の入口の移行 | 再開の入口の移行: 確定仕様化の空のディレクトリ | 参照と追跡していないファイルの移行 → 再開の入口の移行: 移行の計画（承認待ち・移せないものの分類を含む）がそろってから再開の入口に入れる<br>新しい形への切り替え → 再開の入口の移行: test_run.py の旧い形のパスを切り替えで直した後に足す |
+| 9 | 手順書と README | 手順書と README: 無し | 新しい形への切り替え → 手順書と README: 手順書のパスの例を切り替えた後の issue_docs の形に合わせる<br>再開の入口の移行 → 手順書と README: 手順書が migrate・answer・check を再開の入口とともに説明する<br>確定仕様化の空のディレクトリ → 手順書と README: 確定仕様化の手順に空のディレクトリの扱いを書く |
+| 10 | このリポジトリの文書の移行と片付け | このリポジトリの文書の移行と片付け: 無し | 手順書と README → このリポジトリの文書の移行と片付け: docs/glossary/glossary.json を同じく触り、移行と片付けは手順書に書いたとおりに打つ |
+
+## リファクタリングの時機
+
+| 時機 | 対象 | 理由 |
+| --- | --- | --- |
+| 実装の前（準備のリファクタリング） | 旧い形のパスを自前の正規表現と定数で持つ 10 ファイルを、`issue_docs` の呼び出しへ寄せる（Task 1） | 同じ形を 1 つのモジュールに集める（決定 3）前に寄せておくと、切り替え（Task 4）が `issue_docs` の 1 か所の変更とテストの直しだけになり、1 単位の上限に収まる。寄せる作業は振る舞いを変えないので、テストの差分 0 件で確かめられる。測った値: `issue_docs.py` は 68 行、13 タスクのうち 4 つ（Task 1〜4）が `issue_docs.py` を触る、`test_issue_docs.py` で旧い形のパスを含む行は 24 |
+| 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
+| スプリントの終わり（cross-refactoring） | `issues_decide.py`・`issues_cmd.py`（Task 5〜9 の 5 単位が触る）と、`rename_noreplace` と `requirements_stage._move_from` の退避の扱い（同じ形の処理） | 5 単位が同じ 2 ファイルに足していくので、単位をまたいだ重複が出やすい。上書きしない移動と空の退避先の片付けは、`migrate`・`cleanup`・移送で似た形になる |
+
+## リスクと対処
+
+| リスク | 対処 |
+| --- | --- |
+| Task 13 で #5300 自身の文書も `issues/5300/` へ移る。スプリントの後の工程（完了判定・確定仕様化）を動かす NDF は配布済みの版で、旧い形のパス（`issues/issue-5300-*.md`）しか読まない | Task 13 を最後の単位にして、実装の単位を流す間は旧い形のまま読めるようにする。Task 13 の後の工程を配布済みの版で動かすか、作業場所の版で動かすかは、設計承認の時点で決める（下の「エンジニア向けの補足」） |
+| 切り替え（Task 4）の後、同じ時期に別の Pull Request が `issues/issue-*` を足すと、旧い形のファイルが戻る | `check` が `legacy_layout` として知らせる（設計書の「影響と危険」）。Task 13 の直前に `main` を取り込み、`migrate` を打ち直す |
+| Task 4 の見込みが上限に近い（約 900 行） | テストのパスの直しが大半なので、超えそうなら契約とスクリプトの直しを Task 12 へ移す。分け直すときは承認を取り直す |
+
+エンジニア向けの補足: 配布済みの NDF（11.3.1）の `issue_docs.PLAN_PATH`・`REQUIREMENTS_PATH` は、旧い形（`issues/issue-<番号>-plan.md`・`issues/issue-<番号>-requirements.md`）だけに当たる正規表現である（`plugins/ndf/src/ndf/core/issue_docs.py` の 19・23 行目）。Task 13 より前の単位では、スプリントブランチの #5300 の文書は旧い形のまま残る。
+
+## 切り戻し手順
+
+- Task 1〜12 は、それぞれの単位の Pull Request を revert すれば戻る。工程の記録は旧い形のパスのまま書き換えないので、戻した後も読める
+- Task 13 の移行と片付けは、追跡しているファイルの変更なので revert で戻る。メインディレクトリの追跡していないファイルは、`cleanup` が `--purge` を打つまで退避先（`.ndf/var/issues-cleanup/<一覧の識別子>/`）に残るので、そこから戻せる
+
+## 完了の定義
+
+- [ ] 受け入れ条件（1〜15）をすべて満たし、条件ごとに確かめ方と結果が対応している
+- [ ] 6〜9 と 14 は、コマンドを打った結果（`git ls-tree --name-only` の出力、片付けの一覧、人の承認）が Pull Request の本文か作業の報告にある
+- [ ] `standard` の確かめの段階（範囲テスト・全体テスト・`bash scripts/check-lint.sh`・`claude plugin validate .`）を通す。詳しくは `quality-gates`
