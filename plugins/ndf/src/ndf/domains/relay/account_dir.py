@@ -8,8 +8,8 @@
 - 用意（`prepare`）は排他の中で保留の更新の当て直し → 確かめ → symlink → `.claude.json` の同期 → 使用の届けの順に行い、
   書き戻し（`settle`）は排他の中で確かめ直してから同期し、使用の届けを消す。届けのある間、登録・削除は止まる（I10）
 
-同期の本体は `account_sync`、認証ファイルと保留の更新の読み書きは `account_files`、使用の届けは `account_lease`、
-実効値の解決と認証の上書きの判定は `account_effective` にある（行数の上限のため分けた）。
+同期の本体は `account_sync`、資格情報（Linux は認証ファイル、macOS は Keychain の項目）と保留の更新の読み書きは `account_files`、
+使用の届けは `account_lease`、実効値の解決と認証の上書きの判定は `account_effective` にある（行数の上限のため分けた）。
 ここから同じ名前で引ける。
 
 10 系の `scripts/lib/claude_account_dir.py` の symlink の作りを移し、確かめと認証の上書きを足した。
@@ -30,6 +30,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple, Optional, Protocol, Sequence, Union
 
+from ndf.adapters import keychain
+from ndf.contracts import limits
 from ndf.domains.relay import account_files
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_effective import REMOTE_SETTINGS, Resolved, _judge, _of, effective_env, stat_stamp
@@ -37,15 +39,15 @@ from ndf.domains.relay.account_effective import REMOTE_SETTINGS, Resolved, _judg
 # 同期・認証ファイル・使用の届けの部品を同じ名前で引けるようにする（詳細設計の関数の表は account_dir に置く）
 from ndf.domains.relay.account_files import REFRESH_LOCK as REFRESH_LOCK
 from ndf.domains.relay.account_files import apply_pending as apply_pending
+from ndf.domains.relay.account_files import apply_pending_read as apply_pending_read
 from ndf.domains.relay.account_files import pin_dir as pin_dir
 from ndf.domains.relay.account_files import read_auth as read_auth
 from ndf.domains.relay.account_files import refresh_lock as refresh_lock
 from ndf.domains.relay.account_files import replace_auth as replace_auth
 from ndf.domains.relay.account_files import write_pending as write_pending
-from ndf.domains.relay.account_lease import _drop_lease as _drop_lease
-from ndf.domains.relay.account_lease import _new_lease as _new_lease
 from ndf.domains.relay.account_lease import acquire as acquire
 from ndf.domains.relay.account_lease import attach as attach
+from ndf.domains.relay.account_lease import drop_lease, new_lease
 from ndf.domains.relay.account_lease import in_use as in_use
 from ndf.domains.relay.account_lease import release as release
 from ndf.domains.relay.account_sync import LOCK_STALE as LOCK_STALE
@@ -53,6 +55,7 @@ from ndf.domains.relay.account_sync import ONBOARDING_KEYS as ONBOARDING_KEYS
 from ndf.domains.relay.account_sync import SHARED_KEYS as SHARED_KEYS
 from ndf.domains.relay.account_sync import sync_config as sync_config
 
+RECHECK_LIMIT = "relay.keychain-recheck"  # macOS の判定を使い回す上限と、既定の Keychain のパスを引き直す間隔（秒）
 LEGACY_CONFIG_FILE = reg.LEGACY_CONFIG_FILE
 # アカウント固有の項目（symlink にしない）。前方一致は書き込みの一時ファイルと排他を含む
 LOCAL_PREFIXES = (reg.CRED_FILE, reg.CONFIG_FILE, ".oauth_refresh.lock")
@@ -77,6 +80,7 @@ RELOGIN_REASONS = ("no_refresh", "identity_mismatch", "legacy_config")
 REASONS = {
     "no_credentials": "認証ファイルが無いか読めない。ndf relay account add {name} で登録し直す",
     "no_refresh": "リフレッシュトークンが空。ndf relay account add {name} で登録し直す",
+    account_files.KEYCHAIN_UNAVAILABLE: "Keychain を読めない（ロック・拒否・応答なし）。Keychain のロックを解除し、アクセスを許可すると次の起動で使う",
     "account_unreadable": "アカウントの .claude.json が無いか壊れている。ndf relay account add {name} で登録し直す",
     "identity_mismatch": "アカウントの .claude.json の本人が登録と違う。ndf relay account add {name} で登録し直す",
     "legacy_config": "旧形式の .config.json が残っている。ndf relay account add {name} で登録し直す",
@@ -147,8 +151,9 @@ class Refused(str):
     """`check_account` の失敗の返り。値は理由の符号（`str` として比べられる）。
 
     `items` は判定に当たった項目名（値を含まない）、`stamps` はその判定に使った源の `stat_stamp`
-    （アカウント側の認証ファイルと設定ファイル。`effective_env` まで進んだときはその `Resolved.stamps` も）。
-    `ready` の `Probe.stamps` が失敗でも判定に使った `stamps` を持てるように、設定を読み直さずに渡す。"""
+    （アカウント側の設定ファイル。`effective_env` まで進んだときはその `Resolved.stamps` も）。資格情報の源のスタンプは
+    `ready` が `credential_stamps` で取って足す。`ready` の `Probe.stamps` が失敗でも判定に使った `stamps` を持てるように、
+    設定を読み直さずに渡す。"""
 
     items: list[str]
     stamps: dict[str, Optional[tuple]]
@@ -371,12 +376,19 @@ def check_config(local: Local, registered: reg.Account) -> Optional[str]:
     return None
 
 
-def _check_credentials(local: Local) -> Optional[str]:
-    try:
-        cred = _read_fixed(local, reg.CRED_FILE, local.account / reg.CRED_FILE)
-    except _Outside:
-        return NOT_LOCAL
-    oauth = cred.get("claudeAiOauth") if isinstance(cred, dict) else None
+def _check_credentials(local: Local, target: account_files.Target, ends: Optional[list[float]] = None) -> Optional[str]:
+    """資格情報で起動できるかの理由の符号（起動できれば None）。`ends` を渡すと、読めた資格情報のリフレッシュトークンで
+    更新できる最後の時刻（`refresh_end`）を足す。保留のファイルがあれば足さない（`refresh_until` と同じく、書き戻せば使える
+    登録を古い期限で外さない）。macOS のラッパーは、この値で再登録の判定を行い、期限のためだけに項目を読み直さない。"""
+    got = account_files.read_auth(local, target)  # 保存先（Linux は認証ファイル、macOS は Keychain の項目）の関数で読む
+    seen = got[0].get("claudeAiOauth") if isinstance(got, tuple) else None
+    if ends is not None and isinstance(seen, dict) and local.ids.get(reg.PENDING_FILE) is None:
+        ends.append(refresh_end(seen))
+    if got == NOT_LOCAL and not account_files.keeps_in_keychain() and local.ids.get(reg.CRED_FILE) is None:
+        return "no_credentials"  # 確かめの時点で認証ファイルが無かった（置き換えられたのではない）
+    if isinstance(got, str):
+        return got
+    oauth = got[0].get("claudeAiOauth")
     if not isinstance(oauth, dict):
         return "no_credentials"
     if no_refresh(oauth):  # ログインが期限で終わった形（トークンがどちらも空）も、登録し直すほかない（#5215）
@@ -405,17 +417,17 @@ def refresh_dead(oauth: Mapping[str, Any], at: float) -> bool:
 
 
 def refresh_until(store: Path, name: str, environ: Mapping[str, str]) -> Optional[float]:
-    """登録 `name` の認証ファイルの `refresh_end`。判定できなければ None（再登録が要るとしない）。
+    """登録 `name` の資格情報の `refresh_end`。判定できなければ None（再登録が要るとしない）。
 
-    認証ファイルは、起動の前の確かめと取得と同じく、実体を確かめて固定した記述子から読む（`check_local`・`read_auth`。
-    symlink・ハードリンクの先は読まない）。保留のファイルがあれば読まずに None を返す。取得と起動の前の確かめは、保留を
+    資格情報は、起動の前の確かめと取得と同じく `read_auth` で読む（Linux は実体を確かめて固定した記述子から読み、symlink・
+    ハードリンクの先は読まない。macOS は Keychain の項目を読む）。保留のファイルがあれば読まずに None を返す。取得と起動の前の確かめは、保留を
     書き戻してから判定するので、古い認証ファイルの期限切れを理由に、書き戻せば使える登録を外さない（#5215）。
     """
-    account = Path(os.path.abspath(reg.account_dir(store, name)))
-    local = check_local(store, account, shared_config_file(environ))
+    target = account_files.Target(store, name, environ)
+    local = check_local(store, Path(target.config_dir), shared_config_file(environ))
     if isinstance(local, str) or local.ids.get(reg.PENDING_FILE) is not None:
         return None
-    auth = read_auth(local)
+    auth = read_auth(local, target)
     oauth = auth[0].get("claudeAiOauth") if isinstance(auth, tuple) else None
     return refresh_end(oauth) if isinstance(oauth, dict) else None
 
@@ -444,12 +456,22 @@ class WriteGate(Protocol):
     def end_write(self) -> None: ...
 
 
-def settled_local(store: Path, account: Path, generation: str, shared_file: Path, gate: Optional[WriteGate] = None) -> Union[Local, str]:
-    """実体を確かめ（`check_local`）、同じ世代の保留の更新を当て（`apply_pending`）、書き戻したら実体を取り直す。登録の排他の中で呼ぶ。
+class Settled(NamedTuple):
+    """`settle_pending` の結果。`local` は保留を当てた後の実体、`applied` は `account_files.apply_pending_read` の結果。"""
 
-    一覧の取得（`accounts._ready`）と `account add` の登録し直しの判定（`account_relogin`）が共有する手順。`gate` を渡すと、保留が
-    あるときは書き戻しの前に `begin_write` を通し、通らなければ書き戻さずに `PENDING_HELD`。返りは `Local` か理由の符号
-    （`not_account_local`・`kept`・`stuck`・`PENDING_HELD`）。"""
+    local: Local
+    applied: account_files.Applied
+
+
+def settle_pending(
+    store: Path, account: Path, generation: str, shared_file: Path, target: account_files.Target, gate: Optional[WriteGate] = None
+) -> Union[Settled, str]:
+    """実体を確かめ（`check_local`）、同じ世代の保留の更新を当て（`apply_pending_read`）、書き戻したら実体を取り直す。登録の排他の中で呼ぶ。
+
+    一覧の取得（`accounts._ready`）と `account add` の登録し直しの判定（`account_relogin`）が共有する手順。`target` は資格情報の
+    保存先の対象。`gate` を渡すと、保留があるときは書き戻しの前に `begin_write` を通し、通らなければ書き戻さずに `PENDING_HELD`。
+    返りは `Settled` か理由の符号（`not_account_local`・`kept`・`stuck`・`PENDING_HELD`）。当てずに残した保留（`unwritable`・
+    `untrusted`）は `Settled.applied` が持つ。"""
     local = check_local(store, account, shared_file)
     if isinstance(local, str):
         return local
@@ -458,32 +480,93 @@ def settled_local(store: Path, account: Path, generation: str, shared_file: Path
     if gate is not None and not gate.begin_write():
         return PENDING_HELD
     try:
-        applied = apply_pending(generation, local)
+        applied = apply_pending_read(generation, local, target)
     finally:
         if gate is not None:
             gate.end_write()
-    if applied in ("kept", "stuck"):
-        return applied
-    return check_local(store, account, shared_file) if applied == "written" else local
+    if applied.result in ("kept", "stuck"):
+        return applied.result
+    if applied.result != "written":
+        return Settled(local, applied)
+    again = check_local(store, account, shared_file)
+    return again if isinstance(again, str) else Settled(again, applied)
+
+
+def settled_local(
+    store: Path, account: Path, generation: str, shared_file: Path, target: account_files.Target, gate: Optional[WriteGate] = None
+) -> Union[Local, str]:
+    """`settle_pending` の実体だけを返す形（`Local` か理由の符号）。"""
+    got = settle_pending(store, account, generation, shared_file, target, gate)
+    return got if isinstance(got, str) else got.local
+
+
+class _NowKnown:
+    """`keychain_file` の既定の値。その時点で引けている既定の Keychain のパスを使う。"""
+
+
+NOW_KNOWN = _NowKnown()
+# 判定のスタンプに使う既定の Keychain のファイル。パス・引けていない（None）・その時点で引けている値（`NOW_KNOWN`）のどれか
+KeychainFile = Union[Path, None, _NowKnown]
+
+
+def known_keychain_file() -> Optional[Path]:
+    """macOS で、今引けている既定の Keychain のパス（`security` を打たない）。Linux と、まだ引けていなければ None。"""
+    return keychain.known_default_keychain_path() if account_files.keeps_in_keychain() else None
+
+
+def credential_stamps(account: Path, keychain_file: KeychainFile = NOW_KNOWN) -> dict[str, Optional[tuple]]:
+    """資格情報の源のスタンプ。Linux は認証ファイル、macOS は既定の Keychain のファイル（引けていなければ空で、読み直しは時刻だけで決まる）。
+
+    macOS のパスは引けている値だけを使い、ここでは `security` を打たない。引くのは `look_up_keychain_path` で、
+    `launch_inputs.Reader` が候補の判定と並べて打つ（判定の中で引くと、パスの待ちと項目の読み取りの待ちが重なる）。
+    `keychain_file` を渡せば、その値を使う。見回りは始めに 1 回だけ読んだ値を全候補へ渡し、途中で引けたパスは次の判定から使う。"""
+    if not account_files.keeps_in_keychain():
+        cred = account / reg.CRED_FILE
+        return {str(cred): stat_stamp(cred)}
+    path = keychain.known_default_keychain_path() if isinstance(keychain_file, _NowKnown) else keychain_file
+    return {} if path is None else {str(path): stat_stamp(path)}
+
+
+def claim_keychain_lookup() -> bool:
+    """macOS で既定の Keychain のパスを引く時期なら、引いている途中として記録して真を返す（真なら `look_up_keychain_path` を打つ）。
+
+    まだ引けておらず、前の失敗から `relay.keychain-recheck` を過ぎ、ほかに引いている途中でないときだけ真。"""
+    return account_files.keeps_in_keychain() and keychain.claim_default_lookup(limits.seconds(RECHECK_LIMIT))
+
+
+def look_up_keychain_path() -> None:
+    """既定の Keychain のパスを引いて持つ（引けた値はプロセスの間、失敗は `relay.keychain-recheck` の間使い回す）。"""
+    keychain.default_keychain_path(limits.seconds(account_files.QUIET_LIMIT), limits.seconds(RECHECK_LIMIT))
 
 
 def check_account(
     store: Path,
-    account: Path,
     registered: reg.Account,
     shared: Path,
     shared_file: Path,
     launch: Launch,
+    target: account_files.Target,
 ) -> Union[Checked, str]:
     """起動の前の確かめ（読むだけ）。実体 → 認証ファイル → 設定ファイルの形式と本人 → 認証の上書きの順に見る。
 
     `shared_file` は親の環境から解いた共有側の設定ファイル、`launch` は子が受け取る環境・作業ディレクトリ・起動引数。通れば `Checked`、
-    使えなければ最初に外れた理由の符号を `Refused`（`str`）で返す。`Refused` は判定に当たった項目名と使った源の `stamps` を持つ。"""
-    own = {str(p): stat_stamp(p) for p in (account / reg.CRED_FILE, config_file(account, True))}
+    使えなければ最初に外れた理由の符号を `Refused`（`str`）で返す。`Refused` は判定に当たった項目名と使った源の `stamps` を持つ。
+    アカウントの設定ディレクトリは `target`（保存先の対象）が指す。"""
+    where = _Where(store, target.name, Path(target.config_dir), shared, shared_file, target)
+    return _account_checked(where, registered, launch)
+
+
+def _account_checked(w: _Where, registered: reg.Account, launch: Launch, ends: Optional[list[float]] = None) -> Union[Checked, str]:
+    """`check_account` の本体。`ends` は `_check_credentials` へ渡す（`ready` が同じ読み取りから期限を得る）。"""
+    store, shared, shared_file, target = w.store, w.shared, w.shared_file, w.target
+    account = Path(target.config_dir)
+    # 資格情報の源のスタンプは `ready` の `_probe_stamps` が取る。起動の直前の `prepare` は判定を使い回さないので、
+    # ここで取ると macOS で既定の Keychain のパスを引く `security` を余分に起動するだけになる
+    own = {str(config_file(account, True)): stat_stamp(config_file(account, True))}
     local = check_local(store, account, shared_file)
     if isinstance(local, str):
         return Refused(local, stamps=own)
-    reason = _check_credentials(local) or check_config(local, registered)
+    reason = _check_credentials(local, target, ends) or check_config(local, registered)
     if reason:
         return Refused(reason, stamps=own)
     resolved = effective_env(launch.env, account, launch.cwd, launch.argv, planned_links(shared, account)["settings.json"])
@@ -510,11 +593,13 @@ class Prepared:
 
 @dataclass
 class Probe:
-    """`ready` の返り。`reason` は None（起動できる）か理由の符号。`stamps` はその判定に使った源の `stat`（成功でも失敗でも）。"""
+    """`ready` の返り。`reason` は None（起動できる）か理由の符号。`stamps` はその判定に使った源の `stat`（成功でも失敗でも）。
+    `end` は同じ読み取りで得たリフレッシュトークンで更新できる最後の時刻（`refresh_until` と同じ値。判定できなければ None）。"""
 
     name: str
     reason: Optional[str]
     stamps: dict[str, Optional[tuple]]
+    end: Optional[float] = None
 
 
 class _Where(NamedTuple):
@@ -525,11 +610,12 @@ class _Where(NamedTuple):
     account: Path
     shared: Path
     shared_file: Path
+    target: account_files.Target
 
 
 def _where(store: Path, name: str, environ: Mapping[str, str]) -> _Where:
-    account = Path(os.path.abspath(reg.account_dir(store, name)))
-    return _Where(store, name, account, reg.shared_config_dir(environ), shared_config_file(environ))
+    target = account_files.Target(store, name, environ)
+    return _Where(store, name, Path(target.config_dir), reg.shared_config_dir(environ), shared_config_file(environ), target)
 
 
 def _registered(store: Path, name: str) -> Optional[reg.Account]:
@@ -542,9 +628,10 @@ def _registered(store: Path, name: str) -> Optional[reg.Account]:
 # ---------------------------------------------------------------- ready
 
 
-def _probe_stamps(account: Path) -> dict[str, Optional[tuple]]:
-    """判定に使う源の `stamps`。`account.json`・認証ファイル・設定ファイルの `stat` と、`projects`・`settings.json` の `lstat` と `stat`。"""
-    out = {str(p): stat_stamp(p) for p in (account / reg.ACCOUNT_FILE, account / reg.CRED_FILE, config_file(account, True))}
+def _probe_stamps(account: Path, keychain_file: KeychainFile) -> dict[str, Optional[tuple]]:
+    """判定に使う源の `stamps`。`account.json`・資格情報の源・設定ファイルの `stat` と、`projects`・`settings.json` の `lstat` と `stat`。"""
+    out = {str(p): stat_stamp(p) for p in (account / reg.ACCOUNT_FILE, config_file(account, True))}
+    out.update(credential_stamps(account, keychain_file))
     for item in ("projects", "settings.json"):
         p = account / item
         out[f"{p} (lstat)"] = _of(os.lstat(p)) if os.path.lexists(p) else None
@@ -558,20 +645,23 @@ def _projects_shared(shared: Path, account: Path) -> bool:
     return planned == shared / "projects" or os.path.realpath(planned) == os.path.realpath(shared / "projects")
 
 
-def ready(store: Path, name: str, environ: Mapping[str, str], launch: Launch) -> Probe:
+def ready(store: Path, name: str, environ: Mapping[str, str], launch: Launch, keychain_file: KeychainFile = NOW_KNOWN) -> Probe:
     """排他を取らず、書かずに `check_account` と `projects` の比べを行う（子を止める前の替え先の確かめ）。
 
-    `environ` はラッパーが受け取った親の環境、`launch` は子が受け取る環境・作業ディレクトリ・起動引数。"""
+    `environ` はラッパーが受け取った親の環境、`launch` は子が受け取る環境・作業ディレクトリ・起動引数。
+    `keychain_file` はスタンプに使う既定の Keychain のファイル（`credential_stamps`）。"""
     w = _where(store, name, environ)
-    stamps = _probe_stamps(w.account)
+    stamps = _probe_stamps(w.account, keychain_file)
     registered = _registered(store, name)
     if registered is None:
         return Probe(name, "not_registered", stamps)
-    got = check_account(store, w.account, registered, w.shared, w.shared_file, launch)
+    ends: list[float] = []
+    got = _account_checked(w, registered, launch, ends)
+    end = ends[0] if ends else None
     if isinstance(got, str):  # 失敗の返りは `Refused`（判定に使った源の `stamps` を持つ）
-        return Probe(name, str(got), {**stamps, **getattr(got, "stamps", {})})
+        return Probe(name, str(got), {**stamps, **getattr(got, "stamps", {})}, end)
     stamps.update(got.resolved.stamps)
-    return Probe(name, None if _projects_shared(w.shared, w.account) else "projects_not_shared", stamps)
+    return Probe(name, None if _projects_shared(w.shared, w.account) else "projects_not_shared", stamps, end)
 
 
 # ---------------------------------------------------------------- 起動の関所
@@ -613,8 +703,8 @@ def _checked(w: _Where, registered: reg.Account, launch: Launch) -> Union[Checke
     if os.path.lexists(w.account / reg.PENDING_FILE):
         local = check_local(w.store, w.account, w.shared_file)
         if not isinstance(local, str):
-            apply_pending(registered.generation, local)
-    got = check_account(w.store, w.account, registered, w.shared, w.shared_file, launch)
+            apply_pending(registered.generation, local, w.target)
+    got = check_account(w.store, registered, w.shared, w.shared_file, launch, w.target)
     if isinstance(got, str) and got in RELOGIN_REASONS:
         with suppress(reg.AccountError, OSError):  # noqa: NDF402 ファイル: `needs_relogin` を書けなくても起動は同じ理由で飛ばす（次の起動で試す）
             reg.mark_relogin(w.store, w.name)
@@ -662,7 +752,7 @@ def _prepare_locked(w: _Where, launch: Launch) -> Prepared:
         return _refused(w, NOT_LOCAL, links)
     try:
         reg.secure(w.store, w.name)
-        lease = _new_lease(w.store, w.name, registered.generation)
+        lease = new_lease(w.store, w.name, registered.generation)
     except OSError:
         return _refused(w, "io_error", links)
     return Prepared(True, None, w.account, links, sync, registered.generation, got.resolved, lease)
@@ -705,7 +795,7 @@ def settle(store: Path, name: str, environ: Mapping[str, str], generation: str, 
             try:
                 return _settle_locked(w, generation)
             finally:
-                _drop_lease(store, name, lease)
+                drop_lease(store, name, lease)
     except reg.AccountLockTimeout:  # 書き戻せなければ次の起動の前の同期でそろえる
-        _drop_lease(store, name, lease)  # 子は終わっている。届けを残すと再登録・削除・更新が止まり続ける
+        drop_lease(store, name, lease)  # 子は終わっている。届けを残すと再登録・削除・更新が止まり続ける
         return "lock_timeout"

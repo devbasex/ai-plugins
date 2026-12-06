@@ -18,10 +18,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-import psutil
-
 from ndf import identity
-from ndf.domains.relay import registry, signals
+from ndf.domains.relay import procinfo, registry, signals
 
 # 親のたどりの上限の世代
 ANCESTOR_LIMIT = 64
@@ -40,16 +38,9 @@ class Notice(NamedTuple):
     text: str
 
 
-def _parent_and_name(pid: int) -> Optional[tuple[int, str]]:
-    """(親の pid, 名前)。読めなければ None。"""
-    try:
-        p = psutil.Process(pid)
-        return p.ppid(), p.name()
-    except psutil.Error:  # noqa: NDF401 外部コマンド: プロセスが消えた・読めないなら親をたどれない
-        return None
-
-
-def first_claude(start_pid: int, info: Callable[[int], Optional[tuple[int, str]]] = _parent_and_name) -> Optional[tuple[int, int]]:
+def first_claude(
+    start_pid: int, info: Callable[[int], Optional[tuple[int, bool]]] = procinfo.parent_and_claude
+) -> Optional[tuple[int, int]]:
     """`start_pid` から親をたどって最初に当たる claude の (pid, 親の pid)。当たらなければ None。"""
     pid = start_pid
     for _ in range(ANCESTOR_LIMIT):
@@ -58,8 +49,8 @@ def first_claude(start_pid: int, info: Callable[[int], Optional[tuple[int, str]]
         got = info(pid)
         if got is None:
             return None
-        ppid, name = got
-        if name == "claude":
+        ppid, is_claude = got
+        if is_claude:
             return pid, ppid
         pid = ppid
     return None
@@ -74,7 +65,9 @@ def _wrapper_pid(directory: Path) -> Optional[int]:
     return pid if isinstance(pid, int) else None
 
 
-def position(environ: Mapping[str, str], start_pid: int, info: Callable[[int], Optional[tuple[int, str]]] = _parent_and_name) -> Position:
+def position(
+    environ: Mapping[str, str], start_pid: int, info: Callable[[int], Optional[tuple[int, bool]]] = procinfo.parent_and_claude
+) -> Position:
     """呼び手の claude とラッパーの位置。"""
     directory = signals.relay_dir(environ)
     if directory is None:

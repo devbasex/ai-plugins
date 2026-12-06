@@ -22,7 +22,16 @@ from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 
 from ndf import cli, identity
 from ndf.contracts import result
-from ndf.domains.relay import account_fresh, account_login, account_metered, account_registry, accounts, key_helper, launch_target
+from ndf.domains.relay import (
+    account_files,
+    account_fresh,
+    account_login,
+    account_metered,
+    account_registry,
+    accounts,
+    key_helper,
+    launch_target,
+)
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(f"{__package__}.cli")
@@ -172,13 +181,18 @@ def _cleanup(run: Callable[[], None], what: str) -> list[str]:
     return []
 
 
-def _forget_after(state_dir: Path, store: Path, name: str, warnings: list[str]) -> Callable[[Optional[str]], None]:
-    """登録簿の排他の中で、操作した登録の前の世代の記録を消す呼び出し（I8）。失敗は `warnings` に足す。"""
+def _forget_after(state_dir: Path, store: Path, name: str, warnings: list[str]) -> Callable[[Optional[str]], bool]:
+    """登録簿の排他の中で、操作した登録の前の世代の記録を消す呼び出し（I8）。失敗は `warnings` に足して偽を返す。
 
-    def run(gone: Optional[str]) -> None:
-        if gone is not None:
-            what = "前の登録の使用率・外した間・上限の記録を消せなかった（登録の操作は済んだ。打ち直さない）"
-            warnings.extend(_cleanup(lambda: accounts.forget(state_dir, store, name, gone), what))
+    macOS の登録は偽を受けると確定の記録を残し、同じ名前の次の `account add` が片付け直す（#5138）。"""
+
+    def run(gone: Optional[str]) -> bool:
+        if gone is None:
+            return True
+        what = "前の登録の使用率・外した間・上限の記録を消せなかった（登録の操作は済んだ。打ち直さない）"
+        failed = _cleanup(lambda: accounts.forget(state_dir, store, name, gone), what)
+        warnings.extend(failed)
+        return not failed
 
     return run
 
@@ -397,6 +411,18 @@ def _acc_capacity(store: Path, a: argparse.Namespace) -> int:
     return result.emit(result.result(TOOL, result.OK, f"スロットの大きさを定義した: {a.name}", items=[row]))
 
 
+def _item_ops(store: Path, name: str) -> Optional[account_registry.ItemOps]:
+    """macOS（本登録の項目が Keychain にある）のときだけ、項目の対象の確かめと、今の登録の確定が付けた識別子を持つ項目だけの削除を返す。
+
+    渡すと `remove_account` は `release`（ログアウト）を呼ばない。"""
+    if not account_files.keeps_in_keychain():
+        return None
+    return account_registry.ItemOps(
+        guard=lambda: account_login.check_item(store, name, os.environ),
+        purge=lambda: account_login.purge_item(store, name, os.environ),
+    )
+
+
 def _acc_remove(store: Path, a: argparse.Namespace) -> int:
     name = a.target
     valid = account_registry.valid_name(name)
@@ -431,7 +457,10 @@ def _acc_remove(store: Path, a: argparse.Namespace) -> int:
     # 残りは取得の排他を待つ前に見た（上の seen）。待つ間にほかの端末が残りを片付けても、この呼び出しは残りの後始末だけで返す
     with _fetching(store, name):
         forget = _forget_after(identity.load().state_dir, store, name, warnings)
-        got = account_registry.remove_account(store, name, release, forget, seen=seen)
+        got = account_registry.remove_account(store, name, release, forget, seen=seen, item=_item_ops(store, name))
+    if got.blocked:
+        kind, detail = got.blocked
+        return result.emit(result.stopped(TOOL, kind, detail, items=[{"name": name, "kind": "oauth"}]))
     item = {"name": name, "kind": "oauth"}
     if got.leftovers:
         # 前の削除が消し残した世代だけを消した。今の登録は外していない（外すのは残りが無くなった後の削除）
@@ -440,7 +469,9 @@ def _acc_remove(store: Path, a: argparse.Namespace) -> int:
                 f"同じ名前の今の登録は残した（前の削除の後に登録し直された）。外すなら ndf relay account remove {name} をもう一度打つ"
             )
         return result.emit(result.result(TOOL, result.OK, f"外した登録の残りを消した: {name}", items=[item], warnings=warnings))
-    if not got.logged_out:
+    if got.item_left:
+        warnings.insert(0, got.item_left)
+    if got.logged_out is False:
         warnings.insert(0, "claude auth logout が通らなかった（登録は外した）")
     return result.emit(result.result(TOOL, result.OK, f"外した: {name}", items=[item], warnings=warnings))
 

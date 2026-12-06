@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import json
 
+import psutil
 import pytest
 
-from ndf.domains.relay import observe
+from ndf.domains.relay import observe, procinfo
+from proc_fakes import fake_mac
 
 SIZE = 4096
 AT = "2026-11-22T01:02:03.000Z"
@@ -244,100 +246,132 @@ def test_4036_an_unsafe_subagent_id_builds_no_path(tmp_path, agent_id):
     assert observe.subagent_transcript_path(tmp_path / "sid.jsonl", agent_id) is None
 
 
-def _proc(root, pid, args, ppid=1, comm=None):
-    (root / str(pid)).mkdir(parents=True)
-    (root / str(pid) / "cmdline").write_bytes(b"\0".join(a.encode() for a in args) + b"\0")
-    name = comm if comm is not None else observe.Path(args[0]).name
-    (root / str(pid) / "stat").write_text(f"{pid} ({name}) S {ppid} {pid} {pid} 0", encoding="utf-8")
+# プロセスの一覧は `/proc` の無い macOS の経路（psutil の返りの差し替え）で組む（#5138）。Linux の `/proc` の読み方は test_procinfo.py が確かめる
+NATIVE = {
+    "name": "2.1.332",
+    "exe": "/Users/u/.local/share/claude/versions/2.1.332",
+}  # macOS のネイティブインストールの claude（#4805 の実測）
 
 
-def test_4036_live_shells_counts_the_bash_tool_shells_under_claude(tmp_path):
-    _proc(tmp_path, 10, ["ndf", "relay"])
-    _proc(tmp_path, 11, ["claude", "--session-id", "s"], ppid=10)
-    _proc(tmp_path, 12, SHELL_ARGS, ppid=11)
-    _proc(tmp_path, 13, ["node", "mcp-server.js"], ppid=11)
-    _proc(tmp_path, 14, ["bash", "-c", "echo x"], ppid=11)
-    _proc(tmp_path, 15, SHELL_ARGS, ppid=99)  # 別の claude のシェルは数えない
-    (tmp_path / "self").mkdir()  # 数字でない項目は読まない
-    assert observe.live_shells(10, observe.process_children(tmp_path), tmp_path) == 1
+@pytest.fixture
+def mac(tmp_path, monkeypatch):
+    """`/proc` を読まない macOS の経路。`/proc` を読めば無いディレクトリで失敗する。"""
+    monkeypatch.setattr(procinfo, "PROC", tmp_path / "no-proc")
+    return fake_mac(monkeypatch)
 
 
-def test_4036_live_shells_counts_the_shells_of_an_account_config_dir(tmp_path):
+def _wrapped(mac, claude=None, shells=0):
+    """ラッパー（10）→ claude（11）→ Bash の Tool のシェル（20 から `shells` 個）。`claude` は claude のプロセスの値。"""
+    mac(10, ppid=1, name="python3", cmdline=["ndf", "relay"])
+    mac(11, ppid=10, **(claude if claude is not None else {"name": "claude", "cmdline": ["claude"]}))
+    for n in range(shells):
+        mac(20 + n, ppid=11, name="bash", cmdline=SHELL_ARGS)
+
+
+def _count(wrapper=10):
+    return observe.live_shells(wrapper, procinfo.children_map())
+
+
+@pytest.mark.parametrize(
+    "claude",
+    [
+        {**NATIVE, "cmdline": psutil.AccessDenied},
+        {**NATIVE, "cmdline": []},
+        {"name": "claude", "exe": "", "cmdline": psutil.AccessDenied},
+    ],
+    ids=["native-unreadable-args", "native-empty-args", "named-claude"],
+)
+def test_5138_live_shells_counts_two_shells_without_proc(mac, claude):
+    """受け入れ条件 4: `/proc` の無い macOS で、起動引数を読めない claude も名前か実行ファイルで conductor と見分け、シェル 2 つを数える。"""
+    _wrapped(mac, claude, shells=2)
+    assert _count() == 2
+
+
+def test_4036_live_shells_counts_the_bash_tool_shells_under_claude(mac):
+    _wrapped(mac, {"name": "claude", "cmdline": ["claude", "--session-id", "s"]}, shells=1)
+    mac(13, ppid=11, name="node", cmdline=["node", "mcp-server.js"])
+    mac(14, ppid=11, name="bash", cmdline=["bash", "-c", "echo x"])
+    mac(15, ppid=99, name="bash", cmdline=SHELL_ARGS)  # 別の claude のシェルは数えない
+    assert _count() == 1
+
+
+def test_4036_live_shells_counts_the_shells_of_an_account_config_dir(mac):
     # 登録済みアカウントの子は NDF が渡す CLAUDE_CONFIG_DIR の直下に shell-snapshots を置く
     account = "/home/u/.ndf/accounts/a1/shell-snapshots/snapshot-bash-2-y.sh"
-    _proc(tmp_path, 10, ["ndf", "relay"])
-    _proc(tmp_path, 11, ["claude"], ppid=10)
-    _proc(tmp_path, 12, ["/bin/bash", "-c", f"source {account} 2>/dev/null || true && eval 'sleep 45' < /dev/null"], ppid=11)
-    _proc(tmp_path, 13, SHELL_ARGS, ppid=11)
-    assert observe.live_shells(10, observe.process_children(tmp_path), tmp_path) == 2
+    _wrapped(mac, shells=1)
+    mac(13, ppid=11, name="bash", cmdline=["/bin/bash", "-c", f"source {account} 2>/dev/null || true && eval 'sleep 45' < /dev/null"])
+    assert _count() == 2
 
 
-def test_4036_live_shells_reads_the_parent_past_a_command_name_with_parens(tmp_path):
-    _proc(tmp_path, 10, ["ndf", "relay"], comm="a) S 7 (b")
-    _proc(tmp_path, 11, ["claude"], ppid=10, comm="cl) 3 (x")
-    _proc(tmp_path, 12, SHELL_ARGS, ppid=11)
-    assert observe.live_shells(10, observe.process_children(tmp_path), tmp_path) == 1
+def test_4036_live_shells_is_zero_without_children(mac):
+    _wrapped(mac)
+    assert _count() == 0
 
 
-def test_4036_live_shells_is_zero_without_children(tmp_path):
-    _proc(tmp_path, 10, ["ndf", "relay"])
-    _proc(tmp_path, 11, ["claude"], ppid=10)
-    assert observe.live_shells(10, observe.process_children(tmp_path), tmp_path) == 0
+def test_4036_live_shells_is_none_without_the_wrapper_or_claude(mac):
+    assert _count() is None
+    mac(10, ppid=1, cmdline=["ndf", "relay"])
+    mac(11, ppid=10, name="tmux", exe="/usr/bin/tmux", cmdline=["tmux"])
+    assert _count() is None
 
 
-def test_4036_live_shells_is_none_without_the_wrapper_or_claude(tmp_path):
-    assert observe.live_shells(10, observe.process_children(tmp_path), tmp_path) is None
-    _proc(tmp_path, 10, ["ndf", "relay"])
-    _proc(tmp_path, 11, ["tmux"], ppid=10)
-    assert observe.live_shells(10, observe.process_children(tmp_path), tmp_path) is None
+def test_5138_a_wrapper_child_with_unreadable_args_is_skipped_for_the_next(mac):
+    """起動引数を読めないラッパーの子が claude でなければ次の子を見る（読めないことだけで None にしない。決定 1）。"""
+    mac(10, ppid=1, cmdline=["ndf", "relay"])
+    mac(11, ppid=10, name="2.1.332", exe="", cmdline=psutil.AccessDenied)
+    mac(12, ppid=10, **NATIVE)
+    mac(20, ppid=12, name="bash", cmdline=SHELL_ARGS)
+    assert _count() == 1
 
 
-def _raising(monkeypatch, method, target, exc):
-    real = getattr(observe.Path, method)
-
-    def fake(self, *a, **k):
-        if self == target:
-            raise exc
-        return real(self, *a, **k)
-
-    monkeypatch.setattr(observe.Path, method, fake)
-
-
-def test_4036_process_children_skips_a_pid_whose_stat_is_denied(tmp_path, monkeypatch):
-    # hidepid=1 では他のユーザーの PID は見えても stat は読めない（proc(5)）。その PID だけを外して続ける
-    _proc(tmp_path, 10, ["ndf", "relay"])
-    _proc(tmp_path, 11, ["claude"], ppid=10)
-    _proc(tmp_path, 12, SHELL_ARGS, ppid=11)
-    _proc(tmp_path, 50, ["other"])
-    _raising(monkeypatch, "read_text", tmp_path / "50" / "stat", PermissionError("denied"))
-    children = observe.process_children(tmp_path)
-    assert children == {1: [10], 10: [11], 11: [12]}
-    assert observe.live_shells(10, children, tmp_path) == 1
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        (NATIVE, True),
+        ({"name": "claude", "exe": "/usr/bin/node"}, True),
+        ({"name": "node", "exe": "/usr/bin/node", "cmdline": ["/usr/local/bin/claude", "--resume", "s"]}, True),
+        ({"name": "node", "exe": "/usr/bin/node", "cmdline": ["node", "cli.js"]}, False),
+        ({"name": "node", "exe": "", "cmdline": psutil.AccessDenied}, False),
+    ],
+    ids=["exe", "name", "args", "neither", "unreadable"],
+)
+def test_5138_is_conductor_by_name_exe_or_args(mac, fields, expected):
+    mac(11, ppid=10, **fields)
+    assert observe._is_conductor(11) is expected
 
 
-def test_4036_process_children_is_none_without_proc(tmp_path):
-    assert observe.process_children(tmp_path / "missing") is None
-    assert observe.live_shells(10, None, tmp_path) is None
+def test_4036_process_children_skips_a_pid_whose_stat_is_denied(mac):
+    """受け入れ条件 6 の (a): 親を読めないプロセス（他の利用者のもの・読む間に終わったもの）だけを外し、残りからシェルを数える。"""
+    _wrapped(mac, shells=1)
+    mac(50, ppid=None, cmdline=["other"])  # process_iter が読めなかった親は None になる
+    children = procinfo.children_map()
+    assert children == {1: [10], 10: [11], 11: [20]}
+    assert observe.live_shells(10, children) == 1
 
 
-def test_4036_live_shells_skips_a_shell_that_ends_while_cmdline_is_read(tmp_path, monkeypatch):
-    # 開いた後に子が消えると cmdline の読み取りは ESRCH（ProcessLookupError）になる。終わった子として数えない
-    _proc(tmp_path, 10, ["ndf", "relay"])
-    _proc(tmp_path, 11, ["claude"], ppid=10)
-    _proc(tmp_path, 12, SHELL_ARGS, ppid=11)
-    _proc(tmp_path, 13, SHELL_ARGS, ppid=11)
-    children = observe.process_children(tmp_path)
-    _raising(monkeypatch, "read_bytes", tmp_path / "12" / "cmdline", ProcessLookupError("gone"))
-    assert observe.live_shells(10, children, tmp_path) == 1
+def test_4036_process_children_is_none_without_proc(mac, monkeypatch):
+    """受け入れ条件 6 の (d): プロセスの一覧の全体を読めなければ数は None。"""
+
+    def denied(attrs=None):
+        raise psutil.AccessDenied()
+
+    monkeypatch.setattr(procinfo.psutil, "process_iter", denied)
+    assert procinfo.children_map() is None
+    assert observe.live_shells(10, None) is None
 
 
-def test_4036_live_shells_is_none_when_cmdline_cannot_be_read(tmp_path, monkeypatch):
-    _proc(tmp_path, 10, ["ndf", "relay"])
-    _proc(tmp_path, 11, ["claude"], ppid=10)
-    _proc(tmp_path, 12, SHELL_ARGS, ppid=11)
-    children = observe.process_children(tmp_path)
-    _raising(monkeypatch, "read_bytes", tmp_path / "12" / "cmdline", PermissionError("denied"))
-    assert observe.live_shells(10, children, tmp_path) is None
+def test_4036_live_shells_skips_a_shell_that_ends_while_cmdline_is_read(mac):
+    """受け入れ条件 6 の (c): 数える間に終わったシェルは数えず、残りを数える。"""
+    _wrapped(mac, shells=2)
+    mac.procs[20].fields["cmdline"] = psutil.NoSuchProcess
+    assert _count() == 1
+
+
+def test_4036_live_shells_is_none_when_cmdline_cannot_be_read(mac):
+    """受け入れ条件 6 の (b): conductor の子の起動引数を権限で読めなければ数は None。"""
+    _wrapped(mac, shells=2)
+    mac.procs[21].fields["cmdline"] = psutil.AccessDenied
+    assert _count() is None
 
 
 # conductor の活動（#4036 の「活動を読む」。`ndf relay ls` の行に載る）。時刻はテストが決め、本物の時間を待たない
@@ -352,16 +386,15 @@ REPLY = "r0"  # conductor の最後の応答の `uuid`
 class _Lane:
     """1 本のレーンの材料（会話の記録・ラッパーの保存先・/proc）を一時ディレクトリに組む。"""
 
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, mac):
         self.root = tmp_path
+        self.mac = mac
         self.environ = {"CLAUDE_CONFIG_DIR": str(tmp_path / "cfg")}
         self.transcript = observe.transcript_path(self.environ, CWD, SID)
         self.transcript.parent.mkdir(parents=True)
         self.transcript.write_text(json.dumps(_assistant("end_turn", TEXT, at=T0, uuid=REPLY)) + "\n", encoding="utf-8")
         self.wrapper = tmp_path / "wrap"
         self.wrapper.mkdir()
-        self.proc = tmp_path / "proc"
-        self.proc.mkdir()
 
     def activity(self, tasks, at="2026-11-23T00:00:00+00:00", session=SID, reply=REPLY):
         record = {"at": at, "session_id": session, "reply": reply, "tasks": tasks}
@@ -373,13 +406,10 @@ class _Lane:
         path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
     def shells(self, live):
-        _proc(self.proc, 10, ["ndf", "relay"])
-        _proc(self.proc, 11, ["claude"], ppid=10)
-        for n in range(live):
-            _proc(self.proc, 20 + n, SHELL_ARGS, ppid=11)
+        _wrapped(self.mac, shells=live)
 
     def read(self, pid=10, now=NOW, **row):
-        look = observe.Look(now, SIZE, lambda: observe.process_children(self.proc), self.proc)
+        look = observe.Look(now, SIZE, procinfo.children_map)
         paths = {"transcript": str(self.transcript)}
         return observe.conductor_activity({"session_id": SID, "pid": pid, **paths, **row}, self.wrapper, look)
 
@@ -388,9 +418,9 @@ def _act(turn_done, moved, background):
     return {"turn_done": turn_done, "moved": moved, "background": background}
 
 
-def test_4036_a_finished_subagent_is_left_out_and_moves_the_time(tmp_path):
+def test_4036_a_finished_subagent_is_left_out_and_moves_the_time(tmp_path, mac):
     """lracct の形: バックグラウンドのサブエージェントが終わって通知を受けた後、conductor は何もしていない（決定 2）。"""
-    lane = _Lane(tmp_path)
+    lane = _Lane(tmp_path, mac)
     lane.shells(0)
     lane.activity([{"id": "a1", "type": "subagent"}])
     lane.subagent("a1", _assistant("end_turn", TEXT, at=LATER))
@@ -406,47 +436,47 @@ def test_4036_a_finished_subagent_is_left_out_and_moves_the_time(tmp_path):
     ],
     ids=["missing", "midway"],
 )
-def test_4036_a_subagent_that_cannot_be_read_or_runs_is_counted(tmp_path, make, count):
-    lane = _Lane(tmp_path)
+def test_4036_a_subagent_that_cannot_be_read_or_runs_is_counted(tmp_path, mac, make, count):
+    lane = _Lane(tmp_path, mac)
     lane.shells(0)
     lane.activity([{"id": "a1", "type": "subagent"}])
     make(lane)
     assert lane.read() == _act(True, T0_S, count)
 
 
-def test_4036_an_unsafe_subagent_id_and_a_monitor_are_counted(tmp_path):
-    lane = _Lane(tmp_path)
+def test_4036_an_unsafe_subagent_id_and_a_monitor_are_counted(tmp_path, mac):
+    lane = _Lane(tmp_path, mac)
     lane.shells(0)
     lane.activity([{"id": "../x", "type": "subagent"}, {"id": "m1", "type": "monitor"}])
     assert lane.read() == _act(True, T0_S, 2)
 
 
-def test_4036_no_tasks_and_no_live_shell_is_zero(tmp_path):
-    lane = _Lane(tmp_path)
+def test_4036_no_tasks_and_no_live_shell_is_zero(tmp_path, mac):
+    lane = _Lane(tmp_path, mac)
     lane.shells(0)
     lane.activity([])
     assert lane.read() == _act(True, T0_S, 0)
 
 
 @pytest.mark.parametrize(("listed", "live", "count"), [(1, 1, 1), (0, 1, 1)], ids=["listed", "unlisted"])
-def test_4036_live_shells_are_counted_even_when_not_listed(tmp_path, listed, live, count):
-    lane = _Lane(tmp_path)
+def test_4036_live_shells_are_counted_even_when_not_listed(tmp_path, mac, listed, live, count):
+    lane = _Lane(tmp_path, mac)
     lane.shells(live)
     lane.activity([{"id": "b1", "type": "shell"}] * listed)
     assert lane.read() == _act(True, T0_S, count)
 
 
-def test_4036_a_finished_shell_moves_the_time_to_now(tmp_path):
+def test_4036_a_finished_shell_moves_the_time_to_now(tmp_path, mac):
     """PR 4325 の r1-6: 出力のファイルの更新時刻は終わった時刻でないので使わず、終わりを最初に確かめた時刻にする。"""
-    lane = _Lane(tmp_path)
+    lane = _Lane(tmp_path, mac)
     lane.shells(0)
     lane.activity([{"id": "b1", "type": "shell"}])
     assert lane.read() == _act(True, NOW, 0)
 
 
-def test_4036_a_finished_shell_keeps_the_time_it_was_first_seen(tmp_path):
+def test_4036_a_finished_shell_keeps_the_time_it_was_first_seen(tmp_path, mac):
     """終わったシェルは、同じ Stop の記録の間は最初に終わりを確かめた時刻のまま（読み直すたびに 0 へ戻さない）。"""
-    lane = _Lane(tmp_path)
+    lane = _Lane(tmp_path, mac)
     lane.shells(0)
     lane.activity([{"id": "b1", "type": "shell"}])
     assert lane.read(now=NOW)["moved"] == NOW
@@ -455,39 +485,43 @@ def test_4036_a_finished_shell_keeps_the_time_it_was_first_seen(tmp_path):
     assert lane.read(now=NOW + 1800)["moved"] == NOW + 1800
 
 
-def test_4036_a_second_shell_ending_is_seen_afresh(tmp_path):
+def test_4036_a_second_shell_ending_is_seen_afresh(tmp_path, mac):
     """終わったシェルの数が増えたら、前のシェルの終わりの時刻を使わない（長いシェルが終わった直後を止まりと読まない）。"""
-    lane = _Lane(tmp_path)
+    lane = _Lane(tmp_path, mac)
     lane.shells(1)
     lane.activity([{"id": "b1", "type": "shell"}, {"id": "b2", "type": "shell"}])
     assert lane.read(now=NOW) == _act(True, NOW, 1)
-    (lane.proc / "20").rename(lane.proc / "gone")
+    del lane.mac.procs[20]
     assert lane.read(now=NOW + 900) == _act(True, NOW + 900, 0)
 
 
-def test_4036_proc_is_not_scanned_while_the_conductor_is_answering(tmp_path):
+def test_4036_proc_is_not_scanned_while_the_conductor_is_answering(tmp_path, mac):
     """シェルの生死を確かめる行まで進まなければ /proc を読まない。"""
-    lane = _Lane(tmp_path)
+    lane = _Lane(tmp_path, mac)
     lane.transcript.write_text(json.dumps(_assistant("tool_use", _tool_use("t1"), at=T0)) + "\n", encoding="utf-8")
     calls = []
-    look = observe.Look(NOW, SIZE, lambda: calls.append(1), lane.proc)
+    look = observe.Look(NOW, SIZE, lambda: calls.append(1))
     paths = {"transcript": str(lane.transcript)}
     assert observe.conductor_activity({"session_id": SID, "pid": 10, **paths}, lane.wrapper, look) == _act(False, None, None)
     assert calls == []
 
 
 @pytest.mark.parametrize("pid", [None, "10", 99], ids=["no-pid", "not-int", "no-claude"])
-def test_4036_shells_that_cannot_be_checked_leave_the_count_unknown(tmp_path, pid):
+def test_4036_shells_that_cannot_be_checked_leave_the_count_unknown(tmp_path, mac, pid):
     """シェルの生死を確かめられなければ、一覧が空でも数を None にする（止まりの根拠にしない）。"""
-    lane = _Lane(tmp_path)
+    lane = _Lane(tmp_path, mac)
     lane.shells(0)
     lane.activity([])
     assert lane.read(pid=pid) == _act(True, T0_S, None)
 
 
-def test_4036_an_unreadable_proc_leaves_the_count_unknown_but_keeps_finished_subagents(tmp_path):
-    lane = _Lane(tmp_path)
-    lane.proc.rmdir()
+def test_4036_an_unreadable_proc_leaves_the_count_unknown_but_keeps_finished_subagents(tmp_path, mac, monkeypatch):
+    lane = _Lane(tmp_path, mac)
+
+    def denied(attrs=None):
+        raise psutil.AccessDenied()
+
+    monkeypatch.setattr(procinfo.psutil, "process_iter", denied)
     lane.activity([{"id": "a1", "type": "subagent"}])
     lane.subagent("a1", _assistant("end_turn", TEXT, at=LATER))
     later = observe.datetime.fromisoformat("2026-11-23T00:01:00+00:00").timestamp()
@@ -505,17 +539,17 @@ def test_4036_an_unreadable_proc_leaves_the_count_unknown_but_keeps_finished_sub
     ],
     ids=["none", "other-session", "previous-reply", "no-reply", "tasks-null"],
 )
-def test_4036_an_activity_record_not_for_this_turn_leaves_the_count_unknown(tmp_path, write):
+def test_4036_an_activity_record_not_for_this_turn_leaves_the_count_unknown(tmp_path, mac, write):
     """前の Stop の空の一覧・別のセッション・観測できなかった一覧は使わない。"""
-    lane = _Lane(tmp_path)
+    lane = _Lane(tmp_path, mac)
     lane.shells(0)
     write(lane)
     assert lane.read() == _act(True, T0_S, None)
 
 
-def test_4036_a_previous_stop_in_the_same_second_is_not_used(tmp_path):
+def test_4036_a_previous_stop_in_the_same_second_is_not_used(tmp_path, mac):
     """前の Stop の記録が今の応答と同じ秒に書かれていても、応答の `uuid` が違えば使わない（時刻で突き合わせない）。"""
-    lane = _Lane(tmp_path)
+    lane = _Lane(tmp_path, mac)
     lane.shells(0)
     lane.activity([], at="2026-11-23T00:00:00+00:00", reply="r-prev")
     assert lane.read()["background"] is None
@@ -531,13 +565,13 @@ def test_4036_reply_id_is_the_uuid_of_the_last_assistant(tmp_path):
 
 
 @pytest.mark.parametrize("row", [{"session_id": None}, {"transcript": None}], ids=["no-session", "no-transcript"])
-def test_4036_a_row_without_its_session_has_no_activity(tmp_path, row):
-    lane = _Lane(tmp_path)
+def test_4036_a_row_without_its_session_has_no_activity(tmp_path, mac, row):
+    lane = _Lane(tmp_path, mac)
     assert lane.read(**row) == _act(None, None, None)
 
 
-def test_4036_an_unreadable_conductor_transcript_has_no_activity(tmp_path):
-    lane = _Lane(tmp_path)
+def test_4036_an_unreadable_conductor_transcript_has_no_activity(tmp_path, mac):
+    lane = _Lane(tmp_path, mac)
     lane.transcript.unlink()
     lane.activity([])
     assert lane.read() == _act(None, None, None)
