@@ -173,6 +173,7 @@ def pinned_number(name: str) -> int:
     """`pin_pulls` が単位に付けた名前（`#<番号>`）から PR の番号を戻す。"""
     return int(name.lstrip("#"))
 
+
 def _fetched_head(repo_git: git_mod.Git, remote: str, number: int) -> str:
     """取得した PR の HEAD（照会と取得の間の動きを見つける）。取得できなければ空。Git の要件で取得できない
     `FetchUnsupported` は HEAD の動きでないので、空にせず呼び手へ上げる（`GitError` でないので捕まえない）。"""
