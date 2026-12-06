@@ -312,6 +312,9 @@ UNREACHABLE_PULL = (
 # 結び付けた実行が無いまま上限に達したときの、確かめる先（起動の要求の応答の本文は載せない）
 _UNSENT_WHERE = "起動の要求が受理されず、CD の実行が作られなかった。CD の workflow の起動の設定と GitHub Actions の状態を確かめる"
 
+# 観測から排他の中の読み直しまでの間に、まとめたリリースの進みが変わったときの理由
+SETTLE_MOVED = "観測の後にまとめたリリースの進みが変わった"
+
 
 def attempts_of(dispatched: Optional[Mapping[str, Any]]) -> int:
     """起動の記録が数えるマージの起動の回数。記録が無ければ 0、回数を持たない前のバージョンの記録は 1 回。"""
@@ -355,7 +358,7 @@ def _dispatch_merge(
             }
         with _settling(spec, ready.key, st) as got:
             if got is None:
-                return ra._moved_on("観測の後にまとめたリリースの進みが変わった")
+                return ra._moved_on(SETTLE_MOVED)
             conn, view, _rows = got
             if not same_dispatch(view.requests[ready.key].dispatched, seen_dispatched):
                 return ra._moved_on("観測の後にマージの起動の記録が変わった（別の観測が先に起動した）")
