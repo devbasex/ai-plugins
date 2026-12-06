@@ -659,8 +659,15 @@ def test_5138_the_sweep_leaves_a_file_it_cannot_delete_and_goes_on(tmp_path, mon
     assert stuck.exists() and not gone.exists()
 
 
-def test_5138_key_target_writes_into_the_directory_it_checked(tmp_path, monkeypatch):
-    """r1-1: 確かめた後に settings が別のディレクトリへ差し替わっても、固定用のファイルは確かめたディレクトリへ書く。"""
+def _key_src(tmp_path):
+    """合成の一時ファイルを書かせる元の `--settings` のファイル。"""
+    src = tmp_path / "mine.json"
+    src.write_text(json.dumps({"model": "x"}), encoding="utf-8")
+    return ["claude", "--settings", str(src)]
+
+
+def test_5138_key_target_fails_when_the_path_it_hands_no_longer_points_at_what_it_wrote(tmp_path, monkeypatch):
+    """r1-1・r2-1: 確かめた後に settings が差し替わったら、差し替え先へ書かず、子へ渡すパスが書いたファイルを指さないので起動しない。"""
     store = register(tmp_path)
     put_book(store)
     s, _, env = _child(tmp_path)
@@ -672,9 +679,61 @@ def test_5138_key_target_writes_into_the_directory_it_checked(tmp_path, monkeypa
         return True
 
     monkeypatch.setattr(procinfo, "shuts_out_others", swap)
-    got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, ["claude"]), None)
+    got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, _key_src(tmp_path)), None)
+    assert got == "key_record"
+    assert list(d.iterdir()) == [] and list(moved.iterdir()) == []
+
+
+def test_5138_key_target_hands_paths_that_do_not_go_through_the_settings_link(tmp_path, monkeypatch):
+    """r2-2: 子へ渡すパスと後始末のパスはリンク先の実パスで、起動の後に settings のリンクを切り替えても作ったファイルを指す。"""
+    store = register(tmp_path)
+    put_book(store)
+    s, _, env = _child(tmp_path)
+    target, other = tmp_path / "linked", tmp_path / "other"
+    target.mkdir(mode=0o700)
+    other.mkdir(mode=0o700)
+    d = account_choice.settings_path(s.state_dir)
+    d.parent.mkdir(parents=True, exist_ok=True)
+    d.symlink_to(target, target_is_directory=True)
+    got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, _key_src(tmp_path)), None)
     assert isinstance(got, account_choice.Built), got
-    assert list(d.iterdir()) == [] and (moved / got.pin_file.name).is_file()
+    assert got.settings_file.parent == target and got.pin_file.parent == target
+    assert got.argv[got.argv.index("--settings") + 1] == str(got.settings_file)
+    d.unlink()
+    d.symlink_to(other, target_is_directory=True)
+    (other / got.pin_file.name).write_text("利用者のファイル", encoding="utf-8")
+    got.settings_file.unlink()
+    got.pin_file.unlink()
+    assert (other / got.pin_file.name).exists()
+
+
+def test_5138_key_target_does_not_delete_a_file_it_did_not_create(tmp_path, monkeypatch):
+    """r2-3: 同じ名前のファイルが既にあって一時ファイルを作れなければ、起動せず、既にあったファイルを消さない。"""
+    store = register(tmp_path)
+    put_book(store)
+    s, _, env = _child(tmp_path)
+    monkeypatch.setattr(account_choice.secrets, "token_hex", lambda n: "0" * (2 * n))
+    d = account_choice.settings_path(s.state_dir)
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    there = d / f"{os.getpid()}-{reg.proc_start(os.getpid()):.2f}-{'0' * 16}.json"
+    there.write_text("利用者のファイル", encoding="utf-8")
+    got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, _key_src(tmp_path)), None)
+    assert got == "key_record" and there.read_text(encoding="utf-8") == "利用者のファイル"
+
+
+def test_5138_the_sweep_removes_a_file_only_a_namesake_elsewhere_is_named_by(tmp_path, monkeypatch):
+    """r2-4: 起動引数が別のディレクトリの同名のファイルを指すと確かめられたら、候補への参照として扱わず消す。"""
+    d, elsewhere = tmp_path / "settings", tmp_path / "backup"
+    d.mkdir()
+    elsewhere.mkdir()
+    temp, pin = _leftover(d, 1.0, digit="1"), _leftover(d, 1.0, pin=True, digit="2")
+    copies = [elsewhere / temp.name, elsewhere / pin.name]
+    for c in copies:
+        c.write_text("{}", encoding="utf-8")
+    inline = json.dumps({"apiKeyHelper": f"ndf relay api-key-helper --pin {copies[1]}"})
+    _sweep_sees(monkeypatch, [["claude", "--settings", str(copies[0])], ["claude", "--settings", inline]])
+    account_choice._sweep(d)
+    assert not temp.exists() and not pin.exists() and all(c.exists() for c in copies)
 
 
 # ---------------------------------------------------------------- ラッパー
