@@ -367,8 +367,7 @@ def test_5138_10_a_held_account_with_a_pending_file_is_not_read_until_the_hold_e
 
 
 def test_5138_10_one_round_uses_one_reading_of_the_hold(tmp_path, mac, monkeypatch):
-    """同じ見回りは外した間を 1 回だけ読み、確かめに掛ける名前と候補の名前に同じ値を使う。見回りの途中で外した間が解かれても、
-    確かめていない名前を候補に入れず、次の見回りで確かめて候補に戻す。"""
+    """見回りの途中で外した間が解かれても、確かめていない名前を候補に入れず、次の見回りで確かめて候補に戻す。"""
     w = _world(tmp_path)
     (w["acc"] / reg.PENDING_FILE).write_text("{}", encoding="utf-8")
     monkeypatch.setattr(li.time, "monotonic", lambda: 1000.0)
@@ -381,5 +380,23 @@ def test_5138_10_one_round_uses_one_reading_of_the_hold(tmp_path, mac, monkeypat
 
     monkeypatch.setattr(reader, "_held_until", held_until)
     got = reader.read(0.0, True)
-    assert len(calls) == 1 and got.names == () and got.candidates() == []
+    assert got.names == () and got.candidates() == []  # 最後の読み直しは外すだけで、確かめていない名前を足さない
     assert reader.read(0.0, True).candidates() == ["work1"]
+
+
+def test_5138_10_a_hold_set_by_another_wrapper_during_the_round_removes_the_candidate(tmp_path, mac, monkeypatch):
+    """確かめの間に別のラッパーが外した名前は、その見回りの候補から外し、子を止める直前の確かめ（`recheck`）も通さない。"""
+    w = _world(tmp_path)
+    monkeypatch.setattr(li.time, "monotonic", lambda: 1000.0)
+    reader = _reader(w)
+    held: dict = {}
+    calls = []
+
+    def held_until(generations, now):
+        calls.append(now)
+        return dict(held) if len(calls) > 1 else {}
+
+    held["work1"] = 10.0**18  # 1 回目の読みの後に、別のラッパーが認証の失敗で外した
+    monkeypatch.setattr(reader, "_held_until", held_until)
+    assert reader.read(0.0, True).candidates() == []
+    assert reader.recheck("work1") == "unusable"

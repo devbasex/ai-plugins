@@ -161,6 +161,7 @@ class Reader:
         # Linux だけが使う（macOS は起動の確かめのキャッシュの `LaunchCache.end` を使う）
         self._ends: Optional[tuple[tuple, dict[str, Optional[float]]]] = None
         self._held: Optional[tuple[tuple, dict[str, float]]] = None  # 外した間の記録のスタンプと世代と、終わりの時刻
+        self._now = -math.inf  # 最後に候補を読んだ時刻（`recheck` が外した間の終わりと比べる）
         # 従量の接続の設定のスタンプ（保存した設定の `metered.json`。環境変数の設定は起動の間に変わらないので空）と、そのときの判定と、
         # 判定のときに `claude` を解決した `PATH` と実パスの組（未検出は None。関所のバージョンに依る候補が無く解決しなければ空）と、
         # そのときの子の基本の `PATH`（登録簿のキーの子の `PATH`。従量の接続の設定の `PATH` と同じ値に変わっても判定し直す）
@@ -220,10 +221,15 @@ class Reader:
         return {n: until for n, until in self._held[1].items() if until > now}
 
     def recheck(self, name: str) -> Optional[str]:
-        """1 つの名前へ `ready` を打ち直してキャッシュを置き換え、理由の符号（起動できれば None）を返す（子を止める直前の確かめ）。"""
-        acc = self._loaded().get(name)
+        """1 つの名前へ `ready` を打ち直してキャッシュを置き換え、理由の符号（起動できれば None）を返す（子を止める直前の確かめ）。
+
+        候補を読んだ後に別のラッパーがその名前を外していれば（認証の失敗など）、`ready` を打たずに `unusable` を返す。"""
+        loaded = self._loaded()
+        acc = loaded.get(name)
         if acc is None:
             return "unusable"
+        if name in self._held_until({n: a.generation for n, a in loaded.items()}, self._now):
+            return "unusable"  # 候補を読んだ後に、別のラッパーが外した
         got = self._probe(acc, None)
         self.inputs.launch[name] = got
         return got.result
@@ -253,8 +259,8 @@ class Reader:
             self.inputs.usage = _usage(self.state_dir, self.store, now, generations, stamp)
         if need_candidates:
             probed: Optional[dict[str, LaunchCache]] = None
-            # 外した間は見回りの初めに 1 回だけ読み、確かめに掛ける名前と候補の名前の両方に使う（途中で `account use` が
-            # 外した間を解いても、確かめていない名前を候補に入れない。解いた分は次の見回りで確かめる）
+            # 外した間は見回りの初めに読み、確かめに掛ける名前と候補の名前を決める（途中で `account use` が外した間を
+            # 解いても、確かめていない名前を候補に入れない。解いた分は次の見回りで確かめる）
             held = self._held_until(generations, now)
             if account_files.keeps_in_keychain():
                 launch = self._start_probes(_to_probe(self.store, loaded, held))
@@ -266,13 +272,16 @@ class Reader:
             usable = {n: a for n, a in accs.items() if not a.needs_relogin and n not in held}
             self.inputs.registered = tuple(accs)
             self.inputs.fetch = {n: a.generation for n, a in accs.items() if not a.needs_relogin}
-            self.inputs.names = tuple(usable)
             if probed is None:
                 launch = self._start_probes(usable)
                 self.inputs.fallback = self._fallbacks(self.inputs.fallback)
                 probed = launch()
+            # 確かめの間に別のラッパーが外した名前は、候補から外す（足すことはしない。解かれた名前は次の見回りで確かめる）
+            latest = self._held_until(generations, now)
+            self.inputs.names = tuple(n for n in usable if n not in latest)
             self.inputs.launch = probed
             self.inputs.tried = frozenset(self.tried)
+            self._now = now
         return self.inputs
 
     def _fallbacks(self, old: dict[str, LaunchCache]) -> dict[str, LaunchCache]:
