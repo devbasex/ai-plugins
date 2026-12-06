@@ -294,7 +294,7 @@ def _open_fixed(
     `denied` を渡すと、読む権限が無くて開けない（拡張 ACL の拒否など）ときは None の代わりにその値を返す。"""
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=d)
-    except PermissionError:  # noqa: NDF401 ファイル: 読む権限の無いファイルは、求められた呼び手だけが実体の違いと分ける
+    except PermissionError:  # 読む権限の無いファイルは、求められた呼び手だけが実体の違いと分ける
         return denied
     except OSError:  # noqa: NDF401 ファイル: 無い・symlink・開けないファイルは確かめた実体でない（呼び手が理由にする）
         return None
@@ -413,31 +413,30 @@ def oauth_hash(oauth: Any) -> str:
     return hashlib.sha256(json.dumps(oauth, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-SEALED = ("generation", "base", "before", "claudeAiOauth")  # `seal` が覆う保留の欄。欠けた欄は None として覆う
-_SEAL_LABEL = b"ndf-relay-pending-seal\0"  # 鍵を導く前置き。組のハッシュ（`base`）と別の値にする
+_SEAL_LABEL = b"ndf-relay-pending-seal\0"  # キーを導く前置き。組のハッシュ（`base`）と別の値にする
 _SEAL_HEX = 64  # `seal` の長さ（SHA-256 の 16 進）
 
 
 def seal_key(base: Mapping[str, Any]) -> bytes:
-    """`seal` の鍵。元の組を前置き付きで SHA-256 にした 32 バイト。
+    """`seal` のキー。元の組を前置き付きで SHA-256 にした 32 バイト。
 
-    組をそのまま鍵にすると、64 バイトを超える組は HMAC が SHA-256 で縮めた値を鍵に使い、それは保留の `base`
-    （`pair_hash`）と同じ値になる。前置きを付けて導いた鍵は 64 バイト以下なので縮められず、`base` からは求められない。"""
+    組をそのままキーにすると、64 バイトを超える組は HMAC が SHA-256 で縮めた値をキーに使い、それは保留の `base`
+    （`pair_hash`）と同じ値になる。前置きを付けて導いたキーは 64 バイト以下なので縮められず、`base` からは求められない。"""
     pair = f"{base.get('accessToken') or ''}\0{base.get('refreshToken') or ''}".encode()  # noqa: NDF501 ファイル: 欠けたトークンは空としてキーにする
     return hashlib.sha256(_SEAL_LABEL + pair).digest()
 
 
 def seal_body(pending: Mapping[str, Any]) -> bytes:
-    """`seal` が覆う中身（`SEALED` の欄を並べた JSON）。"""
-    fields = {k: pending.get(k) for k in SEALED}
+    """`seal` が覆う中身（保留の世代・`base`・`before`・`claudeAiOauth` を並べた JSON）。欠けた欄は None として覆う。"""
+    fields = {k: pending.get(k) for k in ("generation", "base", "before", "claudeAiOauth")}
     return json.dumps(fields, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
 
 
 def pending_seal(base: Mapping[str, Any], pending: Mapping[str, Any]) -> str:
-    """macOS の保留の `seal`。元の組（Keychain の項目のアクセストークンとリフレッシュトークン）から導いた鍵（`seal_key`）で、
+    """macOS の保留の `seal`。元の組（Keychain の項目のアクセストークンとリフレッシュトークン）から導いたキー（`seal_key`）で、
     保留の世代・`base`・`before`・新しい `claudeAiOauth` を覆う HMAC-SHA256。
 
-    鍵は Keychain の中のトークンからしか作れないので、保留のファイルを書き換えられた別の利用者は合う値を作れない。保存先の
+    キーは Keychain の中のトークンからしか作れないので、保留のファイルを書き換えられた別の利用者は合う値を作れない。保存先の
     権限を後から締め直しても、中身が NDF の書いたままかをこれで確かめる。`before` も覆うのは、欄を消すと旧版の保留の判定へ
     進み、同じ組の古い値で後の更新を上書きしうるためである。"""
     return hmac.new(seal_key(base), seal_body(pending), hashlib.sha256).hexdigest()

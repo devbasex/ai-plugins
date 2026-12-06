@@ -608,7 +608,7 @@ class _Creds(NamedTuple):
     spare: Optional[dict[str, Any]] = None
 
 
-def _pick(item: Optional[dict[str, Any]], pending: Optional[Mapping[str, Any]], at: float) -> Optional[dict[str, Any]]:
+def _token_to_send(item: Optional[dict[str, Any]], pending: Optional[Mapping[str, Any]], at: float) -> Optional[dict[str, Any]]:
     """使用率の GET に先に送るトークン。項目のトークンが使えればそれ、使えず保留の新しいトークンが使えればそれ、どちらも
     使えなければ項目のもの（送る前の確かめが理由を返す）。
 
@@ -641,8 +641,8 @@ def _credentials(f: _Fetch) -> Union[_Creds, str, None]:
     """(2) 登録の排他の中で世代・`needs_relogin`・実体を確かめ、`_Creds` か理由の符号を返す。排他を取れなければ None。
 
     書けない保留が残り、項目のトークンが使えず（期限切れ・使用率のスコープが無い）、保留の新しいアクセストークンが
-    使えるなら、それを選ぶ（`_pick`。項目のトークンが期限切れでも、利用者の操作なしに使用率を取れる）。項目のトークンを
-    選んだときは、保留の新しいトークンを拒まれたときの控え（`spare`）にする。"""
+    使えるなら、それを選ぶ（`_token_to_send`。項目のトークンが期限切れでも、利用者の操作なしに使用率を取れる）。項目のトークンを
+    選んだときは、保留の新しいトークンを拒まれたときのバックアップ（`spare`）にする。"""
     try:
         with account_registry.locked(f.store, f.name):
             registered = _registered(f.store, f.name)
@@ -656,7 +656,7 @@ def _credentials(f: _Fetch) -> Union[_Creds, str, None]:
             # 保留の確かめで読んだ資格情報があれば使い回す（macOS で `security` を打ち直さない）
             auth = ready.auth if ready.auth is not None else account_dir.read_auth(ready.local, _target(f))
             o = _oauth_in(auth)
-            chosen = _pick(None if isinstance(o, str) else o, ready.pending, f.clock())
+            chosen = _token_to_send(None if isinstance(o, str) else o, ready.pending, f.clock())
             if chosen is None:
                 return o
             return _Creds(chosen, ready.held, ready.pending if ready.pending not in (None, chosen) else None)
@@ -684,7 +684,7 @@ def _get_with_refresh(f: _Fetch, o: dict[str, Any]) -> Optional[claude_usage.Usa
         spare = None
         if result in _GO_ON and new is not None:
             # 保留に残した新しいトークンは、項目のトークンが使える間は先に送らず、項目のトークンが拒まれたときに送る
-            o, spare = ((_pick(o, new, f.clock()) or new), new) if result == _KEPT else (new, None)
+            o, spare = ((_token_to_send(o, new, f.clock()) or new), new) if result == _KEPT else (new, None)
         return _send_or_spare(f, o, spare)
     status, got = _send(f, o)
     if status != 401:
@@ -886,7 +886,7 @@ def _after_unread(
 def _keep(local: account_dir.Local, f: _Fetch, before: dict[str, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
     """認証ファイルへ当てられなかった成功の応答を保留に書き、`kept_in_pending` を返す（次の確かめで `apply_pending` が当てる）。
 
-    呼び手は、項目のトークンが使えないか拒まれたら、返ったトークンで続ける（`_pick`・`_send_or_spare`）。
+    呼び手は、項目のトークンが使えないか拒まれたら、返ったトークンで続ける（`_token_to_send`・`_send_or_spare`）。
 
     `write_pending` は `local` の実体の設定ディレクトリにだけ書き、元の `claudeAiOauth`（`before`）のハッシュを添える。
     保留も書けなければ `unsaved`。"""

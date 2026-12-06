@@ -273,7 +273,7 @@ def test_5138_macos_seal_of_long_tokens_cannot_be_forged_from_the_base(mac_world
     _put_pending(mac_world, long_old, _oauth(NEW_ACCESS, NEW_REFRESH, LATER))
     body = json.loads(_pending(mac_world).read_text(encoding="utf-8"))
     body["claudeAiOauth"]["refreshToken"] = "fake-other-refresh"  # 権限が緩い間に別の利用者が書き換え、
-    body["seal"] = hmac.new(bytes.fromhex(body["base"]), af.seal_body(body), hashlib.sha256).hexdigest()  # `base` を鍵に作り直した
+    body["seal"] = hmac.new(bytes.fromhex(body["base"]), af.seal_body(body), hashlib.sha256).hexdigest()  # `base` をキーに作り直した
     _write_json(_pending(mac_world), body)
     os.chmod(_pending(mac_world), 0o600)
     api = _Api()
@@ -312,7 +312,7 @@ def test_5138_macos_pending_that_an_acl_denies_reading_does_not_stop_the_fetch(m
 
     def denied(path, flags, mode=0o777, *, dir_fd=None):
         if path == reg.PENDING_FILE and dir_fd is not None:
-            raise PermissionError(13, "denied by ACL")  # 持ち主もモードも合うが、拡張 ACL が読むことを拒む
+            raise PermissionError(13, "denied by ACL")  # オーナーもモードも合うが、拡張 ACL が読むことを拒む
         return real_open(path, flags, mode, dir_fd=dir_fd)
 
     monkeypatch.setattr(ad.account_files.os, "open", denied)
