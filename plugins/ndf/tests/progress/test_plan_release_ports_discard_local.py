@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
+from ndf.core import route
 from ndf.progress.plan import release_ports
 
 BRANCH = "release/v1.0.1"
@@ -45,9 +47,13 @@ def repo(tmp_path):
     return root
 
 
-def _add_worktree(root):
+def _add_worktree(root, marked=True):
+    """NDF の組み立てと同じく作業場所を作る。`marked` なら、テンプレートの手順 `guide-worktree` と同じく管理ディレクトリへ印を書く。"""
     where = root / ".worktrees" / "release" / "v1.0.1"
     _git(root, "worktree", "add", "-q", str(where), BRANCH)
+    if marked:
+        mark = route.params()[release_ports.WORKTREE_MARK].default
+        Path(_git(where, "rev-parse", "--absolute-git-dir"), str(mark)).write_text(f"{BRANCH}\n", encoding="utf-8")
     where.joinpath("bump.txt").write_text("x\n", encoding="utf-8")
     _git(where, "add", "bump.txt")
     _git(where, "commit", "-q", "-m", "bump")
@@ -159,3 +165,24 @@ def test_an_unreadable_branch_fails_as_a_port_error(monkeypatch, repo):
     monkeypatch.setattr(release_ports.git.Git, "commit_or_none", broken)
     with pytest.raises(release_ports.shared.PortError, match=f"ローカルのブランチ {BRANCH} を読めない"):
         _real(repo).discard_local(BRANCH, ["c1"])
+
+
+def test_pr_5319_a_worktree_the_user_made_again_at_the_same_path_is_kept(repo):
+    """r1-8: NDF が作った作業場所を利用者が同じパスに作り直すと、管理ディレクトリも作り直されて印が無くなる。公開済みで変更が無くても
+    消さない（ブランチはその作業場所がチェックアウトしているので残る）。"""
+    where = _add_worktree(repo)
+    head = _git(where, "rev-parse", "HEAD")
+    _git(repo, "worktree", "remove", str(where))
+    _git(repo, "worktree", "add", "-q", str(where), BRANCH)
+    assert _real(repo).discard_local(BRANCH, [head]) == f"{KEPT}作業場所 {where}・ローカルのブランチ {BRANCH}"
+    assert where.exists() and _has_branch(repo)
+
+
+def test_pr_5319_a_branch_that_is_a_symbolic_ref_is_kept_and_its_target_is_untouched(repo):
+    """r1-7: 片付けの対象のブランチがシンボリック参照なら、参照先（利用者の使うブランチ）とその reflog を消さないよう、参照ごと残す。"""
+    _git(repo, "branch", "user-work", BRANCH)
+    _git(repo, "branch", "-D", BRANCH)
+    _git(repo, "symbolic-ref", f"refs/heads/{BRANCH}", "refs/heads/user-work")
+    head = _git(repo, "rev-parse", "refs/heads/user-work")
+    assert _real(repo).discard_local(BRANCH, [head]) == f"{KEPT}ローカルのブランチ {BRANCH}"
+    assert _git(repo, "rev-parse", "--verify", "-q", "refs/heads/user-work") == head

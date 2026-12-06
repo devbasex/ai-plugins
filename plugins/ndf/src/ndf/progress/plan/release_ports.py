@@ -68,6 +68,29 @@ def _run(argv: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         raise shared.PortError(f"{' '.join(argv[:3])} を打てない: {exc}") from None
 
 
+# 書き足しの作業場所を NDF が作った印のファイル名を持つ、テンプレートの差し込みの名前（値は `params.json` の既定だけが持つ）
+WORKTREE_MARK = "mark"
+
+
+def _symbolic(ref: str, root: Path) -> bool:
+    """参照 `ref` がシンボリック参照か。読めなければ、消さない側に倒して真（`symbolic-ref -q` は直接参照で 1、ほかの失敗で 128）。"""
+    done = _run(["git", "symbolic-ref", "-q", "--", ref], root)
+    return done.returncode != 1
+
+
+def _made_by_ndf(where: Path, branch: str) -> bool:
+    """作業場所 `where` の管理ディレクトリに、NDF が `branch` のために作った印（テンプレート `lanes-release` の手順 `guide-worktree` が
+    書く、差し込み `mark` の既定の名前のファイル）があるか。読めなければ偽。"""
+    done = _run(["git", "rev-parse", "--absolute-git-dir"], where)
+    if done.returncode != 0:
+        return False
+    mark = str(route.params()[WORKTREE_MARK].default)
+    try:
+        return (Path(done.stdout.strip()) / mark).read_text(encoding="utf-8").strip() == branch
+    except (OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 印を読めない作業場所は NDF が作ったと確かめられないので残す
+        return False
+
+
 def _has_untracked(where: Path) -> bool:
     """作業場所 `where` に追跡していないファイル（無視対象を含む）があるか。読めなければ、消さない側に倒して真。
 
@@ -578,24 +601,27 @@ class _Real:
         """書き足しの作業場所（`.worktrees/<branch>`）とローカルのブランチのうち、失うものの無いものを消す。残した理由を返す。
 
         失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更も、追跡していない
-        ファイル（無視対象を含む）も無いことである。利用者が置いたファイルは NDF が作ったものでないので消さない。
+        ファイル（無視対象を含む）も無いことである。利用者が置いたファイルは NDF が作ったものでないので消さない。作業場所は、NDF が
+        作った印（テンプレートの差し込み `mark` のファイル）がブランチ名と一致するものだけを消す（PR 5319 の r1-8）。ブランチは、シンボリック参照でない
+        ものだけを、参照先を辿らずに消す（PR 5319 の r1-7）。
         """
         where = places.resolve("worktrees", self.root) / branch
         left = []
         # 作業場所を先に消す。作業場所がチェックアウトしている間はブランチを消さないため
-        if not self._discard_worktree(where, published):
+        if not self._discard_worktree(where, branch, published):
             left.append(f"作業場所 {where}")
         if not self._discard_branch(branch, published):
             left.append(f"ローカルのブランチ {branch}")
         return f"未 push か未コミット・追跡していないファイルがあり得るので残した: {'・'.join(left)}" if left else ""
 
-    def _discard_worktree(self, where: Path, published: Sequence[str]) -> bool:
-        """作業場所 `where` を、失うものが無ければ消す。消せたか、もともと無ければ真。残したら偽。"""
+    def _discard_worktree(self, where: Path, branch: str, published: Sequence[str]) -> bool:
+        """作業場所 `where` を、NDF が `branch` のために作ったもので、失うものが無ければ消す。消せたか、もともと無ければ真。残したら偽。"""
         if not (where / ".git").exists():
             return True
         # 未コミットの変更がある作業場所は、`--force` の無い削除を git が断る。無視対象のファイルは git が黙って消すので先に調べる
         return (
-            self._published(where, "HEAD", published)
+            _made_by_ndf(where, branch)
+            and self._published(where, "HEAD", published)
             and not _has_untracked(where)
             and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
         )
@@ -609,11 +635,13 @@ class _Real:
             raise shared.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
         if held is None:
             return True
-        # 確かめた先頭 `held` を条件に消す。確かめの後にブランチが進めば `update-ref` が断る。チェックアウト中のブランチは消さない
+        # 確かめた先頭 `held` を条件に消す。確かめの後にブランチが進めば `update-ref` が断る。チェックアウト中のブランチは消さない。
+        # シンボリック参照は、比較が参照先の値で通り、チェックアウトの確かめが参照元の名前で通るので消さない。削除も参照先を辿らない（r1-7）
         return (
-            self._published(self.root, held, published)
+            not _symbolic(ref, self.root)
+            and self._published(self.root, held, published)
             and not self._checked_out(ref)
-            and _run(["git", "update-ref", "-d", ref, held], self.root).returncode == 0
+            and _run(["git", "update-ref", "--no-deref", "-d", ref, held], self.root).returncode == 0
         )
 
     def _checked_out(self, ref: str) -> bool:
