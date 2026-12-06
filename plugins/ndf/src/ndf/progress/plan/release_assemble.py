@@ -274,9 +274,10 @@ class Ports(NamedTuple):
       GraphQL の照会 1 回に並べる数の上限は `github.pull-heads-per-query`。質問の間に HEAD を照らす観測（I6）と記録の前の判定（I7）が読む
     - `close_pull(number)`: PR を閉じる
     - `branch_head(branch)`: リモートのブランチの先頭のコミット。ブランチが無ければ None
-    - `delete_branch(branch, commit)`: 先頭が `commit` のときだけリモートのブランチを削除する。断られたら偽
+    - `delete_branch(branch, commit)`: 先頭が `commit` のときだけ、照会したリポジトリのブランチを削除する。消せなければ理由（送り先を
+      確かめられない・断られた）、消せば空の文字列
     - `discard_local(branch, published)`: 書き足しの作業場所とローカルのブランチのうち、先頭が `published` に含まれ、未コミットの
-      変更が無いものを消す。残したものがあればその理由、無ければ空の文字列
+      変更も追跡していないファイルも無いものを消す。残したものがあればその理由、無ければ空の文字列
     - `release_record(number)`: 本番へ入れた版上げの PR のリリースの `version` と、リリース記録の PR `release`（含めた PR のうち番号が
       最も小さいもの）。本番へ入っていないか、含めた PR のすべてがリリース記録を持つまで None
     - `strategy()`: 記録の時点のブランチ戦略の設定（`release_recorded` の保存先の種類と届け先を決める）
@@ -303,7 +304,7 @@ class Ports(NamedTuple):
     pull_heads: Callable[[Sequence[int]], Mapping[int, Optional[Mapping[str, Any]]]]
     close_pull: Callable[[int], None]
     branch_head: Callable[[str], Optional[str]]
-    delete_branch: Callable[[str, str], bool]
+    delete_branch: Callable[[str, str], str]
     discard_local: Callable[[str, Sequence[str]], str]
     pushed_head: Callable[[str], Optional[str]]
     release_record: Callable[[int], Optional[Mapping[str, Any]]]
@@ -423,8 +424,9 @@ def _delete_remote(branch: str, now: Optional[str], recorded: Any, ports: Ports)
         return True, f"ブランチ {branch} は既に無い"
     if now != recorded:
         return False, f"ブランチ {branch} の先頭 {now} が、計画の記録した HEAD {recorded} と違う（ほかのコミットが積まれた）"
-    if not ports.delete_branch(branch, str(recorded)):
-        return False, f"ブランチ {branch} の削除が断られた（記録した HEAD {recorded} の後に push された）"
+    refused = ports.delete_branch(branch, str(recorded))
+    if refused:
+        return False, f"ブランチ {branch} を削除できない: {refused}"
     return True, f"ブランチ {branch} を削除した"
 
 

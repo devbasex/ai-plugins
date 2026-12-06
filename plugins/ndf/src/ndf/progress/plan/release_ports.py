@@ -38,7 +38,7 @@ from ndf.contracts import causes, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, places, route
 from ndf.core.plan import assemble_decide, records, runner
 from ndf.core.plan.files import read_json
-from ndf.progress import command
+from ndf.progress import command, units_sync
 from ndf.progress.lane import launch as lane_launch
 from ndf.progress.plan import release_assemble as ra
 from ndf.values import ASSEMBLED_NOTICE, DISPATCH_EVENT
@@ -66,6 +66,12 @@ def _run(argv: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 
 
 @contextlib.contextmanager
+def _untracked(where: Path) -> bool:
+    """作業場所 `where` に追跡していないファイル（無視対象を含む）があるか。読めなければ、消さない側に倒して真。"""
+    done = _run(["git", "ls-files", "--others", "--directory", "-z"], where)
+    return done.returncode != 0 or bool(done.stdout.strip("\0"))
+
+
 def _github_failure(what: str) -> Iterator[None]:
     """GitHub の失敗（`GitHubError`）を `PortError` にする。"""
     try:
@@ -443,14 +449,16 @@ class _Real:
     def discard_local(self, branch: str, published: Sequence[str]) -> str:
         """書き足しの作業場所（`.worktrees/<branch>`）とローカルのブランチのうち、失うものの無いものを消す。残した理由を返す。
 
-        失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更が無いことである。
+        失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更も、追跡していない
+        ファイル（無視対象を含む）も無いことである。利用者が置いたファイルは NDF が作ったものでないので消さない。
         """
         where = places.resolve("worktrees", self.root) / branch
         left = []
         if (where / ".git").exists():
-            # 未コミットと未追跡の変更がある作業場所は、`--force` の無い削除を git が断る
+            # 未コミットの変更がある作業場所は、`--force` の無い削除を git が断る。無視対象のファイルは git が黙って消すので先に調べる
             if not (
                 self._published(where, "HEAD", published)
+                and not _untracked(where)
                 and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
             ):
                 left.append(f"作業場所 {where}")
@@ -459,11 +467,19 @@ class _Real:
             held = git.Git(self.root).commit_or_none(ref)
         except git.GitError as exc:
             raise ra.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
-        if held is not None:
-            # `branch -D` は、どこかの作業場所がチェックアウトしているブランチを断る
-            if not (self._published(self.root, ref, published) and _run(["git", "branch", "-D", "--", branch], self.root).returncode == 0):
-                left.append(f"ローカルのブランチ {branch}")
-        return f"未 push か未コミットがあり得るので残した: {'・'.join(left)}" if left else ""
+        # 確かめた先頭 `held` を条件に消す。確かめの後にブランチが進めば `update-ref` が断る。チェックアウト中のブランチは消さない
+        if held is not None and not (
+            self._published(self.root, held, published)
+            and not self._checked_out(ref)
+            and _run(["git", "update-ref", "-d", ref, held], self.root).returncode == 0
+        ):
+            left.append(f"ローカルのブランチ {branch}")
+        return f"未 push か未コミット・追跡していないファイルがあり得るので残した: {'・'.join(left)}" if left else ""
+
+    def _checked_out(self, ref: str) -> bool:
+        """どこかの作業場所が `ref` をチェックアウトしているか。一覧を読めなければ、消さない側に倒して真。"""
+        done = _run(["git", "worktree", "list", "--porcelain"], self.root)
+        return done.returncode != 0 or f"branch {ref}" in done.stdout.splitlines()
 
     def pushed_head(self, branch: str) -> Optional[str]:
         """書き足しの作業場所（`.worktrees/<branch>`）の HEAD のうち、リモートのブランチに含まれるもの。無ければ None。"""
@@ -507,11 +523,19 @@ class _Real:
     def _published(self, cwd: Path, ref: str, published: Sequence[str]) -> bool:
         return any(_run(["git", "merge-base", "--is-ancestor", ref, c], cwd).returncode == 0 for c in published)
 
-    def delete_branch(self, branch: str, commit: str) -> bool:
+    def delete_branch(self, branch: str, commit: str) -> str:
+        """先頭が `commit` のときだけ、照会したリポジトリ（`self.hub.repo`）のブランチを消す。消せなければ理由、消せば空の文字列。
+
+        リモート名へ送ると `pushurl` や URL の読み替えで別のリポジトリにも届くので、送り先が照会したリポジトリの 1 件だけで、git が
+        読み替えない URL であることを確かめ（`units_sync.push_url`）、その URL へ直接送る。`--no-follow-tags` で手元のタグを一緒に公開しない。
+        """
+        url, errors = units_sync.push_url(git.Git(self.root), self.hub.repo)
+        if url is None:
+            return f"送り先を確かめられないので削除しない: {'・'.join(errors)}"
         ref = f"refs/heads/{branch}"
-        done = _run(["git", "push", f"--force-with-lease={ref}:{commit}", "--", self.remote, f":{ref}"], self.root)
+        done = _run(["git", "push", "--no-follow-tags", f"--force-with-lease={ref}:{commit}", "--", url, f":{ref}"], self.root)
         # 先頭が `commit` でなければリモートが stale info で断る（断りは削除の失敗として返す）
-        return done.returncode == 0
+        return "" if done.returncode == 0 else f"記録した HEAD {commit} の後に push されたか、リモートが断った"
 
 
 def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:

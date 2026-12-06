@@ -152,9 +152,9 @@ class FakeReleasePorts:
     def _delete(self, branch, commit):
         self.calls.append(("delete", branch, commit))
         if self.refuse_delete or self.branches.get(branch) != commit:
-            return False
+            return "リモートが断った"
         del self.branches[branch]
-        return True
+        return ""
 
 
 # `BUMP` の PR を作った、成功した組み立ての実行と、その実行が注記で残した作った PR

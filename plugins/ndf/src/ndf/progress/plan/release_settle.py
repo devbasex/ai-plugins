@@ -311,7 +311,7 @@ def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapp
         if not _unchanged(spec, ready, st):
             return ra._moved_on("観測の後にまとめたリリースの回答か起動の記録が変わった")
         done, reason = ra.cleanup_bump(ready.body, ports)
-        return _write_withdrawal(spec, ready, moved, None if done else _leftover_of(ready, reason, ports), st)
+        return _write_withdrawal(spec, ready, moved, reason, None if done else _leftover_of(ready, reason, ports), st)
 
 
 def _unchanged(spec: Mapping[str, Any], ready: lane.Request, opened: store.Store) -> bool:
@@ -324,9 +324,17 @@ def _unchanged(spec: Mapping[str, Any], ready: lane.Request, opened: store.Store
 
 
 def _write_withdrawal(
-    spec: Mapping[str, Any], ready: lane.Request, moved: Mapping[str, str], leftover: Optional[dict[str, Any]], opened: store.Store
+    spec: Mapping[str, Any],
+    ready: lane.Request,
+    moved: Mapping[str, str],
+    cleaned: str,
+    leftover: Optional[dict[str, Any]],
+    opened: store.Store,
 ) -> dict[str, Any]:
-    """取り下げの記録（`returned`・`release_leftover`・`release_ready` のクローズ）を 1 つのトランザクションで書く。"""
+    """取り下げの記録（`returned`・`release_leftover`・`release_ready` のクローズ）を 1 つのトランザクションで書く。
+
+    クローズの理由には、片付けた対象（PR・ブランチ・記録の HEAD）と片付けの結果 `cleaned` を載せ、何を消したかを計画の履歴に残す。
+    `_settling` が排他の中で `ready` が開いていることを確かめた後なので、計画を読み直さずにクローズの事象を書く。"""
     with _settling(spec, ready.key, opened) as got:
         if got is None:
             return ra._moved_on("観測の後にまとめたリリースの進みが変わった")
@@ -337,7 +345,10 @@ def _write_withdrawal(
         if leftover is not None:
             reason = f"取り下げたリリースのブランチを削除できない: {leftover['reason']}"
             out["request"] = table.open_request(conn, spec["plan_id"], leftover, reason, ra.ACTOR)
-        table.close_request(conn, spec["plan_id"], ready.key, "スプリントの PR の HEAD が動いたので質問を取り下げた", actor=ra.ACTOR)
+        body = ready.body
+        target = f"版上げの PR #{body.get('pr')}・ブランチ {body.get('branch')}（記録の HEAD {body.get('recorded_head')}）"
+        closed = f"スプリントの PR の HEAD が動いたので質問を取り下げた。片付けの対象: {target}。結果: {cleaned}"
+        table._append(conn, spec["plan_id"], [model.EventDraft("request_closed", ra.ACTOR, ready.key, reason=closed)])
     return out
 
 
