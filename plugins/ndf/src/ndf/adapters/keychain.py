@@ -156,9 +156,14 @@ def _utf8(raw: bytes) -> Optional[str]:
     return text if text.encode("utf-8") == raw else None
 
 
+def _primary_args(config_dir: str, environ: Mapping[str, str]) -> list[str]:
+    """主キー（アカウント名とサービス名の組）で項目を指す引数（`-a` と `-s`）。"""
+    return ["-a", account_name(environ), "-s", service_name(config_dir)]
+
+
 def read(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
     """主キーの項目の値を読む。16 進で出た値は元に戻し、戻せない出力は `failed`。"""
-    args = ["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir), "-w"]
+    args = ["find-generic-password", *_primary_args(config_dir, environ), "-w"]
     got = _run(args, None, seconds)
     if got.kind != "ok":
         return got
@@ -201,7 +206,7 @@ def delete(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Op
     if mark is not None:
         args = ["delete-generic-password", *_marked_args(config_dir, mark)]
     else:
-        args = ["delete-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)]
+        args = ["delete-generic-password", *_primary_args(config_dir, environ)]
     got = _run(args, None, seconds)
     return _without_value(got, "ok" if got.kind == "not_found" else got.kind)
 
@@ -213,7 +218,7 @@ def deleted(got: Result) -> bool:
 
 def present(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
     """主キー（アカウント名とサービス名）の項目があるかを引く（値は読まない）。あれば `ok`、無ければ `not_found`。"""
-    got = _run(["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)], None, seconds)
+    got = _run(["find-generic-password", *_primary_args(config_dir, environ)], None, seconds)
     return _without_value(got)
 
 
