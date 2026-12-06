@@ -130,6 +130,8 @@ class Scope:
     walked: list[Path] = field(default_factory=list)
     # 範囲の中の本文だけを読む規則（`run.RAW_RULES`）が本文を読んだファイル。その規則だけを選んだ検査が結果のファイルの件数に使う
     scanned: list[Path] = field(default_factory=list)
+    # 1 回の検査の中で、複数の規則が使う値を 1 回だけ作って置く場所（規則のモジュールが自分の名前のキーで置く）
+    shared: dict[str, Any] = field(default_factory=dict)
 
     @cached_property
     def settings(self) -> dict[str, Any]:

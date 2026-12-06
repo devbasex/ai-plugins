@@ -158,7 +158,7 @@ def pattern(words: Mapping[str, str], standalone: Set[str] = frozenset()) -> re.
 def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     """プラグインの下のすべての文字のファイルから、禁止する語（移行中の語を除く）を行ごとに拾う。"""
     conf = rules["words"]
-    banned = banned_words(scope.repo_root, conf["glossary_config"])
+    banned = _shared_banned(scope, conf)
     found_pattern = pattern(banned.reasons, banned.standalone)
     if found_pattern is None:
         return []
@@ -178,7 +178,7 @@ def migrating(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     移行中の語を含む長い廃止した語（`banned-word` が行ごとに落とす語）の中の出現を数えない。
     """
     conf = rules["words"]
-    banned = banned_words(scope.repo_root, conf["glossary_config"])
+    banned = _shared_banned(scope, conf)
     every = {**banned.reasons, **banned.migrating}
     found_pattern = pattern(every, banned.standalone) if banned.migrating else None
     if found_pattern is None:
@@ -190,6 +190,14 @@ def migrating(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
         for no, line in _lines_with(src.text, banned.migrating):
             found += _line_findings(matcher, src, no, line, allowed)
     return found
+
+
+def _shared_banned(scope: Scope, conf: Mapping[str, Any]) -> BannedWords:
+    """禁止する語。1 回の検査で用語集の設定と用語集を 1 回だけ読み、`check` と `migrating` で共有する（`scope.shared`）。"""
+    key = f"{__name__}.banned"
+    if key not in scope.shared:
+        scope.shared[key] = banned_words(scope.repo_root, conf["glossary_config"])
+    return scope.shared[key]
 
 
 def _text_sources(scope: Scope, conf: Mapping[str, Any]) -> list[Source]:

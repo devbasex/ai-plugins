@@ -109,15 +109,16 @@ data = os.environ.get("X", "")  # noqa: NDF502 利用者の入力: 未設定は�
 | 場合 | 結果 |
 | --- | --- |
 | 件数が基準と同じ | 通る |
-| 件数が基準より多い（重複や移行中の語を増やした） | 落ちる。理由と件数を `ratchet.json` の行に出す。指摘の全件は `--only <規則>` を渡したときだけ出すので、変更の前のコードの出力と比べて増えた分を減らす |
+| 件数が基準より多い（重複や移行中の語を増やした） | 落ちる。理由と件数を `ratchet.json` の行に出す。あわせて、変更したファイルにある指摘を出す（下の箇条書き）。出た指摘から自分が足した箇所を探して直す。移行中の語なら、用語集が示す語に書き換える |
 | 件数が基準より少ない（重複や移行中の語を減らして基準を据え置いた） | 落ちる。`ndf check --write-spec` が基準を今の件数へ下げるので、`ratchet.json` を同じ Pull Request に含める |
 | 基準が、変更の前の基準より大きい（`--ratchet-base <commit>` を渡したとき） | 落ちる。基準を上げる経路は無い |
 
+- 件数が基準より多いときに出す指摘は、`--ratchet-base` の commit（渡さなければ `HEAD`）から変えたファイルと、Git に追加していないファイルにあるものである。CI では Pull Request で変えたファイルになる。手元でコミットした後に確かめるときは `--ratchet-base origin/main` のようにマージ先を渡す。指摘の全件は `--only <規則>` を渡したときに出る
 - CI は `--ratchet-base HEAD^1`（Pull Request・merge queue・push のどれも、変更の前の先頭）を渡す。その commit に `ratchet.json` が無ければ引き上げを見ない。commit を読めなければ検査を止める（`config_broken`）
 - `measured` と `commit` は、基準を書いた日と、その時の `HEAD` である
 - 構文の誤りで読めないファイルがあれば、件数が足りないので比べず、基準も下げない
 - `--only` がラチェットを当てる規則を選んでいなければ、基準を読まず、比べず、`--write-spec` でも下げない
-- ラチェットを当てる規則を足すときは、`run.py` の `RATCHETED` と `ratchet.json` の両方に書く。基準の行が無い規則は検査を止める（`config_broken`）
+- ラチェットを当てる規則を足すときは、`run.py` の `RATCHETED` と `ratchet.json` の両方に書く。件数が 1 件以上で基準の行が無い規則は検査を止める（`config_broken`）。`ratchet.json` に `RATCHETED` に無い規則の行があるとテストが落ちる
 
 ## 上限の設定の読み手の規則
 
@@ -209,7 +210,8 @@ plugins/ndf/bin/ndf check                     # 書かずに検査する（CI �
 移行中の廃止した語は、行ごとには落とさず、出現の件数が増えたときに落とす。移行中の語は、既存の用例が多くてすぐには書き換えられない廃止した語で、用語集の設定の `check.banned.migrating` に書く。
 
 - `banned-word` は、移行中の語を行ごとには落とさない。代わりに規則 `banned-word-migrating` が出現を数え、上の「ラチェット」が基準と比べる
-- 数える範囲は `banned-word` と同じで、プラグインの下の文字のファイルである。Git に追加していないファイルも数える。手元の `ndf check` と CI（`script-structure-check`）で結果は変わらない
+- 数える範囲は `banned-word` と同じで、作業場所にある、プラグインの下の文字のファイルである。Git に追加していないファイルも数える
+- 手元の `ndf check` と CI（`script-structure-check`）の件数が一致するのは、両方が同じファイルを数えるときである。手元では Pull Request に含めない下書きのファイルも数えるので、基準を `ndf check --write-spec` で下げるときは、Pull Request に含めるファイルだけがある作業場所で実行する。下書きに移行中の語が残ったまま下げると、CI では件数が基準より少なくなって落ちる
 - 既存の出現は、基準の件数の中にあるので落ちない。コマンドの入出力や設定で定めた値（Factory の結果の値、設計書の「設計の結果」の表の列名など）を含む行を編集しても、値を残せば件数は変わらない。同じ行に説明の文として移行中の語を足すと件数が増えて落ちる
 - 説明の文を書き換えて件数が減ったら、`ndf check --write-spec` で基準を下げ、`ratchet.json` を同じ変更に含める
 - 対象は書いた語と同じ語だけである。その語を含む別の廃止した語は、`banned-word` が行ごとに落とし続ける
@@ -218,7 +220,8 @@ plugins/ndf/bin/ndf check                     # 書かずに検査する（CI �
 
 1. 説明の文の出現を、用語集が示す語へ書き換える
 2. 定めた値が残るファイルは、`rules.json` の `words.examples` にファイル・語・理由を書いて外す。値は書き換えない
-3. 件数が 0 になったら、その語を `migrating` から外し、`banned-word` が行ごとに落とすようにする。すべての語を外したら、`ratchet.json` の `banned-word-migrating` の行も消す
+3. 件数が 0 になったら、その語を `migrating` から外し、`banned-word` が行ごとに落とすようにする
+4. すべての語を外したら、`ratchet.json` の `banned-word-migrating` の行を消す。`run.py` の `RATCHETED` の規則は残してよい（件数が 0 の規則は行が無くても比べない）。最後に `ndf check` とテスト（`tests/checks/test_ratchet.py`・`tests/checks/test_words.py`）が通ることを確かめる
 
 ## 不変条件
 
