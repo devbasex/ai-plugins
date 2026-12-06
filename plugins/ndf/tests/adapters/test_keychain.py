@@ -72,11 +72,23 @@ def test_service_name_normalizes_to_nfc() -> None:
         ({"USER": "alice.b-c_1"}, "alice.b-c_1"),
         ({"USER": "al ice"}, "claude-code-user"),
         ({"USER": "アリス"}, "claude-code-user"),
-        ({"USER": ""}, "claude-code-user"),
-        ({}, "claude-code-user"),
     ],
 )
 def test_account_name(environ: dict[str, str], expected: str) -> None:
+    assert keychain.account_name(environ) == expected
+
+
+@pytest.mark.parametrize("environ", [{"USER": ""}, {}])
+@pytest.mark.parametrize(
+    ("login", "expected"),
+    [("bob", "bob"), (None, "claude-code-user"), ("bo b", "claude-code-user")],
+    ids=["login-name", "lookup-failed", "unusable-login-name"],
+)
+def test_account_name_without_user_uses_the_login_name(
+    monkeypatch: pytest.MonkeyPatch, environ: dict[str, str], login: Optional[str], expected: str
+) -> None:
+    # claude と同じく USER が無いか空なら os.userInfo().username、引けないか使えない名前なら claude-code-user
+    monkeypatch.setattr(keychain, "_login_name", lambda: login)
     assert keychain.account_name(environ) == expected
 
 
@@ -195,7 +207,6 @@ def test_line_fits_does_not_start_security(fake) -> None:
 
 
 DELETE = [keychain.SECURITY, "delete-generic-password", "-a", "alice", "-s", SERVICE]
-DELETE_BY_SERVICE = [keychain.SECURITY, "delete-generic-password", "-s", SERVICE]
 
 
 def test_delete_removes_the_primary_key_item(fake) -> None:
@@ -204,23 +215,13 @@ def test_delete_removes_the_primary_key_item(fake) -> None:
     assert [c["args"] for c in f.calls] == [DELETE]
 
 
-def test_delete_retries_by_service_only_when_the_primary_key_is_missing(fake) -> None:
-    # USER が書いたときと違う環境の項目も残さない（決定 4）
-    f = fake(44, 0)
-    assert keychain.delete(CONF, ENV, 120).kind == "ok"
-    assert [c["args"] for c in f.calls] == [DELETE, DELETE_BY_SERVICE]
-
-
-def test_delete_treats_a_missing_item_as_deleted(fake) -> None:
-    f = fake(44, 44)
+def test_delete_treats_a_missing_item_as_deleted_without_retrying_by_service(fake) -> None:
+    # サービス名だけで打ち直すと、ハッシュが一致した別の設定ディレクトリの項目まで消しうる（決定 4・9）
+    f = fake(44)
     got = keychain.delete(CONF, ENV, 120)
     assert (got.kind, got.code) == ("ok", 44)
-    assert [c["args"] for c in f.calls] == [DELETE, DELETE_BY_SERVICE]
-
-
-def test_delete_returns_the_failure_of_the_retry(fake) -> None:
-    fake(44, 36)
-    assert keychain.delete(CONF, ENV, 120).kind == "locked"
+    assert [c["args"] for c in f.calls] == [DELETE]
+    assert f.calls[0]["timeout"] == 120
 
 
 @pytest.mark.parametrize(
@@ -233,7 +234,8 @@ def test_delete_returns_the_failure_of_the_retry(fake) -> None:
     ids=["read", "write", "delete"],
 )
 @pytest.mark.parametrize("environ", [{"USER": "al ice"}, {"USER": 'a"b'}, {}])
-def test_an_unusable_user_names_the_fallback_account(fake, call: Any, environ: dict[str, str]) -> None:
+def test_an_unusable_user_names_the_fallback_account(fake, monkeypatch: pytest.MonkeyPatch, call: Any, environ: dict[str, str]) -> None:
+    monkeypatch.setattr(keychain, "_login_name", lambda: None)
     f = fake((0, "v\n"))
     assert call(environ).kind == "ok"
     sent = f.calls[0]["input"] or ""

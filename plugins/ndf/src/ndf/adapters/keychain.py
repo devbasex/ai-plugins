@@ -1,9 +1,9 @@
 """macOS の Keychain の項目を `security` コマンドで読み書きする（#5138 の決定 4・8）。
 
 項目の名前は claude と同じ規則で組む（サービス名は設定ディレクトリの文字列のハッシュ、アカウント名は子へ渡す環境の
-`USER` から `account_name` で求める）。NDF は claude と同じ項目を指す。読む・書くは主キー（アカウント名とサービス名の
-組）の項目を指し、消すは主キーで見つからなければサービス名だけで打ち直す（`USER` が書いたときと違う環境の項目を
-残さない。決定 4）。
+`USER` から `account_name` で求める）。NDF は claude と同じ項目を指す。読む・書く・消すは主キー（アカウント名と
+サービス名の組）の項目だけを指す。消すをサービス名だけで打ち直すと、ハッシュが偶然一致した別の設定ディレクトリの
+項目まで消しうるので打ち直さない（決定 4・9）。
 資格情報の値は起動引数に出さず、`security -i` の標準入力にだけ 16 進（`-X`）で渡す（I5）。1 行の上限を超える行は
 起動引数へ切り替えず、`security` を起動せずに `too_long` を返す。終了コードと打ち切りは決定 8 の表の種類へ分ける。
 `security` の標準エラーは結果に入れない。待ちの上限は呼び手が `relay.keychain`・`relay.keychain-prompt` から渡す。
@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import pwd
 import re
 import subprocess
 import time
@@ -54,9 +56,18 @@ def service_name(config_dir: Optional[str]) -> str:
 
 
 def account_name(environ: Mapping[str, str]) -> str:
-    """claude が使う項目のアカウント名。`USER` が無いか英数字と `._-` 以外を含めば `claude-code-user`。"""
-    user = environ.get("USER")
+    """claude が使う項目のアカウント名。claude と同じく `USER` を使い、無いか空ならプロセスの利用者名を使う。
+    利用者名を引けないか、名前が英数字と `._-` 以外を含めば `claude-code-user`。"""
+    user = environ.get("USER") or _login_name()
     return user if user is not None and user.isascii() and _ACCOUNT_OK.fullmatch(user) else FALLBACK_ACCOUNT
+
+
+def _login_name() -> Optional[str]:
+    """プロセスの実効 UID の利用者名（claude が使う Node の `os.userInfo().username` と同じ）。引けなければ None。"""
+    try:
+        return pwd.getpwuid(os.geteuid()).pw_name
+    except (KeyError, OSError):  # noqa: NDF401 ファイル: 利用者のデータベースに無ければ claude と同じ予備の名前にする
+        return None
 
 
 def _kind(code: int) -> str:
@@ -136,15 +147,11 @@ def write(config_dir: str, environ: Mapping[str, str], payload: str, seconds: fl
 
 
 def delete(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
-    """主キーの項目を消す。見つからなければ `-a` を付けずにサービス名だけでもう 1 回消し、それも見つからなければ
-    消えているとして `ok`。打ち直しの待ちの上限は 1 回目の残りで、`seconds` は 2 回の合計。"""
-    service = service_name(config_dir)
-    first = _run(["delete-generic-password", "-a", account_name(environ), "-s", service], None, seconds)
-    if first.kind != "not_found":
-        return Result(first.kind, code=first.code, seconds=first.seconds)
-    got = _run(["delete-generic-password", "-s", service], None, seconds - first.seconds)
+    """主キーの項目だけを 1 回の起動で消す。見つからなければ消えているとして `ok`（打ち直しても結果が変わらない）。"""
+    args = ["delete-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)]
+    got = _run(args, None, seconds)
     kind = "ok" if got.kind == "not_found" else got.kind
-    return Result(kind, code=got.code, seconds=first.seconds + got.seconds)
+    return Result(kind, code=got.code, seconds=got.seconds)
 
 
 def exists(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
