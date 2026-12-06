@@ -4,6 +4,22 @@
 
 この設計で新設する関数は 20 個を超え、シグネチャを変える既存の関数もあるので、設計書に畳まず別ファイルに書く。
 
+この文書は、次の語を設計書と同じ意味で使う（定義は設計書の「今の姿」の語の表・「用語」・決定 6・決定 10 にある）。
+
+| 語 | 意味 |
+| --- | --- |
+| conductor・worker | conductor はスプリントの進行を取りまとめる AI で、cross-review を起動し、結果を読んで次を決める。worker は conductor から 1 つの作業を頼まれる AI |
+| 相手役・席 | 相手役は、cross-review で指摘を挙げるレビュー担当の AI。同時に起動する 1 つ分を 1 席と呼ぶ |
+| 責了 | ラウンドの上限に達したとき、直した側の責任でレビュー済みとして終える終わり方 |
+| 欠け | 結果 JSON の `outputs.gaps` の 1 件。未解決の指摘や理由の無い見送り（`skip_without_reason`）など、残っている間は収束・責了にしないもの |
+| MVV 判定・承認ゲートを MVV 判定で省く | MVV はプロジェクトの判断基準（使命・価値観と原則の表）。承認ゲートで AI の MVV 判定が「従う」で、ほかの確かめにも当たらないとき、人に問わずに通すこと。`pace` が `fast`・`auto` の進め方だけが省く |
+| 保留 | 承認ゲートを MVV 判定で省かせず、人に問わせる見送り（`mvv_decide.defer_holds` が真になるもの） |
+| MVV の記録 | 見送った指摘と保留を残す記録（`mvv-review`）。承認ゲートの判定が読む |
+| C・P の番号・`protect` | C・P の番号は、NDF の共通原則の表（C<番号>）かプロジェクト MVV の表（P<番号>）の「必ず人の承認が要る操作」に当たると相手役が付けた番号（C7 は設定 `.ndf/` や指示書の書き換え）。`protect` は、秘密・認証認可・利用者のデータ・戻せない操作に当たると付けた印（指摘の基準 2）。どちらかを持つ指摘は、設計の不足として見送らせず人に問う |
+| 人に問う区分と #5204 | 人に問う見送りの区分は、今は `needs_user` である。別の課題 #5204（見送りの区分を作り直す。承認済み・未実装）が入ると `gate` に替わる |
+| ラウンドの区分（`round_pool`） | 修正担当の会話を続けてよい範囲を表す名前。工程の進行が工程を入り直すたびに変わり、同じ工程の打ち直しでは変わらない。見送りの区分とは別物である |
+| ユニット・単位 | スプリントの作業を分けた 1 つの単位。単位の PR では、単位の範囲を `NDF_UNIT_FILE` で渡す |
+
 ## モジュールマップ
 
 ```text
@@ -142,7 +158,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `fixer_scope` | `criteria_decide.py` | 新設 | `fixer_scope(design_pr: bool) -> str` | 直してよい範囲と直してはいけない範囲の文。設計の PR は設計書を直してよい文 |
-| `reviewer_scope` | `criteria_decide.py` | 新設 | `reviewer_scope() -> str` | 範囲と設計の外の指摘を重くしない 1 文と、軽くしない 2 つの例外 |
+| `reviewer_scope` | `criteria_decide.py` | 新設 | `reviewer_scope() -> str` | PR の範囲と設計の外の指摘を critical・major にしない 1 文と、範囲によらず重要度を下げない 2 つの例外（`protect` の指摘と C・P の番号の指摘） |
 | `design_gap_howto` | `criteria_decide.py` | 新設 | `design_gap_howto() -> str` | 設計の不足の返し方と、例外を人に問う区分で返す書き方 |
 | `threat_scope_of` | `criteria_decide.py` | 新設 | `threat_scope_of(raw: Mapping[str, Any], where: str) -> str` | `threat_scope` を検証して返す。無ければ空文字 |
 | `read_settings` | `settings.py` | 変更 | `read_settings(main: Path, worktree: Path, defaults: bool = True) -> ReviewSettings`（シグネチャは同じ） | `threat_scope` を、信頼できる置き方のときだけ読む |
@@ -267,7 +283,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `review_prompt` | 範囲・脅威・重くしない 1 文が入り、基準 2 と承認が要る操作は軽くしない文が入る | ユニットの PR では単位の範囲と並んで入る。`scope`・`threat` が空でも 1 文は入る | — |
+| `review_prompt` | PR の範囲・脅威の範囲と、範囲と設計の外の指摘を critical・major にしない 1 文が入る。`protect` の指摘（指摘の基準 2）と、必ず人の承認が要る操作の指摘は重要度を下げない文も入る | ユニットの PR では単位の範囲と並んで入る。`scope`・`threat` が空でも 1 文は入る | — |
 
 ## 修正担当の起動と会話の記録（`fixer.py`・`resume_decide.py`・`drive.py` の `_start`）
 
@@ -645,7 +661,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
   - 保留の追加との一貫: `answer` の排他（`store.approval_lock`）は承認のステートマシンごとで、`hold` は別の PR の状態ファイルと MVV の記録を更新するので、照らし直しの後に保存された保留は、この排他では止められない。そこで、排他を広げず、保留の世代を照合する。照らし直しで比べた集合の指紋 `holds_digest`（承認されていない `hold_uid` を昇順に並べた sha256）を、GitHub へ書く承認の証跡と回答の事象の両方に書く。証跡を有効と認める側（`core/merge_approval.merge_judgment`。リリースや設計のマージの前に、PR の証跡の行から有効な承認を選ぶ処理）は、その時点の承認されていない保留を選び直して指紋を作り、証跡の `holds_digest` と違えば証跡を無効として扱う。照らし直しの後に保留が足されても、その保留を確認していない承認の証跡ではリリースもマージも進まない
 - PR コメントと承認資料の分け方: これまで `_judge_pull` はゲートの出力の `holds` を、PR コメント（`_recorded` が書く判定の記録。公開されうる）と承認資料の両方に使っていた。`review_holds(hidden=publish.WITHHELD)` が伏せるのは伏せて書いた記録だけで、投稿先の閲覧範囲は判定しない。そこで、出所 `design_gap` の保留は 2 つに分けて渡す
   - PR コメント（`outcome["holds"]`）: 件数と、公開してよい参照（保留の PR へのリンクと `hold_uid`）だけ。指摘の本文・`design_missing`・`hold` の理由・例外の根拠の文は渡さない
-  - 承認資料（`outcome["material_holds"]`。`asking.py` が資料へ直接書く）: 保留ごとの PR へのリンク・`hold_uid`・例外の根拠。例外の根拠は、MVV の記録の行の `protect` か C・P の番号である。どちらも無い保留（機械が見分けられず、conductor が `hold` で承認へ移した保留）では、根拠として「conductor が承認へ移した」ことと、その理由 `hold_reason` を示す。指摘の本文・`design_missing`・`hold_reason` は、保留を作った PR の状態ファイルの指摘の行（`hold_uid` で引く）から読み、資料の保存先の閲覧範囲を限れるとき（#5204 の承認資料と同じ確かめ）だけ載せる。読めないか限れないときは、件数と参照先に加えて、承認者が自分の手元で理由を読める場所（状態ファイルのパスと指摘の id。中身は載せない）を載せる。どちらの場合も、承認者は conductor が通常の見送りから承認へ移した理由を確かめられる
+  - 承認資料（`outcome["material_holds"]`。`asking.py` が資料へ直接書く）: 保留ごとの PR へのリンク・`hold_uid`・例外の根拠。例外の根拠は、MVV の記録の行の `protect` か C・P の番号である。どちらも無い保留（機械が見分けられず、conductor が `hold` で承認へ移した保留）では、根拠として「conductor が承認へ移した」ことと、その理由 `hold_reason` を示す。指摘の本文・`design_missing`・`hold_reason` は、保留を作った PR の状態ファイルの指摘の行（`hold_uid` で引く）から読み、資料の保存先の閲覧範囲を限れるとき（確かめ方は #5204 の設計 [issue-5204-design.md](./issue-5204-design.md) が承認資料に使うものと同じ）だけ載せる。読めないか限れないときは、件数と参照先に加えて、承認者が自分の手元で理由を読める場所（状態ファイルのパスと指摘の id。中身は載せない）を載せる。どちらの場合も、承認者は conductor が通常の見送りから承認へ移した理由を確かめられる
 - `_judge_pull` の順序: リリース承認ゲートでは、判定（`judge_with`）の前に `GitHub.titled_issues(["design-gap"])` を 1 回呼ぶ。`GitHubError` なら `design_gap_unread` を真にし、承認資料の欄には `None` を渡す（`design_gap_lines` が「読めなかった」と書く）。読めれば同じ並びを承認資料の欄に渡し、2 回読まない。
 - `titled_issues`: `issue_numbers` と同じ件数の確かめ（`totalCount` と合わなければ `GitHubError`）と、ページ数の上限（`github.list-pages`）を使う。ページのクエリ（`github_pulls.ISSUE_PAGE`）へ `title` を足す。
 
