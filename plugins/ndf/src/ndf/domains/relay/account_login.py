@@ -288,7 +288,7 @@ def _start_held(store: Path, name: str, environ: Mapping[str, str], now: float) 
         rfd = os.open(d / PENDING_FIFO, os.O_RDWR)  # 読み手を先に持つ（2 回目の書き込みを待たせない）
         ofd = os.open(d / PENDING_OUT, os.O_WRONLY | os.O_APPEND)
         try:
-            proc = _spawn_login(claude, env, rfd, ofd)
+            proc = subprocess.Popen([claude, "auth", "login"], env=env, stdin=rfd, stdout=ofd, stderr=ofd, start_new_session=True)
         except OSError as exc:
             raise LoginError("precondition", f"claude auth login を起動できない（{exc}）") from exc
         finally:
@@ -306,11 +306,6 @@ def _start_held(store: Path, name: str, environ: Mapping[str, str], now: float) 
         if not ok:
             discard_pending(store, name, environ)
     return Added(name, needs_code=True, url=url, expires_at=reg.iso_utc(expires))
-
-
-def _spawn_login(claude: str, env: Mapping[str, str], stdin: int, out: int) -> subprocess.Popen:
-    """`claude auth login` を新しいセッションで起動する（標準入力は認可コードの FIFO、出力は `login.out`）。"""
-    return subprocess.Popen([claude, "auth", "login"], env=env, stdin=stdin, stdout=out, stderr=out, start_new_session=True)
 
 
 def _wait_until(done: Callable[[], bool], seconds: float) -> bool:

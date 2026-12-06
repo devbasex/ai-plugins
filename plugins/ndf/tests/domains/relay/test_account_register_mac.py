@@ -24,7 +24,9 @@ class _Login:
         self.fds: list[int] = []
         self.envs: list[dict] = []
 
-    def __call__(self, claude, env, stdin, out):
+    def __call__(self, argv, *, env, stdin, stdout, **_):
+        assert argv[1:] == ["auth", "login"]
+        out = stdout
         self.envs.append(dict(env))
         self.fds.append(os.dup(stdin))  # 2 回目の書き込みが読み手の無い FIFO で失敗しないよう、子の代わりに持つ
         os.write(out, b"Open https://claude.ai/oauth/authorize?x=1\n")
@@ -118,7 +120,7 @@ def mac(tmp_path, monkeypatch):
     login = _Login()
     monkeypatch.setattr(account_login, "_claude", lambda: "claude")
     monkeypatch.setattr(account_login, "require_claude", lambda claude, env: None)
-    monkeypatch.setattr(account_login, "_spawn_login", login)
+    monkeypatch.setattr(account_login.subprocess, "Popen", login)
     monkeypatch.setattr(account_login, "_start_time", lambda pid: None)  # 子は生きていない（止めるシグナルを送らない）
     monkeypatch.setattr(account_login, "_identity", lambda claude, config_dir, environ: reg.Identity("a@example.com", "o1", "Org"))
     store = tmp_path / "store"
