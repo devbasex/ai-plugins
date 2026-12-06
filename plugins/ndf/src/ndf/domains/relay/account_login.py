@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Mapping, NamedTuple, Optional
+from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 
 import psutil
 
@@ -215,7 +215,8 @@ def discard_pending(store: Path, name: str, environ: Optional[Mapping[str, str]]
     d = reg.pending_dir(store, name)
     if account_files.keeps_in_keychain() and (d / PENDING_FILE).is_file() and _pending_config(store, name).is_dir():
         got = account_files.item_delete(_target(store, name, os.environ if environ is None else environ, pending=True))
-        if not isinstance(got, str) and got.kind != "ok":
+        # 保存先の拒否（文字列）も項目を消せていないので、ディレクトリを残す（保存先を直した後の打ち直しが同じ項目を消す）
+        if isinstance(got, str) or got.kind != "ok":
             raise keychain_failure(got, name)
     reg.discard(d)
 
@@ -246,20 +247,38 @@ def sweep_pending(store: Path, now: float, raise_for: Optional[str] = None) -> s
     return gone
 
 
-def _committed(store: Path, name: str) -> bool:
-    """確定が済んでいるか（確定の記録の世代が、本登録の `account.json` の世代と同じ）。残るのは捨て損ねた途中のディレクトリだけ。"""
+def _settled(store: Path, name: str) -> bool:
+    """確定の後始末まで済んでいるか（本登録の `account.json` の世代が記録と同じで、前の世代の片付けの成功を記録が示す）。
+
+    残るのは捨て損ねた途中のディレクトリだけである。世代が同じでも片付けが済んでいなければ、打ち直しが記録から片付け直すので残す。"""
     rec = account_register.read_commit(store, name)
-    return rec is not None and account_register.current_generation(store, name) == rec["generation"]
+    return (
+        rec is not None
+        and bool(rec.get(account_register.SETTLED))
+        and account_register.current_generation(store, name) == rec["generation"]
+    )
 
 
 def _discard_expired(store: Path, name: str, now: float, strict: bool = False) -> bool:
     """その名前の登録の排他の中で期限を確かめ直し、過ぎていれば捨てて真。排他を持つ処理があれば待たずに偽。
 
-    項目を消せなければ偽（`strict` なら、その `LoginError` を投げる）。"""
+    項目を消せなければ偽（`strict` なら、その `LoginError` を投げる）。
+
+    確定の記録（`commit.json`）のあるディレクトリは、後始末まで済んだもの（`_settled`）だけをディレクトリごと消し、Keychain の
+    項目には触れない（途中の項目は確定が突き合わせて消し終えており、今その名前にある項目は NDF が作ったと確かめられない）。
+    消せなければ見送る。後始末の済んでいない記録は、打ち直しが続けるので残す。"""
     try:
         with reg.locked(store, name, wait=0):
-            if not _expired(store, name, now) or (_commit_path(store, name).exists() and (strict or not _committed(store, name))):
-                return False  # 確定の途中（commit.json があり、本登録の世代が違う）は捨てない。打ち直しが続ける。登録する名前（strict）は、確定が済んでいても打ち直しの続きが登録済みとして返す
+            if not _expired(store, name, now):
+                return False
+            if _commit_path(store, name).exists():
+                if strict or not _settled(store, name):
+                    return False  # 確定か後始末の途中は打ち直しが続ける。登録する名前（strict）は、打ち直しの続きが登録済みとして返す
+                try:
+                    reg.discard(reg.pending_dir(store, name))
+                except OSError:  # noqa: NDF401 ファイル: 消せない別の名前のディレクトリは見送り、指定された名前の登録を続ける
+                    return False
+                return True
             discard_pending(store, name)
             return True
     except reg.AccountLockTimeout:  # noqa: NDF401 ファイル: 処理中の登録は見送る
@@ -438,13 +457,17 @@ def _discard_after(store: Path, name: str, environ: Mapping[str, str]) -> None:
         pass
 
 
-def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
+def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: float, settle: Settle = None) -> Optional[Added]:
     """macOS: 確定の記録（`commit.json`）の続きから確定を続ける。新しいログインは始めない（I20）。
 
+    記録の有無は登録の排他の中で見直す。排他を待つ間にほかの名前の登録の掃除が、後始末まで済んだ記録を消していれば、
+    残っている登録から登録済みの結果を返す（登録が無いか登録し直しを待つ状態なら None。呼び手は記録の無い登録として続ける）。
     `account.json` まで置いた後なら後始末（前の世代の片付けと途中のディレクトリの削除）だけを続ける。それより前なら、
     確定を始めたときの登録が残っていること（世代が同じ）と、名前と本人がほかの登録と重ならないことを確かめ直してから続ける。
     外れれば確定を捨てて止まる（削除された登録を復活させない・重なる登録を確定しない）。"""
     with reg.locked(store, name):
+        if not _commit_path(store, name).is_file():
+            return _registered(store, name)
         rec = account_register.read_commit(store, name)
         if rec is None:  # 読めない記録は続きが分からない。途中の状態を捨てて 1 回目からやり直す
             discard_pending(store, name, environ)
@@ -463,6 +486,17 @@ def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: fl
         mac = account_register.MacCommit(environ, body, settle, rec, final_written=written)
         account_register.register_mac(store, name, _pending_config(store, name), who, now, mac)
         return added
+
+
+def _registered(store: Path, name: str) -> Optional[Added]:
+    """登録済みの結果（確定が済んだ登録）。登録が無いか、登録し直しを待つ（`needs_relogin`）か、読めなければ None。"""
+    try:
+        acc = reg.load(store, name)
+    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は登録済みとして返さない（呼び手が記録の無い登録として確かめる）
+        return None
+    if acc is None or acc.needs_relogin:
+        return None
+    return Added(name, needs_code=False, email=acc.email, org_name=acc.org_name or None)  # noqa: NDF501 ファイル: 組織名の無い本人は null
 
 
 def _start_over(name: str, why: str) -> LoginError:
@@ -547,7 +581,9 @@ def add(
     sweep_pending(store, now, raise_for=name)
     reg.check_name(name)
     if _commit_path(store, name).is_file():
-        return _continue_commit(store, name, environ, now, settle)
+        done = _continue_commit(store, name, environ, now, settle)
+        if done is not None:
+            return done
     check_name(store, name)
     if code is None:
         reg.ensure_free(store, name)  # 使用中の名前ではログインを始めない（認可を済ませた後に拒まない）
@@ -560,22 +596,53 @@ def logout(store: Path, name: str, environ: Mapping[str, str]) -> bool:
     claude = shutil.which(claude_adapter.CLAUDE)
     if claude is None:
         return False
-    p = _auth(claude, reg.account_dir(store, name), environ, "logout")
+    # 子へ渡す設定ディレクトリの文字列（I17）。macOS の Keychain の項目の名前はこの文字列から決まるので、削除の前に
+    # 確かめた項目（`check_item`）と同じ文字列を渡す（保存先が相対パスでも、確かめた項目と別の項目を指さない）
+    p = _auth(claude, reg.child_config_dir(store, name), environ, "logout")
     return p is not None and p.returncode == 0
 
 
-def check_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[tuple[str, str]]:
-    """本登録の項目を消してよい対象か（I1。`security` は打たない）。拒めば (原因の種類, 文)。"""
-    refused = account_files.check_target(_target(store, name, environ))
-    if refused is None:
+def _own_mark(store: Path, name: str) -> Optional[str]:
+    """今の登録の確定が本登録の項目へ付けた識別子（登録の世代）。識別子に使えない世代（旧い登録）や読めない登録は None。"""
+    try:
+        gen = reg.generation(store, name)
+    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は項目の持ち主を確かめられない
         return None
-    err = keychain_failure(refused, name, remove=True)
-    return err.kind, str(err)
+    return gen if keychain.valid_mark(gen) else None
+
+
+def check_item(store: Path, name: str, environ: Mapping[str, str]) -> Union[bool, tuple[str, str]]:
+    """本登録の項目を消してよいか。呼ぶ側が登録の排他を持ち、ログアウトより前に呼ぶ。
+
+    まず対象がアカウント専用のディレクトリかを確かめ（I1。`security` は打たない）、拒めば (原因の種類, 文)。通れば、その名前の
+    項目に今の登録の世代の識別子が付いているかを引く（値は読まない）。付いていれば真（ログアウトと削除の対象）。付いていなければ
+    偽で、項目が無いか、識別子の無い旧い登録の項目か、別のアカウントが同じ名前で作った項目なので、ログアウトも削除もせずに残す
+    （ログアウトはサービス名だけで項目を消すため）。引けなければ (原因の種類, 文)。"""
+    target = _target(store, name, environ)
+    refused = account_files.check_target(target)
+    if refused is not None:
+        err = keychain_failure(refused, name, remove=True)
+        return err.kind, str(err)
+    mark = _own_mark(store, name)
+    if mark is None:
+        return False
+    got = account_files.item_marked(target, mark)
+    if account_files.item_missing(got):
+        return False
+    if isinstance(got, str) or got.kind != "ok":
+        err = keychain_failure(got, name, remove=True)
+        return err.kind, str(err)
+    return True
 
 
 def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[tuple[str, str]]:
-    """本登録の項目を消す。消せたか項目が無ければ None、失敗なら (原因の種類, 文)。"""
-    got = account_files.item_delete(_target(store, name, environ))
+    """本登録の項目のうち、今の登録の世代の識別子が付いたものだけを消す（ログアウトで消せなかったときの後始末）。
+
+    消せたか項目が無ければ None、失敗なら (原因の種類, 文)。識別子の違う項目には触れない。"""
+    mark = _own_mark(store, name)
+    if mark is None:
+        return None
+    got = account_files.item_delete(_target(store, name, environ), mark=mark)
     if not isinstance(got, str) and (got.kind == "ok" or account_files.item_missing(got)):
         return None
     err = keychain_failure(got, name, remove=True)

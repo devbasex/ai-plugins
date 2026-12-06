@@ -475,13 +475,17 @@ class Removal(NamedTuple):
     kept: bool  # 残りを消した後も、同じ名前の今の登録が残っている（残りの後に登録し直された）
     logged_out: Optional[bool] = None  # 今の登録を外したときのログアウトの成否（残りだけを消したときは None）
     blocked: Optional[tuple[str, str]] = None  # 対象の確かめか項目の削除で止まった (原因の種類, 文)。登録は外していない
+    item_kept: bool = False  # 本登録の項目がこの登録のものと確かめられず、ログアウトも削除もせずに残した（macOS）
 
 
 class ItemOps(NamedTuple):
-    """本登録の項目（macOS）の削除に使う 2 つの操作。どちらも失敗なら (原因の種類, 文) を返し、成功なら None を返す。"""
+    """本登録の項目（macOS）の削除に使う 2 つの操作。
 
-    guard: Callable[[], Optional[tuple[str, str]]]  # 対象の確かめ（`release` より前）
-    purge: Callable[[], Optional[tuple[str, str]]]  # 項目の削除（`release` の後・登録を外す前）
+    `guard` は対象と持ち主の確かめ（`release` より前）で、拒めば (原因の種類, 文)、項目がこの登録のものなら真、確かめられなければ偽。
+    `purge` は、この登録の項目だけを消す後始末（ログアウトが通らなかったときだけ）で、失敗なら (原因の種類, 文)、成功なら None。"""
+
+    guard: Callable[[], Union[bool, tuple[str, str]]]
+    purge: Callable[[], Optional[tuple[str, str]]]
 
 
 def remove_account(
@@ -504,8 +508,12 @@ def remove_account(
     呼び出し元がこの前にほかの排他（使用率の取得の排他）を待つときは、それを待つ前に見た `removing` を `seen` へ渡す。
     省けばここで見る。
 
-    `item`（macOS。本登録の項目）の `guard`（対象を確かめる）は `release` より前に、`purge`（項目を消す）は `release` の後・
-    登録を外す前に、2 の分岐だけで呼ぶ。どちらも失敗を返せば登録を外さず `Removal.blocked` で返す（`guard` が拒めば `release` も呼ばない）。
+    `item`（macOS。本登録の項目）は 2 の分岐だけで使う。`guard`（対象と持ち主を確かめる）を `release` より前に呼び、拒めば
+    `release` を呼ばず登録も外さずに `Removal.blocked` で返す。項目がこの登録のものと確かめられなければ、`release` も `purge` も
+    呼ばずに登録だけを外し、`Removal.item_kept` で返す（ログアウトはサービス名だけで項目を消すので、別のアカウントの項目を消さない）。
+    この登録のものなら `release` を呼び、ログアウトが通らなかったときだけ `purge`（この登録の識別子の付いた項目だけを消す）を呼ぶ。
+    ログアウトが通れば claude が項目を消しているので `purge` を呼ばない（`security` の起動を増やさない）。`purge` が失敗を返せば
+    登録を外さず `Removal.blocked` で返す。
 
     登録も残りも無ければ `NotRegistered`、消え残れば `OSError`（打ち直すと 1 から）。
     """
@@ -520,11 +528,14 @@ def remove_account(
             raise NotRegistered(f"登録されていない: {name}")
         refuse_in_use(store, name)
         _refuse_shared_dir(store, name)
-        blocked = item.guard() if item else None
-        if blocked:
-            return Removal(leftovers=False, kept=False, blocked=blocked)
+        owned = item.guard() if item else True
+        if isinstance(owned, tuple):
+            return Removal(leftovers=False, kept=False, blocked=owned)
+        if not owned:
+            _unregister(store, name, settle)
+            return Removal(leftovers=False, kept=False, item_kept=True)
         out = release()
-        blocked = item.purge() if item else None
+        blocked = item.purge() if item and not out else None
         if blocked:
             return Removal(leftovers=False, kept=False, logged_out=out, blocked=blocked)
         _unregister(store, name, settle)

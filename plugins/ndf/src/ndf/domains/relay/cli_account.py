@@ -279,7 +279,7 @@ def _acc_capacity(store: Path, a: argparse.Namespace) -> int:
 
 
 def _item_ops(store: Path, name: str) -> Optional[account_registry.ItemOps]:
-    """macOS（本登録の項目が Keychain にある）のときだけ、項目の確かめと削除を返す。"""
+    """macOS（本登録の項目が Keychain にある）のときだけ、項目の対象と持ち主の確かめと、この登録の項目だけの削除を返す。"""
     if not account_login.account_files.keeps_in_keychain():
         return None
     return account_registry.ItemOps(
@@ -334,7 +334,13 @@ def _acc_remove(store: Path, a: argparse.Namespace) -> int:
                 f"同じ名前の今の登録は残した（前の削除の後に登録し直された）。外すなら ndf relay account remove {name} をもう一度打つ"
             )
         return result.emit(result.result(TOOL, result.OK, f"外した登録の残りを消した: {name}", items=[item], warnings=warnings))
-    if not got.logged_out:
+    if got.item_kept:
+        warnings.insert(
+            0,
+            "Keychain の項目がこの登録のものと確かめられなかったので、ログアウトせず項目も残した（登録は外した）。"
+            "不要なら利用者がキーチェーンアクセスで確かめて消す",
+        )
+    elif not got.logged_out:
         warnings.insert(0, "claude auth logout が通らなかった（登録は外した）")
     return result.emit(result.result(TOOL, result.OK, f"外した: {name}", items=[item], warnings=warnings))
 

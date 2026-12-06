@@ -232,23 +232,45 @@ def test_5138_remove_account_guard_refusal_skips_release_and_keeps_the_registrat
     assert got.blocked == ("refused", "共有と同じ") and calls == [] and reg.names(store) == ["work1"]
 
 
-def test_5138_remove_account_purge_runs_after_release_and_a_failure_keeps_the_registration(tmp_path):
+def test_5138_remove_account_purge_runs_only_after_a_failed_logout_and_a_failure_keeps_the_registration(tmp_path):
     store = tmp_path / "store"
     _account(store, "work1", generation="g1")
     order, fail = [], [True]
     got = reg.remove_account(
         store,
         "work1",
-        lambda: order.append("release") or True,
+        lambda: order.append("release") or False,
         item=reg.ItemOps(
-            guard=lambda: order.append("guard"),
+            guard=lambda: order.append("guard") or True,
             purge=lambda: order.append("purge") or (("precondition", "ロック") if fail[0] else None),
         ),
     )
     assert order == ["guard", "release", "purge"] and got.blocked == ("precondition", "ロック") and reg.names(store) == ["work1"]
     fail[0] = False  # 打ち直すと同じ分岐を通り、項目が消えて登録が外れる
-    got = reg.remove_account(store, "work1", lambda: True, item=reg.ItemOps(guard=lambda: None, purge=lambda: None))
+    got = reg.remove_account(store, "work1", lambda: False, item=reg.ItemOps(guard=lambda: True, purge=lambda: None))
     assert got.blocked is None and reg.names(store) == []
+
+
+def test_5138_remove_account_skips_purge_when_the_logout_succeeded(tmp_path):
+    store = tmp_path / "store"
+    _account(store, "work1", generation="g1")
+
+    def purge():
+        raise AssertionError("ログアウトが通れば purge は呼ばれない")
+
+    got = reg.remove_account(store, "work1", lambda: True, item=reg.ItemOps(guard=lambda: True, purge=purge))
+    assert got == reg.Removal(leftovers=False, kept=False, logged_out=True) and reg.names(store) == []
+
+
+def test_5138_remove_account_keeps_an_item_not_owned_by_the_registration(tmp_path):
+    store = tmp_path / "store"
+    _account(store, "work1", generation="g1")
+
+    def boom():
+        raise AssertionError("持ち主を確かめられない項目にはログアウトも削除も打たない")
+
+    got = reg.remove_account(store, "work1", boom, item=reg.ItemOps(guard=lambda: False, purge=boom))
+    assert got == reg.Removal(leftovers=False, kept=False, item_kept=True) and reg.names(store) == []
 
 
 def test_5138_remove_account_leftovers_branch_touches_neither_guard_nor_purge(tmp_path, monkeypatch):
