@@ -38,8 +38,8 @@ plugins/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/core/issue_docs.py` | 変更 | 文書のパスを組み立て、パスから番号と種類を読み、旧い形を新しい形へ対応付ける | `core.plan.inputs_decide` | モジュール | 新設: `dir_name`・`doc_path`・`issue_dir_numbers`・`dir_numbers`・`legacy_parts`・`migrated_path`・`current_path`・`chosen_path`。変更: `design_issues`・`plan_issues`・`requirements_issue`・`requirements_path`・定数 `DESIGN_FILE`・`PLAN_FILE`・`PLAN_PATH`・`REQUIREMENTS_FILE`・`REQUIREMENTS_PATH` |
-| `plugins/ndf/src/ndf/domains/records/issues_decide.py` | 新設 | 閉じた Issue の文書・移行の計画・移行と片付けの再開の段階を決める | `core.issue_docs` | モジュール | `issue_dirs`・`stale_items`・`verdict`・`migration_plan`・`ref_rewrites`・`migrate_resume`・`cleanup_resume`・`purge_rows`・`refusal_key`・`refused`・`approval`・`resent`・`list_disposal` |
-| `plugins/ndf/src/ndf/domains/records/issues_cmd.py` | 新設 | 作業場所と GitHub を読み、判定を呼び、ファイルを移す・退避する | `issues_decide`・`core.issue_docs`・`adapters.git`・`adapters.github`・`contracts.worker_paths`・`progress.store`・`domains.records.glossary` | モジュール | `needs_scan`・`scan`・`issue_states`・`check`・`propose`・`answer`・`migrate`・`commit_moves`・`apply_moves`・`cleanup`・`purge`・`rename_noreplace`・`add_parsers` |
+| `plugins/ndf/src/ndf/domains/records/issues_decide.py` | 新設 | 閉じた Issue の文書・移行の計画・移行と片付けの再開の段階を決める | `core.issue_docs` | モジュール | `issue_dirs`・`stale_items`・`legacy_items`・`verdict`・`migration_plan`・`ref_rewrites`・`migrate_resume`・`cleanup_resume`・`purge_rows`・`purge_resume`・`refusal_key`・`refused`・`approval`・`resent`・`list_disposal` |
+| `plugins/ndf/src/ndf/domains/records/issues_cmd.py` | 新設 | 作業場所と GitHub を読み、判定を呼び、ファイルを移す・退避する | `issues_decide`・`core.issue_docs`・`core.places`・`adapters.git`・`adapters.github`・`contracts.worker_paths`・`progress.store`・`domains.records.glossary` | モジュール | `needs_scan`・`scan`・`issue_states`・`due_lists`・`check`・`propose`・`answer`・`migrate`・`commit_moves`・`apply_moves`・`cleanup`・`purge`・`rename_noreplace`・`add_parsers` |
 | `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | `ndf records issues` の 5 つのコマンドを登録する | `issues_cmd` | モジュール | `_parser`（`issues_cmd.add_parsers(sub)` を足すだけ） |
 | `plugins/ndf/src/ndf/domains/records/spec.py` | 変更 | 文書を消した後、空になった Issue のディレクトリを消す | `contracts.worker_paths` | モジュール | 変更: `finalize`。新設: `_remove_empty_dirs` |
 | `plugins/ndf/src/ndf/core/requirements_docs.py` | 変更 | 作業場所では Issue のディレクトリを下りて読み、コミットでは新旧の候補から選ぶ | `core.issue_docs` | モジュール | 変更: `worktree_candidates`・`tree_candidates`・`_listed`・`lookup` |
@@ -233,6 +233,13 @@ plugins/ndf/
 
 満たす決定: 決定 3（「だれが、いつ `migrate` を打つか」）、受け入れ条件 2
 
+片付けの流れ（設計書の決定 5）: この節の `_complete`・`_cmd_cancel`・`_drive`（入口）は、流れの最後の完全な削除を呼ぶ。
+
+1. `propose` が、人に聞く一覧を保存する。一覧の「行」は、ファイル 1 つである
+2. `answer` が、その一覧への人の回答を工程の記録へ書く
+3. `cleanup --list` が、承認された行のファイルを退避先へ移し、中身を一覧と照合する
+4. スプリントを完了か中止にしたとき、`purge`（`cleanup --purge`）が、照合済みの行の退避先のファイルを完全に消す
+
 分け方の理由: 計画を作る判定は `issues_decide.migration_plan` に置き、`run.py` はその結果を次の手へ変えるだけにする。`ndf progress next` と `work` が共有する `_drive` の中、`_compared_move` の後で `play_move` の前に置くので、どの再開の経路も通る（決定 3）。
 
 ### 関数の仕様
@@ -241,7 +248,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `_migration_move` | `progress/run.py` | 新設 | `(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]` | 次の操作（`Move`）が工程を動かす操作（開始と `Action.RESUME`）であるときに、調べる作業場所の移行の計画を作り、`migrate` のコマンド・人への質問・止まりのどれかを結果として返す。返す物が無ければ警告を足して None を返す |
 | `_drive` | `progress/run.py` | 変更 | 変えない | `_compared_move` の後、`play_move` の前に `_migration_move` を呼び、結果があればそれを返す |
-| `_complete` | `progress/run.py` | 変更 | 変えない | 事象 `completed` を書いた後に、そのスプリントについて `issues_cmd.purge(st, main_dir, hub, machine_id)` を同期で呼ぶ。止まっても完了は保ち、打ち直しのコマンドを結果の `next` に入れる（完了したスプリントの `next` はほかの操作に使わない）。退避先に残した行は `warnings` に載せる |
+| `_complete` | `progress/run.py` | 変更 | 変えない | 事象 `completed` を書いた後に、そのスプリントについて `issues_cmd.purge(st, main_dir, hub, machine_id)` を同期で呼ぶ。`purge` が止まってもスプリントの完了は取り消さず、打ち直しのコマンドを結果の `next` に入れる（完了したスプリントの `next` はほかの操作に使わない）。退避先に残した行は `warnings` に載せる |
 | `_cmd_cancel` | `progress/command.py` | 変更 | 変えない | 事象 `cancelled` を書いた後に、同じく `issues_cmd.purge` を同期で呼ぶ。止まったときと残した行の扱いは `_complete` と同じ。そのステートマシンを契機にした一覧が無ければ、一覧のディレクトリを 1 回読むだけで終わる |
 | `_drive`（入口） | `progress/run.py` | 変更 | 変えない | 最初に `issues_cmd.due_lists(st, main_dir)` で、続きの必要な一覧を手元のファイルと工程の記録だけから選ぶ。あれば、スプリントごとに `ndf records issues cleanup --purge --machine <ID>` を背景で起動し、待たずに今の工程を進める。起動したことと打ち直しのコマンドは `warnings` にだけ載せ、今のスプリントの `next` は変えない |
 
@@ -409,7 +416,7 @@ plugins/ndf/
 
 満たす決定: 決定 3・4・5・7、受け入れ条件 1・10・11・12
 
-分け方の理由: ファイル・Git・GitHub・進捗の保存先を読み書きする処理をここに集め、判定は `issues_decide` に渡す。`migrate` のコミットを作る関数（`commit_moves`）と、利用者のインデックスと作業ツリーを動かす関数（`apply_moves`）を分ける。決定 3 の手順 1〜3 と 5〜7 の間に記録を書いて、再開の境にするためである。上書きしない移動（`rename_noreplace`）は `migrate` と `cleanup` の両方で使うので 1 つにする。
+分け方の理由: ファイル・Git・GitHub・進捗の保存先を読み書きする処理をここに集め、判定は `issues_decide` に渡す。`migrate` のコミットを作る関数（`commit_moves`）と、利用者のインデックスと作業ツリーを動かす関数（`apply_moves`）を分ける。設計書の決定 3 の「移行のコミットの作り方」の手順のうち、コミットを作る 1〜3 と、ブランチ・インデックス・作業ツリーを動かす 5〜7 の間（手順 4）で移行の進み具合の記録を書き、再開の境にするためである。上書きしない移動（`rename_noreplace`）は `migrate` と `cleanup` の両方で使うので 1 つにする。
 
 ### 関数の仕様
 
