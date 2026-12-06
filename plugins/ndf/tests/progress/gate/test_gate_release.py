@@ -630,10 +630,10 @@ def test_an_approval_without_the_value_fails_with_the_names_and_is_not_relaunche
         # ただしマージで届いたと言えない手動の行は、まとめの PR の届け先にしない（r4-4）
         ({"store": "versioned", "delivery": ROW, "bundle": 900}, ("versioned", None)),
         ({"store": "none", "delivery": ROW, "bundle": 900}, ("none", None)),
-        # channel を省き、本番でないブランチで動く行は、まとめの PR を本番へ入れても届いていない（r5-4）
-        ({"store": "none", "delivery": {**PREVIEW, "branch": "preview"}, "bundle": 900}, ("none", None)),
-        # branch を明示した行は、反映を確かめていない外のオーガナイザーの回答のファイルでは届け先にしない（r7-8）
-        ({"store": "none", "delivery": {**PREVIEW, "branch": "main"}, "bundle": 900}, ("none", None)),
+        # branch を明示した行も、オーガナイザーが照合した届け先として申告どおり記録する（PR 5212 の r10-3）。本番でないブランチの行を
+        # 返さないのは書き手の照合（計画は records --landed がマージ先で選ぶ。r5-4）で、回答を読む側は照らし直さない
+        ({"store": "none", "delivery": {**PREVIEW, "branch": "main"}, "bundle": 900}, ("none", {**PREVIEW, "branch": "main"})),
+        ({"store": "none", "delivery": {**PREVIEW, "branch": "preview"}, "bundle": 900}, ("none", {**PREVIEW, "branch": "preview"})),
     ],
 )
 def test_the_recorded_delivery_is_kept_only_when_it_reaches_production(reply, want):
@@ -641,12 +641,12 @@ def test_the_recorded_delivery_is_kept_only_when_it_reaches_production(reply, wa
     assert release._recorded_where({"result": "released", **reply}) == want
 
 
-def test_5119_a_verified_bundle_record_keeps_the_delivery_its_landing_chose():
-    """計画の記録の届け先は、`records --landed` が PR のマージ先で選んだもの。回答を読む時点の設定で照らし直さない（PR 5212 の r7-6・r7-7）。"""
+def test_5119_a_bundle_record_keeps_the_delivery_with_an_explicit_branch_as_answered():
+    """届け先は、オーガナイザー（計画の記録も外のオーガナイザーの回答のファイルも）が今回の承認対象と反映コミットを照合したもの。
+    回答を読む時点の設定で照らし直さず、明示したブランチの行も申告どおり記録する（PR 5212 の r7-6・r7-7・r10-3）。"""
     row = {**PREVIEW, "branch": "main"}
     reply = {"result": "released", "store": "none", "delivery": row, "bundle": 900}
-    assert release._recorded_where(reply, verified=True) == ("none", row)
-    assert release._recorded_where(reply) == ("none", None)
+    assert release._recorded_where(reply) == ("none", row)
 
 
 # --- 現状固定（I-003 の前に take_reply が承認・却下ごとに answer へ渡す出力と保存先を固定する） -----------------------
@@ -676,6 +676,14 @@ def test_current_an_approval_carries_the_version_the_record_pr_the_delivery_and_
     assert a.value == run.APPROVED and a.by == "organizer"
     assert a.outputs == {"product_version": DIST, "release_pr": "https://x/pull/9", "delivery": ROW}
     assert a.release_store == "none"
+
+
+def test_5119_an_external_bundle_approval_carries_the_delivery_with_an_explicit_branch(st, new_table, flow, tmp_path, monkeypatch):
+    """外のオーガナイザーの回答のファイルが返した、明示したブランチの届け先も、照合済みとしてそのまま出力へ写す（PR 5212 の r10-3）。"""
+    row = {**PREVIEW, "branch": "main"}
+    reply = {"result": "released", "version": "11.0.0", "bundle": 900, "store": "none", "delivery": row}
+    a = _replied(st, new_table, flow, tmp_path, monkeypatch, reply)
+    assert a.outputs == {"product_version": "11.0.0", "release_bundle": "900", "delivery": row} and a.release_store == "none"
 
 
 def test_current_a_rejection_carries_no_outputs_and_no_store_even_with_them_in_the_reply(st, new_table, flow, tmp_path, monkeypatch):

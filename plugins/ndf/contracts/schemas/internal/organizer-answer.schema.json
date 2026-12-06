@@ -14,6 +14,9 @@
           {"type": "integer", "minimum": 1},
           {"type": "string", "pattern": "^[1-9][0-9]*$"}
         ]
+      },
+      "delivery": {
+        "description": "本番の届け先の 1 行（文脈の delivery へ写す）。外のオーガナイザーが今回の承認対象と反映コミットを照合した届け先だけを書く。NDF は照らし直さず、branch を明示した行も申告どおり記録する（ndf.progress.gate.release._recorded_where。本番に届く行で文脈の delivery の形に合うときだけ写す）。確かめられなければ省くか null"
       }
     }
   }

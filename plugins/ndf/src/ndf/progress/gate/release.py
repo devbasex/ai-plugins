@@ -259,7 +259,7 @@ RELEASED_OUTPUTS = {"version": PRODUCT_VERSION, "release": RELEASE_PR, "bundle":
 RELEASE_STORES = STORE_KINDS
 
 
-def _recorded_where(reply: Mapping[str, Any], verified: bool = False) -> tuple[Optional[str], Optional[dict[str, Any]]]:
+def _recorded_where(reply: Mapping[str, Any]) -> tuple[Optional[str], Optional[dict[str, Any]]]:
     """オーガナイザーがリリース記録に残した、バージョンの保存先の種類と本番の届け先の 1 行（#4513）。
 
     レーンが回答を受け取る時点の設定で決め直さない（その間に設定が変わると、リリースしていない届け先を記録する）。種類が 3 つの語の
@@ -267,9 +267,10 @@ def _recorded_where(reply: Mapping[str, Any], verified: bool = False) -> tuple[O
     `production_delivery` と同じ `on_production_channel` の条件）で、文脈の `delivery` の形に合うとき（同じモジュールの
     `fits_context`）だけ返す。外のオーガナイザーがベースブランチ向けの行を書いても、リリースの実績にしない。
 
-    まとめの PR で入った回答の行が `branch` を明示していれば、反映を確かめた計画の記録の行（`verified`）のときだけ返す。計画は
-    `records --landed` が確かめた PR のマージ先で行を選ぶ（`production_delivery.automatic_delivery`）ので、回答を読む時点の設定は
-    読み直さない。外のオーガナイザーの回答のファイルが明示したブランチは、回答とは別の本番の証跡で確かめられないので届け先にしない。
+    まとめの PR で入った回答の行は、`branch` を明示していても申告どおり返す。届け先は、承認の結果を書く信頼された書き手（オーガナイザー）が
+    今回の承認対象と反映コミットを照合したものである。計画は `records --landed` が確かめた PR のマージ先で行を選び
+    （`production_delivery.automatic_delivery`）、外のオーガナイザーは回答のファイルに照合済みの届け先を返す取り決め（スキーマ
+    `organizer-answer` の `delivery`）なので、回答を読む時点の設定は読み直さない。
     """
     kind = reply.get("store")
     known = kind if kind in RELEASE_STORES else None
@@ -280,8 +281,6 @@ def _recorded_where(reply: Mapping[str, Any], verified: bool = False) -> tuple[O
     bundle = bool(reply.get("bundle"))
     carried = known == store_kind_of(False) or (known in RELEASE_STORES and known != store_kind_of(None) and bundle)
     if bundle and not production_merge.automatic_row(row):
-        return known, None
-    if bundle and isinstance(row, Mapping) and row.get("branch") is not None and not verified:
         return known, None
     if not carried or not on_production or not isinstance(row, Mapping) or not production_delivery.fits_context(row):
         return known, None
@@ -333,8 +332,7 @@ def take_reply(
     store_kind: Optional[str] = None
     outputs: dict[str, Any] = {}
     if value == run.APPROVED:
-        # 計画のステートマシンの記録は反映を確かめた値で、外のオーガナイザーの回答のファイルはそうでない
-        store_kind, row = _recorded_where(reply, verified=external.organizer_dir(env) is None)
+        store_kind, row = _recorded_where(reply)
         outputs = _released(reply, row)
     given = Answer(
         q.id,
