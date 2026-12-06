@@ -32,8 +32,8 @@ def close_owned(monkeypatch):
     made: list[account_choice.Owned] = []
     real = account_choice.Owned.__init__
 
-    def keep(self, dir_fd, files):
-        real(self, dir_fd, files)
+    def keep(self, *args):
+        real(self, *args)
         made.append(self)
 
     monkeypatch.setattr(account_choice.Owned, "__init__", keep)

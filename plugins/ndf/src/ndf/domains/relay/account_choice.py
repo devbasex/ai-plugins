@@ -61,14 +61,17 @@ class Owned:
 
     開いている間は inode が使い回されないので、名前が今も作ったファイルを指すかを `(st_dev, st_ino)` で確かめられる（元のファイルが
     消されて同じ inode の別のファイルが置かれても取り違えない）。ディレクトリも記述子で持つので、保存先を移しても作ったファイルを回収できる。
-    記述子は `O_CLOEXEC` で子へ渡らない。`close` は何度呼んでもよい（`drop_made` が最後に呼ぶ）。
+    記述子は `O_CLOEXEC` で子へ渡らない。`close` は何度呼んでもよい（`drop_made` が最後に呼ぶ）。`dir_id`・`ids` は作ったときに読んだ
+    ディレクトリとファイルの `(st_dev, st_ino)` で、開いている間は変わらないので、照合のたびに `fstat` を打ち直さない。
     """
 
-    __slots__ = ("dir_fd", "files")
+    __slots__ = ("dir_fd", "files", "dir_id", "ids")
 
-    def __init__(self, dir_fd: int, files: dict[str, int]):
+    def __init__(self, dir_fd: int, files: dict[str, int], dir_id: tuple[int, int], ids: dict[str, tuple[int, int]]):
         self.dir_fd: Optional[int] = dir_fd
         self.files = files
+        self.dir_id = dir_id
+        self.ids = ids
 
     def close(self) -> None:
         for fd in [*self.files.values(), *([self.dir_fd] if self.dir_fd is not None else [])]:
@@ -803,16 +806,16 @@ def in_place(settings_file: Optional[Path], pin_file: Optional[Path], owned: Opt
     paths = [p for p in (settings_file, pin_file) if p is not None]
     if not paths:
         return True
-    if owned is None or owned.dir_fd is None or any(p.parent != paths[0].parent or p.name not in owned.files for p in paths):
+    if owned is None or owned.dir_fd is None or any(p.parent != paths[0].parent or p.name not in owned.ids for p in paths):
         return False
     try:
         parent = os.open(paths[0].parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError:  # noqa: NDF401 ファイル: 開けなければ子へ渡すパスを信じない
         return False
     try:
-        if _dev_ino(os.fstat(parent)) != _dev_ino(os.fstat(owned.dir_fd)):
+        if _dev_ino(os.fstat(parent)) != owned.dir_id:
             return False
-        return all(_same_at(parent, p.name, owned.files[p.name]) for p in paths)
+        return all(_dev_ino(os.stat(p.name, dir_fd=parent, follow_symlinks=False)) == owned.ids[p.name] for p in paths)
     except OSError:  # noqa: NDF401 ファイル: 確かめられなければ子へ渡すパスを信じない
         return False
     finally:
@@ -920,7 +923,8 @@ def _key_write(
         if reason is None:
             made[pin_file.name] = _write_new(fd, pin_file.name, key_helper.pin_text(resolved.pins, resolved.dirs))
             if _same_dir(d, fd):
-                owned = Owned(os.dup(fd), made)
+                ids = {name: _dev_ino(os.fstat(made_fd)) for name, made_fd in made.items()}
+                owned = Owned(os.dup(fd), made, _dev_ino(os.fstat(fd)), ids)
                 return Built(child, final, None, resolved, d / temp if temp is not None else None, pin_file, gen, pin, owned)
             reason = "key_record"
     except OSError:  # ファイル: 一時ファイルか固定のファイルを書けなければ起動しない
