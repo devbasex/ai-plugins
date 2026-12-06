@@ -15,7 +15,8 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.core.plan import inputs_decide, queue_decide, units_files
 
-MAP_HEADING = "## モジュールマップ"
+# 先頭が新しい見出し。後ろは見出しを変える前（11.x の途中まで）の設計 PR にある旧い見出しで、進行中のスプリントの設計も読めるように残す
+MAP_HEADINGS = ("## モジュールマップ", "## 地図")
 PATH_COLUMN = "パス"
 DETAIL_SUFFIX = "-design-detail.md"
 DESIGN_SUFFIX = "-design.md"
@@ -117,8 +118,9 @@ def _issue_files(text: str, issue: int) -> list[str]:
 
 
 def map_paths(text: str) -> Optional[list[str]]:
-    """詳細設計のモジュールマップの表の「パス」の列の値。表か列が無いか、値の無い行があれば None。"""
-    table = next((t for t in inputs_decide.section_tables(text, MAP_HEADING) if PATH_COLUMN in t[0]), None)
+    """詳細設計のモジュールマップ（旧い見出しは「地図」）の表の「パス」の列の値。表か列が無いか、値の無い行があれば None。"""
+    tables = (t for heading in MAP_HEADINGS for t in inputs_decide.section_tables(text, heading))
+    table = next((t for t in tables if PATH_COLUMN in t[0]), None)
     if table is None:
         return None
     at = table[0].index(PATH_COLUMN)

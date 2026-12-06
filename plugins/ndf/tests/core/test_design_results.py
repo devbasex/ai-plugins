@@ -118,7 +118,12 @@ def test_a_version_that_cannot_be_read_is_a_fetch_failure(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("text", "expected"), [(_detail("a.py", "b.py"), ["a.py", "b.py"]), ("## モジュールマップ\n\n| 種類 |\n| --- |\n", None)]
+    ("text", "expected"),
+    [
+        (_detail("a.py", "b.py"), ["a.py", "b.py"]),
+        (_detail("a.py").replace("## モジュールマップ", "## 地図"), ["a.py"]),
+        ("## モジュールマップ\n\n| 種類 |\n| --- |\n", None),
+    ],
 )
 def test_map_paths_reads_the_path_column(text, expected):
     assert design_results.map_paths(text) == expected

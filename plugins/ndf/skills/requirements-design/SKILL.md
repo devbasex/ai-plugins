@@ -72,8 +72,9 @@ description: "Turn a vague request into verifiable acceptance criteria before im
 - 不具合と機能追加の境目は、直す手段でなく、要求が満たそうとする約束が今の SSOT にあるかで決める
   （[document-roles.md の「変更の種類の決め方」](references/document-roles.md#変更の種類の決め方)）
 - 課題には Issue の種類（不具合・機能・調査・運用）のラベルを 1 つ付ける。ラベルの名前は、プロジェクトの記載項目の定義（`.ndf/issue-items.json`）に
-  `kind_labels` があればその名前を使い、無い種類は既定の名前（`bug`・`enhancement`・`investigation`・`operation`）を使う。定義があれば、
-  セクションの名前と書く水準はそちらを使う
+  `kind_labels` があればその名前を使い、無い種類は既定の名前（`bug`・`enhancement`・`investigation`・`operation`）を使う
+- 同じ定義に見出しや書く水準があれば、それを使うのは Issue の本文だけにする。要求仕様書の見出しはテンプレートの名前のまま書く。
+  後の工程は要求仕様書をテンプレートの見出し（「受け入れ条件」など）で読むので、名前を変えると条件を実装計画へ対応づけられない
 - 種類のラベル（Issue の種類）は変えない。ラベルが必須とする項目は、変更の種類によらず書く
   （[document-roles.md の「要求仕様の種類ごとの見出しの順」](references/document-roles.md#要求仕様の種類ごとの見出しの順)）
 
@@ -240,9 +241,7 @@ Issue は報告で、要求仕様書はその報告をもとに今の姿と根�
 6. 前の試行のファイルやベースブランチの旧版があっても、それを理由に工程を飛ばさない。読んで今の報告に合わせて書き直す
 7. 要求仕様書への指摘は、要求仕様書のファイルの差分として直す。Issue の本文の書き替えは要らない
 
-`implementation-plan` が同じ変更の実装計画を作る場合は、`issues/issue-<番号>-plan.md` に分ける。
-
-実装計画は要求仕様書に書き足さず、別のファイル（`issues/issue-<番号>-plan.md`）にする（`implementation-plan` の「ファイル配置・命名」）。
+`implementation-plan` が同じ変更の実装計画を作る場合は、要求仕様書に書き足さず、別のファイル（`issues/issue-<番号>-plan.md`）にする（`implementation-plan` の「ファイル配置・命名」）。
 
 ### 7a. まとめ用の Issue
 
