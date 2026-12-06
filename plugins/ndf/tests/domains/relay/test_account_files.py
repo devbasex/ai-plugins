@@ -41,21 +41,21 @@ class _FakeKeychain:
         got = self.items.get(self._key(config_dir, environ))
         return keychain.Result("ok", value=got) if got is not None else keychain.Result("not_found", code=44)
 
-    def write(self, config_dir, environ, payload, seconds, create=False):
+    def write(self, config_dir, environ, payload, seconds, create=False, mark=None):
         self.calls.append("write")
         if self.fail:
             return keychain.Result(self.fail)
         self.items[self._key(config_dir, environ)] = payload
         return keychain.Result("ok")
 
-    def delete(self, config_dir, environ, seconds):
+    def delete(self, config_dir, environ, seconds, mark=None):
         self.calls.append("delete")
         if self.fail:
             return keychain.Result(self.fail)
         self.items.pop(self._key(config_dir, environ), None)
         return keychain.Result("ok")
 
-    def exists(self, config_dir, environ, seconds):
+    def exists(self, config_dir, environ, seconds, mark=None):
         self.calls.append("exists")
         if self.fail:
             return keychain.Result(self.fail)

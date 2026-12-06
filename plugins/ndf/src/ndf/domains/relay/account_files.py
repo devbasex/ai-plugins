@@ -159,29 +159,32 @@ def item_read(target: Target) -> Union[keychain.Result, str]:
     return check_target(target) or keychain.read(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
 
 
-def item_write(target: Target, body: dict[str, Any], create: bool = False) -> Union[keychain.Result, str]:
+def item_write(target: Target, body: dict[str, Any], create: bool = False, mark: Optional[str] = None) -> Union[keychain.Result, str]:
     """登録用。対象の項目へ `body` を書く。拒めば `security` を打たずに `not_account_local`。
 
-    `create` なら項目が無いときだけ作り、既にあれば書かずに `duplicate`（I19。確かめから作成までの間に作られた項目を上書きしない）。"""
+    `create` なら項目が無いときだけ作り、既にあれば書かずに `duplicate`（I19。確かめから作成までの間に作られた項目を上書きしない）。
+    `mark` は項目へ付ける識別子（書いた確定が自分の項目だけを `item_marked`・`item_delete` で指す）。"""
     refused = check_target(target)
     if refused:
         return refused
-    return keychain.write(target.config_dir, target.environ, _dumps(body), limits.seconds(PROMPT_LIMIT), create=create)
+    return keychain.write(target.config_dir, target.environ, _dumps(body), limits.seconds(PROMPT_LIMIT), create=create, mark=mark)
 
 
-def body_digest(body: dict[str, Any]) -> str:
-    """`item_write` が書く中身の SHA-256（確定の記録に置き、本登録の項目がこの登録の書いたものかを見分ける。値は入れない）。"""
-    return text_digest(_dumps(body))
+def item_delete(target: Target, mark: Optional[str] = None) -> Union[keychain.Result, str]:
+    """登録用。対象の項目（アカウント名とサービス名の組）を消す。項目が無いのは `ok`。拒めば `not_account_local`。
+
+    `mark` を渡すと、その識別子の付いた項目だけを消す（識別子の違う項目には触れない）。"""
+    return check_target(target) or keychain.delete(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT), mark=mark)
 
 
-def text_digest(text: str) -> str:
-    """項目から読んだ値の SHA-256（`body_digest` と比べる）。"""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+def item_marked(target: Target, mark: str) -> Union[keychain.Result, str]:
+    """登録用。対象の項目に `mark` の識別子が付いているか（値は読まない）。付いていれば `ok`、無ければ `not_found`。"""
+    return check_target(target) or keychain.exists(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT), mark=mark)
 
 
-def item_delete(target: Target) -> Union[keychain.Result, str]:
-    """登録用。対象の項目（アカウント名とサービス名の組）を消す。項目が無いのは `ok`。拒めば `not_account_local`。"""
-    return check_target(target) or keychain.delete(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
+def item_key(target: Target) -> dict[str, str]:
+    """対象の項目のアカウント名とサービス名（確定の記録に残し、再開で同じ項目を指しているかを比べる）。"""
+    return {"account": keychain.account_name(target.environ), "service": keychain.service_name(target.config_dir)}
 
 
 def item_absent(target: Target) -> Union[keychain.Result, str]:

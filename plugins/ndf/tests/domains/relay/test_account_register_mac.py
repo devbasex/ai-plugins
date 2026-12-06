@@ -40,10 +40,11 @@ class _Crash(Exception):
 
 
 class _Mac:
-    """`security` の代わり。項目を (アカウント名, サービス名) の主キーで持つ。`fail` は操作ごとの失敗の種類。"""
+    """`security` の代わり。項目を (アカウント名, サービス名) の主キーで持つ。`marks` は項目の識別子（`-G`）、`fail` は操作ごとの失敗の種類。"""
 
     def __init__(self) -> None:
         self.items: dict[tuple[str, str], str] = {}
+        self.marks: dict[tuple[str, str], str] = {}
         self.fail: dict[str, str] = {}
         self.calls: list[str] = []
 
@@ -58,6 +59,9 @@ class _Mac:
         self.calls.append(op)
         return keychain.Result(self.fail[op]) if op in self.fail else ok
 
+    def _matches(self, key, mark) -> bool:
+        return key in self.items and (mark is None or self.marks.get(key) == mark)
+
     def read(self, config_dir, environ, seconds):
         from ndf.adapters import keychain
 
@@ -65,28 +69,35 @@ class _Mac:
         ok = keychain.Result("ok", value=got) if got is not None else keychain.Result("not_found", code=44)
         return self._res("read", ok)
 
-    def write(self, config_dir, environ, payload, seconds, create=False):
+    def write(self, config_dir, environ, payload, seconds, create=False, mark=None):
         from ndf.adapters import keychain
 
-        dup = create and self._key(config_dir, environ) in self.items
+        key = self._key(config_dir, environ)
+        dup = create and key in self.items
         res = self._res("write", keychain.Result("duplicate", code=45) if dup else keychain.Result("ok"))
         if res.kind == "ok":
-            self.items[self._key(config_dir, environ)] = payload
+            self.items[key] = payload
+            if mark is not None:
+                self.marks[key] = mark
         return res
 
-    def delete(self, config_dir, environ, seconds):
+    def delete(self, config_dir, environ, seconds, mark=None):
         from ndf.adapters import keychain
 
+        key = self._key(config_dir, environ)
         res = self._res("delete", keychain.Result("ok"))
-        if res.kind == "ok":
-            self.items.pop(self._key(config_dir, environ), None)
+        if res.kind == "ok" and self._matches(key, mark):
+            self.items.pop(key, None)
+            self.marks.pop(key, None)
         return res
 
-    def exists(self, config_dir, environ, seconds):
+    def exists(self, config_dir, environ, seconds, mark=None):
         from ndf.adapters import keychain
 
-        service = keychain.service_name(config_dir)
-        found = any(s == service for _, s in self.items)
+        if mark is not None:
+            found = self._matches(self._key(config_dir, environ), mark)
+        else:
+            found = any(s == keychain.service_name(config_dir) for _, s in self.items)
         return self._res("exists", keychain.Result("ok") if found else keychain.Result("not_found", code=44))
 
     def has(self, config_dir, environ) -> bool:
@@ -407,10 +418,12 @@ def test_5138_mac_a_rerun_does_not_overwrite_an_item_created_by_another_registra
     _stop_at_started(mac)
     final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
     mac.items[final] = "someone-elses"
+    mac.calls.clear()
     with pytest.raises(account_login.LoginError) as exc:
         account_login.add(mac.store, "work1", None, mac.env, now=1002.0)
     assert exc.value.kind == "refused" and "別の名前" in str(exc.value)
     assert mac.items[final] == "someone-elses" and _mac_item(mac, pending=True) is None
+    assert mac.calls.count("read") == 1  # 読むのは途中の項目だけ。衝突した本登録の項目の値は読まない
     assert not reg.pending_dir(mac.store, "work1").exists() and reg.names(mac.store) == []
 
 
@@ -470,18 +483,14 @@ def test_5138_mac_a_rerun_removes_the_old_config_the_new_login_did_not_create(ma
 
 
 def test_5138_mac_a_rerun_after_placement_still_settles_the_old_generation(mac):
-    """Value 3: 置いた直後に止まっても、打ち直しが前の世代の後始末を続ける。"""
+    """Value 3・6: 前の世代の片付けに失敗したら確定の記録を残し、打ち直しが片付けを続ける。"""
     _registered_for_relogin(mac)
     _mac_start(mac)
-
-    def stop(old, new):
-        raise _Crash("after placement")
-
     mac.items[mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env)] = json.dumps(BODY)
-    with pytest.raises(_Crash):
-        account_login.add(mac.store, "work1", "good", mac.env, now=1001.0, settle=stop)
+    got = account_login.add(mac.store, "work1", "good", mac.env, now=1001.0, settle=lambda old, new: False)
+    assert got.email == "a@example.com" and (reg.pending_dir(mac.store, "work1") / "commit.json").is_file()
     settled = []
-    account_login.add(mac.store, "work1", None, mac.env, now=1002.0, settle=lambda old, new: settled.append((old, new)))
+    account_login.add(mac.store, "work1", None, mac.env, now=1002.0, settle=lambda old, new: settled.append((old, new)) or True)
     assert settled == [("a" * 32, reg.generation(mac.store, "work1"))]
     assert not reg.pending_dir(mac.store, "work1").exists()
 
@@ -494,3 +503,74 @@ def test_5138_mac_an_expired_pending_item_that_cannot_be_deleted_is_tried_once(m
     with pytest.raises(account_login.LoginError, match="ロックを解除"):
         account_login.add(mac.store, "work1", None, mac.env, now=5000.0)
     assert mac.calls.count("delete") == 1
+
+
+def test_5138_mac_a_stop_after_the_pending_item_was_deleted_does_not_touch_a_later_pending_item(mac, monkeypatch):
+    """placing の後に確定を捨てるとき、後から同じ名前で作られた途中の項目に触れない（確定の途中の項目は消し終えている）。"""
+    _registered_for_relogin(mac)
+    _mac_start(mac)
+    real = account_register._replace_on_relogin
+
+    def crash(*a, **k):
+        raise _Crash("before placing")
+
+    monkeypatch.setattr(account_register, "_replace_on_relogin", crash)
+    with pytest.raises(_Crash):
+        _mac_login(mac)
+    monkeypatch.setattr(account_register, "_replace_on_relogin", real)
+    shutil.rmtree(reg.account_dir(mac.store, "work1"))  # account remove の代わり
+    later = mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env)
+    mac.items[later] = "later-login"
+    with pytest.raises(account_login.LoginError, match="登録が外されたか置き換わった"):
+        account_login.add(mac.store, "work1", None, mac.env, now=1002.0)
+    assert mac.items[later] == "later-login" and _mac_item(mac) is None
+
+
+def test_5138_mac_dropping_a_commit_deletes_only_the_item_with_its_mark(mac, monkeypatch):
+    """確定を捨てるとき、本登録の項目は中身が同じでも、この確定の識別子が無ければ消さない。"""
+    _mac_start(mac)
+    real = _crash_before(monkeypatch, "item_written")
+    with pytest.raises(_Crash):
+        _mac_login(mac)
+    monkeypatch.setattr(account_register, "_write_commit", real)
+    final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
+    mac.marks.pop(final)  # 同じ中身の、識別子の無い別の項目に置き換わった
+    mac.items.pop(mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env))
+    with pytest.raises(account_login.LoginError, match="1 回目からやり直す"):
+        account_login.add(mac.store, "work1", None, mac.env, now=1002.0)
+    assert json.loads(mac.items[final]) == BODY and mac.calls[-2:] == ["delete", "delete"]  # 途中の項目と、識別子で絞った本登録の項目
+
+
+def test_5138_mac_a_rerun_under_another_user_keeps_the_commit(mac, monkeypatch):
+    """確定を始めたときと USER が違えば、別の項目を指すので何も消さずに止まり、記録を残す。"""
+    _mac_start(mac)
+    real = _crash_before(monkeypatch, "placing")
+    with pytest.raises(_Crash):
+        _mac_login(mac)
+    monkeypatch.setattr(account_register, "_write_commit", real)
+    other = {**mac.env, "USER": "bob"}
+    mac.calls.clear()
+    with pytest.raises(account_login.LoginError, match="USER") as exc:
+        account_login.add(mac.store, "work1", None, other, now=1002.0)
+    assert exc.value.kind == "precondition" and mac.calls == []
+    assert (reg.pending_dir(mac.store, "work1") / "commit.json").is_file() and json.loads(_mac_item(mac)) == BODY
+    assert account_login.add(mac.store, "work1", None, mac.env, now=1003.0).email == "a@example.com"
+
+
+@pytest.mark.parametrize("removed_by_commit", [False, True])
+def test_5138_mac_a_broken_registration_resumes_only_when_the_commit_removed_it(mac, removed_by_commit):
+    """前の登録が壊れていた確定は、確定自身が account.json を消した記録があるときだけ、登録が無い状態から続ける。"""
+    mac.store.mkdir()
+    rec = {
+        "old_generation": "",
+        "generation": "c" * 32,
+        "stage": "started",
+        "email": "a@example.com",
+        "keychain": account_register.commit_keys(mac.store, "work1", mac.env),
+    }
+    if removed_by_commit:
+        rec["removed_broken"] = True
+        account_login._recheck_commit(mac.store, "work1", mac.env, rec, None)
+    else:
+        with pytest.raises(account_login.LoginError, match="登録が外されたか置き換わった"):
+            account_login._recheck_commit(mac.store, "work1", mac.env, rec, None)

@@ -327,8 +327,8 @@ def _wait_exit(p: dict[str, Any]) -> bool:
     return _wait_until(lambda: not _alive(p), limits.seconds("relay.login-exit"))
 
 
-# 登録の後始末（`account_register.register` の `settle`。前の世代・新しい世代を受け、登録の排他の中で呼ばれる）
-Settle = Optional[Callable[[Optional[str], str], None]]
+# 登録の後始末（`account_register.register` の `settle`。前の世代・新しい世代を受け、登録の排他の中で呼ばれる。偽を返せば失敗）
+Settle = account_register.Settle
 
 
 def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
@@ -451,12 +451,20 @@ def _start_over(name: str, why: str) -> LoginError:
 
 
 def _recheck_commit(store: Path, name: str, environ: Mapping[str, str], rec: dict[str, Any], current: Optional[str]) -> None:
-    """打ち直しの前に、1 回目の登録と同じ確かめをし直す。外れれば確定を捨てて `LoginError`。
+    """打ち直しの前に、1 回目の登録と同じ確かめをし直す。外れれば `LoginError`。
 
-    確定を始めたときの登録の世代が今も同じか（壊れていた登録は、確定が `account.json` を消した後の無い状態も同じとみなす）、
-    名前が API キーと重ならないか、同じメールアドレスと組織の別の登録が無いかを見る。"""
+    まず、この環境の項目（`USER` から決まるアカウント名と、保存先のパスから決まるサービス名）が確定を始めたときと同じかを見る。
+    違えば別の項目を扱うことになるので、何も消さずに記録を残して止まる。同じなら、確定を始めたときの登録の世代が今も同じか
+    （壊れていた登録は、確定自身が `account.json` を消した記録 `removed_broken` があるときだけ、無い状態も同じとみなす）、
+    名前が API キーと重ならないか、同じメールアドレスと組織の別の登録が無いかを見て、外れれば確定を捨てる。"""
+    if account_register.commit_keys(store, name, environ) != rec["keychain"]:
+        raise LoginError(
+            "precondition",
+            f"確定を始めたときと Keychain の項目の名前が違う（USER か保存先の指定が違う）。途中の登録はそのまま残した。"
+            f"確定を始めたときと同じ USER と保存先で ndf relay account add {name} を打ち直す",
+        )
     old = rec["old_generation"]
-    if current != old and not (old == "" and current is None):
+    if current != old and not (old == "" and current is None and rec.get("removed_broken")):
         account_register.abandon(
             store, name, environ, rec, _start_over(name, f"確定を止めている間に {name} の登録が外されたか置き換わった")
         )
