@@ -148,6 +148,8 @@ def test_release_steps_parser_current_behavior() -> None:
         "config-snapshot": common + [req("--out")],
         "config-check": common + [req("--before")],
         "cleanup": common + [("--branch", True, None, None, None, "_AppendAction")],
+        # 書き足しの後の片付け（組み立てのプランの手順 `guide-clean`。PR 5319 の r2-7・r2-8）
+        "guide-clean": common + [req("--remote"), req("--branch"), req("--worktree")],
     }
     got = _options(release_cli._parser())
     assert list(got) == list(expected) == list(release_cli.HANDLERS)
