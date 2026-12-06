@@ -68,7 +68,7 @@ PATH が通っていなければ、Install の結果に出た `ndf` の絶対パ
 
 **Version Up のとき（11.2 以前に Agent Wrapper を Install していた場合）**
 
-11.3.0 から、Agent Wrapper のコマンドは `ndf` 1 つになりました。11.2 以前に Install した `ndf`・`ndf-relay` は、ndf を更新しただけでは置き換わりません。下の手順 2 でスラッシュコマンド `/ndf:install-wrapper` を実行します。11.2 以前にラッパーを Install していなかった場合は、上の「初回の Install」の手順を使います。
+11.3.0 から、Agent Wrapper のコマンドは `ndf` 1 つになりました。11.2 以前に Install した `ndf`・`ndf-relay` は、ndf を更新しただけでは置き換わりません。下の手順 2 でスラッシュコマンド `/ndf:install-wrapper` を実行します。11.2 以前に Agent Wrapper を Install していなかった場合は、上の「初回の Install」の手順を使います。
 
 1. ndf を更新する（方法は [plugins/ndf/README.md](./plugins/ndf/README.md) ）
 2. claude の中でスラッシュコマンド `/ndf:install-wrapper` を実行する。11.2 以前の `ndf` と `ndf-relay` が、11.3.0 の `ndf` 1 つに置き換わる。`ndf-relay` は無くなるので、これまで `ndf-relay` で起動していた場合は `ndf relay run` を使う
