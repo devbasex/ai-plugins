@@ -627,6 +627,56 @@ def test_5138_the_sweep_deletes_only_in_the_directory_it_listed(tmp_path, monkey
     assert (d / name).exists() and not (moved / name).exists()
 
 
+def test_5138_the_sweep_keeps_a_file_a_live_process_names_through_another_path(tmp_path, monkeypatch):
+    """r1-2: 同じディレクトリを実パスで参照する子の一時ファイル・固定用のファイルを、リンク経由の settings の掃除で消さない。"""
+    target = tmp_path / "linked"
+    target.mkdir()
+    d = tmp_path / "settings"
+    d.symlink_to(target, target_is_directory=True)
+    temp, pin = _leftover(target, 1.0, digit="1"), _leftover(target, 1.0, pin=True, digit="2")
+    inline = f'{{"apiKeyHelper": "ndf relay api-key-helper --pin {pin}"}}'
+    _sweep_sees(monkeypatch, [["claude", "--settings", str(temp)], ["claude", "--settings", inline]])
+    account_choice._sweep(d)
+    assert temp.exists() and pin.exists()
+
+
+def test_5138_the_sweep_leaves_a_file_it_cannot_delete_and_goes_on(tmp_path, monkeypatch):
+    """r1-4: 削除拒否の ACL などで消せない候補は残し、ほかの候補の掃除を続ける。"""
+    d = tmp_path / "settings"
+    d.mkdir()
+    stuck, gone = _leftover(d, 1.0, digit="1"), _leftover(d, 1.0, digit="2")
+    _sweep_sees(monkeypatch, [])
+    real = os.unlink
+
+    def refuse(name, *, dir_fd=None):
+        if name == stuck.name:
+            raise PermissionError(errno.EPERM, "削除拒否の ACL")
+        real(name, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "unlink", refuse)
+    account_choice._sweep(d)
+    monkeypatch.undo()
+    assert stuck.exists() and not gone.exists()
+
+
+def test_5138_key_target_writes_into_the_directory_it_checked(tmp_path, monkeypatch):
+    """r1-1: 確かめた後に settings が別のディレクトリへ差し替わっても、固定用のファイルは確かめたディレクトリへ書く。"""
+    store = register(tmp_path)
+    put_book(store)
+    s, _, env = _child(tmp_path)
+    d, moved = account_choice.settings_path(s.state_dir), tmp_path / "moved"
+
+    def swap(fd):
+        d.rename(moved)
+        d.mkdir()
+        return True
+
+    monkeypatch.setattr(procinfo, "shuts_out_others", swap)
+    got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, ["claude"]), None)
+    assert isinstance(got, account_choice.Built), got
+    assert list(d.iterdir()) == [] and (moved / got.pin_file.name).is_file()
+
+
 # ---------------------------------------------------------------- ラッパー
 
 

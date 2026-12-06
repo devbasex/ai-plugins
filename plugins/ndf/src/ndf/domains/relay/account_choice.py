@@ -627,13 +627,17 @@ def _sweep(d: Path) -> None:
     except OSError:  # noqa: NDF401 ファイル: 開けない保存先の残骸は次の起動で消す
         return
     try:
-        _sweep_in(d, fd)
+        _sweep_in(fd)
     finally:
         os.close(fd)
 
 
-def _sweep_in(d: Path, fd: int) -> None:
-    """`fd` で開いた `d` の中の残骸を消す。参照の突き合わせには、子へ渡したのと同じ `d` の下のパスの文字列を使う。"""
+def _sweep_in(fd: int) -> None:
+    """`fd` で開いたディレクトリの中の残骸を消す。
+
+    参照の突き合わせはパスの文字列でなく候補のファイル名で行う。名前は作り手の pid・開始時刻・乱数 16 桁を持ち、ほかのファイルと重ならないので、
+    起動引数のどこかにその名前が載っていれば、同じディレクトリを実パス・シンボリックリンクのどちらの表記で渡していても参照とみなして残す。
+    """
     try:
         names = os.listdir(fd)
     except OSError:  # noqa: NDF401 ファイル: 列挙できない保存先の残骸は次の起動で消す
@@ -655,24 +659,20 @@ def _sweep_in(d: Path, fd: int) -> None:
     if since is not None and not procinfo.shuts_out_others(fd):
         return
     for n in temps:
-        if not _blocked(n[: -len(".json")], since) and not any(str(d / n) in words for words in cmdlines):
+        if not _blocked(n[: -len(".json")], since) and not _named(n, cmdlines):
             _unlink_at(fd, n)
     for stem in sorted(stems):
         pin = f"{stem}{PIN_SUFFIX}"
         if _blocked(stem, since) or _exists_at(fd, f"{stem}.json"):
             continue
-        if not any(str(d / pin) in word for words in cmdlines for word in words):
+        if not _named(pin, cmdlines):
             _unlink_at(fd, pin)
             _unlink_at(fd, f"{stem}{PIN_OK_SUFFIX}")
 
 
-def _shuts_out(d: Path) -> bool:
-    """`d` をリンクをたどって開き、別の UID が辿れないと確かめられたら真（macOS でなければ確かめずに真）。開けなければ `OSError`。"""
-    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    try:
-        return procinfo.shuts_out_others(fd)
-    finally:
-        os.close(fd)
+def _named(name: str, cmdlines: list[list[str]]) -> bool:
+    """起動引数のどれかの語が `name`（候補のファイル名）を含めば真。`--settings` の値も、インラインの設定に埋めた `--pin` の値も拾う。"""
+    return any(name in word for words in cmdlines for word in words)
 
 
 def _exists_at(fd: int, name: str) -> bool:
@@ -687,10 +687,13 @@ def _exists_at(fd: int, name: str) -> bool:
 
 
 def _unlink_at(fd: int, name: str) -> None:
-    """`fd` のディレクトリの `name` を消す。無ければ何もしない。"""
+    """`fd` のディレクトリの `name` を消す。無ければ何もしない。消せなければ残して先へ進む。
+
+    macOS では、旧版が作ったファイルに `settings` から継承した削除拒否の ACL が残りうる。消せない 1 件で、ほかの候補の掃除と子の起動を止めない。
+    """
     try:
         os.unlink(name, dir_fd=fd)
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 先に消えた残骸は消し終わったものとして扱う
+    except OSError:  # noqa: NDF401 ファイル: 先に消えた残骸は消し終わったもの、消せない残骸（削除拒否の ACL など）は次の起動でまた試す
         return
 
 
@@ -706,8 +709,9 @@ def _settings_dir(state_dir: Path) -> Path:
     return d
 
 
-def _write_new(path: Path, text: str) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+def _write_new(dir_fd: int, name: str, text: str) -> None:
+    """`dir_fd` のディレクトリに `name` を新しく作って書く（確かめたディレクトリの外へ書かない）。"""
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
     try:
         if os.write(fd, text.encode()) != len(text.encode()):
             raise OSError("一時ファイルの一部だけが書けた")
@@ -741,31 +745,50 @@ def key_target(
     start = reg.proc_start(os.getpid())
     try:
         d = _settings_dir(state_dir)
-        shut = _shuts_out(d)
+        fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError:  # noqa: NDF401 ファイル: 保存先を作れなければ固定できないので起動しない
         return "key_record"
-    if start is None or not shut:  # 別の UID が読みうる保存先へは、元の --settings の秘密を写した一時ファイルを書かない
-        return "key_record"
-    _sweep(d)
-    stem = f"{os.getpid()}-{start:.2f}-{secrets.token_hex(8)}"
+    try:
+        # 別の UID が読みうる保存先へは、元の --settings の秘密を写した一時ファイルを書かない。確かめた記述子を閉じずに、
+        # 掃除・書き込み・失敗時の削除をすべてその記述子で行う（確かめた後に settings のリンク先が替わっても、確かめていない場所へ書かない）
+        if start is None or not procinfo.shuts_out_others(fd):
+            return "key_record"
+        _sweep_in(fd)
+        return _key_write(
+            env,
+            store,
+            LaunchArgs(cwd, argv, None if registry else decl),
+            record,
+            (d, fd),
+            f"{os.getpid()}-{start:.2f}-{secrets.token_hex(8)}",
+        )
+    finally:
+        os.close(fd)
+
+
+def _key_write(
+    env: Mapping[str, str], store: Path, args: LaunchArgs, record: Optional[tuple[Path, str]], at: tuple[Path, int], stem: str
+) -> Union[Built, str]:
+    """`key_target` の続き。確かめた保存先 `at`（パスと開いた記述子）に、合成の一時ファイルと固定のファイルを記述子で書く。"""
+    d, fd = at
     pin_file = d / f"{stem}{PIN_SUFFIX}"
-    got = _launch_made(env, store, LaunchArgs(cwd, argv, None if registry else decl), _tail(pin_file, record))
+    got = _launch_made(env, store, args, _tail(pin_file, record))
     if isinstance(got, str):
         return got
     child, final, helper, from_file, gen, pin = got
-    temp = d / f"{stem}.json" if from_file else None
+    temp = f"{stem}.json" if from_file else None
     try:
         if temp is not None:  # 元のファイルの秘密を argv へ移さない（合成した JSON はファイルで渡す）
-            _write_new(temp, final[2])
-            final = [final[0], "--settings", str(temp), *final[3:]]
-        reason, resolved = verify(child, final, cwd, reg.shared_config_dir(env), child, _helper(helper))
+            _write_new(fd, temp, final[2])
+            final = [final[0], "--settings", str(d / temp), *final[3:]]
+        reason, resolved = verify(child, final, args.cwd, reg.shared_config_dir(env), child, _helper(helper))
         if reason is None:
-            key_helper.write_pin(pin_file, resolved.pins, resolved.dirs)
-            return Built(child, final, None, resolved, temp, pin_file, gen, pin)
+            key_helper.write_pin(Path(pin_file.name), resolved.pins, resolved.dirs, dir_fd=fd)
+            return Built(child, final, None, resolved, d / temp if temp is not None else None, pin_file, gen, pin)
     except OSError:  # ファイル: 一時ファイルか固定のファイルを書けなければ起動しない
         reason = "key_record"
     if temp is not None:
-        temp.unlink(missing_ok=True)
+        _unlink_at(fd, temp)
     return reason
 
 

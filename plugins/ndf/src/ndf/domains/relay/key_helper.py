@@ -388,14 +388,22 @@ def listing(directory: Path) -> Optional[list[str]]:
     return sorted(n for n in names if n.endswith(".json") and not n.startswith("."))
 
 
-def write_pin(path: Path, files: Mapping[str, Optional[str]], dirs: Mapping[str, Optional[list[str]]]) -> None:
-    """固定のファイルを `O_EXCL | O_NOFOLLOW`・0600 で書く。`files` はパス → 比べる範囲の SHA-256、`dirs` は名前の一覧を記録する場所。"""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+def write_pin(
+    path: Path, files: Mapping[str, Optional[str]], dirs: Mapping[str, Optional[list[str]]], dir_fd: Optional[int] = None
+) -> None:
+    """固定のファイルを `O_EXCL | O_NOFOLLOW`・0600 で書く。`files` はパス → 比べる範囲の SHA-256、`dirs` は名前の一覧を記録する場所。
+
+    `dir_fd` を渡せば、`path` はそのディレクトリの中の名前として作り、書けなかったときの削除も同じ記述子で行う（確かめたディレクトリの外へ書かない）。
+    """
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
     try:
         _write_all(fd, json.dumps({"format": FORMAT, "files": dict(files), "dirs": dict(dirs)}).encode())
     except OSError:
         os.close(fd)
-        path.unlink(missing_ok=True)
+        try:
+            os.unlink(path, dir_fd=dir_fd)
+        except FileNotFoundError:  # noqa: NDF401 ファイル: 先に消えた固定のファイルは消し終わったものとして扱う
+            pass
         raise
     os.close(fd)
 
