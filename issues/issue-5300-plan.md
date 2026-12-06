@@ -78,7 +78,7 @@
 ### Task 3: 過去のコミットと工程の記録を新旧の両方の形で読む
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/requirements_docs.py::tree_candidates`、`plugins/ndf/src/ndf/core/requirements_docs.py::lookup`、`plugins/ndf/src/ndf/core/requirements_decide.py`、`plugins/ndf/src/ndf/core/requirements_history.py`、`plugins/ndf/src/ndf/core/design_results.py`、`plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/src/ndf/progress/units_sync.py::_documents`、`plugins/ndf/tests/core/test_requirements_docs.py`、`plugins/ndf/tests/core/test_requirements_history.py`、`plugins/ndf/tests/core/test_design_results.py`、`plugins/ndf/tests/progress/test_requirements_stage.py`、`plugins/ndf/tests/progress/test_units_sync.py`
-- **変更内容:** 決定 3 の「履歴を読む経路」。`--ref`・ブランチの起点・リリースの記録・設計の対象範囲の 4 つの読み方が、番号ごとに新旧の両方を候補にし、`chosen_path` で選ぶ。`requirements_history` は basename ではなく Issue の番号で候補をまとめ、配置の変更を削除に数えない。`units_sync._documents` は承認した HEAD の新旧の文書を選ぶ。`requirements_stage` は、記録のパスと問い合わせのパスを `current_path` で対応付けて照らすこと（`_last_step`・`move_requirements` の照合）だけを変える。`move_one` がファイルを読む元と書く先は、まだ記録のパスのままにする。書く側が旧い形のまま（Task 4 の前）でも、通常の要求作成と初回の移送が通るためである
+- **変更内容:** 決定 3 の「履歴を読む経路」。`--ref`・ブランチの起点・リリースの記録・設計の対象範囲の 4 つの読み方が、番号ごとに新旧の両方を候補にし、`chosen_path` で選ぶ。`requirements_history` は basename ではなく Issue の番号で候補をまとめ、配置の変更を削除に数えない。`units_sync._documents` は承認した HEAD の新旧の文書を選び、読み元と反映先のパスの組を返す。`_commit` は読み元の blob を反映先のパスへ書いてコミットする（詳細設計書の「文書を読み書きする側」）。`requirements_stage` は、記録のパスと問い合わせのパスを `current_path` で対応付けて照らすこと（`_last_step`・`move_requirements` の照合）だけを変える。`move_one` がファイルを読む元と書く先は、まだ記録のパスのままにする。書く側が旧い形のまま（Task 4 の前）でも、通常の要求作成と初回の移送が通るためである
 - **満たす受け入れ条件:** 無し（要求仕様書の非機能の条件「移行性」を満たす。番号の付いた条件は持たない）
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テストは決定 3 の「履歴を読む経路」の 8 つのテストを先に書く。Git の子プロセスの起動の回数を数えるテストも含める
 
@@ -101,14 +101,14 @@
 ### Task 6: 追跡しているファイルを新しい形へ移す `migrate`
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`
-- **変更内容:** `migration_plan`（追跡しているファイルの分類）・`migrate_resume`・`migrate`・`commit_moves`・`apply_moves`・`rename_noreplace` を作る。移行は 2 つのコミットに分け、1 つ目は名前の変更だけにする（決定 3 の「移行のコミットの作り方」）
+- **変更内容:** `migration_plan`（追跡しているファイルの分類）・`migrate_resume`・`migrate`・`commit_moves`・`apply_moves`・`rename_noreplace` を作る。移行は 2 つのコミットに分け、1 つ目は名前の変更だけにする（決定 3 の「移行のコミットの作り方」）。`rename_noreplace` は `renameat2` の `RENAME_NOREPLACE` だけを使い、使えない環境では `link` と `unlink` に切り替えず元を残す
 - **満たす受け入れ条件:** 1
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「`migrate` の冪等」「`migrate` の衝突」「`migrate` が動かす範囲」「`migrate` の残すファイル」「移行のコミット」「リンクの境界」の行を先にテストにする
 
 ### Task 7: 人に聞く一覧を保存する `propose` と、回答を記録する `answer`
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/src/ndf/core/places.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/contracts/schemas/io/records.result.schema.json`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`、`plugins/ndf/tests/progress/test_model.py`
-- **変更内容:** `propose`・`answer`・`approval`・`resent`・`refusal_key`・`refused` を作る。`propose` は `--machine` か `NDF_STAGE_INPUT` のスプリントを契機にした一覧を保存し（両方あれば一致し、スプリントの `MACHINES.repo` が `repo_id` と同じで、このチェックアウトのスプリントであること（文脈の worktree の Git の共通ディレクトリか、`NDF_STAGE_INPUT` との一致）を確かめる）。`repo_id` は `progress/command.py` から `core/places.py` へ移し、`progress.command` はそこから読む。`issues_cmd` が `progress.command` を読まないようにして、依存の輪を作らない。一覧には、完全な削除の前の確かめ直しに使うリポジトリ（owner と名前）も保存する、識別子と一覧のファイルの SHA-256 を返す。同じ依頼の打ち直しには同じ一覧を返す。片付けの一覧は、行ごとに条件と行き先を求める。`answer` は質問に添えた SHA-256（`--sha256`）・一覧のスプリント・回答の経路（`--via`・`--answer-id`）を確かめ、1 つのトランザクションで、事象 `issues_answered` をスプリントへ、拒否の行ごとの拒否の鍵（メインディレクトリの秘密の値による HMAC-SHA256）を `issues_refused` でリポジトリ単位（階層 `repo`）へ追記する（決定 5）。`progress.json` には、階層 `repo` の事象として `issues_refused` と、Task 8 が書く `issues_purged` を足す。結果のスキーマの `metrics` に `list`・`sha256`・`seqs` を、`items` の要素に一覧の行の欄（`target`・`sha256`・`condition`・`destination`）を足す。`model.py` の変え方は詳細設計書のとおりテストで決める
+- **変更内容:** `propose`・`answer`・`approval`・`resent`・`refusal_key`・`refused` を作る。`propose` は `--machine` か `NDF_MACHINE_ID` のスプリントを契機にした一覧を保存し（両方あれば一致し、スプリントの `MACHINES.repo` が `repo_id` と同じで、このチェックアウトのスプリントであること（文脈の worktree の Git の共通ディレクトリか、`NDF_MACHINE_ID` との一致）を確かめる）。`repo_id` は `progress/command.py` から `core/places.py` へ移し、`progress.command` はそこから読む。`issues_cmd` が `progress.command` を読まないようにして、依存の輪を作らない。一覧には、完全な削除の前の確かめ直しに使うリポジトリ（owner と名前）も保存する、識別子と一覧のファイルの SHA-256 を返す。同じ依頼の打ち直しには同じ一覧を返す。片付けの一覧は、行ごとに行き先を求め、候補の条件は呼び手から受けずにパスから決め（`candidate_condition`）、行き先の版をリポジトリごとに 1 回の照会で読んで記録する。`answer` は質問に添えた SHA-256（`--sha256`）・一覧のスプリント・回答の経路（`--via`・`--answer-id`）を確かめ、1 つのトランザクションで、事象 `issues_answered` をスプリントへ、拒否の行ごとの拒否の鍵（メインディレクトリの秘密の値による HMAC-SHA256）を `issues_refused` でリポジトリ単位（階層 `repo`）へ追記する（決定 5）。`progress.json` には、階層 `repo` の事象として `issues_refused` と、Task 8 が書く `issues_purged` を足す。結果のスキーマの `metrics` に `list`・`sha256`・`seqs` を、`items` の要素に一覧の行の欄（`target`・`sha256`・`condition`・`destination`）を足す。`model.py` の変え方は詳細設計書のとおりテストで決める
 - **満たす受け入れ条件:** 無し（Task 8・9 が人の承認を読むための記録）
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。拒否が次のスプリントでも読め、別の作業場所の同じファイルに当たらないこと、拒否の記録にパスが現れないこと、`--by human` だけで経路の無い回答が承認にならないこと、質問の後に一覧を書き換えると承認にならないこと、回答の後は同じ中身の一覧でも識別子が別になり、結果を受け取らずに打ち直すと同じ識別子になること、行き先の無い片付けの候補が混ざると一覧を保存しないこと、拒否の追記の途中で失敗するとどちらの記録も残らないこと、承認を拒否で覆した後の元の承認の再送で拒否が最新のまま残ること、`propose` と `answer` の結果がスキーマの検証を通ることを先に縛る
 
@@ -122,16 +122,16 @@
 ### Task 9: 用語集の参照と追跡していないファイルを移す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`
-- **変更内容:** `ref_rewrites` を作り、`migration_plan` に承認待ちと移せないものの分類を足す。`migrate` が承認済みの一覧にある追跡していないファイルを移し、用語集の `pending_source` を書き換え、`--with-settings` で `.ndf/glossary.json` の対象パスを旧い形の glob と一致するときだけ新しい形にする
+- **変更内容:** `ref_rewrites` と `link_rewrites` を作り、`migration_plan` に承認待ちと移せないものの分類を足す。`link_rewrites` は、移動で指し先が変わる Markdown の相対リンク（移した文書の中のリンクと、ほかの文書から移す前のパスを指すリンク）を 2 つ目のコミットで直す。追跡していない文書は、リンクを直した後の本文の SHA-256 を移行の一覧に載せて承認を取る。追跡している `.ndf/glossary.json` は、スプリントの PR が承認ゲートを通ると確かめられないときは承認待ちにする。`migrate` が承認済みの一覧にある追跡していないファイルを移し、用語集の `pending_source` を書き換え、`--with-settings` で `.ndf/glossary.json` の対象パスを旧い形の glob と一致するときだけ新しい形にする
 - **満たす受け入れ条件:** 5
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「5（用語集の検査）」「`migrate` の用語集」の行を先にテストにする
 
 ### Task 10: 再開の入口で移行の計画を見る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/tests/progress/test_run.py`、`plugins/ndf/tests/progress/test_command.py`
-- **変更内容:** `_migration_move` を新設し、`_drive` の `_compared_move` の後、`play_move` の前で呼ぶ。すぐ移せるものがあれば `migrate` のコマンドを、承認待ちがあれば質問を返す（決定 3 の「だれが、いつ `migrate` を打つか」）。スプリントを完了にする `_complete` と中止する `_cmd_cancel` が、事象 `completed`・`cancelled` を書いた後に `issues_cmd.purge` を呼ぶ。`_drive` の入口では、続きの必要な一覧を手元のファイルだけで選び（`due_lists`）、あれば `cleanup --purge --machine <ID>` を背景で起動して待たない。打ち直しのコマンドは `warnings` にだけ載せ、今のスプリントの `next` は変えない。完了・中止の事象を書いた直後に止まった場合はここで続く。削除の処理が止まっても完了と中止は取り消さず、結果の `next` に同じスプリントの `ndf records issues cleanup --purge --machine <ID>` を入れて打ち直せるようにする（決定 5 の「完全な削除」）
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/tests/progress/test_run.py`、`plugins/ndf/tests/progress/test_command.py`、`plugins/ndf/src/ndf/progress/units_sync.py`、`plugins/ndf/tests/progress/test_units_sync.py`
+- **変更内容:** `units_sync._push_migration` を新設し、設計の同期の前に、完了した移行の記録にある移行のコミットだけを先に送る（Task 6 の移行の記録を使う。詳細設計書の「文書を読み書きする側」）。`_migration_move` を新設し、`_drive` の `_compared_move` の後、`play_move` の前で呼ぶ。すぐ移せるものがあれば `migrate` のコマンドを、承認待ちがあれば質問を返す（決定 3 の「だれが、いつ `migrate` を打つか」）。スプリントを完了にする `_complete` と中止する `_cmd_cancel` が、事象 `completed`・`cancelled` を書いた後に `issues_cmd.purge` を呼ぶ。`_drive` の入口では、続きの必要な一覧を手元のファイルだけで選び（`due_lists`）、あれば `cleanup --purge --machine <ID>` を背景で起動して待たない。打ち直しのコマンドは `warnings` にだけ載せ、今のスプリントの `next` は変えない。完了・中止の事象を書いた直後に止まった場合はここで続く。削除の処理が止まっても完了と中止は取り消さず、結果の `next` に同じスプリントの `ndf records issues cleanup --purge --machine <ID>` を入れて打ち直せるようにする（決定 5 の「完全な削除」）
 - **満たす受け入れ条件:** 無し（非機能の条件「移行性」）
-- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「再開の入口」「記録した旧い形のパス」の行と、完了と中止の後に退避先の文書と役目を終えた一覧が片付くこと、完了・中止の事象を書いた直後に止めても次の `next`・`work` の入口が背景で起動し今の工程が待たないこと、一覧が無いか保全・保留しか残らなければ入口で起動も GitHub の照会もしないこと、入口の打ち直しのコマンドが今のスプリントの `next` を上書きしないこと、自動で呼んだときも退避先に残した行が結果の `warnings` に載ること、削除の処理が止まったときに `next` に打ち直しのコマンドが入ることを先にテストにする
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「再開の入口」「記録した旧い形のパス」の行と、完了と中止の後に退避先の文書と役目を終えた一覧が片付くこと、完了・中止の事象を書いた直後に止めても次の `next`・`work` の入口が背景で起動し今の工程が待たないこと、一覧が無いか、保全・保留・承認の後に拒否された照合済みの行しか残らない（`list_disposal` が `keep` でほかに進める行が無い）なら入口で起動も GitHub の照会もしないこと、背景で起動した削除が保留・保全にした行が次の `next`・`work` の結果の `warnings` に元のパスと退避先とともに載ること、完了・中止の後の削除が前に終わったスプリントの一時的に確かめられなかった行も確かめ直すこと、入口の打ち直しのコマンドが今のスプリントの `next` を上書きしないこと、自動で呼んだときも退避先に残した行が結果の `warnings` に載ること、削除の処理が止まったときに `next` に打ち直しのコマンドが入ることを先にテストにする
 
 ### Task 11: 確定仕様化が空になった Issue のディレクトリを消す
 
@@ -152,7 +152,7 @@
 - **対象ファイル:** `.ndf/glossary.json`、`docs/glossary/glossary.json`、`issues/` の下の文書
 - **変更内容:** 決定 7 の手順 1〜7。スプリントの作業場所で `migrate --with-settings` を打って追跡している文書を移し、`check` で閉じた Issue の文書を見つけ、開いている Issue のうち確定仕様化だけが残ったものを 4 つの確かめで決めて、`finalize` か `git rm` で片付ける。片付けた文書の一覧を Pull Request の本文に載せる。4 つ目の確かめでは、実装の工程の完了の記録か、`issues/` の外を変えて受け入れ条件の結果を本文に持つ実装の PR のマージを確かめ、設計の PR だけがマージされた準備中の Issue を外す。関連する PR があること・開いた PR が無いこと・ユニットのファイルが無いことだけでは実装済みとしない。メインディレクトリの追跡していない 5 つは、行き先を確かめて `propose` で一覧を保存し、人の承認を求め、承認されたものだけを `cleanup` で片付ける
 - **満たす受け入れ条件:** 1・6・7・8・9
-- **進め方:** コマンドを打って確かめる作業で、テスト駆動にしない。マージの前に `git ls-tree --name-only` で、直下に `issue-` で始まるファイルと閉じた 11 件の文書が無いことを確かめる
+- **進め方:** コマンドを打って確かめる作業で、テスト駆動にしない。マージの前に、ブランチの先端のツリーを 2 つの方法で確かめる。旧い配置は、`git ls-tree --name-only HEAD issues/` で直下を列挙し、`issue-` で始まるファイルが無いことを確かめる。新しい配置は、`git ls-tree -r --name-only HEAD issues/` で Issue のディレクトリの中を再帰で列挙し、ディレクトリ名に含まれるすべての番号の開閉を GitHub で確かめる。すべての番号が閉じたディレクトリ（閉じた 11 件を含む）が残っていないこと、開いた Issue を 1 つでも含むディレクトリ（共有の設計など）は残っていることの両方を確かめる
 
 ## レビューの単位
 
