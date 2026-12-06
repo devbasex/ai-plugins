@@ -23,11 +23,12 @@ from typing import Any, Optional
 
 from ndf.core import branch_strategy as bs
 from ndf.core import branch_strategy_legacy as legacy
-from ndf.core import places
+from ndf.core import places, settings_rows
+from ndf.contracts import settings_renames
 from ndf.domains.worktree import atomic, guard_decide
 
-# 読める設定のバージョン
-VERSION = 1
+# 読める設定のバージョン（使えるかの規則は hook と共有する `core.settings_rows`）
+VERSION = settings_rows.WORKTREE_VERSION
 # 個人設定から重ねる項目と、その値の型
 # セクションの名前（依存の用意・ローカルの動作検証・テスト環境）
 DEPS = "deps"
@@ -128,10 +129,10 @@ def load(main_dir: Path) -> Optional[NdfSettings]:
     if not shared.exists():
         return None
     data = read_object(shared)
-    found = legacy.find_legacy({"worktree": data}, legacy.load_moves())
-    if found:
-        raise NdfSettingsError(legacy.legacy_reason(found, "11"))
-    if data.get("version") != VERSION:
+    if not settings_rows.worktree_usable(data, settings_renames.rows(legacy.LegacyTableError)):
+        found = legacy.find_legacy({"worktree": data}, legacy.load_moves())
+        if found:
+            raise NdfSettingsError(legacy.legacy_reason(found, "11"))
         raise NdfSettingsError(f"{shared} の version が {VERSION} でない: {data.get('version')!r}")
     over, ignored = _local_overrides(local_file(main_dir))
     return NdfSettings(_merge(data, over), ignored)

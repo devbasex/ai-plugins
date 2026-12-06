@@ -15,14 +15,14 @@ from typing import Optional
 
 from ndf import contracts, identity
 from ndf.contracts import facts, settings_renames
-from ndf.core import json_pointer
+from ndf.core import json_pointer, settings_rows
 
 MOVES = settings_renames.TABLE
 SECTION = settings_renames.SECTION
 # 利用先のリポジトリの設定の保存先（`.ndf`）
 DECL_DIR = identity.FIXED_WORDS["ndf_settings_dir"]
 # 表の file（ndf-files の ID）→ `.ndf/` の下のファイル名（表 ndf-files の path から引く）
-FILES = {id: facts.value("ndf-files", id, "path") for id in ("project", "worktree", "supervise", "release")}
+FILES = {id: facts.value("ndf-files", id, "path") for id in settings_rows.LEGACY_FILES}
 # 系ごとの解析のサブコマンド（作成・移行のコマンドの文）
 COMMAND = {"10": 'python3 "$SCRIPTS/project-decl.py" branch-strategy', "11": "ndf project branch-strategy"}
 
@@ -52,12 +52,6 @@ class Found:
     pointer: str
 
 
-def _concerns_section(row: dict) -> bool:
-    if settings_renames.removes(row):
-        return row.get("file") in FILES
-    return settings_renames.moves_into_section(row)
-
-
 def load_moves(path: Optional[str] = None) -> list[Move]:
     """表のうち、セクション `branch_strategy` へ移す行と、旧い 4 か所の `remove` の行だけを返す。
 
@@ -75,7 +69,7 @@ def load_moves(path: Optional[str] = None) -> list[Move]:
                 r.get("transform"),
             )
             for r in settings_renames.rows(LegacyTableError, rel)
-            if _concerns_section(r)
+            if settings_rows.concerns_section(r)
         ]
     except (KeyError, TypeError, AttributeError) as exc:
         raise LegacyTableError(f"{rel}: 移す行の表を読めない（{exc}）") from None

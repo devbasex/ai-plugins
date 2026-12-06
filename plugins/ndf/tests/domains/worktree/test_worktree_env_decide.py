@@ -113,10 +113,19 @@ def test_compose_values_and_volumes() -> None:
         ("echo > $HOME/x 2>&1 >/dev/null", []),
         ("cat <<EOF > o\nhi\nEOF", ["/r/o"]),
         ("echo 'unterminated", []),
+        ("rg -n tee README.md", []),
+        ("echo cp a b", []),
+        ("timeout 5 tee t", ["/r/t"]),
+        ("env A=1 /bin/mv a b", ["/r/b"]),
     ],
 )
 def test_shell_targets(command: str, want: list[str]) -> None:
     assert write_target.shell_targets(command, "/r") == want
+
+
+def test_scan_tells_unreadable_from_no_writes() -> None:
+    assert write_target.scan("echo $(( > f", "/r") is None
+    assert write_target.scan("cat f", "/r") == []
 
 
 def test_shell_targets_without_base_and_patch() -> None:
@@ -133,7 +142,8 @@ def test_shell_targets_without_base_and_patch() -> None:
         ("echo a &> o2", ["/r/o2"]),
         ("echo a &>> o3", ["/r/o3"]),
         ("echo a >| o4", ["/r/o4"]),
-        ("cat <> o5", []),  # NOTE: 現状固定。`<>` は書き込み先に出ない
+        ("cat <> o5", ["/r/o5"]),
+        ("cat <>o6", ["/r/o6"]),
         ("echo a >&2", []),
         ("echo a >& -", []),
         ("echo a >&2 >& - >& f", ["/r/f"]),

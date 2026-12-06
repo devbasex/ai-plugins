@@ -26,35 +26,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import contracts, identity, place_paths
+from ndf import contracts, place_paths
 
-# 改名表（コントラクトの保存先からの相対パス）
-TABLE = "data/ndf-settings-renames.json"
-# ブランチ戦略のセクションの名前（`.ndf/project.json` の最上位のキー）
-SECTION = identity.BRANCH_STRATEGY_SECTION
+# 行の振り分けの述語と表の位置は `ndf.core.settings_rows` が持つ（hook も同じ規則を読む。#5059）
+from ndf.core.settings_rows import SECTION, TABLE, drops_in_place, moves_into_section, removes, renames_in_place  # noqa: F401
+
 # 配列のすべての要素を指す参照トークン
 EVERY = "*"
-
-
-def removes(row: Mapping[str, Any]) -> bool:
-    """セクションへ移した後に消す旧いキーの行（`new` が null で、キー `new_file` を持つ）。"""
-    return row.get("new") is None and "new_file" in row
-
-
-def drops_in_place(row: Mapping[str, Any]) -> bool:
-    """同じファイルの中で項目を消す行（`new` が null で、キー `new_file` を持たない）。"""
-    return row.get("new") is None and "new_file" not in row
-
-
-def moves_into_section(row: Mapping[str, Any]) -> bool:
-    """`.ndf/project.json` のセクション `branch_strategy` の下へ移す行。"""
-    new = row.get("new")
-    return row.get("new_file") == "project" and isinstance(new, str) and (new == f"/{SECTION}" or new.startswith(f"/{SECTION}/"))
-
-
-def renames_in_place(row: Mapping[str, Any]) -> bool:
-    """`ndf settings migrate` が扱う行（ブランチ戦略のセクションへ移す行と、移した後に消す行を除く）。"""
-    return not removes(row) and not moves_into_section(row)
 
 
 def rows(error_type: type[contracts.ContractError], rel: str = TABLE) -> list:

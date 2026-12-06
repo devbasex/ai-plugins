@@ -124,6 +124,24 @@ class Counter:
         counts[key] = counts.get(key, 0) + 1  # noqa: NDF502 ファイル: 初めてのキーは 0 回
         return counts[key]
 
+    def first_time(self, key: str, item: str) -> bool:
+        """`seen[key]` に `item` が無ければ足して真、あれば偽。利用者の入力で数え直さず、セッションの間は覚える。
+
+        `seen` は `_fresh` に足さない（`memo` と同じ理由）。数えない数え手は常に真（覚えられないので毎回知らせる）。
+        """
+        if not self.usable:
+            return True
+        seen = self.data.get("seen")
+        if not isinstance(seen, dict):
+            seen = self.data["seen"] = {}
+        items = seen.get(key)
+        if not isinstance(items, list):
+            items = seen[key] = []
+        if item in items:
+            return False
+        items.append(item)
+        return True
+
     def remember(self, key: str, item: str, value: dict, keep: int) -> None:
         """`memo[key]` に今の入力の番号を添えて `item` の値を置く。入力の替わった値と、`keep` を超えた古い値を消す。
 

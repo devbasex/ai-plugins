@@ -7,7 +7,7 @@
 **同じコマンドの中で先に実行される `cd` を反映する。** 起点（`base`）を渡すと出力は絶対パスになり、移動先を決められない
 形（`cd` 単独・`cd -`・展開前の変数・条件つきの `cd`・ループや分岐の中の `cd`）の後は、相対パスの書き込み先を出さない。
 起点を渡さない呼び方では字面のまま返す。展開前の変数を含む語は、どのパスを指すかを決められないので出さない。
-構文を読み切れないコマンドは推定しない（空を返す）。hook への結線は hook の側が持つ。
+構文を読み切れないコマンドは推定しない（`scan` は None、`shell_targets` は空を返す）。hook への結線は hook の側が持つ。
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Optional
 
-from ndf.domains.hooks.context import _WORD_NODES
+from ndf.domains.hooks.context import _WORD_NODES, _strip_wrappers
 from ndf.domains.hooks.strict_shell import _REDIRECTIONS
 
 # 書き込み先として扱わない語
@@ -279,6 +279,8 @@ class _Scan:
 def _redirect_target(r: Any) -> Optional[str]:
     """`file_redirect` 1 個が書き込む先の字面。書き込む向きでない・ファイル記述子の複製（`>&2`・`>&-`）なら `None`。"""
     op = next((c.type for c in r.children if not c.is_named), "")
+    if op == "<" and any(c.is_error and _text(c) == ">" for c in r.children):
+        op = "<>"  # 構文木は `<> f` の `>` を ERROR に割る（`_split_read_write`）
     dest = r.child_by_field_name("destination")
     if dest is None or op not in WRITE_OPS:
         return None
@@ -330,16 +332,22 @@ def _apply_cd(st: _Location, args: list[str]) -> None:
 
 
 def command_targets(words: list[str]) -> list[str]:
-    """語の並びから `tee`・`sed -i`・`cp`・`mv` の書き込み先を、語の順に並べる（正規化の前の字面）。"""
-    out: list[str] = []
-    for k, w in enumerate(words):
-        if w == "tee":
-            out.extend(a for a in words[k + 1 :] if not a.startswith("-"))
-        elif w == "sed":
-            out.extend(sed_inplace_files(words[k + 1 :]))
-        elif w in ("cp", "mv"):
-            out.append(cp_mv_destination(words[k + 1 :]))
-    return out
+    """1 つのコマンドの語の並びから、`tee`・`sed -i`・`cp`・`mv` の書き込み先を語の順に並べる（正規化の前の字面）。
+
+    実行するコマンドの名前は、先頭のラッパー（`env`・`timeout`・`xargs` ほか。`hooks.context` の表）を外した最初の語で決める。
+    引数に現れた `tee` などはコマンドとして読まない（`rg -n tee README.md` は書き込まない）。
+    """
+    argv, _ = _strip_wrappers(tuple(words), tuple(words))
+    if not argv:
+        return []
+    name, args = os.path.basename(argv[0]), list(argv[1:])
+    if name == "tee":
+        return [a for a in args if not a.startswith("-")]
+    if name == "sed":
+        return sed_inplace_files(args)
+    if name in ("cp", "mv"):
+        return [cp_mv_destination(args)]
+    return []
 
 
 def _sed_kind(a: str) -> str:
@@ -391,21 +399,57 @@ def cp_mv_destination(args: list[str]) -> str:
     return tdir if tdir else dest
 
 
-def readable(command: str) -> bool:
-    """構文を読み切れるか（読み切れないコマンドは `shell_targets` が空を返すので、書き込まないのと区別する）。"""
-    return not _parser().parse(command.encode("utf-8")).root_node.has_error
+def _split_read_write(n: Any) -> bool:
+    """`<>` を割った ERROR か（tree-sitter-bash は `<>` を演算子として読まない）。
+
+    被演算子が空白の後にあれば `<` の後ろの `>` だけが ERROR になり（`_redirect_target` が `<>` と読み直す）、密着していれば
+    `<` だけが ERROR になって、すぐ後ろに `>` のリダイレクトが続く（書き込み先はそのリダイレクトから出る）。
+    """
+    text, prev, nxt = _text(n), n.prev_sibling, n.next_sibling
+    if text == ">" and prev is not None and prev.type == "<":
+        return n.parent is not None and n.parent.type == "file_redirect"
+    return text == "<" and nxt is not None and nxt.type == "file_redirect" and nxt.start_byte == n.end_byte and _text(nxt).startswith(">")
 
 
-def shell_targets(command: str, base: str = "") -> list[str]:
-    """シェルのコマンドの書き込み先（実行の順。重複あり）。`base` を渡すと絶対パスで返す。読み切れなければ空。"""
+def _heredoc_arithmetic(n: Any) -> bool:
+    """ヒアドキュメントの本文の `$((…))`（構文木はコマンド置換と読むが算術展開で、中の ERROR は読み違いである）。"""
+    return n.type == "command_substitution" and n.parent is not None and n.parent.type == "heredoc_body" and _text(n).startswith("$((")
+
+
+def _unreadable(root: Any) -> bool:
+    """構文木に、読み直せない ERROR か欠けた字句があるか。`<>` の割れとヒアドキュメントの本文の `$((…))` は数えない。"""
+    if not root.has_error:
+        return False
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if _heredoc_arithmetic(n):
+            continue
+        if n.is_missing or (n.is_error and not _split_read_write(n)):
+            return True
+        stack.extend(c for c in n.children if c.has_error or c.is_missing)
+    return False
+
+
+def scan(command: str, base: str = "") -> Optional[list[str]]:
+    """シェルのコマンドの書き込み先（実行の順。重複あり）。構文を読み切れなければ None（書き込まないコマンドの空と区別する）。
+
+    構文木は 1 回だけ作り、読み切れるかの判定と書き込み先の推定の両方に使う。`base` を渡すと絶対パスで返す。
+    """
     if not command:
         return []
     root = _parser().parse(command.encode("utf-8")).root_node
-    if root.has_error:
-        return []
-    scan = _Scan()
-    scan.node(root, _Location(base if base else None, base if base else None))  # noqa: NDF501 利用者の入力: 起点の無いコマンドは保存先を決めない
-    return scan.out
+    if _unreadable(root):
+        return None
+    walk = _Scan()
+    walk.node(root, _Location(base if base else None, base if base else None))  # noqa: NDF501 利用者の入力: 起点の無いコマンドは保存先を決めない
+    return walk.out
+
+
+def shell_targets(command: str, base: str = "") -> list[str]:
+    """シェルのコマンドの書き込み先（`scan` と同じ）。読み切れなければ空。"""
+    found = scan(command, base)
+    return found if found is not None else []
 
 
 def patch_targets(patch: str) -> list[str]:
