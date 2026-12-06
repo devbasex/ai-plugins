@@ -135,12 +135,7 @@ def _replace_on_relogin(staging: Path, final: Path, now: float, config_moved: bo
     真なら `staging` に無い `.claude.json` は既に移ったものとして `final` の側を消さない。偽なら新しいログインが作らなかったので、
     再開でも前の `oauthAccount` を消す。
     """
-    try:
-        reg.mark_relogin(final.parent, final.name)
-    except reg.NotRegistered:  # noqa: S110 ファイル: 登録の無い保存先は `needs_relogin` を立てる先が無い（新しい account.json を最後に置く）
-        pass
-    except reg.AccountError:  # 壊れた登録は `needs_relogin` を書けない。消して登録の無い状態にする（新しい account.json を最後に置く）
-        (final / reg.ACCOUNT_FILE).unlink(missing_ok=True)
+    _mark_current_relogin(final.parent, final.name, final)  # 新しい account.json は最後に置く
     legacy = final / reg.LEGACY_CONFIG_FILE
     if legacy.exists() or legacy.is_symlink():
         backups = final / reg.BACKUPS_DIR
