@@ -1,10 +1,10 @@
 # レーンの行: そのレーンのスプリントを指す ID だけで始まり、書けない終わりを断り、誤った ID で残った行を CLI で直せる（#4685）
 
-これまで、並列開発計画のレーンの行は、そのレーンのスプリントを指さない ID でも実行中になった。その後の終わりの記録は何も書かずに成功を返し、残った行は CLI で閉じることも直すこともできなかった。この設計では、行を実行中にする時点で ID を確かめて誤りを断り、ID から行を探すコマンドは行が無ければ `stopped` を返すようにする。誤った ID で実行中のまま残った行は、既存の `ndf lanes row cancel` で中止にするか、新しい `ndf lanes row reattach` で正しいスプリントへ付け直せるようにする。採らなかった案は「決定の記録」に、他の製品の解き方は末尾の「外部の調査」にある。
+これまで、並列開発計画のレーンの行はそのレーンのスプリントを指さない ID でも実行中になり、終わりの記録は何も書かずに成功を返し、残った行は CLI で閉じも直しもできなかった。この設計では、行を実行中にする時点で ID を確かめて誤りを断り、ID から行を探すコマンドは行が無ければ `stopped` を返すようにする。また、誤った ID で実行中のまま残った行を、既存の `ndf lanes row cancel` で中止にするか、新しく足す `ndf lanes row reattach` で正しいスプリントへ付け直せるようにする。採らなかった案は「決定の記録」に、他の製品の解き方は末尾の「外部の調査」にある。
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4685-requirements.md](./issue-4685-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4685-requirements.md](./issue-4685-requirements.md)。要求の正本）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 これまでの行の記録の流れと、誤りが通る箇所（赤）は次のとおりである。
 
@@ -29,7 +29,7 @@ graph TD
 - ID から行を探す関数 `sprint_row` は、スプリントのステートマシンの親がレーンで、そのレーンの行の `sprint_id` が一致するものを返し、無ければ `None` を返す。`end_row`・`record_resumed`・承認ゲートの各処理がこの関数で行を探す
 - `end_row` は、行が無いときと、行を終えたが次に始める行が無いときの両方で `None` を返す。CLI の `_row_end` はこの 2 つを区別せずに `ok` を返す。`_row_resumed` も `record_resumed` の `None` を区別しない
 - `end_row` が行の無いスプリントで `None` を返すのは正しい振る舞いである。並列開発計画の外のスプリントが完了するときにも、承認ゲートの処理（`ndf.progress.gate.answering`）から呼ばれるためである
-- 行の事象の決まり（[progress.json](../plugins/ndf/contracts/workflow/progress.json) の `events`）では、`row_cancelled` の `from` は `pending` だけで、実行中の行を終える事象は `row_ended`（書き手は `workflow` と `conductor`）だけである
+- 行の事象の決まり（[progress.json](../plugins/ndf/contracts/workflow/progress.json) の `events`）では、`row_cancelled` の `from` は `pending` だけである。実行中の行を終える事象は `row_ended`（書き手は `workflow` と `conductor`）だけである
 - `ndf lanes row` のサブコマンドは、オーガナイザーが打っても書き手を `conductor` として事象を書く（[plan/cli.py](../plugins/ndf/src/ndf/progress/plan/cli.py) の `_row_change`）
 
 不具合の根本原因は、行に記録する ID を確かめる場所が無いことである。ID を誤った行は、終わり・観測・再開のすべてで行を探せずに失敗する。
@@ -63,9 +63,9 @@ graph TD
 ```
 
 - この設計では、`row start` は ID がそのレーンの子のスプリントを指すかを確かめ、指さなければ断る。名前を渡したときは、断る文に正しい ID を載せる。誤りを行の記録の入口で止めれば、終わり・観測・再開の失敗が後から起きないためである
-- `row end` と `row resumed` は、ID から行を探せなければ `stopped` を返し、何も書かない。conductor がその場で誤りに気づけるようにするためである
-- 誤った ID で実行中のまま残った行は、オーガナイザーが `row cancel` で中止にするか、`row reattach` でそのレーンの子のスプリントへ付け直す。付け直した後は、観測と再開が普段どおりにそのスプリントを読む
-- 2 つの直し方は、記録された ID がそのレーンのスプリントを指している行（正しく動いている行）には効かない
+- この設計では、`row end` と `row resumed` は、ID から行を探せなければ `stopped` を返し、何も書かないようにする。conductor がその場で誤りに気づけるようにするためである
+- この設計では、誤った ID で実行中のまま残った行を、オーガナイザーが `row cancel` で中止にするか、`row reattach` でそのレーンの子のスプリントへ付け直せるようにする。付け直した後は、観測と再開が普段どおりにそのスプリントを読む
+- この設計の 2 つの直し方は、記録された ID がそのレーンのスプリントを指している行（正しく動いている行）には効かないようにする
 
 ## ドメインモデル
 
@@ -118,8 +118,8 @@ graph TD
 | --- | --- |
 | `ndf.progress.lane` の ID の確かめ（新設） | スプリントの ID が I1・I2 を満たすかを読み、満たさない理由を返す。`start_row`・`cancel_row`・`reattach_row` が使う（決定 1・決定 4） |
 | `start_row`（変更） | 書く前に ID を確かめ、満たさなければ断る。名前を渡されたときは正しい ID を断る文に載せる（決定 1） |
-| `cancel_row`（変更） | 未着手の行はこれまでどおり `row_cancelled`。実行中で記録された ID が I1 を満たさない行は `row_ended`（`cancelled`）と計画の `lane_row_ended` を書く（決定 3） |
-| `reattach_row`（新設） | 実行中で記録された ID が I1 を満たさない行へ、`row_reattached` を書く。付け直し先のスプリントが終わっていれば、同じトランザクションで行も同じ終わり方にする（決定 3・決定 5） |
+| `cancel_row`（変更） | 未着手の行はこれまでどおり `row_cancelled`。実行中の行のうち、記録された ID が I1 を満たさないものは `row_ended`（`cancelled`）と計画の `lane_row_ended` を書く（決定 3） |
+| `reattach_row`（新設） | 実行中の行のうち、記録された ID が I1 を満たさないものへ、`row_reattached` を書く。付け直し先のスプリントが終わっていれば、同じトランザクションで行も同じ終わり方にする（決定 3・決定 5） |
 | CLI の `row end`・`row resumed`（変更） | ID から行を探せなければ `model.Refused` を投げて `stopped` を返す（決定 2） |
 | CLI の `row reattach`（新設） | 引数 `plan`・`lane`・`row`・`--sprint`・`--reason` を受けて `reattach_row` を呼ぶ |
 | 事象の決まり `progress.json`（変更） | `row_reattached` を足す |
@@ -155,7 +155,7 @@ graph LR
     RT --> CW
 ```
 
-図はコードの呼び出しだけを描く。事象の決まり（`progress.json`）・畳み込み（`fold.py`）は `checked_write` と読み出しの裏で使われ、生成物と手順書は呼び出しに加わらないので、図に含めない。
+図はコードの呼び出しだけを描く。事象の決まり（`progress.json`）・畳み込み（`fold.py`）は、`checked_write` と読み出しの裏で使われるので図に含めない。生成物と手順書も、呼び出しに加わらないので図に含めない。
 
 ## 入出力のコントラクト
 
@@ -163,15 +163,15 @@ graph LR
 
 | 名前 | 入力 | 出力（成功） | 失敗の形 | 互換性 |
 | --- | --- | --- | --- | --- |
-| `ndf lanes row start` | 変えない（`plan`・`lane`・`row`・`--sprint`） | 変えない | `--sprint` が I1・I2 を満たさなければ `stopped`（`cause.kind` は `Refused` と同じ）。名前を渡したときは、summary に正しい ID を載せる | 誤った ID で `ok` を返していた呼び出しが `stopped` になる |
+| `ndf lanes row start` | 変えない（`plan`・`lane`・`row`・`--sprint`） | 変えない | `--sprint` が I1・I2 を満たさなければ `stopped`（`cause.kind` は `model.Refused` で断るときと同じ）。名前を渡したときは、summary に正しい ID を載せる | 誤った ID で `ok` を返していた呼び出しが `stopped` になる |
 | `ndf lanes row end` | 変えない（`sprint_id`・`--outcome`） | 変えない（`next_row`） | 行を探せなければ `stopped`。summary に、行を書かなかったことと、スプリントのステートマシンの ID（`sprint:<キー>:<名前>`）を渡すことを書く | 同上 |
 | `ndf lanes row resumed` | 変えない（`sprint_id`） | 変えない（`seq`） | 行を探せなければ `stopped` | 同上 |
-| `ndf lanes row cancel` | 変えない（`plan`・`lane`・`row`・`--reason`） | 変えない（`row`）。実行中の行を中止にしたときは `next_row` も返す | 実行中で記録された ID が I1 を満たす行は `stopped`（summary に、スプリントを中止するコマンドを書く）。終わった行はこれまでどおり断る | 実行中の行で断られていた呼び出しの一部が `ok` になる |
+| `ndf lanes row cancel` | 変えない（`plan`・`lane`・`row`・`--reason`） | 変えない（`row`）。実行中の行を中止にしたときは `next_row` も返す | 実行中の行のうち、記録された ID が I1 を満たすものは `stopped`（summary に、スプリントを中止するコマンドを書く）。終わった行はこれまでどおり断る | 実行中の行で断られていた呼び出しの一部が `ok` になる |
 | `ndf lanes row reattach`（新設） | `plan`・`lane`・`row`（位置・必須）、`--sprint`（必須。付け直し先のスプリントのステートマシンの ID）、`--reason`（必須） | `row`・`sprint_id`。行を終えたときは `outcome` と `next_row` | 行が実行中でない、記録された ID が I1 を満たす、付け直し先が I1・I2 を満たさない、のどれかなら `stopped` | 新設 |
 
 ## 処理の流れ
 
-`row reattach` の流れは次のとおりである。`row cancel` の実行中の行の場合も、付け直し先を読まずに「行を終える」へ進む点を除いて同じである。
+`row reattach` の流れは次のとおりである。`row cancel` で実行中の行を中止にする流れも、ほぼ同じである。違いは、付け直し先を読まず、`row_reattached` を書かずに `row_ended` と `lane_row_ended` を書く点だけである。
 
 ```mermaid
 sequenceDiagram
@@ -199,7 +199,7 @@ sequenceDiagram
     CLI-->>O: ok
 ```
 
-行の状態の移り方は次のとおりである。点線で示す 2 本の辺を、この設計で足す。
+行の状態の移り方は次のとおりである。ラベルに「足す」と書いた 2 本の辺を、この設計で足す。
 
 ```mermaid
 stateDiagram-v2
@@ -221,7 +221,7 @@ stateDiagram-v2
 ### 決定 1: 誤りを行の記録の入口で止めるため、`row start` は名前を ID へ解決せずに断る
 
 - 質問: `row start` にスプリントの名前（接頭辞の無い形）が渡されたとき、ID へ解決して記録するか、断るか（要求仕様の受け入れ条件 2 の未決）
-- 選んだ案: 断る。`model.machine_id("sprint", <計画のリポジトリ>, <渡した値>)` がそのレーンの子のスプリントを指すときは、断る文に「渡すべき ID」としてその ID を載せる。確かめは `start_row`（ドメインの関数）の中に置き、CLI の外から呼んでも同じく断る
+- 選んだ案: 断る。渡した値から `model.machine_id("sprint", <計画のリポジトリ>, <渡した値>)` で ID を組み立てる。その ID がそのレーンの子のスプリントを指せば、「渡すべき ID」として断る文に載せる。確かめは `start_row`（ドメインの関数）の中に置き、CLI の外から呼んでも同じく断る
 - 理由: conductor は `row start` に渡した値を、続けて打つ `ndf progress next` と `row end` にも使う。解決して記録しても、その 2 つは名前のままでは同じく失敗する。断れば、conductor は正しい ID をその場で受け取り、後の 2 つにも正しい ID を使う。入力の形が 1 つに保たれ、約束（`--sprint` はスプリントのステートマシンの ID）も変わらない
 - 採らなかった案: 名前を ID へ解決して記録する（`row start` だけが通り、`progress next`・`row end` で同じ誤りが形を変えて再発する。受け付ける入力の形が 2 つになる）
 - 採らなかった案: CLI の引数の検査だけで断る（接頭辞の形だけを見ると、別のレーンのスプリントの ID を通す。受け入れ条件 1 を満たさない）
@@ -238,12 +238,12 @@ stateDiagram-v2
 - 代償: `row end` は同じスプリントの行を 2 回探す（同じトランザクションの中の読み取りで、書き込みは増えない）
 - 根拠: Value 9・Value 11（MVV バージョン 11）
 
-### 決定 3: オーガナイザーが既に試すコマンドで直せるよう、閉じる手段は `row cancel` の拡張にし、付け直しだけを新しいコマンドにする
+### 決定 3: オーガナイザーが最初に試すコマンドで直せるよう、閉じる手段は `row cancel` の拡張にし、付け直しだけを新しいコマンドにする
 
 - 質問: 誤った ID で残った行を閉じる手段と付け直す手段を、既存のコマンドの拡張にするか、新しいコマンドにするか（要求仕様の未決）
 - 選んだ案: 閉じる手段は `ndf lanes row cancel` を広げる。実行中の行で記録された ID が I1 を満たさないものは、`row_ended`（state `cancelled`、理由つき）と計画の `lane_row_ended` を書く。書く処理は `end_row` と共有する。付け直しは新しいサブコマンド `ndf lanes row reattach <計画> <レーン> <行> --sprint <ID> --reason <理由>` にする
 - 理由: 起票者は残った行を閉じようとして、まず `row cancel` を打った（要求仕様の「事象」）。行を中止にするという意味は、未着手でも実行中でも同じである。付け直しは行の終わりでなく、既存のどのコマンドの意味にも入らないので、別の名前にする。中止の事象は既存の `row_ended` を使い、行を終える記録の形を増やさない
-- 採らなかった案: 閉じると付け直すを 1 つの新しいコマンド（`row repair` に `--cancel` と `--sprint` を排他で持たせる）にまとめる（中止の手段が `row cancel` と 2 つに分かれ、オーガナイザーがどちらを打つかを覚える必要がある）
+- 採らなかった案: 閉じると付け直すを 1 つの新しいコマンド `row repair` にまとめ、`--cancel` と `--sprint` を排他で持たせる（中止の手段が `row cancel` と 2 つに分かれ、オーガナイザーがどちらを打つかを覚える必要がある）
 - 採らなかった案: `row_cancelled` の `from` に `running` を足す（行を終える事象が 2 種類になり、終わりを知らせる `lane_row_ended` を書く経路も 2 つになる）
 - 代償: `row cancel` は行の状態によって書く事象が変わる。実行中の行では `next_row` も返す
 - 根拠: Value 3・Value 11（MVV バージョン 11）。PRD2
@@ -260,7 +260,7 @@ stateDiagram-v2
 ### 決定 5: 付け直しの経緯を追えるよう、新しい事象 `row_reattached` を足し、書き手は `conductor` にする
 
 - 質問: 付け直しを、既存の事象（`row_started` を書き直すなど）で記録するか、新しい事象を足すか。書き手を誰にするか
-- 選んだ案: レーンの階層に事象 `row_reattached`（`from` は `running`、状態を変えない、payload は付け直し先の `sprint_id` と前の値 `previous_sprint_id`、理由を必須）を足す。書き手は、ほかの `ndf lanes row` のサブコマンドと同じく `conductor` にする。付け直し先のスプリントが既に終わっていれば、同じトランザクションで `row_ended`（スプリントと同じ終わり方）と `lane_row_ended` を書く
+- 選んだ案: レーンの階層に事象 `row_reattached` を足す。`from` は `running` で、状態を変えない。payload は付け直し先の `sprint_id` と前の値 `previous_sprint_id` で、理由を必須にする。書き手は、ほかの `ndf lanes row` のサブコマンドと同じく `conductor` にする。付け直し先のスプリントが既に終わっていれば、同じトランザクションで `row_ended`（スプリントと同じ終わり方）と `lane_row_ended` を書く
 - 理由: 事象は追記だけで持ち、前の ID と付け直した理由を記録に残す。`row_started` を 2 回書くと、開始の時刻と開始の番号が付け直しの時点に変わり、行の待ちや触る場所の判定が付け直しを開始と読む。書き手を `conductor` にすると、`row_ended` と `lane_row_ended` の書き手の決まりを変えずに済み、ほかの `row` のサブコマンドとそろう
 - 採らなかった案: `row_started` をもう 1 回書く（開始の番号と時刻が変わり、`started_seq` を読む判定が付け直しを新しい開始と読む。`from` が `pending` だけなので決まりも変わる）
 - 採らなかった案: 書き手を `organizer` にする（`row_ended`・`lane_row_ended` の書き手に `organizer` を足す必要があり、ほかの `row` のサブコマンドと書き手が分かれる）
@@ -281,7 +281,7 @@ stateDiagram-v2
 | --- | --- |
 | conductor が名前を `--sprint` に渡していた起動は、`row start` で止まる | 断る文に正しい ID を載せ、conductor がその場で打ち直せるようにする（決定 1）。起動の手順（`launch.py` の `start_commands`）は変えない |
 | 正しい ID の `row end` を 2 回打つ冪等の振る舞い | 2 回目も行は探せる（終わった行も `sprint_row` が返す）ので `ok` のまま。受け入れ条件 5 のテストで縛る |
-| `row cancel` で実行中の行を閉じたとき、正しい名前のスプリントが動いたまま残る（lgate のように作業の途中の場合） | 作業を続けるなら `row reattach` を使うと手順書（`parallel.md`）に書く。`row cancel` はスプリントを中止しない |
+| `row cancel` で実行中の行を閉じたとき、本来その行が指すはずだったスプリントが動いたまま残る（lgate のように作業の途中の場合） | 作業を続けるなら `row reattach` を使うと手順書（`parallel.md`）に書く。`row cancel` はスプリントを中止しない |
 | 事象の書き手の決まり | `row_reattached` を足すだけで、既存の事象の書き手は変えない（決定 5） |
 | 同じファイルを触る別の変更 | `plan/cli.py` と `lane/__init__.py` は並列開発計画の多くの変更が触る。実装の前にベースブランチを取り込み直す |
 
