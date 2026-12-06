@@ -441,9 +441,14 @@ def _plan_view(spec: Mapping[str, Any]) -> lane.PlanView:
 
 
 def _previous(view: lane.PlanView) -> Optional[dict[str, Any]]:
-    """片付ける版上げの記録: 閉じた `release_ready`・`release_stuck` のうち、PR かブランチを持つ最後のもの。無ければ None。"""
-    held = [r.body for r in view.requests.values() if r.closed is not None and r.body.get("kind") in (RELEASE_READY, RELEASE_STUCK)]
-    return next((b for b in reversed(held) if b.get("pr") is not None or b.get("branch")), None)
+    """片付ける版上げの記録: 閉じた `release_ready`・`release_stuck` のうち、PR かブランチを持つ最後のもの。無ければ None。
+
+    最後のものが質問を取り下げた `release_ready`（`withdrawn`）なら None。取り下げは利用者の回答を待たずに起きるので、その世代の
+    リモートのブランチ・手元の作業場所・ローカルのブランチは、知らせ（`release_leftover`）を閉じても自動では消さない。前の世代へも遡らない。
+    """
+    held = [r for r in view.requests.values() if r.closed is not None and r.body.get("kind") in (RELEASE_READY, RELEASE_STUCK)]
+    last = next((r for r in reversed(held) if r.body.get("pr") is not None or r.body.get("branch")), None)
+    return None if last is None or last.withdrawn else last.body
 
 
 def _released(view: lane.PlanView, record: Mapping[str, Any]) -> bool:

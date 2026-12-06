@@ -593,6 +593,13 @@ def test_5119_a_moved_head_withdraws_the_question_and_returns_the_request(opened
     shown = ("batch", "ready", "pr", "branch", "recorded_head", "current_head")
     assert [left.body[k] for k in shown] == [[first], ready, 900, "release/v1.0.1", "c1", "c1"]
     assert ra.phase(view)["phase"] == "leftover"
+    # 知らせを閉じても、次の組み立ては取り下げた世代のブランチと手元を片付けの対象にしない（PR 5212 の r12-1・r12-2）
+    close_request(opened, pid, left.key)
+    second = release_request(opened, pid)
+    hub.calls.clear()
+    assert ra.advance_assembly(where, ra.phase(read_plan(opened, pid))["batch"], hub.ports())["step"] == "start"
+    assert not any(c[0] in ("delete", "close") for c in hub.calls) and hub.discarded == []
+    assert hub.branches == {"release/v1.0.1": "c1"} and second in ra.phase(read_plan(opened, pid))["batch"]
 
 
 def test_5119_a_rejection_recorded_after_the_observation_is_not_overwritten_by_the_withdrawal(opened, where):

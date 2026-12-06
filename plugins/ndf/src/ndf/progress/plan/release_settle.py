@@ -328,7 +328,7 @@ def _close_withdrawn(ready: lane.Request, ports: ra.Ports) -> Optional[dict[str,
         return None
     reason = (
         f"質問を取り下げたので、版上げのブランチ {branch} を消さずに残した。手元の作業場所とローカルのブランチ {branch} も残した。"
-        "消すときは利用者の承認を得る"
+        "耐久ワークフローはこの世代のブランチを自動では消さない。消すときだけ、対象と HEAD を示して利用者の承認を得る"
     )
     kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
     return {"kind": ra.RELEASE_LEFTOVER, "ready": ready.key, "current_head": now, "reason": reason, **kept}
@@ -357,7 +357,15 @@ def _write_withdrawal(
         if leftover is not None:
             reason = f"取り下げたリリースのブランチが残っている: {leftover['reason']}"
             out["request"] = table.open_request(conn, spec["plan_id"], leftover, reason, ra.ACTOR)
-        table.close_request(conn, spec["plan_id"], ready.key, "スプリントの PR の HEAD が動いたので質問を取り下げた", actor=ra.ACTOR)
+        # 取り下げた印（`withdrawn`）を付けて閉じ、次の組み立ての片付け（`release_assemble._previous`）の対象から外す
+        closed = model.EventDraft(
+            "request_closed",
+            ra.ACTOR,
+            ready.key,
+            reason="スプリントの PR の HEAD が動いたので質問を取り下げた",
+            payload={"withdrawn": True},
+        )
+        table._append(conn, spec["plan_id"], [closed])
     return out
 
 
