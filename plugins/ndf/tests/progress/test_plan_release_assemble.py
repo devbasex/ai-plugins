@@ -463,6 +463,30 @@ def test_pr_5319_an_assembly_dispatch_with_an_unknown_outcome_is_sent_again_only
     assert hub.calls == [("dispatch", "assemble", None)]
 
 
+class _Crash(Exception):
+    """起動の要求の途中でプロセスが落ちたことの代わり（`PortError` でないので、結果の記録を書かずに抜ける）。"""
+
+
+def test_pr_5319_a_dispatch_record_left_without_its_outcome_is_checked_like_an_unknown_one(opened, where):
+    """r3-3: 送る前の記録の後に落ちて結果の項目の無い起動は、受けた起動とみなさない。一覧の待ちの上限を過ぎても実行も版上げの PR も
+    無ければ、起動し直す（`unlisted` で待ち続けない）。"""
+    pid = where["plan_id"]
+    first = release_request(opened, pid)
+
+    def crash(inputs):
+        raise _Crash
+
+    with pytest.raises(_Crash):
+        ra.advance_assembly(where, [first], FakeReleasePorts().ports()._replace(dispatch=crash))
+    assert set(read_plan(opened, pid).assemblies[-1]["dispatched"]) == {"step", "generation", "at"}
+    hub = FakeReleasePorts()
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    hub.late = True
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "dispatch"
+    assert hub.calls == [("dispatch", "assemble", None)]
+    assert read_plan(opened, pid).assemblies[-1]["dispatched"]["accepted"] is True
+
+
 def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr_then_launches_the_plan(opened, where):
     pid = where["plan_id"]
     first = release_request(opened, pid)
@@ -470,7 +494,7 @@ def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
     later = release_request(opened, pid)
     started = read_plan(opened, pid).assemblies
-    dispatched = {"step": "assemble", "generation": 1, "at": "n1"}
+    dispatched = {"step": "assemble", "generation": 1, "at": "n1", "accepted": True}
     assert started == ({"generation": 1, "batch": [first], "level": "", "after": 7, "prs": [], "dispatched": dispatched},)
     assert hub.calls == [("dispatch", "assemble", None)]
     # 版上げの PR が無く、実行が残っている間は待つ。起動の記録があるので、観測のたびに起動し直さない
