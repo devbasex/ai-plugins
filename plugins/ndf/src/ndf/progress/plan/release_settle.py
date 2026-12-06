@@ -67,6 +67,10 @@ def _after_dispatch(seen: Mapping[str, Any]) -> str:
     landed = seen["landed"]
     if not seen[ra.DISPATCHED]:
         return "wait" if seen["entered"] else ra.MERGE
+    if seen["run_state"] == UNLINKED:
+        # 前のバージョンの起動は、開いた PR をキューが処理している間だけ待つ。本番の外へのマージなど、反映を確かめられない状態では
+        # 待ち続けずに人へ戻す（r9-3・r9-4）
+        return "wait" if landed == UNKNOWN and not seen["entered"] else "stuck"
     if seen["run_state"] == RUNNING or landed == UNKNOWN:
         return "wait"
     if landed == LANDED and seen["post_done"]:
@@ -131,13 +135,17 @@ def dispatch_state(dispatched: Mapping[str, Any], runs: Sequence[Mapping[str, An
     組み立てや公開と同じことがあり、取り消しも誰のものか分からない）。推測で待ち・打ち直し・取り消しを決めると、二重の起動か、人が止めた
     マージの打ち直しになるので、実行を読まずに `unlinked` を返す。PR とキューの観測は続け、キューが処理している間は待ち、人にしか決められない
     状態になってから止める（r8-4・r8-6）。止まりは特定できない実行の取り消しと同じく扱い、人が実行の終わりを確かめて `--resume-run 0` で
-    再開を指示した（`RESUMED_RUN` が `UNKNOWN_RUN`）ときだけ、起動未成立（`unsent`）として識別子を付けて起動し直す。知らせを閉じるだけでは
-    起動し直さない（r7-1〜r7-5・r8-1・r8-2。後方互換は求めない Value に沿い、前のバージョンの記録のためだけの推測の仕組みを持たない）。
+    再開を指示した（`RESUMED_RUN` が `UNKNOWN_RUN`）ときだけ起動し直す。知らせを閉じるだけでは起動し直さない（r7-1〜r7-5・r8-1・r8-2。
+    後方互換は求めない Value に沿い、前のバージョンの記録のためだけの推測の仕組みを持たない）。再開の後も、どれかの実行をその起動と
+    断定せず、一覧への反映の上限（`overdue`）を過ぎ、本番ブランチの実行がすべて終わるまでは待つ（`running`）。そろえば起動未成立（`unsent`）
+    として識別子を付けて起動し直す（r9-1）。
     """
     ident = ra.dispatch_id(dispatched)
     if ident is None:
-        resumed = dispatched.get(RESUMED_RUN) == UNKNOWN_RUN
-        return Linked(UNSENT if resumed else UNLINKED, None, False, None if resumed else UNKNOWN_RUN)
+        if dispatched.get(RESUMED_RUN) != UNKNOWN_RUN:
+            return Linked(UNLINKED, None, False, UNKNOWN_RUN)
+        settled = overdue and all(r["status"] == ra.RUN_COMPLETED for r in runs)
+        return Linked(UNSENT if settled else RUNNING, None, False)
     linked = [r for r in runs if r.get("display_title") is not None and merge_run_matches(str(r["display_title"]), pr, ident)]
     url = str(linked[-1]["html_url"]) if linked and linked[-1].get("html_url") else None
     if not linked:
@@ -684,7 +692,8 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
     released = _released_of(ready, ports) if landed == LANDED else None
     moved: dict[str, str] = {}
     pinned = _pinned_numbers(_started_of(view, ready))
-    checkable = landed != LANDED and (dispatched is None or landed == NOT_LANDED)
+    # 前のバージョンの起動が再開を待つ間は、HEAD を比べた結果を使わない（止まりを選ぶ）ので読まない（r9-5）
+    checkable = landed != LANDED and (dispatched is None or landed == NOT_LANDED) and linked.state != UNLINKED
     if pinned and to_record and checkable and answer in (None, ra.APPROVED):
         moved = moved_heads(view.requests, list(ready.body["batch"]), pinned, ports.pull_heads(sorted(pinned)))
     batch = [k for k in ready.body["batch"] if k in view.requests]
@@ -743,8 +752,9 @@ def _observe_merge(ready: lane.Request, ports: ra.Ports) -> _Observed:
     resumed = dispatched is not None and bool(dispatched.get(RESUMED))
     linked, queued, dequeued, cancelled = Linked(None, None, False), None, None, None
     if dispatched is not None:
-        # 識別子の無い記録は実行を結び付けないので、実行の一覧を読まない
-        runs = ports.cd_runs(int(dispatched["after"])) if ra.dispatch_id(dispatched) is not None else []
+        # 識別子の無い記録は、明示の再開の後だけ実行の一覧を読む（実行を結び付けず、終わっていない実行が残るかだけを見る）
+        reads = ra.dispatch_id(dispatched) is not None or dispatched.get(RESUMED_RUN) == UNKNOWN_RUN
+        runs = ports.cd_runs(int(dispatched["after"])) if reads else []
         linked = dispatch_state(dispatched, runs, number, ports.overdue(str(dispatched["at"])))
         # 運用上の停止（時間の上限・ランナーの停止）だけを一時的な失敗として打ち直し、人か確かめられない取り消しは止める
         run = linked.cancelled

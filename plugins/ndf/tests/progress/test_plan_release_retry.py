@@ -64,6 +64,8 @@ LANDED_DONE = {"landed": rs.LANDED, "recordable": True, "post_done": True}
         # キューが処理している間（unknown）は待ち、人にしか決められない状態になってから止める（r8-4・r8-6）
         ({**RETRY, "run_state": rs.UNLINKED, "cancelled_run": 0, "landed": rs.UNKNOWN}, "wait"),
         ({**RETRY, "run_state": rs.UNLINKED, "cancelled_run": 0}, "stuck"),
+        # 本番の外へのマージなど、開いていない PR の反映を確かめられないときは待ち続けずに止める（r9-3・r9-4）
+        ({**RETRY, "run_state": rs.UNLINKED, "cancelled_run": 0, "landed": rs.UNKNOWN, "entered": True}, "stuck"),
         ({**RETRY, **LANDED_DONE, "post_done": False, "run_state": rs.UNLINKED, "cancelled_run": 0}, "stuck"),
         # 反映済みでも、後処理（実行の成功）が欠ければ記録へ進まずに打ち直す
         ({**RETRY, **LANDED_DONE}, "record"),
@@ -162,7 +164,15 @@ WITHOUT_ID = {"step": "merge", "after": 20, "at": "n1"}
         (WITHOUT_ID, [_run(dispatch=""), _run(run_id=31, status="in_progress", conclusion=None)], False, ("unlinked", None, False, 0)),
         (WITHOUT_ID, [], True, ("unlinked", None, False, 0)),
         ({**WITHOUT_ID, "resumed": True}, [], True, ("unlinked", None, False, 0)),
-        ({**WITHOUT_ID, "resumed": True, "resumed_run": 0}, [], False, ("unsent", None, False, None)),
+        # 再開の後も実行を断定せず、一覧への反映の上限を過ぎ、本番ブランチの実行がすべて終わるまで待つ（r9-1）
+        ({**WITHOUT_ID, "resumed": True, "resumed_run": 0}, [], False, ("running", None, False, None)),
+        (
+            {**WITHOUT_ID, "resumed": True, "resumed_run": 0},
+            [_run(run_id=32, status="in_progress", conclusion=None)],
+            True,
+            ("running", None, False, None),
+        ),
+        ({**WITHOUT_ID, "resumed": True, "resumed_run": 0}, [_run(run_id=32, conclusion="cancelled")], True, ("unsent", None, False, None)),
     ],
 )
 def test_5119_the_dispatch_state_links_only_runs_of_the_same_dispatch(dispatched, runs, overdue, expected):
@@ -363,6 +373,11 @@ def test_5119_a_dispatch_recorded_without_an_identifier_stops_until_a_person_res
     again = rs.advance_settle(where, ready, hub.ports())
     assert again["step"] == "stuck" and _merges(hub) == []
     close_request(opened, pid, again["request"], resume_run=rs.UNKNOWN_RUN)
+    # 再開の後も、一覧への反映の上限までと、本番ブランチの実行（32）が動いている間は起動しない（r9-1）
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait"
+    hub.late = True
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait" and _merges(hub) == []
+    hub.runs = [{**OWN_RUN, "id": 30}, hub.merge_run(run_id=31, conclusion="cancelled"), hub.merge_run(run_id=32)]
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
     assert read_plan(opened, pid).requests[ready].dispatched["dispatch"] == "d1"
     if landed:
