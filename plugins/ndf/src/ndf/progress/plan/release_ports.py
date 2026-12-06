@@ -19,6 +19,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -32,7 +33,7 @@ from ruamel.yaml.error import YAMLError
 
 from ndf import cli as top
 from ndf import contracts
-from ndf.adapters import git, git_untracked, github, github_queue
+from ndf.adapters import git, git_remote, git_untracked, github, github_queue
 from ndf.adapters.github_pulls import PIN_FIELDS, Pull, head_in_repo, pin_pull_of
 from ndf.contracts import causes, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, places, route
@@ -66,9 +67,13 @@ def _run(argv: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 
 
 def _has_untracked(where: Path) -> bool:
-    """作業場所 `where` に追跡していないファイル（無視対象を含む）があるか。読めなければ、消さない側に倒して真。"""
+    """作業場所 `where` に追跡していないファイル（無視対象を含む）があるか。読めなければ、消さない側に倒して真。
+
+    git は `core.fsmonitor` の応答を待つことがあるので、`TIMEOUT` 秒で打ち切る。打ち切れば作業場所を残し、取り下げの記録と次のレーンの
+    起動へ進む。
+    """
     try:
-        return bool(git_untracked.untracked_paths(git.Git(where), directories=True))
+        return bool(git_untracked.untracked_paths(git.Git(where, deadline=time.monotonic() + TIMEOUT), directories=True))
     except git.GitError:  # noqa: NDF401 外部コマンド: 読めなければ消さない側に倒す
         return True
 
@@ -529,10 +534,10 @@ class _Real:
         """先頭が `commit` のときだけ、照会したリポジトリ（`self.hub.repo`）のブランチを消す。消せなければ理由、消せば空の文字列。
 
         リモート名へ送ると `pushurl` や URL の読み替えで別のリポジトリにも届くので、送り先が照会したリポジトリの 1 件だけで、git が
-        読み替えない URL であることを確かめ（`git_untracked.push_url`）、その URL へ直接送る。`--no-follow-tags` で手元のタグを一緒に公開しない。
+        読み替えない URL であることを確かめ（`git_remote.push_url`）、その URL へ直接送る。`--no-follow-tags` で手元のタグを一緒に公開しない。
         """
         try:
-            url, errors = git_untracked.push_url(git.Git(self.root), self.hub.repo)
+            url, errors = git_remote.push_url(git.Git(self.root), self.hub.repo)
         except git.GitError as exc:
             url, errors = None, [f"push の設定を読めない: {exc}"]
         if url is None:

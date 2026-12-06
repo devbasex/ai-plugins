@@ -16,7 +16,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters import github
 from ndf.adapters.git import REGULAR_MODES, Git, github_target, mask_urls, parse_status_z
-from ndf.adapters.git_untracked import push_url
+from ndf.adapters.git_remote import push_url
 from ndf.contracts import result
 from ndf.core import branch_strategy
 from ndf.core.plan import files as plan_files

@@ -131,6 +131,38 @@ def test_the_bump_worktree_is_looked_up_under_the_worktrees_place(tmp_path):
     assert real.discard_local("release/v1.0.1", []) == ""
 
 
+def _untracked_answer(answer):
+    """未追跡のファイルの一覧の差し替え。`answer` が例外なら投げ、そうでなければ返す。受けた締め切りを `seen` に残す。"""
+    seen = []
+
+    def untracked_paths(g, *paths, directories=False):
+        seen.append(g.deadline)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return untracked_paths, seen
+
+
+@pytest.mark.parametrize("answer", [[".env"], release_ports.git.GitError("fsmonitor が締め切りまでに返らない")])
+def test_5119_a_bump_worktree_with_ignored_files_or_an_unreadable_listing_is_not_removed(monkeypatch, tmp_path, answer):
+    # 無視対象のファイル（`.env` など）は `git worktree remove` が黙って消すので、一覧にあるか読めなければ削除を打たない
+    real = object.__new__(release_ports._Real)
+    real.root, real.base = _repo(tmp_path), tmp_path
+    where = real.root.joinpath(".worktrees", "release", "v1.0.1")
+    where.mkdir(parents=True)
+    where.joinpath(".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    real._published = lambda cwd, ref, published: True
+    fake, seen = _untracked_answer(answer)
+    monkeypatch.setattr(release_ports.git_untracked, "untracked_paths", fake)
+    ran = []
+    monkeypatch.setattr(release_ports, "_run", lambda argv, cwd: ran.append(list(argv)))
+    assert "作業場所" in real.discard_local("release/v1.0.1", ["c1"])
+    assert not any(argv[:3] == ["git", "worktree", "remove"] for argv in ran)
+    # 一覧の照会は締め切りを付けて打ち、返らなくても取り下げの続きへ進む
+    assert len(seen) == 1 and seen[0] is not None
+
+
 def test_5119_open_bump_finds_a_bundle_pr_and_tells_it_did_not_bump():
     def row(number, ref):
         head = {"ref": ref, "sha": f"c{number}", "repo": {"full_name": "example/app"}}
