@@ -25,7 +25,7 @@ import time
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Iterator, Mapping, Optional, Union
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
 import httpx
 
@@ -393,11 +393,13 @@ class FetchGate:
 # ---------------------------------------------------------------- 取得の本体とトークンの更新（決定 4・I16）
 
 NOT_LOCAL = account_dir.NOT_LOCAL
-_GO_ON = ("ok", "fresh")  # 更新の結果のうち、返った `claudeAiOauth` で GET を送るもの
+_KEPT = "kept_in_pending"  # 更新の結果。成功の応答を項目へ書けず保留に残した（返った `claudeAiOauth` は保留のもの）
+_GO_ON = ("ok", "fresh", _KEPT)  # 更新の結果のうち、返った `claudeAiOauth` で続けるもの
 _UNRECORDED = "unrecorded"  # 送る直前に `at` を書けず GET を送らなかった（取得の記録を書かない）
 # 更新は成功したが新しい資格情報を認証ファイルにも保留にも残せなかった。GET を送らず取得の記録の `error` に書く
 # （成功として記録しない。次の更新は旧い組で試し、取り消されていれば `needs_relogin` が立つ）
 _UNSAVED = "unsaved"
+_HELD = ("unwritable", "untrusted")  # 保留を当てずに残し、同じ元の組で更新しない `apply_pending_read` の結果
 
 
 @dataclass(frozen=True)
@@ -483,15 +485,31 @@ def _target(f: _Fetch) -> account_files.Target:
     return account_files.Target(f.store, f.name, os.environ)
 
 
-def _ready(f: _Fetch) -> Union[account_dir.Local, str]:
-    """実体を確かめて保留の更新を当てる。`Local` か `not_account_local`・`kept`（保留を当てられない）。登録の排他の中で呼ぶ。"""
+class _Ready(NamedTuple):
+    """`_ready` の結果。`held` は当てられない保留（1 行に収まらない・保存先か中身を確かめられない）が残っていること、`auth` は保留の確かめで読んだ資格情報、
+    `pending` はその保留の新しい `claudeAiOauth`。"""
+
+    local: account_dir.Local
+    held: bool = False
+    auth: Optional[tuple[dict[str, Any], account_files.Seen]] = None
+    pending: Optional[dict[str, Any]] = None
+
+
+def _ready(f: _Fetch) -> Union[_Ready, str]:
+    """実体を確かめて保留の更新を当てる。`_Ready` か `not_account_local`・`kept`（保留を当てられない）。登録の排他の中で呼ぶ。
+
+    当てずに残した保留（`unwritable`・`untrusted`。`account_files.apply_pending_read`）があれば、今の資格情報で
+    続け（`held`）、呼び手は同じ元の組で更新し直さない。"""
     local = _local_of(f)
     if isinstance(local, str):
         return local
-    applied = account_dir.apply_pending(f.generation, local, _target(f))
-    if applied == "kept":
+    applied = account_files.apply_pending_read(f.generation, local, _target(f))
+    if applied.result == "kept":
         return "kept"
-    return _local_of(f) if applied == "written" else local
+    if applied.result == "written":
+        again = _local_of(f)
+        return again if isinstance(again, str) else _Ready(again)
+    return _Ready(local, applied.result in _HELD, applied.auth, applied.pending)
 
 
 def _oauth_in(auth: Union[tuple[dict[str, Any], account_files.Seen], str]) -> Union[dict[str, Any], str]:
@@ -504,9 +522,21 @@ def _oauth_in(auth: Union[tuple[dict[str, Any], account_files.Seen], str]) -> Un
     return dict(o)
 
 
-def _expires(o: Mapping[str, Any], key: str = "expiresAt") -> Optional[float]:
+def _expires(o: Mapping[str, Any], key: str = account_files.EXPIRES_AT) -> Optional[float]:
     ms = _number(o.get(key))
     return ms / 1000 if ms is not None else None
+
+
+def _usable_token(o: Mapping[str, Any], at: float) -> bool:
+    """使用率の GET に使えるアクセストークンを持つ `claudeAiOauth` か（文字列のトークンがあり、期限内で、使用率のスコープを持つ）。"""
+    token = o.get("accessToken")
+    return isinstance(token, str) and bool(token) and _has_usage_scope(o) and _live(o, at)
+
+
+def _has_usage_scope(o: Mapping[str, Any]) -> bool:
+    """使用率の API のスコープを持つか。`scopes` の無い記録は持つとみなす（`_send` と `_usable_token` の共通の規則）。"""
+    scopes = o.get("scopes")
+    return not isinstance(scopes, list) or claude_usage.USAGE_SCOPE in scopes
 
 
 def _live(o: Any, at: float) -> bool:
@@ -552,21 +582,67 @@ def fetch_usage(
 def _fetch_locked(f: _Fetch, force: bool) -> Optional[claude_usage.Usage]:
     if not force and due_at(f.path, limits.seconds("relay.usage-fetch"), None) > f.clock():
         return None  # 別のラッパーが先に試した
-    o = _credentials(f)
-    if o is None:
+    creds = _credentials(f)
+    if creds is None:
         return None
-    if o == "reregistered":
-        return f.error(o)  # 取得の記録を書かない
-    if not _mark(f.path, at=f.clock(), error=o if isinstance(o, str) else None):
+    if creds == "reregistered":
+        return f.error(creds)  # 取得の記録を書かない
+    if not _mark(f.path, at=f.clock(), error=creds if isinstance(creds, str) else None):
         return None
-    if isinstance(o, str):
-        return f.error(o)
-    got = _get_with_refresh(f, o)
+    if isinstance(creds, str):
+        return f.error(creds)
+    if not creds.held:
+        got = _get_with_refresh(f, creds.oauth)
+        return _settle(f, got) if got is not None else None
+    # 書けない保留が残る間は、同じ元の組で更新しても書けないので、更新の POST を送らない
+    got = _send_or_spare(f, creds.oauth, creds.spare)
     return _settle(f, got) if got is not None else None
 
 
-def _credentials(f: _Fetch) -> Union[dict[str, Any], str, None]:
-    """(2) 登録の排他の中で世代・`needs_relogin`・実体を確かめ、`claudeAiOauth` の写しか理由の符号を返す。排他を取れなければ None。"""
+class _Creds(NamedTuple):
+    """`_credentials` の結果。`held` は当てられない保留が残ること、`spare` は先に送るトークンが拒まれたときに 1 度だけ送る
+    確かめ済みの保留の新しい `claudeAiOauth`。"""
+
+    oauth: dict[str, Any]
+    held: bool = False
+    spare: Optional[dict[str, Any]] = None
+
+
+def _token_to_send(item: Optional[dict[str, Any]], pending: Optional[Mapping[str, Any]], at: float) -> Optional[dict[str, Any]]:
+    """使用率の GET に先に送るトークン。項目のトークンが使えればそれ、使えず保留の新しいトークンが使えればそれ、どちらも
+    使えなければ項目のもの（送る前の確かめが理由を返す）。
+
+    保留のトークンは、項目のトークンが使えないか、項目のトークンが拒まれたとき（`_send_or_spare`）だけ送る。期限とスコープ
+    だけでは、期限の前にサーバーが拒むトークンを見分けられないので、拒まれたら送っていない方を 1 度だけ送る。取得の前
+    （`_credentials`）と、更新の応答を保留に残した直後（`_get_with_refresh`）が同じ規則を使う。"""
+    if item is not None and _usable_token(item, at):
+        return item
+    if pending is not None and _usable_token(pending, at):
+        return dict(pending)
+    return item
+
+
+def _rejected(status: int, got: Optional[claude_usage.Usage]) -> bool:
+    """GET が、送ったトークンのために拒まれたか（401 か、送る直前に期限が切れて送らなかった）。"""
+    return status == 401 or (status == -1 and got is not None and got.error == "token")
+
+
+def _send_or_spare(f: _Fetch, o: Mapping[str, Any], spare: Optional[Mapping[str, Any]]) -> Optional[claude_usage.Usage]:
+    """`o` で GET し、拒まれたら（`_rejected`）、別のアクセストークンの `spare` が使えるときだけ 1 度送り直す。
+
+    同じアクセストークンは送り直さず、更新の POST も送らない。GET は多くても 2 回である。"""
+    status, got = _send(f, o)
+    if spare is None or not _rejected(status, got) or spare.get("accessToken") == o.get("accessToken"):
+        return got
+    return _send(f, spare)[1] if _usable_token(spare, f.clock()) else got
+
+
+def _credentials(f: _Fetch) -> Union[_Creds, str, None]:
+    """(2) 登録の排他の中で世代・`needs_relogin`・実体を確かめ、`_Creds` か理由の符号を返す。排他を取れなければ None。
+
+    書けない保留が残り、項目のトークンが使えず（期限切れ・使用率のスコープが無い）、保留の新しいアクセストークンが
+    使えるなら、それを選ぶ（`_token_to_send`。項目のトークンが期限切れでも、利用者の操作なしに使用率を取れる）。項目のトークンを
+    選んだときは、保留の新しいトークンを拒まれたときのバックアップ（`spare`）にする。"""
     try:
         with account_registry.locked(f.store, f.name):
             registered = _registered(f.store, f.name)
@@ -574,10 +650,16 @@ def _credentials(f: _Fetch) -> Union[dict[str, Any], str, None]:
                 return "reregistered"
             if registered.needs_relogin:
                 return "token"
-            local = _ready(f)
-            if isinstance(local, str):
-                return "token" if local == "kept" else local
-            return _oauth_in(account_dir.read_auth(local, _target(f)))
+            ready = _ready(f)
+            if isinstance(ready, str):
+                return "token" if ready == "kept" else ready
+            # 保留の確かめで読んだ資格情報があれば使い回す（macOS で `security` を打ち直さない）
+            auth = ready.auth if ready.auth is not None else account_dir.read_auth(ready.local, _target(f))
+            o = _oauth_in(auth)
+            chosen = _token_to_send(None if isinstance(o, str) else o, ready.pending, f.clock())
+            if chosen is None:
+                return o
+            return _Creds(chosen, ready.held, ready.pending if ready.pending not in (None, chosen) else None)
     except account_registry.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければ呼ばず、次の見回りで判定し直す
         return None
 
@@ -594,16 +676,18 @@ def _stop_after_refresh(result: str) -> Optional[str]:
 def _get_with_refresh(f: _Fetch, o: dict[str, Any]) -> Optional[claude_usage.Usage]:
     """(4)・(5) 期限間近なら更新してから GET し、401 なら更新を 1 度だけ試して打ち直す。停止で送らなければ None。"""
     exp = _expires(o)
-    refreshed = exp is None or exp - f.clock() <= limits.seconds("relay.token-margin")
-    if refreshed:
+    if exp is None or exp - f.clock() <= limits.seconds("relay.token-margin"):
         result, new = _refresh(f.target, o["accessToken"], f.gate, f.options)
         stop = _stop_after_refresh(result)
         if stop is not None:
             return f.error(stop)
+        spare = None
         if result in _GO_ON and new is not None:
-            o = new
+            # 保留に残した新しいトークンは、項目のトークンが使える間は先に送らず、項目のトークンが拒まれたときに送る
+            o, spare = ((_token_to_send(o, new, f.clock()) or new), new) if result == _KEPT else (new, None)
+        return _send_or_spare(f, o, spare)
     status, got = _send(f, o)
-    if status != 401 or refreshed:
+    if status != 401:
         return got
     result, new = _refresh(f.target, o["accessToken"], f.gate, f.options)
     stop = _stop_after_refresh(result)
@@ -616,8 +700,7 @@ def _get_with_refresh(f: _Fetch, o: dict[str, Any]) -> Optional[claude_usage.Usa
 
 def _send(f: _Fetch, o: Mapping[str, Any]) -> tuple[int, Optional[claude_usage.Usage]]:
     """送る前の確かめを通して 1 回 GET する。送信の許可の直前に取得の記録の `at` を書き直す。(状態, 結果か None（記録しない）)。"""
-    scopes = o.get("scopes")
-    if isinstance(scopes, list) and claude_usage.USAGE_SCOPE not in scopes:  # `scopes` の無い記録は持つとみなす
+    if not _has_usage_scope(o):
         return -1, f.error("scope")
     started: list[bool] = []
 
@@ -670,7 +753,7 @@ def _refresh(
 ) -> tuple[str, Optional[dict[str, Any]]]:
     """動いていないアカウントのトークンを 1 回更新する（I16）。取得の排他の中で、登録の排他の外から呼ぶ。
 
-    返りは `(結果, claudeAiOauth)` で、`claudeAiOauth` は `ok`・`fresh` のときだけ。`seen` は取得が読んだアクセストークン。
+    返りは `(結果, claudeAiOauth)` で、`claudeAiOauth` は `ok`・`fresh`・`kept_in_pending`（項目へ書けず保留に残した）のときだけ。`seen` は取得が読んだアクセストークン。
     更新の排他と「更新の途中」の予約は、POST の往復と (3) の書き込みの間も持ち、最後に放す。
     """
     f = _Fetch(target, gate, options)
@@ -696,15 +779,24 @@ def _refresh_check(f: _Fetch, seen: str, held: ExitStack) -> Union[_Begun, tuple
         return "reregistered", None
     if account_dir.in_use(f.store, f.name):
         return "skipped", None  # 動いている claude が自分で更新する
-    local = _ready(f)
-    if isinstance(local, str):
-        return ("skipped" if local == "kept" else local), None
+    ready = _ready(f)
+    if isinstance(ready, str):
+        return ("skipped" if ready == "kept" else ready), None
+    if ready.held:
+        return "skipped", None  # 書けない保留の元の組で更新し直しても、また書けない応答になる。claude 自身の更新に任せる
+    local = ready.local
     if not f.gate.begin_refresh():
         return "skipped", None  # 停止の後は更新を始めない
     held.callback(f.gate.end_refresh)
     if not held.enter_context(_refresh_lock(local.account)):
         return "skipped", None  # 残った排他を待たず、横取りしない
-    o = _oauth_in(account_dir.read_auth(local, _target(f)))
+    return _refresh_due(f, local, seen)
+
+
+def _refresh_due(f: _Fetch, local: account_dir.Local, seen: str) -> Union[_Begun, tuple[str, Optional[dict[str, Any]]]]:
+    """更新の排他の中で読み直し、POST へ進むなら `_Begun`、そうでなければ結果を返す。"""
+    auth = account_dir.read_auth(local, _target(f))
+    o = _oauth_in(auth)
     if isinstance(o, str):
         return (NOT_LOCAL if o == NOT_LOCAL else "error"), None
     at = f.clock()
@@ -713,6 +805,10 @@ def _refresh_check(f: _Fetch, seen: str, held: ExitStack) -> Union[_Begun, tuple
     refresh_expires = _expires(o, "refreshTokenExpiresAt")
     if refresh_expires is not None and refresh_expires <= at:
         return _revoked(f)
+    if not account_files.refresh_fits(_target(f), auth[0]):  # `_oauth_in` が通ったので auth は組
+        return "skipped", None  # 応答が伸びた後で書けないと新しいトークンを当てられないので、更新は claude 自身に任せる
+    if not account_files.pending_safe(local):
+        return "skipped", None  # 項目へ書けなかった応答の保存先が無いので、元のリフレッシュトークンを無効にしうる POST を送らない
     return _Begun(local, o)
 
 
@@ -725,13 +821,12 @@ def _revoked(f: _Fetch) -> tuple[str, None]:
 
 def _refresh_end(f: _Fetch, begun: _Begun, got: str, new: Optional[dict[str, Any]]) -> tuple[str, Optional[dict[str, Any]]]:
     """(3) 登録の排他を取り直し、POST に使った組が今の認証ファイルと同じときだけ応答を当てる。"""
-    base = (begun.oauth.get("accessToken"), begun.oauth.get("refreshToken"))
     try:
         with account_registry.locked(f.store, f.name):
-            return _refresh_apply(f, base, got, new)
+            return _refresh_apply(f, begun.oauth, got, new)
     except account_registry.AccountLockTimeout:  # 排他の外で認証ファイルを置き換えず、成功は保留に書く
         if got == "ok" and new is not None:
-            return _keep(begun.local, f, base, new)
+            return _keep(begun.local, f, begun.oauth, new)
         return "error", None  # `needs_relogin` は次の間隔の更新で取り消しを受け直して立てる
 
 
@@ -742,7 +837,13 @@ def _replaced(o: Any, at: float) -> tuple[str, Optional[dict[str, Any]]]:
     return "changed", None
 
 
-def _refresh_apply(f: _Fetch, base: tuple[Any, Any], got: str, new: Optional[dict[str, Any]]) -> tuple[str, Optional[dict[str, Any]]]:
+def _token_pair(o: Any) -> Optional[tuple[Any, Any]]:
+    """`claudeAiOauth` のアクセストークンとリフレッシュトークンの組。形が違えば None。"""
+    return (o.get("accessToken"), o.get("refreshToken")) if isinstance(o, dict) else None
+
+
+def _refresh_apply(f: _Fetch, before: dict[str, Any], got: str, new: Optional[dict[str, Any]]) -> tuple[str, Optional[dict[str, Any]]]:
+    """`before` は POST に使った元の `claudeAiOauth`。"""
     if not _same_generation(f):
         return "reregistered", None
     local = _local_of(f)
@@ -750,10 +851,10 @@ def _refresh_apply(f: _Fetch, base: tuple[Any, Any], got: str, new: Optional[dic
         return local, None
     auth = account_dir.read_auth(local, _target(f))
     if isinstance(auth, str):
-        return _after_unread(f, local, base, auth, new if got == "ok" else None)
+        return _after_unread(f, local, before, auth, new if got == "ok" else None)
     body, st = auth
     o = body.get("claudeAiOauth")
-    if not isinstance(o, dict) or (o.get("accessToken"), o.get("refreshToken")) != base:
+    if not isinstance(o, dict) or _token_pair(o) != _token_pair(before):
         return _replaced(o, f.clock())  # POST の間に利用者が別のログインで置き換えた
     if got == "rejected":
         if account_dir.in_use(f.store, f.name):
@@ -761,13 +862,15 @@ def _refresh_apply(f: _Fetch, base: tuple[Any, Any], got: str, new: Optional[dic
         return _revoked(f)
     if got != "ok" or new is None:
         return "error", None
+    if _token_pair(new) == _token_pair(before) and o != before:
+        return _replaced(o, f.clock())  # 組の変わらない更新の間に後から書かれた期限などを、応答で上書きしない
     if account_dir.replace_auth(local, _target(f), st, new, body):
         return "ok", new
-    return _reread(f, base, new)  # 書けなかったか、比べた後に誰かが書いた
+    return _reread(f, before, new)  # 書けなかったか、比べた後に誰かが書いた
 
 
 def _after_unread(
-    f: _Fetch, local: account_dir.Local, base: tuple[Any, Any], why: str, new: Optional[dict[str, Any]]
+    f: _Fetch, local: account_dir.Local, before: dict[str, Any], why: str, new: Optional[dict[str, Any]]
 ) -> tuple[str, Optional[dict[str, Any]]]:
     """更新の応答を当てる前の読み直しが理由の符号 `why` で返ったときの扱い。
 
@@ -776,28 +879,41 @@ def _after_unread(
     if why == NOT_LOCAL:
         return NOT_LOCAL, None
     if why == account_files.KEYCHAIN_UNAVAILABLE and new is not None:
-        return _keep(local, f, base, new)
+        return _keep(local, f, before, new)
     return "changed", None
 
 
-def _keep(local: account_dir.Local, f: _Fetch, base: tuple[Any, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
-    """認証ファイルへ当てられなかった成功の応答を保留に書き、返ったトークンで続ける（次の確かめで `apply_pending` が当てる）。
+def _keep(local: account_dir.Local, f: _Fetch, before: dict[str, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
+    """認証ファイルへ当てられなかった成功の応答を保留に書き、`kept_in_pending` を返す（次の確かめで `apply_pending` が当てる）。
 
-    `write_pending` は `local` の実体の設定ディレクトリにだけ書く。保留も書けなければ `unsaved`。"""
-    if account_dir.write_pending(local, f.generation, base, new):
-        return "ok", new
+    呼び手は、項目のトークンが使えないか拒まれたら、返ったトークンで続ける（`_token_to_send`・`_send_or_spare`）。
+
+    `write_pending` は `local` の実体の設定ディレクトリにだけ書き、元の `claudeAiOauth`（`before`）のハッシュを添える。
+    保留も書けなければ `unsaved`。"""
+    if account_dir.write_pending(local, f.generation, before, new):
+        return _KEPT, new
     return _UNSAVED, None
 
 
-def _reread(f: _Fetch, base: tuple[Any, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
-    """置き換えが偽のとき読み直す。POST に使った組が残れば書き込みの失敗（容量・I/O）として保留に書き、替わっていれば書いた側を残す。"""
+def _reread(f: _Fetch, before: dict[str, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
+    """置き換えが偽のとき読み直す。POST に使った組が残れば書き込みの失敗（容量・I/O）として保留に書き、替わっていれば書いた側を残す。
+
+    応答の組が元の組と同じ（期限などだけが変わった）ときは、組の一致では書けたかを見分けられないので、
+    `claudeAiOauth` の全体が応答と同じときだけ書けていたとみなす。"""
     local = _local_of(f)
     if isinstance(local, str):
         return local, None
     auth = account_dir.read_auth(local, _target(f))
     if isinstance(auth, str):
-        return _after_unread(f, local, base, auth, new)
+        return _after_unread(f, local, before, auth, new)
     o = auth[0].get("claudeAiOauth")
-    if isinstance(o, dict) and (o.get("accessToken"), o.get("refreshToken")) == base:
-        return _keep(local, f, base, new)  # 更新先が旧い組を無効にしたかもしれないので、新しい組を捨てない
+    pair = _token_pair(o)
+    if o == new:
+        return "ok", new  # 書き込みは当たっていた（応答の後の読み直しで見えただけ）。保留は書かない
+    if pair == _token_pair(before):
+        if _token_pair(new) == pair and o != before:
+            return _replaced(o, f.clock())  # 組が同じまま後から書かれた期限などを残し、保留にも書かない
+        return _keep(local, f, before, new)  # 更新先が旧い組を無効にしたかもしれないので、新しい組を捨てない
+    if pair == _token_pair(new):
+        return "ok", new  # 新しい組は当たっていた（ほかの欄だけが応答と違う）。保留は書かない
     return _replaced(o, f.clock())

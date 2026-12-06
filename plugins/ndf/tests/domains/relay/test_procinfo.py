@@ -483,6 +483,20 @@ def test_5138_shuts_out_others_is_true_without_checking_off_macos(tmp_path, monk
         os.close(fd)
 
 
+def test_5138_owner_only_checks_the_mode_but_not_libc_off_macos(tmp_path, monkeypatch):
+    """macOS の保留の保存先と共有する確かめ。Linux でもオーナーとモードは見る（libc は呼ばない）。"""
+    monkeypatch.setattr(procinfo.sys, "platform", "linux")
+    monkeypatch.setattr(procinfo, "_libc", lambda: pytest.fail("Linux では libc を呼ばない"))
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.chmod(tmp_path, 0o700)
+        assert procinfo.owner_only(fd) is True
+        os.chmod(tmp_path, 0o755)
+        assert procinfo.owner_only(fd) is False
+    finally:
+        os.close(fd)
+
+
 def test_5138_shuts_out_others_is_true_for_my_0700_dir_without_acl_on_an_owned_volume(darwin_dir):
     lib = darwin_dir.use()
     assert procinfo.shuts_out_others(darwin_dir.fd) is True
