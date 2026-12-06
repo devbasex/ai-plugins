@@ -148,7 +148,7 @@ def is_bump_branch(release: Mapping[str, Any], ref: str) -> bool:
 
 def is_assembled_branch(release: Mapping[str, Any], ref: str) -> bool:
     """組み立てが作る PR のブランチか（版上げの PR のブランチか、まとめの PR のブランチ）。"""
-    return is_bump_branch(release, ref) or branch_strategy.bundle_numbers(ref) is not None
+    return is_bump_branch(release, ref) or branch_strategy.is_bundle_branch(ref)
 
 
 def workflow_input_names(text: str) -> frozenset[str]:

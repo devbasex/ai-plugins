@@ -77,7 +77,7 @@ def pinned_bundle_tip(repo_git: git_mod.Git, ref: str, config: release_config.Co
     同じことも確かめる（PR 5197 の r4-4）。ブランチ名がまとめの書式なら、分類の前にこの組を確かめる。分類を先にすると、照会の間に
     本番が `merge-queue` へ移り、設定の本文だけが移行前の値だったとき、正規のまとめの PR を版上げの PR として扱う（PR 5197 の r5-3）。
     どちらかが違う・読めなければ `AssembleError`（打ち直す）。"""
-    if names_decide.bundle_numbers(config.pull.head_ref) is None:
+    if not names_decide.is_bundle_branch(config.pull.head_ref):
         return None
     got = repo_git.rev_parse(ref)
     if got != config.base_sha:

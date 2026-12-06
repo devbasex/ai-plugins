@@ -837,7 +837,7 @@ class Lander:
         設定（`route_of` の `release_pr`・`bump` が偽）では書かない。記録は既にある記録を重ねずに書く（`record.write`）。"""
         # まとめの PR は版数を上げないので、リリース記録を書かない。入れた後の再開では、入れた時点の設定が今と違いうるので
         # ブランチ名で決める（まとめの書式の名前からは版数を読めず、記録はどの設定でも書けない。PR 5197 の r1-20）
-        if self.approval is None or names_decide.bundle_numbers(pull.head_ref) is not None:
+        if self.approval is None or names_decide.is_bundle_branch(pull.head_ref):
             return None
         if self.record is not None:
             return self.record(pull, sha)
@@ -913,7 +913,7 @@ class Lander:
             # 版上げの PR はリリースのブランチから出す。`production_pr` ではスプリントの PR が本番の PR を兼ね、
             # 版数を持たない `merge_base_branch`（bump が偽）ではベースブランチから本番への PR そのものを入れる。
             # まとめの PR（#5119）はブランチ名の検査を通さず、版数を変えないことをキューの検査（`ndf ci queue-check`）が確かめる
-            if names_decide.bundle_numbers(pull.head_ref) is not None:  # まとめの書式でも、設定が対象外なら入れない
+            if names_decide.is_bundle_branch(pull.head_ref):  # まとめの書式でも、設定が対象外なら入れない
                 why = route_decide.bundle_pull_unsupported(self.strategy)
                 return Landed(False, "refused", f"#{pull.number} はまとめの PR のブランチ名だが、この設定ではまとめの PR を入れない: {why}")
             names_decide.formats_of(self.strategy.section["release"]).version_of_branch(pull.head_ref)

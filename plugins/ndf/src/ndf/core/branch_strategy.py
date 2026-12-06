@@ -405,3 +405,8 @@ def bundle_numbers(name: str) -> Optional[tuple[int, ...]]:
     """ブランチ名がまとめの PR の書式なら番号の並び、違えば None。"""
     m = _BUNDLE.fullmatch(name)
     return tuple(int(n) for n in m.group("numbers").split("-")) if m is not None else None
+
+
+def is_bundle_branch(name: str) -> bool:
+    """ブランチ名がまとめの PR の書式か。"""
+    return _BUNDLE.fullmatch(name) is not None

@@ -90,7 +90,7 @@ def queue_commit_mismatch(strategy: Strategy, queue_method: Optional[str]) -> Op
 def is_bundle_pull(strategy: Strategy, head_ref: str) -> bool:
     """PR をまとめの PR として扱うか。ブランチ名がまとめの書式で、設定がまとめの PR の対象（`bundle_pull_unsupported`）のときだけ真。
     ブランチ名だけでは決めない（対象外の設定でリリース記録を省く例外を効かせない）。"""
-    return names_decide.bundle_numbers(head_ref) is not None and bundle_pull_unsupported(strategy) is None
+    return names_decide.is_bundle_branch(head_ref) and bundle_pull_unsupported(strategy) is None
 
 
 # `release.cd.merge_on` の値のうち、承認の後に CD の workflow を `dispatch-merge` で起動するもの

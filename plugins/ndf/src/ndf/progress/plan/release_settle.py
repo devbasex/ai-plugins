@@ -687,7 +687,7 @@ def _close_released(spec: Mapping[str, Any], ready: lane.Request, ports: ra.Port
 
 def _is_bundle(ready: lane.Request) -> bool:
     """承認の対象がまとめの PR（上げる単位が無いまとめ）か。ブランチ名で決める。"""
-    return branch_strategy.bundle_numbers(str(ready.body.get("branch"))) is not None
+    return branch_strategy.is_bundle_branch(str(ready.body.get("branch")))
 
 
 def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, ports: ra.Ports) -> dict[str, Any]:

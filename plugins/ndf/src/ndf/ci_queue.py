@@ -515,7 +515,7 @@ def bundle_refusal(hub: GitHub, head_ref: str, group_head: str, handles: Callabl
     （PR 5197 の r6-4）。第 1 親の設定がまとめの PR の対象外（`route_decide.is_bundle_pull` が偽）なら、版数の確かめを省いて通さずに
     拒む（同じグループの先の項目が設定を変えた場合。`Lander` もこの設定ではまとめの書式の PR を入れない）。第 1 親の設定は git の
     1 回の起動で読み、`bundle_drift` へ渡して読み直さない。確かめられなければ失敗にする。一時のリポジトリはこの関数が作った場所だけを消す。"""
-    if names_decide.bundle_numbers(head_ref) is None:
+    if not names_decide.is_bundle_branch(head_ref):
         return None
     try:
         if not handles():
@@ -574,7 +574,7 @@ def grouping_refusal(group: release_config.QueueGroup) -> Optional[str]:
             f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、先に並ぶ項目を確定できない。"
             f"先にまとめの PR があると、末尾の項目のチェックだけで一緒に入るので通さない。{merge_method.ALLGREEN} にする"
         )
-    named = [item for item in group.ahead if names_decide.bundle_numbers(item.head_ref) is not None]
+    named = [item for item in group.ahead if names_decide.is_bundle_branch(item.head_ref)]
     unknown = [] if handles else [item.head_ref for item in named if _ahead_handles(item) is None]
     if unknown:
         return (
@@ -582,7 +582,7 @@ def grouping_refusal(group: release_config.QueueGroup) -> Optional[str]:
             f" PR の HEAD の設定を読めず、まとめの PR か決められない。{merge_method.ALLGREEN} にする"
         )
     bundles = [item.head_ref for item in named if handles or _ahead_handles(item)]
-    if handles and names_decide.bundle_numbers(group.pull.head_ref) is not None:
+    if handles and names_decide.is_bundle_branch(group.pull.head_ref):
         bundles.append(group.pull.head_ref)
     if not bundles:
         return None

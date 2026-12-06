@@ -472,7 +472,7 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     # `records` が真のときだけ record を打つ（戻す PR で止まっても、本番へ入っていれば記録を書く）
     # まとめの PR（#5119）は版数を上げないので書かない。入れた後の打ち直しでは入れた時点の設定が今と違いうるので、ブランチ名で
     # 決める（まとめの書式の名前からは版数を読めず、記録はどの設定でも書けない。PR 5197 の r1-20）
-    bundle = names_decide.bundle_numbers(pull.head_ref) is not None
+    bundle = names_decide.is_bundle_branch(pull.head_ref)
     outputs: dict[str, Any] = {"records": route.release_pr and route.bump and not bundle}
     if done.sync_pr is not None:
         outputs["sync_pr"] = done.sync_pr
@@ -660,7 +660,7 @@ def _records_landed(args: argparse.Namespace) -> dict:
     """本番へマージした版上げの PR の、バージョン・含めた PR・記録を持つ PR（#4304）。まとめの PR（#5119）はバージョンだけ（`bundle`）。"""
     strategy = _strategy(args)
     pull = (hub := _hub(args)).pull(args.pr)
-    if branch_strategy.bundle_numbers(pull.head_ref) is not None:
+    if branch_strategy.is_bundle_branch(pull.head_ref):
         return bundle_landed.result_of(TOOL, Path(args.root), strategy, hub, pull)
     formats = names_decide.formats_of(strategy.section["release"])
     # 種別の判定で読んだ PR を渡し、同じ PR を読み直さない
