@@ -88,7 +88,13 @@ def test_read_returns_value_without_trailing_newline(fake) -> None:
     got = keychain.read(CONF, ENV, 10)
     assert (got.kind, got.value, got.code) == ("ok", SECRET, 0)
     assert f.calls[0]["args"] == [
-        keychain.SECURITY, "find-generic-password", "-a", "alice", "-s", SERVICE, "-w",
+        keychain.SECURITY,
+        "find-generic-password",
+        "-a",
+        "alice",
+        "-s",
+        SERVICE,
+        "-w",
     ]
     assert f.calls[0]["timeout"] == 10
 

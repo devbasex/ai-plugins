@@ -66,9 +66,7 @@ def _run(args: list[str], stdin: Optional[str], seconds: float) -> Result:
     """`/usr/bin/security` を打つ。上限を越えたらプロセスを止めて `timeout`（`subprocess.run` が止める）。"""
     began = time.monotonic()
     try:
-        done = subprocess.run(
-            [SECURITY, *args], input=stdin, capture_output=True, text=True, timeout=seconds, check=False
-        )
+        done = subprocess.run([SECURITY, *args], input=stdin, capture_output=True, text=True, timeout=seconds, check=False)
     except subprocess.TimeoutExpired:
         return Result("timeout", seconds=seconds)
     except OSError:
@@ -92,9 +90,7 @@ def line_fits(config_dir: str, environ: Mapping[str, str], payload: str) -> bool
 
 def read(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
     """項目の値を読む。値の末尾の改行は落とす。"""
-    got = _run(
-        ["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir), "-w"], None, seconds
-    )
+    got = _run(["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir), "-w"], None, seconds)
     if got.kind != "ok":
         return got
     return Result("ok", value=got.value.rstrip("\n"), code=got.code, seconds=got.seconds)
