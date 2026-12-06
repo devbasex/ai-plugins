@@ -79,18 +79,14 @@ def item_exists_failure(name: str) -> LoginError:
 def unmarked_failure(target: account_files.Target) -> LoginError:
     """登録し直しで、本登録の項目に前の登録の識別子が付いていない（claude が作り直したなど）。項目には触れない。
 
-    前の登録の項目かを NDF は確かめられないので、登録し直しの中では消さない（Value 6。I19）。この名前の登録を外す
-    `ndf relay account remove` は、登録の排他の中で登録とその項目をまとめて外す（決定 6 の削除のとき）ので、利用者が
-    確かめたうえでそれを打ってから、同じ名前で登録し直す手順を案内する。項目だけを消すコマンドは案内しない
-    （後で打ち直すと、同じ名前で登録し直した後の有効な項目まで、登録を残したまま消すため）。"""
+    前の登録の項目かを NDF は確かめられないので、登録し直しの中では消さない（Value 6。I19）。項目や登録を消す手順は
+    案内しない。案内のコマンドは確かめた登録や項目に結び付かず、後で打ち直すと同じ名前で登録し直した後の有効な
+    登録や項目まで消すため。案内するのは、調べるための項目の名前と、別の名前での登録である。"""
     key = account_files.item_key(target)
-    name = target.name
     return LoginError(
         "refused",
         f"この名前の Keychain の項目（アカウント名 {key['account']}、サービス名 {key['service']}）に前の登録の識別子が付いておらず、"
-        "前の登録の項目かを確かめられない。項目には触れていない。この名前のアカウントの項目で間違いなければ、"
-        f"ndf relay account remove {name} で登録と項目を外してから ndf relay account add {name} をやり直す。"
-        "違えば別の名前で ndf relay account add をやり直す",
+        "前の登録の項目かを確かめられない。項目にも登録にも触れていない。別の名前で ndf relay account add をやり直す",
     )
 
 
