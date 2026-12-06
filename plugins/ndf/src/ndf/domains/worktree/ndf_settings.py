@@ -24,7 +24,6 @@ from typing import Any, Optional
 from ndf.core import branch_strategy as bs
 from ndf.core import branch_strategy_legacy as legacy
 from ndf.core import places, settings_rows
-from ndf.contracts import settings_renames
 from ndf.domains.worktree import atomic, guard_decide
 
 # 読める設定のバージョン（使えるかの規則は hook と共有する `core.settings_rows`）
@@ -129,7 +128,7 @@ def load(main_dir: Path) -> Optional[NdfSettings]:
     if not shared.exists():
         return None
     data = read_object(shared)
-    rows = settings_renames.rows(legacy.LegacyTableError)
+    rows = legacy.table_rows()
     if not settings_rows.worktree_usable(data, rows):
         found = legacy.find_legacy({"worktree": data}, legacy.moves_from(rows))
         if found:

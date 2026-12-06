@@ -57,7 +57,15 @@ def load_moves(path: Optional[str] = None) -> list[Move]:
 
     `path` はコントラクトの保存先（`contracts/`）からの相対パス。省けば移す行の表。"""
     rel = path or MOVES
-    return moves_from(settings_renames.rows(LegacyTableError, rel), rel)
+    return moves_from(table_rows(rel), rel)
+
+
+def table_rows(rel: str = MOVES) -> list:
+    """改名表の行の並び。無い・読めない・形が違えば `LegacyTableError`（`load_moves` と `ndf_settings.load` が 1 回だけ読む）。"""
+    try:
+        return settings_renames.rows(LegacyTableError, rel)
+    except (KeyError, TypeError) as exc:
+        raise LegacyTableError(f"{rel}: 移す行の表を読めない（{exc}）") from None
 
 
 def moves_from(rows: list, rel: str = MOVES) -> list[Move]:
