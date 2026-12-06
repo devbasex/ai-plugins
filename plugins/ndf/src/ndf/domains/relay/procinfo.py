@@ -197,7 +197,9 @@ def _still_same(p: psutil.Process) -> Optional[bool]:
 def _blind_start(p: psutil.Process) -> Optional[float]:
     """読めなかった起動引数を持つプロセスの扱い。外すなら開始時刻、終わっていれば None、外せなければ `_Unreadable`。
 
-    外せるのは macOS の別の UID のプロセスだけ（自分の UID・UID 不明・Linux の別の UID は一覧の全体を諦める）。UID と開始時刻を読んだ後に
+    外せるのは macOS の別の UID のプロセスだけ（自分の UID・UID 不明・Linux の別の UID は一覧の全体を諦める）。外してよい根拠は、掃除の候補が
+    `0700` のディレクトリの `0600` のファイルで、パスを渡す相手が同じ UID の子だけであること（設計書の決定 3）。開始時刻は根拠ではなく
+    （macOS は exec で起動引数が変わっても開始時刻を引き継ぐ）、残す候補を増やす側にだけ働く絞り込みである。UID と開始時刻を読んだ後に
     pid が別のプロセスへ移っていれば、両方が同じプロセスのものと確かめられないので外さない。
     """
     try:
