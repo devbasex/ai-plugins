@@ -99,10 +99,9 @@ def unmarked_failure(target: account_files.Target) -> LoginError:
 def require_absent(target: account_files.Target, name: str) -> None:
     """`target` の項目が無いことを確かめる。あれば `refused`、見られなければ決定 8 の文で `LoginError`。"""
     got = account_files.item_absent(target)
-    if isinstance(got, str):
-        raise item_exists_failure(name) if got == "refused" else keychain_failure(got, name)
-    if got.kind != "ok":
-        raise keychain_failure(got, name)
+    if got == "refused":
+        raise item_exists_failure(name)
+    require_ok(got, name)
 
 
 def _move_aside(src: Path, backups: Path, stem: str) -> Path:
