@@ -30,6 +30,7 @@ from relay_usage_world import (
     _set_auth,
     _target,
     _usage_world,
+    _usage_body,
     _write_json,
 )
 
@@ -161,8 +162,8 @@ def _put_pending(w: dict, before: dict, oauth: dict, **extra) -> None:
     """`write_pending` と同じ形の保留を置く（`base` は元の組、`before` は元の全体のハッシュ、`seal` は macOS の中身の HMAC）。"""
     af = ad.account_files
     pending = {"generation": "g2", "base": af.pair_hash(before["accessToken"], before["refreshToken"])}
-    pending["seal"] = af.pending_seal(before, "g2", oauth)
-    _write_json(_pending(w), {**pending, "before": af.oauth_hash(before), "claudeAiOauth": oauth, **extra})
+    pending = {**pending, "before": af.oauth_hash(before), "claudeAiOauth": oauth}
+    _write_json(_pending(w), {**pending, "seal": af.pending_seal(before, pending), **extra})
     os.chmod(_pending(w), 0o600)  # `write_pending` と同じく本人だけが読み書きできる
 
 
@@ -242,14 +243,93 @@ def test_5138_macos_unwritable_pending_in_a_readable_dir_is_not_used_for_the_get
     assert api.gets == [f"Bearer {ACCESS}"]
 
 
-def test_5138_macos_pending_token_is_not_sent_while_the_item_token_is_usable(mac_world):
+def test_5138_macos_pending_token_is_sent_once_after_the_item_token_is_rejected(mac_world):
     item = mac_world["item"]
     item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
     _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": [*SCOPES, "x" * 5000]})
-    api = _Api(usage=[(401, {})])
-    _fetch(mac_world, api, _Clock())
-    assert api.gets == [f"Bearer {ACCESS}"] and api.posts == []  # 401 でも保留のトークンで取り直さない
-    assert _pending(mac_world).exists()
+    api = _Api(usage=[(401, {}), (200, _usage_body())])
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert api.gets == [f"Bearer {ACCESS}", f"Bearer {NEW_ACCESS}"]  # 期限の前に拒まれた項目のトークンの後に、保留のトークンで取る
+    assert api.posts == [] and _pending(mac_world).exists()
+
+
+def test_5138_macos_refresh_kept_in_pending_sends_the_new_token_after_the_item_token_is_rejected(mac_world):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, NOW + 1)  # 期限間近だが、まだ期限内
+    item.write_kind = "failed"
+    api = _Api(usage=[(401, {}), (200, _usage_body())])
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert len(api.posts) == 1 and api.gets == [f"Bearer {ACCESS}", f"Bearer {NEW_ACCESS}"]
+
+
+def test_5138_macos_seal_of_long_tokens_cannot_be_forged_from_the_base(mac_world):
+    import hashlib
+    import hmac
+
+    af = ad.account_files
+    item = mac_world["item"]
+    long_old = _oauth("fake-access-" + "a" * 80, "fake-refresh-" + "r" * 80, LATER)  # 組が 64 バイトを超える
+    item.body["claudeAiOauth"] = long_old
+    _put_pending(mac_world, long_old, _oauth(NEW_ACCESS, NEW_REFRESH, LATER))
+    body = json.loads(_pending(mac_world).read_text(encoding="utf-8"))
+    body["claudeAiOauth"]["refreshToken"] = "fake-other-refresh"  # 権限が緩い間に別の利用者が書き換え、
+    body["seal"] = hmac.new(bytes.fromhex(body["base"]), af.seal_body(body), hashlib.sha256).hexdigest()  # `base` を鍵に作り直した
+    _write_json(_pending(mac_world), body)
+    os.chmod(_pending(mac_world), 0o600)
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert item.writes == [] and _pending(mac_world).exists() and api.gets == [f"Bearer {long_old['accessToken']}"]
+
+
+def test_5138_macos_pending_whose_before_was_removed_is_not_applied(mac_world):
+    item = mac_world["item"]
+    old = _oauth(ACCESS, REFRESH, NOW - 10)
+    item.body["claudeAiOauth"] = {**old, "scopes": [*SCOPES, "user:later"]}  # 保留の後に本人がスコープを更新した
+    _put_pending(mac_world, old, _oauth(ACCESS, REFRESH, LATER))
+    body = json.loads(_pending(mac_world).read_text(encoding="utf-8"))
+    del body["before"]  # 消すと旧版の保留の判定へ進み、古いスコープで当てうる
+    _write_json(_pending(mac_world), body)
+    os.chmod(_pending(mac_world), 0o600)
+    _fetch(mac_world, _Api(), _Clock())
+    assert item.writes == [] and _pending(mac_world).exists()
+
+
+@pytest.mark.parametrize("seal", ["ß" * 64, 12, "z" * 64])
+def test_5138_macos_pending_with_a_malformed_seal_does_not_stop_the_fetch(mac_world, seal):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
+    _put_pending(mac_world, item.body["claudeAiOauth"], _oauth(NEW_ACCESS, NEW_REFRESH, LATER), seal=seal)
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert item.writes == [] and _pending(mac_world).exists() and api.gets == [f"Bearer {ACCESS}"]
+
+
+def test_5138_macos_pending_that_an_acl_denies_reading_does_not_stop_the_fetch(mac_world, monkeypatch):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
+    _put_pending(mac_world, item.body["claudeAiOauth"], _oauth(NEW_ACCESS, NEW_REFRESH, LATER))
+    real_open = os.open
+
+    def denied(path, flags, mode=0o777, *, dir_fd=None):
+        if path == reg.PENDING_FILE and dir_fd is not None:
+            raise PermissionError(13, "denied by ACL")  # 持ち主もモードも合うが、拡張 ACL が読むことを拒む
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(ad.account_files.os, "open", denied)
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert item.writes == [] and _pending(mac_world).exists() and api.gets == [f"Bearer {ACCESS}"]
+
+
+def test_5138_macos_pending_with_strings_that_utf8_cannot_hold_does_not_stop_the_fetch(mac_world):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
+    _put_pending(mac_world, item.body["claudeAiOauth"], _oauth(NEW_ACCESS, NEW_REFRESH, LATER))
+    text = _pending(mac_world).read_text(encoding="utf-8").replace(NEW_REFRESH, "\\ud800")  # 対になっていないサロゲート
+    _pending(mac_world).write_text(text, encoding="utf-8")
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert item.writes == [] and _pending(mac_world).read_text(encoding="utf-8") == text and api.gets == [f"Bearer {ACCESS}"]
 
 
 def test_5138_macos_refresh_kept_in_pending_sends_the_item_token_while_it_is_usable(mac_world):
