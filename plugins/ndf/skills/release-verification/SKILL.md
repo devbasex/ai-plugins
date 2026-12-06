@@ -190,19 +190,25 @@ ndf loop acceptance show --issue <新方式の Issue>... --release <記録の PR
 
 **受け入れ条件は、反映コミット（まとめの PR が本番へ入ったコミット）の時点の要求仕様書から読む。** 手順 2 の
 `ndf loop acceptance show` は、`--release` に渡す対応の記録が無く、反映コミットを指定する引数も無いので打たない。
-確認の区分は使わず、すべての条件を確かめる。反映コミットは、マージで入れたなら `gh pr view <まとめの PR> --json mergeCommit` の値、
-`strict` の squash で閉じて入れたなら `git log <本番ブランチ> --grep "NDF-Landed-PR: <まとめの PR>" -1 --format=%H` の値である。
+確認の区分は使わず、すべての条件を確かめる。反映コミットと、まとめの PR の HEAD（承認した HEAD）は、
+`gh pr view <まとめの PR> --json mergeCommit,headRefOid` の 1 回の照会で読む。マージで入れたなら `mergeCommit` が反映コミットである。
+`strict` の squash で閉じて入れた PR は `mergeCommit` を持たないので、反映コミットを
+`git log <本番ブランチ> --grep "NDF-Landed-PR: <まとめの PR>" -1 --format=%H` で読む。
 
 1. 集めた番号を、反映コミットのツリーから読む:
    `ndf records requirements show --issue <番号>... --ref <反映コミット> --out <作業の保存先>/requirements`
 2. 1 が `incomplete` で止まったら、どの番号のファイルも書かれていない。出力の `gaps` に出た番号を外し、残りの番号を同じ `--ref` で
    読み直す。外した番号は、確定仕様化でツリーから削除された要求仕様書なので、3 でまとめて探す
-3. 外した番号のすべてについて、要求仕様書を削除したコミットを 1 回の `git log` で探す。探す範囲は、番号を集めたスプリントの PR の
-   コミットに限る。反映コミットまでの履歴の全体から探すと、別のスプリントで同じパスを消したコミットまで拾う。範囲の始まりは
-   `gh pr view <スプリントの PR> --json baseRefOid,headRefOid` の 2 つの値の `git merge-base`、終わりは `headRefOid` である。
+3. 外した番号のすべてについて、要求仕様書を削除したコミットを 1 回の `git log` で探す。探す範囲は、まとめの PR が本番へ持ち込んだ
+   コミットに限る。始まりは反映コミットの 1 つ前（`<反映コミット>^`。反映の直前の本番ブランチ）、終わりはまとめの PR の HEAD である。
+   どちらも反映の時点で決まっているコミットなので、反映の後に動くことが無い。スプリントの PR の `baseRefOid` を始まりに使わない。
+   GitHub は、間接マージで閉じた PR の `baseRefOid` が反映の前の起点であることを保証せず、HEAD を含む値が返ると範囲が空になる。
+   反映コミットまでの履歴の全体から探すと、別のスプリントで同じパスを消したコミットまで拾う。範囲には同じまとめの PR に入れた
+   ほかのスプリントのコミットも入るが、パスをこのスプリントの課題の要求仕様書に絞るので、ほかの課題の削除は拾わない。
+   まとめの PR の HEAD が手元に無ければ（squash で入れた後にブランチを消した場合）、`git fetch <リモート> <まとめの PR の HEAD>` で取る。
    `--full-history` は必ず付ける。付けないと、git は消したファイルの変更を含まないマージの側を辿らず（履歴の簡略化）、マージで
    入った削除を見落とす:
-   `git log --full-history --diff-filter=D --format=%H --name-only <始まり>..<終わり> -- issues/issue-<番号>-requirements.md ...`。
+   `git log --full-history --diff-filter=D --format=%H --name-only <反映コミット>^..<まとめの PR の HEAD> -- issues/issue-<番号>-requirements.md ...`。
    出力は削除コミットごとに、コミットの行と、そのコミットで消したパスの行が並ぶ。パスごとに削除コミットを数え、1 つに決まった番号を
    削除コミットごとにまとめ、削除コミット 1 つにつき 1 回だけ、その 1 つ前のコミットを渡して削除の直前の本文を読む:
    `ndf records requirements show --issue <番号>... --ref <削除コミット>^ --out <作業の保存先>/requirements`
