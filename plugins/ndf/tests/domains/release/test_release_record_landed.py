@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 
@@ -89,9 +90,17 @@ class _BundleGit:
     def remote(self) -> str:
         return "origin"
 
+    cwd = None
+
     def fetch_commits(self, remote: str, shas: list[str]):
         self.fetched.append((remote, *shas))
         return type("Done", (), {"returncode": self.code})()
+
+    @contextlib.contextmanager
+    def object_reader(self):
+        """設定・登録・保存先のファイルを 1 つの `cat-file --batch` で読む口（中身は差し替えた設定と保存先が持つので、どれも無い）。"""
+        self.batches = getattr(self, "batches", 0) + 1
+        yield lambda *names: [None for _ in names]
 
 
 class _BundleStore:
@@ -110,12 +119,12 @@ def _bundle_cli(tmp_path, monkeypatch, capsys, pull, code=0, landed_section=None
     monkeypatch.setattr(release_cli.bundle_landed.git_mod, "Git", lambda root: _BundleGit(fetched, code))
     monkeypatch.setattr(release_cli.bundle_landed.store_mod, "load", lambda root, strategy, repo: _BundleStore())
 
-    def load_at_commit(git, commit):
+    def load_from_blobs(blobs, commit, cwd):
         if landed_section is None:
             raise release_cli.bundle_landed.branch_strategy.StrategyError("読めない")
-        return type("Landed", (), {"section": landed_section})()
+        return type("Landed", (), {"section": landed_section, "release_plugin": "example"})()
 
-    monkeypatch.setattr(release_cli.bundle_landed.branch_strategy, "load_at_commit", load_at_commit)
+    monkeypatch.setattr(release_cli.bundle_landed.branch_strategy, "load_from_blobs", load_from_blobs)
     out = _landed_cli(tmp_path, monkeypatch, capsys, hub, 901)
     return out, fetched
 

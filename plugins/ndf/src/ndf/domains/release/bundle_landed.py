@@ -19,6 +19,7 @@ from ndf.contracts.worker_kinds import DELIVERY
 from ndf.core import branch_strategy, production_delivery
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.release import assemble, record
+from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.release import version_store as store_mod
 
 
@@ -31,41 +32,64 @@ def result_of(tool: str, root: Path, strategy: Strategy, hub: GitHub, pull: Pull
 
     入ったコミットは、マージ済みならマージのコミット、`strict` の squash で閉じたなら正規の squash のコミット（`record.closed_squash`。
     squash は PR をマージ済みにしない）。本番へ入っていなければ、停止理由 `not_applicable`（呼び手が入るまで待つ）の停止の結果を返す。
-    届け先 `delivery` は、入ったコミットの設定の本番の自動の行が 1 つに決まるときだけ足す（`_delivery_at`）。
+    届け先 `delivery` は、入ったコミットの設定の本番の自動の行が 1 つに決まるときだけ足す（`_read_landed`）。
     コミットを取得できないか、バージョンを読めなければ `BundleVersionError`。"""
     landed = pull if pull.merged else record.closed_squash(hub, strategy.production, pull)
     if landed is None or landed.base_ref != strategy.production or not landed.merge_sha:
         return result.stopped(tool, "not_applicable", f"#{pull.number} は {strategy.production} へ入ったまとめの PR でない")
-    name, version = _version_at(root, strategy, hub.repo, landed)
+    name, version, delivery = _read_landed(root, strategy, hub.repo, landed)
     outputs: dict[str, Any] = dict(version=version, included=[], holders=[], bundle=True)
-    if (delivery := _delivery_at(root, landed.merge_sha, landed.base_ref)) is not None:
+    if delivery is not None:
         outputs[DELIVERY] = delivery
     return result.result(tool, result.OK, f"まとめの PR #{pull.number} が入ったコミットの {name} は v{version}", outputs=outputs)
 
 
-def _version_at(root: Path, strategy: Strategy, repo: str, pull: Pull) -> tuple[str, str]:
-    """本番へ入ったまとめの PR `pull` が入ったコミット（`merge_sha`）の、代表の単位の（名前, バージョン）。"""
+def _text(got: Optional[tuple[str, Any]]) -> Optional[bytes]:
+    """`object_reader` の 1 件の結果のうち blob の中身。無いか blob でなければ None。"""
+    return got[1] if got is not None and got[0] == "blob" else None
+
+
+def _read_landed(root: Path, strategy: Strategy, repo: str, pull: Pull) -> tuple[str, str, Optional[dict[str, Any]]]:
+    """本番へ入ったまとめの PR `pull` が入ったコミット（`merge_sha`）の、代表の単位の（名前, バージョン）と、本番ブランチ（`pull` の
+    マージ先）へのマージで自動で届く 1 行（設定を読めないか、1 つに決まらなければ None）。
+
+    バージョンの保存先の宣言と届け先は、どちらも入ったコミットの設定から読む（その間に設定が変わると、入れていない届け先を記録する）。
+    設定・登録・保存先のファイルは 1 つの `cat-file --batch` で読み、git の起動は取得と合わせて 2 回にする。入ったコミットの設定を
+    読めなければ、保存先は今の設定 `strategy` で読み、届け先は決めない（呼び手は手で終える案内で止まる）。"""
     repo_git = git_mod.Git(root)
-    fetched = repo_git.fetch_commits(repo_git.remote(), [pull.merge_sha])
+    sha = pull.merge_sha
+    fetched = repo_git.fetch_commits(repo_git.remote(), [sha])
     if fetched.returncode != 0:
-        raise BundleVersionError(f"#{pull.number} が入ったコミット {pull.merge_sha} を取得できない")
-    store = store_mod.load(root, strategy, repo)
+        raise BundleVersionError(f"#{pull.number} が入ったコミット {sha} を取得できない")
+    paths = branch_strategy.config_paths(sha)
     try:
-        units = store.units_at(repo_git, pull.merge_sha)
-        name = assemble.branch_unit_name([u.name for u in units], strategy.release_plugin)
-        version = store.read(repo_git, pull.merge_sha, next(u for u in units if u.name == name))
-    except (store_mod.StoreError, assemble.AssembleError) as exc:
+        with repo_git.object_reader() as read:
+            got = [_text(g) for g in read(*paths, f"{sha}:{plugins_mod.MARKETPLACE.as_posix()}")]
+            landed = _strategy_of(got[: len(paths)], sha, repo_git)
+            declared = landed if landed is not None else strategy
+            store = store_mod.load(root, declared, repo)
+            registry = got[-1]
+            text = registry.decode("utf-8") if registry is not None else None
+            units = store.units_of(sha, text) if isinstance(store, store_mod.PluginStore) else store.units_at(repo_git, sha)
+            name = assemble.branch_unit_name([u.name for u in units], declared.release_plugin)
+            unit = next(u for u in units if u.name == name)
+            where = store_mod.version_file(store, unit)
+            if where is None:
+                version = store.read(repo_git, sha, unit)
+            else:
+                blob = _text(read(f"{sha}:{where}")[0])
+                version = store_mod.version_in(store, blob.decode("utf-8") if blob is not None else None)
+    except (store_mod.StoreError, assemble.AssembleError, git_mod.GitError, UnicodeDecodeError) as exc:
         raise BundleVersionError(f"#{pull.number} が入ったコミットのバージョンを読めない: {exc}") from None
     if version is None:
         raise BundleVersionError(f"#{pull.number} が入ったコミットに {name} のバージョンが無い")
-    return name, version
+    delivery = production_delivery.automatic_delivery(landed.section, pull.base_ref) if landed is not None else None
+    return name, version, delivery
 
 
-def _delivery_at(root: Path, commit: str, branch: str) -> Optional[dict[str, Any]]:
-    """入ったコミット `commit`（`_version_at` が取得済み）の設定の、本番ブランチ `branch` へのマージで自動で届く 1 行。設定を読めないか、
-    1 つに決まらなければ None（呼び手は届け先が無いものとして、手で終える案内で止まる）。"""
+def _strategy_of(blobs: list[Optional[bytes]], commit: str, repo_git: git_mod.Git) -> Optional[Strategy]:
+    """入ったコミット `commit` の設定（`config_paths` の順に読んだ blob から）。読めなければ None。"""
     try:
-        landed = branch_strategy.load_at_commit(git_mod.Git(root), commit)
+        return branch_strategy.load_from_blobs(blobs, commit, repo_git.cwd)
     except branch_strategy.StrategyError:  # noqa: NDF401 ファイル: 読めない設定は届け先が決まらないとし、デプロイの工程が手で終える案内で止まる
         return None
-    return production_delivery.automatic_delivery(landed.section, branch)
