@@ -20,16 +20,19 @@ def _release_fd(fd: int) -> None:
 class Owned:
     """`key_target` が作ったディレクトリとファイルを、後始末まで開いたまま持つ（`dir_fd` と、名前 → 開いたファイルの記述子）。
 
+    `dir_id` は `dir_fd` の `(st_dev, st_ino)`。開いている間は変わらないので、`key_target` が最初に読んだ値を持ち、照合のたびに読み直さない。
+
     開いている間は inode が使い回されないので、名前が今も作ったファイルを指すかを `(st_dev, st_ino)` で確かめられる（元のファイルが
     消されて同じ inode の別のファイルが置かれても取り違えない）。ディレクトリも記述子で持つので、保存先を移しても作ったファイルを回収できる。
     記述子は `O_CLOEXEC` で子へ渡らない。`close` は何度呼んでもよい（`drop_made` が最後に呼ぶ）。
     """
 
-    __slots__ = ("dir_fd", "files")
+    __slots__ = ("dir_fd", "files", "dir_id")
 
-    def __init__(self, dir_fd: int, files: dict[str, int]):
+    def __init__(self, dir_fd: int, files: dict[str, int], dir_id: tuple[int, int]):
         self.dir_fd: Optional[int] = dir_fd
         self.files = files
+        self.dir_id = dir_id
 
     def close(self) -> None:
         for fd in [*self.files.values(), *([self.dir_fd] if self.dir_fd is not None else [])]:
@@ -107,7 +110,7 @@ def in_place(settings_file: Optional[Path], pin_file: Optional[Path], owned: Opt
     except OSError:  # noqa: NDF401 ファイル: 開けなければ子へ渡すパスを信じない
         return False
     try:
-        if dev_ino(os.fstat(parent)) != dev_ino(os.fstat(owned.dir_fd)):
+        if dev_ino(os.fstat(parent)) != owned.dir_id:
             return False
         return all(_same_at(parent, p.name, owned.files[p.name]) for p in paths)
     except OSError:  # noqa: NDF401 ファイル: 確かめられなければ子へ渡すパスを信じない
