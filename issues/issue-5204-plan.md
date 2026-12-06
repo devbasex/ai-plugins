@@ -31,7 +31,7 @@
 | `plugins/ndf/src/ndf/progress/units_invoke.py` | 単位ごとの `gate_findings` を、取り込んだ head つきで工程の結果へ集める |
 | `plugins/ndf/src/ndf/progress/stage_inputs.py` | リリース承認ゲートの判定のステップの入力に `gate_findings` を足す |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | `review_decision` のリクエストを開き（`consult_request`）、その回答に選択肢を許す |
-| `plugins/ndf/src/ndf/progress/plan/cli.py` | `ndf lanes consult` の入口（`_cmd_consult`・`_consult_parser`） |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | `ndf lanes consult` の 5 つのサブコマンドの入口（`_consult_parser`・`_cmd_consult_open`・`_cmd_consult_wait`・`_cmd_consult_apply`・`_cmd_consult_list`・`_cmd_consult_close`） |
 | `plugins/ndf/src/ndf/progress/gate/checks.py` | リリース承認ゲートを、承認対象に入る `tests`・`harm` の項目（今の head では確かめていない項目を含む）で省かない（`check_gate_findings`） |
 | `plugins/ndf/src/ndf/progress/gate/asking.py` | 承認資料に欄「承認ゲートで見る指摘」を足す |
 | `plugins/ndf/contracts/limits/cross-review.decided-rounds.json`・`cross-review.harm-rounds.json`（新設） | 判断で足すラウンドの上限 2 と、実害を直すラウンドの上限 4 |
@@ -60,7 +60,7 @@
   - `src/ndf/domains/crossreview/drive_leftovers.py`（新設）
   - `src/ndf/progress/plan/cli.py`
   - `src/ndf/progress/plan/cli_requests.py`（新設）
-- **変更内容:** 次の 2 つのファイルは、関数を足すと `ndf check` の行数の上限（`checks/rules.json` の `structure.max_lines`、1,000 行）を超える。`drive.py`（984 行）は Task 6 で `_decided`・`_carried_head` などを足すと、`progress/plan/cli.py`（990 行）は Task 10 で `_cmd_consult`・`_consult_parser` を足すと超える。そこで、振る舞いを変えずに責務で分ける
+- **変更内容:** 次の 2 つのファイルは、関数を足すと `ndf check` の行数の上限（`checks/rules.json` の `structure.max_lines`、1,000 行）を超える。`drive.py`（984 行）は Task 6 で `_decided`・`_carried_head` などを足すと、`progress/plan/cli.py`（990 行）は Task 10 で `_cmd_consult_open`・`_consult_parser` を足すと超える。そこで、振る舞いを変えずに責務で分ける
   - `drive.py` から `drive_ranges.py` へ: ラウンドの範囲と差分を組む関数（`_Ranges`・`_round_ranges`・`_line_start`・`_round_diffs`・`_reads_full_diff`・`_merge_base`・`_basis`）を移す
   - `drive.py` から `drive_leftovers.py` へ: 触った範囲と残った指摘の線引きの関数（`_full_diff_file`・`_touched`・`_wants_tracks`・`_commentable`・`_sort_leftovers`・`_park_merged`）を移す。テストが直に呼ぶ `_prepare_round` は `drive.py` に残す
   - `progress/plan/cli.py` から `cli_requests.py` へ: リクエストの質問・回答・閉じるの本体（`_cmd_request_close`・`_cmd_question`・`_read_question`・`_cmd_request_answer`・`_record_request_answer`・`_evidence_argv`・`_sub_result`・`_cmd_answered`・`_cmd_decided`）を移す。`parser` と `COMMANDS`、テストが直に呼ぶ `_read_delivered` は `cli.py` に残す
@@ -219,7 +219,7 @@
   - `src/ndf/contracts/review_gaps.py`
   - `src/ndf/domains/crossreview/decisions_decide.py`（定数 `BY` だけ）
   - `src/ndf/progress/plan/__init__.py`（`Consult`・`consult_request`・`consult_argv` だけ）
-  - `src/ndf/progress/plan/cli.py`（`_cmd_consult`・`_consult_parser`・`_cmd_consult_apply` だけ）
+  - `src/ndf/progress/plan/cli.py`（`_cmd_consult_open`・`_consult_parser`・`_cmd_consult_apply` だけ）
   - `src/ndf/contracts/routing.py`（`_destination` だけ）
   - `src/ndf/contracts/causes.py`（`CauseRow` と `_rows_of` だけ。停止理由の表の `same_as` を読み込む）
   - `src/ndf/domains/crossreview/drive.py`（`_summary` の、停止理由 `review_settled` を付けて行 `settled` を書く所だけ）
@@ -256,7 +256,7 @@
 | 記録のコメントと結果の出力 | Task 7・8 | 5204:3・5204:4 | 360 | 5 | 判断の当て方（report_decide.py が判断で閉じた行の decision 欄・行 tests・実害の記録を読む） | 8 |  |
 | 承認資料と承認ゲート | Task 9 | 5204:3 | 550 | 6 | 記録のコメントと結果の出力（units_invoke.py と asking.py が cross-review の結果の outputs.gate_findings を読む） | 9 |  |
 | 実害が残るときの承認の断り | Task 13 | 5204:3 | 250 | 7 | 承認資料と承認ゲート（asking.py の blocking_findings が sprint_gate_findings と valid_findings を使い、同じ asking.py を触る） | 11 |  |
-| 計画の質問と回答 | Task 10 | 5204:9・5204:10・5204:19 | 450 | 2 | 準備のリファクタリング（progress/plan/cli.py が上限を超えないよう、分けた後に _cmd_consult と _consult_parser を足す） | 4 |  |
+| 計画の質問と回答 | Task 10 | 5204:9・5204:10・5204:19 | 450 | 2 | 準備のリファクタリング（progress/plan/cli.py が上限を超えないよう、分けた後に _consult_parser と consult の 5 つのサブコマンドを足す） | 4 |  |
 | 手順書とコマンドの説明 | Task 11 | 5204:7・5204:8・5204:12 | 400 | 8 | 判断で足すラウンド（decide の手順と延長ラウンドの 3 種類の記述を実装に合わせる）、承認資料と承認ゲート（承認資料の新しい欄の記述を実装に合わせる）、計画の質問と回答（ndf lanes consult と review_decision の回答の記述を実装に合わせる）、実害が残るときの承認の断り（approval-request.md に、未解決の実害の記録で承認を断ることを書く） | 13 |  |
 | 確定仕様と用語集 | Task 12 | 5204:7 | 550 | 7 | 判断で足すラウンド（確定仕様の止まったときの流れを実装に合わせる）、承認資料と承認ゲート（承認資料と MVV の記述を実装に合わせる）、計画の質問と回答（オーガナイザーへの質問と回答の記述を実装に合わせる） | 12 |  |
 | 工程の続け方 | Task 14 | 5204:7・5204:20・5204:21・5204:22・5204:23・5204:24 | 650 | 6 | 判断で足すラウンド（round の打ち直しが、延長枠切れの欠けへの decide と判断で足すラウンドで回る）、計画の質問と回答（consult の工程の続け方の形が Consult・consult_request と review_decision の回答の受け付けを広げる） | 10 |  |
@@ -268,7 +268,7 @@
 | 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
 | 1 | 準備のリファクタリング、見送りの区分 | 準備のリファクタリング: 見送りの区分、番号の付いた指摘の振り分け、判断の記録、判断の当て方、記録のコメントと結果の出力、承認資料と承認ゲート、実害が残るときの承認の断り<br>見送りの区分: 準備のリファクタリング、計画の質問と回答 | 無し |
-| 2 | 番号の付いた指摘の振り分け、計画の質問と回答 | 番号の付いた指摘の振り分け: 準備のリファクタリング、計画の質問と回答<br>計画の質問と回答: 見送りの区分、番号の付いた指摘の振り分け、判断の記録、判断の当て方、判断で足すラウンド、記録のコメントと結果の出力、承認資料と承認ゲート、実害が残るときの承認の断り | 見送りの区分 → 番号の付いた指摘の振り分け: finish_decide.py と journal.py が mvv_decide.py の新しい区分（needs_decision・gate）を読む<br>準備のリファクタリング → 計画の質問と回答: progress/plan/cli.py が上限を超えないよう、分けた後に _cmd_consult と _consult_parser を足す |
+| 2 | 番号の付いた指摘の振り分け、計画の質問と回答 | 番号の付いた指摘の振り分け: 準備のリファクタリング、計画の質問と回答<br>計画の質問と回答: 見送りの区分、番号の付いた指摘の振り分け、判断の記録、判断の当て方、判断で足すラウンド、記録のコメントと結果の出力、承認資料と承認ゲート、実害が残るときの承認の断り | 見送りの区分 → 番号の付いた指摘の振り分け: finish_decide.py と journal.py が mvv_decide.py の新しい区分（needs_decision・gate）を読む<br>準備のリファクタリング → 計画の質問と回答: progress/plan/cli.py が上限を超えないよう、分けた後に _consult_parser と consult の 5 つのサブコマンドを足す |
 | 3 | 判断の記録 | 判断の記録: 準備のリファクタリング、計画の質問と回答 | 番号の付いた指摘の振り分け → 判断の記録: decisions.current_gaps が欠けの occurrence を読み、cli.py・cli_args.py・引数のスキーマを同じく触る |
 | 4 | 判断の当て方 | 判断の当て方: 準備のリファクタリング、計画の質問と回答 | 判断の記録 → 判断の当て方: journal.apply_decision が decisions_decide.Decision と defer_of を使う |
 | 5 | 判断で足すラウンド、記録のコメントと結果の出力 | 判断で足すラウンド: 記録のコメントと結果の出力、承認資料と承認ゲート、実害が残るときの承認の断り、計画の質問と回答<br>記録のコメントと結果の出力: 準備のリファクタリング、判断で足すラウンド、計画の質問と回答、工程の続け方 | 準備のリファクタリング → 判断で足すラウンド: drive.py が上限を超えないよう、分けた後に _decided と _carried_head を足す<br>判断の当て方 → 判断で足すラウンド: drive._decided が journal.apply_decision・add_harm・record_tests_skip を呼ぶ<br>判断の当て方 → 記録のコメントと結果の出力: report_decide.py が判断で閉じた行の decision 欄・行 tests・実害の記録を読む |

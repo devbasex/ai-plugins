@@ -294,7 +294,7 @@
         "plugins/ndf/src/ndf/domains/crossreview/decisions_decide.py::BY",
         "plugins/ndf/src/ndf/progress/plan/__init__.py::Consult",
         "plugins/ndf/src/ndf/progress/plan/__init__.py::consult_request",
-        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_consult",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_consult_open",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_consult_parser",
         "plugins/ndf/src/ndf/progress/plan/__init__.py::consult_argv",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_consult_apply",
@@ -442,7 +442,7 @@
       "after": [
         {
           "unit": "準備のリファクタリング",
-          "reason": "progress/plan/cli.py が上限を超えないよう、分けた後に _cmd_consult と _consult_parser を足す"
+          "reason": "progress/plan/cli.py が上限を超えないよう、分けた後に _consult_parser と consult の 5 つのサブコマンドを足す"
         }
       ]
     },

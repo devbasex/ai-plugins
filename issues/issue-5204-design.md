@@ -102,7 +102,7 @@ flowchart TB
 
 - この設計では、番号の付いた指摘も通常の指摘と同じく修正担当へ渡り、直すか理由を付けて見送るかで閉じる。番号は MVV の記録と、承認資料の新しい欄「承認ゲートで見る指摘」に残る
 - この設計では、cross-review は止まっても人へ戻さず、結果の欠けに「呼び出した AI が判断する指摘」を並べる。呼び出した AI は、指摘ごとに「直す」「直さない（理由）」「ラウンドを足す」「承認ゲートで見る」のどれかを `ndf cross-review decide` で PR の状態の保存先に記録する
-- この設計では、レーンの conductor は、決められない指摘を `ndf lanes consult` でオーガナイザーだけへ送る。オーガナイザーは利用者へ中継せずに選択肢を選び、`ndf lanes answer --by organizer` で記録する
+- この設計では、レーンの conductor は、決められない指摘を `ndf lanes consult open` でオーガナイザーだけへ送り、`consult wait` で回答を待って `consult apply` で適用する。オーガナイザーは利用者へ中継せずに選択肢を選び、`ndf lanes answer --by organizer` で記録する
 - この設計では、決められないときに記録する選択を、ラウンドの区分の状態で 1 つに決める。決められないときとは、オーガナイザーも決められない・送れない・並列開発計画の外のときである
   - 判断で足すラウンドの上限の内なら「ラウンドを足す」を記録する
   - 上限に達したラウンドの区分では、次の「上限に達したときの既定の選択」を記録する
@@ -164,7 +164,7 @@ flowchart TB
 | E2 | 修正担当が、指摘を直したか理由を付けて見送った | 修正担当 | `run`（収束の判定） |
 | E3 | cross-review が、判断で閉じられる欠けを残して止まった | `run` | 呼び出した AI |
 | E4 | 呼び出した AI が、指摘ごとの判断を記録した | `decide` | `run`（次の起動） |
-| E5 | レーンの conductor が、オーガナイザーへ判断の質問を送った | `ndf lanes consult` | オーガナイザー |
+| E5 | レーンの conductor が、オーガナイザーへ判断の質問を送った | `ndf lanes consult open` | オーガナイザー |
 | E6 | オーガナイザーが、選んだ選択肢を回答として記録した | `ndf lanes answer --by organizer` | レーンの conductor（回答の返送） |
 | E7 | 判断で足すラウンドが 1 つ回った | `run` | 相手役・修正担当 |
 | E8 | 打ち直した起動が、判断を指摘へ当てて閉じた | `run` | 記録のコメント・MVV の記録 |
@@ -183,7 +183,7 @@ flowchart TB
 | 記録のコメントと結果 JSON の `outputs`（どちらも `report_decide.py`） | 番号と閉じた理由を指摘ごとに載せる。承認ゲートで見る指摘（番号の付いた指摘・見送りの区分 `gate` の見送り・`skip` で見送ったテストの失敗）を、判定したリポジトリ・PR・head つきで `outputs.gate_findings` に出す。見送りの区分 `needs_decision` の見送りは載せない（呼び出した AI の判断で `decided` か `gate` に変わる前の状態のため） |
 | 見送りの区分（`mvv_decide.py`・`review-criteria.json`・`fixer.py`） | 見送りの区分を `needs_decision`・`gate`・`decided`・`filed`・`not_applicable` にする。レビューの保留（承認ゲートを省かない保留）は決定 2 のとおりに数える |
 | 単位のレビューの起動（`launch_scripts.py`）と単位の結果（`units_invoke.py`） | `--stop-on-hold` を外す。単位ごとのレビューの `outputs.gate_findings` を工程の結果へ集める（各項目は判定した PR と head を持つ） |
-| 計画の質問と回答（`progress/plan/__init__.py`・`progress/plan/cli.py`） | `ndf lanes consult` で、指摘 1 件ごとに種類 `review_decision` のリクエストを開く。そのリクエストへの `--by organizer` の回答に、選んだ選択肢を許す |
+| 計画の質問と回答（`progress/plan/__init__.py`・`progress/plan/cli.py`） | `ndf lanes consult open` で、指摘 1 件ごとに種類 `review_decision` のリクエストを開き、`wait`・`apply`・`list`・`close` で回答を待って適用する。そのリクエストへの `--by organizer` の回答に、選んだ選択肢を許す |
 | 承認ゲートを省くかの検査（`progress/gate/checks.py`） | リリース承認ゲートの検査に、承認対象に入る（取り込まれずに閉じた単位の PR のものを除く）`outputs.gate_findings` の種類 `redline`・`tests` の項目と、種類 `harm`・`settled` の未解決の項目が 1 件でもあれば省かない検査を足す（決定 9・決定 10・決定 11）。省かない理由は種類別の件数だけで、本文と理由は承認資料にだけ載る |
 | 承認資料（`progress/gate/asking.py`） | 欄「承認ゲートで見る指摘」を足し、スプリントの済んだステップの結果の `outputs.gate_findings` を集めて並べる。PR ごとに最後の head と照らして有効な項目（取り込まれた単位の PR の項目を含む）と、今の head では確かめていない項目を本文に並べ、保存先の閲覧範囲を限れないときは件数と参照先だけを載せる |
 | 工程の続け方（`progress/run_failed.py`・`progress/recover.py`。#5198 のマージ後） | `metrics.recovery` から質問の分類（`ask_source`）と `extend` を消し、選択肢を `round`・`reopen`・`cancel` にする。`ndf progress recover` は、呼び出した AI（`--by conductor`・`organizer`）の判断を `--via self`・`lane` で受け、`cancel` はオーガナイザーの回答だけで受ける（決定 11） |
@@ -345,50 +345,25 @@ critical の指摘を `fix` で直すときの「残り 2 以上」は、判断�
 
 `consult` は、決められない指摘 1 件ごとにリクエストを 1 つ開く。今の回答の記録はリクエストごとに 1 回だけなので、1 件の回答の `--result` と `--reason` が、そのまま 1 件の判断の選択肢と理由になる。
 
+`consult` は 5 つのサブコマンド（`open`・`wait`・`apply`・`list`・`close`）を持ち、`consult` の直下には位置引数を置かない。開く操作も `consult open` として分けるのは、今の引数の規約の生成（`checks/spec_render.py`）が、子を持つコマンドを引数の枝にせず、親の引数を子へ引き継ぐためである。サブコマンドごとに引数を持たせれば、規約を同じコマンドの木から作れる。
+
+| サブコマンド | 位置引数 | オプション | 出力 |
+| --- | --- | --- | --- |
+| `open` | `sprint_id` | 共通: `--group`（文字列・必須。同じ停止の相談に付ける同じ値。単位のレビューの停止は `ndf progress wait` が返した停止の ID、工程の続け方の停止は `<工程>:<停止の番号>`）・`--question`（文字列・必須）・`--choices`（必須。カンマでつなぐ）・`--resume`（JSON の文字列。引数の並びの並び。指摘の形だけ。相談をすべて適用した後に打つ再開のコマンド）。指摘の形: `--repo`（必須）・`--pr`（必須）・`--round-pool`・`--finding`（必須）・`--occurrence`（必須）。工程の続け方の形: `--stage`（必須）・`--stop`（必須）。2 つの形は同時に受けない | `outputs.request`（キー） |
+| `wait` | `sprint_id` | `--requests`（必須。キーをカンマでつなぐ） | `outputs.state`（下の「待ちの終わり方」の表の値）・`outputs.answered`・`outputs.unanswered` |
+| `apply` | `sprint_id`・`request` | 無し | `outputs.outcome`（`applied`・`stale`・`undecided`・`withdrawn`・`unanswered`）・`outputs.children`（子のコマンドの結果の並び）・`outputs.continue`（続けて打つコマンドの並び。下の「適用の後の続き方」） |
+| `list` | `sprint_id` | `--group`（任意。渡せばその組だけ） | `outputs.requests`: 開いたものと閉じたものの両方。各項目は `key`・`group`・`target`・`state`（`open`・`answered`・閉じたときの `outcome`）・`resume` |
+| `close` | `sprint_id`・`request` | `--reason`（文字列・必須） | `outputs.outcome`（`unanswered`） |
+
 | 項目 | 内容 |
 | --- | --- |
-| `consult` の入力 | `sprint_id`（位置・必須）・`--repo`（文字列・必須。PR のリポジトリ `owner/name`。`decide` に渡す `--repo` と同じ値）・`--pr`（整数・必須）・`--round-pool`（文字列・任意）・`--finding`（文字列・必須。`decide` の `--finding` と同じ名前）・`--occurrence`（整数・必須。`decide` の `--occurrence` と同じ発生回）・`--question`（文字列・必須。何を決めてほしいか）・`--choices`（必須。`decide` が返した `outputs.choices` をカンマでつないだもの） |
-| `consult` の出力 | `status: ok`。`outputs.request`（開いたリクエストのキー）。同じスプリント（`sprint_state`）・リポジトリ（大文字と小文字を区別しない）・PR・ラウンドの区分・指摘・発生回の開いたリクエストがあれば使い直す。どれか 1 つでも違えば別のリクエストを開く。並列開発計画は複数のリポジトリを扱うので、別のリポジトリの同じ番号の PR や、別のスプリントの同じ指摘の名前（`tests` など）のリクエストを使い直すと、回答が別のレーンの作業へ返るためである |
-| `consult` の失敗 | 下の表の条件で `Refused`（終了コード 4）。呼び出したレーンの conductor は「決められない」として、解き方の全体像の規則で選んだ選択（上限の内は `round`、上限に達したら既定の選択）を記録する（決定 8） |
-| `answer` の変更 | 種類 `review_decision` のリクエストへの `--by organizer` は、リクエストの `choices` のどれかを `--result` に受け、`--reason` を判断の理由にする。ほかの種類は今のまま。`review_decision` の回答は承認の記録を書かない（下の「レビューの判断を承認の記録から切り離す」） |
-| レーンへ戻る形 | 回答は今の返送に乗せず、相談を開いたレーンの conductor が `ndf lanes consult wait` で待ち、`ndf lanes consult apply` で適用する（下の「相談したレーンの conductor が回答を待って適用する」）。`apply` は、リクエストの `repo`・`pr`・`round_pool`・`finding`・`occurrence` と、回答の `result`・`reason` から `ndf cross-review decide --by organizer` を打つ。前の発生回への回答を打ち直しても、`decide` は新しい発生回へ当てない（「判断の打ち直しと当てた後の判断」） |
+| `open` の使い直し | 同じスプリント（`sprint_state`）・リポジトリ（大文字と小文字を区別しない）・PR・ラウンドの区分・指摘・発生回の開いたリクエストがあれば使い直す。どれか 1 つでも違えば別のリクエストを開く。並列開発計画は複数のリポジトリを扱うので、別のリポジトリの同じ番号の PR や、別のスプリントの同じ指摘の名前（`tests` など）のリクエストを使い直すと、回答が別のレーンの作業へ返るためである。工程の続け方の形は、同じスプリント・工程・停止で使い直す |
+| `open` の失敗 | 下の「断る条件」の表で `Refused`（終了コード 4）。呼び出したレーンの conductor は「決められない」として、解き方の全体像の規則で選んだ選択（上限の内は `round`、上限に達したら既定の選択）を記録する（決定 8） |
+| `answer` の変更 | 種類 `review_decision` のリクエストへの `--by organizer` は、リクエストの `choices` のどれかか `undecided`（オーガナイザーも決められない）を `--result` に受け、`--reason` を判断の理由にする。ほかの種類は今のまま。`review_decision` の回答は承認の記録を書かない（下の「レビューの判断を承認の記録から切り離す」） |
+| レーンへ戻る形 | 回答は今の返送に乗せず、相談を開いたレーンの conductor が `wait` で待ち、`apply` で適用する（下の「相談したレーンの conductor が回答を待って適用する」） |
+| 秘密を伏せる | `open` の `--question` と、`answer` が `review_decision` に記録する `--reason` は、計画へ書く前に `adapters/run_log.redact` で伏せる。計画の事象の理由・本文・`ndf lanes status` の表示・`apply` が子へ渡す理由は、どれも伏せた後の値である |
 
-#### レビューの判断を承認の記録から切り離す
-
-`review_decision` のリクエストへのオーガナイザーの回答から、人の名前で承認の記録（`ndf answer --by human` か `ndf release-steps answer`）を書く経路を作らない。今の `ndf lanes answer` は、回答が `returned` 以外なら、リクエストの本文の `source`（質問の分類）が承認ゲートの接頭辞かを `gate_question` で調べ、当たれば `_evidence_argv` が `ndf answer --by human` を組んで打つ。`review_decision` に承認ゲートの分類が混ざると、オーガナイザーの回答が人の承認として記録されてしまう。そこで、種類と選択肢をリクエストを開く側で決め、回答の側でも種類で経路を分ける。
-
-| 場所 | 決まり |
-| --- | --- |
-| `consult` の本文 | 種類 `review_decision` を `consult` が書き、呼び出し側から受けない。本文に `source` を持たせない |
-| `consult` の `--choices` | 指摘の形は `fix`・`skip`・`round`・`gate`、工程の続け方の形は `round`・`reopen:<戻し先>`・`cancel` の中の値だけを受ける。外の値・重複・空の並びは `invalid`（終了コード 2）で断り、計画へ書かない |
-| `answer` の受け付け | `review_decision` のリクエストへの回答は、承認の記録へ渡る引数（`--gate`・`--notes`・`--drop` と、承認の材料の引数 `merge_approval.seen_argv` の値）を 1 つでも持てば `Refused` で断る。この検査は、回答が記録済みかによらず、記録済みの回答と同じ結果をもう一度送ったときでも、`_evidence_argv` を呼ぶかを決める前に行う（今の `_record_request_answer` は、記録済みのリクエストでは `_evidence_argv` を呼ばないため）。種類が `review_decision` で本文に `source` を持つリクエスト（`consult` の外で書かれたもの）への回答も、選択肢によらず断る |
-| `answer` の記録 | `_evidence_argv` は、本文の種類が `review_decision` なら `gate_question` を調べる前に「打つコマンドは無い」を返す。そのため `review_decision` の回答から `ndf answer` も `ndf release-steps answer` も打たない |
-
-#### 相談したレーンの conductor が回答を待って適用する
-
-この設計では、`review_decision` の回答を、今の回答の返送（耐久ワークフローがレーンの conductor を起動し直して回答を伝える仕組み）に乗せない。相談を開いたレーンの conductor が自分で回答を待ち、リクエストを 1 件ずつ適用して閉じる。
-
-これまでの返送は、回答をレーンの作業に載せ（`row_answered`）、受け取ったかを作業の最新の回答の番号と再開の番号で判定していた。`review_decision` は 1 つの停止から指摘ごとに複数のリクエストを開くので、この返送に乗せると次の問題が起きる。
-
-- 作業ごとの番号では、どのリクエストを適用したかを判定できない。返していない回答まで受け取ったとして閉じうる
-- 1 件目の回答で作業が回答待ちの続きになり、2 件目の回答の前にレーンが起動し直される
-- 回答を返すたびにレーンの起動し直しが必要になる。止まった単位ごとに束ねる・相談を開き終えたかを知る・適用と再開の途中で止まった後の続き方を決める、といった仕組みも新しく必要になる
-
-conductor が自分で待てば、相談の組・適用の済んだリクエスト・工程の再開のコマンドを conductor が持ち、計画には相談と回答と適用の記録だけが残る。
-
-| 項目 | 決まり |
-| --- | --- |
-| 回答の記録 | `answer_request` は、`review_decision` の回答を計画（`request_answered`）にだけ書き、レーンの作業へ `row_answered` を書かない。作業は回答待ちの続き（`awaiting_next`）にならない。今の返送の対象を選ぶ `deliver.pending` は、種類 `review_decision` を除く。そのため、耐久ワークフローは `review_decision` のためにレーンを起動し直さない |
-| 相談を開く順 | conductor は、1 つの停止（単位のレビューの停止 1 件か、工程の続け方の停止 1 件）について、決められない項目の相談をすべて開いてから待つ。待ちは停止ごとに分けるので、別の単位の停止への回答を待たずに、回答のそろった停止から適用できる |
-| 待つ | `ndf lanes consult wait <スプリント> --requests <キー,...>` を背景で起動し、終わった知らせで続ける。渡したリクエストがすべて回答済みになったとき、どれかが閉じたとき、計画が止まったとき、待ちの上限（オーガナイザーの待ちと同じ `parallel-wait.poll`）に達したときに返る。計画を読むだけで書かない。待つ間、conductor はほかの単位の作業を進めてよい。上限に達しただけなら、待ちを起動し直す |
-| 適用する | 回答済みのリクエストごとに `ndf lanes consult apply <スプリント> <キー>` を打つ。`apply` はリクエストの本文と回答から引数の並びを組み、シェルを通さずに子のコマンドとして打つ。指摘の形では `ndf cross-review decide --repo --pr --round-pool --finding --occurrence --choice <回答> --reason <理由> --by organizer` である。理由やキーは引数の 1 要素として渡すので、引用符・改行・`$(...)`・`;` を含んでも割れず、別のコマンドとしても実行されない。子のコマンドが成功したら、同じリクエストを閉じ（`request_closed`。書き手はレーンの conductor、理由は「適用した」）、閉じた記録をそのリクエストの適用の記録にする。閉じたリクエストへの `apply` は何も打たずに `ok` を返す。子のコマンドが失敗したら閉じずに失敗を返し、同じ `apply` をもう一度打てる |
-| 工程を進める | 停止の相談をすべて適用した後、conductor は止まりを受けたときの再開の手順で工程を進める。単位のレビューの停止で工程が動いている間は、`ndf progress wait` がその停止に返した再開のコマンド（`ndf progress resume`）を打つ。工程が失敗したときは `ndf progress retry <ID> <工程> --reason <理由>` → `ndf progress next <ID>` を打つ。`consult` は、止まりを受けたときに conductor が持っていた再開のコマンドを本文の `resume`（引数の並び）に残し、`apply` の結果の `outputs.resume` にも返す |
-| 回答が来ないとき | 待ちが、どれかのリクエストが閉じたか計画が止まったことで返ったら、回答の無いリクエストを `ndf lanes consult close <スプリント> <キー>` で閉じ（閉じたリクエストへの回答は `answerable_request` が断る）、決められないときの選択（決定 8）を `--by conductor` で記録する |
-| 中断からの再開 | 開いた相談は計画に残るので、conductor が起動し直されても失われない。再開の手順で `ndf lanes consult list <スプリント>` を打ち、回答済みで開いたものは `apply`、未回答のものは待ちを起動し直す。`apply` は閉じたリクエストの子のコマンドをもう一度打たないので、途中で止まっても、最後に済んだ適用の続きから進む。工程を進める前に止まったときは、`outputs.resume` か本文の `resume` のコマンドで続ける |
-
-工程の続け方の形（本文の `target` が `recovery`）の `apply` は、#5198 のマージ後の工程の続け方の作業で足す。`reopen`・`cancel` は `ndf progress recover <ID> <工程> --stop <停止> --choice <回答> --by organizer --via lane --answer-id <キー>`（`reopen` は `--to <戻し先>`）を打つ。`cancel` では続けて、今の中止の手順（`lane.launch.cancel_commands`）と同じく `ndf lanes row end <ID> --outcome cancelled` を打ち、レーンの作業も中止にする。`round` は、本文の `review`（`metrics.recovery.review` の `round_pool` と `gaps`）から欠けごとに `decide` を打つ。それまでの `apply` は、工程の続け方の形を `invalid`（終了コード 2）で断る。
-
-`consult` が受けるのは、次の 2 つがそろったときだけである。
+`open` が受けるのは、次の 2 つがそろったときだけである。
 
 - スプリント ID が並列開発計画のレーンのスプリントの作業に当たり（`lane.sprint_row`）、その作業の状態が `running`（実行中）である
 - その作業を持つ計画の状態が `running`（実行中）である
@@ -399,7 +374,75 @@ conductor が自分で待てば、相談の組・適用の済んだリクエス�
 | スプリントの作業が動いていない | スプリントの作業の状態が `pending`（未着手）・`completed`（完了）・`cancelled`（中止） |
 | 計画が止まっている | 計画の状態が `paused`（停止）・`pending`（未着手）・`completed`（完了）・`cancelled`（中止） |
 
-`consult` には、工程の続け方の停止（決定 11）を送る 2 つ目の形を足す。`--pr`・`--finding`・`--occurrence` の代わりに `--stage`（文字列。止まった工程）と `--stop`（整数。`metrics.recovery.stop`）を受け、2 つの形は同時に受けない。どちらも種類 `review_decision` のリクエストを開き、本文の `target` で `finding`（指摘）と `recovery`（工程の続け方）を分ける。工程の続け方の形の `--choices` は、停止の `metrics.recovery.choices` にある選択肢だけを、`round`（停止に載っているときだけ）・`reopen:<戻し先>`（戻し先ごと）・`cancel` の形でカンマでつないだものである。同じスプリント・工程・停止の開いたリクエストがあれば使い直す。断る条件は上の表と同じである。
+工程の続け方の形（決定 11）の `--choices` は、停止の `metrics.recovery.choices` にある選択肢だけを、`round`（停止に載っているときだけ）・`reopen:<戻し先>`（戻し先ごと）・`cancel` の形でカンマでつないだものである。この形の `open` は、`round` を適用するための材料を自分で読む。スプリントのステートマシンの `--stage`・`--stop` の停止の記録から `metrics.recovery.review`（`repo`・`pr`・`round_pool`・`gaps`）を読み、`gaps` のうち整数の `occurrence` を持たない欠けを除いて、本文の `review` に書く。`metrics.recovery.review` に `repo` と `pr` を足すのは、`round_pool` と同じく工程の作業場所の `values.json` の起動の並びから読める値だからである（「`ndf progress recover` の変更と `metrics.recovery`」）。
+
+#### レビューの判断を承認の記録から切り離す
+
+`review_decision` のリクエストへのオーガナイザーの回答から、人の名前で承認の記録（`ndf answer --by human` か `ndf release-steps answer`）を書く経路を作らない。今の `ndf lanes answer` は、回答が `returned` 以外なら、リクエストの本文の `source`（質問の分類）が承認ゲートの接頭辞かを `gate_question` で調べ、当たれば `_evidence_argv` が `ndf answer --by human` を組んで打つ。`review_decision` に承認ゲートの分類が混ざると、オーガナイザーの回答が人の承認として記録されてしまう。そこで、種類と選択肢をリクエストを開く側で決め、回答の側でも種類で経路を分ける。
+
+| 場所 | 決まり |
+| --- | --- |
+| `open` の本文 | 種類 `review_decision` を `open` が書き、呼び出し側から受けない。本文に `source` を持たせない |
+| `open` の `--choices` | 指摘の形は `fix`・`skip`・`round`・`gate`、工程の続け方の形は `round`・`reopen:<戻し先>`・`cancel` の中の値だけを受ける。外の値・重複・空の並びは `invalid`（終了コード 2）で断り、計画へ書かない |
+| `answer` の受け付け | `review_decision` のリクエストへの回答は、承認の記録へ渡る引数（`--gate`・`--notes`・`--drop` と、承認の材料の引数 `merge_approval.seen_argv` の値）を 1 つでも持てば `Refused` で断る。この検査は、回答が記録済みかによらず、記録済みの回答と同じ結果をもう一度送ったときでも、`_evidence_argv` を呼ぶかを決める前に行う（今の `_record_request_answer` は、記録済みのリクエストでは `_evidence_argv` を呼ばないため）。種類が `review_decision` で本文に `source` を持つリクエスト（`open` の外で書かれたもの）への回答も、選択肢によらず断る |
+| `answer` の記録 | `_evidence_argv` は、本文の種類が `review_decision` なら `gate_question` を調べる前に「打つコマンドは無い」を返す。そのため `review_decision` の回答から `ndf answer` も `ndf release-steps answer` も打たない |
+
+#### 相談したレーンの conductor が回答を待って適用する
+
+この設計では、`review_decision` の回答を、今の回答の返送（耐久ワークフローがレーンの conductor を起動し直して回答を伝える仕組み）に乗せない。相談を開いたレーンの conductor が自分で回答を待ち、リクエストを 1 件ずつ適用して閉じる。
+
+これまでの返送は、回答をレーンの作業に載せ（`row_answered`）、受け取ったかを作業の最新の回答の番号と再開の番号で判定していた。`review_decision` は 1 つの停止から指摘ごとに複数のリクエストを開くので、この返送に乗せると次の問題が起きる。
+
+- 作業ごとの番号では、どのリクエストを適用したかを判定できない。返していない回答まで受け取ったとして閉じうる
+- 1 件目の回答で作業が回答待ちの続きになり、2 件目の回答の前にレーンが起動し直される
+- 回答を返すたびにレーンの起動し直しが必要になる
+
+| 項目 | 決まり |
+| --- | --- |
+| 回答の記録 | `answer_request` は、`review_decision` の回答を計画（`request_answered`）にだけ書き、レーンの作業へ `row_answered` を書かない。作業は回答待ちの続き（`awaiting_next`）にならない。今の返送の対象を選ぶ `deliver.pending` は、種類 `review_decision` を除く。そのため、耐久ワークフローは `review_decision` のためにレーンを起動し直さない |
+| 相談を開く順 | conductor は、1 つの停止について、決められない項目の相談を同じ `--group` ですべて開いてから待つ。組は停止ごとに分けるので、別の単位の停止への回答を待たずに、回答のそろった停止から適用できる |
+| 待つ | `wait` を背景で起動し、終わった知らせで続ける。計画を読むだけで書かない。待つ間、conductor はほかの単位の作業を進めてよい。終わり方は下の「待ちの終わり方」の表のとおり |
+| 適用する | 回答済みのリクエストごとに `apply` を打つ。結果ごとの扱いは下の「適用の結果」の表のとおり |
+| 工程を進める | 組のリクエストがすべて `applied` で閉じたら、`apply` の `outputs.continue` のコマンドを打つ（下の「適用の後の続き方」） |
+| 中断からの再開 | 記録を増やさずに、計画と工程の記録から続きを決める。再開の手順で、止まったままの停止（`ndf progress show` の停止）ごとに次を行う。(1) 停止の欠けから決められない項目を数え直し、`open` をもう一度打つ（同じ組は使い直すので、開き終える前に止まっていても欠けた相談だけが開く）。(2) `list --group` で組を見て、回答済みで開いたものは `apply`、未回答のものがあれば `wait` を起動し直す。(3) 組がすべて `applied` なら、組の `resume` か `apply` の `outputs.continue` を打つ。工程を再開済みかは、`ndf progress show` にその停止が残っているかで判定する。残っていなければ、その組は済んでいる |
+
+待ちの終わり方は次のとおりである。今の `model.check_event` は中止と完了の計画への追記を断るので、計画が終わったときは何も書かずに終える。
+
+| `outputs.state` | 条件 | conductor がすること |
+| --- | --- | --- |
+| `answered` | 渡したキーがすべて回答済み | それぞれに `apply` を打つ |
+| `closed` | どれかがオーガナイザーに取り下げられた（`withdrawn`） | 回答済みのものは `apply`、未回答のものは `close` で閉じ、決められないときの選択（決定 8）を `--by conductor` で記録する |
+| `plan_ended` | 計画が `cancelled`・`completed` | 計画へ何も書かず、この停止の処理を終える。レーンの作業は計画の終わり方の今の扱いで終わる |
+| `waiting` | 1 回の待ちの上限（オーガナイザーの待ちと同じ `parallel-wait.poll` の `seconds`）に達した | 相談全体の上限の内なら、`wait` を起動し直す |
+| `expired` | 組のうち最も古い相談を開いてから、相談全体の上限（`lanes.consult-total`。新設。6,000 秒。1 回の待ちの上限の 2 回分）に達した | 未回答のものを `close` で閉じ、決定 8 の選択を `--by conductor` で記録する。回答済みのものは `apply` する |
+
+計画が `paused`（停止）の間は待ち続ける。`paused` は動いている作業を最後まで流す状態で、オーガナイザーは回答を記録できるからである。
+
+適用の結果は次のとおりである。閉じる操作（`apply`・`close`・オーガナイザーの `ndf lanes request close`）と回答の記録は、どれもリクエストごとの排他（`store.run_lock` の `<計画>/request/<キー>`）の中で、閉じているか・回答があるかを読み直してから書く。閉じる事象は今の `request_closed` で、書き手は今の `ndf lanes question` と同じ `workflow` にし、本文に `outcome` と閉じた者（`conductor`・`organizer`）を書く。
+
+| 状態 | `apply` の扱い | `outputs.outcome` |
+| --- | --- | --- |
+| 開いていて未回答 | 何もせず `Refused` | — |
+| 開いていて回答が `undecided` | `outcome: undecided` で閉じる。conductor は決定 8 の選択を `--by conductor` で記録する | `undecided` |
+| 開いていて回答済み・子のコマンドがすべて `ok` | `outcome: applied` で閉じる | `applied` |
+| 子のコマンドが `invalid`（2）か `precondition`（3） | 同じ引数でもう一度打っても通らない失敗（古い発生回・枠切れで選べない選択肢・指摘が状態に無い）とみなし、`outcome: stale` で閉じる。conductor は今の停止を読み直し、同じ欠けが新しい発生回で残っていれば、自分で決めるか新しい相談を開く。欠けが無くなっていれば何もしない | `stale` |
+| 子のコマンドがほかの失敗（ロック待ちの超過など） | 閉じずに子の結果を返す。同じ `apply` をもう一度打てる | — |
+| 閉じている | 子を打たずに、閉じたときの `outcome` を返す。`applied` のときだけ `status: ok`。ほかは `stopped` で、conductor はそれぞれの行の扱いに従う | 閉じたときの値 |
+
+`close` は未回答のリクエストだけを閉じ（`outcome: unanswered`）、回答済みは断る。オーガナイザーの `ndf lanes request close` は、`review_decision` では未回答のものだけを閉じ（`outcome: withdrawn`）、回答済みで適用していないものは断る。こうして、記録した回答が適用されないまま閉じることを防ぐ。
+
+`apply` は、子のコマンドの引数の並びの並び（`list[list[str]]`）を組み、上から順にシェルを通さずに打つ。どれかが `ok` でなければ、そこで止めて上の表で扱う。自由な文字の値（理由・指摘の名前・ラウンドの区分）は `--reason=<値>` のように `=` でつないだ 1 要素にする。`argparse` は、独立した要素として渡した `-修正` のような `-` で始まる値をオプションと読み、`expected one argument` で断るためである。引用符・改行・`$(...)`・`;` を含んでも割れず、別のコマンドとしても実行されない。
+
+| 回答 | 子のコマンドの並び | `outputs.continue` |
+| --- | --- | --- |
+| 指摘の形の `fix`・`skip`・`round`・`gate` | `ndf cross-review decide --repo=<repo> --pr=<pr> --round-pool=<区分> --finding=<指摘> --occurrence=<発生回> --choice=<回答> --reason=<理由> --by organizer` | 組の `resume`（単位のレビューの停止で工程が動いている間は `ndf progress wait` が返した `ndf progress resume`。工程が失敗したときは `ndf progress retry <ID> <工程> --reason=<理由>` → `ndf progress next <ID>`） |
+| 工程の続け方の `round` | 本文の `review.gaps` の欠けごとに、まず `--choice=round` の `decide`。`invalid` で返った欠けは、`outputs.choices` に `gate` があれば `gate`、無くて `skip` があれば `skip` でもう一度打ち、選択肢が空なら何も記録しない（決定 11） | `ndf progress retry <ID> <工程> --reason=<理由>` → `ndf progress next <ID>` |
+| 工程の続け方の `reopen:<戻し先>` | `ndf progress recover <ID> <工程> --stop=<停止> --choice=reopen --to=<戻し先> --reason=<理由> --by organizer --via lane --answer-id=<キー>` | `recover` の結果が返す続き（今の `recover._recovered` の `next`）。止まった工程へ `retry` を打たない |
+| 工程の続け方の `cancel` | 同じ形の `--choice=cancel` の `recover` の後に、今の中止の手順（`lane.launch.cancel_commands`）と同じ `ndf lanes row end <ID> --outcome cancelled` | 無し |
+
+`reopen:<戻し先>` の回答は、`--choice=reopen --to=<戻し先>` に変換する。`cancel` の回答には `--choice=cancel` を使う。どちらも `<ID>`・`<工程>`・`--stop=<停止>`・`--reason=<回答の理由>`・`--by organizer --via lane --answer-id=<キー>` を `ndf progress recover` に渡す。`recover` は、`--answer-id` のリクエストを、スプリントの作業を持つ計画（`lane.sprint_row` が返す計画）の中だけで探す。リクエストのキーは計画ごとに `r1` から振るので、計画をまたいで探すと別の計画の同じキーを読むためである。
+
+工程の続け方の形の `apply` は、#5198 のマージ後の工程の続け方の作業で足す。それまでの `apply` は、工程の続け方の形を `invalid`（終了コード 2）で断る。
 
 ### `ndf progress recover` の変更と `metrics.recovery`（#5198 のマージ後）
 
@@ -415,7 +458,7 @@ conductor が自分で待てば、相談の組・適用の済んだリクエス�
 | 事象 `recovery_answered` | 回答・回答者・経路を記録する | 名前と形を変えずに、決めた者・経路・理由を記録する。工程を動かす事象の理由の文（`run_failed.recovery_reason`）も同じ形のまま `by=`・`via=` に新しい値が入る |
 | `metrics.recovery.ask_source` | 選択肢を組めれば `ndf-ask:redline:C7`、組めなければ空 | 削る |
 | `metrics.recovery.choices` | `extend`（推奨）・`reopen`（戻し先ごと）・`cancel`。`extend` を組めない停止では空 | 打ち直すとレビューまで戻る停止では `round`（推奨。1 番目）・`reopen`（戻し先ごと）・`cancel`。戻らない停止では `reopen`（最も後ろの戻し先が推奨）・`cancel`。`required` を読めない停止でも組み、空にしない（決定 11）。各項目に、選べる者（`deciders`。`round`・`reopen` は `conductor`・`organizer`、`cancel` は `organizer`）を足す。`round` の項目の `command` は `ndf progress retry <ID> <工程>` で、その前に打つ `decide` は `metrics.recovery.review` から組む（手順書） |
-| `metrics.recovery.review`（新設） | — | `round` の前に打つ `decide` の材料。`round_pool`（止まったレビューの起動に渡した `--round-pool` の値。工程の作業場所の `values.json` の起動の並びから読む）と、`gaps`（止まったレビューの欠けの `kind`・`name`・`occurrence`）を持つ。`round` を載せない停止では出さない |
+| `metrics.recovery.review`（新設） | — | `round` の前に打つ `decide` の材料。`round_pool`（止まったレビューの起動に渡した `--round-pool` の値。工程の作業場所の `values.json` の起動の並びから読む）・`repo` と `pr`（同じ起動の並びの `--repo`・`--pr`）と、`gaps`（止まったレビューの欠けの `kind`・`name`・`occurrence`）を持つ。`round` を載せない停止では出さない |
 | 停止の事象の欠け | `kind`・`name`・`reason`・`severity` だけを写す（`run_failed._well_formed_gaps`） | 整数の `occurrence`（1 以上）も写す。停止の事象に書くときと、`ndf progress show`・`metrics.recovery` で読むときの両方が、同じ関数を通る |
 | `metrics.recovery.findings`・`sign_off` | 未解決の指摘（重要度別）・決まっていない変更要求・未完了の検査を数え、どれも無ければ責了にできる | この設計が足す欠け（判断の要る見送り `undecided_finding`・実害の残る指摘 `harm_unfixed`）も数える。どちらかが 1 件でもあれば `sign_off` は偽になる |
 | `metrics.recovery.pending` | 記録済みの回答の続きのコマンド | 新しい形の記録には今のまま組む。旧い形の記録（下の行）には、下の表のとおり組む |
@@ -455,7 +498,7 @@ sequenceDiagram
   alt 決められる
     C->>R: decide --by conductor
   else 決められない
-    C->>O: ndf lanes consult（指摘 1 件ごと）
+    C->>O: ndf lanes consult open（指摘 1 件ごと）
     alt 送れない（Refused）
       Note over C: 上限の内なら round（critical は残り 2 以上）<br>上限に達したら既定の選択（gate・テストは skip）
       C->>R: decide --by conductor
@@ -517,7 +560,7 @@ sequenceDiagram
   alt 決められる（choices にある round か reopen）
     C->>P: reopen なら recover --by conductor --via self
   else 決められない
-    C->>O: ndf lanes consult --stage --stop（停止の choices だけを示す）
+    C->>O: ndf lanes consult open --stage --stop（停止の choices だけを示す）
     alt 送れない（Refused）・計画の外
       Note over C: 停止の既定の選択<br>（round。round が無ければ最も後ろの reopen）
     else 届いた
@@ -607,10 +650,13 @@ sequenceDiagram
 ### 決定 6: 判断の質問を利用者へ届けないため、レーンの conductor は `AskUserQuestion` を使わず `ndf lanes consult` でオーガナイザーへ送る
 
 - **質問**: レーンの conductor からオーガナイザーだけへ判断を渡す経路をどう作るか。今の質問の中継（`AskUserQuestion` → hook → `ndf lanes question`）に質問の分類を足すか、計画へ直に載せるコマンドを足すか
-- **選んだ案**: `ndf lanes consult` を足し、計画に種類 `review_decision` のリクエストを開く。中身は PR・指摘ごとの問い・選択肢で、オーガナイザーはこの種類を利用者へ問わない
+- **選んだ案**: `ndf lanes consult` を足し、`open` で計画に種類 `review_decision` のリクエストを開く。中身は PR・指摘ごとの問い・選択肢で、オーガナイザーはこの種類を利用者へ問わない
 - 採らなかった案: `AskUserQuestion` に新しい質問の分類を足す（`AskUserQuestion` は人へ問う道具である。分類の付いた質問には読み手役の記録の検査（guard `reading-check`）が掛かる。AI どうしの問いに人向けの検査と提示の手順が付く）
 - 採らなかった案: 質問の分類 `ndf-ask:cost` を借りる（PR #5188 で使った回避。分類の意味が変わり、オーガナイザーが利用者へ問うてしまう）
-- **代償**: レーンから計画へリクエストを開く入口が 2 つ（`question` と `consult`）になる。また、レーンの conductor は、相談の回答を背景の待ち（`ndf lanes consult wait`）で待つ。待ちは計画を読むだけで AI のトークンを使わず、レーンの起動し直しも無い。待つ間もほかの単位の作業を進められる。これまでの利用者への質問も、開いた質問の画面へ回答を入力するので起動し直しは無かった。この設計でも費用は増えず、利用者の回答を待つ時間（数時間に及ぶことがある）が無くなる
+- **代償**: レーンから計画へリクエストを開く入口が 2 つ（`question` と `consult open`）になる。レーンの conductor は、相談の回答を背景の待ち（`consult wait`）で待ち、レーンの起動し直しは使わない。処理の回数は、設計から数えると次のとおりである。費用（トークン・秒）は測っていないので、良くなったとも悪くなったとも書かない。リリース後に測る（「未確認のまま残ること」）
+  - 増える処理（止まり 1 件あたり）: `consult open` の CLI の起動が相談の件数だけ。`consult wait` の CLI の起動が 1 回以上（1 回の待ちの上限 3,000 秒ごとに 1 回、相談全体の上限 6,000 秒までで最大 2 回）。待つ間の計画の読み取りが 5 秒ごと（DB の読み取りで、AI のトークンは使わない）。回答 1 件ごとに `consult apply` の CLI の起動が 1 回（その子の `ndf cross-review decide` の起動は、これまで conductor が直に打っていたのと同じ 1 回）
+  - 無くなる処理（止まり 1 件あたり）: 利用者への質問 1 件ごとの、`AskUserQuestion` の提示と、分類の付いた質問への読み手役の確かめ（guard `reading-check`）。利用者が答えるまでの待ち（数時間に及ぶことがある）
+  - 変わらない処理: レーンの起動し直しの回数（これまでの利用者への質問は、開いた質問の画面へ回答を入力するので起動し直しが無く、この設計の待ちも起動し直しを使わない）
 - 採らなかった案: 回答を今の返送（耐久ワークフローがレーンの conductor を起動し直して回答を伝える仕組み）で返す（回答ごとか止まりごとに起動し直しが 1 回増える。今の返送は受け取ったかをレーンの作業ごとの番号で判定するので、指摘ごとのリクエストの適用を確かめられない。束ね方・起動の抑止・再開の続き方を返送の側に新しく作る必要がある）
 - 採らなかった案: レーンの conductor が質問の画面を開いたまま回答を待ち、画面へ返す（`AskUserQuestion` を使う案と同じく人向けの検査と提示が付く。待つ間にほかの作業へ進めない）
 - 根拠: Value 1「ワークフロー上の課題（再起動・告知・確認）で、利用者に操作を求めない」・Value 9「1 つのモジュール・クラス・関数が 1 つの責務を持ち、名前から役割が読める」（MVV バージョン 11）
@@ -625,8 +671,8 @@ sequenceDiagram
 
 ### 決定 8: オーガナイザーへ送れないときも止まらないため、送れなければ「決められない」ときの選択を記録する
 
-- **質問**: レーンの conductor がオーガナイザーへ質問を送れないとき（`ndf lanes consult` の断る条件の表の、レーンの作業が無い・スプリントの作業が動いていない・計画が止まっている）、どうするか（要求仕様の「未決」の 3 行目）
-- **選んだ案**: `ndf lanes consult` が断ったら、レーンの conductor は決められないとみなす。解き方の全体像の規則で選ぶ。判断で足すラウンドの上限の内なら `--choice round --by conductor` を記録する（critical の指摘は残りが 2 以上のとき）。上限に達したラウンドの区分（critical の指摘は残りが 2 未満）なら、既定の選択（テストの失敗は `skip`、ほかは `gate`）を `--by conductor` で記録する。どちらも記録した後に打ち直す。送れた後の回答待ちは、今の「回答待ちの停止」（作業を保留して別の作業へ進む）のまま
+- **質問**: レーンの conductor がオーガナイザーへ質問を送れないとき（`ndf lanes consult open` の断る条件の表の、レーンの作業が無い・スプリントの作業が動いていない・計画が止まっている）、どうするか（要求仕様の「未決」の 3 行目）
+- **選んだ案**: `ndf lanes consult open` が断ったら、レーンの conductor は決められないとみなす。解き方の全体像の規則で選ぶ。判断で足すラウンドの上限の内なら `--choice round --by conductor` を記録する（critical の指摘は残りが 2 以上のとき）。上限に達したラウンドの区分（critical の指摘は残りが 2 未満）なら、既定の選択（テストの失敗は `skip`、ほかは `gate`）を `--by conductor` で記録する。どちらも記録した後に打ち直す。送れた後の回答待ちは、今の「回答待ちの停止」（作業を保留して別の作業へ進む）のまま
 - 採らなかった案: 送れるまで待つ（計画が止まっている間、レビューが進まない）
 - 採らなかった案: 上限に達したラウンドの区分でも `round` を記録する（I4 で `decide` が断るので、レーンが閉じ方を持たないまま止まる）
 - **代償**: オーガナイザーへ届けば判断だけで閉じられた指摘にも、ラウンドを 1 つ使う。上限に達したラウンドの区分では、オーガナイザーが見れば直せた指摘も承認資料へ回る
@@ -693,7 +739,7 @@ sequenceDiagram
   - 判断の順は次のとおりで、決定 6〜8 と同じ形にそろえる
     1. `sign_off` が真なら、#5198 の責了の手順のとおり、CI が通ったことと、相手役がまだ読んでいない差分に問題が無いことを確かめる。どちらも問題が無ければ、問わずに責了で工程を終える。CI が失敗中か未完了、または読んでいない差分に問題が見つかれば、2 へ進む（要求仕様の受け入れ条件 24）
     2. レーンの conductor（並列開発計画の外では呼んだ conductor）が、停止の `metrics.recovery.choices` にある `round` か `reopen` を決める。`reopen` は `recover --by conductor --via self` で記録する
-    3. 決められなければ、レーンの conductor は `ndf lanes consult` の工程の続け方の形でオーガナイザーへ送る。`--choices` には、停止の `metrics.recovery.choices` の選択肢だけを並べる（`round` は停止に載っているときだけ）。オーガナイザーは利用者へ中継せずにその中から選び、`ndf lanes answer --by organizer` で記録する。`reopen`・`cancel` は、レーンの conductor が `recover --by organizer --via lane --answer-id <リクエスト>` で適用する。`recover` は、そのリクエストの回答を計画の記録から読んで照らしてから工程を動かす（「`ndf progress recover` の変更」）
+    3. 決められなければ、レーンの conductor は `ndf lanes consult open` の工程の続け方の形でオーガナイザーへ送る。`--choices` には、停止の `metrics.recovery.choices` の選択肢だけを並べる（`round` は停止に載っているときだけ）。オーガナイザーは利用者へ中継せずにその中から選び、`ndf lanes answer --by organizer` で記録する。`reopen`・`cancel` は、レーンの conductor が `recover --by organizer --via lane --answer-id <リクエスト>` で適用する。`recover` は、そのリクエストの回答を計画の記録から読んで照らしてから工程を動かす（「`ndf progress recover` の変更」）
     4. オーガナイザーも決められない・送れない（`consult` が `Refused`）・計画の外のときは、上の表の既定の選択を選ぶ。どちらも利用者を待たない
   - 判断で足すラウンドも使い切り、残った欠けのどれにも `decide` が選択肢を返さないときは、cross-review の `run` は停止理由 `review_settled`（新設）で終わる。工程は、この停止理由を `incomplete` と同じ行き先へ送る。設計 PR のドキュメントレビューのテンプレートの `review-fixed` は、`review_settled` を設計の検査（`design-check`）へ送る。そのため、選べる判断の無いまま同じ停止へ戻らない。残った欠けは、承認資料の「承認ゲートで見る指摘」に種類 `settled` の項目として載り、確かめを通ったとは記録しない（「`ndf cross-review run` の変更」）
   - `cancel` は、オーガナイザーの回答をレーンで受けたときだけ `recover` が受ける。並列開発計画の外ではどの AI も選ばない
@@ -788,7 +834,7 @@ sequenceDiagram
 | 18 | 判断の記録が無い状態で収束・責了した結果が、今と同じ要約・欠け・判断を返す | 判断の記録が空のときにも `DECIDED` を当てると落ちる |
 | 19 | 承認ゲートの質問（質問の分類が承認ゲートの接頭辞のレーンの質問）を `ndf lanes question` で開くと、種類は `lane_question` のまま、オーガナイザーが利用者へ中継するリクエストの並びに入る。そのリクエストへの `--by organizer` の回答は、今までどおり `returned` 以外を断る | 承認ゲートの質問を `review_decision` と同じに扱い、中継の並びから外すと落ちる |
 | 決定 7 | `review_decision` のリクエストへの `--by organizer` の回答（`gate` などの選択肢）では、`ndf answer` も `ndf release-steps answer` も打たれない（`_sub_result` が呼ばれない）。`--gate`・`--notes`・`--drop` か承認の材料の引数を添えた回答は、初めての回答でも、記録済みの回答と同じ結果をもう一度送ったときでも `Refused` で、本文に `source` を持つ `review_decision` への回答は `Refused` で、何も記録しない。`consult` は選択肢の語の外の `--choices` を `invalid` で断る | `review_decision` の回答を `gate_question` の判定に通す・承認ゲートの引数を受ける・呼び出し側の選択肢をそのまま保存すると落ちる |
-| 決定 6・決定 7（待ちと適用） | 同じ番号の PR を持つ 2 つのリポジトリと、同じ指摘の名前（`tests`）を持つ 2 つのスプリントから `consult` すると、別々のリクエストが開く。`review_decision` に回答しても、レーンの作業に `row_answered` が書かれず、返送の対象（`deliver.pending`）に入らない。`consult wait` は、渡したリクエストのうち 1 件だけが回答済みの間は返らず、すべて回答済みで返る。`consult apply` は、引用符・改行・`$(...)` を含む理由を `decide` の `--reason` の 1 要素として渡し、成功したリクエストだけを閉じる。閉じたリクエストへの `apply` は子のコマンドを打たずに `ok` を返し、子のコマンドが失敗したリクエストは閉じない | 使い直すキーから `sprint_state` かリポジトリを落とす・`review_decision` の回答で `row_answered` を書く・理由をシェルの文字列として組む・失敗した適用で閉じると落ちる |
+| 決定 6・決定 7（待ちと適用） | 同じ番号の PR を持つ 2 つのリポジトリと、同じ指摘の名前（`tests`）を持つ 2 つのスプリントから `consult open` すると、別々のリクエストが開く。`review_decision` に回答しても、レーンの作業に `row_answered` が書かれず、返送の対象（`deliver.pending`）に入らない。`consult wait` は、1 件だけ回答済みの間は返らず、すべて回答済みで `answered`、計画の中止で `plan_ended`、`paused` では待ち続け、相談全体の上限で `expired` を返す。`consult apply` の閉じる事象が、計画のステートマシンへ実際に追記できる（書き手の検査 `model.check_writer` を通る）。`-修正` で始まる理由と、引用符・改行・`$(...)` を含む理由が、`decide` の本物の引数の解析器を通る。子が `invalid` なら `stale` で閉じ、ロック待ちの超過なら閉じない。`undecided` の回答は子を打たずに閉じる。`stale`・`withdrawn` で閉じたリクエストへの `apply` は `ok` を返さない。回答済みのリクエストへの `close` とオーガナイザーの `request close` は断られる。開き終える前・最後の `apply` の後・工程を進める前のそれぞれで止めて再開の手順を流すと、欠けた相談だけが開き、済んだ適用はもう一度打たれず、工程の停止が残っていれば続きのコマンドが打たれる。質問と理由の秘密に見える値は、計画の事象と `ndf lanes status` の両方で伏せてある | 使い直すキーから `sprint_state` かリポジトリを落とす・`review_decision` の回答で `row_answered` を書く・書き手 `conductor` で閉じる・理由を独立した要素で渡す・恒久的な失敗で開いたまま残す・閉じた理由を見ずに `ok` を返す・秘密を伏せずに計画へ書くと落ちる |
 | 決定 8 | `consult` が、断る条件の表のそれぞれ（スプリントの作業に当たらない・スプリントの作業が `pending`・`completed`・`cancelled`・計画が `paused`・`pending`・`completed`・`cancelled`）で `Refused` を返し、計画へ書かない。スプリントの作業と計画がどちらも `running` なら開く | 状態を見ずにスプリントの作業の有無だけで開くと落ちる |
 | 決定 1・`decide` の組の表 | 番号の付いた指摘への `skip` は見送りの区分 `gate` で閉じ、`outputs.gate_findings` に載る | 番号の付いた指摘の `skip` を `decided` にすると落ちる |
 | 決定 10（リリース承認ゲート） | 取り込まれた単位の PR の結果に、有効な種類 `tests` か `redline`（C2 の番号の付いた指摘など）の項目が 1 件あると、MVV 判定が従うと出ても `may_skip` はリリース承認ゲートを省かず、理由に種類別の件数だけが載る（テストの名前・見送った理由は載らない）。取り込まれずに閉じた単位の PR の項目（古い判定）なら省く判定を変えない。今の head では確かめていない `tests` の項目は省かない理由に入る | `release` の検査を足さない・無効な項目でも省かないと落ちる |
@@ -807,7 +853,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5204 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/decisions.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/decisions_decide.py`（新設）、`plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/deliver.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/progress/gate/checks.py`、`plugins/ndf/src/ndf/progress/stage_inputs.py`、`plugins/ndf/src/ndf/domains/records/mvv_gate.py`、`plugins/ndf/src/ndf/progress/run_failed.py`（#5198 のマージ後）、`plugins/ndf/src/ndf/contracts/review_gaps.py`（#5198 のマージ後）、`plugins/ndf/src/ndf/progress/recover.py`（#5198 のマージ後）、`plugins/ndf/contracts/schemas/io/progress.args.schema.json`（#5198 のマージ後）、`plugins/ndf/contracts/schemas/io/progress.result.schema.json`（#5198 のマージ後）、`plugins/ndf/skills/progress-tracking/SKILL.md`（#5198 のマージ後）、`plugins/ndf/skills/development-workflow/references/approval-answer.md`（#5198 のマージ後）、`plugins/ndf/tests/progress/test_recover.py`（#5198 のマージ後）、`plugins/ndf/contracts/causes/review_settled.json`（新設）、`plugins/ndf/contracts/schemas/causes.schema.json`、`plugins/ndf/src/ndf/contracts/causes.py`、`plugins/ndf/src/ndf/contracts/routing.py`、`plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/limits/cross-review.decided-rounds.json`（新設）、`plugins/ndf/contracts/limits/cross-review.harm-rounds.json`（新設）、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/io/cross-review.args.schema.json`、`plugins/ndf/contracts/schemas/io/cross-review.result.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/project-mvv.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`docs/specifications/cross-review-bounded-rounds.md`、`docs/specifications/cross-review-round-pools.md`、`docs/specifications/cross-review-project-mvv.md`、`docs/specifications/cross-review-impact-severity.md`、`docs/specifications/cross-review-heavy-finding-verification.md`、`docs/specifications/cross-review-later-rounds-and-leftovers.md`、`docs/specifications/ndf-implement-stage-review-units.md`、`docs/specifications/ndf-review-units-file-and-design-gate.md`、`docs/specifications/ndf-mvv-gate-every-pace.md`、`docs/specifications/ndf-writing-criteria-and-reading-check.md`、`docs/specifications/ndf-rebuild-libraries.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-cross-review.md`、`docs/glossary/ndf-loop.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_decide.py`（新設）、`plugins/ndf/tests/domains/records/test_mvv_review_holds.py`、`plugins/ndf/tests/progress/test_plan_answer.py`、`plugins/ndf/tests/progress/test_plan_consult.py`（新設）、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/gate/test_gate_findings_section.py`（新設）、`plugins/ndf/tests/progress/gate/test_gate_checks.py` |
+| #5204 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/decisions.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/decisions_decide.py`（新設）、`plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/deliver.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/progress/gate/checks.py`、`plugins/ndf/src/ndf/progress/stage_inputs.py`、`plugins/ndf/src/ndf/domains/records/mvv_gate.py`、`plugins/ndf/src/ndf/progress/run_failed.py`（#5198 のマージ後）、`plugins/ndf/src/ndf/contracts/review_gaps.py`（#5198 のマージ後）、`plugins/ndf/src/ndf/progress/recover.py`（#5198 のマージ後）、`plugins/ndf/contracts/schemas/io/progress.args.schema.json`（#5198 のマージ後）、`plugins/ndf/contracts/schemas/io/progress.result.schema.json`（#5198 のマージ後）、`plugins/ndf/skills/progress-tracking/SKILL.md`（#5198 のマージ後）、`plugins/ndf/skills/development-workflow/references/approval-answer.md`（#5198 のマージ後）、`plugins/ndf/tests/progress/test_recover.py`（#5198 のマージ後）、`plugins/ndf/contracts/causes/review_settled.json`（新設）、`plugins/ndf/contracts/schemas/causes.schema.json`、`plugins/ndf/src/ndf/contracts/causes.py`、`plugins/ndf/src/ndf/contracts/routing.py`、`plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/limits/cross-review.decided-rounds.json`（新設）、`plugins/ndf/contracts/limits/cross-review.harm-rounds.json`（新設）、`plugins/ndf/contracts/limits/lanes.consult-total.json`（新設）、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/io/cross-review.args.schema.json`、`plugins/ndf/contracts/schemas/io/cross-review.result.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/cross-review/SKILL.md`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/project-mvv.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`docs/specifications/cross-review-bounded-rounds.md`、`docs/specifications/cross-review-round-pools.md`、`docs/specifications/cross-review-project-mvv.md`、`docs/specifications/cross-review-impact-severity.md`、`docs/specifications/cross-review-heavy-finding-verification.md`、`docs/specifications/cross-review-later-rounds-and-leftovers.md`、`docs/specifications/ndf-implement-stage-review-units.md`、`docs/specifications/ndf-review-units-file-and-design-gate.md`、`docs/specifications/ndf-mvv-gate-every-pace.md`、`docs/specifications/ndf-writing-criteria-and-reading-check.md`、`docs/specifications/ndf-rebuild-libraries.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-cross-review.md`、`docs/glossary/ndf-loop.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_decide.py`（新設）、`plugins/ndf/tests/domains/records/test_mvv_review_holds.py`、`plugins/ndf/tests/progress/test_plan_answer.py`、`plugins/ndf/tests/progress/test_plan_consult.py`（新設）、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/gate/test_gate_findings_section.py`（新設）、`plugins/ndf/tests/progress/gate/test_gate_checks.py` |
 
 ## 未確認のまま残ること
 
@@ -816,6 +862,7 @@ sequenceDiagram
 | 工程のやり直しで区分が進まないこと | 要求仕様の根本原因 3 は、コードを読んで推した内容である。`progress/folding.py` の `_retried` は世代も戻し回数も進めないことをコードで読んだが、PR #5158 の工程の記録では実行して確かめていない。この設計はラウンドの区分を進めずに判断で足すラウンドを回すので結論は変わらない。実装の単体テスト（受け入れ条件 15）で、同じ区分のまま打ち直して回ることを確かめる |
 | 実害を直すラウンドの上限 4 が足りるか | 値は、直すラウンドと読み直すラウンドの組を 2 回試せる数である。実害の確認が誤りだったときの費用を抑えるために上限を置いた。リリース後に、`harm_unfixed` で止まった件数と、そのうち実害の確認が誤りだった件数を見る |
 | 判断で足すラウンドの上限 2 が足りるか | 値は利用者の方針（「もう 1 ラウンド」）に、オーガナイザーの判断の後の 1 回を足した数である。リリース後の確かめ（要求仕様の「リリース後の確認の計画」の、上限に達して閉じた指摘の件数の行。受け入れ条件 15 の行ではない）で、上限に達して「承認ゲートで見る」で閉じた件数を見る |
+| 相談の費用と相談全体の上限 6,000 秒 | 決定 6 の処理の回数は設計から数えたもので、トークンと秒は測っていない。上限 6,000 秒は 1 回の待ちの上限（3,000 秒）の 2 回分として置いた値で、オーガナイザーの回答にかかる時間を測っていない。リリース後に、相談 1 件あたりの回答までの秒・`consult wait` の起動の回数・`expired` で閉じた件数を見る |
 
 ## 外部の調査
 
