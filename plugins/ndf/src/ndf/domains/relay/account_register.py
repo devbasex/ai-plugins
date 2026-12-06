@@ -76,22 +76,21 @@ def item_exists_failure(name: str) -> LoginError:
     )
 
 
-REPLACE_OPTION = "--replace-keychain-item"  # 登録し直しで、識別子の無い本登録の項目を新しいログインの資格情報で置き換える
-
-
 def unmarked_failure(target: account_files.Target) -> LoginError:
     """登録し直しで、本登録の項目に前の登録の識別子が付いていない（claude が作り直したなど）。項目には触れない。
 
-    前の登録の項目かを NDF は確かめられないので、利用者が確かめてから置き換えを指示する手順を案内する（Value 6）。
-    消すのは、指示を受けた登録し直しの確定が、登録の排他の中で新しい資格情報を書く直前だけである（`_write_final`）。
-    利用者が自分で項目を消すコマンドは案内しない（後で打ち直すと、同じ名前で登録し直した後の項目まで消すため）。"""
+    前の登録の項目かを NDF は確かめられないので、登録し直しの中では消さない（Value 6。I19）。この名前の登録を外す
+    `ndf relay account remove` は、登録の排他の中で登録とその項目をまとめて外す（決定 6 の削除のとき）ので、利用者が
+    確かめたうえでそれを打ってから、同じ名前で登録し直す手順を案内する。項目だけを消すコマンドは案内しない
+    （後で打ち直すと、同じ名前で登録し直した後の有効な項目まで、登録を残したまま消すため）。"""
     key = account_files.item_key(target)
+    name = target.name
     return LoginError(
         "refused",
         f"この名前の Keychain の項目（アカウント名 {key['account']}、サービス名 {key['service']}）に前の登録の識別子が付いておらず、"
         "前の登録の項目かを確かめられない。項目には触れていない。この名前のアカウントの項目で間違いなければ、"
-        f"ndf relay account add {target.name} {REPLACE_OPTION} でログインからやり直す（その項目を新しいログインの資格情報で"
-        "置き換える）。違えば別の名前で ndf relay account add をやり直す",
+        f"ndf relay account remove {name} で登録と項目を外してから ndf relay account add {name} をやり直す。"
+        "違えば別の名前で ndf relay account add をやり直す",
     )
 
 
@@ -292,8 +291,7 @@ class MacCommit:
     body: Optional[dict[str, Any]]
     settle: Settle = None
     rec: Optional[dict[str, Any]] = None
-    final_written: bool = False
-    replace_item: bool = False  # 利用者が置き換えを指示した（REPLACE_OPTION）。登録し直しで識別子の無い本登録の項目を消して作り直す  # 打ち直しで、この確定の識別子の付いた本登録の項目があると確かめた（書き込みを飛ばす）
+    final_written: bool = False  # 打ち直しで、この確定の識別子の付いた本登録の項目があると確かめた（書き込みを飛ばす）
 
 
 def commit_keys(store: Path, name: str, environ: Mapping[str, str]) -> dict[str, Any]:
@@ -339,7 +337,6 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
             "pending_digest": account_files.body_digest(body),
             "started_at": reg.iso_utc(now),
             "stage": "started",
-            "replace_item": mac.replace_item,
         }
         _write_commit(path, rec)
     entered = rec["stage"]
@@ -391,15 +388,9 @@ def _write_final(store: Path, name: str, environ: Mapping[str, str], body: dict[
     if _create_collided(got):
         if _has_own_mark(ftarget, rec):
             return rec  # この確定が書いた後に止まった打ち直し
-        if old is not None and rec.get("replace_item"):
-            # 利用者が確かめて置き換えを指示した登録し直し。今の登録はログインし直しを待つ状態（check_name が確かめた）で、
-            # この確定が新しい資格情報をすぐ書くので、消すのは使えなくなった前の資格情報だけである
-            _require_ok(account_files.item_delete(ftarget), name)
-            got = account_files.item_write(ftarget, body, create=True, mark=mark)
-        if _create_collided(got):
-            # 新規の登録は誰の項目か分からない。登録し直しは、識別子の外れたこの名前の項目かもしれないので、置き換えの手順を出す
-            error = item_exists_failure(name) if old is None else unmarked_failure(ftarget)
-            abandon(ftarget, rec, error, final=False, pending=True)
+        # 新規の登録は誰の項目か分からない。登録し直しは、識別子の外れたこの名前の項目かもしれないので、利用者が確かめて消す手順を出す
+        error = item_exists_failure(name) if old is None else unmarked_failure(ftarget)
+        abandon(ftarget, rec, error, final=False, pending=True)
     _require_ok(got, name)
     return rec
 

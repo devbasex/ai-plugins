@@ -815,27 +815,28 @@ def test_5138_mac_register_accepts_a_body_that_fits_the_create_line(mac):
     assert not keychain.line_fits(target.config_dir, mac.env, account_files._dumps(body), mark="0" * 32)  # 更新の 1 行では収まらない
 
 
-def test_5138_mac_a_broken_registration_keeps_its_record_and_can_be_logged_in_again(mac):
+def test_5138_mac_a_broken_registration_keeps_its_record_and_follows_the_guidance(mac):
     """利用者のデータ: 壊れた登録を同じ名前で登録し直して作成が重なれば、退避した account.json を元へ戻して止まる。
-    案内どおり置き換えを指示して打ち直すと、名前の確かめを差し替えずにログインし直して登録でき、元の記録は確定の後に片付く。"""
+    同じ名前の 1 回目はそのまま始められ、案内どおり登録を外せば（項目を消すのは削除の側）同じ名前で登録し直せる。"""
     d = _registered_for_relogin(mac)
     (d / reg.ACCOUNT_FILE).write_text("{broken")
     final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
     mac.marks.pop(final)  # 世代が分からないので前の項目は消さず、作成が重なる
     _mac_start(mac)
-    with pytest.raises(account_login.LoginError, match="--replace-keychain-item"):
+    with pytest.raises(account_login.LoginError, match="ndf relay account remove work1"):
         _mac_login(mac)
     assert (d / reg.ACCOUNT_FILE).read_text() == "{broken" and not reg.pending_dir(mac.store, "work1").exists()
-    assert mac.items[final] != json.dumps(BODY)  # 指示が無い間は項目に触れない
-    assert account_login.start_replacing(mac.store, "work1", mac.env, now=1002.0).needs_code
+    assert json.loads(mac.items[final]) != BODY  # 項目には触れない
+    _mac_start(mac)  # 元の記録を残したまま、同じ名前の 1 回目を始められる
+    reg.unregister(mac.store, "work1")  # 案内どおり ndf relay account remove work1 を打った場合の代わり
+    mac.items.pop(final)  # 削除が項目も消す（アカウントの削除で項目を消す処理）
     assert _mac_login(mac).email == "a@example.com"
     assert json.loads(mac.items[final]) == BODY and mac.marks[final] == reg.generation(mac.store, "work1")
-    assert not reg.pending_dir(mac.store, "work1").exists()
 
 
-def test_5138_mac_relogin_with_an_unmarked_item_asks_for_the_replace_option(mac):
-    """登録し直しで識別子の外れた項目に重なれば、項目の名前と、確かめてから置き換えを指示する手順を案内する。
-    項目を消すコマンドは案内しない（後で打ち直すと、登録し直した後の項目まで消すため）。"""
+def test_5138_mac_relogin_with_an_unmarked_item_guides_to_remove_the_registration(mac):
+    """登録し直しで識別子の外れた項目に重なれば、項目の名前と、登録を外してから登録し直す手順を案内する。
+    項目だけを消すコマンドは案内しない（後で打ち直すと、登録し直した後の有効な項目まで消すため）。"""
     from ndf.adapters import keychain
 
     _registered_for_relogin(mac)
@@ -846,20 +847,18 @@ def test_5138_mac_relogin_with_an_unmarked_item_asks_for_the_replace_option(mac)
         _mac_login(mac)
     service = keychain.service_name(str(reg.child_config_dir(mac.store, "work1")))
     text = str(exc.value)
-    assert exc.value.kind == "refused" and service in text and "ndf relay account add work1 --replace-keychain-item" in text
+    assert exc.value.kind == "refused" and service in text and "ndf relay account remove work1" in text
     assert "security delete-generic-password" not in text
     assert final in mac.items  # 項目には触れない
 
 
-def test_5138_mac_the_replace_option_does_not_touch_a_registration_that_was_logged_in_again(mac):
-    """置き換えの指示を後で打ち直しても、ログインし直した後の登録は断られ、その項目は消えない。"""
-    _registered_for_relogin(mac)
-    final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
-    mac.marks.pop(final)
-    account_login.start_replacing(mac.store, "work1", mac.env, now=1000.0)
-    _mac_login(mac)
-    kept = mac.items[final]
-    mac.calls.clear()
-    with pytest.raises(account_login.LoginError, match="登録済み"):
-        account_login.start_replacing(mac.store, "work1", mac.env, now=1003.0)
-    assert mac.items[final] == kept and "delete" not in mac.calls
+def test_5138_a_broken_registration_is_refused_off_macos(tmp_path, monkeypatch):
+    """macOS 以外の登録し直しは壊れた記録を退避せずに消すので、壊れた登録は名前の確かめで止める（今までどおり）。"""
+    from ndf.domains.relay import account_files
+
+    monkeypatch.setattr(account_files, "keeps_in_keychain", lambda: False)
+    d = reg.account_dir(tmp_path, "work1")
+    d.mkdir(parents=True)
+    (d / reg.ACCOUNT_FILE).write_text("{broken")
+    with pytest.raises(reg.AccountError):
+        account_login.check_name(tmp_path, "work1")

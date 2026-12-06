@@ -204,10 +204,7 @@ def _acc_add(store: Path, a: argparse.Namespace) -> int:
     warnings: list[str] = []
     forget = _forget_after(identity.load().state_dir, store, a.name, warnings)
     with _fetching(store, a.name):
-        if a.replace_keychain_item and code is None:
-            got = account_login.start_replacing(store, a.name, os.environ, settle=lambda old, _new: forget(old))
-        else:
-            got = account_login.add(store, a.name, code, os.environ, settle=lambda old, _new: forget(old))
+        got = account_login.add(store, a.name, code, os.environ, settle=lambda old, _new: forget(old))
     if got.needs_code:
         detail = f"認可の URL: {got.url} をブラウザで開き、出た認可コードを {got.expires_at} までに渡す: printf '%s\\n' '<コード>' | ndf relay account add {a.name} --code -"
         return result.emit(
@@ -394,11 +391,6 @@ def parser(sub: Any, help_text: str) -> None:
     p["config-gate"].add_argument("--id", help="helper の ID")
     p["add"].add_argument("name", help="アカウントの名前（英小文字・数字・- と _ の 32 字まで）")
     p["add"].add_argument("--code", help="認可コード。- なら標準入力の 1 行（引数と記録に残さない）")
-    p["add"].add_argument(
-        "--replace-keychain-item",
-        action="store_true",
-        help="macOS の登録し直しで、前の登録の識別子が無い Keychain の項目を新しいログインの資格情報で置き換える（1 回目に付ける）",
-    )
     for opt, text in (("--profile", "AWS のプロファイル"), ("--region", "地域（省けばプロファイルの region）"), ("--model", "モデルの ID")):
         p["add-bedrock"].add_argument(opt, help=text)
     p["add-bedrock"].add_argument("--yes", action="store_true", help="確かめが通れば保存する（前の設定を置き換える）")
