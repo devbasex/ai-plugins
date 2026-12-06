@@ -56,6 +56,11 @@ class Added(NamedTuple):
     email: Optional[str] = None
     org_name: Optional[str] = None
 
+    @classmethod
+    def done(cls, name: str, email: Optional[str], org_name: Optional[str]) -> "Added":
+        """登録を終えた結果（認可コードは不要）。組織名の無い本人は `org_name` を None にそろえる。"""
+        return cls(name, needs_code=False, email=email, org_name=org_name or None)  # noqa: NDF501 外部コマンド・ファイル: 組織名の無い本人は null
+
 
 def _claude() -> str:
     """PATH から claude を探す。バージョンは確かめない（`require_claude` が起動と同じ環境で確かめる）。"""
@@ -458,7 +463,7 @@ def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, st
         else:
             mac = account_register.MacCommit(environ, body, step.settle)
             account_register.register_mac(store, name, config_dir, ident, now, mac)
-    return Added(name, needs_code=False, email=ident.email, org_name=ident.org_name or None)  # noqa: NDF501 外部コマンド: 組織名の無い本人は null
+    return Added.done(name, ident.email, ident.org_name)
 
 
 def _parse_body(text: str) -> Optional[dict[str, Any]]:
@@ -667,7 +672,7 @@ def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: fl
                 "refused", f"確定の記録を読めなかったので、途中の登録を捨てた。ndf relay account add {name} の 1 回目からやり直す"
             )
         who = account_register.commit_identity(rec)
-        added = Added(name, needs_code=False, email=who.email, org_name=who.org_name or None)  # noqa: NDF501 ファイル: 組織名の無い本人は null
+        added = Added.done(name, who.email, who.org_name)
         current = account_register.current_generation(store, name)
         if current == rec["generation"]:  # account.json まで置いた後。後始末だけが残っている
             account_register.finish_commit(store, name, rec, settle)
@@ -688,7 +693,7 @@ def _registered_result(store: Path, name: str) -> Optional[Added]:
         return None
     if acc is None or acc.needs_relogin:
         return None
-    return Added(name, needs_code=False, email=acc.email, org_name=acc.org_name or None)  # noqa: NDF501 ファイル: 組織名の無い本人は null
+    return Added.done(name, acc.email, acc.org_name)
 
 
 def _start_over(name: str, why: str) -> LoginError:
