@@ -38,7 +38,7 @@ def result_of(tool: str, root: Path, strategy: Strategy, hub: GitHub, pull: Pull
         return result.stopped(tool, "not_applicable", f"#{pull.number} は {strategy.production} へ入ったまとめの PR でない")
     name, version = _version_at(root, strategy, hub.repo, landed)
     outputs: dict[str, Any] = dict(version=version, included=[], holders=[], bundle=True)
-    if (delivery := _delivery_at(root, landed.merge_sha)) is not None:
+    if (delivery := _delivery_at(root, landed.merge_sha, landed.base_ref)) is not None:
         outputs[DELIVERY] = delivery
     return result.result(tool, result.OK, f"まとめの PR #{pull.number} が入ったコミットの {name} は v{version}", outputs=outputs)
 
@@ -61,11 +61,11 @@ def _version_at(root: Path, strategy: Strategy, repo: str, pull: Pull) -> tuple[
     return name, version
 
 
-def _delivery_at(root: Path, commit: str) -> Optional[dict[str, Any]]:
-    """入ったコミット `commit`（`_version_at` が取得済み）の設定の、本番に自動で届く 1 行。設定を読めないか、1 つに決まらなければ None
-    （呼び手は届け先が無いものとして、手で終える案内で止まる）。"""
+def _delivery_at(root: Path, commit: str, branch: str) -> Optional[dict[str, Any]]:
+    """入ったコミット `commit`（`_version_at` が取得済み）の設定の、本番ブランチ `branch` へのマージで自動で届く 1 行。設定を読めないか、
+    1 つに決まらなければ None（呼び手は届け先が無いものとして、手で終える案内で止まる）。"""
     try:
         landed = branch_strategy.load_at_commit(git_mod.Git(root), commit)
     except branch_strategy.StrategyError:  # noqa: NDF401 ファイル: 読めない設定は届け先が決まらないとし、デプロイの工程が手で終える案内で止まる
         return None
-    return production_delivery.automatic_delivery(landed.section)
+    return production_delivery.automatic_delivery(landed.section, branch)

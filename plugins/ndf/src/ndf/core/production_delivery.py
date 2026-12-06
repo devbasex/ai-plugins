@@ -37,10 +37,22 @@ def production_delivery(section: Mapping[str, Any]) -> Optional[dict[str, Any]]:
     return row if fits_context(row) else None
 
 
-def automatic_delivery(section: Mapping[str, Any]) -> Optional[dict[str, Any]]:
-    """`production_delivery` の行のうち、マージした時点で利用者へ届く自動の行（`production_merge.automatic_row`）。手動の行・ほかは None。
+def runs_on(row: Mapping[str, Any], branch: Optional[str]) -> bool:
+    """届け先の行が、ブランチ `branch` へのマージで動くか。`branch` を明示しない行は動くとし、明示した行は同じ名前のときだけ動く。"""
+    named = row.get("branch")
+    return named is None or (branch is not None and named == branch)
+
+
+def automatic_delivery(section: Mapping[str, Any], branch: str) -> Optional[dict[str, Any]]:
+    """`production_delivery` の行のうち、本番ブランチ `branch` へのマージで利用者へ届く自動の行（`production_merge.automatic_row`）。
+    手動の行・ほかは None。
 
     まとめの PR で入ったリリース（#5119）は worker が届け先を確かめないので、マージで届いたと言える自動の行だけを届け先にする。
+    `channel` を省いた行は本番チャネルにも当たるので、ほかのブランチ（`branch` を明示した行）で動く行は数えない（`runs_on`）。
+    反映していないブランチへの届け先を、届いたと記録しないためである。
     """
-    row = production_delivery(section)
+    release = section.get("release")
+    rows = release.get(DELIVERIES) if isinstance(release, Mapping) else None
+    kept = [r for r in rows if isinstance(r, Mapping) and runs_on(r, branch)] if isinstance(rows, list) else []
+    row = production_delivery({**section, "release": {**release, DELIVERIES: kept}}) if isinstance(release, Mapping) else None
     return row if row is not None and automatic_row(row) else None

@@ -140,6 +140,9 @@ _AUTO = {"target": "本番", "kind": "auto", "trigger": "マージ", "channel": 
         # 手動の行はマージで届いていないので届け先にしない（r4-4）。本番の行が 2 つでも決まらない
         ([{**_AUTO, "kind": "manual"}], None),
         ([_AUTO, {**_AUTO, "target": "別"}], None),
+        # channel を省いた行でも、本番でないブランチを明示した行は本番へのマージで動かない（r5-4）
+        ([_AUTO, {**_AUTO, "target": "プレビュー", "channel": None, "branch": "preview"}], _AUTO),
+        ([{**_AUTO, "channel": None, "branch": "preview"}], None),
     ],
 )
 def test_5119_records_landed_returns_the_automatic_delivery_of_the_settings_at_the_commit_a_bundle_got_in(

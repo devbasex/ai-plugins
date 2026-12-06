@@ -628,11 +628,17 @@ def test_an_approval_without_the_value_fails_with_the_names_and_is_not_relaunche
         # ただしマージで届いたと言えない手動の行は、まとめの PR の届け先にしない（r4-4）
         ({"store": "versioned", "delivery": ROW, "bundle": 900}, ("versioned", None)),
         ({"store": "none", "delivery": ROW, "bundle": 900}, ("none", None)),
+        # channel を省き、本番でないブランチで動く行は、まとめの PR を本番へ入れても届いていない（r5-4）
+        ({"store": "none", "delivery": {**ROW, "kind": "auto", "channel": None, "branch": "preview"}, "bundle": 900}, ("none", None)),
+        (
+            {"store": "none", "delivery": {**ROW, "kind": "auto", "channel": None, "branch": "main"}, "bundle": 900},
+            ("none", {**ROW, "kind": "auto", "channel": None, "branch": "main"}),
+        ),
     ],
 )
 def test_the_recorded_delivery_is_kept_only_when_it_reaches_production(reply, want):
     # 外のオーガナイザーがベースブランチ向けの行を書いても、リリースの実績にしない
-    assert release._recorded_where({"result": "released", **reply}) == want
+    assert release._recorded_where({"result": "released", **reply}, lambda: "main") == want
 
 
 # --- 現状固定（I-003 の前に take_reply が承認・却下ごとに answer へ渡す出力と保存先を固定する） -----------------------
