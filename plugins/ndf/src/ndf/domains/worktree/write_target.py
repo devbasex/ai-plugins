@@ -15,10 +15,9 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
 from typing import Any, Optional
 
-from ndf.domains.hooks.context import _WORD_NODES, wrapper_options
+from ndf.domains.hooks.context import _WORD_NODES, parse_tree, wrapper_options
 from ndf.domains.hooks.strict_shell import _REDIRECTIONS
 from ndf.values import filled
 
@@ -50,18 +49,15 @@ DISPATCH = {
 }
 SED_INPLACE = re.compile(r"-[a-zA-Z]*i([a-zA-Z]*|\..*)")
 PATCH_MARKS = ("*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: ")
-
-
-@lru_cache(maxsize=1)
-def _parser() -> Any:
-    import tree_sitter
-    import tree_sitter_bash
-
-    return tree_sitter.Parser(tree_sitter.Language(tree_sitter_bash.language()))
+# GNU xargs が `-n` の値として受ける数（先頭の空白と符号を許す。`strtol` と同じ）
+XARGS_NUMBER = re.compile(r"\s*([+-]?\d+)")
+# `cp`・`mv`（GNU coreutils）のオプションのうち、値を取るもの。短い形は同じ語の残りか次の語、長い形は `=` の後か次の語
+CP_MV_SHORT_VALUES = frozenset("tS")
+CP_MV_LONG_VALUES = frozenset({"--target-directory", "--suffix", "--no-preserve", "--sparse"})
 
 
 # 末尾のシンボリックリンクの扱い（`normalize_path` の `last`）: たどる・たどらない（リンク自体を置き換える）・
-# ディレクトリを指すときだけたどる（`mv` は既存のディレクトリの中へ移し、ほかはリンクを置き換える）
+# ディレクトリを指すときだけたどる（`mv` と `cp --remove-destination` は既存のディレクトリの中へ書き、ほかはリンクを置き換える）
 FOLLOW, KEEP, INTO_DIR = "follow", "keep", "dir"
 
 
@@ -481,17 +477,21 @@ def _command_targets(name: str, args: list[str], wrap: _Wrap) -> list[tuple[str,
         return [(f, last) for f in sed_inplace_files(args)]
     if name not in ("cp", "mv"):
         return []
-    if wrap.appended and not any(_target_dir(a) is not None for a in args):
+    parsed = cp_mv_args(args)
+    if wrap.appended and parsed.target_dir is None:
         return []  # 書き込み先は最後の引数で、xargs が入力を末尾に足す
-    no_dir = any(a == "--no-target-directory" or (a.startswith("-") and not a.startswith("--") and "T" in a) for a in args)
-    return [(cp_mv_destination(args), FOLLOW if name == "cp" else (KEEP if no_dir else INTO_DIR))]
+    # `mv` と `cp --remove-destination` は既存のリンクを置き換える（ディレクトリを指すリンクなら、その中へ書く）。
+    # ほかの `cp` は既存のリンクの先へ書く
+    if name == "mv" or parsed.remove_destination:
+        return [(parsed.destination, KEEP if parsed.no_target_dir else INTO_DIR)]
+    return [(parsed.destination, FOLLOW)]
 
 
 def _xargs_replace(opts: list[tuple[str, str]]) -> Optional[str]:
     """1 回の `xargs` の置換の文字列。置換のモードでなければ（入力を末尾に足すなら）None。
 
     GNU xargs は `-I`・`-i`・`--replace` と `-L`・`-l`・`--max-lines`・`-n`・`--max-args` のうち後に書いたものに従う。
-    ただし置換の後の `-n 1` は置換をやめない。
+    ただし置換の後の `-n 1` は置換をやめない。`-n` の値は数として読む（`-n01`・`-n+1` も 1）。
     """
     mode: Optional[str] = None
     for flag, value in opts:
@@ -499,9 +499,15 @@ def _xargs_replace(opts: list[tuple[str, str]]) -> Optional[str]:
             mode = value if filled(value) else None
         elif flag in ("-i", "--replace"):
             mode = value or XARGS_REPLACE
-        elif flag in ("-L", "-l", "--max-lines") or (flag in ("-n", "--max-args") and value.strip() != "1"):
+        elif flag in ("-L", "-l", "--max-lines") or (flag in ("-n", "--max-args") and _xargs_number(value) != 1):
             mode = None
     return mode
+
+
+def _xargs_number(value: str) -> Optional[int]:
+    """GNU xargs が読む `-n` の値。数でなければ None。"""
+    m = XARGS_NUMBER.fullmatch(value)
+    return int(m.group(1)) if m else None
 
 
 def _flock_child(args: list[str]) -> int:
@@ -568,27 +574,55 @@ def sed_inplace_files(args: list[str]) -> list[str]:
     return files if inplace else []
 
 
-def _target_dir(a: str) -> Optional[str]:
-    """`--target-directory=<d>`・`-t<d>` の `<d>`。当たらなければ `None`（`-t` 単独は空文字で、次の語が書き込み先）。"""
-    if a.startswith("--target-directory="):
-        return a.split("=", 1)[1]
-    if a == "--target-directory":
-        return ""
-    return a[2:] if a.startswith("-t") else None
+@dataclass(frozen=True)
+class CpMvArgs:
+    """`cp`・`mv` の引数を 1 度だけ読んだ結果（`cp_mv_args`）。"""
+
+    operands: tuple[str, ...]
+    target_dir: Optional[str]  # `-t`・`--target-directory` の値。無ければ None（値の語が無ければ空）
+    no_target_dir: bool  # `-T`・`--no-target-directory`
+    remove_destination: bool  # `--remove-destination`（既存の書き込み先を消してから作る）
+
+    @property
+    def destination(self) -> str:
+        """書き込み先。`-t` の値があればそれ、無ければ最後の被演算子。"""
+        if self.target_dir:
+            return self.target_dir
+        return self.operands[-1] if self.operands else ""
 
 
-def cp_mv_destination(args: list[str]) -> str:
-    """`-t`・`--target-directory` があればそれ、無ければ最後の被演算子。"""
-    dest, tdir, take = "", "", False
-    for a in args:
-        given = None if take else _target_dir(a)
-        if take:
-            tdir, take = a, False
-        elif given is not None:
-            tdir, take = (given, False) if given else (tdir, True)
-        elif not a.startswith("-"):
-            dest = a
-    return tdir if tdir else dest
+def cp_mv_args(args: list[str]) -> CpMvArgs:
+    """`cp`・`mv` の引数を GNU の getopt と同じ順に読む。短いオプションの連結（`-vt <d>`）と `--` の後の被演算子を扱う。"""
+    operands: list[str] = []
+    tdir: Optional[str] = None
+    no_dir = remove = ended = False
+    k = 0
+    while k < len(args):
+        a = args[k]
+        k += 1
+        if ended or a == "-" or not a.startswith("-"):
+            operands.append(a)
+            continue
+        if a == "--":
+            ended = True
+            continue
+        if a.startswith("--"):
+            name, eq, value = a.partition("=")
+            if name in CP_MV_LONG_VALUES and not eq:
+                value, k = (args[k], k + 1) if k < len(args) else ("", k)
+            tdir = value if name == "--target-directory" else tdir
+            no_dir = no_dir or name == "--no-target-directory"
+            remove = remove or name == "--remove-destination"
+            continue
+        for j, ch in enumerate(a[1:], start=2):
+            if ch in CP_MV_SHORT_VALUES:  # 値は同じ語の残りか、次の語
+                value = a[j:]
+                if not value:
+                    value, k = (args[k], k + 1) if k < len(args) else ("", k)
+                tdir = value if ch == "t" else tdir
+                break
+            no_dir = no_dir or ch == "T"
+    return CpMvArgs(tuple(operands), tdir, no_dir, remove)
 
 
 def _split_read_write(n: Any) -> bool:
@@ -626,11 +660,12 @@ def _unparsed_nodes(root: Any) -> bool:
 def scan(command: str, base: str = "") -> Optional[list[str]]:
     """シェルのコマンドの書き込み先（実行の順。重複あり）。構文を読み切れなければ None（書き込まないコマンドの空と区別する）。
 
-    構文木は 1 回だけ作り、読み切れるかの判定と書き込み先の推定の両方に使う。`base` を渡すと絶対パスで返す。
+    構文木は `hooks.context.parse_tree` で作り（同じ文は先の guard と同じ構文木を使う）、読み切れるかの判定と書き込み先の
+    推定の両方に使う。`base` を渡すと絶対パスで返す。
     """
     if not command:
         return []
-    root = _parser().parse(command.encode("utf-8")).root_node
+    root = parse_tree(command).root_node  # 先の guard（`ctx.shell` ほか）が作った構文木を使う
     if _unparsed_nodes(root):
         return None
     walk = _Scan()

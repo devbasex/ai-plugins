@@ -11,7 +11,9 @@
   残る。`core.guard_decide.worktree_usable`）リポジトリでは何も出さない。設定は hook の import の表に収まる範囲で読む
 - 同じセッションで一度案内した書き込み先は、もう一度は案内しない（セッションの数え手の `seen`）。案内を出すときに、会話へ
   名前を載せた書き込み先だけを案内済みにする。そのため案内の文は、前の guard の案内とつないでも注入の上限に収まる件数だけ名前を
-  載せ（上限を超えた文は全文がノートのファイルへ書かれ、名前が会話から切れる）、残りは件数にまとめて後の呼び出しで案内する
+  載せ（上限を超えた文は全文がノートのファイルへ書かれ、名前が会話から切れる）、残りは件数にまとめて後の呼び出しで案内する。
+  名前を 1 つも載せられず件数だけで案内した書き込み先は別に覚え（`COUNTED_KEY`）、同じ書き込み先だけなら件数だけの案内を
+  繰り返さない。名前が収まる呼び出しでは、名前を載せて案内する
 - この guard は PreToolUse の表の最後に置き、前の guard が止めた呼び出し（`svc.decided`）では案内も記録もしない。
   案内した後に Tool が失敗しても、案内は会話に入っているので案内済みのままにする
 - 記録は突き合わせ用のダイジェストで、パスを平文で残さず、件数に上限を置く
@@ -37,6 +39,8 @@ PATCH_KEYS = ("command", "patch", "input")
 # 案内した書き込み先を覚えるセッションの数え手のキーと、残す件数
 SEEN_KEY = "main-dir-write"
 SEEN_KEEP = 200
+# 名前を載せられず件数だけで案内した書き込み先を覚えるキー（同じ件数だけの案内を繰り返さない）
+COUNTED_KEY = "main-dir-write-counted"
 # 判定の文をつなぐ区切り（`dispatch.combine`）の字数
 JOINER = 2
 
@@ -107,5 +111,11 @@ def check(ctx, svc) -> Verdict | None:
     got = guard_decide.notice(fresh, wdir, unread=unread, room=_room(ctx, svc))
     if got is None:
         return None
+    if fresh and not got.listed:
+        # 件数だけの案内。同じ書き込み先には 1 度だけ出す。名前は案内済みにしないので、名前が収まる呼び出しで改めて案内する
+        counted = [_digest(main, rel) for rel in fresh]
+        if all(svc.counter.seen(COUNTED_KEY, d) for d in counted):
+            return None
+        svc.counter.mark_seen(COUNTED_KEY, counted, SEEN_KEEP)
     svc.counter.mark_seen(SEEN_KEY, [_digest(main, rel) for rel in got.listed], SEEN_KEEP)
     return advise(got.text)

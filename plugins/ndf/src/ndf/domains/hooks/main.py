@@ -152,13 +152,21 @@ def _guards(runtime: str, event: str, payload: dict, off: frozenset, run: _Run) 
         return ""
     if event == "SessionStart":
         _session_start(runtime, state_dir)
+    notes = tables.hooks_dir(state_dir) / "notes"
+    out: Optional[str] = None
     with Counter.open(ctx.session_id, state_dir) as counter:
         svc = dispatch.GuardServices(state_dir, counter, deadline)
         outcome = dispatch.run(ctx, dispatch.select(dispatch.load_specs(), ctx, off), found, svc)
         record["pushbacks"] = counter.data["pushbacks"] if counter.usable else None
-        _, out = dispatch.render(outcome, runtime, event, found, tables.hooks_dir(state_dir) / "notes")
-        if out:
-            counter.confirm_seen()  # 出力を組み立て終えた案内だけを案内済みにする（締め切りで出力が空なら書かない）
+        if counter.seen_reserved:
+            # 案内済みの予約は、出力を組み立て終えてから排他の中で書く。書く前に締め切りのタイマーを止め、案内済みと
+            # 記録した出力を締め切りで捨てない（締め切りで出力が空になった呼び出しは、予約を書かずに抜ける）
+            _, out = dispatch.render(outcome, runtime, event, found, notes)
+            if out:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                counter.confirm_seen()
+    if out is None:
+        _, out = dispatch.render(outcome, runtime, event, found, notes)  # 予約が無ければ排他を解いてから組み立てる
     if outcome.limited:
         _notify_wait(state_dir, ctx, outcome.notes.get("limited_reason"))
     _record_outcome(record, outcome)

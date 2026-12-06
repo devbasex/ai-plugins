@@ -147,6 +147,11 @@ class Counter:
         if self.usable and items:
             self._pending.append((key, list(items), keep))
 
+    @property
+    def seen_reserved(self) -> bool:
+        """`mark_seen` の予約があり、`confirm_seen` で書くものがあるか。"""
+        return bool(self._pending)
+
     def confirm_seen(self) -> None:
         """予約した `seen` を書く。新しい順に `keep` 件だけ残す。利用者の入力で数え直さず、セッションの間は覚える。
 

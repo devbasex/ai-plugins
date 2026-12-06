@@ -132,24 +132,40 @@ def notice(paths: list[str], worktrees_rel: str, unread: bool = False, room: Opt
         return got if room is None or len(got.text) <= room else None
     if not paths:
         return None
+    # 採否は字数の足し算で決め、案内の文は最後に 1 度だけ組み立てる
+    fixed = len(summary) + 2 + len(CONTEXT.format(paths="", wdir=worktrees_rel))
     chosen: list[str] = []
-    best = _notice_with(summary, worktrees_rel, paths, chosen)
+    names = 0  # 載せた名前の行の字数（改行を含む）
     for p in paths:
         if len(chosen) == MAX_LISTED:
             break
-        trial = _notice_with(summary, worktrees_rel, paths, [*chosen, p])
-        if room is None or len(trial.text) <= room:
-            chosen, best = [*chosen, p], trial
-    return best if room is None or len(best.text) <= room else None
-
-
-def _notice_with(summary: str, worktrees_rel: str, paths: list[str], chosen: list[str]) -> Notice:
-    """`chosen` の名前を載せ、残りを件数にまとめた案内。"""
-    lines = [f"- {p}" for p in chosen]
-    rest = len(paths) - len(chosen)
-    if rest:
-        lines.append(f"- ほか {rest} 件" if chosen else f"- {rest} 件（パスが長いため名前を省いた）")
+        line = len(_line(p)) + 1
+        if room is None or fixed + names + line + _rest_size(len(chosen) + 1, len(paths)) <= room:
+            chosen.append(p)
+            names += line
+    if room is not None and fixed + names + _rest_size(len(chosen), len(paths)) > room:
+        return None
+    lines = [_line(p) for p in chosen]
+    if len(paths) > len(chosen):
+        lines.append(_rest_line(len(chosen), len(paths)))
     return Notice(summary, CONTEXT.format(paths="\n".join(lines), wdir=worktrees_rel), tuple(chosen))
+
+
+def _line(path: str) -> str:
+    return f"- {path}"
+
+
+def _rest_line(listed: int, total: int) -> str:
+    """名前を載せなかった分を件数にまとめた行。"""
+    rest = total - listed
+    return f"- ほか {rest} 件" if listed else f"- {rest} 件（パスが長いため名前を省いた）"
+
+
+def _rest_size(listed: int, total: int) -> int:
+    """`listed` 件の名前の行に続く件数の行の字数。名前の行は後ろの改行まで数えるので、件数の行が無ければ最後の改行の 1 字を引く。"""
+    if total > listed:
+        return len(_rest_line(listed, total))
+    return -1 if listed else 0
 
 
 def worktree_usable(data: Mapping[str, Any], rows: Iterable[Mapping[str, Any]]) -> bool:
