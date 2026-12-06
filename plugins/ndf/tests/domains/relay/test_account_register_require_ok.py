@@ -19,24 +19,19 @@ from ndf.domains.relay import account_registry as reg
 FAILED_KINDS = ("locked", "denied", "not_found", "duplicate", "unavailable", "timeout", "failed", "too_long")
 
 
-def _require_ok():
-    """公開名へ移っても同じテストで確かめる（I-001 で `_require_ok` を `require_ok` へまとめる）。"""
-    return getattr(account_register, "require_ok", None) or account_register._require_ok
-
-
 def _failures():
     return [keychain.Result(k) for k in FAILED_KINDS] + [keychain.Result("failed", code=3), "refused", "not_account_local"]
 
 
 def test_require_ok_passes_an_ok_result():
-    assert _require_ok()(keychain.Result("ok", value="x"), "work1") is None
+    assert account_register.require_ok(keychain.Result("ok", value="x"), "work1") is None
 
 
 @pytest.mark.parametrize("got", _failures(), ids=repr)
 def test_require_ok_raises_the_keychain_failure_for_every_non_ok(got):
     expected = account_register.keychain_failure(got, "work1")
     with pytest.raises(account_register.LoginError) as e:
-        _require_ok()(got, "work1")
+        account_register.require_ok(got, "work1")
     assert (e.value.kind, str(e.value)) == (expected.kind, str(expected))
 
 
@@ -52,7 +47,7 @@ def test_require_ok_maps_kinds_to_the_decision_8_reasons():
     }
     for got, (kind, part) in cases.items():
         with pytest.raises(account_register.LoginError) as e:
-            _require_ok()(got, "work1")
+            account_register.require_ok(got, "work1")
         assert e.value.kind == kind
         assert part in str(e.value)
         assert "ndf relay account add" in str(e.value)
@@ -61,7 +56,7 @@ def test_require_ok_maps_kinds_to_the_decision_8_reasons():
 
 def test_require_ok_uses_the_given_name_in_the_retry():
     with pytest.raises(account_register.LoginError) as e:
-        _require_ok()(keychain.Result("locked"), "other9")
+        account_register.require_ok(keychain.Result("locked"), "other9")
     assert "ndf relay account add other9 をやり直す" in str(e.value)
 
 
