@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "issues": [
+    5096
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "既存経路と実CLIの形を固定する",
+      "files": [
+        "plugins/ndf/tests/domains/relay/test_runtime_sessions.py",
+        "plugins/ndf/tests/domains/hooks/test_relay_runtime_events.py",
+        "plugins/ndf/skills/development-workflow/references/relay.md"
+      ],
+      "lines": 120,
+      "criteria": [
+        "5096:8"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "会話登録・再開を通す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/runtime_sessions.py",
+        "plugins/ndf/src/ndf/domains/relay/signals.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py",
+        "plugins/ndf/src/ndf/domains/relay/hub.py",
+        "plugins/ndf/src/ndf/adapters/relay_codex.py",
+        "plugins/ndf/src/ndf/domains/hooks/guards/relay_busy.py",
+        "plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py",
+        "plugins/ndf/src/ndf/domains/hooks/main.py",
+        "plugins/ndf/contracts/hooks/runtimes.json",
+        "plugins/ndf/contracts/domains/env.json",
+        "plugins/ndf/tests/domains/relay/test_runtime_sessions.py",
+        "plugins/ndf/tests/domains/hooks/test_relay_runtime_events.py",
+        "plugins/ndf/skills/development-workflow/references/relay.md"
+      ],
+      "lines": 680,
+      "criteria": [
+        "5096:1",
+        "5096:2",
+        "5096:3",
+        "5096:4",
+        "5096:5",
+        "5096:6",
+        "5096:7",
+        "5096:8",
+        "5096:9"
+      ],
+      "after": [
+        "T1"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "会話登録と再開",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": [
+        {
+          "issue": 5093,
+          "unit": "ランタイム別の起動と管理",
+          "reason": "会話登録が先行単位のruntime契約とCodex起動を使い、hubとwrapperの変更箇所が重なるため"
+        }
+      ]
+    }
+  ]
+}
