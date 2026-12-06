@@ -796,10 +796,16 @@ def _assembled_settings(
     if pinned is not None:
         return decl_mod.load_at(repo_git, pinned)
     tip = repo_git.rev_parse(target.ref(pull.base_ref))
-    messages = repo_git.log_of(f"{tip}..{until}", "--first-parent", "--format=%B%x00").split("\0")
-    approved = next((m for m in messages if record_decide.included_from_message(m.strip()) is not None), None)
+    approved = _bump_message(repo_git, tip, until)
     sha = record_decide.settings_from_message(approved) if approved is not None else None
     return decl_mod.load_at(repo_git, sha) if sha is not None else None
+
+
+def _bump_message(repo_git: git_mod.Git, tip: str, until: str) -> Optional[str]:
+    """`tip..until` を first-parent で新しい順に辿り、「含む PR」の行を持つ最初のコミット（版上げのコミット）のメッセージ。
+    無ければ None。"""
+    messages = repo_git.log_of(f"{tip}..{until}", "--first-parent", "--format=%B%x00").split("\0")
+    return next((m for m in messages if record_decide.included_from_message(m.strip()) is not None), None)
 
 
 def _build_units(repo_git: git_mod.Git, pins: units.Pins, branch: str) -> str:
