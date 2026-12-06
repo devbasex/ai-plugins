@@ -127,7 +127,7 @@ graph TD
 | `domains/crossreview/cli.py`・`cli_args.py`・`settings.py` | `run` に `--issue`（繰り返し可）と `--scope-file` を足す。サブコマンド `brief` を足す。`.ndf/review.json` の `threat_scope` を読む（決定 2・3・4・11） |
 | `domains/crossreview/round_lint.py`（新設） | ラウンドの修正の後に、マージ先のコミットの設定の静的解析の suite を `core/route/lint.py` の `run_lint_suites` で実行し、記録と修正担当へ渡す出力の末尾を作る（決定 9） |
 | `domains/crossreview/drive.py`・`drive_tests.py`・`round_tests.py` | ラウンドのテストが通った後に静的解析を実行する。テストか静的解析が落ちたら同じラウンドの修正担当へ渡し、直した後はテストから実行し直す。直させる回数は、テストと静的解析で `cross-review.test-fix-attempts` を共有する（決定 9） |
-| `domains/crossreview/journal.py`・`finish_decide.py`・`report_decide.py`・`domains/records/mvv_decide.py` | 見送りの区分 `design_gap` を受け、根拠の欄を指摘の行に残す。欠けにも保留にもしない。`outputs.design_gaps` と記録のコメントに載せる。終わり方 `lint_failed` を足す（決定 6・9） |
+| `domains/crossreview/journal.py`・`finish_decide.py`・`report_decide.py`・`domains/records/mvv_decide.py` | 見送りの区分 `design_gap` を受け、根拠の欄を指摘の行に残す。欠けにも保留にもしない。`protect` か「必ず人の承認が要る操作」の番号を持つ指摘の `design_gap` は `needs_user` へ置き換える。`outputs.design_gaps` と記録のコメントに載せる。終わり方 `lint_failed` を足す（決定 6・9） |
 | `domains/crossreview/store.py`・`resume_decide.py` | 修正担当の会話の記録を PR の状態ファイルに読み書きする。新しい会話の理由に「その工程で初めて」「別の工程」を足す（決定 10） |
 | `core/route/launch_scripts.py`・`progress/units_invoke.py`・`progress/invoke.py` | 工程のプランが打つ既定のレビューの起動に、スプリントの課題の `--issue` を足す（決定 3） |
 | `contracts/worker/kinds.json`・`core/worker.py` | 作業の名前 `review-fix` を足し、入力 `brief`（`ndf cross-review brief` が書いたファイル）を読ませる（決定 11） |
@@ -169,7 +169,7 @@ PR の状態ファイル（`store.py` が書く JSON）と結果 JSON に、次�
 | --- | --- | --- | --- | --- |
 | `ndf cross-review run`（変更） | 足す引数: `--issue <番号>`（繰り返し可。設計文書を探す課題）・`--scope-file <ファイル>`（PR の範囲の文） | 足す欄: `outputs.design_gaps`・`outputs.lint`。終わり方 `lint_failed` は `stopped`（`cause.kind` は既存の `check_failed`） | `--scope-file` を読めない: `invalid`（範囲なしでレビューしない。`NDF_UNIT_FILE` と同じ）。`--issue` の設計文書が無い: 止めずに渡さない（受け入れ条件 2）。静的解析が `not_run`: `stopped`（`check_failed`） | `--issue` を省くと設計文書のパスの見出しが、`--scope-file` を省くと PR の範囲の見出しが、指示に出ない。直してよい範囲の文（決定 5）、相手役への範囲の 1 文（決定 5）、設計の不足の書き方（決定 6）は、引数によらず入るので、指示は今の形と同じにはならない。今ある欄と値は残る |
 | `ndf cross-review brief`（新設） | `--pr <番号>`・`--worktree <作業場所>`・`--issue <番号>`（繰り返し可）・`--scope-file <ファイル>`・`--out <ファイル>` | `--out` へ修正の入力（Markdown）を書き、結果 JSON の `outputs.brief` にそのパスを返す | `--scope-file` を読めない・`.ndf/review.json` が壊れている: `invalid`。`--out` を書けない: `stopped`（`io`） | 新設 |
-| 修正担当の結果ファイル（変更） | `findings[].defer` に `design_gap`、そのときだけ `design_decision`・`design_missing` | — | `design_gap` で 2 つの欄のどちらかが空: 理由の無い見送りと同じ欠け（`skip_without_reason`）にする | 今ある区分はそのまま読む |
+| 修正担当の結果ファイル（変更） | `findings[].defer` に `design_gap`、そのときだけ `design_decision`・`design_missing` | — | `design_gap` で 2 つの欄のどちらかが空: 理由の無い見送りと同じ欠け（`skip_without_reason`）にする。決定 6 の例外に当たる指摘の `design_gap`: `needs_user` へ置き換え、`warnings` に残す | 今ある区分はそのまま読む |
 | worker の作業 `review-fix`（新設） | 必須の入力 `branch`・`brief`。省ける入力 `unit_file` | 作業場所でのコミットと結果ファイル | 既存の worker と同じ | 新設 |
 
 ## 処理の流れ
@@ -277,14 +277,17 @@ sequenceDiagram
 
 - 質問: 設計どおりでは直せない指摘を、修正担当がどう返し、cross-review がどう扱うか
 - 選んだ案: 見送りの区分に `design_gap` を足す。修正担当はコードを変えず、根拠の欄 `design_decision`（当たる設計の決定）と `design_missing`（その決定のどこが足りないか）を書く。cross-review は、重要度が critical でも欠けにせず、人へ問う質問も出さず、`outputs.design_gaps` と PR の記録のコメントに載せる。`mvv_decide._SETTLED_DEFERS` に入れ、保留にも数えない。#5204 の実装の後も、`decided`・`filed`・`not_applicable` と並ぶ保留にしない見送りの区分（#5204 の「決めた区分」）として扱う。C・P の番号の付いた指摘を `design_gap` で見送ったときも、今の見送りと同じく MVV の記録（`mvv-review`）に 1 行を書き、MVV の改訂の兆候に数える
-- 例外: 次の 2 つに当たる指摘は、設計の不足であっても `design_gap` で返させず、`needs_user`（#5204 の後は `needs_decision`）で返させる。保留になり、承認ゲートで人が判断する
-  - 指摘の基準 2（秘密・認証認可・利用者のデータ・戻せない操作）に当たる指摘
-  - C・P の表の「必ず人の承認が要る操作」に当たる指摘
-  修正担当への指示（決定 5 の `fixer_scope`）に、この例外を書く
+- 例外: 次の 2 つに当たる指摘は、設計の不足であっても `design_gap` で返させず、`needs_user`（#5204 の後は `needs_decision`）で返させる
+  - 指摘の基準 2（秘密・認証認可・利用者のデータ・戻せない操作）に当たる指摘。指摘の行の `protect`（相手役か判定役が示した保護の種類。#4363）が空でないもの
+  - C・P の表の「必ず人の承認が要る操作」に当たる指摘。指摘の行の `mvv` の項目が、その表の番号（`mvv_material_decide.redlines` が返す C<番号>・P<番号>）であるもの。`Value 5` のような MVV の項目は例外に入れない
+
+  例外の指摘の扱いは、今の `needs_user` の見送りと同じである。通常の経路では欠けにならず、収束・責了を妨げない。保留になるので、承認ゲートを MVV 判定で省かず、人が判断する。単位の経路（`--stop-on-hold`）では、今の `needs_user` と同じく欠け `held_finding` になり、`incomplete` で止まる。
+
+  例外は 2 か所で守る。修正担当への指示（決定 5 の `fixer_scope`）に例外を書く。加えて、結果ファイルを取り込む `journal.py` が、指摘の行の値で例外に当たるかを確かめる。当たる指摘の `defer` が `design_gap` なら、`design_gap` と認めずに `needs_user` へ置き換える。置き換えたことは過程の行と結果の `warnings` に残し、`outputs.design_gaps` には載せない
 - 理由: 設計の不足は、修正担当ではなく conductor が起票と設計のやり直しで扱う（受け入れ条件 8〜10）。保留に数えると、設計をやり直す前の承認ゲートが止まり、人へ戻すことになる。例外の 2 つは、決定 7 の入れるバージョンの基準（利用者が普通に通る経路か）では稀な経路として次のバージョンへ回りうる。人の判断を経ずに、権限の外の操作を許す経路のまま出荷させないため、人に問う側に残す
 - 採らなかった案: `filed` で返させる（修正担当が起票すると、入れるバージョンの判断を conductor が通らず、設計のやり直しへつながらない）
-- 採らなかった案: `needs_user`（#5204 の後は `needs_decision`）で返させる（レビューが欠けで止まり、受け入れ条件 8 と食い違う）
-- 代償: 例外に当たるかは修正担当が指示に従って決め、cross-review は機械で確かめない。修正担当が例外の指摘を `design_gap` で返すと、人に問われずに conductor の起票へ回る。conductor は、起票のときに例外に当たらないかを読み、当たれば起票した Issue の本文にそのことを書く。ラベル `design-gap` の開いた Issue はリリース承認ゲートの承認資料に並ぶので（決定 7）、人はリリースの前にそこで判断できる
+- 採らなかった案: 設計の不足のすべてを `needs_user`（#5204 の後は `needs_decision`）で返させる（すべて保留になり、承認ゲートで毎回人に問う。単位の経路では欠け `held_finding` でレビューが止まる。設計の不足を人に問わない受け入れ条件 8 と食い違う。例外の 2 つだけを `needs_user` にするのは、人の判断が要る指摘に限るためである）
+- 代償: 機械で確かめられるのは、相手役か判定役が `protect` か C・P の番号を付けた指摘だけである。どちらも付かずに基準 2 に当たる指摘を修正担当が `design_gap` で返すと、人に問われずに conductor の起票へ回る。conductor は、起票のときに例外に当たらないかを読み、当たれば起票した Issue の本文にそのことを書く。ラベル `design-gap` の開いた Issue はリリース承認ゲートの承認資料に並ぶので（決定 7）、人はリリースの前にそこで判断できる
 - 代償: 見送りの区分の集合に値を足すので、区分ごとに分岐する既存の規則を同じ変更で直す。どれも「設計の結果」の表に載せた。直すのは次のものである
   - `review-criteria.json` の `defer`
   - `fixer.py` の結果の形
@@ -419,7 +422,7 @@ sequenceDiagram
 | 5・22 | 実装の PR の指示に直してよい範囲と直してはいけない範囲、基準 2 と「必ず人の承認が要る操作」の指摘を `design_gap` にしない例外が入る。設計の PR の指示には設計書を直してよい文が入って `design_gap` の選択肢が無い | 設計の PR にも実装の PR の文を渡すように壊すと落ちる。例外の文を落とすと落ちる |
 | 6 | 相手役の指示に、範囲と設計の外の指摘を重くしない文と、基準 2 は範囲によらず挙げる文が入る | 基準 2 の例外を落とすと落ちる |
 | 7 | 結果ファイルの `design_gap` と 2 つの根拠の欄がジャーナルの行に残る。欄が空なら理由の無い見送りの欠けになる | 欄が空でも決めた見送りにするように壊すと落ちる |
-| 8・I2 | critical の指摘を `design_gap` で見送ったラウンドが、欠け 0 件で収束・責了になり、MVV の記録の保留にも数えない | `_SETTLED_DEFERS` から外すと落ちる |
+| 8・I2 | critical の指摘を `design_gap` で見送ったラウンドが、欠け 0 件で収束・責了になり、MVV の記録の保留にも数えない。`protect` を持つ指摘と、「必ず人の承認が要る操作」の番号を `mvv` に持つ指摘を `design_gap` で返すと、`needs_user` の保留になり `outputs.design_gaps` に載らない | `_SETTLED_DEFERS` から外すと落ちる。例外の置き換えを外すと落ちる |
 | 9 | 結果 JSON の `outputs.design_gaps` に指摘・決定・足りない点・PR・head が載り、無ければ空の配列が載る | 前の回の値を残すように壊すと落ちる |
 | 10・19 | 手順書と worker の作業 `review-fix` の定義を読んで確かめる（手動確認・マージ前） | — |
 | 11 | リリース承認ゲートの承認資料に、ラベル `design-gap` の開いた Issue の欄が出る。読めないときは読めなかったことが出る | 閉じた Issue も並べるように壊すと落ちる |
