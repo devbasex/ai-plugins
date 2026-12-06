@@ -262,7 +262,9 @@ def test_context_limit_is_the_first_guard_selected(tmp_path, tool):
         else sample("claude", "PreToolUse", tmp_path, tool_name="Read", tool_input={"file_path": "a"})
     )
     names = [s.name for s in dispatch.select(dispatch.load_specs(), HookContext("claude", "PreToolUse", payload), frozenset())]
-    assert names[0] == "context-limit" and names[-1] == "relay-busy"
+    # relay-busy は止めうる guard の最後（開始を記録した後に、ほかの guard が止めない。#4049）。その後ろには、止めずに案内するだけで、
+    # 前の guard がすべて判定し終えてから案内済みを記録する main-dir-write（Bash・書き込みの Tool だけ）しか置かない（#5059）
+    assert names[0] == "context-limit" and names[names.index("relay-busy") + 1 :] == (["main-dir-write"] if tool == "Bash" else [])
 
 
 def test_context_limit_verdict_survives_the_deadline_inside_run(tmp_path, monkeypatch):
