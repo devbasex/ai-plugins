@@ -61,8 +61,10 @@ LANDED_DONE = {"landed": rs.LANDED, "recordable": True, "post_done": True}
         ({**RETRY, "attempts": 3, "run_state": rs.RUNNING}, "wait"),
         ({**RETRY, "attempts": 2}, "merge"),
         # 識別子の無い前のバージョンの起動は、反映の有無によらず人が実行を確かめるまで止める（r7-1〜r7-5）
-        ({**RETRY, "run_state": rs.UNLINKED, "landed": rs.UNKNOWN}, "stuck"),
-        ({**RETRY, **LANDED_DONE, "post_done": False, "run_state": rs.UNLINKED}, "stuck"),
+        # キューが処理している間（unknown）は待ち、人にしか決められない状態になってから止める（r8-4・r8-6）
+        ({**RETRY, "run_state": rs.UNLINKED, "cancelled_run": 0, "landed": rs.UNKNOWN}, "wait"),
+        ({**RETRY, "run_state": rs.UNLINKED, "cancelled_run": 0}, "stuck"),
+        ({**RETRY, **LANDED_DONE, "post_done": False, "run_state": rs.UNLINKED, "cancelled_run": 0}, "stuck"),
         # 反映済みでも、後処理（実行の成功）が欠ければ記録へ進まずに打ち直す
         ({**RETRY, **LANDED_DONE}, "record"),
         ({**RETRY, **LANDED_DONE, "post_done": False}, "merge"),
@@ -155,12 +157,12 @@ WITHOUT_ID = {"step": "merge", "after": 20, "at": "n1"}
             True,
             ("unsent", None, False, None),
         ),
-        # 識別子の無い記録（前の NDF のバージョンの起動）は、実行を名前でも時刻でも推測せず、人が確かめるまで止める。閉じた後は起動未成立
-        # として識別子を付けて起動し直す（r7-1〜r7-5）
-        (WITHOUT_ID, [_run(dispatch=""), _run(run_id=31, status="in_progress", conclusion=None)], False, ("unlinked", None, False, None)),
-        (WITHOUT_ID, [{**_run(conclusion="cancelled"), "display_title": "ndf release"}], True, ("unlinked", None, False, None)),
-        (WITHOUT_ID, [], True, ("unlinked", None, False, None)),
-        ({**WITHOUT_ID, "resumed": True}, [_run(dispatch="", status="in_progress", conclusion=None)], False, ("unsent", None, False, None)),
+        # 識別子の無い記録（前の NDF のバージョンの起動）は、実行を名前でも時刻でも推測せず、特定できない実行の取り消しとして扱う。
+        # 知らせを閉じただけ（resumed）では進めず、--resume-run 0 の明示の再開の後だけ起動未成立にする（r7-1〜r7-5・r8-1・r8-2）
+        (WITHOUT_ID, [_run(dispatch=""), _run(run_id=31, status="in_progress", conclusion=None)], False, ("unlinked", None, False, 0)),
+        (WITHOUT_ID, [], True, ("unlinked", None, False, 0)),
+        ({**WITHOUT_ID, "resumed": True}, [], True, ("unlinked", None, False, 0)),
+        ({**WITHOUT_ID, "resumed": True, "resumed_run": 0}, [], False, ("unsent", None, False, None)),
     ],
 )
 def test_5119_the_dispatch_state_links_only_runs_of_the_same_dispatch(dispatched, runs, overdue, expected):
@@ -330,27 +332,37 @@ def test_5119_a_workflow_without_the_dispatch_input_is_not_dispatched_and_releas
 
 
 @pytest.mark.parametrize("landed", [True, False])
-def test_5119_a_dispatch_recorded_without_an_identifier_stops_until_a_person_checks_the_runs(opened, where, landed):
-    """識別子の無い、前の NDF のバージョンの起動の記録は、実行の一覧を読まずに人へ戻す（成功・取り消し・組み立ての実行から推測しない）。
-    人が確かめて閉じた後は、識別子を付けて起動し直し、その実行の成功で後処理を確かめる（r7-1〜r7-5）。"""
+def test_5119_a_dispatch_recorded_without_an_identifier_stops_until_a_person_resumes_it(opened, where, landed):
+    """識別子の無い、前の NDF のバージョンの起動の記録は、実行の一覧を読まない（成功・取り消し・組み立ての実行から推測しない）。キューが
+    処理している間は待ち、外れてから人へ戻す。知らせを閉じるだけでは起動し直さず、--resume-run 0 の明示の再開の後に識別子を付けて
+    起動し直し、その実行の成功で後処理を確かめる（r7-1〜r7-5・r8-1・r8-2・r8-4・r8-6）。"""
     pid = where["plan_id"]
     hub = _settle_hub()
     first, ready, _sid = _answered(opened, where, hub)
     with store.transaction(opened) as conn:
         draft = model.EventDraft("release_dispatched", ra.ACTOR, ready, payload={"step": "merge", "after": 20, "at": "n0"})
         table._append(conn, pid, [draft])
-    if landed:
-        _land(hub)
     hub.runs = [
         {**OWN_RUN, "id": 30},
         hub.merge_run(run_id=31, conclusion="cancelled"),
         hub.merge_run(run_id=32, status="in_progress", conclusion=None),
     ]
     hub.listed_after.clear()
+    if not landed:
+        hub.queued = {900}
+        assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait"
+        hub.queued = set()
+    else:
+        _land(hub)
     got = rs.advance_settle(where, ready, hub.ports())
     assert got["step"] == "stuck" and _merges(hub) == [] and hub.listed_after == [] and hub.dequeue_calls == []
-    assert read_plan(opened, pid).requests[got["request"]].body["reason"] == rs.UNLINKED_DISPATCH
+    stuck = read_plan(opened, pid).requests[got["request"]].body
+    assert stuck["reason"] == rs.UNLINKED_DISPATCH and stuck["cancelled_run"] == rs.UNKNOWN_RUN
+    # 知らせを閉じるだけでは起動し直さない
     close_request(opened, pid, got["request"])
+    again = rs.advance_settle(where, ready, hub.ports())
+    assert again["step"] == "stuck" and _merges(hub) == []
+    close_request(opened, pid, again["request"], resume_run=rs.UNKNOWN_RUN)
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
     assert read_plan(opened, pid).requests[ready].dispatched["dispatch"] == "d1"
     if landed:

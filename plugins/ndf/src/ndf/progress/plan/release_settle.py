@@ -67,8 +67,6 @@ def _after_dispatch(seen: Mapping[str, Any]) -> str:
     landed = seen["landed"]
     if not seen[ra.DISPATCHED]:
         return "wait" if seen["entered"] else ra.MERGE
-    if seen["run_state"] == UNLINKED:
-        return "stuck"
     if seen["run_state"] == RUNNING or landed == UNKNOWN:
         return "wait"
     if landed == LANDED and seen["post_done"]:
@@ -95,8 +93,10 @@ def retryable(seen: Mapping[str, Any]) -> bool:
 
 # 起動の状態の語（`dispatch_state`）と、本番へ入ったかの語（`landing`。`release_stuck` の `landed` にも使う）
 RUNNING, DONE, UNSENT = "running", "done", "unsent"
-# 識別子の無い起動の記録（前の NDF のバージョンの起動）で、人が実行を確かめるまで進めない状態。名前や時刻から実行を推測しない（r7-1〜r7-5）
+# 識別子の無い起動の記録（前の NDF のバージョンの起動）で、実行を結び付けられない状態。名前や時刻から実行を推測しない（r7-1〜r7-5）。
+# 特定できない実行の取り消しと同じく扱い、人が `--resume-run` に `UNKNOWN_RUN` を指定して閉じるまで起動し直さない（r8-1）
 UNLINKED = "unlinked"
+UNKNOWN_RUN = 0
 LANDED, NOT_LANDED, UNKNOWN = "landed", "not_landed", "unknown"
 # CD の workflow の実行の表示名（`run-name`。GitHub の `display_title`）のうち、承認の後のマージの起動の形。`approval=` は空か数字、
 # `dispatch=` は起動の識別子（入力 `dispatch` を渡さない起動では空）
@@ -129,13 +129,15 @@ def dispatch_state(dispatched: Mapping[str, Any], runs: Sequence[Mapping[str, An
 
     識別子を持たない記録（この NDF のバージョンより前の起動）は、どの実行がその起動かを名前でも時刻でも言い切れない（利用先の実行の名前は
     組み立てや公開と同じことがあり、取り消しも誰のものか分からない）。推測で待ち・打ち直し・取り消しを決めると、二重の起動か、人が止めた
-    マージの打ち直しになるので、実行を読まずに `unlinked` を返し、人が CD の実行を確かめて止まりを閉じるまで進めない。閉じた後（`resumed`）は
-    結び付ける実行が無いものとして起動未成立（`unsent`）を返し、識別子を付けて起動し直す（r7-1〜r7-5。後方互換は求めない Value に沿い、
-    前のバージョンの記録のためだけの推測の仕組みを持たない）。
+    マージの打ち直しになるので、実行を読まずに `unlinked` を返す。PR とキューの観測は続け、キューが処理している間は待ち、人にしか決められない
+    状態になってから止める（r8-4・r8-6）。止まりは特定できない実行の取り消しと同じく扱い、人が実行の終わりを確かめて `--resume-run 0` で
+    再開を指示した（`RESUMED_RUN` が `UNKNOWN_RUN`）ときだけ、起動未成立（`unsent`）として識別子を付けて起動し直す。知らせを閉じるだけでは
+    起動し直さない（r7-1〜r7-5・r8-1・r8-2。後方互換は求めない Value に沿い、前のバージョンの記録のためだけの推測の仕組みを持たない）。
     """
     ident = ra.dispatch_id(dispatched)
     if ident is None:
-        return Linked(UNSENT if dispatched.get(RESUMED) else UNLINKED, None, False)
+        resumed = dispatched.get(RESUMED_RUN) == UNKNOWN_RUN
+        return Linked(UNSENT if resumed else UNLINKED, None, False, None if resumed else UNKNOWN_RUN)
     linked = [r for r in runs if r.get("display_title") is not None and merge_run_matches(str(r["display_title"]), pr, ident)]
     url = str(linked[-1]["html_url"]) if linked and linked[-1].get("html_url") else None
     if not linked:
@@ -161,7 +163,7 @@ def landing(pull: Optional[Mapping[str, Any]], state: Optional[str], queued: Opt
         return LANDED
     if pull["state"] == ra.PR_CLOSED:
         return NOT_LANDED
-    if pull["state"] != ra.PR_OPEN or queued is None or queued or state not in (DONE, UNSENT):
+    if pull["state"] != ra.PR_OPEN or queued is None or queued or state not in (DONE, UNSENT, UNLINKED):
         return UNKNOWN
     return NOT_LANDED
 
@@ -277,7 +279,8 @@ UNBOUND_WORKFLOW = (
 # 識別子の無い、前の NDF のバージョンの起動の記録で止めるときの理由。閉じると、識別子を付けてマージを起動し直す
 UNLINKED_DISPATCH = (
     "前のバージョンの NDF が起動した承認の後のマージで、起動した CD の実行を特定できない。本番ブランチの CD のマージの実行が終わったこと"
-    "（実行中なら終わるのを待つ）と、取り消された実行があれば起動し直してよいことを確かめてから、この知らせを閉じる。閉じるとマージを起動し直す"
+    "（実行中なら終わるのを待つ）と、取り消された実行があれば起動し直してよいことを確かめる。続けるときは ndf lanes request close に"
+    f" --resume-run {UNKNOWN_RUN} を付けて閉じると、マージを起動し直す。知らせを閉じるだけでは起動し直さない"
 )
 
 # 結び付けた実行が無いまま上限に達したときの、確かめる先（起動の要求の応答の本文は載せない）
@@ -745,13 +748,16 @@ def _observe_merge(ready: lane.Request, ports: ra.Ports) -> _Observed:
         linked = dispatch_state(dispatched, runs, number, ports.overdue(str(dispatched["at"])))
         # 運用上の停止（時間の上限・ランナーの停止）だけを一時的な失敗として打ち直し、人か確かめられない取り消しは止める
         run = linked.cancelled
-        if run is not None and dispatched.get(RESUMED_RUN) != run and ports.cancel_cause(run) != OPERATIONAL:
+        if linked.state == UNLINKED:
+            # 特定できない実行は、取り消した主体を読めない。明示の再開（`--resume-run 0`）まで止める
+            cancelled = run
+        elif run is not None and dispatched.get(RESUMED_RUN) != run and ports.cancel_cause(run) != OPERATIONAL:
             cancelled = run
     raw = ports.queued_pull(number)
     got = _with_landing(raw, number, ports)
-    if got is not None and got["state"] == ra.PR_OPEN and dispatched is not None and linked.state not in (RUNNING, UNLINKED):
+    if got is not None and got["state"] == ra.PR_OPEN and dispatched is not None and linked.state != RUNNING:
         queued = bool(got["queued"])
-        if not queued and not resumed:
+        if not queued and not resumed and linked.state != UNLINKED:
             dequeued = ports.dequeued_after(number, str(dispatched["at"]))
     return _Observed(linked, got, bool(dequeued), cancelled, landing(got, linked.state, queued, dequeued))
 
