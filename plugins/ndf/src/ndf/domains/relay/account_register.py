@@ -334,6 +334,30 @@ def commit_keys(store: Path, name: str, environ: Mapping[str, str]) -> dict[str,
     }
 
 
+def _new_commit(
+    store: Path, name: str, environ: Mapping[str, str], who: reg.Identity, now: float, body: dict[str, Any], path: Path
+) -> dict[str, Any]:
+    """確定の記録を stage=started で作って書き、返す。今の登録が無ければ先に本登録の項目の不在を確かめる。"""
+    old = current_generation(store, name)
+    if old is None:
+        require_absent(account_files.Target(store, name, environ), name)  # 利用者や別のアカウントの項目へ書かない（I19）
+    rec = {
+        "version": 1,
+        "name": name,
+        "email": who.email,
+        "org_id": who.org_id,
+        "org_name": who.org_name,
+        "generation": account_files.new_mark(),
+        "old_generation": old,
+        "keychain": commit_keys(store, name, environ),
+        "pending_digest": account_files.body_digest(body),
+        "started_at": reg.iso_utc(now),
+        "stage": "started",
+    }
+    _write_commit(path, rec)
+    return rec
+
+
 def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: float, mac: MacCommit) -> str:
     """macOS の確定。呼ぶ側が登録の排他を持つ。
 
@@ -351,31 +375,16 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
     reg.refuse_in_use(store, name)
     final, path = reg.account_dir(store, name), commit_path(store, name)
     ptarget = account_files.Target(store, name, environ, pending=True)
+    # 新しく始める確定と、started から本登録の項目を書く実行し直しは、書く中身が必要
+    if body is None and (rec is None or (rec["stage"] == "started" and not mac.final_written)):
+        raise LoginError("precondition", "確定に使う資格情報が無い")
     if rec is None:
-        if body is None:
-            raise LoginError("precondition", "確定に使う資格情報が無い")
-        old = current_generation(store, name)
-        if old is None:
-            require_absent(account_files.Target(store, name, environ), name)  # 利用者や別のアカウントの項目へ書かない（I19）
-        rec = {
-            "version": 1,
-            "name": name,
-            "email": who.email,
-            "org_id": who.org_id,
-            "org_name": who.org_name,
-            "generation": account_files.new_mark(),
-            "old_generation": old,
-            "keychain": commit_keys(store, name, environ),
-            "pending_digest": account_files.body_digest(body),
-            "started_at": reg.iso_utc(now),
-            "stage": "started",
-        }
-        _write_commit(path, rec)
+        assert body is not None
+        rec = _new_commit(store, name, environ, who, now, body, path)
     entered = rec["stage"]
     if rec["stage"] == "started":
         if not mac.final_written:
-            if body is None:
-                raise LoginError("precondition", "確定に使う資格情報が無い")
+            assert body is not None
             rec = _write_final(store, name, environ, body, rec)
         rec = _advance_to(path, rec, "item_written")
     if rec["stage"] == "item_written":
