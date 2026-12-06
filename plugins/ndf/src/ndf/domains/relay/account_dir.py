@@ -685,15 +685,30 @@ def _filled(v: Any) -> bool:
     return isinstance(v, str) and v != ""
 
 
-def credential_stamps(account: Path) -> dict[str, Optional[tuple]]:
+class _NowKnown:
+    """`keychain_file` の既定の値。その時点で引けている既定の Keychain のパスを使う。"""
+
+
+NOW_KNOWN = _NowKnown()
+# 判定のスタンプに使う既定の Keychain のファイル。パス・引けていない（None）・その時点で引けている値（`NOW_KNOWN`）のどれか
+KeychainFile = Union[Path, None, _NowKnown]
+
+
+def known_keychain_file() -> Optional[Path]:
+    """macOS で、今引けている既定の Keychain のパス（`security` を打たない）。Linux と、まだ引けていなければ None。"""
+    return keychain.known_default_keychain_path() if account_files.keeps_in_keychain() else None
+
+
+def credential_stamps(account: Path, keychain_file: KeychainFile = NOW_KNOWN) -> dict[str, Optional[tuple]]:
     """資格情報の源のスタンプ。Linux は認証ファイル、macOS は既定の Keychain のファイル（引けていなければ空で、読み直しは時刻だけで決まる）。
 
     macOS のパスは引けている値だけを使い、ここでは `security` を打たない。引くのは `look_up_keychain_path` で、
-    `launch_inputs.Reader` が候補の判定と並べて打つ（判定の中で引くと、パスの待ちと項目の読み取りの待ちが重なる）。"""
+    `launch_inputs.Reader` が候補の判定と並べて打つ（判定の中で引くと、パスの待ちと項目の読み取りの待ちが重なる）。
+    `keychain_file` を渡せば、その値を使う。見回りは始めに 1 回だけ読んだ値を全候補へ渡し、途中で引けたパスは次の判定から使う。"""
     if not account_files.keeps_in_keychain():
         cred = account / reg.CRED_FILE
         return {str(cred): stat_stamp(cred)}
-    path = keychain.known_default_keychain_path()
+    path = keychain.known_default_keychain_path() if isinstance(keychain_file, _NowKnown) else keychain_file
     return {} if path is None else {str(path): stat_stamp(path)}
 
 
@@ -789,10 +804,10 @@ def _registered(store: Path, name: str) -> Optional[reg.Account]:
 # ---------------------------------------------------------------- ready
 
 
-def _probe_stamps(account: Path) -> dict[str, Optional[tuple]]:
-    """判定に使う源の `stamps`。`account.json`・認証ファイル・設定ファイルの `stat` と、`projects`・`settings.json` の `lstat` と `stat`。"""
+def _probe_stamps(account: Path, keychain_file: KeychainFile) -> dict[str, Optional[tuple]]:
+    """判定に使う源の `stamps`。`account.json`・資格情報の源・設定ファイルの `stat` と、`projects`・`settings.json` の `lstat` と `stat`。"""
     out = {str(p): stat_stamp(p) for p in (account / reg.ACCOUNT_FILE, config_file(account, True))}
-    out.update(credential_stamps(account))
+    out.update(credential_stamps(account, keychain_file))
     for item in ("projects", "settings.json"):
         p = account / item
         out[f"{p} (lstat)"] = _of(os.lstat(p)) if os.path.lexists(p) else None
@@ -806,12 +821,13 @@ def _projects_shared(shared: Path, account: Path) -> bool:
     return planned == shared / "projects" or os.path.realpath(planned) == os.path.realpath(shared / "projects")
 
 
-def ready(store: Path, name: str, environ: Mapping[str, str], launch: Launch) -> Probe:
+def ready(store: Path, name: str, environ: Mapping[str, str], launch: Launch, keychain_file: KeychainFile = NOW_KNOWN) -> Probe:
     """排他を取らず、書かずに `check_account` と `projects` の比べを行う（子を止める前の替え先の確かめ）。
 
-    `environ` はラッパーが受け取った親の環境、`launch` は子が受け取る環境・作業ディレクトリ・起動引数。"""
+    `environ` はラッパーが受け取った親の環境、`launch` は子が受け取る環境・作業ディレクトリ・起動引数。
+    `keychain_file` はスタンプに使う既定の Keychain のファイル（`credential_stamps`）。"""
     w = _where(store, name, environ)
-    stamps = _probe_stamps(w.account)
+    stamps = _probe_stamps(w.account, keychain_file)
     registered = _registered(store, name)
     if registered is None:
         return Probe(name, "not_registered", stamps)

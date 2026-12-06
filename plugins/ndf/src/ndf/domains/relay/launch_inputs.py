@@ -272,22 +272,28 @@ class Reader:
         （上限 `PROBE_WORKERS`）。上限以下の候補なら、判定がそろうまでの待ちは 1 回分で済む。上限を超える候補は上限ごとに待ちが増える。
         既定の Keychain のパスを引く時期なら、上限とは別の 1 本を足してその取得を先に投入し、結果は待たない。判定はパスを待たず、引けるまでは
         スタンプが空で、`relay.keychain-recheck` の時刻だけで読み直す。パスは候補のスタンプにだけ使うので、候補が無ければ引かない。
-        引いている途中は投入し直さない。パスの取得が無く読み直す候補が 1 つ以下ならスレッドを作らない。Linux はファイルを読むだけなので順に打つ。"""
+        引いている途中は投入し直さない。パスの取得が無く読み直す候補が 1 つ以下ならスレッドを作らない。Linux はファイルを読むだけなので順に打つ。
+
+        スタンプに使うパスは、取得を投入する前に 1 回だけ読み、全候補へ同じ値を渡す。取得が候補の判定より先に終わっても、
+        この見回りの判定はそのパスを使わない（どの候補がパスのスタンプを持つかが、スレッドの実行順で変わらない）。"""
         old = self.inputs.launch
+        known = account_dir.known_keychain_file()
         kept = {n: c for n in usable if _still_valid(c := old.get(n))}
         due = {n: a for n, a in usable.items() if n not in kept}
         look_up = bool(usable) and account_dir.claim_keychain_lookup()
         if not look_up and (len(due) < 2 or not account_files.keeps_in_keychain()):
-            got = {**kept, **{n: self._probe(a, None) for n, a in due.items()}}
+            got = {**kept, **{n: self._probe(a, None, known) for n, a in due.items()}}
             return lambda: {n: got[n] for n in usable}
         pool = self.executor(max_workers=min(len(due), PROBE_WORKERS) + look_up, thread_name_prefix="ndf-relay-probe")
         if look_up:
             pool.submit(account_dir.look_up_keychain_path)  # 結果は次の判定のスタンプで使う。ここでは待たない
-        jobs: dict[str, Future] = {n: pool.submit(self._probe, a, None) for n, a in due.items()}
+        jobs: dict[str, Future] = {n: pool.submit(self._probe, a, None, known) for n, a in due.items()}
         pool.shutdown(wait=False)  # 打った判定は最後まで走らせ、受け取りは呼び手が `result` で待つ
         return lambda: {n: kept[n] if n in kept else jobs[n].result() for n in usable}
 
-    def _probe(self, acc: reg.Account, old: Optional[LaunchCache]) -> LaunchCache:
+    def _probe(
+        self, acc: reg.Account, old: Optional[LaunchCache], keychain_file: account_dir.KeychainFile = account_dir.NOW_KNOWN
+    ) -> LaunchCache:
         if old is not None and _still_valid(old):
             return old
         # 読み直しの期限は読み始めから数える。打ち切りを待つ間にロックが解除されても、復帰の遅れを
@@ -295,5 +301,5 @@ class Reader:
         started = time.monotonic()
         child = session_env.child_env(self.environ, self.state_dir, None, decided=True)
         launch = account_choice.launch_of(child, self.store, self.state_dir, acc, self.cwd, self.argv)
-        got = account_dir.ready(self.store, acc.name, self.environ, launch)
+        got = account_dir.ready(self.store, acc.name, self.environ, launch, keychain_file)
         return LaunchCache(got.stamps, got.reason, started)

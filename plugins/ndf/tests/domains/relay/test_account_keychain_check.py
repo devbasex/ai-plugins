@@ -242,6 +242,24 @@ def test_5138_10_probes_are_capped_and_the_lookup_has_its_own_worker(tmp_path, m
     assert events[:2] == [("create", li.PROBE_WORKERS + 1), ("submit", "look_up_keychain_path")]
 
 
+def test_5138_10_a_path_found_during_the_round_is_used_from_the_next_judgment(tmp_path, mac, monkeypatch):
+    kc = tmp_path / "login.keychain-db"
+    kc.write_text("x", encoding="utf-8")
+    known = {"path": None}
+    monkeypatch.setattr(keychain, "known_default_keychain_path", lambda: known["path"])
+    monkeypatch.setattr(keychain, "claim_default_lookup", lambda retry_after: True)
+    w, accs = _two(tmp_path)
+    reader = _reader(w)
+    _recording(reader)
+    collect = reader._start_probes(accs)
+    known["path"] = kc  # 見回りの途中で、候補の判定より先にパスが引けた
+    got = collect()
+    assert all(str(kc) not in c.stamps for c in got.values())  # どの候補もこの見回りでは使わない
+    reader.inputs.launch = {}
+    again = reader._start_probes(accs)()
+    assert all(str(kc) in c.stamps for c in again.values())  # 次の判定から使う
+
+
 def test_5138_10_default_keychain_lookup_is_claimed_once_until_it_ends(monkeypatch):
     clock = {"t": 1000.0}
     monkeypatch.setattr(keychain.time, "monotonic", lambda: clock["t"])
