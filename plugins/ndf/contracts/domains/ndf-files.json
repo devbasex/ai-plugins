@@ -105,12 +105,10 @@
     {"id": "relay-busy", "location": "relay-wrappers", "path": "<名前>/busy-<起動>.json", "kind": "exchange", "tracked": false, "writer": "子の会話の SessionStart・PreToolUse・Stop の hook（M3a）。中継のラッパーはほかの起動のものを消す", "ends": "run"},
     {"id": "relay-shells-ended", "location": "relay-wrappers", "path": "<名前>/shells-ended.json", "kind": "exchange", "tracked": false, "writer": "ndf relay ls --activity（M3b）", "ends": "replaced"},
     {"id": "relay-stop", "location": "relay-wrappers", "path": "<名前>/stop", "kind": "exchange", "tracked": false, "writer": "ndf relay stop（M3b）と人（touch）", "ends": "run"},
-    {"id": "relay-usage-fetch", "location": "relay-account-store", "path": ".usage-fetch/<名前>/<世代>.json", "kind": "measured", "tracked": false, "writer": "中継のラッパー（使用率の API の取得）", "ends": "replaced", "keys": ["at", "fetched_at", "error", "spend_limit_reached", "windows"]},
+    {"id": "relay-usage-fetch", "location": "relay-account-store", "path": ".usage-fetch/<名前>/<世代>.json", "kind": "measured", "tracked": false, "writer": "中継のラッパー（使用率の API の取得）", "ends": "replaced", "keys": ["at", "fetched_at", "error", "failed_at", "spend_limit_reached", "windows"]},
     {"id": "relay-auth-held", "location": "relay-accounts", "path": "held.json", "kind": "measured", "tracked": false, "writer": "中継のラッパー（M3b）", "ends": "replaced", "keys": []},
     {"id": "gws-install-material", "location": "google-workspace", "path": "install.md", "kind": "document", "tracked": false, "writer": "gws の確認（S1d）", "ends": "replaced"},
     {"id": "relay-pinned-account", "location": "relay-accounts", "path": "pinned.json", "kind": "ndf_settings", "tracked": false, "writer": "人（ndf relay account use）", "ends": "replaced"},
-    {"id": "relay-marker", "location": "relay-markers", "path": "<id>.json", "kind": "exchange", "tracked": false, "writer": "中継のラッパー（M3b）", "ends": "run"},
-    {"id": "relay-copy-launcher", "location": "relay-copy", "path": "relay.py", "kind": "exchange", "tracked": false, "writer": "人（ndf relay install）", "ends": "replaced"},
-    {"id": "relay-copy-root", "location": "relay-copy", "path": "relay.root", "kind": "exchange", "tracked": false, "writer": "中継（M3b）・SessionStart hook（更新後の向け直し）", "ends": "replaced"}
+    {"id": "relay-marker", "location": "relay-markers", "path": "<id>.json", "kind": "exchange", "tracked": false, "writer": "中継のラッパー（M3b）", "ends": "run"}
   ]
 }

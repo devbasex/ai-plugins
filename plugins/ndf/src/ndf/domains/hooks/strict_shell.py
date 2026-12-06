@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import Iterator, List, NamedTuple, Optional, Tuple, Union
 
+from ndf.values import DQUOTE_ESCAPABLE
+
 # シェルの字句のうち、コマンドを区切るもの（長い順に当てる）
 _SEPARATORS = ("&&", "||", ";;", "|&", ";", "|", "&", "(", ")")
 # 前後のコマンドを別のシェル（サブシェル）で走らせる区切り（パイプライン・裏で走らせる `&`）
@@ -31,8 +33,6 @@ _REDIRECTIONS = ("<<<", "<<-", "<<", "<&", "<>", "<", ">>", ">&", ">|", ">", "&>
 _HEREDOCS = frozenset({"<<", "<<-"})
 # プロセス置換の始まり（語の先頭だけ）
 _PROCESS_SUBSTITUTIONS = ("<(", ">(")
-# 二重引用符の中でバックスラッシュが外れる字（Bash の引用の規則。改行は行の継続として消える）。hook の context と guards も使う
-DQUOTE_ESCAPABLE = frozenset('$`"\\\n')
 # 終わりの語を引用しないヒアドキュメントの本文で、バックスラッシュが外れる字
 _HEREDOC_ESCAPABLE = frozenset("$`\\\n")
 # バッククォートの置換の中で、バックスラッシュが外れる字

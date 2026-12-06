@@ -18,6 +18,7 @@ from ndf.contracts import limits, writing
 from ndf.core.converge import participants
 from ndf.domains.crossreview import criteria_decide, experiment, push, resume_decide, store
 from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.journal import FindingJournal
 from ndf.domains.crossreview.settings import RunConfig
 from ndf.domains.records import mvv as mvv_records
@@ -304,11 +305,25 @@ def _record_fixes(run: FixRun, before: str, head: str) -> None:
     record[fin.FIXES] = list(dict.fromkeys([*store.list_of(record, fin.FIXES), *commits]))
 
 
-def send_fix(run: FixRun, round_no: int, reviewed_head: str, fix: dict[str, Any], check_commit: bool = True) -> bool:
+def check_advanced(run: FixRun, record: dict[str, Any]) -> None:
+    """修正担当の後に HEAD がラウンドの読んだ head から進んだかを確かめ、修正の記録へ残す（`rd.ADVANCED`）。進んでいなければ、報告の
+    コミット（過去の SHA のことがある）を修正の根拠にせず、「直した」の報告を未解決に戻す。PR に届いた根拠が無いので、相手役が同じ HEAD
+    で解消を確かめ直すまで済んだとしない。修正の記録と同じ保存で書くので、中断して再開しても戻した状態から続く（#5120）。"""
+    fix = record.get("fix")
+    if not isinstance(fix, dict):
+        return
+    fix[rd.ADVANCED] = run.g.rev_parse("HEAD") != record.get("head")
+    if not fix[rd.ADVANCED]:
+        run.journal.reopen(store.list_of(fix, "fixed"))
+
+
+def send_fix(
+    run: FixRun, round_no: int, reviewed_head: str, fix: dict[str, Any], check_commit: bool = True, head: Optional[str] = None
+) -> bool:
     """修正のコミットを送る。コミットが無ければ送らない。拒まれて origin の先頭へ載せ直して送ったら、`fix[REBASED]` を真にして
     注意に載せる（下に入った origin のコミットは誰も読んでいない）。送れなければ、このラウンドで直したとした指摘を未解決へ戻し
-    （PR に届いていない）、注意に載せて False。"""
-    if run.g.rev_parse("HEAD") == reviewed_head:
+    （PR に届いていない）、注意に載せて False。`head` は呼び手が修正担当の後に読んだ HEAD（渡せば Git を起動し直さない）。"""
+    if (head if head is not None else run.g.rev_parse("HEAD")) == reviewed_head:
         return True
     commit = fix.get("commit") if check_commit and isinstance(fix.get("commit"), str) else None
     sent = push.push_fix(run.g, run.cfg.branch, commit)

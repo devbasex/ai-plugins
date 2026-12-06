@@ -1,7 +1,7 @@
 {
-  "summary": "cross-review の予備延長枠の基本の大きさ（PR を通した延長ラウンドの数。承認ゲートの変更要求の回数を足す。#4850 の決定 4）",
-  "count": 2,
+  "summary": "cross-review の予備延長枠の基本の大きさ（PR を通した延長ラウンドの数。承認ゲートの変更要求の回数を足す。#4850 の決定 4）。過去の記録の集計では規則が値を決められなかったため、利用者の決定（2026-12-02）で多めの初期値を置いた。プロジェクトの設定 extension_rounds で変える。集計を取り直して絞る（#5120）",
+  "count": 15,
   "read_by": [
-    "ndf.domains.crossreview.drive"
+    "ndf.domains.crossreview.settings"
   ]
 }

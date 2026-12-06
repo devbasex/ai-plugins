@@ -1,6 +1,6 @@
 {
-  "summary": "cross-review の実装の PR のラウンドの上限の既定（--max-rounds を省いたとき）",
-  "count": 4,
+  "summary": "cross-review の実装の PR のラウンドの上限の既定（--max-rounds とプロジェクトの設定 code_rounds を省いたとき）。過去の記録の集計では規則が値を決められなかったため、利用者の決定（2026-12-02）で多めの初期値を置いた。集計を取り直して絞る（#5120）",
+  "count": 10,
   "read_by": [
     "ndf.domains.crossreview.settings"
   ]

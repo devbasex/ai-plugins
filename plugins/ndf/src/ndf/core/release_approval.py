@@ -23,6 +23,7 @@ from ndf import identity
 from ndf.adapters.github import Authored, text_of
 from ndf.adapters.github_pulls import CREATED_AT
 from ndf.core.approval_words import ANSWERS, BY_LINE, HEAD_LINE, MVV_BY, REJECTED, USER_BY
+from ndf.values import SHA256_HEX
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
 # 証跡（SSOT）のマーカーと、承認資料の提示のマーカー（提示は証跡に数えない）
@@ -41,7 +42,6 @@ ANSWERED_LINE = "回答した資料:"
 AFTER_LINE = "前の回答:"
 # 回答した提示（提示のコメントの ID）
 PRESENTATION_LINE = "回答した提示:"
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 # 承認資料のマージ先と設定のバージョン（マージ先の設定の blob の oid）の行の見出し
 BASE_LINE = "マージ先:"
@@ -215,7 +215,7 @@ def render_request(material: str, head: str, material_sha256: str, fixed: Option
 
 def _sha256_of(body: str, label: str) -> Optional[str]:
     got = line_value(body, label)
-    return got if got is not None and _SHA256.fullmatch(got) else None
+    return got if got is not None and SHA256_HEX.fullmatch(got) else None
 
 
 def _after_presentation(body: str) -> Optional[int]:

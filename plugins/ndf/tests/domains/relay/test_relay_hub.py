@@ -92,10 +92,11 @@ def test_spawn_that_never_comes_up_is_not_reported_as_started(ctx):
 
 
 def test_missing_wrapper_location_says_how_to_recover(ctx):
-    # プラグインの更新でバージョンの保存先が消えたら、理由と打ち直しを返す（#2583）
+    # プラグインの更新でバージョンの保存先が消えたら、理由と打ち直しを返す（#2583）。
+    # 端末用のランチャーでは消えたプラグインは戻らないので、プラグインの入れ直しを示す（#5214）
     (ctx.plugin_root / "bin" / "ndf").unlink()
     got = hub.submit(ctx, {"kind": "spawn", "name": "t1"})
-    assert (got.ok, got.cause) == (False, "precondition") and "ndf relay install" in got.summary
+    assert (got.ok, got.cause) == (False, "precondition") and "claude plugin install" in got.summary
 
 
 def test_restart_at_the_limit_goes_through_and_lists_pending_runs(ctx):

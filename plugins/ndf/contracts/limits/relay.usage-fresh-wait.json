@@ -1,0 +1,7 @@
+{
+  "summary": "一覧と最初のセグメントの使用率の取得が、ほかのプロセスの取得の排他を待つ上限（#5215 の決定 3）。取得の結果を待つ締切は relay.usage-http とこの値の和",
+  "seconds": 5,
+  "read_by": [
+    "ndf.domains.relay.account_fresh"
+  ]
+}

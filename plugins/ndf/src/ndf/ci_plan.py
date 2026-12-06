@@ -5,6 +5,12 @@
 - `expire_entry`: 承認か設定が失効した投入済みの PR の項目を、結び付けを確かめて外す（失効を見つける 3 つの経路が共有する。#5099）
 - `method_check`: 本番のブランチ宛ての PR で、マージ先の設定の `merge.method` を GitHub の規則と照らし、送り方（`Plan`）を決める
 - `strict_fast_forward`: 規則の無い `strict` の早送り
+- `attach_no_checks`: `ndf ci watch` と `ndf ci merge --required` の待ちに、チェックの一覧が空の PR の見張り（`NoChecks`）を差し込む
+  （上限は `--no-checks`（`add_no_checks_argument`）、作業場所の設定、上限の設定の順に決める。#5230）。見張りが止めたときの結果は
+  `no_checks_watch_result`（読み直した PR を待つ対象と照らす）と `no_checks_merge_result`（確かめた HEAD とマージ先から動いていれば
+  承認した対象との突き合わせを先に返す）が組む
+- `known_cause`: `ndf ci watch` の待ちで、読み直さずに停止理由を決めてよいか（一覧が空でも、マージの段階から引き継いだ落ちを先に返す）
+- `pr_stopped`: PR で止まる `ndf ci` の結果（`ci_cli` と共有する）
 """
 
 from __future__ import annotations
@@ -12,11 +18,13 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Callable, Collection, Sequence
+from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf import ci_queue, ci_queue_expiry, ci_queue_merged
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge, github_queue
+from ndf.adapters.ci import MOVED, NO_CHECKS, NO_CHECKS_KEY, Classifier, NoChecks, Reading, Watch, no_checks_limit, stop_when_unlisted
 from ndf.adapters.github import GitHub, MergeOutcome, Pull
 from ndf.adapters.github_rules import MethodFacts, method_facts_of
 from ndf.contracts import result
@@ -509,3 +517,97 @@ def _unverified_stop(pull: Pull, error: str, found: Expiry) -> dict:
     return result.stopped(
         ci_queue.TOOL, "transient", detail, instance=pull.head_sha, items=ci_queue.pr_items(pull.number), outputs={"dequeue": found.dequeue}
     )
+
+
+# --- チェックの一覧が空の PR の見張り（#5230） ---------------------------------------------------------------
+
+
+def add_no_checks_argument(p: argparse.ArgumentParser) -> None:
+    """`watch` と `merge` が受ける、チェックの一覧が空のまま待つ上限の秒。"""
+    p.add_argument(
+        "--no-checks",
+        type=float,
+        help="PR の HEAD のチェックの一覧が空のまま待つ上限の秒。過ぎたら PR を読み直し、衝突していれば衝突の停止理由で止まり、"
+        f"していなければ CI が始まらない停止理由で止まる。省けば作業場所のプロジェクトの設定の ci.{NO_CHECKS_KEY}、"
+        f"無ければ上限の設定 {NO_CHECKS}",
+    )
+
+
+def attach_no_checks(
+    watch: Watch, hub: GitHub, pull: Pull, args: argparse.Namespace, decided: Optional[Callable[[Reading], bool]] = None
+) -> NoChecks:
+    """`watch` に、待ちの始めに読んだ PR `pull` から始める見張りを差し込んで返す（`decided` があれば見張りより先に見る）。"""
+    seconds = float(args.no_checks) if args.no_checks is not None else no_checks_limit(Path.cwd())
+    stall = NoChecks(hub, pull, seconds, watch.clock)
+    stop_when_unlisted(watch, stall, decided)
+    return stall
+
+
+def known_cause(classifier: Classifier, reading: Reading) -> bool:
+    """読み直さずに停止理由を決めてよいか（`ndf ci watch` の `Watch.decided`）。テストのチェックの落ちを引き継いだか、マージの
+    段階から引き継いだ落ち（lint を含む）があってチェックの一覧が空なら、読み直しても理由は変わらないので真。"""
+    if classifier.cause(reading) == "test_failed":
+        return True
+    return classifier.from_merge() is not None and not reading.listed and not reading.running
+
+
+def pr_stopped(pull: Pull, kind: str, detail: str, metrics: Optional[dict[str, Any]] = None) -> dict:
+    """PR で止まる `ndf ci` の結果。`instance` に PR の HEAD、`items` に PR を載せる（`ci_cli` と共有する）。"""
+    extra = {"metrics": metrics} if metrics is not None else {}
+    return result.stopped(ci_queue.TOOL, kind, detail, instance=pull.head_sha, items=ci_queue.pr_items(pull.number), **extra)
+
+
+def _closed_unmerged(pull: Pull) -> Optional[str]:
+    """マージされないまま閉じた PR なら、その文。"""
+    return f"#{pull.number} はマージされないまま閉じている" if pull.state != "open" and not pull.merged else None
+
+
+def no_checks_watch_result(stall: NoChecks, elapsed: float, metrics: dict[str, Any], changed: Callable[[Pull], Optional[dict]]) -> dict:
+    """`ndf ci watch` の結果。読み直した PR を `changed`（`ci_cli._target_changed`）で照らす。待つ間に HEAD かマージ先が
+    変わった PR を、固定した古い HEAD の一覧と組み合わせて衝突と返さない。マージされずに閉じた PR は `precondition`。"""
+    pull = stall.pull
+    held = changed(pull)
+    if held is not None:
+        return {**held, "metrics": metrics}
+    closed = _closed_unmerged(pull)
+    if closed is not None:
+        return pr_stopped(pull, "precondition", closed, metrics)
+    assert stall.kind not in (None, MOVED), "follow_reader の retarget は照らして止まる PR でだけ止める"
+    return pr_stopped(pull, stall.kind, stall.detail(elapsed), metrics)
+
+
+class _Holder(Protocol):
+    pull: Pull
+
+
+def follow_reader(stall: NoChecks, reader: _Holder, changed: Callable[[Pull], Optional[dict]], pinned: bool) -> None:
+    """`ndf ci watch` の見張り `stall` を、チェックを読む側 `reader`（`ci_cli.HeadReader`）に結び付ける。
+
+    - `follow`: 読む側が PR を読み直して新しい HEAD に追いついたら、見張りの対象もその PR にする
+    - `retarget`: 見張りが読み直した PR が `changed`（`ci_cli._target_changed`）に当たるか、マージされずに閉じていれば止める
+      （`no_checks_watch_result` が照らして結果を組む）。当たらなければ、HEAD を固定しない起動（`pinned` が偽）は読む側も
+      その PR へ移し、待ちを続ける"""
+
+    def retarget(pull: Pull) -> bool:
+        if changed(pull) is not None or _closed_unmerged(pull) is not None:
+            return True
+        if not pinned:
+            reader.pull = pull
+        return False
+
+    stall.follow = lambda: reader.pull
+    stall.retarget = retarget
+
+
+def no_checks_merge_result(stall: NoChecks, elapsed: float, metrics: dict[str, Any], pull: Pull, moved: Callable[[str, str], dict]) -> dict:
+    """`ndf ci merge --required` の結果。読み直した PR の HEAD かマージ先が、確かめた PR `pull` から動いていれば `moved`
+    （`ci_cli._moved`。承認した対象を持つ呼び手は承認を取り直す）の結果。マージされずに閉じた PR は `refused`。"""
+    now = stall.pull
+    if now.head_sha != pull.head_sha or now.base_ref != pull.base_ref:
+        detail = f"#{pull.number} の HEAD かマージ先が、チェックを待つ間に {pull.head_sha[:12]}（{pull.base_ref}）から動いた"
+        return {**moved(detail, now.head_sha), "metrics": metrics}
+    closed = _closed_unmerged(now)
+    if closed is not None:
+        return pr_stopped(now, "refused", closed, metrics)
+    assert stall.kind is not None
+    return pr_stopped(now, stall.kind, stall.detail(elapsed), metrics)

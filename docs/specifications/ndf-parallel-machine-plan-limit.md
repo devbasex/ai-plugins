@@ -27,6 +27,21 @@
 
 1 つの計画だけを少なく流す（マシンには空きがあるのにこの計画は 2 本まで）手段は、`after` で並びを書くことだけである。同時に動く数を抑える目的はマシン全体の上限が持つ。
 
+### 通常の起動と再起動も、ラッパーの落ちたレーンを数える（#4044）
+
+以前は、実行中の行を持つレーンの名前をハブへ渡すのは行を始める起動だけで、通常の `ndf relay spawn` と `restart` は動いているラッパーしか数えなかった。実行中の行を持つレーンのラッパーが落ちると、オーガナイザーや人の起動がその分を空きとして使い、続きの起動（上限を読まない）の後に動くラッパーが上限を超えた（2026-12-01 に、テスト用の偽の tmux を使い上限 2 で再現）。原因は、何を数えるかを要求の種類ごとに別に決めていたことである。直した形と理由は次のとおりである。
+
+| 決めたこと | 理由 |
+| --- | --- |
+| ハブはどの判定でも、動いているラッパーと要求の `held` の和集合で数える（数える場所は `_over_cap` の 1 か所） | 要求の種類を足すたびに同じ穴が戻らないようにする。資源の上限を要求の経路によらず 1 か所で判定し、動いていない物も数える形は Kubernetes の ResourceQuota（ https://kubernetes.io/docs/concepts/policy/resource-quotas/ ）と同じである |
+| `held` にある名前の通常の起動は、空きによらず断る | 通すと登録簿の席が `seat: null` に上書きされ、同じ名前に別の作業のセッションが入る。起動し直すには `ndf relay restart <名前>` を使う |
+| 名前は頼む側（`ndf relay`）がサブコマンド `ndf lanes seats` を 1 回打って読み、要求に載せる | リレーは計画のパッケージを読み込めない（`src/ndf/checks/children.json` の依存の向き）。ハブが `hub.lock` の中で読むと、`admit.lock` を持って待つ耐久ワークフローを待たせる |
+| 計画の索引をバージョン 2 にし、保存先と、起動の許可のプロセスの環境で確定させた接続先（SQLite は絶対パス、PostgreSQL は認証情報を除く）を書く | 頼む側は計画と別の作業ディレクトリや環境変数で打たれる。読む側の環境で接続先を解くと、相対パスや `PGHOST` の違いで別の DB を数える |
+| 名前を読めないときは断らず、動いているラッパーだけで判定し、理由を結果の `warnings` に載せる | 計画の DB の不具合 1 つで、オーガナイザーの起動と更新の再起動がすべて止まらないようにする |
+| 上限内を保つ保証は、成り立つ条件（(a)・(b)）つきで書く | 読めない間や読んだ直後に始まった行は数え落としうる。条件の無い保証は守れない |
+
+ラッパーの落ちたレーンがあるマシンでは、通常の起動と再起動がこれまでより早く断られる。断り始める本数は、起動の許可が待ち始める本数と同じである。
+
 ## 対象範囲
 
 - 計画の設定（`plan.json`）・レーンの設定・計画の状態（`ndf lanes status`）から同時実行の値を持たないこと
@@ -46,6 +61,7 @@
 | --- | --- |
 | `plugins/ndf/src/ndf/contracts/named_cap.py` | 上限の値の唯一の読み手と、マシンの設定の書き手。`read`（マシンの設定 → `NDF_RELAY_MAX_NAMED` → `relay.max-named`）・`fallback`（マシンの設定を読まずに環境変数 → 上限の設定）・`parse`（1 以上の整数だけを通す）・`write`（一時ファイルからの改名で書く・消す）・`path` を持つ。`ndf.contracts` だけに依存し、状態の保存先のパスは呼ぶ側が渡す |
 | `plugins/ndf/src/ndf/progress/lane/machine.py` | マシンの数え方と起動の許可。`count`（稼働中のレーンと動いているラッパーを 1 本ずつ）・`admit`（数 + 1 ≤ 上限）・`admitted`（起動の排他の中で数えてから起動の手を打つ）・`machine_plans`（マシンの計画を 1 計画 1 回読む）・`held_seats`・計画の索引（`index_plan`・`unindex_plan`・`indexed`）・`read_indexed`（索引の計画 1 件を Git を起動せず読み取り専用で読む）・`machine_seats`（索引の計画から実行中の行を持つレーンの名前を作る）・`lock_free`・`cap`（`named_cap.read` の値）を持つ |
+| `plugins/ndf/src/ndf/progress/store.py`・`store_url.py` | 索引に書く接続先を作る（`index_url`）・索引の接続先から開いてよい URL を解く（`indexed_url`）。`open_existing(..., read_only=True)` は表の用意・検査・バックアップをせずに読み取り専用で開き、書き込み中の接続もバックアップからの戻し（`ndf progress restore`）の終わりも待たない（SQLite は `mode=ro` で開いて `BEGIN` で始め、PostgreSQL は `SET TRANSACTION READ ONLY`） |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | `ndf lanes seats`（標準入力の登録簿の一覧を受け、`machine_seats` の名前を返す。子プロセスを起動しない） |
 | `plugins/ndf/src/ndf/progress/lane/launch.py` | レーンのラッパーの起動。行を始める起動と続きの起動は `replace(..., seat: Seat)` で `ndf relay spawn --replace --seat <席>`（続きは `--seated`、許可が数えた名前ごとに `--held <名前>`）を打つ。`read_spawn` はハブの上限の断りを起動の待ちに変える |
 | `plugins/ndf/src/ndf/progress/plan/run.py` | 耐久ワークフローの起動の手 `launch_lane`（行を始める起動だけを `admitted` に掛ける）と、耐久ワークフローが終わるときの索引の削除 |

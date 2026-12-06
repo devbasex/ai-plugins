@@ -1,0 +1,141 @@
+{
+  "summary": "この課題（#5214）より前の NDF（10.x と 11.2 まで）が置いた古いエントリポイントの 7 つのファイルと、NDF が置いたと確かめるマーカー・読む呼ぶ先・各版が置いた中身の型。片付け（entry.legacy）が読む",
+  "owner": "D2（contracts/domains。読み手は ndf.domains.entry.legacy。初版は #5214）",
+  "columns": {
+    "name": {
+      "type": "string",
+      "summary": "ファイルの名前（保存先の下のファイル名）"
+    },
+    "where": {
+      "type": "string",
+      "summary": "保存先。config は設定ディレクトリの ndf/、bin は XDG_BIN_HOME か ~/.local/bin、rc は DEVBASE_SHELLRC_DIR か ~/.shellrc.d"
+    },
+    "marker": {
+      "type": "string",
+      "optional": true,
+      "summary": "NDF が置いたと確かめる行の一部。relay.root・relay.version は持たない（旧い NDF が書いたと裏づける記録が無いので、片付けは消さずに kept で並べる）"
+    },
+    "with": {
+      "type": "array",
+      "optional": true,
+      "summary": "このファイルが読む・呼ぶ先の行の id。片付けはこの並びで上流から処理し、上流を残すと、たどって届く行も残す"
+    },
+    "era": {
+      "type": "integer",
+      "summary": "置いた NDF の系（10 か 11）。10 系の行は、10.x のラッパーが動いている間は消さない"
+    },
+    "slot": {
+      "type": "string",
+      "optional": true,
+      "summary": "ほかの行の型（shipped）の中で、この行のファイルのパスが入る変数。入ったパスは、このファイルを置けた位置かを確かめる"
+    },
+    "shipped": {
+      "type": "array",
+      "optional": true,
+      "summary": "各版が置いた中身の型。{copy}・{shellrc}・{code} はパスや数の部分で、1 行ずつ全体が一致するかを比べる。relay.root・relay.version は持たない"
+    }
+  },
+  "check": {
+    "summary": "規則 legacy-entry（ndf check）が読む。#5214 の受け入れ条件 6 の正規表現（patterns）と範囲（paths。リポジトリの根からの相対）と、片付けが消す対象として名前を持つので除く箇所（allowed_paths）",
+    "patterns": [
+      "relay\\.py|relay\\.root|relay\\.version|ndf-relay run|bin/ndf-relay"
+    ],
+    "paths": [
+      "plugins/ndf/src",
+      "plugins/ndf/skills",
+      "plugins/ndf/hooks",
+      "plugins/ndf/contracts",
+      "plugins/ndf/agents",
+      "README.md",
+      ".claude/skills"
+    ],
+    "allowed_paths": [
+      "plugins/ndf/contracts/domains/entry-legacy.json"
+    ]
+  },
+  "rows": [
+    {
+      "id": "ndf-relay-sh",
+      "name": "ndf-relay.sh",
+      "where": "rc",
+      "marker": "/ndf:install-wrapper uninstall で外れる",
+      "with": [
+        "shellrc"
+      ],
+      "era": 10,
+      "shipped": [
+        "# ndf の中継（/ndf:install-wrapper uninstall で外れる）\n[ -f {shellrc} ] && . {shellrc}\n",
+        "# ndf のラッパー（/ndf:install-wrapper uninstall で外れる）\n[ -f {shellrc} ] && . {shellrc}\n"
+      ]
+    },
+    {
+      "id": "shellrc",
+      "name": "shellrc",
+      "where": "config",
+      "marker": "/ndf:install-wrapper が書き、/ndf:install-wrapper uninstall が消す",
+      "with": [
+        "relay-py"
+      ],
+      "slot": "{shellrc}",
+      "era": 10,
+      "shipped": [
+        "# ndf の中継。/ndf:install-wrapper が書き、/ndf:install-wrapper uninstall が消す\nfunction claude {\n  if [ -f {copy} ]; then python3 {copy} run \"$@\"\n  else command claude \"$@\"; fi\n}\n",
+        "# ndf のラッパー。/ndf:install-wrapper が書き、/ndf:install-wrapper uninstall が消す\nfunction claude {\n  if [ -f {copy} ]; then python3 {copy} run \"$@\"\n  else command claude \"$@\"; fi\n}\n"
+      ]
+    },
+    {
+      "id": "relay-py",
+      "name": "relay.py",
+      "where": "config",
+      "marker": "# 中継の複製（ndf relay install が置いた）",
+      "with": [
+        "relay-root",
+        "relay-version"
+      ],
+      "slot": "{copy}",
+      "era": 11,
+      "shipped": [
+        "#!/usr/bin/env python3\n# 中継の複製（ndf relay install が置いた）\nimport os\nimport sys\nfrom pathlib import Path\n\nHERE = Path(__file__).resolve().parent\nPOINTER = HERE / \"relay.root\"\n\n\ndef _usable(root):\n    return root is not None and os.access(root / \"bin\" / \"ndf\", os.X_OK)\n\n\ndef _newest(parent):\n    found = [p for p in parent.iterdir() if _usable(p)] if parent.is_dir() else []\n    return max(found, key=lambda p: (p / \"bin\" / \"ndf\").stat().st_mtime) if found else None\n\n\ndef main():\n    text = POINTER.read_text(encoding=\"utf-8\").strip() if POINTER.is_file() else \"\"\n    root = Path(text) if text else None\n    if not _usable(root) and root is not None:\n        root = _newest(root.parent)\n        if root is not None:\n            POINTER.write_text(str(root) + \"\\n\", encoding=\"utf-8\")\n    if not _usable(root):\n        print(\"ndf-relay: 中継を呼ぶプラグインが見つからない（\" + str(POINTER) + \"）。\"\n              \"プラグインの bin/ndf relay install で置き直す\", file=sys.stderr)\n        return {code}\n    ndf = str(root / \"bin\" / \"ndf\")\n    os.execv(ndf, [ndf, \"relay\", *sys.argv[1:]])\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n",
+        "#!/usr/bin/env python3\n# 中継の複製（ndf relay install が置いた）\nimport os\nimport sys\nfrom pathlib import Path\n\nHERE = Path(__file__).resolve().parent\nPOINTER = HERE / \"relay.root\"\n\n\ndef _usable(root):\n    return root is not None and os.access(root / \"bin\" / \"ndf\", os.X_OK)\n\n\ndef _newest(parent):\n    found = [p for p in parent.iterdir() if _usable(p)] if parent.is_dir() else []\n    return max(found, key=lambda p: (p / \"bin\" / \"ndf\").stat().st_mtime) if found else None\n\n\ndef main():\n    text = POINTER.read_text(encoding=\"utf-8\").strip() if POINTER.is_file() else \"\"\n    root = Path(text) if text else None\n    if not _usable(root) and root is not None:\n        root = _newest(root.parent)\n        if root is not None:\n            POINTER.write_text(str(root) + \"\\n\", encoding=\"utf-8\")\n    if not _usable(root):\n        print(\"ndf-relay: 中継を呼ぶプラグインが見つからない（\" + str(POINTER) + \"）。\"\n              \"プラグインの bin/ndf relay install で置き直す\", file=sys.stderr)\n        return {code}\n    ndf = str(root / \"bin\" / \"ndf\")\n    args = sys.argv[1:]\n    args = args[1:] if args[:1] == [\"--ndf\"] else [\"relay\", *args]\n    os.execv(ndf, [ndf, *args])\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n"
+      ]
+    },
+    {
+      "id": "relay-root",
+      "name": "relay.root",
+      "where": "config",
+      "era": 11
+    },
+    {
+      "id": "relay-version",
+      "name": "relay.version",
+      "where": "config",
+      "era": 11
+    },
+    {
+      "id": "bin-ndf-relay",
+      "name": "ndf-relay",
+      "where": "bin",
+      "marker": "# 中継の PATH のエントリポイント（ndf relay install が置いた）",
+      "with": [
+        "relay-py"
+      ],
+      "era": 11,
+      "shipped": [
+        "#!/bin/sh\n# 中継の PATH のエントリポイント（ndf relay install が置いた）\nexec python3 {copy} \"$@\"\n"
+      ]
+    },
+    {
+      "id": "bin-ndf",
+      "name": "ndf",
+      "where": "bin",
+      "marker": "# ndf の PATH のエントリポイント（ndf relay install が置いた）",
+      "with": [
+        "relay-py"
+      ],
+      "era": 11,
+      "shipped": [
+        "#!/bin/sh\n# ndf の PATH のエントリポイント（ndf relay install が置いた）\nexec python3 {copy} --ndf \"$@\"\n"
+      ]
+    }
+  ]
+}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 import types
 from pathlib import Path
@@ -236,3 +237,60 @@ def test_every_subcommand_reports_its_table_name_as_tool():
 def test_tool_of_rejects_a_module_outside_the_table():
     with pytest.raises(LookupError):
         cli.tool_of("ndf.no_such_command")
+
+
+# --- 退避の 1 行は 1 回だけ（#5256 の受け入れ条件 4）
+
+
+def _v10_state(state_home: Path) -> None:
+    """10.x の状態（`format.json` の無い保存先に `journal.jsonl`）を置く。"""
+    state_home.mkdir(parents=True, exist_ok=True)
+    (state_home / "journal.jsonl").write_text("old")
+
+
+def _retired_lines(err: str, state_home: Path) -> list[str]:
+    moved = [p for p in state_home.parent.iterdir() if p.name.startswith(state_home.name + identity.RETIRED_SUFFIX)]
+    assert len(moved) == 1
+    line = identity.RETIRED_LINE.format(retired_from=state_home, retired_to=moved[0])
+    return [row for row in err.splitlines() if row == line]
+
+
+def _production_logging(monkeypatch) -> None:
+    """本番と同じく、根のロガーに受け手を置かない（警告は `logging.lastResort` が標準エラーへ書く）。
+
+    pytest はテストの呼び出しを始めるときに根のロガーへ自身の受け手を足すので、fixture でなくテストの本体で呼ぶ。
+    """
+    monkeypatch.setattr(logging.root, "handlers", [])
+
+
+def test_entry_writes_one_retired_line_per_location(state_home, monkeypatch, capsys):
+    _v10_state(state_home)
+    _production_logging(monkeypatch)
+    _fake_subcommand(monkeypatch, lambda argv: 0)
+
+    assert cli.main(["fake"]) == 0
+
+    assert len(_retired_lines(capsys.readouterr().err, state_home)) == 1
+
+
+def test_test_slot_writes_one_retired_line_per_location(state_home, monkeypatch, tmp_path, capsys):
+    # test-slot の本体を直接呼ぶ（エントリポイントから呼ぶと、エントリポイントの用意が先に退避し、test-slot の 1 行を確かめられない）
+    from ndf.testing import command, slots
+
+    _v10_state(state_home)
+    project = tmp_path / "project"
+    (project / ".ndf").mkdir(parents=True)
+    suites = [{"name": "fake", "runner": "fakerun", "command": "fakerun ."}]
+    (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites}}))
+    (project / ".ndf" / "resources.json").write_text(
+        json.dumps({"test_slots": {"max_runs": 1, "memory_floor_mib": 1, "wait_limit_seconds": 120}})
+    )
+    monkeypatch.chdir(project)
+    for name in (slots.HELD_ENV, slots.CI_ENV, slots.SLOTS_DIR_ENV):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(command, "_run_child", lambda *args: 0)
+    _production_logging(monkeypatch)
+
+    assert command.main(["run", "--", "fakerun ."]) == 0
+
+    assert len(_retired_lines(capsys.readouterr().err, state_home)) == 1

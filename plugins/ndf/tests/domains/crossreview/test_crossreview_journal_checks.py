@@ -166,19 +166,18 @@ def test_issue_4363_lowered_finding_raised_with_protect_gets_its_severity_back(b
 @pytest.mark.parametrize(
     "mvv, severity, protect, want",
     [
-        ("Value 5", "minor", [], ("major", False)),
-        ("Value 5", "critical", [], ("critical", False)),
-        ("C7", "major", [], ("major", True)),
-        ("C7", "nit", [], ("minor", True)),
-        ("C7", None, [], ("major", True)),
-        ("Value 5", "minor", ["secret"], ("major", False)),
-        ("C7", "minor", ["secret"], ("major", True)),
+        ("Value 5", "minor", [], "major"),
+        ("Value 5", "critical", [], "critical"),
+        ("C7", "nit", [], "major"),
+        ("C7", None, [], "major"),
+        ("Value 5", "minor", ["secret"], "major"),
     ],
 )
-def test_issue_4363_5_lowered_finding_raised_with_mvv_leaves_the_lowering(mvv: str, severity, protect: list, want: tuple) -> None:
+def test_issue_4363_5_lowered_finding_raised_with_mvv_leaves_the_lowering(mvv: str, severity, protect: list, want: str) -> None:
+    """MVV の項目（必ず人の承認が要る操作 `C7` も同じ）を挙げた出し直しは、下げた扱いを解き、修正担当へ渡す重さに固定する。"""
     journal, row = _lowered()
     journal.enter(2, [_told(severity=severity, mvv=mvv, protect=protect)], ITEMS, V11)
-    assert (row["severity"], bool(row.get("redline")), row["check"]["lowered"]) == (*want, False)
+    assert (row["severity"], row["mvv"], row["check"]["lowered"]) == (want, mvv, False)
 
 
 @pytest.mark.parametrize("protect_first", [False, True])

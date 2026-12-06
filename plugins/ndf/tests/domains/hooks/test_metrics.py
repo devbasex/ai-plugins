@@ -5,8 +5,8 @@ from __future__ import annotations
 import os
 from datetime import datetime, timedelta, timezone
 
-from ndf import identity
-from ndf.domains.hooks import cli, metrics, tables
+from ndf.domains.hooks import cli, metrics
+from self_support import legacy_relay_copy
 
 from ._hooks import bash, call_entry, deny_reason, records, sample, state_dir, stop
 
@@ -115,12 +115,22 @@ def test_percentile_nearest_rank():
     assert metrics.percentile(range(1, 21), 95) == 19 and metrics.percentile([5], 50) == 5
 
 
-def test_session_start_follows_the_relay_copy(tmp_path, monkeypatch):
-    from ndf.domains.relay import install
-
-    seen = []
-    monkeypatch.setattr(install, "follow", lambda environ, root, version: seen.append((root, version)))
-    call_entry("claude", "PreToolUse", bash(tmp_path, "ls"))
-    assert seen == []
+def test_session_start_does_not_place_or_follow_the_relay_copy(tmp_path, monkeypatch):
+    # #5214 の受け入れ条件 5: SessionStart は relay.py・relay.root・relay.version と PATH のエントリポイントを置かない
+    config, bin_dir = tmp_path / "config", tmp_path / "bin"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    monkeypatch.setenv("XDG_BIN_HOME", str(bin_dir))
     call_entry("claude", "SessionStart", sample("claude", "SessionStart", tmp_path))
-    assert seen == [(tables.PLUGIN_ROOT, identity.version_of(tables.PLUGIN_ROOT))]
+    assert not (config / "ndf").exists() and not bin_dir.exists()
+
+
+def test_session_start_keeps_an_old_relay_copy_as_it_is(tmp_path, monkeypatch):
+    # #5214 の受け入れ条件 5: 以前の NDF の複製と古い relay.root・relay.version があっても向け直さず、
+    # 欠けた PATH のエントリポイントも置き直さない（削除前の follow・restore_entries が書き込む条件）
+    config, bin_dir = tmp_path / "config", tmp_path / "bin"
+    before = legacy_relay_copy(config, tmp_path / "cache" / "0.0.1", "0.0.1")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    monkeypatch.setenv("XDG_BIN_HOME", str(bin_dir))
+    call_entry("claude", "SessionStart", sample("claude", "SessionStart", tmp_path))
+    assert {f: f.read_bytes() for f in sorted((config / "ndf").iterdir())} == before
+    assert not bin_dir.exists()

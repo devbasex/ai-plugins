@@ -840,6 +840,25 @@ def test_pending_review_rows(tmp_path: Path, in_pr: bool, local: bool, push_code
         assert reading.pending_review(reading.doc_rows(), REPO, BRANCH) is not None
 
 
+@pytest.mark.parametrize("fixes", [True, False], ids=["fixes-again", "fails-once"])
+def test_5262_docs_go_back_to_the_design_review_only_once(tmp_path: Path, fixes: bool) -> None:
+    """#5262: --no-doc-fix が無くても、1 回戻した後のレビューを済ませた --reviewed の起動では、文書を直してよいファイルに入れず
+    review_again を返さない。直せば直してよいファイルの外として止め、1 回の不合格は残った文になる。"""
+    w = world(tmp_path)
+    w.hub.on_fetch = lambda hub: setattr(hub, "head", w.git.head)
+    commit = w.run(FakeWorker(_fixing, edit=_fix_doc))["outputs"]["review_again"]["commit"]
+    (w.cwd / DESIGN).write_text("# 設計\n\nレビューの指摘で直した。\n", encoding="utf-8")  # 設計のレビューが直して push した
+    w.git.run("commit")
+    w.hub.on_fetch, w.hub.head = None, w.git.head
+    worker = FakeWorker(_fixing, edit=_fix_doc) if fixes else FakeWorker(_failing_once(DESIGN, "レビューの指摘で直した。"))
+    got = w.run(worker, reviewed=commit)
+    assert worker.calls == 1 and "review_again" not in got.get("outputs", {}) and w.git.pushed == [commit], got
+    if fixes:
+        assert got["cause"]["kind"] == "incomplete" and ("outside", DESIGN) in [(g["kind"], g["name"]) for g in got["gaps"]], got
+    else:
+        assert got["status"] == "ok" and got["items"][0]["doc"] == DESIGN, got
+
+
 def test_no_doc_fix_keeps_docs_out_of_the_fixable_files(tmp_path: Path) -> None:
     """往復の上限: --no-doc-fix では文書を直してよいファイルに入れず、直すと決めたファイルの外として止める。"""
     w = world(tmp_path)

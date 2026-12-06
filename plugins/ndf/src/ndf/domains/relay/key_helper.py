@@ -361,7 +361,7 @@ def view_sha(data: Mapping[str, Any]) -> str:
 def file_sha(path: Path) -> Optional[str]:
     """設定ファイルの比べる範囲の SHA-256。無いファイルは空の object と同じ。読めない・JSON の object でなければ None。
 
-    確かめ側（`account_dir._layer`）と同じく symlink を辿る（dotfiles の管理で `~/.claude/settings.json` を symlink にする利用者がいる）。
+    確かめ側（`account_effective._layer`）と同じく symlink を辿る（dotfiles の管理で `~/.claude/settings.json` を symlink にする利用者がいる）。
     実パスに解いてから `O_NOFOLLOW` で開き、解いた後に差し替わった symlink は辿らない。
     """
     try:

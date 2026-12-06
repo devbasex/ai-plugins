@@ -1,7 +1,7 @@
 """hook の 1 回の事象の文脈（docs/specifications/ndf-rebuild.md の決定 88・IH1）。
 
 payload・シェルの構文木・会話の記録の末尾・最後の応答の分類は、最初に要った guard のときに 1 度だけ作り、
-ほかの guard は同じものを使う。解析はこのモジュールの関数（`parse_payload`・`parse_shell`・`read_tail`）と、本文の
+ほかの guard は同じものを使う。解析はこのモジュールの関数（`parse_payload`・`shell_tree`・`parse_shell`・`read_tail`）と、本文の
 待ちのルール（`reply_wait` の `prose_lines`・`read_prose`。#4000 の決定 1）だけが行い、`HookContext` はその結果を持つ。
 """
 
@@ -14,9 +14,11 @@ from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 
-from ndf.adapters.transcript import ASSISTANT, read_tail
+from ndf.adapters.transcript import read_tail
 from ndf.domains.hooks import reply_wait, strict_shell, tables
 from ndf.domains.hooks.strict import _SHELLS, TOOL_INPUT
+from ndf.domains.hooks.transcript_tail import asked_since_prompt, last_assistant_text, last_assistant_uuid
+from ndf.values import DQUOTE_ESCAPABLE
 
 # 待ちのループ（本体と条件の位置を持たせる。`until` も `while_statement` として読まれる。`for` は数えない）
 _WAIT_LOOPS = frozenset({"while_statement"})
@@ -39,9 +41,6 @@ _EXPANDING = re.compile(r"[$`*?\[{~]")
 # `only_commands` が中の文を読むシェル（`zsh` は `-c` でも起動ファイルを読む）と、起動ファイルを読まないオプション
 _STEADY_SHELLS = _SHELLS - {"zsh"}
 _STEADY_OPTION = re.compile(r"-[cefuvx]+|--norc|--noprofile")
-
-# 人へ問う Tool の名前（会話の記録の `tool_use` の `name`）
-_ASK_TOOL = "AskUserQuestion"
 
 
 class ShellCommand(NamedTuple):
@@ -107,6 +106,16 @@ def _parser() -> Any:
     return tree_sitter.Parser(tree_sitter.Language(tree_sitter_bash.language()))
 
 
+@lru_cache(maxsize=16)
+def shell_tree(text: str) -> Any:
+    """シェルの文の構文木（tree-sitter-bash）。構文木を作るのはここだけにする。
+
+    同じ文は 1 度だけ解析し、guard どうし（`ctx.shell`・`only_commands`・書き込み先の推定 `worktree.write_target`）で
+    同じ構文木を使う。構文木は読むだけで、書き換えない（`Tree.edit` を呼ばない）。
+    """
+    return _parser().parse(text.encode("utf-8"))
+
+
 def parse_shell(text: str) -> ShellScript:
     """シェルの文を構文木で読む（tree-sitter-bash）。"""
     script = _walk(text)
@@ -118,7 +127,7 @@ def parse_shell(text: str) -> ShellScript:
 
 def _walk(text: str) -> ShellScript:
     """1 つのスクリプトの単純コマンド・ループのセクションを含むか・リダイレクト・ヒアドキュメント・変数の代入（`waits` は空）。"""
-    tree = _parser().parse(text.encode("utf-8"))
+    tree = shell_tree(text)
     commands: list[ShellCommand] = []
     redirects: list[Redirect] = []
     loops = False
@@ -156,7 +165,7 @@ def only_commands(text: str, accept: Callable[[ShellCommand], bool]) -> bool:
 
 
 def _only(text: str, accept: Callable[[ShellCommand], bool], depth: int) -> bool:
-    root = _parser().parse(text.encode("utf-8")).root_node
+    root = shell_tree(text).root_node
     if root.has_error:
         return False
     commands = []
@@ -316,8 +325,6 @@ def _is_c_option(word: str) -> bool:
 
 # ANSI-C 引用（`$'…'`）の中のエスケープ（strict の字句の読みと同じ集まり）
 _ANSI_C_ESCAPES = strict_shell.ANSI_C_ESCAPES
-# 二重引用の中で `\\` が文字にする字（改行は行の継続として消える）。guards（`context_limit`）と strict の字句の読みも同じ集まりを使う
-DQUOTE_ESCAPABLE = strict_shell.DQUOTE_ESCAPABLE
 
 
 # ANSI-C 引用の数値のエスケープ（字・桁の上限・基数）
@@ -528,19 +535,41 @@ def _strip_wrappers(argv: tuple[str, ...], source: tuple[str, ...]) -> tuple[tup
     先頭がラッパーでなければ、語と字面をそのまま返す。ラッパーの後ろの語は、外側のシェルが引用とエスケープを解いた値
     （`shell_value`）で読む（`env -S "rm \\${D}"` の env が受け取るのは `rm ${D}`）。
     """
+    return _unwrap(argv, source, None)
+
+
+def _unwrap(
+    argv: tuple[str, ...], source: tuple[str, ...], applied: Optional[list[tuple[str, str, str]]]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """ラッパーを外した語と字面。`applied` が None でなければ、読んだラッパーとオプションを積む（`wrapper_options`）。"""
     if not argv or os.path.basename(argv[0]) not in _WRAPPER_ARGS:
         return argv, source
     words: Optional[list[str]] = [_Word(shell_value(text), text) for text in source]
     while words and os.path.basename(words[0]) in _WRAPPER_ARGS:
-        words = _after_options(os.path.basename(words[0]), words[1:])
+        name = os.path.basename(words[0])
+        if applied is not None:
+            applied.append((name, "", ""))
+        words = _after_options(name, words[1:], applied)
     if not words:
         return (), ()
     return tuple(str(word) for word in words), tuple(getattr(word, "source", word) for word in words)
 
 
-def _after_options(name: str, words: list[str]) -> Optional[list[str]]:
-    """ラッパー `name` のオプションと前置きの語を外した残り。読めなければ None。"""
+def wrapper_options(argv: tuple[str, ...], source: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...], list[tuple[str, str, str]]]:
+    """`_strip_wrappers` と同じ語と字面に、読んだラッパーとオプションを実行の順に添える。
+
+    3 つ目は（ラッパーの名前, オプション, 値）の並び。ラッパーごとに先頭へ（名前, "", ""）を置き、値を取るオプションと値を
+    付けて取るオプション（`xargs -i`・`--replace`。値が無ければ空）を続ける。`env -S` で分けた語のオプションも含む。
+    """
+    applied: list[tuple[str, str, str]] = []
+    words, sources = _unwrap(argv, source, applied)
+    return words, sources, applied
+
+
+def _after_options(name: str, words: list[str], applied: Optional[list[tuple[str, str, str]]] = None) -> Optional[list[str]]:
+    """ラッパー `name` のオプションと前置きの語を外した残り。読めなければ None。`applied` へ読んだオプションを積む。"""
     opts = _WRAPPER_ARGS[name]
+    note = _Note(name, applied)
     rest: Optional[list[str]] = list(words)
     while rest and rest[0].startswith("-") and rest[0] != "-":
         word = rest.pop(0)
@@ -548,40 +577,56 @@ def _after_options(name: str, words: list[str]) -> Optional[list[str]]:
             break
         if opts.numeric and word[1:].isdigit():
             continue
-        rest = _long_option(opts, word, rest) if word.startswith("--") else _short_options(opts, word, rest)
+        rest = _long_option(opts, word, rest, note) if word.startswith("--") else _short_options(opts, word, rest, note)
     return None if rest is None else _after_lead(opts.lead, rest)
 
 
-def _long_option(opts: _Opts, word: str, rest: list[str]) -> Optional[list[str]]:
+class _Note(NamedTuple):
+    """読んだオプションを積む先（`wrapper_options`）。積む先が無ければ何もしない。"""
+
+    name: str
+    applied: Optional[list[tuple[str, str, str]]]
+
+    def __call__(self, flag: str, value: str) -> None:
+        if self.applied is not None:
+            self.applied.append((self.name, flag, str(value)))
+
+
+def _long_option(opts: _Opts, word: str, rest: list[str], note: _Note) -> Optional[list[str]]:
     name, eq, value = word.partition("=")
     if eq:
-        return _option_value(name, value, rest) if name in opts.values | opts.attached else None
-    if name in opts.flags | opts.attached:
+        return _option_value(name, value, rest, note) if name in opts.values | opts.attached else None
+    if name in opts.attached:
+        note(name, "")
+        return rest
+    if name in opts.flags:
         return rest
     if name in opts.values and rest:
-        return _option_value(name, rest[0], rest[1:])
+        return _option_value(name, rest[0], rest[1:], note)
     return None
 
 
-def _short_options(opts: _Opts, word: str, rest: list[str]) -> Optional[list[str]]:
+def _short_options(opts: _Opts, word: str, rest: list[str], note: _Note) -> Optional[list[str]]:
     for j, ch in enumerate(word[1:], start=2):
         flag = "-" + ch
         if flag in opts.stops:
             return None
         if flag in opts.attached:
+            note(flag, word[j:])
             return rest
         if flag in opts.values:
             tail = word[j:]
             if tail:
-                return _option_value(flag, tail, rest)
-            return _option_value(flag, rest[0], rest[1:]) if rest else None
+                return _option_value(flag, tail, rest, note)
+            return _option_value(flag, rest[0], rest[1:], note) if rest else None
         if flag not in opts.flags:
             return None
     return rest
 
 
-def _option_value(flag: str, value: str, rest: list[str]) -> Optional[list[str]]:
+def _option_value(flag: str, value: str, rest: list[str], note: _Note) -> Optional[list[str]]:
     """値を取ったオプションの後の残り。`env -S` は分けた語を残りの前に置く（オプションの読み取りへ戻す）。"""
+    note(flag, value)
     if flag not in ("-S", "--split-string"):
         return rest
     words = _split_env_string(value)
@@ -772,39 +817,6 @@ def _in_background(node: Any) -> bool:
     return False
 
 
-def asked_since_prompt(tail: str) -> bool:
-    """会話の記録の末尾を後ろから読み、利用者の入力に当たる前に `AskUserQuestion` の呼び出しがあれば真。
-
-    Tool の結果だけを持つ `user` の行と、Claude Code が書くメタの行（`isMeta` が真）は利用者の入力に数えない
-    （`ndf.domains.relay.context_records._user_text` と同じ条件）。末尾に利用者の入力が無ければ、読めた範囲で探す。
-    """
-    for line in reversed(tail.splitlines()):
-        if '"user"' not in line and _ASK_TOOL not in line:
-            continue
-        rec = tables.json_object(line)
-        if rec is None:
-            continue
-        content = _content(rec)
-        if _is_user_input(rec, content):
-            return False
-        if _asks(content):
-            return True
-    return False
-
-
-def context_tokens(tail: str) -> Optional[int]:
-    """会話の記録の末尾から、最後の応答の文脈の量（入力の token と cache の token の和）。無ければ None。"""
-    for line in reversed(tail.splitlines()):
-        if '"usage"' not in line:
-            continue
-        rec = tables.json_object(line)
-        usage = ((rec or {}).get("message") or {}).get("usage") if rec else None  # noqa: NDF501 ファイル: 応答でない行は usage を持たない
-        if isinstance(usage, dict):
-            keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-            return sum(int(usage.get(k) or 0) for k in keys)  # noqa: NDF501 ファイル: 無い項目は 0 token
-    return None
-
-
 @dataclass
 class HookContext:
     """1 回の事象の文脈。解析は遅延で 1 度だけ行う。"""
@@ -860,13 +872,13 @@ class HookContext:
     def last_reply(self) -> str:
         """最後の応答の本文。入力の `last_assistant_message` が無ければ会話の記録の末尾から読む。"""
         text = self.payload.get("last_assistant_message")
-        return text if isinstance(text, str) else _last_assistant_text(self.transcript_tail)
+        return text if isinstance(text, str) else last_assistant_text(self.transcript_tail)
 
     @cached_property
     def last_reply_id(self) -> Optional[str]:
         """会話の記録の最後の `assistant` の記録の `uuid`。中継の活動の記録（`activity.json` の `reply`）に書き、読む側
         （`observe.reply_id`。同じく最後の `assistant` の記録を選ぶ）が今の応答の記録かを突き合わせる。読めなければ None。"""
-        return _last_assistant_uuid(self.transcript_tail)
+        return last_assistant_uuid(self.transcript_tail)
 
     @cached_property
     def reply_code_lines(self) -> list[bool]:
@@ -914,59 +926,3 @@ class HookContext:
     def env_path(self, name: str) -> Optional[Path]:
         value = self.env.get(name)
         return Path(value) if value else None
-
-
-def _last_assistant_text(tail: str) -> str:
-    for line in reversed(tail.splitlines()):
-        rec = tables.json_object(line) if '"assistant"' in line else None
-        text = _record_text(rec) if rec else None
-        if text is not None:
-            return text
-    return ""
-
-
-def _last_assistant_uuid(tail: str) -> Optional[str]:
-    for line in reversed(tail.splitlines()):
-        rec = tables.json_object(line) if '"assistant"' in line else None
-        if rec and rec.get("type") == ASSISTANT:
-            uuid = rec.get("uuid")
-            return uuid if isinstance(uuid, str) else None
-    return None
-
-
-def _content(rec: dict[str, Any]) -> Any:
-    """会話の記録の 1 レコードの content。`message` が無い・形が違えば None。"""
-    message = rec.get("message")
-    return message.get("content") if isinstance(message, dict) else None
-
-
-def _items(content: Any, kind: str) -> list[dict[str, Any]]:
-    """content の要素のうち type が `kind` の dict。content が list でなければ空。"""
-    if not isinstance(content, list):
-        return []
-    return [c for c in content if isinstance(c, dict) and c.get("type") == kind]
-
-
-def _is_prompt(content: Any) -> bool:
-    """利用者の入力の content か（文字列か text の要素を持つ）。Tool の結果だけを持つ行は偽。"""
-    if isinstance(content, str):
-        return True
-    return bool(_items(content, "text"))
-
-
-def _is_user_input(rec: dict[str, Any], content: Any) -> bool:
-    """利用者の入力のレコードか。`user` の行のうち、メタの行（`isMeta` が真）と Tool の結果だけを持つ行は偽。"""
-    return rec.get("type") == "user" and not rec.get("isMeta") and _is_prompt(content)
-
-
-def _asks(content: Any) -> bool:
-    """`AskUserQuestion` の呼び出しを持つ content か。"""
-    return any(c.get("name") == _ASK_TOOL for c in _items(content, "tool_use"))
-
-
-def _record_text(rec: dict[str, Any]) -> Optional[str]:
-    """会話の記録の 1 レコードの本文。text の要素が無ければ None（文字列でない text だけなら空文字）。"""
-    texts = [c.get("text") for c in _items(_content(rec), "text")]
-    if not texts:
-        return None
-    return "\n".join(t for t in texts if isinstance(t, str))

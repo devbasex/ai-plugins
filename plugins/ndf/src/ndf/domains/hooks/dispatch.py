@@ -78,6 +78,8 @@ class GuardServices:
     params: dict = field(default_factory=dict)
     # 表の前の guard が変更要求か拒否を既に返したか（`run` が guard ごとに入れる）。stop-wait はモデルの判定を省く
     decided: bool = False
+    # 表の前の guard が返した案内の文をつないだ字数（`run` が guard ごとに入れる）。案内を注入の上限に収める guard が使う
+    advised: int = 0
 
 
 @dataclass(frozen=True)
@@ -132,6 +134,7 @@ def run(
     counter = svc.counter
     outcome = Outcome(PASS)
     verdicts: list[Verdict] = []
+    advised = 0  # それまでの案内の文をつないだ字数（案内を足したときだけ増やす）
     for spec in specs:
         if clock() - start > budget.usable:
             outcome.stopped = "deadline"
@@ -139,12 +142,14 @@ def run(
                 continue
         began = clock()
         decided = any(v.kind in REASON_KINDS for v in verdicts)
-        got, error = _call(spec, ctx, replace(svc, params=spec.params, decided=decided))
+        got, error = _call(spec, ctx, replace(svc, params=spec.params, decided=decided, advised=advised))
         if got.kind == "deny" and _counted(spec) and not counter.allow_deny(deny_key(spec, got, ctx)):
             got = advise(f"{got.reason}{_DOWNGRADED}")
         outcome.runs.append(GuardRun(spec.name, round((clock() - began) * 1000, 3), got.kind, error))
         outcome.notes.update(got.notes)
         verdicts.append(got)
+        if got.kind == "advise" and got.text:
+            advised += (2 if advised else 0) + len(got.text)
     outcome.verdict = combine(verdicts)
     if outcome.verdict.kind == "pushback" and not counter.allow_pushback():
         outcome.limited = True

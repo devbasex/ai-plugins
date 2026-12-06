@@ -223,6 +223,13 @@
       "issue": 4882
     },
     {
+      "id": "review-limits-rounds",
+      "file": "review",
+      "old": "/limits/rounds",
+      "new": null,
+      "issue": 5120
+    },
+    {
       "id": "instructions-released-changelog",
       "file": "instructions",
       "old": "/released",
