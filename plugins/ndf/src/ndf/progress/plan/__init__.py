@@ -735,11 +735,12 @@ def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: s
     _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason, payload=payload)])
 
 
-def withdraw_ready(conn: sa.Connection, pid: str, key: str, reason: str, actor: str) -> None:
+def withdraw_ready(conn: sa.Connection, pid: str, view: lane.PlanView, key: str, reason: str, actor: str) -> None:
     """耐久ワークフローが HEAD の変化でまとめたリリースの質問（`release_ready`）を取り下げて閉じる（#5119 の I6）。
 
-    閉じる事象に `withdrawn` を載せ、次の組み立ての片付け（`release_assemble._previous`）の対象から外す。"""
-    _check_request(lane.read_plan(conn, pid)[0], key)
+    閉じる事象に `withdrawn` を載せ、次の組み立ての片付け（`release_assemble._previous`）の対象から外す。`view` は呼び手が同じ計画の
+    排他の中で読んだもので、読み直さない（PR 5212 の r14-9）。"""
+    _check_request(view, key)
     _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason, payload={"withdrawn": True})])
 
 

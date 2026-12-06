@@ -593,8 +593,8 @@ def test_5119_a_moved_head_withdraws_the_question_and_returns_the_request(opened
     shown = ("batch", "ready", "pr", "branch", "recorded_head", "current_head")
     assert [left.body[k] for k in shown] == [[first], ready, 900, "release/v1.0.1", "c1", "c1"]
     assert ra.phase(view)["phase"] == "leftover"
-    # 知らせを閉じても、次の組み立ては取り下げた世代のブランチと手元を消さない（PR 5212 の r12-1・r12-2）。残りがある間は、
-    # 同じ名前のブランチで CD の組み立てが止まる前に、理由と再開の仕方を載せた止まりを開き、CD を起動しない（r13-4）
+    # 知らせを閉じても、次の組み立ては取り下げた世代のブランチと手元を消さない（PR 5212 の r12-1・r12-2）。次の組み立てが同じ名前の
+    # ブランチを作り得る（版上げのブランチの名前は組む前に分からない）ので、残りを載せた止まりを開き、CD を起動しない（r13-4・r14-3）
     close_request(opened, pid, left.key)
     second = release_request(opened, pid)
     hub.calls.clear()
@@ -622,6 +622,45 @@ def test_5119_a_withdrawal_with_only_the_local_worktree_left_opens_release_lefto
     left = read_plan(opened, pid).requests[got["request"]]
     assert left.body["kind"] == ra.RELEASE_LEFTOVER and left.body["current_head"] is None
     assert "ローカルのブランチ release/v1.0.1（HEAD c1）" in left.body["reason"] and hub.discarded == []
+
+
+def test_5119_a_withdrawal_whose_local_side_cannot_be_read_still_closes_the_question(opened, where):
+    """PR を閉じた後に手元を読めなくても、未確認の場所と理由を知らせに載せて、取り下げと出し直しを書き切る（PR 5212 の r14-6）。"""
+    pid = where["plan_id"]
+    hub = _pinned_hub()
+    first, ready = _asked(opened, where, hub)
+    hub.pulls[10] = {"state": "open", "head": "h11"}
+
+    def unreadable(branch):
+        raise ra.PortError("作業場所を読めない")
+
+    got = rs.advance_settle(where, ready, hub.ports()._replace(local_left=unreadable))
+    view = read_plan(opened, pid)
+    assert view.requests[ready].closed is not None and view.requests[first].release["result"] == "returned"
+    assert "未確認: 作業場所を読めない" in view.requests[got["request"]].body["reason"] and hub.calls == [("close", 900)]
+
+
+class _Withdrawn:
+    """取り下げた `release_ready` の記録（`release_withdrawn.blocking` が読む `withdrawn` と `body` だけ）。"""
+
+    withdrawn = True
+
+    def __init__(self, branch):
+        self.body = {"branch": branch}
+
+
+def test_5119_a_withdrawn_bundle_branch_stops_only_an_assembly_that_makes_the_same_branch():
+    """取り下げたまとめの PR のブランチは、その番号をすべて渡す組み立てだけを止める。ぶつからなければ外を読まない（PR 5212 の r14-3・r14-8）。"""
+    from ndf.progress.plan import release_withdrawn
+
+    hub = FakeReleasePorts(branches={"release/bundle-10-20": "c1"})
+    read = []
+    ports = hub.ports()._replace(branch_head=lambda branch: read.append(branch) or hub.branches.get(branch))
+    left = _Withdrawn("release/bundle-10-20")
+    assert release_withdrawn.blocking(left, ("20@h20",), ports) is None and read == []
+    assert release_withdrawn.blocking(left, (), ports) is None and read == []
+    why = release_withdrawn.blocking(left, ("10@h10", "20@h20"), ports)
+    assert "リモートのブランチ release/bundle-10-20（HEAD c1）" in why and read == ["release/bundle-10-20"]
 
 
 def test_5119_a_rejection_recorded_after_the_observation_is_not_overwritten_by_the_withdrawal(opened, where):

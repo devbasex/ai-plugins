@@ -299,8 +299,8 @@ def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapp
     `release_ready` を閉じる。動いていないリクエストは結果を持たないまま残り、次の組み立てで新しい PR に載る（承認は新しい PR で取り直す）。
 
     リモートのリリースブランチ・手元の作業場所・ローカルのブランチは消さない。取り下げは利用者の回答を待たずに起きるので、戻せない
-    削除をこの経路で行わない（release-steps.md は、ブランチの削除の前に人の承認を求める）。ブランチが残っていれば `release_leftover` を
-    開き、利用者の承認を得てから消す（development-workflow の parallel.md の「まとめたリリース」の 3）。
+    削除をこの経路で行わない（release-steps.md は、ブランチの削除の前に人の承認を求める）。ブランチか手元が残っていれば `release_leftover` を
+    開く。残すなら知らせを閉じるだけで、消すときだけ利用者の承認を得る（development-workflow の parallel.md の「まとめたリリース」の 3）。
 
     回答の記録（`ndf lanes request answer`）と同じリクエストごとの排他を、確かめから書き込みまで持つ。回答は排他の中で証跡を
     GitHub へ書いてから計画へ記録するので、証跡だけが残って計画に無い回答を作らない。排他を取れなければ取り下げだけを次の観測まで
@@ -318,13 +318,15 @@ def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapp
 
 
 def _close_withdrawn(ready: lane.Request, ports: ra.Ports) -> Optional[dict[str, Any]]:
-    """取り下げた版上げの PR が開いていれば閉じる。ブランチと手元は消さず、リモートか手元に残っていれば `release_leftover` の中身を返す。"""
+    """取り下げた版上げの PR が開いていれば閉じる。ブランチと手元は消さず、リモートか手元に残っていれば `release_leftover` の中身を返す。
+
+    PR を閉じた後に手元を読めなくても、未確認の場所と理由を知らせに載せて取り下げを書き切る（読み直しは次の組み立ての前。r14-6）。"""
     number = ready.body.get("pr")
     if number is not None:
         got = ports.pull(int(number))
         if got is not None and got["state"] == ra.PR_OPEN:
             ports.close_pull(int(number))
-    left = release_withdrawn.left_in(ready.body, ports)
+    left = release_withdrawn.left_in(ready.body, ports, unsure=(ra.PortError,))
     if left is None:
         return None
     kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
@@ -354,7 +356,7 @@ def _write_withdrawal(
         if leftover is not None:
             reason = f"取り下げたリリースのブランチが残っている: {leftover['reason']}"
             out["request"] = table.open_request(conn, spec["plan_id"], leftover, reason, ra.ACTOR)
-        table.withdraw_ready(conn, spec["plan_id"], ready.key, "スプリントの PR の HEAD が動いたので質問を取り下げた", ra.ACTOR)
+        table.withdraw_ready(conn, spec["plan_id"], view, ready.key, "スプリントの PR の HEAD が動いたので質問を取り下げた", ra.ACTOR)
     return out
 
 

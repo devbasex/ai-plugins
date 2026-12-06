@@ -443,10 +443,9 @@ def _plan_view(spec: Mapping[str, Any]) -> lane.PlanView:
         return lane.read_plan(conn, spec["plan_id"])[0]
 
 
-def _previous(view: lane.PlanView) -> Optional[dict[str, Any]]:
-    """片付ける版上げの記録（`_last_bump`）。それが質問を取り下げた世代なら None で、前の世代へも遡らない。取り下げた世代の
+def _previous(last: Optional[lane.Request]) -> Optional[dict[str, Any]]:
+    """片付ける版上げの記録（`last` は `_last_bump` の値）。それが質問を取り下げた世代なら None で、前の世代へも遡らない。取り下げた世代の
     ブランチと手元は、知らせを閉じても自動では消さない（`release_withdrawn`）。"""
-    last = _last_bump(view)
     return None if last is None or last.withdrawn else last.body
 
 
@@ -712,16 +711,20 @@ def _rebuild_ended(spec: Mapping[str, Any], started: Mapping[str, Any], bundle: 
     return _reassemble(spec, started, bundle, ports)
 
 
-def _start(spec: Mapping[str, Any], batch: list[str], requests: Mapping[str, lane.Request], ports: Ports) -> dict[str, Any]:
+def _start(
+    spec: Mapping[str, Any], batch: list[str], requests: Mapping[str, lane.Request], ports: Ports, last: Optional[lane.Request] = None
+) -> dict[str, Any]:
     """PR を照会して分け、開始の記録を書き、その世代の組み立てを CD の workflow で起動する。起動に失敗しても開始の記録は残る（次は `dispatch`）。
 
     HEAD が動いた PR のリクエストは `returned` にして外し、それだけでは `release_stuck` を開かない（I2）。照会は一括で 1 回で、同じ結果から
     main に入った PR を `prs` から外す。残りを起動できない（`_blocker`。起動の前から開いている版上げの PR・`prs` を送れない設定や
-    workflow）ときは、`returned` を書いたうえで残りの `release_stuck` を開く。開いている PR はこの計画が作ったものではないので、
-    採りも片付けもしない（中身に PR とブランチを持たせない）。残りが無ければ、`returned` だけを書き、外を読まない。
+    workflow・取り下げた世代 `last` の同じ名前のブランチが残る）ときは、`returned` を書いたうえで残りの `release_stuck` を開く。開いている
+    PR と残ったブランチは採りも片付けもしない（中身に PR とブランチを持たせない）。残りが無ければ、`returned` だけを書き、外を読まない。
     """
     bundle = bundle_of(requests, batch, _sprint_pulls(requests, batch, ports))
     why = _blocker(bundle, ports, before_start=True)
+    if why is None and bundle.kept:
+        why = release_withdrawn.blocking(last, bundle.prs, ports)
     if why is not None:
         return _stuck_returning(spec, bundle, None, NONE, why)
     # この世代の実行は、起動の前の最新の実行より後のものである（前の世代の実行を拾わない）。起動しないなら一覧を読まない
@@ -938,11 +941,8 @@ def _begin(spec: Mapping[str, Any], view: lane.PlanView, wanted: list[str], port
     """進みが `none`（組み立ての前）の 1 つ: 前の版上げのブランチの片付け、無ければ開始と起動。失敗は何も書かずに返す。"""
     step = "start"
     try:
-        # 取り下げた世代の残りがあれば、同じ名前のブランチで CD の組み立てが止まる前に、理由と再開の仕方を知らせる
-        if (left := release_withdrawn.left_of(_last_bump(view), ports)) is not None:
-            body = {"kind": RELEASE_STUCK, "batch": wanted, "step": CLEANUP, "reason": left[1], **_NOTHING_MADE}
-            return _told(CLEANUP, _open_in(spec, None, NONE, body, "質問を取り下げた版上げのブランチが残っている"), _ASSEMBLY_MOVED)
-        record = _previous(view)
+        last = _last_bump(view)
+        record = _previous(last)
         # 出し終えた版上げのブランチは `release_ready` を閉じる時に扱う。ここで残っていても消さず、止めもしない
         unsettled = record is not None and not _released(view, record) and _bump_left(record, ports)
         step = next_assembly({"unsettled": unsettled, "started": False})
@@ -951,7 +951,7 @@ def _begin(spec: Mapping[str, Any], view: lane.PlanView, wanted: list[str], port
         if record is not None:
             # リモートが片付いた後に残った手元（片付けのステップの失敗・人がブランチを消した場合）を消す
             _discard_local(record, ports)
-        return _start(spec, wanted, view.requests, ports)
+        return _start(spec, wanted, view.requests, ports, last)
     except PortError as exc:
         return {"ok": False, "step": step, "detail": str(exc)}
 
