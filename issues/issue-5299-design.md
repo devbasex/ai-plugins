@@ -237,11 +237,31 @@ sequenceDiagram
 | 変更のファイルの形 | 設計書の例をそのまま保存したファイルが読める。`version` を書いたファイルは形の誤りとして断る | 版を必須にする |
 | 結果の値 | `<レーン>/<作業の名前>` を `after` に書いたとき、`metrics.changes` は入力した値、記録は行のキーになる | 記録の値を結果に返す |
 
+## どこを変えるか
+
+設計書のセクションに畳んだ（新設する関数が 1 つ（`change_lanes`）で、シグネチャを変える関数が 0 のため）。
+
+| ファイル | 変える中身 | 決定 |
+| --- | --- | --- |
+| `plugins/ndf/src/ndf/progress/plan/__init__.py` | **`change_lanes`（新設）**: `(conn: sa.Connection, pid: str, changes: Sequence[tuple[str, dict[str, Any]]], reason: str, request: Optional[str] = None) -> None`。`changes` はレーンの名前と、変える値（`touches`・`after`。`after` は入力した値）の組の並びである。返り値は無い。次のとき `model.Refused` で断り、トランザクションごと戻す: 並びが空・同じレーンが 2 回ある・計画に無いレーンがある・変える値が無い件がある・開いていないリクエストを指す・`after` の作業の名前を行のキーへ置き換えられない・変更後の検査に変更前に無い誤りがある。2 件以上のとき、全件の `lane_changed` の中身に同じ `batch`（`uuid.uuid4().hex`。1 件のときは入れない）を入れる。手順は、ロックを取る → 読み直す → レーン・重複・リクエストを確かめる → `after` を置き換える → 変更前の検査を 1 回 → 件ごとの `lane_changed` と、リクエストのクローズを追記 → 変更後の検査を 1 回 | 1・4 |
+| 同上 | **`change_lane`**: 変える前は、1 本の変更を自分で検査して追記した。変えた後は、`change_lanes` を 1 件の並びで呼ぶだけにする。引数・結果・断り方は変えない（既存のテストを変えずに通す） | 4 |
+| `plugins/ndf/src/ndf/progress/plan/files.py` | 定数 `LANE_CHANGES_SCHEMA = PLAN_SCHEMA + "#/$defs/lane_changes"` を足す（`LANE_SCHEMA` の隣） | 3 |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | **`_cmd_set`**: 変える前は位置引数のレーン 1 本だけを受けた。変えた後は、先頭で排他を確かめ（`lane` と `--from` の両方、どちらも無い、`--from` と `--touches`・`--after` の併用は `PlanInputError`）、`--from` なら `read_doc(Path(a.from_file), LANE_CHANGES_SCHEMA, "レーンの変更")` で読んで `change_lanes` を呼ぶ。位置引数なら 1 件の並びで呼ぶ。結果の `metrics.changes` はレーンの名前 → 入力した値で、要約は変えたレーンの名前を並べる。**`parser()`**: `set` の `lane` を `nargs="?"` にし、`--from`（`dest="from_file"`）を足し、`help=` に変更のファイルの形を書く。生成物は作り直す | 2・3 |
+| `plugins/ndf/src/ndf/progress/lane/rules.py` | **`ordered_since`**: 変える前は `after` の変更を 1 件ずつ当てるたびに鎖を調べた。変えた後は、同じ `batch` を持つ連続した変更をまとめて当て、まとめの後でだけ調べる。`batch` を持たない変更は 1 件ごとに調べる（今と同じ）。シグネチャは同じ | 一括の変更の境目 |
+| `plugins/ndf/src/ndf/progress/lane/fold.py` | **`_scope_change`**: `lane_changed` の中身の `batch` を `ScopeChange` へ写す。シグネチャは同じ | 一括の変更の境目 |
+| `plugins/ndf/src/ndf/progress/lane/types.py` | `ScopeChange` に欄 `batch: Optional[str] = None` を足す | 一括の変更の境目 |
+| `plugins/ndf/contracts/workflow/parallel-plan.schema.json` | `$defs` に `lane_changes` を足す（形は「変更のファイル」の表。`additionalProperties: false`・`changes` は 1 件以上・各件は `lane` が必須で `after` と `touches` の少なくとも 1 つを持つ） | 3 |
+| `plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_touches.py` | 受け入れ条件ごとのテスト（「テスト設計」）。`ordered_since` の再生のテストは `test_plan_touches.py` の既存の `ordered_since` のテストの隣に置く | 全部 |
+
+`version` を書いた変更のファイルは、`read_doc` がバージョンを比べる。読める版（スキーマの `version` の `const`）以下なら、知らない欄としてスキーマの検査で `PlanInputError` になる。読める版より新しければ `InternalError`（`precondition`）で止まる。どちらも、書き込みの前に断る。
+
+#5298 は、ロックの直後（同期）と、件ごとの追記の前後（足した `after` の記録の解除）を、この `change_lanes` の中で変える。#5299 は、手順の各段を 1 つの関数の中で分けて書き、後から差し込める位置を残す。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5299 | 実装する | — | `plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`（`parser()` の `set` の引数の定義と `help=`）、`plugins/ndf/src/ndf/progress/lane/rules.py`（`ordered_since`）、`plugins/ndf/src/ndf/progress/lane/fold.py`・`plugins/ndf/src/ndf/progress/lane/types.py`（`scope_log` の `batch`）、`plugins/ndf/contracts/workflow/parallel-plan.schema.json`、`plugins/ndf/tests/progress/test_plan.py`。生成物（`ndf check --write-spec` で作り直す）: `plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json` |
+| #5299 | 実装する | — | `plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`（`parser()` の `set` の引数の定義と `help=`）、`plugins/ndf/src/ndf/progress/plan/files.py`（`LANE_CHANGES_SCHEMA`）、`plugins/ndf/src/ndf/progress/lane/rules.py`（`ordered_since`）、`plugins/ndf/src/ndf/progress/lane/fold.py`・`plugins/ndf/src/ndf/progress/lane/types.py`（`scope_log` の `batch`）、`plugins/ndf/contracts/workflow/parallel-plan.schema.json`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_touches.py`。生成物（`ndf check --write-spec` で作り直す）: `plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json` |
 
 ## 未確認のまま残ること
 
