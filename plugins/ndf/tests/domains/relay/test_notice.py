@@ -75,6 +75,10 @@ def test_5138_native_install_claude_named_by_version_is_a_direct_child(tmp_path,
         assert notice.position(env, 30) == notice.Position(notice.RELAY, 100, 20)
         assert notice.first_claude(30) == (20, 100)
         assert notice.first_claude(99) is None
+        # 同じ形の claude の親がラッパーでない（fork したセッションなど）なら外
+        procs[20] = (77, "2.1.332", "/home/u/.local/share/claude/versions/2.1.332")
+        procs[77] = (1, "zsh", "/bin/zsh")
+        assert notice.position(env, 30) == notice.Position(notice.NOT_CHILD, 100, 20)
     finally:
         os.close(fd)
 
