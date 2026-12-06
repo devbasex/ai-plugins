@@ -220,11 +220,15 @@ def _declared_note(store: Path, environ: Mapping[str, str]) -> Optional[str]:
     return None
 
 
-def start_notes(store: Path, environ: Mapping[str, str], now: float) -> list[str]:
+def start_notes(store: Path, environ: Mapping[str, str], now: float, registered: Optional[Mapping[str, reg.Account]] = None) -> list[str]:
     """ラッパーの起動で出す知らせ。再登録が要るアカウントを 1 つにつき 1 行、従量の接続の設定が壊れていれば 1 行、
     環境変数の従量の接続の設定が読めないか提供元を 1 つに決められなければ 1 行（登録済みアカウントで起動しても、退避先が使えないことを先に伝える）。
+
+    `registered` は再登録の判定を当てた登録済みアカウント。ラッパーは候補の作成と同じ判定（`launch_inputs.Reader.registered`）を
+    渡し、macOS で資格情報の項目を案内のためだけに読み直さない。渡さなければここで読む（`account_choice.registered`）。
     """
-    lines = [RELOGIN_LINE.format(name=n) for n, a in account_choice.registered(store, now, environ).items() if a.needs_relogin]
+    accs = account_choice.registered(store, now, environ) if registered is None else registered
+    lines = [RELOGIN_LINE.format(name=n) for n, a in accs.items() if a.needs_relogin]
     lines += [METERED_BROKEN_LINE] if reg.load_metered(store)[1] is not None else []
     note = _declared_note(store, environ)
     return lines + ([note] if note is not None else [])

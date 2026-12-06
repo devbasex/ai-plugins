@@ -284,3 +284,43 @@ def test_5138_10_probe_does_not_look_up_the_default_keychain(tmp_path, mac, monk
     w = _world(tmp_path)
     assert ad.credential_stamps(w["acc"]) == {}
     assert not isinstance(_check(w), str)
+
+
+def test_5138_10_relogin_expiry_is_read_again_after_the_recheck_interval_on_macos(tmp_path, mac, monkeypatch):
+    """再登録の判定に使う期限も、macOS では起動の前の確かめと同じ間隔で Keychain の項目から読み直す（項目だけの更新を拾う）。"""
+    w = _world(tmp_path)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(li.time, "monotonic", lambda: clock["t"])
+    reader = _reader(w)
+    reader.registered(0.0)
+    reads = mac["reads"]
+    clock["t"] += 59
+    reader.registered(0.0)
+    assert mac["reads"] == reads  # 60 秒以内は使い回す
+    clock["t"] += 2
+    reader.registered(0.0)
+    assert mac["reads"] > reads  # 過ぎたら読み直す
+
+
+def test_5138_10_relogin_expiry_is_read_again_when_the_default_keychain_changes(tmp_path, mac, monkeypatch):
+    w = _world(tmp_path)
+    kc = tmp_path / "login.keychain-db"
+    kc.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(ad.keychain, "known_default_keychain_path", lambda: kc)
+    monkeypatch.setattr(li.time, "monotonic", lambda: 1000.0)
+    reader = _reader(w)
+    reader.registered(0.0)
+    reads = mac["reads"]
+    kc.write_text("changed", encoding="utf-8")  # 大きさが変わり、スタンプが変わる
+    reader.registered(0.0)
+    assert mac["reads"] > reads
+
+
+def test_5138_10_start_notes_and_candidates_share_one_relogin_judgment(tmp_path, mac, monkeypatch):
+    """起動の知らせ（`Reader.registered`）の後の候補の作成は、同じ期限を使い、項目を読み直さない。"""
+    w = _world(tmp_path)
+    monkeypatch.setattr(li.time, "monotonic", lambda: 1000.0)
+    reader = _reader(w)
+    noted = reader.registered(0.0)
+    reads = mac["reads"]
+    assert reader._registered(reader._loaded(), 0.0) == noted and mac["reads"] == reads

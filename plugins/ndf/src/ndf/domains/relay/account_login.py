@@ -430,12 +430,21 @@ def _wait_exit(p: dict[str, Any]) -> bool:
 Settle = account_register.Settle
 
 
+class _Admitted(NamedTuple):
+    """`_admit` が通した時点の保存先。`local` は実体（`account_dir.check_local`）。`item` は macOS の本登録の項目の状態で、
+    読めた中身の `account_files.body_digest` か、項目が無い・壊れている（`no_credentials`）。Linux と、読めなかった
+    （`keychain_unavailable` など）ときは None（比べる材料が無い）。"""
+
+    local: account_dir.Local
+    item: Optional[str] = None
+
+
 class _Step(NamedTuple):
-    """認可コードを渡す前に決めて、登録の確定まで引き継ぐもの。`admitted` は `_admit` が通した時点の保存先の実体
-    （`account_dir.check_local`。ディレクトリが無い・symlink・確かめられなければ None）。"""
+    """認可コードを渡す前に決めて、登録の確定まで引き継ぐもの。`admitted` は `_admit` が通した時点の保存先
+    （ディレクトリが無い・symlink・確かめられなければ None）。"""
 
     settle: Settle = None
-    admitted: Optional[account_dir.Local] = None
+    admitted: Optional[_Admitted] = None
 
 
 def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, str], now: float, step: _Step = _Step()) -> Added:
@@ -531,18 +540,40 @@ def _finish(store: Path, name: str, code: str, environ: Mapping[str, str], now: 
         return _pass_code(store, name, code, environ, now, _Step(settle, _admitted(store, name, environ)))
 
 
-def _admitted(store: Path, name: str, environ: Mapping[str, str]) -> Optional[account_dir.Local]:
-    """`_admit` が通した時点の保存先の実体（認可の前の認証ファイルと保留の実体）。置き換えの前の確かめ直しが比べる。"""
+def _admitted(store: Path, name: str, environ: Mapping[str, str]) -> Optional[_Admitted]:
+    """`_admit` が通した時点の保存先（認可の前の認証ファイルと保留の実体、macOS は本登録の項目の状態）。置き換えの前の
+    確かめ直し（`_relogin_moot`）が比べる。macOS の項目は、確かめ直しが比べる登録（`needs_relogin` が立っていない登録）の
+    ときだけ読む（ほかの登録し直しと新しい登録で `security` を増やさない）。"""
     final = reg.account_dir(store, name)
     if final.is_symlink() or not final.is_dir():
         return None
     local = account_dir.check_local(store, Path(os.path.abspath(final)), account_dir.shared_config_file(environ))
-    return None if isinstance(local, str) else local
+    if isinstance(local, str):
+        return None
+    if not account_files.keeps_in_keychain() or not _rechecked(store, name):
+        return _Admitted(local)
+    return _Admitted(local, _item_state(account_dir.read_auth(local, _target(store, name, environ))))
+
+
+def _rechecked(store: Path, name: str) -> bool:
+    """置き換えの前に確かめ直す登録（`needs_relogin` が立っていない今の登録）か。読めない登録は確かめ直さない（`_replacing` と同じ）。"""
+    try:
+        old = reg.load(store, name)
+    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は確かめ直しの対象でない（`_register` が old を None にする）
+        return False
+    return old is not None and not old.needs_relogin
+
+
+def _item_state(auth: Union[tuple[dict[str, Any], Any], str]) -> Optional[str]:
+    """本登録の項目の状態（`_Admitted.item`）。読めた中身の digest か `no_credentials`。読めなかったときは None。"""
+    if isinstance(auth, str):
+        return auth if auth == "no_credentials" else None
+    return account_files.body_digest(auth[0])
 
 
 @contextmanager
 def _replacing(
-    store: Path, name: str, old: Optional[reg.Account], environ: Mapping[str, str], now: float, admitted: Optional[account_dir.Local]
+    store: Path, name: str, old: Optional[reg.Account], environ: Mapping[str, str], now: float, admitted: Optional[_Admitted]
 ) -> Iterator[None]:
     """登録し直しの置き換えの間だけ、Claude Code と共用の更新の排他を、確かめた保存先の実体の下で持つ（同じ設定ディレクトリの
     更新と置き換えが重ならない）。ログインの終わりの待ちと本人の確かめは含めない。新しく置く登録（ディレクトリが無いか symlink）は
@@ -587,7 +618,7 @@ def _replacing(
 def _relogin_moot(
     store: Path,
     where: tuple[Path, Path],
-    admitted: Optional[account_dir.Local],
+    admitted: Optional[_Admitted],
     old: reg.Account,
     now: float,
     target: account_files.Target,
@@ -599,15 +630,19 @@ def _relogin_moot(
     保留が当てられて今の時刻で更新できる（`account_files.applicable_pending`）。認証ファイルが認可の前のまま（同じ実体か、無いまま）
     なら、`_admit` が登録し直しを通した状態が続いているので止めない（変わっていない同じトークンを回復とみなさない）。
     `where` は (アカウントの設定ディレクトリ, 共有の設定ファイル)、`target` は資格情報の保存先の対象。macOS は資格情報が Keychain の
-    項目にあり認証ファイルの実体で変化を見られないので、いつも項目を読み直して比べる。"""
+    項目にあり認証ファイルの実体で変化を見られないので、項目を読み直し、`_admit` の時点の項目の状態（`admitted.item`）と比べる。
+    同じ中身の項目か、項目が無いままなら、認証ファイルが認可の前のままの Linux と同じく止めない（確かめられない保留を
+    登録し直しで `backups/` へ移す経路を、有効なトークンの項目や項目の無さを理由に塞がない）。"""
     local = account_dir.check_local(store, *where)
-    if admitted is None or isinstance(local, str) or local.ids.get("dir") != admitted.ids.get("dir"):
+    if admitted is None or isinstance(local, str) or local.ids.get("dir") != admitted.local.ids.get("dir"):
         return True  # 実体を確かめ直せなければ置き換えない
-    if local.ids.get(reg.PENDING_FILE) != admitted.ids.get(reg.PENDING_FILE):
+    if local.ids.get(reg.PENDING_FILE) != admitted.local.ids.get(reg.PENDING_FILE):
         return True
-    if not account_files.keeps_in_keychain() and local.ids.get(reg.CRED_FILE) == admitted.ids.get(reg.CRED_FILE):
+    if not account_files.keeps_in_keychain() and local.ids.get(reg.CRED_FILE) == admitted.local.ids.get(reg.CRED_FILE):
         return False
     auth = account_dir.read_auth(local, target)
+    if account_files.keeps_in_keychain() and admitted.item is not None and _item_state(auth) == admitted.item:
+        return False
     if isinstance(auth, str) or account_dir.login_usable(auth, now):
         return True
     pending = account_files.applicable_pending(old.generation, local, target)

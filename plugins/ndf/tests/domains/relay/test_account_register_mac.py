@@ -715,3 +715,58 @@ def test_5138_a_broken_registration_is_refused_off_macos(tmp_path, monkeypatch):
     (d / reg.ACCOUNT_FILE).write_text("{broken")
     with pytest.raises(reg.AccountError):
         account_login._admit(tmp_path, "work1", {}, 0.0)
+
+
+@pytest.mark.parametrize("item", ["usable", "absent"])
+def test_5138_mac_an_unverifiable_pending_with_an_unchanged_item_completes_registering_again(mac, monkeypatch, item):
+    """確かめられない保留（`stuck`）で通した登録し直しは、本登録の項目が認可の前と同じ（同じ有効な項目か、無いまま）なら、
+    回復とみなさずに完了し、保留を backups/ へ退避する（Linux の認証ファイルが認可の前のままの場合と同じ）。"""
+    from ndf.domains.relay import procinfo
+
+    monkeypatch.setattr(procinfo, "owner_only", lambda fd: True)  # 設定ディレクトリは本人だけの場所
+    d = reg.account_dir(mac.store, "work1")
+    d.mkdir(parents=True)
+    reg.write(d / reg.ACCOUNT_FILE, {"name": "work1", "email": "a@example.com", "needs_relogin": False, "generation": "a" * 32})
+    (d / "settings.json").write_text("{}")
+    pending = d / reg.PENDING_FILE
+    pending.write_text(json.dumps({"generation": "../g1"}), encoding="utf-8")  # 世代の形が違い、確かめられない
+    pending.chmod(0o600)
+    if item == "usable":
+        final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
+        mac.items[final] = json.dumps({"claudeAiOauth": {"accessToken": "old", "refreshToken": "old", "expiresAt": 0}})
+        mac.marks[final] = "a" * 32
+    _mac_start(mac)
+    got = _mac_login(mac)
+    assert got.email == "a@example.com" and json.loads(_mac_item(mac)) == BODY
+    acc = reg.load(mac.store, "work1")
+    assert acc.generation != "a" * 32 and not acc.needs_relogin
+    assert not pending.exists()
+    assert any(p.name.startswith(reg.PENDING_FILE) for p in (d / reg.BACKUPS_DIR).iterdir())
+
+
+def test_5138_mac_a_changed_item_while_waiting_is_not_replaced(mac, monkeypatch):
+    """`stuck` で通した登録し直しでも、認可を待つ間に本登録の項目が変わり使えるログインを持てば、置き換えない。"""
+    from ndf.domains.relay import procinfo
+
+    monkeypatch.setattr(procinfo, "owner_only", lambda fd: True)
+    d = reg.account_dir(mac.store, "work1")
+    d.mkdir(parents=True)
+    reg.write(d / reg.ACCOUNT_FILE, {"name": "work1", "email": "a@example.com", "needs_relogin": False, "generation": "a" * 32})
+    (d / "settings.json").write_text("{}")
+    pending = d / reg.PENDING_FILE
+    pending.write_text(json.dumps({"generation": "../g1"}), encoding="utf-8")
+    pending.chmod(0o600)
+    _mac_start(mac)
+    final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
+    restored = json.dumps({"claudeAiOauth": {"accessToken": "back", "refreshToken": "back", "expiresAt": 0}})
+    real = account_login._admitted
+
+    def then_restored(store, name, environ):
+        got = real(store, name, environ)
+        mac.items[final] = restored  # 認可を待つ間に Claude Code がログインを戻した
+        return got
+
+    monkeypatch.setattr(account_login, "_admitted", then_restored)
+    with pytest.raises(account_login.LoginError, match="戻ったか"):
+        _mac_login(mac)
+    assert mac.items[final] == restored and pending.is_file()

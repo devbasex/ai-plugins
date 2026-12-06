@@ -96,9 +96,14 @@ def _stat(key: str) -> Optional[tuple]:
     return account_effective.stat_stamp(key[: -len(LSTAT)] if lstat else key, lstat)  # 作る側と同じ形で比べる
 
 
+def _due_since(at: float) -> bool:
+    """macOS で、時刻 `at`（`time.monotonic()`）に読み始めた判定が `relay.keychain-recheck` を過ぎたか（Linux は常に偽）。"""
+    return account_files.keeps_in_keychain() and time.monotonic() - at >= limits.seconds(account_dir.RECHECK_LIMIT)
+
+
 def _recheck_due(old: LaunchCache) -> bool:
     """macOS で、判定を作ってから `relay.keychain-recheck` を過ぎたか（成功も `keychain_unavailable` も同じ。Linux は常に偽）。"""
-    return account_files.keeps_in_keychain() and time.monotonic() - old.at >= limits.seconds(account_dir.RECHECK_LIMIT)
+    return _due_since(old.at)
 
 
 def _still_valid(old: Optional[LaunchCache]) -> bool:
@@ -143,8 +148,9 @@ class Reader:
         self.inputs = Inputs()
         self.tried: set[str] = set()  # この続きで認証に失敗した接続先（ラッパーの `Wrapper.tried` と同じ集合）
         self._accs: Optional[tuple[tuple, dict[str, reg.Account]]] = None  # 登録簿のスタンプと読んだ登録
-        # 登録簿と認証ファイルのスタンプと、名前ごとのリフレッシュトークンで更新できる最後の時刻（トークンそのものは覚えない）
-        self._ends: Optional[tuple[tuple, dict[str, Optional[float]]]] = None
+        # 登録簿と資格情報の源のスタンプと、名前ごとのリフレッシュトークンで更新できる最後の時刻（トークンそのものは覚えない）と、
+        # 読み始めた時刻（`time.monotonic()`。macOS の読み直しの比べに使う）
+        self._ends: Optional[tuple[tuple, dict[str, Optional[float]], float]] = None
         self._held: Optional[tuple[tuple, dict[str, float]]] = None  # 外した間の記録のスタンプと世代と、終わりの時刻
         # 従量の接続の設定のスタンプ（保存した設定の `metered.json`。環境変数の設定は起動の間に変わらないので空）と、そのときの判定と、
         # 判定のときに `claude` を解決した `PATH` と実パスの組（未検出は None。関所のバージョンに依る候補が無く解決しなければ空）と、
@@ -166,16 +172,28 @@ class Reader:
             self._accs = (stamp, account_choice.loaded(self.store))
         return self._accs[1]
 
+    def registered(self, now: float) -> dict[str, reg.Account]:
+        """再登録の判定を `now` で当てた登録済みアカウント。起動の知らせ（`launch_target.start_notes`）が候補の作成と同じ判定を
+        使う（macOS で、知らせのためだけに資格情報の項目を読み直さない）。"""
+        return self._registered(self._loaded(), now)
+
     def _registered(self, accs: dict[str, reg.Account], now: float) -> dict[str, reg.Account]:
         """`accs`（同じ見回りの `_loaded`）に、再登録が要るか（リフレッシュトークンの期限）を `now` で当てる（#5215）。
 
-        期限は登録簿と認証ファイルのスタンプが同じなら読み直さない。判定は、ファイルが同じでも呼ぶたびに `now` で行う。
-        認証ファイルの `stat` は候補を読むときだけ打ち、使用率だけを読む見回りでは打たない。保留のファイルの出し入れは
-        各登録のディレクトリのスタンプ（`_accs` のキー）が変わるので読み直す。
+        期限は登録簿と資格情報の源のスタンプが同じなら読み直さない。判定は、源が同じでも呼ぶたびに `now` で行う。
+        源のスタンプは Linux では認証ファイル、macOS では既定の Keychain のファイル（`account_dir.credential_stamps`。引けていなければ
+        無し）で、macOS では起動の前の確かめと同じく `relay.keychain-recheck` を過ぎた期限も読み直す（Keychain の項目だけが
+        更新されても、古い期限で候補から外し続けない）。源の `stat` は候補を読むときだけ打ち、使用率だけを読む見回りでは打たない。
+        保留のファイルの出し入れは各登録のディレクトリのスタンプ（`_accs` のキー）が変わるので読み直す。
         """
-        key = (self._accs[0] if self._accs is not None else None, tuple(_stat(str(self.store / n / reg.CRED_FILE)) for n in accs))
-        if self._ends is None or self._ends[0] != key:
-            self._ends = (key, account_choice.refresh_ends(self.store, accs, self.environ))
+        if account_files.keeps_in_keychain():
+            creds: tuple = tuple(sorted(account_dir.credential_stamps(self.store).items()))
+        else:
+            creds = tuple(_stat(str(self.store / n / reg.CRED_FILE)) for n in accs)
+        key = (self._accs[0] if self._accs is not None else None, tuple(accs), creds)
+        if self._ends is None or self._ends[0] != key or _due_since(self._ends[2]):
+            started = time.monotonic()
+            self._ends = (key, account_choice.refresh_ends(self.store, accs, self.environ), started)
         return account_choice.relogin_judged(accs, self._ends[1], now)
 
     def _registry_stamp(self) -> tuple:
