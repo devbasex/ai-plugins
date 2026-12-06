@@ -2,7 +2,9 @@
 
 元の設計書: [issue-4685-design.md](./issue-4685-design.md)。タスクの分け方（文中の「Task <番号>」）は実装計画 [issue-4685-plan.md](./issue-4685-plan.md) にある。
 
-並列開発計画は、レーンの並びである。レーンは、作業を 1 件ずつ順に流す「行」の並びを持つ。行は始めるときに、その行のために決まった名前で作ったスプリント（行のスプリント）の ID を記録する。この詳細設計は、行のスプリントを指す ID でだけ行を始められるようにし、どのスプリントも指さない ID で残った行を CLI で直せるようにする。
+この詳細設計では、行のスプリントを指す ID を渡したときだけ行を始められるようにし、どのスプリントも指さない ID で残った行を CLI で直せるようにする。
+
+並列開発計画は、レーンの並びである。レーンは、作業を 1 件ずつ順に流す「行」の並びを持つ。これまで、行を始める際は、その行のために決まった名前で作ったスプリント（以下「行のスプリント」）の ID を渡す手順だったが、NDF は渡された値を検証せずに記録していた。このため、旧版が書いた行の記録には、行のスプリントを指さない値が残っていることがある。この設計で検証するのは、この変更の後に行を始めるときに渡す値だけで、旧版が記録した値は検証済みとはみなさない。
 
 この文書で使う語は次のとおりである。
 
@@ -84,7 +86,7 @@ plugins/ndf/
 | `src/ndf/core/places.py` | 変更 | 保存先のパス | 無し（変えない） | モジュール | `resolve`（引数 `migrate` を足す）、`migration_pending`（新設） |
 | `src/ndf/domains/loop/store.py` | 変更 | ループの記録の保存先 | `places` | モジュール | `read_existing`（新設） |
 | `src/ndf/domains/loop/cli.py`・`control_decide.py` | 変更 | `ndf loop start`・`stop` | `ndf.progress.lane`（既に `ndf.progress` を読む） | モジュール | `start --row` が計画の排他の中で行が実行中かを確かめる（「`cancel_row`」の節）、`stop` に `--row` を足す（「`launch.recovery_commands`」の節） |
-| `src/ndf/domains/relay/hub.py`・`cli.py` | 変更 | リレーハブ | 変えない | モジュール | 要求の種別 `stop-seated` を足し、`handle` がそれを受けて登録の `seat` と照らしてから止める。`relay stop` に `--seat` を足し、付けたときだけ `stop-seated` で送る |
+| `src/ndf/domains/relay/hub.py`・`cli.py` | 変更 | リレーハブ | 変えない | モジュール | 要求の種別 `stop-seated` を足し、`handle` がそれを受けて登録の `seat` と照らしてから止める。`relay stop` に `--seat` を足し、付けたときだけ `stop-seated` で送る。`submit` は `stop-seated` の期限切れで、未着手（`wait_timeout`）と結果を確かめられない（`wait_unconfirmed`）を分ける（「`launch.recovery_commands`」の節） |
 | `src/ndf/progress/plan/__init__.py` | 変更 | 計画のステートマシンの書き込み | `lane` | モジュール | `answered_row`、`answer_request` |
 | `src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes` | `plan`・`lane`・`launch`・`status_view` | モジュール | `_dispatch`、`_cmd_status`、`_row_change`、`_row_end`、`_row_resumed`、`_row_cancel`、`_row_reattach`（新設）、`_arg_by`（新設）、`_record_request_answer`、`_recovery_where`（新設）、`_recovery_view`（新設） |
 | `src/ndf/progress/plan/status_view.py` | 変更 | `ndf lanes status` の出力 | `lane`・`launch` | モジュール | `RecoveryRead`（新設）、`recovery_reads`（新設）、`recovery_items`（新設） |
@@ -320,13 +322,15 @@ plugins/ndf/
 | `cancel_row` | 終わった行で、最後の `row_ended` が復旧の印つきで、理由と承認の印が同じ | 書かずに応答（`replayed` 真、`seq` は初回） |
 | `cancel_row` | 終わった行で、復旧の印つきだが理由か承認の印が違う | `Refused`。summary に前回の `seq`・理由・承認の印 |
 | `cancel_row` | 終わった行で、復旧の印が無い | `Refused` |
-| `cancel_row` | 実行中で、記録された ID のステートマシンが実在する | `Refused`。行のスプリントを指すなら `ndf progress cancel` の手順、指さないなら「この変更の範囲で直す手段が無い」（決定 4） |
-| `cancel_row` | 実行中で、記録された ID が無く、行のスプリントが 1 つある | `Refused`。summary に `row reattach` と打ち切りの手順 |
-| `cancel_row` | 実行中で、記録された ID が無く、候補が 2 つ以上 | `Refused`。summary に候補の ID |
+| `cancel_row` | 実行中で、記録された ID が実在するスプリントのステートマシン（`MachineRow.level` が `sprint`）を指す | `Refused`。行のスプリントを指すなら `ndf progress cancel` の手順、指さないなら「この変更の範囲で直す手段が無い」（決定 4） |
+| `cancel_row` | 実行中で、記録された ID がどのスプリントも指さず、行のスプリントが 1 つある | `Refused`。summary に `row reattach` と打ち切りの手順 |
+| `cancel_row` | 実行中で、記録された ID がどのスプリントも指さず、候補が 2 つ以上 | `Refused`。summary に候補の ID |
 | `cancel_row` | 実行中の開発ループの行で、`_loop_guard` が断る | `Refused`（ループの状態の表のとおり） |
-| `cancel_row` | 実行中で、記録された ID が無く、行のスプリントも無い | `end_found(..., CANCELLED, "conductor", {"sprint_id", "recovery": True, "by", "caller", "approval"}, reason=change.reason)`、応答（`replayed` 偽） |
+| `cancel_row` | 実行中で、記録された ID がどのスプリントも指さず、行のスプリントも無い | `end_found(..., CANCELLED, "conductor", {"sprint_id", "recovery": True, "by", "caller", "approval"}, reason=change.reason)`、応答（`replayed` 偽） |
 
 この順は決定 6（役割を先に）と決定 9（打ち直しを次に）に従う。打ち直しの比べは、`_last_recovery` が読んだ `row_ended` の事象の `reason` の欄と payload の `by` を、要求の `change.reason`・`change.by` と比べる。記録された ID の実在は `machines_by_id`、行のスプリントは `own_sprints` で読み、どちらも 1 回の SQL である。
+
+「記録された ID が実在するスプリントを指す」は、`machines_by_id` が記録された ID の `MachineRow` を返し、その `level` が `sprint` であることを指す（受け入れ条件 9・I3）。`machines_by_id` は計画やレーンのステートマシンも返すため、実在だけで断ると、計画やレーンの ID が誤って記録された行を復旧できなくなる。`level` が `sprint` でない `MachineRow` が返った行は、記録された ID がどのスプリントも指さない行として扱い、行のスプリントの判定へ進む。`reattach_row` と `--recovery` の `recorded_exists` も同じ条件で判定する。
 
 ### 異常系の処理
 
@@ -339,7 +343,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `cancel_row` | 行のスプリントが無い実行中の行が中止になり、`lane_row_ended` と、復旧の印・承認の印が残る。保存した `row_ended` の事象を読み、`reason` の欄が要求の理由に等しい | 中止した計画では `lane_row_ended` を書かない。同じ理由の打ち直しで `replayed` 真・同じ `seq`、事象が増えない | 役割・承認の印の不備（実行中・打ち直しとも前回の内容を載せない）、実在する ID、行のスプリントあり、候補 2 つ、印の無い終わった行、保存した事象と理由の違う打ち直しで `Refused` |
+| `cancel_row` | 行のスプリントが無い実行中の行が中止になり、`lane_row_ended` と、復旧の印・承認の印が残る。保存した `row_ended` の事象を読み、`reason` の欄が要求の理由に等しい。記録された ID が実在する計画かレーンのステートマシンを指す行も、行のスプリントが無ければ中止になる | 中止した計画では `lane_row_ended` を書かない。同じ理由の打ち直しで `replayed` 真・同じ `seq`、事象が増えない | 役割・承認の印の不備（実行中・打ち直しとも前回の内容を載せない）、実在するスプリントの ID、行のスプリントあり、候補 2 つ、印の無い終わった行、保存した事象と理由の違う打ち直しで `Refused` |
 | `_recovery_guard` | `organizer`・`human`・承認者と回答の参照ありで通る | 無し | `conductor`・`workflow`・承認の印が無い・承認者か回答の参照が無いで `Refused` |
 | `_loop_guard` | `absent`・`stopped` で通る | 付け直し先が動いている `row reattach` では呼ばれない | `running`・`foreign`・`unreadable`・口が `None` で `Refused`、事象が増えない |
 | `ndf loop start --row`（`domains/loop/cli.py`） | 実行中の行に結び付けて始められる。初回の起動（`--row`）と引き継ぎ（`--row … --takeover`）のどちらでも、スプリントと親を読む SQL は `lock_sprint_plan` の 1 回ずつだけ（数える差し替え） | レーンの外のスプリントの ID は今のとおり確かめずに始める | 終わった行の ID で断り、ループの記録に追記しない。復旧のトランザクションが計画の排他を持つ間に始めると、復旧の確定を待ってから断る（2 つのスレッドで順を作る） |
@@ -375,11 +379,11 @@ plugins/ndf/
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `reattach_row` | `_recovery_guard`（I4）を満たさない。役割が `organizer` でない、`by` が `human` でない、`approval` に `approver` か `answer` が無い、`--approval-ref` の形から `route` が決まらない、のどれか | `Refused`（ほかの判定より先。初回も打ち直しも同じ。前回の内容を載せない） |
-| `reattach_row` | 最後の `row_reattached` と付け直し先・理由・承認の印が同じ、行が実行中で付け直し先が終わっている | `_close_if_ended`、応答（`replayed` 偽、`seq` は初回） |
+| `reattach_row` | 最後の `row_reattached` と付け直し先・理由・承認の印が同じ、行が実行中で付け直し先が終わっている | 開発ループの行なら、先に `_loop_guard` を呼ぶ。断られたら `Refused`（`row_ended` を書かない。ループの状態の表のとおり）。通るか、スプリントの行なら `_close_if_ended`、応答（`replayed` 偽、`seq` は初回） |
 | `reattach_row` | 同じ内容の打ち直しで、上に当たらない | 書かずに応答（`replayed` 真、`seq` は初回） |
 | `reattach_row` | 内容の違う打ち直し | `Refused`。summary に前回の `seq`・付け直し先・理由・承認の印 |
 | `reattach_row` | 行が実行中でない | `Refused` |
-| `reattach_row` | 記録された ID のステートマシンが実在する | `Refused`（決定 4） |
+| `reattach_row` | 記録された ID が実在するスプリントのステートマシン（`MachineRow.level` が `sprint`）を指す | `Refused`（決定 4）。計画やレーンのステートマシンを指すだけなら断らず、次の判定へ進む（「`cancel_row`」の節） |
 | `reattach_row` | `_own_refusal` が文を返す（終わっていることは除く） | `Refused`（I1） |
 | `reattach_row` | 開発ループの行で付け直し先が終わっていて（打ち直しの閉じる分岐を含む）、`_loop_guard` が断る | `Refused`（`cancel_row` のループの状態の表のとおり） |
 | `reattach_row` | 初回で、付け直し先が終わっている | `row_reattached`、`_close_if_ended` |
@@ -407,7 +411,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `reattach_row` | 動いている付け直し先で `sprint_id` が変わり開始の番号は変わらない | 付け直し先が完了・中止なら行も同じ終わり方。中止した計画で `lane_row_ended` を書かない。旧版の書き手を模した並びで打ち直すと閉じて `replayed` 偽 | 役割・承認の印の不備、内容の違う打ち直し、実行中でない、実在する ID、I1 を満たさない、開発ループの行で付け直し先が終わっていてループが止まっていない |
+| `reattach_row` | 動いている付け直し先で `sprint_id` が変わり開始の番号は変わらない | 付け直し先が完了・中止なら行も同じ終わり方。中止した計画で `lane_row_ended` を書かない。旧版の書き手を模した並びで打ち直すと閉じて `replayed` 偽。記録された ID が実在する計画かレーンのステートマシンを指す行も付け直せる | 役割・承認の印の不備、内容の違う打ち直し、実行中でない、実在するスプリントの ID、I1 を満たさない、開発ループの行で付け直し先が終わっていてループが止まっていない。旧版の書き手を模した並び（付け直しの後に旧版がスプリントだけを終えた）で開発ループの行を同じ内容で打ち直し、ループが `running` なら `Refused` で、`row_ended` と `lane_row_ended` が増えず行は実行中のまま |
 | `_redeliver_answer` | 計画にだけある回答を 1 件届け直す | 閉じたリクエスト・行に届いた回答は届け直さない。別のレーンに同じ行のキーと同じ誤った ID の回答があり、そちらのほうが新しくても、対象のレーンの回答を届け直す | 対象が無ければ何も書かない |
 
 ## 回答の宛先
@@ -586,8 +590,8 @@ DB を閉じてから DB の外を読むのは、`ndf lanes status` の既存の
 - 返す結果: `metrics` に計画の `plan_id`・`plan`・`state`（既存の欄）を、`items` に復旧の一覧の各行を載せる（設計書の「入出力のコントラクト」）
 - 承認の引数の検証: `status --recovery` は任意の `--approver`・`--approval-ref` を受ける。渡されたら、最後の `row cancel`・`row reattach` と同じ `_approval_of` で形を確かめ、決まらなければ何も読まずに `stopped`（summary に、受け付ける参照の形）を返す。通れば、`abort_commands`・`continue_commands` の最後のコマンドに 2 つの値を埋めて返す。オーガナイザーは、承認を得て値が決まったら、この形で `--recovery` を打ち直してから並びを打つ。形の誤りに、ラッパーやループを止め、スプリントを中止した後で初めて気付くことを防ぐためである
 - `recovery_reads` が載せる行
-  - 復旧の対象: 記録された ID のステートマシンが無い行
-  - 対象外: 記録された ID のステートマシンが実在し、親がそのレーンでないか、行のスプリントの名前と違う行（`recorded_exists` が真）
+  - 復旧の対象: 記録された ID がどのスプリントも指さない行。記録された ID のステートマシンが無い行と、計画やレーンのステートマシン（`level` が `sprint` でない）を指す行である
+  - 対象外: 記録された ID が実在するスプリントのステートマシン（`level` が `sprint`）を指し、親がそのレーンでないか、行のスプリントの名前と違う行（`recorded_exists` が真）
   - 取りこぼし: 記録された ID が行のスプリントを指し、行は実行中なのにそのスプリントが終わっている行（`missed` が真）
 - `dependents` に載せる作業: 対象の行が終わったことで待ちが解ける作業を、既存の待ちの判定を使って列挙する。行の `after` を直接読む独自の判定は作らない。対象の行を終わった（中止）とみなした行の並びと、今の行の並びとで、次の判定の結果を比べ、前者だけで進める作業を載せる
   - 未着手の行の開始: 既存の開始の判定（`after` がレーンと行のキーで対象の行を指す行、`after` がレーンの名前だけで対象のレーンを指す行、対象の行と同じレーンで次に始まる行）
@@ -620,7 +624,7 @@ DB を閉じてから DB の外を読むのは、`ndf lanes status` の既存の
 | `_dispatch` | CLI の入口（`main`）から `status --recovery` を打つと `_recovery_view` を呼ぶ | `--recovery` の無い `status` は今のとおり `_where` と `_ensure_keeper` を通る | `status --recovery` で `prepare_checkout_store`・`open_store`・`keep.ensure` が 1 回も呼ばれない（差し替えで数える） |
 | `_recovery_where` | フォルダを作らずにパスを返す | 無し | 前の版の置き場に記録を置くと `stopped`、どちらの置き場のファイルの一覧も変わらない |
 | `loop_seen` | 5 つの状態をそれぞれ返す | ループの記録が無い作業場所で `absent`、保存先のフォルダも管理ファイルも作らない | 形の違う行で `unreadable`。新しい版の形の行で `unreadable` と版の案内（`_recovery_view` はほかの行の一覧も返す）。子プロセスを起動しない（`subprocess.run` の差し替えが 0 回） |
-| `recovery_reads` | 名前だけの ID・リポジトリのキーが無い ID・候補 0・候補 2・候補が終わっている・実在する別のスプリントを、スプリントの行と開発ループの行で正しく載せる。`dependents` に、`after` で行を指す未着手の行、`after` でレーンの名前だけを指す未着手の行、同じレーンの次の行、`after` を待って設計を始めた行を載せる | 正しい行は載せない。取りこぼしの行は載せる。行の数によらず SQL は 2 回 | 無し |
+| `recovery_reads` | 名前だけの ID・リポジトリのキーが無い ID・計画かレーンの ID（復旧の対象）・候補 0・候補 2・候補が終わっている・実在する別のスプリントを、スプリントの行と開発ループの行で正しく載せる。`dependents` に、`after` で行を指す未着手の行、`after` でレーンの名前だけを指す未着手の行、同じレーンの次の行、`after` を待って設計を始めた行を載せる | 正しい行は載せない。取りこぼしの行は載せる。行の数によらず SQL は 2 回 | 無し |
 | `recovery_items` | 項目の値が設計書の表のとおり | 計画が終わっていれば `continue_commands` が空 | ループに結び付いた行の ID が候補と違えば `continue_blocked`。対象外の行と取りこぼしの行で `abort_commands`・`continue_commands` が空 |
 | `_recovery_view` | `--approval-ref` の形が誤っていれば `stopped` で、DB を開かない。正しければ並びの最後のコマンドに値が埋まり、`route` の決め方が `row cancel` と同じ。`open_existing(read_only=True)` を呼び `open_store` を呼ばない。`metrics.state` に計画の状態が載る。`NDF_PROGRESS_DB` に PostgreSQL の URL を置き、ローカルの保存先のフォルダが無い作業場所で、その URL の DB を開いて復旧の一覧を返す（`open_existing` に渡る URL を差し替えで確かめる） | 事象が増えない。ふつうの `ndf lanes status` の出力は変わらない。WAL モードで `-wal`・`-shm` の無い既存の SQLite の DB を、書き込みのできるフォルダに置いて打つと、開いている間（差し替えた読み取りの中）も閉じた後も、`-wal`・`-shm` を除く保存先のファイルの一覧と、DB の中身（表ごとの行）が打つ前と同じ | 上の表の 4 つの止まりで `stopped`、保存先のファイルと DB が変わらない |
 
@@ -693,7 +697,14 @@ DB を閉じてから DB の外を読むのは、`ndf lanes status` の既存の
   - `abort_commands` の `relay stop` には、`--recovery` が対象の行の席（`<レーンのステートマシンの ID>:<行のキー>`）を `--seat` で付ける
   - `--seat` つきの停止は、既存の種別 `stop` に欄を足すのではなく、新しい種別 `stop-seated` の要求として受付箱へ書く。既存の `stop` に `seat` を足すと、旧版のハブは欄を読まずに名前だけで止めてしまうためである。同じ受付箱を読む旧版のハブは、知らない種別を「知らないリクエスト」で断る（`hub.handle` の `UNKNOWN_KIND`）。種別を分けるのは、通常の起動の種別 `spawn-held` を足したときと同じ理由である
   - 旧版に断られたら、頼む側は既存の `spawn-held` と同じく、同じ種別 `stop-seated` の要求を新しい要求 ID で書き直し、既存の待ちの上限の内で再送する。ハブは常駐せず、要求を書いた CLI が受付箱の排他を取れば自分で処理する。このため、再送した要求を新しい版の CLI が処理すれば、席を照らしてから止める
-  - **名前だけの `stop` へは落とさない。** 上限に達したら止めずに断り、「ハブが席を照らせる版で処理できなかった。`--recovery` を打ち直してから打ち直す」と返す
+  - **名前だけの `stop` へは落とさない。**
+  - 待ちの上限に達したときは、要求が未着手のまま期限切れになったのか、処理の結果を確かめられないのかを分けて返す。これまでの `hub.submit` は、期限切れのときに要求のファイルを消すだけだった。別のハブ（受付箱の排他を取った別の CLI）が既にファイルを読んで処理していると、`drain` は処理の後にしか削除に気付かず、停止を続けてしまう。このため、`stop-seated` の要求の期限切れでは、頼む側が次の順で確かめる
+    1. 受付箱の排他（`hub.lock`。`drain` と同じ錠）を待たずに取りにいく。`drain` は要求をこの排他の中で読んで処理するので、取れれば、今は誰も処理していない
+    2. 取れて、要求のファイルが残っていれば、排他の中で消す。誰も処理していないことが確定するので、「未着手のまま期限切れ。ラッパーは止めていない」（cause `wait_timeout`）と返す
+    3. 取れて、要求のファイルが無く結果のファイルがあれば、その結果を返す（期限の直後に処理が終わった）
+    4. 排他を取れないか、要求のファイルも結果のファイルも無ければ、「停止の要求の処理の結果を確かめられない。止まった可能性がある」（cause `wait_unconfirmed`）と返す。止めていないとは断定しない
+  - オーガナイザーは、`wait_timeout` なら `--recovery` を打ち直してから打ち直す。`wait_unconfirmed` なら、残りのコマンドを打たず、`--recovery` を打ち直してラッパーの状態（`wrapper`）を読み直してから次の操作を選ぶ。止まっていれば `relay stop` を飛ばして並びの続きへ進み、動いていれば打ち直す。並びの内容が承認したものと変わっていれば利用者へ戻す（下の「断られたら」と同じ）
+  - `wait_unconfirmed` を返すのは `stop-seated` の要求だけで、ほかの種別の期限切れは今のとおり `wait_timeout` を返す。ほかの種別の呼び手が `wait_timeout` を前提に組まれているためである
   - 新しいハブは要求を 1 本ずつ処理し、置き換えの起動（`replace`）と停止を同じ処理の流れで扱う。`stop-seated` では、ハブはその中で登録の `seat` を読み、違うか登録が無ければ止めずに断る（「別の起動に入れ替わった」）
   - 席は行ごとに決まり、同じ行の再開の起動は同じ席を持つ。席が同じ起動は承認した行の作業なので、止めてよい
   - `--seat` の無い既存の `relay stop` は今のとおり名前で止める
@@ -715,7 +726,7 @@ DB を閉じてから DB の外を読むのは、`ndf lanes status` の既存の
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `recovery_commands` | すべてが動いている状態で、打ち切りの並びが `relay stop --seat <席>`・`loop stop … --now --row <loop.row>`・`progress cancel`・`row reattach` の 4 つを順に持つ（先に当たった条件で止めない）。`relay stop` の `--seat` と `loop stop` の `--row` の値が、渡した行の席と `loop.row` に等しい。候補が終わっている状態では、ラッパー（動いている・止まっている）とループ（動いている・止まっている）の 4 通りの組み合わせのどれでも、並びが `progress cancel` を含まず、動いているものの停止を含み、最後が `row reattach` | ラッパーが動き・ループが止まり・候補が動く状態で `relay stop` の後 `progress cancel` から始まり `loop stop` を含まない。候補が終わっていて、ラッパーとループがどちらも止まっていれば `row reattach` だけ（どちらかが動いていれば、その停止の後に `row reattach`）。取りこぼしのスプリントの行で `close` に `row end` だけ。取りこぼしの開発ループの行は、ループが `stopped` なら `close` に `row end`、`running` なら `close` が空で理由が載る | 対象外の行・取りこぼしの行・候補を決められない行で、`relay stop`・`loop stop`・`progress cancel` を含め両方の並びが空。ラッパーが `unknown`・`foreign` で打ち切りの並びが空。ループが `unreadable`・`foreign` で両方が空。計画が終わっている・ループの結び付きの食い違い・止めたループ・候補のスプリントが終わっている（完了・中止）で続ける並びが空 |
-| `relay stop --seat`（ハブ） | 種別 `stop-seated` の要求で、登録の `seat` が渡した席と同じなら止める | `--seat` が無ければ種別 `stop` のまま今のとおり名前で止める | 登録の `seat` が違う・登録が無いで、止めずに断る（`tmux` の停止を呼ばない）。版が混ざる場合として、`stop-seated` を知らない旧版の `handle`（種別の表から `stop-seated` を外した差し替え）に渡すと「知らないリクエスト」で断られ、`tmux` の停止が呼ばれず、頼む側が名前だけの `stop` を書き直さない。旧版の `handle` が 1 回目を断り、2 回目を新しい版の `handle` が処理する差し替えで、頼む側が `stop-seated` を新しい要求 ID で再送し、席が合えば止まる。再送が待ちの上限に達すると、止めずに断る |
+| `relay stop --seat`（ハブ） | 種別 `stop-seated` の要求で、登録の `seat` が渡した席と同じなら止める | `--seat` が無ければ種別 `stop` のまま今のとおり名前で止める | 登録の `seat` が違う・登録が無いで、止めずに断る（`tmux` の停止を呼ばない）。版が混ざる場合として、`stop-seated` を知らない旧版の `handle`（種別の表から `stop-seated` を外した差し替え）に渡すと「知らないリクエスト」で断られ、`tmux` の停止が呼ばれず、頼む側が名前だけの `stop` を書き直さない。旧版の `handle` が 1 回目を断り、2 回目を新しい版の `handle` が処理する差し替えで、頼む側が `stop-seated` を新しい要求 ID で再送し、席が合えば止まる。再送が待ちの上限に達すると、止めずに断る。期限切れの確かめ（待ちの上限は 0 秒に近い値へ差し替え、実時間を待たない）: 受付箱の排他が空いていて要求のファイルが残っていれば、ファイルが消えて `wait_timeout`。排他を別の持ち主が持っている（別の `drain` が処理中を模す）か、要求のファイルも結果のファイルも無ければ `wait_unconfirmed` で、「止めていない」と書かない。排他が空いていて結果のファイルがあれば、その結果を返す。`stop` など `stop-seated` 以外の種別の期限切れは今のとおり `wait_timeout` |
 | `control_decide.stop`（`--row` つき） | 今の結び付きが `--row` と同じなら周を閉じて止める | `--row` が無ければ今のとおり | 結び付きが違えば何も追記せずに断る |
 | `WrapperSeen` を組む部分 | `running` が真で登録の `seat` が対象の行を指せば `running`。行の開始の登録と、`resume_commands`・`goal_prompt` を最初の入力にした再開の登録の両方で同じ | 名前の項目が無ければ `stopped`。対象の行の `seat` を持つ登録が残っていても、`running` が偽なら `stopped` で、レーンが止まっていれば続ける並びに `lanes start --resume` が載る | `seat` が別の行で `foreign`。`seat` が `null`・`seat` のキーが無い旧い登録・一覧を読めないで `unknown` |
 
