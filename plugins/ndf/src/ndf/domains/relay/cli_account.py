@@ -18,7 +18,7 @@ from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
 
 from ndf import cli, identity
 from ndf.contracts import result
-from ndf.domains.relay import account_login, account_metered, account_registry, accounts, key_helper
+from ndf.domains.relay import account_files, account_login, account_metered, account_registry, accounts, key_helper
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(f"{__package__}.cli")
@@ -282,7 +282,7 @@ def _item_ops(store: Path, name: str) -> Optional[account_registry.ItemOps]:
     """macOS（本登録の項目が Keychain にある）のときだけ、項目の対象の確かめと、今の登録の確定が付けた識別子を持つ項目だけの削除を返す。
 
     渡すと `remove_account` は `release`（ログアウト）を呼ばない。"""
-    if not account_login.account_files.keeps_in_keychain():
+    if not account_files.keeps_in_keychain():
         return None
     return account_registry.ItemOps(
         guard=lambda: account_login.check_item(store, name, os.environ),
