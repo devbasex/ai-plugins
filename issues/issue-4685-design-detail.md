@@ -1,4 +1,4 @@
-# レーンの行: その行のスプリントを指す ID だけで始め、どのスプリントも指さない ID で残った行を CLI で直すの詳細設計（#4685）
+# レーンの行: その行のスプリントを指す ID だけで始め、どのスプリントも指さない ID で残った行を CLI で直せるようにする詳細設計（#4685）
 
 元の設計書: [issue-4685-design.md](./issue-4685-design.md)
 
@@ -28,12 +28,17 @@ plugins/ndf/
     └── plan/touches.py         復旧で中止した行の最後の観測、見守りの照合
 ```
 
-依存の向き: `store` ← `command` ← `run` ← `lane.types` ← `lane.fold` ← `lane` ← `lane.launch` ← `plan` ← `plan.status_view`・`plan.touches` ← `plan.cli`、`gate.answering` ← `gate.entry` の一方向である。`command` と `run` は `lane` を読み込めない（`lane` が `command` を読み込むため）。このため、`ndf progress new`・`cancel` と完了の書き込みは、`gate` が組んだ口（関数）を引数で受けて `lane` を呼ぶ。既存の `run.Env.ended`（`gate.answering.lane_env`）と同じ渡し方である。
+依存の向きは、次の 2 本の一方向である。
+
+- `store` ← `command` ← `run` ← `lane.types` ← `lane.fold` ← `lane` ← `lane.launch` ← `plan` ← `plan.status_view`・`plan.touches` ← `plan.cli`
+- `gate.answering` ← `gate.entry`
+
+`command` と `run` は `lane` を読み込めない（`lane` が `command` を読み込むため）。このため、`ndf progress new`・`cancel` と完了の書き込みは、`gate` が組んだ口（関数）を引数で受けて `lane` を呼ぶ。既存の `run.Env.ended`（`gate.answering.lane_env`）と同じ渡し方である。
 
 分け方の理由:
 
 - 行のスプリントの名前 `sprint_name` を `lane/launch.py` から `lane/types.py` へ移す。`lane/launch.py` は `lane` を読み込むので、`lane/__init__.py` の判定から `launch` を呼ぶと循環する。名前の組み立ては 1 か所に保ち、`launch` は `types` から読む（決定 1。設計書の「行を始めるコマンドの並びが作るスプリント」）
-- `gate/entry.py` と `gate/answering.py` は設計書の構成要素の表に無いが、上の依存の向きのため、`ndf progress new`・`cancel` へレーンの口を渡す場所として触る（設計書の「設計の結果」の触るファイルにも足した）
+- `gate/entry.py` と `gate/answering.py` は設計書の構成要素の表に無い。上の依存の向きのため、`ndf progress new`・`cancel` へレーンの口を渡す場所として触る（設計書の「設計の結果」の触るファイルにも足した）
 - 新設のファイルは作らない。どの関数も、今その責務を持つモジュールに置ける
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
@@ -120,7 +125,7 @@ plugins/ndf/
 | `lock_sprint_plan` | `lane/__init__.py` | 新設 | `(conn, sprint_id: str) -> Optional[str]` | スプリントの親がレーンなら、その計画の排他を取り、計画の ID を返す。レーンの外なら何もせず `None` |
 
 - `lock_plan`
-  - 事後条件: `conn.info[PLAN_LOCKS_KEY]` が、取った計画の ID を持つ。キーはトランザクションごとに消す必要があるので、`store.transaction` と `retrying_transaction` が開いた接続にだけ置く（接続はトランザクションごとに取り直すので、閉じれば消える）
+  - 事後条件: `conn.info[PLAN_LOCKS_KEY]` が、取った計画の ID を持つ。キーはトランザクションごとに消す必要がある。このため、`store.transaction` と `retrying_transaction` が開いた接続にだけ置く（接続はトランザクションごとに取り直すので、閉じれば消える）
   - 副作用: PostgreSQL で最初の 1 回だけ `pg_advisory_xact_lock` を送る
 
 ### 内部のデータと定数
@@ -129,7 +134,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `PLAN_LOCKS_KEY` | 定数 | `lane/__init__.py` | `"ndf.plan_locks"`（`conn.info` のキー） |
 
-`conn.info` は SQLAlchemy の接続ごとの辞書で、プールへ戻すと消えない。`store.transaction` が `engine.begin()` で接続を借りる形なので、トランザクションを閉じる時点で `conn.info.pop(PLAN_LOCKS_KEY, None)` を打つ処理を `store.transaction` の終わりに足す（`store.py` の変更に含める）。取り残すと、次のトランザクションで排他を取らずに進むためである。
+`conn.info` は SQLAlchemy の接続ごとの辞書で、プールへ戻すと消えない。`store.transaction` は `engine.begin()` で接続を借りる形である。このため、トランザクションを閉じる時点で `conn.info.pop(PLAN_LOCKS_KEY, None)` を打つ処理を、`store.transaction` の終わりに足す（`store.py` の変更に含める）。取り残すと、次のトランザクションで排他を取らずに進むためである。
 
 ### 並行と排他
 
@@ -148,7 +153,7 @@ plugins/ndf/
 
 満たす決定: 決定 2・決定 10、不変条件 I2、受け入れ条件 3・5・6
 
-分け方の理由: 「探す」（`sprint_row`）と「見つけた行を終える」（`end_found`）と「見つけた行へ回答を書く」（`record_answer_at`）を分ける（決定 2）。`end_row`・`record_answer`・`record_resumed` は返り値を変えずに組み合わせて呼ぶ。CLI と回答の宛先と復旧と見守りの照合は、選んだ行を後ろの関数へ直接渡す。
+分け方の理由: 「探す」（`sprint_row`）と「見つけた行を終える」（`end_found`）と「見つけた行へ回答を書く」（`record_answer_at`）を分ける（決定 2）。`end_row`・`record_answer`・`record_resumed` は返り値を変えずに組み合わせて呼ぶ。CLI・回答の宛先・復旧・見守りの照合の 4 か所は、選んだ行を `end_found` か `record_answer_at` へ直接渡す。
 
 ### 関数の仕様
 
@@ -288,7 +293,11 @@ plugins/ndf/
   - 事後条件: 行の `sprint_id` は付け直し先で、開始の番号と時刻は変わらない。付け直し先が終わっていれば行も同じ終わり方である
   - 副作用: レーンへ `row_reattached`（書き手 `conductor`、理由必須、payload は `sprint_id`・`previous_sprint_id`・`by`・`caller`）。続けて `row_ended` と `lane_row_ended`、または `row_answered`
 - `_redeliver_answer`
-  - 対象: 計画の `request_answered` のうち、payload の `row` がこの行、`sprint_id` が `previous` に等しく、この行に同じ `request` の `row_answered` が無く、リクエストが閉じていないもの
+  - 対象: 計画の `request_answered` のうち、次をすべて満たすもの
+    - payload の `row` がこの行である
+    - payload の `sprint_id` が `previous` に等しい
+    - この行に同じ `request` の `row_answered` が無い
+    - リクエストが閉じていない
   - 書き手: `organizer`（`row_answered` の既存の書き手。決まりを変えないため）
 
 ### 分岐の条件と結果
@@ -313,7 +322,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `reattach_row` | 上の表の `Refused` の行 | 表のとおり | 関数の中 | 呼び出し元へ返す | `stopped` | 書いていない。`--recovery` を打ち直して続ける |
 | `reattach_row` | 計画の決まりの違反 | 既存の決まり | `checked_write` | `Refused` | `stopped` | トランザクションごと戻る |
-| `_redeliver_answer` | 届け直す回答が無い | 旧版で回答が無かった | 関数の中 | `None` を返して続ける | 無し | 無し |
+| `_redeliver_answer` | 届け直す回答が無い | 旧版（この変更の前の NDF）で回答が無かった | 関数の中 | `None` を返して続ける | 無し | 無し |
 
 ### 並行と排他
 
@@ -340,7 +349,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `answered_row` | `plan/__init__.py` | 変更 | `(conn, pid, rows, request) -> Optional[tuple[str, str, LaneRow]]` | 作業の ID がある分岐は `sprint_row`（I2）で、無い分岐は実行中の行の記録された ID を `names_own_sprint` で確かめて選ぶ。返りに行を足す |
+| `answered_row` | `plan/__init__.py` | 変更 | `(conn, pid, rows, request) -> Optional[tuple[str, str, LaneRow]]` | 作業の ID（`sprint_state`）がある分岐は `sprint_row`（I2）で、無い分岐は実行中の行の記録された ID を `names_own_sprint` で確かめて選ぶ。返りに行を足す |
 | `answer_request` | `plan/__init__.py` | 変更 | `(conn, pid, key, answer, expected: Optional[tuple[str, str]] = None) -> tuple[bool, bool]` | 行への記録が要るリクエストで宛先が決まらないか、`expected` と違えば、何も書かずに `Refused`。決まれば計画へ書き、`record_answer_at` へ選んだ行を渡す |
 | `_record_request_answer` | `plan/cli.py` | 変更 | 変えない | 排他の外で決めた宛先（行のキー, スプリントの ID）を `answer_request` の `expected` へ渡す |
 
@@ -364,7 +373,7 @@ plugins/ndf/
 
 満たす決定: 決定 7、受け入れ条件 6
 
-分け方の理由: `command` と `run` は `lane` を読み込めないので、レーンへの口を `command.LaneHooks` に束ね、`gate.answering.lane_hooks` が `lane` の関数で埋め、`gate.entry.progress_main` が渡す。完了の口は既存の `run.Env.ended` を使い、排他の口だけを `Env` に足す。
+分け方の理由: `command` と `run` は `lane` を読み込めない。このため、レーンへの口を `command.LaneHooks` に束ねる。`gate.answering.lane_hooks` が `lane` の関数で口を埋め、`gate.entry.progress_main` が渡す。完了の口は既存の `run.Env.ended` を使い、排他の口だけを `Env` に足す。
 
 ### 関数の仕様
 
@@ -380,14 +389,14 @@ plugins/ndf/
 | `lane_hooks` | `gate/answering.py` | 新設 | `() -> command.LaneHooks` | `guard_new_sprint`・`lock_sprint_plan`・`end_row(…, CANCELLED, run.ACTOR)` で口を埋める |
 | `lane_env` | `gate/answering.py` | 変更 | 変えない | `ending=lambda conn, mid: lane.lock_sprint_plan(conn, mid)` を足す |
 | `progress_main` | `gate/entry.py` | 変更 | 変えない | `new`・`cancel` を `lane_hooks()` を足した引数で `command` へ渡す |
-| `guard_new_sprint` | `lane/__init__.py` | 新設 | `(conn, parent: Optional[str], repo: str, name: str) -> None` | 親がレーンなら計画の排他を取り、名前が行のスプリントの名前に当たる行が未着手でなければ、また同じ親と名前のスプリントが既にあれば `Refused` |
+| `guard_new_sprint` | `lane/__init__.py` | 新設 | `(conn, parent: Optional[str], repo: str, name: str) -> None` | 親がレーンなら計画の排他を取る。次のどちらかに当たれば `Refused`。(1) 名前が行のスプリントの名前に当たる行が未着手でない。(2) 同じ親と名前のスプリントが既にある |
 
 - `_cmd_new`・`_cmd_cancel`
   - 事前条件: `a.lane_hooks` が無ければ `command.NO_LANE`（何もしない口）を使う。`gate.entry` を通らない呼び出し（テストなど）も今のとおり動く
 - `guard_new_sprint`
   - 副作用: `parent` が `None` か、レーンでなければ何もしない（SQL は親の記録を 1 件読むだけ）。名前の当たる行は、計画の全レーンの行の `sprint_name(...)` と比べて探す
 
-`ndf progress cancel` の中止の口が `end_row` を呼ぶので、続けて conductor が打つ `row end --outcome cancelled` は、終わった行への 2 回目として `ok` を返す（決定 7）。`launch.cancel_commands` は変えない。
+この変更で、`ndf progress cancel` の中止の口が `end_row` を呼ぶようになる。このため、続けて conductor が打つ `row end --outcome cancelled` は、終わった行への 2 回目として `ok` を返す（決定 7）。`launch.cancel_commands` は変えない。
 
 ### 異常系の処理
 
@@ -452,7 +461,13 @@ plugins/ndf/
 
 満たす決定: 決定 3・決定 4・決定 10、受け入れ条件 8（付け直しの前に、記録も保存先も変えないコマンドで確かめる）
 
-分け方の理由: DB を読む部分（`recovery_reads`）と、外のプロセス（ラッパーの一覧・`ndf loop get`）を読む部分（`_recovery_view`）と、両方から欄を組む純粋な部分（`recovery_items`）を分ける。`ndf lanes status` の既存の流れ（DB を閉じてから生死の材料を読む）と同じ順にするためである。
+分け方の理由: 次の 3 つを分ける。
+
+- DB を読む部分（`recovery_reads`）
+- 外のプロセス（ラッパーの一覧・`ndf loop get`）を読む部分（`_recovery_view`）
+- 両方から欄を組む純粋な部分（`recovery_items`）
+
+`ndf lanes status` の既存の流れ（DB を閉じてから生死の材料を読む）と同じ順にするためである。
 
 ### 関数の仕様
 
@@ -465,7 +480,9 @@ plugins/ndf/
 | `recovery_items` | `plan/status_view.py` | 新設 | `(view: PlanView, reads: list[RecoveryRead], wrappers: Optional[dict], loops: Mapping[str, Optional[dict]]) -> list[dict[str, Any]]` | 設計書の欄 `recovery` の各行を組み、`launch.recovery_commands` の並びを載せる |
 | `loop_state` | `lane/launch.py` | 新設 | `(loop: str, run: Optional[Any] = None) -> Optional[dict[str, Any]]` | `ndf loop get <ループ>` を打ち、`status` と `row` を返す。読めなければ `None` |
 
-- `recovery_reads` が載せる行: 記録された ID のステートマシンが無い、親がそのレーンでない、行のスプリントの名前と違う行（復旧の対象）と、記録された ID が行のスプリントを指し、行は実行中なのにそのスプリントが終わっている行（取りこぼし）
+- `recovery_reads` が載せる行
+  - 復旧の対象: 記録された ID のステートマシンが無い行、親がそのレーンでない行、行のスプリントの名前と違う行
+  - 取りこぼし: 記録された ID が行のスプリントを指し、行は実行中なのにそのスプリントが終わっている行
 - `_recovery_view` の副作用: DB は読み取り専用。ラッパーの一覧（`launch.wrappers`）を 1 回、開発ループの行ごとに `ndf loop get` を 1 回起動する
 
 ### 異常系の処理
@@ -590,4 +607,8 @@ plugins/ndf/
 分け方の理由: 関数を持たない。生成物は `ndf check --write-spec` で作り直し、手で書かない。
 
 - `commands.md`・`lanes.args.schema.json`: `row reattach` と `row cancel --by`・`lanes status --recovery` が載る
-- `parallel.md`: 設計書の「誤った ID で残った行の直し方」の 7 つの手順と、`recovery_commands` の並びの表、候補が無い行を続けるときの `row add`、誤って閉じたときの扱いを書く
+- `parallel.md`: 次を書く
+  - 設計書の「誤った ID で残った行の直し方」の 7 つの手順
+  - `recovery_commands` の並びの表
+  - 候補が無い行を続けるときの `row add`
+  - 誤って閉じたときの扱い
