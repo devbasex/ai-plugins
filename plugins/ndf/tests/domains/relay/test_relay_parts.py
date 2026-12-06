@@ -764,3 +764,14 @@ def test_launched_ndf_does_not_put_a_bin_without_an_executable_ndf_first(tmp_pat
     got = session_env.with_launched_ndf(env, new)
     assert got["PATH"] == _path(local, "/usr/bin", "/bin")
     assert _resolved(got, "ndf") == [str(local / "ndf")]
+
+
+def test_5138_account_child_drops_the_secure_storage_override_and_metered_child_gets_it_back(tmp_path):
+    """決定 7: 登録済みアカウントの子へ資格情報の保存先の上書きを渡さず、その子から起動する従量の接続と API キーの子へは元の値を戻す。"""
+    parent = {"CLAUDE_SECURESTORAGE_CONFIG_DIR": "/shared-store", "CLAUDE_CONFIG_DIR": "/shared"}
+    account = session_env.account_env(parent, tmp_path / "work1", "g1")
+    assert "CLAUDE_SECURESTORAGE_CONFIG_DIR" not in account
+    assert account["NDF_SHARED_SECURESTORAGE_CONFIG_DIR"] == "/shared-store"
+    for child in (session_env.metered_env(account, {}, saved=False), session_env.key_env(account, "k1")):
+        assert child["CLAUDE_SECURESTORAGE_CONFIG_DIR"] == "/shared-store" and "NDF_SHARED_SECURESTORAGE_CONFIG_DIR" not in child
+    assert "NDF_SHARED_SECURESTORAGE_CONFIG_DIR" not in session_env.account_env({}, tmp_path / "work1", "g1")

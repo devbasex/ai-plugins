@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import pytest
-from ndf.domains.relay import account_effective, accounts, wrapper
+from ndf.domains.relay import account_effective, accounts, made_files, wrapper
 from relay_children import Patrol
+from relay_hub_fakes import hub_context
 
 
 def _hold_lock(path: Path) -> int:
@@ -79,6 +80,22 @@ def held_writes(monkeypatch) -> HeldWrites:
 
 
 @pytest.fixture(autouse=True)
+def close_owned(monkeypatch):
+    """テストで `key_target` が作った `Owned`（開いた記述子）を、テストの終わりに必ず閉じる（アサーションが失敗しても）。"""
+    made: list[made_files.Owned] = []
+    real = made_files.Owned.__init__
+
+    def keep(self, dir_fd, files):
+        real(self, dir_fd, files)
+        made.append(self)
+
+    monkeypatch.setattr(made_files.Owned, "__init__", keep)
+    yield
+    for owned in made:
+        owned.close()
+
+
+@pytest.fixture(autouse=True)
 def no_managed_settings(tmp_path, monkeypatch):
     """管理の設定の保存先を一時ディレクトリへ替える（手元と CI の /etc の管理の設定で起動の前の確かめを落とさない）。"""
     etc = tmp_path / "etc" / "claude-code"
@@ -100,3 +117,11 @@ def patrol(tmp_path, monkeypatch):
     for p in made:
         for child in p.spawn.made + p.spawn.children:
             child.close()
+
+
+@pytest.fixture
+def ctx(tmp_path, hold_lock):
+    """偽の tmux と時計で動くリレーハブの文脈（test_relay_hub.py・test_relay_hub_versions.py が使う）。"""
+    c = hub_context(tmp_path, hold_lock)
+    yield c
+    c.tmux.close()

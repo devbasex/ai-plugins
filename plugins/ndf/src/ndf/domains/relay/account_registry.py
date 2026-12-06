@@ -22,7 +22,7 @@ import shutil
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
 import psutil
 from filelock import FileLock, Timeout
@@ -183,6 +183,21 @@ def metered_kind(env: Mapping[str, str]) -> Optional[str]:
 
 def account_dir(store: Path, name: str) -> Path:
     return store / name
+
+
+def pending_dir(store: Path, name: str) -> Path:
+    """登録の途中の状態を置くディレクトリ（`<保存先>/.pending-<名前>`）。"""
+    return store / f".pending-{name}"
+
+
+def child_config_dir(store: Path, name: str, pending: bool = False) -> Path:
+    """子の claude へ渡す設定ディレクトリ。本登録は `abspath(store)/<名前>`、登録の途中は `abspath(store)/.pending-<名前>/config`。
+
+    Keychain の項目の名前はこの文字列から組むので、子へ渡す側と NDF が項目を引く側はどれもここで求める（I17）。symlink を解かない。
+    途中のディレクトリの下の名前 `config` は最上位の定数に持たない（const-fact が別の表の id と数える）。"""
+    if pending:
+        return Path(os.path.abspath(pending_dir(store, name))) / "config"
+    return Path(os.path.abspath(account_dir(store, name)))
 
 
 def valid_name(name: str) -> bool:
@@ -489,6 +504,25 @@ class Removal(NamedTuple):
     leftovers: bool  # 前の削除の残りだけを消した（今の登録には触れていない）
     kept: bool  # 残りを消した後も、同じ名前の今の登録が残っている（残りの後に登録し直された）
     logged_out: Optional[bool] = None  # 今の登録を外したときのログアウトの成否（残りだけを消したときは None）
+    blocked: Optional[tuple[str, str]] = None  # 対象の確かめか項目の削除で止まった (原因の種類, 文)。登録は外していない
+    item_left: Optional[str] = None  # 登録は外したが、NDF が作ったと確かめられない項目を消さずに残した知らせ（macOS）
+
+
+class Purged(NamedTuple):
+    """本登録の項目の削除（`ItemOps.purge`）の結果。"""
+
+    blocked: Optional[tuple[str, str]] = None  # 失敗した (原因の種類, 文)。登録を外さずに止まる
+    left: Optional[str] = None  # NDF が作ったと確かめられず消さずに残した項目の知らせ。登録は外し、利用者へ知らせる
+
+
+class ItemOps(NamedTuple):
+    """本登録の項目（macOS）の削除に使う 2 つの操作。
+
+    `guard` は対象の確かめ（I1。`security` を打たない）で、拒めば (原因の種類, 文)、通れば None。
+    `purge` は今の登録の確定が付けた識別子を持つ項目だけを消す操作で、結果は `Purged`。"""
+
+    guard: Callable[[], Optional[tuple[str, str]]]
+    purge: Callable[[], Purged]
 
 
 def remove_account(
@@ -497,6 +531,7 @@ def remove_account(
     release: Callable[[], bool],
     settle: Optional[Callable[[str], None]] = None,
     seen: Optional[bool] = None,
+    item: Optional[ItemOps] = None,
 ) -> Removal:
     """`account remove <名前>` の本体。すべてを登録（`register`）と同じ排他の中で行う。
 
@@ -509,6 +544,13 @@ def remove_account(
     （残りの後始末として打ち直した呼び出しが、残りの後に登録し直された今の登録を外さない）。
     呼び出し元がこの前にほかの排他（使用率の取得の排他）を待つときは、それを待つ前に見た `removing` を `seen` へ渡す。
     省けばここで見る。
+
+    `item`（macOS。本登録の項目）を渡すと、2 の分岐で `release` を呼ばない。`release` が打つ `claude auth logout` はサービス名
+    だけで項目を消し、同じサービス名でアカウント名の違う項目まで消しうるためである。資格情報の削除は `purge` に任せ、設定
+    ディレクトリは登録を外す手順（`_unregister`）が片付ける。`purge` はサービス名と今の登録の世代（識別子）で選んだ項目を直接
+    消し（`security` の 1 回の起動）、識別子の項目が無ければ何も消さない。`guard`（対象の確かめ）が拒むか、`purge` が
+    `Purged.blocked` を返せば、登録を外さずに `Removal.blocked` で返す。それ以外は登録を外す。識別子を持たない項目が主キーに
+    残っていれば（`Purged.left`）、消さずに `Removal.item_left` で知らせる。
 
     登録も残りも無ければ `NotRegistered`、消え残れば `OSError`（打ち直すと 1 から）。
     """
@@ -523,9 +565,16 @@ def remove_account(
             raise NotRegistered(f"登録されていない: {name}")
         refuse_in_use(store, name)
         _refuse_shared_dir(store, name)
-        out = release()
+        if item is None:
+            out = release()
+            _unregister(store, name, settle)
+            return Removal(leftovers=False, kept=False, logged_out=out)
+        blocked = item.guard()
+        purged = Purged(blocked=blocked) if blocked else item.purge()
+        if purged.blocked:
+            return Removal(leftovers=False, kept=False, blocked=purged.blocked)
         _unregister(store, name, settle)
-        return Removal(leftovers=False, kept=False, logged_out=out)
+        return Removal(leftovers=False, kept=False, item_left=purged.left)
 
 
 def _refuse_shared_dir(store: Path, name: str) -> None:
@@ -651,6 +700,23 @@ def parse_declared(raw: str) -> dict[str, str]:
     if metered_kind(out) is None:
         raise DeclError("headers" if {"ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS"} <= out.keys() else "unclassified")
     return out
+
+
+def choose_metered(store: Path, environ: Mapping[str, str]) -> Union[tuple[dict[str, str], bool], str, None]:
+    """従量の接続の設定 (変数の組, 保存した設定か)。無ければ None、使えなければ値を含まない理由の符号。
+
+    環境変数の設定は `parse_declared` の検証（符号は `DeclError.code`）、保存した設定は `load_metered` の検証で、壊れていれば
+    `broken`。子の起動（`account_choice.metered_decl`）と資格情報の保存先の確かめ（`account_files`）が同じ順に選ぶ。"""
+    raw = declared_env(environ)
+    if raw is None:
+        decl, broken = load_metered(store)
+        if broken is not None:
+            return "broken"
+        return (dict(decl.env), True) if decl is not None else None
+    try:
+        return parse_declared(raw), False
+    except DeclError as exc:
+        return exc.code
 
 
 def fallback_env(store: Path, environ: Mapping[str, str]) -> dict[str, str]:

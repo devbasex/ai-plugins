@@ -1,8 +1,9 @@
 """登録済みアカウントの使用の届けの読み書き（`account_dir` の部品。I10、#3604 #3864）。
 
-- 届けは `<登録簿>/<名前>` の使用の届けのディレクトリ（`account_registry.lease_dir`）に 1 件 1 ファイルで置く
+- 届けは登録の保存先の `.leases/<名前>/`（`account_registry.lease_dir`）に 1 件 1 ファイル（`<ID>.json`）で置く
 - 用意（`account_dir.prepare`）が `starting` で書き、関所で止めた子の pid を `attach` で書いて `running` にする
-- 届けのある間、登録・削除は止まる。オーナーと子が死んだ届けは残骸として消される（`account_registry.live_leases`）
+- 生きている届けのある間、登録・削除は止まる。オーナーと子が死んだ届けは残骸として消される（`account_registry.live_leases`）
+- 書き換えは登録の排他（`account_registry.locked`）の中で行う。書き戻し・子の終了・登録の削除が読む
 
 `account_dir` の行数の上限（1,000 行）のため分けた。`account_dir` が同じ名前で引く。
 """
@@ -27,7 +28,7 @@ def _lease_path(store: Path, name: str, lease: str) -> Path:
     return reg.lease_dir(store, name) / f"{lease}.json"
 
 
-def _new_lease(store: Path, name: str, generation: str) -> str:
+def new_lease(store: Path, name: str, generation: str) -> str:
     """`starting` の届けを書いて ID を返す。呼ぶ側が登録の排他を持つ。"""
     lease = secrets.token_hex(8)
     d = reg.lease_dir(store, name)
@@ -36,7 +37,7 @@ def _new_lease(store: Path, name: str, generation: str) -> str:
     return lease
 
 
-def _drop_lease(store: Path, name: str, lease: Optional[str]) -> None:
+def drop_lease(store: Path, name: str, lease: Optional[str]) -> None:
     if lease:
         with suppress(OSError):  # noqa: NDF402 ファイル: 消せない届けはオーナーが死んだ後に残骸として消される
             _lease_path(store, name, lease).unlink(missing_ok=True)
@@ -76,9 +77,9 @@ def release(store: Path, name: str, lease: str) -> None:
     登録の排他を待ちきれなくても届けは消す（自分の届けを消すだけで、使用中を空きへ変える向きにしか動かない）。"""
     try:
         with reg.locked(store, name):
-            _drop_lease(store, name, lease)
+            drop_lease(store, name, lease)
     except reg.AccountLockTimeout:  # 待ちきれなくても、子を回収した後の届けは残さない
-        _drop_lease(store, name, lease)
+        drop_lease(store, name, lease)
 
 
 def acquire(store: Path, name: str, config_dir: Path, generation: str) -> str:
@@ -96,7 +97,7 @@ def acquire(store: Path, name: str, config_dir: Path, generation: str) -> str:
                 raise reg.AccountError(f"reregistered: アカウント {name} は起動した後に登録し直された")
             if registered.needs_relogin:  # 認証ファイルを置き換えた直後に止まった登録し直しは、旧世代のままでも別アカウントの認証を持つ
                 raise reg.AccountError(f"needs_relogin: アカウント {name} は登録し直しが要る")
-            return _new_lease(store, name, generation)
+            return new_lease(store, name, generation)
     except reg.AccountLockTimeout as exc:
         raise reg.AccountError(f"lock_timeout: アカウント {name} の排他を取れない") from exc
     except OSError as exc:

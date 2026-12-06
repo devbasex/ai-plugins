@@ -1,0 +1,7 @@
+{
+  "summary": "利用者がその場で操作する経路（登録・削除）で security を打つときの待ちの上限。Keychain の許可の画面に応答する時間を残す（#5138 の決定 8）",
+  "seconds": 120,
+  "read_by": [
+    "ndf.domains.relay.account_files"
+  ]
+}
