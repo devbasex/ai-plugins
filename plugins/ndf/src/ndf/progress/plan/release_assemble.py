@@ -344,6 +344,11 @@ def _numbers_of(request: lane.Request) -> list[int]:
     return sorted(found)
 
 
+def _numbers_of_all(requests: Mapping[str, lane.Request], keys: Sequence[str]) -> list[int]:
+    """リクエスト `keys` が持つスプリントの PR の番号を、重複なしの昇順で集める。"""
+    return sorted({n for key in keys for n in _numbers_of(requests[key])})
+
+
 def bundle_of(requests: Mapping[str, lane.Request], batch: Sequence[str], pulls: Mapping[int, Optional[Mapping[str, Any]]]) -> Bundle:
     """照会した PR の状態と HEAD から、出し直させるリクエスト・`prs`・残すリクエストを分ける（I2）。
 
@@ -391,7 +396,7 @@ def head_moved_reason(number: int, saved: Optional[str], now: Optional[str]) -> 
 
 def _sprint_pulls(requests: Mapping[str, lane.Request], batch: Sequence[str], ports: "Ports") -> dict[int, Optional[Mapping[str, Any]]]:
     """まとめたリクエストのスプリントの PR を、1 回の一括照会（`Ports.pulls`）で読む。PR が無ければ照会しない。"""
-    numbers = sorted({n for key in batch for n in _numbers_of(requests[key])})
+    numbers = _numbers_of_all(requests, batch)
     if not numbers:
         return {}
     got = ports.pulls(numbers)

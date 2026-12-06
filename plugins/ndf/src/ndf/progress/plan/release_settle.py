@@ -514,7 +514,7 @@ def _verdicts(view: lane.PlanView, keys: Sequence[str], j: _Judged, ports: ra.Po
     承認した HEAD（`recorded_head`）から辿れれば組み立ての前に入っていた `merged_before`、辿れなければ `neither`。基準は組み立ての時点で、
     承認待ちの間に別途マージされた PR を、承認したリリースの結果にしない。`j` は観測で読んだ材料（承認の対象の PR を読み直さない）。
     """
-    numbers = sorted({n for key in keys for n in ra._numbers_of(view.requests[key])})
+    numbers = ra._numbers_of_all(view.requests, keys)
     if not numbers:
         return {key: (RELEASED, None) for key in keys}
     pulls = ports.pull_heads(numbers)
@@ -742,7 +742,7 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
         "limit": attempt_limit(),
         "released": released,
         "pull": got,
-        "prs": sorted({n for key in batch for n in ra._numbers_of(view.requests[key])}),
+        "prs": ra._numbers_of_all(view.requests, batch),
         "run_url": linked.run_url,
     }
 
