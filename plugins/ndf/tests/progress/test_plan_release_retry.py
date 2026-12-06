@@ -165,9 +165,8 @@ WITHOUT_ID = {"step": "merge", "after": 20, "at": "n1"}
             True,
             ("unsent", None, False, None),
         ),
-        # 識別子の無い記録（前の NDF のバージョンの起動）は、識別子の欄が空の同じ PR のマージの形の実行だけを、その起動であり得る実行として
-        # 見る。成功でも後処理は済んだとしない（r1-5・r3-3）。取り消しは取り消しとして返す（r4-1）。別の PR・識別子のある起動・組み立て・
-        # 旧形式の表示名の実行は、待ちにも完了にも使わない（r4-3・r4-4）
+        # 識別子の無い記録（前の NDF のバージョンの起動）は、別の起動と名前から言い切れない実行をすべて、その起動であり得る実行として見る。
+        # 成功でも後処理は済んだとしない（r1-5・r3-3）。別の PR・識別子か承認の ID のある起動の実行は使わない（r4-3・r4-4・r5-2）
         (WITHOUT_ID, [_run(dispatch=""), _run(run_id=31, dispatch="")], False, ("done", None, False, None)),
         (
             WITHOUT_ID,
@@ -179,34 +178,42 @@ WITHOUT_ID = {"step": "merge", "after": 20, "at": "n1"}
         (WITHOUT_ID, [_run(dispatch="", pr=901)], False, ("running", None, False, None)),
         (WITHOUT_ID, [_run(dispatch="", pr=901, status="in_progress", conclusion=None)], True, ("unsent", None, False, None)),
         (WITHOUT_ID, [_run()], True, ("unsent", None, False, None)),
-        (WITHOUT_ID, [{**_run(), "display_title": "Release CD (workflow_dispatch merge)"}], False, ("running", None, False, None)),
-        # 旧形式の表示名の実行は、終わるまで起動未成立としない。終われば完了にも取り消しにも使わない（r5-1）
-        (
-            WITHOUT_ID,
-            [{**_run(status="in_progress", conclusion=None), "display_title": rs.LEGACY_MERGE_TITLE}],
-            True,
-            ("running", None, False, None),
-        ),
-        (WITHOUT_ID, [{**_run(conclusion="cancelled"), "display_title": rs.LEGACY_MERGE_TITLE}], True, ("unsent", None, False, None)),
-        (
-            WITHOUT_ID,
-            [_run(dispatch=""), {**_run(run_id=31, status="queued", conclusion=None), "display_title": rs.LEGACY_MERGE_TITLE}],
-            True,
-            ("running", None, False, None),
-        ),
-        (
-            WITH_ID,
-            [{**_run(status="in_progress", conclusion=None), "display_title": rs.LEGACY_MERGE_TITLE}],
-            True,
-            ("unsent", None, False, None),
-        ),
         (
             WITHOUT_ID,
             [{**_run(conclusion="cancelled"), "display_title": "ndf merge pr=900 approval=123 dispatch="}],
             True,
             ("unsent", None, False, None),
         ),
-        (WITHOUT_ID, [{**_run(), "display_title": "Release CD (workflow_dispatch assemble)"}], True, ("unsent", None, False, None)),
+        # マージの形でない名前（前のテンプレート・利用先の独自の run-name・名前の無い実行）は、名前によらずその起動であり得る。終わるまで
+        # 待ち、取り消されていれば取り消しとして返す（r5-1・r6-1・r6-2・r6-3）
+        (
+            WITHOUT_ID,
+            [{**_run(status="in_progress", conclusion=None), "display_title": "ndf release"}],
+            True,
+            ("running", None, False, None),
+        ),
+        (WITHOUT_ID, [{**_run(status="queued", conclusion=None), "display_title": "Deploy (merge)"}], True, ("running", None, False, None)),
+        (WITHOUT_ID, [{**_run(), "display_title": "Release CD (workflow_dispatch merge)"}], True, ("done", None, False, None)),
+        (WITHOUT_ID, [{**_run(conclusion="cancelled"), "display_title": "ndf release"}], True, ("done", None, False, 30)),
+        (
+            WITHOUT_ID,
+            [{**_run(conclusion="cancelled"), "display_title": "ndf release"}, _run(run_id=31, dispatch="")],
+            True,
+            ("done", None, False, 30),
+        ),
+        (
+            WITHOUT_ID,
+            [_run(dispatch=""), {**_run(run_id=31, status="queued", conclusion=None), "display_title": None}],
+            True,
+            ("running", None, False, None),
+        ),
+        # 識別子のある記録は、マージの形でない名前の実行を待たない
+        (
+            WITH_ID,
+            [{**_run(status="in_progress", conclusion=None), "display_title": "Release CD (workflow_dispatch merge)"}],
+            True,
+            ("unsent", None, False, None),
+        ),
         (WITHOUT_ID, [], False, ("running", None, False, None)),
         (WITHOUT_ID, [], True, ("unsent", None, False, None)),
     ],

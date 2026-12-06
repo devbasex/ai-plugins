@@ -428,19 +428,26 @@ def test_5119_the_notice_the_assembly_prints_is_read_back_as_what_it_made(monkey
 
 
 def test_5119_cd_runs_return_the_display_title_and_the_url():
+    from types import SimpleNamespace
+
     run = {"id": 31, "status": "completed", "conclusion": "failure", "created_at": "a", "updated_at": "b"}
     run |= {"name": "Release CD", "display_title": "ndf merge pr=900 approval= dispatch=d1", "html_url": "https://x/runs/31"}
+
+    asked = []
 
     class _Runs:
         repo = "o/r"
 
         def rest(self, method, path, params=None):
+            asked.append(params)
             return {"workflow_runs": [run, {**run, "id": 5}]}
 
     real = object.__new__(release_ports._Real)
-    real.hub, real.workflow = _Runs(), "release-cd.yml"
+    real.hub, real.workflow, real.strategy = _Runs(), "release-cd.yml", SimpleNamespace(production="prod")
     got = real.cd_runs(10)
     assert [r["id"] for r in got] == [31]
+    # 起動先の本番ブランチの実行だけを読む（別のブランチで手動で起動した実行を待たない。r6-4）
+    assert asked[0]["branch"] == "prod" and asked[0]["event"] == "workflow_dispatch"
     assert (got[0]["display_title"], got[0]["html_url"], got[0]["conclusion"]) == (run["display_title"], run["html_url"], "failure")
     assert "name" not in got[0]
 

@@ -305,8 +305,9 @@ class _Real:
         return at
 
     def _dispatched_runs(self) -> list[dict[str, Any]]:
-        """`workflow_dispatch` で始まった CD の workflow の実行（GitHub の REST の形。新しい順の先頭 `LIST_LIMIT` 件）。"""
-        params = {"event": DISPATCH_EVENT, "per_page": LIST_LIMIT}
+        """`workflow_dispatch` で本番ブランチに対して始まった CD の workflow の実行（GitHub の REST の形。新しい順の先頭 `LIST_LIMIT` 件）。
+        起動（`dispatch`）は本番ブランチを指定するので、ほかのブランチで手動で起動した実行は読まず、待ちにも使わない（r6-4・r6-5）。"""
+        params = {"event": DISPATCH_EVENT, "branch": self.strategy.production, "per_page": LIST_LIMIT}
         with _github_failure("CD の workflow の実行を読めない"):
             body = self.hub.rest("GET", f"/repos/{self.hub.repo}/actions/workflows/{self.workflow}/runs", params=params)
         return list(body["workflow_runs"])

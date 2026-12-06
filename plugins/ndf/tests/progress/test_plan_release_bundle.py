@@ -206,7 +206,11 @@ def test_5119_a_workflow_without_the_dispatch_input_is_stopped_before_the_approv
     hub = FakeReleasePorts(pulls={10: _pr("merged", H2)}, inputs={"step", "level", "prs"})
     got = ra.advance_assembly(where, [first], hub.ports())
     stuck = read_plan(opened, pid).requests[got["request"]]
-    assert stuck.body["kind"] == ra.RELEASE_STUCK and "dispatch" in stuck.body["reason"] and ra.DISPATCH_GUIDE in stuck.body["reason"]
+    assert (
+        stuck.body["kind"] == ra.RELEASE_STUCK
+        and "「入力 dispatch が無い写し」" in stuck.body["reason"]
+        and ra.WORKFLOW_GUIDE in stuck.body["reason"]
+    )
     assert hub.dispatched == [] and read_plan(opened, pid).assemblies == ()
 
 
@@ -218,6 +222,16 @@ def test_5119_a_workflow_without_the_prs_input_opens_stuck_with_the_guide(opened
     stuck = read_plan(opened, pid).requests[got["request"]]
     assert stuck.body["kind"] == ra.RELEASE_STUCK and ra.WORKFLOW_GUIDE in stuck.body["reason"]
     assert hub.dispatched == [] and read_plan(opened, pid).assemblies == ()
+
+
+def test_5119_all_missing_inputs_are_named_in_one_stop(opened, where):
+    """入力 dispatch と prs が両方とも無ければ、1 回の止まりに両方を載せる（直して閉じた直後に残りで止まらない。r6-6）。"""
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    hub = _bundle_ports(pulls={10: _pr()}, inputs={"step", "level"})
+    got = ra.advance_assembly(where, [first], hub.ports())
+    reason = read_plan(opened, pid).requests[got["request"]].body["reason"]
+    assert "「入力 dispatch が無い写し」「入力 prs が無い写し」" in reason and hub.dispatched == []
 
 
 def _ended_without_pr(opened, where, hub, *batch):

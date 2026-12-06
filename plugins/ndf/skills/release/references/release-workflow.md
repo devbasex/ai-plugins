@@ -41,6 +41,8 @@ workflow を起動する。タグと GitHub Release を作るかは `release.tag
    `actions: read`、`NDF_TAG`）
 2. `.ndf/project.json` の `release.cd` に `merge_on: dispatch` を書く
 
+### 入力 prs が無い写し
+
 **`prs` の入力が無い写しは、既存の workflow に入力 `prs` を追加し、`prs` を受けるバージョンの NDF を呼ぶように書き換える。**
 組み立てを起動するときに `prs` にスプリントの PR を指定すると、workflow がその値を `ndf release-steps assemble --prs` に渡す。
 `prs` が無い写しでは、本番ブランチへまだ入っていないスプリントの PR をマージしてリリースを組み立てられない。
@@ -79,8 +81,10 @@ NDF は起動ごとに識別子を入力 `dispatch` で渡し、実行の名前�
    run-name: ${{ inputs.step == 'merge' && format('ndf merge pr={0} approval={1} dispatch={2}', inputs.pr, inputs.approval, inputs.dispatch) || 'ndf release' }}
    ```
 
-3. 本番ブランチへ入れてから、止まっているリリースの知らせを閉じる。`uses:` の参照の NDF のタグは上げなくてよい（入力 `dispatch` は
-   再利用可能なワークフローへ渡さない）
+3. 本番へ入っていない PR をまとめるリリースで、写しに入力 `prs` も無い場合は、上の「入力 prs が無い写し」の手順で `prs` も足す。
+   止まっているリリースの知らせには、足りない入力がすべて載っている
+4. 必要な変更をすべて本番ブランチへ入れてから、止まっているリリースの知らせを閉じる。`dispatch` だけを足す場合、`uses:` の参照の
+   NDF のタグは上げなくてよい（入力 `dispatch` は再利用可能なワークフローへ渡さない）
 
 ## テンプレートの置き方
 

@@ -609,7 +609,7 @@ def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str) -> bool
         return True
 
 
-# 古いテンプレートの写しの手引き（止めるときの理由に添える）。`dispatch` は起動の条件と設定を変えずに足す手順を指す（r5-4）
+# 古いテンプレートの写しの手引き（止めるときの理由に添え、足りない入力はまとめて示す。r6-6）。`dispatch` は起動の条件と設定を変えずに足す（r5-4）
 WORKFLOW_GUIDE = "release Skill の release-workflow.md（テンプレートは assets/workflows/ndf-release.yml）"
 DISPATCH_GUIDE = "release Skill の release-workflow.md の「入力 dispatch が無い写し」の手順で入力 dispatch と run-name を足してから"
 PRS_INPUT = "prs"
@@ -638,14 +638,14 @@ def _blocker(bundle: Bundle, ports: Ports, before_start: bool) -> Optional[str]:
             "（リリース承認ゲートの回答を待たずに本番ブランチへマージしない）"
         )
     inputs = ports.workflow_inputs()
-    if not takes_dispatch(inputs):
-        return f"本番ブランチの CD の workflow が入力 dispatch を持たない。{DISPATCH_GUIDE}、このリクエストを閉じる"
-    if bundle.prs and PRS_INPUT not in inputs:
-        return (
-            f"本番ブランチの CD の workflow が入力 {PRS_INPUT} を持たない（古いテンプレートの写し）。{WORKFLOW_GUIDE} の手順で写しを置き換えてから、"
-            "このリクエストを閉じる"
-        )
-    return None
+    missing = ([] if takes_dispatch(inputs) else ["dispatch"]) + ([PRS_INPUT] if bundle.prs and PRS_INPUT not in inputs else [])
+    if not missing:
+        return None
+    sections = "".join(f"「入力 {n} が無い写し」" for n in missing)
+    return (
+        f"本番ブランチの CD の workflow が入力 {'・'.join(missing)} を持たない（古いテンプレートの写し）。{WORKFLOW_GUIDE} の {sections} の手順で"
+        "足りない入力をすべて足し、本番ブランチへ入れてから、このリクエストを閉じる"
+    )
 
 
 def _stuck_returning(spec: Mapping[str, Any], bundle: Bundle, generation: Optional[int], expect: str, why: str) -> dict[str, Any]:

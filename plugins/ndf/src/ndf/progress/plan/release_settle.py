@@ -97,9 +97,6 @@ LANDED, NOT_LANDED, UNKNOWN = "landed", "not_landed", "unknown"
 # CD の workflow の実行の表示名（`run-name`。GitHub の `display_title`）のうち、承認の後のマージの起動の形。`approval=` は空か数字、
 # `dispatch=` は起動の識別子（入力 `dispatch` を渡さない起動では空）
 _MERGE_RUN = re.compile(r"ndf merge pr=(?P<pr>\d+) approval=(?P<approval>\d*) dispatch=(?P<ident>\S*)")
-# このリポジトリの CD（`release-cd.yml`）が `run-name` を変える前の、マージの起動の表示名。PR も起動も載らないので、どの PR の起動かを
-# 名前から確かめられない。識別子の無い起動の記録では、この名前の実行が終わるまで起動未成立とせずに待つ（r5-1）
-LEGACY_MERGE_TITLE = "Release CD (workflow_dispatch merge)"
 
 
 def merge_run_matches(title: str, pr: int, dispatch: str) -> bool:
@@ -122,35 +119,40 @@ class Linked(NamedTuple):
 
 
 def dispatch_state(dispatched: Mapping[str, Any], runs: Sequence[Mapping[str, Any]], pr: int, overdue: bool) -> Linked:
-    """マージの起動の記録 `dispatched` と、その `after` より後の実行 `runs` から、結び付けた実行の状態（`Linked`）を決める。
+    """マージの起動の記録 `dispatched` と、その `after` より後の実行 `runs`（起動先の本番ブランチの実行）から、結び付けた実行の状態
+    （`Linked`）を決める。
 
     起動の識別子（`dispatch`）を持つ記録は、表示名が PR と識別子に合う実行だけを結び付ける。持たない記録（この NDF のバージョンより前の
-    起動）は、識別子の欄が空の同じ PR のマージの形の実行だけを、その起動であり得る実行として見る（別の PR・識別子のある起動・組み立ての
-    実行は待ちにも完了にも使わない。r4-3・r4-4）。合う実行が無いまま一覧の待ちの上限（`overdue`）を過ぎれば起動未成立（`unsent`）。
-    ただし識別子の無い記録では、旧形式の表示名（`LEGACY_MERGE_TITLE`）の実行が終わっていなければ、その起動であり得るので待つ。旧形式の
-    実行は PR を名前に持たないので、終わっても完了・取り消しの証拠に使わない（r5-1）。
-    後処理が済んだのは、識別子で結び付けた実行がすべて成功で終わったときだけである。識別子の無い記録では、同じ形の実行を自分の起動と
-    言い切れないので、成功でも後処理は済んだとせず、終われば識別子を付けて打ち直す（r1-5・r3-3）。ただし、その実行が取り消されて
-    いれば取り消しとして返し、取り消した主体を確かめるまで打ち直さない（r4-1）。
+    起動）は、別の起動と名前から言い切れない実行をすべて、その起動であり得る実行として見る。識別子と承認の ID が空の同じ PR のマージの形の
+    実行に加え、マージの形でない名前の実行（前のテンプレートや利用先の独自の `run-name` で始まった実行。名前はプロジェクトごとに違うので
+    決め打ちしない）も含める。別の PR・識別子か承認の ID のある起動の実行は、待ちにも完了にも使わない（r4-3・r4-4・r5-2・r6-2・r6-3）。
+    合う実行が無いまま一覧の待ちの上限（`overdue`）を過ぎれば起動未成立（`unsent`）。
+
+    後処理が済んだのは、識別子で結び付けた実行がすべて成功で終わったときだけである。識別子の無い記録では、その起動と言い切れないので、
+    成功でも後処理は済んだとせず、終われば識別子を付けて打ち直す（r1-5・r3-3）。ただし、その起動であり得る実行のどれかが取り消されて
+    いれば、最も新しい取り消しの実行を返し、取り消した主体を確かめるまで打ち直さない（r4-1・r6-1）。
     """
     ident = ra.dispatch_id(dispatched)
-    title = "" if ident is None else ident
-    linked = [r for r in runs if r.get("display_title") is not None and merge_run_matches(str(r["display_title"]), pr, title)]
+    if ident is None:
+        linked = [r for r in runs if _maybe_legacy(r.get("display_title"), pr)]
+    else:
+        linked = [r for r in runs if r.get("display_title") is not None and merge_run_matches(str(r["display_title"]), pr, ident)]
     url = str(linked[-1]["html_url"]) if ident is not None and linked and linked[-1].get("html_url") else None
-    legacy = [r for r in runs if ident is None and r.get("display_title") == LEGACY_MERGE_TITLE]
     if not linked:
-        return Linked(UNSENT if overdue and not _any_running(legacy) else RUNNING, None, False)
-    if _any_running(linked + legacy):
+        return Linked(UNSENT if overdue else RUNNING, None, False)
+    if any(r["status"] != ra.RUN_COMPLETED for r in linked):
         return Linked(RUNNING, url, False)
+    if ident is None:
+        return Linked(DONE, None, False, max((int(r["id"]) for r in linked if r["conclusion"] == ra.RUN_CANCELLED), default=None))
     last = max(linked, key=lambda r: int(r["id"]))
     cancelled = int(last["id"]) if last["conclusion"] == ra.RUN_CANCELLED else None
-    done = ident is not None and all(r["conclusion"] == ra.RUN_SUCCESS for r in linked)
+    done = all(r["conclusion"] == ra.RUN_SUCCESS for r in linked)
     return Linked(DONE, url, done, cancelled)
 
 
-def _any_running(runs: Sequence[Mapping[str, Any]]) -> bool:
-    """`runs` に終わっていない実行があるか。"""
-    return any(r["status"] != ra.RUN_COMPLETED for r in runs)
+def _maybe_legacy(title: Any, pr: int) -> bool:
+    """識別子の無い起動の実行であり得る表示名か。同じ PR の識別子の無いマージの形か、マージの形でない名前（名前の無い実行を含む）。"""
+    return title is None or _MERGE_RUN.fullmatch(str(title)) is None or merge_run_matches(str(title), pr, "")
 
 
 def landing(pull: Optional[Mapping[str, Any]], state: Optional[str], queued: Optional[bool], dequeued: Optional[bool]) -> str:
