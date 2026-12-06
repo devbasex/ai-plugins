@@ -750,7 +750,7 @@ def _refresh_apply(f: _Fetch, base: tuple[Any, Any], got: str, new: Optional[dic
         return local, None
     auth = account_dir.read_auth(local, _target(f))
     if isinstance(auth, str):
-        return (NOT_LOCAL, None) if auth == NOT_LOCAL else ("changed", None)
+        return _after_unread(f, local, base, auth, new if got == "ok" else None)
     body, st = auth
     o = body.get("claudeAiOauth")
     if not isinstance(o, dict) or (o.get("accessToken"), o.get("refreshToken")) != base:
@@ -764,6 +764,20 @@ def _refresh_apply(f: _Fetch, base: tuple[Any, Any], got: str, new: Optional[dic
     if account_dir.replace_auth(local, _target(f), st, new, body):
         return "ok", new
     return _reread(f, base, new)  # 書けなかったか、比べた後に誰かが書いた
+
+
+def _after_unread(
+    f: _Fetch, local: account_dir.Local, base: tuple[Any, Any], why: str, new: Optional[dict[str, Any]]
+) -> tuple[str, Optional[dict[str, Any]]]:
+    """更新の応答を当てる前の読み直しが理由の符号 `why` で返ったときの扱い。
+
+    Keychain を読めない（一時のロック・拒否・打ち切り）だけで、世代と保存先の確かめを通り、成功の応答 `new` があれば、
+    更新先が旧いリフレッシュトークンを無効にしたかもしれないので新しい組を捨てずに保留に書く（`_keep`）。"""
+    if why == NOT_LOCAL:
+        return NOT_LOCAL, None
+    if why == account_files.KEYCHAIN_UNAVAILABLE and new is not None:
+        return _keep(local, f, base, new)
+    return "changed", None
 
 
 def _keep(local: account_dir.Local, f: _Fetch, base: tuple[Any, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
@@ -782,7 +796,7 @@ def _reread(f: _Fetch, base: tuple[Any, Any], new: dict[str, Any]) -> tuple[str,
         return local, None
     auth = account_dir.read_auth(local, _target(f))
     if isinstance(auth, str):
-        return (NOT_LOCAL, None) if auth == NOT_LOCAL else ("changed", None)
+        return _after_unread(f, local, base, auth, new)
     o = auth[0].get("claudeAiOauth")
     if isinstance(o, dict) and (o.get("accessToken"), o.get("refreshToken")) == base:
         return _keep(local, f, base, new)  # 更新先が旧い組を無効にしたかもしれないので、新しい組を捨てない

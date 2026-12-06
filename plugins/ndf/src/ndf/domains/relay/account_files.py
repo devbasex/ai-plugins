@@ -63,19 +63,50 @@ def keeps_in_keychain() -> bool:
     return sys.platform == "darwin"
 
 
+def _real_dir(path: Path) -> bool:
+    """`path` が実在するディレクトリで、symlink でないか。"""
+    return path.is_dir() and not path.is_symlink()
+
+
 def _guard(target: Target) -> Optional[str]:
     """対象が保存先の直下の専用ディレクトリか（登録済みは `<保存先>/<名前>`、登録の途中は `<保存先>/.pending-<名前>/config`）。
 
-    どのパスの要素も symlink でなく、実パスが保存先の実パスの下にあれば None、外れれば `not_account_local`。"""
+    どのパスの要素も実在するディレクトリ（symlink でない）で、実パスが保存先の実パスの下にあれば None、外れれば
+    `not_account_local`。登録済みの対象だけは、まだ無いことを許す（登録の初回の確定で、本登録の項目を書いてから設定
+    ディレクトリを置くため）。登録の途中の対象は、移された・無い・通常のファイルのどれも拒む。"""
     store = os.path.realpath(target.store)
     config = Path(target.config_dir)
     if target.pending:
-        links, parent = (config.parent, config), Path(os.path.realpath(config)).parent.parent
+        own, parent = _real_dir(config.parent) and _real_dir(config), Path(os.path.realpath(config)).parent.parent
     else:
-        links, parent = (config,), Path(os.path.realpath(config)).parent
-    if any(p.is_symlink() for p in links) or str(parent) != store:
+        own, parent = not os.path.lexists(config) or _real_dir(config), Path(os.path.realpath(config)).parent
+    if not own or str(parent) != store:
         return NOT_LOCAL
     return None
+
+
+def _same_place(a: Union[str, Path], b: Union[str, Path]) -> bool:
+    """2 つのパスが同じ場所か。実パスの文字列か、どちらも在れば実体（`st_dev`・`st_ino`）で比べる。
+
+    大文字小文字を区別しないファイルシステム（macOS の APFS の既定）では、表記の違う 2 つのパスの実パスが同じ文字列に
+    ならないことがあるので、実体でも比べる。"""
+    if os.path.realpath(a) == os.path.realpath(b):
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # noqa: NDF401 ファイル: どちらかが無ければ実体では同じと言えない（実パスの文字列の比較だけで決める）
+        return False
+
+
+def _metered_storage(store: Path, environ: Mapping[str, str]) -> Optional[str]:
+    """従量の接続の子へ渡す `CLAUDE_SECURESTORAGE_CONFIG_DIR`。子の起動と同じ優先順位と検証（`reg.choose_metered`）で選ぶ。
+
+    環境変数 `NDF_SUPERVISE_CLAUDE_FALLBACK` があればそれだけを、無ければ保存した設定を見る。使えない設定では従量の接続の
+    子を起動しないので None。"""
+    decl = reg.choose_metered(store, environ)
+    if decl is None or isinstance(decl, str):
+        return None
+    return decl[0].get("CLAUDE_SECURESTORAGE_CONFIG_DIR")
 
 
 def _shared_services(store: Path, environ: Mapping[str, str]) -> set[str]:
@@ -89,20 +120,20 @@ def _shared_services(store: Path, environ: Mapping[str, str]) -> set[str]:
         if key in environ:
             dirs.append(environ[key])  # 子の中では共有の側の値を `NDF_SHARED_*` が持つ
             break
-    decl, _ = reg.load_metered(store)
-    if decl is not None and "CLAUDE_SECURESTORAGE_CONFIG_DIR" in decl.env:
-        dirs.append(decl.env["CLAUDE_SECURESTORAGE_CONFIG_DIR"])
+    metered = _metered_storage(store, environ)
+    if metered is not None:
+        dirs.append(metered)
     return {keychain.service_name(None), *(keychain.service_name(d) for d in dirs)}
 
 
 def check_target(target: Target) -> Optional[str]:
     """対象がアカウント専用のディレクトリで、共有の設定と別か（I1）。外れれば `not_account_local`、通れば None。
 
-    共有の設定ディレクトリとは実パスで、共有の側の項目とはサービス名で比べ、どちらかが一致すれば拒む。項目に触れない。"""
+    共有の設定ディレクトリとは実パスと実体の番号で、共有の側の項目とはサービス名で比べ、どれかが一致すれば拒む。項目に触れない。"""
     refused = _guard(target)
     if refused:
         return refused
-    if os.path.realpath(target.config_dir) == os.path.realpath(reg.shared_config_dir(target.environ)):
+    if _same_place(target.config_dir, reg.shared_config_dir(target.environ)):
         return NOT_LOCAL
     if keychain.service_name(target.config_dir) in _shared_services(target.store, target.environ):
         return NOT_LOCAL
@@ -142,7 +173,11 @@ def _dumps(body: dict[str, Any]) -> str:
 
 
 def _read_item(target: Target) -> Union[tuple[dict[str, Any], str], str]:
-    """macOS の `read_auth`。本登録の項目だけを読み、(中身, 組の `pair_hash`) か理由の符号を返す。"""
+    """macOS の `read_auth`。本登録の項目だけを読み、(中身, 組の `pair_hash`) か理由の符号を返す。
+
+    登録の途中の対象は、項目に触れずに `not_account_local`（途中の項目を扱うのは登録用の `item_*` だけ）。"""
+    if target.pending:
+        return NOT_LOCAL
     refused = check_target(target)
     if refused:
         return refused
@@ -343,17 +378,18 @@ def _apply(d: int, generation: str, local: Fixed, target: Target) -> str:
         return "kept"
     pending, pst = _load(opened[0]), opened[1]
     pending = pending if isinstance(pending, dict) else {}
-    auth = read_auth(local, target)
-    if isinstance(auth, str):
-        return "kept"
-    body, st = auth
     oauth = pending.get("claudeAiOauth")
-    if pending.get("generation") == generation and pending.get("base") == _pair_of(body) and isinstance(oauth, dict):
-        if not replace_auth(local, target, st, oauth, body):
+    out = "none"  # 再登録・利用者のログイン・claude の更新が後なので捨てる
+    # 世代の違う・壊れた保留は資格情報を読まずに捨てる（macOS で読めないまま残すと、取得のたびに `security` を打ち直す）
+    if pending.get("generation") == generation and isinstance(oauth, dict):
+        auth = read_auth(local, target)
+        if isinstance(auth, str):
             return "kept"
-        out = "written"
-    else:
-        out = "none"  # 再登録・利用者のログイン・claude の更新が後なので捨てる
+        body, st = auth
+        if pending.get("base") == _pair_of(body):
+            if not replace_auth(local, target, st, oauth, body):
+                return "kept"
+            out = "written"
     with suppress(OSError):  # noqa: NDF402 ファイル: 消えた保留はそのまま
         now = os.stat(reg.PENDING_FILE, dir_fd=d, follow_symlinks=False)
         if (now.st_dev, now.st_ino) == (pst.st_dev, pst.st_ino):

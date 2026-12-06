@@ -22,7 +22,7 @@ import shutil
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
 import psutil
 from filelock import FileLock, Timeout
@@ -636,6 +636,23 @@ def parse_declared(raw: str) -> dict[str, str]:
     if metered_kind(out) is None:
         raise DeclError("headers" if {"ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS"} <= out.keys() else "unclassified")
     return out
+
+
+def choose_metered(store: Path, environ: Mapping[str, str]) -> Union[tuple[dict[str, str], bool], str, None]:
+    """従量の接続の設定 (変数の組, 保存した設定か)。無ければ None、使えなければ値を含まない理由の符号。
+
+    環境変数の設定は `parse_declared` の検証（符号は `DeclError.code`）、保存した設定は `load_metered` の検証で、壊れていれば
+    `broken`。子の起動（`account_choice.metered_decl`）と資格情報の保存先の確かめ（`account_files`）が同じ順に選ぶ。"""
+    raw = declared_env(environ)
+    if raw is None:
+        decl, broken = load_metered(store)
+        if broken is not None:
+            return "broken"
+        return (dict(decl.env), True) if decl is not None else None
+    try:
+        return parse_declared(raw), False
+    except DeclError as exc:
+        return exc.code
 
 
 def fallback_env(store: Path, environ: Mapping[str, str]) -> dict[str, str]:

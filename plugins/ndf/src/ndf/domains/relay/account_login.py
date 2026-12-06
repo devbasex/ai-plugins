@@ -28,7 +28,7 @@ from ndf import identity
 from ndf.adapters import claude as claude_adapter
 from ndf.adapters import cli_floor
 from ndf.contracts import facts, limits
-from ndf.domains.relay import account_register
+from ndf.domains.relay import account_files, account_register
 from ndf.domains.relay import account_registry as reg
 
 PENDING_TTL = 600.0  # 登録の途中の状態の期限（秒。旧いと同じ）
@@ -138,6 +138,15 @@ def check_name(store: Path, name: str) -> None:
         raise LoginError("refused", f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}")
 
 
+def _pending_config(store: Path, name: str) -> Path:
+    """ログインの子へ渡す途中の設定ディレクトリ。Linux は従来どおり途中のディレクトリ（`pending_dir`）の下で、OS が辿る
+    パスを作るディレクトリと同じにする（保存先の指定に symlink の直後の `..` があっても、字面の正規化で親が分かれない）。
+    macOS は Keychain の項目の名前の元の文字列（`child_config_dir`。I17）。"""
+    if account_files.keeps_in_keychain():
+        return reg.child_config_dir(store, name, pending=True)
+    return reg.pending_dir(store, name) / "config"
+
+
 def _start_time(pid: int) -> Optional[float]:
     try:
         p = psutil.Process(pid)
@@ -231,7 +240,7 @@ def _read_url(out: Path, proc: subprocess.Popen) -> Optional[str]:
 
 def _start(store: Path, name: str, environ: Mapping[str, str], now: float) -> Added:
     claude = _claude()
-    d, config = reg.pending_dir(store, name), reg.child_config_dir(store, name, pending=True)
+    d, config = reg.pending_dir(store, name), _pending_config(store, name)
     env = auth_env(environ, config)
     require_claude(claude, env)  # 古ければ登録の途中の状態を作らずに止まる
     discard_pending(store, name)
@@ -322,7 +331,7 @@ def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], no
             os.close(fd)
         if not _wait_exit(p):
             raise LoginError("refused", "claude auth login が終わらなかった。登録しない")
-        return _register(store, name, reg.child_config_dir(store, name, pending=True), environ, now, settle)
+        return _register(store, name, _pending_config(store, name), environ, now, settle)
     finally:
         discard_pending(store, name)
 

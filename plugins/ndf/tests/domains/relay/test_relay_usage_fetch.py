@@ -266,6 +266,8 @@ def world(tmp_path, monkeypatch) -> dict:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(shared))
     monkeypatch.delenv("NDF_SHARED_CONFIG_DIR", raising=False)
     monkeypatch.delenv("NDF_ACCOUNTS_DIR", raising=False)
+    # 資格情報の保存先を認証ファイルに固定する（macOS で動かしても本物の Keychain へつながない）
+    monkeypatch.setattr(ad.account_files, "keeps_in_keychain", lambda: False)
     _write_json(shared / ".claude.json", {"projects": {}})
     _write_json(shared / reg.CRED_FILE, {"claudeAiOauth": _oauth(SHARED_ACCESS, "fake-shared-refresh", LATER)})
     store = shared / "ndf" / "accounts"
@@ -563,6 +565,28 @@ def test_i16_refreshed_token_goes_to_pending_when_writing_the_auth_file_fails(wo
     local = ad.check_local(world["store"], world["acc"], world["shared"] / ".claude.json")
     assert ad.apply_pending("g2", local, _target(world)) == "written"
     assert _auth(world)["claudeAiOauth"]["refreshToken"] == NEW_REFRESH
+
+
+@pytest.mark.parametrize("when", ["first", "reread"])
+def test_5138_a_refreshed_token_goes_to_pending_when_the_keychain_cannot_be_read_after_the_post(world, monkeypatch, when):
+    """更新の API の成功の後に Keychain を一時的に読めなくても、新しい組を捨てずに保留へ書く（r1-2）。
+
+    first は応答を当てる前の最初の読み直し、reread は書き込みが偽だった後の読み直しで読めない場合。"""
+    _set_auth(world, _oauth(ACCESS, REFRESH, NOW - 10))
+
+    def locked_out() -> None:
+        if when == "reread":
+            monkeypatch.setattr(
+                ad, "replace_auth", lambda *a: (monkeypatch.setattr(ad, "read_auth", lambda *b: "keychain_unavailable"), False)[1]
+            )
+        else:
+            monkeypatch.setattr(ad, "read_auth", lambda *a: "keychain_unavailable")
+
+    clock, api = _Clock(), _Api(on_post=locked_out)
+    assert _fetch(world, api, clock).error is None
+    assert api.gets == [f"Bearer {NEW_ACCESS}"]
+    pending = json.loads((world["acc"] / reg.PENDING_FILE).read_text(encoding="utf-8"))
+    assert pending["generation"] == "g2" and pending["claudeAiOauth"]["refreshToken"] == NEW_REFRESH
 
 
 def _target(w: dict) -> ad.account_files.Target:
