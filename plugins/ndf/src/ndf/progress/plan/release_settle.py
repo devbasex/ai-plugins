@@ -18,7 +18,6 @@ from ndf.progress import plan as table
 from ndf.progress.lane.types import RELEASE_STUCK
 from ndf.progress.plan import RELEASED
 from ndf.progress.plan import release_assemble as ra
-from ndf.progress.plan import release_withdrawn
 from ndf.progress.plan.run_acts import SETTLE_PHASES
 from ndf.progress.plan.run_decide import WATCHED_STATES
 
@@ -295,17 +294,14 @@ def _record(spec: Mapping[str, Any], ready: lane.Request, done: Mapping[str, Map
 
 
 def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapping[str, str], ports: ra.Ports) -> dict[str, Any]:
-    """HEAD が動いたまとめたリリースの質問を取り下げる（I6）。承認の対象の PR を閉じ、動いた PR のリクエストへ `returned` を書き、
-    `release_ready` を閉じる。動いていないリクエストは結果を持たないまま残り、次の組み立てで新しい PR に載る（承認は新しい PR で取り直す）。
-
-    リモートのリリースブランチ・手元の作業場所・ローカルのブランチは消さない。取り下げは利用者の回答を待たずに起きるので、戻せない
-    削除をこの経路で行わない（release-steps.md は、ブランチの削除の前に人の承認を求める）。ブランチか手元が残っていれば `release_leftover` を
-    開く。残すなら知らせを閉じるだけで、消すときだけ利用者の承認を得る（development-workflow の parallel.md の「まとめたリリース」の 3）。
+    """HEAD が動いたまとめたリリースの質問を取り下げる（I6）。承認の対象の PR を閉じてブランチを消し（承認されなかったときと同じ
+    片付け `cleanup_bump`。消せなければ `release_leftover`）、動いた PR のリクエストへ `returned` を書き、`release_ready` を閉じる。
+    動いていないリクエストは結果を持たないまま残り、次の組み立てで新しい PR に載る（承認は新しい PR で取り直す）。
 
     回答の記録（`ndf lanes request answer`）と同じリクエストごとの排他を、確かめから書き込みまで持つ。回答は排他の中で証跡を
     GitHub へ書いてから計画へ記録するので、証跡だけが残って計画に無い回答を作らない。排他を取れなければ取り下げだけを次の観測まで
     待ち（`wait`。観測をすぐにやり直さず、ほかのレーンの手へ進む）、そのとき決め直す。
-    PR を閉じる GitHub の呼び出しは計画の書き込みのトランザクションの外で行い、ほかのレーンの記録を待たせない。保存先は 1 回だけ開き、
+    片付けの GitHub の呼び出しは計画の書き込みのトランザクションの外で行い、ほかのレーンの記録を待たせない。保存先は 1 回だけ開き、
     確かめと書き込みのトランザクションで使い回す。"""
     with store.open_store(spec["url"], Path(spec["root"])) as st, contextlib.ExitStack() as stack:
         try:
@@ -314,23 +310,8 @@ def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapp
             return {"ok": True, "step": "wait", "detail": "まとめたリリースの質問へ回答を書いているので、取り下げを次の観測まで待つ"}
         if not _unchanged(spec, ready, st):
             return ra._moved_on("観測の後にまとめたリリースの回答か起動の記録が変わった")
-        return _write_withdrawal(spec, ready, moved, _close_withdrawn(ready, ports), st)
-
-
-def _close_withdrawn(ready: lane.Request, ports: ra.Ports) -> Optional[dict[str, Any]]:
-    """取り下げた版上げの PR が開いていれば閉じる。ブランチと手元は消さず、リモートか手元に残っていれば `release_leftover` の中身を返す。
-
-    PR を閉じた後に手元を読めなくても、未確認の場所と理由を知らせに載せて取り下げを書き切る（読み直しは次の組み立ての前。r14-6）。"""
-    number = ready.body.get("pr")
-    if number is not None:
-        got = ports.pull(int(number))
-        if got is not None and got["state"] == ra.PR_OPEN:
-            ports.close_pull(int(number))
-    left = release_withdrawn.left_in(ready.body, ports, unsure=(ra.PortError,))
-    if left is None:
-        return None
-    kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
-    return {"kind": ra.RELEASE_LEFTOVER, "ready": ready.key, "current_head": left[0], "reason": left[1], **kept}
+        done, reason = ra.cleanup_bump(ready.body, ports)
+        return _write_withdrawal(spec, ready, moved, None if done else _leftover_of(ready, reason, ports), st)
 
 
 def _unchanged(spec: Mapping[str, Any], ready: lane.Request, opened: store.Store) -> bool:
@@ -354,9 +335,9 @@ def _write_withdrawal(
         _close_waiting(conn, spec["plan_id"], view)
         out: dict[str, Any] = {"ok": True, "step": "withdraw"}
         if leftover is not None:
-            reason = f"取り下げたリリースのブランチが残っている: {leftover['reason']}"
+            reason = f"取り下げたリリースのブランチを削除できない: {leftover['reason']}"
             out["request"] = table.open_request(conn, spec["plan_id"], leftover, reason, ra.ACTOR)
-        table.withdraw_ready(conn, spec["plan_id"], view, ready.key, "スプリントの PR の HEAD が動いたので質問を取り下げた", ra.ACTOR)
+        table.close_request(conn, spec["plan_id"], ready.key, "スプリントの PR の HEAD が動いたので質問を取り下げた", actor=ra.ACTOR)
     return out
 
 
@@ -381,7 +362,7 @@ def _finish_release(spec: Mapping[str, Any], ready: lane.Request, step: str, lef
 
 
 def _leftover_of(ready: lane.Request, reason: str, ports: ra.Ports) -> dict[str, Any]:
-    """削除できなかったブランチを知らせる `release_leftover` の中身（却下の片付け）。"""
+    """削除できなかったブランチを知らせる `release_leftover` の中身（却下の片付けと、質問の取り下げが共有する）。"""
     kept = {k: ready.body.get(k) for k in ("batch", "pr", "branch", "recorded_head")}
     return {
         "kind": ra.RELEASE_LEFTOVER,
