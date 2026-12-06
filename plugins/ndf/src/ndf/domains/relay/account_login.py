@@ -707,6 +707,7 @@ def _recheck_commit(store: Path, name: str, environ: Mapping[str, str], rec: dic
     違えば別の項目を扱うことになるので、何も消さずに記録を残して止まる。同じなら、確定を始めたときの登録の世代が今も同じか
     （壊れていた登録は、確定自身が `account.json` を途中のディレクトリへ移したときだけ、無い状態も同じとみなす）、
     名前が API キーと重ならないか、同じメールアドレスと組織の別の登録が無いかを見て、外れれば確定を捨てる。"""
+    target = _target(store, name, environ)
     if account_register.commit_keys(store, name, environ) != rec["keychain"]:
         raise LoginError(
             "precondition",
@@ -715,19 +716,13 @@ def _recheck_commit(store: Path, name: str, environ: Mapping[str, str], rec: dic
         )
     old = rec["old_generation"]
     if current != old and not (old == "" and current is None and account_register.set_aside_by_commit(store, name)):
-        account_register.abandon(
-            _target(store, name, environ), rec, _start_over(name, f"確定を止めている間に {name} の登録が外されたか置き換わった")
-        )
+        account_register.abandon(target, rec, _start_over(name, f"確定を止めている間に {name} の登録が外されたか置き換わった"))
     if name in reg.key_names(store):
-        account_register.abandon(
-            _target(store, name, environ), rec, LoginError("invalid", f"名前が登録済み API キーと重なる: {name}。途中の登録を捨てた")
-        )
+        account_register.abandon(target, rec, LoginError("invalid", f"名前が登録済み API キーと重なる: {name}。途中の登録を捨てた"))
     who = account_register.commit_identity(rec)
     owner = owner_of(store, who.email, who.org_id, other_than=name)
     if owner:
-        account_register.abandon(
-            _target(store, name, environ), rec, LoginError("refused", f"同じメールアドレスと組織で登録済み: {owner}。途中の登録を捨てた")
-        )
+        account_register.abandon(target, rec, LoginError("refused", f"同じメールアドレスと組織で登録済み: {owner}。途中の登録を捨てた"))
 
 
 def _resume_started(store: Path, name: str, environ: Mapping[str, str], rec: dict[str, Any]) -> tuple[Optional[dict[str, Any]], bool]:
