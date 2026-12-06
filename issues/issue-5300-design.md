@@ -62,16 +62,17 @@ graph TD
 
 - 1 つの Issue の文書が 1 つのディレクトリにまとまるので、文書がそろっているかが一覧から分かるようになる
 - 閉じた Issue の文書は、確定仕様化が通らなかった場合も取りやめた場合も、同じ検査が見つけるようにする。消し方は文書の状況で変わるため、検査は知らせるだけにして、消す手順は既存のものに任せる（決定 4・5）
-- 作業場所では旧い形のパスを読まない。移行は、工程を進める AI が旧い形のファイルを見つけたときに `ndf records issues migrate` で 1 回行う。記録した過去のコミットを読むときだけ、旧い形のパスも読む（決定 3）
+- 作業場所では旧い形のパスを読まない。移行は、工程を進める AI が旧い形のファイルを見つけたときに `ndf records issues migrate` で 1 回行う。過去のコミットと工程の記録を読むときだけ、旧い形のパスを新しい形へ対応付けて読む（決定 3）
 
 ## 構成要素
 
 | 要素 | 責務 |
 | --- | --- |
 | `issue_docs`（既存。拡張） | パスの形の唯一の定義。文書の種類ごとにパスを組み立てる関数と、パスから Issue の番号を読む関数を持つ。ほかのモジュールが持つ同じ形の正規表現と定数は消す |
-| 文書を読み書きする側（`requirements_docs`・`requirements_history`・`design_results`・`plan idle`・`units_files`・`units_read`・`docrebuild`・`materials`・`loop design_tests`・`records requirements`） | `issue_docs` だけからパスと形を得る。`issues/` の直下の 1 階層を前提にした読み方を、Issue のディレクトリを 1 階層下りる読み方に変える。記録が指す過去のコミットを読む側は、決定 3 の「過去のコミットを読む経路」に従う |
+| 文書を読み書きする側（`requirements_docs`・`requirements_history`・`design_results`・`plan idle`・`units_files`・`units_read`・`docrebuild`・`materials`・`loop design_tests`・`records requirements`） | `issue_docs` だけからパスと形を得る。`issues/` の直下の 1 階層を前提にした読み方を、Issue のディレクトリを 1 階層下りる読み方に変える。過去のコミットと工程の記録を読む側は、決定 3 の「履歴を読む経路」に従う |
+| `ndf progress next`（既存。拡張） | 次の工程を返す前に、そのスプリントの作業場所の旧い形のファイルと参照を調べ、あれば `migrate` のコマンドを返す（決定 3） |
 | `issues_decide`（新設。純粋な判定） | Issue のディレクトリの一覧と各 Issue の開閉から、閉じた Issue の文書を決める。旧い形のパスから新しい形のパスへの移行の計画も作る。ファイルと GitHub に触れない |
-| `issues_cmd`（新設。`ndf records issues check`・`migrate`） | 作業場所のファイル（追跡しているものと追跡していないもの）と GitHub の開閉を読み、`issues_decide` へ渡し、結果 JSON を返す。`migrate` はファイルを移し、用語集の保存元（`pending_source`）を書き換え、要求の工程の出力に記録した旧い形のパスを記録し直す |
+| `issues_cmd`（新設。`ndf records issues check`・`migrate`） | 作業場所のファイル（追跡しているものと追跡していないもの）と GitHub の開閉を読み、`issues_decide` へ渡し、結果 JSON を返す。`migrate` はファイルを移し、移行が済んだ用語集の保存元（`pending_source`）を書き換える。工程の記録は書き換えない |
 | `spec.finalize`（既存。拡張） | 文書を消した後、Issue のディレクトリが空になっていればそのディレクトリも消す |
 | ワークフロー `issues-stale.yml`（新設） | 週 1 回と手動で `check` を打ち、見つかれば失敗にして知らせる |
 | 手順書 28 本 | 文書のパスを新しい形で書く。`worktree` の手順に `check` と、結果ごとの扱い（決定 4）を足す |
@@ -87,19 +88,18 @@ sequenceDiagram
     participant H as GitHub
     participant J as issues_decide
     起動->>C: ndf records issues check
-    C->>D: issues/ の直下に旧い形のファイルがあるかを読む
-    alt 旧い形のファイルがある
-        C-->>起動: stopped（check_failed・legacy_layout の一覧）。GitHub は読まない
-    else 無い
-        C->>D: issues/ の直下のディレクトリ名から番号を読む
-        C->>H: 番号ごとの開閉を 1 回の問い合わせで読む
-        alt 1 つでも読めない
-            C-->>起動: stopped（github）。残っていないとは言わない
-        else すべて読めた
-            C->>J: ディレクトリと開閉
-            J-->>C: 番号がすべて閉じたディレクトリ
-            C-->>起動: 残っていれば stopped（check_failed・stale_docs の一覧）。無ければ ok
-        end
+    C->>D: 旧い形のファイルと用語集の旧い形の参照を読む
+    C->>D: issues/ の直下のディレクトリ名から番号を読む
+    C->>H: 番号ごとの開閉を aliased_partial で読む
+    H-->>C: 読めた番号の開閉と、読めなかった番号
+    C->>J: ディレクトリと開閉
+    J-->>C: 番号がすべて閉じたディレクトリ
+    alt 1 つでも読めなかった
+        C-->>起動: stopped（github）。旧い形・stale_docs・unreadable の行を並べる。残っていないとは言わない
+    else 行が 1 つ以上ある
+        C-->>起動: stopped（check_failed）。旧い形と stale_docs の行を並べる
+    else 行が無い
+        C-->>起動: ok
     end
 ```
 
@@ -109,31 +109,36 @@ sequenceDiagram
 
 | コマンド | 入力 | 出力（結果 JSON） |
 | --- | --- | --- |
-| `ndf records issues check [--root <ディレクトリ>]` | `--root` は調べる作業場所（既定は `--cwd` のリポジトリのルート）。何も書き換えない | 下の表 |
-| `ndf records issues migrate [--root <ディレクトリ>] [--dry-run] [--with-settings]` | 旧い形のファイルを新しい形へ移す。`--with-settings` を付けたときだけ `.ndf/glossary.json` の対象パスも書き換える | 移したファイルの一覧（`items`）と、移さずに残したファイルの一覧（`category` が `left`。理由を添える）。`--dry-run` は何も書かない。旧い形のファイルも未更新の参照も無ければ `ok` で `items` は空 |
+| `ndf records issues check [--root <ディレクトリ>]` | `--root` は調べる作業場所（既定は `--cwd` のリポジトリのルート）。Git の ref は受けない。何も書き換えない | 下の表 |
+| `ndf records issues migrate [--root <ディレクトリ>] [--dry-run] [--with-settings]` | 作業場所の旧い形のファイルと、用語集に残った旧い形の参照を新しい形へ移す。どのファイルを動かすかは決定 3 の「`migrate` が動かすもの」にある。`--with-settings` を付けたときだけ `.ndf/glossary.json` の対象パスも書き換える | 移したファイル（`category` が `moved`）と、移さずに残したファイル（`category` が `left`。理由は `reason`）の一覧。`--dry-run` は何も書かない。移すものも残すものも無ければ `ok` で `items` は空 |
 
-`check` は、作業場所のパスを `--root` で受ける。Git の ref は受けない。ブランチの中身を調べるときは、そのブランチから作った worktree を `--root` に渡す（決定 7）。
+ブランチの中身を調べるときは、そのブランチから作った worktree を `--root` に渡す（決定 7）。
 
-`check` の結果 JSON は、既存の停止理由（`contracts/causes/`）だけを使う。新しい停止理由は足さない。見つけたものの種類は、`items` の各行の `category` で見分ける。
+`check` は、見つけたものをすべて `items` に並べ、種類を `category` で分ける。
 
-| 状況 | `status` | `cause.kind`（既存） | `items` |
-| --- | --- | --- | --- |
-| 閉じた Issue の文書も旧い形のファイルも無い | `ok` | — | 空 |
-| `issues/` の直下に旧い形のファイル（`issue-<番号の並び>-…`）がある | `stopped` | `check_failed` | 旧い形のファイル 1 つに 1 行。`category` は `legacy_layout` |
-| 開閉を 1 つでも読めない | `stopped` | `github` | 読めた分で閉じていると決まったディレクトリ（`category` は `stale_docs`）と、読めなかった番号を持つディレクトリ（`category` は `unreadable`） |
-| 閉じた Issue の文書が残っている | `stopped` | `check_failed` | 閉じた Issue のディレクトリ 1 つに 1 行。`category` は `stale_docs` |
+| `category` | 当たるもの |
+| --- | --- |
+| `legacy_layout` | `issues/` の直下に残った旧い形のファイル（`issue-<番号の並び>-…`） |
+| `legacy_reference` | 用語集の `pending_source` に残った旧い形のパス |
+| `stale_docs` | 名前のすべての番号の Issue が閉じた、Issue のディレクトリ |
+| `unreadable` | 開閉を読めなかった番号を持つ、Issue のディレクトリ |
 
-判定は表の上から順に行い、最初に当たった行を返す。旧い形のファイルは手元のファイルだけで決まるので、GitHub を読む前に返す。旧い形のファイルが残っている間は、新しい形のディレクトリだけを見ても閉じた Issue の文書を決めきれないので、`stale_docs` は返さない。`migrate` の後に打ち直すと、次の行へ進む。
+`status` と `cause.kind` は、次の表を上から順に見て、最初に当たった行で決める。`cause.kind` には既存の停止理由（`contracts/causes/`）だけを使い、新しい停止理由は足さない。
 
-`stale_docs` の行は `{numbers, path, files}` の形で、`files` に中のファイルを 1 つずつ `{path, tracked, generated, glossary_terms}` で並べる。
-
-| 欄 | 意味 | 使う所 |
+| 状況 | `status` | `cause.kind`（既存） |
 | --- | --- | --- |
-| `tracked` | そのファイルを Git が追跡しているか | 決定 5 の消し方を、ファイルごとに分ける |
-| `generated` | ファイルの名前が、NDF の工程が書く種類（決定 1 の表）か | 決定 5 で、自動で片付けるのを NDF が作ったものに限る |
-| `glossary_terms` | そのファイルを `pending_source` に持つ用語集の語 | 決定 5 で、`git rm` の代わりに `spec finalize` を使う |
+| 開閉を問い合わせた番号のうち、1 つでも読めなかった | `stopped` | `github` |
+| `items` が 1 行以上ある | `stopped` | `check_failed` |
+| 開閉をすべて読めて、`items` が空 | `ok` | — |
 
-`check` が見るのは、旧い形のファイルを除くと、`issues/` の直下の Issue のディレクトリだけである。名前が `<番号>` か `<番号>-<番号>…`（`^[1-9][0-9]*(-[1-9][0-9]*)*$`）のディレクトリがこれに当たる。番号を持たない文書とそれ以外の名前のディレクトリは見ない。
+- 旧い形のファイルは、開閉を判定しない。旧い形のファイルがあっても、新しい形のディレクトリの開閉の判定は続ける。`migrate` が `left` で残したファイルがある間も、閉じた Issue の文書を見つけられるようにするためである
+- 開閉は、LIB1 の `aliased_partial` で読む。`nodes`（中で使う `aliased`）は途中で失敗すると読めた分も返さないので使わない。問い合わせ全体が失敗したときは、すべてのディレクトリが `unreadable` になる。一部の番号だけを読めなかったときは、読めた分の `stale_docs` と、読めなかった分の `unreadable` を一緒に返す
+
+`stale_docs` の行は `{category, numbers, path, entries}` の形にする。`entries` には、ディレクトリの中のファイルを 1 つずつ `{path, tracked, glossary_terms}` で並べる。`tracked` はそのファイルを Git が追跡しているか、`glossary_terms` はそのファイルを `pending_source` に持つ用語集の語である。決定 5 は、この 2 つでファイルごとの消し方を決める。
+
+結果 JSON の形は `contracts/schemas/io/records.result.schema.json` が決めている。`items` の要素は閉じていて、スキーマに載っていない欄を持つと標準の検証で拒まれる。この設計では、`items` の要素に `category`・`numbers`・`entries`・`reason` を足す。既存の `files`（文字列の配列）は、今の使い方のまま残す。ファイルごとのオブジェクトは、新しい欄 `entries` に置く。2 つのコマンドの引数は `records.args.schema.json` に足す。
+
+`check` が見るのは、旧い形のファイルと用語集の参照を除くと、`issues/` の直下の Issue のディレクトリだけである。名前が `<番号>` か `<番号>-<番号>…`（`^[1-9][0-9]*(-[1-9][0-9]*)*$`）のディレクトリがこれに当たる。番号を持たない文書とそれ以外の名前のディレクトリは見ない。
 
 開閉を問い合わせる番号は、対象のディレクトリ名に含まれる番号を重複なく集めたものである。問い合わせ先のリポジトリは、ほかの `ndf` のコマンドと同じく、作業場所の Git のリモートから既存の GitHub の読み出し（LIB1）が決めるリポジトリである。CI でも同じ解き方を使い、別の照会先を持たない。
 
@@ -158,7 +163,7 @@ sequenceDiagram
 | 実装計画 | `plan.md` |
 | ユニットのファイル | `plan.units.json` |
 
-- 表に無い名前の旧い形のファイル（2026-12-06 の `main` の `issue-159-telemetry.md`・`issue-4879-design-detail-2.md`・`issue-5007-criterion10.md` など）は、番号の並びの後ろの名前をそのまま使い、`issues/<番号の並び>/<残りの名前>` へ移す（例: `issues/159/telemetry.md`）。名前で種類を決められないので、決定 5 では NDF が作ったものとして扱わない（`generated` が偽）
+- 表に無い名前の旧い形のファイル（2026-12-06 の `main` の `issue-159-telemetry.md`・`issue-4879-design-detail-2.md`・`issue-5007-criterion10.md` など）は、番号の並びの後ろの名前をそのまま使い、`issues/<番号の並び>/<残りの名前>` へ移す（例: `issues/159/telemetry.md`）
 - 名前に番号が 2 つ以上ある旧い要求仕様書（2026-12-06 の `main` の `issue-4061-4062-4064-requirements.md`）は、`migrate` が移さずに残し、`left` として返す。要求仕様書は番号が 1 つのディレクトリにだけ置くので、どの番号の要求かを決めずに機械で置くと、新しい読み手が見つけられない。残したファイルは、既存の手順（`requirements-design` の `references/in-progress-work.md` の「コピーの名前が複数の番号を持つ」の行）で Issue ごとに要求を確かめ、番号ごとの要求仕様書へ書き直して消す。書き直すまでは `check` が `legacy_layout` で知らせ続ける
 - 理由: 番号の並びをディレクトリ名にすると、「名前に含む番号のどれで引いても見つかる」今の規則が、ディレクトリ名を見る 1 回の走査で成り立つ。要求仕様書は設計より先に書かれるので、保存先を設計の判断（まとめるか）に左右されない形にする。ファイルの名前から番号を外すので、`issue-<番号>-` を前提にした正規表現が要らなくなる。確定仕様化を終えた Issue は、ディレクトリごと消せば残りが無い。表に無い名前を後ろの名前のまま移すのは、名前の意味を推測して付け替えると、書いた人が付けた名前で探せなくなるからである
 - 採らなかった案: 全文書を最小の番号のディレクトリに置く（ほかの番号からは全ディレクトリのファイル名を走査するまで見つからない）
@@ -179,105 +184,123 @@ sequenceDiagram
 ### 決定 3: パスの形を `issue_docs` の 1 か所へ集め、旧い形は読まず、移行コマンドで最終形へ移す
 
 - 質問: スプリントの途中にある利用者が工程を最初からやり直さずに続けるため、旧い形のパスを読み続けるか、移行の手順を用意するか
-- 選んだ案: `issue_docs` が文書の種類ごとにパスを組み立てる関数と、パスから番号を読む関数を持つ。ユニットのファイル・組み直しの関門・収集・手順書の例などが持つ同じ形の正規表現と定数は消し、`issue_docs` を呼ぶ形にする。作業場所のファイルを読み書きする処理には、旧い形のパスを読む処理を足さない。`ndf records issues migrate` が `issue-<番号の並び>-<残りの名前>` のファイルを新しい形へ移し（決定 1）、用語集の保存元（`pending_source`）の旧いパスを書き換える。`.ndf/glossary.json` の対象パスは、`--with-settings` を付けたときだけ書き換える。`migrate` の細かい約束は、次の 4 つの小見出しに書く
+- 選んだ案: `issue_docs` が文書の種類ごとにパスを組み立てる関数と、パスから番号を読む関数を持つ。ユニットのファイル・組み直しの関門・収集・手順書の例などが持つ同じ形の正規表現と定数は消し、`issue_docs` を呼ぶ形にする。作業場所のファイルを読み書きする処理には、旧い形のパスを読む処理を足さない。`ndf records issues migrate` が `issue-<番号の並び>-<残りの名前>` のファイルを新しい形へ移し（決定 1）、用語集の保存元（`pending_source`）の旧いパスを書き換える。`.ndf/glossary.json` の対象パスは、`--with-settings` を付けたときだけ書き換える。`migrate` と履歴の読み方の約束は、次の 4 つの小見出しに書く
 
-#### 過去のコミットを読む経路
+#### 履歴を読む経路
 
-作業場所の書き込み先を移すことと、記録が指す過去のコミットから当時の文書を読むことは分けて扱う。過去のコミットは書き換えられないので、`migrate` では新しい形にできない。
+過去のコミットと工程の記録は、書き換えない履歴である。`migrate` はこれらを新しい形にできないので、読む側が旧い形のパスを新しい形のパスへ対応付ける。作業場所のファイルを読み書きする処理には、この対応付けを使わない。
 
-- 対象は、記録に残した SHA のツリーを読む 2 つの処理である。`requirements_history.release_docs` は、本番に入れたコミットと過去の PR の head から要求仕様書を読む。`design_results.scope_of` は、設計の PR のマージコミットから設計書と詳細設計書を読む
-- この 2 つは、まず新しい形のパスを読み、そのコミットに無ければ旧い形のパスを読む。旧い形のパスを組み立てる関数は `issue_docs` に置き、Git のツリーを読む処理からだけ呼ぶ。作業場所のファイルには使わない
-- `requirements_history` は、全 Issue に共通の 1 つのディレクトリ（`requirements_path(1)` の親）とファイル名（basename）をキーにする前提をやめる。`issues/` からの Issue ごとの相対パス（`<番号>/requirements.md`、旧い形なら `issue-<番号>-requirements.md`）をキーにする。削除の直前のツリーは、複数の番号の分を 1 回の `git ls-tree -r` でまとめて読む
-- テスト: 旧い形の要求仕様書だけを持つコミットの SHA を記録に置き、版上げの後の `release_docs` と `scope_of` が当時の文書を読めること。同じ名前（`requirements.md`）の文書を 2 つの番号が持つコミットで、番号を取り違えないこと
+- 対応付けは、`issue_docs` の 1 つの関数にする。旧い形のパスを受け、名前だけから新しい形のパスを返す。名前に番号が 2 つ以上ある要求仕様書のように行き先が決まらないパスには、行き先が無いと返す
+- Git の履歴とツリーを読む処理は、番号ごとに新しい形と旧い形の両方のパスを候補にする。当たるのは次の 4 つの処理である
+  - `requirements_docs.lookup`: `--ref` で指定したコミットと、ブランチの起点のツリーを読む（`ndf records requirements show --ref` など）
+  - `requirements_history.branch_deleted_reading`: ブランチで消えた要求仕様書を、削除の履歴から読む
+  - `requirements_history.release_docs`: 本番に入れたコミットと、過去の PR の head から要求仕様書を読む
+  - `design_results.scope_of`: 設計の PR のマージコミットから、設計書と詳細設計書を読む
+- パスから番号を読んで確かめる `requirements_decide.parse_doc` は、新しい形と旧い形のどちらのパスも受ける。番号は `issue_docs` の関数で読み、どちらの形にも同じ検証を通す
+- 要求仕様書の履歴は、パスでなく Issue の番号で候補をまとめる。これまでの `requirements_history` は、`requirements_path(1)` の親を全 Issue に共通のディレクトリとし、ファイル名（basename）をキーにしていた。この前提はやめる
+- 履歴は `--no-renames` で読むので、移行のコミットは「旧い形の削除」と「新しい形の追加」に見える。同じコミットが同じ番号の旧い形を消して新しい形を足していれば、配置の変更として扱い、文書の削除に数えない。確定仕様化で消えた本文を探すときは、配置の変更を除いた最後の削除を採る
+- Git の子プロセスを起動する回数は、今の上限を保つ。今の `_History._specs` は、削除のコミットとその親を 1 つの `git cat-file` のセッションでまとめて読み、候補のコミットが増えても子プロセスを増やさない。新しい形では Issue のディレクトリのサブツリーも読む必要があるが、これも同じセッションでツリーのオブジェクトとして読む。コミットごとに `git ls-tree` を起動しない
+- 工程の記録のうち、要求の工程の出力（`requirements_docs` のパスと SHA-256 の組）と移送の進捗（`requirements_move` の事象）は、旧い形のパスのまま残す。読む側は、記録のパスを対応付けた新しい形のパスで照らす。例えば `requirements_stage._last_step` は、記録のパスと問い合わせのパスを、どちらも対応付けた後のパスで比べる。こうすると、移行の後に同じ worktree へ `move-requirements` を打ち直しても移送済みと判定され、結果は 1 回目と変わらない
+- テスト:
+  - 旧い形の要求仕様書だけを持つコミットを `--ref` に渡すと、`ndf records requirements show` が本文を返す。`release_docs` と `scope_of` も、旧い形のコミットの SHA から当時の文書を読める
+  - 移行の後に要求仕様書の本文を直し、確定仕様化で消した履歴から、`release_docs` が確定仕様化の直前の本文を返す。移行の前の本文は返さない
+  - 同じ名前（`requirements.md`）の文書を 2 つの番号が持つコミットで、番号を取り違えない
+  - 要求履歴の 1 回の照会で起動する Git の子プロセスの数が、候補のコミットの数によらず今の上限に収まる
+  - 旧い形のパスで要求の工程の出力と移送の完了を記録した後に `migrate` を打つ。同じ worktree への `move-requirements` の打ち直しが、移送済みとして終わる
 
-#### 移し先との衝突と、途中で失敗したとき
+#### `migrate` が動かすもの
 
-- `migrate` は、ファイルを 1 つも動かす前に、すべての移し先を調べる。移し先に別の中身のファイルが既にあれば、何も書かずに `check_failed` で止まり、衝突したパスの組を返す。上書きはしない。移し先と移し元の中身が同じなら、移し元を消すだけにする
-- `--with-settings` のときは、`.ndf/glossary.json` の書き換えの可否も同じ時点で調べる
-- 用語集の `pending_source` と要求の工程の出力の書き換えは、移し元のファイルの有無から決めない。旧い形のパスから新しい形のパスへの対応は名前だけで決まるので、旧い形のパスを持つ参照を見つければ書き換える。ファイルを移した後に書き換えで失敗しても、打ち直せば残った参照だけが直る
+`migrate` は、追跡しているファイルと追跡していないファイルを分けて扱う。
 
-#### 要求の工程の出力に記録した旧い形のパス
+| ファイル | 打つ場所 | 動かし方 |
+| --- | --- | --- |
+| 追跡している旧い形のファイル | スプリントの worktree | 新しい形へ移す。AI が移行をそのスプリントのブランチにコミットし、移した結果はそのスプリントの PR に載る。人は本番配布の承認で差分を見る |
+| 追跡していない旧い形の要求仕様書で、NDF が作ったと確かめられたもの | メインディレクトリ | 新しい形へ移す |
+| 追跡していない、そのほかのファイル | — | 移さずに `left` で残す。利用者のデータを移す操作（C3）に当たるため、AI が一覧を示して人に移すかを聞く |
 
-要求の工程を終えたスプリントの記録には、出力 `requirements_docs` に旧い形のパスとその SHA-256 が残っている。`migrate` は、要求の工程を開き直さずに、出力だけを新しい形のパスで記録し直す。使うのは、既存の `ndf progress finish`（要求の工程が完了済みなら出力の記録だけを書く `requirements_stage.finish_requirements`）と同じ経路である。
+- 「NDF が作ったと確かめられた」とは、ファイルのパスと SHA-256 の組が、工程の記録の要求の工程の出力（`requirements_docs`）に載っていることである。ファイルの名前だけでは決めない。利用者が同じ名前で作った文書と見分けられないためである
+- メインディレクトリの追跡しているファイルは動かさない。メインディレクトリで移しても未コミットの変更に留まり、どのコミットにも載らないためである。メインディレクトリのこれらのファイルは、移行を載せた PR がマージされた後に `main` を取り込むと新しい形になる
+- 移行を載せる PR は、NDF を更新した後に最初に作業場所を用意したスプリントの PR である。同じ時期に複数のスプリントが同じ移行をコミットしても、移した中身は同じなので、後からマージする側も衝突しない
 
-- 移すのはファイルの場所だけで中身は変わらないので、SHA-256 は同じ値のまま記録する。要求仕様書の本文は書き直さない
-- 要求の工程を開き直さないので、後続の工程（設計・実装など）の記録はそのまま残る。既存の移送の記録（`requirements_move` の事象）は追記だけの記録なので、書き換えない
-- `ndf progress retry` は使わない。`retry` は工程をやり直すための操作で、移行には不要な工程まで打ち直しになる
+#### 移し先との衝突・途中の失敗・参照の書き換え
 
-| 移行の時点 | 要求仕様書の場所 | `migrate` を打つ場所 | 記録し直すもの |
-| --- | --- | --- | --- |
-| 作業場所の用意の前（移送の前） | メインディレクトリ | メインディレクトリ | 要求の工程の出力 |
-| 作業場所の用意の後（移送の後） | スプリントの worktree | その worktree | 要求の工程の出力 |
-| 移送の途中で止まった | 退避先（`.ndf-move-…`）か移送元 | 先に既存の手順で移送を戻すか終える。その後で上の 2 行のどちらか | 上の 2 行と同じ |
+- `migrate` は、ファイルを 1 つずつ扱う。移し先に別の中身のファイルが既にあれば、そのファイルは動かさず、`left`（理由は衝突）で残す。ほかのファイルの移行は続ける。上書きはしない
+- 移し先と移し元の中身が同じとき、移し元が追跡しているファイルなら、worktree のコミットで移し元を消す。追跡していない移し元は消さず、`left`（理由は重複）で残す。追跡していないファイルの削除は戻せない操作（C4）で、本文が同じでも、ファイルのモードなどの属性は Git から戻せないためである
+- 用語集の `pending_source` の旧い形のパスは、移行が済んだと確かめられたときだけ書き換える。済んだとは、作業場所に旧い形のパスのファイルが無く、対応付けた新しい形のパスのファイルがあることである。`left` で残したファイルを指す参照と、行き先が決まらないパスを指す参照は、行き先が決まるまで書き換えない
+- この確かめ方なので、ファイルを移した後に書き換えで失敗した状態から打ち直しても、済んだ参照だけが直り、`left` の参照は残る
+- `--with-settings` のときは、`.ndf/glossary.json` を書き換えられるかを、ファイルを動かす前に調べる
 
-- テスト: 移送の前と後の 2 つの状態をそれぞれ作り、`migrate` の後に要求の工程が完了のまま、出力のパスだけが新しい形になり、SHA-256 と後続の工程の記録が変わらないこと。移送の途中の状態は、移送を戻した後に同じ結果になること
+#### だれが、いつ `migrate` を打つか
 
-#### だれが `migrate` を打つか
+NDF を更新した後の移行は、利用者に打たせない。工程を進める AI が、旧い形のものを見つけたその場で打つ。
 
-NDF を更新した後の移行は、利用者に打たせない。工程を進める AI が、旧い形のファイルを見つけたその場で打つ。
-
-- 工程「作業場所の用意」と再開（`restart`）の手順で、AI が `check` を打つ。`legacy_layout` が返れば、AI が `migrate`（`--with-settings` なし）を打ち、要求の工程の出力も記録し直してから、工程を続ける（決定 4）
-- `migrate` は文書の中身を変えず、場所だけを移す。追跡しているファイルの移動はコミットとして PR に載り、本番配布の承認で人が見るので、打つ前に別の承認は求めない
-- 追跡していないファイルのうち、名前が NDF の工程が書く種類（決定 1 の表）でないものは、利用者のデータを移す操作（C3）に当たるので `migrate` は移さず、`left` として返す。AI は残したファイルを示して人に移すかを聞く
+- 見つけるのは、工程「作業場所の用意」（決定 4）と、スプリントを再開する共通の入口 `ndf progress next <ID>` である。`/ndf:development-workflow #<課題>`・`restart`・`ndf progress next` のどの経路で再開しても、`next` が次の工程を返す前に、そのスプリントの作業場所を調べる。旧い形のファイルか参照（`legacy_layout`・`legacy_reference`）があれば、`next` は次の工程の代わりに `migrate` のコマンドを返す。AI はそれを打ち、追跡しているファイルの移行をコミットしてから、もう一度 `next` を打つ。移行の後にファイルの移動だけが済んで参照の書き換えが残った状態も、`legacy_reference` として同じ経路で見つかる
+- `migrate` は、1 回の作業場所の用意と 1 回の再開につき 1 回だけ打つ。打った後に残った `left` は、警告と人への質問に回す。`next` は `left` だけが残った状態では `migrate` を返さず、次の工程へ進む。こうして `check` と `migrate` を繰り返さない
 - `.ndf/glossary.json` の書き換え（`--with-settings`）は共通原則 C7 の操作である。AI は書き換えの差分を用意して利用者に示し、承認を得てから打つ。それまで、用語集の検査は新しい形の文書を拾わない。止まるのは用語集の検査だけで、工程は止めない
-- `migrate` が衝突で止まったときは、どちらの中身を残すかを AI が決めず、衝突したパスの組を示して人へ戻す
 
-- 理由: 旧い形も読む仕組みを作業場所に足すと、新旧 2 つの形を以後も保つことになる。プロジェクト MVV は普及のフェーズまで互換の仕組みを持たず、移行のコマンドで最終形へ移すと定めている。ただし過去のコミットは移行で書き換えられないので、記録した SHA を読む 2 つの処理だけは旧い形も読む。移行はファイルの移動と参照の書き換えなので、1 回の実行で終わり、打ち直しても結果が変わらない。設定の書き換えは共通原則 C7 の操作なので、利用者が承認したときだけに限る
+- 理由: 旧い形も読む仕組みを作業場所に足すと、新旧 2 つの形を以後も保つことになる。プロジェクト MVV は、普及のフェーズまで互換の仕組みを持たず、移行のコマンドで最終形へ移すと定めている。ただし過去のコミットと工程の記録は書き換えない履歴なので、読む側で旧い形を対応付ける。記録のほうを新しい形で書き直すと、どの記録をどの作業場所の移行と結ぶかを決める仕組みが要り、移送の完了の照合も新旧の両方を見ることになる。追跡しているファイルの移行を worktree のコミットにするのは、メインディレクトリで移しても PR に載らないためである。設定の書き換えは共通原則 C7 の操作なので、利用者が承認したときだけに限る
 - 採らなかった案: 作業場所でも旧い形のパスを読む処理を残す（形が 2 つ残り続け、`issue_docs` が 1 つの形の正本でなくなる）
-- 採らなかった案: 過去のコミットも新しい形のパスだけで読む（版上げの前に記録した SHA から要求と設計を読めなくなり、止まった所から続けられない）
+- 採らなかった案: 過去のコミットも新しい形のパスだけで読む（版上げの前の SHA を `--ref` に渡しても要求と設計を読めず、止まった所から続けられない）
+- 採らなかった案: 工程の記録を新しい形のパスで記録し直す（記録と作業場所の対応を決める仕組みが要り、移送の完了の照合が新旧で割れる）
 - 採らなかった案: `migrate` が設定も黙って書き換える（C7）
-- 採らなかった案: 要求の工程の出力を `ndf progress retry` で直す（工程の開き直しになり、後続の工程まで打ち直す）
+- 採らなかった案: メインディレクトリで追跡しているファイルを移す（未コミットの変更に留まり、worktree には旧い形が残る）
 - 採らなかった案: 更新の後に利用者が `migrate` を打つ（判断の要らない操作を利用者に求める）
-- 代償: 比べた 3 製品は移行のツールを持たず、アーカイブへ移す（PRD2）か規約だけを決めている。移行のツールは自前で作る。旧い形のパスを組み立てる関数が、過去のコミットを読むためだけに `issue_docs` に残る。手順は実装の PR の「移行の手順」に書く
+- 代償: 比べた 3 製品は移行のツールを持たず、アーカイブへ移す（PRD2）か規約だけを決めている。移行のツールは自前で作る。旧い形のパスを新しい形へ対応付ける関数が、履歴を読むためだけに `issue_docs` に残る。手順は実装の PR の「移行の手順」に書く
 - 作り方: 自前で作る
 - 比べた候補: PRD1 / PRD2 / PRD3
-- 根拠: Value 4「旧い設定の形を残す互換の仕組みを持たず、移行のコマンドできれいな最終形へ移す」・Value 3「版上げ・再起動・セッションの入れ替えをまたいでも、進行中の作業と人の回答は失われず、止まった所から続く」・Value 1「ワークフロー上の課題（再起動・告知・確認）で、利用者に操作を求めない」・Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 11）。Value 4 は、作業場所で旧い形を読まず移行のコマンドで移す根拠である。Value 3 は、過去のコミットを旧い形でも読む経路と、要求の工程を開き直さずに出力だけを記録し直す経路の根拠である。Value 1 は、移行を利用者でなく AI が打つ根拠である。Value 11 は、パスの形を `issue_docs` の 1 か所に集める根拠である
+- 根拠: Value 4「旧い設定の形を残す互換の仕組みを持たず、移行のコマンドできれいな最終形へ移す」・Value 3「版上げ・再起動・セッションの入れ替えをまたいでも、進行中の作業と人の回答は失われず、止まった所から続く」・Value 1「ワークフロー上の課題（再起動・告知・確認）で、利用者に操作を求めない」・Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 11）。Value 4 は、作業場所で旧い形を読まず、移行のコマンドで移す根拠である。Value 3 は、過去のコミットと工程の記録を読む側で旧い形を対応付け、どの再開の経路からでも移行してから続ける根拠である。Value 1 は、移行を利用者でなく AI が打つ根拠である。Value 11 は、パスの形と新旧の対応付けを `issue_docs` の 1 か所に集める根拠である
 
 ### 決定 4: 閉じた Issue の文書は、読むだけの検査が見つけて知らせる
 
 - 質問: 閉じた Issue の文書を見つける仕組みを、CI の検査・工程の検査・片付けの工程のどれに置くか。見つけたときに知らせるだけか、消すところまで行うか
 - 選んだ案: 読むだけの `ndf records issues check` を 1 つ置き、2 か所から打つ。1 か所目は、週 1 回と手動で動くワークフロー `issues-stale.yml` である。見つかれば失敗にし、必須のチェックにはしない。2 か所目は工程「作業場所の用意」（`worktree` の手順）で、メインディレクトリに対して打つ。閉じた Issue の判定は「ディレクトリ名のすべての番号が GitHub で閉じている」とする。開いている Issue が 1 つでも含まれるディレクトリは当てない。開閉を読めなければ、`check` は読めなかったことを知らせて `stopped` を返す
 
-`check` の `stopped` は、検査の結果であって工程の失敗ではない。作業場所の用意は、結果ごとに次のように扱う。どの結果でも、片付けの対象と無関係なスプリントの作業場所は作れる。
+`check` の `stopped` は、検査の結果であって工程の失敗ではない。作業場所の用意が止まるのは、そのスプリント自身の要求仕様書を移せなかったときだけである。ほかの結果では工程を続け、別の Issue の文書や GitHub の一時的な失敗のために、新しいスプリントを止めない。
 
-| 結果（`items` の `category`） | 作業場所の用意 | 扱う人 | 知らせる先 | 片付けを始める条件 |
+作業場所の用意は、次の順に進める。
+
+1. メインディレクトリで `check` を打つ。結果のうち、追跡しているファイルの旧い形と旧い形の参照は、4 で worktree の側を扱う
+2. このスプリントの要求仕様書が旧い形の追跡していないファイルなら、メインディレクトリで `migrate` を打つ。NDF が作ったと確かめられない（決定 3）か、衝突・重複で `left` になったときは、要求仕様書を移送できないので工程を止め、残ったパスと理由を示して人へ戻す。ほかの Issue の旧い形のファイルが `left` で残っても、工程は止めない
+3. worktree を作り、要求仕様書を移送する
+4. worktree で `check` を打つ。追跡している旧い形のファイルか旧い形の参照があれば、worktree で `migrate` を打ち、移行をコミットしてから、もう一度だけ `check` を打つ。`migrate` は 1 回だけ打ち、繰り返さない
+5. 1 と 4 の結果を、次の表で扱う
+
+| 結果（`category`） | 作業場所の用意 | 扱う人 | 知らせる先 | 片付けを始める条件 |
 | --- | --- | --- | --- | --- |
-| `legacy_layout` | `migrate` が終わるまで進めない。`migrate` が通れば続ける。衝突で止まれば工程も止まる | 工程を進める AI が `migrate` を打つ（決定 3）。衝突は人へ戻す | 工程の結果の `warnings`。衝突のときは工程の停止として conductor へ | `migrate` の後に打ち直した `check` の結果で決める |
-| `stale_docs`（`cause.kind` は `check_failed`） | 続ける | 工程を進める AI が決定 5 の片付けをする | 作る PR の本文の一覧と、工程の結果の `warnings` | ファイルごとに決定 5 の条件を満たすときだけ |
-| 開閉を読めない（`cause.kind` は `github`） | 続ける | だれも片付けない | 工程の結果の `warnings` に、読めなかった番号を載せる | 始めない。`stale_docs` の行が一緒に返っても、読めなかった分があるときは片付けない。次の作業場所の用意か週 1 回の CI で打ち直す |
+| `legacy_layout`・`legacy_reference`（`migrate` の後も残ったもの） | 続ける | AI が `left` の一覧を示し、人に移すかを聞く | 工程の結果の `warnings` と、利用者への質問 | — |
+| `stale_docs` | 続ける | AI が決定 5 の確かめをして、人に消すかを聞く | 工程の結果の `warnings` と、利用者への質問。PR の本文には決定 5 で決めた範囲だけを載せる | 人が承認したファイルだけ |
+| `unreadable`（`cause.kind` が `github`） | 続ける | だれも片付けない | 工程の結果の `warnings` に、読めなかった番号を載せる | 読めなかった番号のディレクトリは片付けない。次の作業場所の用意か、週 1 回の CI で打ち直す |
 
-- 理由: 追跡していない文書（メインディレクトリにだけある）は CI から見えない。一方、作業場所の用意は新しいスプリントの最初に必ず通るので、メインディレクトリの残骸を人の気づきに頼らず拾える。CI は、新しいスプリントが始まらない間に溜まるものを拾う。判定を読むだけにすれば、2 か所から同じ結果が得られ、打ち直しても結果が変わらない。必須のチェックにしないのは、無関係な Pull Request（リリースの版上げを含む）を、別の Issue が閉じたことで止めないためである。作業場所の用意を `stale_docs` と GitHub の読み取りの失敗で止めないのも同じ理由で、別の Issue の文書や一時的な読み取りの失敗のために新しいスプリントを始められなくしない
+- 理由: 追跡していない文書（メインディレクトリにだけある）は CI から見えない。一方、作業場所の用意は新しいスプリントの最初に必ず通るので、メインディレクトリの残骸を人の気づきに頼らず拾える。CI は、新しいスプリントが始まらない間に溜まるものを拾う。判定を読むだけにすれば、2 か所から同じ結果が得られ、打ち直しても結果が変わらない。必須のチェックにしないのは、無関係な Pull Request（リリースの版上げを含む）を、別の Issue が閉じたことで止めないためである。作業場所の用意を、閉じた Issue の文書・ほかの Issue の旧い形のファイル・GitHub の読み取りの失敗で止めないのも同じ理由である。別の Issue の文書の承認待ちや一時的な読み取りの失敗のために、依存の無い新しいスプリントを始められなくしない
 - 採らなかった案: 必須の CI の検査にする（Issue が閉じるたびに無関係な Pull Request が落ちる）
 - 採らなかった案: `check` の `stopped` を作業場所の用意の失敗として扱う（別の Issue の文書や GitHub の一時的な失敗で、新しいスプリントを始められない）
+- 採らなかった案: 旧い形のファイルが 1 つでも残る間は作業場所の用意を止める（人が `left` を片付けるまで、どのスプリントも始められない）
 - 採らなかった案: `check` が消すところまで行う（決定 5）
 - 採らなかった案: Issue を閉じる操作の中で文書を消す（取りやめた Issue は閉じる場所が決まらず、確定仕様化の前に閉じると文書を失う）
 - 代償: 週 1 回の CI が失敗しても、知らせが届くだけで消えはしない。スプリントが始まるまで文書が残りうる。Issue の開閉は既存の GitHub の読み出し（LIB1）を使い、判定の部分だけを新しく書く
 - 作り方: 自前で作る
 - 比べた候補: LIB1 / PRD2
-- 根拠: Value 6「定期的に棚卸しが行われ、使わなくなったコード・設定・文書・Issue と、片付け漏れが見つかって整理される」・Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」（MVV バージョン 11）。Value 6 は、週 1 回の CI と作業場所の用意の 2 か所で片付け漏れを人の気づきに頼らず見つける根拠である。Value 3 は、`check` を読むだけにして、どこから何度打っても同じ結果にする根拠である
+- 根拠: Value 6「定期的に棚卸しが行われ、使わなくなったコード・設定・文書・Issue と、片付け漏れが見つかって整理される」・Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」・Value 5「並べられる作業は並べて進め」（MVV バージョン 11）。Value 6 は、週 1 回の CI と作業場所の用意の 2 か所で片付け漏れを人の気づきに頼らず見つける根拠である。Value 3 は、`check` を読むだけにして、どこから何度打っても同じ結果にする根拠である。Value 5 は、作業場所の用意をそのスプリント自身の要求仕様書が移せないときだけ止め、ほかの Issue の文書の扱いを待たずに進める根拠である
 
-### 決定 5: 閉じた Issue の文書の片付けは、既存の手順に任せる
+### 決定 5: 閉じた Issue の文書は、人の承認を得てから既存の手順で消す
 
 - 質問: `check` が見つけた文書を、だれがどの手順で消すか
-- 選んだ案: 閉じたことだけを理由に消さない。工程を進める AI が、`check` の `files` の 1 ファイルずつに次の 2 つを確かめる。確かめられないファイルは消さず、作る PR の本文と工程の結果に「残したファイルと理由」として載せる
-  - 中身の行き先: 中身が確定仕様（`docs/specifications/`）か GitHub の Issue・Pull Request に移っているか、取りやめた Issue の文書で残さなくてよいか（要求仕様書の前提 2）。確かめた行き先のパスか URL を、ファイルごとに PR の本文へ載せる
-  - 作った者: `generated` が真（NDF の工程が書く種類の名前）か
+- 選んだ案: `check` が見つけた文書は、どれも人が承認してから消す。工程を進める AI は、`entries` の 1 ファイルずつに中身の行き先を確かめる。行き先とは、中身を移した確定仕様（`docs/specifications/`）か GitHub の Issue・Pull Request か、取りやめた Issue の文書で残さなくてよいこと（要求仕様書の前提 2）である。AI は、確かめられたファイルと行き先を一覧にして、人に消してよいかを聞く。承認されたファイルだけを、次の表の方法で消す。確かめられなかったファイルは聞かずに残し、報告に残す
 
-確かめた結果ごとの消し方は次のとおりである。
-
-| ファイル | 消し方 |
+| ファイル | 承認された後の消し方 |
 | --- | --- |
-| 追跡していて、`generated` が真 | 作業場所の用意が作る worktree の最初のコミットとして `git rm` で消す。その文書を `pending_source` に持つ用語集の語があれば、`git rm` の代わりに `ndf records spec finalize` で消す |
-| 追跡していて、`generated` が偽（利用者が作った名前） | 自動では消さない。PR の本文の「削除の提案」の一覧に載せ、人が承認したら消す |
-| 追跡していない | 自動では消さない。AI が行き先を確かめた一覧を示し、人が承認してから消す。承認は、既存の承認ゲートを通らないローカルの削除なので、削除の前に人へ戻して取る |
+| 追跡している | 作業場所の用意が作った worktree のコミットとして `git rm` で消す。そのファイルを `pending_source` に持つ用語集の語があれば、`git rm` の代わりに `ndf records spec finalize` で消す |
+| 追跡していない | メインディレクトリで消す |
 
-- worktree での `git rm` は、メインディレクトリのファイルに触れない。メインディレクトリに追跡しているファイルのコミット前の変更があっても、そのまま残る。変更があるファイルは消した一覧に載せる前に、PR の本文で「メインディレクトリに未コミットの変更がある」と知らせる
-- 理由: Issue が閉じていても、確定仕様化が通らなかった Issue の設計の判断は、まだ確定仕様に移っていないことがある。そのため、閉じたことでなく中身の行き先をファイルごとに確かめる。追跡しているファイルは履歴から戻せるが、自動で片付けてよいのは NDF が作ったものだけなので、利用者が付けた名前のファイルは提案に留める。用語集の語が文書を保存元にしていれば、確定仕様へ付け替える `finalize` を通さないと用語の出所が失われる。追跡していないファイルは履歴に無く、消すと戻せない（C4）ので、行き先を確かめた上で人の承認を取る
+- PR の本文（公開）に載せるのは、追跡しているファイルのパスと、公開されている行き先（このリポジトリの確定仕様のパスと、Issue・PR の URL）だけである。追跡していないファイルの名前と行き先は、利用者への質問と工程の結果（手元の報告）にだけ書く。追跡していないファイルはリポジトリで公開されておらず、名前や行き先に公開していない情報が含まれうるためである。追跡していないファイルの名前と行き先を PR の本文に載せるかは P4 に当たるため、利用者が決める。既定では載せない
+- worktree での `git rm` は、メインディレクトリのファイルに触れない。メインディレクトリで追跡しているファイルにコミット前の変更があっても、そのまま残る。変更があるファイルは、人に聞く一覧で「メインディレクトリに未コミットの変更がある」と知らせる
+- 理由: Issue が閉じていても、確定仕様化が通らなかった Issue の設計の判断は、まだ確定仕様に移っていないことがある。そのため、閉じたことでなく、中身の行き先をファイルごとに確かめる。ファイルの名前からは、NDF が作ったか利用者が同じ名前で作ったかを決められないので、自動では消さず、すべて人の承認を通す。追跡しているファイルの削除は PR の差分にも載るが、無関係なスプリントの PR の中で聞かずに消すと、利用者が作った文書を気づかないまま失いうる。追跡していないファイルは履歴に無く、消すと戻せない（C4）。用語集の語が文書を保存元にしていれば、確定仕様へ付け替える `finalize` を通さないと用語の出所が失われる
 - 採らなかった案: `check --fix` で消す（用語集の付け替えと、追跡の有無による消し方の違いを `check` に入れることになり、読むだけの判定でなくなる）
 - 採らなかった案: 閉じた Issue のディレクトリを丸ごと消す（確定仕様化が通らなかった Issue の判断が、確定仕様に移る前に消える）
+- 採らなかった案: ファイルの名前が NDF の工程の書く種類なら、自動で消す（利用者が同じ名前で作った文書と見分けられない）
 - 採らなかった案: 追跡していない文書を、行き先を確かめたことを条件に AI が消す（戻せない削除を人の承認なしに行う。C4）
-- 代償: 消す操作が手順書に従う AI の作業になり、コマンド 1 つでは終わらない。利用者が作ったファイルは提案として残る。追跡していないファイルを消すかは C4 に当たるため、利用者が決める
-- 根拠: Value 6「自動で片付けるのは NDF が自分で作ったものだけである。利用者が作ったものは棚卸しで整理を提案し、戻せない削除は人に確かめてから行う」・Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」（MVV バージョン 11）。Value 6 は、自動で消すのを NDF が作った追跡済みのファイルに限り、ほかは提案と人の承認に回す根拠である。Value 3 は、消す判断を読むだけの `check` から切り離し、`check` を何度打っても同じ結果にする根拠である
+- 代償: 片付けのたびに、人への質問が 1 回増える。消す操作が手順書に従う AI の作業になり、コマンド 1 つでは終わらない。人が消さないと決めた文書は残り、次の `check` が知らせ続ける。追跡していないファイルを消すかは C4 に当たるため、利用者が決める
+- 根拠: Value 6「利用者が作ったものは棚卸しで整理を提案し、戻せない削除は人に確かめてから行う」・Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」・Value 17「インフラの実際の値（アカウント ID・資源の ID・端点）・実在のアカウントや profile の名前・社内の事情・他社の実データを、リポジトリ・Issue・PR・CI の記録に置かない」（MVV バージョン 11）。Value 6 は、作った者を名前から決められない文書を、提案と人の承認に回す根拠である。Value 3 は、消す判断を読むだけの `check` から切り離し、`check` を何度打っても同じ結果にする根拠である。Value 17 は、追跡していないファイルの名前と行き先を公開の PR の本文に載せない根拠である
 
 ### 決定 6: 確定仕様化は、空になった Issue のディレクトリも消す
 
@@ -292,18 +315,18 @@ NDF を更新した後の移行は、利用者に打たせない。工程を進�
 
 - 質問: 2026-12-06 の `main` に溜まった文書（閉じた 11 件、開いている Issue のうち実装済みのもの、メインディレクトリの追跡しない 5 つ）を、どの手順で片付けるか
 - 選んだ案: 実装の最初のユニットで、次の順に片付ける。消すかどうかの判断は、どれも決定 5 の確かめ方に従う
-  1. `origin/main` から作った実装の worktree で `migrate` を打ち、追跡している全文書を新しい形へ移す。`migrate` が移さずに残す `issue-4061-4062-4064-requirements.md` は、2 の `check` の前に始末する。旧い形のファイルが残ると、`check` は `legacy_layout` で止まるためである。3 つの Issue がすべて閉じていれば、決定 5 の確かめ方で行き先を確かめてから `git rm` で消し、4 の一覧に載せる。開いた Issue を含めば、決定 1 の手順で Issue ごとの要求仕様書へ書き直す
+  1. `origin/main` から作った実装の worktree で `migrate` を打ち、追跡している全文書を新しい形へ移す。`migrate` が移さずに残す `issue-4061-4062-4064-requirements.md` は、3 つの Issue がすべて閉じていれば 4 の片付けの候補に足す。開いた Issue を含めば、決定 1 の手順で Issue ごとの要求仕様書へ書き直す。移行は、このユニットのブランチにコミットする
   2. 同じ worktree を `--root` に渡して `check` を打つ。ここで調べるのは、`origin/main` の内容を移行した後のツリーである。`stale_docs` の行が、閉じた Issue の文書の候補になる
   3. 開いている Issue のうち、確定仕様化だけが残ったものを、次の 3 つをすべて確かめられた Issue に限って決める。1 つでも確かめられなければ作業中として扱い、消さない
      - Issue と PR の関連: GitHub の Issue と PR の関連（PR の本文の closing キーワードによる関連か、スプリントのブランチ名の番号）で、その Issue を指す PR が `main` にマージ済みであること
      - 取り込み先: マージ先が `main` であること。スプリントのブランチなど途中のブランチへのマージは数えない
      - 未完了の実装が無いこと: その Issue を指す開いた PR が無く、実装計画のユニットのファイルがあれば、すべてのユニットの PR がマージ済みであること
-  4. 2 と 3 で決めた文書を、決定 5 の表で片付ける。確定仕様化が残っている文書は、確定仕様へ移してから消す。片付けた文書ごとに、移したか消したか・理由・移し先の確定仕様のパスを、Pull Request の本文の一覧へ載せる
+  4. 2 と 3 で決めた文書を、決定 5 のとおり人の承認を得てから片付ける。確定仕様化が残っている文書は、確定仕様へ移してから消す。片付けた文書ごとに、移したか消したか・理由・移し先の確定仕様のパスを、Pull Request の本文の一覧へ載せる
   5. メインディレクトリの追跡していない 5 つ（要求仕様書の「何が起きたか」の表）は、AI が行き先を確かめた一覧を作り、人の承認を得てから消す（決定 5）。承認されなかったものは、残す理由を作業の報告に書いて残す
 - 理由: 配置を変えるのと同じ変更で片付けないと、新しい配置にも閉じた Issue の文書が最初から残る。`check` は新しい形のディレクトリだけを見るので、先に `migrate` を打つ。`check` は ref を受けないので、`origin/main` から作った worktree を `--root` に渡す。開いている Issue は、実装の PR が 1 本マージされただけでは完了と言えないので、関連・取り込み先・残りの実装の 3 つを確かめる
 - 採らなかった案: 配置の変更と片付けを別の Pull Request にする（間に旧い形の文書を新しい形へ移してから消す無駄が出る）
 - 採らなかった案: `migrate` の前に旧い形のまま片付ける（旧い形を判定するコードを別に書くことになる）
-- 採らなかった案: `check` に Git の ref を受ける引数を足す（ref のツリーは移行の前の旧い形なので、`legacy_layout` で止まるだけで候補を決められない）
+- 採らなかった案: `check` に Git の ref を受ける引数を足す（ref のツリーは移行の前の旧い形で、`check` は旧い形のファイルの開閉を判定しないので、候補を決められない）
 - 代償: 1 本の Pull Request に、配置の変更と文書の削除が載る。追跡している文書の削除は履歴から戻せる。確かめきれない開いた Issue の文書は残り、次の `check` が知らせ続ける
 - 根拠: Value 6「定期的に棚卸しが行われ、使わなくなったコード・設定・文書・Issue と、片付け漏れが見つかって整理される」（MVV バージョン 11）。配置の変更と同じ変更で、溜まった片付け漏れを整理する根拠である
 
@@ -315,8 +338,8 @@ NDF を更新した後の移行は、利用者に打たせない。工程を進�
 - **壊れうる箇所と扱い**:
   - 書きかけの文書: 作業中のスプリントの worktree には旧い形の文書がある。工程を再開する AI が `check` で見つけ、その worktree で `migrate` を打つ（決定 3）
   - 同じファイルを触る別の変更: 同じ時期に別の Pull Request が `issues/issue-*` を足すと、移行の後にマージ先へ旧い形のファイルが戻る。`check` が旧い形のファイルを `legacy_layout` として知らせるので、気づかないまま残らない
-  - 工程の記録（ステートマシン）: 要求の工程の出力に旧い形のパスを記録済みのものは、`migrate` が出力だけを新しい形で記録し直す（決定 3）。工程は開き直さない
-  - 記録した過去のコミット: 版上げの前に記録した SHA のツリーは旧い形のままである。`requirements_history` と `design_results` は、そのツリーでは旧い形のパスも読む（決定 3）
+  - 工程の記録（ステートマシン）: 要求の工程の出力と移送の進捗に記録した旧い形のパスは、書き換えない。読む側が新しい形へ対応付けて照らす（決定 3）。工程は開き直さない
+  - 記録した過去のコミット: 版上げの前に記録した SHA のツリーは旧い形のままである。Git の履歴とツリーを読む 4 つの処理は、新旧の両方のパスを候補にする（決定 3）
 
 ### 代表のリポジトリでの振る舞い
 
@@ -344,31 +367,33 @@ NDF を更新した後の移行は、利用者に打たせない。工程を進�
 
 | 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| 1（直下に `issue-<番号>-` が無い） | `migrate` の後、作業場所の `issues/` の直下に `issue-` で始まるファイルが無く、番号を持たない文書は直下に残る。旧い形のファイルが直下にあると `check` が `legacy_layout` で止まる | `migrate` が 1 ファイル移し忘れる、`issue_docs` が旧い形を組み立てる、`check` が旧い形を見逃すと落ちる |
+| 1（直下に `issue-<番号>-` が無い） | `migrate` の後、作業場所の `issues/` の直下に `issue-` で始まるファイルが無く、番号を持たない文書は直下に残る。旧い形のファイルが直下にあると `check` が `legacy_layout` の行を返す | `migrate` が 1 ファイル移し忘れる、`issue_docs` が旧い形を組み立てる、`check` が旧い形を見逃すと落ちる |
 | 2（要求仕様書のパスと移送） | 要求仕様書が `issues/<番号>/requirements.md` に置かれ、`move-requirements` が worktree の同じパスへ移す。要求仕様書のパスは番号ごとに 1 つだけである。名前に番号が 2 つ以上あるディレクトリの中の文書は、要求仕様書に数えない | `requirements_path` が旧い形を返す、またはディレクトリを下りない読み方が残ると落ちる |
 | 3（設計・詳細設計・計画・ユニットのファイルのパス） | 同じ Issue のディレクトリに置かれる。まとめた設計は番号の並びのディレクトリに置かれ、並びのどの番号で引いても見つかる。`123` が `1234` の番号に当たらない。レーンの起動候補（`plan idle` の `_design_numbers`）が、新しい形のディレクトリを持つコミットから設計済みの Issue を拾う。設計の対象範囲（`design_results.scope_of`）が、新しい形の詳細設計書の挙げたファイルを拾う | 並びの一部の数字で一致させる、最初の番号だけで引く、`issues/` の直下だけを読む、旧い名前の `-design.md` を切り落として詳細設計のパスを作ると落ちる |
 | 4（確定仕様化） | 文書を消した後、空になった Issue のディレクトリも消える。追跡していないファイルが残っていれば消えない | ディレクトリを消し忘れる、または残ったファイルごと消すと落ちる |
 | 5（用語集の検査） | 新しい形の要求仕様書の「用語」に未登録の語を書くと、未登録の語として当たる | 対象パスが旧い形のままだと、検査が文書を拾わず落ちる |
 | 6〜9（溜まった文書の片付け） | マージ前のブランチで `git ls-tree --name-only` を打ち、閉じた 11 件の文書が無い。片付けた文書の一覧が Pull Request の本文にある | 実行して確かめる（コードのテストでは縛らない） |
-| 10・11（見つけて知らせる） | 閉じた Issue のディレクトリが追跡している場合も、追跡していない場合も、`check` が番号とパスを返す。追跡しているファイルと追跡していないファイルが同じディレクトリにあるとき、`files` がファイルごとに `tracked` と `generated` を返す | 追跡していないファイルを見ない、番号を返さない、ディレクトリ単位で `tracked` を 1 つにまとめると落ちる |
-| 12（開閉を読めない） | 開閉を 1 つでも読めないとき `cause.kind` が `github` で止まり、`ok` を返さない。読めなかった番号のディレクトリが `unreadable` で返る | 読めない番号を開いている Issue として扱って `ok` を返すと落ちる |
-| `check` の判定の順 | 旧い形のファイルと閉じた Issue の文書が両方あると `legacy_layout` だけを返し、GitHub を読まない。返す `cause.kind` は既存の停止理由（`check_failed`・`github`）で、結果の標準の検証を通る | `stale_docs` を先に返す、表に無い `cause.kind` を返すと落ちる |
+| 10・11（見つけて知らせる） | 閉じた Issue のディレクトリが追跡している場合も、追跡していない場合も、`check` が番号とパスを返す。追跡しているファイルと追跡していないファイルが同じディレクトリにあるとき、`entries` がファイルごとに `tracked` を返す | 追跡していないファイルを見ない、番号を返さない、ディレクトリ単位で `tracked` を 1 つにまとめると落ちる |
+| 12（開閉を読めない） | 開閉を 1 つでも読めないとき `cause.kind` が `github` で止まり、`ok` を返さない。一部の番号だけを読めなかったとき、読めた分の `stale_docs` と読めなかった分の `unreadable` を一緒に返す | 読めない番号を開いている Issue として扱って `ok` を返すと落ちる |
+| `check` の結果の形 | 旧い形のファイルと閉じた Issue の文書が両方あると、両方の行を返す。返す `cause.kind` は既存の停止理由（`check_failed`・`github`）で、`category`・`numbers`・`entries` を持つ結果が `records.result.schema.json` の検証を通る。既存の `files` を使う結果も通り続ける | 旧い形があると開閉の判定を飛ばす、表に無い `cause.kind` を返す、スキーマに無い欄を返すと落ちる |
 | 13（開いている Issue の文書は当たらない） | 番号の 1 つでも開いているディレクトリは、`check` が当てない | 「1 つでも閉じていれば当てる」に壊すと落ちる |
 | 14（`issues/README.md`） | 実行して確かめる。旧い「1 つの issue につき 1 ファイル」の記述が無い | — |
 | 15（退行しない） | 旧い形のパスを持つ既存のテストを新しい形に直した後、すべて通る | — |
 | `migrate` の冪等 | 2 回打っても結果が変わらない。`--dry-run` は何も書かない | 2 回目に旧い形のファイルが無いのに移そうとして失敗すると落ちる |
-| `migrate` の用語集 | 移した文書を `pending_source` に持つ語の保存元が、新しいパスへ書き換わる。ファイルを移した後に書き換えが失敗した状態から打ち直すと、旧い形の参照だけが直る | 書き換えない、別のパスへ書き換える、移し元が無いと参照を直さないと落ちる |
-| `migrate` の衝突 | 移し先に別の中身のファイルがあると、何も動かさずに止まる | 1 ファイルでも動かしてから止まる、上書きすると落ちる |
+| `migrate` の用語集 | 移した文書を `pending_source` に持つ語の保存元が、新しいパスへ書き換わる。ファイルを移した後に書き換えが失敗した状態から打ち直すと、移行が済んだ参照だけが直る。`left` のファイルを指す参照は書き換わらない | 書き換えない、別のパスへ書き換える、移し元が無いと参照を直さない、`left` の参照を作られていないパスへ書き換えると落ちる |
+| `migrate` の衝突と重複 | 移し先に別の中身のファイルがあると、そのファイルだけを `left` で残し、ほかは移す。中身が同じとき、追跡している移し元は消し、追跡していない移し元は `left` で残す | 上書きする、追跡していない移し元を消すと落ちる |
+| `migrate` が動かす範囲 | 追跡していない旧い形の要求仕様書は、パスと SHA-256 が要求の工程の出力に載るときだけ移す。同じ名前で記録に無いファイルは `left` で残す。メインディレクトリの追跡しているファイルは動かさない | 名前だけで移す、メインディレクトリの追跡しているファイルを動かすと落ちる |
 | `migrate` の残すファイル | 名前に番号が 2 つ以上ある要求仕様書を移さず `left` で返す。表に無い名前のファイルは後ろの名前のまま移る | 要求仕様書を番号の並びのディレクトリへ移す、表に無い名前を飛ばすと落ちる |
-| `migrate` の要求の記録 | 要求の工程を終えた記録の出力が、工程を開き直さずに新しいパスで記録し直され、SHA-256 と後続の工程の記録が変わらない（決定 3） | 工程を開き直す、後続の記録を消すと落ちる |
+| 記録した旧い形のパス | 旧い形のパスで要求の工程の出力と移送の完了を記録した後に `migrate` を打つと、同じ worktree への `move-requirements` の打ち直しが移送済みとして終わる（決定 3） | 記録のパスを対応付けずに比べると落ちる |
+| 再開の入口 | 旧い形のファイルか参照が残る作業場所のスプリントに `ndf progress next` を打つと、次の工程の代わりに `migrate` を返す。`left` だけが残るときは次の工程を返す | 旧い形を見ずに次の工程を返す、`left` だけで `migrate` を返し続けると落ちる |
 | リンクの境界 | `issues/` か Issue のディレクトリがシンボリックリンクのとき、`migrate` と `spec finalize` が何も動かさずに `precondition` で止まる | リンクの先のファイルを動かす・消すと落ちる |
-| 過去のコミットを読む | 旧い形の要求仕様書・設計書だけを持つコミットの SHA から、`requirements_history.release_docs` と `design_results.scope_of` が当時の文書を読める。同じ名前の文書を複数の番号が持つコミットで、番号を取り違えない | 新しい形だけを読む、basename をキーにすると落ちる |
+| 過去のコミットを読む | 決定 3 の「履歴を読む経路」のテストのとおり。`--ref`・リリースの記録・設計の対象範囲で旧い形のコミットを読め、移行をまたいだ履歴で確定仕様化の直前の本文を返し、Git の起動の回数が今の上限に収まる | 新しい形だけを読む、basename をキーにする、移行のコミットを削除に数える、コミットごとに `ls-tree` を起動すると落ちる |
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5300 | 実装する | — | `.github/workflows/issues-stale.yml`、`.ndf/glossary.json`、`docs/glossary/glossary.json`、`issues/README.md`、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/io/loop.args.schema.json`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/contracts/worker/document-rebuild.md`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/review-units.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/src/ndf/checks/README.md`、`plugins/ndf/src/ndf/core/design_results.py`、`plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/core/plan/review_units_decide.py`、`plugins/ndf/src/ndf/core/plan/units_decide.py`、`plugins/ndf/src/ndf/core/plan/units_files.py`、`plugins/ndf/src/ndf/core/requirements_docs.py`、`plugins/ndf/src/ndf/core/requirements_history.py`、`plugins/ndf/src/ndf/core/run_trailer_decide.py`、`plugins/ndf/src/ndf/domains/docrebuild/drive.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/loop/design_tests.py`、`plugins/ndf/src/ndf/domains/materials/collect.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/requirements_cmd.py`、`plugins/ndf/src/ndf/domains/records/spec.py`、`plugins/ndf/src/ndf/progress/issue_values.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_read.py`、`plugins/ndf/src/ndf/progress/units_sync.py`、`scripts/check-plugin-refs.py`、`scripts/launch-document-rebuild.sh`、`scripts/legacy-branch-decl.json`、`scripts/measure/const-facts.py`、`scripts/ndf-next-parity/README.md`、`scripts/ndf-next-parity/parity/features.json`、`plugins/ndf/skills/design/references/decisions.md`、`plugins/ndf/skills/design/references/deliverables.md`、`plugins/ndf/skills/design/references/design-template.md`、`plugins/ndf/skills/design/references/design-writing.md`、`plugins/ndf/skills/design/references/detailed-design.md`、`plugins/ndf/skills/design/references/detail-template.md`、`plugins/ndf/skills/design/SKILL.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`plugins/ndf/skills/development-workflow/references/stage-notes.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/document-rebuild/SKILL.md`、`plugins/ndf/skills/fix/SKILL.md`、`plugins/ndf/skills/implementation-plan/references/plan-template.md`、`plugins/ndf/skills/implementation-plan/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md`、`plugins/ndf/skills/issue-plan-strategy/SKILL.md`、`plugins/ndf/skills/pr-review/SKILL.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/quality-gates/references/definition-of-done.md`、`plugins/ndf/skills/quality-gates/references/design-match.md`、`plugins/ndf/skills/requirements-design/references/document-roles.md`、`plugins/ndf/skills/requirements-design/references/glossary-format.md`、`plugins/ndf/skills/requirements-design/references/in-progress-work.md`、`plugins/ndf/skills/requirements-design/references/spec-template.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/tests/adapters/test_git.py`、`plugins/ndf/tests/core/plan/test_inputs.py`、`plugins/ndf/tests/core/plan/test_inputs_check_rows.py`、`plugins/ndf/tests/core/plan/test_review_units.py`、`plugins/ndf/tests/core/plan/test_units_decide.py`、`plugins/ndf/tests/core/plan/test_units_files.py`、`plugins/ndf/tests/core/test_design_results.py`、`plugins/ndf/tests/core/test_issue_body.py`、`plugins/ndf/tests/core/test_issue_body_read_many.py`、`plugins/ndf/tests/core/test_issue_docs.py`、`plugins/ndf/tests/core/test_places.py`、`plugins/ndf/tests/core/test_requirements_docs.py`、`plugins/ndf/tests/core/test_requirements_history.py`、`plugins/ndf/tests/core/test_run_trailer.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_documents.py`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_checked.py`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_run.py`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_select.py`、`plugins/ndf/tests/domains/hooks/fixtures/wait-corpus.json`、`plugins/ndf/tests/domains/loop/test_acceptance_release.py`、`plugins/ndf/tests/domains/loop/test_loop_acceptance.py`、`plugins/ndf/tests/domains/loop/test_loop_design_tests.py`、`plugins/ndf/tests/domains/materials/test_materials_cli.py`、`plugins/ndf/tests/domains/records/test_design_check.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_mvv_gate.py`、`plugins/ndf/tests/domains/records/test_mvv_gate_bound.py`、`plugins/ndf/tests/domains/records/test_mvv_gate_table.py`、`plugins/ndf/tests/domains/records/test_requirements_cmd.py`、`plugins/ndf/tests/domains/release/test_acceptance_record.py`、`plugins/ndf/tests/progress/gate/test_gate_answer.py`、`plugins/ndf/tests/progress/gate/test_gate_design_record.py`、`plugins/ndf/tests/progress/gate/test_gate_reread_direct.py`、`plugins/ndf/tests/progress/test_command.py`、`plugins/ndf/tests/progress/test_design_record.py`、`plugins/ndf/tests/progress/test_invoke_issue_copies.py`、`plugins/ndf/tests/progress/test_invoke_refactor.py`、`plugins/ndf/tests/progress/test_plan_idle.py`、`plugins/ndf/tests/progress/test_requirements_stage.py`、`plugins/ndf/tests/progress/test_run.py`、`plugins/ndf/tests/progress/test_units_invoke.py`、`plugins/ndf/tests/progress/test_units_parallel.py`、`plugins/ndf/tests/progress/test_units_run.py`、`plugins/ndf/tests/progress/test_units_sync.py`、`plugins/ndf/tests/progress/test_units_unit_file.py`、`plugins/ndf/tests/support/sprint_fixture.py`、`scripts/tests/test_ci_heavy_skip.py` |
+| #5300 | 実装する | — | `.github/workflows/issues-stale.yml`、`.ndf/glossary.json`、`docs/glossary/glossary.json`、`issues/README.md`、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/io/loop.args.schema.json`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/contracts/schemas/io/records.result.schema.json`、`plugins/ndf/contracts/worker/document-rebuild.md`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/review-units.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/src/ndf/checks/README.md`、`plugins/ndf/src/ndf/core/design_results.py`、`plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/core/plan/review_units_decide.py`、`plugins/ndf/src/ndf/core/plan/units_decide.py`、`plugins/ndf/src/ndf/core/plan/units_files.py`、`plugins/ndf/src/ndf/core/requirements_decide.py`、`plugins/ndf/src/ndf/core/requirements_docs.py`、`plugins/ndf/src/ndf/core/requirements_history.py`、`plugins/ndf/src/ndf/core/run_trailer_decide.py`、`plugins/ndf/src/ndf/domains/docrebuild/drive.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/loop/design_tests.py`、`plugins/ndf/src/ndf/domains/materials/collect.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/requirements_cmd.py`、`plugins/ndf/src/ndf/domains/records/spec.py`、`plugins/ndf/src/ndf/progress/issue_values.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_read.py`、`plugins/ndf/src/ndf/progress/units_sync.py`、`scripts/check-plugin-refs.py`、`scripts/launch-document-rebuild.sh`、`scripts/legacy-branch-decl.json`、`scripts/measure/const-facts.py`、`scripts/ndf-next-parity/README.md`、`scripts/ndf-next-parity/parity/features.json`、`plugins/ndf/skills/design/references/decisions.md`、`plugins/ndf/skills/design/references/deliverables.md`、`plugins/ndf/skills/design/references/design-template.md`、`plugins/ndf/skills/design/references/design-writing.md`、`plugins/ndf/skills/design/references/detailed-design.md`、`plugins/ndf/skills/design/references/detail-template.md`、`plugins/ndf/skills/design/SKILL.md`、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`plugins/ndf/skills/development-workflow/references/stage-notes.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/document-rebuild/SKILL.md`、`plugins/ndf/skills/fix/SKILL.md`、`plugins/ndf/skills/implementation-plan/references/plan-template.md`、`plugins/ndf/skills/implementation-plan/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md`、`plugins/ndf/skills/issue-plan-strategy/SKILL.md`、`plugins/ndf/skills/pr-review/SKILL.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/quality-gates/references/definition-of-done.md`、`plugins/ndf/skills/quality-gates/references/design-match.md`、`plugins/ndf/skills/requirements-design/references/document-roles.md`、`plugins/ndf/skills/requirements-design/references/glossary-format.md`、`plugins/ndf/skills/requirements-design/references/in-progress-work.md`、`plugins/ndf/skills/requirements-design/references/spec-template.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/tests/adapters/test_git.py`、`plugins/ndf/tests/core/plan/test_inputs.py`、`plugins/ndf/tests/core/plan/test_inputs_check_rows.py`、`plugins/ndf/tests/core/plan/test_review_units.py`、`plugins/ndf/tests/core/plan/test_units_decide.py`、`plugins/ndf/tests/core/plan/test_units_files.py`、`plugins/ndf/tests/core/test_design_results.py`、`plugins/ndf/tests/core/test_issue_body.py`、`plugins/ndf/tests/core/test_issue_body_read_many.py`、`plugins/ndf/tests/core/test_issue_docs.py`、`plugins/ndf/tests/core/test_places.py`、`plugins/ndf/tests/core/test_requirements_docs.py`、`plugins/ndf/tests/core/test_requirements_history.py`、`plugins/ndf/tests/core/test_run_trailer.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_documents.py`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_checked.py`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_run.py`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_select.py`、`plugins/ndf/tests/domains/hooks/fixtures/wait-corpus.json`、`plugins/ndf/tests/domains/loop/test_acceptance_release.py`、`plugins/ndf/tests/domains/loop/test_loop_acceptance.py`、`plugins/ndf/tests/domains/loop/test_loop_design_tests.py`、`plugins/ndf/tests/domains/materials/test_materials_cli.py`、`plugins/ndf/tests/domains/records/test_design_check.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_mvv_gate.py`、`plugins/ndf/tests/domains/records/test_mvv_gate_bound.py`、`plugins/ndf/tests/domains/records/test_mvv_gate_table.py`、`plugins/ndf/tests/domains/records/test_requirements_cmd.py`、`plugins/ndf/tests/domains/release/test_acceptance_record.py`、`plugins/ndf/tests/progress/gate/test_gate_answer.py`、`plugins/ndf/tests/progress/gate/test_gate_design_record.py`、`plugins/ndf/tests/progress/gate/test_gate_reread_direct.py`、`plugins/ndf/tests/progress/test_command.py`、`plugins/ndf/tests/progress/test_design_record.py`、`plugins/ndf/tests/progress/test_invoke_issue_copies.py`、`plugins/ndf/tests/progress/test_invoke_refactor.py`、`plugins/ndf/tests/progress/test_plan_idle.py`、`plugins/ndf/tests/progress/test_requirements_stage.py`、`plugins/ndf/tests/progress/test_run.py`、`plugins/ndf/tests/progress/test_units_invoke.py`、`plugins/ndf/tests/progress/test_units_parallel.py`、`plugins/ndf/tests/progress/test_units_run.py`、`plugins/ndf/tests/progress/test_units_sync.py`、`plugins/ndf/tests/progress/test_units_unit_file.py`、`plugins/ndf/tests/support/sprint_fixture.py`、`scripts/tests/test_ci_heavy_skip.py` |
 
 ## 人へ残す判断
 
@@ -376,7 +401,8 @@ NDF を更新した後の移行は、利用者に打たせない。工程を進�
 | --- | --- | --- |
 | 追跡していないファイルを消す | C4 | Git の履歴に無く、消すと戻せない（決定 5・7） |
 | 用語集の検査の対象パスを書き換える | C7 | `.ndf/glossary.json` は利用者の設定である（決定 3） |
-| NDF の工程が書く種類でない、追跡していないファイルを移す | C3 | 利用者が作ったデータを移す（決定 3） |
+| NDF が作ったと確かめられない、追跡していないファイルを移す | C3 | 利用者が作ったデータを移す（決定 3） |
+| 追跡していないファイルの名前と行き先を PR の本文に載せる | P4 | 公開のリポジトリへ、公開していない情報を置きうる（決定 5） |
 
 ## 未確認のまま残ること
 
