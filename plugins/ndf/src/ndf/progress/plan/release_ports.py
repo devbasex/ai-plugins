@@ -506,8 +506,7 @@ class _Real:
     def pull(self, number: int) -> Optional[dict[str, Any]]:
         with _github_failure(f"PR #{number} を読めない"):
             got = self.hub.pull(number)
-        state = {"state": ra.PR_MERGED if got.merged else got.state, "head": got.head_sha}
-        return {**state, "merge_commit": got.merge_sha} if got.merged else state
+        return self._head_state(got)
 
     def landed_outputs(self, number: int) -> Optional[dict[str, Any]]:
         """`records --landed` の結果（`_landed_outputs`）。同じ観測の中では同じ PR を 1 回だけ読み、反映の確かめと記録の材料が共有する。"""
@@ -552,10 +551,11 @@ class _Real:
         return {"state": ra.PR_MERGED, "head": p.head_sha, "merge_commit": p.merge_sha}
 
     def _pull_state(self, p: Pull) -> dict[str, Any]:
+        state = self._head_state(p)
         if not p.merged:
-            return {"state": p.state, "head": p.head_sha}
+            return state
         landed = bool(p.merge_sha) and self.hub.compare_contains(p.merge_sha, self.strategy.production)
-        return {"state": ra.PR_MERGED, "head": p.head_sha, "landed": landed, "merge_commit": p.merge_sha}
+        return {**state, "landed": landed}
 
     def close_pull(self, number: int) -> None:
         with _github_failure(f"PR #{number} を閉じられない"):
