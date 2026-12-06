@@ -73,8 +73,12 @@ description: "Turn a vague request into verifiable acceptance criteria before im
   （[document-roles.md の「変更の種類の決め方」](references/document-roles.md#変更の種類の決め方)）
 - 課題には Issue の種類（不具合・機能・調査・運用）のラベルを 1 つ付ける。ラベルの名前は、プロジェクトの記載項目の定義（`.ndf/issue-items.json`）に
   `kind_labels` があればその名前を使い、無い種類は既定の名前（`bug`・`enhancement`・`investigation`・`operation`）を使う
-- 同じ定義に見出しや書く水準があれば、それを使うのは Issue の本文だけにする。要求仕様書の見出しはテンプレートの名前のまま書く。
-  後の工程は要求仕様書をテンプレートの見出し（「受け入れ条件」など）で読むので、名前を変えると条件を実装計画へ対応づけられない
+- 要求仕様書の見出しは、項目がテンプレートにあるかどうかで決める。後の工程は要求仕様書をテンプレートの見出し（「受け入れ条件」など）で
+  読むので、テンプレートにある項目の名前を変えると、条件を実装計画へ対応づけられない
+  - テンプレートにある項目: 同じ定義の見出し（`items[].name`）が違っても、テンプレートの見出しで書く
+  - プロジェクトが必須にした（`items[].need`）のにテンプレートに無い項目: 定義の見出し（`items[].name`）で見出しを足す。置く位置は
+    [document-roles.md の「要求仕様の種類ごとの見出しの順」](references/document-roles.md#要求仕様の種類ごとの見出しの順)
+  - Issue の本文は、定義の見出しと書く水準（`items[].level`）で書く
 - 種類のラベル（Issue の種類）は変えない。ラベルが必須とする項目は、変更の種類によらず書く
   （[document-roles.md の「要求仕様の種類ごとの見出しの順」](references/document-roles.md#要求仕様の種類ごとの見出しの順)）
 
