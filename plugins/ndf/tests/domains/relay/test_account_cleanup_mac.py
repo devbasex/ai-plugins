@@ -1,6 +1,6 @@
 """macOS の登録の途中の状態を捨てる処理とアカウントの削除（#5138 の Task 10・11。5138:11、I1・I18）。
 
-偽の Keychain・ログインの子と補助は、登録のテスト（`test_account_register_mac`）のものを使う。"""
+偽の Keychain・ログインの子と補助は `relay_mac_fakes`（tests/support）のものを使う。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 import pytest
-from test_account_register_mac import (  # noqa: F401 mac_fixture は fixture の mac として使う
+from relay_mac_fakes import (  # noqa: F401 mac_fixture は fixture の mac として使う
     BODY,
     _Crash,
     _crash_before,
