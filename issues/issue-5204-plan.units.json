@@ -199,10 +199,7 @@
         "plugins/ndf/tests/progress/test_plan_answer.py",
         "plugins/ndf/tests/progress/test_plan_consult.py",
         "plugins/ndf/src/ndf/progress/plan/deliver.py",
-        "plugins/ndf/src/ndf/progress/plan/run.py",
-        "plugins/ndf/src/ndf/progress/lane/types.py",
-        "plugins/ndf/tests/progress/test_plan_deliver.py",
-        "plugins/ndf/tests/progress/test_plan_run_deliver.py"
+        "plugins/ndf/tests/progress/test_plan_deliver.py"
       ],
       "lines": 450,
       "criteria": [
@@ -299,6 +296,8 @@
         "plugins/ndf/src/ndf/progress/plan/__init__.py::consult_request",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_consult",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_consult_parser",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::consult_argv",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_consult_apply",
         "plugins/ndf/src/ndf/contracts/routing.py::_destination",
         "plugins/ndf/src/ndf/contracts/causes.py::CauseRow",
         "plugins/ndf/src/ndf/contracts/causes.py::_rows_of",
