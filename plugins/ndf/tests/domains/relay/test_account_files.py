@@ -243,6 +243,15 @@ def test_5138_check_target_protects_the_saved_metered_storage_even_when_the_env_
     assert af.check_target(af.Target(w["store"], "work1", environ)) == "not_account_local"
 
 
+def test_5138_check_target_reads_the_saved_metered_settings_once_without_the_env(tmp_path, monkeypatch):
+    """環境変数の従量の接続の設定が無ければ、保存した設定は 1 回だけ読む（r3-1）。"""
+    w = _world(tmp_path)
+    reads: list = []
+    monkeypatch.setattr(af.reg, "load_metered", lambda store: (reads.append(store), (None, None))[1])
+    assert af.check_target(_target(w)) is None
+    assert len(reads) == 1
+
+
 def test_5138_linux_login_keeps_the_pending_config_under_the_pending_dir(tmp_path, monkeypatch):
     """Linux の途中の設定ディレクトリは、作る途中のディレクトリの下（字面の正規化で symlink の直後の `..` を畳まない。r1-7）。"""
     from ndf.domains.relay import account_login

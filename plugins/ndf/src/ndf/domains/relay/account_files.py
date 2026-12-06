@@ -103,9 +103,13 @@ def _metered_storages(store: Path, environ: Mapping[str, str]) -> list[str]:
 
     このプロセスの環境変数 `NDF_SUPERVISE_CLAUDE_FALLBACK` の設定と、保存した設定（`metered.json`）の両方を見る。環境変数は
     このプロセスの起動先だけを決め、環境変数を持たない別のプロセスは保存した設定で従量の接続の子を起動するため。
-    使えない設定では従量の接続の子を起動しないので入れない。"""
+    使えない設定では従量の接続の子を起動しないので入れない。保存した設定は 1 回だけ読み、環境変数の設定は定義されている
+    ときだけ検証する。"""
+    decls = [reg.choose_metered(store, {})]  # 環境変数を渡さないと保存した設定を選ぶ
+    if reg.declared_env(environ) is not None:
+        decls.append(reg.choose_metered(store, environ))
     out = []
-    for decl in (reg.choose_metered(store, environ), reg.choose_metered(store, {})):
+    for decl in decls:
         if decl is not None and not isinstance(decl, str) and "CLAUDE_SECURESTORAGE_CONFIG_DIR" in decl[0]:
             out.append(decl[0]["CLAUDE_SECURESTORAGE_CONFIG_DIR"])
     return out
