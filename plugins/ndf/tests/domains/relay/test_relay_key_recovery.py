@@ -28,6 +28,7 @@ from ndf.domains.relay import (
     key_helper,
     launch_inputs,
     launch_target,
+    procinfo,
     session_env,
     wrapper,
 )
@@ -503,7 +504,7 @@ def test_r1_7_the_sweep_reads_proc_only_when_a_leftover_can_go(tmp_path, monkeyp
     d = tmp_path / "settings"
     d.mkdir()
     reads = []
-    monkeypatch.setattr(account_choice, "_cmdlines", lambda: reads.append(1) or [])
+    monkeypatch.setattr(procinfo, "sweep_cmdlines", lambda: reads.append(1) or procinfo.Sweep([], None))
     account_choice._sweep(d)
     mine = d / f"{os.getpid()}-{reg.proc_start(os.getpid()):.2f}-{'0' * 16}{account_choice.PIN_SUFFIX}"
     mine.write_text("{}", encoding="utf-8")
@@ -513,6 +514,83 @@ def test_r1_7_the_sweep_reads_proc_only_when_a_leftover_can_go(tmp_path, monkeyp
     gone.write_text("{}", encoding="utf-8")
     account_choice._sweep(d)
     assert reads == [1] and not gone.exists() and mine.exists()
+
+
+def _sweep_sees(monkeypatch, cmdlines, since=None, shut=True):
+    """掃除が見る起動引数の一覧と、外した別の UID のプロセスの最も遅い開始時刻（macOS の `blind_since`）。`shut` は `settings` を別の UID が辿れないか。"""
+    monkeypatch.setattr(procinfo, "sweep_cmdlines", lambda: cmdlines if cmdlines is None else procinfo.Sweep(cmdlines, since))
+    monkeypatch.setattr(procinfo, "shuts_out_others", lambda fd: shut)
+
+
+def _leftover(d, start, pin=False, digit="1"):
+    """終わった作り手（pid 999999999）が `start` に始まって残したファイル。"""
+    path = d / f"999999999-{start:.2f}-{digit * 16}{account_choice.PIN_SUFFIX if pin else '.json'}"
+    path.write_text("{}", encoding="utf-8")
+    return path
+
+
+def test_5138_the_sweep_keeps_a_temp_file_a_live_process_names_and_removes_the_rest(tmp_path, monkeypatch):
+    # 受け入れ条件 14（#5138）: 終わったプロセスの一時ファイルは消え、動いているプロセスが参照するものは残る
+    d = tmp_path / "settings"
+    d.mkdir()
+    used, ended = _leftover(d, 1.0, digit="1"), _leftover(d, 1.0, digit="2")
+    _sweep_sees(monkeypatch, [["claude", "--settings", str(used)]])
+    account_choice._sweep(d)
+    assert used.exists() and not ended.exists()
+
+
+@pytest.mark.parametrize("pin", [False, True])
+def test_5138_the_sweep_keeps_only_the_candidate_made_before_an_unreadable_process_of_another_uid(tmp_path, monkeypatch, pin):
+    # 受け入れ条件 14（#5138）: 外した別の UID のプロセスが A の作り手より後・B の作り手より前に始まったなら、A だけ残り B は消える。
+    # 合成の一時ファイルが無く固定用のファイルだけでも同じ。更新時刻を新しくしても変わらない
+    d = tmp_path / "settings"
+    d.mkdir()
+    a, b = _leftover(d, 50.0, pin, "1"), _leftover(d, 100.0, pin, "2")
+    os.utime(a, (4_000_000_000, 4_000_000_000))
+    _sweep_sees(monkeypatch, [], since=75.0)
+    account_choice._sweep(d)
+    assert a.exists() and not b.exists()
+
+
+def test_5138_the_sweep_keeps_a_candidate_whose_maker_started_when_the_unreadable_process_did(tmp_path, monkeypatch):
+    d = tmp_path / "settings"
+    d.mkdir()
+    same = _leftover(d, 75.0)
+    _sweep_sees(monkeypatch, [], since=75.0)
+    account_choice._sweep(d)
+    assert same.exists()
+
+
+@pytest.mark.parametrize("cmdlines, since, shut", [(None, None, True), ([], 10.0, False)])
+def test_5138_the_sweep_removes_nothing_when_it_cannot_rule_out_a_reader(tmp_path, monkeypatch, cmdlines, since, shut):
+    # 一覧を作れないとき、別の UID のプロセスを外したのに settings を別の UID が辿れないと確かめられないときは、何も消さない
+    d = tmp_path / "settings"
+    d.mkdir()
+    left = [_leftover(d, 100.0, digit="1"), _leftover(d, 100.0, pin=True, digit="2")]
+    _sweep_sees(monkeypatch, cmdlines, since=since, shut=shut)
+    account_choice._sweep(d)
+    assert all(p.exists() for p in left)
+
+
+def test_5138_the_sweep_on_linux_does_not_check_who_can_reach_settings(tmp_path, monkeypatch):
+    # 受け入れ条件 16（#5138）: 外したプロセスが無ければ（Linux は常に無い）、辿れるかを確かめずに今までどおり消す
+    d = tmp_path / "settings"
+    d.mkdir()
+    gone = _leftover(d, 100.0)
+    _sweep_sees(monkeypatch, [], shut=False)
+    account_choice._sweep(d)
+    assert not gone.exists()
+
+
+def test_5138_key_target_writes_nothing_where_another_uid_could_read_it(tmp_path, monkeypatch):
+    # macOS で settings を別の UID が辿れないと確かめられなければ、一時ファイルも固定用のファイルも書かずに key_record で止める
+    store = register(tmp_path)
+    put_book(store)
+    s, _, env = _child(tmp_path)
+    monkeypatch.setattr(procinfo, "shuts_out_others", lambda fd: False)
+    got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, ["claude"]), None)
+    assert got == "key_record"
+    assert list(account_choice.settings_path(s.state_dir).iterdir()) == []
 
 
 def test_5138_the_sweep_cleans_a_linked_settings_directory_like_before(tmp_path, monkeypatch):
@@ -525,7 +603,7 @@ def test_5138_the_sweep_cleans_a_linked_settings_directory_like_before(tmp_path,
     other.write_text("{}", encoding="utf-8")
     d = tmp_path / "settings"
     d.symlink_to(target, target_is_directory=True)
-    monkeypatch.setattr(account_choice, "_cmdlines", lambda: [])
+    _sweep_sees(monkeypatch, [])
     account_choice._sweep(d)
     assert not gone.exists() and other.exists()
 
@@ -542,9 +620,9 @@ def test_5138_the_sweep_deletes_only_in_the_directory_it_listed(tmp_path, monkey
         d.rename(moved)
         d.mkdir()
         (d / name).write_text("利用者のファイル", encoding="utf-8")
-        return []
+        return procinfo.Sweep([], None)
 
-    monkeypatch.setattr(account_choice, "_cmdlines", swap)
+    monkeypatch.setattr(procinfo, "sweep_cmdlines", swap)
     account_choice._sweep(d)
     assert (d / name).exists() and not (moved / name).exists()
 

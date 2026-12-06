@@ -32,7 +32,7 @@ from ndf import identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
 from ndf.contracts import limits
-from ndf.domains.relay import account_decide, account_dir, accounts, claude_args, key_helper, session_env
+from ndf.domains.relay import account_decide, account_dir, accounts, claude_args, key_helper, procinfo, session_env
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import KEY_PREFIX
 
@@ -595,41 +595,30 @@ def drift(
     return wait, reason, {**stamps, **r.stamps}
 
 
-def _cmdlines() -> Optional[list[list[str]]]:
-    """動いているプロセスの起動引数。`/proc` を読めなければ None（残骸を消さない）。"""
-    out = []
-    try:
-        pids = [p for p in os.listdir("/proc") if p.isdigit()]
-    except OSError:  # noqa: NDF401 ファイル: /proc を読めなければ残骸を消さない
-        return None
-    for pid in pids:
-        raw = _cmdline(pid)
-        if raw is None:
-            return None
-        out.append(raw.decode(errors="replace").split("\0"))
-    return out
-
-
-def _cmdline(pid: str) -> Optional[bytes]:
-    """1 つのプロセスの起動引数。読む間に終わったプロセスは空、読めなければ None。"""
-    try:
-        return Path("/proc", pid, "cmdline").read_bytes()
-    except (FileNotFoundError, ProcessLookupError):  # noqa: NDF401 ファイル: 読む間に終わったプロセスは何も持たない
-        return b""
-    except OSError:  # noqa: NDF401 ファイル: 読めないプロセスがあれば残骸を消さない
-        return None
-
-
 def _owner_ended(stem: str) -> bool:
     """名前の `owner` の pid と開始時刻のプロセスが生きていないと確かめられたら真（形の違う名前は消さない）。"""
     m = _STEM_RE.fullmatch(stem)
     return m is not None and reg.proc_start(int(m.group(1))) != float(m.group(2))
 
 
+def _blocked(stem: str, since: Optional[float]) -> bool:
+    """名前の作り手の開始時刻が `since`（外した別の UID のプロセスの最も遅い開始時刻）以前なら真（その候補を残す）。
+
+    外したプロセスが作り手の後に始まっていれば、そのプロセスが候補のパスを持ちうる（設計書 #5138 の「macOS の掃除の候補ごとの判定」）。
+    比べるのは名前の開始時刻で、ファイルの作成時刻・更新時刻は使わない。`stem` は `_STEM_RE` に合う名前（`_owner_ended` が絞った後）。
+    """
+    if since is None:
+        return False
+    m = _STEM_RE.fullmatch(stem)
+    return m is None or float(m.group(2)) <= since
+
+
 def _sweep(d: Path) -> None:
     """合成の一時ファイルと固定のファイルの残骸を消す（詳細設計書の「残骸」と別冊の「固定のファイルの残骸」）。一時ファイルが先。
 
-    先にディレクトリの中でオーナーの終わった名前だけを絞り、消す候補があるときだけ `/proc` の起動引数で生きている子からの参照を確かめる。
+    先にディレクトリの中でオーナーの終わった名前だけを絞り、消す候補があるときだけ動いているプロセスの起動引数で参照を確かめる。
+    macOS で起動引数を読めない別の UID のプロセスを外したときは、`d` を別の UID が辿れないと確かめられた場合だけ消し、
+    外したプロセスより前に始まった作り手の候補だけを消す（設計書 #5138 の決定 3）。
     `d` は書き込みと同じくリンクをたどって 1 回だけ開き、列挙・有無の確認・削除はすべてその記述子で行う。途中で `d` が別のディレクトリへ
     差し替わっても、列挙したディレクトリの外のファイルは消さない（設計書 #5138 の決定 3）。
     """
@@ -659,19 +648,31 @@ def _sweep_in(d: Path, fd: int) -> None:
     }
     if not temps and not stems:
         return
-    cmdlines = _cmdlines()
-    if cmdlines is None:
+    sweep = procinfo.sweep_cmdlines()
+    if sweep is None:
+        return
+    cmdlines, since = sweep
+    if since is not None and not procinfo.shuts_out_others(fd):
         return
     for n in temps:
-        if not any(str(d / n) in words for words in cmdlines):
+        if not _blocked(n[: -len(".json")], since) and not any(str(d / n) in words for words in cmdlines):
             _unlink_at(fd, n)
     for stem in sorted(stems):
         pin = f"{stem}{PIN_SUFFIX}"
-        if _exists_at(fd, f"{stem}.json"):
+        if _blocked(stem, since) or _exists_at(fd, f"{stem}.json"):
             continue
         if not any(str(d / pin) in word for words in cmdlines for word in words):
             _unlink_at(fd, pin)
             _unlink_at(fd, f"{stem}{PIN_OK_SUFFIX}")
+
+
+def _shuts_out(d: Path) -> bool:
+    """`d` をリンクをたどって開き、別の UID が辿れないと確かめられたら真（macOS でなければ確かめずに真）。開けなければ `OSError`。"""
+    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        return procinfo.shuts_out_others(fd)
+    finally:
+        os.close(fd)
 
 
 def _exists_at(fd: int, name: str) -> bool:
@@ -740,9 +741,10 @@ def key_target(
     start = reg.proc_start(os.getpid())
     try:
         d = _settings_dir(state_dir)
+        shut = _shuts_out(d)
     except OSError:  # noqa: NDF401 ファイル: 保存先を作れなければ固定できないので起動しない
         return "key_record"
-    if start is None:
+    if start is None or not shut:  # 別の UID が読みうる保存先へは、元の --settings の秘密を写した一時ファイルを書かない
         return "key_record"
     _sweep(d)
     stem = f"{os.getpid()}-{start:.2f}-{secrets.token_hex(8)}"

@@ -18,9 +18,13 @@ psutil は Linux で、起動引数をテキストとして読んで CR を LF �
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
+import platform
 import re
+import stat
+import struct
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -32,6 +36,14 @@ DELETED_SUFFIX = " (deleted)"
 NATIVE_EXE = re.compile(r"(^|/)claude/versions/[^/]+$")  # ネイティブインストールの実行ファイル（親が versions でその親が claude）
 PROC = Path("/proc")
 _ENDED_ERRNOS = (errno.ENOENT, errno.ESRCH)
+# macOS の libc で `settings` を別の UID が辿れないことを確かめる（設計書の決定 3）。シンボルはアーキテクチャごとに `struct statfs` が
+# 64 ビット inode の形になる組を選ぶ（ctypes ではヘッダーの `$INODE64` への切り替えが働かない）
+DARWIN_SYMBOLS = {"arm64": ("fstatfs", "fstatx_np"), "x86_64": ("fstatfs$INODE64", "fstatx_np$INODE64")}
+FILESEC_ACL = 5
+MNT_IGNORE_OWNERSHIP = 0x00200000
+STATFS_FLAGS_OFFSET = 64  # 64 ビット inode の形の `struct statfs` の `f_flags`（uint32_t）
+STATFS_SIZE = 2168  # 64 ビット inode の形の `struct statfs` の大きさ
+STAT_BUFFER = 512  # `fstatx_np` の `struct stat` は読まないので、64 ビット inode の形（144 バイト）より大きく取る
 
 
 class Sweep(NamedTuple):
@@ -252,3 +264,69 @@ def sweep_cmdlines() -> Optional[Sweep]:
         return _psutil_sweep()
     except (_Unreadable, OSError, psutil.Error):  # noqa: NDF401 外部コマンド: 読めないプロセスがあれば残骸を消さない
         return None
+
+
+def _libc() -> ctypes.CDLL:
+    """自分のプロセスに読み込まれた libc（macOS は libSystem）。errno を `ctypes.get_errno` で読めるように開く。"""
+    return ctypes.CDLL(None, use_errno=True)
+
+
+def shuts_out_others(fd: int) -> bool:
+    """開いたディレクトリ `fd` を別の UID が辿れないと確かめられたら真。macOS でなければ確かめずに真（設計書の決定 3）。
+
+    確かめるのは、オーナーが自分でグループと他人のビットが無いこと・拡張 ACL を持たないこと・置かれたボリュームが所有権を無視しないことの
+    3 つ。どれか 1 つでも読み取りに失敗するか、アーキテクチャの組が無ければ偽（確かめられない）。パスを開き直さない。
+    """
+    if sys.platform != "darwin":
+        return True
+    try:
+        st = os.fstat(fd)
+    except OSError:  # noqa: NDF401 ファイル: オーナーと権限を読めなければ確かめられない
+        return False
+    if st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
+        return False
+    names = DARWIN_SYMBOLS.get(platform.machine())
+    if names is None:
+        return False
+    try:
+        lib = _libc()
+        return _has_no_acl(lib, names[1], fd) and _keeps_ownership(lib, names[0], fd)
+    except (OSError, AttributeError):  # noqa: NDF401 外部コマンド: libc やシンボルを引けなければ確かめられない
+        return False
+
+
+def _has_no_acl(lib: ctypes.CDLL, fstatx_np: str, fd: int) -> bool:
+    """`fd` が拡張 ACL を持たないと確かめられたら真。属性の取得（`fstatx_np`）と ACL の有無（`filesec_get_property`）を別々に見る。
+
+    `acl_get_fd_np` は ACL が無いときも属性の読み取りに失敗したときも NULL と ENOENT を返しうるので使わない。
+    """
+    init, free = getattr(lib, "filesec_init"), getattr(lib, "filesec_free")
+    get_property, acl_free, statx = getattr(lib, "filesec_get_property"), getattr(lib, "acl_free"), getattr(lib, fstatx_np)
+    init.restype = ctypes.c_void_p
+    free.argtypes = [ctypes.c_void_p]
+    get_property.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    acl_free.argtypes = [ctypes.c_void_p]
+    statx.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
+    fsec = init()
+    if not fsec:
+        return False
+    try:
+        if statx(fd, ctypes.create_string_buffer(STAT_BUFFER), fsec) != 0:
+            return False
+        acl = ctypes.c_void_p()
+        if get_property(fsec, FILESEC_ACL, ctypes.byref(acl)) == 0:  # 項目が 0 件の ACL も有るとみなす
+            acl_free(acl)
+            return False
+        return ctypes.get_errno() == errno.ENOENT
+    finally:
+        free(fsec)
+
+
+def _keeps_ownership(lib: ctypes.CDLL, fstatfs: str, fd: int) -> bool:
+    """`fd` の置かれたボリュームが所有権を無視しない（`f_flags` に `MNT_IGNORE_OWNERSHIP` が無い）と確かめられたら真。"""
+    call = getattr(lib, fstatfs)
+    call.argtypes = [ctypes.c_int, ctypes.c_void_p]
+    buf = ctypes.create_string_buffer(STATFS_SIZE)
+    if call(fd, buf) != 0:
+        return False
+    return not struct.unpack_from("=I", buf, STATFS_FLAGS_OFFSET)[0] & MNT_IGNORE_OWNERSHIP

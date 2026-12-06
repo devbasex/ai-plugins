@@ -5,7 +5,10 @@ macOS の経路は psutil の返りを差し替え、Linux の経路は一時デ
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import os
+import struct
 from types import SimpleNamespace
 
 import psutil
@@ -466,3 +469,137 @@ def test_5138_real_process_reads_match_the_os():
     children = procinfo.children_map()
     assert children is not None and pid in children[os.getppid()]
     assert procinfo.cwd_label() == os.getcwd()
+
+
+# --- settings を別の UID が辿れないことの確かめ（shuts_out_others。設計書の決定 3） ---
+
+
+class FakeLibc:
+    """macOS の libc の差し替え。`acl` は `filesec_get_property` の結果（"none" は ENOENT、"present" は 0、ほかの errno の数）。"""
+
+    def __init__(self, acl="none", statx=0, statfs=0, flags=0, missing=()):
+        self.acl, self.statx, self.statfs, self.flags, self.missing = acl, statx, statfs, flags, set(missing)
+        self.calls: list[str] = []
+        self.freed: list[str] = []
+        self.looked: list[str] = []
+
+    def __getattr__(self, name):
+        if name in self.missing or name.startswith("_"):
+            raise AttributeError(name)
+        self.looked.append(name)
+        method = getattr(self, "_" + name.removesuffix("$INODE64"))
+        return lambda *a: method(*a)  # ctypes の関数と同じく argtypes・restype を付けられる関数で返す
+
+    def _filesec_init(self, *a):
+        return 1
+
+    def _filesec_free(self, fsec):
+        self.freed.append("filesec")
+
+    def _acl_free(self, acl):
+        self.freed.append("acl")
+
+    def _fstatx_np(self, fd, buf, fsec):
+        self.calls.append("fstatx_np")
+        return self.statx
+
+    def _filesec_get_property(self, fsec, prop, out):
+        assert prop == procinfo.FILESEC_ACL
+        if self.acl == "present":
+            return 0
+        ctypes.set_errno(errno.ENOENT if self.acl == "none" else self.acl)
+        return -1
+
+    def _fstatfs(self, fd, buf):
+        self.calls.append("fstatfs")
+        struct.pack_into("=I", buf, procinfo.STATFS_FLAGS_OFFSET, self.flags)
+        return self.statfs
+
+
+@pytest.fixture
+def darwin_dir(tmp_path, monkeypatch):
+    """macOS として振る舞う、自分の 0700 のディレクトリを開いた記述子と、差し替えた libc を組む関数。"""
+    monkeypatch.setattr(procinfo.sys, "platform", "darwin")
+    monkeypatch.setattr(procinfo.platform, "machine", lambda: "arm64")
+    d = tmp_path / "settings"
+    d.mkdir(mode=0o700)
+    os.chmod(d, 0o700)
+    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+
+    def use(**kw):
+        lib = FakeLibc(**kw)
+        monkeypatch.setattr(procinfo, "_libc", lambda: lib)
+        return lib
+
+    yield SimpleNamespace(fd=fd, path=d, use=use)
+    os.close(fd)
+
+
+def test_5138_shuts_out_others_is_true_without_checking_off_macos(tmp_path, monkeypatch):
+    monkeypatch.setattr(procinfo.sys, "platform", "linux")
+    monkeypatch.setattr(procinfo, "_libc", lambda: pytest.fail("Linux では libc を呼ばない"))
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.chmod(tmp_path, 0o777)
+        assert procinfo.shuts_out_others(fd) is True
+    finally:
+        os.close(fd)
+
+
+def test_5138_shuts_out_others_is_true_for_my_0700_dir_without_acl_on_an_owned_volume(darwin_dir):
+    lib = darwin_dir.use()
+    assert procinfo.shuts_out_others(darwin_dir.fd) is True
+    assert lib.calls == ["fstatx_np", "fstatfs"] and lib.freed == ["filesec"]
+
+
+@pytest.mark.parametrize("machine", ["arm64", "x86_64"])
+def test_5138_shuts_out_others_picks_the_symbols_of_the_architecture(darwin_dir, monkeypatch, machine):
+    monkeypatch.setattr(procinfo.platform, "machine", lambda: machine)
+    lib = darwin_dir.use()
+    assert procinfo.shuts_out_others(darwin_dir.fd) is True
+    suffix = "" if machine == "arm64" else "$INODE64"
+    assert {f"fstatfs{suffix}", f"fstatx_np{suffix}"} <= set(lib.looked)
+    assert not {n for n in lib.looked if n.startswith(("fstatfs", "fstatx_np"))} - {f"fstatfs{suffix}", f"fstatx_np{suffix}"}
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"acl": "present"},  # 項目が 0 件の ACL も有るとみなす
+        {"acl": errno.EACCES},
+        {"statx": -1},
+        {"statfs": -1},
+        {"flags": procinfo.MNT_IGNORE_OWNERSHIP},
+        {"missing": ["fstatfs"]},
+        {"missing": ["filesec_get_property"]},
+    ],
+)
+def test_5138_shuts_out_others_is_false_when_any_check_fails(darwin_dir, kw):
+    darwin_dir.use(**kw)
+    assert procinfo.shuts_out_others(darwin_dir.fd) is False
+
+
+def test_5138_shuts_out_others_frees_the_acl_it_was_given(darwin_dir):
+    lib = darwin_dir.use(acl="present")
+    procinfo.shuts_out_others(darwin_dir.fd)
+    assert sorted(lib.freed) == ["acl", "filesec"]
+
+
+def test_5138_shuts_out_others_is_false_on_another_architecture(darwin_dir, monkeypatch):
+    monkeypatch.setattr(procinfo.platform, "machine", lambda: "ppc")
+    darwin_dir.use()
+    assert procinfo.shuts_out_others(darwin_dir.fd) is False
+
+
+@pytest.mark.parametrize("mode", [0o750, 0o701, 0o710])
+def test_5138_shuts_out_others_is_false_when_group_or_others_have_bits(darwin_dir, mode):
+    darwin_dir.use()
+    os.chmod(darwin_dir.path, mode)
+    assert procinfo.shuts_out_others(darwin_dir.fd) is False
+
+
+def test_5138_shuts_out_others_is_false_for_a_dir_of_another_owner(darwin_dir, monkeypatch):
+    darwin_dir.use()
+    other = os.getuid() + 1
+    monkeypatch.setattr(procinfo.os, "getuid", lambda: other)
+    assert procinfo.shuts_out_others(darwin_dir.fd) is False
