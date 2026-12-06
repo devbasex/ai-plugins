@@ -253,14 +253,16 @@ class Reader:
             self.inputs.usage = _usage(self.state_dir, self.store, now, generations, stamp)
         if need_candidates:
             probed: Optional[dict[str, LaunchCache]] = None
+            # 外した間は見回りの初めに 1 回だけ読み、確かめに掛ける名前と候補の名前の両方に使う（途中で `account use` が
+            # 外した間を解いても、確かめていない名前を候補に入れない。解いた分は次の見回りで確かめる）
+            held = self._held_until(generations, now)
             if account_files.keeps_in_keychain():
-                launch = self._start_probes(_to_probe(self.store, loaded, self._held_until(generations, now)))
+                launch = self._start_probes(_to_probe(self.store, loaded, held))
                 self.inputs.fallback = self._fallbacks(self.inputs.fallback)
                 probed = launch()
                 accs = _judged(loaded, probed, now)
             else:
                 accs = self._registered(loaded, now)
-            held = self._held_until(generations, now)
             usable = {n: a for n, a in accs.items() if not a.needs_relogin and n not in held}
             self.inputs.registered = tuple(accs)
             self.inputs.fetch = {n: a.generation for n, a in accs.items() if not a.needs_relogin}
