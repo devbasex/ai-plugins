@@ -57,8 +57,8 @@ Agent Wrapper（エージェントラッパー: 中継）は、claude を外か�
 
 **初回の Install**
 
-1. claude の中でスラッシュコマンド `/ndf:install-wrapper` を実行する
-2. 新しいシェルを開き、`claude` で起動する。Install が bash・zsh の設定に `claude` 関数を足し、`claude` と打つと中継（`ndf relay run`）を通って起動するようになる
+1. claude の中でスラッシュコマンド `/ndf:install-wrapper` を実行する。bash・zsh の設定に `claude` 関数が足され、`claude` と打つと中継（`ndf relay run`）を通って起動するようになる
+2. 新しいシェルを開き、`claude` で起動する
 3. 次のどれかに当たるときは `claude` が中継を通らないので、代わりに `ndf relay run` で起動する
    - `--no-claude-function` を付けて Install した
    - bash と zsh 以外のシェルを使っている
