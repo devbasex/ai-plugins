@@ -196,11 +196,22 @@ sequenceDiagram
 - **プロジェクトごとに違うもの**: 無し。引数とファイルで受ける
 - **当たるモード**: 並列開発計画を使うすべての進め方。モードで分岐しない
 - 計画の検査と耐久ワークフローは、コミットされた後の状態だけを読むので変えない。1 回の操作で複数のレーンの `lane_changed` が連続して記録されるが、同じトランザクションなので、別の接続から読めるのは変更前の状態か、全レーンを変えた後の状態だけである。耐久ワークフローとレーンの conductor は別の接続から読むので、途中の状態で行を起動することは無い
+- ただし、コミットした後の記録を 1 件ずつ再生する処理には、途中の状態が現れる。重なりの観測が使う `lane.rules.ordered_since` は、`scope_log` の `lane_changed` を 1 件ずつ当て、そのたびに 2 つの行の間に前後の鎖ができたかを調べる。そのため、一括の変更の境目を記録に残す（「一括の変更の境目」）
+
+### 一括の変更の境目
+
+`ordered_since` は、記録した `after` の変更を 1 件ずつ当てて、2 つの行の間に前後の鎖ができた時点があるかを調べる。鎖ができた時点があれば、その組は順序を付け直したと見なし、前に扱った重なりの知らせを開き直す。一括の変更を 1 件ずつ当てると、利用者の意図に無い鎖が途中にだけ現れることがある。例えば、B が A を待つ設定を外すのと同時に C を B の後へ置く変更で、C の変更を先に記録すると、再生の途中にだけ `A → B → C` が現れる。JSON の中の順番だけを変えた同じ変更で、知らせを開き直すかどうかが変わってしまう。
+
+この設計では、次のようにする。
+
+- `change_lanes` は、1 回の操作で書く `lane_changed` の中身に、同じ値の `batch`（操作ごとに作る識別子）を入れる。1 本だけを変える操作は `batch` を入れない（1 件の境目と同じ）
+- 畳み込みは、`scope_log` の各要素に `batch` を写す
+- `ordered_since` は、同じ `batch` を持つ連続した変更をまとめて当て、まとめの後でだけ鎖を調べる。`batch` を持たない変更は、今と同じく 1 件ごとに調べる
 - `plugins/ndf/docs/contracts/commands.md` と引数のスキーマ（`lanes.args.schema.json`）は、`plan/cli.py` の `parser()` の引数の定義から `ndf check --write-spec` が作る生成物である。手で直さず、`parser()` の `set` の位置引数 `lane`（`nargs="?"`）と `--from` の定義と `help=` の説明を直してから作り直す
 
 ### #5298 と進める順序
 
-同じファイル（`plan/__init__.py`・`plan/cli.py`）を、同じスプリントの #5298（書き足すだけのファイルの重なりを数えない課題。[issue-5298-design.md](./issue-5298-design.md)）も触る。実装は次の順に直列で進める。
+同じファイル（`plan/__init__.py`・`plan/cli.py`・`lane/rules.py`・`lane/fold.py`・`lane/types.py`）を、同じスプリントの #5298（書き足すだけのファイルの重なりを数えない課題。[issue-5298-design.md](./issue-5298-design.md)）も触る。実装は次の順に直列で進める。
 
 1. #5299 が先に、`set` の共通の本体（`change_lanes`）を作る。1 本の `set`（`change_lane`）も、`set --from` も、この本体を通す
 2. #5298 は後から、重なってもマージで解くファイルの一覧の同期と、`after` を書いたときの「既定の順序で足した `after` の記録」の解除を、`change_lanes` の中に入れる。1 か所に入れるので、1 本の `set` と `set --from` の両方に同じ扱いが当たる。#5299 は、この 2 つを入れる場所（ロックの直後と、レーンごとの追記）を `change_lanes` の中で分けておく
@@ -212,6 +223,7 @@ sequenceDiagram
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
 | 1（入れ替え） | 触る場所が重なる A・B（B → A）で、A の `after` から B を外し B の `after` へ A を入れる変更を 1 回で渡すと、2 本の `after` が入れ替わり、触る場所は変わらない | 検査を変更ごとにかける（途中で I13・I21 に当たる） |
+| 2（再生でも途中の状態を評価しない） | B が A を待つ設定を外し C を B の後へ置く一括の変更を、JSON の中で順番を逆にして渡しても、`ordered_since` の結果と、重なりの知らせを開き直すかどうかが同じになる | `ordered_since` が `batch` を見ずに 1 件ずつ調べる |
 | 2（途中の状態が現れない） | 別の接続で読めるコミット済みの計画が、変更前の状態か全レーンを変えた後の状態だけである。断った操作の後に、どのレーンの `lane_changed` も残っていない。記録したイベントの並びを途中まで再生した状態が検査を通ることは求めない（入れ替えの途中は I13・I21 に当たるのが前提である） | 追記を検査の前にレーンごとにコミットする |
 | 3（新しく当たれば全部断る） | 変更後の状態が I13 か I21 に新しく当たるとき、断られ、どのレーンも変わらない。断る理由に規則の名前と組が載る | 検査を最後の 1 本だけにかける・当たった規則を載せない |
 | 3（変更前からある誤り） | 変更と無関係なレーンの組が変更前から I13 に当たっている計画で、その組に触れない一括の変更が通る | 変更後の検査だけで可否を決める |
@@ -229,7 +241,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5299 | 実装する | — | `plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`（`parser()` の `set` の引数の定義と `help=`）、`plugins/ndf/contracts/workflow/parallel-plan.schema.json`、`plugins/ndf/tests/progress/test_plan.py`。生成物（`ndf check --write-spec` で作り直す）: `plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json` |
+| #5299 | 実装する | — | `plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`（`parser()` の `set` の引数の定義と `help=`）、`plugins/ndf/src/ndf/progress/lane/rules.py`（`ordered_since`）、`plugins/ndf/src/ndf/progress/lane/fold.py`・`plugins/ndf/src/ndf/progress/lane/types.py`（`scope_log` の `batch`）、`plugins/ndf/contracts/workflow/parallel-plan.schema.json`、`plugins/ndf/tests/progress/test_plan.py`。生成物（`ndf check --write-spec` で作り直す）: `plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json` |
 
 ## 未確認のまま残ること
 
