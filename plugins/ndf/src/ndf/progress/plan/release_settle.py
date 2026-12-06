@@ -348,7 +348,7 @@ def _write_withdrawal(
         body = ready.body
         target = f"版上げの PR #{body.get('pr')}・ブランチ {body.get('branch')}（記録の HEAD {body.get('recorded_head')}）"
         closed = f"スプリントの PR の HEAD が動いたので質問を取り下げた。片付けの対象: {target}。結果: {cleaned}"
-        table._append(conn, spec["plan_id"], [model.EventDraft("request_closed", ra.ACTOR, ready.key, reason=closed)])
+        table._append(conn, spec["plan_id"], table._close_request(ready.key, closed, ra.ACTOR))
     return out
 
 

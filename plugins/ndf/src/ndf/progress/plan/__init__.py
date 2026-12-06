@@ -443,8 +443,8 @@ def resume_plan(conn: sa.Connection, repo: str, name: str) -> tuple[str, str]:
     return pid, start_plan(conn, pid)
 
 
-def _close_request(request: Optional[str], reason: str) -> list[model.EventDraft]:
-    return [model.EventDraft("request_closed", "organizer", request, reason=reason)] if request else []
+def _close_request(request: Optional[str], reason: str, actor: str = "organizer") -> list[model.EventDraft]:
+    return [model.EventDraft("request_closed", actor, request, reason=reason)] if request else []
 
 
 def _check_request(view: lane.PlanView, request: Optional[str]) -> None:

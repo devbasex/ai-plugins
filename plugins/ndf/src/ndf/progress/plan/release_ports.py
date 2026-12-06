@@ -32,13 +32,13 @@ from ruamel.yaml.error import YAMLError
 
 from ndf import cli as top
 from ndf import contracts
-from ndf.adapters import git, github, github_queue
+from ndf.adapters import git, git_untracked, github, github_queue
 from ndf.adapters.github_pulls import PIN_FIELDS, Pull, head_in_repo, pin_pull_of
 from ndf.contracts import causes, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, places, route
 from ndf.core.plan import assemble_decide, records, runner
 from ndf.core.plan.files import read_json
-from ndf.progress import command, units_sync
+from ndf.progress import command
 from ndf.progress.lane import launch as lane_launch
 from ndf.progress.plan import release_assemble as ra
 from ndf.values import ASSEMBLED_NOTICE, DISPATCH_EVENT
@@ -65,10 +65,12 @@ def _run(argv: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         raise ra.PortError(f"{' '.join(argv[:3])} を打てない: {exc}") from None
 
 
-def _untracked(where: Path) -> bool:
+def _has_untracked(where: Path) -> bool:
     """作業場所 `where` に追跡していないファイル（無視対象を含む）があるか。読めなければ、消さない側に倒して真。"""
-    done = _run(["git", "ls-files", "--others", "--directory", "-z"], where)
-    return done.returncode != 0 or bool(done.stdout.strip("\0"))
+    try:
+        return bool(git_untracked.untracked_paths(git.Git(where), directories=True))
+    except git.GitError:  # noqa: NDF401 外部コマンド: 読めなければ消さない側に倒す
+        return True
 
 
 @contextlib.contextmanager
@@ -458,7 +460,7 @@ class _Real:
             # 未コミットの変更がある作業場所は、`--force` の無い削除を git が断る。無視対象のファイルは git が黙って消すので先に調べる
             if not (
                 self._published(where, "HEAD", published)
-                and not _untracked(where)
+                and not _has_untracked(where)
                 and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
             ):
                 left.append(f"作業場所 {where}")
@@ -527,10 +529,10 @@ class _Real:
         """先頭が `commit` のときだけ、照会したリポジトリ（`self.hub.repo`）のブランチを消す。消せなければ理由、消せば空の文字列。
 
         リモート名へ送ると `pushurl` や URL の読み替えで別のリポジトリにも届くので、送り先が照会したリポジトリの 1 件だけで、git が
-        読み替えない URL であることを確かめ（`units_sync.push_url`）、その URL へ直接送る。`--no-follow-tags` で手元のタグを一緒に公開しない。
+        読み替えない URL であることを確かめ（`git_untracked.push_url`）、その URL へ直接送る。`--no-follow-tags` で手元のタグを一緒に公開しない。
         """
         try:
-            url, errors = units_sync.push_url(git.Git(self.root), self.hub.repo)
+            url, errors = git_untracked.push_url(git.Git(self.root), self.hub.repo)
         except git.GitError as exc:
             url, errors = None, [f"push の設定を読めない: {exc}"]
         if url is None:

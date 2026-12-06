@@ -1,10 +1,10 @@
-"""未追跡のファイルと、コミットが追跡するパスとの重なりを読む（`ndf.adapters.git` の行数の上限のため分けた）。"""
+"""未追跡のファイルと、コミットが追跡するパスとの重なりを読み、push の送り先の URL を確かめる（`ndf.adapters.git` の行数の上限のため分けた）。"""
 
 from __future__ import annotations
 
 from typing import Optional
 
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, github_target
 from ndf.adapters.git_parse import nul_paths
 
 
@@ -13,9 +13,36 @@ def tracked_files(g: Git, commit: str) -> list[str]:
     return nul_paths(g.run("ls-tree", "-r", "--name-only", "-z", commit))
 
 
-def untracked_paths(g: Git, *paths: str) -> list[str]:
-    """未追跡のパス（無視するものも含む）。`paths` を渡すと、その下だけ。入れ子のリポジトリは末尾が `/` になる。"""
-    return nul_paths(g.run("ls-files", "--others", "-z", "--", *paths))
+def untracked_paths(g: Git, *paths: str, directories: bool = False) -> list[str]:
+    """未追跡のパス（無視するものも含む）。`paths` を渡すと、その下だけ。入れ子のリポジトリは末尾が `/` になる。
+
+    `directories` が真なら、未追跡のディレクトリは中を並べずディレクトリ 1 件（末尾が `/`。空のディレクトリも含む）で返す。
+    """
+    return nul_paths(g.run("ls-files", "--others", *(["--directory"] if directories else []), "-z", "--", *paths))
+
+
+def push_url(g: Git, repo: str, url: Optional[str] = None) -> tuple[Optional[str], list[str]]:
+    """`repo` へ送る URL を確かめる。通れば（URL, []）、違えば（None, 理由）。URL を使う通信はしない。
+
+    `url` を渡せば設定を読み直さず、同じ値を確かめる。
+    """
+    if url is None:
+        urls = g.push_urls(g.remote())
+        if len(urls) != 1:
+            return None, [f"push の URL が {len(urls)} 件ある（1 件にする）"]
+        url = urls[0]
+    target = github_target(url)
+    if target is None:
+        return None, ["push の URL が GitHub の受ける形（https・ssh・scp）でない"]
+    if target.secret:
+        fix = "認証情報の無い URL を git remote set-url --push で設定し、認証は credential helper に任せる"
+        return None, [f"push の URL（{target.repo}）が認証情報を含む。{fix}"]
+    if target.repo.casefold() != repo.casefold():
+        return None, [f"push の URL のリポジトリが違う（承認 {repo}、今 {target.repo}）"]
+    if g.rewrites_again(url):
+        detail = "insteadOf・pushInsteadOf の設定か、URL と同じ名前のリモートがある"
+        return None, [f"push の URL（{target.repo}）を git がもう一度読み替える（{detail}）"]
+    return url, []
 
 
 def untracked_in_the_way(g: Git, commit: str, since: Optional[str] = None) -> list[str]:
