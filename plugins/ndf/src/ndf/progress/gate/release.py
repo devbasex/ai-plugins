@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,7 +37,6 @@ from ndf.progress.gate.asking import (
     waiting,
 )
 from ndf.progress.plan import external
-from ndf.progress.plan import release_assemble as ra
 from ndf.progress.run_view import RELEASE_BUNDLE, RELEASE_PR
 
 # 外のオーガナイザーの回答 → 承認ゲートの回答
@@ -268,10 +267,9 @@ def _recorded_where(reply: Mapping[str, Any], verified: bool = False) -> tuple[O
     `production_delivery` と同じ `on_production_channel` の条件）で、文脈の `delivery` の形に合うとき（同じモジュールの
     `fits_context`）だけ返す。外のオーガナイザーがベースブランチ向けの行を書いても、リリースの実績にしない。
 
-    まとめの PR で入った回答の行が `branch` を明示していれば、反映を確かめた行（`verified`）のときだけ返す。計画は
+    まとめの PR で入った回答の行が `branch` を明示していれば、反映を確かめた計画の記録の行（`verified`）のときだけ返す。計画は
     `records --landed` が確かめた PR のマージ先で行を選ぶ（`production_delivery.automatic_delivery`）ので、回答を読む時点の設定は
-    読み直さない。外のオーガナイザーの回答のファイルの行は、同じ `records --landed` の届け先と一致したときだけ確かめた行とする
-    （`_landed_on`）。
+    読み直さない。外のオーガナイザーの回答のファイルが明示したブランチは、回答とは別の本番の証跡で確かめられないので届け先にしない。
     """
     kind = reply.get("store")
     known = kind if kind in RELEASE_STORES else None
@@ -305,40 +303,15 @@ def _released(reply: Mapping[str, Any], row: Optional[dict[str, Any]]) -> dict[s
     return out
 
 
-# まとめの PR の番号 → `records --landed` が確かめた、入ったコミットの本番の自動の届け先を持つ結果（入っていなければ None）
-Landed = Callable[[int], Optional[Mapping[str, Any]]]
-
-
-def _landed_on(reply: Mapping[str, Any], landed: Optional[Landed]) -> bool:
-    """外のオーガナイザーの回答の、まとめの PR の `branch` を明示した届け先が、`records --landed` が確かめた届け先と一致するか。
-
-    回答のファイルの中の値どうしでなく、まとめの PR が本番へ入ったコミットの設定から選んだ行（`landed`）と照らす。照らす行が無い・
-    読めないときは確かめていないものとし、届け先を残さない（利用者が手で終える案内に戻る）。読むのは承認した回答の、まとめの PR の
-    `branch` を明示した行だけで、ほかの回答では読まない。"""
-    row = reply.get("delivery")
-    if landed is None or not reply.get("bundle") or not isinstance(row, Mapping) or row.get("branch") is None:
-        return False
-    try:
-        got = landed(int(reply["bundle"]))
-    except ra.PortError:  # noqa: NDF401 外部コマンド: 反映を確かめられなければ届け先を残さず、手で終える案内に倒す
-        return False
-    return got is not None and got.get(DELIVERY) == dict(row)
-
-
 def take_reply(
-    st: store.Store,
-    machine_id: str,
-    env: Mapping[str, str],
-    observe: Observe = no_observe,
-    post: Post = no_post,
-    landed: Optional[Landed] = None,
+    st: store.Store, machine_id: str, env: Mapping[str, str], observe: Observe = no_observe, post: Post = no_post
 ) -> Optional[dict[str, Any]]:
     """リリース承認ゲートが待つリクエストに回答があれば、承認ゲートの回答（`organizer`）として書く。書いた結果を返す。
 
     見た対象はリクエストを出したときの対象で、その後に PR の head が変わっていれば回答は断られる（今の対象との検証は `answer`）。
     読むのは今の提示へのリクエストの回答だけで、資料を出し直す前のリクエストへの回答は読まない。
     回答が耐久ワークフローの `returned` なら、承認ゲートへ回答を書かずに、`observe` で提示を今の対象へ更新してリクエストを
-    出し直す（`_reissue`。#5119）。`landed` は外のオーガナイザーの回答の届け先を照らす `records --landed` の読み（`_landed_on`）。
+    出し直す（`_reissue`。#5119）。
     """
     q = waiting(run.read(st, machine_id))
     if q is None or q.gate != RELEASE_GATE:
@@ -360,9 +333,8 @@ def take_reply(
     store_kind: Optional[str] = None
     outputs: dict[str, Any] = {}
     if value == run.APPROVED:
-        # 計画のステートマシンの記録は反映を確かめた値で、外のオーガナイザーの回答のファイルは `records --landed` で照らす
-        verified = external.organizer_dir(env) is None or _landed_on(reply, landed)
-        store_kind, row = _recorded_where(reply, verified=verified)
+        # 計画のステートマシンの記録は反映を確かめた値で、外のオーガナイザーの回答のファイルはそうでない
+        store_kind, row = _recorded_where(reply, verified=external.organizer_dir(env) is None)
         outputs = _released(reply, row)
     given = Answer(
         q.id,

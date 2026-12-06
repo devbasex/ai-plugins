@@ -81,10 +81,9 @@ from ndf.progress.gate.asking import (
 from ndf.progress.gate import delivery_check, design, finishing, mvv_trail
 from ndf.progress.gate.rechecking import Recheck, git_docs_only, recheck, reread, standing, verifier
 from ndf.progress.gate.records import answers, approved_head
-from ndf.progress.gate.release import Landed, request_release, take_reply
+from ndf.progress.gate.release import request_release, take_reply
 from ndf.progress.gate.targets import TargetReader
-from ndf.progress.plan import external, release_ports
-from ndf.progress.plan.release_assemble import PortError
+from ndf.progress.plan import external
 from ndf.progress.records import github_records, sync_records
 
 
@@ -797,7 +796,7 @@ def _progress(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Option
     reader = TargetReader(hub)  # 1 回の呼び出しで、対象の PR とマージ先の設定を 1 回だけ読む
     seen = observe if observe is not None else github_observe(cwd, st.root, hub, reader)
     post = github_post(cwd, hub) if observe is None else no_post
-    take = partial(_took, st, a.machine_id, seen, post, partial(_bundle_landed, cwd) if observe is None else None)
+    take = partial(_took, st, a.machine_id, seen, post)
     viewer = (lambda: hub().viewer()) if observe is None else (lambda: None)
 
     def carried(q: Question) -> Optional[str]:
@@ -829,21 +828,10 @@ def _progress(a: argparse.Namespace, cwd: Path, st: store.Store, observe: Option
     raise model.Refused("会話で受けた回答を引き継いだが、続きを流せなかった。ndf progress next を打ち直す")
 
 
-def _bundle_landed(cwd: Path, number: int) -> Optional[dict[str, Any]]:
-    """まとめの PR `number` が本番へ入ったコミットの、`records --landed` が選んだ本番の自動の届け先（入っていなければ None）。"""
+def _took(st: store.Store, machine_id: str, observe: Observe, post: Post = no_post) -> Optional[str]:
+    """リリースのリクエストへの回答を承認ゲートの回答として書く。書けなければ理由を警告に返す（待ちは残る）。"""
     try:
-        repo = Git(cwd).remote_repo()
-    except GitError as exc:
-        raise PortError(f"リモートのリポジトリを決められない: {exc}") from None
-    return release_ports.landed_bundle(cwd, repo, number)
-
-
-def _took(st: store.Store, machine_id: str, observe: Observe, post: Post = no_post, landed: Optional[Landed] = None) -> Optional[str]:
-    """リリースのリクエストへの回答を承認ゲートの回答として書く。書けなければ理由を警告に返す（待ちは残る）。
-
-    `landed` は外のオーガナイザーの回答の届け先を、まとめの PR が本番へ入ったコミットの設定と照らす読み（`release._landed_on`）。"""
-    try:
-        got = take_reply(st, machine_id, os.environ, observe, post, landed)
+        got = take_reply(st, machine_id, os.environ, observe, post)
     except (model.Refused, external.ExchangeError) as exc:
         return f"リリースのリクエストへの回答を承認ゲートの回答にできなかった: {exc}"
     return got["summary"] if got is not None else None
