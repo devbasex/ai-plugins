@@ -673,14 +673,23 @@ def _stop_after_refresh(result: str) -> Optional[str]:
     return None
 
 
+def _refresh_or_stop(f: _Fetch, o: Mapping[str, Any]) -> Union[claude_usage.Usage, tuple[str, Optional[dict[str, Any]]]]:
+    """`o` のトークンを更新し、GET を打たずに終えるなら理由の `Usage` を、続けるなら更新の (結果, 返った `claudeAiOauth`) を返す。"""
+    result, new = _refresh(f.target, o["accessToken"], f.gate, f.options)
+    stop = _stop_after_refresh(result)
+    if stop is not None:
+        return f.error(stop)
+    return result, new
+
+
 def _get_with_refresh(f: _Fetch, o: dict[str, Any]) -> Optional[claude_usage.Usage]:
     """(4)・(5) 期限間近なら更新してから GET し、401 なら更新を 1 度だけ試して打ち直す。停止で送らなければ None。"""
     exp = _expires(o)
     if exp is None or exp - f.clock() <= limits.seconds("relay.token-margin"):
-        result, new = _refresh(f.target, o["accessToken"], f.gate, f.options)
-        stop = _stop_after_refresh(result)
-        if stop is not None:
-            return f.error(stop)
+        refreshed = _refresh_or_stop(f, o)
+        if not isinstance(refreshed, tuple):
+            return refreshed
+        result, new = refreshed
         spare = None
         if result in _GO_ON and new is not None:
             # 保留に残した新しいトークンは、項目のトークンが使える間は先に送らず、項目のトークンが拒まれたときに送る
@@ -689,10 +698,10 @@ def _get_with_refresh(f: _Fetch, o: dict[str, Any]) -> Optional[claude_usage.Usa
     status, got = _send(f, o)
     if status != 401:
         return got
-    result, new = _refresh(f.target, o["accessToken"], f.gate, f.options)
-    stop = _stop_after_refresh(result)
-    if stop is not None:
-        return f.error(stop)
+    refreshed = _refresh_or_stop(f, o)
+    if not isinstance(refreshed, tuple):
+        return refreshed
+    result, new = refreshed
     if result in _GO_ON and new is not None:
         return _send(f, new)[1]
     return got  # 更新しなかった（`skipped`・`error`）ので打ち直さずに `http-401`
