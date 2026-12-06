@@ -3816,11 +3816,11 @@
     {
       "term": "変えた名前",
       "context": "ndf-cross-refactoring",
-      "meaning": "cross-refactoring の判定するコミットの組に含まれるコミットが、範囲の中のファイルと新しいファイルで変えた行に現れる識別子と、作った・消した・移したパスの語幹とディレクトリ名から、ありふれた語を除いたもの（修正・最終ゲート修正の組では、その項目（最終ゲート修正なら採った全項目）の実装・修正のコミットが変えた名前も含める）",
+      "meaning": "cross-refactoring の判定対象のコミットが、範囲の中のファイルと新しいファイルで変えた行に現れる識別子と、作った・消した・移したパスの語幹とディレクトリ名から、ありふれた語を除いたもの（修正・最終ゲート修正の判定対象では、その項目（最終ゲート修正なら採った全項目）の実装・修正のコミットが変えた名前も含める）",
       "source": "docs/specifications/cross-refactoring-verify-and-final-gate.md"
     },
     {
-      "term": "判定するコミットの組",
+      "term": "判定対象のコミット",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring のマージが 1 度に同じ規則へ掛けるコミットの組。実装は項目ごとの全コミット、修正は修正の範囲の項目ごと、最終ゲート修正は修正の全コミット",
       "source": "docs/specifications/cross-refactoring-verify-and-final-gate.md",
@@ -7492,7 +7492,7 @@
       "source": "docs/specifications/ndf-rebuild.md"
     },
     {
-      "term": "追補の子",
+      "term": "追加の子 Issue",
       "context": "ndf-rebuild",
       "meaning": "閉じた子へ足す作業を、元の子の名前に + を付けて別の子にしたもの（例: X1+）",
       "source": "docs/specifications/ndf-rebuild-review-scope.md",
