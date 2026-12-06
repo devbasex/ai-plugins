@@ -21,8 +21,9 @@ ndf lanes lane add <計画> <lane.json> [<スプリント実行計画のファ�
 ndf lanes set <計画> <レーン> [--touches <場所>...] [--after <先>...] --reason <理由> [--request <リクエスト>]
 ndf lanes move <計画> <元のレーン> <行> <先のレーン> --reason <理由>
 ndf lanes stop <計画> [--now] --reason <理由>       区切りで止める（--now はすぐ中止する）。再開は start --resume <計画> を打つ
-ndf lanes request close <計画> <リクエスト> --reason <理由> [--level patch|minor|major]
-                                                 回答していないリクエストを閉じる。--level は release_ready を閉じて組み直すときの桁
+ndf lanes request close <計画> <リクエスト> --reason <理由> [--level patch|minor|major] [--resume-run <実行の ID>]
+                                                 回答していないリクエストを閉じる。--level は release_ready を閉じて組み直すときの桁、
+                                                 --resume-run は取り消された CD の実行で止まった release_stuck を閉じて再開する指定
 ndf lanes question <計画> --wrapper <ラッパーの名前> --question <question.json>
                                                  レーンの質問（AskUserQuestion）をリクエストとして載せる（中継のラッパーが打つ）
 ndf lanes release <計画> <リクエスト>... --result released|rejected --reason <理由> [--version <バージョン>] [--release <PR>]
@@ -275,7 +276,7 @@ def _stop_at_boundary(a: argparse.Namespace, conn: sa.Connection, repo: str) -> 
 
 
 def _cmd_request_close(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
-    close_request(conn, _pid(conn, repo, a.plan), a.request, a.reason, level=a.level)
+    close_request(conn, _pid(conn, repo, a.plan), a.request, a.reason, level=a.level, resume_run=a.resume_run)
     level = "" if a.level is None else f"（組み直す桁 {a.level}）"
     return _ok(f"計画 {a.plan} のリクエスト {a.request} を閉じた{level}", request=a.request)
 
@@ -772,6 +773,7 @@ def parser() -> argparse.ArgumentParser:
         req.add_argument(arg)
     req.add_argument("--reason", required=True)
     req.add_argument("--level", choices=RELEASE_LEVELS, help="release_ready を閉じて組み直すときに上げる桁（省けば直前に指定した桁を保つ）")
+    req.add_argument("--resume-run", type=int, help="取り消された CD の実行で止まった release_stuck を閉じて再開するときの、その実行の id")
     qn = sub.add_parser("question")
     qn.add_argument("plan")
     qn.add_argument("--wrapper", required=True, help="質問を出したレーンのラッパーの名前（NDF_RELAY_NAME）")

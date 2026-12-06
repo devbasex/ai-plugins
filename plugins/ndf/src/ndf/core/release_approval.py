@@ -20,7 +20,7 @@ from collections.abc import Callable, Sequence
 from typing import NamedTuple, Optional, TypeVar
 
 from ndf import identity
-from ndf.adapters.github import Authored, GitHub, GitHubError, text_of
+from ndf.adapters.github import Authored, text_of
 from ndf.core.approval_words import ANSWERS, BY_LINE, HEAD_LINE, MVV_BY, REJECTED, USER_BY
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
@@ -590,13 +590,3 @@ def cancel_cause_of(annotations: Optional[Sequence[str]]) -> str:
     if any(_HUMAN_NOTE.match(a) for a in annotations):
         return HUMAN
     return OPERATIONAL if any(n in a for a in annotations for n in _OPERATIONAL_NOTES) else UNKNOWN
-
-
-def cancel_cause(hub: GitHub, run_id: int, cancelled: str) -> str:
-    """取り消された実行 `run_id` のジョブのうち、結論が `cancelled` のジョブの注記を読み、取り消した主体を決める（読めなければ `unknown`）。"""
-    try:
-        jobs = hub.run_jobs(run_id)
-        notes = [n for j in jobs if j.get("conclusion") == cancelled for n in hub.check_annotations(int(j["id"]))]
-    except (GitHubError, KeyError, TypeError, ValueError):
-        return cancel_cause_of(None)
-    return cancel_cause_of(notes)

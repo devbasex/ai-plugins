@@ -281,7 +281,8 @@ class Ports(NamedTuple):
     - `bundle_landed(number)`: 本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン `version`（版上げの PR と
       違い、リリース記録を持たないので、保存先から読む）と、そのコミットの設定の本番の自動の届け先 `delivery`（1 つに決まらなければ
       None）。`strict` の squash で閉じて入れた PR も読む。本番へ入っていなければ None
-    - `in_queue(number)`: PR がマージキューに入っているか
+    - `queued_pull(number)`: `pull` の形に、マージキューに入っているか（`queued`）を足した PR（GraphQL の 1 回の照会で同時に読む）
+    - `approval_lapsed(number)`: 承認の対象の PR の承認が、CD のマージと同じ判定（`release-steps approval-state`）で今は有効でないか
     - `on_production(commit)`: コミットが本番ブランチの先頭から辿れるか。承認の後の観測が、マージ済みの承認の対象の PR が本番へ入ったかを
       確かめるときだけ読む（別のブランチへマージされた PR を本番へ入ったとしない）
     - `cancel_cause(run)`: 取り消された CD の実行を取り消した主体（`human`・`operational`・`unknown`。`release-steps dispatch-merge` と同じ判定）
@@ -314,7 +315,8 @@ class Ports(NamedTuple):
     workflow_inputs: Callable[[], frozenset[str]]
     reaches: Callable[[str, str], bool]
     bundle_landed: Callable[[int], Optional[Mapping[str, Any]]]
-    in_queue: Callable[[int], bool]
+    queued_pull: Callable[[int], Optional[Mapping[str, Any]]]
+    approval_lapsed: Callable[[int], bool]
     squash_landed: Callable[[int], bool]
     on_production: Callable[[str], bool]
     cancel_cause: Callable[[int], str]

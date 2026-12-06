@@ -19,6 +19,7 @@ from ndf.progress.lane.types import (
     PLAN_ROW,
     RELEASE_STUCK,
     RESUMED,
+    RESUMED_RUN,
     ROW_DRIFT_REVIEWED,
     ROW_ENTERED,
     ROW_HELD,
@@ -140,6 +141,7 @@ def _fold_closed(view: PlanView, d: model.EventDraft) -> PlanView:
 
     まとめたリリースの止まりを閉じたら、`ready` が指すリクエストの起動の記録の打った回数を 0 に戻し、再開の項目（`resumed`）を立てる（上限まで
     打ち直せる）。記録そのものは残し、結び付けた実行と後処理の結果を判定に使い続ける（後処理の成功を見ないまま記録へ進まない）。
+    閉じる事象が再開する実行の id（`resume_run`）を持つときだけ、その実行の取り消しを再開したものとして `RESUMED_RUN` に置く。
     """
     request = view.requests[d.row_key]
     changes: dict[str, Any] = {"closed": d.reason}
@@ -150,7 +152,10 @@ def _fold_closed(view: PlanView, d: model.EventDraft) -> PlanView:
     held = view.requests[ready].dispatched if ready in view.requests else None
     if held is None:
         return view
-    return _with_request(view, ready, dispatched={**held, "attempt": 0, RESUMED: True})
+    resumed: dict[str, Any] = {**held, "attempt": 0, RESUMED: True}
+    if d.payload is not None and d.payload.get("resume_run") is not None:
+        resumed[RESUMED_RUN] = int(d.payload["resume_run"])
+    return _with_request(view, ready, dispatched=resumed)
 
 
 def _fold_request_event(view: PlanView, d: model.EventDraft) -> PlanView:

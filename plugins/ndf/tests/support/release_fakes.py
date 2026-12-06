@@ -78,7 +78,7 @@ class FakeReleasePorts:
         # マージの起動の識別子（`Ports.new_dispatch` が作った順）と、手元の時計（`Ports.now`）を読んだ回数
         self.dispatch_ids = []
         self.clock = 0
-        # マージキューに入っている PR の番号・起動の後に外された PR の番号と、`in_queue`・`dequeued_after` の呼び出し
+        # マージキューに入っている PR の番号・起動の後に外された PR の番号と、`queued_pull`・`dequeued_after` の呼び出し
         self.queued = set()
         self.dequeued = set()
         self.queue_calls = []
@@ -86,6 +86,9 @@ class FakeReleasePorts:
         # 本番ブランチから辿れないコミット（`Ports.on_production`）と、取り消された実行の id → 取り消した主体（`Ports.cancel_cause`）
         self.off_production = set()
         self.cancel_causes = {}
+        # CD と同じ判定で承認が今は有効でない PR の番号（`Ports.approval_lapsed`）と、その呼び出し
+        self.lapsed = set()
+        self.lapse_calls = []
 
     def ports(self):
         return ra.Ports(
@@ -112,7 +115,8 @@ class FakeReleasePorts:
             bundle_landed=lambda number: self.bundles.get(number),
             strategy=lambda: self.current_strategy,
             workflow_inputs=lambda: self.inputs,
-            in_queue=self._in_queue,
+            queued_pull=self._queued_pull,
+            approval_lapsed=self._approval_lapsed,
             # 閉じた PR は、リリース記録かまとめの PR のバージョンを持てば `strict` の squash で入れたとみなす
             squash_landed=lambda number: number in self.records or number in self.bundles,
             dequeued_after=self._dequeued_after,
@@ -122,9 +126,15 @@ class FakeReleasePorts:
             new_dispatch=self._new_dispatch,
         )
 
-    def _in_queue(self, number):
+    def _queued_pull(self, number):
+        """PR とキューを同じ応答で読む照会（1 回の呼び出しを `queue_calls` に残す）。"""
         self.queue_calls.append(number)
-        return number in self.queued
+        got = self.pulls.get(number)
+        return None if got is None else {**got, "queued": number in self.queued}
+
+    def _approval_lapsed(self, number):
+        self.lapse_calls.append(number)
+        return number in self.lapsed
 
     def _dequeued_after(self, number, at):
         self.dequeue_calls.append((number, at))
@@ -219,9 +229,9 @@ def release_request(st, pid, lane_name="a"):
     return open_request(st, pid, {"kind": RELEASE_KIND, "lane": lane_name, "pr": 10}, "organizer")
 
 
-def close_request(st, pid, key, level=None):
+def close_request(st, pid, key, level=None, resume_run=None):
     with store.transaction(st) as conn:
-        plan.close_request(conn, pid, key, "閉じる", level=level)
+        plan.close_request(conn, pid, key, "閉じる", level=level, resume_run=resume_run)
 
 
 BUMP = {"pr": 900, "branch": "release/v1.0.1", "head": "c0", "created_at": "2000-01-01T00:01:00Z"}

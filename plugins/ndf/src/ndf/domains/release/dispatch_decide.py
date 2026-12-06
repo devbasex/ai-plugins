@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import NamedTuple, Optional
 
-from ndf.contracts import facts
+from ndf.adapters.ci import CANCELLED as CANCELLED_CONCLUSION
 from ndf.core.merge_approval import STALE_KIND
 from ndf.core.release_approval import (  # noqa: F401 取り消した主体の語と判定は dispatch とテストが dd から読む
     HUMAN,
@@ -35,14 +35,12 @@ from ndf.core.release_approval import (  # noqa: F401 取り消した主体の�
 )
 from ndf.core.release_config import PullState
 from ndf.domains.release.approval_decide import DispatchSlots, RunFacts, dispatch_of
-from ndf.domains.release.checks_decide import OUTCOMES
 
 # 待ちのフラグ（互いに排他。`PLAIN` はフラグの無い `dispatch-merge`）
 PLAIN, WAIT_RUN, WAIT_LISTED, WAIT_QUEUE = "", "wait_run", "wait_listed", "wait_queue"
 RECHECK, REDISPATCH, REOPEN, AFTER_CANCEL = "recheck", "redispatch", "reopen", "after_cancel"
 # `outputs.dispatch`
-# 実行の結論の取り消し（結論の区分の表で、区分が通過・失敗・待ちのどれでもない 1 行。`outputs.dispatch` の取り消しも同じ値）
-CANCELLED_CONCLUSION = next(r["id"] for r in facts.rows(OUTCOMES) if r["outcome"] not in ("passed", "failed", "pending"))
+# 実行の結論の取り消し（`CANCELLED_CONCLUSION`）は `ci.CANCELLED` を読む（事実の表の区分から読む定義は 1 つ。`outputs.dispatch` の取り消しも同じ値）
 DISPATCHED, RUNNING, DONE, QUEUED, CANCELLED = "dispatched", "running", "done", "queued", CANCELLED_CONCLUSION
 # `Action.kind`（`OK`・`STOPPED` は結果、ほかは `dispatch` が続ける行動）
 OK, STOPPED, SEND, WRITE_REOPEN = "ok", "stopped", "send", "write_reopen"

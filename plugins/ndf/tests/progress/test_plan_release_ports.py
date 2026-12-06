@@ -497,3 +497,34 @@ def test_5119_dequeued_after_fails_when_github_cannot_be_read():
     real.hub = _Down()
     with pytest.raises(release_ports.ra.PortError, match="除外を読めない"):
         real.dequeued_after(900, "2026-12-05T06:39:13Z")
+
+
+@pytest.mark.parametrize(
+    ("node", "expected"),
+    [
+        (
+            {"number": 900, "state": "OPEN", "merged": False, "headRefOid": "c1", "isInMergeQueue": True},
+            {"state": "open", "head": "c1", "queued": True},
+        ),
+        (
+            {"number": 900, "state": "MERGED", "merged": True, "headRefOid": "c1", "mergeCommit": {"oid": "m1"}, "isInMergeQueue": False},
+            {"state": "merged", "head": "c1", "merge_commit": "m1", "queued": False},
+        ),
+        (None, None),
+    ],
+)
+def test_5119_queued_pull_reads_the_pull_and_the_queue_from_one_response(node, expected):
+    """PR の状態とキューに入っているかを 1 回の照会の同じ応答から読む（r3-8）。"""
+
+    class _Hub:
+        repo = "o/r"
+        asked = []
+
+        def repository(self, query, variables):
+            self.asked.append((query, variables))
+            return {"pullRequest": node}
+
+    real = object.__new__(release_ports._Real)
+    real.hub = _Hub()
+    assert real.queued_pull(900) == expected
+    assert len(real.hub.asked) == 1 and "isInMergeQueue" in real.hub.asked[0][0] and "headRefOid" in real.hub.asked[0][0]

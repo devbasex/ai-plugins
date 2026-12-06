@@ -9,7 +9,8 @@ from release_fakes import answered as _answered
 from release_fakes import land as _land
 from release_fakes import settle_hub as _settle_hub
 
-from ndf.progress import store
+from ndf.progress import model, store
+from ndf.progress import plan as table
 from ndf.progress.plan import release_assemble as ra
 from ndf.progress.plan import release_settle as rs
 
@@ -151,12 +152,13 @@ WITHOUT_ID = {"step": "merge", "after": 20, "at": "n1"}
             True,
             ("unsent", None, False, None),
         ),
-        # 識別子の無い起動は、同じ PR のマージの形の実行だけを結び付ける（r1-5）
-        (WITHOUT_ID, [_run(dispatch=""), _run(run_id=31, dispatch="")], False, ("done", "u31", True, None)),
-        (WITHOUT_ID, [_run(dispatch=""), _run(run_id=31, status="queued", conclusion=None)], True, ("running", "u31", False, None)),
-        (WITHOUT_ID, [_run(dispatch="", conclusion="cancelled")], False, ("done", "u30", False, 30)),
-        (WITHOUT_ID, [_run(dispatch="", pr=901)], True, ("unsent", None, False, None)),
-        (WITHOUT_ID, [{**_run(), "display_title": "Release CD (workflow_dispatch assemble)"}], True, ("unsent", None, False, None)),
+        # 識別子の無い記録（この版より前の起動）は実行を結び付けず、後処理は済んだと判定しない。同じ PR の形の成功・別の PR・組み立て・
+        # 旧形式の表示名の実行は、終わるまで待つだけに使う（r1-5・r2-6・r3-3・r3-4）
+        (WITHOUT_ID, [_run(dispatch=""), _run(run_id=31, dispatch="")], False, ("done", None, False, None)),
+        (WITHOUT_ID, [_run(dispatch=""), _run(run_id=31, status="queued", conclusion=None)], True, ("running", None, False, None)),
+        (WITHOUT_ID, [_run(dispatch="", conclusion="cancelled")], False, ("done", None, False, None)),
+        (WITHOUT_ID, [_run(dispatch="", pr=901)], True, ("done", None, False, None)),
+        (WITHOUT_ID, [{**_run(), "display_title": "Release CD (workflow_dispatch merge)"}], True, ("done", None, False, None)),
         (WITHOUT_ID, [], False, ("running", None, False, None)),
         (WITHOUT_ID, [], True, ("unsent", None, False, None)),
     ],
@@ -245,7 +247,8 @@ def test_5119_a_failed_merge_run_is_dispatched_again_up_to_the_limit_then_releas
     got = rs.advance_settle(where, ready, hub.ports())
     stuck = read_plan(opened, pid).requests[got["request"]].body
     facts = {k: stuck[k] for k in rs.STUCK_FACTS}
-    assert facts == {"prs": [10], "landed": "not_landed", "dequeued": False, "run_url": "https://github.example/runs/31", "attempts": 2}
+    run_url = "https://github.example/runs/31"
+    assert facts == {"prs": [10], "landed": "not_landed", "dequeued": False, "run_url": run_url, "attempts": 2, "cancelled_run": None}
     assert (stuck["kind"], stuck["step"], stuck["ready"], stuck["batch"]) == (ra.RELEASE_STUCK, "merge", ready, [first])
     assert set(stuck) == {"kind", "step", "reason", "ready", "generation", "batch", "pr", "branch", "recorded_head", *rs.STUCK_FACTS}
     assert len([c for c in hub.calls if c[0] == "dispatch"]) == 2
@@ -309,23 +312,40 @@ def test_5119_the_merge_dispatch_is_recorded_before_it_is_sent(opened, where):
     assert _merges(hub) == [{"step": "merge", "pr": 900, "dispatch": "d1"}]
 
 
-def test_5119_a_workflow_without_the_dispatch_input_gets_no_dispatch_and_is_judged_by_the_runs_after(opened, where):
+def test_5119_a_workflow_without_the_dispatch_input_is_not_dispatched_and_release_stuck_asks_to_migrate(opened, where):
+    """入力 `dispatch` の無い workflow は実行を起動に結び付けられないので、起動せずに移行を案内して止める（r3-4）。移行して閉じれば起動する。"""
     pid = where["plan_id"]
     hub = _settle_hub()
     hub.inputs = frozenset({"step", "pr"})
     _first, ready, _sid = _answered(opened, where, hub)
+    got = rs.advance_settle(where, ready, hub.ports())
+    view = read_plan(opened, pid)
+    assert got["step"] == "stuck" and _merges(hub) == [] and view.requests[ready].dispatched is None
+    assert view.requests[got["request"]].body["reason"] == rs.UNBOUND_WORKFLOW
+    hub.inputs = frozenset({"step", "pr", "dispatch"})
+    close_request(opened, pid, got["request"])
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
-    assert _merges(hub) == [{"step": "merge", "pr": 900}] and hub.dispatch_ids == []
-    assert "dispatch" not in read_plan(opened, pid).requests[ready].dispatched
-    # 識別子の無い記録は、同じ PR のマージの形の実行だけで決める。組み立ての実行とほかの PR の実行の成功は、後処理の完了にしない（r1-5）
+    assert _merges(hub) == [{"step": "merge", "pr": 900, "dispatch": "d1"}]
+
+
+def test_5119_a_landed_dispatch_recorded_without_an_identifier_is_not_recorded_from_other_runs(opened, where):
+    """識別子の無い前の版の起動の記録は、同じ PR の形の実行・組み立て・ほかの PR の実行が成功しても記録へ進まず、実行が終わってから識別子を
+    付けて打ち直し、その実行の成功で後処理を確かめる（r1-5・r2-6・r3-3）。"""
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    first, ready, _sid = _answered(opened, where, hub)
+    with store.transaction(opened) as conn:
+        draft = model.EventDraft("release_dispatched", ra.ACTOR, ready, payload={"step": "merge", "after": 20, "at": "n0"})
+        table._append(conn, pid, [draft])
     _land(hub)
-    hub.runs = [{**OWN_RUN, "id": 30}, hub.merge_run(run_id=31, pr=901)]
+    hub.runs = [{**OWN_RUN, "id": 30}, hub.merge_run(run_id=31, pr=901), hub.merge_run(run_id=32, status="in_progress", conclusion=None)]
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait"
-    assert read_plan(opened, pid).requests[_first].release is None
-    hub.runs = [hub.merge_run(run_id=30, conclusion="failure"), hub.merge_run(run_id=31, status="in_progress", conclusion=None)]
-    assert rs.advance_settle(where, ready, hub.ports())["step"] == "wait"
-    hub.runs = [hub.merge_run(run_id=30, conclusion="failure")]
+    hub.runs = [{**OWN_RUN, "id": 30}, hub.merge_run(run_id=31, pr=901), hub.merge_run(run_id=32)]
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
+    assert read_plan(opened, pid).requests[first].release is None
+    assert read_plan(opened, pid).requests[ready].dispatched["dispatch"] == "d1"
+    hub.runs = [hub.merge_run(run_id=33)]
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
 
 
 def test_5119_two_observations_of_the_same_state_send_one_merge(opened, where):
@@ -376,6 +396,23 @@ def test_5119_a_stale_approval_after_a_failed_merge_opens_release_stuck(opened, 
     got = rs.advance_settle(where, ready, hub.ports())
     body = read_plan(opened, pid).requests[got["request"]].body
     assert body["kind"] == ra.RELEASE_STUCK and "承認した HEAD" in body["reason"]
+
+
+def test_5119_an_approval_the_cd_judges_lapsed_with_the_same_head_is_not_merged_again(opened, where):
+    """HEAD が同じでも、CD と同じ判定で承認が有効でなければ同じ承認で打ち直さず、承認の取り直しとして止める（r1-8・r3-13）。
+    判定は打ち直しの候補でだけ読む。"""
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    _first, ready, _sid = _answered(opened, where, hub)
+    rs.advance_settle(where, ready, hub.ports())
+    hub.runs = [hub.merge_run(status="in_progress", conclusion=None)]
+    rs.advance_settle(where, ready, hub.ports())
+    assert hub.lapse_calls == []
+    hub.runs = [hub.merge_run(conclusion="failure")]
+    hub.lapsed.add(900)
+    got = rs.advance_settle(where, ready, hub.ports())
+    body = read_plan(opened, pid).requests[got["request"]].body
+    assert got["step"] == "stuck" and "取り直す" in body["reason"] and len(_merges(hub)) == 1 and hub.lapse_calls == [900]
 
 
 def test_5119_a_landed_release_whose_runs_keep_failing_is_stuck_without_asking_to_merge_again(opened, where, monkeypatch):
@@ -438,8 +475,15 @@ def test_5119_a_merge_run_cancelled_by_a_person_is_not_dispatched_again(opened, 
     got = rs.advance_settle(where, ready, hub.ports())
     assert got["step"] == expected and len(_merges(hub)) == (2 if expected == "merge" else 1)
     if expected == "stuck":
-        assert "取り消された" in read_plan(opened, pid).requests[got["request"]].body["reason"]
+        body = read_plan(opened, pid).requests[got["request"]].body
+        assert "取り消された" in body["reason"] and body["cancelled_run"] == 30
+        # 知らせを閉じるだけでは起動し直さない。取り消された実行を指定して閉じたときだけ再開する（r3-5）
         close_request(opened, pid, got["request"])
+        again = rs.advance_settle(where, ready, hub.ports())
+        assert again["step"] == "stuck" and len(_merges(hub)) == 1
+        with pytest.raises(model.Refused):
+            close_request(opened, pid, again["request"], resume_run=31)
+        close_request(opened, pid, again["request"], resume_run=30)
         assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
 
 
@@ -459,21 +503,15 @@ def test_5119_a_pull_merged_outside_the_production_branch_is_not_landed(opened, 
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
 
 
-def test_5119_a_pull_the_queue_merged_between_the_reads_is_not_withdrawn(opened, where):
-    """キューの照会が空でも、その後に読み直した PR が入っていれば未反映と判定せず、HEAD が動いても取り下げない（r2-14）。"""
+def test_5119_the_pull_and_the_queue_are_read_in_one_call(opened, where):
+    """承認の対象の PR とキューに入っているかは同じ応答から読み、PR を読み直さない（r2-14・r3-8）。"""
     hub = _settle_hub()
     _first, ready, _sid = _answered(opened, where, hub)
     rs.advance_settle(where, ready, hub.ports())
     hub.runs = [hub.merge_run(conclusion="failure")]
-    ports = hub.ports()
-
-    def queued_then_merged(number):
-        got = ports.in_queue(number)
-        _land(hub)
-        return got
-
-    got = rs.advance_settle(where, ready, ports._replace(in_queue=queued_then_merged))
-    assert got["step"] == "merge" and hub.dequeue_calls == [] and not any(c[0] == "close" for c in hub.calls)
+    hub.pull_calls.clear()
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
+    assert hub.queue_calls == [900] and 900 not in hub.pull_calls
 
 
 def test_5119_a_merge_dispatch_waits_while_the_request_is_locked(opened, where):

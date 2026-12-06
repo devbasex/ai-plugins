@@ -18,7 +18,7 @@ from ndf.core import branch_strategy
 from ndf.core.release_approval import OPERATIONAL
 from ndf.progress import lane, model, store
 from ndf.progress import plan as table
-from ndf.progress.lane.types import RELEASE_STUCK, RESUMED
+from ndf.progress.lane.types import RELEASE_STUCK, RESUMED, RESUMED_RUN
 from ndf.progress.plan import RELEASED
 from ndf.progress.plan import keep_decide
 from ndf.progress.plan import release_assemble as ra
@@ -34,9 +34,9 @@ def next_settle(seen: Mapping[str, Any]) -> str:
     そろった。版上げの PR ではリリース記録、まとめの PR では PR が入ったコミットのバージョン）・`run_state`（起動の状態。`dispatch_state`
     の語）・`post_done`（結び付けた実行が成功で終わり、後処理が済んだ）・`to_record`（`release_recorded` の無いリクエストがある）・
     `moved`（まとめたスプリントの PR の HEAD が保存した `heads` と違うリクエストと理由）・`stale`（承認の対象の PR の HEAD が承認した
-    HEAD と違う）・`dequeued`（起動の後にマージキューが PR を外した）・`closed`（承認の対象の PR が反映の証跡無しに閉じた）・
+    HEAD と違うか、打ち直しの候補で CD と同じ承認の判定が承認でない）・`dequeued`（起動の後にマージキューが PR を外した）・`closed`（承認の対象の PR が反映の証跡無しに閉じた）・
     `attempts`（打ったマージの起動の回数）・`limit`（打ち直しの上限）・`entered`（承認の対象の PR がもう開いていない）・`cancelled_run`
-    （結び付けた最後の実行を、人か確かめられない主体が取り消した）。
+    （結び付けた最後の実行を人か確かめられない主体が取り消していれば、その実行の id。無ければ None）。
 
     反映（`landed`）と後処理（`post_done`）は別に判定し、3 つ（反映・記録の材料・後処理）がそろったときだけ記録へ進む。CD は戻す処理の前に
     リリース記録を書くので、記録がそろっても後処理が済んだ証拠にならないためである（#5119 の決定 6）。反映と後処理の成功を観測した後は、
@@ -80,7 +80,7 @@ def _after_dispatch(seen: Mapping[str, Any]) -> str:
 def _returns_to_person(seen: Mapping[str, Any]) -> bool:
     """人へ戻す理由（上限を除く）があるか。人による取り消し、または本番へ入っていない PR の証跡が古い・キューからの除外・反映の無いクローズ。"""
     landed_not = seen["landed"] == NOT_LANDED and (seen["stale"] or seen["dequeued"] or seen["closed"])
-    return bool(seen.get("cancelled_run")) or landed_not
+    return seen.get("cancelled_run") is not None or landed_not
 
 
 def retryable(seen: Mapping[str, Any]) -> bool:
@@ -121,12 +121,18 @@ class Linked(NamedTuple):
 def dispatch_state(dispatched: Mapping[str, Any], runs: Sequence[Mapping[str, Any]], pr: int, overdue: bool) -> Linked:
     """マージの起動の記録 `dispatched` と、その `after` より後の実行 `runs` から、結び付けた実行の状態（`Linked`）を決める。
 
-    起動の識別子（`dispatch`）を持つ記録は、表示名が PR と識別子に合う実行だけを結び付ける。持たない記録（入力 `dispatch` の無い workflow
-    への起動）は、表示名が同じ PR のマージの形の実行だけを結び付ける（ほかの PR・組み立ての実行の成功を、対象の後処理の完了としない）。
-    表示名で PR を読めない workflow の実行は結び付けず、後処理は済んだと判定しない。実行が無いまま一覧の待ちの上限（`overdue`）を過ぎれば
-    起動未成立（`unsent`）。後処理が済んだのは、終わった実行がすべて成功のときだけである。
+    起動の識別子（`dispatch`）を持つ記録は、表示名が PR と識別子に合う実行だけを結び付ける。実行が無いまま一覧の待ちの上限（`overdue`）を
+    過ぎれば起動未成立（`unsent`）。後処理が済んだのは、終わった実行がすべて成功のときだけである。
+
+    持たない記録（この版より前の起動）は、どの実行が自分の起動かを決められないので、実行を結び付けず、後処理は済んだと判定しない
+    （別の PR・組み立て・手で起動した実行の成功を、対象の後処理の完了としない。#5119 の r1-5・r3-3）。起動の状態だけを、`after` より
+    後の実行がすべて終わるまで待つ設計の表で決める。終われば識別子を付けて打ち直し、その実行で後処理を確かめる。
     """
     ident = ra.dispatch_id(dispatched)
+    if ident is None:
+        if any(r["status"] != ra.RUN_COMPLETED for r in runs):
+            return Linked(RUNNING, None, False)
+        return Linked(DONE if runs else UNSENT if overdue else RUNNING, None, False)
     linked = [r for r in runs if r.get("display_title") is not None and merge_run_matches(str(r["display_title"]), pr, ident)]
     url = str(linked[-1]["html_url"]) if linked and linked[-1].get("html_url") else None
     if not linked:
@@ -200,8 +206,9 @@ def _open_settling(spec: Mapping[str, Any], ready: str, body: dict[str, Any], re
         return table.open_request(conn, spec["plan_id"], body, reason, ra.ACTOR)
 
 
-# 止まりの中身に載せる観測の値（決定 6 の 6）。実行のログの文・ジョブとステップの名前は載せない
-STUCK_FACTS = ("prs", "landed", "dequeued", "run_url", "attempts")
+# 止まりの中身に載せる観測の値（決定 6 の 6）。実行のログの文・ジョブとステップの名前は載せない。`cancelled_run` は人か確かめられない
+# 主体が取り消した実行の id で、再開（`ndf lanes request close --resume-run`）はこの id を指定したときだけ受ける
+STUCK_FACTS = ("prs", "landed", "dequeued", "run_url", "attempts", "cancelled_run")
 
 
 def attempt_limit() -> int:
@@ -233,10 +240,16 @@ def _merge_stuck(spec: Mapping[str, Any], ready: lane.Request, reason: str, fact
 def _stuck_reason(seen: Mapping[str, Any]) -> str:
     """人へ戻す理由の文（`next_settle` の止まりの行と同じ順で選ぶ）。本番へ入った後は、マージの打ち直しを案内しない。
     結び付けた実行が 1 つも無ければ、実行の URL ではなく、起動の要求が受理されなかったことと確かめる先を案内する。"""
-    if seen.get("cancelled_run"):
-        return "承認の後のマージの実行が取り消された（人か、取り消した主体を確かめられない）。自動では起動し直さない。続けるときはこの知らせを閉じる"
+    if seen.get("cancelled_run") is not None:
+        return (
+            f"承認の後のマージの実行 {seen['cancelled_run']} が取り消された（人か、取り消した主体を確かめられない）。自動では起動し直さず、"
+            f"知らせを閉じるだけでも起動し直さない。続けるときは ndf lanes request close に --resume-run {seen['cancelled_run']} を付けて閉じる"
+        )
     if seen["landed"] == NOT_LANDED and seen["stale"]:
-        return "承認の対象の PR の HEAD が承認した HEAD と違う（承認の証跡が古い）。承認し直すか、PR を戻す"
+        return (
+            "承認の対象の PR の承認が今は有効でない（承認した HEAD・マージ先・設定の版・マージ主体のどれかが承認の後に変わった）。"
+            "同じ承認では打ち直さないので、資料を作り直して承認を取り直すか、PR を戻す"
+        )
     if seen["landed"] == NOT_LANDED and seen["dequeued"]:
         return "マージの起動の後に、マージキューが承認の対象の PR を外した（原因は読んでいない）。PR のタイムラインと実行の URL から原因を確かめる"
     if seen["landed"] == NOT_LANDED and seen["closed"]:
@@ -246,6 +259,14 @@ def _stuck_reason(seen: Mapping[str, Any]) -> str:
         return f"本番へは入ったが、後処理（ベースブランチへ戻す PR・リリース記録）が {seen['attempts']} 回打っても済まない。{where}"
     return f"承認の対象の PR が、マージを {seen['attempts']} 回打っても本番へ入らない。{where}"
 
+
+# 本番ブランチの CD の workflow が入力 `dispatch` を持たないときの止まりの理由。実行を起動に結び付けられず、後処理が済んだかを確かめられない
+# ので起動しない（同じ PR の別の起動の成功を完了と取り違えず、成功した CD を上限まで打ち直さない。r1-5・r3-4）
+UNBOUND_WORKFLOW = (
+    "本番ブランチの CD の workflow（release.cd.workflow）が入力 dispatch を持たず、起動した実行を結び付けられないので、マージを起動しない。"
+    "テンプレートの release-cd.yml に合わせて workflow_dispatch の入力 dispatch と run-name（ndf merge pr=… approval=… dispatch=…）を"
+    "本番ブランチへ入れてから、この知らせを閉じる"
+)
 
 # 結び付けた実行が無いまま上限に達したときの、確かめる先（起動の要求の応答の本文は載せない）
 _UNSENT_WHERE = "起動の要求が受理されず、CD の実行が作られなかった。CD の workflow の起動の設定と GitHub Actions の状態を確かめる"
@@ -275,10 +296,10 @@ def _dispatch_merge(
     記録は排他の中で、今の起動の記録が観測のとき（`seen_dispatched`）と同じときだけ書き、書けた処理だけが起動を送る（同じ試行の CD を
     2 回起動しない）。記録から起動の要求までは、質問の取り下げ（`_withdraw_question`）と同じリクエストごとの排他を持つ。取り下げと
     打ち直しは、先に排他を取った一方だけが外へ進み、もう一方は記録が変わったのを見て何もしない（起動した PR を閉じない）。排他を
-    取れなければ次の観測まで待つ。識別子は起動ごとに新しく作り、入力 `dispatch` を持つ workflow にだけ記録して渡す。`attempt` は
-    観測のときの回数に 1 を足す。起動の要求を GitHub が断っても止めず、合う実行が現れないまま一覧の待ちの上限を過ぎれば起動未成立として打ち直す。"""
-    # 入力 `dispatch` の無い workflow には識別子を付けない（定義に無い入力の起動を GitHub が断る）
-    ident = ports.new_dispatch() if ra.takes_dispatch(ports.workflow_inputs()) else None
+    取れなければ次の観測まで待つ。識別子は起動ごとに新しく作って記録して渡す（入力 `dispatch` の無い workflow へは起動しない。
+    `advance_settle` が移行を案内して止める）。`attempt` は観測のときの回数に 1 を足す。起動の要求を GitHub が断っても止めず、合う実行が
+    現れないまま一覧の待ちの上限を過ぎれば起動未成立として打ち直す。"""
+    ident = ports.new_dispatch()
     attempt = attempts_of(seen_dispatched) + 1
     # この起動の実行は、起動の前の最新の実行より後のものである（組み立ての実行を数えない）
     after = ports.latest_run()
@@ -631,9 +652,11 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
 
     起動の状態と後処理は、起動の記録と CD の実行の一覧から `dispatch_state` が決める（実行を PR より先に読む。逆の順では、読む間に
     実行が終わって PR が入ると、入らずに終わったと読み違える）。結び付けた最後の実行が取り消されていれば、取り消した主体を読む。
-    本番へ入ったかは `landing` が決め、マージ済みの PR はマージのコミットが本番ブランチから辿れるかを読む。キューに入っているかは、開いた
-    PR で実行が動いていないときだけ読み、キューに無ければ PR を読み直す（照会の間にキューが入れた PR を未反映と読まない）。除外の
+    本番へ入ったかは `landing` が決め、マージ済みの PR はマージのコミットが本番ブランチから辿れるかを読む。PR とキューに入っているかは
+    GraphQL の 1 回の照会（`queued_pull`）で同時に読む（別々に読むと、間にキューが入れた PR を未反映と読み違える）。除外の
     イベントは、`not_landed` の候補（開いたまま・キューに無い・実行が終わったか起動未成立）でだけ、再開の前の起動でだけ読む。
+    承認がまだ有効かは、ほかに人へ戻す理由が無い打ち直しの候補でだけ、CD と同じ判定（`approval_lapsed`）で読む。HEAD が同じでも、
+    承認に固定したマージ先・設定の版・マージ主体が変われば CD は断るので、同じ承認で打ち直さずに承認の取り直しとして止める（r1-8）。
     記録の材料は、版上げの PR ではリリース記録、まとめの PR では PR が入ったコミットの代表の単位のバージョンで、本番へ入ったときだけ読む。
     `moved` は、本番へ入っておらず、マージを起動していないか打ち直しの候補（`not_landed`）の間だけ、組み立てに載せたスプリントの PR だけを
     HEAD を読む照会（`pull_heads`）で読んで照らす（I6。世代の開始の記録が `prs` を持たなければ何も読まない）。
@@ -649,6 +672,10 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
     if pinned and to_record and checkable and answer in (None, ra.APPROVED):
         moved = moved_heads(view.requests, list(ready.body["batch"]), pinned, ports.pull_heads(sorted(pinned)))
     batch = [k for k in ready.body["batch"] if k in view.requests]
+    stale = got is not None and got["state"] == ra.PR_OPEN and got["head"] != ready.body.get("recorded_head")
+    candidate = landed == NOT_LANDED and linked.state in (DONE, UNSENT) and not obs.dequeued and obs.cancelled is None
+    if not stale and candidate and attempts_of(dispatched) < attempt_limit():
+        stale = ports.approval_lapsed(int(ready.body["pr"]))
     return {
         "open": True,
         "answer": answer,
@@ -660,7 +687,7 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
         "cancelled_run": obs.cancelled,
         "to_record": to_record,
         "moved": moved,
-        "stale": got is not None and got["state"] == ra.PR_OPEN and got["head"] != ready.body.get("recorded_head"),
+        "stale": stale,
         "dequeued": obs.dequeued,
         "closed": got is not None and got["state"] == ra.PR_CLOSED and landed != LANDED,
         "entered": got is not None and got["state"] != ra.PR_OPEN,
@@ -675,38 +702,39 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
 
 class _Observed(NamedTuple):
     """承認の後のマージの観測。`pull` は反映のコミットを足した承認の対象の PR、`dequeued` は起動の後の除外、`cancelled` は人か
-    確かめられない主体による取り消し、`landed` は `landing` の語。"""
+    確かめられない主体が取り消した実行の id（無ければ None）、`landed` は `landing` の語。"""
 
     linked: Linked
     pull: Optional[Mapping[str, Any]]
     dequeued: bool
-    cancelled: bool
+    cancelled: Optional[int]
     landed: str
 
 
 # 承認の後のマージを観測しない間（質問の間・却下・結果の記録の後）の値
-_UNOBSERVED = _Observed(Linked(None, None, False), None, False, False, UNKNOWN)
+_UNOBSERVED = _Observed(Linked(None, None, False), None, False, None, UNKNOWN)
 
 
 def _observe_merge(ready: lane.Request, ports: ra.Ports) -> _Observed:
     """承認され結果の記録が残る間の、マージの起動・実行・PR・キューの観測（`_settle_seen` の説明の順で読む）。"""
     dispatched = ready.dispatched
     number = int(ready.body["pr"])
-    # 止まりを閉じて再開した起動の記録は、前の起動の除外と取り消しを人が確かめた後なので、それでは止めない
+    # 止まりを閉じて再開した起動の記録は、前の起動の除外を人が確かめた後なので、それでは止めない。取り消された実行は、閉じるときに
+    # その実行の id を指定した（`RESUMED_RUN`）ときだけ再開を受ける（知らせを閉じるだけで、人が取り消した CD を起動し直さない。r3-5）
     resumed = dispatched is not None and bool(dispatched.get(RESUMED))
-    linked, queued, dequeued, cancelled = Linked(None, None, False), None, None, False
+    linked, queued, dequeued, cancelled = Linked(None, None, False), None, None, None
     if dispatched is not None:
         runs = ports.cd_runs(int(dispatched["after"]))
         linked = dispatch_state(dispatched, runs, number, ports.overdue(str(dispatched["at"])))
         # 運用上の停止（時間の上限・ランナーの停止）だけを一時的な失敗として打ち直し、人か確かめられない取り消しは止める
-        cancelled = linked.cancelled is not None and not resumed and ports.cancel_cause(linked.cancelled) != OPERATIONAL
-    got = _with_landing(ports.pull(number), number, ports)
+        run = linked.cancelled
+        if run is not None and dispatched.get(RESUMED_RUN) != run and ports.cancel_cause(run) != OPERATIONAL:
+            cancelled = run
+    raw = ports.queued_pull(number)
+    got = _with_landing(raw, number, ports)
     if got is not None and got["state"] == ra.PR_OPEN and dispatched is not None and linked.state != RUNNING:
-        queued = ports.in_queue(number)
-        if not queued:
-            # PR の照会とキューの照会の間にキューが入れたかもしれない。キューに無いと読んだ後の PR で決める
-            got = _with_landing(ports.pull(number), number, ports)
-        if not queued and got is not None and got["state"] == ra.PR_OPEN and not resumed:
+        queued = bool(got["queued"])
+        if not queued and not resumed:
             dequeued = ports.dequeued_after(number, str(dispatched["at"]))
     return _Observed(linked, got, bool(dequeued), cancelled, landing(got, linked.state, queued, dequeued))
 
@@ -770,6 +798,8 @@ def advance_settle(spec: Mapping[str, Any], ready: str, ports: ra.Ports) -> dict
         if step == "withdraw":
             return _withdraw_question(spec, request, seen["moved"], ports)
         if step == ra.MERGE:
+            if not ra.takes_dispatch(ports.workflow_inputs()):
+                return _merge_stuck(spec, request, UNBOUND_WORKFLOW, seen)
             return _dispatch_merge(spec, request, request.dispatched, ports)
         if step == "record":
             return _record(spec, request, _recorded_results(request, view, seen, ports))

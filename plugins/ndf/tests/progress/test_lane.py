@@ -970,6 +970,9 @@ def test_closing_a_stuck_release_resets_the_attempts_but_keeps_the_dispatch_of_i
     assert _fold_plan(*drafts).requests["request-1"].dispatched == dispatch
     resumed = {**dispatch, "attempt": 0, "resumed": True}
     assert _fold_plan(*drafts, _closed("request-2")).requests["request-1"].dispatched == resumed
+    # 取り消された実行の再開は、閉じる事象がその実行の id を持つときだけ置く（知らせを閉じるだけでは置かない。r3-5）
+    again = _fold_plan(*drafts, _closed("request-2", resume_run=31)).requests["request-1"].dispatched
+    assert again == {**resumed, "resumed_run": 31}
 
 
 def test_closing_a_stuck_release_without_a_dispatch_keeps_none():

@@ -613,10 +613,11 @@ def test_5119_a_bump_pr_landed_by_squash_is_judged_from_its_head(opened, where):
     hub.pulls[900] = {"state": "closed", "head": "c1"}
     hub.reached[("c1", "h10")] = True
     hub.pull_calls.clear()
+    hub.queue_calls.clear()
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
     assert read_plan(opened, pid).requests[first].release["result"] == "released"
-    # 承認の対象の PR は観測で 1 回だけ読み、記録の判定では読み直さない（r1-8）
-    assert hub.pull_calls.count(900) == 1
+    # 承認の対象の PR は観測で 1 回だけ（キューと同じ照会で）読み、記録の判定では読み直さない（r1-8）
+    assert hub.pull_calls.count(900) + hub.queue_calls.count(900) == 1
 
 
 def test_5119_the_approved_question_is_checked_again_just_before_the_merge_is_dispatched(opened, where):

@@ -3,6 +3,8 @@
 - 起動の要求（`POST /actions/workflows/<workflow>/dispatches`）は API のバージョンの見出し `2022-11-28` と `return_run_details` で送り、応答の
   状態コード・実行の ID・URL を返す。届かなかった要求は状態コードを None で返し、送出しない（呼び手が受け付けの不確定と扱う）
 - 実行の一覧は `event=workflow_dispatch` と `created>=<時刻>` で絞り、`per_page=100` で最後のページまで読む
+- 取り消された実行の、取り消されたジョブの注記（`cancelled_notes`）を読む。主体の判定（`release_approval.cancel_cause_of`）は呼び手が
+  行い、`release-steps dispatch-merge` と耐久ワークフローの承認の後のマージ（#5119）が同じ集め方を使う
 - `adapters/github.py` の `GitHub` の REST の 1 回の要求（`rest`）で送り、子のプロセス（`gh workflow run`）は起動しない
 """
 
@@ -12,6 +14,7 @@ from collections.abc import Mapping
 from typing import NamedTuple, Optional
 from urllib.parse import quote
 
+from ndf.adapters.ci import CANCELLED
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.adapters.github_pulls import PER_PAGE
 from ndf.contracts import limits
@@ -63,3 +66,12 @@ def dispatched_runs(hub: GitHub, workflow: str, since: Optional[str]) -> list[di
         if not rows or not isinstance(total, int) or len(out) >= total:
             return out
     raise GitHubError(f"{path} の実行が {pages} ページを超える（上限 github.list-pages）")
+
+
+def cancelled_notes(hub: GitHub, run_id: int) -> Optional[list[str]]:
+    """取り消された実行 `run_id` のジョブのうち、結論が取り消し（`ci.CANCELLED`）のジョブの注記。読めなければ None。"""
+    try:
+        jobs = hub.run_jobs(run_id)
+        return [n for j in jobs if j.get("conclusion") == CANCELLED for n in hub.check_annotations(int(j["id"]))]
+    except (GitHubError, KeyError, TypeError, ValueError):  # noqa: NDF401 ネットワーク: 読めない注記は主体の決まらない取り消しにする
+        return None

@@ -134,9 +134,7 @@ def _resolve(hub: GitHub, args: DispatchArgs, got: Read, judge: Callable[[dd.Dis
     action = judge(got.state)
     for _ in range(_RESOLVE):
         if action.kind == dd.NEED_CAUSE and action.run is not None:
-            got = got._replace(
-                state=got.state._replace(cancel=release_approval.cancel_cause(hub, action.run.run_id, dd.CANCELLED_CONCLUSION))
-            )
+            got = got._replace(state=got.state._replace(cancel=dd.cancel_cause_of(github_actions.cancelled_notes(hub, action.run.run_id))))
         elif action.kind == dd.NEED_STATUS:
             got = got._replace(state=got.state._replace(status=outage_of(actions_status(hub.api.config.base_url)), status_read=True))
         elif action.kind == dd.WRITE_REOPEN:
