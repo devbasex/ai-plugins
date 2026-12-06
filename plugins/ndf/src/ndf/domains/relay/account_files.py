@@ -147,19 +147,47 @@ def check_target(target: Target) -> Optional[str]:
     return None
 
 
+def item_missing(got: Union[keychain.Result, str]) -> bool:
+    """`security` の結果が「項目が無い」か。"""
+    return not isinstance(got, str) and got.kind == "not_found"
+
+
+def prompt_seconds() -> float:
+    """利用者がその場で操作する経路の待ちの秒数（失敗の文へ出す）。"""
+    return limits.seconds(PROMPT_LIMIT)
+
+
 def item_read(target: Target) -> Union[keychain.Result, str]:
     """登録用。対象の項目を読む。拒めば `security` を打たずに `not_account_local`。"""
     return check_target(target) or keychain.read(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
 
 
-def item_write(target: Target, body: dict[str, Any]) -> Union[keychain.Result, str]:
-    """登録用。対象の項目へ `body` を書く。拒めば `security` を打たずに `not_account_local`。"""
-    return check_target(target) or keychain.write(target.config_dir, target.environ, _dumps(body), limits.seconds(PROMPT_LIMIT))
+def item_write(target: Target, body: dict[str, Any], create: bool = False, mark: Optional[str] = None) -> Union[keychain.Result, str]:
+    """登録用。対象の項目へ `body` を書く。拒めば `security` を打たずに `not_account_local`。
+
+    `create` なら項目が無いときだけ作り、既にあれば書かずに `duplicate`（I19。確かめから作成までの間に作られた項目を上書きしない）。
+    `mark` は項目へ付ける識別子（書いた確定が自分の項目だけを `item_marked`・`item_delete` で指す）。"""
+    refused = check_target(target)
+    if refused:
+        return refused
+    return keychain.write(target.config_dir, target.environ, _dumps(body), limits.seconds(PROMPT_LIMIT), create=create, mark=mark)
 
 
-def item_delete(target: Target) -> Union[keychain.Result, str]:
-    """登録用。対象の項目（アカウント名とサービス名の組）を消す。項目が無いのは `ok`。拒めば `not_account_local`。"""
-    return check_target(target) or keychain.delete(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
+def item_delete(target: Target, mark: Optional[str] = None) -> Union[keychain.Result, str]:
+    """登録用。対象の項目（アカウント名とサービス名の組）を消す。項目が無いのは `ok`。拒めば `not_account_local`。
+
+    `mark` を渡すと、その識別子の付いた項目だけを消す（識別子の違う項目には触れない）。"""
+    return check_target(target) or keychain.delete(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT), mark=mark)
+
+
+def item_marked(target: Target, mark: str) -> Union[keychain.Result, str]:
+    """登録用。対象の項目に `mark` の識別子が付いているか（値は読まない）。付いていれば `ok`、無ければ `not_found`。"""
+    return check_target(target) or keychain.exists(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT), mark=mark)
+
+
+def item_key(target: Target) -> dict[str, str]:
+    """対象の項目のアカウント名とサービス名（確定の記録に残し、再開で同じ項目を指しているかを比べる）。"""
+    return {"account": keychain.account_name(target.environ), "service": keychain.service_name(target.config_dir)}
 
 
 def item_absent(target: Target) -> Union[keychain.Result, str]:
@@ -173,6 +201,25 @@ def item_absent(target: Target) -> Union[keychain.Result, str]:
     if got.kind == "not_found":
         return keychain.Result("ok", code=got.code, seconds=got.seconds)
     return "refused" if got.kind == "ok" else got
+
+
+MARK_HEX = 32  # 登録の確定が項目へ付ける識別子（確定の世代）の長さ（16 進の文字数）
+
+
+def new_mark() -> str:
+    """登録の確定の世代。本登録の項目の識別子にも使う（長さは `MARK_HEX`）。"""
+    return secrets.token_hex(MARK_HEX // 2)
+
+
+def fits(target: Target, body: dict[str, Any]) -> bool:
+    """登録の確定が `body` を書く 1 行（識別子つきの「無いときだけ作る」）が上限に収まれば真。`security` を打たない
+    （登録が確定を始める前に確かめる）。"""
+    return keychain.line_fits(target.config_dir, target.environ, _dumps(body), create=True, mark="0" * MARK_HEX)
+
+
+def body_digest(body: dict[str, Any]) -> str:
+    """項目の中身の SHA-256（値は持たない）。claude が作る途中の項目は識別子を付けられないので、確定が読んだ項目かを中身で見分ける。"""
+    return hashlib.sha256(_dumps(body).encode("utf-8")).hexdigest()
 
 
 def _dumps(body: dict[str, Any]) -> str:

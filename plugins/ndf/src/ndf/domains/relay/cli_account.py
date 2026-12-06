@@ -168,13 +168,18 @@ def _cleanup(run: Callable[[], None], what: str) -> list[str]:
     return []
 
 
-def _forget_after(state_dir: Path, store: Path, name: str, warnings: list[str]) -> Callable[[Optional[str]], None]:
-    """登録簿の排他の中で、操作した登録の前の世代の記録を消す呼び出し（I8）。失敗は `warnings` に足す。"""
+def _forget_after(state_dir: Path, store: Path, name: str, warnings: list[str]) -> Callable[[Optional[str]], bool]:
+    """登録簿の排他の中で、操作した登録の前の世代の記録を消す呼び出し（I8）。失敗は `warnings` に足して偽を返す。
 
-    def run(gone: Optional[str]) -> None:
-        if gone is not None:
-            what = "前の登録の使用率・外した間・上限の記録を消せなかった（登録の操作は済んだ。打ち直さない）"
-            warnings.extend(_cleanup(lambda: accounts.forget(state_dir, store, name, gone), what))
+    macOS の登録は偽を受けると確定の記録を残し、同じ名前の次の `account add` が片付け直す（#5138）。"""
+
+    def run(gone: Optional[str]) -> bool:
+        if gone is None:
+            return True
+        what = "前の登録の使用率・外した間・上限の記録を消せなかった（登録の操作は済んだ。打ち直さない）"
+        failed = _cleanup(lambda: accounts.forget(state_dir, store, name, gone), what)
+        warnings.extend(failed)
+        return not failed
 
     return run
 

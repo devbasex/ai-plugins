@@ -11,6 +11,8 @@
 - `account-set`: 登録済みアカウントの子で NDF が値を入れる（`account_env`。設定ディレクトリ・共有の設定ディレクトリ・
   プラグインのキャッシュ・使用率の書き先。#3604）
 - `account-drop`: 登録済みアカウントと従量の接続と API キーの子へ渡さない（認証の変数。`account_env`・`metered_env`・`key_env`）
+- `account-only-drop`: 登録済みアカウントの子へ渡さない（資格情報の保存先の上書き。`account_env`）。外す前の値は
+  `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` に持たせ、従量の接続と API キーの子で戻す（#5138 の決定 7）
 
 子を起動する処理はどれもこの関数で環境を作る（中継の起動と supervise の子で指定のアカウントが食い違わない）。
 登録済みアカウント・従量の接続・API キーの子は、`child_env` の出力にそれぞれ `account_env`・`metered_env`・`key_env` を当てる。
@@ -36,6 +38,8 @@ NDF_SRC = Path(__file__).resolve().parents[3]
 METERED_FIXED = frozenset(n for c in ("set", "drop", "account-set") for n in facts.ids("env", child=c))
 # API キーの子が親から受け継ぐ接続先とヘッダー（起動の前の確かめが許す接続先と比べ、当たればそのキーを候補から外す）
 KEY_KEPT = (str(facts.row("env", "ANTHROPIC_BASE_URL")["id"]), *facts.ids("env", keeper="header"))
+# 資格情報の保存先の上書き（登録済みアカウントの子で外し、従量の接続と API キーの子で戻す。#5138 の決定 7）
+(SECURE_STORAGE,) = facts.ids("env", child="account-only-drop")
 
 
 def _set_values(environ: Mapping[str, str], state_dir: Path, account: Optional[str], decided: bool) -> dict[str, Optional[str]]:
@@ -61,6 +65,10 @@ def _account_values(env: Mapping[str, str], config_dir: Path, generation: str) -
         "CLAUDE_CODE_PLUGIN_CACHE_DIR": cache,
         "NDF_ACCOUNT_GENERATION": generation,
         "NDF_RELAY_PIN": None,
+        # 外す資格情報の保存先の上書きを、従量の接続と API キーの子へ戻すために持つ（親にあれば親の値。どちらも無ければ入れない）
+        "NDF_SHARED_SECURESTORAGE_CONFIG_DIR": next(
+            (env[k] for k in ("NDF_SHARED_SECURESTORAGE_CONFIG_DIR", SECURE_STORAGE) if k in env), None
+        ),
     }
 
 
@@ -117,14 +125,15 @@ def _without_auth(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def account_env(env: Mapping[str, str], config_dir: Path, generation: str) -> dict[str, str]:
-    """登録済みアカウントの子の環境。`child_env` の出力 `env` に `account-set` の変数を入れ、`account-drop` の変数を外す。
+    """登録済みアカウントの子の環境。`child_env` の出力 `env` に `account-set` の変数を入れ、`account-drop` と
+    `account-only-drop` の変数を外す（資格情報の保存先を上書きさせず、アカウントの設定ディレクトリの項目を使わせる）。
 
     `config_dir` は用意の済んだアカウントの設定ディレクトリ（`account_dir.prepare` が ok を返したパス）、`generation` は
     起動を確かめた登録の世代（子の `ndf plan` がリースと替え先の判断に使う）。`NDF_SHARED_CONFIG_DIR` は親にあれば親の値、無ければ親の
     `CLAUDE_CONFIG_DIR`（無ければ空文字）。`CLAUDE_CODE_PLUGIN_CACHE_DIR` は親にあれば親の値、無ければ
     `<共有の設定ディレクトリ>/plugins`。表の `account-set` に値の無い名前があれば `KeyError`（表とコードの食い違い）。
     """
-    out = _without_auth(env)
+    out = {k: v for k, v in _without_auth(env).items() if k != SECURE_STORAGE}
     values = _account_values(env, config_dir, generation)
     return _apply(out, "account-set", values)
 
@@ -133,7 +142,8 @@ def metered_env(env: Mapping[str, str], extra: Mapping[str, str], saved: bool) -
     """従量の接続の子の環境。`child_env` の出力 `env` を共有の設定ディレクトリへ戻し、`extra`（従量の接続の設定）を重ねる。
 
     `CLAUDE_CONFIG_DIR` は、親に `NDF_SHARED_CONFIG_DIR` があればその値（空なら外す）、無ければ親のまま。
-    `NDF_SHARED_CONFIG_DIR`・`NDF_ACCOUNT_GENERATION` と `account-drop` の変数を外し、保存した設定（`saved`）なら
+    `NDF_SHARED_CONFIG_DIR`・`NDF_SHARED_SECURESTORAGE_CONFIG_DIR`・`NDF_ACCOUNT_GENERATION` と `account-drop` の変数を外し
+    （`NDF_SHARED_SECURESTORAGE_CONFIG_DIR` があればその値を `CLAUDE_SECURESTORAGE_CONFIG_DIR` へ戻す）、保存した設定（`saved`）なら
     起動の前に比べる変数（`account_registry.METERED_CHECKED`。秘密の変数のほか接続先・資格情報の選択・地域）も親から外す
     （比べる期待値をこの出力から作るので、保存した設定に無い親の接続先や資格情報の選択を期待値に入れない）。`extra` は検証を通したもの（呼び手が確かめる）で、
     ラッパーが確定する変数（`METERED_FIXED` と `NDF_` で始まる変数）は `extra` に依らず、`NDF_CLAUDE_ACCOUNT` は `metered`。
@@ -146,8 +156,15 @@ def metered_env(env: Mapping[str, str], extra: Mapping[str, str], saved: bool) -
     else:
         config = env.get("CLAUDE_CONFIG_DIR")
     key = account_registry.metered_kind(extra) == account_registry.API_KEY_KIND
-    drop = {"NDF_SHARED_CONFIG_DIR", "NDF_ACCOUNT_GENERATION", *(account_registry.METERED_CHECKED if saved or key else ())}
+    drop = {
+        "NDF_SHARED_CONFIG_DIR",
+        "NDF_SHARED_SECURESTORAGE_CONFIG_DIR",
+        "NDF_ACCOUNT_GENERATION",
+        *(account_registry.METERED_CHECKED if saved or key else ()),
+    }
     out = {k: v for k, v in _without_auth(env).items() if k not in drop}
+    if "NDF_SHARED_SECURESTORAGE_CONFIG_DIR" in env:  # 親がアカウントの子なら、外した保存先の上書きを戻す（保存した設定の値が優先する）
+        out[SECURE_STORAGE] = env["NDF_SHARED_SECURESTORAGE_CONFIG_DIR"]
     skip = {"ANTHROPIC_API_KEY"} if key else set()  # キーは `--settings` の `apiKeyHelper` で渡す
     out.update({k: v for k, v in extra.items() if k not in METERED_FIXED and not k.startswith("NDF_") and k not in skip})
     out["NDF_CLAUDE_ACCOUNT"] = account_registry.METERED
