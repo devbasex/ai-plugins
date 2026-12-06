@@ -256,4 +256,3 @@ class Reader:
         launch = account_choice.launch_of(child, self.store, self.state_dir, acc, self.cwd, self.argv)
         got = account_dir.ready(self.store, acc.name, self.environ, launch)
         return LaunchCache(got.stamps, got.reason, time.monotonic())
-
