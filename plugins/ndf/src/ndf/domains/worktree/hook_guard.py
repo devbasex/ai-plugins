@@ -9,11 +9,14 @@
   開発用の worktree と git の外は、設定も構文も読まずに外す
 - worktree の設定（メインディレクトリの `.ndf/worktree.json`）が無い・`ndf worktree guard` が受け付けない（版が違う・旧いキーが
   残る。`core.settings_rows.worktree_usable`）リポジトリでは何も出さない。設定は hook の import の表に収まる範囲で読む
-- 同じセッションで一度案内した書き込み先は、もう一度は案内しない（セッションの数え手の `seen`）
+- 同じセッションで一度案内した書き込み先は、もう一度は案内しない。案内に名前を載せた宛先だけを、PreToolUse が呼び出しごとに
+  覚え（セッションの数え手の `memo`）、同じ呼び出しの PostToolUse（Tool が実際に動いた後）で案内済みにする（`seen`）。
+  ほかの guard が止めた呼び出しでは案内済みにしない。記録は照合用のダイジェストで、パスを平文で残さず、件数に上限を置く
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,8 +33,10 @@ from ndf.domains.worktree import guard_decide, write_target
 EDIT_KEYS = {"Write": ("file_path",), "Edit": ("file_path",), "MultiEdit": ("file_path",), "NotebookEdit": ("notebook_path",)}
 # パッチの本文を読むキー（apply_patch）
 PATCH_KEYS = ("command", "patch", "input")
-# 案内した書き込み先を覚えるセッションの数え手のキー
+# 案内した書き込み先を覚えるセッションの数え手のキーと、残す件数（呼び出しごとの控えと、案内済みの宛先）
 SEEN_KEY = "main-dir-write"
+MEMO_KEEP = 8
+SEEN_KEEP = 200
 
 
 def _main_dir(cwd: str) -> Optional[Path]:
@@ -53,7 +58,7 @@ def _targets(ctx, base: str) -> tuple[list[str], bool]:
     else:
         found = write_target.scan(ctx.command, base) if ctx.command else []
         return (found, False) if found is not None else ([], True)
-    return [write_target.normalize_path(p, base) for p in raw], False
+    return write_target.resolve(raw, base), False
 
 
 def _worktree_settings(main: Path) -> Optional[dict[str, Any]]:
@@ -68,7 +73,29 @@ def _worktree_settings(main: Path) -> Optional[dict[str, Any]]:
     return data
 
 
+def _digest(main: Path, rel: str) -> str:
+    """案内済みかを照らす識別子（パスを状態のファイルへ平文で残さない。UTF-8 で表せない名前も符号化できる）。"""
+    return hashlib.sha256(f"{main}\0{rel}".encode("utf-8", "surrogatepass")).hexdigest()[:24]
+
+
+def _tool_use_id(ctx) -> Optional[str]:
+    value = ctx.payload.get("tool_use_id")
+    return value if isinstance(value, str) and value else None
+
+
+def _post(ctx, svc) -> None:
+    """PostToolUse: 同じ呼び出しの PreToolUse が案内した宛先を、案内済みにする。"""
+    item = _tool_use_id(ctx)
+    got = svc.counter.take(SEEN_KEY, item) if item is not None else None
+    ids = got.get("ids") if got is not None else None
+    if isinstance(ids, list):
+        svc.counter.mark_seen(SEEN_KEY, [x for x in ids if isinstance(x, str)], SEEN_KEEP)
+
+
 def check(ctx, svc) -> Verdict | None:
+    if ctx.event == "PostToolUse":
+        _post(ctx, svc)
+        return None
     base = os.path.realpath(ctx.cwd)
     main = _main_dir(base)
     if main is None:
@@ -81,6 +108,12 @@ def check(ctx, svc) -> Verdict | None:
         return None
     wdir = place_paths.rel("worktrees")
     where = guard_decide.Location(str(main), False, guard_decide.allow_paths(settings), wdir)
-    fresh = [rel for rel in guard_decide.flagged(targets, base, where) if svc.counter.first_time(SEEN_KEY, f"{main}/{rel}")]
+    fresh = [rel for rel in guard_decide.flagged(targets, base, where) if not svc.counter.seen(SEEN_KEY, _digest(main, rel))]
     got = guard_decide.notice(fresh, wdir, unread=unread)
-    return advise(f"{got.summary}\n\n{got.context}") if got is not None else None
+    if got is None:
+        return None
+    item = _tool_use_id(ctx)
+    if item is not None and not unread:
+        listed = [_digest(main, rel) for rel in guard_decide.listed_paths(fresh)]
+        svc.counter.remember(SEEN_KEY, item, {"ids": listed}, MEMO_KEEP)
+    return advise(f"{got.summary}\n\n{got.context}")

@@ -117,6 +117,17 @@ def test_compose_values_and_volumes() -> None:
         ("echo cp a b", []),
         ("timeout 5 tee t", ["/r/t"]),
         ("env A=1 /bin/mv a b", ["/r/b"]),
+        ("env -C docs /bin/tee README.md > o", ["/r/docs/README.md", "/r/o"]),
+        ('timeout 5 tee "O\'Reilly.md"', ["/r/O'Reilly.md"]),
+        ("env -S 'tee \"O Reilly.md\"'", ["/r/O Reilly.md"]),
+        ("printf x | xargs /bin/cp README.md", []),
+        ("xargs -I{} cp a {}", []),
+        ("xargs -I{} cp {} d", ["/r/d"]),
+        ("xargs cp -t d", ["/r/d"]),
+        ("flock /tmp/build.lock tee README.md", ["/r/README.md"]),
+        ("flock -w 5 l -c 'tee x'", []),
+        ("cat <<EOF\n$((1 > 0 && 1 * (2+3)))\nEOF\n", []),
+        ("cat <<EOF\n$((1 + $(echo 2 > q)))\nEOF\n", ["/r/q"]),
     ],
 )
 def test_shell_targets(command: str, want: list[str]) -> None:
@@ -126,6 +137,7 @@ def test_shell_targets(command: str, want: list[str]) -> None:
 def test_scan_tells_unreadable_from_no_writes() -> None:
     assert write_target.scan("echo $(( > f", "/r") is None
     assert write_target.scan("cat f", "/r") == []
+    assert write_target.scan(": < > f", "/r") is None
 
 
 def test_shell_targets_without_base_and_patch() -> None:

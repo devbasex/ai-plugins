@@ -71,9 +71,15 @@ class Counter:
         if self._fd is None:
             return
         try:
-            os.lseek(self._fd, 0, os.SEEK_SET)
-            os.ftruncate(self._fd, 0)
-            os.write(self._fd, json.dumps(self.data, ensure_ascii=False).encode("utf-8"))
+            # 書く中身を先に作る。作れない値（UTF-8 で表せない字など）があれば、今のファイルを切り詰めずに残す
+            payload = json.dumps(self.data, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError):  # noqa: NDF401 ファイル: 書けない状態は捨て、前の状態を残す
+            payload = None
+        try:
+            if payload is not None:
+                os.lseek(self._fd, 0, os.SEEK_SET)
+                os.ftruncate(self._fd, 0)
+                os.write(self._fd, payload)
         finally:
             fcntl.flock(self._fd, fcntl.LOCK_UN)
             os.close(self._fd)
@@ -124,23 +130,25 @@ class Counter:
         counts[key] = counts.get(key, 0) + 1  # noqa: NDF502 ファイル: 初めてのキーは 0 回
         return counts[key]
 
-    def first_time(self, key: str, item: str) -> bool:
-        """`seen[key]` に `item` が無ければ足して真、あれば偽。利用者の入力で数え直さず、セッションの間は覚える。
+    def seen(self, key: str, item: str) -> bool:
+        """`seen[key]` に `item` があるか。数えない数え手は偽（覚えられないので毎回知らせる）。"""
+        found = self.data.get("seen")
+        items = found.get(key) if isinstance(found, dict) else None
+        return self.usable and isinstance(items, list) and item in items
 
-        `seen` は `_fresh` に足さない（`memo` と同じ理由）。数えない数え手は常に真（覚えられないので毎回知らせる）。
+    def mark_seen(self, key: str, items: list[str], keep: int) -> None:
+        """`seen[key]` へ `items` を足し、新しい順に `keep` 件だけ残す。利用者の入力で数え直さず、セッションの間は覚える。
+
+        `seen` は `_fresh` に足さない（`memo` と同じ理由）。`item` は照合用の識別子にし、パスなどを平文で置かない。
         """
-        if not self.usable:
-            return True
-        seen = self.data.get("seen")
-        if not isinstance(seen, dict):
-            seen = self.data["seen"] = {}
-        items = seen.get(key)
-        if not isinstance(items, list):
-            items = seen[key] = []
-        if item in items:
-            return False
-        items.append(item)
-        return True
+        if not self.usable or not items:
+            return
+        found = self.data.get("seen")
+        if not isinstance(found, dict):
+            found = self.data["seen"] = {}
+        old = found.get(key)
+        kept = [x for x in (old if isinstance(old, list) else []) if x not in items]
+        found[key] = [*kept, *items][-keep:]
 
     def remember(self, key: str, item: str, value: dict, keep: int) -> None:
         """`memo[key]` に今の入力の番号を添えて `item` の値を置く。入力の替わった値と、`keep` を超えた古い値を消す。

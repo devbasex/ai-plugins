@@ -77,6 +77,11 @@ def normalize_path(path: str, cwd: str) -> str:
     return "/" + "/".join(parts)
 
 
+def resolve(paths: list[str], base: str) -> list[str]:
+    """書き込み先を、`base` を起点に実体のパスへ直す（hook の guard と `ndf worktree guard` が同じ規則で宛先を扱う）。"""
+    return [normalize_path(p, base) for p in paths if p]
+
+
 def _text(node: Any) -> str:
     return node.text.decode("utf-8", "replace")
 
@@ -248,25 +253,29 @@ class _Scan:
 
     def substitutions(self, n: Any, st: _Location) -> None:
         """語の中のコマンド置換とプロセス置換を、部分シェルとして読む。語そのものが置換（`echo $(…)`）でも読む。"""
-        stack = [n]
+        stack = [(n, False)]
         while stack:
-            c = stack.pop()
-            if c.type in SUBSTITUTIONS:
+            c, arith = stack.pop()
+            inner = arith or _heredoc_arithmetic(c)
+            if c.type in SUBSTITUTIONS and not (inner and _text(c).startswith("$((")):
                 self.sequence(c, st.copy())
             else:
-                stack.extend(c.children)
+                # ヒアドキュメントの本文の `$((…))` は算術展開なので、中の `>` などを読まず、中のコマンド置換だけを読む
+                stack.extend((k, inner) for k in c.children)
 
     def command(self, n: Any, st: _Location, redirects: list[Any]) -> None:
         redirects = [*redirects, *self.take(n)]
         words: list[str] = []
+        sources: list[str] = []
         for c in n.named_children:
             self.substitutions(c, st)
             target = c.named_children[0] if c.type == "command_name" and c.named_children else c
             if target.type in WORDS:
                 words.append(_unquote(target))
+                sources.append(_text(target))
             elif c.type == "file_redirect":
                 redirects = [*redirects, c]
-        for value in command_targets(words):
+        for value in command_targets(words, sources):
             self.emit(value, st)
         self.redirects(redirects, st)  # リダイレクトは cd より前の位置で開く
         name = words[0] if words else ""
@@ -279,7 +288,7 @@ class _Scan:
 def _redirect_target(r: Any) -> Optional[str]:
     """`file_redirect` 1 個が書き込む先の字面。書き込む向きでない・ファイル記述子の複製（`>&2`・`>&-`）なら `None`。"""
     op = next((c.type for c in r.children if not c.is_named), "")
-    if op == "<" and any(c.is_error and _text(c) == ">" for c in r.children):
+    if op == "<" and any(c.is_error and _split_read_write(c) for c in r.children):
         op = "<>"  # 構文木は `<> f` の `>` を ERROR に割る（`_split_read_write`）
     dest = r.child_by_field_name("destination")
     if dest is None or op not in WRITE_OPS:
@@ -331,23 +340,95 @@ def _apply_cd(st: _Location, args: list[str]) -> None:
         st.cwd = normalize_path(f"{st.cwd}/{dest}", "/")
 
 
-def command_targets(words: list[str]) -> list[str]:
+# 子のコマンドを起動する `flock` のオプションのうち、値を取るもの・子をシェルの文字列で受けるもの
+FLOCK_VALUES = frozenset({"-w", "--timeout", "-E", "--conflict-exit-code"})
+FLOCK_SCRIPT = frozenset({"-c", "--command"})
+
+
+def command_targets(words: list[str], sources: Optional[list[str]] = None) -> list[str]:
     """1 つのコマンドの語の並びから、`tee`・`sed -i`・`cp`・`mv` の書き込み先を語の順に並べる（正規化の前の字面）。
 
-    実行するコマンドの名前は、先頭のラッパー（`env`・`timeout`・`xargs` ほか。`hooks.context` の表）を外した最初の語で決める。
+    `words` は引用を外した値、`sources` は構文木の字面（省くと `words`）。実行するコマンドの名前は、先頭のラッパー
+    （`env`・`timeout`・`xargs` ほか。`hooks.context` の表）と `flock <ロックファイル>` を外した最初の語で決める。
     引数に現れた `tee` などはコマンドとして読まない（`rg -n tee README.md` は書き込まない）。
+
+    - `env -C <dir>` の後の相対パスは `<dir>` から解く（外側のリダイレクトは元の位置のまま）
+    - `xargs` は入力を引数の末尾に足す・置換の文字列を入力で置き換えるので、それで決まる宛先は出さない
     """
-    argv, _ = _strip_wrappers(tuple(words), tuple(words))
+    src = tuple(sources if sources is not None else words)
+    argv, rest_src = _strip_wrappers(tuple(words), src)
     if not argv:
         return []
+    prefix = list(words[: len(words) - len(argv)]) if src[len(src) - len(rest_src) :] == rest_src else list(words)
     name, args = os.path.basename(argv[0]), list(argv[1:])
+    if name == "flock":
+        child = _flock_child(args)
+        return _within(prefix, command_targets(child)) if child else []
+    xargs = _xargs_options(prefix)
     if name == "tee":
-        return [a for a in args if not a.startswith("-")]
-    if name == "sed":
-        return sed_inplace_files(args)
-    if name in ("cp", "mv"):
-        return [cp_mv_destination(args)]
-    return []
+        found = [a for a in args if not a.startswith("-")]
+    elif name == "sed":
+        found = sed_inplace_files(args)
+    elif name in ("cp", "mv"):
+        appended = xargs is not None and xargs[1] is None and not any(_target_dir(a) is not None for a in args)
+        found = [] if appended else [cp_mv_destination(args)]
+    else:
+        return []
+    if xargs is not None and xargs[1] is not None:
+        found = [f for f in found if xargs[1] not in f]
+    return _within(prefix, found)
+
+
+def _flock_child(args: list[str]) -> list[str]:
+    """`flock [オプション] <ロックファイル> <コマンド>…` の子のコマンドの語。シェルの文字列（`-c`）・子が無ければ空。"""
+    rest = list(args)
+    while rest and rest[0].startswith("-") and rest[0] != "-":
+        word = rest.pop(0)
+        if word == "--":
+            break
+        if word in FLOCK_SCRIPT:
+            return []
+        if word in FLOCK_VALUES and rest:
+            rest.pop(0)
+    return rest[1:] if len(rest) > 1 and not rest[1].startswith("-") else []
+
+
+def _xargs_options(prefix: list[str]) -> Optional[tuple[int, Optional[str]]]:
+    """先頭のラッパーに `xargs` があれば（位置, 置換の文字列。`-I`・`-i`・`--replace` が無ければ None）。無ければ None。"""
+    at = next((k for k, w in enumerate(prefix) if os.path.basename(w) == "xargs"), None)
+    if at is None:
+        return None
+    replace: Optional[str] = None
+    opts = prefix[at + 1 :]
+    for k, w in enumerate(opts):
+        if w == "-I" and k + 1 < len(opts):
+            replace = opts[k + 1]
+        elif w in ("-i", "--replace"):
+            replace = "{}"
+        elif w.startswith("--replace="):
+            replace = w.split("=", 1)[1] or "{}"
+        elif w.startswith("-i") and len(w) > 2:
+            replace = w[2:]
+        elif w.startswith("-I") and len(w) > 2:
+            replace = w[2:]
+    return at, replace
+
+
+def _within(prefix: list[str], found: list[str]) -> list[str]:
+    """`env -C <dir>`（`--chdir`）があれば、相対の宛先を `<dir>` の下へ付け替える。"""
+    at = next((k for k, w in enumerate(prefix) if os.path.basename(w) == "env"), None)
+    opts = prefix[at + 1 :] if at is not None else []
+    where: Optional[str] = None
+    for k, w in enumerate(opts):
+        if w in ("-C", "--chdir") and k + 1 < len(opts):
+            where = opts[k + 1]
+        elif w.startswith("--chdir="):
+            where = w.split("=", 1)[1]
+        elif w.startswith("-C") and len(w) > 2:
+            where = w[2:]
+    if not where:
+        return found
+    return [f if not f or f.startswith(("/", "~")) else f"{where.rstrip('/')}/{f}" for f in found]
 
 
 def _sed_kind(a: str) -> str:
@@ -402,11 +483,11 @@ def cp_mv_destination(args: list[str]) -> str:
 def _split_read_write(n: Any) -> bool:
     """`<>` を割った ERROR か（tree-sitter-bash は `<>` を演算子として読まない）。
 
-    被演算子が空白の後にあれば `<` の後ろの `>` だけが ERROR になり（`_redirect_target` が `<>` と読み直す）、密着していれば
+    `<` と `>` が続いているときだけ当たる（`< >` は bash も読めない）。被演算子が空白の後にあれば `<` の後ろの `>` だけが ERROR になり（`_redirect_target` が `<>` と読み直す）、密着していれば
     `<` だけが ERROR になって、すぐ後ろに `>` のリダイレクトが続く（書き込み先はそのリダイレクトから出る）。
     """
     text, prev, nxt = _text(n), n.prev_sibling, n.next_sibling
-    if text == ">" and prev is not None and prev.type == "<":
+    if text == ">" and prev is not None and prev.type == "<" and prev.end_byte == n.start_byte:
         return n.parent is not None and n.parent.type == "file_redirect"
     return text == "<" and nxt is not None and nxt.type == "file_redirect" and nxt.start_byte == n.end_byte and _text(nxt).startswith(">")
 

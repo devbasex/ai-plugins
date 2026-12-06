@@ -129,8 +129,9 @@ def load(main_dir: Path) -> Optional[NdfSettings]:
     if not shared.exists():
         return None
     data = read_object(shared)
-    if not settings_rows.worktree_usable(data, settings_renames.rows(legacy.LegacyTableError)):
-        found = legacy.find_legacy({"worktree": data}, legacy.load_moves())
+    rows = settings_renames.rows(legacy.LegacyTableError)
+    if not settings_rows.worktree_usable(data, rows):
+        found = legacy.find_legacy({"worktree": data}, legacy.moves_from(rows))
         if found:
             raise NdfSettingsError(legacy.legacy_reason(found, "11"))
         raise NdfSettingsError(f"{shared} の version が {VERSION} でない: {data.get('version')!r}")

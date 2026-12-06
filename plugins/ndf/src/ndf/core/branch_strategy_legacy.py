@@ -57,6 +57,11 @@ def load_moves(path: Optional[str] = None) -> list[Move]:
 
     `path` はコントラクトの保存先（`contracts/`）からの相対パス。省けば移す行の表。"""
     rel = path or MOVES
+    return moves_from(settings_renames.rows(LegacyTableError, rel), rel)
+
+
+def moves_from(rows: list, rel: str = MOVES) -> list[Move]:
+    """読んだ表の行（`settings_renames.rows`）から、`load_moves` と同じ行を返す（表を読み直さない）。"""
     try:
         return [
             Move(
@@ -68,7 +73,7 @@ def load_moves(path: Optional[str] = None) -> list[Move]:
                 dict(r["values"]) if r.get("values") else {},
                 r.get("transform"),
             )
-            for r in settings_renames.rows(LegacyTableError, rel)
+            for r in rows
             if settings_rows.concerns_section(r)
         ]
     except (KeyError, TypeError, AttributeError) as exc:

@@ -108,13 +108,18 @@ class Notice:
     context: str
 
 
+def listed_paths(paths: list[str]) -> list[str]:
+    """案内に名前を載せるパス（先頭から `MAX_LISTED` 件。残りは件数にまとめる）。"""
+    return paths[:MAX_LISTED]
+
+
 def notice(paths: list[str], worktrees_rel: str, unread: bool = False) -> Optional[Notice]:
     """案内の文。構文を読み切れなければ、その旨を先に返す。対象が無ければ `None`。"""
     summary = SUMMARY.format(wdir=worktrees_rel)
     if unread:
         return Notice(summary, UNREAD.format(wdir=worktrees_rel))
     if paths:
-        listed = [f"- {p}" for p in paths[:MAX_LISTED]]
+        listed = [f"- {p}" for p in listed_paths(paths)]
         if len(paths) > MAX_LISTED:
             listed.append(f"- ほか {len(paths) - MAX_LISTED} 件")
         return Notice(summary, CONTEXT.format(paths="\n".join(listed), wdir=worktrees_rel))
