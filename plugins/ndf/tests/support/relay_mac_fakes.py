@@ -64,8 +64,15 @@ class _Mac:
         self.calls.append(op)
         return keychain.Result(self.fail[op]) if op in self.fail else ok
 
-    def _matches(self, key, mark) -> bool:
-        return key in self.items and (mark is None or self.marks.get(key) == mark)
+    def _target(self, config_dir, environ, mark):
+        """`security` が選ぶ項目の主キー。識別子があれば、アカウント名を渡さずサービス名と識別子で検索する（実物と同じ）。"""
+        from ndf.adapters import keychain
+
+        if mark is None:
+            key = self._key(config_dir, environ)
+            return key if key in self.items else None
+        service = keychain.service_name(config_dir)
+        return next((k for k in self.items if k[1] == service and self.marks.get(k) == mark), None)
 
     def read(self, config_dir, environ, seconds):
         from ndf.adapters import keychain
@@ -90,9 +97,9 @@ class _Mac:
     def delete(self, config_dir, environ, seconds, mark=None):
         from ndf.adapters import keychain
 
-        key = self._key(config_dir, environ)
+        key = self._target(config_dir, environ, mark)
         res = self._res("delete", keychain.Result("ok"))
-        if res.kind == "ok" and self._matches(key, mark):
+        if res.kind == "ok" and key is not None:
             self.items.pop(key, None)
             self.marks.pop(key, None)
         return keychain.Result(self.after["delete"]) if "delete" in self.after and res.kind == "ok" else res
@@ -101,17 +108,10 @@ class _Mac:
         from ndf.adapters import keychain
 
         if mark is not None:
-            found = self._matches(self._key(config_dir, environ), mark)
+            found = self._target(config_dir, environ, mark) is not None
         else:
             found = any(s == keychain.service_name(config_dir) for _, s in self.items)
         return self._res("exists", keychain.Result("ok") if found else keychain.Result("not_found", code=44))
-
-    def mark_of(self, config_dir, environ, seconds):
-        from ndf.adapters import keychain
-
-        key = self._key(config_dir, environ)
-        ok = keychain.Result("ok", value=self.marks.get(key, "")) if key in self.items else keychain.Result("not_found", code=44)
-        return self._res("mark_of", ok)
 
     def has(self, config_dir, environ) -> bool:
         return self._key(config_dir, environ) in self.items
@@ -124,7 +124,7 @@ def mac_fixture(tmp_path, monkeypatch):
 
     fake = _Mac()
     monkeypatch.setattr(account_files, "keeps_in_keychain", lambda: True)
-    for fn in ("read", "write", "delete", "exists", "mark_of"):
+    for fn in ("read", "write", "delete", "exists"):
         monkeypatch.setattr(account_files.keychain, fn, getattr(fake, fn))
     login = _Login()
     monkeypatch.setattr(account_login, "_claude", lambda: "claude")

@@ -627,26 +627,23 @@ def check_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[t
 
 
 def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[tuple[str, str]]:
-    """本登録の項目を、今の登録の確定が作ったと確かめられたときだけ消す。消せたか項目が無ければ None、止まれば (原因の種類, 文)。
+    """本登録の項目のうち、今の登録の確定が付けた識別子（登録の世代）を持つものだけを消す。消せたか無ければ None、止まれば (原因の種類, 文)。
 
-    確かめは項目そのものの識別子で行う（`security` の起動は、識別子を読む 1 回と消す 1 回）。`security` は `-a` と `-s` が
-    そろうと `-G` を検索の条件から外すので、識別子を削除の条件に渡しても項目を絞れない。識別子が今の登録の世代と違う・付いて
-    いない・登録の世代が識別子に使えない（旧い登録・壊れた登録）ときは、利用者が作り直した項目かもしれないので、項目にも登録
-    にも触れずに止まる（自動で消すのは NDF が作ったものだけ。Value 6）。読んでから消すまでは、呼び手が登録の排他を持つ。"""
+    削除はサービス名と識別子で検索して見つけた項目そのものを消す 1 回の `security` の起動で、上限の時間も 1 回分である
+    （`keychain.delete` の `mark`）。削除の直前に利用者が同じ主キーの項目を作り直しても、識別子の無いその項目は消さない
+    （自動で消すのは NDF が作ったものだけ。Value 6）。識別子の無い・違う項目が残っていても触れない。登録の世代が識別子に
+    使えない（旧い登録・壊れた登録）ときは、消してよい項目を選べないので、`security` を打たず、項目にも登録にも触れずに止まる。"""
     target = _target(store, name, environ)
-    got = account_files.item_mark(target)
-    if account_files.item_missing(got):
-        return None
-    if isinstance(got, str) or got.kind != "ok":
-        return _removal_failure(got, name)
-    if got.value == "" or got.value != _own_mark(store, name):
-        service = account_files.item_key(target)["service"]
+    mark = _own_mark(store, name)
+    if mark is None:
+        key = account_files.item_key(target)
         return (
             "refused",
-            f"Keychain の項目（サービス名 {service}）がこの登録の確定で作られたと確かめられない（識別子が違うか無い）。"
-            f"項目にも登録にも触れていない。キーチェーンアクセスで項目を確かめ、不要なら消してから ndf relay account remove {name} をやり直す",
+            f"この登録は Keychain の項目に付けた識別子を持たない（旧い登録か、登録の記録が読めない）ので、消してよい項目を選べない。"
+            f"項目にも登録にも触れていない。キーチェーンアクセスで、アカウント名 {key['account']} とサービス名 {key['service']} の"
+            f"両方が一致する項目を確かめ、不要なら消してから ndf relay account remove {name} をやり直す",
         )
-    deleted = account_files.item_delete(target)
-    if not isinstance(deleted, str) and (deleted.kind == "ok" or account_files.item_missing(deleted)):
+    got = account_files.item_delete(target, mark=mark)
+    if not isinstance(got, str) and (got.kind == "ok" or account_files.item_missing(got)):
         return None
-    return _removal_failure(deleted, name)
+    return _removal_failure(got, name)

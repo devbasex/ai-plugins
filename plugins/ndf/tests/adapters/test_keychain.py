@@ -262,40 +262,21 @@ def test_exists_looks_up_by_service_only(fake, code: int, kind: str) -> None:
     assert f.calls[0]["args"] == [keychain.SECURITY, "find-generic-password", "-s", SERVICE]
 
 
-FIND = [keychain.SECURITY, "find-generic-password", "-a", "alice", "-s", SERVICE]
 MARK = "ab" * 16
 
 
-def _attrs(gena: str) -> str:
-    """`find-generic-password`（`-g`・`-w` なし）が標準出力へ書く属性（generic attribute の行だけを差し替える）。"""
-    return f'keychain: "/k.keychain-db"\nclass: "genp"\nattributes:\n    "acct"<blob>="alice"\n    "gena"<blob>={gena}\n    "svce"<blob>="{SERVICE}"\n'
+@pytest.mark.parametrize(("code", "kind"), [(0, "ok"), (44, "ok"), (36, "locked")])
+def test_delete_with_a_mark_selects_the_item_by_service_and_identifier_in_one_call(fake, code: int, kind: str) -> None:
+    # security は -a と -s がそろうと -G を検索の条件から外す（Apple の keychain_find.c）。-a を渡さず識別子で選ぶ
+    f = fake(code)
+    assert keychain.delete(CONF, ENV, 120, mark=MARK).kind == kind
+    assert [c["args"] for c in f.calls] == [[keychain.SECURITY, "delete-generic-password", "-s", SERVICE, "-G", MARK]]
 
 
-@pytest.mark.parametrize(("gena", "value"), [(f'"{MARK}"', MARK), ("<NULL>", ""), (f'0x{MARK.encode().hex().upper()}  "{MARK}"', MARK)])
-def test_mark_of_reads_the_generic_attribute_of_the_primary_key_item(fake, gena: str, value: str) -> None:
-    f = fake((0, _attrs(gena)))
-    got = keychain.mark_of(CONF, ENV, 120)
-    assert (got.kind, got.value) == ("ok", value) and [c["args"] for c in f.calls] == [FIND]
-
-
-def test_delete_with_a_mark_deletes_by_the_primary_key_only_when_the_identifier_matches(fake) -> None:
-    # security は -a と -s がそろうと -G を検索の条件から外す（Apple の keychain_find.c）。-G を削除へ渡さず、読んで比べる
-    f = fake((0, _attrs(f'"{MARK}"')), 0)
-    assert keychain.delete(CONF, ENV, 120, mark=MARK).kind == "ok"
-    assert [c["args"] for c in f.calls] == [FIND, DELETE]
-
-
-def test_delete_with_a_mark_leaves_an_item_of_another_identifier(fake) -> None:
-    f = fake((0, _attrs('"' + "cd" * 16 + '"')))
-    assert keychain.delete(CONF, ENV, 120, mark=MARK).kind == "ok"
-    assert [c["args"] for c in f.calls] == [FIND]  # 消さない
-
-
-def test_exists_with_a_mark_compares_the_identifier(fake) -> None:
-    fake((0, _attrs("<NULL>")))
+def test_exists_with_a_mark_selects_the_item_by_service_and_identifier(fake) -> None:
+    f = fake(44)
     assert keychain.exists(CONF, ENV, 120, mark=MARK).kind == "not_found"
-    fake((0, _attrs(f'"{MARK}"')))
-    assert keychain.exists(CONF, ENV, 120, mark=MARK).kind == "ok"
+    assert f.calls[0]["args"] == [keychain.SECURITY, "find-generic-password", "-s", SERVICE, "-G", MARK]
 
 
 # --- 結果の種類（決定 8 の表） ---

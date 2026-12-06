@@ -173,18 +173,13 @@ def item_write(target: Target, body: dict[str, Any], create: bool = False, mark:
 def item_delete(target: Target, mark: Optional[str] = None) -> Union[keychain.Result, str]:
     """登録用。対象の項目（アカウント名とサービス名の組）を消す。項目が無いのは `ok`。拒めば `not_account_local`。
 
-    `mark` を渡すと、その識別子の付いた項目だけを消す（識別子の違う項目には触れない）。"""
+    `mark` を渡すと、サービス名とその識別子で検索して見つけた項目だけを消す（識別子の違う項目には触れない）。"""
     return check_target(target) or keychain.delete(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT), mark=mark)
 
 
 def item_marked(target: Target, mark: str) -> Union[keychain.Result, str]:
     """登録用。対象の項目に `mark` の識別子が付いているか（値は読まない）。付いていれば `ok`、無ければ `not_found`。"""
     return check_target(target) or keychain.exists(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT), mark=mark)
-
-
-def item_mark(target: Target) -> Union[keychain.Result, str]:
-    """登録用。対象の項目の識別子を読む（値は読まない）。`ok` なら `value` が識別子（無ければ空文字）。拒めば `not_account_local`。"""
-    return check_target(target) or keychain.mark_of(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT))
 
 
 def item_key(target: Target) -> dict[str, str]:

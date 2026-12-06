@@ -124,32 +124,31 @@ def test_5138_remove_purge_item_deletes_only_the_final_item_and_treats_absent_as
     _registered_for_relogin(mac)
     assert account_login.check_item(mac.store, "work1", mac.env) is None and mac.calls == []  # security を打たない
     assert account_login.purge_item(mac.store, "work1", mac.env) is None and _mac_item(mac) is None
-    assert mac.calls == ["mark_of", "delete"]  # 項目の識別子を読んで確かめてから主キーで消す
+    assert mac.calls == ["delete"]  # サービス名と識別子で選んだ項目を 1 回の起動で消す
     assert account_login.purge_item(mac.store, "work1", mac.env) is None  # 既に無い
 
 
-def test_5138_remove_purge_item_stops_on_an_item_of_another_generation_and_leaves_other_accounts(mac):
+def test_5138_remove_purge_item_leaves_items_of_another_generation_or_account(mac):
     _registered_for_relogin(mac)
     service = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)[1]
     mac.marks[("alice", service)] = "b" * 32  # 同じ主キーの項目を利用者か別の確定が作り直した
     mac.items[("bob", service)] = "bob の資格情報"  # 同じサービス名でアカウント名が違う
-    kind, text = account_login.purge_item(mac.store, "work1", mac.env)
-    assert kind == "refused" and "確かめられない" in text and "account remove work1" in text
-    assert mac.items[("alice", service)] and mac.items[("bob", service)] == "bob の資格情報" and "delete" not in mac.calls
+    assert account_login.purge_item(mac.store, "work1", mac.env) is None
+    assert mac.items[("alice", service)] and mac.items[("bob", service)] == "bob の資格情報"
 
 
-def test_5138_remove_purge_item_stops_on_an_item_without_the_identifier(mac):
+def test_5138_remove_purge_item_leaves_an_item_without_the_identifier(mac):
     _registered_for_relogin(mac)
-    mac.marks.clear()  # 識別子の無い項目（利用者や claude が作った）
-    kind, _ = account_login.purge_item(mac.store, "work1", mac.env)
-    assert kind == "refused" and _mac_item(mac) is not None and mac.calls == ["mark_of"]
+    mac.marks.clear()  # 識別子の無い項目（利用者や claude が作り直した）
+    assert account_login.purge_item(mac.store, "work1", mac.env) is None and _mac_item(mac) is not None
 
 
 def test_5138_remove_purge_item_stops_for_a_registration_without_a_usable_generation(mac):
     d = _registered_for_relogin(mac)
     reg.write(d / reg.ACCOUNT_FILE, {"name": "work1", "email": "a@example.com", "needs_relogin": False, "generation": "g1"})
-    kind, _ = account_login.purge_item(mac.store, "work1", mac.env)
-    assert kind == "refused" and _mac_item(mac) is not None and mac.calls == ["mark_of"]
+    kind, text = account_login.purge_item(mac.store, "work1", mac.env)
+    assert kind == "refused" and _mac_item(mac) is not None and mac.calls == []
+    assert "アカウント名 alice" in text and "サービス名 Claude Code-credentials-" in text and "account remove work1" in text
 
 
 def test_5138_remove_logout_uses_the_same_config_dir_string_as_the_check(mac, monkeypatch, tmp_path):
