@@ -20,7 +20,7 @@ from collections.abc import Callable, Sequence
 from typing import NamedTuple, Optional, TypeVar
 
 from ndf import identity
-from ndf.adapters.github import Authored, text_of
+from ndf.adapters.github import Authored, GitHub, GitHubError, text_of
 from ndf.core.approval_words import ANSWERS, BY_LINE, HEAD_LINE, MVV_BY, REJECTED, USER_BY
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
@@ -56,6 +56,11 @@ APPROVAL_ID_LINE = "承認の SSOT:"
 RUN_ID_LINE = "実行:"
 RUN_URL_LINE = "実行の URL:"
 _SHA = re.compile(r"\b([0-9a-f]{40})\b")
+# 取り消された CD の実行を取り消した主体（`cancel_cause_of`）: 人・運用上の原因（時間の上限・ランナーの停止）・決まらない（人と同じに扱う）。
+# `release-steps dispatch-merge` と耐久ワークフローの承認の後のマージ（#5119）が同じ判定を使う
+HUMAN, OPERATIONAL, UNKNOWN = "human", "operational", "unknown"
+_HUMAN_NOTE = re.compile(r"^The run was canceled by @[^ ]+\.$")
+_OPERATIONAL_NOTES = ("has exceeded the maximum execution time of", "The runner has received a shutdown signal")
 
 
 class Fixed(NamedTuple):
@@ -575,3 +580,23 @@ def dispatch_records_of(comments: Sequence[Authored], writer: int) -> DispatchRe
         if writer and c.author_id == writer and not c.edited:
             _dispatch_of(c, out)
     return DispatchRecords(tuple(out["intents"]), tuple(out["results"]), tuple(out["reopens"]))
+
+
+def cancel_cause_of(annotations: Optional[Sequence[str]]) -> str:
+    """取り消されたジョブの注記から取り消した主体を決める。人の形が 1 つでもあれば人、時間の上限かランナーの停止の形だけなら
+    運用上の原因、読めない・無い・どの形にも合わなければ `unknown`（人が止めた場合と同じに扱う）。"""
+    if not annotations:
+        return UNKNOWN
+    if any(_HUMAN_NOTE.match(a) for a in annotations):
+        return HUMAN
+    return OPERATIONAL if any(n in a for a in annotations for n in _OPERATIONAL_NOTES) else UNKNOWN
+
+
+def cancel_cause(hub: GitHub, run_id: int, cancelled: str) -> str:
+    """取り消された実行 `run_id` のジョブのうち、結論が `cancelled` のジョブの注記を読み、取り消した主体を決める（読めなければ `unknown`）。"""
+    try:
+        jobs = hub.run_jobs(run_id)
+        notes = [n for j in jobs if j.get("conclusion") == cancelled for n in hub.check_annotations(int(j["id"]))]
+    except (GitHubError, KeyError, TypeError, ValueError):
+        return cancel_cause_of(None)
+    return cancel_cause_of(notes)
