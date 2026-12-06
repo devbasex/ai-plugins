@@ -158,18 +158,9 @@ def metered_decl(store: Path, environ: Mapping[str, str]) -> Union[Decl, str, No
     """従量の接続の設定。無ければ None、使えなければ値を含まない理由の符号（詳細設計書の「従量の接続の設定の検証」）。
 
     環境変数の設定は `account_registry.parse_declared` の検証（符号は `DeclError.code`）、保存した設定は `load_metered` の検証で、
-    壊れていれば `broken`。
+    壊れていれば `broken`。選び方の本体は `account_registry.choose_metered`（資格情報の保存先の確かめと共有する）。
     """
-    raw = reg.declared_env(environ)
-    if raw is None:
-        decl, broken = reg.load_metered(store)
-        if broken is not None:
-            return "broken"
-        return (dict(decl.env), True) if decl is not None else None
-    try:
-        return reg.parse_declared(raw), False
-    except reg.DeclError as exc:
-        return exc.code
+    return reg.choose_metered(store, environ)
 
 
 def _is_key(decl: Decl) -> bool:
