@@ -51,7 +51,7 @@ def unlink_at(fd: int, name: str) -> None:
 def write_new(dir_fd: int, name: str, text: str) -> int:
     """`dir_fd` のディレクトリに `name` を新しく作って書き、開いたままの記述子を返す（確かめたディレクトリの外へ書かない）。
 
-    作れなければ何も消さない（`EEXIST` の既存のファイルに触れない）。書けなければ、作ったファイルだけを消して（`_drop_open`）閉じ、
+    作れなければ何も消さない（`EEXIST` の既存のファイルに触れない）。書けなければ、作ったファイルだけを消して（`drop_open`）閉じ、
     `OSError` を送る。
     """
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
