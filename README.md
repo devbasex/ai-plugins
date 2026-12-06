@@ -72,7 +72,7 @@ PATH が通っていなければ、Install の結果に出た `ndf` の絶対パ
 
 1. ndf を更新する（方法は [plugins/ndf/README.md](./plugins/ndf/README.md) ）
 2. claude の中でスラッシュコマンド `/ndf:install-wrapper` を実行する。11.2 以前の `ndf` と `ndf-relay` が、11.3.0 の `ndf` 1 つに置き換わる。`ndf-relay` は無くなるので、これまで `ndf-relay` で起動していた場合は `ndf relay run` を使う
-3. 上の「初回の Install」の 2・3 と同じ方法で起動する
+3. 新しいシェルを開いて起動する。これまで `claude` で起動していた場合は、何も変わらず `claude` で起動する。`claude` が中継を通らない場合は、上の「初回の Install」の 3 と同じく `ndf relay run` で起動する
 
 ## 使ってみる
 
