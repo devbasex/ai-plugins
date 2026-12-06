@@ -263,8 +263,14 @@ def _advance_to(path: Path, rec: dict[str, Any], stage: str) -> dict[str, Any]:
     return rec
 
 
-def _require_ok(got: Union[keychain.Result, str], name: str) -> None:
-    if isinstance(got, str) or got.kind != "ok":
+def keychain_failed(got: Union[keychain.Result, str]) -> bool:
+    """Keychain の結果が失敗か（専用のディレクトリでない文字列、または `ok` 以外の結果）。"""
+    return isinstance(got, str) or got.kind != "ok"
+
+
+def require_ok(got: Union[keychain.Result, str], name: str) -> None:
+    """Keychain の結果が失敗なら、決定 8 の文で `LoginError` を投げる。"""
+    if keychain_failed(got):
         raise keychain_failure(got, name)
 
 
@@ -351,7 +357,7 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
     if entered != "started":
         delete_own_pending(store, name, environ, rec)
     elif body is not None:
-        _require_ok(account_files.item_delete(ptarget), name)  # この処理の中で読んで突き合わせた項目
+        require_ok(account_files.item_delete(ptarget), name)  # この処理の中で読んで突き合わせた項目
     # started で body が無いのは、打ち直しが途中の項目を読んで、無いか突き合わせられないと確かめた場合（読み直さず触れない）
     ident = commit_identity(rec)
     reg.write(staging / reg.ACCOUNT_FILE, {**_row(name, ident, now, rec["generation"]), "registered_at": rec["started_at"]})
@@ -378,7 +384,7 @@ def _write_final(store: Path, name: str, environ: Mapping[str, str], body: dict[
             _set_aside_broken(store, name)
         _mark_current_relogin(store, name, reg.account_dir(store, name))
         if keychain.valid_mark(old) and not rec.get("old_item_deleted"):
-            _require_ok(account_files.item_delete(ftarget, mark=old), name)
+            require_ok(account_files.item_delete(ftarget, mark=old), name)
             rec = {**rec, "old_item_deleted": True}  # 打ち直しが同じ削除を打たない（書く前に止まっても、消し直しは何もしない）
             _write_commit(commit_path(store, name), rec)
     got = account_files.item_write(ftarget, body, create=True, mark=mark)
@@ -388,7 +394,7 @@ def _write_final(store: Path, name: str, environ: Mapping[str, str], body: dict[
         # 新規の登録は誰の項目か分からない。登録し直しは、識別子の外れたこの名前の項目かもしれないので、利用者が確かめて消す手順を出す
         error = item_exists_failure(name) if old is None else unmarked_failure(ftarget)
         abandon(ftarget, rec, error, final=False, pending=True)
-    _require_ok(got, name)
+    require_ok(got, name)
     return rec
 
 
@@ -401,7 +407,7 @@ def _has_own_mark(target: account_files.Target, rec: Mapping[str, Any]) -> bool:
     got = account_files.item_marked(target, rec["generation"])
     if account_files.item_missing(got):
         return False
-    _require_ok(got, target.name)
+    require_ok(got, target.name)
     return True
 
 
@@ -459,7 +465,7 @@ def delete_own_pending(store: Path, name: str, environ: Mapping[str, str], rec: 
     except ValueError:  # noqa: NDF401 外部コマンド: JSON でない項目は、この確定が読んだ項目ではない
         return
     if isinstance(body, dict) and account_files.body_digest(body) == rec["pending_digest"]:
-        _require_ok(account_files.item_delete(target), name)
+        require_ok(account_files.item_delete(target), name)
 
 
 def abandon(
@@ -475,11 +481,11 @@ def abandon(
     store, name, environ = target.store, target.name, target.environ
     if pending is not False and reg.child_config_dir(store, name, pending=True).is_dir():
         if pending:
-            _require_ok(account_files.item_delete(account_files.Target(store, name, environ, pending=True)), name)
+            require_ok(account_files.item_delete(account_files.Target(store, name, environ, pending=True)), name)
         else:
             delete_own_pending(store, name, environ, rec)
     if final and not (reg.account_dir(store, name) / reg.ACCOUNT_FILE).is_file():
-        _require_ok(account_files.item_delete(account_files.Target(store, name, environ), mark=rec["generation"]), name)
+        require_ok(account_files.item_delete(account_files.Target(store, name, environ), mark=rec["generation"]), name)
     _restore_broken(store, name)
     reg.discard(reg.pending_dir(store, name))
     raise error
