@@ -463,15 +463,10 @@ def verdict_of(
 
 def _started_of(view: lane.PlanView, ready: lane.Request) -> Optional[Mapping[str, Any]]:
     """`ready` の世代の開始の記録（`release_assembly_started`）。無ければ None。"""
-    generation = ready.body.get("generation")
-    return next((a for a in view.assemblies if a["generation"] == generation), None)
+    return shared.started_of(view, ready.body.get("generation"))
 
 
-def _pinned_numbers(started: Optional[Mapping[str, Any]]) -> set[int]:
-    """開始の記録の `prs`（`<番号>@<SHA>`）が載せた PR の番号。記録が無いか `prs` のキーが無い世代（この時点より前に書かれた世代）は空。"""
-    if started is None or "prs" not in started:
-        return set()
-    return {shared.pinned_number(pin) for pin in started["prs"]}
+_pinned_numbers = shared.pinned_numbers
 
 
 def _landing_of(got: Optional[Mapping[str, Any]]) -> Optional[str]:

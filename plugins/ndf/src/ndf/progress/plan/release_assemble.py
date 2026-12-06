@@ -39,7 +39,8 @@ from ndf.progress.plan.release_shared import (
     head_moved_reason,
     numbers_of,
     pin_of,
-    pinned_number,
+    pinned_numbers,
+    started_of,
     takes_dispatch,
     valued,
 )
@@ -112,8 +113,8 @@ def phase(view: lane.PlanView) -> dict[str, Any]:
     if (ready := _open_of(view, RELEASE_READY)) is not None:
         if ready.answer is None:
             # 質問の間に照らす PR（開始の記録の `prs`）がある世代か。無ければ観測は外へ接続しない（#5119 の I6）
-            pinned = next((a.get("prs") for a in view.assemblies if a["generation"] == ready.body.get("generation")), None)
-            return {**_phase(READY, batch, ready.key), WATCHED: bool(pinned)}
+            record = started_of(view, ready.body.get("generation"))
+            return {**_phase(READY, batch, ready.key), WATCHED: record is not None and bool(record.get("prs"))}
         done = all(view.requests[k].release is not None for k in batch if k in view.requests)
         return _phase(SETTLING if done else ANSWERED, batch, ready.key)
     if started is not None:
@@ -697,8 +698,7 @@ def _bundle_sent(branch: str, started: Mapping[str, Any]) -> bool:
     numbers = branch_strategy.bundle_numbers(branch)
     if numbers is None:
         return True
-    sent = {pinned_number(p) for p in valued(started, "prs", [])}
-    return set(numbers) <= sent
+    return set(numbers) <= pinned_numbers(started)
 
 
 def _assembling_seen(started: Mapping[str, Any], ports: Ports, requests: Optional[Mapping[str, lane.Request]] = None) -> dict[str, Any]:

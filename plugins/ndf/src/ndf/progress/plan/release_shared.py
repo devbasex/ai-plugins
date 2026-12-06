@@ -174,6 +174,18 @@ def pinned_number(pin: Any) -> int:
     return int(str(pin).partition("@")[0])
 
 
+def started_of(view: lane.PlanView, generation: Any) -> Optional[Mapping[str, Any]]:
+    """世代 `generation` の開始の記録（`release_assembly_started`）。同じ世代が複数あれば最初のもの、無ければ None。"""
+    return next((a for a in view.assemblies if a["generation"] == generation), None)
+
+
+def pinned_numbers(started: Optional[Mapping[str, Any]]) -> set[int]:
+    """開始の記録の `prs`（`<番号>@<SHA>`）が載せた PR の番号。記録が無いか `prs` のキーが無い世代（この時点より前に書かれた世代）は空。"""
+    if started is None:
+        return set()
+    return {pinned_number(pin) for pin in valued(started, "prs", [])}
+
+
 def head_moved_reason(number: int, saved: Optional[str], now: Optional[str]) -> str:
     """スプリントの PR `number` の HEAD が、保存した `saved` から `now` へ動いた理由の文（動いたリクエストを `returned` にするときの理由）。"""
     return f"#{number} の HEAD が {saved} から {now} へ動いた"
