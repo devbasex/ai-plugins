@@ -1,6 +1,6 @@
 # AI Plugins
 
-Claude Code と Codex に入れるプラグインのマーケットプレイスです。中心は **NDF**（`ndf` プラグイン）で、
+Claude Code と Codex に Install するプラグインのマーケットプレイスです。中心は **NDF**（`ndf` プラグイン）で、
 開発の工程を AI エージェントへ任せるための手順・hook・実行の仕組みをまとめて配ります。
 
 ## このリポジトリの目的
@@ -28,9 +28,9 @@ flowchart LR
 
 このリポジトリが持つのは、プラグイン（`plugins/`）とマーケットプレイスの定義（`.claude-plugin/marketplace.json`）だけです。
 
-## 入れる
+## Install
 
-まず **ndf** を入れます。使っている AI ツールの手順を 1 つ選んでください。
+まず **ndf** を Install します。使っている AI ツールの手順を 1 つ選んでください。
 
 ### Claude Code
 
@@ -47,6 +47,32 @@ codex plugin add ndf@ai-plugins
 ```
 
 更新の方法と Slack 通知の設定は [plugins/ndf/README.md](./plugins/ndf/README.md) にあります。
+
+### ラッパー（中継）
+
+ラッパー（中継）は、claude を外から起動し直す小さなプログラムです。Claude Code だけで使い、Codex では要りません。
+
+- **要る場面:** 会話の文脈が長くなったときに新しい会話へ切り替える（下の「最後まで任せる」）、並行開発で作業ごとに tmux の中で claude を起動する（下の「並行開発」）。どちらも使わなければ Install しなくてかまいません
+- **前提:** uv と tmux が要ります
+
+**初回の Install**
+
+1. claude の中で `/ndf:install-wrapper` を 1 度打つ
+2. 新しいシェルを開き、`claude` で起動する。Install が bash・zsh の設定に `claude` 関数を足し、`claude` と打つと中継（`ndf relay run`）を通って起動するようになる
+3. 次のどれかに当たるときは `claude` が中継を通らないので、代わりに `ndf relay run` で起動する
+   - `--no-claude-function` を付けて Install した
+   - bash と zsh 以外のシェルを使っている
+   - 自分で書いた `claude` 関数を使っている
+
+PATH が通っていなければ、Install の結果に出た `ndf` の絶対パスを使います。
+
+**Version Up のとき（11.2 以前にラッパーを Install していた場合）**
+
+11.3.0 から、ラッパーのコマンドは `ndf` 1 つになりました。11.2 以前に Install した `ndf`・`ndf-relay` は、ndf を更新しただけでは置き換わりません。下の手順 2 で `/ndf:install-wrapper` を打ち直します。11.2 以前にラッパーを Install していなかった場合は、上の「初回の Install」の手順を使います。
+
+1. ndf を更新する（方法は [plugins/ndf/README.md](./plugins/ndf/README.md) ）
+2. claude の中で `/ndf:install-wrapper` を打ち直す。11.2 以前の `ndf` と `ndf-relay` が、11.3.0 の `ndf` 1 つに置き換わる。`ndf-relay` は無くなるので、これまで `ndf-relay` で起動していた場合は `ndf relay run` を使う
+3. 上の「初回の Install」の 2・3 と同じ方法で起動する
 
 ## 使ってみる
 
@@ -83,7 +109,9 @@ Claude Code では `/ndf:<Skill 名>` と打って呼びます。**Skill** は�
 /goal /ndf:development-workflow --parallel p1 -- 終わり: [ndf-parallel] finished p1 の行を出したとき
 ```
 
-1. **ラッパーを入れる。** 会話の切り替えとレーンの起動にはラッパー（中継）と tmux が要ります。claude の中で `/ndf:install-wrapper` を 1 度打ちます。次に開いたシェルで、`claude` が NDF の中継（`ndf relay run`）を呼ぶ設定なら `claude` で起動します。中継を呼ぶか分からない場合は `ndf relay run` で起動します。たとえば、`--no-claude-function` で入れたとき、bash と zsh 以外のシェルを使うとき、自分で書いた `claude` 関数を使っているときが当たります。PATH が通っていなければ、導入の結果に出た `ndf` の絶対パスを使います。11.2 以前から更新したときも、更新した後に `/ndf:install-wrapper` を打ち直します（uv が要ります）。11.2 以前の `ndf`・`ndf-relay` が 11.3.0 の `ndf` に置き換わります
+`p1` は、下の手順 2 で作る計画の名前です。2 か所とも自分の計画の名前に置き換えます。`--` から後ろは `/goal` の終わりの条件で、計画がすべて終わると `[ndf-parallel] finished <計画の名前>` の行が出て止まります。
+
+1. **ラッパーを Install しておく。** 手順は上の「[ラッパー（中継）](#ラッパー中継)」にあります
 2. **並列開発計画を作る。** 「課題 120 と 130 を並列で進める計画を作って」のように頼むと、AI が計画 `p1` を作ります（形は [parallel-plan.md](./plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md)）。計画は、同時に進める作業（**レーン**）の一覧と、レーンが触る場所・始める順序を持ちます
 3. **上の 1 行で起動する。** このセッションが**オーガナイザー**になり、レーンごとに tmux の中で claude を起動して見回ります。レーンが出した質問と承認はオーガナイザーに集まるので、人はこの 1 つの画面で答えます。リリースはレーンどうしでぶつからないよう 1 本にまとめます
 
@@ -106,7 +134,7 @@ ndf に入るもの:
 | コマンド `ndf` | Skill と hook が呼ぶ処理のエントリポイント（`bin/ndf`）。プランの実行・待ち・マージ・リリースなどのサブコマンドを持つ |
 
 外部サービスへつなぐ MCP サーバーの設定のプラグインもあります（Claude Code / Codex 向け）。
-使うものだけを入れます（Claude Code なら `/plugin install <プラグイン名>@ai-plugins`）。
+使うものだけを Install します（Claude Code なら `/plugin install <プラグイン名>@ai-plugins`）。
 
 | プラグイン名 | つなぐ先 |
 | --- | --- |
