@@ -13,7 +13,6 @@ Keychain の項目だけを読み書きし、認証ファイルは読まない�
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import json
 import os
@@ -38,9 +37,6 @@ REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）
 _AUTH_TMP = reg.CRED_FILE + ".ndf-{what}.{tok}.tmp"
 EXPIRES_AT = "expiresAt"  # `claudeAiOauth` のアクセストークンの期限（ミリ秒）の欄
-_ACL_TYPE_EXTENDED = 0x00000100  # macOS の `acl_get_fd_np` の拡張 ACL（sys/acl.h）
-_MNT_IGNORE_OWNERSHIP = 0x00200000  # macOS の `statfs.f_flags` の「所有権を無視するボリューム」（sys/mount.h）
-_STATFS_FLAGS_AT = 64  # 64 ビットの inode の `struct statfs` の `f_flags` の位置（バイト）
 
 
 class Fixed(Protocol):
@@ -387,7 +383,7 @@ def write_pending(local: Fixed, generation: str, before: dict[str, Any], oauth: 
         return False
     pending = {"generation": generation, "base": _pair_hash_of(before), "before": oauth_hash(before), "claudeAiOauth": oauth}
     try:
-        if keeps_in_keychain() and not _owner_only_dir(d):
+        if not _pending_safe(d):
             return False  # Keychain の外に平文のトークンを置くので、本人だけが読めるディレクトリでなければ書かない
         return _commit(d, _put(d, "pending", pending), reg.PENDING_FILE)
     except OSError:  # noqa: NDF401 ファイル: 書けなかった保留は呼び手が `unsaved` として知らせる
@@ -396,40 +392,33 @@ def write_pending(local: Fixed, generation: str, before: dict[str, Any], oauth: 
         os.close(d)
 
 
-def _owner_only_dir(d: int) -> bool:
-    """記述子 `d` のディレクトリが、この利用者だけが読み書きできる場所か（保留の平文のトークンを置いてよいか）。
+def _pending_safe(d: int) -> bool:
+    """記述子 `d` のディレクトリに保留の平文のトークンを置いてよいか（読んで当ててよいか）。
 
-    所有者がこのプロセスの実効 UID で、グループとほかの利用者の権限が無いこと。macOS ではさらに、拡張 ACL
-    （継承した ACL を含む）が無く、所有権を無視するボリュームでないこと。確かめられなければ偽。"""
-    st = os.fstat(d)
-    if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) & 0o077:
+    macOS では保留が Keychain の外の唯一の平文の置き場なので、`procinfo.owner_only`（オーナー・モード・拡張 ACL・
+    所有権を無視するボリューム。掃除の `shuts_out_others` と同じ確かめ）を通ったときだけ真。Linux は認証ファイルが
+    同じ場所に平文で置かれるので確かめない。"""
+    if not keeps_in_keychain():
+        return True
+    from ndf.domains.relay import procinfo  # noqa: PLC0415 psutil を読むので、macOS で保留を扱うときだけ読み込む
+
+    return procinfo.owner_only(d)
+
+
+def pending_safe(local: Fixed) -> bool:
+    """`local` の実体の設定ディレクトリに保留を書けるか（`_pending_safe`）。外れていれば偽。
+
+    macOS のトークンの更新は、POST の前にこれを確かめる。更新の API は元のリフレッシュトークンを無効にしうるので、
+    応答を Keychain に書けなかったときの置き場が無いと分かっていれば、更新を claude 自身に任せる。"""
+    if not keeps_in_keychain():
+        return True  # Linux は確かめないので、設定ディレクトリを開き直さない
+    d = pin_dir(local)
+    if isinstance(d, str):
         return False
-    return sys.platform != "darwin" or _darwin_owner_only(d)
-
-
-def _darwin_owner_only(d: int) -> bool:
-    """macOS の libc で、拡張 ACL が無く（`acl_get_fd_np` が ENOENT）、ボリュームが所有権を見ることを確かめる。"""
-    import ctypes  # noqa: PLC0415 macOS で保留を扱うときだけ読み込む（hooks などの起動を重くしない）
-    import ctypes.util  # noqa: PLC0415 同上
-
     try:
-        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-        libc.acl_get_fd_np.restype = ctypes.c_void_p
-        acl = libc.acl_get_fd_np(d, _ACL_TYPE_EXTENDED)
-        if acl:
-            libc.acl_free(ctypes.c_void_p(acl))
-            return False
-        if ctypes.get_errno() != errno.ENOENT:
-            return False
-        # x86_64 の素の `fstatfs` は 32 ビットの inode の形なので、64 ビットの別名を先に引く（arm64 には別名が無い）
-        fstatfs = getattr(libc, "fstatfs$INODE64", None) or libc.fstatfs
-        buf = ctypes.create_string_buffer(4096)  # `struct statfs` より大きい領域
-        if fstatfs(d, buf) != 0:
-            return False
-    except (OSError, AttributeError):  # noqa: NDF401 ファイル: libc の関数を呼べなければ確かめられないので偽
-        return False
-    flags = int.from_bytes(buf.raw[_STATFS_FLAGS_AT : _STATFS_FLAGS_AT + 4], sys.byteorder)
-    return not flags & _MNT_IGNORE_OWNERSHIP
+        return _pending_safe(d)
+    finally:
+        os.close(d)
 
 
 @contextmanager
@@ -449,7 +438,7 @@ def refresh_lock(config_dir: Path) -> Iterator[bool]:
 
 
 def apply_pending(generation: str, local: Fixed, target: Target) -> str:
-    """保留の更新を当てる。`written`（書いた）・`none`（無い・捨てた）・`kept`（残した）・`unwritable`（残した）のどれか。
+    """保留の更新を当てる。`written`（書いた）・`none`（無い・捨てた）・`kept`（残した）・`unwritable`（残した）・`untrusted`（残した）のどれか。
 
     呼ぶ側が登録の排他を持つ。読んだ資格情報も要る呼び手は `apply_pending_read` を使う。"""
     return apply_pending_read(generation, local, target)[0]
@@ -474,7 +463,9 @@ def apply_pending_read(generation: str, local: Fixed, target: Target) -> Applied
     ので、保留の確かめや片付けのためだけに `security` を打たない。
     `unwritable` は、当てる中身の書き込みの 1 行が `security` の上限を超えた保留である。保留を残し、項目の元の組が
     変わらない間、呼び手は同じ元の組で更新の API を呼ばない。行の長さはほかの欄（`mcpOAuth` など）でも変わるので、
-    次の確かめでも読んだ中身で測り直し、収まれば当てる。"""
+    次の確かめでも読んだ中身で測り直し、収まれば当てる。
+    `untrusted` は、macOS で置き場が本人だけの場所と確かめられない保留である。他人が書き換えうる中身で項目を
+    上書きしないよう当てずに残し、呼び手は確かめに読んだ今の資格情報で続け、同じ元の組で更新の API を呼ばない。"""
     if local.ids.get(reg.PENDING_FILE) is None:
         return Applied("none")
     with refresh_lock(local.account) as got:
@@ -546,11 +537,12 @@ def _apply(d: int, generation: str, local: Fixed, target: Target) -> Applied:
         if action == "hold":
             return out  # 適用済みか分からない旧版の保留は、当てずに消さずに残す
         if action == "apply":
+            if not _pending_safe(d):
+                # 他人が書き換えうる場所の保留は当てず、使用率の取得にも渡さずに残す（今の資格情報で続ける）
+                return Applied("untrusted", auth)
             oauth = pending["claudeAiOauth"]
             if not write_fits(target, {**body, "claudeAiOauth": oauth}):
-                # 保留のトークンを使用率の取得に渡すのは、本人だけが読めるディレクトリにある保留だけ
-                usable = not keeps_in_keychain() or _owner_only_dir(d)
-                return Applied("unwritable", auth, dict(oauth) if usable else None)
+                return Applied("unwritable", auth, dict(oauth))
             if not replace_auth(local, target, st, oauth, body):
                 return Applied("kept")
             out = Applied("written")

@@ -39,6 +39,7 @@ WINDOWS = account_registry.WINDOWS
 SCOPED = "seven_day_scoped"  # モデル別の週の窓。窓の名前は `seven_day_scoped/<識別>`
 FULL = 100.0
 FETCH_LOCKS = ".fetch-locks"  # 取得の排他の錠の保存先（登録簿の下。アカウントのディレクトリの外）
+PENDING_REFUSED = "pending_refused"  # 取得の記録の欄。保留のトークンが 401 で項目のトークンで取れた組（`_refusal`）
 
 
 class AccountError(ValueError):
@@ -332,9 +333,21 @@ def write_fetch(path: Path, got: claude_usage.Usage, now: float) -> None:
         "error": None,
         "spend_limit_reached": got.spend_limit_reached,
         "windows": _nested(windows),
+        **_kept_refusal(prev),
     }
     os.makedirs(path.parent, mode=0o700, exist_ok=True)
     signals.replace_json(path, row)
+
+
+def _kept_refusal(prev: Mapping[str, Any]) -> dict[str, str]:
+    """取得の記録の `pending_refused`（`_refusal` の値）を書き直しでも残す。無ければ欄を足さない。"""
+    refused = prev.get(PENDING_REFUSED)
+    return {PENDING_REFUSED: refused} if isinstance(refused, str) else {}
+
+
+def _refusal(pending: Mapping[str, Any], item: Mapping[str, Any]) -> str:
+    """保留と項目の `claudeAiOauth` の組を表すハッシュ（値を残さない）。保留のトークンが 401 で項目のトークンで取れた組を記録する。"""
+    return account_files.oauth_hash({"pending": dict(pending), "item": dict(item)})
 
 
 def due_at(fetch: Path, interval: float, tried: Optional[float]) -> float:
@@ -484,7 +497,7 @@ def _target(f: _Fetch) -> account_files.Target:
 
 
 class _Ready(NamedTuple):
-    """`_ready` の結果。`held` は書き込みの 1 行に収まらない保留が残っていること、`auth` は保留の確かめで読んだ資格情報、
+    """`_ready` の結果。`held` は当てられない保留（1 行に収まらない・置き場を確かめられない）が残っていること、`auth` は保留の確かめで読んだ資格情報、
     `pending` はその保留の新しい `claudeAiOauth`。"""
 
     local: account_dir.Local
@@ -496,7 +509,8 @@ class _Ready(NamedTuple):
 def _ready(f: _Fetch) -> Union[_Ready, str]:
     """実体を確かめて保留の更新を当てる。`_Ready` か `not_account_local`・`kept`（保留を当てられない）。登録の排他の中で呼ぶ。
 
-    1 行に収まらない保留（`unwritable`）は、今の資格情報で続け（`held`）、呼び手は同じ元の組で更新し直さない。"""
+    1 行に収まらない保留（`unwritable`）と、置き場を確かめられない macOS の保留（`untrusted`）は、今の資格情報で続け
+    （`held`）、呼び手は同じ元の組で更新し直さない。"""
     local = _local_of(f)
     if isinstance(local, str):
         return local
@@ -506,7 +520,7 @@ def _ready(f: _Fetch) -> Union[_Ready, str]:
     if applied.result == "written":
         again = _local_of(f)
         return again if isinstance(again, str) else _Ready(again)
-    return _Ready(local, applied.result == "unwritable", applied.auth, applied.pending)
+    return _Ready(local, applied.result in ("unwritable", "untrusted"), applied.auth, applied.pending)
 
 
 def _oauth_in(auth: Union[tuple[dict[str, Any], account_files.Seen], str]) -> Union[dict[str, Any], str]:
@@ -552,6 +566,7 @@ def _mark(path: Path, **changes: Any) -> bool:
         "error": error if isinstance(error, str) else None,
         "spend_limit_reached": spend if isinstance(spend, bool) else None,
         "windows": _nested(_flat(prev.get("windows"))),
+        **_kept_refusal(prev),
         **changes,
     }
     try:
@@ -594,13 +609,19 @@ def _fetch_locked(f: _Fetch, force: bool) -> Optional[claude_usage.Usage]:
     # 書けない保留が残る間は、同じ元の組で更新しても書けないので、更新を確かめに行かずに GET する。
     # 保留のトークンが 401 なら、同じ確かめで読んだ項目の有効なトークンで 1 回だけ取り直す
     status, got = _send(f, creds.oauth)
-    if status == 401 and creds.fallback is not None:
-        got = _send(f, creds.fallback)[1]
-    return _settle(f, got) if got is not None else None
+    if status != 401 or creds.fallback is None:
+        return _settle(f, got) if got is not None else None
+    got = _send(f, creds.fallback)[1]
+    if got is None:
+        return None
+    done = _settle(f, got)
+    if done.error is None:  # 保留と項目が変わらない間は、拒まれた保留のトークンで GET を送らない（`_credentials`）
+        _mark(f.path, **{PENDING_REFUSED: _refusal(creds.oauth, creds.fallback)})
+    return done
 
 
 class _Creds(NamedTuple):
-    """`_credentials` の結果。`held` は書き込みの 1 行に収まらない保留が残ること、`fallback` は `oauth` に保留の
+    """`_credentials` の結果。`held` は当てられない保留が残ること、`fallback` は `oauth` に保留の
     トークンを選んだときの、項目の使えるトークン（保留のトークンが 401 のときに使う）。"""
 
     oauth: dict[str, Any]
@@ -612,7 +633,10 @@ def _credentials(f: _Fetch) -> Union[_Creds, str, None]:
     """(2) 登録の排他の中で世代・`needs_relogin`・実体を確かめ、`_Creds` か理由の符号を返す。排他を取れなければ None。
 
     書けない保留が残り、その新しいアクセストークンが使用率の GET に使える（期限内で使用率のスコープを持つ）なら、
-    項目のトークンに代えてそれを選ぶ（項目のトークンが期限切れでも、利用者の操作なしに使用率を取れる）。"""
+    項目のトークンに代えてそれを選ぶ（項目のトークンが期限切れでも、利用者の操作なしに使用率を取れる）。
+    保留のトークンが 401 の後に取り直す項目のトークンは、使えてアクセストークンが保留と違うときだけ持つ（同じなら同じ
+    認証ヘッダーの GET になる）。保留のトークンが 401 で項目のトークンで取れた組（`pending_refused`）から保留も項目も
+    変わっていなければ、項目のトークンを先に選ぶ。保留は消さず、次の確かめでも当てられるかを見る。"""
     try:
         with account_registry.locked(f.store, f.name):
             registered = _registered(f.store, f.name)
@@ -627,8 +651,11 @@ def _credentials(f: _Fetch) -> Union[_Creds, str, None]:
             auth = ready.auth if ready.auth is not None else account_dir.read_auth(ready.local, _target(f))
             o = _oauth_in(auth)
             if ready.pending is not None and _usable_token(ready.pending, f.clock()):
-                usable = not isinstance(o, str) and _usable_token(o, f.clock())
-                return _Creds(dict(ready.pending), ready.held, o if usable else None)
+                other = not isinstance(o, str) and o["accessToken"] != ready.pending.get("accessToken")
+                fallback = o if other and _usable_token(o, f.clock()) else None
+                if fallback is not None and _read_json(f.path).get(PENDING_REFUSED) == _refusal(ready.pending, fallback):
+                    return _Creds(fallback, ready.held)
+                return _Creds(dict(ready.pending), ready.held, fallback)
             return o if isinstance(o, str) else _Creds(o, ready.held)
     except account_registry.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければ呼ばず、次の見回りで判定し直す
         return None
@@ -775,6 +802,8 @@ def _refresh_due(f: _Fetch, local: account_dir.Local, seen: str) -> Union[_Begun
         return _revoked(f)
     if not account_files.refresh_fits(_target(f), auth[0]):  # `_oauth_in` が通ったので auth は組
         return "skipped", None  # 応答が伸びた後で書けないと新しいトークンを当てられないので、更新は claude 自身に任せる
+    if not account_files.pending_safe(local):
+        return "skipped", None  # 項目へ書けなかった応答の置き場が無いので、元のリフレッシュトークンを無効にしうる POST を送らない
     return _Begun(local, o)
 
 
