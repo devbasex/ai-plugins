@@ -704,14 +704,6 @@ def claim_keychain_lookup() -> bool:
     return account_files.keeps_in_keychain() and keychain.claim_default_lookup(limits.seconds(RECHECK_LIMIT))
 
 
-def lacks_keychain_stamp(stamps: Mapping[str, Optional[tuple]]) -> bool:
-    """macOS で既定の Keychain のパスが引けているのに、`stamps` がそのファイルのスタンプを持たないか（パスが引ける前の判定）。"""
-    if not account_files.keeps_in_keychain():
-        return False
-    path = keychain.known_default_keychain_path()
-    return path is not None and str(path) not in stamps
-
-
 def look_up_keychain_path() -> None:
     """既定の Keychain のパスを引いて持つ（引けた値はプロセスの間、失敗は `relay.keychain-recheck` の間使い回す）。"""
     keychain.default_keychain_path(limits.seconds(account_files.QUIET_LIMIT), limits.seconds(RECHECK_LIMIT))

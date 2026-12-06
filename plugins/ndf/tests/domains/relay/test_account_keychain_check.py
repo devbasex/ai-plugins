@@ -216,13 +216,30 @@ def test_5138_10_no_candidates_means_no_default_keychain_lookup(tmp_path, mac, m
     assert reader._start_probes({})() == {} and events == []
 
 
-def test_5138_10_a_judgment_made_before_the_path_was_known_is_read_again(tmp_path, mac, monkeypatch):
+def test_5138_10_a_judgment_made_before_the_path_was_known_is_kept_until_the_recheck_interval(tmp_path, mac, monkeypatch):
     kc = tmp_path / "login.keychain-db"
     kc.write_text("x", encoding="utf-8")
-    monkeypatch.setattr(li.time, "monotonic", lambda: 1000.0)
-    monkeypatch.setattr(keychain, "known_default_keychain_path", lambda: kc)
-    assert not li._still_valid(li.LaunchCache({}, None, at=1000.0))
-    assert li._still_valid(li.LaunchCache({str(kc): ad.stat_stamp(kc)}, None, at=1000.0))
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(li.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(keychain, "known_default_keychain_path", lambda: kc)  # 判定の後にパスが引けた
+    old = li.LaunchCache({}, None, at=1000.0)
+    clock["t"] += 59
+    assert li._still_valid(old)  # 60 秒以内は security を打たずに使う
+    clock["t"] += 1
+    assert not li._still_valid(old)
+
+
+def test_5138_10_probes_are_capped_and_the_lookup_has_its_own_worker(tmp_path, mac, monkeypatch):
+    w = _world(tmp_path)
+    accs = {"work1": reg.load(w["store"], "work1")}
+    for i in range(2, li.PROBE_WORKERS + 3):
+        _world(tmp_path, f"work{i}")
+        accs[f"work{i}"] = reg.load(w["store"], f"work{i}")
+    monkeypatch.setattr(keychain, "claim_default_lookup", lambda retry_after: True)
+    reader = _reader(w)
+    events = _recording(reader)
+    reader._start_probes(accs)
+    assert events[:2] == [("create", li.PROBE_WORKERS + 1), ("submit", "look_up_keychain_path")]
 
 
 def test_5138_10_default_keychain_lookup_is_claimed_once_until_it_ends(monkeypatch):

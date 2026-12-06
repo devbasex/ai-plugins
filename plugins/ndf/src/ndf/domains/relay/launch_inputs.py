@@ -22,6 +22,8 @@ from ndf.domains.relay import account_choice, account_decide, account_dir, accou
 from ndf.domains.relay import account_registry as reg
 
 LSTAT = " (lstat)"  # `account_dir.ready` のスタンプのキーの末尾（その名前は lstat で比べる）
+# macOS で候補の判定を並べるスレッドの上限。既定の Keychain のパスの取得は、この上限とは別に 1 本を使う
+PROBE_WORKERS = 8
 
 
 class UsageCache(NamedTuple):
@@ -95,9 +97,10 @@ def _recheck_due(old: LaunchCache) -> bool:
 def _still_valid(old: Optional[LaunchCache]) -> bool:
     """前の判定を読み直さずに使えるか（スタンプが同じで、macOS の読み直しの時期でない）。
 
-    macOS で既定の Keychain のパスが引けた後は、パスが引ける前に作った判定（そのファイルのスタンプが無い）を使わない。
-    パスの取得が判定のスタンプの取得より先か後かで、Keychain の更新に気づく時期が変わらないようにする。"""
-    return old is not None and not account_dir.lacks_keychain_stamp(old.stamps) and unchanged(old.stamps) and not _recheck_due(old)
+    既定の Keychain のパスが引ける前に作った判定は、パスが引けた後も `relay.keychain-recheck` を過ぎるまで使う。
+    パスのスタンプは次の判定から入る（設計書の「macOS の起動の前の確かめのスタンプ」）。すぐ読み直すと、変わっていない候補ごとに
+    `security` を 1 回余分に起動する。"""
+    return old is not None and unchanged(old.stamps) and not _recheck_due(old)
 
 
 def stamp(path: Path) -> Optional[tuple]:
@@ -265,9 +268,9 @@ class Reader:
     def _start_probes(self, usable: Mapping[str, reg.Account]) -> Callable[[], dict[str, LaunchCache]]:
         """候補の判定を始め、結果を受け取る関数を返す。前の判定を使える候補は打たない。
 
-        macOS は Keychain の項目の読み取りが 1 件で最大 `relay.keychain` 秒止まりうるので、読み直す候補ごとに 1 本ずつスレッドを
-        作って並べる。スレッドの数は登録済みアカウントの数を超えず、候補がいくつでも、判定がそろうまでの待ちは 1 回分で済む。
-        既定の Keychain のパスを引く時期なら、その取得にも 1 本を足して先に投入し、結果は待たない。判定はパスを待たず、引けるまでは
+        macOS は Keychain の項目の読み取りが 1 件で最大 `relay.keychain` 秒止まりうるので、読み直す候補をスレッドで並べる
+        （上限 `PROBE_WORKERS`）。上限以下の候補なら、判定がそろうまでの待ちは 1 回分で済む。上限を超える候補は上限ごとに待ちが増える。
+        既定の Keychain のパスを引く時期なら、上限とは別の 1 本を足してその取得を先に投入し、結果は待たない。判定はパスを待たず、引けるまでは
         スタンプが空で、`relay.keychain-recheck` の時刻だけで読み直す。パスは候補のスタンプにだけ使うので、候補が無ければ引かない。
         引いている途中は投入し直さない。パスの取得が無く読み直す候補が 1 つ以下ならスレッドを作らない。Linux はファイルを読むだけなので順に打つ。"""
         old = self.inputs.launch
@@ -277,7 +280,7 @@ class Reader:
         if not look_up and (len(due) < 2 or not account_files.keeps_in_keychain()):
             got = {**kept, **{n: self._probe(a, None) for n, a in due.items()}}
             return lambda: {n: got[n] for n in usable}
-        pool = self.executor(max_workers=len(due) + look_up, thread_name_prefix="ndf-relay-probe")
+        pool = self.executor(max_workers=min(len(due), PROBE_WORKERS) + look_up, thread_name_prefix="ndf-relay-probe")
         if look_up:
             pool.submit(account_dir.look_up_keychain_path)  # 結果は次の判定のスタンプで使う。ここでは待たない
         jobs: dict[str, Future] = {n: pool.submit(self._probe, a, None) for n, a in due.items()}
