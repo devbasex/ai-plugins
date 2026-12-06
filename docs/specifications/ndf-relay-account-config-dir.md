@@ -4,8 +4,9 @@
 そのアカウントの設定ディレクトリを `CLAUDE_CONFIG_DIR` で渡し、認証の変数を外す。設定ディレクトリの中の会話の記録・
 設定・プラグインは共有の設定ディレクトリへの symlink にし、`.claude.json` の共有する部分は起動の前に同期して、
 セグメントの終わりに書き戻す。そのため、アカウントを替えても同じ会話を `--resume` で開ける。使えないアカウントは
-起動の前に確かめて飛ばし、次の候補で起動する。Claude Code だけが対象で、Linux だけで動く（macOS は認証を Keychain に
-置くので、登録の時点で止まる）。
+起動の前に確かめて飛ばし、次の候補で起動する。Claude Code だけが対象で、Linux でも macOS でも動く（資格情報は Linux が
+設定ディレクトリの `.credentials.json`、macOS が Keychain の項目に置く。どちらも保存先の関数
+`account_files.py` が読み書きする）。
 
 例: 登録済みアカウントが `work1` と `work2` で、`ndf relay account use work2` で指定した利用者のとき。
 

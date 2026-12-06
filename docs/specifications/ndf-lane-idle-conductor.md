@@ -111,7 +111,7 @@
 2. `transcript`（ラッパーが `wrapper.json` に書いた絶対パス）の末尾を 1 回読み、最後の応答が終わっているか・その時刻・最後の `assistant` の記録の `uuid` を得る。読めなければ 3 つとも `null`。応答の途中か時刻が無ければ、活動の記録を読まずに `background` を `null` で返す
 3. ラッパーの保存先の活動の記録（`activity.json`）を読む。無い・`session_id` が行と違う・`reply` が手順 2 の `uuid` と違う（どちらかが無いときも違うとみなす）・`tasks` が `null` のときは、`background` を `null` で返す
 4. `tasks` のうち `type` が `subagent` の要素は、その会話の記録（`<会話の記録から .jsonl を除いたもの>/subagents/agent-<id>.jsonl`）の最後の応答が終わっていれば除き、終わった時刻を集める。記録を読めない・応答の途中の要素は走っているとみなす。`subagent` でも `shell` でもない `type`（`monitor` など）は走っているとみなす
-5. シェルは一覧に頼らず、行の `pid` から `/proc` でラッパーの子の `claude` の子を引き、Bash の Tool のシェルを数える。一覧の `shell` より生きているシェルが少なければ、終わりを最初に確かめた時刻を集める。`pid` が無い・`/proc` を読めない・`claude` が見つからない・`cmdline` を読めないときは、一覧の `shell` の数によらず（一覧が空でも）`background` を `null` にする
+5. シェルは一覧に頼らず、行の `pid` から OS のプロセスの情報（Linux は `/proc`、macOS は psutil。`procinfo.py`）でラッパーの子の `claude` の子を引き、Bash の Tool のシェルを数える。一覧の `shell` より生きているシェルが少なければ、終わりを最初に確かめた時刻を集める。`pid` が無い・プロセスの一覧を読めない・`claude` が見つからない・`cmdline` を読めないときは、一覧の `shell` の数によらず（一覧が空でも）`background` を `null` にする
 6. 手順 2 の時刻と、手順 4・5 で集めた時刻のうち最も遅いものを `moved` にする。`background` は、手順 4 の走っているとみなす数と手順 5 の生きているシェルの数の和である
 
 **今の応答の記録かは、時刻でなく応答の `uuid` で確かめる。** `activity.json` の `at` は秒で書かれるため、前の Stop と今の応答が同じ秒に入ると時刻では区別できず、前の Stop の空の一覧を今の応答のものとして使ってしまう。Stop の hook が書き残す `reply`（会話の記録の最後の `assistant` の記録の `uuid`）と、読む側が同じ会話の記録から同じ規則で選んだ `uuid` を比べる。
@@ -129,7 +129,7 @@
 | conductor の会話の記録 | レーンごとに末尾 262,144 バイト（`contracts/limits/` の `hook.transcript-tail` の `count`）。記録が伸びても読む量は増えない |
 | 活動の記録 | レーンごとに 1 ファイル |
 | サブエージェントの会話の記録 | 一覧の `subagent` の要素ごとに末尾を 1 回 |
-| `/proc/<pid>/stat` | シェルの生死を確かめる行まで進んだ周で 1 度だけ全体を組み、全行で共有する（レーンの数を掛けない） |
+| プロセスの親子（Linux は `/proc/<pid>/stat`、macOS は psutil） | シェルの生死を確かめる行まで進んだ周で 1 度だけ全体を組み、全行で共有する（レーンの数を掛けない） |
 | `shells-ended.json` | シェルが終わっている行だけ |
 
 レーンの数の上限は `relay.max-named`（既定 6）である。`--activity` を付けない `ndf relay ls` はどれも読まない。
@@ -205,7 +205,7 @@ Stop の hook が書き、`ndf relay ls --activity` が読む。
 | 活動の記録が今の応答のものと確かめられない | `background` が `null` で判定は `alive`。前の Stop の空の一覧を根拠に止まりとしない |
 | conductor の会話の記録が無い・壊れている | 3 つとも `null` で判定は `alive` |
 | サブエージェントの会話の記録を読めない・`id` がファイル名に使えない形 | その要素を走っているとみなす。判定は `alive` |
-| `/proc` が無い・行に `pid` が無い・`claude` が見つからない・`cmdline` を読めない | `background` が `null` で判定は `alive`。一覧が空でも 0 と数えない（一覧に載っていないシェルが走っていることがある） |
+| プロセスの一覧を読めない・行に `pid` が無い・`claude` が見つからない・`cmdline` を読めない | `background` が `null` で判定は `alive`。一覧が空でも 0 と数えない（一覧に載っていないシェルが走っていることがある） |
 | `shells-ended.json` を書けない | その周は読む時刻を使う（止まりにならない）。次の周が書き直す |
 | 閾値を読めない（`contracts/limits/` が壊れている） | `ContractError` で、呼び手のサブコマンドが原因 `config_broken` で止まる |
 | 活動の記録のパスを組めない（ラッパーの名前の形が違う） | 今までどおり `RegistryError`。この変更で増やさない |
@@ -232,7 +232,7 @@ Stop の hook が書き、`ndf relay ls --activity` が読む。
 | --- | --- |
 | 閾値の妥当さ | 10 分が短すぎて正常な行を止まりと知らせるか、長すぎて気づきが遅れるかは、知らせの実績を見るまで分からない |
 | 確かめられないバックグラウンドの作業 | `subagent` と `shell` 以外の `type` は終わったかを確かめられないので、走っているとみなす。その行は止まりにならない |
-| シェルの生死を確かめられないマシン | `/proc` が無いマシンでは `background` が `null` になり、この判定は働かない |
+| シェルの生死を確かめられないマシン | プロセスの一覧を読めないマシン（`/proc` も psutil も使えない環境）では `background` が `null` になり、この判定は働かない |
 | 活動の記録のファイルの台帳 | `shells-ended.json` はファイルの台帳（`plugins/ndf/contracts/domains/ndf-files.json`）に `relay-shells-ended` として載っているが、`activity.json` の行は無い |
 
 ## テスト観点
