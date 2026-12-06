@@ -71,6 +71,11 @@ class PairMoved(GitHubError):
 _PULL = f"{PULL_FIELDS} mergedAt mergeQueueEntry {{ enqueuedAt }}"
 
 
+def _blob_selection(sha: str, fields: str = "oid") -> str:
+    """コミット `sha` の `.ndf/project.json` の Blob から `fields` を読む選択式。"""
+    return f"object(expression: {json.dumps(f'{sha}:{production_merge.PROJECT_FILE}')}) {{ ... on Blob {{ {fields} }} }}"
+
+
 def _selections(number: int, base_ref: str, head_sha: str) -> dict[str, str]:
     path = json.dumps(f"{head_sha}:{production_merge.PROJECT_FILE}")
     ref = json.dumps(f"refs/heads/{base_ref}")
@@ -201,16 +206,12 @@ def read_queue_group(hub: GitHub, number: int, base_ref: str, group_head: str, g
 
     キューの方式と並びも同じ照会で読む。並びは `ALLGREEN` でないキューでだけ使うが、方式が分かる前に読む別の照会を足すより、
     1 ページ（`github_queue.QUEUE_ENTRIES_PER_PAGE` 件）を同じ要求に含めるほうが、GitHub への要求の回数も待ち時間も増えない（PR 5197 の r5-8）。"""
-
-    def blob(sha: str, fields: str = "oid") -> str:
-        return f"object(expression: {json.dumps(f'{sha}:{production_merge.PROJECT_FILE}')}) {{ ... on Blob {{ {fields} }} }}"
-
     selections = {
         "pull": f"pullRequest(number: {int(number)}) {{ {_PULL} }}",
-        "group": blob(group_head),
-        "base": blob(group_base, "oid text"),
+        "group": _blob_selection(group_head),
+        "base": _blob_selection(group_base, "oid text"),
+        "head": _blob_selection(pr_head, "oid text"),
     }
-    selections["head"] = blob(pr_head, "oid text")
     config = f"file(path: {json.dumps(production_merge.PROJECT_FILE)}) {{ oid object {{ ... on Blob {{ text }} }} }}"
     # 別名（`aheadName`・`aheadSha`）で受け、PR の読み手（`github_pulls`）と同じ名前の値をここで読み直さない
     pull = f"number aheadName: headRefName aheadSha: headRefOid headRef {{ target {{ oid ... on Commit {{ {config} }} }} }}"
