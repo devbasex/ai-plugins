@@ -415,8 +415,8 @@ def moved_heads(
         request = requests.get(key)
         if request is None:
             continue
-        heads = ra._valued(request.body, "heads", {})
-        for number in ra._numbers_of(request):
+        heads = ra.valued(request.body, "heads", {})
+        for number in ra.numbers_of(request):
             saved = heads.get(str(number))
             if number not in pinned or saved is None:
                 continue
@@ -523,8 +523,8 @@ def _verdicts(view: lane.PlanView, keys: Sequence[str], j: _Judged, ports: ra.Po
     pulls = ports.pull_heads(numbers)
     out: dict[str, tuple[str, Optional[str]]] = {}
     for key in keys:
-        heads = ra._valued(view.requests[key].body, "heads", {})
-        verdicts = (_pull_verdict(n, heads.get(str(n)), pulls.get(n), j, ports) for n in ra._numbers_of(view.requests[key]))
+        heads = ra.valued(view.requests[key].body, "heads", {})
+        verdicts = (_pull_verdict(n, heads.get(str(n)), pulls.get(n), j, ports) for n in ra.numbers_of(view.requests[key]))
         out[key] = next((v for v in verdicts if v[0] != RELEASED), (RELEASED, None))
     return out
 

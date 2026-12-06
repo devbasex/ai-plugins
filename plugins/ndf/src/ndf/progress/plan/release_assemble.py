@@ -332,21 +332,21 @@ class Bundle(NamedTuple):
     kept: tuple[str, ...]
 
 
-def _valued(body: Mapping[str, Any], key: str, empty: Any) -> Any:
+def valued(body: Mapping[str, Any], key: str, empty: Any) -> Any:
     """リクエストの本文の値。キーが無いか値が None なら `empty`。"""
     got = body.get(key)
     return empty if got is None else got
 
 
-def _numbers_of(request: lane.Request) -> list[int]:
+def numbers_of(request: lane.Request) -> list[int]:
     """リクエストが持つスプリントの PR の番号（`prs`。`heads` のキーも足す）。"""
-    found = {int(n) for n in _valued(request.body, "prs", [])} | {int(n) for n in _valued(request.body, "heads", {})}
+    found = {int(n) for n in valued(request.body, "prs", [])} | {int(n) for n in valued(request.body, "heads", {})}
     return sorted(found)
 
 
 def _numbers_of_all(requests: Mapping[str, lane.Request], keys: Sequence[str]) -> list[int]:
     """リクエスト `keys` が持つスプリントの PR の番号を、重複なしの昇順で集める。"""
-    return sorted({n for key in keys for n in _numbers_of(requests[key])})
+    return sorted({n for key in keys for n in numbers_of(requests[key])})
 
 
 def bundle_of(requests: Mapping[str, lane.Request], batch: Sequence[str], pulls: Mapping[int, Optional[Mapping[str, Any]]]) -> Bundle:
@@ -361,9 +361,9 @@ def bundle_of(requests: Mapping[str, lane.Request], batch: Sequence[str], pulls:
     returned: dict[str, str] = {}
     for key in batch:
         request = requests[key]
-        heads = _valued(request.body, "heads", {})
+        heads = valued(request.body, "heads", {})
         pins: list[str] = []
-        for number in _numbers_of(request):
+        for number in numbers_of(request):
             got = pulls.get(number)
             if got is not None and got["state"] == PR_MERGED and got.get("landed"):
                 continue
@@ -677,7 +677,7 @@ def _dispatch(
     if "prs" not in started and requests is not None:
         return _regenerate(spec, started, ports, requests)
     generation = int(started["generation"])
-    joined = " ".join(_valued(started, "prs", []))
+    joined = " ".join(valued(started, "prs", []))
     at = ports.dispatch({"step": ASSEMBLE, "level": _level(started), "prs": joined if joined != "" else None})
     if not _write_dispatched(spec, generation, at):
         return _moved_on("観測の後に組み立ての進みが変わった")
@@ -900,7 +900,7 @@ def _bundle_sent(branch: str, started: Mapping[str, Any]) -> bool:
     numbers = branch_strategy.bundle_numbers(branch)
     if numbers is None:
         return True
-    sent = {int(str(p).split("@", 1)[0]) for p in _valued(started, "prs", [])}
+    sent = {int(str(p).split("@", 1)[0]) for p in valued(started, "prs", [])}
     return set(numbers) <= sent
 
 
