@@ -799,7 +799,7 @@ def _put_pending(w: dict, before: dict, oauth: dict, **extra) -> None:
 def test_5138_macos_pending_that_does_not_fit_is_kept_without_relogin_or_retry(mac_world):
     item = mac_world["item"]
     item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)  # 項目の資格情報は有効なまま
-    long = {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": ["x" * 5000]}
+    long = {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": [*SCOPES, "x" * 5000]}
     _put_pending(mac_world, item.body["claudeAiOauth"], long)
     api = _Api()
     assert _fetch(mac_world, api, _Clock()).error is None
@@ -813,12 +813,21 @@ def test_5138_macos_pending_that_does_not_fit_is_kept_without_relogin_or_retry(m
 
 def test_5138_macos_unwritable_pending_does_not_refresh_the_same_old_pair_again(mac_world):
     item = mac_world["item"]  # 項目は期限切れの元の組のまま
-    _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": ["x" * 5000]})
+    _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": [*SCOPES, "x" * 5000]})
     api = _Api()
     assert _fetch(mac_world, api, _Clock()).error is None
     assert api.posts == [] and item.writes == [] and _pending(mac_world).exists()
     assert api.gets == [f"Bearer {NEW_ACCESS}"]  # 項目のトークンは期限切れでも、保留の有効なトークンで取る
     assert item.reads == 1  # 更新を見送るために保留を確かめ直さない
+
+
+def test_5138_macos_unwritable_pending_without_the_usage_scope_falls_back_to_the_item_token(mac_world):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
+    _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": ["x" * 5000]})
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert api.gets == [f"Bearer {ACCESS}"]  # 保留のトークンは使用率のスコープを持たないので、項目のトークンで取る
 
 
 def test_5138_a_pending_of_the_previous_version_does_not_roll_back_the_expiry(world):
@@ -835,7 +844,7 @@ def test_5138_macos_unwritable_pending_is_applied_once_the_other_fields_shrink(m
     item = mac_world["item"]
     item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
     item.body["mcpOAuth"] = {"server": "x" * 1200}
-    pending = {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": ["y" * 1200]}
+    pending = {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": [*SCOPES, "y" * 1200]}
     _put_pending(mac_world, item.body["claudeAiOauth"], pending)
     _fetch(mac_world, _Api(), _Clock())
     assert item.writes == [] and _pending(mac_world).exists()  # ほかの欄が長く、1 行に収まらない

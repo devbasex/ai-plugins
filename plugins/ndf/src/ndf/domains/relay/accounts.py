@@ -525,7 +525,12 @@ def _expires(o: Mapping[str, Any], key: str = "expiresAt") -> Optional[float]:
 
 
 def _usable_token(o: Mapping[str, Any], at: float) -> bool:
-    """使用率の GET に使えるアクセストークンを持つ `claudeAiOauth` か（文字列のトークンがあり、期限内）。"""
+    """使用率の GET に使えるアクセストークンを持つ `claudeAiOauth` か（文字列のトークンがあり、期限内で、使用率のスコープを持つ）。
+
+    `scopes` の無い記録は、`_send` と同じく持つとみなす。"""
+    scopes = o.get("scopes")
+    if isinstance(scopes, list) and claude_usage.USAGE_SCOPE not in scopes:
+        return False
     return isinstance(o.get("accessToken"), str) and bool(o["accessToken"]) and _live(o, at)
 
 
