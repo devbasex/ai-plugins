@@ -197,7 +197,12 @@
         "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
         "plugins/ndf/contracts/schemas/io/lanes.result.schema.json",
         "plugins/ndf/tests/progress/test_plan_answer.py",
-        "plugins/ndf/tests/progress/test_plan_consult.py"
+        "plugins/ndf/tests/progress/test_plan_consult.py",
+        "plugins/ndf/src/ndf/progress/plan/deliver.py",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/lane/types.py",
+        "plugins/ndf/tests/progress/test_plan_deliver.py",
+        "plugins/ndf/tests/progress/test_plan_run_deliver.py"
       ],
       "lines": 450,
       "criteria": [

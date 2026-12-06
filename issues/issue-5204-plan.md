@@ -172,7 +172,12 @@
   - `contracts/schemas/io/lanes.result.schema.json`
   - `tests/progress/test_plan_answer.py`
   - `tests/progress/test_plan_consult.py`（新設）
-- **変更内容:** 詳細設計書の「計画の質問と回答」のとおり、`consult_request` と `Consult` を足し、`answerable_request` が `review_decision` への `--by organizer` に選択肢の回答を許す。`review_decision` は利用者へ中継するリクエストの並び（`run.py` の `ASKING_KINDS`）に入れない
+  - `src/ndf/progress/plan/deliver.py`
+  - `src/ndf/progress/plan/run.py`
+  - `src/ndf/progress/lane/types.py`
+  - `tests/progress/test_plan_deliver.py`
+  - `tests/progress/test_plan_run_deliver.py`
+- **変更内容:** 詳細設計書の「計画の質問と回答」のとおり、`consult_request` と `Consult` を足し、`answerable_request` が `review_decision` への `--by organizer` に選択肢の回答を許す。`review_decision` は利用者へ中継するリクエストの並び（`run.py` の `ASKING_KINDS`）に入れない。詳細設計書の「レビューの判断の回答の返送」のとおり、`review_decision` の回答をレーンの作業ごとにまとめて 1 回の起動し直しで返し、リクエストごとに受け取ったかを判定する
 - **満たす受け入れ条件:** 9、10、19
 - **進め方:** 最初に受け入れ条件 19 の今の振る舞い（承認ゲートの質問への `--by organizer` は `returned` 以外を断る）を縛るテストが通ることを確かめる。続けて失敗するテスト（断る条件の表のそれぞれで `Refused` を返し計画へ書かない、同じ組なら使い直す）→ 通す最小実装 → 整理
 
