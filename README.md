@@ -133,7 +133,7 @@ Issue #123 の要求の整理・設計・実装・レビュー・リリースま
 2. **並列開発計画を作る。** 「Issue #120 と #130 を並列で進める計画を作って」「マイルストーン #20 をまとめて開発する計画を作って」のように頼むと、AI が計画 `p1` を作ります（形は [parallel-plan.md](./plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md)）。計画は、同時に進める作業（**レーン**）の一覧と、レーンが触る場所・始める順序を持ちます
 3. **上の 1 行で起動する。** このセッションが**オーガナイザー**になり、レーンごとに tmux の中で claude を起動して見回ります。レーンが出した質問と承認はオーガナイザーに集まるので、人はこの 1 つの画面で答えます。同じ時期に承認へ着いたリリースは、レーンどうしでぶつからないよう 1 本にまとめます
 
-レーンの様子は `tmux -L ndf-lanes attach -t <レーン名>` で見られます。役割と用語は [docs/ndf-parallel-model.md](./docs/ndf-parallel-model.md)、手順は [parallel.md](./plugins/ndf/skills/development-workflow/references/parallel.md) にあります。
+レーンの様子は `tmux -L ndf-lanes attach -t <レーン名>` で見られます。claude に「各レーンの状況は？」と聞くだけでも構いません。役割と用語は [docs/ndf-parallel-model.md](./docs/ndf-parallel-model.md)、手順は [parallel.md](./plugins/ndf/skills/development-workflow/references/parallel.md) にあります。
 
 ## 何が入っているか
 
