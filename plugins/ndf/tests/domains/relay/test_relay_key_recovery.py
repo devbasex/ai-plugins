@@ -515,6 +515,18 @@ def test_r1_7_the_sweep_reads_proc_only_when_a_leftover_can_go(tmp_path, monkeyp
     assert reads == [1] and not gone.exists() and mine.exists()
 
 
+def test_5138_the_sweep_keeps_files_behind_a_linked_settings_directory(tmp_path, monkeypatch):
+    target = tmp_path / "kept"
+    target.mkdir()
+    copy = target / f"999999999-1.00-{'1' * 16}.json"
+    copy.write_text("{}", encoding="utf-8")
+    d = tmp_path / "settings"
+    d.symlink_to(target, target_is_directory=True)
+    monkeypatch.setattr(account_choice, "_cmdlines", lambda: [])
+    account_choice._sweep(d)
+    assert copy.exists()
+
+
 # ---------------------------------------------------------------- ラッパー
 
 

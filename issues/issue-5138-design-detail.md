@@ -41,7 +41,7 @@ plugins/ndf/
 
 | パス | 種類 | 役割 | 依存する先 | モジュール | 新設・変更する関数 |
 | --- | --- | --- | --- | --- | --- |
-| `domains/relay/procinfo.py` | 新設 | プロセスの親子・名前・実行ファイル・起動引数・作業ディレクトリを OS によらず読む | psutil | `procinfo` | `is_claude_name`・`parent_and_claude`・`is_claude`・`children_map`・`args`・`cwd_label`・`sweep_cmdlines`・`Sweep` |
+| `domains/relay/procinfo.py` | 新設 | プロセスの親子・名前・実行ファイル・起動引数・作業ディレクトリを OS によらず読む | psutil | `procinfo` | `is_claude_name`・`parent_and_claude`・`is_claude`・`children_map`・`args`・`cwd_label`・`sweep_cmdlines`・`Sweep`・`shuts_out_others` |
 | `domains/relay/notice.py` | 変更 | ラッパーの子かを判定する | `procinfo` | `notice` | `first_claude`・`position`（`info` の型）。`_parent_and_name` を削除 |
 | `domains/relay/observe.py` | 変更 | レーンのシェルの数を数える | `procinfo` | `observe` | `live_shells`・`_is_conductor`（新設）。`process_children`・`_parent_of`・`_args` を削除 |
 | `domains/relay/hub.py` | 変更 | 子の一覧を読み直しごとに 1 度だけ組む | `procinfo` | `hub` | 呼ぶ先を `procinfo.children_map` へ替えるだけ（関数の仕様に書かない） |
@@ -204,10 +204,14 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_sweep` | `domains/relay/account_choice.py` | 変更 | `(d: Path) -> None` | 起動引数の一覧を `procinfo.sweep_cmdlines()` から得る。返りが None なら何も消さない。候補ごとに `_blocked` を見て残すかを決める |
+| `_sweep` | `domains/relay/account_choice.py` | 変更 | `(d: Path) -> None` | `d` がシンボリックリンクなら何も消さない。起動引数の一覧を `procinfo.sweep_cmdlines()` から得る。返りが None なら何も消さない。`blind_since` があり `procinfo.shuts_out_others(d)` が偽なら何も消さない。候補ごとに `_blocked` を見て残すかを決める |
+| `shuts_out_others` | `domains/relay/procinfo.py` | 新設 | `(d: Path) -> bool` | `d` を別の UID が辿れないと確かめられたら真。確かめる 4 つの項目は設計書の決定 3 のとおり。ACL と `statfs` は ctypes で libc を呼び、外部コマンドを起動しない |
 | `_blocked` | 同上 | 新設 | `(stem: str, since: Optional[float]) -> bool` | 候補の名前の作り手の開始時刻が `since` 以前なら真（残す）。`since` が None なら偽 |
 | `_cmdlines`・`_cmdline` | 同上 | 削除 | — | `procinfo.sweep_cmdlines` に替える |
 
+- `shuts_out_others`
+  - 事前条件: `blind_since` があるとき（macOS だけ）に呼ぶ。このため `sys.platform` を見ない
+  - 事後条件: どれか 1 つでも読み取りに失敗すれば偽
 - `_blocked`
   - 事前条件: `stem` は `_STEM_RE` に合う（合わない名前は `_owner_ended` が消す候補にしない）
   - 事後条件: 固定用のファイル（`<同じ形>.pin.json`）も、拡張子を除いた名前から同じ形で開始時刻を読む。ファイルの作成時刻・更新時刻は使わない
@@ -217,13 +221,16 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_sweep` | 起動引数の一覧を作れない | `sweep_cmdlines` が None | 関数の中 | 何も消さない | 無し | 次に API キーで子を起動するときの掃除で再度見る |
+| `_sweep` | `settings` がシンボリックリンク | 利用者が置いた | 関数の先頭（`lstat`） | 何も消さない | 無し | リンクが外れれば次の掃除で消す |
+| `_sweep` | `settings` を別の UID が辿れると否定できない | 継承した ACL・所有権を無視するボリューム・モードの変更・読み取りの失敗 | `shuts_out_others` | `blind_since` があれば何も消さない | 無し | 保存先が直れば次の掃除で消す |
 | `_sweep` | 外した別の UID のプロセスが候補の後に始まった | `blind_since` が作り手の開始時刻以後 | `_blocked` | その候補だけを残し、ほかの候補を続ける | 無し | 次の掃除で同じ判定をやり直す |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_sweep` | 終わったプロセスの一時ファイルは消え、動いているプロセスが参照するものは残る | `blind_since` が候補 A の作り手より後で候補 B より前なら A だけ残り B は消える。合成の一時ファイルが無く固定用だけでも同じ。更新時刻を新しくしても変わらない | 一覧が None・開始時刻を読めない |
+| `_sweep` | 終わったプロセスの一時ファイルは消え、動いているプロセスが参照するものは残る | `blind_since` が候補 A の作り手より後で候補 B より前なら A だけ残り B は消える。合成の一時ファイルが無く固定用だけでも同じ。更新時刻を新しくしても変わらない | 一覧が None・開始時刻を読めない。`settings` がディレクトリへのシンボリックリンクなら、リンク先にある名前の形が合う終わった作り手のファイルが残る。`blind_since` があり `shuts_out_others` が偽なら何も消えない |
+| `shuts_out_others` | 自分の UID・`0700`・ACL 無し・所有権を無視しないで真 | — | シンボリックリンク・別の持ち主・グループか他人のビット・ACL あり・`MNT_IGNORE_OWNERSHIP`・`lstat`・ACL・`statfs` の失敗のどれも偽（libc の呼び出しは差し替える） |
 
 ## Keychain の読み書き
 
