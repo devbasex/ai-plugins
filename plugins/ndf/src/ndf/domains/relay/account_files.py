@@ -13,6 +13,7 @@ Keychain の項目だけを読み書きし、認証ファイルは読まない�
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -23,7 +24,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator, Mapping, NamedTuple, Optional, Protocol, Union
 
-from ndf.adapters import claude_usage, keychain
+from ndf.adapters import keychain
 from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
 
@@ -36,6 +37,10 @@ Seen = Union[os.stat_result, str]
 REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（ディレクトリ）
 # 認証の値を持つ一時ファイル。`.credentials.json` の前方一致なのでアカウント固有（symlink を張らない）
 _AUTH_TMP = reg.CRED_FILE + ".ndf-{what}.{tok}.tmp"
+EXPIRES_AT = "expiresAt"  # `claudeAiOauth` のアクセストークンの期限（ミリ秒）の欄
+_ACL_TYPE_EXTENDED = 0x00000100  # macOS の `acl_get_fd_np` の拡張 ACL（sys/acl.h）
+_MNT_IGNORE_OWNERSHIP = 0x00200000  # macOS の `statfs.f_flags` の「所有権を無視するボリューム」（sys/mount.h）
+_STATFS_FLAGS_AT = 64  # 64 ビットの inode の `struct statfs` の `f_flags` の位置（バイト）
 
 
 class Fixed(Protocol):
@@ -382,11 +387,49 @@ def write_pending(local: Fixed, generation: str, before: dict[str, Any], oauth: 
         return False
     pending = {"generation": generation, "base": _pair_hash_of(before), "before": oauth_hash(before), "claudeAiOauth": oauth}
     try:
+        if keeps_in_keychain() and not _owner_only_dir(d):
+            return False  # Keychain の外に平文のトークンを置くので、本人だけが読めるディレクトリでなければ書かない
         return _commit(d, _put(d, "pending", pending), reg.PENDING_FILE)
     except OSError:  # noqa: NDF401 ファイル: 書けなかった保留は呼び手が `unsaved` として知らせる
         return False
     finally:
         os.close(d)
+
+
+def _owner_only_dir(d: int) -> bool:
+    """記述子 `d` のディレクトリが、この利用者だけが読み書きできる場所か（保留の平文のトークンを置いてよいか）。
+
+    所有者がこのプロセスの実効 UID で、グループとほかの利用者の権限が無いこと。macOS ではさらに、拡張 ACL
+    （継承した ACL を含む）が無く、所有権を無視するボリュームでないこと。確かめられなければ偽。"""
+    st = os.fstat(d)
+    if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) & 0o077:
+        return False
+    return sys.platform != "darwin" or _darwin_owner_only(d)
+
+
+def _darwin_owner_only(d: int) -> bool:
+    """macOS の libc で、拡張 ACL が無く（`acl_get_fd_np` が ENOENT）、ボリュームが所有権を見ることを確かめる。"""
+    import ctypes  # noqa: PLC0415 macOS で保留を扱うときだけ読み込む（hooks などの起動を重くしない）
+    import ctypes.util  # noqa: PLC0415 同上
+
+    try:
+        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        libc.acl_get_fd_np.restype = ctypes.c_void_p
+        acl = libc.acl_get_fd_np(d, _ACL_TYPE_EXTENDED)
+        if acl:
+            libc.acl_free(ctypes.c_void_p(acl))
+            return False
+        if ctypes.get_errno() != errno.ENOENT:
+            return False
+        # x86_64 の素の `fstatfs` は 32 ビットの inode の形なので、64 ビットの別名を先に引く（arm64 には別名が無い）
+        fstatfs = getattr(libc, "fstatfs$INODE64", None) or libc.fstatfs
+        buf = ctypes.create_string_buffer(4096)  # `struct statfs` より大きい領域
+        if fstatfs(d, buf) != 0:
+            return False
+    except (OSError, AttributeError):  # noqa: NDF401 ファイル: libc の関数を呼べなければ確かめられないので偽
+        return False
+    flags = int.from_bytes(buf.raw[_STATFS_FLAGS_AT : _STATFS_FLAGS_AT + 4], sys.byteorder)
+    return not flags & _MNT_IGNORE_OWNERSHIP
 
 
 @contextmanager
@@ -447,15 +490,17 @@ def apply_pending_read(generation: str, local: Fixed, target: Target) -> Applied
 
 
 def _pending_action(pending: dict[str, Any], body: dict[str, Any]) -> str:
-    """読んだ資格情報 `body` に対して保留をどう扱うか。`apply`（当てる）か `discard`（要らないので捨てる）。
+    """読んだ資格情報 `body` に対して保留をどう扱うか。`apply`（当てる）・`discard`（要らないので捨てる）・`hold`（当てずに残す）のどれか。
 
     1. 今の組が保留の元の組（`base`）と違えば捨てる。claude か NDF の後の更新・ログインが新しい組を書いたか、
        保留の新しい組が既に保存されている
     2. 今の組が元の組のままで、保留の新しい組が元の組と違う（トークンが替わった）なら当てる。元の組の期限などが
        後から変わっていても、新しい組が後なので捨てない
     3. 保留の組も元の組と同じ（期限などだけを更新した）なら、今の全体が更新前（`before`）と同じときだけ当てる。
-       違えば後から書かれた値を残して捨てる。`before` の無い旧版の保留は、保留の期限が今の期限より前なら
-       （期限を巻き戻すので）捨て、そうでなければ旧版と同じく当てる"""
+       違えば後から書かれた値を残して捨てる
+    4. `before` の無い旧版の保留で組も同じなら、適用済みかを全体では判断できない。今と同じなら捨てる。保留の期限が
+       今より前のときは、期限のほかは今と同じなら（巻き戻すだけなので）捨て、ほかの欄（スコープ・リフレッシュトークンの
+       期限など）が違えば、期限を巻き戻さず中身も失わないよう、当てずに残す（`hold`）。そうでなければ旧版と同じく当てる"""
     cur = body.get("claudeAiOauth")
     oauth = pending["claudeAiOauth"]
     if pending.get("base") != _pair_hash_of(cur):
@@ -463,14 +508,19 @@ def _pending_action(pending: dict[str, Any], body: dict[str, Any]) -> str:
     if _pair_hash_of(oauth) != pending.get("base"):
         return "apply"
     before = pending.get("before")
-    if before is None:
-        return "discard" if _earlier(oauth, cur) else "apply"
-    return "apply" if before == oauth_hash(cur) else "discard"
+    if before is not None:
+        return "apply" if before == oauth_hash(cur) else "discard"
+    if oauth == cur:
+        return "discard"
+    if not _earlier(oauth, cur):
+        return "apply"
+    rest = {k: v for k, v in oauth.items() if k != EXPIRES_AT}
+    return "discard" if isinstance(cur, dict) and rest == {k: v for k, v in cur.items() if k != EXPIRES_AT} else "hold"
 
 
 def _earlier(oauth: dict[str, Any], cur: Any) -> bool:
     """`oauth` の期限（`expiresAt`）が `cur` の期限より前か。どちらかが数でなければ偽（比べられない）。"""
-    mine, now = oauth.get(claude_usage.EXPIRES_AT), cur.get(claude_usage.EXPIRES_AT) if isinstance(cur, dict) else None
+    mine, now = oauth.get(EXPIRES_AT), cur.get(EXPIRES_AT) if isinstance(cur, dict) else None
     numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (mine, now))
     return numbers and mine < now
 
@@ -492,10 +542,15 @@ def _apply(d: int, generation: str, local: Fixed, target: Target) -> Applied:
             return Applied("kept")
         body, st = auth
         out = Applied("none", auth)
-        if _pending_action(pending, body) == "apply":
+        action = _pending_action(pending, body)
+        if action == "hold":
+            return out  # 適用済みか分からない旧版の保留は、当てずに消さずに残す
+        if action == "apply":
             oauth = pending["claudeAiOauth"]
             if not write_fits(target, {**body, "claudeAiOauth": oauth}):
-                return Applied("unwritable", auth, dict(oauth))
+                # 保留のトークンを使用率の取得に渡すのは、本人だけが読めるディレクトリにある保留だけ
+                usable = not keeps_in_keychain() or _owner_only_dir(d)
+                return Applied("unwritable", auth, dict(oauth) if usable else None)
             if not replace_auth(local, target, st, oauth, body):
                 return Applied("kept")
             out = Applied("written")

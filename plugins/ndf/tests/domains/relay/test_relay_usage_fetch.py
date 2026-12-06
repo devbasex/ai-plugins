@@ -702,6 +702,7 @@ def mac_world(world, monkeypatch):
     """`world` の保存先を Keychain の偽の項目へ替える（認証ファイルは読まれないことを確かめるため中身を消す）。"""
     item = _Item({"claudeAiOauth": _oauth(ACCESS, REFRESH, NOW - 10), "mcpOAuth": {"server": {"kept": True}}})
     world["auth"].unlink()
+    os.chmod(world["acc"], 0o700)  # NDF が作るアカウントのディレクトリと同じく本人だけが読める
     monkeypatch.setattr(ad.account_files, "keeps_in_keychain", lambda: True)
     monkeypatch.setattr(ad.account_files.keychain, "read", item.read)
     monkeypatch.setattr(ad.account_files.keychain, "write", item.write)
@@ -828,6 +829,45 @@ def test_5138_macos_unwritable_pending_without_the_usage_scope_falls_back_to_the
     api = _Api()
     assert _fetch(mac_world, api, _Clock()).error is None
     assert api.gets == [f"Bearer {ACCESS}"]  # 保留のトークンは使用率のスコープを持たないので、項目のトークンで取る
+
+
+def test_5138_macos_pending_is_not_written_where_other_users_can_read_it(mac_world):
+    item = mac_world["item"]
+    item.write_kind = "failed"
+    os.chmod(mac_world["acc"], 0o755)  # グループとほかの利用者が読める
+    assert _fetch(mac_world, _Api(), _Clock()).error == "unsaved"
+    assert not _pending(mac_world).exists()
+
+
+def test_5138_macos_unwritable_pending_in_a_readable_dir_is_not_used_for_the_get(mac_world):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
+    _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": [*SCOPES, "x" * 5000]})
+    os.chmod(mac_world["acc"], 0o755)
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert api.gets == [f"Bearer {ACCESS}"]
+
+
+def test_5138_macos_pending_token_rejected_with_401_falls_back_to_the_item_token(mac_world):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
+    _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": [*SCOPES, "x" * 5000]})
+    api = _Api(usage=[(401, {}), (200, _usage_body())])
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert api.gets == [f"Bearer {NEW_ACCESS}", f"Bearer {ACCESS}"] and api.posts == []
+    assert item.reads == 1  # 保留も項目も読み直さない
+
+
+def test_5138_a_previous_version_pending_with_other_changes_is_kept_without_rolling_back(world):
+    current = _oauth(ACCESS, REFRESH, LATER)
+    _set_auth(world, current)
+    shorter = {**_oauth(ACCESS, REFRESH, NOW + 200), "scopes": [*SCOPES, "user:extra"], "refreshTokenExpiresAt": int(WEEK * 1000)}
+    base = ad.account_files.pair_hash(ACCESS, REFRESH)  # 旧版の保留。期限は短いが、スコープなどが変わっている
+    _write_json(world["acc"] / reg.PENDING_FILE, {"generation": "g2", "base": base, "claudeAiOauth": shorter})
+    assert _fetch(world, _Api(), _Clock()).error is None
+    assert json.loads(world["auth"].read_text(encoding="utf-8"))["claudeAiOauth"] == current  # 期限を巻き戻さない
+    assert json.loads((world["acc"] / reg.PENDING_FILE).read_text(encoding="utf-8"))["claudeAiOauth"] == shorter  # 消さない
 
 
 def test_5138_a_pending_of_the_previous_version_does_not_roll_back_the_expiry(world):

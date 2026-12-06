@@ -519,19 +519,21 @@ def _oauth_in(auth: Union[tuple[dict[str, Any], account_files.Seen], str]) -> Un
     return dict(o)
 
 
-def _expires(o: Mapping[str, Any], key: str = "expiresAt") -> Optional[float]:
+def _expires(o: Mapping[str, Any], key: str = account_files.EXPIRES_AT) -> Optional[float]:
     ms = _number(o.get(key))
     return ms / 1000 if ms is not None else None
 
 
 def _usable_token(o: Mapping[str, Any], at: float) -> bool:
-    """使用率の GET に使えるアクセストークンを持つ `claudeAiOauth` か（文字列のトークンがあり、期限内で、使用率のスコープを持つ）。
+    """使用率の GET に使えるアクセストークンを持つ `claudeAiOauth` か（文字列のトークンがあり、期限内で、使用率のスコープを持つ）。"""
+    token = o.get("accessToken")
+    return isinstance(token, str) and bool(token) and _has_usage_scope(o) and _live(o, at)
 
-    `scopes` の無い記録は、`_send` と同じく持つとみなす。"""
+
+def _has_usage_scope(o: Mapping[str, Any]) -> bool:
+    """使用率の API のスコープを持つか。`scopes` の無い記録は持つとみなす（`_send` と `_usable_token` の共通の規則）。"""
     scopes = o.get("scopes")
-    if isinstance(scopes, list) and claude_usage.USAGE_SCOPE not in scopes:
-        return False
-    return isinstance(o.get("accessToken"), str) and bool(o["accessToken"]) and _live(o, at)
+    return not isinstance(scopes, list) or claude_usage.USAGE_SCOPE in scopes
 
 
 def _live(o: Any, at: float) -> bool:
@@ -586,17 +588,31 @@ def _fetch_locked(f: _Fetch, force: bool) -> Optional[claude_usage.Usage]:
         return None
     if isinstance(creds, str):
         return f.error(creds)
-    o, held = creds
-    # 書けない保留が残る間は、同じ元の組で更新しても書けないので、更新を確かめに行かずに 1 回だけ GET する
-    got = _send(f, o)[1] if held else _get_with_refresh(f, o)
+    if not creds.held:
+        got = _get_with_refresh(f, creds.oauth)
+        return _settle(f, got) if got is not None else None
+    # 書けない保留が残る間は、同じ元の組で更新しても書けないので、更新を確かめに行かずに GET する。
+    # 保留のトークンが 401 なら、同じ確かめで読んだ項目の有効なトークンで 1 回だけ取り直す
+    status, got = _send(f, creds.oauth)
+    if status == 401 and creds.fallback is not None:
+        got = _send(f, creds.fallback)[1]
     return _settle(f, got) if got is not None else None
 
 
-def _credentials(f: _Fetch) -> Union[tuple[dict[str, Any], bool], str, None]:
-    """(2) 登録の排他の中で世代・`needs_relogin`・実体を確かめ、(`claudeAiOauth` の写し, 書けない保留が残るか) か理由の符号を返す。
+class _Creds(NamedTuple):
+    """`_credentials` の結果。`held` は書き込みの 1 行に収まらない保留が残ること、`fallback` は `oauth` に保留の
+    トークンを選んだときの、項目の使えるトークン（保留のトークンが 401 のときに使う）。"""
 
-    書けない保留が残り、その新しいアクセストークンが期限内なら、項目のトークンに代えてそれを返す（項目のトークンが
-    期限切れでも、利用者の操作なしに使用率を取れる）。排他を取れなければ None。"""
+    oauth: dict[str, Any]
+    held: bool = False
+    fallback: Optional[dict[str, Any]] = None
+
+
+def _credentials(f: _Fetch) -> Union[_Creds, str, None]:
+    """(2) 登録の排他の中で世代・`needs_relogin`・実体を確かめ、`_Creds` か理由の符号を返す。排他を取れなければ None。
+
+    書けない保留が残り、その新しいアクセストークンが使用率の GET に使える（期限内で使用率のスコープを持つ）なら、
+    項目のトークンに代えてそれを選ぶ（項目のトークンが期限切れでも、利用者の操作なしに使用率を取れる）。"""
     try:
         with account_registry.locked(f.store, f.name):
             registered = _registered(f.store, f.name)
@@ -609,10 +625,11 @@ def _credentials(f: _Fetch) -> Union[tuple[dict[str, Any], bool], str, None]:
                 return "token" if ready == "kept" else ready
             # 保留の確かめで読んだ資格情報があれば使い回す（macOS で `security` を打ち直さない）
             auth = ready.auth if ready.auth is not None else account_dir.read_auth(ready.local, _target(f))
-            if ready.pending is not None and _usable_token(ready.pending, f.clock()):
-                return dict(ready.pending), ready.held
             o = _oauth_in(auth)
-            return o if isinstance(o, str) else (o, ready.held)
+            if ready.pending is not None and _usable_token(ready.pending, f.clock()):
+                usable = not isinstance(o, str) and _usable_token(o, f.clock())
+                return _Creds(dict(ready.pending), ready.held, o if usable else None)
+            return o if isinstance(o, str) else _Creds(o, ready.held)
     except account_registry.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければ呼ばず、次の見回りで判定し直す
         return None
 
@@ -651,8 +668,7 @@ def _get_with_refresh(f: _Fetch, o: dict[str, Any]) -> Optional[claude_usage.Usa
 
 def _send(f: _Fetch, o: Mapping[str, Any]) -> tuple[int, Optional[claude_usage.Usage]]:
     """送る前の確かめを通して 1 回 GET する。送信の許可の直前に取得の記録の `at` を書き直す。(状態, 結果か None（記録しない）)。"""
-    scopes = o.get("scopes")
-    if isinstance(scopes, list) and claude_usage.USAGE_SCOPE not in scopes:  # `scopes` の無い記録は持つとみなす
+    if not _has_usage_scope(o):
         return -1, f.error("scope")
     started: list[bool] = []
 
