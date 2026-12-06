@@ -1,0 +1,101 @@
+"""アカウントの使用の届け（I10）。用意（`account_dir.prepare`）が書き、書き戻し・子の終了・登録の削除が読む（#3604 #3864）。
+
+届けは `account_registry.lease_dir` が返すディレクトリ（登録の保存先の `.leases/<名前>/`）の `<ID>.json` の 1 ファイルで、`starting`（用意の中）→ `running`（子の pid を書いた後）と進む。
+生きている届けのある間、登録・削除は止まる。書き換えは登録の排他（`account_registry.locked`）の中で行う。
+`account_dir` と同じ名前で引ける（行数の上限のため分けた）。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+from contextlib import suppress
+from pathlib import Path
+from typing import Any, Optional
+
+from ndf.domains.relay import account_registry as reg
+
+
+def _who(pid: int) -> dict[str, Any]:
+    return {"pid": pid, "start": reg.proc_start(pid)}
+
+
+def _lease_path(store: Path, name: str, lease: str) -> Path:
+    return reg.lease_dir(store, name) / f"{lease}.json"
+
+
+def new_lease(store: Path, name: str, generation: str) -> str:
+    """`starting` の届けを書いて ID を返す。呼ぶ側が登録の排他を持つ。"""
+    lease = secrets.token_hex(8)
+    d = reg.lease_dir(store, name)
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    reg.write(d / f"{lease}.json", {"generation": generation, "state": "starting", "owner": _who(os.getpid()), "child": None})
+    return lease
+
+
+def drop_lease(store: Path, name: str, lease: Optional[str]) -> None:
+    if lease:
+        with suppress(OSError):  # noqa: NDF402 ファイル: 消せない届けはオーナーが死んだ後に残骸として消される
+            _lease_path(store, name, lease).unlink(missing_ok=True)
+
+
+def in_use(store: Path, name: str) -> bool:
+    """その名前に生きている使用の届けがあるか（残骸は消す）。呼ぶ側が登録の排他を持つ。"""
+    return bool(reg.live_leases(store, name))
+
+
+def attach(store: Path, name: str, lease: str, child_pid: int) -> Optional[str]:
+    """関所で止めた子の pid を届けに書き、`running` にする。書けなければ理由の符号（`child_unknown`・`lease_lost`・
+    `lock_timeout`・`write_failed`）。子の開始時刻を取れなければ `child_unknown`（起動の失敗として呼び手が子を止めて回収する）。"""
+    path = _lease_path(store, name, lease)
+    child = _who(child_pid)
+    if child["start"] is None:
+        return "child_unknown"
+    try:
+        with reg.locked(store, name):
+            try:
+                row = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):  # noqa: NDF401 ファイル: 無い・読めない届けは消されたものとする
+                return "lease_lost"
+            if not isinstance(row, dict):
+                return "lease_lost"
+            reg.write(path, {**row, "state": "running", "child": child})
+    except reg.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければ呼び手が子を止めて回収する
+        return "lock_timeout"
+    except OSError:  # noqa: NDF401 ファイル: 書けない届けは呼び手が子を止めて回収する
+        return "write_failed"
+    return None
+
+
+def release(store: Path, name: str, lease: str) -> None:
+    """同期をせずに届けを消す（子の起動の失敗・`attach` の失敗・`acquire` で取った届けの子が終わった後）。
+
+    登録の排他を待ちきれなくても届けは消す（自分の届けを消すだけで、使用中を空きへ変える向きにしか動かない）。"""
+    try:
+        with reg.locked(store, name):
+            drop_lease(store, name, lease)
+    except reg.AccountLockTimeout:  # 待ちきれなくても、子を回収した後の届けは残さない
+        drop_lease(store, name, lease)
+
+
+def acquire(store: Path, name: str, config_dir: Path, generation: str) -> str:
+    """用意をせずに届けを取る（`ndf plan` の `claude -p`）。設定ディレクトリと世代が今の登録と同じときだけ書く。
+
+    名前が無い・パスが違う（`config_mismatch`）・世代が違う（`reregistered`）・排他の待ち切れ・書けないときは `AccountError`。"""
+    try:
+        with reg.locked(store, name):
+            registered = reg.load(store, name)
+            if registered is None:
+                raise reg.NotRegistered(f"not_registered: アカウント {name} は登録されていない")
+            if os.path.realpath(config_dir) != os.path.realpath(reg.account_dir(store, name)):
+                raise reg.AccountError(f"config_mismatch: CLAUDE_CONFIG_DIR がアカウント {name} の設定ディレクトリでない")
+            if registered.generation != generation:
+                raise reg.AccountError(f"reregistered: アカウント {name} は起動した後に登録し直された")
+            if registered.needs_relogin:  # 認証ファイルを置き換えた直後に止まった登録し直しは、旧世代のままでも別アカウントの認証を持つ
+                raise reg.AccountError(f"needs_relogin: アカウント {name} は登録し直しが要る")
+            return new_lease(store, name, generation)
+    except reg.AccountLockTimeout as exc:
+        raise reg.AccountError(f"lock_timeout: アカウント {name} の排他を取れない") from exc
+    except OSError as exc:
+        raise reg.AccountError(f"write_failed: アカウント {name} の使用の届けを書けない") from exc
