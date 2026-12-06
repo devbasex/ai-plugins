@@ -263,7 +263,7 @@ I13 は既存の不変条件で、変えるのは数える重なりの範囲だ�
 | 対象 | 変更 |
 | --- | --- |
 | `.ndf/project.json` の `workflow.merge_files` | 文字列の並び（gitignore の書式。1 件以上のとき各件は空でない）。無ければ空。`project.schema.json`・`project-workflow.schema.json`・設定の説明（`ndf-settings.md`）へ足し、設定の説明の「読む工程」に `ndf lanes` を足す。設定の説明に、読むのは計画のリポジトリの主の作業ディレクトリの設定ファイルであることを書く |
-| コマンドの説明（`commands.md`） | `ndf lanes set` の `--touches` の説明に、検査が一覧（`workflow.merge_files`）のファイルの重なりを数えないことを足す（受け入れ条件 1）。`commands.md` と引数のスキーマ（`lanes.args.schema.json`）は、`plan/cli.py` の `parser()` の引数の定義（`help=`）から `ndf check --write-spec` が作る生成物である。直すのは `parser()` の `help=` で、生成物は作り直す。コマンドの引数は変えない |
+| コマンドの説明（`commands.md`） | `ndf lanes set` の `--touches` の説明に、検査が一覧（`workflow.merge_files`）のファイルの重なりを数えないことを足す（受け入れ条件 1）。`commands.md` と引数のスキーマ（`lanes.args.schema.json`）は、`parser()` の引数の定義（`help=`。#5299 のプレリファクタリングが `plan/cli.py` から `plan/cli_parser.py` へ移す）から `ndf check --write-spec` が作る生成物である。直すのは `parser()` の `help=` で、生成物は作り直す。コマンドの引数は変えない |
 | オーガナイザーのコマンドの結果 | 同期の記録に `invalid` があるときは、`warnings` にその中身を載せる |
 | 既定の順序のクローズの理由 | 結果の語 `listed` の理由: 「after は足さない（重なったファイルがすべて、マージで解くファイルの一覧にある）。後にマージする側がベースブランチをマージして直す」（受け入れ条件 4） |
 | 外すイベントの `reason` | 「重なりの元が無くなったので、既定の順序で足した after {ref} を外した」に、一覧に入ったか消えたかの別を添える（受け入れ条件 6） |
@@ -393,7 +393,7 @@ graph TD
 - 一覧のファイルが重なるレーンが同時に動くので、マージの衝突は今より増える。後にマージする側がベースブランチをマージして直す作業が増える（要求仕様の「影響」）
 - 設定ファイルが読めないときと、不正なパターンを含むときの扱いは「一覧の同期の失敗」の表のとおりで、どちらも空の一覧を記録する（要求仕様の E3 の失敗時「一覧が読めなければ、一覧が空として扱う」。受け入れ条件 8）。空は検査を厳しくする向きなので、待ちが増えることはあっても衝突は増えない。次の同期で元の一覧に戻る
 - 外す判断の費用: 候補が N 組ある観測では、計画の検査が最大 N + 1 回増える。断った組も、判定の入力が変わった後の観測 1 回では候補に戻るので、この N に入る。候補が無い観測と、判定の入力が変わっていない観測では増えない（「同じ状態で断った組の省略」）
-- `plugins/ndf/docs/contracts/commands.md` は一覧に載るファイルで、生成物である。この設計では手で直さず、`plan/cli.py` の `parser()` の `help=` を直してから `ndf check --write-spec` で作り直す
+- `plugins/ndf/docs/contracts/commands.md` は一覧に載るファイルで、生成物である。この設計では手で直さず、`plan/cli_parser.py` の `parser()` の `help=` を直してから `ndf check --write-spec` で作り直す
 
 ### #5299 と進める順序
 
@@ -461,7 +461,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5298 | 実装する | — | `plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/merge_files.py`（新設）、`plugins/ndf/src/ndf/progress/lane/lift.py`（新設）、`plugins/ndf/src/ndf/progress/plan/merge_sync.py`（新設）、`plugins/ndf/src/ndf/progress/plan/run_snapshot.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_acts.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/run_order.py`、`plugins/ndf/src/ndf/progress/plan/touches_decide.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/schemas/project-workflow.schema.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`.ndf/project.json`、`plugins/ndf/tests/progress/test_lane_scope.py`、`plugins/ndf/tests/progress/test_lane_order.py`、`plugins/ndf/tests/progress/test_plan_run_order.py`、`plugins/ndf/tests/progress/test_plan.py`。生成物（`ndf check --write-spec` で作り直す）: `plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json` |
+| #5298 | 実装する | — | `plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/merge_files.py`（新設）、`plugins/ndf/src/ndf/progress/lane/lift.py`（新設）、`plugins/ndf/src/ndf/progress/plan/merge_sync.py`（新設）、`plugins/ndf/src/ndf/progress/plan/run_snapshot.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/cli_parser.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_acts.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/run_order.py`、`plugins/ndf/src/ndf/progress/plan/touches_decide.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/schemas/project-workflow.schema.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`.ndf/project.json`、`plugins/ndf/tests/progress/test_lane_scope.py`、`plugins/ndf/tests/progress/test_lane_order.py`、`plugins/ndf/tests/progress/test_plan_run_order.py`、`plugins/ndf/tests/progress/test_plan.py`。生成物（`ndf check --write-spec` で作り直す）: `plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json` |
 
 ## 未確認のまま残ること
 

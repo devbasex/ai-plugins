@@ -11,36 +11,19 @@
 
 ## 修正対象
 
-詳細設計書の「モジュールマップ」と、設計書の「設計の結果」の触るファイルから引き写した。プレリファクタリングで新設する `lane/waits.py`・`plan/run_merged.py`・`plan/deliver_decide.py`・`plan/touches_peers.py` と、その呼び出し元だけは表に無い。足す理由は Task 1・Task 2 に書く。
+`plugins/ndf/src/ndf/progress/` の下で変えるファイルと、ファイルごとの新設・変更する関数は、詳細設計書の「モジュールマップ」（[issue-5298-design-detail.md](./issue-5298-design-detail.md#モジュールマップ)）を正とし、ここには写さない。変更先は、#5299 の Task 1 が引数の定義を `plan/cli_parser.py` へ移した後の構成を基準にしている。ここに挙げるのは、モジュールマップに無いものだけである。プレリファクタリングで新設する 4 つのファイルは Task 1・Task 2 だけの都合なので、詳細設計書には載せない。足す理由は Task 1・Task 2 に書く。
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/progress/lane/waits.py`（新設） | `lane/rules.py` の待ちの判定の群（`lane_state`・`phase_of`・`occupants`・`registered_phases`・`spec_overlaps`・`implementation_wait`・`_has_released_end`・`_notice_waits`・`touches_wait`・`phase_wait`・`held_waits`）を移す。振る舞いは変えない |
+| `plugins/ndf/src/ndf/progress/lane/waits.py`（新設） | `lane/rules.py` の待ちの判定の群（`lane_state`・`phase_of`・`occupants`・`registered_phases`・`spec_overlaps`・`implementation_wait`・`_has_released_end`・`_notice_waits`・`touches_wait`・`phase_wait`・`held_waits`）と、フェーズの待ちの規則の型 `PhaseWait` と表 `EXCLUSION_WAITS` を移す。振る舞いは変えない |
 | `plugins/ndf/src/ndf/progress/plan/run_merged.py`（新設） | `plan/run.py` のマージの記録の読み方（`last_moved`・`merge_recorded`・`merge_counted`・`merged_rows`）を移す。振る舞いは変えない |
 | `plugins/ndf/src/ndf/progress/plan/deliver_decide.py`（新設） | `plan/run_decide.py` の届ける判断（`_reportable`・`_deliveries`・`_counted`・`_delivery_failure`・`_tick_deliveries`・`_after_deliver`）を移す。振る舞いは変えない |
 | `plugins/ndf/src/ndf/progress/plan/touches_peers.py`（新設） | `plan/touches.py` の相手の行の読み方（`_peer_sources`・`_named_side`・`_Peers`・`_read_peers`・`_dirty`・`_all_rows`・`_final_tried`・`_owed`）を移す。振る舞いは変えない |
-| `plugins/ndf/src/ndf/progress/lane/merge_files.py`（新設） | 一覧の型 `MergeFiles` と `build_merge_files`・`MergeFiles.matches` |
-| `plugins/ndf/src/ndf/progress/lane/lift.py`（新設） | 外す判断 `lift_candidates`・`lift_decide` |
-| `plugins/ndf/src/ndf/progress/plan/merge_sync.py`（新設） | `read_merge_files`・`sync_merge_files` |
-| `plugins/ndf/src/ndf/progress/lane/types.py` | `PlanView`・`LaneSpec`・`Request`・`ScopeChange`・`DefaultAfter`・`Checked` の欄と、定数 `PLAN_INPUT_KINDS`・`LANE_INPUT_KINDS`・`MERGE_FILES_SET` |
-| `plugins/ndf/src/ndf/progress/lane/fold.py` | `_changed_spec`・`_fold_closed`・`_fold_merge_files`・`_fold_order_record`・`_note_input`・`input_seq` |
-| `plugins/ndf/src/ndf/progress/lane/rules.py` | `overlap_path`・`merge_solvable`・`pair_solvable`・`design_listed`・`_touch_pairs`・`_touch_hits`・`_id_pair_errors`・`_hits`・`overlap_pairs`・`default_order` |
-| `plugins/ndf/src/ndf/progress/lane/__init__.py` | `read_view`（判定の入力の印）と名前の再公開 |
-| `plugins/ndf/src/ndf/progress/plan/__init__.py` | `change_lanes`・`change_lane`・`create_plan`・`start_plan`・`add_lane` に同期を入れ、`change_lanes` で足した `after` の記録を解く。`close_request` |
-| `plugins/ndf/src/ndf/progress/plan/cli.py` | `_read_merge_files`・`_warn_merge_files` |
-| `plugins/ndf/src/ndf/progress/plan/cli_parser.py` | `parser()` の `help=`（#5299 の Task 1 が `cli.py` から移した先） |
-| `plugins/ndf/src/ndf/progress/plan/touches.py` | `_compare_body`・`compare_overlaps`・`_compared_pairs` |
-| `plugins/ndf/src/ndf/progress/plan/touches_decide.py` | `_overlap_notice`・`overlap_notices`・`_kept_pairs` |
-| `plugins/ndf/src/ndf/progress/plan/run_order.py` | `write_order`・`write_lift` |
-| `plugins/ndf/src/ndf/progress/plan/run.py` | 耐久ステップ `lift_order` |
-| `plugins/ndf/src/ndf/progress/plan/run_acts.py` | 手 `Lift` |
-| `plugins/ndf/src/ndf/progress/plan/run_decide.py` | `_lifts`・`_after_lift` |
-| `plugins/ndf/src/ndf/progress/plan/run_snapshot.py` | `Snapshot.lifts` |
-| `plugins/ndf/src/ndf/progress/plan/status_view.py` | `_lane_items`・`_plan_metrics` |
 | `plugins/ndf/contracts/workflow/progress.json` | 新しい種類の事象 |
 | `plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/schemas/project-workflow.schema.json`、`plugins/ndf/docs/contracts/ndf-settings.md` | 設定のキー `workflow.merge_files` とその説明 |
 | `.ndf/project.json` | このリポジトリの一覧の 6 件 |
 | `plugins/ndf/tests/progress/test_lane_scope.py`、`plugins/ndf/tests/progress/test_lane_order.py`、`plugins/ndf/tests/progress/test_plan_run_order.py`、`plugins/ndf/tests/progress/test_plan.py` | 設計書の「テスト設計」の行ごとのテスト |
+| `plugins/ndf/tests/progress/test_run_hold.py` | Task 1 で、表 `EXCLUSION_WAITS` を差し替える参照を `rules.EXCLUSION_WAITS` から `waits.EXCLUSION_WAITS` へ向け直す |
 
 生成物（`ndf check --write-spec` で作り直す。行数に数えない）: `plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`
 
@@ -50,10 +33,10 @@
 
 ### Task 1: 待ちの判定を `lane/rules.py` から `lane/waits.py` へ移す（プレリファクタリング）
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/waits.py`（新設）、`plugins/ndf/src/ndf/progress/lane/__init__.py`
-- **変更内容:** 「修正対象」の表の `lane/waits.py` の行の群を移し、`lane/__init__.py` の再公開を移した先から読む。呼び出し元（`plan/touches.py`・`plan/run.py`・`plan/status_view.py`）は `lane.<名前>` で読むので変えない。設計書の表に無いファイルを足すのは、上限の 1,000 行を超えるためである。`rules.py` は 905 行あり、Task 4・Task 5 の判定の追加（約 100 行）と #5299 の `ordered_since` の変更が加わる
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/waits.py`（新設）、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/tests/progress/test_run_hold.py`
+- **変更内容:** 「修正対象」の表の `lane/waits.py` の行の群を移し、`lane/__init__.py` の再公開を移した先から読む。型 `PhaseWait` と表 `EXCLUSION_WAITS` も、関数と一緒に `waits.py` へ移す。表のラムダは移した `implementation_wait`・`spec_overlaps` を呼び、移した `phase_wait` はその表を引くので、片方だけを `rules.py` に残すと `rules` と `waits` が互いを読む循環になる。`rules.py` には表を残さず、再公開もしない（同じ表を 2 つの名前で持たない）。テスト `test_run_hold.py` の `release_occupied` は `monkeypatch.setitem(rules.EXCLUSION_WAITS, ...)` で表を差し替えているので、参照を `waits.EXCLUSION_WAITS`（`from ndf.progress.lane import waits`）へ向け直す。呼び出し元（`plan/touches.py`・`plan/run.py`・`plan/status_view.py`）は `lane.<名前>` で読むので変えない。設計書の表に無いファイルを足すのは、上限の 1,000 行を超えるためである。`rules.py` は 905 行あり、Task 4・Task 5 の判定の追加（約 100 行）と #5299 の `ordered_since` の変更が加わる
 - **満たす受け入れ条件:** 無し（振る舞いを変えない）
-- **進め方:** 既存のテストを通したまま移す。テストは足さない
+- **進め方:** 既存のテストを通したまま移す。テストは足さず、`test_run_hold.py` の参照の向け直しだけを行う
 
 ### Task 2: 耐久ワークフローの 3 つのモジュールから、まとまった群を移す（プレリファクタリング）
 
@@ -79,23 +62,23 @@
 ### Task 5: 重なりの知らせと既定の順序が、一覧のファイルだけの重なりで `after` を足さずに閉じる
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/plan/touches_decide.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/src/ndf/progress/plan/run_order.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/tests/progress/test_lane_order.py`、`plugins/ndf/tests/progress/test_plan_run_order.py`
-- **変更内容:** 詳細設計書の「重なりの知らせと既定の順序」のとおり。`design_listed` を新設し、`_hits`・`overlap_pairs`・`default_order`・`_overlap_notice`・`overlap_notices`・`_kept_pairs`・`write_order` を変える。一覧が変わったときの見直し（`_compare_body`・`compare_overlaps`・`_compared_pairs`・`Request.closed_rule`・`_fold_closed`・`close_request`）もここで入れる
+- **変更内容:** 詳細設計書の「重なりの知らせと既定の順序」のとおり。`design_listed` を新設し、`_hits`・`overlap_pairs`・`default_order`・`_overlap_notice`・`overlap_notices`・`_kept_pairs`・`write_order` を変える。一覧が変わったときの見直し（`_one_round` の 1 周 1 回の読み込み・`_compare_body`・`compare_overlaps`・`_compared_pairs`・`Request.closed_rule`・`_fold_closed`・`close_request`）もここで入れる
 - **満たす受け入れ条件:** 5298:4、5298:5、5298:8
 - **進め方:** 一覧が空の計画で既定の順序の結果が変わらないことを既存のテストで縛る → 4・5・同じ表示値の重なり・判定の材料が無い表示値・組が変わった表示値・知らせの作り直しの比較・一覧が変わったときの見直しの失敗するテスト → 実装 → 整理
 
 ### Task 6: 既定の順序で足した `after` を組として記録し、オーガナイザーが書いた `after` を区別する
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/plan/run_order.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/tests/progress/test_plan_run_order.py`、`plugins/ndf/tests/progress/test_plan.py`
-- **変更内容:** 詳細設計書の「足した `after` の記録」のとおり。`LaneSpec` の記録の欄と `DefaultAfter`、`_changed_spec`・`_fold_order_record`、`write_order` が足した組を記録する条件、`change_lanes` で `after` を書いたときの記録の解除
+- **変更内容:** 詳細設計書の「足した `after` の記録」のうち、`lane_changed` から足した組（`DefaultAfter`）を復元する部分まで。`LaneSpec` の記録の欄と `DefaultAfter`、`_changed_spec`、`write_order` が足した組を記録する条件、`change_lanes` で `after` を書いたときの記録の解除。同じ節の `_fold_order_record`・`Checked`・判定の入力の印は、畳み込むイベント（`default_order_kept`・`default_order_checked`）と同じ単位に置くため Task 7 で入れる
 - **満たす受け入れ条件:** 5298:7
 - **進め方:** 足した組を記録する条件・7（`set` で `after` を書いたレーン、`touches` だけを書いたレーン）・I38（組の記録）の失敗するテスト → 実装 → 整理
 
 ### Task 7: 元の重なりが無くなった `after` を、耐久ワークフローの手 `Lift` が外す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/lift.py`（新設）、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/plan/run_order.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_acts.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/run_snapshot.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/tests/progress/test_plan_run_order.py`
-- **変更内容:** 詳細設計書の「外す手 `Lift`」のとおり。`lift_candidates`・`lift_decide`、`Checked`・`PLAN_INPUT_KINDS`・`LANE_INPUT_KINDS`、`_note_input`・`input_seq`、`read_view` の判定の入力の印、`write_lift`、`lift_order`、`Lift`、`_lifts`・`_after_lift`、`Snapshot.lifts`、`_lane_items` の外さなかった理由
+- **変更内容:** 詳細設計書の「外す手 `Lift`」のとおり。`lift_candidates`・`lift_decide`、`Checked`・`PLAN_INPUT_KINDS`・`LANE_INPUT_KINDS`、`_fold_order_record`（`default_order_kept`・`default_order_checked` の畳み込み）、`_note_input`・`input_seq`、`read_view` の判定の入力の印、`write_lift`、`lift_order`、`Lift`、`_lifts`・`_after_lift`、`Snapshot.lifts`、`_lane_items` の外さなかった理由
 - **満たす受け入れ条件:** 5298:6
-- **進め方:** 6（外す・外す判断の条件・外す判断の書き込み）・E6 の失敗時・外す判断の検査の回数・候補の順序・別の参照が支える辺の失敗するテスト → 実装 → 整理
+- **進め方:** 6（外す・外す判断の条件・外す判断の書き込み）・E6 の失敗時・外す判断の検査の回数・候補の順序・別の参照が支える辺・外さなかった理由の畳み込み（`_fold_order_record`）・参照先がすべて終わった後の写しの `lifts` の失敗するテスト → 実装 → 整理
 
 ## レビューの単位
 

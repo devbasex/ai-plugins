@@ -100,7 +100,8 @@ ndf lanes set <計画> --from <変更のファイル> --reason <理由> [--reque
 
 | 場合 | 結果 JSON |
 | --- | --- |
-| 通った | 状態 `ok`。要約に変えたレーンの名前を並べる。`metrics.changes` はレーンの名前 → そのレーンへ入力した値（変更のファイルに書いた値で、作業の名前を行のキーへ置き換える前の値） |
+| 通った（`--from`） | 状態 `ok`。要約に変えたレーンの名前を並べる。`metrics.changes` はレーンの名前 → そのレーンへ入力した値（変更のファイルに書いた値で、作業の名前を行のキーへ置き換える前の値） |
+| 通った（位置引数で 1 本） | 従来と同じ。`metrics.changes` にレーンの名前の階層を足さず、入力した値を直接置く（`metrics.changes.after`・`metrics.changes.touches`） |
 | 断った | 状態 `stopped`、理由は今と同じ種類（計画の規則に当たるときは規則の名前と組、レーンが無いときは名前）。どのレーンも記録されない |
 
 `metrics.changes` は、1 本を渡す今の形と同じく、入力した値を返す。両方の形で同じ種類の値を返すので、結果を読む側は、自分が渡した値と同じ方法で照合できる。記録（`lane_changed`）には、今と同じく置き換えた後の値を書く。
@@ -220,6 +221,7 @@ sequenceDiagram
 | リクエスト | `--request` を付けた一括の変更が通るとクローズが 1 回だけ記録され、断るとリクエストが開いたまま残る | 変更と別のトランザクションでクローズする |
 | 変更のファイルの形 | 設計書の例をそのまま保存したファイルが読める。`version` を書いたファイルは形の誤りとして断る | 版を必須にする |
 | 結果の値 | `<レーン>/<作業の名前>` を `after` に書いたとき、`metrics.changes` は入力した値、記録は行のキーになる | 記録の値を結果に返す |
+| 結果の形（CLI） | `ndf lanes set --from` の結果は `metrics.changes.<レーン>.after` に入力した値を持つ。位置引数で 1 本を渡した `ndf lanes set` の結果は、従来どおり `metrics.changes.after` に入力した値を持ち、レーンの名前の階層を持たない | 位置引数の結果にもレーンの名前の階層を足す・`--from` の結果をレーンごとに分けない |
 
 ## どこを変えるか
 
@@ -230,7 +232,7 @@ sequenceDiagram
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | **`change_lanes`（新設）**: `(conn: sa.Connection, pid: str, changes: Sequence[tuple[str, dict[str, Any]]], reason: str, request: Optional[str] = None) -> None`。`changes` はレーンの名前と、変える値（`touches`・`after`。`after` は入力した値）の組の並びである。返り値は無い。次のとき `model.Refused` で断り、トランザクションごと戻す: 並びが空・同じレーンが 2 回ある・計画に無いレーンがある・変える値が無い件がある・開いていないリクエストを指す・`after` の作業の名前を行のキーへ置き換えられない・変更後の検査に変更前に無い誤りがある。2 件以上のとき、全件の `lane_changed` の中身に同じ `batch`（`uuid.uuid4().hex`。1 件のときは入れない）を入れる。手順は、ロックを取る → 読み直す → レーン・重複・リクエストを確かめる → `after` を置き換える → 変更前の検査を 1 回 → 件ごとの `lane_changed` と、リクエストのクローズを追記 → 変更後の検査を 1 回 | 1・4 |
 | 同上 | **`change_lane`**: 変える前は、1 本の変更を自分で検査して追記した。変えた後は、`change_lanes` を 1 件の並びで呼ぶだけにする。引数・結果・断り方は変えない（既存のテストを変えずに通す） | 4 |
 | `plugins/ndf/src/ndf/progress/plan/files.py` | 定数 `LANE_CHANGES_SCHEMA = PLAN_SCHEMA + "#/$defs/lane_changes"` を足す（`LANE_SCHEMA` の隣） | 3 |
-| `plugins/ndf/src/ndf/progress/plan/cli.py` | **`_cmd_set`**: 変える前は位置引数のレーン 1 本だけを受けた。変えた後は、先頭で排他を確かめ（`lane` と `--from` の両方、どちらも無い、`--from` と `--touches`・`--after` の併用は `PlanInputError`）、`--from` なら `read_doc(Path(a.from_file), LANE_CHANGES_SCHEMA, "レーンの変更")` で読んで `change_lanes` を呼ぶ。位置引数なら 1 件の並びで呼ぶ。結果の `metrics.changes` はレーンの名前 → 入力した値で、要約は変えたレーンの名前を並べる。**`parser()`**: `set` の `lane` を `nargs="?"` にし、`--from`（`dest="from_file"`）を足し、`help=` に変更のファイルの形を書く。生成物は作り直す | 2・3 |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | **`_cmd_set`**: 変える前は位置引数のレーン 1 本だけを受けた。変えた後は、先頭で排他を確かめ（`lane` と `--from` の両方、どちらも無い、`--from` と `--touches`・`--after` の併用は `PlanInputError`）、`--from` なら `read_doc(Path(a.from_file), LANE_CHANGES_SCHEMA, "レーンの変更")` で読んで `change_lanes` を呼ぶ。位置引数なら 1 件の並びで呼ぶ。結果の `metrics.changes` の形は入力の形で分ける。`--from` のときだけ、レーンの名前をキーにして、その下に入力した値を置く。位置引数のときは従来どおり、入力した値を直接置く（`metrics.changes.after`・`metrics.changes.touches`）。要約は変えたレーンの名前を並べる。**`parser()`**: `set` の `lane` を `nargs="?"` にし、`--from`（`dest="from_file"`）を足し、`help=` に変更のファイルの形を書く。生成物は作り直す | 2・3 |
 | `plugins/ndf/src/ndf/progress/lane/rules.py` | **`ordered_since`**: 変える前は `after` の変更を 1 件ずつ当てるたびに鎖を調べた。変えた後は、同じ `batch` を持つ連続した変更をまとめて当て、まとめの後でだけ調べる。`batch` を持たない変更は 1 件ごとに調べる（今と同じ）。シグネチャは同じ | 一括の変更の境目 |
 | `plugins/ndf/src/ndf/progress/lane/fold.py` | **`_scope_change`**: `lane_changed` の中身の `batch` を `ScopeChange` へ写す。シグネチャは同じ | 一括の変更の境目 |
 | `plugins/ndf/src/ndf/progress/lane/types.py` | `ScopeChange` に欄 `batch: Optional[str] = None` を足す | 一括の変更の境目 |
