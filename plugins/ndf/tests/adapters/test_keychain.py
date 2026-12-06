@@ -262,6 +262,37 @@ def test_exists_looks_up_by_service_only(fake, code: int, kind: str) -> None:
     assert f.calls[0]["args"] == [keychain.SECURITY, "find-generic-password", "-s", SERVICE]
 
 
+MARK = "ab" * 16
+
+
+@pytest.mark.parametrize(("code", "kind"), [(0, "ok"), (44, "ok"), (36, "locked")])
+def test_delete_with_a_mark_selects_the_item_by_service_and_identifier_in_one_call(fake, code: int, kind: str) -> None:
+    # security は -a と -s がそろうと -G を検索の条件から外す（Apple の keychain_find.c）。-a を渡さず識別子で選ぶ
+    f = fake(code)
+    assert keychain.delete(CONF, ENV, 120, mark=MARK).kind == kind
+    assert [c["args"] for c in f.calls] == [[keychain.SECURITY, "delete-generic-password", "-s", SERVICE, "-G", MARK]]
+
+
+@pytest.mark.parametrize(("code", "found"), [(0, True), (44, False)])
+def test_deleted_tells_a_found_and_deleted_item_from_a_missing_one(fake, code: int, found: bool) -> None:
+    fake(code)
+    assert keychain.deleted(keychain.delete(CONF, ENV, 120, mark=MARK)) is found
+
+
+@pytest.mark.parametrize(("code", "kind"), [(0, "ok"), (44, "not_found"), (36, "locked")])
+def test_present_looks_up_the_primary_key_item_without_the_value(fake, code: int, kind: str) -> None:
+    f = fake((code, "attributes"))
+    got = keychain.present(CONF, ENV, 120)
+    assert (got.kind, got.value) == (kind, "")
+    assert f.calls[0]["args"] == [keychain.SECURITY, "find-generic-password", "-a", "alice", "-s", SERVICE]
+
+
+def test_exists_with_a_mark_selects_the_item_by_service_and_identifier(fake) -> None:
+    f = fake(44)
+    assert keychain.exists(CONF, ENV, 120, mark=MARK).kind == "not_found"
+    assert f.calls[0]["args"] == [keychain.SECURITY, "find-generic-password", "-s", SERVICE, "-G", MARK]
+
+
 # --- 結果の種類（決定 8 の表） ---
 
 

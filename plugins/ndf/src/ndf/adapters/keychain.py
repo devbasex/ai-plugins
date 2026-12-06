@@ -176,23 +176,48 @@ def write(
     return Result(got.kind, code=got.code, seconds=got.seconds)
 
 
+def _marked_args(config_dir: str, mark: str) -> list[str]:
+    """識別子で項目を選ぶ検索の引数（サービス名と識別子。アカウント名は渡さない）。
+
+    `security` は `-a` と `-s` がそろうと主キーとみなし、`-G` を検索の条件から外す（Apple の `keychain_find.c` の
+    `find_first_generic_password`）。アカウント名を渡さなければ、サービス名と識別子の両方で検索し、見つけた項目そのものを
+    扱う。識別子は確定ごとの乱数（`account_files.new_mark`）なので、同じサービス名の別のアカウントの項目と一致しない。
+
+    採らなかった案: 主キーの項目の属性を読んで識別子を比べてから主キーで消す（起動が 2 回になり、読んでから消すまでの間に
+    利用者が同じ主キーの項目を作り直すと、その項目を消す）。"""
+    return ["-s", service_name(config_dir), *_mark_args(mark)]
+
+
 def delete(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Optional[str] = None) -> Result:
     """主キーの項目だけを 1 回の起動で消す。見つからなければ消えているとして `ok`（打ち直しても結果が変わらない）。
 
-    `mark` を渡すと、その識別子の付いた項目だけを消す（識別子の違う項目は見つからないものとして残す）。"""
-    args = ["delete-generic-password", "-a", account_name(environ), "-s", service_name(config_dir), *_mark_args(mark)]
+    `mark` を渡すと、サービス名とその識別子で検索して見つけた項目だけを消す（`_marked_args`。起動は 1 回）。識別子の違う
+    項目は見つからないものとして残す。消したときは `code` が 0、見つからなかったときは `code` が 44（`deleted` で見分ける）。"""
+    if mark is not None:
+        args = ["delete-generic-password", *_marked_args(config_dir, mark)]
+    else:
+        args = ["delete-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)]
     got = _run(args, None, seconds)
     kind = "ok" if got.kind == "not_found" else got.kind
     return Result(kind, code=got.code, seconds=got.seconds)
 
 
+def deleted(got: Result) -> bool:
+    """`delete` の結果が、項目を見つけて消したか（見つからずに `ok` になったのではない）。"""
+    return got.kind == "ok" and got.code == 0
+
+
+def present(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
+    """主キー（アカウント名とサービス名）の項目があるかを引く（値は読まない）。あれば `ok`、無ければ `not_found`。"""
+    got = _run(["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)], None, seconds)
+    return Result(got.kind, code=got.code, seconds=got.seconds)
+
+
 def exists(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Optional[str] = None) -> Result:
     """項目を引く（値は読まない）。見つかれば `ok`、無ければ `not_found`。
 
-    `mark` が無ければサービス名だけで引き、`environ` は使わない。あれば主キーとその識別子で引く（その識別子の項目があるか）。"""
-    args = ["find-generic-password", "-s", service_name(config_dir)]
-    if mark is not None:
-        args = ["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir), *_mark_args(mark)]
+    `mark` が無ければサービス名だけで引く。あればサービス名とその識別子で引く（`_marked_args`）。どちらも `environ` は使わない。"""
+    args = ["find-generic-password", *(_marked_args(config_dir, mark) if mark is not None else ["-s", service_name(config_dir)])]
     got = _run(args, None, seconds)
     return Result(got.kind, code=got.code, seconds=got.seconds)
 

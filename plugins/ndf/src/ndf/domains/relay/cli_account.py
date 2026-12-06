@@ -278,6 +278,18 @@ def _acc_capacity(store: Path, a: argparse.Namespace) -> int:
     return result.emit(result.result(TOOL, result.OK, f"スロットの大きさを定義した: {a.name}", items=[row]))
 
 
+def _item_ops(store: Path, name: str) -> Optional[account_registry.ItemOps]:
+    """macOS（本登録の項目が Keychain にある）のときだけ、項目の対象の確かめと、今の登録の確定が付けた識別子を持つ項目だけの削除を返す。
+
+    渡すと `remove_account` は `release`（ログアウト）を呼ばない。"""
+    if not account_login.account_files.keeps_in_keychain():
+        return None
+    return account_registry.ItemOps(
+        guard=lambda: account_login.check_item(store, name, os.environ),
+        purge=lambda: account_login.purge_item(store, name, os.environ),
+    )
+
+
 def _acc_remove(store: Path, a: argparse.Namespace) -> int:
     name = a.target
     valid = account_registry.valid_name(name)
@@ -312,7 +324,10 @@ def _acc_remove(store: Path, a: argparse.Namespace) -> int:
     # 残りは取得の排他を待つ前に見た（上の seen）。待つ間にほかの端末が残りを片付けても、この呼び出しは残りの後始末だけで返す
     with _fetching(store, name):
         forget = _forget_after(identity.load().state_dir, store, name, warnings)
-        got = account_registry.remove_account(store, name, release, forget, seen=seen)
+        got = account_registry.remove_account(store, name, release, forget, seen=seen, item=_item_ops(store, name))
+    if got.blocked:
+        kind, detail = got.blocked
+        return result.emit(result.stopped(TOOL, kind, detail, items=[{"name": name, "kind": "oauth"}]))
     item = {"name": name, "kind": "oauth"}
     if got.leftovers:
         # 前の削除が消し残した世代だけを消した。今の登録は外していない（外すのは残りが無くなった後の削除）
@@ -321,7 +336,9 @@ def _acc_remove(store: Path, a: argparse.Namespace) -> int:
                 f"同じ名前の今の登録は残した（前の削除の後に登録し直された）。外すなら ndf relay account remove {name} をもう一度打つ"
             )
         return result.emit(result.result(TOOL, result.OK, f"外した登録の残りを消した: {name}", items=[item], warnings=warnings))
-    if not got.logged_out:
+    if got.item_left:
+        warnings.insert(0, got.item_left)
+    if got.logged_out is False:
         warnings.insert(0, "claude auth logout が通らなかった（登録は外した）")
     return result.emit(result.result(TOOL, result.OK, f"外した: {name}", items=[item], warnings=warnings))
 

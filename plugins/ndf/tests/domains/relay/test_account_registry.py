@@ -219,6 +219,63 @@ def test_remove_account_rerun_keeps_a_new_registration_when_leftovers_vanish_whi
     assert reg.names(store) == ["work1"] and reg.generation(store, "work1") == "g2"
 
 
+def test_5138_remove_account_guard_refusal_skips_release_and_keeps_the_registration(tmp_path):
+    store = tmp_path / "store"
+    _account(store, "work1", generation="g1")
+    calls = []
+
+    def release():
+        raise AssertionError("release は呼ばれない")
+
+    ops = reg.ItemOps(guard=lambda: ("refused", "共有と同じ"), purge=lambda: calls.append(1))
+    got = reg.remove_account(store, "work1", release, item=ops)
+    assert got.blocked == ("refused", "共有と同じ") and calls == [] and reg.names(store) == ["work1"]
+
+
+def _no_release():
+    raise AssertionError("macOS（item を渡した削除）は release（サービス名だけで消すログアウト）を呼ばない")
+
+
+def test_5138_remove_account_purge_failure_keeps_the_registration_and_the_rerun_unregisters(tmp_path):
+    store = tmp_path / "store"
+    _account(store, "work1", generation="g1")
+    order, fail = [], [True]
+    ops = reg.ItemOps(
+        guard=lambda: order.append("guard"),
+        purge=lambda: order.append("purge") or reg.Purged(blocked=("precondition", "ロック") if fail[0] else None),
+    )
+    got = reg.remove_account(store, "work1", _no_release, item=ops)
+    assert order == ["guard", "purge"] and got.blocked == ("precondition", "ロック") and reg.names(store) == ["work1"]
+    fail[0] = False  # 打ち直すと同じ分岐を通り、項目が消えて登録が外れる
+    got = reg.remove_account(store, "work1", _no_release, item=ops)
+    assert got == reg.Removal(leftovers=False, kept=False) and reg.names(store) == []
+
+
+def test_5138_remove_account_unregisters_and_reports_an_item_it_left(tmp_path):
+    store = tmp_path / "store"
+    _account(store, "work1", generation="g1")
+    left = "識別子を持たない項目が残っている"
+    got = reg.remove_account(store, "work1", _no_release, item=reg.ItemOps(guard=lambda: None, purge=lambda: reg.Purged(left=left)))
+    assert got == reg.Removal(leftovers=False, kept=False, item_left=left) and reg.names(store) == []
+
+
+def test_5138_remove_account_leftovers_branch_touches_neither_guard_nor_purge(tmp_path, monkeypatch):
+    store = tmp_path / "store"
+    _account(store, "work1", generation="g1")
+    real = reg.shutil.rmtree
+    monkeypatch.setattr(reg.shutil, "rmtree", lambda path, ignore_errors=False: (Path(path) / reg.ACCOUNT_FILE).unlink(missing_ok=True))
+    with pytest.raises(OSError):
+        reg.unregister(store, "work1")
+    monkeypatch.setattr(reg.shutil, "rmtree", real)
+    _account(store, "work1", generation="g2")
+
+    def boom():
+        raise AssertionError("残りの分岐では呼ばれない")
+
+    got = reg.remove_account(store, "work1", boom, item=reg.ItemOps(guard=boom, purge=boom))
+    assert got == reg.Removal(leftovers=True, kept=True)
+
+
 def test_remove_account_logs_out_and_unregisters_inside_the_register_lock(tmp_path):
     store = tmp_path / "store"
     _account(store, "work1", generation="g1")

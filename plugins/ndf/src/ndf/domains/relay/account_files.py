@@ -176,13 +176,26 @@ def item_write(target: Target, body: dict[str, Any], create: bool = False, mark:
 def item_delete(target: Target, mark: Optional[str] = None) -> Union[keychain.Result, str]:
     """登録用。対象の項目（アカウント名とサービス名の組）を消す。項目が無いのは `ok`。拒めば `not_account_local`。
 
-    `mark` を渡すと、その識別子の付いた項目だけを消す（識別子の違う項目には触れない）。"""
+    `mark` を渡すと、サービス名とその識別子で検索して見つけた項目だけを消す（識別子の違う項目には触れない）。"""
     return check_target(target) or keychain.delete(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT), mark=mark)
 
 
 def item_marked(target: Target, mark: str) -> Union[keychain.Result, str]:
     """登録用。対象の項目に `mark` の識別子が付いているか（値は読まない）。付いていれば `ok`、無ければ `not_found`。"""
     return check_target(target) or keychain.exists(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT), mark=mark)
+
+
+def item_present(target: Target, spent: float = 0.0) -> Union[keychain.Result, str]:
+    """登録用。対象の主キーの項目があるかを引く（値は読まない）。あれば `ok`、無ければ `not_found`。拒めば `not_account_local`。
+
+    `spent` は同じ操作の中で前の `security` の起動が使った秒数で、待つ上限（`PROMPT_LIMIT`）から引く（操作全体で 1 回分の上限を
+    共有する）。残りが無ければ起動せずに `timeout`。"""
+    return check_target(target) or keychain.present(target.config_dir, target.environ, limits.seconds(PROMPT_LIMIT) - spent)
+
+
+def item_deleted(got: Union[keychain.Result, str]) -> bool:
+    """`item_delete` の結果が、項目を見つけて消したか。"""
+    return not isinstance(got, str) and keychain.deleted(got)
 
 
 def item_key(target: Target) -> dict[str, str]:

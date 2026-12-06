@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Mapping, NamedTuple, Optional
+from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 
 import psutil
 
@@ -215,7 +215,8 @@ def discard_pending(store: Path, name: str, environ: Optional[Mapping[str, str]]
     d = reg.pending_dir(store, name)
     if account_files.keeps_in_keychain() and (d / PENDING_FILE).is_file() and _pending_config(store, name).is_dir():
         got = account_files.item_delete(_target(store, name, os.environ if environ is None else environ, pending=True))
-        if not isinstance(got, str) and got.kind != "ok":
+        # 保存先の拒否（文字列）も項目を消せていないので、ディレクトリを残す（保存先を直した後の打ち直しが同じ項目を消す）
+        if isinstance(got, str) or got.kind != "ok":
             raise keychain_failure(got, name)
     reg.discard(d)
 
@@ -246,14 +247,42 @@ def sweep_pending(store: Path, now: float, raise_for: Optional[str] = None) -> s
     return gone
 
 
+def _commit_settled(store: Path, name: str) -> bool:
+    """確定の後始末まで済んでいるか（本登録の `account.json` の世代が記録と同じで、前の世代の片付けの成功を記録が示す）。
+
+    残るのは捨て損ねた途中のディレクトリだけである。世代が同じでも片付けが済んでいなければ、打ち直しが記録から片付け直すので残す。"""
+    rec = account_register.read_commit(store, name)
+    return (
+        rec is not None
+        and bool(rec.get(account_register.SETTLED))
+        and account_register.current_generation(store, name) == rec["generation"]
+    )
+
+
+def _discard_settled(store: Path, name: str) -> bool:
+    """後始末まで済んだ確定の、残った途中のディレクトリだけを消して真。Keychain の項目には触れない。消せなければ偽（見送る）。"""
+    try:
+        reg.discard(reg.pending_dir(store, name))
+    except OSError:  # noqa: NDF401 ファイル: 消せない別の名前のディレクトリは見送り、指定された名前の登録を続ける
+        return False
+    return True
+
+
 def _discard_expired(store: Path, name: str, now: float, strict: bool = False) -> bool:
     """その名前の登録の排他の中で期限を確かめ直し、過ぎていれば捨てて真。排他を持つ処理があれば待たずに偽。
 
-    項目を消せなければ偽（`strict` なら、その `LoginError` を投げる）。"""
+    項目を消せなければ偽（`strict` なら、その `LoginError` を投げる）。
+
+    確定の記録（`commit.json`）のあるディレクトリは、後始末まで済んだもの（`_commit_settled`）だけをディレクトリごと消し、Keychain の
+    項目には触れない（途中の項目は確定が突き合わせて消し終えており、今その名前にある項目は NDF が作ったと確かめられない）。
+    消せなければ見送る。後始末の済んでいない記録は、打ち直しが続けるので残す。登録する名前（`strict`）は、記録があれば
+    打ち直しの続きが登録済みとして返すので捨てない。"""
     try:
         with reg.locked(store, name, wait=0):
-            if not _expired(store, name, now) or _commit_path(store, name).exists():
-                return False  # 確定の途中（commit.json がある）は捨てない。打ち直しが続ける
+            if not _expired(store, name, now):
+                return False
+            if _commit_path(store, name).exists():
+                return not strict and _commit_settled(store, name) and _discard_settled(store, name)
             discard_pending(store, name)
             return True
     except reg.AccountLockTimeout:  # noqa: NDF401 ファイル: 処理中の登録は見送る
@@ -432,13 +461,17 @@ def _discard_after(store: Path, name: str, environ: Mapping[str, str]) -> None:
         pass
 
 
-def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
+def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: float, settle: Settle = None) -> Optional[Added]:
     """macOS: 確定の記録（`commit.json`）の続きから確定を続ける。新しいログインは始めない（I20）。
 
+    記録の有無は登録の排他の中で見直す。排他を待つ間にほかの名前の登録の掃除が、後始末まで済んだ記録を消していれば、
+    残っている登録から登録済みの結果を返す（登録が無いか登録し直しを待つ状態なら None。呼び手は記録の無い登録として続ける）。
     `account.json` まで置いた後なら後始末（前の世代の片付けと途中のディレクトリの削除）だけを続ける。それより前なら、
     確定を始めたときの登録が残っていること（世代が同じ）と、名前と本人がほかの登録と重ならないことを確かめ直してから続ける。
     外れれば確定を捨てて止まる（削除された登録を復活させない・重なる登録を確定しない）。"""
     with reg.locked(store, name):
+        if not _commit_path(store, name).is_file():
+            return _registered_result(store, name)
         rec = account_register.read_commit(store, name)
         if rec is None:  # 読めない記録は続きが分からない。途中の状態を捨てて 1 回目からやり直す
             discard_pending(store, name, environ)
@@ -457,6 +490,17 @@ def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: fl
         mac = account_register.MacCommit(environ, body, settle, rec, final_written=written)
         account_register.register_mac(store, name, _pending_config(store, name), who, now, mac)
         return added
+
+
+def _registered_result(store: Path, name: str) -> Optional[Added]:
+    """登録済みの結果（確定が済んだ登録）。登録が無いか、登録し直しを待つ（`needs_relogin`）か、読めなければ None。"""
+    try:
+        acc = reg.load(store, name)
+    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は登録済みとして返さない（呼び手が記録の無い登録として確かめる）
+        return None
+    if acc is None or acc.needs_relogin:
+        return None
+    return Added(name, needs_code=False, email=acc.email, org_name=acc.org_name or None)  # noqa: NDF501 ファイル: 組織名の無い本人は null
 
 
 def _start_over(name: str, why: str) -> LoginError:
@@ -541,7 +585,9 @@ def add(
     sweep_pending(store, now, raise_for=name)
     reg.check_name(name)
     if _commit_path(store, name).is_file():
-        return _continue_commit(store, name, environ, now, settle)
+        done = _continue_commit(store, name, environ, now, settle)
+        if done is not None:
+            return done
     check_name(store, name)
     if code is None:
         reg.ensure_free(store, name)  # 使用中の名前ではログインを始めない（認可を済ませた後に拒まない）
@@ -554,5 +600,63 @@ def logout(store: Path, name: str, environ: Mapping[str, str]) -> bool:
     claude = shutil.which(claude_adapter.CLAUDE)
     if claude is None:
         return False
-    p = _auth(claude, reg.account_dir(store, name), environ, "logout")
+    # 子へ渡す設定ディレクトリの文字列（I17）。macOS の Keychain の項目の名前はこの文字列から決まるので、削除の前に
+    # 確かめた項目（`check_item`）と同じ文字列を渡す（保存先が相対パスでも、確かめた項目と別の項目を指さない）
+    p = _auth(claude, reg.child_config_dir(store, name), environ, "logout")
     return p is not None and p.returncode == 0
+
+
+def _own_mark(store: Path, name: str) -> Optional[str]:
+    """今の登録の確定が本登録の項目へ付けた識別子（登録の世代）。識別子に使えない世代（旧い登録）や読めない登録は None。"""
+    try:
+        gen = reg.generation(store, name)
+    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は世代が分からない（項目を識別子で絞れない）
+        return None
+    return gen if keychain.valid_mark(gen) else None
+
+
+def _removal_failure(got: Union[keychain.Result, str], name: str) -> tuple[str, str]:
+    err = keychain_failure(got, name, remove=True)
+    return err.kind, str(err)
+
+
+def check_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[tuple[str, str]]:
+    """本登録の項目を消してよい対象か（I1。`security` は打たない）。拒めば (原因の種類, 文)。"""
+    refused = account_files.check_target(_target(store, name, environ))
+    return None if refused is None else _removal_failure(refused, name)
+
+
+def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> reg.Purged:
+    """本登録の項目のうち、今の登録の確定が付けた識別子（登録の世代）を持つものだけを消す。
+
+    削除はサービス名と識別子で検索して見つけた項目そのものを消す 1 回の `security` の起動で、上限の時間も 1 回分である
+    （`keychain.delete` の `mark`）。削除の直前に利用者が同じ主キーの項目を作り直しても、識別子の無いその項目は消さない
+    （自動で消すのは NDF が作ったものだけ。Value 6）。登録の世代が識別子に使えない（旧い登録・壊れた登録）ときは削除を打たない。
+    識別子の項目を消せなかった（見つからない・旧い登録）ときだけ、主キーの項目が残るかをもう 1 回引く。残っていれば消さずに
+    `Purged.left`（利用者への知らせ）を返し、呼び手は登録を外して知らせる（利用者に打ち直しを求めない。Value 1）。
+    `security` が失敗すれば `Purged.blocked`（原因の種類, 文）で、呼び手は登録を外さずに止まる。
+
+    2 回目の起動は、識別子の項目が見つからないときだけ増える。待つ上限は削除と合わせて 1 回分（`relay.keychain-prompt`）を
+    共有する。採らなかった案: 引かずに「残っているかもしれない」と毎回知らせる（起動は増えないが、項目が無い普通の打ち直しでも
+    確かめられない警告を出し、claude の更新で識別子が外れた資格情報が残っても、残ったかどうかを利用者が自分で調べることになる）。"""
+    target = _target(store, name, environ)
+    mark = _own_mark(store, name)
+    spent = 0.0
+    if mark is not None:
+        got = account_files.item_delete(target, mark=mark)
+        if isinstance(got, str) or got.kind != "ok":
+            return reg.Purged(blocked=_removal_failure(got, name))
+        if account_files.item_deleted(got):
+            return reg.Purged()  # 主キーの項目は識別子の付いたこの項目だった（主キーは一意）
+        spent = got.seconds
+    left = account_files.item_present(target, spent)
+    if account_files.item_missing(left):
+        return reg.Purged()
+    if isinstance(left, str) or left.kind != "ok":
+        return reg.Purged(blocked=_removal_failure(left, name))
+    key = account_files.item_key(target)
+    return reg.Purged(
+        left=f"Keychain に、この登録の確定が付けた識別子を持たない項目（アカウント名 {key['account']}・サービス名 {key['service']}）が"
+        f"残っている。NDF が作ったと確かめられないので消していない（登録は外した）。不要なら、キーチェーンアクセスでアカウント名と"
+        f"サービス名の両方が一致する項目を確かめて消す"
+    )
