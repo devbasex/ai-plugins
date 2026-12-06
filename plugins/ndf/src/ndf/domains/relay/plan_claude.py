@@ -38,7 +38,7 @@ CHANGED_WHY = {
 
 def _files(built: account_choice.Built) -> Callable[[bool], None]:
     """合成の一時ファイルと固定のファイル（とその払い出しのマーク）を、作ったものだと確かめて消す後始末。"""
-    return lambda _launched: account_choice.drop_made(built.settings_file, built.pin_file, built.owned)
+    return lambda _launched: account_choice.drop_made(built.owned)
 
 
 def _refused(name: str, code: str) -> AccountRefused:

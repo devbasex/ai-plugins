@@ -32,7 +32,7 @@ from ndf.domains.relay import (
     session_env,
     wrapper,
 )
-from ndf.domains.relay import wrapper_guard, wrapper_stop
+from ndf.domains.relay import cli_account, wrapper_guard, wrapper_stop
 from ndf.domains.relay import account_registry as reg
 from relay_children import LIMIT_LINE, FakeChild, Spawner, clock_ticks, make_settings, register
 
@@ -711,13 +711,13 @@ def test_5138_key_target_hands_paths_that_do_not_go_through_the_settings_link(tm
     (other / got.pin_file.name).write_text("利用者のファイル", encoding="utf-8")
     (target / got.pin_file.name.replace(".json", ".ok")).write_text(_mark_of(got), encoding="utf-8")
     assert account_choice.in_place(got.settings_file, got.pin_file, got.owned)
-    account_choice.drop_made(got.settings_file, got.pin_file, got.owned)
+    account_choice.drop_made(got.owned)
     assert list(target.iterdir()) == [] and (other / got.pin_file.name).exists()
 
 
 def _mark_of(got):
     """helper が作る払い出しのマークの本文（固定用ファイルの識別子）。"""
-    st = os.stat(got.pin_file)
+    st = os.stat(got.pin_file, follow_symlinks=False)
     return key_helper.mark_text((st.st_dev, st.st_ino))
 
 
@@ -726,26 +726,41 @@ def test_5138_cleanup_keeps_a_mark_the_helper_did_not_make(tmp_path):
     got, _, target = _linked_key(tmp_path)
     mark = target / got.pin_file.name.replace(".json", ".ok")
     mark.write_text("利用者のファイル", encoding="utf-8")
-    account_choice.drop_made(got.settings_file, got.pin_file, got.owned)
+    account_choice.drop_made(got.owned)
     assert [p.name for p in target.iterdir()] == [mark.name]
 
 
-def test_5138_cleanup_keeps_a_file_swapped_in_under_the_same_name(tmp_path, monkeypatch):
-    """r4-2: 識別子を確かめる間に同じ名前へ置き換わったファイルは消さず、元の名前に残す。"""
+@pytest.mark.parametrize("which", ["settings_file", "pin_file"])
+def test_5138_cleanup_keeps_a_file_that_replaced_the_one_it_made(tmp_path, which):
+    """r5-4: 作ったファイルを消して同じ名前に置き直したファイルは、同じ inode を使い回していても後始末で消さない。"""
     got, _, target = _linked_key(tmp_path)
-    real, kept = os.rename, tmp_path / "kept.pin.json"
+    path = getattr(got, which)
+    path.unlink()
+    path.write_text("利用者のファイル", encoding="utf-8")
+    account_choice.drop_made(got.owned)
+    assert path.read_text(encoding="utf-8") == "利用者のファイル"
+    assert [p.name for p in target.iterdir()] == [path.name]
 
-    def swap_first(src, dst, **kw):
-        if src == got.pin_file.name:  # 元のファイルを残したまま置き換える（消すと空いた inode を新しいファイルが再利用しうる）
-            real(got.pin_file, kept)
-            got.pin_file.write_text("利用者のファイル", encoding="utf-8")
-        real(src, dst, **kw)
 
-    monkeypatch.setattr(os, "rename", swap_first)
-    account_choice.drop_made(None, got.pin_file, got.owned)
-    monkeypatch.undo()
-    assert got.pin_file.read_text(encoding="utf-8") == "利用者のファイル" and kept.exists()
-    assert sorted(p.name for p in target.iterdir()) == sorted([got.pin_file.name, got.settings_file.name])
+def test_5138_cleanup_does_not_move_what_it_has_not_confirmed(tmp_path):
+    """r5-2・r5-5: 後始末は、作ったと確かめていないもの（同じ名前のディレクトリ）を元のパスから動かさず、退避の名前も残さない。"""
+    got, _, target = _linked_key(tmp_path)
+    got.pin_file.unlink()
+    got.pin_file.mkdir()
+    account_choice.drop_made(got.owned)
+    assert got.pin_file.is_dir() and [p.name for p in target.iterdir()] == [got.pin_file.name]
+
+
+def test_5138_the_helper_does_not_overwrite_a_mark_it_did_not_make(tmp_path):
+    """r5-1: 払い出しのマークは排他的に作り、本文が同じ固定用ファイルの識別子でない既存のファイルは書き換えずにキーを出さない。"""
+    got, _, target = _linked_key(tmp_path)
+    mark = target / got.pin_file.name.replace(".json", ".ok")
+    mark.write_text("利用者のファイル", encoding="utf-8")
+    assert not cli_account._mark_payout(got.pin_file)
+    assert mark.read_text(encoding="utf-8") == "利用者のファイル"
+    mark.unlink()
+    assert cli_account._mark_payout(got.pin_file) and cli_account._mark_payout(got.pin_file)  # 同じ起動の再払い出しは使い回す
+    assert mark.read_text(encoding="utf-8") == _mark_of(got)
 
 
 def test_5138_the_wrapper_does_not_launch_when_the_files_are_no_longer_in_place(tmp_path, monkeypatch):
@@ -756,7 +771,8 @@ def test_5138_the_wrapper_does_not_launch_when_the_files_are_no_longer_in_place(
 
 
 def test_5138_cleanup_does_not_touch_a_namesake_after_the_directory_moved(tmp_path):
-    """r3-3: 起動の用意の後に作ったディレクトリを移し、同じパスに同名のファイルを置いても、起動の直前の確かめは通らず、後始末は消さない。"""
+    """r3-3・r4-4: 起動の用意の後に作ったディレクトリを移し、同じパスに同名のファイルを置くと、起動の直前の確かめは通らない。
+    後始末は、移した先の作ったファイルを回収し、同じパスの同名のファイルには触れない。"""
     got, _, target = _linked_key(tmp_path)
     moved = tmp_path / "moved"
     target.rename(moved)
@@ -765,9 +781,9 @@ def test_5138_cleanup_does_not_touch_a_namesake_after_the_directory_moved(tmp_pa
         p.write_text("利用者のファイル", encoding="utf-8")
     assert not account_choice.in_place(got.settings_file, got.pin_file, got.owned)
     assert account_choice.reverify(got, tmp_path) == "key_record"
-    account_choice.drop_made(got.settings_file, got.pin_file, got.owned)
-    assert got.settings_file.exists() and got.pin_file.exists()
-    assert sorted(p.name for p in moved.iterdir()) == sorted([got.settings_file.name, got.pin_file.name])
+    account_choice.drop_made(got.owned)
+    assert got.settings_file.exists() and got.pin_file.exists() and list(moved.iterdir()) == []
+    account_choice.drop_made(got.owned)  # 何度呼んでもよい
 
 
 def test_5138_write_new_removes_what_it_made_when_closing_fails(tmp_path, monkeypatch):
@@ -804,12 +820,13 @@ def test_5138_key_target_does_not_delete_a_file_it_did_not_create(tmp_path, monk
     assert got == "key_record" and there.read_text(encoding="utf-8") == "利用者のファイル"
 
 
-def test_5138_the_sweep_does_not_count_a_longer_name_as_a_reference(tmp_path, monkeypatch):
-    """r4-5: 候補の名前の後ろに続きのある別の名前（`<名前>.bak`）を起動引数が使っていても、候補への参照としない。"""
+@pytest.mark.parametrize("tail", [".bak", "+backup", "~"])
+def test_5138_the_sweep_does_not_count_a_longer_name_as_a_reference(tmp_path, monkeypatch, tail):
+    """r4-5・r5-6: 候補の名前の後ろに続きのある別の名前（`<名前>.bak`・`<名前>+backup`）を起動引数が使っていても、候補への参照としない。"""
     d = tmp_path / "settings"
     d.mkdir()
     temp = _leftover(d, 1.0)
-    _sweep_sees(monkeypatch, [["claude", "--settings", f"/backup/{temp.name}.bak"]])
+    _sweep_sees(monkeypatch, [["claude", "--settings", f"/backup/{temp.name}{tail}"]])
     account_choice._sweep(d)
     assert not temp.exists()
 

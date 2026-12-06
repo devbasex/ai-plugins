@@ -117,21 +117,32 @@ def _acc_key_helper(a: argparse.Namespace) -> int:
 def _mark_payout(pin: Path) -> bool:
     """入れ子の `ndf plan` の払い出しのマーク（固定のファイルと同じ名前の `.pin.ok`。0600）を作る。作れなければ偽。
 
-    本文には固定のファイルの識別子を書く（`key_helper.mark_text`）。後始末はこれが合うマークだけを消し、利用者が置いた同名のファイルを消さない。
+    本文には固定のファイルの識別子を書く（`key_helper.mark_text`）。マークは排他的に作り、既にあれば、本文が同じ固定のファイルの
+    識別子（同じ起動の前の払い出し）のときだけ使い回す。違えば利用者が置いた同名のファイルなので、書き換えずにキーを出さない。
     """
     mark = pin.with_name(pin.name.removesuffix(".json") + ".ok")
     try:
         st = os.stat(pin, follow_symlinks=False)
-        fd = os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        data = key_helper.mark_text((st.st_dev, st.st_ino)).encode()
         try:
-            data = key_helper.mark_text((st.st_dev, st.st_ino)).encode()
-            if os.write(fd, data) != len(data):
-                return False
+            fd = os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        except FileExistsError:
+            return _same_mark(mark, data)
+        try:
+            return os.write(fd, data) == len(data)
         finally:
             os.close(fd)
     except OSError:  # noqa: NDF401 ファイル: マークを作れなければキーを出さない
         return False
-    return True
+
+
+def _same_mark(mark: Path, data: bytes) -> bool:
+    """既にあるマークの本文が `data` なら真（同じ起動の前の払い出しが作ったもの）。"""
+    fd = os.open(mark, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        return os.read(fd, len(data) + 1) == data
+    finally:
+        os.close(fd)
 
 
 def _acc_config_gate(a: argparse.Namespace) -> int:

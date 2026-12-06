@@ -101,11 +101,11 @@ class Target:
     pin_file: Optional[Path] = None
     held: Optional[str] = None
     version: Optional[str] = None  # キーの子を起動したときに確かめた Claude Code のバージョン（見回りの関所の判定に使う）
-    owned: Optional[account_choice.Owned] = None  # `settings_file`・`pin_file` を作ったディレクトリとファイルの識別子
+    owned: Optional[account_choice.Owned] = None  # `settings_file`・`pin_file` を作ったディレクトリとファイル（後始末まで開いたまま）
 
     def drop_files(self) -> None:
         """`--settings` の合成の一時ファイルと固定のファイル（とその払い出しのマーク）を、作ったものだと確かめて消す（子の終わり・起動の失敗）。"""
-        account_choice.drop_made(self.settings_file, self.pin_file, self.owned)
+        account_choice.drop_made(self.owned)
 
 
 class GateFailed(OSError):
