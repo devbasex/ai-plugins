@@ -144,107 +144,27 @@ class FakeKeychain:
         return subprocess.CompletedProcess(args, 0, out + "\n", "")
 
 
-def test_create_then_read_round_trips_a_multiline_json(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_write_then_read_round_trips_a_multiline_json(monkeypatch: pytest.MonkeyPatch) -> None:
     value = '{\n  "claudeAiOauth": {"accessToken": "fake-access-value", "refreshToken": "fake-refresh-value"}\n}'
     monkeypatch.setattr(keychain.subprocess, "run", FakeKeychain())
-    assert keychain.create(CONF, ENV, value, 10).kind == "ok"
+    assert keychain.write(CONF, ENV, value, 10).kind == "ok"
     assert keychain.read(CONF, ENV, 10).value == value
 
 
-def test_create_passes_hex_on_stdin_only_and_does_not_update(fake) -> None:
+def test_write_passes_hex_on_stdin_only(fake) -> None:
     f = fake(0)
-    got = keychain.create(CONF, ENV, SECRET, 120)
+    got = keychain.write(CONF, ENV, SECRET, 120)
     assert got.kind == "ok"
     call = f.calls[0]
     assert call["args"] == [keychain.SECURITY, "-i"]
     assert all("fake-access-value" not in a and SECRET.encode().hex() not in a for a in call["args"])
-    assert call["input"] == f'add-generic-password -a "alice" -s "{SERVICE}" -X "{SECRET.encode().hex()}"\n'
+    assert call["input"] == f'add-generic-password -U -a "alice" -s "{SERVICE}" -X "{SECRET.encode().hex()}"\n'
     assert call["timeout"] == 120
 
 
-def test_create_fails_when_the_item_already_exists(fake) -> None:
-    fake(45)
-    assert keychain.create(CONF, ENV, SECRET, 120).kind == "failed"
-
-
-KEYCHAIN_FILE = "/Users/alice/Library/Keychains/other.keychain-db"
-ATTRS = f'keychain: "{KEYCHAIN_FILE}"\nversion: 512\nclass: "genp"\n'
-
-
-def test_update_names_the_keychain_that_holds_the_item(fake) -> None:
-    f = fake((0, ATTRS), 0)
-    got = keychain.update(CONF, ENV, SECRET, 120)
-    assert got.kind == "ok"
-    assert f.calls[0]["args"] == [keychain.SECURITY, "find-generic-password", "-a", "alice", "-s", SERVICE]
-    assert f.calls[1]["args"] == [keychain.SECURITY, "-i"]
-    assert f.calls[1]["input"] == (f'add-generic-password -U -a "alice" -s "{SERVICE}" -X "{SECRET.encode().hex()}" "{KEYCHAIN_FILE}"\n')
-
-
-def test_update_reads_a_hex_keychain_path(fake) -> None:
-    path = "/Users/アリス/Library/Keychains/login.keychain-db"
-    f = fake((0, f'keychain: 0x{path.encode().hex().upper()}  "/Users/\\343..."\n'), 0)
-    assert keychain.update(CONF, ENV, SECRET, 120).kind == "ok"
-    assert f.calls[1]["input"].endswith(f' "{path}"\n')
-
-
-def test_update_does_not_create_when_the_item_is_missing(fake) -> None:
-    f = fake(44)
-    assert keychain.update(CONF, ENV, SECRET, 120).kind == "not_found"
-    assert len(f.calls) == 1
-
-
-@pytest.mark.parametrize("attrs", ["version: 512\n", 'keychain: "/a\\042b"\n'])
-def test_update_fails_without_a_usable_keychain_path(fake, attrs: str) -> None:
-    f = fake((0, attrs))
-    assert keychain.update(CONF, ENV, SECRET, 120).kind == "failed"
-    assert len(f.calls) == 1
-
-
-def test_update_reports_the_failure_of_the_write(fake) -> None:
-    # 更新に失敗すると security は同じ Keychain へ作ろうとして重複（45）で終わる。ok にしない
-    fake((0, ATTRS), 45)
-    assert keychain.update(CONF, ENV, SECRET, 120).kind == "failed"
-
-
-def test_update_passes_only_the_time_left(fake, monkeypatch: pytest.MonkeyPatch) -> None:
-    now = [1000.0]
-    monkeypatch.setattr(keychain.time, "monotonic", lambda: now[0])
-    f = fake((0, ATTRS), 0)
-    real = f.__call__
-
-    def slow(args: list[str], **kw: Any) -> subprocess.CompletedProcess:
-        done = real(args, **kw)
-        now[0] += 30
-        return done
-
-    monkeypatch.setattr(keychain.subprocess, "run", slow)
-    keychain.update(CONF, ENV, SECRET, 120)
-    assert [c["timeout"] for c in f.calls] == [120, 90]
-
-
-def test_update_stops_without_security_when_no_time_is_left(fake, monkeypatch: pytest.MonkeyPatch) -> None:
-    now = [1000.0]
-    monkeypatch.setattr(keychain.time, "monotonic", lambda: now[0])
-    f = fake((0, ATTRS), 0)
-    real = f.__call__
-
-    def slow(args: list[str], **kw: Any) -> subprocess.CompletedProcess:
-        done = real(args, **kw)
-        now[0] += 120
-        return done
-
-    monkeypatch.setattr(keychain.subprocess, "run", slow)
-    assert keychain.update(CONF, ENV, SECRET, 120).kind == "timeout"
-    assert len(f.calls) == 1
-
-
-# `-X ""` までの頭のバイト数が奇数になるよう 6 文字のアカウント名を使う（16 進は 2 文字ずつ増えるため）
-LIMIT_ENV = {"USER": "alicex"}
-
-
 def _payload_for(line_bytes: int) -> str:
-    """改行を除いた `create` の 1 行（アカウント名は `LIMIT_ENV`）がちょうど `line_bytes` バイトになる、ASCII の資格情報。"""
-    head = len(f'add-generic-password -a "{LIMIT_ENV["USER"]}" -s "{SERVICE}" -X ""'.encode())
+    """改行を除いた `write` の 1 行がちょうど `line_bytes` バイトになる、ASCII の資格情報。"""
+    head = len(f'add-generic-password -U -a "alice" -s "{SERVICE}" -X ""'.encode())
     hex_len = line_bytes - head
     assert hex_len % 2 == 0
     return "x" * (hex_len // 2)
@@ -252,27 +172,20 @@ def _payload_for(line_bytes: int) -> str:
 
 def test_line_at_the_limit_is_passed(fake) -> None:
     payload = _payload_for(keychain.LINE_LIMIT)
-    assert keychain.line_fits(CONF, LIMIT_ENV, payload)
+    assert keychain.line_fits(CONF, ENV, payload)
     f = fake(0)
-    assert keychain.create(CONF, LIMIT_ENV, payload, 10).kind == "ok"
+    assert keychain.write(CONF, ENV, payload, 10).kind == "ok"
     assert len(f.calls[0]["input"].rstrip("\n").encode()) == keychain.LINE_LIMIT
 
 
 def test_line_over_the_limit_is_too_long_without_security(fake) -> None:
     # 16 進は 2 文字ずつ増えるので、上限を 1 バイト越える行はアカウント名を 1 文字長くして作る
     payload = _payload_for(keychain.LINE_LIMIT)
-    longer = {"USER": LIMIT_ENV["USER"] + "y"}
+    longer = {"USER": "alicex"}
     assert not keychain.line_fits(CONF, longer, payload)
     f = fake(0)
-    assert keychain.create(CONF, longer, payload, 10).kind == "too_long"
+    assert keychain.write(CONF, longer, payload, 10).kind == "too_long"
     assert f.calls == []
-
-
-def test_update_line_over_the_limit_is_too_long(fake) -> None:
-    # create で上限ちょうどの値は、update が足す `-U` と Keychain のファイルの分だけ上限を越える
-    f = fake((0, ATTRS))
-    assert keychain.update(CONF, LIMIT_ENV, _payload_for(keychain.LINE_LIMIT), 10).kind == "too_long"
-    assert len(f.calls) == 1
 
 
 def test_line_fits_does_not_start_security(fake) -> None:
@@ -281,27 +194,70 @@ def test_line_fits_does_not_start_security(fake) -> None:
     assert f.calls == []
 
 
+DELETE = [keychain.SECURITY, "delete-generic-password", "-a", "alice", "-s", SERVICE]
+LOOKUP = [keychain.SECURITY, "find-generic-password", "-s", SERVICE]
+
+
 def test_delete_names_the_item_by_account_and_service(fake) -> None:
     f = fake(0)
     assert keychain.delete(CONF, ENV, 120).kind == "ok"
-    assert [c["args"] for c in f.calls] == [
-        [keychain.SECURITY, "delete-generic-password", "-a", "alice", "-s", SERVICE],
-    ]
+    assert [c["args"] for c in f.calls] == [DELETE]
 
 
-def test_delete_never_falls_back_to_the_service_only(fake) -> None:
-    # サービス名だけではオーナーを確かめられないので、別のアカウント名の項目は残す。打ち直しも同じ項目だけを指す
+def test_delete_is_ok_when_no_item_of_the_service_is_left(fake) -> None:
+    # 打ち直しも同じ主キーだけを消しにいき、サービス名の項目が残っていなければ ok
     f = fake(44, 44)
     assert keychain.delete(CONF, ENV, 120).kind == "ok"
-    assert keychain.delete(CONF, ENV, 120).kind == "ok"
-    assert [c["args"] for c in f.calls] == [
-        [keychain.SECURITY, "delete-generic-password", "-a", "alice", "-s", SERVICE],
-    ] * 2
+    assert [c["args"] for c in f.calls] == [DELETE, LOOKUP]
+
+
+def test_delete_keeps_an_item_of_another_account_and_fails(fake) -> None:
+    # 登録のときと USER が違うと主キーで見つからない。サービス名の項目は消さず、成功にもしない
+    f = fake(44, 0)
+    assert keychain.delete(CONF, ENV, 120).kind == "failed"
+    assert [c["args"] for c in f.calls] == [DELETE, LOOKUP]
+
+
+def test_delete_reports_a_failed_lookup(fake) -> None:
+    fake(44, 36)
+    assert keychain.delete(CONF, ENV, 120).kind == "locked"
 
 
 def test_delete_returns_other_failures(fake) -> None:
     f = fake(36)
     assert keychain.delete(CONF, ENV, 120).kind == "locked"
+    assert len(f.calls) == 1
+
+
+def test_delete_passes_only_the_time_left(fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(keychain.time, "monotonic", lambda: now[0])
+    f = fake(44, 44)
+    real = f.__call__
+
+    def slow(args: list[str], **kw: Any) -> subprocess.CompletedProcess:
+        done = real(args, **kw)
+        now[0] += 30
+        return done
+
+    monkeypatch.setattr(keychain.subprocess, "run", slow)
+    keychain.delete(CONF, ENV, 120)
+    assert [c["timeout"] for c in f.calls] == [120, 90]
+
+
+def test_delete_stops_without_security_when_no_time_is_left(fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(keychain.time, "monotonic", lambda: now[0])
+    f = fake(44, 44)
+    real = f.__call__
+
+    def slow(args: list[str], **kw: Any) -> subprocess.CompletedProcess:
+        done = real(args, **kw)
+        now[0] += 120
+        return done
+
+    monkeypatch.setattr(keychain.subprocess, "run", slow)
+    assert keychain.delete(CONF, ENV, 120).kind == "timeout"
     assert len(f.calls) == 1
 
 
@@ -340,7 +296,7 @@ def test_timeout_reports_the_limit(fake) -> None:
 
 def test_stderr_is_not_kept(fake) -> None:
     fake(1)
-    got = keychain.create(CONF, ENV, SECRET, 10)
+    got = keychain.write(CONF, ENV, SECRET, 10)
     assert "stderr" not in repr(got) and got.value == ""
 
 
@@ -353,19 +309,6 @@ def test_default_keychain_path_strips_quotes_and_is_kept(fake) -> None:
     second = keychain.default_keychain_path(10, 60)
     assert str(first) == str(second) == "/Users/alice/Library/Keychains/login.keychain-db"
     assert [c["args"] for c in f.calls] == [[keychain.SECURITY, "default-keychain", "-d", "user"]]
-
-
-def test_default_keychain_path_follows_a_change_after_retry_after(fake, monkeypatch: pytest.MonkeyPatch) -> None:
-    now = [1000.0]
-    monkeypatch.setattr(keychain.time, "monotonic", lambda: now[0])
-    f = fake((0, '"/old.keychain-db"'), (0, '"/new.keychain-db"'))
-    assert str(keychain.default_keychain_path(10, 60)) == "/old.keychain-db"
-    now[0] += 59
-    assert str(keychain.default_keychain_path(10, 60)) == "/old.keychain-db"
-    assert len(f.calls) == 1
-    now[0] += 2
-    assert str(keychain.default_keychain_path(10, 60)) == "/new.keychain-db"
-    assert len(f.calls) == 2
 
 
 def test_default_keychain_path_waits_before_retrying(fake, monkeypatch: pytest.MonkeyPatch) -> None:
