@@ -26,7 +26,7 @@ core/route/launch_scripts.py・progress/units_invoke.py・progress/invoke.py   �
 core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 ```
 
-依存の向き: `fix_brief` と `round_lint` は、`criteria_decide`・`round_tests`・`core/route/lint.py`・`core/issue_docs.py` へ向かい、`crossreview` の上位（`drive`・`cli`）から呼ばれる。逆向きの依存は作らない。`round_tests` は `round_lint` を知らず、静的解析は呼び出しの関数（`LintStep`）として受け取る。循環は無い。
+依存の向き: `fix_brief` と `round_lint` は、`criteria_decide`・`round_tests`・`core/route/lint.py`・`core/issue_docs.py` へ向かう。この 2 つは、`crossreview` の上位（`drive`・`cli`）から呼ばれる。逆向きの依存は作らない。`round_tests` は `round_lint` を知らず、静的解析は呼び出しの関数（`LintStep`）として受け取る。循環は無い。
 
 分け方の理由: 修正の入力は修正担当と worker の両方から呼ぶので、`fixer.py` に置かず新しいファイルにする（決定 1）。静的解析は `round_tests.py`（404 行）に足すと、テストの選び方と静的解析の実行が 1 つのファイルに混ざるので、別ファイルにする（決定 9）。`hold` の本体は新しいファイルを作らず、指摘の行を持つ `FindingJournal` の 1 メソッドにする（指摘の行を書き換える責務が 1 か所に残る）。
 
@@ -51,7 +51,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `domains/crossreview/store.py` | 変更 | 状態ファイルの `fixer_session` を読み書きできる形にする | — | `store` | 欄の定数 `FIXER_SESSION` |
 | `domains/crossreview/resume_decide.py` | 変更 | 会話の記録の読み込みと、新しい会話の理由を足す | — | `resume_decide` | `choose`・`previous_of`・`record_of`（新設） |
 | `domains/records/mvv_decide.py` | 変更 | 見送りの区分 `design_gap` を決めた区分に入れる | — | `mvv_decide` | `DEFER_DESIGN_GAP`・`DEFER_HUMAN`・`DEFERS`・`_SETTLED_DEFERS`・`review_entry` |
-| `progress/gate/checks.py` | 変更 | リリース承認ゲートを、出所 `design_gap` の保留で省かない | — | `checks` | `check_design_gap_holds`（新設）・`MvvFacts` の欄 |
+| `progress/gate/checks.py` | 変更 | 出所 `design_gap` の保留が 1 件でもあれば、リリース承認ゲートを MVV 判定で省かない | — | `checks` | `check_design_gap_holds`（新設）・`MvvFacts` の欄 |
 | `progress/gate/asking.py`・`adapters/github.py` | 変更 | 承認資料に「開いている設計の不足」の欄を足す | — | `asking`・`GitHub` | `design_gap_lines`・`GitHub.titled_issues`（どちらも新設） |
 | `core/route/launch_scripts.py`・`progress/units_invoke.py`・`progress/invoke.py` | 変更 | 既定のレビューの起動へ `--issue` と `--lint-log-dir` を足す | — | `launch_scripts`・`units_invoke`・`invoke` | `review_command`・`_review_command` |
 | `core/worker.py`・`contracts/worker/kinds.json` | 変更 | 作業 `review-fix` を足す | — | `worker` | `KIND_RULES`・`kinds.json` の行 |
@@ -61,7 +61,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 
 満たす決定: 決定 1・2・3・5・11、受け入れ条件 1〜3・5・6・19・22、不変条件 I1
 
-分け方の理由: 設計書は `fix_brief` を「純粋な関数」とする（決定 1）。探索（作業場所の `issues/` を読む）と行の組み立てを同じファイルに置くが、不変条件 I1 が指すのは行を組む `fixer_lines` と `reviewer_lines` で、この 2 つは入力の値だけで決まる純粋な関数にする。探索の `find_docs` だけがファイルを読む。探索を `cli.py` に置くと `run` と `brief` で同じ処理が 2 か所に分かれ、`cli.py`（949 行）も大きくなる。設計書の「純粋な関数」の語は、行の組み立てに限る。
+分け方の理由: 設計書は `fix_brief` を「純粋な関数」とする（決定 1）。探索（作業場所の `issues/` を読む）と行の組み立ては、同じファイルに置く。ただし不変条件 I1 が指すのは、行を組む `fixer_lines` と `reviewer_lines` である。この 2 つは、入力の値だけで決まる純粋な関数にする。探索の `find_docs` だけがファイルを読む。探索を `cli.py` に置くと `run` と `brief` で同じ処理が 2 か所に分かれ、`cli.py`（949 行）も大きくなる。設計書の「純粋な関数」の語は、行の組み立てに限る。
 
 ### 関数の仕様
 
@@ -114,7 +114,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 
 満たす決定: 決定 2・3・4・6・11、受け入れ条件 1〜4・19
 
-分け方の理由: 文の本文は `review-criteria.json` に置き、取得は既存の `fixer_tests_by_run()` と同じ形の小さな関数にする（決定 1）。`threat_scope` の検証は `focus_of`・`fixer_sessions_of` と同じく `criteria_decide` に置き、信頼できる置き方の判定は `limits` と同じ `settings.read_settings` に置く。引数と実行を分ける既存の分け方（`cli_args.py` と `cli.py`）に従う。
+分け方の理由: 文の本文は `review-criteria.json` に置き、取得は既存の `fixer_tests_by_run()` と同じ形の小さな関数にする（決定 1）。`threat_scope` の検証は、`focus_of`・`fixer_sessions_of` と同じく `criteria_decide` に置く。信頼できる置き方の判定は、`limits` と同じ `settings.read_settings` に置く。引数と実行を分ける既存の分け方（`cli_args.py` と `cli.py`）に従う。
 
 ### 関数の仕様
 
@@ -136,7 +136,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
   - 事前条件: `raw` は `review.json` を読んだ辞書。
   - 事後条件: キーが無ければ空文字。文字列なら前後の空白を除いた値。文字列でない値は `ReviewDeclInvalid`。
 - `read_settings`（変える前は `threat_scope` を読まない）
-  - 事後条件: `.ndf` か `review.json` がシンボリックリンクのとき、またはたどった先の実体が `worktree` の中にあるとき、`threat_scope` の値も形も検証せず `threat_ignored` を真にして空文字を返す。そうでなければ `threat_scope_of` の値を返す。
+  - 事後条件: `.ndf` か `review.json` がシンボリックリンクのとき、またはたどった先の実体が `worktree` の中にあるときは、`threat_scope` の値も形も検証しない。このとき `threat_ignored` を真にして空文字を返す。そうでなければ `threat_scope_of` の値を返す。
 - `cmd_brief`
   - 事前条件: `--out` が書ける場所。
   - 事後条件: `--out` のファイルは、先頭の見出し行（`PR #<番号> の修正の入力`）の次に、`fix_brief.fixer_lines` の出力と同じ行を持つ。
@@ -244,11 +244,11 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `_launch_fixer` | `fixer.py` | 変更 | シグネチャは同じ | 続けるかの判断へ「最初の起動の理由」を渡す |
 | `_remember` | `fixer.py` | 新設 | `_remember(run: FixRun) -> None` | `run.fixer_last`・`run.fixer_growth` を `run.data["fixer_session"]` へ写す |
 | `choose` | `resume_decide.py` | 変更 | `choose(previous: Optional[Previous], growth: int, margin: int, first: str = FIRST) -> Choice` | 前の記録が無いとき、理由に `first` を使う |
-| `previous_of` | `resume_decide.py` | 新設 | `previous_of(raw: object, pool: str) -> Resumed` | 状態ファイルの記録を、今の区分で読む |
+| `previous_of` | `resume_decide.py` | 新設 | `previous_of(raw: object, pool: str) -> Resumed` | 状態ファイルの記録を、今のラウンドの区分で読む |
 | `record_of` | `resume_decide.py` | 新設 | `record_of(previous: Previous, pool: str, growth: int) -> dict[str, Any]` | 状態ファイルへ書く形にする |
 | `Resumed` | `resume_decide.py` | 新設 | `class Resumed(NamedTuple): previous: Optional[Previous]; growth: int; first: str` | 読んだ結果。`first` は最初の起動の理由（`FIRST` か `OTHER`） |
 
-- `_fix_prompt`: 変える前は、指示に設計文書・PR の範囲・脅威の範囲が無く、結果の形の `defer` は 3 つだけである。変えた後は、`fixer_block` の次、`unit_block` の前に `fix_brief.fixer_lines(replace(run.cfg.brief, design_pr=run.cfg.every_section))` の行を入れ、結果の形へ `_defer_shape` の文字列と、設計の PR でないときだけ `design_decision`・`design_missing` を足す。
+- `_fix_prompt`: 変える前は、指示に設計文書・PR の範囲・脅威の範囲が無く、結果の形の `defer` は 3 つだけである。変えた後は、`fixer_block` の次、`unit_block` の前に `fix_brief.fixer_lines(replace(run.cfg.brief, design_pr=run.cfg.every_section))` の行を入れる。結果の形へは、 `_defer_shape` の文字列と、設計の PR でないときだけ `design_decision`・`design_missing` を足す。
 - `_remember`
   - 事前条件: `run.fixer_last` が `None` でない。
   - 事後条件: `run.cfg.settings.fixer_sessions` が真で `run.cfg.round_pool` が空でないときだけ、`run.data["fixer_session"]` が `record_of` の値になる。そうでなければ何も書かない。
@@ -256,7 +256,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 - `previous_of`
   - 事後条件: `raw` が辞書でなく、`pool` が空、または欄の型が違うときは `Resumed(None, 0, FIRST)`。記録の `pool` が今の `pool` と違えば `Resumed(None, 0, OTHER)`。同じなら `Previous` を作り、`growth` を整数で返す（整数でなければ 0）。
 
-詳細設計で決めたこと: 記録の `choice`（最初に選んだモデルと effort）は、`ChoiceRun.meta` が返す辞書を使用量ログの行のためにだけ保存し、続けるときに `ChoiceRun` を作り直さない。続ける会話の `carry` は `None` にし、`_fixer_launch` の既存の分岐（`held.chosen.choice is None` ならモデルを指定しない）を使う。この形にするのは、`ChoiceRun` を JSON から復元する手段が既存に無く、新しく作ると選び方の規則が 2 か所に分かれるためである。代償は、続けた会話で最初のモデルを明示しない点である。
+詳細設計で決めたこと: 記録の `choice`（最初に選んだモデルと effort）には、`ChoiceRun.meta` が返す辞書を、使用量ログの行のためにだけ保存する。続けるときに `ChoiceRun` を作り直さない。続ける会話の `carry` は `None` にし、`_fixer_launch` の既存の分岐（`held.chosen.choice is None` ならモデルを指定しない）を使う。この形にするのは、`ChoiceRun` を JSON から復元する手段が既存に無く、新しく作ると選び方の規則が 2 か所に分かれるためである。代償は、続けた会話で最初のモデルを明示しない点である。
 
 ### 異常系の処理
 
@@ -289,14 +289,14 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | --- | --- | --- | --- |
 | `previous_of` | 同じ区分の記録から `Previous` を作る | 区分が違えば `OTHER`、記録が無ければ `FIRST` | 型が違う記録は `FIRST` |
 | `choose` | `first` を渡すと、記録が無いときの理由が `first` | 記録があれば `first` を見ない | — |
-| `_remember` | 区分があるときだけ書く | `fixer_sessions` 偽・区分が空は書かない（空の区分どうしを同じと見ない） | — |
+| `_remember` | ラウンドの区分があるときだけ書く | `fixer_sessions` 偽・ラウンドの区分が空は書かない（空の区分どうしを同じと見ない） | — |
 | `_fix_prompt` | 修正の入力の行と `design_gap` の選択肢が入る | 設計の PR は `design_gap` の選択肢が無い | — |
 
 ## ラウンドの静的解析（`round_lint.py`・`round_tests.py`・`drive_tests.py`）
 
 満たす決定: 決定 9、受け入れ条件 13〜15・20、不変条件 I3
 
-分け方の理由: テストの共有ループ（試す回数 `cross-review.test-fix-attempts` の数え）は `round_tests.run_round_tests` が持つので、静的解析をそのループに差し込む（回数を 2 か所で数えない。決定 9 の「共有」）。実行・判定・記録は `round_lint.py` に分け、`round_tests` は呼び出しの関数 `LintStep` だけを受け取る。
+分け方の理由: テストの共有ループ（試す回数 `cross-review.test-fix-attempts` の数え）は、`round_tests.run_round_tests` が持つ。そこで、静的解析をそのループに差し込む（回数を 2 か所で数えない。決定 9 の「共有」）。実行・判定・記録は `round_lint.py` に分け、`round_tests` は呼び出しの関数 `LintStep` だけを受け取る。
 
 ### 関数の仕様
 
@@ -429,9 +429,9 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 
 - `lint_resume`: 最後のラウンドの `verdict` が `errored`、`tests.status` が `TESTS_SETTLED`、`lint.status` が `not_run`、`lint.head` が今の HEAD で、レビューの条件が同じときだけ真。
 - `reusable_record`: 変える前は HEAD・基点・相手役・重点・MVV・テストの記録だけを見る。変えた後は、記録に `inputs` が無ければ偽（旧版の記録）、あれば `inputs` が今の値と等しいときだけ次の判定へ進む。`inputs` が `None` で渡された呼び出し（既存のテスト）は今のとおり判定する。
-- `_reusable`: `reusable_record` の後に、`drive_tests.lint_recorded` で今の HEAD と設定の合格の記録を探す。無ければ真のまま返し、返す前に `ensure_lint` で静的解析を 1 回実行する（決定 12。回し直さない）。落ちれば `lint_failed` か `errored` で終える。
+- `_reusable`: `reusable_record` の後に、`drive_tests.lint_recorded` で今の HEAD と設定の合格の記録を探す。無ければ、ラウンドは回し直さず、返す前に `ensure_lint` で静的解析を 1 回実行する（決定 12）。通れば真のまま返す。落ちれば `lint_failed` か `errored` で終える。
 
-詳細設計で決めたこと: `_lint_resume` が返したラウンドは、新しいラウンドの枠を使わず、`rd.resumed_slot` の番号で相手役と修正担当を起動せずに続ける。共有の数えは記録の `attempts` から戻す（決定 9）。
+詳細設計で決めたこと: `_lint_resume` が返したラウンドは、新しいラウンドの枠を使わず、`rd.resumed_slot` の番号で続ける。相手役と修正担当は起動しない。共有の数えは記録の `attempts` から戻す（決定 9）。
 
 ### 異常系の処理
 
@@ -453,7 +453,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 
 満たす決定: 決定 6・7、受け入れ条件 7〜9・11、不変条件 I2
 
-分け方の理由: 指摘の行を書き換える処理は `FindingJournal` に集める。例外の判定（保護の種類か、C・P の番号か）は行の値だけで決まる純粋な関数にし、取り込み（`apply_fix`）と `hold` の両方から呼ぶ。区分の集合への追加は `mvv_decide.py` の定数 2 か所（`DEFERS`・`_SETTLED_DEFERS`）だけで済み、`finish_decide` の欠けと保留の判定は変えない（`_left_open` は `unresolved` だけを欠けに数え、`_held` は `defer_holds` を使うため）。
+分け方の理由: 指摘の行を書き換える処理は `FindingJournal` に集める。例外の判定（保護の種類か、C・P の番号か）は行の値だけで決まる純粋な関数にし、取り込み（`apply_fix`）と `hold` の両方から呼ぶ。区分の集合への追加は、`mvv_decide.py` の定数 2 か所（`DEFERS`・`_SETTLED_DEFERS`）だけで済む。`finish_decide` の欠けと保留の判定は変えない（`_left_open` は `unresolved` だけを欠けに数え、`_held` は `defer_holds` を使うため）。
 
 ### 関数の仕様
 
