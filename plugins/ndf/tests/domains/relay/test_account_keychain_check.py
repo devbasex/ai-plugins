@@ -400,3 +400,21 @@ def test_5138_10_a_hold_set_by_another_wrapper_during_the_round_removes_the_cand
     monkeypatch.setattr(reader, "_held_until", held_until)
     assert reader.read(0.0, True).candidates() == []
     assert reader.recheck("work1") == "unusable"
+
+
+def test_5138_10_a_hold_set_while_recheck_reads_the_keychain_is_not_passed(tmp_path, mac, monkeypatch):
+    """子を止める直前の確かめ（`recheck`）が Keychain を読む間に、別のラッパーが外した名前は、読み取りが成功しても通さない。"""
+    w = _world(tmp_path)
+    monkeypatch.setattr(li.time, "monotonic", lambda: 1000.0)
+    reader = _reader(w)
+    held: dict = {}
+    monkeypatch.setattr(reader, "_held_until", lambda generations, now: dict(held))
+    assert reader.read(0.0, True).candidates() == ["work1"]
+    fake = af.keychain.read
+
+    def read_then_held(config_dir, environ, seconds):
+        held["work1"] = 10.0**18  # 読んでいる間に、別のラッパーが認証の失敗で外した
+        return fake(config_dir, environ, seconds)
+
+    monkeypatch.setattr(af.keychain, "read", read_then_held)
+    assert reader.recheck("work1") == "unusable"

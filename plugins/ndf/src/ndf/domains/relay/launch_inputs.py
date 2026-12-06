@@ -223,15 +223,19 @@ class Reader:
     def recheck(self, name: str) -> Optional[str]:
         """1 つの名前へ `ready` を打ち直してキャッシュを置き換え、理由の符号（起動できれば None）を返す（子を止める直前の確かめ）。
 
-        候補を読んだ後に別のラッパーがその名前を外していれば（認証の失敗など）、`ready` を打たずに `unusable` を返す。"""
+        別のラッパーがその名前を外していれば（認証の失敗など）、`unusable` を返す。外した記録は `ready` の前と後の 2 回見る。
+        前は、外れた名前のために `security` を打たないため。後は、macOS で `ready` が Keychain を読む間に外された名前を通さないため。"""
         loaded = self._loaded()
         acc = loaded.get(name)
         if acc is None:
             return "unusable"
-        if name in self._held_until({n: a.generation for n, a in loaded.items()}, self._now):
+        generations = {n: a.generation for n, a in loaded.items()}
+        if name in self._held_until(generations, self._now):
             return "unusable"  # 候補を読んだ後に、別のラッパーが外した
         got = self._probe(acc, None)
         self.inputs.launch[name] = got
+        if got.result is None and name in self._held_until(generations, self._now):
+            return "unusable"  # 確かめの間に、別のラッパーが外した
         return got.result
 
     def recheck_fallback(self, name: str) -> Optional[str]:
