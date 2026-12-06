@@ -750,8 +750,7 @@ def _resume_body(
     got = account_files.item_read(_target(store, name, environ, pending=True))
     if account_files.item_missing(got):
         return None, _start_over(name, "途中の資格情報が無くなっていた")
-    if isinstance(got, str) or got.kind != "ok":
-        raise keychain_failure(got, name)
+    account_register.require_ok(got, name)
     body = _parse_body(got.value)
     if body is None or account_files.body_digest(body) != rec["pending_digest"]:
         return None, LoginError(
