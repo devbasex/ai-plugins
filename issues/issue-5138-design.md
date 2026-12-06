@@ -53,7 +53,7 @@ graph TD
         S["一時ファイルの掃除"]
         A["登録・起動の前の確かめ・使用率の取得"]
     end
-    P["プロセスの情報の読み取り（procinfo.py、新設）<br/>psutil で読む。Linux も macOS も同じ経路"]
+    P["プロセスの情報の読み取り（procinfo.py、新設）<br/>macOS は psutil、Linux の親子と起動引数は /proc を直に読む。呼び手は同じ関数"]
     F["資格情報の保存先（account_files.py）<br/>Linux はファイル、macOS は Keychain"]
     K["Keychain の読み書き（adapters/keychain.py、新設）<br/>security コマンドを claude と同じ形で打つ"]
     N --> P
@@ -66,7 +66,7 @@ graph TD
 
 この設計では、実装を終えた後に次の形にする。
 
-- ラッパーの中でプロセスの情報を読む処理を、新設する `procinfo.py` の 1 か所に集め、psutil で読む。Linux も macOS も同じ経路を通り、`/proc` を直に読む箇所はラッパーの中に残らない
+- ラッパーの中でプロセスの情報を読む処理を、新設する `procinfo.py` の 1 か所に集める。macOS は psutil で読み、Linux の親子と起動引数は `procinfo.py` の中で `/proc` を直に読む（決定 2）。呼び手は Linux も macOS も同じ関数を通り、`procinfo.py` の外で `/proc` を直に読む箇所はラッパーの中に残らない
 - claude かどうかは、プロセスの名前が `claude` か、実行ファイルのパスがネイティブインストールの形（`…/claude/versions/<バージョン>`）かで見分ける。ラッパーの子の判定とシェルの数の両方が同じ関数を使う
 - 資格情報の読み書きは `account_files.py` に集め、OS で保存先を選ぶ。macOS では、子へ渡す `CLAUDE_CONFIG_DIR` の文字列から、claude と同じ規則で Keychain の項目の名前を求める。NDF はその項目を読み書きする。呼び手（登録・起動の前の確かめ・使用率の取得）は保存先の違いを知らない
 - 登録では、登録の途中の設定ディレクトリでログインした項目を、確定のときに本登録の設定ディレクトリの項目へ移す。登録を完了できないときは、理由と次にすることを出して止まり、途中の項目を残さない
@@ -121,7 +121,7 @@ graph TD
 
 | 要素 | 責務 |
 | --- | --- |
-| プロセスの情報の読み取り（`domains/relay/procinfo.py`、新設） | psutil で、親の pid・claude かどうか・親ごとの子の一覧・起動引数・作業ディレクトリ・掃除に使う起動引数の一覧を読む。読めないプロセスを持ち主で分ける判定は、このファイルだけが持つ（下の「読めないプロセスの扱い」） |
+| プロセスの情報の読み取り（`domains/relay/procinfo.py`、新設） | 親の pid・claude かどうか・親ごとの子の一覧・起動引数・作業ディレクトリ・掃除に使う起動引数の一覧を読む（決定 2 のとおり、macOS は psutil、Linux の親子と起動引数は `/proc`）。読めないプロセスを持ち主で分ける判定は、このファイルだけが持つ（下の「読めないプロセスの扱い」） |
 | ラッパーの子の判定（`notice.py`） | 親のたどりと claude の見分けを `procinfo.py` に任せる。最初の claude の親とラッパーの pid を比べる規則は変えない |
 | シェルの数（`observe.py`・`hub.py`） | 子の一覧と起動引数を `procinfo.py` から得る。conductor の見分けは決定 1 の規則による。子の一覧を 1 回の読み直しに 1 度だけ組む形（`hub.py` の `functools.cache`）は変えない |
 | 作業ディレクトリの表示（`cli.py`） | 消えたディレクトリの表示の文字列を `procinfo.py` から得る。`PWD`・「（不明）」へ落ちる順は変えない |
@@ -259,9 +259,9 @@ sequenceDiagram
 
 | 大項目 | 実現方式 |
 | --- | --- |
-| 性能・拡張性 | 親ごとの子の一覧は、`procinfo.py` が psutil の一覧（`process_iter` で pid と親の pid だけを引く）から組み、今と同じく 1 回の読み直しに 1 度だけ組んで全レーンで共有する。起動引数は、ラッパーの子（conductor の候補）と conductor の子（シェルの候補）にだけ引く。`security` を打つ回数と待ちの上限は、下の「macOS で `security` を打つ回数」の表のとおりで、Linux では 1 回も打たない |
+| 性能・拡張性 | 親ごとの子の一覧は、`procinfo.py` が、macOS は psutil の一覧（`process_iter` で pid と親の pid だけを引く）から、Linux は `/proc/<pid>/stat` を PID あたり 1 回読んで組み、今と同じく 1 回の読み直しに 1 度だけ組んで全レーンで共有する。起動引数は、ラッパーの子（conductor の候補）と conductor の子（シェルの候補）にだけ引く。`security` を打つ回数と待ちの上限は、下の「macOS で `security` を打つ回数」の表のとおりで、Linux では 1 回も打たない |
 | セキュリティ | トークンの値は `security -i` の標準入力へ 16 進（`-X`）で渡し、起動引数に出さない。読むときは `security find-generic-password -w` の標準出力からだけ受ける。理由の文は決まった文と項目の名前だけで、値を入れない。Keychain の項目は `security` コマンドが作る。そのため、claude が同じ `security` コマンドで読むときに利用者へ許可を求めない見込みである（実機では未確認。「未確認のまま残ること」） |
-| システム環境 | macOS（Darwin 25.6.0）とネイティブインストールの claude で動く。Linux は psutil が `/proc` を読むので、今と同じ情報を得る |
+| システム環境 | macOS（Darwin 25.6.0）とネイティブインストールの claude で動く。Linux は親子と起動引数を今と同じく `/proc` から読み、ほかは psutil が `/proc` を読むので、今と同じ情報を得る |
 
 ### macOS で `security` を打つ回数
 
@@ -303,13 +303,14 @@ sequenceDiagram
 - 比べた候補: LIB1 / PRD2
 - 根拠: Value 7「不具合が根本原因から直される」・Value 4「どのプロジェクトでもそのまま使える」（MVV バージョン 11）。STD3
 
-### 決定 2: Linux と macOS で同じ経路を通すため、ラッパーの中のプロセスの情報は `/proc` を直に読まず psutil で読む
+### 決定 2: ラッパーの中のプロセスの情報は `procinfo.py` の 1 か所で読み、macOS は psutil、Linux の親子と起動引数は `/proc` を直に読む
 
 - **質問**: macOS で親子・起動引数・作業ディレクトリを得る手段を、Linux と分けるか
-- **選んだ案**: 新設する `procinfo.py` が psutil で読み、Linux も macOS も同じ関数を通す。psutil は Linux では `/proc` を読み、macOS では OS の API（`sysctl`・`proc_pidinfo`）を使う
-- 採らなかった案: Linux は今の `/proc` の読み方を残し、macOS だけ psutil にする（経路が 2 つになり、Linux の CI が macOS の経路を通らない）
+- **選んだ案**: 新設する `procinfo.py` が読み、呼び手は Linux も macOS も同じ関数を通す。親の pid と名前・実行ファイル・作業ディレクトリと、macOS の親子・起動引数は psutil で読む（macOS では OS の API（`sysctl`・`proc_pidinfo`）を使う）。Linux の親ごとの子の一覧と起動引数だけは、今と同じく `/proc/<pid>/stat`・`/proc/<pid>/cmdline` を 1 回ずつ直に読む。理由は 2 つある。psutil 7.2.2 は Linux の `cmdline` をテキストで読んで CR を LF に変えるため、状態の保存先に CR を含むと掃除が稼働中の子の起動引数と照合できず、参照中の設定ファイルを消し得る（PR 5216 のレビューの r1-2。実測で `/a\rb/x` が `/a\nb/x` になる）。また `process_iter(["ppid"])` は生存の確認と `Process` の生成で `stat` を重ねて読み、PID あたり初回 3 回・再取得 2 回になる（r1-3。今は 1 回）
+- 採らなかった案: Linux も psutil を通す（上の CR の変換でデータを壊し得て、`stat` の読み取りが増える。経路は 1 つになり、Linux の CI が macOS の経路を通る利点はあった）
+- 採らなかった案: psutil の非公開の `_psplatform.Process` で `stat` の重複を避ける（`cmdline` の CR の変換は避けられず、Linux の起動引数はどのみち直に読む必要がある）
 - 採らなかった案: macOS では `ps`・`lsof` を打って出力を解析する（プロセスの数だけ外部コマンドの起動と解析が増え、出力の形の変化に追随が要る。psutil はすでに依存にある）
-- **代償**: Linux でも psutil を通すため、`/proc` の読み方の細部（`hidepid` のときに他の利用者のプロセスが見えないなど）は psutil の振る舞いに従う。今のテストのうち `/proc` のファイルを置いて組むものは、psutil の返りを差し替える形へ書き直す
+- **代償**: `procinfo.py` の中の経路が OS で 2 つに分かれ、Linux の CI では macOS の経路を実物で通らない。macOS の経路は `sys.platform` を `darwin` に差し替え、psutil の返りを差し替えるテストで確かめる。Linux の経路は一時ディレクトリに `/proc` と同じ形のファイルを置くテストで確かめる
 - 作り方: ライブラリやサービスを使う
 - 比べた候補: LIB1 / LIB2
 - 根拠: Value 11「重複と冗長が無い」・Value 12「調べて分析した、実績のある最新のやり方で作られる」（MVV バージョン 11）。STD2
@@ -330,7 +331,7 @@ sequenceDiagram
 - 採らなかった案: 一時ファイルが 0600 であることを根拠に、別の UID のプロセスをすべて外す（root は 0600 のファイルも開ける。UID を変える前に起動引数へパスを受け取ったプロセスも外れてしまう）
 - 採らなかった案: 候補のうち最も古いものを基準に、全部を消すか全部を残すかを決める（古い候補が 1 つあると、後から役目を終えた候補まで残り続ける）
 - 採らなかった案: ファイルの更新時刻と比べる（更新時刻は作成の後に変わり、作成の後に始まって参照しているプロセスまで外しうる）
-- **代償**: macOS で、作り手の後に始まった別の UID のプロセス（root で動くシステムのプロセスなど）が動いている間は、その作り手の候補が残る。そのプロセスが終わった後の掃除で消える。別の UID のプロセスの開始時刻を psutil で読めることは、macOS の実機で確かめていない。読めなければ今と同じく何も消さない。OS を見る（`sys.platform` を読む）箇所が、資格情報の保存先（決定 5 の `account_files.keeps_in_keychain`）とこの関数の 2 か所になる。ほかの macOS だけの扱い（起動の前の確かめのスタンプ・`keychain_unavailable`）は、`keeps_in_keychain` の返りで切り替え、OS を直に見ない
+- **代償**: macOS で、作り手の後に始まった別の UID のプロセス（root で動くシステムのプロセスなど）が動いている間は、その作り手の候補が残る。そのプロセスが終わった後の掃除で消える。別の UID のプロセスの開始時刻を psutil で読めることは、macOS の実機で確かめていない。読めなければ今と同じく何も消さない。OS を見る（`sys.platform` を読む）箇所が、資格情報の保存先（決定 5 の `account_files.keeps_in_keychain`）とこの関数と、`procinfo.py` の中で `/proc` を直に読むかの見分け（決定 2）の 3 か所になる。ほかの macOS だけの扱い（起動の前の確かめのスタンプ・`keychain_unavailable`）は、`keeps_in_keychain` の返りで切り替え、OS を直に見ない
 - 根拠: Value 4「どのプロジェクトでもそのまま使える」（MVV バージョン 11）
 
 ### 決定 4: claude と同じ資格情報を使うため、macOS では claude 自身の Keychain の項目を `security` コマンドで読み書きする
@@ -458,7 +459,7 @@ sequenceDiagram
 - **プロジェクトごとに違うもの**: 無い。OS は実行時に `sys.platform` で見分け、設定も引数も足さない
 - **当たるモード**: どのモードにも依らない（ラッパーの機能）
 - **壊れうる箇所と扱い**:
-  - プロセスの情報を `/proc` のファイルで組むテストは、psutil の返りを差し替える形へ書き直す。対象は `test_relay_observe.py`・`test_relay_cli.py`・`test_relay_key_recovery.py` である。書き直した後も、今の受け入れ条件 3・6 の前提の確認のテストが通ることを確かめる
+  - プロセスの情報を `/proc` のファイルで組むテストは、Linux の経路なら `procinfo.PROC` を一時ディレクトリへ向ける形、macOS の経路なら psutil の返りを差し替える形へ書き直す。対象は `test_relay_observe.py`・`test_relay_cli.py`・`test_relay_key_recovery.py` である。書き直した後も、今の受け入れ条件 3・6 の前提の確認のテストが通ることを確かめる
   - 使用率の取得のテスト（`test_relay_usage_fetch.py`）は、読む関数の返りの 2 つ目を書く前に比べるための値として扱う形へ合わせる
   - claude が Keychain の項目の名前の規則か中身の形を変えると、macOS の登録が確定のときに止まる（決定 4 の代償）。実機の確かめ（リリース後テスト）で見る
   - 登録済みアカウントの子と、登録・ログアウトの環境へ `CLAUDE_SECURESTORAGE_CONFIG_DIR` を渡さなくなる（決定 7）。Linux でこの変数を設定している利用者では、登録済みアカウントの子の資格情報の保存先が、アカウントの設定ディレクトリへ戻る。従量の接続と API キーの子には、これまでどおり渡る

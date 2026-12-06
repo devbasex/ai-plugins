@@ -1,4 +1,7 @@
-"""プロセスの情報の読み取り（`procinfo`）。psutil の返りを差し替えて、読めない理由ごとの扱いを確かめる（#5138）。"""
+"""プロセスの情報の読み取り（`procinfo`）。読めない理由ごとの扱いを確かめる（#5138）。
+
+macOS の経路は psutil の返りを差し替え、Linux の経路は一時ディレクトリに `/proc` と同じ形のファイルを置いて確かめる。
+"""
 
 from __future__ import annotations
 
@@ -24,6 +27,8 @@ class FakeProc:
 
     def _get(self, key, default=None):
         value = self.fields.get(key, default)
+        if callable(value) and not isinstance(value, type):  # 呼ばれた時の副作用（PID の再利用など）を起こす
+            value = value()
         if isinstance(value, type) and issubclass(value, psutil.Error) and value is not psutil.Error:
             raise value(self.pid)  # psutil の例外は pid を要る
         if isinstance(value, BaseException) or (isinstance(value, type) and issubclass(value, BaseException)):
@@ -54,7 +59,7 @@ class FakeProc:
 
 @pytest.fixture
 def fake(monkeypatch):
-    """`procinfo.psutil` の `Process`・`process_iter` を pid ごとの `FakeProc` へ差し替える。"""
+    """`procinfo.psutil` の `Process`・`process_iter`・`pids` を pid ごとの `FakeProc` へ差し替える。"""
     procs: dict[int, FakeProc] = {}
 
     def process(pid=None):
@@ -65,16 +70,18 @@ def fake(monkeypatch):
         return procs[pid]
 
     def process_iter(attrs=None):
-        return iter(list(procs.values()))
+        return iter([procs[pid] for pid in sorted(procs)])  # psutil と同じく pid の小さい順
 
     monkeypatch.setattr(procinfo.psutil, "Process", process)
     monkeypatch.setattr(procinfo.psutil, "process_iter", process_iter)
+    monkeypatch.setattr(procinfo.psutil, "pids", lambda: sorted(procs))
     monkeypatch.setattr(procinfo.os, "getuid", lambda: MY_UID)
 
     def add(pid, **fields):
         procs[pid] = FakeProc(pid, **fields)
         return procs[pid]
 
+    add.procs = procs
     return add
 
 
@@ -107,6 +114,11 @@ def test_5138_parent_and_claude_judges_by_exe(fake):
     assert procinfo.is_claude(10) is True
 
 
+def test_5138_parent_and_claude_does_not_read_exe_when_the_name_is_claude(fake):
+    fake(10, ppid=5, name="claude", exe=AssertionError)  # 実行ファイルを読めば失敗する
+    assert procinfo.parent_and_claude(10) == (5, True)
+
+
 def test_5138_parent_and_claude_judges_by_name(fake):
     fake(10, ppid=5, name="claude", exe="/usr/local/bin/claude")
     fake(11, ppid=5, name="bash", exe="/bin/bash")
@@ -117,9 +129,7 @@ def test_5138_parent_and_claude_judges_by_name(fake):
 
 @pytest.mark.parametrize("error", [psutil.AccessDenied, psutil.ZombieProcess])
 def test_5138_parent_and_claude_falls_back_to_name_when_exe_is_unreadable(fake, error):
-    fake(10, ppid=5, name="claude", exe=error)
     fake(11, ppid=5, name="2.1.332", exe=error)
-    assert procinfo.parent_and_claude(10) == (5, True)
     assert procinfo.parent_and_claude(11) == (5, False)
 
 
@@ -137,69 +147,6 @@ def test_5138_parent_and_claude_is_none_when_parent_or_name_is_unreadable(fake, 
     assert procinfo.parent_and_claude(99) is None  # プロセスが無い
     assert procinfo.is_claude(10) is False
     assert procinfo.is_claude(99) is False
-
-
-# --- children_map ---------------------------------------------------------------------------------
-
-
-def test_5138_children_map_groups_pids_by_parent_in_ascending_order(fake):
-    fake(30, ppid=1)
-    fake(12, ppid=30)
-    fake(11, ppid=30)
-    fake(20, ppid=12)
-    assert procinfo.children_map() == {1: [30], 30: [11, 12], 12: [20]}
-
-
-def test_5138_children_map_skips_a_process_whose_parent_is_unreadable(fake):
-    fake(30, ppid=1)
-    fake(12, ppid=None)  # process_iter が読めなかった属性は None になる
-    assert procinfo.children_map() == {1: [30]}
-
-
-def test_5138_children_map_is_none_when_listing_fails(monkeypatch):
-    def broken(attrs=None):
-        raise OSError("列挙できない")
-
-    monkeypatch.setattr(procinfo.psutil, "process_iter", broken)
-    assert procinfo.children_map() is None
-
-
-def test_5138_children_map_is_none_when_listing_fails_midway(monkeypatch):
-    def broken(attrs=None):
-        yield FakeProc(5, ppid=1)
-        raise psutil.Error("途中で失敗")
-
-    monkeypatch.setattr(procinfo.psutil, "process_iter", broken)
-    assert procinfo.children_map() is None
-
-
-# --- args -----------------------------------------------------------------------------------------
-
-
-def test_5138_args_returns_the_command_line(fake):
-    fake(10, cmdline=["/bin/bash", "-c", "x"])
-    assert procinfo.args(10) == ["/bin/bash", "-c", "x"]
-
-
-@pytest.mark.parametrize("error", [psutil.NoSuchProcess, psutil.ZombieProcess])
-def test_5138_args_is_empty_when_the_process_ended(fake, error):
-    fake(10, cmdline=error)
-    assert procinfo.args(10) == []
-    assert procinfo.args(99) == []
-
-
-@pytest.mark.parametrize("error", [psutil.AccessDenied, PermissionError, OSError])
-def test_5138_args_is_none_when_unreadable(fake, error):
-    fake(10, cmdline=error)
-    assert procinfo.args(10) is None
-
-
-@pytest.mark.parametrize("errno_name", ["ENOENT", "ESRCH"])
-def test_5138_args_is_empty_when_the_process_ended_during_the_read(fake, errno_name):
-    import errno
-
-    fake(10, cmdline=OSError(getattr(errno, errno_name), "終わった"))
-    assert procinfo.args(10) == []
 
 
 # --- cwd_label ------------------------------------------------------------------------------------
@@ -227,112 +174,274 @@ def test_5138_cwd_label_is_none_when_unreadable(fake, error):
     assert procinfo.cwd_label() is None
 
 
-# --- sweep_cmdlines -------------------------------------------------------------------------------
+# --- Linux の経路（/proc を直に読む）-----------------------------------------------------------------
 
 
-def _darwin(monkeypatch):
-    monkeypatch.setattr(procinfo.sys, "platform", "darwin")
-
-
-def _linux(monkeypatch):
+@pytest.fixture
+def proc(tmp_path, monkeypatch):
+    """`procinfo.PROC` を一時ディレクトリへ向け、Linux の経路を通す。`add` は `stat` と `cmdline` を置く（None なら置かない）。"""
     monkeypatch.setattr(procinfo.sys, "platform", "linux")
+    monkeypatch.setattr(procinfo, "PROC", tmp_path)
+
+    def add(pid, ppid=1, cmdline=b"", comm="x"):
+        d = tmp_path / str(pid)
+        d.mkdir()
+        if ppid is not None:
+            (d / "stat").write_bytes(f"{pid} ({comm}) S {ppid} 0 0".encode())
+        if cmdline is not None:
+            (d / "cmdline").write_bytes(cmdline)
+        return d
+
+    return add
 
 
-@pytest.mark.parametrize("platform", ["linux", "darwin"])
-def test_5138_sweep_collects_every_command_line(fake, monkeypatch, platform):
-    monkeypatch.setattr(procinfo.sys, "platform", platform)
-    fake(10, cmdline=["a", "b"])
-    fake(11, cmdline=["c"])
-    got = procinfo.sweep_cmdlines()
-    assert got == procinfo.Sweep([["a", "b"], ["c"]], None)
+def _unreadable(d, name):
+    """`d/name` を読めない形（ディレクトリ）にする。読むと `IsADirectoryError`（権限の拒否と同じく、終わった以外の `OSError`）。"""
+    target = d / name
+    if target.exists():
+        target.unlink()
+    target.mkdir()
 
 
-@pytest.mark.parametrize("error", [psutil.NoSuchProcess, psutil.ZombieProcess])
-def test_5138_sweep_counts_an_ended_process_as_empty(fake, monkeypatch, error):
-    _linux(monkeypatch)
-    fake(10, cmdline=error)
-    fake(11, cmdline=["c"])
-    assert procinfo.sweep_cmdlines() == procinfo.Sweep([[], ["c"]], None)
+def test_5138_children_map_groups_pids_by_parent_in_ascending_order_on_linux(proc):
+    proc(30, ppid=1)
+    proc(12, ppid=30, comm="a) S 99 (b")  # comm の括弧と空白に惑わされない
+    proc(11, ppid=30)
+    proc(20, ppid=12)
+    proc(100, ppid=30)  # 文字列の順なら 11 より先に来る
+    assert procinfo.children_map() == {1: [30], 30: [11, 12, 100], 12: [20]}
 
 
-def test_5138_sweep_counts_a_process_that_ended_during_the_read_as_empty(fake, monkeypatch):
-    import errno
-
-    _linux(monkeypatch)
-    fake(10, cmdline=OSError(errno.ESRCH, "終わった"))
-    assert procinfo.sweep_cmdlines() == procinfo.Sweep([[]], None)
-
-
-def test_5138_sweep_drops_an_unreadable_process_of_another_uid_on_macos(fake, monkeypatch):
-    _darwin(monkeypatch)
-    fake(10, cmdline=["a"])
-    fake(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=100.004)
-    got = procinfo.sweep_cmdlines()
-    assert got == procinfo.Sweep([["a"]], 100.0)
+def test_5138_children_map_skips_a_process_whose_stat_is_unreadable_on_linux(proc):
+    proc(30, ppid=1)
+    proc(12, ppid=None)  # 読む間に終わった
+    _unreadable(proc(13, ppid=30), "stat")  # 他のユーザーのプロセス（hidepid）
+    assert procinfo.children_map() == {1: [30]}
 
 
-def test_5138_sweep_blind_since_is_the_latest_start_time_rounded_like_proc_start(fake, monkeypatch):
-    _darwin(monkeypatch)
-    fake(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=100.126)
-    fake(12, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=300.987)
-    fake(13, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=200.5)
-    got = procinfo.sweep_cmdlines()
-    assert got == procinfo.Sweep([], 300.99)
+def test_5138_children_map_is_none_when_proc_is_missing_on_linux(proc, monkeypatch, tmp_path):
+    monkeypatch.setattr(procinfo, "PROC", tmp_path / "missing")
+    assert procinfo.children_map() is None
 
 
-def test_5138_sweep_is_none_when_the_start_time_of_a_dropped_process_is_unreadable_on_macos(fake, monkeypatch):
-    _darwin(monkeypatch)
-    fake(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=psutil.AccessDenied)
+def test_5138_args_returns_the_command_line_on_linux(proc):
+    proc(10, cmdline=b"/bin/bash\0-c\0x\0")
+    assert procinfo.args(10) == ["/bin/bash", "-c", "x"]
+
+
+def test_5138_args_is_empty_when_the_process_ended_on_linux(proc):
+    proc(10, cmdline=None)
+    assert procinfo.args(10) == []
+    assert procinfo.args(99) == []
+    proc(11, cmdline=b"")  # ゾンビ
+    assert procinfo.args(11) == []
+
+
+def test_5138_args_is_none_when_unreadable_on_linux(proc):
+    _unreadable(proc(10), "cmdline")
+    assert procinfo.args(10) is None
+
+
+def test_5138_sweep_keeps_a_carriage_return_in_a_path_on_linux(proc):
+    """r1-2: psutil はテキストで読んで CR を LF に変える。掃除はパスの文字列をそのまま照合できなければならない。"""
+    proc(10, cmdline=b"claude\0--settings\0/state/a\rb/settings.json\0")
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([["claude", "--settings", "/state/a\rb/settings.json"]], None)
+    assert procinfo.args(10) == ["claude", "--settings", "/state/a\rb/settings.json"]
+
+
+def test_5138_sweep_keeps_undecodable_bytes_of_a_path_on_linux(proc):
+    proc(10, cmdline=b"claude\0/state/\xff/x\0")
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([["claude", os.fsdecode(b"/state/\xff/x")]], None)
+
+
+def test_5138_sweep_collects_every_command_line_on_linux(proc):
+    proc(10, cmdline=b"a\0b\0")
+    proc(11, cmdline=b"c\0")
+    proc(12, cmdline=None)  # 読む間に終わった
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([["a", "b"], ["c"], []], None)
+
+
+def test_5138_sweep_is_none_for_an_unreadable_process_on_linux(proc):
+    proc(10, cmdline=b"a\0")
+    _unreadable(proc(11), "cmdline")
     assert procinfo.sweep_cmdlines() is None
 
 
-def test_5138_sweep_is_none_for_an_unreadable_process_of_another_uid_on_linux(fake, monkeypatch):
-    _linux(monkeypatch)
-    fake(11, cmdline=psutil.AccessDenied, uid=OTHER_UID)
+def test_5138_sweep_is_none_when_proc_is_missing_on_linux(proc, monkeypatch, tmp_path):
+    monkeypatch.setattr(procinfo, "PROC", tmp_path / "missing")
     assert procinfo.sweep_cmdlines() is None
 
 
-@pytest.mark.parametrize("platform", ["linux", "darwin"])
-def test_5138_sweep_is_none_for_an_unreadable_process_of_my_uid(fake, monkeypatch, platform):
-    monkeypatch.setattr(procinfo.sys, "platform", platform)
-    fake(11, cmdline=psutil.AccessDenied, uid=MY_UID)
-    assert procinfo.sweep_cmdlines() is None
+# --- macOS の経路（psutil）-------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("platform", ["linux", "darwin"])
-@pytest.mark.parametrize("error", [psutil.AccessDenied, psutil.Error, OSError])
-def test_5138_sweep_is_none_when_the_owner_is_unknown(fake, monkeypatch, platform, error):
-    monkeypatch.setattr(procinfo.sys, "platform", platform)
-    fake(11, cmdline=psutil.AccessDenied, uid=error)
-    assert procinfo.sweep_cmdlines() is None
+@pytest.fixture
+def mac(fake, monkeypatch):
+    monkeypatch.setattr(procinfo.sys, "platform", "darwin")
+    return fake
 
 
-def test_5138_sweep_treats_a_process_that_ended_while_reading_its_owner_as_empty(fake, monkeypatch):
-    _darwin(monkeypatch)
-    fake(11, cmdline=psutil.AccessDenied, uid=psutil.NoSuchProcess)
-    assert procinfo.sweep_cmdlines() == procinfo.Sweep([], None)
+def test_5138_children_map_groups_pids_by_parent_in_ascending_order(mac):
+    mac(30, ppid=1)
+    mac(12, ppid=30)
+    mac(11, ppid=30)
+    mac(20, ppid=12)
+    assert procinfo.children_map() == {1: [30], 30: [11, 12], 12: [20]}
 
 
-def test_5138_sweep_treats_a_dropped_process_that_ended_before_its_start_time_as_empty(fake, monkeypatch):
-    _darwin(monkeypatch)
-    fake(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=psutil.NoSuchProcess)
-    assert procinfo.sweep_cmdlines() == procinfo.Sweep([], None)
+def test_5138_children_map_skips_a_process_whose_parent_is_unreadable(mac):
+    mac(30, ppid=1)
+    mac(12, ppid=None)  # process_iter が読めなかった属性は None になる
+    assert procinfo.children_map() == {1: [30]}
 
 
-def test_5138_sweep_is_none_when_listing_fails(monkeypatch):
+def test_5138_children_map_is_none_when_listing_fails(mac, monkeypatch):
     def broken(attrs=None):
         raise OSError("列挙できない")
 
     monkeypatch.setattr(procinfo.psutil, "process_iter", broken)
-    assert procinfo.sweep_cmdlines() is None
+    assert procinfo.children_map() is None
 
 
-def test_5138_sweep_is_none_when_listing_fails_midway(monkeypatch):
+def test_5138_children_map_is_none_when_listing_fails_midway(mac, monkeypatch):
     def broken(attrs=None):
-        yield FakeProc(5, cmdline=["a"])
+        yield FakeProc(5, ppid=1)
         raise psutil.Error("途中で失敗")
 
     monkeypatch.setattr(procinfo.psutil, "process_iter", broken)
+    assert procinfo.children_map() is None
+
+
+def test_5138_args_returns_the_command_line(mac):
+    mac(10, cmdline=["/bin/bash", "-c", "x"])
+    assert procinfo.args(10) == ["/bin/bash", "-c", "x"]
+
+
+@pytest.mark.parametrize("error", [psutil.NoSuchProcess, psutil.ZombieProcess])
+def test_5138_args_is_empty_when_the_process_ended(mac, error):
+    mac(10, cmdline=error)
+    assert procinfo.args(10) == []
+    assert procinfo.args(99) == []
+
+
+@pytest.mark.parametrize("error", [psutil.AccessDenied, PermissionError, OSError])
+def test_5138_args_is_none_when_unreadable(mac, error):
+    mac(10, cmdline=error)
+    assert procinfo.args(10) is None
+
+
+@pytest.mark.parametrize("errno_name", ["ENOENT", "ESRCH"])
+def test_5138_args_is_empty_when_the_process_ended_during_the_read(mac, errno_name):
+    import errno
+
+    mac(10, cmdline=OSError(getattr(errno, errno_name), "終わった"))
+    assert procinfo.args(10) == []
+
+
+def test_5138_sweep_collects_every_command_line(mac):
+    mac(10, cmdline=["a", "b"])
+    mac(11, cmdline=["c"])
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([["a", "b"], ["c"]], None)
+
+
+@pytest.mark.parametrize("error", [psutil.NoSuchProcess, psutil.ZombieProcess])
+def test_5138_sweep_counts_an_ended_process_as_empty(mac, error):
+    mac(10, cmdline=error)
+    mac(11, cmdline=["c"])
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([[], ["c"]], None)
+
+
+def test_5138_sweep_counts_a_process_that_ended_during_the_read_as_empty(mac):
+    import errno
+
+    mac(10, cmdline=OSError(errno.ESRCH, "終わった"))
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([[]], None)
+
+
+def test_5138_sweep_counts_a_process_that_ended_after_listing_as_empty(mac, monkeypatch):
+    mac(11, cmdline=["c"])
+    monkeypatch.setattr(procinfo.psutil, "pids", lambda: [10, 11])  # 10 は列挙の後に終わった
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([[], ["c"]], None)
+
+
+def test_5138_sweep_drops_an_unreadable_process_of_another_uid_on_macos(mac):
+    mac(10, cmdline=["a"])
+    mac(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=100.004)
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([["a"]], 100.0)
+
+
+def test_5138_sweep_blind_since_is_the_latest_start_time_rounded_like_proc_start(mac):
+    mac(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=100.126)
+    mac(12, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=300.987)
+    mac(13, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=200.5)
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([], 300.99)
+
+
+def test_5138_sweep_reads_the_current_process_of_a_reused_pid_on_macos(mac):
+    """r1-1: 掃除ごとにプロセスを引き直し、前回の掃除の開始時刻を使い回さない。"""
+    mac(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=100.0)
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([], 100.0)
+    mac(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=300.0)  # 同じ pid が別のプロセスへ
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([], 300.0)
+
+
+def test_5138_sweep_is_none_when_the_pid_is_reused_while_reading_on_macos(mac):
+    """r1-1: UID と開始時刻を読んだ後に pid が別のプロセスへ移れば、同じプロセスのものと確かめられないので何も消さない。"""
+
+    def reuse():
+        mac(11, cmdline=["new"], uid=MY_UID, create_time=300.0)
+        return 100.0
+
+    mac(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=reuse)
+    assert procinfo.sweep_cmdlines() is None
+
+
+def test_5138_sweep_treats_a_dropped_process_that_ended_before_the_identity_check_as_empty(mac):
+    def end():
+        del mac.procs[11]
+        return 100.0
+
+    mac(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=end)
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([], None)
+
+
+def test_5138_sweep_is_none_when_the_start_time_of_a_dropped_process_is_unreadable_on_macos(mac):
+    mac(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=psutil.AccessDenied)
+    assert procinfo.sweep_cmdlines() is None
+
+
+def test_5138_sweep_is_none_for_an_unreadable_process_of_another_uid_off_macos(fake, monkeypatch):
+    monkeypatch.setattr(procinfo.sys, "platform", "freebsd")  # psutil の経路でも、外すのは macOS だけ
+    fake(11, cmdline=psutil.AccessDenied, uid=OTHER_UID)
+    assert procinfo.sweep_cmdlines() is None
+
+
+def test_5138_sweep_is_none_for_an_unreadable_process_of_my_uid(mac):
+    mac(11, cmdline=psutil.AccessDenied, uid=MY_UID)
+    assert procinfo.sweep_cmdlines() is None
+
+
+@pytest.mark.parametrize("error", [psutil.AccessDenied, psutil.Error, OSError])
+def test_5138_sweep_is_none_when_the_owner_is_unknown(mac, error):
+    mac(11, cmdline=psutil.AccessDenied, uid=error)
+    assert procinfo.sweep_cmdlines() is None
+
+
+def test_5138_sweep_treats_a_process_that_ended_while_reading_its_owner_as_empty(mac):
+    mac(11, cmdline=psutil.AccessDenied, uid=psutil.NoSuchProcess)
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([], None)
+
+
+def test_5138_sweep_treats_a_dropped_process_that_ended_before_its_start_time_as_empty(mac):
+    mac(11, cmdline=psutil.AccessDenied, uid=OTHER_UID, create_time=psutil.NoSuchProcess)
+    assert procinfo.sweep_cmdlines() == procinfo.Sweep([], None)
+
+
+def test_5138_sweep_is_none_when_listing_fails(mac, monkeypatch):
+    def broken():
+        raise OSError("列挙できない")
+
+    monkeypatch.setattr(procinfo.psutil, "pids", broken)
     assert procinfo.sweep_cmdlines() is None
 
 

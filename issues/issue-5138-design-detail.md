@@ -83,7 +83,11 @@ plugins/ndf/
   - 副作用: psutil 経由の OS への問い合わせだけ。キャッシュしない（設計文書の外部の調査の STD2: 名前と起動引数は変わりうる）
 - `sweep_cmdlines`
   - 事後条件: `blind_since` は外したプロセスの `round(create_time(), 2)` の最大値で、`reg.proc_start` と同じ丸めにする。外したものが無ければ None。Linux では別の UID のプロセスを外さない
-  - 副作用: 自分の UID は `os.getuid()` と psutil の `uids().real` を比べる。OS の見分けは `sys.platform == "darwin"` で、この関数と `account_files.keeps_in_keychain` の 2 か所だけが持つ
+  - 副作用: macOS は掃除ごとに `psutil.pids()` からプロセスを作り直し、`process_iter` が前回から保持した `Process` の開始時刻を使わない。外すプロセスは、UID と開始時刻を読んだ後に psutil の同一性（pid と開始時刻）で同じプロセスかを確かめ、別のプロセスへ移っていれば全体を None にする。Linux は `/proc/<pid>/cmdline` をバイトで読み、`os.fsdecode` でパスの文字列へ戻す（CR を変えない）。自分の UID は `os.getuid()` と psutil の `uids().real` を比べる。外してよい OS の見分けは `sys.platform == "darwin"` で、この関数と `account_files.keeps_in_keychain` が持つ。`/proc` を直に読むかの見分け（`sys.platform` が `linux` で始まる）は `procinfo.py` の中だけが持つ
+- `children_map`・`args`
+  - Linux は `/proc/<pid>/stat` と `/proc/<pid>/cmdline` を 1 回ずつ直に読む（psutil は `stat` を重ねて読み、`cmdline` の CR を LF に変えるため。設計文書の決定 2）。macOS は psutil で読む
+- `parent_and_claude`
+  - 名前で claude と決まれば実行ファイル（`exe()`）を読まない
 
 ### 異常系の処理
 
@@ -91,7 +95,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `parent_and_claude` | プロセスが無い・親か名前を読めない | `NoSuchProcess`・`AccessDenied`・`ZombieProcess` | 関数の中の `psutil.Error` | None を返す（呼び手は親のたどりを止める） | 無し | 再実行できる |
 | `children_map` | 列挙できない | psutil の列挙の失敗（`OSError`・`psutil.Error`） | `process_iter` の呼び出し | None を返す（レーンは `alive`） | 無し | 次の読み直しで再度組む |
-| `children_map` | 1 つのプロセスの親を読めない | 読む間に終わった・権限 | `process_iter` の `ppid` が None | そのプロセスを載せず、一覧は作る | 無し | 無し |
+| `children_map` | 1 つのプロセスの親を読めない | 読む間に終わった・権限 | Linux は `stat` の読み取りの `OSError`、macOS は `process_iter` の `ppid` が None | そのプロセスを載せず、一覧は作る | 無し | 無し |
 | `args` | 読む間に終わった | `NoSuchProcess`・`ZombieProcess`・`ENOENT`・`ESRCH` | 関数の中 | 空のリストを返す | 無し | 無し |
 | `args` | 読めない | `AccessDenied`・ほかの `OSError` | 関数の中 | None を返す（呼び手のシェルの数が None になる） | 無し | 無し |
 | `sweep_cmdlines` | 一覧の全体を作れない | 列挙の失敗 | `process_iter` の呼び出し | None を返す（掃除は何も消さない） | 無し | 次の起動で再度見る |
@@ -104,7 +108,7 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `parent_and_claude`・`is_claude` | `notice._parent_and_name`・`reg.proc_start` | `grep -rn "psutil.Process" plugins/ndf/src/ndf/domains/relay` | `_parent_and_name` は名前だけを返すので、置き換えてここへ移す。`proc_start` は開始時刻で別の用途のため使わない |
-| `children_map`・`args` | `observe.process_children`・`observe._args` | 同じ検索 | `/proc` のファイルを読む実装で、macOS で動かない。置き換えて削除する |
+| `children_map`・`args` | `observe.process_children`・`observe._args` | 同じ検索 | `/proc` のファイルを読む実装で、macOS で動かない。Linux の読み方は `procinfo.py` の Linux の経路へ移し、元を削除する |
 | `sweep_cmdlines` | `account_choice._cmdlines`・`reg.proc_start` | 同じ検索 | `_cmdlines` を置き換えて削除する。開始時刻の丸めは `proc_start` と同じ式を使う（`reg.proc_start` を直に呼ぶと pid が要るので、プロセスのオブジェクトから丸める） |
 | `cwd_label` | `cli._cwd` の `os.readlink` | `grep -n "PROC_CWD" cli.py` | 置き換えて定数を削除する |
 
