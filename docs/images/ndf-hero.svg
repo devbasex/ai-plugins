@@ -55,7 +55,7 @@
 <polygon points="1065.0,400 1083.0,352.0 1237.0,352.0 1255.0,400 1237.0,448.0 1083.0,448.0" fill="url(#gate)"/>
 <text x="1160" y="396" text-anchor="middle" font-size="14" font-weight="800" fill="#1f1300">✋ Approval 2</text><text x="1160" y="415" text-anchor="middle" font-size="12" font-weight="600" fill="#422006">one bundled release</text>
 <rect x="1350.0" y="376" width="170" height="48" rx="12" fill="#0f172a" fill-opacity=".85" stroke="#fbbf24" stroke-opacity=".8"/>
-<text x="1435" y="398" text-anchor="middle" font-size="15" font-weight="600" fill="#f1f5f9">Verify & Retro</text><text x="1435" y="415" text-anchor="middle" font-size="11" fill="#94a3b8">post-release check</text>
+<text x="1435" y="398" text-anchor="middle" font-size="15" font-weight="600" fill="#f1f5f9">Verify &amp; Retro</text><text x="1435" y="415" text-anchor="middle" font-size="11" fill="#94a3b8">post-release check</text>
 <path d="M335,295 C342.5,295 342.5,295 350,295" fill="none" stroke="#7dd3fc" stroke-width="2.2" stroke-opacity=".85" marker-end="url(#ar)"/>
 <path d="M470,295 C474.5,295 474.5,295 479,295" fill="none" stroke="#7dd3fc" stroke-width="2.2" stroke-opacity=".85" marker-end="url(#ar)"/>
 <path d="M618,295 C626.5,295 626.5,250 635,250" fill="none" stroke="#7dd3fc" stroke-width="2.2" stroke-opacity=".85" marker-end="url(#ar)"/>
