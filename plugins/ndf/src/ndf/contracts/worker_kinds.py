@@ -124,7 +124,11 @@ class Recorded(NamedTuple):
 
 
 # values.json に記録済みの値を残すキー（`VALUES_SHAPE` に足さない。直す前の NDF が書いた values.json も読む）
-RELEASED_KEYS = ("released_version", "released_delivery", "released_store", "released_bundle")
+RELEASED_VERSION = "released_version"
+RELEASED_DELIVERY = "released_delivery"
+RELEASED_STORE = "released_store"
+RELEASED_BUNDLE = "released_bundle"
+RELEASED_KEYS = (RELEASED_VERSION, RELEASED_DELIVERY, RELEASED_STORE, RELEASED_BUNDLE)
 
 
 def store_kind_of(has_version_number: Optional[bool]) -> str:
@@ -145,13 +149,13 @@ STORE_KINDS = (store_kind_of(False), store_kind_of(True), store_kind_of(None))
 def _released_fields(value: Optional[Recorded]) -> dict[str, Any]:
     if value is None:
         return {}
-    fields: dict[str, Any] = {"released_version": value.version}
+    fields: dict[str, Any] = {RELEASED_VERSION: value.version}
     if value.delivery is not None:
-        fields["released_delivery"] = dict(value.delivery)
+        fields[RELEASED_DELIVERY] = dict(value.delivery)
     if value.store is not None:
-        fields["released_store"] = value.store
+        fields[RELEASED_STORE] = value.store
     if value.bundle is not None:
-        fields["released_bundle"] = value.bundle
+        fields[RELEASED_BUNDLE] = value.bundle
     return fields
 
 
@@ -173,9 +177,9 @@ def released_of(held: Mapping[str, Any]) -> Optional[Recorded]:
     `released_delivery` がオブジェクトでなければ届け先は記録されていないものとし、`released_store` が 3 つの種類のどれでも
     なければ種類は記録されていないものとする（手で書き換えた値で worker の起動の判断を誤らない）。
     """
-    store = held.get("released_store")
+    store = held.get(RELEASED_STORE)
     kind = store if store in STORE_KINDS else None
-    return recorded_of(held.get("released_version"), held.get("released_delivery"), kind, held.get("released_bundle"))
+    return recorded_of(held.get(RELEASED_VERSION), held.get(RELEASED_DELIVERY), kind, held.get(RELEASED_BUNDLE))
 
 
 def write_released(state_dir: Path, value: Optional[Recorded]) -> None:
