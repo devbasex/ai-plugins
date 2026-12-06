@@ -92,10 +92,15 @@ def fetched_shas(porcelain: str) -> list[str]:
     return [parts[2] for parts in (line.split(" ") for line in porcelain.splitlines()) if len(parts) == 4 and parts[3] == "FETCH_HEAD"]
 
 
+def _pull_head_ref(number: int) -> str:
+    """PR `number` の HEAD の参照名 `refs/pull/<番号>/head`。番号は `int` で正規化する。"""
+    return f"refs/pull/{int(number)}/head"
+
+
 def _fetch_pull_by_sha(repo_git: git_mod.Git, remote: str, number: int) -> str:
     """`fetch --porcelain` の無い Git での `fetch_pull`。`refs/pull/<番号>/head` の SHA を `ls-remote` で読み、その SHA を取得する
     （参照を作らない）。PR が無ければ `GitError`。SHA の取得をリモートが受けなければ、Git の要件を書いた `FetchUnsupported`。"""
-    ref = f"refs/pull/{int(number)}/head"
+    ref = _pull_head_ref(number)
     listed = repo_git.attempt("ls-remote", git_mod.END_OF_OPTIONS, remote, ref)
     if listed.returncode != 0:
         raise git_mod.GitError(f"{remote} の #{number} の先頭を照会できない: {git_mod.mask_urls(listed.stderr.strip())}")
