@@ -34,7 +34,7 @@ progress/
 
 分け方の理由:
 
-- 一覧の型（`lane/merge_files.py`）は、`pathspec` に触れる唯一のファイルにする。`PlanView` が一覧を持つので型は `lane/types` から読まれ、`rules.py` と `fold.py` は `pathspec` を知らずに済む（決定 2）
+- 一覧の型（`lane/merge_files.py`）は、`progress` の下（この設計で変えるモジュール）で `pathspec` を読む唯一のファイルにする。`progress` の外では `release/changes_decide.py` が既に `GitIgnoreSpec` を使っているが、別の機能なのでこの設計では変えない。`PlanView` が一覧を持つので型は `lane/types` から読まれ、`rules.py`・`fold.py`・`plan/merge_sync.py` は `pathspec` を知らずに済む。`merge_sync.py` がパターンを検証するときも、`build_merge_files` を呼ぶ（決定 2）
 - 外す判断（`lane/lift.py`）は、`rules.py` から分ける。`rules.py` は 905 行あり、候補を集める処理と検査の繰り返しを足すと主題が混ざる。`lift.py` は、計画の検査（`rules.plan_errors`）と判定（`rules.merge_solvable`）を読む純粋な関数だけを持つ。書き込みは `plan/run_order.py` が行う（決定 5）
 - 設定ファイルの読み込みと同期（`plan/merge_sync.py`）は、`plan/__init__.py`（906 行）とは別にする。読むのは `plan/__init__.py` と `plan/touches.py` の両方なので、どちらにも置かず 1 か所にする（決定 3）
 
@@ -356,7 +356,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `_after_lift` | `plan/run_decide.py` | 新設 | `(state, act, value, policy) -> loop.Next[Act, RunState]` | 結果を受け、1 件以上外したなら読み直し、そうでなければ次の判断へ進む |
 
 - `LiftCandidate`: `(lane: str, row: str, ref: str)` の `NamedTuple`（`lift.py`）
-- `LiftDecision`: `(lifted: tuple[Lifted, ...], kept: tuple[Kept, ...])`。`Lifted` は（候補, 外したあとの `after`, 一覧に入ったか消えたかの別）、`Kept` は（候補, 理由の文）
+- `LiftDecision`: `(lifted: tuple[Lifted, ...], kept: tuple[Kept, ...])`。`Lifted` は（候補, 外したあとの `after`, 外した理由の別）の 3 つ組である。3 つ目の別は 2 値で、組の重なりが 1 つ以上残り、すべて一覧に当たる（マージで解ける）か、2 つの行の触る場所の重なりが無くなったかを表す（`reason` に添える文は「ログと記録の出力」）。`Kept` は（候補, 理由の文）
 - `lift_candidates`: 副作用は無い。計画全体の検査を呼ばない（設計書の手順 2 の注意）
 - `lift_decide`
   - 事前条件: `view`・`lanes` は同じロックの下で読んだ値
@@ -382,7 +382,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | 条件 | 偽のとき |
 | --- | --- |
 | `after_met(ref, lanes)` が偽（参照先の行が完了か中止になっていない） | 候補にしない |
-| 組の 2 つの行（後にした側の行・`ref` の行）の `row_scope` を `_touch_pairs` で比べ、組が無い。またはすべての組が `merge_solvable`（2 本のレーンがどちらも `view.lane_repo` が `view.repo` と同じ）。比較から外した行（`view.released`）は重なりが無いものとして扱う | 候補にしない |
+| 組の 2 つの行（後にした側の行・`ref` の行）の `row_scope` を `_touch_pairs` で比べ、重なる組が無いか、重なる組がすべて `merge_solvable` で真になる。`merge_solvable` に渡す `same_repo` は、2 本のレーンの `view.lane_repo` がどちらも `view.repo` と等しいときだけ真にする（追加の条件ではなく、引数 `same_repo` の求め方である）。比較から外した行（`view.released`）は重なりが無いものとして扱う | 候補にしない |
 | `checked` の `refused` に含まれないか、含まれても `checked.basis != view.input_seqs` である | 候補にしない（同じ状態で断った組） |
 | 2 つの行のどちらも `touches_unsettled` が偽 | 候補にしない（保留） |
 
@@ -419,7 +419,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `write_lift` | 外した組ごとの `lane_changed`（`rule: default_order_lifted`・`reason`）・`default_order_kept`（理由が変わった組だけ）・`default_order_checked`（外さなかった組があるとき 1 件） | 計画のステートマシン（進捗記録） | 計画の検査の全文。理由には当たった規則と組だけを載せる |
 | `write_order` | `lane_changed`（`rule: default_order`・`ref`・`row`）・閉じるイベントの `rule` | 計画のステートマシン | ― |
 
-外した `lane_changed` の `reason` は、「重なりの元が無くなったので、既定の順序で足した after {ref} を外した」に次の別を添える。一覧に入ったか（重なりが 1 つ以上あり、すべて解ける）、相手の触る場所から消えたか（重なりが無い）である。外さなかった `default_order_kept` の `reason` は、設計書のとおり、当たった規則と組を添える。当たった規則と組は、新しく出た誤りの文（`plan_errors` が返す文）を、辞書順の先頭 1 件だけ載せる。複数あっても読み手に必要なのは「何が当たったか」の例なので、長くしない。
+外した `lane_changed` の `reason` は、「重なりの元が無くなったので、既定の順序で足した after {ref} を外した」に、`Lifted` の 3 つ目の別を添える。重なりが 1 つ以上残り、すべて一覧に当たる（マージで解ける）ときは「重なりがすべて一覧に当たる」、2 つの行の触る場所の重なりが無くなったときは「相手の触る場所から重なりが消えた」と添える。外さなかった `default_order_kept` の `reason` は、設計書のとおり、当たった規則と組を添える。当たった規則と組は、新しく出た誤りの文（`plan_errors` が返す文）を、辞書順の先頭 1 件だけ載せる。複数あっても読み手に必要なのは「何が当たったか」の例なので、長くしない。
 
 ### 既存の部品の再利用
 
