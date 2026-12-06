@@ -5,8 +5,7 @@
 ハッシュの先頭 32 ビットでオーナーを特定できないため（C4・Value 6）。
 資格情報の値は起動引数に出さず、`security -i` の標準入力にだけ 16 進（`-X`）で渡す（I5）。1 行の上限を超える行は
 起動引数へ切り替えず、`security` を起動せずに `too_long` を返す。終了コードと打ち切りは決定 8 の表の種類へ分ける。
-`security` の標準エラーは結果に入れない。待ちの上限は呼び手が `relay.keychain`・`relay.keychain-prompt` から渡し、
-`security` を 2 回打つ `delete` は、始めに決めた期限の残りだけを 2 回目に渡す（Value 2）。
+`security` の標準エラーは結果に入れない。待ちの上限は呼び手が `relay.keychain`・`relay.keychain-prompt` から渡す。
 """
 
 from __future__ import annotations
@@ -67,10 +66,7 @@ def _kind(code: int) -> str:
 
 
 def _run(args: list[str], stdin: Optional[str], seconds: float) -> Result:
-    """`/usr/bin/security` を打つ。上限を越えたらプロセスを止めて `timeout`（`subprocess.run` が止める）。
-    上限が残っていなければ起動せずに `timeout`。"""
-    if seconds <= 0:
-        return Result("timeout")
+    """`/usr/bin/security` を打つ。上限を越えたらプロセスを止めて `timeout`（`subprocess.run` が止める）。"""
     began = time.monotonic()
     try:
         done = subprocess.run([SECURITY, *args], input=stdin, capture_output=True, text=True, timeout=seconds, check=False)
@@ -135,20 +131,12 @@ def write(config_dir: str, environ: Mapping[str, str], payload: str, seconds: fl
 
 
 def delete(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
-    """主キー（アカウント名とサービス名）の項目だけを消す。主キーで見つからないときは、サービス名だけで有無を見る。
-    無ければ消えているとして `ok`、別のアカウント名の項目があれば、どれが自分のものか確かめられないので消さずに
-    `failed`（登録のときと `USER` が違う呼び出しで、残ったまま成功にしない）。"""
-    deadline = time.monotonic() + seconds
+    """主キー（アカウント名とサービス名）の項目だけを消す。見つからなければ消えているとして `ok`。サービス名だけで
+    消す・探す分岐は持たない（オーナーを確かめられない項目に触れない。打ち直しも同じ項目だけを指す）。"""
     got = _run(["delete-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)], None, seconds)
-    if got.kind != "not_found":
-        return Result(got.kind, code=got.code, seconds=got.seconds)
-    left = exists(config_dir, environ, deadline - time.monotonic())
-    total = got.seconds + left.seconds
-    if left.kind == "not_found":
-        return Result("ok", code=got.code, seconds=total)
-    if left.kind == "ok":
-        return Result("failed", code=got.code, seconds=total)
-    return Result(left.kind, code=left.code, seconds=total)
+    if got.kind == "not_found":
+        return Result("ok", code=got.code, seconds=got.seconds)
+    return Result(got.kind, code=got.code, seconds=got.seconds)
 
 
 def exists(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:

@@ -195,7 +195,6 @@ def test_line_fits_does_not_start_security(fake) -> None:
 
 
 DELETE = [keychain.SECURITY, "delete-generic-password", "-a", "alice", "-s", SERVICE]
-LOOKUP = [keychain.SECURITY, "find-generic-password", "-s", SERVICE]
 
 
 def test_delete_names_the_item_by_account_and_service(fake) -> None:
@@ -204,60 +203,17 @@ def test_delete_names_the_item_by_account_and_service(fake) -> None:
     assert [c["args"] for c in f.calls] == [DELETE]
 
 
-def test_delete_is_ok_when_no_item_of_the_service_is_left(fake) -> None:
-    # 打ち直しも同じ主キーだけを消しにいき、サービス名の項目が残っていなければ ok
+def test_delete_treats_a_missing_item_as_deleted_without_other_lookups(fake) -> None:
+    # 打ち直しも同じ主キーだけを指し、無ければ ok。サービス名だけでは消さず、探しもしない
     f = fake(44, 44)
     assert keychain.delete(CONF, ENV, 120).kind == "ok"
-    assert [c["args"] for c in f.calls] == [DELETE, LOOKUP]
-
-
-def test_delete_keeps_an_item_of_another_account_and_fails(fake) -> None:
-    # 登録のときと USER が違うと主キーで見つからない。サービス名の項目は消さず、成功にもしない
-    f = fake(44, 0)
-    assert keychain.delete(CONF, ENV, 120).kind == "failed"
-    assert [c["args"] for c in f.calls] == [DELETE, LOOKUP]
-
-
-def test_delete_reports_a_failed_lookup(fake) -> None:
-    fake(44, 36)
-    assert keychain.delete(CONF, ENV, 120).kind == "locked"
+    assert keychain.delete(CONF, ENV, 120).kind == "ok"
+    assert [c["args"] for c in f.calls] == [DELETE, DELETE]
 
 
 def test_delete_returns_other_failures(fake) -> None:
     f = fake(36)
     assert keychain.delete(CONF, ENV, 120).kind == "locked"
-    assert len(f.calls) == 1
-
-
-def test_delete_passes_only_the_time_left(fake, monkeypatch: pytest.MonkeyPatch) -> None:
-    now = [1000.0]
-    monkeypatch.setattr(keychain.time, "monotonic", lambda: now[0])
-    f = fake(44, 44)
-    real = f.__call__
-
-    def slow(args: list[str], **kw: Any) -> subprocess.CompletedProcess:
-        done = real(args, **kw)
-        now[0] += 30
-        return done
-
-    monkeypatch.setattr(keychain.subprocess, "run", slow)
-    keychain.delete(CONF, ENV, 120)
-    assert [c["timeout"] for c in f.calls] == [120, 90]
-
-
-def test_delete_stops_without_security_when_no_time_is_left(fake, monkeypatch: pytest.MonkeyPatch) -> None:
-    now = [1000.0]
-    monkeypatch.setattr(keychain.time, "monotonic", lambda: now[0])
-    f = fake(44, 44)
-    real = f.__call__
-
-    def slow(args: list[str], **kw: Any) -> subprocess.CompletedProcess:
-        done = real(args, **kw)
-        now[0] += 120
-        return done
-
-    monkeypatch.setattr(keychain.subprocess, "run", slow)
-    assert keychain.delete(CONF, ENV, 120).kind == "timeout"
     assert len(f.calls) == 1
 
 
