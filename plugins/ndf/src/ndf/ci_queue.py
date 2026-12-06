@@ -562,32 +562,36 @@ def grouping_refusal(group: release_config.QueueGroup) -> Optional[str]:
     マージ先かこの PR の HEAD の設定を読めなければ、扱うかを決められないので通さない。"""
     if group.grouping == merge_method.ALLGREEN:
         return None
-    shown = group.grouping or "読めない"
+    prefix = f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{group.grouping or '読めない'}）のに、"
     try:
         handles = _handles_bundles(group)
     except (ValueError, branch_strategy.StrategyError) as exc:
-        return f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、マージ先か PR の HEAD の設定を読めず、まとめの PR を扱うか決められない（{exc}）"
+        return f"{prefix}マージ先か PR の HEAD の設定を読めず、まとめの PR を扱うか決められない（{exc}）"
     if group.ahead is None:
         if not handles:
             return None
         return (
-            f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、先に並ぶ項目を確定できない。"
+            f"{prefix}先に並ぶ項目を確定できない。"
             f"先にまとめの PR があると、末尾の項目のチェックだけで一緒に入るので通さない。{merge_method.ALLGREEN} にする"
         )
     named = [item for item in group.ahead if names_decide.is_bundle_branch(item.head_ref)]
-    unknown = [] if handles else [item.head_ref for item in named if _ahead_handles(item) is None]
-    if unknown:
-        return (
-            f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、先に並ぶまとめの書式の項目（{', '.join(unknown)}）の"
-            f" PR の HEAD の設定を読めず、まとめの PR か決められない。{merge_method.ALLGREEN} にする"
-        )
-    bundles = [item.head_ref for item in named if handles or _ahead_handles(item)]
+    if handles:
+        bundles = [item.head_ref for item in named]
+    else:
+        judged = [(item.head_ref, _ahead_handles(item)) for item in named]
+        unknown = [ref for ref, handled in judged if handled is None]
+        if unknown:
+            return (
+                f"{prefix}先に並ぶまとめの書式の項目（{', '.join(unknown)}）の"
+                f" PR の HEAD の設定を読めず、まとめの PR か決められない。{merge_method.ALLGREEN} にする"
+            )
+        bundles = [ref for ref, handled in judged if handled]
     if handles and names_decide.is_bundle_branch(group.pull.head_ref):
         bundles.append(group.pull.head_ref)
     if not bundles:
         return None
     return (
-        f"merge queue のグループの方式が {merge_method.ALLGREEN} でない（{shown}）のに、まとめの PR（{', '.join(bundles)}）が並んでいる。"
+        f"{prefix}まとめの PR（{', '.join(bundles)}）が並んでいる。"
         f"末尾の項目のチェックだけで先のまとめの PR も入るので通さない。{merge_method.ALLGREEN} にする"
     )
 
