@@ -522,11 +522,11 @@ def abandon(
     store, name, environ = target.store, target.name, target.environ
     if pending is not False and reg.child_config_dir(store, name, pending=True).is_dir():
         if pending:
-            require_ok(account_files.item_delete(account_files.Target(store, name, environ, pending=True)), name)
+            require_ok(account_files.item_delete(target._replace(pending=True)), name)
         else:
             delete_own_pending(store, name, environ, rec)
     if final and not (reg.account_dir(store, name) / reg.ACCOUNT_FILE).is_file():
-        require_ok(account_files.item_delete(account_files.Target(store, name, environ), mark=rec["generation"]), name)
+        require_ok(account_files.item_delete(target._replace(pending=False), mark=rec["generation"]), name)
     _restore_broken(store, name)
     reg.discard(reg.pending_dir(store, name))
     raise error
