@@ -31,7 +31,7 @@ release が走らせるリリースの種別・リリースコマンド・公開
 | リリースの Pull Request | — | 本番チャネルへ変更を入れる Pull Request。リリースのテンプレートでは `release/v<バージョン>` が、経路 merge ではベースブランチが head になる | 昇格の Pull Request | — | `docs/specifications/ndf-release-pr-and-merge-route-terms.md` |
 | リリースの承認資料 | — | リリース承認ゲートで利用者か MVV 判定が見る承認資料。承認したコミットの欄を持つ。経路 merge では、この欄の SHA がリリースの Pull Request の HEAD のときだけ本番チャネルへマージする。リリースのテンプレートでは、承認したコミットから比べた HEAD までに版上げなど許可した差分のほかが無いことを確かめ、比べた HEAD をマージする | 昇格の承認資料 | — | `docs/specifications/ndf-release-pr-and-merge-route-terms.md` |
 | 記録の PR | — | リリース記録（## リリース記録）を置いた Pull Request。まとめの close が --record-pr に受け、リリース後テストが記録を書く先。まとめを流し始める時点に解決する（#2230） | — | — | `docs/specifications/ndf-sprint-close-record-pr-at-run-time.md` |
-| 記録の保存先が分からない | — | まとめの close が読むリリース記録の Pull Request が分からない状態。sprint-close.py --record-pr unknown で渡し、課題を開いたまま残す。まとめのプランは組まず（#2230）、手で打つエントリポイントと前のバージョンで組んだプランだけが渡す | — | — | `docs/specifications/ndf-sprint-misjudgments-unknown-record-and-manual-none.md` |
+| 記録の保存先が分からない | — | まとめの close が読むリリース記録の Pull Request が分からない状態。sprint-close.py --record-pr unknown で渡し、Issue を開いたまま残す。まとめのプランは組まず（#2230）、手で打つエントリポイントと前のバージョンで組んだプランだけが渡す | — | — | `docs/specifications/ndf-sprint-misjudgments-unknown-record-and-manual-none.md` |
 | 他のプラグイン | — | リリースの設定の release.plugin 以外で、前のタグからの差分にファイルがあるプラグイン。release-steps.py changed-plugins が列挙する | — | — | `docs/specifications/ndf-release-other-plugin-levels-and-migration.md` |
 | バージョン種別 | — | 版数のどの桁を上げるか（MAJOR / MINOR / PATCH）。セマンティックバージョニングに従う | 上げ幅 | — | `docs/specifications/ndf-release-other-plugin-levels-and-migration.md` |
 | 移行の手順 | — | 利用者が新しいバージョンへ移るときに自分で行う操作（引数の置き換え・認証のし直し・導入し直しなど）。PR 本文の「移行の手順」のセクションが正 | — | — | `docs/specifications/ndf-release-other-plugin-levels-and-migration.md` |
@@ -46,11 +46,11 @@ release が走らせるリリースの種別・リリースコマンド・公開
 | 範囲の終点 | — | 変更点と承認資料の「含む PR」に並べる PR の範囲の、新しい側の端のコミット。出すバージョンのコミット（リリースのブランチの先頭か、承認に出すコミット）を指す | — | — | — |
 | リリースタグ | — | 正式版を出したときに本番チャネルのコミットへ打つタグ `<プラグイン>--v<バージョン>`。リリースタグのあるバージョンの GitHub Release は工程から書き換えない | — | — | — |
 | 子の箇条 | — | PR 本文の箇条書きで、前の項目より字下げした箇条。親の項目の一部として読む | — | — | `docs/specifications/ndf-release-readme-update-info.md` |
-| リリース後テストの記録 | — | release-verification が Pull Request へ残す、見出し `## リリース後テスト` から `合否:` までのブロック。`対象のバージョン:` の行と課題ごとの表を持つ | — | — | `docs/specifications/ndf-production-release-record.md` |
-| 課題の表 | — | リリース後テストの記録のうち、見出しに `課題` と `結果` の両方の列を持つ表。スプリントの課題を閉じる判定とリリースの承認資料が、課題ごとの合否をここから読む | — | — | `docs/specifications/ndf-sprint-close-acceptance-criteria.md` |
-| 補足の表 | — | リリース後テストの記録のうち、課題の表でない表（例: 主なテストの実行の表）。課題を閉じる判定にも承認資料にも使わない | — | — | `docs/specifications/ndf-sprint-close-acceptance-criteria.md` |
+| リリース後テストの記録 | — | release-verification が Pull Request へ残す、見出し `## リリース後テスト` から `合否:` までのブロック。`対象のバージョン:` の行と Issue ごとの表を持つ | — | — | `docs/specifications/ndf-production-release-record.md` |
+| Issue の表 | — | リリース後テストの記録のうち、見出しに `課題` と `結果` の両方の列を持つ表。スプリントの Issue を閉じる判定とリリースの承認資料が、Issue ごとの合否をここから読む | 課題の表 | — | `docs/specifications/ndf-sprint-close-acceptance-criteria.md` |
+| 補足の表 | — | リリース後テストの記録のうち、Issue の表でない表（例: 主なテストの実行の表）。Issue を閉じる判定にも承認資料にも使わない | — | — | `docs/specifications/ndf-sprint-close-acceptance-criteria.md` |
 | 版数を上げないリリース | — | 版数を変えず、既定ブランチへのマージかコミットの反映で本番へ届けるリリース | 版数を上げない配布 | — | `docs/specifications/ndf-production-release-record.md` |
-| 範囲の PR | — | 直前の正式版のタグから範囲の終点までに、ベースブランチへ merge commit か squash merge で入った PR と、スプリント経由の PR の和。`--prs` で渡した番号は、マージコミットが範囲の終点の祖先であるものだけを含む。版上げの PR と、PR でない番号（squash の件名の `(#N)` が課題を指すもの）は含まない | — | — | `docs/specifications/ndf-release-approval-included-prs.md` |
+| 範囲の PR | — | 直前の正式版のタグから範囲の終点までに、ベースブランチへ merge commit か squash merge で入った PR と、スプリント経由の PR の和。`--prs` で渡した番号は、マージコミットが範囲の終点の祖先であるものだけを含む。版上げの PR と、PR でない番号（squash の件名の `(#N)` が Issue を指すもの）は含まない | — | — | `docs/specifications/ndf-release-approval-included-prs.md` |
 | 版上げの PR | — | head が release/v<バージョン> で、版数を書き、本文に承認資料と単位ごとの変更点を持ち、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk の通常の版上げでは、本番ブランチから切り、版数と設定の手順が書くファイルを変える。trunk の並列開発のまとめたリリースでは、それに加えて、まだ本番ブランチに入っていないまとめたスプリントの PR も入れる。ほかのリリース方式ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ | — | — | `docs/specifications/ndf-release-approval-included-prs.md` |
 | まとめの PR | — | 並列開発のまとめたリリースで、まとめたスプリントの PR がどれもバージョンを上げないときに、版上げの PR の代わりに作る本番ブランチ宛ての PR。head は release/bundle-<番号>-<番号> で、スプリントの PR を入れたコミットだけを持ち、バージョンを変えない | — | — | — |
 | 合格の行 | — | リリース後テストの表で、`結果` の列が `合格` で始まる行 | — | — | `docs/specifications/ndf-sprint-close-acceptance-criteria.md` |

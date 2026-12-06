@@ -6,7 +6,7 @@ worktree の設定・セッション開始 hook・テスト環境の割り当て
 
 | 語 | 識別子 | 意味 | 廃止した語 | 廃止した識別子 | SSOT |
 | --- | --- | --- | --- | --- | --- |
-| worktree | `worktree` | 開発の変更を行う git worktree。課題ごとに 1 つ切る | 作業ツリー | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
+| worktree | `worktree` | 開発の変更を行う git worktree。Issue ごとに 1 つ切る | 作業ツリー | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | メインディレクトリ | — | リポジトリを clone したディレクトリ | 主ディレクトリ | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | worktree レジストリ | `registry` | 割り当て・ポート・基準のタグ・公開の記録を持つ JSON（<メインディレクトリ>/.ndf/var/worktree-registry.json） | — | — | `docs/specifications/ndf-file-locations.md` |
 | 共有設定 | — | .ndf/worktree.json。git で追跡する | 共有の宣言 | — | `docs/specifications/ndf-worktree-declaration-and-entry-points.md` |

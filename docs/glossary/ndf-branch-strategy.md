@@ -7,7 +7,7 @@
 | 語 | 識別子 | 意味 | 廃止した語 | 廃止した識別子 | SSOT |
 | --- | --- | --- | --- | --- | --- |
 | ベースブランチ | — | Pull Request のマージ先で、スプリントどうしを結合して試すブランチ。開発版のチャネルを兼ねることがある。設定の `base_branch`。worktree とスプリントブランチの分岐元はスプリントの起点が決める | 起点のブランチ | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
-| スプリントブランチ | — | 課題の Pull Request を集め、ベースブランチへの Pull Request をスプリントで 1 本にするブランチ（`sprint/<名前>`） | ミッションブランチ、ミッションのブランチ | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
+| スプリントブランチ | — | Issue の Pull Request を集め、ベースブランチへの Pull Request をスプリントで 1 本にするブランチ（`sprint/<名前>`） | ミッションブランチ、ミッションのブランチ | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | ブランチ運用の設定 | — | 旧い設定の 1 つ。スプリントの起点・ベースブランチへ入れる時点・文書の Pull Request のマージ先・本番へのリリース方式を書いた `.ndf/worktree.json` の `branch_flow`。ブランチ戦略の設定（`.ndf/project.json` のセクション `branch_strategy`）へ移し、残っていると読む部品が止まる | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | スプリントの起点 | — | スプリントブランチと worktree を切る元のブランチ。ベースブランチか本番チャネルをチャネルの名前で指す。ブランチ運用の設定が決め、無ければベースブランチ | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | 結合ブランチ | — | ベースブランチを、スプリントブランチを入れてスプリントどうしの組み合わせを試す役割で呼ぶときの名前。開発版のチャネルを兼ねることがある | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
@@ -20,7 +20,7 @@
 | レビューの単位 | — | 1 本の PR にまとめ、1 回のコードレビューを掛ける変更のまとまり。実装計画の欄が決め、実装のプラン 1 本・単位の PR 1 本になる。スプリント実行計画はスプリントの単位で作業を並べ、レビューの単位はスプリントの中の実装計画が決める（旧い意味の PR の種類ごとのレビューの組は #3881 が扱う） | — | — | `docs/specifications/ndf-review-units-and-refactoring-timing.md` |
 | 単位の PR | — | レビューの単位 1 つを載せ、スプリントブランチへ出す PR。実装のプランがこの PR に cross-review を収束まで掛ける | — | — | `docs/specifications/ndf-review-units-and-refactoring-timing.md` |
 | 単位のファイル | — | 実装計画と組の JSON ファイル。タスクとレビューの単位の SSOT で、実装計画の単位の表はここから作る | — | — | `docs/specifications/ndf-review-units-file-and-design-gate.md` |
-| 実行順 | — | レビューの単位の依存の深さを表す番号。先に要る単位の実行順の最大に 1 を足した値である。単位は、先に要る単位をすべてマージしたら始める | — | — | `docs/specifications/ndf-review-units-file-and-design-gate.md` |
+| 実行順 | — | レビューの単位の依存の深さを表す番号。先に必要な単位の実行順の最大に 1 を足した値である。単位は、先に必要な単位をすべてマージしたら始める | — | — | `docs/specifications/ndf-review-units-file-and-design-gate.md` |
 | 分け方の案 | — | 大きさの目安や上限を超えたレビューの単位を、タスクの依存の順に区切り直した案 | — | — | `docs/specifications/ndf-review-units-file-and-design-gate.md` |
 | つなぎ目 | — | スプリントの PR の差分のうち、すべての単位の PR をスプリントブランチへマージした時点（集めた時点）の後に入ったコミット。工程「コードレビュー」はここだけをレビューし、ここにコードのファイルが無ければ工程を飛ぶ | — | — | `docs/specifications/ndf-review-units-and-refactoring-timing.md` |
 | 集めた時点 | `gathered` | すべての単位の PR をスプリントブランチへマージした時点のスプリントブランチのコミット。工程「実装」の出力 `gathered` に書き、工程「コードレビュー」の起点になる | — | — | `docs/specifications/ndf-review-units-and-refactoring-timing.md` |

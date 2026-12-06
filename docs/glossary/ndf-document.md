@@ -15,3 +15,5 @@
 | 形式別ガイド | — | 文書形式 1 つについて、文章量の単位と目安・題と見出しの付け方・呼び出し先を持つ document-rebuild の参照ファイル（references/format-<形式>.md） | — | — | `docs/specifications/ndf-document-rebuild.md` |
 | 目的別ガイド | — | 文書の目的 1 つについて、構成・文章量・見分ける手がかりを持つ document-rebuild の参照ファイル（references/purpose-<目的>.md） | — | — | `docs/specifications/ndf-document-rebuild.md` |
 | 読み手役 | — | 文書と、想定した読み手の説明と、通じない文の 4 つの型だけを渡され、会話や経緯を知らずに読む AI（サブエージェントか external-ai で呼ぶ別の CLI）。要点の言い直しと、読み手に通じない文の引用を返す | — | — | `plugins/ndf/skills/document-rebuild/SKILL.md` |
+| 必要 | — | 何かが欠かせないこと。`要る`・`要らない` と書かず、`必要`・`不要` と書く | 要る（単独）、要ら（単独）、要り（単独）、要れ（単独） | — | `docs/specifications/ndf-glossary-deprecated-meaning.md` |
+| 実行する | — | コマンド・スラッシュコマンド・手順を動かすこと。もう一度動かすときは `打ち直す` と書かず、文脈に合わせて `実行し直す`・`再実行` と書く | 打ち直 | — | `docs/specifications/ndf-glossary-deprecated-meaning.md` |

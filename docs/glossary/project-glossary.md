@@ -21,3 +21,4 @@
 | agy に配る定義 | — | `plugins/ndf/dev.agy/agents/` の下にあり agy が読むエージェント定義。`plugins/ndf/agents/` から生成した写しで、`model` だけが agy の tier 名に変わる。手で直さない | — | — | `docs/specifications/runtime-plugin-distribution.md` |
 | model の対応表 | — | Claude Code のエージェント定義の `model` の値（型の名前）から agy の tier 名への対応。`scripts/lib/agy_agents.py` が持つ | — | — | `docs/specifications/runtime-plugin-distribution.md` |
 | 禁止語 | — | 用語集の設定が、検査する範囲で新しく書くことを禁じた語 | — | — | `docs/specifications/ndf-deploy-and-release-terms.md` |
+| 課題管理ツール | — | Issue やチケットを管理するツール（GitHub Issues・Redmine・Jira など） | — | — | `docs/specifications/ndf-glossary-deprecated-meaning.md` |

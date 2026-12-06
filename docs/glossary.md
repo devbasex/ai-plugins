@@ -4,7 +4,7 @@
 
 | コンテキスト | 意味 | 語の数 | ファイル |
 | --- | --- | ---: | --- |
-| プロジェクトの用語集（`project-glossary`） | 各プロジェクトが持つユビキタス言語。語・意味・コンテキスト・廃止した語・SSOT | 15 | `docs/glossary/project-glossary.md` |
+| プロジェクトの用語集（`project-glossary`） | 各プロジェクトが持つユビキタス言語。語・意味・コンテキスト・廃止した語・SSOT | 16 | `docs/glossary/project-glossary.md` |
 | NDF の開発ワークフロー（`ndf-workflow`） | NDF が提供する工程・承認ゲート・モード・ステップの語。development-workflow/references/glossary.md が持つ | 141 | `docs/glossary/ndf-workflow.md` |
 | NDF の並列開発計画（`ndf-parallel`） | 並列開発計画がレーンを同時に進め、オーガナイザーがレーンのリクエストへ答え、エピックを進めるときの語。レーン・一時レーン・計画のジャーナル・マシンの上限 | 139 | `docs/glossary/ndf-parallel.md` |
 | NDF の開発ループと MVV（`ndf-loop`） | 開発ループがスプリントを続けて選び、pace と MVV 判定で承認ゲートを通すときの語。選定・予算・止まる条件・出し直しの指摘・MVV | 50 | `docs/glossary/ndf-loop.md` |
@@ -24,7 +24,7 @@
 | NDF のラッパー（`ndf-relay`） | ラッパーがセッションを切り替え、シェルの設定へ組み込まれるときの語 | 98 | `docs/glossary/ndf-relay.md` |
 | NDF のリリース（`ndf-release`） | release が走らせるリリースの種別・リリースコマンド・公開操作・リリース記録の語 | 126 | `docs/glossary/ndf-release.md` |
 | NDF の指示書チェック（`ndf-instructions`） | instructions-check.py が見る指示書・スコープ・読み込み量・リリース済みバージョンの語 | 7 | `docs/glossary/ndf-instructions.md` |
-| NDF の課題の棚卸し（`ndf-issue-upkeep`） | backlog-refinement と out-of-scope が課題を分類し、起票するときの語。区分・現象レイヤー・修正レイヤー・起票先 | 74 | `docs/glossary/ndf-issue-upkeep.md` |
+| NDF の課題の棚卸し（`ndf-issue-upkeep`） | backlog-refinement と out-of-scope が Issue を分類し、起票するときの語。区分・現象レイヤー・修正レイヤー・起票先 | 75 | `docs/glossary/ndf-issue-upkeep.md` |
 | NDF の worktree（`ndf-worktree`） | worktree の設定・セッション開始 hook・テスト環境の割り当ての語 | 35 | `docs/glossary/ndf-worktree.md` |
 | playwright-kit のテスト計画（`playwright-kit`） | 探索的テストとテスト設計技法の語。page role・oracle・HTSM など業界の定訳をそのまま使う | 6 | `docs/glossary/playwright-kit.md` |
 | このリポジトリの開発の検査（`repo-dev-checks`） | ai-plugins の開発で formatter と静的解析を手元と CI で走らせるときの語。NDF が利用者へ配る振る舞いではない | 9 | `docs/glossary/repo-dev-checks.md` |
@@ -32,5 +32,5 @@
 | NDF の Google Workspace の操作（`ndf-google-workspace`） | google-workspace の Skill が Google Workspace（Drive・Docs など）を操作するときの語 | 3 | `docs/glossary/ndf-google-workspace.md` |
 | NDF の工数の見積もり（`ndf-estimate`） | AI エージェントが実施する前提で、作業の A・H・L・C を類似の実績から見積もり、予測と実績を突き合わせるときの語 | 13 | `docs/glossary/ndf-estimate.md` |
 | NDF のスライドの作成（`ndf-slide`） | スライドを生成スクリプトで作り、Google Slides へ変換して確かめるときの語 | 8 | `docs/glossary/ndf-slide.md` |
-| NDF の文書の組み直し（`ndf-document`） | 書き上げた文書を文書形式と文書の目的に合わせて組み直すときの語。document-rebuild が持つ | 9 | `docs/glossary/ndf-document.md` |
+| NDF の文書の組み直し（`ndf-document`） | 書き上げた文書を文書形式と文書の目的に合わせて組み直すときの語。document-rebuild が持つ | 11 | `docs/glossary/ndf-document.md` |
 | Neural Development Factory（`ndf-factory`） | Neural Development Factory（別のリポジトリのサービス）が NDF を呼ぶときの API・入出力の規約の語。規約は plugins/ndf/contracts/ が持つ | 13 | `docs/glossary/ndf-factory.md` |

@@ -104,7 +104,7 @@
     {
       "id": "ndf-issue-upkeep",
       "name": "NDF の課題の棚卸し",
-      "meaning": "backlog-refinement と out-of-scope が課題を分類し、起票するときの語。区分・現象レイヤー・修正レイヤー・起票先"
+      "meaning": "backlog-refinement と out-of-scope が Issue を分類し、起票するときの語。区分・現象レイヤー・修正レイヤー・起票先"
     },
     {
       "id": "ndf-worktree",
@@ -564,7 +564,7 @@
     {
       "term": "進捗記録",
       "context": "ndf-workflow",
-      "meaning": "工程に入った時点で 1 回打つ記録。リリース後テストだけは、受け入れ条件ごとの記録を投稿してその工程を終えた時点で打つ。課題の本文の「進行」も同じ 1 回で更新される",
+      "meaning": "工程に入った時点で 1 回打つ記録。リリース後テストだけは、受け入れ条件ごとの記録を投稿してその工程を終えた時点で打つ。Issue の本文の「進行」も同じ 1 回で更新される",
       "deprecated": [
         "進行の記録",
         "記録のコマンド"
@@ -653,7 +653,7 @@
     {
       "term": "worktree",
       "context": "ndf-worktree",
-      "meaning": "開発の変更を行う git worktree。課題ごとに 1 つ切る",
+      "meaning": "開発の変更を行う git worktree。Issue ごとに 1 つ切る",
       "deprecated": [
         "作業ツリー"
       ],
@@ -754,7 +754,7 @@
     {
       "term": "棚卸し",
       "context": "ndf-issue-upkeep",
-      "meaning": "既存の課題の本文・マイルストーン・ラベルを現状に合わせ、着手の順位を決め直すこと。スクラムのバックログリファインメントに当たる。工程表の行名（進捗記録の stage の値）でもある",
+      "meaning": "既存の Issue の本文・マイルストーン・ラベルを現状に合わせ、着手の順位を決め直すこと。スクラムのバックログリファインメントに当たる。工程表の行名（進捗記録の stage の値）でもある",
       "deprecated": [
         "手入れ"
       ],
@@ -957,7 +957,7 @@
     {
       "term": "区分",
       "context": "ndf-issue-upkeep",
-      "meaning": "backlog-refinement が課題ごとに決める 8 つ（そのまま・追記が要る・書き直しが要る・閉じてよい・やらない・重複・ルートコーズ・要判断）",
+      "meaning": "backlog-refinement が Issue ごとに決める 8 つ（`そのまま`・`追記が要る`・`書き直しが要る`・`閉じてよい`・`やらない`・`重複`・`ルートコーズ`・`要判断`）",
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
@@ -1295,7 +1295,7 @@
     {
       "term": "スプリント実行計画",
       "context": "ndf-parallel",
-      "meaning": "課題のまとまりごとのスプリントを作業として JSON に並べる計画（形はスキーマ sprint-plan.schema.json）。計画全体の目標を goal に、各作業に対象の課題・触る場所・先に終わる作業を書く。並列開発計画のレーンが名前で指すか、単独で ndf lanes init または ndf lanes start に渡し、作成の時点で作業がレーンの行へ展開される",
+      "meaning": "Issue のまとまりごとのスプリントを作業として JSON に並べる計画（形はスキーマ sprint-plan.schema.json）。計画全体の目標を goal に、各作業に対象の Issue・触る場所・先に終わる作業を書く。並列開発計画のレーンが名前で指すか、単独で ndf lanes init または ndf lanes start に渡し、作成の時点で作業がレーンの行へ展開される",
       "code": "sprint_plan",
       "source": "plugins/ndf/contracts/workflow/sprint-plan.schema.json",
       "deprecated": [
@@ -1320,7 +1320,7 @@
     {
       "term": "計画の作業",
       "context": "ndf-parallel",
-      "meaning": "スプリント実行計画に並べる 1 件。課題のまとまり 1 つを流すスプリント 1 つで、耐久ワークフローがレーンの行として起動する",
+      "meaning": "スプリント実行計画に並べる 1 件。Issue のまとまり 1 つを流すスプリント 1 つで、耐久ワークフローがレーンの行として起動する",
       "code": "plan_work",
       "source": "plugins/ndf/contracts/workflow/sprint-plan.schema.json"
     },
@@ -1348,15 +1348,18 @@
     {
       "term": "バンドル",
       "context": "ndf-parallel",
-      "meaning": "1 本の設計 Pull Request で決める課題の集合",
+      "meaning": "1 本の設計 Pull Request で決める Issue の集合",
       "code": "bundle",
       "source": "docs/specifications/ndf-execution-plan-and-parallel-capacity.md"
     },
     {
-      "term": "課題グループ",
+      "term": "Issue グループ",
       "context": "ndf-parallel",
-      "meaning": "マイルストーンの説明に書く、触る場所の見込みと依存で分けた課題の集合。スプリント実行計画を書くときの作業の候補。スプリント実行計画の JSON では、課題グループ 1 つを作業 1 つ（works[].issues）にし、課題グループの依存を作業の after にする",
-      "source": "docs/specifications/ndf-execution-plan-and-parallel-capacity.md"
+      "meaning": "マイルストーンの説明に書く、触る場所の見込みと依存で分けた Issue の集合。スプリント実行計画を書くときの作業の候補。スプリント実行計画の JSON では、Issue グループ 1 つを作業 1 つ（works[].issues）にし、Issue グループの依存を作業の after にする",
+      "source": "docs/specifications/ndf-execution-plan-and-parallel-capacity.md",
+      "deprecated": [
+        "課題グループ"
+      ]
     },
     {
       "term": "変更重複",
@@ -1446,7 +1449,7 @@
     {
       "term": "現象レイヤー",
       "context": "ndf-issue-upkeep",
-      "meaning": "課題が実際に現れている場所。ファイル・クラス・レイヤーのいずれかで書く",
+      "meaning": "Issue が実際に現れている場所。ファイル・クラス・レイヤーのいずれかで書く",
       "source": "docs/specifications/ndf-issue-upkeep-root-cause.md"
     },
     {
@@ -1458,25 +1461,25 @@
     {
       "term": "ルートコーズ",
       "context": "ndf-issue-upkeep",
-      "meaning": "修正レイヤーが現象レイヤーと違う課題に付ける区分。現れている場所では直さない",
+      "meaning": "修正レイヤーが現象レイヤーと違う Issue に付ける区分。現れている場所では直さない",
       "source": "docs/specifications/ndf-issue-upkeep-root-cause.md"
     },
     {
       "term": "クラスタ",
       "context": "ndf-issue-upkeep",
-      "meaning": "同じ修正レイヤーを指す課題の集合",
+      "meaning": "同じ修正レイヤーを指す Issue の集合",
       "source": "docs/specifications/ndf-issue-upkeep-root-cause.md"
     },
     {
       "term": "親 issue",
       "context": "ndf-issue-upkeep",
-      "meaning": "クラスタの修正レイヤーを直すために新しく作る課題",
+      "meaning": "クラスタの修正レイヤーを直すために新しく作る Issue",
       "source": "docs/specifications/ndf-issue-upkeep-root-cause.md"
     },
     {
       "term": "子 issue",
       "context": "ndf-issue-upkeep",
-      "meaning": "クラスタに属する既存の課題。親 issue を作った後も閉じない",
+      "meaning": "クラスタに属する既存の Issue。親 issue を作った後も閉じない",
       "source": "docs/specifications/ndf-issue-upkeep-root-cause.md"
     },
     {
@@ -1666,7 +1669,7 @@
     {
       "term": "抜粋",
       "context": "ndf-workflow",
-      "meaning": "呼ぶ側が要る部分だけを Skill の本文から取り出したもの",
+      "meaning": "呼ぶ側が必要な部分だけを Skill の本文から取り出したもの",
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
@@ -1693,7 +1696,7 @@
     {
       "term": "通過記録",
       "context": "ndf-workflow",
-      "meaning": "通過工程を課題ごとに残したファイル",
+      "meaning": "通過工程を Issue ごとに残したファイル",
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
@@ -1795,7 +1798,7 @@
     {
       "term": "通過工程",
       "context": "ndf-workflow",
-      "meaning": "ある課題について、進捗記録が実際に書かれた工程の集合",
+      "meaning": "ある Issue について、進捗記録が実際に書かれた工程の集合",
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
@@ -1814,40 +1817,43 @@
     {
       "term": "やらない",
       "context": "ndf-issue-upkeep",
-      "meaning": "課題そのものは成り立つが、抱える費用が直す費用を下回ると決める区分の値",
+      "meaning": "Issue そのものは成り立つが、抱える費用が直す費用を下回ると決める区分の値",
       "source": "plugins/ndf/skills/backlog-refinement/SKILL.md"
     },
     {
       "term": "再検討条件",
       "context": "ndf-issue-upkeep",
-      "meaning": "「やらない」で閉じた課題を再び考える条件",
+      "meaning": "「やらない」で閉じた Issue を再び考える条件",
       "source": "plugins/ndf/skills/backlog-refinement/SKILL.md",
       "deprecated": [
         "再燃の条件"
       ]
     },
     {
-      "term": "範囲外の課題",
+      "term": "範囲外の Issue",
       "context": "ndf-issue-upkeep",
-      "meaning": "この変更の受け入れ条件にも直す対象にも入らない課題。見つけたその場で issue にする",
-      "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
+      "meaning": "この変更の受け入れ条件にも直す対象にも入らない Issue。見つけたその場で issue にする",
+      "source": "plugins/ndf/skills/development-workflow/references/glossary.md",
+      "deprecated": [
+        "範囲外の課題"
+      ]
     },
     {
       "term": "起票先",
       "context": "ndf-issue-upkeep",
-      "meaning": "issue-file.py create が課題を作るリポジトリ",
+      "meaning": "issue-file.py create が Issue を作るリポジトリ",
       "source": "plugins/ndf/skills/out-of-scope/references/issue-target.md"
     },
     {
       "term": "由来",
       "context": "ndf-issue-upkeep",
-      "meaning": "範囲外の課題を見つけた元。PR #<番号> か issue #<番号> の形で書く。Pull Request がまだ無ければ起点の issue",
+      "meaning": "範囲外の Issue を見つけた元。PR #<番号> か issue #<番号> の形で書く。Pull Request がまだ無ければ起点の issue",
       "source": "plugins/ndf/skills/out-of-scope/SKILL.md"
     },
     {
       "term": "本文の骨格",
       "context": "ndf-issue-upkeep",
-      "meaning": "範囲外の課題の本文が持つ見出し。Issue の記載項目の定義（plugins/ndf/scripts/data/issue-items.json）の項目名で書き、種類ごとの必須の項目・起票者の推定・由来を含む",
+      "meaning": "範囲外の Issue の本文が持つ見出し。Issue の記載項目の定義（plugins/ndf/scripts/data/issue-items.json）の項目名で書き、種類ごとの必須の項目・起票者の推定・由来を含む",
       "source": "docs/specifications/out-of-scope-issue-file.md"
     },
     {
@@ -2070,7 +2076,7 @@
     {
       "term": "プロジェクト MVV",
       "context": "ndf-loop",
-      "meaning": "プロジェクト全体の Mission / Vision / Value と固有の必ず承認が要る操作（`P<番号>`）。`.ndf/` に定義し、利用者が承認する。判断の基準の上位",
+      "meaning": "プロジェクト全体の Mission / Vision / Value と固有の必ず承認が必要な操作（`P<番号>`）。`.ndf/` に定義し、利用者が承認する。判断の基準の上位",
       "source": "docs/specifications/ndf-mvv-current-and-stage-inputs.md"
     },
     {
@@ -2094,7 +2100,7 @@
     {
       "term": "MVV に反する指摘",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の指摘のうち、承認済みのプロジェクト MVV に反するもの（指摘の基準 5）。修正担当へ渡すかは「残す指摘の線引き」に従う（実装 PR の 2 ラウンド目以降は、変えた行を指さない major を修正担当へ渡さず記録に残すことがある）。必ず人の承認が要る操作に当たるものも同じ。修正担当へ渡した指摘は、直すか理由を添えて見送るまで収束を止める",
+      "meaning": "cross-review の指摘のうち、承認済みのプロジェクト MVV に反するもの（指摘の基準 5）。修正担当へ渡すかは「残す指摘の線引き」に従う（実装 PR の 2 ラウンド目以降は、変えた行を指さない major を修正担当へ渡さず記録に残すことがある）。必ず人の承認が必要な操作に当たるものも同じ。修正担当へ渡した指摘は、直すか理由を添えて見送るまで収束を止める",
       "source": "plugins/ndf/skills/cross-review/docs/01-state-and-review.md"
     },
     {
@@ -2118,7 +2124,7 @@
     {
       "term": "NDF の共通原則",
       "context": "ndf-loop",
-      "meaning": "NDF を使うすべてのプロジェクトに効く原則。NDF が持ち、利用側は上書きできない。上位の原則・優先順位・AI の行動の 2 択・判断の記録・人と AI の対話・必ず承認が要る操作 C1〜C8 を含む",
+      "meaning": "NDF を使うすべてのプロジェクトに効く原則。NDF が持ち、利用側は上書きできない。上位の原則・優先順位・AI の行動の 2 択・判断の記録・人と AI の対話・必ず承認が必要な操作 C1〜C8 を含む",
       "source": "docs/specifications/ndf-mvv-current-and-stage-inputs.md"
     },
     {
@@ -2215,7 +2221,7 @@
     {
       "term": "doc-lint",
       "context": "ndf-ci-test",
-      "meaning": "追加した Markdown の行に、検討の痕跡・課題番号の由来・比較の語が無いかを見るチェック",
+      "meaning": "追加した Markdown の行に、検討の痕跡・Issue 番号の由来・比較の語が無いかを見るチェック",
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
@@ -2228,7 +2234,7 @@
     {
       "term": "引継ぎの対象",
       "context": "ndf-relay",
-      "meaning": "引継ぎ文書 1 本が受け持つ仕事のまとまり（並列開発計画・開発ループ・スプリント・マイルストーン・課題のどれか）。名の頭（parallel- / loop- / sprint- / milestone- / issue-）になる",
+      "meaning": "引継ぎ文書 1 本が受け持つ仕事のまとまり（並列開発計画・開発ループ・スプリント・マイルストーン・Issue のどれか）。名の頭（parallel- / loop- / sprint- / milestone- / issue-）になる",
       "source": "plugins/ndf/skills/development-workflow/references/handoff.md"
     },
     {
@@ -2246,7 +2252,7 @@
     {
       "term": "step / alive / worker / attention",
       "context": "ndf-supervise",
-      "meaning": "進捗ログの行の種類。ステップの切り替わり・動きの無い間の生存・worker の進み・conductor の判断が要る出来事（止まった・承認ゲート・同じ失敗の繰り返し・judge のステップで stop が出そう）",
+      "meaning": "進捗ログの行の種類。ステップの切り替わり・動きの無い間の生存・worker の進み・conductor の判断が必要な出来事（止まった・承認ゲート・同じ失敗の繰り返し・judge のステップで stop が出そう）",
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
@@ -2571,7 +2577,7 @@
     {
       "term": "アカウントの切り替え",
       "context": "ndf-relay",
-      "meaning": "ラッパーが子の claude を、別の登録済みアカウントか従量の接続の認証で起動し直すこと（見回りの閾値・カットポイント・利用上限・認証の失敗の後）。動いているプロセスの認証は替えない。ndf plan の worker（claude -p）は、利用上限に当たったときだけ替え先のアカウントで打ち直す",
+      "meaning": "ラッパーが子の claude を、別の登録済みアカウントか従量の接続の認証で起動し直すこと（見回りの閾値・カットポイント・利用上限・認証の失敗の後）。動いているプロセスの認証は替えない。ndf plan の worker（claude -p）は、利用上限に当たったときだけ替え先のアカウントで実行し直す",
       "source": "docs/specifications/ndf-relay-account-switching.md"
     },
     {
@@ -2625,7 +2631,7 @@
     {
       "term": "スプリント",
       "context": "ndf-workflow",
-      "meaning": "1 回のリリースとして出す課題と Pull Request のセット。版数を持つプロジェクトでは 1 つのバージョンになる。期間ではなく、1 回のリリースとして出す中身で切る。工程はスプリント単位で 1 回ずつ通し、モードもスプリントで 1 つにする",
+      "meaning": "1 回のリリースとして出す Issue と Pull Request のセット。版数を持つプロジェクトでは 1 つのバージョンになる。期間ではなく、1 回のリリースとして出す中身で切る。工程はスプリント単位で 1 回ずつ通し、モードもスプリントで 1 つにする",
       "code": "sprint",
       "deprecated": [
         "ミッション",
@@ -2723,14 +2729,17 @@
     {
       "term": "選定",
       "context": "ndf-loop",
-      "meaning": "開発ループの 1 回で、実装する課題を棚卸しの順位と記録から選ぶ処理。選ばなかった課題には落選の理由を残す",
+      "meaning": "開発ループの 1 回で、実装する Issue を棚卸しの順位と記録から選ぶ処理。選ばなかった Issue には落選の理由を残す",
       "source": "docs/specifications/ndf-loop-select-prerequisites.md"
     },
     {
-      "term": "前提の課題",
+      "term": "前提の Issue",
       "context": "ndf-loop",
-      "meaning": "ある課題が依存する、別の open の課題。棚卸しが記録した依存と並列の組の依存から順位の算出が合成した辺の先にある。閉じるまで、依存する課題は選定で選ばれない",
-      "source": "docs/specifications/ndf-loop-select-prerequisites.md"
+      "meaning": "ある Issue が依存する、別の open の Issue。棚卸しが記録した依存と並列の組の依存から順位の算出が合成した辺の先にある。閉じるまで、依存する Issue は選定で選ばれない",
+      "source": "docs/specifications/ndf-loop-select-prerequisites.md",
+      "deprecated": [
+        "前提の課題"
+      ]
     },
     {
       "term": "ループの予算",
@@ -2741,7 +2750,7 @@
     {
       "term": "止まる条件",
       "context": "ndf-loop",
-      "meaning": "開発ループを止める、機械で判定できる条件。予算を超えた・同じ失敗が続いた・着手できる課題が無い・MVV の外の課題しか残らない・利用者が止めた",
+      "meaning": "開発ループを止める、機械で判定できる条件。予算を超えた・同じ失敗が続いた・着手できる Issue が無い・MVV の外の Issue しか残らない・利用者が止めた",
       "source": "docs/specifications/ndf-workflow-development-loop.md"
     },
     {
@@ -2759,7 +2768,7 @@
     {
       "term": "スプリントブランチ",
       "context": "ndf-branch-strategy",
-      "meaning": "課題の Pull Request を集め、ベースブランチへの Pull Request をスプリントで 1 本にするブランチ（`sprint/<名前>`）",
+      "meaning": "Issue の Pull Request を集め、ベースブランチへの Pull Request をスプリントで 1 本にするブランチ（`sprint/<名前>`）",
       "deprecated": [
         "ミッションブランチ",
         "ミッションのブランチ"
@@ -2767,19 +2776,20 @@
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
-      "term": "スプリント課題",
+      "term": "スプリント Issue",
       "context": "ndf-workflow",
-      "meaning": "「スプリントを閉じる」が閉じる対象にする課題。スプリントの Pull Request の本文が GitHub の closing keywords（PR 本文に `Closes #123` のように書くと、マージ時にその課題を自動で閉じる機能）か閉じる予定の参照で指す課題と、--issues で渡した課題の和",
+      "meaning": "「スプリントを閉じる」が閉じる対象にする Issue。スプリントの Pull Request の本文が GitHub の closing keywords（PR 本文に `Closes #123` のように書くと、マージ時にその Issue を自動で閉じる機能）か閉じる予定の参照で指す Issue と、--issues で渡した Issue の和",
       "deprecated": [
         "ミッション課題",
-        "ミッションの課題"
+        "ミッションの課題",
+        "スプリント課題"
       ],
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
       "term": "closing keywords",
       "context": "ndf-workflow",
-      "meaning": "GitHub の機能。Pull Request の本文に `Closes #123` のように書くと、マージのときにその課題を自動で閉じる。キーワードは Closes / Fixes / Resolves と活用形で、課題の参照が続く。GitHub を使う人なら誰でも知っている機能ではないため、文書では使う箇所ごとに説明を添える",
+      "meaning": "GitHub の機能。Pull Request の本文に `Closes #123` のように書くと、マージのときにその Issue を自動で閉じる。キーワードは Closes / Fixes / Resolves と活用形で、Issue の参照が続く。GitHub を使う人なら誰でも知っている機能ではないため、文書では使う箇所ごとに説明を添える",
       "code": "closing_words",
       "deprecated": [
         "閉じる語"
@@ -2787,11 +2797,14 @@
       "source": "docs/specifications/ndf-sprint-close-referenced-issues.md"
     },
     {
-      "term": "参照だけの課題",
+      "term": "参照だけの Issue",
       "context": "ndf-workflow",
-      "meaning": "スプリントの Pull Request の題か本文が番号で参照し、スプリント課題に入らない開いた課題",
+      "meaning": "スプリントの Pull Request の題か本文が番号で参照し、スプリント Issue に入らない開いた Issue",
       "code": "referenced_only",
-      "source": "docs/specifications/ndf-sprint-close-referenced-issues.md"
+      "source": "docs/specifications/ndf-sprint-close-referenced-issues.md",
+      "deprecated": [
+        "参照だけの課題"
+      ]
     },
     {
       "term": "スプリント MVV",
@@ -2865,25 +2878,25 @@
     {
       "term": "プロダクトバックログ",
       "context": "ndf-issue-upkeep",
-      "meaning": "open の課題を着手の順に並べた全体。マイルストーンの順（上の層）→ マイルストーンの中の順位（下の層）の辞書順で読む",
+      "meaning": "open の Issue を着手の順に並べた全体。マイルストーンの順（上の層）→ マイルストーンの中の順位（下の層）の辞書順で読む",
       "source": "plugins/ndf/skills/backlog-refinement/SKILL.md"
     },
     {
       "term": "スプリントバックログの候補",
       "context": "ndf-issue-upkeep",
-      "meaning": "1 つのマイルストーンの中の課題を順位で並べたもの。次のスプリントはその先頭から容量の分を切り出す",
+      "meaning": "1 つのマイルストーンの中の Issue を順位で並べたもの。次のスプリントはその先頭から容量の分を切り出す",
       "source": "plugins/ndf/skills/backlog-refinement/SKILL.md"
     },
     {
       "term": "遅延コスト",
       "context": "ndf-issue-upkeep",
-      "meaning": "課題の着手を遅らせると失う量の相対値。実害の大きさ・時間的重要度・リスク低減の 3 つの見積の段階の和。略して CoD",
+      "meaning": "Issue の着手を遅らせると失う量の相対値。実害の大きさ・時間的重要度・リスク低減の 3 つの見積の段階の和。略して CoD",
       "source": "docs/specifications/ndf-issues-rank-estimate-input-and-sources.md"
     },
     {
       "term": "実害の目安",
       "context": "ndf-issue-upkeep",
-      "meaning": "実害の大きさの見積の段階の帯を影響範囲の区分で決める表。既定は全体の停止・データの損失・安全機構の欠落が 13〜20、一部の機能の誤動作・手戻りが 5〜8、表示や終了コードの誤り（結果は正しい）が 2〜3、どれにも当たらなければ 1。帯の中の値はアンカー（段階を比べる基準の課題）と比べて決める。設定で変えられる",
+      "meaning": "実害の大きさの見積の段階の帯を影響範囲の区分で決める表。既定は全体の停止・データの損失・安全機構の欠落が 13〜20、一部の機能の誤動作・手戻りが 5〜8、表示や終了コードの誤り（結果は正しい）が 2〜3、どれにも当たらなければ 1。帯の中の値はアンカー（段階を比べる基準の Issue）と比べて決める。設定で変えられる",
       "source": "docs/specifications/ndf-issues-rank-estimate-input-and-sources.md"
     },
     {
@@ -2907,19 +2920,19 @@
     {
       "term": "切り出しの境界",
       "context": "ndf-issue-upkeep",
-      "meaning": "マイルストーンの中の順位を、大きい課題のクォータに当てた 1 切れを除いて先頭から、大きさの見積の段階の和が容量の残りに収まるまで取ったときの、最後の課題",
+      "meaning": "マイルストーンの中の順位を、大きい Issue のクォータに当てた 1 切れを除いて先頭から、大きさの見積の段階の和が容量の残りに収まるまで取ったときの、最後の Issue",
       "source": "docs/specifications/ndf-estimate.md"
     },
     {
       "term": "前倒しの候補",
       "context": "ndf-issue-upkeep",
-      "meaning": "後ろのマイルストーンか未設定にあり、遅延コストが直近のマイルストーンの切り出しの境界の課題より余白以上に高い課題",
+      "meaning": "後ろのマイルストーンか未設定にあり、遅延コストが直近のマイルストーンの切り出しの境界の Issue より余白以上に高い Issue",
       "source": "plugins/ndf/skills/backlog-refinement/references/milestones.md"
     },
     {
       "term": "後ろ倒しの候補",
       "context": "ndf-issue-upkeep",
-      "meaning": "直近のマイルストーンのうち、同じマイルストーンの課題が依存していない課題の中で遅延コストが最も低い 1 件。前倒しの候補の最小の遅延コスト以上のものと、順序で次のマイルストーンが無いときは出さない。前倒しの候補と対にして示す",
+      "meaning": "直近のマイルストーンのうち、同じマイルストーンの Issue が依存していない Issue の中で遅延コストが最も低い 1 件。前倒しの候補の最小の遅延コスト以上のものと、順序で次のマイルストーンが無いときは出さない。前倒しの候補と対にして示す",
       "source": "plugins/ndf/skills/backlog-refinement/references/milestones.md"
     },
     {
@@ -2931,7 +2944,7 @@
     {
       "term": "余白",
       "context": "ndf-issue-upkeep",
-      "meaning": "前倒しの候補にするために、遅延コストが切り出しの境界の課題を上回るべき尺度の段階の数。既定は 1",
+      "meaning": "前倒しの候補にするために、遅延コストが切り出しの境界の Issue を上回るべき尺度の段階の数。既定は 1",
       "source": "plugins/ndf/skills/backlog-refinement/references/ranking.md"
     },
     {
@@ -2943,7 +2956,7 @@
     {
       "term": "バックログの設定",
       "context": "ndf-issue-upkeep",
-      "meaning": "尺度・余白・自動の閾値・容量・被依存の対応表・ラベルの下限・大きさの指数・大きい課題の閾値とスロットの割合・実害の目安・アンカーを持つ `.ndf/backlog.json`",
+      "meaning": "尺度・余白・自動の閾値・容量・被依存の対応表・ラベルの下限・大きさの指数・大きい Issue の閾値とスロットの割合・実害の目安・アンカーを持つ `.ndf/backlog.json`",
       "source": "plugins/ndf/skills/backlog-refinement/SKILL.md"
     },
     {
@@ -2959,22 +2972,31 @@
       "source": "plugins/ndf/skills/backlog-refinement/references/ranking.md"
     },
     {
-      "term": "大きい課題",
+      "term": "大きい Issue",
       "context": "ndf-issue-upkeep",
-      "meaning": "大きさの見積の段階が設定の閾値（既定は尺度の上から 2 番目。既定の尺度では 13）以上の課題",
-      "source": "docs/specifications/ndf-workflow-development-loop.md"
+      "meaning": "大きさの見積の段階が設定の閾値（既定は尺度の上から 2 番目。既定の尺度では 13）以上の Issue",
+      "source": "docs/specifications/ndf-workflow-development-loop.md",
+      "deprecated": [
+        "大きい課題"
+      ]
     },
     {
-      "term": "大きい課題のクォータ",
+      "term": "大きい Issue のクォータ",
       "context": "ndf-issue-upkeep",
-      "meaning": "容量のうちスロットの割合（既定 0.5）の分を、マイルストーンの中で遅延コストが最大の大きい課題の 1 切れへ先に当てる取り決め。容量が無い回は出さない",
-      "source": "plugins/ndf/skills/backlog-refinement/references/ranking.md"
+      "meaning": "容量のうちスロットの割合（既定 0.5）の分を、マイルストーンの中で遅延コストが最大の大きい Issue の 1 切れへ先に当てる取り決め。容量が無い回は出さない",
+      "source": "plugins/ndf/skills/backlog-refinement/references/ranking.md",
+      "deprecated": [
+        "大きい課題のクォータ"
+      ]
     },
     {
-      "term": "分割が要る",
+      "term": "分割が必要",
       "context": "ndf-issue-upkeep",
-      "meaning": "大きい課題のクォータに当たったが、スロットに収まるサブイシューが無く課題そのものもスロットを超える状態。報告に出し、自動で分割しない",
-      "source": "plugins/ndf/skills/backlog-refinement/SKILL.md"
+      "meaning": "大きい Issue のクォータに当たったが、スロットに収まるサブイシューが無く Issue そのものもスロットを超える状態。報告に出し、自動で分割しない",
+      "source": "plugins/ndf/skills/backlog-refinement/SKILL.md",
+      "deprecated": [
+        "分割が要る"
+      ]
     },
     {
       "term": "人の判断待ち",
@@ -3119,7 +3141,7 @@
     {
       "term": "結果を変える引数",
       "context": "ndf-cross-review",
-      "meaning": "cross-review・cross-refactoring の drive が `init` へ渡す引数のうち、保存先・出力だけを変えるものを除いた残り。完了の記録に残し、打ち直しで今回と比べる",
+      "meaning": "cross-review・cross-refactoring の drive が `init` へ渡す引数のうち、保存先・出力だけを変えるものを除いた残り。完了の記録に残し、再実行で今回と比べる",
       "code": "result_args",
       "source": "docs/specifications/cross-drive-rerun-pause-and-denials.md"
     },
@@ -3252,10 +3274,13 @@
       "source": "docs/specifications/ndf-training-optout-rewrite.md"
     },
     {
-      "term": "統合した課題",
+      "term": "統合した Issue",
       "context": "ndf-design",
-      "meaning": "受け入れ内容を別の課題の実装へ含めると決めた課題。設計の結果の表か `new sprint --absorb` で決める。実装のプランは `実行の条件` で飛ばして実行しない。`--absorb` で決めたときは自分の設計のプランを持たない",
-      "source": "docs/specifications/ndf-supervise-queue-resume-and-gate-evidence.md"
+      "meaning": "受け入れ内容を別の Issue の実装へ含めると決めた Issue。設計の結果の表か `new sprint --absorb` で決める。実装のプランは `実行の条件` で飛ばして実行しない。`--absorb` で決めたときは自分の設計のプランを持たない",
+      "source": "docs/specifications/ndf-supervise-queue-resume-and-gate-evidence.md",
+      "deprecated": [
+        "統合した課題"
+      ]
     },
     {
       "term": "承認の証跡",
@@ -3278,13 +3303,13 @@
     {
       "term": "記録の保存先が分からない",
       "context": "ndf-release",
-      "meaning": "まとめの close が読むリリース記録の Pull Request が分からない状態。sprint-close.py --record-pr unknown で渡し、課題を開いたまま残す。まとめのプランは組まず（#2230）、手で打つエントリポイントと前のバージョンで組んだプランだけが渡す",
+      "meaning": "まとめの close が読むリリース記録の Pull Request が分からない状態。sprint-close.py --record-pr unknown で渡し、Issue を開いたまま残す。まとめのプランは組まず（#2230）、手で打つエントリポイントと前のバージョンで組んだプランだけが渡す",
       "source": "docs/specifications/ndf-sprint-misjudgments-unknown-record-and-manual-none.md"
     },
     {
       "term": "設計の結果",
       "context": "ndf-design",
-      "meaning": "設計文書の「設計の結果」のセクションの表。課題ごとに扱い（実装する / マージする / 閉じる）・統合先・触るファイルを書き、実装のステージの前に機械が読む",
+      "meaning": "設計文書の「設計の結果」のセクションの表。Issue ごとに扱い（実装する / マージする / 閉じる）・統合先・触るファイルを書き、実装のステージの前に機械が読む",
       "source": "docs/specifications/ndf-design-results-docs-and-cell-format.md"
     },
     {
@@ -3501,7 +3526,7 @@
     {
       "term": "回答ファイル",
       "context": "ndf-cross-review",
-      "meaning": "駆動が止まりで示す items[0].result_file。止まりへの回答を書き、同じコマンドの打ち直しが読む。担当 CLI の結果ファイルとは別",
+      "meaning": "駆動が止まりで示す items[0].result_file。止まりへの回答を書き、同じコマンドの再実行が読む。担当 CLI の結果ファイルとは別",
       "source": ""
     },
     {
@@ -3704,7 +3729,7 @@
     {
       "term": "push の修正",
       "context": "ndf-ci-test",
-      "meaning": "実装のプランで、push 前の検査の不合格を直してコミットし、`pr` のステップを打ち直させる修正の worker（`fix-push` のステップ）",
+      "meaning": "実装のプランで、push 前の検査の不合格を直してコミットし、`pr` のステップを実行し直させる修正の worker（`fix-push` のステップ）",
       "source": "docs/specifications/ndf-sprint-acceptance-check-and-prepush-fix.md"
     },
     {
@@ -3815,7 +3840,7 @@
     {
       "term": "止まっていた時間",
       "context": "ndf-cross-refactoring",
-      "meaning": "`cross-refactoring` を中断してから、init か drive.py を打ち直して再開するまでの時間。リファクタリング計画の前の中断を含む。再開の時刻 − 最後の動きの時刻で測り、想定最大時間に数えない",
+      "meaning": "`cross-refactoring` を中断してから、init か drive.py を実行し直して再開するまでの時間。リファクタリング計画の前の中断を含む。再開の時刻 − 最後の動きの時刻で測り、想定最大時間に数えない",
       "source": "docs/specifications/cross-refactoring-implementation-window-and-readopt.md"
     },
     {
@@ -3937,19 +3962,22 @@
     {
       "term": "リリース後テストの記録",
       "context": "ndf-release",
-      "meaning": "release-verification が Pull Request へ残す、見出し `## リリース後テスト` から `合否:` までのブロック。`対象のバージョン:` の行と課題ごとの表を持つ",
+      "meaning": "release-verification が Pull Request へ残す、見出し `## リリース後テスト` から `合否:` までのブロック。`対象のバージョン:` の行と Issue ごとの表を持つ",
       "source": "docs/specifications/ndf-production-release-record.md"
     },
     {
-      "term": "課題の表",
+      "term": "Issue の表",
       "context": "ndf-release",
-      "meaning": "リリース後テストの記録のうち、見出しに `課題` と `結果` の両方の列を持つ表。スプリントの課題を閉じる判定とリリースの承認資料が、課題ごとの合否をここから読む",
-      "source": "docs/specifications/ndf-sprint-close-acceptance-criteria.md"
+      "meaning": "リリース後テストの記録のうち、見出しに `課題` と `結果` の両方の列を持つ表。スプリントの Issue を閉じる判定とリリースの承認資料が、Issue ごとの合否をここから読む",
+      "source": "docs/specifications/ndf-sprint-close-acceptance-criteria.md",
+      "deprecated": [
+        "課題の表"
+      ]
     },
     {
       "term": "補足の表",
       "context": "ndf-release",
-      "meaning": "リリース後テストの記録のうち、課題の表でない表（例: 主なテストの実行の表）。課題を閉じる判定にも承認資料にも使わない",
+      "meaning": "リリース後テストの記録のうち、Issue の表でない表（例: 主なテストの実行の表）。Issue を閉じる判定にも承認資料にも使わない",
       "source": "docs/specifications/ndf-sprint-close-acceptance-criteria.md"
     },
     {
@@ -3964,7 +3992,7 @@
     {
       "term": "範囲の PR",
       "context": "ndf-release",
-      "meaning": "直前の正式版のタグから範囲の終点までに、ベースブランチへ merge commit か squash merge で入った PR と、スプリント経由の PR の和。`--prs` で渡した番号は、マージコミットが範囲の終点の祖先であるものだけを含む。版上げの PR と、PR でない番号（squash の件名の `(#N)` が課題を指すもの）は含まない",
+      "meaning": "直前の正式版のタグから範囲の終点までに、ベースブランチへ merge commit か squash merge で入った PR と、スプリント経由の PR の和。`--prs` で渡した番号は、マージコミットが範囲の終点の祖先であるものだけを含む。版上げの PR と、PR でない番号（squash の件名の `(#N)` が Issue を指すもの）は含まない",
       "source": "docs/specifications/ndf-release-approval-included-prs.md"
     },
     {
@@ -4005,11 +4033,14 @@
       "source": "docs/specifications/ndf-relay-account-config-dir.md"
     },
     {
-      "term": "再登録が要る",
+      "term": "再登録が必要",
       "code": "needs_relogin",
       "context": "ndf-relay",
       "meaning": "登録の記録の needs_relogin が真の登録済みアカウントの状態。アカウントの切り替えの候補から外れ、ndf relay account add で登録し直すまで戻らない",
-      "source": "docs/specifications/ndf-relay-account-config-dir.md"
+      "source": "docs/specifications/ndf-relay-account-config-dir.md",
+      "deprecated": [
+        "再登録が要る"
+      ]
     },
     {
       "term": "受け入れ条件の番号",
@@ -4026,7 +4057,7 @@
     {
       "term": "起票者の推定",
       "context": "ndf-workflow",
-      "meaning": "課題の題・本文に、利用者の指示の原文に無く起票者（課題を書いた AI）が文書・コード・経緯から推して足した条件。設計承認ゲートで確かめるまで利用者の決定として扱わない。扱い（受け入れ条件・前提・含まない・採らない）を書いた推定は設計者が決めた判断として読み、MVV 判定が承認ゲートを省いたときはその判定が確かめた記録になる",
+      "meaning": "Issue の題・本文に、利用者の指示の原文に無く起票者（Issue を書いた AI）が文書・コード・経緯から推して足した条件。設計承認ゲートで確かめるまで利用者の決定として扱わない。扱い（受け入れ条件・前提・含まない・採らない）を書いた推定は設計者が決めた判断として読み、MVV 判定が承認ゲートを省いたときはその判定が確かめた記録になる",
       "source": "docs/specifications/ndf-design-ai-decisions-and-mvv-gate.md"
     },
     {
@@ -4220,7 +4251,7 @@
     {
       "term": "Size 1 の基準",
       "context": "ndf-estimate",
-      "meaning": "Size を A の見込みから丸めるときの単位の秒。設定が無ければ、実績のある課題のうち A の小さい 4 分の 1 の中央値",
+      "meaning": "Size を A の見込みから丸めるときの単位の秒。設定が無ければ、実績のある Issue のうち A の小さい 4 分の 1 の中央値",
       "source": "docs/specifications/ndf-estimate.md"
     },
     {
@@ -4293,7 +4324,7 @@
     {
       "term": "一時的な失敗",
       "context": "ndf-supervise",
-      "meaning": "GitHub や git の呼び出しが 0 以外で終わり、打ち直せば通りうる失敗（5xx・接続の切断）。打ち直しても残れば、読めなかったとして止まる（#1941）",
+      "meaning": "GitHub や git の呼び出しが 0 以外で終わり、実行し直せば通りうる失敗（5xx・接続の切断）。実行し直しても残れば、読めなかったとして止まる（#1941）",
       "source": "docs/specifications/ndf-supervise-impl-prompt-format-and-transient-failures.md"
     },
     {
@@ -4537,7 +4568,7 @@
     {
       "term": "人の判断待ちの行",
       "context": "ndf-loop",
-      "meaning": "開発ループの記録が持つ、人の回答（承認・変更要求・直して出し直す）を待つ課題の行（`waiting`）。`sprint-state.py loop answer` で回答を書く。着手の前の課題の状態を指す「人の判断待ち」とは別の語",
+      "meaning": "開発ループの記録が持つ、人の回答（承認・変更要求・直して出し直す）を待つ Issue の行（`waiting`）。`sprint-state.py loop answer` で回答を書く。着手の前の Issue の状態を指す「人の判断待ち」とは別の語",
       "source": "docs/specifications/ndf-workflow-development-loop.md"
     },
     {
@@ -4670,13 +4701,13 @@
     {
       "term": "最終工程の記録",
       "context": "ndf-workflow",
-      "meaning": "最終工程を終えたことを示す、GitHub に残った記録。デプロイはリリース記録の `段階:`、リリース後テストはその課題の行、振り返りは課題の本文の `振り返り: <コメントの URL>` の行のうち、指すコメントの識別子が記録の PR の最後のリリース記録のコメントの識別子以上のもの（その実行の振り返り）。sprint-close.py が閉じる前に確かめる",
+      "meaning": "最終工程を終えたことを示す、GitHub に残った記録。デプロイはリリース記録の `段階:`、リリース後テストはその Issue の行、振り返りは Issue の本文の `振り返り: <コメントの URL>` の行のうち、指すコメントの識別子が記録の PR の最後のリリース記録のコメントの識別子以上のもの（その実行の振り返り）。sprint-close.py が閉じる前に確かめる",
       "source": "plugins/ndf/skills/progress-tracking/SKILL.md"
     },
     {
       "term": "閉じる予定の参照",
       "context": "ndf-workflow",
-      "meaning": "Pull Request の本文に `最終工程の後に閉じる: #<番号>` と書く形。GitHub は閉じず、sprint-close.py がスプリント課題として集める。マージ先が既定ブランチの Pull Request では、NDF の手順が closing keywords をこの形へ置き換える",
+      "meaning": "Pull Request の本文に `最終工程の後に閉じる: #<番号>` と書く形。GitHub は閉じず、sprint-close.py がスプリント Issue として集める。マージ先が既定ブランチの Pull Request では、NDF の手順が closing keywords をこの形へ置き換える",
       "source": "plugins/ndf/skills/progress-tracking/SKILL.md"
     },
     {
@@ -4726,13 +4757,13 @@
     {
       "term": "原因の型",
       "context": "ndf-issue-upkeep",
-      "meaning": "課題を原因で分けた A〜I の区分。A 失敗の判定・B 記録とログ・C 回復と再開・D 待ちと上限・E 解決の時点・F 並行の衝突・G 機能と方針・H 文書・I その他（#2335）",
+      "meaning": "Issue を原因で分けた A〜I の区分。A 失敗の判定・B 記録とログ・C 回復と再開・D 待ちと上限・E 解決の時点・F 並行の衝突・G 機能と方針・H 文書・I その他（#2335）",
       "source": "docs/specifications/ndf-backlog-refinement-depths.md"
     },
     {
       "term": "柱",
       "context": "ndf-issue-upkeep",
-      "meaning": "大方針の子で、根本原因の仕組みごとに直す課題。#2335 では P0〜P8（#2336〜#2344）（#2315）",
+      "meaning": "大方針の子で、根本原因の仕組みごとに直す Issue。#2335 では P0〜P8（#2336〜#2344）（#2315）",
       "source": "docs/specifications/ndf-backlog-refinement-depths.md"
     },
     {
@@ -4801,14 +4832,17 @@
     {
       "term": "再試行",
       "context": "ndf-durable",
-      "meaning": "失敗した同じ呼び出しを、同じプロセスの中で間隔を置いて打ち直すこと。条件が揃うまで繰り返し確かめる待ちとは別である（#2343）",
+      "meaning": "失敗した同じ呼び出しを、同じプロセスの中で間隔を置いて実行し直すこと。条件が揃うまで繰り返し確かめる待ちとは別である（#2343）",
       "source": "docs/specifications/ndf-limits-declaration-and-retry-policy.md"
     },
     {
-      "term": "ステップの打ち直し",
+      "term": "ステップの再実行",
       "context": "ndf-durable",
       "meaning": "プランの判定役（judge）が、失敗したステップを同じステップのまま流し直すと返すこと（#2343）",
-      "source": "docs/specifications/ndf-limits-declaration-and-retry-policy.md"
+      "source": "docs/specifications/ndf-limits-declaration-and-retry-policy.md",
+      "deprecated": [
+        "ステップの打ち直し"
+      ]
     },
     {
       "term": "眠りのループ",
@@ -4913,7 +4947,7 @@
     {
       "term": "差分の棚卸し",
       "context": "ndf-issue-upkeep",
-      "meaning": "開発ループでは数回のループの 1 回に 1 回（既定 3 回。`.ndf/backlog.json` の `depths.diff.every`）、ループの外では毎スプリントのまとめで行う棚卸しの深さ。振り返りの範囲の変更で食い違った本文の訂正・直ったのに開いたままの課題を閉じる・閉じた親の子の見直し・その範囲で起票した課題（振り返りの範囲の始まりの時刻より後に作られた課題）への見積の段階の付与だけを行う（#2315・#2914）",
+      "meaning": "開発ループでは数回のループの 1 回に 1 回（既定 3 回。`.ndf/backlog.json` の `depths.diff.every`）、ループの外では毎スプリントのまとめで行う棚卸しの深さ。振り返りの範囲の変更で食い違った本文の訂正・直ったのに開いたままの Issue を閉じる・閉じた親の子の見直し・その範囲で起票した Issue（振り返りの範囲の始まりの時刻より後に作られた Issue）への見積の段階の付与だけを行う（#2315・#2914）",
       "source": "docs/specifications/ndf-backlog-refinement-depths.md"
     },
     {
@@ -4925,7 +4959,7 @@
     {
       "term": "仕上げのプラン",
       "context": "ndf-supervise",
-      "meaning": "`supervise.py new close` が組むプラン（記録の `フェーズ` の値は「まとめ」）。確定仕様化・リリース後テスト・振り返り・課題を閉じる・棚卸しのステップを持つ（#2914）",
+      "meaning": "`supervise.py new close` が組むプラン（記録の `フェーズ` の値は「まとめ」）。確定仕様化・リリース後テスト・振り返り・Issue を閉じる・棚卸しのステップを持つ（#2914）",
       "source": "docs/specifications/ndf-sprint-close-plan-cost.md"
     },
     {
@@ -4943,19 +4977,19 @@
     {
       "term": "見直し",
       "context": "ndf-issue-upkeep",
-      "meaning": "数スプリントに 1 回行う棚卸しの深さ。後回しを除く open の課題の枝刈り・順位付け・マイルストーンの再編と、ニーズ・シーズの調査からの起票を行う（#2315）",
+      "meaning": "数スプリントに 1 回行う棚卸しの深さ。後回しを除く open の Issue の枝刈り・順位付け・マイルストーンの再編と、ニーズ・シーズの調査からの起票を行う（#2315）",
       "source": "docs/specifications/ndf-backlog-refinement-depths.md"
     },
     {
       "term": "大整理",
       "context": "ndf-issue-upkeep",
-      "meaning": "十数スプリントに 1 回行う棚卸しの深さ。未完了の課題すべてを原因の型で分け、Issue 単位では直らない根本原因を探し、見つかれば大方針を立てて課題とマイルストーンを組み直す。後回しの再評価を含む（#2315）",
+      "meaning": "十数スプリントに 1 回行う棚卸しの深さ。未完了の Issue すべてを原因の型で分け、Issue 単位では直らない根本原因を探し、見つかれば大方針を立てて Issue とマイルストーンを組み直す。後回しの再評価を含む（#2315）",
       "source": "docs/specifications/ndf-backlog-refinement-depths.md"
     },
     {
       "term": "後回しの再評価",
       "context": "ndf-issue-upkeep",
-      "meaning": "後回しのマイルストーンの課題を、前倒し・やらない・据え置きに分けること。大整理の一部（#2315）",
+      "meaning": "後回しのマイルストーンの Issue を、前倒し・やらない・据え置きに分けること。大整理の一部（#2315）",
       "source": "docs/specifications/ndf-backlog-refinement-depths.md"
     },
     {
@@ -5009,7 +5043,7 @@
     {
       "term": "付け直しの記録",
       "context": "ndf-issue-upkeep",
-      "meaning": "大整理が課題の親とマイルストーンを変える前に残す、課題ごとの前の状態。`upkeep.py revert` が読んで戻す（#2315）",
+      "meaning": "大整理が Issue の親とマイルストーンを変える前に残す、Issue ごとの前の状態。`upkeep.py revert` が読んで戻す（#2315）",
       "source": "docs/specifications/ndf-backlog-refinement-depths.md"
     },
     {
@@ -5127,7 +5161,7 @@
     {
       "term": "一時レーン",
       "context": "ndf-parallel",
-      "meaning": "オーナーのいない共有の作業（まとめたリリースプランの実行・その失敗の対応・止まったレーンの保留したループの 1 回の残り・released の後のバージョンの要るまとめ）のために耐久ワークフローが起動するラッパー（<計画名>-rel<連番>、役割 helper）。同時に 1 本までで、作業を終えると自分で止まる",
+      "meaning": "オーナーのいない共有の作業（まとめたリリースプランの実行・その失敗の対応・止まったレーンの保留したループの 1 回の残り・released の後のバージョンが必要なまとめ）のために耐久ワークフローが起動するラッパー（<計画名>-rel<連番>、役割 helper）。同時に 1 本までで、作業を終えると自分で止まる",
       "source": "docs/specifications/ndf-parallel-durable-lane-launch.md"
     },
     {
@@ -5139,31 +5173,31 @@
     {
       "term": "リクエストした側",
       "context": "ndf-parallel",
-      "meaning": "作業の途中で、別のリポジトリの改修が先に要ると分かったレーンと、そのレーンが進めている課題",
+      "meaning": "作業の途中で、別のリポジトリの改修が先に必要だと分かったレーンと、そのレーンが進めている Issue",
       "source": "plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md"
     },
     {
       "term": "相手のリポジトリ",
       "context": "ndf-parallel",
-      "meaning": "リクエストした側が改修を必要とする、リクエストした側と違うリポジトリ。改修はそのリポジトリの規約（課題・承認ゲート・漏れの検査）で進む",
+      "meaning": "リクエストした側が改修を必要とする、リクエストした側と違うリポジトリ。改修はそのリポジトリの規約（Issue・承認ゲート・漏れの検査）で進む",
       "source": "plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md"
     },
     {
       "term": "完全な形の参照",
       "context": "ndf-parallel",
-      "meaning": "<所有者>/<リポジトリ>#<番号> の形で課題を指す書き方。リポジトリをまたいで課題を対に結ぶときに使い、番号だけの #<番号> は使わない",
+      "meaning": "<所有者>/<リポジトリ>#<番号> の形で Issue を指す書き方。リポジトリをまたいで Issue を対に結ぶときに使い、番号だけの #<番号> は使わない",
       "source": "plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md"
     },
     {
       "term": "代わりの手順",
       "context": "ndf-parallel",
-      "meaning": "別のリポジトリの改修が要るときの既定の手順（別のリポジトリのレーンの起動）を使えないときに取る、out-of-scope の別のリポジトリへの起票",
+      "meaning": "別のリポジトリの改修が必要なときの既定の手順（別のリポジトリのレーンの起動）を使えないときに取る、out-of-scope の別のリポジトリへの起票",
       "source": "plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md"
     },
     {
       "term": "相手のレーン",
       "context": "ndf-parallel",
-      "meaning": "リクエストした側が並列開発計画へ足す、相手のリポジトリのクローンを repo にした別のリポジトリのレーン。相手の課題を最初の入力に持つ",
+      "meaning": "リクエストした側が並列開発計画へ足す、相手のリポジトリのクローンを repo にした別のリポジトリのレーン。相手の Issue を最初の入力に持つ",
       "source": "plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md"
     },
     {
@@ -5205,7 +5239,7 @@
     {
       "term": "保留したループの 1 回",
       "context": "ndf-parallel",
-      "meaning": "並列開発計画のループのレーンで、回答を待たずに締めたループの 1 回（リリース待ち・質問待ち）。課題は締め直すまで選定から外し、回答の後に残りの工程を流して 1 回だけ締め直す",
+      "meaning": "並列開発計画のループのレーンで、回答を待たずに締めたループの 1 回（リリース待ち・質問待ち）。Issue は締め直すまで選定から外し、回答の後に残りの工程を流して 1 回だけ締め直す",
       "source": "plugins/ndf/skills/development-workflow/references/loop.md"
     },
     {
@@ -5223,7 +5257,7 @@
     {
       "term": "運用上限",
       "context": "ndf-context",
-      "meaning": "これ以上になったら hook が引継ぎに要る呼び出しを除く Tool の呼び出しを止め続け、中継のラッパーが子に引継ぎを頼む文脈の量（既定 600,000。上限の設定の `context.limit`。`NDF_CONTEXT_LIMIT` で替える）。判断開始の値と組で 1 通りに働き、方針の名前を持たない",
+      "meaning": "これ以上になったら hook が引継ぎに必要な呼び出しを除く Tool の呼び出しを止め続け、中継のラッパーが子に引継ぎを頼む文脈の量（既定 600,000。上限の設定の `context.limit`。`NDF_CONTEXT_LIMIT` で替える）。判断開始の値と組で 1 通りに働き、方針の名前を持たない",
       "source": "docs/specifications/ndf-context-thresholds.md",
       "deprecated": [
         "再起動の方針",
@@ -5283,7 +5317,7 @@
     {
       "term": "作業の識別子",
       "context": "ndf-context",
-      "meaning": "複数のセッションを 1 つの作業として結ぶキー。起動の引数かスプリントに含まれる課題番号の組（#829 #830）",
+      "meaning": "複数のセッションを 1 つの作業として結ぶキー。起動の引数かスプリントに含まれる Issue 番号の組（#829 #830）",
       "source": "docs/specifications/ndf-context-restart-policy.md"
     },
     {
@@ -5301,7 +5335,7 @@
     {
       "term": "プランの参照",
       "context": "ndf-supervise",
-      "meaning": "プランが値の代わりに持つ、値の取り先の名前（次に空いている開発版・課題のリリース記録を置いた PR・前のプランが出した PR・承認したコミットと照らすブランチの HEAD）。流す直前に実行の核が値へ解決する（#2344）",
+      "meaning": "プランが値の代わりに持つ、値の取り先の名前（次に空いている開発版・Issue のリリース記録を置いた PR・前のプランが出した PR・承認したコミットと照らすブランチの HEAD）。流す直前に実行の核が値へ解決する（#2344）",
       "source": ""
     },
     {
@@ -5449,25 +5483,25 @@
     {
       "term": "扱い",
       "context": "ndf-design",
-      "meaning": "設計の結果の列。課題ごとに `実装する` / `マージする` / `閉じる` のどれかを書く",
+      "meaning": "設計の結果の列。Issue ごとに `実装する` / `マージする` / `閉じる` のどれかを書く",
       "source": "docs/specifications/ndf-design-results-docs-and-cell-format.md"
     },
     {
       "term": "統合先",
       "context": "ndf-design",
-      "meaning": "設計の結果の列。扱いが `マージする` の課題を、どの課題の実装へ含めるかを課題の番号で書く",
+      "meaning": "設計の結果の列。扱いが `マージする` の Issue を、どの Issue の実装へ含めるかを Issue の番号で書く",
       "source": "docs/specifications/ndf-design-results-docs-and-cell-format.md"
     },
     {
       "term": "触るファイル",
       "context": "ndf-design",
-      "meaning": "設計の結果の列。扱いが `実装する` の課題が変えるファイルの一覧。実装のプランの触る範囲になる",
+      "meaning": "設計の結果の列。扱いが `実装する` の Issue が変えるファイルの一覧。実装のプランの触る範囲になる",
       "source": "docs/specifications/ndf-design-results-docs-and-cell-format.md"
     },
     {
       "term": "食い違い",
       "context": "ndf-design",
-      "meaning": "同じ課題について、2 本の設計文書が違う設計の結果（扱い・統合先・触るファイルのどれか）を書いていること。設計の結果のステージは食い違いを見つけると止まり、人へ戻す",
+      "meaning": "同じ Issue について、2 本の設計文書が違う設計の結果（扱い・統合先・触るファイルのどれか）を書いていること。設計の結果のステージは食い違いを見つけると止まり、人へ戻す",
       "source": "docs/specifications/ndf-design-results-docs-and-cell-format.md"
     },
     {
@@ -5479,7 +5513,7 @@
     {
       "term": "出し直しの指摘の履歴",
       "context": "ndf-loop",
-      "meaning": "課題の本文に置く、出し直しの指摘を回ごとに追記するセクション。人の判断待ちのセクションを書き直しても消えない",
+      "meaning": "Issue の本文に置く、出し直しの指摘を回ごとに追記するセクション。人の判断待ちのセクションを書き直しても消えない",
       "source": "docs/specifications/ndf-loop-human-answer-delivery.md"
     },
     {
@@ -5491,7 +5525,7 @@
     {
       "term": "設計のプラン",
       "context": "ndf-loop",
-      "meaning": "開発ループの 1 回が課題ごとに組む、設計のフェーズのプラン（`sprint/<番号>-design-<課題>.json`）。要求・設計・レビュー・設計承認ゲートのステップを持つ",
+      "meaning": "開発ループの 1 回が Issue ごとに組む、設計のフェーズのプラン（`sprint/<番号>-design-<課題>.json`）。要求・設計・レビュー・設計承認ゲートのステップを持つ",
       "source": "docs/specifications/ndf-loop-human-answer-delivery.md"
     },
     {
@@ -5509,7 +5543,7 @@
     {
       "term": "出し直しの指摘の入力",
       "context": "ndf-loop",
-      "meaning": "開発ループがループの 1 回ごとに、同じリポジトリのすべてのループの記録から、課題の全回の出し直しの指摘を書き出したファイル。回はループの名前と回数の組で識別する。設計のプラン・MVV 判定・指摘への対応の表の突き合わせが読む",
+      "meaning": "開発ループがループの 1 回ごとに、同じリポジトリのすべてのループの記録から、Issue の全回の出し直しの指摘を書き出したファイル。回はループの名前と回数の組で識別する。設計のプラン・MVV 判定・指摘への対応の表の突き合わせが読む",
       "source": "docs/specifications/ndf-loop-human-answer-delivery.md"
     },
     {
@@ -5654,10 +5688,13 @@
       ]
     },
     {
-      "term": "課題の差し込み",
+      "term": "Issue の差し込み",
       "context": "ndf-parallel",
-      "meaning": "リリースのリクエストのプランのコマンドが、課題の番号の代わりに持つ `{plan_issues}`。ステップを流す時点に、プランの `課題` の空白区切りで埋まる",
-      "source": "plugins/ndf/skills/development-workflow/references/parallel.md"
+      "meaning": "リリースのリクエストのプランのコマンドが、Issue の番号の代わりに持つ `{plan_issues}`。ステップを流す時点に、プランの `課題` の空白区切りで埋まる",
+      "source": "plugins/ndf/skills/development-workflow/references/parallel.md",
+      "deprecated": [
+        "課題の差し込み"
+      ]
     },
     {
       "term": "リリースの実行",
@@ -5759,7 +5796,7 @@
     {
       "term": "実行環境の調査",
       "context": "ndf-loop",
-      "meaning": "動く場所・CPU のコア数・メモリ・同時に動くレーンとプランの数を調べ、ループの 1 回で選ぶ課題の数の候補を出す工程",
+      "meaning": "動く場所・CPU のコア数・メモリ・同時に動くレーンとプランの数を調べ、ループの 1 回で選ぶ Issue の数の候補を出す工程",
       "source": "docs/specifications/ndf-development-loop-limits.md"
     },
     {
@@ -5831,7 +5868,7 @@
     {
       "term": "既知の当たり",
       "context": "repo-dev-checks",
-      "meaning": "リポジトリ前提の検査に当たるが、NDF 自身の保存先を読むなど違反でない箇所か、ルートの課題が直すまで残す箇所。語とファイルの組ごとに当たりの数を例外リストへ定義する",
+      "meaning": "リポジトリ前提の検査に当たるが、NDF 自身の保存先を読むなど違反でない箇所か、ルートの Issue が直すまで残す箇所。語とファイルの組ごとに当たりの数を例外リストへ定義する",
       "source": "docs/specifications/ndf-repo-assumptions-check.md"
     },
     {
@@ -5891,7 +5928,7 @@
     {
       "term": "分割した文書",
       "context": "ndf-design",
-      "meaning": "1 つの課題の設計を複数ファイルに分けたときの、先頭以外の設計文書（`issue-<番号>-design-<名前>.md`）",
+      "meaning": "1 つの Issue の設計を複数ファイルに分けたときの、先頭以外の設計文書（`issue-<番号>-design-<名前>.md`）",
       "source": "docs/specifications/ndf-design-results-docs-and-cell-format.md"
     },
     {
@@ -5921,7 +5958,7 @@
     {
       "term": "記載項目",
       "context": "ndf-issue-upkeep",
-      "meaning": "Issue の本文（または課題の保存先の欄）に書く 1 つの事柄。例: 受け入れ条件・再現手順・担当者",
+      "meaning": "Issue の本文（または Issue の保存先の欄）に書く 1 つの事柄。例: 受け入れ条件・再現手順・担当者",
       "source": "docs/specifications/ndf-issue-items.md"
     },
     {
@@ -5961,10 +5998,13 @@
       "source": "docs/specifications/ndf-issue-items.md"
     },
     {
-      "term": "課題の保存先",
+      "term": "Issue の保存先",
       "context": "ndf-issue-upkeep",
       "meaning": "Issue を管理するシステム（GitHub・Redmine・リポジトリの中の markdown など）。.ndf/project.json の issues が示す",
-      "source": "docs/specifications/ndf-issue-items.md"
+      "source": "docs/specifications/ndf-issue-items.md",
+      "deprecated": [
+        "課題の保存先"
+      ]
     },
     {
       "term": "一致の検査",
@@ -5984,7 +6024,7 @@
     {
       "term": "保存先ごとの表し方",
       "context": "ndf-issue-upkeep",
-      "meaning": "記載項目を、課題の保存先ごとにどの欄・セクション・ラベルで表すかの対応",
+      "meaning": "記載項目を、Issue の保存先ごとにどの欄・セクション・ラベルで表すかの対応",
       "source": "docs/specifications/ndf-issue-items.md"
     },
     {
@@ -6056,7 +6096,7 @@
     {
       "term": "計画のジャーナル",
       "context": "ndf-parallel",
-      "meaning": "1 つの並列開発計画を続けるのに要る状態を、計画の保存先に持つ記録。受けた行を足す ledger.jsonl と、ジャーナルのチェックポイントからなる",
+      "meaning": "1 つの並列開発計画を続けるのに必要な状態を、計画の保存先に持つ記録。受けた行を足す ledger.jsonl と、ジャーナルのチェックポイントからなる",
       "source": "docs/specifications/ndf-parallel-plan-ledger.md"
     },
     {
@@ -6195,7 +6235,7 @@
     {
       "term": "状態ファイル",
       "context": "ndf-cross-refactoring",
-      "meaning": "ndf-next の cross-refactoring の実行の進みを持つ rf<PR>/state.json。完了の記録が無ければ、同じコマンドを打ち直すと記録のある手順を流し直さずに続ける",
+      "meaning": "ndf-next の cross-refactoring の実行の進みを持つ rf<PR>/state.json。完了の記録が無ければ、同じコマンドを実行し直すと記録のある手順を流し直さずに続ける",
       "source": "",
       "pending_source": "issues/issue-3483-requirements.md"
     },
@@ -6244,7 +6284,7 @@
     {
       "term": "手順の連続実行",
       "context": "ndf-workflow",
-      "meaning": "判断の要らない NDF の手順のスクリプトを、結果 JSON が ok の間だけ続けて打ち、gate か stopped で止まって理由を返すこと（supervise.py advance）",
+      "meaning": "判断が不要な NDF の手順のスクリプトを、結果 JSON が ok の間だけ続けて打ち、gate か stopped で止まって理由を返すこと（supervise.py advance）",
       "source": "docs/specifications/ndf-mechanical-turns-to-scripts.md"
     },
     {
@@ -6260,10 +6300,13 @@
       "source": "docs/specifications/ndf-work-during-approval-wait-and-business-hours.md"
     },
     {
-      "term": "承認の要らない作業",
+      "term": "承認が不要な作業",
       "context": "ndf-parallel",
-      "meaning": "新しい承認を生む作業以外の作業。開発ループの中では承認した設計の実装と回答の届いた保留したループの 1 回の残り（ループは設計を承認していない課題にモードに依らず設計のステップを置く）、1 スプリントのレーンでは設計 PR のマージ・実装・検査・リリースのプランがこれに当たる",
-      "source": "docs/specifications/ndf-work-during-approval-wait-and-business-hours.md"
+      "meaning": "新しい承認を生む作業以外の作業。開発ループの中では承認した設計の実装と回答の届いた保留したループの 1 回の残り（ループは設計を承認していない Issue にモードに依らず設計のステップを置く）、1 スプリントのレーンでは設計 PR のマージ・実装・検査・リリースのプランがこれに当たる",
+      "source": "docs/specifications/ndf-work-during-approval-wait-and-business-hours.md",
+      "deprecated": [
+        "承認の要らない作業"
+      ]
     },
     {
       "term": "次に始めるプラン",
@@ -6286,7 +6329,7 @@
     {
       "term": "判定の根拠",
       "context": "ndf-workflow",
-      "meaning": "1 つの課題について、判定表の当たった行（順とモード）・当たった条件の文・触るファイルの一覧の組",
+      "meaning": "1 つの Issue について、判定表の当たった行（順とモード）・当たった条件の文・触るファイルの一覧の組",
       "source": "docs/specifications/ndf-sprint-mode-from-judgment-basis.md"
     },
     {
@@ -6298,19 +6341,19 @@
     {
       "term": "スプリントのモード",
       "context": "ndf-workflow",
-      "meaning": "1 つのスプリントに掛けるモード。スプリントの課題ごとの判定のうち、判定表で最も上の行のモード",
+      "meaning": "1 つのスプリントに掛けるモード。スプリントの Issue ごとの判定のうち、判定表で最も上の行のモード",
       "source": "docs/specifications/ndf-sprint-mode-from-judgment-basis.md"
     },
     {
       "term": "判定の根拠のファイル",
       "context": "ndf-workflow",
-      "meaning": "conductor が課題ごとの判定の根拠を書き、開発ループの loop sprint に --judgments で渡す JSON のファイル",
+      "meaning": "conductor が Issue ごとの判定の根拠を書き、開発ループの loop sprint に --judgments で渡す JSON のファイル",
       "source": "docs/specifications/ndf-sprint-mode-from-judgment-basis.md"
     },
     {
       "term": "モードの決め直し",
       "context": "ndf-workflow",
-      "meaning": "ループの 1 回から課題を外したとき、残った課題の判定の根拠からスプリントのモードを決め直すこと",
+      "meaning": "ループの 1 回から Issue を外したとき、残った Issue の判定の根拠からスプリントのモードを決め直すこと",
       "source": "docs/specifications/ndf-sprint-mode-from-judgment-basis.md"
     },
     {
@@ -6352,7 +6395,7 @@
     {
       "term": "子の起動の失敗",
       "context": "ndf-relay",
-      "meaning": "ラッパーが子の claude を起動できなかったこと。作業ディレクトリが無いか、擬似端末の起動が OSError を出した。ラッパーは打ち直さずに precondition で終わる",
+      "meaning": "ラッパーが子の claude を起動できなかったこと。作業ディレクトリが無いか、擬似端末の起動が OSError を出した。ラッパーは実行し直さずに precondition で終わる",
       "code": "launch_failure",
       "source": "docs/specifications/ndf-relay-launch-failure.md"
     },
@@ -6545,7 +6588,7 @@
     {
       "term": "出し直しの提示",
       "context": "ndf-parallel",
-      "meaning": "まとめたリリースで、承認の回答の時点でベースブランチが承認したコミットより進んでいたとき、加わった範囲を添えて同じリリース承認ゲートをもう 1 回出す提示（represent: true）。承認したコミットのまま出すバージョンより前に始めた計画の記録の打ち直しでだけ現れ、新しく始めた計画では出さない",
+      "meaning": "まとめたリリースで、承認の回答の時点でベースブランチが承認したコミットより進んでいたとき、加わった範囲を添えて同じリリース承認ゲートをもう 1 回出す提示（represent: true）。承認したコミットのまま出すバージョンより前に始めた計画の記録の再実行でだけ現れ、新しく始めた計画では出さない",
       "source": "docs/specifications/ndf-parallel-organizer.md"
     },
     {
@@ -6581,13 +6624,13 @@
     {
       "term": "触る場所の見込み",
       "context": "ndf-loop",
-      "meaning": "設計の前に、課題の変更が触ると見込んだリポジトリの中のパスの集合。確定した触るファイルは設計の結果が持つ",
+      "meaning": "設計の前に、Issue の変更が触ると見込んだリポジトリの中のパスの集合。確定した触るファイルは設計の結果が持つ",
       "source": "docs/specifications/ndf-loop-selection-touch-estimate.md"
     },
     {
       "term": "見込みの出所",
       "context": "ndf-loop",
-      "meaning": "触る場所の見込みをどこから出したか（設計の結果・課題グループの表・課題の本文・見込みなし）",
+      "meaning": "触る場所の見込みをどこから出したか（設計の結果・Issue グループの表・Issue の本文・見込みなし）",
       "source": "docs/specifications/ndf-loop-selection-touch-estimate.md"
     },
     {
@@ -6599,7 +6642,7 @@
     {
       "term": "順位の逆転",
       "context": "ndf-loop",
-      "meaning": "開発ループの選定で、順位の高い課題を触る場所の見込みの重なりを理由に後ろへ回し、順位の低い課題を先に選ぶこと",
+      "meaning": "開発ループの選定で、順位の高い Issue を触る場所の見込みの重なりを理由に後ろへ回し、順位の低い Issue を先に選ぶこと",
       "source": "docs/specifications/ndf-loop-selection-touch-estimate.md"
     },
     {
@@ -6609,27 +6652,33 @@
       "source": "docs/specifications/ndf-loop-selection-touch-estimate.md"
     },
     {
-      "term": "課題のまとまり",
+      "term": "Issue のまとまり",
       "context": "ndf-parallel",
-      "meaning": "並列開発計画のレーンに行（input・rows）を直接書くときは、同じスプリントの中で 1 つの実装の Pull Request としてレビューする課題の組。1 つのスプリントに複数のまとまりを置け、まとまりごとに実装の Pull Request を作る。スプリント実行計画では、この組を 1 つの作業として書き、1 つのスプリントで進める。そのスプリントで作る実装の Pull Request の分け方は、スプリントの中の実装計画で決める。1 件の課題だけのまとまりもある",
-      "source": "docs/specifications/ndf-parallel-issue-bundles.md"
+      "meaning": "並列開発計画のレーンに行（input・rows）を直接書くときは、同じスプリントの中で 1 つの実装の Pull Request としてレビューする Issue の組。1 つのスプリントに複数のまとまりを置け、まとまりごとに実装の Pull Request を作る。スプリント実行計画では、この組を 1 つの作業として書き、1 つのスプリントで進める。そのスプリントで作る実装の Pull Request の分け方は、スプリントの中の実装計画で決める。1 件の Issue だけのまとまりもある",
+      "source": "docs/specifications/ndf-parallel-issue-bundles.md",
+      "deprecated": [
+        "課題のまとまり"
+      ]
     },
     {
-      "term": "代表の課題",
+      "term": "代表の Issue",
       "context": "ndf-parallel",
-      "meaning": "課題のまとまりの先頭の課題。まとまりの設計文書と実装の Pull Request はこの課題の番号で作り、ほかの課題の受け入れ条件をマージする",
-      "source": "docs/specifications/ndf-parallel-issue-bundles.md"
+      "meaning": "Issue のまとまりの先頭の Issue。まとまりの設計文書と実装の Pull Request はこの Issue の番号で作り、ほかの Issue の受け入れ条件をマージする",
+      "source": "docs/specifications/ndf-parallel-issue-bundles.md",
+      "deprecated": [
+        "代表の課題"
+      ]
     },
     {
       "term": "疎なまとまり",
       "context": "ndf-parallel",
-      "meaning": "触る場所の見込みが互いに重ならない、課題のまとまりの組",
+      "meaning": "触る場所の見込みが互いに重ならない、Issue のまとまりの組",
       "source": "docs/specifications/ndf-parallel-issue-bundles.md"
     },
     {
       "term": "まとまりの単位のレビュー",
       "context": "ndf-parallel",
-      "meaning": "1 つの課題のまとまりの課題が変えた差分だけを範囲にした cross-review",
+      "meaning": "1 つの Issue のまとまりの Issue が変えた差分だけを範囲にした cross-review",
       "source": "docs/specifications/ndf-parallel-issue-bundles.md"
     },
     {
@@ -6665,7 +6714,7 @@
     {
       "term": "起動の待ち",
       "context": "ndf-parallel",
-      "meaning": "行を始める起動をせず、次の周で打ち直すこと。マシン全体の稼働中のレーンとほかの動いている名前つきのラッパーの数に 1 を足すと上限を超えるとき・起動の排他を取れないとき・ラッパーの一覧を読めず自分の計画だけで上限を超えるときに耐久ワークフローが置く。起動の失敗に数えない",
+      "meaning": "行を始める起動をせず、次の周で実行し直すこと。マシン全体の稼働中のレーンとほかの動いている名前つきのラッパーの数に 1 を足すと上限を超えるとき・起動の排他を取れないとき・ラッパーの一覧を読めず自分の計画だけで上限を超えるときに耐久ワークフローが置く。起動の失敗に数えない",
       "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
     },
     {
@@ -6683,7 +6732,7 @@
     {
       "term": "手元のテスト",
       "context": "ndf-ci-test",
-      "meaning": "worker・supervisor・プランのステップ・cross-refactoring が、作業しているマシンで走らせるテスト（範囲テスト・全体テスト・指摘の検証・打ち直しを含む）",
+      "meaning": "worker・supervisor・プランのステップ・cross-refactoring が、作業しているマシンで走らせるテスト（範囲テスト・全体テスト・指摘の検証・再実行を含む）",
       "source": "docs/specifications/ndf-ci-only-tests.md"
     },
     {
@@ -6720,31 +6769,37 @@
     {
       "term": "1 スプリントのレーン",
       "context": "ndf-parallel",
-      "meaning": "並列開発計画のレーンのうち、最初の入力が課題の番号（`/goal /ndf:development-workflow #<課題>`）のもの。開発ループのレーン・一時レーンと区別する",
+      "meaning": "並列開発計画のレーンのうち、最初の入力が Issue の番号（`/goal /ndf:development-workflow #<課題>`）のもの。開発ループのレーン・一時レーンと区別する",
       "source": "docs/specifications/ndf-parallel-lane-end-and-verify-close.md"
     },
     {
       "term": "まとめ",
       "context": "ndf-parallel",
-      "meaning": "リリースの後に流す作業のまとまり（`supervise.py new close` のプラン）。確定仕様化・課題を閉じる・リリース後テスト・振り返り・棚卸しを持つ",
+      "meaning": "リリースの後に流す作業のまとまり（`supervise.py new close` のプラン）。確定仕様化・Issue を閉じる・リリース後テスト・振り返り・棚卸しを持つ",
       "source": "docs/specifications/ndf-parallel-lane-end-and-verify-close.md"
     },
     {
-      "term": "バージョンの要らないまとめ",
+      "term": "バージョンが不要なまとめ",
       "context": "ndf-parallel",
       "meaning": "まとめのうち、出したバージョンが無くても流せる作業（確定仕様化・振り返り・棚卸し）。1 スプリントのレーンはリリースの回答を待たずに流す",
-      "source": "docs/specifications/ndf-parallel-lane-end-and-verify-close.md"
+      "source": "docs/specifications/ndf-parallel-lane-end-and-verify-close.md",
+      "deprecated": [
+        "バージョンの要らないまとめ"
+      ]
     },
     {
-      "term": "バージョンの要るまとめ",
+      "term": "バージョンが必要なまとめ",
       "context": "ndf-parallel",
-      "meaning": "まとめのうち、出したバージョンの上でしか流せない作業（リリース後テストと、その結果で課題を閉じる作業）",
-      "source": "docs/specifications/ndf-parallel-lane-end-and-verify-close.md"
+      "meaning": "まとめのうち、出したバージョンの上でしか流せない作業（リリース後テストと、その結果で Issue を閉じる作業）",
+      "source": "docs/specifications/ndf-parallel-lane-end-and-verify-close.md",
+      "deprecated": [
+        "バージョンの要るまとめ"
+      ]
     },
     {
       "term": "レーンの終わり",
       "context": "ndf-parallel",
-      "meaning": "1 スプリントのレーンがバージョンの要らないまとめを流し切った時点。終わりの記録として耐久ワークフローが読める保存先に残り、耐久ワークフローがそのレーンのラッパーを止める",
+      "meaning": "1 スプリントのレーンがバージョンが不要なまとめを流し切った時点。終わりの記録として耐久ワークフローが読める保存先に残り、耐久ワークフローがそのレーンのラッパーを止める",
       "source": "docs/specifications/ndf-parallel-lane-end-and-verify-close.md"
     },
     {
@@ -6792,7 +6847,7 @@
     {
       "term": "スプリントに属する Pull Request",
       "context": "ndf-supervise",
-      "meaning": "head のブランチの最後の区切りがスプリントの名前に等しい（`sprint/<名前>`・`spec/<名前>`）か、ブランチ名がスプリントの課題の番号を `issue-<番号>` の形で持つ Pull Request",
+      "meaning": "head のブランチの最後の区切りがスプリントの名前に等しい（`sprint/<名前>`・`spec/<名前>`）か、ブランチ名がスプリントの Issue の番号を `issue-<番号>` の形で持つ Pull Request",
       "source": "docs/specifications/ndf-sprint-final-check-scope.md"
     },
     {
@@ -6989,7 +7044,7 @@
     {
       "term": "実行順",
       "context": "ndf-branch-strategy",
-      "meaning": "レビューの単位の依存の深さを表す番号。先に要る単位の実行順の最大に 1 を足した値である。単位は、先に要る単位をすべてマージしたら始める",
+      "meaning": "レビューの単位の依存の深さを表す番号。先に必要な単位の実行順の最大に 1 を足した値である。単位は、先に必要な単位をすべてマージしたら始める",
       "source": "docs/specifications/ndf-review-units-file-and-design-gate.md"
     },
     {
@@ -7180,7 +7235,7 @@
     {
       "term": "ルート",
       "context": "ndf-durable",
-      "meaning": "止まったステップや工程の次に進む先。プランのステップ・`retry`（待って打ち直す）・判断の呼び出し・人へのどれか",
+      "meaning": "止まったステップや工程の次に進む先。プランのステップ・`retry`（待って実行し直す）・判断の呼び出し・人へのどれか",
       "deprecated": [
         "行き先"
       ],
@@ -7208,7 +7263,7 @@
     {
       "term": "結果の行",
       "context": "ndf-factory",
-      "meaning": "最後の応答の文の中の、最後の「- 結果: <値>」の行。値は 判断が要る / 完了 / できなかった の 3 つで、Factory がセグメントの結果を決める",
+      "meaning": "最後の応答の文の中の、最後の「- 結果: <値>」の行。値は `判断が要る` / `完了` / `できなかった` の 3 つで、Factory がセグメントの結果を決める",
       "source": "docs/specifications/ndf-factory-unattended-report.md"
     },
     {
@@ -7220,7 +7275,7 @@
     {
       "term": "セグメントの報告",
       "context": "ndf-factory",
-      "meaning": "人のいない実行の conductor がセグメントを終える最後の応答の末尾に置く報告。見出し「## セグメントの報告」の直後の項目が結果の行で、値ごとに要る項目を添える。形は contracts/forms/unattended-report.json",
+      "meaning": "人のいない実行の conductor がセグメントを終える最後の応答の末尾に置く報告。見出し「## セグメントの報告」の直後の項目が結果の行で、値ごとに必要な項目を添える。形は contracts/forms/unattended-report.json",
       "source": "docs/specifications/ndf-factory-unattended-report.md"
     },
     {
@@ -7324,7 +7379,7 @@
     {
       "term": "子の表",
       "context": "ndf-rebuild",
-      "meaning": "#1142 の作り直しの子の Issue を、記号ごとに番号・サブパッケージ・先に要る子・順番・レーン・閉じたかで持ち、共有の表の書き込み元も持つ表（`plugins/ndf/src/ndf/checks/children.json`）。この表が SSOT である",
+      "meaning": "#1142 の作り直しの子の Issue を、記号ごとに番号・サブパッケージ・先に必要な子・順番・レーン・閉じたかで持ち、共有の表の書き込み元も持つ表（`plugins/ndf/src/ndf/checks/children.json`）。この表が SSOT である",
       "source": "docs/specifications/ndf-next-closed-children-subcommands.md"
     },
     {
@@ -7568,7 +7623,7 @@
     {
       "term": "下限（外部 CLI の）",
       "context": "ndf-agent-cli",
-      "meaning": "NDF が動くために要る外部 CLI と本体（gh・claude・codex）の最も古いバージョン。NDF は起動の前に比べ、古ければ起動しない",
+      "meaning": "NDF が動くために必要な外部 CLI と本体（gh・claude・codex）の最も古いバージョン。NDF は起動の前に比べ、古ければ起動しない",
       "source": "docs/specifications/dependency-updates-renovate-and-supply-chain.md"
     },
     {
@@ -7964,13 +8019,13 @@
     {
       "term": "汎用性の後退",
       "context": "ndf-design",
-      "meaning": "NDF の変更の後に、代表のリポジトリの種類のどれかを NDF で扱えなくなること。その種類に要る選択肢（運用・リリースの形・テストのツール・CI など）を、代わりの形なしに無くすことで起きる。値の改名・作り直し・既定の変更・代わりの形のある値の削除は当たらない",
+      "meaning": "NDF の変更の後に、代表のリポジトリの種類のどれかを NDF で扱えなくなること。その種類に必要な選択肢（運用・リリースの形・テストのツール・CI など）を、代わりの形なしに無くすことで起きる。値の改名・作り直し・既定の変更・代わりの形のある値の削除は当たらない",
       "source": "docs/specifications/ndf-design-representative-repos.md"
     },
     {
       "term": "サポートする選択肢",
       "context": "ndf-design",
-      "meaning": "設定で選べる値（supported options）。リリース方式の値・delivery の種類・リリースの形など。汎用性の後退は、ある種類に要るサポートする選択肢を代わりの形なしに無くすことで起きる",
+      "meaning": "設定で選べる値（supported options）。リリース方式の値・delivery の種類・リリースの形など。汎用性の後退は、ある種類に必要なサポートする選択肢を代わりの形なしに無くすことで起きる",
       "source": "docs/specifications/ndf-design-representative-repos.md"
     },
     {
@@ -8062,7 +8117,7 @@
     {
       "term": "起動",
       "context": "ndf-workflow",
-      "meaning": "プロセス・セッションを始めること。始め直すことは再起動と呼ぶ。課題を新しく作ることは起票と呼ぶ",
+      "meaning": "プロセス・セッションを始めること。始め直すことは再起動と呼ぶ。Issue を新しく作ることは起票と呼ぶ",
       "source": "plugins/ndf-next/skills/development-workflow/references/glossary.md",
       "deprecated": [
         "起こす",
@@ -8534,7 +8589,7 @@
     {
       "term": "見積の入力",
       "context": "ndf-issue-upkeep",
-      "meaning": "ndf issues rank --scores に渡す、課題ごとの見積の段階と根拠の JSON",
+      "meaning": "ndf issues rank --scores に渡す、Issue ごとの見積の段階と根拠の JSON",
       "source": "docs/specifications/ndf-issues-rank-estimate-input-and-sources.md"
     },
     {
@@ -8582,7 +8637,7 @@
     {
       "term": "文書を省く条件",
       "context": "ndf-design",
-      "meaning": "standard の変更で、文書 × 変更の種類ごとに文書を省いてよい条件。課題の数・公開インタフェースに触れるか・触るファイルの数・新設する関数とシグネチャを変える関数の数で決まる",
+      "meaning": "standard の変更で、文書 × 変更の種類ごとに文書を省いてよい条件。Issue の数・公開インタフェースに触れるか・触るファイルの数・新設する関数とシグネチャを変える関数の数で決まる",
       "source": "docs/specifications/ndf-development-document-roles.md"
     },
     {
@@ -8658,14 +8713,14 @@
     {
       "term": "計画の時点の判定",
       "context": "ndf-workflow",
-      "meaning": "並列開発計画の行と開発ループの周に載せる、課題ごとのモードと根拠（judgments）。行のモードはここからコードが決め、スプリントでは ndf progress new の --mode に渡る参考の値になる。スプリント実行計画の作業は judgments を持たない。作業のモードは args の --mode で指定し、省くと standard で始まる。モード判定の結果を使うときは、計画を書くときに判定して --mode に書く",
+      "meaning": "並列開発計画の行と開発ループの周に載せる、Issue ごとのモードと根拠（judgments）。行のモードはここからコードが決め、スプリントでは ndf progress new の --mode に渡る参考の値になる。スプリント実行計画の作業は judgments を持たない。作業のモードは args の --mode で指定し、省くと standard で始まる。モード判定の結果を使うときは、計画を書くときに判定して --mode に書く",
       "source": "",
       "pending_source": "issues/issue-4517-design.md"
     },
     {
       "term": "判定の記録",
       "context": "ndf-workflow",
-      "meaning": "工程「要求と受け入れ条件」の出力 mode_judgment。課題ごとのモードと根拠・スプリントのモード・参考の値を持ち、スプリントの工程表を決める",
+      "meaning": "工程「要求と受け入れ条件」の出力 mode_judgment。Issue ごとのモードと根拠・スプリントのモード・参考の値を持ち、スプリントの工程表を決める",
       "source": "",
       "pending_source": "issues/issue-4517-design.md",
       "code": "mode_judgment"
@@ -8824,13 +8879,13 @@
     {
       "term": "空いた時間にやることの一覧",
       "context": "ndf-parallel",
-      "meaning": "計画のステートマシンが持つ、マシンのスロットが空いたときに耐久ワークフローが新しいレーンとして流す課題の並び。優先順位の順に並ぶ",
+      "meaning": "計画のステートマシンが持つ、マシンのスロットが空いたときに耐久ワークフローが新しいレーンとして流す Issue の並び。優先順位の順に並ぶ",
       "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
       "term": "割り当て",
       "context": "ndf-parallel",
-      "meaning": "耐久ワークフローが、空きのある読み直しで、空いた時間にやることの一覧の先頭の課題を新しいレーンとして計画へ足すこと",
+      "meaning": "耐久ワークフローが、空きのある読み直しで、空いた時間にやることの一覧の先頭の Issue を新しいレーンとして計画へ足すこと",
       "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
     },
     {
@@ -8937,6 +8992,42 @@
       "context": "ndf-relay",
       "meaning": "コマンドを打った時刻以後に使用率の API から取れた値。自分の取得でも、ほかのプロセスが同じ時間に取った結果でもよい。一覧と最初のセグメントの選択はこれだけを使う",
       "source": "docs/specifications/ndf-relay-fresh-usage.md"
+    },
+    {
+      "term": "Issue",
+      "context": "ndf-issue-upkeep",
+      "meaning": "GitHub の Issue。課題管理ツールのチケットと合わせて指すときだけ `課題` と呼ぶ",
+      "deprecated": [
+        "課題"
+      ],
+      "source": "docs/specifications/ndf-glossary-deprecated-meaning.md"
+    },
+    {
+      "term": "課題管理ツール",
+      "context": "project-glossary",
+      "meaning": "Issue やチケットを管理するツール（GitHub Issues・Redmine・Jira など）",
+      "source": "docs/specifications/ndf-glossary-deprecated-meaning.md"
+    },
+    {
+      "term": "必要",
+      "context": "ndf-document",
+      "meaning": "何かが欠かせないこと。`要る`・`要らない` と書かず、`必要`・`不要` と書く",
+      "deprecated_standalone": [
+        "要る",
+        "要ら",
+        "要り",
+        "要れ"
+      ],
+      "source": "docs/specifications/ndf-glossary-deprecated-meaning.md"
+    },
+    {
+      "term": "実行する",
+      "context": "ndf-document",
+      "meaning": "コマンド・スラッシュコマンド・手順を動かすこと。もう一度動かすときは `打ち直す` と書かず、文脈に合わせて `実行し直す`・`再実行` と書く",
+      "deprecated": [
+        "打ち直"
+      ],
+      "source": "docs/specifications/ndf-glossary-deprecated-meaning.md"
     }
   ]
 }
