@@ -181,6 +181,17 @@ def default_keychain_path(seconds: float, retry_after: float) -> Optional[Path]:
         return _default_path
 
 
+def known_default_keychain_path() -> Optional[Path]:
+    """引けている既定の Keychain のファイルのパス（`security` を打たない）。まだ引けていなければ None。"""
+    return _default_path
+
+
+def default_keychain_due(retry_after: float) -> bool:
+    """`default_keychain_path` が `security` を打つ時期か（まだ引けておらず、前の失敗から `retry_after` 秒を過ぎた）。"""
+    failed = _default_failed_at
+    return _default_path is None and (failed is None or time.monotonic() - failed >= retry_after)
+
+
 def reset_default_keychain_path() -> None:
     """持った既定の Keychain のパスと失敗の時刻を消す（テストが状態を戻すため）。"""
     global _default_path, _default_failed_at

@@ -686,12 +686,25 @@ def _filled(v: Any) -> bool:
 
 
 def credential_stamps(account: Path) -> dict[str, Optional[tuple]]:
-    """資格情報の源のスタンプ。Linux は認証ファイル、macOS は既定の Keychain のファイル（引けなければ空で、読み直しは時刻だけで決まる）。"""
+    """資格情報の源のスタンプ。Linux は認証ファイル、macOS は既定の Keychain のファイル（引けていなければ空で、読み直しは時刻だけで決まる）。
+
+    macOS のパスは引けている値だけを使い、ここでは `security` を打たない。引くのは `look_up_keychain_path` で、
+    `launch_inputs.Reader` が候補の判定と並べて打つ（判定の中で引くと、パスの待ちと項目の読み取りの待ちが重なる）。"""
     if not account_files.keeps_in_keychain():
         cred = account / reg.CRED_FILE
         return {str(cred): stat_stamp(cred)}
-    path = keychain.default_keychain_path(limits.seconds(account_files.QUIET_LIMIT), limits.seconds(RECHECK_LIMIT))
+    path = keychain.known_default_keychain_path()
     return {} if path is None else {str(path): stat_stamp(path)}
+
+
+def keychain_path_due() -> bool:
+    """macOS で、既定の Keychain のパスを引く時期か（まだ引けておらず、前の失敗から `relay.keychain-recheck` を過ぎた）。"""
+    return account_files.keeps_in_keychain() and keychain.default_keychain_due(limits.seconds(RECHECK_LIMIT))
+
+
+def look_up_keychain_path() -> None:
+    """既定の Keychain のパスを引いて持つ（引けた値はプロセスの間、失敗は `relay.keychain-recheck` の間使い回す）。"""
+    keychain.default_keychain_path(limits.seconds(account_files.QUIET_LIMIT), limits.seconds(RECHECK_LIMIT))
 
 
 def check_account(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import threading
 
 import pytest
 
@@ -30,7 +29,7 @@ def _check(w: dict):
 
 @pytest.fixture
 def mac(monkeypatch):
-    """macOS へ切り替え、項目を 1 つだけ持つ偽の Keychain を使う。既定の Keychain のパスは引けないものとし、
+    """macOS へ切り替え、項目を 1 つだけ持つ偽の Keychain を使う。既定の Keychain のパスは引けておらず、引く時期でもないものとし、
     `security` を起動しない（パスを使うテストだけが上書きする）。"""
     state = {"item": json.dumps({"claudeAiOauth": {"accessToken": ACCESS, "refreshToken": REFRESH}}), "fail": None, "reads": 0}
 
@@ -45,6 +44,8 @@ def mac(monkeypatch):
     monkeypatch.setattr(af, "keeps_in_keychain", lambda: True)
     monkeypatch.setattr(af.keychain, "read", read)
     monkeypatch.setattr(keychain, "default_keychain_path", lambda seconds, retry_after: None)
+    monkeypatch.setattr(keychain, "known_default_keychain_path", lambda: None)
+    monkeypatch.setattr(keychain, "default_keychain_due", lambda retry_after: False)
     return state
 
 
@@ -79,7 +80,7 @@ def test_5138_10_credential_stamps_is_the_default_keychain_file_on_macos(tmp_pat
     w = _world(tmp_path)
     kc = tmp_path / "login.keychain-db"
     kc.write_text("x", encoding="utf-8")
-    monkeypatch.setattr(ad.keychain, "default_keychain_path", lambda seconds, retry_after: kc)
+    monkeypatch.setattr(ad.keychain, "known_default_keychain_path", lambda: kc)
     assert ad.credential_stamps(w["acc"]) == {str(kc): ad.stat_stamp(kc)}
 
 
@@ -134,18 +135,80 @@ def test_5138_10_unlock_during_a_timed_out_read_returns_within_the_recheck_inter
     assert reader._probe(acc, first).result is None
 
 
-def test_5138_10_candidates_on_macos_are_read_side_by_side(tmp_path, mac, monkeypatch):
+class _Lazy:
+    """待たない偽の future。受け取るときに本体を打つ。"""
+
+    def __init__(self, events: list, label: str, fn, args):
+        self.events, self.label, self.fn, self.args = events, label, fn, args
+
+    def result(self):
+        self.events.append(("result", self.label))
+        return self.fn(*self.args)
+
+
+class _Recorder:
+    """待たない偽の executor。作成・投入・終わりを記録する。"""
+
+    def __init__(self, events: list, **kwargs):
+        self.events = events
+        events.append(("create", kwargs["max_workers"]))
+
+    def submit(self, fn, *args):
+        label = args[0].name if args else fn.__name__
+        self.events.append(("submit", label))
+        return _Lazy(self.events, label, fn, args)
+
+    def shutdown(self, wait):
+        self.events.append(("shutdown", wait))
+
+
+def _recording(reader: li.Reader) -> list:
+    events: list = []
+    reader.executor = lambda **kwargs: _Recorder(events, **kwargs)
+    return events
+
+
+def _two(tmp_path) -> tuple[dict, dict]:
     w = _world(tmp_path)
     _world(tmp_path, "work2")
-    both = threading.Barrier(2, timeout=5)  # 順に読むと 2 件目が来ずに壊れる
-    fake = af.keychain.read
+    return w, {n: reg.load(w["store"], n) for n in ("work1", "work2")}
 
-    def side_by_side(config_dir, environ, seconds):
-        both.wait()
-        return fake(config_dir, environ, seconds)
 
-    monkeypatch.setattr(af.keychain, "read", side_by_side)
+def test_5138_10_candidates_on_macos_are_all_submitted_before_any_result(tmp_path, mac):
+    w, accs = _two(tmp_path)
     reader = _reader(w)
-    accs = {n: reg.load(w["store"], n) for n in ("work1", "work2")}
+    events = _recording(reader)
+    collect = reader._start_probes(accs)
+    assert events == [("create", 2), ("submit", "work1"), ("submit", "work2"), ("shutdown", False)]
+    got = collect()
+    assert set(got) == {"work1", "work2"} and events[4:] == [("result", "work1"), ("result", "work2")]
+
+
+def test_5138_10_cached_candidates_create_no_executor(tmp_path, mac, monkeypatch):
+    w, accs = _two(tmp_path)
+    monkeypatch.setattr(li.time, "monotonic", lambda: 1000.0)
+    reader = _reader(w)
+    events = _recording(reader)
+    reader.inputs.launch = {n: li.LaunchCache({}, None, at=1000.0) for n in accs}
     got = reader._start_probes(accs)()
-    assert set(got) == {"work1", "work2"} and mac["reads"] >= 2
+    assert events == [] and mac["reads"] == 0 and got == reader.inputs.launch
+
+
+def test_5138_10_default_keychain_lookup_runs_beside_the_probe_and_is_not_awaited(tmp_path, mac, monkeypatch):
+    w = _world(tmp_path)
+    monkeypatch.setattr(keychain, "default_keychain_due", lambda retry_after: True)
+    reader = _reader(w)
+    events = _recording(reader)
+    got = reader._start_probes({"work1": reg.load(w["store"], "work1")})()
+    assert ("submit", "look_up_keychain_path") in events and ("result", "look_up_keychain_path") not in events
+    assert set(got) == {"work1"} and mac["reads"] == 1
+
+
+def test_5138_10_probe_does_not_look_up_the_default_keychain(tmp_path, mac, monkeypatch):
+    def no_security(seconds, retry_after):
+        raise AssertionError("判定の中で既定の Keychain のパスを引いた")
+
+    monkeypatch.setattr(keychain, "default_keychain_path", no_security)
+    w = _world(tmp_path)
+    assert ad.credential_stamps(w["acc"]) == {}
+    assert not isinstance(_check(w), str)
