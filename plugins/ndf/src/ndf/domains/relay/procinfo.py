@@ -190,22 +190,12 @@ def cwd_label() -> Optional[str]:
 
 def _started(p: psutil.Process) -> Optional[float]:
     """開始時刻（`reg.proc_start` と同じ丸め）。読めなければ `_Unreadable`、終わっていれば None。"""
-    try:
-        return round(p.create_time(), 2)
-    except psutil.NoSuchProcess:  # noqa: NDF401 外部コマンド: 外す前に終わったプロセスは何も参照しえない
-        return None
-    except (psutil.Error, OSError) as e:
-        raise _Unreadable from e
+    return _probe(lambda: round(p.create_time(), 2))
 
 
 def _still_same(p: psutil.Process) -> Optional[bool]:
     """`p` の pid が、`p` を作った時と同じプロセスを指すか（psutil の pid と開始時刻での同一性）。終わっていれば None。"""
-    try:
-        return psutil.Process(p.pid) == p
-    except psutil.NoSuchProcess:  # noqa: NDF401 外部コマンド: 確かめる前に終わったプロセスは何も参照しえない
-        return None
-    except (psutil.Error, OSError) as e:
-        raise _Unreadable from e
+    return _probe(lambda: psutil.Process(p.pid) == p)
 
 
 def _probe(read: Callable[[], _T]) -> Optional[_T]:
