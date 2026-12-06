@@ -23,12 +23,12 @@ from ndf.progress import command, lane, model, store
 from ndf.progress.lane.types import DISPATCH_ASSEMBLE, RELEASE_STUCK
 from ndf.progress import plan as table
 from ndf.progress.plan import RELEASE_KIND, RELEASE_LEVELS, RELEASE_READY, RELEASED
-from ndf.progress.plan.run_acts import ASSEMBLE_PHASES, SETTLE_PHASES
+from ndf.progress.plan.run_acts import ASSEMBLE_PHASES, SETTLE_PHASES, WATCHED
 
 # スナップショットの `release.phase` の語
 NONE, ASSEMBLING = ASSEMBLE_PHASES
-ANSWERED, SETTLING = SETTLE_PHASES
-READY, STUCK, LEFTOVER = "ready", "stuck", "leftover"
+READY, ANSWERED, SETTLING = SETTLE_PHASES
+STUCK, LEFTOVER = "stuck", "leftover"
 PHASES = (NONE, ASSEMBLING, READY, ANSWERED, SETTLING, STUCK, LEFTOVER)
 # 組み立てのプランのテンプレート（`contracts/templates/lanes-release.json`）
 TEMPLATE = "lanes-release"
@@ -80,7 +80,7 @@ def phase(view: lane.PlanView) -> dict[str, Any]:
     """計画の記録から、スナップショットの `release`（`phase`・`batch`・`ready`）を作る。
 
     `batch` は、`none` のときだけ組み立ての対象（`targets`）で、ほかは最後の開始の記録の並び。`ready` は開いた
-    `release_ready` のキー（止まりでは中身の `ready`）。
+    `release_ready` のキー（止まりでは中身の `ready`）。`ready` の進みだけ、質問の間に HEAD を照らす PR がある世代か（`watched`）を持つ。
     """
     started = view.assemblies[-1] if view.assemblies else None
     batch = list(started["batch"]) if started is not None else []
@@ -90,7 +90,9 @@ def phase(view: lane.PlanView) -> dict[str, Any]:
         return _phase(LEFTOVER, batch, left.body.get("ready"))
     if (ready := _open_of(view, RELEASE_READY)) is not None:
         if ready.answer is None:
-            return _phase(READY, batch, ready.key)
+            # 質問の間に照らす PR（開始の記録の `prs`）がある世代か。無ければ観測は外へ接続しない（#5119 の I6）
+            pinned = next((a.get("prs") for a in view.assemblies if a["generation"] == ready.body.get("generation")), None)
+            return {**_phase(READY, batch, ready.key), WATCHED: bool(pinned)}
         done = all(view.requests[k].release is not None for k in batch if k in view.requests)
         return _phase(SETTLING if done else ANSWERED, batch, ready.key)
     if started is not None:
@@ -185,16 +187,21 @@ def next_assembly(seen: Mapping[str, Any]) -> str:
 
 
 def next_settle(seen: Mapping[str, Any]) -> str:
-    """承認の後の次の 1 つ（`merge`・`wait`・`stuck`・`record`・`close`・`cleanup`・`done`）。
+    """承認の質問の間と承認の後の次の 1 つ（`withdraw`・`merge`・`wait`・`stuck`・`record`・`close`・`cleanup`・`done`）。
 
     `seen` の項目: `open`（`release_ready` が開いている）・`answer`（回答の語。記録が無ければ None）・`dispatched`
-    （有効な `release_dispatched` がある）・`landed`（版上げの PR が本番へ入り、リリース記録がそろった）・`runs_done`
-    （起動した実行が一覧にあり、すべて終わった）・`to_record`（`release_recorded` の無いリクエストがある）。
-    回答の記録が無い間は、マージへも記録へも進まない（I10）。
+    （有効な `release_dispatched` がある）・`landed`（承認の対象の PR が本番へ入り、結果の記録の材料がそろった。版上げの PR ではリリース
+    記録がそろったこと、まとめの PR では PR が入ったこと）・`runs_done`（起動した実行が一覧にあり、すべて終わった）・`to_record`
+    （`release_recorded` の無いリクエストがある）・`entered`（承認の対象の PR がもう開いていない。記録がそろったかとは別）・`moved`（まとめたスプリントの PR の HEAD が保存した `heads` と違うリクエストと理由。
+    無ければ空）。
+    HEAD が動いたときは、質問の間と、マージを起動する前の承認の後だけ質問を取り下げる（I6）。マージを起動した後と、本番へ入った後は
+    取り下げない（入れた分の結果は記録の前の判定が決める）。回答の記録が無い間は、マージへも記録へも進まない（I10）。
     """
     if not seen["open"]:
         return "done"
     answer = seen["answer"]
+    if seen.get("moved") and answer in (None, APPROVED) and not seen["dispatched"] and not seen["landed"]:
+        return "withdraw"
     if answer not in (APPROVED, REJECTED):
         return "wait"
     if seen["to_record"]:
@@ -203,7 +210,8 @@ def next_settle(seen: Mapping[str, Any]) -> str:
     else:
         return "close" if answer == APPROVED else "cleanup"
     if not seen["dispatched"]:
-        return "merge"
+        # 閉じた PR に起動の記録が無い（起動の直後に中断したか、手で閉じた）ときは、マージを起動せずに記録がそろうのを待つ
+        return "wait" if seen.get("entered") else "merge"
     return "stuck" if seen["runs_done"] else "wait"
 
 
@@ -226,7 +234,7 @@ CLEANUP, ASSEMBLE = "cleanup", DISPATCH_ASSEMBLE
 # 承認の後のマージの起動の語（CD の workflow の入力 `step` と起動の記録の `step`）と、承認の後の手が失敗を返すときの `step` の語
 MERGE, SETTLE = "merge", "settle"
 # PR の状態の語（`Ports.pull` の `state`）と、終わった workflow の実行の `status`（`Ports.cd_runs`。GitHub の語）
-PR_OPEN, PR_MERGED = "open", "merged"
+PR_OPEN, PR_MERGED, PR_CLOSED = "open", "merged", "closed"
 RUN_COMPLETED, RUN_SUCCESS = "completed", "success"
 # 観測の値（`seen`）の、組み立ての実行を起動した記録があるかのキー
 DISPATCHED = "dispatched"
@@ -262,16 +270,24 @@ class Ports(NamedTuple):
     - `pulls(numbers)`: 番号ごとの PR の `state` と `head`（`pull` と同じ形。無い番号は None）。マージ済みの PR は、マージコミットが
       本番ブランチの先頭から辿れるかの `landed` も持つ。GraphQL の一括照会（`GitHub.nodes`）で
       まとめて読む。起動の前と組み直しの前にスプリントの PR を照らすので、PR の数だけ REST を打たない（CD が渡された PR を確かめるときも同じ一括照会を使う）
+    - `pull_heads(numbers)`: 番号ごとの PR の `state`・`head`（マージ済みなら `merge_commit` も。無い番号は None）。`landed` を読まず、
+      GraphQL の照会 1 回に並べる数の上限は `github.pull-heads-per-query`。質問の間に HEAD を照らす観測（I6）と記録の前の判定（I7）が読む
     - `close_pull(number)`: PR を閉じる
     - `branch_head(branch)`: リモートのブランチの先頭のコミット。ブランチが無ければ None
-    - `delete_branch(branch, commit)`: 先頭が `commit` のときだけリモートのブランチを削除する。断られたら偽
+    - `delete_branch(branch, commit)`: 先頭が `commit` のときだけ、照会したリポジトリのブランチを削除する。消せなければ理由（送り先を
+      確かめられない・断られた）、消せば空の文字列
     - `discard_local(branch, published)`: 書き足しの作業場所とローカルのブランチのうち、先頭が `published` に含まれ、未コミットの
-      変更が無いものを消す。残したものがあればその理由、無ければ空の文字列
+      変更も追跡していないファイルも無いものを消す。残したものがあればその理由、無ければ空の文字列
     - `release_record(number)`: 本番へ入れた版上げの PR のリリースの `version` と、リリース記録の PR `release`（含めた PR のうち番号が
       最も小さいもの）。本番へ入っていないか、含めた PR のすべてがリリース記録を持つまで None
     - `strategy()`: 記録の時点のブランチ戦略の設定（`release_recorded` の保存先の種類と届け先を決める）
     - `pushed_head(branch)`: 書き足しの作業場所の HEAD。作業場所が無いか、HEAD がリモートのブランチに含まれなければ None
     - `workflow_inputs()`: 本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前（`prs` を送れるかを確かめる）
+    - `reaches(commit, of)`: コミット `commit` から、コミット `of` へ辿れるか（`of` が `commit` の祖先か同じコミット）。反映のコミットから
+      スプリントの PR の HEAD に辿れるかの判定（I7）に使う
+    - `bundle_landed(number)`: 本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン `version`（版上げの PR と
+      違い、リリース記録を持たないので、保存先から読む）と、そのコミットの設定の本番の自動の届け先 `delivery`（1 つに決まらなければ
+      None）。`strict` の squash で閉じて入れた PR も読む。本番へ入っていなければ None
     """
 
     dispatch: Callable[[Mapping[str, Any]], str]
@@ -285,14 +301,17 @@ class Ports(NamedTuple):
     parent: Callable[[str], Optional[str]]
     pull: Callable[[int], Optional[Mapping[str, Any]]]
     pulls: Callable[[Sequence[int]], Mapping[int, Optional[Mapping[str, Any]]]]
+    pull_heads: Callable[[Sequence[int]], Mapping[int, Optional[Mapping[str, Any]]]]
     close_pull: Callable[[int], None]
     branch_head: Callable[[str], Optional[str]]
-    delete_branch: Callable[[str, str], bool]
+    delete_branch: Callable[[str, str], str]
     discard_local: Callable[[str, Sequence[str]], str]
     pushed_head: Callable[[str], Optional[str]]
     release_record: Callable[[int], Optional[Mapping[str, Any]]]
     strategy: Callable[[], Optional[branch_strategy.Strategy]]
     workflow_inputs: Callable[[], frozenset[str]]
+    reaches: Callable[[str, str], bool]
+    bundle_landed: Callable[[int], Optional[Mapping[str, Any]]]
 
 
 class Bundle(NamedTuple):
@@ -352,8 +371,13 @@ def _unpinnable(number: int, got: Optional[Mapping[str, Any]], saved: Optional[s
         return "HEAD を保存していないリクエストで、未マージの PR を組めない"
     now = None if got is None else got["head"]
     if got is None or got["state"] != PR_OPEN or now != saved:
-        return f"#{number} の HEAD が {saved} から {now} へ動いた"
+        return head_moved_reason(number, saved, now)
     return None
+
+
+def head_moved_reason(number: int, saved: Optional[str], now: Optional[str]) -> str:
+    """スプリントの PR `number` の HEAD が、保存した `saved` から `now` へ動いた理由の文（動いたリクエストを `returned` にするときの理由）。"""
+    return f"#{number} の HEAD が {saved} から {now} へ動いた"
 
 
 def _sprint_pulls(requests: Mapping[str, lane.Request], batch: Sequence[str], ports: "Ports") -> dict[int, Optional[Mapping[str, Any]]]:
@@ -400,8 +424,9 @@ def _delete_remote(branch: str, now: Optional[str], recorded: Any, ports: Ports)
         return True, f"ブランチ {branch} は既に無い"
     if now != recorded:
         return False, f"ブランチ {branch} の先頭 {now} が、計画の記録した HEAD {recorded} と違う（ほかのコミットが積まれた）"
-    if not ports.delete_branch(branch, str(recorded)):
-        return False, f"ブランチ {branch} の削除が断られた（記録した HEAD {recorded} の後に push された）"
+    refused = ports.delete_branch(branch, str(recorded))
+    if refused:
+        return False, f"ブランチ {branch} を削除できない: {refused}"
     return True, f"ブランチ {branch} を削除した"
 
 

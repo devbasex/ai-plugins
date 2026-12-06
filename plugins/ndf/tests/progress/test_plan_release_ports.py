@@ -131,6 +131,38 @@ def test_the_bump_worktree_is_looked_up_under_the_worktrees_place(tmp_path):
     assert real.discard_local("release/v1.0.1", []) == ""
 
 
+def _untracked_answer(answer):
+    """未追跡のファイルの一覧の差し替え。`answer` が例外なら投げ、そうでなければ返す。受けた締め切りを `seen` に残す。"""
+    seen = []
+
+    def untracked_paths(g, *paths, directories=False):
+        seen.append(g.deadline)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return untracked_paths, seen
+
+
+@pytest.mark.parametrize("answer", [[".env"], release_ports.git.GitError("fsmonitor が締め切りまでに返らない")])
+def test_5119_a_bump_worktree_with_ignored_files_or_an_unreadable_listing_is_not_removed(monkeypatch, tmp_path, answer):
+    # 無視対象のファイル（`.env` など）は `git worktree remove` が黙って消すので、一覧にあるか読めなければ削除を打たない
+    real = object.__new__(release_ports._Real)
+    real.root, real.base = _repo(tmp_path), tmp_path
+    where = real.root.joinpath(".worktrees", "release", "v1.0.1")
+    where.mkdir(parents=True)
+    where.joinpath(".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    real._published = lambda cwd, ref, published: True
+    fake, seen = _untracked_answer(answer)
+    monkeypatch.setattr(release_ports.git_untracked, "untracked_paths", fake)
+    ran = []
+    monkeypatch.setattr(release_ports, "_run", lambda argv, cwd: ran.append(list(argv)))
+    assert "作業場所" in real.discard_local("release/v1.0.1", ["c1"])
+    assert not any(argv[:3] == ["git", "worktree", "remove"] for argv in ran)
+    # 一覧の照会は締め切りを付けて打ち、返らなくても取り下げの続きへ進む
+    assert len(seen) == 1 and seen[0] is not None
+
+
 def test_5119_open_bump_finds_a_bundle_pr_and_tells_it_did_not_bump():
     def row(number, ref):
         head = {"ref": ref, "sha": f"c{number}", "repo": {"full_name": "example/app"}}
@@ -199,10 +231,96 @@ def test_5119_sprint_pulls_are_read_in_one_batch_query():
     assert real.hub.asked == [(10, 11, 12, 13)] and real.hub.compared == [("m2", "main"), ("m3", "main")]
     assert got == {
         10: {"state": "open", "head": "h1"},
-        11: {"state": "merged", "head": "h2", "landed": True},
+        11: {"state": "merged", "head": "h2", "landed": True, "merge_commit": "m2"},
         12: None,
-        13: {"state": "merged", "head": "h3", "landed": False},
+        13: {"state": "merged", "head": "h3", "landed": False, "merge_commit": "m3"},
     }
+
+
+def test_5119_reaches_asks_whether_the_commit_contains_the_other():
+    class _Hub:
+        def __init__(self):
+            self.compared = []
+
+        def compare_contains(self, base, head):
+            self.compared.append((base, head))
+            return True
+
+    real = object.__new__(release_ports._Real)
+    real.hub = _Hub()
+    # 「`commit` から `of` へ辿れる」は、`of` を起点にした比較で `commit` が先にある（ahead か identical）こと
+    assert real.reaches("merge-commit", "saved-head") is True
+    assert real.hub.compared == [("saved-head", "merge-commit")]
+
+
+def test_5119_reaches_is_false_for_a_commit_github_does_not_have_and_fails_on_other_errors():
+    from ndf.adapters import github
+
+    class _Hub:
+        def __init__(self, status):
+            self.status = status
+
+        def compare_contains(self, base, head):
+            raise github.GitHubError("読めない", status=self.status)
+
+    real = object.__new__(release_ports._Real)
+    # 失われたコミット（404）は辿れない。認証や一時障害は打ち直す失敗のまま（r1-9）
+    real.hub = _Hub(404)
+    assert real.reaches("merge-commit", "lost-head") is False
+    real.hub = _Hub(401)
+    with pytest.raises(release_ports.ra.PortError):
+        real.reaches("merge-commit", "saved-head")
+
+
+def test_5119_pull_heads_reads_only_the_heads_with_the_per_query_limit():
+    """質問の間に HEAD を照らす観測と記録の前の判定は、本番ブランチとの比較（`landed`）を読まず、上限 `github.pull-heads-per-query` で照会する（r1-6）。"""
+
+    class _Hub:
+        def __init__(self):
+            self.asked = []
+
+        def nodes(self, numbers, node, fields, batch):
+            self.asked.append((tuple(numbers), node, batch))
+            return {
+                10: {"number": 10, "state": "OPEN", "merged": False, "headRefOid": "h1", "headRefName": "b", "baseRefName": "main"},
+                11: {
+                    "number": 11, "state": "MERGED", "merged": True, "headRefOid": "h2", "headRefName": "b", "baseRefName": "main",
+                    "mergeCommit": {"oid": "m2"},
+                },
+                12: {},
+            }  # fmt: skip
+
+        def compare_contains(self, base, head):
+            raise AssertionError("比較の照会は打たない")
+
+    real = object.__new__(release_ports._Real)
+    real.hub = _Hub()
+    got = real.pull_heads([10, 11, 12])
+    assert real.hub.asked == [((10, 11, 12), "pullRequest", "github.pull-heads-per-query")]
+    assert got == {10: {"state": "open", "head": "h1"}, 11: {"state": "merged", "head": "h2", "merge_commit": "m2"}, 12: None}
+
+
+def test_5119_the_version_and_delivery_of_a_landed_bundle_pr_are_read_from_the_landed_outputs(monkeypatch):
+    real = object.__new__(release_ports._Real)
+    real.root = "/r"
+
+    class _Hub:
+        repo = "o/r"
+
+    real.hub = _Hub()
+    row = {"target": "本番", "kind": "auto", "trigger": "マージ", "channel": "production", "versioned": True}
+    landed = {"version": "1.2.3", "included": [], "holders": [], "bundle": True}
+    monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: {**landed, "delivery": row})
+    assert real.bundle_landed(901) == {"version": "1.2.3", "delivery": row}
+    monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: landed)
+    assert real.bundle_landed(901) == {"version": "1.2.3", "delivery": None}
+    # 版上げの PR のリリース記録の読み（`bundle` を持たない）や、入っていない PR からは読まない
+    monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: {"version": "1.2.3", "included": [5], "holders": [5]})
+    with pytest.raises(release_ports.ra.PortError):
+        real.bundle_landed(901)
+    # 本番へ入っていない（人が閉じた PR など）なら None
+    monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: None)
+    assert real.bundle_landed(901) is None
 
 
 def test_5119_made_by_reads_the_assembled_notices_of_the_successful_jobs():

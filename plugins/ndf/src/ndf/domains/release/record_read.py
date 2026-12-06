@@ -159,8 +159,12 @@ def candidates(
 
 
 def _body_view(hub: GitHub, number: int) -> dict[str, Any]:
-    """PR `number` の本文と、本文の書き手を信用するか（照会できなければ `PermissionUnknown`）。"""
-    got = hub.issue_body(number)
+    """PR `number` の本文と、本文の書き手を信用するか（照会できなければ `PermissionUnknown`）。課題の API で読む。"""
+    return _view_of(hub, number, hub.issue_body(number))
+
+
+def _view_of(hub: GitHub, number: int, got: Authored) -> dict[str, Any]:
+    """読んだ本文と書き手 `got` から、`bodies` の 1 行（`number`・`author`・`trusted`・`body`）を作る。"""
     return {"number": number, "author": got.author, "trusted": hub.trusts_strict(got), "body": got.body}
 
 
@@ -268,6 +272,14 @@ def _issues_of(hub: GitHub, views: Sequence[Mapping[str, Any]]) -> list[int]:
     return list(dict.fromkeys(n for v in views if v["trusted"] for n in closing_keyword_issues(v["body"], hub.repo)))
 
 
-def pr_body_only(hub: GitHub, number: int) -> dict[str, Any]:
-    """`--pr-body-only`: リリース記録を選ばず記録の PR のコメントも読まずに、PR `number` の本文だけを `trusted` つきで返す。"""
-    return _records_outputs(Selection(None, None, None), bodies=[_body_view(hub, number)])
+def pr_body_only(hub: GitHub, number: int, merged_commit: bool = False) -> dict[str, Any]:
+    """`--pr-body-only`: リリース記録を選ばず記録の PR のコメントも読まずに、PR `number` の本文だけを `trusted` つきで返す。
+
+    本文は `--bodies` と同じ課題の API で読む（PR の API の読み取り権限を求めない）。`merged_commit` のときだけ PR の API で 1 回読み、
+    同じ照会で得たマージのコミット（`merged_commit`。マージされていなければ None）を足す。まとめの PR より先に本番へ入った
+    スプリントの PR の要求仕様書を探すリリース後テストが、PR を照会し直さずに使う（#5119）。"""
+    if not merged_commit:
+        return _records_outputs(Selection(None, None, None), bodies=[_body_view(hub, number)])
+    got = hub.pull(number)
+    view = {**_view_of(hub, number, got.authored), "merged_commit": got.merge_sha if got.merged else None}
+    return _records_outputs(Selection(None, None, None), bodies=[view])

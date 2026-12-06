@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from ndf.progress import gate, lane, model, plan, run, store
+from ndf.progress import gate, lane, model, plan, run, run_view, store
 from ndf.progress.gate import answering, asking, release
 from ndf.progress.plan import external
 
@@ -472,6 +472,8 @@ from .conftest import lanes as gate_lanes  # noqa: E402
 
 DIST = "main abc1234"
 ROW = {"target": "本番", "kind": "manual", "trigger": "手で出す", "channel": "production", "versioned": False}
+# channel を省いた自動の行（branch を足して、まとめの PR の届け先の照らし合わせを確かめる）
+PREVIEW = {**ROW, "kind": "auto", "channel": None}
 
 
 def _strategy(kind: str, rows=(ROW,)) -> branch_strategy.Strategy:
@@ -621,6 +623,17 @@ def test_an_approval_without_the_value_fails_with_the_names_and_is_not_relaunche
         ({"store": "versioned", "delivery": ROW}, ("versioned", None)),
         ({"store": "どれでもない", "delivery": ROW}, (None, None)),
         ({"delivery": ROW}, (None, None)),
+        # まとめの PR で入った回答は worker を起動しないので、版数を持つ設定でも記録した届け先を使う（#5119 の r3-3）
+        ({"store": "versioned", "delivery": {**ROW, "kind": "auto"}, "bundle": 900}, ("versioned", {**ROW, "kind": "auto"})),
+        ({"store": "none", "delivery": {**ROW, "kind": "auto"}, "bundle": 900}, ("none", {**ROW, "kind": "auto"})),
+        ({"store": "unknown", "delivery": {**ROW, "kind": "auto"}, "bundle": 900}, ("unknown", None)),
+        # ただしマージで届いたと言えない手動の行は、まとめの PR の届け先にしない（r4-4）
+        ({"store": "versioned", "delivery": ROW, "bundle": 900}, ("versioned", None)),
+        ({"store": "none", "delivery": ROW, "bundle": 900}, ("none", None)),
+        # branch を明示した行も、オーガナイザーが確認した届け先として申告どおり記録する（PR 5212 の r10-3）。本番でないブランチの行を
+        # 返さないのは書き手の確認（計画は records --landed がマージ先で選ぶ。r5-4）で、回答を読む側は照らし直さない
+        ({"store": "none", "delivery": {**PREVIEW, "branch": "main"}, "bundle": 900}, ("none", {**PREVIEW, "branch": "main"})),
+        ({"store": "none", "delivery": {**PREVIEW, "branch": "preview"}, "bundle": 900}, ("none", {**PREVIEW, "branch": "preview"})),
     ],
 )
 def test_the_recorded_delivery_is_kept_only_when_it_reaches_production(reply, want):
@@ -657,6 +670,14 @@ def test_current_an_approval_carries_the_version_the_record_pr_the_delivery_and_
     assert a.release_store == "none"
 
 
+def test_5119_an_external_bundle_approval_carries_the_delivery_with_an_explicit_branch(st, new_table, flow, tmp_path, monkeypatch):
+    """外のオーガナイザーの回答のファイルが返した、明示したブランチの届け先も、確認済みとしてそのまま出力へ写す（PR 5212 の r10-3）。"""
+    row = {**PREVIEW, "branch": "main"}
+    reply = {"result": "released", "version": "11.0.0", "bundle": 900, "store": "none", "delivery": row}
+    a = _replied(st, new_table, flow, tmp_path, monkeypatch, reply)
+    assert a.outputs == {"product_version": "11.0.0", "release_bundle": "900", "delivery": row} and a.release_store == "none"
+
+
 def test_current_a_rejection_carries_no_outputs_and_no_store_even_with_them_in_the_reply(st, new_table, flow, tmp_path, monkeypatch):
     a = _replied(st, new_table, flow, tmp_path, monkeypatch, {"result": "rejected", **FULL})
     assert a.value == run.REJECTED and a.outputs == {} and a.release_store is None
@@ -687,3 +708,18 @@ def test_current_an_approval_writes_the_outputs_and_the_store_in_one_recorded_ev
     payload = v.events[-1].draft.payload
     assert payload["release_store"] == "none" and payload["outputs"]["delivery"] == ROW
     assert v.context()["product_version"] == DIST and v.context()["release_pr"] == "https://x/pull/9"
+
+
+def test_5119_a_bundle_approval_writes_the_bundle_pr_without_the_record_pr_into_the_context(st, new_table, flow, tmp_path):
+    """まとめの PR で入った回答は `release_pr` を置かず、まとめの PR の番号を `release_bundle` に置く（決定 5）。"""
+    tid = new_table()
+    q = _now_at_release(st, tid, flow)
+    env = {**ORG_ENV, "NDF_ORGANIZER_DIR": str(tmp_path / "org")}
+    gate.request_release(st, run.read(st, tid), q, env)
+    (tmp_path / "org" / "answers").mkdir()
+    reply = {"result": "released", "version": "11.0.0", "bundle": 900, "store": "versioned"}
+    (tmp_path / "org" / "answers" / f"{gate.request_id(q)}.json").write_text(json.dumps(reply))
+    assert gate.take_reply(st, tid, env)["status"] == "ok"
+    context = run.read(st, tid).context()
+    assert context["release_bundle"] == "900" and "release_pr" not in context
+    assert run_view.unrecorded_release(context)

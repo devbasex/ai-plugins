@@ -52,6 +52,7 @@ from ndf.domains.release import (
     acceptance_record_decide,
     approval_decide,
     assemble,
+    bundle_landed,
     cleanup,
     cli_args,
     dispatch,
@@ -656,33 +657,37 @@ def _release_names(args: argparse.Namespace) -> tuple[str | None, names_decide.N
 
 
 def _records_landed(args: argparse.Namespace) -> dict:
-    """本番へマージした版上げの PR の、バージョン・含めた PR・記録を持つ PR（#4304）。"""
+    """本番へマージした版上げの PR の、バージョン・含めた PR・記録を持つ PR（#4304）。まとめの PR（#5119）はバージョンだけ（`bundle`）。"""
     strategy = _strategy(args)
+    pull = (hub := _hub(args)).pull(args.pr)
+    if branch_strategy.bundle_numbers(pull.head_ref) is not None:
+        return bundle_landed.result_of(TOOL, Path(args.root), strategy, hub, pull)
     formats = names_decide.formats_of(strategy.section["release"])
-    version, included, holders = record.release_holders(_hub(args), args.pr, strategy.production, formats)
-    outputs = {"version": version, "included": list(included), "holders": list(holders)}
+    # 種別の判定で読んだ PR を渡し、同じ PR を読み直さない
+    version, included, holders = record.release_holders(hub, args.pr, strategy.production, formats, pull)
     detail = f"#{args.pr} の含めた PR {len(included)} 本のうち {len(holders)} 本が v{version} のリリース記録を持つ"
-    return result.result(TOOL, result.OK, detail, outputs=outputs)
+    return result.result(TOOL, result.OK, detail, outputs={"version": version, "included": list(included), "holders": list(holders)})
 
 
 def cmd_records(args: argparse.Namespace) -> dict:
     select = record_read.Selection(args.version, args.release, args.unit)
     reads_release = select != record_read.Selection(None, None, None) or args.bodies or args.issues is not None
     if args.landed:
-        if reads_release or args.pr_body_only:
-            raise record.RecordError("--landed は --version・--release・--unit・--bodies・--issues・--pr-body-only と一緒に渡さない")
+        if reads_release or args.pr_body_only or args.merged_commit:
+            raise record.RecordError("--landed はほかの読み取りのオプション（--version・--bodies・--pr-body-only など）と一緒に渡さない")
         return _records_landed(args)
     if args.pr_body_only:
         if reads_release:
             raise record.RecordError("--pr-body-only は --version・--release・--unit・--bodies・--issues と一緒に渡さない")
-        outputs = record_read.pr_body_only(_hub(args), args.pr)
+        outputs = record_read.pr_body_only(_hub(args), args.pr, args.merged_commit)
         return result.result(TOOL, result.OK, f"#{args.pr} の本文を読んだ（リリース記録は選ばない）", outputs=outputs)
+    if args.merged_commit:
+        raise record.RecordError("--merged-commit は --pr-body-only と一緒に渡す")
     if reads_release:
         outputs = record_read.read_release(_hub(args), args.pr, select, args.bodies, args.issues)
         version = outputs["release"]["version"] if outputs["release"] else "無し"
-        detail = (
-            f"#{args.pr} の今回のリリースのリリース記録（値 {version}）とリリース後テストの記録 {len(outputs['verifications'])} 件を読んだ"
-        )
+        checks = len(outputs["verifications"])
+        detail = f"#{args.pr} の今回のリリースのリリース記録（値 {version}）とリリース後テストの記録 {checks} 件を読んだ"
         return result.result(TOOL, result.OK, detail, outputs=outputs)
     got = record.read(_hub(args), args.pr)
     outputs = {"release": got.release.as_json() if got.release else None, "verifications": list(got.verifications)}
@@ -870,6 +875,7 @@ def _records_selection(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--pr-body-only", action="store_true", help="リリース記録を選ばず、--pr の PR の本文だけを返す（デプロイを飛ばした経路）"
     )
+    p.add_argument("--merged-commit", action="store_true", help="--pr-body-only で本文を PR として読み、マージのコミットも返す")
     p.add_argument(
         "--landed",
         action="store_true",

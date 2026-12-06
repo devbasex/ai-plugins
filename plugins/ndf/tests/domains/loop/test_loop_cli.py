@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 import pytest
 
+from ndf import contracts
 from ndf.contracts import result
 from ndf.domains.loop import cli as loop_cli
 from ndf.domains.loop import control_decide as ctl
@@ -158,6 +159,50 @@ def test_close_plan_accepts_every_pace_of_the_context_schema(
 ) -> None:
     loop_cli.main(["--cwd", str(tmp_path), "close-plan", "--pace", pace, "--route", "none"])  # git のリポジトリは要らない
     assert last_result(capsys.readouterr().out)["status"] == "ok"
+
+
+@pytest.mark.parametrize(
+    ("context", "bundle"),
+    [
+        ({"pr": 30, "release_bundle": "900"}, 900),  # まとめの PR で入った
+        ({"pr": 30, "release_bundle": "900", "release_pr": "41"}, None),  # リリース記録の PR があればまとめとして扱わない
+        ({"pr": 30}, None),  # まとめでない
+    ],
+)
+def test_5119_close_plan_reads_the_bundle_from_the_context(
+    loop: Callable[..., dict], monkeypatch: pytest.MonkeyPatch, context: dict, bundle: Any
+) -> None:
+    """--machine の文脈から、まとめの PR の番号を読んで metrics の bundle に渡す（閉じる順と記録番号の判定は test_loop_sprint_decide）。"""
+    seen: list[str] = []
+    monkeypatch.setattr(loop_cli.command, "read_own_current", lambda cwd, machine_id: seen.append(machine_id) or machine_id)
+    monkeypatch.setattr(loop_cli.command, "machine_context", lambda current: context)
+    got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "m1")
+    assert seen == ["m1"] and got["metrics"].get("bundle") == bundle
+
+
+@pytest.mark.parametrize("raw", ["0", "abc", "-3", "1.5"])
+def test_5119_close_plan_stops_on_a_bundle_that_is_not_a_positive_pr_number(
+    loop: Callable[..., dict], monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    """文脈の release_bundle が正の PR 番号でなければ、番号に変えずに停止の結果を返す（r1-13）。"""
+    monkeypatch.setattr(loop_cli.command, "read_own_current", lambda cwd, machine_id: machine_id)
+    monkeypatch.setattr(loop_cli.command, "machine_context", lambda current: {"pr": 30, "release_bundle": raw})
+    got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "m1")
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "precondition"
+
+
+@pytest.mark.parametrize(("raw", "ok"), [("5212", True), ("5212\n", False), ("0", False)])
+def test_5119_the_context_schema_takes_the_same_bundle_numbers_as_close_plan(raw: str, ok: bool) -> None:
+    """文脈のスキーマが受け取る release_bundle は、close-plan が PR 番号として読める値と同じ（末尾の改行も断る。r3-14）。"""
+    from ndf.contracts import internal
+
+    assert (not contracts.schema_errors({"release_bundle": raw}, internal.CONTEXT)) is ok
+
+
+def test_5119_close_plan_stops_when_the_machine_is_unreadable(loop: Callable[..., dict]) -> None:
+    """読めないステートマシンの ID は、まとめかを決めずに止まる（記録を探す並びで黙って進めない）。"""
+    got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "missing")
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "precondition"
 
 
 def test_step_loop_tool_is_the_cli_name() -> None:

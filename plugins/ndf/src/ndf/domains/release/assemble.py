@@ -283,7 +283,7 @@ def _units_errors() -> Iterator[None]:
 
 def branch_unit_name(names: Sequence[str], unit_name: Optional[str]) -> str:
     """リリースブランチの名前のバージョンを決める代表の単位（`unit_name` があればその単位、無ければ並びの先頭）。
-    `release_ports.bundle_version` も同じ規則を呼ぶ。`unit_name` が並びに無ければ `AssembleError`。"""
+    まとめの PR のバージョンの読み（`bundle_landed`）も同じ規則を呼ぶ。`unit_name` が並びに無ければ `AssembleError`。"""
     if unit_name is None:
         return names[0]
     if unit_name not in names:

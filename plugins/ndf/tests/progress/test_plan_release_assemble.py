@@ -128,7 +128,10 @@ def test_phase_is_assembling_with_the_started_batch_only():
 def test_phase_is_ready_while_the_ready_request_has_no_answer():
     ready = _req("request-2", RELEASE_READY, body={"generation": 1, "batch": ["request-1"]})
     view = _view(_rel("request-1"), ready, assemblies=[_started(1, "request-1")])
-    assert ra.phase(view) == {"phase": "ready", "batch": ["request-1"], "ready": "request-2"}
+    assert ra.phase(view) == {"phase": "ready", "batch": ["request-1"], "ready": "request-2", "watched": False}
+    # 照らすスプリントの PR（開始の記録の `prs`）がある世代だけ、質問の間に HEAD を照らす（#5119 の r1-7）
+    view = _view(_rel("request-1"), ready, assemblies=[{**_started(1, "request-1"), "prs": ["10@h10"]}])
+    assert ra.phase(view)["watched"] is True
 
 
 @pytest.mark.parametrize(("recorded", "expected"), [(None, "answered"), (RECORDED, "settling")])
@@ -236,6 +239,7 @@ def test_next_assembly_follows_the_table(changes, expected):
 
 # --- next_settle --------------------------------------------------------------------------------------
 
+MOVED = {"request-1": "#10 の HEAD が a から b へ動いた"}
 BASE = {"open": True, "answer": "approved", "dispatched": False, "landed": False, "runs_done": False, "to_record": True}
 
 
@@ -254,6 +258,14 @@ BASE = {"open": True, "answer": "approved", "dispatched": False, "landed": False
         ({"open": False, "answer": "rejected"}, "done"),
         ({"answer": None}, "wait"),
         ({"answer": None, "landed": True}, "wait"),
+        # I6: 質問の間とマージの起動の前に HEAD が動いたら取り下げる。反映済み・起動済み・却下では取り下げない
+        ({"answer": None, "moved": MOVED}, "withdraw"),
+        ({"moved": MOVED}, "withdraw"),
+        ({"moved": {}}, "merge"),
+        ({"moved": MOVED, "dispatched": True}, "wait"),
+        ({"moved": MOVED, "landed": True}, "record"),
+        ({"moved": MOVED, "answer": "rejected"}, "record"),
+        ({"moved": MOVED, "open": False}, "done"),
     ],
 )
 def test_next_settle_follows_the_table(changes, expected):
@@ -333,7 +345,6 @@ def test_4304_assemble_follows_the_order_and_comes_before_the_launch(now):
     [
         None,
         {"phase": "none", "batch": [], "ready": None},
-        {"phase": "ready", "batch": ["request-1"], "ready": "request-2"},
         {"phase": "stuck", "batch": ["request-1"], "ready": None},
         {"phase": "leftover", "batch": ["request-1"], "ready": "request-2"},
     ],
@@ -483,7 +494,7 @@ def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr
         "presentation": 11,
         "after": 0,
     }
-    assert ra.phase(view) == {"phase": "ready", "batch": [first], "ready": got["request"]}
+    assert ra.phase(view) == {"phase": "ready", "batch": [first], "ready": got["request"], "watched": False}
     assert later in ra.targets(view)
     assert [c[0] for c in hub.calls] == ["dispatch", "start"]
 

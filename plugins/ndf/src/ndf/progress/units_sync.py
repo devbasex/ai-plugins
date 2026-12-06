@@ -16,6 +16,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters import github
 from ndf.adapters.git import REGULAR_MODES, Git, github_target, mask_urls, parse_status_z
+from ndf.adapters.git_remote import push_url
 from ndf.contracts import result
 from ndf.core import branch_strategy
 from ndf.core.plan import files as plan_files
@@ -40,30 +41,6 @@ class _Stop(Exception):
 
 
 # --- 送り先と送るコミットの確かめ ----------------------------------------------------------------
-
-
-def push_url(git: Git, repo: str, url: Optional[str] = None) -> tuple[Optional[str], list[str]]:
-    """`repo` へ送る URL を確かめる。通れば（URL, []）、違えば（None, 理由）。URL を使う通信はしない。
-
-    `url` を渡せば設定を読み直さず、同じ値を確かめる。
-    """
-    if url is None:
-        urls = git.push_urls(git.remote())
-        if len(urls) != 1:
-            return None, [f"push の URL が {len(urls)} 件ある（1 件にする）"]
-        url = urls[0]
-    target = github_target(url)
-    if target is None:
-        return None, ["push の URL が GitHub の受ける形（https・ssh・scp）でない"]
-    if target.secret:
-        fix = "認証情報の無い URL を git remote set-url --push で設定し、認証は credential helper に任せる"
-        return None, [f"push の URL（{target.repo}）が認証情報を含む。{fix}"]
-    if target.repo.casefold() != repo.casefold():
-        return None, [f"push の URL のリポジトリが違う（承認 {repo}、今 {target.repo}）"]
-    if git.rewrites_again(url):
-        detail = "insteadOf・pushInsteadOf の設定か、URL と同じ名前のリモートがある"
-        return None, [f"push の URL（{target.repo}）を git がもう一度読み替える（{detail}）"]
-    return url, []
 
 
 def destination_errors(

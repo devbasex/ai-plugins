@@ -19,6 +19,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -32,8 +33,8 @@ from ruamel.yaml.error import YAMLError
 
 from ndf import cli as top
 from ndf import contracts
-from ndf.adapters import git, github, github_queue
-from ndf.adapters.github_pulls import Pull, head_in_repo
+from ndf.adapters import git, git_remote, git_untracked, github, github_queue
+from ndf.adapters.github_pulls import PIN_FIELDS, Pull, head_in_repo, pin_pull_of
 from ndf.contracts import causes, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, places, route
 from ndf.core.plan import assemble_decide, records, runner
@@ -63,6 +64,18 @@ def _run(argv: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         return subprocess.run(list(argv), cwd=str(cwd), capture_output=True, text=True, check=False, timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ra.PortError(f"{' '.join(argv[:3])} を打てない: {exc}") from None
+
+
+def _has_untracked(where: Path) -> bool:
+    """作業場所 `where` に追跡していないファイル（無視対象を含む）があるか。読めなければ、消さない側に倒して真。
+
+    git は `core.fsmonitor` の応答を待つことがあるので、`TIMEOUT` 秒で打ち切る。打ち切れば作業場所を残し、取り下げの記録と次のレーンの
+    起動へ進む。
+    """
+    try:
+        return bool(git_untracked.untracked_paths(git.Git(where, deadline=time.monotonic() + TIMEOUT), directories=True))
+    except git.GitError:  # noqa: NDF401 外部コマンド: 読めなければ消さない側に倒す
+        return True
 
 
 @contextlib.contextmanager
@@ -174,12 +187,9 @@ def _alive(pid: int) -> bool:
     return stat.rpartition(")")[2].split()[0] != "Z"
 
 
-def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]]:
-    """マージした版上げの PR `number` の `version` と、リリース記録の PR `release`（含めた PR のうち番号が最も小さいもの）。
-
-    含めた PR のすべてがリリース記録を持つまでと、本番へ入っていない（停止理由の種類が `not_applicable`。人が閉じた PR など）
-    間は None。サブコマンドの結果が読めない・ほかの理由で `ok` でなければ `PortError`。
-    """
+def _landed_outputs(root: Path, repo: str, number: int) -> Optional[dict[str, Any]]:
+    """`ndf release-steps records --landed` の結果の `outputs`。本番へ入っていない（停止理由の種類が `not_applicable`。人が閉じた
+    PR など）間は None。結果が読めない・ほかの理由で `ok` でなければ `PortError`。"""
     command_name = top.tool_of("ndf.domains.release.cli")
     argv = [str(lane_launch.entry()), command_name, "records", "--pr", str(number), "--landed", "--root", str(root), "--repo", repo]
     done = _run(argv, root)
@@ -189,11 +199,38 @@ def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]
     if out is None or out.get("status") != result.OK:
         why = out.get("summary") if out is not None else done.stderr.strip()[-300:]
         raise ra.PortError(f"#{number} のリリース記録を読めない: {why}")
-    got = out["outputs"]
+    return dict(out["outputs"])
+
+
+def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]]:
+    """マージした版上げの PR `number` の `version` と、リリース記録の PR `release`（含めた PR のうち番号が最も小さいもの）。
+
+    含めた PR のすべてがリリース記録を持つまでと、本番へ入っていない間は None。
+    """
+    got = _landed_outputs(root, repo, number)
+    if got is None:
+        return None
     included = got["included"]
     if not included or set(included) - set(got["holders"]):
         return None
     return {"version": got["version"], "release": min(included)}
+
+
+def landed_bundle(root: Path, repo: str, number: int) -> Optional[dict[str, Any]]:
+    """本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン `version` と本番の自動の届け先 `delivery`（1 つに
+    決まらなければ None）。本番へ入っていなければ None（人が閉じた PR など）。まとめの PR として読めなければ `PortError`。"""
+    got = _landed_outputs(root, repo, number)
+    if got is None:
+        return None
+    if not got.get("bundle"):
+        raise ra.PortError(f"まとめの PR #{number} が入ったコミットのバージョンを読めない")
+    delivery = got.get(worker_kinds.DELIVERY)
+    return {"version": str(got["version"]), worker_kinds.DELIVERY: dict(delivery) if isinstance(delivery, Mapping) else None}
+
+
+def _head_nodes(hub: github.GitHub, numbers: Sequence[int]) -> dict[int, dict]:
+    """PR の HEAD を読む項目（`PIN_FIELDS`）を、上限 `github.pull-heads-per-query` 件ずつの GraphQL の照会で読む。"""
+    return hub.nodes(numbers, "pullRequest", PIN_FIELDS, "github.pull-heads-per-query")
 
 
 def _now() -> str:
@@ -371,7 +408,8 @@ class _Real:
     def pull(self, number: int) -> Optional[dict[str, Any]]:
         with _github_failure(f"PR #{number} を読めない"):
             got = self.hub.pull(number)
-        return {"state": ra.PR_MERGED if got.merged else got.state, "head": got.head_sha}
+        state = {"state": ra.PR_MERGED if got.merged else got.state, "head": got.head_sha}
+        return {**state, "merge_commit": got.merge_sha} if got.merged else state
 
     def pulls(self, numbers: Sequence[int]) -> dict[int, Optional[dict[str, Any]]]:
         """番号ごとの PR の `state` と `head` を、GraphQL の一括照会（`GitHub.pulls` が `GitHub.nodes` で読む）で読む。無い番号は None。
@@ -381,11 +419,26 @@ class _Real:
             got = self.hub.pulls(numbers)
             return {n: None if p is None else self._pull_state(p) for n, p in got.items()}
 
+    def pull_heads(self, numbers: Sequence[int]) -> dict[int, Optional[dict[str, Any]]]:
+        """番号ごとの PR の `state`・`head`（マージ済みなら `merge_commit` も）。無い番号は None。
+
+        質問の間に HEAD を照らす観測（I6）と記録の前の判定（I7）が読む。組み立て向けの `landed`（本番ブランチとの比較）は読まない。GraphQL の照会を
+        `github.pull-heads-per-query` 件ずつ打ち、REST の個別照会へは切り替えない（失敗は `PortError`。次の観測で打ち直す）。"""
+        with _github_failure("スプリントの PR の HEAD を読めない"):
+            raw = _head_nodes(self.hub, numbers)
+        return {n: self._head_state(pin_pull_of(v)) if v else None for n, v in raw.items()}
+
+    @staticmethod
+    def _head_state(p: Pull) -> dict[str, Any]:
+        if not p.merged:
+            return {"state": p.state, "head": p.head_sha}
+        return {"state": ra.PR_MERGED, "head": p.head_sha, "merge_commit": p.merge_sha}
+
     def _pull_state(self, p: Pull) -> dict[str, Any]:
         if not p.merged:
             return {"state": p.state, "head": p.head_sha}
         landed = bool(p.merge_sha) and self.hub.compare_contains(p.merge_sha, self.strategy.production)
-        return {"state": ra.PR_MERGED, "head": p.head_sha, "landed": landed}
+        return {"state": ra.PR_MERGED, "head": p.head_sha, "landed": landed, "merge_commit": p.merge_sha}
 
     def close_pull(self, number: int) -> None:
         with _github_failure(f"PR #{number} を閉じられない"):
@@ -403,14 +456,16 @@ class _Real:
     def discard_local(self, branch: str, published: Sequence[str]) -> str:
         """書き足しの作業場所（`.worktrees/<branch>`）とローカルのブランチのうち、失うものの無いものを消す。残した理由を返す。
 
-        失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更が無いことである。
+        失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更も、追跡していない
+        ファイル（無視対象を含む）も無いことである。利用者が置いたファイルは NDF が作ったものでないので消さない。
         """
         where = places.resolve("worktrees", self.root) / branch
         left = []
         if (where / ".git").exists():
-            # 未コミットと未追跡の変更がある作業場所は、`--force` の無い削除を git が断る
+            # 未コミットの変更がある作業場所は、`--force` の無い削除を git が断る。無視対象のファイルは git が黙って消すので先に調べる
             if not (
                 self._published(where, "HEAD", published)
+                and not _has_untracked(where)
                 and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
             ):
                 left.append(f"作業場所 {where}")
@@ -419,11 +474,19 @@ class _Real:
             held = git.Git(self.root).commit_or_none(ref)
         except git.GitError as exc:
             raise ra.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
-        if held is not None:
-            # `branch -D` は、どこかの作業場所がチェックアウトしているブランチを断る
-            if not (self._published(self.root, ref, published) and _run(["git", "branch", "-D", "--", branch], self.root).returncode == 0):
-                left.append(f"ローカルのブランチ {branch}")
-        return f"未 push か未コミットがあり得るので残した: {'・'.join(left)}" if left else ""
+        # 確かめた先頭 `held` を条件に消す。確かめの後にブランチが進めば `update-ref` が断る。チェックアウト中のブランチは消さない
+        if held is not None and not (
+            self._published(self.root, held, published)
+            and not self._checked_out(ref)
+            and _run(["git", "update-ref", "-d", ref, held], self.root).returncode == 0
+        ):
+            left.append(f"ローカルのブランチ {branch}")
+        return f"未 push か未コミット・追跡していないファイルがあり得るので残した: {'・'.join(left)}" if left else ""
+
+    def _checked_out(self, ref: str) -> bool:
+        """どこかの作業場所が `ref` をチェックアウトしているか。一覧を読めなければ、消さない側に倒して真。"""
+        done = _run(["git", "worktree", "list", "--porcelain"], self.root)
+        return done.returncode != 0 or f"branch {ref}" in done.stdout.splitlines()
 
     def pushed_head(self, branch: str) -> Optional[str]:
         """書き足しの作業場所（`.worktrees/<branch>`）の HEAD のうち、リモートのブランチに含まれるもの。無ければ None。"""
@@ -442,6 +505,22 @@ class _Real:
     def release_record(self, number: int) -> Optional[dict[str, Any]]:
         return landed_record(self.root, self.hub.repo, number)
 
+    def reaches(self, commit: str, of: str) -> bool:
+        """コミット `commit` からコミット `of` へ辿れるか。GitHub の比較（`of` を起点にした比較の状態が `ahead` か `identical`）。
+
+        GitHub に無いコミット（比較が 404。force push で失われた HEAD など）は辿れないとして偽。ほかの失敗（認証・一時障害）は `PortError`。"""
+        try:
+            return self.hub.compare_contains(of, commit)
+        except github.GitHubError as exc:
+            if exc.status == HTTPStatus.NOT_FOUND:
+                return False
+            raise ra.PortError(f"コミット {commit} が {of} を含むかを比べられない: {exc}") from None
+
+    def bundle_landed(self, number: int) -> Optional[dict[str, Any]]:
+        """まとめの PR `number` が本番へ入ったコミットのバージョンと届け先（`landed_bundle`）。入っていなければ None。
+        自分のサブコマンド `records --landed` が読む（`strict` の squash で閉じて入れた PR も読む）。"""
+        return landed_bundle(self.root, self.hub.repo, number)
+
     def current_strategy(self) -> branch_strategy.Strategy:
         try:
             return command.strategy(self.root)
@@ -451,11 +530,22 @@ class _Real:
     def _published(self, cwd: Path, ref: str, published: Sequence[str]) -> bool:
         return any(_run(["git", "merge-base", "--is-ancestor", ref, c], cwd).returncode == 0 for c in published)
 
-    def delete_branch(self, branch: str, commit: str) -> bool:
+    def delete_branch(self, branch: str, commit: str) -> str:
+        """先頭が `commit` のときだけ、照会したリポジトリ（`self.hub.repo`）のブランチを消す。消せなければ理由、消せば空の文字列。
+
+        リモート名へ送ると `pushurl` や URL の読み替えで別のリポジトリにも届くので、送り先が照会したリポジトリの 1 件だけで、git が
+        読み替えない URL であることを確かめ（`git_remote.push_url`）、その URL へ直接送る。`--no-follow-tags` で手元のタグを一緒に公開しない。
+        """
+        try:
+            url, errors = git_remote.push_url(git.Git(self.root), self.hub.repo)
+        except git.GitError as exc:
+            url, errors = None, [f"push の設定を読めない: {exc}"]
+        if url is None:
+            return f"送り先を確かめられないので削除しない: {'・'.join(errors)}"
         ref = f"refs/heads/{branch}"
-        done = _run(["git", "push", f"--force-with-lease={ref}:{commit}", "--", self.remote, f":{ref}"], self.root)
+        done = _run(["git", "push", "--no-follow-tags", f"--force-with-lease={ref}:{commit}", "--", url, f":{ref}"], self.root)
         # 先頭が `commit` でなければリモートが stale info で断る（断りは削除の失敗として返す）
-        return done.returncode == 0
+        return "" if done.returncode == 0 else f"記録した HEAD {commit} の後に push されたか、リモートが断った"
 
 
 def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
@@ -473,6 +563,7 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         parent=real.parent,
         pull=real.pull,
         pulls=real.pulls,
+        pull_heads=real.pull_heads,
         close_pull=real.close_pull,
         branch_head=real.branch_head,
         delete_branch=real.delete_branch,
@@ -481,4 +572,6 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         release_record=real.release_record,
         strategy=real.current_strategy,
         workflow_inputs=real.workflow_inputs,
+        reaches=real.reaches,
+        bundle_landed=real.bundle_landed,
     )

@@ -92,6 +92,32 @@ def _show(repo_git: git_mod.Git, ref: str, path: str) -> Optional[str]:
     return done.stdout if done.returncode == 0 else None
 
 
+def version_file(store: "VersionStore", unit: Unit) -> Optional[str]:
+    """`unit` のバージョンを 1 つのファイルから読む種類なら、そのリポジトリの根からのパス。タグ・バージョンを持たない種類は None
+    （`read` で読む）。呼び手は、ほかの blob と一緒に 1 回の `cat-file --batch` で読み、`version_in` で値にする。"""
+    if isinstance(store, PluginStore):
+        return plugins_mod.manifest_path(plugins_mod.Plugin(unit.name, unit.dir))
+    if isinstance(store, (JsonStore, PubspecStore)):
+        return store.path
+    return None
+
+
+def version_in(store: "VersionStore", text: Optional[str]) -> Optional[str]:
+    """`version_file` の中身 `text`（ファイルが無ければ None）のバージョン。各種類の `read` と同じ値を返し、git を起動しない。"""
+    if text is None:
+        return None
+    if isinstance(store, PluginStore):
+        try:
+            return plugins_mod.manifest_version(text, "プラグインの定義")
+        except plugins_mod.PluginsError as exc:
+            raise StoreError(str(exc)) from None
+    if isinstance(store, JsonStore):
+        return store._value(text)
+    if isinstance(store, PubspecStore):
+        return pubspec_version(text)
+    raise StoreError(f"保存先の種類 {store.kind} はファイルからバージョンを読まない")
+
+
 def pubspec_version(text: str) -> Optional[str]:
     """`pubspec.yaml` の最上位の `version:` の値の `+` の前（ビルド番号は任意）。行が無ければ None。"""
     m = _PUBSPEC_LINE.search(text)

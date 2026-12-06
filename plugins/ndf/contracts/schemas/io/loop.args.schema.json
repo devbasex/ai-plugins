@@ -336,6 +336,10 @@
         },
         "--retrospective-due": {
           "type": "boolean"
+        },
+        "--machine": {
+          "type": "string",
+          "description": "スプリントのステートマシンの ID。文脈がまとめの PR で入ったリリース（release_bundle があり release_pr が無い）なら、記録なしで組み、まとめの PR の番号を metrics の bundle に載せる"
         }
       },
       "required": [

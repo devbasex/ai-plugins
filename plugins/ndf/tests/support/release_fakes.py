@@ -64,6 +64,13 @@ class FakeReleasePorts:
         self.dispatched = []
         self.pull_calls = []
         self.pull_batches = []
+        # `Ports.pull_heads`（質問の間に HEAD を照らす観測と記録の前の判定の照会）の 1 回の呼び出しの番号の組
+        self.head_batches = []
+        # `Ports.reaches(commit, of)` の回答（(commit, of) → 辿れるか。無い組は辿れない）と、呼んだ組
+        self.reached = {}
+        self.reach_calls = []
+        # まとめの PR の番号 → `Ports.bundle_landed` が返す、入ったコミットのバージョンと届け先
+        self.bundles = {}
         # `Ports.latest_run` を打った回数
         self.latest_calls = 0
         # CD の実行の id → その実行が注記で残した、作った PR（`Ports.made_by`）
@@ -83,12 +90,15 @@ class FakeReleasePorts:
             parent=lambda commit: self.parents.get(commit),
             pull=self._pull,
             pulls=self._pulls,
+            pull_heads=self._pull_heads,
             close_pull=self._close,
             branch_head=lambda branch: self.branches.get(branch),
             delete_branch=self._delete,
             discard_local=self._discard,
             pushed_head=lambda branch: self.pushed,
             release_record=lambda number: self.records.get(number),
+            reaches=self._reaches,
+            bundle_landed=lambda number: self.bundles.get(number),
             strategy=lambda: self.current_strategy,
             workflow_inputs=lambda: self.inputs,
         )
@@ -101,6 +111,15 @@ class FakeReleasePorts:
         """一括照会。1 回の呼び出しを番号の組で `pull_batches` に残す。"""
         self.pull_batches.append(tuple(numbers))
         return {n: self.pulls.get(n) for n in numbers}
+
+    def _pull_heads(self, numbers):
+        """HEAD だけを読む照会。組み立て向けの `landed` は返さない。"""
+        self.head_batches.append(tuple(numbers))
+        return {n: None if self.pulls.get(n) is None else {k: v for k, v in self.pulls[n].items() if k != "landed"} for n in numbers}
+
+    def _reaches(self, commit, of):
+        self.reach_calls.append((commit, of))
+        return self.reached.get((commit, of), False)
 
     def _latest(self):
         self.latest_calls += 1
@@ -133,9 +152,9 @@ class FakeReleasePorts:
     def _delete(self, branch, commit):
         self.calls.append(("delete", branch, commit))
         if self.refuse_delete or self.branches.get(branch) != commit:
-            return False
+            return "リモートが断った"
         del self.branches[branch]
-        return True
+        return ""
 
 
 # `BUMP` の PR を作った、成功した組み立ての実行と、その実行が注記で残した作った PR

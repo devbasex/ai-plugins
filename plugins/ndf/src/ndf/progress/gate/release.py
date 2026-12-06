@@ -37,7 +37,7 @@ from ndf.progress.gate.asking import (
     waiting,
 )
 from ndf.progress.plan import external
-from ndf.progress.run_view import RELEASE_PR
+from ndf.progress.run_view import RELEASE_BUNDLE, RELEASE_PR
 
 # 外のオーガナイザーの回答 → 承認ゲートの回答
 
@@ -254,7 +254,7 @@ def _reissue(st: store.Store, q: Question, env: Mapping[str, str], observe: Obse
 
 
 # まとめたリリースの回答のキー → スプリントの文脈のキー（デプロイの出力）
-RELEASED_OUTPUTS = {"version": PRODUCT_VERSION, "release": RELEASE_PR}
+RELEASED_OUTPUTS = {"version": PRODUCT_VERSION, "release": RELEASE_PR, "bundle": RELEASE_BUNDLE}
 # 回答に残せるバージョンの保存先の種類（`ndf lanes release` が記録し、外のオーガナイザーは回答のファイルに書ける）
 RELEASE_STORES = STORE_KINDS
 
@@ -263,22 +263,34 @@ def _recorded_where(reply: Mapping[str, Any]) -> tuple[Optional[str], Optional[d
     """オーガナイザーがリリース記録に残した、バージョンの保存先の種類と本番の届け先の 1 行（#4513）。
 
     レーンが回答を受け取る時点の設定で決め直さない（その間に設定が変わると、リリースしていない届け先を記録する）。種類が 3 つの語の
-    どれでもなければ記録されていないもの（None）とする。届け先は、種類が `none` で、本番に届く行（`production_delivery` の
+    どれでもなければ記録されていないもの（None）とする。届け先は、種類が `none`（まとめの PR で入った回答は `versioned` も。ただし自動の行だけ）で、本番に届く行（`production_delivery` の
     `production_delivery` と同じ `on_production_channel` の条件）で、文脈の `delivery` の形に合うとき（同じモジュールの
     `fits_context`）だけ返す。外のオーガナイザーがベースブランチ向けの行を書いても、リリースの実績にしない。
+
+    まとめの PR で入った回答の行は、`branch` を明示していても申告どおり返す。届け先は、承認の結果を書く信頼された書き手（オーガナイザー）が
+    今回の承認対象と反映コミットを突き合わせたものである。計画は `records --landed` が確かめた PR のマージ先で行を選び
+    （`production_delivery.automatic_delivery`）、外のオーガナイザーは回答のファイルに確認済みの届け先を返す取り決め（スキーマ
+    `organizer-answer` の `delivery`）なので、回答を読む時点の設定は読み直さない。
     """
     kind = reply.get("store")
     known = kind if kind in RELEASE_STORES else None
     row = reply.get("delivery")
-    production = production_merge.on_production_channel(row)
-    if known != store_kind_of(False) or not production or not isinstance(row, Mapping) or not production_delivery.fits_context(row):
+    on_production = production_merge.on_production_channel(row)
+    # まとめの PR で入った回答（`bundle`。#5119）は worker を起動しないので、種類が `none` 以外でも記録した届け先を使う。ただし届いたと
+    # 言えるのはマージで届く自動の行だけ（手動の行は、まとめの PR が入っても利用者へ届いていない）
+    bundle = bool(reply.get("bundle"))
+    carried = known == store_kind_of(False) or (known in RELEASE_STORES and known != store_kind_of(None) and bundle)
+    if bundle and not production_merge.automatic_row(row):
+        return known, None
+    if not carried or not on_production or not isinstance(row, Mapping) or not production_delivery.fits_context(row):
         return known, None
     return known, dict(row)
 
 
 def _released(reply: Mapping[str, Any], row: Optional[dict[str, Any]]) -> dict[str, Any]:
     """承認した回答が持つバージョンとリリース記録の PR（文脈の `product_version`・`release_pr`）。後の工程（閉じ・リリース後テスト）は
-    文脈から読み、リリースの PR を探さない（#2783）。値の無いキーは書かない。承認した回答にだけ呼ぶ（承認しない回答の出力は空で、
+    文脈から読み、リリースの PR を探さない（#2783）。まとめの PR で入った回答は、リリース記録の PR の代わりにまとめの PR の番号
+    （文脈の `release_bundle`）を持つ（#5119）。値の無いキーは書かない。承認した回答にだけ呼ぶ（承認しない回答の出力は空で、
     `take_reply` が決める）。
 
     オーガナイザーがリリース記録に残した届け先 `row`（`_recorded_where` が返したもの）があれば `delivery` として足す（バージョン番号を

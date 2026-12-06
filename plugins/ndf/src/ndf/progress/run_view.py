@@ -54,6 +54,19 @@ NO_RELEASE, NO_RELEASE_REASON = "no_release", "no_release_reason"
 AFTER_RELEASE, RECORD_PR = model.AFTER_RELEASE, "record_pr"
 # 文脈のリリースの PR の番号のキー（承認ゲートの回答が書き、手で終えるデプロイの工程の確かめが読む）
 RELEASE_PR = "release_pr"
+# 文脈のまとめの PR（上げる単位が無いまとめ）の番号のキー。まとめの PR はリリース記録を持たないので、`release_pr` の代わりに
+# 承認ゲートの回答が書く（#5119 の決定 5）
+RELEASE_BUNDLE = "release_bundle"
+
+
+def unrecorded_release(context: Mapping[str, Any]) -> bool:
+    """まとめの PR で入り、リリース記録の無いリリースか（文脈に `release_bundle` があり `release_pr` が無い。#5119 の決定 5）。
+
+    後の工程（デプロイの工程を手で終える確かめ）は、このときリリース記録を探さずに進む。`release_pr` を書き忘れた別の経路の
+    古い文脈は `release_bundle` も持たないので、これまでどおり記録を探す。"""
+    return bool(context.get(RELEASE_BUNDLE)) and not context.get(RELEASE_PR)
+
+
 # 出したリリースのリクエストの記録（ステートマシン全体の事象。`gate.requests`）
 REQUEST_ISSUED = _event_kind("request_issued")
 # 工程を無効にする事象の種類
@@ -349,8 +362,28 @@ class StageAnswers:
 def released_answer(answers: StageAnswers) -> Optional[Recorded]:
     """リリース承認ゲートへの最後の回答がオーガナイザーの承認で、次の事象が値を書いていれば、その記録済みの値（#4513）。
 
-    値は `product_version` と、同じ事象に書いた `delivery`・`release_store`（無ければ None）。ほかは None。
+    値は `product_version` と、同じ事象に書いた `delivery`・`release_store`・`release_bundle`（まとめの PR で入ったとき。#5119。
+    無ければ None）。ほかは None。
     """
+    q = _released_payload(answers)
+    if q is None:
+        return None
+    outputs = result.outputs_of(q)
+    store_kind = q.get("release_store")
+    kind = store_kind if isinstance(store_kind, str) else None
+    return recorded_of(outputs.get(PRODUCT_VERSION), outputs.get(DELIVERY), kind, outputs.get(RELEASE_BUNDLE))
+
+
+def released_bundle(answers: StageAnswers) -> Optional[str]:
+    """リリース承認ゲートへの最後の回答がオーガナイザーの承認で、次の事象が書いたまとめの PR の番号（文脈の `release_bundle`）。
+    無ければ None。手で書いた工程の出力はこの値を差し替えられない（反映の根拠は承認ゲートの記録だけから取る。#5119）。"""
+    q = _released_payload(answers)
+    got = result.outputs_of(q).get(RELEASE_BUNDLE) if q is not None else None
+    return str(got) if got else None
+
+
+def _released_payload(answers: StageAnswers) -> Optional[dict[str, Any]]:
+    """リリース承認ゲートへの最後の回答がオーガナイザーの承認なら、その次の値を書いた事象の payload。ほかは None。"""
     found = answers.release_gate()
     if found is None:
         return None
@@ -358,10 +391,7 @@ def released_answer(answers: StageAnswers) -> Optional[Recorded]:
     p = event_payload(ev)
     if p.get("answer") != invoke.APPROVED or p.get("by") != ORGANIZER or after is None or after.draft.kind != stages.OUTPUTS_EVENT:
         return None
-    q = event_payload(after)
-    outputs = result.outputs_of(q)
-    store_kind = q.get("release_store")
-    return recorded_of(outputs.get(PRODUCT_VERSION), outputs.get(DELIVERY), store_kind if isinstance(store_kind, str) else None)
+    return event_payload(after)
 
 
 # --- フェーズの境（#4050） ---------------------------------------------------------------------------

@@ -279,3 +279,23 @@ def test_introduced_is_the_first_parent_commit_that_brought_the_version(tmp_path
     merge = git_sandbox.sh(tmp_path, "rev-parse", "HEAD").strip()
     store = store_mod.load(tmp_path, _release("json", path="package.json", pointer="/version"), "o/app")
     assert gather.introduced(repo_git, store, store.units()[0], "main") == merge != side
+
+
+def test_5119_a_version_file_read_in_a_batch_gives_the_same_value_as_read(tmp_path: Path) -> None:
+    """まとめの PR が入ったコミットは、設定と一緒に保存先のファイルを 1 つの `cat-file --batch` で読む（PR 5212 の r5-5）。"""
+    unit = store_mod.Unit("app", "")
+    plugin = store_mod.PluginStore(tmp_path)
+    assert store_mod.version_file(plugin, store_mod.Unit("app", "plugins/app")) == "plugins/app/.claude-plugin/plugin.json"
+    assert store_mod.version_in(plugin, json.dumps({"version": "1.2.3"})) == "1.2.3"
+    assert store_mod.version_in(plugin, json.dumps({})) is None
+    json_store = store_mod.JsonStore(tmp_path, "app", "package.json", "/version")
+    assert store_mod.version_file(json_store, unit) == "package.json"
+    assert store_mod.version_in(json_store, json.dumps({"version": "2.0.0"})) == "2.0.0"
+    pubspec = store_mod.PubspecStore(tmp_path, "app", "pubspec.yaml")
+    assert store_mod.version_in(pubspec, "name: app\nversion: 3.1.0+7\n") == "3.1.0"
+    # ファイルが無ければ None、タグとバージョンを持たない種類はファイルから読まない
+    assert store_mod.version_in(json_store, None) is None
+    assert store_mod.version_file(store_mod.NoneStore("app"), unit) is None
+    assert store_mod.version_file(store_mod.TagStore("app", names_decide.NameFormats("v{version}")), unit) is None
+    with pytest.raises(store_mod.StoreError):
+        store_mod.version_in(plugin, "{")
