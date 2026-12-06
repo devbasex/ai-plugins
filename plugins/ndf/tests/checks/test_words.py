@@ -151,7 +151,7 @@ def test_migrating_words_hit_only_on_lines_added_since_the_diff_base(plugin, rul
     rel = scope.rel(plugin.root / "skills/a/SKILL.md")
     monkeypatch.setattr(words, "_added_lines", lambda s, base: {rel: frozenset({2})})
     found = words.check(scope, rules)
-    assert [(f.line, f.detail) for f in found] == [
+    assert sorted((f.line, f.detail) for f in found) == [
         (2, "「旧る」: 廃止した語（単独の出現）。「新る」と書く（移行中の語。変更で追加した行だけを照らす）"),
         (3, "「旧い語の表」: 廃止した語。「新しい語」と書く"),
     ]
