@@ -283,11 +283,11 @@ def test_cli_request_close_passes_the_level_and_refuses_other_words(no_git, caps
     assert _cli(capsys, "request", "close", "p0", "request-4", "--reason", "再開する", "--resume-run", "31")[0] == 0
     assert calls == [("request-1", "major"), ("request-2", None), ("request-4", 31)]
     assert plan_cli.main(["request", "close", "p0", "request-3", "--reason", "閉じる", "--level", "huge"]) == causes.exit_code("invalid")
-    errs = contracts.schema_errors(
-        {"subcommand": "request close", "plan": "p0", "request": "r", "--reason": "x", "--level": "minor", "--resume-run": 31},
-        "schemas/io/lanes.args.schema.json",
-    )
-    assert errs == []
+    # 実行時に断る --level と --resume-run の同時指定は、引数のスキーマも通さない（r5-5）
+    closing = {"subcommand": "request close", "plan": "p0", "request": "r", "--reason": "x"}
+    schema = "schemas/io/lanes.args.schema.json"
+    assert contracts.schema_errors({**closing, "--resume-run": 31}, schema) == []
+    assert contracts.schema_errors({**closing, "--level": "minor", "--resume-run": 31}, schema) != []
 
 
 # --- 手 Assemble（判断。純粋） -------------------------------------------------------------------------

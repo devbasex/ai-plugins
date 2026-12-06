@@ -126,6 +126,19 @@ def test_5119_a_merge_run_is_matched_by_the_pr_and_the_dispatch_in_its_title(tit
     assert rs.merge_run_matches(title, 900, "d1") is expected
 
 
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("ndf merge pr=900 approval= dispatch=", True),
+        # 識別子の無い起動は承認の ID も送らないので、承認の ID を持つ別の起動を候補にしない（r5-2）
+        ("ndf merge pr=900 approval=123 dispatch=", False),
+        ("ndf merge pr=900 approval= dispatch=d1", False),
+    ],
+)
+def test_5119_a_merge_without_the_dispatch_matches_only_runs_without_the_approval(title, expected):
+    assert rs.merge_run_matches(title, 900, "") is expected
+
+
 def _run(status="completed", conclusion="success", dispatch="d1", run_id=30, pr=900):
     title = f"ndf merge pr={pr} approval= dispatch={dispatch}"
     return {"id": run_id, "status": status, "conclusion": conclusion, "display_title": title, "html_url": f"u{run_id}"}
@@ -167,6 +180,32 @@ WITHOUT_ID = {"step": "merge", "after": 20, "at": "n1"}
         (WITHOUT_ID, [_run(dispatch="", pr=901, status="in_progress", conclusion=None)], True, ("unsent", None, False, None)),
         (WITHOUT_ID, [_run()], True, ("unsent", None, False, None)),
         (WITHOUT_ID, [{**_run(), "display_title": "Release CD (workflow_dispatch merge)"}], False, ("running", None, False, None)),
+        # 旧形式の表示名の実行は、終わるまで起動未成立としない。終われば完了にも取り消しにも使わない（r5-1）
+        (
+            WITHOUT_ID,
+            [{**_run(status="in_progress", conclusion=None), "display_title": rs.LEGACY_MERGE_TITLE}],
+            True,
+            ("running", None, False, None),
+        ),
+        (WITHOUT_ID, [{**_run(conclusion="cancelled"), "display_title": rs.LEGACY_MERGE_TITLE}], True, ("unsent", None, False, None)),
+        (
+            WITHOUT_ID,
+            [_run(dispatch=""), {**_run(run_id=31, status="queued", conclusion=None), "display_title": rs.LEGACY_MERGE_TITLE}],
+            True,
+            ("running", None, False, None),
+        ),
+        (
+            WITH_ID,
+            [{**_run(status="in_progress", conclusion=None), "display_title": rs.LEGACY_MERGE_TITLE}],
+            True,
+            ("unsent", None, False, None),
+        ),
+        (
+            WITHOUT_ID,
+            [{**_run(conclusion="cancelled"), "display_title": "ndf merge pr=900 approval=123 dispatch="}],
+            True,
+            ("unsent", None, False, None),
+        ),
         (WITHOUT_ID, [{**_run(), "display_title": "Release CD (workflow_dispatch assemble)"}], True, ("unsent", None, False, None)),
         (WITHOUT_ID, [], False, ("running", None, False, None)),
         (WITHOUT_ID, [], True, ("unsent", None, False, None)),

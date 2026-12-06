@@ -609,8 +609,9 @@ def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str) -> bool
         return True
 
 
-# 古いテンプレートの写しに `prs`・`dispatch` を足す手順の手引き（入力を持たない CD の workflow で止めるときの理由に添える）
+# 古いテンプレートの写しの手引き（止めるときの理由に添える）。`dispatch` は起動の条件と設定を変えずに足す手順を指す（r5-4）
 WORKFLOW_GUIDE = "release Skill の release-workflow.md（テンプレートは assets/workflows/ndf-release.yml）"
+DISPATCH_GUIDE = "release Skill の release-workflow.md の「入力 dispatch が無い写し」の手順で入力 dispatch と run-name を足してから"
 PRS_INPUT = "prs"
 
 
@@ -619,7 +620,8 @@ def _blocker(bundle: Bundle, ports: Ports, before_start: bool) -> Optional[str]:
 
     起動の条件は残りの起動だけに課し、出し直し（`bundle.returned`）には課さない。呼び手は理由があっても `returned` を書く。
     残りが無ければ起動しないので、外を読まない。`before_start` なら、起動の前から開いている版上げの PR も確かめる。
-    `prs` を付けるときは、設定が対象外か、本番ブランチの workflow が入力 `prs` を持たなければ止める。入力 `dispatch` が無ければ、承認を求める前に止める。
+    `prs` を付けるときのブランチ戦略の対象外は、外を読まずに先に止める。workflow の定義（Contents API）は 1 回だけ読み、入力 `dispatch`（無ければ承認を
+    求める前に止める）と `prs` を確かめる。全 PR が本番に入っていても読むのは承認の後まで不足に気づけないためで、開始と組み直しに 1 回ずつ（r5-3）。
     """
     if not bundle.kept:
         return None
@@ -628,19 +630,17 @@ def _blocker(bundle: Bundle, ports: Ports, before_start: bool) -> Optional[str]:
             f"組み立ての起動の前から版上げの PR #{bump['pr']}（ブランチ {bump['branch']}）が開いている。"
             "この組み立てが作ったものではないので使わない。PR を閉じるかマージしてから、このリクエストを閉じる"
         )
-    inputs = ports.workflow_inputs()
-    if not takes_dispatch(inputs):
-        return f"本番ブランチの CD の workflow が入力 dispatch を持たない（古いテンプレートの写し）。{WORKFLOW_GUIDE} の手順で写しを置き換えてから、このリクエストを閉じる"
-    if not bundle.prs:
-        return None
-    strategy = ports.strategy()
-    why = "ブランチ戦略の設定を読めない" if strategy is None else branch_strategy.bundle_unsupported(strategy)
+    strategy = ports.strategy() if bundle.prs else None
+    why = ("ブランチ戦略の設定を読めない" if strategy is None else branch_strategy.bundle_unsupported(strategy)) if bundle.prs else None
     if why is not None:
         return (
             f"{why}。この設定では、スプリントの PR をプロジェクトで定めた承認とマージの手順で先にマージしてから、このリクエストを閉じる"
             "（リリース承認ゲートの回答を待たずに本番ブランチへマージしない）"
         )
-    if PRS_INPUT not in inputs:
+    inputs = ports.workflow_inputs()
+    if not takes_dispatch(inputs):
+        return f"本番ブランチの CD の workflow が入力 dispatch を持たない。{DISPATCH_GUIDE}、このリクエストを閉じる"
+    if bundle.prs and PRS_INPUT not in inputs:
         return (
             f"本番ブランチの CD の workflow が入力 {PRS_INPUT} を持たない（古いテンプレートの写し）。{WORKFLOW_GUIDE} の手順で写しを置き換えてから、"
             "このリクエストを閉じる"

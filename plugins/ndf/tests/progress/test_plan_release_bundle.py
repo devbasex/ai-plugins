@@ -189,6 +189,16 @@ def test_5119_an_unsupported_setting_with_an_unmerged_pr_opens_stuck_and_sends_n
     assert hub.dispatched == []
 
 
+def test_5119_an_unsupported_setting_is_stopped_before_the_workflow_is_read(opened, where):
+    """設定だけで組み立てられないと決まるときは、workflow の定義を読む前に止める（入力の不足より設定の理由を返す。r5-3）。"""
+    pid = where["plan_id"]
+    first = _bundled(opened, pid, 10)
+    hub = FakeReleasePorts(pulls={10: _pr()}, strategy=_unsupported(commit="squash"), inputs={"step"})
+    got = ra.advance_assembly(where, [first], hub.ports())
+    stuck = read_plan(opened, pid).requests[got["request"]]
+    assert "先にマージ" in stuck.body["reason"] and "dispatch" not in stuck.body["reason"]
+
+
 def test_5119_a_workflow_without_the_dispatch_input_is_stopped_before_the_approval_is_asked(opened, where):
     """承認の後のマージの実行を起動に結び付ける入力 `dispatch` が無い workflow は、組み立ての前（承認を求める前）に止め、移行を案内する（r4-6）。"""
     pid = where["plan_id"]
@@ -196,7 +206,7 @@ def test_5119_a_workflow_without_the_dispatch_input_is_stopped_before_the_approv
     hub = FakeReleasePorts(pulls={10: _pr("merged", H2)}, inputs={"step", "level", "prs"})
     got = ra.advance_assembly(where, [first], hub.ports())
     stuck = read_plan(opened, pid).requests[got["request"]]
-    assert stuck.body["kind"] == ra.RELEASE_STUCK and "dispatch" in stuck.body["reason"] and ra.WORKFLOW_GUIDE in stuck.body["reason"]
+    assert stuck.body["kind"] == ra.RELEASE_STUCK and "dispatch" in stuck.body["reason"] and ra.DISPATCH_GUIDE in stuck.body["reason"]
     assert hub.dispatched == [] and read_plan(opened, pid).assemblies == ()
 
 

@@ -676,6 +676,16 @@ _SPRINT_PLAN_FILES_HELP = (
 )
 
 
+def _request_close_args(req: argparse.ArgumentParser) -> None:
+    """request close の引数。`_cmd_request_close` が断る同時指定を、引数のスキーマと引数表にも載せる（r5-5）。"""
+    for arg in ("plan", "request"):
+        req.add_argument(arg)
+    req.add_argument("--reason", required=True)
+    level = req.add_argument("--level", choices=RELEASE_LEVELS, help="release_ready を閉じて組み直すときに上げる桁（省けば直前の桁を保つ）")
+    resume = req.add_argument("--resume-run", type=int, help="取り消された CD の実行で止まった release_stuck を閉じて再開する実行の id")
+    level.ndf_excludes, resume.ndf_excludes = ("--resume-run",), ("--level",)
+
+
 def _start_args(begin: argparse.ArgumentParser) -> None:
     """start の引数。"""
     # 計画のファイルを渡して始めるか、--resume で保存済みの計画を選ぶ。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`）
@@ -774,12 +784,7 @@ def parser() -> argparse.ArgumentParser:
     stop.add_argument("plan")
     stop.add_argument("--now", action="store_true", help="区切りを待たずに中止する（未着手の行を中止にし、実行中のスプリントを中止させる）")
     stop.add_argument("--reason", required=True)
-    req = sub.add_parser("request").add_subparsers(dest="request_action", required=True).add_parser("close")
-    for arg in ("plan", "request"):
-        req.add_argument(arg)
-    req.add_argument("--reason", required=True)
-    req.add_argument("--level", choices=RELEASE_LEVELS, help="release_ready を閉じて組み直すときに上げる桁（省けば直前に指定した桁を保つ）")
-    req.add_argument("--resume-run", type=int, help="取り消された CD の実行で止まった release_stuck を閉じて再開するときの、その実行の id")
+    _request_close_args(sub.add_parser("request").add_subparsers(dest="request_action", required=True).add_parser("close"))
     qn = sub.add_parser("question")
     qn.add_argument("plan")
     qn.add_argument("--wrapper", required=True, help="質問を出したレーンのラッパーの名前（NDF_RELAY_NAME）")
