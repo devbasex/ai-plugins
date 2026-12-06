@@ -486,7 +486,7 @@ def _target(f: _Fetch) -> account_files.Target:
 
 
 class _Ready(NamedTuple):
-    """`_ready` の結果。`held` は当てられない保留（1 行に収まらない・置き場か中身を確かめられない）が残っていること、`auth` は保留の確かめで読んだ資格情報、
+    """`_ready` の結果。`held` は当てられない保留（1 行に収まらない・保存先か中身を確かめられない）が残っていること、`auth` は保留の確かめで読んだ資格情報、
     `pending` はその保留の新しい `claudeAiOauth`。"""
 
     local: account_dir.Local
@@ -606,7 +606,7 @@ class _Creds(NamedTuple):
     held: bool = False
 
 
-def _pick(item: Optional[dict[str, Any]], pending: Optional[Mapping[str, Any]], at: float) -> Optional[dict[str, Any]]:
+def _token_to_send(item: Optional[dict[str, Any]], pending: Optional[Mapping[str, Any]], at: float) -> Optional[dict[str, Any]]:
     """使用率の GET に送るトークン。項目のトークンが使えればそれ、使えず保留の新しいトークンが使えればそれ、どちらも
     使えなければ項目のもの（送る前の確かめが理由を返す）。
 
@@ -624,7 +624,7 @@ def _credentials(f: _Fetch) -> Union[_Creds, str, None]:
     """(2) 登録の排他の中で世代・`needs_relogin`・実体を確かめ、`_Creds` か理由の符号を返す。排他を取れなければ None。
 
     書けない保留が残り、項目のトークンが使えず（期限切れ・使用率のスコープが無い）、保留の新しいアクセストークンが
-    使えるなら、それを選ぶ（`_pick`。項目のトークンが期限切れでも、利用者の操作なしに使用率を取れる）。"""
+    使えるなら、それを選ぶ（`_token_to_send`。項目のトークンが期限切れでも、利用者の操作なしに使用率を取れる）。"""
     try:
         with account_registry.locked(f.store, f.name):
             registered = _registered(f.store, f.name)
@@ -638,7 +638,7 @@ def _credentials(f: _Fetch) -> Union[_Creds, str, None]:
             # 保留の確かめで読んだ資格情報があれば使い回す（macOS で `security` を打ち直さない）
             auth = ready.auth if ready.auth is not None else account_dir.read_auth(ready.local, _target(f))
             o = _oauth_in(auth)
-            chosen = _pick(None if isinstance(o, str) else o, ready.pending, f.clock())
+            chosen = _token_to_send(None if isinstance(o, str) else o, ready.pending, f.clock())
             return o if chosen is None else _Creds(chosen, ready.held)
     except account_registry.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければ呼ばず、次の見回りで判定し直す
         return None
@@ -663,8 +663,8 @@ def _get_with_refresh(f: _Fetch, o: dict[str, Any]) -> Optional[claude_usage.Usa
         if stop is not None:
             return f.error(stop)
         if result in _GO_ON and new is not None:
-            # 保留に残した新しいトークンは、期限間近でも項目のトークンが使える間は送らない（`_pick`）
-            o = (_pick(o, new, f.clock()) or new) if result == _KEPT else new
+            # 保留に残した新しいトークンは、期限間近でも項目のトークンが使える間は送らない（`_token_to_send`）
+            o = (_token_to_send(o, new, f.clock()) or new) if result == _KEPT else new
     status, got = _send(f, o)
     if status != 401 or refreshed:
         return got
@@ -787,7 +787,7 @@ def _refresh_due(f: _Fetch, local: account_dir.Local, seen: str) -> Union[_Begun
     if not account_files.refresh_fits(_target(f), auth[0]):  # `_oauth_in` が通ったので auth は組
         return "skipped", None  # 応答が伸びた後で書けないと新しいトークンを当てられないので、更新は claude 自身に任せる
     if not account_files.pending_safe(local):
-        return "skipped", None  # 項目へ書けなかった応答の置き場が無いので、元のリフレッシュトークンを無効にしうる POST を送らない
+        return "skipped", None  # 項目へ書けなかった応答の保存先が無いので、元のリフレッシュトークンを無効にしうる POST を送らない
     return _Begun(local, o)
 
 
@@ -865,7 +865,7 @@ def _after_unread(
 def _keep(local: account_dir.Local, f: _Fetch, before: dict[str, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
     """認証ファイルへ当てられなかった成功の応答を保留に書き、`kept_in_pending` を返す（次の確かめで `apply_pending` が当てる）。
 
-    呼び手は、項目のトークンが使えなければ返ったトークンで続ける（`_pick`）。
+    呼び手は、項目のトークンが使えなければ返ったトークンで続ける（`_token_to_send`）。
 
     `write_pending` は `local` の実体の設定ディレクトリにだけ書き、元の `claudeAiOauth`（`before`）のハッシュを添える。
     保留も書けなければ `unsaved`。"""

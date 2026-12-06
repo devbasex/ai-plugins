@@ -281,7 +281,7 @@ def shuts_out_others(fd: int) -> bool:
 
 
 def owner_only(fd: int) -> bool:
-    """開いたディレクトリ `fd` が自分だけの場所と確かめられたら真（`shuts_out_others` と macOS の保留の置き場が共有する）。
+    """開いたディレクトリ `fd` が自分だけの場所と確かめられたら真（`shuts_out_others` と macOS の保留の保存先が共有する）。
 
     オーナーとモードはどの OS でも確かめ、拡張 ACL とボリュームの所有権は macOS でだけ確かめる。"""
     try:
