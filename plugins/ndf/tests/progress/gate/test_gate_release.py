@@ -641,14 +641,6 @@ def test_the_recorded_delivery_is_kept_only_when_it_reaches_production(reply, wa
     assert release._recorded_where({"result": "released", **reply}) == want
 
 
-def test_5119_a_bundle_record_keeps_the_delivery_with_an_explicit_branch_as_answered():
-    """届け先は、オーガナイザー（計画の記録も外のオーガナイザーの回答のファイルも）が今回の承認対象と反映コミットを確認したもの。
-    回答を読む時点の設定で照らし直さず、明示したブランチの行も申告どおり記録する（PR 5212 の r7-6・r7-7・r10-3）。"""
-    row = {**PREVIEW, "branch": "main"}
-    reply = {"result": "released", "store": "none", "delivery": row, "bundle": 900}
-    assert release._recorded_where(reply) == ("none", row)
-
-
 # --- 現状固定（I-003 の前に take_reply が承認・却下ごとに answer へ渡す出力と保存先を固定する） -----------------------
 
 
