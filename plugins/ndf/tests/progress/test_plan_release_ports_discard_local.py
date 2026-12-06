@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from ndf.core import route
+from ndf.progress import release_local
 from ndf.progress.plan import release_ports
 
 BRANCH = "release/v1.0.1"
@@ -52,7 +53,7 @@ def _add_worktree(root, marked=True):
     where = root / ".worktrees" / "release" / "v1.0.1"
     _git(root, "worktree", "add", "-q", str(where), BRANCH)
     if marked:
-        mark = route.params()[release_ports.WORKTREE_MARK].default
+        mark = route.params()[release_local.WORKTREE_MARK].default
         Path(_git(where, "rev-parse", "--absolute-git-dir"), str(mark)).write_text(f"{BRANCH}\n", encoding="utf-8")
     where.joinpath("bump.txt").write_text("x\n", encoding="utf-8")
     _git(where, "add", "bump.txt")
@@ -135,14 +136,14 @@ def test_a_branch_checked_out_in_the_main_directory_is_kept(repo):
 
 def test_an_unreadable_worktree_list_keeps_the_branch(monkeypatch, repo):
     head = _git(repo, "rev-parse", BRANCH)
-    real_run = release_ports._run
+    real_run = release_local.run
 
     def run(argv, cwd):
         if list(argv[:3]) == ["git", "worktree", "list"]:
             return subprocess.CompletedProcess(argv, 1, "", "broken")
         return real_run(argv, cwd)
 
-    monkeypatch.setattr(release_ports, "_run", run)
+    monkeypatch.setattr(release_local, "run", run)
     assert _real(repo).discard_local(BRANCH, [head]) == f"{KEPT}ローカルのブランチ {BRANCH}"
     assert _has_branch(repo)
 
@@ -186,3 +187,47 @@ def test_pr_5319_a_branch_that_is_a_symbolic_ref_is_kept_and_its_target_is_untou
     head = _git(repo, "rev-parse", "refs/heads/user-work")
     assert _real(repo).discard_local(BRANCH, [head]) == f"{KEPT}ローカルのブランチ {BRANCH}"
     assert _git(repo, "rev-parse", "--verify", "-q", "refs/heads/user-work") == head
+
+
+def _origin(tmp_path, repo):
+    """`repo` の `BRANCH` を push した bare のリモートを `origin` として足す。"""
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", str(origin))
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "push", "-q", "origin", f"refs/heads/{BRANCH}")
+    return origin
+
+
+def test_pr_5319_the_cleanup_after_the_guide_removes_a_pushed_worktree_and_its_branch(tmp_path, repo):
+    """r2-7・r2-8: 書き足しの後の片付け（手順 `guide-clean`）は、リモートの版上げのブランチを取得し、失敗の後と同じ確かめで消す。"""
+    where = _add_worktree(repo)
+    _origin(tmp_path, repo)
+    assert release_local.clean_after_guide(repo, "origin", BRANCH, where) == ""
+    assert not where.exists() and not _has_branch(repo)
+
+
+def test_pr_5319_the_cleanup_after_the_guide_keeps_a_worktree_without_the_mark(tmp_path, repo):
+    """r2-7: 成功の後でも、NDF が作った目印の無い作業場所（利用者が作り直したもの）は消さない。"""
+    where = _add_worktree(repo, marked=False)
+    _origin(tmp_path, repo)
+    assert release_local.clean_after_guide(repo, "origin", BRANCH, where) == f"{KEPT}作業場所 {where}・ローカルのブランチ {BRANCH}"
+    assert where.exists() and _has_branch(repo)
+
+
+def test_pr_5319_the_cleanup_after_the_guide_keeps_a_symbolic_branch_and_its_target(tmp_path, repo):
+    """r2-8: 成功の後でも、シンボリック参照のブランチは参照先を辿らずに残す。"""
+    _origin(tmp_path, repo)
+    _git(repo, "branch", "user-work", BRANCH)
+    _git(repo, "branch", "-D", BRANCH)
+    _git(repo, "symbolic-ref", f"refs/heads/{BRANCH}", "refs/heads/user-work")
+    head = _git(repo, "rev-parse", "refs/heads/user-work")
+    where = repo / ".worktrees" / "release" / "v1.0.1"
+    assert release_local.clean_after_guide(repo, "origin", BRANCH, where) == f"{KEPT}ローカルのブランチ {BRANCH}"
+    assert _git(repo, "rev-parse", "--verify", "-q", "refs/heads/user-work") == head
+
+
+def test_pr_5319_the_cleanup_after_the_guide_keeps_everything_when_the_branch_cannot_be_fetched(repo):
+    where = _add_worktree(repo)
+    got = release_local.clean_after_guide(repo, "origin", BRANCH, where)
+    assert got.startswith(f"作業場所 {where} とローカルのブランチ {BRANCH} を残した")
+    assert where.exists() and _has_branch(repo)

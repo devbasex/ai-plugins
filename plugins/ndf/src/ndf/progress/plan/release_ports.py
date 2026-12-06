@@ -19,7 +19,6 @@ import json
 import os
 import re
 import subprocess
-import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
@@ -34,13 +33,13 @@ from ruamel.yaml.error import YAMLError
 
 from ndf import cli as top
 from ndf import contracts
-from ndf.adapters import ci, git, git_remote, git_untracked, github, github_queue
+from ndf.adapters import ci, git, git_remote, github, github_queue
 from ndf.adapters.github_pulls import PIN_FIELDS, Pull, head_in_repo, pin_pull_of
 from ndf.contracts import causes, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, places, release_approval, route
 from ndf.core.plan import assemble_decide, records, runner
 from ndf.core.plan.files import read_json
-from ndf.progress import command
+from ndf.progress import command, release_local
 from ndf.progress.lane import launch as lane_launch
 from ndf.progress.plan import release_assemble as ra
 from ndf.progress.plan import release_shared as shared
@@ -66,40 +65,6 @@ def _run(argv: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         return subprocess.run(list(argv), cwd=str(cwd), capture_output=True, text=True, check=False, timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise shared.PortError(f"{' '.join(argv[:3])} を打てない: {exc}") from None
-
-
-# 書き足しの作業場所を NDF が作った目印のファイル名を持つ、テンプレートの差し込みの名前（値は `params.json` の既定だけが持つ）
-WORKTREE_MARK = "worktree_mark"
-
-
-def _symbolic(ref: str, root: Path) -> bool:
-    """参照 `ref` がシンボリック参照か。読めなければ、消さない側に倒して真（`symbolic-ref -q` は直接参照で 1、ほかの失敗で 128）。"""
-    return git.Git(root).attempt("symbolic-ref", "-q", "--", ref).returncode != 1
-
-
-def _worktree_marked(where: Path, branch: str) -> bool:
-    """作業場所 `where` の git ディレクトリに、NDF が `branch` のために作った目印（テンプレート `lanes-release` の手順 `guide-worktree` が
-    書く、差し込み `worktree_mark` の既定の名前のファイル）があるか。読めなければ偽。
-
-    覚えた git ディレクトリを使わずに求め直す。利用者が作り直した作業場所は、別の git ディレクトリを持ちうるためである。"""
-    git.forget_roots()
-    try:
-        mark = places.git_dir(where) / str(route.params()[WORKTREE_MARK].default)
-        return mark.read_text(encoding="utf-8").strip() == branch
-    except (places.PlaceError, OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 目印を読めない作業場所は NDF が作ったと確かめられないので残す
-        return False
-
-
-def _has_untracked(where: Path) -> bool:
-    """作業場所 `where` に追跡していないファイル（無視対象を含む）があるか。読めなければ、消さない側に倒して真。
-
-    git は `core.fsmonitor` の応答を待つことがあるので、`TIMEOUT` 秒で打ち切る。打ち切れば作業場所を残し、取り下げの記録と次のレーンの
-    起動へ進む。
-    """
-    try:
-        return bool(git_untracked.untracked_paths(git.Git(where, deadline=time.monotonic() + TIMEOUT), directories=True))
-    except git.GitError:  # noqa: NDF401 外部コマンド: 読めなければ消さない側に倒す
-        return True
 
 
 @contextlib.contextmanager
@@ -602,55 +567,11 @@ class _Real:
 
     def discard_local(self, branch: str, published: Sequence[str]) -> str:
         """書き足しの作業場所（`.worktrees/<branch>`）とローカルのブランチのうち、失うものの無いものを消す。残した理由を返す。
-
-        失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更も、追跡していない
-        ファイル（無視対象を含む）も無いことである。利用者が置いたファイルは NDF が作ったものでないので消さない。作業場所は、NDF が
-        作った目印（テンプレートの差し込み `worktree_mark` のファイル）がブランチ名と一致するものだけを消す（PR 5319 の r1-8）。ブランチは、シンボリック参照でない
-        ものだけを、参照先を辿らずに消す（PR 5319 の r1-7）。
-        """
-        where = places.resolve("worktrees", self.root) / branch
-        left = []
-        # 作業場所を先に消す。作業場所がチェックアウトしている間はブランチを消さないため
-        if not self._discard_worktree(where, branch, published):
-            left.append(f"作業場所 {where}")
-        if not self._discard_branch(branch, published):
-            left.append(f"ローカルのブランチ {branch}")
-        return f"未 push か未コミット・追跡していないファイルがあり得るので残した: {'・'.join(left)}" if left else ""
-
-    def _discard_worktree(self, where: Path, branch: str, published: Sequence[str]) -> bool:
-        """作業場所 `where` を、NDF が `branch` のために作ったもので、失うものが無ければ消す。消せたか、もともと無ければ真。残したら偽。"""
-        if not (where / ".git").exists():
-            return True
-        # 未コミットの変更がある作業場所は、`--force` の無い削除を git が断る。無視対象のファイルは git が黙って消すので先に調べる
-        return (
-            _worktree_marked(where, branch)
-            and self._published(where, "HEAD", published)
-            and not _has_untracked(where)
-            and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
-        )
-
-    def _discard_branch(self, branch: str, published: Sequence[str]) -> bool:
-        """ローカルのブランチ `branch` を、失うものが無ければ消す。消せたか、もともと無ければ真。残したら偽。"""
-        ref = f"refs/heads/{branch}"
+        確かめと消し方は、組み立ての成功の後の手順 `guide-clean` と共有する（`release_local.discard_lossless`。PR 5319 の r2-7・r2-8）。"""
         try:
-            held = git.Git(self.root).commit_or_none(ref)
-        except git.GitError as exc:
-            raise shared.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
-        if held is None:
-            return True
-        # 確かめた先頭 `held` を条件に消す。確かめの後にブランチが進めば `update-ref` が断る。チェックアウト中のブランチは消さない。
-        # シンボリック参照は、比較が参照先の値で通り、チェックアウトの確かめが参照元の名前で通るので消さない。削除も参照先を辿らない（r1-7）
-        return (
-            not _symbolic(ref, self.root)
-            and self._published(self.root, held, published)
-            and not self._checked_out(ref)
-            and _run(["git", "update-ref", "--no-deref", "-d", ref, held], self.root).returncode == 0
-        )
-
-    def _checked_out(self, ref: str) -> bool:
-        """どこかの作業場所が `ref` をチェックアウトしているか。一覧を読めなければ、消さない側に倒して真。"""
-        done = _run(["git", "worktree", "list", "--porcelain"], self.root)
-        return done.returncode != 0 or f"branch {ref}" in done.stdout.splitlines()
+            return release_local.discard_lossless(self.root, places.resolve("worktrees", self.root) / branch, branch, published)
+        except release_local.LocalError as exc:
+            raise shared.PortError(str(exc)) from None
 
     def pushed_head(self, branch: str) -> Optional[str]:
         """書き足しの作業場所（`.worktrees/<branch>`）の HEAD のうち、リモートのブランチに含まれるもの。無ければ None。"""
@@ -664,7 +585,10 @@ class _Real:
         # ブランチを取得できなければ push 済みと確かめられないので、記録の HEAD を進めない
         if head is None or _run(["git", "fetch", "--", self.remote, f"refs/heads/{branch}"], where).returncode != 0:
             return None
-        return head if self._published(where, head, ["FETCH_HEAD"]) else None
+        try:
+            return head if release_local.published(where, head, ["FETCH_HEAD"]) else None
+        except release_local.LocalError as exc:
+            raise shared.PortError(str(exc)) from None
 
     def release_record(self, number: int) -> Optional[dict[str, Any]]:
         return landed_record(self.root, self.hub.repo, number, self.landed_outputs)
@@ -690,9 +614,6 @@ class _Real:
             return command.strategy(self.root)
         except (command.FactUnknown, git.GitError) as exc:
             raise shared.PortError(f"記録の時点の設定を読めない: {exc}") from None
-
-    def _published(self, cwd: Path, ref: str, published: Sequence[str]) -> bool:
-        return any(_run(["git", "merge-base", "--is-ancestor", ref, c], cwd).returncode == 0 for c in published)
 
     def delete_branch(self, branch: str, commit: str) -> str:
         """先頭が `commit` のときだけ、照会したリポジトリ（`self.hub.repo`）のブランチを消す。消せなければ理由、消せば空の文字列。

@@ -1,4 +1,4 @@
-"""`release-steps assemble`・`materials` が受ける、組み立ての対象の引数の定義（`cli.py` が使う）。`--prs` は `assemble` だけが受ける。"""
+"""`release-steps` の引数の定義（`cli.py` が使う）。`--prs` は `assemble` だけが受ける。"""
 
 from __future__ import annotations
 
@@ -51,3 +51,34 @@ def prs_arg(p: argparse.ArgumentParser) -> None:
             "一時的な作業場所で指定順にマージし、承認用の版上げ PR を作る（本番ブランチは変えない）"
         ),
     )
+
+
+def main_dir_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--main-dir", required=True)
+
+
+def base_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--base", required=True)
+
+
+def notes_file(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--file", required=True, help="調べる文のファイル")
+
+
+def snapshot_out(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--out", required=True)
+
+
+def before(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--before", required=True)
+
+
+def branch_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--branch", action="append", required=True)
+
+
+def guide_clean_args(p: argparse.ArgumentParser) -> None:
+    """`guide-clean` の引数（組み立てのプランの手順 `guide-clean` が、テンプレートの差し込みで渡す）。"""
+    p.add_argument("--remote", required=True, help="版上げのブランチを取得するリモートの名前")
+    p.add_argument("--branch", required=True, help="版上げのブランチ")
+    p.add_argument("--worktree", required=True, help="書き足しの作業場所")

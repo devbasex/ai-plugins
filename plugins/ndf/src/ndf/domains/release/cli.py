@@ -25,6 +25,7 @@
 | `sync-base` | 会話のセッション | `verify.sync_base`（メインディレクトリのベースブランチをそろえる） |
 | `config-snapshot`・`config-check` | 会話のセッション | `verify.snapshot`（利用者の設定のスナップショットと比べ） |
 | `cleanup` | 会話のセッション | `cleanup.sweep`（マージしたブランチの worktree を外す） |
+| `guide-clean` | 組み立てのプラン | `release_local.clean_after_guide`（書き足しの後に、作業場所とブランチを失敗の後の片付けと同じ確かめで消す。PR 5319 の r2-7・r2-8） |
 """
 
 from __future__ import annotations
@@ -82,6 +83,7 @@ from ndf.domains.release import (
     version_decide,
 )
 from ndf.domains.release import dispatch_decide as dd
+from ndf.progress import release_local
 from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.release import version_store as store_mod
@@ -754,6 +756,12 @@ def cmd_cleanup(args: argparse.Namespace) -> dict:
     )
 
 
+def cmd_guide_clean(args: argparse.Namespace) -> dict:
+    kept = release_local.clean_after_guide(Path(args.root), args.remote, args.branch, Path(args.worktree))
+    done = f"書き足しの作業場所 {args.worktree} とブランチ {args.branch} を片付けた"
+    return result.result(TOOL, result.OK, kept or done, warnings=[kept] if kept else None)
+
+
 def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--root", default=".", help="リポジトリの根")
     p.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば origin")
@@ -883,30 +891,6 @@ def _records_selection(p: argparse.ArgumentParser) -> None:
     )
 
 
-def _main_dir_arg(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--main-dir", required=True)
-
-
-def _base_arg(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--base", required=True)
-
-
-def _notes_file(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--file", required=True, help="調べる文のファイル")
-
-
-def _snapshot_out(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--out", required=True)
-
-
-def _before(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--before", required=True)
-
-
-def _branch_arg(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--branch", action="append", required=True)
-
-
 # サブコマンドのハンドラー → 引数を足す関数（並びは足す順。どのサブコマンドにも先に `_common` を足す）
 ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.ArgumentParser], None], ...]] = {
     cmd_assemble: (cli_args.target_args, cli_args.prs_arg),
@@ -924,11 +908,12 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_verification_record: (_pr, _verification),
     cmd_records: (_pr, _records_selection),
     cmd_publish: (_revision,),
-    cmd_notes_check: (_notes_file,),
-    cmd_sync_base: (_main_dir_arg, _base_arg),
-    cmd_config_snapshot: (_snapshot_out,),
-    cmd_config_check: (_before,),
-    cmd_cleanup: (_branch_arg,),
+    cmd_notes_check: (cli_args.notes_file,),
+    cmd_sync_base: (cli_args.main_dir_arg, cli_args.base_arg),
+    cmd_config_snapshot: (cli_args.snapshot_out,),
+    cmd_config_check: (cli_args.before,),
+    cmd_cleanup: (cli_args.branch_arg,),
+    cmd_guide_clean: (cli_args.guide_clean_args,),
 }
 
 # サブコマンドの名前 → ハンドラー。名前はハンドラーの名前（`cmd_<名前>` の `_` を `-` にしたもの）から作り、写さない

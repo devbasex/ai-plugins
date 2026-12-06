@@ -144,6 +144,8 @@ graph TD
 
 組み立てのプランは、テンプレート `plugins/ndf/contracts/templates/lanes-release.json` から作る手順の並びで、承認資料の用意から質問の提示までを流す。レーンが計画へ書くリクエストの種類 `lane-release` とは別物である。手引きの書き足しは、そのプランの先頭の 4 つのステップ（`guide-worktree`・`guide`・`guide-head`・`guide-clean`）を指す。設定のリリースの手順が手引き（`release-guide`）を持つとき、worker が手引きに沿って版上げの PR へコミットを足す。まとめの PR はバージョンを変えないので、版上げに伴う書き足しは要らず、4 つとも外す。
 
+書き足しの作業場所とローカルのブランチは、成功の後（手順 `guide-clean`。`ndf release-steps guide-clean`）と、失敗や組み直しの後（組み立ての片付け `release_ports._Real.discard_local`）の 2 つの経路で消す。どちらの経路も同じ関数（`release_local.discard_lossless`）で消す。作業場所は NDF が作った目印（`guide-worktree` が git ディレクトリへ書くファイル）がブランチ名と一致するものだけを消し、ブランチはシンボリック参照でないものだけを参照先を辿らずに（`update-ref --no-deref`）消す。以前の `guide-clean` はシェルの 1 行で、目印もシンボリック参照も確かめずに消していたので、利用者が同じパスに作り直した作業場所や、別のブランチを指すシンボリック参照を、成功の後にだけ消しえた（PR 5319 の r2-7・r2-8）。
+
 ```mermaid
 graph TD
     subgraph 耐久ワークフロー
