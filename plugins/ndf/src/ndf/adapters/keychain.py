@@ -30,8 +30,9 @@ FALLBACK_ACCOUNT = "claude-code-user"
 # 対話モードの 1 行を読む領域は 4096 バイトで、改行と終端の文字を除いた大きさ（決定 4）
 LINE_LIMIT = 4094
 _ACCOUNT_OK = re.compile(r"[A-Za-z0-9._-]+")
-_KINDS = {36: "locked", 128: "denied", 51: "denied", 44: "not_found"}
+_KINDS = {36: "locked", 128: "denied", 51: "denied", 44: "not_found", 45: "duplicate"}
 _HEX = re.compile(r"(?:[0-9a-fA-F]{2})+")
+_MARK_OK = re.compile(r"[0-9a-f]{1,64}")
 
 # 既定の Keychain のパス。引けた値か、引けなかった時刻のどちらかを持つ
 _default_path: Optional[Path] = None
@@ -45,7 +46,7 @@ _pending_lock = threading.Lock()
 
 @dataclass(frozen=True)
 class Result:
-    """`security` の結果。`kind` は ok・locked・denied・not_found・unavailable・timeout・failed・too_long。"""
+    """`security` の結果。`kind` は ok・locked・denied・not_found・duplicate・unavailable・timeout・failed・too_long。"""
 
     kind: str
     value: str = field(default="", repr=False)
@@ -101,15 +102,33 @@ def _run(args: list[str], stdin: Optional[str], seconds: float) -> Result:
     return Result("ok", value=done.stdout, code=0, seconds=elapsed)
 
 
-def _add_line(config_dir: str, environ: Mapping[str, str], payload: str) -> str:
-    """`security -i` へ渡す書き込みの 1 行（改行を除く）。値は 16 進でだけ入る。"""
+def valid_mark(mark: str) -> bool:
+    """項目の識別子に使える値か（16 進の小文字。`security -i` の 1 行へ引用せずに置ける）。"""
+    return _MARK_OK.fullmatch(mark) is not None
+
+
+def _mark_args(mark: Optional[str]) -> list[str]:
+    """項目の識別子（generic attribute。`-G`）の引数。識別子は 16 進の小文字だけを受ける（`security -i` の 1 行へ引用せずに置ける）。"""
+    if mark is None:
+        return []
+    if not valid_mark(mark):
+        raise ValueError("項目の識別子は 16 進の小文字")
+    return ["-G", mark]
+
+
+def _add_line(config_dir: str, environ: Mapping[str, str], payload: str, create: bool = False, mark: Optional[str] = None) -> str:
+    """`security -i` へ渡す書き込みの 1 行（改行を除く）。値は 16 進でだけ入る。`create` なら `-U` を付けない（既にあれば失敗する）。
+
+    `mark` を渡すと、項目へその識別子を付ける（書いた確定が自分の項目だけを確かめ・消すため）。"""
     hexed = payload.encode("utf-8").hex()
-    return f'add-generic-password -U -a "{account_name(environ)}" -s "{service_name(config_dir)}" -X "{hexed}"'
+    update = "" if create else "-U "
+    marked = "".join(f"{a} " for a in _mark_args(mark))
+    return f'add-generic-password {update}{marked}-a "{account_name(environ)}" -s "{service_name(config_dir)}" -X "{hexed}"'
 
 
-def line_fits(config_dir: str, environ: Mapping[str, str], payload: str) -> bool:
-    """`write` が渡す 1 行が上限に収まれば真。`security` を起動しない。"""
-    return len(_add_line(config_dir, environ, payload).encode("utf-8")) <= LINE_LIMIT
+def line_fits(config_dir: str, environ: Mapping[str, str], payload: str, create: bool = False, mark: Optional[str] = None) -> bool:
+    """`write` が同じ `create`・`mark` で渡す 1 行が上限に収まれば真。`security` を起動しない。"""
+    return len(_add_line(config_dir, environ, payload, create, mark).encode("utf-8")) <= LINE_LIMIT
 
 
 def _password(out: str) -> Optional[str]:
@@ -144,25 +163,37 @@ def read(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
     return Result("ok", value=value, code=got.code, seconds=got.seconds)
 
 
-def write(config_dir: str, environ: Mapping[str, str], payload: str, seconds: float) -> Result:
-    """主キーの項目へ `payload`（JSON の文字列）を書く。1 行に収まらなければ `security` を起動せずに `too_long`。"""
-    if not line_fits(config_dir, environ, payload):
+def write(
+    config_dir: str, environ: Mapping[str, str], payload: str, seconds: float, create: bool = False, mark: Optional[str] = None
+) -> Result:
+    """主キーの項目へ `payload`（JSON の文字列）を書く。1 行に収まらなければ `security` を起動せずに `too_long`。
+
+    `create` なら、項目が無いときだけ作る。既にあれば書かずに `duplicate`（確かめと作成の間に別の登録が作った項目を上書きしない）。
+    `mark` を渡すと項目へ識別子を付ける（`delete`・`exists` の `mark` で、その識別子の項目だけを指す）。"""
+    if not line_fits(config_dir, environ, payload, create, mark):
         return Result("too_long")
-    got = _run(["-i"], _add_line(config_dir, environ, payload) + "\n", seconds)
+    got = _run(["-i"], _add_line(config_dir, environ, payload, create, mark) + "\n", seconds)
     return Result(got.kind, code=got.code, seconds=got.seconds)
 
 
-def delete(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
-    """主キーの項目だけを 1 回の起動で消す。見つからなければ消えているとして `ok`（打ち直しても結果が変わらない）。"""
-    args = ["delete-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)]
+def delete(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Optional[str] = None) -> Result:
+    """主キーの項目だけを 1 回の起動で消す。見つからなければ消えているとして `ok`（打ち直しても結果が変わらない）。
+
+    `mark` を渡すと、その識別子の付いた項目だけを消す（識別子の違う項目は見つからないものとして残す）。"""
+    args = ["delete-generic-password", "-a", account_name(environ), "-s", service_name(config_dir), *_mark_args(mark)]
     got = _run(args, None, seconds)
     kind = "ok" if got.kind == "not_found" else got.kind
     return Result(kind, code=got.code, seconds=got.seconds)
 
 
-def exists(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
-    """サービス名だけで項目を引く（値は読まない）。見つかれば `ok`、無ければ `not_found`。`environ` は使わない。"""
-    got = _run(["find-generic-password", "-s", service_name(config_dir)], None, seconds)
+def exists(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Optional[str] = None) -> Result:
+    """項目を引く（値は読まない）。見つかれば `ok`、無ければ `not_found`。
+
+    `mark` が無ければサービス名だけで引き、`environ` は使わない。あれば主キーとその識別子で引く（その識別子の項目があるか）。"""
+    args = ["find-generic-password", "-s", service_name(config_dir)]
+    if mark is not None:
+        args = ["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir), *_mark_args(mark)]
+    got = _run(args, None, seconds)
     return Result(got.kind, code=got.code, seconds=got.seconds)
 
 
