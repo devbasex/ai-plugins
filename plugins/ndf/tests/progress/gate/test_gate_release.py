@@ -631,18 +631,22 @@ def test_an_approval_without_the_value_fails_with_the_names_and_is_not_relaunche
         ({"store": "versioned", "delivery": ROW, "bundle": 900}, ("versioned", None)),
         ({"store": "none", "delivery": ROW, "bundle": 900}, ("none", None)),
         # channel を省き、本番でないブランチで動く行は、まとめの PR を本番へ入れても届いていない（r5-4）
-        ({"store": "none", "delivery": {**PREVIEW, "branch": "preview"}, "bundle": 900, "landed_on": "main"}, ("none", None)),
-        # 照らすのは記録の時点の本番ブランチ（回答の landed_on）で、回答を読む時点の設定は読み直さない（r6-4〜r6-6）
-        (
-            {"store": "none", "delivery": {**PREVIEW, "branch": "main"}, "bundle": 900, "landed_on": "main"},
-            ("none", {**PREVIEW, "branch": "main"}),
-        ),
+        ({"store": "none", "delivery": {**PREVIEW, "branch": "preview"}, "bundle": 900}, ("none", None)),
+        # branch を明示した行は、反映を確かめていない外のオーガナイザーの回答のファイルでは届け先にしない（r7-8）
         ({"store": "none", "delivery": {**PREVIEW, "branch": "main"}, "bundle": 900}, ("none", None)),
     ],
 )
 def test_the_recorded_delivery_is_kept_only_when_it_reaches_production(reply, want):
     # 外のオーガナイザーがベースブランチ向けの行を書いても、リリースの実績にしない
     assert release._recorded_where({"result": "released", **reply}) == want
+
+
+def test_5119_a_verified_bundle_record_keeps_the_delivery_its_landing_chose():
+    """計画の記録の届け先は、`records --landed` が PR のマージ先で選んだもの。回答を読む時点の設定で照らし直さない（PR 5212 の r7-6・r7-7）。"""
+    row = {**PREVIEW, "branch": "main"}
+    reply = {"result": "released", "store": "none", "delivery": row, "bundle": 900}
+    assert release._recorded_where(reply, verified=True) == ("none", row)
+    assert release._recorded_where(reply) == ("none", None)
 
 
 # --- 現状固定（I-003 の前に take_reply が承認・却下ごとに answer へ渡す出力と保存先を固定する） -----------------------

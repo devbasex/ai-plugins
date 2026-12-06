@@ -740,8 +740,6 @@ def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: s
 # 利用者に問わずにレーンへ戻す回答の語と、回答した者の語
 RETURNED = "returned"
 BY_HUMAN, BY_ORGANIZER = "human", "organizer"
-# まとめの PR で入った結果の記録の、PR が入った本番ブランチのキー（記録の時点の設定から決め、レーンは読み直さない。#5119）
-LANDED_ON = "landed_on"
 
 
 @dataclass(frozen=True)

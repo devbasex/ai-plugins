@@ -786,8 +786,6 @@ def test_5119_a_bundle_pr_is_recorded_when_it_got_in_with_the_version_of_the_mer
     assert got[first]["bundle"] == 900
     # 届け先はメインディレクトリの設定でなく、入ったコミットの設定の自動の行（r4-3）。決まらなければ載せない
     assert got[first]["delivery"] == auto
-    # PR が入った本番ブランチも記録し、レーンは回答を読む時点の設定を読み直さない（PR 5212 の r6-4〜r6-6）
-    assert got[first][plan.LANDED_ON] == hub.current_strategy.production
     hub.bundles[900] = {"version": "1.0.0", "delivery": None}
     seen = rs._settle_seen(bundle, view, True, hub.ports())
     assert "delivery" not in rs._recorded_results(bundle, view, seen, hub.ports())[first]
