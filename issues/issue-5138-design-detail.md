@@ -41,7 +41,7 @@ plugins/ndf/
 
 | パス | 種類 | 役割 | 依存する先 | モジュール | 新設・変更する関数 |
 | --- | --- | --- | --- | --- | --- |
-| `domains/relay/procinfo.py` | 新設 | プロセスの親子・名前・実行ファイル・起動引数・作業ディレクトリを OS によらず読む | psutil | `procinfo` | `is_claude_name`・`parent_and_claude`・`is_claude`・`children_map`・`args`・`cwd_label`・`sweep_cmdlines`・`Sweep` |
+| `domains/relay/procinfo.py` | 新設 | プロセスの親子・名前・実行ファイル・起動引数・作業ディレクトリを OS によらず読む | psutil | `procinfo` | `is_claude_name`・`parent_and_claude`・`is_claude`・`children_map`・`args`・`cwd_label`・`sweep_cmdlines`・`Sweep`・`shuts_out_others` |
 | `domains/relay/notice.py` | 変更 | ラッパーの子かを判定する | `procinfo` | `notice` | `first_claude`・`position`（`info` の型）。`_parent_and_name` を削除 |
 | `domains/relay/observe.py` | 変更 | レーンのシェルの数を数える | `procinfo` | `observe` | `live_shells`・`_is_conductor`（新設）。`process_children`・`_parent_of`・`_args` を削除 |
 | `domains/relay/hub.py` | 変更 | 子の一覧を読み直しごとに 1 度だけ組む | `procinfo` | `hub` | 呼ぶ先を `procinfo.children_map` へ替えるだけ（関数の仕様に書かない） |
@@ -83,7 +83,11 @@ plugins/ndf/
   - 副作用: psutil 経由の OS への問い合わせだけ。キャッシュしない（設計文書の外部の調査の STD2: 名前と起動引数は変わりうる）
 - `sweep_cmdlines`
   - 事後条件: `blind_since` は外したプロセスの `round(create_time(), 2)` の最大値で、`reg.proc_start` と同じ丸めにする。外したものが無ければ None。Linux では別の UID のプロセスを外さない
-  - 副作用: 自分の UID は `os.getuid()` と psutil の `uids().real` を比べる。OS の見分けは `sys.platform == "darwin"` で、この関数と `account_files.keeps_in_keychain` の 2 か所だけが持つ
+  - 副作用: macOS は掃除ごとに `psutil.pids()` からプロセスを作り直し、`process_iter` が前回から保持した `Process` の開始時刻を使わない。外すプロセスは、UID と開始時刻を読んだ後に psutil の同一性（pid と開始時刻）で同じプロセスかを確かめ、別のプロセスへ移っていれば全体を None にする。Linux は `/proc/<pid>/cmdline` をバイトで読み、`os.fsdecode` でパスの文字列へ戻す（CR を変えない）。自分の UID は `os.getuid()` と psutil の `uids()` の `real`・`effective`・`saved` を比べ、どれかが同じなら外さない（設計文書の決定 3）。外してよい OS の見分けは `sys.platform == "darwin"` で、この関数と `shuts_out_others` と `account_files.keeps_in_keychain` が持つ。`/proc` を直に読むかの見分け（`sys.platform` が `linux` で始まる）は `procinfo.py` の中だけが持つ
+- `children_map`・`args`
+  - Linux は `/proc/<pid>/stat` と `/proc/<pid>/cmdline` を 1 回ずつ直に読む（psutil は `stat` を重ねて読み、`cmdline` の CR を LF に変えるため。設計文書の決定 2）。macOS は psutil で読む
+- `parent_and_claude`
+  - 名前で claude と決まれば実行ファイル（`exe()`）を読まない
 
 ### 異常系の処理
 
@@ -91,7 +95,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `parent_and_claude` | プロセスが無い・親か名前を読めない | `NoSuchProcess`・`AccessDenied`・`ZombieProcess` | 関数の中の `psutil.Error` | None を返す（呼び手は親のたどりを止める） | 無し | 再実行できる |
 | `children_map` | 列挙できない | psutil の列挙の失敗（`OSError`・`psutil.Error`） | `process_iter` の呼び出し | None を返す（レーンは `alive`） | 無し | 次の読み直しで再度組む |
-| `children_map` | 1 つのプロセスの親を読めない | 読む間に終わった・権限 | `process_iter` の `ppid` が None | そのプロセスを載せず、一覧は作る | 無し | 無し |
+| `children_map` | 1 つのプロセスの親を読めない | 読む間に終わった・権限 | Linux は `stat` の読み取りの `OSError`、macOS は `process_iter` の `ppid` が None | そのプロセスを載せず、一覧は作る | 無し | 無し |
 | `args` | 読む間に終わった | `NoSuchProcess`・`ZombieProcess`・`ENOENT`・`ESRCH` | 関数の中 | 空のリストを返す | 無し | 無し |
 | `args` | 読めない | `AccessDenied`・ほかの `OSError` | 関数の中 | None を返す（呼び手のシェルの数が None になる） | 無し | 無し |
 | `sweep_cmdlines` | 一覧の全体を作れない | 列挙の失敗 | `process_iter` の呼び出し | None を返す（掃除は何も消さない） | 無し | 次の起動で再度見る |
@@ -104,7 +108,7 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `parent_and_claude`・`is_claude` | `notice._parent_and_name`・`reg.proc_start` | `grep -rn "psutil.Process" plugins/ndf/src/ndf/domains/relay` | `_parent_and_name` は名前だけを返すので、置き換えてここへ移す。`proc_start` は開始時刻で別の用途のため使わない |
-| `children_map`・`args` | `observe.process_children`・`observe._args` | 同じ検索 | `/proc` のファイルを読む実装で、macOS で動かない。置き換えて削除する |
+| `children_map`・`args` | `observe.process_children`・`observe._args` | 同じ検索 | `/proc` のファイルを読む実装で、macOS で動かない。Linux の読み方は `procinfo.py` の Linux の経路へ移し、元を削除する |
 | `sweep_cmdlines` | `account_choice._cmdlines`・`reg.proc_start` | 同じ検索 | `_cmdlines` を置き換えて削除する。開始時刻の丸めは `proc_start` と同じ式を使う（`reg.proc_start` を直に呼ぶと pid が要るので、プロセスのオブジェクトから丸める） |
 | `cwd_label` | `cli._cwd` の `os.readlink` | `grep -n "PROC_CWD" cli.py` | 置き換えて定数を削除する |
 
@@ -200,10 +204,15 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_sweep` | `domains/relay/account_choice.py` | 変更 | `(d: Path) -> None` | 起動引数の一覧を `procinfo.sweep_cmdlines()` から得る。返りが None なら何も消さない。候補ごとに `_blocked` を見て残すかを決める |
+| `_sweep` | `domains/relay/account_choice.py` | 変更 | `(d: Path) -> None` | `d` をリンクをたどって 1 回だけ開き、列挙・有無の確認・削除をその記述子で行う。起動引数の一覧を `procinfo.sweep_cmdlines()` から得る。返りが None なら何も消さない。`blind_since` があり `procinfo.shuts_out_others(fd)` が偽なら何も消さない。候補ごとに `_blocked` を見て残すかを決める |
+| `key_target` | 同上 | 変更 | 変えない | 一時ファイルと固定用のファイルを書く前に `settings` を開き、`procinfo.shuts_out_others(fd)` が偽なら書かずに `key_record` を返す |
+| `shuts_out_others` | `domains/relay/procinfo.py` | 新設 | `(fd: int) -> bool` | 開いたディレクトリの `fd` を別の UID が辿れないと確かめられたら真。確かめる 3 つの項目と、呼ぶ libc のシンボルと構造体の組は、設計書の決定 3 のとおり。ACL と `fstatfs` は ctypes で libc を呼び、外部コマンドを起動しない。macOS でなければ確かめずに真 |
 | `_blocked` | 同上 | 新設 | `(stem: str, since: Optional[float]) -> bool` | 候補の名前の作り手の開始時刻が `since` 以前なら真（残す）。`since` が None なら偽 |
 | `_cmdlines`・`_cmdline` | 同上 | 削除 | — | `procinfo.sweep_cmdlines` に替える |
 
+- `shuts_out_others`
+  - 事前条件: `fd` はリンクをたどって開いたディレクトリ。パスを開き直さない
+  - 事後条件: macOS では、どれか 1 つでも読み取りに失敗するか、アーキテクチャが `arm64`・`x86_64` でなければ偽。macOS でなければ確かめずに真（Linux の起動を変えない。受け入れ条件 16）
 - `_blocked`
   - 事前条件: `stem` は `_STEM_RE` に合う（合わない名前は `_owner_ended` が消す候補にしない）
   - 事後条件: 固定用のファイル（`<同じ形>.pin.json`）も、拡張子を除いた名前から同じ形で開始時刻を読む。ファイルの作成時刻・更新時刻は使わない
@@ -213,13 +222,18 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_sweep` | 起動引数の一覧を作れない | `sweep_cmdlines` が None | 関数の中 | 何も消さない | 無し | 次に API キーで子を起動するときの掃除で再度見る |
+| `_sweep` | `settings` を開けない・列挙できない | 権限の変更・消えた | 関数の先頭 | 何も消さない | 無し | 次の掃除で再度見る |
+| `_sweep` | `settings` を別の UID が辿れると否定できない | 継承した ACL・所有権を無視するボリューム・モードの変更・読み取りの失敗 | `shuts_out_others` | `blind_since` があれば何も消さない | 無し | 保存先が直れば次の掃除で消す |
+| `key_target` | `settings` を別の UID が辿れると否定できない（macOS） | 同上 | `shuts_out_others` | 一時ファイルと固定用のファイルを書かずに起動を止める | 今の保存先を作れないときと同じ `key_record` | 保存先の ACL を外すか保存先を移せば、次の起動で通る |
 | `_sweep` | 外した別の UID のプロセスが候補の後に始まった | `blind_since` が作り手の開始時刻以後 | `_blocked` | その候補だけを残し、ほかの候補を続ける | 無し | 次の掃除で同じ判定をやり直す |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_sweep` | 終わったプロセスの一時ファイルは消え、動いているプロセスが参照するものは残る | `blind_since` が候補 A の作り手より後で候補 B より前なら A だけ残り B は消える。合成の一時ファイルが無く固定用だけでも同じ。更新時刻を新しくしても変わらない | 一覧が None・開始時刻を読めない |
+| `_sweep` | 終わったプロセスの一時ファイルは消え、動いているプロセスが参照するものは残る | `blind_since` が候補 A の作り手より後で候補 B より前なら A だけ残り B は消える。合成の一時ファイルが無く固定用だけでも同じ。更新時刻を新しくしても変わらない | 一覧が None・開始時刻を読めない。`settings` がディレクトリへのシンボリックリンクなら、リンク先にある名前の形が合う終わった作り手のファイルが消え、ほかの名前のファイルは残る。列挙の後に `settings` が別のディレクトリへ差し替わっても、差し替え先の同じ名前のファイルは残る。`blind_since` があり `shuts_out_others` が偽なら何も消えない |
+| `shuts_out_others` | 自分の UID・`0700`・ACL 無し・所有権を無視しないで真。macOS でなければ確かめずに真 | `arm64` は `fstatfs`、`x86_64` は `fstatfs$INODE64` を引く | 別の持ち主・グループか他人のビット・ACL あり（項目 0 件も含む）・`MNT_IGNORE_OWNERSHIP`・`fstatx_np` の失敗・`filesec_get_property` の `ENOENT` 以外の失敗・`fstatfs` の失敗・シンボルを引けない・ほかのアーキテクチャのどれも偽（libc の呼び出しは差し替える） |
+| `key_target` | 確かめに通れば今と同じく書く | — | macOS で `shuts_out_others` が偽なら、一時ファイルも固定用のファイルも作らずに `key_record` |
 
 ## Keychain の読み書き
 

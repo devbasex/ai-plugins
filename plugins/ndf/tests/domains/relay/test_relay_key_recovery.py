@@ -515,6 +515,40 @@ def test_r1_7_the_sweep_reads_proc_only_when_a_leftover_can_go(tmp_path, monkeyp
     assert reads == [1] and not gone.exists() and mine.exists()
 
 
+def test_5138_the_sweep_cleans_a_linked_settings_directory_like_before(tmp_path, monkeypatch):
+    """r7-7: 一時ファイルはリンク先に作られるので、掃除も同じリンク先で行う（Linux の今までの振る舞い）。"""
+    target = tmp_path / "linked"
+    target.mkdir()
+    gone = target / f"999999999-1.00-{'1' * 16}.json"
+    gone.write_text("{}", encoding="utf-8")
+    other = target / "notes.json"
+    other.write_text("{}", encoding="utf-8")
+    d = tmp_path / "settings"
+    d.symlink_to(target, target_is_directory=True)
+    monkeypatch.setattr(account_choice, "_cmdlines", lambda: [])
+    account_choice._sweep(d)
+    assert not gone.exists() and other.exists()
+
+
+def test_5138_the_sweep_deletes_only_in_the_directory_it_listed(tmp_path, monkeypatch):
+    """r7-1: 列挙の後に保存先が別のディレクトリへ差し替わっても、差し替え先の同じ名前のファイルは消さない。"""
+    d = tmp_path / "settings"
+    d.mkdir()
+    name = f"999999999-1.00-{'1' * 16}.json"
+    (d / name).write_text("{}", encoding="utf-8")
+    moved = tmp_path / "moved"
+
+    def swap():
+        d.rename(moved)
+        d.mkdir()
+        (d / name).write_text("利用者のファイル", encoding="utf-8")
+        return []
+
+    monkeypatch.setattr(account_choice, "_cmdlines", swap)
+    account_choice._sweep(d)
+    assert (d / name).exists() and not (moved / name).exists()
+
+
 # ---------------------------------------------------------------- ラッパー
 
 
