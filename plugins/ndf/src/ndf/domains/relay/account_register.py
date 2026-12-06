@@ -6,13 +6,79 @@
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import shutil
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional, Union
 
+from ndf.adapters import keychain
+from ndf.contracts import limits
+from ndf.domains.relay import account_files
 from ndf.domains.relay import account_registry as reg
+
+COMMIT_FILE = "commit.json"  # macOS の確定の記録（途中のディレクトリに置く。トークンの値を持たない）
+STAGES = ("started", "item_written", "placing")
+
+
+class LoginError(Exception):
+    """登録できない。`kind` は結果の原因の種類（`refused`・`precondition`・`invalid`）。`account_login` が同じ名前で出す。"""
+
+    def __init__(self, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+def keychain_failure(got: Union[keychain.Result, str], name: str, fallback: bool = False) -> LoginError:
+    """`security` の失敗を、原因の種類と利用者への文にする（決定 8 の表）。値と標準エラーは文に入れない。
+
+    `got` が文字列のときは、対象がアカウント専用のディレクトリでない（`not_account_local`）。`fallback` は、項目が無いときに
+    予備のファイルがあったことを添える。"""
+    retry = f"ndf relay account add {name} をやり直す"
+    if isinstance(got, str):
+        return LoginError(
+            "refused", "資格情報の保存先が専用のディレクトリでない。項目には触れていない。別の名前で ndf relay account add をやり直す"
+        )
+    kind = got.kind
+    if kind == "locked":
+        return LoginError("precondition", f"Keychain がロックされている。ロックを解除してから {retry}")
+    if kind == "denied":
+        return LoginError("refused", f"Keychain の利用を許可されなかった。許可してから {retry}")
+    if kind == "not_found":
+        extra = "（claude が Keychain に書けなかった）" if fallback else ""
+        return LoginError(
+            "refused", f"claude がこの設定ディレクトリの資格情報を Keychain に置かなかった{extra}。claude を更新してから {retry}"
+        )
+    if kind == "unavailable":
+        return LoginError("precondition", f"security コマンドを起動できない（{keychain.SECURITY}）。macOS の環境を直してから {retry}")
+    if kind == "timeout":
+        seconds = limits.seconds(account_files.PROMPT_LIMIT)
+        return LoginError("precondition", f"Keychain の応答が {seconds:g} 秒の間に返らなかった。許可の画面が出ていれば応答してから {retry}")
+    if kind == "too_long":
+        return LoginError(
+            "precondition",
+            "資格情報が大きすぎて security の 1 行に収まらないため、トークンを起動引数に出さずには Keychain へ書けない。登録しない",
+        )
+    code = "不明" if got.code is None else got.code
+    return LoginError("precondition", f"security が失敗した（終了コード {code}）。{retry}")
+
+
+def item_exists_failure(name: str) -> LoginError:
+    """新しく作る項目と同じ名前の項目が既にある（決定 9。I19）。項目には触れない。"""
+    return LoginError(
+        "refused",
+        "この名前で使う Keychain の項目が既にあり、誰の項目かを確かめられない。項目には触れていない。別の名前で ndf relay account add をやり直す",
+    )
+
+
+def require_absent(target: account_files.Target, name: str) -> None:
+    """`target` の項目が無いことを確かめる。あれば `refused`、見られなければ決定 8 の文で `LoginError`。"""
+    got = account_files.item_absent(target)
+    if isinstance(got, str):
+        raise item_exists_failure(name) if got == "refused" else keychain_failure(got, name)
+    if got.kind != "ok":
+        raise keychain_failure(got, name)
 
 
 def _move_aside(src: Path, backups: Path, stem: str) -> Path:
@@ -35,12 +101,13 @@ def _move_aside(src: Path, backups: Path, stem: str) -> Path:
     raise reg.AccountError(f"{backups} に {stem} の空いた退避先が無い")
 
 
-def _replace_on_relogin(staging: Path, final: Path, now: float) -> None:
+def _replace_on_relogin(staging: Path, final: Path, now: float, resumed: bool = False) -> None:
     """登録し直しで、保存先 `final` の認証のファイルだけを `staging` のものへ置き換える。ほかの項目には触れない。
 
     置き換えの前に今の登録へ `needs_relogin` を立てる（読めなければ `account.json` を消す）。途中で止まって新しい認証と
     旧い本人・世代が混ざっても、起動と使用率の取得はその登録を飛ばす。`needs_relogin` は最後に置く新しい `account.json` で外れる。
     旧形式の `.config.json` は `backups/` へ移す（残すと Claude Code が先に読み、次の起動も `legacy_config` で止まる）。
+    `resumed` は macOS の確定の再開（`stage=placing`）。`staging` に無いファイルは既に移ったものとして、`final` の側を消さない。
     """
     try:
         reg.mark_relogin(final.parent, final.name)
@@ -63,7 +130,7 @@ def _replace_on_relogin(staging: Path, final: Path, now: float) -> None:
     for f in reg.REPLACED_ON_RELOGIN:
         if (staging / f).exists():
             os.replace(staging / f, final / f)
-        elif f == reg.CONFIG_FILE:  # 前の oauthAccount を残さない
+        elif f == reg.CONFIG_FILE and not resumed:  # 前の oauthAccount を残さない（再開では移し済みのファイルを消さない）
             (final / f).unlink(missing_ok=True)
     shutil.rmtree(staging, ignore_errors=True)
 
@@ -81,34 +148,164 @@ def register(
 
 
 def register_held(
-    store: Path, name: str, staging: Path, who: reg.Identity, now: float, settle: Optional[Callable[[Optional[str], str], None]] = None
+    store: Path,
+    name: str,
+    staging: Path,
+    who: reg.Identity,
+    now: float,
+    settle: Optional[Callable[[Optional[str], str], None]] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    body: Optional[dict[str, Any]] = None,
 ) -> str:
-    """`register` の本体。呼ぶ側が登録の排他（`locked(store, name)`）を持つ（`account add` が認可コードを渡す前から持ち続ける）。"""
+    """`register` の本体。呼ぶ側が登録の排他（`locked(store, name)`）を持つ（`account add` が認可コードを渡す前から持ち続ける）。
+
+    macOS（`environ`・`body` は途中の項目の中身。資格情報を Keychain の項目に置く）は `register_mac` の順で確定する。"""
+    if account_files.keeps_in_keychain():
+        return register_mac(store, name, staging, who, now, settle, os.environ if environ is None else environ, body)
     reg.refuse_in_use(store, name)
     final = reg.account_dir(store, name)
-    try:
-        old: Optional[str] = reg.generation(store, name) if (final / reg.ACCOUNT_FILE).is_file() else None
-    except reg.AccountError:  # 壊れた前の登録は世代が分からない。後始末を空文字の世代で打つ
-        old = ""
+    old = _old_generation(store, name, final)
     new = secrets.token_hex(16)
+    reg.write(staging / reg.ACCOUNT_FILE, _row(name, who, now, new))
+    _place(store, name, staging, final, now)
+    if settle is not None:
+        settle(old, new)
+    return new
+
+
+def _old_generation(store: Path, name: str, final: Path) -> Optional[str]:
+    """今の登録の世代。登録が無ければ None、壊れていれば空文字（後始末を空文字の世代で打つ）。"""
+    try:
+        return reg.generation(store, name) if (final / reg.ACCOUNT_FILE).is_file() else None
+    except reg.AccountError:  # 壊れた前の登録は世代が分からない
+        return ""
+
+
+def _row(name: str, who: reg.Identity, now: float, generation: str) -> dict[str, Any]:
     row: dict[str, Any] = {
         "name": name,
         "email": who.email,
         "registered_at": reg.iso_utc(now),
         "needs_relogin": False,
         "limit": None,
-        "generation": new,
+        "generation": generation,
     }
     if who.org_id:
         row.update(org_id=who.org_id, org_name=who.org_name)
-    reg.write(staging / reg.ACCOUNT_FILE, row)
+    return row
+
+
+def _place(store: Path, name: str, staging: Path, final: Path, now: float, resumed: bool = False) -> None:
+    """`staging` を本登録の場所へ置く（`account.json` は最後）。"""
     if final.is_dir() and not final.is_symlink():
-        _replace_on_relogin(staging, final, now)
+        _replace_on_relogin(staging, final, now, resumed)
     else:
         if final.is_symlink() or final.exists():
             final.unlink()
         os.replace(staging, final)
     reg.secure(store, name)
+
+
+# ---------------------------------------------------------------- macOS の確定（#5138。設計の「処理の流れ」。I19・I20）
+
+
+def commit_path(store: Path, name: str) -> Path:
+    return reg.pending_dir(store, name) / COMMIT_FILE
+
+
+def read_commit(store: Path, name: str) -> Optional[dict[str, Any]]:
+    """確定の記録。読めない・形が違えば None。"""
+    try:
+        rec = json.loads(commit_path(store, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない記録は無いものとして呼び手が途中の状態を捨てる
+        return None
+    ok = (
+        isinstance(rec, dict)
+        and rec.get("stage") in STAGES
+        and isinstance(rec.get("generation"), str)
+        and isinstance(rec.get("email"), str)
+    )
+    return rec if ok else None
+
+
+def _write_commit(path: Path, rec: Mapping[str, Any]) -> None:
+    """確定の記録を一時ファイルへ書いてから置き換える（0600）。"""
+    reg.write(path, rec)
+
+
+def _stage(path: Path, rec: dict[str, Any], stage: str) -> dict[str, Any]:
+    rec = {**rec, "stage": stage}
+    _write_commit(path, rec)
+    return rec
+
+
+def _require_ok(got: Union[keychain.Result, str], name: str) -> None:
+    if isinstance(got, str) or got.kind != "ok":
+        raise keychain_failure(got, name)
+
+
+def _mark_current_relogin(store: Path, name: str, final: Path) -> None:
+    """登録し直しなら、今の登録へ `needs_relogin` を立てる（立っていれば同じ値の上書き）。本登録の項目を書き換える前に打つ。"""
+    try:
+        reg.mark_relogin(store, name)
+    except reg.NotRegistered:  # noqa: S110 ファイル: 登録の無い名前は印を立てる先が無い
+        pass
+    except reg.AccountError:  # 壊れた登録は印を書けない。消して登録の無い状態にする
+        (final / reg.ACCOUNT_FILE).unlink(missing_ok=True)
+
+
+def register_mac(
+    store: Path,
+    name: str,
+    staging: Path,
+    who: reg.Identity,
+    now: float,
+    settle: Optional[Callable[[Optional[str], str], None]],
+    environ: Mapping[str, str],
+    body: Optional[dict[str, Any]],
+    rec: Optional[dict[str, Any]] = None,
+) -> str:
+    """macOS の確定。呼ぶ側が登録の排他を持つ。`rec` を渡すと、その記録の `stage` の続きから確定を続ける（打ち直し。I20）。
+
+    手順: 今の登録が無ければ本登録の項目の不在を確かめる → 記録を書く（started）→ 印を立てる → 本登録の項目へ書く
+    （item_written）→ 途中の項目を消す（placing）→ 設定ディレクトリを置く → 途中のディレクトリを消す。
+    どの手順も、もう一度行っても結果が変わらない。`body` は stage=started で本登録の項目へ書く中身（途中の項目から読んだもの）。"""
+    reg.refuse_in_use(store, name)
+    final, path = reg.account_dir(store, name), commit_path(store, name)
+    ptarget, ftarget = account_files.Target(store, name, environ, pending=True), account_files.Target(store, name, environ)
+    registered = (final / reg.ACCOUNT_FILE).is_file()
+    if rec is None:
+        if not registered:
+            require_absent(ftarget, name)  # 利用者や別のアカウントの項目へ書かない（I19）
+        rec = {
+            "version": 1,
+            "name": name,
+            "email": who.email,
+            "org_id": who.org_id,
+            "org_name": who.org_name,
+            "generation": secrets.token_hex(16),
+            "started_at": reg.iso_utc(now),
+            "stage": "started",
+        }
+        _write_commit(path, rec)
+    entered, old = rec["stage"], _old_generation(store, name, final)
+    if entered == "started":
+        if registered:
+            _mark_current_relogin(store, name, final)
+        if body is None:
+            raise LoginError("precondition", "確定に使う資格情報が無い")
+        _require_ok(account_files.item_write(ftarget, body), name)
+        rec = _stage(path, rec, "item_written")
+    if rec["stage"] == "item_written":
+        _require_ok(account_files.item_delete(ptarget), name)  # 途中の config が残るうちに消す（I1 の確かめが config を見る）
+        rec = _stage(path, rec, "placing")
+    ident = reg.Identity(rec["email"], str(rec.get("org_id") or ""), str(rec.get("org_name") or ""))  # noqa: NDF501 ファイル: 組織の無い本人は空
+    reg.write(staging / reg.ACCOUNT_FILE, {**_row(name, ident, now, rec["generation"]), "registered_at": rec["started_at"]})
+    _place(store, name, staging, final, now, resumed=entered == "placing")
+    try:
+        reg.discard(reg.pending_dir(store, name))
+    except OSError:  # noqa: S110 ファイル: 登録は済んだ。残った途中のディレクトリは打ち直しか掃除が消す
+        pass
     if settle is not None:
-        settle(old, new)
-    return new
+        settle(old, rec["generation"])
+    return rec["generation"]

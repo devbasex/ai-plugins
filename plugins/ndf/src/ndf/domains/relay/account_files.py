@@ -172,6 +172,11 @@ def item_absent(target: Target) -> Union[keychain.Result, str]:
     return "refused" if got.kind == "ok" else got
 
 
+def fits(target: Target, body: dict[str, Any]) -> bool:
+    """`item_write` が `body` を書く 1 行が上限に収まれば真。`security` を打たない（登録が確定を始める前に確かめる）。"""
+    return keychain.line_fits(target.config_dir, target.environ, _dumps(body))
+
+
 def _dumps(body: dict[str, Any]) -> str:
     return json.dumps(body, ensure_ascii=False, separators=(",", ":"))
 

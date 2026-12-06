@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import os
@@ -26,9 +27,10 @@ import psutil
 
 from ndf import identity
 from ndf.adapters import claude as claude_adapter
-from ndf.adapters import cli_floor
+from ndf.adapters import cli_floor, keychain
 from ndf.contracts import facts, limits
 from ndf.domains.relay import account_files, account_register
+from ndf.domains.relay.account_register import COMMIT_FILE, LoginError, keychain_failure, require_absent  # noqa: F401
 from ndf.domains.relay import account_registry as reg
 
 PENDING_TTL = 600.0  # 登録の途中の状態の期限（秒。旧いと同じ）
@@ -37,14 +39,6 @@ PENDING_FIFO, PENDING_OUT, PENDING_FILE = "code.fifo", "login.out", "pending.jso
 URL_RE = re.compile(r"https://[^\s\x07\x1b\"'<>]+")
 # CSI（色など）と OSC（端末のリンク `ESC ] 8 ;; URL BEL 表示 ESC ] 8 ;; BEL` など）を落とす。OSC を残すとリンクの URL と表示の URL が BEL でつながって 1 本に読まれる
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
-
-
-class LoginError(Exception):
-    """登録できない。`kind` は結果の原因の種類（`refused`・`precondition`・`invalid`）。"""
-
-    def __init__(self, kind: str, message: str) -> None:
-        super().__init__(message)
-        self.kind = kind
 
 
 class Added(NamedTuple):
@@ -131,8 +125,6 @@ def check_name(store: Path, name: str) -> None:
     reg.check_name(name)
     if name in reg.key_names(store):
         raise LoginError("invalid", f"名前が登録済み API キーと重なる: {name}")
-    if sys.platform == "darwin":
-        raise LoginError("precondition", "macOS では登録できない（claude が資格情報を Keychain に置き、.credentials.json を書かない）")
     old = reg.load(store, name)
     if old is not None and not old.needs_relogin:
         raise LoginError("refused", f"登録済み: {name}。置き直すなら先に ndf relay account remove {name}")
@@ -145,6 +137,14 @@ def _pending_config(store: Path, name: str) -> Path:
     if account_files.keeps_in_keychain():
         return reg.child_config_dir(store, name, pending=True)
     return reg.pending_dir(store, name) / "config"
+
+
+def _commit_path(store: Path, name: str) -> Path:
+    return account_register.commit_path(store, name)
+
+
+def _target(store: Path, name: str, environ: Mapping[str, str], pending: bool = False) -> account_files.Target:
+    return account_files.Target(store, name, environ, pending)
 
 
 def _start_time(pid: int) -> Optional[float]:
@@ -170,8 +170,11 @@ def _alive(p: dict[str, Any]) -> bool:
     return _start_time(p["pid"]) == p["pid_start"]
 
 
-def discard_pending(store: Path, name: str) -> None:
-    """待機中のログインを止め（自分のセッションのグループへ SIGTERM → SIGKILL）、登録の途中の状態を消す。"""
+def discard_pending(store: Path, name: str, environ: Optional[Mapping[str, str]] = None) -> None:
+    """待機中のログインを止め（自分のセッションのグループへ SIGTERM → SIGKILL）、登録の途中の状態を消す。
+
+    macOS は途中の項目を先に消し、消せたときだけディレクトリを消す（消せなければ `LoginError` でディレクトリを残す。I18）。
+    途中の `config` か、ログインの子を起動した記録 `pending.json` が無ければ項目に触れない（`security` を打たない）。"""
     p = _read_pending(store, name)
     if p is not None and _alive(p):
         for sig in (signal.SIGTERM, signal.SIGKILL):
@@ -182,7 +185,12 @@ def discard_pending(store: Path, name: str) -> None:
             _wait_until(lambda: not _alive(p), limits.seconds("procs.stop-tree"))
             if not _alive(p):
                 break
-    reg.discard(reg.pending_dir(store, name))
+    d = reg.pending_dir(store, name)
+    if account_files.keeps_in_keychain() and (d / PENDING_FILE).is_file() and _pending_config(store, name).is_dir():
+        got = account_files.item_delete(_target(store, name, os.environ if environ is None else environ, pending=True))
+        if not isinstance(got, str) and got.kind != "ok":
+            raise keychain_failure(got, name)
+    reg.discard(d)
 
 
 def _expired(store: Path, name: str, now: float) -> bool:
@@ -214,11 +222,11 @@ def _discard_expired(store: Path, name: str, now: float) -> bool:
     """その名前の登録の排他の中で期限を確かめ直し、過ぎていれば捨てて真。排他を持つ処理があれば待たずに偽。"""
     try:
         with reg.locked(store, name, wait=0):
-            if not _expired(store, name, now):
-                return False
+            if not _expired(store, name, now) or _commit_path(store, name).exists():
+                return False  # 確定の途中（commit.json がある）は捨てない。打ち直しが続ける
             discard_pending(store, name)
             return True
-    except reg.AccountLockTimeout:  # noqa: NDF401 ファイル: 処理中の登録は見送る（次の登録が始めに打つ掃除で捨てる）
+    except (reg.AccountLockTimeout, LoginError):  # noqa: NDF401 ファイル: 処理中の登録と、項目を消せない途中の状態は見送る（次の登録が始めに打つ掃除で捨てる）
         return False
 
 
@@ -239,14 +247,27 @@ def _read_url(out: Path, proc: subprocess.Popen) -> Optional[str]:
 
 
 def _start(store: Path, name: str, environ: Mapping[str, str], now: float) -> Added:
+    """macOS は登録の排他を、前の途中の状態を捨てる前からログインの URL を読み終えるまで持つ（途中の項目を確かめて作るため）。"""
+    hold = reg.locked(store, name) if account_files.keeps_in_keychain() else contextlib.nullcontext()
+    with hold:
+        return _start_held(store, name, environ, now)
+
+
+def _start_held(store: Path, name: str, environ: Mapping[str, str], now: float) -> Added:
     claude = _claude()
     d, config = reg.pending_dir(store, name), _pending_config(store, name)
     env = auth_env(environ, config)
     require_claude(claude, env)  # 古ければ登録の途中の状態を作らずに止まる
-    discard_pending(store, name)
+    discard_pending(store, name, environ)
     reg.make_store(store)
     d.mkdir(mode=0o700)
     config.mkdir(mode=0o700)
+    if account_files.keeps_in_keychain():
+        try:
+            require_absent(_target(store, name, environ, pending=True), name)  # 別のアカウントの項目と重ならない（I19）
+        except LoginError:
+            reg.discard(d)  # 今回作ったディレクトリだけ。見つかった項目には触れない
+            raise
     os.mkfifo(d / PENDING_FIFO, 0o600)
     os.close(os.open(d / PENDING_OUT, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     ok = False
@@ -270,7 +291,7 @@ def _start(store: Path, name: str, environ: Mapping[str, str], now: float) -> Ad
         ok = True
     finally:
         if not ok:
-            discard_pending(store, name)
+            discard_pending(store, name, environ)
     return Added(name, needs_code=True, url=url, expires_at=reg.iso_utc(expires))
 
 
@@ -294,14 +315,33 @@ Settle = Optional[Callable[[Optional[str], str], None]]
 
 def _register(store: Path, name: str, config_dir: Path, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
     """呼ぶ側が登録の排他を持つ（`_finish` が認可コードを渡す前から持ち続ける）。"""
+    body: Optional[dict[str, Any]] = None
+    if account_files.keeps_in_keychain():
+        body = _read_pending_item(store, name, config_dir, environ)
     ident = _identity(_claude(), config_dir, environ)
-    if ident is None or not (config_dir / reg.CRED_FILE).is_file():
+    if ident is None or (body is None and not (config_dir / reg.CRED_FILE).is_file()):
         raise LoginError("refused", "ログインが通らなかった。登録しない")
     owner = owner_of(store, ident.email, ident.org_id, other_than=name)
     if owner:
         raise LoginError("refused", f"同じメールアドレスと組織で登録済み: {owner}")
-    account_register.register_held(store, name, config_dir, ident, now, settle)
+    account_register.register_held(store, name, config_dir, ident, now, settle, environ, body)
     return Added(name, needs_code=False, email=ident.email, org_name=ident.org_name or None)  # noqa: NDF501 外部コマンド: 組織名の無い本人は null
+
+
+def _read_pending_item(store: Path, name: str, config_dir: Path, environ: Mapping[str, str]) -> dict[str, Any]:
+    """macOS: ログインした資格情報の入った途中の項目を読む。読めない・項目が無い・1 行に収まらないときは決定 8 の文で止まる。"""
+    got = account_files.item_read(_target(store, name, environ, pending=True))
+    if isinstance(got, str) or got.kind != "ok":
+        raise keychain_failure(got, name, fallback=(config_dir / reg.CRED_FILE).is_file())
+    try:
+        body = json.loads(got.value)
+    except ValueError:  # noqa: NDF401 外部コマンド: JSON でない項目はログインが通らなかったとみなす
+        body = None
+    if not isinstance(body, dict):
+        raise LoginError("refused", "ログインが通らなかった。登録しない")
+    if not account_files.fits(_target(store, name, environ), body):
+        raise keychain_failure(keychain.Result("too_long"), name)  # 確定を始めない
+    return body
 
 
 def _finish(store: Path, name: str, code: str, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
@@ -333,7 +373,75 @@ def _pass_code(store: Path, name: str, code: str, environ: Mapping[str, str], no
             raise LoginError("refused", "claude auth login が終わらなかった。登録しない")
         return _register(store, name, _pending_config(store, name), environ, now, settle)
     finally:
-        discard_pending(store, name)
+        # 確定の記録を書いた後の失敗は途中の状態を捨てない（打ち直しが記録の続きから確定を続ける）
+        if not _commit_path(store, name).exists():
+            _discard_after(store, name, environ)
+
+
+def _discard_after(store: Path, name: str, environ: Mapping[str, str]) -> None:
+    """失敗の後始末。失敗で抜けている間は、捨てられない失敗で元の失敗を隠さない（途中の状態は次の打ち直しが捨て直す）。"""
+    if sys.exc_info()[0] is None:
+        discard_pending(store, name, environ)
+        return
+    with contextlib.suppress(LoginError):
+        discard_pending(store, name, environ)
+
+
+def _resume(store: Path, name: str, environ: Mapping[str, str], now: float, settle: Settle = None) -> Added:
+    """macOS: 確定の記録（`commit.json`）の続きから確定を続ける。新しいログインは始めない（I20）。"""
+    with reg.locked(store, name):
+        rec = account_register.read_commit(store, name)
+        if rec is None:  # 読めない記録は続きが分からない。途中の状態を捨てて 1 回目からやり直す
+            discard_pending(store, name, environ)
+            raise LoginError(
+                "refused", f"確定の記録を読めなかったので、途中の登録を捨てた。ndf relay account add {name} の 1 回目からやり直す"
+            )
+        who = reg.Identity(rec["email"], str(rec.get("org_id") or ""), str(rec.get("org_name") or ""))  # noqa: NDF501 ファイル: 組織の無い本人は空
+        added = Added(name, needs_code=False, email=who.email, org_name=who.org_name or None)  # noqa: NDF501 組織名の無い本人は null
+        try:
+            done = reg.generation(store, name) == rec["generation"]
+        except reg.AccountError:  # 壊れた登録は世代が違うものとして確定を続ける
+            done = False
+        if done:  # account.json まで置いた後。途中のディレクトリだけが残っている
+            with contextlib.suppress(OSError):
+                reg.discard(reg.pending_dir(store, name))
+            return added
+        reg.refuse_in_use(store, name)
+        body = None
+        if rec["stage"] == "started":
+            body = _resume_body(store, name, environ, rec)
+        account_register.register_mac(store, name, _pending_config(store, name), who, now, settle, environ, body, rec)
+        return added
+
+
+def _resume_body(store: Path, name: str, environ: Mapping[str, str], rec: dict[str, Any]) -> dict[str, Any]:
+    """`stage=started` の打ち直しで、本登録の項目へ書く中身を途中の項目から読み直す。
+
+    項目が無ければ続けられないので、この登録のために書いた本登録の項目を消して途中の状態を捨て、1 回目からのやり直しを案内する。"""
+    got = account_files.item_read(_target(store, name, environ, pending=True))
+    if not isinstance(got, str) and got.kind == "not_found":
+        _abandon(store, name, environ)
+    if isinstance(got, str) or got.kind != "ok":
+        raise keychain_failure(got, name)  # 途中の項目も記録も消さない（ロックを解除して打ち直す）
+    try:
+        body = json.loads(got.value)
+    except ValueError:  # noqa: NDF401 外部コマンド: 壊れた項目は続きに使えない
+        body = None
+    if not isinstance(body, dict):
+        _abandon(store, name, environ)
+    return body  # type: ignore[return-value]
+
+
+def _abandon(store: Path, name: str, environ: Mapping[str, str]) -> None:
+    """続けられない確定を捨てる。今の登録が無ければ本登録の項目を消す（今の登録があれば項目にも印にも触れない）。必ず `LoginError`。"""
+    if not (reg.account_dir(store, name) / reg.ACCOUNT_FILE).is_file():
+        got = account_files.item_delete(_target(store, name, environ))
+        if isinstance(got, str) or got.kind != "ok":
+            raise keychain_failure(got, name)  # 記録を残す
+    reg.discard(reg.pending_dir(store, name))
+    raise LoginError(
+        "refused", f"途中の資格情報が無くなっていたので、途中の登録を捨てた。ndf relay account add {name} の 1 回目からやり直す"
+    )
 
 
 def add(
@@ -342,9 +450,13 @@ def add(
     """`code` が無ければ待機中のログインを起動して認可コードを求め、あれば渡して登録する。
 
     `settle` は登録の排他の中で前の世代の記録を片付ける呼び出し（`account_register.register` の `settle`）。
+    macOS で確定の記録（`commit.json`）が残っていれば、`code` によらず記録の続きから確定を続ける。
     """
     now = time.time() if now is None else now
     sweep_pending(store, now)
+    reg.check_name(name)
+    if _commit_path(store, name).is_file():
+        return _resume(store, name, environ, now, settle)
     check_name(store, name)
     if code is None:
         reg.ensure_free(store, name)  # 使用中の名前ではログインを始めない（認可を済ませた後に拒まない）
