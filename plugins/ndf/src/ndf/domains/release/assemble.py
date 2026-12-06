@@ -877,7 +877,7 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
     facts = _published_facts(hub, target, facts, number, repo_git)
     # 変更点のブロックの内側は打つ環境に依らない規則で検査する（SHA-256 を求めた文字列と同じにする）
     publisher.edit_body(number, materials_decide.render(facts), steady=notes_decide.inner_spans)
-    bundled = tuple(int(name.lstrip("#")) for name, _, _ in pulled.units) if pulled is not None else ()
+    bundled = tuple(pull_pins.pinned_number(name) for name, _, _ in pulled.units) if pulled is not None else ()
     return Built(branch, version, number, url, facts, bumped=version is not None, bundled=bundled)
 
 
@@ -938,7 +938,7 @@ def _build_bundle(
     pulled = run.pulled
     if pulled is None or not pulled.units:
         raise AssembleError("バージョンを上げる単位が無く、入れるスプリントの PR も無い（まとめの PR を作れない）")
-    numbers = sorted(int(name.lstrip("#")) for name, _, _ in pulled.units)
+    numbers = sorted(pull_pins.pinned_number(name) for name, _, _ in pulled.units)
     branch = names_decide.bundle_branch(numbers)
     title = included_decide.BUNDLE_TITLE.format(numbers=", ".join(f"#{n}" for n in numbers))
     assembled_pulls.require_queue_takes_bundle(run.hub, target.production, run.setting.strategy)
