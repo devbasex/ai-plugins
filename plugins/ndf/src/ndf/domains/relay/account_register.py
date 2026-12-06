@@ -435,11 +435,17 @@ def _restore_broken(store: Path, name: str) -> None:
     if not (final / reg.ACCOUNT_FILE).exists():
         os.replace(src, final / reg.ACCOUNT_FILE)
         return
+    backups = _backups_dir(final, "壊れた登録の記録")
+    _move_aside(src, backups, f"{reg.ACCOUNT_FILE}.broken")
+
+
+def _backups_dir(final: Path, why: str) -> Path:
+    """アカウントの `backups/` を用意して返す。symlink なら `why` を退避できないとして拒む。"""
     backups = final / reg.BACKUPS_DIR
     if backups.is_symlink():
-        raise reg.AccountError(f"{backups} が symlink なので壊れた登録の記録を退避できない")
+        raise reg.AccountError(f"{backups} が symlink なので{why}を退避できない")
     backups.mkdir(mode=0o700, exist_ok=True)
-    _move_aside(src, backups, f"{reg.ACCOUNT_FILE}.broken")
+    return backups
 
 
 def set_aside_by_commit(store: Path, name: str) -> bool:
