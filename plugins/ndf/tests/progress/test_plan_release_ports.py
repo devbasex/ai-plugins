@@ -478,6 +478,35 @@ def test_5119_cd_runs_read_the_next_page_until_they_reach_the_dispatch():
     assert asked == [1, 2] and len(got) == release_ports.LIST_LIMIT + 1 and got[-1]["status"] == "in_progress"
 
 
+@pytest.mark.parametrize(
+    ("failure", "unsure"),
+    [
+        (dict(status=422), False),
+        (dict(status=0, unreached=True), False),
+        (dict(status=502), True),
+        (dict(status=0), True),
+    ],
+)
+def test_pr_5319_a_dispatch_that_github_may_have_taken_is_told_apart_from_a_refused_one(failure, unsure):
+    """r2-3: 4xx と届かなかった要求は断られた起動、5xx と応答の無い要求は受けたか分からない起動として上げる。"""
+    from types import SimpleNamespace
+
+    from ndf.adapters.github import GitHubError
+    from ndf.progress.plan import release_shared as shared
+
+    class _Down:
+        repo = "o/r"
+
+        def rest(self, method, path, payload=None, params=None):
+            raise GitHubError("起動できない", **failure)
+
+    real = object.__new__(release_ports._Real)
+    real.hub, real.workflow, real.strategy = _Down(), "release-cd.yml", SimpleNamespace(production="prod")
+    with pytest.raises(shared.PortError) as raised:
+        real.dispatch({"step": "assemble"})
+    assert isinstance(raised.value, shared.DispatchUnsure) is unsure
+
+
 def test_5119_a_new_dispatch_id_is_made_each_time():
     real = object.__new__(release_ports._Real)
     first, second = real.new_dispatch(), real.new_dispatch()

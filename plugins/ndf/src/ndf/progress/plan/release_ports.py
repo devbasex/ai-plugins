@@ -323,12 +323,16 @@ class _Real:
     def dispatch(self, inputs: Mapping[str, Any]) -> str:
         at = _now()
         given = {k: str(v) for k, v in inputs.items() if v is not None}
-        with _github_failure("CD の workflow を起動できない"):
+        try:
             self.hub.rest(
                 "POST",
                 f"/repos/{self.hub.repo}/actions/workflows/{self.workflow}/dispatches",
                 {"ref": self.strategy.production, "inputs": given},
             )
+        except github.GitHubError as exc:
+            # 届かなかった要求と 4xx は GitHub が受けていない。応答が無い・5xx は受けたか分からない（PR 5319 の r2-3）
+            refused = exc.unreached or HTTPStatus.BAD_REQUEST <= exc.status < HTTPStatus.INTERNAL_SERVER_ERROR
+            raise (shared.PortError if refused else shared.DispatchUnsure)(f"CD の workflow を起動できない: {exc}") from None
         return at
 
     def _dispatched_runs(self, page: int = 1) -> list[dict[str, Any]]:

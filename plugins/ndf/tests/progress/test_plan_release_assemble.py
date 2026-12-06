@@ -438,6 +438,31 @@ def test_pr_5319_the_assembly_dispatch_is_recorded_before_it_is_sent_and_a_refus
     assert hub.calls == [("dispatch", "assemble", None)]
 
 
+def test_pr_5319_an_assembly_dispatch_with_an_unknown_outcome_is_sent_again_only_after_the_runs_show_nothing(opened, where):
+    """r2-3: 応答が無い・5xx の起動は GitHub が受けたかもしれない。断られたものとして扱わず、一覧の待ちの上限を過ぎても実行も
+    版上げの PR も無いと確かめてから起動し直す。"""
+    pid = where["plan_id"]
+    first = release_request(opened, pid)
+
+    def unsure(inputs):
+        raise shared.DispatchUnsure("workflow を起動できない: 502")
+
+    got = ra.advance_assembly(where, [first], FakeReleasePorts().ports()._replace(dispatch=unsure))
+    assert got["ok"] is False
+    assert read_plan(opened, pid).assemblies[-1]["dispatched"]["unsure"] is True
+    # 上限の前は、実行が現れるのを待ち、起動し直さない
+    hub = FakeReleasePorts()
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    # 上限を過ぎても、受けた起動の実行が一覧にあれば起動し直さない
+    hub.late, hub.runs = True, [{**OWN_RUN, "status": "in_progress", "conclusion": None}]
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    assert hub.calls == []
+    # 上限を過ぎて実行も版上げの PR も無ければ、起動していないものとして起動し直す
+    hub.runs = []
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "dispatch"
+    assert hub.calls == [("dispatch", "assemble", None)]
+
+
 def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr_then_launches_the_plan(opened, where):
     pid = where["plan_id"]
     first = release_request(opened, pid)

@@ -33,6 +33,7 @@ from ndf.progress.plan.release_shared import (
     RELEASE_WAITING,
     RUN_COMPLETED,
     RUN_SUCCESS,
+    DispatchUnsure,
     PortError,
     Ports,
     cleanup_bump,
@@ -429,19 +430,22 @@ def _level(started: Mapping[str, Any]) -> Optional[str]:
     return None if started["level"] == "" else str(started["level"])
 
 
-def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str, refused: bool = False) -> bool:
+def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str, outcome: Optional[str] = None) -> bool:
     """組み立ての起動の記録（`release_dispatched`。`step` が `assemble`）を書く。観測の後に進みか世代が変わっていれば書かずに偽。
-    `refused` は GitHub が起動の要求を断ったことを示し、観測はその記録を起動していないものとして扱う（`_assembling_seen`）。"""
+    `outcome` は起動の要求の結果の項目で、`REFUSED` は GitHub が断った（観測は起動していないものとして扱う）、`UNSURE` は受けたか
+    分からない（観測は実行の一覧で確かめてから扱いを決める。`_assembling_seen`）。"""
     with _plan_conn(spec) as conn:
         lane.lock_plan(conn, spec["plan_id"])
         view = lane.read_plan(conn, spec["plan_id"])[0]
         if view.state != lane.RUNNING or phase(view)["phase"] != ASSEMBLING or view.assemblies[-1]["generation"] != generation:
             return False
-        body = {"step": ASSEMBLE, "generation": generation, "at": at, **({"refused": True} if refused else {})}
+        body = {"step": ASSEMBLE, "generation": generation, "at": at, **({outcome: True} if outcome is not None else {})}
         table._append(conn, spec["plan_id"], [model.EventDraft("release_dispatched", ACTOR, str(generation), payload=body)])
         return True
 
 
+# 組み立ての起動の記録に付ける、起動の要求の結果の項目（GitHub が断った・受けたか分からない）
+REFUSED, UNSURE = "refused", "unsure"
 # 古いテンプレートの写しの手引き（止めるときの理由に添え、足りない入力はまとめて示す。r6-6）
 WORKFLOW_GUIDE = "release Skill の release-workflow.md（テンプレートは assets/workflows/ndf-release.yml）"
 PRS_INPUT = "prs"
@@ -499,8 +503,10 @@ def _dispatch(
     """CD の workflow を `step=assemble` で起動する。起動の要求を送る前に起動の記録を書く。桁は開始の記録の値（無ければ workflow の既定）。
 
     記録を先に書くのは、GitHub が受理した直後に耐久ワークフローが落ちても、再開した観測が起動の記録を見て実行を待ち、同じ世代の
-    CD を 2 回起動しないためである（PR 5319 の r1-4。承認の後のマージの起動と同じ順）。GitHub が起動の要求を断ったときだけ、
-    断ったことを示す項目（`refused`）を付けた記録を書き足す。次の観測はその記録を起動していないものとして扱い、起動し直す。
+    CD を 2 回起動しないためである（PR 5319 の r1-4。承認の後のマージの起動と同じ順）。GitHub が起動の要求を断ったか要求が届かなければ、
+    断ったことを示す項目（`refused`）を付けた記録を書き足す。次の観測はその記録を起動していないものとして扱い、起動し直す。応答が無い・
+    5xx で受けたか分からなければ、そのことを示す項目（`unsure`）を付けた記録を書き足す。次の観測は、一覧の待ちの上限を過ぎても
+    実行も版上げの PR も無いと確かめてから起動し直す（受けた起動を断られたものとして扱うと、同じ世代の CD を 2 回起動する。r2-3）。
 
     開始の記録の `prs` が空でなければ、入力 `prs` に空白でつないで載せる。`prs` のキーを持たない世代（このバージョンより前に書かれ、まだ起動して
     いない）は、そのまま起動せず、今の PR で分け直して次の世代として書いてから起動する（`requests` を渡されたときだけ）。
@@ -514,8 +520,11 @@ def _dispatch(
         return _moved_on("観測の後に組み立ての進みが変わった")
     try:
         ports.dispatch({"step": ASSEMBLE, "level": _level(started), "prs": joined if joined != "" else None})
+    except DispatchUnsure:
+        _write_dispatched(spec, generation, at, UNSURE)
+        raise
     except PortError:
-        _write_dispatched(spec, generation, at, refused=True)
+        _write_dispatched(spec, generation, at, REFUSED)
         raise
     return {"ok": True, "step": step, "generation": generation}
 
@@ -657,7 +666,7 @@ def _sent(started: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
     """世代の開始の記録 `started` の、起動の記録。無いか、GitHub が断った起動の記録（`refused`）なら None（起動していないものとして
     扱い、起動し直す。PR 5319 の r1-4）。"""
     got = started.get("dispatched")
-    return None if got is None or got.get("refused") else got
+    return None if got is None or got.get(REFUSED) else got
 
 
 def give_up(spec: Mapping[str, Any], batch: Sequence[str], failure: Mapping[str, Any]) -> dict[str, Any]:
@@ -743,6 +752,16 @@ def _assembling_seen(started: Mapping[str, Any], ports: Ports, requests: Optiona
     dispatched = _sent(started)
     found = ports.open_bump() if got is None else None
     runs = ports.cd_runs(int(started["after"])) if got is None and (found is not None or dispatched) else []
+    if (
+        got is None
+        and found is None
+        and not runs
+        and dispatched is not None
+        and dispatched.get(UNSURE)
+        and ports.overdue(str(dispatched["at"]))
+    ):
+        # 受けたか分からない起動は、一覧の待ちの上限を過ぎても実行も版上げの PR も無いと確かめてから、起動していないものとして扱う（r2-3）
+        dispatched = None
     owner = None
     if found is not None:
         owner = FOREIGN if not _bundle_sent(str(found["branch"]), started) else bump_owner(found, runs, ports.made_by)

@@ -39,11 +39,17 @@ class PortError(Exception):
     """外への呼び出し（`Ports`）に失敗した。組み立ては何も書かずに失敗を返し、次の観測で打ち直す（続けば `give_up`）。"""
 
 
+class DispatchUnsure(PortError):
+    """起動の要求（`Ports.dispatch`）の結果が分からない（応答が無い・5xx）。GitHub が受けて実行が始まっているかもしれないので、
+    呼び手は断られたものとして扱わず、実行の一覧で確かめてから起動し直す（PR 5319 の r2-3）。届かなかった要求と 4xx は `PortError`。"""
+
+
 class Ports(NamedTuple):
     """組み立てと承認の後が外を呼ぶ口。テストで差し替える。失敗は `PortError` で上げる。
 
     - `dispatch(inputs)`: CD の workflow（`release.cd.workflow`）を `workflow_dispatch` で起動し、起動の直前の時刻（ISO 8601 の UTC）を
-      返す。`inputs` は workflow の入力（組み立ては `step`・`level`、マージは `step`・`pr`。値が None の入力は付けない）
+      返す。`inputs` は workflow の入力（組み立ては `step`・`level`、マージは `step`・`pr`。値が None の入力は付けない）。GitHub が
+      断ったか要求が届かなければ `PortError`、受けたか分からなければ `DispatchUnsure`
     - `latest_run()`: `workflow_dispatch` で始まった CD の workflow の実行のうち、最新のものの id。無ければ 0
     - `cd_runs(after)`: id が `after` より大きい（後に始まった）同じ実行の（`id`・`status`・`conclusion`・`created_at`・`updated_at`・
       `display_title`（`run-name` の値）・`html_url`）の並び。手元の時計で絞らないのは、時計が GitHub より進んでいると自分の実行が外れるためである
