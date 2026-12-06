@@ -684,27 +684,70 @@ def test_5138_key_target_fails_when_the_path_it_hands_no_longer_points_at_what_i
     assert list(d.iterdir()) == [] and list(moved.iterdir()) == []
 
 
-def test_5138_key_target_hands_paths_that_do_not_go_through_the_settings_link(tmp_path, monkeypatch):
-    """r2-2: 子へ渡すパスと後始末のパスはリンク先の実パスで、起動の後に settings のリンクを切り替えても作ったファイルを指す。"""
+def _linked_key(tmp_path):
+    """settings を `linked` へのリンクにして起動の用意をした `Built` と、リンクのパス。"""
     store = register(tmp_path)
     put_book(store)
     s, _, env = _child(tmp_path)
-    target, other = tmp_path / "linked", tmp_path / "other"
+    target = tmp_path / "linked"
     target.mkdir(mode=0o700)
-    other.mkdir(mode=0o700)
     d = account_choice.settings_path(s.state_dir)
     d.parent.mkdir(parents=True, exist_ok=True)
     d.symlink_to(target, target_is_directory=True)
     got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, _key_src(tmp_path)), None)
     assert isinstance(got, account_choice.Built), got
+    return got, d, target
+
+
+def test_5138_key_target_hands_paths_that_do_not_go_through_the_settings_link(tmp_path):
+    """r2-2: 子へ渡すパスと後始末のパスはリンク先の実パスで、起動の後に settings のリンクを切り替えても作ったファイルを消す。"""
+    got, d, target = _linked_key(tmp_path)
     assert got.settings_file.parent == target and got.pin_file.parent == target
     assert got.argv[got.argv.index("--settings") + 1] == str(got.settings_file)
+    other = tmp_path / "other"
+    other.mkdir(mode=0o700)
     d.unlink()
     d.symlink_to(other, target_is_directory=True)
     (other / got.pin_file.name).write_text("利用者のファイル", encoding="utf-8")
-    got.settings_file.unlink()
-    got.pin_file.unlink()
-    assert (other / got.pin_file.name).exists()
+    (target / got.pin_file.name.replace(".json", ".ok")).write_text("", encoding="utf-8")
+    assert account_choice.in_place(got)
+    account_choice.drop_made(got.settings_file, got.pin_file, got.owned)
+    assert list(target.iterdir()) == [] and (other / got.pin_file.name).exists()
+
+
+def test_5138_cleanup_does_not_touch_a_namesake_after_the_directory_moved(tmp_path):
+    """r3-3: 起動の用意の後に作ったディレクトリを移し、同じパスに同名のファイルを置いても、起動の直前の確かめは通らず、後始末は消さない。"""
+    got, _, target = _linked_key(tmp_path)
+    moved = tmp_path / "moved"
+    target.rename(moved)
+    target.mkdir()
+    for p in (got.settings_file, got.pin_file):
+        p.write_text("利用者のファイル", encoding="utf-8")
+    assert not account_choice.in_place(got)
+    assert account_choice.reverify(got, tmp_path) == "key_record"
+    account_choice.drop_made(got.settings_file, got.pin_file, got.owned)
+    assert got.settings_file.exists() and got.pin_file.exists()
+    assert sorted(p.name for p in moved.iterdir()) == sorted([got.settings_file.name, got.pin_file.name])
+
+
+def test_5138_write_new_removes_what_it_made_when_closing_fails(tmp_path, monkeypatch):
+    """r3-5: 作った後にクローズで失敗しても、作ったファイル（元の --settings の秘密を写したもの）を残さない。"""
+    dfd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    real = os.close
+
+    def failing(fd):
+        real(fd)
+        raise OSError(errno.EIO, "クローズの失敗")
+
+    try:
+        monkeypatch.setattr(os, "close", failing)
+        with pytest.raises(OSError):
+            account_choice._write_new(dfd, "made.json", "{}")
+        monkeypatch.undo()
+        assert not (tmp_path / "made.json").exists()
+    finally:
+        monkeypatch.undo()
+        os.close(dfd)
 
 
 def test_5138_key_target_does_not_delete_a_file_it_did_not_create(tmp_path, monkeypatch):
@@ -721,19 +764,29 @@ def test_5138_key_target_does_not_delete_a_file_it_did_not_create(tmp_path, monk
     assert got == "key_record" and there.read_text(encoding="utf-8") == "利用者のファイル"
 
 
-def test_5138_the_sweep_removes_a_file_only_a_namesake_elsewhere_is_named_by(tmp_path, monkeypatch):
-    """r2-4: 起動引数が別のディレクトリの同名のファイルを指すと確かめられたら、候補への参照として扱わず消す。"""
-    d, elsewhere = tmp_path / "settings", tmp_path / "backup"
+def test_5138_the_sweep_removes_a_mark_left_without_its_pin(tmp_path, monkeypatch):
+    """r3-4: 固定用のファイルが無く払い出しのマーク（.pin.ok）だけが残っていれば、マークを消す。"""
+    d = tmp_path / "settings"
     d.mkdir()
-    elsewhere.mkdir()
-    temp, pin = _leftover(d, 1.0, digit="1"), _leftover(d, 1.0, pin=True, digit="2")
-    copies = [elsewhere / temp.name, elsewhere / pin.name]
-    for c in copies:
-        c.write_text("{}", encoding="utf-8")
-    inline = json.dumps({"apiKeyHelper": f"ndf relay api-key-helper --pin {copies[1]}"})
-    _sweep_sees(monkeypatch, [["claude", "--settings", str(copies[0])], ["claude", "--settings", inline]])
+    mark = d / f"999999999-1.00-{'1' * 16}{account_choice.PIN_OK_SUFFIX}"
+    mark.write_text("", encoding="utf-8")
+    _sweep_sees(monkeypatch, [["claude", "--settings", "{}"]])
     account_choice._sweep(d)
-    assert not temp.exists() and not pin.exists() and all(c.exists() for c in copies)
+    assert not mark.exists()
+
+
+def test_5138_the_sweep_keeps_a_candidate_whose_name_is_on_a_command_line(tmp_path, monkeypatch):
+    """r3-1・r3-2: 名前が起動引数に載っていれば、どのパスの表記でも（リンク・別の名前空間）残す。"""
+    d = tmp_path / "settings"
+    d.mkdir()
+    real = tmp_path / "mine.json"
+    real.write_text("{}", encoding="utf-8")
+    link = d / f"999999999-1.00-{'1' * 16}.json"
+    link.symlink_to(real)
+    unused = _leftover(d, 1.0, digit="2")
+    _sweep_sees(monkeypatch, [["claude", "--settings", f"/elsewhere/{link.name}"]])
+    account_choice._sweep(d)
+    assert link.is_symlink() and not unused.exists()
 
 
 # ---------------------------------------------------------------- ラッパー

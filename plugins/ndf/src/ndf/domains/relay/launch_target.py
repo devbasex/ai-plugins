@@ -101,14 +101,11 @@ class Target:
     pin_file: Optional[Path] = None
     held: Optional[str] = None
     version: Optional[str] = None  # キーの子を起動したときに確かめた Claude Code のバージョン（見回りの関所の判定に使う）
+    owned: Optional[account_choice.Owned] = None  # `settings_file`・`pin_file` を作ったディレクトリとファイルの識別子
 
     def drop_files(self) -> None:
-        """`--settings` の合成の一時ファイルと固定のファイル（とその払い出しのマーク）を消す（子の終わり・起動の失敗）。"""
-        for path in (self.settings_file, self.pin_file):
-            if path is not None:
-                path.unlink(missing_ok=True)
-        if self.pin_file is not None:
-            self.pin_file.with_name(self.pin_file.name.removesuffix(".json") + ".ok").unlink(missing_ok=True)
+        """`--settings` の合成の一時ファイルと固定のファイル（とその払い出しのマーク）を、作ったものだと確かめて消す（子の終わり・起動の失敗）。"""
+        account_choice.drop_made(self.settings_file, self.pin_file, self.owned)
 
 
 class GateFailed(OSError):

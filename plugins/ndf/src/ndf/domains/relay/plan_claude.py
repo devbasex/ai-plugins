@@ -36,17 +36,9 @@ CHANGED_WHY = {
 }
 
 
-def _drop(*paths: Optional[Path]) -> None:
-    for path in paths:
-        if path is not None:
-            path.unlink(missing_ok=True)
-
-
 def _files(built: account_choice.Built) -> Callable[[bool], None]:
-    """合成の一時ファイルと固定のファイル（とその払い出しのマーク）を消す後始末。"""
-    pin = built.pin_file
-    ok = pin.with_name(pin.name.removesuffix(account_choice.PIN_SUFFIX) + account_choice.PIN_OK_SUFFIX) if pin is not None else None
-    return lambda _launched: _drop(built.settings_file, pin, ok)
+    """合成の一時ファイルと固定のファイル（とその払い出しのマーク）を、作ったものだと確かめて消す後始末。"""
+    return lambda _launched: account_choice.drop_made(built.settings_file, built.pin_file, built.owned)
 
 
 def _refused(name: str, code: str) -> AccountRefused:

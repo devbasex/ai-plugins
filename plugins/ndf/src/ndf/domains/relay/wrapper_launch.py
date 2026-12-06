@@ -297,7 +297,21 @@ class LaunchSteps:
             gen = got.generation
             floor = account_choice.claude_version(got.env, self.s.cwd) if helper is not None else None  # `cli_floor` の記録から読む
             target = Target(
-                name, None, gen, reason, (), None, child, final, got.resolved, helper, got.settings_file, got.pin_file, held, floor
+                name,
+                None,
+                gen,
+                reason,
+                (),
+                None,
+                child,
+                final,
+                got.resolved,
+                helper,
+                got.settings_file,
+                got.pin_file,
+                held,
+                floor,
+                got.owned,
             )
         else:
             links = p.links
