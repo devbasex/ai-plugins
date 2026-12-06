@@ -1,0 +1,512 @@
+{
+  "version": 1,
+  "issues": [
+    5204
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "1,000 行の上限を超えるファイルを、責務で分けておく",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_Ranges",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_round_ranges",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_line_start",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_round_diffs",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_reads_full_diff",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_merge_base",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_basis",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_full_diff_file",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_touched",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_wants_tracks",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_commentable",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_sort_leftovers",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_park_merged",
+        "plugins/ndf/src/ndf/domains/crossreview/drive_ranges.py",
+        "plugins/ndf/src/ndf/domains/crossreview/drive_leftovers.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/src/ndf/progress/plan/cli_requests.py"
+      ],
+      "lines": 480,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "見送りの区分を 5 つにする",
+      "files": [
+        "plugins/ndf/src/ndf/domains/records/mvv_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py",
+        "plugins/ndf/src/ndf/progress/plan_runs.py",
+        "plugins/ndf/contracts/data/review-criteria.json",
+        "plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json",
+        "plugins/ndf/tests/domains/records/test_mvv_review_holds.py",
+        "plugins/ndf/tests/progress/test_sprint_templates.py"
+      ],
+      "lines": 180,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "番号の付いた指摘を修正担当へ渡し、held_finding で止めない",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::CRITICAL_LEFT",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py",
+        "plugins/ndf/src/ndf/domains/crossreview/cli_args.py",
+        "plugins/ndf/src/ndf/core/route/launch_scripts.py",
+        "plugins/ndf/contracts/schemas/io/cross-review.args.schema.json",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py",
+        "plugins/ndf/tests/route/test_templates.py"
+      ],
+      "lines": 650,
+      "criteria": [
+        "5204:1",
+        "5204:2",
+        "5204:5",
+        "5204:6",
+        "5204:18"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "判断を検査して記録する（ndf cross-review decide）",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/decisions_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/decisions.py",
+        "plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py::used_by",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py",
+        "plugins/ndf/src/ndf/domains/crossreview/cli_args.py",
+        "plugins/ndf/contracts/limits/cross-review.decided-rounds.json",
+        "plugins/ndf/contracts/limits/cross-review.harm-rounds.json",
+        "plugins/ndf/contracts/schemas/io/cross-review.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/cross-review.result.schema.json",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_decide.py"
+      ],
+      "lines": 850,
+      "criteria": [
+        "5204:8"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "判断を指摘の行と終わり方へ当てる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py"
+      ],
+      "lines": 420,
+      "criteria": [
+        "5204:14"
+      ],
+      "after": [
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "判断で足すラウンドと実害を直すラウンドを回す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_decide.py"
+      ],
+      "lines": 700,
+      "criteria": [
+        "5204:11",
+        "5204:13",
+        "5204:15",
+        "5204:16",
+        "5204:17"
+      ],
+      "after": [
+        "T1",
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "記録のコメントに番号・閉じた理由・決めた者を載せる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/report_decide.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_report.py"
+      ],
+      "lines": 160,
+      "criteria": [
+        "5204:4"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "承認ゲートで見る指摘を cross-review の結果に載せる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/report_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py",
+        "plugins/ndf/contracts/schemas/io/cross-review.result.schema.json",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_report.py"
+      ],
+      "lines": 200,
+      "criteria": [
+        "5204:3"
+      ],
+      "after": [
+        "T7"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "承認資料と承認ゲートの検査に、承認ゲートで見る指摘を通す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/units_invoke.py",
+        "plugins/ndf/src/ndf/progress/gate/asking.py",
+        "plugins/ndf/src/ndf/progress/gate/checks.py",
+        "plugins/ndf/src/ndf/progress/stage_inputs.py",
+        "plugins/ndf/src/ndf/domains/records/mvv_gate.py",
+        "plugins/ndf/tests/progress/gate/test_gate_findings_section.py",
+        "plugins/ndf/tests/progress/gate/test_gate_checks.py",
+        "plugins/ndf/tests/progress/test_units_invoke.py"
+      ],
+      "lines": 550,
+      "criteria": [
+        "5204:3"
+      ],
+      "after": [
+        "T8"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "計画の質問と回答（ndf lanes consult と review_decision の回答）",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/__init__.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/lanes.result.schema.json",
+        "plugins/ndf/tests/progress/test_plan_answer.py",
+        "plugins/ndf/tests/progress/test_plan_consult.py",
+        "plugins/ndf/src/ndf/progress/plan/deliver.py",
+        "plugins/ndf/tests/progress/test_plan_deliver.py",
+        "plugins/ndf/src/ndf/progress/lane/types.py",
+        "plugins/ndf/src/ndf/progress/lane/fold.py"
+      ],
+      "lines": 450,
+      "criteria": [
+        "5204:9",
+        "5204:10",
+        "5204:19"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "手順書とコマンドの説明から人へ戻す手順を消す",
+      "files": [
+        "plugins/ndf/skills/cross-review/SKILL.md",
+        "plugins/ndf/skills/cross-review/docs/01-state-and-review.md",
+        "plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md",
+        "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
+        "plugins/ndf/skills/development-workflow/references/asking.md",
+        "plugins/ndf/skills/development-workflow/references/parallel.md",
+        "plugins/ndf/skills/development-workflow/references/project-mvv.md",
+        "plugins/ndf/skills/development-workflow/references/approval-request.md",
+        "plugins/ndf/docs/contracts/commands.md"
+      ],
+      "lines": 400,
+      "criteria": [
+        "5204:7",
+        "5204:8",
+        "5204:12"
+      ],
+      "after": [
+        "T6",
+        "T9",
+        "T10"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "確定仕様と用語集を書き換える",
+      "files": [
+        "docs/specifications/cross-review-bounded-rounds.md",
+        "docs/specifications/cross-review-round-pools.md",
+        "docs/specifications/cross-review-project-mvv.md",
+        "docs/specifications/cross-review-impact-severity.md",
+        "docs/specifications/cross-review-heavy-finding-verification.md",
+        "docs/specifications/cross-review-later-rounds-and-leftovers.md",
+        "docs/specifications/ndf-implement-stage-review-units.md",
+        "docs/specifications/ndf-review-units-file-and-design-gate.md",
+        "docs/specifications/ndf-mvv-gate-every-pace.md",
+        "docs/specifications/ndf-writing-criteria-and-reading-check.md",
+        "docs/specifications/ndf-rebuild-libraries.md",
+        "docs/glossary/glossary.json",
+        "docs/glossary.md",
+        "docs/glossary/ndf-cross-review.md",
+        "docs/glossary/ndf-loop.md"
+      ],
+      "lines": 550,
+      "criteria": [
+        "5204:7"
+      ],
+      "after": [
+        "T6",
+        "T9",
+        "T10"
+      ]
+    },
+    {
+      "id": "T13",
+      "title": "承認対象の PR に、今の head で直ったと確かめていない実害が残るリリース承認ゲートで、承認を断る",
+      "files": [
+        "plugins/ndf/src/ndf/progress/gate/asking.py",
+        "plugins/ndf/src/ndf/progress/gate/answering.py",
+        "plugins/ndf/tests/progress/gate/test_gate_answer.py",
+        "plugins/ndf/tests/progress/gate/test_gate_findings_section.py"
+      ],
+      "lines": 250,
+      "criteria": [
+        "5204:3"
+      ],
+      "after": [
+        "T9"
+      ]
+    },
+    {
+      "id": "T14",
+      "title": "#5198 の工程の続け方を、利用者へ問わずに呼び出した AI の判断で進める",
+      "files": [
+        "plugins/ndf/src/ndf/progress/run_failed.py",
+        "plugins/ndf/src/ndf/progress/recover.py",
+        "plugins/ndf/src/ndf/contracts/review_gaps.py",
+        "plugins/ndf/src/ndf/domains/crossreview/decisions_decide.py::BY",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::Consult",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::consult_request",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_consult_open",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_consult_parser",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::consult_argv",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_consult_apply",
+        "plugins/ndf/src/ndf/contracts/routing.py::_destination",
+        "plugins/ndf/src/ndf/contracts/causes.py::CauseRow",
+        "plugins/ndf/src/ndf/contracts/causes.py::_rows_of",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_summary",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.record_settled",
+        "plugins/ndf/contracts/causes/review_settled.json",
+        "plugins/ndf/contracts/schemas/causes.schema.json",
+        "plugins/ndf/contracts/templates/design-pr-review.json",
+        "plugins/ndf/contracts/schemas/io/progress.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/progress.result.schema.json",
+        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
+        "plugins/ndf/skills/progress-tracking/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/approval-answer.md",
+        "plugins/ndf/tests/progress/test_recover.py",
+        "plugins/ndf/tests/progress/test_plan_consult.py",
+        "plugins/ndf/tests/route/test_templates.py"
+      ],
+      "lines": 650,
+      "criteria": [
+        "5204:7",
+        "5204:20",
+        "5204:21",
+        "5204:22",
+        "5204:23",
+        "5204:24"
+      ],
+      "after": [
+        "T6",
+        "T10"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "準備のリファクタリング",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "見送りの区分",
+      "tasks": [
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "番号の付いた指摘の振り分け",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "見送りの区分",
+          "reason": "finish_decide.py と journal.py が mvv_decide.py の新しい区分（needs_decision・gate）を読む"
+        }
+      ]
+    },
+    {
+      "name": "判断の記録",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "番号の付いた指摘の振り分け",
+          "reason": "decisions.current_gaps が欠けの occurrence を読み、cli.py・cli_args.py・引数のスキーマを同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "判断の当て方",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "判断の記録",
+          "reason": "journal.apply_decision が decisions_decide.Decision と defer_of を使う"
+        }
+      ]
+    },
+    {
+      "name": "判断で足すラウンド",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "準備のリファクタリング",
+          "reason": "drive.py が上限を超えないよう、分けた後に _decided と _carried_head を足す"
+        },
+        {
+          "unit": "判断の当て方",
+          "reason": "drive._decided が journal.apply_decision・add_harm・record_tests_skip を呼ぶ"
+        }
+      ]
+    },
+    {
+      "name": "記録のコメントと結果の出力",
+      "tasks": [
+        "T7",
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "判断の当て方",
+          "reason": "report_decide.py が判断で閉じた行の decision 欄・行 tests・実害の記録を読む"
+        }
+      ]
+    },
+    {
+      "name": "承認資料と承認ゲート",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "記録のコメントと結果の出力",
+          "reason": "units_invoke.py と asking.py が cross-review の結果の outputs.gate_findings を読む"
+        }
+      ]
+    },
+    {
+      "name": "実害が残るときの承認の断り",
+      "tasks": [
+        "T13"
+      ],
+      "after": [
+        {
+          "unit": "承認資料と承認ゲート",
+          "reason": "asking.py の blocking_findings が sprint_gate_findings と valid_findings を使い、同じ asking.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "計画の質問と回答",
+      "tasks": [
+        "T10"
+      ],
+      "after": [
+        {
+          "unit": "準備のリファクタリング",
+          "reason": "progress/plan/cli.py が上限を超えないよう、分けた後に _consult_parser と consult の 5 つのサブコマンドを足す"
+        }
+      ]
+    },
+    {
+      "name": "手順書とコマンドの説明",
+      "tasks": [
+        "T11"
+      ],
+      "after": [
+        {
+          "unit": "判断で足すラウンド",
+          "reason": "decide の手順と延長ラウンドの 3 種類の記述を実装に合わせる"
+        },
+        {
+          "unit": "承認資料と承認ゲート",
+          "reason": "承認資料の新しい欄の記述を実装に合わせる"
+        },
+        {
+          "unit": "計画の質問と回答",
+          "reason": "ndf lanes consult と review_decision の回答の記述を実装に合わせる"
+        },
+        {
+          "unit": "実害が残るときの承認の断り",
+          "reason": "approval-request.md に、未解決の実害の記録で承認を断ることを書く"
+        }
+      ]
+    },
+    {
+      "name": "確定仕様と用語集",
+      "tasks": [
+        "T12"
+      ],
+      "after": [
+        {
+          "unit": "判断で足すラウンド",
+          "reason": "確定仕様の止まったときの流れを実装に合わせる"
+        },
+        {
+          "unit": "承認資料と承認ゲート",
+          "reason": "承認資料と MVV の記述を実装に合わせる"
+        },
+        {
+          "unit": "計画の質問と回答",
+          "reason": "オーガナイザーへの質問と回答の記述を実装に合わせる"
+        }
+      ]
+    },
+    {
+      "name": "工程の続け方",
+      "tasks": [
+        "T14"
+      ],
+      "after": [
+        {
+          "unit": "判断で足すラウンド",
+          "reason": "round の打ち直しが、延長枠切れの欠けへの decide と判断で足すラウンドで回る"
+        },
+        {
+          "unit": "計画の質問と回答",
+          "reason": "consult の工程の続け方の形が Consult・consult_request と review_decision の回答の受け付けを広げる"
+        }
+      ]
+    }
+  ]
+}
