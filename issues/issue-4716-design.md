@@ -56,18 +56,20 @@ graph LR
 
 ```mermaid
 graph LR
-    S[ステップを打つ] --> L{gh pr list<br>--head ブランチ<br>--base マージ先<br>--state open<br>フォークの PR を除く}
+    S[ステップを打つ] --> L{gh pr list<br>--repo リポジトリ<br>--head ブランチ<br>--base マージ先<br>--state open<br>フォークの PR を除く}
     L -->|1 本ある| RUN[その番号を<br>--pr に渡して打つ]
-    L -->|無い| STOP[打たずに precondition<br>スプリントの PR を作るよう示す<br>gh の標準エラーを添える]
-    L -->|gh が失敗| STOP2[打たずに precondition<br>照会に失敗したと示す<br>gh の標準エラーを添える]
+    L -->|無い| STOP[打たずに precondition<br>PR の種類に合う PR を作るよう示す<br>gh の標準エラーか固定文を添える]
+    L -->|gh が失敗| STOP2[打たずに precondition<br>照会に失敗したと示す<br>gh の標準エラーか固定文を添える]
     RUN --> FG[最終ゲート]
     FG --> LOG[CI を待つ前に<br>PR と HEAD を標準エラーへ]
 ```
 
 この設計の後は、次のようになる。
 
-- マージ先は、起動を組む側がブランチ戦略から PR の種類で決めて台本へ渡す。スプリントの PR を見るテンプレートは `sprint`、設計 PR を見るテンプレートは `doc` のマージ先を使う
+- マージ先と PR の種類は、起動を組む側がブランチ戦略から決めて台本へ渡す。スプリントの PR を見るテンプレートは `sprint`、設計 PR を見るテンプレートは `doc` のマージ先を使う
+- 照会するリポジトリは、起動を組む側が、作業場所に設定した NDF のリモート（`.ndf/worktree.json` の `remote`）の URL から `<所有者>/<リポジトリ>` を求め、台本へ渡す。台本は `gh pr list --repo` でそのリポジトリを明示し、選んだ番号と一緒に実行先へも同じリポジトリを渡す
 - 2 つの台本の止まり方を、どちらも `precondition` の結果 JSON と終了コード 3 にそろえる
+- 前のバージョンで組んで保存した既定の起動も、打ち直しのときに今の既定の起動に組み直して続ける（決定 5）
 - 最終ゲートは、CI を待つ周ごとに、待つ PR の番号と送った HEAD の SHA を標準エラーへ 1 行出す。打ち切られても、その行がステップのログに残る
 
 ## 入出力のコントラクト
@@ -76,12 +78,20 @@ graph LR
 
 2 つの台本は、どちらの場面でも同じ形の結果 JSON を標準出力へ 1 行出し、終了コード 3 で終える。3 は、終了コードの表（[exit-codes.json](../plugins/ndf/contracts/facts/exit-codes.json)）が停止理由 `precondition` に割り当てた値である。リファクタリングの台本は今と同じく `ndf contracts emit --cause precondition` で結果を出し、このコマンドが 3 を返す。レビューの台本も同じ値にそろえる。2 つの台本で値を変える理由は無い。
 
+台本は、起動を組む側から次の 3 つを受け取る。
+
+- リポジトリ（`<所有者>/<リポジトリ>`）
+- マージ先のブランチ名
+- PR の種類（`sprint` か `doc`）。リファクタリングの台本は常に `sprint` である
+
+PR を選べなかったときの `summary` は、PR の種類で案内を変える。`sprint` なら「スプリントの PR を作ってから打ち直す」、`doc` なら「設計 PR を作ってから打ち直す」と書く。設計 PR を探す起動に、スプリントの PR を作るよう案内しないためである。
+
 | 台本 | 場面 | `summary` | `cause.detail` | 終了コード |
 | --- | --- | --- | --- | --- |
-| `REFACTOR_WITH_PR`・`REVIEW_WITH_PR` | `gh` は成功し、開いていてマージ先が合う同じリポジトリの PR が無い | ブランチとマージ先を示し、スプリントの PR を作ってから打ち直すよう書く | `gh` の標準エラー（空でもキーは置く） | 3 |
-| `REFACTOR_WITH_PR`・`REVIEW_WITH_PR` | `gh pr list` が 0 以外で終わった（認証切れ・ネットワークなど） | ブランチとマージ先を示し、GitHub への照会に失敗したと書く。PR を作るよう書かない | `gh` の標準エラー | 3 |
+| `REFACTOR_WITH_PR`・`REVIEW_WITH_PR` | `gh` は成功し、開いていてマージ先が合う同じリポジトリの PR が無い | リポジトリ・ブランチ・マージ先を示し、PR の種類に合う PR を作ってから打ち直すよう書く | `gh` の標準エラーに空白以外の文字があればその内容。空なら固定文「gh pr list は該当する PR を返さなかった」 | 3 |
+| `REFACTOR_WITH_PR`・`REVIEW_WITH_PR` | `gh pr list` が 0 以外で終わった（認証切れ・ネットワークなど） | リポジトリ・ブランチ・マージ先を示し、GitHub への照会に失敗したと書く。PR を作るよう書かない | `gh` の標準エラーに空白以外の文字があればその内容。空なら固定文「gh pr list が終了コード <値> で失敗した（標準エラーは空）」 | 3 |
 
-`cause` は、どちらの場面も `{"kind": "precondition", "detail": "<gh の標準エラー>"}` の形にする。これは結果 JSON の `cause` の既存の形（`kind` と `detail`。[causes.py の `build`](../plugins/ndf/src/ndf/contracts/causes.py)）のままである。`summary` で場面を分けるので、照会の失敗を「PR が無い」と取り違えず、照会を直すための診断の材料は `cause.detail` から読める。
+`cause` は、どちらの場面も `{"kind": "precondition", "detail": "<上の表の値>"}` の形にする。これは結果 JSON の `cause` の既存の形（`kind` と `detail`。[causes.py の `build`](../plugins/ndf/src/ndf/contracts/causes.py)）のままである。結果のスキーマ（[result.schema.json](../plugins/ndf/contracts/schemas/result.schema.json) の `cause`）は `detail` に空白以外の文字を求め、`ndf contracts emit` は空の `detail` を受けると `invalid` を出す。対象の PR が無いときの `gh pr list` は、ふつう標準エラーへ何も出さない。そのため、空のときの固定文を 2 つの台本で必ず入れる。`summary` で場面を分けるので、照会の失敗を「PR が無い」と取り違えず、照会を直すための診断の材料は `cause.detail` から読める。
 
 最終ゲートの「周」は、PR のブランチへ HEAD を送り、その HEAD の CI を待つ 1 回である（[final_gate.py の `run_gate`](../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py) の繰り返しの 1 回）。CI のテストが落ちて修正担当が直すと、直した HEAD を送り直して次の周になる。周は `--max-fix` の値に 1 を足した回数まで回る。CI の状態を問い合わせる回数ではない。この設計では、各周で CI を待ち始める前に、標準エラーへ次の形の 1 行を出す。周の番号は 1 から数える。
 
@@ -94,10 +104,14 @@ graph LR
 ### 決定 1: マージ済み・別のマージ先・フォークの PR を選ばないため、PR は head・マージ先・開いている で絞り、同じリポジトリの PR だけを選ぶ
 
 - 質問: スプリントの PR をどう選ぶか。今の `gh pr view <ブランチ名>` の結果を確かめるか、最初から絞って引くか
-- 選んだ案: `gh pr list --head <ブランチ> --base <マージ先> --state open --json number,isCrossRepository` で引く。結果から、フォークのブランチから出した PR（`isCrossRepository` が真）を除き、残った PR の番号を使う。残りが無ければ PR が無いとして止まる。除き方は、同じ絞り込みをしている既存の PR の選び方（[steps.json](../plugins/ndf/contracts/templates/parts/steps.json) の `gh pr list ... --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty'`）と同じにする
+- 選んだ案: `gh pr list --repo <リポジトリ> --head <ブランチ> --base <マージ先> --state open --json number,isCrossRepository` で引く。結果から、フォークのブランチから出した PR（`isCrossRepository` が真）を除き、残った PR の番号を使う。残りが無ければ PR が無いとして止まる。除き方は、同じ絞り込みをしている既存の PR の選び方（[steps.json](../plugins/ndf/contracts/templates/parts/steps.json) の `gh pr list ... --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty'`）と同じにする
 - 理由: 絞り込みを `gh` に任せると、開いている・マージ先が合う PR だけが返り、台本の中で状態とマージ先を比べる分岐が不要になる。ただし `--head` はブランチ名だけで絞るので、同じ名前のブランチを持つフォークから同じマージ先へ出した PR も返る（[`gh pr list` のリファレンス](https://cli.github.com/manual/gh_pr_list)）。フォークの PR を除くと、残るのは同じリポジトリの同じ head とマージ先の組で開いている PR で、前提 1 により多くとも 1 本である。結果が空でも終了コードは 0 なので、「無い」と「`gh` の失敗」を終了コードで分けられる（外部の調査の LIB1）
+- 照会先を `--repo` で明示する理由: `isCrossRepository` は、照会したリポジトリの中で head と base が同じリポジトリかを表すだけで、照会したリポジトリがスプリントのリポジトリかは保証しない。`--repo` を省くと、`gh` は作業場所のリモートから照会先を自分の規則で選ぶ（`gh repo set-default` の設定や `upstream` という名前のリモートを優先する。[`gh pr list` の実装](https://raw.githubusercontent.com/cli/cli/trunk/pkg/cmd/pr/list/list.go)）。一方、`ndf refactor run` は、作業場所に設定した NDF のリモートからリポジトリを求めて PR へ書き込む（[drive.py の `Ports.github`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) が使う `Git.remote_repo`）。作業場所に複数のリモートがあると、照会先と書き込み先がずれ、スプリントの PR があっても止まるか、別のリポジトリの同じ番号の PR へコメントを書く。そのため、起動を組む側が `Git.remote_repo` と同じ規則でリポジトリを 1 回求め、次の 3 か所に同じ値を渡す
+  - 2 つの台本の `gh pr list --repo`
+  - レビューの実行（`ndf cross-review run --repo`。引数はすでにある）
+  - 工程「実装」で PR を作るステップと、作った PR を探すステップ（[steps.json](../plugins/ndf/contracts/templates/parts/steps.json) の `gh pr create`・`gh pr list` に `--repo` を足す）。`ndf refactor run` は同じ規則で自分で求めるので、引数を足さない
 - 採らなかった案: `gh pr view <ブランチ名> --json number,state,baseRefName` で引き、状態とマージ先を台本の中で比べる（開いている PR が無いと、マージ済みの 1 本しか返らない。マージ先が違う開いている PR しか無いときも同じで、選び直せない。比べる分岐をシェルで持つことにもなる）
-- 採らなかった案: REST API の `GET /repos/{owner}/{repo}/pulls` を `gh api` で直接呼ぶ（同じ絞り込みはできる。ただし head を `<所有者>:<ブランチ>` の形で組む必要があり、リポジトリの所有者を台本の中で求める手間が増える）
+- 採らなかった案: REST API の `GET /repos/{owner}/{repo}/pulls` を `gh api` で直接呼ぶ（同じ絞り込みはできる。ただし head を `<所有者>:<ブランチ>` の形に組み直す処理が台本に増える。同じ選び方をしている既存のステップ（steps.json）は `gh pr list` を使っており、PR の選び方が 2 通りに分かれる）
 - 代償: 起動の台本が `gh pr list` の `--head` の絞り込みと、`isCrossRepository` での除外の 2 つに頼る。フォークから出したスプリントの PR は対象にできない。スプリントの PR は同じリポジトリのブランチから出すので当たらない
 - 作り方: ライブラリやサービスを使う
 - 比べた候補: LIB1 / LIB2
@@ -106,13 +120,13 @@ graph LR
 ### 決定 2: 設計 PR を見るテンプレートを壊さないため、マージ先はテンプレートが見る PR の種類から決めて台本へ渡す
 
 - 質問: 絞り込むマージ先を、どの値から決めるか
-- 選んだ案: 起動を組む側が、ブランチ戦略の `pr_target` から PR の種類でマージ先のブランチ名を決め、台本の引数に足す。起動を組む側は、`review_launch` を呼ぶ側と `refactor_launch` を呼ぶ側である。テンプレートごとの PR の種類は次のとおりにする
+- 選んだ案: 起動を組む側が、ブランチ戦略の `pr_target` から PR の種類でマージ先のブランチ名を決め、PR の種類と一緒に台本の引数に足す。PR の種類は、PR が無いときの案内（入出力のコントラクト）にも使う。起動を組む側は、`review_launch` を呼ぶ側と `refactor_launch` を呼ぶ側である。テンプレートごとの PR の種類は次のとおりにする
   - 設計 PR を見るテンプレート（`design`・`document-review`）: `doc`
   - スプリントの PR を見るテンプレート（`cross-review`・`check`・`cross-refactoring`）: `sprint`
 - 理由: 設計 PR のマージ先は設定 `sprint.doc_prs` でスプリントブランチになることがあり、スプリントの PR と同じマージ先とは限らない。PR の種類から決めれば、受け入れ条件 6 の設計 PR のレビューも、受け入れ条件 3 のマージ先の違う PR の除外も、同じ規則で満たせる。`ndf refactor run`・`ndf cross-review run` の起動に渡す `--base` の値は、差分を比べる起点である。`<リモート名>/main` やコミットの SHA になることがあるため、`gh pr list --base` に渡すマージ先のブランチ名には使えない
 - 採らなかった案: レビューの `--base` の値からリモート名を外してマージ先にする（範囲が「まだレビューしていない差分」（`unreviewed_diff`）のステップでは、`--base` が前回のレビューが見終えた位置のコミットの SHA になり、ブランチ名を得られない）
 - 採らなかった案: マージ先で絞らず、開いているかだけで選ぶ（受け入れ条件 3 のとおり、ベースブランチと違うマージ先の PR を選んでしまう）
-- 代償: 既定のレビューの起動の並びに引数が 1 つ増える。組み立てた並びの形で既定の起動を見分ける箇所（[recover.py](../plugins/ndf/src/ndf/progress/recover.py) の既定の起動の目印）も、同じ形に合わせて変える必要がある
+- 代償: 既定のレビューの起動の並びに、リポジトリ・マージ先・PR の種類の 3 つの引数が増える。組み立てた並びの形で既定の起動を見分ける箇所（[recover.py](../plugins/ndf/src/ndf/progress/recover.py) の既定の起動の目印）も、同じ形に合わせて変える必要がある。前のバージョンの形の扱いは決定 5 にある
 - 根拠: Value 4「どのプロジェクトでもそのまま使える」・Value 9「責務の分かれた設計で作られる」（MVV バージョン 11）
 
 ### 決定 3: 止まった理由を結果から読めるよう、レビューの台本も PR が無いときに `precondition` の結果 JSON を出す
@@ -134,14 +148,28 @@ graph LR
 - 代償: 最終ゲートの周ごとに標準エラーへ 1 行増える
 - 根拠: Value 1「人の判断を、読み切れる量の大事な所だけにする」・Value 13「確かめたことだけが済んだとされる」（MVV バージョン 11）
 
+### 決定 5: 版上げの前に止まった工程を止まった所から続けられるよう、保存した前のバージョンの既定の起動は、打ち直しのときに今の既定の起動へ組み直す
+
+- 質問: 前のバージョンが組んで保存した既定の起動（`gh pr view <ブランチ名>` で PR を引く形）を持つ工程を、版上げの後に打ち直したとき、どう扱うか
+- 今の振る舞い: 打ち直し（`ndf progress retry`）は、止まった工程の保存先にある `values.json` の差し込みをそのまま使う（[invoke.py の `_prepared`](../plugins/ndf/src/ndf/progress/invoke.py)）。そのため、何もしなければ前のバージョンの台本のまま走り、マージ済みの PR を選ぶ不具合が残る。recover.py の既定の起動の目印（`is_default_review`）も今の形とだけ比べるので、前のバージョンの起動を既定の起動と見分けられない
+- 選んだ案: 前のバージョンの既定の起動の形（この変更の前の `REVIEW_WITH_PR` と `REFACTOR_WITH_PR` の台本と引数の並び）を、見分けるための目印として残す。打ち直しで保存した差し込みを読むとき、`review` か `refactor` の値がその形なら、保存したブランチと `--base` などの値を引き継いで、今の既定の起動に組み直す。組み直しに必要なリポジトリ・マージ先・PR の種類は、今の設定から求める。組み直した値は `values.json` へ書き直す。止まった工程の進捗の記録と、保存先のほかの差し込みはそのまま残す。recover.py の `is_default_review` は、今の形と前のバージョンの形の両方を既定の起動とみなす
+- 理由: Value 3 は「版上げ・再起動・セッションの入れ替えをまたいでも、進行中の作業と人の回答は失われず、止まった所から続く」を求める。保存した起動をそのまま使うと、版上げの後も同じ不具合で止まり続け、止まった所から進めない。同じ保存先から再開する回に今のテンプレートで判定し直す前例（記録済みの値の `uses_released`。#4513）があり、同じ場所で組み直せる
+- 採らなかった案: 保存した起動をそのまま使う（前のバージョンの不具合が、版上げの後も同じ工程で続く）
+- 採らなかった案: 保存先を捨てて工程の最初から組み直す（止まった工程の記録と、ほかの差し込みの値まで失う）
+- 採らなかった案: 設定で差し替えた起動も組み直す（利用者が書いた起動で、NDF は中身を知らない。「文脈と制約」のとおり触れない）
+- 代償: 前のバージョンの起動の形を目印として持ち続ける。持つのは形を比べるための値だけで、その形で起動はしない
+- 根拠: Value 3「同じ手順は毎回同じ結果になる」（MVV バージョン 11）
+
 ## 影響と危険
 
 - **働く範囲**: 利用先のリポジトリでも働く（工程「リファクタリング」と、`REVIEW_WITH_PR` を使う既定のレビューの起動を使うすべてのリポジトリ）
 - **プロジェクトごとに違うもの**: マージ先のブランチ名。今と同じくブランチ戦略の設定から読み、新しい設定は足さない
 - **当たるモード**: 次の工程とテンプレートを通るモード（`standard`・`legacy-refactor` ほか、それらの工程を持つモード）。工程は「リファクタリング」「コードレビュー」「設計」「ドキュメントレビュー」、テンプレートは `check` である
-- **壊れうる箇所**: 既定のレビューの起動の並びが変わる。そのため、次の 2 か所を同じ変更で合わせる。合わせないと、既定の起動を設定の起動と取り違える
-  - 並びの形で既定の起動を見分ける [recover.py](../plugins/ndf/src/ndf/progress/recover.py)
+- **壊れうる箇所**: 既定のレビューの起動の並びが変わる。そのため、次の 3 か所を同じ変更で合わせる。合わせないと、既定の起動を設定の起動と取り違える
+  - 並びの形で既定の起動を見分ける [recover.py](../plugins/ndf/src/ndf/progress/recover.py)。今の形と前のバージョンの形の両方を見分ける（決定 5）
+  - 打ち直しで保存した差し込みを読む [invoke.py の `_prepared`](../plugins/ndf/src/ndf/progress/invoke.py)。前のバージョンの既定の起動を今の形へ組み直す（決定 5）
   - 範囲が「まだレビューしていない差分」（`unreviewed_diff`）のステップで、前回のレビューが見終えた位置のコミットを起点に起動を組み直す [invoke.py の `_fill_review`](../plugins/ndf/src/ndf/progress/invoke.py)
+- **工程「実装」の PR の作成**: PR を作るステップと作った PR を探すステップに `--repo` が付く。作業場所のリモートが 1 つなら、照会先と作成先はこれまでと同じである
 - **これまで走っていた場面**: スプリントの PR を作らずに工程を流していたスプリントでは、これからは `precondition` で止まる。回避は今と同じく、スプリントの PR（Draft でよい）を作ってから流し直すこと
 - **同じファイルを触る別の変更**: 同じスプリントのほかの 2 つの設計との重なりは次のとおりである
   - #4634 の設計（[issue-4634-design.md](./issue-4634-design.md)）: `command.py` の起点を求める関数と、`drive.py` の再開の判定を変える。この設計はどちらも変えない。テストの `test_invoke_refactor.py` が重なる
@@ -164,21 +192,25 @@ graph LR
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
 | 1 | スプリントブランチを head にしたマージ済みの PR だけがあるとき、リファクタリングの台本が `ndf refactor run` を打たずに `precondition` の結果 JSON を出して終了コード 3 で終え、`summary` にスプリントの PR を作るよう書く | 台本が状態で絞らない引き方に戻すと、マージ済みの番号で打って落ちる |
-| 1・2（照会の失敗） | `gh pr list` が 0 以外で終わるとき、2 つの台本が打たずに `precondition` の結果 JSON を出して終了コード 3 で終え、`summary` に照会に失敗したと書き、`cause.detail` に `gh` の標準エラーを載せる | 照会の失敗を「PR が無い」と同じ `summary` にするか、標準エラーを捨てるように壊すと落ちる |
+| 1・2（標準エラーが空の正常な空応答） | `gh pr list` が終了コード 0 で `[]` を返し、標準エラーに何も出さないとき、2 つの台本が `invalid` でなく `precondition` の結果 JSON を出して終了コード 3 で終え、`cause.detail` が固定文「gh pr list は該当する PR を返さなかった」になる | 空の標準エラーをそのまま `cause.detail` に渡すように壊すと、`ndf contracts emit` が `invalid` を出して落ちる |
+| 1・2（照会の失敗） | `gh pr list` が 0 以外で終わるとき、2 つの台本が打たずに `precondition` の結果 JSON を出して終了コード 3 で終え、`summary` に照会に失敗したと書き、`cause.detail` に `gh` の標準エラーを載せる。標準エラーが空なら、終了コードを含む固定文を載せる | 照会の失敗を「PR が無い」と同じ `summary` にするか、標準エラーを捨てるように壊すと落ちる |
+| 1・2（照会先のリポジトリ） | 作業場所に NDF のリモートと別のリモート（`upstream` など）があるとき、2 つの台本が `gh pr list --repo` に NDF のリモートのリポジトリを渡し、レビューの実行にも同じリポジトリを `--repo` で渡す | `--repo` を外して `gh` の既定の照会先に任せるように壊すと、偽の `gh` が受け取った引数の確かめで落ちる |
 | 1・3（同名のフォークの PR だけ） | 同じ名前のブランチを持つフォークから同じマージ先へ出した開いている PR だけがあるとき、2 つの台本が打たずに `precondition` で止まる | `isCrossRepository` での除外を外すと、フォークの PR の番号で打って落ちる |
 | 2 | 1 と同じ状態で、レビューの台本が `ndf cross-review run` を打たずに `precondition` の結果 JSON を出し、終了コード 3 で終える | 台本が終了コード 1 だけで終えるように戻すと落ちる |
+| 2・6（設計 PR が無い） | 設計 PR を見るテンプレート（PR の種類 `doc`）で開いている設計 PR が無いとき、`summary` が設計 PR を作るよう書き、スプリントの PR を作るよう書かない | PR の種類によらず同じ案内を出すように壊すと落ちる |
 | 3 | 開いている PR がベースブランチと違うマージ先のものしか無いとき、2 つの台本が打たずに `precondition` で止まる | マージ先で絞らないように壊すと、その PR の番号で打って落ちる |
-| 4 | マージ済みの PR と、ベースブランチへの開いている PR の両方があるとき、2 つの台本が開いている PR の番号を `--pr` に渡す | `gh pr list` の状態の絞り込みを外して、マージ済みと開いている PR の両方が返るように壊す。マージ済みの PR が先頭に来る応答で、マージ済みの番号を `--pr` に渡して落ちる。台本を `gh pr view` に戻す壊し方では、開いている PR が返るので落ちない（要求仕様の「今の姿」の #5324 の例） |
+| 4 | マージ済みの PR と、ベースブランチへの開いている PR の両方があるとき、2 つの台本が開いている PR の番号を `--pr` に渡す | 台本の `--state open` を `--state all` に置き換えて壊す。偽の `gh` は受け取った `--state` の値で応答を切り替え、`open` か省略なら開いている PR だけ、`all` ならマージ済みの PR を先頭にした両方を返す。`all` の応答でマージ済みの番号を `--pr` に渡して落ちる。`gh pr list` は `--state` を省いても開いている PR だけを返すので、`--state open` を削るだけの壊し方は落ちない（[`gh pr list` のマニュアル](https://cli.github.com/manual/gh_pr_list)）。台本を `gh pr view` に戻す壊し方でも、開いている PR が返るので落ちない（要求仕様の「今の姿」の #5324 の例） |
 | 4（同名のフォークの PR と併存） | 同じリポジトリから出した開いている PR と、同じ名前のブランチを持つフォークから同じマージ先へ出した開いている PR の両方があり、フォークの PR が先頭に来るとき、2 つの台本が同じリポジトリの PR の番号を `--pr` に渡す | `isCrossRepository` での除外を外すと、先頭のフォークの PR の番号で打って落ちる |
 | 5 | 開いているスプリントの PR だけがあるとき、2 つの台本がその番号で打つ | 絞り込みの条件を誤って結果が空になるように壊すと落ちる |
 | 6 | テンプレート `design` の既定のレビューの起動が、`doc` のマージ先（設定 `sprint.doc_prs` が `base` ならベースブランチ、`sprint` ならスプリントブランチ）で絞る | 設計 PR を見るテンプレートにも `sprint` のマージ先を渡すように壊すと、`doc_prs` が `sprint` の設定で落ちる |
+| 1・2（版上げの前に保存した起動） | 保存先の `values.json` に、この変更の前の既定の起動（`gh pr view` の台本）を置いた止まった工程を打ち直すと、今の既定の起動に組み直して走り、マージ済みの PR だけなら `precondition` で止まる。recover.py はその起動を既定の起動とみなす | 保存した起動をそのまま使うように戻すと、マージ済みの番号で打って落ちる。recover.py が今の形とだけ比べるように戻すと、既定の起動とみなさずに落ちる |
 | 7 | 最終ゲートが CI を待つ前に、PR の番号と送った HEAD の SHA を含む行を標準エラーへ出す。待ちの途中で打ち切られても、その行がステップのログに残る | 行を出す位置を CI の待ちの後へ移すと、待ちの途中の打ち切りで行が残らずに落ちる |
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4716 | 実装する | — | `plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/recover.py`、`plugins/ndf/src/ndf/progress/refactor_values.py`、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py::run_gate`、`plugins/ndf/tests/route/test_refactor_gate.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/test_invoke.py`、`plugins/ndf/tests/progress/test_invoke_refactor.py`、`plugins/ndf/tests/domains/crossrefactor/test_gate_and_probe.py` |
+| #4716 | 実装する | — | `plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/recover.py`、`plugins/ndf/src/ndf/progress/refactor_values.py`、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py::run_gate`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/tests/route/test_refactor_gate.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/test_invoke.py`、`plugins/ndf/tests/progress/test_invoke_refactor.py`、`plugins/ndf/tests/domains/crossrefactor/test_gate_and_probe.py` |
 
 ## 外部の調査
 
