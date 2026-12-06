@@ -216,7 +216,9 @@ def test_3604_12_prepare_and_settle_never_touch_the_shared_credentials_or_show_v
 
 def test_prepare_applies_a_pending_refresh_before_checking(tmp_path):
     w = _world(tmp_path)
-    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
+    ad.write_pending(
+        _local(w), "g1", {"accessToken": ACCESS, "refreshToken": REFRESH}, {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}
+    )
     assert (w["acc"] / reg.PENDING_FILE).is_file()
     got = _prepare(w)
     assert got.ok
@@ -228,7 +230,11 @@ def test_prepare_applies_a_pending_refresh_before_checking(tmp_path):
 @pytest.mark.parametrize("change", ["generation", "base"])
 def test_a_pending_refresh_of_another_generation_or_pair_is_discarded(tmp_path, change):
     w = _world(tmp_path)
-    gen, base = ("g0", (ACCESS, REFRESH)) if change == "generation" else ("g1", ("other-a", "other-r"))
+    gen, base = (
+        ("g0", {"accessToken": ACCESS, "refreshToken": REFRESH})
+        if change == "generation"
+        else ("g1", {"accessToken": "other-a", "refreshToken": "other-r"})
+    )
     ad.write_pending(_local(w), gen, base, {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
     before = _stamp(w["acc"] / reg.CRED_FILE)
     assert ad.apply_pending("g1", _local(w), _target(w)) == "none"
@@ -237,7 +243,9 @@ def test_a_pending_refresh_of_another_generation_or_pair_is_discarded(tmp_path, 
 
 def test_a_pending_refresh_is_kept_while_the_refresh_lock_is_held(tmp_path):
     w = _world(tmp_path)
-    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
+    ad.write_pending(
+        _local(w), "g1", {"accessToken": ACCESS, "refreshToken": REFRESH}, {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}
+    )
     local = _local(w)
     with ad.refresh_lock(w["acc"]) as got:
         assert got
@@ -285,7 +293,9 @@ def test_a_replaced_account_dir_is_not_read_or_written(tmp_path):
     other.mkdir()
     w["acc"].symlink_to(other)
     assert ad.pin_dir(local) == "not_account_local" and ad.read_auth(local, _target(w)) == "not_account_local"
-    ad.write_pending(local, "g1", (ACCESS, REFRESH), {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
+    ad.write_pending(
+        local, "g1", {"accessToken": ACCESS, "refreshToken": REFRESH}, {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}
+    )
     assert list(other.iterdir()) == [] and not (tmp_path / "moved" / reg.PENDING_FILE).exists()
 
 

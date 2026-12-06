@@ -20,7 +20,7 @@ def _world(tmp_path: Path, name: str = "work1", *, org: str = "o1") -> dict:
     _json(shared / ".credentials.json", {"claudeAiOauth": {"accessToken": "shared-access", "refreshToken": "shared-refresh"}})
     store = shared / "ndf" / "accounts"
     acc = store / name
-    acc.mkdir(parents=True)
+    acc.mkdir(mode=0o700, parents=True)  # NDF と同じく本人だけが読める（macOS の保留はこれを確かめて書く）
     row = {"name": name, "email": f"{name}@example.com", "needs_relogin": False}
     if org:
         row["org_id"] = org

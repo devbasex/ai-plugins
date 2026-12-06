@@ -277,14 +277,21 @@ def shuts_out_others(fd: int) -> bool:
     確かめるのは、オーナーが自分でグループと他人のビットが無いこと・拡張 ACL を持たないこと・置かれたボリュームが所有権を無視しないことの
     3 つ。どれか 1 つでも読み取りに失敗するか、アーキテクチャの組が無ければ偽（確かめられない）。パスを開き直さない。
     """
-    if sys.platform != "darwin":
-        return True
+    return sys.platform != "darwin" or owner_only(fd)
+
+
+def owner_only(fd: int) -> bool:
+    """開いたディレクトリ `fd` が自分だけの場所と確かめられたら真（`shuts_out_others` と macOS の保留の保存先が共有する）。
+
+    オーナーとモードはどの OS でも確かめ、拡張 ACL とボリュームの所有権は macOS でだけ確かめる。"""
     try:
         st = os.fstat(fd)
     except OSError:  # noqa: NDF401 ファイル: オーナーと権限を読めなければ確かめられない
         return False
     if st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
         return False
+    if sys.platform != "darwin":
+        return True
     names = DARWIN_SYMBOLS.get(platform.machine())
     if names is None:
         return False
