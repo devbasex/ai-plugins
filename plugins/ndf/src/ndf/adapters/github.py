@@ -605,14 +605,15 @@ class GitHub:
             return None
         return method_facts_of(rules, classic_strict, classic_present)
 
-    def rule_facts(self, branch: str) -> Optional[RuleFacts]:
+    def rule_facts(self, branch: str, listed: Optional[Sequence[dict]] = None) -> Optional[RuleFacts]:
         """本番ブランチの ruleset と従来のブランチ保護から、有無・承認の数・merge queue の有無・最新のマージの要否・
         迂回の可否を読む（10 系の `release_case.read_rule_facts` と同じ値。#3672 の I10）。
 
         GitHub は両方を重ねて効かせるため両方を読んで重ねる（保護のある本番ブランチを「保護なし」の経路へ入れない）。
-        規則も保護も無ければ `present` が偽。権限・ネットワークで読めなければ None（呼び手が止める）。"""
+        規則も保護も無ければ `present` が偽。権限・ネットワークで読めなければ None（呼び手が止める）。`listed` は呼び手が
+        すでに読んだ規則の一覧（`branch_rules`）で、渡せば読み直さない（同じ一覧を別の確かめにも使う呼び手が要求を 1 回減らす）。"""
         try:
-            rules = self.branch_rules(branch)
+            rules = list(listed) if listed is not None else self.branch_rules(branch)
             bypasses = []
             for rid in sorted({r["ruleset_id"] for r in rules if isinstance(r.get("ruleset_id"), int)}):
                 got = self.rest("GET", f"/repos/{self.repo}/rulesets/{rid}")

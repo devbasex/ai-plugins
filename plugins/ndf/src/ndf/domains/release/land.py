@@ -487,7 +487,12 @@ class Lander:
 
     def _gate(self, pull: Pull) -> Gate:
         """本番の PR を入れる前の確かめ（ruleset とセクションの一致・マージの方式ごとの確かめ）。"""
-        rules = self.hub.rule_facts(self.production)
+        # 規則の一覧は 1 回だけ読み、ruleset の事実とまとめの PR の確かめ（`queue_guard`）で共有する（PR 5319 の r2-9）
+        try:
+            listed: Optional[list[dict]] = self.hub.branch_rules(self.production)
+        except GitHubError:
+            listed = None
+        rules = self.hub.rule_facts(self.production, listed) if listed is not None else None
         if rules is None:
             return Gate(Landed(False, "refused", f"本番ブランチ {self.production} の ruleset を読めない（比べずに入れない）"))
         mismatch = ruleset_mismatch(self.strategy, rules)
@@ -501,10 +506,8 @@ class Lander:
         if landing.method == merge_method.QUEUE and self._is_bundle(pull):
             # 先に並ぶ PR と合わせて版数が変わるかは、キューの検査だけが確かめる。検査が必須でない・まとめの PR を確かめないバージョンに
             # 固定されていれば入れない（PR 5319 の r1-1）
-            try:
-                unchecked = queue_guard.bundle_check_problem(self.hub, self.hub.branch_rules(self.production))
-            except GitHubError as exc:
-                unchecked = f"規則を読めない（{exc}）"
+            assert listed is not None
+            unchecked = queue_guard.bundle_check_problem(self.hub, listed)
             if unchecked is not None:
                 return Gate(Landed(False, "refused", f"#{pull.number} はまとめの PR だが、本番ブランチの{unchecked}"))
         pr: Optional[dict] = None
