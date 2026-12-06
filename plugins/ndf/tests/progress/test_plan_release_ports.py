@@ -558,3 +558,74 @@ def test_5119_queued_pull_reads_the_pull_and_the_queue_from_one_response(node, e
     real.hub = _Hub()
     assert real.queued_pull(900) == expected
     assert len(real.hub.asked) == 1 and "isInMergeQueue" in real.hub.asked[0][0] and "headRefOid" in real.hub.asked[0][0]
+
+
+def _rest_pull(number, state, merged, head, merge_sha=""):
+    from ndf.adapters.github_pulls import Pull
+
+    return Pull(
+        number=number, state=state, merged=merged, head_sha=head, head_ref="b", base_ref="main", body="", merge_state="",
+        author="", association="", merge_sha=merge_sha,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("got", "expected"),
+    [
+        (_rest_pull(7, "open", False, "h1"), {"state": "open", "head": "h1"}),
+        (_rest_pull(7, "closed", False, "h1"), {"state": "closed", "head": "h1"}),
+        (_rest_pull(7, "closed", True, "h1", "m1"), {"state": "merged", "head": "h1", "merge_commit": "m1"}),
+    ],
+)
+def test_pull_returns_the_state_the_head_and_the_merge_commit_only_when_merged(got, expected):
+    """単体の `pull` は `state`・`head` を返し、マージ済みのときだけ `merge_commit` を足す（本番ブランチとの比較は打たない）。"""
+
+    class _Hub:
+        def pull(self, number):
+            assert number == 7
+            return got
+
+        def compare_contains(self, base, head):
+            raise AssertionError("比較の照会は打たない")
+
+    real = object.__new__(release_ports._Real)
+    real.hub = _Hub()
+    assert real.pull(7) == expected
+
+
+def test_pull_fails_as_a_port_error_when_github_cannot_be_read():
+    from ndf.adapters import github
+
+    class _Hub:
+        def pull(self, number):
+            raise github.GitHubError("読めない")
+
+    real = object.__new__(release_ports._Real)
+    real.hub = _Hub()
+    with pytest.raises(release_ports.ra.PortError, match="PR #7 を読めない"):
+        real.pull(7)
+
+
+def test_pulls_mark_a_closed_unmerged_pull_without_landed_and_a_merged_one_without_a_merge_commit_as_not_landed():
+    """閉じただけの PR は `landed` を持たない。マージ済みでもマージコミットが空なら比較を打たずに `landed` は False。"""
+
+    class _Hub:
+        def __init__(self):
+            self.compared = []
+
+        def pulls(self, numbers):
+            return {20: _rest_pull(20, "closed", False, "h1"), 21: _rest_pull(21, "closed", True, "h2", "")}
+
+        def compare_contains(self, base, head):
+            self.compared.append((base, head))
+            return True
+
+    real = object.__new__(release_ports._Real)
+    real.hub = _Hub()
+    real.strategy = type("S", (), {"production": "main"})()
+    got = real.pulls([20, 21])
+    assert real.hub.compared == []
+    assert got == {
+        20: {"state": "closed", "head": "h1"},
+        21: {"state": "merged", "head": "h2", "landed": False, "merge_commit": ""},
+    }
