@@ -121,7 +121,8 @@
 
 | 理由の符号 | 当たる条件 | 再登録が要る印 |
 | --- | --- | --- |
-| `no_credentials` | 認証ファイルが無い・読めない・JSON でない・アクセストークンが空 | 立てない |
+| `no_credentials` | 資格情報（Linux は認証ファイル、macOS は Keychain の項目）が無い・読めない・JSON でない・アクセストークンが空 | 立てない |
+| `keychain_unavailable` | macOS で Keychain の項目を読めない（ロック・アクセス拒否・`relay.keychain` の上限までに応答が無い）。資格情報が無いとは限らないので再登録へ案内せず、画面の 1 行はロックの解除とアクセスの許可を求め、次の起動で確かめ直す | 立てない |
 | `no_refresh` | リフレッシュトークンが空 | 立てる |
 | `account_unreadable` | アカウント側の `.claude.json` が無い・JSON の object でない | 立てない |
 | `identity_mismatch` | アカウント側の `oauthAccount` のメールアドレスと組織が `account.json` と違う（組織が無ければメールアドレスだけ比べる） | 立てる |
@@ -218,8 +219,8 @@ dotfiles への symlink を許すため、名前を 1 回 `realpath` で解き�
 
 | 状態 | 入る時点 | 生きているとみなす条件 | 出る時点 |
 | --- | --- | --- | --- |
-| `starting` | `prepare` が ok を返す直前か `acquire`（`owner` はラッパーか `ndf plan`） | `owner` の pid が、`/proc/<pid>/stat` の開始時刻も同じで生きている | `attach` で子の pid を書けたら `running`。子の起動か `attach` に失敗したら、子を回収してから `release` で消す |
-| `running` | `attach` の後 | `owner` か `child` のどちらかが、開始時刻も同じで生きている | 子の終わりの `settle`（書き戻しの後に消す）か、`acquire` で取った届けなら `release` |
+| `starting` | `prepare` が ok を返す直前か `acquire`（`owner` はラッパーか `ndf plan`） | `owner` の PID が生きており（ゾンビでない）、psutil で読んだ開始時刻（`create_time`）が記録と一致する。権限が無いなどで確かめられないプロセスは生きているとみなす（届けを消さない） | `attach` で子の pid を書けたら `running`。子の起動か `attach` に失敗したら、子を回収してから `release` で消す |
+| `running` | `attach` の後 | `owner` か `child` のどちらかが、`starting` と同じ条件で生きている | 子の終わりの `settle`（書き戻しの後に消す）か、`acquire` で取った届けなら `release` |
 
 関所の手順は、ラッパーの対話の子と `ndf plan` の `claude -p` で同じである。`owner` が `os.pipe()` を 2 組作り、子を
 `gated(argv, r, sw)` の起動引数で起動する。子は 1 バイトを待ち、まだ claude ではない。`owner` が `attach` で子の pid を
@@ -235,6 +236,23 @@ dotfiles への symlink を許すため、名前を 1 回 `realpath` で解き�
 新しい `generation` を書き、バックアップ・途中の記録・アカウント側の一時ファイルを消す（次の同期は最初の同期になる）。
 成功の後、旧い世代の外した間と取得の記録を消す（`accounts.forget`）。削除は登録の
 ディレクトリを `<保存先>/.removing/<名前>/<世代>` へ 1 回の `os.replace` で移して一覧から外してから中身を消す。
+
+**macOS の削除は、登録を外す前に、今の登録の世代に対応する Keychain の項目を消す。** 資格情報は設定ディレクトリの外に
+あるので、ディレクトリを消すだけでは OAuth のトークンが Keychain に残るためである。`cli_account._acc_remove` は、macOS
+（`account_files.keeps_in_keychain()` が真）のときだけ `_item_ops` の `ItemOps`（`guard`・`purge`）を
+`account_registry.remove_account` に渡す。`remove_account` は登録の排他の中で、使用中の届けの確かめ（`refuse_in_use`）と
+ディレクトリの確かめ（`_refuse_shared_dir`）の後に、次の順で処理する。
+
+| 順 | 処理 | 失敗や不一致のときの扱い |
+| --- | --- | --- |
+| 1 | `guard`（`account_login.check_item`）で対象を限る。設定ディレクトリが保存先の直下の専用ディレクトリで、共有の設定ディレクトリと別の実体であり、項目のサービス名が共有の側の子（アカウントを指定しない子・従量の接続の子・API キーの子）のサービス名のどれとも違うことを確かめる。`security` は起動しない | 拒めば項目にも登録にも触れずに止まる（`Removal.blocked`） |
+| 2 | `purge`（`account_login.purge_item`）で、サービス名と今の登録の世代（登録の確定が項目に付けた識別子）の両方が一致する項目だけを、1 回の `security` の起動で消す。待つ上限は `relay.keychain-prompt` の 1 回分 | `security` が失敗すれば（ロック・拒否・応答なし）登録を外さずに止まる（`Removal.blocked`）。打ち直すと 1 からやり直す |
+| 3 | 識別子の項目が無かったとき（世代が識別子に使えない旧い登録・壊れた登録を含む）だけ、同じサービス名とアカウント名の項目が残るかを、2 と合わせた上限の残りでもう 1 回引く | 残っていれば NDF が作ったと確かめられないので消さず、登録は外して、アカウント名とサービス名を添えた警告を出す（`Purged.left` → `Removal.item_left`）。引けなければ登録を外さずに止まる |
+| 4 | 登録を外す（上と同じ `.removing/` への移動と中身の削除） | 消え残れば `OSError`。打ち直すと残りの後始末から行う |
+
+macOS では `claude auth logout`（`release`）を打たない。logout はサービス名だけで項目を消すため、同じサービス名でアカウント名の
+違う項目まで消しうるからである。Linux は `ItemOps` を渡さず、`release`（共有の項目の symlink を外して `claude auth logout`）の
+後に登録を外す。
 
 ## データ・設定
 

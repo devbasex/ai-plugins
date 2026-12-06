@@ -52,7 +52,7 @@ printf '%s\n' '<認可コード>' | ndf relay account add work2 --code -
 `env`。保存した設定は `provider` と `details`、環境変数の設定は変数の名前だけを `keys` に持つ）を、登録した API キーがあれば
 キーごとの項目（`account`・`monthly_usd`・`state`。値は持たない）を並べる。
 
-`account list` は認証ファイルを確かめないので、リフレッシュトークンが空のアカウントも、ラッパーが起動の前の用意で見つけるまでは
+`account list` はアカウントの資格情報（Linux は `.credentials.json`、macOS は Keychain の項目）を確かめないので、リフレッシュトークンが空のアカウントも、ラッパーが起動の前の用意で見つけるまでは
 `使える` と出る。用意で見つけると `再登録が要る` になる（下の「アカウントの設定ディレクトリ」）。
 
 `account capacity work2 210 900` は 5 時間と週のクォータの大きさ（USD）を定義する（スロットを `-` にするとその定義を外す）。
@@ -71,11 +71,20 @@ printf '%s\n' '<認可コード>' | ndf relay account add work2 --code -
 
 **アカウントの設定ディレクトリが、そのアカウントで起動する claude の `CLAUDE_CONFIG_DIR` になる。** 保存先は
 `${CLAUDE_CONFIG_DIR:-~/.claude}/ndf/accounts/`（`NDF_ACCOUNTS_DIR` で替えられる）で、アカウントごとの `<名前>/` に
-認証ファイル（`.credentials.json`）・`.claude.json`・NDF の記録を実体で持ち、ほかの項目は共有の設定ディレクトリ（`~/.claude`）の
-直下への symlink にする。会話の記録（`projects`）・設定（`settings.json`）・プラグインは共有側の 1 か所に入るので、アカウントを
-替えても `--resume` と設定がそのまま効く。子へはトークンもスコープも渡さず、claude が自分の認証ファイルでトークンを更新する。
-`/status`・statusline・`claude auth status` には、そのアカウントの email とコントラクトの種類が出る。共有の
-`~/.claude/.credentials.json` は読み書きしないので、素の claude で `/login` を打っても、ラッパーの下の claude のアカウントは替わらない。
+`.claude.json` と NDF の記録を実体で持ち、ほかの項目は共有の設定ディレクトリ（`~/.claude`）の直下への symlink にする。
+会話の記録（`projects`）・設定（`settings.json`）・プラグインは共有側の 1 か所に入るので、アカウントを
+替えても `--resume` と設定がそのまま効く。
+
+**claude はアカウントごとの資格情報（OAuth のトークン）を使い、その置き場は OS で違う。** 以下の「資格情報」は、次の表の置き場を指す。
+
+| OS | アカウントの資格情報の置き場 | 共有の設定ディレクトリの資格情報（NDF は読み書きしない） |
+| --- | --- | --- |
+| Linux（コンテナを含む） | アカウントの設定ディレクトリの `.credentials.json` | `~/.claude/.credentials.json` |
+| macOS | 既定の Keychain の汎用パスワードの項目（claude が使うのと同じ項目）。サービス名は `Claude Code-credentials-<設定ディレクトリのパスの SHA-256 の先頭 8 桁>`、アカウント名は `USER`（無ければ利用者名）。設定ディレクトリに `.credentials.json` は無いのが正常 | サービス名 `Claude Code-credentials` の項目 |
+
+子へはトークンもスコープも渡さず、claude が自分の資格情報でトークンを更新する。`/status`・statusline・`claude auth status` には、
+そのアカウントの email とコントラクトの種類が出る。共有の設定ディレクトリの資格情報は読み書きしないので、素の claude で `/login` を
+打っても、ラッパーの下の claude のアカウントは替わらない。
 
 | 子の環境の変数 | 登録済みアカウントの子 | 従量の接続と API キーの子 |
 | --- | --- | --- |
@@ -96,7 +105,8 @@ printf '%s\n' '<認可コード>' | ndf relay account add work2 --code -
 
 | 理由 | 直し方 |
 | --- | --- |
-| 認証ファイルが無い・読めない・リフレッシュトークンが空（claude がトークンの更新を断られると空にする） | `account add <名前>` で登録し直す |
+| 資格情報が無い・読めない・リフレッシュトークンが空（claude がトークンの更新を断られると空にする） | `account add <名前>` で登録し直す |
+| macOS で Keychain を読めない（ロック・アクセス拒否・応答なし。`keychain_unavailable`）。一時的なことが多いので `再登録が要る` にしない | Keychain のロックを解除し、アクセスを許可してから、次の起動で確かめる（登録し直さない） |
 | アカウント側の `.claude.json` の本人が登録と違う（アカウントの claude の中で `/login` を打った）・旧形式の `.config.json` が残っている | `account add <名前>` で登録し直す |
 | アカウント側の `.claude.json` が無いか壊れている | 下の段落の 2 つのどちらか |
 | 会話の記録の保存先 `projects` が共有の `projects` でない実体 | アカウントの設定ディレクトリの `projects` の中身を共有の `~/.claude/projects/` へ移し、`projects` を消す（次の起動で symlink になる） |
@@ -114,7 +124,7 @@ printf '%s\n' '<認可コード>' | ndf relay account add work2 --code -
 共有側の `projects` と `mcpServers` にそろう。
 
 **`/mcp` で OAuth 認証した MCP サーバー（claude.ai のコネクタでないもの）は、アカウントごとに認証が要る。** そのトークンは
-認証ファイルに入るため、共有側で済ませた認証はアカウントの子に届かない。アカウントごとに 1 度、そのアカウントの対話の
+アカウントの資格情報（Linux は設定ディレクトリの `.credentials.json`、macOS はその設定ディレクトリに対応する Keychain の項目）に入るため、共有側で済ませた認証はアカウントの子に届かない。アカウントごとに 1 度、そのアカウントの対話の
 セッションで `/mcp` から認証する。対話を持たない `claude -p` の worker は認証し直せないので、認証の済んでいないアカウントで
 動く worker はそのサーバーの Tool を使えない。登録し直すと、そのアカウントでもう 1 度認証が要る。
 
@@ -128,7 +138,7 @@ symlink と、claude がアカウント側に作った項目（`plans` など）
 替え先の選び方は、登録済みアカウントごとの 5 時間と 7 日の使用率で決まる。使用率は、使用率の API の最後に成功した取得の値だけを使う。
 
 - **使用率の API**: ラッパーは、動いていないアカウントを含むすべての登録済みアカウントの使用率を、`GET https://api.anthropic.com/api/oauth/usage`
-  （アカウントの認証ファイルのアクセストークン）で取る。取り直すのは、そのアカウントを最後に試してから 300 秒（`relay.usage-fetch`）を
+  （アカウントの資格情報のアクセストークン。Linux は `.credentials.json`、macOS は Keychain の項目から読む）で取る。取り直すのは、そのアカウントを最後に試してから 300 秒（`relay.usage-fetch`）を
   過ぎたときと、記録した窓のリセットの時刻を過ぎたとき、子の画面に上限の行が出たとき（間隔を待たない）である。取得はラッパーの別の
   スレッドで 1 本ずつ行い、端末の中継を止めない。結果は登録簿の側の `<保存先>/.usage-fetch/<名前>/<登録の世代>.json` に書き、成功する
   たびに窓を丸ごと置き換える。同じ登録簿を使うラッパーどうしはこの記録で取り直しを判定するので、同じアカウントを 300 秒に 1 回より多く
