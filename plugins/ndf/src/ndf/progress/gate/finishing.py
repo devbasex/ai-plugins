@@ -1,4 +1,4 @@
-"""サブコマンド `ndf progress` の、工程を手で扱う `finish`・`check`・`retry`・`question`・`request-status`
+"""サブコマンド `ndf progress` の、工程を手で扱う `finish`・`check`・`retry`・`recover`・`question`・`request-status`
 （`ndf.progress.command` から分けた）。
 
 引数の形は `command.parser` が持つ。`main` はこれらを受け、ほかのサブコマンドは `command` へ渡す。
@@ -28,10 +28,12 @@ from ndf.progress import (
     design_record,
     invoke,
     model,
+    recover,
     redo,
     reopening,
     requirements_stage,
     run,
+    run_failed,
     stages,
     store,
 )
@@ -55,6 +57,8 @@ from ndf.progress.run_view import (
     NO_RELEASE,
     NO_RELEASE_REASON,
     RECORD_PR,
+    REOPENED,
+    reopen_warnings,
     no_release_disables,
     work_root,
 )
@@ -124,13 +128,16 @@ def _reopen_stage(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str
     with store.approval_lock(st, a.machine_id):
         planned, seqs = _append_reopen(a, st, revoker(shared_hub(cwd), "開き直さない"))
     _, errors = sync_records(run.read(st, a.machine_id), cwd, github_records)
-    unsynced = [f"{e}（ndf progress resync {a.machine_id} で揃える）" for e in errors]
+    unsynced = [f"{e}（{run_failed.shell(run_failed.cmd('resync', a.machine_id, '--cwd', str(cwd)))} で揃える）" for e in errors]
     return command.with_warnings(_reopened_result(a, planned, seqs), after=[*planned.warnings, *unsynced])
 
 
 def _append_reopen(a: argparse.Namespace, st: store.Store, revoke: reopening.Revoke) -> tuple[reopening.Reopen, list[int]]:
     """承認を取り消し、出したリクエストを取り下げてから、開き直しを追記する。追記がぶつかって打ち直すときは、取り消す対象と
-    取り下げる記録が変わった場合だけ、もう一度行う。"""
+    取り下げる記録が変わった場合だけ、もう一度行う。
+
+    返す警告（取り下げなかった質問の ID・ファイルの場所・理由など）は、指定の工程の事象 `reopened` の payload の `warnings` にも
+    残す。結果を受け取れなかった再送（`_replayed_reopen`・`recover`）が、同じ警告を記録から返すためである。"""
     attempts = command.append_attempts()
     revoked: list[merge_approval.Revocation] = []
     withdrawn: list[requests.Issued] = []
@@ -144,18 +151,32 @@ def _append_reopen(a: argparse.Namespace, st: store.Store, revoke: reopening.Rev
         records = requests.issued(v, [stage for stage, _ in planned.gates])
         if records != withdrawn:
             left, withdrawn = requests.withdraw_files(records), records
+        # ファイルの探索は、DB の書き込みの排他を延ばさないようにトランザクションの前に済ませる
+        candidates = requests.unrecorded_candidates(v, planned.gates, st.root, os.environ)
         try:
             with store.transaction(st) as conn:
                 found = requests.plan_requests(conn, a.machine_id, planned.gates)
-                seqs = store.append_events(conn, a.machine_id, planned.drafts, v.events[-1].seq)
+                known = [str(r.body.get("id")) for r in found[1]]
+                extra = [*left, *requests.unrecorded_warnings(candidates, known)]
+                drafts = _with_warnings(planned.drafts, a.stage, [*planned.warnings, *extra])
+                seqs = store.append_events(conn, a.machine_id, drafts, v.events[-1].seq)
                 requests.close_plan_requests(conn, v, planned.gates, found)
-            known = [str(r.body.get("id")) for r in found[1]]
-            planned.warnings.extend([*left, *requests.unrecorded_requests(v, planned.gates, st.root, os.environ, known)])
+            planned.warnings.extend(extra)
             return planned, seqs
         except store.Conflict:
             if attempt == attempts:
                 raise
     raise AssertionError("到達しない")
+
+
+def _with_warnings(drafts: list[model.EventDraft], stage: str, warnings: list[str]) -> list[model.EventDraft]:
+    """工程 `stage` の事象 `reopened` の payload に、開き直しの結果で返す警告を足す。"""
+    return [
+        replace(d, payload={**d.payload, "warnings": warnings})
+        if d.kind == REOPENED and d.row_key == stage and d.payload is not None
+        else d
+        for d in drafts
+    ]
 
 
 def _trigger(a: argparse.Namespace) -> dict[str, str]:
@@ -184,9 +205,11 @@ def _replayed_reopen(a: argparse.Namespace, v: run.View) -> Optional[dict[str, A
         return None
     before = replace(v, events=[ev for ev in v.events if ev.seq < batch[0].seq])
     planned = reopening.plan_reopen(before, a.stage, later=a.later, reason=a.reason, trigger=_trigger(a))
-    note = f"（開き直しは記録済み。進捗記録が古ければ ndf progress resync {a.machine_id} で揃える）"
+    note = f"（開き直しは記録済み。進捗記録が古ければ {run_failed.shell(run_failed.cmd('resync', a.machine_id))} で揃える）"
     out = _reopened_result(a, planned, [ev.seq for ev in batch], note)
-    return command.with_warnings(out, after=planned.warnings)
+    # 警告を残していない開き直し（警告を残す前のバージョンの記録）は、開き直しの前の記録から組み直した警告を返す
+    held = reopen_warnings(batch, a.stage)
+    return command.with_warnings(out, after=planned.warnings if held is None else held)
 
 
 def _cmd_retry(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
@@ -620,8 +643,15 @@ def _cmd_request_status(a: argparse.Namespace, _cwd: Path, st: store.Store) -> d
     return request_status(st, a.machine_id, a.request_id)
 
 
+def _cmd_recover(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
+    """延長枠切れで止まった工程への続け方の回答（#5120）。工程を動かす操作は、手で打つ `retry`・`cancel` と同じ関数で行う。"""
+    moves = {run_failed.EXTEND: _cmd_retry, run_failed.REOPEN: _cmd_retry, run_failed.CANCEL: command.COMMANDS["cancel"]}
+    return recover.run_recover(st, a, cwd, moves)
+
+
 COMMANDS: dict[str, command.Command] = {
     **command._answer_commands((_cmd_retry, _cmd_finish)),
+    "recover": _cmd_recover,
     "check": _cmd_check,
     "question": _cmd_off_wait,
     "request-status": _cmd_request_status,
@@ -645,6 +675,6 @@ def main(argv: list[str], extra: Iterable[command.AddSubcommands] = ()) -> int:
     サブコマンドを足す関数（`units_cli.add_parsers`。`command.parser` の `extra`）。"""
     if argv and argv[0] in COMMANDS:
         opened = _with_existing_store if argv[0] == "request-status" else command.with_store
-        return command.run_main(command.parser(), lambda a, cwd: opened(cwd, COMMANDS[a.action], a), argv)
+        return command.run_main(command.parser(extra=(recover.add_parser,)), lambda a, cwd: opened(cwd, COMMANDS[a.action], a), argv)
     listing = not argv or argv[0].startswith("-")
-    return command.main(argv, run.add_driving if listing else None, extra)
+    return command.main(argv, run.add_driving if listing else None, (recover.add_parser, *extra))

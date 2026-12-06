@@ -125,10 +125,25 @@ def unrecorded_requests(v: run.View, gates: Gates, root: Path, env: Mapping[str,
     """記録の無い改修前のリクエストを、見た対象のファイル（`.seen.json`）から探して警告にする（消さない）。
 
     `known` は計画のステートマシンにあるリクエストの ID（計画の事象で閉じるので、警告しない）。"""
-    recorded = {*known, *(r.ident for r in issued(v, [stage for stage, _ in gates]))}
+    return unrecorded_warnings(unrecorded_candidates(v, gates, root, env), known)
+
+
+# 記録の無いリクエストの候補（ID, 警告の文）
+Unrecorded = list[tuple[str, str]]
+
+
+def unrecorded_candidates(v: run.View, gates: Gates, root: Path, env: Mapping[str, str]) -> Unrecorded:
+    """`unrecorded_requests` のうちファイルを探す側。ファイルの探索と存在の確かめはここで済ませ、DB の書き込みのトランザクションの
+    前に呼べるようにする（トランザクションの中では、見つけた ID を計画の記録と照らすだけにする）。"""
+    recorded = {r.ident for r in issued(v, [stage for stage, _ in gates])}
     organizer = external.organizer_dir(env)
     idents = [ident for stage, gate in gates if gate == RELEASE_GATE for ident in _seen_idents(v, stage, root)]
-    return [_unrecorded_warning(ident, organizer) for ident in idents if ident not in recorded]
+    return [(ident, _unrecorded_warning(ident, organizer)) for ident in idents if ident not in recorded]
+
+
+def unrecorded_warnings(candidates: Unrecorded, known: Collection[str] = ()) -> list[str]:
+    """候補のうち、計画のステートマシンにあるリクエストの ID（`known`）でないものの警告。"""
+    return [text for ident, text in candidates if ident not in known]
 
 
 def _seen_idents(v: run.View, stage: str, root: Path) -> list[str]:

@@ -357,14 +357,14 @@ def test_merged_release_resumes_sync_with_open_pr() -> None:
 
 
 def test_sync_without_diff_is_done_but_other_422_raises() -> None:
-    """差分が無い 422 だけを「戻す差分なし」とし、ほかの 422 は隠さない。"""
-    hub = FakeHub(pulls={7: pull(merged=True)})
+    """差分が無い 422 だけを「戻す差分なし」とし、ほかの 422 は隠さずに停止で返す（本番のマージの SHA は残す。r6-5）。"""
+    hub = FakeHub(pulls={7: pull(merged=True)._replace(merge_sha="m1")})
     hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("No commits between develop and main", 422)
     done = _lander(hub, False, []).land(7)
     assert done.merged and done.sync_pr is None and hub.merged == []
     hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("Validation Failed: head invalid", 422)
-    with pytest.raises(GitHubError):
-        _lander(hub, False, []).land(7)
+    done = _lander(hub, False, []).land(7)
+    assert (done.merged, done.kind, done.production_sha) == (False, "github", "m1") and "head invalid" in done.detail
 
 
 def test_sync_reuses_the_pr_a_parallel_run_made_between_read_and_create() -> None:
@@ -478,6 +478,21 @@ def test_admin_ndf_settings_merges_the_production_pr_with_the_bypass_and_records
     assert hub.admin_merged == [7] and hub.merged == [8] and hub.merge_methods == ["merge", "merge"]
     (record,) = _records(hub)
     assert HEAD in record and approval_decide.TRAIL_MARK not in record
+
+
+def test_a_resumed_admin_release_keeps_the_production_sha_when_the_trail_cannot_be_read() -> None:
+    """迂回の設定のマージ済みからの再開で、戻す PR の検索も利用者の証跡の読み直しも GitHub に断られても、確定した本番の
+    マージの SHA を停止の結果に残す（r13-7）。"""
+
+    class _Limited(AdminHub):
+        def comments(self, number: int) -> list[Authored]:
+            raise GitHubError("API rate limit exceeded", 403, retry_after=30.0)
+
+    hub = _Limited(pulls={7: pull(merged=True)._replace(merge_sha="m1")})
+    lander = _admin_lander(hub)
+    hub.responses[("GET", "/repos/o/r/pulls")] = GitHubError("API rate limit exceeded", 403, retry_after=30.0)
+    done = lander.land(7)
+    assert (done.merged, done.kind, done.production_sha) == (False, "infra_wait", "m1") and done.record_error is not None
 
 
 def test_admin_ndf_settings_stops_like_the_plain_merge_without_merging() -> None:
@@ -646,7 +661,7 @@ class _QueueHub(FakeHub):
     ) -> MergeOutcome:
         self.merged.append(number)
         self.queued.add(number)
-        return MergeOutcome(False, MERGE_QUEUE_PENDING, "キューへ入れた", self.pulls[number].head_sha)
+        return MergeOutcome(False, MERGE_QUEUE_PENDING, "キューへ入れた", self.pulls[number].head_sha, entry_at="2026-12-05T00:00:00Z")
 
     def pull(self, number: int) -> Pull:
         got = self.pulls[number]
@@ -678,6 +693,25 @@ def test_merge_queue_waits_until_merged_then_syncs() -> None:
     now = [0.0]
     done = _queue_lander(hub, now, 600.0).land(7)
     assert done.merged and done.kind is None and now[0] == 2 * land.QUEUE_POLL_SECONDS
+
+
+def test_the_merge_sha_read_from_the_queue_survives_a_failed_pull_read_afterwards() -> None:
+    """キューのマージを確かめた応答のマージのコミットを結果に残し、後で PR を読み直せなくても production_sha を返す（r13-6）。"""
+
+    class _Flaky(_QueueHub):
+        landed = False
+
+        def pull(self, number: int) -> Pull:
+            if self.landed and number == 7:
+                raise GitHubError("読めない", 502)
+            got = super().pull(number)
+            self.landed = got.merged
+            return got
+
+    hub = _Flaky(pulls={7: pull()}, comments_of={7: _asked("approved", HEAD)})
+    hub.responses[("POST", "/repos/o/r/pulls")] = GitHubError("No commits between develop and main", 422)
+    done = _queue_lander(hub, [0.0], 600.0).land(7)
+    assert done.merged and done.kind is None and done.production_sha == "c" * 40
 
 
 def test_merge_queue_stops_with_rerun_hint_when_budget_runs_out() -> None:

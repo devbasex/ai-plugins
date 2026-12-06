@@ -16,7 +16,7 @@ import pytest
 from ndf.adapters import ci
 from ndf.adapters.github import Authored
 from ndf.core import branch_strategy, merge_approval, release_approval
-from ndf.domains.release import approval_decide, land, trail
+from ndf.domains.release import approval_decide, land, land_outcome, required_checks, trail
 from ndf.domains.release import cli as release_cli
 
 from ._fakes import HEAD, OTHER, FakeHub, pull, section
@@ -312,3 +312,55 @@ def test_merge_on_is_declared_in_the_schema() -> None:
     assert branch_strategy.of_project({"version": 1, "branch_strategy": sec}).section["release"]["cd"]["merge_on"] == "dispatch"
     with pytest.raises(branch_strategy.StrategyError):
         branch_strategy.of_project({"version": 1, "branch_strategy": _section({"workflow": "x.yml", "merge_on": "push"})})
+
+
+def _github_error(status: int, retry_after: Optional[float] = None, types: tuple[str, ...] = ()) -> land.GitHubError:
+    exc = land.GitHubError("失敗", status, retry_after)
+    exc.types = types
+    return exc
+
+
+@pytest.mark.parametrize("apps", [{}, {"pytest": frozenset({1})}])
+def test_the_approval_status_alone_does_not_count_as_listed_checks(apps: dict) -> None:
+    """CD が待つ前に書く承認のステータス（`ndf/release-approval`）だけの応答では、チェックが現れた・終わったとしない（r3-1）。"""
+    status = {
+        "context": approval_decide.STATUS_CONTEXT,
+        "state": "success",
+        "creator": {"login": "octocat"},
+        "updated_at": "2026-12-05T00:00:00Z",
+        "created_at": "2026-12-05T00:00:00Z",
+        "id": 1,
+    }
+    hub = _hub([_shown(), _user()])
+    hub.status_list = [status]
+    hub.responses[("GET", f"/repos/o/r/commits/{HEAD}/status")] = {"statuses": [status]}
+    runs = _lander(hub)._runs(HEAD, apps, {})
+    got = ci.read(required_checks.from_sources(runs, apps), ["pytest"], [])
+    assert not got.listed and not got.settled
+
+
+def test_a_failure_while_finding_the_sync_pr_keeps_the_production_sha() -> None:
+    """本番へのマージを確かめた後、戻す PR の検索・作成で GitHub が失敗しても、停止の結果に本番のマージの SHA を残す（r6-5）。"""
+    hub = _hub([_shown(), _user()])
+    hub.pulls[7] = pull(merged=True)._replace(merge_sha="m1")
+    hub.responses[("POST", "/repos/o/r/pulls")] = _github_error(502)
+    hub.responses[("GET", "/repos/o/r/pulls")] = _github_error(502)
+    done = _lander(hub).land(7)
+    assert (done.merged, done.kind, done.production_sha, done.sync_pr) == (False, "transient", "m1", None)
+
+
+@pytest.mark.parametrize(
+    ("exc", "kind", "wait"),
+    [
+        (_github_error(502), "transient", None),
+        (_github_error(403, retry_after=30.0), "infra_wait", 30.0),
+        (_github_error(403), "precondition", None),
+        (_github_error(401), "precondition", None),
+        (_github_error(0, types=("INSUFFICIENT_SCOPES",)), "precondition", None),
+        (_github_error(404), "github", None),
+    ],
+)
+def test_a_failed_sync_tells_a_retry_from_a_missing_permission(exc: land.GitHubError, kind: str, wait: Optional[float]) -> None:
+    # 戻す PR を読めない・マージできない失敗のうち、権限の不足は打ち直しを促さず、上限は解除までの秒を運ぶ
+    got = land_outcome.sync_stop(7, exc)
+    assert (got.merged, got.kind, got.retry_after) == (False, kind, wait)

@@ -19,7 +19,6 @@ import functools
 import getpass
 import json
 import os
-import re
 import shlex
 import sys
 import tempfile
@@ -31,14 +30,14 @@ from typing import Any, Optional
 from ndf import cli, identity
 from ndf.adapters import git, launch_approval as la, launch_candidates, launch_records, launch_settings as ls
 from ndf.adapters.secret_lines import holds_secret
-from ndf.contracts import internal, result
+from ndf.contracts import internal, result, review_gaps
+from ndf.values import SHA256_HEX
 
 TOOL = cli.tool_of(__name__)
-HASH = re.compile(r"[0-9a-f]{64}")
 # 端末の確認で打つハッシュの先頭の文字数
 PREFIX = 8
 # 承認の質問の区分（.ndf/ の書き換えは共通原則の C7）
-SOURCE = "ndf-ask:redline:C7"
+SOURCE = review_gaps.REDLINE_C7
 # 承認の対象に unsandboxed があるとき、質問と端末の表示に入れる文（設計書の「承認を取る」）
 WARNING = (
     "この承認により、サンドボックスを使えない場合は、AI が起動先の環境で実行できるコマンドを個別の確認なしで実行できます。"
@@ -530,7 +529,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str]) -> int:
     a = _parser().parse_args(argv)
-    if getattr(a, "sha256", None) is not None and not HASH.fullmatch(a.sha256):
+    if getattr(a, "sha256", None) is not None and not SHA256_HEX.fullmatch(a.sha256):
         return result.emit(result.stopped(TOOL, "invalid", "--sha256 の値は 64 桁の小文字の 16 進"))
     run = {"draft": _draft, "show": _show, "approve": _approve, "revoke": _revoke}[a.cmd]
     return result.emit(run(a))

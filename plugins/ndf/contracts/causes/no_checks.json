@@ -1,0 +1,7 @@
+{
+  "meaning": "待機期限（設定の ci.no_checks_seconds。無ければ上限の設定 ci.no-checks）までに、対象コミットのチェック実行（check run）が 1 件も見つからなかった。ワークフローの実行状況と、外部 CI の結果の登録先を確認する",
+  "std_type": "timeout",
+  "exit": "precondition",
+  "route": "conductor",
+  "retry": null
+}

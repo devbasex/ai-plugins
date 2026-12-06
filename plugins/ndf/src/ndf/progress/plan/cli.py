@@ -13,6 +13,7 @@ ndf lanes run <計画> [--instructed]              計画を進める耐久ワ�
                                                  再開の指示を書く（start が切り離して打つ --instructed は書かない）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
 ndf lanes status <計画>                          計画とレーンのステートマシンから計画の状態を出す
+ndf lanes report <計画>                          状況の報告の材料（レーンのグループ・課題の題・開いた PR・空き・リリースの後のマージ）を出す
 ndf lanes seats                                  実行中の行を持つレーンのラッパーの名前を出す（標準入力の登録簿の一覧と、計画の索引から。
                                                  `ndf relay spawn`・`restart` が頼む。Git と子プロセスを使わない）
 ndf lanes lane add <計画> <lane.json> [<スプリント実行計画のファイル>] [--replace <レーン>/<行>] [--request <リクエスト>]
@@ -109,7 +110,7 @@ from ndf.progress.plan import (
 )
 from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch, machine
-from ndf.progress.plan import external, idle, keep, run, run_decide, wait
+from ndf.progress.plan import external, idle, keep, report, run, run_decide, wait
 
 log = logging.getLogger(__name__)
 
@@ -739,6 +740,7 @@ def parser() -> argparse.ArgumentParser:
     init.set_defaults(resume=None)
     _start_args(sub.add_parser("start"))
     sub.add_parser("status").add_argument("plan")
+    sub.add_parser("report").add_argument("plan")
     sub.add_parser("seats")
     _lanes_run_args(sub.add_parser("run"))
     kp = sub.add_parser("keep")
@@ -838,6 +840,9 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
         return _cmd_seats()
     if a.action == "keep":
         return _cmd_keep(a, _where(cwd))
+    if a.action == "report":
+        # 読むだけのコマンドなので、ほかのサブコマンドと違い見守りプロセスを起動し直さない
+        return report.command_report(a.plan, _where(cwd))
     if a.action in SESSIONS:
         where = _where(cwd)
         return _ensure_keeper(a, SESSIONS[a.action](a, where), where)

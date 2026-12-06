@@ -46,6 +46,10 @@ FINISH_HELD = _event_kind("finish_held")
 COMPLETION_SYNCED = _event_kind("completion_synced")
 # 失敗した行を待ちへ戻す事象（`ndf progress retry` と同じ種類）
 RETRY_EVENT = _event_kind("retry")
+# 延長枠切れで止まった工程の続け方の回答・設定の書き換えの前・後の記録（`ndf progress recover`。工程の状態を変えない。#5120）
+RECOVERY_ANSWERED = _event_kind("recovery_answered")
+RECOVERY_APPLYING = _event_kind("recovery_applying")
+RECOVERY_APPLIED = _event_kind("recovery_applied")
 # 工程の定義の写しの工程の順を置き換えた事象（このリリースの前に始めた状態機械の移行。#4409 の決定 6）
 DEFINITION_MIGRATED = _event_kind("definition_migrated")
 # デプロイの工程の回答待ちと回答の payload のキー: リリースしないで閉じる用途とその理由、起きたリリースの追認、
@@ -143,6 +147,17 @@ class View:
 def event_payload(ev: model.Event) -> dict[str, Any]:
     """事象の payload。無ければ空。"""
     return ev.draft.payload if ev.draft.payload is not None else {}
+
+
+def reopen_warnings(events: Iterable[model.Event], stage: str, reason: Optional[str] = None) -> Optional[list[str]]:
+    """工程 `stage` の開き直しの事象（`reason` を渡せば、その理由のもの）に、開き直しの結果で返した警告として残した `warnings`
+    （取り下げなかった質問の ID・ファイルの場所・理由など）。残していなければ（警告を残す前のバージョンの記録）None。書くのは `ndf.progress.gate.finishing` の開き直しで、
+    結果を受け取れなかった再送が、初回と同じ警告を返すのに使う。"""
+    for ev in events:
+        if ev.draft.kind == REOPENED and ev.draft.row_key == stage and (reason is None or ev.draft.reason == reason):
+            held = event_payload(ev).get("warnings")
+            return [str(w) for w in held] if isinstance(held, list) else None
+    return None
 
 
 def last_event(events: Iterable[model.Event], kind: str) -> Optional[model.Event]:

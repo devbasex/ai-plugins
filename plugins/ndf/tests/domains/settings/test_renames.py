@@ -40,6 +40,7 @@ def test_rename_table_matches_the_schemas():
         "mvv-validation-checked-at",
         "release-changelog",
         "project-changelog-heading",
+        "review-limits-rounds",
         "instructions-released-changelog",
     ]
     for r in rows:

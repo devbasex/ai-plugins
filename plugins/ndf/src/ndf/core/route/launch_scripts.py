@@ -84,6 +84,11 @@ exec "$@" --pr "$n" --scope "${files[@]}"
 """
 
 
+def in_state_dir(path: str, state_dir: str) -> str:
+    """テンプレートのパス `path` の `{state_dir}` を、回の状態の保存先 `state_dir` で埋める。"""
+    return path.replace("{state_dir}", state_dir)
+
+
 def review_launch(template_name: str, branch: str, base: str) -> list[str]:
     """設定が無いときの `{{review}}` の値。PR の番号は打つ時点に読んで `--pr` に足す。
 

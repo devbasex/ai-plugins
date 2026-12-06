@@ -20,15 +20,8 @@ PR = 41
 TARGET = "o/r"
 SECRET = "AbCdEf0123456789-GhIj"
 VALUE = {"id": "r1-1", "text": "方針に反する", "by": "codex", "mvv": "Value 5", "mvv_pinned": True}
-REDLINE = {
-    "id": "r1-2",
-    "text": "人に聞く操作",
-    "by": "kiro",
-    "mvv": "P1",
-    "redline": True,
-    "redline_items": ["P1", "C7"],
-    "outcome": "unresolved",
-}
+# 必ず人の承認が要る操作（`P1`）に当たる指摘。ほかの MVV の項目に反する指摘と同じ形で記録する
+OPERATION = {"id": "r1-2", "text": "人に聞く操作", "by": "kiro", "mvv": "P1", "mvv_pinned": True, "outcome": "unresolved"}
 CITATION = {
     "id": "r1-n1",
     "text": "doc.md の根拠の記述 Value 99 が承認済みの MVV に無い",
@@ -151,10 +144,10 @@ def test_a_deferred_handed_finding_keeps_its_body_in_the_hold(root: Path) -> Non
 
 def test_every_judged_finding_is_recorded_and_only_deferred_ones_are_signs(root: Path) -> None:
     fixed = {**VALUE, "id": "r1-3", "text": "直した指摘", "outcome": "fixed", "reason": None}
-    assert _record(root, REDLINE, fixed, {**CITATION, "outcome": "fixed"}) == 3
+    assert _record(root, OPERATION, fixed, {**CITATION, "outcome": "fixed"}) == 3
     got = {r["id"]: r for r in _reviews()}
     assert {fid: (r["item"], r["outcome"], r.get("text"), r.get("reason")) for fid, r in got.items()} == {
-        "r1-2": ("P1・C7", "redline", "人に聞く操作", None),
+        "r1-2": ("P1", "unresolved", None, None),
         "r1-3": ("Value 5", "fixed", None, None),
         "r1-n1": ("Value 99", "fixed", None, None),
     }
@@ -184,17 +177,6 @@ def _findings_judged_under_another_mvv_or_settled_plain_ones_are_not_recorded(ro
         None,
     )
     assert _reviews() == [] and _signals() == []
-
-
-def _fixing_a_plain_finding_does_not_clear_a_redline_of_an_earlier_mvv(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """前の MVV でレッドラインだった指摘は、MVV が変わると通常の指摘として扱われるが、その直しではレッドラインの保留を解かない。"""
-    old = _snapshot(10, "b")
-    _record(root, {**REDLINE, "text": "人に聞く操作"}, snap=old)
-    snap = _snapshot()
-    plain = {"id": "r2-1", "text": "人に聞く操作", "by": "kiro", "outcome": "fixed", "reason": None, md.REVIEW_FIXED_AT: LATER}
-    assert mvv.record_review(mvv.ReviewTarget(str(root), PR, NEXT_HEAD, TARGET), snap, [plain], list).written == 0
-    holds = md.review_holds(_reviews(), 0, (str(root), TARGET), [PR], (snap.version, snap.sha256), hidden="-")
-    assert holds == [f"PR #{PR} の P1・C7（redline）: 人に聞く操作"]
 
 
 def _a_plain_finding_left_to_the_user_holds_the_design_gate_until_it_is_fixed(root: Path, defer: dict[str, Any]) -> None:
@@ -299,15 +281,6 @@ def _a_hold_added_by_another_state_dir_after_the_last_check_is_cleared_by_a_late
     assert len(reads) == 1 and _plain_holds(root) == []
 
 
-def _a_plain_fix_does_not_hide_a_redline_with_the_same_key(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#3959: 伏せた後に同じキーになる通常の直しとレッドラインが同居しても、レッドラインは保留と照らさずに書く。"""
-    snap = _snapshot()
-    fixed = {"id": "r1-1", "text": REDLINE["text"], "by": "codex", "outcome": "fixed", "reason": None, md.REVIEW_FIXED_AT: LATER}
-    got = mvv.record_review(mvv.ReviewTarget(str(root), PR, HEAD, TARGET), snap, [fixed, {"judged_mvv": snap.identity, **REDLINE}], list)
-    assert (got.missing, got.cause) == ((), None)
-    assert [r["outcome"] for r in _reviews()] == ["redline"]
-
-
 def _a_fix_in_the_same_second_as_the_deferral_or_the_last_check_is_told_apart(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """#3959: 見送りの記録・照らし終えた時刻と同じ秒の中で後に直した指摘も、保留を解く候補にする。"""
     snap = _snapshot()
@@ -369,7 +342,7 @@ def test_broken_shape_is_refused(root: Path) -> None:
 
 
 def test_same_result_is_not_recorded_twice_even_under_another_id(root: Path) -> None:
-    rows = [_deferred(), REDLINE, {**CITATION, "outcome": "unresolved"}]
+    rows = [_deferred(), OPERATION, {**CITATION, "outcome": "unresolved"}]
     assert _record(root, *rows) == 4
     assert _record(root, *rows) == 0
     assert _record(root, *({**r, "id": f"r7-{n}"} for n, r in enumerate(rows))) == 0
@@ -390,16 +363,11 @@ def test_changed_result_is_recorded_once_without_another_sign(root: Path, change
     assert (len(_reviews()) - 1, len(_signals()) - 1) == added
 
 
-def test_finding_deferred_again_after_a_fix_or_a_redline_on_another_item_or_head_is_recorded(root: Path) -> None:
+def test_finding_deferred_again_after_a_fix_is_recorded(root: Path) -> None:
     """同じ head で「見送った・直した・見送った」と戻れば 3 件になる（最後の記録と比べる）。"""
     for row in (_deferred(), {**VALUE, "outcome": "fixed", "reason": None}, _deferred()):
         _record(root, row)
     assert [r["outcome"] for r in _reviews()] == ["deferred", "fixed", "deferred"]
-    # レッドラインは、項目か head が変われば書く
-    _record(root, {**REDLINE, "redline_items": ["P1"]})
-    _record(root, REDLINE)
-    _record(root, REDLINE, head=NEXT_HEAD)
-    assert [(r["item"], r["head"]) for r in _reviews()[3:]] == [("P1", HEAD), ("P1・C7", HEAD), ("P1・C7", NEXT_HEAD)]
 
 
 @pytest.mark.parametrize("snap", [_snapshot(12), _snapshot(11, "b")])
@@ -451,11 +419,11 @@ def test_issue_4090_7_secrets_are_not_written_in_any_field(root: Path, monkeypat
     monkeypatch.setenv("NDF_TEST_API_TOKEN", SECRET)
     rows = [
         _deferred(f"理由 {SECRET}", text=f"{SECRET} を引いた指摘"),
-        {**REDLINE, "text": f"{SECRET} を引いた操作"},
+        {**OPERATION, "outcome": "deferred", "reason": f"{SECRET} を引いた操作"},
         {**CITATION, "outcome": "unresolved", "cited": SECRET},
     ]
     clean = Clean()
-    assert _record(root, *rows, clean=clean) == 4
+    assert _record(root, *rows, clean=clean) == 5
     assert len(clean.calls) == 1 and sorted(clean.calls[0]) == sorted([f"理由 {SECRET}", f"{SECRET} を引いた操作", SECRET])
     written = _written()
     assert SECRET not in written and SECRET.casefold() not in written.casefold()
@@ -493,17 +461,17 @@ def test_reason_hidden_in_another_way_is_recorded_under_the_same_key(root: Path)
 
 # --- 参照先の公開範囲を確かめられなかった起動 --------------------------------------------------------
 
-ALL = [_deferred(), REDLINE, {**CITATION, "outcome": "fixed"}]
+ALL = [_deferred(), {**OPERATION, "outcome": "deferred", "reason": "人に聞く"}, {**CITATION, "outcome": "fixed"}]
 
 
 def _issue_4090_7_withheld_record_has_no_free_text(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """自由記述を書かずに、キー・項目の番号・終わり方・head と、伏せたことだけを書く。兆候はふだんどおり書く。"""
-    assert _record(root, *ALL, clean=None) == 4
+    assert _record(root, *ALL, clean=None) == 5
     got = {r["id"]: r for r in _reviews()}
     assert all(r["withheld"] is True and r["head"] == HEAD and r["mvv_version"] == 11 for r in got.values())
     assert all("reason" not in r and "text" not in r for r in got.values())
-    assert [(r.get("item"), r["outcome"]) for r in got.values()] == [("Value 5", "deferred"), ("P1・C7", "redline"), (None, "fixed")]
-    assert "範囲の外" not in _written() and "Value 99" not in _written() and _unknowns(root) == 1
+    assert [(r.get("item"), r["outcome"]) for r in got.values()] == [("Value 5", "deferred"), ("P1", "deferred"), (None, "fixed")]
+    assert "範囲の外" not in _written() and "Value 99" not in _written() and _unknowns(root) == 2
 
 
 def _issue_4090_7_withheld_record_is_completed_and_does_not_replace_a_complete_one(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -513,12 +481,12 @@ def _issue_4090_7_withheld_record_is_completed_and_does_not_replace_a_complete_o
     assert _record(root, *ALL) == 3
     assert _record(root, *ALL, clean=None) == 0
     assert [r.get("withheld") for r in _reviews()] == [True] * 3 + [None] * 3
-    assert len(_signals()) == 1
+    assert len(_signals()) == 2
     # 結果が変わっていれば、伏せてでも書く
     assert _record(root, *ALL, clean=None, head=NEXT_HEAD) == 3
     # 伏せた見送りの後に直しても、兆候は 1 件のまま
     _record(root, {**VALUE, "outcome": "fixed", "reason": None}, head=NEXT_HEAD)
-    assert _reviews()[-1]["outcome"] == "fixed" and _unknowns(root) == 1
+    assert _reviews()[-1]["outcome"] == "fixed" and _unknowns(root) == 2
 
 
 # --- 見送りの区分と、承認ゲートの判定に要る行の欠け（#3959） ------------------------------------------------
@@ -569,6 +537,8 @@ class Fail:
 
 
 FIXED = {**VALUE, "id": "r1-3", "text": "直した指摘", "outcome": "fixed", "reason": None}
+# 承認ゲートの判定に要る（必須の）もう 1 件の見送り
+SECOND = _deferred(id="r1-2", text="人に聞く操作")
 
 
 def _broken_bytes() -> None:
@@ -593,15 +563,14 @@ def _no_lock(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     ("rows", "prepare", "missing", "step"),
     [
-        # 渡した順が fixed・redline でも必須の行を先に書くので、通常の行の失敗は欠けを作らない
-        ([FIXED, REDLINE], lambda m: Fail(m, 2), [], "追記"),
-        ([FIXED, REDLINE, _deferred()], lambda m: Fail(m, 1), ["redline", "deferred"], "追記"),
-        ([REDLINE], lambda m: Fail(m, 1, "mvv-signals"), [], None),
+        # 渡した順が fixed・deferred でも必須の行を先に書くので、通常の行の失敗は欠けを作らない
+        ([FIXED, SECOND], lambda m: Fail(m, 2), [], "追記"),
+        ([FIXED, SECOND, _deferred()], lambda m: Fail(m, 1), ["deferred", "deferred"], "追記"),
         ([_deferred()], lambda m: Fail(m, 1, "mvv-signals"), [], "mvv-signals.jsonl の追記"),
-        ([REDLINE, _deferred(), FIXED], lambda m: _broken_bytes(), ["redline", "deferred"], "既存の行の読み取り"),
+        ([SECOND, _deferred(), FIXED], lambda m: _broken_bytes(), ["deferred", "deferred"], "既存の行の読み取り"),
         ([FIXED], lambda m: _broken_bytes(), [], "既存の行の読み取り"),
-        ([REDLINE, _deferred()], lambda m: _newer(), ["redline", "deferred"], "既存の行の読み取り"),
-        ([REDLINE, _deferred()], _no_lock, ["redline", "deferred"], "ロックの取得"),
+        ([SECOND, _deferred()], lambda m: _newer(), ["deferred", "deferred"], "既存の行の読み取り"),
+        ([SECOND, _deferred()], _no_lock, ["deferred", "deferred"], "ロックの取得"),
     ],
 )
 def test_rows_that_cannot_be_written_are_returned_without_raising(
@@ -622,16 +591,16 @@ def test_rows_that_cannot_be_written_are_returned_without_raising(
 
 def _a_retry_writes_only_the_rows_left_missing(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """先頭の必須の行の追記が失敗しても、後ろの同じ必須の行が既に記録にあれば欠けと報告しない。打ち直しは欠けた行だけを書く。"""
-    _record(root, REDLINE)
+    _record(root, SECOND)
     with monkeypatch.context() as m:
         Fail(m, 1)
         snap = _snapshot()
         got = mvv.record_review(
-            mvv.ReviewTarget(str(root), PR, HEAD, TARGET), snap, [{"judged_mvv": snap.identity, **r} for r in (_deferred(), REDLINE)], list
+            mvv.ReviewTarget(str(root), PR, HEAD, TARGET), snap, [{"judged_mvv": snap.identity, **r} for r in (_deferred(), SECOND)], list
         )
     assert [r["outcome"] for r in got.missing] == ["deferred"] and got.cause is not None
-    assert _record(root, _deferred(), REDLINE) == 2
-    assert [r["outcome"] for r in _reviews()] == ["redline", "deferred"]
+    assert _record(root, _deferred(), SECOND) == 2
+    assert [r["outcome"] for r in _reviews()] == ["deferred", "deferred"]
 
 
 # --- 記録の場面（それぞれ別の記録の保存先で打つ） ---------------------------------------------------------
@@ -641,7 +610,6 @@ CASES = {
     "withheld-has-no-free-text": _issue_4090_7_withheld_record_has_no_free_text,
     "withheld-is-completed": _issue_4090_7_withheld_record_is_completed_and_does_not_replace_a_complete_one,
     "another-mvv-or-settled-plain": _findings_judged_under_another_mvv_or_settled_plain_ones_are_not_recorded,
-    "plain-fix-keeps-an-earlier-redline": _fixing_a_plain_finding_does_not_clear_a_redline_of_an_earlier_mvv,
     "left-to-the-user-needs-user": lambda root, m: _a_plain_finding_left_to_the_user_holds_the_design_gate_until_it_is_fixed(
         root, {"defer": "needs_user"}
     ),
@@ -650,7 +618,6 @@ CASES = {
     "old-withheld-fix-rewritten": _a_fix_withheld_by_an_earlier_version_is_written_again,
     "fix-before-another-deferral": _a_fix_made_before_another_state_dir_deferred_it_does_not_clear_the_hold,
     "hold-added-after-the-check": _a_hold_added_by_another_state_dir_after_the_last_check_is_cleared_by_a_later_fix,
-    "plain-fix-and-redline-same-key": _a_plain_fix_does_not_hide_a_redline_with_the_same_key,
     "fix-in-the-same-second": _a_fix_in_the_same_second_as_the_deferral_or_the_last_check_is_told_apart,
     "hold-candidates": _the_hold_candidates_skip_rereading_until_another_state_dir_adds_a_hold,
     "check-time-per-pr": _the_check_time_and_the_candidates_are_kept_per_pr,

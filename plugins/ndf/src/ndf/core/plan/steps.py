@@ -109,6 +109,27 @@ def ensure_previous_stopped(state_dir: Path, step_id: str) -> Optional[int]:
     return record["pid"]
 
 
+def running_steps(state_dir: Path) -> dict[str, float]:
+    """子のプロセスの記録（`steps/<ステップ>.pid.json`）が残り、その子が動いているステップと、子を起動した時刻（epoch 秒）。
+
+    記録は子が終わると消えるが、プランが中断されると残る。このホストの記録は子のプロセスの組が残るときだけ数える（#5230）。
+    別のホストの記録は確かめられないので数える。読めない記録は数えない。"""
+    found = {path.name.removesuffix(PID_SUFFIX): _live_start(path) for path in sorted((state_dir / STEPS_DIR).glob(f"*{PID_SUFFIX}"))}
+    return {step: at for step, at in found.items() if at is not None}
+
+
+def _live_start(path: Path) -> Optional[float]:
+    """子のプロセスの記録の起動の時刻。消えかけ・書きかけで読めないか、このホストの子が終わっていれば None。"""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        started, pid, host = record.get("started"), record.get("pid"), record.get("host")
+    except (OSError, ValueError, AttributeError):  # noqa: NDF401 ファイル: 消えかけ・書きかけの記録は数えない
+        return None
+    if host == socket.gethostname() and isinstance(pid, int) and not process_group.group_alive(pid):
+        return None
+    return float(started) if isinstance(started, (int, float)) else None
+
+
 def _write_pid(state_dir: Path, step_id: str, pid: int) -> Path:
     path = _pid_path(state_dir, step_id)
     write_json(path, {"pid": pid, "host": socket.gethostname(), "started": time.time()})

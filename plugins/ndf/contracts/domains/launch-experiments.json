@@ -128,7 +128,7 @@
     {
       "id": "fix",
       "kind": "stage",
-      "launches": {"worker": ["fix", "ci-fix", "fix-push", "fix-base"]},
+      "launches": {"worker": ["fix", "ci-fix", "lint-fix", "fix-push", "fix-base"]},
       "metric": "first_fix_verified",
       "metric_version": 1,
       "retries": ["test_failed", "check_failed", "push_failed", "base_conflict"],

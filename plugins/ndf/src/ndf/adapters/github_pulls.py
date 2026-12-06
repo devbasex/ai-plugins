@@ -17,6 +17,20 @@ from ndf.contracts import limits
 from ndf.contracts.closing import CLOSING  # closing keywords の形（判断のモジュールも読むので contracts の層に置く。#4882）
 
 
+# github.com の URL の先頭（PR の URL を組む・本文の URL からリポジトリを読む）
+GITHUB_URL = "https://github.com/"
+
+
+def pull_url(repo: str, number: int) -> str:
+    """リポジトリ（`<所有者>/<リポジトリ>`）の PR の URL。"""
+    return f"{GITHUB_URL}{repo}/pull/{number}"
+
+
+def pr_url(repo: Optional[str], number: Optional[int]) -> Optional[str]:
+    """PR の URL（`repo` は `<所有者>/<リポジトリ>`）。どちらかが無ければ None。"""
+    return pull_url(repo, number) if repo and number else None
+
+
 def same_repo(a: str, b: str) -> bool:
     """2 つのリポジトリ名（`<所有者>/<リポジトリ>`）が同じか。GitHub の名前は大文字小文字を区別しない。"""
     return a.lower() == b.lower()
@@ -28,7 +42,7 @@ def closing_keyword_issues(body: str, repo: str) -> list[int]:
     for m in CLOSING.finditer(body):
         ref = m.group(1)
         where, _sep, number = ref.rpartition("/issues/") if "/issues/" in ref else ref.rpartition("#")
-        owner_repo = where.removeprefix("https://github.com/").removeprefix("http://github.com/")
+        owner_repo = where.removeprefix(GITHUB_URL).removeprefix("http://github.com/")
         if owner_repo and not same_repo(owner_repo, repo):
             continue
         if int(number) not in out:

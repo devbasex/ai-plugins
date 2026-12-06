@@ -114,13 +114,13 @@ def test_snapshot_at_reads_given_dirs_without_env(tmp_path: Path, monkeypatch: p
 
 
 def test_config_dirs_fall_back_to_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """現状固定（config_dirs）: 環境変数が無いか空なら、ホームの .claude と .codex。"""
+    """現状固定（runtime_config_dirs）: 環境変数が無いか空なら、ホームの .claude と .codex。"""
     monkeypatch.delenv(verify.CLAUDE_DIR_ENV, raising=False)
     monkeypatch.delenv(verify.CODEX_DIR_ENV, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
-    assert verify.config_dirs() == (tmp_path / ".claude", tmp_path / ".codex")
+    assert verify.runtime_config_dirs() == (tmp_path / ".claude", tmp_path / ".codex")
     monkeypatch.setenv(verify.CLAUDE_DIR_ENV, "")
-    assert verify.config_dirs() == (tmp_path / ".claude", tmp_path / ".codex")
+    assert verify.runtime_config_dirs() == (tmp_path / ".claude", tmp_path / ".codex")
 
 
 def test_snapshot_records_unreadable_files_in_read_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
