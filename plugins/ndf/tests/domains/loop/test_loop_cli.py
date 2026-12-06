@@ -199,6 +199,59 @@ def test_5119_the_context_schema_takes_the_same_bundle_numbers_as_close_plan(raw
     assert (not contracts.schema_errors({"release_bundle": raw}, internal.CONTEXT)) is ok
 
 
+def _bundle_of(monkeypatch: pytest.MonkeyPatch, context: dict) -> Any:
+    monkeypatch.setattr(loop_cli.command, "read_own_current", lambda cwd, machine_id: machine_id)
+    monkeypatch.setattr(loop_cli.command, "machine_context", lambda current: context)
+    return loop_cli.machine_bundle(Path("."), "m1")
+
+
+@pytest.mark.parametrize(("raw", "number"), [("1", 1), ("900", 900), ("5212", 5212), ("123456789012", 123456789012), (900, 900)])
+def test_i012_machine_bundle_reads_positive_decimal_numbers(monkeypatch: pytest.MonkeyPatch, raw: Any, number: int) -> None:
+    """正の整数の 10 進の文字列は int で返す。整数の値も 10 進の文字列として読む（今の振る舞い）。"""
+    assert _bundle_of(monkeypatch, {"pr": 30, "release_bundle": raw}) == number
+
+
+@pytest.mark.parametrize("raw", ["900\n", "900\r", "\n900", " 900", "900 ", "0900", "+900", "１２", "9e2", "0x10", -3])
+def test_i012_machine_bundle_refuses_what_the_context_schema_refuses(monkeypatch: pytest.MonkeyPatch, raw: Any) -> None:
+    """改行・空白・先頭の 0・符号・全角数字・指数・16 進などは番号に変えず model.Refused で断る（文脈のスキーマと同じ形だけ読む）。"""
+    with pytest.raises(loop_cli.model.Refused, match="release_bundle"):
+        _bundle_of(monkeypatch, {"pr": 30, "release_bundle": raw})
+
+
+@pytest.mark.parametrize("raw", ["900\n", " 900", "0900", "１２"])
+def test_i012_the_context_schema_refuses_the_same_bundle_strings(raw: str) -> None:
+    """machine_bundle が断る文字列は、文脈のスキーマも断る（置き換えの前後で受ける値の集合が同じ）。"""
+    from ndf.contracts import internal
+
+    assert contracts.schema_errors({"release_bundle": raw}, internal.CONTEXT)
+
+
+def test_i012_machine_bundle_without_an_id_does_not_read_the_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ID が無ければ文脈を読まずに None。"""
+
+    def boom(*_: Any) -> Any:
+        raise AssertionError("文脈を読んだ")
+
+    monkeypatch.setattr(loop_cli.command, "read_own_current", boom)
+    monkeypatch.setattr(loop_cli.command, "machine_context", boom)
+    assert loop_cli.machine_bundle(Path("."), None) is None
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        {"pr": 30},
+        {"pr": 30, "release_bundle": "abc", "release_pr": "41"},
+        {"pr": 30, "release_bundle": ""},
+        {"pr": 30, "release_bundle": 0},
+        {"pr": 30, "release_bundle": None},
+    ],
+)
+def test_i012_machine_bundle_does_not_check_the_bundle_unless_unrecorded(monkeypatch: pytest.MonkeyPatch, context: dict) -> None:
+    """まとめで入ったリリースでなければ（release_pr がある・release_bundle が無いか偽の値）、番号の形を確かめずに None。"""
+    assert _bundle_of(monkeypatch, context) is None
+
+
 def test_5119_close_plan_stops_when_the_machine_is_unreadable(loop: Callable[..., dict]) -> None:
     """読めないステートマシンの ID は、まとめかを決めずに止まる（記録を探す並びで黙って進めない）。"""
     got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "missing")
