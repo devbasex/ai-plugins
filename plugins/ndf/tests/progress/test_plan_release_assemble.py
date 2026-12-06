@@ -417,7 +417,7 @@ def where(progress_url, root, opened):
 
 def test_pr_5319_the_assembly_dispatch_is_recorded_before_it_is_sent_and_a_refused_one_is_sent_again(opened, where):
     """r1-4: 組み立ての起動は、送る前に記録を書く（受理の直後に落ちて再開しても、記録を見て実行を待ち、同じ世代を 2 回起動しない）。
-    GitHub が断った起動は、断った印を付けた記録を足し、次の観測で起動し直す。"""
+    GitHub が断った起動は、断ったことを示す記録を足し、次の観測で起動し直す。"""
     pid = where["plan_id"]
     first = release_request(opened, pid)
     hub = FakeReleasePorts()

@@ -48,7 +48,7 @@ def repo(tmp_path):
 
 
 def _add_worktree(root, marked=True):
-    """NDF の組み立てと同じく作業場所を作る。`marked` なら、テンプレートの手順 `guide-worktree` と同じく管理ディレクトリへ印を書く。"""
+    """NDF の組み立てと同じく作業場所を作る。`marked` なら、テンプレートの手順 `guide-worktree` と同じく git ディレクトリへ目印を書く。"""
     where = root / ".worktrees" / "release" / "v1.0.1"
     _git(root, "worktree", "add", "-q", str(where), BRANCH)
     if marked:
@@ -168,7 +168,7 @@ def test_an_unreadable_branch_fails_as_a_port_error(monkeypatch, repo):
 
 
 def test_pr_5319_a_worktree_the_user_made_again_at_the_same_path_is_kept(repo):
-    """r1-8: NDF が作った作業場所を利用者が同じパスに作り直すと、管理ディレクトリも作り直されて印が無くなる。公開済みで変更が無くても
+    """r1-8: NDF が作った作業場所を利用者が同じパスに作り直すと、git ディレクトリも作り直されて目印が無くなる。公開済みで変更が無くても
     消さない（ブランチはその作業場所がチェックアウトしているので残る）。"""
     where = _add_worktree(repo)
     head = _git(where, "rev-parse", "HEAD")

@@ -384,14 +384,14 @@ def _dispatch_merge(
             table._append(conn, spec["plan_id"], [model.EventDraft("release_dispatched", shared.ACTOR, ready.key, payload=body)])
             _close_waiting(conn, spec["plan_id"], view)
         try:
-            ports.dispatch(with_dispatch({"step": shared.MERGE, "pr": ready.body["pr"], **_approval_of(ready)}, ident))
+            ports.dispatch(with_dispatch({"step": shared.MERGE, "pr": ready.body["pr"], **_answered_approval(ready)}, ident))
         except shared.PortError as exc:
             ra.log.warning("承認の後のマージの起動を断られた。起動未成立として実行し直す", extra={"ready": ready.key, "attempt": attempt})
             return {"ok": True, "step": shared.MERGE, "attempt": attempt, "detail": f"起動の要求を断られた: {exc}"}
     return {"ok": True, "step": shared.MERGE, "attempt": attempt}
 
 
-def _approval_of(ready: lane.Request) -> dict[str, int]:
+def _answered_approval(ready: lane.Request) -> dict[str, int]:
     """起動の入力に足す、回答の記録に写した承認の SSOT のコメントの ID（`merge_on: dispatch` の設定で承認したときだけある）。
 
     CD の `release-steps merge` はこの設定で承認の ID を必須にするので、初回の起動と実行し直しの両方へ同じ値を渡す（PR 5319 の r1-2）。
@@ -774,7 +774,7 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
 
 class _Observed(NamedTuple):
     """承認の後のマージの観測。`pull` は反映のコミットを足した承認の対象の PR、`dequeued` は起動の後の除外、`cancelled` は人か
-    確かめられない主体が取り消した実行の id（無ければ None）、`landed` は `landing` の語。`unreachable` は、起動の前後と起動の記録の版によらず、
+    確かめられない主体が取り消した実行の id（無ければ None）、`landed` は `landing` の語。`unreachable` は、起動の前後と起動の記録の形（識別子の有無）によらず、
     承認の対象の PR が本番へ入らずに開いていない（本番の外へのマージ・人が閉じた）こと（PR 5319 の r1-5）。再開しても入らないので、再開（`--resume-run 0`）を
     受けず（`cancelled` は None）、理由と組み直しを案内する（r10-1）。"""
 

@@ -68,26 +68,25 @@ def _run(argv: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         raise shared.PortError(f"{' '.join(argv[:3])} を打てない: {exc}") from None
 
 
-# 書き足しの作業場所を NDF が作った印のファイル名を持つ、テンプレートの差し込みの名前（値は `params.json` の既定だけが持つ）
-WORKTREE_MARK = "mark"
+# 書き足しの作業場所を NDF が作った目印のファイル名を持つ、テンプレートの差し込みの名前（値は `params.json` の既定だけが持つ）
+WORKTREE_MARK = "worktree_mark"
 
 
 def _symbolic(ref: str, root: Path) -> bool:
     """参照 `ref` がシンボリック参照か。読めなければ、消さない側に倒して真（`symbolic-ref -q` は直接参照で 1、ほかの失敗で 128）。"""
-    done = _run(["git", "symbolic-ref", "-q", "--", ref], root)
-    return done.returncode != 1
+    return git.Git(root).attempt("symbolic-ref", "-q", "--", ref).returncode != 1
 
 
-def _made_by_ndf(where: Path, branch: str) -> bool:
-    """作業場所 `where` の管理ディレクトリに、NDF が `branch` のために作った印（テンプレート `lanes-release` の手順 `guide-worktree` が
-    書く、差し込み `mark` の既定の名前のファイル）があるか。読めなければ偽。"""
-    done = _run(["git", "rev-parse", "--absolute-git-dir"], where)
-    if done.returncode != 0:
-        return False
-    mark = str(route.params()[WORKTREE_MARK].default)
+def _worktree_marked(where: Path, branch: str) -> bool:
+    """作業場所 `where` の git ディレクトリに、NDF が `branch` のために作った目印（テンプレート `lanes-release` の手順 `guide-worktree` が
+    書く、差し込み `worktree_mark` の既定の名前のファイル）があるか。読めなければ偽。
+
+    覚えた git ディレクトリを使わずに求め直す。利用者が作り直した作業場所は、別の git ディレクトリを持ちうるためである。"""
+    git.forget_roots()
     try:
-        return (Path(done.stdout.strip()) / mark).read_text(encoding="utf-8").strip() == branch
-    except (OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 印を読めない作業場所は NDF が作ったと確かめられないので残す
+        mark = places.git_dir(where) / str(route.params()[WORKTREE_MARK].default)
+        return mark.read_text(encoding="utf-8").strip() == branch
+    except (places.PlaceError, OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 目印を読めない作業場所は NDF が作ったと確かめられないので残す
         return False
 
 
@@ -602,7 +601,7 @@ class _Real:
 
         失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更も、追跡していない
         ファイル（無視対象を含む）も無いことである。利用者が置いたファイルは NDF が作ったものでないので消さない。作業場所は、NDF が
-        作った印（テンプレートの差し込み `mark` のファイル）がブランチ名と一致するものだけを消す（PR 5319 の r1-8）。ブランチは、シンボリック参照でない
+        作った目印（テンプレートの差し込み `worktree_mark` のファイル）がブランチ名と一致するものだけを消す（PR 5319 の r1-8）。ブランチは、シンボリック参照でない
         ものだけを、参照先を辿らずに消す（PR 5319 の r1-7）。
         """
         where = places.resolve("worktrees", self.root) / branch
@@ -620,7 +619,7 @@ class _Real:
             return True
         # 未コミットの変更がある作業場所は、`--force` の無い削除を git が断る。無視対象のファイルは git が黙って消すので先に調べる
         return (
-            _made_by_ndf(where, branch)
+            _worktree_marked(where, branch)
             and self._published(where, "HEAD", published)
             and not _has_untracked(where)
             and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0

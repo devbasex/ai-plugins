@@ -153,7 +153,7 @@ def test_5119_a_bump_worktree_with_ignored_files_or_an_unreadable_listing_is_not
     where.mkdir(parents=True)
     where.joinpath(".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
     real._published = lambda cwd, ref, published: True
-    monkeypatch.setattr(release_ports, "_made_by_ndf", lambda where, branch: True)
+    monkeypatch.setattr(release_ports, "_worktree_marked", lambda where, branch: True)
     fake, seen = _untracked_answer(answer)
     monkeypatch.setattr(release_ports.git_untracked, "untracked_paths", fake)
     ran = []

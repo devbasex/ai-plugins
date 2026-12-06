@@ -499,7 +499,7 @@ class Lander:
             why = f"本番ブランチの merge queue のグループの方式が {merge_method.ALLGREEN} でない（{rules.queue_grouping}）"
             return Gate(Landed(False, "refused", f"#{pull.number} はまとめの PR だが、{why}。{merge_method.ALLGREEN} にしてから入れる"))
         if landing.method == merge_method.QUEUE and self._is_bundle(pull):
-            # 先に並ぶ PR と合わせて版数が変わるかは、キューの検査だけが確かめる。検査が必須でない・まとめの PR を確かめない版に
+            # 先に並ぶ PR と合わせて版数が変わるかは、キューの検査だけが確かめる。検査が必須でない・まとめの PR を確かめないバージョンに
             # 固定されていれば入れない（PR 5319 の r1-1）
             try:
                 unchecked = queue_guard.bundle_check_problem(self.hub, self.hub.branch_rules(self.production))

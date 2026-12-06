@@ -431,7 +431,7 @@ def _level(started: Mapping[str, Any]) -> Optional[str]:
 
 def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str, refused: bool = False) -> bool:
     """組み立ての起動の記録（`release_dispatched`。`step` が `assemble`）を書く。観測の後に進みか世代が変わっていれば書かずに偽。
-    `refused` は GitHub が起動の要求を断った印で、観測はその記録を起動していないものとして扱う（`_assembling_seen`）。"""
+    `refused` は GitHub が起動の要求を断ったことを示し、観測はその記録を起動していないものとして扱う（`_assembling_seen`）。"""
     with _plan_conn(spec) as conn:
         lane.lock_plan(conn, spec["plan_id"])
         view = lane.read_plan(conn, spec["plan_id"])[0]
@@ -500,7 +500,7 @@ def _dispatch(
 
     記録を先に書くのは、GitHub が受理した直後に耐久ワークフローが落ちても、再開した観測が起動の記録を見て実行を待ち、同じ世代の
     CD を 2 回起動しないためである（PR 5319 の r1-4。承認の後のマージの起動と同じ順）。GitHub が起動の要求を断ったときだけ、
-    断った印（`refused`）を付けた記録を書き足す。次の観測はその記録を起動していないものとして扱い、起動し直す。
+    断ったことを示す項目（`refused`）を付けた記録を書き足す。次の観測はその記録を起動していないものとして扱い、起動し直す。
 
     開始の記録の `prs` が空でなければ、入力 `prs` に空白でつないで載せる。`prs` のキーを持たない世代（このバージョンより前に書かれ、まだ起動して
     いない）は、そのまま起動せず、今の PR で分け直して次の世代として書いてから起動する（`requests` を渡されたときだけ）。

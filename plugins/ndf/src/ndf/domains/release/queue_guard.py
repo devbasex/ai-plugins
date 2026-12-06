@@ -30,8 +30,13 @@ _QUEUE_CHECK_SOURCE = (Path(__file__).resolve().parents[2] / "ci_queue_check.py"
 _BUNDLE_CHECK = "def bundle_refusal("
 
 
-def _checkout(text: str, key: str) -> Optional[str]:
-    found = re.search(rf"^\s*{key}:\s*(\S+)\s*$", text, re.M)
+# 定義の `actions/checkout` が取得する NDF のリポジトリと ref の行
+_FETCHED_REPO = re.compile(r"^\s*repository:\s*(\S+)\s*$", re.M)
+_FETCHED_REF = re.compile(r"^\s*ref:\s*(\S+)\s*$", re.M)
+
+
+def _pinned_line(pattern: re.Pattern[str], text: str) -> Optional[str]:
+    found = pattern.search(text)
     return found.group(1) if found else None
 
 
@@ -45,8 +50,8 @@ def bundle_check_problem(hub: GitHub, rules: Sequence[dict]) -> Optional[str]:
         return f"キューの検査がまとめの PR の版数を確かめる構成でない（{'、'.join(missing)}）"
     assert text is not None
     template = (identity.ROOT / merge_method.QUEUE_TEMPLATE).read_text(encoding="utf-8")
-    ndf_repo, tag = _checkout(template, "repository"), _checkout(text, "ref")
-    if ndf_repo is None or _checkout(text, "repository") != ndf_repo or tag is None or not _TAG.fullmatch(tag):
+    ndf_repo, tag = _pinned_line(_FETCHED_REPO, template), _pinned_line(_FETCHED_REF, text)
+    if ndf_repo is None or _pinned_line(_FETCHED_REPO, text) != ndf_repo or tag is None or not _TAG.fullmatch(tag):
         return f"固定したキューの検査の定義が、NDF（{ndf_repo}）のリリースタグを取得していない（ref: {tag}）"
     try:
         hub.rest("GET", f"/repos/{ndf_repo}/git/ref/tags/{tag}")

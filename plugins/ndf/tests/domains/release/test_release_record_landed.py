@@ -193,7 +193,7 @@ def test_5119_records_landed_reads_a_bundle_pr_closed_by_a_strict_squash_at_the_
 
 
 def test_pr_5319_a_tag_store_reads_the_version_from_the_tags_published_on_the_remote(tmp_path: Path) -> None:
-    """r1-6: タグで版を持つ設定では、反映のコミットから辿れる、設定のリモートで公開済みのタグだけから版数を読む。手元に無い公開済みの
+    """r1-6: タグでバージョンを持つ設定では、反映のコミットから辿れる、設定のリモートで公開済みのタグだけから版数を読む。手元に無い公開済みの
     タグは取得し、手元だけにある未公開のタグ（v1.3.0）はデプロイ済みとして読まない。"""
     seed = init_repo(tmp_path / "seed")
     sha = commit_files(seed, {"a.txt": "a\n"}, "init")
