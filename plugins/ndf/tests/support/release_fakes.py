@@ -134,7 +134,7 @@ class FakeReleasePorts:
 
     def _approval_lapsed(self, number):
         self.lapse_calls.append(number)
-        return number in self.lapsed
+        return f"#{number} の承認の判定: 承認が取り消された" if number in self.lapsed else None
 
     def _dequeued_after(self, number, at):
         self.dequeue_calls.append((number, at))
@@ -231,7 +231,10 @@ def release_request(st, pid, lane_name="a"):
 
 def close_request(st, pid, key, level=None, resume_run=None):
     with store.transaction(st) as conn:
-        plan.close_request(conn, pid, key, "閉じる", level=level, resume_run=resume_run)
+        if resume_run is not None:
+            plan.resume_cancelled(conn, pid, key, "再開する", resume_run)
+        else:
+            plan.close_request(conn, pid, key, "閉じる", level=level)
 
 
 BUMP = {"pr": 900, "branch": "release/v1.0.1", "head": "c0", "created_at": "2000-01-01T00:01:00Z"}

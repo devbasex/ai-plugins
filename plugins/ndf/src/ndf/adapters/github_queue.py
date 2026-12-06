@@ -22,7 +22,7 @@ from urllib.parse import quote, urlsplit
 from ndf.adapters import github_merge
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_merge import Dequeued, MergeExpect, MergeOutcome
-from ndf.adapters.github_pulls import Pull, target_of, text_of
+from ndf.adapters.github_pulls import Pull, pin_pull_of, target_of, text_of
 
 
 class GitHub(Protocol):
@@ -100,6 +100,18 @@ def leave(hub: GitHub, node_id: Any) -> Optional[str]:
 def in_queue(hub: GitHub, number: int) -> bool:
     """PR `number` が今キューに入っているか（キューが外したら偽）。"""
     return github_merge.dequeue_decision(_queue_node(hub, number), None) is None
+
+
+def queued_pull(hub: GitHub, number: int) -> Optional[tuple[Pull, bool]]:
+    """PR `number`（HEAD を読む項目だけ）と、キューに入っているかを、GraphQL の 1 回の照会の同じ応答から読む。PR が無ければ None。
+    キューに入っているかを読めなければ `GitHubError`。"""
+    node = hub.repository(github_merge.QUEUED_PULL_QUERY, {"number": int(number)}).get("pullRequest")
+    if node is None:
+        return None
+    queued = github_merge.queued_of(node)
+    if queued is None:
+        raise GitHubError(f"PR #{number} がマージキューにあるかを読めない（応答に項目が無い）")
+    return pin_pull_of(node), queued
 
 
 def dequeue(hub: GitHub, number: int, entry_at: Optional[str] = None, keep: Optional[Callable[[str, str], bool]] = None) -> Dequeued:

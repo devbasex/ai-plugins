@@ -152,13 +152,22 @@ WITHOUT_ID = {"step": "merge", "after": 20, "at": "n1"}
             True,
             ("unsent", None, False, None),
         ),
-        # 識別子の無い記録（この版より前の起動）は実行を結び付けず、後処理は済んだと判定しない。同じ PR の形の成功・別の PR・組み立て・
-        # 旧形式の表示名の実行は、終わるまで待つだけに使う（r1-5・r2-6・r3-3・r3-4）
+        # 識別子の無い記録（前の NDF のバージョンの起動）は、識別子の欄が空の同じ PR のマージの形の実行だけを、その起動であり得る実行として
+        # 見る。成功でも後処理は済んだとしない（r1-5・r3-3）。取り消しは取り消しとして返す（r4-1）。別の PR・識別子のある起動・組み立て・
+        # 旧形式の表示名の実行は、待ちにも完了にも使わない（r4-3・r4-4）
         (WITHOUT_ID, [_run(dispatch=""), _run(run_id=31, dispatch="")], False, ("done", None, False, None)),
-        (WITHOUT_ID, [_run(dispatch=""), _run(run_id=31, status="queued", conclusion=None)], True, ("running", None, False, None)),
-        (WITHOUT_ID, [_run(dispatch="", conclusion="cancelled")], False, ("done", None, False, None)),
-        (WITHOUT_ID, [_run(dispatch="", pr=901)], True, ("done", None, False, None)),
-        (WITHOUT_ID, [{**_run(), "display_title": "Release CD (workflow_dispatch merge)"}], True, ("done", None, False, None)),
+        (
+            WITHOUT_ID,
+            [_run(dispatch=""), _run(run_id=31, dispatch="", status="queued", conclusion=None)],
+            True,
+            ("running", None, False, None),
+        ),
+        (WITHOUT_ID, [_run(dispatch="", conclusion="cancelled")], False, ("done", None, False, 30)),
+        (WITHOUT_ID, [_run(dispatch="", pr=901)], False, ("running", None, False, None)),
+        (WITHOUT_ID, [_run(dispatch="", pr=901, status="in_progress", conclusion=None)], True, ("unsent", None, False, None)),
+        (WITHOUT_ID, [_run()], True, ("unsent", None, False, None)),
+        (WITHOUT_ID, [{**_run(), "display_title": "Release CD (workflow_dispatch merge)"}], False, ("running", None, False, None)),
+        (WITHOUT_ID, [{**_run(), "display_title": "Release CD (workflow_dispatch assemble)"}], True, ("unsent", None, False, None)),
         (WITHOUT_ID, [], False, ("running", None, False, None)),
         (WITHOUT_ID, [], True, ("unsent", None, False, None)),
     ],
@@ -313,11 +322,12 @@ def test_5119_the_merge_dispatch_is_recorded_before_it_is_sent(opened, where):
 
 
 def test_5119_a_workflow_without_the_dispatch_input_is_not_dispatched_and_release_stuck_asks_to_migrate(opened, where):
-    """入力 `dispatch` の無い workflow は実行を起動に結び付けられないので、起動せずに移行を案内して止める（r3-4）。移行して閉じれば起動する。"""
+    """承認の後に本番ブランチの workflow が入力 `dispatch` を失ったら、実行を起動に結び付けられないので、起動せずに移行を案内して止める
+    （r3-4。承認の前の確かめは組み立てが行う）。移行して閉じれば起動する。"""
     pid = where["plan_id"]
     hub = _settle_hub()
-    hub.inputs = frozenset({"step", "pr"})
     _first, ready, _sid = _answered(opened, where, hub)
+    hub.inputs = frozenset({"step", "pr"})
     got = rs.advance_settle(where, ready, hub.ports())
     view = read_plan(opened, pid)
     assert got["step"] == "stuck" and _merges(hub) == [] and view.requests[ready].dispatched is None
@@ -329,7 +339,7 @@ def test_5119_a_workflow_without_the_dispatch_input_is_not_dispatched_and_releas
 
 
 def test_5119_a_landed_dispatch_recorded_without_an_identifier_is_not_recorded_from_other_runs(opened, where):
-    """識別子の無い前の版の起動の記録は、同じ PR の形の実行・組み立て・ほかの PR の実行が成功しても記録へ進まず、実行が終わってから識別子を
+    """識別子の無い、前の NDF のバージョンの起動の記録は、同じ PR の形の実行・組み立て・ほかの PR の実行が成功しても記録へ進まず、実行が終わってから識別子を
     付けて打ち直し、その実行の成功で後処理を確かめる（r1-5・r2-6・r3-3）。"""
     pid = where["plan_id"]
     hub = _settle_hub()
@@ -346,6 +356,21 @@ def test_5119_a_landed_dispatch_recorded_without_an_identifier_is_not_recorded_f
     assert read_plan(opened, pid).requests[ready].dispatched["dispatch"] == "d1"
     hub.runs = [hub.merge_run(run_id=33)]
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
+
+
+def test_5119_a_cancelled_run_of_a_dispatch_without_an_identifier_is_not_dispatched_again(opened, where):
+    """識別子の無い、前の NDF のバージョンの起動でも、同じ PR の形の実行が取り消されていれば、取り消した主体を確かめるまで打ち直さない（r4-1）。"""
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    _first, ready, _sid = _answered(opened, where, hub)
+    with store.transaction(opened) as conn:
+        draft = model.EventDraft("release_dispatched", ra.ACTOR, ready, payload={"step": "merge", "after": 20, "at": "n0"})
+        table._append(conn, pid, [draft])
+    hub.runs = [hub.merge_run(run_id=32, conclusion="cancelled")]
+    hub.cancel_causes[32] = "human"
+    got = rs.advance_settle(where, ready, hub.ports())
+    assert got["step"] == "stuck" and _merges(hub) == []
+    assert read_plan(opened, pid).requests[got["request"]].body["cancelled_run"] == 32
 
 
 def test_5119_two_observations_of_the_same_state_send_one_merge(opened, where):
@@ -414,7 +439,7 @@ def test_5119_an_approval_the_cd_judges_lapsed_with_the_same_head_is_not_merged_
     hub.lapsed.add(900)
     got = rs.advance_settle(where, ready, hub.ports())
     body = read_plan(opened, pid).requests[got["request"]].body
-    assert got["step"] == "stuck" and "取り直す" in body["reason"] and len(_merges(hub)) == 1 and hub.lapse_calls == [900]
+    assert got["step"] == "stuck" and "承認が取り消された" in body["reason"] and len(_merges(hub)) == 1 and hub.lapse_calls == [900]
 
 
 def test_5119_a_landed_release_whose_runs_keep_failing_is_stuck_without_asking_to_merge_again(opened, where, monkeypatch):

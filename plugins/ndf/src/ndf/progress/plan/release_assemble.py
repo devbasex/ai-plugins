@@ -212,7 +212,6 @@ RUN_COMPLETED, RUN_SUCCESS = "completed", "success"
 RUN_CANCELLED = CANCELLED
 # 観測の値（`seen`）の、組み立ての実行を起動した記録があるかのキー
 DISPATCHED = "dispatched"
-# マージの起動の識別子の項目の名前は、CD の workflow の入力（#4795 からテンプレートが持つ）と起動の記録（`release_dispatched`）で同じ（#5119）
 
 
 def dispatch_id(record: Mapping[str, Any]) -> Optional[str]:
@@ -226,9 +225,9 @@ def takes_dispatch(inputs: frozenset[str]) -> bool:
     return "dispatch" in inputs
 
 
-def with_dispatch(body: Mapping[str, Any], ident: Optional[str]) -> dict[str, Any]:
-    """`body` の写しに、識別子 `ident` があれば識別子の項目を足す（無ければ項目を付けない）。"""
-    return {**body, "dispatch": ident} if ident is not None else dict(body)
+def with_dispatch(body: Mapping[str, Any], ident: str) -> dict[str, Any]:
+    """`body` の写しに識別子 `ident` を足す（項目の名前は CD の workflow の入力と起動の記録 `release_dispatched` で同じ）。"""
+    return {**body, "dispatch": ident}
 
 
 # 開いた版上げの PR を誰が作ったかの語（`bump_owner`）
@@ -282,9 +281,8 @@ class Ports(NamedTuple):
       違い、リリース記録を持たないので、保存先から読む）と、そのコミットの設定の本番の自動の届け先 `delivery`（1 つに決まらなければ
       None）。`strict` の squash で閉じて入れた PR も読む。本番へ入っていなければ None
     - `queued_pull(number)`: `pull` の形に、マージキューに入っているか（`queued`）を足した PR（GraphQL の 1 回の照会で同時に読む）
-    - `approval_lapsed(number)`: 承認の対象の PR の承認が、CD のマージと同じ判定（`release-steps approval-state`）で今は有効でないか
-    - `on_production(commit)`: コミットが本番ブランチの先頭から辿れるか。承認の後の観測が、マージ済みの承認の対象の PR が本番へ入ったかを
-      確かめるときだけ読む（別のブランチへマージされた PR を本番へ入ったとしない）
+    - `approval_lapsed(number)`: CD のマージと同じ判定（`release-steps approval-state`）で承認が今は有効でなければ、その理由の文。有効なら None
+    - `on_production(commit)`: コミットが本番ブランチの先頭から辿れるか（マージ済みの承認の対象の PR が本番へ入ったかを確かめるときだけ読む）
     - `cancel_cause(run)`: 取り消された CD の実行を取り消した主体（`human`・`operational`・`unknown`。`release-steps dispatch-merge` と同じ判定）
     - `squash_landed(number)`: 閉じた PR を `strict` の squash で本番へ入れたか（正規のコミットがあるか）。承認の後の観測が、閉じた承認の
       対象の PR の反映を確かめるときだけ読む（組み立てと片付けの照会を重くしない）
@@ -316,7 +314,7 @@ class Ports(NamedTuple):
     reaches: Callable[[str, str], bool]
     bundle_landed: Callable[[int], Optional[Mapping[str, Any]]]
     queued_pull: Callable[[int], Optional[Mapping[str, Any]]]
-    approval_lapsed: Callable[[int], bool]
+    approval_lapsed: Callable[[int], Optional[str]]
     squash_landed: Callable[[int], bool]
     on_production: Callable[[str], bool]
     cancel_cause: Callable[[int], str]
@@ -611,8 +609,8 @@ def _write_dispatched(spec: Mapping[str, Any], generation: int, at: str) -> bool
         return True
 
 
-# 古いテンプレートの写しに `prs` を足す手順の手引き（`prs` の入力を持たない CD の workflow で止めるときの理由に添える）
-WORKFLOW_GUIDE = "release Skill の release-workflow.md"
+# 古いテンプレートの写しに `prs`・`dispatch` を足す手順の手引き（入力を持たない CD の workflow で止めるときの理由に添える）
+WORKFLOW_GUIDE = "release Skill の release-workflow.md（テンプレートは assets/workflows/ndf-release.yml）"
 PRS_INPUT = "prs"
 
 
@@ -621,7 +619,7 @@ def _blocker(bundle: Bundle, ports: Ports, before_start: bool) -> Optional[str]:
 
     起動の条件は残りの起動だけに課し、出し直し（`bundle.returned`）には課さない。呼び手は理由があっても `returned` を書く。
     残りが無ければ起動しないので、外を読まない。`before_start` なら、起動の前から開いている版上げの PR も確かめる。
-    `prs` を付けるときは、設定が対象外か、本番ブランチの workflow が入力 `prs` を持たなければ止める。
+    `prs` を付けるときは、設定が対象外か、本番ブランチの workflow が入力 `prs` を持たなければ止める。入力 `dispatch` が無ければ、承認を求める前に止める。
     """
     if not bundle.kept:
         return None
@@ -630,6 +628,9 @@ def _blocker(bundle: Bundle, ports: Ports, before_start: bool) -> Optional[str]:
             f"組み立ての起動の前から版上げの PR #{bump['pr']}（ブランチ {bump['branch']}）が開いている。"
             "この組み立てが作ったものではないので使わない。PR を閉じるかマージしてから、このリクエストを閉じる"
         )
+    inputs = ports.workflow_inputs()
+    if not takes_dispatch(inputs):
+        return f"本番ブランチの CD の workflow が入力 dispatch を持たない（古いテンプレートの写し）。{WORKFLOW_GUIDE} の手順で写しを置き換えてから、このリクエストを閉じる"
     if not bundle.prs:
         return None
     strategy = ports.strategy()
@@ -639,7 +640,7 @@ def _blocker(bundle: Bundle, ports: Ports, before_start: bool) -> Optional[str]:
             f"{why}。この設定では、スプリントの PR をプロジェクトで定めた承認とマージの手順で先にマージしてから、このリクエストを閉じる"
             "（リリース承認ゲートの回答を待たずに本番ブランチへマージしない）"
         )
-    if PRS_INPUT not in ports.workflow_inputs():
+    if PRS_INPUT not in inputs:
         return (
             f"本番ブランチの CD の workflow が入力 {PRS_INPUT} を持たない（古いテンプレートの写し）。{WORKFLOW_GUIDE} の手順で写しを置き換えてから、"
             "このリクエストを閉じる"

@@ -715,20 +715,10 @@ NOT_A_LANE_SPRINT = (
 )
 
 
-def close_request(
-    conn: sa.Connection,
-    pid: str,
-    key: str,
-    reason: str,
-    actor: str = "organizer",
-    level: Optional[str] = None,
-    resume_run: Optional[int] = None,
-) -> None:
+def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: str = "organizer", level: Optional[str] = None) -> None:
     """回答していないリクエストを採らずに閉じる（オーガナイザー。止まりの知らせはレーンが動き出したら耐久ワークフローが閉じる）。
 
     `level` は `release_ready` を閉じて組み直すときの上げる桁で、閉じる事象に載せる（省けば直前の桁を保つ。`release_assemble.level_of`）。
-    `resume_run` は、取り消された CD の実行で止まった `release_stuck` を閉じて再開するときの、その実行の id（止まりの `cancelled_run`
-    と同じときだけ受ける）。閉じる事象に載せ、閉じた者（`actor`）とともに再開の指示として残す（#5119 の r3-5）。
     """
     view, _ = lane.read_plan(conn, pid)
     _check_request(view, key)
@@ -741,13 +731,20 @@ def close_request(
             raise model.Refused(f"--level を付けて閉じられるのは {RELEASE_READY} のリクエストだけで、{key} はそうでない")
         if level not in RELEASE_LEVELS:
             raise model.Refused(f"--level は {' / '.join(RELEASE_LEVELS)} のどれか（渡された値: {level}）")
-    if resume_run is not None and view.requests[key].body.get("cancelled_run") != resume_run:
-        raise model.Refused(
-            f"--resume-run は、取り消された実行で止まった {key} の実行の id（cancelled_run）と同じ値にする（渡された値: {resume_run}）"
-        )
-    given = {"level": level, "resume_run": resume_run}
-    payload = {k: v for k, v in given.items() if v is not None} or None
+    payload = {"level": level} if level is not None else None
     _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason, payload=payload)])
+
+
+def resume_cancelled(conn: sa.Connection, pid: str, key: str, reason: str, run: int) -> None:
+    """取り消された CD の実行 `run` で止まった `release_stuck`（`key`）を閉じ、その実行の再開を指示する（`ndf lanes request close
+    --resume-run`）。止まりの `cancelled_run` が `run` のときだけ受け、閉じる事象に `resume_run` を載せる（#5119 の r3-5）。"""
+    view, _ = lane.read_plan(conn, pid)
+    _check_request(view, key)
+    if view.requests[key].body.get("cancelled_run") != run:
+        raise model.Refused(
+            f"--resume-run は、取り消された実行で止まった {key} の実行の id（cancelled_run）と同じ値にする（渡された値: {run}）"
+        )
+    _append(conn, pid, [model.EventDraft("request_closed", "organizer", key, reason=reason, payload={"resume_run": run})])
 
 
 # --- リクエストへの回答（`ndf lanes answer`。#4304） ----------------------------------------------------------

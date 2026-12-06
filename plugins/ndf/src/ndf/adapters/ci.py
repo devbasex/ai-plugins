@@ -45,14 +45,13 @@ class State(StrEnum):
 VERDICTS = "ci-verdicts"
 Verdict = StrEnum("Verdict", [(i.upper(), i) for i in facts.ids(VERDICTS)])
 # 通過として読む結論（SKIPPED・NEUTRAL を通す）。ほかの結論で終わったチェックは落ちたと数える。表は contracts/domains/ci-outcomes.json
-PASSING = frozenset(facts.ids("ci-outcomes", outcome="passed"))
+PASSING = frozenset(facts.ids(facts.CI_OUTCOMES, outcome="passed"))
 # 失敗として数える結論（取り消しは含まない。cross-review のラウンドの始めの読み取りが取り消しを分ける。#4850 の決定 7）
-FAILING = frozenset(facts.ids("ci-outcomes", outcome="failed"))
+FAILING = frozenset(facts.ids(facts.CI_OUTCOMES, outcome="failed"))
 # ランナーの割り当てを待つ状態（ランナーの待ちは呼ぶ側の待ちの予算に数えない。#2719）。待つ状態のうち実行中と結果の届いていない状態を除く
-_PENDING = frozenset(facts.ids("ci-outcomes", outcome="pending"))
-QUEUED_STATES = _PENDING - {"in_progress", "expected"}
-# 取り消しの結論（表の区分が通過・失敗・待ちのどれでもない 1 つ）。承認の後のマージ（#5119）が、取り消された実行を分けるのに使う
-CANCELLED = next(i for i in facts.ids("ci-outcomes") if i not in PASSING | FAILING | _PENDING)
+QUEUED_STATES = frozenset(facts.ids(facts.CI_OUTCOMES, outcome="pending")) - {"in_progress", "expected"}
+# 取り消しの結論（`facts.ci_cancelled`）。承認の後のマージ（#5119）が、取り消された実行を分けるのに使う
+CANCELLED = facts.ci_cancelled()
 # ファイルを決められない testcase の理由を、理由の文に並べる件数（残りは「ほか N 件」）
 UNRESOLVED_SHOWN = 3
 # 分割ジョブの名前の末尾（`pytest (0/2)`）
@@ -688,3 +687,15 @@ class Watch:
 def watch_head(github: GitHub, sha: str, required: list[str], tests: list[str]) -> Callable[[], Reading]:
     """コミット `sha` の必須のチェックを読む関数（`Watch.reader` に渡す）。読めなければ `GitHubError`。"""
     return lambda: read(github.check_runs(sha), required, tests)
+
+
+def cancelled_notes(hub: GitHub, run_id: int) -> Optional[list[str]]:
+    """取り消された実行 `run_id` のジョブのうち、結論が取り消し（`CANCELLED`）のジョブの注記。読めなければ None。
+
+    取り消した主体の判定（`release_approval.cancel_cause_of`）は呼び手が行う。`release-steps dispatch-merge` と、耐久ワークフローの
+    承認の後のマージ（#5119）が同じ集め方を使う。"""
+    try:
+        jobs = hub.run_jobs(run_id)
+        return [n for j in jobs if j.get("conclusion") == CANCELLED for n in hub.check_annotations(int(j["id"]))]
+    except (GitHubError, KeyError, TypeError, ValueError):  # noqa: NDF401 ネットワーク: 読めない注記は主体の決まらない取り消しにする
+        return None

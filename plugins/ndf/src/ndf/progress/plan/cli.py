@@ -102,6 +102,7 @@ from ndf.progress.plan import (
     record_decided,
     record_release,
     released_where,
+    resume_cancelled,
     resume_plan,
     source_of,
     start_from,
@@ -276,7 +277,12 @@ def _stop_at_boundary(a: argparse.Namespace, conn: sa.Connection, repo: str) -> 
 
 
 def _cmd_request_close(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
-    close_request(conn, _pid(conn, repo, a.plan), a.request, a.reason, level=a.level, resume_run=a.resume_run)
+    if a.resume_run is not None:
+        if a.level is not None:
+            raise model.Refused("--resume-run と --level は一緒に指定しない")
+        resume_cancelled(conn, _pid(conn, repo, a.plan), a.request, a.reason, a.resume_run)
+    else:
+        close_request(conn, _pid(conn, repo, a.plan), a.request, a.reason, level=a.level)
     level = "" if a.level is None else f"（組み直す桁 {a.level}）"
     return _ok(f"計画 {a.plan} のリクエスト {a.request} を閉じた{level}", request=a.request)
 

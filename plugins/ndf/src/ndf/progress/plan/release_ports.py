@@ -34,7 +34,7 @@ from ruamel.yaml.error import YAMLError
 
 from ndf import cli as top
 from ndf import contracts
-from ndf.adapters import git, git_remote, git_untracked, github, github_actions, github_queue
+from ndf.adapters import ci, git, git_remote, git_untracked, github, github_queue
 from ndf.adapters.github_pulls import PIN_FIELDS, Pull, head_in_repo, pin_pull_of
 from ndf.contracts import causes, limits, result, worker_kinds
 from ndf.core import branch_strategy, durable, places, release_approval, route
@@ -260,11 +260,6 @@ DEQUEUED_QUERY = (
     " nodes { ... on RemovedFromMergeQueueEvent { removedAt: createdAt reason } } } } } }"
 )
 MERGED_REASON = "merged"
-# 承認の対象の PR の状態とマージキューに入っているかを、同じ応答で読む照会（`queued_pull`）
-QUEUED_PULL_QUERY = (
-    "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {"
-    f" pullRequest(number: $number) {{ {PIN_FIELDS} isInMergeQueue }} }} }}"
-)
 
 
 def dequeued_since(nodes: Sequence[Mapping[str, Any]], at: str) -> bool:
@@ -335,24 +330,31 @@ class _Real:
         """PR `number` の `pull` と同じ形の状態に、マージキューに入っているか（`queued`）を足す。どちらも GraphQL の同じ応答から読むので、
         照会の間にキューがマージした PR を、開いたままキューに無いと読み違えない（照会は 1 回）。PR が無ければ None。"""
         with _github_failure(f"PR #{number} とマージキューを読めない"):
-            got = self.hub.repository(QUEUED_PULL_QUERY, {"number": int(number)}).get("pullRequest")
-        if got is None:
-            return None
-        if not isinstance(got, dict) or not isinstance(got.get("isInMergeQueue"), bool):
-            raise ra.PortError(f"PR #{number} がマージキューにあるかを読めない（応答に isInMergeQueue が無い）")
-        return {**self._head_state(pin_pull_of(got)), "queued": got["isInMergeQueue"]}
+            got = github_queue.queued_pull(self.hub, number)
+        return None if got is None else {**self._head_state(got[0]), "queued": got[1]}
 
-    def approval_lapsed(self, number: int) -> bool:
-        """承認の対象の PR `number` の承認が、CD のマージと同じ判定（自分のサブコマンド `release-steps approval-state`。マージ先・設定の版・
-        マージ主体を含む）で今は有効でないか。何も書かない。"""
+    def approval_lapsed(self, number: int) -> Optional[str]:
+        """承認の対象の PR `number` の承認が、CD のマージと同じ判定（自分のサブコマンド `release-steps approval-state`。マージ先・設定の
+        バージョン・マージ主体・承認の取り消し・資料の不一致を含む）で今は有効でなければ、判定の理由の文（失効の種類があれば添える）。
+        有効なら None。何も書かない。
+
+        費用: 呼ぶのは、開いた PR が本番へ入らずに実行が終わった打ち直しの候補で、打ち直し 1 回につき 1 回（上限は `Policy.attempts`）。
+        1 回で NDF の起動 1 回と、PR・マージ先の設定・コメントの GitHub への照会が少なくとも 3 回増える。採らなかった案: (1) 同じプロセスで
+        判定を呼ぶ（`progress` は `domains` を読まない層の決まりで、判定の本体は `domains.release.land` にある。`records --landed` と同じ
+        子のプロセスの形にした）。(2) CD の実行の `outputs.stale` を読む（ジョブの出力は API で読めず、ログか成果物を読む必要があり、
+        照会が増える）。(3) PR の HEAD だけで決める（HEAD が同じままの失効を見逃し、断られる CD を上限まで打ち直す）。"""
         argv = [str(lane_launch.entry()), top.tool_of("ndf.domains.release.cli"), "approval-state", "--pr", str(number)]
         done = _run([*argv, "--root", str(self.root), "--repo", self.hub.repo], self.root)
         out = lane_launch.last_json(done.stdout)
-        state = out.get("outputs", {}).get("state") if out is not None and out.get("status") == result.OK else None
+        outputs = out.get("outputs") if out is not None and out.get("status") == result.OK else None
+        state = outputs.get("state") if isinstance(outputs, dict) else None
         if not isinstance(state, str):
             why = out.get("summary") if out is not None else done.stderr.strip()[-300:]
             raise ra.PortError(f"#{number} の承認の判定を読めない: {why}")
-        return state != ra.APPROVED
+        if state == ra.APPROVED:
+            return None
+        kind = outputs.get("stale")
+        return str(out["summary"]) if kind is None else f"{out['summary']}（失効の種類: {kind}）"
 
     def dequeued_after(self, number: int, at: str) -> bool:
         """時刻 `at` より後に、マージキューが PR `number` を外したか（マージで外れた事象は数えない）。"""
@@ -512,7 +514,7 @@ class _Real:
 
     def cancel_cause(self, run: int) -> str:
         """取り消された実行 `run` を取り消した主体（`release-steps dispatch-merge` と同じ注記の集め方と判定）。"""
-        return release_approval.cancel_cause_of(github_actions.cancelled_notes(self.hub, run))
+        return release_approval.cancel_cause_of(ci.cancelled_notes(self.hub, run))
 
     def pulls(self, numbers: Sequence[int]) -> dict[int, Optional[dict[str, Any]]]:
         """番号ごとの PR の `state` と `head` を、GraphQL の一括照会（`GitHub.pulls` が `GitHub.nodes` で読む）で読む。無い番号は None。

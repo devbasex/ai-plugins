@@ -20,7 +20,7 @@ from collections.abc import Callable
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli
-from ndf.adapters import github_actions, github_merge
+from ndf.adapters import ci, github_actions, github_merge
 from ndf.adapters.ci import QUEUED_STATES, poll
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.adapters.publish import Publisher
@@ -101,6 +101,11 @@ def read_state(hub: GitHub, args: DispatchArgs) -> Read | dict:
     return Read(state, workflow, pair.default_branch, since)
 
 
+def cancel_cause(hub: GitHub, run_id: int) -> str:
+    """取り消された実行のジョブの注記（`ci.cancelled_notes`）を読み、取り消した主体を決める（読めなければ `unknown`）。"""
+    return dd.cancel_cause_of(ci.cancelled_notes(hub, run_id))
+
+
 def outage_of(status: Optional[str]) -> Optional[str]:
     """GitHub Actions の稼働状況が平常でなければその状態（障害の情報が無い・平常なら None）。"""
     return status if status is not None and status != OPERATIONAL else None
@@ -134,7 +139,7 @@ def _resolve(hub: GitHub, args: DispatchArgs, got: Read, judge: Callable[[dd.Dis
     action = judge(got.state)
     for _ in range(_RESOLVE):
         if action.kind == dd.NEED_CAUSE and action.run is not None:
-            got = got._replace(state=got.state._replace(cancel=dd.cancel_cause_of(github_actions.cancelled_notes(hub, action.run.run_id))))
+            got = got._replace(state=got.state._replace(cancel=cancel_cause(hub, action.run.run_id)))
         elif action.kind == dd.NEED_STATUS:
             got = got._replace(state=got.state._replace(status=outage_of(actions_status(hub.api.config.base_url)), status_read=True))
         elif action.kind == dd.WRITE_REOPEN:
