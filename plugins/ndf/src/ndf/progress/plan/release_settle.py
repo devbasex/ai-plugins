@@ -772,21 +772,8 @@ def _observe_merge(ready: lane.Request, ports: shared.Ports) -> _Observed:
     # 止まりを閉じて再開した起動の記録は、前の起動の除外を人が確かめた後なので、それでは止めない。取り消された実行は、閉じるときに
     # その実行の id を指定した（`RESUMED_RUN`）ときだけ再開を受ける（知らせを閉じるだけで、人が取り消した CD を起動し直さない。r3-5）
     resumed = dispatched is not None and bool(dispatched.get(RESUMED))
-    linked, queued, dequeued, cancelled = Linked(None, None, False), None, None, None
-    if dispatched is not None:
-        # 識別子の無い記録は、明示の再開の後だけ実行の一覧を読む（実行を結び付けず、終わっていない実行が残るかだけを見る）。
-        # 再開の後も、一覧への反映の上限を過ぎるまでは一覧の中身によらず待つので読まない（r10-3）
-        late = ports.overdue(str(dispatched["at"]))
-        reads = shared.dispatch_id(dispatched) is not None or (dispatched.get(RESUMED_RUN) == UNKNOWN_RUN and late)
-        runs = ports.cd_runs(int(dispatched["after"])) if reads else []
-        linked = dispatch_state(dispatched, runs, number, late)
-        # 運用上の停止（時間の上限・ランナーの停止）だけを一時的な失敗として打ち直し、人か確かめられない取り消しは止める
-        run = linked.cancelled
-        if linked.state == UNLINKED:
-            # 特定できない実行は、取り消した主体を読めない。明示の再開（`--resume-run 0`）まで止める
-            cancelled = run
-        elif run is not None and dispatched.get(RESUMED_RUN) != run and ports.cancel_cause(run) != OPERATIONAL:
-            cancelled = run
+    linked, cancelled = _observe_run(dispatched, number, ports) if dispatched is not None else (Linked(None, None, False), None)
+    queued, dequeued = None, None
     raw = ports.queued_pull(number)
     got = _with_landing(raw, number, ports)
     if got is not None and got["state"] == shared.PR_OPEN and dispatched is not None and linked.state != RUNNING:
@@ -798,6 +785,24 @@ def _observe_merge(ready: lane.Request, ports: shared.Ports) -> _Observed:
     if legacy and got is not None and got["state"] != shared.PR_OPEN and landed != LANDED:
         return _Observed(linked, got, bool(dequeued), None, landed, unreachable=True)
     return _Observed(linked, got, bool(dequeued), cancelled, landed)
+
+
+def _observe_run(dispatched: Mapping[str, Any], number: int, ports: shared.Ports) -> tuple[Linked, Optional[int]]:
+    """起動の記録が残る間の、CD の実行と取り消しの観測。`Linked` と、止める理由になる取り消された実行の id（無ければ None）を返す。"""
+    # 識別子の無い記録は、明示の再開の後だけ実行の一覧を読む（実行を結び付けず、終わっていない実行が残るかだけを見る）。
+    # 再開の後も、一覧への反映の上限を過ぎるまでは一覧の中身によらず待つので読まない（r10-3）
+    late = ports.overdue(str(dispatched["at"]))
+    reads = shared.dispatch_id(dispatched) is not None or (dispatched.get(RESUMED_RUN) == UNKNOWN_RUN and late)
+    runs = ports.cd_runs(int(dispatched["after"])) if reads else []
+    linked = dispatch_state(dispatched, runs, number, late)
+    # 運用上の停止（時間の上限・ランナーの停止）だけを一時的な失敗として打ち直し、人か確かめられない取り消しは止める
+    run = linked.cancelled
+    if linked.state == UNLINKED:
+        # 特定できない実行は、取り消した主体を読めない。明示の再開（`--resume-run 0`）まで止める
+        return linked, run
+    if run is not None and dispatched.get(RESUMED_RUN) != run and ports.cancel_cause(run) != OPERATIONAL:
+        return linked, run
+    return linked, None
 
 
 def _with_landing(got: Optional[Mapping[str, Any]], number: int, ports: shared.Ports) -> Optional[Mapping[str, Any]]:
