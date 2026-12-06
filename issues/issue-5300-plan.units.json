@@ -188,8 +188,10 @@
         "plugins/ndf/src/ndf/domains/records/issues_decide.py",
         "plugins/ndf/src/ndf/domains/records/issues_cmd.py",
         "plugins/ndf/contracts/schemas/io/records.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/records.result.schema.json",
         "plugins/ndf/contracts/workflow/progress.json",
         "plugins/ndf/src/ndf/progress/model.py",
+        "plugins/ndf/tests/domains/records/test_issues_decide.py",
         "plugins/ndf/tests/domains/records/test_issues_cmd.py",
         "plugins/ndf/tests/progress/test_model.py"
       ],

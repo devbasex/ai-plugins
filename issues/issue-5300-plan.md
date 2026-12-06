@@ -107,17 +107,17 @@
 
 ### Task 7: 人に聞く一覧を保存する `propose` と、回答を記録する `answer`
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`、`plugins/ndf/tests/progress/test_model.py`
-- **変更内容:** `propose`・`answer`・`approval`・`refused` を作る。`propose` は一覧を保存し、依頼ごとに新しい識別子を返す。`answer` は一覧の中身の SHA-256 と回答の経路（`--via`・`--answer-id`）を確かめ、事象 `issues_answered` をスプリントへ、拒否の行ごとの `issues_refused` をリポジトリ単位（階層 `repo`）へ追記する（決定 5）。`model.py` の変え方は詳細設計書のとおりテストで決める
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/contracts/schemas/io/records.result.schema.json`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`、`plugins/ndf/tests/progress/test_model.py`
+- **変更内容:** `propose`・`answer`・`approval`・`resent`・`refusal_key`・`refused` を作る。`propose` は `--machine` か `NDF_STAGE_INPUT` のスプリントを契機にした一覧を保存し、識別子と一覧のファイルの SHA-256 を返す。同じ依頼の打ち直しには同じ一覧を返す。片付けの一覧は、行ごとに条件と行き先を求める。`answer` は質問に添えた SHA-256（`--sha256`）・一覧のスプリント・回答の経路（`--via`・`--answer-id`）を確かめ、1 つのトランザクションで、事象 `issues_answered` をスプリントへ、拒否の行ごとの拒否の鍵を `issues_refused` でリポジトリ単位（階層 `repo`）へ追記する（決定 5）。結果のスキーマの `metrics` に `list`・`sha256`・`seqs` を、`items` の要素に一覧の行の欄（`target`・`sha256`・`condition`・`destination`）を足す。`model.py` の変え方は詳細設計書のとおりテストで決める
 - **満たす受け入れ条件:** 無し（Task 8・9 が人の承認を読むための記録）
-- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。拒否が次のスプリントでも読め、別の作業場所の同じファイルに当たらないこと、`--by human` だけで経路の無い回答が承認にならないこと、同じ中身の一覧でも識別子が別になることを先に縛る
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。拒否が次のスプリントでも読め、別の作業場所の同じファイルに当たらないこと、拒否の記録にパスが現れないこと、`--by human` だけで経路の無い回答が承認にならないこと、質問の後に一覧を書き換えると承認にならないこと、回答の後は同じ中身の一覧でも識別子が別になり、結果を受け取らずに打ち直すと同じ識別子になること、行き先の無い片付けの候補が混ざると一覧を保存しないこと、拒否の追記の途中で失敗するとどちらの記録も残らないこと、承認を拒否で覆した後の元の承認の再送で拒否が最新のまま残ること、`propose` と `answer` の結果がスキーマの検証を通ることを先に縛る
 
 ### Task 8: 追跡していないファイルを退避して片付ける `cleanup`
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/issues_decide.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/contracts/schemas/io/records.args.schema.json`、`plugins/ndf/tests/domains/records/test_issues_decide.py`、`plugins/ndf/tests/domains/records/test_issues_cmd.py`
-- **変更内容:** `cleanup`・`cleanup_resume`・`purge_rows` を作る。人の承認があるファイルだけを退避先へ移して照合し、`--purge` で照合済みの行だけを消す（決定 5）。`--purge` は一覧の契機（対象のスプリントのクリーンアップの完了か中止）を工程の記録で確かめ、消す直前に退避先のファイルの識別と SHA-256 を確かめ直す。スプリントを閉じる手順からの呼び出しは Task 12 で手順書に書く
+- **変更内容:** `cleanup`・`purge`・`cleanup_resume`・`purge_rows`・`list_disposal` を作る。人の承認があるファイルだけを退避先へ移して照合し、`--purge` で照合済みの行だけを消す（決定 5）。`--purge --machine` はスプリントの契機（クリーンアップの完了か中止）を工程の記録で確かめ、そのスプリントを契機にした一覧を扱い、消す直前に退避先のファイルの識別と SHA-256 を確かめ直す。消した後に、役目を終えた一覧のファイルと退避の記録を消す。スプリントを閉じる手順からの呼び出しは Task 12 で手順書に書く
 - **満たす受け入れ条件:** 13
-- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「`cleanup` の実行の条件と状態」「片付けの承認と退避」「追跡しているファイルの片付け」の行を先にテストにする。契機の前の `--purge` で何も消えないこと、途中で止めた `--purge` の打ち直しで残りだけが消えること、照合の後に退避先を編集した行が消えないことを含める
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テスト設計の「`cleanup` の実行の条件と状態」「片付けの承認と退避」「追跡しているファイルの片付け」の行を先にテストにする。契機の前の `--purge` で何も消えないこと、途中で止めた `--purge` の打ち直しで残りだけが消えること、照合の後に退避先を編集した行が消えないこと、行き先が消えた行を移さないこと、`--purge` の後に役目を終えた一覧のファイルが消え「衝突で保全」の行が残る一覧は残ることを含める
 
 ### Task 9: 用語集の参照と追跡していないファイルを移す
 
