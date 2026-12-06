@@ -197,24 +197,46 @@ def test_line_fits_does_not_start_security(fake) -> None:
 DELETE = [keychain.SECURITY, "delete-generic-password", "-a", "alice", "-s", SERVICE]
 
 
-def test_delete_names_the_item_by_account_and_service(fake) -> None:
+def test_delete_names_the_item_by_the_recorded_account(fake) -> None:
     f = fake(0)
-    assert keychain.delete(CONF, ENV, 120).kind == "ok"
+    assert keychain.delete(CONF, "alice", 120).kind == "ok"
+    assert [c["args"] for c in f.calls] == [DELETE]
+
+
+def test_delete_uses_the_recorded_account_not_the_current_user(fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    # USER の無い環境から再開しても、ログインのときに確定したアカウント名の項目を指す
+    monkeypatch.delenv("USER", raising=False)
+    f = fake(0)
+    assert keychain.delete(CONF, "alice", 120).kind == "ok"
     assert [c["args"] for c in f.calls] == [DELETE]
 
 
 def test_delete_treats_a_missing_item_as_deleted_without_other_lookups(fake) -> None:
     # 打ち直しも同じ主キーだけを指し、無ければ ok。サービス名だけでは消さず、探しもしない
     f = fake(44, 44)
-    assert keychain.delete(CONF, ENV, 120).kind == "ok"
-    assert keychain.delete(CONF, ENV, 120).kind == "ok"
+    assert keychain.delete(CONF, "alice", 120).kind == "ok"
+    assert keychain.delete(CONF, "alice", 120).kind == "ok"
     assert [c["args"] for c in f.calls] == [DELETE, DELETE]
+
+
+@pytest.mark.parametrize("account", ["", "al ice", "アリス", 'a"b'])
+def test_delete_refuses_an_account_that_names_no_item(fake, account: str) -> None:
+    f = fake(0)
+    assert keychain.delete(CONF, account, 120).kind == "failed"
+    assert f.calls == []
 
 
 def test_delete_returns_other_failures(fake) -> None:
     f = fake(36)
-    assert keychain.delete(CONF, ENV, 120).kind == "locked"
+    assert keychain.delete(CONF, "alice", 120).kind == "locked"
     assert len(f.calls) == 1
+
+
+def test_no_time_left_does_not_start_security(fake) -> None:
+    f = fake(0)
+    got = keychain.delete(CONF, "alice", 0)
+    assert (got.kind, got.code) == ("timeout", None)
+    assert f.calls == []
 
 
 @pytest.mark.parametrize(("code", "kind"), [(0, "ok"), (44, "not_found"), (36, "locked")])

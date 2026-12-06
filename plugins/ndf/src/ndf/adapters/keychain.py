@@ -2,7 +2,8 @@
 
 項目の名前は claude と同じ規則で組む（サービス名は設定ディレクトリの文字列のハッシュ、アカウント名は `USER`）。
 消すのは主キー（アカウント名とサービス名の組）の項目だけで、サービス名だけで消す分岐を持たない。サービス名は設定パスの
-ハッシュの先頭 32 ビットでオーナーを特定できないため（C4・Value 6）。
+ハッシュの先頭 32 ビットでオーナーを特定できないため（C4・Value 6）。消すときのアカウント名は今の `USER` から組み
+直さず、呼び手がログインのときに確定して記録した値を受け取る（`USER` の違う環境からの再開でも同じ項目を指す。Value 3）。
 資格情報の値は起動引数に出さず、`security -i` の標準入力にだけ 16 進（`-X`）で渡す（I5）。1 行の上限を超える行は
 起動引数へ切り替えず、`security` を起動せずに `too_long` を返す。終了コードと打ち切りは決定 8 の表の種類へ分ける。
 `security` の標準エラーは結果に入れない。待ちの上限は呼び手が `relay.keychain`・`relay.keychain-prompt` から渡す。
@@ -66,7 +67,10 @@ def _kind(code: int) -> str:
 
 
 def _run(args: list[str], stdin: Optional[str], seconds: float) -> Result:
-    """`/usr/bin/security` を打つ。上限を越えたらプロセスを止めて `timeout`（`subprocess.run` が止める）。"""
+    """`/usr/bin/security` を打つ。上限を越えたらプロセスを止めて `timeout`（`subprocess.run` が止める）。
+    上限が残っていなければ起動せずに `timeout`（子を起動してから打ち切りを判定させない）。"""
+    if seconds <= 0:
+        return Result("timeout")
     began = time.monotonic()
     try:
         done = subprocess.run([SECURITY, *args], input=stdin, capture_output=True, text=True, timeout=seconds, check=False)
@@ -130,10 +134,13 @@ def write(config_dir: str, environ: Mapping[str, str], payload: str, seconds: fl
     return Result(got.kind, code=got.code, seconds=got.seconds)
 
 
-def delete(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
-    """主キー（アカウント名とサービス名）の項目だけを消す。見つからなければ消えているとして `ok`。サービス名だけで
-    消す・探す分岐は持たない（オーナーを確かめられない項目に触れない。打ち直しも同じ項目だけを指す）。"""
-    got = _run(["delete-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)], None, seconds)
+def delete(config_dir: str, account: str, seconds: float) -> Result:
+    """主キー（`account` とサービス名）の項目だけを消す。`account` はログインのときに確定して記録したアカウント名で、
+    今の `USER` からは組み直さない。見つからなければ消えているとして `ok`。`account` が項目の名前として使えない値
+    （空・使えない文字）なら、対象を特定できないので `security` を起動せずに `failed`。"""
+    if not (account.isascii() and _ACCOUNT_OK.fullmatch(account)):
+        return Result("failed")
+    got = _run(["delete-generic-password", "-a", account, "-s", service_name(config_dir)], None, seconds)
     if got.kind == "not_found":
         return Result("ok", code=got.code, seconds=got.seconds)
     return Result(got.kind, code=got.code, seconds=got.seconds)
