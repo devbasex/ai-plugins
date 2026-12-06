@@ -41,14 +41,14 @@ plugins/ndf/
 
 | パス | 種類 | 役割 | 依存する先 | モジュール | 新設・変更する関数 |
 | --- | --- | --- | --- | --- | --- |
-| `domains/relay/procinfo.py` | 新設 | プロセスの親子・名前・実行ファイル・起動引数・作業ディレクトリを OS によらず読む | psutil | `procinfo` | `is_claude_name`・`parent_and_claude`・`is_claude`・`children_map`・`args`・`cwd_label`・`sweep_cmdlines`・`Sweep`・`shuts_out_others` |
+| `domains/relay/procinfo.py` | 新設 | プロセスの親子・名前・実行ファイル・起動引数・作業ディレクトリを OS によらず読む | psutil | `procinfo` | `is_claude_name`・`parent_and_claude`・`is_claude`・`children_map`・`args`・`cwd_label`・`sweep_cmdlines`・`Sweep`・`shuts_out_others`・`owner_only` |
 | `domains/relay/notice.py` | 変更 | ラッパーの子かを判定する | `procinfo` | `notice` | `first_claude`・`position`（`info` の型）。`_parent_and_name` を削除 |
 | `domains/relay/observe.py` | 変更 | レーンのシェルの数を数える | `procinfo` | `observe` | `live_shells`・`_is_conductor`（新設）。`process_children`・`_parent_of`・`_args` を削除 |
 | `domains/relay/hub.py` | 変更 | 子の一覧を読み直しごとに 1 度だけ組む | `procinfo` | `hub` | 呼ぶ先を `procinfo.children_map` へ替えるだけ（関数の仕様に書かない） |
 | `domains/relay/cli.py` | 変更 | 消えた作業ディレクトリの表示を出す | `procinfo` | `cli` | `_cwd`。定数 `PROC_CWD`・`DELETED_SUFFIX` を削除 |
 | `domains/relay/account_choice.py` | 変更 | 一時ファイルの残りを消す | `procinfo` | `account_choice` | `_sweep`・`_cmdlines`・`_blocked`（新設）。`_cmdline` を削除 |
 | `adapters/keychain.py` | 新設 | `security` コマンドで Keychain の項目を読み書きし、結果を種類へ分ける | 標準ライブラリ | `keychain` | `Result`・`service_name`・`account_name`・`default_keychain_path`・`reset_default_keychain_path`・`read`・`write`・`delete`・`exists`・`line_fits`・`_login_name`・`_run`・`_kind` |
-| `domains/relay/account_files.py` | 変更 | 資格情報の保存先を OS で選び、読む・置き換える・移す・消す | `keychain`・`account_registry` | `account_files` | `Target`・`keeps_in_keychain`・`check_target`・`read_auth`・`replace_auth`・`apply_pending`・`item_read`・`item_write`・`item_delete`・`item_absent`・`_guard`・`_shared_services` |
+| `domains/relay/account_files.py` | 変更 | 資格情報の保存先を OS で選び、読む・置き換える・移す・消す | `keychain`・`account_registry` | `account_files` | `Target`・`keeps_in_keychain`・`check_target`・`read_auth`・`replace_auth`・`apply_pending`・`pending_safe`・`mark_refused`・`item_read`・`item_write`・`item_delete`・`item_absent`・`_guard`・`_shared_services` |
 | `domains/relay/account_dir.py` | 変更 | 起動の前に資格情報と設定を確かめる | `account_files` | `account_dir` | `_check_credentials`・`check_account`・`credential_stamps`（新設）・`_probe_stamps`・`_where` |
 | `domains/relay/launch_inputs.py` | 変更 | 起動の前の確かめの結果を使い回す | `account_files`・`account_dir` | `launch_inputs` | `LaunchCache`・`Reader._probe`・`_recheck_due`（新設） |
 | `domains/relay/account_registry.py` | 変更 | 設定ディレクトリの文字列を 1 か所で決め、登録を外す | — | `account_registry` | `child_config_dir`（新設）・`pending_dir`（`account_login` から移す）・`remove_account`・`Removal` |
@@ -207,6 +207,7 @@ plugins/ndf/
 | `_sweep` | `domains/relay/account_choice.py` | 変更 | `(d: Path) -> None` | `d` をリンクをたどって 1 回だけ開き、列挙・有無の確認・削除をその記述子で行う。起動引数の一覧を `procinfo.sweep_cmdlines()` から得る。返りが None なら何も消さない。`blind_since` があり `procinfo.shuts_out_others(fd)` が偽なら何も消さない。候補ごとに `_blocked` を見て残すかを決める |
 | `key_target` | 同上 | 変更 | 変えない | 一時ファイルと固定用のファイルを書く前に `settings` を開き、`procinfo.shuts_out_others(fd)` が偽なら書かずに `key_record` を返す |
 | `shuts_out_others` | `domains/relay/procinfo.py` | 新設 | `(fd: int) -> bool` | 開いたディレクトリの `fd` を別の UID が辿れないと確かめられたら真。確かめる 3 つの項目と、呼ぶ libc のシンボルと構造体の組は、設計書の決定 3 のとおり。ACL と `fstatfs` は ctypes で libc を呼び、外部コマンドを起動しない。macOS でなければ確かめずに真 |
+| `owner_only` | 同上 | 新設 | `(fd: int) -> bool` | `shuts_out_others` の確かめの本体。オーナーとモードはどの OS でも確かめ、拡張 ACL とボリュームの所有権は macOS でだけ確かめる。`shuts_out_others` は macOS でだけこれを呼び、macOS の保留の置き場の確かめ（`account_files`）もこれを呼ぶ |
 | `_blocked` | 同上 | 新設 | `(stem: str, since: Optional[float]) -> bool` | 候補の名前の作り手の開始時刻が `since` 以前なら真（残す）。`since` が None なら偽 |
 | `_cmdlines`・`_cmdline` | 同上 | 削除 | — | `procinfo.sweep_cmdlines` に替える |
 
@@ -303,8 +304,11 @@ plugins/ndf/
 | `read_auth` | 同上 | 変更 | `(local: Fixed, target: Target) -> Union[tuple[dict[str, Any], Seen], str]` | 引数 `target` を足す。返りの 2 つ目 `Seen` は、Linux は `os.stat_result`、macOS は `oauth_hash`（`claudeAiOauth` の全体の SHA-256。新設）の値。以下、組はアクセストークンとリフレッシュトークンの 2 つを指す。呼び手は中身を見ない。理由の符号に `keychain_unavailable` を足す |
 | `replace_auth` | 同上 | 変更 | `(local: Fixed, target: Target, seen: Seen, oauth: dict[str, Any], body: dict[str, Any]) -> bool` | 引数 `target` を足す。macOS は書く直前に項目を読み直し、`oauth_hash` が `seen` と同じときだけ書く |
 | `apply_pending` | 同上 | 変更 | `(generation: str, local: Fixed, target: Target) -> str` | 引数 `target` を足し、`read_auth`・`replace_auth` へ渡す。保留のファイルは Keychain の外にあるので、読むのに `security` を打たない。結果だけを返す。判定は `apply_pending_read` と同じ |
-| `apply_pending_read` | 同上 | 新設 | `(generation: str, local: Fixed, target: Target) -> Applied` | 保留を当て、結果（`written`・`none`・`kept`・`unwritable`）を `Applied(result, auth, pending)` で返す。`written` では `auth` を返さず、呼び手は当てた後の資格情報を読み直す。保留が不要と判定された場合（`none`）、当てずに残した旧版の保留の場合（`none`）、行の上限を超えて書き込みを試さなかった場合（`unwritable`）は、確かめに読んだ資格情報を `auth` に返す。保留を読めない・書く直前に別の更新を見つけた・書き込みに失敗した場合は `kept` で、`auth` を返さず、呼び手はその回の取得を見送る。`unwritable` では、macOS で設定ディレクトリがこの利用者だけの場所と確かめられたときだけ、保留の新しい `claudeAiOauth` を `pending` に返す。判定は設計文書の「使用率の取得でのトークンの更新」の順（今の組が `base` と違えば捨てる。新しい組の保留は当てる。組の変わらない保留は今の全体が `before` と同じときだけ当てる。`before` の無い旧版の保留で組が同じなら、今と同じか、期限が今より前で期限のほかは今と同じなら捨てる。期限が今より前でほかの欄が違えば当てずに消さずに残す。そうでなければ当てる）。当てる中身の書き込みの 1 行が上限を超えれば、書かずに保留を残して `unwritable`。印は残さず、毎回読んだ中身で測り直す |
-| `write_pending` | 同上 | 変更 | `(local: Fixed, generation: str, before: dict[str, Any], oauth: dict[str, Any]) -> bool` | 3 つ目を元の組から元の `claudeAiOauth` に替える。`base` には今までと同じく元の組の `pair_hash`、新しく足す `before` には元の全体の `oauth_hash` を書く。macOS では、書く前に設定ディレクトリの所有者が実行中の利用者で、グループとほかの利用者の権限・拡張 ACL が無く、所有権を無視するボリュームでないことを確かめ、確かめられなければ書かずに偽 |
+| `apply_pending_read` | 同上 | 新設 | `(generation: str, local: Fixed, target: Target) -> Applied` | 保留を当て、結果（`written`・`none`・`kept`・`unwritable`・`untrusted`・`refused`）を `Applied(result, auth, pending)` で返す。macOS では保留のファイルを読む前に、設定ディレクトリと開いた保留のファイルを確かめる（確かめる中身と扱いは設計文書の「使用率の取得でのトークンの更新」の、macOS の保留の置き場の確かめの段落が正本）。確かめられなければ、保留を読まず・当てず・消さずに残し、今の資格情報を読んで `untrusted` で `auth` に返す（読めなければ `kept`）。保留の `refused` が今の保留と Keychain のアクセストークンの組と一致すれば、当てずに残して `refused` で `auth` に返す。`written` では `auth` を返さず、呼び手は当てた後の資格情報を読み直す。保留が不要と判定された場合（`none`）、当てずに残した旧版の保留の場合（`none`）、行の上限を超えて書き込みを試さなかった場合（`unwritable`）、`untrusted`・`refused` の場合は、確かめに読んだ資格情報を `auth` に返す。保留を読めない・書く直前に別の更新を見つけた・書き込みに失敗した場合は `kept` で、`auth` を返さず、呼び手はその回の取得を見送る。`unwritable` では、保留の新しい `claudeAiOauth` を `pending` に返す（置き場の確かめは読む前に済んでいる）。判定は設計文書の「使用率の取得でのトークンの更新」の順（今の組が `base` と違えば捨てる。新しい組の保留は当てる。組の変わらない保留は今の全体が `before` と同じときだけ当てる。`before` の無い旧版の保留で組が同じなら、今と同じか、期限が今より前で期限のほかは今と同じなら捨てる。期限が今より前でほかの欄が違えば当てずに消さずに残す。そうでなければ当てる）。当てる中身の書き込みの 1 行が上限を超えれば、書かずに保留を残して `unwritable`。印は残さず、毎回読んだ中身で測り直す |
+| `write_pending` | 同上 | 変更 | `(local: Fixed, generation: str, before: dict[str, Any], oauth: dict[str, Any]) -> bool` | 3 つ目を元の組から元の `claudeAiOauth` に替える。`base` には今までと同じく元の組の `pair_hash`、新しく足す `before` には元の全体の `oauth_hash` を書く。macOS では、書く前に設定ディレクトリを確かめ（設計文書の「使用率の取得でのトークンの更新」の、macOS の保留の置き場の確かめの段落が正本）、確かめられなければ書かずに偽を返す。呼び出した `_keep` が `unsaved` を返す |
+| `pending_safe` | 同上 | 新設 | `(local: Fixed) -> bool` | macOS で設定ディレクトリが保留の置き場として信じられるか（`procinfo.owner_only`）。Linux は開き直さずに真。`_refresh_check` が更新の API を呼ぶ前に使う（設計文書の「使用率の取得でのトークンの更新」の、macOS の保留の置き場の確かめの段落が正本） |
+| `mark_refused` | 同上 | 新設 | `(generation: str, local: Fixed, pending: dict[str, Any], item: dict[str, Any]) -> bool` | 呼ぶ側が登録の排他を持つ。更新の排他を取り、置き場を確かめ、保留が同じ世代で同じ `claudeAiOauth` のままなら、`refused`（`refused_hash(pending, item)`）を書き足して真。保留が置き換わっていれば書かない |
+| `refused_hash` | 同上 | 新設 | `(pending: Mapping[str, Any], item: Mapping[str, Any]) -> str` | GET で送った 2 つのアクセストークンの組の `pair_hash`。期限やリフレッシュトークンを含めない |
 | `oauth_hash` | 同上 | 新設 | `(oauth: Any) -> str` | `claudeAiOauth` をキーの順に並べた JSON の SHA-256。辞書でなければ空の文字列。`pair_hash`（組の SHA-256）は保留の `base` のために残す |
 | `item_read` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 登録用。対象の項目を読み、`Result` か `check_target` の拒否の符号を返す。上限は `relay.keychain-prompt` |
 | `item_write` | 同上 | 新設 | `(target: Target, body: dict[str, Any]) -> Union[keychain.Result, str]` | 登録用。本登録の項目へ `body` を書く。書く前に `check_target` を通す |
@@ -601,7 +605,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_refresh_check` | `domains/relay/accounts.py` | 変更 | 変更なし | 書き込みの 1 行に収まらない保留（`unwritable`）が残っていれば、元の組で更新し直さずに `skipped` を返す。更新の API を呼ぶ前の読み直しで、macOS では今の中身を書き込みの 1 行にしたときに、`claudeAiOauth` が今の倍の長さまで伸びても `keychain.line_fits` に収まるかを `account_files.refresh_fits` で見る。収まらなければ `skipped` を返し、更新を claude 自身に任せる |
+| `_refresh_check` | `domains/relay/accounts.py` | 変更 | 変更なし | 当てずに残した保留（`unwritable`・`untrusted`・`refused`）が残っていれば、元の組で更新し直さずに `skipped` を返す。更新の API を呼ぶ前の読み直しで、macOS では今の中身を書き込みの 1 行にしたときに、`claudeAiOauth` が今の倍の長さまで伸びても `keychain.line_fits` に収まるかを `account_files.refresh_fits` で見る。収まらなければ `skipped` を返し、更新を claude 自身に任せる。続けて macOS では `account_files.pending_safe` で保留の置き場を確かめ、確かめられなければ POST を送らずに `skipped` を返す（設計文書の「使用率の取得でのトークンの更新」の、macOS の保留の置き場の確かめの段落が正本） |
 | `_refresh_apply` | 同上 | 変更 | `(f, before, got, new) -> tuple[str, Optional[dict]]`（`before` は POST に使った元の `claudeAiOauth`） | `Target(store, name, environ)` を作って `read_auth`・`replace_auth` へ渡す。最初の `read_auth` が `keychain_unavailable` で、世代が同じ・保存先が専用・`got == "ok"` で `new` があるときは、書き込みを試さずに `_keep` で保留に書く。組が元のままでも、応答の組も元と同じで `claudeAiOauth` の全体が `before` と違えば、POST の間に書かれた値を残して書かない（`fresh` か `changed`）。書けなかったときの分類を `_reread` に任せる |
 | `_reread` | 同上 | 変更 | `(f, before, new) -> tuple[str, Optional[dict]]` | 読み直した中身を次の順に判定する。一時的に Keychain を読めない（`keychain_unavailable`）なら保留への書き込みを試し、書ければ `ok`、書けなければ `unsaved`。`not_account_local` はそのまま返し、項目が無ければ `changed`。`claudeAiOauth` の全体が応答と一致すれば `ok`（保留を書かない）。元の組が残っていれば保留に書いて `ok`（応答の組が元の組と同じときも、全体が一致しなければここ。ただし全体が `before` と違えば、後から書かれた値を残して `fresh` か `changed`）。新しい組だけが一致すれば `ok`（保留を書かない）。それ以外の組なら `fresh` か `changed` |
 | `_keep` | 同上 | 変更 | `(local, f, before, new) -> tuple[str, Optional[dict]]` | 保留へ書く。元の組に替えて元の `claudeAiOauth` を `write_pending` へ渡す。責務は変えない |
@@ -621,8 +625,10 @@ plugins/ndf/
 | `_refresh_apply`・`_reread` | 成功の応答の組も元の組と同じで、POST の間に同じ組のまま期限などが書かれた | claude 自身の更新 | 応答の組と元の組の比較と、`claudeAiOauth` の全体と `before` の比較 | 応答を書かず、保留にも書かずに `fresh` か `changed` | 無し | 後から書かれた値を使う |
 | `_refresh_apply` | 成功の応答の組が新しく、元の組の期限などが POST の間に変わった | claude 自身の期限の書き込み | 応答の組と元の組の比較 | 元の組が残っていれば、Keychain への書き込みを試す（元の組の期限の変更は応答を捨てる理由にしない） | 無し | 書き込みが偽なら `_reread` が扱う |
 | `_reread` | 書き込みが偽の後の読み直しで、元の組が残っている（応答の組は新しい） | 書き込みの失敗 | 読み直した組と元の組の比較 | Keychain へ書き直さず、応答を保留へ保存する（書ければ `ok`、書けなければ `unsaved`） | `unsaved` は取得の記録の `error` | 次の確かめで `apply_pending` が当てる |
-| `write_pending` | macOS で設定ディレクトリをほかの利用者が読める・確かめられない | 権限・ACL・所有権を無視するボリューム | 書く前の確かめ | 保留を書かずに偽。呼び手は `unsaved` | `unsaved` は取得の記録の `error` | 置き場を直せば次の更新で書ける |
-| `_credentials`・`_fetch_locked` | 保留のトークンで GET して 401 | 保留のトークンが取り消された | GET の状態 | 同じ確かめで読んだ Keychain のトークンが使えれば、読み直さず更新の POST も送らずに、それで 1 回だけ取り直す | 取り直した結果 | 無し |
+| `write_pending` | macOS で設定ディレクトリをほかの利用者が読める・確かめられない | 権限・ACL・所有権を無視するボリューム | 書く前の確かめ | `write_pending` は保留を書かずに偽を返し、呼び出した `_keep` が `unsaved` を返す | `unsaved` は取得の記録の `error` | 更新の API を呼ぶ前の確かめを通った後に置き場が変わった場合だけ起きる。置き場を直しても、元のリフレッシュトークンが更新で無効になっていれば、claude 自身の更新か再ログインが要る |
+| `_refresh_check` | macOS で保留の置き場を確かめられない | 権限・ACL・所有権を無視するボリューム | `pending_safe` の偽 | 更新の POST を送らずに `skipped` | 無し | claude 自身が更新する。置き場を直せば次の取得で更新できる |
+| `apply_pending_read` | macOS で設定ディレクトリか保留のファイルを確かめられない | 権限・ACL・所有権を無視するボリューム・ファイルのモード | `owner_only` の偽 | 保留を読まず・当てず・消さずに `untrusted`。今の資格情報で取得し、更新の API を呼ばない | 無し | 置き場とファイルを直せば次の確かめで当てる |
+| `_credentials`・`_fetch_locked` | 保留のトークンで GET して 401 | 保留のトークンが取り消された | GET の状態 | 同じ確かめで読んだ Keychain のトークンが使えて、そのアクセストークンが保留と違えば、読み直さず更新の POST も送らずに、それで 1 回だけ取り直す。同じなら取り直さない。取り直して取れたら、`_settle` が同じ登録の排他の中で `mark_refused` を呼び、保留に `refused` を書き足す（取得の記録 `relay-usage-fetch` の欄は増やさない） | 取り直した結果 | 2 つのアクセストークンが変わらない間、`apply_pending_read` が `refused` を返し、Keychain のトークンだけで取る。保留を当てるか捨てると印も消える |
 | `apply_pending_read` | 当てる中身が書き込みの 1 行に収まらない | ほかの欄（`mcpOAuth` など）か応答が大きい | `write_fits` | 書かずに保留を残して `unwritable`。使用率の取得は、保留のトークンが期限内で `scopes` に `user:profile` がある（`scopes` 欄が無い場合は送るときの確かめと同じく持つとみなす）ならそれで取得し、期限切れかスコープが無ければ Keychain のトークンで取得する。どちらも更新の API を呼ばず、保留を確かめ直さない | 無し | 次の確かめで測り直し、収まれば当てる。組が変われば捨てる |
 | `_reread` | 保留に書けない | 容量・I/O | `write_pending` の偽 | 今の `unsaved` の扱い | 今と同じ | 今と同じ |
 
@@ -631,7 +637,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_reread` | 読み直しが新しい組なら保存せず `ok`、元の組なら保存して `ok` | 3 つ目の組なら保存せず `fresh` か `changed`。組の変わらない応答で、全体が `before` と違えば保存せず `fresh` か `changed` | 打ち切り・ロックで読めなければ保存して `ok`。`not_account_local` では保存しない |
-| `apply_pending_read` | 新しい組の保留を当てて `written` を返し、取得は当てた後の資格情報を読む。保留が不要と判定された場合と、行の上限を超えて書き込みを試さなかった場合は、確かめに読んだ資格情報を返し、取得は読み直さない。書く直前に別の更新を見つけた・書き込みに失敗した場合は `kept` で、取得を見送る | 元の組の期限だけが変わっても新しい組の保留は当てる。組の変わらない保留は全体が `before` と違えば捨てる。`before` の無い旧版の保留も当てる。ただし組が同じで期限が今より前の旧版の保留は、期限のほかが今と同じなら捨て、スコープなどが違えば当てずに消さずに残す | 新しい組が既に保存されていれば書かずに捨てる。1 行に収まらなければ残して `unwritable`。ほかの欄が短くなれば当てる |
+| `apply_pending_read` | 新しい組の保留を当てて `written` を返し、取得は当てた後の資格情報を読む。保留が不要と判定された場合と、行の上限を超えて書き込みを試さなかった場合は、確かめに読んだ資格情報を返し、取得は読み直さない。書く直前に別の更新を見つけた・書き込みに失敗した場合は `kept` で、取得を見送る | 元の組の期限だけが変わっても新しい組の保留は当てる。組の変わらない保留は全体が `before` と違えば捨てる。`before` の無い旧版の保留も当てる。ただし組が同じで期限が今より前の旧版の保留は、期限のほかが今と同じなら捨て、スコープなどが違えば当てずに消さずに残す | 新しい組が既に保存されていれば書かずに捨てる。1 行に収まらなければ残して `unwritable`。ほかの欄が短くなれば当てる。macOS で設定ディレクトリか保留のファイルを確かめられなければ、壊れた保留も読まず消さずに `untrusted`。`refused` が今のアクセストークンの組と一致すれば、収まっても当てずに `refused` |
 | `_refresh_apply` | 組が変わっていれば書かない | 使っている子がいるアカウントは更新しない | 書き込みの失敗で新しいトークンが保留に残る。最初の読み直しがロックで失敗すると、`replace_auth` を一度も呼ばずに保留に残る |
 | `_refresh_check` | 収まる中身なら更新へ進む | 収まらない中身なら更新の API を呼ばずに `skipped` | — |
 

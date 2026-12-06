@@ -795,6 +795,7 @@ def _put_pending(w: dict, before: dict, oauth: dict, **extra) -> None:
     af = ad.account_files
     pending = {"generation": "g2", "base": af.pair_hash(before["accessToken"], before["refreshToken"])}
     _write_json(_pending(w), {**pending, "before": af.oauth_hash(before), "claudeAiOauth": oauth, **extra})
+    os.chmod(_pending(w), 0o600)  # `write_pending` と同じく本人だけが読み書きできる
 
 
 def test_5138_macos_pending_that_does_not_fit_is_kept_without_relogin_or_retry(mac_world):
@@ -883,15 +884,50 @@ def test_5138_macos_pending_token_rejected_with_401_falls_back_to_the_item_token
     assert item.reads == 1  # 保留も項目も読み直さない
 
 
-def test_5138_macos_rejected_pending_token_is_not_sent_again_while_nothing_changed(mac_world):
+def test_5138_macos_rejected_pending_token_is_not_sent_again_while_the_access_tokens_stay(mac_world):
     item = mac_world["item"]
     item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
     _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": [*SCOPES, "x" * 5000]})
     api = _Api(usage=[(401, {}), (200, _usage_body())])
     assert _fetch(mac_world, api, _Clock()).error is None
+    item.body["claudeAiOauth"] = {**item.body["claudeAiOauth"], "expiresAt": LATER * 1000 + 1}  # アクセストークンは同じまま期限だけ変わる
     assert _fetch(mac_world, api, _Clock(), force=True).error is None
     assert api.gets == [f"Bearer {NEW_ACCESS}", f"Bearer {ACCESS}", f"Bearer {ACCESS}"]
-    assert _pending(mac_world).exists()  # 次の確かめでも当てられるかを見る
+    assert "refused" in json.loads(_pending(mac_world).read_text(encoding="utf-8"))  # 印は保留の中に置き、保留と一緒に消える
+    assert set(_record(mac_world)) == {"at", "fetched_at", "error", "spend_limit_reached", "windows"}  # 取得の記録は増やさない
+
+
+def test_5138_macos_rejected_pending_is_not_applied_once_it_fits(mac_world):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
+    item.body["mcpOAuth"] = {"server": "x" * 1200}
+    _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": [*SCOPES, "y" * 1200]})
+    _fetch(mac_world, _Api(usage=[(401, {}), (200, _usage_body())]), _Clock())
+    item.body["mcpOAuth"] = {"server": "short"}  # 1 行に収まるようになった
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock(), force=True).error is None
+    assert item.writes == [] and _pending(mac_world).exists()  # 使用率の API が拒んだトークンで項目を上書きしない
+    assert api.gets == [f"Bearer {ACCESS}"]
+
+
+def test_5138_macos_pending_in_an_untrusted_dir_is_not_read_or_removed(mac_world):
+    _pending(mac_world).write_text("{broken", encoding="utf-8")  # 壊れた保留でも、置き場を信じられなければ消さない
+    os.chmod(mac_world["acc"], 0o755)
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert _pending(mac_world).read_text(encoding="utf-8") == "{broken" and api.gets == [f"Bearer {ACCESS}"]
+
+
+def test_5138_macos_pending_file_that_others_could_change_is_not_used(mac_world):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
+    _put_pending(mac_world, item.body["claudeAiOauth"], _oauth(NEW_ACCESS, NEW_REFRESH, LATER))
+    os.chmod(_pending(mac_world), 0o666)  # ディレクトリは本人だけでも、ファイルはほかの利用者が書き換えうる
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert item.writes == [] and _pending(mac_world).exists() and api.gets == [f"Bearer {ACCESS}"]
 
 
 def test_5138_macos_pending_with_the_same_access_token_is_not_retried_after_401(mac_world):
