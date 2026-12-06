@@ -2,7 +2,7 @@
 起動引数・作業ディレクトリ・掃除に使う起動引数の一覧を返す。
 
 親ごとの子の一覧と起動引数は、Linux では `/proc/<pid>/stat`・`/proc/<pid>/cmdline` を 1 回ずつ直に読み、macOS では psutil で読む。
-psutil は Linux で、起動引数をテキストとして読んで CR を LF に変え（パスを照合できなくなる）、親の pid を読むたびに生存の確認で `stat` を
+psutil は Linux で、起動引数をテキストとして読んで CR を LF に変え（パスを突き合わせられなくなる）、親の pid を読むたびに生存の確認で `stat` を
 読み直す（PID あたり初回 3 回・再取得 2 回）ため使わない。親の pid と名前・実行ファイル・作業ディレクトリは、どちらの OS も psutil で読む。
 
 読めなかったプロセスは次の 4 つに分ける（設計書の「読めないプロセスの扱い」）。この分けはこのファイルだけが持ち、呼び手は返りの `None` と
@@ -107,11 +107,11 @@ def _proc_pids() -> list[int]:
 def _proc_parents() -> Iterator[tuple[int, Optional[int]]]:
     """Linux の pid（小さい順）と親の pid（`/proc/<pid>/stat` を 1 回だけ読む）。`stat` を読めないプロセスの親は None。"""
     pids = _proc_pids()
-    pids.sort()  # 子の一覧の小さい順は契約なので、ここでだけ並べる。受け取ったリストをその場で並べ、コピーを作らない
+    pids.sort()  # 子の一覧の小さい順は返りの形の決まりなので、ここでだけ並べる。受け取ったリストをその場で並べ、コピーを作らない
     for pid in pids:
         try:
             stat = (PROC / str(pid) / "stat").read_bytes()
-        except OSError:  # noqa: NDF401 ファイル: 終わった・他のユーザーのプロセス（hidepid）は数えない
+        except OSError:  # 終わった・他のユーザーのプロセス（hidepid）は数えない
             yield pid, None
             continue
         fields = stat.rpartition(b")")[2].split()  # `pid (comm) state ppid …`。comm は括弧や空白を含み得る

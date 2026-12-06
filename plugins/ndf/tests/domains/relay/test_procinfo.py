@@ -27,7 +27,7 @@ class FakeProc:
 
     def _get(self, key, default=None):
         value = self.fields.get(key, default)
-        if callable(value) and not isinstance(value, type):  # 呼ばれた時の副作用（PID の再利用など）を起こす
+        if callable(value) and not isinstance(value, type):  # 呼ばれた時の副作用（PID の再利用など）を再現する
             value = value()
         if isinstance(value, type) and issubclass(value, psutil.Error) and value is not psutil.Error:
             raise value(self.pid)  # psutil の例外は pid を要る
@@ -243,7 +243,7 @@ def test_5138_args_is_none_when_unreadable_on_linux(proc):
 
 
 def test_5138_sweep_keeps_a_carriage_return_in_a_path_on_linux(proc):
-    """r1-2: psutil はテキストで読んで CR を LF に変える。掃除はパスの文字列をそのまま照合できなければならない。"""
+    """r1-2: psutil はテキストで読んで CR を LF に変える。掃除はパスの文字列をそのまま突き合わせられなければならない。"""
     proc(10, cmdline=b"claude\0--settings\0/state/a\rb/settings.json\0")
     assert procinfo.sweep_cmdlines() == procinfo.Sweep([["claude", "--settings", "/state/a\rb/settings.json"]], None)
     assert procinfo.args(10) == ["claude", "--settings", "/state/a\rb/settings.json"]
