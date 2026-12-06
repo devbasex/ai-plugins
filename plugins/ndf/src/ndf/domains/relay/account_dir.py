@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple, Optional, Sequence, Union
 
+from ndf.adapters import keychain
 from ndf.contracts import facts, limits
 from ndf.domains.relay import account_files, claude_args, key_helper
 from ndf.domains.relay import account_registry as reg
@@ -45,6 +46,7 @@ from ndf.domains.relay.account_sync import ONBOARDING_KEYS as ONBOARDING_KEYS
 from ndf.domains.relay.account_sync import SHARED_KEYS as SHARED_KEYS
 from ndf.domains.relay.account_sync import sync_config as sync_config
 
+RECHECK_LIMIT = "relay.keychain-recheck"  # macOS の判定を使い回す上限と、既定の Keychain のパスを引き直す間隔（秒）
 LEGACY_CONFIG_FILE = reg.LEGACY_CONFIG_FILE
 REMOTE_SETTINGS = "remote-settings.json"  # 管理の設定をサーバーから取った写し
 # 実効値の出所の名札のうち、子が受け取った環境そのものを指すもの（設定の層が出所でない）
@@ -659,12 +661,13 @@ def check_config(local: Local, registered: reg.Account) -> Optional[str]:
     return None
 
 
-def _check_credentials(local: Local) -> Optional[str]:
-    try:
-        cred = _read_fixed(local, reg.CRED_FILE, local.account / reg.CRED_FILE)
-    except _Outside:
-        return NOT_LOCAL
-    oauth = cred.get("claudeAiOauth") if isinstance(cred, dict) else None
+def _check_credentials(local: Local, target: account_files.Target) -> Optional[str]:
+    got = account_files.read_auth(local, target)  # 保存先（Linux は認証ファイル、macOS は Keychain の項目）の関数で読む
+    if got == NOT_LOCAL and not account_files.keeps_in_keychain() and local.ids.get(reg.CRED_FILE) is None:
+        return "no_credentials"  # 確かめの時点で認証ファイルが無かった（置き換えられたのではない）
+    if isinstance(got, str):
+        return got
+    oauth = got[0].get("claudeAiOauth")
     if not isinstance(oauth, dict) or not _filled(oauth.get("accessToken")):
         return "no_credentials"
     if not _filled(oauth.get("refreshToken")):
@@ -676,6 +679,15 @@ def _filled(v: Any) -> bool:
     return isinstance(v, str) and v != ""
 
 
+def credential_stamps(account: Path) -> dict[str, Optional[tuple]]:
+    """資格情報の源のスタンプ。Linux は認証ファイル、macOS は既定の Keychain のファイル（引けなければ空で、読み直しは時刻だけで決まる）。"""
+    if not account_files.keeps_in_keychain():
+        cred = account / reg.CRED_FILE
+        return {str(cred): stat_stamp(cred)}
+    path = keychain.default_keychain_path(limits.seconds(account_files.QUIET_LIMIT), limits.seconds(RECHECK_LIMIT))
+    return {} if path is None else {str(path): stat_stamp(path)}
+
+
 def check_account(
     store: Path,
     account: Path,
@@ -683,16 +695,17 @@ def check_account(
     shared: Path,
     shared_file: Path,
     launch: Launch,
+    target: account_files.Target,
 ) -> Union[Checked, str]:
     """起動の前の確かめ（読むだけ）。実体 → 認証ファイル → 設定ファイルの形式と本人 → 認証の上書きの順に見る。
 
     `shared_file` は親の環境から解いた共有側の設定ファイル、`launch` は子が受け取る環境・作業ディレクトリ・起動引数。通れば `Checked`、
     使えなければ最初に外れた理由の符号を `Refused`（`str`）で返す。`Refused` は判定に当たった項目名と使った源の `stamps` を持つ。"""
-    own = {str(p): stat_stamp(p) for p in (account / reg.CRED_FILE, config_file(account, True))}
+    own = {**credential_stamps(account), str(config_file(account, True)): stat_stamp(config_file(account, True))}
     local = check_local(store, account, shared_file)
     if isinstance(local, str):
         return Refused(local, stamps=own)
-    reason = _check_credentials(local) or check_config(local, registered)
+    reason = _check_credentials(local, target) or check_config(local, registered)
     if reason:
         return Refused(reason, stamps=own)
     resolved = effective_env(launch.env, account, launch.cwd, launch.argv, planned_links(shared, account)["settings.json"])
@@ -754,7 +767,8 @@ def _registered(store: Path, name: str) -> Optional[reg.Account]:
 
 def _probe_stamps(account: Path) -> dict[str, Optional[tuple]]:
     """判定に使う源の `stamps`。`account.json`・認証ファイル・設定ファイルの `stat` と、`projects`・`settings.json` の `lstat` と `stat`。"""
-    out = {str(p): stat_stamp(p) for p in (account / reg.ACCOUNT_FILE, account / reg.CRED_FILE, config_file(account, True))}
+    out = {str(p): stat_stamp(p) for p in (account / reg.ACCOUNT_FILE, config_file(account, True))}
+    out.update(credential_stamps(account))
     for item in ("projects", "settings.json"):
         p = account / item
         out[f"{p} (lstat)"] = _of(os.lstat(p)) if os.path.lexists(p) else None
@@ -777,7 +791,7 @@ def ready(store: Path, name: str, environ: Mapping[str, str], launch: Launch) ->
     registered = _registered(store, name)
     if registered is None:
         return Probe(name, "not_registered", stamps)
-    got = check_account(store, w.account, registered, w.shared, w.shared_file, launch)
+    got = check_account(store, w.account, registered, w.shared, w.shared_file, launch, w.target)
     if isinstance(got, str):  # 失敗の返りは `Refused`（判定に使った源の `stamps` を持つ）
         return Probe(name, str(got), {**stamps, **getattr(got, "stamps", {})})
     stamps.update(got.resolved.stamps)
@@ -911,7 +925,7 @@ def _checked(w: _Where, registered: reg.Account, launch: Launch) -> Union[Checke
         local = check_local(w.store, w.account, w.shared_file)
         if not isinstance(local, str):
             apply_pending(registered.generation, local, w.target)
-    got = check_account(w.store, w.account, registered, w.shared, w.shared_file, launch)
+    got = check_account(w.store, w.account, registered, w.shared, w.shared_file, launch, w.target)
     if isinstance(got, str) and got in RELOGIN_REASONS:
         with suppress(reg.AccountError, OSError):  # noqa: NDF402 ファイル: `needs_relogin` を書けなくても起動は同じ理由で飛ばす（次の起動で試す）
             reg.mark_relogin(w.store, w.name)

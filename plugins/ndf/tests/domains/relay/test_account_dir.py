@@ -42,7 +42,8 @@ def _stamp(path: Path) -> tuple[int, bytes]:
 def _check(w: dict, name: str = "work1", env=None, argv=("claude",)):
     registered = reg.load(w["store"], name)
     launch = ad.Launch(env or {}, w["cwd"], list(argv))
-    return ad.check_account(w["store"], w["store"] / name, registered, w["shared"], w["shared_file"], launch)
+    target = ad.account_files.Target(w["store"], name, {"CLAUDE_CONFIG_DIR": str(w["shared"])})
+    return ad.check_account(w["store"], w["store"] / name, registered, w["shared"], w["shared_file"], launch, target)
 
 
 def _overrides(w: dict, env=None, argv=("claude",), cwd=None):

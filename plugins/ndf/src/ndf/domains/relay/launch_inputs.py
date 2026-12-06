@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import math
 import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping, NamedTuple, Optional, Sequence
 
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
-from ndf.domains.relay import account_choice, account_decide, account_dir, accounts, session_env
+from ndf.contracts import limits
+from ndf.domains.relay import account_choice, account_decide, account_dir, account_files, accounts, session_env
 from ndf.domains.relay import account_registry as reg
 
 LSTAT = " (lstat)"  # `account_dir.ready` のスタンプのキーの末尾（その名前は lstat で比べる）
@@ -39,6 +41,7 @@ class LaunchCache(NamedTuple):
 
     stamps: dict[str, Optional[tuple]]
     result: Optional[str]
+    at: float = 0.0  # 判定を作った時刻（`time.monotonic()`。macOS の読み直しの比べに使う）
 
 
 @dataclass
@@ -81,6 +84,11 @@ class Inputs:
 def _stat(key: str) -> Optional[tuple]:
     lstat = key.endswith(LSTAT)
     return account_dir.stat_stamp(key[: -len(LSTAT)] if lstat else key, lstat)  # 作る側と同じ形で比べる
+
+
+def _recheck_due(old: LaunchCache) -> bool:
+    """macOS で、判定を作ってから `relay.keychain-recheck` を過ぎたか（成功も `keychain_unavailable` も同じ。Linux は常に偽）。"""
+    return account_files.keeps_in_keychain() and time.monotonic() - old.at >= limits.seconds(account_dir.RECHECK_LIMIT)
 
 
 def stamp(path: Path) -> Optional[tuple]:
@@ -242,9 +250,10 @@ class Reader:
         return same and environ_of().get("PATH") == base
 
     def _probe(self, acc: reg.Account, old: Optional[LaunchCache]) -> LaunchCache:
-        if old is not None and unchanged(old.stamps):
+        if old is not None and unchanged(old.stamps) and not _recheck_due(old):
             return old
         child = session_env.child_env(self.environ, self.state_dir, None, decided=True)
         launch = account_choice.launch_of(child, self.store, self.state_dir, acc, self.cwd, self.argv)
         got = account_dir.ready(self.store, acc.name, self.environ, launch)
-        return LaunchCache(got.stamps, got.reason)
+        return LaunchCache(got.stamps, got.reason, time.monotonic())
+
