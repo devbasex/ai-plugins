@@ -7,14 +7,16 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+import psutil
 import pytest
 
-from ndf.domains.relay import observe
+from ndf.domains.relay import observe, procinfo
 from ndf.progress import lane, plan, store
 from ndf.progress.lane import launch, liveness
 from ndf.progress.lane.types import LaneRow
 from ndf.progress.plan import run, run_decide
 from plan_decls import REPO
+from proc_fakes import fake_mac
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
 from ndf.progress.plan.run_decide import LANE_STALLED, RunState, Stall
@@ -124,8 +126,18 @@ def _stamp(text):
 CONDUCTOR_AT = "2026-11-23T00:00:00+00:00"
 
 
-def _judged(tmp_path, tasks, *, subagent_at=None, live=0, seen_at=None, now_after=0.0, reply="r0"):
-    """会話の記録・活動の記録・/proc を一時ディレクトリに組み、conductor の最後の応答から `now_after` 秒後に判定する。"""
+@pytest.fixture
+def mac(tmp_path, monkeypatch):
+    """`/proc` の無い macOS の経路（psutil の返りの差し替え。#5138 の受け入れ条件 5）。`/proc` を読めば無いディレクトリで失敗する。"""
+    monkeypatch.setattr(procinfo, "PROC", tmp_path / "no-proc")
+    return fake_mac(monkeypatch)
+
+
+def _judged(tmp_path, mac, tasks, *, subagent_at=None, live=0, seen_at=None, now_after=0.0, reply="r0"):
+    """会話の記録・活動の記録を一時ディレクトリに、プロセスの一覧を psutil の差し替えに組み、conductor の最後の応答から `now_after` 秒後に判定する。
+
+    conductor は macOS のネイティブインストールの claude（名前がバージョン・起動引数を読めない）にする。
+    """
     environ = {"CLAUDE_CONFIG_DIR": str(tmp_path / "cfg")}
     cwd = Path("/w")
     transcript = observe.transcript_path(environ, cwd, "sid")
@@ -137,13 +149,12 @@ def _judged(tmp_path, tasks, *, subagent_at=None, live=0, seen_at=None, now_afte
     (wrapper / "activity.json").write_text(
         json.dumps({"at": CONDUCTOR_AT, "session_id": "sid", "reply": reply, "tasks": tasks}), encoding="utf-8"
     )
-    proc = tmp_path / "proc"
-    for pid, ppid, args in [(10, 1, ["ndf"]), (11, 10, ["claude"]), *((20 + n, 11, SHELL) for n in range(live))]:
-        (proc / str(pid)).mkdir(parents=True)
-        (proc / str(pid) / "cmdline").write_bytes(b"\0".join(a.encode() for a in args) + b"\0")
-        (proc / str(pid) / "stat").write_text(f"{pid} ({Path(args[0]).name}) S {ppid} 0", encoding="utf-8")
+    mac(10, ppid=1, name="python3", cmdline=["ndf"])
+    mac(11, ppid=10, name="2.1.332", exe="/Users/u/.local/share/claude/versions/2.1.332", cmdline=psutil.AccessDenied)
+    for n in range(live):
+        mac(20 + n, ppid=11, name="bash", cmdline=SHELL)
     now = _stamp(CONDUCTOR_AT) + now_after
-    look = observe.Look(now, 1 << 16, lambda: observe.process_children(proc), proc)
+    look = observe.Look(now, 1 << 16, procinfo.children_map)
     row = {"name": "w", "running": True, "state": "running", "session_id": "sid", "cwd": str(cwd), "pid": 10}
     paths = {"transcript": str(transcript)}
     if seen_at is not None:  # 前の読み直し
@@ -158,27 +169,39 @@ SUBAGENT = [{"id": "a1", "type": "subagent"}]
 SHELL_TASK = [{"id": "b1", "type": "shell"}]
 
 
-def test_a_conductor_idle_after_its_subagent_finished_is_a_stall(tmp_path):
+def test_a_conductor_idle_after_its_subagent_finished_is_a_stall(tmp_path, mac):
     """lracct の形: バックグラウンドのサブエージェントが終わり、そこから閾値を過ぎた（受け入れ条件 1・決定 2）。"""
     later = "2026-11-23T00:01:00+00:00"
-    got = _judged(tmp_path, SUBAGENT, subagent_at=later, now_after=60 + liveness.idle_after())
+    got = _judged(tmp_path, mac, SUBAGENT, subagent_at=later, now_after=60 + liveness.idle_after())
     assert got.kind == liveness.IDLE_CONDUCTOR and got.moved_at == _stamp(later)
 
 
-def test_a_conductor_idle_after_its_shell_finished_is_a_stall(tmp_path):
-    """バックグラウンドのシェルの終わりを最初に確かめた時刻から閾値を過ぎた（受け入れ条件 1 のシェルの取りこぼし）。"""
-    got = _judged(tmp_path, SHELL_TASK, seen_at="2026-11-23T00:02:00+00:00", now_after=120 + liveness.idle_after())
+def test_a_conductor_idle_after_its_shell_finished_is_a_stall(tmp_path, mac):
+    """バックグラウンドのシェルの終わりを最初に確かめた時刻から閾値を過ぎた（受け入れ条件 1 のシェルの取りこぼし）。
+    `/proc` の無い macOS で一覧のシェル 2 つがすべて終わり、応答を終えて 10 分を過ぎたレーンも止まり（#5138 の受け入れ条件 5）。"""
+    got = _judged(tmp_path, mac, SHELL_TASK * 2, seen_at="2026-11-23T00:02:00+00:00", now_after=120 + liveness.idle_after())
+    assert liveness.idle_after() == 600
     assert got.kind == liveness.IDLE_CONDUCTOR
 
 
-def test_a_long_shell_that_just_finished_is_not_a_stall(tmp_path):
+def test_5138_a_lane_whose_process_list_cannot_be_read_stays_alive(tmp_path, mac, monkeypatch):
+    """#5138 の受け入れ条件 6: プロセスの一覧の全体を読めなければ `background` は None で、閾値を過ぎても動いている（`alive`）。"""
+
+    def denied(attrs=None):
+        raise psutil.AccessDenied()
+
+    monkeypatch.setattr(procinfo.psutil, "process_iter", denied)
+    assert _judged(tmp_path, mac, [], now_after=10 * liveness.idle_after()).kind == liveness.ALIVE
+
+
+def test_a_long_shell_that_just_finished_is_not_a_stall(tmp_path, mac):
     """conductor の最後の応答から閾値を過ぎていても、終わったばかりのシェルがあれば止まりにしない（PR 4325 の r1-6）。"""
-    assert _judged(tmp_path, SHELL_TASK, now_after=10 * liveness.idle_after()).kind == liveness.ALIVE
+    assert _judged(tmp_path, mac, SHELL_TASK, now_after=10 * liveness.idle_after()).kind == liveness.ALIVE
 
 
-def test_a_long_subagent_that_just_finished_is_not_a_stall(tmp_path):
+def test_a_long_subagent_that_just_finished_is_not_a_stall(tmp_path, mac):
     """conductor の最後の応答は 30 分前でも、サブエージェントの最後の応答が 1 分前なら止まりにしない。"""
-    got = _judged(tmp_path, SUBAGENT, subagent_at="2026-11-23T00:29:00+00:00", now_after=1800)
+    got = _judged(tmp_path, mac, SUBAGENT, subagent_at="2026-11-23T00:29:00+00:00", now_after=1800)
     assert got.kind == liveness.ALIVE
 
 
@@ -191,6 +214,6 @@ def test_a_long_subagent_that_just_finished_is_not_a_stall(tmp_path):
     ],
     ids=["live-shell", "unread-subagent", "previous-stop"],
 )
-def test_a_conductor_with_running_or_unproven_work_stays_alive_past_the_threshold(tmp_path, given):
+def test_a_conductor_with_running_or_unproven_work_stays_alive_past_the_threshold(tmp_path, mac, given):
     tasks = given.pop("tasks")
-    assert _judged(tmp_path, tasks, now_after=10 * liveness.idle_after(), **given).kind == liveness.ALIVE
+    assert _judged(tmp_path, mac, tasks, now_after=10 * liveness.idle_after(), **given).kind == liveness.ALIVE

@@ -21,7 +21,7 @@ from ndf.adapters import git_layout
 
 
 class AssembleError(Exception):
-    """組み立ての前提が無い（ブランチが既にある・名前の単位が上げる対象に無い・引数が足りない）。"""
+    """組み立ての前提が無い（ブランチが既にある・名前のユニットが上げる対象に無い・引数が足りない）。"""
 
 
 # 版上げを組む一時の作業場所の名前の頭
@@ -54,7 +54,7 @@ def _guard_settings(repo_git: git_mod.Git, empty: Path) -> list[tuple[str, str]]
     - `core.fsmonitor` を偽にし、外部の監視の起動をやめる（`status`・`add`・`apply` などが起動する。r8-1）
     - 共有の設定にある外部の駆動（`filter.<名前>.clean`・`smudge`・`process` と `merge.<名前>.driver`）をすべて空にする（r8-2）。
       空の駆動は起動されず、フィルターは変換せずにそのまま通す。必須のフィルター（`filter.<名前>.required`）は上書きしないので、
-      変換を再現できない取り出し・追加は Git が `smudge filter <名前> failed` で止める。マージの駆動が要るパスは衝突として止まる
+      変換を再現できない取り出し・追加は Git が `smudge filter <名前> failed` で止める。マージの駆動が必要なパスは衝突として止まる
 
     名前に `=` を含むキーは `-c` で上書きできないので `AssembleError`。設定を読めなくても `AssembleError`。"""
     found = repo_git.attempt("config", "--name-only", "-z", "--get-regexp", _DRIVERS)
@@ -95,7 +95,7 @@ def workspace(repo_git: git_mod.Git, commit: str, hookless: bool = False) -> Ite
     """`commit` を detached HEAD で取り出した、今回の組み立て専用の作業場所（PR 4854 の r4-2・r4-5）。
 
     抜けるときは成功でも失敗でも、作業場所を無視するファイルごと消し、今回作ったリリースブランチを消す（送った後は手元に
-    要らない）。利用者の作業場所は読みも書きもしないので、組み立ての間に利用者が作ったファイルは消えず、版上げの手順が
+    必要ない）。利用者の作業場所は読みも書きもしないので、組み立ての間に利用者が作ったファイルは消えず、版上げの手順が
     書いたキャッシュや生成物は次の実行に残らない。片付けは今回のものだけに限り、外せなかったものは消さずに標準エラーへ
     パスと理由を出す（`_clean_up`）。元の例外は隠さない。
 
@@ -225,6 +225,6 @@ def create_branch(work: Work, branch: str) -> None:
     if named.returncode == 0 and named.stdout.strip() == branch:
         work.made = branch
     raise AssembleError(
-        f"手元に {branch} を作れない（同名のブランチが残っていれば消し、post-checkout の hook が落ちたなら直してから打ち直す）: "
+        f"手元に {branch} を作れない（同名のブランチが残っていれば消し、post-checkout の hook が落ちたなら直してから実行し直す）: "
         f"{git_mod.mask_urls(created.stderr.strip())}"
     )

@@ -1,7 +1,7 @@
 """まとめたリリースの組み立てへ入れる、本番ブランチへまだ入っていないスプリントの PR の固定（`assemble` が使う。#5119）。
 
 `--prs <番号>@<SHA>` の PR を 1 回の GraphQL の照会（`github.graphql-batch` 件ごと）で読み、入れてよい PR か（I5）と、HEAD が
-渡した SHA のままか（I2）を確かめ、本番ブランチの先頭へ入れる順の単位（`units.Pins`）にする。組んだ HEAD が固定した HEAD を
+渡した SHA のままか（I2）を確かめ、本番ブランチの先頭へ入れる順のユニット（`units.Pins`）にする。組んだ HEAD が固定した HEAD を
 すべて含むか（I1）は `require_contains` が 1 回の検査で確かめる。
 
 PR の HEAD は参照を作らずに取得する（`fetch_pull`）。利用者の参照を変えず、抜けるときに消す参照も無い。
@@ -57,7 +57,7 @@ def _queried(number: int, raw: dict) -> Pull:
 
 # `git fetch --porcelain` を知らない Git（2.41 未満）が未知のオプションで返す終了コード（parse-options の使い方の誤り）
 _USAGE_ERROR = 129
-# `--porcelain` の取得に要る Git のバージョン
+# `--porcelain` の取得に必要な Git のバージョン
 _PORCELAIN_GIT = "2.41"
 
 
@@ -67,10 +67,10 @@ class FetchUnsupported(AssembleError):
 
 
 def fetch_pull(repo_git: git_mod.Git, remote: str, number: int) -> str:
-    """PR `number` の HEAD を取得し、取得した SHA を返す。参照を作らないので、利用者の参照を変えず、片付けも要らない。
+    """PR `number` の HEAD を取得し、取得した SHA を返す。参照を作らないので、利用者の参照を変えず、片付けも必要ない。
 
     取得先を持たない refspec（`refs/pull/<番号>/head`）を 1 回取得し（`Git.fetch_reported`）、出力の `FETCH_HEAD` の行から SHA を読む
-    （`FETCH_HEAD` のファイルは読まない。ほかの取得と取り合わない。#3317）。参照を作ると、抜けるときに消す処理が要り、取得の後に
+    （`FETCH_HEAD` のファイルは読まない。ほかの取得と取り合わない。#3317）。参照を作ると、抜けるときに消す処理が必要になり、取得の後に
     別の処理がシンボリック参照へ置き換えると、Git は種類と値の確かめを削除と同じ処理にまとめられない（PR 5177 の r3-1・r4-1・r5-1）。
     取得したコミットは、組み立てのマージのコミットが参照するまで参照を持たないが、`gc` が消すのは猶予（既定 2 週間）を過ぎたものだけである。
 
@@ -111,7 +111,7 @@ def _fetch_pull_by_sha(repo_git: git_mod.Git, remote: str, number: int) -> str:
     if got.returncode != 0:
         raise FetchUnsupported(
             f"この Git は fetch --porcelain を持たず（{_PORCELAIN_GIT} 未満）、{remote} から #{number} の先頭 {sha[:12]} を SHA で取得する"
-            f"代わりの経路も失敗した。Git を {_PORCELAIN_GIT} 以降へ更新して打ち直す: {git_mod.mask_urls(got.stderr.strip())}"
+            f"代わりの経路も失敗した。Git を {_PORCELAIN_GIT} 以降へ更新して実行し直す: {git_mod.mask_urls(got.stderr.strip())}"
         )
     return sha
 
@@ -142,7 +142,7 @@ def _production_and_landed(repo_git: git_mod.Git, target: Target, queried: Seque
 
 
 def pin_pulls(hub: GitHub, repo_git: git_mod.Git, target: Target) -> units.Pins:
-    """`target.prs` の PR を照会して固定する（I2・I5）。本番ブランチと PR の HEAD を取得し、入れる順の件名付きの単位にして返す。
+    """`target.prs` の PR を照会して固定する（I2・I5）。本番ブランチと PR の HEAD を取得し、入れる順の件名付きのユニットにして返す。
 
     - 先に本番ブランチへマージされた PR（マージのコミットが本番ブランチの先頭から辿れる）は並びから外す。HEAD は照らさない
       （本番ブランチに入った変更は、範囲の PR として承認資料に載る）。外した結果が空なら、本番ブランチの先頭だけで組む
@@ -174,8 +174,8 @@ def pin_pulls(hub: GitHub, repo_git: git_mod.Git, target: Target) -> units.Pins:
     return units.Pins(production, tuple(kept))
 
 
-def pinned_number(name: str) -> int:
-    """`pin_pulls` が単位に付けた名前（`#<番号>`）から PR の番号を戻す。"""
+def unit_number(name: str) -> int:
+    """`pin_pulls` がユニットに付けた名前（`#<番号>`）から PR の番号を戻す。"""
     return int(name.lstrip("#"))
 
 

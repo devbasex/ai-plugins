@@ -9,19 +9,26 @@ from __future__ import annotations
 
 import json
 import os
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
+from ndf.domains.relay import account_effective
 from ndf.domains.relay import account_dir as ad
+from ndf.domains.relay import account_files
 from ndf.domains.relay import account_register
 from ndf.domains.relay import account_registry as reg
+from ndf.domains.relay import accounts
 from relay_children import _json
 
 ACCESS = "fake-access-value-3604-u3"
 REFRESH = "fake-refresh-value-3604-u3"
 NEW_ACCESS = "fake-new-access-3604-u3"
 NEW_REFRESH = "fake-new-refresh-3604-u3"
+# 保留に書く更新の応答（本番の `_refreshed_oauth` と同じく、送れるアクセストークン・リフレッシュトークン・ミリ秒の期限を持つ）
+NEW_OAUTH = {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH, "expiresAt": 4_102_444_800_000}
 SECRETS = (ACCESS, REFRESH, NEW_ACCESS, NEW_REFRESH, "shared-access-u3", "shared-refresh-u3")
 
 
@@ -33,8 +40,8 @@ def iso(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     etc = tmp_path / "etc" / "claude-code"
     etc.mkdir(parents=True)
-    monkeypatch.setattr(ad, "MANAGED_FILES", (etc / "managed-settings.json",))
-    monkeypatch.setattr(ad, "MANAGED_DIR", etc / "managed-settings.d")
+    monkeypatch.setattr(account_effective, "MANAGED_FILES", (etc / "managed-settings.json",))
+    monkeypatch.setattr(account_effective, "MANAGED_DIR", etc / "managed-settings.d")
 
 
 def _read(path: Path):
@@ -79,6 +86,10 @@ def _local(w: dict) -> ad.Local:
     got = ad.check_local(w["store"], w["acc"], w["shared_file"])
     assert not isinstance(got, str), got
     return got
+
+
+def _target(w: dict) -> ad.account_files.Target:
+    return ad.account_files.Target(w["store"], "work1", w["environ"])
 
 
 def _no_secret(text: str) -> None:
@@ -212,40 +223,141 @@ def test_3604_12_prepare_and_settle_never_touch_the_shared_credentials_or_show_v
 
 def test_prepare_applies_a_pending_refresh_before_checking(tmp_path):
     w = _world(tmp_path)
-    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
+    ad.write_pending(_local(w), "g1", {"accessToken": ACCESS, "refreshToken": REFRESH}, NEW_OAUTH)
     assert (w["acc"] / reg.PENDING_FILE).is_file()
     got = _prepare(w)
     assert got.ok
     cred = _read(w["acc"] / reg.CRED_FILE)
-    assert cred["claudeAiOauth"] == {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH} and cred["other"] == 1
+    assert cred["claudeAiOauth"] == NEW_OAUTH and cred["other"] == 1
     assert not (w["acc"] / reg.PENDING_FILE).exists()
 
 
 @pytest.mark.parametrize("change", ["generation", "base"])
 def test_a_pending_refresh_of_another_generation_or_pair_is_discarded(tmp_path, change):
     w = _world(tmp_path)
-    gen, base = ("g0", (ACCESS, REFRESH)) if change == "generation" else ("g1", ("other-a", "other-r"))
-    ad.write_pending(_local(w), gen, base, {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
+    gen, base = (
+        ("g0", {"accessToken": ACCESS, "refreshToken": REFRESH})
+        if change == "generation"
+        else ("g1", {"accessToken": "other-a", "refreshToken": "other-r"})
+    )
+    ad.write_pending(_local(w), gen, base, NEW_OAUTH)
     before = _stamp(w["acc"] / reg.CRED_FILE)
-    assert ad.apply_pending("g1", _local(w)) == "none"
+    assert ad.apply_pending("g1", _local(w), _target(w)) == "none"
     assert _stamp(w["acc"] / reg.CRED_FILE) == before and not (w["acc"] / reg.PENDING_FILE).exists()
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"generation": "../g1"},  # 登録の世代の形でない
+        {"base": "not-a-sha256"},  # 検証用の値の形でない
+        {"claudeAiOauth": {"accessToken": " ", "refreshToken": NEW_REFRESH, "expiresAt": 1}},  # 送れないアクセストークン
+        {"claudeAiOauth": {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}},  # 期限が無い
+        {"claudeAiOauth": {"accessToken": NEW_ACCESS, "expiresAt": 1}},  # リフレッシュトークンが無い
+        {"claudeAiOauth": {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH, "expiresAt": 10**400}},  # 期限が浮動小数へ直せない
+    ],
+)
+def test_an_unverifiable_pending_refresh_is_left_and_the_credentials_are_not_used(tmp_path, broken):
+    """中身を確かめられない保留は、書き戻しも削除もせずに残し、`stuck` で返す（呼び手は今の認証ファイルで更新しない）。"""
+    w = _world(tmp_path)
+    body = {"generation": "g1", "base": account_files.pair_hash(ACCESS, REFRESH), "claudeAiOauth": NEW_OAUTH} | broken
+    _json(w["acc"] / reg.PENDING_FILE, body)
+    before = _stamp(w["acc"] / reg.CRED_FILE)
+    assert ad.apply_pending("g1", _local(w), _target(w)) == "stuck"
+    assert _stamp(w["acc"] / reg.CRED_FILE) == before and (w["acc"] / reg.PENDING_FILE).is_file()
+
+
+def test_a_pending_refresh_is_kept_when_the_credentials_have_no_token_pair(tmp_path):
+    """認証ファイルにトークンのキーが無ければ検証できないので、保留を残して `stuck` で返す。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", {"accessToken": ACCESS, "refreshToken": REFRESH}, NEW_OAUTH)
+    _json(w["acc"] / reg.CRED_FILE, {"claudeAiOauth": {"accessToken": ACCESS}, "other": 1})
+    assert ad.apply_pending("g1", _local(w), _target(w)) == "stuck"
+    assert (w["acc"] / reg.PENDING_FILE).is_file()
+
+
+def test_a_pending_refresh_is_stuck_when_the_checked_credentials_cannot_be_read(tmp_path):
+    """確かめた実体の認証ファイルの中身が読めなければ、待っても検証できないので保留を残して `stuck` で返す。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", {"accessToken": ACCESS, "refreshToken": REFRESH}, NEW_OAUTH)
+    (w["acc"] / reg.CRED_FILE).write_text("not json", encoding="utf-8")
+    assert ad.apply_pending("g1", _local(w), _target(w)) == "stuck"
+    assert (w["acc"] / reg.PENDING_FILE).is_file()
+
+
+def test_a_pending_refresh_is_stuck_when_the_checked_directory_has_no_credentials(tmp_path):
+    """確かめた時点で認証ファイルが無ければ、実体の変化と分けて `stuck` で返す（保留は残す）。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", {"accessToken": ACCESS, "refreshToken": REFRESH}, NEW_OAUTH)
+    (w["acc"] / reg.CRED_FILE).unlink()
+    assert ad.apply_pending("g1", _local(w), _target(w)) == "stuck"
+    assert (w["acc"] / reg.PENDING_FILE).is_file()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root は読めない権限のファイルも読める")
+def test_a_pending_refresh_is_stuck_when_the_checked_credentials_cannot_be_opened(tmp_path):
+    """確かめた実体の認証ファイルを開けない（読む権限が無い）なら、実体の変化と分けて `stuck` で返す。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", {"accessToken": ACCESS, "refreshToken": REFRESH}, NEW_OAUTH)
+    (w["acc"] / reg.CRED_FILE).chmod(0)
+    try:
+        assert ad.apply_pending("g1", _local(w), _target(w)) == "stuck"
+    finally:
+        (w["acc"] / reg.CRED_FILE).chmod(0o600)
+
+
+def test_a_pending_refresh_is_kept_when_the_credentials_appear_after_the_check(tmp_path):
+    """確かめた時点で無かった認証ファイルが後から現れたら、実体が変わったので今は当てない（`kept`）。"""
+    w = _world(tmp_path)
+    ad.write_pending(_local(w), "g1", {"accessToken": ACCESS, "refreshToken": REFRESH}, NEW_OAUTH)
+    cred = (w["acc"] / reg.CRED_FILE).read_text()
+    (w["acc"] / reg.CRED_FILE).unlink()
+    local = _local(w)
+    (w["acc"] / reg.CRED_FILE).write_text(cred)
+    assert ad.apply_pending("g1", local, _target(w)) == "kept"
+
+
+def test_an_unverifiable_pending_refresh_under_a_replaced_directory_is_kept(tmp_path, monkeypatch):
+    """`stuck` のどの経路でも、確かめた後にディレクトリが差し替わっていれば `kept` にする（古い記述子の下の読めなさを根拠にしない）。"""
+    w = _world(tmp_path)
+    _json(w["acc"] / reg.PENDING_FILE, {"generation": "../g1"})  # 確かめられない保留
+    local = _local(w)
+    real = account_files._apply
+
+    def swapped(d, generation, fixed, target):
+        w["acc"].rename(tmp_path / "moved")
+        w["acc"].mkdir()
+        return real(d, generation, fixed, target)
+
+    monkeypatch.setattr(account_files, "_apply", swapped)
+    assert ad.apply_pending("g1", local, _target(w)) == "kept"
+
+
+def test_the_refresh_lock_is_released_in_the_directory_it_was_taken_in(tmp_path):
+    """更新の排他は取った実体の下で放す。持つ間にパスが差し替わっても、差し替え先で Claude Code が持つ排他を外さない。"""
+    w = _world(tmp_path)
+    with ad.refresh_lock(w["acc"]) as got:
+        assert got
+        w["acc"].rename(tmp_path / "moved")
+        (w["acc"] / ad.REFRESH_LOCK).mkdir(parents=True)  # 差し替え先で別の更新が持つ排他
+    assert (w["acc"] / ad.REFRESH_LOCK).is_dir() and not (tmp_path / "moved" / ad.REFRESH_LOCK).exists()
 
 
 def test_a_pending_refresh_is_kept_while_the_refresh_lock_is_held(tmp_path):
     w = _world(tmp_path)
-    ad.write_pending(_local(w), "g1", (ACCESS, REFRESH), {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
+    ad.write_pending(_local(w), "g1", {"accessToken": ACCESS, "refreshToken": REFRESH}, NEW_OAUTH)
     local = _local(w)
     with ad.refresh_lock(w["acc"]) as got:
         assert got
-        assert ad.apply_pending("g1", local) == "kept"
+        assert ad.apply_pending("g1", local, _target(w)) == "kept"
     assert (w["acc"] / reg.PENDING_FILE).is_file()
     assert _read(w["acc"] / reg.CRED_FILE)["claudeAiOauth"]["accessToken"] == ACCESS
-    assert ad.apply_pending("g1", local) == "written"
+    assert ad.apply_pending("g1", local, _target(w)) == "written"
 
 
 def test_apply_pending_without_a_pending_file_is_none(tmp_path):
     w = _world(tmp_path)
-    assert ad.apply_pending("g1", _local(w)) == "none"
+    assert ad.apply_pending("g1", _local(w), _target(w)) == "none"
 
 
 def test_refresh_lock_is_taken_without_waiting_and_not_stolen(tmp_path):
@@ -257,18 +369,93 @@ def test_refresh_lock_is_taken_without_waiting_and_not_stolen(tmp_path):
     assert not (w["acc"] / ad.REFRESH_LOCK).exists()
 
 
+def test_prepare_waits_for_a_refresh_lock_only_while_it_may_have_an_owner(tmp_path):
+    # オーナーのいない残骸は初回から待たない。マーカーを持つ NDF の更新はマーカーを持つ期間の最長まで待って見送る。マーカーの無い更新でありうる間
+    # （取得の排他か生きている届け）は refresh_hold まで待つ
+    w = _world(tmp_path)
+    store, name, acc = w["store"], "work1", w["acc"]
+    go, wait, give_up = account_files.RefreshWait.GO, account_files.RefreshWait.WAIT, account_files.RefreshWait.GIVE_UP
+    now = time.monotonic()
+    soon = now - 1  # 見つけてから 1 秒
+    held = now - account_files.refresh_hold() - 1  # refresh_hold を過ぎた
+    assert account_files.refresh_wait(acc, store, name, None) is go  # 更新の排他が無い
+    (acc / ad.REFRESH_LOCK).mkdir()
+    assert account_files.refresh_wait(acc, store, name, None) is go  # マーカーも取得も届けも無い残骸は、見つけた初回から待たない
+    with account_files.ndf_refreshing(store, name) as got:  # NDF の更新が送る前の準備か POST か保存の途中
+        assert got and account_files.refresh_wait(acc, store, name, None) is wait
+        assert account_files.refresh_wait(acc, store, name, soon) is wait
+        assert account_files.refresh_wait(acc, store, name, held) is give_up  # マーカーを持つ期間を過ぎたら、読まずに見送る
+    with accounts.fetch_lock(store, name, 0) as got:  # マーカーを持たない取得（マーカーを足す前のバージョンの更新か GET だけ）
+        assert got and account_files.refresh_wait(acc, store, name, soon) is wait
+        assert account_files.refresh_wait(acc, store, name, held) is go
+    with reg.locked(store, name):
+        lease = ad.new_lease(store, name, "g1")  # このプロセスがオーナーの生きている届け（claude が更新しうる）
+        assert account_files.refresh_wait(acc, store, name, soon) is wait
+        assert account_files.refresh_wait(acc, store, name, held) is go
+    ad.drop_lease(store, name, lease)
+    with reg.locked(store, name):
+        assert account_files.refresh_wait(acc, store, name, soon) is go
+
+
+def test_prepare_skips_the_candidate_without_reading_auth_when_an_ndf_refresh_is_stuck(tmp_path, monkeypatch):
+    w = _world(tmp_path)
+    (w["acc"] / ad.REFRESH_LOCK).mkdir()
+    monkeypatch.setattr(account_files, "refresh_wait", lambda *a: account_files.RefreshWait.GIVE_UP)
+    monkeypatch.setattr(ad, "_prepare_locked", lambda *a: pytest.fail("認証ファイルを読んではいけない"))
+    got = _prepare(w)
+    assert not got.ok and got.reason == "refresh_busy" and _leases(w) == {}
+
+
+def test_prepare_bounds_the_registry_lock_wait_by_the_refresh_deadline(tmp_path, monkeypatch):
+    # 更新を待ち始めた後は、登録の排他の待ちを期限までの残りにし、取れなければ読まずに見送る
+    w = _world(tmp_path)
+    waits = []
+    real = reg.locked
+    states = iter([account_files.RefreshWait.WAIT])
+
+    @contextmanager
+    def locked(store, name, wait=None):
+        waits.append(wait)
+        if len(waits) > 1:
+            raise reg.AccountLockTimeout("取れない")
+        with real(store, name, wait) as x:
+            yield x
+
+    monkeypatch.setattr(reg, "locked", locked)
+    monkeypatch.setattr(account_files, "refresh_wait", lambda *a: next(states))
+    monkeypatch.setattr(ad.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ad, "_prepare_locked", lambda *a: pytest.fail("認証ファイルを読んではいけない"))
+    got = _prepare(w)
+    assert not got.ok and got.reason == "refresh_busy"
+    assert waits[0] is None and 0 < waits[1] <= account_files.refresh_hold()
+
+
+def test_any_live_lease_stops_at_the_first_live_one_and_keeps_leftovers(tmp_path):
+    # 待つかの判定は最初の生きている届けで打ち切り、残骸を消さない（消すのは起動の前の用意の live_leases）
+    w = _world(tmp_path)
+    store, name = w["store"], "work1"
+    d = reg.lease_dir(store, name)
+    d.mkdir(parents=True, exist_ok=True)
+    _json(d / "dead.json", {"generation": "g1", "state": "running", "owner": {"pid": 1, "start": 0.0}, "child": None})
+    with reg.locked(store, name):
+        assert not reg.any_live_lease(store, name)
+        assert (d / "dead.json").exists()
+        ad.new_lease(store, name, "g1")
+        assert reg.any_live_lease(store, name)
+
+
 def test_replace_auth_keeps_a_file_written_after_the_read(tmp_path):
     w = _world(tmp_path)
     local = _local(w)
-    body, seen = ad.read_auth(local)
+    body, seen = ad.read_auth(local, _target(w))
     assert body["claudeAiOauth"]["accessToken"] == ACCESS
-    assert ad.replace_auth(local, seen, {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}, body)
-    assert _read(w["acc"] / reg.CRED_FILE) == {"claudeAiOauth": {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH}, "other": 1}
+    assert ad.replace_auth(local, _target(w), seen, NEW_OAUTH, body)
+    assert _read(w["acc"] / reg.CRED_FILE) == {"claudeAiOauth": NEW_OAUTH, "other": 1}
     local = _local(w)
-    body, seen = ad.read_auth(local)
+    body, seen = ad.read_auth(local, _target(w))
     with open(w["acc"] / reg.CRED_FILE, "w") as f:  # 読んだ後に利用者が書いた
         f.write(json.dumps({"claudeAiOauth": {"accessToken": "fake-user", "refreshToken": "fake-user-r"}}))
-    assert not ad.replace_auth(local, seen, {"accessToken": "x", "refreshToken": "y"}, body)
+    assert not ad.replace_auth(local, _target(w), seen, {"accessToken": "x", "refreshToken": "y"}, body)
     assert _read(w["acc"] / reg.CRED_FILE)["claudeAiOauth"]["accessToken"] == "fake-user"
     assert sorted(p.name for p in w["acc"].iterdir() if p.name.endswith(".tmp")) == []
 
@@ -280,8 +467,8 @@ def test_a_replaced_account_dir_is_not_read_or_written(tmp_path):
     other = tmp_path / "other"
     other.mkdir()
     w["acc"].symlink_to(other)
-    assert ad.pin_dir(local) == "not_account_local" and ad.read_auth(local) == "not_account_local"
-    ad.write_pending(local, "g1", (ACCESS, REFRESH), {"accessToken": NEW_ACCESS, "refreshToken": NEW_REFRESH})
+    assert ad.pin_dir(local) == "not_account_local" and ad.read_auth(local, _target(w)) == "not_account_local"
+    ad.write_pending(local, "g1", {"accessToken": ACCESS, "refreshToken": REFRESH}, NEW_OAUTH)
     assert list(other.iterdir()) == [] and not (tmp_path / "moved" / reg.PENDING_FILE).exists()
 
 

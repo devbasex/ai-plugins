@@ -17,7 +17,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,10 +25,10 @@ from ndf import cli, contracts
 from ndf.contracts import result
 from ndf.domains.records import jsonfile
 from ndf.domains.settings import renames
+from ndf.values import SHA256_HEX
 
 TOOL = cli.tool_of(__name__)
 # --apply の値の形（plan が返す sha256 の 16 進）
-DIGEST = re.compile(r"[0-9a-f]{64}")
 # 書くときのインデント（人が書いた .ndf/ の実物と同じ）
 INDENT = 2
 # 書き換えの対象の設定のスキーマの保存先（contracts/schemas/ からの相対）
@@ -157,6 +156,6 @@ def main(argv: list[str]) -> int:
     root = Path(args.root)
     if args.apply is None:
         return result.emit(plan(root))
-    if not DIGEST.fullmatch(args.apply):
+    if not SHA256_HEX.fullmatch(args.apply):
         return result.emit(result.stopped(TOOL, "invalid", f"--apply の値は 64 桁の小文字の 16 進: {args.apply[:16]}"))
     return result.emit(apply(root, args.apply))

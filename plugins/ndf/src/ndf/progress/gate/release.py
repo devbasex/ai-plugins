@@ -158,7 +158,7 @@ def _close_earlier(conn: Any, plan_id: str, q: Question) -> None:
     （古い資料への回答を新しい提示に使わない）。
 
     `returned` は、`_reissue` が提示を書き換えた後・計画へ書く前に止まると、古い提示の ID のリクエストに開いたまま残る。
-    次の観測は新しい提示の ID で探すので `_reissue` は打ち直されず、ここで閉じる（#5119。閉じないと計画を終えられない）。"""
+    次の観測は新しい提示の ID で探すので `_reissue` は実行し直されず、ここで閉じる（#5119。閉じないと計画を終えられない）。"""
     view, _ = lane.read_plan(conn, plan_id)
     prefix, now = f"{RELEASE_KIND}-{q.id}", request_id(q)
     for r in view.requests.values():
@@ -205,7 +205,7 @@ def _reissue(st: store.Store, q: Question, env: Mapping[str, str], observe: Obse
     `showing`（`observe` で今の対象を読み、承認資料と提示を書き直す）で更新し、更新した提示で発行の条件（`_issuable`）を確かめる。
     閉じる記録と開く記録は、計画の排他（`lane.lock_plan`）を取ってから今の試行を読み直した同じトランザクションで書く。
     同じレーンを同時に観測しても、後の観測は閉じた `returned` を読み直さない。計画へ書く前に落ちればどちらも書かれない。
-    提示が変わっていなければ次の観測が同じ `returned` を読んで打ち直し、変わっていれば次の発行（`request_release`）が
+    提示が変わっていなければ次の観測が同じ `returned` を読んで実行し直し、変わっていれば次の発行（`request_release`）が
     新しい提示のリクエストを開き、`_close_earlier` が古い提示の `returned` を閉じる。
 
     計画のステートマシンのレーンだけで行う（外のオーガナイザーのファイルは `returned` を書かない）。出し直す対象が無いか、

@@ -264,7 +264,7 @@ def test_5119_reaches_is_false_for_a_commit_github_does_not_have_and_fails_on_ot
             raise github.GitHubError("読めない", status=self.status)
 
     real = object.__new__(release_ports._Real)
-    # 失われたコミット（404）は辿れない。認証や一時障害は打ち直す失敗のまま（r1-9）
+    # 失われたコミット（404）は辿れない。認証や一時障害は実行し直す失敗のまま（r1-9）
     real.hub = _Hub(404)
     assert real.reaches("merge-commit", "lost-head") is False
     real.hub = _Hub(401)
@@ -407,14 +407,14 @@ def test_5119_the_notice_the_assembly_prints_is_read_back_as_what_it_made(monkey
     """CD の組み立てが GitHub Actions の中で出す注記は、耐久ワークフローが同じ PR として読み戻せる。外では出さない。"""
     from types import SimpleNamespace
 
-    from ndf.domains.release import cli as release_cli
+    from ndf.domains.release import assemble_notice
 
     if actions is None:
-        monkeypatch.delenv(release_cli.ACTIONS_ENV, raising=False)
+        monkeypatch.delenv(assemble_notice.ACTIONS_ENV, raising=False)
     else:
-        monkeypatch.setenv(release_cli.ACTIONS_ENV, actions)
+        monkeypatch.setenv(assemble_notice.ACTIONS_ENV, actions)
     built = SimpleNamespace(pr=90, branch="release/bundle-10%x", facts=SimpleNamespace(head="c0"))
-    release_cli.notice_made(built)
+    assemble_notice.notice_made(built)
     out = capsys.readouterr().out
     if actions is None:
         assert out == ""
@@ -424,7 +424,7 @@ def test_5119_the_notice_the_assembly_prints_is_read_back_as_what_it_made(monkey
     assert release_ports.made_of(message.replace("%25", "%")) == {"pr": 90, "branch": "release/bundle-10%x", "head": "c0"}
 
 
-# --- 承認の後のマージの打ち直しが読むもの（#5119 の決定 6） --------------------------------------------------------
+# --- 承認の後のマージの実行し直しが読むもの（#5119 の決定 6） --------------------------------------------------------
 
 
 def test_5119_cd_runs_return_the_display_title_and_the_url():

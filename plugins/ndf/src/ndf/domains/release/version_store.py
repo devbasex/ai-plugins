@@ -219,7 +219,7 @@ class JsonStore:
         return [Unit(self.name, "")]
 
     def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
-        return self.units()  # 単位が設定だけで決まるので、git を起動しない
+        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
 
     def _value(self, text: str) -> str:
         try:
@@ -278,7 +278,7 @@ class PubspecStore:
         return [Unit(self.name, "")]
 
     def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
-        return self.units()  # 単位が設定だけで決まるので、git を起動しない
+        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         text = _show(repo_git, ref, self.path)
@@ -332,7 +332,7 @@ class TagStore:
         return [Unit(self.name, "")]
 
     def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
-        return self.units()  # 単位が設定だけで決まるので、git を起動しない
+        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         tags = tags_at(repo_git, ref)
@@ -377,7 +377,7 @@ class NoneStore:
         return [Unit(self.name, "")]
 
     def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
-        return self.units()  # 単位が設定だけで決まるので、git を起動しない
+        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         return None

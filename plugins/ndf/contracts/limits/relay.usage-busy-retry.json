@@ -1,0 +1,7 @@
+{
+  "summary": "上限を見た直後の取り直しが取得の排他を取れずに保留したとき、次に試すまでの間隔（#5215 の決定 7）",
+  "seconds": 5,
+  "read_by": [
+    "ndf.domains.relay.wrapper_fetch"
+  ]
+}

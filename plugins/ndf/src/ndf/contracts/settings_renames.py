@@ -20,40 +20,23 @@
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import contracts, identity, place_paths
+from ndf import contracts, identity, place_paths, values
+
+# 行の振り分けの述語と表の位置は `ndf.values` が持つ（hook も同じ規則を読む。#5059）
+from ndf.values import drops_in_place, moves_into_section, removes, renames_in_place  # noqa: F401
 
 # 改名表（コントラクトの保存先からの相対パス）
-TABLE = "data/ndf-settings-renames.json"
+TABLE = values.SETTINGS_RENAMES_TABLE
 # ブランチ戦略のセクションの名前（`.ndf/project.json` の最上位のキー）
 SECTION = identity.BRANCH_STRATEGY_SECTION
 # 配列のすべての要素を指す参照トークン
 EVERY = "*"
-
-
-def removes(row: Mapping[str, Any]) -> bool:
-    """セクションへ移した後に消す旧いキーの行（`new` が null で、キー `new_file` を持つ）。"""
-    return row.get("new") is None and "new_file" in row
-
-
-def drops_in_place(row: Mapping[str, Any]) -> bool:
-    """同じファイルの中で項目を消す行（`new` が null で、キー `new_file` を持たない）。"""
-    return row.get("new") is None and "new_file" not in row
-
-
-def moves_into_section(row: Mapping[str, Any]) -> bool:
-    """`.ndf/project.json` のセクション `branch_strategy` の下へ移す行。"""
-    new = row.get("new")
-    return row.get("new_file") == "project" and isinstance(new, str) and (new == f"/{SECTION}" or new.startswith(f"/{SECTION}/"))
-
-
-def renames_in_place(row: Mapping[str, Any]) -> bool:
-    """`ndf settings migrate` が扱う行（ブランチ戦略のセクションへ移す行と、移した後に消す行を除く）。"""
-    return not removes(row) and not moves_into_section(row)
 
 
 def rows(error_type: type[contracts.ContractError], rel: str = TABLE) -> list:
@@ -181,10 +164,28 @@ def legacy_keys(file: str, data: Mapping[str, Any]) -> list[LegacyKey]:
     return found
 
 
+# 元の clone のパスが分からないときに `--root` へ書く仮の値
+ROOT_PLACEHOLDER = "<元の clone>"
+
+
+def migrate_steps(root: Optional[Path]) -> str:
+    """旧いキーを移行する手順の文（差分を示し、利用者の承認を得てから `--apply` で書く）。旧いキーで止まるどのコマンドも
+    この文で案内する（PR #5168 のレビューの r5-2）。`--apply` は `.ndf/` を書き換えるので（共通原則 C7）、承認を得る相手を書く。
+
+    `root` は案内どおりに貼って打てるよう、シェルで 1 つの引数になる形に引用する（空白を含むパス。r5-1）。分からなければ
+    `ROOT_PLACEHOLDER` を置き、設定を作った元の clone で打つと書く。"""
+    where = "設定を作った元の clone で " if root is None else ""
+    target = ROOT_PLACEHOLDER if root is None else shlex.quote(str(root))
+    return (
+        f"{where}ndf settings migrate --root {target} を打って差分を利用者に示し、"
+        "利用者が承認してから --apply <差分のハッシュ> を付けて打ち直す。承認を得ずに --apply を打たない"
+    )
+
+
 def legacy_detail(file: str, data: Mapping[str, Any], root: Path) -> Optional[str]:
     """旧いキーが残れば、停止理由の文（ファイル・旧いキーの位置 → 新しいキーの位置か「消す」・打つコマンド）。無ければ `None`。"""
     found = legacy_keys(file, data)
     if not found:
         return None
     pairs = "、".join(f"{k.old} は消す" if k.new is None else f"{k.old} → {k.new}" for k in found)
-    return f"{relpath(file)} に旧いキーが残る: {pairs}。ndf settings migrate --root {root} で差分を示し、承認してから --apply で書き換える"
+    return f"{relpath(file)} に旧いキーが残る: {pairs}。{migrate_steps(root)}"

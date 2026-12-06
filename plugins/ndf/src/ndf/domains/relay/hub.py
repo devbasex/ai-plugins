@@ -47,7 +47,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 from ndf import identity
 from ndf.contracts import limits, named_cap
 from ndf.core import places
-from ndf.domains.relay import hub_decide, observe, registry, session_env, signals, switch_decide
+from ndf.domains.relay import hub_decide, observe, procinfo, registry, session_env, signals, switch_decide
 from ndf.domains.relay.tmux import Tmux
 
 LOCK_FILE = "hub.lock"
@@ -112,6 +112,9 @@ class Context:
     started: Wait
     stop_wait: Wait
     hub_wait: Wait
+    # 止めたラッパーが使用率の取得の途中なら、始めた認証の保存（POST の応答と登録の排他の待ち）を終えてから終わる。
+    # `stop` はその最長（`account_files.refresh_hold`）を `stop_wait` に足して待つ（#5215）
+    save_wait: float = 0.0
     pending: Callable[[], Mapping[str, Any]] = field(default=lambda: {"runs": [], "note": ""})
     sleep: Callable[[float], None] = time.sleep
     monotonic: Callable[[], float] = time.monotonic
@@ -514,13 +517,14 @@ def _with_pending(got: Outcome, pending: Mapping[str, Any]) -> Outcome:
 
 
 def stop(ctx: Context, name: str) -> Outcome:
-    """tmux のセッションを止め、ラッパーの錠が空くまで待つ。"""
+    """tmux のセッションを止め、ラッパーの錠が空くまで待つ（上限は `stop_wait` と認証の保存の最長 `save_wait` の和）。"""
     lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
     if not identity.lock_held(lock) and not ctx.tmux.has(name):
         return Outcome(True, f"{name} は動いていない")
     killed = ctx.tmux.kill(name)
-    if not _wait_until(ctx, ctx.stop_wait, lambda: not identity.lock_held(lock)):
-        return Outcome(False, f"{name} が {ctx.stop_wait.seconds:g} 秒で終わらない（tmux: {killed.detail}）", "wait_timeout")
+    wait = Wait(ctx.stop_wait.seconds + ctx.save_wait, ctx.stop_wait.interval)
+    if not _wait_until(ctx, wait, lambda: not identity.lock_held(lock)):
+        return Outcome(False, f"{name} が {wait.seconds:g} 秒で終わらない（tmux: {killed.detail}）", "wait_timeout")
     return Outcome(True, f"{name} を止めた")
 
 
@@ -618,7 +622,7 @@ def _look() -> observe.Look:
     """活動を読む材料（#4036）。会話の記録は Stop の hook と同じ末尾の大きさ（`hook.transcript-tail`）だけ読む。
     会話の記録の場所はラッパーの状態の値を使うので、一覧を呼ぶ側の環境を渡さない。"""
     size = int(limits.value("hook.transcript-tail", "count"))
-    return observe.Look(time.time(), size, functools.cache(observe.process_children))
+    return observe.Look(time.time(), size, functools.cache(procinfo.children_map))
 
 
 def _session(state: Optional[Mapping[str, Any]], cwd: Any) -> dict[str, Any]:

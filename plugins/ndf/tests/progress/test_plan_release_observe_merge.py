@@ -114,7 +114,7 @@ def test_i004_a_dequeue_after_the_dispatch_is_returned():
 def test_i004_a_run_cancelled_by_a_person_is_returned_as_cancelled():
     ports = _Ports(
         overdue=False,
-        cd_runs=[_run(101), _run(102, shared.RUN_CANCELLED)],
+        cd_runs=[_run(101), _run(102, rs.RUN_CANCELLED)],
         cancel_cause="person",
         queued_pull=_open(),
         dequeued_after=False,
@@ -127,7 +127,7 @@ def test_i004_a_run_cancelled_by_a_person_is_returned_as_cancelled():
 
 def test_i004_an_operational_cancel_is_not_returned_as_cancelled():
     ports = _Ports(
-        overdue=False, cd_runs=[_run(102, shared.RUN_CANCELLED)], cancel_cause=OPERATIONAL, queued_pull=_open(), dequeued_after=False
+        overdue=False, cd_runs=[_run(102, rs.RUN_CANCELLED)], cancel_cause=OPERATIONAL, queued_pull=_open(), dequeued_after=False
     )
     got = rs._observe_merge(_ready(_dispatched()), ports)
     assert got.linked.cancelled == 102
@@ -135,7 +135,7 @@ def test_i004_an_operational_cancel_is_not_returned_as_cancelled():
 
 
 def test_i004_a_cancel_resumed_by_its_run_id_is_not_cancelled_and_the_cause_is_not_read():
-    ports = _Ports(overdue=False, cd_runs=[_run(102, shared.RUN_CANCELLED)], queued_pull=_open(), dequeued_after=False)
+    ports = _Ports(overdue=False, cd_runs=[_run(102, rs.RUN_CANCELLED)], queued_pull=_open(), dequeued_after=False)
     got = rs._observe_merge(_ready(_dispatched(**{RESUMED_RUN: 102})), ports)
     assert got.cancelled is None
     assert "cancel_cause" not in ports.names()

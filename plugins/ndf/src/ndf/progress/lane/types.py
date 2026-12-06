@@ -17,7 +17,7 @@ DONE_STATES = (COMPLETED, CANCELLED)
 # レーンの状態の語のうち、行の状態に無いもの（after 待ち）
 WAITING_AFTER = "waiting_after"
 # まとめたリリースが止まったことを知らせるリクエストの種類。閉じると `ready` が指すリクエストの起動の記録は、打った回数を 0 に戻し、
-# 再開の項目（`RESUMED`）を付けて残る（結び付けた実行と後処理の結果を捨てずに、止まった所から打ち直す。#5119）
+# 再開の項目（`RESUMED`）を付けて残る（結び付けた実行と後処理の結果を捨てずに、止まった所から実行し直す。#5119）
 RELEASE_STUCK = "release_stuck"
 RESUMED = "resumed"
 # 止まりを閉じるときに再開を指定した、取り消された実行の id（`ndf lanes request close --resume-run`）。この項目の実行の取り消しでは止めない。

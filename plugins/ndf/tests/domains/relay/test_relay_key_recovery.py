@@ -22,20 +22,22 @@ from types import SimpleNamespace
 
 from ndf.domains.relay import (
     account_choice,
+    account_effective,
     account_decide,
-    account_dir,
     cli,
     key_helper,
     launch_inputs,
     launch_target,
+    made_files,
+    procinfo,
     session_env,
     wrapper,
 )
 from ndf.domains.relay import wrapper_guard, wrapper_stop
 from ndf.domains.relay import account_registry as reg
-from relay_children import LIMIT_LINE, FakeChild, Spawner, clock_ticks, make_settings, register
+from relay_children import KEY_MAIN, LIMIT_LINE, FakeChild, Spawner, clock_ticks, child_env, key_src, make_settings, put_book, register
 
-KEY_MAIN = "sk-ant-api03-fake-key-main-not-real"
+
 KEY_NEW = "sk-ant-api03-fake-key-new-not-real"
 KEY_TWO = "sk-ant-api03-fake-key-two-not-real"
 GATEWAY = "https://gateway.example.com"
@@ -47,14 +49,6 @@ def cli_version(monkeypatch):
     monkeypatch.setattr(account_choice, "claude_version", lambda env, cwd, exe_of=None: "2.1.330")
 
 
-def put_book(store, use="near-limit", keys=None):
-    """API キーの登録簿を書く。`keys` は名前 → (キーの値, 世代)。"""
-    keys = {"key-main": (KEY_MAIN, "gen-1")} if keys is None else keys
-    store.mkdir(parents=True, exist_ok=True)
-    rows = {n: {"key": k, "account": "work1", "added_at": "2026-11-22T00:00:00Z", "generation": g} for n, (k, g) in keys.items()}
-    reg.write(reg.book_path(store), {"version": 1, "use": use, "keys": rows})
-
-
 def _user_settings(tmp_path, data) -> None:
     path = tmp_path / "claude" / "settings.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -64,12 +58,6 @@ def _user_settings(tmp_path, data) -> None:
 def _settings_of(argv: list[str]) -> dict:
     raw = argv[argv.index("--settings") + 1]
     return json.loads(raw if raw.lstrip().startswith("{") else open(raw, encoding="utf-8").read())
-
-
-def _child(tmp_path, name="key-main", **extra):
-    s = make_settings(tmp_path)
-    environ = {**s.environ, **extra}
-    return s, environ, session_env.child_env(environ, s.state_dir, f"key:{name}", decided=True)
 
 
 # ---------------------------------------------------------------- 登録簿（recovery_keys・key_generation・key_value）
@@ -109,7 +97,7 @@ def test_d12_key_value_gives_the_key_only_for_the_same_generation(tmp_path):
 def test_d12_build_gives_the_key_through_the_helper_with_the_generation(tmp_path):
     store = register(tmp_path)
     put_book(store)
-    s, _, env = _child(tmp_path)
+    s, _, env = child_env(tmp_path)
     got = account_choice.build(env, "key:key-main", store, s.state_dir, tmp_path, ["claude"])
     assert not isinstance(got, str), got
     child, argv = got
@@ -123,7 +111,7 @@ def test_d12_build_gives_the_key_through_the_helper_with_the_generation(tmp_path
 def test_d12_fallbacks_puts_the_api_keys_after_the_metered_connection(tmp_path):
     store = register(tmp_path)
     put_book(store, keys={"k2": (KEY_TWO, "g2"), "k1": (KEY_MAIN, "g1")})
-    s, environ, _ = _child(tmp_path, NDF_SUPERVISE_CLAUDE_FALLBACK="CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=us-east-1")
+    s, environ, _ = child_env(tmp_path, NDF_SUPERVISE_CLAUDE_FALLBACK="CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=us-east-1")
     metered = account_choice.metered_decl(store, environ)
     probes = account_choice.fallbacks(account_choice.read_before(store), environ, metered, tmp_path, ["claude"], frozenset())
     assert [(p.name, p.reason) for p in probes] == [(reg.METERED, None), ("key:k1", None), ("key:k2", None)]
@@ -135,7 +123,7 @@ def test_d12_fallbacks_puts_the_api_keys_after_the_metered_connection(tmp_path):
 def test_d12_fallbacks_has_no_api_key_while_the_use_is_off(tmp_path):
     store = register(tmp_path)
     put_book(store, use="off")
-    _, environ, _ = _child(tmp_path)
+    _, environ, _ = child_env(tmp_path)
     assert account_choice.fallbacks(account_choice.read_before(store), environ, None, tmp_path, ["claude"], frozenset()) == []
 
 
@@ -153,7 +141,7 @@ def test_d12_fallbacks_has_no_api_key_while_the_use_is_off(tmp_path):
 def test_d12_a_registry_key_goes_only_to_the_default_endpoint(tmp_path, extra, code):
     store = register(tmp_path)
     put_book(store)
-    _, environ, _ = _child(tmp_path, **extra)
+    _, environ, _ = child_env(tmp_path, **extra)
     (probe,) = account_choice.fallbacks(account_choice.read_before(store), environ, None, tmp_path, ["claude"], frozenset())
     assert probe.name == "key:key-main" and probe.reason == code
     assert "secret-header-value" not in str(probe.reason)
@@ -164,14 +152,14 @@ def test_d12_settings_that_bring_other_credentials_refuse_the_registry_key(tmp_p
     store = register(tmp_path)
     put_book(store)
     _user_settings(tmp_path, settings)
-    _, environ, _ = _child(tmp_path)
+    _, environ, _ = child_env(tmp_path)
     (probe,) = account_choice.fallbacks(account_choice.read_before(store), environ, None, tmp_path, ["claude"], frozenset())
     assert probe.reason == "key_overridden"
 
 
 def test_d12_target_env_refuses_a_missing_or_off_key(tmp_path):
     store = register(tmp_path)
-    s, _, env = _child(tmp_path)
+    s, _, env = child_env(tmp_path)
     assert (
         account_choice.target_env(env, "key:key-main", store, s.state_dir, account_choice.LaunchArgs(tmp_path, ["claude"])) == "key_missing"
     )
@@ -182,7 +170,7 @@ def test_d12_target_env_refuses_a_missing_or_off_key(tmp_path):
 def _launched(tmp_path, monkeypatch):
     store = register(tmp_path)
     put_book(store)
-    s, _, env = _child(tmp_path)
+    s, _, env = child_env(tmp_path)
     d = tmp_path / "relay"
     d.mkdir(mode=0o700)
     os.chmod(d, 0o700)
@@ -248,7 +236,7 @@ def test_r1_1_the_helper_reads_the_key_inside_the_record_lock(tmp_path, monkeypa
 def test_r1_5_off_after_the_choice_is_caught_before_the_old_child_stops(tmp_path):
     store = register(tmp_path)
     put_book(store)
-    s, environ, _ = _child(tmp_path)
+    s, environ, _ = child_env(tmp_path)
     reader = launch_inputs.Reader(store, s.state_dir, environ, tmp_path, ["claude"])
     assert "key:key-main" in reader.read(0.0, True).fallbacks()
     assert reader.recheck_fallback("key:key-main") is None
@@ -263,7 +251,7 @@ def test_r2_2_an_unknown_use_gives_no_recovery_key(tmp_path, monkeypatch, capsys
     store = register(tmp_path)
     put_book(store, use=use)
     assert reg.recovery_keys(store) == []
-    s, environ, child = _child(tmp_path)
+    s, environ, child = child_env(tmp_path)
     assert account_choice.fallbacks(account_choice.read_before(store), environ, None, tmp_path, ["claude"], frozenset()) == []
     wait, _, _ = account_choice.drift("key:key-main", child, ["claude"], tmp_path, store, account_choice.Started("gen-1", None))
     assert wait == "key_off"
@@ -291,7 +279,7 @@ def test_r2_1_a_claude_link_moved_to_another_file_is_judged_again(tmp_path, monk
     )
     store = register(tmp_path)
     put_book(store)
-    s, environ, _ = _child(tmp_path, PATH=str(bin_dir))
+    s, environ, _ = child_env(tmp_path, PATH=str(bin_dir))
     reader = launch_inputs.Reader(store, s.state_dir, environ, tmp_path, ["claude"])
     assert "key:key-main" not in reader.read(0.0, True).fallbacks()  # 未検出
     link = bin_dir / "claude"
@@ -334,7 +322,7 @@ def test_r3_1_claude_is_looked_up_only_when_a_candidate_depends_on_the_gate(tmp_
     real = cli_floor.resolve
     monkeypatch.setattr(cli_floor, "resolve", lambda *a, **k: calls.append(a) or real(*a, **k))
     store = register(tmp_path)
-    s, environ, _ = _child(tmp_path)
+    s, environ, _ = child_env(tmp_path)
     reader = launch_inputs.Reader(store, s.state_dir, environ, tmp_path, ["claude"])
     reader.read(0.0, True)
     reader.read(1.0, True)
@@ -350,7 +338,7 @@ def test_r3_2_the_fallback_is_judged_with_the_child_path(tmp_path, monkeypatch):
     dirs = _versions_by_exe(monkeypatch, tmp_path)
     store = register(tmp_path)
     put_book(store)
-    s, environ, _ = _child(tmp_path, PATH=str(dirs["new"]))
+    s, environ, _ = child_env(tmp_path, PATH=str(dirs["new"]))
     root = tmp_path / "ndf-root"
     monkeypatch.setattr(
         session_env, "with_launched_ndf", lambda env, keep: {**env, "PATH": str(dirs["old"])} if keep == root else dict(env)
@@ -368,7 +356,7 @@ def test_r4_6_a_cache_hit_without_a_key_candidate_does_not_rebuild_the_child_pat
     real = session_env.with_launched_ndf
     monkeypatch.setattr(session_env, "with_launched_ndf", lambda env, keep: calls.append(keep) or real(env, keep))
     store = register(tmp_path)
-    s, environ, _ = _child(tmp_path)
+    s, environ, _ = child_env(tmp_path)
     reader = launch_inputs.Reader(store, s.state_dir, environ, tmp_path, ["claude"])
     reader.launched_root = tmp_path / "ndf-root"
     reader.read(0.0, True)
@@ -389,7 +377,7 @@ def test_r4_5_a_row_without_a_usable_key_is_not_a_candidate(tmp_path, value):
     else:
         book["keys"]["key-main"]["key"] = value
     reg.write(reg.book_path(store), book)
-    s, environ, child = _child(tmp_path)
+    s, environ, child = child_env(tmp_path)
     probes = account_choice.fallbacks(account_choice.read_before(store), environ, None, tmp_path, ["claude"], frozenset())
     assert [(p.name, p.reason) for p in probes] == [("key:key-main", "key_missing")]
     assert (
@@ -421,7 +409,7 @@ def test_r5_2_a_metered_key_declaration_with_its_own_path_is_judged_with_that_pa
     link.symlink_to(dirs["old"] / "claude")
     store = register(tmp_path)
     decl = f"ANTHROPIC_API_KEY={KEY_MAIN} PATH={decl_dir}"
-    s, environ, _ = _child(tmp_path, PATH=str(dirs["new"]), NDF_SUPERVISE_CLAUDE_FALLBACK=decl)
+    s, environ, _ = child_env(tmp_path, PATH=str(dirs["new"]), NDF_SUPERVISE_CLAUDE_FALLBACK=decl)
     reader = launch_inputs.Reader(store, s.state_dir, environ, tmp_path, ["claude"])
     assert reg.METERED not in reader.read(0.0, True).fallbacks()
     assert reader.recheck_fallback(reg.METERED) == "key_gate"
@@ -438,7 +426,7 @@ def test_r5_3_a_key_value_removed_while_the_child_runs_is_a_removed_key(tmp_path
     book = reg.read_book(store)
     del book["keys"]["key-main"]["key"]
     reg.write(reg.book_path(store), book)
-    _, _, child = _child(tmp_path)
+    _, _, child = child_env(tmp_path)
     wait, _, _ = account_choice.drift("key:key-main", child, ["claude"], tmp_path, store, account_choice.Started("gen-1", None))
     assert wait == "key_removed"
 
@@ -449,7 +437,7 @@ def test_r6_1_a_base_path_changed_to_the_metered_path_judges_the_keys_again(tmp_
     store = register(tmp_path)
     put_book(store)
     decl = f"ANTHROPIC_API_KEY={KEY_MAIN} PATH={dirs['new']}"
-    s, environ, _ = _child(tmp_path, PATH=str(dirs["old"]), NDF_SUPERVISE_CLAUDE_FALLBACK=decl)
+    s, environ, _ = child_env(tmp_path, PATH=str(dirs["old"]), NDF_SUPERVISE_CLAUDE_FALLBACK=decl)
     root = tmp_path / "ndf-root"
     monkeypatch.setattr(
         session_env, "with_launched_ndf", lambda env, keep: {**env, "PATH": str(dirs["new"])} if keep == root else dict(env)
@@ -464,7 +452,7 @@ def test_r6_3_the_watch_reads_the_version_checked_at_launch(tmp_path, monkeypatc
     # 動いているキーの子の見回りは起動のときに確かめたバージョンを使い、`claude` の更新や削除だけで関所の当たりにしない
     store = register(tmp_path)
     put_book(store)
-    s, _, child = _child(tmp_path)
+    s, _, child = child_env(tmp_path)
     built = account_choice.target_env(child, "key:key-main", store, s.state_dir, account_choice.LaunchArgs(tmp_path, ["claude"]))
     monkeypatch.setattr(account_choice, "claude_version", lambda env, cwd, exe_of=None: None)
     started = account_choice.Started("gen-1", built.resolved.helper, "2.1.330")
@@ -503,7 +491,7 @@ def test_r1_7_the_sweep_reads_proc_only_when_a_leftover_can_go(tmp_path, monkeyp
     d = tmp_path / "settings"
     d.mkdir()
     reads = []
-    monkeypatch.setattr(account_choice, "_cmdlines", lambda: reads.append(1) or [])
+    monkeypatch.setattr(procinfo, "sweep_cmdlines", lambda: reads.append(1) or procinfo.Sweep([], None))
     account_choice._sweep(d)
     mine = d / f"{os.getpid()}-{reg.proc_start(os.getpid()):.2f}-{'0' * 16}{account_choice.PIN_SUFFIX}"
     mine.write_text("{}", encoding="utf-8")
@@ -513,6 +501,244 @@ def test_r1_7_the_sweep_reads_proc_only_when_a_leftover_can_go(tmp_path, monkeyp
     gone.write_text("{}", encoding="utf-8")
     account_choice._sweep(d)
     assert reads == [1] and not gone.exists() and mine.exists()
+
+
+def _sweep_sees(monkeypatch, cmdlines, since=None, shut=True):
+    """掃除が見る起動引数の一覧と、外した別の UID のプロセスの最も遅い開始時刻（macOS の `blind_since`）。`shut` は `settings` を別の UID が辿れないか。"""
+    monkeypatch.setattr(procinfo, "sweep_cmdlines", lambda: cmdlines if cmdlines is None else procinfo.Sweep(cmdlines, since))
+    monkeypatch.setattr(procinfo, "shuts_out_others", lambda fd: shut)
+
+
+def _leftover(d, start, pin=False, digit="1"):
+    """終わった作り手（pid 999999999）が `start` に始まって残したファイル。"""
+    path = d / f"999999999-{start:.2f}-{digit * 16}{account_choice.PIN_SUFFIX if pin else '.json'}"
+    path.write_text("{}", encoding="utf-8")
+    return path
+
+
+def test_5138_the_sweep_keeps_a_temp_file_a_live_process_names_and_removes_the_rest(tmp_path, monkeypatch):
+    # 受け入れ条件 14（#5138）: 終わったプロセスの一時ファイルは消え、動いているプロセスが参照するものは残る
+    d = tmp_path / "settings"
+    d.mkdir()
+    used, ended = _leftover(d, 1.0, digit="1"), _leftover(d, 1.0, digit="2")
+    _sweep_sees(monkeypatch, [["claude", "--settings", str(used)]])
+    account_choice._sweep(d)
+    assert used.exists() and not ended.exists()
+
+
+@pytest.mark.parametrize("pin", [False, True])
+def test_5138_the_sweep_keeps_only_the_candidate_made_before_an_unreadable_process_of_another_uid(tmp_path, monkeypatch, pin):
+    # 受け入れ条件 14（#5138）: 外した別の UID のプロセスが A の作り手より後・B の作り手より前に始まったなら、A だけ残り B は消える。
+    # 合成の一時ファイルが無く固定用のファイルだけでも同じ。更新時刻を新しくしても変わらない
+    d = tmp_path / "settings"
+    d.mkdir()
+    a, b = _leftover(d, 50.0, pin, "1"), _leftover(d, 100.0, pin, "2")
+    os.utime(a, (4_000_000_000, 4_000_000_000))
+    _sweep_sees(monkeypatch, [], since=75.0)
+    account_choice._sweep(d)
+    assert a.exists() and not b.exists()
+
+
+def test_5138_the_sweep_keeps_a_candidate_whose_maker_started_when_the_unreadable_process_did(tmp_path, monkeypatch):
+    d = tmp_path / "settings"
+    d.mkdir()
+    same = _leftover(d, 75.0)
+    _sweep_sees(monkeypatch, [], since=75.0)
+    account_choice._sweep(d)
+    assert same.exists()
+
+
+@pytest.mark.parametrize("cmdlines, since, shut", [(None, None, True), ([], 10.0, False)])
+def test_5138_the_sweep_removes_nothing_when_it_cannot_rule_out_a_reader(tmp_path, monkeypatch, cmdlines, since, shut):
+    # 一覧を作れないとき、別の UID のプロセスを外したのに settings を別の UID が辿れないと確かめられないときは、何も消さない
+    d = tmp_path / "settings"
+    d.mkdir()
+    left = [_leftover(d, 100.0, digit="1"), _leftover(d, 100.0, pin=True, digit="2")]
+    _sweep_sees(monkeypatch, cmdlines, since=since, shut=shut)
+    account_choice._sweep(d)
+    assert all(p.exists() for p in left)
+
+
+def test_5138_the_sweep_on_linux_does_not_check_who_can_reach_settings(tmp_path, monkeypatch):
+    # 受け入れ条件 16（#5138）: 外したプロセスが無ければ（Linux は常に無い）、辿れるかを確かめずに今までどおり消す
+    d = tmp_path / "settings"
+    d.mkdir()
+    gone = _leftover(d, 100.0)
+    _sweep_sees(monkeypatch, [], shut=False)
+    account_choice._sweep(d)
+    assert not gone.exists()
+
+
+def test_5138_key_target_writes_nothing_where_another_uid_could_read_it(tmp_path, monkeypatch):
+    # macOS で settings を別の UID が辿れないと確かめられなければ、一時ファイルも固定用のファイルも書かずに key_record で止める
+    store = register(tmp_path)
+    put_book(store)
+    s, _, env = child_env(tmp_path)
+    monkeypatch.setattr(procinfo, "shuts_out_others", lambda fd: False)
+    got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, ["claude"]), None)
+    assert got == "key_record"
+    assert list(account_choice.settings_path(s.state_dir).iterdir()) == []
+
+
+def test_5138_the_sweep_cleans_a_linked_settings_directory_like_before(tmp_path, monkeypatch):
+    """r7-7: 一時ファイルはリンク先に作られるので、掃除も同じリンク先で行う（Linux の今までの振る舞い）。"""
+    target = tmp_path / "linked"
+    target.mkdir()
+    gone = target / f"999999999-1.00-{'1' * 16}.json"
+    gone.write_text("{}", encoding="utf-8")
+    other = target / "notes.json"
+    other.write_text("{}", encoding="utf-8")
+    d = tmp_path / "settings"
+    d.symlink_to(target, target_is_directory=True)
+    _sweep_sees(monkeypatch, [])
+    account_choice._sweep(d)
+    assert not gone.exists() and other.exists()
+
+
+def test_5138_the_sweep_deletes_only_in_the_directory_it_listed(tmp_path, monkeypatch):
+    """r7-1: 列挙の後に保存先が別のディレクトリへ差し替わっても、差し替え先の同じ名前のファイルは消さない。"""
+    d = tmp_path / "settings"
+    d.mkdir()
+    name = f"999999999-1.00-{'1' * 16}.json"
+    (d / name).write_text("{}", encoding="utf-8")
+    moved = tmp_path / "moved"
+
+    def swap():
+        d.rename(moved)
+        d.mkdir()
+        (d / name).write_text("利用者のファイル", encoding="utf-8")
+        return procinfo.Sweep([], None)
+
+    monkeypatch.setattr(procinfo, "sweep_cmdlines", swap)
+    account_choice._sweep(d)
+    assert (d / name).exists() and not (moved / name).exists()
+
+
+def test_5138_the_sweep_keeps_a_file_a_live_process_names_through_another_path(tmp_path, monkeypatch):
+    """r1-2: 同じディレクトリを実パスで参照する子の一時ファイル・固定用のファイルを、リンク経由の settings の掃除で消さない。"""
+    target = tmp_path / "linked"
+    target.mkdir()
+    d = tmp_path / "settings"
+    d.symlink_to(target, target_is_directory=True)
+    temp, pin = _leftover(target, 1.0, digit="1"), _leftover(target, 1.0, pin=True, digit="2")
+    inline = f'{{"apiKeyHelper": "ndf relay api-key-helper --pin {pin}"}}'
+    _sweep_sees(monkeypatch, [["claude", "--settings", str(temp)], ["claude", "--settings", inline]])
+    account_choice._sweep(d)
+    assert temp.exists() and pin.exists()
+
+
+def test_5138_the_sweep_leaves_a_file_it_cannot_delete_and_goes_on(tmp_path, monkeypatch):
+    """r1-4: 削除拒否の ACL などで消せない候補は残し、ほかの候補の掃除を続ける。"""
+    d = tmp_path / "settings"
+    d.mkdir()
+    stuck, gone = _leftover(d, 1.0, digit="1"), _leftover(d, 1.0, digit="2")
+    _sweep_sees(monkeypatch, [])
+    real = os.unlink
+
+    def refuse(name, *, dir_fd=None):
+        if name == stuck.name:
+            raise PermissionError(errno.EPERM, "削除拒否の ACL")
+        real(name, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "unlink", refuse)
+    account_choice._sweep(d)
+    monkeypatch.undo()
+    assert stuck.exists() and not gone.exists()
+
+
+def test_5138_key_target_fails_when_the_path_it_hands_no_longer_points_at_what_it_wrote(tmp_path, monkeypatch):
+    """r1-1・r2-1: 確かめた後に settings が差し替わったら、差し替え先へ書かず、子へ渡すパスが書いたファイルを指さないので起動しない。"""
+    store = register(tmp_path)
+    put_book(store)
+    s, _, env = child_env(tmp_path)
+    d, moved = account_choice.settings_path(s.state_dir), tmp_path / "moved"
+
+    def swap(fd):
+        d.rename(moved)
+        d.mkdir()
+        return True
+
+    monkeypatch.setattr(procinfo, "shuts_out_others", swap)
+    got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, key_src(tmp_path)), None)
+    assert got == "key_record"
+    assert list(d.iterdir()) == [] and list(moved.iterdir()) == []
+
+
+def test_5138_key_target_keeps_a_leftover_when_the_dir_opens_to_others_during_the_listing(tmp_path, monkeypatch):
+    """r11-1: 起動前の確かめの後、プロセスの列挙の間に保存先を別の UID が辿れるようになったら、外したプロセスがあるときは候補を消さない。"""
+    store = register(tmp_path)
+    put_book(store)
+    s, _, env = child_env(tmp_path)
+    d = account_choice.settings_path(s.state_dir)
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    left = _leftover(d, 3.0)  # 外したプロセス（2.0 に開始）の後に始まった作り手の候補。権限を確かめ直さなければ消える
+    shut = [True]
+
+    def listing():
+        shut[0] = False  # 列挙の間に ACL・ボリュームの所有権の設定が変わる
+        return procinfo.Sweep([], 2.0)
+
+    monkeypatch.setattr(procinfo, "sweep_cmdlines", listing)
+    monkeypatch.setattr(procinfo, "shuts_out_others", lambda fd: shut[0])
+    account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, key_src(tmp_path)), None)
+    assert left.exists()
+
+
+def test_5138_the_wrapper_does_not_launch_when_the_files_are_no_longer_in_place(tmp_path, monkeypatch):
+    """r4-1: ラッパーも起動の直前に一時ファイルと固定用ファイルを照らし、差し替わっていれば key_record で起動しない。"""
+    monkeypatch.setattr(made_files, "in_place", lambda settings_file, pin_file, owned: pin_file is None)
+    ended, spawn, _, _ = _run(tmp_path, [FakeChild([], 0)], wrapper.Choice(("key:key-main",), fixed=True))
+    assert spawn.calls == [] and ended.cause == "account_unavailable"
+
+
+def test_5138_key_target_does_not_delete_a_file_it_did_not_create(tmp_path, monkeypatch):
+    """r2-3: 同じ名前のファイルが既にあって一時ファイルを作れなければ、起動せず、既にあったファイルを消さない。"""
+    store = register(tmp_path)
+    put_book(store)
+    s, _, env = child_env(tmp_path)
+    monkeypatch.setattr(account_choice.secrets, "token_hex", lambda n: "0" * (2 * n))
+    d = account_choice.settings_path(s.state_dir)
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    there = d / f"{os.getpid()}-{reg.proc_start(os.getpid()):.2f}-{'0' * 16}.json"
+    there.write_text("利用者のファイル", encoding="utf-8")
+    got = account_choice.key_target(env, store, s.state_dir, account_choice.LaunchArgs(tmp_path, key_src(tmp_path)), None)
+    assert got == "key_record" and there.read_text(encoding="utf-8") == "利用者のファイル"
+
+
+@pytest.mark.parametrize("tail", [".bak", "+backup", "~"])
+def test_5138_the_sweep_does_not_count_a_longer_name_as_a_reference(tmp_path, monkeypatch, tail):
+    """r4-5・r5-6: 候補の名前の後ろに続きのある別の名前（`<名前>.bak`・`<名前>+backup`）を起動引数が使っていても、候補への参照としない。"""
+    d = tmp_path / "settings"
+    d.mkdir()
+    temp = _leftover(d, 1.0)
+    _sweep_sees(monkeypatch, [["claude", "--settings", f"/backup/{temp.name}{tail}"]])
+    account_choice._sweep(d)
+    assert not temp.exists()
+
+
+def test_5138_the_sweep_removes_a_mark_left_without_its_pin(tmp_path, monkeypatch):
+    """r3-4: 固定用のファイルが無く払い出しのマーク（.pin.ok）だけが残っていれば、マークを消す。"""
+    d = tmp_path / "settings"
+    d.mkdir()
+    mark = d / f"999999999-1.00-{'1' * 16}{account_choice.PIN_OK_SUFFIX}"
+    mark.write_text("", encoding="utf-8")
+    _sweep_sees(monkeypatch, [["claude", "--settings", "{}"]])
+    account_choice._sweep(d)
+    assert not mark.exists()
+
+
+def test_5138_the_sweep_keeps_a_candidate_whose_name_is_on_a_command_line(tmp_path, monkeypatch):
+    """r3-1・r3-2: 名前が起動引数に載っていれば、どのパスの表記でも（リンク・別の名前空間）残す。"""
+    d = tmp_path / "settings"
+    d.mkdir()
+    real = tmp_path / "mine.json"
+    real.write_text("{}", encoding="utf-8")
+    link = d / f"999999999-1.00-{'1' * 16}.json"
+    link.symlink_to(real)
+    unused = _leftover(d, 1.0, digit="2")
+    _sweep_sees(monkeypatch, [["claude", "--settings", f"/elsewhere/{link.name}"]])
+    account_choice._sweep(d)
+    assert link.is_symlink() and not unused.exists()
 
 
 # ---------------------------------------------------------------- ラッパー
@@ -648,7 +874,7 @@ def test_d12_a_metered_key_child_stops_when_its_declared_endpoint_is_replaced(tm
 
 def _managed(data, dropin=False):
     """管理の設定（`managed-settings.json` か `managed-settings.d` の 1 ファイル）を書く（conftest が一時の場所へ向けてある）。"""
-    path = account_dir.MANAGED_DIR / "90-fake.json" if dropin else account_dir.MANAGED_FILES[0]
+    path = account_effective.MANAGED_DIR / "90-fake.json" if dropin else account_effective.MANAGED_FILES[0]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data), encoding="utf-8")
 
@@ -677,7 +903,7 @@ def test_d12_a_managed_settings_change_stops_the_key_child_in_the_same_tick(tmp_
     assert GATEWAY not in out and "/bin/echo" not in out
 
 
-def test_r4_3_a_helper_replaced_in_the_settings_file_stops_the_key_child(tmp_path):
+def test_r4_3_a_helper_replaced_in_the_settings_file_stops_the_keychild_env(tmp_path):
     # ファイルで渡した `--settings` の apiKeyHelper だけを置き換えても、起動のときの helper と比べて検出した見回りで止める
     src = tmp_path / "my-settings.json"
     src.write_text(json.dumps({"model": "x"}), encoding="utf-8")

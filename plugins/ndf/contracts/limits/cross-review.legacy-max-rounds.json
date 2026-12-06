@@ -1,0 +1,7 @@
+{
+  "summary": "cross-review の 11.0.54 までの状態の移行で、設計の PR でないときの判定待ちのラウンドの種類を決める上限（旧版の既定。新規のレビューの既定を変えても変えない。#5120）",
+  "count": 4,
+  "read_by": [
+    "ndf.domains.crossreview.settings"
+  ]
+}

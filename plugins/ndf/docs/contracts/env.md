@@ -57,12 +57,15 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `CLAUDE_CODE_USE_FOUNDRY` | user | flag | — | Microsoft Foundryを選ぶ提供元の選択の変数（Claude Code が読む）。登録済みアカウントと従量の接続の子へ親の値を渡さない | 内部（予告なく変えてよい） |
 | `CLAUDE_CODE_USE_MANTLE` | user | flag | — | Bedrock の Mantleを選ぶ提供元の選択の変数（Claude Code が読む）。登録済みアカウントと従量の接続の子へ親の値を渡さない | 内部（予告なく変えてよい） |
 | `CLAUDE_CODE_USE_VERTEX` | user | flag | — | Google Vertex AIを選ぶ提供元の選択の変数（Claude Code が読む）。登録済みアカウントと従量の接続の子へ親の値を渡さない | 内部（予告なく変えてよい） |
-| `CLAUDE_CONFIG_DIR` | user | path | — | Claude Code の設定の保存先。中継の複製（ndf/relay.py）をこの下へ置く。無ければ ~/.claude。登録済みアカウントの子にはアカウントの設定ディレクトリの絶対パスを入れ、従量の接続と API キーの子には共有の設定ディレクトリを入れ直す | 内部（予告なく変えてよい） |
+| `CLAUDE_CONFIG_DIR` | user | path | — | Claude Code の設定の保存先。無ければ ~/.claude。登録済みアカウントの子にはアカウントの設定ディレクトリの絶対パスを入れ、従量の接続と API キーの子には共有の設定ディレクトリを入れ直す | 内部（予告なく変えてよい） |
 | `CLAUDE_PLUGIN_ROOT` | runtime | path | — | プラグインの根。無ければ読み手の位置から求める。ホストの推定では Claude Code のマーカー。bin/ndf が自分の根を入れるため、中継が起動するセッションへ渡さない（セッションの hook には Claude Code が入れる） | 内部（予告なく変えてよい） |
+| `CLAUDE_SECURESTORAGE_CONFIG_DIR` | user | path | — | claude が資格情報の保存先（macOS の Keychain の項目の名前と予備のファイルの場所）を決める設定ディレクトリの上書き。登録済みアカウントの子と、登録とログアウトの環境では外し、アカウントの設定ディレクトリ（CLAUDE_CONFIG_DIR）だけから決めさせる（外さないと登録とアカウントの子が共有の資格情報を読み書きする。#5138 の決定 7）。従量の接続と API キーの子へはそのまま渡す（登録済みアカウントの子の中からは NDF_SHARED_SECURESTORAGE_CONFIG_DIR の値を戻す） | 内部（予告なく変えてよい） |
 | `CLOUD_ML_REGION` | user | string | — | Vertex AI の地域（Claude Code が読む）。従量の接続の子へ切り替える前に、期待値と実効値を比べる。API キーの設定が併用できる | 内部（予告なく変えてよい） |
-| `CODEX_HOME` | runtime | path | — | Codex の設定の保存先（ホストの推定と使用量の読み取り） | 内部（予告なく変えてよい） |
+| `CODEX_HOME` | runtime | path | — | Codex の設定の保存先（ホストの推定と使用量の読み取り）。ランチャー（cli/src/ndf_cli）は <CODEX_HOME か ~/.codex>/plugins/cache から NDF の導入を探す | 内部（予告なく変えてよい） |
 | `CODEX_PLUGIN_ROOT` | runtime | path | — | Codex のプラグインの根（ホストの推定） | 内部（予告なく変えてよい） |
+| `DEVBASE_SHELLRC_DIR` | user | path | — | devbase のシェルの設定のディレクトリ（devbase のイメージが /etc/environment で入れる）。値がディレクトリを指すとき、ndf self は uv のツール・実行ファイル・Python を <dir>/.ndf の下に置き、ndf.sh を <dir>/ndf.sh に置く。値が空か未設定か、ディレクトリを指さないときは devbase 以外として扱い、uv の既定の保存先を使い、ndf.sh を $XDG_CONFIG_HOME/ndf/ に置く。XDG_CONFIG_HOME が空か未設定なら、ndf.sh は ~/.config/ndf/ に置く。古いエントリポイントの片付けは、10.x の ndf-relay.sh をこの変数のディレクトリから探し、この変数が空か未設定なら ~/.shellrc.d から探す | 内部（予告なく変えてよい） |
 | `GH_CONFIG_DIR` | user | path | — | GitHub CLI の設定の保存先。無ければ XDG_CONFIG_HOME の下の gh | 内部（予告なく変えてよい） |
+| `GH_HOST` | user | string | — | GitHub CLI が、PR の URL などにホストが無いときに接続するホスト。gh pr merge を止める hook は、値が github.com 以外なら ndf ci merge のコマンドを示さない | 内部（予告なく変えてよい） |
 | `GH_REPO` | ndf | string | — | gh の対象の owner/repo。ndf cross-review run --repo が相手役と修正担当の gh へ渡す値を入れる。gh pr merge を止める hook は、利用者の置いた値をマージ先のリポジトリの判定に読む。ndf records requirements pr-body は、PR の作り先が --remote のリポジトリと同じかの判定に読む | 内部（予告なく変えてよい） |
 | `GH_TOKEN` | user | string | 秘密 | GitHub の API のトークン | 公開 |
 | `GITHUB_EVENT_PATH` | ci | path | — | GitHub Actions の事象の JSON。検査が PR 本文を読む | 内部（予告なく変えてよい） |
@@ -103,6 +106,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_HOOK_OFF` | user | string | — | 止める guard の名前をカンマでつなぐ。all で全部を止める。無ければ全部の guard が働く。閾値はこの変数で受けず、上限の設定から読む | 内部（予告なく変えてよい） |
 | `NDF_ISSUE_REQUEST_FILE` | service | path | — | 作業のリポジトリと別の起票先への起票を、承認資料を書かずにリクエストの 1 行（{repo, title, body, labels} の JSON）として足すファイル。サービスが起票するかを決める。無ければ承認資料で止まる | 公開 |
 | `NDF_LANES_RUN` | ndf | string | — | 計画を進める耐久ワークフロー（ndf lanes run）が起動の最初に置く計画の名前。ワークフローが起動する子のプロセスへは渡すが、中継が起動する対話のセッションへは渡さない（中継から起動したオーガナイザーのセッションを workflow と扱わないため）。あれば ndf lanes idle の書き手を workflow として扱い、オーガナイザーだけが書ける一覧の事象（idle_listed・idle_adjusted）を断る。書き手は環境変数で決める | 内部（予告なく変えてよい） |
+| `NDF_LAUNCHER_DIGEST` | ndf | string | — | ランチャー（cli/src/ndf_cli）が bin/ndf を起動するときに渡す、自分のパッケージの .py のファイルすべてのダイジェスト。本体は読んだ直後に自分の環境から外し、プラグインのランチャーと違えば入れ直しの 1 行を出す。無ければ確かめない | 内部（予告なく変えてよい） |
 | `NDF_LAUNCH_CODEX_EFFORT` | user | string | — | NDF が起動する Codex の推論の強さ（model_reasoning_effort）の一時的な上書き（#2944）。値は表 launch-experiments の codex の順位にあるものだけで、無い値は起動しない。効いた起動は実験に数えない。無ければ実験の割り付けか基準の組の値 | 内部（予告なく変えてよい） |
 | `NDF_LAUNCH_CODEX_MODEL` | user | string | — | NDF が起動する Codex のモデルの一時的な上書き（#2944）。効いた起動は実験に数えない。無ければ実験の割り付けか基準の組の値。改行を含む値は起動しない | 内部（予告なく変えてよい） |
 | `NDF_LAUNCH_EFFORT` | user | string | — | NDF が起動する claude -p の effort の一時的な上書き（#2944）。値は表 launch-experiments の claude の順位にあるものだけで、無い値は起動しない。効いた起動は実験に数えず、子の環境から CLAUDE_CODE_EFFORT_LEVEL を外す。無ければ CLAUDE_CODE_EFFORT_LEVEL か実験の値 | 内部（予告なく変えてよい） |
@@ -115,6 +119,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_ORGANIZER_LANE` | ndf | string | — | 外のオーガナイザーのレーンの名前。NDF_ORGANIZER_DIR と組で渡す | 公開 |
 | `NDF_PLAN_RUN_ID` | ndf | string | — | プランの実行がステップの子へ渡す、プランの実行の id。使用量ログの行の run_id になる（#1959）。実行ログの親を指す NDF_RUN_ID とは別の値で、実行ログを開いた実行でも上書きされない。無ければプランの外の起動で、行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `NDF_PROGRESS_DB` | service | string | 秘密 | ステートマシンの DB の URL（sqlite:/// か postgresql://。PostgreSQL の URL は認証情報を含むため秘密）。無ければチェックアウトの保存先の progress.sqlite。Factory は PostgreSQL の URL を入れる | 公開 |
+| `NDF_RELAY_AGAIN` | user | string | — | 大きな版上げや再起動ループで止まった端末のラッパーを打ち直すとき、利用者が履歴のコマンドの先頭に付ける値（止まったときの案内の 1 行が出す）。ndf relay run が読んで自分の環境から消し、ラッパーの名前（--name・NDF_RELAY_NAME）を使わずに、値に従って引数を作り直す。start は元のコマンドのまま、new は最初の入力・会話の指定・最初の会話だけの引数を外して新しい会話、first:<UUID> はその会話を --resume で開き最初の入力だけを外す、first は利用者の --resume か --session-id の会話を --resume で開き最初の入力だけを外す、resume:<UUID> はその会話を --resume で開き最初の入力・会話の指定・最初の会話だけの引数を外す。同じ会話を開く 3 つ（first・first:<UUID>・resume:<UUID>）の後ろに +handover:<アカウントの名前> を付けた値は、最初の子がその名前のアカウントで起動したときだけ引継ぎを頼む固定の文を付ける。UUID は小文字、アカウントの名前は登録の名前の形。ほかの値と元のコマンドに合わない値は起動せずに止まる。メジャーバージョンをまたいで読む。形を変えるときは、前のメジャーバージョンが出す形も読む | 内部（予告なく変えてよい） |
 | `NDF_RELAY_DIR` | ndf | path | — | 中継のラッパーが子のセッションへ渡すセグメントのやり取りの保存先。hook が次のセグメントのマーカーと問い合わせをここへ書く。無ければ中継の外 | 内部（予告なく変えてよい） |
 | `NDF_RELAY_HUB_WAIT` | user | seconds | — | 頼む側がリレーハブの回答を待つ上限。無ければ上限の設定の値 | 内部（予告なく変えてよい） |
 | `NDF_RELAY_MAX_NAMED` | user | integer | — | 名前つきのラッパーと稼働中のレーンの同時の数の上限。マシンの設定（ndf relay cap）が無いときに読み、無ければ上限の設定 relay.max-named。1 以上の整数 | 内部（予告なく変えてよい） |
@@ -130,7 +135,9 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_RELAY_TMUX` | user | path | — | リレーハブが呼ぶ tmux の実行ファイル。無ければ PATH の tmux | 内部（予告なく変えてよい） |
 | `NDF_RETRY_CAUSE` | ndf | string | — | プランの実行が、同じ失敗への 2 回目以降の修正のステップの子へ渡す失敗の理由（#2944。表 launch-experiments の retries の値）。ndf worker run は失敗の理由をもとに、引き上げの規則に従ってモデルか effort を 1 段階上げる。手動の指定（引数か環境変数）が優先される場合や、規則で上げられる値が無い場合は、選んだ値のまま起動する。無いか空なら上げない。表に無い値なら起動せずに止まり、誤りの文に値を出さない | 内部（予告なく変えてよい） |
 | `NDF_RUNTIME_SESSION` | user | string | — | ランタイムのセッションを <pid>:<開始時刻> で指定する（テストと CI）。無ければ祖先のプロセスから探す | 内部（予告なく変えてよい） |
+| `NDF_SELF_PATH` | ndf | path | — | ndf self install が置いた ndf.sh が PATH に実行ファイルの保存先を足したときに入れる、その保存先。次の導入は、PATH の保存先がこの値と同じなら前の ndf.sh の足した分として扱う | 内部（予告なく変えてよい） |
 | `NDF_SHARED_CONFIG_DIR` | ndf | path | — | アカウントの子の中で、元の CLAUDE_CONFIG_DIR を持つ（空なら ~/.claude）。アカウントの登録の保存先を決める。登録済みアカウントの子には、親にあれば親の値、無ければ子へ渡す前の CLAUDE_CONFIG_DIR（無ければ空文字）を入れる | 内部（予告なく変えてよい） |
+| `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` | ndf | path | — | 登録済みアカウントの子へ渡さない CLAUDE_SECURESTORAGE_CONFIG_DIR の元の値を、その子の中で持つ。登録済みアカウントの子には、親にこの変数があれば親の値、無ければ親の CLAUDE_SECURESTORAGE_CONFIG_DIR を入れ、どちらも無ければ入れない。従量の接続と API キーの子には NDF_SHARED_SECURESTORAGE_CONFIG_DIR を渡さず、その値を CLAUDE_SECURESTORAGE_CONFIG_DIR に戻す。保存した従量の接続の設定に CLAUDE_SECURESTORAGE_CONFIG_DIR があれば、設定の値を優先する（#5138 の決定 7） | 内部（予告なく変えてよい） |
 | `NDF_STATE_HOME` | user | path | — | 状態の保存先の根。保存先は <値>/<プラグイン名>（XDG_STATE_HOME と同じ読み方。入れ替えの前に旧い NDF と同じ値を渡されても、旧い保存先を退避しない）。無ければ XDG_STATE_HOME の下 | 公開 |
 | `NDF_STEP_ATTEMPT` | ndf | integer | — | プランの実行がステップの子へ渡す、そのプランの実行でそのステップを実行した何回目か（最初が 1。打ち直しと、遷移で戻った実行の両方で 1 増える）。使用量ログの行の attempt になる（#1959）。無いか 1 以上の整数でなければ行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `NDF_STEP_ID` | ndf | string | — | プランの実行がステップの子へ渡す、ステップの id。使用量ログの行の step になる（#1959）。無ければプランの外の起動で、行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
@@ -139,11 +146,12 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_UNIT_ID` | ndf | string | — | プランの実行がステップの子へ渡す、モデルと effort の割り付けの単位の ID（#2944）。ndf worker run は --unit が無ければこの値を単位にし、Skill を回す起動も読む。無いか空なら割り付けない。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `NDF_UPKEEP_STATE_DIR` | user | path | — | 棚卸しの状態（候補・順位・却下・見積・付け直しの前の状態・深さの記録）の保存先。無ければメインディレクトリの .ndf/backlog/state | 内部（予告なく変えてよい） |
 | `NDF_USAGE_DIR` | user | path | — | 使用量の使用量ログ（usage.jsonl）の保存先。hook から書いてもスクリプトから書いても同じ保存先になる。無ければ状態の保存先の usage | 内部（予告なく変えてよい） |
+| `NDF_UV_BIN` | ndf | path | — | bin/ndf が本体の仮想環境を作るのに使った uv のパス。ndf self が同じ uv で uv tool install・uninstall・list を打つ。無ければ PATH の uv | 内部（予告なく変えてよい） |
 | `NDF_VERSION` | service | string | — | サービスの実行ジョブが入れた NDF のバージョン（開発版は <version>@<コミットの SHA>） | 公開 |
 | `NDF_WORKFLOW_MODE` | ndf | string | — | プランの実行がステップの子へ渡す工程のモード（工程の入力の mode。standard など。#2944）。起動の値を選ぶ処理は、引数の mode が無ければこの値を使用量ログと実験の記録の行の mode にする。割り付ける組と確率は変えない。工程の入力に mode が無ければプランの実行が子の環境から外し、行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `NDF_WORKTREE_BASE` | user | path | — | cross 系の作業場所の保存先。無ければメインディレクトリの下 | 内部（予告なく変えてよい） |
 | `PATH` | user | string | — | 外部 CLI（gh・claude・codex）の実行ファイルを探す道。下限の比べ（cli_floor）が、起動へ渡す環境に無ければこのプロセスの値で、起動と同じ実行ファイルを解く。どちらにも無ければ既定の道（os.defpath） | 内部（予告なく変えてよい） |
-| `SHELL` | user | path | — | 利用者のシェル。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
+| `SHELL` | user | path | — | 利用者のシェル。ndf self install は名前が bash か zsh のときだけ起動ファイルに ndf.sh を読む 1 行を足す。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `SLACK_BOT_TOKEN` | user | string | 秘密 | Slack の通知のトークン。無ければ通知しない | 内部（予告なく変えてよい） |
 | `SLACK_CHANNEL_ID` | user | string | — | Slack の通知先のチャンネル | 内部（予告なく変えてよい） |
 | `TERM` | user | string | — | 端末の種類。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
@@ -162,3 +170,4 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `XDG_CONFIG_HOME` | user | path | — | XDG の設定の保存先。無ければ ~/.config。GitHub CLI などの子のコマンドが設定を読む場所を決める | 内部（予告なく変えてよい） |
 | `XDG_DATA_HOME` | user | path | — | データの置き先。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `XDG_STATE_HOME` | user | path | — | XDG の状態の保存先。無ければ ~/.local/state | 内部（予告なく変えてよい） |
+| `ZDOTDIR` | user | path | — | zsh の設定の保存先。ndf self が rc の 1 行を足す .zshrc の場所。無ければ ~ | 内部（予告なく変えてよい） |

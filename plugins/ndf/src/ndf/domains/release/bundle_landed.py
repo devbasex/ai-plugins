@@ -1,7 +1,7 @@
-"""本番へ入ったまとめの PR（上げる単位が無いまとめ。#5119）の、入ったコミットのバージョン。
+"""本番へ入ったまとめの PR（上げるユニットが無いまとめ。#5119）の、入ったコミットのバージョン。
 
 まとめの PR はバージョンを上げないので、リリース記録を持たない。まとめたリリースの結果（レーンの文脈の `product_version`）には、
-入ったコミットで保存先から読んだ代表の単位のバージョンを返す（代表の単位は、版上げの PR のブランチ名のバージョンを決めるのと同じ規則）。
+入ったコミットで保存先から読んだ代表のユニットのバージョンを返す（代表のユニットは、版上げの PR のブランチ名のバージョンを決めるのと同じ規則）。
 届け先（`delivery`）も、記録の時点のメインディレクトリの設定でなく入ったコミットの設定から決める（その間に設定が変わると、入れていない
 届け先を記録する）。
 """
@@ -28,7 +28,7 @@ class BundleVersionError(record.RecordError):
 
 
 def result_of(tool: str, root: Path, strategy: Strategy, hub: GitHub, pull: Pull) -> dict[str, Any]:
-    """まとめの PR `pull` が入ったコミットの代表の単位のバージョンの結果（`records --landed` の結果の形。`bundle` を足す）。
+    """まとめの PR `pull` が入ったコミットの代表のユニットのバージョンの結果（`records --landed` の結果の形。`bundle` を足す）。
 
     入ったコミットは、マージ済みならマージのコミット、`strict` の squash で閉じたなら正規の squash のコミット（`record.closed_squash`。
     squash は PR をマージ済みにしない）。本番へ入っていなければ、停止理由 `not_applicable`（呼び手が入るまで待つ）の停止の結果を返す。
@@ -50,7 +50,7 @@ def _text(got: Optional[tuple[str, Any]]) -> Optional[bytes]:
 
 
 def _read_landed(root: Path, strategy: Strategy, repo: str, pull: Pull) -> tuple[str, str, Optional[dict[str, Any]]]:
-    """本番へ入ったまとめの PR `pull` が入ったコミット（`merge_sha`）の、代表の単位の（名前, バージョン）と、本番ブランチ（`pull` の
+    """本番へ入ったまとめの PR `pull` が入ったコミット（`merge_sha`）の、代表のユニットの（名前, バージョン）と、本番ブランチ（`pull` の
     マージ先）へのマージで自動で届く 1 行（設定を読めないか、1 つに決まらなければ None）。
 
     バージョンの保存先の設定と届け先は、どちらも入ったコミットの設定から読む（その間に設定が変わると、入れていない届け先を記録する）。

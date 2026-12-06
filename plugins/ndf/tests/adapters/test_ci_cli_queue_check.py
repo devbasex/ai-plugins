@@ -6,7 +6,7 @@ from typing import Optional
 
 import pytest
 
-from ndf import ci_cli, ci_queue
+from ndf import ci_cli, ci_queue_check
 from ndf.contracts import causes
 
 import merge_hub
@@ -85,8 +85,6 @@ def test_4795_the_queue_check_without_a_binding_depends_on_the_latest_presentati
 def test_pr_5197_the_queue_check_checks_a_bundle_entry_without_a_binding(monkeypatch) -> None:
     """PR 5197 の r1-2: `release-steps merge` の `Lander` がキューへ入れた項目は承認との結び付けを持たないが、まとめの PR の版数の確かめは
     結び付けの有無によらず走り、変えていれば失敗にする（結び付けの無い項目として照らさずに通さない）。"""
-    from ndf import ci_queue
-
     hub = _bound_hub(monkeypatch, _section(), queued=True)
     seen: list[tuple[str, str]] = []
 
@@ -94,7 +92,7 @@ def test_pr_5197_the_queue_check_checks_a_bundle_entry_without_a_binding(monkeyp
         seen.append((head_ref, group_head))
         return "まとめの PR のグループのコミットが版数を変えている（b: 9.9.9）"
 
-    monkeypatch.setattr(ci_queue, "bundle_refusal", refusal)
+    monkeypatch.setattr(ci_queue_check, "bundle_refusal", refusal)
     assert _queue_check(hub) == causes.exit_code("refused")
     assert seen and seen[0][1] == "1" * 40
 
@@ -194,6 +192,16 @@ def test_pr_5197_the_queue_check_fetches_nothing_for_a_bundle_name_where_the_tar
     hub, _ = _queued_and_bound(monkeypatch)
     hub.pulls_of[7] = hub.pulls_of[7]._replace(head_ref="release/bundle-12")
     asked: list[str] = []
-    monkeypatch.setattr(ci_queue, "_group_source", lambda repo: asked.append(repo) or "")
+    monkeypatch.setattr(ci_queue_check, "_group_source", lambda repo: asked.append(repo) or "")
     assert _queue_check(hub, base_text=_bundle_text("strict")) == 0
     assert asked == []
+
+
+def test_5133_a_queued_entry_is_kept_only_with_its_bound_approval_for_the_current_config(monkeypatch) -> None:
+    """`ndf ci merge` が送信の直前に止めたときの項目の保持は、キューの検査と同じく結び付けを書いたアカウントの承認で照らす。
+    最終確認で読んだ設定のバージョンが承認と違う・追加時刻が違う項目は残さない（#5133）。"""
+    hub, _ = _queued_and_bound(monkeypatch)
+    pull, seen, at = hub.pulls_of[7], hub.comments_of[7], hub.entries[7]
+    assert ci_queue_check.entry_approved(hub, seen, pull, "c1", at)
+    assert not ci_queue_check.entry_approved(hub, seen, pull, "c2", at)
+    assert not ci_queue_check.entry_approved(hub, seen, pull, "c1", "2000-01-01T00:00:00Z")

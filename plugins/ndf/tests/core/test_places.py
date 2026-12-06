@@ -23,7 +23,6 @@ from ndf.domains.backlog import depth
 from ndf.domains.backlog import state as backlog_state
 from ndf.domains.crossrefactor import workspace
 from ndf.domains.hooks import strict
-from ndf.domains.hooks.guards import reading_check
 from ndf.domains.project import check
 from ndf.domains.records import mvv
 from ndf.domains.worktree import allocations, mainlock
@@ -462,7 +461,7 @@ def test_callers_read_the_remote_name_of_the_main_directory_in_every_layout(tmp_
         git_sandbox.sh(main, "config", f"remote.{name}.url", f"https://github.com/o/{name}.git")
         places.forget()
         assert git.Git(cwd).remote() == name, cwd
-        assert strict._remote_slug(cwd) == f"o/{name}", cwd
+        assert strict.slug_of_url(strict._remote_url(cwd)) == f"o/{name}", cwd
 
 
 @pytest.mark.parametrize("name", ["plain", "with space", "a # b ; c", 'quote"d', "back\\slash"])
@@ -476,8 +475,7 @@ def test_callers_do_not_guess_when_the_main_directory_cannot_be_found(tmp_path):
     separate = _repo(tmp_path / "separate", f"--separate-git-dir={tmp_path / 'separate.git'}")
     linked = _linked(separate, tmp_path / "linked")
     assert strict.main_dir_of(linked) is None
-    assert strict._remote_slug(linked) is None
-    assert reading_check._tracked(linked, [{"number": 1, "branch": "b"}], 5.0) == {}
+    assert strict._remote_url(linked) is None
     with pytest.raises(git.GitError):
         git.Git(linked).remote()
     with pytest.raises(git.GitError):

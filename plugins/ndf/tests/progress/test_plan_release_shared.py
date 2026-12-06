@@ -1,7 +1,6 @@
 """組み立て（`release_assemble`）と承認の後（`release_settle`）が共有する部品（`release_shared`）の振る舞い（I-001 で移す前に固定した）。
 
-共有する部品: 外を呼ぶ口（`Ports`・`PortError`）・定数・リクエストの本文の値と PR の番号・固定の書式「番号@SHA」・マージの起動の
-識別子・知らせを開いた結果・計画の接続と読み出し・出し直しの記録（`return_requests`）・片付け（`cleanup_bump`）。
+共有する部品: 外を呼ぶ口（`Ports`・`PortError`）・定数・リクエストの本文の値と PR の番号・固定の書式「番号@SHA」・知らせを開いた結果・計画の接続と読み出し・出し直しの記録（`return_requests`）・片付け（`cleanup_bump`）。
 """
 
 from __future__ import annotations
@@ -27,9 +26,9 @@ def _req(body, key="r1"):
 def test_i001_shared_constants_keep_their_values():
     """CD の workflow の入力・GitHub の語・計画の記録の語と一致する値なので、移しても変えない。"""
     assert (shared.PR_OPEN, shared.PR_MERGED, shared.PR_CLOSED) == ("open", "merged", "closed")
-    assert (shared.RUN_COMPLETED, shared.RUN_SUCCESS, shared.RUN_CANCELLED) == ("completed", "success", "cancelled")
+    assert (shared.RUN_COMPLETED, shared.RUN_SUCCESS, release_settle.RUN_CANCELLED) == ("completed", "success", "cancelled")
     assert (shared.CLEANUP, shared.ASSEMBLE, shared.MERGE, shared.SETTLE) == ("cleanup", DISPATCH_ASSEMBLE, "merge", "settle")
-    assert (shared.RELEASE_LEFTOVER, shared.RELEASE_WAITING, shared.DISPATCHED) == ("release_leftover", "release_waiting", "dispatched")
+    assert (shared.RELEASE_LEFTOVER, shared.RELEASE_WAITING, ra.DISPATCHED) == ("release_leftover", "release_waiting", "dispatched")
     assert (shared.APPROVED, shared.REJECTED) == ("approved", "rejected")
     assert shared.ACTOR == model.WORKFLOW_ACTOR
     assert shared.TEMPLATE == "lanes-release"
@@ -77,36 +76,36 @@ def test_i001_pin_format_round_trips_and_head_moved_reason_names_both_heads():
     assert shared.head_moved_reason(42, "h1", None) == "#42 の HEAD が h1 から None へ動いた"
 
 
-# --- マージの起動の識別子 ---------------------------------------------------------------------------------------
+# --- マージの起動の識別子（承認の後と組み立てが持つ） ---------------------------------------------------------------------------------------
 
 
 def test_i001_dispatch_id_reads_the_identifier_as_text_or_none():
-    assert shared.dispatch_id({"dispatch": 5}) == "5"
-    assert shared.dispatch_id({"dispatch": None}) is None
-    assert shared.dispatch_id({}) is None
+    assert release_settle.dispatch_id({"dispatch": 5}) == "5"
+    assert release_settle.dispatch_id({"dispatch": None}) is None
+    assert release_settle.dispatch_id({}) is None
 
 
 def test_i001_with_dispatch_adds_the_identifier_to_a_copy():
     body = {"step": "merge", "pr": 900}
-    got = shared.with_dispatch(body, "d1")
+    got = release_settle.with_dispatch(body, "d1")
     assert got == {"step": "merge", "pr": 900, "dispatch": "d1"}
     assert body == {"step": "merge", "pr": 900}
-    assert shared.dispatch_id(got) == "d1"
+    assert release_settle.dispatch_id(got) == "d1"
 
 
 @pytest.mark.parametrize(("inputs", "want"), [(frozenset({"step", "dispatch"}), True), (frozenset({"step", "pr"}), False)])
 def test_i001_takes_dispatch_checks_the_workflow_inputs(inputs, want):
-    assert shared.takes_dispatch(inputs) is want
+    assert ra.takes_dispatch(inputs) is want
 
 
 # --- 知らせを開いた結果 ---------------------------------------------------------------------------------------
 
 
 def test_i001_told_returns_the_opened_request_or_a_stale_result():
-    assert shared.told("waiting", "k1", shared.SETTLE_MOVED) == {"ok": True, "step": "waiting", "request": "k1"}
-    assert shared.told("waiting", None, shared.SETTLE_MOVED) == {"ok": False, "stale": True, "detail": shared.SETTLE_MOVED}
+    assert shared.told("waiting", "k1", release_settle.SETTLE_MOVED) == {"ok": True, "step": "waiting", "request": "k1"}
+    assert shared.told("waiting", None, release_settle.SETTLE_MOVED) == {"ok": False, "stale": True, "detail": release_settle.SETTLE_MOVED}
     assert shared.moved_on("変わった") == {"ok": False, "stale": True, "detail": "変わった"}
-    assert shared.SETTLE_MOVED == "観測の後にまとめたリリースの進みが変わった"
+    assert release_settle.SETTLE_MOVED == "観測の後にまとめたリリースの進みが変わった"
 
 
 # --- 計画の接続と読み出し ---------------------------------------------------------------------------------------

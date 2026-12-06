@@ -361,7 +361,7 @@ def view_sha(data: Mapping[str, Any]) -> str:
 def file_sha(path: Path) -> Optional[str]:
     """設定ファイルの比べる範囲の SHA-256。無いファイルは空の object と同じ。読めない・JSON の object でなければ None。
 
-    確かめ側（`account_dir._layer`）と同じく symlink を辿る（dotfiles の管理で `~/.claude/settings.json` を symlink にする利用者がいる）。
+    確かめ側（`account_effective._layer`）と同じく symlink を辿る（dotfiles の管理で `~/.claude/settings.json` を symlink にする利用者がいる）。
     実パスに解いてから `O_NOFOLLOW` で開き、解いた後に差し替わった symlink は辿らない。
     """
     try:
@@ -388,16 +388,12 @@ def listing(directory: Path) -> Optional[list[str]]:
     return sorted(n for n in names if n.endswith(".json") and not n.startswith("."))
 
 
-def write_pin(path: Path, files: Mapping[str, Optional[str]], dirs: Mapping[str, Optional[list[str]]]) -> None:
-    """固定のファイルを `O_EXCL | O_NOFOLLOW`・0600 で書く。`files` はパス → 比べる範囲の SHA-256、`dirs` は名前の一覧を記録する場所。"""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        _write_all(fd, json.dumps({"format": FORMAT, "files": dict(files), "dirs": dict(dirs)}).encode())
-    except OSError:
-        os.close(fd)
-        path.unlink(missing_ok=True)
-        raise
-    os.close(fd)
+def pin_text(files: Mapping[str, Optional[str]], dirs: Mapping[str, Optional[list[str]]]) -> str:
+    """固定のファイルの本文。`files` はパス → 比べる範囲の SHA-256、`dirs` は名前の一覧を記録する場所。
+
+    作るのは `account_choice.key_target`（確かめた保存先の記述子へ `O_EXCL | O_NOFOLLOW`・0600 で書き、作ったファイルだけを消す）。
+    """
+    return json.dumps({"format": FORMAT, "files": dict(files), "dirs": dict(dirs)})
 
 
 def read_pin(path: Path) -> Optional[dict[str, Any]]:

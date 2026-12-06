@@ -28,7 +28,7 @@ def target_args(p: argparse.ArgumentParser) -> None:
     branches(p)
     p.add_argument("--channel", choices=version_decide.CHANNELS, required=True)
     p.add_argument("--level", choices=version_decide.LEVELS, default="patch")
-    p.add_argument("--plugin", help="ブランチの名前にバージョンを使う単位（省けば単位の順の先頭）")
+    p.add_argument("--plugin", help="ブランチの名前にバージョンを使うユニット（省けばユニットの順の先頭）")
     p.add_argument("--units", nargs="+", default=(), help="集めるスプリントブランチ（release_branch の設定で必須）")
     p.add_argument(
         "--pr",

@@ -465,7 +465,9 @@ def test_a_failed_lookup_of_the_last_unit_keeps_every_unit_and_the_ci_settings_i
 # --- 打ち直し（受け入れ条件 6） ---------------------------------------------------------------------
 
 
-def test_a_rerun_skips_merged_units_and_reviews_the_stopped_unit_again_from_push(world):
+def test_a_rerun_skips_merged_units_and_reviews_the_stopped_unit_again_from_the_lint_before_push(world):
+    # HEAD が同じでも、レビューの修正のコミットは静的解析を通っていないことがあるので、push の前の lint から流す
+    # （静的解析のステップの無いプランは plan_argv が push へ合わせる。PR 5191 の指摘 r1-3）
     world.fail["書き手"] = _stopped_at("review")
     assert world.run().status == "stopped"
     names = world.unit_names()
@@ -477,7 +479,7 @@ def test_a_rerun_skips_merged_units_and_reviews_the_stopped_unit_again_from_push
     assert got.status == "ok", got.report
     assert [(i["name"], i["status"], i["pr"]) for i in got.report["items"]][0] == ("読み手", "already_merged", 101)
     again, round_dir = world.impl_runs()[0]
-    assert again.overrides["branch"] == names["書き手"] and round_dir.name == "2" and again.start == "push"
+    assert again.overrides["branch"] == names["書き手"] and round_dir.name == "2" and again.start == "lint"
 
 
 def _merges(world: World, branch: str) -> list[list[str]]:

@@ -13,6 +13,7 @@ ndf lanes run <計画> [--instructed]              計画を進める耐久ワ�
                                                  再開の指示を書く（start が切り離して打つ --instructed は書かない）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
 ndf lanes status <計画>                          計画とレーンのステートマシンから計画の状態を出す
+ndf lanes report <計画>                          状況の報告の材料（レーンのグループ・課題の題・開いた PR・空き・リリースの後のマージ）を出す
 ndf lanes seats                                  実行中の行を持つレーンのラッパーの名前を出す（標準入力の登録簿の一覧と、計画の索引から。
                                                  `ndf relay spawn`・`restart` が頼む。Git と子プロセスを使わない）
 ndf lanes lane add <計画> <lane.json> [<スプリント実行計画のファイル>] [--replace <レーン>/<行>] [--request <リクエスト>]
@@ -55,7 +56,7 @@ import logging
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional, TextIO
@@ -64,7 +65,7 @@ import sqlalchemy as sa
 
 from ndf import contracts, identity
 from ndf.child_command import ndf_command
-from ndf.adapters import github, launch_records
+from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, limits, result
 from ndf.core import actors, durable, merge_approval, places
@@ -111,7 +112,7 @@ from ndf.progress.plan import (
 )
 from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch, machine
-from ndf.progress.plan import external, idle, keep, run, run_decide, wait
+from ndf.progress.plan import external, idle, keep, report, run, run_decide, wait
 
 log = logging.getLogger(__name__)
 
@@ -515,23 +516,8 @@ def _row_resumed(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
     return _ok(f"スプリント {a.sprint_id} の回答の後の next を記録した", seq=seq)
 
 
-def caller_actor(environ: Mapping[str, str]) -> str:
-    """CLI を打った書き手（#4050 の決定 23）。オーガナイザーでないものを先に見て決め、`organizer` に決め打ちしない。
-
-    (1) 中継の子（`NDF_RELAY_PLAN`）は conductor (2) 耐久ワークフローの起動経路（`NDF_LANES_RUN`）は workflow
-    (3) NDF が起動した AI の子・人のいない実行・外のオーガナイザーのレーン（`launch_records.unattended`）は conductor (4) ほかは organizer。
-    """
-    if environ.get(identity.env_name("relay-plan")):
-        return "conductor"
-    if environ.get(identity.env_name("lanes-run")):
-        return model.WORKFLOW_ACTOR
-    if launch_records.unattended(environ):
-        return "conductor"
-    return "organizer"
-
-
 def _idle_refresh(a: argparse.Namespace, where: run.Where, pid: str, st: store.Store) -> dict[str, Any]:
-    actor = caller_actor(os.environ)
+    actor = idle.caller_actor(os.environ)
     model.check_writer("plan", "idle_listed", actor)
 
     def source_of() -> idle.Source:
@@ -546,7 +532,7 @@ def _idle_refresh(a: argparse.Namespace, where: run.Where, pid: str, st: store.S
 def _idle_set(a: argparse.Namespace, _where: run.Where, pid: str, st: store.Store) -> dict[str, Any]:
     how, issue = next((h, getattr(a, h)) for h in idle.HOWS if getattr(a, h) is not None)
     with store.transaction(st) as conn:
-        idle.adjust(conn, pid, issue, how, a.reason, caller_actor(os.environ))
+        idle.adjust(conn, pid, issue, how, a.reason, idle.caller_actor(os.environ))
     return _ok(f"計画 {a.plan} の一覧の課題 #{issue} を {how} にした", issue=issue, how=how)
 
 
@@ -564,7 +550,7 @@ _IDLE: dict[str, Callable[[argparse.Namespace, run.Where, str, store.Store], dic
 
 
 def _cmd_idle(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
-    """空いた時間にやることの一覧（`refresh`・`set`・`show`）。書き手は `caller_actor` が決め、事象の `actors` が断る。"""
+    """空いた時間にやることの一覧（`refresh`・`set`・`show`）。書き手は `idle.caller_actor` が決め、事象の `actors` が断る。"""
     with store.open_store(where.url, where.root) as st:
         with store.transaction(st) as conn:
             pid = _pid(conn, where.repo, a.plan)
@@ -756,6 +742,7 @@ def parser() -> argparse.ArgumentParser:
     init.set_defaults(resume=None)
     _start_args(sub.add_parser("start"))
     sub.add_parser("status").add_argument("plan")
+    sub.add_parser("report").add_argument("plan")
     sub.add_parser("seats")
     _lanes_run_args(sub.add_parser("run"))
     kp = sub.add_parser("keep")
@@ -851,6 +838,9 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
         return _cmd_seats()
     if a.action == "keep":
         return _cmd_keep(a, _where(cwd))
+    if a.action == "report":
+        # 読むだけのコマンドなので、ほかのサブコマンドと違い見守りプロセスを起動し直さない
+        return report.command_report(a.plan, _where(cwd))
     if a.action in SESSIONS:
         where = _where(cwd)
         return _ensure_keeper(a, SESSIONS[a.action](a, where), where)

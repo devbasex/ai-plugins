@@ -17,28 +17,29 @@
 
 from __future__ import annotations
 
+import enum
 import json
 import math
 import os
-import threading
 import time
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Iterator, Mapping, Optional, Union
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
 import httpx
 
-from ndf.adapters import claude_usage
+from ndf.adapters import claude_usage, http
 from ndf.contracts import facts, limits
 from ndf.core import places
-from ndf.domains.relay import account_decide, account_dir, account_registry, signals
+from ndf.domains.relay import account_decide, account_dir, account_files, account_registry, fetch_token, signals
+from ndf.domains.relay.fetch_gate import FetchGate as FetchGate
 
 NAME_RE = signals.NAME_RE
 WINDOWS = account_registry.WINDOWS
 SCOPED = "seven_day_scoped"  # モデル別の週の窓。窓の名前は `seven_day_scoped/<識別>`
 FULL = 100.0
-FETCH_LOCKS = ".fetch-locks"  # 取得の排他の錠の保存先（登録簿の下。アカウントのディレクトリの外）
+FETCH_LOCKS = account_files.FETCH_LOCKS  # 取得の排他の錠の保存先（起動の前の更新の確かめと同じ保存先）
 
 
 class AccountError(ValueError):
@@ -163,7 +164,7 @@ def windows_of(store: Path, name: str, generation: str) -> Windows:
 
 def fetched_at(store: Path, name: str, generation: str) -> Optional[float]:
     """取得の記録の最後に成功した取得の時刻（無い・読めなければ None）。"""
-    return _number(_read_json(fetch_path(store, name, generation)).get("fetched_at"))
+    return _number(_read_json(fetch_path(store, name, generation)).get(account_registry.FETCHED_AT))
 
 
 def usage_rows(store: Path, now: float, generations: Mapping[str, str]) -> tuple[list[account_decide.Usage], frozenset[str]]:
@@ -175,15 +176,31 @@ def usage_rows(store: Path, now: float, generations: Mapping[str, str]) -> tuple
     rows, spent = [], set()
     for name in sorted(generations):
         fetched = _read_json(fetch_path(store, name, generations[name]))
-        w = _flat(fetched.get("windows"))
-        stop = fetched.get("spend_limit_reached") is True
-        if stop:
+        if fetched.get("spend_limit_reached") is True:
             spent.add(name)
-        if w:
-            rows.append(_windowed(name, w, now, stop))
-        elif stop:
-            rows.append(account_decide.Usage(name, None, None, None, None, True))
+        row = usage_row(name, fetched, now)
+        if row is not None:
+            rows.append(row)
     return rows, frozenset(spent)
+
+
+def fetch_record(path: Path) -> dict[str, Any]:
+    """取得の記録の中身（無い・読めない・形が違えば空）。"""
+    return _read_json(path)
+
+
+def record_time(rec: Mapping[str, Any], key: str) -> Optional[float]:
+    """取得の記録の時刻のキー（`at`・`fetched_at`・`failed_at`）の値。数でなければ None。"""
+    return _number(rec.get(key))
+
+
+def usage_row(name: str, fetched: Mapping[str, Any], now: float) -> Optional[account_decide.Usage]:
+    """取得の記録 1 件の使用率の行（`usage_rows` の 1 件分）。窓が無ければ、上限の到達なら上限の行、でなければ None。"""
+    w = _flat(fetched.get("windows"))
+    stop = fetched.get("spend_limit_reached") is True
+    if w:
+        return _windowed(name, w, now, stop)
+    return account_decide.Usage(name, None, None, None, None, True) if stop else None
 
 
 def _windowed(name: str, w: Windows, now: float, spent: bool) -> account_decide.Usage:
@@ -312,15 +329,19 @@ def fetch_lock(store: Path, name: str, wait: float) -> Iterator[bool]:
 
 
 def fetch_wait() -> float:
-    """登録・削除のコマンドが取得の排他を待つ上限（1 回の取得が排他を持つ最長）。"""
-    http_s, refresh_s = limits.seconds("relay.usage-http"), limits.seconds("relay.oauth-refresh")
-    return http_s * 2 + refresh_s + limits.seconds("claude-accounts.lock") * 4
+    """1 回の取得が取得の排他を持つ最長（登録・削除のコマンドと、ラッパーの終わりが待つ上限）。
+
+    更新の POST の最長は `account_files.refresh_post_max`（期限のある取得もラッパーの見回りも同じ）。
+    """
+    http_s = limits.seconds("relay.usage-http")
+    return http_s * 2 + account_files.refresh_post_max() + limits.seconds("claude-accounts.lock") * 4
 
 
 def write_fetch(path: Path, got: claude_usage.Usage, now: float) -> None:
     """成功した取得の応答で取得の記録の窓を置き換える（取得の排他の中で呼ぶ。書き手は同時に 1 つ）。
 
-    `error` を null にし、`fetched_at` を `now` にする。`spend_limit_reached` も応答の値にする（無ければ null）。`at` は前の値を残す。
+    `error` と `failed_at` を null にし、`fetched_at` を `now` にする。`spend_limit_reached` も応答の値にする（無ければ null）。
+    `at` は前の値を残す。
     """
     prev = _read_json(path)
     windows = {k: w for k, w in (("five_hour", got.five_hour), ("seven_day", got.seven_day)) if w is not None}
@@ -328,8 +349,9 @@ def write_fetch(path: Path, got: claude_usage.Usage, now: float) -> None:
         windows.update({f"{SCOPED}/{ident}": (p, r) for ident, p, r in got.scoped})
     row = {
         "at": _number(prev.get("at")),
-        "fetched_at": now,
+        account_registry.FETCHED_AT: now,
         "error": None,
+        "failed_at": None,
         "spend_limit_reached": got.spend_limit_reached,
         "windows": _nested(windows),
     }
@@ -350,54 +372,37 @@ def due_at(fetch: Path, interval: float, tried: Optional[float]) -> float:
     return min([last + interval, *resets])
 
 
-class FetchGate:
-    """ラッパー 1 つに 1 つの、停止と GET の開始と更新の予約の排他。`close` の後は GET も更新も始めない。"""
-
-    def __init__(self) -> None:
-        self._cv = threading.Condition()
-        self._closed = False
-        self._gets = 0
-        self._refreshes = 0
-
-    def _enter(self, attr: str) -> bool:
-        with self._cv:
-            if self._closed:
-                return False
-            setattr(self, attr, getattr(self, attr) + 1)
-            return True
-
-    def _leave(self, attr: str) -> None:
-        with self._cv:
-            setattr(self, attr, getattr(self, attr) - 1)
-            self._cv.notify_all()
-
-    def start_get(self) -> bool:
-        return self._enter("_gets")
-
-    def end_get(self) -> None:
-        self._leave("_gets")
-
-    def begin_refresh(self) -> bool:
-        return self._enter("_refreshes")
-
-    def end_refresh(self) -> None:
-        self._leave("_refreshes")
-
-    def close(self) -> None:
-        """閉じたことを記録し、送信中の GET と更新の予約がどちらも 0 になるまで待つ（どちらの往復も期限を持つ）。"""
-        with self._cv:
-            self._closed = True
-            self._cv.wait_for(lambda: self._gets == 0 and self._refreshes == 0)
-
-
 # ---------------------------------------------------------------- 取得の本体とトークンの更新（決定 4・I16）
 
 NOT_LOCAL = account_dir.NOT_LOCAL
-_GO_ON = ("ok", "fresh")  # 更新の結果のうち、返った `claudeAiOauth` で GET を送るもの
+_KEPT = "kept_in_pending"  # 更新の結果。成功の応答を項目へ書けず保留に残した（返った `claudeAiOauth` は保留のもの）
+_GO_ON = ("ok", "fresh", _KEPT)  # 更新の結果のうち、返った `claudeAiOauth` で続けるもの
 _UNRECORDED = "unrecorded"  # 送る直前に `at` を書けず GET を送らなかった（取得の記録を書かない）
 # 更新は成功したが新しい資格情報を認証ファイルにも保留にも残せなかった。GET を送らず取得の記録の `error` に書く
 # （成功として記録しない。次の更新は旧い組で試し、取り消されていれば `needs_relogin` が立つ）
 _UNSAVED = "unsaved"
+_HELD = ("unwritable", "untrusted")  # 保留を当てずに残し、同じ元の組で更新しない `apply_pending_read` の結果
+# 期限のあるゲートの開始の判定か `halt` が更新を拒み、POST も `needs_relogin` の記録もしなかった（#5215 の決定 6・10）。
+# `skipped` と違い、呼び手は元のトークンで GET へ進まない
+REFRESH_HALTED = "halted"
+
+
+class LockBusy(enum.Enum):
+    """`fetch_usage` が `force` で取得の排他を取れなかった（None はほかの理由で取らなかった）。"""
+
+    LOCK_BUSY = "lock_busy"
+
+
+LOCK_BUSY = LockBusy.LOCK_BUSY
+
+
+class HeldPending(enum.Enum):
+    """`_ready` が、保留した資格情報の書き戻しを `begin_write` で通せず、書き戻さなかった。"""
+
+    HELD_PENDING = "held_pending"
+
+
+HELD_PENDING = HeldPending.HELD_PENDING
 
 
 @dataclass(frozen=True)
@@ -478,46 +483,56 @@ def _local_of(f: _Fetch) -> Union[account_dir.Local, str]:
     return account_dir.check_local(f.store, account, account_dir.shared_config_file(os.environ))
 
 
-def _ready(f: _Fetch) -> Union[account_dir.Local, str]:
-    """実体を確かめて保留の更新を当てる。`Local` か `not_account_local`・`kept`（保留を当てられない）。登録の排他の中で呼ぶ。"""
-    local = _local_of(f)
-    if isinstance(local, str):
-        return local
-    applied = account_dir.apply_pending(f.generation, local)
-    if applied == "kept":
-        return "kept"
-    return _local_of(f) if applied == "written" else local
+def _target(f: _Fetch) -> account_files.Target:
+    """資格情報の保存先の対象。`_local_of` と同じく、このプロセス（ラッパー）の環境から項目の名前を求める。"""
+    return account_files.Target(f.store, f.name, os.environ)
 
 
-def _oauth_in(auth: Union[tuple[dict[str, Any], os.stat_result], str]) -> Union[dict[str, Any], str]:
-    """`read_auth` の返りの `claudeAiOauth` の写し。外れれば `not_account_local`、アクセストークンが無ければ `token`。"""
-    if isinstance(auth, str):
-        return NOT_LOCAL if auth == NOT_LOCAL else "token"
-    o = auth[0].get("claudeAiOauth")
-    if not isinstance(o, dict) or not isinstance(o.get("accessToken"), str) or not o["accessToken"]:
-        return "token"
-    return dict(o)
+class _Ready(NamedTuple):
+    """`_ready` の結果。`held` は当てられない保留（1 行に収まらない・保存先か中身を確かめられない）が残っていること、`auth` は保留の確かめで読んだ資格情報、
+    `pending` はその保留の新しい `claudeAiOauth`。"""
+
+    local: account_dir.Local
+    held: bool = False
+    auth: Optional[tuple[dict[str, Any], account_files.Seen]] = None
+    pending: Optional[dict[str, Any]] = None
 
 
-def _expires(o: Mapping[str, Any], key: str = "expiresAt") -> Optional[float]:
-    ms = _number(o.get(key))
-    return ms / 1000 if ms is not None else None
+def _ready(f: _Fetch) -> Union[_Ready, str, HeldPending]:
+    """実体を確かめて保留の更新を当てる（`account_dir.settle_pending`）。`_Ready` か `not_account_local`・`kept`（保留を当てられない）。
+    登録の排他の中で呼ぶ。期限のあるゲートで保留があるときは、書き戻しの前に `begin_write` を通し、通らなければ書き戻さずに
+    `HELD_PENDING`（決定 10）。
+
+    当てずに残した保留（`unwritable`・`untrusted`。`account_files.apply_pending_read`）があれば、今の資格情報で
+    続け（`held`）、呼び手は同じ元の組で更新し直さない。"""
+    account = Path(os.path.abspath(account_registry.account_dir(f.store, f.name)))
+    got = account_dir.settle_pending(
+        f.store, account, f.generation, account_dir.shared_config_file(os.environ), _target(f), f.gate if f.gate.bounded else None
+    )
+    if got == account_dir.PENDING_HELD:
+        return HELD_PENDING
+    if isinstance(got, str):
+        return "kept" if got == "stuck" else got
+    applied = got.applied
+    if applied.result == "written":
+        return _Ready(got.local)
+    return _Ready(got.local, applied.result in _HELD, applied.auth, applied.pending)
 
 
-def _live(o: Any, at: float) -> bool:
-    """`at` の時計で期限内か（`relay.token-margin` の余白を含まない本当の期限）。期限の無いトークンは期限内でない。"""
-    exp = _expires(o) if isinstance(o, dict) else None
-    return exp is not None and exp > at
+def _mark(path: Path, *, now: float, **changes: Any) -> bool:
+    """取得の記録の `at`・`error` を書き換える（窓と `spend_limit_reached` は前の値を残す）。書けなければ偽。
 
-
-def _mark(path: Path, **changes: Any) -> bool:
-    """取得の記録の `at`・`error` を書き換える（窓と `spend_limit_reached` は前の値を残す）。書けなければ偽。"""
+    `error` を書くときは `failed_at` も同じ書き込みで書く（符号なら `now`、None なら None。#5215 の決定 8）。
+    """
     prev = _read_json(path)
     spend, error = prev.get("spend_limit_reached"), prev.get("error")
+    if "error" in changes:
+        changes["failed_at"] = None if changes["error"] is None else now
     row = {
         "at": _number(prev.get("at")),
-        "fetched_at": _number(prev.get("fetched_at")),
+        account_registry.FETCHED_AT: _number(prev.get(account_registry.FETCHED_AT)),
         "error": error if isinstance(error, str) else None,
+        "failed_at": _number(prev.get("failed_at")),
         "spend_limit_reached": spend if isinstance(spend, bool) else None,
         "windows": _nested(_flat(prev.get("windows"))),
         **changes,
@@ -531,48 +546,108 @@ def _mark(path: Path, **changes: Any) -> bool:
 
 
 def fetch_usage(
-    target: FetchTarget, now: float, force: bool, gate: FetchGate, options: FetchOptions = FetchOptions()
-) -> Optional[claude_usage.Usage]:
+    target: FetchTarget,
+    now: float,
+    force: bool,
+    gate: FetchGate,
+    options: FetchOptions = FetchOptions(),
+    since: Optional[float] = None,
+) -> Union[claude_usage.Usage, LockBusy, None]:
     """1 つの登録済みアカウントの使用率を取り、取得の記録へ書いて返す。呼ばなかったときは None（決定 4・I16）。
 
     `now` はキューへ入れた時刻で、排他の中の判定と記録には使わない（その時点の `clock()` を読む）。`force` なら取り直しの
     間隔を待たない（上限を見た直後）。1 回の取得で、更新の POST は多くても 1 回、使用率の GET は多くても 2 回である。
+    `force` で排他を取れなければ `LOCK_BUSY` を返す。`force` で `since`（取り直しを頼んだ時刻）以後の成功が記録にあれば、
+    GET を打たずに None を返す（#5215 の決定 7）。
     """
     with fetch_lock(target.store, target.name, 0) as got:
         if not got:
-            return None  # 別の取得か登録・削除のコマンドが同じアカウントの排他を持つ
-        return _fetch_locked(_Fetch(target, gate, options), force)
+            return LOCK_BUSY if force else None  # 別の取得か登録・削除のコマンドが同じアカウントの排他を持つ
+        f = _Fetch(target, gate, options)
+        if force and since is not None:
+            done = _number(_read_json(f.path).get(account_registry.FETCHED_AT))
+            if done is not None and done >= since:
+                return None  # ほかのプロセスが頼んだ時刻の後に取り終えた
+        return _fetch_locked(f, force)
+
+
+def fetch_locked(target: FetchTarget, gate: FetchGate, options: FetchOptions) -> Optional[claude_usage.Usage]:
+    """取得の排他を持つ呼び手が、間隔を待たずに 1 回取る（`account_fresh.fetch_fresh`。#5215）。"""
+    return _fetch_locked(_Fetch(target, gate, options), True)
 
 
 def _fetch_locked(f: _Fetch, force: bool) -> Optional[claude_usage.Usage]:
     if not force and due_at(f.path, limits.seconds("relay.usage-fetch"), None) > f.clock():
         return None  # 別のラッパーが先に試した
-    o = _credentials(f)
-    if o is None:
+    creds = _credentials(f)
+    if creds is None:
         return None
-    if o == "reregistered":
-        return f.error(o)  # 取得の記録を書かない
-    if not _mark(f.path, at=f.clock(), error=o if isinstance(o, str) else None):
+    if creds == "reregistered":
+        return f.error(creds)  # 取得の記録を書かない
+    error = creds if isinstance(creds, str) else None
+    if f.gate.bounded:
+        # 期限のあるゲートでは `at` を GET のヘッダーを書き終えた後にだけ書く（`_send` の `on_send`。#5215 の決定 7）
+        if error is not None and not _mark(f.path, now=f.clock(), error=error):
+            return None
+    elif not _mark(f.path, now=f.clock(), at=f.clock(), error=error):
         return None
-    if isinstance(o, str):
-        return f.error(o)
-    got = _get_with_refresh(f, o)
+    if isinstance(creds, str):
+        return f.error(creds)
+    if creds.held:
+        # 書けない保留が残る間は、同じ元の組で更新しても書けないので、更新の POST を送らない
+        got = _send_or_spare(f, creds.oauth, creds.spare)
+    else:
+        got = _get_with_refresh(f, creds.oauth)
     return _settle(f, got) if got is not None else None
 
 
-def _credentials(f: _Fetch) -> Union[dict[str, Any], str, None]:
-    """(2) 登録の排他の中で世代・`needs_relogin`・実体を確かめ、`claudeAiOauth` の写しか理由の符号を返す。排他を取れなければ None。"""
+class _Creds(NamedTuple):
+    """`_credentials` の結果。`held` は当てられない保留が残ること、`spare` は先に送るトークンが拒まれたときに 1 度だけ送る
+    確かめ済みの保留の新しい `claudeAiOauth`。"""
+
+    oauth: dict[str, Any]
+    held: bool = False
+    spare: Optional[dict[str, Any]] = None
+
+
+def _send_or_spare(f: _Fetch, o: Mapping[str, Any], spare: Optional[Mapping[str, Any]]) -> Optional[claude_usage.Usage]:
+    """`o` で GET し、拒まれたら（`fetch_token.rejected`）、別のアクセストークンの `spare` が使えるときだけ 1 度送り直す。
+
+    同じアクセストークンは送り直さず、更新の POST も送らない。GET は多くても 2 回である。"""
+    status, got = _send(f, o)
+    if spare is None or not fetch_token.rejected(status, got) or spare.get("accessToken") == o.get("accessToken"):
+        return got
+    return _send(f, spare)[1] if fetch_token.usable_token(spare, f.clock()) else got
+
+
+def _credentials(f: _Fetch) -> Union[_Creds, str, None]:
+    """(2) 登録の排他の中で世代・`needs_relogin`・実体を確かめ、`_Creds` か理由の符号を返す。排他を取れなければ None。
+
+    書けない保留が残り、項目のトークンが使えず（期限切れ・使用率のスコープが無い）、保留の新しいアクセストークンが
+    使えるなら、それを選ぶ（`fetch_token.token_to_send`。項目のトークンが期限切れでも、利用者の操作なしに使用率を取れる）。項目のトークンを
+    選んだときは、保留の新しいトークンを拒まれたときのバックアップ（`spare`）にする。"""
     try:
-        with account_registry.locked(f.store, f.name):
+        with account_registry.locked(f.store, f.name, wait=f.gate.lock_wait(False)):
             registered = _registered(f.store, f.name)
             if registered is None or registered.generation != f.generation:
                 return "reregistered"
             if registered.needs_relogin:
                 return "token"
-            local = _ready(f)
-            if isinstance(local, str):
-                return "token" if local == "kept" else local
-            return _oauth_in(account_dir.read_auth(local))
+            ready = _ready(f)
+            if ready is HELD_PENDING:
+                return None  # 保留の書き戻しを始められない（期限か中断の後）。GET も書き込みもしない
+            if isinstance(ready, str):
+                return "token" if ready == "kept" else ready
+            # 保留の確かめで読んだ資格情報があれば使い回す（macOS で `security` を打ち直さない）
+            auth = ready.auth if ready.auth is not None else account_dir.read_auth(ready.local, _target(f))
+            o = fetch_token.oauth_in(auth)
+            chosen = fetch_token.token_to_send(None if isinstance(o, str) else o, ready.pending, f.clock())
+            if chosen is not None:
+                return _Creds(chosen, ready.held, ready.pending if ready.pending not in (None, chosen) else None)
+            # アクセストークンが空で更新もできない（ログインが終わった。#5215 の決定 12）。期限か中断の後は書かない（次の取得が書く）
+            if o == "token" and account_dir.login_ended(auth, f.clock()) and not account_dir.in_use(f.store, f.name):
+                return "token" if _relogin_gated(f) is not None else None
+            return o
     except account_registry.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければ呼ばず、次の見回りで判定し直す
         return None
 
@@ -586,33 +661,50 @@ def _stop_after_refresh(result: str) -> Optional[str]:
     return None
 
 
-def _get_with_refresh(f: _Fetch, o: dict[str, Any]) -> Optional[claude_usage.Usage]:
-    """(4)・(5) 期限間近なら更新してから GET し、401 なら更新を 1 度だけ試して打ち直す。停止で送らなければ None。"""
-    exp = _expires(o)
-    refreshed = exp is None or exp - f.clock() <= limits.seconds("relay.token-margin")
-    if refreshed:
-        result, new = _refresh(f.target, o["accessToken"], f.gate, f.options)
-        stop = _stop_after_refresh(result)
-        if stop is not None:
-            return f.error(stop)
-        if result in _GO_ON and new is not None:
-            o = new
-    status, got = _send(f, o)
-    if status != 401 or refreshed:
-        return got
+def _refresh_or_stop(f: _Fetch, o: Mapping[str, Any]) -> Union[claude_usage.Usage, tuple[str, Optional[dict[str, Any]]], None]:
+    """`o` のトークンを更新し、GET を打たずに終えるなら理由の `Usage` を、続けるなら更新の (結果, 返った `claudeAiOauth`) を返す。
+    期限か中断で更新を始めなかったら None（元のトークンで GET へ進まない）。"""
     result, new = _refresh(f.target, o["accessToken"], f.gate, f.options)
+    if result == REFRESH_HALTED:
+        return None  # 期限か中断で更新を始めなかった。`http-401` を記録しない
     stop = _stop_after_refresh(result)
     if stop is not None:
         return f.error(stop)
+    return result, new
+
+
+def _get_with_refresh(f: _Fetch, o: dict[str, Any]) -> Optional[claude_usage.Usage]:
+    """(4)・(5) 期限間近なら更新してから GET し、401 なら更新を 1 度だけ試して打ち直す。停止で送らなければ None。"""
+    exp = fetch_token.expires(o)
+    if exp is None or exp - f.clock() <= limits.seconds("relay.token-margin"):
+        refreshed = _refresh_or_stop(f, o)
+        if not isinstance(refreshed, tuple):
+            return refreshed
+        result, new = refreshed
+        spare = None
+        if result in _GO_ON and new is not None:
+            # 保留に残した新しいトークンは、項目のトークンが使える間は先に送らず、項目のトークンが拒まれたときに送る
+            o, spare = ((fetch_token.token_to_send(o, new, f.clock()) or new), new) if result == _KEPT else (new, None)
+        return _send_or_spare(f, o, spare)
+    status, got = _send(f, o)
+    if status != 401:
+        return got
+    refreshed = _refresh_or_stop(f, o)
+    if not isinstance(refreshed, tuple):
+        return refreshed
+    result, new = refreshed
     if result in _GO_ON and new is not None:
         return _send(f, new)[1]
     return got  # 更新しなかった（`skipped`・`error`）ので打ち直さずに `http-401`
 
 
 def _send(f: _Fetch, o: Mapping[str, Any]) -> tuple[int, Optional[claude_usage.Usage]]:
-    """送る前の確かめを通して 1 回 GET する。送信の許可の直前に取得の記録の `at` を書き直す。(状態, 結果か None（記録しない）)。"""
-    scopes = o.get("scopes")
-    if isinstance(scopes, list) and claude_usage.USAGE_SCOPE not in scopes:  # `scopes` の無い記録は持つとみなす
+    """送る前の確かめを通して 1 回 GET する。(状態, 結果か None（記録しない）)。
+
+    期限の無いゲート（ラッパー）は送信の許可の直前に取得の記録の `at` を書き直す。期限のあるゲートは、接続の前は判定だけを行い、
+    ヘッダーを書き始める直前（`on_start`）に GET を数えて締切を判定し、書き終えた後（`on_send`）にだけ `at` を書く（#5215 の決定 7）。
+    """
+    if not fetch_token.has_usage_scope(o):
         return -1, f.error("scope")
     started: list[bool] = []
 
@@ -621,13 +713,33 @@ def _send(f: _Fetch, o: Mapping[str, Any]) -> tuple[int, Optional[claude_usage.U
             return "stopped"
         started.append(True)
         at = f.clock()
-        if not _live(o, at):
+        if not fetch_token.live(o, at):
             return "token"
         # 送る直前に試した時刻を共有する。書けなければ別のラッパーが同じリセットを未試行と読むので送らない
-        return None if _mark(f.path, at=at) else _UNRECORDED
+        return None if _mark(f.path, now=at, at=at) else _UNRECORDED
 
+    def may_send() -> Optional[str]:
+        if not f.gate.may_get():
+            return "stopped"
+        return None if fetch_token.live(o, f.clock()) else "token"
+
+    def on_start() -> Optional[str]:
+        if not f.gate.start_get():
+            return "stopped"
+        started.append(True)
+        return None
+
+    def on_send() -> None:
+        at = f.clock()
+        _mark(f.path, now=at, at=at, error=None)  # もう送ったので、書けなくても止めない
+
+    http_s = limits.seconds("relay.usage-http")
     try:
-        status, got = claude_usage.get_usage(o.get("accessToken"), f.clock(), limits.seconds("relay.usage-http"), before_send, f.transport)
+        if f.gate.bounded:
+            hooks = http.SendHooks(on_start, on_send)
+            status, got = claude_usage.get_usage(o.get("accessToken"), f.clock(), http_s, may_send, f.transport, hooks)
+        else:
+            status, got = claude_usage.get_usage(o.get("accessToken"), f.clock(), http_s, before_send, f.transport)
     finally:
         if started:
             f.gate.end_get()
@@ -649,7 +761,7 @@ def _write_result(f: _Fetch, got: claude_usage.Usage) -> claude_usage.Usage:
     if got.error is None:
         write_fetch(f.path, got, f.clock())
     else:
-        _mark(f.path, error=got.error)
+        _mark(f.path, now=f.clock(), error=got.error)
     return got
 
 
@@ -665,7 +777,7 @@ def _refresh(
 ) -> tuple[str, Optional[dict[str, Any]]]:
     """動いていないアカウントのトークンを 1 回更新する（I16）。取得の排他の中で、登録の排他の外から呼ぶ。
 
-    返りは `(結果, claudeAiOauth)` で、`claudeAiOauth` は `ok`・`fresh` のときだけ。`seen` は取得が読んだアクセストークン。
+    返りは `(結果, claudeAiOauth)` で、`claudeAiOauth` は `ok`・`fresh`・`kept_in_pending`（項目へ書けず保留に残した）のときだけ。`seen` は取得が読んだアクセストークン。
     更新の排他と「更新の途中」の予約は、POST の往復と (3) の書き込みの間も持ち、最後に放す。
     """
     f = _Fetch(target, gate, options)
@@ -673,14 +785,26 @@ def _refresh(
         begun = _refresh_begin(f, seen, held)
         if not isinstance(begun, _Begun):
             return begun
-        got, new = claude_usage.refresh_oauth(begun.oauth, f.clock(), limits.seconds("relay.oauth-refresh"), f.transport)
+
+        def on_start() -> Optional[str]:
+            # POST のヘッダーを書き始める直前の判定。真偽値を `on_start` の約束（止めるなら理由の文字列）へ変える
+            if not f.gate.begin_write():
+                return "skipped"
+            held.callback(f.gate.end_write)  # 保存の後に（成功でも失敗でも）放す
+            return None
+
+        refresh_s = limits.seconds("relay.oauth-refresh")
+        # 接続までと送り始めてからを別に縛る（決定 6 の段階 5。ラッパーの見回りも同じ。接続が遅くても応答を読む時間を残す）
+        got, new = claude_usage.refresh_oauth(begun.oauth, f.clock(), refresh_s, f.transport, on_start)
+        if got == "skipped":
+            return REFRESH_HALTED, None  # POST を始めなかった。認証ファイルも保留も書かない
         return _refresh_end(f, begun, got, new)
 
 
 def _refresh_begin(f: _Fetch, seen: str, held: ExitStack) -> Union[_Begun, tuple[str, Optional[dict[str, Any]]]]:
     """(1) 登録の排他の中で確かめ、予約と更新の排他を `held` に取る。POST へ進むなら `_Begun`、そうでなければ結果。"""
     try:
-        with account_registry.locked(f.store, f.name):
+        with account_registry.locked(f.store, f.name, wait=f.gate.lock_wait(True)):
             return _refresh_check(f, seen, held)
     except account_registry.AccountLockTimeout:  # 排他を取れなければ更新せず、今の値で続ける
         return "skipped", None
@@ -691,24 +815,53 @@ def _refresh_check(f: _Fetch, seen: str, held: ExitStack) -> Union[_Begun, tuple
         return "reregistered", None
     if account_dir.in_use(f.store, f.name):
         return "skipped", None  # 動いている claude が自分で更新する
-    local = _ready(f)
-    if isinstance(local, str):
-        return ("skipped" if local == "kept" else local), None
+    ready = _ready(f)
+    if ready is HELD_PENDING:
+        return REFRESH_HALTED, None
+    if isinstance(ready, str):
+        return ("skipped" if ready == "kept" else ready), None
+    if ready.held:
+        return "skipped", None  # 書けない保留の元の組で更新し直しても、また書けない応答になる。claude 自身の更新に任せる
+    local = ready.local
     if not f.gate.begin_refresh():
-        return "skipped", None  # 停止の後は更新を始めない
+        return (REFRESH_HALTED if f.gate.bounded else "skipped"), None  # 停止・期限の後は更新を始めない
     held.callback(f.gate.end_refresh)
+    if not held.enter_context(account_files.ndf_refreshing(f.store, f.name)):
+        return "skipped", None  # マーカーの錠は取得の排他の中でだけ取るので、まず起きない
     if not held.enter_context(_refresh_lock(local.account)):
         return "skipped", None  # 残った排他を待たず、横取りしない
-    o = _oauth_in(account_dir.read_auth(local))
+    return _refresh_due(f, local, seen)
+
+
+def _refresh_due(f: _Fetch, local: account_dir.Local, seen: str) -> Union[_Begun, tuple[str, Optional[dict[str, Any]]]]:
+    """予約と更新の排他を取った後に資格情報を読み直し、POST へ進むなら `_Begun`、そうでなければ結果を返す。"""
+    auth = account_dir.read_auth(local, _target(f))
+    o = fetch_token.oauth_in(auth)
     if isinstance(o, str):
         return (NOT_LOCAL if o == NOT_LOCAL else "error"), None
     at = f.clock()
-    if o.get("accessToken") != seen and _live(o, at):
+    if o.get("accessToken") != seen and fetch_token.live(o, at):
         return "fresh", o  # 読み直した別の期限内のトークン
-    refresh_expires = _expires(o, "refreshTokenExpiresAt")
-    if refresh_expires is not None and refresh_expires <= at:
-        return _revoked(f)
+    if account_dir.refresh_dead(o, at):
+        done = _relogin_gated(f)
+        return done if done is not None else (REFRESH_HALTED, None)
+    if not account_files.refresh_fits(_target(f), auth[0]):  # `fetch_token.oauth_in` が通ったので auth は組
+        return "skipped", None  # 応答が伸びた後で書けないと新しいトークンを当てられないので、更新は claude 自身に任せる
+    if not account_files.pending_safe(local):
+        return "skipped", None  # 項目へ書けなかった応答の保存先が無いので、元のリフレッシュトークンを無効にしうる POST を送らない
     return _Begun(local, o)
+
+
+def _relogin_gated(f: _Fetch) -> Optional[tuple[str, None]]:
+    """`_revoked` を、期限のあるゲートでは `begin_write` を通したときだけ行う。拒まれれば書かずに None（決定 6 の (3)）。"""
+    if not f.gate.bounded:
+        return _revoked(f)
+    if not f.gate.begin_write():
+        return None
+    try:
+        return _revoked(f)
+    finally:
+        f.gate.end_write()
 
 
 def _revoked(f: _Fetch) -> tuple[str, None]:
@@ -720,65 +873,94 @@ def _revoked(f: _Fetch) -> tuple[str, None]:
 
 def _refresh_end(f: _Fetch, begun: _Begun, got: str, new: Optional[dict[str, Any]]) -> tuple[str, Optional[dict[str, Any]]]:
     """(3) 登録の排他を取り直し、POST に使った組が今の認証ファイルと同じときだけ応答を当てる。"""
-    base = (begun.oauth.get("accessToken"), begun.oauth.get("refreshToken"))
     try:
         with account_registry.locked(f.store, f.name):
-            return _refresh_apply(f, base, got, new)
+            return _refresh_apply(f, begun.oauth, got, new)
     except account_registry.AccountLockTimeout:  # 排他の外で認証ファイルを置き換えず、成功は保留に書く
         if got == "ok" and new is not None:
-            return _keep(begun.local, f, base, new)
+            return _keep(begun.local, f, begun.oauth, new)
         return "error", None  # `needs_relogin` は次の間隔の更新で取り消しを受け直して立てる
 
 
-def _replaced(o: Any, at: float) -> tuple[str, Optional[dict[str, Any]]]:
-    """POST の間に替わった認証ファイルのトークン。期限内なら `fresh`、そうでなければ `changed`（応答を当てない）。"""
-    if isinstance(o, dict) and isinstance(o.get("accessToken"), str) and o["accessToken"] and _live(o, at):
-        return "fresh", dict(o)
-    return "changed", None
-
-
-def _refresh_apply(f: _Fetch, base: tuple[Any, Any], got: str, new: Optional[dict[str, Any]]) -> tuple[str, Optional[dict[str, Any]]]:
+def _refresh_apply(f: _Fetch, before: dict[str, Any], got: str, new: Optional[dict[str, Any]]) -> tuple[str, Optional[dict[str, Any]]]:
+    """`before` は POST に使った元の `claudeAiOauth`。"""
     if not _same_generation(f):
         return "reregistered", None
     local = _local_of(f)
     if isinstance(local, str):
         return local, None
-    auth = account_dir.read_auth(local)
+    auth = account_dir.read_auth(local, _target(f))
     if isinstance(auth, str):
-        return (NOT_LOCAL, None) if auth == NOT_LOCAL else ("changed", None)
+        return _after_unread(f, local, before, auth, new if got == "ok" else None)
     body, st = auth
     o = body.get("claudeAiOauth")
-    if not isinstance(o, dict) or (o.get("accessToken"), o.get("refreshToken")) != base:
-        return _replaced(o, f.clock())  # POST の間に利用者が別のログインで置き換えた
+    if not isinstance(o, dict) or fetch_token.token_pair(o) != fetch_token.token_pair(before):
+        return fetch_token.replaced(o, f.clock())  # POST の間に利用者が別のログインで置き換えた
     if got == "rejected":
         if account_dir.in_use(f.store, f.name):
             return "rejected_in_use", None  # POST の間に子が起動した。その子の `/login` が通れば `needs_relogin` は要らない
         return _revoked(f)
     if got != "ok" or new is None:
         return "error", None
-    if account_dir.replace_auth(local, st, new, body):
+    if fetch_token.token_pair(new) == fetch_token.token_pair(before) and o != before:
+        return fetch_token.replaced(o, f.clock())  # 組の変わらない更新の間に後から書かれた期限などを、応答で上書きしない
+    if account_dir.replace_auth(local, _target(f), st, new, body):
         return "ok", new
-    return _reread(f, base, new)  # 書けなかったか、比べた後に誰かが書いた
+    return _reread(f, before, new)  # 書けなかったか、比べた後に誰かが書いた
 
 
-def _keep(local: account_dir.Local, f: _Fetch, base: tuple[Any, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
-    """認証ファイルへ当てられなかった成功の応答を保留に書き、返ったトークンで続ける（次の確かめで `apply_pending` が当てる）。
+def _after_unread(
+    f: _Fetch, local: account_dir.Local, before: dict[str, Any], why: str, new: Optional[dict[str, Any]]
+) -> tuple[str, Optional[dict[str, Any]]]:
+    """更新の応答を当てる前の読み直しが理由の符号 `why` で返ったときの扱い。
 
-    `write_pending` は `local` の実体の設定ディレクトリにだけ書く。保留も書けなければ `unsaved`。"""
-    if account_dir.write_pending(local, f.generation, base, new):
-        return "ok", new
+    Keychain を読めない（一時のロック・拒否・打ち切り）だけで、世代と保存先の確かめを通り、成功の応答 `new` があれば、
+    更新先が旧いリフレッシュトークンを無効にしたかもしれないので新しい組を捨てずに保留に書く（`_keep`）。"""
+    if why == NOT_LOCAL:
+        return NOT_LOCAL, None
+    if why == account_files.KEYCHAIN_UNAVAILABLE and new is not None:
+        return _keep(local, f, before, new)
+    return "changed", None
+
+
+def _keep(local: account_dir.Local, f: _Fetch, before: dict[str, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
+    """認証ファイルへ当てられなかった成功の応答を保留に書き、`kept_in_pending` を返す（次の確かめで `apply_pending` が当てる）。
+
+    呼び手は、項目のトークンが使えないか拒まれたら、返ったトークンで続ける（`fetch_token.token_to_send`・`_send_or_spare`）。
+
+    `write_pending` は `local` の実体の設定ディレクトリにだけ書き、元の `claudeAiOauth`（`before`）のハッシュを添える。
+    保留も書けなければ `unsaved`。"""
+    if account_dir.write_pending(local, f.generation, before, new):
+        return _KEPT, new
     return _UNSAVED, None
 
 
-def _reread(f: _Fetch, base: tuple[Any, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
-    """置き換えが偽のとき読み直す。POST に使った組が残れば書き込みの失敗（容量・I/O）として保留に書き、替わっていれば書いた側を残す。"""
+def _reread(f: _Fetch, before: dict[str, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
+    """置き換えが偽のとき読み直す。POST に使った組が残れば書き込みの失敗（容量・I/O）として保留に書き、替わっていれば書いた側を残す。
+
+    応答の組が元の組と同じ（期限などだけが変わった）ときは、組の一致では書けたかを見分けられないので、
+    `claudeAiOauth` の全体が応答と同じときだけ書けていたとみなす。"""
     local = _local_of(f)
     if isinstance(local, str):
         return local, None
-    auth = account_dir.read_auth(local)
+    auth = account_dir.read_auth(local, _target(f))
     if isinstance(auth, str):
-        return (NOT_LOCAL, None) if auth == NOT_LOCAL else ("changed", None)
+        return _after_unread(f, local, before, auth, new)
     o = auth[0].get("claudeAiOauth")
-    if isinstance(o, dict) and (o.get("accessToken"), o.get("refreshToken")) == base:
-        return _keep(local, f, base, new)  # 更新先が旧い組を無効にしたかもしれないので、新しい組を捨てない
-    return _replaced(o, f.clock())
+    pair = fetch_token.token_pair(o)
+    if o == new:
+        return "ok", new  # 書き込みは当たっていた（応答の後の読み直しで見えただけ）。保留は書かない
+    if pair == fetch_token.token_pair(before):
+        if fetch_token.token_pair(new) == pair and o != before:
+            return fetch_token.replaced(o, f.clock())  # 組が同じまま後から書かれた期限などを残し、保留にも書かない
+        return _keep(local, f, before, new)  # 更新先が旧い組を無効にしたかもしれないので、新しい組を捨てない
+    if pair == fetch_token.token_pair(new):
+        return "ok", new  # 新しい組は当たっていた（ほかの欄だけが応答と違う）。保留は書かない
+    return fetch_token.replaced(o, f.clock())
+
+
+class Busy(NamedTuple):
+    """ラッパーの取得のスレッドが、排他を取れずに保留する取り直しの対象と頼んだ時刻（#5215 の決定 7）。"""
+
+    target: FetchTarget
+    since: float

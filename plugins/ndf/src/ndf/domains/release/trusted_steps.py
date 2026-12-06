@@ -30,7 +30,7 @@ class Trusted(NamedTuple):
 
 
 def write_versions(store: store_mod.VersionStore, planned: Sequence[version_decide.Planned]) -> set[str]:
-    """保存先で `planned` の単位のバージョンを書く。書き換えてよいパス（保存先の `paths()` と書いたファイル）を返す。"""
+    """保存先で `planned` のユニットのバージョンを書く。書き換えてよいパス（保存先の `paths()` と書いたファイル）を返す。"""
     by_name = {u.name: u for u in store.units()}
     allowed = set(store.paths())
     for p in planned:
@@ -92,7 +92,7 @@ def _pulled_steps(trusted: Trusted, repo_git: git_mod.Git, branch: str, facts: m
 
     - 手順は、その作業場所に作ったリリースブランチ `branch` の上で流す。PR を入れないときと同じく、今のブランチ名を読める（r7-4）。
       ブランチは作業場所を片付けるときに消えるので、呼び手は抜けた後に PR を入れた作業場所で同じ名前のブランチを作れる
-    - 手順の前に、同じバージョンを本番の保存先へ書き（PR で増えた単位は本番に無いので書かない）、手順は次のバージョンを読める。
+    - 手順の前に、同じバージョンを本番の保存先へ書き（PR で増えたユニットは本番に無いので書かない）、手順は次のバージョンを読める。
       差分の起点はその書き込みの直後のツリーで、パッチは手順が `writes` へ書いた変化だけを持つ（r7-3）。`writes` が空なら差分を採らない
     - 手順が `writes` の外を変えれば、`assemble._commit` と同じく `AssembleError`"""
     with workspace.workspace(repo_git, trusted.commit) as place:

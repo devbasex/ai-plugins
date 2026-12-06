@@ -384,6 +384,79 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "recover",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "stage": {
+          "type": "string",
+          "description": "工程の名前（工程表の行名）",
+          "x-ndf-positional": true
+        },
+        "--stop": {
+          "type": "integer",
+          "description": "止まった工程の失敗の事象の番号（metrics.recovery.stop）"
+        },
+        "--choice": {
+          "type": "string",
+          "enum": [
+            "extend",
+            "reopen",
+            "cancel"
+          ],
+          "description": "extend（上限を上げて再開）・reopen（前の工程に戻す）・cancel（中止）"
+        },
+        "--value": {
+          "type": "string",
+          "description": "extend の limits.extension_rounds（省けば推奨の値）"
+        },
+        "--to": {
+          "type": "string",
+          "description": "reopen で戻す工程"
+        },
+        "--answer": {
+          "type": "string",
+          "description": "回答の文（初めての回答で要る。記録済みの回答を続けるときは省ける）"
+        },
+        "--by": {
+          "type": "string",
+          "description": "回答した人"
+        },
+        "--via": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "lane"
+          ],
+          "description": "回答を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）"
+        },
+        "--answer-id": {
+          "type": "string",
+          "description": "質問のリクエストの ID（--via lane のとき）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id",
+        "stage",
+        "--stop",
+        "--choice",
+        "--by",
+        "--via"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "request-status",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -449,6 +522,42 @@
       "required": [
         "subcommand",
         "--from"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "resume",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "machine_id": {
+          "type": "string",
+          "x-ndf-positional": true
+        },
+        "--unit": {
+          "type": "string",
+          "description": "止まった単位（wait の結果の単位の項目の branch）"
+        },
+        "--stopped-at": {
+          "type": "number",
+          "description": "再開する止まりの時刻（epoch 秒。wait の結果の単位の項目の next が渡す）。単位の今の止まりと違えば再開しない"
+        },
+        "--after": {
+          "type": "number",
+          "description": "続けて打つ wait へ渡す時刻（epoch 秒。wait の結果の単位の項目の next が渡す）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "machine_id",
+        "--unit",
+        "--stopped-at"
       ]
     },
     {
@@ -671,6 +780,10 @@
           "type": "number",
           "default": 3000.0,
           "description": "待つ秒数の上限"
+        },
+        "--after": {
+          "type": "number",
+          "description": "この時刻（epoch 秒）より後に conductor へ戻した単位だけを返す（単位の止まりを返した wait の next が渡す）"
         },
         "--cwd": {
           "type": "string",

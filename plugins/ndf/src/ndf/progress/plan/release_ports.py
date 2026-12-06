@@ -44,7 +44,7 @@ from ndf.progress import command
 from ndf.progress.lane import launch as lane_launch
 from ndf.progress.plan import release_assemble as ra
 from ndf.progress.plan import release_shared as shared
-from ndf.values import ASSEMBLED_NOTICE, DISPATCH_EVENT
+from ndf.values import ASSEMBLED_NOTICE, DISPATCH_EVENT, WORKFLOWS_DIR
 
 # 世代の保存先の中のファイル: 組んだプラン・起動の値（`Ports.plan_result` の `values`）・切り離したプランの出力
 PLAN_FILE, LAUNCH_FILE, LOG_FILE = "plan.json", "launch.json", "run.log"
@@ -56,8 +56,6 @@ LAUNCH_LIMITS = "parallel-run.release-plan"
 LISTING_LIMITS = "parallel-run.release-listing"
 # 外のコマンドを待つ秒の上限（GitHub の 1 回の呼び出し）と、一覧を読む件数の上限（gh の既定は 20〜30 件で、開いた PR を取りこぼす）
 TIMEOUT, LIST_LIMIT = 120, 100
-# CD の workflow を置くディレクトリ（設定の `release.cd.workflow` はこの下のファイル名。GitHub の workflow の識別子と同じ）
-WORKFLOWS_DIR = ".github/workflows"
 # 手引きを持つ手順を探す段階（本番の組み立てで流す手順）と、手引きの入力の名前（作業 `release-guide` の inputs）
 PRODUCTION_STAGE, GUIDES = "production", "guides"
 
@@ -125,7 +123,7 @@ def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, 
     values = route.derived_locally(t, given, repo)
     plan = route.render(t, values)
     held: dict[str, route.Value] = {GUIDES: list(guides)} if guides else {}
-    work = route.work_values(t, given, {**values, **held}, True)
+    work = route.work_values(t, given, {**values, **held}, True, True)
     if work is not None:
         plan[worker_kinds.PLAN_KEY] = work
     return plan
@@ -211,7 +209,9 @@ def _landed_outputs(root: Path, repo: str, number: int) -> Optional[dict[str, An
     return dict(out["outputs"])
 
 
-def _read_landed(root: Path, repo: str, number: int, read: Optional[Callable[[int], Optional[dict[str, Any]]]]) -> Optional[dict[str, Any]]:
+def _read_landed_outputs(
+    root: Path, repo: str, number: int, read: Optional[Callable[[int], Optional[dict[str, Any]]]]
+) -> Optional[dict[str, Any]]:
     """`records --landed` の結果（`read` があればそれで読み、無ければ `_landed_outputs` を打つ）。"""
     return read(number) if read is not None else _landed_outputs(root, repo, number)
 
@@ -224,7 +224,7 @@ def landed_record(
     含めた PR のすべてがリリース記録を持つまでと、本番へ入っていない間は None。`read` は `records --landed` を読む関数（観測の中で読んだ
     結果を使い回す。無ければ打つ）。
     """
-    got = _read_landed(root, repo, number, read)
+    got = _read_landed_outputs(root, repo, number, read)
     if got is None:
         return None
     included = got["included"]
@@ -236,10 +236,10 @@ def landed_record(
 def landed_bundle(
     root: Path, repo: str, number: int, read: Optional[Callable[[int], Optional[dict[str, Any]]]] = None
 ) -> Optional[dict[str, Any]]:
-    """本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン `version` と本番の自動の届け先 `delivery`（1 つに
+    """本番へ入ったまとめの PR `number` が入ったコミットの、代表のユニットのバージョン `version` と本番の自動の届け先 `delivery`（1 つに
     決まらなければ None）。本番へ入っていなければ None（人が閉じた PR など）。まとめの PR として読めなければ `PortError`。
     `read` は `landed_record` と同じ。"""
-    got = _read_landed(root, repo, number, read)
+    got = _read_landed_outputs(root, repo, number, read)
     if got is None:
         return None
     if not got.get("bundle"):
@@ -265,14 +265,13 @@ DEQUEUED_QUERY = (
     f" pullRequest(number: $number) {{ timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: {DEQUEUED_EVENTS}) {{"
     " nodes { ... on RemovedFromMergeQueueEvent { removedAt: createdAt reason } } } } } }"
 )
-MERGED_REASON = "merged"
 
 
 def dequeued_since(nodes: Sequence[Mapping[str, Any]], at: str) -> bool:
     """除外の事象 `nodes`（`removedAt`（GitHub の `createdAt`）・`reason`）のうち、時刻 `at` より後で、マージで外れたものでない事象があるか。"""
     since = datetime.fromisoformat(at)
     return any(
-        datetime.fromisoformat(str(n["removedAt"])) > since and str(n.get("reason")).lower() != MERGED_REASON
+        datetime.fromisoformat(str(n["removedAt"])) > since and str(n.get("reason")).lower() != github_queue.MERGED_REASON
         for n in nodes
         if n.get("removedAt")
     )
@@ -356,11 +355,11 @@ class _Real:
         バージョン・マージ主体・承認の取り消し・資料の不一致を含む）で今は有効でなければ、判定の理由の文（失効の種類があれば添える）。
         有効なら None。何も書かない。
 
-        費用: 呼ぶのは、開いた PR が本番へ入らずに実行が終わった打ち直しの候補で、打ち直し 1 回につき 1 回（上限は `Policy.attempts`）。
+        費用: 呼ぶのは、開いた PR が本番へ入らずに実行が終わった実行し直しの候補で、実行し直し 1 回につき 1 回（上限は `Policy.attempts`）。
         1 回で NDF の起動 1 回と、PR・マージ先の設定・コメントの GitHub への照会が少なくとも 3 回増える。採らなかった案: (1) 同じプロセスで
         判定を呼ぶ（`progress` は `domains` を読まない層の決まりで、判定の本体は `domains.release.land` にある。`records --landed` と同じ
         子のプロセスの形にした）。(2) CD の実行の `outputs.stale` を読む（ジョブの出力は API で読めず、ログか成果物を読む必要があり、
-        照会が増える）。(3) PR の HEAD だけで決める（HEAD が同じままの失効を見逃し、断られる CD を上限まで打ち直す）。"""
+        照会が増える）。(3) PR の HEAD だけで決める（HEAD が同じままの失効を見逃し、断られる CD を上限まで実行し直す）。"""
         argv = [str(lane_launch.entry()), top.tool_of("ndf.domains.release.cli"), "approval-state", "--pr", str(number)]
         done = _run([*argv, "--root", str(self.root), "--repo", self.hub.repo], self.root)
         out = lane_launch.last_json(done.stdout)
@@ -401,7 +400,7 @@ class _Real:
         with _github_failure("開いた PR を読めない"):
             rows = self.hub.pages(f"/repos/{self.hub.repo}/pulls", {"state": "open", "base": self.strategy.production})
         # フォークの PR は版上げの PR にしない（外の人がブランチ名を合わせるだけで承認の質問に載るのを防ぐ）。
-        # まとめの PR（上げる単位が無いまとめ。#5119）のブランチも組み立てが作るものとして見つける
+        # まとめの PR（上げるユニットが無いまとめ。#5119）のブランチも組み立てが作るものとして見つける
         found = sorted(
             (int(p["number"]), str(p["head"]["ref"]), str(p["head"]["sha"]), str(p["created_at"]))
             for p in rows
@@ -544,7 +543,7 @@ class _Real:
         """番号ごとの PR の `state`・`head`（マージ済みなら `merge_commit` も）。無い番号は None。
 
         質問の間に HEAD を照らす観測（I6）と記録の前の判定（I7）が読む。組み立て向けの `landed`（本番ブランチとの比較）は読まない。GraphQL の照会を
-        `github.pull-heads-per-query` 件ずつ打ち、REST の個別照会へは切り替えない（失敗は `PortError`。次の観測で打ち直す）。"""
+        `github.pull-heads-per-query` 件ずつ打ち、REST の個別照会へは切り替えない（失敗は `PortError`。次の観測で実行し直す）。"""
         with _github_failure("スプリントの PR の HEAD を読めない"):
             raw = _head_nodes(self.hub, numbers)
         return {n: self._head_state(pin_pull_of(v)) if v else None for n, v in raw.items()}

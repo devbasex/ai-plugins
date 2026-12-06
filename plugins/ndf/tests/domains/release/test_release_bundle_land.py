@@ -1,4 +1,4 @@
-"""#5119: まとめの PR（上げる単位が無いまとめたリリースの承認の対象）を、版数を変えないことを確かめてからマージする。
+"""#5119: まとめの PR（上げるユニットが無いまとめたリリースの承認の対象）を、版数を変えないことを確かめてからマージする。
 
 まとめの PR は `merge-queue` の設定だけで入れ、版数はキューの検査（`ndf ci queue-check`）がグループのコミットで確かめる（PR 5197）。
 偽の GitHub で `Lander`・`cmd_merge` を、本物の git（`origin` と、PR の HEAD を置く `refs/pull/<番号>/head`）でキューの検査を通す。
@@ -15,7 +15,7 @@ from typing import Any
 import git_sandbox
 import pytest
 
-from ndf import ci_queue
+from ndf import ci_queue_check
 from ndf.adapters import git as git_mod
 from ndf.adapters.github import Authored
 from ndf.core import branch_strategy
@@ -134,7 +134,7 @@ def test_pr_5197_bundle_pull_is_not_queued_unless_the_queue_requires_every_entry
 
 def test_issue_5119_bundle_pull_writes_no_release_record_but_a_regular_pull_does() -> None:
     """`--approval` 付きでも、まとめの PR ではリリース記録を書かない（注入された関数も呼ばない）。版上げの PR では書く。PR 5197 の
-    r1-20: 入れた後に設定を変えて打ち直しても（対象外の設定でも）、まとめの書式の PR では書かない（名前から版数を読めない）。"""
+    r1-20: 入れた後に設定を変えて実行し直しても（対象外の設定でも）、まとめの書式の PR では書かない（名前から版数を読めない）。"""
     calls: list[int] = []
 
     def record(p: Any, sha: Any) -> None:
@@ -159,7 +159,7 @@ def _merge_args() -> argparse.Namespace:
 def test_issue_5119_cmd_merge_records_only_for_a_release_pull(
     monkeypatch: pytest.MonkeyPatch, ref: str, commit: str, records: bool
 ) -> None:
-    """`outputs.records`: 版上げの PR では真、まとめの書式の PR では偽。入れた後に設定を変えて打ち直しても偽のまま（PR 5197 の r1-20。
+    """`outputs.records`: 版上げの PR では真、まとめの書式の PR では偽。入れた後に設定を変えて実行し直しても偽のまま（PR 5197 の r1-20。
     まとめの書式の名前からは版数を読めず、記録はどの設定でも書けない。対象外の設定のまとめの書式の PR は `Lander` が入れずに拒む）。"""
     sec = {**TRUNK_PLUGIN, "merge": {**TRUNK_PLUGIN["merge"], "commit": commit}}
     hub = FakeHub(pulls={7: pull(ref=ref)})
@@ -189,8 +189,8 @@ def _source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, asked: list[str]) -
         asked.append(repo)
         return str(tmp_path / "origin.git")
 
-    monkeypatch.setattr(ci_queue, "_group_source", source)
-    monkeypatch.setattr(ci_queue, "_group_auth", lambda: ({}, ()))
+    monkeypatch.setattr(ci_queue_check, "_group_source", source)
+    monkeypatch.setattr(ci_queue_check, "_group_auth", lambda: ({}, ()))
 
 
 def test_issue_5119_queue_check_passes_a_bundle_group_that_keeps_the_versions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,7 +201,7 @@ def test_issue_5119_queue_check_passes_a_bundle_group_that_keeps_the_versions(tm
     _source(monkeypatch, tmp_path, asked)
     monkeypatch.setenv("GIT_DIR", str(work / ".git"))
     before = len(hub.requests)
-    assert ci_queue.bundle_refusal(hub, BUNDLE, group) is None and asked == ["o/r"]
+    assert ci_queue_check.bundle_refusal(hub, BUNDLE, group) is None and asked == ["o/r"]
     assert len(hub.requests) == before and not (work / ".git" / "shallow").exists()
 
 
@@ -211,7 +211,7 @@ def test_issue_5119_queue_check_fails_a_bundle_group_that_changes_a_version(tmp_
     bump = json.dumps({"name": "b", "version": "9.9.9"})
     hub, work, group = _group(tmp_path, {"pb/.claude-plugin/plugin.json": bump})
     _source(monkeypatch, tmp_path, [])
-    got = ci_queue.bundle_refusal(hub, BUNDLE, group)
+    got = ci_queue_check.bundle_refusal(hub, BUNDLE, group)
     assert got is not None and "b: 9.9.9" in got
 
 
@@ -220,8 +220,8 @@ def test_issue_5119_queue_check_fetches_nothing_for_a_regular_entry(tmp_path: Pa
     hub, _, group = _group(tmp_path, {"issues/a.md": "a\n"})
     asked: list[str] = []
     _source(monkeypatch, tmp_path, asked)
-    assert ci_queue.bundle_refusal(hub, "release/v1.0.1", group) is None
-    assert ci_queue.bundle_refusal(hub, "feat/12", group) is None
+    assert ci_queue_check.bundle_refusal(hub, "release/v1.0.1", group) is None
+    assert ci_queue_check.bundle_refusal(hub, "feat/12", group) is None
     assert asked == []
 
 
@@ -229,7 +229,7 @@ def test_issue_5119_queue_check_fails_when_the_group_cannot_be_read(tmp_path: Pa
     """確かめられないことは失敗にする（取得できないグループを通さない）。"""
     hub, _, _ = _group(tmp_path, {"issues/a.md": "a\n"})
     _source(monkeypatch, tmp_path, [])
-    got = ci_queue.bundle_refusal(hub, BUNDLE, "e" * 40)
+    got = ci_queue_check.bundle_refusal(hub, BUNDLE, "e" * 40)
     assert got is not None and "確かめられない" in got
 
 
@@ -239,7 +239,7 @@ def test_pr_5197_queue_check_keeps_the_token_out_of_other_commands_and_of_the_fa
     """取得の認証（`GH_TOKEN` と、それを Basic 認証へ変換した値）は取得の 1 回だけに渡し、トレースを伏せる設定を強制する。取得に失敗した
     Git の標準エラーが認証のヘッダーを含んでいても（伏せ字を外した環境のトレース）、結果の文には変換の前後のどちらの値も出ない。"""
     hub = FakeHub()
-    monkeypatch.setattr(ci_queue, "_group_source", lambda repo: str(tmp_path / "origin.git"))
+    monkeypatch.setattr(ci_queue_check, "_group_source", lambda repo: str(tmp_path / "origin.git"))
     monkeypatch.setenv("GH_TOKEN", "ghs_secretvalue123")
     monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.example")
     monkeypatch.setenv("GIT_TRACE_REDACT", "0")
@@ -257,7 +257,7 @@ def test_pr_5197_queue_check_keeps_the_token_out_of_other_commands_and_of_the_fa
         return git_mod.Completed(128, "", f"=> Send header: {header}\nfatal: could not read ghs_secretvalue123")
 
     monkeypatch.setattr(git_mod, "run_git", run_git)
-    got = ci_queue.bundle_refusal(hub, BUNDLE, "e" * 40)
+    got = ci_queue_check.bundle_refusal(hub, BUNDLE, "e" * 40)
     assert got is not None and "確かめられない" in got
     assert len(fetched) == 1 and fetched[0]["GIT_TRACE_REDACT"] == "1"
     assert {k: fetched[0][k] for k in ("GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF", "GIT_TRACE2_ENV_VARS")} == {
@@ -284,7 +284,7 @@ def test_pr_5197_queue_check_fails_a_bundle_group_that_publish_would_tag(tmp_pat
     repo_git = git_mod.Git(work)
     published = tagging._released_by_files(repo_git, store, store.units_at(repo_git, group), group)
     assert [(u.name, v) for u, v in published] == [("b", "2.0.0")]
-    got = ci_queue.bundle_refusal(hub, BUNDLE, group)
+    got = ci_queue_check.bundle_refusal(hub, BUNDLE, group)
     assert got is not None and "b: 2.0.0" in got
 
 
@@ -310,9 +310,9 @@ def test_pr_5197_queue_check_refuses_a_bundle_entry_whose_group_base_is_unsuppor
     hub, work, group = _group(tmp_path, {"issues/a.md": "a\n"})
     _source(monkeypatch, tmp_path, [])
     after = _queued_after(work, group, "strict")
-    got = ci_queue.bundle_refusal(hub, BUNDLE, after)
+    got = ci_queue_check.bundle_refusal(hub, BUNDLE, after)
     assert got is not None and "対象外" in got
     loads: list[tuple[str, ...]] = []
     real = branch_strategy.load_at_commits
     monkeypatch.setattr(branch_strategy, "load_at_commits", lambda g, *c: loads.append(c) or real(g, *c))
-    assert ci_queue.bundle_refusal(hub, BUNDLE, group) is None and len(loads) == 1
+    assert ci_queue_check.bundle_refusal(hub, BUNDLE, group) is None and len(loads) == 1

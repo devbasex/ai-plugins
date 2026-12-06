@@ -23,6 +23,7 @@ from ndf import contracts, identity
 from ndf.adapters import git as git_mod
 from ndf.adapters import markdown, publish, run_log
 from ndf.adapters.github import GitHub, GitHubError, Pull
+from ndf.adapters.github_pulls import previous_name
 from ndf.contracts import internal, worker_paths
 from ndf.core import places
 from ndf.core.converge import oscillation
@@ -556,7 +557,7 @@ class ReviewTarget(NamedTuple):
 
 
 class ReviewWrite(NamedTuple):
-    """`record_review` の結果。`written` は足した行の数、`missing` は記録に無いままの必須の行（`redline`・`deferred`）、
+    """`record_review` の結果。`written` は足した行の数、`missing` は記録に無いままの必須の行（`deferred`）、
     `cause` は最初の失敗の原因（`failure_cause` の形。失敗が無ければ None）。"""
 
     written: int
@@ -714,7 +715,7 @@ def _append_reviews(
 ) -> tuple[int, list[dict[str, Any]], Optional[str]]:
     """指摘の記録のうち、同じキーの最後の記録（時刻の順。同じ時刻なら追記の順）と違うものを足す。直した通常の指摘の記録で
     キーが `resolving`（キー → 直した時刻）にあるものは、同じキーの保留を解けるときだけ足す（`md.plain_fix_clears`）。
-    レッドライン・見送りなど、ほかの終わり方の記録には照らさない。`index` は読んだ記録から確かな候補に更新する。"""
+    見送りなど、ほかの終わり方の記録には照らさない。`index` は読んだ記録から確かな候補に更新する。"""
     left: set[str] = set()
 
     def missing(held: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -863,8 +864,7 @@ def _local_files(g: git_mod.Git, remote: str, base: str, head: str) -> list[dict
 
 def changed_of(rows: list[dict[str, Any]]) -> list[Changed]:
     """GitHub の files の行 → 機械の検査の変えたファイル（名前を変えた前のパスを持つ）。"""
-    return [Changed(str(f["filename"]), f["previous_filename"] if "previous_filename" in f else None,
-                    f["status"] == "renamed") for f in rows]  # fmt: skip
+    return [Changed(str(f["filename"]), previous_name(f), f["status"] == "renamed") for f in rows]  # fmt: skip
 
 
 def pr_facts(hub: GitHub, number: int, base: MvvFacts, rows: list[dict[str, Any]], pull: Optional[Pull] = None) -> MvvFacts:

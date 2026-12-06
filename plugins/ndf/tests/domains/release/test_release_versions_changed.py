@@ -1,4 +1,4 @@
-"""版数の変化の判定（#5119）: 2 つのコミットの間で変わった単位・コミットごとの登録の読み・まとめの PR が版数を変えないことの確かめ。"""
+"""版数の変化の判定（#5119）: 2 つのコミットの間で変わったユニット・コミットごとの登録の読み・まとめの PR が版数を変えないことの確かめ。"""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def _plugin_store(root: Path) -> store_mod.VersionStore:
 
 
 def test_issue_5119_versions_changed_returns_the_units_whose_version_changed(tmp_path: Path) -> None:
-    """2 つのコミットの間で版数が変わった単位と新しい版数を返す。変わらなければ空。新しい側にツリーの ID を渡しても同じ結果。"""
+    """2 つのコミットの間で版数が変わったユニットと新しい版数を返す。変わらなければ空。新しい側にツリーの ID を渡しても同じ結果。"""
     root = init_repo(tmp_path / "repo")
     repo_git = git_mod.Git(root)
     before = _plugin_commit(root, {"kit": "1.0.0", "mcp-x": "0.1.0"})
@@ -43,7 +43,7 @@ def test_issue_5119_versions_changed_returns_the_units_whose_version_changed(tmp
     assert tagging.versions_changed(repo_git, store, found, before, after) == [(store_mod.Unit("mcp-x", "plugins/mcp/x"), "0.2.0")]
     tree = git_sandbox.sh(root, "rev-parse", f"{after}^{{tree}}").strip()
     assert tagging.versions_changed(repo_git, store, found, before, tree) == tagging.versions_changed(repo_git, store, found, before, after)
-    # 古い側に定義の無い単位（新しく足したプラグイン）は、新しい側の版数で返る
+    # 古い側に定義の無いユニット（新しく足したプラグイン）は、新しい側の版数で返る
     added = _plugin_commit(root, {"late": "0.0.1"}, register=("kit", "mcp-x", "late"), message="late を足した")
     assert tagging.versions_changed(repo_git, store, store_mod.PluginStore(root).units(), after, added) == [
         (store_mod.Unit("late", "plugins/late"), "0.0.1")
@@ -54,7 +54,7 @@ def test_issue_5119_versions_changed_returns_the_units_whose_version_changed(tmp
 
 def test_issue_5119_units_at_reads_the_registration_of_the_given_ref_not_the_working_copy(tmp_path: Path) -> None:
     """`plugin` の `units_at` は、指定したコミットかツリーの登録を `git show` で読む。作業場所の登録は読まない。
-    `json`・`pubspec`・`tag`・`none` は `units()` と同じ単位で、git を起動しない。"""
+    `json`・`pubspec`・`tag`・`none` は `units()` と同じユニットで、git を起動しない。"""
     root = init_repo(tmp_path / "repo")
     repo_git = git_mod.Git(root)
     old = _plugin_commit(root, {"kit": "1.0.0"}, register=("kit",))
@@ -81,7 +81,7 @@ def test_issue_5119_reads_files_follows_the_store_kind() -> None:
 
 
 def test_issue_5119_bundle_drift_compares_through_the_tree_config_and_registration(tmp_path: Path) -> None:
-    """`bundle_drift` は `after`（ツリーも可）の設定と登録から保存先と単位を作る。登録に触れずにそのプラグインの定義の版数を変える
+    """`bundle_drift` は `after`（ツリーも可）の設定と登録から保存先とユニットを作る。登録に触れずにそのプラグインの定義の版数を変える
     変更も、登録の無い新しいプラグインの初期の版数も、見落とさない。版数を持たない保存先（`tag`）は空。"""
     root = init_repo(tmp_path / "repo")
     repo_git = git_mod.Git(root)
@@ -96,7 +96,7 @@ def test_issue_5119_bundle_drift_compares_through_the_tree_config_and_registrati
         assert tagging.bundle_drift(repo_git, "o/r", base, after) == [(store_mod.Unit("mcp-x", "plugins/mcp/x"), "9.9.9")]
     added = _plugin_commit(root, {"late": "0.0.1"}, register=("kit", "mcp-x", "late"), message="late を足した")
     assert [(u.name, v) for u, v in tagging.bundle_drift(repo_git, "o/r", drifted, added)] == [("late", "0.0.1")]
-    # PR 5197 の r1-8: 版数の定義を消した単位も、版数を変えたと数える（公開の `versions_changed` は数えない）
+    # PR 5197 の r1-8: 版数の定義を消したユニットも、版数を変えたと数える（公開の `versions_changed` は数えない）
     git_sandbox.sh(root, "rm", "-q", "plugins/late/.claude-plugin/plugin.json")
     git_sandbox.sh(root, "commit", "-q", "-m", "late の定義を消した")
     assert [(u.name, v) for u, v in tagging.bundle_drift(repo_git, "o/r", added, "HEAD")] == [("late", tagging.NO_VERSION)]

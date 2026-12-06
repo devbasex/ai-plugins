@@ -78,7 +78,7 @@ def test_4304_records_landed_does_not_take_the_selection_flags(
     assert code != 0 and out["status"] == "stopped"
 
 
-# --- #5119: まとめの PR（上げる単位が無いまとめ）は、入ったコミットの代表の単位のバージョンだけを返す ---------------------------
+# --- #5119: まとめの PR（上げるユニットが無いまとめ）は、入ったコミットの代表のユニットのバージョンだけを返す ---------------------------
 
 
 class _BundleGit:
@@ -137,7 +137,7 @@ def test_5119_records_landed_reads_the_version_of_a_merged_bundle_pr_at_the_comm
 ) -> None:
     pull = _hub().pulls[RELEASE]._replace(number=901, head_ref="release/bundle-10-11", merged=True, merge_sha="m" * 40)
     (code, out), fetched = _bundle_cli(tmp_path, monkeypatch, capsys, pull)
-    # 版上げの PR と違い、リリース記録を持たない。代表の単位は設定の `release.plugin`（`example`）で、並びの先頭（`other`）ではない
+    # 版上げの PR と違い、リリース記録を持たない。代表のユニットは設定の `release.plugin`（`example`）で、並びの先頭（`other`）ではない
     assert (code, out.get("outputs")) == (0, {"version": "11.2.1", "included": [], "holders": [], "bundle": True}), out
     assert fetched == [("origin", "m" * 40)]
 

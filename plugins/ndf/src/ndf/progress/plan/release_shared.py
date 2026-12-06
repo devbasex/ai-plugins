@@ -1,7 +1,7 @@
 """まとめたリリースの組み立て（`release_assemble`）と承認の後（`release_settle`）が共有する部品。
 
 外を呼ぶ口（`Ports`・`PortError`）と、その本物（`release_ports`）も読む定数・リクエストの本文の値と PR の番号・固定の書式「番号@SHA」・
-マージの起動の識別子・知らせを開いた結果・計画の接続と読み出し・出し直しの記録・前の版上げの片付け（`cleanup_bump`）を置く。
+知らせを開いた結果・計画の接続と読み出し・出し直しの記録・前の版上げの片付け（`cleanup_bump`）を置く。
 組み立てと承認の後で同じ値と処理を 2 か所に持たないためである。
 """
 
@@ -12,7 +12,6 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters.ci import CANCELLED
 from ndf.core import approval_words, branch_strategy
 from ndf.progress import lane, model, store
 from ndf.progress import plan as table
@@ -33,29 +32,7 @@ MERGE, SETTLE = "merge", "settle"
 # PR の状態の語（`Ports.pull` の `state`）と、終わった workflow の実行の `status`（`Ports.cd_runs`。GitHub の語）
 PR_OPEN, PR_MERGED, PR_CLOSED = "open", "merged", "closed"
 RUN_COMPLETED, RUN_SUCCESS = "completed", "success"
-# 取り消された実行の結論（事実の表 `ci-outcomes` の取り消しの区分）
-RUN_CANCELLED = CANCELLED
-# 観測の値（`seen`）の、組み立ての実行を起動した記録があるかのキー
-DISPATCHED = "dispatched"
 ACTOR = model.WORKFLOW_ACTOR
-# 古いテンプレートの写しの手引き。`dispatch` は起動の条件と設定を変えずに足す（r5-4）
-DISPATCH_GUIDE = "release Skill の release-workflow.md の「入力 dispatch が無い写し」の手順で入力 dispatch と run-name を足してから"
-
-
-def dispatch_id(record: Mapping[str, Any]) -> Optional[str]:
-    """起動の記録か起動の入力 `record` の、マージの起動の識別子。持たなければ None。"""
-    got = record.get("dispatch")
-    return None if got is None else str(got)
-
-
-def takes_dispatch(inputs: frozenset[str]) -> bool:
-    """CD の workflow の入力の名前 `inputs` が、マージの起動の識別子を受けるか。"""
-    return "dispatch" in inputs
-
-
-def with_dispatch(body: Mapping[str, Any], ident: str) -> dict[str, Any]:
-    """`body` の写しに識別子 `ident` を足す（項目の名前は CD の workflow の入力と起動の記録 `release_dispatched` で同じ）。"""
-    return {**body, "dispatch": ident}
 
 
 class PortError(Exception):
@@ -98,7 +75,7 @@ class Ports(NamedTuple):
     - `workflow_inputs()`: 本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前（`prs` を送れるかを確かめる）
     - `reaches(commit, of)`: コミット `commit` から、コミット `of` へ辿れるか（`of` が `commit` の祖先か同じコミット）。反映のコミットから
       スプリントの PR の HEAD に辿れるかの判定（I7）に使う
-    - `bundle_landed(number)`: 本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン `version`（版上げの PR と
+    - `bundle_landed(number)`: 本番へ入ったまとめの PR `number` が入ったコミットの、代表のユニットのバージョン `version`（版上げの PR と
       違い、リリース記録を持たないので、保存先から読む）と、そのコミットの設定の本番の自動の届け先 `delivery`（1 つに決まらなければ
       None）。`strict` の squash で閉じて入れた PR も読む。本番へ入っていなければ None
     - `queued_pull(number)`: `pull` の形に、マージキューに入っているか（`queued`）を足した PR（GraphQL の 1 回の照会で同時に読む）
@@ -200,7 +177,6 @@ def moved_on(detail: str) -> dict[str, Any]:
 
 # 知らせを開く前に進みが変わっていたときの文（組み立て・承認の後）
 ASSEMBLY_MOVED = "観測の後に組み立ての進みが変わった"
-SETTLE_MOVED = "観測の後にまとめたリリースの進みが変わった"
 
 
 def told(step: str, key: Optional[str], moved: str) -> dict[str, Any]:
@@ -226,7 +202,7 @@ def plan_view(spec: Mapping[str, Any]) -> lane.PlanView:
 def return_requests(conn: Any, plan_id: str, view: lane.PlanView, rows: lane.Lanes, returned: Mapping[str, str]) -> None:
     """リクエストごとに `release_recorded`（`result` が `returned`・`reason`）を書き、開いたリクエストはレーンの作業へ回答 `returned` を載せる。
 
-    結果の無いリクエストにだけ書く（同じ観測の打ち直しで重ねない）。レーンは `returned` を受けて新しい HEAD でリクエストを出し直す。
+    結果の無いリクエストにだけ書く（同じ観測の実行し直しで重ねない）。レーンは `returned` を受けて新しい HEAD でリクエストを出し直す。
     """
     for key, reason in returned.items():
         request = view.requests[key]

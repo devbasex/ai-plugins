@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping
@@ -30,6 +29,8 @@ from ndf import contracts
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import settings_renames
 from ndf.core import branch_strategy_legacy as legacy
+from ndf.core.canonical_digest import canonical_json as canonical_json
+from ndf.core.canonical_digest import sha256_of
 from ndf.core import json_pointer
 
 SECTION = legacy.SECTION
@@ -310,14 +311,9 @@ def get(strategy: Strategy, pointer: str) -> Any:
     return value
 
 
-def canonical_json(value: Any) -> str:
-    """正規化した JSON（キーの昇順・区切りの空白なし）。ハッシュの入力。"""
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-
-
 def digest_of(value: Any) -> str:
     """正規化した JSON の SHA-256（計画のハッシュとスナップショットのハッシュ）。"""
-    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+    return sha256_of(value)
 
 
 def snapshot(strategy: Strategy, source: str) -> dict:
@@ -347,7 +343,7 @@ def snapshot_diff(snap: dict, now: Strategy) -> list[str]:
 
 # まとめたリリース（未マージのスプリントの PR を本番ブランチへ入れて組む。#5119）の、設定と名前から決める判断。
 # 組み立ての耐久ワークフロー（`progress`）と `domains.release`（組み立て・投入・キューの検査）が同じ規則を読むので、ここに置く。
-# まとめの PR（上げる単位の無いまとめたリリースの承認の対象。#5119）のブランチ名。番号は小さい順に `-` でつなぐ（設定では変えない）
+# まとめの PR（上げるユニットの無いまとめたリリースの承認の対象。#5119）のブランチ名。番号は小さい順に `-` でつなぐ（設定では変えない）
 BUNDLE_BRANCH = "release/bundle-{numbers}"
 _BUNDLE = re.compile(r"release/bundle-(?P<numbers>[1-9][0-9]*(?:-[1-9][0-9]*)*)")
 
@@ -397,7 +393,7 @@ def bundle_branch(numbers: Iterable[int]) -> str:
     """まとめの PR のブランチ名（番号を小さい順に `-` でつなぐ）。番号が空なら `ValueError`。"""
     found = sorted(set(numbers))
     if not found:
-        raise ValueError("まとめの PR のブランチ名には 1 つ以上の PR の番号が要る")
+        raise ValueError("まとめの PR のブランチ名には 1 つ以上の PR の番号が必要")
     return BUNDLE_BRANCH.format(numbers="-".join(str(n) for n in found))
 
 

@@ -339,6 +339,11 @@ def units_from_message(message: str) -> list[tuple[str, str, tuple[int, ...]]]:
     return out
 
 
+def bump_message(messages: Iterable[str]) -> str | None:
+    """新しい順のコミットのメッセージ `messages` のうち、「含む PR」の行を持つ最初のもの（版上げのコミットのメッセージ）。無ければ None。"""
+    return next((m for m in messages if included_from_message(m.strip()) is not None), None)
+
+
 def _approved_message(commits: Sequence[Mapping[str, Any]], head: str) -> str | None:
     """PR のコミットを HEAD `head` から first-parent で辿り、「含む PR」の行を持つ最も新しいコミット（組み立てのリリースの
     コミット）のメッセージ。組み立ての後に直しのコミットを積んでも読む。どのコミットも行を持たなければ None。"""

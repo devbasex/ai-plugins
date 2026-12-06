@@ -1,4 +1,7 @@
-"""リレーハブのテストの偽物: tmux の代わりに錠を持つ `FakeTmux`、進めるだけの時計、ハブの文脈の組み立て。"""
+"""リレーハブのテストに共通する偽物と補助（#5138）: tmux の代わりに錠を持つ `FakeTmux`、進めるだけの時計、ハブの文脈の組み立て。
+
+test_relay_hub.py・test_relay_hub_versions.py などが共有する。時計は進めるだけの偽物で、眠らない。
+"""
 
 from __future__ import annotations
 
@@ -76,3 +79,17 @@ def hub_context(tmp_path: Path, hold_lock) -> hub.Context:
         sleep=clock.sleep,
         monotonic=clock,
     )
+
+
+def spawned(ctx, *names):
+    for name in names:
+        assert hub.submit(ctx, {"kind": "spawn", "name": name}).ok
+
+
+def replace_request(name, seat="lane:x:r1", seated=False, **extra):
+    return {"kind": hub.REPLACE, "name": name, "seat": seat, "seated": seated, **extra}
+
+
+def bare(hold_lock, ctx, name):
+    """錠だけを持ち、バージョンをまだ書いていないラッパー（起動の途中）。閉じるのは呼んだ側。"""
+    return hold_lock(registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE)

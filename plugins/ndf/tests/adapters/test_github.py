@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -355,19 +354,6 @@ def test_nodes_refuses_unknown_node() -> None:
 )
 def test_premerge_risks(body: str, risks: list[str]) -> None:
     assert github_merge.premerge_risks(body) == risks
-
-
-def test_token_prefers_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GH_TOKEN", "from-env")
-    assert github.token() == "from-env"
-
-
-def test_token_without_any_source_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("GH_TOKEN", raising=False)
-    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
-    monkeypatch.setattr(github.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "not logged in"))
-    with pytest.raises(github.GitHubError, match="認証"):
-        github.token()
 
 
 # 現状固定（I-002）: `GitHub.rest` と `GitHub.graphql` の失敗の写し方。期待値は今の実装の出力である

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import io
 import json
 import os
@@ -14,7 +13,7 @@ import pytest
 from ndf import cli as top
 from ndf import identity
 from ndf.contracts import causes, limits
-from ndf.domains.relay import accounts, cli, cli_account, hub, markers, pending, registry, signals, switch_decide, wrapper
+from ndf.domains.relay import accounts, cli, cli_account, hub, markers, pending, procinfo, registry, signals, switch_decide, wrapper
 
 
 def test_relay_is_a_subcommand_of_ndf():
@@ -200,96 +199,14 @@ def test_pending_reports_why_the_list_could_not_be_read(tmp_path, runner):
     assert got.runs is None and got.note
 
 
-# 現状固定（I-018）: install・uninstall・status の結果 JSON（要約・項目・警告）と、--replace-old の断り
-@pytest.fixture
-def locations(tmp_path, monkeypatch):
+@pytest.mark.parametrize("action", ["install", "uninstall", "status"])
+def test_relay_no_longer_places_the_copy(action, tmp_path, monkeypatch, capsys):
+    # #5214 の受け入れ条件 5: 中継の複製とエントリポイントを置く・消す・見るサブコマンドは無い（導入は ndf self install）
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setenv("XDG_BIN_HOME", str(tmp_path / "bin"))
-    monkeypatch.setenv("NDF_STATE_HOME", str(tmp_path / "old"))
-    return tmp_path / "claude" / "ndf" / "relay.py", tmp_path / "bin" / "ndf-relay"
-
-
-def _expect(copy, entry, states, warnings=None, wrote_version=False) -> dict:
-    ndf = entry.parent / "ndf"
-    if len(states) == 2:
-        states = (*states, states[1])
-    items = [{"path": str(copy), "state": states[0]}, {"path": str(entry), "state": states[1]}, {"path": str(ndf), "state": states[2]}]
-    if wrote_version:
-        # 複製を置き換えたときは relay.version に自分のバージョンを書いた行が足される（#3341 の規則 P3）
-        items.append({"path": str(copy.parent / "relay.version"), "version": identity.version_of(identity.load().root)})
-    out = {
-        "tool": "relay",
-        "status": "ok",
-        "summary": f"複製: {states[0]}（{copy}）・エントリポイント: {states[1]}（{entry}）・ndf: {states[2]}（{ndf}）",
-        "items": items,
-        "metrics": {},
-    }
-    if warnings:
-        out["warnings"] = warnings
-    return out
-
-
-def test_install_status_uninstall_report_both_locations(locations, monkeypatch, capsys, last_result):
-    copy, entry = locations
-    base = os.environ.get("PATH", "")
-    monkeypatch.setenv("PATH", base)
-    assert cli.main(["status"]) == 0
-    hint = f'{entry.parent} が PATH に無い。export PATH="{entry.parent}:$PATH" を足す'
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("absent", "absent"), [hint])
-    monkeypatch.setenv("PATH", f"{entry.parent}{os.pathsep}{base}")
-    assert cli.main(["install"]) == 0
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("ours", "ours"), wrote_version=True)
-    assert cli.main(["status"]) == 0
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("ours", "ours"))
-    assert cli.main(["uninstall"]) == 0
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("absent", "absent"))
-    assert not copy.exists() and not entry.exists() and not (entry.parent / "ndf").exists()
-
-
-def test_install_leaves_a_users_own_ndf_and_status_reports_it_as_foreign(locations, monkeypatch, capsys, last_result):
-    copy, entry = locations
-    monkeypatch.setenv("PATH", str(entry.parent))
-    mine = entry.parent / "ndf"
-    mine.parent.mkdir(parents=True)
-    mine.write_text("#!/bin/sh\necho mine\n", encoding="utf-8")
-    assert cli.main(["install"]) == 0
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("ours", "ours", "foreign"), wrote_version=True)
-    assert cli.main(["uninstall"]) == 0
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("absent", "absent", "foreign"))
-    assert mine.read_text(encoding="utf-8") == "#!/bin/sh\necho mine\n"
-
-
-def test_install_keeps_an_old_copy_and_replace_old_refuses_while_an_old_wrapper_runs(locations, tmp_path, monkeypatch, capsys, last_result):
-    copy, entry = locations
-    monkeypatch.setenv("PATH", str(entry.parent))
-    copy.parent.mkdir(parents=True)
-    copy.write_text("old\n", encoding="utf-8")
-    assert cli.main(["install"]) == 0
-    warn = "旧い NDF の複製がある。旧いラッパーを止めてから ndf relay install --replace-old で置き換える"
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("foreign", "ours"), [warn])
-    old = tmp_path / "old" / "relay" / "20261113T1"
-    old.mkdir(parents=True)
-    fd = os.open(old / registry.LOCK_FILE, os.O_RDWR | os.O_CREAT)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    try:
-        assert cli.main(["install", "--replace-old"]) == causes.exit_code("precondition")
-        why = "旧い NDF のラッパーが動いている: 20261113T1。止めてから置き換える"
-        assert last_result(capsys.readouterr().out) == {
-            "tool": "relay",
-            "status": "stopped",
-            "summary": why,
-            "items": [],
-            "metrics": {},
-            "cause": {"kind": "precondition", "detail": why},
-        }
-        assert copy.read_text(encoding="utf-8") == "old\n"
-        # --replace-old を付けなければ、旧いラッパーが動いていても断らずに旧い複製を残す
-        assert cli.main(["install"]) == 0
-        assert last_result(capsys.readouterr().out)["items"][0]["state"] == "foreign"
-    finally:
-        os.close(fd)
-    assert cli.main(["install", "--replace-old"]) == 0
-    assert last_result(capsys.readouterr().out) == _expect(copy, entry, ("ours", "ours"), wrote_version=True)
+    assert action not in cli.COMMANDS and action not in cli.HANDLERS
+    assert cli.main([action]) == causes.exit_code("invalid")
+    assert not (tmp_path / "claude").exists() and not (tmp_path / "bin").exists()
 
 
 @pytest.mark.parametrize(
@@ -454,7 +371,7 @@ def test_cwd_reads_the_work_dir_as_path_cwd_while_it_exists(tmp_path, monkeypatc
     assert cli._cwd({}) == (tmp_path.resolve(), None)
 
 
-def _run_in_a_vanished_dir(tmp_path, monkeypatch, capsys, recreate=False, proc_readable=True, pwd=None):
+def _run_in_a_vanished_dir(tmp_path, monkeypatch, capsys, recreate=False, proc_readable=True, pwd=None, label=None):
     """作業ディレクトリへ入ってから消し、偽の起動と偽の更新で `ndf relay run` を打つ。返すのは終了コード・標準エラー・呼ばれた手・ラッパーの保存先。"""
     from ndf.domains.relay import claude_args, plugin_update, wrapper
 
@@ -464,8 +381,10 @@ def _run_in_a_vanished_dir(tmp_path, monkeypatch, capsys, recreate=False, proc_r
     gone.rmdir()
     if recreate:
         gone.mkdir()
-    if not proc_readable:
-        monkeypatch.setattr(cli, "PROC_CWD", str(tmp_path / "no-proc"))
+    if not proc_readable:  # OS からパスを得られない（前提 2 が成り立たない Mac）
+        monkeypatch.setattr(procinfo, "cwd_label", lambda: None)
+    elif label is not None:  # OS が返すパス（/proc の無い macOS の psutil）
+        monkeypatch.setattr(procinfo, "cwd_label", lambda: label)
     if pwd is None:
         monkeypatch.delenv("PWD", raising=False)
     else:
@@ -515,6 +434,18 @@ def test_run_in_a_vanished_work_dir_says_unknown_when_the_path_cannot_be_read(tm
     _assert_launch_refused(code, err, called, d, "（不明）")
 
 
+def test_5138_run_in_a_vanished_work_dir_shows_the_path_the_os_gives_without_proc(tmp_path, monkeypatch, capsys):
+    # 受け入れ条件 13（#5138）: /proc の無い OS でも、OS から得たパスを停止理由に出し、子を起動しない
+    code, err, called, d, _ = _run_in_a_vanished_dir(tmp_path, monkeypatch, capsys, label="/Users/u/gone", pwd="/elsewhere")
+    _assert_launch_refused(code, err, called, d, "/Users/u/gone")
+
+
+def test_5138_run_in_a_vanished_work_dir_falls_back_to_pwd_when_the_os_gives_no_path(tmp_path, monkeypatch, capsys):
+    # 受け入れ条件 13（#5138）: パスを得られない Mac では PWD を出し、子を起動しない
+    code, err, called, d, _ = _run_in_a_vanished_dir(tmp_path, monkeypatch, capsys, proc_readable=False, pwd="/Users/u/gone")
+    _assert_launch_refused(code, err, called, d, "/Users/u/gone")
+
+
 def test_run_in_a_vanished_work_dir_does_not_launch_in_a_dir_recreated_with_the_same_name(tmp_path, monkeypatch, capsys):
     # 同じ名前で作り直したディレクトリでも、Path.cwd() は失敗したままなので起動しない
     code, err, called, d, gone = _run_in_a_vanished_dir(tmp_path, monkeypatch, capsys, recreate=True)
@@ -545,25 +476,6 @@ def _fetched(store, name: str, generation: str, percent: float, resets: float, n
     from ndf.adapters import claude_usage
 
     accounts.write_fetch(accounts.fetch_path(store, name, generation), claude_usage.Usage(fetched_at=now, five_hour=(percent, resets)), now)
-
-
-def test_account_list_reads_the_fetch_record_of_the_current_generation(tmp_path, monkeypatch, capsys, last_result):
-    import time
-
-    store = tmp_path / "store"
-    monkeypatch.setenv("NDF_ACCOUNTS_DIR", str(store))
-    _registered(store, "work1", "g1")
-    _registered(store, "work2", "g2")
-    (store / "work3").mkdir()
-    (store / "work3" / "account.json").write_text("{", encoding="utf-8")  # 壊れた登録は一覧の警告に回り、止めない
-    later = time.time() + 3600
-    _fetched(store, "work1", "g1", 42.0, later, time.time())
-    _fetched(store, "work2", "old", 99.0, later, time.time())
-    assert cli.main(["account", "list"]) == 0
-    by = {r["name"]: r for r in last_result(capsys.readouterr().out)["items"]}
-    assert by["work1"]["percent"] == 42.0 and by["work1"]["state"] == "使える"
-    assert by["work2"]["percent"] is None and by["work2"]["state"] == "残量不明"
-    assert by["work3"]["state"] == "broken"
 
 
 def test_i8_account_use_releases_the_held_account(capsys):

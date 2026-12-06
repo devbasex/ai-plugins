@@ -128,7 +128,7 @@ def test_render_implement_with_the_default_worker_holds_the_values_for_answer_wo
 
 def test_plan_values_go_to_the_state_dir_chosen_at_run_time(tmp_path):
     """PR 4319 の指摘 r2-2: プランが持つ worker の入力は、実行の選んだ保存先（--state-dir で上書きした先）の values.json になる。"""
-    raw = {"name": "impl", worker_kinds.PLAN_KEY: worker_kinds.plan_values("impl", {"branch": "u1"}, False)}
+    raw = {"name": "impl", worker_kinds.PLAN_KEY: worker_kinds.plan_values("impl", {"branch": "u1"}, False, False)}
     assert worker_kinds.hand_plan_values(tmp_path / "elsewhere", raw)
     held = worker_kinds.read_values(tmp_path / "elsewhere")
     assert held is not None and held["plan"] == "impl" and held["values"] == {"branch": "u1"} and held["local_tests"] is False

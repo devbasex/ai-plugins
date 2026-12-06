@@ -27,7 +27,7 @@ from ndf import contracts
 from ndf.adapters import claude
 from ndf.contracts import facts, limits
 from ndf.domains.hooks import reply_judge, tables
-from ndf.domains.relay import account_dir, claude_args
+from ndf.domains.relay import account_effective, claude_args
 
 # 判定の設定の方針の名前（`contracts/limits/`）
 POLICY = "hook.stop-wait.judge"
@@ -106,7 +106,7 @@ def endpoint_refusal(
     env: Mapping[str, str],
     parent_argv: Sequence[str],
     project_dir: Path,
-    resolve: Callable[..., account_dir.Resolved] = account_dir.effective_env,
+    resolve: Callable[..., account_effective.Resolved] = account_effective.effective_env,
 ) -> Optional[str]:
     """送信先がセッション自身の Claude の API と同じと確かめられない理由の項目名（値を含まない）。確かめられれば None。
 
@@ -125,11 +125,11 @@ def endpoint_refusal(
         return relative
     config = env.get("CLAUDE_CONFIG_DIR")
     where = Path(config) if config else Path.home() / ".claude"
-    got = resolve(env, where, project_dir, list(parent_argv), extra=account_dir.Extra(keys=tuple(endpoint["keys"])))
+    got = resolve(env, where, project_dir, list(parent_argv), extra=account_effective.Extra(keys=tuple(endpoint["keys"])))
     return _resolved_refusal(got, tuple(endpoint["env_names"]))
 
 
-def _resolved_refusal(got: account_dir.Resolved, prefixes: tuple[str, ...]) -> Optional[str]:
+def _resolved_refusal(got: account_effective.Resolved, prefixes: tuple[str, ...]) -> Optional[str]:
     """実効の設定から、送信先を確かめられない理由の項目名。無ければ None。"""
     if got.unresolved:
         return got.unresolved[0]
@@ -137,7 +137,7 @@ def _resolved_refusal(got: account_dir.Resolved, prefixes: tuple[str, ...]) -> O
         return "apiKeyHelper"
     if got.key_origin:
         return min(got.key_origin)
-    return min((k for k, o in got.origin.items() if o != account_dir.CHILD_ENV and k.startswith(prefixes)), default=None)
+    return min((k for k, o in got.origin.items() if o != account_effective.CHILD_ENV and k.startswith(prefixes)), default=None)
 
 
 # ---------------------------------------------------------------- 1 回の判定（決定 1・4・8）

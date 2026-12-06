@@ -174,7 +174,7 @@
         },
         "--plugin": {
           "type": "string",
-          "description": "ブランチの名前にバージョンを使う単位（省けば単位の順の先頭）"
+          "description": "ブランチの名前にバージョンを使うユニット（省けばユニットの順の先頭）"
         },
         "--units": {
           "type": "array",
@@ -389,7 +389,7 @@
         },
         "--plugin": {
           "type": "string",
-          "description": "ブランチの名前にバージョンを使う単位（省けば単位の順の先頭）"
+          "description": "ブランチの名前にバージョンを使うユニット（省けばユニットの順の先頭）"
         },
         "--units": {
           "type": "array",

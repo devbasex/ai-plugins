@@ -71,7 +71,7 @@ def test_the_argv_requires_the_outputs_the_work_has_to_return(tmp_path):
 
 def test_ndf_answer_work_resets_the_report_and_the_done_marker_before_each_launch(tmp_path):
     # 起動指示が指す `ndf worker append --done` は報告が要り、前の完了マーカーが残ると今回の報告より先に見える
-    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {}, True)
+    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {}, (True, False))
     paths = worker_paths.report_paths(tmp_path, "fix", resolve=False)
     paths.report.write_text("前の報告", encoding="utf-8")
     paths.done.write_text("", encoding="utf-8")
@@ -86,7 +86,7 @@ def test_ndf_answer_work_resets_the_report_and_the_done_marker_before_each_launc
 )
 def test_a_prompt_that_cannot_be_written_keeps_the_previous_report(tmp_path, capsys, blocked):
     # 起動指示を書けずに止まるなら、前の報告・完了マーカー・結果ファイルを消さない
-    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {}, True)
+    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {}, (True, False))
     paths = worker_paths.report_paths(tmp_path, "fix", resolve=False)
     paths.report.write_text("前の報告", encoding="utf-8")
     paths.done.write_text("", encoding="utf-8")
@@ -114,7 +114,7 @@ def test_a_state_dir_through_a_link_and_dotdot_stops_before_reading_or_resetting
     (tmp_path / "alias").symlink_to(elsewhere)
     for d in (tmp_path / "state", tmp_path / "elsewhere" / "state"):
         d.mkdir()
-        invoke.write_values(d, "fix", {"worktree": "/w", "branch": "b"}, {}, True)
+        invoke.write_values(d, "fix", {"worktree": "/w", "branch": "b"}, {}, (True, False))
         worker_paths.report_paths(d, "fix", resolve=False).report.write_text("前の報告", encoding="utf-8")
     got: list[list[str]] = []
     code = gate._cmd_work(["--state-dir", str(tmp_path / "alias" / ".." / "state"), "fix"], lambda exe, argv: got.append(argv))
@@ -127,7 +127,7 @@ def test_a_state_dir_through_a_link_and_dotdot_stops_before_reading_or_resetting
 
 def test_values_others_can_write_stop_before_the_worker(tmp_path, capsys):
     # 共有の保存先で第三者が書き換えられる値を、worker の指示と作業場所に使わない（PR 4307 の r5-3）
-    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {}, True)
+    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {}, (True, False))
     (tmp_path / invoke.VALUES_FILE).chmod(0o666)
     got: list[list[str]] = []
     code = gate._cmd_work(["--state-dir", str(tmp_path), "fix"], lambda exe, argv: got.append(argv))
@@ -137,7 +137,7 @@ def test_values_others_can_write_stop_before_the_worker(tmp_path, capsys):
 
 
 def test_a_result_file_that_is_a_link_stops_before_the_worker_and_keeps_its_target(tmp_path, capsys):
-    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {}, True)
+    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {}, (True, False))
     target = tmp_path / "利用者のファイル"
     target.write_text("消さない", encoding="utf-8")
     worker_paths.report_paths(tmp_path, "fix", resolve=False).result.symlink_to(target)
@@ -149,7 +149,7 @@ def test_a_result_file_that_is_a_link_stops_before_the_worker_and_keeps_its_targ
 
 
 def test_a_relative_cwd_reaches_the_prompt_and_the_argv_as_the_same_absolute_path(tmp_path, monkeypatch):
-    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {}, True)
+    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {}, (True, False))
     (tmp_path / "rel").mkdir()
     monkeypatch.chdir(tmp_path)
     got: list[list[str]] = []
@@ -177,7 +177,7 @@ def test_an_unknown_work_name_stops_as_invalid(tmp_path, capsys):
 
 def test_ndf_answer_work_writes_the_prompt_then_hands_the_arguments_to_worker_run(tmp_path):
     state = tmp_path.resolve()
-    invoke.write_values(state, "fix", {"worktree": str(state), "branch": "b"}, {}, True)
+    invoke.write_values(state, "fix", {"worktree": str(state), "branch": "b"}, {}, (True, False))
     prompt = worker_paths.report_paths(state, "fix", resolve=False).prompt
     got: list[tuple[list[str], str]] = []
 
@@ -204,7 +204,7 @@ def test_a_state_dir_under_a_linked_ancestor_reaches_the_worker_as_the_resolved_
     real = tmp_path / "real" / "state"
     real.mkdir(parents=True)
     (tmp_path / "link").symlink_to(tmp_path / "real")
-    invoke.write_values(tmp_path / "link" / "state", "fix", {"worktree": "/w", "branch": "b"}, {}, True)
+    invoke.write_values(tmp_path / "link" / "state", "fix", {"worktree": "/w", "branch": "b"}, {}, (True, False))
     got: list[list[str]] = []
     code = gate._cmd_work(["--state-dir", str(tmp_path / "link" / "state"), "fix"], lambda exe, argv: got.append(argv))
     resolved = str(real.resolve())
@@ -214,7 +214,7 @@ def test_a_state_dir_under_a_linked_ancestor_reaches_the_worker_as_the_resolved_
 
 def test_the_prompt_drops_the_group_write_of_the_previous_prompt(tmp_path):
     # PR 4307 の r6-4: 前の起動指示のグループ書き込み権限を継がない
-    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {}, True)
+    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {}, (True, False))
     prompt = worker_paths.report_paths(tmp_path, "fix", resolve=False).prompt
     prompt.write_text("前の起動指示", encoding="utf-8")
     prompt.chmod(0o664)
@@ -223,9 +223,9 @@ def test_the_prompt_drops_the_group_write_of_the_previous_prompt(tmp_path):
 
 
 def test_ndf_answer_work_rewrites_the_prompt_when_it_is_run_again(tmp_path):
-    invoke.write_values(tmp_path, "fix", {"worktree": "/w1", "branch": "b"}, {}, True)
+    invoke.write_values(tmp_path, "fix", {"worktree": "/w1", "branch": "b"}, {}, (True, False))
     assert gate._cmd_work(["--state-dir", str(tmp_path), "fix"], lambda exe, argv: None) == 0
-    invoke.write_values(tmp_path, "fix", {"worktree": "/w2", "branch": "b"}, {}, True)
+    invoke.write_values(tmp_path, "fix", {"worktree": "/w2", "branch": "b"}, {}, (True, False))
     assert gate._cmd_work(["--state-dir", str(tmp_path), "fix"], lambda exe, argv: None) == 0
     prompt = worker_paths.report_paths(tmp_path, "fix", resolve=False).prompt
     assert "/w2" in prompt.read_text(encoding="utf-8") and "/w1" not in prompt.read_text(encoding="utf-8")
@@ -233,7 +233,7 @@ def test_ndf_answer_work_rewrites_the_prompt_when_it_is_run_again(tmp_path):
 
 def test_the_work_runs_in_the_worktree_or_the_repo_by_its_definition(tmp_path):
     values = {"repo": "/r", "worktree": "/r/.worktrees/b", "branch": "b", "issue": "5", "acceptance": "a.json", "issues": [5]}
-    invoke.write_values(tmp_path, "impl", values, {"issues": [5], "mode": "standard"}, True)
+    invoke.write_values(tmp_path, "impl", values, {"issues": [5], "mode": "standard"}, (True, False))
     got: list[list[str]] = []
     for kind in ("impl", "worktree", "requirements"):
         assert gate._cmd_work(["--state-dir", str(tmp_path), kind], lambda exe, argv: got.append(argv)) == 0
@@ -272,12 +272,14 @@ def _worker_names(value) -> set[str]:
 
 
 def _kinds_in_templates() -> dict[str, set[str]]:
-    """作業の名前 → それを使うテンプレートの名前（手元のテストのステップを含めても外しても）。"""
+    """作業の名前 → それを使うテンプレートの名前。
+
+    手元のテストと静的解析のステップは外すだけで作業を足さないので、すべてを含めた形だけを走査する（PR 5191 の指摘 r1-10）。
+    """
     out: dict[str, set[str]] = {}
     for name, t in route.templates().items():
-        for local_tests in (True, False):
-            for kind in _worker_names(route.expanded(t, local_tests=local_tests)):
-                out.setdefault(kind, set()).add(name)
+        for kind in _worker_names(route.expanded(t)):
+            out.setdefault(kind, set()).add(name)
     return out
 
 
@@ -285,7 +287,7 @@ def test_work_kinds_are_the_names_the_templates_hand_to_the_worker():
     kinds = gate.work_kinds()
     assert set(kinds) == set(_kinds_in_templates())
     # 空でよい入力（optional_inputs。#4369）と書き分けの小見出しを渡す値（distinction。#4543）は持つ作業だけが書く
-    assert len(kinds) == 21 and all(set(k) - {"optional_inputs", "distinction"} == KIND_KEYS for k in kinds.values())
+    assert len(kinds) == 22 and all(set(k) - {"optional_inputs", "distinction"} == KIND_KEYS for k in kinds.values())
 
 
 def test_templates_using_a_work_in_the_worktree_take_the_worktree():
@@ -352,7 +354,7 @@ def test_a_state_dir_without_the_values_stops_before_the_worker(tmp_path, capsys
 
 
 def test_a_missing_stage_input_stops_with_the_name_and_its_source(tmp_path, capsys):
-    invoke.write_values(tmp_path, "requirements", {"repo": "/r"}, {"mode": "standard"}, True)
+    invoke.write_values(tmp_path, "requirements", {"repo": "/r"}, {"mode": "standard"}, (True, False))
     got: list[list[str]] = []
     code = gate._cmd_work(["--state-dir", str(tmp_path), "requirements"], lambda exe, argv: got.append(argv))
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
@@ -399,7 +401,7 @@ def test_kind_gaps_names_the_empty_work_dir():
 
 
 def _previous_report(state: Path) -> worker_paths.ReportPaths:
-    invoke.write_values(state, "fix", {"worktree": "/w", "branch": "b"}, {}, True)
+    invoke.write_values(state, "fix", {"worktree": "/w", "branch": "b"}, {}, (True, False))
     paths = worker_paths.report_paths(state, "fix", resolve=False)
     paths.report.write_text("前の報告", encoding="utf-8")
     paths.done.write_text("", encoding="utf-8")
@@ -442,7 +444,7 @@ def test_a_handoff_file_that_cannot_be_made_keeps_the_previous_report(tmp_path, 
 
 def test_the_mode_of_the_stage_inputs_goes_to_worker_run(tmp_path):
     """#2944: 工程の入力にモードがあれば `--mode` で渡し、無ければ渡さない。"""
-    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {"mode": "light"}, True)
+    invoke.write_values(tmp_path, "fix", {"worktree": "/w", "branch": "b"}, {"mode": "light"}, (True, False))
     got: list[list[str]] = []
     assert gate._cmd_work(["--state-dir", str(tmp_path), "fix"], lambda exe, argv: got.append(argv)) == 0
     assert worker._parser().parse_args(got[0][got[0].index("run") :]).mode == "light"
@@ -474,7 +476,7 @@ def _strategy(kind: str) -> branch_strategy.Strategy:
 def _release_handoff(tmp_path, monkeypatch, strategy):
     """`release` の作業の `_work_handoff` を、設定を差し替えて打つ（git も worker も起動しない）。"""
     state = tmp_path.resolve()
-    invoke.write_values(state, "release", {"repo": str(state)}, {"pr": 3}, True)
+    invoke.write_values(state, "release", {"repo": str(state)}, {"pr": 3}, (True, False))
     monkeypatch.setattr(entry, "_strategy_at", lambda _w: strategy)
     handoff = entry._work_handoff("release", state, None)
     os.close(handoff.fd)
@@ -497,7 +499,7 @@ def test_the_version_number_shape_goes_to_the_prompt_and_the_argv_from_one_value
 
 def test_a_work_without_product_version_reads_no_settings(tmp_path, monkeypatch):
     state = tmp_path.resolve()
-    invoke.write_values(state, "fix", {"worktree": str(state), "branch": "b"}, {}, True)
+    invoke.write_values(state, "fix", {"worktree": str(state), "branch": "b"}, {}, (True, False))
     monkeypatch.setattr(entry, "_strategy_at", lambda _w: pytest.fail("設定を読まない"))
     handoff = entry._work_handoff("fix", state, "/w")
     os.close(handoff.fd)
@@ -535,7 +537,7 @@ ROW = {"target": "本番", "kind": "manual", "trigger": "手で出す", "channel
 
 def _recorded_state(tmp_path, recorded):
     state = tmp_path.resolve()
-    invoke.write_values(state, "release", {"repo": str(state)}, {"pr": 3}, True, recorded)
+    invoke.write_values(state, "release", {"repo": str(state)}, {"pr": 3}, (True, False), recorded)
     return state
 
 
@@ -568,7 +570,7 @@ def test_released_outcome_follows_the_store_kind_recorded_at_the_approval(tmp_pa
 
 def test_a_work_without_delivery_and_product_version_is_not_finished_by_the_recorded_value(tmp_path):
     state = tmp_path.resolve()
-    invoke.write_values(state, "fix", {"worktree": str(state), "branch": "b"}, {}, True, worker_kinds.Recorded("x", ROW, "none"))
+    invoke.write_values(state, "fix", {"worktree": str(state), "branch": "b"}, {}, (True, False), worker_kinds.Recorded("x", ROW, "none"))
     assert entry.released_outcome("fix", worker_kinds.read_values(state), None) is None
 
 

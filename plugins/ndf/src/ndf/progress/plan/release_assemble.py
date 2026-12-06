@@ -41,7 +41,6 @@ from ndf.progress.plan.release_shared import (
     pin_of,
     pinned_numbers,
     started_of,
-    takes_dispatch,
     valued,
 )
 from ndf.progress.plan.release_shared import ASSEMBLY_MOVED as _ASSEMBLY_MOVED
@@ -198,7 +197,7 @@ def next_assembly(seen: Mapping[str, Any]) -> str:
             return "launch"
         if seen["foreign"]:
             return "stuck"
-        if not seen["dispatched"]:
+        if not seen[DISPATCHED]:
             return "dispatch"
         if not seen["runs_done"]:
             return "wait"
@@ -221,6 +220,16 @@ GATE_MATERIAL = contracts.schema_enum(contracts.schema_path("internal/reading-do
 PRESENTED_STATUSES = (result.OK, result.GATE)
 # 資料の SHA-256 は、回答の記録（`ndf lanes answer`）が `release_ready` の中身から読む名前と同じにする
 MATERIAL_SHA256 = model.MATERIAL_KEY
+# 観測の値（`seen`）の、組み立ての実行を起動した記録があるかのキーと、マージの起動の識別子の項目の名前（CD の workflow の入力と、
+# 起動の記録 `release_dispatched` で同じ）
+DISPATCHED, DISPATCH_INPUT = "dispatched", "dispatch"
+
+
+def takes_dispatch(inputs: frozenset[str]) -> bool:
+    """CD の workflow の入力の名前 `inputs` が、マージの起動の識別子を受けるか。"""
+    return DISPATCH_INPUT in inputs
+
+
 # 開いた版上げの PR を誰が作ったかの語（`bump_owner`）
 OWN, WAIT, FOREIGN = "own", "wait", "foreign"
 # 書き足しの worker が push し得るステップ。ここで止まると `GUIDE_HEAD` の出力が無いので、作業場所の HEAD を読む
@@ -460,7 +469,7 @@ def _blocker(bundle: Bundle, ports: Ports, before_start: bool) -> Optional[str]:
             "（リリース承認ゲートの回答を待たずに本番ブランチへマージしない）"
         )
     inputs = ports.workflow_inputs()
-    missing = ([] if takes_dispatch(inputs) else ["dispatch"]) + ([PRS_INPUT] if bundle.prs and PRS_INPUT not in inputs else [])
+    missing = ([] if takes_dispatch(inputs) else [DISPATCH_INPUT]) + ([PRS_INPUT] if bundle.prs and PRS_INPUT not in inputs else [])
     if not missing:
         return None
     sections = "".join(f"「入力 {n} が無い写し」" for n in missing)
@@ -734,7 +743,7 @@ def _assembling_seen(started: Mapping[str, Any], ports: Ports, requests: Optiona
         "bump": found if owner == OWN else None,
         "foreign": foreign,
         "other": found if foreign else None,
-        "dispatched": dispatched is not None or owner == WAIT,
+        DISPATCHED: dispatched is not None or owner == WAIT,
         "unlisted": got is None and dispatched is not None and not runs and ports.overdue(str(dispatched["at"])),
         "runs_done": runs_done,
         "moved": bundle is not None and bool(bundle.returned),

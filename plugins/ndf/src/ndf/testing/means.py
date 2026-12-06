@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from ndf.contracts import limits
 from ndf.testing import scoped, weight
 
 
@@ -103,9 +104,34 @@ def decide(project: Mapping[str, Any]) -> Means:
     )
 
 
-def total_minutes(project: Mapping[str, Any]) -> float | None:
-    """`test.local_total_minutes` が正の数なら返す。無いか、0・負・数でなければ None。"""
-    value = _obj(project.get("test")).get("local_total_minutes")
+def _positive(project: Mapping[str, Any], key: str) -> float | None:
+    """`test.<key>` が正の数なら返す。無いか、0・負・数でなければ None。"""
+    value = _obj(project.get("test")).get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
         return None
     return float(value)
+
+
+def total_minutes(project: Mapping[str, Any]) -> float | None:
+    """`test.local_total_minutes` が正の数なら返す。無いか、0・負・数でなければ None。"""
+    return _positive(project, "local_total_minutes")
+
+
+def lint_suite_seconds(project: Mapping[str, Any]) -> float | None:
+    """静的解析の suite 1 本ごとの上限の秒の上書き（`test.lint_suite_seconds`。#5007）。無いか、0・負・数でなければ None。"""
+    return _positive(project, "lint_suite_seconds")
+
+
+# 静的解析の suite 1 本ごとの上限の既定の方針（contracts/limits/）
+LINT_POLICY = "route.lint"
+
+
+def lint_suite_limit(project: Mapping[str, Any]) -> float:
+    """静的解析の suite 1 本ごとの上限の秒。設定の上書きが無ければ既定（120 秒。#5007 の決定 4）。"""
+    override = lint_suite_seconds(project)
+    return override if override is not None else limits.seconds(LINT_POLICY)
+
+
+def lint_advisory_suites(project: Mapping[str, Any]) -> frozenset[str]:
+    """落ちても push を止めない静的解析の suite の名前（`test.lint_advisory_suites`。#5007）。並びでなければ空。"""
+    return scoped.names_in(_obj(project.get("test")).get("lint_advisory_suites"))

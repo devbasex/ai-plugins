@@ -28,7 +28,7 @@ LAND_SUBJECT = "Land #{number} from {branch}"
 # リリースの PR の題の形の SSOT（`assemble` が組む）と、本番からベースへ戻す PR の題の形の SSOT（`land` が組む）
 RELEASE_TITLE = "Release: {unit} v{version}"
 SYNC_TITLE = "Sync: {production} を {base} へ戻す"
-# まとめの PR（上げる単位の無いまとめたリリースの承認の対象。`assemble` が組む）の題。`numbers` は `#12, #34` の形。squash で入っても番号を数えない
+# まとめの PR（上げるユニットの無いまとめたリリースの承認の対象。`assemble` が組む）の題。`numbers` は `#12, #34` の形。squash で入っても番号を数えない
 BUNDLE_TITLE = "Bundle: {numbers}"
 
 _SQUASH = re.compile(r"\(#(?P<number>\d+)\)\s*$")

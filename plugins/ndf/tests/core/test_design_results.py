@@ -26,7 +26,7 @@ def _design(*rows: str) -> str:
 
 def _detail(*paths: str) -> str:
     rows = "\n".join(f"| `{p}` | 変更 | 役割 |" for p in paths)
-    return f"# 詳細\n\n## 地図\n\n```text\nplugins/\n```\n\n| パス | 種類 | 役割 |\n| --- | --- | --- |\n{rows}\n"
+    return f"# 詳細\n\n## モジュールマップ\n\n```text\nplugins/\n```\n\n| パス | 種類 | 役割 |\n| --- | --- | --- |\n{rows}\n"
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -96,8 +96,11 @@ def test_a_merged_issue_takes_the_files_of_its_target_and_closed_issues_add_noth
         ({"issue_7_design": _design("| #7 | 実装する | — |  |")}, "空"),
         ({"issue_7_design": _design("| #7 | マージする | #8 | — |")}, "統合先"),
         (
-            {"issue_7_design": _design("| #7 | 実装する | — | `a.py` |"), "issue_7_design_detail": "# 詳細\n\n## 地図\n\n文だけ\n"},
-            "地図",
+            {
+                "issue_7_design": _design("| #7 | 実装する | — | `a.py` |"),
+                "issue_7_design_detail": "# 詳細\n\n## モジュールマップ\n\n文だけ\n",
+            },
+            "モジュールマップ",
         ),
     ],
 )
@@ -114,7 +117,14 @@ def test_a_version_that_cannot_be_read_is_a_fetch_failure(tmp_path):
         design_results.scope_of([7], tree._replace(deadline=time.monotonic() - 1))
 
 
-@pytest.mark.parametrize(("text", "expected"), [(_detail("a.py", "b.py"), ["a.py", "b.py"]), ("## 地図\n\n| 種類 |\n| --- |\n", None)])
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (_detail("a.py", "b.py"), ["a.py", "b.py"]),
+        (_detail("a.py").replace("## モジュールマップ", "## 地図"), ["a.py"]),
+        ("## モジュールマップ\n\n| 種類 |\n| --- |\n", None),
+    ],
+)
 def test_map_paths_reads_the_path_column(text, expected):
     assert design_results.map_paths(text) == expected
 

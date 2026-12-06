@@ -32,7 +32,17 @@ from ndf import identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
 from ndf.contracts import limits
-from ndf.domains.relay import account_decide, account_dir, accounts, claude_args, key_helper, session_env
+from ndf.domains.relay import (
+    account_decide,
+    account_dir,
+    account_effective,
+    accounts,
+    claude_args,
+    key_helper,
+    made_files,
+    procinfo,
+    session_env,
+)
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import KEY_PREFIX
 
@@ -61,17 +71,19 @@ class Built(NamedTuple):
     `settings_file` は `--settings <ファイル>` を合成して書いた一時ファイル、`pin_file` は確かめた設定への固定のファイル
     （キーの子のとき。どちらも子が終わるまで残し、起動した側が消す）。`generation` は登録簿のキーの子の
     起動のときの世代（helper の `--generation`。ほかは空）。`pin` は親の接続の識別（`metered`・`key:<名前>` のとき。ほかは
-    None）で、`env` の `NDF_RELAY_PIN` にも入れてある（詳細設計書の「親の接続の識別」）。
+    None）で、`env` の `NDF_RELAY_PIN` にも入れてある（詳細設計書の「親の接続の識別」）。`owned` は `settings_file`・`pin_file` を
+    作ったディレクトリとファイルの識別子で、起動の直前の確かめ（`in_place`）と後始末（`drop_made`）がパスの差し替えに触れないよう使う。
     """
 
     env: dict[str, str]
     argv: list[str]
     prepared: Optional[account_dir.Prepared]
-    resolved: Optional[account_dir.Resolved]
+    resolved: Optional[account_effective.Resolved]
     settings_file: Optional[Path] = None
     pin_file: Optional[Path] = None
     generation: str = ""
     pin: Optional[str] = None
+    owned: Optional[made_files.Owned] = None
 
 
 ExeOf = Callable[[], Optional[str]]  # `claude` の実パスを返す手（呼び手が 1 回だけ解決して使い回す）
@@ -106,14 +118,38 @@ def _load(store: Path, name: str) -> Optional[reg.Account]:
         return None
 
 
-def registered(store: Path) -> dict[str, reg.Account]:
-    """読める登録済みアカウント（名前の順）。壊れた登録は登録が無いとして飛ばす（起動の前の確かめと同じ）。"""
+def loaded(store: Path) -> dict[str, reg.Account]:
+    """読める登録済みアカウント（名前の順。認証ファイルは読まない）。壊れた登録は登録が無いとして飛ばす（起動の前の確かめと同じ）。"""
     return {n: a for n in reg.names(store) if (a := _load(store, n)) is not None}
 
 
-def usable(store: Path, state_dir: Path, now: float) -> dict[str, reg.Account]:
+def refresh_ends(store: Path, accs: Mapping[str, reg.Account], environ: Mapping[str, str]) -> dict[str, Optional[float]]:
+    """再登録が記録されていない登録の、リフレッシュトークンで更新できる最後の時刻（`account_dir.refresh_until`）。
+
+    再登録の判定に要る値だけを返し、トークンそのものは返さない（呼び手が覚えてよい。#5215）。
+    """
+    return {n: account_dir.refresh_until(store, n, environ) for n, a in accs.items() if not a.needs_relogin}
+
+
+def relogin_judged(accs: Mapping[str, reg.Account], ends: Mapping[str, Optional[float]], now: float) -> dict[str, reg.Account]:
+    """登録済みアカウントに時刻 `now` で再登録の判定を当てる（`ends` は `refresh_ends` の返り）。
+
+    リフレッシュトークンで更新できない登録（一覧と同じ `account_dir.refresh_dead`。ログインが期限で終わった形も当たる）は、
+    `needs_relogin` を立てた形で返す。起動の候補から外し、起動の知らせで再登録の 1 行を出す（待っても直らない。#5215）。
+    """
+    dead = {n for n, end in ends.items() if end is not None and end <= now}
+    return {n: a._replace(needs_relogin=True) if n in dead else a for n, a in accs.items()}
+
+
+def registered(store: Path, now: float, environ: Mapping[str, str]) -> dict[str, reg.Account]:
+    """読める登録済みアカウント（名前の順）。再登録が要るかは `now` で判定する（`relogin_judged`）。`environ` は親の環境。"""
+    accs = loaded(store)
+    return relogin_judged(accs, refresh_ends(store, accs, environ), now)
+
+
+def usable(store: Path, state_dir: Path, now: float, environ: Mapping[str, str]) -> dict[str, reg.Account]:
     """再登録が要らず、外した間でない登録済みアカウント（起動できるかを確かめる前の候補）。"""
-    accs = registered(store)
+    accs = registered(store, now, environ)
     held = accounts.held(state_dir, now, {n: a.generation for n, a in accs.items()})
     return {n: a for n, a in accs.items() if not a.needs_relogin and n not in held}
 
@@ -134,7 +170,7 @@ def candidates(env: Mapping[str, str], store: Path, state_dir: Path, now: float,
     child = session_env.child_env(env, state_dir, None, decided=True)
     return [
         n
-        for n, a in usable(store, state_dir, now).items()
+        for n, a in usable(store, state_dir, now, env).items()
         if account_dir.ready(store, n, env, launch_of(child, store, state_dir, a, cwd, argv)).reason is None
     ]
 
@@ -156,18 +192,9 @@ def metered_decl(store: Path, environ: Mapping[str, str]) -> Union[Decl, str, No
     """従量の接続の設定。無ければ None、使えなければ値を含まない理由の符号（詳細設計書の「従量の接続の設定の検証」）。
 
     環境変数の設定は `account_registry.parse_declared` の検証（符号は `DeclError.code`）、保存した設定は `load_metered` の検証で、
-    壊れていれば `broken`。
+    壊れていれば `broken`。選び方の本体は `account_registry.choose_metered`（資格情報の保存先の確かめと共有する）。
     """
-    raw = reg.declared_env(environ)
-    if raw is None:
-        decl, broken = reg.load_metered(store)
-        if broken is not None:
-            return "broken"
-        return (dict(decl.env), True) if decl is not None else None
-    try:
-        return reg.parse_declared(raw), False
-    except reg.DeclError as exc:
-        return exc.code
+    return reg.choose_metered(store, environ)
 
 
 def _is_key(decl: Decl) -> bool:
@@ -410,7 +437,7 @@ def _provider(env: Mapping[str, str]) -> Optional[list[str]]:
     return None if any(v is None for _, v in on) else [k for k, v in on if v]
 
 
-def _gate_off(r: account_dir.Resolved, env: Mapping[str, str], argv: Sequence[str], cwd: Path, key: Helper) -> bool:
+def _gate_off(r: account_effective.Resolved, env: Mapping[str, str], argv: Sequence[str], cwd: Path, key: Helper) -> bool:
     """キーの子の関所（`config-gate`）が働かないか（別冊の「起動できるバージョン」「起動の前の確かめ」）。"""
     found = key.version if key.version is not None else claude_version(env, cwd, key.exe_of)
     if found is None or not semver.Version.is_valid(found) or semver.Version.parse(found) < semver.Version.parse(GATE_FLOOR):
@@ -427,7 +454,7 @@ def verify(
     config_dir: Path,
     expected: Mapping[str, str],
     key: Optional[Helper] = None,
-) -> tuple[Optional[str], account_dir.Resolved]:
+) -> tuple[Optional[str], account_effective.Resolved]:
     """最終の環境・起動引数・作業ディレクトリで `effective_env` を 1 回だけ打ち、従量の実効値の確かめを当てる。
 
     返りは（理由の符号か None、打った `Resolved`）。理由は `metered_overridden`・`key_gate` で、値を含まない。`key` はキーの子で
@@ -436,7 +463,9 @@ def verify(
     `key_overridden`。相対の `config_dir` は子と同じく `cwd` から解く（固定のファイルにもその絶対パスが入る。#4136）。
     """
     helper = key.command if key is not None else None
-    r = account_dir.effective_env(env, (cwd / config_dir).absolute(), cwd, argv, extra=account_dir.Extra(pin=helper is not None))
+    r = account_effective.effective_env(
+        env, (cwd / config_dir).absolute(), cwd, argv, extra=account_effective.Extra(pin=helper is not None)
+    )
     if (expected.get("NDF_CLAUDE_ACCOUNT") or "").startswith(KEY_PREFIX):  # noqa: NDF501 利用者の入力: 無い名前は登録簿のキーでない
         if not (helper is not None and r.helper == helper and r.helper_origin == "--settings" and _key_ok(r, expected)):
             return "key_overridden", r
@@ -456,7 +485,7 @@ def verify(
     return ("key_gate" if key is not None and _gate_off(r, env, argv, cwd, key) else None), r
 
 
-def _key_ok(r: account_dir.Resolved, expected: Mapping[str, str]) -> bool:
+def _key_ok(r: account_effective.Resolved, expected: Mapping[str, str]) -> bool:
     """登録簿のキーの子の実効値（詳細設計書の「起動の前の実効値の確かめ」）。提供元の選択がどれも偽、認証の値とヘッダーが空、
     接続先が既定（`DEFAULT_API_URL`）か空、ほかの確かめの変数が期待値と同じ、解けない源が無い。"""
     raw = r.env.get("ANTHROPIC_BASE_URL") or ""  # noqa: NDF501 利用者の入力: 無い接続先は既定の接続先
@@ -464,7 +493,7 @@ def _key_ok(r: account_dir.Resolved, expected: Mapping[str, str]) -> bool:
         not r.unresolved
         and all(reg.provider_on(r.env.get(k)) is False for k in reg.PROVIDER_ENV)
         and not any(r.env.get(k) for k in (*reg.AUTH_ENV, "ANTHROPIC_CUSTOM_HEADERS"))
-        and (raw == "" or raw.rstrip("/") == account_dir.DEFAULT_API_URL)  # 空かは元の値で見る（`/` だけの値を空と読まない）
+        and (raw == "" or raw.rstrip("/") == account_effective.DEFAULT_API_URL)  # 空かは元の値で見る（`/` だけの値を空と読まない）
         and all((r.env.get(k) or "") == (expected.get(k) or "") for k in _KEY_SAME)  # noqa: NDF501 利用者の入力: 無いと空文字を同じに読む
     )
 
@@ -490,7 +519,7 @@ class Read(NamedTuple):
 
 def read_before(store: Path) -> Read:
     """`metered.json` と `api-keys.json` のスタンプを、設定と登録簿を読む前に取る。"""
-    return Read(store, {str(p): account_dir.stat_stamp(p) for p in (reg.metered_path(store), reg.book_path(store))})
+    return Read(store, {str(p): account_effective.stat_stamp(p) for p in (reg.metered_path(store), reg.book_path(store))})
 
 
 def fallbacks(
@@ -511,7 +540,7 @@ def fallbacks(
     if not read.keys and metered is not None and _is_key(metered):
         metered = None
     source = _settings_source(argv, cwd)
-    extra = {str(source): account_dir.stat_stamp(source)} if source is not None else {}  # 通ったか外れたかによらず依存先に入れる
+    extra = {str(source): account_effective.stat_stamp(source)} if source is not None else {}  # 通ったか外れたかによらず依存先に入れる
     path = str(reg.book_path(read.store))
     # 元の `--settings` と登録簿は 1 回だけ読み、名前ごとに違う helper の合成と確かめだけを当てる
     book = _book(read.store)
@@ -522,7 +551,7 @@ def fallbacks(
     def exe_in(env: Mapping[str, str]) -> Callable[[], Optional[str]]:
         exe = read.exe_for(env) if read.exe_for is not None else cli_floor.resolve(CLAUDE, env, cwd)
         if exe is not None:  # 関所の働くバージョンかは実行ファイルで決まるので、置き換わったら判定し直す
-            extra[exe] = account_dir.stat_stamp(Path(exe))
+            extra[exe] = account_effective.stat_stamp(Path(exe))
         return lambda: exe
 
     exe_of = exe_in(environ) if gated else None
@@ -579,7 +608,7 @@ def drift(
     （`key_off`）を確かめ、どの子も同じ起動引数で `verify` を打ち直す。helper の期待値は起動のときの `started.helper` で、
     `--settings` のファイルを読み直した値にしない（ファイルの helper の置き換えを当てる）。
     """
-    stamps = {str(reg.book_path(store)): account_dir.stat_stamp(reg.book_path(store))}
+    stamps = {str(reg.book_path(store)): account_effective.stat_stamp(reg.book_path(store))}
     wait = None
     if target.startswith(KEY_PREFIX):
         book = _book(store)  # 無いか読めない登録簿のキーは消されたとして扱う。世代と使い方は同じ読み取りから照らす
@@ -595,44 +624,50 @@ def drift(
     return wait, reason, {**stamps, **r.stamps}
 
 
-def _cmdlines() -> Optional[list[list[str]]]:
-    """動いているプロセスの起動引数。`/proc` を読めなければ None（残骸を消さない）。"""
-    out = []
-    try:
-        pids = [p for p in os.listdir("/proc") if p.isdigit()]
-    except OSError:  # noqa: NDF401 ファイル: /proc を読めなければ残骸を消さない
-        return None
-    for pid in pids:
-        raw = _cmdline(pid)
-        if raw is None:
-            return None
-        out.append(raw.decode(errors="replace").split("\0"))
-    return out
-
-
-def _cmdline(pid: str) -> Optional[bytes]:
-    """1 つのプロセスの起動引数。読む間に終わったプロセスは空、読めなければ None。"""
-    try:
-        return Path("/proc", pid, "cmdline").read_bytes()
-    except (FileNotFoundError, ProcessLookupError):  # noqa: NDF401 ファイル: 読む間に終わったプロセスは何も持たない
-        return b""
-    except OSError:  # noqa: NDF401 ファイル: 読めないプロセスがあれば残骸を消さない
-        return None
-
-
 def _owner_ended(stem: str) -> bool:
     """名前の `owner` の pid と開始時刻のプロセスが生きていないと確かめられたら真（形の違う名前は消さない）。"""
     m = _STEM_RE.fullmatch(stem)
     return m is not None and reg.proc_start(int(m.group(1))) != float(m.group(2))
 
 
+def _candidate_blocked(stem: str, since: Optional[float]) -> bool:
+    """名前の作り手の開始時刻が `since`（外した別の UID のプロセスの最も遅い開始時刻）以前なら真（その候補を残す）。
+
+    外したプロセスが作り手の後に始まっていれば、そのプロセスが候補のパスを持ちうる（設計書 #5138 の「macOS の掃除の候補ごとの判定」）。
+    比べるのは名前の開始時刻で、ファイルの作成時刻・更新時刻は使わない。`stem` は `_STEM_RE` に合う名前（`_owner_ended` が絞った後）。
+    """
+    if since is None:
+        return False
+    m = _STEM_RE.fullmatch(stem)
+    return m is None or float(m.group(2)) <= since
+
+
 def _sweep(d: Path) -> None:
     """合成の一時ファイルと固定のファイルの残骸を消す（詳細設計書の「残骸」と別冊の「固定のファイルの残骸」）。一時ファイルが先。
 
-    先にディレクトリの中でオーナーの終わった名前だけを絞り、消す候補があるときだけ `/proc` の起動引数で生きている子からの参照を確かめる。
+    先にディレクトリの中でオーナーの終わった名前だけを絞り、消す候補があるときだけ動いているプロセスの起動引数で参照を確かめる。
+    macOS で起動引数を読めない別の UID のプロセスを外したときは、`d` を別の UID が辿れないと確かめられた場合だけ消し、
+    外したプロセスより前に始まった作り手の候補だけを消す（設計書 #5138 の決定 3）。
+    `d` は書き込みと同じくリンクをたどって 1 回だけ開き、列挙・有無の確認・削除はすべてその記述子で行う。途中で `d` が別のディレクトリへ
+    差し替わっても、列挙したディレクトリの外のファイルは消さない（設計書 #5138 の決定 3）。
     """
     try:
-        names = os.listdir(d)
+        fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:  # noqa: NDF401 ファイル: 開けない保存先の残骸は次の起動で消す
+        return
+    try:
+        _sweep_in(fd)
+    finally:
+        os.close(fd)
+
+
+def _sweep_in(fd: int) -> None:
+    """`fd` で開いたディレクトリの中の残骸を消す。
+
+    参照の突き合わせはパスの文字列でなく、起動引数に載った候補のファイル名で行う（`_named`）。
+    """
+    try:
+        names = os.listdir(fd)
     except OSError:  # noqa: NDF401 ファイル: 列挙できない保存先の残骸は次の起動で消す
         return
     temps = [n for n in names if n.endswith(".json") and not n.endswith(PIN_SUFFIX) and _owner_ended(n[: -len(".json")])]
@@ -645,20 +680,60 @@ def _sweep(d: Path) -> None:
     }
     if not temps and not stems:
         return
-    cmdlines = _cmdlines()
-    if cmdlines is None:
+    sweep = procinfo.sweep_cmdlines()
+    if sweep is None:
+        return
+    cmdlines, since = sweep
+    if since is not None and not procinfo.shuts_out_others(fd):
         return
     for n in temps:
-        path = d / n
-        if not any(str(path) in words for words in cmdlines):
-            path.unlink(missing_ok=True)
+        if not _candidate_blocked(n[: -len(".json")], since) and not _named(n, cmdlines):
+            made_files.unlink_at(fd, n)
     for stem in sorted(stems):
-        pin = d / f"{stem}{PIN_SUFFIX}"
-        if (d / f"{stem}.json").exists():
+        pin = f"{stem}{PIN_SUFFIX}"
+        if _candidate_blocked(stem, since) or _exists_at(fd, f"{stem}.json"):
             continue
-        if not any(str(pin) in word for words in cmdlines for word in words):
-            pin.unlink(missing_ok=True)
-            (d / f"{stem}{PIN_OK_SUFFIX}").unlink(missing_ok=True)
+        if not _named(pin, cmdlines):
+            made_files.unlink_at(fd, pin)
+            made_files.unlink_at(fd, f"{stem}{PIN_OK_SUFFIX}")
+
+
+def _named(name: str, cmdlines: list[list[str]]) -> bool:
+    """起動引数のどれかの語に `name`（候補のファイル名）が 1 つの名前として載っていれば真（候補を残す）。
+
+    `--settings` の値も、インラインの設定に埋めた `--pin` の値も拾う。名前は作り手の pid・開始時刻・乱数 16 桁を持ち、ほかのファイルと
+    重ならない。パスの表記（実パス・シンボリックリンク）や、子と掃除の側で見えるファイルシステムの違い（マウントの名前空間）によらず、
+    名前が載っていれば参照とみなす。ファイルシステムへは問い合わせない。名前の前後が区切り（`_PATH_EDGE`）でない出現
+    （`<名前>.bak`・`<名前>+backup` など）は、別のファイルの名前なので参照としない。名前を含まない語は部分文字列の検索だけで済ませる。
+    """
+    return any(name in word and _whole_name_in(word, name) for words in cmdlines for word in words)
+
+
+# 起動引数の中でパスの前後に来うる区切り。NDF が子へ渡す形（`--settings` の値そのもの・JSON の文字列・shlex の引用）では、
+# パスはこれらか語の端でしか区切られない。ディレクトリの区切りの `/` は名前の前にだけ来る
+_PATH_EDGE = frozenset(" \t\n'\"\\=")
+
+
+def _whole_name_in(word: str, name: str) -> bool:
+    """`word` に、前が語の端・`/`・区切り、後ろが語の端・区切りの `name` の出現があれば真。"""
+    at = word.find(name)
+    while at >= 0:
+        end = at + len(name)
+        if (at == 0 or word[at - 1] == "/" or word[at - 1] in _PATH_EDGE) and (end == len(word) or word[end] in _PATH_EDGE):
+            return True
+        at = word.find(name, at + 1)
+    return False
+
+
+def _exists_at(fd: int, name: str) -> bool:
+    """`fd` のディレクトリに `name` があるか（リンクをたどらない。読めなければ在るとして消さない側へ倒す）。"""
+    try:
+        os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 無いと分かったので消してよい側を返す
+        return False
+    except OSError:  # noqa: NDF401 ファイル: 有無を確かめられなければ固定のファイルを消さない
+        return True
+    return True
 
 
 def settings_path(state_dir: Path) -> Path:
@@ -671,15 +746,6 @@ def _settings_dir(state_dir: Path) -> Path:
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(d, 0o700)
     return d
-
-
-def _write_new(path: Path, text: str) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        if os.write(fd, text.encode()) != len(text.encode()):
-            raise OSError("一時ファイルの一部だけが書けた")
-    finally:
-        os.close(fd)
 
 
 def _launch_made(env: Mapping[str, str], store: Path, args: LaunchArgs, tail: list[str]) -> Union[Made, str]:
@@ -708,30 +774,72 @@ def key_target(
     start = reg.proc_start(os.getpid())
     try:
         d = _settings_dir(state_dir)
+        fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError:  # noqa: NDF401 ファイル: 保存先を作れなければ固定できないので起動しない
         return "key_record"
-    if start is None:
-        return "key_record"
-    _sweep(d)
-    stem = f"{os.getpid()}-{start:.2f}-{secrets.token_hex(8)}"
+    try:
+        # 別の UID が読みうる保存先へは、元の --settings の秘密を写した一時ファイルを書かない。確かめた記述子を閉じずに、
+        # 掃除・書き込み・失敗時の削除をすべてその記述子で行う（確かめた後に settings のリンク先が替わっても、確かめていない場所へ書かない）
+        if start is None or not procinfo.shuts_out_others(fd):
+            return "key_record"
+        _sweep_in(fd)
+        # 子へ渡すパスは、差し替えうる settings を通らない実パスにする（リンクを切り替えても作ったディレクトリを指す）
+        real = Path(os.path.realpath(d))
+        if not _same_dir(real, fd):
+            return "key_record"
+        return _key_write(
+            env,
+            store,
+            LaunchArgs(cwd, argv, None if registry else decl),
+            record,
+            (real, fd),
+            f"{os.getpid()}-{start:.2f}-{secrets.token_hex(8)}",
+        )
+    finally:
+        os.close(fd)
+
+
+def _same_dir(path: Path, fd: int) -> bool:
+    """`path`（リンクをたどる）が、開いているディレクトリ `fd` と同じだと確かめられたら真。"""
+    try:
+        return made_files.dev_ino(os.stat(path)) == made_files.dev_ino(os.fstat(fd))
+    except OSError:  # noqa: NDF401 ファイル: 確かめられなければ子へ渡すパスを信じない
+        return False
+
+
+def _key_write(
+    env: Mapping[str, str], store: Path, args: LaunchArgs, record: Optional[tuple[Path, str]], at: tuple[Path, int], stem: str
+) -> Union[Built, str]:
+    """`key_target` の続き。確かめた保存先 `at`（実パスと開いた記述子）に、合成の一時ファイルと固定のファイルを記述子で書く。
+
+    作ったファイルは開いたまま `Built.owned` に持たせ、後始末（`drop_made`）まで閉じない。書いた後に実パスが開いたディレクトリを指すと
+    確かめられなければ、子へ渡すパスが書いたファイルを指さないので、作ったファイルを消して `key_record` を返す。失敗のときに消すのは、
+    この呼び出しが作ったファイルだけである。
+    """
+    d, fd = at
     pin_file = d / f"{stem}{PIN_SUFFIX}"
-    got = _launch_made(env, store, LaunchArgs(cwd, argv, None if registry else decl), _tail(pin_file, record))
+    got = _launch_made(env, store, args, _tail(pin_file, record))
     if isinstance(got, str):
         return got
     child, final, helper, from_file, gen, pin = got
-    temp = d / f"{stem}.json" if from_file else None
+    temp = f"{stem}.json" if from_file else None
+    made: dict[str, int] = {}
     try:
         if temp is not None:  # 元のファイルの秘密を argv へ移さない（合成した JSON はファイルで渡す）
-            _write_new(temp, final[2])
-            final = [final[0], "--settings", str(temp), *final[3:]]
-        reason, resolved = verify(child, final, cwd, reg.shared_config_dir(env), child, _helper(helper))
+            made[temp] = made_files.write_new(fd, temp, final[2])
+            final = [final[0], "--settings", str(d / temp), *final[3:]]
+        reason, resolved = verify(child, final, args.cwd, reg.shared_config_dir(env), child, _helper(helper))
         if reason is None:
-            key_helper.write_pin(pin_file, resolved.pins, resolved.dirs)
-            return Built(child, final, None, resolved, temp, pin_file, gen, pin)
+            made[pin_file.name] = made_files.write_new(fd, pin_file.name, key_helper.pin_text(resolved.pins, resolved.dirs))
+            if _same_dir(d, fd):
+                owned = made_files.Owned(os.dup(fd), made)
+                return Built(child, final, None, resolved, d / temp if temp is not None else None, pin_file, gen, pin, owned)
+            reason = "key_record"
     except OSError:  # ファイル: 一時ファイルか固定のファイルを書けなければ起動しない
         reason = "key_record"
-    if temp is not None:
-        temp.unlink(missing_ok=True)
+    for name, made_fd in made.items():
+        made_files.drop_open(fd, name, made_fd)
+        os.close(made_fd)
     return reason
 
 
@@ -759,7 +867,7 @@ def target_env(env: Mapping[str, str], target: str, store: Path, state_dir: Path
         child, final = got.child, got.argv
         reason, resolved = verify(child, final, cwd, reg.shared_config_dir(env), child)
         return reason if reason is not None else Built(child, final, None, resolved, pin=got.pin)
-    acc = registered(store).get(target)
+    acc = loaded(store).get(target)
     if acc is None:
         return "not_registered"
     prepared = account_dir.prepare(store, target, env, launch_of(env, store, state_dir, acc, cwd, argv))
@@ -772,8 +880,11 @@ def reverify(built: Built, cwd: Path) -> Optional[str]:
     """従量の接続と API キーの子の `Built` を、起動の直前に同じ環境・起動引数・作業ディレクトリで確かめ直す（#4136 #4133）。
 
     スロットを待つ間に利用者・プロジェクトの設定が接続先や認証を替えていれば、`verify` の理由の符号を返す。通れば None。
-    キーの子の helper は、最初の確かめで通った `Built.resolved.helper` と同じであることを求める。
+    キーの子の helper は、最初の確かめで通った `Built.resolved.helper` と同じであることを求める。子へ渡す一時ファイルと固定のファイルの
+    パスが、作ったファイルを指さなくなっていれば（保存先を移した・差し替えた）`key_record` を返す（`in_place`）。
     """
+    if not made_files.in_place(built.settings_file, built.pin_file, built.owned):
+        return "key_record"
     helper = built.resolved.helper if built.resolved is not None else None
     return verify(built.env, built.argv, cwd, reg.shared_config_dir(built.env), built.env, _helper(helper))[0]
 
@@ -785,7 +896,7 @@ def guards() -> account_decide.Guards:
 
 def _limited_rows(store: Path, now: float, name: str) -> list[account_decide.Usage]:
     """今のアカウントを上限とした使用率の行（上限を見た直後で、取得の記録はまだ上限を写していないことがある）。"""
-    rows, _ = accounts.usage_rows(store, now, {n: a.generation for n, a in registered(store).items()})
+    rows, _ = accounts.usage_rows(store, now, {n: a.generation for n, a in loaded(store).items()})
     mine = account_decide.Usage(name, None, None, None, None, True)
     return [r._replace(limited=True) if r.name == name else r for r in rows] + ([] if any(r.name == name for r in rows) else [mine])
 
@@ -806,7 +917,7 @@ def retry_env(
     登録済みアカウントの名前でない・`wait_reset`・`target_env` が理由の符号を返したら None（符号は標準エラーの 1 行）。
     """
     store = reg.store_dir(env)
-    account = registered(store).get(env.get("NDF_CLAUDE_ACCOUNT") or "")  # noqa: NDF501 利用者の入力: 名前の無い環境は打ち直さない
+    account = registered(store, now, env).get(env.get("NDF_CLAUDE_ACCOUNT") or "")  # noqa: NDF501 利用者の入力: 名前の無い環境は打ち直さない
     gen = inherited_generation(env) if account is not None else None
     if account is None or gen is None:
         return None

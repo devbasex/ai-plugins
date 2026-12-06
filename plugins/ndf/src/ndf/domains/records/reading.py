@@ -458,17 +458,16 @@ def check(
     expected: Optional[Mapping[str, Optional[str]]] = None,
 ) -> Checked:
     """承認の手順用: 質問を出す前に足りないものと、決まった形の質問（設計書の「確認の id と完了の行」）と、照らした PR の対象。
-    `expected`（承認資料で見た対象）を渡すと、PR を取得した直後に照らし、違えば記録を探さず `git fetch` もせずに返す。
+    `expected`（承認資料で見た対象）を渡すと、PR を取得した直後に照らし、違えば記録を探さずに返す。
 
     PR を 1 回だけ取得し、その題で質問を作り直し、同じ取得の head・本文・コメントと突き合わせる。リリースの質問の操作は、手元の
     設定でなく、同じ PR のマージ先と HEAD の設定の 1 回の照会（`pull_release_facts`）の HEAD の設定から組む（#4795）。記録の行は hook と同じ選び方で選び、
     行の指紋で完了の行と結び付ける。承認資料は、PR の本文の経路では同じ中身のコメントと PR の本文のハッシュ、`material` の経路では
-    そのファイルの 2 つのハッシュを比べる。後で動く hook が新しい head と比べられるように、記録の PR のリモート追跡ブランチを
-    `git fetch` で新しくする（失敗しても続ける）。GitHub を読めなければ `GitHubError`、PR が無ければ `HeadUnknown`。
+    そのファイルの 2 つのハッシュを比べる。head は同じ取得の値と比べるので、リモート追跡ブランチは `git fetch` で更新しない（読む hook を
+    #5132 で外した）。GitHub を読めなければ `GitHubError`、PR が無ければ `HeadUnknown`。
     """
     git = Git(root)
-    remote = git.remote()
-    repo = git.remote_repo(remote)
+    repo = git.remote_repo(git.remote())
     made = hub(repo)
     view = pull_view.pull_view(made, number, None)
     if view is None:
@@ -481,8 +480,6 @@ def check(
         return Checked([], questions, target, changed)
     key, found = rd.question_key(questions), rows()
     row = rd.used_row(key, repo, found)
-    if row is not None and row["prs"]:
-        git.fetch(remote, *(f"+refs/heads/{pr['branch']}:refs/remotes/{remote}/{pr['branch']}" for pr in row["prs"]))
     short = rd.missing(key, repo, found, {number: view.head_sha}, [number])
     if short or row is None:
         return Checked(short, questions, target, [])

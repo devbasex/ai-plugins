@@ -104,7 +104,7 @@ def load(root: Path) -> list[Plugin]:
 
 def entries(marketplace: dict) -> list[Plugin]:
     """読んだマーケットプレイスの登録（`marketplace.json` の中身）のプラグイン（登録の順）。手元に無いバージョン（PR の head・
-    本番の HEAD）の登録を読む側（`land.read_version`）も、保存先をここの `source` の解決で求める。"""
+    本番の HEAD）の登録を読む側（`land_version.read_version`）も、保存先をここの `source` の解決で求める。"""
     rows = marketplace.get("plugins")
     if not isinstance(rows, list):
         raise PluginsError(f"{MARKETPLACE} に plugins の配列が無い")
@@ -184,7 +184,7 @@ def _bump_lines(path: Path, name: str, old: str, new: str) -> bool:
 def bump_pointer(path: Path, pointer: str, old: str, new: str) -> bool:
     """JSON のファイル `path` の `pointer` の位置のバージョンが `old` なら `new` へ書き換える。書き換えたか。
 
-    object のキーと配列の添字（`/packages/0/version`）をたどる（読む側の `land.read_version` と同じ `json_pointer.resolve`）。"""
+    object のキーと配列の添字（`/packages/0/version`）をたどる（読む側の `land_version.read_version` と同じ `json_pointer.resolve`）。"""
     data = _read_json(path)
     keys = json_pointer.tokens(pointer)
     if not keys:

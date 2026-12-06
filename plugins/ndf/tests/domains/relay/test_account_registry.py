@@ -78,7 +78,7 @@ BEDROCK = {"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_PROFILE": "p", "AWS_REGION": "us
 
 
 def test_3604_2_i4_env_table_rows_for_account_children():
-    """#3604 の 2・I4: 表の account-drop が認証の 13 変数、provider が提供元の選択の 6 つ、account-set が 5 変数。"""
+    """#3604 の 2・I4: 表の account-drop が認証の 13 変数、provider が提供元の選択の 6 つ、account-set が 6 変数。"""
     assert set(facts.ids("env", child="account-drop")) == AUTH_13
     assert set(reg.PROVIDER_ENV) == PROVIDERS and set(facts.ids("env", provider=True)) == PROVIDERS
     assert set(facts.ids("env", child="account-set")) == {
@@ -87,6 +87,7 @@ def test_3604_2_i4_env_table_rows_for_account_children():
         "CLAUDE_CODE_PLUGIN_CACHE_DIR",
         "NDF_ACCOUNT_GENERATION",
         "NDF_RELAY_PIN",
+        "NDF_SHARED_SECURESTORAGE_CONFIG_DIR",
     }
     # 秘密の値の変数は表の secret の列が真
     assert facts.value("env", "CLAUDE_CODE_OAUTH_TOKEN", "secret") and facts.value("env", "ANTHROPIC_AUTH_TOKEN", "secret")
@@ -218,6 +219,63 @@ def test_remove_account_rerun_keeps_a_new_registration_when_leftovers_vanish_whi
     assert reg.names(store) == ["work1"] and reg.generation(store, "work1") == "g2"
 
 
+def test_5138_remove_account_guard_refusal_skips_release_and_keeps_the_registration(tmp_path):
+    store = tmp_path / "store"
+    _account(store, "work1", generation="g1")
+    calls = []
+
+    def release():
+        raise AssertionError("release は呼ばれない")
+
+    ops = reg.ItemOps(guard=lambda: ("refused", "共有と同じ"), purge=lambda: calls.append(1))
+    got = reg.remove_account(store, "work1", release, item=ops)
+    assert got.blocked == ("refused", "共有と同じ") and calls == [] and reg.names(store) == ["work1"]
+
+
+def _no_release():
+    raise AssertionError("macOS（item を渡した削除）は release（サービス名だけで消すログアウト）を呼ばない")
+
+
+def test_5138_remove_account_purge_failure_keeps_the_registration_and_the_rerun_unregisters(tmp_path):
+    store = tmp_path / "store"
+    _account(store, "work1", generation="g1")
+    order, fail = [], [True]
+    ops = reg.ItemOps(
+        guard=lambda: order.append("guard"),
+        purge=lambda: order.append("purge") or reg.Purged(blocked=("precondition", "ロック") if fail[0] else None),
+    )
+    got = reg.remove_account(store, "work1", _no_release, item=ops)
+    assert order == ["guard", "purge"] and got.blocked == ("precondition", "ロック") and reg.names(store) == ["work1"]
+    fail[0] = False  # 打ち直すと同じ分岐を通り、項目が消えて登録が外れる
+    got = reg.remove_account(store, "work1", _no_release, item=ops)
+    assert got == reg.Removal(leftovers=False, kept=False) and reg.names(store) == []
+
+
+def test_5138_remove_account_unregisters_and_reports_an_item_it_left(tmp_path):
+    store = tmp_path / "store"
+    _account(store, "work1", generation="g1")
+    left = "識別子を持たない項目が残っている"
+    got = reg.remove_account(store, "work1", _no_release, item=reg.ItemOps(guard=lambda: None, purge=lambda: reg.Purged(left=left)))
+    assert got == reg.Removal(leftovers=False, kept=False, item_left=left) and reg.names(store) == []
+
+
+def test_5138_remove_account_leftovers_branch_touches_neither_guard_nor_purge(tmp_path, monkeypatch):
+    store = tmp_path / "store"
+    _account(store, "work1", generation="g1")
+    real = reg.shutil.rmtree
+    monkeypatch.setattr(reg.shutil, "rmtree", lambda path, ignore_errors=False: (Path(path) / reg.ACCOUNT_FILE).unlink(missing_ok=True))
+    with pytest.raises(OSError):
+        reg.unregister(store, "work1")
+    monkeypatch.setattr(reg.shutil, "rmtree", real)
+    _account(store, "work1", generation="g2")
+
+    def boom():
+        raise AssertionError("残りの分岐では呼ばれない")
+
+    got = reg.remove_account(store, "work1", boom, item=reg.ItemOps(guard=boom, purge=boom))
+    assert got == reg.Removal(leftovers=True, kept=True)
+
+
 def test_remove_account_logs_out_and_unregisters_inside_the_register_lock(tmp_path):
     store = tmp_path / "store"
     _account(store, "work1", generation="g1")
@@ -262,8 +320,8 @@ def test_3604_9_mark_relogin_sets_the_flag_and_keeps_other_items(tmp_path):
     after = json.loads((tmp_path / "work1" / reg.ACCOUNT_FILE).read_text())
     assert after == {**before, "needs_relogin": True}
     assert stat.S_IMODE((tmp_path / "work1" / reg.ACCOUNT_FILE).stat().st_mode) == 0o600
-    rows, _ = reg.list_rows(tmp_path, {}, None, lambda _: [])
-    assert {r["name"]: r for r in rows}["work1"]["state"] == "再登録が要る"
+    rows, _ = reg.list_rows(tmp_path, {}, None, lambda _: ([], {}))
+    assert {r["name"]: r for r in rows}["work1"]["state"] == reg.RELOGIN_STATE
 
 
 def test_mark_relogin_refuses_a_broken_or_missing_registration(tmp_path):
@@ -430,6 +488,17 @@ def test_r1_8_relogin_moves_a_legacy_config_to_backups(tmp_path):
     assert not reg.load(store, "work1").needs_relogin
 
 
+def test_relogin_moves_a_left_pending_refresh_to_backups(tmp_path):
+    """検証できずに残った保留の更新は、登録し直しで消さずに backups/ へ移る（新しい登録の確かめを止めない）。"""
+    store, again = _registered_then_staged(tmp_path)
+    final = store / "work1"
+    (final / reg.PENDING_FILE).write_text('{"generation": "broken"}')
+    account_register.register(store, "work1", again, reg.Identity("b@example.com", "", ""), 7.0)
+    assert not (final / reg.PENDING_FILE).exists()
+    assert (final / reg.BACKUPS_DIR / f"{reg.PENDING_FILE}.7").read_text() == '{"generation": "broken"}'
+    assert not reg.load(store, "work1").needs_relogin
+
+
 def test_r2_2_relogin_keeps_an_existing_backup_of_the_same_name(tmp_path):
     """同じ秒の名前のバックアップが既にあっても上書きせず、両方の中身が backups/ に残る。"""
     store, again = _registered_then_staged(tmp_path)
@@ -515,7 +584,7 @@ def test_list_rows_hide_secrets_and_mark_broken(tmp_path):
     reg.write(reg.book_path(tmp_path), book)
     usage = [account_decide.Usage(name="work1", percent=40.0, five=40.0, seven=None, seven_resets_at=None, limited=False)]
     rows, warnings = reg.list_rows(
-        tmp_path, {"NDF_SUPERVISE_CLAUDE_FALLBACK": "AWS_REGION=us-east-1 AWS_PROFILE=p"}, "work1", lambda _: usage
+        tmp_path, {"NDF_SUPERVISE_CLAUDE_FALLBACK": "AWS_REGION=us-east-1 AWS_PROFILE=p"}, "work1", lambda _: (usage, {})
     )
     by = {r["name"]: r for r in rows}
     assert by["work1"]["pinned"] and by["work1"]["percent"] == 40.0 and by["work1"]["state"] == "使える"
@@ -585,7 +654,7 @@ def test_login_env_does_not_carry_the_parents_provider_or_auth_profile(tmp_path)
     parent = {"PATH": "/bin", **{name: "1" for name in drop}, "NDF_CLAUDE_ACCOUNT": "work9"}
     got = account_login.auth_env(parent, tmp_path / "config")
     assert {"CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_MANTLE", "ANTHROPIC_PROFILE"} <= set(drop)
-    assert got == {"PATH": "/bin", "CLAUDE_CONFIG_DIR": str(tmp_path / "config")}
+    assert got == {"PATH": "/bin", "CLAUDE_CONFIG_DIR": str(tmp_path / "config"), "BROWSER": account_login.NO_BROWSER}
 
 
 def test_list_rows_states_saved_metered_and_key_rows(tmp_path):
@@ -605,7 +674,7 @@ def test_list_rows_states_saved_metered_and_key_rows(tmp_path):
         account_decide.Usage(name="c-limited", percent=100.0, five=100.0, seven=None, seven_resets_at=None, limited=True),
         account_decide.Usage(name="a-relogin", percent=5.0, five=5.0, seven=None, seven_resets_at=None, limited=False),
     ]
-    rows, warnings = reg.list_rows(tmp_path, {}, None, lambda _: usage)
+    rows, warnings = reg.list_rows(tmp_path, {}, None, lambda _: (usage, {}))
     assert warnings == []
     assert rows == [
         {
@@ -618,7 +687,7 @@ def test_list_rows_states_saved_metered_and_key_rows(tmp_path):
             "five_hour": 5.0,
             "seven_day": None,
             "capacity_declared": {"five_hour": 10.0, "seven_day": None},
-            "state": "再登録が要る",
+            "state": reg.RELOGIN_STATE,
         },
         {
             "name": "b-unknown",
@@ -662,12 +731,12 @@ def test_list_rows_broken_metered_broken_book_and_empty_env(tmp_path):
     reg.make_store(tmp_path)
     reg.metered_path(tmp_path).write_text("[]")
     reg.book_path(tmp_path).write_text('{"keys": []}')
-    rows, warnings = reg.list_rows(tmp_path, {}, None, lambda _: [])
+    rows, warnings = reg.list_rows(tmp_path, {}, None, lambda _: ([], {}))
     assert rows == [{"name": "metered", "kind": "metered", "source": "saved", "state": "壊れている（設定なしとして扱う）"}]
     assert len(warnings) == 1 and warnings[0].endswith("（API キーを使わずに動く）")
-    rows, _ = reg.list_rows(tmp_path, {"NDF_SUPERVISE_CLAUDE_FALLBACK": ""}, None, lambda _: [])
+    rows, _ = reg.list_rows(tmp_path, {"NDF_SUPERVISE_CLAUDE_FALLBACK": ""}, None, lambda _: ([], {}))
     assert rows == []
-    assert reg.list_rows(tmp_path / "none", {}, "x", lambda _: []) == ([], [])
+    assert reg.list_rows(tmp_path / "none", {}, "x", lambda _: ([], {})) == ([], [])
 
 
 def test_r3_5_mark_relogin_keeps_0600_under_a_strict_umask(tmp_path):
