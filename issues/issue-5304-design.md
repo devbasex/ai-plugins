@@ -58,9 +58,9 @@ graph TD
   F --> L --> O
 ```
 
-- この設計では、修正担当へ渡す入力を新しい部品 `fix_brief` の 1 か所で組み、修正担当への指示と、`ndf cross-review brief` が書く worker への依頼のファイルの両方がそこから作られる。設計文書は中身を写さずパスで渡すので、指示の長さは設計文書の大きさに比例しない
+- この設計では、修正担当へ渡す入力を新しい部品 `fix_brief` の 1 か所で組む。修正担当への指示と、`ndf cross-review brief` が書く worker への依頼のファイルの両方がそこから作られる。設計文書は中身を写さずパスで渡すので、指示の長さは設計文書の大きさに比例しない
 - この設計では、設計どおりでは直せない指摘を、修正担当がコードを変えずに見送りの区分 `design_gap` で返す。cross-review はこの見送りで収束も責了も止めず、人にも問わずに結果の `outputs.design_gaps` へ載せる。conductor が起票し、設計をやり直して設計承認ゲートを通す
-- この設計では、修正担当を修正の工程の上限（`monitor.phase.fix`）で起動し、cross-review がラウンドの修正の後に設定の静的解析の suite を実行して、違反を同じラウンドの中で直させる。違反が残れば、収束でも責了でもない終わり方で返す
+- この設計では、修正担当を修正の工程の上限（`monitor.phase.fix`）で起動する。cross-review はラウンドの修正の後に設定の静的解析の suite を実行し、違反を同じラウンドの中で直させる。違反が残れば、収束でも責了でもない終わり方で返す
 - この設計では、修正担当の最後の会話を PR ごとの状態ファイルに残し、同じラウンドの区分（同じ工程）の打ち直し・再開で続ける。PR ごとに持つので、並列に動く別の PR が同じ会話を使わない
 
 ## ドメインモデル
@@ -140,7 +140,10 @@ PR の状態ファイル（`store.py` が書く JSON）と結果 JSON に、次�
 
 ## 入出力のコントラクト
 
-コマンドの入出力の約束は `plugins/ndf/docs/contracts/commands.md` と `contracts/schemas/io/cross-review.args.schema.json`・`cross-review.result.schema.json` に書く。
+コマンドの入出力の約束は次のファイルに書く。
+
+- `plugins/ndf/docs/contracts/commands.md`
+- `contracts/schemas/io/cross-review.args.schema.json`・`cross-review.result.schema.json`
 
 | 名前 | 入力 | 出力 | 失敗の形 | 互換性 |
 | --- | --- | --- | --- | --- |
@@ -173,7 +176,13 @@ sequenceDiagram
 
 試す回数を使い切っても違反が残れば、ラウンドの記録は `failed` のままで、終わり方の判定は収束・責了の代わりに `lint_failed` を返す（I3）。
 
-この図は 1 ラウンドの中の流れだけを描く。修正の入力を組む `fix_brief`・設定を読む `cli.py` と `settings.py`・起動に `--issue` を足す工程のプラン（`launch_scripts.py`・`units_invoke.py`・`invoke.py`）は起動の前に、結果を載せる `report_decide.py`・承認資料（`asking.py`・`github.py`）・worker の作業 `review-fix`・手順書は起動の後か外で働くので、図に含めない。図の「cross-review（run）」は `drive.py`・`drive_tests.py`・`round_lint.py`・`fixer.py`（修正担当の起動）・`reviewing.py`（ラウンドの始めの相手役への指示）・`criteria_decide.py`・`journal.py`・`finish_decide.py`・`store.py`・`resume_decide.py`・`mvv_decide.py` を含む。
+この図は 1 ラウンドの中の流れだけを描く。図に含めない要素と、図の「cross-review（run）」が含む要素は次のとおりである。
+
+| 扱い | 要素 |
+| --- | --- |
+| 図に含めない（起動の前に働く） | 修正の入力を組む `fix_brief`・設定を読む `cli.py` と `settings.py`・起動に `--issue` を足す工程のプラン（`launch_scripts.py`・`units_invoke.py`・`invoke.py`） |
+| 図に含めない（起動の後か外で働く） | 結果を載せる `report_decide.py`・承認資料（`asking.py`・`github.py`）・worker の作業 `review-fix`・手順書 |
+| 図の「cross-review（run）」に含む | `drive.py`・`drive_tests.py`・`round_lint.py`・`fixer.py`（修正担当の起動）・`reviewing.py`（ラウンドの始めの相手役への指示）・`criteria_decide.py`・`journal.py`・`finish_decide.py`・`store.py`・`resume_decide.py`・`mvv_decide.py` |
 
 ## 非機能の実現方式
 
@@ -207,7 +216,11 @@ sequenceDiagram
 ### 決定 3: 設計文書を見つけるため、課題の番号を `--issue` で受け、作業場所の `issues/` からパスだけを拾う
 
 - 質問: PR に対応する要求仕様書・設計書・詳細設計書を、どう見つけるか
-- 選んだ案: `run` と `brief` に `--issue <番号>`（繰り返し可）を足す。作業場所の `issues/` から、`issue-<番号>-requirements.md` と、名前の番号の並びにその番号を持つ設計書（`core/issue_docs.py` の `DESIGN_FILE` に当たるもの。詳細設計書と分けた設計書を含む）を拾い、パスだけを渡す。工程のプランが打つ既定のレビューの起動（`launch_scripts.review_command` と `units_invoke._review_command`）は、スプリントの課題の番号を `--issue` で足す。見つからなければ何も足さない
+- 選んだ案: `run` と `brief` に `--issue <番号>`（繰り返し可）を足す。作業場所の `issues/` から次の 2 つを拾い、パスだけを渡す。見つからなければ何も足さない
+  - `issue-<番号>-requirements.md`
+  - 名前の番号の並びにその番号を持つ設計書（`core/issue_docs.py` の `DESIGN_FILE` に当たるもの。詳細設計書と分けた設計書を含む）
+
+  工程のプランが打つ既定のレビューの起動（`launch_scripts.review_command` と `units_invoke._review_command`）は、スプリントの課題の番号を `--issue` で足す
 - 理由: 実装の PR のレビューは、確定仕様へ移す前の工程で動くので、設計文書は PR のブランチの `issues/` にある（要求仕様の前提 1）。番号は工程のプランが既に持っているので、渡すだけで足りる
 - 採らなかった案: PR の本文の closing keywords から番号を読む（ユニットの PR と設計の PR の本文は closing keywords を持たない）
 - 採らなかった案: 確定仕様（`docs/specifications/`）も探す（確定仕様には課題の番号から引ける索引が無く、名前の規則で探せない）
@@ -227,7 +240,10 @@ sequenceDiagram
 ### 決定 5: 設計の外へ広げないため、直してよい範囲を指示の文で伝え、設計の PR では文を変える
 
 - 質問: 直してよい範囲と直してはいけない範囲を、どう効かせるか
-- 選んだ案: `review-criteria.json` に `fixer_scope` を足し、実装の PR の修正担当には、直してよい範囲（承認済みの設計の決定の中で指摘された振る舞いを直す・テストを足すか直す・文書の文を直す）と、直してはいけない範囲（設計に無い仕組み・CLI の引数・状態ファイル・案内の経路を足す・要求仕様書と設計書を書き換える・PR の範囲の外のファイルを変える）を渡す。設計の PR（`--purpose design`）では、レビューの対象の設計書と要求仕様書を直してよいとし、`design_gap` を選ばせない。相手役には、PR の範囲と設計の外の指摘を critical・major にしない 1 文を渡し、秘密・認証認可・利用者のデータ・戻せない操作の指摘（指摘の基準 2）は範囲によらず挙げさせる
+- 選んだ案: `review-criteria.json` に `fixer_scope` を足す。渡す文は、指示を受ける者と PR の種類で次のように分ける
+  - 実装の PR の修正担当: 直してよい範囲は、承認済みの設計の決定の中で指摘された振る舞いを直す・テストを足すか直す・文書の文を直すこと。直してはいけない範囲は、設計に無い仕組み・CLI の引数・状態ファイル・案内の経路を足す・要求仕様書と設計書を書き換える・PR の範囲の外のファイルを変えること
+  - 設計の PR（`--purpose design`）の修正担当: レビューの対象の設計書と要求仕様書を直してよいとし、`design_gap` を選ばせない
+  - 相手役: PR の範囲と設計の外の指摘を critical・major にしない 1 文を渡す。秘密・認証認可・利用者のデータ・戻せない操作の指摘（指摘の基準 2）は、範囲によらず挙げさせる
 - 理由: 触るファイルの見込みは予測であって制限ではないため、機械で止めずに指示で伝える（要求仕様の「含まない」）。設計の PR では設計書そのものがレビューの対象で、直すことが修正である
 - 採らなかった案: PR の範囲の外のファイルの変更を、修正の後に機械で戻す（触るファイルの見込みを制限として使うことになり、方針と食い違う）
 - 代償: 修正担当が指示に従わなければ、設計の外の変更は次のラウンドの相手役が見つけるまで残る
@@ -240,13 +256,23 @@ sequenceDiagram
 - 理由: 設計の不足は、修正担当ではなく conductor が起票と設計のやり直しで扱う（受け入れ条件 8〜10）。保留に数えると、設計をやり直す前の承認ゲートが止まり、人へ戻すことになる
 - 採らなかった案: `filed` で返させる（修正担当が起票すると、入れるバージョンの判断を conductor が通らず、設計のやり直しへつながらない）
 - 採らなかった案: `needs_user`（#5204 の後は `needs_decision`）で返させる（レビューが欠けで止まり、受け入れ条件 8 と食い違う）
-- 代償: 見送りの区分の集合に値を足すので、区分ごとに分岐する既存の規則を同じ変更で直す。直すのは `review-criteria.json` の `defer`・`fixer.py` の結果の形・`journal.py` の取り込み・`mvv_decide.py` の `DEFERS` と `_SETTLED_DEFERS`・`finish_decide.py` の欠けの判定・`report_decide.py` の記録で、どれも「設計の結果」の表に載せた
+- 代償: 見送りの区分の集合に値を足すので、区分ごとに分岐する既存の規則を同じ変更で直す。どれも「設計の結果」の表に載せた。直すのは次のものである
+  - `review-criteria.json` の `defer`
+  - `fixer.py` の結果の形
+  - `journal.py` の取り込み
+  - `mvv_decide.py` の `DEFERS` と `_SETTLED_DEFERS`
+  - `finish_decide.py` の欠けの判定
+  - `report_decide.py` の記録
 - 根拠: Value 1「人の判断を、読み切れる量の大事な所だけにする」・Value 14（MVV バージョン 11）
 
 ### 決定 7: 設計の不足を承認する人に見せるため、conductor が起票した Issue にラベル `design-gap` を付け、リリース承認ゲートの承認資料に開いたものを並べる
 
 - 質問: 起票した設計の不足が開いたままのとき、どうやってリリース承認ゲートの承認資料に載せるか
-- 選んだ案: conductor とオーガナイザーの手順書に、結果に `outputs.design_gaps` があったときの流れ（起票する → 設計をやり直して設計承認ゲートを通す → 直すユニットを足すか次のスプリントへ回す）と、入れるバージョンの基準（新しいバージョンで利用者が普通に通る経路が正しく動かないなら同じバージョン、稀な事象か主な流れでない場所なら次のバージョン）を書く。起票ではラベル `design-gap` を付け、決めた区分と理由を本文に書く。リリース承認ゲートの承認資料に欄「開いている設計の不足」を足し、資料を作るときにラベル `design-gap` の開いた Issue を 1 回読んで並べる。読めなければ、欄に読めなかったことを書く
+- 選んだ案: conductor とオーガナイザーの手順書に、結果に `outputs.design_gaps` があったときの次の 2 つを書く
+  - 流れ: 起票する → 設計をやり直して設計承認ゲートを通す → 直すユニットを足すか次のスプリントへ回す
+  - 入れるバージョンの基準: 新しいバージョンで利用者が普通に通る経路が正しく動かないなら同じバージョン。稀な事象か主な流れでない場所なら次のバージョン
+
+  起票ではラベル `design-gap` を付け、決めた区分と理由を本文に書く。リリース承認ゲートの承認資料に欄「開いている設計の不足」を足す。資料を作るときに、ラベル `design-gap` の開いた Issue を 1 回読んで並べる。読めなければ、欄に読めなかったことを書く
 - 理由: 起票は工程の後に conductor が行うので、工程の結果だけでは Issue の番号と開いているかが分からない。ラベルで引けば、どのスプリントで起票したものでも、開いている限り次のリリースで見える
 - 採らなかった案: スプリントの文脈に起票した番号を記録するコマンドを足す（記録の書き込みの経路が増え、記録し忘れると載らない）
 - 代償: 承認資料を作るたびに GitHub の Issue の一覧を 1 回読む。ほかのスプリントで起票した設計の不足も、開いている限り載る
@@ -255,7 +281,7 @@ sequenceDiagram
 ### 決定 8: 打ち切りで直しを捨てないため、修正担当の上限に修正の工程の上限 `monitor.phase.fix` を使う
 
 - 質問: 修正担当の時間の上限を、既存の値を使うか、修正担当用の値を足すか（要求仕様の起票者の推定 S11）
-- 選んだ案: `_fixer_launch` に `limits.seconds("monitor.phase.fix")`（3600 秒）を渡す。上限の設定の説明（`contracts/limits/monitor.phase.fix.json` の `summary`）を、cross-refactoring と cross-review の両方の修正の上限と書き直す
+- 選んだ案: `_fixer_launch` に `limits.seconds("monitor.phase.fix")`（3600 秒）を渡す。上限の設定の説明（`contracts/limits/monitor.phase.fix.json` の `summary`）は、cross-refactoring と cross-review の両方の修正の上限だと書き直す
 - 理由: どちらも AI がコードを直す工程で、違う値にする実測が無い。値を 1 か所に置けば、見直すときに直す所が 1 つで済む
 - 採らなかった案: 修正担当用のキーを足す（同じ性質の値が 2 つになり、片方だけを直すと食い違う）
 - 代償: cross-refactoring の修正の上限を変えると、cross-review の修正担当の上限も変わる
@@ -264,7 +290,11 @@ sequenceDiagram
 ### 決定 9: 違反を残したまま終えないため、ラウンドの修正の後に設定の静的解析の suite を cross-review が実行し、テストと同じ回数まで直させる
 
 - 質問: 静的解析をだれがいつ実行し、コマンドをどこから読むか（要求仕様の「未決」の 2）
-- 選んだ案: ラウンドのテストの後に、新しい部品 `round_lint` が、マージ先のコミットの `.ndf/project.json` の静的解析の suite（`scoped.lint_suites` が返すもの。`test.lint_ci_only_suites` の suite を除く）を、`core/route/lint.py` の `run_lint_suites` で実行する。落ちたら、suite の名前と出力の末尾を修正担当へ渡して同じラウンドで直させ、テストの修正と同じ試す回数（`cross-review.test-fix-attempts`）まで繰り返す。suite が無いリポジトリは `none` で、止めない。手元で実行しない PR（フォーク・書き込みの権限の無い作者）は `untrusted` で、CI に任せる。使い切っても落ちていれば終わり方を `lint_failed`（`cause.kind` は `check_failed`）にする
+- 選んだ案: ラウンドのテストの後に、新しい部品 `round_lint` が静的解析の suite を実行する。対象はマージ先のコミットの `.ndf/project.json` の suite で、`scoped.lint_suites` が返すもの（`test.lint_ci_only_suites` の suite を除く）である。実行には `core/route/lint.py` の `run_lint_suites` を使う。結果ごとの扱いは次のとおり
+  - 落ちた: suite の名前と出力の末尾を修正担当へ渡し、同じラウンドで直させる。テストの修正と同じ試す回数（`cross-review.test-fix-attempts`）まで繰り返す
+  - suite が無いリポジトリ: `none` で、止めない
+  - 手元で実行しない PR（フォーク・書き込みの権限の無い作者）: `untrusted` で、CI に任せる
+  - 使い切っても落ちている: 終わり方を `lint_failed`（`cause.kind` は `check_failed`）にする
 - 理由: 修正担当へ「打ってよい」と伝えても打たずに終わった（#4183 の再発の 3 本の PR で違反 18〜36 件）。push の前の静的解析（#5007）が既に設定の suite と実行の部品を持っているので、同じものを使えば、プロジェクトごとのコマンドを新しく設定させずに済む
 - 採らなかった案: 修正担当に `ndf check` を必ず打たせる（指示に従ったかを cross-review が確かめられない）
 - 採らなかった案: ラウンドの終わりに CI の結果を待つ（CI の 1 回が数分かかり、ラウンドごとに待ちが入る）
@@ -276,7 +306,10 @@ sequenceDiagram
 ### 決定 10: 読み直しの費用を減らすため、修正担当の会話を PR の状態ファイルに残し、同じラウンドの区分の打ち直しで続ける
 
 - 質問: 修正担当の会話を、PR（ユニット）ごとに持つか、工程で 1 つにするか（要求仕様の「未決」の 3）と、「同じ工程」をどう見分けるか
-- 選んだ案: 最後の修正担当の記録（会話の ID・終わり方・結果をマージできたか・自動の要約の有無・文脈と窓・増分の最大・最初に選んだ値）を、PR の状態ファイルの `fixer_session` に、そのラウンドの区分の名前と一緒に書く。次の起動は、同じ区分なら今の判断（`resume_decide.choose`）に記録を渡して続けるかを決め、区分が違えば理由「別の工程」で新しい会話にする。記録が無ければ理由は「その工程で初めて」になる。会話は PR ごとに持つ
+- 選んだ案: 最後の修正担当の記録を、PR の状態ファイルの `fixer_session` に、そのラウンドの区分の名前と一緒に書く。記録は、会話の ID・終わり方・結果をマージできたか・自動の要約の有無・文脈と窓・増分の最大・最初に選んだ値である。会話は PR ごとに持つ。次の起動の扱いは次のとおり
+  - 同じ区分: 今の判断（`resume_decide.choose`）に記録を渡して、続けるかを決める
+  - 区分が違う: 理由「別の工程」で新しい会話にする
+  - 記録が無い: 理由は「その工程で初めて」になる
 - 理由: ラウンドの区分の名前は、工程の進行が工程を入り直すたびに変わり、打ち直し（`ndf progress retry`）では変わらないので、「同じ工程」をそのまま表す。状態ファイルは PR ごとにあり、同じ PR の起動は状態ファイルのロックで重ならないので、並列に動く別の PR が同じ会話を使わない
 - 採らなかった案: 工程で 1 つの会話にする（並列に動くユニットの PR が同時に同じ会話を続けることになり、受け入れ条件 18 と食い違う）
 - 採らなかった案: 今のまま同じ `run` の中だけで続ける（打ち直しと再開のたびに設計文書とコードを読み直す費用が残る）
@@ -286,7 +319,7 @@ sequenceDiagram
 ### 決定 11: worker へも同じ範囲を効かせるため、作業の名前 `review-fix` を足し、`ndf cross-review brief` の出力を入力にする
 
 - 質問: conductor がレビューの指摘の直しを worker に頼むとき、修正担当と同じ入力と範囲の決まりをどう渡すか
-- 選んだ案: worker の作業の表（`contracts/worker/kinds.json`）に `review-fix`（作業種別「修正」）を足し、入力 `brief` に `ndf cross-review brief` が書いたファイルのパスを受ける。作業の規則（`core/worker.py` の `KIND_RULES`）は「入力 `brief` のファイルを読み、その範囲の決まりに従う」の 1 行だけを持つ。手順書（`agent-layers.md` と `cross-review` の SKILL.md）に、指摘の直しを頼む前に `brief` を打つことを書く
+- 選んだ案: worker の作業の表（`contracts/worker/kinds.json`）に `review-fix`（作業種別「修正」）を足す。入力 `brief` には、`ndf cross-review brief` が書いたファイルのパスを受ける。作業の規則（`core/worker.py` の `KIND_RULES`）は「入力 `brief` のファイルを読み、その範囲の決まりに従う」の 1 行だけを持つ。手順書（`agent-layers.md` と `cross-review` の SKILL.md）に、指摘の直しを頼む前に `brief` を打つことを書く
 - 理由: 範囲の決まりの文を worker の規則に写さず、決定 1 の部品の出力をそのまま渡せる
 - 採らなかった案: conductor が依頼の文に範囲を手で書く（書き忘れると PR #5247 と同じく範囲が渡らない）
 - 代償: conductor の手順に、`brief` を打つ 1 手が増える
@@ -297,10 +330,10 @@ sequenceDiagram
 - **働く範囲**: 利用先のリポジトリでも働く。cross-review を使うすべての工程（設計・ドキュメントレビュー・実装の単位・コードレビュー）と、conductor が頼む worker
 - **プロジェクトごとに違うもの**: 脅威の範囲は設定（`.ndf/review.json` の `threat_scope`）で受ける。静的解析のコマンドは既存の設定（`.ndf/project.json` の `test.suites` の `kind: lint`）を読む。PR の範囲と課題の番号は引数（`--scope-file`・`--issue`）で受ける
 - **当たるモード**: `standard`・`legacy-refactor`・`light`・`documentation` で cross-review を通すもの。`operation` は cross-review を通さない
-- **壊れうる箇所（時間）**: 修正担当の 1 ラウンドの上限が 1200 秒から 3600 秒に延び、ラウンドごとに静的解析の suite を実行するので、cross-review の全体の時間が延びることがある
+- **壊れうる箇所（時間）**: 修正担当の 1 ラウンドの上限が 1200 秒から 3600 秒に延びる。ラウンドごとに静的解析の suite も実行する。そのため、cross-review の全体の時間が延びることがある
 - **壊れうる箇所（マージ先の違反）**: マージ先で既に落ちている静的解析の suite があると、修正担当がその違反を直そうとし、直しきれなければ `lint_failed` で止まる。conductor は結果の `outputs.lint` で落ちた suite を見て、マージ先を直すか、その suite を `test.lint_ci_only_suites` に入れる
-- **同じファイルを触る別の変更（#5204）**: #5204（承認済み・未実装）が `fixer.py`・`journal.py`・`finish_decide.py`・`report_decide.py`・`mvv_decide.py`・`review-criteria.json`・`progress/gate/asking.py`・cross-review の手順書を触る。どちらも `main` から実装し、後でマージする側が先にマージされた側を取り込んで、`design_gap` を #5204 の「決めた区分」に並べる。見送りの区分の値どうしは重ならない
-- **同じファイルを触る別の変更（#5271）**: 並列開発計画で、この課題の後に重要度の決め方の見直し（#5271）が `review-criteria.json`・`journal.py`・`criteria_decide.py` を触る。順序は計画が決めている
+- **同じファイルを触る別の変更（#5204）**: #5204（承認済み・未実装）が次のファイルを触る。`fixer.py`・`journal.py`・`finish_decide.py`・`report_decide.py`・`mvv_decide.py`・`review-criteria.json`・`progress/gate/asking.py`・cross-review の手順書。どちらも `main` から実装する。後でマージする側が先にマージされた側を取り込み、`design_gap` を #5204 の「決めた区分」に並べる。見送りの区分の値どうしは重ならない
+- **同じファイルを触る別の変更（#5271）**: 並列開発計画では、この課題の後に重要度の決め方の見直し（#5271）が来る。#5271 は `review-criteria.json`・`journal.py`・`criteria_decide.py` を触る。順序は計画が決めている
 
 ### 代表のリポジトリでの振る舞い
 
