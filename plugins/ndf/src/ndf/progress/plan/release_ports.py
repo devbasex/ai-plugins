@@ -578,27 +578,39 @@ class _Real:
         """
         where = places.resolve("worktrees", self.root) / branch
         left = []
-        if (where / ".git").exists():
-            # 未コミットの変更がある作業場所は、`--force` の無い削除を git が断る。無視対象のファイルは git が黙って消すので先に調べる
-            if not (
-                self._published(where, "HEAD", published)
-                and not _has_untracked(where)
-                and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
-            ):
-                left.append(f"作業場所 {where}")
+        # 作業場所を先に消す。作業場所がチェックアウトしている間はブランチを消さないため
+        if not self._discard_worktree(where, published):
+            left.append(f"作業場所 {where}")
+        if not self._discard_branch(branch, published):
+            left.append(f"ローカルのブランチ {branch}")
+        return f"未 push か未コミット・追跡していないファイルがあり得るので残した: {'・'.join(left)}" if left else ""
+
+    def _discard_worktree(self, where: Path, published: Sequence[str]) -> bool:
+        """作業場所 `where` を、失うものが無ければ消す。消せたか、もともと無ければ真。残したら偽。"""
+        if not (where / ".git").exists():
+            return True
+        # 未コミットの変更がある作業場所は、`--force` の無い削除を git が断る。無視対象のファイルは git が黙って消すので先に調べる
+        return (
+            self._published(where, "HEAD", published)
+            and not _has_untracked(where)
+            and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
+        )
+
+    def _discard_branch(self, branch: str, published: Sequence[str]) -> bool:
+        """ローカルのブランチ `branch` を、失うものが無ければ消す。消せたか、もともと無ければ真。残したら偽。"""
         ref = f"refs/heads/{branch}"
         try:
             held = git.Git(self.root).commit_or_none(ref)
         except git.GitError as exc:
             raise shared.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
+        if held is None:
+            return True
         # 確かめた先頭 `held` を条件に消す。確かめの後にブランチが進めば `update-ref` が断る。チェックアウト中のブランチは消さない
-        if held is not None and not (
+        return (
             self._published(self.root, held, published)
             and not self._checked_out(ref)
             and _run(["git", "update-ref", "-d", ref, held], self.root).returncode == 0
-        ):
-            left.append(f"ローカルのブランチ {branch}")
-        return f"未 push か未コミット・追跡していないファイルがあり得るので残した: {'・'.join(left)}" if left else ""
+        )
 
     def _checked_out(self, ref: str) -> bool:
         """どこかの作業場所が `ref` をチェックアウトしているか。一覧を読めなければ、消さない側に倒して真。"""
