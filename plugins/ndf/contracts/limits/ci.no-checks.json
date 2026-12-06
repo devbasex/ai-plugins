@@ -1,0 +1,7 @@
+{
+  "summary": "CI の待ちで、PR の HEAD のチェックの一覧が空のまま待つ上限の秒の既定。プロジェクトの設定 ci.no_checks_seconds があればそちらを使う。超えたら no_checks で止まる（#5230）",
+  "seconds": 600,
+  "read_by": [
+    "ndf.adapters.ci"
+  ]
+}

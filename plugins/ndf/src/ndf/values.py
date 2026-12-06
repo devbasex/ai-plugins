@@ -15,6 +15,17 @@ CLAUDE_COST_KEY = "total_cost_usd"
 # `://` の直後の userinfo と `@`。1 つ目は `/`・`?`・`#` の手前の最後の `@` まで。2 つ目は `?`・`#` を符号化せずに持つ
 # パスワードも拾う（伏せ漏れより、伏せすぎと数えすぎを選ぶ）
 URL_USERINFO = re.compile(r"(?<=://)(?:[^\s/?#]*@|[^\s/@]+@)")
+# シェルの二重引用の中で `\\` が文字にする字（改行は行の継続として消える）。hook の字句の読み取りと古いエントリポイントの片付けが使う
+DQUOTE_ESCAPABLE = frozenset('$`"\\\n')
+# claude の認証ファイル（claudeAiOauth）のアクセストークンの期限（ミリ秒）の項目
+EXPIRES_AT = "expiresAt"
+# SHA-256 の 16 進 64 文字（小文字）。`fullmatch` で値の形を確かめる
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def filled(value: object) -> bool:
+    """`value` が空でない文字列か。"""
+    return isinstance(value, str) and value != ""
 
 
 def is_int(value: object) -> bool:

@@ -64,7 +64,10 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--gate", required=True, choices=(gate.DESIGN, gate.RELEASE), help="承認ゲートの種類")
     g.add_argument("--pr", type=int, help="承認する PR の番号（省けば、設計は作業場所のブランチの PR、リリースは工程の入力の pr）")
     g.add_argument("--material", help="リリースの承認資料のファイル（ndf release-steps materials の出力。--gate release だけ）")
-    g.add_argument("--reviewed", help="設計のレビューを済ませた再レビュー待ちのコミット")
+    g.add_argument(
+        "--reviewed",
+        help="設計の再レビューが終わったら、前の `gate` が返した `outputs.review_again.commit` を渡す。この実行では設計 PR の文書を修正せず、指摘を承認資料に載せる。",
+    )
     g.add_argument("--no-doc-fix", action="store_true", help="文書を直させず、残った文として承認資料に書かせる")
     g.add_argument("--state-dir", required=True, help="起動指示・承認資料の作業用のコピー・worker の結果ファイルの保存先")
     g.add_argument("--out", required=True, help="結果 JSON を書くファイル")

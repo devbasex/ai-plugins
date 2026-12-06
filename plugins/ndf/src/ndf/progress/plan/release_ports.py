@@ -104,7 +104,7 @@ def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, 
     values = route.derived_locally(t, given, repo)
     plan = route.render(t, values)
     held: dict[str, route.Value] = {GUIDES: list(guides)} if guides else {}
-    work = route.work_values(t, given, {**values, **held}, True)
+    work = route.work_values(t, given, {**values, **held}, True, True)
     if work is not None:
         plan[worker_kinds.PLAN_KEY] = work
     return plan
@@ -328,7 +328,7 @@ class _Real:
 
         失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更が無いことである。
         """
-        where = self.root / route.WORKTREES / branch
+        where = places.resolve("worktrees", self.root) / branch
         left = []
         if (where / ".git").exists():
             # 未コミットと未追跡の変更がある作業場所は、`--force` の無い削除を git が断る
@@ -350,7 +350,7 @@ class _Real:
 
     def pushed_head(self, branch: str) -> Optional[str]:
         """書き足しの作業場所（`.worktrees/<branch>`）の HEAD のうち、リモートのブランチに含まれるもの。無ければ None。"""
-        where = self.root / route.WORKTREES / branch
+        where = places.resolve("worktrees", self.root) / branch
         if not (where / ".git").exists():
             return None
         try:

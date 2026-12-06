@@ -84,6 +84,11 @@ exec "$@" --pr "$n" --scope "${files[@]}"
 """
 
 
+def in_state_dir(path: str, state_dir: str) -> str:
+    """テンプレートのパス `path` の `{state_dir}` を、回の状態の保存先 `state_dir` で埋める。"""
+    return path.replace("{state_dir}", state_dir)
+
+
 def review_launch(template_name: str, branch: str, base: str) -> list[str]:
     """設定が無いときの `{{review}}` の値。PR の番号は打つ時点に読んで `--pr` に足す。
 
@@ -104,12 +109,6 @@ def review_command(template_name: str, base: str) -> list[str]:
     purpose = "design" if template_name in ("design", "design-pr-review") else "code"
     entry = identity.FIXED_WORDS["entrypoint"]
     return [entry, "cross-review", "run", "--base", base, "--purpose", purpose]
-
-
-def runs_cross_review(argv: Sequence[str]) -> bool:
-    """起動の並び（包んだ並びを含む）が、`review_command` の先頭と同じ `ndf cross-review run` を持つか。"""
-    words = review_command("", "")[:3]
-    return any(list(argv[i : i + len(words)]) == words for i in range(len(argv)))
 
 
 def unit_review_launch(repo: str, command: Sequence[str]) -> list[str]:

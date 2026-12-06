@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -29,6 +28,8 @@ from ndf import contracts
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import settings_renames
 from ndf.core import branch_strategy_legacy as legacy
+from ndf.core.canonical_digest import canonical_json as canonical_json
+from ndf.core.canonical_digest import sha256_of
 from ndf.core import json_pointer
 
 SECTION = legacy.SECTION
@@ -293,14 +294,9 @@ def get(strategy: Strategy, pointer: str) -> Any:
     return value
 
 
-def canonical_json(value: Any) -> str:
-    """正規化した JSON（キーの昇順・区切りの空白なし）。ハッシュの入力。"""
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-
-
 def digest_of(value: Any) -> str:
     """正規化した JSON の SHA-256（計画のハッシュとスナップショットのハッシュ）。"""
-    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+    return sha256_of(value)
 
 
 def snapshot(strategy: Strategy, source: str) -> dict:

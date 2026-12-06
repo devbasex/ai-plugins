@@ -4,15 +4,19 @@
 なって、溜まったリクエストを古い順に 1 本ずつ処理する（常駐のプロセスを持たない）。結果は `results/<id>.json` へ書き、
 頼んだ側が読んで消す。登録簿 `registry.json` を書くのは排他を持つリレーハブだけである。
 
+- 本数は、起動の種類によらず、動いているラッパーと要求の `held`（実行中の行を持つレーンの名前。ラッパーの生死を問わない）の和集合で
+  数える（#4044 の決定 1）。`held` は、置き換えの起動では起動の許可が、通常の起動と再起動では頼む側が載せる。`held` の無い要求は
+  動いているラッパーだけを数える。`held` にある名前の通常の起動は、席を消さないよう断り、再起動へ案内する。頼む側が名前を
+  読めなかったか、読めない計画が残る要求（`held_unknown`）では、登録簿にある名前の通常の起動を同じく断る（PR 5137 の r1-1・r5-1）。
+  頼む側は通常の起動を種別 `spawn-held` で頼み、旧版のハブに `held` を読まずに処理させない（r5-2）
 - 再起動は、止める前に上限を判定し、通ったときだけ止めてから起動する（#2753。`_over_cap` が対象を除いた本数で判定する）。上限は名前つきの
   ラッパーの数だけで、1 日の起動の回数を持たない（#3864 の決定 13。暴走止めはラッパーの再起動ループの検出が持つ）
 - 本数の上限は判定のたびにマシンの設定 → 頼む側が要求に載せた値（頼む側の環境変数 → 上限の設定）の順で読む（#3989 の決定 4）。
   上限で断った結果の `items` に `{"refusal": "max-named", "running", "cap"}` の項目を載せる
-- 置き換えの起動（`spawn --replace --seat <席>`。要求の種別は `replace`）は、止める前に対象を除いた本数で判定する。本数には、
-  起動の許可が数えた実行中の行を持つレーン（要求の `held`。ラッパーの生死を問わない）との和集合で数える。続きの起動（`--seated`）は、行を始める起動が
+- 置き換えの起動（`spawn --replace --seat <席>`。要求の種別は `replace`）は、止める前に対象を除いた本数で判定する。続きの起動（`--seated`）は、行を始める起動が
   登録簿に書いた席と同じ席なら本数を判定しない。席を書く前のバージョンが書いた行（`seat` のキーが無い）は、役と計画が同じなら初回の
   続きの起動で席を書く（#3989 の決定 3・7）
-- 置き換えの種別を知らない旧版のハブが処理すると「知らないリクエスト」で返るので、頼む側は同じ中身を新しい要求 ID で書き直し（旧版は結果を
+- 置き換えの種別（と通常の起動の種別 `spawn-held`）を知らない旧版のハブが処理すると「知らないリクエスト」で返るので、頼む側は同じ中身を新しい要求 ID で書き直し（旧版は結果を
   書いてから要求を消すので、同じパスへの書き直しはその削除に消される）、対応版のハブが
   処理するまで待つ（旧版が通常の起動として席を書かずに起動しない）
 - 一覧は登録簿の行に加え、登録簿に無く錠を持つラッパーも `registered: false` で載せる（ハブが数えるラッパーをすべて載せる）
@@ -56,6 +60,11 @@ RETIRED_KEYS = ("starts",)
 REQUESTS_DIR = "requests-v2"
 # 置き換えの起動の要求の種別と、知らない種別への回答の頭（旧版のハブも同じ文で返す）
 REPLACE = "replace"
+# 頼む側が `held`・`held_unknown` を載せる通常の起動の要求の種別。旧版のハブはこれらを読まずに登録簿の席と起動引数を上書きするので、
+# 旧版が知らない種別にして断らせ、頼む側が対応版のハブへ送り直す（PR 5137 の r5-2）。種別 `spawn` は旧版の頼む側の要求として受ける
+HELD_SPAWN = "spawn-held"
+# 旧版のハブが断ったら送り直す種別
+RESENT_KINDS = (REPLACE, HELD_SPAWN)
 UNKNOWN_KIND = "知らないリクエスト"
 
 
@@ -103,6 +112,9 @@ class Context:
     started: Wait
     stop_wait: Wait
     hub_wait: Wait
+    # 止めたラッパーが使用率の取得の途中なら、始めた認証の保存（POST の応答と登録の排他の待ち）を終えてから終わる。
+    # `stop` はその最長（`account_files.refresh_hold`）を `stop_wait` に足して待つ（#5215）
+    save_wait: float = 0.0
     pending: Callable[[], Mapping[str, Any]] = field(default=lambda: {"runs": [], "note": ""})
     sleep: Callable[[float], None] = time.sleep
     monotonic: Callable[[], float] = time.monotonic
@@ -159,14 +171,14 @@ def _write_request(base: Path, payload: Mapping[str, Any]) -> tuple[Path, Path]:
 
 
 def _unknown_to_older_hub(request: Mapping[str, Any], data: Mapping[str, Any]) -> bool:
-    """置き換えの要求を、その種別を知らない旧版のハブが断った回答か。"""
+    """置き換えか通常の起動の要求を、その種別を知らない旧版のハブが断った回答か。"""
     kind = request.get("kind")
-    return kind == REPLACE and data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}"
+    return kind in RESENT_KINDS and data.get("cause") == "invalid" and data.get("summary") == f"{UNKNOWN_KIND}: {kind}"
 
 
 def _carries_cap(request: Mapping[str, Any]) -> bool:
     """要求に頼む側の上限を載せるか（再起動と、席を指定しない起動）。"""
-    return request.get("kind") in ("restart", "spawn") or (request.get("kind") == REPLACE and not request.get("seated"))
+    return request.get("kind") in ("restart", "spawn", HELD_SPAWN) or (request.get("kind") == REPLACE and not request.get("seated"))
 
 
 def _requested_cap(environ: Mapping[str, str]) -> dict[str, Any]:
@@ -231,10 +243,10 @@ def handle(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     """リクエスト 1 本を処理する。起動・再起動は頼んだ側の導入で行う（`requester`）。"""
     kind = req.get("kind")
     try:
-        if kind in ("spawn", REPLACE):
+        if kind in ("spawn", HELD_SPAWN, REPLACE):
             return spawn(requester(ctx, req), req)
         if kind == "restart":
-            return restart(requester(ctx, req), str(req["name"]))
+            return restart(requester(ctx, req), req)
         if kind == "stop":
             return stop(ctx, str(req["name"]))
     except (registry.RegistryError, named_cap.NamedCapError) as exc:
@@ -325,10 +337,23 @@ def _spawn_admitted(
         return refused
     if target and not replacing:
         return Outcome(False, f"{name} は既に動いている", "refused")
+    held = _held(req)
+    # 実行中の行を持つレーンを通常の起動で起動すると、登録簿の席が消えて次の続きの起動が断られる（#4044 の決定 1）
+    if not replacing and name in held:
+        return Outcome(False, f"{name} は実行中の行を持つレーンのラッパー。`ndf relay restart {name}` で起動し直す", "refused")
+    # 頼む側が名前を読めなければ、どの登録が実行中の行を持つか分からない。登録簿にある名前は席と起動引数を置き換えない（PR 5137 の r1-1）
+    if not replacing and req.get("held_unknown") is True and name in entries:
+        # 断った後に耐久ワークフローがレーンを起動し直しうるので、restart だけを案内しない（PR 5137 の r5-6）
+        why = (
+            f"{name} は登録簿にあり、実行中の行を持つレーンか確かめられない。作業を続けるなら計画の再開の手順（`ndf lanes`）を使う。"
+            f"登録時の引数で起動し直すなら、対象を確かめて `ndf relay restart {name}`。動いている作業を打ち切るなら、先に利用者の承認を得る"
+        )
+        return Outcome(False, why, "refused")
     if req.get("seated"):
         refused = _seated_ok(entries, name, str(req.get("seat")), req)
     else:
-        refused = _over_cap(ctx, running, name if replacing else None, _held(req) if replacing else ())
+        # 本数はどの起動の種類でも要求の held との和集合で数える（#4044 の決定 1）。通常の起動は対象が無いので held から除かない
+        refused = _over_cap(ctx, running, name if replacing else None, held)
     return (name, target) if refused is None else refused
 
 
@@ -417,8 +442,9 @@ def _workdir(ctx: Context, entry: Mapping[str, Any]) -> Path:
     return Path(str(entry.get("cwd") or ctx.state_dir))
 
 
-def restart(ctx: Context, name: str) -> Outcome:
-    """止める前に上限とバージョンを判定し、通ったときだけ止めてから起動する。"""
+def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
+    """止める前に上限とバージョンを判定し、通ったときだけ止めてから起動する。本数は要求の `held` も数える（対象は除く）。"""
+    name = str(req["name"])
     entries = registry.read_registry(hub_dir(ctx.state_dir))
     entry = entries.get(name)
     if entry is None:
@@ -431,7 +457,7 @@ def restart(ctx: Context, name: str) -> Outcome:
     target = any(r.name == name for r in running)
     # 上限の集計（`_over_cap`）はバージョンの記録のあるラッパーだけを数え、差し引くのも集計に含めた対象のときだけにする。止める対象
     # かどうか（`target`）とは分ける（バージョンが未記録の対象を 2 回引いて上限を超えて起動しない）
-    refused = _over_cap(ctx, running, name)
+    refused = _over_cap(ctx, running, name, _held(req))
     if refused is not None:
         return refused
     env = _checked_env(ctx, name, entry)
@@ -491,13 +517,14 @@ def _with_pending(got: Outcome, pending: Mapping[str, Any]) -> Outcome:
 
 
 def stop(ctx: Context, name: str) -> Outcome:
-    """tmux のセッションを止め、ラッパーの錠が空くまで待つ。"""
+    """tmux のセッションを止め、ラッパーの錠が空くまで待つ（上限は `stop_wait` と認証の保存の最長 `save_wait` の和）。"""
     lock = registry.wrapper_dir(ctx.state_dir, name) / registry.LOCK_FILE
     if not identity.lock_held(lock) and not ctx.tmux.has(name):
         return Outcome(True, f"{name} は動いていない")
     killed = ctx.tmux.kill(name)
-    if not _wait_until(ctx, ctx.stop_wait, lambda: not identity.lock_held(lock)):
-        return Outcome(False, f"{name} が {ctx.stop_wait.seconds:g} 秒で終わらない（tmux: {killed.detail}）", "wait_timeout")
+    wait = Wait(ctx.stop_wait.seconds + ctx.save_wait, ctx.stop_wait.interval)
+    if not _wait_until(ctx, wait, lambda: not identity.lock_held(lock)):
+        return Outcome(False, f"{name} が {wait.seconds:g} 秒で終わらない（tmux: {killed.detail}）", "wait_timeout")
     return Outcome(True, f"{name} を止めた")
 
 

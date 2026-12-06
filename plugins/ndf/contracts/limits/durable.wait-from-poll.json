@@ -3,6 +3,7 @@
   "interval": 1,
   "read_by": [
     "ndf.core.plan.cli",
-    "ndf.progress.run"
+    "ndf.progress.run",
+    "ndf.progress.units_wait"
   ]
 }

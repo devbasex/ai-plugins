@@ -136,10 +136,18 @@
         "merger": {"type": "string", "enum": ["review", "human", "workflow", "workflow_dispatch", "ndf_ci_merge"], "description": "release-steps present・answer: マージする主体（#4795）"},
         "merge_approval": {"type": "string", "enum": ["written", "already", "not_required", "failed"], "description": "release-steps answer: マージの承認の証跡の写しを書いたか（#4795）"},
         "repo": {"type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$", "description": "release-steps present・answer: 提示を固定したベースリポジトリ（<所有者>/<リポジトリ>。#4795）"},
-        "presentation": {"type": "integer", "minimum": 0, "description": "release-steps present: 回答する提示のコメントの ID（#4304）"},
+        "presentation": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "object", "additionalProperties": false, "required": ["hash", "url"], "properties": {"hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "url": {"type": "string", "minLength": 1}, "reach": {"type": "object", "additionalProperties": false, "required": ["digest", "branches"], "description": "変更が当たるリポジトリとブランチの一覧と、提示のコメントの適用範囲のハッシュ（#5099）", "properties": {"digest": {"type": "string", "pattern": "^[0-9a-f]{16}$"}, "branches": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}}}}}}], "description": "release-steps present: 回答する提示のコメントの ID（#4304）。ci queue-setup --permit --present: ルールセット変更の提示のハッシュと、リポジトリ付きの提示のコメントの URL と、変更が当たるリポジトリとブランチの一覧（reach。#5099）"},
+        "changes": {"type": "array", "description": "ci queue-setup: 足せるルールセットの変更（A・B）。変更ごとに別の識別子と許可を持つ（#5099）", "items": {"type": "object", "additionalProperties": false, "required": ["change", "kind", "owner", "org", "ruleset", "added", "impact", "repos", "reach"], "properties": {"change": {"type": "string", "pattern": "^[0-9a-f]{16}$"}, "kind": {"type": "string", "enum": ["A", "B", "C"]}, "owner": {"type": "string", "enum": ["repository", "organization"]}, "org": {"type": ["string", "null"]}, "ruleset": {"type": "integer"}, "added": {"type": "array", "items": {"type": "object"}}, "impact": {"type": "string"}, "repos": {"type": "integer", "minimum": 0}, "reach": {"type": "object", "additionalProperties": false, "required": ["digest", "branches"], "description": "変更が当たるリポジトリとブランチの一覧と、提示のコメントの適用範囲のハッシュ（#5099）", "properties": {"digest": {"type": "string", "pattern": "^[0-9a-f]{16}$"}, "branches": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}}}}}}},
+        "template": {"type": "object", "additionalProperties": false, "required": ["repo", "path", "sha", "same"], "properties": {"repo": {"type": "string"}, "path": {"type": "string"}, "sha": {"type": "string"}, "same": {"type": "boolean"}}, "description": "ci queue-setup: 変更 B の固定先のコピー（リポジトリ・パス・SHA）と、配ったテンプレートと同じか（#5099）"},
+        "permission": {"type": "string", "minLength": 1, "description": "ci queue-setup --permit --answer: ルールセット変更の許可（回答）のコメントの URL（#5099）"},
+        "applied": {"type": "object", "additionalProperties": false, "required": ["change", "source", "record", "before"], "properties": {"change": {"type": "string", "pattern": "^[0-9a-f]{16}$"}, "source": {"type": "string", "enum": ["applied", "observed"]}, "record": {"type": "string", "minLength": 1}, "before": {"type": "string", "minLength": 1}}, "description": "ci queue-setup --apply: 適用した変更の識別子・結果の種類（applied は NDF が書き込んで確かめた、observed は打ち直しで変更後の状態を観測した）・結果のコメントの URL・変更前の JSON のローカルの保存先（#5099）"},
         "after": {"type": "integer", "minimum": 0, "description": "release-steps present: 問うた時点の有効な最新の回答のコメントの ID（無ければ 0。#4304）"},
-        "dequeue": {"type": "string", "enum": ["removed", "not_queued", "failed", "merged", "superseded", "entry_changed"], "description": "release-steps answer（却下）・ndf ci merge（古いコマンド・キューの待ちの期限）: PR をマージキューから外した結果（#4795）"},
+        "dequeue": {"type": "string", "enum": ["removed", "not_queued", "failed", "merged", "superseded", "entry_changed", "origin_unknown"], "description": "release-steps answer（却下）・ndf ci merge（古いコマンド・キューの待ちの期限）: PR をマージキューから外した結果（#4795）。origin_unknown は ndf ci merge だけが返し、結び付けの記録が無く NDF が入れた項目か確かめられないので外さなかった（#5099）"},
         "dequeue_cause": {"type": "string", "enum": ["transient", "permission", "other"], "description": "release-steps answer（却下）: dequeue が failed のときの失敗の種類（transient は通信の失敗・5xx・上限・一時的な GraphQL の誤り、permission は 401・403・権限の不足。#4795）"},
+        "queue_check": {"type": "string", "enum": ["self", "checked"], "description": "ndf ci merge: merge queue の項目を承認と設定に照らした経路（self は NDF だけで照らす経路、checked はキューの検査が照らす経路。#5099）"},
+        "entry_unbound": {"type": "boolean", "description": "ndf ci merge: マージされた項目に承認の結び付けの記録が無い（結び付けのコメントを書けず外す前にマージが先に成立した、または投入の要求が届かず別の経路でマージされた。初回と打ち直しで同じ値。このとき config_drift と approval_revoked は unknown。#5099）"},
+        "config_drift": {"type": "string", "enum": ["drift", "unknown"], "description": "ndf ci merge（NDF だけで照らす経路）: マージ後の突き合わせの結果。drift はマージ直前のマージ先の設定のバージョンが承認時と違った、unknown は直前の設定を特定できず突き合わせできなかった。同じときは載せない（#5099）"},
+        "approval_revoked": {"enum": [true, "unknown"], "description": "ndf ci merge（NDF だけで照らす経路）: マージ後の突き合わせの結果。true はマージより前に承認が取り消されていた、unknown は取り消しがマージより前かを確かめられなかった。取り消しが無い・マージより後のときは載せない（#5099）"},
         "stale": {"type": "string", "enum": ["user", "mvv"], "description": "release-steps merge・approval-check・approval-state: 承認と数えなかった古い判定の種類（user は利用者の回答が指す提示、mvv は MVV 判定の SSOT が固定した値が今と違う。#4795）"},
         "done_comment": {"type": "integer", "minimum": 1, "description": "release-steps merge --approval: 書いた後処理の完了の記録のコメントの ID（#4795）"},
         "dispatch": {"type": "string", "enum": ["dispatched", "running", "done", "queued", "cancelled"], "description": "release-steps dispatch-merge: 起動したか・同じ承認の実行が動いているか・後処理まで済んだか・PR がキューにあるか・実行が取り消されたか（#4795）"},
@@ -163,7 +171,7 @@
         "failed": {"type": "object", "additionalProperties": {"type": "string"}, "description": "release-steps record --version: CD の結果が失敗して書かなかった届け先 → 理由（#4580）"},
         "pending": {"type": "object", "additionalProperties": {"type": "string"}, "description": "release-steps record --version: 反映を確かめられず書かなかった届け先 → 理由。その届け先だけで打ち直す（#4580）"},
         "complete": {"type": "boolean", "description": "release-steps record --version: 今回の対象の届け先のすべてに反映の記録がそろったか（#4580）"},
-        "missing": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "release-steps record --version: まだ反映の記録が無い対象の届け先（#4580）"},
+        "missing": {"type": "array", "items": {"oneOf": [{"type": "string", "minLength": 1}, {"type": "object", "additionalProperties": false, "required": ["code", "reason", "fix", "state"], "properties": {"code": {"type": "string", "minLength": 1}, "reason": {"type": "string"}, "fix": {"type": "string"}, "state": {"type": "string", "enum": ["blocked", "pending"]}}}]}, "description": "release-steps record --version: まだ反映の記録が無い対象の届け先（#4580）。ci queue-setup: 満たさない条件と直し方（blocked は利用者が直せない、pending は手順を踏めば足せる。#5099）"},
         "verifications": {"type": "array", "items": {"type": "object"}, "description": "release-steps records: リリース後テストの記録（古い順）"},
         "action": {"type": "string", "minLength": 1, "description": "release-steps sync-base: ベースのそろえ方"},
         "conditions": {
@@ -245,7 +253,12 @@
       "description": "欠け 1 件",
       "type": "object",
       "required": ["kind", "name", "reason"],
-      "properties": {"kind": {"$ref": "#/$defs/text"}, "name": {"$ref": "#/$defs/text"}, "reason": {"$ref": "#/$defs/text"}}
+      "properties": {
+        "kind": {"$ref": "#/$defs/text"},
+        "name": {"$ref": "#/$defs/text"},
+        "reason": {"$ref": "#/$defs/text"},
+        "severity": {"$ref": "#/$defs/text", "description": "未解決の指摘の欠けの重要度（尺度にある重要度だけ。無ければ省く）"}
+      }
     },
     "process": {
       "description": "過程 1 件",

@@ -161,6 +161,22 @@ def test_prepare_fresh_skips_a_recorded_round(in_repo):
     assert "--fresh" not in inv.again
 
 
+def test_prepare_after_starts_a_new_round_only_from_the_stopped_run(in_repo):
+    """PR 5191 の指摘 r4-2: `after` は前の回がその回のときだけ新しい回を選ぶ。最初の再送で始めた回が前の回なら、その回を続ける。"""
+    rel = H.write_plan(in_repo, "p", [H.py_step("s", "pass")])
+    digest = model.load(in_repo / rel).digest()
+    root = _root(in_repo)
+    head = _head_of(in_repo)
+    state = in_repo / "plans" / "p.state"
+    _write_record(state, key="K", name="p", digest=digest, start=None, round=3, heads=[head])
+    first = runner.prepare(root, Path(rel), None, None, in_repo, runner.RunOptions(after=durable.run_name("K")))
+    assert (first.key, first.round_no) == (assemble_decide.run_key("p", digest, None, head, 4), 4)
+    assert runner.AFTER_FLAG not in first.again
+    _write_record(state, key=first.key, name="p", digest=digest, start=None, round=4, heads=[head])
+    again = runner.prepare(root, Path(rel), None, None, in_repo, runner.RunOptions(after=durable.run_name("K")))
+    assert (again.key, again.round_no) == (first.key, 4)
+
+
 # --- 現状固定テスト: `runner.final_result` が状態の保存先の記録（prs.json・outputs.json）から作る結果（I-026） ---
 
 
@@ -252,6 +268,18 @@ def test_final_result_ok_with_recorded_gaps_is_incomplete(two_steps):
     assert result.errors(out) == []
 
 
+def test_final_result_after_the_push_keeps_the_extension_gaps_and_is_incomplete(two_steps):
+    """#5120: 延長枠切れの欠けを残したレビューの後に push まで終わっても、プランの最終結果は `incomplete`（設計承認ゲートへ進まない）。"""
+    gaps = [
+        {"kind": "no_extension_round", "name": "extension_rounds>=3", "reason": "延長ラウンドを使い切った"},
+        {"kind": "unreviewed_fix", "name": "last_round", "reason": "最後のラウンドで直した修正をまだ読んでいない"},
+    ]
+    _write_records(two_steps, prs=[5], outputs={"pr": 5, "gaps": gaps})
+    out = runner.final_result(two_steps, {"status": "ok", "count": 2}, "SUCCESS")
+    assert (out["status"], out["cause"]["kind"], out["gaps"]) == ("stopped", "incomplete", gaps)
+    assert result.errors(out) == []
+
+
 def test_final_result_drops_outputs_out_of_the_contract_with_a_warning(two_steps):
     _write_records(two_steps, outputs={"unknown_key": 1})
     out = runner.final_result(two_steps, {"status": "ok", "count": 1}, "SUCCESS")
@@ -266,6 +294,25 @@ def test_final_result_stopped_points_next_at_the_last_step(two_steps):
     assert out["items"] == [_plan_item(two_steps, step="a")]
     assert out["metrics"] == {"round": 0, "steps": 1}
     assert out["next"] == {"argv": ["ndf", "plan", "next", str(two_steps.plan_path), "--from", "a"]}
+
+
+def test_final_result_stopped_points_next_at_the_resume_step_of_the_stopped_step(two_steps):
+    # PR 5191 の指摘 r2-4: 止まったステップが resume を持てば、打ち直し（next）はそのステップから始める。止まった所は items に残す
+    steps = tuple(dataclasses.replace(s, resume="a") if s.id == "b" else s for s in two_steps.plan.steps)
+    inv = dataclasses.replace(two_steps, plan=dataclasses.replace(two_steps.plan, steps=steps))
+    final = {"status": "stopped", "count": 2, "last": "b", "kind": "fix_limit", "detail": "上限"}
+    out = runner.final_result(inv, final, "SUCCESS")
+    assert out["items"][0]["step"] == "b"
+    assert out["next"] == {"argv": ["ndf", "plan", "next", str(two_steps.plan_path), "--from", "a"]}
+
+
+def test_final_result_stopped_restarting_at_the_same_start_names_the_stopped_run(two_steps):
+    # PR 5191 の指摘 r3-2・r3-3・r4-2: 打ち直しの始まりが今回の開始点と同じなら、止まった回の識別子を添えて新しい回を流させる
+    steps = tuple(dataclasses.replace(s, resume="a") if s.id == "b" else s for s in two_steps.plan.steps)
+    inv = dataclasses.replace(two_steps, plan=dataclasses.replace(two_steps.plan, steps=steps), start="a")
+    final = {"status": "stopped", "count": 2, "last": "b", "kind": "fix_limit", "detail": "上限"}
+    out = runner.final_result(inv, final, "SUCCESS")
+    assert out["next"] == {"argv": ["ndf", "plan", "next", str(two_steps.plan_path), "--from", "a", "--after", inv.run_id]}
 
 
 def test_final_result_incomplete_carries_the_gaps_the_step_left(two_steps):

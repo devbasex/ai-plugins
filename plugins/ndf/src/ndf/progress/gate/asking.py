@@ -20,6 +20,7 @@ from typing import Any, Optional
 from filelock import FileLock
 
 from ndf import cli
+from ndf.adapters.github_pulls import pr_url
 from ndf.contracts import limits, result
 from ndf.core import merge_approval
 from ndf.core.plan import units_files
@@ -148,10 +149,6 @@ def sprint_issues(v: run.View) -> list[int]:
     """スプリントの文脈の課題の番号（整数の昇順）。文脈に並びが無ければ空。"""
     ctx = v.context()
     return sorted(int(n) for n in ctx["issues"]) if isinstance(ctx.get("issues"), list) else []
-
-
-def pr_url(repo: Optional[str], number: Optional[int]) -> Optional[str]:
-    return f"https://github.com/{repo}/pull/{number}" if repo and number else None
 
 
 def question(v: run.View, m: run.Move, *, repo: Optional[str] = None, target: Target = Target()) -> Question:
@@ -506,10 +503,15 @@ def _unit_sections(v: run.View, q: Question) -> list[str]:
     stage = v.snap.stage(q.stage)
     if q.gate != DESIGN_GATE or not design_record.applies(v.snap, stage):
         return []
-    done = run.step_progress(v, q.stage).done
-    record = design_record.from_steps(stage, done)
-    report = done["units-check"]
-    warnings = report["warnings"] if isinstance(report.get("warnings"), list) else []
+    progress = run.step_progress(v, q.stage)
+    record = design_record.approval_record(stage, progress)
+    # 手で終えた回答待ちは単位の確かめのステップを流さないので、確かめの警告は無い
+    # 以前のコミットの `units-check` の警告は今回の単位の結果ではないので、載せずに確かめていない旨を明記する
+    if progress.held_finish is not None:
+        warnings = ["手で終えたため、自動の単位の確かめ（units-check）は流していない。警告の有無は未確認"]
+    else:
+        report = progress.done["units-check"] if "units-check" in progress.done else {}
+        warnings = report["warnings"] if isinstance(report.get("warnings"), list) else []
     return [
         "",
         "## レビューの単位",

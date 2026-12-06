@@ -1,6 +1,6 @@
 # #4044 の詳細設計: 通常の起動と再起動も、実行中の行を持つレーンを数える
 
-設計文書 [issue-4044-design.md](./issue-4044-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。言葉の意味は設計文書の「用語」にある。新設する関数が 11 個、シグネチャを変える関数が 4 つあるので、別ファイルにした。シグネチャを変えるのは `subcommand.call`・`hub.restart`・`store.open_existing`・`cli._outcome` である。パスは `plugins/ndf/` からの相対で書く（`docs/specifications/` で始まるパスはリポジトリの根から）。
+設計文書 [issue-4044-design.md](./issue-4044-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。言葉の意味は設計文書の「用語」にある。新設する関数が 13 個、シグネチャを変える関数が 4 つあるので、別ファイルにした。シグネチャを変えるのは `subcommand.call`・`hub.restart`・`store.open_existing`・`cli._outcome` である。パスは `plugins/ndf/` からの相対で書く（`docs/specifications/` で始まるパスはリポジトリの根から）。
 
 ## 地図
 
@@ -44,10 +44,11 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
 | `src/ndf/domains/relay/subcommand.py` | 変更 | NDF のサブコマンドを打つ | `identity` | `subcommand` | 変更: `call` |
 | `src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes` のサブコマンド | `machine`・`launch` | `cli` | 新設: `_cmd_seats` / 変更: `parser`・`_dispatch` |
 | `src/ndf/progress/lane/launch.py` | 変更 | ラッパーの一覧を読む | — | `launch` | 新設: `by_name` / 変更: `wrappers` |
-| `src/ndf/progress/lane/machine.py` | 変更 | マシンの数え方と計画の索引 | `launch`・`store` | `PlanPlace`・`Seated` | 新設: `read_indexed`・`machine_seats` / 変更: `index_plan`・`indexed` |
+| `src/ndf/progress/lane/machine.py` | 変更 | マシンの数え方と計画の索引 | `launch`・`store` | `PlanPlace`・`Seated` | 新設: `read_indexed`・`machine_seats`・`_read_within` / 変更: `index_plan`・`indexed`・`read_peer`（中身だけ） |
 | `src/ndf/progress/plan/run.py` | 変更 | レーンの起動 | `machine`・`store` | `run` | 新設: `_place` / 変更: `launch_lane`・`_relaunch` |
-| `src/ndf/progress/store.py` | 変更 | ステートマシンの DB の保存 | `durable`・`durable_locks` | `store` | 新設: `index_url`・`indexed_url`・`_readonly_engine`・`_try_shared` / 変更: `open_existing` |
+| `src/ndf/progress/store.py` | 変更 | ステートマシンの DB の保存 | `durable`・`durable_locks` | `store` | 新設: `index_url`・`indexed_url`・`_pg_pinned`・`_pg_index`・`_readonly_engine`・`_try_shared` / 変更: `open_existing` |
 | `contracts/limits/relay.seats.json` | 新設 | レーンの名前を読む秒の上限 | — | — | — |
+| `contracts/limits/parallel-run.touches.json` | 変更 | 索引の計画を同時に読む件数（`count`）を足す | — | — | — |
 | `contracts/schemas/io/lanes.args.schema.json` | 変更 | 引数の規約（生成） | — | — | — |
 | `contracts/schemas/io/lanes.result.schema.json` | 変更 | 結果の規約 | — | — | — |
 | `docs/contracts/commands.md` | 変更 | サブコマンドの一覧（生成） | — | — | — |
@@ -272,8 +273,8 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `read_indexed` | `progress/lane/machine.py` | 新設 | `read_indexed(place: PlanPlace, environ: Mapping[str, str] = os.environ) -> PlanLanes` | 索引の 1 件の計画を、Git を起動せず読み取り専用で読む |
-| `machine_seats` | 同上 | 新設 | `machine_seats(listed: Mapping[str, Mapping[str, Any]]) -> Seated` | 索引の計画を読み、実行中の行を持つレーンの名前を作る |
+| `read_indexed` | `progress/lane/machine.py` | 新設 | `read_indexed(place: PlanPlace, environ: Mapping[str, str] = os.environ, until: Optional[float] = None) -> PlanLanes` | 索引の 1 件の計画を、Git を起動せず読み取り専用で読む |
+| `machine_seats` | 同上 | 新設 | `machine_seats(listed: Mapping[str, Mapping[str, Any]], until: Optional[float] = None) -> Seated` | 索引の計画を読み、実行中の行を持つレーンの名前を作る |
 | `index_plan` | 同上 | 変更 | 変えない | 索引をバージョン 2 の形で書く |
 | `indexed` | 同上 | 変更 | 変えない | バージョン 2 の `store_root` と `db` も返す |
 | `_place` | `progress/plan/run.py` | 新設 | `_place(spec: Mapping[str, Any]) -> machine.PlanPlace` | 起動の値から、索引に書く所在を作る |
@@ -282,11 +283,14 @@ docs/specifications/ndf-parallel-machine-plan-limit.md
 - `read_indexed`
   - `place.store_root` か `place.db` が None なら、開かずに `readable` が偽の `PlanLanes` を返す
   - `store.indexed_url(place.db, environ)` が None なら、同じく開かない
-  - 開けるときは `store.open_existing(url, Path(place.store_root), read_only=True)` で開く
-  - 開いた中で `read_view(conn, place.plan_id)` を読み、`lanes_of` を返す。`store.default_url` は評価しない
+  - 計画ごとの締め切りは、触る場所の判定がほかの計画 1 件に使う予算（`store.budget(url, peer_wait)`。`peer_wait` は `parallel-run.touches` の値）である。呼び出し全体の締め切り `until` があれば、早いほうを使う。締め切りを過ぎていれば開かない
+  - 開けるときは、索引の保存先と解いた接続先から `PeerSource` を作り、`read_peer` と共通の読み取り処理 `_read_within(..., read_only=True)` で読む。この処理は `store.open_existing` を計画ごとの締め切りと `keep=False` で開き、読み終えたら保存先のロックを解放する
+  - 開いた中では `read_view(conn, place.plan_id)` だけを読み、`lanes_of` を返す。`read_peer` と違い、更新の検知に使う事象の番号（`last_seq`）は読まない。`store.default_url` は評価しない
   - 読めない計画の鍵は `f"{place.cwd}:{place.plan}"` で、`read_lanes` と同じ形にする
 - `machine_seats`
   - `indexed()` を 1 回だけ呼び、`plan_id` ごとに 1 回 `read_indexed` で読む
+  - 計画どうしの読みは独立しているので、スレッドのプールで同時に読む。同時に読む件数の上限は `parallel-run.touches` の `count` である。接続を待つ計画があっても、ほかの計画の読みは先に進む
+  - `until` を受けたら、すべての `read_indexed` へそのまま渡す
   - 名前は `held_seats(plans, "")` で作る。自分の計画が無いので、除く名前は無い
   - `discover(listed)` は、登録簿で役が conductor の項目から、計画の所在 `(cwd, plan)` を集める。索引に無い所在は読まずに `unreadable` に載せる。読むには計画の ID が要り、ID を求めるには Git の起動が要るためである
   - `legacy` は、上で 1 回呼んだ `indexed()` の結果のうち `store_root` か `db` が None の件数である
@@ -305,9 +309,11 @@ PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"], spec["root"], store.index_
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `read_indexed` | バージョン 1 の索引 | 更新の後、その計画の起動の許可がまだ | `store_root` か `db` が None | 呼び出し元へ返す（読めない計画） | `unreadable` と `legacy`。頼む側の `warnings` に 1 行 | 次の起動の許可が書き直す |
-| `read_indexed` | 接続先を解けない | 頼む側に同じ `NDF_PROGRESS_DB` が無い、相対パスの SQLite | `indexed_url` が None | 同上 | `unreadable` | 計画と同じ `NDF_PROGRESS_DB` を渡す |
+| `read_indexed` | 接続先を解けない | 頼む側に同じ `NDF_PROGRESS_DB` が無い、相対パスの SQLite、起動した側でホストか DB 名が決まらなかった PostgreSQL | `indexed_url` が None | 同上 | `unreadable` | 計画と同じ `NDF_PROGRESS_DB` を渡す |
 | `read_indexed` | DB を読めない | チェックアウトか DB が無い、表のバージョンが違う、バックアップからの復元（`ndf progress restore`）の実行中、接続の失敗 | 今の `_UNREADABLE` の例外 | 同上（`indexed_url` の呼び出しも同じ `try` に入れる） | `unreadable` | DB もファイルも作らない。次の呼び出しで読み直す |
-| `read_indexed` | PostgreSQL の接続が返らない | 届かないホスト | `seats.read` の時間切れ | 全体を読めなかった扱いにする | 頼む側の `warnings` に「打てない」の行 | その回はどの計画も数えない |
+| `read_indexed` | 1 件の計画の読みが、計画ごとの締め切りに届く | 届かないホスト、応答の遅い DB | `StoreBusy`（`_UNREADABLE` に入る） | その計画だけを読めない計画にし、ほかの計画の集計は続ける | `unreadable` | 次の呼び出しで読み直す |
+| `read_indexed` | 呼び出し全体の締め切り `until` を過ぎている | 前の計画の読みが長引いた | 開く前の時刻の比較 | 開かずに読めない計画にする | `unreadable` | 同上 |
+| `machine_seats` を呼ぶ側 | サブコマンド全体が返らない | 計画ごとの締め切りでは止まらない待ち | `seats.read` の時間切れ | 全体を読めなかった扱いにする | 頼む側の `warnings` に「打てない」の行 | その回はどの計画も数えない |
 | `index_plan` | 索引を書けない | ファイルシステムの誤り | `OSError`（今のとおり `admitted`） | 呼び出し元へ返す（起動しない） | 起動のステップの失敗 | 次の周回で打ち直す |
 
 ### 内部のデータと定数
@@ -318,6 +324,7 @@ PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"], spec["root"], store.index_
 | `PlanPlace.db` | 型の項目 `Optional[Mapping[str, Any]]`（`{"url": str, "exact": bool}`） | 同上 | None |
 | `Seated` | 型（`NamedTuple`）: `names: tuple[str, ...]`、`unreadable: tuple[str, ...]`、`legacy: int` | 同上 | — |
 | `INDEX_VERSION` | 定数 | 同上 | 2 |
+| `parallel-run.touches` の `count` | 上限の設定 | `contracts/limits/parallel-run.touches.json` | 4（`machine_seats` が同時に読む計画の数） |
 
 `PlanPlace` の足す 2 項目は省けるので、3 項目で作る既存の呼び出しはそのまま動く。
 
@@ -333,18 +340,20 @@ PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"], spec["root"], store.index_
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `read_indexed` | `read_lanes` | `progress/lane/machine.py` を通読 | 使えない（Git で保存先と ID を解き、`open_store` で開く）。`read_view`・`lanes_of`・`_UNREADABLE` は使う |
+| `read_indexed` | `read_lanes`、`read_peer` | `progress/lane/machine.py` を通読 | `read_lanes` は使えない（Git で保存先と ID を解き、`open_store` で開く）。`read_peer`（#4997）・`lanes_of`・`_UNREADABLE` を使う |
 | `machine_seats` | `machine_plans`、`held_seats`、`discover` | 同上 | `held_seats`・`discover` を使う。`machine_plans` は `read_lanes` を呼ぶので使えない |
 | `_place` | `PlanPlace` を作る 2 か所 | `grep -n "PlanPlace" src/ndf/progress/plan/run.py` | 2 か所で同じ引数になるので 1 つにする |
 
 PR https://github.com/devbasex/ai-plugins/pull/4997 （計画が重なりを判定する「触る場所」をファイル単位にする実装）は、ほかの計画の読み方も変える。`store.open_existing` に締め切りの引数を足し、`machine.py` にほかの計画を読む関数 `read_peer` を足す。この PR が先にマージされたら、`read_indexed` は別の読み方を作らず、その `open_existing` と `read_peer` を土台にする（設計文書の「影響と危険」）。
 
+#4997 は 2026-12-01 に main へマージされた。そのため `open_existing` は `open_existing(url, root, deadline=None, keep=True, read_only=False)` の 1 つにまとめ、読み取り専用の SQLite も #4997 の `_sqlite_existing` の流れで開く（実ファイルを先に確かめ、保存先と `<実ファイル>.lock` の共有のロックを待たずに取り、`mode=ro` で開いて `BEGIN` で始める）。`read_peer` と `read_indexed` は、DB を開いて締め切りの中で読む部分（`_read_within`）を共有する。`_read_within` は `open_existing` を `keep=False` で開き、`read_only` を渡す。`read_peer` は書き込みのできる通常の開き方で、更新の検知に使う事象の番号も読む。`read_indexed` は読み取り専用で開き、畳み込みだけを読む。索引から読む計画 1 件につき `SELECT MAX(seq)` をレーンの数 + 1 回増やさないためである。締め切りに届いた読み（`StoreBusy`）は `_UNREADABLE` に入るので、その計画だけが読めない計画になる。
+
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `read_indexed` | 頼む側に `NDF_PROGRESS_DB` が無くても、別の DB を指していても、索引の `db` の DB を読む | 承認や回答を待つ行も実行中に数える | バージョン 1・解けない接続先は開かない（`open_existing` の呼び出し 0 回）。DB の無い保存先は読めない計画になり、ファイルを作らない |
-| `machine_seats` | 両方が読める計画で、起動の許可の `held_seats` と同じ名前になる | `indexed` は 1 回、同じ `plan_id` は 1 回だけ読む。索引 0 件は空 | 登録簿の conductor の行にだけある計画は `unreadable` で、名前に含めない |
+| `read_indexed` | 頼む側に `NDF_PROGRESS_DB` が無くても、別の DB を指していても、索引の `db` の DB を読む。事象の番号は読まない | 承認や回答を待つ行も実行中に数える | バージョン 1・解けない接続先は開かない（`open_existing` の呼び出し 0 回）。DB の無い保存先は読めない計画になり、ファイルを作らない。全体の締め切りを過ぎていれば開かない |
+| `machine_seats` | 両方が読める計画で、起動の許可の `held_seats` と同じ名前になる。独立した計画を同時に読み、`until` を各計画へ渡す | `indexed` は 1 回、同じ `plan_id` は 1 回だけ読む。索引 0 件は空 | 登録簿の conductor の行にだけある計画は `unreadable` で、名前に含めない |
 | `index_plan`・`indexed` | バージョン 2 で書き、読み戻せる。同じ中身は書き直さない | 相対の SQLite の URL は実ファイルの絶対パスで残る。バージョン 1 は起動の許可が数え、次の許可でバージョン 2 になる | `db` の形が違えば None。認証情報がファイルに無い |
 | `_place` | 行を始める起動と、シートが無い続きの起動の打ち直しが、同じ形の索引を書く | — | — |
 
@@ -356,7 +365,7 @@ PR https://github.com/devbasex/ai-plugins/pull/4997 （計画が重なりを判�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `index_url` | `progress/store.py` | 新設 | `index_url(url: str) -> dict[str, Any]` | 索引に書く接続先 `{"url", "exact"}` を、認証情報を除いて作る |
+| `index_url` | `progress/store.py` | 新設 | `index_url(url: str, environ: Mapping[str, str] = os.environ) -> dict[str, Any]` | 索引に書く接続先 `{"url", "exact"}` を、起動した側の環境で確定させ、認証情報を除いて作る |
 | `indexed_url` | 同上 | 新設 | `indexed_url(db: Mapping[str, Any], environ: Mapping[str, str]) -> Optional[str]` | 索引の接続先から、開いてよい URL を解く |
 | `open_existing` | 同上 | 変更 | `open_existing(url: str, root: Path, read_only: bool = False) -> Store` | `read_only` なら、読み取り専用で開き、書き込み中の接続も、バックアップからの戻し（`ndf progress restore`）の終わりも待たない |
 | `_readonly_engine` | 同上 | 新設 | `_readonly_engine(path: Optional[Path], url: str) -> sa.Engine` | SQLite と PostgreSQL の読み取り専用の Engine を作る |
@@ -364,13 +373,21 @@ PR https://github.com/devbasex/ai-plugins/pull/4997 （計画が重なりを判�
 
 - `index_url`
   - SQLite: `durable.SQLITE_PREFIX` に `sqlite_path(url)` の実ファイルのパスを続けた URL で、`exact` は真
-  - PostgreSQL: パスワードと、キー名の小文字に `SECRET_QUERY_KEYS` のどれかを含むクエリを除く。ほかのクエリは残す。除いたものが無ければ `exact` は真
+  - `environ` は索引を書くプロセス（起動の許可）の環境である。読む側の環境は使わない
+  - PostgreSQL: 接続を開くプロセスが違えば `PGHOST` などの値も変わるので、計画を起動した側で接続先を確定させる（`_pg_pinned`）
+    - URL にもクエリ（`host`・`port`・`user`・`dbname`）にも無いホスト・ポート・ユーザー・DB 名を、`environ` の `PGHOST`・`PGPORT`・`PGUSER`・`PGDATABASE` で補う。補った値はクエリに入れる（ソケットのディレクトリを URL のホスト欄に入れると、読み直すと DB 名の一部になる。PR 5080 の r4-4）
+    - ホストが 1 つで、ポートがどこにも無ければ、クエリに `port=5432`（libpq の既定）を入れる（読む側の `PGPORT` で変わらないように。r4-3）。ホストが複数なら SQLAlchemy が `port` を必ず明示して渡すので、補わない
+    - `PG_VERIFY` のキー（`sslmode`・`sslrootcert`・`channel_binding`・`hostaddr`・`service` など、サーバーの検証と接続先の選び方を決める秘密でない設定）が無ければ、`environ` の対応する変数（`PGSSLMODE` など）で補う（r4-2）
+    - ホストか DB 名が決まらなければ補わずに書き、`indexed_url` が開かない
+  - PostgreSQL: そのうえで、パスワードと、`PG_QUERY_KEYS`（接続先の 4 つのキーと `PG_VERIFY` のキー）に無いクエリを除く（`_pg_index`）。自由形式のクエリ（`options` など）は認証情報を持ちうるので残さない（PR 5080 の r3-1）。除いたものが無ければ `exact` は真
   - URL は `sa.engine.URL.create(...)` で組み直し、`render_as_string(hide_password=False)` で文字列にする。`URL.set(password=None)` はパスワードを除かないので使わない（SQLAlchemy で確かめた。2026-12-01）
   - 事後条件: 返す値に認証情報が無い。同じ接続先の URL は、クエリの順が違っても同じ文字列になる
 - `indexed_url`
   - SQLite の `db["url"]` のファイルのパスが絶対パスでなければ None（`sqlite_path` に渡すと、呼んだ側の作業ディレクトリで解けてしまう）
-  - `exact` が真なら `db["url"]`
-  - 偽なら、`environ` の `NDF_PROGRESS_DB` があり、その `index_url(...)["url"]` が `db["url"]` と一致するときだけ、変数の値を返す。ほかは None
+  - PostgreSQL の `db["url"]` にホストか DB 名が無ければ None（起動した側で確定できなかった接続先は、頼む側の環境で別の DB に解けてしまう）
+  - `exact` が真なら `db["url"]`。`environ` では補わない
+  - `environ` は索引を読むプロセス（頼む側）の環境である。使うのは、次の `exact` が偽のときだけである
+  - `exact` が偽なら、`environ` の `NDF_PROGRESS_DB` を `environ` で補い（`_pg_pinned`）、除いた値（`_pg_index`）を `db["url"]` と比べる。一致し、かつ除いたキーがどれも `PG_SAFE_DROP`（パスワード・`sslpassword`・クライアント証明書・`application_name` など、サーバーの検証を変えないキー）にあるときだけ、補った値（認証情報を含む）を返す。ほかは None
 - `open_existing`
   - `read_only` が偽なら今のまま
   - 真でも、保存先の形・実ファイルの有無・表のバージョンの確認は、今と同じ 1 か所のコードを通り、同じ例外になる
@@ -382,7 +399,7 @@ PR https://github.com/devbasex/ai-plugins/pull/4997 （計画が重なりを判�
   - SQLite: `creator` で `sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=0)` を開き、`isolation_level = None` にして、`begin` で `BEGIN`（DEFERRED）を打つ。`PRAGMA journal_mode` は打たない
   - PostgreSQL（`path` が None）: `durable.sa_url(url)` で開き、`begin` で `SET TRANSACTION READ ONLY` を打つ
 - `_try_shared`
-  - `durable.open_lock_file(path)` を開く
+  - 既にあるロックのファイルを読み取りで開く（`durable.open_lock_file` は追記で開いてファイルを作るので使わない。PR 5080 の r3-5）。開けなければ `StoreNotReady`
   - `durable_locks.try_flock(handle, fcntl.LOCK_SH)` が偽なら、閉じて `durable.StoreInUse`
 
 `open_store`・`transaction`・`db_lock`・`_sqlite_engine` と `core/durable.py` は変えない。
@@ -402,6 +419,7 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 | --- | --- | --- | --- | --- | --- | --- |
 | `index_url`・`indexed_url` | URL を読めない | 壊れた `NDF_PROGRESS_DB` か索引 | `sqlite_path` の `UnsupportedUrl`（`make_url` より先に呼ぶ） | 呼び出し元へ返す | 本文に URL を出さない | `read_indexed` は読めない計画にする |
 | `open_existing` | 保存先か DB が無い、表のバージョンが違う | 消えたチェックアウト、移行の前 | 今の確認 | 呼び出し元へ返す | `StoreNotReady`・`StoreFormatNewer` | 何も作らず、ロックを放す |
+| `_try_shared` | ロックのファイルが無い・開けない | DB の実ファイルだけが残ったチェックアウト | `open` の `OSError` | 呼び出し元へ返す | `StoreNotReady` | ファイルを作らない。読めない計画にする |
 | `_try_shared` | 戻しがロックを排他で持つ | `ndf progress restore` の最中 | `try_flock` が偽 | 呼び出し元へ返す | `StoreInUse` | 待たない。次の呼び出しで読む |
 | `_readonly_engine` | 読み取り専用で開けない | ディレクトリに書けず `-shm` が無い、権限が無い | `sqlite3.OperationalError` を `_translated` が包む | 呼び出し元へ返す | `StoreUnreachable`。ただし SQLite の例外の文言がロックの取り合い（`database is locked` など、`_translated` が今 `StoreBusy` に分ける文言）なら `StoreBusy` | 書き込み側の接続が開き直した後に読める |
 
@@ -409,7 +427,7 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `SECRET_QUERY_KEYS` | 定数 | `progress/store.py` | `("password", "secret", "token")` |
+| `PG_QUERY_KEYS` | 定数 | `progress/store.py` | `PG_PINNED` のクエリのキー（`host`・`port`・`user`・`dbname`） |
 
 ### 既存の部品の再利用
 
@@ -424,8 +442,8 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `index_url` | SQLite は絶対パス、認証情報の無い PostgreSQL は `exact` が真 | 相対パス・シンボリックリンクは実ファイルになる。同じキーのクエリが 2 つでも落ちない。`sslpassword` を除く | 読めない URL は `UnsupportedUrl` |
-| `indexed_url` | `exact` が真なら `db["url"]`。パスワードだけが違う同じ接続先は変数の値 | クエリの `host` だけが違う DB は None | 変数が無い・相対パスの SQLite は None |
+| `index_url` | SQLite は絶対パス、認証情報の無い PostgreSQL は `exact` が真。URL に無いホストと DB 名は `PGHOST`・`PGDATABASE` でクエリに補う。`PGSSLMODE` などの検証の設定もクエリに補って残す | 相対パス・シンボリックリンクは実ファイルになる。同じキーのクエリが 2 つでも落ちない。`sslpassword` を除く。ポートがどこにも無ければ `port=5432`。`PGHOST` のソケットのディレクトリはクエリの `host` に入る | 読めない URL は `UnsupportedUrl` |
+| `indexed_url` | `exact` が真なら `db["url"]`（読む側の `PGPORT` で変わらない）。パスワードだけが違う同じ接続先は変数の値 | クエリの `host` だけが違う DB は None。頼む側の `PGHOST` で補うと別の接続先になる変数は None。`sslmode` などの検証の設定が索引と違う変数と、検証に関わるか分からないクエリを持つ変数は None | 変数が無い・相対パスの SQLite・ホストか DB 名の無い PostgreSQL は None |
 | `open_existing`（`read_only=True`） | 書き込みを開いたままの接続があっても、確定済みの行を読む | 検査をした日時の目印が古い DB を読み取り専用で開いても、目印・バックアップ・表が変わらない | 表か実ファイルが無ければ `StoreNotReady` でファイルを作らない。戻しのロックがあれば待たずに `StoreInUse` |
 
 接続先と開き方のテストは `tests/progress/test_store_sqlite.py`、索引を通した確認は `tests/progress/test_lane_machine.py` に置く。
@@ -449,7 +467,7 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 
 索引の形は、次のように書く。
 
-- 形は `{"version": 2, "plan_id", "cwd", "plan", "store_root", "db": {"url", "exact"}}`。`db.url` は、SQLite が実ファイルの絶対パスの URL、PostgreSQL がパスワードと認証情報のクエリを除いた接続先である
+- 形は `{"version": 2, "plan_id", "cwd", "plan", "store_root", "db": {"url", "exact"}}`。`db.url` は、SQLite が実ファイルの絶対パスの URL、PostgreSQL が、起動の許可のプロセスの環境で補ったうえで、パスワードと、接続先とサーバーの検証を決めないクエリを除いた接続先である
 - 起動の許可はバージョンによらず数える。`ndf lanes seats` はバージョン 1 を開かず、次の起動の許可がバージョン 2 に書き直す
 - 確定仕様の今の記述 `{"version": 1, "cwd", "plan"}` は `plan_id` を欠いている。この記述も、この形へ直す
 

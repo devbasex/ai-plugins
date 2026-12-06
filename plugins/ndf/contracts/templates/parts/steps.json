@@ -11,6 +11,23 @@
       "run": ["ndf", "route", "repeat", "--result", "{state_dir}/test.json", "--log", "{state_dir}/test-causes.jsonl"],
       "next": "fix"
     },
+    "lint": {
+      "id": "lint",
+      "run": ["ndf", "route", "lint", "--result", "{state_dir}/lint.json", "--log-dir", "{state_dir}/lint-logs", "--causes-log", "{state_dir}/lint-causes.jsonl"],
+      "on_cause": {"check_failed": "lint-repeat"},
+      "verifies": ["lint-fix"]
+    },
+    "lint-repeat": {
+      "id": "lint-repeat",
+      "run": ["ndf", "route", "repeat", "--result", "{state_dir}/lint.json", "--log", "{state_dir}/lint-causes.jsonl"],
+      "next": "lint-fix",
+      "resume": "lint"
+    },
+    "lint-fix": {
+      "id": "lint-fix",
+      "run": ["{{worker}}", "lint-fix"],
+      "next": "lint"
+    },
     "design-check": {
       "id": "design-check",
       "run": ["ndf", "records", "design", "check", "--result", "{state_dir}/design-check.json", "--base", "{{base}}", "--remote", "{{remote}}"],
