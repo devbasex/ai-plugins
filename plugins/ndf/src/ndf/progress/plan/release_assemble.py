@@ -349,6 +349,16 @@ def _numbers_of_all(requests: Mapping[str, lane.Request], keys: Sequence[str]) -
     return sorted({n for key in keys for n in numbers_of(requests[key])})
 
 
+def pin_of(number: int, head: str) -> str:
+    """スプリントの PR の固定の書式（`<番号>@<SHA>`）。CD へ渡す `prs` の 1 件。"""
+    return f"{number}@{head}"
+
+
+def pinned_number(pin: Any) -> int:
+    """固定の書式（`<番号>@<SHA>`）の `pin` から PR の番号を読む（`pin_of` の逆）。"""
+    return int(str(pin).partition("@")[0])
+
+
 def bundle_of(requests: Mapping[str, lane.Request], batch: Sequence[str], pulls: Mapping[int, Optional[Mapping[str, Any]]]) -> Bundle:
     """照会した PR の状態と HEAD から、出し直させるリクエスト・`prs`・残すリクエストを分ける（I2）。
 
@@ -371,7 +381,7 @@ def bundle_of(requests: Mapping[str, lane.Request], batch: Sequence[str], pulls:
             if why is not None:
                 returned[key] = why
                 break
-            pins.append(f"{number}@{heads[str(number)]}")
+            pins.append(pin_of(number, heads[str(number)]))
         else:
             prs.extend(p for p in pins if p not in prs)
     return Bundle(tuple(prs), returned, tuple(k for k in batch if k not in returned))
@@ -900,7 +910,7 @@ def _bundle_sent(branch: str, started: Mapping[str, Any]) -> bool:
     numbers = branch_strategy.bundle_numbers(branch)
     if numbers is None:
         return True
-    sent = {int(str(p).split("@", 1)[0]) for p in valued(started, "prs", [])}
+    sent = {pinned_number(p) for p in valued(started, "prs", [])}
     return set(numbers) <= sent
 
 

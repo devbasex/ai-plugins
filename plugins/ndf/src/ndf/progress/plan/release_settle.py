@@ -469,7 +469,7 @@ def _pinned_numbers(started: Optional[Mapping[str, Any]]) -> set[int]:
     """開始の記録の `prs`（`<番号>@<SHA>`）が載せた PR の番号。記録が無いか `prs` のキーが無い世代（この時点より前に書かれた世代）は空。"""
     if started is None or "prs" not in started:
         return set()
-    return {int(str(pin).partition("@")[0]) for pin in started["prs"]}
+    return {ra.pinned_number(pin) for pin in started["prs"]}
 
 
 def _landing_of(got: Optional[Mapping[str, Any]]) -> Optional[str]:
