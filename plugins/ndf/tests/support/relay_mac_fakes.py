@@ -106,6 +106,13 @@ class _Mac:
             found = any(s == keychain.service_name(config_dir) for _, s in self.items)
         return self._res("exists", keychain.Result("ok") if found else keychain.Result("not_found", code=44))
 
+    def mark_of(self, config_dir, environ, seconds):
+        from ndf.adapters import keychain
+
+        key = self._key(config_dir, environ)
+        ok = keychain.Result("ok", value=self.marks.get(key, "")) if key in self.items else keychain.Result("not_found", code=44)
+        return self._res("mark_of", ok)
+
     def has(self, config_dir, environ) -> bool:
         return self._key(config_dir, environ) in self.items
 
@@ -117,7 +124,7 @@ def mac_fixture(tmp_path, monkeypatch):
 
     fake = _Mac()
     monkeypatch.setattr(account_files, "keeps_in_keychain", lambda: True)
-    for fn in ("read", "write", "delete", "exists"):
+    for fn in ("read", "write", "delete", "exists", "mark_of"):
         monkeypatch.setattr(account_files.keychain, fn, getattr(fake, fn))
     login = _Login()
     monkeypatch.setattr(account_login, "_claude", lambda: "claude")

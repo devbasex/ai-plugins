@@ -33,6 +33,9 @@ _ACCOUNT_OK = re.compile(r"[A-Za-z0-9._-]+")
 _KINDS = {36: "locked", 128: "denied", 51: "denied", 44: "not_found", 45: "duplicate"}
 _HEX = re.compile(r"(?:[0-9a-fA-F]{2})+")
 _MARK_OK = re.compile(r"[0-9a-f]{1,64}")
+# `find-generic-password`（`-g`・`-w` なし）が標準出力へ書く属性のうち generic attribute（`-G` の値）の行。
+# 印字できる値は `"gena"<blob>="値"`、できない値は `"gena"<blob>=0x16進  "..."`、無ければ `"gena"<blob>=<NULL>`
+_GENA = re.compile(r'^\s*"gena"<blob>=(?:0x(?P<hex>(?:[0-9A-Fa-f]{2})+)|"(?P<text>[^"\n]*)"|<NULL>)', re.MULTILINE)
 
 # 既定の Keychain のパス。引けた値か、引けなかった時刻のどちらかを持つ
 _default_path: Optional[Path] = None
@@ -176,11 +179,45 @@ def write(
     return Result(got.kind, code=got.code, seconds=got.seconds)
 
 
-def delete(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Optional[str] = None) -> Result:
-    """主キーの項目だけを 1 回の起動で消す。見つからなければ消えているとして `ok`（打ち直しても結果が変わらない）。
+def mark_of(config_dir: str, environ: Mapping[str, str], seconds: float) -> Result:
+    """主キーの項目の識別子（generic attribute）を読む（値は読まない）。あれば `ok` で `value` に識別子（付いていなければ空文字）、
+    無ければ `not_found`。属性の出力に識別子の行が無いか読めなければ `failed`。
 
-    `mark` を渡すと、その識別子の付いた項目だけを消す（識別子の違う項目は見つからないものとして残す）。"""
-    args = ["delete-generic-password", "-a", account_name(environ), "-s", service_name(config_dir), *_mark_args(mark)]
+    `security` は `-a` と `-s` がそろうと主キーとみなし、`-G` を検索の条件から外す（Apple の `keychain_find.c` の
+    `find_first_generic_password`）。識別子で項目を選べないので、主キーの項目の属性を読んで比べる。"""
+    got = _run(["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)], None, seconds)
+    if got.kind != "ok":
+        return got
+    m = _GENA.search(got.value)
+    if m is None:
+        return Result("failed", code=got.code, seconds=got.seconds)
+    value = m.group("text") or ""  # noqa: NDF501 外部コマンド: `<NULL>`（識別子が付いていない）は空文字
+    if m.group("hex") is not None:
+        value = _utf8(bytes.fromhex(m.group("hex"))) or ""  # noqa: NDF501 外部コマンド: UTF-8 で読めない識別子はどの世代とも一致しない空文字
+    return Result("ok", value=value, code=got.code, seconds=got.seconds)
+
+
+def _item_carries(config_dir: str, environ: Mapping[str, str], seconds: float, mark: str) -> Result:
+    """主キーの項目に `mark` の識別子が付いていれば `ok`、無いか識別子が違えば `not_found`、確かめられなければその結果。"""
+    _mark_args(mark)  # 識別子の形を確かめる
+    got = mark_of(config_dir, environ, seconds)
+    if got.kind == "ok" and got.value != mark:
+        return Result("not_found", code=got.code, seconds=got.seconds)
+    return got
+
+
+def delete(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Optional[str] = None) -> Result:
+    """主キーの項目だけを消す。見つからなければ消えているとして `ok`（打ち直しても結果が変わらない）。
+
+    `mark` を渡すと、主キーの項目の識別子を読んで（`mark_of`）同じときだけ消す（起動は 2 回）。識別子の違う項目は消さずに
+    `ok`（見つからないものとして残す）。`-G` は主キーとそろうと検索の条件から外れるので、削除の引数には渡さない。
+    読んでから消すまでの間は、呼び手が登録の排他を持つ。"""
+    if mark is not None:
+        got = _item_carries(config_dir, environ, seconds, mark)
+        if got.kind != "ok":
+            return Result("ok", code=got.code, seconds=got.seconds) if got.kind == "not_found" else got
+        seconds -= got.seconds
+    args = ["delete-generic-password", "-a", account_name(environ), "-s", service_name(config_dir)]
     got = _run(args, None, seconds)
     kind = "ok" if got.kind == "not_found" else got.kind
     return Result(kind, code=got.code, seconds=got.seconds)
@@ -189,11 +226,11 @@ def delete(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Op
 def exists(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Optional[str] = None) -> Result:
     """項目を引く（値は読まない）。見つかれば `ok`、無ければ `not_found`。
 
-    `mark` が無ければサービス名だけで引き、`environ` は使わない。あれば主キーとその識別子で引く（その識別子の項目があるか）。"""
-    args = ["find-generic-password", "-s", service_name(config_dir)]
+    `mark` が無ければサービス名だけで引き、`environ` は使わない。あれば主キーの項目の識別子を読んで比べる（`-G` は主キーと
+    そろうと検索の条件から外れるため）。その識別子の項目があれば `ok`。"""
     if mark is not None:
-        args = ["find-generic-password", "-a", account_name(environ), "-s", service_name(config_dir), *_mark_args(mark)]
-    got = _run(args, None, seconds)
+        return _item_carries(config_dir, environ, seconds, mark)
+    got = _run(["find-generic-password", "-s", service_name(config_dir)], None, seconds)
     return Result(got.kind, code=got.code, seconds=got.seconds)
 
 

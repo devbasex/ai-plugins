@@ -626,16 +626,27 @@ def check_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[t
     return None if refused is None else _removal_failure(refused, name)
 
 
-def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> Union[bool, tuple[str, str]]:
-    """本登録の項目のうち、今の登録の世代の識別子が付いたものだけを消す（`security` の起動は 1 回）。
+def purge_item(store: Path, name: str, environ: Mapping[str, str]) -> Optional[tuple[str, str]]:
+    """本登録の項目を、今の登録の確定が作ったと確かめられたときだけ消す。消せたか項目が無ければ None、止まれば (原因の種類, 文)。
 
-    削除そのものを識別子で絞るので、同じサービス名でアカウント名か識別子の違う項目には触れず、事前の照会も打たない。
-    この登録の項目を消せたか、もう無ければ真。世代が識別子に使えない（旧い登録・壊れた登録）なら項目を絞れないので、
-    消さずに偽（項目は残る）。失敗なら (原因の種類, 文)。"""
-    mark = _own_mark(store, name)
-    if mark is None:
-        return False
-    got = account_files.item_delete(_target(store, name, environ), mark=mark)
-    if not isinstance(got, str) and (got.kind == "ok" or account_files.item_missing(got)):
-        return True
-    return _removal_failure(got, name)
+    確かめは項目そのものの識別子で行う（`security` の起動は、識別子を読む 1 回と消す 1 回）。`security` は `-a` と `-s` が
+    そろうと `-G` を検索の条件から外すので、識別子を削除の条件に渡しても項目を絞れない。識別子が今の登録の世代と違う・付いて
+    いない・登録の世代が識別子に使えない（旧い登録・壊れた登録）ときは、利用者が作り直した項目かもしれないので、項目にも登録
+    にも触れずに止まる（自動で消すのは NDF が作ったものだけ。Value 6）。読んでから消すまでは、呼び手が登録の排他を持つ。"""
+    target = _target(store, name, environ)
+    got = account_files.item_mark(target)
+    if account_files.item_missing(got):
+        return None
+    if isinstance(got, str) or got.kind != "ok":
+        return _removal_failure(got, name)
+    if got.value == "" or got.value != _own_mark(store, name):
+        service = account_files.item_key(target)["service"]
+        return (
+            "refused",
+            f"Keychain の項目（サービス名 {service}）がこの登録の確定で作られたと確かめられない（識別子が違うか無い）。"
+            f"項目にも登録にも触れていない。キーチェーンアクセスで項目を確かめ、不要なら消してから ndf relay account remove {name} をやり直す",
+        )
+    deleted = account_files.item_delete(target)
+    if not isinstance(deleted, str) and (deleted.kind == "ok" or account_files.item_missing(deleted)):
+        return None
+    return _removal_failure(deleted, name)
