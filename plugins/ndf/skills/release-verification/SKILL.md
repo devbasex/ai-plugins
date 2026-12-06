@@ -185,7 +185,8 @@ ndf loop acceptance show --issue <新方式の Issue>... --release <記録の PR
 まとめの PR はリリース記録も対応の記録も持たないので、課題の集め方と受け入れ条件の読み方を次のように変える。
 
 **対象の課題は、このスプリントの PR の本文から集める。** 文脈の `pr`（まとめの PR に入れたスプリントの PR）を
-`ndf release-steps records --pr <スプリントの PR> --pr-body-only` で読み、信用する本文が参照する課題の番号を集める。
+`ndf release-steps records --pr <スプリントの PR> --pr-body-only --merged-commit` で読み、信用する本文が参照する課題の番号を集める。
+`--merged-commit` を付けると、本文と一緒にスプリントの PR のマージのコミットも返る（下の手順 4 で使う）。
 集め方は、閉じる担当が使う `progress-tracking` の手順 2 と同じである。まとめの PR の本文や対応の記録からは集めない。
 
 **受け入れ条件は、反映コミット（まとめの PR が本番へ入ったコミット）の時点の要求仕様書から読む。** 手順 2 の
@@ -219,7 +220,7 @@ ndf loop acceptance show --issue <新方式の Issue>... --release <記録の PR
    `ndf records requirements show --issue <番号>... --ref <削除コミット>^ --out <作業の保存先>/requirements`
 4. 3 で削除コミットが 0 件の番号は、スプリントの PR がまとめの PR より先に本番へ入っていた場合がある。組み立ての前に本番へ
    入っていたスプリントの PR はまとめの PR に含めず、結果だけを同じまとめの PR の番号で記録するので、削除コミットは 3 の範囲に無い。
-   スプリントの PR のマージのコミットは、課題を集めるときに読んだ `records --pr-body-only` の出力の `bodies[0].merged_commit` にある
+   スプリントの PR のマージのコミットは、課題を集めるときに読んだ `records --pr-body-only --merged-commit` の出力の `bodies[0].merged_commit` にある
    （PR を照会し直さない）。値があり、そのコミットが反映の直前の本番から辿れる
    （`git merge-base --is-ancestor <マージのコミット> <反映コミット>^` が成功する）なら、範囲を
    `<マージのコミット>^..<マージのコミット>`（そのスプリントの PR が本番へ持ち込んだコミット）に替えて、3 と同じ `git log` と読み取りを行う

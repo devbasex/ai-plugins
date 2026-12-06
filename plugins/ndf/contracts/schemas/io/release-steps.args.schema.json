@@ -762,6 +762,10 @@
           "type": "boolean",
           "description": "リリース記録を選ばず、--pr の PR の本文だけを返す（デプロイを飛ばした経路）"
         },
+        "--merged-commit": {
+          "type": "boolean",
+          "description": "--pr-body-only で本文を PR として読み、マージのコミットも返す"
+        },
         "--landed": {
           "type": "boolean",
           "description": "--pr を本番へマージした版上げの PR として読み、バージョン・含めた PR・そのバージョンのリリース記録を持つ PR を返す"

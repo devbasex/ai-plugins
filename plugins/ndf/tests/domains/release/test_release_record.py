@@ -588,7 +588,12 @@ def test_records_outputs_match_the_one_definition_the_reader_checks() -> None:
         {n: Authored("octocat", "OWNER", "Closes #3") for n in (11, 12)},
         pull(11, merged=True)._replace(merge_sha="m" * 40),
     )
-    for got in (_read(hub, bodies=True), _read(hub, version="main def5678"), record_read.pr_body_only(hub, 11)):
+    for got in (
+        _read(hub, bodies=True),
+        _read(hub, version="main def5678"),
+        record_read.pr_body_only(hub, 11),
+        record_read.pr_body_only(hub, 11, merged_commit=True),
+    ):
         assert contracts.schema_errors(got, RECORDS_OUTPUTS) == []
     assert contracts.schema_errors({**_read(hub), "command": "read"}, RECORDS_OUTPUTS) != []
 
@@ -746,7 +751,7 @@ def test_records_cli_reads_the_release_and_stops_on_an_unknown_writer(
 
 def test_records_cli_pr_body_only_refuses_a_selection(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     hub = _records_hub()
-    hub.pulls[11] = pull(11, body="Closes #9")
+    hub.bodies_of = {11: Authored("octocat", "OWNER", "Closes #9")}
     code, out = _records_cli(monkeypatch, capsys, hub, "--pr-body-only")
     assert code == 0 and out["outputs"]["bodies"][0]["number"] == 11
     code, out = _records_cli(monkeypatch, capsys, hub, "--pr-body-only", "--version", "main abc1234")
