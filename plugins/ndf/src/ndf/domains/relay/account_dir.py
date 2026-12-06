@@ -84,6 +84,7 @@ RELOGIN_REASONS = ("no_refresh", "identity_mismatch", "legacy_config")
 REASONS = {
     "no_credentials": "認証ファイルが無いか読めない。ndf relay account add {name} で登録し直す",
     "no_refresh": "リフレッシュトークンが空。ndf relay account add {name} で登録し直す",
+    account_files.KEYCHAIN_UNAVAILABLE: "Keychain を読めない（ロック・拒否・応答なし）。Keychain のロックを解除し、アクセスを許可すると次の起動で使う",
     "account_unreadable": "アカウントの .claude.json が無いか壊れている。ndf relay account add {name} で登録し直す",
     "identity_mismatch": "アカウントの .claude.json の本人が登録と違う。ndf relay account add {name} で登録し直す",
     "legacy_config": "旧形式の .config.json が残っている。ndf relay account add {name} で登録し直す",
@@ -190,8 +191,9 @@ class Refused(str):
     """`check_account` の失敗の返り。値は理由の符号（`str` として比べられる）。
 
     `items` は判定に当たった項目名（値を含まない）、`stamps` はその判定に使った源の `stat_stamp`
-    （アカウント側の認証ファイルと設定ファイル。`effective_env` まで進んだときはその `Resolved.stamps` も）。
-    `ready` の `Probe.stamps` が失敗でも判定に使った `stamps` を持てるように、設定を読み直さずに渡す。"""
+    （アカウント側の設定ファイル。`effective_env` まで進んだときはその `Resolved.stamps` も）。資格情報の源のスタンプは
+    `ready` が `credential_stamps` で取って足す。`ready` の `Probe.stamps` が失敗でも判定に使った `stamps` を持てるように、
+    設定を読み直さずに渡す。"""
 
     items: list[str]
     stamps: dict[str, Optional[tuple]]
@@ -706,7 +708,9 @@ def check_account(
     使えなければ最初に外れた理由の符号を `Refused`（`str`）で返す。`Refused` は判定に当たった項目名と使った源の `stamps` を持つ。
     アカウントの設定ディレクトリは `target`（保存先の対象）が指す。"""
     account = Path(target.config_dir)
-    own = {**credential_stamps(account), str(config_file(account, True)): stat_stamp(config_file(account, True))}
+    # 資格情報の源のスタンプは `ready` の `_probe_stamps` が取る。起動の直前の `prepare` は判定を使い回さないので、
+    # ここで取ると macOS で既定の Keychain のパスを引く `security` を余分に起動するだけになる
+    own = {str(config_file(account, True)): stat_stamp(config_file(account, True))}
     local = check_local(store, account, shared_file)
     if isinstance(local, str):
         return Refused(local, stamps=own)

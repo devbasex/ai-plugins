@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping, NamedTuple, Optional, Sequence
@@ -41,7 +42,7 @@ class LaunchCache(NamedTuple):
 
     stamps: dict[str, Optional[tuple]]
     result: Optional[str]
-    at: float = 0.0  # 判定を作った時刻（`time.monotonic()`。macOS の読み直しの比べに使う）
+    at: float = 0.0  # 判定のために読み始めた時刻（`time.monotonic()`。macOS の読み直しの比べに使う）
 
 
 @dataclass
@@ -193,8 +194,9 @@ class Reader:
             held = self._held_until(generations, now)
             usable = {n: a for n, a in accs.items() if not a.needs_relogin and n not in held}
             self.inputs.names = tuple(usable)
-            self.inputs.launch = {n: self._probe(a, self.inputs.launch.get(n)) for n, a in usable.items()}
+            launch = self._start_probes(usable)
             self.inputs.fallback = self._fallbacks(self.inputs.fallback)
+            self.inputs.launch = launch()
             self.inputs.tried = frozenset(self.tried)
         return self.inputs
 
@@ -249,10 +251,28 @@ class Reader:
         same = all(cli_floor.resolve(CLAUDE, {} if p is None else {"PATH": p}, self.cwd) == e for p, e in exes.items())
         return same and environ_of().get("PATH") == base
 
+    def _start_probes(self, usable: Mapping[str, reg.Account]) -> Callable[[], dict[str, LaunchCache]]:
+        """候補の判定を始め、結果を受け取る関数を返す。
+
+        macOS は Keychain の項目の読み取りが 1 件で最大 `relay.keychain` 秒止まりうるので、名前ごとにスレッドで並べて打つ。
+        応答しない項目があっても、ほかの候補と呼び手の従量の接続の判定はその待ちに並んで進み、遅れは名前の数によらず 1 回の待ちで済む。
+        Linux はファイルを読むだけなので、これまでどおり順に打つ。"""
+        old = self.inputs.launch
+        if not account_files.keeps_in_keychain() or len(usable) < 2:
+            got = {n: self._probe(a, old.get(n)) for n, a in usable.items()}
+            return lambda: got
+        pool = ThreadPoolExecutor(max_workers=len(usable), thread_name_prefix="ndf-relay-probe")
+        jobs = {n: pool.submit(self._probe, a, old.get(n)) for n, a in usable.items()}
+        pool.shutdown(wait=False)  # 打った判定は最後まで走らせ、受け取りは呼び手が `result` で待つ
+        return lambda: {n: j.result() for n, j in jobs.items()}
+
     def _probe(self, acc: reg.Account, old: Optional[LaunchCache]) -> LaunchCache:
         if old is not None and unchanged(old.stamps) and not _recheck_due(old):
             return old
+        # 読み直しの期限は読み始めから数える。打ち切りを待つ間にロックが解除されても、復帰の遅れを
+        # `relay.keychain-recheck` に収める（読み終わりから数えると、待った分だけ延びる）
+        started = time.monotonic()
         child = session_env.child_env(self.environ, self.state_dir, None, decided=True)
         launch = account_choice.launch_of(child, self.store, self.state_dir, acc, self.cwd, self.argv)
         got = account_dir.ready(self.store, acc.name, self.environ, launch)
-        return LaunchCache(got.stamps, got.reason, time.monotonic())
+        return LaunchCache(got.stamps, got.reason, started)

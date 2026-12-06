@@ -580,7 +580,7 @@ def test_r1_11_a_refusal_carries_the_items_and_stamps(tmp_path, iso):
     assert got.items == ["apiKeyHelper（利用者の設定）"] and str(w["shared"] / "settings.json") in got.stamps
     _no_cred(w["acc"])
     early = _check(w)
-    assert early == "no_credentials" and str(w["acc"] / reg.CRED_FILE) in early.stamps
+    assert early == "no_credentials" and str(ad.config_file(w["acc"], True)) in early.stamps
 
 
 def test_r1_12_a_lost_creation_race_reuses_the_shared_items(tmp_path, monkeypatch):

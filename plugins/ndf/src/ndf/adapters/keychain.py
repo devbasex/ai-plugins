@@ -16,6 +16,7 @@ import os
 import pwd
 import re
 import subprocess
+import threading
 import time
 import unicodedata
 from collections.abc import Mapping
@@ -35,6 +36,8 @@ _HEX = re.compile(r"(?:[0-9a-fA-F]{2})+")
 # 既定の Keychain のパス。引けた値か、引けなかった時刻のどちらかを持つ
 _default_path: Optional[Path] = None
 _default_failed_at: Optional[float] = None
+# 起動の前の確かめは候補ごとにスレッドで並ぶので、初回の引きで `security` を重ねて打たないよう 1 本ずつにする
+_default_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -164,17 +167,18 @@ def default_keychain_path(seconds: float, retry_after: float) -> Optional[Path]:
     """既定の Keychain のファイルのパス。引けた値はプロセスの間持つ。引けなければ None を返し、失敗から
     `retry_after` 秒を過ぎるまでは `security` を打たずに None を返す。"""
     global _default_path, _default_failed_at
-    if _default_path is not None:
+    with _default_lock:
+        if _default_path is not None:
+            return _default_path
+        if _default_failed_at is not None and time.monotonic() - _default_failed_at < retry_after:
+            return None
+        got = _run(["default-keychain", "-d", "user"], None, seconds)
+        text = got.value.strip().strip('"').strip() if got.kind == "ok" else ""
+        if not text:
+            _default_failed_at = time.monotonic()
+            return None
+        _default_path, _default_failed_at = Path(text), None
         return _default_path
-    if _default_failed_at is not None and time.monotonic() - _default_failed_at < retry_after:
-        return None
-    got = _run(["default-keychain", "-d", "user"], None, seconds)
-    text = got.value.strip().strip('"').strip() if got.kind == "ok" else ""
-    if not text:
-        _default_failed_at = time.monotonic()
-        return None
-    _default_path, _default_failed_at = Path(text), None
-    return _default_path
 
 
 def reset_default_keychain_path() -> None:
