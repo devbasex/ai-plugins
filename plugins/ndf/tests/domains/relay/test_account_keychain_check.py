@@ -45,7 +45,7 @@ def mac(monkeypatch):
     monkeypatch.setattr(af.keychain, "read", read)
     monkeypatch.setattr(keychain, "default_keychain_path", lambda seconds, retry_after: None)
     monkeypatch.setattr(keychain, "known_default_keychain_path", lambda: None)
-    monkeypatch.setattr(keychain, "default_keychain_due", lambda retry_after: False)
+    monkeypatch.setattr(keychain, "claim_default_lookup", lambda retry_after: False)
     return state
 
 
@@ -194,14 +194,51 @@ def test_5138_10_cached_candidates_create_no_executor(tmp_path, mac, monkeypatch
     assert events == [] and mac["reads"] == 0 and got == reader.inputs.launch
 
 
-def test_5138_10_default_keychain_lookup_runs_beside_the_probe_and_is_not_awaited(tmp_path, mac, monkeypatch):
-    w = _world(tmp_path)
-    monkeypatch.setattr(keychain, "default_keychain_due", lambda retry_after: True)
+def test_5138_10_default_keychain_lookup_gets_its_own_worker_first_and_is_not_awaited(tmp_path, mac, monkeypatch):
+    w, accs = _two(tmp_path)
+    monkeypatch.setattr(keychain, "claim_default_lookup", lambda retry_after: True)
     reader = _reader(w)
     events = _recording(reader)
-    got = reader._start_probes({"work1": reg.load(w["store"], "work1")})()
-    assert ("submit", "look_up_keychain_path") in events and ("result", "look_up_keychain_path") not in events
-    assert set(got) == {"work1"} and mac["reads"] == 1
+    got = reader._start_probes(accs)()
+    assert events[:2] == [("create", 3), ("submit", "look_up_keychain_path")]
+    assert ("result", "look_up_keychain_path") not in events
+    assert set(got) == {"work1", "work2"} and mac["reads"] == 2
+
+
+def test_5138_10_no_candidates_means_no_default_keychain_lookup(tmp_path, mac, monkeypatch):
+    def no_claim(retry_after):
+        raise AssertionError("候補が無いのに既定の Keychain のパスを引こうとした")
+
+    monkeypatch.setattr(keychain, "claim_default_lookup", no_claim)
+    w = _world(tmp_path)
+    reader = _reader(w)
+    events = _recording(reader)
+    assert reader._start_probes({})() == {} and events == []
+
+
+def test_5138_10_a_judgment_made_before_the_path_was_known_is_read_again(tmp_path, mac, monkeypatch):
+    kc = tmp_path / "login.keychain-db"
+    kc.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(li.time, "monotonic", lambda: 1000.0)
+    monkeypatch.setattr(keychain, "known_default_keychain_path", lambda: kc)
+    assert not li._still_valid(li.LaunchCache({}, None, at=1000.0))
+    assert li._still_valid(li.LaunchCache({str(kc): ad.stat_stamp(kc)}, None, at=1000.0))
+
+
+def test_5138_10_default_keychain_lookup_is_claimed_once_until_it_ends(monkeypatch):
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(keychain.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(keychain, "_run", lambda args, stdin, seconds: keychain.Result("failed", code=1))
+    keychain.reset_default_keychain_path()
+    try:
+        assert keychain.claim_default_lookup(60)
+        assert not keychain.claim_default_lookup(60)  # 引いている途中は投入し直さない
+        assert keychain.default_keychain_path(10, 60) is None
+        assert not keychain.claim_default_lookup(60)  # 失敗から 60 秒の間は引かない
+        clock["t"] += 60
+        assert keychain.claim_default_lookup(60)
+    finally:
+        keychain.reset_default_keychain_path()
 
 
 def test_5138_10_probe_does_not_look_up_the_default_keychain(tmp_path, mac, monkeypatch):

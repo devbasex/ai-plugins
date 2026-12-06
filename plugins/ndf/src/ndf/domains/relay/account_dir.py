@@ -697,9 +697,19 @@ def credential_stamps(account: Path) -> dict[str, Optional[tuple]]:
     return {} if path is None else {str(path): stat_stamp(path)}
 
 
-def keychain_path_due() -> bool:
-    """macOS で、既定の Keychain のパスを引く時期か（まだ引けておらず、前の失敗から `relay.keychain-recheck` を過ぎた）。"""
-    return account_files.keeps_in_keychain() and keychain.default_keychain_due(limits.seconds(RECHECK_LIMIT))
+def claim_keychain_lookup() -> bool:
+    """macOS で既定の Keychain のパスを引く時期なら、引いている途中として記録して真を返す（真なら `look_up_keychain_path` を打つ）。
+
+    まだ引けておらず、前の失敗から `relay.keychain-recheck` を過ぎ、ほかに引いている途中でないときだけ真。"""
+    return account_files.keeps_in_keychain() and keychain.claim_default_lookup(limits.seconds(RECHECK_LIMIT))
+
+
+def lacks_keychain_stamp(stamps: Mapping[str, Optional[tuple]]) -> bool:
+    """macOS で既定の Keychain のパスが引けているのに、`stamps` がそのファイルのスタンプを持たないか（パスが引ける前の判定）。"""
+    if not account_files.keeps_in_keychain():
+        return False
+    path = keychain.known_default_keychain_path()
+    return path is not None and str(path) not in stamps
 
 
 def look_up_keychain_path() -> None:
