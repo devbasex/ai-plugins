@@ -15,7 +15,7 @@
 | MVV 判定・承認ゲートを MVV 判定で省く | MVV はプロジェクトの判断基準（使命・価値観と原則の表）。承認ゲートで AI の MVV 判定が「従う」で、ほかの確かめにも当たらないとき、人に問わずに通すこと。`pace` が `fast`・`auto` の進め方だけが省く |
 | 保留 | 承認ゲートを MVV 判定で省かせず、人に問わせる見送り（`mvv_decide.defer_holds` が真になるもの） |
 | MVV の記録 | 見送った指摘と保留を残す記録（`mvv-review`）。承認ゲートの判定が読む |
-| C・P の番号・`protect` | C・P の番号は、NDF の共通原則の表（C<番号>）かプロジェクト MVV の表（P<番号>）の「必ず人の承認が要る操作」に当たると相手役が付けた番号（C7 は設定 `.ndf/` や指示書の書き換え）。`protect` は、秘密・認証認可・利用者のデータ・戻せない操作に当たると付けた印（指摘の基準 2）。どちらかを持つ指摘は、設計の不足として見送らせず人に問う |
+| C・P の番号・`protect` | C・P の番号は、NDF の共通原則の表（C<番号>）かプロジェクト MVV の表（P<番号>）の「必ず人の承認が要る操作」に当たると相手役が付けた番号（C7 は設定 `.ndf/` や指示書の書き換え）。`protect` は、秘密・認証認可・利用者のデータ・戻せない操作（指摘の基準 2）か人の安全に当たると付けた印で、種類は `review-criteria.json` の `kinds.protect`（`secret`・`authz`・`user_data`・`irreversible`・`safety`）である。どちらかを持つ指摘は、設計の不足として見送らせず人に問う |
 | 人に問う区分と #5204 | 人に問う見送りの区分は、今は `needs_user` である。別の課題 #5204（見送りの区分を作り直す。承認済み・未実装）が入ると `gate` に替わる |
 | ラウンドの区分（`round_pool`） | 修正担当の会話を続けてよい範囲を表す名前。工程の進行が工程を入り直すたびに変わり、同じ工程の打ち直しでは変わらない。見送りの区分とは別物である |
 | ユニット・単位 | スプリントの作業を分けた 1 つの単位。単位の PR では、単位の範囲を `NDF_UNIT_FILE` で渡す |
@@ -66,7 +66,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `domains/crossreview/scope_decide.py` | 変更 | 前回の結果を返す条件へ入力の照合を足す | — | `scope_decide` | `reusable_record` |
 | `domains/crossreview/finish_decide.py` | 変更 | 終わり方 `lint_failed` を足す | — | `finish_decide` | `FINALS`・`_finish` |
 | `domains/crossreview/journal.py` | 変更 | `design_gap` を取り込み、例外を人に問う区分へ置き換え、`hold` を行う | `mvv_decide` | `FindingJournal` | `apply_fix`・`hold`（新設）・`_design_exception`（新設） |
-| `domains/crossreview/report_decide.py` | 変更 | `outputs.design_gaps`・`outputs.lint` を作り、公開する行を作る入口で `design_gap` の欄を絞る | — | `report_decide` | `design_gap_key`・`design_gaps_of`・`_gap_cells`・`public_decision`・`pending_holds_of`（すべて新設）・`result_outputs`・`_finding_rows` |
+| `domains/crossreview/report_decide.py` | 変更 | `outputs.design_gaps`・`outputs.exception_holds`・`outputs.lint` を作り、公開する行を作る入口で `design_gap` の欄を絞る | — | `report_decide` | `design_gap_key`・`design_gaps_of`・`exception_holds_of`・`_gap_cells`・`public_decision`・`pending_holds_of`（すべて新設）・`result_outputs`・`_finding_rows` |
 | `domains/crossreview/drive_mvv.py` | 変更 | MVV の記録を書くときに、`hold` が途中で止まった指摘の出所付きの行も書き、保存を確かめて終える | `mvv` | `drive_mvv` | `_record_mvv` |
 | `domains/crossreview/store.py` | 変更 | 状態ファイルの `fixer_session` を読み書きできる形にする | — | `store` | 欄の定数 `FIXER_SESSION` |
 | `domains/crossreview/resume_decide.py` | 変更 | 会話の記録の読み込みと、新しい会話の理由を足す | — | `resume_decide` | `choose`・`previous_of`・`record_of`（新設） |
@@ -136,7 +136,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | --- | --- | --- | --- |
 | `find_docs` | 要求仕様書・設計書・詳細設計書・分けた設計書が拾われ、`--design-doc` のパスが後ろに並ぶ。承認済みの文書は blob の id と一緒に返る。候補が 1 件以上なら、何件でも git の起動回数が同じ。候補が 0 件なら git を起動せず空の `Docs` を返す | 番号の一部（`78` と `178`）を拾わない。同じパスが 2 回渡されても 1 回。実装の PR が変えた設計書は `skipped` に入り、設計の PR では入らない。`.gitattributes` で改行を変換する設計書も、変えていなければ承認済みになる。作業場所のファイルだけを書き換えても、渡る内容は承認した blob のまま | 作業場所の外のパス・存在しないパス・外を指すリンク（明示）が `BriefInvalid`。`issues/` 自体が外を指すリンクなら自動の候補を 1 つも返さない |
 | `fixer_lines` | 実装の PR と設計の PR で直してよい範囲の文が違う。同じ入力で `brief` の出力と一致する（I1） | `docs` が空なら見出しが出ない。`scope`・`threat` が空白だけなら出ない | — |
-| `reviewer_lines` | 範囲・脅威の行と、範囲を重くしない 1 文が入る | 両方が空でも 1 文は入る | — |
+| `reviewer_lines` | 範囲・脅威の行と、範囲を重くしない 1 文が入る。例外の文に `protect` の 5 つの種類（人の安全 `safety` を含む）と C・P の番号が入り、人の安全だけに当たる範囲の外の指摘も重要度を下げない例外に含まれる | 両方が空でも 1 文は入る | — |
 | `inputs_hash` | 同じ入力で同じ値 | 空の入力でも値が決まる | — |
 
 ### 既存の部品の再利用
@@ -158,7 +158,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `fixer_scope` | `criteria_decide.py` | 新設 | `fixer_scope(design_pr: bool) -> str` | 直してよい範囲と直してはいけない範囲の文。設計の PR は設計書を直してよい文 |
-| `reviewer_scope` | `criteria_decide.py` | 新設 | `reviewer_scope() -> str` | PR の範囲と設計の外の指摘を critical・major にしない 1 文と、範囲によらず重要度を下げない 2 つの例外（`protect` の指摘と C・P の番号の指摘） |
+| `reviewer_scope` | `criteria_decide.py` | 新設 | `reviewer_scope() -> str` | PR の範囲と設計の外の指摘を critical・major にしない 1 文と、範囲によらず重要度を下げない 2 つの例外（`protect` の指摘と C・P の番号の指摘）。`protect` の例外の文は、人の安全（`safety`）を含む 5 つの種類を名前で挙げる |
 | `design_gap_howto` | `criteria_decide.py` | 新設 | `design_gap_howto() -> str` | 設計の不足の返し方と、例外を人に問う区分で返す書き方 |
 | `threat_scope_of` | `criteria_decide.py` | 新設 | `threat_scope_of(raw: Mapping[str, Any], where: str) -> str` | `threat_scope` を検証して返す。無ければ空文字 |
 | `read_settings` | `settings.py` | 変更 | `read_settings(main: Path, worktree: Path, defaults: bool = True) -> ReviewSettings`（シグネチャは同じ） | `threat_scope` を、信頼できる置き方のときだけ読む |
@@ -576,7 +576,8 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `FindingJournal.replaced` | `journal.py` | 新設 | 欄 `replaced: list[str]` | 置き換えた指摘の id（呼び手が過程と `warnings` に出す） |
 | `design_gap_key` | `report_decide.py` | 新設 | `design_gap_key(repo: str, origin_pr: int, fid: str) -> str` | 打ち直しで変わらない `<repo>#<元の PR>:<id>` |
 | `design_gaps_of` | `report_decide.py` | 新設 | `design_gaps_of(findings, repo: str, origin_pr: int, current_pr: int, head: str) -> list[dict[str, Any]]` | `outputs.design_gaps` の配列を作る |
-| `result_outputs` | `report_decide.py` | 変更 | `result_outputs(signed_off, tests, lint=None, design_gaps=()) -> dict[str, Any]` | `design_gaps`（無ければ空の配列）と `lint`（無ければ `None`）を必ず載せる |
+| `exception_holds_of` | `report_decide.py` | 新設 | `exception_holds_of(findings, repo: str, origin_pr: int, current_pr: int, head: str) -> list[dict[str, Any]]` | `outputs.exception_holds` の配列を作る。`apply_fix` が作った保留（例外の置き換えと指示どおりの例外）を、引き継ぎの印に書く `hold_uid` と一緒に並べる |
+| `result_outputs` | `report_decide.py` | 変更 | `result_outputs(signed_off, tests, lint=None, design_gaps=(), exception_holds=()) -> dict[str, Any]` | `design_gaps`・`exception_holds`（無ければ空の配列）と `lint`（無ければ `None`）を必ず載せる |
 | `_finding_rows` | `report_decide.py` | 変更 | `_finding_rows(findings, repo=None, docs: Sequence[str] = ()) -> list[str]` | PR の記録のコメントへ出す指摘の表を作る入口。`defer` が `design_gap` の行と、`origin` が `design_gap` の行（例外として人に問う区分へ置き換えた行・`hold` で移した行）は、`指摘`・`見送った理由` の欄を `_gap_cells` の値に置き換える |
 | `_gap_cells` | `report_decide.py` | 新設 | `_gap_cells(f: Mapping[str, Any], docs: Sequence[str]) -> tuple[str, str]` | `design_gap` の行の公開する 2 つの欄。`指摘` は固定の文、`見送った理由` は `public_decision` の値と固定の文だけ |
 | `public_decision` | `report_decide.py` | 新設 | `public_decision(decision: str, docs: Sequence[str], headings: Mapping[str, Sequence[str]]) -> Optional[str]` | `design_decision` が「`docs` に含まれるパス ＋ そのファイルにある見出し」の形に合うときだけ、その値を返す。合わなければ `None`（載せない） |
@@ -594,6 +595,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 - `hold`
   - 事前条件: `fid` の行があり、`defer` が `design_gap`。`hold_state` が `pending` の行には呼ばない（`cmd_hold` の手順 (1) が飛ばす）。
   - 事後条件: 行の `defer` が `DEFER_HUMAN`、`held_by` が `by`、`origin` が `design_gap`、`hold_reason` が `reason`、`hold_uid` が新しい値。条件に合わなければ `None` を返し、何も変えない。
+- `exception_holds_of`: `origin` が `design_gap` で `hold_uid` を持ち、`held_by` の無い行（`apply_fix` が作った保留。`hold` で移した保留は `cmd_hold` の `outputs.hold` が返すので除く）を、`key`（`design_gap_key` と同じ作り方）・`id`・`pr`（現在の PR）・`origin_pr`・`head`・`hold_uid` で並べる。指摘の本文・`design_missing`・例外の根拠は載せない。結果 JSON は手元だけに置かれ、PR の記録のコメントには載らない。conductor は、実装の PR の cross-review が返したこの欄から `hold_uid` を得て、設計をやり直す PR の設計書に引き継ぎの印を書く（「承認ゲート」の `design_gate_holds`）。承認ゲートに入る前の実装の PR のレビューの結果で得られるので、設計承認ゲートの PR コメントを待たない
 - `design_gaps_of`: `defer` が `design_gap` の行だけを、`key`・`id`・`text`・`design_decision`・`design_missing`・`pr`（現在の PR）・`head` で並べる。`key` は元の PR の番号で作る（打ち直しで同じ指摘が同じ値になる）。
 - `_finding_rows`（変える前は、`deferred` の行で `_left_label` を呼ばず、`text` と `reason` をそのまま表へ出す）: `defer` が `design_gap` の行と、`origin` が `design_gap` の行（区分を人に問う区分へ変えた後の行）は、`指摘` の欄に「設計の不足として見送った（本文は手元の結果だけにある）」の固定の文を、`見送った理由` の欄に `public_decision` が返した値（`None` なら出さない）と固定の文を出す。修正担当の `reason` と `text` と `design_missing` は出さない。`docs` は `run.brief` の `requirements` と `designs` のパスである。`headings` は、作業場所のファイルではなく、`run.brief.docs.blobs` がそのパスに持つ blob（同期で確定した PR の HEAD の木にあり、実装の PR では基点にも同じ blob がある）を `git cat-file --batch` の 1 回の起動でまとめて読み、`#` で始まる見出しの行から作る。`blobs` に無いパスの見出しは使わない。作業場所のファイルから読むと、HEAD に無いローカルの見出し（公開されていない設計書の社内情報を含みうる）が照合を通って公開コメントに載るためである。PR の記録のコメントを作る経路はすべてこの入口を通る。
 
@@ -618,7 +620,8 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `apply_fix` | critical の `design_gap` が欠けにも保留にもならない | `protect` を持つ指摘・番号 `C2` の `mvv` を持つ指摘は人に問う区分になる。`Value 5` は例外にならない。指示どおり `needs_user` で返した例外（根拠の欄あり）にも出所 `design_gap` が付き、置き換えた応答と同じくリリース承認ゲートの検査が省かない理由を返す | 根拠の欄が空なら欠け。設計の PR で `design_gap` が返ると未解決になる |
 | `hold` | 区分・`held_by`・`origin` が書かれる | `design_gap` でない行（`pending`・`done` の行を含む）は `None` で何も変えない。`pending` の行の打ち直しは `cmd_hold` の観点で確かめる | 無い id は `None` |
 | `design_gaps_of` | `key` が打ち直しで変わらない | 指摘が無ければ空の配列 | — |
-| `result_outputs` | `design_gaps`・`lint` が必ず載る | 前の回の値が残らない | — |
+| `result_outputs` | `design_gaps`・`exception_holds`・`lint` が必ず載る | 前の回の値が残らない | — |
+| `exception_holds_of` | 例外の置き換えと指示どおりの例外で作った保留が、`hold_uid` と元の PR・HEAD つきで載る。設計承認ゲートに入る前の実装の PR の結果だけから `hold_uid` を得て印を書くと、別の番号の設計の PR の設計承認ゲートがその保留を選ぶ（`design_gate_holds` の観点と組にする） | `hold` で移した保留と、出所の無い通常の `needs_user` の見送りは載らない | 指摘の本文・`design_missing` が載らない |
 | `_finding_rows` | `design_gap` の行と、例外の置き換えか `hold` で区分を変えた後の出所 `design_gap` の行に、`design_missing`・指摘の本文・修正担当の `reason`・`hold_reason` が出ない | `design_decision` が渡した文書のパスと、その blob の見出しに合えば出る | 合わない `design_decision`（作業場所の外のパス・無い見出し・自由な文）は出ない。作業場所のファイルにだけ足した（HEAD の blob に無い）見出しは出ない |
 
 ## 承認ゲート（`checks.py`・`asking.py`・`github.py`）
@@ -650,18 +653,24 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
   - 行の PR が `included` に入る。`included` は `release.record.gate_included` の値で、開いている版上げの PR の組み立てのコミットに書いた「含む PR」の行から読む（承認前の資料と同じ範囲を `pinned_included` と同じ読み方で取る）。PR の番号で選ぶので、スカッシュでマージした変更も、スプリントのブランチの中の PR も対象になる
   - `included` が確定した空の並びなら、選ぶ保留は無い。確定できない（`None`）ときは、PR で絞らず、承認されていないすべての出所 `design_gap` の保留を選ぶ（承認を省かない側）。`included_pulls` のように件名から推定した値は使わない。推定の空配列を確定した範囲として扱うと、今回の版の保留が資料から抜けるためである
   - 行の `hold_uid` が `answered` に無い。`answered` は `progress/gate` の `answered_holds` が返す集合である
-- リリースで保留の記録を確かめられないとき: これまでの `_read_records` は、`review_prs` が空のリリース承認ゲートでは、記録を読めなくても理由を保留（`holds`）に渡さず、壊れた行（`broken`）も警告にするだけだった。この設計では、リリース承認ゲートで次のどれかに当たれば、保留の集合を空とみなさず「確かめられなかった」として扱う。(1) `mvv.validation_rows` が例外を送った。(2) 壊れた行が 1 件以上ある。(3) ラベル `design-gap` の一覧の取得が `GitHubError` になった。どれでも `design_gap_unread` を真にし、`check_design_gap_holds` が MVV 判定での省略を止める。承認資料には、読めなかった記録の場所と理由（`records_unreadable` と同じ文）を書く。確定の前の照らし直し（下の「回答の照合」）でも同じ 3 つを確かめ、当たれば承認を確定しない。壊れた行に出所付きの保留が含まれていたかを判別できず、空の集合と同じ扱いにすると、読み取りに失敗した保留が資料から抜けたまま承認が確定するためである
-- `design_gate_holds`: 変える前は、設計承認ゲートの `review_prs` が判定する設計の PR の番号だけを返すので、実装の PR で `hold` した保留は、別の番号の設計の PR では読まれない。変えた後は、判定する PR 自身の出所付きの保留に加え、`carried` に入る保留を選ぶ。`_judge_pull` は、選んだ保留のうち `review_prs` の外（引き継いだ実装の PR）のものを、既存の `review_holds` の結果へ `hold_uid` で重複を除いて足す。`check_review_holds` がこの欄を読むので、別の番号の実装の PR から引き継いだ保留でも、設計承認ゲートの省略の判定（fast・auto）が止まる。`design_gap_holds` の欄はリリース承認ゲートだけが使い、設計承認ゲートでは埋めない。`carried` は、設計の PR の差分の設計書にある印 `<!-- ndf-design-gap-hold: <hold_uid> -->` から読んだ `hold_uid` の集合である。conductor は、承認ゲートへ渡した保留を同じバージョンの設計のやり直しへ引き継ぐとき、決定 7 の記録と一緒にこの印を書く（手順書に書く）。印に書く `hold_uid` は、`hold` で移した保留なら結果の `outputs.hold` から得る。`apply_fix` が作った保留なら、承認ゲートの PR コメントに載る公開してよい参照（保留の PR へのリンクと `hold_uid`）から得る。設計をやり直す PR が別の番号でも、印で元の実装の PR の保留と結び付く。印の無い保留は、リリース承認ゲートが拾う
+- リリースで保留の記録を確かめられないとき: これまでの `_read_records` は、`review_prs` が空のリリース承認ゲートでは、記録を読めなくても理由を保留（`holds`）に渡さず、壊れた行（`broken`）も警告にするだけだった。この設計では、リリース承認ゲートで次のどれかに当たれば、保留の集合を空とみなさず「確かめられなかった」として扱う。(1) `mvv.validation_rows` が例外を送った。(2) 壊れた行が 1 件以上ある。(3) ラベル `design-gap` の一覧の取得が `GitHubError` になった。どれでも `design_gap_unread` を真にし、`check_design_gap_holds` が MVV 判定での省略を止める。承認資料には、読めなかった記録の場所と理由（`records_unreadable` と同じ文）を書く。確定の前の照らし直し（下の「回答の照合」）では (1) と (2) だけを確かめ、当たれば承認を確定しない。(3) のラベル付きの Issue の一覧は承認資料の欄「開いている設計の不足」を作るための入力で、承認の対象の保留は MVV の記録と収録する PR の集合で選ぶので、確定の時点では取り直さない（取り直しても提示した保留との照合に使われず、確定のたびに GitHub の一覧の取得がページ数だけ増えるため）。(3) の失敗は、資料を作った時点で `design_gap_unread` を真にし、MVV 判定で省かない理由として残る壊れた行に出所付きの保留が含まれていたかを判別できず、空の集合と同じ扱いにすると、読み取りに失敗した保留が資料から抜けたまま承認が確定するためである
+- `design_gate_holds`: 変える前は、設計承認ゲートの `review_prs` が判定する設計の PR の番号だけを返すので、実装の PR で `hold` した保留は、別の番号の設計の PR では読まれない。変えた後は、判定する PR 自身の出所付きの保留に加え、`carried` に入る保留を選ぶ。`_judge_pull` は、選んだ保留のうち `review_prs` の外（引き継いだ実装の PR）のものを、既存の `review_holds` の結果へ `hold_uid` で重複を除いて足す。`check_review_holds` がこの欄を読むので、別の番号の実装の PR から引き継いだ保留でも、設計承認ゲートの省略の判定（fast・auto）が止まる。`design_gap_holds` の欄はリリース承認ゲートだけが使い、設計承認ゲートでは埋めない。`carried` は、設計の PR の差分の設計書にある印 `<!-- ndf-design-gap-hold: <hold_uid> -->` から読んだ `hold_uid` の集合である。conductor は、承認ゲートへ渡した保留を同じバージョンの設計のやり直しへ引き継ぐとき、決定 7 の記録と一緒にこの印を書く（手順書に書く）。印に書く `hold_uid` は、`hold` で移した保留なら `hold` の結果の `outputs.hold` から得る。`apply_fix` が作った保留なら、その保留を作った実装の PR の cross-review の結果 JSON の `outputs.exception_holds`（「設計の不足の取り込みと報告」の `exception_holds_of`）から得る。どちらも承認ゲートに入る前に手元で得られる出力である。承認ゲートの PR コメントからは得ない。別の番号の設計の PR の設計承認ゲートは印が無いとその保留を選べず、ユニットの実装の PR には設計承認ゲートが無いので、PR コメントを待つ手順では印を書く時点で `hold_uid` が手に入らないためである。設計をやり直す PR が別の番号でも、印で元の実装の PR の保留と結び付く。印の無い保留は、リリース承認ゲートが拾う
 - 保留の識別子: 照合には指摘の表示用の id を使わない。`FindingJournal._next_id` はラウンドと順番から id を振るので、別の状態の保存先や状態の作り直しで、別の指摘に同じ id が振られる。保留を作った時点に `hold_uid` を振り、指摘の行と MVV の記録の行の両方に保存する。同じ指摘が打ち直しで再び返り、新しい保留が作られた場合は、新しい `hold_uid` として扱い、改めて承認を求める（前の承認を流用しない）
 - 回答の照合: 保留を回答済みにするのは、人による承認を確定する事象だけである。人と AI が同じ入口を使う（Value 15）ので、照合は `ndf answer give`（`entry._cmd_give`）ではなく、回答を記録する共通処理 `answering.answer` の中で行う。リリースの `release.take_reply` と設計の `carrying.take_carry` も `answer` を直接呼ぶので、直接コマンドで回答した承認者と、リリース依頼や会話で回答した承認者が、同じ照らし直しを受ける。`ndf records mvv answer`（`mvv.record_answer`。改訂の兆候を書く処理で、AI も打てる）は使わない。手順は次のとおり。
   - 提示: 承認ゲートが承認資料を出すとき、資料に載せた保留の `hold_uid` の集合を、資料の識別子（`presentation`・`material_sha256`）と一緒に提示の記録に保存する
   - 確定: `answer` が承認（`approved`）を記録するとき、渡された資料の識別子が提示の記録と一致することを、今の照らし合わせ（`_missing_presented`・`merge_approval.seen_pairs`）で確かめる。一致すれば、その提示の `hold_uid` の集合を、回答の事象の欄 `holds` に写して保存する。`answered_holds` は事象のこの欄だけを読む。提示の記録は質問ごとに 1 つで、資料を出し直すと置き換わるので、後から読むと以前に承認した保留を回答済みと確かめられないためである。変更要求・却下では `holds` を書かない
-  - 人の承認に数える回答: 事象の `holds` を書くのは、回答者（`Answer.by`）が人で、人の回答を受け取った経路（`ndf answer give`、検証したリリース依頼の回答 `release.take_reply`、会話の回答の引き継ぎ `carrying.take_carry`）の回答だけである。MVV 判定などの自動判定でゲートを省いた回答や、AI が回答者の回答は、保留を承認したことに数えない（`holds` を書かない）
-  - 確定の前の照らし直し: `answer` は、承認を記録する前に、承認の対象のゲートの承認されていない保留を選び直し（リリースは `release_gap_holds`、設計は `design_gate_holds`）、提示した集合と比べる。提示の後に増えた保留があるか、記録を確かめられない（上の「リリースで保留の記録を確かめられないとき」の 3 つ）ときは、承認を記録せず `stopped`（`precondition`。「承認資料を出した後に保留が増えたか、保留の記録を確かめられないので、資料を出し直す」）を返す。承認者が見ていない保留のまま承認が成立しないようにするためである
-  - 保留の追加との一貫: `answer` の排他（`store.approval_lock`）は承認のステートマシンごとで、`hold` は別の PR の状態ファイルと MVV の記録を更新するので、照らし直しの後に保存された保留は、この排他では止められない。そこで、排他を広げず、保留の世代を照合する。照らし直しで比べた集合の指紋 `holds_digest`（承認されていない `hold_uid` を昇順に並べた sha256）を、GitHub へ書く承認の証跡と回答の事象の両方に書く。証跡を有効と認める側（`core/merge_approval.merge_judgment`。リリースや設計のマージの前に、PR の証跡の行から有効な承認を選ぶ処理）は、その時点の承認されていない保留を選び直して指紋を作り、証跡の `holds_digest` と違えば証跡を無効として扱う。照らし直しの後に保留が足されても、その保留を確認していない承認の証跡ではリリースもマージも進まない
+  - 人の承認に数える回答: 事象の `holds` を書くのは、人の回答を受け取った次の 3 つの経路の回答だけである。人とリリース依頼の経路を同じに扱う（Value 15「人も AI も同じ入口から使える」）ため、`Answer.by` の値だけでは決めない
+    - `ndf answer give` と会話の回答の引き継ぎ `carrying.take_carry`: 回答者（`Answer.by`）が人の回答
+    - リリース依頼の回答 `release.take_reply`: 既存の中継元の検証を通った回答。`take_reply` は、今の提示へのリクエスト（`request_id`）への回答を、外のオーガナイザーの回答ファイルか計画のステートマシンのまとめたリリースの記録（`_organizer_reply`）から読み、選択肢と見た対象（`seen`）を確かめてから `answer` を呼ぶ。この経路の回答は `Answer.by` が `organizer` でも人の回答として数える。`take_reply` は、検証を通った回答にだけ、人の回答を中継した印（`Answer` の新しい欄 `relayed_human: bool`。既定は偽）を立てて渡し、`answer` はこの印で見分ける
+    - 数えないもの: 印の無い `organizer` の回答（`take_reply` を通らずに `answer` へ渡された回答）、MVV 判定などの自動判定でゲートを省いた回答、AI が回答者の回答。これらでは `holds` を書かない
+  - 確定の前の照らし直し: `answer` は、承認を記録する前に、承認の対象のゲートの承認されていない保留を選び直し（リリースは `release_gap_holds`、設計は `design_gate_holds`）、提示した集合と比べる。提示の後に増えた保留があるか、記録を確かめられない（上の「リリースで保留の記録を確かめられないとき」の (1)・(2)。ラベル付きの Issue の一覧は取り直さない）ときは、承認を記録せず `stopped`（`precondition`。「承認資料を出した後に保留が増えたか、保留の記録を確かめられないので、資料を出し直す」）を返す。承認者が見ていない保留のまま承認が成立しないようにするためである
+  - 保留の追加との一貫: `answer` の排他（`store.approval_lock`）は承認のステートマシンごとで、`hold` は別の PR の状態ファイルと MVV の記録を更新するので、照らし直しの後に保存された保留は、この排他では止められない。そこで、排他を広げず、保留の世代を照合する。指紋 `holds_digest` は、今回の承認を適用した後に残ると期待する、承認されていない保留の集合から作る（`hold_uid` を昇順に並べた sha256）。集合は、照らし直しで選び直した承認されていない保留から、今回の承認で事象の `holds` に写す `hold_uid`（提示した集合）を除いたものである。提示の後に増えた保留があれば照らし直しで止まるので、確定する時点のこの集合は、ふつう空になる。`holds_digest` を GitHub へ書く承認の証跡と回答の事象の両方に書く。証跡を有効と認める側（`core/merge_approval.merge_judgment`。リリースや設計のマージの前に、PR の証跡の行から有効な承認を選ぶ処理）は、その時点の承認されていない保留を選び直して指紋を作り、証跡の `holds_digest` と違えば証跡を無効として扱う。選び直す時点では今回の承認が `answered_holds` に入っているので、承認した保留は集合から外れ、同じ承認だけでは指紋は変わらない。回答前の集合から指紋を作ると、承認した保留が回答後の集合から消えるので、提示した保留をすべて承認しても指紋が合わず、マージもリリースも止まる。照らし直しの後に保留が足されたときだけ、その保留が選び直した集合に残って指紋が合わなくなり、その保留を確認していない承認の証跡ではリリースもマージも進まない
 - PR コメントと承認資料の分け方: これまで `_judge_pull` はゲートの出力の `holds` を、PR コメント（`_recorded` が書く判定の記録。公開されうる）と承認資料の両方に使っていた。`review_holds(hidden=publish.WITHHELD)` が伏せるのは伏せて書いた記録だけで、投稿先の閲覧範囲は判定しない。そこで、出所 `design_gap` の保留は 2 つに分けて渡す
   - PR コメント（`outcome["holds"]`）: 件数と、公開してよい参照（保留の PR へのリンクと `hold_uid`）だけ。指摘の本文・`design_missing`・`hold` の理由・例外の根拠の文は渡さない
-  - 承認資料（`outcome["material_holds"]`。`asking.py` が資料へ直接書く）: 保留ごとの PR へのリンク・`hold_uid`・例外の根拠。例外の根拠は、MVV の記録の行の `protect` か C・P の番号である。どちらも無い保留（機械が見分けられず、conductor が `hold` で承認へ移した保留）では、根拠として「conductor が承認へ移した」ことと、その理由 `hold_reason` を示す。指摘の本文・`design_missing`・`hold_reason` は、保留を作った PR の状態ファイルの指摘の行（`hold_uid` で引く）から読み、資料の保存先の閲覧範囲を限れるとき（確かめ方は #5204 の設計 [issue-5204-design.md](./issue-5204-design.md) が承認資料に使うものと同じ）だけ載せる。読めないか限れないときは、件数と参照先に加えて、承認者が自分の手元で理由を読める場所（状態ファイルのパスと指摘の id。中身は載せない）を載せる。どちらの場合も、承認者は conductor が通常の見送りから承認へ移した理由を確かめられる
+  - 承認資料（`outcome["material_holds"]`。`asking.py` が資料へ直接書く）: 保留ごとの PR へのリンク・`hold_uid`・例外の根拠。載せる中身は、閲覧範囲を確かめる前に出せるものと、限れたときだけ出せるものに分ける。自由記述（指摘の本文・`design_missing`・`hold_reason`）には、秘密や利用者のデータが書かれうるためである
+    - 閲覧範囲を確かめる前に出せるもの: 固定の文と公開してよい参照だけである。保留ごとの PR へのリンク・`hold_uid`・例外の根拠を載せる。例外の根拠は、MVV の記録の行の `protect` の種類か C・P の番号である。どちらも無い保留（機械が見分けられず、conductor が `hold` で承認へ移した保留）では、根拠として固定の文「conductor が承認へ移した」だけを載せ、理由の `hold_reason` は載せない
+    - 閲覧範囲を限れたときだけ出せるもの: 指摘の本文・`design_missing`・`hold_reason`。保留を作った PR の状態ファイルの指摘の行（`hold_uid` で引く）から読み、資料の保存先の閲覧範囲を限れるとき（確かめ方は #5204 の設計 [issue-5204-design.md](./issue-5204-design.md) が承認資料に使うものと同じ）だけ載せる
+    - 読めないか限れないとき: 上の固定の文と参照に加えて、承認者が自分の手元で理由を読める場所（状態ファイルのパスと指摘の id。中身は載せない）を載せる。どちらの場合も、承認者は conductor が通常の見送りから承認へ移した理由を確かめられる
 - `_judge_pull` の順序: リリース承認ゲートでは、判定（`judge_with`）の前に `GitHub.titled_issues(["design-gap"])` を 1 回呼ぶ。`GitHubError` なら `design_gap_unread` を真にし、承認資料の欄には `None` を渡す（`design_gap_lines` が「読めなかった」と書く）。読めれば同じ並びを承認資料の欄に渡し、2 回読まない。
 - `titled_issues`: `issue_numbers` と同じ件数の確かめ（`totalCount` と合わなければ `GitHubError`）と、ページ数の上限（`github.list-pages`）を使う。ページのクエリ（`github_pulls.ISSUE_PAGE`）へ `title` を足す。
 
@@ -690,10 +699,10 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `release_gap_holds` | 収録する PR の、承認されていない出所付きの保留を選ぶ | スカッシュでマージした PR・スプリントの中の PR も、収録する PR の番号に入れば選ぶ。承認済みの `hold_uid` は選ばない。表示用の id が同じ別の指摘の承認では外れない。確定した空の範囲なら選ばない | `included` が `None` なら PR で絞らない |
 | `gate_included` | 組み立ての行から収録する PR を返す | 行が確定した空の並びを返す | 行が無い・組み立ての後に行の外の PR が積まれた: `None`（件名から推定しない） |
 | `design_gate_holds`（設計承認ゲートの入口から） | 別の番号の設計の PR が印で引き継いだ実装の PR の保留を選び、その保留だけで MVV 判定の省略（fast・auto）が止まる | 印の無い保留は選ばない | — |
-| `answered_holds` と `answering.answer` | 人の承認で、提示した `hold_uid` が回答済みになる。`ndf answer give`・リリース依頼の回答（`take_reply`）・会話の回答（`take_carry`）のどれで回答しても同じ | 変更要求・却下・自動判定の回答では回答済みにならない。`ndf records mvv answer` を打っても回答済みにならない。承認の後に資料を出し直して提示の記録が置き換わっても、前の承認の `hold_uid` は回答済みのまま | 提示の後に `hold` で保留が増えるか、MVV の記録に壊れた行があると、どの経路でも承認を記録せず `precondition` で止まる。照らし直しの後に保留を足すと、書いた証跡は有効と認められない |
+| `answered_holds` と `answering.answer` | 人の承認で、提示した `hold_uid` が回答済みになる。`ndf answer give`・リリース依頼の回答（`take_reply`。中継元の検証を通り `Answer.by` が `organizer` の回答）・会話の回答（`take_carry`）のどれで回答しても同じ。保留 1 件を提示して承認し、その後に保留が増えなければ、書いた証跡の `holds_digest` が `merge_judgment` の選び直した指紋と一致し、追加の承認なしでマージとリリースへ進める | 変更要求・却下・自動判定の回答では回答済みにならない。`take_reply` を通らない印の無い `organizer` の回答では回答済みにならない。確定の前の照らし直しはラベル付きの Issue の一覧を取り直さない（GitHub の一覧を読む呼び出しが増えない）。`ndf records mvv answer` を打っても回答済みにならない。承認の後に資料を出し直して提示の記録が置き換わっても、前の承認の `hold_uid` は回答済みのまま | 提示の後に `hold` で保留が増えるか、MVV の記録に壊れた行があると、どの経路でも承認を記録せず `precondition` で止まる。保留 1 件を承認して確定した後に `hold` で保留が 1 件増えると、書いた証跡は有効と認められず、マージとリリースが止まる |
 | `_read_records`（リリース承認ゲートの入口から） | — | — | 記録が読めない・壊れた行があると `design_gap_unread` が真になり、承認資料に読めなかったことが出る |
 | 保存した行の読み直し（`mvv.record_review` → `_judge_pull`） | 出所・`hold_uid`・例外の根拠を持つ行がスキーマの検証を通って保存され、リリース承認ゲートがその行を読んで「省かない」になる | — | — |
-| `_judge_pull`（リリース承認ゲートの入口から、PR コメントと承認資料の両方の出力を通す） | `hold` で書いた保留と、`apply_fix` が出所を付けた保留（置き換えた応答と、指示どおりの応答）が、収録する PR のものなら、判定の結果が「省かない」になる。PR コメントには件数と参照だけが、承認資料には保留ごとの参照と例外の根拠が載る。`protect` も C・P の番号も無い `hold` の保留では、承認資料に `hold_reason`（閲覧範囲を限れないときは理由を読める場所）が載る | 収録しない PR の保留は選ばない。PR コメントには、閲覧範囲によらず指摘の本文と `design_missing` が出ない。閲覧範囲を限れない保存先では、承認資料にも本文が載らない | `titled_issues` が `GitHubError` なら「省かない」になり、承認資料に「読めなかった」が出る |
+| `_judge_pull`（リリース承認ゲートの入口から、PR コメントと承認資料の両方の出力を通す） | `hold` で書いた保留と、`apply_fix` が出所を付けた保留（置き換えた応答と、指示どおりの応答）が、収録する PR のものなら、判定の結果が「省かない」になる。PR コメントには件数と参照だけが、承認資料には保留ごとの参照と例外の根拠が載る。`protect` も C・P の番号も無い `hold` の保留では、承認資料に固定の文「conductor が承認へ移した」が載り、閲覧範囲を限れるときだけ `hold_reason` も載る | 収録しない PR の保留は選ばない。PR コメントには、閲覧範囲によらず指摘の本文と `design_missing` が出ない。閲覧範囲を限れない保存先では、承認資料にも本文と `hold_reason` が載らず、理由を読める場所（状態ファイルのパスと指摘の id）だけが載る | `titled_issues` が `GitHubError` なら「省かない」になり、承認資料に「読めなかった」が出る |
 | `design_gap_lines` | 開いた Issue が番号と題で並ぶ | 0 件なら欄を出さない。閉じた Issue は並ばない | `None` なら読めなかったことが出る |
 | `titled_issues` | 番号と題を返す | 次のページがある | 件数が合わなければ `GitHubError` |
 
@@ -749,7 +758,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | 静的解析（1 ラウンドの合計） | `lint.step_budget()`（静的解析に使った時間だけを数える。`Budget`） |
 | 終わりの処理（判定・同期・状態と結果の保存） | 新しい上限 `cross-review.finish`（`contracts/limits/` に置く） |
 
-関連するテストは、これまで選んだコマンドを直列に実行し、コマンドごとに `RUN_POLICY` の上限を渡していた。コマンドが複数あると 1 回の実行の合計に上限が無く、外側の式に収まらない。この設計では、`round_tests.execute` の 1 回の呼び出しに共有の期限（`RUN_POLICY` 秒）を設ける。共有の期限は、その呼び出しで最初に起動するコマンドが走り始めた時刻から数える。最初のコマンドは、共有の期限に削られず、固有の上限（`RUN_POLICY`）まで実行できる。2 つ目以降のコマンドは、スロットの空き待ちと実行の両方を共有の期限に当てる。最初のコマンドのスロットの空き待ちは、共有の期限ではなくステップの残り時間（`NDF_STEP_DEADLINE`）で区切り、尽きたら `step_time` で止める（`NDF_STEP_DEADLINE` が無い起動では、これまでどおり待つ）。打ち直しでは、前に時間切れで止まったコマンドが最初のコマンドになるので、固有の上限まで走らせられる。結果は次のように分ける。
+関連するテストは、これまで選んだコマンドを直列に実行し、コマンドごとに `RUN_POLICY` の上限を渡していた。コマンドが複数あると 1 回の実行の合計に上限が無く、外側の式に収まらない。この設計では、`round_tests.execute` の 1 回の呼び出しに共有の期限（`RUN_POLICY` 秒）を設ける。共有の期限は、その呼び出しで最初に起動するコマンドが走り始めた時刻から数える。最初のコマンドは、共有の期限に削られず、固有の上限（`RUN_POLICY`）まで実行できる。2 つ目以降のコマンドは、スロットの空き待ちと実行の両方を共有の期限に当てる。最初のコマンドのスロットの空き待ちは、共有の期限ではなく、ステップの打ち切りの時刻（`NDF_STEP_DEADLINE`）から終わりの処理の時間（`cross-review.finish`）を引いた時刻までで区切る。その時刻を過ぎたら待ちをやめ、それまでの結果を状態ファイルに保存して `step_time` で止める（`NDF_STEP_DEADLINE` が無い起動では、これまでどおり待つ）。`NDF_STEP_DEADLINE` そのものまで待つと、親がステップを打ち切る時刻と `step_time` を返す時刻が重なり、並行する作業が実行枠を使い続けたときに、再開用の状態を保存する前に打ち切られるためである。ほかの工程の起動の前の確かめ（上の「残り時間がその工程の上限と終わりの処理の時間の和に足りるか」）と同じく、終わりの処理の時間を常に残す。打ち直しでは、前に時間切れで止まったコマンドが最初のコマンドになるので、固有の上限まで走らせられる。結果は次のように分ける。
 
 | 止まり方 | 扱い |
 | --- | --- |
@@ -784,7 +793,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | 残り時間の確かめ（`run` の入口から。時計は偽物） | 残りが足りる間はラウンドを続ける | 修正担当の起動の前に残りが足りなければ、状態を保存して `step_time` で終え、次の起動がラウンド数を増やさずに修正担当の起動から始まる（指摘は失われず、次のラウンドへ進まない）。相手役の再試行か補充の前に残りが足りなければ、得られた回答を保存して止まり、次の起動が回答の無い席だけを起動する | `NDF_STEP_DEADLINE` が無ければ確かめない。ステップを始めた時点で次の工程を 1 つも起動できなければ、`step_time` でなく `precondition` で 1 度だけ止まる |
 | 工程の組み立て（`ndf route` で組んだ実装と設計のプラン） | レビューのステップ（`impl.json` の `review`、`design.json` と `design-pr-review.json` の `review`・`review-fixed`）が、それぞれ `step_time` で自分を起動し直し、今の `on_cause` のキーも残る | 複数の課題のスプリントで、初回の組み立てと `_fill_review` の組み直しの両方で、同じ `--issue` の並びになる | — |
 | 既定の実装プランの組み立て（`ndf route` で組んでプランの保存先を決めた後） | レビューの `--lint-log-dir` と後段の `lint` の `--log-dir` が、同じ絶対パスに埋まる | — | — |
-| `round_tests.execute` | 各コマンドに、上限と共有の期限の残りの小さいほうが渡る（時計とスロットは偽物を渡す） | 通ったコマンドの再利用は期限を使わない。スロットの待ちも共有の期限を使う | 2 つ目以降のスロットの待ちで期限が尽きると `NotRun` で起動しない。共有の残り時間で打ち切ると `NotRun`。コマンドの上限を使い切ると今のとおり失敗。最初のコマンドは、スロットの待ちが長くても固有の上限まで実行できる。先に落ちたコマンドがあれば、後続が共有の期限で止まっても `NotRun` にせず失敗を返す |
+| `round_tests.execute` | 各コマンドに、上限と共有の期限の残りの小さいほうが渡る（時計とスロットは偽物を渡す） | 通ったコマンドの再利用は期限を使わない。スロットの待ちも共有の期限を使う | 2 つ目以降のスロットの待ちで期限が尽きると `NotRun` で起動しない。共有の残り時間で打ち切ると `NotRun`。コマンドの上限を使い切ると今のとおり失敗。最初のコマンドは、スロットの待ちが長くても固有の上限まで実行できる。最初のコマンドのスロットの待ちは、`NDF_STEP_DEADLINE` から `cross-review.finish` を引いた時刻で切り上げ、状態を保存してから `step_time` を返す（その時刻は親が打ち切る時刻より前になる）。先に落ちたコマンドがあれば、後続が共有の期限で止まっても `NotRun` にせず失敗を返す |
 | `_review_command` | 既定の起動にだけ足される | 設定の起動には触れない | — |
 | `review-fix`（`ndf answer work` の入口から） | `brief` の入力が必須になる。確かめた本文が記述子の起動指示の「修正の入力」の節に入り、確かめた後にファイルを書き換えても worker が読む内容は変わらない。起動指示の入力の一覧に `brief` のパスが出ず、保存先の `<作業名>.prompt.md` に `brief` の本文が入らない | `unit_file` は省ける | `brief` のキーなしで `invalid`（`kind_gaps`）。存在しないパスの `brief`、他者が書けるか他者の持ち物の `brief` で `invalid`（`_work_handoff` の `_brief_gap`）、報告が初期化されず worker が起動しない |
 
@@ -799,7 +808,7 @@ core/worker.py ・ contracts/worker/kinds.json   worker の作業 review-fix
 | `contracts/data/review-criteria.json` | `fixer_scope`（`code`・`design`）・`reviewer_scope`・`design_gap_howto` を足し、`defer` の説明に `design_gap` を足す |
 | `contracts/limits/monitor.phase.fix.json`・`cross-review.test-fix-attempts.json` | `summary` を、cross-refactoring と cross-review の両方の修正の上限、テストと静的解析の両方の直しの回数と書き直す |
 | `contracts/schemas/ndf-settings/review.schema.json` | `threat_scope`（省ける文字列）を足す |
-| `contracts/schemas/io/cross-review.args.schema.json`・`cross-review.result.schema.json` | `run` の 4 つの引数、`brief`・`hold` の引数、`outputs.design_gaps`・`outputs.pending_holds`・`outputs.lint`、終わり方 `lint_failed` を足す。`brief` には省ける `--base` を足す |
+| `contracts/schemas/io/cross-review.args.schema.json`・`cross-review.result.schema.json` | `run` の 4 つの引数、`brief`・`hold` の引数、`outputs.design_gaps`・`outputs.exception_holds`・`outputs.pending_holds`・`outputs.lint`、終わり方 `lint_failed` を足す。`brief` には省ける `--base` を足す |
 | `docs/contracts/commands.md`・`ndf-settings.md` | 上のコマンドの入出力と、`workflow.launch.review` を差し替えたプロジェクトが `--issue`・`--round-pool` を自分で書く旨 |
 | `.ndf/review.json` | このリポジトリの `threat_scope`（#2773 で決めた範囲）を足す。設定の書き換え（C7）は、この PR が通る既存の承認ゲートで人が見る |
 | `skills/cross-review/SKILL.md`・`docs/02-fix-and-rotation.md`・`docs/03-rounds-and-tests.md`・`skills/development-workflow/references/parallel.md`・`agent-layers.md` | 設計の不足が返ったときの流れ・入れるバージョンの基準・`--issue`・`--design-doc`・`--scope-file` の渡し方・worker へ頼む前に `brief` を打つこと。例外に当たらないかを起票の前に読むこと |
