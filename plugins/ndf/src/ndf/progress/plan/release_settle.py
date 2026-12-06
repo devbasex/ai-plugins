@@ -23,9 +23,14 @@ from ndf.progress.plan.run_decide import WATCHED_STATES
 
 
 @contextlib.contextmanager
-def _settling(spec: Mapping[str, Any], ready: str) -> Iterator[Optional[tuple[Any, lane.PlanView, lane.Lanes]]]:
-    """計画の排他の中で読み直し、`ready` の承認の後の手を進められる間だけ（接続, 計画, 順番表）を渡す。ほかは None。"""
-    with ra._plan_conn(spec) as conn:
+def _settling(
+    spec: Mapping[str, Any], ready: str, opened: Optional[store.Store] = None
+) -> Iterator[Optional[tuple[Any, lane.PlanView, lane.Lanes]]]:
+    """計画の排他の中で読み直し、`ready` の承認の後の手を進められる間だけ（接続, 計画, 順番表）を渡す。ほかは None。
+
+    `opened` を渡すと、開いた保存先でトランザクションだけを張る（保存先を開き直さない）。"""
+    with contextlib.ExitStack() as stack:
+        conn = stack.enter_context(ra._plan_conn(spec) if opened is None else store.transaction(opened))
         lane.lock_plan(conn, spec["plan_id"])
         view, rows = lane.read_view(conn, spec["plan_id"])
         yield (conn, view, rows) if _can_settle(view, ready) else None
@@ -100,7 +105,7 @@ def _recorded_body(ready: lane.Request, released: Mapping[str, Any], ports: ra.P
     version = str(released["version"])
     if errs := table.release_answer_errors(RELEASED, version):
         raise ra.PortError(f"リリース記録のバージョン {version!r} が 1 行のリリースの識別子でない: {'; '.join(errs)}")
-    store_kind, delivery = table.released_where(ports.strategy())
+    store_kind, delivery = table.released_where(ports.strategy(), bundle=released.get("bundle") is not None)
     done = {"result": RELEASED, "version": version, "batch": batch, "store": store_kind}
     if released.get("release") is not None:
         done["release"] = str(released["release"])
@@ -289,30 +294,25 @@ def _withdraw_question(spec: Mapping[str, Any], ready: lane.Request, moved: Mapp
     動いていないリクエストは結果を持たないまま残り、次の組み立てで新しい PR に載る（承認は新しい PR で取り直す）。
 
     回答の記録（`ndf lanes request answer`）と同じリクエストごとの排他を、確かめから書き込みまで持つ。回答は排他の中で証跡を
-    GitHub へ書いてから計画へ記録するので、証跡だけが残って計画に無い回答を作らない。排他を取れなければ何もしない（次の観測で決め直す）。
-    片付け（GitHub と `git push`）は計画の書き込みのトランザクションの外で行い、ほかのレーンの記録を待たせない。"""
-    with contextlib.ExitStack() as stack:
+    GitHub へ書いてから計画へ記録するので、証跡だけが残って計画に無い回答を作らない。排他を取れなければ取り下げだけを次の観測まで
+    待ち（`wait`。観測をすぐにやり直さず、ほかのレーンの手へ進む）、そのとき決め直す。
+    片付け（GitHub と `git push`）は計画の書き込みのトランザクションの外で行い、ほかのレーンの記録を待たせない。保存先は 1 回だけ開き、
+    確かめと書き込みのトランザクションで使い回す。"""
+    with store.open_store(spec["url"], Path(spec["root"])) as st, contextlib.ExitStack() as stack:
         try:
-            stack.enter_context(_request_held(spec, ready.key))
+            stack.enter_context(store.run_lock(st, f"{spec['plan_id']}/request/{ready.key}"))
         except model.Refused:
-            return ra._moved_on("まとめたリリースの質問へ回答を書いている")
-        if not _unchanged(spec, ready):
+            return {"ok": True, "step": "wait", "detail": "まとめたリリースの質問へ回答を書いているので、取り下げを次の観測まで待つ"}
+        if not _unchanged(spec, ready, st):
             return ra._moved_on("観測の後にまとめたリリースの回答か起動の記録が変わった")
         done, reason = ra.cleanup_bump(ready.body, ports)
         leftover = None if done else _leftover_of(ready, reason, ports)
-        return _write_withdrawal(spec, ready, moved, leftover)
+        return _write_withdrawal(spec, ready, moved, leftover, st)
 
 
-@contextlib.contextmanager
-def _request_held(spec: Mapping[str, Any], key: str) -> Iterator[None]:
-    """リクエスト `key` の回答の記録と共有する排他（`store.run_lock`）。取れなければ待たずに `model.Refused`。"""
-    with store.open_store(spec["url"], Path(spec["root"])) as st, store.run_lock(st, f"{spec['plan_id']}/request/{key}"):
-        yield
-
-
-def _unchanged(spec: Mapping[str, Any], ready: lane.Request) -> bool:
+def _unchanged(spec: Mapping[str, Any], ready: lane.Request, opened: store.Store) -> bool:
     """観測の後に、`ready` の進み・回答・起動の記録が変わっていないか。観測と重なった却下や起動を、取り下げで上書きしない。"""
-    with _settling(spec, ready.key) as got:
+    with _settling(spec, ready.key, opened) as got:
         if got is None:
             return False
         now = got[1].requests[ready.key]
@@ -320,10 +320,10 @@ def _unchanged(spec: Mapping[str, Any], ready: lane.Request) -> bool:
 
 
 def _write_withdrawal(
-    spec: Mapping[str, Any], ready: lane.Request, moved: Mapping[str, str], leftover: Optional[dict[str, Any]]
+    spec: Mapping[str, Any], ready: lane.Request, moved: Mapping[str, str], leftover: Optional[dict[str, Any]], opened: store.Store
 ) -> dict[str, Any]:
     """取り下げの記録（`returned`・`release_leftover`・`release_ready` のクローズ）を 1 つのトランザクションで書く。"""
-    with _settling(spec, ready.key) as got:
+    with _settling(spec, ready.key, opened) as got:
         if got is None:
             return ra._moved_on("観測の後にまとめたリリースの進みが変わった")
         conn, view, rows = got
@@ -401,9 +401,10 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
     残る間だけ読む。
 
     材料は、版上げの PR ではリリース記録、まとめの PR では PR が入ったコミットの代表の単位のバージョン（リリース記録は無い）。
-    `entered` は承認の対象の PR がマージ済みであることで、記録がそろったか（`landed`）とは別に持つ。マージを起動した記録が
-    書けずに中断しても、入った後はマージを起動し直さずに記録を待つ。開いていない PR（マージ済みか `strict` の squash で閉じた）は取り下げない。
-    `moved` は、結果の記録が残り、承認の対象の PR が開いていて、マージを起動していない間だけ、組み立てに載せたスプリントの PR だけを
+    `entered` は承認の対象の PR がもう開いていないことで、記録がそろったか（`landed`）とは別に持つ。マージを起動した記録が
+    書けずに中断しても、閉じた PR へマージを起動し直さずに記録を待つ。マージ済みの PR と、記録の読みが本番へ入ったと確かめた PR は
+    取り下げない。手で閉じられて本番へ入っていない PR は、HEAD が動けば取り下げる。
+    `moved` は、結果の記録が残り、承認の対象の PR が本番へ入っておらず、マージを起動していない間だけ、組み立てに載せたスプリントの PR だけを
     HEAD を読む照会（`pull_heads`）で読んで照らす（I6。世代の開始の記録が `prs` を持たなければ何も読まない）。
     """
     answer = _recorded_answer(ready)
@@ -418,7 +419,8 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
         got = ports.pull(int(ready.body["pr"]))
         if got is not None and got["state"] != ra.PR_OPEN:
             released = _released_of(ready, ports)
-    entered = got is not None and got["state"] != ra.PR_OPEN
+    # 本番へ入ったと分かるのは、マージ済みか、記録の読みが（`strict` の squash を含めて）入ったと確かめたときだけ。手で閉じた PR は入っていない
+    entered = released is not None or (got is not None and got["state"] == ra.PR_MERGED)
     moved: dict[str, str] = {}
     pinned = _pinned_numbers(_started_of(view, ready))
     if pinned and to_record and not entered and dispatched is None and answer in (None, ra.APPROVED):
@@ -427,7 +429,7 @@ def _settle_seen(ready: lane.Request, view: lane.PlanView, to_record: bool, port
         "open": True,
         "answer": answer,
         ra.DISPATCHED: dispatched is not None,
-        "entered": got is not None and got["state"] == ra.PR_MERGED,
+        "entered": got is not None and got["state"] != ra.PR_OPEN,
         "landed": released is not None,
         "runs_done": bool(runs) and all(r["status"] == ra.RUN_COMPLETED for r in runs),
         "to_record": to_record,

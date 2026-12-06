@@ -620,7 +620,9 @@ def test_5119_the_withdrawal_waits_while_the_answer_holds_the_request_lock(opene
     first, ready = _asked(opened, where, hub)
     hub.pulls[10] = {"state": "open", "head": "h11"}
     with store.run_lock(opened, f"{pid}/request/{ready}"):
-        assert rs.advance_settle(where, ready, hub.ports())["stale"] is True
+        # 観測をすぐにやり直す `stale` でなく、通常の待ちを返す（ほかのレーンの手へ進み、次の観測で決め直す。r3-4・r3-5）
+        got = rs.advance_settle(where, ready, hub.ports())
+        assert (got["ok"], got["step"], "stale" in got) == (True, "wait", False)
     view = read_plan(opened, pid)
     assert hub.calls == [] and view.requests[first].release is None and view.requests[ready].closed is None
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "withdraw"
@@ -642,6 +644,22 @@ def test_5119_a_merged_pr_whose_dispatch_was_not_recorded_is_not_withdrawn_and_w
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "record"
     done = read_plan(opened, pid).requests[first].release
     assert done["result"] == "returned" and "h10..h11" in done["reason"]
+
+
+def test_5119_a_pr_closed_without_landing_is_withdrawn_when_a_head_moves_and_never_gets_a_merge(opened, where):
+    """承認の後に対象の PR がマージされずに閉じられた（本番へ入っていない）。HEAD が動けば取り下げ、動かなくても閉じた PR へ
+    マージを起動しない（r3-7）。"""
+    pid = where["plan_id"]
+    hub = _pinned_hub()
+    first, ready = _asked(opened, where, hub)
+    _answer(opened, where, ready)
+    hub.pulls[900] = {"state": "closed", "head": "c1"}
+    assert rs.advance_settle(where, ready, hub.ports()) == {"ok": True, "step": "wait"}
+    assert not any(c[0] == "dispatch" for c in hub.calls) and hub.head_batches == [(10,)]
+    hub.pulls[10] = {"state": "open", "head": "h11"}
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "withdraw"
+    assert read_plan(opened, pid).requests[first].release["result"] == "returned"
+    assert not any(c[0] == "dispatch" for c in hub.calls)
 
 
 def test_5119_a_bump_pr_landed_by_squash_is_judged_from_its_head(opened, where):
@@ -810,3 +828,15 @@ def test_5119_moved_heads_reads_only_the_pinned_prs_and_treats_a_closed_or_missi
     got = rs.moved_heads(requests, ["request-1", "request-2"], {11}, {11: {"state": "closed", "head": "c"}})
     assert list(got) == ["request-2"] and "#11" in got["request-2"]
     assert list(rs.moved_heads(requests, ["request-1"], {10}, {10: None})) == ["request-1"]
+
+
+def test_5119_a_bundle_release_carries_the_production_delivery_even_with_version_numbers():
+    """まとめの PR で入ったリリースは worker を起動しないので、版数を持つ設定でも反映した時点の設定から届け先を記録する（r3-3）。"""
+    from strategy_fixture import section
+
+    from ndf.core import production_delivery
+    from ndf.core.branch_strategy import Strategy
+
+    strategy = Strategy(section("plugin"))
+    assert strategy.has_version_number and plan.released_where(strategy)[1] is None
+    assert plan.released_where(strategy, bundle=True)[1] == production_delivery.production_delivery(strategy.section)

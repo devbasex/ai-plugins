@@ -192,7 +192,7 @@ def next_settle(seen: Mapping[str, Any]) -> str:
     `seen` の項目: `open`（`release_ready` が開いている）・`answer`（回答の語。記録が無ければ None）・`dispatched`
     （有効な `release_dispatched` がある）・`landed`（承認の対象の PR が本番へ入り、結果の記録の材料がそろった。版上げの PR ではリリース
     記録がそろったこと、まとめの PR では PR が入ったこと）・`runs_done`（起動した実行が一覧にあり、すべて終わった）・`to_record`
-    （`release_recorded` の無いリクエストがある）・`entered`（承認の対象の PR がマージ済み。記録がそろったかとは別）・`moved`（まとめたスプリントの PR の HEAD が保存した `heads` と違うリクエストと理由。
+    （`release_recorded` の無いリクエストがある）・`entered`（承認の対象の PR がもう開いていない。記録がそろったかとは別）・`moved`（まとめたスプリントの PR の HEAD が保存した `heads` と違うリクエストと理由。
     無ければ空）。
     HEAD が動いたときは、質問の間と、マージを起動する前の承認の後だけ質問を取り下げる（I6）。マージを起動した後と、本番へ入った後は
     取り下げない（入れた分の結果は記録の前の判定が決める）。回答の記録が無い間は、マージへも記録へも進まない（I10）。
@@ -210,7 +210,7 @@ def next_settle(seen: Mapping[str, Any]) -> str:
     else:
         return "close" if answer == APPROVED else "cleanup"
     if not seen["dispatched"]:
-        # 入った後に起動の記録が無い（起動の直後に中断した）ときは、起動し直さずに記録がそろうのを待つ
+        # 閉じた PR に起動の記録が無い（起動の直後に中断したか、手で閉じた）ときは、マージを起動せずに記録がそろうのを待つ
         return "wait" if seen.get("entered") else "merge"
     return "stuck" if seen["runs_done"] else "wait"
 

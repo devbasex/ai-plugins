@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 import pytest
 
+from ndf import contracts
 from ndf.contracts import result
 from ndf.domains.loop import cli as loop_cli
 from ndf.domains.loop import control_decide as ctl
@@ -188,6 +189,14 @@ def test_5119_close_plan_stops_on_a_bundle_that_is_not_a_positive_pr_number(
     monkeypatch.setattr(loop_cli.command, "machine_context", lambda current: {"pr": 30, "release_bundle": raw})
     got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "m1")
     assert got["status"] == "stopped" and got["cause"]["kind"] == "precondition"
+
+
+@pytest.mark.parametrize(("raw", "ok"), [("5212", True), ("5212\n", False), ("0", False)])
+def test_5119_the_context_schema_takes_the_same_bundle_numbers_as_close_plan(raw: str, ok: bool) -> None:
+    """文脈のスキーマが受け取る release_bundle は、close-plan が PR 番号として読める値と同じ（末尾の改行も断る。r3-14）。"""
+    from ndf.contracts import internal
+
+    assert (not contracts.schema_errors({"release_bundle": raw}, internal.CONTEXT)) is ok
 
 
 def test_5119_close_plan_stops_when_the_machine_is_unreadable(loop: Callable[..., dict]) -> None:

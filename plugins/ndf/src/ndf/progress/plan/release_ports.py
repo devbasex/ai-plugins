@@ -442,39 +442,45 @@ class _Real:
     def discard_local(self, branch: str, published: Sequence[str]) -> str:
         """書き足しの作業場所（`.worktrees/<branch>`）とローカルのブランチのうち、失うものの無いものを消す。残した理由を返す。
 
-        失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更が無いことである。
+        失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更も、追跡していない
+        ファイルも、無視対象のファイルも無いことである。`git worktree remove` は `--force` が無くても無視対象のファイルを消すので、
+        1 つでもあれば作業場所を残す（承認を経ない片付けで、利用者が置いたファイルを消さない）。
         """
         where = places.resolve("worktrees", self.root) / branch
         left = []
-        if (where / ".git").exists():
-            # 未コミットと未追跡の変更がある作業場所は、`--force` の無い削除を git が断る
-            if not (
-                self._published(where, "HEAD", published)
-                and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
-            ):
-                left.append(f"作業場所 {where}")
+        if (where / ".git").exists() and not (
+            self._published(where, "HEAD", published)
+            and self._bare(where)
+            and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
+        ):
+            left.append(f"作業場所 {where}")
         if not self._drop_local_branch(branch, published):
             left.append(f"ローカルのブランチ {branch}")
-        return f"未 push か未コミットがあり得るので残した: {'・'.join(left)}" if left else ""
+        return f"未 push か未コミットか利用者のファイルがあり得るので残した: {'・'.join(left)}" if left else ""
+
+    @staticmethod
+    def _bare(where: Path) -> bool:
+        """作業場所に、未コミットの変更・追跡していないファイル・無視対象のファイルが 1 つも無いか。読めなければ偽（残す）。"""
+        done = _run(["git", "status", "--porcelain", "--ignored", "--untracked-files=all", "-z"], where)
+        return done.returncode == 0 and not done.stdout
 
     def _drop_local_branch(self, branch: str, published: Sequence[str]) -> bool:
-        """ローカルのブランチを、確かめた先頭のときだけ消す。無いか消せたら真、残したら偽。
+        """ローカルのブランチを、確かめた先頭が公開済みのときだけ消す。無いか消せたら真、残したら偽。
 
-        強制削除（`branch -D`）は使わない。確かめた後に先頭が未公開のコミットへ進んでも消さないよう、確かめた先頭を条件にした
-        `update-ref -d` で消す。どこかの作業場所がチェックアウトしているブランチは消さずに残す（承認を経ない片付けで人の作業を消さない）。
+        強制削除（`branch -D`・`update-ref -d`）は使わない。`git branch -d` は、削除の時点でどこかの作業場所がチェックアウトしている
+        ブランチと、上流か HEAD へマージされていないブランチを断るので、確かめた後に先頭が未公開のコミットへ進んだ・利用者が
+        チェックアウトした参照は消えずに残る。
         """
         ref = f"refs/heads/{branch}"
-        repo = git.Git(self.root)
         try:
-            held = repo.commit_or_none(ref)
-            if held is None:
-                return True
-            checked_out = any(w.branch == branch for w in repo.worktrees())
+            held = git.Git(self.root).commit_or_none(ref)
         except git.GitError as exc:
             raise ra.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
-        if checked_out or not self._published(self.root, held, published):
+        if held is None:
+            return True
+        if not self._published(self.root, held, published):
             return False
-        return _run(["git", "update-ref", "-d", ref, held], self.root).returncode == 0
+        return _run(["git", "branch", "-d", "--", branch], self.root).returncode == 0
 
     def pushed_head(self, branch: str) -> Optional[str]:
         """書き足しの作業場所（`.worktrees/<branch>`）の HEAD のうち、リモートのブランチに含まれるもの。無ければ None。"""
