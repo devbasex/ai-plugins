@@ -796,23 +796,27 @@ def _drop_open(dir_fd: int, name: str, fd: int) -> None:
 def in_place(settings_file: Optional[Path], pin_file: Optional[Path], owned: Optional[Owned]) -> bool:
     """子へ渡す一時ファイルと固定のファイルのパスが、今も `key_target` の作ったファイルを指すか（作っていなければ真）。
 
-    起動の直前に、入れ子の `ndf plan`（`reverify`）とラッパー（`_spawn_target`）が確かめる。
+    起動の直前に、入れ子の `ndf plan`（`reverify`）とラッパー（`_spawn_target`）が確かめる。`key_target` は両方を同じ親に置くので、
+    親を 1 回だけ開き、それが作ったディレクトリ（`Owned.dir_fd`）と同じかを照らしてから、その記述子を基準に各ファイルを照らす
+    （親とファイルを別々にパスで引き直すと、間に親が差し替わって別のディレクトリのハードリンクを通しうる）。
     """
     paths = [p for p in (settings_file, pin_file) if p is not None]
     if not paths:
         return True
-    if owned is None or owned.dir_fd is None:
+    if owned is None or owned.dir_fd is None or any(p.parent != paths[0].parent or p.name not in owned.files for p in paths):
         return False
-    dir_fd = owned.dir_fd
-    # ファイルだけでなく親も照らす（作ったファイルへのハードリンクを別のディレクトリに置いた差し替えを通さない）
-    return all(p.name in owned.files and _same_dir(p.parent, dir_fd) and _same_path(p, owned.files[p.name]) for p in paths)
-
-
-def _same_path(path: Path, fd: int) -> bool:
     try:
-        return _dev_ino(os.stat(path, follow_symlinks=False)) == _dev_ino(os.fstat(fd))
+        parent = os.open(paths[0].parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:  # noqa: NDF401 ファイル: 開けなければ子へ渡すパスを信じない
+        return False
+    try:
+        if _dev_ino(os.fstat(parent)) != _dev_ino(os.fstat(owned.dir_fd)):
+            return False
+        return all(_same_at(parent, p.name, owned.files[p.name]) for p in paths)
     except OSError:  # noqa: NDF401 ファイル: 確かめられなければ子へ渡すパスを信じない
         return False
+    finally:
+        os.close(parent)
 
 
 def drop_made(owned: Optional[Owned]) -> None:
