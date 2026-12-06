@@ -127,3 +127,14 @@ def test_an_occurrence_is_exempted_only_inside_a_phrase():
     line = "実行計画とスプリント実行計画"
     assert words._exempted(line, 7, 11, ["スプリント実行計画"])
     assert not words._exempted(line, 0, 4, ["スプリント実行計画"])
+
+
+def test_skipped_deprecated_words_are_not_hits_but_words_containing_them_are(plugin, rules):
+    (plugin.repo / ".ndf").mkdir()
+    config = {"source": "g.json", "check": {"banned": {"words": [], "skip_deprecated": ["旧い語", "要る"]}}}
+    (plugin.repo / ".ndf" / "glossary.json").write_text(json.dumps(config, ensure_ascii=False))
+    terms = [{"term": "新しい語", "deprecated": ["旧い語", "旧い語の表"]}, {"term": "必要", "deprecated_standalone": ["要る"]}]
+    (plugin.repo / "g.json").write_text(json.dumps({"terms": terms}, ensure_ascii=False))
+    plugin.write("skills/a/SKILL.md", "旧い語を書く\n確認が要る\n旧い語の表を見る\n")
+    found = words.check(plugin.scope(), rules)
+    assert [(f.line, f.detail) for f in found] == [(3, "「旧い語の表」: 廃止した語。「新しい語」と書く")]

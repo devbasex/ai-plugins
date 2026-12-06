@@ -66,18 +66,18 @@ backlog-refinement と out-of-scope が Issue を分類し、起票するとき�
 | 付け直しの記録 | — | 大整理が Issue の親とマイルストーンを変える前に残す、Issue ごとの前の状態。`upkeep.py revert` が読んで戻す（#2315） | — | — | `docs/specifications/ndf-backlog-refinement-depths.md` |
 | 深さの記録 | — | 棚卸しの深さごとの起動の判定と実行を 1 行ずつ残す記録。メインディレクトリの `.ndf/backlog/depths.jsonl` で、コミットしない。差分の棚卸しの行は、棚卸しのステップの秒・ドル・言語モデルの名前を持つ（#2315） | — | — | `docs/specifications/ndf-backlog-refinement-depths.md` |
 | Issue の種類 | — | 不具合・機能・調査・運用など、記載すべき項目の組を決める Issue の区分 | — | — | `docs/specifications/ndf-issue-items.md` |
-| 記載項目 | — | Issue の本文（または Issue の保存先の欄）に書く 1 つの事柄。例: 受け入れ条件・再現手順・担当者 | — | — | `docs/specifications/ndf-issue-items.md` |
+| 記載項目 | — | Issue の本文（または課題の保存先の欄）に書く 1 つの事柄。例: 受け入れ条件・再現手順・担当者 | — | — | `docs/specifications/ndf-issue-items.md` |
 | 必須の項目 | — | その種類の Issue で、欠けると起票の前の検査で止まる項目 | — | — | `docs/specifications/ndf-issue-items.md` |
 | 該当時の項目 | — | 条件に当たるときだけ書く項目。当たる条件を定義に書く | — | — | `docs/specifications/ndf-issue-items.md` |
 | 記載の水準 | — | 記載項目に何を書けば満たしたことになるかの基準 | — | — | `docs/specifications/ndf-issue-items.md` |
 | 記載項目の定義 | — | 種類ごとの記載項目・区分・記載の水準をまとめた 1 か所の SSOT | — | — | `docs/specifications/ndf-issue-items.md` |
 | 起票の前の検査 | — | AI が Issue を作る前に、本文が記載項目の定義を満たすかを判定する検査 | — | — | `docs/specifications/ndf-issue-items.md` |
 | 起票の後の検査 | — | 作られた open の Issue の本文が記載項目の定義を満たすかを判定する検査 | — | — | `docs/specifications/ndf-issue-items.md` |
-| Issue の保存先 | — | Issue を管理するシステム（GitHub・Redmine・リポジトリの中の markdown など）。.ndf/project.json の issues が示す | 課題の保存先 | — | `docs/specifications/ndf-issue-items.md` |
+| 課題の保存先 | — | Issue やチケットを記録する場所。GitHub Issues・Redmine などの課題管理ツールか、リポジトリの中の Markdown のファイル。`.ndf/project.json` の `issues` で指定する | — | — | `docs/specifications/ndf-issue-items.md` |
 | 一致の検査 | — | 記載項目の定義と、フォーム・out-of-scope の骨格・仕様のテンプレートが食い違っていないかを確かめる検査。CI で動く | — | — | `docs/specifications/ndf-issue-items.md` |
 | 工程が足すセクション | — | 起票の後に工程が Issue の本文へ書き足すセクション（進行・承認ゲートの回答・閉じた理由・再発など）。起票者は書かない | 工程が足す節 | — | `docs/specifications/ndf-issue-items.md` |
-| 保存先ごとの表し方 | — | 記載項目を、Issue の保存先ごとにどの欄・セクション・ラベルで表すかの対応 | — | — | `docs/specifications/ndf-issue-items.md` |
+| 保存先ごとの表し方 | — | 記載項目を、課題の保存先ごとにどの欄・セクション・ラベルで表すかの対応 | — | — | `docs/specifications/ndf-issue-items.md` |
 | 見積の入力 | — | ndf issues rank --scores に渡す、Issue ごとの見積の段階と根拠の JSON | — | — | `docs/specifications/ndf-issues-rank-estimate-input-and-sources.md` |
 | 見積の根拠 | — | 見積の入力の列ごとの why。段階を付けた理由の 1 行 | — | — | `docs/specifications/ndf-issues-rank-estimate-input-and-sources.md` |
 | 実害の区分 | — | 見積の入力の ubv.impact。UBV の帯（実害の目安）を引く区分 | — | — | `docs/specifications/ndf-issues-rank-estimate-input-and-sources.md` |
-| Issue | — | GitHub の Issue。課題管理ツールのチケットと合わせて指すときだけ `課題` と呼ぶ | 課題 | — | `docs/specifications/ndf-glossary-deprecated-meaning.md` |
+| Issue | — | GitHub の Issue。課題管理ツールのチケットと合わせて指すときだけ `課題` と呼ぶ。コマンドの入出力や設定で定めた値（設計結果の表の必須の列名 `課題` など）は書き換えず、定めたとおりの文字列をバッククォートで囲んで書く | 課題 | — | `docs/specifications/ndf-glossary-deprecated-meaning.md` |

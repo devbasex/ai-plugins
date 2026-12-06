@@ -94,6 +94,13 @@
               "items": {
                 "type": "string"
               }
+            },
+            "skip_deprecated": {
+              "type": "array",
+              "description": "プラグインのファイル全体を照らす禁止語の検査（ndf check の banned-word）で照らさない廃止した語。書いた語と同じ廃止した語だけを外す（含む語は外さない）。既存の用例を移し終えるまでの間、追加した行の用語チェック（規則 deprecated）だけで照らす語に使う",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": false

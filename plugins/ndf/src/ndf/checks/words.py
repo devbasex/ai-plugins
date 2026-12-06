@@ -4,7 +4,8 @@
 廃止した語を含む項目の名前（「実行計画」に対する「スプリント実行計画」）と、その語を廃止した項目の `deprecated_except` の語
 （「テスト実行計画」など別の分野の正しい語）の中の出現にも当てない。
 
-用語集の保存先はリポジトリの用語集の設定（`.ndf/glossary.json` の `source`）から求める。
+用語集の保存先はリポジトリの用語集の設定（`.ndf/glossary.json` の `source`）から求める。設定の `check.banned.skip_deprecated`
+に書いた廃止した語は照らさない（既存の用例を移し終えるまで、追加した行の用語チェックだけで照らす語）。
 避ける語の例として廃止した語を挙げる文書は、規則のデータ `words.examples` にファイルと語を書いて外す。用語集の設定が無い
 リポジトリでは、この規則は何も見ない。
 """
@@ -47,9 +48,16 @@ def banned_words(repo_root: Path, config_name: str) -> BannedWords:
         return BannedWords({}, frozenset())
     config = _read(config_path)
     glossary = _read(repo_root / config["source"])
-    standalone = _standalone_from(glossary)
-    reasons = {**standalone, **_words_from(config, glossary)}
+    skip = _skipped_deprecated(config)
+    standalone = {w: r for w, r in _standalone_from(glossary).items() if w not in skip}
+    reasons = {**standalone, **_words_from(config, glossary, skip)}
     return BannedWords(reasons, frozenset(standalone), _exempt_from(glossary))
+
+
+def _skipped_deprecated(config: Mapping[str, Any]) -> frozenset[str]:
+    """照らさない廃止した語（用語集の設定の `check.banned.skip_deprecated`）。無ければ空。"""
+    banned = config["check"]["banned"] if "banned" in config["check"] else {}
+    return frozenset(banned["skip_deprecated"]) if "skip_deprecated" in banned else frozenset()
 
 
 def _listed(term: Mapping[str, Any], key: str) -> list[str]:
@@ -77,14 +85,14 @@ def _exempted(line: str, start: int, end: int, phrases: Collection[str]) -> bool
     return False
 
 
-def _words_from(config: dict[str, Any], glossary: dict[str, Any]) -> dict[str, str]:
+def _words_from(config: dict[str, Any], glossary: dict[str, Any], skip: Set[str] = frozenset()) -> dict[str, str]:
     """用語集の設定と用語集から、禁止する語 → 理由（廃止した語は替える語、禁止語は「禁止語」）を作る。
 
-    同じ廃止した語を複数の項目が持つときは、用語集で先に出る項目の語を理由に書く。
+    同じ廃止した語を複数の項目が持つときは、用語集で先に出る項目の語を理由に書く。`skip` の廃止した語は入れない。
     """
     words: dict[str, str] = {}
     for term in (t for t in glossary["terms"] if "deprecated" in t):
-        for w in term["deprecated"]:
+        for w in (w for w in term["deprecated"] if w not in skip):
             words.setdefault(w, f"廃止した語。「{term['term']}」と書く")
     banned = config["check"]["banned"]["words"] if "banned" in config["check"] else []
     words.update({w: "禁止語" for w in banned})
