@@ -30,14 +30,25 @@ graph LR
 | 場所 | これまでの振る舞い |
 | --- | --- |
 | 停止の例外（[final_gate.py の `GateStopped`](../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py)） | 記録を渡されなければ `{}` を持っていた |
-| CI の経路の停止 | `base_conflict`（2 か所）と `push_rejected` は記録を渡さず、`refused`・`work_stopped` と CI の落ち（`ci_failed` など）は `status` に停止理由を入れた記録を渡していた |
+| CI の経路の停止 | `base_conflict`（2 か所）と `push_rejected` は記録を渡さず、`refused`・`work_stopped` と CI の失敗（`ci_failed` など）は `status` に停止理由を入れた記録を渡していた |
 | 手元のテストの経路の停止（[local_gate.py](../plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py)） | `base_conflict`・多くの `precondition`・テストの累計の上限は記録を渡さず、`test_failed`・`refused` などは `status` に停止理由を入れた記録を渡していた |
 | 記録の保存（[drive.py の `_record_final`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py)） | 例外が持つ記録をそのまま `final` に保存していた |
 | 実行し直したとき（[drive.py の `_final`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py)） | `final` があれば `run.state["final"]["status"]` を読み、`passed` なら最終ゲートを飛ばしていた |
 
 **根本原因:** 記録を渡さない停止で `{}` が保存され、読む側は `status` が必ずあるものとして読んでいた。
 
-同じ記録を読むほかの箇所は、これまでも `status` の無い記録で落ちなかった。完了報告（[report_decide.py の `report`](../plugins/ndf/src/ndf/domains/crossrefactor/report_decide.py)）は記録を文字列にして載せるだけで、完了の記録（`drive._done`）と結果の要約（`drive._summary`）は最終ゲートを通った後にしか読んでいなかった。`grep -rn '\["final"\]\|get("final"\|"final" in' plugins/ndf/src/ndf` の結果は、この 3 か所と `_final`、状態を表示する [cli.py](../plugins/ndf/src/ndf/domains/crossrefactor/cli.py) だけだった（2026-12-06、main の 07325531d）。
+同じ記録を読むほかの箇所は、これまでも `status` の無い記録で落ちなかった。
+
+- 完了報告（[report_decide.py の `report`](../plugins/ndf/src/ndf/domains/crossrefactor/report_decide.py)）: 記録を文字列にして載せるだけだった
+- 完了の記録（`drive._done`）と結果の要約（`drive._summary`）: 最終ゲートを通った後にしか読んでいなかった
+
+記録を読む箇所は、次の検索で探した（2026-12-06、main の 07325531d）。
+
+```bash
+grep -rn '\["final"\]\|get("final"\|"final" in' plugins/ndf/src/ndf
+```
+
+結果は、この 3 か所と `_final`、状態を表示する [cli.py](../plugins/ndf/src/ndf/domains/crossrefactor/cli.py) だけだった。
 
 ## 文脈と制約
 
@@ -63,7 +74,7 @@ graph LR
 
 - 停止の例外は、渡された記録の有無にかかわらず、`status` に停止理由を入れた記録を持つ。呼び出す側の 20 か所あまりは変えない
 - 最終ゲートの関数の先頭は、`status` が `passed` のときだけ最終ゲートを飛ばし、それ以外（停止理由・`status` が無い）は最終ゲートを回し直す
-- こうすると、新しく足す停止の呼び出しが記録を渡し忘れても形が崩れず、古いバージョンの `{}` も回し直す側に入る
+- こうすると、新しく足す停止の呼び出しが記録を渡し忘れても形が崩れず、古いバージョンが残した `{}` を読んだときも最終ゲートを回し直す
 
 ## データ構造
 
@@ -91,7 +102,7 @@ graph LR
 - 質問: 実行し直したとき、`status` の無い記録（前のバージョンの `{}`）をどう扱うか
 - 選んだ案: 最終ゲートの関数の先頭で、記録の `status` が `passed` のときだけ最終ゲートを飛ばす。`status` が無い記録と停止理由の記録は、どちらも最終ゲートを回し直す
 - 理由: 最終ゲートを通った記録は必ず `status: passed` を持つので、`passed` だけを済んだとみなせば、ほかの形はすべて「済んでいない」に入る。状態ファイルを書き換えずに受け入れ条件 5 を満たせる
-- 採らなかった案: 状態ファイルを読むときに `{}` を書き換える移行を置く（読む箇所は `_final` の 1 つで、移行の手順を足すほどの読み手が無い）
+- 採らなかった案: 状態ファイルを読むときに `{}` を書き換える移行を置く（`status` が必ずあるものとして読む箇所は `_final` の 1 つだけで、移行の手順を足すほどではない）
 - 採らなかった案: 書く側だけを直す（前のバージョンが残した `{}` を読むと、同じ `KeyError` で落ちる）
 - 代償: 最終ゲートの関数の先頭は、記録の形が想定と違っても回し直す側へ進む。記録が壊れていても止まらず、最終ゲートを 1 回多く回すことがある
 - 根拠: Value 3「同じ手順は毎回同じ結果になる」・Value 7「不具合が根本原因から直される」（MVV バージョン 11）
@@ -102,7 +113,9 @@ graph LR
 - **プロジェクトごとに違うもの**: 無い。設定と引数のどちらも足さない
 - **当たるモード**: 工程「リファクタリング」を通るモード（`standard`・`legacy-refactor`）と、`ndf refactor run` を直接打つとき
 - **壊れうる箇所**: 完了報告（`report.md`）の「最終ゲート」の行は、これまで `{}` のときに「未実施」と出ていた。この設計の後は、止まった実行で停止理由の記録が出る。読み手は conductor と利用者で、停止理由が読めるようになる向きの変化である
-- **同じファイルを触る別の変更**: 同じスプリントの #4716 の設計（[issue-4716-design.md](./issue-4716-design.md)）が、`final_gate.py` の `run_gate` に CI を待つ前の出力を足す。この設計が変えるのは `GateStopped` だけで、関数が重ならない。#4634 の設計（[issue-4634-design.md](./issue-4634-design.md)）は `drive.py` を変えない
+- **同じファイルを触る別の変更**: 同じスプリントのほかの 2 つの設計との重なりは次のとおりである
+  - #4716 の設計（[issue-4716-design.md](./issue-4716-design.md)）: `final_gate.py` の `run_gate` に CI を待つ前の出力を足す。この設計が変えるのは `GateStopped` だけで、関数が重ならない
+  - #4634 の設計（[issue-4634-design.md](./issue-4634-design.md)）: `drive.py` を変えない
 
 ### 代表のリポジトリでの振る舞い
 
@@ -136,4 +149,4 @@ graph LR
 
 ## 外部の調査
 
-省く: 直すのは NDF の中の状態ファイルの記録の形の取り決めで、書く側と読む側をそろえるだけで形が決まり、外部の標準・製品・ライブラリの判断が要らない
+省く: 直すのは NDF の中の状態ファイルの記録の形の取り決めで、書く側と読む側をそろえるだけで形が決まり、外部の標準・製品・ライブラリの判断は不要である
