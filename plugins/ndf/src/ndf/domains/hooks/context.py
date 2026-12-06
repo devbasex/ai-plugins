@@ -541,8 +541,24 @@ def _strip_wrappers(argv: tuple[str, ...], source: tuple[str, ...]) -> tuple[tup
     先頭がラッパーでなければ、語と字面をそのまま返す。ラッパーの後ろの語は、外側のシェルが引用とエスケープを解いた値
     （`shell_value`）で読む（`env -S "rm \\${D}"` の env が受け取るのは `rm ${D}`）。
     """
-    words, sources, _ = wrapper_options(argv, source)
-    return words, sources
+    return _unwrap(argv, source, None)
+
+
+def _unwrap(
+    argv: tuple[str, ...], source: tuple[str, ...], applied: Optional[list[tuple[str, str, str]]]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """ラッパーを外した語と字面。`applied` が None でなければ、読んだラッパーとオプションを積む（`wrapper_options`）。"""
+    if not argv or os.path.basename(argv[0]) not in _WRAPPER_ARGS:
+        return argv, source
+    words: Optional[list[str]] = [_Word(shell_value(text), text) for text in source]
+    while words and os.path.basename(words[0]) in _WRAPPER_ARGS:
+        name = os.path.basename(words[0])
+        if applied is not None:
+            applied.append((name, "", ""))
+        words = _after_options(name, words[1:], applied)
+    if not words:
+        return (), ()
+    return tuple(str(word) for word in words), tuple(getattr(word, "source", word) for word in words)
 
 
 def wrapper_options(argv: tuple[str, ...], source: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...], list[tuple[str, str, str]]]:
@@ -552,16 +568,8 @@ def wrapper_options(argv: tuple[str, ...], source: tuple[str, ...]) -> tuple[tup
     付けて取るオプション（`xargs -i`・`--replace`。値が無ければ空）を続ける。`env -S` で分けた語のオプションも含む。
     """
     applied: list[tuple[str, str, str]] = []
-    if not argv or os.path.basename(argv[0]) not in _WRAPPER_ARGS:
-        return argv, source, applied
-    words: Optional[list[str]] = [_Word(shell_value(text), text) for text in source]
-    while words and os.path.basename(words[0]) in _WRAPPER_ARGS:
-        name = os.path.basename(words[0])
-        applied.append((name, "", ""))
-        words = _after_options(name, words[1:], applied)
-    if not words:
-        return (), (), applied
-    return tuple(str(word) for word in words), tuple(getattr(word, "source", word) for word in words), applied
+    words, sources = _unwrap(argv, source, applied)
+    return words, sources, applied
 
 
 def _after_options(name: str, words: list[str], applied: Optional[list[tuple[str, str, str]]] = None) -> Optional[list[str]]:

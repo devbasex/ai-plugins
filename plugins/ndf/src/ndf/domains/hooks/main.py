@@ -156,7 +156,9 @@ def _guards(runtime: str, event: str, payload: dict, off: frozenset, run: _Run) 
         svc = dispatch.GuardServices(state_dir, counter, deadline)
         outcome = dispatch.run(ctx, dispatch.select(dispatch.load_specs(), ctx, off), found, svc)
         record["pushbacks"] = counter.data["pushbacks"] if counter.usable else None
-    _, out = dispatch.render(outcome, runtime, event, found, tables.hooks_dir(state_dir) / "notes")
+        _, out = dispatch.render(outcome, runtime, event, found, tables.hooks_dir(state_dir) / "notes")
+        if out:
+            counter.confirm_seen()  # 出力を組み立て終えた案内だけを案内済みにする（締め切りで出力が空なら書かない）
     if outcome.limited:
         _notify_wait(state_dir, ctx, outcome.notes.get("limited_reason"))
     _record_outcome(record, outcome)

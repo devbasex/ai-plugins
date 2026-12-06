@@ -127,6 +127,12 @@ def test_long_paths_fit_the_injection_limit_and_the_rest_are_advised_later(main_
     assert names[4] in _context(call_entry("claude", "PreToolUse", _tool(main_repo, "Write", file_path=names[4], content="y")))
 
 
+def test_long_first_path_does_not_hide_a_short_one(main_repo):
+    long_name = "x" * 361
+    got = _context(call_entry("claude", "PreToolUse", bash(main_repo, f"echo > {long_name}; echo > README.md")))
+    assert "README.md" in got and long_name not in got
+
+
 def test_seen_targets_are_stored_as_digests(main_repo):
     name = "顧客\udcff.md"
     assert name in _context(call_entry("claude", "PreToolUse", _tool(main_repo, "Write", file_path=name, content="y")))

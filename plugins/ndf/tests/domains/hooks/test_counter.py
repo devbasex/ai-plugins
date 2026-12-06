@@ -196,6 +196,12 @@ def test_seen_keeps_only_the_newest_items_across_user_inputs(tmp_path):
     with Counter.open("seen-1", tmp_path) as c:
         c.mark_seen("k", ["a", "b"], 3)
         c.mark_seen("k", ["c", "d"], 3)
+        assert not c.seen("k", "a")  # 確定するまでは書かない
+        c.confirm_seen()
         c.reset()
         assert [c.seen("k", x) for x in "abcd"] == [False, True, True, True]
+    with Counter.open("seen-1", tmp_path) as c:
+        c.mark_seen("k", ["e"], 3)  # 確定せずに閉じた予約は残さない
+    with Counter.open("seen-1", tmp_path) as c:
+        assert [c.seen("k", x) for x in "bcde"] == [True, True, True, False]
     assert not Counter.unusable().seen("k", "b")

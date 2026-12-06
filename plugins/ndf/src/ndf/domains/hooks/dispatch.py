@@ -134,6 +134,7 @@ def run(
     counter = svc.counter
     outcome = Outcome(PASS)
     verdicts: list[Verdict] = []
+    advised = 0  # それまでの案内の文をつないだ字数（案内を足したときだけ増やす）
     for spec in specs:
         if clock() - start > budget.usable:
             outcome.stopped = "deadline"
@@ -141,13 +142,14 @@ def run(
                 continue
         began = clock()
         decided = any(v.kind in REASON_KINDS for v in verdicts)
-        advised = len("\n\n".join(v.text for v in verdicts if v.kind == "advise" and v.text))
         got, error = _call(spec, ctx, replace(svc, params=spec.params, decided=decided, advised=advised))
         if got.kind == "deny" and _counted(spec) and not counter.allow_deny(deny_key(spec, got, ctx)):
             got = advise(f"{got.reason}{_DOWNGRADED}")
         outcome.runs.append(GuardRun(spec.name, round((clock() - began) * 1000, 3), got.kind, error))
         outcome.notes.update(got.notes)
         verdicts.append(got)
+        if got.kind == "advise" and got.text:
+            advised += (2 if advised else 0) + len(got.text)
     outcome.verdict = combine(verdicts)
     if outcome.verdict.kind == "pushback" and not counter.allow_pushback():
         outcome.limited = True

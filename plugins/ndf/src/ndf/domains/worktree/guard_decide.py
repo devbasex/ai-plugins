@@ -118,18 +118,31 @@ class Notice:
 def notice(paths: list[str], worktrees_rel: str, unread: bool = False, room: Optional[int] = None) -> Optional[Notice]:
     """案内の文。構文を読み切れなければ、その旨を先に返す。対象が無ければ `None`。
 
-    `room` を渡すと、`Notice.text` がその字数に収まるだけのパスを載せ、残りは件数にまとめる（hook の注入の上限で、名前を
-    載せたつもりのパスが切れないようにする）。1 件も載らなければ `None`。
+    `room` を渡すと、`Notice.text` がその字数に収まるパスだけを、前から順に（収まらない長いパスは飛ばして）`MAX_LISTED` 件まで
+    載せ、残りは件数にまとめる（hook の注入の上限で、名前を載せたつもりのパスが切れないようにする）。1 件も載らなければ
+    件数だけの案内を返し、それも収まらなければ `None`。
     """
     summary = SUMMARY.format(wdir=worktrees_rel)
     if unread:
         got = Notice(summary, UNREAD.format(wdir=worktrees_rel))
         return got if room is None or len(got.text) <= room else None
-    for count in range(min(len(paths), MAX_LISTED), 0, -1):
-        listed = [f"- {p}" for p in paths[:count]]
-        if len(paths) > count:
-            listed.append(f"- ほか {len(paths) - count} 件")
-        got = Notice(summary, CONTEXT.format(paths="\n".join(listed), wdir=worktrees_rel), tuple(paths[:count]))
-        if room is None or len(got.text) <= room:
-            return got
-    return None
+    if not paths:
+        return None
+    chosen: list[str] = []
+    best = _listing(summary, worktrees_rel, paths, chosen)
+    for p in paths:
+        if len(chosen) == MAX_LISTED:
+            break
+        trial = _listing(summary, worktrees_rel, paths, [*chosen, p])
+        if room is None or len(trial.text) <= room:
+            chosen, best = [*chosen, p], trial
+    return best if room is None or len(best.text) <= room else None
+
+
+def _listing(summary: str, worktrees_rel: str, paths: list[str], chosen: list[str]) -> Notice:
+    """`chosen` の名前を載せ、残りを件数にまとめた案内。"""
+    lines = [f"- {p}" for p in chosen]
+    rest = len(paths) - len(chosen)
+    if rest:
+        lines.append(f"- ほか {rest} 件" if chosen else f"- {rest} 件（パスが長いため名前を省いた）")
+    return Notice(summary, CONTEXT.format(paths="\n".join(lines), wdir=worktrees_rel), tuple(chosen))
