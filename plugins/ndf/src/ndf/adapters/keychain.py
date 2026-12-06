@@ -115,9 +115,9 @@ def _add_line(config_dir: str, environ: Mapping[str, str], payload: str, create:
     return f'add-generic-password {update}{marked}-a "{account_name(environ)}" -s "{service_name(config_dir)}" -X "{hexed}"'
 
 
-def line_fits(config_dir: str, environ: Mapping[str, str], payload: str, mark: Optional[str] = None) -> bool:
-    """`write` が渡す 1 行（`mark` の識別子を含む）が上限に収まれば真。`security` を起動しない。"""
-    return len(_add_line(config_dir, environ, payload, mark=mark).encode("utf-8")) <= LINE_LIMIT
+def line_fits(config_dir: str, environ: Mapping[str, str], payload: str, create: bool = False, mark: Optional[str] = None) -> bool:
+    """`write` が同じ `create`・`mark` で渡す 1 行が上限に収まれば真。`security` を起動しない。"""
+    return len(_add_line(config_dir, environ, payload, create, mark).encode("utf-8")) <= LINE_LIMIT
 
 
 def _password(out: str) -> Optional[str]:
@@ -159,7 +159,7 @@ def write(
 
     `create` なら、項目が無いときだけ作る。既にあれば書かずに `duplicate`（確かめと作成の間に別の登録が作った項目を上書きしない）。
     `mark` を渡すと項目へ識別子を付ける（`delete`・`exists` の `mark` で、その識別子の項目だけを指す）。"""
-    if not line_fits(config_dir, environ, payload, mark):
+    if not line_fits(config_dir, environ, payload, create, mark):
         return Result("too_long")
     got = _run(["-i"], _add_line(config_dir, environ, payload, create, mark) + "\n", seconds)
     return Result(got.kind, code=got.code, seconds=got.seconds)

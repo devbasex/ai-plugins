@@ -483,17 +483,26 @@ def _recheck_commit(store: Path, name: str, environ: Mapping[str, str], rec: dic
 def _resume_body(store: Path, name: str, environ: Mapping[str, str], rec: dict[str, Any]) -> dict[str, Any]:
     """`stage=started` の打ち直しで、本登録の項目へ書く中身を途中の項目から読み直す。
 
-    項目が無いか中身を読み解けなければ続けられないので、確定を捨てて（途中の項目と、この確定が書いた本登録の項目を消してから
-    途中のディレクトリを消す。`account_register.abandon`）1 回目からのやり直しを案内する。"""
+    項目が無いか、中身が確定を始めたときに読んだもの（記録の `pending_digest`）と違えば続けられないので、途中の項目には触れずに
+    確定を捨てる（`account_register.abandon`。この確定が書いた本登録の項目は消す）。中身の違う項目は、止まっている間に
+    置き換わったもので、この登録の資格情報と確かめられないので本登録へ書かない。"""
     got = account_files.item_read(_target(store, name, environ, pending=True))
     if account_files.item_missing(got):
         account_register.abandon(_target(store, name, environ), rec, _start_over(name, "途中の資格情報が無くなっていた"), pending=False)
     if isinstance(got, str) or got.kind != "ok":
         raise keychain_failure(got, name)  # 途中の項目も記録も消さない（ロックを解除して打ち直す）
     body = _parse_body(got.value)
-    if body is None:
-        # 読み解けない項目も残すと同じ名前の登録が毎回断られるので消す（同じ排他の中で今読んだ、この名前の途中の項目）
-        account_register.abandon(_target(store, name, environ), rec, _start_over(name, "途中の資格情報を読み解けなかった"), pending=True)
+    if body is None or account_files.body_digest(body) != rec["pending_digest"]:
+        account_register.abandon(
+            _target(store, name, environ),
+            rec,
+            LoginError(
+                "refused",
+                "途中の資格情報がこの登録のものと確かめられないので、項目には触れずに途中の登録を捨てた。"
+                "別の名前で ndf relay account add をやり直す",
+            ),
+            pending=False,
+        )
     return body
 
 

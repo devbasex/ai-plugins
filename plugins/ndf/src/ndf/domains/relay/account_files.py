@@ -209,8 +209,9 @@ def new_mark() -> str:
 
 
 def fits(target: Target, body: dict[str, Any]) -> bool:
-    """`item_write` が `body` を識別子つきで書く 1 行が上限に収まれば真。`security` を打たない（登録が確定を始める前に確かめる）。"""
-    return keychain.line_fits(target.config_dir, target.environ, _dumps(body), mark="0" * MARK_HEX)
+    """登録の確定が `body` を書く 1 行（識別子つきの「無いときだけ作る」）が上限に収まれば真。`security` を打たない
+    （登録が確定を始める前に確かめる）。"""
+    return keychain.line_fits(target.config_dir, target.environ, _dumps(body), create=True, mark="0" * MARK_HEX)
 
 
 def body_digest(body: dict[str, Any]) -> str:

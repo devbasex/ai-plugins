@@ -287,14 +287,15 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
     """macOS の確定。呼ぶ側が登録の排他を持つ。
 
     手順: 今の登録が無ければ本登録の項目の不在を確かめる → 記録を書く（started）→ needs_relogin を立てる → 本登録の項目へ書く
-    （item_written）→ 途中の項目を消す（placing）→ 設定ディレクトリを置く → 前の世代を片付けて途中のディレクトリを消す。
+    （item_written）→ 記録を placing にしてから途中の項目を消す → 設定ディレクトリを置く → 前の世代を片付けて途中の
+    ディレクトリを消す。
     どの手順も、もう一度行っても結果が変わらない。
 
     記録は確定を始めたときの前の世代（`old_generation`。登録が無ければ None）、扱う項目のアカウント名とサービス名
     （`keychain`）、途中の項目から読んだ中身の SHA-256（`pending_digest`）を持つ。本登録の項目には新しい世代を識別子
     （`security` の generic attribute）として付けて「無いときだけ作る」で書き、確定が捨てられるときはその識別子の項目だけを消す。
-    既にあれば、識別子が同じ（この確定が書いた後に止まった打ち直し）ときだけ続ける（I19）。途中の項目は claude が作るので
-    識別子を付けられない。打ち直しで消すときは、中身がこの確定の読んだものと同じときだけ消す。"""
+    項目を消す手順は、消す前に記録を書き、消せなかったと分かれば記録を戻す。打ち直しは記録を見て、この確定が消したかもしれない
+    項目（後から同じ名前で作られたかもしれない項目）には触れない。途中の項目は claude が作るので識別子を付けられない。"""
     environ, body, settle, rec = mac.environ, mac.body, mac.settle, mac.rec
     reg.refuse_in_use(store, name)
     final, path = reg.account_dir(store, name), commit_path(store, name)
@@ -319,20 +320,21 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
             "stage": "started",
         }
         _write_commit(path, rec)
-    resumed = rec["stage"] == "item_written"  # 途中の項目を消した後、記録を書く前に止まったかもしれない
     if rec["stage"] == "started":
         if body is None:
             raise LoginError("precondition", "確定に使う資格情報が無い")
-        _write_final(store, name, environ, body, rec)
+        rec = _write_final(store, name, environ, body, rec, resumed=mac.rec is not None)
         rec = _advance_to(path, rec, "item_written")
     if rec["stage"] == "item_written":
-        # 途中の config が残るうちに消す（I1 の確かめが config を見る）。打ち直しは、この確定が読んだ途中の項目だけを消す
-        if resumed:
-            delete_own_pending(store, name, environ, rec)
-        else:
-            _require_ok(account_files.item_delete(ptarget), name)
-        # 置く前の途中の config に .claude.json があったかを残す（再開で、移し済みと新しいログインが作らなかったを分ける）
+        # 途中の項目を消す前に placing を書く。書いた後の打ち直しは途中の項目に触れず（後から同じ名前で作られた項目を消さない）、
+        # item_written の打ち直しでは途中の項目はまだこの確定が消していないので、値を読まずに主キーで消せる。
+        # 置く前の途中の config に .claude.json があったかも残す（再開で、移し済みと新しいログインが作らなかったを分ける）
+        before = rec
         rec = _advance_to(path, {**rec, "config_staged": (staging / reg.CONFIG_FILE).exists()}, "placing")
+        got = account_files.item_delete(ptarget)  # 途中の config が残るうちに消す（I1 の確かめが config を見る）
+        if isinstance(got, str) or got.kind != "ok":
+            _write_commit(path, before)  # 消せなかったと分かったので、打ち直しが消し直せるよう記録を戻す
+            raise keychain_failure(got, name)
     ident = commit_identity(rec)
     reg.write(staging / reg.ACCOUNT_FILE, {**_row(name, ident, now, rec["generation"]), "registered_at": rec["started_at"]})
     _place(store, name, staging, final, now, config_moved=bool(rec.get("config_staged")))
@@ -340,28 +342,40 @@ def register_mac(store: Path, name: str, staging: Path, who: reg.Identity, now: 
     return rec["generation"]
 
 
-def _write_final(store: Path, name: str, environ: Mapping[str, str], body: dict[str, Any], rec: Mapping[str, Any]) -> None:
-    """本登録の項目へ `body` を、この確定の識別子を付けて「無いときだけ作る」で書く。
+def _write_final(
+    store: Path, name: str, environ: Mapping[str, str], body: dict[str, Any], rec: dict[str, Any], resumed: bool
+) -> dict[str, Any]:
+    """本登録の項目へ `body` を、この確定の識別子を付けて「無いときだけ作る」で書き、記録（書き直したもの）を返す。
 
-    登録し直しは今の登録へ needs_relogin を立て、その登録が作った項目を主キーで消してから作る（`security` の `-U` は `-G` の
-    値も更新先を探す条件にするので、識別子の違う前の項目を更新できない）。今の登録が壊れていれば、needs_relogin を書けないので
-    `account.json` を途中のディレクトリへ移す（移した先のファイルが、確定自身が取り除いた証拠になる）。
-    今の登録が無い名前で既に項目があれば、識別子が同じ（この確定が書いた後に止まった打ち直し）ときだけ続け、ほかの項目なら
-    読まずに触れず、確定を捨てて止まる（I19）。"""
-    ftarget, mark = account_files.Target(store, name, environ), rec["generation"]
+    打ち直し（`resumed`）で、この確定の識別子の付いた項目が既にあれば、書き込みは済んでいるので何もしない。
+    登録し直しは今の登録へ needs_relogin を立て、その登録が作った前の項目を主キーで消してから作る（`security` の `-U` は `-G` の
+    値も更新先を探す条件にするので、識別子の違う前の項目を更新できない）。消す前に記録へ `old_item_deleted` を書き、書いた後の
+    打ち直しは主キーで消し直さない（消した後に作られた項目に触れない）。消せなかったと分かれば記録を戻す。
+    今の登録が壊れていれば、needs_relogin を書けないので `account.json` を途中のディレクトリへ移す（移した先のファイルが、
+    確定自身が取り除いた証拠になる）。作ろうとした項目が既にあれば、誰の項目かを確かめられないので、読まずに触れず、
+    確定を捨てて止まる（I19）。"""
+    ftarget, mark, path = account_files.Target(store, name, environ), rec["generation"], commit_path(store, name)
+    if resumed:
+        marked = account_files.item_marked(ftarget, mark)
+        if not account_files.item_missing(marked):
+            _require_ok(marked, name)
+            return rec  # この確定が書いた後に止まった打ち直し
     if rec["old_generation"] is not None:
         if rec["old_generation"] == "":
             _set_aside_broken(store, name)
         _mark_current_relogin(store, name, reg.account_dir(store, name))
-        _require_ok(account_files.item_delete(ftarget), name)
+        if not rec.get("old_item_deleted"):
+            before, rec = rec, {**rec, "old_item_deleted": True}
+            _write_commit(path, rec)
+            got = account_files.item_delete(ftarget)
+            if isinstance(got, str) or got.kind != "ok":
+                _write_commit(path, before)
+                raise keychain_failure(got, name)
     got = account_files.item_write(ftarget, body, create=True, mark=mark)
     if not isinstance(got, str) and got.kind == "duplicate":
-        marked = account_files.item_marked(ftarget, mark)
-        if not account_files.item_missing(marked):
-            _require_ok(marked, name)
-            return  # この確定が書いた項目
         abandon(ftarget, rec, item_exists_failure(name), final=False, pending=True)
     _require_ok(got, name)
+    return rec
 
 
 def _set_aside_broken(store: Path, name: str) -> None:

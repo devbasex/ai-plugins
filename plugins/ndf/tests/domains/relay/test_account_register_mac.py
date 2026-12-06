@@ -455,14 +455,16 @@ def test_5138_mac_a_rerun_does_not_revive_a_removed_registration(mac, monkeypatc
     assert not reg.pending_dir(mac.store, "work1").exists()
 
 
-def test_5138_mac_an_unparsable_pending_item_is_deleted_with_the_commit(mac):
-    """読み解けない途中の項目は、途中のディレクトリと一緒に消す（残すと同じ名前の登録が毎回拒まれる）。"""
+@pytest.mark.parametrize("replaced", ["not json", json.dumps({"claudeAiOauth": {"accessToken": "other", "refreshToken": "other"}})])
+def test_5138_mac_a_replaced_pending_item_is_not_written_nor_deleted(mac, replaced):
+    """止まっている間に途中の項目が置き換わったら、確定を始めたときの中身と違うので本登録へ書かず、その項目にも触れない。"""
     _stop_at_started(mac)
-    mac.items[mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env)] = "not json"
-    with pytest.raises(account_login.LoginError, match="1 回目からやり直す"):
+    pending = mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env)
+    mac.items[pending] = replaced
+    with pytest.raises(account_login.LoginError, match="確かめられない"):
         account_login.add(mac.store, "work1", None, mac.env, now=1002.0)
-    assert _mac_item(mac, pending=True) is None and not reg.pending_dir(mac.store, "work1").exists()
-    assert _mac_start(mac).needs_code
+    assert mac.items[pending] == replaced and _mac_item(mac) is None
+    assert not reg.pending_dir(mac.store, "work1").exists() and reg.names(mac.store) == []
 
 
 def test_5138_mac_a_rerun_removes_the_old_config_the_new_login_did_not_create(mac, monkeypatch):
@@ -595,9 +597,9 @@ def test_5138_mac_register_measures_the_line_with_the_mark(mac):
 
     config = str(reg.child_config_dir(mac.store, "work1"))
     n = 3000
-    while not keychain.line_fits(config, mac.env, account_files._dumps({"claudeAiOauth": {"accessToken": "x" * n}})):
+    while not keychain.line_fits(config, mac.env, account_files._dumps({"claudeAiOauth": {"accessToken": "x" * n}}), create=True):
         n -= 1
-    body = {"claudeAiOauth": {"accessToken": "x" * n}}  # 識別子なしなら収まる最大の長さ
+    body = {"claudeAiOauth": {"accessToken": "x" * n}}  # 識別子なしの作成なら収まる最大の長さ
     _mac_start(mac)
     with pytest.raises(account_login.LoginError, match="1 行に収まらない"):
         _mac_login(mac, body=body)
@@ -605,14 +607,96 @@ def test_5138_mac_register_measures_the_line_with_the_mark(mac):
 
 
 def test_5138_mac_a_rerun_after_the_pending_delete_keeps_a_later_pending_item(mac, monkeypatch):
-    """途中の項目を消した後、記録を書く前に止まった打ち直しは、後から同じ名前で作られた途中の項目を消さない。"""
+    """途中の項目を消すときに止まった打ち直しは（記録は placing）、後から同じ名前で作られた途中の項目を消さない。"""
+    from ndf.domains.relay import account_files
+
+    _mac_start(mac)
+    real = account_files.item_delete
+
+    def crash_on_pending(target, mark=None):
+        if target.pending:
+            raise _Crash("deleting the pending item")
+        return real(target, mark=mark)
+
+    monkeypatch.setattr(account_register.account_files, "item_delete", crash_on_pending)
+    with pytest.raises(_Crash):
+        _mac_login(mac)
+    monkeypatch.setattr(account_register.account_files, "item_delete", real)
+    assert json.loads((reg.pending_dir(mac.store, "work1") / "commit.json").read_text())["stage"] == "placing"
+    later = mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env)
+    mac.items[later] = json.dumps({"claudeAiOauth": {"accessToken": "later", "refreshToken": "later"}})
+    assert account_login.add(mac.store, "work1", None, mac.env, now=1002.0).email == "a@example.com"
+    assert later in mac.items and json.loads(_mac_item(mac)) == BODY
+
+
+def _crash_on_final_write(monkeypatch):
+    """本登録の項目を書く直前に止まる（その前の手順は終わっている）。戻す関数を返す。"""
+    from ndf.domains.relay import account_files
+
+    real = account_files.item_write
+
+    def crash(target, body, create=False, mark=None):
+        if not target.pending:
+            raise _Crash("before writing the final item")
+        return real(target, body, create=create, mark=mark)
+
+    monkeypatch.setattr(account_register.account_files, "item_write", crash)
+    return lambda: monkeypatch.setattr(account_register.account_files, "item_write", real)
+
+
+def test_5138_mac_a_relogin_rerun_after_the_old_item_was_deleted_does_not_delete_a_later_item(mac, monkeypatch):
+    """登録し直しで前の項目を消した後に止まった打ち直しは、その間に同じ名前で作られた項目を消さずに止まる。"""
+    _registered_for_relogin(mac)
+    _mac_start(mac)
+    restore = _crash_on_final_write(monkeypatch)
+    with pytest.raises(_Crash):
+        _mac_login(mac)
+    restore()
+    final = mac._key(str(reg.child_config_dir(mac.store, "work1")), mac.env)
+    assert final not in mac.items  # 前の項目は消した
+    mac.items[final] = "someone-elses"
+    with pytest.raises(account_login.LoginError, match="別の名前"):
+        account_login.add(mac.store, "work1", None, mac.env, now=1002.0)
+    assert mac.items[final] == "someone-elses" and reg.load(mac.store, "work1").needs_relogin
+
+
+def test_5138_mac_a_relogin_rerun_keeps_the_item_it_already_wrote(mac, monkeypatch):
+    """Value 3: 本登録の項目を書いた後に止まった登録し直しは、打ち直しで項目を消し直さず、次の手順から続ける。"""
+    _registered_for_relogin(mac)
+    _mac_start(mac)
+    real = _crash_before(monkeypatch, "item_written")
+    with pytest.raises(_Crash):
+        _mac_login(mac)
+    monkeypatch.setattr(account_register, "_write_commit", real)
+    mac.calls.clear()
+    assert account_login.add(mac.store, "work1", None, mac.env, now=1002.0).email == "a@example.com"
+    assert "write" not in mac.calls and mac.calls.count("delete") == 1  # 消すのは途中の項目だけ
+    assert json.loads(_mac_item(mac)) == BODY and not reg.load(mac.store, "work1").needs_relogin
+
+
+def test_5138_mac_a_rerun_from_item_written_does_not_read_the_pending_item(mac, monkeypatch):
+    """item_written からの打ち直しは途中の項目を読まずに消す（記録が item_written なら、まだこの確定が消していない）。"""
     _mac_start(mac)
     real = _crash_before(monkeypatch, "placing")
     with pytest.raises(_Crash):
         _mac_login(mac)
     monkeypatch.setattr(account_register, "_write_commit", real)
-    assert json.loads((reg.pending_dir(mac.store, "work1") / "commit.json").read_text())["stage"] == "item_written"
-    later = mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env)
-    mac.items[later] = json.dumps({"claudeAiOauth": {"accessToken": "later", "refreshToken": "later"}})
+    mac.calls.clear()
     assert account_login.add(mac.store, "work1", None, mac.env, now=1002.0).email == "a@example.com"
-    assert later in mac.items and json.loads(_mac_item(mac)) == BODY
+    assert mac.calls == ["delete"] and _mac_item(mac, pending=True) is None
+
+
+def test_5138_mac_register_accepts_a_body_that_fits_the_create_line(mac):
+    """決定 8: 長さは実際に送る作成の 1 行（-U なし・識別子つき）で測り、収まる資格情報を断らない。"""
+    from ndf.adapters import keychain
+    from ndf.domains.relay import account_files
+
+    target = account_files.Target(mac.store, "work1", mac.env)
+    n = 3000
+    while not keychain.line_fits(
+        target.config_dir, mac.env, account_files._dumps({"claudeAiOauth": {"accessToken": "x" * n}}), create=True, mark="0" * 32
+    ):
+        n -= 1
+    body = {"claudeAiOauth": {"accessToken": "x" * n}}
+    assert account_files.fits(target, body)
+    assert not keychain.line_fits(target.config_dir, mac.env, account_files._dumps(body), mark="0" * 32)  # 更新の 1 行では収まらない
