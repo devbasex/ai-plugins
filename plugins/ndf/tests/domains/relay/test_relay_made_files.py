@@ -11,6 +11,12 @@ from ndf.domains.relay import account_choice, made_files
 from relay_children import child_env, key_src, put_book, register
 
 
+@pytest.fixture(autouse=True)
+def cli_version(monkeypatch):
+    """起動する Claude Code のバージョン。偽のバージョンで、実の CLI を打たない（CI には `claude` が無く、関所の確かめが `key_gate` になる）。"""
+    monkeypatch.setattr(account_choice, "claude_version", lambda env, cwd, exe_of=None: "2.1.330")
+
+
 def _linked_key(tmp_path):
     """settings を `linked` へのリンクにして起動の用意をした `Built` と、リンクのパス。"""
     store = register(tmp_path)
