@@ -789,32 +789,97 @@ def test_5138_macos_refresh_is_skipped_when_a_longer_response_would_not_fit(mac_
     assert api.posts == [] and item.writes == []
 
 
+def _put_pending(w: dict, before: dict, oauth: dict, **extra) -> None:
+    """`write_pending` と同じ形の保留を置く（`base` は元の組、`before` は元の全体のハッシュ）。"""
+    af = ad.account_files
+    pending = {"generation": "g2", "base": af.pair_hash(before["accessToken"], before["refreshToken"])}
+    _write_json(_pending(w), {**pending, "before": af.oauth_hash(before), "claudeAiOauth": oauth, **extra})
+
+
 def test_5138_macos_pending_that_does_not_fit_is_kept_without_relogin_or_retry(mac_world):
     item = mac_world["item"]
     item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)  # 項目の資格情報は有効なまま
     long = {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": ["x" * 5000]}
-    pending = {"generation": "g2", "base": ad.account_files.oauth_hash(item.body["claudeAiOauth"]), "claudeAiOauth": long}
-    _write_json(_pending(mac_world), pending)
+    _put_pending(mac_world, item.body["claudeAiOauth"], long)
     api = _Api()
     assert _fetch(mac_world, api, _Clock()).error is None
     assert api.gets == [f"Bearer {ACCESS}"]  # 今の有効な資格情報で取得を続ける
     assert item.writes == [] and not reg.load(mac_world["store"], "work2").needs_relogin
     assert json.loads(_pending(mac_world).read_text(encoding="utf-8"))["claudeAiOauth"] == long  # 保留は残す
-    reads = item.reads
+    assert item.reads == 1  # 保留の確かめで読んだ資格情報を取得に使い回す
     assert _fetch(mac_world, api, _Clock(), force=True).error is None
-    assert item.reads == reads + 1  # 保留を当て直さず、取得の読み 1 回だけ
+    assert item.reads == 2
+
+
+def test_5138_macos_unwritable_pending_does_not_refresh_the_same_old_pair_again(mac_world):
+    item = mac_world["item"]  # 項目は期限切れの元の組のまま
+    _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": ["x" * 5000]})
+    api = _Api()
+    _fetch(mac_world, api, _Clock())
+    assert api.posts == [] and item.writes == [] and _pending(mac_world).exists()
+
+
+def test_5138_macos_unwritable_pending_is_applied_once_the_other_fields_shrink(mac_world):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)
+    item.body["mcpOAuth"] = {"server": "x" * 1200}
+    pending = {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": ["y" * 1200]}
+    _put_pending(mac_world, item.body["claudeAiOauth"], pending)
+    _fetch(mac_world, _Api(), _Clock())
+    assert item.writes == [] and _pending(mac_world).exists()  # ほかの欄が長く、1 行に収まらない
+    item.body["mcpOAuth"] = {"server": "short"}
+    _fetch(mac_world, _Api(), _Clock(), force=True)
+    assert item.body["claudeAiOauth"] == pending and not _pending(mac_world).exists()
 
 
 def test_5138_macos_pending_of_the_same_pair_does_not_overwrite_a_later_expiry(mac_world):
     item = mac_world["item"]
     later = _oauth(ACCESS, REFRESH, LATER)
     item.body["claudeAiOauth"] = later  # 保留を書いた後に、同じ組のまま期限が更新された
-    before = _oauth(ACCESS, REFRESH, NOW - 10)
-    pending = {"generation": "g2", "base": ad.account_files.oauth_hash(before), "claudeAiOauth": _oauth(ACCESS, REFRESH, NOW + 200)}
-    _write_json(_pending(mac_world), pending)
+    _put_pending(mac_world, _oauth(ACCESS, REFRESH, NOW - 10), _oauth(ACCESS, REFRESH, NOW + 200))
     _fetch(mac_world, _Api(), _Clock())
     assert item.writes == [] and item.body["claudeAiOauth"] == later
     assert not _pending(mac_world).exists()
+
+
+def test_5138_macos_pending_of_a_new_pair_survives_a_later_expiry_of_the_old_pair(mac_world):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(ACCESS, REFRESH, LATER)  # 元の組のまま期限だけが後から変わった
+    new = _oauth(NEW_ACCESS, NEW_REFRESH, LATER)
+    _put_pending(mac_world, _oauth(ACCESS, REFRESH, NOW - 10), new)
+    _fetch(mac_world, _Api(), _Clock())
+    assert item.body["claudeAiOauth"] == new and not _pending(mac_world).exists()
+
+
+def test_5138_macos_pending_whose_new_pair_is_already_saved_is_cleaned_up(mac_world):
+    item = mac_world["item"]
+    item.body["claudeAiOauth"] = _oauth(NEW_ACCESS, NEW_REFRESH, LATER)  # claude か後の更新が新しい組を書いた
+    _put_pending(mac_world, _oauth(ACCESS, REFRESH, NOW - 10), _oauth(NEW_ACCESS, NEW_REFRESH, LATER))
+    _fetch(mac_world, _Api(), _Clock())
+    assert item.writes == [] and not _pending(mac_world).exists() and item.reads == 1
+
+
+def test_5138_a_pending_saved_by_the_previous_version_is_still_applied(world):
+    old = _oauth(ACCESS, REFRESH, NOW - 10)
+    _set_auth(world, old)
+    new = _oauth(NEW_ACCESS, NEW_REFRESH, LATER)
+    base = ad.account_files.pair_hash(ACCESS, REFRESH)  # 旧版は `before` を書かず、`base` に組のハッシュを書いた
+    _write_json(world["acc"] / reg.PENDING_FILE, {"generation": "g2", "base": base, "claudeAiOauth": new})
+    assert _fetch(world, _Api(), _Clock()).error is None
+    assert json.loads(world["auth"].read_text(encoding="utf-8"))["claudeAiOauth"] == new
+    assert not (world["acc"] / reg.PENDING_FILE).exists()
+
+
+def test_5138_macos_same_pair_refresh_keeps_an_expiry_written_during_the_post(mac_world):
+    item = mac_world["item"]
+    extended = _oauth(ACCESS, REFRESH, LATER + 600)
+
+    def extend() -> None:
+        item.body = {**item.body, "claudeAiOauth": extended}  # POST の間に claude が同じ組のまま期限を延ばした
+
+    api = _Api(token=[(200, {"access_token": ACCESS, "expires_in": 60, "refresh_token": REFRESH})], on_post=extend)
+    _fetch(mac_world, api, _Clock())
+    assert item.writes == [] and item.body["claudeAiOauth"] == extended and not _pending(mac_world).exists()
 
 
 def test_5138_macos_refresh_with_the_same_pair_keeps_pending_when_the_write_failed(mac_world):
