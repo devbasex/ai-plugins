@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
-from ndf.domains.hooks.context import _WORD_NODES, parse_tree, wrapper_options
+from ndf.domains.hooks.context import _WORD_NODES, shell_tree, wrapper_options
 from ndf.domains.hooks.strict_shell import _REDIRECTIONS
 from ndf.values import filled
 
@@ -614,15 +614,22 @@ def cp_mv_args(args: list[str]) -> CpMvArgs:
             no_dir = no_dir or name == "--no-target-directory"
             remove = remove or name == "--remove-destination"
             continue
-        for j, ch in enumerate(a[1:], start=2):
-            if ch in CP_MV_SHORT_VALUES:  # 値は同じ語の残りか、次の語
-                value = a[j:]
-                if not value:
-                    value, k = (args[k], k + 1) if k < len(args) else ("", k)
-                tdir = value if ch == "t" else tdir
-                break
-            no_dir = no_dir or ch == "T"
+        tdir, short_no_dir, k = _cp_mv_short(a, args, k, tdir)
+        no_dir = no_dir or short_no_dir
     return CpMvArgs(tuple(operands), tdir, no_dir, remove)
+
+
+def _cp_mv_short(word: str, args: list[str], k: int, tdir: Optional[str]) -> tuple[Optional[str], bool, int]:
+    """短いオプションの連結 `word` を読む。（書き込み先のディレクトリ, `-T` があったか, 次に読む引数の位置）。"""
+    no_dir = False
+    for j, ch in enumerate(word[1:], start=2):
+        if ch in CP_MV_SHORT_VALUES:  # 値は同じ語の残りか、次の語
+            value = word[j:]
+            if not value:
+                value, k = (args[k], k + 1) if k < len(args) else ("", k)
+            return (value if ch == "t" else tdir), no_dir, k
+        no_dir = no_dir or ch == "T"
+    return tdir, no_dir, k
 
 
 def _split_read_write(n: Any) -> bool:
@@ -660,12 +667,12 @@ def _unparsed_nodes(root: Any) -> bool:
 def scan(command: str, base: str = "") -> Optional[list[str]]:
     """シェルのコマンドの書き込み先（実行の順。重複あり）。構文を読み切れなければ None（書き込まないコマンドの空と区別する）。
 
-    構文木は `hooks.context.parse_tree` で作り（同じ文は先の guard と同じ構文木を使う）、読み切れるかの判定と書き込み先の
+    構文木は `hooks.context.shell_tree` で作り（同じ文は先の guard と同じ構文木を使う）、読み切れるかの判定と書き込み先の
     推定の両方に使う。`base` を渡すと絶対パスで返す。
     """
     if not command:
         return []
-    root = parse_tree(command).root_node  # 先の guard（`ctx.shell` ほか）が作った構文木を使う
+    root = shell_tree(command).root_node  # 先の guard（`ctx.shell` ほか）が作った構文木を使う
     if _unparsed_nodes(root):
         return None
     walk = _Scan()

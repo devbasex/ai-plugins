@@ -1,7 +1,7 @@
 """hook の 1 回の事象の文脈（docs/specifications/ndf-rebuild.md の決定 88・IH1）。
 
 payload・シェルの構文木・会話の記録の末尾・最後の応答の分類は、最初に要った guard のときに 1 度だけ作り、
-ほかの guard は同じものを使う。解析はこのモジュールの関数（`parse_payload`・`parse_tree`・`parse_shell`・`read_tail`）と、本文の
+ほかの guard は同じものを使う。解析はこのモジュールの関数（`parse_payload`・`shell_tree`・`parse_shell`・`read_tail`）と、本文の
 待ちのルール（`reply_wait` の `prose_lines`・`read_prose`。#4000 の決定 1）だけが行い、`HookContext` はその結果を持つ。
 """
 
@@ -107,8 +107,8 @@ def _parser() -> Any:
 
 
 @lru_cache(maxsize=16)
-def parse_tree(text: str) -> Any:
-    """シェルの文の構文木（tree-sitter-bash）。構文木を作る入口はここだけにする。
+def shell_tree(text: str) -> Any:
+    """シェルの文の構文木（tree-sitter-bash）。構文木を作るのはここだけにする。
 
     同じ文は 1 度だけ解析し、guard どうし（`ctx.shell`・`only_commands`・書き込み先の推定 `worktree.write_target`）で
     同じ構文木を使う。構文木は読むだけで、書き換えない（`Tree.edit` を呼ばない）。
@@ -127,7 +127,7 @@ def parse_shell(text: str) -> ShellScript:
 
 def _walk(text: str) -> ShellScript:
     """1 つのスクリプトの単純コマンド・ループのセクションを含むか・リダイレクト・ヒアドキュメント・変数の代入（`waits` は空）。"""
-    tree = parse_tree(text)
+    tree = shell_tree(text)
     commands: list[ShellCommand] = []
     redirects: list[Redirect] = []
     loops = False
@@ -165,7 +165,7 @@ def only_commands(text: str, accept: Callable[[ShellCommand], bool]) -> bool:
 
 
 def _only(text: str, accept: Callable[[ShellCommand], bool], depth: int) -> bool:
-    root = parse_tree(text).root_node
+    root = shell_tree(text).root_node
     if root.has_error:
         return False
     commands = []
