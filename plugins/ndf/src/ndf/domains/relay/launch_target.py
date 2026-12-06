@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional
 
 from ndf import process_group
 from ndf.contracts import limits
-from ndf.domains.relay import account_choice, account_dir, key_helper
+from ndf.domains.relay import account_choice, account_dir, key_helper, made_files
 from ndf.domains.relay import account_registry as reg
 
 # 起動先を試す起動（#3604 #3864 の決定 3・7）。理由の文に値・メールアドレス・パスを入れない
@@ -101,11 +101,11 @@ class Target:
     pin_file: Optional[Path] = None
     held: Optional[str] = None
     version: Optional[str] = None  # キーの子を起動したときに確かめた Claude Code のバージョン（見回りの関所の判定に使う）
-    owned: Optional[account_choice.Owned] = None  # `settings_file`・`pin_file` を作ったディレクトリとファイル（後始末まで開いたまま）
+    owned: Optional[made_files.Owned] = None  # `settings_file`・`pin_file` を作ったディレクトリとファイル（後始末まで開いたまま）
 
     def drop_files(self) -> None:
         """`--settings` の合成の一時ファイルと固定のファイルを、作ったものだと確かめて消す（子の終わり・起動の失敗）。"""
-        account_choice.drop_made(self.owned)
+        made_files.drop_made(self.owned)
 
 
 class GateFailed(OSError):

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable
 
 import pytest
-from ndf.domains.relay import account_choice, account_dir, wrapper
+from ndf.domains.relay import account_dir, made_files, wrapper
 from relay_children import Patrol
 from relay_hub_fakes import hub_context
 
@@ -30,14 +30,14 @@ def hold_lock() -> Callable[[Path], int]:
 @pytest.fixture(autouse=True)
 def close_owned(monkeypatch):
     """テストで `key_target` が作った `Owned`（開いた記述子）を、テストの終わりに必ず閉じる（アサーションが失敗しても）。"""
-    made: list[account_choice.Owned] = []
-    real = account_choice.Owned.__init__
+    made: list[made_files.Owned] = []
+    real = made_files.Owned.__init__
 
     def keep(self, dir_fd, files):
         real(self, dir_fd, files)
         made.append(self)
 
-    monkeypatch.setattr(account_choice.Owned, "__init__", keep)
+    monkeypatch.setattr(made_files.Owned, "__init__", keep)
     yield
     for owned in made:
         owned.close()

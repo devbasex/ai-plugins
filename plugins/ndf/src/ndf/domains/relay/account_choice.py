@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
@@ -33,7 +32,7 @@ from ndf import identity
 from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
 from ndf.contracts import limits
-from ndf.domains.relay import account_decide, account_dir, accounts, claude_args, key_helper, procinfo, session_env
+from ndf.domains.relay import account_decide, account_dir, accounts, claude_args, key_helper, made_files, procinfo, session_env
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import KEY_PREFIX
 
@@ -56,27 +55,6 @@ _GATE_OFF_FLAGS = ("--bare", "--safe-mode")
 _GATE_OFF_ENV = ("CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE")
 
 
-class Owned:
-    """`key_target` が作ったディレクトリとファイルを、後始末まで開いたまま持つ（`dir_fd` と、名前 → 開いたファイルの記述子）。
-
-    開いている間は inode が使い回されないので、名前が今も作ったファイルを指すかを `(st_dev, st_ino)` で確かめられる（元のファイルが
-    消されて同じ inode の別のファイルが置かれても取り違えない）。ディレクトリも記述子で持つので、保存先を移しても作ったファイルを回収できる。
-    記述子は `O_CLOEXEC` で子へ渡らない。`close` は何度呼んでもよい（`drop_made` が最後に呼ぶ）。
-    """
-
-    __slots__ = ("dir_fd", "files")
-
-    def __init__(self, dir_fd: int, files: dict[str, int]):
-        self.dir_fd: Optional[int] = dir_fd
-        self.files = files
-
-    def close(self) -> None:
-        for fd in [*self.files.values(), *([self.dir_fd] if self.dir_fd is not None else [])]:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-        self.dir_fd, self.files = None, {}
-
-
 class Built(NamedTuple):
     """確定した替え先の、子に渡す最終の環境・最終の起動引数・用意の結果（登録済みのとき）・その組の実効値。
 
@@ -95,7 +73,7 @@ class Built(NamedTuple):
     pin_file: Optional[Path] = None
     generation: str = ""
     pin: Optional[str] = None
-    owned: Optional[Owned] = None
+    owned: Optional[made_files.Owned] = None
 
 
 ExeOf = Callable[[], Optional[str]]  # `claude` の実パスを返す手（呼び手が 1 回だけ解決して使い回す）
@@ -625,7 +603,7 @@ def _owner_ended(stem: str) -> bool:
     return m is not None and reg.proc_start(int(m.group(1))) != float(m.group(2))
 
 
-def _blocked(stem: str, since: Optional[float]) -> bool:
+def _candidate_blocked(stem: str, since: Optional[float]) -> bool:
     """名前の作り手の開始時刻が `since`（外した別の UID のプロセスの最も遅い開始時刻）以前なら真（その候補を残す）。
 
     外したプロセスが作り手の後に始まっていれば、そのプロセスが候補のパスを持ちうる（設計書 #5138 の「macOS の掃除の候補ごとの判定」）。
@@ -682,15 +660,15 @@ def _sweep_in(fd: int) -> None:
     if since is not None and not procinfo.shuts_out_others(fd):
         return
     for n in temps:
-        if not _blocked(n[: -len(".json")], since) and not _named(n, cmdlines):
-            _unlink_at(fd, n)
+        if not _candidate_blocked(n[: -len(".json")], since) and not _named(n, cmdlines):
+            made_files.unlink_at(fd, n)
     for stem in sorted(stems):
         pin = f"{stem}{PIN_SUFFIX}"
-        if _blocked(stem, since) or _exists_at(fd, f"{stem}.json"):
+        if _candidate_blocked(stem, since) or _exists_at(fd, f"{stem}.json"):
             continue
         if not _named(pin, cmdlines):
-            _unlink_at(fd, pin)
-            _unlink_at(fd, f"{stem}{PIN_OK_SUFFIX}")
+            made_files.unlink_at(fd, pin)
+            made_files.unlink_at(fd, f"{stem}{PIN_OK_SUFFIX}")
 
 
 def _named(name: str, cmdlines: list[list[str]]) -> bool:
@@ -731,17 +709,6 @@ def _exists_at(fd: int, name: str) -> bool:
     return True
 
 
-def _unlink_at(fd: int, name: str) -> None:
-    """`fd` のディレクトリの `name` を消す。無ければ何もしない。消せなければ残して先へ進む。
-
-    macOS では、旧版が作ったファイルに `settings` から継承した削除拒否の ACL が残りうる。消せない 1 件で、ほかの候補の掃除と子の起動を止めない。
-    """
-    try:
-        os.unlink(name, dir_fd=fd)
-    except OSError:  # noqa: NDF401 ファイル: 先に消えた残骸は消し終わったもの、消せない残骸（削除拒否の ACL など）は次の起動でまた試す
-        return
-
-
 def settings_path(state_dir: Path) -> Path:
     """合成の一時ファイルと固定のファイルの保存先（`<状態の保存先>/settings`）。"""
     return state_dir / "settings"
@@ -752,91 +719,6 @@ def _settings_dir(state_dir: Path) -> Path:
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(d, 0o700)
     return d
-
-
-def _write_new(dir_fd: int, name: str, text: str) -> int:
-    """`dir_fd` のディレクトリに `name` を新しく作って書き、開いたままの記述子を返す（確かめたディレクトリの外へ書かない）。
-
-    作れなければ何も消さない（`EEXIST` の既存のファイルに触れない）。書けなければ、作ったファイルだけを消して（`_drop_open`）閉じ、
-    `OSError` を送る。
-    """
-    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
-    try:
-        if os.write(fd, text.encode()) != len(text.encode()):
-            raise OSError("一時ファイルの一部だけが書けた")
-    except OSError:
-        _drop_open(dir_fd, name, fd)
-        os.close(fd)
-        raise
-    return fd
-
-
-def _dev_ino(st: os.stat_result) -> tuple[int, int]:
-    return st.st_dev, st.st_ino
-
-
-def _same_at(dir_fd: int, name: str, fd: int) -> bool:
-    """`dir_fd` の `name`（リンクをたどらない）が、開いている `fd` と同じファイルだと確かめられたら真。
-
-    作ったファイルの照合の規則はここだけに置く。起動の直前の確かめ（`in_place`）と後始末（`_drop_open`）の両方がこれを使う。
-    """
-    try:
-        return _dev_ino(os.stat(name, dir_fd=dir_fd, follow_symlinks=False)) == _dev_ino(os.fstat(fd))
-    except OSError:  # noqa: NDF401 ファイル: 確かめられなければ作ったものと扱わない
-        return False
-
-
-def _drop_open(dir_fd: int, name: str, fd: int) -> None:
-    """`dir_fd` の `name` が、開いている `fd` と同じファイルのときだけ消す。違う・確かめられないなら残す（元のパスから動かさない）。
-
-    確かめてから消すまでの間に、同じ利用者のプロセスが NDF の乱数の名前のファイルを差し替えることは防げない（POSIX に記述子を指定した
-    削除が無い）。差し替えの余地は、別の UID が辿れないと確かめた保存先の中の、この 2 つの呼び出しの間だけである。
-    """
-    if _same_at(dir_fd, name, fd):
-        _unlink_at(dir_fd, name)
-
-
-def in_place(settings_file: Optional[Path], pin_file: Optional[Path], owned: Optional[Owned]) -> bool:
-    """子へ渡す一時ファイルと固定のファイルのパスが、今も `key_target` の作ったファイルを指すか（作っていなければ真）。
-
-    起動の直前に、入れ子の `ndf plan`（`reverify`）とラッパー（`_spawn_target`）が確かめる。`key_target` は両方を同じ親に置くので、
-    親を 1 回だけ開き、それが作ったディレクトリ（`Owned.dir_fd`）と同じかを照らしてから、その記述子を基準に各ファイルを照らす
-    （親とファイルを別々にパスで引き直すと、間に親が差し替わって別のディレクトリのハードリンクを通しうる）。
-    """
-    paths = [p for p in (settings_file, pin_file) if p is not None]
-    if not paths:
-        return True
-    if owned is None or owned.dir_fd is None or any(p.parent != paths[0].parent or p.name not in owned.files for p in paths):
-        return False
-    try:
-        parent = os.open(paths[0].parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    except OSError:  # noqa: NDF401 ファイル: 開けなければ子へ渡すパスを信じない
-        return False
-    try:
-        if _dev_ino(os.fstat(parent)) != _dev_ino(os.fstat(owned.dir_fd)):
-            return False
-        return all(_same_at(parent, p.name, owned.files[p.name]) for p in paths)
-    except OSError:  # noqa: NDF401 ファイル: 確かめられなければ子へ渡すパスを信じない
-        return False
-    finally:
-        os.close(parent)
-
-
-def drop_made(owned: Optional[Owned]) -> None:
-    """`key_target` が作った一時ファイルと固定のファイルを消し、持っていた記述子を閉じる（子の終わり・起動の失敗）。
-
-    作ったときに開いたディレクトリの記述子で、作ったときに開いたファイルと同じファイルだけを消す（`_drop_open`）。保存先のパスを開き直さない
-    ので、保存先を移しても作ったファイルを回収し、移した後に同じパスへ置かれた同名のファイルには触れない。払い出しのマーク（`.pin.ok`）は
-    別のプロセス（入れ子の `ndf plan` の helper）が作り、作ったものと確かめられないので触れない（作り手の終わった後の掃除が消す）。
-    何度呼んでもよい。
-    """
-    if owned is None or owned.dir_fd is None:
-        return
-    try:
-        for name, fd in owned.files.items():
-            _drop_open(owned.dir_fd, name, fd)
-    finally:
-        owned.close()
 
 
 def _launch_made(env: Mapping[str, str], store: Path, args: LaunchArgs, tail: list[str]) -> Union[Made, str]:
@@ -893,7 +775,7 @@ def key_target(
 def _same_dir(path: Path, fd: int) -> bool:
     """`path`（リンクをたどる）が、開いているディレクトリ `fd` と同じだと確かめられたら真。"""
     try:
-        return _dev_ino(os.stat(path)) == _dev_ino(os.fstat(fd))
+        return made_files.dev_ino(os.stat(path)) == made_files.dev_ino(os.fstat(fd))
     except OSError:  # noqa: NDF401 ファイル: 確かめられなければ子へ渡すパスを信じない
         return False
 
@@ -917,19 +799,19 @@ def _key_write(
     made: dict[str, int] = {}
     try:
         if temp is not None:  # 元のファイルの秘密を argv へ移さない（合成した JSON はファイルで渡す）
-            made[temp] = _write_new(fd, temp, final[2])
+            made[temp] = made_files.write_new(fd, temp, final[2])
             final = [final[0], "--settings", str(d / temp), *final[3:]]
         reason, resolved = verify(child, final, args.cwd, reg.shared_config_dir(env), child, _helper(helper))
         if reason is None:
-            made[pin_file.name] = _write_new(fd, pin_file.name, key_helper.pin_text(resolved.pins, resolved.dirs))
+            made[pin_file.name] = made_files.write_new(fd, pin_file.name, key_helper.pin_text(resolved.pins, resolved.dirs))
             if _same_dir(d, fd):
-                owned = Owned(os.dup(fd), made)
+                owned = made_files.Owned(os.dup(fd), made)
                 return Built(child, final, None, resolved, d / temp if temp is not None else None, pin_file, gen, pin, owned)
             reason = "key_record"
     except OSError:  # ファイル: 一時ファイルか固定のファイルを書けなければ起動しない
         reason = "key_record"
     for name, made_fd in made.items():
-        _drop_open(fd, name, made_fd)
+        made_files.drop_open(fd, name, made_fd)
         os.close(made_fd)
     return reason
 
@@ -974,7 +856,7 @@ def reverify(built: Built, cwd: Path) -> Optional[str]:
     キーの子の helper は、最初の確かめで通った `Built.resolved.helper` と同じであることを求める。子へ渡す一時ファイルと固定のファイルの
     パスが、作ったファイルを指さなくなっていれば（保存先を移した・差し替えた）`key_record` を返す（`in_place`）。
     """
-    if not in_place(built.settings_file, built.pin_file, built.owned):
+    if not made_files.in_place(built.settings_file, built.pin_file, built.owned):
         return "key_record"
     helper = built.resolved.helper if built.resolved is not None else None
     return verify(built.env, built.argv, cwd, reg.shared_config_dir(built.env), built.env, _helper(helper))[0]

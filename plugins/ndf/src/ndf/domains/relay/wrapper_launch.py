@@ -27,6 +27,7 @@ from ndf.domains.relay import (
     key_helper,
     launch_inputs,
     launch_target,
+    made_files,
     signals,
     stop_signal,
     switch_decide,
@@ -338,7 +339,7 @@ class LaunchSteps:
                 account_dir.release(self.store, target.account, target.lease)
             stop_signal.drop_stop(self.dir)
             raise Halt(Ended("", STOP_REASON))
-        if not account_choice.in_place(target.settings_file, target.pin_file, target.owned):
+        if not made_files.in_place(target.settings_file, target.pin_file, target.owned):
             raise launch_target.GateFailed("key_record")  # 用意の後に保存先が差し替わった: 確かめていない設定で起動しない
         try:
             return launch_target.spawn(self.spawn, target, self.s.cwd, self.store)
