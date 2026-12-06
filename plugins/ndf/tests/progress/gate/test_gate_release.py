@@ -649,10 +649,34 @@ def test_5119_a_verified_bundle_record_keeps_the_delivery_its_landing_chose():
     assert release._recorded_where(reply) == ("none", None)
 
 
+def test_5119_an_external_bundle_delivery_is_kept_when_records_landed_chose_the_same_row():
+    """外のオーガナイザーの回答の branch を明示した行は、`records --landed` が選んだ届け先と一致すれば確かめた行（PR 5212 の r8-2）。"""
+    row = {**PREVIEW, "branch": "main"}
+    reply = {"result": "released", "store": "none", "delivery": row, "bundle": 900}
+    asked = []
+
+    def landed(n, got={"version": "1", "delivery": dict(row)}):
+        asked.append(n)
+        return got
+
+    assert release._landed_on(reply, landed) and asked == [900]
+    # 選んだ行が違う・入っていない・読めない・読みを持たないときは確かめていない
+    assert not release._landed_on(reply, lambda n: {"version": "1", "delivery": {**row, "branch": "release"}})
+    assert not release._landed_on(reply, lambda n: None)
+
+    def broken(n):
+        raise release.ra.PortError("読めない")
+
+    assert not release._landed_on(reply, broken) and not release._landed_on(reply, None)
+    # branch を明示しない行・まとめの PR でない回答では読まない
+    assert not release._landed_on({**reply, "delivery": PREVIEW}, landed) and not release._landed_on({**reply, "bundle": None}, landed)
+    assert asked == [900]
+
+
 # --- 現状固定（I-003 の前に take_reply が承認・却下ごとに answer へ渡す出力と保存先を固定する） -----------------------
 
 
-def _replied(st, new_table, flow, tmp_path, monkeypatch, reply):
+def _replied(st, new_table, flow, tmp_path, monkeypatch, reply, landed=None):
     """外のオーガナイザーの回答ファイルに `reply` を置いて take_reply を通し、answer へ渡った Answer を返す（書き込みはしない）。"""
     tid = new_table()
     q = _now_at_release(st, tid, flow)
@@ -663,9 +687,17 @@ def _replied(st, new_table, flow, tmp_path, monkeypatch, reply):
     (answers / f"{gate.request_id(q)}.json").write_text(json.dumps(reply))
     given = []
     monkeypatch.setattr(release, "answer", lambda _st, _tid, a, _observe, _post: given.append(a) or {"status": "ok"})
-    assert release.take_reply(st, tid, env) == {"status": "ok"}
+    assert release.take_reply(st, tid, env, landed=landed) == {"status": "ok"}
     (a,) = given
     return a
+
+
+def test_5119_an_external_bundle_approval_keeps_the_branch_the_landing_confirmed(st, new_table, flow, tmp_path, monkeypatch):
+    """外のオーガナイザー経由でまとめの PR が本番へ自動で届いたら、明示したブランチの届け先を文脈へ残す（PR 5212 の r8-2）。"""
+    row = {**PREVIEW, "branch": "main"}
+    reply = {"result": "released", "version": "11.0.0", "bundle": 900, "store": "none", "delivery": row}
+    a = _replied(st, new_table, flow, tmp_path, monkeypatch, reply, landed=lambda n: {"version": "11.0.0", "delivery": dict(row)})
+    assert a.outputs["delivery"] == row
 
 
 FULL = {"version": DIST, "release": "https://x/pull/9", "store": "none", "delivery": ROW}
