@@ -121,8 +121,8 @@
 
 | 理由の符号 | 当たる条件 | 再登録が要る印 |
 | --- | --- | --- |
-| `no_credentials` | 資格情報（Linux は認証ファイル、macOS は Keychain の項目）が無い・読めない・JSON でない・アクセストークンが空 | 立てない |
-| `keychain_unavailable` | macOS で Keychain の項目を読めない（ロック・アクセス拒否・`relay.keychain` の上限までに応答が無い）。資格情報が無いとは限らないので再登録へ案内せず、画面の 1 行はロックの解除とアクセスの許可を求め、次の起動で確かめ直す | 立てない |
+| `no_credentials` | Linux: 認証ファイルが無い・読めない・JSON の object でない。macOS: 項目が見つからない（`security` の結果が `not_found`）か、取得した値が JSON の object でない。両 OS: `claudeAiOauth` が無いかアクセストークンが空 | 立てない |
+| `keychain_unavailable` | macOS で、項目が見つからない以外の理由で `security` の読み取りが失敗した（ロック・アクセス拒否・`relay.keychain` の上限までに応答が無いなど）。資格情報が無いとは限らないので再登録へ案内せず、画面の 1 行はロックの解除とアクセスの許可を求め、次の起動で確かめ直す | 立てない |
 | `no_refresh` | リフレッシュトークンが空 | 立てる |
 | `account_unreadable` | アカウント側の `.claude.json` が無い・JSON の object でない | 立てない |
 | `identity_mismatch` | アカウント側の `oauthAccount` のメールアドレスと組織が `account.json` と違う（組織が無ければメールアドレスだけ比べる） | 立てる |
@@ -241,7 +241,15 @@ dotfiles への symlink を許すため、名前を 1 回 `realpath` で解き�
 あるので、ディレクトリを消すだけでは OAuth のトークンが Keychain に残るためである。`cli_account._acc_remove` は、macOS
 （`account_files.keeps_in_keychain()` が真）のときだけ `_item_ops` の `ItemOps`（`guard`・`purge`）を
 `account_registry.remove_account` に渡す。`remove_account` は登録の排他の中で、使用中の届けの確かめ（`refuse_in_use`）と
-ディレクトリの確かめ（`_refuse_shared_dir`）の後に、次の順で処理する。
+ディレクトリの確かめ（`_refuse_shared_dir`）の後に、下の表の順で処理する。
+
+**前の削除の残りがあれば、後始末だけをして返り、下の表の処理にも今の登録の削除にも進まない。** 残りとは、前の削除が
+`<保存先>/.removing/<名前>/` の下に消し残した世代のディレクトリである。`_acc_remove` は、使用率の取得の排他を待つ前に残りを
+1 度だけ見て、その結果を `seen` として `remove_account` に渡す。`remove_account` は、`seen` が真か、登録の排他を取った後に
+残りが見えれば、残った世代ごとに記録の後始末（`settle`）と中身の削除だけを行って返す（`Removal.leftovers`）。排他を待つ間に
+ほかの端末が残りを片付けていても、`seen` が真なら同じくここで返る。この分岐は Keychain の項目に触れない（項目は前の削除が
+登録を外す前に消している）。今の登録が残っていれば、`ndf relay account remove <名前>` をもう一度打つよう知らせる。
+この分岐が無いと、後始末のつもりの打ち直しが、間に同じ名前で登録し直された新しい資格情報と設定ディレクトリを消してしまう。
 
 | 順 | 処理 | 失敗や不一致のときの扱い |
 | --- | --- | --- |
