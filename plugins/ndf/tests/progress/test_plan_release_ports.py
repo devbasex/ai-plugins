@@ -126,9 +126,37 @@ def test_the_bump_worktree_is_looked_up_under_the_worktrees_place(tmp_path):
     # 作業場所の親は保存先の表の行 `worktrees` から求める（定数 `route.WORKTREES` は #4244 で消えた）
     real = object.__new__(release_ports._Real)
     real.root, real.base = _repo(tmp_path), tmp_path
-    assert real.pushed_head("release/v1.0.1") is None
-    real.root.joinpath(".worktrees", "release", "v1.0.1").mkdir(parents=True)
+    place, _ = release_ports.guide_place(real.root, "release/v1.0.1", "p9", 1)
+    assert place.parent == real.root / ".worktrees" / "release"
+    assert real.pushed_head(VALUES) is None and real.pushed_head({**VALUES, "worktree": str(place)}) is None
+    place.mkdir(parents=True)
     assert real.local_left("release/v1.0.1") == ""
+    (place / ".git").write_text("gitdir: x\n", encoding="utf-8")
+    assert str(place) in real.local_left("release/v1.0.1")
+
+
+def _guide_args(plan):
+    return {s["id"]: s["run"][3:] for s in plan["steps"] if s["id"] in ("guide-worktree", "guide-clean")}
+
+
+def test_5119_each_generation_checks_out_and_cleans_its_own_worktree_and_local_branch(tmp_path):
+    # 取り下げで残した前の世代の作業場所とブランチを、後の世代のチェックアウトと片付けの対象にしない（PR 5212 の r5-1〜r5-3）
+    repo = _repo(tmp_path)
+    plans = [
+        release_ports.assembly_plan({"generation": g, "batch": ["request-1"], "level": None, **VALUES}, ["docs/g.md"], repo, "origin", "p9")
+        for g in (1, 2)
+    ]
+    args = [_guide_args(p) for p in plans]
+    first, second = (a["guide-worktree"] for a in args)
+    # 引数は remote・版上げのブランチ・作業場所・組み立ての時点の HEAD・この世代のローカルのブランチ
+    assert first[1] == second[1] == "release/v1.0.1" and first[3] == second[3] == "c0"
+    assert first[2] != second[2] and first[4] != second[4]
+    assert all(a["guide-clean"][1] == a["guide-worktree"][2] and a["guide-clean"][3] == a["guide-worktree"][4] for a in args)
+    # この世代のローカルのブランチは、版上げのブランチの書式にも合わず、別の計画とも重ならない
+    assert not release_ports.is_bump_branch({}, first[4])
+    other = release_ports.assembly_plan({"generation": 1, "batch": ["r"], "level": None, **VALUES}, ["docs/g.md"], repo, "origin", "p10")
+    assert _guide_args(other)["guide-worktree"][4] != first[4]
+    assert plans[0][worker_kinds.PLAN_KEY]["values"]["worktree"] == first[2]
 
 
 def test_5119_open_bump_finds_a_bundle_pr_and_tells_it_did_not_bump():

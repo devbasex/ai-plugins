@@ -22,6 +22,7 @@ import subprocess
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from glob import escape as glob_escape
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional
@@ -94,17 +95,31 @@ def guides_of(root: Path) -> list[str]:
     return [str(s["guide"]) for s in found if isinstance(s, dict) and s.get("stage") == PRODUCTION_STAGE and s.get("guide")]
 
 
-def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, remote: str) -> dict[str, Any]:
+def guide_place(repo: Path, branch: str, plan: str, generation: int) -> tuple[Path, str]:
+    """計画 `plan` の世代 `generation` の書き足しの作業場所と、そのローカルのブランチの名前（`<branch>@<計画>-g<世代>`）。
+
+    世代ごとに別にする。取り下げで残した前の世代の作業場所とブランチを、後の世代のチェックアウト（`checkout -B` は同じパスの
+    無視対象のファイルを上書きする）と片付け（`git worktree remove` は無視対象のファイルを消す）の対象にせず、公開済みの前の
+    ブランチが新しい HEAD の祖先でないことで組み立てを止めないためである。`@` を挟むので、版上げのブランチの書式にも合わない。"""
+    tag = re.sub(r"[^0-9A-Za-z._-]", "-", f"{plan}-g{generation}" if plan else f"g{generation}")
+    local = f"{branch}@{tag}"
+    return places.resolve("worktrees", repo) / local, local
+
+
+def assembly_plan(launch: Mapping[str, Any], guides: Sequence[str], repo: Path, remote: str, plan: str = "") -> dict[str, Any]:
     """世代の組み立てのプラン（テンプレート `lanes-release` を `launch` の版上げの PR の番号とブランチで埋めたもの）。
 
     手引きが無ければ、書き足しのステップ（`release_assemble.GUIDE_STEPS`）を組む時点で外し、書き足しの worker を起動しない。
-    手引きがあれば、そのパスを作業 `release-guide` の入力 `guides` に渡す。
+    手引きがあれば、そのパスを作業 `release-guide` の入力 `guides` に渡す。書き足しの作業場所とローカルのブランチは、計画 `plan` と
+    世代ごとに別にする（`guide_place`）。
     """
     t = route.templates()[ra.TEMPLATE]
     if not guides:
         t = replace(t, plan=route.without_steps(route.expanded(t), ra.GUIDE_STEPS))
     given: dict[str, route.Value] = {"repo": str(repo), "remote": remote, "branch": str(launch["branch"]), "pr": str(launch["pr"])}
     given["assembled_head"] = str(launch["assembled_head"])
+    where, local = guide_place(repo, str(launch["branch"]), plan, int(launch["generation"]))
+    given["worktree"], given["guide_branch"] = str(where), local
     values = route.derived_locally(t, given, repo)
     plan = route.render(t, values)
     held: dict[str, route.Value] = {GUIDES: list(guides)} if guides else {}
@@ -227,8 +242,8 @@ def _now() -> str:
 class _Real:
     """1 つの計画の組み立ての口。`root` はリポジトリの根、`base` は世代の保存先を置くディレクトリ。"""
 
-    def __init__(self, root: Path, base: Path) -> None:
-        self.root, self.base = root, base
+    def __init__(self, root: Path, base: Path, plan: str = "") -> None:
+        self.root, self.base, self.plan = root, base, plan
         try:
             self.strategy = command.strategy(root)
             repo_git = git.Git(root)
@@ -327,9 +342,11 @@ class _Real:
 
     def _launch_plan(self, where: Path, launch: Mapping[str, Any]) -> None:
         where.mkdir(parents=True, exist_ok=True)
-        plan = assembly_plan(launch, guides_of(self.root), self.root, self.remote)
+        plan = assembly_plan(launch, guides_of(self.root), self.root, self.remote, self.plan)
         (where / PLAN_FILE).write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        values = {k: launch[k] for k in ("pr", "branch", "assembled_head")}
+        # 書き足しの作業場所（`Ports.pushed_head` が読む）も起動の値に残す
+        place, _ = guide_place(self.root, str(launch["branch"]), self.plan, int(launch["generation"]))
+        values = {**{k: launch[k] for k in ("pr", "branch", "assembled_head")}, "worktree": str(place)}
         self._spawn(where, values, 1)
 
     def _spawn(self, where: Path, values: Mapping[str, Any], attempt: int) -> None:
@@ -441,27 +458,33 @@ class _Real:
         return str(body["object"]["sha"])
 
     def local_left(self, branch: str) -> str:
-        """書き足しの作業場所（`.worktrees/<branch>`）とローカルのブランチのうち、手元に残っているものを伝える文。何も消さない。
+        """書き足しの作業場所（`.worktrees/<branch>@<世代>`。`guide_place`）とローカルのブランチのうち、どの世代のものでも手元に
+        残っているものを伝える文。何も消さない。
 
         `git worktree remove` は `--force` が無くても無視対象のファイルを消し、確かめた後の変更（`assume-unchanged` の編集を含む）も
         検知しきれない。ブランチの削除は、確かめた先頭とチェックアウトの状態を削除の時点で同時に保証できず、reflog も消える。
-        承認を経ない片付けで利用者のファイルや未公開のコミットを戻せずに失わないよう、手元は利用者に任せる。
+        承認を経ない片付けで利用者のファイルや未公開のコミットを戻せずに失わないよう、手元は利用者に任せる。後の世代は別の場所と
+        ブランチを使うので、残しても組み直しは止まらない。
         """
         where = places.resolve("worktrees", self.root) / branch
-        left = [f"作業場所 {where}"] if (where / ".git").exists() else []
+        found = sorted(p for p in where.parent.glob(f"{glob_escape(where.name)}@*") if (p / ".git").exists())
+        left = [f"作業場所 {p}" for p in found]
         try:
-            held = git.Git(self.root).commit_or_none(f"refs/heads/{branch}")
+            rows = git.Git(self.root).ref_rows("%(refname:strip=2)", f"refs/heads/{branch}@*")
         except git.GitError as exc:
             raise ra.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
-        if held is not None:
-            left.append(f"ローカルのブランチ {branch}")
+        if rows.returncode != 0:
+            raise ra.PortError(f"ローカルのブランチ {branch} を読めない: {rows.stderr.strip()}")
+        left.extend(f"ローカルのブランチ {name}" for name in rows.stdout.split())
         if not left:
             return ""
         return f"手元の {'・'.join(left)} は、利用者のファイルや未公開のコミットを承認なしに消さないよう、消さずに残した"
 
-    def pushed_head(self, branch: str) -> Optional[str]:
-        """書き足しの作業場所（`.worktrees/<branch>`）の HEAD のうち、リモートのブランチに含まれるもの。無ければ None。"""
-        where = places.resolve("worktrees", self.root) / branch
+    def pushed_head(self, values: Mapping[str, Any]) -> Optional[str]:
+        """起動の値 `values` の書き足しの作業場所（`worktree`）の HEAD のうち、リモートのブランチ（`branch`）に含まれるもの。無ければ None。"""
+        if not values.get("worktree"):
+            return None
+        where, branch = Path(str(values["worktree"])), str(values["branch"])
         if not (where / ".git").exists():
             return None
         try:
@@ -510,7 +533,7 @@ class _Real:
 
 def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
     """計画 `spec`（耐久ワークフローの起動の値）の組み立ての口。`base` は世代の保存先を置くディレクトリ。"""
-    real = _Real(Path(route.repo_root(Path(spec["cwd"]))), base)
+    real = _Real(Path(route.repo_root(Path(spec["cwd"]))), base, str(spec.get("plan_id") or ""))
     return ra.Ports(
         dispatch=real.dispatch,
         latest_run=real.latest_run,

@@ -275,12 +275,13 @@ class Ports(NamedTuple):
     - `close_pull(number)`: PR を閉じる
     - `branch_head(branch)`: リモートのブランチの先頭のコミット。ブランチが無ければ None
     - `delete_branch(branch, commit)`: 先頭が `commit` のときだけリモートのブランチを削除する。断られたら偽
-    - `local_left(branch)`: 書き足しの作業場所とローカルのブランチのうち、手元に残っているもの（何も消さない）。残っていればそれを
+    - `local_left(branch)`: 書き足しの作業場所とローカルのブランチ（どの世代のものでも）のうち、手元に残っているもの（何も消さない）。残っていればそれを
       伝える文、無ければ空の文字列
     - `release_record(number)`: 本番へ入れた版上げの PR のリリースの `version` と、リリース記録の PR `release`（含めた PR のうち番号が
       最も小さいもの）。本番へ入っていないか、含めた PR のすべてがリリース記録を持つまで None
     - `strategy()`: 記録の時点のブランチ戦略の設定（`release_recorded` の保存先の種類と届け先を決める）
-    - `pushed_head(branch)`: 書き足しの作業場所の HEAD。作業場所が無いか、HEAD がリモートのブランチに含まれなければ None
+    - `pushed_head(values)`: 起動の値（`plan_result` の `values`）の書き足しの作業場所の HEAD。作業場所が無いか、HEAD がリモートの
+      ブランチに含まれなければ None
     - `workflow_inputs()`: 本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前（`prs` を送れるかを確かめる）
     - `reaches(commit, of)`: コミット `commit` から、コミット `of` へ辿れるか（`of` が `commit` の祖先か同じコミット）。反映のコミットから
       スプリントの PR の HEAD に辿れるかの判定（I7）に使う
@@ -305,7 +306,7 @@ class Ports(NamedTuple):
     branch_head: Callable[[str], Optional[str]]
     delete_branch: Callable[[str, str], bool]
     local_left: Callable[[str], str]
-    pushed_head: Callable[[str], Optional[str]]
+    pushed_head: Callable[[Mapping[str, Any]], Optional[str]]
     release_record: Callable[[int], Optional[Mapping[str, Any]]]
     strategy: Callable[[], Optional[branch_strategy.Strategy]]
     workflow_inputs: Callable[[], frozenset[str]]
@@ -392,8 +393,8 @@ def _local_left(record: Mapping[str, Any], ports: Ports) -> str:
     """書き足しの作業場所とローカルのブランチのうち、手元に残っているものを伝える文（無ければ空）。
 
     自動の片付けは手元を消さない。`git worktree remove` は無視対象のファイルを消し、ブランチの削除は reflog を消すので、承認を経ずに
-    行うと利用者のファイルや未公開のコミットを戻せずに失う。次の組み立て（プランの `guide-worktree`）は、残った作業場所とブランチが
-    リモートに無いものを持たなければそのまま使い直し、持っていれば止まって知らせる。"""
+    行うと利用者のファイルや未公開のコミットを戻せずに失う。次の組み立ては世代ごとに新しい作業場所とローカルのブランチを使い
+    （`release_ports.guide_place`）、残したものをチェックアウトにも片付けにも使わないので、残しても組み直しは止まらない。"""
     branch = record.get("branch")
     return ports.local_left(str(branch)) if branch else ""
 
@@ -494,7 +495,7 @@ def _head_of(got: Mapping[str, Any], ports: Ports) -> Optional[str]:
         return None
     pushed = _step_output(steps, GUIDE_HEAD, "head")
     if pushed is None and got.get("step") in GUIDE_PUSHING:
-        pushed = ports.pushed_head(str(values["branch"]))
+        pushed = ports.pushed_head(values)
     parent = ports.parent(str(pushed)) if pushed else None
     pushes = [(str(pushed), parent)] if pushed and parent is not None else []
     return recorded_head(str(base), pushes)

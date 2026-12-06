@@ -95,7 +95,7 @@ class FakeReleasePorts:
             branch_head=lambda branch: self.branches.get(branch),
             delete_branch=self._delete,
             local_left=self._discard,
-            pushed_head=lambda branch: self.pushed,
+            pushed_head=lambda values: self.pushed,
             release_record=lambda number: self.records.get(number),
             reaches=self._reaches,
             bundle_landed=lambda number: self.bundles.get(number),
