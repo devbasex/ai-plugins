@@ -591,11 +591,11 @@ def _fetch_locked(f: _Fetch, force: bool) -> Optional[claude_usage.Usage]:
         return None
     if isinstance(creds, str):
         return f.error(creds)
-    if not creds.held:
+    if creds.held:
+        # 書けない保留が残る間は、同じ元の組で更新しても書けないので、更新の POST を送らない
+        got = _send_or_spare(f, creds.oauth, creds.spare)
+    else:
         got = _get_with_refresh(f, creds.oauth)
-        return _settle(f, got) if got is not None else None
-    # 書けない保留が残る間は、同じ元の組で更新しても書けないので、更新の POST を送らない
-    got = _send_or_spare(f, creds.oauth, creds.spare)
     return _settle(f, got) if got is not None else None
 
 
