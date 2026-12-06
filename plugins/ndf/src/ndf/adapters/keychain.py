@@ -268,11 +268,15 @@ def claim_default_lookup(retry_after: float) -> bool:
     真を受けた呼び手は `default_keychain_path` を必ず 1 回打つ（その終わりで記録を消す）。"""
     global _lookup_pending
     with _pending_lock:
-        failed = _default_failed_at
-        if _lookup_pending or _default_path is not None or (failed is not None and time.monotonic() - failed < retry_after):
+        if _lookup_pending or _default_path is not None or _retry_wait(_default_failed_at, retry_after):
             return False
         _lookup_pending = True
         return True
+
+
+def _retry_wait(failed_at: Optional[float], retry_after: float) -> bool:
+    """前の失敗（`failed_at`）から `retry_after` 秒の内なら真。失敗が無ければ偽。"""
+    return failed_at is not None and time.monotonic() - failed_at < retry_after
 
 
 def _end_lookup() -> None:
