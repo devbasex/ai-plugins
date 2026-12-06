@@ -21,18 +21,19 @@
 | `plugins/ndf/src/ndf/domains/relay/account_files.py` | `keychain_locked() -> bool` を足す |
 | `plugins/ndf/src/ndf/domains/relay/account_login.py` | `_read_pending_item` が、項目が無く予備のファイルがあるときロックを確かめる |
 | `plugins/ndf/src/ndf/domains/relay/account_register.py` | `keychain_failure` の `locked` の文を `security unlock-keychain` を名指す文にする |
-| `plugins/ndf/bin/start.py` | `emit_cwd_missing(label) -> int` を足す |
+| `plugins/ndf/bin/start.py` | `cwd_label(environ) -> str` と `emit_cwd_missing(environ) -> int` を足す |
 | `plugins/ndf/bin/ndf` | 最初に `pwd -P` で作業ディレクトリを確かめ、読めなければ `stop_cwd_missing` で止まる |
 | `plugins/ndf/cli/src/ndf_cli/launch.py` | `main` の最初で作業ディレクトリを確かめる。`cwd_label(environ)` を足す |
 | `plugins/ndf/skills/development-workflow/references/relay.md` | 子の止め方とロックの案内の記述 |
-| `plugins/ndf/tests/domains/relay/test_relay_child_reap.py` | 新設。偽の子の契約のテストと本物の擬似端末の子の再現のテスト |
+| `plugins/ndf/tests/domains/relay/test_relay_child_reap.py` | 新設。偽の子の契約のテスト（本物の擬似端末の子は起動しない） |
 | `plugins/ndf/tests/domains/relay/test_account_register_mac.py`・`test_account_register_require_ok.py` | ロックの確かめと文のテスト |
-| `plugins/ndf/tests/bin/test_start.py` | `bin/ndf` を消えた作業ディレクトリで打つテスト |
+| `plugins/ndf/tests/domains/relay/test_account_cleanup_mac.py` | 103・191 行目の「ロックを解除」を照らす箇所を、新しい文の `security unlock-keychain` に直す（設計書の決定 4） |
+| `plugins/ndf/tests/bin/test_start.py` | `start.emit_cwd_missing` を同じプロセスで呼び、表示の 3 通りを確かめるテスト |
 | `plugins/ndf/tests/domains/entry/test_launcher.py` | ランチャーを消えた作業ディレクトリで呼ぶテスト |
 
 ## タスク分解
 
-分け方と順番の理由: 不具合なので、最初に A（#5329）の再現のテストを書き、この Mac で今のコードが落ちることを確かめる。A は macOS でしか本物の形で落ちず、偽の子の契約のテストが実物と同じ形を縛ることを先に確かめたいからである。B（#5326）と C（#5330）は A とも互いとも別のファイルを触るので、A の後に並べるだけで依存は無い。どのタスクも、先にテストを書いて落ちることを確かめてから直す（`tdd-cycle`）。文書の直し（T6）は、文が決まる T2・T3 の後に置く。
+分け方と順番の理由: 不具合なので、最初に A（#5329）の偽の子の契約のテストを書き、今のコードで落ちることを確かめる。あわせて、本物の擬似端末の子での再現を Mac の手元で一度打つ。A は macOS でしか本物の形で落ちず、偽の子の契約のテストが実物と同じ形を縛ることを先に確かめたいからである。B（#5326）と C（#5330）は A とも互いとも別のファイルを触るので、A の後に並べるだけで依存は無い。どのタスクも、先にテストを書いて落ちることを確かめてから直す（`tdd-cycle`）。文書の直し（T6）は、文が決まる T2・T3 の後に置く。
 
 macOS の確かめの決まり（すべてのタスクに当たる）:
 
@@ -41,12 +42,12 @@ macOS の確かめの決まり（すべてのタスクに当たる）:
 - `security unlock-keychain` をテストもエージェントも打たない（利用者のパスワードが要る）
 - 着手の前と PR の前に `main` を取り込む（同じ時期に別の担当が relay を触る。#5265・#2588 ほか）
 
-### Task 1: 子の停止の再現テストを書き、Mac で落ちることを確かめる
+### Task 1: 子の停止の契約のテストを書いて落ちることを確かめ、Mac で本物の子の再現を打つ
 
 - **対象ファイル:** `plugins/ndf/tests/domains/relay/test_relay_child_reap.py`
-- **変更内容:** 設計書のテスト設計の条件 1・2・4 の行のテストを書く。(1) 読まれるまで生き続ける偽の子（`os.pipe` の読み口を `fd` に持ち、書き口のデータが読み切られるまで `isalive()` が真）を `_stop_child` と `_reaped` で止める契約のテスト。(2) 出力を続ける子を `PtyProcess.spawn` で起動し、マスター側を読まずに `_stop_child` で止める再現のテスト。この時点では `reap` が無いので、(1) は `_stop_child`・`_reaped` を通して書く
+- **変更内容:** 設計書のテスト設計の条件 1・2・4 の行のテストを書く。読まれるまで生き続ける偽の子（`os.pipe` の読み口を `fd` に持ち、書き口のデータが読み切られるまで `isalive()` が真）を `_stop_child` と `_reaped` で止める契約のテストである。期限を既に過ぎた `deadline` での呼び出しと、最後まで終わらない子（条件 4）は、ラッパーの `clock` を差し替えた `_stop_child` で確かめ、本物の `relay.child-exit` の秒を待たない（`_reaped` は `time.monotonic` で本物の 5 秒を待つので、終わらない子の確かめに使わない）。この時点では `reap` が無いので、`_stop_child`・`_reaped` を通して書く。本物の擬似端末の子を起動するテストはファイルに入れない（設計書の決定 7）
 - **満たす受け入れ条件:** 無し（T2 で満たす条件を縛るテストを先に置く）
-- **進め方:** 書いたテストを Mac で打ち、(1) と (2) が今のコードで落ちることを確かめて結果を残す。Linux（CI）では (1) が落ち、(2) は通る見込みで、その違いも記録に書く
+- **進め方:** 書いたテストが今のコードで落ちることを確かめて結果を残す。あわせて Mac の手元で、出力を続ける子を `PtyProcess.spawn` で起動し、マスター側を読まずに `_stop_child` で止める確かめを一度打ち（使い捨ての短いスクリプトか `python -c`。テストのファイルには残さない）、今のコードで偽になることを、コマンドと結果で実装の PR に残す。T2 の後に同じコマンドを打ち、真になることも残す
 
 ### Task 2: 子を止める手順を `child_reap.reap` に寄せ、待つ間マスター側を読み捨てる
 
@@ -57,8 +58,8 @@ macOS の確かめの決まり（すべてのタスクに当たる）:
 
 ### Task 3: 項目が無く予備のファイルがあるとき Keychain のロックを確かめて解除を案内する
 
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/keychain.py`、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_register.py`、`plugins/ndf/tests/domains/relay/test_account_register_mac.py`、`plugins/ndf/tests/domains/relay/test_account_register_require_ok.py`
-- **変更内容:** 詳細設計書の「Keychain のロック（B: #5326）」のとおり。`security` の結果は差し替えてテストする
+- **対象ファイル:** `plugins/ndf/src/ndf/adapters/keychain.py`、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_register.py`、`plugins/ndf/tests/domains/relay/test_account_register_mac.py`、`plugins/ndf/tests/domains/relay/test_account_register_require_ok.py`、`plugins/ndf/tests/domains/relay/test_account_cleanup_mac.py`
+- **変更内容:** 詳細設計書の「Keychain のロック（B: #5326）」のとおり。`security` の結果は差し替えてテストする。`locked` の文が「ロックを解除」を含まなくなるので、この文字列を照らす `test_account_register_mac.py`（76・161・248・361 行目）と `test_account_cleanup_mac.py`（103・191 行目）を `security unlock-keychain` に直す
 - **満たす受け入れ条件:** #5331:5・#5331:6・#5331:7
 - **進め方:** 設計書のテスト設計の条件 5〜7 の行のテストを先に書いて落ちることを確かめる → 実装 → 整理。Mac では、この SSH のセッションで `security show-keychain-info ~/Library/Keychains/login.keychain-db` が 36 を返すことと、`keychain_info` が `locked` を返すことを手元で確かめて残す（`account add` の実のログインは利用者の OAuth が要るので、リリース後テストで確かめる）
 
@@ -67,7 +68,7 @@ macOS の確かめの決まり（すべてのタスクに当たる）:
 - **対象ファイル:** `plugins/ndf/bin/ndf`、`plugins/ndf/bin/start.py`、`plugins/ndf/tests/bin/test_start.py`
 - **変更内容:** 詳細設計書の「消えた作業ディレクトリ（C: #5330）」のとおり
 - **満たす受け入れ条件:** #5331:8・#5331:10
-- **進め方:** 一時のディレクトリを作って `cwd` にし、消してから `bin/ndf relay run` を子のプロセスで打つテストを先に書き、`deps_missing`・69 で落ちることを確かめる → 実装 → 整理。`PWD` が無い・相対のときの「（不明）」も同じテストで縛る。Mac と Linux のどちらでも直す前に落ちる（設計書の前提 2）
+- **進め方:** `start.emit_cwd_missing` を同じプロセスで呼ぶテストを先に書き（`PWD` が絶対・相対・無いの 3 通りを 1 つのテストのパラメータにする）、関数が無いことで落ちることを確かめる → 実装 → 整理。`bin/ndf` を子のプロセスで打つテストは置かない（`tdd-cycle` の「テストに書かないもの」。設計書の決定 5・7）。シェルの `pwd -P` の分岐は、Mac の手元で一時のディレクトリへ移って消し、`bin/ndf relay run` を直す前と後に打つ。直す前は `deps_missing`・69、直した後は `precondition`・3 になることを、コマンドと結果で実装の PR に残す
 
 ### Task 5: ランチャーが導入を探す前に作業ディレクトリを確かめて 1 行で止まる
 
@@ -112,11 +113,12 @@ macOS の確かめの決まり（すべてのタスクに当たる）:
 | リスク | 対処 |
 | --- | --- |
 | 同じ時期に relay を直す別の作業（#5265・#2588 ほか）が同じファイルを先に変える | 着手の前と PR の前に `main` を取り込み、衝突は後からマージする側（この課題）で直す |
-| 本物の擬似端末の子のテストが Linux の CI で遅くなる | 直した後は待たずに終わる。直す前の Linux でも `terminate` で終わる。期限は `relay.child-exit` を超えない |
+| 本物の擬似端末の子と `bin/ndf` の確かめが常設のテストに無いので、Mac での戻りを CI で拾えない | 戻りは偽の子の契約のテストと `start.emit_cwd_missing` のテストで止める。本物の子と `bin/ndf` は、実装の PR で Mac の手元で直す前と後に打った結果を残す |
 
 ## 完了の定義
 
 - [ ] 受け入れ条件（#5331:1〜#5331:10）をすべて満たし、条件ごとに確かめ方と結果が対応している。条件 3 はリリース後テストで確かめる
-- [ ] Mac の手元で、T1〜T5 のテストが直す前に落ち（T1 の本物の子のテストは Mac で）、直した後に通ったことを、コマンドと結果で実装の PR に残した
+- [ ] Mac の手元で、T1〜T5 のテストが直す前に落ち、直した後に通ったことを、コマンドと結果で実装の PR に残した
+- [ ] Mac の手元で、本物の擬似端末の子の停止（T1）と、消えた作業ディレクトリからの `bin/ndf relay run`（T4）を直す前と後に打ち、コマンドと結果を実装の PR に残した
 - [ ] CI（Linux）の検査がすべて通った
 - [ ] 実装の PR の本文に `Closes #5331`・`Closes #5326`・`Closes #5329`・`Closes #5330` を書いた（まとめ用の #5331 と、まとめた 3 件を同じ PR で閉じる）

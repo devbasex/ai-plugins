@@ -8,7 +8,7 @@
 plugins/ndf/
 ├── bin/
 │   ├── ndf                         … 最初に作業ディレクトリを確かめる（変更）
-│   └── start.py                    … emit_cwd_missing を足す（変更）
+│   └── start.py                    … cwd_label と emit_cwd_missing を足す（変更）
 ├── cli/src/ndf_cli/
 │   └── launch.py                   … main の最初で作業ディレクトリを確かめる（変更）
 ├── src/ndf/adapters/
@@ -37,7 +37,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/relay/account_files.py` | 変更 | 登録用の Keychain の読み書き | `adapters/keychain` | モジュール | `keychain_locked`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/account_login.py` | 変更 | ログインした資格情報の読み取り | `account_files`・`account_register` | モジュール | `_read_pending_item`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/account_register.py` | 変更 | 登録の失敗の文 | `account_files` | モジュール | `keychain_failure`（変更: `locked` の文） |
-| `plugins/ndf/bin/start.py` | 変更 | 依存の欠けと作業ディレクトリの欠けの結果 JSON | 標準ライブラリ | モジュール | `emit_cwd_missing`（新設） |
+| `plugins/ndf/bin/start.py` | 変更 | 依存の欠けと作業ディレクトリの欠けの結果 JSON | 標準ライブラリ | モジュール | `cwd_label`（新設）、`emit_cwd_missing`（新設） |
 | `plugins/ndf/bin/ndf` | 変更 | エントリポイント | `bin/start.py` | シェル | `stop_cwd_missing`（新設のシェル関数） |
 | `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | ランチャーのエントリポイント | `os`・`sys` | モジュール | `main`（変更）、`cwd_label`（新設） |
 
@@ -57,7 +57,7 @@ plugins/ndf/
 
 - `reap`
   - 事前条件: `child` は `isalive()`・`terminate(force)` を持つ。`fd` の属性が無い子（テストの子）では、fd を読まずに `tick` の秒ずつ眠って `isalive()` を見る。`delayafterterminate` の属性が無い子では、待ちを縮めずに `terminate(force=True)` をそのまま打つ（今の `_terminate_by` と同じ）。2 つの属性の有無は別々に扱う
-  - 事後条件: 真なら `child.isalive()` が偽。偽なら期限を過ぎ、最後の確かめでも真だった。`child.fd` は開いたまま（閉じない。決定 1）
+  - 事後条件: 真なら `child.isalive()` が偽。偽なら期限を過ぎ、最後の確かめの 2 回とも真だった。返るのは遅くとも `deadline + 2 × tick` の頃である。`child.fd` は開いたまま（閉じない。決定 1）
   - 副作用: シグナルを送る。マスター側の fd を読む（読んだ分は捨て、端末へも画面の記録へも渡さない。決定 2）。`delayafterterminate` は呼ぶ間だけ `min(元の値, 残り / 4)` に縮め、終われば戻す（今の `_terminate_by` と同じ）
 
 ### 異常系の処理
@@ -66,10 +66,12 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `reap` | 読むと `OSError`（`EIO` など） | 子の側の端末が閉じた | `os.read` | 以後は読まずに `select` を使わず `tick` の秒ずつ `isalive()` を見る | 無し | 無し |
 | `reap` | 読むと 0 バイト | EOF | `os.read` | 同上 | 無し | 無し |
-| `reap` | `select` が `ValueError`・`OSError` | fd が -1 か閉じている | `select.select` | 同上 | 無し | 無し |
-| `reap` | 期限までに終わらない | 子が終わらない | 期限の確かめ | 偽を返す | 呼び手が今の `CHILD_ALIVE` で止まる（今と同じ） | 呼び手が次の子を起動しない（今と同じ） |
+| `reap` | `select` が `ValueError`・`OSError` | fd が -1 か閉じている（待ちの秒は `max(0, …)` で負にしないので、期限を過ぎたことでは起きない） | `select.select` | 同上 | 無し | 無し |
+| `reap` | 期限までに終わらない | 子が終わらない | 期限の確かめ | 最後の確かめ（下）の後も真なら偽を返す | 呼び手が今の `CHILD_ALIVE` で止まる（今と同じ） | 呼び手が次の子を起動しない（今と同じ） |
 
-期限を過ぎていても 1 回は読み捨ててから `isalive()` を見る（決定 1）。`stop_by` が既に過ぎた見回りで呼ばれても、macOS で読めば終わる子を偽にしないためである。
+`select` の待ちは `max(0, min(tick, 残り))` 秒とする。残りが負のまま `select.select` に渡すと `ValueError` になり、上の表で「fd が閉じている」と扱われて読み捨てが抜けるためである。
+
+期限を過ぎたら、偽を返す前に最後の確かめを最大 2 回行う（決定 1）。1 回は「`select` を最大 `tick` 秒待ち、読めた分を捨て、`isalive()` を見る」である。EOF・`EIO` の後は、`select` の代わりに `tick` 秒眠る。どちらかの回で `isalive()` が偽なら真を返し、2 回とも真なら偽を返す。`stop_by` が既に過ぎた見回り（`_stop_revoked`）で呼ばれても、macOS で読めば終わる子を偽にしないためである。読んだ直後の `isalive()` は子の終わりが間に合わず真になりうるので、2 回目までに最大 `tick` 秒の待ちを挟む。そのため `reap` は期限を最大 `2 × tick` 秒超えて返りうる。
 
 ### 分岐の条件と結果
 
@@ -78,7 +80,8 @@ plugins/ndf/
 | 呼んだ時点で `isalive()` が偽 | シグナルを送らず真 |
 | `terminate(force=True)` が真 | 真 |
 | 読み捨てと待ちの間に `isalive()` が偽になった | 真 |
-| 期限を過ぎ、最後の読み捨ての後も `isalive()` が真 | 偽 |
+| 期限を過ぎ、最後の確かめのどちらかの回で `isalive()` が偽 | 真 |
+| 期限を過ぎ、最後の確かめの 2 回とも `isalive()` が真 | 偽 |
 
 ## Keychain のロック（B: #5326）
 
@@ -91,12 +94,14 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `keychain_info` | `plugins/ndf/src/ndf/adapters/keychain.py` | 新設 | `keychain_info(path: Path, seconds: float) -> Result` | `security show-keychain-info <path>` を打ち、終了コードを今の `_KINDS` で種類にした `Result` を返す（値は持たない） |
-| `keychain_locked` | `plugins/ndf/src/ndf/domains/relay/account_files.py` | 新設 | `keychain_locked() -> bool` | 既定の Keychain のパスを引き、`keychain_info` が `locked` なら真。引けない・ほかの結果は偽 |
+| `keychain_locked` | `plugins/ndf/src/ndf/domains/relay/account_files.py` | 新設 | `keychain_locked() -> bool`（引数なし。`security` の 2 つのコマンドはどちらも環境変数を使わない） | `keychain.default_keychain_path(prompt_seconds(), limits.seconds("relay.keychain-recheck"))` で既定の Keychain のパスを引き、`keychain_info(パス, prompt_seconds())` が `locked` なら真。引けない・ほかの結果は偽 |
 | `_read_pending_item` | `plugins/ndf/src/ndf/domains/relay/account_login.py` | 変更 | 変えない | 項目が無く予備のファイル（claude が Keychain に書けないときに設定ディレクトリへ置く `.credentials.json`）があり、`keychain_locked()` が真なら `keychain_failure(Result("locked"), name)` で止まる。それ以外は今と同じ |
 | `keychain_failure` | `plugins/ndf/src/ndf/domains/relay/account_register.py` | 変更 | 変えない | `locked` の文を「Keychain がロックされている（SSH のセッションでは自動で解除されない）。security unlock-keychain で解除してから ndf relay account <add か remove> <名前> をやり直す」にする（決定 4。`<add か remove>` は今の `retry` の組み立てのまま） |
 
 - `keychain_locked`
   - 事前条件: macOS（`_read_pending_item` は macOS の経路だけで呼ばれる）
+  - `default_keychain_path` に渡す値: 1 つ目（`security` を待つ秒）は、利用者がその場で操作する登録の経路なので `prompt_seconds()`。2 つ目（失敗の後に引き直すまでの秒）は、`account_dir.look_up_keychain_path` と同じ設定 `relay.keychain-recheck` を `limits.seconds` で読む。`account_dir` は `account_files` を import しているので、`account_files` からは `account_dir.RECHECK_LIMIT` を読まず、設定の名前を文字列で書く
+  - テストで差し替える入口: `_read_pending_item` のテストは `account_files.keychain_locked` を差し替える。`keychain_locked` のテストは `keychain.default_keychain_path` と `keychain.keychain_info` を差し替える
   - 事後条件: 真を返すのは、`show-keychain-info` が終了コード 36 を返したときだけ
   - 副作用: `security` を最大 2 回打つ（既定の Keychain のパスを引く `default-keychain -d user` と `show-keychain-info`）。今の `default_keychain_path` は引けた値をプロセスの間持つ（この設計で足すものではない）ので、同じプロセスの 2 回目以降は 1 回になる。期限は `prompt_seconds()`。終了コード 36 を `locked` とする対応は今の `_KINDS` にある
 
@@ -118,12 +123,14 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `emit_cwd_missing` | `plugins/ndf/bin/start.py` | 新設 | `emit_cwd_missing(label: str) -> int` | 結果 JSON（`tool: cli`・`status: stopped`・`cause.kind: precondition`・`summary`: 「作業ディレクトリ <label> が無い。在るディレクトリへ移ってから打ち直す」）を標準出力へ 1 行で出し、同じ `summary` の文を標準エラーへも書き、終了コードの表（`plugins/ndf/contracts/facts/exit-codes.json`）の `precondition` の値（3）を返す。今の `emit_deps_missing` と同じ出し方である |
-| `stop_cwd_missing` | `plugins/ndf/bin/ndf` | 新設（シェル関数） | `stop_cwd_missing` | `PWD` が `/` で始まればその値、そうでなければ「（不明）」を表示にして、`python3 -I` で `emit_cwd_missing` を呼び、その終了コードで `exit` する |
+| `cwd_label` | `plugins/ndf/bin/start.py` | 新設 | `cwd_label(environ: Mapping[str, str]) -> str` | `PWD` が `/` で始まればその値、そうでなければ（無い・相対）「（不明）」 |
+| `emit_cwd_missing` | `plugins/ndf/bin/start.py` | 新設 | `emit_cwd_missing(environ: Mapping[str, str]) -> int` | `cwd_label(environ)` を表示にして、結果 JSON（`tool: cli`・`status: stopped`・`cause.kind: precondition`・`summary`: 「作業ディレクトリ <表示> が無い。在るディレクトリへ移ってから打ち直す」）を標準出力へ 1 行で出し、同じ `summary` の文を標準エラーへも書き、終了コードの表（`plugins/ndf/contracts/facts/exit-codes.json`）の `precondition` の値（3）を返す。今の `emit_deps_missing` と同じ出し方である |
+| `stop_cwd_missing` | `plugins/ndf/bin/ndf` | 新設（シェル関数） | `stop_cwd_missing` | `python3 -I` で `emit_cwd_missing(os.environ)` を呼び、その終了コードで `exit` する。`PWD` の読み分けはしない（`start.py` の `cwd_label` に任せる） |
 | `cwd_label` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 新設 | `cwd_label(environ: Mapping[str, str]) -> str` | `PWD` が絶対パスならその値、そうでなければ「（不明）」 |
 | `main` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | 変えない | 最初に `Path.cwd()` を打ち、`OSError` なら `ndf: 作業ディレクトリ <cwd_label> が無い。在るディレクトリへ移ってから打ち直す` を標準エラーへ出して `PRECONDITION` を返す |
 
 - `bin/ndf` の確かめ: プラグインの根と `plugin.json` を読んだ直後（uv を探す前）に `if ! pwd -P >/dev/null 2>&1; then stop_cwd_missing; fi` を置く。`root` の今の求め方（`cd -P "$(dirname "$self")"` の絶対パス。変えない）は作業ディレクトリに依らないので、確かめより前に置いてよい。`bin/ndf` を相対パスで打つと、消えた作業ディレクトリではシェルがファイルを見つけられず、このファイルに届かない。届いたときの `$self` は絶対パスか、PATH の上の絶対パスのリンクである
+- テスト: 表示の 3 通り（`PWD` が絶対・相対・無い）と結果 JSON・終了コードは、`tests/bin/test_start.py` から `start.emit_cwd_missing` を同じプロセスで呼んで確かめる。`bin/ndf` を子のプロセスで打つテストは置かない。シェルの `pwd -P` の分岐は、Mac の手元で消えた作業ディレクトリから `bin/ndf relay run` を直す前と後に打ち、コマンドと結果を実装の PR に残す（設計書の決定 5・7）
 
 ### 異常系の処理
 
