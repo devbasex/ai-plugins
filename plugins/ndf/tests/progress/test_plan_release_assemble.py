@@ -237,41 +237,6 @@ def test_next_assembly_follows_the_table(changes, expected):
     assert ra.next_assembly({**SEEN, **changes}) == expected
 
 
-# --- next_settle --------------------------------------------------------------------------------------
-
-MOVED = {"request-1": "#10 の HEAD が a から b へ動いた"}
-BASE = {"open": True, "answer": "approved", "dispatched": False, "landed": False, "runs_done": False, "to_record": True}
-
-
-@pytest.mark.parametrize(
-    ("changes", "expected"),
-    [
-        ({}, "merge"),
-        ({"dispatched": True}, "wait"),
-        ({"dispatched": True, "runs_done": True}, "stuck"),
-        ({"dispatched": True, "landed": True}, "record"),
-        ({"landed": True}, "record"),
-        ({"answer": "rejected"}, "record"),
-        ({"dispatched": True, "landed": True, "to_record": False}, "close"),
-        ({"answer": "rejected", "to_record": False}, "cleanup"),
-        ({"open": False}, "done"),
-        ({"open": False, "answer": "rejected"}, "done"),
-        ({"answer": None}, "wait"),
-        ({"answer": None, "landed": True}, "wait"),
-        # I6: 質問の間とマージの起動の前に HEAD が動いたら取り下げる。反映済み・起動済み・却下では取り下げない
-        ({"answer": None, "moved": MOVED}, "withdraw"),
-        ({"moved": MOVED}, "withdraw"),
-        ({"moved": {}}, "merge"),
-        ({"moved": MOVED, "dispatched": True}, "wait"),
-        ({"moved": MOVED, "landed": True}, "record"),
-        ({"moved": MOVED, "answer": "rejected"}, "record"),
-        ({"moved": MOVED, "open": False}, "done"),
-    ],
-)
-def test_next_settle_follows_the_table(changes, expected):
-    assert ra.next_settle({**BASE, **changes}) == expected
-
-
 # --- 組み直しの桁（close_request の level と ndf lanes request close --level） ------------------------------
 
 

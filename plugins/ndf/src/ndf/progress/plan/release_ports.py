@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import time
+import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -237,6 +238,27 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# マージキューが PR を外した事象を、新しい順に読む件数と照会（GitHub の `RemovedFromMergeQueueEvent`）。マージで外れた事象も同じ型で
+# 残るので（理由 `merged`）、それは除外に数えない（このリポジトリの PR のタイムラインで確かめた。#5119）
+DEQUEUED_EVENTS = 20
+DEQUEUED_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {"
+    f" pullRequest(number: $number) {{ timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: {DEQUEUED_EVENTS}) {{"
+    " nodes { ... on RemovedFromMergeQueueEvent { removedAt: createdAt reason } } } } } }"
+)
+MERGED_REASON = "merged"
+
+
+def dequeued_since(nodes: Sequence[Mapping[str, Any]], at: str) -> bool:
+    """除外の事象 `nodes`（`removedAt`（GitHub の `createdAt`）・`reason`）のうち、時刻 `at` より後で、マージで外れたものでない事象があるか。"""
+    since = datetime.fromisoformat(at)
+    return any(
+        datetime.fromisoformat(str(n["removedAt"])) > since and str(n.get("reason")).lower() != MERGED_REASON
+        for n in nodes
+        if n.get("removedAt")
+    )
+
+
 class _Real:
     """1 つの計画の組み立ての口。`root` はリポジトリの根、`base` は世代の保存先を置くディレクトリ。"""
 
@@ -277,8 +299,30 @@ class _Real:
         return max((int(r["id"]) for r in self._dispatched_runs()), default=0)
 
     def cd_runs(self, after: int) -> list[dict[str, Any]]:
-        kept = ("id", "status", "conclusion", "created_at", "updated_at")
-        return [{k: r[k] for k in kept} for r in self._dispatched_runs() if int(r["id"]) > after]
+        """`after` より後の実行。マージの起動に結び付けるのは表示名（`display_title`。`run-name` の値）で、`name`（workflow の名前）は使わない。"""
+        kept = ("id", "status", "conclusion", "created_at", "updated_at", "display_title", "html_url")
+        return [{k: r.get(k) for k in kept} for r in self._dispatched_runs() if int(r["id"]) > after]
+
+    def now(self) -> str:
+        return _now()
+
+    def new_dispatch(self) -> str:
+        """マージの起動ごとに新しく作る識別子。回数から作らないので、止まりを閉じて回数が 1 に戻っても前の起動と重ならない。"""
+        return uuid.uuid4().hex
+
+    def in_queue(self, number: int) -> bool:
+        with _github_failure(f"PR #{number} がマージキューにあるかを読めない"):
+            return github_queue.in_queue(self.hub, number)
+
+    def dequeued_after(self, number: int, at: str) -> bool:
+        """時刻 `at` より後に、マージキューが PR `number` を外したか（マージで外れた事象は数えない）。"""
+        with _github_failure(f"PR #{number} のマージキューからの除外を読めない"):
+            got = self.hub.repository(DEQUEUED_QUERY, {"number": int(number)}).get("pullRequest")
+        items = got.get("timelineItems") if isinstance(got, dict) else None
+        nodes = items.get("nodes") if isinstance(items, dict) else None
+        if not isinstance(nodes, list):
+            raise ra.PortError(f"PR #{number} のマージキューからの除外を読めない（応答に事象の並びが無い）")
+        return dequeued_since([n for n in nodes if isinstance(n, dict)], at)
 
     def made_by(self, run: int) -> list[dict[str, Any]]:
         """CD の実行 `run` の成功したジョブが注記（`ASSEMBLED_NOTICE`）で残した、作った PR の `pr`・`branch`・`head`。
@@ -410,6 +454,10 @@ class _Real:
             got = self.hub.pull(number)
         state = {"state": ra.PR_MERGED if got.merged else got.state, "head": got.head_sha}
         return {**state, "merge_commit": got.merge_sha} if got.merged else state
+
+    def squash_landed(self, number: int) -> bool:
+        """閉じた PR `number` を `strict` の squash で本番へ入れたか（自分のサブコマンド `records --landed` が正規のコミットを確かめる）。"""
+        return _landed_outputs(self.root, self.hub.repo, number) is not None
 
     def pulls(self, numbers: Sequence[int]) -> dict[int, Optional[dict[str, Any]]]:
         """番号ごとの PR の `state` と `head` を、GraphQL の一括照会（`GitHub.pulls` が `GitHub.nodes` で読む）で読む。無い番号は None。
@@ -574,4 +622,9 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         workflow_inputs=real.workflow_inputs,
         reaches=real.reaches,
         bundle_landed=real.bundle_landed,
+        in_queue=real.in_queue,
+        squash_landed=real.squash_landed,
+        dequeued_after=real.dequeued_after,
+        now=real.now,
+        new_dispatch=real.new_dispatch,
     )

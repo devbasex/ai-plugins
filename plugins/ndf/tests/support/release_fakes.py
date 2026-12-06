@@ -59,7 +59,7 @@ class FakeReleasePorts:
         self.records = {}
         # `Ports.strategy` が返す設定と、`Ports.workflow_inputs` が返す CD の workflow の入力の名前
         self.current_strategy = strategy
-        self.inputs = frozenset({"step", "level", "pr", "prs"} if inputs is None else inputs)
+        self.inputs = frozenset({"step", "level", "pr", "prs", "dispatch"} if inputs is None else inputs)
         # 起動の入力の全体（`calls` は組み立ての `step` と桁だけを持つ）
         self.dispatched = []
         self.pull_calls = []
@@ -75,6 +75,14 @@ class FakeReleasePorts:
         self.latest_calls = 0
         # CD の実行の id → その実行が注記で残した、作った PR（`Ports.made_by`）
         self.made = {OWN_RUN["id"]: [OWN_MADE]}
+        # マージの起動の識別子（`Ports.new_dispatch` が作った順）と、手元の時計（`Ports.now`）を読んだ回数
+        self.dispatch_ids = []
+        self.clock = 0
+        # マージキューに入っている PR の番号・起動の後に外された PR の番号と、`in_queue`・`dequeued_after` の呼び出し
+        self.queued = set()
+        self.dequeued = set()
+        self.queue_calls = []
+        self.dequeue_calls = []
 
     def ports(self):
         return ra.Ports(
@@ -101,7 +109,35 @@ class FakeReleasePorts:
             bundle_landed=lambda number: self.bundles.get(number),
             strategy=lambda: self.current_strategy,
             workflow_inputs=lambda: self.inputs,
+            in_queue=self._in_queue,
+            # 閉じた PR は、リリース記録かまとめの PR のバージョンを持てば `strict` の squash で入れたとみなす
+            squash_landed=lambda number: number in self.records or number in self.bundles,
+            dequeued_after=self._dequeued_after,
+            now=self._now,
+            new_dispatch=self._new_dispatch,
         )
+
+    def _in_queue(self, number):
+        self.queue_calls.append(number)
+        return number in self.queued
+
+    def _dequeued_after(self, number, at):
+        self.dequeue_calls.append((number, at))
+        return number in self.dequeued
+
+    def _now(self):
+        self.clock += 1
+        return f"n{self.clock}"
+
+    def _new_dispatch(self):
+        self.dispatch_ids.append(f"d{len(self.dispatch_ids) + 1}")
+        return self.dispatch_ids[-1]
+
+    def merge_run(self, run_id=30, status="completed", conclusion="success", pr=900):
+        """最後のマージの起動に結び付く CD の実行（表示名が PR と起動の識別子に合う）。"""
+        title = f"ndf merge pr={pr} approval= dispatch={self.dispatch_ids[-1]}"
+        url = f"https://github.example/runs/{run_id}"
+        return {**OWN_RUN, "id": run_id, "status": status, "conclusion": conclusion, "display_title": title, "html_url": url}
 
     def _pull(self, number):
         self.pull_calls.append(number)
@@ -213,3 +249,39 @@ def ready_to_ask(st, where, hub, first):
 def place(url, root, st):
     """計画（レーン a）を作り、`advance_assembly`・`advance_settle` へ渡す保存先の値を返す。"""
     return {"url": url, "root": str(root), "plan_id": create_release_plan(st), "plan": "p"}
+
+
+# --- 承認の後のテストが共有する手順 ---------------------------------------------------------------------------
+
+
+def sprint_lane(st, pid, extra=None):
+    """レーン a の最初の行を実行中にして、そのスプリントを指すレーンのリリースのリクエストを開く。（リクエスト, スプリントの ID）。
+    `extra` はリクエストの中身へ足す値（`prs`・`heads`）。"""
+    with store.transaction(st) as conn:
+        view, rows = lane.read_view(conn, pid)
+        sid = store.create_machine(conn, ("sprint", REPO, "a-1"), view.lanes["a"].machine_id, None, [])
+        lane.start_row(conn, pid, "a", rows["a"][0].key, sid)
+    body = {"kind": RELEASE_KIND, "lane": "a", "pr": 10, "id": "lane-release-1", "sprint_state": sid, **(extra or {})}
+    return open_request(st, pid, body, "organizer"), sid
+
+
+def answered(st, where, hub, result="approved", level=None, extra=None):
+    """組み立てて承認の質問を開き、回答を記録したところまで進める。（リクエスト, `release_ready`, スプリントの ID）。"""
+    pid = where["plan_id"]
+    first, sid = sprint_lane(st, pid, extra)
+    ready = ready_to_ask(st, where, hub, first)
+    with store.transaction(st) as conn:
+        plan.answer_request(conn, pid, ready, plan.RequestAnswer(result, "利用者の回答", "human"))
+    hub.calls.clear()
+    # 組み立ての版上げの PR を片付けた形にして、実行の一覧は指定した分だけを返す
+    hub.bump, hub.runs, hub.latest = None, [], 20
+    return first, ready, sid
+
+
+def settle_hub():
+    return FakeReleasePorts(pulls={900: {"state": "open", "head": "c1"}}, branches={"release/v1.0.1": "c1"})
+
+
+def land(hub):
+    hub.pulls[900] = {"state": "merged", "head": "c1"}
+    hub.records[900] = {"version": "1.0.1", "release": 11}

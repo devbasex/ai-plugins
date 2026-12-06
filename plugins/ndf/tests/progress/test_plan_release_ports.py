@@ -375,3 +375,78 @@ def test_5119_the_notice_the_assembly_prints_is_read_back_as_what_it_made(monkey
     command, _, message = out.strip().partition("::")[2].partition("::")
     assert command == "notice"
     assert release_ports.made_of(message.replace("%25", "%")) == {"pr": 90, "branch": "release/bundle-10%x", "head": "c0"}
+
+
+# --- 承認の後のマージの打ち直しが読むもの（#5119 の決定 6） --------------------------------------------------------
+
+
+def test_5119_cd_runs_return_the_display_title_and_the_url():
+    run = {"id": 31, "status": "completed", "conclusion": "failure", "created_at": "a", "updated_at": "b"}
+    run |= {"name": "Release CD", "display_title": "ndf merge pr=900 approval= dispatch=d1", "html_url": "https://x/runs/31"}
+
+    class _Runs:
+        repo = "o/r"
+
+        def rest(self, method, path, params=None):
+            return {"workflow_runs": [run, {**run, "id": 5}]}
+
+    real = object.__new__(release_ports._Real)
+    real.hub, real.workflow = _Runs(), "release-cd.yml"
+    got = real.cd_runs(10)
+    assert [r["id"] for r in got] == [31]
+    assert (got[0]["display_title"], got[0]["html_url"], got[0]["conclusion"]) == (run["display_title"], run["html_url"], "failure")
+    assert "name" not in got[0]
+
+
+def test_5119_a_new_dispatch_id_is_made_each_time():
+    real = object.__new__(release_ports._Real)
+    first, second = real.new_dispatch(), real.new_dispatch()
+    assert first != second and len(first) == 32 and int(first, 16) >= 0
+
+
+def _timeline(*nodes):
+    class _Hub:
+        repo = "o/r"
+        asked = []
+
+        def repository(self, query, variables):
+            self.asked.append((query, variables))
+            return {"pullRequest": {"timelineItems": {"nodes": list(nodes)}}}
+
+    return _Hub()
+
+
+@pytest.mark.parametrize(
+    ("nodes", "expected"),
+    [
+        ([{"removedAt": "2026-12-05T06:39:14Z", "reason": "CI failure"}], True),
+        # 起動の時刻ちょうどと、それより前の除外は数えない
+        ([{"removedAt": "2026-12-05T06:39:13Z", "reason": "conflict"}], False),
+        ([{"removedAt": "2026-12-05T06:00:00Z", "reason": "conflict"}], False),
+        # マージで外れた事象も同じ型で残る（このリポジトリで確かめた）。除外に数えない
+        ([{"removedAt": "2026-12-05T07:00:00Z", "reason": "merged"}], False),
+        ([{"removedAt": "2026-12-05T07:00:00Z", "reason": "manual"}], True),
+        ([], False),
+    ],
+)
+def test_5119_dequeued_after_reads_removals_after_the_dispatch_time(nodes, expected):
+    real = object.__new__(release_ports._Real)
+    real.hub = _timeline(*nodes)
+    assert real.dequeued_after(900, "2026-12-05T06:39:13Z") is expected
+    query, variables = real.hub.asked[-1]
+    assert "REMOVED_FROM_MERGE_QUEUE_EVENT" in query and variables == {"number": 900}
+
+
+def test_5119_dequeued_after_fails_when_github_cannot_be_read():
+    from ndf.adapters import github
+
+    class _Down:
+        repo = "o/r"
+
+        def repository(self, query, variables):
+            raise github.GitHubError("読めない")
+
+    real = object.__new__(release_ports._Real)
+    real.hub = _Down()
+    with pytest.raises(release_ports.ra.PortError, match="除外を読めない"):
+        real.dequeued_after(900, "2026-12-05T06:39:13Z")
