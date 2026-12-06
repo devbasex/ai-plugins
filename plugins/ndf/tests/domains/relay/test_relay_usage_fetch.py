@@ -803,7 +803,7 @@ def test_5138_macos_pending_that_does_not_fit_is_kept_without_relogin_or_retry(m
     _put_pending(mac_world, item.body["claudeAiOauth"], long)
     api = _Api()
     assert _fetch(mac_world, api, _Clock()).error is None
-    assert api.gets == [f"Bearer {ACCESS}"]  # 今の有効な資格情報で取得を続ける
+    assert api.gets == [f"Bearer {NEW_ACCESS}"]  # 保留の新しい有効なトークンで取得を続ける
     assert item.writes == [] and not reg.load(mac_world["store"], "work2").needs_relogin
     assert json.loads(_pending(mac_world).read_text(encoding="utf-8"))["claudeAiOauth"] == long  # 保留は残す
     assert item.reads == 1  # 保留の確かめで読んだ資格情報を取得に使い回す
@@ -815,8 +815,20 @@ def test_5138_macos_unwritable_pending_does_not_refresh_the_same_old_pair_again(
     item = mac_world["item"]  # 項目は期限切れの元の組のまま
     _put_pending(mac_world, item.body["claudeAiOauth"], {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": ["x" * 5000]})
     api = _Api()
-    _fetch(mac_world, api, _Clock())
+    assert _fetch(mac_world, api, _Clock()).error is None
     assert api.posts == [] and item.writes == [] and _pending(mac_world).exists()
+    assert api.gets == [f"Bearer {NEW_ACCESS}"]  # 項目のトークンは期限切れでも、保留の有効なトークンで取る
+    assert item.reads == 1  # 更新を見送るために保留を確かめ直さない
+
+
+def test_5138_a_pending_of_the_previous_version_does_not_roll_back_the_expiry(world):
+    current = _oauth(ACCESS, REFRESH, LATER)
+    _set_auth(world, current)
+    base = ad.account_files.pair_hash(ACCESS, REFRESH)  # 旧版の保留。組は同じで、期限が今より前
+    _write_json(world["acc"] / reg.PENDING_FILE, {"generation": "g2", "base": base, "claudeAiOauth": _oauth(ACCESS, REFRESH, NOW + 200)})
+    assert _fetch(world, _Api(), _Clock()).error is None
+    assert json.loads(world["auth"].read_text(encoding="utf-8"))["claudeAiOauth"] == current
+    assert not (world["acc"] / reg.PENDING_FILE).exists()
 
 
 def test_5138_macos_unwritable_pending_is_applied_once_the_other_fields_shrink(mac_world):

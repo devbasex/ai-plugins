@@ -484,11 +484,13 @@ def _target(f: _Fetch) -> account_files.Target:
 
 
 class _Ready(NamedTuple):
-    """`_ready` の結果。`held` は書き込みの 1 行に収まらない保留が残っていること、`auth` は保留の確かめで読んだ資格情報。"""
+    """`_ready` の結果。`held` は書き込みの 1 行に収まらない保留が残っていること、`auth` は保留の確かめで読んだ資格情報、
+    `pending` はその保留の新しい `claudeAiOauth`。"""
 
     local: account_dir.Local
     held: bool = False
     auth: Optional[tuple[dict[str, Any], account_files.Seen]] = None
+    pending: Optional[dict[str, Any]] = None
 
 
 def _ready(f: _Fetch) -> Union[_Ready, str]:
@@ -504,7 +506,7 @@ def _ready(f: _Fetch) -> Union[_Ready, str]:
     if applied.result == "written":
         again = _local_of(f)
         return again if isinstance(again, str) else _Ready(again)
-    return _Ready(local, applied.result == "unwritable", applied.auth)
+    return _Ready(local, applied.result == "unwritable", applied.auth, applied.pending)
 
 
 def _oauth_in(auth: Union[tuple[dict[str, Any], account_files.Seen], str]) -> Union[dict[str, Any], str]:
@@ -520,6 +522,11 @@ def _oauth_in(auth: Union[tuple[dict[str, Any], account_files.Seen], str]) -> Un
 def _expires(o: Mapping[str, Any], key: str = "expiresAt") -> Optional[float]:
     ms = _number(o.get(key))
     return ms / 1000 if ms is not None else None
+
+
+def _usable_token(o: Mapping[str, Any], at: float) -> bool:
+    """使用率の GET に使えるアクセストークンを持つ `claudeAiOauth` か（文字列のトークンがあり、期限内）。"""
+    return isinstance(o.get("accessToken"), str) and bool(o["accessToken"]) and _live(o, at)
 
 
 def _live(o: Any, at: float) -> bool:
@@ -565,21 +572,26 @@ def fetch_usage(
 def _fetch_locked(f: _Fetch, force: bool) -> Optional[claude_usage.Usage]:
     if not force and due_at(f.path, limits.seconds("relay.usage-fetch"), None) > f.clock():
         return None  # 別のラッパーが先に試した
-    o = _credentials(f)
-    if o is None:
+    creds = _credentials(f)
+    if creds is None:
         return None
-    if o == "reregistered":
-        return f.error(o)  # 取得の記録を書かない
-    if not _mark(f.path, at=f.clock(), error=o if isinstance(o, str) else None):
+    if creds == "reregistered":
+        return f.error(creds)  # 取得の記録を書かない
+    if not _mark(f.path, at=f.clock(), error=creds if isinstance(creds, str) else None):
         return None
-    if isinstance(o, str):
-        return f.error(o)
-    got = _get_with_refresh(f, o)
+    if isinstance(creds, str):
+        return f.error(creds)
+    o, held = creds
+    # 書けない保留が残る間は、同じ元の組で更新しても書けないので、更新を確かめに行かずに 1 回だけ GET する
+    got = _send(f, o)[1] if held else _get_with_refresh(f, o)
     return _settle(f, got) if got is not None else None
 
 
-def _credentials(f: _Fetch) -> Union[dict[str, Any], str, None]:
-    """(2) 登録の排他の中で世代・`needs_relogin`・実体を確かめ、`claudeAiOauth` の写しか理由の符号を返す。排他を取れなければ None。"""
+def _credentials(f: _Fetch) -> Union[tuple[dict[str, Any], bool], str, None]:
+    """(2) 登録の排他の中で世代・`needs_relogin`・実体を確かめ、(`claudeAiOauth` の写し, 書けない保留が残るか) か理由の符号を返す。
+
+    書けない保留が残り、その新しいアクセストークンが期限内なら、項目のトークンに代えてそれを返す（項目のトークンが
+    期限切れでも、利用者の操作なしに使用率を取れる）。排他を取れなければ None。"""
     try:
         with account_registry.locked(f.store, f.name):
             registered = _registered(f.store, f.name)
@@ -592,7 +604,10 @@ def _credentials(f: _Fetch) -> Union[dict[str, Any], str, None]:
                 return "token" if ready == "kept" else ready
             # 保留の確かめで読んだ資格情報があれば使い回す（macOS で `security` を打ち直さない）
             auth = ready.auth if ready.auth is not None else account_dir.read_auth(ready.local, _target(f))
-            return _oauth_in(auth)
+            if ready.pending is not None and _usable_token(ready.pending, f.clock()):
+                return dict(ready.pending), ready.held
+            o = _oauth_in(auth)
+            return o if isinstance(o, str) else (o, ready.held)
     except account_registry.AccountLockTimeout:  # noqa: NDF401 ファイル: 排他を取れなければ呼ばず、次の見回りで判定し直す
         return None
 

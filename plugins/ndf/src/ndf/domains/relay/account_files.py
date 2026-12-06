@@ -23,7 +23,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Iterator, Mapping, NamedTuple, Optional, Protocol, Union
 
-from ndf.adapters import keychain
+from ndf.adapters import claude_usage, keychain
 from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
 
@@ -413,10 +413,15 @@ def apply_pending(generation: str, local: Fixed, target: Target) -> str:
 
 
 class Applied(NamedTuple):
-    """`apply_pending_read` の結果。`auth` は保留を確かめるために読み、書かずに済んだ資格情報（呼び手が読み直さずに使う）。"""
+    """`apply_pending_read` の結果。
+
+    `auth` は保留を確かめるために読み、項目を書き換えずに済んだときの資格情報（呼び手が読み直さずに使う）。`written` では
+    None で、呼び手は当てた後の資格情報を読み直す。`pending` は `unwritable` のときの保留の新しい `claudeAiOauth`
+    （世代と元の組を確かめ済み。項目へ書けなくても、呼び手はそのアクセストークンで使用率を取れる）。"""
 
     result: str
     auth: Optional[tuple[dict[str, Any], Seen]] = None
+    pending: Optional[dict[str, Any]] = None
 
 
 def apply_pending_read(generation: str, local: Fixed, target: Target) -> Applied:
@@ -449,7 +454,8 @@ def _pending_action(pending: dict[str, Any], body: dict[str, Any]) -> str:
     2. 今の組が元の組のままで、保留の新しい組が元の組と違う（トークンが替わった）なら当てる。元の組の期限などが
        後から変わっていても、新しい組が後なので捨てない
     3. 保留の組も元の組と同じ（期限などだけを更新した）なら、今の全体が更新前（`before`）と同じときだけ当てる。
-       違えば後から書かれた値を残して捨てる。`before` の無い旧版の保留は、旧版と同じく当てる"""
+       違えば後から書かれた値を残して捨てる。`before` の無い旧版の保留は、保留の期限が今の期限より前なら
+       （期限を巻き戻すので）捨て、そうでなければ旧版と同じく当てる"""
     cur = body.get("claudeAiOauth")
     oauth = pending["claudeAiOauth"]
     if pending.get("base") != _pair_hash_of(cur):
@@ -457,7 +463,16 @@ def _pending_action(pending: dict[str, Any], body: dict[str, Any]) -> str:
     if _pair_hash_of(oauth) != pending.get("base"):
         return "apply"
     before = pending.get("before")
-    return "apply" if before is None or before == oauth_hash(cur) else "discard"
+    if before is None:
+        return "discard" if _earlier(oauth, cur) else "apply"
+    return "apply" if before == oauth_hash(cur) else "discard"
+
+
+def _earlier(oauth: dict[str, Any], cur: Any) -> bool:
+    """`oauth` の期限（`expiresAt`）が `cur` の期限より前か。どちらかが数でなければ偽（比べられない）。"""
+    mine, now = oauth.get(claude_usage.EXPIRES_AT), cur.get(claude_usage.EXPIRES_AT) if isinstance(cur, dict) else None
+    numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (mine, now))
+    return numbers and mine < now
 
 
 def _apply(d: int, generation: str, local: Fixed, target: Target) -> Applied:
@@ -480,7 +495,7 @@ def _apply(d: int, generation: str, local: Fixed, target: Target) -> Applied:
         if _pending_action(pending, body) == "apply":
             oauth = pending["claudeAiOauth"]
             if not write_fits(target, {**body, "claudeAiOauth": oauth}):
-                return Applied("unwritable", auth)
+                return Applied("unwritable", auth, dict(oauth))
             if not replace_auth(local, target, st, oauth, body):
                 return Applied("kept")
             out = Applied("written")
