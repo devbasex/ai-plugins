@@ -7,6 +7,7 @@
   ベースブランチの MVV を読めなければ、担当を起動せずに止める（#4076）
 - 課題が触る関数（#622）を init で決め、提案と計画の項目はその関数を指すものだけを採る
 - 担当の結果ファイルの保存先は `launch` が決める（#750）
+- 直しの起点のコミットを取る前に `.cross_refactoring/` を作り直し、削除のコミットを直しの範囲に入れない（#4244）
 - コードを書く工程は、担当を起動する前に起点を工程の記録へ書く。担当が結果を出さずに終われば、起点まで取り消して
   項目を見送る（#3313。`phase_decide`）
 - テストを足した項目は、足したテストが全体の実行に収集されるかと、直す前のコードで通るかを確かめ、どちらかが
@@ -655,6 +656,8 @@ def _flaky_fix(run: _Run) -> None:
     if "flaky_request" not in run.state or not run.state["flaky_request"]:
         return
     pending = run.state["flaky_request"]
+    # 直しの起点を取る前に作り直し、削除のコミットを直しの範囲（起点より後）に入れない
+    workspace.reset_results(run.work, coding=True)
     commits, kind = _attempt_flaky_fix(run, pending)
     done = flaky_decide.results(pending["keys"], commits, kind)
     run.state.update(flaky_request=None, flaky_fixes=[*run.state_get("flaky_fixes", []), *done])
@@ -673,6 +676,7 @@ def _items(run: _Run) -> None:
     _flaky_fix(run)
     while (found := items_decide.next_open(run.state["items"])) is not None:
         item = cast(dict[str, Any], found)
+        workspace.reset_results(run.work, coding=True)
         item["start"] = run.work.rev_parse("HEAD")
         run.save()
         # テストを足さない項目は、見積りに入れていない add-tests の担当を起動しない
@@ -782,14 +786,14 @@ def _plan_comment(run: _Run, outcome: str) -> str:
         return "skipped"
     body = report_decide.plan_comment(run.cfg.pr, run.state, outcome)
     sent = run.state_get("plan_comment", None)
-    if sent is not None and sent["digest"] == report_decide.digest(body):
+    if sent is not None and sent["digest"] == report_decide.plan_comment_digest(body):
         return "unchanged"
     try:
         url = run.ports.post(run.work, run.cfg.pr, body)
     except github.GitHubError as exc:
         print(f"⚠ リファクタリング計画のコメントを書けなかった（結果は変えない）: {exc}", file=sys.stderr)
         return "failed"
-    run.state["plan_comment"] = {"digest": report_decide.digest(body), "url": url}
+    run.state["plan_comment"] = {"digest": report_decide.plan_comment_digest(body), "url": url}
     run.save()
     return "written"
 

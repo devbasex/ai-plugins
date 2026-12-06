@@ -33,7 +33,7 @@ OTHER = record_decide.Push("e1" * 20, "e2" * 20)
 
 
 def _share(repo: Repo) -> Path:
-    return repo.common / "ndf" / "release-record" / f"{PROD}.json"
+    return repo.shares / f"{PROD}.json"
 
 
 def _saved(repo: Repo) -> record_unversioned.Prefix:

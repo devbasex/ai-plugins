@@ -41,7 +41,7 @@ from filelock import FileLock, Timeout
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import internal, result, worker_paths
 from ndf.adapters import git_layout
-from ndf.core import durable, issue_docs, requirements_docs
+from ndf.core import durable, issue_docs, places, requirements_docs
 from ndf.core.requirements_decide import DIGEST_CHARS, RequirementsError
 from ndf.progress import definition, model, stages, store
 from ndf.progress.settings_roots import settings_root
@@ -325,12 +325,11 @@ def resume_step(last: Optional[MoveStep], stashed: bool) -> int:
 
 
 def lock_path(main_dir: Path, machine_id: str, path: str) -> Path:
-    """実行とパスの組ごとのロックのファイル（Git の共通ディレクトリの直下。`.git` の中のファイルから求め、git を起動しない）。"""
-    layout = git_layout.layout_of(main_dir)
-    if layout is None:
-        raise GitError(f"{main_dir} の Git 管理領域を読めない")
+    """実行とパスの組ごとのロックのファイル（保存先の表の行 `ndf-locks`。`.git` の下には置かない）。
+
+    保存先を求められない・用意できなければ `places.PlaceError`。"""
     mark = hashlib.sha256(f"{machine_id}\0{path}".encode()).hexdigest()[:16]
-    return layout.common / f"ndf-move-{mark}.lock"
+    return places.prepare_locks(main_dir) / f"move-{mark}.lock"
 
 
 def _inode_of(wd: worker_paths.WorkDir, name: str) -> Optional[os.stat_result]:

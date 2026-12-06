@@ -40,7 +40,7 @@
 - 禁止語の検査は、用語集の設定に禁止語を書いたリポジトリだけで働く。禁止語と検査する範囲はプロジェクトごとに `.ndf/glossary.json` で受ける
 - Skill の名前（`release` など）・スラッシュコマンド・スクリプトのファイル名と副命令の名前は変えない。対象は日本語の語だけである
 - 版の付け方・チャネル・工程・承認ゲートは変えない
-- 書いた日の記録（発表資料・記事・アーカイブ・開発履歴・`docs/changelog/`・`CHANGELOG.md` の出した版の項・`issues/`）は直さない
+- 書いた日の記録（発表資料・記事・アーカイブ・開発履歴・公開済みの GitHub Release の本文・`issues/`）は直さない
 
 ## 仕様
 
@@ -235,7 +235,7 @@ Vale・textlint-rule-prh は使わない。どちらも Pull Request で足し�
       "words": ["<旧い語>"],
       "paths": ["plugins/**", "factory/**", "docs/**", ".github/**", "AGENTS.md", "CLAUDE.md", "README.md", "KIRO.md", ".ndf/**"],
       "exclude": [
-        "docs/presentations/**", "docs/articles/**", "docs/archive/**", "docs/development-history/**", "docs/changelog/**",
+        "docs/presentations/**", "docs/articles/**", "docs/archive/**", "docs/development-history/**",
         "docs/metrics/**", ".ndf/mvv.md", ".ndf/mvv.json", ".ndf/glossary.json",
         "docs/glossary/glossary.json", "docs/glossary.md",
         "plugins/ndf/scripts/data/legacy-values.json", "plugins/ndf/scripts/tests/test_legacy_values.py",
@@ -251,7 +251,7 @@ Vale・textlint-rule-prh は使わない。どちらも Pull Request で足し�
 
 | 外す範囲 | 理由 |
 | --- | --- |
-| 発表資料・記事・アーカイブ・開発履歴・`docs/changelog/` | 書いた日の記録 |
+| 発表資料・記事・アーカイブ・開発履歴 | 書いた日の記録 |
 | `docs/metrics/` | 版ごとの計測の記録で、集計した日の時点の見出しを持つ。新しく書く記録の見出しには禁止語を出さない |
 | `.ndf/mvv.md`・`.ndf/mvv.json` | 利用者が承認した MVV の本文と版の履歴。書き換えるとハッシュが合わなくなり、MVV 判定が承認ゲートを省かなくなる。MVV の語は、利用者が次に MVV を改訂するときに直す |
 | `.ndf/glossary.json` | 禁止語の宣言そのもの |

@@ -44,7 +44,7 @@ def default_undistributed() -> tuple[str, ...]:
     return tuple(f"{r['pattern']}/" if r["where"] == "dir" else r["pattern"] for r in facts.rows("test-files"))
 
 
-def _under(path: str, directory: str) -> str | None:
+def under(path: str, directory: str) -> str | None:
     """`path` が `directory` の下なら、その中の相対パス。下でなければ None。`directory` が空ならリポジトリの根の下（そのまま）。"""
     if not directory:
         return path
@@ -55,7 +55,7 @@ def _under(path: str, directory: str) -> str | None:
 def change_of(paths: Iterable[str], unit: str, directory: str, extra: Sequence[str]) -> Change:
     """1 つの単位の下の変化を、リリース対象とそれ以外に分ける。リリース対象外の形は既定と `extra`（設定の形）の和。"""
     spec = pathspec.GitIgnoreSpec.from_lines([*default_undistributed(), *extra])
-    inside = [(p, rel) for p in sorted(set(paths)) if (rel := _under(p, directory)) is not None]
+    inside = [(p, rel) for p in sorted(set(paths)) if (rel := under(p, directory)) is not None]
     return Change(
         unit,
         tuple(p for p, rel in inside if not spec.match_file(rel)),

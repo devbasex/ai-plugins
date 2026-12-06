@@ -308,10 +308,9 @@ def test_incomplete_reviewers_is_work_stopped() -> None:
 
 def test_runtimes_allowed_narrows_the_reviewers(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """メインディレクトリの .ndf/runtimes.json の allowed の外の相手役は選ばず、名指せば invalid。形が違えば invalid。"""
-    from ndf.core.converge import location
-    from ndf.adapters import git
+    from ndf.core import places
 
-    main = location.main_dir(git.Git(wt))
+    main = places.main_dir(wt)
     (main / ".ndf").mkdir(exist_ok=True)
     policy = main / ".ndf" / "runtimes.json"
     policy.write_text(json.dumps({"allowed": ["claude", "kiro"]}), encoding="utf-8")
@@ -327,10 +326,10 @@ def test_runtimes_allowed_narrows_the_reviewers(wt: Path, tmp_path: Path, capsys
 
 def test_runtimes_allowed_without_the_fixer_stops_before_any_launch(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """PR 3944 の r1-4: 修正担当（claude）が allowed の外なら、どの担当も起動せず（学習の設定の確かめもせず）precondition で止まる。"""
-    from ndf.adapters import git, training
-    from ndf.core.converge import location
+    from ndf.adapters import training
+    from ndf.core import places
 
-    main = location.main_dir(git.Git(wt))
+    main = places.main_dir(wt)
     (main / ".ndf").mkdir(exist_ok=True)
     (main / ".ndf" / "runtimes.json").write_text(json.dumps({"allowed": ["codex"]}), encoding="utf-8")
     checked: list[str] = []

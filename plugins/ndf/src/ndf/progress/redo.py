@@ -14,9 +14,11 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
-from ndf.adapters.git import Git, GitError, mask_urls, picked_marker, same_worktree, untracked_in_the_way, worktree_identity
+from ndf.adapters.git import Git, GitError, mask_urls, picked_marker, same_worktree, worktree_identity
+from ndf.adapters.git_untracked import untracked_in_the_way
 from ndf.adapters.github import GitHubError, Pull
-from ndf.contracts import causes, facts, result
+from ndf.contracts import causes, result
+from ndf.core import places
 from ndf.progress import command, invoke, model, redo_decide, stages, store
 
 TOOL = __package__.rpartition(".")[2]
@@ -78,10 +80,6 @@ def run_ndf(words: Sequence[str], cwd: Path) -> Optional[dict[str, Any]]:
     """`ndf` のコマンドを別のプロセスで打ち、結果 JSON を返す（読めなければ None）。テストは差し替える。"""
     done = invoke.run_command(invoke.script_argv(words), cwd, dict(os.environ))
     return result.last_line(done.stdout)
-
-
-def _main_worktree(cwd: Path) -> Path:
-    return Git(cwd).worktrees()[0].path
 
 
 def _worktree_words(main: Path, *args: str) -> list[str]:
@@ -201,7 +199,7 @@ def _plan_workspace(st: store.Store, v: Machine, main: Path, rec: Record) -> Rec
         context = v.context()
         issue = context["issues"][0] if context.get("issues") else 0
         branch = redo_decide.branch_name(issue, v.machine_id, rec["generation"])
-        planned = {"path": str(main / facts.value("locations", "worktrees", "path") / branch), "branch": branch}
+        planned = {"path": str(main / places.relpath("worktrees") / branch), "branch": branch}
     taken = _taken_names(Git(main), rec["remote"], Path(planned["path"]), planned["branch"])
     if taken:
         raise Stop(
@@ -219,7 +217,7 @@ def ensure_workspace(st: store.Store, v: Machine, cwd: Path, rec: Record) -> Rec
     if rec["created"]:
         _check_workspace(Git(cwd), rec)
         return rec
-    main = _main_worktree(cwd)
+    main = places.main_dir(cwd)
     rec = _plan_workspace(st, v, main, rec)
     branch = rec["workspace"]["branch"]
     # 取得に失敗したら作らずに止める（取得済みの古い参照から切ると、マージしたばかりの設計が入らない）
@@ -468,7 +466,7 @@ def discard_workspace(st: store.Store, v: Machine, cwd: Path, rec: Record, wait:
     メインディレクトリの排他を待たない。"""
     if not rec["needed"] or not rec["created"] or "left" in rec:
         return []
-    main = _main_worktree(cwd)
+    main = places.main_dir(cwd)
     words = ["remove", "--machine", v.machine_id, "--redo", str(rec["redo"]), *([] if wait else ["--no-wait"])]
     got = run_ndf(_worktree_words(main, *words), main)
     if got is None or got["status"] != result.OK:

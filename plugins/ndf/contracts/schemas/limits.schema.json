@@ -72,6 +72,10 @@
       "additionalProperties": {"type": "integer", "minimum": 0},
       "description": "相手ごとの要求の数の上限（samples.fetch）"
     },
+    "fetches": {"type": "integer", "minimum": 1, "description": "観測の 1 周で変えたファイルを読む PR の本数の上限（parallel-run.touches）"},
+    "pages": {"type": "integer", "minimum": 1, "description": "観測の 1 周で読むリポジトリごとの PR の一覧のページ数の上限（parallel-run.touches）"},
+    "skew": {"type": "number", "minimum": 0, "description": "手元の時計と相手の時計のずれの幅の秒（parallel-run.touches）"},
+    "peer_wait": {"type": "number", "minimum": 0, "description": "ほかの保存先の DB を 1 回開いて読むのに待つ秒（parallel-run.touches）"},
     "rounds": {"type": "integer", "minimum": 1, "description": "判定の例を打つ周の数（hook.stop-wait.judge）"},
     "auth_markers": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "認証の失敗と読む本文の文字列（hook.stop-wait.judge）"},
     "endpoint": {"$ref": "#/$defs/endpoint"},
@@ -94,6 +98,8 @@
     "start": {"type": "integer", "minimum": 0, "description": "始まりの値"},
     "requeue": {"type": "integer", "minimum": 0, "description": "キューへの再投入の回数（最初の追加を含まない。release.dispatch-retry）"},
     "binding_seconds": {"type": "number", "minimum": 0, "description": "追加の記録の後に結び付けのコメントを待つ上限の秒（release.dispatch-retry）"},
+    "earlier_removals": {"type": "integer", "minimum": 0, "description": "同じ承認で、先行 PR を避けて自分の項目を外せる通算の回数（release.dispatch-retry）"},
+    "files_retries": {"type": "integer", "minimum": 0, "description": "先行 PR の変更ファイルを読む間に根拠が変わったときの読み直しの回数（release.dispatch-retry）"},
     "retry": {"type": "integer", "minimum": 0, "description": "同じ承認・同じスロットでの workflow の起動し直しの回数（最初の起動を含まない。release.dispatch-retry）"},
     "reopen": {"type": "integer", "minimum": 0, "description": "同じ承認で起動の上限を数え直せる回数（release.dispatch-retry）"},
     "listed_seconds": {"type": "number", "minimum": 0, "description": "起動の要求から実行が一覧に載るまでを待つ上限の秒（release.dispatch-retry）"}

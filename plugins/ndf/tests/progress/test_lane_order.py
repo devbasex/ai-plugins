@@ -1,9 +1,11 @@
 """重なりの知らせの既定の順序（`rules.default_order`。#4304 の決定 10）。DB を使わない純粋な関数として確かめる。
 
-知らせを開く実装は #4295 が持つので、知らせの中身（`lanes`・`rows`・`reorderable`）を直接与える。
+知らせを開く実装は #4295 が持つので、知らせの中身（`lanes`・`rows`・`design_files`・`reorderable`）を直接与える。
 """
 
 from __future__ import annotations
+
+import dataclasses
 
 import pytest
 
@@ -33,8 +35,28 @@ def _impl(implementing=False):
     )
 
 
-def _overlap(reorderable, lanes=("a", "b"), rows=("r1", "r1")):
-    return {"kind": rules.TOUCHES_OVERLAP, "lanes": list(lanes), "rows": list(rows), "reorderable": list(reorderable)}
+def _overlap(reorderable, lanes=("a", "b"), rows=("r1", "r1"), design=("src/a/x.py",)):
+    return {
+        "kind": rules.TOUCHES_OVERLAP,
+        "lanes": list(lanes),
+        "rows": list(rows),
+        "design_files": list(design),
+        "reorderable": list(reorderable),
+    }
+
+
+def test_4295_default_order_does_not_order_an_overlap_of_changed_files_only():
+    """設定の外の変更だけの重なり（`design_files` が空）は、知らせるだけで `after` を足さない（#4295 の受け入れ条件 5）。"""
+    rows = {"a": _lane_rows("pending"), "b": _lane_rows("pending")}
+    assert rules.default_order(_view(_spec("a"), _spec("b")), rows, _overlap(["a", "b"], design=())) == ("base_sync", None, None)
+
+
+@pytest.mark.parametrize("released", [("a", "r1"), ("b", "r1")])
+def test_4295_default_order_does_not_order_after_a_released_row(released):
+    """PR をマージした作業（`released`）は `after` の起点にも後の側にもしない（#4304 の I6）。"""
+    view = dataclasses.replace(_view(_spec("a"), _spec("b")), released=frozenset({released}))
+    rows = {"a": [_impl(implementing=True)], "b": _lane_rows("pending")}
+    assert rules.default_order(view, rows, _overlap(["a", "b"])) == ("base_sync", None, None)
 
 
 @pytest.mark.parametrize(

@@ -17,7 +17,7 @@ INPUTS = {"pyproject.toml": "3634277f"}
 # リモートの無い一時のリポジトリのブランチの構成（計測時の値として測定の結果に入れる）
 NO_REMOTE = {"head": None, "present": []}
 MEASURE = {"analyzer": check.ANALYZER, "items": {}, "inputs": INPUTS, "notes": ["気づき"], "branch_state": NO_REMOTE}
-IGNORE, RECORD, PROJECT = (files.relpath(k) for k in ("project-analysis-ignore", "project-analysis", "project"))
+RECORD, PROJECT = (files.relpath(k) for k in ("project-analysis", "project"))
 
 
 @pytest.fixture
@@ -52,10 +52,9 @@ def _first(repo: Path) -> tuple[dict, dict]:
     return json.loads(new[PROJECT]), json.loads(new[RECORD])
 
 
-def test_the_first_plan_writes_the_gitignore_the_settings_and_the_record(repo):
+def test_the_first_plan_writes_the_settings_and_the_record(repo):
     planned = _plan(repo, answers={"nope": {"value": 1}})
-    ignore, project, record = planned.files
-    assert ignore == write.File(files.path(repo, "project-analysis-ignore"), IGNORE, None, analysis_record.IGNORE_TEXT, "git から外す設定")
+    project, record = planned.files
     doc = json.loads(project.new)
     assert project == write.File(files.path(repo, "project"), PROJECT, None, write.dumps(doc))
     expected = {
@@ -80,7 +79,6 @@ def test_a_changed_settings_keeps_the_text_on_disk_as_old_between_the_pending_an
     existing = {"version": 1}  # 解析の項目が無いので、設定は書き直しになる
     on_disk = json.dumps(existing)  # 整形の違う中身をそのまま前の中身にする
     _put(repo, "project", on_disk)
-    _put(repo, "project-analysis-ignore", analysis_record.IGNORE_TEXT)
     before = {**record, "inputs": {}}
     pending, project, final = _plan(repo, existing=existing, record=before).files
     assert (pending.name, pending.old, pending.new, pending.summary) == (
@@ -97,7 +95,6 @@ def test_a_changed_settings_keeps_the_text_on_disk_as_old_between_the_pending_an
 
 def test_the_same_settings_and_record_plan_nothing(repo):
     doc, record = _first(repo)
-    _put(repo, "project-analysis-ignore", analysis_record.IGNORE_TEXT)
     # 設定が同じなら File を作らないので、設定の File は読まない
     assert _plan(repo, existing=doc, record=record).files == []
 

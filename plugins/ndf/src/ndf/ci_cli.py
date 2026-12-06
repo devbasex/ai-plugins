@@ -19,7 +19,7 @@ import uuid
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import ci_plan, ci_queue, cli
+from ndf import ci_plan, ci_queue, ci_queue_check, ci_setup, ci_setup_apply, cli
 from ndf.adapters import git
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge
@@ -63,6 +63,7 @@ def _watch_parser(sub: Any) -> None:
     w.add_argument("--required", action="append", required=True, help="待つ必須のチェック（PR の HEAD の設定から渡す）")
     w.add_argument("--test", action="append", default=[], help="テストのチェックの名前（分割ジョブも数える）")
     w.add_argument("--budget", type=float, required=True, help="待ちの合計の秒（ランナーの割り当ての待ちは数えない）")
+    ci_plan.add_no_checks_argument(w)
     w.add_argument("--after-merge", action="store_true", help="マージの段階が落ちた後の判定")
     w.add_argument("--merge-failed", action="append", default=[], help="マージの段階が落ちたと読んだチェックの名前")
     w.add_argument(
@@ -101,7 +102,8 @@ def _parser() -> argparse.ArgumentParser:
     w2.add_argument("--answer-record", required=True, help="ndf plan next --answer が書いた回答の記録")
     w2.add_argument("--presented", required=True, help="承認待ちのステップが書いた承認の対象のファイル")
     w2.set_defaults(run=_answer)
-    ci_queue.add_queue_check(sub, _hub)
+    ci_queue_check.add_queue_check(sub, _hub)
+    ci_setup.add_queue_setup(sub, _hub, ci_setup_apply.apply)
     return p
 
 
@@ -147,21 +149,8 @@ def _add_merge(sub: argparse._SubParsersAction) -> None:
     )
     m.add_argument("--test", action="append", default=[], help="--required で待つときのテストのチェックの名前")
     m.add_argument("--budget", type=float, help="--required で待つ合計の秒")
-    m.add_argument(
-        "--approved-config",
-        help="提示が固定したマージ先の設定のバージョン（blob の oid）。今の設定と違えば、承認が要るかによらず approval_stale で止まる（#4795）",
-    )
-    m.add_argument("--presentation", type=int, help="提示のコメントの ID（--approval と組で渡す。release-steps present・answer が返す）")
-    m.add_argument(
-        "--approval",
-        type=int,
-        help="承認した回答の SSOT のコメントの ID。今の有効な最新の承認でなければ approval_stale で止まる（--approved-config も渡す）",
-    )
-    m.add_argument(
-        "--requeue",
-        action="store_true",
-        help="キューの待ちの期限の後に入れ直す（再投入の回数の上限と稼働状況の回復は、付けなくても同じく確かめる）",
-    )
+    ci_plan.add_no_checks_argument(m)
+    ci_plan.add_bound_arguments(m)
     m.set_defaults(run=_merge)
 
 
@@ -238,12 +227,10 @@ def local_head(head_ref: str, repo: Optional[git.Git] = None) -> Optional[str]:
 class HeadReader:
     """PR の HEAD のコミットの必須のチェックを読む `Watch.reader`。
 
-    `local`（作業場所の HEAD）を渡すと、PR の HEAD がそれに追いつくまでは PR を読み直し、結論の出ていない読み取り
-    （待っているものは `BEHIND`）を返す。push の直後は GitHub の PR がまだ前のコミットを指し、そのまま読むと前の
-    コミットの結果を返すため。待ちの間隔と予算は `Watch` が持つ。読んだ PR は `pull` に残る（結果 JSON が使う）。
+    `local`（作業場所の HEAD）を渡すと、PR の HEAD が追いつくまで PR を読み直し、結論の出ていない読み取り（`BEHIND`）を返す
+    （push の直後は PR がまだ前のコミットを指す）。追いついた後は `pull` の HEAD を読む。読んだ PR は `pull` に残る。
 
-    `pinned`（`--head` と一致を確かめた PR の HEAD の完全な SHA）を渡すと、`local` を使わず、そのコミットのチェックだけを読む。
-    作業場所の未送信のコミットを待ったり、待つ間に PR が動いた先のコミットの結果を読んだりしないため（#3702）。
+    `pinned`（`--head` と一致を確かめた完全な SHA）を渡すと、`local` を使わず、そのコミットのチェックだけを読む（#3702）。
     """
 
     hub: GitHub
@@ -256,10 +243,12 @@ class HeadReader:
     def __call__(self) -> Reading:
         if self.pinned is not None:
             return read(self.hub.check_runs(self.pinned), self.required, self.tests)
-        if self.local is not None and self.pull.head_sha != self.local:
-            self.pull = self.hub.pull(self.pull.number)
+        if self.local is not None:
             if self.pull.head_sha != self.local:
-                return Reading([], [], [BEHIND.format(sha=self.local[:12])], [], [], [], False)
+                self.pull = self.hub.pull(self.pull.number)
+                if self.pull.head_sha != self.local:
+                    return Reading([], [], [BEHIND.format(sha=self.local[:12])], [], [], [], False)
+            self.local = None  # 追いついた後は、PR の HEAD（見張りが移した新しい HEAD を含む）のチェックを読む
         return read(self.hub.check_runs(self.pull.head_sha), self.required, self.tests)
 
 
@@ -269,9 +258,8 @@ def _watch(args: argparse.Namespace) -> dict:
     # 上限の解除が待ちの残りを越えるなら githubkit の中で眠らず、`infra_wait` と `retry_after` で返す。
     # 残りは Watch と同じ数え方（ランナーの割り当ての待ちを予算に数えない）で読む
     # 読み手は PR の HEAD が分かってから差し込む（PR を読む API の呼び出しも同じ予算に入れる）
-    # マージの段階がテストのチェックの落ちを読んでいれば、読み直しが pending でも理由は `test_failed` に決まるので待たない
     classifier = Classifier(args.test, args.merge_failed if args.after_merge else None)
-    watch = Watch(_unread, args.budget, on_round=_progress, decided=lambda r: classifier.cause(r) == "test_failed")
+    watch = Watch(_unread, args.budget, on_round=_progress)
     hub = GitHub(_target_repo(args), github_mod.client(remaining=watch.remaining))
     pull = hub.pull(args.pr)
     changed = _target_changed(args, pull)
@@ -283,12 +271,17 @@ def _watch(args: argparse.Namespace) -> dict:
     else:
         reader = HeadReader(hub, pull, local_head(pull.head_ref), args.required, args.test)
     watch.reader = reader
+    # 一覧が空の PR は予算の終わりまで待たない。衝突は読み手がチェックを読んだ PR で判定する（#5230）
+    stall = ci_plan.attach_no_checks(watch, hub, pull, args, decided=lambda r: ci_plan.known_cause(classifier, r))
+    ci_plan.follow_reader(stall, reader, lambda p: _target_changed(args, p), pinned=args.head is not None)
     watched = watch.run()
+    if stall.kind is not None and classifier.from_merge() is None:
+        return ci_plan.no_checks_watch_result(stall, watched.elapsed, watched.metrics(), lambda p: _target_changed(args, p))
     kind = watched.cause_by(classifier)
     if kind is None and args.head is not None:
         watched, unconfirmed = _confirmed(args, hub, watch, watched)
         if unconfirmed is not None:
-            return {**unconfirmed, "metrics": _wait_metrics(watched)}
+            return {**unconfirmed, "metrics": watched.metrics()}
     return _report(args, reader.pull, hub, watched, kind)
 
 
@@ -319,7 +312,7 @@ def _target_changed(args: argparse.Namespace, pull: github_mod.Pull) -> Optional
         kind, detail = "base_conflict", f"#{pull.number} がマージ先 {args.base} と衝突している"
     else:
         return None
-    return _pr_stopped(pull, kind, detail)
+    return ci_plan.pr_stopped(pull, kind, detail)
 
 
 def _target_mismatch(args: argparse.Namespace, pull: github_mod.Pull) -> Optional[str]:
@@ -334,11 +327,6 @@ def _target_mismatch(args: argparse.Namespace, pull: github_mod.Pull) -> Optiona
 def _base_conflicts(args: argparse.Namespace, pull: github_mod.Pull) -> bool:
     """`--base` を受けた起動で、マージされていない PR がマージ先と衝突している（計算中の None は衝突としない）。"""
     return args.base is not None and not pull.merged and pull.mergeable is False
-
-
-def _pr_stopped(pull: github_mod.Pull, kind: str, detail: str) -> dict:
-    """PR で止まる結果。`instance` に PR の HEAD、`items` に PR を載せる。"""
-    return result.stopped(TOOL, kind, detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
 
 
 def _undecided(args: argparse.Namespace, pull: github_mod.Pull) -> bool:
@@ -356,17 +344,12 @@ def _confirm_target(args: argparse.Namespace, hub: GitHub, watch: Watch) -> Opti
     if not _undecided(args, pull):
         return _target_changed(args, pull)
     detail = f"#{pull.number} がマージ先 {args.base} と衝突しているかを、GitHub が待ちの予算内に決めなかった"
-    return result.stopped(TOOL, "infra_wait", detail, instance=pull.head_sha, items=_pr_item_list(pull.number))
-
-
-def _wait_metrics(watched: WatchResult) -> dict[str, Any]:
-    """結果 JSON の `metrics` の、待ちの計測値。"""
-    return {"rounds": watched.rounds, "elapsed": round(watched.elapsed, 1), "queued_for": round(watched.queued_for, 1)}
+    return ci_plan.pr_stopped(pull, "infra_wait", detail)
 
 
 def _report(args: argparse.Namespace, pull: github_mod.Pull, hub: GitHub, watched: WatchResult, kind: Optional[str]) -> dict:
     """待ちの結果と停止理由の種類（通っていれば None）から結果 JSON を組む。"""
-    metrics = _wait_metrics(watched)
+    metrics = watched.metrics()
     if kind == "test_failed":
         metrics.update(_failed_metrics(hub, watched.reading, Path.cwd()))
     items = _items(watched.reading, args.test)
@@ -558,6 +541,9 @@ def _numbered_target(hub: GitHub, args: argparse.Namespace) -> Pull | dict:
             # マージ済みの PR は承認し直しても戻せないので、approval_stale でなく refused で止まる（#3702）
             detail = f"マージ済みの #{pull.number} の{mismatch}"
             return result.stopped(TOOL, "refused", detail, instance=pull.head_sha, items=_pr_item_list(pull.number, pull.merge_sha))
+        checked = ci_plan.reconcile_merged(args, hub, pull)
+        if checked is not None:
+            return checked
         summary = f"#{pull.number} は既にマージ済み"
         return result.result(TOOL, result.OK, summary, items=_pr_item_list(pull.number, pull.merge_sha), metrics={"merge": "already"})
     if pull.state != "open":
@@ -602,10 +588,11 @@ def _held_mismatch(args: argparse.Namespace, pull: Pull, target: merge_approval.
     return None
 
 
-def _dequeue_queued(hub: GitHub, pull: Pull) -> None:
-    """読んだ PR がマージキューに入っていれば外す（止まると返した後に、GitHub のキューがマージしないようにする）。"""
-    if pull.queued:
-        hub.dequeue(pull.number)
+class _ReadNow(NamedTuple):
+    """`_approved_by` へ渡す、呼び手が読み済みの値。`seen` はコメントの一覧、`pair` は設定の組。"""
+
+    seen: Optional[list[github_mod.Authored]] = None
+    pair: Optional[release_config.ConfigPair] = None
 
 
 def _approved_by(
@@ -614,34 +601,45 @@ def _approved_by(
     pull: Pull,
     target: merge_approval.MergeTarget,
     verdict: Verdict,
-    seen: Optional[list[github_mod.Authored]] = None,
+    read: _ReadNow = _ReadNow(),
 ) -> tuple[Optional[str], Optional[dict]]:
     """承認が要る判定なら、今の承認の対象への証跡の担い手。証跡が無ければ、マージキューから外して `--production-gate` の結果。
-    token の利用者のアカウント ID を読めなければ、マージキューから外して `precondition`（`merge_approval.NO_LOGIN`）。"""
+    token の利用者のアカウント ID を読めなければ、マージキューから外して `precondition`（`merge_approval.NO_LOGIN`）。
+    キューにある PR を外せたと確かめられなければ、どちらでもなく `transient`（PR がキューに残り得ることと打ち直し）。
+    `read.pair` は呼び手が読み済みの設定の組で、最初の読み取りの後にキューへ入った PR もその状態から外す。"""
     if not production_merge.needs_approval(verdict):
         return None, None
     unreadable: Optional[dict] = None
     try:
-        row = _approval(hub, target, seen)
+        row = _approval(hub, target, read.seen)
     except merge_approval.TrailError as exc:
         # token の利用者を読めず証跡を数えられない。承認し直しても変わらないので approval_stale にせず precondition で止まる
         row = None
         unreadable = result.stopped(TOOL, "precondition", str(exc), instance=target.head, items=_pr_item_list(target.number))
     if row is not None:
         return row.by, None
-    _dequeue_queued(hub, pull)
+    found = ci_plan.expire_queued(args, hub, pull, "承認の証跡が無い", read.pair)
+    # 外せたと確かめられなければ、`--production-gate` によらず、PR がキューに残り得ることと打ち直しを返す（先送り・取り直しにしない）
+    detail = f"#{target.number}（{target.base} 宛て、HEAD {target.head[:12]}）に、本番チャネルの承認の証跡が無い"
+    kept = ci_plan.unconfirmed_expiry(args, target, detail, found)
+    if kept is not None:
+        return None, kept
     return None, unreadable if unreadable is not None else _unapproved(args, target, verdict)
 
 
-def _failed_checks(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optional[dict]:
+def _failed_checks(args: argparse.Namespace, hub: GitHub, pull: Pull, target: merge_approval.MergeTarget) -> Optional[dict]:
     """`--required` を受けたら、マージする HEAD のチェックの結論を待つ。通らなければ止まる結果。
 
     読むのは、今の PR と同じだと確かめた HEAD のコミットそのもので、待つ間に PR の HEAD が動いて戻っても別のコミットの結果を読まない。
+    チェックの一覧が空の PR は、`ndf ci watch` と同じ見張り（`ci_plan.attach_no_checks`）で予算の終わりまで待たない（#5230）。
     """
     if not args.required:
         return None
     watch = Watch(watch_head(hub, pull.head_sha, list(args.required), list(args.test)), args.budget, on_round=_progress)
+    stall = ci_plan.attach_no_checks(watch, hub, pull, args)
     watched = watch.run()
+    if stall.kind is not None:
+        return ci_plan.no_checks_merge_result(stall, watched.elapsed, watched.metrics(), pull, lambda d, h: _moved(args, target, d, h))
     kind = watched.cause_by(Classifier(args.test))
     return None if kind is None else _report(args, pull, hub, watched, kind)
 
@@ -761,9 +759,8 @@ def _before_reading(args: argparse.Namespace, hub: GitHub, pull: Pull, target: m
     落ちれば止まる結果。通れば None。"""
     stopped = _held_mismatch(args, pull, target)
     if stopped is not None:
-        _dequeue_queued(hub, pull)
-        return stopped
-    return _failed_checks(args, hub, pull)
+        return ci_plan.stopped_by_expiry(args, stopped, ci_plan.expire_queued(args, hub, pull, "承認した対象が今の PR と違う"))
+    return _failed_checks(args, hub, pull, target)
 
 
 def _approval_of(
@@ -787,7 +784,10 @@ def _approval_of(
         old = trail.cd_mvv_stale(hub, pull, cd, seen)
         if old is not None:
             return None, bound, _stale(target, f"#{pull.number} の{old.detail}")
-    approved_by, unapproved = _approved_by(args, hub, pull, target, verdict, seen)
+    approved_by, unapproved = _approved_by(args, hub, pull, target, verdict, _ReadNow(seen, pair))
+    if unapproved is None:
+        # `--queued-at` 付きの打ち直しは、失効を見つけなくても、外そうとした項目の確かめと外す操作で終える（投入・マージへ進まない）
+        unapproved = ci_plan.queued_retry(args, hub, pull, target, pair)
     return approved_by, bound, unapproved
 
 
@@ -844,7 +844,7 @@ def _send_merge(args: argparse.Namespace, hub: GitHub, got: "_Reading", plan: ci
     pull = got.pull
     expect_head = head if head is not None else pull.head_sha
     if plan.queue:
-        return _queue_merge(args, hub, got, rejudge, expect_head)
+        return _queue_merge(args, hub, got, rejudge, expect_head, plan.route)
     if plan.tip is not None:
         outcome = ci_plan.strict_fast_forward(hub, pull, got.pair, plan, rejudge, head)
     else:
@@ -870,20 +870,25 @@ class _Reading(NamedTuple):
         return _merged(args, self.target, outcome, rejudge.verdict, rejudge.approved_by)
 
 
-def _queue_merge(args: argparse.Namespace, hub: GitHub, got: _Reading, rejudge: _Rejudge, expect_head: str) -> dict:
+def _queue_merge(args: argparse.Namespace, hub: GitHub, got: _Reading, rejudge: _Rejudge, expect_head: str, route: str) -> dict:
     """提示に結び付いたマージを merge queue で入れ、キューを出るまで待つ（`ci_queue.merge_bound`。#4795）。"""
     pull, pair = got.pull, got.pair
     assert rejudge.held.bound is not None  # 呼び手は提示に結び付いたマージだけを渡す
 
+    kept: list[ci_queue.Expiry] = []  # 送る直前の停止で外した結果（外せない・外す前にマージ済みなら、止め方を変える）
+    release = ci_plan.releaser(args, hub, pull, route, kept)
+
     def send(before: Any) -> MergeOutcome:
-        expect = MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, True, before, queue_only=True)
+        expect = MergeExpect(pull, pull.base_ref, pull.head_sha, PROJECT_FILE, pair.base.oid, rejudge, True, before, True, release)
         return hub.merge(pull.number, expect_head=expect_head, method=args.method, expect=expect)
 
     def finish(outcome: MergeOutcome) -> dict:
+        if kept and not kept[-1].stale:  # 外せなかった・外す前にマージされた: 打ち直しの案内か、マージ後の突き合わせ
+            return ci_queue.released_stop(waiting, outcome.detail, kept[-1])
         return _merged(args, got.target, outcome, rejudge.verdict, rejudge.approved_by)
 
-    argv = [TOOL, *args.argv]
-    waiting = ci_queue.Waiting(hub, pull, rejudge.held.bound, hub.viewer(), ci_queue.wait_seconds(args), send, finish, argv)
+    bound, seconds, argv = rejudge.held.bound, ci_queue.wait_seconds(args), [TOOL, *args.argv]
+    waiting = ci_queue.Waiting(hub, pull, bound, hub.viewer(), seconds, send, finish, argv, route=route, expire=ci_plan.expire_entry)
     return ci_queue.merge_bound(waiting, pair)
 
 

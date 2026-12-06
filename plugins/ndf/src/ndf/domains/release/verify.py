@@ -33,7 +33,7 @@ class Snapshot(NamedTuple):
     unreadable: tuple[str, ...]
 
 
-def config_dirs() -> tuple[Path, Path]:
+def runtime_config_dirs() -> tuple[Path, Path]:
     claude = os.environ.get(CLAUDE_DIR_ENV)
     codex = os.environ.get(CODEX_DIR_ENV)
     return (Path(claude) if claude else Path.home() / ".claude", Path(codex) if codex else Path.home() / ".codex")
@@ -75,7 +75,7 @@ def _from_file(path: Path, parse: Callable[[str], Any], fn: Callable[[Any], dict
 
 def snapshot() -> Snapshot:
     """利用者の設定ディレクトリのバックアップ。"""
-    return snapshot_at(*config_dirs())
+    return snapshot_at(*runtime_config_dirs())
 
 
 def snapshot_at(claude: Path, codex: Path) -> Snapshot:

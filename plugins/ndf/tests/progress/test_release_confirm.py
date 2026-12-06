@@ -54,9 +54,9 @@ def repo(tmp_path, monkeypatch):
     answers = {
         ("rev-parse", "--show-toplevel"): f"{path}\n",
         ("rev-parse", "--path-format=absolute", "--git-common-dir"): f"{path / '.git'}\n",
+        ("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"): f"{path / '.git'}\n" * 2 + f"{path}\n",
         ("rev-parse", "--is-inside-work-tree"): "true\n",
         ("symbolic-ref", "--short", "HEAD"): "main\n",
-        ("worktree", "list", "--porcelain", "-z"): f"worktree {path}\0HEAD {'0' * 40}\0branch refs/heads/main\0\0",
     }
 
     def start(args, cwd, text, stdin=None, env=None):
@@ -65,7 +65,7 @@ def repo(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(args, 0 if out is not None else 128, made if text else made.encode(), "" if text else b"")
 
     monkeypatch.setattr(git, "_start", start)
-    monkeypatch.setattr(durable, "store_root", lambda name, cwd: path / ".git" / name / "state")
+    monkeypatch.setattr(progress_command, "store_root_of", lambda _cwd: path / ".ndf" / "var" / "state")
     yield path
     durable.release_store(progress_command.store_root_of(path))
 

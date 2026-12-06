@@ -30,7 +30,7 @@
         },
         "--reviewed": {
           "type": "string",
-          "description": "設計のレビューを済ませた再レビュー待ちのコミット"
+          "description": "設計の再レビューが終わったら、前の `gate` が返した `outputs.review_again.commit` を渡す。この実行では設計 PR の文書を修正せず、指摘を承認資料に載せる。"
         },
         "--no-doc-fix": {
           "type": "boolean",

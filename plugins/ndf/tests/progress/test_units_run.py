@@ -27,7 +27,7 @@ from ndf.core.plan import runner as plan_runner
 from ndf.core.plan.review_units_decide import unit_key
 from ndf.core.requirements_decide import Doc, parse_doc
 from ndf.domains.loop import acceptance_decide as acc
-from ndf.progress import definition, invoke, issue_values, plan_runs, units_flow, units_invoke, units_queue
+from ndf.progress import definition, invoke, issue_values, plan_runs, units_conflict, units_flow, units_invoke, units_queue
 from ndf.progress.plan_runs import StageResult, StageRun
 
 BRANCH = "sprint/s1"
@@ -465,7 +465,9 @@ def test_a_failed_lookup_of_the_last_unit_keeps_every_unit_and_the_ci_settings_i
 # --- 打ち直し（受け入れ条件 6） ---------------------------------------------------------------------
 
 
-def test_a_rerun_skips_merged_units_and_reviews_the_stopped_unit_again_from_push(world):
+def test_a_rerun_skips_merged_units_and_reviews_the_stopped_unit_again_from_the_lint_before_push(world):
+    # HEAD が同じでも、レビューの修正のコミットは静的解析を通っていないことがあるので、push の前の lint から流す
+    # （静的解析のステップの無いプランは plan_argv が push へ合わせる。PR 5191 の指摘 r1-3）
     world.fail["書き手"] = _stopped_at("review")
     assert world.run().status == "stopped"
     names = world.unit_names()
@@ -477,7 +479,7 @@ def test_a_rerun_skips_merged_units_and_reviews_the_stopped_unit_again_from_push
     assert got.status == "ok", got.report
     assert [(i["name"], i["status"], i["pr"]) for i in got.report["items"]][0] == ("読み手", "already_merged", 101)
     again, round_dir = world.impl_runs()[0]
-    assert again.overrides["branch"] == names["書き手"] and round_dir.name == "2" and again.start == "push"
+    assert again.overrides["branch"] == names["書き手"] and round_dir.name == "2" and again.start == "lint"
 
 
 def _merges(world: World, branch: str) -> list[list[str]]:
@@ -685,38 +687,38 @@ def _ctx(world: World) -> units_invoke.Context:
 
 def test_a_worktree_with_uncommitted_changes_is_not_touched(world):
     ctx, branch = _ctx(world), world.unit_names()["読み手"]
-    path = units_invoke.unit_worktree(ctx, branch, world.ports())
+    path = units_invoke.unit_worktree(ctx, branch, world.ports(), world.work / branch)
     (path / "利用者.txt").write_text("書きかけ", encoding="utf-8")
 
     with pytest.raises(plan_runs.UnitsStopped) as raised:
-        units_invoke.unit_worktree(ctx, branch, world.ports())
+        units_invoke.unit_worktree(ctx, branch, world.ports(), world.work / branch)
 
     assert raised.value.kind == "precondition" and "利用者.txt" in raised.value.detail
 
 
 def test_a_unit_branch_behind_the_remote_is_moved_forward_and_a_diverged_one_stops(world, tmp_path):
     ctx, branch = _ctx(world), world.unit_names()["読み手"]
-    path = units_invoke.unit_worktree(ctx, branch, world.ports())
+    path = units_invoke.unit_worktree(ctx, branch, world.ports(), world.work / branch)
     _git(path, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", "-b", branch, str(world.remote), str(other)], check=True)
     _git(other, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "別のマシン")
     _git(other, "push", "-q", "origin", "HEAD")
 
-    assert units_invoke.unit_worktree(ctx, branch, world.ports()) == path
+    assert units_invoke.unit_worktree(ctx, branch, world.ports(), world.work / branch) == path
     assert _git(path, "rev-parse", "HEAD") == _git(other, "rev-parse", "HEAD")
 
     _git(path, "commit", "-q", "--allow-empty", "-m", "手元")
     _git(other, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "向こう")
     _git(other, "push", "-q", "origin", "HEAD")
     with pytest.raises(plan_runs.UnitsStopped) as raised:
-        units_invoke.unit_worktree(ctx, branch, world.ports())
+        units_invoke.unit_worktree(ctx, branch, world.ports(), world.work / branch)
     assert raised.value.kind == "precondition" and "分かれている" in raised.value.detail
 
 
 def test_including_the_sprint_branch_aborts_its_own_merge_on_a_conflict(world):
     ctx, branch = _ctx(world), world.unit_names()["読み手"]
-    path = units_invoke.unit_worktree(ctx, branch, world.ports())
+    path = units_invoke.unit_worktree(ctx, branch, world.ports(), world.work / branch)
     (path / "a.txt").write_text("単位\n", encoding="utf-8")
     _git(path, "add", ".")
     _git(path, "commit", "-q", "-m", "単位")
@@ -726,11 +728,72 @@ def test_including_the_sprint_branch_aborts_its_own_merge_on_a_conflict(world):
     _git(world.sprint, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
     _git(world.sprint, "fetch", "-q", "origin")
 
-    with pytest.raises(plan_runs.UnitsStopped) as raised:
-        units_invoke.include_sprint(ctx, path)
+    unit_dir = world.work / branch
+    assert units_invoke.include_sprint(ctx, unit_dir, path) is False
 
-    assert raised.value.kind == "base_conflict" and BRANCH in raised.value.detail
     assert _git(path, "status", "--porcelain") == ""
+    assert not (unit_dir / units_conflict.MARK_FILE).exists()
+
+
+def _diverge(world: World, ctx, branch: str) -> Path:
+    """単位の作業場所とスプリントブランチが a.txt で衝突する形にする。"""
+    path = units_invoke.unit_worktree(ctx, branch, world.ports(), world.work / branch)
+    for repo, text in ((path, "単位"), (world.sprint, "スプリント")):
+        (repo / "a.txt").write_text(f"{text}\n", encoding="utf-8")
+        _git(repo, "add", "a.txt")
+        _git(repo, "commit", "-q", "-m", text)
+    _git(world.sprint, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    return path
+
+
+@pytest.mark.parametrize("solved", [True, False])
+def test_a_unit_whose_start_conflicts_runs_the_solving_plan(world, solved):
+    ctx = _ctx(world)
+    unit = units_invoke.prepare(world.stage_run(), world.work, world.sprint).units[0]
+    branch = world.unit_names()["読み手"]
+    _diverge(world, ctx, branch)
+    ran: list[StageRun] = []
+
+    def call_plan(run, round_dir):
+        ran.append(run)
+        if not solved:
+            return StageResult(result.stopped("plan", "check_failed", "解けない"), {})
+        worktree = Path(run.inputs["worktree"])
+        subprocess.run(["git", "-C", str(worktree), "merge", "-q", f"origin/{BRANCH}"], capture_output=True)
+        (worktree / "a.txt").write_text("両方\n", encoding="utf-8")
+        _git(worktree, "add", "a.txt")
+        _git(worktree, "commit", "-q", "--no-edit")
+        return StageResult(result.result("plan", result.OK, "解いた"), {})
+
+    started = units_invoke._start_unit(ctx, unit, branch, world.ports()._replace(call_plan=call_plan), lambda numbers: {})
+    got = started.call()
+
+    assert [r.name for r in ran] == ["unit-base-sync"]
+    assert Path(ran[0].overrides["unit_file"]).is_file()
+    with pytest.raises(units_flow.Outdated if solved else plan_runs.UnitsStopped) as raised:
+        started.land(got)
+    assert solved or not isinstance(raised.value, units_flow.Outdated)
+    unit_dir = world.work / "units" / branch
+    assert not list(unit_dir.rglob("stopped-head")) and not list(unit_dir.rglob("merge.json"))
+
+
+@pytest.mark.parametrize("behind", [True, False])
+def test_a_merge_refused_for_a_conflict_restarts_the_unit_only_when_the_head_lacks_the_sprint(world, behind):
+    ctx, branch = _ctx(world), world.unit_names()["読み手"]
+    path = units_invoke.unit_worktree(ctx, branch, world.ports(), world.work / branch)
+    if behind:
+        _git(world.sprint, "commit", "-q", "--allow-empty", "-m", "別の単位")
+        _git(world.sprint, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    round_dir = world.work / "round"
+    round_dir.mkdir()
+    (round_dir / "pr-number").write_text("101\n", encoding="utf-8")
+    (round_dir / "reviewed-head").write_text(_git(path, "rev-parse", "HEAD") + "\n", encoding="utf-8")
+    world.merge = [result.stopped("ci", "base_conflict", "衝突する", metrics={})]
+
+    with pytest.raises(plan_runs.UnitsStopped) as raised:
+        units_invoke.merge_unit(ctx, branch, path, round_dir, world.ports())
+
+    assert isinstance(raised.value, units_flow.Outdated) is behind and raised.value.kind == "base_conflict"
 
 
 # --- 工程から作業を呼ぶ層（受け入れ条件 1・7） ------------------------------------------------------------

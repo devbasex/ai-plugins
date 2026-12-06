@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from pathlib import Path
@@ -9,7 +10,10 @@ from pathlib import Path
 import pytest
 
 from ndf.adapters import git
+from ndf.contracts import limits as contract_limits
+from ndf.core.route import launch_scripts
 from ndf.domains.crossreview import changes, cli, cli_args
+from ndf.domains.crossreview import settings as cr_settings
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 
@@ -50,23 +54,118 @@ def test_first_round_reads_the_full_diff(repos: Repos, wt: Path, tmp_path: Path,
         assert fake.inputs[Path(found.group(1)).name] == want
 
 
+CODE_DEFAULT = int(contract_limits.value("cross-review.max-rounds", "count"))
+DESIGN_DEFAULT = int(contract_limits.value("cross-review.max-rounds.design", "count"))
+
+
 @pytest.mark.parametrize(
     ("extra", "limit"),
     [
-        ((), 4),
-        (("--purpose", "code"), 4),
-        (("--purpose", "design"), 3),
+        ((), CODE_DEFAULT),
+        (("--purpose", "code"), CODE_DEFAULT),
+        (("--purpose", "design"), DESIGN_DEFAULT),
+        (("--purpose", "code", "--max-rounds", "7"), 7),
         (("--purpose", "design", "--max-rounds", "7"), 7),
+        (("--purpose", "design", "--max-rounds", "1"), 1),
         (("--max-rounds", "1"), 1),
     ],
 )
 def test_default_max_rounds_depends_on_the_purpose(tmp_path: Path, monkeypatch, extra: tuple[str, ...], limit: int) -> None:
-    """受け入れ条件 3: `--max-rounds` を省けば設計の PR は 3、ほか（`code`・省略時）は 4。渡せばその値が勝つ。"""
-    # 一時の場所は git の作業場所でないので、ランタイムの設定は無い扱いにする
+    """受け入れ条件 3（#3780）と #5120 の 7・9: `--max-rounds` を省けば設計の PR と、ほか（`code`・省略時）でコントラクトの
+    既定が分かれる。渡せば目的によらずその値が `RunConfig.max_rounds` になる。設定が無ければ延長ラウンドもコントラクトの既定。"""
+    cfg = cli._run_config(_args(tmp_path, monkeypatch, *extra))
+    assert (cfg.max_rounds, cfg.extension_rounds) == (limit, EXTENSION_DEFAULT)
+
+
+# --- プロジェクトの設定のラウンドの値（#5120 の受け入れ条件 3〜6・9） ---------------------------------------
+
+EXTENSION_DEFAULT = int(contract_limits.value("cross-review.extension-rounds", "count"))
+DECLARED = {"design_rounds": 2, "code_rounds": 6, "extension_rounds": 5}
+
+
+def _args(tmp_path: Path, monkeypatch, *extra: str):
+    """`tmp_path` をメインディレクトリとする `run` の引数（一時の場所は git の作業場所でないので、ランタイムの設定は無い扱いにする）。"""
     monkeypatch.setattr(cli, "_policy", lambda wt: cli.Policy(wt, None))
     argv = ["run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--worktree", str(tmp_path), "--branch", "b"]
     argv += ["--base", "origin/main", "--reviewer", "codex", "--reviewer", "kiro", *extra]
-    assert cli._run_config(cli_args.review_parser(cli.TOOL).parse_args(argv)).max_rounds == limit
+    return cli_args.review_parser(cli.TOOL).parse_args(argv)
+
+
+def _declare(main: Path, limits: dict) -> None:
+    (main / ".ndf").mkdir(parents=True, exist_ok=True)
+    (main / ".ndf" / "review.json").write_text(json.dumps({"version": 1, "focus": [], "limits": limits}), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("extra", "normal"),
+    [
+        ((), DECLARED["code_rounds"]),
+        (("--purpose", "code"), DECLARED["code_rounds"]),
+        (("--purpose", "design"), DECLARED["design_rounds"]),
+        (("--purpose", "design", "--max-rounds", "7"), 7),
+        (("--purpose", "code", "--max-rounds", "1"), 1),
+    ],
+)
+def test_issue_5120_settings_rounds_are_used_unless_max_rounds_is_passed(
+    tmp_path: Path, monkeypatch, extra: tuple[str, ...], normal: int
+) -> None:
+    """受け入れ条件 3・4・5・9: `--max-rounds` を省けば設計 PR は `design_rounds`、ほかは `code_rounds` が通常ラウンドの上限になる。
+    渡せば通常ラウンドだけ引数を使い、延長ラウンドは引数の有無によらず設定の値を使う。"""
+    _declare(tmp_path, DECLARED)
+    cfg = cli._run_config(_args(tmp_path, monkeypatch, *extra))
+    assert (cfg.max_rounds, cfg.extension_rounds) == (normal, DECLARED["extension_rounds"])
+
+
+@pytest.mark.parametrize("link", ["dir", "file"])
+def test_issue_5120_settings_through_a_link_fall_back_to_the_defaults(tmp_path: Path, monkeypatch, link: str) -> None:
+    """`.ndf` か `review.json` がシンボリックリンクなら、ラウンドの値を読まずに既定を使い、警告が付く（PR が上限を上げられない）。"""
+    holder, main = tmp_path / "holder", tmp_path / "main"
+    _declare(holder, DECLARED)
+    main.mkdir()
+    if link == "dir":
+        (main / ".ndf").symlink_to(holder / ".ndf")
+    else:
+        (main / ".ndf").mkdir()
+        (main / ".ndf" / "review.json").symlink_to(holder / ".ndf" / "review.json")
+    cfg = cli._run_config(_args(main, monkeypatch, "--purpose", "design"))
+    assert (cfg.max_rounds, cfg.extension_rounds, cfg.settings.limits_ignored) == (DESIGN_DEFAULT, EXTENSION_DEFAULT, True)
+
+
+@pytest.mark.parametrize("name", ["design", "design-pr-review", "impl"])
+def test_issue_5120_6_the_review_launched_by_a_stage_does_not_pass_max_rounds(name: str) -> None:
+    """受け入れ条件 6: 工程が組むレビューの起動は `--max-rounds` を渡さないので、上のとおり設定の値が上限になる。"""
+    assert "--max-rounds" not in launch_scripts.review_command(name, "main")
+
+
+class _Opened(Exception):
+    """移行に渡された上限を受け取ったところで `_ready` を止める。"""
+
+
+@pytest.mark.parametrize(
+    ("extra", "every_section"),
+    [((), False), (("--purpose", "design"), True), (("--purpose", "design", "--max-rounds", "7"), None)],
+)
+@pytest.mark.parametrize("declared", [None, {"design_rounds": 2, "code_rounds": 2}])
+def test_issue_5120_migration_gets_the_legacy_limit_not_the_settings(
+    tmp_path: Path, monkeypatch, extra: tuple[str, ...], every_section, declared
+) -> None:
+    """11.0.54 までの状態の移行（`_open_session`）に渡す上限は、設定の有無によらず移行用の上限（`--max-rounds` があればその値）。"""
+    main = tmp_path / "main"
+    main.mkdir()
+    if declared is not None:
+        _declare(main, declared)
+    seen: list[int] = []
+
+    def opened(layout, pr, command, max_rounds):
+        seen.append(max_rounds)
+        raise _Opened
+
+    monkeypatch.setattr(cli, "_open_session", opened)
+    args = _args(main, monkeypatch, *extra)
+    args.state_dir = str(tmp_path / "st")
+    with contextlib.ExitStack() as stack, pytest.raises(_Opened):
+        cli._ready(args, stack)
+    assert seen == [7 if every_section is None else cr_settings.legacy_max_rounds(every_section)]
 
 
 # --- PR を通した通常ラウンドと延長ラウンド（#4850 の決定 2・4） ---------------------------------------------
@@ -127,8 +226,12 @@ def test_issue_4850_4_critical_in_the_extension_round_continues_until_it_is_gone
     assert (got["status"], got["metrics"]["rounds"]) == ("ok", 2)
 
 
-def test_issue_4850_4_critical_left_without_reserve_goes_back_to_a_person(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """決定 4・不変条件 I2: 予備延長枠の残らない最後のラウンドで critical が残れば、修正担当を起動せず incomplete で人へ戻す。"""
+def test_issue_4850_4_critical_left_without_reserve_goes_back_to_a_person(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """決定 4・不変条件 I2: 予備延長枠の残らない最後のラウンドで critical が残れば、修正担当を起動せず incomplete で人へ戻す。
+    予備延長枠の大きさ（2）は設定で書き、既定の値の変更に依らせない。"""
+    _declare(repos.main, {"extension_rounds": 2})
     st = tmp_path / "st"
     said = [[{"text": t, **CRITICAL}] for t in ("一つ目が消える", "二つ目が消える", "三つ目が消える")]
     fake = Fake(st, {"codex": said, "kiro": [[], [], []]})
@@ -153,8 +256,12 @@ def test_issue_4850_9_rerun_after_an_error_starts_from_the_next_round(wt: Path, 
     assert _kinds(st)[2] == (3, rd.NORMAL, None, False, "since", fin.CONVERGED)
 
 
-def test_rerun_without_reserve_launches_nobody_until_a_gate_rejection_adds_one(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """決定 4: 予備延長枠（2）を使い切った PR の掛け直しは、誰も起動せずに incomplete で返す。変更要求の回数を渡せば 1 つ回る。"""
+def test_rerun_without_reserve_launches_nobody_until_a_gate_rejection_adds_one(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """決定 4: 予備延長枠（2）を使い切った PR の掛け直しは、誰も起動せずに incomplete で返す。変更要求の回数を渡せば 1 つ回る。
+    予備延長枠の大きさ（2）は設定で書き、既定の値の変更に依らせない。"""
+    _declare(repos.main, {"extension_rounds": 2})
     st = tmp_path / "st"
 
     def add(name: str) -> None:
@@ -261,3 +368,19 @@ def test_issue_4850_the_next_extension_round_reads_from_the_signed_off_commit(
     assert _kinds(st)[-1][1:3] + _kinds(st)[-1][4:] == (rd.EXTENSION, rd.RERUN, "since", fin.CONVERGED)
     diffs = [v for k, v in again.inputs.items() if k.startswith("round2") and k.endswith(".diff")]
     assert diffs and all("later.txt" in d and "fix0.txt" not in d for d in diffs)
+
+
+@pytest.mark.parametrize("name", ["a" * 65, "", "a b", "a/b", "日本語"])
+def test_round_pool_with_a_bad_name_is_invalid(name: str) -> None:
+    from ndf.domains.crossreview import cli
+
+    with pytest.raises(ValueError):
+        cli._round_pool(name)
+
+
+def test_round_pool_accepts_a_name_and_defaults_to_empty() -> None:
+    from ndf.domains.crossreview import cli
+
+    assert cli._round_pool(None) == ""
+    assert cli._round_pool("a" * 64) == "a" * 64
+    assert cli._round_pool("design-review.g0.r1") == "design-review.g0.r1"

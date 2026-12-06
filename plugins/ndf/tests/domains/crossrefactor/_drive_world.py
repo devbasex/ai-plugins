@@ -44,7 +44,7 @@ class World:
         return drive.RunConfig(self.main, PR, BRANCH, base, **kw)
 
     def root(self) -> Path:
-        return self.main.resolve() / ".worktrees" / ".ndf" / f"rf{PR}"
+        return self.main.resolve() / ".ndf" / "var" / "work" / f"rf{PR}"
 
 
 def make_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:

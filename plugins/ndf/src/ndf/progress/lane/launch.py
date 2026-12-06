@@ -35,7 +35,7 @@
 
 打つサブコマンドのエントリポイントは打つたびに求める（`entry`）。耐久ワークフローを起動したバージョンの保存先がプラグインの更新の
 片付けで消えていれば、同じ親の下の最も新しいバージョンの保存先のものを使い、切り替えた 1 行を標準エラー（切り離した
-`ndf lanes run` の `run.log`）へ残す（#2583）。規則は中継の複製（`ndf.domains.relay.install`）と同じである。
+`ndf lanes run` の `run.log`）へ残す（#2583）。
 
 ラッパーを起動する（`spawn`）ときだけは、レーンの作業ディレクトリで導入の一覧を読み、自分と同じキャッシュの親を指す有効な
 NDF の導入がちょうど 1 件なら、その `bin/ndf` で起動する（`installed_entry`。#3909 の決定 4）。耐久ワークフローの外で
@@ -59,9 +59,8 @@ from ndf.contracts import result
 from ndf.contracts import named_cap
 from ndf.progress import command
 from ndf.progress.lane import CANCELLED, LaneRow, PlanView
+from ndf.progress.lane.types import DEFAULT_MODE
 
-# 行の入力の args に --mode が無いときのモード
-DEFAULT_MODE = "standard"
 # レーンの conductor の役（ラッパーの登録簿の role）
 ROLE = command.ACTOR
 REFUSAL_CAP = named_cap.REFUSAL
@@ -386,9 +385,16 @@ def wrappers(run: Optional[Any] = None, activity: bool = False) -> Optional[dict
     `activity` が真なら `--activity` を付け、conductor の活動も読ませる（生死の判定だけが使う。#4036）。
     """
     out = _probe(_entry("relay", "ls", *(["--activity"] if activity else [])), run)
-    if out is None or out.get("status") != result.OK or not isinstance(out.get("items"), list):
+    if out is None or out.get("status") != result.OK:
         return None
-    return {str(r["name"]): r for r in out["items"] if isinstance(r, dict) and "name" in r}
+    return wrappers_by_name(out.get("items"))
+
+
+def wrappers_by_name(items: Any) -> Optional[dict[str, dict[str, Any]]]:
+    """`ndf relay ls` の `items` を名前で引ける形にする（`name` の無い要素は飛ばす）。配列でなければ None（#4044）。"""
+    if not isinstance(items, list):
+        return None
+    return {str(r["name"]): r for r in items if isinstance(r, dict) and "name" in r}
 
 
 def account_ok(run: Optional[Any] = None) -> bool:

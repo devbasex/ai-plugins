@@ -1,0 +1,407 @@
+{
+  "version": 1,
+  "issues": [
+    5138
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "プロセスの情報を OS によらず読む部品を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/procinfo.py",
+        "plugins/ndf/tests/domains/relay/test_procinfo.py"
+      ],
+      "lines": 350,
+      "criteria": [
+        "5138:6",
+        "5138:16"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "ラッパーの子の判定をネイティブインストールの claude で通す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/notice.py",
+        "plugins/ndf/tests/domains/relay/test_notice.py"
+      ],
+      "lines": 100,
+      "criteria": [
+        "5138:1",
+        "5138:2",
+        "5138:3"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "/proc の無い環境でシェルの数を数える",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/observe.py",
+        "plugins/ndf/src/ndf/domains/relay/hub.py",
+        "plugins/ndf/tests/domains/relay/test_relay_observe.py"
+      ],
+      "lines": 260,
+      "criteria": [
+        "5138:4",
+        "5138:5",
+        "5138:6",
+        "5138:16"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "消えた作業ディレクトリの表示を OS によらず出す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_cwd",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::PROC_CWD",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::DELETED_SUFFIX",
+        "plugins/ndf/tests/domains/relay/test_relay_cli.py"
+      ],
+      "lines": 80,
+      "criteria": [
+        "5138:13"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "macOS で設定の一時ファイルを掃除する",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/account_choice.py::_sweep",
+        "plugins/ndf/src/ndf/domains/relay/account_choice.py::_cmdlines",
+        "plugins/ndf/src/ndf/domains/relay/account_choice.py::_blocked",
+        "plugins/ndf/src/ndf/domains/relay/account_choice.py::_cmdline",
+        "plugins/ndf/tests/domains/relay/test_relay_key_recovery.py"
+      ],
+      "lines": 280,
+      "criteria": [
+        "5138:14",
+        "5138:16"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "Keychain の項目を読み書きする部品と待ちの上限を作る",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/keychain.py",
+        "plugins/ndf/tests/adapters/test_keychain.py",
+        "plugins/ndf/contracts/limits/relay.keychain.json",
+        "plugins/ndf/contracts/limits/relay.keychain-prompt.json",
+        "plugins/ndf/contracts/limits/relay.keychain-recheck.json"
+      ],
+      "lines": 390,
+      "criteria": [
+        "5138:11"
+      ],
+      "after": []
+    },
+    {
+      "id": "T7",
+      "title": "資格情報の保存先を OS で選ぶ",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/account_files.py",
+        "plugins/ndf/src/ndf/domains/relay/account_registry.py::child_config_dir",
+        "plugins/ndf/src/ndf/domains/relay/account_registry.py::pending_dir",
+        "plugins/ndf/src/ndf/domains/relay/account_registry.py::PENDING_CONFIG",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::pending_dir",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::PENDING_CONFIG",
+        "plugins/ndf/src/ndf/domains/relay/account_dir.py::_checked",
+        "plugins/ndf/src/ndf/domains/relay/account_dir.py::prepare",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_ready",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_credentials",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_refresh_check",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_refresh_apply",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_reread",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_keep",
+        "plugins/ndf/tests/domains/relay/test_account_dir.py",
+        "plugins/ndf/tests/domains/relay/test_relay_usage_fetch.py"
+      ],
+      "lines": 520,
+      "criteria": [
+        "5138:12",
+        "5138:16"
+      ],
+      "after": [
+        "T6"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "起動の前の確かめで Keychain の資格情報を見る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/account_dir.py::_check_credentials",
+        "plugins/ndf/src/ndf/domains/relay/account_dir.py::check_account",
+        "plugins/ndf/src/ndf/domains/relay/account_dir.py::credential_stamps",
+        "plugins/ndf/src/ndf/domains/relay/account_dir.py::_probe_stamps",
+        "plugins/ndf/src/ndf/domains/relay/account_dir.py::_where",
+        "plugins/ndf/src/ndf/domains/relay/launch_inputs.py::LaunchCache",
+        "plugins/ndf/src/ndf/domains/relay/launch_inputs.py::Reader._probe",
+        "plugins/ndf/src/ndf/domains/relay/launch_inputs.py::_recheck_due",
+        "plugins/ndf/tests/domains/relay/test_account_dir.py"
+      ],
+      "lines": 330,
+      "criteria": [
+        "5138:9",
+        "5138:10"
+      ],
+      "after": [
+        "T6",
+        "T7"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "macOS で登録のログインと確定を通す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::check_name",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::_start",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::_register",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::_pass_code",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::add",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::_resume",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::_commit_path",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::keychain_failure",
+        "plugins/ndf/src/ndf/domains/relay/account_register.py::register_held",
+        "plugins/ndf/src/ndf/domains/relay/account_register.py::_replace_on_relogin",
+        "plugins/ndf/tests/domains/relay/test_account_registry.py"
+      ],
+      "lines": 420,
+      "criteria": [
+        "5138:7",
+        "5138:11",
+        "5138:12"
+      ],
+      "after": [
+        "T7"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "登録の途中の状態を捨てる処理とログアウトを macOS に合わせる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::discard_pending",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::sweep_pending",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::_discard_expired",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::logout",
+        "plugins/ndf/contracts/domains/env.json",
+        "plugins/ndf/tests/domains/relay/test_account_registry.py"
+      ],
+      "lines": 200,
+      "criteria": [
+        "5138:11"
+      ],
+      "after": [
+        "T9"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "アカウントの削除で項目を消す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::check_item",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py::purge_item",
+        "plugins/ndf/src/ndf/domains/relay/account_registry.py::remove_account",
+        "plugins/ndf/src/ndf/domains/relay/account_registry.py::Removal",
+        "plugins/ndf/src/ndf/domains/relay/cli_account.py::_acc_remove",
+        "plugins/ndf/tests/domains/relay/test_account_registry.py"
+      ],
+      "lines": 200,
+      "criteria": [],
+      "after": [
+        "T9",
+        "T10"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "使用率の取得とトークンの更新を Keychain で行う",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_refresh_check",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_refresh_apply",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_reread",
+        "plugins/ndf/src/ndf/domains/relay/accounts.py::_keep",
+        "plugins/ndf/tests/domains/relay/test_relay_usage_fetch.py"
+      ],
+      "lines": 350,
+      "criteria": [
+        "5138:8",
+        "5138:10"
+      ],
+      "after": [
+        "T7"
+      ]
+    },
+    {
+      "id": "T13",
+      "title": "確定仕様と手順書の「macOS では働かない」を直す",
+      "files": [
+        "plugins/ndf/skills/development-workflow/references/relay-accounts.md",
+        "docs/specifications/ndf-relay-account-config-dir.md",
+        "docs/specifications/ndf-lane-idle-conductor.md",
+        "docs/specifications/ndf-relay-launch-failure.md"
+      ],
+      "lines": 120,
+      "criteria": [],
+      "after": [
+        "T3",
+        "T5",
+        "T8",
+        "T11",
+        "T12"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "プロセスの情報の読み取り",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "ラッパーの子の判定",
+      "tasks": [
+        "T2"
+      ],
+      "after": [
+        {
+          "unit": "プロセスの情報の読み取り",
+          "reason": "notice.py が procinfo.py の parent_and_claude を使う"
+        }
+      ]
+    },
+    {
+      "name": "シェルの数",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "プロセスの情報の読み取り",
+          "reason": "procinfo.py の children_map と args を使う"
+        }
+      ]
+    },
+    {
+      "name": "作業ディレクトリの表示と掃除",
+      "tasks": [
+        "T4",
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "プロセスの情報の読み取り",
+          "reason": "procinfo.py の cwd_label と sweep_cmdlines を使う"
+        }
+      ]
+    },
+    {
+      "name": "Keychain の読み書き",
+      "tasks": [
+        "T6"
+      ],
+      "after": []
+    },
+    {
+      "name": "資格情報の保存先",
+      "tasks": [
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "Keychain の読み書き",
+          "reason": "account_files.py が keychain.py の読む・書く・消すを使う"
+        }
+      ]
+    },
+    {
+      "name": "起動の前の確かめ",
+      "tasks": [
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "資格情報の保存先",
+          "reason": "account_dir.py が account_files.py の関数で資格情報を読み、test_account_dir.py を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "登録",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "資格情報の保存先",
+          "reason": "account_login.py が child_config_dir と account_files.py の関数を使う"
+        }
+      ]
+    },
+    {
+      "name": "途中の状態を捨てる処理と削除",
+      "tasks": [
+        "T10",
+        "T11"
+      ],
+      "after": [
+        {
+          "unit": "登録",
+          "reason": "account_login.py の keychain_failure を使い、test_account_registry.py を同じく触る"
+        }
+      ]
+    },
+    {
+      "name": "使用率の取得",
+      "tasks": [
+        "T12"
+      ],
+      "after": [
+        {
+          "unit": "資格情報の保存先",
+          "reason": "accounts.py が account_files.py の関数で読み書きする"
+        }
+      ]
+    },
+    {
+      "name": "確定仕様と手順書",
+      "tasks": [
+        "T13"
+      ],
+      "after": [
+        {
+          "unit": "シェルの数",
+          "reason": "レーンの止まりの判定の記述を実装に合わせる"
+        },
+        {
+          "unit": "作業ディレクトリの表示と掃除",
+          "reason": "起動の失敗と掃除の記述を実装に合わせる"
+        },
+        {
+          "unit": "起動の前の確かめ",
+          "reason": "起動の前の確かめの記述を実装に合わせる"
+        },
+        {
+          "unit": "途中の状態を捨てる処理と削除",
+          "reason": "登録と削除の記述を実装に合わせる"
+        },
+        {
+          "unit": "使用率の取得",
+          "reason": "アカウントの切り替えの記述を実装に合わせる"
+        }
+      ]
+    }
+  ]
+}

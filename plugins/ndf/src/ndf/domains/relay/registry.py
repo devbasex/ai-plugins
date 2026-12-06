@@ -23,7 +23,8 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional
 
 from ndf import identity
-from ndf.contracts import facts, limits
+from ndf.contracts import limits
+from ndf.core import places
 from ndf.domains.relay import hub_decide, signals
 
 NAME_RE = signals.NAME_RE
@@ -35,7 +36,7 @@ LOG_FILE = "log.jsonl"
 # リレーハブの保存先（`hub.hub_dir`）の下の登録簿
 REGISTRY_FILE = "registry.json"
 # バージョンを記録していないラッパーの記録を読み直して待つ上限と間隔の設定（#4575 の決定 7）
-VERSION_WAIT = "relay.version-wait"
+VERSION_WAIT = "relay.wrapper-version-wait"
 # ラッパーが錠を取ってから、バージョンの混在の判定を通るまでの状態。ハブはこの状態の間は起動したと返さない（#4575 の決定 7）
 STARTING = "starting"
 
@@ -45,7 +46,7 @@ class RegistryError(ValueError):
 
 
 def wrappers_dir(state_dir: Path) -> Path:
-    return state_dir / facts.value("locations", "relay-wrappers", "path")
+    return state_dir / places.relpath("relay-wrappers")
 
 
 def wrapper_dir(state_dir: Path, name: str) -> Path:

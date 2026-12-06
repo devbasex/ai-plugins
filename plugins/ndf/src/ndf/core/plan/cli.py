@@ -1,8 +1,9 @@
 """サブコマンド `plan`: プランの実行の回を流す・待つ・待ちの一覧を出す。
 
-ndf plan next <plan.json> [--from <ステップ>] [--state-dir <保存先>] [--answer <回答> --by <回答した者> [--waiting <待ち>] [--presented <提示>]] [--set <名前>=<値>]... [--fresh]
+ndf plan next <plan.json> [--from <ステップ>] [--state-dir <保存先>] [--answer <回答> --by <回答した者> [--waiting <待ち>] [--presented <提示>]] [--set <名前>=<値>]... [--fresh] [--after <回>]
     回を始めるか続け、終わるか承認の回答を待つ所まで進める。回答を待つ所では承認ゲートの結果（routes）を出して抜ける。
-    `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す
+    `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す。`--after` は停止結果の next が添える
+    止まった回の識別子で、前の回がその回のときだけ新しい回を始める（同じ next の再送は、最初の再送で始めた回を続ける）
 ndf plan queue <plan.json>... [--then <plan.json>...]... [--from <プラン>=<ステップ>]... [--resume] [--fresh] [--queue-dir <保存先>]
     ステップ（並びと `--then` の区切り）ごとに、触るファイルの重ならない組でプランを並べて流す。`--fresh` は子の next へ渡す
 ndf plan wait <plan.json>... [--state-dir <保存先>] [--timeout <秒>]
@@ -32,19 +33,17 @@ import argparse
 import contextlib
 import json
 import os
-import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple, NoReturn, Optional
 
-from ndf import identity
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, exit_codes, internal, limits, result, worker_paths
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
-from ndf.core import actors, durable
+from ndf.core import actors, durable, places
 from ndf.core.plan import files, inputs_decide, model, queue_decide, queue_run, runner, units_files, wait_decide
 
 TOOL = runner.TOOL
@@ -66,7 +65,7 @@ def wait_default_seconds() -> float:
 
 
 def _root() -> Path:
-    return durable.store_root(identity.load().name, Path.cwd())
+    return places.prepare(places.STATE, Path.cwd())
 
 
 def _url() -> Optional[str]:
@@ -86,15 +85,19 @@ def _exit_with(out: dict[str, Any]) -> NoReturn:
 def _cmd_next(a: argparse.Namespace) -> int:
     if a.by is not None and not actors.ACTORS.match(a.by):
         return result.emit(result.stopped(TOOL, "invalid", actors.invalid_message(a.by)))
-    root = _root()
     cwd = Path.cwd()
     try:
+        root = _root()
         with runner.plan_lock(runner.state_dir_of(Path(a.plan), a.state_dir, cwd)):
-            inv = runner.prepare(root, Path(a.plan), a.start, a.state_dir, cwd, runner.RunOptions(_pairs(a.sets, "--set"), a.fresh))
+            inv = runner.prepare(
+                root, Path(a.plan), a.start, a.state_dir, cwd, runner.RunOptions(_pairs(a.sets, "--set"), a.fresh, a.after)
+            )
             reply = runner.Reply(a.answer, a.by, a.waiting, a.presented) if a.answer is not None else None
             return result.emit(runner.advance(root, inv, reply, _exit_with, _url()))
     except model.PlanError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
+    except places.PlaceError as exc:
+        return result.emit(result.stopped(TOOL, exc.kind, exc.detail))
     except durable.StoreStopped as exc:
         return result.emit(exc.stopped(TOOL, kind="path"))
 
@@ -132,15 +135,15 @@ def _cmd_queue(a: argparse.Namespace) -> int:
         stable = queue_run.move_to_stable(cwd)
     except model.PlanError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
-    except subprocess.CalledProcessError as exc:
-        return result.emit(result.stopped(TOOL, "precondition", f"チェックアウトの根を引けない: {exc}"))
+    except places.PlaceError as exc:
+        return result.emit(result.stopped(TOOL, exc.kind, f"チェックアウトの根を引けない: {exc}"))
     if a.max is not None and a.max < 1:
         return result.emit(result.stopped(TOOL, "invalid", f"--max は 1 以上（入力 {a.max}）"))
     outcomes = queue_run.run(stages, qdir, stable, queue_run.QueueOptions(a.resume, a.fresh, a.max))
     return result.emit(queue_run.queue_result(TOOL, outcomes, stages, qdir, a.max))
 
 
-def _watched(path: Path, state_dir: Optional[str] = None) -> wait_decide.Watched:
+def _watched(path: Path, state_dir: Optional[str] = None, pair: Optional[Any] = None) -> wait_decide.Watched:
     """1 本のプランの回の今を、DBOS を開かずにバックアップと目印から読む。"""
     name = path.stem
     try:
@@ -153,13 +156,13 @@ def _watched(path: Path, state_dir: Optional[str] = None) -> wait_decide.Watched
         return wait_decide.Watched(plan.name, None)
     run = durable.run_name(record["key"])
     try:
-        done = runner.stored_result(sdir, run)
+        done = runner.stored_result(sdir, run, pair)
     except internal.InternalError as exc:
         return wait_decide.Watched(plan.name, STOPPED, exc.kind, str(exc))
     if done is not None:
         cause = done.get("cause") if isinstance(done.get("cause"), dict) else {}
         return wait_decide.Watched(plan.name, done["status"], cause.get("kind"), cause.get("detail"), done.get("routes"))
-    marker = runner.read_marker(sdir, run)
+    marker = runner.read_marker(sdir, run, pair)
     if marker is not None:
         # 資料と回答コマンドは、目印に入れた同じ提示の一組から作る（別々に読んだ写しを混ぜない）
         shown = runner.presentation_fields(marker)
@@ -199,13 +202,15 @@ def _cmd_wait(a: argparse.Namespace) -> int:
     again = result.command(TOOL, "wait", *a.plans, *given, "--timeout", str(a.timeout))
     interval = limits.value(WAIT_POLL, "interval")
     poll = Poll(monotonic=time.monotonic, sleep=time.sleep, interval=interval)
-    return result.emit(_poll(lambda: [_watched(p, a.state_dir) for p in paths], a.timeout, again, poll))
+    return result.emit(_poll(lambda: [_watched(p, a.state_dir, a.pair) for p in paths], a.timeout, again, poll))
 
 
 def _cmd_pending(_: argparse.Namespace) -> int:
     url = _url()
     try:
         found = durable.pending(url if url is not None else _root())
+    except places.PlaceError as exc:
+        return result.emit(result.stopped(TOOL, exc.kind, exc.detail))
     except durable.StoreStopped as exc:
         return result.emit(exc.stopped(TOOL, kind="path"))
     items = [
@@ -502,9 +507,8 @@ _MODE_HELP = (
 )
 
 
-def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog=TOOL, description="プランの実行の回を流す・待つ")
-    sub = p.add_subparsers(dest="cmd", required=True)
+def _add_next(sub: Any) -> None:
+    """サブコマンド `next` の引数。"""
     nx = sub.add_parser("next", help="回を始めるか続ける")
     nx.add_argument("plan")
     nx.add_argument("--from", dest="start")
@@ -515,7 +519,14 @@ def _parser() -> argparse.ArgumentParser:
     nx.add_argument(runner.PRESENTED_FLAG, help="回答する提示の識別子。返された routes が持つ。今の提示と違えば記録しない")
     nx.add_argument("--set", dest="sets", action="append")
     nx.add_argument("--fresh", action="store_true")
+    nx.add_argument(runner.AFTER_FLAG, help=runner.AFTER_HELP)
     nx.set_defaults(fn=_cmd_next)
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog=TOOL, description="プランの実行の回を流す・待つ")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    _add_next(sub)
     qu = sub.add_parser("queue", help="ステップごとにプランを並べて流す")
     qu.add_argument("plans", nargs="+")
     qu.add_argument("--then", action="append", nargs="+")
@@ -564,10 +575,26 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+# 前のバージョンの旧位置を指しうる引数（プランのパスと状態の保存先）
+_PATH_ARGS = ("plan", "plans", "then", "state_dir", "queue_dir")
+
+
+def _relocate_args(a: argparse.Namespace) -> None:
+    """引数の旧位置のパスを新しい位置にし、組を `a.pair` に持つ。移し替えの前の承認待ちが示したコマンドを、そのまま打てる。"""
+    held = [name for name in _PATH_ARGS if name in a]
+    a.pair = places.read_pair(Path.cwd()) if held else None
+    for name in held:
+        setattr(a, name, places.relocated(getattr(a, name), a.pair))
+
+
 def main(argv: list[str], *, requirement_counts: Optional[RequirementCounts] = None) -> int:
     try:
         a = _parser().parse_args(argv)
     except SystemExit as exc:
         return causes.exit_code("invalid") if exc.code else exit_codes.code_of("ok")
+    try:
+        _relocate_args(a)
+    except places.PlaceError as exc:
+        return result.emit(result.stopped(TOOL, exc.kind, exc.detail))
     a.requirement_counts = requirement_counts
     return a.fn(a)

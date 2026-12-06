@@ -58,6 +58,7 @@ import functools
 import math
 import os
 import sys
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass
@@ -66,14 +67,14 @@ from pathlib import Path
 from typing import Any
 
 from ndf.contracts import facts, limits, result
-from ndf.core import durable, loop
+from ndf.core import durable, loop, places
 from ndf.core.plan import steps as plan_steps
-from ndf.progress import command, lane, model, settings_roots, stages, store
+from ndf.progress import command, lane, model, stages, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
-from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_order
+from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_order, touches
 from ndf.progress.plan.run_decide import (
     Assemble,
     Assign,
@@ -89,6 +90,7 @@ from ndf.progress.plan.run_decide import (
     Report,
     RunState,
     Sleep,
+    Touches,
     Withdraw,
 )
 
@@ -159,6 +161,7 @@ def policy() -> Policy:
     given = os.environ.get(POLL_ENV, "")
     poll = float(given) if given else limits.value("parallel-run.poll", "interval")
     return Policy(
+        touches_every=max(1, math.ceil(limits.value(touches.TOUCHES, "interval") / poll)) if poll > 0 else 1,
         poll=poll,
         attempts=int(limits.value("parallel-run.launch", "attempts")),
         up=limits.seconds("parallel-run.launch"),
@@ -320,6 +323,11 @@ def _halts(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], found: live
     return [(name, row) for name, row in ended if liveness.wrapper_running(table.get(found.wrapper_name(name)))]
 
 
+def _require_final(spec: dict[str, Any]) -> bool:
+    """触る場所を観測する耐久ワークフローだけが、完了に最後の観測を求める（前のバージョンが始めた入力は持たない。#4295）。"""
+    return bool(spec.get("touches_every"))
+
+
 def read_snapshot(conn: Any, plan_id: str, found: liveness.Probes | None = None, spent: Sequence[str] = ()) -> dict[str, Any]:
     """計画とレーンのステートマシンから、判断へ渡す写しを作る。`found` があればレーンの生死を判定して止まりを載せる。"""
     view, rows = lane.read_view(conn, plan_id)
@@ -375,8 +383,9 @@ def snapshot_of(
     free = _free(view, rows, found)
     wakeable = lane.wakeable_lanes(view, rows, free)
     got = _judge(rows, view.state, found, moved if moved is not None else {}, spent)
-    snap = run_decide.snapshot(view.state, lane.plan_complete(view, rows), wakeable, running, reported, answered)
+    snap = run_decide.snapshot(view.state, lane.plan_complete(view, rows, view.require_final), wakeable, running, reported, answered)
     snap = run_decide.with_released(snap, released)
+    snap = run_decide.with_urgent(snap, lane.observation_urgent(view, rows))
     items = [(i.issue, i.item_seq) for i in idle.current(view, rows)]
     assigned = [n for n in view.lanes if view.lanes[n].idle is not None and any(r.state == lane.PENDING for r in rows[n])]
     snap = run_decide.with_idle(snap, items, view.idle.idle_seq, free, _relist(view, now or datetime.now(UTC)), assigned)
@@ -424,6 +433,7 @@ def observe(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[s
     たびに DB の読み取りを増やさない。#4575）。"""
     with _conn(spec) as conn:
         view, rows = lane.read_view(conn, spec["plan_id"])
+        view = dataclasses.replace(view, require_final=_require_final(spec))
         moved = last_moved(conn, view, rows)
         merged = merged_rows(conn, view, rows)
         targets = _targets(view, rows, settled)
@@ -433,7 +443,8 @@ def observe(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[s
         return run_decide.with_release(run_decide.with_merged(snapshot_of(view, rows, found, moved, spent), merged), release)
     # 生死の判定が受けた `ndf progress wait` の結果を子の ID ごとに残す（再開の指示の分類が使う。1 回の読み直しの中だけで使う）
     record: dict[str, Mapping[str, Any] | None] = {}
-    snap = snapshot_of(view, rows, dataclasses.replace(found, sprint=_recording(found.sprint, record)), moved, spent)
+    watching = dataclasses.replace(found, sprint=_recording(found.sprint, record))
+    snap = snapshot_of(view, rows, watching, moved, spent)
     snap = run_decide.with_release(run_decide.with_merged(snap, merged), release)
     return run_decide.with_recovery(snap, _recovering(spec, found, settled, targets, record))
 
@@ -579,7 +590,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
             first = first_input(conn, spec["plan_id"], act)
             view, rows = lane.read_view(conn, spec["plan_id"])
             own = machine.lanes_of(view, rows)
-            seat = f"{view.lanes[lane_name].machine_id}:{row}"
+            seat = _seat(view, lane_name, row)
             ran = next((r for r in rows[lane_name] if r.key == row), None) if lane_name in rows else None
     except launch.Unsupported as exc:
         return {"ok": False, "final": True, "detail": str(exc)}
@@ -599,7 +610,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
         skipped = _relaunch_check(launch.wrappers(), wrapper)
         if skipped is not None:
             return skipped
-    where = machine.PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"])
+    where = machine.indexed_place(spec)
     if not act.continues:
         return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where)
     # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
@@ -608,6 +619,11 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
     if not got.get("no_seat"):
         return got
     return _retry_without_seat(own, wrapper, where, act.recovery, lambda held: go(held, chosen=chosen))
+
+
+def _seat(view: lane.PlanView, lane_name: str, row: str) -> str:
+    """行を始めた起動の席（`マシン ID:行`）。続きの起動はこの席を使う（`launch_lane` と `_relaunch`）。"""
+    return f"{view.lanes[lane_name].machine_id}:{row}"
 
 
 def _retry_without_seat(
@@ -657,12 +673,12 @@ def _log_recovery(spec: dict[str, Any], lane_name: str, name: str, row: str, wor
     """起動し直したレーンを、計画の記録の保存先の `run.log` へ 1 行残す（#4575 の非機能の運用・保守性）。書けなければ標準エラーに
     警告して続ける（起動は済んでいる）。"""
     line = f"ndf lanes: レーン {lane_name} を起動し直した（ラッパー {name}・作業 {row}・続ける作業 {work}・理由 {reason}）\n"
-    where = record_dir(Path(spec["cwd"]), spec["plan"])
     try:
+        where = record_dir(Path(spec["cwd"]), spec["plan"])
         where.mkdir(parents=True, exist_ok=True)
         with (where / RUN_LOG).open("a", encoding="utf-8") as log:
             log.write(line)
-    except OSError as exc:
+    except (OSError, places.PlaceError) as exc:
         print(f"ndf lanes: 起動し直しを {RUN_LOG} に残せない: {exc}", file=sys.stderr)
 
 
@@ -742,7 +758,7 @@ def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dic
     with _conn(spec) as conn:
         view, rows = lane.read_view(conn, spec["plan_id"])
         own = machine.lanes_of(view, rows)
-        seat = f"{view.lanes[lane_name].machine_id}:{row}"
+        seat = _seat(view, lane_name, row)
     wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
     chosen = launch.installed_entry(Path(spec["cwd"]))
 
@@ -752,7 +768,7 @@ def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dic
     got = go(seated=True)
     if not got.get("no_seat"):
         return got
-    where = machine.PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"])
+    where = machine.indexed_place(spec)
     return _retry_without_seat(own, wrapper, where, False, go)
 
 
@@ -806,7 +822,7 @@ def _delivered(spec: dict[str, Any], request: str, via: str, got: dict[str, Any]
 def complete(spec: dict[str, Any], skipped: Sequence[Sequence[int]] = ()) -> bool:
     """計画を完了にする耐久ステップ（書けたら真）。`skipped` は割り当てを断られた（課題, 失敗の世代）（`Complete.skipped`）。"""
     with _conn(spec) as conn:
-        return table.complete_plan(conn, spec["plan_id"], [(int(i), int(s)) for i, s in skipped])
+        return table.complete_plan(conn, spec["plan_id"], [(int(i), int(s)) for i, s in skipped], _require_final(spec))
 
 
 def _idle_lane_name(view: lane.PlanView, issue: int) -> str:
@@ -818,12 +834,14 @@ def _idle_lane_name(view: lane.PlanView, issue: int) -> str:
     return name
 
 
-def write_assign(conn: Any, plan_id: str, act: Assign) -> dict[str, Any]:
+def write_assign(conn: Any, plan_id: str, act: Assign, observed: bool) -> dict[str, Any]:
     """一覧の課題を新しいレーンとして足す（`assign_idle` の本体。1 つのトランザクション）。
 
     排他の中で計画と一覧を読み直し、計画が動いていない・飛ばす課題を除いた一覧の先頭が `act.issue` でない・一覧の世代が
     写しより新しいときは書かずに `stale` を返す（観測の後の `idle set`・`plan pause` を拾う）。レーンは課題のスプリントの行
-    1 つ・`touches` は空・`after` は同じリポジトリの終わっていないレーンのすべてで、書き手は耐久ワークフローである。"""
+    1 つ・`touches` は空・`after` は同じリポジトリの終わっていないレーンのすべてで、書き手は耐久ワークフローである。
+    触る場所は設計で決まるので `touches_from_design` を付け、実装の前に設計の記録と重なりの比較を待たせる。`observed`
+    （耐久ワークフローが触る場所を観測する）が偽なら、待ちが解けないので付けない（#4295）。"""
     lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
     if view.state != run_decide.RUNNING or view.idle.idle_seq > act.listed_seq:
@@ -834,7 +852,8 @@ def write_assign(conn: Any, plan_id: str, act: Assign) -> dict[str, Any]:
         return {"ok": False, "stale": True}
     after = [n for n in view.lanes if view.lane_repo(n) == view.repo and any(r.state not in lane.DONE_STATES for r in rows[n])]
     name = _idle_lane_name(view, act.issue)
-    decl = {"name": name, "touches": [], "after": after, "rows": [{"kind": "sprint", "issues": [act.issue]}]}
+    rows_decl = [{"kind": "sprint", "issues": [act.issue]}]
+    decl = {"name": name, "touches": [], "touches_from_design": observed, "after": after, "rows": rows_decl}
     # 計画の決まりで断られたら `model.Refused` が上がり、呼び手がトランザクションごと戻す
     table.assign_lane(conn, plan_id, decl, act.issue)
     return {"ok": True, "lane": name}
@@ -846,9 +865,21 @@ def assign_idle(spec: dict[str, Any], issue: int, listed_seq: int, item_seq: int
     act = Assign(issue, listed_seq, item_seq, tuple((int(i), int(s)) for i, s in skipped))
     try:
         with _conn(spec) as conn:
-            return write_assign(conn, spec["plan_id"], act)
+            return write_assign(conn, spec["plan_id"], act, _require_final(spec))
     except model.Refused as exc:
         return {"ok": False, "detail": str(exc)}
+
+
+@durable.step
+def observe_touches(spec: dict[str, Any]) -> dict[str, Any]:
+    """レーンの触る場所の観測を 1 周打つ耐久ステップ（`touches.observe_cycle`）。かかった秒数 `elapsed` を足して返す。"""
+    started = time.monotonic()
+    try:
+        out = touches.observe_cycle(spec, touches.memory_of(spec["plan_id"]))
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 観測の失敗でレーンの起動と生死の判定を止めない
+        print(f"ndf lanes: 触る場所の観測を打ち切った: {type(exc).__name__}: {exc}", file=sys.stderr)
+        out = {"completable": False}
+    return {**out, "elapsed": time.monotonic() - started}
 
 
 # リクエストと触る場所を扱う手（手の型 → 耐久ステップを打つ関数）
@@ -857,6 +888,7 @@ _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
     Deliver: lambda spec, act: deliver(spec, act.request, act.lane, act.row, act.close),
     Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
     Order: lambda spec, act: order_overlap(spec, act.request),
+    Touches: lambda spec, act: observe_touches(spec),
     Assemble: lambda spec, act: run_assemble.perform(spec, act, record_dir(Path(spec["cwd"]), spec["plan"])),
     run_decide.Settle: lambda spec, act: run_assemble.perform(spec, act, record_dir(Path(spec["cwd"]), spec["plan"])),
 }
@@ -890,6 +922,7 @@ def lanes_workflow(spec: dict[str, Any]) -> dict[str, Any]:
         poll=float(spec["poll"]),
         attempts=int(spec["attempts"]),
         up=float(spec.get("up") or math.inf),
+        touches_every=int(spec["touches_every"]) if "touches_every" in spec else 0,
         # 返送の上限を持たない前のバージョンの起動の値は、判断の既定値で読む
         deliver_attempts=int(spec.get("deliver_attempts") or Policy.deliver_attempts),
         deliver_grace=float(spec.get("deliver_grace") or math.inf),
@@ -913,6 +946,7 @@ def spec_of(where: Where, plan_id: str, plan: str, pol: Policy) -> dict[str, Any
         "attempts": pol.attempts,
         # 耐久の記録へ書くので、期限の無い（無限の）秒は None にする
         "up": pol.up if math.isfinite(pol.up) else None,
+        "touches_every": pol.touches_every,
         "deliver_attempts": pol.deliver_attempts,
         "deliver_grace": pol.deliver_grace if math.isfinite(pol.deliver_grace) else None,
     }
@@ -954,6 +988,9 @@ def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | N
 
 
 def record_dir(cwd: Path, plan: str) -> Path:
-    """計画の記録の保存先（`locations` の `ndf-parallel` の下の、`ndf-files` の `parallel` の `<id>` を計画の名前にしたもの）。"""
-    base = settings_roots.ndf_settings_path(cwd, facts.value("locations", "ndf-parallel", "path"))
-    return base / facts.value("ndf-files", "parallel", "path").replace("<id>", plan)
+    """計画の記録の保存先（`locations` の `ndf-parallel` の下の、`ndf-files` の `parallel` の `<id>` を計画の名前にしたもの）。
+
+    メインディレクトリの下なので、どの worktree から求めても同じで、worktree を片付けても残る。親の保存先は用意し、
+    計画のフォルダは作らない。求められなければ `places.PlaceError`。
+    """
+    return places.prepare("ndf-parallel", cwd) / facts.value("ndf-files", "parallel", "path").replace("<id>", plan)

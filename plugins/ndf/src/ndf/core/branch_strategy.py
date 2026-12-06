@@ -4,6 +4,7 @@
 作る・更新する・移す・消す。工程の部品（worktree の用意・スプリント・リリース・マージ）はこの部品だけを読む。
 
 - 旧い 4 か所にキーが残れば止まり、キーの位置と移行のコマンドを理由に出す（I4。`branch_strategy_legacy`）
+- `.ndf/project.json` に無くした項目が残れば止まり、位置と `ndf settings migrate` を理由に出す（#4882。`contracts.settings_renames`）
 - セクションが無い・スキーマ（`$defs/BranchStrategy`）に落ちるときは止まる。既定値へ倒さない（I3）
 - 組み合わせの規則 R2〜R10 はスキーマの `allOf` が持つ。値の等しさを比べる R1 だけは JSON Schema で書けないので
   `validate` が同じ番号で確かめる
@@ -15,7 +16,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -26,7 +26,10 @@ from jsonschema import Draft202012Validator
 
 from ndf import contracts
 from ndf.adapters.git import Git, GitError
+from ndf.contracts import settings_renames
 from ndf.core import branch_strategy_legacy as legacy
+from ndf.core.canonical_digest import canonical_json as canonical_json
+from ndf.core.canonical_digest import sha256_of
 from ndf.core import json_pointer
 
 SECTION = legacy.SECTION
@@ -202,7 +205,8 @@ def _read_files(read: Callable[[str], Optional[str]]) -> dict[str, dict]:
     return files
 
 
-def _check_files(files: dict[str, dict]) -> Strategy:
+def _check_files(files: dict[str, dict], root: Path) -> Strategy:
+    """読んだ設定の中身を検査して型にする。`root` は移行のコマンドの文に載せるリポジトリの根。"""
     found = legacy.find_legacy(files, legacy.load_moves())
     if found:
         raise StrategyError(legacy.legacy_reason(found, "11"))
@@ -213,6 +217,9 @@ def _check_files(files: dict[str, dict]) -> Strategy:
             f"`{PROJECT}` にセクション `{SECTION}` がありません。`{command} init --kind <種類>`"
             f"（既存のリポジトリは `{command} measure`）で作ってください"
         )
+    removed = settings_renames.legacy_detail("project", project, root)
+    if removed:  # スキーマの検証の前に見る（何を打てばよいかを理由にする）
+        raise StrategyError(removed)
     failed = validate(project[SECTION])
     if failed:
         where = "、".join(f"{f['rule']} `{f['pointer'] or '/'}`" for f in failed)
@@ -222,7 +229,7 @@ def _check_files(files: dict[str, dict]) -> Strategy:
 
 def of_project(project: Mapping[str, Any]) -> Strategy:
     """読み込み済みの `.ndf/project.json` の中身のセクションを、`load` と同じ検査で型にする（ファイルを読まない。#3908）。"""
-    return _check_files({"project": dict(project)})
+    return _check_files({"project": dict(project)}, Path("."))
 
 
 def load(root: Path) -> Strategy:
@@ -236,7 +243,7 @@ def load(root: Path) -> Strategy:
         except (OSError, UnicodeDecodeError) as exc:
             raise StrategyError(f"`{DECL_DIR}/{name}` を読めない（{exc}）", UNREADABLE) from None
 
-    return _check_files(_read_files(read))
+    return _check_files(_read_files(read), Path(root))
 
 
 def load_at_ref(root: Path, ref: str, git: Optional[Git] = None) -> Strategy:
@@ -250,7 +257,7 @@ def load_at_ref(root: Path, ref: str, git: Optional[Git] = None) -> Strategy:
             done = g.attempt("show", f"{ref}:{DECL_DIR}/{name}")
             return done.stdout if done.returncode == 0 else None
 
-        return _check_files(_read_files(read))
+        return _check_files(_read_files(read), Path(root))
     except GitError as exc:
         raise StrategyError(f"ref `{ref}` の設定を読めない（{exc}）", UNREADABLE) from None
 
@@ -274,7 +281,7 @@ def load_at_commit(git: Git, commit: str) -> Strategy:
         except UnicodeDecodeError as exc:
             raise StrategyError(f"`{commit}` の `{DECL_DIR}/{name}` を読めない（{exc}）", UNREADABLE) from None
 
-    return _check_files(_read_files(read))
+    return _check_files(_read_files(read), git.cwd if git.cwd is not None else Path("."))
 
 
 def get(strategy: Strategy, pointer: str) -> Any:
@@ -287,14 +294,9 @@ def get(strategy: Strategy, pointer: str) -> Any:
     return value
 
 
-def canonical_json(value: Any) -> str:
-    """正規化した JSON（キーの昇順・区切りの空白なし）。ハッシュの入力。"""
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-
-
 def digest_of(value: Any) -> str:
     """正規化した JSON の SHA-256（計画のハッシュとスナップショットのハッシュ）。"""
-    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+    return sha256_of(value)
 
 
 def snapshot(strategy: Strategy, source: str) -> dict:

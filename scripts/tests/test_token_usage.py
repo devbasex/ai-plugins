@@ -845,7 +845,7 @@ def test_md_release_axis_alone_keeps_the_released_prs_column(tmp_path, monkeypat
             return [7, 8] if v == "10.16.0" else []
 
         def place(self, prs, end):
-            return types.SimpleNamespace(version="10.16.0", by="changelog")
+            return types.SimpleNamespace(version="10.16.0", by="release_commit")
 
     monkeypatch.setattr(mod.release_map, "load_prs", lambda *_a: [])
     monkeypatch.setattr(mod.release_map.ReleaseMap, "from_repo", classmethod(lambda cls, *_a: FakeMap()))

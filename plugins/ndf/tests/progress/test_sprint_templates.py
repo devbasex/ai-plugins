@@ -264,7 +264,7 @@ def _worktree_plan(repo: Path, plan_path: Path, report: dict, monkeypatch) -> di
     """
     # HEAD は回のキーに入るだけで、出力の伝搬と停止理由に関わらない。git rev-parse を打たずに決まった値を返す
     monkeypatch.setattr(runner, "_head", lambda plan: "0" * 40)
-    inv = runner.prepare(repo / ".git" / "ndf" / "state", plan_path, None, None, repo)
+    inv = runner.prepare(command.store_root_of(repo), plan_path, None, None, repo)
     inv.state_dir.mkdir(parents=True, exist_ok=True)
     checked, outputs, _ = worker_outcome.require_outputs(report, worker_kinds.work_kinds()["worktree"]["outputs"])
     said = worker_outcome.outcome_of("worktree", repo / "result.json", checked, [], {"attempts": 1}, outputs=outputs)

@@ -258,7 +258,7 @@ Issue の報告と要求仕様書から触るファイルと関数を読み、4 
 CI でテストが走るリポジトリでは、手元でテストを走らせず、合否を PR の CI の結果で決める。
 
 1. **定義する。** 手順 0 の解析（設定の書き出し）は、テストの suite（`kind` が `test`）の `ci_jobs` のワークフローのファイルがリポジトリにあれば、`.ndf/project.json` に `test.ci.only: true` を書く。条件を満たさなくなれば解析が書いた値を消す。人が書いた値（`false` を含む）は書き換えない
-2. **手元でテストを走らせない。** 設定があれば、実装と検査のプランは範囲テスト・全体テスト（`test-limited`・`test-all`）を持たない。`ndf route test` は設定から静的解析を選ばないため、静的解析の suite のコマンドを `ndf route test "<静的解析のコマンド>"` の形（コマンドを 1 つの引数として引用符で囲む）で自分で渡す（渡したコマンドはそのまま走るので、テストの suite のコマンドを渡さない）。worker がテストの suite の全体を打つと hook の guard `full-test` が止める。静的解析は手元で走らせる
+2. **手元でテストを走らせない。** 設定があれば、実装と検査のプランは範囲テスト・全体テスト（`test-limited`・`test-all`）を持たない。worker がテストの suite の全体を打つと hook の guard `full-test` が止める。静的解析は、実装のプランが単位の PR の 3 つの push（`push`・`push-reviewed`・`push-fixed`）の前に、設定の `kind: lint` の suite を `ndf route lint` で手元で走らせる。落ちると `lint-fix` の worker が直してから同じ push へ進み、同じ原因の続きが上限を超えるか、suite が時間の上限を 2 回超えると止めて人へ戻す。suite 1 本の上限は `test.lint_suite_seconds`（既定 120 秒）で上げられる。静的解析のコマンドを起動指示や `ndf route test` へ自分で渡さない
 3. **CI の結果を待たずに監視して直す。** プランは `pr` の後・`doc-lint` の後・マージが落ちた後に `ndf ci watch` で CI のテストのチェックを読む。落ちていれば `ci-fix` が直して push し、同じ原因の続きが上限（`contracts/limits/supervise.step-rerun.json`）に当たれば止めて人へ戻す。マージはテストのチェックがすべて現れて通ったときだけ行う
 4. **PR を早く出す。** 設定のあるリポジトリの実装のプランは、実装の直後に Draft の PR を出す（`pr-draft`）。以後の push のたびに CI が走る
 
@@ -418,8 +418,7 @@ conductor がフェーズごとにプランをキューで流す（[references/w
 
 ### 会話をまたいで続ける
 
-**工程は 1 つの context window で通し切らなくてよい。** 判定したモードと通った工程は会話の外へ残るため、
-文脈を捨てても現在地から続けられる。**長い文脈のまま進めると、記録は残っているのに後の工程の判断だけが悪くなる。**
+**工程は 1 つの context window で通し切らなくてよい。** 判定したモードと通った工程は会話の外へ残るため、文脈を捨てても現在地から続けられる。**長い文脈のまま進めると、記録は残っているのに後の工程の判断だけが悪くなる。**
 カットポイント・委譲してよい対象・残量の見方は [references/context-window.md](references/context-window.md) にある。
 
 **conductor は、止められたときに次の工程を始める再開コマンドを出す。**
@@ -431,11 +430,12 @@ conductor がフェーズごとにプランをキューで流す（[references/w
 | 3 層で出す時点 | conductor がフェーズレポート（`## フェーズレポート`）かキューの done を受け取った時点（supervisor とプランは出さない）。`結果: 承認ゲート` なら、承認ゲートの承認とマージの後 |
 | 出す前に行うこと | 書き始める前に `ndf relay context record --event 引継ぎ開始 --work "<課題番号の並び>"` を打ち（hook は打たない。運用上限で止められた後も打てる）、引継ぎ文書（メインディレクトリの `.ndf/handoff/<名>.md`）を作るか更新する。対象の最後の工程（棚卸し。マイルストーンは閉じた後）の後に conductor が消す。規則は [references/handoff.md](references/handoff.md) |
 
+**棚卸しの報告を受けて工程を記録し終えたら、conductor は作業メモのフォルダも消す。** 消す前の確認とコマンドは [references/notes-dir.md](references/notes-dir.md) にある。
+
 出す時点・アナウンス・新しい会話が状態を戻す手順は、`context-window.md` の「新しい会話で戻す」にある。
 
 **カットポイントの再起動はラッパーが自動で行う（Claude Code だけ）。** 利用者が `claude` と打つと alias がラッパーを挟む。
-ラッパーは conductor が出した `ndf-next` のブロックを拾い、`/exit`・プラグインの更新・次のセッションの起動を行う。
-始め方・止め方・上限は [references/relay.md](references/relay.md)、利用上限でのアカウントの切り替えは [references/relay-accounts.md](references/relay-accounts.md)、バックグラウンドの作業が残る間の待ち方は [references/relay-background.md](references/relay-background.md) にある。
+ラッパーは conductor が出した `ndf-next` のブロックを拾い、`/exit`・プラグインの更新・次のセッションの起動を行う。始め方・止め方・上限は [references/relay.md](references/relay.md)、利用上限でのアカウントの切り替えは [references/relay-accounts.md](references/relay-accounts.md)、バックグラウンドの作業が残る間の待ち方は [references/relay-background.md](references/relay-background.md) にある。
 **ブロックの前に次の Bash を 1 回実行し、結果の `summary`（アナウンス）をブロックの直前へそのままコピーする**（運用上限で止められた後は打たない。guard が止める）。
 `metrics.inside` が偽か失敗ならラッパーの外である（書き方は `context-window.md` の「新しい会話で戻す」）。
 

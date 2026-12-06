@@ -7,7 +7,9 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 import settings_legacy as legacy
+from strategy_fixture import section
 from ndf import contracts
 from ndf.contracts import settings_renames
 from ndf.core import branch_strategy_legacy
@@ -32,8 +34,20 @@ def _has(schema: dict[str, Any], pointer: str) -> bool:
 
 def test_rename_table_matches_the_schemas():
     rows = renames.load()
-    assert [r.id for r in rows] == ["mvv-validation", "mvv-validation-result", "mvv-validation-checked-at"]
+    assert [r.id for r in rows] == [
+        "mvv-validation",
+        "mvv-validation-result",
+        "mvv-validation-checked-at",
+        "release-changelog",
+        "project-changelog-heading",
+        "review-limits-rounds",
+        "instructions-released-changelog",
+    ]
     for r in rows:
+        if r.new is None:
+            # 条件つきで消す行は、キー自体は新しいスキーマに残る（消すのは条件の値を持つ中身だけ）
+            assert _has(_schema(r.file), r.old) is bool(r.when), r.old
+            continue
         assert r.old != r.new
         assert renames.tokens(r.old)[:-1] == renames.tokens(r.new)[:-1]
         assert _has(_schema(r.file), r.new), r.new
@@ -113,3 +127,61 @@ def test_legacy_detail_names_every_key_and_the_command(tmp_path: Path):
     assert ".ndf/mvv.json" in text and "/versions/1/validation" in text and f"ndf settings migrate --root {tmp_path}" in text
     new, _ = renames.migrate("mvv", legacy.mvv(1))
     assert renames.legacy_detail("mvv", new, tmp_path) is None
+
+
+# --- 消す行（#4882。受け入れ条件 13・14）-----------------------------------------------
+
+CHANGELOG_RELEASED = {"source": "changelog", "path": "CHANGELOG.md", "pattern": "^## (?P<version>.+)$"}
+TAGS_RELEASED = {"source": "tags", "pattern": "^v(?P<version>.+)$"}
+
+
+def _removed_settings() -> dict[str, tuple[dict[str, Any], str]]:
+    """無くした項目を持つ設定（ID → (中身, 項目の位置)）。ほかの中身は新しいスキーマに通る。"""
+    project = {"version": 1, "branch_strategy": section("plugin")}
+    project["branch_strategy"]["release"]["changelog_heading"] = "## [{version}] - {date}"
+    return {
+        "release": ({"version": 1, "changelog": "CHANGELOG.md"}, "/changelog"),
+        "project": (project, "/branch_strategy/release/changelog_heading"),
+        "instructions": ({"version": 1, "files": ["AGENTS.md"], "released": dict(CHANGELOG_RELEASED)}, "/released"),
+    }
+
+
+def _errors(file: str, data: dict[str, Any]) -> list[str]:
+    return contracts.schema_errors(data, contracts.schema_path(f"ndf-settings/{file}"))
+
+
+@pytest.mark.parametrize("file", ["release", "project", "instructions"])
+def test_issue_4882_removed_settings_fail_the_schema_and_migrate_removes_them(file: str):
+    data, pointer = _removed_settings()[file]
+    assert _errors(file, data)
+    before = copy.deepcopy(data)
+    got, patch = renames.migrate(file, data)
+    assert data == before
+    assert [(op["op"], op["path"]) for op in patch] == [("test", pointer), ("remove", pointer)]
+    assert _errors(file, got) == []
+    assert renames.legacy_keys(file, got) == []
+    assert [(k.old, k.new) for k in renames.legacy_keys(file, data)] == [(pointer, None)]
+
+
+@pytest.mark.parametrize("file", ["release", "project", "instructions"])
+def test_issue_4882_legacy_detail_says_the_key_is_removed(file: str, tmp_path: Path):
+    data, pointer = _removed_settings()[file]
+    text = renames.legacy_detail(file, data, tmp_path)
+    assert text is not None
+    assert f"{pointer} は消す" in text and "None" not in text
+    assert f".ndf/{file}.json" in text and f"ndf settings migrate --root {tmp_path}" in text
+
+
+def test_issue_4882_released_from_tags_is_kept():
+    data = {"version": 1, "released": dict(TAGS_RELEASED)}
+    assert _errors("instructions", data) == []
+    assert renames.legacy_keys("instructions", data) == []
+    assert renames.migrate("instructions", data) == (data, [])
+
+
+def test_issue_4882_the_two_kinds_of_removal_rows_are_told_apart():
+    rows = {r["id"]: r for r in contracts.load_json(settings_renames.TABLE)["rows"]}
+    moved, dropped = rows["worktree-flow"], rows["release-changelog"]
+    assert settings_renames.removes(moved) and not settings_renames.drops_in_place(moved)
+    assert settings_renames.drops_in_place(dropped) and not settings_renames.removes(dropped)
+    assert settings_renames.renames_in_place(dropped) and not settings_renames.renames_in_place(moved)

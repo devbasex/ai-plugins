@@ -50,13 +50,8 @@
         "source": {
           "type": "string",
           "enum": [
-            "changelog",
             "tags"
           ]
-        },
-        "path": {
-          "type": "string",
-          "description": "changelog のときの文書。根の中に収まること"
         },
         "pattern": {
           "type": "string"

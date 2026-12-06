@@ -81,7 +81,16 @@ def _create(st, doc):
 
 
 def _notice(st, pid, reorderable):
-    body = {"kind": rules.TOUCHES_OVERLAP, "lane": "a", "lanes": ["a", "b"], "rows": ["r1", "r1"], "reorderable": reorderable}
+    body = {
+        "kind": rules.TOUCHES_OVERLAP,
+        "lane": "a",
+        "row": "r1",
+        "with": {"plan": "p6", "lane": "b", "row": "r1"},
+        "lanes": ["a", "b"],
+        "rows": ["r1", "r1"],
+        "design_files": ["src/a/x.py"],
+        "reorderable": reorderable,
+    }
     with store.transaction(st) as conn:
         return plan.open_request(conn, pid, body, "触る場所が重なった", "workflow")
 

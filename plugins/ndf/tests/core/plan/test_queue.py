@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ndf.core.plan.queue_decide import Queued, blocked_reason, contains, overlaps, resume_prelude, waves
+from ndf.core.plan.queue_decide import Queued, blocked_reason, contains, overlaps, resume_prelude, split_symbol, waves
 
 
 def test_blocked_reason_is_none_when_every_dep_is_ok():
@@ -79,3 +79,34 @@ def test_waves_put_disjoint_plans_together_and_respect_needs():
         Queued("d", ("docs/d.md",), needs=("b",)),
     ]
     assert waves(items) == [["a", "b"], ["c", "d"]]
+
+
+@pytest.mark.parametrize(
+    "a,b,expected",
+    [
+        ("a.py::f", "a.py::g", False),
+        ("a.py::f", "a.py::f", True),
+        ("a.py::C", "a.py::C.m", True),
+        ("a.py::C.m", "a.py::C", True),
+        ("a.py::C", "a.py::Cx", False),
+        ("a.py", "a.py::f", True),
+        ("a.py::", "a.py::f", True),
+        ("./src/a.py::f", "src/a.py::f", True),
+        ("a.py::f", "b.py::f", False),
+        ("tests/", "tests/::f", False),
+    ],
+)
+def test_values_with_names_overlap_only_when_the_names_cross(a, b, expected):
+    assert contains(a, b) is expected
+    assert contains(b, a) is expected
+
+
+def test_split_symbol_cuts_at_the_first_separator():
+    assert split_symbol("a.py::C.m") == ("a.py", "C.m")
+    assert split_symbol("a.py::") == ("a.py", None)
+    assert split_symbol("a.py") == ("a.py", None)
+
+
+def test_two_plans_changing_separate_functions_of_one_file_share_a_wave():
+    items = [Queued("a", ("m.py::f",)), Queued("b", ("m.py::g",)), Queued("c", ("m.py",))]
+    assert waves(items) == [["a", "b"], ["c"]]

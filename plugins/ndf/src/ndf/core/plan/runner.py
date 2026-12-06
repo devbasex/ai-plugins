@@ -26,7 +26,7 @@ import logging
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -34,7 +34,7 @@ from ndf import cli, identity
 from ndf.adapters import claude_choice, git
 from ndf.contracts import chosen, limits, result, routing, worker_kinds, worker_paths
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
-from ndf.core import actors, durable, durable_locks, loop
+from ndf.core import actors, durable, durable_locks, loop, places
 from ndf.core.plan import assemble_decide, model, queue_decide, steps, transition_decide
 from ndf.core.plan.files import read_json, write_json
 from ndf.core.plan.records import (
@@ -66,8 +66,8 @@ RUN_FILE = "run.json"
 # 状態の保存先を 1 つの `next` に限るロック（回を選ぶ・ステップの子を打つ間）
 PLAN_LOCK = "plan.lock"
 RESULTS_DIR = "results"
-# 差し込み `{work_base}` の保存先（状態の保存先の隣。git の共通ディレクトリの中で、リポジトリと同じボリュームにある）
-WORK_DIR = "work"
+# `run.json` の `paths`: 要約とオーナーの名前を旧位置の形で求める実行（`legacy`）か、今の位置のまま求める実行（`current`）
+LEGACY_PATHS, CURRENT_PATHS = "legacy", "current"
 WAITING_PREFIX = "waiting-"
 # 承認待ちへの回答の記録と、承認待ちで止まったステップの提示の識別子の写しの保存先（状態の保存先の下）
 ANSWERS_DIR = "answer-records"
@@ -77,6 +77,9 @@ WAITING_FLAG = "--waiting"
 # 承認待ちのステップの提示の写しの欄（提示の識別子・承認資料のパス・本番へ反映され得るか）
 SHOWN_KEYS = ("presented_id", "presentation_path", "production")
 PRESENTED_FLAG = "--presented"
+# 止まった回の打ち直しで、その回の識別子を渡す引数（PR 5191 の指摘 r4-2）
+AFTER_FLAG = "--after"
+AFTER_HELP = "止まった回の識別子。停止結果の next が持つ。前の回がこの回なら新しい回を始め、既に新しい回へ進んでいればその回を続ける"
 # 旧い形の目印で、同じ回の提示を確かめられなかったことを示すキー（`read_marker` が足す。目印のファイルには書かない）
 UNCONFIRMED = "unconfirmed"
 TOPIC_ANSWER = "gate-answer"
@@ -93,10 +96,15 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class RunOptions:
-    """`prepare` の選択肢。`sets` は呼び手が足す差し込みの値、`fresh` は前の回に戻らず新しい回を選ぶ（#1592）。"""
+    """`prepare` の選択肢。`sets` は呼び手が足す差し込みの値、`fresh` は前の回に戻らず新しい回を選ぶ（#1592）。
+
+    `after` は止まった回の識別子（`run_id`）。前の回がその回なら新しい回を選び、既に別の回へ進んでいればその回を選ぶ
+    （停止結果の `next` を再送しても回を増やさない。PR 5191 の指摘 r4-2）。
+    """
 
     sets: Mapping[str, str] = field(default_factory=dict)
     fresh: bool = False
+    after: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -114,6 +122,8 @@ class Invocation:
     values: dict[str, str] = field(default_factory=dict)
     again: tuple[str, ...] = ()
     digest: str = ""
+    paths: str = CURRENT_PATHS
+    pair: Optional[Any] = None
 
     @property
     def run_id(self) -> str:
@@ -143,7 +153,7 @@ def _pick_shown(source: dict[str, Any]) -> dict[str, Any]:
     return {k: source.get(k) for k in SHOWN_KEYS}
 
 
-def read_marker(state_dir: Path, run: str) -> Optional[dict[str, Any]]:
+def read_marker(state_dir: Path, run: str, pair: Optional[Any] = None) -> Optional[dict[str, Any]]:
     """回 `run` の承認の回答を待つ目印。無ければ None。
 
     回の id か提示の写しを持たない旧い形の目印（この形より前のバージョンが書いた目印）は、目印のファイルの回 `run` で補う。
@@ -162,7 +172,7 @@ def read_marker(state_dir: Path, run: str) -> Optional[dict[str, Any]]:
             marker = {**marker, "shown": _pick_shown(saved)}
         else:
             marker = {**marker, "shown": {}, UNCONFIRMED: True}
-    return marker
+    return places.relocated(marker, pair)
 
 
 def is_unconfirmed(marker: dict[str, Any]) -> bool:
@@ -185,9 +195,9 @@ def step_presented_path(state_dir: Path, step: str) -> Path:
     return state_dir / PRESENTED_DIR / f"{step}.json"
 
 
-def stored_result(state_dir: Path, run: str) -> Optional[dict[str, Any]]:
+def stored_result(state_dir: Path, run: str, pair: Optional[Any] = None) -> Optional[dict[str, Any]]:
     """回 `run`（キーの名前）の結果のバックアップ（今の形）。終わっていなければ None、新しいバージョンなら `InternalError`。"""
-    return read_result(result_path(state_dir, run))
+    return places.relocated(read_result(result_path(state_dir, run)), pair)
 
 
 # --- 耐久ワークフロー ---------------------------------------------------------------------
@@ -479,6 +489,37 @@ def _merge_values(base: dict[str, str], sets: Mapping[str, str]) -> dict[str, st
     return {**base, **sets}
 
 
+def _paths_kind(record: Optional[dict[str, Any]], moved: bool) -> str:
+    """要約とオーナーの名前を求める形。前のバージョンが書いた `run.json`（`paths` が無い）は、移し替えた後も旧位置の形にする。"""
+    if not moved or record is None:
+        return CURRENT_PATHS
+    return CURRENT_PATHS if "paths" in record and record["paths"] == CURRENT_PATHS else LEGACY_PATHS
+
+
+def _previous_record(state_dir: Path) -> Optional[dict[str, Any]]:
+    """前の回の記録（`run.json`）。"""
+    return read_json(state_dir / RUN_FILE)
+
+
+def _path_shape(record: Optional[dict[str, Any]], pair: Optional[Any]) -> tuple[str, Optional[Any]]:
+    """パスの形（`paths`）と、要約とオーナーの名前を旧位置の形にする組（今の位置のまま求めるなら None）。"""
+    paths = _paths_kind(record, pair is not None)
+    return paths, pair if paths == LEGACY_PATHS else None
+
+
+def _digest_of(plan: model.Plan, sets: Mapping[str, str], before: Optional[Any]) -> str:
+    """実行の要約。`before` があれば旧位置の形のプランと差し込みの値から求める。"""
+    return assemble_decide.run_digest(replace(plan, raw=places.as_recorded(plan.raw, before)).digest(), places.as_recorded(sets, before))
+
+
+def _select_run(
+    root: Path, record: Optional[dict[str, Any]], run: assemble_decide.RunPlan, head: Optional[str], fresh: bool
+) -> assemble_decide.RunChoice:
+    """前の回の記録と耐久の記録の保存先から、続ける回か新しい回を選ぶ。"""
+    finished = record is not None and _finished(root, record["key"])
+    return assemble_decide.choose_run(record, run, head, finished, fresh=fresh, taken=lambda key: _recorded_key(root, key))
+
+
 def prepare(
     root: Path,
     plan_path: Path,
@@ -490,33 +531,35 @@ def prepare(
     """プランを読み、状態の保存先・キー・差し込みの値を決める。誤りは `model.PlanError`（開始点の誤りを含む）。
 
     `options.sets` は呼び手が足す差し込みの値（キューの `{queue_prs}` など）。決まった名前（`state_dir` など）は上書きできない。
-    `{work_base}` はステップが作業ディレクトリを作る保存先。`/tmp` でなくリポジトリと同じボリューム（git の共通ディレクトリの
-    中）に置き、Docker のデーモンがホストにある環境（DooD）でも compose の bind mount から見える（#2933）
+    `{work_base}` はステップが作業ディレクトリを作る保存先（表の行 `cross-work`）。`/tmp` でなくリポジトリと同じボリューム
+    （メインディレクトリの中）に置き、Docker のデーモンがホストにある環境（DooD）でも compose の bind mount から見える（#2933）
+    前のバージョンの記録を移したリポジトリでは、引数の旧位置のパスを新しい位置にし、前のバージョンから使っている状態の
+    保存先の要約とオーナーの名前だけを旧位置の形で求める（途中の回を同じキーで回復する。#4244）
     `options.fresh` は前の回に戻らず、耐久の記録の保存先に無い番号の回を選ぶ（#1592）。打ち直しの引数（`again`）には入れず、
     承認の回答はその回へ届く
     """
     opts = options if options is not None else RunOptions()
-    sets = dict(opts.sets)
+    pair = places.read_pair(cwd)
+    sets = places.relocated(dict(opts.sets), pair)
     plan = model.load(plan_path)
-    digest = assemble_decide.run_digest(plan.digest(), sets)
     if start is not None and start not in plan.order and start not in routing.PLAN_TARGETS:
         raise model.PlanError(f"{plan.name} に {start} は無い")
-    sdir = resolve_state_dir(plan_path, state_dir, plan, cwd)
+    sdir = Path(places.relocated(resolve_state_dir(plan_path, state_dir, plan, cwd).as_posix(), pair))
     head = _head(plan)
-    record = read_json(sdir / RUN_FILE)
-    finished = record is not None and _finished(root, record["key"])
-    choice = assemble_decide.choose_run(
-        record,
-        assemble_decide.RunPlan(plan.name, digest, start),
-        head,
-        finished,
-        fresh=opts.fresh,
-        taken=lambda key: _recorded_key(root, key),
-    )
+    record = _previous_record(sdir)
+    paths, before = _path_shape(record, pair)
+    digest = _digest_of(plan, sets, before)
+    restart = opts.after is not None and (record is None or durable.run_name(record["key"]) == opts.after)
+    choice = _select_run(root, record, assemble_decide.RunPlan(plan.name, digest, start), head, opts.fresh or restart)
     abs_plan = (cwd / plan_path) if not plan_path.is_absolute() else plan_path
-    values = _merge_values(_base_values(plan, sdir, abs_plan, root.parent / WORK_DIR), sets)
-    again = _again(abs_plan, start, state_dir, sets)
-    return Invocation(abs_plan, plan, start, _prelude(plan, start), sdir, choice.key, choice.round_no, head, values, again, digest)
+    base = _base_values(plan, sdir, abs_plan, places.prepare("cross-work", cwd))
+    base["owner"] = assemble_decide.owner_of(plan.name, places.as_recorded(str(sdir), before))
+    values = _merge_values(base, sets)
+    again = _again(abs_plan, start, places.relocated(state_dir, pair), sets)
+    prelude = _prelude(plan, start)
+    return Invocation(
+        abs_plan, plan, start, prelude, sdir, choice.key, choice.round_no, head, values, again, digest, paths=paths, pair=pair
+    )
 
 
 # --- 実行の回 -----------------------------------------------------------------------------
@@ -675,11 +718,11 @@ def _record_answer(inv: Invocation, baseline: dict[str, Any], answer: str, by: s
 
 def _spec(inv: Invocation) -> dict[str, Any]:
     return {
-        "plan": dict(inv.plan.raw),
+        "plan": places.relocated(dict(inv.plan.raw), inv.pair),
         "start": inv.start,
         "prelude": list(inv.prelude),
         "state_dir": str(inv.state_dir),
-        "values": inv.values,
+        "values": places.relocated(inv.values, inv.pair),
         "waiting": str(inv.waiting_path),
         "routes": _routes(inv),
         "progress": str(inv.state_dir / PROGRESS_FILE),
@@ -694,7 +737,15 @@ def _record_run(inv: Invocation, end_head: Optional[str] = None) -> None:
     heads += [h for h in (inv.head, end_head) if h is not None and h not in heads]
     write_json(
         path,
-        {"key": inv.key, "name": inv.plan.name, "digest": inv.digest, "start": inv.start, "round": inv.round_no, "heads": heads},
+        {
+            "key": inv.key,
+            "name": inv.plan.name,
+            "digest": inv.digest,
+            "start": inv.start,
+            "round": inv.round_no,
+            "heads": heads,
+            "paths": inv.paths,
+        },
     )
 
 
@@ -704,7 +755,7 @@ def _watch(inv: Invocation, baseline: Optional[dict[str, Any]]) -> tuple[str, Op
     while True:
         if durable.status(inv.workflow_id) not in durable.WAITING:
             return "done", None
-        marker = read_marker(inv.state_dir, inv.run_id)
+        marker = read_marker(inv.state_dir, inv.run_id, inv.pair)
         if marker is not None and marker != baseline:
             return GATE, marker
         time.sleep(interval)
@@ -781,6 +832,24 @@ def _finished_result(inv: Invocation, rec: _FinalRecords) -> dict[str, Any]:
     return result.result(TOOL, OK, f"{inv.plan.name} が終わった", rec.items, rec.metrics, **rec.shared)
 
 
+def _resume_of(plan: model.Plan, last: str) -> str:
+    """止まったステップ `last` の打ち直しを始めるステップ（`resume` があればそれ、無ければ `last`。PR 5191 の指摘 r2-4）。"""
+    step = plan.step(last)
+    return step.resume if step is not None and step.resume is not None else last
+
+
+def _restart_of(inv: Invocation, last: str) -> dict[str, Any]:
+    """止まった回の打ち直し（`next`）。始めるステップが今回の開始点と同じなら、この回の識別子を `--after` で添える。
+
+    開始点と head が同じだと、`choose_run` は終わった回を選び、前の停止結果を返すだけになる（終わった結果の再表示）。
+    停止からの打ち直しは検査を流し直すので、前の回がこの回なら新しい回を選ばせる（PR 5191 の指摘 r3-2・r3-3）。
+    `--fresh` と違い、同じ `next` を再送したときは最初の再送で始めた回へ戻る（PR 5191 の指摘 r4-2）。
+    """
+    start = _resume_of(inv.plan, last)
+    after = [AFTER_FLAG, inv.run_id] if start == inv.start else []
+    return result.command(TOOL, "next", *_with_start(inv.again, start), *after)
+
+
 def _result_of(inv: Invocation, final: Optional[dict[str, Any]], status: Optional[str], rec: _FinalRecords) -> dict[str, Any]:
     """終わった回の結果を組む（状態の保存先を読まない）。耐久ワークフローが例外で終わったときは unknown で止まる。"""
     items, metrics, shared = rec.items, rec.metrics, rec.shared
@@ -791,7 +860,7 @@ def _result_of(inv: Invocation, final: Optional[dict[str, Any]], status: Optiona
         return _finished_result(inv, rec)
     if final["status"] == STOPPED:
         items = [{**items[0], "step": final["last"]}, *items[1:]]
-        again = result.command(TOOL, "next", *_with_start(inv.again, final["last"])) if final["last"] else None
+        again = _restart_of(inv, final["last"]) if final["last"] else None
         gaps = _stop_gaps(inv, final, rec)
         detail = final["detail"]
         if final["last"] in rec.step_gaps:
@@ -824,7 +893,7 @@ def final_result(inv: Invocation, final: Optional[dict[str, Any]], status: Optio
 
 
 def _stored(inv: Invocation) -> dict[str, Any]:
-    found = stored_result(inv.state_dir, inv.run_id)
+    found = stored_result(inv.state_dir, inv.run_id, inv.pair)
     if found is not None:
         return found
     items = [_run_item(inv)]
@@ -860,14 +929,14 @@ def advance(
     if _finished(root, inv.key):
         return _stored(inv)
     try:
-        worker_kinds.hand_plan_values(inv.state_dir, inv.plan.raw)
+        worker_kinds.hand_plan_values(inv.state_dir, places.relocated(inv.plan.raw, inv.pair))
     except (OSError, worker_paths.EntryError) as exc:
         detail = f"{inv.plan.name} の worker の入力を保存先 {inv.state_dir} の {worker_kinds.VALUES_FILE} へ書けない: {exc}"
         return result.stopped(TOOL, "precondition", detail)
     _record_run(inv)
     with durable.session(root, inv.key, url):
         status = durable.status(inv.workflow_id)
-        baseline = read_marker(inv.state_dir, inv.run_id)
+        baseline = read_marker(inv.state_dir, inv.run_id, inv.pair)
         if status is None:
             durable.spawn(plan_workflow, inv.workflow_id, _spec(inv))
         elif reply is not None:

@@ -143,7 +143,7 @@ def no_git(tmp_path, monkeypatch, detached, no_wait_no_child):
     monkeypatch.chdir(work)
     root = tmp_path / "store"
     monkeypatch.setattr(command, "store_root_of", lambda _cwd: root)
-    monkeypatch.setattr(command, "repo_id", lambda _cwd, _root: "https://example.invalid/o/work")
+    monkeypatch.setattr(command, "repo_id", lambda _cwd: "https://example.invalid/o/work")
 
     def probes(repo, name):
         return liveness.Probes(functools.partial(launch.wrapper_name, repo, name), lambda: {}, lambda _sid: None)
@@ -272,7 +272,14 @@ def fake_launch_lane(monkeypatch, tmp_path):
         monkeypatch.setattr(launch, "installed_entry", chosen)
         monkeypatch.setattr(launch, "replace", replace)
         monkeypatch.setattr(launch, "wrappers", wrappers)
-        spec = {"repo": "o/r", "plan": "p6", "cwd": str(tmp_path), "plan_id": "plan:own"}
+        spec = {
+            "repo": "o/r",
+            "plan": "p6",
+            "cwd": str(tmp_path),
+            "plan_id": "plan:own",
+            "root": str(tmp_path / "store"),
+            "url": f"sqlite:///{tmp_path}/state.db",
+        }
 
         def launch_with(how, *results, cap):
             named_cap.write(identity.load().state_dir, cap)

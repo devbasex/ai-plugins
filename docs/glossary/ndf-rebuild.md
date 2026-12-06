@@ -10,10 +10,12 @@
 | プラグインの入れ替え | — | 作り直した `plugins/ndf-next/` を 1 本の PR で `plugins/ndf/` へ `git mv` し、名前とバージョンを替えること。取得元とプラグイン名は変えない。「入れ替え」と略す | — | — | `docs/specifications/ndf-rebuild-libraries.md` |
 | 旧いプラグイン | — | #1142 の作り直しの前から配っている NDF のプラグイン（`plugins/ndf/`）。作り直した `plugins/ndf-next/` と区別して呼ぶ | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
 | 機能の対応表 | — | 旧いプラグインの機能 1 つを 1 行に持ち、ルートの子・作らない理由・試走の結果を持つ表。保存先は NDF 自身の開発の `scripts/ndf-next-parity/parity/features.json` で、ndf-next のリリース対象に置かない | — | — | `docs/specifications/ndf-next-repo-neutral-defaults.md` |
-| 子の表 | — | #1142 の作り直しの子の Issue を、記号ごとに番号・サブパッケージ・先に要る子・順番・レーン・閉じたかで持ち、共有の表の書き込み元も持つ表（`plugins/ndf/src/ndf/checks/children.json`）。この表が SSOT である | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
+| 実地の結果 | — | NDF を導入した環境で実際の Issue の作業か検証の手順に使ったときに、機能が通った・落ちた・未実行（実行して確かめていない）のどれだったか。CI のテストと入れ替えの前の試走の結果は含まない | — | — | — |
+| 実地の記録 | — | 実地の結果を、対象・バージョン・レーン・根拠とともに 1 件ずつ足していく記録。保存先は NDF 自身の開発の `scripts/ndf-next-parity/parity/field/records/` | — | — | — |
+| 子の表 | — | #1142 の作り直しの子の Issue を、記号ごとに番号・サブパッケージ・先に必要な子・順番・レーン・閉じたかで持ち、共有の表の書き込み元も持つ表（`plugins/ndf/src/ndf/checks/children.json`）。この表が SSOT である | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
 | 入れ替えの前の試走 | — | プラグインの入れ替え（S2 #3304）の前に、`plugins/ndf-next/` だけを読む起動でスプリントを流し、機能の対応表の行ごとに機能が届くかを確かめること（T2 #3411） | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
 | 移す | — | 旧いプラグインの関数の振る舞い（入力・判定・書くファイルの保存先と形）を変えずに、新しいプラグインのモジュールへ書き直すこと。旧いプラグインのファイルは変えない | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
-| 旧い保存先 | — | 10 系の NDF（今の `plugins/ndf/`）が状態を書く保存先（14 種）。プラグイン名を含む保存先（`~/.local/state/ndf`・`.git/ndf/state`・`~/.claude/ndf/relay.py` など）が新しい NDF の保存先と同じパスになるのは、入れ替えでプラグイン名が `ndf` になった後である。リポジトリの `.ndf/` のように名前を含まない保存先は、入れ替えの前から新しい NDF と同じパスを使う。同じパスになることと退避することは別で、新しい NDF が最初の起動で退避するのは状態のホーム（`~/.local/state/ndf`）とチェックアウトの保存先（`.git/ndf/state`）の 2 つだけである。ほかの重なる保存先（共有の設定ディレクトリの `relay.py`・statusline、リポジトリの `.ndf/`）は退避せずに扱いの規則に従う | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
+| 旧い保存先 | — | 10 系の NDF（今の `plugins/ndf/`）が状態を書く保存先（14 種）。プラグイン名を含む保存先（`~/.local/state/ndf`・`.git/ndf/state`・`~/.claude/ndf/relay.py` など）が新しい NDF の保存先と同じパスになるのは、入れ替えでプラグイン名が `ndf` になった後である。リポジトリの `.ndf/` のように名前を含まない保存先は、入れ替えの前から新しい NDF と同じパスを使う。同じパスになることと退避することは別で、新しい NDF が最初の起動で退避するのは状態のホーム（`~/.local/state/ndf`）とチェックアウトの保存先の 2 つだけである。チェックアウトの保存先は、この退避の時点では `.git/ndf/state` で、後に `.ndf/var/state` へ移した。ほかの重なる保存先（共有の設定ディレクトリの `relay.py`・statusline、リポジトリの `.ndf/`）は退避せずに扱いの規則に従う | — | — | `docs/specifications/ndf-next-closed-children-subcommands.md` |
 | 新しいプラグイン | — | 入れ替えまでの間、`plugins/ndf-next/` に作る作り直しの側のプラグイン。開発の間の名前は `ndf-next` | — | — | `docs/specifications/ndf-rebuild.md` |
 | 文書のルート | — | プラグインの入れ替えで中身や参照が古くなる文書ごとに決めた、扱い（そのまま移す・書き直す・固定の URL へ向ける・archive へ移す）とオーナーの子と時期 | — | — | — |
 | 入れ替えの起点のコミット | — | 入れ替えの PR が分かれた main のコミット（git merge-base origin/main HEAD）。今のプラグインがそのまま残り、入れ替えで切れるリンクの書き換え先の固定の URL に使う | — | — | `docs/specifications/ndf-rebuild.md` |
@@ -22,7 +24,7 @@
 | 初期構成 | — | 新しいディレクトリに最初に置く `plugin.json`・依存の lock・エントリポイント・CI のジョブ・テストの保存先（#1142 の子 X0）。スケルトン（SKILL.md の bash）とは別 | — | — | `docs/specifications/ndf-rebuild.md` |
 | レビューの項目 | — | 設計レビューの Issue の本文（進行のセクションより前）にある、取り消し線の無いチェックボックスの行 1 つ（#1142 の作り直し） | — | — | `docs/specifications/ndf-rebuild.md` |
 | ルートの表 | — | レビューの項目ごとに、ルートの子・順番・新設か追補か・要求の行を持つ 1 つの表（#1142 の作り直し） | — | — | `docs/specifications/ndf-rebuild.md` |
-| 追補の単位 | — | 閉じた子へ足す作業を、元の子の名前に + を付けて別の子にしたもの（例: X1+） | — | — | `docs/specifications/ndf-rebuild-review-scope.md` |
+| 追加の子 Issue | — | 閉じた子へ足す作業を、元の子の名前に + を付けて別の子にしたもの（例: X1+） | 追補の単位 | — | `docs/specifications/ndf-rebuild-review-scope.md` |
 | 要求の行 | — | #1142 の要求仕様の行番号か受け入れ条件の番号。レビューの項目の根拠になる | — | — | `docs/specifications/ndf-rebuild-review-scope.md` |
 | 目的の物差し | — | 作り直しの目的（AI の判断をスクリプトへ移す・使用量を減らす）を測るスクリプトと規則 | — | — | `docs/specifications/ndf-rebuild-review-scope.md` |
 | 選択の記録 | — | ルートを選ぶたびに 1 行残す事象。選んだ主体（スクリプト・conductor・人）・規則の番号・ルートを持ち、目的の物差しが数える（#1142 の作り直し） | — | — | `docs/specifications/ndf-rebuild-measure.md` |

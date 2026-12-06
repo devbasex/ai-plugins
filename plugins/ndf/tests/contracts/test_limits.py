@@ -93,6 +93,8 @@ _SCHEMA_VALUE_KEYS = (
     "count",
     "requeue",
     "binding_seconds",
+    "earlier_removals",
+    "files_retries",
     "retry",
     "reopen",
     "listed_seconds",
@@ -120,6 +122,10 @@ _SCHEMA_VALUE_KEYS = (
     "ratio",
     "calls",
     "start",
+    "fetches",
+    "pages",
+    "skew",
+    "peer_wait",
 )
 # 数でない値（`hook.stop-wait.judge` の model・runtimes・auth_markers・endpoint と `samples.fetch` の peers と `cache.*` の ratios・versions）。
 # `limits.value` では引かない

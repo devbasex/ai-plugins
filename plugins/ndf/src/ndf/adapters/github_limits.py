@@ -16,15 +16,19 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from http import HTTPStatus
 from typing import Any, NamedTuple, Optional
 
 import httpx
+from githubkit import GitHub as Client
 from githubkit.exception import GitHubException, RateLimitExceeded, RequestError, RequestFailed, SecondaryRateLimitExceeded
 from githubkit.retry import RETRY_DEFAULT, RetryOption
+from githubkit.throttling import BaseThrottler
 
 from ndf.adapters import write_gate
 from ndf.adapters.write_gate import WriteGate
@@ -287,6 +291,46 @@ def client_options(gate: Optional[WriteGate], remaining: Optional[Callable[[], f
     throttler = gate if remaining is None else gate.within(remaining)
     hooks = {"event_hooks": {"response": [watcher(gate)]}, "async_event_hooks": {"response": [async_watcher(gate)]}}
     return {"throttler": throttler, **hooks}
+
+
+class _ThenCall(BaseThrottler):
+    """順番を `inner` で取った後、送る直前に `call` を呼ぶ throttler（`once_client`）。`call` が例外を出せば、要求を送らずに出る。
+    そのときは順番に `write_gate.Unsent` で知らせて予約を取り消させ（送らなかった試行で次の書き込みの間隔を延ばさない）、
+    呼び手へは `call` の出した例外をそのまま返す。"""
+
+    def __init__(self, inner: BaseThrottler, call: Callable[[], None]) -> None:
+        self.inner, self.call = inner, call
+
+    def _call(self) -> None:
+        try:
+            self.call()
+        except Exception as exc:  # noqa: BLE001 ネットワーク: 送らずに出る理由はどの例外でも、予約を取り消してから元の例外へ戻す
+            raise write_gate.Unsent(exc) from None
+
+    @contextmanager
+    def acquire(self, request: httpx.Request) -> Iterator[None]:
+        try:
+            with self.inner.acquire(request):
+                self._call()
+                yield
+        except write_gate.Unsent as unsent:
+            raise unsent.cause from None
+
+    @asynccontextmanager
+    async def async_acquire(self, request: httpx.Request) -> AsyncIterator[None]:
+        try:
+            async with self.inner.async_acquire(request):
+                self._call()
+                yield
+        except write_gate.Unsent as unsent:
+            raise unsent.cause from None
+
+
+def once_client(api: Client, before_send: Callable[[], None]) -> Client:
+    """`api` と同じ設定で、失敗（5xx・上限）を再試行で送り直さず、書き込みの順番（throttler）を取った後・送る直前に `before_send` を
+    呼ぶクライアント。結果の分からない書き込みを、呼び手が今の状態を読み直して確かめるときに使う（#5099 の r2-3）。"""
+    config = dataclasses.replace(api.config, throttler=_ThenCall(api.config.throttler, before_send), auto_retry=None)
+    return type(api)(api.auth, config=config)
 
 
 class RetryWithin:

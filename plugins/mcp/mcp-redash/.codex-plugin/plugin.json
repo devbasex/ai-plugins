@@ -1,6 +1,6 @@
 {
   "name": "mcp-redash",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Redash MCP server with multi-environment support (arbitrary suffix)",
   "author": {
     "name": "takemi-ohama",

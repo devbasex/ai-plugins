@@ -57,6 +57,7 @@ from ndf.adapters.training_cache import (
     verdict,
 )
 from ndf.contracts import facts, limits, result
+from ndf.values import EXPIRES_AT
 
 TOOL = cli.tool_of(__name__)
 CLAUDE_URL = "https://api.anthropic.com/api/oauth/account/settings"
@@ -111,7 +112,7 @@ def _claude_token(env: Mapping[str, str], now: float) -> tuple[Optional[str], st
     token = entry.get("accessToken") if entry is not None else None
     if not (isinstance(token, str) and token):
         return None, f"claude の OAuth の{NO_TOKEN}（{CLAUDE_TOKEN_ENV}・{CLAUDE_CREDENTIALS}）"
-    expires = entry.get("expiresAt")
+    expires = entry.get(EXPIRES_AT)
     if isinstance(expires, (int, float)) and expires / 1000 <= now:
         return None, "claude のトークンの期限切れ（claude を 1 度起動して更新する）"
     return token, ""

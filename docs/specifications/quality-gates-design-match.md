@@ -2,9 +2,9 @@
 
 ## 概要
 
-**`standard` の完了判定は、実装を設計文書・既存の確定仕様と変更履歴・設計の決定と照らし、食い違いを実装 PR の本文の
+**`standard` の完了判定は、実装を設計文書・既存の確定仕様・設計の決定と照らし、食い違いを実装 PR の本文の
 `## 設計と違う点` に残す。** 確認は 3 つで、(a) 設計に名前の出るテストが HEAD にあるか と (b) 変えたファイル・
-シンボルを参照する既存の確定仕様と `CHANGELOG.md` の列挙は `plugins/ndf/scripts/design-match.py`（`tests` / `specs`）が
+シンボルを参照する既存の確定仕様の列挙は `plugins/ndf/scripts/design-match.py`（`tests` / `specs`）が
 LLM を呼ばずに出し、(c) 設計の決定と実装の一致（詳細設計の文書 `issue-<番号>-design-detail.md` があれば、その
 ファイル配置と関数の仕様と実装の一致も含む）と、(b) で並んだ記述が変更後の振る舞いと合うかの判断は担い手
 （単発は conductor、3 層は `design-match` の work ステップの worker）が行う。3 層（supervise.py）の `standard` の
@@ -115,7 +115,7 @@ graph LR
 | 設計文書が見つからないとき、`tests` は 3 で終わり、名前を判定せず `items` を空にする | テストが落とす（設計の無い変更に「無い」を出さない） |
 | 名前が 0 件のとき、`tests` は 0 で終わり、`metrics.names` に 0 を残す | テストが落とす（0 件と「判定しなかった」を読み分ける） |
 | `specs` の列挙は、merge-base に無かった文書（同じ差分で足した文書）を含めない | テストが落とす（確定仕様化で足した文書が「既存」として並ぶ） |
-| `specs` は変えたファイルのパスか増減したシンボルの名前を含む既存の確定仕様と `CHANGELOG.md` を、文書と行で出す | テストが落とす |
+| `specs` は変えたファイルのパスか増減したシンボルの名前を含む既存の確定仕様を、文書と行で出す | テストが落とす |
 | `design-match.py` は読むだけで、どの文書も書き換えない。PR のステップは節を置くだけで中身を書かない | — |
 | 3 層の `standard` の実装 PR の本文は `## 設計と違う点` を 1 つだけ持つ。「該当なし（設計文書が無い）」を置くのは `design-tests` が 3 で終わったときだけである | 節のファイルが無く `design-tests` が 0 / 1 / 2 なら、`pr` は push も PR の作成もせずに止まり（結果に `section_missing`）、judge へ戻る |
 | 単発の `pr-steps.py create` / `update` は、`--mode standard` で `design/` 以外のブランチの本文に節が無いと、`next` で足すよう求める。止めはしない | — |
@@ -144,7 +144,7 @@ graph LR
 | 語（パス） | `git diff --name-status -M` の変更したファイルのパス。名前を変えたものは前後の両方 |
 | 語（シンボル） | `.md` 以外の差分（`-U0`）の hunk の見出しと増減の行から、`def` / `class` / `function` / `func` / `fn` に続く識別子と、`_` を含む大文字の識別子。4 文字未満は捨てる |
 | 一致 | パスは字面の一致、シンボルは前後が識別子の文字（`A-Za-z0-9_`）でない一致 |
-| 対象の文書 | HEAD の `SPEC_DIR` の下の `.md` と、名前が `CHANGELOG.md` のすべてのファイルのうち、merge-base にもあったもの |
+| 対象の文書 | HEAD の `SPEC_DIR` の下の `.md` のうち、merge-base にもあったもの |
 | 並び | 一致した語の種類の数の多い順、同じなら文書のパスの順 |
 
 ### データの形
@@ -166,7 +166,7 @@ graph LR
  "terms": ["SHELLCHECK_VERSION", "..."], "lines": [12, 30], "line_count": 2, "changed_in_diff": false}
 ```
 
-- `kind` は `spec` / `changelog`。`lines` は `--max-lines` までで、超えた行は `line_count` にだけ数える。`changed_in_diff` はその文書をこの差分で直したか
+- `kind` は `spec`。`lines` は `--max-lines` までで、超えた行は `line_count` にだけ数える。`changed_in_diff` はその文書をこの差分で直したか
 - `metrics` は `changed_paths`・`symbols`・`terms`・`listed`
 
 3 層の `pr` のステップは `diff_section`（`{state_dir}/design-diff.md`）と `on_section_missing`（`judge`）を持つ。
@@ -179,7 +179,7 @@ graph LR
 
 | 項目 | 内容 |
 | --- | --- |
-| `specs` の誤検出の多さ | 広く使われるパス（`CHANGELOG.md` など）は多くの文書に一致する。ai-plugins の `HEAD~60..HEAD` では 68 文書のすべてが並んだ。並びと `--max-lines` で読む量を抑えるが、誤検出の多さが読む手間に見合うかは、`standard` の実装 PR での実測（読んだ文書の数・直した記述の数）でしか決められない |
+| `specs` の誤検出の多さ | 広く使われるパス（`plugin.json` など）は多くの文書に一致する。ai-plugins の `HEAD~60..HEAD` では 68 文書のすべてが並んだ。並びと `--max-lines` で読む量を抑えるが、誤検出の多さが読む手間に見合うかは、`standard` の実装 PR での実測（読んだ文書の数・直した記述の数）でしか決められない |
 | 例として書いた名前 | 3 つの節に他のリポジトリの例や採らなかった案としてテストのパスを書くと、`tests` はそれも判定し `missing` を出す。#1241 自身の設計文書では、決定 2 が #216 の例として書いた `tests/ci/test_ci_workflow.py` が `missing` になる。担い手が節に「例として書いた名前」と並べて満たす |
 | ファイル名だけの字面 | `/` を含まない `test_x.py` は HEAD のどこかに同じ名前があれば ある と判定するため、別の置き場の同名のファイルで満たされうる |
 | 語の一致による関数の判定 | 名前がコメントや文字列にだけ現れても ある と判定する（見逃しの側に倒れる）。言語ごとの定義の形は持たない |
@@ -193,7 +193,7 @@ graph LR
 - `## テスト設計` に書いたパスと `<パス>::<名前>` の関数が HEAD に無いと `missing` で 1、worktree にだけ置いたファイルも `missing` になること。`## 構成要素` にだけ書いたパスも拾うこと（`plugins/ndf/scripts/tests/test_design_match.py`）
 - 名前がすべてあると 0、名前が 0 件なら 0 で `metrics.names` が 0、課題のすべての設計文書（決定の記録の別ファイルを含む）を読むこと（`test_design_match.py`）
 - 設計文書の無い課題で 3 と空の `items`、git の外の `--root` と読めない `--design` で 2 になること（`test_design_match.py`）
-- `specs` が変えたパスとシンボルを含む既存の確定仕様と `CHANGELOG.md` を語の種類の多い順に出し、同じ差分で足した確定仕様を出さず、`--max-lines` で行を抑え、解けない `--base` で 2 になること。確定仕様 70 文書・語 2,500 で 10 秒以内に終わること（`test_design_match.py`）
+- `specs` が変えたパスとシンボルを含む既存の確定仕様を語の種類の多い順に出し、同じ差分で足した確定仕様を出さず、`--max-lines` で行を抑え、解けない `--base` で 2 になること。確定仕様 70 文書・語 2,500 で 10 秒以内に終わること（`test_design_match.py`）
 - `standard` のプランで `test-limited` → `design-tests` → `design-specs` → `design-match` → `pr` の順につながり、`design-tests` の `skip_to` が `pr` であること。ほかのモードのステップの並びが変わらないこと（`plugins/ndf/scripts/tests/test_supervise_design_match.py`）
 - `PrStep` が書かれた節を署名の前に 1 つだけ置き、LLM の本文の同じ見出しを置き換えて署名を残すこと。節のファイルが無いとき、`design-tests` が 3 なら「該当なし」、0 / 1 / 2 なら PR を作らずに止まること（`test_supervise_design_match.py`）
 - `pr-steps.py template --mode standard` だけが節の雛形を書き、`create --mode standard` が節の無い本文に `next` で節を求めること（`plugins/ndf/scripts/tests/test_pr_steps.py`）

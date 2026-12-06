@@ -16,7 +16,7 @@
    【キュー】へ実装を先に、開発版を `--then` で後ろに渡した。このプランの列が【パイプライン】で、列の 1 つ分が【ステージ】である
 4. 実装のプランは【ステップ】を `impl → sync → test-limited → judge → pr → test-all → doc-lint → ready → merge` の順に流した。
    `test-limited` が【範囲テスト】、`test-all` が【全体テスト】で、落ちたときだけ `fix` のステップへ回る
-5. 2 本が完了すると、キューがパイプラインの次のステージとして【開発版】のプラン（`bump → changelog → notes → sync → release → verify → facts`）を流した
+5. 2 本が完了すると、キューがパイプラインの次のステージとして【開発版】のプラン（`bump → notes → sync → release → verify → facts`）を流した
 6. `verify` のステップが【インストール確認】を行い、`facts` のステップが【承認資料】を書いて【承認ゲート】を返した。`progress.jsonl` に【attention】の行が載った
 7. リリースの Pull Request の待ちが【スタックしたチェック】で止まる不具合は、起票せず【即時修正】すると決めた。
    修正の Pull Request #1101 を足して、開発版を `10.17.22-dev.2` として出し直した
@@ -131,7 +131,7 @@ flowchart TB
 | インストール確認 | 隔離した HOME で ref からプラグインをインストールし、バージョンと中身が ref と一致するかを確かめる | プランの `verify` のステップ、`fast.verify` | [release-verification](../../release-verification/SKILL.md) |
 | リリース完了の確認 | 公開が済んだことを、リリース先の状態から読み取れる値 | `release` の結果 JSON の `items[]` | [completion-check.md](../../release/references/completion-check.md) の「用語」 |
 | スタックしたチェック | 実行が終わったのに pending のまま残った CI のチェック。1 度だけ再実行し、再び残れば止まる | `ndf ci watch`、`items` の `rerun` / `stuck` | [merged](../../merged/SKILL.md) の `merge-when-green` |
-| コピー | 元のファイルをそのまま別の場所へ置いたもの。ラッパーの起動の部品の複製（指す先は横の `relay.root`）・マイルストーンの説明から作る `mvv.md`・承認資料の `issues/approval-*.md` | `~/.claude/ndf/` の複製、`relay.root` | [relay.md](relay.md) の「始め方」 |
+| コピー | 元のファイルをそのまま別の場所へ置いたもの。マイルストーンの説明から作る `mvv.md`・承認資料の `issues/approval-*.md`。以前の NDF が置いたラッパーの起動の部品の複製は、片付けが消す | `mvv.md`、`issues/approval-*.md` | [relay.md](relay.md) の「始め方」 |
 | 抜粋 | 呼ぶ側が要る部分だけを Skill の本文から取り出したもの | `EXCERPTS.md` | [EXCERPTS.md](../../EXCERPTS.md) |
 | リリースコマンド | リポジトリが `.ndf/release.json`（リリースの設定）に書き、`release` がリリース種別に合わせて走らせる 1 つのコマンド | `steps[]`、出力の `コマンド: <name> → <終了コード>` | [release-steps.md](../../release/references/release-steps.md) |
 

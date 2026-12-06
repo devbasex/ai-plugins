@@ -1,6 +1,6 @@
 ---
 name: progress-tracking
-description: "Read where a sprint stands in its state machine and close the sprint's issues after the final stage. Use when checking which stage was reached or closing a sprint（進行を確かめる・工程の記録・どこまで進んだか・スプリントを閉じる）."
+description: "Read where a sprint stands in its state machine, report the lanes of a parallel development plan, and close the sprint's issues after the final stage. Use when checking which stage was reached, asked how the lanes are doing, or closing a sprint（進行を確かめる・工程の記録・どこまで進んだか・スプリントを閉じる）."
 argument-hint: "[ステートマシンの ID | 記録の PR 番号]"
 allowed-tools:
   - Bash
@@ -11,7 +11,7 @@ allowed-tools:
 
 いまどの工程まで終わったかは、スプリントのステートマシン（`ndf progress`）が持つ。**記録を打つ手順は無い。**
 工程を流すプラン（`ndf plan`・`ndf route`）が終わった工程に終了のマーカーを付け、そのマーカーから課題とスプリントの
-Pull Request の本文を書き直す。この Skill が持つのは、記録の読み方と、最終工程の後に 1 度だけ行う「スプリントを閉じる」である。
+Pull Request の本文を書き直す。この Skill が持つのは、記録の読み方・並列開発計画の状況の報告と、最終工程の後に 1 度だけ行う「スプリントを閉じる」である。
 
 **この Skill は順序を持たない。** 工程表には載らず、モードごとの要否も持たない（`out-of-scope` と同じ扱いである）。
 **例外は「スプリントを閉じる」の 1 つだけで、最終工程を出るときに 1 度だけ行う。**
@@ -69,6 +69,7 @@ ndf progress show <ステートマシンの ID>
 | --- | --- |
 | 工程を飛ばす・飛ばしを戻す | `ndf progress disable <ID> <工程> --reason "<理由>"`・`ndf progress enable <ID> <工程> --reason "<理由>"` |
 | 失敗した工程をやり直す | `ndf progress retry <ID> <工程> --reason "<理由>"` |
+| 延長ラウンドを使い切って止まった工程の続け方を、利用者の回答に合わせて実行する | `ndf progress recover <ID> <工程> --stop <停止> --choice <extend\|reopen\|cancel> ...`。コマンドは結果の `metrics.recovery` が返す。打つ場面と質問の仕方は下の「[延長ラウンドを使い切って止まった工程の続け方](#延長ラウンドを使い切って止まった工程の続け方)」 |
 | 終了した工程・手で終えて承認を待つ工程をやり直す | `ndf progress retry <ID> <工程> --reason "<理由>" --later reopen`（`--later keep` は後ろの工程を残す。下の「[工程を開き直す](#工程を開き直す)」） |
 | プランの外で済ませた工程を終える（supervisor で回したフェーズの工程を含む） | `ndf progress finish <ID> <工程> --output <工程の出力の JSON> --reason "<理由>"`。出力の `outputs` に要る文脈のキーは `show` の各行の `outputs`、型は [context.schema.json](../../contracts/workflow/context.schema.json)。要求と受け入れ条件の工程の `requirements_docs` だけは要求仕様書のパスの文字列の並びで書き、SHA-256 は書かない（形は [stage-io.schema.json](../../contracts/workflow/stage-io.schema.json) の `requirements-given`）。承認ゲートを持つ工程（設計・デプロイ）は下の「[承認ゲートを持つ工程を手で終える](#承認ゲートを持つ工程を手で終える)」 |
 | 回答を待っていない承認ゲートの工程の質問を作る | `ndf progress question <ID> <工程> [--pr <番号>]`。結果（`gate`）が承認資料と回答ごとの `ndf answer` を返す。打つ場面と回答の記録は `development-workflow` の `references/approval-answer.md` |
@@ -181,6 +182,45 @@ ndf progress show <ステートマシンの ID>
   記録と CD の条件は `release` の `references/release-steps.md` の「[手で終えるデプロイの工程](../release/references/release-steps.md#手で終えるデプロイの工程)」にある
 - `check` も `--no-release` を受ける。`check` が確かめるのは出力の形だけで、承認・リリース記録・CD は見ない
 
+### 延長ラウンドを使い切って止まった工程の続け方
+
+**`ndf progress next` が失敗した工程を返し、結果に `metrics.recovery` があるときは、`routes` の `retry`・`finish`・`cancel` を自分で選んで打たず、この手順に従う。** 利用者に問わずに打ってよいのは、下の表の `sign_off` の行で責了にできた場合の `finish` だけである。 `ndf progress wait` の失敗は `development-workflow` の `references/approval-answer.md` が、この手順へ進ませる。`metrics.recovery` が無い失敗は、これまでどおり `routes` から理由に合うものを選ぶ。worker と supervisor は人へ問えないので、この手順を持たない。この質問は新しい承認ゲートではなく、設計承認とリリース承認の 2 つの承認ゲートは変わらない。
+
+選択肢と条件・推奨の値・質問に載せる材料は、すべて結果の `metrics.recovery` から読む。この手順書へ写さず、レビューの要約の文からも読み取らない。
+
+| 結果の `metrics.recovery` | すること |
+| --- | --- |
+| `pending` がある | 回答が記録済みで、操作が途中で終わっている。質問を出さずに、`pending` のコマンドを打つ |
+| `sign_off` が真 | 未解決の指摘も未完了の検査も無く、設定を変えずに責了にできる停止である。まず問わずに、`cross-review` の [docs/03](../cross-review/docs/03-rounds-and-tests.md) の「延長ラウンド」の手順で責了にできるかを確かめる。PR（`pr`）の CI が通っているかを確かめ、読まれていない差分（最後の修正と、その後に足したコミット）を読む。CI が通り、大きな問題が無ければ、責了として `routes.finish` で工程を終える。`--output` は `show` の行の `outputs` に合わせ、`--reason` には責了にしたことと読んだ差分の範囲を書く（並列開発のレーンでは `ndf lanes decided` でも記録する）。CI が通っていないか、差分に問題があれば、次の行から当てる |
+| `ask_source` が空（`choices` も空） | 問わない。止まった工程と、利用者が取れる手段（前の工程に戻す・中止する）を報告に書いて待つ。自分で選ばない |
+| それ以外 | 下の手順で問う |
+
+**問う手順**
+
+1. 質問の本文に、止まった工程・PR の URL（`pr`）・説明（`explanation`）・続けるのに要る値（`required`）・PR に残る未解決の指摘の重要度別の件数（`findings`）・未完了の検査（`checks`）を、選択肢より先に書く。選択肢は `choices` の各項目の文で、推奨の選択肢を 1 番目に置く。「上限を上げて再開する」を選ぶ場合に再開の値も同じ回答で決まるように、質問の本文で、その選択肢を選ぶならどの値にするかも回答するよう求める。値の候補は、推奨の値（`metrics.recovery.recommended` の整数）と、最小の値（`metrics.recovery.required` の整数）と、最小の値以上のほかの整数である。値は結果から読み、この手順書に数を写さない
+2. `AskUserQuestion` の `metadata.source` に結果の `ask_source` を付ける
+3. 質問の文を読み手役に確かめさせ、`ndf records reading add` で記録する（質問の直前に hook の guard `reading-check` が確かめる。`development-workflow` の `references/asking.md` の「質問の前に調べること」）
+4. 並列開発のレーンでは、hook の guard `ask-forward` が質問をオーガナイザーへの質問のリクエストへ写す。回答はオーガナイザーが返すので、`development-workflow` の `references/parallel.md` の質問のリクエストの規約で受け取る
+5. 回答を受けたら、選んだ選択肢のコマンド（`choices` の項目）に回答の値を入れて打つ。`--answer` は回答の文、`--by` は回答者、`--via` は会話で受けたなら `chat`、レーンの質問のリクエストで受けたなら `lane` にする。`lane` のときは、質問のリクエストの ID を `--answer-id` に、回答の記録の回答者を `--by` に渡す。`extend` は、利用者が「上限を上げて再開する」と明示的に回答したときだけ打つ。`--value` には整数だけを指定する。`recover` は整数でない値を受け付けず、回答を記録しない。回答の値ごとの指定は次のとおりにする。推奨の値を選んだなら、`metrics.recovery.recommended` に入っている整数を指定する（`--value` を省いても推奨の値が入る）。最小の値を選んだなら、`metrics.recovery.required` に入っている整数を指定する。整数を回答したなら、その整数を指定する。回答から値を決められなければ、設定を書き換える前に利用者に確かめる
+6. 打った後は、結果の `next` に従う。`recover` は、回答と設定の確認・回答の記録・設定の書き換え・打ち直しを、この順に 1 つのコマンドで行う。断られたときと中断したときは、次のとおりにする。回答の修正が要る 1 つ目の場合と、表で新しい停止や選択肢について質問する場合のほかは、復旧の選択を利用者に質問し直さない。2 つ目の場合の `.ndf` の置き換えの承認は、復旧の選択とは別の質問として求める
+   - 回答の値が受け付けられなかった（値が `required` に足りない・選択肢に無い戻し先など）: 回答は記録されていない。回答の修正が要るので、理由を示して利用者に聞き直す
+   - 記録済みの回答の適用で断られた（記録の後に設定を書き換えられないなど）: 記録と違う回答は受け付けられない。元の復旧の選択は聞き直さない。原因を取り除くのに、元の clone の `.ndf` や `review.json` のシンボリックリンクを実体に置き換える必要があるなら、置き換える対象と変更の内容を示し、`development-workflow` の `references/asking.md` のレッドラインの手順（区分 `ndf-ask:redline:C7`）で、復旧の質問とは別に承認を求める。並列開発のレーンでは、その質問もオーガナイザーへのリクエストに写るので、回答がオーガナイザーから届いてから置き換える。原因を取り除いたら、`next`・`wait` が返す `pending` の同じコマンドで再開する。原因を自分で取り除けないときは、原因と再開のコマンドを報告に書いて待つ
+   - 記録の前に、設定や停止の状態が変わって断られた（`.ndf/review.json` がシンボリックリンクになった・書き込めない・止まった工程が今の停止でないなど）: 回答は記録されていない。`ndf progress next`・`wait` で結果を取り直し、下の「取り直した結果の扱い」に従う
+   - 途中で中断した: 元の `recover` のコマンドが手元に残っていれば、まず同じ引数で打ち直す。操作が済んでいれば成功と `next` が返り、途中なら記録から残りを続ける。打ち直しが断られたら、上の箇条のうち当たるものに従う。元のコマンドが残っていなければ、`next`・`wait` で結果を取り直し、下の「取り直した結果の扱い」に従う
+
+   **取り直した結果の扱い**は、上から順に当て、最初に当たったものに従う
+
+   | 取り直した結果 | すること |
+   | --- | --- |
+   | `metrics.recovery` が無い（工程が先へ進んだ・スプリントが中止された・別の理由で止まったなど） | 復旧の手順を終え、取り直した結果の通常の手順に従う。中止済みなら、中止されたことを報告して終える |
+   | `pending` がある | 記録済みの回答なので、質問を出さずにそのコマンドを打つ |
+   | `ask_source` が空（`choices` も空。設定がシンボリックリンクになった場合など） | 問わない。今の停止と停止理由を報告に書いて待つ |
+   | `stop` が前と違う | 受け取った回答は前の停止へのもので、新しい停止には使えない。今の停止について質問する |
+   | 同じ `stop` で、回答で選んだ選択肢が残り、操作と条件が変わらない | 断られた原因が解消していれば、受け取った回答で元の `recover` を打ち直す。原因が残っていれば、原因と止まった工程を報告に書いて待つ |
+   | 同じ `stop` で、回答で選んだ選択肢が無くなったか、その条件が変わった | 今の選択肢について質問する |
+
+**回答が無い間と、復旧を妨げる原因が解消するのを待つ間は、止まった工程の復旧だけを保留する。** 自分で選択肢を選ばない。待つ間も、この工程に依らない作業は進める。並列開発のレーンでは、`development-workflow` の `references/asking.md` の「並列開発計画のレーン」の保留の仕方で保留し、回答が届いたら続きから進める。進める作業が無いときは、何を待っているか（回答か、原因の解消か）と止まった工程を報告に書いて待つ。書き換えた `.ndf/review.json` は元の clone の手元の変更として残るので、プロジェクトの設定として残すなら通常の変更（PR）で入れる。
+
 ### 工程を開き直す
 
 **開き直した工程は未着手に戻り、`next` がそこから流し直す。** 開き直しより前の記録は消えないが、前のステップの結果・出力・承認は
@@ -201,6 +241,50 @@ ndf progress show <ステートマシンの ID>
   後ろの工程へ戻る前に、元の作業場所へベースをマージして残りのコミットを移し、作った作業場所を片付ける。衝突などで止まったら結果の文に従う。
   消せずに残った作業場所とブランチは `warnings` に載る。`git branch -D` は人の承認が要る（共通原則の C4）
 - **断る結果の `summary` は、理由と代わりに打てるコマンドを持つ。** そのコマンドに従う
+
+## 並列開発計画の状況を報告する
+
+**利用者に「各レーンの状況は？」と聞かれたら、オーガナイザーは `ndf lanes report <計画>` を 1 回打ち、その結果で報告する。**
+材料を `ndf lanes status`・`ndf lanes idle show`・`gh` で別々に集めると、読んだ時刻がずれて数が合わない。
+`report` は読むだけで、計画へ何も書かず、見守りプロセスも起動しない。
+
+```bash
+ndf lanes report <計画の名前>
+```
+
+結果の読み方:
+
+| 欲しいもの | 結果の場所 |
+| --- | --- |
+| 計画の状態・グループごとのレーンの数 | `metrics.state`・`metrics.counts`（`running` は生死の判定が alive、`held` は保留、`pending` は未着手、`other` はそのほか） |
+| マシン全体の上限と空き | `metrics.machine`（`cap`・`free`・`lanes`。`idle show` と同じ値） |
+| 利用者の判断を待つリクエスト | `metrics.open_requests`（種類・レーン・理由） |
+| 時刻 | `metrics.generated_at_jst`（報告に書く）。UTC は `metrics.generated_at` |
+| レーンごとの課題・工程・状況・PR | `items`（終わったレーンは載らない）の `issues`・`phase`・`liveness`・`pulls`。保留の待つ先は `waiting`、空き時間の一覧から足したレーンは `from_idle` |
+| リリースの後にマージされた PR | `metrics.unreleased`（最後のリリースのタグ・そのバージョン・PR の並び） |
+
+**`pulls` の `found` は PR の見つけ方である。** `record` はスプリントの記録（PR の番号かブランチ）で見つけた PR、
+`issue_mention` は記録で見つからず、課題の番号を題か本文に含む開いた PR を候補にしたものである。`issue_mention` の PR は
+「候補」と書き、そのレーンの PR と言い切らない。
+
+**`warnings` を読んでから書く。** GitHub や Git を読めなかった欄は、結果を失敗にせず空になり、理由が `warnings` に載る。
+空の欄を「無い」と書かず、「読めなかった（理由）」と書く。リリースのタグを作らない設定のリポジトリでは `metrics.unreleased` が空で、
+その理由も `warnings` に載る。`unreleased` の PR は手元の追跡参照（取得し直さない）から数えるので、古いと思えば `git fetch` の後に打ち直す。
+
+**報告は次の順に書く。**
+
+1. **計画の概況。** 動いているレーンの数とマシンの上限（`動いている 5 / 上限 14`）・止まりの有無・利用者の判断を待つリクエストの有無・時刻（JST）
+2. **動いているレーンの表。** 列はレーン・課題の番号と題・工程・状況・PR の URL
+3. **保留のレーン。** 何を待っているか（`waiting` の待つ先のレーンと工程）
+4. **未着手のレーン。** 空き時間の一覧から自動で足されたもの（`from_idle` がある）はそう書く
+5. **オーガナイザーが気づいている問題。** 触る場所のずれ・変更要求を出す予定など。`report` は持たないので、オーガナイザーが自分で足す
+6. **リリースの見込み。** `unreleased` の PR と、次にどのレーンの版上げに載るか
+
+- **URL は生の URL を省かずに書く。** 課題と PR を番号だけで書かない（番号には題を添える）
+- **報告は質問の形で終えない。** 利用者の判断が要るものは 1 の「判断を待つリクエスト」に挙げる
+- **`open_requests` には、オーガナイザーが閉じるリクエストも載る。** `touches_overlap`（触る場所の重なり）や組み立ての止まりは
+  利用者へ回さず、報告の前に順序を決めて閉じる（[parallel.md](../development-workflow/references/parallel.md) の知らせの表）。
+  `design_files` のある重なりが開いたままだと、両方の行が実装へ入らずに待つ
 
 ## スプリントを閉じる
 

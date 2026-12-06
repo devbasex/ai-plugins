@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import git
@@ -30,12 +30,12 @@ class Run(Protocol):
     pushed: set[str]
 
 
-def read_by_all_this_run(data: Mapping[str, Any], rounds: int) -> Optional[str]:
-    """今回の起動の `rounds` 件のラウンドのうち、相手役の全員が読めた最後のラウンドの head（無ければ None）。そのラウンドが責了
+def read_by_all_this_run(this_run: Sequence[Any]) -> Optional[str]:
+    """今回の起動で再開・実行したラウンドの記録 `this_run` のうち、相手役の全員が読めた最後のラウンドの head（無ければ None）。
+    状態ファイルの末尾から数えて選ばない（再開したラウンドの後ろに別の区分のラウンドがあると、末尾は今回の記録でない。#5120）。そのラウンドが責了
     なら、責了としたコミット（`signed_off.commit`。直した側の責任でレビュー済みとする。#4850 の決定 3）。
     今回の起動で回答を得たラウンドが無ければ（全員が無回答など）、前の起動のラウンドの head を出さない（PR 3888 の r2-1）。
     一部の相手役が読めなかったラウンドの head は、次の差分レビューの起点にすると読んでいない差分を飛ばすので出さない（PR 3944 の r2-3）。"""
-    this_run = store.list_of(data, store.ROUNDS)[-rounds:] if rounds > 0 else []
     for r in reversed(this_run):
         if isinstance(r, dict) and r.get("verdict") != fin.INCOMPLETE_REVIEWERS:
             signed = r.get(fin.SIGNED) if r.get("verdict") == fin.SIGNED_OFF else None

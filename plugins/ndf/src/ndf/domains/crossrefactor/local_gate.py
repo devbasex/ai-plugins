@@ -4,7 +4,8 @@
 
 1. PR のブランチのリモートの先頭を取得する。先頭が `HEAD` の祖先なら載せ直さない。そうでなければ `sync_fetched` で載せ直す
 2. 取得した先頭の設定（`.ndf/project.json`。コミットに無ければ `--work` の設定）の手段が手元のテストでなければ `precondition`
-3. 送るコミットが無ければ、取得した先頭がこの実行が送った SHA のときだけ確かめ直す。ほかはテストを打たずに完了（`skipped`）
+3. 送るコミットが無ければ、取得した先頭がこの実行が送った SHA のときだけ確かめ直す。ほかはテストを打たずに完了（`skipped`）。
+   送るコミットがあれば、追跡された `.cross_refactoring/` を外すコミットを足す（`workspace.reset_results`）
 4. この実行のコミットがテストの定義のファイルを変えていれば `refused`
 5. 検証用の作業場所でテスト全体を打つ（合格の記録にある組は打たない）
 6. 合格なら、送る SHA を記録してから `<SHA>:refs/heads/<ブランチ>` を push する。拒まれたら、ブランチが進んでいれば次の周
@@ -33,7 +34,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import identity
-from ndf.adapters import git, run_log, secret_lines
+from ndf.adapters import git
+from ndf.adapters.run_log import redact_output
 from ndf.contracts import limits
 from ndf.core.converge import worktree
 from ndf.domains.crossrefactor import final_gate, launch_decide, protected_decide, verify, workspace
@@ -50,8 +52,6 @@ RUN_CHARS = 12
 ENV_CODES = frozenset({126, 127})
 # 上限で止めた停止理由（drive の安全網も同じ）
 LIMIT_KIND = "fix_limit"
-_KEY_BEGIN = re.compile(r"-----BEGIN[^\n]*PRIVATE KEY")
-_KEY_END = re.compile(r"-----END[^\n]*PRIVATE KEY")
 
 
 @dataclass(frozen=True)
@@ -107,27 +107,6 @@ def listed(state: Mapping[str, Any], key: str) -> list[Any]:
 
 def _str(mapping: Mapping[str, Any], key: str) -> str:
     return str(mapping[key]) if key in mapping else ""
-
-
-def redact_output(text: str) -> str:
-    """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックを原文で先に伏せ、全文と行ごとの伏せ字を掛ける。"""
-    lines = text.split("\n")
-    out: list[str] = []
-    inside = False
-    for line in lines:
-        begin = None if inside else _KEY_BEGIN.search(line)
-        if begin is not None:
-            inside = not _KEY_END.search(line[begin.end() :])
-            out.append(secret_lines.MASK)
-            continue
-        if inside:
-            if _KEY_END.search(line):
-                inside = False
-            out.append(secret_lines.MASK)
-            continue
-        out.append(line)
-    masked = str(run_log.redact("\n".join(out)))
-    return "\n".join(secret_lines.redact(line) for line in masked.split("\n"))
 
 
 def suite_label(index: int, name: str) -> str:
@@ -487,6 +466,7 @@ def _take_in(gate: _Gate, tip: str) -> str:
         return head
     state["rebasing"] = {"head": head, "tip": tip}
     gate.save()
+    workspace.drop_untracked_results(g)
     synced = worktree.sync_fetched(g, tip)
     state.pop("rebasing", None)
     if synced.conflicts:
@@ -577,6 +557,9 @@ def run_local_gate(
         found, protected = _means_at(gate, tip)
         if head == tip:
             return _resend_sent(gate, tip, found, round_no)
+        # 直しの起点（`fixing` の `before`）を、削除のコミットより後にする
+        if workspace.reset_results(g, coding=True):
+            head = g.rev_parse("HEAD")
         _refuse_protected_change(gate, tip, head, protected, round_no)
         known = gate.passed(head, found.digest)
         failed = () if known else gate.test(head, found, f"{round_no}-head")

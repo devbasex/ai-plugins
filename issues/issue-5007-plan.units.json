@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "issues": [
+    5007
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "今のプランの組み方を固定する退行テスト",
+      "files": [
+        "plugins/ndf/tests/route/test_flows.py",
+        "plugins/ndf/tests/progress/test_invoke.py"
+      ],
+      "lines": 80,
+      "criteria": [
+        "5007:7",
+        "5007:8"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "設定から静的解析の suite と 1 本ごとの上限を読む",
+      "files": [
+        "plugins/ndf/src/ndf/testing/scoped.py",
+        "plugins/ndf/src/ndf/testing/means.py",
+        "plugins/ndf/contracts/limits/route.lint.json",
+        "plugins/ndf/contracts/schemas/ndf-settings/project.schema.json",
+        "plugins/ndf/skills/development-workflow/schemas/project.schema.json",
+        "plugins/ndf/tests/testing/test_scoped.py",
+        "plugins/ndf/tests/testing/test_means.py"
+      ],
+      "lines": 170,
+      "criteria": [
+        "5007:2"
+      ],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "ndf route lint で設定の静的解析の suite を打ち、結果 JSON にする",
+      "files": [
+        "plugins/ndf/src/ndf/core/route/lint.py",
+        "plugins/ndf/src/ndf/testing/slots.py::run_command",
+        "plugins/ndf/src/ndf/core/route/__init__.py::_parser",
+        "plugins/ndf/contracts/causes/check_timeout.json",
+        "plugins/ndf/contracts/limits/supervise.run-step.json",
+        "plugins/ndf/contracts/limits/procs.stop-test.json",
+        "plugins/ndf/contracts/version.json",
+        "plugins/ndf/contracts/schemas/io/route.result.schema.json",
+        "plugins/ndf/contracts/schemas/io/route.args.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/docs/contracts/exit-codes.md",
+        "plugins/ndf/docs/contracts/index.md",
+        "plugins/ndf/tests/route/test_lint.py"
+      ],
+      "lines": 600,
+      "criteria": [
+        "5007:2",
+        "5007:8"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "同じ原因のキーに落ちた suite の名前を含める",
+      "files": [
+        "plugins/ndf/src/ndf/core/route/repeat.py",
+        "plugins/ndf/tests/route/test_lint.py"
+      ],
+      "lines": 70,
+      "criteria": [
+        "5007:4"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "実装のプランの 3 つの push の前に静的解析のステップを置く",
+      "files": [
+        "plugins/ndf/contracts/templates/parts/steps.json",
+        "plugins/ndf/contracts/templates/impl.json",
+        "plugins/ndf/contracts/worker/kinds.json",
+        "plugins/ndf/contracts/domains/launch-experiments.json",
+        "plugins/ndf/src/ndf/core/plan/model.py",
+        "plugins/ndf/src/ndf/core/route/__init__.py",
+        "plugins/ndf/src/ndf/contracts/worker_kinds.py",
+        "plugins/ndf/tests/route/test_flows.py",
+        "plugins/ndf/tests/contracts/test_worker_kinds_shape.py"
+      ],
+      "lines": 350,
+      "criteria": [
+        "5007:1",
+        "5007:3",
+        "5007:5",
+        "5007:6",
+        "5007:7",
+        "5007:8"
+      ],
+      "after": [
+        "T1",
+        "T3"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "工程からの起動と単位の再開でも、静的解析の有無でプランを組む",
+      "files": [
+        "plugins/ndf/src/ndf/core/route/__init__.py::restart_step",
+        "plugins/ndf/src/ndf/progress/invoke.py",
+        "plugins/ndf/src/ndf/progress/units_invoke.py",
+        "plugins/ndf/src/ndf/progress/units_flow.py",
+        "plugins/ndf/tests/progress/test_invoke.py",
+        "plugins/ndf/tests/progress/test_invoke_per_unit.py",
+        "plugins/ndf/tests/progress/test_units_invoke.py"
+      ],
+      "lines": 250,
+      "criteria": [
+        "5007:1",
+        "5007:7"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "手順書に push の前の静的解析を書く",
+      "files": [
+        "plugins/ndf/skills/development-workflow/SKILL.md",
+        "plugins/ndf/agents/worker.md"
+      ],
+      "lines": 40,
+      "criteria": [
+        "5007:9"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "受け入れ条件 10 を測って記録し、手元のほうが遅い suite を CI に任せる",
+      "files": [
+        "issues/issue-5007-criterion10.md",
+        ".ndf/project.json"
+      ],
+      "lines": 5,
+      "criteria": [
+        "5007:10"
+      ],
+      "after": [
+        "T5",
+        "T6",
+        "T7"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "退行テストと設定の読み方",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "静的解析のコマンド",
+      "tasks": [
+        "T3",
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "退行テストと設定の読み方",
+          "reason": "ndf route lint が scoped.lint_suites と means.lint_suite_seconds と上限の設定 route.lint.json を読む"
+        }
+      ]
+    },
+    {
+      "name": "実装のプランの静的解析のステップ",
+      "tasks": [
+        "T5",
+        "T6",
+        "T7",
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "静的解析のコマンド",
+          "reason": "テンプレートのステップが ndf route lint を打ち、同じ core/route/__init__.py を触る"
+        },
+        {
+          "unit": "退行テストと設定の読み方",
+          "reason": "静的解析の suite の無い設定のプランが今と同じことを、先に固定した退行テストで確かめ、同じ test_flows.py・test_invoke.py を触る"
+        }
+      ]
+    }
+  ]
+}

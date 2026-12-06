@@ -98,6 +98,8 @@ def lane_payload(
     body["after"] = _after_of(decl)
     if "repo" in decl:
         body["repo"] = decl["repo"]
+    if decl.get("touches_from_design"):
+        body["touches_from_design"] = True
     if sprint_plan is not None:
         body.update(sprint_plan=sprint_plan["name"], goal=sprint_plan["goal"])
     return body
@@ -883,17 +885,22 @@ def record_release(conn: sa.Connection, pid: str, keys: list[str], answer: Relea
     _append(conn, pid, drafts)
 
 
-def complete_plan(conn: sa.Connection, pid: str, skipped: Sequence[tuple[int, int]] = ()) -> bool:
+def complete_plan(conn: sa.Connection, pid: str, skipped: Sequence[tuple[int, int]] = (), require_final: bool = False) -> bool:
     """計画を完了にする（耐久ワークフロー）。全レーンの行が終わり、回答していないリクエストが無いときだけ書く（I16）。
 
     一覧を使う計画では、加えて (1) 一覧に `skipped`（割り当てを断られた（課題, 失敗の世代））が飛ばさない課題が無く
-    (2) 最後の行の終わりの後の作り直しが済んでいるときだけ書く（#4050 の Task 12）。排他の中で読み直して確かめる。"""
+    (2) 最後の行の終わりの後の作り直しが済んでいるときだけ書く（#4050 の Task 12）。排他の中で読み直して確かめる。
+
+    `require_final` は、終わった行の最後の観測を比べ終えていることを足す（#4295 の I6）。読めずに比べられないまま残った
+    ほかの計画は、事象の `unverified` に残す。"""
     lane.lock_plan(conn, pid)
     view, rows = lane.read_view(conn, pid)
-    if view.state != lane.RUNNING or not lane.plan_complete(view, rows):
+    if view.state != lane.RUNNING or not lane.plan_complete(view, rows, require_final):
         return False
     items = [(i.issue, i.item_seq) for i in idle_list.current(view, rows)]
     if not_skipped(items, skipped) or idle_list.relist_pending(view):
         return False
-    _append(conn, pid, [model.EventDraft("plan_completed", "durable")])
+    left = [{"plan_id": k, "reason": o["reason"], lane.FAILURES: o[lane.FAILURES]} for k, o in sorted(view.owed.items())]
+    payload = {lane.UNVERIFIED: left} if require_final and left else None
+    _append(conn, pid, [model.EventDraft("plan_completed", "durable", payload=payload)])
     return True

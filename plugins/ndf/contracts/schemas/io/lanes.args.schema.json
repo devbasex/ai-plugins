@@ -410,6 +410,24 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "report",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "plan": {
+          "type": "string",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "plan"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "request close",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -694,6 +712,19 @@
       "required": [
         "subcommand",
         "plan"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "seats",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        }
+      },
+      "required": [
+        "subcommand"
       ]
     },
     {

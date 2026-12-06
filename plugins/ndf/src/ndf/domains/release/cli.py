@@ -8,6 +8,7 @@
 | `answer` | 会話のセッション | `trail.answer`（回答を証跡に書き、届いたかを確かめる） |
 | `approval-check` | workflow | `trail.check`（証跡の判定を commit status へ） |
 | `approval-state` | 会話のセッション | `land.approval_state`（`merge` と同じ承認の条件の判定を読むだけ） |
+| `notes` | 会話のセッション | `notes.rebuild`（版上げの PR を閉じずに、本文の変更点を含む PR の本文から組み直す。#4882） |
 | `pull-checks` | 会話のセッション | `record.pinned_included` と `gather.pull_facts`（版上げの PR に含まれる各 PR の最新の CI の結果を取得し、対象の PR と検査の結果を承認資料に貼れる形で出力する） |
 | `merge` | workflow | `land`（証跡の後に、ブランチ戦略の設定の主体と方式で入れ、要ればベースブランチへ戻す PR） |
 | `dispatch-merge` | 会話のセッション | `dispatch.run`（`merge_on: dispatch` で、承認の後に CD の workflow を 1 回だけ起動し、実行とキューを待つ。#4795） |
@@ -15,7 +16,8 @@
 | `record-acceptance` | 会話のセッション | `acceptance_record.record_acceptance`（手で置いたリリース記録に、リリースの対応の記録を記録の PR へ 1 回足す。#4735） |
 | `verification-record` | 会話のセッション | `record.write_verification`（リリース後テストの記録を、リリース記録と同じ PR へ書く。リリースの PR なら記録を持つ PR を示して止まる） |
 | `records` | 会話のセッション | `record.read`（PR のリリース記録とリリース後テストの記録を読む）。`--version` などを渡すと `record_read.read_release`（閉じる手順の読み取り）、`--pr-body-only` は `record_read.pr_body_only`、`--landed` は `record.release_holders` |
-| `publish` | workflow | `tagging`（タグと GitHub Release） |
+| `publish` | workflow | `tagging`（タグと GitHub Release。本文は版上げの PR の変更点） |
+| `notes-check` | 会話のセッション | `Publisher.locate`（Release の本文へ入れる文を、公開と同じ伏せ字の規則で確かめる。何も書かない。#4882） |
 
 `assemble`・`materials`・`publish` は、メインディレクトリのブランチ戦略の設定（リリースの形・バージョンの保存先・名前の書式・
 リリース方式）と、メインディレクトリの `.ndf/worktree.json` の `remote`（リモート名。1 回の実行で 1 度だけ求める）で動く。
@@ -39,10 +41,12 @@ from typing import Any, NamedTuple, Optional
 from ndf import ci_queue, cli
 from ndf.adapters import git as git_mod
 from ndf.adapters import github as github_mod
-from ndf.adapters import github_merge
+from ndf.adapters import publish as publish_mod
+from ndf.adapters import ci, github_merge
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
-from ndf.core import branch_strategy, json_pointer, merge_approval, release_approval, release_config, requirements_history
+from ndf.core import branch_strategy, json_pointer, merge_approval, places, release_approval, release_config, requirements_history
+from ndf.core.production_merge import PROJECT_FILE
 from ndf.core.requirements_decide import RequirementsError
 from ndf.domains.release import (
     acceptance_record,
@@ -56,6 +60,9 @@ from ndf.domains.release import (
     land,
     materials_decide,
     names_decide,
+    notes,
+    notes_decide,
+    notes_report,
     record,
     record_decide,
     record_read,
@@ -78,32 +85,20 @@ from ndf.domains.release import version_store as store_mod
 TOOL = cli.tool_of(__name__)
 
 
-def _cached_common_dir(args: argparse.Namespace) -> Optional[Path]:
-    """`args` に置いた共通の git ディレクトリのうち、今の `--root` で解決した値（無ければ None）。"""
-    cached = getattr(args, "_common_dir", None)
-    return cached[1] if cached is not None and cached[0] == Path(args.root) else None
-
-
-def _root_common_dir(args: argparse.Namespace) -> Optional[Path]:
-    """`--root` の共通の git ディレクトリ（git の外なら None）。解決できた値は `--root` ごとに `args` に置いて使い回し、
-    1 回の実行で設定・リモート名・リリース記録の共有の保存先を読むたびに git を起動し直さない。"""
-    cached = _cached_common_dir(args)
-    if cached is not None:
-        return cached
-    root = Path(args.root)
+def _inside_git(args: argparse.Namespace) -> bool:
+    """`--root` が git の中か。"""
     try:
-        common = git_mod.Git(root).common_dir()
-    except git_mod.GitError:  # noqa: NDF401 外部コマンド: git の外はメインディレクトリが無いので None
-        return None
-    args._common_dir = (root, common)
-    return common
+        places.common_dir(Path(args.root))
+    except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外はメインディレクトリが無いので False
+        return False
+    return True
 
 
 def _main_dir(args: argparse.Namespace) -> Path:
     """メインディレクトリ（作業場所の設定は PR の変更でマージの主体・方式を差し替えられるため読まない）。
-    git の外ならメインディレクトリを持たないので `--root`。"""
-    common = _root_common_dir(args)
-    return common.parent if common is not None else Path(args.root)
+    git の外ならメインディレクトリを持たないので `--root`。git の中で求められなければ `PlaceError`。"""
+    root = Path(args.root)
+    return places.main_dir(root) if _inside_git(args) else root
 
 
 def _strategy(args: argparse.Namespace) -> branch_strategy.Strategy:
@@ -116,10 +111,9 @@ def _committed_strategy(args: argparse.Namespace) -> branch_strategy.Strategy:
 
     リリース方式・ブランチとタグの命名・バージョンの保存先は、作られる版上げの PR と承認資料を決めるので、利用者が編集中の未コミットの
     設定を読まない。同じコミットから打てば、同じ PR と資料になる（PR 4854 の r5-5）。git の外では `--root` のファイルを読む。"""
-    common = _root_common_dir(args)
-    if common is None:
+    if not _inside_git(args):
         return branch_strategy.load(Path(args.root))
-    return branch_strategy.load_at_commit(git_mod.Git(common.parent), "HEAD")
+    return branch_strategy.load_at_commit(git_mod.Git(_main_dir(args)), "HEAD")
 
 
 def _remote_name(args: argparse.Namespace) -> str:
@@ -132,10 +126,9 @@ def _committed_remote(args: argparse.Namespace) -> str:
 
     送り先は作業中の設定でなく、同じコミットに記録した設定から決める（PR 4854 の t4731591604）。git の外では `--root` の
     ファイルを読む。"""
-    common = _root_common_dir(args)
-    if common is None:
+    if not _inside_git(args):
         return git_mod.remote_of(Path(args.root))
-    return git_mod.remote_at_commit(git_mod.Git(common.parent), "HEAD")
+    return git_mod.remote_at_commit(git_mod.Git(_main_dir(args)), "HEAD")
 
 
 def _hub(args: argparse.Namespace, remote: str | None = None) -> GitHub:
@@ -149,12 +142,14 @@ def _target(args: argparse.Namespace, remote: str) -> assemble.Target:
 
 
 def cmd_assemble(args: argparse.Namespace) -> dict:
+    # 設定の誤りは、GitHub の認証より先に返す
+    strategy = _committed_strategy(args)
     remote = _committed_remote(args)
     hub = _hub(args, remote)
     # 送る前に push の送り先が PR を作るリポジトリかを確かめる（PR 4854 の t4731591604）
     target = dataclasses.replace(_target(args, remote), push_repo=hub.repo)
     try:
-        return assembled(assemble.assemble(Path(args.root), hub, target, _committed_strategy(args)))
+        return assembled(assemble.assemble(Path(args.root), hub, target, strategy))
     except assemble.BodyUnwritten as exc:  # PR は作った。番号を返し、materials --pr で資料を作り直す（#4795）
         return result.stopped(TOOL, "refused" if exc.refused else "unknown", str(exc), outputs={"pr": exc.pr})
 
@@ -242,34 +237,37 @@ class Approved(NamedTuple):
     terms: trail.MergeTerms = trail.MergeTerms()
 
 
-def _merge_settings(text: Optional[str]) -> tuple[Optional[str], list[str]]:
-    """マージ先の `.ndf/project.json` の本文の `merge.commit` と `ci.required_checks`。読めない・無い値は空（設定の検査は
-    `ndf ci merge` が行う）。"""
+def _merge_settings(text: Optional[str]) -> tuple[Optional[str], list[str], float]:
+    """マージ先の `.ndf/project.json` の本文の `merge.commit`・`ci.required_checks` と、`ci.no_checks_seconds` から解いた
+    チェックの一覧が空のまま待つ上限の秒（項目が無ければ上限の設定 `ci.no-checks` の既定値）。読めない・無い値は空（設定の検査は `ndf ci merge` が行う）。"""
     try:
         project = json.loads(text) if text is not None else None
     except ValueError:  # 壊れた設定は値が無いとして扱う（`ndf ci merge` が止める）
-        return None, []
+        return None, [], ci.no_checks_from(None)
     commit = json_pointer.value_of(project, f"/{branch_strategy.SECTION}/merge/commit")
     checks = json_pointer.value_of(project, "/ci/required_checks")
     required = [c for c in checks if isinstance(c, str) and c] if isinstance(checks, list) else []
-    return (commit if isinstance(commit, str) and commit else None), required
+    return (commit if isinstance(commit, str) and commit else None), required, ci.no_checks_from(project)
 
 
 def merge_command(repo: str, pr: int, approved: Approved) -> dict:
     """主体が `ndf_ci_merge` のときに次に打つ `ndf ci merge`（打つ側は引数を足さない）。承認した HEAD とマージ先を固定し、
     提示を指す利用者の回答なら設定のバージョン・提示・回答に結び付ける。方式と必須のチェックはマージ先の設定の値で、
-    必須のチェックがあれば工程の CI の待ちと同じ秒（`ci_budget` の既定）を添える。"""
+    必須のチェックがあれば工程の CI の待ちと同じ秒（`ci_budget` の既定）と、マージ先の設定から解いたチェックの一覧が空のまま
+    待つ上限の秒を常に添える（打つ場所の設定によって打ち切りの時刻が変わらない）。"""
     head, base, terms = approved
     argv = ["merge", "--repo", repo, "--pr", str(pr), "--approved-head", head, "--approved-base", base]
     if terms.config is not None:
         argv += ["--approved-config", terms.config, "--presentation", str(terms.presentation), "--approval", str(terms.approval)]
-    commit, required = _merge_settings(terms.project)
+    commit, required, no_checks = _merge_settings(terms.project)
     if commit is not None:
         argv += ["--method", commit]
     if required:
         for name in required:
             argv += ["--required", name]
         argv += ["--budget", ci_queue.default_budget()]
+        # チェックの一覧が空のまま待つ上限も、マージ先の設定の値で待つ（打つ場所の作業場所の設定を読ませない）
+        argv += ["--no-checks", repr(no_checks)]
     return result.command("ci", *argv)
 
 
@@ -396,6 +394,16 @@ def _run_of_env() -> Optional[tuple[int, str]]:
     return int(run), url
 
 
+def cmd_notes(args: argparse.Namespace) -> dict:
+    """変更点を組み直す。コミットを足した後に本文を書けなければ `github` で止まり、`outputs` は成功したときと同じ値を持つ。"""
+    hub = _hub(args)
+    try:
+        got = notes.rebuild(hub, _strategy(args), args.pr, publish_mod.Publisher(hub))
+    except notes.BodyUnwritten as exc:
+        return notes_report.body_unwritten(TOOL, exc)
+    return notes_report.rebuilt(TOOL, args.pr, got)
+
+
 def cmd_pull_checks(args: argparse.Namespace) -> dict:
     hub, strategy = _hub(args), _strategy(args)
     formats = names_decide.formats_of(strategy.section["release"])
@@ -415,7 +423,8 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     hub = _hub(args)
     # 本番のブランチ・承認とマージの方式は、判定で読むマージ先の設定で決める（手元の設定を読まない。#4795）
     pull = hub.pull(args.pr)
-    pair, strategy = land.config_of(hub, pull)
+    pair, project = land.read_release_settings(hub, pull)
+    strategy = branch_strategy.of_project(project)
     cd = strategy.section["release"].get("cd")
     # 人がマージした後の打ち直しは本番へ何も入れず、承認の ID も無いので通す（ベースブランチへ戻すために打つ）
     human_merged = strategy.merge_actor == "human" and pull.merged
@@ -431,6 +440,7 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         hub,
         strategy,
         args.budget,
+        no_checks=ci.no_checks_of(pull.base_ref, project, lambda b: hub.branch_file(b, PROJECT_FILE).text),
         config_oid=str(pair.base.oid),
         approval=approval,
         output=written,
@@ -456,7 +466,7 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         detail = f"{detail}。迂回の記録を書けなかった（本番は出ている）: {done.record_error}"
     if done.merged and done.kind is None and done.record_error is None:
         return result.result(TOOL, result.OK, detail, outputs=outputs)
-    return result.stopped(TOOL, done.kind if done.kind else "unknown", detail, outputs=outputs)
+    return result.stopped(TOOL, done.kind if done.kind else "unknown", detail, retry_after=done.retry_after, outputs=outputs)
 
 
 def cmd_dispatch_merge(args: argparse.Namespace) -> dict:
@@ -492,8 +502,7 @@ def _record_args(args: argparse.Namespace, strategy: branch_strategy.Strategy) -
 
 
 def _hands(args: argparse.Namespace) -> record_unversioned.Hands:
-    # 共通の git ディレクトリは、先に設定を読んだとき（`_strategy`）に解決した値を使い、git を起動し直さない
-    return record_unversioned.Hands(git_mod.Git(Path(args.root)), common=_cached_common_dir(args))
+    return record_unversioned.Hands(git_mod.Git(Path(args.root)))
 
 
 def _unversioned_result(args: argparse.Namespace, strategy: branch_strategy.Strategy, given: record_unversioned.Unversioned) -> dict:
@@ -665,9 +674,15 @@ def cmd_publish(args: argparse.Namespace) -> dict:
     strategy = _strategy(args)
     if not tagging.makes_tags(strategy):
         return result.stopped(TOOL, "not_applicable", "設定の release.tag が null で、タグと GitHub Release を作らない")
-    made = tagging.publish(Path(args.root), _hub(args), args.revision, strategy, args.since)
-    created = sum(1 for m in made if m.result == tagging.CREATED)
-    return result.result(TOOL, result.OK, f"タグと GitHub Release を {created} 件作った", [m.item() for m in made])
+    try:
+        made = tagging.publish(Path(args.root), _hub(args), args.revision, strategy, args.since)
+    except tagging.PublishStopped as exc:
+        return notes_report.publish_stopped(TOOL, exc)
+    return result.result(TOOL, result.OK, f"タグと GitHub Release を {notes_report.created_count(made)} 件作った", [m.item() for m in made])
+
+
+def cmd_notes_check(args: argparse.Namespace) -> dict:
+    return notes_report.redaction_checked(TOOL, publish_mod.Publisher(_hub(args)).locate(Path(args.file).read_text(encoding="utf-8")))
 
 
 def cmd_sync_base(args: argparse.Namespace) -> dict:
@@ -868,6 +883,10 @@ def _base_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument("--base", required=True)
 
 
+def _notes_file(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--file", required=True, help="調べる文のファイル")
+
+
 def _snapshot_out(p: argparse.ArgumentParser) -> None:
     p.add_argument("--out", required=True)
 
@@ -888,6 +907,7 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_answer: (_pr, _answer_args),
     cmd_approval_check: (_pr, _production),
     cmd_approval_state: (_pr,),
+    cmd_notes: (_pr,),
     cmd_pull_checks: (_pr,),
     cmd_merge: (_pr, _budget, _approval_id_arg),
     cmd_dispatch_merge: (_pr, _dispatch_args),
@@ -896,6 +916,7 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_verification_record: (_pr, _verification),
     cmd_records: (_pr, _records_selection),
     cmd_publish: (_revision,),
+    cmd_notes_check: (_notes_file,),
     cmd_sync_base: (_main_dir_arg, _base_arg),
     cmd_config_snapshot: (_snapshot_out,),
     cmd_config_check: (_before,),
@@ -925,6 +946,9 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
     (store_mod.StoreError, "precondition"),
     (units.UnitsError, "precondition"),
     (tagging.TagMoved, "refused"),
+    (assemble.TooLong, "limit"),
+    (notes_decide.NotesError, "precondition"),
+    (publish_mod.SteadySecret, "precondition"),
     (assemble.AssembleError, "precondition"),
     (assemble.ReleaseOpen, "refused"),
     (merge_approval.JudgmentStale, merge_approval.STALE_KIND),
@@ -939,15 +963,22 @@ _ERRORS: tuple[tuple[type[Exception], str], ...] = (
     (plugins_mod.PluginsError, "precondition"),
     (version_decide.VersionError, "precondition"),
     (git_mod.GitError, "precondition"),
+    (places.PlaceError, "precondition"),
 )
 
 
-def _stopped_of(exc: Exception) -> dict:
+def _stopped_of(exc: Exception, command: Optional[str] = None) -> dict:
+    """例外を停止の結果にする。`command` はサブコマンドの名前（GitHub の誤りの種類を決める）。"""
     if isinstance(exc, release_config.PairMoved):  # 照会の間に PR が更新された。打ち直すと新しい ref と SHA で読む（#4795）
         return result.stopped(TOOL, "refused", str(exc))
     if isinstance(exc, github_mod.GitHubError):
+        # GitHub の誤りを停止の種類 `github` で返すサブコマンド（何も書かずに止まり、打ち直せる。#4882）
+        if command in ("assemble", "notes"):
+            return result.stopped(TOOL, "github", str(exc), retry_after=exc.retry_after)
         kind = "infra_wait" if exc.retry_after is not None else "unknown"
         return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
+    if isinstance(exc, assemble.TooLong):
+        return result.stopped(TOOL, "limit", str(exc), items=exc.items, outputs={"excess": exc.excess})
     kind = next(k for t, k in _ERRORS if isinstance(exc, t))
     return result.stopped(TOOL, kind, str(exc))
 
@@ -957,5 +988,5 @@ def main(argv: list[str]) -> int:
     try:
         out = HANDLERS[args.command](args)
     except (github_mod.GitHubError, *(t for t, _k in _ERRORS)) as exc:
-        out = _stopped_of(exc)
+        out = _stopped_of(exc, args.command)
     return result.emit(out)

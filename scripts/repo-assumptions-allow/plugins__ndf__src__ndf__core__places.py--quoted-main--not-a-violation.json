@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/src/ndf/core/places.py",
+  "name": "quoted-main",
+  "kind": "not-a-violation",
+  "reason": "保存先の表（locations.json）の起点の種類の名前（root の値 main はメインディレクトリを指す）。ブランチ名ではなく、利用先のブランチ名を決め打たない",
+  "count": 1
+}

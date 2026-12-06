@@ -27,6 +27,8 @@ class PullState(NamedTuple):
     in_queue: bool
     merged_at: Optional[str]
     enqueued_at: Optional[str]
+    # マージのコミット（`mergeCommit { oid }`。マージされていなければ空。マージ後の突き合わせが PR を読み直さずに使う。#5099）
+    merge_sha: str = ""
 
 
 class ConfigPair(NamedTuple):
@@ -125,6 +127,7 @@ def _pull_of(node: dict[str, Any]) -> PullState:
         pull.queued,
         node.get("mergedAt") if isinstance(node.get("mergedAt"), str) else None,
         entry.get("enqueuedAt") if isinstance(entry, dict) and isinstance(entry.get("enqueuedAt"), str) else None,
+        pull.merge_sha,
     )
 
 

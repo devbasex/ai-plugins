@@ -4,7 +4,9 @@
 
 - 含む PR は PR ごとに CI の件数を出す。件数は PR の HEAD のチェックを GitHub から読んだ値で、手元の検査の状態や
   レーンの記録を読まない（並列リリースでも同じ値になる。#2655）。実行されなかったチェックは内訳に出す（#3169）
-- 「利用者向けの変化」はリリース対象のファイルの変化だけで決める。PR 本文の文は読まない（#2601）
+- 「利用者向けの変化」の件数の行と「利用者向けの変化なし」は、リリース対象のファイルの変化だけで決める。PR 本文の文は
+  読まない（#2601）。その後に、単位の振り分けの 3 行と、単位ごとの `### <単位> <バージョン>` と変更点のブロック（含む PR の本文から
+  組んだもの。`notes_decide`）を出す。ブロックは組んだものだけで、組まなかった材料（バージョンを上げない設定など）では出さない（#4882）
 - 「指示書と設定の変化」は指示書と `.ndf/` の下の変化を並べる（C7 の変更を人が見られる。#3110）
 - 対象のコミットの行に並べて「マージ先:」「設定のバージョン:」の行を書く（`release_approval.material_lines`。#4795）。読み手役の確かめと
   提示は、この 3 行を今の値と照らす
@@ -19,19 +21,21 @@ from collections.abc import Sequence
 from typing import NamedTuple, Optional
 
 from ndf.core import release_approval
-from ndf.domains.release import changes_decide, checks_decide, forms_decide, version_decide
+from ndf.domains.release import changes_decide, checks_decide, forms_decide, notes_decide, version_decide
 
 
 class PullFact(NamedTuple):
-    """含む PR 1 件の事実。"""
+    """含む PR 1 件の事実。`body` は PR の本文（変更点を組む材料。#4882）。"""
 
     number: int
     title: str
     tally: checks_decide.Tally
+    body: str = ""
 
 
 class Facts(NamedTuple):
-    """承認資料の材料。"""
+    """承認資料の材料。`notes` は単位ごとの変更点、`representative` は単位の外の PR を載せる代表の単位、`outside` はそこへ
+    載せた単位の外の PR、`unplaced` はどの単位の変更点にも載らない PR、`unmatched` は当たらなかった置き換える箇条（#4882）。"""
 
     channel: str
     planned: tuple[version_decide.Planned, ...]
@@ -46,6 +50,11 @@ class Facts(NamedTuple):
     base: str
     config_oid: str
     deliveries: tuple[forms_decide.Delivery, ...] = ()
+    notes: tuple[notes_decide.UnitNotes, ...] = ()
+    representative: str = ""
+    outside: tuple[int, ...] = ()
+    unplaced: tuple[int, ...] = ()
+    unmatched: tuple[notes_decide.Replace, ...] = ()
     # PR 自身がリリースの設定を変えるときの、マージ先の設定での操作（変えなければ None。#4795）
     before: Optional[str] = None
 
@@ -82,6 +91,16 @@ def _distribution(changes: Sequence[changes_decide.Change]) -> list[str]:
     if not changes_decide.distribution_changed(changes):
         return ["- 利用者向けの変化なし（リリース対象のファイルの変化が 0 件）"]
     return [f"- {c.plugin}: リリース対象のファイル {len(c.distributed)} 件" for c in changes if c.distributed]
+
+
+def _notes(facts: Facts) -> list[str]:
+    """振り分けの 3 行と、単位ごとの見出しとブロック。組んだ変更点が無ければ何も出さない。"""
+    if not facts.notes:
+        return []
+    lines = notes_decide.placement_lines(facts.representative, facts.outside, facts.unplaced, facts.unmatched)
+    for n in facts.notes:
+        lines += ["", f"### {n.unit} {n.version}", n.block]
+    return lines
 
 
 def _instructions(paths: Sequence[str]) -> list[str]:
@@ -133,6 +152,7 @@ def render(facts: Facts) -> str:
         "",
         "## 利用者向けの変化",
         *_distribution(facts.changes),
+        *_notes(facts),
         "",
         "## 指示書と設定の変化",
         *_instructions(facts.instructions),

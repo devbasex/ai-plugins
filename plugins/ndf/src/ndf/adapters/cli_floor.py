@@ -102,11 +102,13 @@ def _read_version(path: str, row: Mapping[str, object], env: Optional[Mapping[st
         return None
     try:
         out, _ = proc.communicate(timeout=limits.seconds(VERSION_POLICY))
-    except subprocess.TimeoutExpired:
+    except BaseException as exc:  # 期限切れと、Ctrl+C などの中断: 別のセッションの組を止めて回収してから返す・伝える
         process_group.stop_group(proc)
         if proc.stdout is not None:
             proc.stdout.close()
-        return None
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return None
+        raise
     return _parse_version(out, str(row["version_pattern"]))
 
 

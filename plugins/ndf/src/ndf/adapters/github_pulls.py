@@ -14,15 +14,21 @@ from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import cli_floor
 from ndf.contracts import limits
+from ndf.contracts.closing import CLOSING  # closing keywords の形（判断のモジュールも読むので contracts の層に置く。#4882）
 
-# GitHub の closing keywords（https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue）。
-# 形は旧実装 plugins/ndf/scripts/lib/closing.py の CLOSING と同じ。語の後ろの `:` と空白は省いてよく（`Fix:#12`）、
-# 指し先は `#番号`・`<所有者>/<リポジトリ>#番号`・課題の URL（`https://github.com/<所有者>/<リポジトリ>/issues/<番号>`）
-CLOSING = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*"
-    r"(https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+|[\w.-]+/[\w.-]+#\d+|#\d+)",
-    re.IGNORECASE,
-)
+
+# github.com の URL の先頭（PR の URL を組む・本文の URL からリポジトリを読む）
+GITHUB_URL = "https://github.com/"
+
+
+def pull_url(repo: str, number: int) -> str:
+    """リポジトリ（`<所有者>/<リポジトリ>`）の PR の URL。"""
+    return f"{GITHUB_URL}{repo}/pull/{number}"
+
+
+def pr_url(repo: Optional[str], number: Optional[int]) -> Optional[str]:
+    """PR の URL（`repo` は `<所有者>/<リポジトリ>`）。どちらかが無ければ None。"""
+    return pull_url(repo, number) if repo and number else None
 
 
 def same_repo(a: str, b: str) -> bool:
@@ -36,7 +42,7 @@ def closing_keyword_issues(body: str, repo: str) -> list[int]:
     for m in CLOSING.finditer(body):
         ref = m.group(1)
         where, _sep, number = ref.rpartition("/issues/") if "/issues/" in ref else ref.rpartition("#")
-        owner_repo = where.removeprefix("https://github.com/").removeprefix("http://github.com/")
+        owner_repo = where.removeprefix(GITHUB_URL).removeprefix("http://github.com/")
         if owner_repo and not same_repo(owner_repo, repo):
             continue
         if int(number) not in out:
@@ -104,6 +110,12 @@ def target_of(node: dict) -> tuple[str, str]:
     return text_of(node.get("baseRefName")), text_of(node.get("headRefOid"))
 
 
+def previous_name(row: Any) -> Optional[str]:
+    """PR の変更ファイル 1 件の、改名・複製の元のパス（`previous_filename`）。無ければ None。"""
+    got = row.get("previous_filename") if isinstance(row, dict) else None
+    return got if isinstance(got, str) else None
+
+
 def graphql_string(value: str) -> str:
     """GraphQL の文字列の値（JSON の文字列と同じ書き方）。"""
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
@@ -144,6 +156,11 @@ def _from_fork(head: dict, base: dict) -> bool:
         return True
     ours = base.get("repo")
     return isinstance(ours, dict) and text_of(head["repo"].get("full_name")).lower() != text_of(ours.get("full_name")).lower()
+
+
+def head_repo_name(head: Mapping[str, Any]) -> str:
+    """REST の PR の head のリポジトリの `<所有者>/<名前>`。head のリポジトリが null（消されたフォーク）なら空の文字列。"""
+    return str(head["repo"]["full_name"]) if head["repo"] else ""
 
 
 def head_in_repo(head: Mapping[str, Any], repo: str) -> bool:

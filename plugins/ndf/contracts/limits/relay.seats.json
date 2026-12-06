@@ -1,0 +1,7 @@
+{
+  "summary": "通常の起動（ndf relay spawn）と再起動（ndf relay restart）の前に、実行中の行を持つレーンのラッパーの名前（ndf lanes seats）を読む上限（#4044）",
+  "seconds": 30,
+  "read_by": [
+    "ndf.domains.relay.cli"
+  ]
+}

@@ -23,7 +23,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     saved = tmp_path / "store"
     monkeypatch.setattr(git.Git, "toplevel", lambda self: root)
     monkeypatch.setattr(command, "store_root_of", lambda _cwd: saved)
-    monkeypatch.setattr(command, "repo_id", lambda _cwd, _root: "https://example.invalid/o/r")
+    monkeypatch.setattr(command, "repo_id", lambda _cwd: "https://example.invalid/o/r")
     monkeypatch.chdir(root)
     yield root
     durable.release_store(saved)

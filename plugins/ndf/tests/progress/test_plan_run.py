@@ -484,6 +484,7 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "merged": [],
         "overlaps": [],
         "release": None,
+        "urgent": False,
     }
     assert list(snap) == [
         "state",
@@ -509,6 +510,7 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "merged",
         "overlaps",
         "release",
+        "urgent",
     ]
 
 
@@ -574,7 +576,9 @@ def test_snapshot_reads_both_tables_and_follows_after(opened, monkeypatch):
     assert _snapshot(opened, pid) == _snap(wakeable=[("b", "r1")], running=[("a", "r1", sid)], judged=False, free=3)
     with store.transaction(opened) as conn:
         lane.end_row(conn, sid, "completed", "conductor")
-    assert _snapshot(opened, pid) == _snap(wakeable=[("a", "r2"), ("b", "r1")], judged=False, free=4)
+    # 終わったスプリントの行は、最後の観測が済むまで読み直しのたびに観測する（#4295）
+    ended = _snap(wakeable=[("a", "r2"), ("b", "r1")], judged=False, free=4)
+    assert _snapshot(opened, pid) == {**ended, "urgent": True}
 
 
 def test_first_input_starts_the_row_with_the_lane_table_as_parent(opened):
@@ -602,7 +606,7 @@ def test_snapshot_lists_a_running_row_whose_answer_has_no_next_and_drops_it_afte
 
 def test_a_row_answered_only_by_the_answered_command_is_launched_to_continue(st, repo, capsys):
     """`ndf lanes answered` だけで回答した行には、回答の後の起動の手が出る（#4304 の退行テスト）。"""
-    rid = command.repo_id(repo, command.store_root_of(repo))
+    rid = command.repo_id(repo)
     with store.transaction(st) as conn:
         pid = plan.create_plan(conn, rid, _doc(_decl("a", [[1]])), True)
         sid = _start(conn, pid, "a", "r1")
@@ -910,6 +914,23 @@ def test_4575_a_continuing_start_without_a_seat_waits_at_the_cap_without_failing
     got = launch_with(1, NO_SEAT)
     assert got["ok"] is False and got["no_seat"] is True and got["waiting"]["reason"] == launch.MACHINE_LANES
     assert len(seen["replace"]) == 1 and seen["entry"] == 1
+
+
+def test_4044_a_start_and_a_retry_without_a_seat_write_the_same_version_2_index(lane_launch, tmp_path):
+    """行を始める起動と、シートが無い続きの起動の打ち直しは、同じ形のバージョン 2 の索引（保存先と接続先）を書く（_place）。"""
+    launch_with, _, _ = lane_launch
+    assert launch_with(3, {"ok": True, "detail": "起動した"}, how={})["ok"]
+    (first,) = machine.indexed()
+    machine.unindex_plan("plan:own")
+    assert launch_with(3, NO_SEAT, {"ok": True, "detail": "起動した"})["ok"]
+    (again,) = machine.indexed()
+    assert (
+        first
+        == again
+        == machine.PlanPlace(
+            "plan:own", str(tmp_path), "p6", str(tmp_path / "store"), {"url": f"sqlite:///{tmp_path}/state.db", "exact": True}
+        )
+    )
 
 
 def test_4575_other_refusals_of_a_continuing_start_are_returned_as_they_are(lane_launch):

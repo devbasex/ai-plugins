@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 
 import pytest
 
@@ -11,6 +12,12 @@ from ndf.contracts import worker_kinds
 from ndf.progress.plan import release_ports
 
 VALUES = {"pr": 900, "branch": "release/v1.0.1", "assembled_head": "c0"}
+
+
+def _repo(path):
+    """組み立ての根にする git の作業場所（作業場所と設定の位置はメインディレクトリから求める。#4243）。"""
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    return path
 
 
 def test_4304_a_pr_from_a_fork_is_not_a_bump_pr():
@@ -31,7 +38,7 @@ def test_4304_a_pr_from_a_fork_is_not_a_bump_pr():
 
 def test_4304_the_assembly_plan_puts_the_guide_steps_before_the_material_and_passes_the_guide_paths(tmp_path):
     launch = {"generation": 1, "batch": ["request-1"], "level": None, **VALUES}
-    plan = release_ports.assembly_plan(launch, ["docs/release-guide.md"], tmp_path, "origin")
+    plan = release_ports.assembly_plan(launch, ["docs/release-guide.md"], _repo(tmp_path), "origin")
     ids = [s["id"] for s in plan["steps"]]
     assert ids == ["guide-worktree", "guide", "guide-head", "guide-clean", "material", "gate", "reading", "present"]
     assert all("on_answer" not in s for s in plan["steps"])
@@ -44,14 +51,14 @@ def test_4304_the_assembly_plan_puts_the_guide_steps_before_the_material_and_pas
 
 def test_4304_without_a_guide_the_assembly_plan_has_no_guide_steps_and_no_guide_worker(tmp_path):
     launch = {"generation": 1, "batch": ["request-1"], "level": None, **VALUES}
-    plan = release_ports.assembly_plan(launch, [], tmp_path, "origin")
+    plan = release_ports.assembly_plan(launch, [], _repo(tmp_path), "origin")
     assert [s["id"] for s in plan["steps"]] == ["material", "gate", "reading", "present"]
     assert "release-guide" not in json.dumps(plan, ensure_ascii=False)
 
 
 def test_4304_reading_and_present_take_the_material_the_gate_wrote(tmp_path):
     launch = {"generation": 1, "batch": ["request-1"], "level": None, **VALUES}
-    steps = {s["id"]: s["run"] for s in release_ports.assembly_plan(launch, [], tmp_path, "origin")["steps"]}
+    steps = {s["id"]: s["run"] for s in release_ports.assembly_plan(launch, [], _repo(tmp_path), "origin")["steps"]}
 
     def given(step, flag):
         return steps[step][steps[step].index(flag) + 1]
@@ -88,7 +95,7 @@ def _release_settings(root, steps):
 
 
 def test_4304_guides_are_read_from_the_production_steps_of_the_release_settings(tmp_path):
-    assert release_ports.guides_of(tmp_path) == []
+    assert release_ports.guides_of(_repo(tmp_path)) == []
     step = {"name": "記録", "command": ["true"]}
     _release_settings(
         tmp_path,
@@ -113,3 +120,12 @@ def test_4304_guides_are_read_from_the_production_steps_of_the_release_settings(
 )
 def test_4304_a_bump_pr_is_told_by_the_release_branch_name(release, ref, expected):
     assert release_ports.is_bump_branch(release, ref) is expected
+
+
+def test_the_bump_worktree_is_looked_up_under_the_worktrees_place(tmp_path):
+    # 作業場所の親は保存先の表の行 `worktrees` から求める（定数 `route.WORKTREES` は #4244 で消えた）
+    real = object.__new__(release_ports._Real)
+    real.root, real.base = _repo(tmp_path), tmp_path
+    assert real.pushed_head("release/v1.0.1") is None
+    real.root.joinpath(".worktrees", "release", "v1.0.1").mkdir(parents=True)
+    assert real.discard_local("release/v1.0.1", []) == ""

@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import date
 from pathlib import Path
 
@@ -84,8 +85,10 @@ def run_scope(wf: dict, cwd: Path, event: str) -> dict[str, str]:
     out = cwd / "github-output"
     out.write_text("", encoding="utf-8")
     env = {**os.environ, **{k: str(v) for k, v in (wf.get("env") or {}).items()}}
-    env.update(GITHUB_EVENT_NAME=event, GITHUB_OUTPUT=str(out))
-    subprocess.run(["bash", "-e", "-c", scope_step(wf)["run"]], cwd=cwd, env=env, check=True, capture_output=True)
+    with tempfile.TemporaryDirectory() as runner_temp:
+        # GitHub Actions の外でも打てるよう、手順が書く `$RUNNER_TEMP` を一時ディレクトリにする（#5081）
+        env.update(GITHUB_EVENT_NAME=event, GITHUB_OUTPUT=str(out), RUNNER_TEMP=runner_temp)
+        subprocess.run(["bash", "-e", "-c", scope_step(wf)["run"]], cwd=cwd, env=env, check=True, capture_output=True)
     pairs = [line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if line]
     return dict(pairs)
 
@@ -2382,14 +2385,14 @@ def test_3691_3_floors_flags_are_checked_with_the_trusted_executable(tmp_path):
     def more_flags(t):
         row = next(r for r in t["rows"] if r["id"] == "gh")
         row["executable"] = "sh"
-        row["help"][1]["flags"].append("--paginate")
+        row["help"][1]["flags"].append("--slurp")
 
     trusted = floors_tree(tmp_path / "tool")
     floors = floors_tree(tmp_path / "floors", more_flags)
     run = HostRun(synthetic_help(trusted, "gh"))
     with pytest.raises(deps.Stop) as e:
         deps.cli_help(trusted, run, "gh", floors=floors)
-    assert any("--paginate" in i["missing"] for i in e.value.items)
+    assert any("--slurp" in i["missing"] for i in e.value.items)
     assert {c[0] for c in run.calls} == {"gh"}
 
 
@@ -2433,6 +2436,7 @@ DYNAMIC_TAILS = {
     # 判断の入力（`launch_inputs.Reader`）が起動できるかを確かめる起動引数。`_start` と同じ `args` の並び
     ("domains/relay/wrapper.py", "__init__"): None,
     ("domains/relay/cli.py", "_passthrough"): None,
+    ("progress/plan/touches.py", "gh_api"): [("progress/plan/touches.py", "_gh_call", 2)],
 }
 # claude のトップレベルの引数を組み立てるモジュール（語の並びの頭に実行ファイルを置かない引数の字面）
 CLAUDE_TOP_MODULES = ("adapters/claude.py", "domains/relay/wrapper.py")

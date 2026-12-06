@@ -27,7 +27,7 @@ from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Union
 
 from filelock import FileLock, Timeout
 
-from ndf import contracts, identity
+from ndf import contracts, identity, place_paths
 from ndf.adapters import agents, launch_approval
 from ndf.adapters.secret_lines import holds_secret
 from ndf.contracts import facts, internal
@@ -107,8 +107,7 @@ def _given_words(raw: Mapping[str, Any], key: str) -> tuple[str, ...]:
 
 def launch_file(root: Path) -> Path:
     """リポジトリの根 `root` の起動の設定のパス（表 ndf-files の行 launch）。"""
-    row = facts.row("ndf-files", "launch")
-    return root / facts.value("locations", row["location"], "path") / row["path"]
+    return root / place_paths.file_rel("launch")
 
 
 def _launch_json(path: Path, label: str) -> Any:

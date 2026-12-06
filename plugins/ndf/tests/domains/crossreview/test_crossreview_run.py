@@ -18,8 +18,10 @@ import pytest
 
 from ndf.adapters import agents, git
 from ndf.contracts import result
+from ndf.core import places
 from ndf.domains.crossreview import cli, cli_args, criteria_decide, drive, fixer, report_decide, settings, store
 from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.crossreview import rounds_decide as rd
 
 from ._judge import answer, holding, is_judge
 from ._repos import BRANCH, Repos, commit, run_cli, sh
@@ -529,7 +531,8 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
     ]
     assert state["pr"] == PR
     assert state["reviewed_sections"] == ["doc.md#セクション A", "doc.md#セクション B", "doc.md#設計"]
-    fix = {"fixed": ["r1-1", "r1-2"], "reported": 2}
+    # 修正担当の後に HEAD がラウンドの読んだ head から進んだことを確かめた結果も残す（#5120）
+    fix = {"fixed": ["r1-1", "r1-2"], "reported": 2, rd.ADVANCED: True}
     rounds = _rounds_without_heads(state)
     assert [r.pop("tests")["status"] for r in rounds] == ["none", "none"]
     # 修正のコミットを残し、前の head からの差分のラウンドは新しい指摘の出所の数を持つ（#4850 の決定 10）
@@ -539,7 +542,7 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
         {"fix": fix, "judge_output": "round1-verify", "round": 1, "scope": "full", "verdict": drive.CHANGES_REQUIRED, **NORMAL},
         {"round": 2, "scope": "since", "verdict": fin.CONVERGED, **NORMAL},
     ]
-    made_by_reviewer = {"mvv": None, "redline": False, "by_ndf": False, "defer": None, "parked": False}
+    made_by_reviewer = {"mvv": None, "by_ndf": False, "defer": None, "parked": False}
     summary = store.read_object(fake.state_dir / drive.SUMMARY_NAME)
     assert summary.pop("tests")["status"] == "none"
     assert summary == {
@@ -788,10 +791,8 @@ def test_main_directory_as_the_worktree_stops_before_the_sync(repos: Repos, wt: 
 
 def test_main_directory_is_resolved_once(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """PR 3944 の r4-4: 認可とレビューの設定は 1 回の解決で決めたメインディレクトリから読む。"""
-    from ndf.core.converge import location
-
-    real, calls = location.main_worktree, []
-    monkeypatch.setattr(location, "main_worktree", lambda g: calls.append(g) or real(g))
+    real, calls = places.main_dir, []
+    monkeypatch.setattr(places, "main_dir", lambda cwd: calls.append(cwd) or real(cwd))
     _run(capsys, monkeypatch, Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]}), wt)
     assert len(calls) == 1
 
@@ -824,12 +825,11 @@ def test_pr_settings_hidden_by_an_unsent_commit_are_warned(repos: Repos, wt: Pat
 def test_unresolved_policy_location_stops_before_any_launch(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """PR 3944 の r2-7: ランタイムの設定の保存先（メインディレクトリ）を決められなければ、設定が無いときと分けて、どの担当も
     起動する前に precondition で止める。"""
-    from ndf.core.converge import location
 
-    def broken(g):
-        raise git.GitError("common dir を読めない")
+    def broken(cwd):
+        raise places.PlaceError("precondition", "common dir を読めない")
 
-    monkeypatch.setattr(location, "main_worktree", broken)
+    monkeypatch.setattr(places, "main_dir", broken)
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert got["cause"]["kind"] == "precondition" and "allowed" in got["cause"]["detail"]
@@ -839,14 +839,12 @@ def test_unresolved_policy_location_stops_before_any_launch(wt: Path, tmp_path: 
 def test_separate_git_dir_whose_main_worktree_git_cannot_name_stops_before_any_launch(tmp_path: Path, capsys, monkeypatch) -> None:
     """PR 3944 の r6-2: Git の管理ディレクトリを `--separate-git-dir` で別に置くと、共通ディレクトリの親は主 worktree でなく、
     Git も主 worktree を報告できない。そこを設定元とみなして `allowed` を見落とさず、どの担当も起動する前に止める。"""
-    from ndf.core.converge import location
-
     main = tmp_path / "main"
     sh(tmp_path, "init", "-q", f"--separate-git-dir={tmp_path / 'gitdir'}", str(main))
     sh(main, "-c", "user.email=a@b", "-c", "user.name=n", "commit", "-q", "--allow-empty", "-m", "始め")
     sh(main, "worktree", "add", "-q", str(tmp_path / "wt"), "-b", BRANCH)
-    with pytest.raises(git.GitError):
-        location.main_worktree(git.Git(tmp_path / "wt"))
+    with pytest.raises(places.PlaceError):
+        places.main_dir(tmp_path / "wt")
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, tmp_path / "wt")
     assert got["cause"]["kind"] == "precondition" and "allowed" in got["cause"]["detail"]

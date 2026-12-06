@@ -3,7 +3,7 @@
 `adapters/claude.call_claude` は、中継のマーカー（`NDF_RELAY_DIR`）のある環境の `NDF_CLAUDE_ACCOUNT`（中継の子から継いだ起動先）があるときだけ、`ndf` の
 エントリポイントが入れたこのモジュールの `begin`・`retry` を呼ぶ（下の層の `adapters` は中継の部品を読めないため）。
 
-- 登録済みアカウント: 認証の上書きを `account_dir.auth_overrides` で確かめ、`acquire` で worker 自身の使用の届けを取り、
+- 登録済みアカウント: 認証の上書きを `account_effective.auth_overrides` で確かめ、`acquire` で worker 自身の使用の届けを取り、
   関所（`account_dir.gated`）で起動して `attach` し、終わった後に `release` で消す
 - 従量の接続・登録簿の API キー: `account_choice.target_env` で替え先と同じ合成と確かめを当て、`Built.pin` が親の環境の
   `NDF_RELAY_PIN` と同じときだけ起動する。スロットを取った後の起動の直前に `account_choice.reverify` で確かめ直す（#4133）。
@@ -21,7 +21,7 @@ from typing import Callable, Mapping, Optional, Union
 
 from ndf import identity
 from ndf.adapters.claude import AccountRefused, AccountRun, Failure
-from ndf.domains.relay import account_choice, account_dir, launch_target, session_env
+from ndf.domains.relay import account_choice, account_dir, account_effective, launch_target, session_env
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay.account_decide import KEY_PREFIX
 
@@ -104,7 +104,7 @@ def _account(argv: list[str], env: Mapping[str, str], cwd: Path) -> Union[Accoun
 
 def _overridden(name: str, env: Mapping[str, str], config: Path, cwd: Path, argv: list[str]) -> Optional[str]:
     """認証の上書きがあれば起動しない 1 行（項目名だけ）。無ければ None。"""
-    items = account_dir.auth_overrides(env, config, cwd, argv)
+    items = account_effective.auth_overrides(env, config, cwd, argv)
     return AUTH_LINE.format(name=name, items="・".join(items)) if items else None
 
 

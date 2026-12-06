@@ -81,9 +81,16 @@ class Policy(NamedTuple):
     versions: Optional[tuple[str, ...]] = None
     calls: Optional[int] = None
     start: Optional[int] = None
+    # レーンの触る場所の観測（`parallel-run.touches`。#4295）だけが持つ値
+    fetches: Optional[int] = None
+    pages: Optional[int] = None
+    skew: Optional[float] = None
+    peer_wait: Optional[float] = None
     # 提示に結び付いたマージのキュー（`release.dispatch-retry`。#4795）だけが持つ値
     requeue: Optional[int] = None
     binding_seconds: Optional[float] = None
+    earlier_removals: Optional[int] = None
+    files_retries: Optional[int] = None
     # `release-steps dispatch-merge` の起動し直し・再開の回数と載るまでの秒（`release.dispatch-retry`。#4795）
     retry: Optional[int] = None
     reopen: Optional[int] = None
