@@ -26,7 +26,7 @@ flowchart LR
 
 | 部分 | 今の構造 | 根本原因と同じ形の箇所 |
 | --- | --- | --- |
-| A | `wrapper_stop._stop_child` が `_terminate_by`（`PtyProcess.terminate(force=True)`。シグナル 4 つの後に `delayafterterminate` の秒を眠る）を打ち、偽なら `isalive()` を `time.sleep(tick)` で待つ。待つ間、マスター側を読まない | `launch_target._reaped`（起動の関所の子が claude になれなかったとき）も `terminate(force=True)` の後に `time.sleep(0.05)` で `isalive()` だけを待つ。擬似端末の子を止める箇所は、`grep -rn "terminate(force=True)" plugins/ndf/src/ndf` でこの 2 か所だけである（`progress/plan/keep.py` の `terminate()` は `subprocess.Popen` の子で、擬似端末を持たない） |
+| A | 子（ラッパーが擬似端末の下で起動した claude のプロセス）を止めるとき、`wrapper_stop._stop_child` が `_terminate_by`（`PtyProcess.terminate(force=True)`。シグナル 4 つの後に `delayafterterminate` の秒を眠る）を打ち、偽なら `isalive()` を `time.sleep(tick)` で待つ。待つ間、マスター側を読まない | `launch_target._reaped` も同じ形である。これは起動の関所（登録したアカウントで子を起動するとき、子が claude になれたかを確かめてから使用の届けを開ける手順）で、子が claude になれなかったときに子を止める。ここも `terminate(force=True)` の後に `time.sleep(0.05)` で `isalive()` だけを待つ。擬似端末の子を止める箇所は、`grep -rn "terminate(force=True)" plugins/ndf/src/ndf` でこの 2 か所だけである（`progress/plan/keep.py` の `terminate()` は `subprocess.Popen` の子で、擬似端末を持たない） |
 | B | `account_login._read_pending_item` が途中の項目を読み、失敗なら `keychain_failure(got, name, fallback=<予備のファイルがあるか>)` で文を作る。`keychain_failure` は `security` の結果の種類で文を選ぶ純粋な関数で、`locked` の分岐を持つが、項目が無い（`not_found`）ときはロックを確かめない | `account_register` の 303 行目の `keychain_failure(got, name)` は予備のファイルを渡さない経路で、#5138 で落ちていない |
 | C | `bin/ndf` は `uv sync` の失敗をすべて「依存を用意できない（ネットワークを確かめる）」にまとめる。ランチャーの `main` は最初に `survey(environ, Path.cwd())` を打つ | relay の中の `_cwd`（`domains/relay/cli.py`）と `Wrapper._cwd_missing` は、消えた作業ディレクトリを `作業ディレクトリ {cwd} が無い` で止める（#3842）。エントリポイントの手前の 2 か所だけが、これを確かめない |
 
@@ -38,7 +38,7 @@ flowchart LR
 - ndf が `security unlock-keychain` を打たない（利用者のパスワードが要る。共通原則 C1）
 - ランチャー（`plugins/ndf/cli/`）は別のパッケージとして入るので、プラグインの `src/ndf` を import できない
 - `bin/ndf` は依存の環境を用意する前に動くので、標準ライブラリだけで動く `bin/start.py` の関数で結果 JSON を組む
-- 並行する開発計画 p9 のレーン（lrestartloop #5265・lrelayfix）が `domains/relay/` を触る見込みがある。実装の前と PR の前に `main` を取り込む
+- 同じ時期に別の担当が relay を直す見込みがある（再起動ループの案内 #5265、中継のテストと周辺 #2588 ほか）。どちらも `domains/relay/` を触る。実装の前と PR の前に `main` を取り込む
 
 ## 解き方の全体像
 
@@ -53,9 +53,9 @@ flowchart LR
 ```
 
 - A: この設計では、子を強制終了して終わりを待つ手順を `domains/relay/child_reap.py` の 1 つの関数に寄せ、待つ間はマスター側を `select` で待って読み捨てる。macOS で終わりかけの子が出力の排出を待って残る形が解け、ラッパーの停止と起動の関所の停止の 2 か所が同じ手順になる（決定 1・2）
-- B: 項目が無く予備のファイルがあるときだけ、既定の Keychain がロックされているかを `security show-keychain-info` で確かめ、ロックなら `security unlock-keychain` での解除を案内する。登録の成否と、ロックでないときの文は変えない（決定 3・4）
-- C: `bin/ndf` は依存を用意する前に、ランチャーは導入を探す前に、作業ディレクトリが読めるかを確かめる。読めなければ消えたパス（`PWD`、無ければ「（不明）」）を出して止まり、ネットワークもトレースバックも出さない（決定 5・6）
-- 確かめは、Linux の CI でも落ちる契約のテストと、Mac の手元で直す前に落ちることを確かめる再現のテストの 2 段にする（決定 7）
+- B: この設計では、項目が無く予備のファイルがあるときだけ、既定の Keychain がロックされているかを `security show-keychain-info` で確かめ、ロックなら `security unlock-keychain` での解除を案内する。登録の成否と、ロックでないときの文は変えない（決定 3・4）
+- C: この設計では、`bin/ndf` は依存を用意する前に、ランチャーは導入を探す前に、作業ディレクトリが読めるかを確かめる。読めなければ消えたパス（`PWD`、無ければ「（不明）」）を出して止まり、ネットワークもトレースバックも出さない（決定 5・6）
+- この設計では、確かめを、Linux の CI でも落ちる契約のテストと、Mac の手元で直す前に落ちることを確かめる再現のテストの 2 段にする（決定 7）
 
 ## 処理の流れ
 
@@ -80,14 +80,14 @@ flowchart TD
 ### 決定 1: macOS でも子の終わりを確かめるため、強制終了の後の待ちの間マスター側を読み捨てる
 
 - 質問: 終わりかけの子が擬似端末の出力の排出を待って残る macOS で、どうやって `relay.child-exit` の秒のうちに終わりを確かめるか
-- 選んだ案: `terminate(force=True)` の後、`isalive()` が偽になるまでの待ちを `time.sleep` から「マスター側の fd を `select` で `min(tick, 残り)` 秒待ち、読めた分を読み捨てる」に替える。EOF か `EIO`（子の側が閉じた）を受けたら、以後は読まずに `select` の秒だけ待つ。期限を過ぎていても、偽を返す前に 1 回は読み捨てて `isalive()` を見る
+- 選んだ案: `terminate(force=True)` の後、`isalive()` が偽になるまでの待ちを `time.sleep` から「マスター側の fd を `select` で `min(tick, 残り)` 秒待ち、読めた分を読み捨てる」に替える。EOF か `EIO`（子の側が閉じた）を受けたら、以後は fd を `select` に渡さず、`tick` の秒ずつ眠って `isalive()` を見る（EOF の後の fd は `select` がすぐ返すため）。期限を過ぎていても、偽を返す前に 1 回は読み捨てて `isalive()` を見る。`terminate` の中のシグナルの間の待ち（`delayafterterminate`）は、今の `_terminate_by` と同じく残りの秒の 4 等分以下に縮める（今と変えない）
 - 理由: #5329 の再現で、止めた後にマスター側を読むと 0.00 秒で子が終わった。fd を閉じない（`Section.child.fd` を後の `_pump` や `exit_code` がそのまま使える）。読み捨てる fd は今も `_pump` が読んでいる同じ fd で、Linux では読むものが無ければ `select` が待つだけなので、止めた結果は今と変わらない
 - 採らなかった案: SIGKILL の後にマスター側の fd を閉じる（#5329 の再現では 0.21 秒で終わった。ただ、閉じた後も `Section.child.fd` は閉じた fd を指したまま残る。止めた後に同じ子を読む経路（`_halt_broken` の `_pump`・`exit_code`）があれば、`select` に閉じた fd を渡して `ValueError` になりうる。全経路を確かめ直す費用が、読み捨てより大きい）
 - 採らなかった案: `PtyProcess.close(force=True)` を使う（fd を先に閉じてからシグナルを送る ptyprocess の手順で、終わらなければ `PtyProcessError` を投げ、`delayafterclose` の秒を眠る。止める期限を `terminate` の待ちと同じ形で縮められず、例外の経路も足す）
 - 採らなかった案: `ptyprocess` を替える・改造する（擬似端末の子を動かす他の候補 LIB2 も同じ `ptyprocess` の上にあり、止め方は LIB1 と同じである。ライブラリを替えても直らない）
 - 代償: 止めると決めた後の子の出力は捨てる（決定 2）。読み捨ての待ちの間、1 回の `select` は `tick` の秒を超えない
 - 作り方: 自前で作る・ライブラリやサービスを使う
-- 比べた候補: LIB1 / LIB2 / STD2
+- 比べた候補: LIB1 / LIB2
 - 根拠: Value 7「不具合は、現象が出た場所ではなく根本原因の場所で直され、形を変えて戻ってこない」・Value 1「ワークフロー上の課題（再起動・告知・確認）で、利用者に操作を求めない」（MVV バージョン 11）
 
 ### 決定 2: 同じ原因を 2 か所で直すため、子を止める手順を `child_reap.reap` の 1 つに寄せる
@@ -115,7 +115,7 @@ flowchart TD
 ### 決定 4: 案内を 1 つにするため、ロックの文を `security unlock-keychain` を名指す 1 つの文に直す
 
 - 質問: ロックと分かったとき、今の `locked` の分岐の文（「Keychain がロックされている。ロックを解除してから…」）を使うか、予備のファイルの経路のために別の文を足すか
-- 選んだ案: `locked` の分岐の文を 1 つのまま、「Keychain がロックされている（SSH のセッションでは自動で解除されない）。security unlock-keychain で解除してから ndf relay account add <名前> をやり直す」に直す。`security` がロックを返したどの経路も同じ文を出す
+- 選んだ案: `locked` の分岐の文を 1 つのまま、「Keychain がロックされている（SSH のセッションでは自動で解除されない）。security unlock-keychain で解除してから ndf relay account add <名前> をやり直す」に直す（削除の失敗では、今の組み立てのまま `add` が `remove` になる）。`security` がロックを返したどの経路も同じ文を出す
 - 理由: 「解除してから」だけでは、SSH で入った利用者が解除の手段を知らない。手段を名指す文を 1 つにすれば、読み取りが直接ロックを返す経路と、予備のファイルの経路で案内が分かれない。`security unlock-keychain` は引数を省くと既定の Keychain を解除するので、パスを文に入れずに済む（STD1）
 - 採らなかった案: 予備のファイルの経路だけに別の文を足す（ロックという同じ原因に 2 つの文ができ、片方を直すともう片方が古くなる）
 - 代償: `locked` の分岐の文が変わる。文を照らしている今のテスト（`test_account_register_require_ok.py`）を直す
@@ -158,9 +158,9 @@ flowchart TD
 - **働く範囲**: 利用先のリポジトリでも働く。relay（`ndf relay run`・`ndf relay account add`）と、すべてのサブコマンドの入り口の `bin/ndf`・ランチャー
 - **プロジェクトごとに違うもの**: 無い。設定と引数を足さない
 - **当たるモード**: どのモードでも同じ（relay とエントリポイントはモードに依らない）
-- **並行するレーン**: 開発計画 p9 の lrestartloop（#5265）と lrelayfix（#2588・#5241・#5160・#4006）が `domains/relay/` と `tests/domains/relay/` を触る見込みがある。この設計が触る relay のファイルは `wrapper_stop.py`・`launch_target.py`・`account_login.py`・`account_register.py`・`account_files.py` と新設の `child_reap.py` である。実装の前と PR の前に `main` を取り込み、衝突は後からマージする側で直す
-- **lmac（#5138）**: 状態（計画の記録・スプリントのステートマシン）を操作しない。#5138 の条件 10・11・13・15 の確かめ直しは、この課題のリリース後テストで行い、記録は p9 のオーガナイザーに任せる
-- **壊れうる箇所**: A の読み捨てが、止める前の子の画面を判断に使う経路から読むことは無い（止めると決めた後だけ読む）。`_stop_if_clear` のロックの中で待つ時間の上限は `relay.child-exit` のまま変わらない。C の `pwd -P` の確かめは、作業ディレクトリが読めるふだんの起動で `pwd` の組み込みを 1 回打つだけである
+- **同じ時期に relay を触る別の作業**: 再起動ループの案内（#5265）と中継のテストと周辺（#2588・#5241・#5160・#4006）が `domains/relay/` と `tests/domains/relay/` を触る見込みがある。この設計が触る relay のファイルは `wrapper_stop.py`・`launch_target.py`・`account_login.py`・`account_register.py`・`account_files.py` と新設の `child_reap.py` である。実装の前と PR の前に `main` を取り込み、衝突は後からマージする側で直す
+- **#5138 の記録**: #5138 を進めている担当の進行の記録を、この課題の作業から操作しない。#5138 の条件 10・11・13・15 の確かめ直しはこの課題のリリース後テストで行い、結果を #5138 の PR（#5314）にコメントで残す。#5138 の記録へ反映するのはその担当である
+- **壊れうる箇所**: A の読み捨てが、止める前の子の画面を判断に使う経路から読むことは無い（止めると決めた後だけ読む）。`_stop_if_clear` が質問の hook と共有する排他のロックを持ったまま待つ時間の上限は `relay.child-exit` のまま変わらない。C の `pwd -P` の確かめは、作業ディレクトリが読めるふだんの起動で `pwd` の組み込みを 1 回打つだけである
 - **公開インタフェース**: C で、作業ディレクトリが消えているときの終了コードが 69（`deps_missing`）か 1（トレースバック）から 3（`precondition`）に変わる。B で `locked` の文が変わる
 
 ## テスト設計

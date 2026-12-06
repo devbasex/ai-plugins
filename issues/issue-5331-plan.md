@@ -1,6 +1,6 @@
 # relay: macOS でも子を止めて切り替え、Keychain のロックと消えた作業ディレクトリを正しく案内するの実装計画（#5331）
 
-受け入れ条件のハッシュ値: #5331=d790631c9f76
+受け入れ条件のハッシュ値: #5331=b5d38116000a
 
 ## 関連リンク
 
@@ -39,7 +39,7 @@ macOS の確かめの決まり（すべてのタスクに当たる）:
 - macOS の振る舞いに関わるテストは、この Mac の手元で `cd plugins/ndf && uv run pytest <テストのファイル> -q` を打つ。直す前に落ちた結果と、直した後に通った結果を、コマンドと出力の末尾で実装の PR の本文かコメントに残す。CI（Linux）が通ったことを Mac で通った根拠にしない
 - テストに実時間の `sleep` と、時間で区切った負荷試験を置かない。待ちは期限か回数で書く
 - `security unlock-keychain` をテストもエージェントも打たない（利用者のパスワードが要る）
-- 着手の前と PR の前に `main` を取り込む（開発計画 p9 のレーンが relay を触る）
+- 着手の前と PR の前に `main` を取り込む（同じ時期に別の担当が relay を触る。#5265・#2588 ほか）
 
 ### Task 1: 子の停止の再現テストを書き、Mac で落ちることを確かめる
 
@@ -51,28 +51,28 @@ macOS の確かめの決まり（すべてのタスクに当たる）:
 ### Task 2: 子を止める手順を `child_reap.reap` に寄せ、待つ間マスター側を読み捨てる
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/child_reap.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_stop.py`、`plugins/ndf/src/ndf/domains/relay/launch_target.py`
-- **変更内容:** 詳細設計書の「子の停止（A）」のとおり。`reap` を新設し、`_stop_child` と `_reaped` から呼ぶ
+- **変更内容:** 詳細設計書の「子の停止（A: #5329）」のとおり。`reap` を新設し、`_stop_child` と `_reaped` から呼ぶ
 - **満たす受け入れ条件:** #5331:1・#5331:2・#5331:4
 - **進め方:** T1 のテストを通す最小の実装 → 既存の relay のテスト（`uv run pytest tests/domains/relay -q`）を Mac で通す → 整理
 
 ### Task 3: 項目が無く予備のファイルがあるとき Keychain のロックを確かめて解除を案内する
 
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/keychain.py`、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_register.py`、`plugins/ndf/tests/domains/relay/test_account_register_mac.py`、`plugins/ndf/tests/domains/relay/test_account_register_require_ok.py`
-- **変更内容:** 詳細設計書の「Keychain のロック（B）」のとおり。`security` の結果は差し替えてテストする
+- **変更内容:** 詳細設計書の「Keychain のロック（B: #5326）」のとおり。`security` の結果は差し替えてテストする
 - **満たす受け入れ条件:** #5331:5・#5331:6・#5331:7
 - **進め方:** 設計書のテスト設計の条件 5〜7 の行のテストを先に書いて落ちることを確かめる → 実装 → 整理。Mac では、この SSH のセッションで `security show-keychain-info ~/Library/Keychains/login.keychain-db` が 36 を返すことと、`keychain_info` が `locked` を返すことを手元で確かめて残す（`account add` の実のログインは利用者の OAuth が要るので、リリース後テストで確かめる）
 
 ### Task 4: `bin/ndf` が依存の用意の前に作業ディレクトリを確かめて止まる
 
 - **対象ファイル:** `plugins/ndf/bin/ndf`、`plugins/ndf/bin/start.py`、`plugins/ndf/tests/bin/test_start.py`
-- **変更内容:** 詳細設計書の「消えた作業ディレクトリ（C）」のとおり
+- **変更内容:** 詳細設計書の「消えた作業ディレクトリ（C: #5330）」のとおり
 - **満たす受け入れ条件:** #5331:8・#5331:10
 - **進め方:** 一時のディレクトリを作って `cwd` にし、消してから `bin/ndf relay run` を子のプロセスで打つテストを先に書き、`deps_missing`・69 で落ちることを確かめる → 実装 → 整理。`PWD` が無い・相対のときの「（不明）」も同じテストで縛る。Mac と Linux のどちらでも直す前に落ちる（設計書の前提 2）
 
 ### Task 5: ランチャーが導入を探す前に作業ディレクトリを確かめて 1 行で止まる
 
 - **対象ファイル:** `plugins/ndf/cli/src/ndf_cli/launch.py`、`plugins/ndf/tests/domains/entry/test_launcher.py`
-- **変更内容:** 詳細設計書の「消えた作業ディレクトリ（C）」のとおり
+- **変更内容:** 詳細設計書の「消えた作業ディレクトリ（C: #5330）」のとおり
 - **満たす受け入れ条件:** #5331:9・#5331:10
 - **進め方:** 消えた作業ディレクトリで `main` を呼ぶテストを先に書き、`FileNotFoundError` で落ちることを確かめる → 実装 → 整理
 
@@ -111,7 +111,7 @@ macOS の確かめの決まり（すべてのタスクに当たる）:
 
 | リスク | 対処 |
 | --- | --- |
-| 並行するレーン（lrestartloop #5265・lrelayfix）が同じ relay のファイルを先に変える | 着手の前と PR の前に `main` を取り込み、衝突は後からマージする側（この課題）で直す |
+| 同じ時期に relay を直す別の作業（#5265・#2588 ほか）が同じファイルを先に変える | 着手の前と PR の前に `main` を取り込み、衝突は後からマージする側（この課題）で直す |
 | 本物の擬似端末の子のテストが Linux の CI で遅くなる | 直した後は待たずに終わる。直す前の Linux でも `terminate` で終わる。期限は `relay.child-exit` を超えない |
 
 ## 完了の定義

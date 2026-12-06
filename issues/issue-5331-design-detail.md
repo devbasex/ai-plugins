@@ -41,7 +41,7 @@ plugins/ndf/
 | `plugins/ndf/bin/ndf` | 変更 | エントリポイント | `bin/start.py` | シェル | `stop_cwd_missing`（新設のシェル関数） |
 | `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | ランチャーのエントリポイント | `os`・`sys` | モジュール | `main`（変更）、`cwd_label`（新設） |
 
-## 子の停止（A）
+## 子の停止（A: #5329）
 
 満たす決定: 決定 1・2・7、受け入れ条件 1・2・4
 
@@ -80,7 +80,7 @@ plugins/ndf/
 | 読み捨てと待ちの間に `isalive()` が偽になった | 真 |
 | 期限を過ぎ、最後の読み捨ての後も `isalive()` が真 | 偽 |
 
-## Keychain のロック（B）
+## Keychain のロック（B: #5326）
 
 満たす決定: 決定 3・4、受け入れ条件 5・6・7
 
@@ -92,13 +92,13 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `keychain_info` | `plugins/ndf/src/ndf/adapters/keychain.py` | 新設 | `keychain_info(path: Path, seconds: float) -> Result` | `security show-keychain-info <path>` を打ち、終了コードを今の `_KINDS` で種類にした `Result` を返す（値は持たない） |
 | `keychain_locked` | `plugins/ndf/src/ndf/domains/relay/account_files.py` | 新設 | `keychain_locked() -> bool` | 既定の Keychain のパスを引き、`keychain_info` が `locked` なら真。引けない・ほかの結果は偽 |
-| `_read_pending_item` | `plugins/ndf/src/ndf/domains/relay/account_login.py` | 変更 | 変えない | 項目が無く予備のファイルがあり、`keychain_locked()` が真なら `keychain_failure(Result("locked"), name)` で止まる。それ以外は今と同じ |
-| `keychain_failure` | `plugins/ndf/src/ndf/domains/relay/account_register.py` | 変更 | 変えない | `locked` の文を決定 4 の文にする |
+| `_read_pending_item` | `plugins/ndf/src/ndf/domains/relay/account_login.py` | 変更 | 変えない | 項目が無く予備のファイル（claude が Keychain に書けないときに設定ディレクトリへ置く `.credentials.json`）があり、`keychain_locked()` が真なら `keychain_failure(Result("locked"), name)` で止まる。それ以外は今と同じ |
+| `keychain_failure` | `plugins/ndf/src/ndf/domains/relay/account_register.py` | 変更 | 変えない | `locked` の文を「Keychain がロックされている（SSH のセッションでは自動で解除されない）。security unlock-keychain で解除してから ndf relay account <add か remove> <名前> をやり直す」にする（決定 4。`<add か remove>` は今の `retry` の組み立てのまま） |
 
 - `keychain_locked`
   - 事前条件: macOS（`_read_pending_item` は macOS の経路だけで呼ばれる）
   - 事後条件: 真を返すのは、`show-keychain-info` が終了コード 36 を返したときだけ
-  - 副作用: `security` を最大 2 回打つ（`default-keychain -d user` は引けた値をプロセスの間持つので、2 回目以降は 1 回）。期限は `prompt_seconds()`
+  - 副作用: `security` を最大 2 回打つ（既定の Keychain のパスを引く `default-keychain -d user` と `show-keychain-info`）。今の `default_keychain_path` は引けた値をプロセスの間持つ（この設計で足すものではない）ので、同じプロセスの 2 回目以降は 1 回になる。期限は `prompt_seconds()`。終了コード 36 を `locked` とする対応は今の `_KINDS` にある
 
 ### 異常系の処理
 
@@ -108,7 +108,7 @@ plugins/ndf/
 | `keychain_locked` | `security` を起動できない・時間切れ・36 でも 0 でもない | 環境・応答なし | `keychain_info` の `kind` | 偽 | 同上 | 無し |
 | `_read_pending_item` | ロック | login.keychain がロックされている | `keychain_locked` が真 | `LoginError("precondition", <決定 4 の文>)` で止める | 決定 4 の文。終了コードは今の `precondition`（3） | 利用者が解除してから打ち直す |
 
-## 消えた作業ディレクトリ（C）
+## 消えた作業ディレクトリ（C: #5330）
 
 満たす決定: 決定 5・6、受け入れ条件 8・9・10
 
@@ -118,12 +118,12 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `emit_cwd_missing` | `plugins/ndf/bin/start.py` | 新設 | `emit_cwd_missing(label: str) -> int` | 結果 JSON（`tool: cli`・`status: stopped`・`cause.kind: precondition`・`summary`: 「作業ディレクトリ <label> が無い。在るディレクトリへ移ってから打ち直す」）を 1 行で出し、説明を標準エラーへ書き、終了コードの表の `precondition` の値（3）を返す |
+| `emit_cwd_missing` | `plugins/ndf/bin/start.py` | 新設 | `emit_cwd_missing(label: str) -> int` | 結果 JSON（`tool: cli`・`status: stopped`・`cause.kind: precondition`・`summary`: 「作業ディレクトリ <label> が無い。在るディレクトリへ移ってから打ち直す」）を標準出力へ 1 行で出し、同じ `summary` の文を標準エラーへも書き、終了コードの表（`plugins/ndf/contracts/facts/exit-codes.json`）の `precondition` の値（3）を返す。今の `emit_deps_missing` と同じ出し方である |
 | `stop_cwd_missing` | `plugins/ndf/bin/ndf` | 新設（シェル関数） | `stop_cwd_missing` | `PWD` が `/` で始まればその値、そうでなければ「（不明）」を表示にして、`python3 -I` で `emit_cwd_missing` を呼び、その終了コードで `exit` する |
 | `cwd_label` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 新設 | `cwd_label(environ: Mapping[str, str]) -> str` | `PWD` が絶対パスならその値、そうでなければ「（不明）」 |
 | `main` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | 変えない | 最初に `Path.cwd()` を打ち、`OSError` なら `ndf: 作業ディレクトリ <cwd_label> が無い。在るディレクトリへ移ってから打ち直す` を標準エラーへ出して `PRECONDITION` を返す |
 
-- `bin/ndf` の確かめ: プラグインの根と `plugin.json` を読んだ直後（uv を探す前）に `if ! pwd -P >/dev/null 2>&1; then stop_cwd_missing; fi` を置く。`root` の求め方は `cd -P "$(dirname "$self")"` の絶対パスで、作業ディレクトリに依らない
+- `bin/ndf` の確かめ: プラグインの根と `plugin.json` を読んだ直後（uv を探す前）に `if ! pwd -P >/dev/null 2>&1; then stop_cwd_missing; fi` を置く。`root` の今の求め方（`cd -P "$(dirname "$self")"` の絶対パス。変えない）は作業ディレクトリに依らないので、確かめより前に置いてよい
 
 ### 異常系の処理
 
