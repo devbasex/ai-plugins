@@ -283,7 +283,7 @@ def _recorded_where(
     kind = reply.get("store")
     known = kind if kind in RELEASE_STORES else None
     row = reply.get("delivery")
-    production = production_merge.on_production_channel(row)
+    on_production = production_merge.on_production_channel(row)
     # まとめの PR で入った回答（`bundle`。#5119）は worker を起動しないので、種類が `none` 以外でも記録した届け先を使う。ただし届いたと
     # 言えるのはマージで届く自動の行だけ（手動の行は、まとめの PR が入っても利用者へ届いていない）
     bundle = bool(reply.get("bundle"))
@@ -292,7 +292,7 @@ def _recorded_where(
         return known, None
     if bundle and isinstance(row, Mapping) and row.get("branch") is not None and not production_delivery.runs_on(row, production()):
         return known, None
-    if not carried or not production or not isinstance(row, Mapping) or not production_delivery.fits_context(row):
+    if not carried or not on_production or not isinstance(row, Mapping) or not production_delivery.fits_context(row):
         return known, None
     return known, dict(row)
 

@@ -45,7 +45,8 @@ def test_4304_the_assembly_plan_puts_the_guide_steps_before_the_material_and_pas
     assert plan[worker_kinds.PLAN_KEY]["values"]["guides"] == ["docs/release-guide.md"]
     assert plan["steps"][1]["run"][-1] == "release-guide" and plan["steps"][4]["run"][-1] == "release-material"
     # 作業場所は組み立ての時点の HEAD から作り、書き足しの後の HEAD は PR でなく作業場所から読む
-    assert plan["steps"][0]["run"][-1] == "c0"
+    # 引数の最後はこの世代のローカルのブランチなので、組み立ての時点の HEAD はその 1 つ前（PR 5212 の r5-1）
+    assert plan["steps"][0]["run"][-2] == "c0"
     assert "approval-state" not in plan["steps"][2]["run"] and "rev-parse HEAD" in plan["steps"][2]["run"][2]
 
 
