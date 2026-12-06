@@ -72,7 +72,7 @@ flowchart TD
   W -->|真| D["マスター側を select で待ち（最大 max(0, min(tick, 残り))）<br/>読めた分を捨てる。EOF・EIO なら以後は読まずに眠る"]
   D --> L{"残りの秒 > 0?"}
   L -->|はい| W
-  L -->|いいえ| F["最後の確かめ（最大 2 回）: select を最大 tick 秒待って読み捨て、<br/>isalive() を見る。偽なら真、2 回とも真なら偽"]
+  L -->|いいえ| F["最後の確かめ（猶予 2 × tick 秒）: 同じ読み捨てと isalive() を<br/>猶予の期限まで続ける。偽なら真、猶予が尽きても真なら偽"]
 ```
 
 ## 決定の記録
@@ -80,13 +80,13 @@ flowchart TD
 ### 決定 1: macOS でも子の終わりを確かめるため、強制終了の後の待ちの間マスター側を読み捨てる
 
 - 質問: 終わりかけの子が擬似端末の出力の排出を待って残る macOS で、どうやって `relay.child-exit` の秒のうちに終わりを確かめるか
-- 選んだ案: `terminate(force=True)` の後、`isalive()` が偽になるまでの待ちを `time.sleep` から「マスター側の fd を `select` で `max(0, min(tick, 残り))` 秒待ち、読めた分を読み捨てる」に替える。`max(0, …)` で、期限を過ぎて残りが負になっても `select` に負の秒を渡さない（負の秒では `select.select` が `ValueError` を投げる）。EOF か `EIO`（子の側が閉じた）を受けたら、以後は fd を `select` に渡さず、`tick` の秒ずつ眠って `isalive()` を見る（EOF の後の fd は `select` がすぐ返すため）。`terminate` の中のシグナルの間の待ち（`delayafterterminate`）は、今の `_terminate_by` と同じく残りの秒の 4 等分以下に縮める（今と変えない）
-- 期限を過ぎた後の最後の確かめ: 偽を返す前に、「`select` を最大 `tick` 秒待って読めた分を捨て、`isalive()` を見る」を最大 2 回行う。どちらかで偽なら真を返し、2 回とも真なら偽を返す。期限を過ぎてから呼ばれた場合も同じ手順を通るので、子を一度も読まずに偽を返すことは無い。期限を過ぎてから呼ばれる場合とは、ラッパーが定期の見回り（`_stop_revoked`）で古い子を止めるとき、止めると決めた時刻に `relay.child-exit` の秒を足した期限（`stop_by`）を既に過ぎている場合である。読んだ直後の `isalive()` は子の終わりが間に合わず真になりうるので、1 回ではなく 2 回にし、2 回目の前に最大 `tick` 秒の待ちを入れる。EOF・`EIO` の後なら、`select` の代わりに `tick` 秒眠る
+- 選んだ案: `terminate(force=True)` の後、`isalive()` が偽になるまでの待ちを `time.sleep` から「マスター側の fd を `select` で `max(0, min(tick, 残り))` 秒待ち、読めた分を読み捨てる」に替える。`max(0, …)` で、期限を過ぎて残りが負になっても `select` に負の秒を渡さない（負の秒では `select.select` が `ValueError` を投げる）。EOF か `EIO`（子の側が閉じた）を受けたら、以後は fd を `select` に渡さず、`tick` の秒ずつ眠って `isalive()` を見る（EOF の後の fd は `select` がすぐ返すため）。`terminate` の中のシグナルの間の待ち（`delayafterterminate`）は、今の `_terminate_by` と同じく `min(元の値, max(0, 残り) / 4)` に縮める（今と変えない）。`max(0, …)` が無いと、期限を過ぎてから呼ばれたとき負の秒が `PtyProcess.terminate()` の中の `time.sleep` に渡り、`ValueError` で子を回収できない
+- 期限を過ぎた後の最後の確かめ: 偽を返す前に `2 × tick` 秒の猶予を置き、その間は期限の前と同じく「`select` で待って読めた分を捨て、`isalive()` を見る」を続ける。猶予の期限は、期限を過ぎたと分かった時刻に `2 × tick` を足した時刻である。猶予の間に偽になれば真を返し、猶予が尽きた後も真なら偽を返す。回数ではなく時刻で区切るのは、読めるデータか EOF があると `select` が待たずに返り、回数では子が終わったと観測できる前に確かめを使い切りうるためである。期限を過ぎてから呼ばれた場合も同じ手順を通るので、子を一度も読まずに偽を返すことは無い。期限を過ぎてから呼ばれる場合とは、ラッパーが定期の見回り（`_stop_revoked`）で古い子を止めるとき、止めると決めた時刻に `relay.child-exit` の秒を足した期限（`stop_by`）を既に過ぎている場合である。EOF・`EIO` の後なら、`select` の代わりに眠って待つ。手順の詳細とテストは詳細設計書の「異常系の処理」の後にある
 - 理由: #5329 の再現で、止めた後にマスター側を読むと 0.00 秒で子が終わった。fd は閉じないので、`Section.child.fd` が閉じた fd を指したまま残る状態を作らない。読み捨てる fd は今も `_pump` が読んでいる同じ fd で、Linux では読むものが無ければ `select` が待つだけなので、止めた結果は今と変わらない
 - 採らなかった案: SIGKILL の後にマスター側の fd を閉じる（#5329 の再現では 0.21 秒で終わった。ただ、閉じた後も `Section.child.fd` は閉じた fd を指したまま残る。止めた後に同じ fd を `select` に渡す経路が 1 つでもあれば `ValueError` になりうるので、`Section.child.fd` を使う全経路を確かめ直す必要がある。その費用が、読み捨てより大きい）
 - 採らなかった案: `PtyProcess.close(force=True)` を使う（fd を先に閉じてからシグナルを送る ptyprocess の手順で、終わらなければ `PtyProcessError` を投げ、`delayafterclose` の秒を眠る。止める期限を `terminate` の待ちと同じ形で縮められず、例外の経路も足す）
 - 採らなかった案: `ptyprocess` を替える・改造する（擬似端末の子を動かす他の候補 LIB2 も同じ `ptyprocess` の上にあり、止め方は LIB1 と同じである。ライブラリを替えても直らない）
-- 代償: 止めると決めた後の子の出力は捨てる（決定 2）。読み捨ての待ちの間、1 回の `select` は `tick` の秒を超えない。最後の確かめのため、`reap` は期限を最大 `2 × tick` 秒（起動の関所では 0.1 秒）超えて返りうる
+- 代償: 止めると決めた後の子の出力は捨てる（決定 2）。読み捨ての待ちの間、1 回の `select` は `tick` の秒を超えない。最後の確かめのため、`reap` は、期限を過ぎたと分かった時刻から最大 `2 × tick` 秒（起動の関所では 0.1 秒）後に返る
 - 作り方: 自前で作る・ライブラリやサービスを使う
 - 比べた候補: LIB1 / LIB2
 - 根拠: Value 7「不具合は、現象が出た場所ではなく根本原因の場所で直され、形を変えて戻ってこない」・Value 1「ワークフロー上の課題（再起動・告知・確認）で、利用者に操作を求めない」（MVV バージョン 11）
@@ -104,21 +104,26 @@ flowchart TD
 ### 決定 3: ロックを原因どおりに案内するため、項目が無く予備のファイルがあるときだけ既定の Keychain のロックを確かめる
 
 - 質問: claude が Keychain に書けなかった原因がロックかどうかを、ndf はいつ・何で確かめるか
-- 選んだ案: `_read_pending_item` で、結果が「項目が無い」かつ予備のファイル（`.credentials.json`）があるときだけ、`account_files.keychain_locked()`（引数なし。`security` の 2 つのコマンドはどちらも環境変数を使わない）を呼ぶ。中で `keychain.default_keychain_path(prompt_seconds(), limits.seconds("relay.keychain-recheck"))` で既定の Keychain のパスを引き（引き直しの間隔は `account_dir.look_up_keychain_path` と同じ設定を使う。`account_files` は `account_dir` を import できないので、設定の名前を文字列で書く）、`security show-keychain-info <パス>` を `prompt_seconds()` の期限で打つ。`show-keychain-info` を打つ関数 `keychain_info` は、`security` を呼ぶほかの関数と同じ `adapters/keychain.py` に足す。終了コード 36（`locked`）ならロックとし、`keychain_failure` に `Result("locked")` を渡す。ほかの結果（0・パスを引けない・起動できない・時間切れ・ほかの終了コード）は、今の「claude が Keychain に書けなかった」の文のまま出す
+- 選んだ案: `_read_pending_item` で、結果が「項目が無い」かつ予備のファイル（`.credentials.json`）があるときだけ、`account_files.keychain_locked()`（引数なし。`security` の 2 つのコマンドはどちらも環境変数を使わない）を呼ぶ。中で `keychain.default_keychain_path` で既定の Keychain のパスを引き、`security show-keychain-info <パス>` を打つ。2 つの `security` の待ちは合わせて `prompt_seconds()` 秒までとし、パスを引いた後の残りの秒を `show-keychain-info` の期限にする。引き直しの間隔は `account_dir.look_up_keychain_path` と同じ設定 `relay.keychain-recheck` を使う。`account_files` は `account_dir` を import できないので、設定の名前を文字列で書き、設定の契約（`contracts/limits/relay.keychain-recheck.json`）の読み手に `account_files` を足す。`show-keychain-info` を打つ関数 `keychain_info` は、`security` を呼ぶほかの関数と同じ `adapters/keychain.py` に足す。終了コード 36（`locked`）ならロックとし、`keychain_failure` に `Result("locked")` とロックを確かめた Keychain のパスを渡す（決定 4）。ほかの結果（0・パスを引けない・起動できない・時間切れ・ほかの終了コード）は、今の「claude が Keychain に書けなかった」の文のまま出す
 - 理由: claude が Keychain に書けずに予備のファイルへ逃がすのは、ロックが代表の原因である（#5326。解除の後は 5 件とも 1 回で登録できた）。確かめを失敗の経路だけに置けば、成功の経路に `security` の起動を足さない。終了コード 36 を `locked` と読む表は `adapters/keychain.py` の `_KINDS` に既にあり、新しい読み方を足さない
+- 採らなかった案: `show-keychain-info` をパスなしで打ち、パスを引く起動を省く（この Mac で 2026-12-07 にパスなしで打つと、`Keychain "<NULL>"` と出て終了コード 0 だった。既定の Keychain のロックを見たとは読めない）
 - 採らなかった案: ログインの前に毎回ロックを確かめて止める（成功する登録にも `security` の起動が 1 回増える。GUI のセッションでは、ロックされていても claude が解除の画面を出して書ける場合がある）
 - 採らなかった案: SSH のセッションか（`SSH_CONNECTION` など）で推す（SSH でも解除済みなら書けるし、GUI でもロックされうる。原因はセッションの種類でなくロックである）
-- 代償: 失敗の経路で `security` を 1 回多く打つ（最大 `prompt_seconds()` の秒）。既定の Keychain が login.keychain でない利用者では、既定の方のロックを見る
+- 代償: 項目が無く予備のファイルがある失敗の経路で、`security` の起動が増える。増える回数は、そのプロセスで既定の Keychain のパスを引けていなければ 2 回（パスを引く `default-keychain` と `show-keychain-info`）、引けていれば 1 回である。`account add` は 1 回の登録で終わるプロセスなので、ふつうは 2 回になる。2 回の待ちは合わせて `prompt_seconds()` 秒までで、案内が遅れるのはその秒までである。既定の Keychain が login.keychain でない利用者では、既定の方のロックを見る
 - 作り方: 標準に倣う
 - 比べた候補: STD1
 - 根拠: Value 1「AI が決められないことは、理由と根拠を添えて人へ戻ってくる」・Value 7「原因が特定でき、既存の契約を壊さず、既存の方針の範囲に収まり、revert 1 つで戻せる不具合は、見つけたその場で直される」（MVV バージョン 11）
 
-### 決定 4: 案内を 1 つにするため、ロックの文を `security unlock-keychain` を名指す 1 つの文に直す
+### 決定 4: 解除の手段を案内するため、ロックの文を `security unlock-keychain` を名指す文に直し、解除する Keychain はロックを確かめたものだけを名指す
 
-- 質問: ロックと分かったとき、今の `locked` の分岐の文（「Keychain がロックされている。ロックを解除してから…」）を使うか、予備のファイルの経路のために別の文を足すか
-- 選んだ案: `locked` の分岐の文を 1 つのまま、「Keychain がロックされている（SSH のセッションでは自動で解除されない）。security unlock-keychain で解除してから ndf relay account add <名前> をやり直す」に直す（削除の失敗では、今の組み立てのまま `add` が `remove` になる）。`security` がロックを返したどの経路も同じ文を出す。relay の参照（`references/relay.md`）の子の止め方の行とロックの案内の記述も、決定 1 とこの文に合わせて直す
-- 理由: 「解除してから」だけでは、SSH で入った利用者が解除の手段を知らない。手段を名指す文を 1 つにすれば、読み取りが直接ロックを返す経路と、予備のファイルの経路で案内が分かれない。`security unlock-keychain` は引数を省くと既定の Keychain を解除するので、パスを文に入れずに済む（STD1）
-- 採らなかった案: 予備のファイルの経路だけに別の文を足す（ロックという同じ原因に 2 つの文ができ、片方を直すともう片方が古くなる）
+- 質問: ロックと分かったとき、今の `locked` の分岐の文（「Keychain がロックされている。ロックを解除してから…」）をどう直すか。どの Keychain を解除するよう案内するか
+- 選んだ案: `locked` の分岐を 1 か所（`keychain_failure`）に置いたまま、解除する Keychain が分かるかで文を 2 つに分ける。どちらも「Keychain がロックされている（SSH のセッションでは自動で解除されない）」で始め、`security unlock-keychain` での解除を案内し、`ndf relay account add <名前>` のやり直しで終える（削除の失敗では、今の組み立てのまま `add` が `remove` になる）
+  - 予備のファイルの経路（決定 3）でロックを確かめたとき: 確かめた Keychain のパスを文に入れ、`security unlock-keychain <パス>` を案内する
+  - 項目の読み取り・書き込み・削除が直接ロックを返したとき: 今の `security` の呼び出しは Keychain のパスを指定せず、検索の対象の Keychain のどれかがロックを返している。どれかは分からないので、既定の Keychain を解除の対象と断定しない。資格情報を置く Keychain を `security unlock-keychain <Keychain のファイル>` で解除するよう案内し、対象の Keychain を `security list-keychains` で一覧できることを添える
+  - 2 つの文は詳細設計書の「Keychain のロック」の表にある。relay の参照（`references/relay.md`）の子の止め方の行とロックの案内の記述も、決定 1 とこの文に合わせて直す
+- 理由: 「解除してから」だけでは、SSH で入った利用者が解除の手段を知らない。ただ、`security unlock-keychain` は引数を省くと既定の Keychain を解除する（STD1）。資格情報が既定以外の Keychain にある利用者が引数なしで打つと、別の Keychain を解除し、目的の登録や削除は失敗したままになる。そのため、ロックを確かめた Keychain があるときだけそのパスを名指し、確かめていない経路では対象を断定しない
+- 採らなかった案: どの経路も引数なしの `security unlock-keychain` を案内する 1 つの文にする（直接ロックを返す経路では、ロックされた Keychain が既定のものとは限らない）
+- 採らなかった案: 直接ロックを返す経路でも、ロックされた Keychain を探すために `security` を打ち足す（検索の対象の Keychain ごとに `show-keychain-info` を打つことになり、起動の回数が Keychain の数だけ増える。今回落ちたのは予備のファイルの経路だけである）
 - 代償: `locked` の分岐の文が変わり、「ロックを解除」を含まなくなる。この文字列を含むかを確かめている今のテストは新しい文で落ちるので、確かめる文字列を `security unlock-keychain` に直す。該当するのは `test_account_register_mac.py`（76・161・248・361 行目）と `test_account_cleanup_mac.py`（103・191 行目）である。`test_account_register_require_ok.py` は「Keychain がロックされている」を確かめるので新しい文でも通るが、ロックの確かめ（決定 3）のテストを足すので触る
 - 根拠: Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」・Value 1「AI が決められないことは、理由と根拠を添えて人へ戻ってくる」（MVV バージョン 11）
 
@@ -168,13 +173,13 @@ flowchart TD
 
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| 1 | 読まれるまで生き続ける偽の子を `_stop_child` が期限のうちに止め、真を返す。期限を既に過ぎた `deadline` で `_stop_child` を呼んでも、偽の子を読み捨てて真を返す（`clock` を差し替える）。本物の擬似端末の子（出力を続ける）での再現は常設せず、Mac の手元で直す前に偽・直した後に真になることを打って PR に残す | 待ちの間にマスター側を読まない（今の形）。期限を過ぎたとき 1 回も読まずに偽を返す。残りが負のとき `select` に負の秒を渡す |
+| 1 | 読まれるまで生き続ける偽の子を `_stop_child` が期限のうちに止め、真を返す。期限を既に過ぎた `deadline` で `_stop_child` を呼んでも、偽の子を読み捨てて真を返す（`clock` を差し替える）。`delayafterterminate` を持つ偽の子を期限を過ぎて止めると、`terminate` の間の `delayafterterminate` が 0 になる。最後の確かめの猶予の間に読めるデータか EOF が続いても、猶予の期限まで終わりを確かめ続ける（詳細設計書の最後の確かめのテストの表）。本物の擬似端末の子（出力を続ける）での再現は常設せず、Mac の手元で直す前に偽・直した後に真になることを打って PR に残す | 待ちの間にマスター側を読まない（今の形）。期限を過ぎたとき 1 回も読まずに偽を返す。残りが負のとき `select` か `delayafterterminate` に負の秒を渡す。`select` がすぐ返る間に猶予を回数で使い切る |
 | 2 | 同じ偽の子を `launch_target._reaped` が止め、真を返す（`ChildLeft` にならない）。本物の擬似端末の子（出力を続ける）を `_reaped` で止める再現は常設せず、条件 1 と同じ使い捨てのスクリプトで、Mac の手元で直す前に偽・直した後に真になることを打って PR に残す | `_reaped` が `reap` を呼ばずに `isalive()` だけを待つ |
 | 3 | 手動: Mac の実機で `ndf-next` のブロックの後、手の `/exit` なしに次のセッションが起動する（リリース後テスト） | — |
 | 4 | 偽の子が `terminate` で終わる・最後まで終わらない（読んでも `isalive()` が真のまま）ときの結果が今と同じ（真・偽）。終わらない子は、`clock` を差し替えた `_stop_child` か `reap` を直接呼び、期限を進めて確かめる（本物の秒を待たない。`_reaped` では確かめない）。既存の relay のテストが通る | 終わらない子で真を返す。読み捨てた出力を端末へ写す |
-| 5 | 項目が無く、予備のファイルがあり、`security show-keychain-info` が 36 のとき、文が `security unlock-keychain` を含み「claude を更新して」を含まない | ロックを確かめない。ロックでも更新を案内する |
-| 6 | 同じ条件で `show-keychain-info` が 0 のとき、文が今と同じ | 0 でもロックの文を出す |
-| 7 | `show-keychain-info` を起動できない・時間切れ・36 でも 0 でもない・既定の Keychain のパスを引けないとき、文が今と同じ。予備のファイルが無いときはロックを確かめない（`security` を打たない） | 確かめられないときにロックの文を出す。予備のファイルが無いのに `security` を打つ |
+| 5 | 項目が無く、予備のファイルがあり、`security show-keychain-info` が 36 のとき、文が `security unlock-keychain <ロックを確かめた Keychain のパス>` を含み「claude を更新して」を含まない | ロックを確かめない。ロックでも更新を案内する。確かめた Keychain と違う Keychain（引数なし）の解除を案内する |
+| 6 | 同じ条件で `show-keychain-info` が 0 のとき、文が今と同じ。項目が無く予備のファイルも無いとき、文が今と同じで、ロックを確かめない（`security` を打たない）。項目の読み取りが直接ロックを返したときは、文が `security unlock-keychain <Keychain のファイル>` と `security list-keychains` を含み、既定の Keychain を解除の対象と断定しない（決定 4） | 0 でもロックの文を出す。予備のファイルが無いのに `security` を打つ。直接ロックを返した経路で引数なしの解除を案内する |
+| 7 | `show-keychain-info` を起動できない・時間切れ・36 でも 0 でもない・既定の Keychain のパスを引けない・パスを引くのに `prompt_seconds()` 秒を使い切ったとき、文が今と同じ。`show-keychain-info` に渡す期限が、パスを引いた後の残りの秒である | 確かめられないときにロックの文を出す。2 つの `security` にそれぞれ `prompt_seconds()` 秒を渡す |
 | 8 | `start.emit_cwd_missing` を同じプロセスで呼ぶと、終了コード 3・`cause.kind` が `precondition`・`summary` に `PWD` の値を含み、「ネットワーク」を含まない。`PWD` が無いか相対なら「（不明）」（3 通りを 1 つのテストのパラメータで確かめる）。`bin/ndf` の `pwd -P` の分岐は、Mac の手元で消えた作業ディレクトリから `bin/ndf relay run` を打ち、直す前は `deps_missing`・69、直した後は `precondition`・3 になることを PR に残す | 表示を `PWD` から決めない。`deps_missing` の形で出す |
 | 9 | 消えた作業ディレクトリでランチャーの `main` を呼ぶと、例外を出さずに 3 を返し、標準エラーの 1 行に `PWD` の値を含む | `Path.cwd()` の例外が外へ出る。導入を探す |
 | 10 | 作業ディレクトリが在るとき、`bin/ndf` は今と同じに依存を用意し、`uv sync` の失敗は今と同じ「ネットワークを確かめる」の `deps_missing` で止まる。ランチャーは今と同じに導入を探す | 在る作業ディレクトリで止まる。`uv sync` の失敗の文が変わる |
@@ -185,9 +190,18 @@ flowchart TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5331 | 実装する | — | `plugins/ndf/src/ndf/domains/relay/child_reap.py`（新設）、`plugins/ndf/src/ndf/domains/relay/wrapper_stop.py`、`plugins/ndf/src/ndf/domains/relay/launch_target.py`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_register.py`、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/adapters/keychain.py`、`plugins/ndf/bin/ndf`、`plugins/ndf/bin/start.py`、`plugins/ndf/cli/src/ndf_cli/launch.py`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/tests/domains/relay/test_relay_child_reap.py`（新設）、`plugins/ndf/tests/domains/relay/test_account_register_mac.py`、`plugins/ndf/tests/domains/relay/test_account_register_require_ok.py`、`plugins/ndf/tests/domains/relay/test_account_cleanup_mac.py`、`plugins/ndf/tests/bin/test_start.py`、`plugins/ndf/tests/domains/entry/test_launcher.py` |
+| #5331 | 実装する | — | `plugins/ndf/src/ndf/domains/relay/child_reap.py`（新設）、`plugins/ndf/src/ndf/domains/relay/wrapper_stop.py`、`plugins/ndf/src/ndf/domains/relay/launch_target.py`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_register.py`、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/adapters/keychain.py`、`plugins/ndf/contracts/limits/relay.keychain-recheck.json`、`plugins/ndf/bin/ndf`、`plugins/ndf/bin/start.py`、`plugins/ndf/cli/src/ndf_cli/launch.py`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/tests/domains/relay/test_relay_child_reap.py`（新設）、`plugins/ndf/tests/domains/relay/test_account_register_mac.py`、`plugins/ndf/tests/domains/relay/test_account_register_require_ok.py`、`plugins/ndf/tests/domains/relay/test_account_cleanup_mac.py`、`plugins/ndf/tests/bin/test_start.py`、`plugins/ndf/tests/domains/entry/test_launcher.py` |
 
-#5326・#5329・#5330 は、#5331 の実装の PR の本文の `Closes` で閉じる（まとめ用の #5331 と同じ PR で閉じる）。
+この設計では、実装の PR で 4 件の課題を閉じない。実装の PR の本文には `Refs #5331`・`Refs #5326`・`Refs #5329`・`Refs #5330` を書き、`Closes` は書かない。`Closes` を書くと既定のブランチへのマージで 4 件が閉じ、macOS の利用者が直しを含む版で合格を確かめる前に完了の扱いになるためである（要求仕様書の引用の「この Issue を閉じる条件」）。
+
+4 件は、直しを含む版のリリース後テストの結果を確かめてから閉じる。
+
+| 課題 | 閉じる条件 |
+| --- | --- |
+| #5329 | 受け入れ条件 3（Mac の実機で `ndf-next` のブロックで手の `/exit` なしに切り替わる）が合格した |
+| #5326 | 受け入れ条件 5（ロックされた Keychain の下の `account add` が解除を案内する）が合格した |
+| #5330 | 受け入れ条件 8・9（消えた作業ディレクトリで `bin/ndf` とランチャーが止まってパスを出す）が合格した |
+| #5331 | 上の 3 件が閉じ、#5138 の条件 11・13・15（確かめられれば 10）が合格した |
 
 ## 未確認のまま残ること
 
@@ -208,7 +222,7 @@ flowchart TD
 
 | # | 標準・仕様 | 何を定めているか | 設計への反映 | 出典 |
 | --- | --- | --- | --- | --- |
-| STD1 | macOS の `security(1)` | `show-keychain-info [keychain]` は Keychain の設定を出す。`unlock-keychain [-hu] [-p password] [keychain]` は Keychain を解除し、引数を省くと既定の Keychain を解除する | 決定 3 のロックの判定、決定 4 の案内の文（パスを入れない） | `man security`（この Mac、2026-12-07） |
+| STD1 | macOS の `security(1)` | `show-keychain-info [keychain]` は Keychain の設定を出す。`unlock-keychain [-hu] [-p password] [keychain]` は Keychain を解除し、引数を省くと既定の Keychain を解除する | 決定 3 のロックの判定、決定 4 の案内の文（引数なしでは既定の Keychain しか解除しないので、ロックを確かめた Keychain があればそのパスを入れる） | `man security`（この Mac、2026-12-07）、[Apple の解除コマンドの実装](https://github.com/apple-oss-distributions/Security/blob/main/SecurityTool/macOS/keychain_unlock.c) |
 | STD2 | `getcwd(3)` | 作業ディレクトリのパスの要素が無くなっていると `ENOENT` で失敗する | 決定 5 の `pwd -P` での判定。uv・Python の失敗も同じ原因と読む | `man 3 getcwd`（この Mac、2026-12-07）。`pwd -P`・`/bin/pwd`・`os.getcwd()`・`uv sync` を消えたディレクトリで打って確かめた |
 
 ### ライブラリとサービス

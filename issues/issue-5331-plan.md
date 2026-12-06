@@ -1,6 +1,6 @@
 # relay: macOS でも子を止めて切り替え、Keychain のロックと消えた作業ディレクトリを正しく案内するの実装計画（#5331）
 
-受け入れ条件のハッシュ値: #5331=76cfaa23dfe9
+受け入れ条件のハッシュ値: #5331=b861949f4a5c
 
 ## 関連リンク
 
@@ -18,9 +18,10 @@
 | `plugins/ndf/src/ndf/domains/relay/wrapper_stop.py` | `_stop_child` が `reap` を呼ぶ。`_terminate_by` を消す |
 | `plugins/ndf/src/ndf/domains/relay/launch_target.py` | `_reaped` が `reap` を呼ぶ |
 | `plugins/ndf/src/ndf/adapters/keychain.py` | `keychain_info(path, seconds) -> Result` を足す |
-| `plugins/ndf/src/ndf/domains/relay/account_files.py` | `keychain_locked() -> bool` を足す |
+| `plugins/ndf/src/ndf/domains/relay/account_files.py` | `keychain_locked() -> Optional[Path]` を足す |
+| `plugins/ndf/contracts/limits/relay.keychain-recheck.json` | `read_by` に `ndf.domains.relay.account_files` を足す |
 | `plugins/ndf/src/ndf/domains/relay/account_login.py` | `_read_pending_item` が、項目が無く予備のファイルがあるときロックを確かめる |
-| `plugins/ndf/src/ndf/domains/relay/account_register.py` | `keychain_failure` の `locked` の文を `security unlock-keychain` を名指す文にする |
+| `plugins/ndf/src/ndf/domains/relay/account_register.py` | `keychain_failure` に引数 `keychain_file` を足し、`locked` の文を `security unlock-keychain` を名指す文にする（ロックを確かめた Keychain があればそのパスを入れる） |
 | `plugins/ndf/bin/start.py` | `cwd_label(environ) -> str` と `emit_cwd_missing(environ) -> int` を足す |
 | `plugins/ndf/bin/ndf` | 最初に `pwd -P` で作業ディレクトリを確かめ、読めなければ `stop_cwd_missing` で止まる |
 | `plugins/ndf/cli/src/ndf_cli/launch.py` | `main` の最初で作業ディレクトリを確かめる。`cwd_label(environ)` を足す |
@@ -33,7 +34,12 @@
 
 ## タスク分解
 
-分け方と順番の理由: 不具合なので、最初に A（#5329）の偽の子の契約のテストを書き、今のコードで落ちることを確かめる。あわせて、本物の擬似端末の子での再現を Mac の手元で一度打つ。A は macOS でしか本物の形で落ちず、偽の子の契約のテストが実物と同じ形を縛ることを先に確かめたいからである。B（#5326）と C（#5330）は A とも互いとも別のファイルを触るので、A の後に並べるだけで依存は無い。どのタスクも、先にテストを書いて落ちることを確かめてから直す（`tdd-cycle`）。文書の直し（T6）は、文が決まる T2・T3 の後に置く。
+分け方と順番の理由: 順序の決まりは 2 つだけで、ほかのタスクは独立して着手できる。
+
+- A（#5329）は T1 → T2 の順に進める。最初に偽の子の契約のテストを書き、今のコードで落ちることを確かめ、あわせて本物の擬似端末の子での再現を Mac の手元で一度打つ。A は macOS でしか本物の形で落ちず、偽の子の契約のテストが実物と同じ形を縛ることを、直す前に確かめたいからである
+- 文書の直し（T6）は、文が決まる T2・T3 の後に置く
+
+B（#5326、T3）と C（#5330、T4・T5）は、A とも互いとも別のファイルを触り、先に要るタスクが無い（`issue-5331-plan.units.json` の `after` も空）。A の再現を Mac で打っている間も、B・C のテスト設計と実装を並べて進めてよい。どのタスクも、先にテストを書いて落ちることを確かめてから直す（`tdd-cycle`）。
 
 macOS の確かめの決まり（すべてのタスクに当たる）:
 
@@ -58,8 +64,11 @@ macOS の確かめの決まり（すべてのタスクに当たる）:
 
 ### Task 3: 項目が無く予備のファイルがあるとき Keychain のロックを確かめて解除を案内する
 
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/keychain.py`、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_register.py`、`plugins/ndf/tests/domains/relay/test_account_register_mac.py`、`plugins/ndf/tests/domains/relay/test_account_register_require_ok.py`、`plugins/ndf/tests/domains/relay/test_account_cleanup_mac.py`
-- **変更内容:** 詳細設計書の「Keychain のロック（B: #5326）」のとおり。`security` の結果は差し替えてテストする。`locked` の文が「ロックを解除」を含まなくなるので、この文字列を照らす `test_account_register_mac.py`（76・161・248・361 行目）と `test_account_cleanup_mac.py`（103・191 行目）を `security unlock-keychain` に直す
+- **対象ファイル:** `plugins/ndf/src/ndf/adapters/keychain.py`、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_register.py`、`plugins/ndf/contracts/limits/relay.keychain-recheck.json`、`plugins/ndf/tests/domains/relay/test_account_register_mac.py`、`plugins/ndf/tests/domains/relay/test_account_register_require_ok.py`、`plugins/ndf/tests/domains/relay/test_account_cleanup_mac.py`
+- **変更内容:** 詳細設計書の「Keychain のロック（B: #5326）」のとおり。`account_files` が設定 `relay.keychain-recheck` を読むので、その契約の `read_by` に `ndf.domains.relay.account_files` を足す（足さないと `ndf check` の `limit-readers` が止める）。`security` の結果は差し替えてテストする。`locked` の文が「ロックを解除」を含まなくなるので、この文字列を照らす `test_account_register_mac.py`（76・161・248・361 行目）と `test_account_cleanup_mac.py`（103・191 行目）を `security unlock-keychain` に直す
+- **既存のテストの差し替え:** 項目が無く予備のファイルがある経路を通る既存のテストは、新しいロックの確かめを通り、差し替えなければ実物の `security` を起動する。次の 2 つで `account_files.keychain_locked` を差し替え、None を返させる。どちらも今は項目の操作か `item_read` だけを差し替えている。差し替えないと、Keychain がロックされた Mac では従来の文を期待するテストが落ちる
+  - `test_account_register_mac.py` の `test_5138_mac_register_mentions_the_fallback_file_when_the_item_is_missing`（`mac` の fixture は項目の操作だけを差し替える）
+  - `test_account_register_require_ok.py` の `test_read_pending_item_raises_with_the_fallback_hint`（`item_read` だけを差し替える）
 - **満たす受け入れ条件:** #5331:5・#5331:6・#5331:7
 - **進め方:** 設計書のテスト設計の条件 5〜7 の行のテストを先に書いて落ちることを確かめる → 実装 → 整理。Mac では、この SSH のセッションで `security show-keychain-info ~/Library/Keychains/login.keychain-db` が 36 を返すことと、`keychain_info` が `locked` を返すことを手元で確かめて残す（`account add` の実のログインは利用者の OAuth が要るので、リリース後テストで確かめる）
 
@@ -121,4 +130,5 @@ macOS の確かめの決まり（すべてのタスクに当たる）:
 - [ ] Mac の手元で、T1〜T5 のテストが直す前に落ち、直した後に通ったことを、コマンドと結果で実装の PR に残した
 - [ ] Mac の手元で、本物の擬似端末の子の停止（T1。`_stop_child` と `_reaped` の両方）と、消えた作業ディレクトリからの `bin/ndf relay run`（T4）を直す前と後に打ち、コマンドと結果を実装の PR に残した
 - [ ] CI（Linux）の検査がすべて通った
-- [ ] 実装の PR の本文に `Closes #5331`・`Closes #5326`・`Closes #5329`・`Closes #5330` を書いた（まとめ用の #5331 と、まとめた 3 件を同じ PR で閉じる）
+- [ ] 実装の PR の本文に `Refs #5331`・`Refs #5326`・`Refs #5329`・`Refs #5330` を書き、`Closes` を書かなかった（`Closes` だと既定のブランチへのマージで 4 件が閉じ、リリース後テストの前に完了の扱いになる）
+- [ ] 直しを含む版のリリース後テストの結果を確かめてから、設計書の「設計の結果」の表の条件で 4 件を閉じた（#5329・#5326・#5330 は、それぞれの受け入れ条件が合格した後。#5331 は 3 件が閉じ、#5138 の条件 11・13・15 が合格した後）
