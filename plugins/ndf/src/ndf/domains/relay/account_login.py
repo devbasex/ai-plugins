@@ -437,12 +437,9 @@ def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: fl
             return added
         reg.refuse_in_use(store, name)
         _recheck_commit(store, name, environ, rec, current)
-        body = None
-        if rec["stage"] == "started":
-            body = _resume_body(store, name, environ, rec)
-        account_register.register_mac(
-            store, name, _pending_config(store, name), who, now, account_register.MacCommit(environ, body, settle, rec)
-        )
+        body, written = _resume_started(store, name, environ, rec) if rec["stage"] == "started" else (None, False)
+        mac = account_register.MacCommit(environ, body, settle, rec, final_written=written)
+        account_register.register_mac(store, name, _pending_config(store, name), who, now, mac)
         return added
 
 
@@ -480,30 +477,39 @@ def _recheck_commit(store: Path, name: str, environ: Mapping[str, str], rec: dic
         )
 
 
-def _resume_body(store: Path, name: str, environ: Mapping[str, str], rec: dict[str, Any]) -> dict[str, Any]:
-    """`stage=started` の打ち直しで、本登録の項目へ書く中身を途中の項目から読み直す。
+def _resume_started(store: Path, name: str, environ: Mapping[str, str], rec: dict[str, Any]) -> tuple[Optional[dict[str, Any]], bool]:
+    """`stage=started` の打ち直しの続け方。(本登録の項目へ書く中身, 書き込みが済んでいるか)。
 
-    項目が無いか、中身が確定を始めたときに読んだもの（記録の `pending_digest`）と違えば続けられないので、途中の項目には触れずに
-    確定を捨てる（`account_register.abandon`。この確定が書いた本登録の項目は消す）。中身の違う項目は、止まっている間に
-    置き換わったもので、この登録の資格情報と確かめられないので本登録へ書かない。"""
+    途中の項目が無いか突き合わせられなくても、本登録の項目にこの確定の識別子が付いていれば書き終えているので続ける
+    （書き終えた資格情報を捨てない）。付いていなければ続けられないので、途中の項目に触れずに確定を捨てる。"""
+    body, why = _resume_body(store, name, environ, rec)
+    if why is None:
+        return body, False
+    if not account_register.final_written(_target(store, name, environ), rec):
+        account_register.abandon(_target(store, name, environ), rec, why, pending=False)
+    return None, True
+
+
+def _resume_body(
+    store: Path, name: str, environ: Mapping[str, str], rec: dict[str, Any]
+) -> tuple[Optional[dict[str, Any]], Optional[LoginError]]:
+    """`stage=started` の打ち直しで、本登録の項目へ書く中身を途中の項目から読み直す。(中身, None) か (None, 続けられない理由)。
+
+    項目が無いか、中身が確定を始めたときに読んだもの（記録の `pending_digest`）と違えば続きに使えない。中身の違う項目は、
+    止まっている間に置き換わったもので、この登録の資格情報と確かめられないので本登録へ書かない。読めなければ途中の項目も
+    記録も消さずに決定 8 の文で止まる（ロックを解除して打ち直す）。"""
     got = account_files.item_read(_target(store, name, environ, pending=True))
     if account_files.item_missing(got):
-        account_register.abandon(_target(store, name, environ), rec, _start_over(name, "途中の資格情報が無くなっていた"), pending=False)
+        return None, _start_over(name, "途中の資格情報が無くなっていた")
     if isinstance(got, str) or got.kind != "ok":
-        raise keychain_failure(got, name)  # 途中の項目も記録も消さない（ロックを解除して打ち直す）
+        raise keychain_failure(got, name)
     body = _parse_body(got.value)
     if body is None or account_files.body_digest(body) != rec["pending_digest"]:
-        account_register.abandon(
-            _target(store, name, environ),
-            rec,
-            LoginError(
-                "refused",
-                "途中の資格情報がこの登録のものと確かめられないので、項目には触れずに途中の登録を捨てた。"
-                "別の名前で ndf relay account add をやり直す",
-            ),
-            pending=False,
+        return None, LoginError(
+            "refused",
+            "途中の資格情報がこの登録のものと確かめられないので、項目には触れずに途中の登録を捨てた。別の名前で ndf relay account add をやり直す",
         )
-    return body
+    return body, None
 
 
 def add(
