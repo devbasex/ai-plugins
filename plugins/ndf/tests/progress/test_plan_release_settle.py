@@ -772,17 +772,23 @@ def test_5119_a_bundle_pr_is_recorded_when_it_got_in_with_the_version_of_the_mer
     _answer(opened, where, ready)
     view = read_plan(opened, pid)
     bundle = replace(view.requests[ready], body={**view.requests[ready].body, "branch": "release/bundle-10"})
-    hub.bundle_versions[900] = "1.0.0"
+    auto = {"target": "本番", "kind": "auto", "trigger": "マージ", "channel": "production", "versioned": True}
+    hub.bundles[900] = {"version": "1.0.0", "delivery": auto}
     # 版上げの PR と違い、リリース記録を待たず、PR が入ったことで記録する
     assert ra.next_settle(rs._settle_seen(bundle, view, True, hub.ports()) | {"dispatched": True}) == "wait"
     hub.pulls[900] = {"state": "merged", "head": "c1", "merge_commit": "m1"}
     hub.reached[("m1", "h10")] = True
     seen = rs._settle_seen(bundle, view, True, hub.ports())
-    assert seen["landed"] and seen["released"] == {"version": "1.0.0", "release": None, "bundle": 900}
+    assert seen["landed"] and seen["released"] == {"version": "1.0.0", "release": None, "bundle": 900, "delivery": auto}
     got = rs._recorded_results(bundle, view, seen, hub.ports())
     assert got[first]["result"] == "released" and got[first]["version"] == "1.0.0" and "release" not in got[first]
     # 後の工程がリリース記録を探さないよう、まとめの PR の番号を結果に残す（決定 5）
     assert got[first]["bundle"] == 900
+    # 届け先はメインディレクトリの設定でなく、入ったコミットの設定の自動の行（r4-3）。決まらなければ載せない
+    assert got[first]["delivery"] == auto
+    hub.bundles[900] = {"version": "1.0.0", "delivery": None}
+    seen = rs._settle_seen(bundle, view, True, hub.ports())
+    assert "delivery" not in rs._recorded_results(bundle, view, seen, hub.ports())[first]
 
 
 # --- 判断だけの関数（外を呼ばない。#5119） ---------------------------------------------------------------------
@@ -828,15 +834,3 @@ def test_5119_moved_heads_reads_only_the_pinned_prs_and_treats_a_closed_or_missi
     got = rs.moved_heads(requests, ["request-1", "request-2"], {11}, {11: {"state": "closed", "head": "c"}})
     assert list(got) == ["request-2"] and "#11" in got["request-2"]
     assert list(rs.moved_heads(requests, ["request-1"], {10}, {10: None})) == ["request-1"]
-
-
-def test_5119_a_bundle_release_carries_the_production_delivery_even_with_version_numbers():
-    """まとめの PR で入ったリリースは worker を起動しないので、版数を持つ設定でも反映した時点の設定から届け先を記録する（r3-3）。"""
-    from strategy_fixture import section
-
-    from ndf.core import production_delivery
-    from ndf.core.branch_strategy import Strategy
-
-    strategy = Strategy(section("plugin"))
-    assert strategy.has_version_number and plan.released_where(strategy)[1] is None
-    assert plan.released_where(strategy, bundle=True)[1] == production_delivery.production_delivery(strategy.section)

@@ -839,15 +839,13 @@ class ReleaseAnswer:
     delivery: Optional[dict[str, Any]] = None
 
 
-def released_where(strategy: Optional[branch_strategy.Strategy], bundle: bool = False) -> tuple[str, Optional[dict[str, Any]]]:
+def released_where(strategy: Optional[branch_strategy.Strategy]) -> tuple[str, Optional[dict[str, Any]]]:
     """リリースしたリポジトリの設定 `strategy`（読めなければ None）から決まる、バージョンの保存先の種類と本番の届け先の 1 行（#4513）。
 
-    届け先は、本番に届く行が 1 つに決まるときだけ返す。種類が `none` 以外では worker が `delivery` を返すので返さないが、まとめの PR
-    で入ったリリース（`bundle`。#5119）は worker を起動しないので、種類によらず反映した時点の設定から返す。
+    届け先は種類が `none` で、本番に届く行が 1 つに決まるときだけ返す（`none` 以外は worker が `delivery` を返す）。
     """
     kind = store_kind_of(None if strategy is None else strategy.has_version_number)
-    wanted = strategy is not None and (bundle or not strategy.has_version_number)
-    row = production_delivery.production_delivery(strategy.section) if wanted and strategy is not None else None
+    row = production_delivery.production_delivery(strategy.section) if strategy is not None and not strategy.has_version_number else None
     return kind, row
 
 

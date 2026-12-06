@@ -622,8 +622,12 @@ def test_an_approval_without_the_value_fails_with_the_names_and_is_not_relaunche
         ({"store": "どれでもない", "delivery": ROW}, (None, None)),
         ({"delivery": ROW}, (None, None)),
         # まとめの PR で入った回答は worker を起動しないので、版数を持つ設定でも記録した届け先を使う（#5119 の r3-3）
-        ({"store": "versioned", "delivery": ROW, "bundle": 900}, ("versioned", ROW)),
-        ({"store": "unknown", "delivery": ROW, "bundle": 900}, ("unknown", None)),
+        ({"store": "versioned", "delivery": {**ROW, "kind": "auto"}, "bundle": 900}, ("versioned", {**ROW, "kind": "auto"})),
+        ({"store": "none", "delivery": {**ROW, "kind": "auto"}, "bundle": 900}, ("none", {**ROW, "kind": "auto"})),
+        ({"store": "unknown", "delivery": {**ROW, "kind": "auto"}, "bundle": 900}, ("unknown", None)),
+        # ただしマージで届いたと言えない手動の行は、まとめの PR の届け先にしない（r4-4）
+        ({"store": "versioned", "delivery": ROW, "bundle": 900}, ("versioned", None)),
+        ({"store": "none", "delivery": ROW, "bundle": 900}, ("none", None)),
     ],
 )
 def test_the_recorded_delivery_is_kept_only_when_it_reaches_production(reply, want):

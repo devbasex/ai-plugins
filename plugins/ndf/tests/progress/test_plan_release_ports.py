@@ -128,7 +128,7 @@ def test_the_bump_worktree_is_looked_up_under_the_worktrees_place(tmp_path):
     real.root, real.base = _repo(tmp_path), tmp_path
     assert real.pushed_head("release/v1.0.1") is None
     real.root.joinpath(".worktrees", "release", "v1.0.1").mkdir(parents=True)
-    assert real.discard_local("release/v1.0.1", []) == ""
+    assert real.local_left("release/v1.0.1") == ""
 
 
 def test_5119_open_bump_finds_a_bundle_pr_and_tells_it_did_not_bump():
@@ -268,7 +268,7 @@ def test_5119_pull_heads_reads_only_the_heads_with_the_per_query_limit():
     assert got == {10: {"state": "open", "head": "h1"}, 11: {"state": "merged", "head": "h2", "merge_commit": "m2"}, 12: None}
 
 
-def test_5119_the_version_of_a_landed_bundle_pr_is_read_from_the_landed_outputs(monkeypatch):
+def test_5119_the_version_and_delivery_of_a_landed_bundle_pr_are_read_from_the_landed_outputs(monkeypatch):
     real = object.__new__(release_ports._Real)
     real.root = "/r"
 
@@ -276,17 +276,19 @@ def test_5119_the_version_of_a_landed_bundle_pr_is_read_from_the_landed_outputs(
         repo = "o/r"
 
     real.hub = _Hub()
-    monkeypatch.setattr(
-        release_ports, "_landed_outputs", lambda root, repo, number: {"version": "1.2.3", "included": [], "holders": [], "bundle": True}
-    )
-    assert real.bundle_version(901) == "1.2.3"
+    row = {"target": "本番", "kind": "auto", "trigger": "マージ", "channel": "production", "versioned": True}
+    landed = {"version": "1.2.3", "included": [], "holders": [], "bundle": True}
+    monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: {**landed, "delivery": row})
+    assert real.bundle_landed(901) == {"version": "1.2.3", "delivery": row}
+    monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: landed)
+    assert real.bundle_landed(901) == {"version": "1.2.3", "delivery": None}
     # 版上げの PR のリリース記録の読み（`bundle` を持たない）や、入っていない PR からは読まない
     monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: {"version": "1.2.3", "included": [5], "holders": [5]})
     with pytest.raises(release_ports.ra.PortError):
-        real.bundle_version(901)
+        real.bundle_landed(901)
     # 本番へ入っていない（人が閉じた PR など）なら None
     monkeypatch.setattr(release_ports, "_landed_outputs", lambda root, repo, number: None)
-    assert real.bundle_version(901) is None
+    assert real.bundle_landed(901) is None
 
 
 def test_5119_made_by_reads_the_assembled_notices_of_the_successful_jobs():

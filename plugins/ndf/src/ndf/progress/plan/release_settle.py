@@ -100,12 +100,17 @@ def _dispatch_merge(spec: Mapping[str, Any], ready: lane.Request, ports: ra.Port
 
 def _recorded_body(ready: lane.Request, released: Mapping[str, Any], ports: ra.Ports) -> dict[str, Any]:
     """`released` の結果に載せる値。まとめの PR にはリリース記録の PR（`release`）が無いので載せず、代わりにまとめの PR の番号
-    （`bundle`。レーンの文脈の `release_bundle`）を載せる。後の工程はこれでリリース記録を探さずに進む（#5119 の決定 5）。"""
+    （`bundle`。レーンの文脈の `release_bundle`）を載せる。後の工程はこれでリリース記録を探さずに進む（#5119 の決定 5）。
+
+    まとめの PR は worker が届け先を確かめないので、届け先は記録の時点のメインディレクトリの設定でなく、入ったコミットの設定の自動の行
+    （`released` の `delivery`。`Ports.bundle_landed`）を載せる。"""
     batch = list(ready.body["batch"])
     version = str(released["version"])
     if errs := table.release_answer_errors(RELEASED, version):
         raise ra.PortError(f"リリース記録のバージョン {version!r} が 1 行のリリースの識別子でない: {'; '.join(errs)}")
-    store_kind, delivery = table.released_where(ports.strategy(), bundle=released.get("bundle") is not None)
+    store_kind, delivery = table.released_where(ports.strategy())
+    if released.get("bundle") is not None:
+        delivery = released.get(DELIVERY)
     done = {"result": RELEASED, "version": version, "batch": batch, "store": store_kind}
     if released.get("release") is not None:
         done["release"] = str(released["release"])
@@ -447,8 +452,8 @@ def _released_of(ready: lane.Request, ports: ra.Ports) -> Optional[Mapping[str, 
     number = int(ready.body["pr"])
     if not _is_bundle(ready):
         return ports.release_record(number)
-    version = ports.bundle_version(number)
-    return None if version is None else {"version": version, "release": None, "bundle": number}
+    got = ports.bundle_landed(number)
+    return None if got is None else {"version": got["version"], "release": None, "bundle": number, DELIVERY: got.get(DELIVERY)}
 
 
 def _waiting_body(ready: lane.Request, step: str, detail: str) -> dict[str, Any]:

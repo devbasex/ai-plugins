@@ -102,12 +102,20 @@ class _BundleStore:
         return {"example": "11.2.1"}.get(unit.name)
 
 
-def _bundle_cli(tmp_path, monkeypatch, capsys, pull, code=0):
+def _bundle_cli(tmp_path, monkeypatch, capsys, pull, code=0, landed_section=None):
+    """`landed_section` は入ったコミットの設定（None なら読めない設定）。"""
     fetched: list[tuple[str, ...]] = []
     hub = _hub()
     hub.pulls[901] = pull
     monkeypatch.setattr(release_cli.bundle_landed.git_mod, "Git", lambda root: _BundleGit(fetched, code))
     monkeypatch.setattr(release_cli.bundle_landed.store_mod, "load", lambda root, strategy, repo: _BundleStore())
+
+    def load_at_commit(git, commit):
+        if landed_section is None:
+            raise release_cli.bundle_landed.branch_strategy.StrategyError("読めない")
+        return type("Landed", (), {"section": landed_section})()
+
+    monkeypatch.setattr(release_cli.bundle_landed.branch_strategy, "load_at_commit", load_at_commit)
     out = _landed_cli(tmp_path, monkeypatch, capsys, hub, 901)
     return out, fetched
 
@@ -120,6 +128,27 @@ def test_5119_records_landed_reads_the_version_of_a_merged_bundle_pr_at_the_comm
     # 版上げの PR と違い、リリース記録を持たない。代表の単位は設定の `release.plugin`（`example`）で、並びの先頭（`other`）ではない
     assert (code, out.get("outputs")) == (0, {"version": "11.2.1", "included": [], "holders": [], "bundle": True}), out
     assert fetched == [("origin", "m" * 40)]
+
+
+_AUTO = {"target": "本番", "kind": "auto", "trigger": "マージ", "channel": "production", "versioned": True}
+
+
+@pytest.mark.parametrize(
+    ("rows", "want"),
+    [
+        ([_AUTO, {**_AUTO, "channel": "base"}], _AUTO),
+        # 手動の行はマージで届いていないので届け先にしない（r4-4）。本番の行が 2 つでも決まらない
+        ([{**_AUTO, "kind": "manual"}], None),
+        ([_AUTO, {**_AUTO, "target": "別"}], None),
+    ],
+)
+def test_5119_records_landed_returns_the_automatic_delivery_of_the_settings_at_the_commit_a_bundle_got_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], rows, want
+) -> None:
+    """届け先はメインディレクトリの設定でなく、まとめの PR が入ったコミットの設定から決める（r4-3）。"""
+    pull = _hub().pulls[RELEASE]._replace(number=901, head_ref="release/bundle-10-11", merged=True, merge_sha="m" * 40)
+    (code, out), _ = _bundle_cli(tmp_path, monkeypatch, capsys, pull, landed_section={"release": {"deliveries": rows}})
+    assert code == 0 and out["outputs"].get("delivery") == want, out
 
 
 def test_5119_records_landed_does_not_read_a_bundle_pr_that_is_not_merged_to_production(

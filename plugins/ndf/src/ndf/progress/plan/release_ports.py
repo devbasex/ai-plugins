@@ -203,15 +203,16 @@ def landed_record(root: Path, repo: str, number: int) -> Optional[dict[str, Any]
     return {"version": got["version"], "release": min(included)}
 
 
-def landed_bundle_version(root: Path, repo: str, number: int) -> Optional[str]:
-    """本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン。本番へ入っていなければ None（人が閉じた PR など）。
-    まとめの PR として読めなければ `PortError`。"""
+def landed_bundle(root: Path, repo: str, number: int) -> Optional[dict[str, Any]]:
+    """本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン `version` と本番の自動の届け先 `delivery`（1 つに
+    決まらなければ None）。本番へ入っていなければ None（人が閉じた PR など）。まとめの PR として読めなければ `PortError`。"""
     got = _landed_outputs(root, repo, number)
     if got is None:
         return None
     if not got.get("bundle"):
         raise ra.PortError(f"まとめの PR #{number} が入ったコミットのバージョンを読めない")
-    return str(got["version"])
+    delivery = got.get(worker_kinds.DELIVERY)
+    return {"version": str(got["version"]), worker_kinds.DELIVERY: dict(delivery) if isinstance(delivery, Mapping) else None}
 
 
 def _head_nodes(hub: github.GitHub, numbers: Sequence[int]) -> dict[int, dict]:
@@ -439,48 +440,24 @@ class _Real:
             raise ra.PortError(f"ブランチ {branch} の先頭を読めない: {exc}") from None
         return str(body["object"]["sha"])
 
-    def discard_local(self, branch: str, published: Sequence[str]) -> str:
-        """書き足しの作業場所（`.worktrees/<branch>`）とローカルのブランチのうち、失うものの無いものを消す。残した理由を返す。
+    def local_left(self, branch: str) -> str:
+        """書き足しの作業場所（`.worktrees/<branch>`）とローカルのブランチのうち、手元に残っているものを伝える文。何も消さない。
 
-        失うものが無いとは、先頭が `published`（リモートにあったコミット）に含まれ、作業場所に未コミットの変更も、追跡していない
-        ファイルも、無視対象のファイルも無いことである。`git worktree remove` は `--force` が無くても無視対象のファイルを消すので、
-        1 つでもあれば作業場所を残す（承認を経ない片付けで、利用者が置いたファイルを消さない）。
+        `git worktree remove` は `--force` が無くても無視対象のファイルを消し、確かめた後の変更（`assume-unchanged` の編集を含む）も
+        検知しきれない。ブランチの削除は、確かめた先頭とチェックアウトの状態を削除の時点で同時に保証できず、reflog も消える。
+        承認を経ない片付けで利用者のファイルや未公開のコミットを戻せずに失わないよう、手元は利用者に任せる。
         """
         where = places.resolve("worktrees", self.root) / branch
-        left = []
-        if (where / ".git").exists() and not (
-            self._published(where, "HEAD", published)
-            and self._bare(where)
-            and _run(["git", "worktree", "remove", "--", str(where)], self.root).returncode == 0
-        ):
-            left.append(f"作業場所 {where}")
-        if not self._drop_local_branch(branch, published):
-            left.append(f"ローカルのブランチ {branch}")
-        return f"未 push か未コミットか利用者のファイルがあり得るので残した: {'・'.join(left)}" if left else ""
-
-    @staticmethod
-    def _bare(where: Path) -> bool:
-        """作業場所に、未コミットの変更・追跡していないファイル・無視対象のファイルが 1 つも無いか。読めなければ偽（残す）。"""
-        done = _run(["git", "status", "--porcelain", "--ignored", "--untracked-files=all", "-z"], where)
-        return done.returncode == 0 and not done.stdout
-
-    def _drop_local_branch(self, branch: str, published: Sequence[str]) -> bool:
-        """ローカルのブランチを、確かめた先頭が公開済みのときだけ消す。無いか消せたら真、残したら偽。
-
-        強制削除（`branch -D`・`update-ref -d`）は使わない。`git branch -d` は、削除の時点でどこかの作業場所がチェックアウトしている
-        ブランチと、上流か HEAD へマージされていないブランチを断るので、確かめた後に先頭が未公開のコミットへ進んだ・利用者が
-        チェックアウトした参照は消えずに残る。
-        """
-        ref = f"refs/heads/{branch}"
+        left = [f"作業場所 {where}"] if (where / ".git").exists() else []
         try:
-            held = git.Git(self.root).commit_or_none(ref)
+            held = git.Git(self.root).commit_or_none(f"refs/heads/{branch}")
         except git.GitError as exc:
             raise ra.PortError(f"ローカルのブランチ {branch} を読めない: {exc}") from None
-        if held is None:
-            return True
-        if not self._published(self.root, held, published):
-            return False
-        return _run(["git", "branch", "-d", "--", branch], self.root).returncode == 0
+        if held is not None:
+            left.append(f"ローカルのブランチ {branch}")
+        if not left:
+            return ""
+        return f"手元の {'・'.join(left)} は、利用者のファイルや未公開のコミットを承認なしに消さないよう、消さずに残した"
 
     def pushed_head(self, branch: str) -> Optional[str]:
         """書き足しの作業場所（`.worktrees/<branch>`）の HEAD のうち、リモートのブランチに含まれるもの。無ければ None。"""
@@ -510,10 +487,10 @@ class _Real:
                 return False
             raise ra.PortError(f"コミット {commit} が {of} を含むかを比べられない: {exc}") from None
 
-    def bundle_version(self, number: int) -> Optional[str]:
-        """まとめの PR `number` が本番へ入ったコミットの、代表の単位のバージョン。入っていなければ None。
+    def bundle_landed(self, number: int) -> Optional[dict[str, Any]]:
+        """まとめの PR `number` が本番へ入ったコミットのバージョンと届け先（`landed_bundle`）。入っていなければ None。
         自分のサブコマンド `records --landed` が読む（`strict` の squash で閉じて入れた PR も読む）。"""
-        return landed_bundle_version(self.root, self.hub.repo, number)
+        return landed_bundle(self.root, self.hub.repo, number)
 
     def current_strategy(self) -> branch_strategy.Strategy:
         try:
@@ -550,11 +527,11 @@ def real_ports(spec: Mapping[str, Any], base: Path) -> ra.Ports:
         close_pull=real.close_pull,
         branch_head=real.branch_head,
         delete_branch=real.delete_branch,
-        discard_local=real.discard_local,
+        local_left=real.local_left,
         pushed_head=real.pushed_head,
         release_record=real.release_record,
         strategy=real.current_strategy,
         workflow_inputs=real.workflow_inputs,
         reaches=real.reaches,
-        bundle_version=real.bundle_version,
+        bundle_landed=real.bundle_landed,
     )

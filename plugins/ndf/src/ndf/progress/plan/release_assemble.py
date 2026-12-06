@@ -275,8 +275,8 @@ class Ports(NamedTuple):
     - `close_pull(number)`: PR を閉じる
     - `branch_head(branch)`: リモートのブランチの先頭のコミット。ブランチが無ければ None
     - `delete_branch(branch, commit)`: 先頭が `commit` のときだけリモートのブランチを削除する。断られたら偽
-    - `discard_local(branch, published)`: 書き足しの作業場所とローカルのブランチのうち、先頭が `published` に含まれ、未コミットの
-      変更が無いものを消す。残したものがあればその理由、無ければ空の文字列
+    - `local_left(branch)`: 書き足しの作業場所とローカルのブランチのうち、手元に残っているもの（何も消さない）。残っていればそれを
+      伝える文、無ければ空の文字列
     - `release_record(number)`: 本番へ入れた版上げの PR のリリースの `version` と、リリース記録の PR `release`（含めた PR のうち番号が
       最も小さいもの）。本番へ入っていないか、含めた PR のすべてがリリース記録を持つまで None
     - `strategy()`: 記録の時点のブランチ戦略の設定（`release_recorded` の保存先の種類と届け先を決める）
@@ -284,8 +284,9 @@ class Ports(NamedTuple):
     - `workflow_inputs()`: 本番ブランチの先頭の CD の workflow の、`workflow_dispatch` の入力の名前（`prs` を送れるかを確かめる）
     - `reaches(commit, of)`: コミット `commit` から、コミット `of` へ辿れるか（`of` が `commit` の祖先か同じコミット）。反映のコミットから
       スプリントの PR の HEAD に辿れるかの判定（I7）に使う
-    - `bundle_version(number)`: 本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン（版上げの PR と違い、
-      リリース記録を持たないので、保存先から読む）。`strict` の squash で閉じて入れた PR も読む。本番へ入っていなければ None
+    - `bundle_landed(number)`: 本番へ入ったまとめの PR `number` が入ったコミットの、代表の単位のバージョン `version`（版上げの PR と
+      違い、リリース記録を持たないので、保存先から読む）と、そのコミットの設定の本番の自動の届け先 `delivery`（1 つに決まらなければ
+      None）。`strict` の squash で閉じて入れた PR も読む。本番へ入っていなければ None
     """
 
     dispatch: Callable[[Mapping[str, Any]], str]
@@ -303,13 +304,13 @@ class Ports(NamedTuple):
     close_pull: Callable[[int], None]
     branch_head: Callable[[str], Optional[str]]
     delete_branch: Callable[[str, str], bool]
-    discard_local: Callable[[str, Sequence[str]], str]
+    local_left: Callable[[str], str]
     pushed_head: Callable[[str], Optional[str]]
     release_record: Callable[[int], Optional[Mapping[str, Any]]]
     strategy: Callable[[], Optional[branch_strategy.Strategy]]
     workflow_inputs: Callable[[], frozenset[str]]
     reaches: Callable[[str, str], bool]
-    bundle_version: Callable[[int], Optional[str]]
+    bundle_landed: Callable[[int], Optional[Mapping[str, Any]]]
 
 
 class Bundle(NamedTuple):
@@ -387,32 +388,35 @@ def _sprint_pulls(requests: Mapping[str, lane.Request], batch: Sequence[str], po
     return {n: got.get(n) for n in numbers}
 
 
-def _discard_local(record: Mapping[str, Any], ports: Ports, *remote_heads: Optional[str]) -> str:
-    """書き足しの作業場所とローカルのブランチを、記録の HEAD かリモートの先頭 `remote_heads` に含まれる分だけ消す。残した理由を返す。"""
+def _local_left(record: Mapping[str, Any], ports: Ports) -> str:
+    """書き足しの作業場所とローカルのブランチのうち、手元に残っているものを伝える文（無ければ空）。
+
+    自動の片付けは手元を消さない。`git worktree remove` は無視対象のファイルを消し、ブランチの削除は reflog を消すので、承認を経ずに
+    行うと利用者のファイルや未公開のコミットを戻せずに失う。次の組み立て（プランの `guide-worktree`）は、残った作業場所とブランチが
+    リモートに無いものを持たなければそのまま使い直し、持っていれば止まって知らせる。"""
     branch = record.get("branch")
-    published = [str(c) for c in (record.get("recorded_head"), *remote_heads) if c]
-    return ports.discard_local(str(branch), published) if branch and published else ""
+    return ports.local_left(str(branch)) if branch else ""
 
 
 def cleanup_bump(record: Mapping[str, Any], ports: Ports) -> tuple[bool, str]:
-    """前の版上げの PR を閉じ、計画が作ったリリースブランチと、書き足しの作業場所・ローカルのブランチを削除する。（片付いたか, 理由）。
+    """前の版上げの PR を閉じ、計画が作ったリモートのリリースブランチを削除する。（片付いたか, 理由）。
 
     `record` は直前の `release_ready`・`release_stuck` の中身（`pr`・`branch`・`recorded_head`）。PR がマージ済みならリモートの
     ブランチは消さない。リモートのブランチは先頭が記録の HEAD のときだけ、期待するコミットを条件にして削除する。先頭が違えば削除せずに
-    偽を返す。手元は失うものの無いものだけを消し、残しても片付いたかは変えない（理由に添える）。
+    偽を返す。手元の作業場所とローカルのブランチは消さず、残っていれば理由に添える（片付いたかは変えない）。
     """
     number, branch, recorded = record.get("pr"), record.get("branch"), record.get("recorded_head")
     if number is not None:
         got = ports.pull(int(number))
         if got is not None and got["state"] == PR_MERGED:
-            left = _discard_local(record, ports, got["head"])
+            left = _local_left(record, ports)
             return True, " ".join(filter(None, [f"版上げの PR #{number} はマージ済みで、ブランチを削除しない", left]))
         if got is not None and got["state"] == PR_OPEN:
             ports.close_pull(int(number))
     if not branch:
         return True, "削除するブランチの記録が無い"
     now = ports.branch_head(str(branch))
-    left = _discard_local(record, ports, now)
+    left = _local_left(record, ports)
     done, reason = _delete_remote(str(branch), now, recorded, ports)
     return done, " ".join(filter(None, [reason, left]))
 
@@ -933,9 +937,6 @@ def _begin(spec: Mapping[str, Any], view: lane.PlanView, wanted: list[str], port
         step = next_assembly({"unsettled": unsettled, "started": False})
         if step == CLEANUP and record is not None:
             return _cleanup_step(spec, record, wanted, ports)
-        if record is not None:
-            # リモートが片付いた後に残った手元（片付けのステップの失敗・人がブランチを消した場合）を消す
-            _discard_local(record, ports)
         return _start(spec, wanted, view.requests, ports)
     except PortError as exc:
         return {"ok": False, "step": step, "detail": str(exc)}

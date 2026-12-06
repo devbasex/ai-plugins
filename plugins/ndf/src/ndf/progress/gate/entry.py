@@ -513,13 +513,13 @@ def released_outcome(work: str, saved: Mapping[str, Any], strategy: Optional[bra
 
 def _bundle_outcome(work: str, recorded: Recorded) -> dict[str, Any]:
     """まとめの PR で本番へ入った記録の結果 JSON（#5119）。まとめの PR はリリース記録を作らないので、記録を確かめる通常のリリースの
-    worker を起動しない。承認と一緒に届け先を記録していれば、反映した時点の版数とその届け先で ok、無ければ手で終える案内で止まる。"""
+    worker を起動しない。承認と一緒に届け先（反映したコミットの設定の、マージで自動で届く行）を記録していれば、反映した時点の版数とその届け先で ok、無ければ手で終える案内で止まる。"""
     if recorded.delivery is not None and not recorded.store_unknown:
         out = {PRODUCT_VERSION: recorded.version, DELIVERY: dict(recorded.delivery)}
         summary = f"作業 {work} は、まとめの PR（#{recorded.bundle}）の反映でオーガナイザーが記録した値で終えた（worker を起動しない）"
         return result.result(TOOL, result.OK, summary, outputs=out)
     detail = (
-        f"まとめの PR（#{recorded.bundle}）で本番へ入ったが、承認の記録に届け先が無く、このリリースの届け先を記録から確かめられない"
+        f"まとめの PR（#{recorded.bundle}）で本番へ入ったが、承認の記録にマージで自動で届く届け先が無く（手動の行か、1 つに決まらない）、このリリースの届け先を記録から確かめられない"
         "（まとめの PR はリリース記録を作らないので、worker を起動しない）。次の操作: 実際の届け先を確かめ、次の JSON をファイルに書き、"
         "ndf progress finish <ID> デプロイ --output <JSONファイル> --reason <理由> で工程を終える: "
         f"{json.dumps(manual_finish_example(recorded.version), ensure_ascii=False)}。{MANUAL_FINISH_FILL}"

@@ -431,15 +431,16 @@ def test_4304_cleanup_bump_of_a_merged_pr_or_a_missing_branch_is_settled_without
     assert hub.calls == []
 
 
-def test_4304_cleanup_bump_discards_the_local_work_the_remote_holds_and_tells_what_it_kept():
+def test_4304_cleanup_bump_keeps_the_local_work_and_tells_what_it_kept():
+    # 手元の作業場所とローカルのブランチは消さず、残っていれば理由に添える（#5119 の r4-1・r4-2）
     hub = FakeReleasePorts(pulls={900: {"state": "closed", "head": "c2"}}, branches={"release/v1.0.1": "c2"})
     hub.left = "残した: 作業場所"
     done, reason = ra.cleanup_bump(RECORD, hub.ports())
-    assert (done, hub.discarded) == (False, [("release/v1.0.1", ("c1", "c2"))])
+    assert (done, hub.discarded) == (False, ["release/v1.0.1"])
     assert "残した: 作業場所" in reason
     merged = FakeReleasePorts(pulls={900: {"state": "merged", "head": "c1"}})
     assert ra.cleanup_bump(RECORD, merged.ports())[0] is True
-    assert merged.discarded == [("release/v1.0.1", ("c1", "c1"))]
+    assert merged.discarded == ["release/v1.0.1"]
 
 
 @pytest.fixture
@@ -685,8 +686,8 @@ def test_4304_a_branch_with_stacked_commits_is_not_deleted_and_opens_release_stu
     close_request(opened, pid, got["request"])
     hub.discarded.clear()
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
-    # リモートが片付いた後に始めるときも、手元に残った書き足しの作業場所とブランチを記録の HEAD までで片付ける
-    assert hub.discarded == [("release/v1.0.1", ("c1",))]
+    # リモートが片付いた後に始めるときも、手元の作業場所とブランチには触れない（組み立てのプランが残ったものを使い直す）
+    assert hub.discarded == []
 
 
 def test_4304_assembly_with_another_batch_or_outside_its_phase_is_stale(opened, where):

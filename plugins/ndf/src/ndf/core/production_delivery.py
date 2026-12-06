@@ -13,7 +13,7 @@ from typing import Any, Optional
 from ndf import contracts
 from ndf.contracts import internal
 from ndf.contracts.worker_kinds import DELIVERY
-from ndf.core.production_merge import DELIVERIES, on_production_channel
+from ndf.core.production_merge import DELIVERIES, automatic_row, on_production_channel
 
 
 def fits_context(row: Mapping[str, Any]) -> bool:
@@ -35,3 +35,12 @@ def production_delivery(section: Mapping[str, Any]) -> Optional[dict[str, Any]]:
         return None
     row = dict(found[0])
     return row if fits_context(row) else None
+
+
+def automatic_delivery(section: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """`production_delivery` の行のうち、マージした時点で利用者へ届く自動の行（`production_merge.automatic_row`）。手動の行・ほかは None。
+
+    まとめの PR で入ったリリース（#5119）は worker が届け先を確かめないので、マージで届いたと言える自動の行だけを届け先にする。
+    """
+    row = production_delivery(section)
+    return row if row is not None and automatic_row(row) else None

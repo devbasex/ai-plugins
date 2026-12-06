@@ -69,8 +69,8 @@ class FakeReleasePorts:
         # `Ports.reaches(commit, of)` の回答（(commit, of) → 辿れるか。無い組は辿れない）と、呼んだ組
         self.reached = {}
         self.reach_calls = []
-        # まとめの PR の番号 → `Ports.bundle_version` が返す代表の単位のバージョン
-        self.bundle_versions = {}
+        # まとめの PR の番号 → `Ports.bundle_landed` が返す、入ったコミットのバージョンと届け先
+        self.bundles = {}
         # `Ports.latest_run` を打った回数
         self.latest_calls = 0
         # CD の実行の id → その実行が注記で残した、作った PR（`Ports.made_by`）
@@ -94,11 +94,11 @@ class FakeReleasePorts:
             close_pull=self._close,
             branch_head=lambda branch: self.branches.get(branch),
             delete_branch=self._delete,
-            discard_local=self._discard,
+            local_left=self._discard,
             pushed_head=lambda branch: self.pushed,
             release_record=lambda number: self.records.get(number),
             reaches=self._reaches,
-            bundle_version=lambda number: self.bundle_versions.get(number),
+            bundle_landed=lambda number: self.bundles.get(number),
             strategy=lambda: self.current_strategy,
             workflow_inputs=lambda: self.inputs,
         )
@@ -129,8 +129,9 @@ class FakeReleasePorts:
         self.listed_after.append(after)
         return self.runs if self.runs or self.bump is None else [OWN_RUN]
 
-    def _discard(self, branch, published):
-        self.discarded.append((branch, tuple(published)))
+    def _discard(self, branch):
+        """手元に残ったものを尋ねた枝を `discarded` に残す（本物は何も消さない）。"""
+        self.discarded.append(branch)
         return self.left
 
     def _dispatch(self, inputs):
