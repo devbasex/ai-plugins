@@ -278,6 +278,16 @@ def _acc_capacity(store: Path, a: argparse.Namespace) -> int:
     return result.emit(result.result(TOOL, result.OK, f"スロットの大きさを定義した: {a.name}", items=[row]))
 
 
+def _item_ops(store: Path, name: str) -> Optional[account_registry.ItemOps]:
+    """macOS（本登録の項目が Keychain にある）のときだけ、項目の確かめと削除を返す。"""
+    if not account_login.account_files.keeps_in_keychain():
+        return None
+    return account_registry.ItemOps(
+        guard=lambda: account_login.check_item(store, name, os.environ),
+        purge=lambda: account_login.purge_item(store, name, os.environ),
+    )
+
+
 def _acc_remove(store: Path, a: argparse.Namespace) -> int:
     name = a.target
     valid = account_registry.valid_name(name)
@@ -312,16 +322,7 @@ def _acc_remove(store: Path, a: argparse.Namespace) -> int:
     # 残りは取得の排他を待つ前に見た（上の seen）。待つ間にほかの端末が残りを片付けても、この呼び出しは残りの後始末だけで返す
     with _fetching(store, name):
         forget = _forget_after(identity.load().state_dir, store, name, warnings)
-        mac = account_login.account_files.keeps_in_keychain()
-        got = account_registry.remove_account(
-            store,
-            name,
-            release,
-            forget,
-            seen=seen,
-            guard=(lambda: account_login.check_item(store, name, os.environ)) if mac else None,
-            purge=(lambda: account_login.purge_item(store, name, os.environ)) if mac else None,
-        )
+        got = account_registry.remove_account(store, name, release, forget, seen=seen, item=_item_ops(store, name))
     if got.blocked:
         kind, detail = got.blocked
         return result.emit(result.stopped(TOOL, kind, detail, items=[{"name": name, "kind": "oauth"}]))

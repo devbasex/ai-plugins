@@ -227,7 +227,8 @@ def test_5138_remove_account_guard_refusal_skips_release_and_keeps_the_registrat
     def release():
         raise AssertionError("release は呼ばれない")
 
-    got = reg.remove_account(store, "work1", release, guard=lambda: ("refused", "共有と同じ"), purge=lambda: calls.append(1))
+    ops = reg.ItemOps(guard=lambda: ("refused", "共有と同じ"), purge=lambda: calls.append(1))
+    got = reg.remove_account(store, "work1", release, item=ops)
     assert got.blocked == ("refused", "共有と同じ") and calls == [] and reg.names(store) == ["work1"]
 
 
@@ -239,12 +240,14 @@ def test_5138_remove_account_purge_runs_after_release_and_a_failure_keeps_the_re
         store,
         "work1",
         lambda: order.append("release") or True,
-        guard=lambda: order.append("guard"),
-        purge=lambda: order.append("purge") or (("precondition", "ロック") if fail[0] else None),
+        item=reg.ItemOps(
+            guard=lambda: order.append("guard"),
+            purge=lambda: order.append("purge") or (("precondition", "ロック") if fail[0] else None),
+        ),
     )
     assert order == ["guard", "release", "purge"] and got.blocked == ("precondition", "ロック") and reg.names(store) == ["work1"]
     fail[0] = False  # 打ち直すと同じ分岐を通り、項目が消えて登録が外れる
-    got = reg.remove_account(store, "work1", lambda: True, guard=lambda: None, purge=lambda: None)
+    got = reg.remove_account(store, "work1", lambda: True, item=reg.ItemOps(guard=lambda: None, purge=lambda: None))
     assert got.blocked is None and reg.names(store) == []
 
 
@@ -261,7 +264,7 @@ def test_5138_remove_account_leftovers_branch_touches_neither_guard_nor_purge(tm
     def boom():
         raise AssertionError("残りの分岐では呼ばれない")
 
-    got = reg.remove_account(store, "work1", boom, guard=boom, purge=boom)
+    got = reg.remove_account(store, "work1", boom, item=reg.ItemOps(guard=boom, purge=boom))
     assert got == reg.Removal(leftovers=True, kept=True)
 
 

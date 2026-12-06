@@ -477,14 +477,20 @@ class Removal(NamedTuple):
     blocked: Optional[tuple[str, str]] = None  # 対象の確かめか項目の削除で止まった (原因の種類, 文)。登録は外していない
 
 
+class ItemOps(NamedTuple):
+    """本登録の項目（macOS）の削除に使う 2 つの操作。どちらも失敗なら (原因の種類, 文) を返し、成功なら None を返す。"""
+
+    guard: Callable[[], Optional[tuple[str, str]]]  # 対象の確かめ（`release` より前）
+    purge: Callable[[], Optional[tuple[str, str]]]  # 項目の削除（`release` の後・登録を外す前）
+
+
 def remove_account(
     store: Path,
     name: str,
     release: Callable[[], bool],
     settle: Optional[Callable[[str], None]] = None,
     seen: Optional[bool] = None,
-    guard: Optional[Callable[[], Optional[tuple[str, str]]]] = None,
-    purge: Optional[Callable[[], Optional[tuple[str, str]]]] = None,
+    item: Optional[ItemOps] = None,
 ) -> Removal:
     """`account remove <名前>` の本体。すべてを登録（`register`）と同じ排他の中で行う。
 
@@ -498,7 +504,7 @@ def remove_account(
     呼び出し元がこの前にほかの排他（使用率の取得の排他）を待つときは、それを待つ前に見た `removing` を `seen` へ渡す。
     省けばここで見る。
 
-    `guard`（macOS。本登録の項目の対象を確かめる）は `release` より前に、`purge`（本登録の項目を消す）は `release` の後・
+    `item`（macOS。本登録の項目）の `guard`（対象を確かめる）は `release` より前に、`purge`（項目を消す）は `release` の後・
     登録を外す前に、2 の分岐だけで呼ぶ。どちらも失敗を返せば登録を外さず `Removal.blocked` で返す（`guard` が拒めば `release` も呼ばない）。
 
     登録も残りも無ければ `NotRegistered`、消え残れば `OSError`（打ち直すと 1 から）。
@@ -514,11 +520,11 @@ def remove_account(
             raise NotRegistered(f"登録されていない: {name}")
         refuse_in_use(store, name)
         _refuse_shared_dir(store, name)
-        blocked = guard() if guard else None
+        blocked = item.guard() if item else None
         if blocked:
             return Removal(leftovers=False, kept=False, blocked=blocked)
         out = release()
-        blocked = purge() if purge else None
+        blocked = item.purge() if item else None
         if blocked:
             return Removal(leftovers=False, kept=False, logged_out=out, blocked=blocked)
         _unregister(store, name, settle)
