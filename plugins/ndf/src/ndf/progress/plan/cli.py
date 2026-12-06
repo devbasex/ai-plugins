@@ -383,6 +383,10 @@ def _record_request_answer(
         if got["status"] != result.OK:
             return got
         written = got["warnings"] if "warnings" in got else []
+        approval = got.get("outputs", {}).get("approval")
+        if isinstance(approval, int):
+            # `merge_on: dispatch` の CD の起動に渡す承認の ID を回答と一緒に記録する（PR 5319 の r1-2）
+            answer = replace(answer, approval=approval)
     with store.transaction(st) as conn:
         new, in_lane = answer_request(conn, pid, a.request, answer)
     return request, new, in_lane, written

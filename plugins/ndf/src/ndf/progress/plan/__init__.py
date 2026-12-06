@@ -761,6 +761,8 @@ class RequestAnswer:
     result: str
     reason: str
     by: str
+    # まとめたリリースの承認で、`merge_on: dispatch` の CD の起動に渡す承認の SSOT のコメントの ID（PR 5319 の r1-2。ほかは None）
+    approval: Optional[int] = None
 
 
 def gate_question(request: lane.Request) -> bool:
@@ -829,6 +831,8 @@ def answer_request(conn: sa.Connection, pid: str, key: str, answer: RequestAnswe
     found = answered_row(conn, pid, rows, request)
     row, sprint_id = found if found is not None else (None, None)
     payload = {"result": answer.result, "reason": answer.reason, "by": answer.by, "row": row, "sprint_id": sprint_id}
+    if answer.approval is not None:
+        payload["approval"] = answer.approval
     _append(conn, pid, [model.EventDraft("request_answered", BY_ORGANIZER, key, reason=answer.reason, payload=payload)])
     if sprint_id is not None:
         lane.record_answer(conn, sprint_id, {"answer": answer.result, "request": key, "reason": answer.reason})

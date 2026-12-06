@@ -294,13 +294,15 @@ def merge_next(
     （workflow が承認のコメントで起動する・`merge_on` を書かない従来のテンプレート・人やレビュー）は None。"""
     if merger == route_decide.Merger.NDF_CI_MERGE:
         return merge_command(repo, pr, Approved(*target))
-    cd = strategy.section["release"].get("cd")
-    dispatching = (
-        merger == route_decide.Merger.WORKFLOW_DISPATCH and isinstance(cd, dict) and cd.get("merge_on") == route_decide.MERGE_ON_DISPATCH
-    )
-    if not dispatching or trail_ is None or trail_.comment_id <= 0:
+    if not _dispatching(merger, strategy) or trail_ is None or trail_.comment_id <= 0:
         return None
     return result.command(TOOL, "dispatch-merge", "--repo", repo, "--pr", str(pr), "--approval", str(trail_.comment_id))
+
+
+def _dispatching(merger: Optional[route_decide.Merger], strategy: branch_strategy.Strategy) -> bool:
+    """承認の後に、承認の SSOT の ID を渡して CD の workflow を起動する設定（`merge_on: dispatch` の `workflow_dispatch`）か。"""
+    cd = strategy.section["release"].get("cd")
+    return merger == route_decide.Merger.WORKFLOW_DISPATCH and isinstance(cd, dict) and cd.get("merge_on") == route_decide.MERGE_ON_DISPATCH
 
 
 def _after_arg(value: Optional[str]) -> Optional[int]:
@@ -360,6 +362,9 @@ def cmd_answer(args: argparse.Namespace) -> dict:
     upcoming = None
     if got.approved and answered:
         upcoming = merge_next(hub.repo, args.pr, Approved(answered.sha, got.base, got.terms), got.merger, strategy, answered)
+        if _dispatching(got.merger, strategy) and answered.comment_id > 0:
+            # `merge_on: dispatch` の CD は承認の ID を必須にする。耐久ワークフローが回答の記録へ写し、起動と再試行へ渡す（PR 5319 の r1-2）
+            outputs["approval"] = answered.comment_id
     summary = f"#{args.pr} の回答が証跡に届いた: {got.judgment.detail}（マージの承認の証跡の写し: {got.merge_approval}）"
     if got.merger is not None and got.merger != route_decide.Merger.NDF_CI_MERGE:
         # この設定では ndf ci merge がマージしないので、写しを書かずに断る（条件 8。届いたと返してマージが止まらない）

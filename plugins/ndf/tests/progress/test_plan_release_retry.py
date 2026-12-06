@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import pytest
+import release_fakes
 from release_fakes import OWN_RUN, close_request, place, read_plan
 from release_fakes import answered as _answered
 from release_fakes import land as _land
@@ -295,6 +296,24 @@ def test_5119_a_failed_merge_run_is_dispatched_again_up_to_the_limit_then_releas
     assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
     again = read_plan(opened, pid).requests[ready].dispatched
     assert (again["attempt"], again["dispatch"]) == (1, "d3")
+
+
+def test_pr_5319_the_approval_id_recorded_with_the_answer_is_passed_to_every_merge_dispatch(opened, where):
+    """r1-2: `merge_on: dispatch` の CD は承認の ID を必須にする。回答の記録に写した承認の ID（`ndf lanes request answer` が
+    `release-steps answer` の結果から写す）を、初回の起動と実行し直しの両方へ渡す。ID の無い回答では入力に足さない（ほかのテスト）。"""
+    pid = where["plan_id"]
+    hub = _settle_hub()
+    first, _sid = release_fakes.sprint_lane(opened, pid, None)
+    ready = release_fakes.ready_to_ask(opened, where, hub, first)
+    with store.transaction(opened) as conn:
+        table.answer_request(conn, pid, ready, table.RequestAnswer("approved", "利用者の回答", "human", approval=4321))
+    hub.calls.clear()
+    hub.bump, hub.runs, hub.latest = None, [], 20
+    assert read_plan(opened, pid).requests[ready].answer["approval"] == 4321
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
+    hub.runs = [hub.merge_run(conclusion="failure")]
+    assert rs.advance_settle(where, ready, hub.ports())["step"] == "merge"
+    assert [(d["dispatch"], d["approval"]) for d in _merges(hub)] == [("d1", 4321), ("d2", 4321)]
 
 
 def test_5119_a_merge_landed_but_whose_run_failed_after_it_is_merged_again_before_recording(opened, where):

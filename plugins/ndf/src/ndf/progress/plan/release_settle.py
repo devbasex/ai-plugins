@@ -383,11 +383,20 @@ def _dispatch_merge(
             table._append(conn, spec["plan_id"], [model.EventDraft("release_dispatched", shared.ACTOR, ready.key, payload=body)])
             _close_waiting(conn, spec["plan_id"], view)
         try:
-            ports.dispatch(with_dispatch({"step": shared.MERGE, "pr": ready.body["pr"]}, ident))
+            ports.dispatch(with_dispatch({"step": shared.MERGE, "pr": ready.body["pr"], **_approval_of(ready)}, ident))
         except shared.PortError as exc:
             ra.log.warning("承認の後のマージの起動を断られた。起動未成立として実行し直す", extra={"ready": ready.key, "attempt": attempt})
             return {"ok": True, "step": shared.MERGE, "attempt": attempt, "detail": f"起動の要求を断られた: {exc}"}
     return {"ok": True, "step": shared.MERGE, "attempt": attempt}
+
+
+def _approval_of(ready: lane.Request) -> dict[str, int]:
+    """起動の入力に足す、回答の記録に写した承認の SSOT のコメントの ID（`merge_on: dispatch` の設定で承認したときだけある）。
+
+    CD の `release-steps merge` はこの設定で承認の ID を必須にするので、初回の起動と実行し直しの両方へ同じ値を渡す（PR 5319 の r1-2）。
+    無ければ空で、入力 `approval` の無い workflow へも起動できる。"""
+    got = ready.answer.get("approval") if ready.answer is not None else None
+    return {"approval": got} if isinstance(got, int) else {}
 
 
 def _request_lock(spec: Mapping[str, Any], ready: lane.Request) -> str:
