@@ -768,3 +768,46 @@ def test_5138_macos_refresh_whose_write_failed_keeps_the_new_pair_in_pending(mac
     assert item.body["claudeAiOauth"]["refreshToken"] == REFRESH
     pending = json.loads(_pending(mac_world).read_text(encoding="utf-8"))
     assert pending["generation"] == "g2" and pending["claudeAiOauth"]["refreshToken"] == NEW_REFRESH
+
+
+def _pad_to_the_edge(w: dict, body: dict) -> None:
+    """`body` の書き込みの 1 行がちょうど上限に収まる長さまで `pad` を伸ばす（応答で伸びる分の余地は無い）。"""
+    lo, hi = 0, keychain.LINE_LIMIT
+    target = ad.account_files.Target(w["store"], "work2", os.environ)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        body["pad"] = "x" * mid
+        lo, hi = (mid, hi) if ad.account_files.write_fits(target, body) else (lo, mid - 1)
+    body["pad"] = "x" * lo
+
+
+def test_5138_macos_refresh_is_skipped_when_a_longer_response_would_not_fit(mac_world):
+    item = mac_world["item"]
+    _pad_to_the_edge(mac_world, item.body)  # 今の中身は収まるが、応答でトークン・スコープが伸びると収まらない
+    api = _Api()
+    _fetch(mac_world, api, _Clock())
+    assert api.posts == [] and item.writes == []
+
+
+def test_5138_macos_pending_that_does_not_fit_marks_relogin_and_is_not_retried(mac_world):
+    item = mac_world["item"]
+    long = {**_oauth(NEW_ACCESS, NEW_REFRESH, LATER), "scopes": ["x" * 5000]}
+    pending = {"generation": "g2", "base": ad.account_files.pair_hash(ACCESS, REFRESH), "claudeAiOauth": long}
+    _write_json(_pending(mac_world), pending)
+    api = _Api()
+    assert _fetch(mac_world, api, _Clock()).error == "token"
+    assert item.writes == [] and _pending(mac_world).exists()  # 保留は残す
+    assert reg.load(mac_world["store"], "work2").needs_relogin
+    reads = item.reads
+    _fetch(mac_world, api, _Clock(), force=True)
+    assert item.reads == reads and api.gets == [] and api.posts == []  # 登録し直すまで項目を読まない
+
+
+def test_5138_macos_refresh_with_the_same_pair_keeps_pending_when_the_write_failed(mac_world):
+    item = mac_world["item"]
+    item.write_kind = "failed"
+    api = _Api(token=[(200, {"access_token": ACCESS, "expires_in": 3600, "refresh_token": REFRESH})])
+    assert _fetch(mac_world, api, _Clock()).error is None
+    assert item.body["claudeAiOauth"]["expiresAt"] == int((NOW - 10) * 1000)  # 項目は古い期限のまま
+    pending = json.loads(_pending(mac_world).read_text(encoding="utf-8"))
+    assert pending["claudeAiOauth"]["expiresAt"] > int(NOW * 1000)  # 新しい期限を保留に残す

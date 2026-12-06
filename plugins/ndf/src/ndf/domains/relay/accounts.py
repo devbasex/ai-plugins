@@ -484,12 +484,14 @@ def _target(f: _Fetch) -> account_files.Target:
 
 
 def _ready(f: _Fetch) -> Union[account_dir.Local, str]:
-    """実体を確かめて保留の更新を当てる。`Local` か `not_account_local`・`kept`（保留を当てられない）。登録の排他の中で呼ぶ。"""
+    """実体を確かめて保留の更新を当てる。`Local` か `not_account_local`・`kept`（保留を当てられない）。登録の排他の中で呼ぶ。
+
+    1 行に収まらない保留（`too_long`）も `kept`。`apply_pending` が `needs_relogin` を立てたので、次からは項目を読まない。"""
     local = _local_of(f)
     if isinstance(local, str):
         return local
     applied = account_dir.apply_pending(f.generation, local, _target(f))
-    if applied == "kept":
+    if applied in ("kept", "too_long"):
         return "kept"
     return _local_of(f) if applied == "written" else local
 
@@ -714,8 +716,8 @@ def _refresh_check(f: _Fetch, seen: str, held: ExitStack) -> Union[_Begun, tuple
     refresh_expires = _expires(o, "refreshTokenExpiresAt")
     if refresh_expires is not None and refresh_expires <= at:
         return _revoked(f)
-    if not account_files.write_fits(_target(f), auth[0]):  # `_oauth_in` が通ったので auth は組
-        return "skipped", None  # 更新した後で書けないと新しいトークンを当てられないので、更新は claude 自身に任せる
+    if not account_files.refresh_fits(_target(f), auth[0]):  # `_oauth_in` が通ったので auth は組
+        return "skipped", None  # 応答が伸びた後で書けないと新しいトークンを当てられないので、更新は claude 自身に任せる
     return _Begun(local, o)
 
 
@@ -793,7 +795,10 @@ def _keep(local: account_dir.Local, f: _Fetch, base: tuple[Any, Any], new: dict[
 
 
 def _reread(f: _Fetch, base: tuple[Any, Any], new: dict[str, Any]) -> tuple[str, Optional[dict[str, Any]]]:
-    """置き換えが偽のとき読み直す。POST に使った組が残れば書き込みの失敗（容量・I/O）として保留に書き、替わっていれば書いた側を残す。"""
+    """置き換えが偽のとき読み直す。POST に使った組が残れば書き込みの失敗（容量・I/O）として保留に書き、替わっていれば書いた側を残す。
+
+    応答の組が元の組と同じ（期限などだけが変わった）ときは、組の一致では書けたかを見分けられないので、
+    `claudeAiOauth` の全体が応答と同じときだけ書けていたとみなす。"""
     local = _local_of(f)
     if isinstance(local, str):
         return local, None
@@ -802,8 +807,10 @@ def _reread(f: _Fetch, base: tuple[Any, Any], new: dict[str, Any]) -> tuple[str,
         return _after_unread(f, local, base, auth, new)
     o = auth[0].get("claudeAiOauth")
     pair = (o.get("accessToken"), o.get("refreshToken")) if isinstance(o, dict) else None
-    if pair == (new.get("accessToken"), new.get("refreshToken")):
+    if o == new:
         return "ok", new  # 書き込みは当たっていた（応答の後の読み直しで見えただけ）。保留は書かない
     if pair == base:
         return _keep(local, f, base, new)  # 更新先が旧い組を無効にしたかもしれないので、新しい組を捨てない
+    if pair == (new.get("accessToken"), new.get("refreshToken")):
+        return "ok", new  # 新しい組は当たっていた（ほかの欄だけが応答と違う）。保留は書かない
     return _replaced(o, f.clock())

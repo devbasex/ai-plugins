@@ -302,7 +302,7 @@ plugins/ndf/
 | `check_target` | 同上 | 新設 | `(target: Target) -> Optional[str]` | 対象が登録済みか登録の途中の専用ディレクトリであること、共有の項目と別であること（I1）を確かめる。外れれば `not_account_local`、通れば None |
 | `read_auth` | 同上 | 変更 | `(local: Fixed, target: Target) -> Union[tuple[dict[str, Any], Seen], str]` | 引数 `target` を足す。返りの 2 つ目 `Seen` は、Linux は `os.stat_result`、macOS は `pair_hash`（アクセストークンとリフレッシュトークンの組の SHA-256。以下、組はこの 2 つの組を指す）の値。呼び手は中身を見ない。理由の符号に `keychain_unavailable` を足す |
 | `replace_auth` | 同上 | 変更 | `(local: Fixed, target: Target, seen: Seen, oauth: dict[str, Any], body: dict[str, Any]) -> bool` | 引数 `target` を足す。macOS は書く直前に項目を読み直し、`pair_hash` が `seen` と同じときだけ書く |
-| `apply_pending` | 同上 | 変更 | `(generation: str, local: Fixed, target: Target) -> str` | 引数 `target` を足し、`read_auth`・`replace_auth` へ渡す。保留のファイルは Keychain の外にあるので、読むのに `security` を打たない |
+| `apply_pending` | 同上 | 変更 | `(generation: str, local: Fixed, target: Target) -> str` | 引数 `target` を足し、`read_auth`・`replace_auth` へ渡す。保留のファイルは Keychain の外にあるので、読むのに `security` を打たない。当てる中身が書き込みの 1 行に収まらなければ、書かずに保留を残して `needs_relogin` を立て、`too_long` を返す（呼び手は起動を `needs_relogin` で飛ばし、使用率の取得は `kept` と同じに扱う） |
 | `item_read` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 登録用。対象の項目を読み、`Result` か `check_target` の拒否の符号を返す。上限は `relay.keychain-prompt` |
 | `item_write` | 同上 | 新設 | `(target: Target, body: dict[str, Any]) -> Union[keychain.Result, str]` | 登録用。本登録の項目へ `body` を書く。書く前に `check_target` を通す |
 | `item_delete` | 同上 | 新設 | `(target: Target) -> Union[keychain.Result, str]` | 登録用。項目を消す（`keychain.delete`。アカウント名とサービス名の組の項目だけ）。項目が無いのは `ok`。消す前に `check_target` を通す |
@@ -598,9 +598,9 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_refresh_check` | `domains/relay/accounts.py` | 変更 | 変更なし | 更新の API を呼ぶ前の読み直しで、macOS では今の中身を書き込みの 1 行にしたときに `keychain.line_fits` に収まるかを見る。収まらなければ `skipped` を返し、更新を claude 自身に任せる |
+| `_refresh_check` | `domains/relay/accounts.py` | 変更 | 変更なし | 更新の API を呼ぶ前の読み直しで、macOS では今の中身を書き込みの 1 行にしたときに、`claudeAiOauth` が今の倍の長さまで伸びても `keychain.line_fits` に収まるかを `account_files.refresh_fits` で見る。収まらなければ `skipped` を返し、更新を claude 自身に任せる |
 | `_refresh_apply` | 同上 | 変更 | `(f, base, got, new) -> tuple[str, Optional[dict]]` | `Target(store, name, environ)` を作って `read_auth`・`replace_auth` へ渡す。最初の `read_auth` が `keychain_unavailable` で、世代が同じ・保存先が専用・`got == "ok"` で `new` があるときは、書き込みを試さずに `_keep` で保留に書く。書けなかったときの分類を `_reread` に任せる |
-| `_reread` | 同上 | 変更 | `(f, base, new) -> tuple[str, Optional[dict]]` | 読み直した組を 4 つに分ける。新しい組と同じなら `ok`（保留を書かない）、元の組と同じなら保留に書いて `ok`、どちらとも違えば `fresh` か `changed`、読めなければ保留に書いて `ok` |
+| `_reread` | 同上 | 変更 | `(f, base, new) -> tuple[str, Optional[dict]]` | 読み直した中身を 5 つに分ける。`claudeAiOauth` の全体が応答と同じなら `ok`（保留を書かない）、組が元の組と同じなら保留に書いて `ok`（応答の組が元の組と同じときも、全体が同じでなければここ）、組が新しい組と同じなら `ok`（保留を書かない）、どれとも違えば `fresh` か `changed`、読めなければ保留に書いて `ok` |
 | `_keep` | 同上 | 変更 | `(local, f, base, new) -> tuple[str, Optional[dict]]` | 保留へ書く。`Target` を持たせるだけで、責務は変えない |
 
 - `_refresh_apply`・`_reread`
@@ -612,7 +612,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_refresh_apply` | 更新の API の成功の直後の最初の読み直しが失敗 | ロック・拒否・打ち切り | 最初の `read_auth` の `keychain_unavailable` | 書き込みを試さずに保留に書いて `ok` | 無し | 次の確かめで `apply_pending` が当てる |
-| `_refresh_check` | 書き込みの 1 行に収まらない | 認証 JSON が大きい | `keychain.line_fits` | 更新の API を呼ばずに `skipped` | 無し | claude 自身が更新する |
+| `_refresh_check` | 書き込みの 1 行に収まらない | 認証 JSON が大きい。`claudeAiOauth` が倍に伸びると収まらない | `account_files.refresh_fits` | 更新の API を呼ばずに `skipped` | 無し | claude 自身が更新する |
 | `_reread` | 読み直しが失敗 | ロック・拒否・打ち切り | `read_auth` の `keychain_unavailable` | 保留に書いて `ok` | 無し | 次の確かめで `apply_pending` が当てる |
 | `_reread` | 保留に書けない | 容量・I/O | `write_pending` の偽 | 今の `unsaved` の扱い | 今と同じ | 今と同じ |
 

@@ -206,9 +206,21 @@ def _replace_item(target: Target, seen: Seen, oauth: dict[str, Any]) -> bool:
     return got.kind == "ok"
 
 
-def write_fits(target: Target, body: dict[str, Any]) -> bool:
-    """今の中身 `body` を書き込みの 1 行にしたとき、`security` の 1 行の上限に収まるか。Linux は常に真（行の上限が無い）。"""
-    return not keeps_in_keychain() or keychain.line_fits(target.config_dir, target.environ, _dumps(body))
+def write_fits(target: Target, body: dict[str, Any], room: str = "") -> bool:
+    """中身 `body` を書き込みの 1 行にしたとき、`security` の 1 行の上限に収まるか。Linux は常に真（行の上限が無い）。
+
+    `room` は、後で伸びうる分として `body` に足して測る文字列（`refresh_fits`）。"""
+    return not keeps_in_keychain() or keychain.line_fits(target.config_dir, target.environ, _dumps(body) + room)
+
+
+def refresh_fits(target: Target, body: dict[str, Any]) -> bool:
+    """更新の API を呼ぶ前の確かめ。応答で `claudeAiOauth` が今の倍の長さまで伸びても、書き込みの 1 行に収まるか。
+
+    応答の長さは更新するまで分からない。更新した後で書けないと、更新先が旧いリフレッシュトークンを無効にしていれば
+    新しい組を項目へ当てられないので、トークン・スコープが伸びる分として今の `claudeAiOauth` と同じ長さを見込む。
+    見込みを超えて伸びた応答は、保留から当てるとき（`apply_pending` の `too_long`）に登録し直しへ回す。"""
+    oauth = body.get("claudeAiOauth")
+    return write_fits(target, body, _dumps(oauth) if isinstance(oauth, dict) else "")
 
 
 def pin_dir(local: Fixed) -> Union[int, str]:
@@ -381,7 +393,10 @@ def refresh_lock(config_dir: Path) -> Iterator[bool]:
 
 
 def apply_pending(generation: str, local: Fixed, target: Target) -> str:
-    """保留の更新を当てる。`written`（書いた）・`none`（無い・捨てた）・`kept`（残した）のどれか。呼ぶ側が登録の排他を持つ。"""
+    """保留の更新を当てる。`written`（書いた）・`none`（無い・捨てた）・`kept`（残した）・`too_long`（残した）のどれか。
+
+    呼ぶ側が登録の排他を持つ。`too_long` は、当てた中身が書き込みの 1 行に収まらず、待っても当てられない保留である。
+    保留は残したまま `needs_relogin` を立てるので、登録し直すまで起動も使用率の取得も項目を読まず、同じ適用を繰り返さない。"""
     if local.ids.get(reg.PENDING_FILE) is None:
         return "none"
     with refresh_lock(local.account) as got:
@@ -414,6 +429,8 @@ def _apply(d: int, generation: str, local: Fixed, target: Target) -> str:
             return "kept"
         body, st = auth
         if pending.get("base") == _pair_of(body):
+            if not write_fits(target, {**body, "claudeAiOauth": oauth}):
+                return _unwritable(target)
             if not replace_auth(local, target, st, oauth, body):
                 return "kept"
             out = "written"
@@ -422,3 +439,10 @@ def _apply(d: int, generation: str, local: Fixed, target: Target) -> str:
         if (now.st_dev, now.st_ino) == (pst.st_dev, pst.st_ino):
             os.unlink(reg.PENDING_FILE, dir_fd=d)
     return out
+
+
+def _unwritable(target: Target) -> str:
+    """1 行に収まらない保留を残して `needs_relogin` を立て、`too_long`。登録し直すと世代が変わり、保留は読まずに捨てる。"""
+    with suppress(reg.AccountError, OSError):  # noqa: NDF402 ファイル: 書けなければ次の確かめで同じ判定をやり直す
+        reg.mark_relogin(target.store, target.name)
+    return "too_long"

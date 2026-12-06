@@ -241,17 +241,19 @@ sequenceDiagram
 この設計では、更新と書き込みを次のように扱う。
 
 - 使っている子がいるアカウントは、今と同じく更新しない。トークンの更新はその子の claude に任せ、NDF と claude が同じ項目を書き合わないようにする
-- 更新の API を呼ぶ前に、今の項目の中身を書き込みの 1 行（決定 4）にしたときに上限に収まるかを確かめる。収まらなければ、使っている子がいるときと同じく更新せず（`skipped`）、更新は claude 自身に任せる。更新した後で書けないと、新しいトークンを項目へ当てられず、元のリフレッシュトークンが無効になっていれば再ログインが要るためである
+- 更新の API を呼ぶ前に、今の項目の中身を書き込みの 1 行（決定 4）にしたときに、`claudeAiOauth` が今の倍の長さまで伸びても上限に収まるかを確かめる（`account_files.refresh_fits`）。収まらなければ、使っている子がいるときと同じく更新せず（`skipped`）、更新は claude 自身に任せる。更新した後で書けないと、新しいトークンを項目へ当てられず、元のリフレッシュトークンが無効になっていれば再ログインが要るためである。応答の長さは更新するまで分からず、更新の応答でトークンやスコープが長くなると、更新前に収まった中身でも更新後は収まらない（偽の資格情報で、更新前 3,888 バイト・更新後 4,266 バイトの例を確かめた）。そのため、伸びる分として今の `claudeAiOauth` と同じ長さを見込む
+- 見込みを超えて伸びた応答は、項目への書き込みが「1 行に収まらない」（`too_long`）で失敗し、保留に残る。次に当てるとき（`apply_pending`）に、当てる中身が 1 行に収まらなければ、書き込みを試さずに保留を残したまま `needs_relogin` を立て、`too_long` を返す。一時の失敗（ロックなど）と違い、待っても当てられないためである。`needs_relogin` が立つと、起動も使用率の取得も項目を読まずに飛ばすので、登録し直すまで同じ適用を繰り返さない。登録し直すと世代が変わり、保留は資格情報を読まずに捨てる
 - 書く直前の読み直しで、読めて組が変わっていれば、書かずに読み直した側を残す（今の `changed`・`fresh` の扱い）
 - 更新の API が成功した後に次のどれかが起きたときは、保留の更新（`.ndf-oauth-pending.json`）へ新しいトークンを書き、次の確かめで当てる。保留には今と同じく、世代と、更新に使った元の組の `pair_hash` を書く。どの場合も、登録の世代が変わっておらず（`_same_generation`）、保存先が専用のディレクトリである（`not_account_local` でない）ときに限る
   - 更新の API の応答を受けた直後の最初の読み直し（`_refresh_apply` の最初の `read_auth`）が、ロック・拒否・打ち切りなどで失敗した。このときは書き込みを一度も試さずに保留に書く
   - Keychain への書き込みが失敗した
   - 書く直前か書いた後の読み直しが失敗した（ロック・拒否・打ち切りなどで読めない）
-- これまでの `_refresh_apply`・`_reread` は、読めなければ `changed` として応答を捨てていた。この設計では、`_refresh_apply` の最初の読み直しが読めないときは上のとおり保留に書く。`_reread` は、読み直した組を次の 4 つに分ける
-  1. 今回書こうとした新しい組と同じなら、書き込みは当たっていたとみなし、`ok` と新しいトークンを返す。保留は書かない
-  2. 更新に使った元の組と同じなら、書き込みが失敗したとみなし、保留に書いて `ok` を返す（今の `_keep`）
-  3. どちらとも違えば別の更新が書いたとみなし、今と同じく `fresh` か `changed` を返す。保留は書かない
-  4. 読めなければ組を確かめられないので、保留に書いて `ok` を返す
+- これまでの `_refresh_apply`・`_reread` は、読めなければ `changed` として応答を捨てていた。この設計では、`_refresh_apply` の最初の読み直しが読めないときは上のとおり保留に書く。`_reread` は、読み直した組を次の 5 つに分ける
+  1. `claudeAiOauth` の全体が今回書こうとした応答と同じなら、書き込みは当たっていたとみなし、`ok` と新しいトークンを返す。保留は書かない
+  2. 更新に使った元の組と同じなら、書き込みが失敗したとみなし、保留に書いて `ok` を返す（今の `_keep`）。応答の組が元の組と同じ（期限などだけが変わった）ときは、組の一致では書けたかを見分けられないので、1 に当たらなければここに入る
+  3. 新しい組と同じなら（ほかの欄だけが応答と違う）、書き込みは当たっていたとみなし、`ok` を返す。保留は書かない
+  4. どれとも違えば別の更新が書いたとみなし、今と同じく `fresh` か `changed` を返す。保留は書かない
+  5. 読めなければ組を確かめられないので、保留に書いて `ok` を返す
 - 次に当てるとき（`apply_pending`）は、今の組の `pair_hash` が保留の元の組と同じときだけ書く。そのため、間に claude が書いた新しい組を上書きしない。保留に書くのは、新しいトークンを捨てると、更新先が元のリフレッシュトークンを無効にしていた場合に再ログインが要るためである
 - 読み直しと書き込みの間は `security` の 2 回の起動に分かれ、この間の claude 自身の書き込みは止められない。この間に書くのは、ラッパーの外で同じ設定ディレクトリの claude を動かした場合だけである。これは脅威の範囲の外とする（Linux の `stat` の比較と置き換えの間と同じ）
 
@@ -535,7 +537,7 @@ macOS の振る舞いは、psutil の返りと `security` コマンドの実行�
 | 16 | Linux の既存のテストがすべて通る | 名前の見分け・`/proc` 相当の情報の扱いを Linux で変える |
 | I1 | 次の文字列を渡すと、読み書きも削除もせずに `not_account_local`。`shared_config_dir` が返す共有の設定ディレクトリ（`NDF_SHARED_CONFIG_DIR`・`CLAUDE_CONFIG_DIR`・既定の `~/.claude` の 3 通り）、その別表記（末尾の `/`・`./` を挟む・NFD の正規化）、共有の設定ディレクトリを指す symlink を保存先の下に置いたもの、保存先の外のディレクトリ。共有の側の `CLAUDE_SECURESTORAGE_CONFIG_DIR` に対象と同じ文字列を指定した場合も、読み書きも削除もせずに `not_account_local`。この値は、親の環境・登録済みアカウントの子の中の `NDF_SHARED_SECURESTORAGE_CONFIG_DIR`・保存した従量の接続の設定のどれから来ても同じに拒む。登録済みアカウントの子の中（`CLAUDE_CONFIG_DIR` がそのアカウント、`NDF_SHARED_CONFIG_DIR` が共有の設定）から同じアカウントを読むときは通る | 文字列の一致だけで比べる・共有側の項目を読む・子の中の `CLAUDE_CONFIG_DIR` を共有の側に数えて自分の項目を拒む |
 | I5 | `security` の起動引数にトークンの値が無く、標準入力にだけ 16 進で渡る。理由の文に値が無い | `-w <値>` を起動引数で渡す |
-| I5（1 行の上限） | 改行を除いて 4094 バイトちょうどの書き込みの行は `security` へ渡り、4095 バイトの行は `security` を起動せずに `too_long` になる。登録は途中の項目の中身が収まらなければ確定を始めずに止まり、トークンの更新は収まらなければ更新の API を呼ばずに `skipped` | 上限を超えた行をそのまま渡す・起動引数へ切り替える・更新の後で書けずにトークンを失う |
+| I5（1 行の上限） | 改行を除いて 4094 バイトちょうどの書き込みの行は `security` へ渡り、4095 バイトの行は `security` を起動せずに `too_long` になる。登録は途中の項目の中身が収まらなければ確定を始めずに止まり、トークンの更新は、`claudeAiOauth` が倍に伸びた中身が収まらなければ更新の API を呼ばずに `skipped`。今の中身は収まり、倍に伸びると収まらない項目でも更新の API を呼ばない。1 行に収まらない保留は、項目へ書かずに保留を残して `needs_relogin` を立て、次の取得では項目を読まない | 上限を超えた行をそのまま渡す・起動引数へ切り替える・更新の後で書けずにトークンを失う・今の中身だけで確かめる・収まらない保留を取得のたびに当て直す |
 | I17 | 起動の前の用意・登録の途中・確定・使用率の取得・削除が、保存先を相対パスで指定しても同じ `child_config_dir` の文字列から項目の名前を求める | 呼び手ごとに文字列を組む |
 | I19 | 項目の名前を求める関数を差し替えて、別のアカウントの項目と途中の項目の名前を重ねると、登録の 1 回目はログインの子を起動せずに `refused` で止まり、もう一方の項目は変わらない。今の登録が無い名前の確定で本登録の項目の名前を重ねると、`commit.json` を書かずに `refused` で止まる。登録し直しでは、本登録の項目があっても止まらない | ログインの子を起動した後に確かめる・確かめずに書く・登録し直しでも確かめて止まる |
 | I19（再開と削除の中断） | 本登録の項目へ書いて途中の項目を消した直後（`stage=placing` を書く前）で止めて打ち直すと、途中の項目が無くても（削除は成功とみなす）登録済みになる。`account remove` で本登録の項目を消した直後（登録を外す前）で止めて打ち直すと、項目が無くても登録が外れる | 再開や打ち直しで項目の有無を確かめて止まる |
@@ -544,7 +546,7 @@ macOS の振る舞いは、psutil の返りと `security` コマンドの実行�
 | I20（途中の項目が無い） | `stage=started` で止め、途中の項目を消してから打ち直すと、`commit.json` と途中のディレクトリが消えて止まり、`summary` が 1 回目からのやり直しを案内する。続けて `account add <名前>` を打つと 1 回目としてログインを始める。今の登録があれば、`needs_relogin` を立てた後に止めた場合は印が残り、`commit.json` を書いた直後（印を立てる前）に止めた場合は印が無いまま残って、その登録で子を起動できる。今の登録が無ければ本登録の項目が消える | 記録を残して同じ理由で止まり続ける・立っている `needs_relogin` を外す・印の無い今の登録に印を立てる |
 | I20（失敗したときの後始末） | `register_held` の本登録の項目への書き込みの失敗を `_pass_code` の外へ伝えると、途中の項目・途中のディレクトリ・`commit.json` が残る。`commit.json` を書く前の失敗（本人を確かめられないなど）では、今と同じく途中の状態を捨てる | `_pass_code` の後始末を無条件に行う |
 | 削除 | 対象の確かめ（I1）で拒むと、`release`（ログアウト）を呼ばずに止まり、登録も項目も残る。今の登録を外すときは本登録の項目が消える。前の削除の残りだけを消す打ち直しでは、同じ名前で登録し直したアカウントの項目が残る（`.removing` があるときと、残りを片付けた後で `.removing` も無いときの両方で確かめる）。項目を消せなければ登録は外れずに残り、`summary` がロックの解除と打ち直しを案内する。打ち直すと項目が消えて登録が外れる。項目が既に無い打ち直しも登録を外す | 残りの分岐で項目を消す・項目を消せないのに登録を外す・項目が無いことを失敗にする |
-| 8（保留） | 更新の API の成功の後、最初の読み直しがロックで失敗すると、書き込みを一度も試さずに新しいトークンが保留に残る。書く直前か書いた後の読み直しが打ち切りやロックで失敗すると、新しいトークンが世代と元の組の `pair_hash` とともに保留に残る。読み直した組が書こうとした新しい組と同じなら保留を書かずに `ok`、元の組と同じなら保留に書いて `ok`、どちらとも違えば保留を書かずに `fresh` か `changed` になる | 読めないことを `changed` として応答を捨てる・書けていた新しい組を別の更新として扱う |
+| 8（保留） | 更新の API の成功の後、最初の読み直しがロックで失敗すると、書き込みを一度も試さずに新しいトークンが保留に残る。書く直前か書いた後の読み直しが打ち切りやロックで失敗すると、新しいトークンが世代と元の組の `pair_hash` とともに保留に残る。読み直した `claudeAiOauth` が書こうとした応答と同じなら保留を書かずに `ok`、組が元の組と同じなら保留に書いて `ok`、どちらとも違えば保留を書かずに `fresh` か `changed` になる。応答の組が元の組と同じで期限だけが変わり、書き込みが失敗すると、新しい期限が保留に残る | 読めないことを `changed` として応答を捨てる・書けていた新しい組を別の更新として扱う・組が同じ応答を組の一致だけで書けたとみなす |
 | 14（開始時刻） | macOS で、別の UID の読めないプロセスの開始時刻が、候補 A の作り手より後で候補 B の作り手より前なら、A だけが残り B は消える。合成の一時ファイルが無く固定用のファイルだけが残る場合も、名前の開始時刻で同じに判定する。開始時刻を読めないプロセスがあれば何も消さない。ファイルの更新時刻を新しくしても判定は変わらない | 別の UID のプロセスを開始時刻によらず外す・最も古い候補で全部を決める・更新時刻と比べる |
 | 起動の前の確かめのスタンプ | macOS で、既定の Keychain のファイルの `stat` が同じで、前の判定から 60 秒以内なら、成功でも `keychain_unavailable` でも `security` を打たずに前の結果を使う。`stat` が変わったか、60 秒を過ぎたら読み直す。既定の Keychain のパスを引けなくても、成功と失敗のどちらの判定も 60 秒の間は使い回し、パスの引き直しも 60 秒に 1 回までにする。成功の判定を使い回している間に読めなくなっても、起動の直前の用意が読み直して `keychain_unavailable` で止める | スタンプを付けずに毎回読む・Keychain が変わっても前の結果を使う・失敗の判定を 60 秒を過ぎても使い回す・パスを引けないと見回りのたびに読む・パスを引けなかった結果をプロセスの間使い回す |
 | 子へ渡さない環境変数 | 親に `CLAUDE_SECURESTORAGE_CONFIG_DIR` があっても、登録・ログアウトの `auth_env` と登録済みアカウントの子の環境に入らず、登録済みアカウントの子には `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` として入る。従量の接続の子と API キーの子には、親の値のまま入る。登録済みアカウントの子の中から起動した従量の接続と API キーの子にも、元の値が戻る | 宣言に足さない・`account-drop` にして従量の接続と API キーの子からも外す・登録済みアカウントの子の中から起動した従量の接続の子で元の値を失う |
@@ -558,6 +560,12 @@ macOS の振る舞いは、psutil の返りと `security` コマンドの実行�
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
 | #5138 | 実装する | — | `plugins/ndf/src/ndf/domains/relay/procinfo.py`（新設）、`plugins/ndf/src/ndf/domains/relay/notice.py`、`plugins/ndf/src/ndf/domains/relay/observe.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/account_choice.py`、`plugins/ndf/src/ndf/adapters/keychain.py`（新設）、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/domains/relay/account_dir.py`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/src/ndf/domains/relay/account_register.py`、`plugins/ndf/src/ndf/domains/relay/account_registry.py`、`plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/domains/relay/cli_account.py`、`plugins/ndf/contracts/limits/relay.keychain.json`（新設）、`plugins/ndf/contracts/limits/relay.keychain-prompt.json`（新設）、`plugins/ndf/contracts/limits/relay.keychain-recheck.json`（新設）、`plugins/ndf/src/ndf/domains/relay/launch_inputs.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`docs/specifications/ndf-relay-account-config-dir.md`、`docs/specifications/ndf-lane-idle-conductor.md`、`docs/specifications/ndf-relay-launch-failure.md`、`plugins/ndf/tests/domains/relay/test_procinfo.py`（新設）、`plugins/ndf/tests/adapters/test_keychain.py`（新設）、`plugins/ndf/tests/domains/relay/test_notice.py`、`plugins/ndf/tests/domains/relay/test_relay_observe.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/domains/relay/test_relay_key_recovery.py`、`plugins/ndf/tests/domains/relay/test_account_dir.py`、`plugins/ndf/tests/domains/relay/test_account_registry.py`、`plugins/ndf/tests/domains/relay/test_relay_usage_fetch.py` |
+
+## 人へ残す判断
+
+| 判断 | 当たる番号 | なぜ当たるか |
+| --- | --- | --- |
+| macOS の使用率の取得で、登録済みアカウントの Keychain の OAuth 資格情報を読み、トークンを更新するか（1 行の上限の見込みで `skipped`）と、更新の結果を項目・保留のどちらに書くか（保留の `too_long` では `needs_relogin`）を自動で決める | C1 | 秘密（トークン）を読み、更新した値の置き場を人の操作なしに決める。リリース承認ゲート（ゲート 2）で人が見る |
 
 ## 未確認のまま残ること
 
