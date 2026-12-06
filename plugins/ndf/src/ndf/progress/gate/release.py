@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, STORE_KINDS, store_kind_of
 from ndf.core import durable, production_delivery, production_merge
-from ndf.progress import command, lane, model, plan, run, store
+from ndf.progress import lane, model, plan, run, store
 from ndf.progress.gate import requests
 from ndf.progress.gate.answering import Answer, Observe, Post, answer, no_observe, no_post
 from ndf.progress.gate.asking import (
@@ -259,17 +259,7 @@ RELEASED_OUTPUTS = {"version": PRODUCT_VERSION, "release": RELEASE_PR, "bundle":
 RELEASE_STORES = STORE_KINDS
 
 
-def _production_branch(root: Path) -> Optional[str]:
-    """リポジトリの根の設定の本番ブランチの名前。読めなければ None（届け先を決めない）。"""
-    try:
-        return command.strategy(root).production
-    except command.FactUnknown:  # noqa: NDF401 ファイル: 読めない設定は届け先を決めず、デプロイの工程が手で終える案内で止まる
-        return None
-
-
-def _recorded_where(
-    reply: Mapping[str, Any], production: Callable[[], Optional[str]] = lambda: None
-) -> tuple[Optional[str], Optional[dict[str, Any]]]:
+def _recorded_where(reply: Mapping[str, Any]) -> tuple[Optional[str], Optional[dict[str, Any]]]:
     """オーガナイザーがリリース記録に残した、バージョンの保存先の種類と本番の届け先の 1 行（#4513）。
 
     レーンが回答を受け取る時点の設定で決め直さない（その間に設定が変わると、リリースしていない届け先を記録する）。種類が 3 つの語の
@@ -277,8 +267,8 @@ def _recorded_where(
     `production_delivery` と同じ `on_production_channel` の条件）で、文脈の `delivery` の形に合うとき（同じモジュールの
     `fits_context`）だけ返す。外のオーガナイザーがベースブランチ向けの行を書いても、リリースの実績にしない。
 
-    まとめの PR で入った回答の行が `branch` を明示していれば、本番ブランチ（`production()`。その行のときだけ読む）と同じ名前のときだけ
-    返す（`production_delivery.runs_on`）。`channel` を省いた行は本番チャネルにも当たるので、ほかのブランチで動く行を届いたと記録しない。
+    まとめの PR で入った回答の行が `branch` を明示していれば、記録の時点に決めた PR が入った本番ブランチ（回答の `landed_on`）と
+    同じ名前のときだけ返す（`production_delivery.runs_on`）。回答を読む時点の設定は読み直さない。`channel` を省いた行は本番チャネルにも当たるので、ほかのブランチで動く行を届いたと記録しない。
     """
     kind = reply.get("store")
     known = kind if kind in RELEASE_STORES else None
@@ -290,7 +280,12 @@ def _recorded_where(
     carried = known == store_kind_of(False) or (known in RELEASE_STORES and known != store_kind_of(None) and bundle)
     if bundle and not production_merge.automatic_row(row):
         return known, None
-    if bundle and isinstance(row, Mapping) and row.get("branch") is not None and not production_delivery.runs_on(row, production()):
+    if (
+        bundle
+        and isinstance(row, Mapping)
+        and row.get("branch") is not None
+        and not production_delivery.runs_on(row, reply.get(plan.LANDED_ON))
+    ):
         return known, None
     if not carried or not on_production or not isinstance(row, Mapping) or not production_delivery.fits_context(row):
         return known, None
@@ -342,7 +337,7 @@ def take_reply(
     store_kind: Optional[str] = None
     outputs: dict[str, Any] = {}
     if value == run.APPROVED:
-        store_kind, row = _recorded_where(reply, lambda: _production_branch(st.root))
+        store_kind, row = _recorded_where(reply)
         outputs = _released(reply, row)
     given = Answer(
         q.id,

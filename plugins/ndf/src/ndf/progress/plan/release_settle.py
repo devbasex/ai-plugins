@@ -108,7 +108,8 @@ def _recorded_body(ready: lane.Request, released: Mapping[str, Any], ports: ra.P
     version = str(released["version"])
     if errs := table.release_answer_errors(RELEASED, version):
         raise ra.PortError(f"リリース記録のバージョン {version!r} が 1 行のリリースの識別子でない: {'; '.join(errs)}")
-    store_kind, delivery = table.released_where(ports.strategy())
+    strategy = ports.strategy()
+    store_kind, delivery = table.released_where(strategy)
     if released.get("bundle") is not None:
         delivery = released.get(DELIVERY)
     done = {"result": RELEASED, "version": version, "batch": batch, "store": store_kind}
@@ -116,6 +117,10 @@ def _recorded_body(ready: lane.Request, released: Mapping[str, Any], ports: ra.P
         done["release"] = str(released["release"])
     if released.get("bundle") is not None:
         done["bundle"] = int(released["bundle"])
+        # まとめの PR が入った本番ブランチ（`records --landed` は、この設定の本番ブランチへ入った PR だけを読む）。レーンは回答を
+        # 読む時点の設定を読み直さず、この値で `branch` を明示した届け先を確かめる
+        if strategy is not None:
+            done[table.LANDED_ON] = strategy.production
     return done if delivery is None else {**done, DELIVERY: delivery}
 
 
