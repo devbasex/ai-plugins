@@ -1,6 +1,12 @@
 # 中継のテスト: 上限の取り直しの順序をテストが決める詳細設計（#5241）
 
-元の設計書は [issue-5241-design.md](./issue-5241-design.md) にある。この文書は、設計書の決定 1〜3 をファイルと関数の粒度へ下ろす。別ファイルにしたのは、既存の関数のシグネチャを変えるためである。変えるのは `Fetcher.__init__` と、テストの補助の `run_wrapper` である。
+元の設計書は [issue-5241-design.md](./issue-5241-design.md) にある。この文書は、設計書の決定 1〜3 をファイルと関数の粒度へ下ろす。対象は、中継（`ndf relay`。使用率が上限に近づくと claude の会話を別のアカウントへ切り替える機能）のラッパーのテストである。ラッパーは、子の claude の画面に使用の上限に達したという行（上限の行）が出ると、使用率を取得し直して（取り直し）本当に上限かを確かめる。設計書の決定は次の 3 つである。
+
+- 決定 1: 取得の順序をテストが決められるよう、`Fetcher` に仕事の走らせ方（`start`）の引数と、溜まった仕事を流す `run_pending` を足す
+- 決定 2: ラッパーの引数を増やさないよう、テストは作ったラッパーの `fetcher` を差し替えてから走らせる
+- 決定 3: 取得が終わらなくても見回りが進むことを、スレッドを待たずに確かめる
+
+別ファイルにしたのは、既存の関数のシグネチャを変えるためである。変えるのは `Fetcher.__init__` と、テストの補助の `run_wrapper` である。
 
 ## モジュールマップ
 
@@ -94,7 +100,7 @@ plugins/ndf/pyproject.toml・plugins/ndf/uv.lock   NDF の開発用の依存に 
 
 満たす決定: 決定 2、受け入れ条件 1〜5
 
-分け方の理由: 差し替えは `run_wrapper` の 1 つの引数で選ぶ。本番の `Wrapper` の引数は増やさない（決定 2）。取り直しを流す時点は、偽の子の `isalive()` が呼ばれた回数（`run_at`）で決める。`run_at` は `isalive()` の呼び出し回数であり、見回りの回数とは一致しない。ラッパーは見回り（`Wrapper._state`）のほかに、ループの中の停止の処理と `_on_spin` でも `isalive()` を呼ぶためである。テストでは、強制取得がキューへ投入された後の呼び出しの回を選ぶ。呼び出しの順は同じ入力なら毎回同じなので、その中で流せば、見回りとの前後が毎回同じになる。
+分け方の理由: 差し替えは `run_wrapper` の 1 つの引数で選ぶ。本番の `Wrapper` の引数は増やさない（決定 2）。取り直しを流す時点は、偽の子の `isalive()` の何回目の呼び出しで流すかの番号の集合（`run_at`）で決める。`run_at` の番号は `isalive()` の呼び出しの回であり、見回りの回数とは一致しない。ラッパーは見回り（`Wrapper._state`）のほかに、ループの中の停止の処理と `_on_spin` でも `isalive()` を呼ぶためである。各テストは、強制取得がキューへ投入された後の呼び出しの回の番号を `run_at` に渡す。呼び出しの順は同じ入力なら毎回同じなので、その回の `isalive()` の中で流せば、見回りとの前後が毎回同じになる。
 
 ### 関数の仕様
 
@@ -149,7 +155,7 @@ plugins/ndf/pyproject.toml・plugins/ndf/uv.lock   NDF の開発用の依存に 
 | `_refetched` | `test_relay_wrapper_guard.py` | 変更 | 変えない（`(tmp_path, five)`） | `FakeWall` を作り、偽の取得の記録の時刻とリセットの時刻をその壁時計から取り、`FetchingChild` と `manual_fetch=True` で走らせる。`threading.Event` と `time.time()` を使わない |
 | `test_4404_a_limit_line_refuted_by_the_refetch_keeps_the_account` | 同上 | 変更 | 変えない | `_refetched` の形の変更に合わせる |
 | `test_4404_a_limit_line_confirmed_by_the_refetch_switches` | 同上 | 変更 | 変えない | 同上 |
-| `test_4404_the_limit_check_reads_the_refetch_in_either_order` | 同上 | 新設 | `(tmp_path, monkeypatch)` | `accounts.fetched_at` と `Wrapper._inputs` を、本物を呼んで返す関数へ差し替え、その見回りで最初に呼ばれた方の直後に `run_pending` を呼ぶ。どちらが先でも `work2` へ替え、`limit_refuted` を残さないことを確かめる |
+| `test_4404_the_limit_check_reads_the_refetch_in_either_order` | 同上 | 新設 | `(tmp_path, monkeypatch)` | `accounts.fetched_at` と `Wrapper._inputs` を、本物を呼んで返す関数へ差し替え、取り直しを頼んだ後に上限の判断（`_limit_by_api`）が 2 つの読み取りを呼ぶ見回りで、最初に呼ばれた方の直後に `run_pending` を呼ぶ。どちらが先でも切り替え先のアカウント `work2` へ替え、取り直しで上限が否定されたという記録（`limit_refuted`）を残さないことを確かめる |
 | `test_d8_d11_a_fetch_that_returns_100_keeps_the_patrol_on_metered` | 同上 | 変更 | 変えない | 次の子を起動する前に `run_pending` で取り直しを流し、`threading.Event.wait` と `time.time()` を外す |
 | `test_d4_a_fetch_that_waits_does_not_stop_the_patrol_or_the_relay` | 同上 | 変更 | 変えない | `run_pending` を呼ばずに走らせ、次の子の起動の時点で (a) 仕事が投入済み、(b) 返りが空、(c) 偽の取得が未呼び出し、の 3 つを記録して最後に確かめる（決定 3） |
 | `_Host.__init__`・`_Host.run_jobs` | `test_wrapper_fetch.py` | 変更 | 変えない | `Fetcher(fetch, start=…)` で起動を止め、`run_jobs` は `run_pending` を呼ぶ。`thread` の属性へ偽の値を入れない |

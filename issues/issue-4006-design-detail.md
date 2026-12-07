@@ -42,7 +42,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/core/cli_venv.py` | 新設 | 環境の名前と、来歴・使用の記録とロックの規則を 1 か所に持つ | 標準ライブラリ | `Paths`・`State`・`CliVenvError`・モジュール | `lock_hash`、`paths`、`env_id`、`open_record`、`read_marker`、`write_marker`、`hold`、`mark_used`、`state_of`、`retire_to_trash`、`remove_trash`、`hold_running`、`remember_id`・`current_id`、`mark_used_current` |
 | `plugins/ndf/bin/launch_info.py` | 新設 | 環境のパスと状態を返し、`--create` で環境を作る | `core/cli_venv.py` | `LaunchError`・モジュール | `describe`、`create`、`run_uv`、`main` |
-| `plugins/ndf/bin/ndf` | 変更 | `launch_info.py` の 5 行で環境を決め、その Python で同期して起動する | `bin/launch_info.py` | シェル | 39 行目の `python3 -c` を置き換える手順、`--create` の 2 回目、`--python` の付与、`NDF_CLI_VENV_ID` の受け渡し |
+| `plugins/ndf/bin/ndf` | 変更 | `launch_info.py` の 5 行で環境を決め、その Python で同期して起動する | `bin/launch_info.py` | シェル | 39 行目の `python3 -c` を置き換える手順、環境が無いと返ったときに `launch_info.py --create` をもう 1 回打つ分岐、`--python` の付与、`NDF_CLI_VENV_ID` の受け渡し |
 | `plugins/ndf/bin/start.py` | 変更 | 使用中のロックを持ち、片付けの予定時刻を過ぎていれば片付けを始めさせる | `core/cli_venv.py`・`domains/hooks/env.py` | モジュール | `hold_venv`（新設）、`prune_due`（新設）、`main`（変更） |
 | `plugins/ndf/src/ndf/child_command.py` | 変更 | NDF の子の起動の 1 行に、環境の番号の照合とロックを足す | `core/cli_venv.py` | モジュール | `_boot`（変更）、`ndf_command`（変更） |
 | `plugins/ndf/src/ndf/progress/run.py` | 変更 | 子を起動する前に `.last-used` を更新する | `core/cli_venv.py` | モジュール | `launch_worker`（変更） |
@@ -116,7 +116,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | 条件の組み合わせ | 結果 |
 | --- | --- |
 | `env` が無い（`os.lstat` が `FileNotFoundError`） | 無い |
-| `env` がリンクかディレクトリでない | NDF が作っていない |
+| `env` がシンボリックリンクである。または、ディレクトリでない | NDF が作っていない |
 | 来歴の印が `open_record` か `read_marker` を通らない、または番号が `env_id(env)` と違う | NDF が作っていない |
 | `pyvenv.cfg` が無いか、`bin/python` が実行できるファイルでない（`os.access(…, X_OK)` と `os.path.isfile`） | 来歴は一致するが壊れている |
 | 上のどれにも当たらない | 使える |
@@ -131,7 +131,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | `open_record` | リンク・ディレクトリ・ほかの所有者・リンク数 2 以上 | 利用者が同じ名前で置いた | `os.open` の `ELOOP`・`fstat` | 閉じて `None` | 無し（呼び出し元が決定 3 の表で扱う） | ファイルは変わらない |
 | `write_marker` | 置く先が NDF の形でない | 利用者の同じ名前のファイル | 置く前の `open_record`・`read_marker` | 一時ファイルを消して偽 | 無し | ファイルは変わらない |
 | `hold` | 番号の照合が 2 回続けて違う | 取る間にパスが置き換わった | `hold` | 閉じて `None` | 無し（呼び出し元が「確かめられない」として扱う） | — |
-| `hold_running` | 番号が違う、または環境のディレクトリが無い | 時刻の更新から 7 日を超えて止まっていた | `hold_running` | `CliVenvError` を投げる | 呼び出し元が `deps_missing` の結果 JSON で止まる | 打ち直せば新しい環境で動く |
+| `hold_running` | 番号が違う、または環境のディレクトリが無い | 起動が `.last-used` を更新してからロックを取るまでに 7 日を超えたと読め（時計が 7 日以上進んだなど）、その間に片付けが環境を消した | `hold_running` | `CliVenvError` を投げる | 呼び出し元が `deps_missing` の結果 JSON で止まる | 打ち直せば新しい環境で動く |
 | `remove_trash` | 容器か `env` の番号が違う・容器にほかのファイルがある | 利用者が差し替えたか置いた | `remove_trash` | 何も消さずに偽 | 無し | 次の片付けでも同じく確かめる |
 
 `hold_running` は、`.in-use` を確かめられない（決定 3 の表の「`.in-use`」の行）ときは、ロックを持たずに番号だけを照合し、一致すれば `None` を返す。例外は投げない。`.in-use` を確かめられない環境は、片付けも排他を取れないので消さない。
@@ -287,7 +287,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `hold_venv` | 番号が違う・環境が無い | 時刻の更新から 7 日を超えた | `cli_venv.hold_running` の `CliVenvError` | 起動し直さずに `emit_deps_missing` を呼び、その終了コードを返す | 結果 JSON（`stopped`・`deps_missing`） | 打ち直せば新しい環境で動く |
+| `hold_venv` | 番号が違う・環境が無い | 起動が `.last-used` を更新してからロックを取るまでに 7 日を超えたと読め、その間に片付けが環境を消した | `cli_venv.hold_running` の `CliVenvError` | 起動し直さずに `emit_deps_missing` を呼び、その終了コードを返す | 結果 JSON（`stopped`・`deps_missing`） | 打ち直せば新しい環境で動く |
 | `main` | 片付けを始められない | `.cli-prune.lock`・`.cli-prune-next` を確かめられない | `env.kick_cli_prune` | 片付けを見送り、コマンドは続ける | 無し | 次の起動で試す |
 
 ### 単体テストの観点

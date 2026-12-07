@@ -2,6 +2,8 @@
 
 元の設計書は [issue-5160-design.md](./issue-5160-design.md) にある。この文書は、設計書の決定 1〜4 をファイルと関数の粒度へ下ろす。別ファイルにしたのは、関数を 2 つ以上新設し、既存の関数（`_write_format` など）のシグネチャを変えるためである。
 
+来歴の記録（`ndf-origin.json`）は、この変更で新しく置くファイルである。`format.json` を持たない保存先を、NDF が作ったものだと後から見分けるために、NDF が保存先の直下に置く。NDF が保存先の表の位置に保存先を用意したとき（`placed`）と、前のバージョンの保存先を移したとき（`migrated`）に書く。
+
 ## モジュールマップ
 
 ```text
@@ -61,7 +63,7 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| 列 `legacy` | 設定値（真偽、省略できる） | `ndf-files.json` の `columns` | 省略は偽。真の行は、今の NDF が書かず、保存先の用意が古い保存先を見分けるときだけ読む |
+| 列 `legacy` | 設定値（真偽、省略できる） | `ndf-files.json` の `columns` | 省略は偽。真の行は、この変更を入れた後の NDF が書かず（10 系の NDF が書いた名前）、保存先の用意が古い保存先を見分けるときだけ読む |
 | 列 `match` | 設定値（文字列、省略できる） | `ndf-files.json` の `columns` | 省略できる。`ndf-state` の行のうち、直下の名前（`path` の最初の `/` より前。`/` が無ければ `path` 全体）が `<…>` を含む行だけが必ず持つ。Python の正規表現で、直下の名前を `re.fullmatch` で照合する。`loops/<id>/…` のように `<…>` が 2 段目より下にだけある行は、直下の名前（`loops`）を完全一致で照合するので `match` を持たない |
 | `ndf-state` の行（今の名前） | 設定値 | `ndf-files.json` の `rows` | `format.json`・`ndf-origin.json`・`dbos/…`・`backup/…`・`retired/…`・`progress.sqlite`・`progress.sqlite-wal`・`progress.sqlite-shm`・`progress.sqlite.lock`・`progress.sqlite.<hash>.lock`（`match` は `progress\.sqlite\.[0-9a-f]{16}\.lock`）・`.ndf-origin-work-<乱数>/…`（来歴の記録の代わりの経路の作業ディレクトリ。`match` は `\.ndf-origin-work-[0-9A-Za-z_]+`）・`progress.checked`・`progress-work/…`・`loops/<id>/…`（直下の名前は `loops`） |
 | `ndf-state` の行（10 系の名前、`legacy` が真） | 設定値 | `ndf-files.json` の `rows` | `sv/…`・`stale/…`（`dbos` は今の行だけを置く） |
@@ -99,7 +101,7 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | `ORIGIN_FILE` | `identity.py` | 新設 | 定数 `"ndf-origin.json"` | 来歴の記録のファイルの名前 |
 | `write_origin` | `identity.py` | 新設 | `(dir_fd: int, kind: str, at: datetime, source: Optional[Path] = None) -> bool` | 記述子のディレクトリに、書き終えた来歴の記録を既存のファイルを上書きしない方法で置く。置いたら真、既にあれば何もせず偽 |
 | `read_origin` | `identity.py` | 新設 | `(dir_fd: int) -> Optional[dict[str, Any]]` | 記述子のディレクトリの来歴の記録を、リンクをたどらずに開き、通常のファイルで決まった形のときだけ中身を返す |
-| `holds_data` | `identity.py` | 変更 | 変えない（`(location: Path) -> bool`） | 書き途中の一時ファイルの名前（`.format.json.` で始まり `.tmp` で終わる）でも、通常のファイルでなければ（リンクなど）データとみなす。リンクでない来歴の作業ディレクトリ（`.ndf-origin-work-` で始まる）はデータとみなさない |
+| `holds_data` | `identity.py` | 変更 | 変えない（`(location: Path) -> bool`） | これまでは、書き途中の一時ファイルの名前（`.format.json.` で始まり `.tmp` で終わる）なら種類によらずデータとみなさず、それ以外の名前はすべてデータとみなしていた。この変更では、一時ファイルの名前でも通常のファイルでなければ（リンクなど）データとみなす。また、リンクでない来歴の作業ディレクトリ（`.ndf-origin-work-` で始まる）はデータとみなさない |
 
 - `write_origin`
   - 事前条件: `kind` は `migrated` か `placed`。`migrated` は `source` を渡す。`dir_fd` は呼び出し元が保存先を `O_DIRECTORY | O_NOFOLLOW` で開いた記述子で、リンクの保存先には書かない
@@ -216,6 +218,8 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | `root` がディレクトリ | `O_DIRECTORY`・`O_NOFOLLOW` で開いて `_judge_store` を通し、通れば `exists` が真の `Seen` |
 | 親の `state.lock` か `maint.lock` が `durable_locks.lock_place_ok` を通らない | `StoreNotNdf`（理由にそのパスを載せる） |
 
+表の 1〜3 行目は `root` の状態で分かれ、上から順に当てはめる。4 行目のロックの場所の確かめは、`root` が 1〜3 行目のどれに当たるかによらず、`Seen` を返す前に必ず行う。
+
 `_open_seen` の分岐は、設計書の決定 3 の「書く直前の同じディレクトリの確かめ」の表のとおりである。名前が既にあって作れなかったときは、`rejudge` が真なら `_seen_store` で 1 回だけ判定し直し、判定し直しても作れなければ `StoreNotNdf` で止まる。回数を限らないと、ほかのプロセスが名前を置き続ける場合に止まらなくなる。そのため 1 回に限る。
 
 `_retire_store` が退避の後に新しい保存先を作るときは、`rejudge` を偽にして呼ぶ。退避の後に元のパスへ現れたディレクトリは、空でも NDF が作ったものではないので採用しない。判定し直すと、利用者が同じ名前で用意した空のディレクトリが新しい保存先として書き換えられる。止まるときは、`retired_to` に退避先を持たせる（下の異常系の表）。
@@ -281,7 +285,7 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | 形の番号が 0 で、`format.json` が無く（`os.lstat` が `FileNotFoundError`）、`identity.read_origin` が `placed` を返し、`dbos/` が無い | 退避せずに、`_open_seen` を通してから `_write_format` で書く（設計書の決定 1 の表の `placed` の扱い） |
 | ほかの古い保存先（`migrated` の記録を持つもの、`placed` でも `dbos/` を持つものを含む） | `_retire_store` へ渡す |
 
-1 行目の確かめは、実装の段階で置き場所を変える。`_open_seen` を入れる前（実装計画の Task 3）は、`_align_store` と `_hold_if_current` が `_format_is_ndf` を直接呼ぶ。`_judge_store` がまだ無く、既存の `format.json` を置き換えず退避もしないためである。`_open_seen` を入れるとき（Task 6）は、書く直前と名前を変える直前の確かめを `_open_seen` の `_judge_store` へ集め、`_align_store` と `_hold_if_current` から `_format_is_ndf` の直接の呼び出しを外す。`_open_seen` は書く前と退避の前に必ず通るので、1 行目と同じ `format.json` を止める。`format.json` を読んで解析する回数は、ロックを取る前の最初の確かめ（`_seen_store`）と、書く直前の確かめ（`_open_seen`）の各 1 回になる。
+1 行目の確かめは、実装の段階で置き場所を変える。`_open_seen` を入れる前の段階（実装計画 [issue-5160-plan.md](./issue-5160-plan.md) の Task 3「保存先の表の位置の用意が来歴の記録を書く」まで）は、`_align_store` と `_hold_if_current` が `_format_is_ndf` を直接呼ぶ。`_judge_store` がまだ無く、既存の `format.json` を置き換えず退避もしないためである。`_open_seen` を入れる段階（同じ実装計画の Task 6「書く直前と退避の後にも確かめ、10 系の保存先を引き継ぐ」）では、書く直前と名前を変える直前の確かめを `_open_seen` の `_judge_store` へ集め、`_align_store` と `_hold_if_current` から `_format_is_ndf` の直接の呼び出しを外す。`_open_seen` は書く前と退避の前に必ず通るので、1 行目と同じ `format.json` を止める。`format.json` を読んで解析する回数は、ロックを取る前の最初の確かめ（`_seen_store`）と、書く直前の確かめ（`_open_seen`）の各 1 回になる。
 
 - `_write_format`
   - 事後条件: `format.json` は通常のファイルで、`{"format": STORE_FORMAT, "dbos": {…}}` を持つ。一時ファイルの名前は `.format.json.<pid>.<乱数>.tmp` で、`.format.json.` で始まり `.tmp` で終わる形を保つ
@@ -328,7 +332,7 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `StoreNotNdf` | `durable_locks.py` | 新設 | `StoreNotNdf(message: str, paths: tuple[Path, ...] = (), retired_to: Optional[Path] = None)`。`kind = "precondition"`、`reason = "not_ndf_store"` | 保存先と見分けられないディレクトリで止まったことを表し、退避の後に止まったときは退避先を持つ |
-| `open_lock_file` | `durable_locks.py` | 変更 | 変えない（`(path: Path) -> IO[str]`） | `os.open(path, O_RDWR \| O_CREAT \| O_NOFOLLOW)` で開き、読み書きできる記述子を返す。リンクをたどらない。`O_TRUNC` と `O_APPEND` は付けない |
+| `open_lock_file` | `durable_locks.py` | 変更 | 変えない（`(path: Path) -> IO[str]`） | これまでは `open(path, "a")` で開き、リンクをたどっていた。この変更では、`os.open(path, O_RDWR \| O_CREAT \| O_NOFOLLOW)` で開き、読み書きできる記述子を返す。リンクをたどらない。`O_TRUNC` と `O_APPEND` は付けない |
 | `owner_text_ok` | `durable_locks.py` | 新設 | `(text: str) -> bool` | 中身が空か、`write_owner` が書く `host`・`pid`・`at` を持つ JSON のオブジェクトの 1 行かを返す |
 | `lock_place_ok` | `durable_locks.py` | 新設 | `(path: Path) -> bool` | パスが無いか、リンクでない通常のファイルで中身が `owner_text_ok` を通るかを返す |
 | `_held_file_ok` | `durable_locks.py` | 新設 | `(handle: IO[str], path: Path) -> bool` | 排他を取った記述子が、今のパスと同じ inode で、リンク数 1 の通常のファイルで、同じ記述子の先頭から読んだ中身が `owner_text_ok` を通るかを返す（設計書の決定 3 の 3 つ） |

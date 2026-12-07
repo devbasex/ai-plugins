@@ -16,7 +16,7 @@
 
 テストの決まり（ [tdd-cycle の SKILL.md](../plugins/ndf/skills/tdd-cycle/SKILL.md) の Small テストの行と、 [test-quality.md](../plugins/ndf/skills/tdd-cycle/references/test-quality.md) の例 5・9）は、テストの大半を、1 つのプロセス・1 つのスレッドで動き、sleep とブロックする呼び出しを持たない Small テストにすると決めている。
 
-中継のラッパーは、使用率の取得を別のスレッドで行う（ `plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py` の `Fetcher` が `threading.Thread` を起動する）。テストファイル `plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py` の補助関数 `_refetched` は、このスレッドを本物のまま動かす。偽の子の claude は、取り直しの記録が書かれたことを `threading.Event` で知り、その後の 20 回の見回りで終わる。
+中継のラッパーは、使用率の取得を別のスレッドで行う（ `plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py` の `Fetcher` が `threading.Thread` を起動する）。テストファイル `plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py` の補助関数 `_refetched` は、このスレッドを本物のまま動かす。テストは、本物の claude の代わりに偽のプロセス（偽の子）をラッパーに渡す。偽の子は、取り直しの記録が書かれたことを `threading.Event` で知る。その後、ラッパーが状態を定期的に確かめる処理（見回り）が 20 回進むと、偽の子は終了する。
 
 根本原因: テストの結果が、取得のスレッドが記録を書く時点と、ラッパーの見回りがその記録を読む時点の前後に左右される。スレッドの切り替えは OS が決めるため、テストの側から順序を決められない。同じ補助関数を使う `test_4404_a_limit_line_refuted_by_the_refetch_keeps_the_account` も同じ形である。同じファイルには、ほかにも本物のスレッドと `threading.Event` の待ちを使うテストが 2 つある。取得が終わらなくても次の起動へ進むことを確かめるテスト（ `test_d4_a_fetch_that_waits_does_not_stop_the_patrol_or_the_relay` ）と、取り直した使用率が 100% の間は従量課金の接続から元のアカウントに戻らないことを確かめるテスト（ `test_d8_d11_a_fetch_that_returns_100_keeps_the_patrol_on_metered` ）である。
 
@@ -100,7 +100,11 @@ PR 5235 の作業の報告による（2026-12-05）。
 | 用語 | 意味 |
 | --- | --- |
 | テストダブル | テストが本物の代わりに差し込む偽の相手。ここでは取得のスレッドと時計の代わり |
+| 中継 | NDF の機能（`ndf relay`）。利用者の claude の会話を包み、使用率が上限に近づくと別のアカウントへ切り替えて会話を続けさせる |
 | ラッパー | 利用者の claude を包んで常駐し、セグメントの切り替えと次のセッションの起動を行うプロセス |
+| 見回り | ラッパーが一定の間隔で状態（画面の行・取得の記録）を確かめる処理 |
+| 偽の子 | テストが本物の claude の代わりにラッパーへ渡す偽のプロセス |
+| `work1`・`work2` | テストが登録するアカウントの名前。`work1` が今のアカウント、`work2` が切り替え先 |
 | 使用率 | 登録済みアカウントの 5 時間と 7 日の利用上限に対する使用の割合（%）。ラッパーが使用率の API から取る |
 
 ## ドメインイベント
