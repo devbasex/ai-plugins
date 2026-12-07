@@ -27,7 +27,7 @@ plugins/ndf/tests/
     └── test_command.py             # 判定の受け入れ条件
 ```
 
-依存の向き（変更後）: `progress/command.py` と `domains/crossreview/changes.py` が、どちらも `adapters/git.py` を読む。`git.py` はどちらも読まない。順番は依存の向きの表（`plugins/ndf/src/ndf/checks/children.json`）が決める。Git を扱う層の子 AD1 が 3、工程の子 P1a が 4、cross-review の子 M5 が 7 である。下の層から上の層への読み込みは無く、循環も無い。
+依存の向き（変更後）: `progress/command.py` と `domains/crossreview/changes.py` が、どちらも `adapters/git.py` を読む。`git.py` はどちらも読まない。読んでよい向きは依存の向きの表（`plugins/ndf/src/ndf/checks/children.json`）が決める。この表は、パッケージをまとまり（表では「子」と呼び、AD1・P1a・M5 などの名前を付ける）に分け、まとまりごとに、読んでよいまとまりと順番の数を決めている。Git を扱う層（`adapters/git.py` を含む AD1）は順番 3、工程（`progress/command.py` を含む P1a）は順番 4、cross-review（`domains/crossreview/` の M5）は順番 7 である。工程と cross-review はどちらも Git を扱う層を読めるが、工程は cross-review を読めない。変更の後も、下の層から上の層への読み込みは無く、循環も無い。
 
 分け方の理由: 決定 2。比較の起点を決める処理は Git の操作（merge-base・祖先の確かめ・`merge-tree`）だけでできているので、両方が読める `adapters/git.py` に置く。マージ先の先頭をどこから読むか（決定 3）は工程の判定だけが使うので、`command.py` に置く。
 
@@ -39,7 +39,7 @@ plugins/ndf/tests/
 | `plugins/ndf/tests/adapters/test_git_merged_tree.py` | 新設 | 移した処理の 3 つの返り方を縛る | `adapters.git` | — | — |
 | `plugins/ndf/tests/progress/test_command.py` | 変更 | 判定の受け入れ条件 3〜6 と決定 3 を縛る | `progress.command` | — | — |
 
-設計の結果に載る `plugins/ndf/src/ndf/adapters/github.py` は変えない。スプリントのブランチを head に持つ開いた PR とそのマージ先は、既にある `GitHub.open_pulls_of_head` が返す `Pull.base_ref` で読める。
+`plugins/ndf/src/ndf/adapters/github.py` は変えない（設計書の「設計の結果」の触るファイルからも外した）。スプリントのブランチを head に持つ開いた PR とそのマージ先は、既にある `GitHub.open_pulls_of_head` が返す `Pull.base_ref` で読める。
 
 設計の結果に無いファイルを 1 つ直す。`plugins/ndf/tests/domains/crossreview/test_crossreview_follow_base.py` は `changes._merged_tree` を呼んでいる。この呼ぶ先を `git.merged_tree` に変える。
 
@@ -105,7 +105,7 @@ plugins/ndf/tests/
 | `_code_since` | `plugins/ndf/src/ndf/progress/command.py` | 新設 | `_code_since(git: Git, gathered: str, head: str, start: MergedStart, cwd: Path) -> bool` | 決定 1 の 2 つの集合を合わせたファイルにコードがあるかを返す |
 
 - `code_in_unreviewed_diff`
-  - 事後条件: 文脈に `gathered` が無ければ真（今と同じ）。あれば、`heads`（手元の HEAD と、取得できればリモートの先頭）のそれぞれで、まず `<gathered>..<head>` の差分にコードのファイルがあるかを見る（決定 3 の手順 1）。どの head にも無ければ偽を返し、`_merge_tip` を呼ばない。ある head があれば `_merge_tip` を 1 回だけ呼び、その head を `merged_start` の結果で `_code_since` に渡す。どれかが真なら真
+  - 事後条件: 文脈に `gathered` が無ければ真（今と同じ）。あれば、`heads`（手元の HEAD と、リモートを持ちブランチ名が決まるリポジトリではリモートの先頭も。リモートの先頭を取得できなければ、黙って手元だけで決めずに `FactUnknown` で止まる。下の異常系の表の `_remote_tip`）のそれぞれで、まず `<gathered>..<head>` の差分にコードのファイルがあるかを見る（決定 3 の手順 1）。どの head にも無ければ偽を返し、`_merge_tip` を呼ばない。コードのある head が 1 つでもあれば、`_merge_tip` を 1 回だけ呼んでマージ先の先頭 `tip` を得る。続けて、コードのある head ごとに `merged_start(git, gathered, head, tip)` で起点を求め、`_code_since(git, gathered, head, 起点, cwd)` を呼ぶ。どれか 1 つでも真なら真を返す
   - 副作用: Git の起動（差分・後述の `_merge_tip`・`merged_start`）。GitHub の読み込みは `_merge_tip` の中で 0 か 1 回
 - `_merge_tip`
   - 事後条件: 次の表のとおりにマージ先の先頭の SHA を返す
@@ -120,15 +120,15 @@ plugins/ndf/tests/
     - Git: `fetch` を 0 か 1 回、`rev-parse` を 1 回
     - GitHub: `_pr_target` を 0 か 1 回
 - `_pr_target`
-  - 事後条件: 同じリポジトリの開いた PR の候補を、一覧の最後まで読んでから、マージ先の集合を求める。集合が空なら None、1 つならその名前を返す。2 つ以上なら `FactUnknown` を送る
+  - 事後条件: 同じリポジトリの開いた PR の候補を、一覧の最後まで読んでから、マージ先の集合を求める。フォークの PR は集合に入れない（`open_pulls_of_head` の `forks` を既定の偽のまま渡す。理由は設計書の決定 3 の手順 2）。集合が空なら None、1 つならその名前を返す。2 つ以上なら `FactUnknown` を送る
   - 副作用: GitHub の読み込み。アダプターの呼び出しと API の要求の回数は、次のとおり別々に上限を持つ
     - アダプターの呼び出し: `GitHub.open_pulls_of_head(branch, enough=<候補の全件>)` を 1 回。`enough` には、一覧を読み終えるまで止めない値を渡す（2 件で止めると、3 件目以降のマージ先を確かめられないため）
-    - API の要求: GraphQL を 1 ページ（100 件）ごとに 1 回。同じ名前のブランチを head に持つ PR（フォークを含む）が 100 件以下なら 1 回で、多くても設定 `github.list-pages` の回数まで。超えたら `GitHubError` で、下の異常系の表の「PR を読めない」として止まる
+    - API の要求: GraphQL を 1 ページ（100 件）ごとに 1 回。同じ名前のブランチを head に持つ PR が 100 件以下なら 1 回で（フォークの PR は集合に入れないが、GitHub の一覧には含まれるのでページの数には数える）、多くても設定 `github.list-pages` の回数まで。超えたら `GitHubError` で、下の異常系の表の「PR を読めない」として止まる
   - PR の番号を直接読まない理由: この判定は、工程「コードレビュー」の起動の前に走る。工程が cross-review に渡す PR の番号は、起動の時点にブランチ名から `gh pr view` で求めるもの（`launch_scripts.REVIEW_WITH_PR`）で、判定の時点には記録が無い。番号が記録として渡る経路ができたら、この関数は番号で 1 件を読む形に替える
 - `_code_since`
-  - 事後条件: `start.tree` が None なら `range_diff_kinds(git, f"{gathered}..{head}", cwd)["code_in_diff"]` と同じ。あれば、`range_names` を `<tree>..<head>` と `<gathered>..<head>` の 2 つの範囲で求める。集合ごとに次の 2 つを合わせて `diff_kinds` に渡し、その `code_in_diff` を返す。衝突したファイルが無ければ後者は求めない
-    - 前者から衝突したファイルを除いたもの
-    - 後者のうち衝突したファイル
+  - 事後条件: `start.tree` が None なら `range_diff_kinds(git, f"{gathered}..{head}", cwd)["code_in_diff"]` と同じ。あれば、`range_names` で `<tree>..<head>`（以下 X）と `<gathered>..<head>`（以下 Y）のパスを求める。衝突したファイルが無ければ Y は求めない。`range_names` が返す 3 つの集合（全体・文書・振る舞いを決める文書）のそれぞれで、次の 2 つの和を作る。その 3 つの和を `diff_kinds` に渡し、返った `code_in_diff` を返す
+    - X から衝突したファイルを除いたもの
+    - Y のうち衝突したファイル
 
 `<gathered>..<head>` の差分にコードがあるかを先に見るのは、決定 3 の手順 1（コードの変更が無いスプリントは GitHub を読まない）を、PR を読む前に決めるためである。マージのコミットの有無（`log --merges`）では決めない。集めた後にスプリントのコミットが無いまま main を取り込むと fast-forward になり、マージのコミットが無いまま main の変更が履歴に入る。その後に文書だけを変えても、マージのコミットの有無で決めると起点は G のままになり、main のコードの変更でコードレビューが必要と判定される。差分を先に見る形なら、この履歴でもマージ先を読み、`merged_start` が B（G の子孫）と G の自動マージ、つまり B の tree を起点にするので、文書の変更だけが残る。`<tree>..<head>` の形の範囲は、tree の ID を起点にしても `git diff --name-only` が受けることを 2026-12-07 に Git 2.53.0 で確かめた。
 
@@ -173,6 +173,6 @@ plugins/ndf/tests/
 | --- | --- | --- | --- |
 | `code_in_unreviewed_diff` | main をマージしただけで偽・その後にコードを変えると真・コードの衝突を解消すると真（元の設計書のテスト設計の表の 3・4 の行）。リモートの先頭だけにマージがある場合も偽。集めた後にスプリントのコミットが無いまま main を fast-forward で取り込み、その後に文書だけを変えた直線の履歴でも偽（マージのコミットが無い） | バイナリの衝突で残った側を採った解消を数える（4・I2）。マージが無ければ今と同じ（5）。`gathered` が無ければ真（6）。差分にコードが無ければ PR も設定も読まない（`_pr_target` の差し替えが呼ばれない） | 取得できない・PR を読めない・`merge-tree` を使えないときに `FactUnknown` |
 | `_merge_tip` | PR のマージ先を読む（決定 3 の 2）。手元の main が古くても、リモートの先頭で B を求める（決定 3 の 4） | リモートを持たないリポジトリは手元のブランチ | PR を読めないときに `FactUnknown`（決定 3） |
-| `_pr_target` | 開いた PR が 1 件ならそのマージ先 | 0 件なら None。同じマージ先の 2 件ならそのマージ先。`open_pulls_of_head` に一覧を読み終えるまで止めない `enough` を渡す | マージ先の違う 2 件で `FactUnknown`。新しい 2 件のマージ先が同じで 3 件目だけが違う 3 件でも `FactUnknown` |
+| `_pr_target` | 開いた PR が 1 件ならそのマージ先 | 0 件なら None。同じマージ先の 2 件ならそのマージ先。マージ先の違うフォークの PR があっても、同じリポジトリの PR のマージ先。`open_pulls_of_head` に一覧を読み終えるまで止めない `enough` を渡す | マージ先の違う 2 件で `FactUnknown`。新しい 2 件のマージ先が同じで 3 件目だけが違う 3 件でも `FactUnknown` |
 | `range_names` | 今の `range_diff_kinds` のテストがそのまま通る | — | — |
 | `_code_since` | 衝突の無い自動マージで、main 側だけのファイルを数えない | 衝突したファイルが文書だけなら偽 | — |
