@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -17,14 +16,13 @@ from ndf import contracts
 from ndf.adapters import github
 from ndf.adapters.git import REGULAR_MODES, Git, github_target, mask_urls, parse_status_z
 from ndf.contracts import result
-from ndf.core import branch_strategy
+from ndf.core import branch_strategy, issue_docs
 from ndf.core.plan import files as plan_files
 from ndf.core.plan import units_files
 from ndf.progress import command, design_record, run_view, settings_roots, store
 from ndf.progress.units_invoke import DESIGN_SYNC_FILE, released_branches
 
 # 反映する文書の名前（名前の番号の並びが課題）
-_DOCUMENT = re.compile(r"^issues/issue-(\d+(?:-\d+)*)-(?:plan\.units\.json|plan\.md|requirements\.md|design\.md|design-detail\.md)$")
 _COMMIT_MESSAGE = "Docs: 承認した設計の文書を反映する（{head}）"
 
 # `<所有者>/<リポジトリ>` を受けて、PR を読める hub（`pull(number)`）を返す
@@ -263,8 +261,7 @@ def _documents(s: _Sync) -> list[str]:
     issues = {int(n) for n in s.record["targets"]["issues"]}
     found = []
     for path, (mode, _, _) in sorted(_issue_listing(s, s.head).items()):
-        named = _DOCUMENT.match(path)
-        if named is None or not issues & {int(n) for n in named.group(1).split("-")}:
+        if not issues & issue_docs.document_issues(path):
             continue
         if mode not in REGULAR_MODES:
             raise _Stop("refused", f"承認した HEAD の {path} が通常のファイルでない")

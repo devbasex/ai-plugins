@@ -44,7 +44,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, exit_codes, internal, limits, result, worker_paths
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
 from ndf.core import actors, durable, places
-from ndf.core.plan import files, inputs_decide, model, queue_decide, queue_run, runner, units_files, wait_decide
+from ndf.core.plan import files, issue_paths, inputs_decide, model, queue_decide, queue_run, runner, units_files, wait_decide
 
 TOOL = runner.TOOL
 # 待ちの上限の既定と、見回りの間隔の方針（contracts/limits/）
@@ -454,14 +454,15 @@ def _render(targets: _Targets) -> None:
     # 実装計画はどれも `issues/` の直下にある。全部の準備（権限・ACL・所有者の確かめと一時ファイルへの書き込み）が済むまで
     # どれも置き換えない。置き換えは `ExitStack` を抜けるときに行われる
     try:
-        with worker_paths.open_resolved(targets.root / "issues") as wd, contextlib.ExitStack() as staged:
+        with worker_paths.open_resolved(targets.root / issue_paths.folder()) as wd, contextlib.ExitStack() as staged:
             for plan, text in texts.items():
                 staged.enter_context(worker_paths.staged_write(wd, Path(plan).name, text.after))
             # `ExitStack` の中で上げると、どの実装計画も置き換わらない
             _refuse_changed(targets.root, texts)
     except worker_paths.EntryUnsafe as exc:
         raise _UnitsStopped(
-            "precondition", f"issues/{exc.name} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）"
+            "precondition",
+            f"{issue_paths.folder()}/{exc.name} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）",
         ) from None
 
 

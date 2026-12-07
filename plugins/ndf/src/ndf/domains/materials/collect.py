@@ -21,7 +21,7 @@ from markdown_it.token import Token
 
 from ndf import contracts
 from ndf.contracts import worker_paths
-from ndf.core import places
+from ndf.core import issue_docs
 from ndf.core.issue_docs import design_issues
 from ndf.core.plan.inputs_decide import files_cell
 from ndf.core.plan.queue_decide import split_symbol
@@ -356,7 +356,7 @@ def tracked_names(raw: bytes) -> list[str]:
 def design_folder() -> str:
     """設計文書の保存先（保存先の表の行 `issues`）の、根からの相対パス。追跡パスとの突き合わせとディレクトリを開く処理の
     両方がここを使う。"""
-    return places.relpath("issues")
+    return issue_docs.folder()
 
 
 def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> dict[int, list[tuple[str, list[str]]]]:
@@ -370,8 +370,9 @@ def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> di
     ディレクトリの下の文書も読む。差し替えられうる `issues/` の下の文書は読まず、リンク・通常ファイルでない文書は飛ばす。
     """
     folder = design_folder()
-    names = sorted(f for f in files if f.startswith(f"{folder}/"))
-    wanted = {n: [f for f in names if n in design_issues(f)] for n in numbers}
+    # 名前の番号は 1 文書に 1 回だけ読み、設計書に絞ってからパスの順に並べ、課題ごとの振り分けにも使う
+    named = dict(sorted(((f, issues) for f in files if (issues := design_issues(f))), key=lambda item: item[0]))
+    wanted = {n: [f for f, issues in named.items() if n in issues] for n in numbers}
     out: dict[int, list[tuple[str, list[str]]]] = {n: [] for n in wanted}
     if not any(wanted.values()):
         return out

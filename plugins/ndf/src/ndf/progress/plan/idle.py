@@ -258,7 +258,7 @@ def _design_numbers(source: Source) -> set[int]:
     done = git.fetch_branch(base.remote, base.branch)
     if done.returncode != 0:
         raise Stop("work_stopped", f"基のブランチ {base.ref} の取得に失敗した（{mask_urls(done.stderr.strip())}）")
-    paths = git.run("ls-tree", "--name-only", base.ref, "issues/").splitlines()
+    paths = git.run("ls-tree", "--name-only", base.ref, f"{issue_docs.folder()}/").splitlines()
     docs = {n for p in paths for n in issue_docs.design_issues(p.strip())}
     heads = [str(p["head"]["ref"]) for p in gh.pages(f"/repos/{gh.repo}/pulls", {"state": "open"})]
     return docs | {n for h in heads if h.startswith(model.branch_prefix("design")) for n in model.design_branch_issues(h)}

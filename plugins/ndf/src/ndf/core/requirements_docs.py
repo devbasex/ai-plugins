@@ -24,8 +24,6 @@ from ndf.core.requirements_decide import Doc, Lookup, RequirementsError, missing
 # 結果 JSON の `source` の値（`requirements_history.SOURCES`）
 SOURCES = requirements_history.SOURCES
 _WORKTREE, _HISTORY, _TREE = SOURCES[:3]
-# 要求仕様書を置くディレクトリ
-_FOLDER = posixpath.dirname(issue_docs.requirements_path(1))
 
 
 def base_commit(git: Git, remote: str, base: str) -> str:
@@ -48,7 +46,7 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
     `issues/` が無いときも、根を同じく確かめてから無いとみなす。根そのものを開けなければ止まる
     （移された作業場所を「要求仕様書が無い」と読まない）。
     """
-    folder = Path(root) / _FOLDER
+    folder = Path(root) / issue_docs.folder()
     try:
         with contextlib.ExitStack() as stack:
             try:
@@ -60,7 +58,11 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
             # （記述子は照会の間ずっと開いているので、照会の中で番号が別のディレクトリを指すことは無い）
             names = functools.cache(_entry_names)
             try:
-                wd = stack.enter_context(worker_paths.open_existing_subdir(top, _FOLDER)) if _recorded(top.fd, _FOLDER, names) else None
+                wd = (
+                    stack.enter_context(worker_paths.open_existing_subdir(top, issue_docs.folder()))
+                    if _recorded(top.fd, issue_docs.folder(), names)
+                    else None
+                )
             except FileNotFoundError:
                 wd = None
             if wd is None:
@@ -167,7 +169,9 @@ def _blob_bodies(commit: str, listed: Sequence[tuple[str, str, str]], got: Mappi
 
 
 def _tree_unreadable(commit: str, reason: str) -> RequirementsError:
-    return RequirementsError("precondition", f"コミット {commit} の {_FOLDER}/ を読めない（要求仕様書が無いとはみなさない）: {reason}")
+    return RequirementsError(
+        "precondition", f"コミット {commit} の {issue_docs.folder()}/ を読めない（要求仕様書が無いとはみなさない）: {reason}"
+    )
 
 
 def _joined_lines(text: str) -> str:
