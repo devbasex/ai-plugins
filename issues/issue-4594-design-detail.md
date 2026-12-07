@@ -422,7 +422,9 @@ GitHub が示した秒を切り詰めない理由: 期限の時刻に起動し�
 
 再試行の上限: `retry_at` が `retry_since`＋スプリントで有効な `ci_budget`（`_ci_budget`）以降になるなら、`merge_unit` は `MergeRetry` を上げずに、今と同じ `UnitsStopped`（停止理由は `ndf ci merge` が返したもの）で止める。打ち直しは予約しない。解除の記録が無い段階の `infra_wait`（初めの PR の照会から利用上限が続く場合など）は `ndf ci merge` の期限の判定を通らないので、工程の側でこの上限をかける。解除の記録がある場合は、`ndf ci merge` の期限とこの上限の早いほうで止まる。
 
-起動し直したときの順序: `land` は回の保存先を持っているので、`merge.json` から `kind`・`detail`・`retry_at`・`retry_since` を読み、`RetryNote` にして `remerge` に渡す（`Ticket.record` はユニットの下の `queue.json` を指し、回の `merge.json` を指さないため、`remerge` 自身には探させない）。`remerge` は PR を読む（`read([number])`）より前に `RetryNote.retry_at` を見る。まだ来ていなければ、PR も読まず `ndf ci merge` も打たずに、`MergeRetry` を上げる。その `MergeRetry` には、渡された元の `Ticket` と、保存した `kind`・`detail`、残りの秒の `retry_after` を付ける。GitHub が示した時刻より早く照会を送らないためである。
+起動し直したときの順序: `land` は回の保存先を持っているので、`merge.json` から `kind`・`detail`・`retry_at`・`retry_since` を読み、`RetryNote` にして `remerge` に渡す（`Ticket.record` はユニットの下の `queue.json` を指し、回の `merge.json` を指さないため、`remerge` 自身には探させない）。`remerge` は PR を読む（`read([number])`）より前に `RetryNote.retry_at` を見る。まだ来ていなければ、PR も読まず `ndf ci merge` も打たずに、`MergeRetry` を上げる。その `MergeRetry` には、保存した `kind`・`detail` と、残りの秒（`RetryNote.retry_at`−今の時刻）を `retry_after` に入れた `Ticket`（元の `Ticket` を `_replace(retry_after=残りの秒)` で写したもの）を付ける。GitHub が示した時刻より早く照会を送らないためである。
+
+秒を `Ticket` に入れる理由: 待ちの一覧へ載せる `Board.add_pending` は `ticket.retry_after` だけを読み、`MergeRetry`（`UnitsStopped`）自身の `retry_after` は読まない。元の `Ticket` をそのまま付けると残りの秒が捨てられ、方針 `test-triage.check-wait` の最初の間隔の後に `_Flow.poll` が `ticket.resend()` を打ってしまう。`merge_unit` が上げた `MergeRetry` も同じで、`_start_unit` の中の `merge` が付ける `Ticket` の `retry_after` に、`ndf ci merge` が返した `retry_after` を入れる。
 
 ### 関数の仕様
 
@@ -432,9 +434,9 @@ GitHub が示した秒を切り詰めない理由: 期限の時刻に起動し�
 | `land`（`_start_unit` の中） | 同上 | 変更 | 変えない | 打ち直しのとき、回の保存先の `merge.json` から `RetryNote` を作り、`remerge` に渡す |
 | `RetryNote` | `plugins/ndf/src/ndf/progress/units_flow.py` | 新設 | `NamedTuple(kind: str, detail: str, retry_at: float, since: float)` | 起動し直した後の打ち直しに渡す、保存済みの停止理由・打ち直しの時刻・再試行を始めた時刻 |
 | `_ci_budget` | 同上 | 新設 | `(ctx: Context) -> float` | スプリントで有効な `ci_budget` の秒（`ctx.run.overrides` にあればその値、無ければ `params.json` の既定）。`_watching` と `merge_unit` が使う |
-| `_start_unit` の中の `merge` | 同上 | 変更 | 変えない | `Queued` と同じく、`MergeRetry` にも打ち直しの `Ticket` を付けて上げ直す |
+| `_start_unit` の中の `merge` | 同上 | 変更 | 変えない | `Queued` と同じく、`MergeRetry` にも打ち直しの `Ticket` を付けて上げ直す。`Ticket.retry_after` には `MergeRetry` の `retry_after`（`ndf ci merge` が返した秒）を入れる |
 | `MergeRetry` | `plugins/ndf/src/ndf/progress/units_flow.py` | 新設 | `class MergeRetry(UnitsStopped)`（項目 `ticket: units_queue.Ticket`。`kind` は `checks_pending` か `infra_wait`） | 時刻を置いてマージだけを打ち直すユニット（Draft を外した後のチェックの待ちと、Draft の解除・解除の後の読み取りの一時的な失敗） |
-| `remerge` | 同上 | 変更 | 引数 `retry: Optional[RetryNote] = None` を足す | PR を読む前に `retry.retry_at` を見る。まだ来ていなければ、PR を読まず `ndf ci merge` も打たずに、元の `Ticket` と `retry.kind`・`retry.detail`、残りの秒を付けた `MergeRetry` を上げる。`ticket.resend()` が上げた `MergeRetry` は `Unconfirmed` に包まずにそのまま上げる |
+| `remerge` | 同上 | 変更 | 引数 `retry: Optional[RetryNote] = None` を足す | PR を読む前に `retry.retry_at` を見る。まだ来ていなければ、PR を読まず `ndf ci merge` も打たずに、`retry.kind`・`retry.detail` と、残りの秒を `retry_after` に入れた `Ticket`（元の `Ticket` の `_replace`）を付けた `MergeRetry` を上げる。`ticket.resend()` が上げた `MergeRetry` は `Unconfirmed` に包まずにそのまま上げる |
 | `WAIT_KINDS` | 同上 | 変更 | `("infra_wait", MERGE_QUEUE_PENDING, CHECKS_PENDING)` | 打ち直しで続く停止理由に `checks_pending` を足す |
 | `_Flow.settle` | 同上 | 変更 | 変えない | `MergeRetry`（`checks_pending` と `infra_wait` のどちらも）を受けたら `board.add_pending` へ載せる |
 | `_Flow.poll` | 同上 | 変更 | 変えない | 打ち直しの時刻が来たチェックの待ちを一覧から外し、`settle(key, ticket.resend)` で打ち直す。キューの待ちの読み取りとは別に、時刻だけで決める |
@@ -463,7 +465,7 @@ GitHub が示した秒を切り詰めない理由: 期限の時刻に起動し�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `merge_unit` | `ndf ci merge` の引数に `--ready` と回の保存先、`--ready-budget` とスプリントで有効な `ci_budget` の秒（`ctx.run.overrides` で変えた値）が入る | 上書きが無ければ `params.json` の既定の秒 | 結果が `checks_pending` か `retry_after` 付きの `infra_wait` で `MergeRetry`（`Queued` でない）を上げ、`merge.json` に `kind`・`detail`・`retry_at`・`retry_since` が書かれる。2 回目以降は `retry_since` を引き継ぐ。解除の記録の無い `infra_wait` が続き、`retry_at` が `retry_since`＋`ci_budget` 以降になると、`MergeRetry` を上げず `UnitsStopped` で止まる（差し替えた時計）。`retry_after` の無い `infra_wait` は今と同じ `UnitsStopped` |
-| `remerge` | `RetryNote.retry_at` を過ぎていれば、今と同じく PR を読んで `ticket.resend()` を打つ | `retry_at` ちょうどで打つ。`RetryNote` が無ければ今と同じ | `retry_at` の前（差し替えた時計）では、PR を読む `read` の呼び出しも `ndf ci merge` も 0 回で、元の `Ticket`・保存した `kind`・`detail`・残りの秒を持つ `MergeRetry` を上げる。`ticket.resend()` の `MergeRetry` が `Unconfirmed` に包まれない |
+| `remerge` | `RetryNote.retry_at` を過ぎていれば、今と同じく PR を読んで `ticket.resend()` を打つ | `retry_at` ちょうどで打つ。`RetryNote` が無ければ今と同じ | `retry_at` の前（差し替えた時計）では、PR を読む `read` の呼び出しも `ndf ci merge` も 0 回で、保存した `kind`・`detail` と、`retry_after` が残りの秒の `Ticket` を持つ `MergeRetry` を上げる。その `MergeRetry` を `_Flow.settle` が受けると、`add_pending` が載せる打ち直しの時刻が `RetryNote.retry_at` と一致する（方針の最初の間隔にならない）。`ticket.resend()` の `MergeRetry` が `Unconfirmed` に包まれない |
 | `land`（打ち直し） | 回の保存先の `merge.json` の値で `RetryNote` を作って `remerge` に渡す（`Ticket.record` の `queue.json` は読まない） | `merge.json` に `retry_at` が無ければ `RetryNote` は None | — |
 | `_Flow`（待ちとほかのユニット） | チェックの待ちの間に別のユニットの起動とマージが進み、`retry_after` 秒の後（差し替えた時計）に同じ `--ready` で打ち直す。`retry_after` 付きの `infra_wait` も同じく、工程を起動し直さずに `retry_after` 秒の後に打ち直す | 打ち直しの時刻ちょうどで打ち直す | チェックの待ちを `units_queue.action` で扱うと「キューから外れた」で失敗になるので、その経路を通らないことを確かめる |
 | `Board.due_pending` | 時刻が来たキーだけを返して一覧から外す | 時刻の前は空 | — |
