@@ -29,6 +29,7 @@
 | `plugins/ndf/src/ndf/core/route/fill.py`（新設） | 準備のリファクタリングで、`route/__init__.py` の差し込みを埋める関数を移す先 |
 | `plugins/ndf/src/ndf/progress/plan_failures.py`（新設） | 準備のリファクタリングで、`invoke.py` のプランを組むときの例外の分け方を移す先 |
 | `plugins/ndf/tests/progress/test_invoke_relaunch.py`（新設） | 打ち直しの組み直しのテストを置く先。`test_invoke.py` は今 976 行で、足すと行数の上限を超える |
+| `plugins/ndf/tests/route/test_cli.py`・`plugins/ndf/tests/progress/test_invoke_template_values.py` | `review_launch` を直接呼ぶ既存のテスト。Task 5 で第 4 引数（`pr_base`）を必須にするため、呼び方を直す |
 | `plugins/ndf/tests/domains/crossreview/test_crossreview_pick_pr.py`（新設） | `ndf cross-review run` の PR の選択のテストを置く先。`test_crossreview_run.py` は今 968 行で、足すと行数の上限を超える |
 
 ## タスク分解
@@ -70,8 +71,13 @@
 
 ### Task 5: 既定の起動を `--pr-base` で打つように切り替える
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/refactor_values.py`、`plugins/ndf/tests/route/test_refactor_gate.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/test_invoke.py`、`plugins/ndf/tests/progress/test_invoke_refactor.py`
-- **変更内容:** 詳細設計書の「既定の起動の組み立て」のとおり、`review_launch`・`refactor_launch` を変える。`REFACTOR_WITH_SCOPE` を足し、`REVIEW_WITH_PR`・`REFACTOR_WITH_PR` を消す。`route` に `review_pr_base` を足して `_review_value` から渡す。`refactor_values._default_launch` がマージ先を渡す。`test_invoke.py` は既定のレビューの起動の並びの期待値を書き換えるだけにし、行を増やさない
+- **対象ファイル:** `plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/refactor_values.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/recover.py`、`plugins/ndf/tests/route/test_refactor_gate.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/route/test_cli.py`、`plugins/ndf/tests/progress/test_invoke.py`、`plugins/ndf/tests/progress/test_invoke_template_values.py`、`plugins/ndf/tests/progress/test_invoke_refactor.py`、`plugins/ndf/tests/progress/test_recover.py`
+- **変更内容:** 詳細設計書の「既定の起動の組み立て」のとおり、次のように変える。`review_launch` の第 4 引数（`pr_base`）を必須にするので、同じ単位で既存の呼び手と、直接呼ぶテストをすべて直す。前のバージョンの形の見分けと組み直しは Task 6 に置く
+  - `review_launch`・`refactor_launch` を変える。`REFACTOR_WITH_SCOPE` を足す
+  - 旧い台本の定数 `REVIEW_WITH_PR`・`REFACTOR_WITH_PR` は消さずに、本文を変えないまま `LEGACY_REVIEW_WITH_PR`・`LEGACY_REFACTOR_WITH_PR` へ改名して残す。Task 6 が前のバージョンの起動を見分ける目印に使う（詳細設計書の「内部のデータと定数」）。改名はこの Task だけで行う
+  - `route` に `review_pr_base` を足して `_review_value` から渡す。`refactor_values._default_launch` がマージ先を渡す
+  - 既存の呼び手を直す。`invoke._fill_review` は `review_pr_base(values)` を `pr_base` に渡す。`recover.is_default_review` は、今の既定の形の目印に `_PR_BASE` を足して `review_launch` を呼ぶ
+  - `review_launch` を直接呼ぶテスト（`test_cli.py`・`test_invoke_template_values.py`・`test_recover.py`・`test_invoke.py`・`test_templates.py`）と、`refactor_launch` を直接呼ぶテスト（`test_invoke_refactor.py`・`test_templates.py`）の呼び方を直す。`test_invoke.py` は既定のレビューの起動の並びの期待値を書き換えるだけにし、行を増やさない
 - **満たす受け入れ条件:** 1・2・6
 - **進め方:** 条件 6 のテストを先に書く → 起動の組み立てを変えて通す → 既存の起動の並びのテストを今の形へ直す → 整理。条件 6 は、PR を作るステップの `--base` とレビューの `--pr-base` が、設定 `sprint.doc_prs` の 2 つの値のどちらでも同じになることである
 
@@ -79,9 +85,9 @@
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/recover.py`、`plugins/ndf/tests/progress/test_invoke_relaunch.py`（新設）、`plugins/ndf/tests/progress/test_recover.py`、`plugins/ndf/tests/progress/test_invoke_refactor.py`
 - **変更内容:** 詳細設計書の「前のバージョンの起動の組み直し」のとおり、次の 3 つを変える。打ち直しの組み直しのテストは、`test_invoke.py` が上限に近いため新しいファイルに置く
-  - `launch_scripts` に `LegacyLaunch`・`legacy_review`・`legacy_refactor` を足し、旧い台本の定数を `LEGACY_*` へ改名する
-  - `invoke` に `_relaunched`・`launch_configured` を足し、`_prepared`・`_fill_review` を変える
-  - `recover` の `is_default_review`・`launched_by_default` を変える
+  - `launch_scripts` に `LegacyLaunch`・`legacy_review`・`legacy_refactor` を足す。目印には、Task 5 が改名して残した `LEGACY_REVIEW_WITH_PR`・`LEGACY_REFACTOR_WITH_PR` を使う
+  - `invoke` に `_relaunched`・`launch_configured` を足し、`_prepared` を変える。`_fill_review` は、組み直しで `by_default=True` を通す呼び方に合わせる（`pr_base` を渡す直しは Task 5 で済んでいる）
+  - `recover` の `is_default_review` に前のバージョンの形（`legacy_review`）の見分けを足し、`launched_by_default` を変える
 - **満たす受け入れ条件:** 1・2
 - **進め方:** 設計書のテスト設計の「1・2（版上げの前に保存した起動）」のテストを先に書く。保存した起動をそのまま使って落ちることを確かめる → 組み直しを実装して通す → 区分の引き継ぎと、設定に書いた同じ形の起動を組み直さないテストを足す → 整理
 
@@ -124,7 +130,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（準備のリファクタリング） | `route/__init__.py` の差し込みを埋める関数を `fill.py` へ、`invoke.py` の例外の分け方を `plan_failures.py` へ移す（Task 1） | 測った値: `route/__init__.py` 1,000 行・`invoke.py` 940 行・`crossreview/cli.py` 949 行・`recover.py` 677 行・`launch_scripts.py` 127 行・`refactor_values.py` 113 行・`crossrefactor/cli.py` 301 行・`final_gate.py` 188 行。`route/__init__.py` と `invoke.py` は、この課題の差分を足すと行数の上限（1,000 行）を超える。同じファイルを触るタスクの割合は 7 つのうち 4 つ（`launch_scripts.py` を Task 5・6、`route/__init__.py` を Task 1・5、`invoke.py` を Task 1・6、`test_invoke_refactor.py` を Task 5・6）。既存のテストは `test_invoke.py` 67 件・`test_recover.py` 50 件・`test_templates.py` 52 件・`test_crossreview_run.py` 42 件・`test_refactor_gate.py` 8 件・`test_refactor_cli.py` 8 件・`test_gate_and_probe.py` 16 件・`test_invoke_refactor.py` 12 件 |
+| 実装の前（準備のリファクタリング） | `route/__init__.py` の差し込みを埋める関数を `fill.py` へ、`invoke.py` の例外の分け方を `plan_failures.py` へ移す（Task 1） | 測った値: `route/__init__.py` 1,000 行・`invoke.py` 940 行・`crossreview/cli.py` 949 行・`recover.py` 677 行・`launch_scripts.py` 127 行・`refactor_values.py` 113 行・`crossrefactor/cli.py` 301 行・`final_gate.py` 188 行。`route/__init__.py` と `invoke.py` は、この課題の差分を足すと行数の上限（1,000 行）を超える。同じファイルを触るタスクの割合は 7 つのうち 4 つ（`launch_scripts.py` を Task 5・6、`route/__init__.py` を Task 1・5、`invoke.py` を Task 1・5・6、`recover.py` と `test_recover.py` を Task 5・6、`test_invoke_refactor.py` を Task 5・6）。既存のテストは `test_invoke.py` 67 件・`test_recover.py` 50 件・`test_templates.py` 52 件・`test_crossreview_run.py` 42 件・`test_refactor_gate.py` 8 件・`test_refactor_cli.py` 8 件・`test_gate_and_probe.py` 16 件・`test_invoke_refactor.py` 12 件 |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | 2 つのコマンドの `_picked_pr`（`crossrefactor/cli.py` と `crossreview/cli.py`）、`final_gate.py`（この課題の `run_gate` と #5335 の `GateStopped`）、`test_invoke_refactor.py`（この課題と #4634 が足すテスト） | 2 つの単位が同じ形の処理を別のファイルに置く。同じスプリントの別の課題の単位が同じファイルを変える。単位をまたいだ重複を見る |
 
@@ -134,7 +140,7 @@
 | --- | --- |
 | `crossreview/cli.py` は 949 行で、`_picked_pr` と `cmd_run` の直しが 50 行を超えると上限に届く | 選ぶ判断は `sprint_pr.pick` に置き、`_picked_pr` は結果を `precondition` の結果 JSON へ直すだけにする。超えたら Task 4 の中で `cmd_run` の周りの責務のまとまりを別のファイルへ移し、理由を単位の PR に書く |
 | `test_invoke.py` は 976 行で、Task 5 の期待値の書き換えで行が増えると上限に届く | 新しいテストは `test_invoke_relaunch.py` に置き、`test_invoke.py` は書き換えだけにする |
-| 既定の起動の並びが変わると、並びの形で既定の起動を見分ける `recover.py` が、Task 5 の後で Task 6 の前の間だけ今の形を設定の起動と取り違える | Task 6 は Task 5 の直後に流す（単位の依存）。Task 5 の単位で `recover.py` の今の形の見分けが壊れるなら、その見分けの直しだけを Task 5 へ繰り上げる |
+| 既定の起動の並びが変わると、並びの形で既定の起動を見分ける `recover.py` が、Task 5 の後で Task 6 の前の間だけ、前のバージョンの形を設定の起動と取り違える | 今の形の見分けは Task 5 で直すので、Task 5 の後に組んだ起動は取り違えない。前のバージョンの形の見分けは Task 6 で足し、Task 6 は Task 5 の直後に流す（単位の依存）。どちらの単位もスプリントブランチへマージされ、スプリントの PR で一緒にリリースされるので、利用者が間の状態を使うことは無い |
 
 ## 完了の定義
 
