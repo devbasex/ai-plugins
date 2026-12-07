@@ -465,27 +465,46 @@ def _stopped_while_updating(w, tmp_path, monkeypatch) -> None:
     _stopped_after_moving_the_branch(w, monkeypatch)
 
 
-def test_a_stopped_sync_that_updates_an_existing_document_is_finished(world, tmp_path, monkeypatch):
-    # 索引と worktree には前の計画が残る
+def test_a_document_left_before_the_sync_is_kept_and_the_command_is_shown(world, tmp_path, monkeypatch):
+    # 索引と worktree には前の計画が残る。worktree の既存のファイルは上書きせず、パスと打つコマンドを示して止まる
     _stopped_while_updating(world, tmp_path, monkeypatch)
-    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == "# 前の実装計画\n"
 
     out = _sync(world)
 
-    assert out["status"] == "ok", out
+    assert out["status"] == "stopped" and _kind(out) == "precondition", out
+    assert f"git checkout HEAD -- {NEW_PLAN}" in out["summary"]
+    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == "# 前の実装計画\n"
+    # 示したコマンドの後は、続きを反映して送る
+    _sh(world.work, "checkout", "HEAD", "--", NEW_PLAN)
+    assert _sync(world)["status"] == "ok"
     _delivered(world)
-    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == DOCS[PLAN]
 
 
-def test_a_document_checked_out_with_crlf_is_not_counted_as_an_edit(world, tmp_path, monkeypatch):
+def test_a_line_ending_change_after_the_stop_is_not_overwritten(world, tmp_path, monkeypatch):
+    # 改行を変換する作業場所で、中断後に利用者が CRLF を LF に変えた。前の blob とバイト列が同じでも上書きしない
     _stopped_while_updating(world, tmp_path, monkeypatch)
     _sh(world.work, "config", "core.autocrlf", "true")
-    (world.work / NEW_PLAN).write_bytes("# 前の実装計画\r\n".encode("utf-8"))
+    (world.work / NEW_PLAN).write_bytes("# 前の実装計画\n".encode("utf-8"))
 
     out = _sync(world)
 
-    assert out["status"] == "ok", out
+    assert out["status"] == "stopped" and _kind(out) == "precondition", out
+    assert (world.work / NEW_PLAN).read_bytes() == "# 前の実装計画\n".encode("utf-8")
+
+
+def test_a_file_with_the_approved_bytes_is_kept_as_it_is(world, tmp_path, monkeypatch):
+    # 承認した blob と同じバイト列のファイルは書き直さず（改行も変えず）、索引だけを合わせる。比べるのに Git を起動しない
+    _stopped_while_updating(world, tmp_path, monkeypatch)
+    _sh(world.work, "config", "core.autocrlf", "true")
+    (world.work / NEW_PLAN).write_bytes(DOCS[PLAN].encode("utf-8"))
+    calls: list[tuple[str, ...]] = []
+    real = Git.run_bytes
+    monkeypatch.setattr(Git, "run_bytes", lambda self, *a, **kw: calls.append(a) or real(self, *a, **kw))
+
+    assert _sync(world)["status"] == "ok"
     _delivered(world)
+    assert (world.work / NEW_PLAN).read_bytes() == DOCS[PLAN].encode("utf-8")
+    assert not any(args[:1] in (("cat-file",), ("hash-object",)) for args in calls)
 
 
 def test_an_edit_that_a_clean_filter_drops_is_not_put_back(world, tmp_path, monkeypatch):
@@ -521,17 +540,6 @@ def test_a_fifo_placed_at_a_new_document_is_not_replaced(world, monkeypatch):
 
     assert out["status"] == "stopped" and _kind(out) == "precondition", out
     assert not (world.work / NEW_PLAN).is_file()
-
-
-def test_documents_that_match_as_they_are_are_not_read_through_git_again(world, tmp_path, monkeypatch):
-    # 生のバイト列で比べて一致するときは、取り出す中身を Git に読ませない
-    _stopped_while_updating(world, tmp_path, monkeypatch)
-    calls: list[tuple[str, ...]] = []
-    real = Git.run_bytes
-    monkeypatch.setattr(Git, "run_bytes", lambda self, *a, **kw: calls.append(a) or real(self, *a, **kw))
-
-    assert _sync(world)["status"] == "ok"
-    assert not any(args[:1] == ("cat-file",) for args in calls)
 
 
 def test_a_merge_in_progress_stops_before_the_paths_are_put_back(world, monkeypatch):

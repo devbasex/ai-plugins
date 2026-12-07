@@ -347,13 +347,17 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
     """`_commit_moved` が手元の HEAD を進めた後、索引と worktree をそろえる前に中断した跡なら、そろえて True を返す。
 
     跡とみなすのは、`_commit_moved` が HEAD を進める前に保存した記録（`pending`）があり、その進めた先が今の手元の HEAD で、
-    手元の HEAD がすべての反映先で承認した中身を持つときだけである（記録が無ければ、利用者が意図して消した・変えた文書を
-    戻さない）。HEAD を進めた後の取り出しは worktree のファイルを書き、最後に索引をまとめて書くので、中断で残り得るのは、
-    索引が進める前のままで、worktree の各ファイルが進める前か進めた後に取り出した状態の組だけである（`_as_checked_out`）。
-    それ以外の組（未解決の競合のステージを含む）は利用者の変更なので、そろえずに False を返す（呼び出し元が止まる）。
-    git の起動は、中断の跡があるときだけ、進める前のツリーの一覧・索引の読み出し・そろえる取り出しの 3 回である。
-    生のバイト列で比べられない文書（改行を変換して取り出したものなど）があるときだけ、その文書の候補ごとに、取り出す中身の
-    読み出しを 1 回ずつ足す。
+    手元の HEAD がすべての反映先で承認した中身を持ち、未コミットに見えるパスの索引が進める前のまま（進める前に無ければ
+    索引にも無い。未解決の競合のステージも無い）のときだけである。それ以外は False を返す（呼び出し元が止まる）。
+
+    跡でも、worktree に既にあるファイルは上書きしない。改行の変換や clean フィルターがあると、取り出した状態と利用者の
+    編集をバイト列から見分けられず、上書きすると編集が Git から戻せなくなるためである。
+    - ファイルが無く、進める前にも無かったパス: 失うものが無いので取り出す
+    - 承認した blob とバイト列と実行ビットが同じ通常ファイル: worktree はそのままにし、索引だけを HEAD に合わせる
+    - それ以外（進める前の中身のまま・利用者の編集・通常ファイルでないもの）: 残して、パスと次に打つコマンドを示して止まる
+
+    git の起動は、中断の跡があるときだけ、進める前のツリーの一覧・索引の読み出しと、そろえる処理の 2 回以下である。
+    文書の数によらない（中身はプロセスの中で blob の id にして比べる）。
     """
     held = plan_files.read_json(s.saved)
     pending = (
@@ -376,51 +380,38 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
     # 索引は進める前のまま（進める前に無ければ索引にも無い）でなければならない
     if any(staged.get(path) != ((before[path][0], before[path][2]) if path in before else None) for path in dirty):
         return False
-    states = {path: [(local, approved[path]), *([(str(pending["from"]), before[path])] if path in before else [])] for path in dirty}
-    if not _as_checked_out(s, states):
-        return False
-    s.git.checkout_paths(local, list(dirty))
+    absent, same, kept = _sorted_paths(s, dirty, approved, before)
+    if kept:
+        listed = " ".join(kept)
+        raise _Stop(
+            "precondition",
+            f"同期が中断した後の {', '.join(kept)} は承認した中身と違うので、上書きせずに残した。承認した中身にするなら"
+            f" `git checkout HEAD -- {listed}` を、手元の内容を残すなら別の場所へ移してから、同期をもう一度実行する",
+        )
+    if same:
+        s.git.run("reset", "-q", local, "--", *same)
+    if absent:
+        s.git.checkout_paths(local, absent)
     return True
 
 
-def _as_checked_out(s: _Sync, states: Mapping[str, Sequence[tuple[str, tuple[str, str, str]]]]) -> bool:
-    """各パスの worktree が、`states`（パスごとの（コミット, 項目）の候補）のどれかを取り出したそのままの状態か。
-
-    ファイルが無いのは、候補が進めた後の 1 つだけ（進める前に無かった）ときに限る。あれば通常ファイルで、実行ビットが候補の
-    モードと同じで、中身が候補の blob とすべてのバイトが同じでなければならない。生のバイト列が blob と違うときは、Git がその
-    パスへ取り出す中身（改行の変換・smudge フィルターを当てたもの）とすべてのバイトを比べる。利用者のファイルの側には変換を
-    当てないので、clean フィルターが捨てる編集（行末の空白など）を同じ内容とみなさない。
-    """
-    later: list[tuple[str, bytes, list[str]]] = []
-    for path, candidates in states.items():
+def _sorted_paths(
+    s: _Sync, dirty: Sequence[str], approved: Mapping[str, tuple[str, str, str]], before: Mapping[str, tuple[str, str, str]]
+) -> tuple[list[str], list[str], list[str]]:
+    """`dirty` を（取り出すパス, 索引だけを合わせるパス, 残して止まるパス）に分ける（`_resume_moved` の 3 つの場合）。"""
+    absent: list[str] = []
+    same: list[str] = []
+    kept: list[str] = []
+    for path in dirty:
         try:
             st = os.lstat(s.root / path)
         except FileNotFoundError:
-            # 無いのは、進める前に無かった文書を取り出す前の状態に限る
-            if len(candidates) > 1:
-                return False
+            (absent if path not in before else kept).append(path)
             continue
-        if not stat.S_ISREG(st.st_mode):
-            return False
-        executable = bool(st.st_mode & 0o111)
-        shapes = [(commit, entry) for commit, entry in candidates if (entry[0] == "100755") == executable]
-        data = (s.root / path).read_bytes()
-        if not shapes:
-            return False
-        if not any(_blob_id(data, len(entry[2])) == entry[2] for _, entry in shapes):
-            later.append((path, data, [f"{entry[2]} {path}" for _, entry in shapes]))
-    return all(any(_checked_out(s, name) == data for name in names) for _, data, names in later)
-
-
-def _checked_out(s: _Sync, name: str) -> bytes:
-    """`<blob の id> <パス>` の blob を、Git がそのパスへ取り出す中身（改行の変換・smudge フィルターを当てたもの）。
-
-    `cat-file --filters --path` を 1 件ずつ打つ。`--batch --filters` は見出しの大きさが変換の前の値で、変換した中身を
-    切り分けられないためである。生のバイト列で一致しない文書（変換して取り出したもの）があるときだけ打つ。改行を変えずに
-    比べるため、標準出力はバイト列のまま読む。blob はどれも手元のツリーの一覧から得たものなので、読めなければ止まる。
-    """
-    oid, _, path = name.partition(" ")
-    return s.git.run_bytes("cat-file", "--filters", f"--path={path}", oid)
+        mode, _, oid = approved[path]
+        regular = stat.S_ISREG(st.st_mode) and bool(st.st_mode & 0o111) == (mode == "100755")
+        (same if regular and _blob_id((s.root / path).read_bytes(), len(oid)) == oid else kept).append(path)
+    return absent, same, kept
 
 
 def _blob_id(data: bytes, length: int) -> str:
