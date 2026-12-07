@@ -231,7 +231,9 @@ def _recover_aside(root: Path, row: Aside) -> None:
         if got is None:
             return
         if got is False:
-            raise MigrateError("precondition", f"退避先 {target.path_of(aside)} が通常のファイルでない。確かめて片付けてからもう一度実行する")
+            raise MigrateError(
+                "precondition", f"退避先 {target.path_of(aside)} が通常のファイルでない。確かめて片付けてからもう一度実行する"
+            )
         occupied = _entry_exists(parent, target.name)
         if occupied and hashlib.sha256(got[1]).hexdigest() == sha:
             _drop(parent, aside)  # 照らした元の中身のまま。元のパスにはそれより新しいファイルがある
