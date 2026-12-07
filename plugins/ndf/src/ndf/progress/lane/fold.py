@@ -265,15 +265,12 @@ def _fold_progress_event(view: PlanView, ev: model.Event) -> PlanView:
 def _fold_plan_event(view: PlanView, ev: model.Event) -> PlanView:
     d = ev.draft
     body, key = d.payload, d.row_key
-    if d.kind == "lane_added":
-        added = replace(view, lanes={**view.lanes, key: _spec(key, body)})
-        return _scope_change(added, ev.seq, key, body)
-    if d.kind == LANE_CHANGED:
-        if key == PLAN_ROW:
+    if d.kind in ("lane_added", LANE_CHANGED):
+        if d.kind == LANE_CHANGED and key == PLAN_ROW:
             # 計画の上限の変更の事象（11.0.13 までの max_lanes・max_plans。#3989 で廃止）は計画の状態を変えない
             return view
-        changed = replace(view, lanes={**view.lanes, key: _changed_spec(view.lanes[key], body)})
-        return _scope_change(changed, ev.seq, key, body)
+        spec = _spec(key, body) if d.kind == "lane_added" else _changed_spec(view.lanes[key], body)
+        return _scope_change(replace(view, lanes={**view.lanes, key: spec}), ev.seq, key, body)
     if d.kind == TOUCHES_FOUND:
         return _fold_touches(view, ev)
     if d.kind == TOUCHES_RETRY:
