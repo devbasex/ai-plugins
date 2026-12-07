@@ -239,7 +239,7 @@ def _cmd_set(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str,
     """1 本のレーン（位置引数）か、複数のレーンの変更のファイル（`--from`。#5299）。引数とファイルは `_read_changes` が先に読む。"""
     items = a.lane_changes
     pid = _pid(conn, repo, a.plan)
-    change_lanes(conn, pid, items, a.reason, a.request, Changing(quote=a.from_file is None, merge=a.merge_source))
+    change_lanes(conn, pid, items, a.reason, a.request, how=Changing(quote=a.from_file is None, merge=a.merge_source))
     if a.from_file is None:
         return _ok(f"計画 {a.plan} のレーン {a.lane} を変えた", changes=items[0][1])
     return _ok(f"計画 {a.plan} のレーン {'・'.join(n for n, _ in items)} を変えた", changes=dict(items))

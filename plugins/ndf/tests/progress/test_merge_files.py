@@ -223,7 +223,7 @@ def test_create_plan_syncs_the_list_before_it_returns(opened):
 def test_the_command_syncs_after_the_lock_and_before_the_change_reads_the_plan(opened):
     pid = _plan(opened)
     with store.transaction(opened) as conn:
-        plan.change_lanes(conn, pid, [("a", {"touches": ["src/a2"]})], "触る場所", plan.Changing(merge=MergeSource(_read(THE_SIX))))
+        plan.change_lanes(conn, pid, [("a", {"touches": ["src/a2"]})], "触る場所", how=plan.Changing(merge=MergeSource(_read(THE_SIX))))
     kinds = _kinds(opened, pid)
     assert kinds.index(lane.MERGE_FILES_SET) < kinds.index("lane_changed")
     assert _view(opened, pid).merge_files.lines == THE_SIX
@@ -233,7 +233,7 @@ def test_a_refused_change_leaves_no_synced_list(opened, refused):
     pid = _plan(opened)
 
     def refuse(conn):
-        plan.change_lanes(conn, pid, [("a", {"after": ["nothing"]})], "断る", plan.Changing(merge=MergeSource(_read(THE_SIX))))
+        plan.change_lanes(conn, pid, [("a", {"after": ["nothing"]})], "断る", how=plan.Changing(merge=MergeSource(_read(THE_SIX))))
 
     assert "nothing" in refused(opened, refuse) and lane.MERGE_FILES_SET not in _kinds(opened, pid)
 
