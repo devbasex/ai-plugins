@@ -425,7 +425,11 @@ def _add_cleanup_parser(issues: Any) -> None:
         "退避した文書を完全に削除する。--list とは一緒に渡さない",
     )
     target = c.add_mutually_exclusive_group()
-    machine = target.add_argument(cli.MACHINE, help="--purge と一緒に渡す（--due とどちらか一方）。このスプリントの一覧だけを扱う")
+    machine = target.add_argument(
+        cli.MACHINE,
+        help="--purge と一緒に渡す（--due とどちらか一方）。--with-retries を省くと、指定したスプリントの一覧だけを扱う。"
+        "付けると、ほかの完了・中止済みスプリントで一時的に確かめられなかった行も確かめ直す",
+    )
     due = target.add_argument(
         "--due", action="store_true", help="--purge と一緒に渡す（--machine とどちらか一方）。続きの必要な一覧をすべて扱う"
     )
@@ -436,8 +440,8 @@ def _add_cleanup_parser(issues: Any) -> None:
     retries = c.add_argument(
         WITH_RETRIES,
         action="store_true",
-        help="--purge --machine と一緒にだけ渡せる。ほかの終わったスプリントの、一時的に確かめられなかった行も確かめ直す"
-        "（完了・中止の後の削除と同じ対象）",
+        help="--purge --machine と一緒にだけ渡せる。指定したスプリントの一覧に加え、ほかの完了・中止済みスプリントで一時的に"
+        "確かめられなかった行も確かめ直す（完了・中止の後の削除と同じ対象）",
     )
     # 引数のスキーマ: --list か --purge のどちらか 1 つ、かつ --list・--machine・--due のどれか 1 つ（--purge には対象が 1 つ必要）
     purge.ndf_one_of = ("--list", "--purge")

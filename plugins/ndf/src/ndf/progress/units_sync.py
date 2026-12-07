@@ -426,7 +426,9 @@ def _link_known(s: _Sync, commit: str, sources: Sequence[tuple[str, str]]) -> se
     docs = command.issue_docs
     prefix = f"{issue_docs.folder()}/"
     targets = {t for src, text in sources for t in docs.link_targets(src, text)} if docs is not None else set()
-    outside = {t for t in targets - known if not t.startswith(prefix)}
+    # リポジトリのルート（`.`）は読まない。pathspec の `.` はツリーの全体に当たり、`migrate` もルートを指すリンクを書き換えない
+    # （既知のパスはファイルと途中のディレクトリだけで、`.` を含まない）ので、読んでも判定は変わらない
+    outside = {t for t in targets - known if t != "." and not t.startswith(prefix)}
     s.outside.update(outside)
     return known | _tree_names(s, commit, outside)
 
@@ -501,7 +503,7 @@ def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tu
     # 見るので、旧いパスを消すと承認していない中身を消しうる）。中身によらず衝突にし、利用者が片方を選ぶ（`_both_forms`）
     both = [doc for doc in files if doc.source != doc.dest and doc.source in mine and doc.dest in mine]
     if both:
-        raise _Stop("base_conflict", _both_forms(s.branch, both))
+        raise _Stop("base_conflict", _both_forms(s, both, local))
     # 三者は新しい配置に写して比べる（旧い形の基点にある文書を移した手元の HEAD と、移行で直した相対リンクを独立した編集に数えない）
     approved, ours = _layout_view(s, s.head, files), _layout_view(s, local, files)
     base = _layout_view(s, s.git.merge_base(local, s.head), files)
@@ -517,19 +519,45 @@ def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tu
     return tip, local, checked
 
 
-def _both_forms(branch: str, both: Sequence[_Doc]) -> str:
+def _both_forms(s: _Sync, both: Sequence[_Doc], local: str) -> str:
     """手元に同じ文書の旧い形と新しい形のパスが両方あるときの停止理由と、復旧の手順。
 
     同期が送るのは、移行のコミットと承認した文書の反映のコミットだけである。利用者が選んだ中身で旧いパスを消すコミットは、
-    同期では確かめようがないので、利用者が自分で送り先へ push してから同期をもう一度実行する。旧いパスの中身は、そのコミットの
-    親に残るので失われない。"""
+    同期では確かめようがないので、利用者が自分で送り先へ push してから同期をもう一度実行する。再実行の三者の比べ
+    （`_tip_after_checks`）は、新しい形のパスの中身が承認した写しか共通の祖先の写しと同じときだけ通る。そこで、承認した本文を
+    残す手順（両方のパスを共通の祖先の状態へ戻し、反映は同期に任せる）と、別の本文を残す手順（承認を取り直す）を分けて示す。
+    コミットは対象のパスに限り（ほかのステージ済みの変更をコミットに含めない）、送る前に送り先に未到達のコミットを確かめさせる
+    （push は手元の HEAD までの未到達の祖先もすべて送る）。旧いパスの中身は、そのコミットの親に残るので失われない。
+    この関数は止まるときだけ呼ばれ、共通の祖先とその一覧を読む git の起動もそのときだけである。"""
+    base = s.git.merge_base(local, s.head)
+    there = _issue_listing(s, base)
     pairs = "、".join(f"{doc.source}（旧い形）と {doc.dest}（新しい形）" for doc in both)
+    paths = [p for doc in both for p in (doc.source, doc.dest)]
+    kept, absent = [p for p in paths if p in there], [p for p in paths if p not in there]
+    back = " と ".join(
+        f"`{cmd}`"
+        for cmd in (
+            f"git checkout {base} -- {shlex.join(kept)}" if kept else "",
+            f"git rm -q -- {shlex.join(absent)}" if absent else "",
+        )
+        if cmd
+    )
     olds = shlex.join(doc.source for doc in both)
+    url, ref = shlex.quote(mask_urls(s.url)), shlex.quote(f"refs/heads/{s.branch}")
+    commit = f"git commit -m '同じ文書の旧い形と新しい形を 1 つにする' -- {shlex.join(paths)}"
     return (
-        f"{branch} の手元に、同じ文書の旧い形のパスと新しい形のパスが両方ある: {pairs}。同期はどちらの中身を残すかを決められないので止めた。"
-        "どちらを残すかを人に確かめ、残す中身を新しい形のパスに置き、旧い形のパスを消すコミットを作る"
-        f"（例: `git rm -q -- {olds}` の後に `git commit`）。同期は利用者が作ったコミットを送らないので、そのコミットを"
-        f"`git push` で送り先の {branch} へ送ってから、同期をもう一度実行する。消した旧い形の中身は、"
+        f"{s.branch} の手元に、同じ文書の旧い形のパスと新しい形のパスが両方ある: {pairs}。同期はどちらの中身を残すかを決められないので止めた。"
+        f"同期を続けられるのは、新しい形のパスの中身が、承認した本文（承認した HEAD {s.head}）か、手元の HEAD との共通の祖先 {base} の"
+        "本文と同じときだけである。どちらを残すかを人に確かめ、次のどちらかの手順で直す。"
+        f"(1) 承認した本文を残す: {back} で両方のパスを共通の祖先の状態へ戻す。承認した本文は、もう一度実行した同期が新しい形のパスへ反映する。"
+        "(2) 別の本文（手元の旧い形の編集など）を残す: 残す中身を新しい形のパスに置き、"
+        f"`git rm -q -- {olds}` で旧い形のパスを消す。その本文を設計の PR に入れて設計の承認を取り直す。"
+        "承認を取り直さないと、その本文は承認した本文とも共通の祖先の本文とも違うので、もう一度実行しても衝突で止まる。"
+        f"どちらの手順でも、コミットは対象のパスだけに限る（`{commit}`。引数の無い `git commit` は、ほかのステージ済みの変更もコミットに含める）。"
+        f"送り先は、同期が確かめた {mask_urls(s.url)} の {s.branch} である。送る前に `git fetch {url} {ref}` の後で "
+        "`git log --oneline FETCH_HEAD..HEAD` を打ち、送り先にまだ無いコミットを確かめる（push は、作ったコミットに加えて、"
+        "このコミットの一覧に出るほかのコミットもすべて送る）。作ったコミットだけが出るときに "
+        f"`git push {url} HEAD:{ref}` で送り、同期をもう一度実行する。消した旧い形の中身は、"
         "`git show <そのコミット>^:<旧い形のパス>` で取り出せる"
     )
 

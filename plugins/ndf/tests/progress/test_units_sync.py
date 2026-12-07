@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -437,6 +438,29 @@ def test_both_forms_are_resolved_by_the_users_own_push_and_the_sync_goes_on(worl
     assert out["status"] == "ok", out
     _delivered(world)
     assert _sh(world.work, "show", f"HEAD~2:{PLAN}") == "手元の旧い形"
+
+
+def test_keeping_the_approved_body_by_the_guided_commands_lets_the_sync_go_on(world):
+    # 両方の形をどちらも手元で変えていても、案内の (1) のコマンドで共通の祖先へ戻し、対象のパスだけをコミットすれば、
+    # ほかのステージ済みの変更をコミットに含めずに同期を続けられ、承認した本文が反映される
+    _commit(world.work, {PLAN: "手元の旧い形\n", NEW_PLAN: "手元の新しい形\n"}, "両方の形")
+    _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
+    stopped = _sync(world)
+    detail = stopped["cause"]["detail"]
+    assert _kind(stopped) == "base_conflict" and "FETCH_HEAD..HEAD" in detail, stopped
+    _write(world.work, {"other.txt": "別の作業\n"})
+    _sh(world.work, "add", "--", "other.txt")
+    keep = detail.split("(1) ", 1)[1].split("(2) ", 1)[0]
+    for cmd in re.findall(r"`(git [^`]+)`", keep):
+        _sh(world.work, *shlex.split(cmd)[1:])
+    _sh(world.work, *shlex.split(re.findall(r"`(git commit [^`]+)`", detail)[0])[1:])
+    assert "other.txt" not in _sh(world.work, "show", "--name-only", "--format=", "HEAD").split()
+    _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    _delivered(world)
 
 
 def test_a_directory_put_at_the_removed_legacy_path_is_left_without_a_move_command(world, monkeypatch):
