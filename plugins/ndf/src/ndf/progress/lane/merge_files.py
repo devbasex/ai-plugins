@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Optional
@@ -30,8 +31,16 @@ class MergeFiles:
 
 
 def build_merge_files(lines: Sequence[str]) -> MergeFiles:
-    """gitignore の書式の行から一覧を作る。作れない行があれば `ValueError`（`pathspec` の `GitIgnorePatternError`）。"""
+    """gitignore の書式の行から一覧を作る。作れない行があれば `ValueError`（`pathspec` の `GitIgnorePatternError`）。
+
+    正規表現にできない行（文字範囲の始点と終点が逆の `[z-a]` など）で `pathspec` が出す `re.error` も `ValueError` にそろえる
+    （元の例外は `__cause__`。文には行の原文を載せない）。
+    """
     got = tuple(lines)
     if not got:
         return MergeFiles()
-    return MergeFiles(got, pathspec.GitIgnoreSpec.from_lines(got), any(line.startswith("!") for line in got))
+    try:
+        spec = pathspec.GitIgnoreSpec.from_lines(got)
+    except re.error as exc:
+        raise ValueError(type(exc).__name__) from exc
+    return MergeFiles(got, spec, any(line.startswith("!") for line in got))

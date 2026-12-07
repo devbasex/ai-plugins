@@ -16,7 +16,8 @@ import sqlalchemy as sa
 
 from ndf import contracts
 from ndf.adapters.git import GitError, main_worktree_of
-from ndf.adapters.secret_lines import holds_secret
+from ndf.adapters import run_log
+from ndf.adapters.secret_lines import SECRET_VALUE
 from ndf.core import branch_strategy
 from ndf.core.branch_strategy import PROJECT as PROJECT_FILE
 from ndf.progress import lane, model, store
@@ -59,34 +60,46 @@ def _unusable(reason: str, path: Optional[Path], stamp: Optional[Stamp]) -> Merg
     return MergeFilesRead((), reason, path, stamp)
 
 
+def _secret_shaped(line: str) -> bool:
+    """認証情報に固有の形（トークンの形 `SECRET_VALUE`、認証ヘッダー・URL の資格情報 `run_log.secret_spans`）を含むか。
+
+    `token=` のような代入の形（`ASSIGNED_SECRET`）は当てない。パスの一部（`fixtures/token=expired.json`）にも現れるためで、
+    設定の値の判定（`domains/project/secret.has_secret`）と同じ扱いである。
+    """
+    return bool(SECRET_VALUE.search(line) or run_log.secret_spans(line, []))
+
+
 def _checked_setting(setting: Any, path: Path, stamp: Optional[Stamp]) -> MergeFilesRead:
     """`workflow.merge_files` の値を、スキーマ・秘密の形・パターンの作りやすさの順で確かめる。最初に失敗した所で止める。
 
-    診断は警告に出し、計画の記録（`merge_files_set`）にも残る。取り違えて貼った認証情報を載せないよう、設定のキー・配列の位置・
-    誤りの種類だけで書き、入力の値（パターンの原文・スキーマの誤りの文）を含めない。秘密の形（`holds_secret`）の行がある一覧は、
-    gitignore の書式として正しくても保存しない（空の一覧と診断にする）。
+    gitignore のコメント行（`#` で始まる行）はパスの判定に使わないので、一覧から除いて保存しない。診断は警告に出し、計画の記録
+    （`merge_files_set`）にも残る。取り違えて貼った認証情報を載せないよう、設定のキー・配列の位置・誤りの種類だけで書き、
+    入力の値（パターンの原文・スキーマの誤りの文）を含めない。秘密の形（`_secret_shaped`）の行がある一覧は、gitignore の
+    書式として正しくても保存しない（空の一覧と診断にする）。位置は設定の配列の位置で書く。
     """
     places = contracts.broken_places(setting, MERGE_FILES_SCHEMA)
     if places:
         return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の形が違う: {'; '.join(places)}", path, stamp)
-    secret = "".join(f"[{at}]" for at, line in enumerate(setting) if holds_secret(line))
+    lines = [(at, line) for at, line in enumerate(setting) if not line.startswith("#")]
+    secret = "".join(f"[{at}]" for at, line in lines if _secret_shaped(line))
     if secret:
         return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の {secret} が秘密の形に当たる", path, stamp)
+    patterns = [line for _, line in lines]
     try:
-        build_merge_files(setting)
+        build_merge_files(patterns)
     except ValueError:
         # 一覧全体で作れないときだけ、1 行ずつ作り直して位置を求める
-        return _unusable(f"{PROJECT_FILE} の workflow.{KEY}{_broken_line(setting)} のパターンを作れない", path, stamp)
-    return MergeFilesRead(tuple(setting), None, path, stamp)
+        return _unusable(f"{PROJECT_FILE} の workflow.{KEY}{_broken_line(lines)} のパターンを作れない", path, stamp)
+    return MergeFilesRead(tuple(patterns), None, path, stamp)
 
 
-def _broken_line(setting: list[str]) -> str:
+def _broken_line(lines: list[tuple[int, str]]) -> str:
     """作れない最初の行の位置（`[<i>]`）と誤りの種類。1 行ずつでは作れる（行の組み合わせで作れない）なら空。"""
-    for at, line in enumerate(setting):
+    for at, line in lines:
         try:
             build_merge_files([line])
         except ValueError as exc:
-            return f"[{at}]（{type(exc).__name__}）"
+            return f"[{at}]（{type(exc.__cause__ or exc).__name__}）"
     return ""
 
 

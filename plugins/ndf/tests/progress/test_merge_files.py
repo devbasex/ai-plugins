@@ -139,8 +139,9 @@ def test_the_list_is_read_from_the_main_worktree_of_a_linked_worktree(repo, tmp_
         (json.dumps({"workflow": {"merge_files": ["a.md", 1]}}), "merge_files"),
         (json.dumps({"workflow": {"merge_files": [""]}}), "merge_files"),
         (json.dumps({"workflow": {"merge_files": ["a.md", "!"]}}), "merge_files[1]"),
+        (json.dumps({"workflow": {"merge_files": ["a.md", "[z-a].md"]}}), "merge_files[1]"),
     ],
-    ids=["broken-json", "null", "string", "number", "empty-string", "bad-pattern"],
+    ids=["broken-json", "null", "string", "number", "empty-string", "bad-pattern", "reversed-range"],
 )
 def test_an_invalid_setting_reads_as_an_empty_list_with_a_diagnosis_and_never_raises(repo, body, word):
     path = repo / ".ndf" / "project.json"
@@ -167,6 +168,30 @@ def test_a_secret_shaped_pattern_is_neither_kept_nor_shown(repo):
     path.write_text(json.dumps({"workflow": {"merge_files": ["a.md", token]}}), encoding="utf-8")
     got = read_merge_files(repo)
     assert got.files == () and got.invalid is not None and "[1]" in got.invalid and token not in got.invalid
+
+
+def _setting_read(repo, lines):
+    path = repo / ".ndf" / "project.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"workflow": {"merge_files": lines}}), encoding="utf-8")
+    return read_merge_files(repo)
+
+
+def test_comment_lines_are_not_kept(repo):
+    # パスの判定に使わないコメント行は記録へ保存しない（検出の形に当たらない値を貼っても残らない）
+    got = _setting_read(repo, ["# 貼り間違えた値 abcdefgh12345678", "docs/a.md"])
+    assert (got.files, got.invalid) == (("docs/a.md",), None)
+
+
+def test_an_authorization_header_is_a_secret_shape(repo):
+    got = _setting_read(repo, ["docs/a.md", "Authorization: Bearer abcdefgh12345678"])
+    assert got.files == () and got.invalid is not None and "[1]" in got.invalid and "abcdefgh" not in got.invalid
+
+
+def test_an_assignment_like_file_name_is_not_a_secret(repo):
+    # `token=` はパスの一部にも現れるので、認証情報に固有の形だけで判定する
+    got = _setting_read(repo, ["fixtures/token=expired.json", "docs/a.md"])
+    assert (got.files, got.invalid) == (("fixtures/token=expired.json", "docs/a.md"), None)
 
 
 def test_a_directory_without_a_main_worktree_reads_as_empty_with_a_diagnosis(tmp_path, monkeypatch):
