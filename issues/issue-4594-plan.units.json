@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "issues": [
+    4594
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "PR を読む型が Draft と node ID を読めない不具合の再現テストと、Pull の直し",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/github_pulls.py::Pull",
+        "plugins/ndf/src/ndf/adapters/github_pulls.py::PULL_FIELDS",
+        "plugins/ndf/tests/adapters/test_github_mark_ready.py"
+      ],
+      "lines": 50,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "Draft を外す mutation と、必須のチェック・Draft 解除のイベントの読み取りを adapter に足す",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/github_merge.py::MergeOutcome",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::ReadyMark",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::RollupRun",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::ready_mark_of",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::rollup_runs_of",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::ready_at_of",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::MARK_READY_MUTATION",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::REQUIRED_ROLLUP_QUERY",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::READY_EVENT_QUERY",
+        "plugins/ndf/src/ndf/adapters/github.py::GitHub.mark_ready",
+        "plugins/ndf/src/ndf/adapters/github.py::GitHub.required_rollup",
+        "plugins/ndf/src/ndf/adapters/github.py::GitHub.ready_event_at",
+        "plugins/ndf/src/ndf/adapters/github.py::GitHub._merge_with",
+        "plugins/ndf/tests/adapters/test_github_mark_ready.py"
+      ],
+      "lines": 260,
+      "criteria": [],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "Draft のユニットの PR で ndf ci merge がマージまで進まない不具合の再現テスト",
+      "files": [
+        "plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py"
+      ],
+      "lines": 60,
+      "criteria": [
+        "4594:1"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "ndf ci merge --ready が照らし合わせの後に解除の記録を書いて Draft を外す",
+      "files": [
+        "plugins/ndf/src/ndf/ci_ready.py",
+        "plugins/ndf/src/ndf/ci_cli.py::_add_merge_options",
+        "plugins/ndf/src/ndf/ci_cli.py::_invalid_args",
+        "plugins/ndf/src/ndf/ci_cli.py::_merge",
+        "plugins/ndf/src/ndf/ci_cli.py::_merge_checked",
+        "plugins/ndf/contracts/schemas/io/ci.args.schema.json",
+        "plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "4594:1",
+        "4594:2",
+        "4594:3",
+        "4594:4"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "Draft を外した後の必須のチェックを読み分け、進行中なら checks_pending で返す",
+      "files": [
+        "plugins/ndf/src/ndf/ci_ready.py",
+        "plugins/ndf/src/ndf/ci_cli.py::_after_refusal",
+        "plugins/ndf/src/ndf/ci_cli.py::_merge_checked",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::CHECKS_PENDING",
+        "plugins/ndf/contracts/causes/checks_pending.json",
+        "plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py"
+      ],
+      "lines": 330,
+      "criteria": [
+        "4594:1",
+        "4594:4"
+      ],
+      "after": [
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "merge_unit が --ready を渡し、チェックの待ちのユニットを待ちの一覧に載せて打ち直す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/units_invoke.py::merge_unit",
+        "plugins/ndf/src/ndf/progress/units_invoke.py::_start_unit",
+        "plugins/ndf/src/ndf/progress/units_flow.py::ChecksPending",
+        "plugins/ndf/src/ndf/progress/units_flow.py::WAIT_KINDS",
+        "plugins/ndf/src/ndf/progress/units_flow.py::_Flow",
+        "plugins/ndf/src/ndf/progress/units_queue.py::Board",
+        "plugins/ndf/tests/progress/test_units_invoke_draft.py"
+      ],
+      "lines": 280,
+      "criteria": [
+        "4594:1",
+        "4594:2"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "手順書から pr-draft を消し、ステップ pr と Draft の解除の振る舞いを書く",
+      "files": [
+        "plugins/ndf/skills/development-workflow/SKILL.md"
+      ],
+      "lines": 10,
+      "criteria": [
+        "4594:5"
+      ],
+      "after": [
+        "T6"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "Draft の読み取りと解除の部品",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "ndf ci merge の Draft の解除と待ち",
+      "tasks": [
+        "T3",
+        "T4",
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "Draft の読み取りと解除の部品",
+          "reason": "ndf ci merge が、Pull の draft・node_id と GitHub.mark_ready・required_rollup・ready_event_at を使う"
+        },
+        {
+          "unit": "必須のチェックの並びを待つコミットの設定から読む",
+          "issue": 5041,
+          "reason": "どちらも ndf ci の引数を変え、生成物 ci.args.schema.json を作り直す。同じ ci_cli.py も触る"
+        }
+      ]
+    },
+    {
+      "name": "工程のチェックの待ちと手順書",
+      "tasks": [
+        "T6",
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "ndf ci merge の Draft の解除と待ち",
+          "reason": "merge_unit が渡す --ready と、受け取る停止理由 checks_pending は ndf ci merge の側が作る。先にマージしないと、ユニットのマージが引数の誤りで止まる"
+        }
+      ]
+    }
+  ]
+}

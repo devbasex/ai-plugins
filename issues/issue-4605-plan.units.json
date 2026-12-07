@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "issues": [
+    4605
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "分割した pytest のジョブの落ちを CI の待ちが check_failed と読む不具合の再現テスト",
+      "files": [
+        "plugins/ndf/tests/adapters/test_ci_cli_watch_tests.py"
+      ],
+      "lines": 50,
+      "criteria": [
+        "4605:1",
+        "4605:2"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "設定の ci_jobs とワークフローのジョブから、必須のチェックのうちテストを走らせるものを決める",
+      "files": [
+        "plugins/ndf/src/ndf/testing/declared.py::JobRef",
+        "plugins/ndf/src/ndf/testing/declared.py::CiJobs",
+        "plugins/ndf/src/ndf/testing/declared.py::ci_jobs_of",
+        "plugins/ndf/src/ndf/adapters/ci.py::workflow_checks",
+        "plugins/ndf/src/ndf/adapters/ci.py::test_checks",
+        "plugins/ndf/src/ndf/adapters/ci.py::_job_pattern",
+        "plugins/ndf/src/ndf/ci_setup.py::_job_checks",
+        "plugins/ndf/tests/testing/test_declared_test_checks.py"
+      ],
+      "lines": 300,
+      "criteria": [
+        "4605:1",
+        "4605:4",
+        "4605:5"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "1 つのコミットの複数のファイルを 1 回の GraphQL の要求で読む",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/github.py::GitHub.files_in",
+        "plugins/ndf/tests/adapters/test_github_files_at.py"
+      ],
+      "lines": 60,
+      "criteria": [],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "CI の待ちが、落ちた必須のチェックを見つけたときだけ読んでいるコミットからテストのチェックを決める",
+      "files": [
+        "plugins/ndf/src/ndf/ci_cli.py::HeadReader",
+        "plugins/ndf/src/ndf/ci_cli.py::_watch",
+        "plugins/ndf/src/ndf/ci_cli.py::_report",
+        ".ndf/project.json",
+        "plugins/ndf/tests/adapters/test_ci_cli_watch_tests.py"
+      ],
+      "lines": 160,
+      "criteria": [
+        "4605:1",
+        "4605:2",
+        "4605:3",
+        "4605:4",
+        "4605:5"
+      ],
+      "after": [
+        "T2",
+        "T3"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "テストのチェックを待つコミットから決める",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "必須のチェックの並びを待つコミットの設定から読む",
+          "issue": 5041,
+          "reason": "テストのチェックを決める処理は、#5041 が足す --required-key の経路と、HeadReader が SHA ごとに覚えた設定（_project_at）の上に載る。同じ ci_cli.py の HeadReader・_watch も触る"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "issues": [
+    5041
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "設定から外れたチェックを CI の待ちが待ち続ける不具合の再現テスト",
+      "files": [
+        "plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py"
+      ],
+      "lines": 50,
+      "criteria": [
+        "5041:1"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "ndf ci watch --required-key が待つコミットの設定から必須のチェックの並びを読む",
+      "files": [
+        "plugins/ndf/src/ndf/ci_cli.py::_watch_parser",
+        "plugins/ndf/src/ndf/ci_cli.py::_watch",
+        "plugins/ndf/src/ndf/ci_cli.py::_watch_invalid",
+        "plugins/ndf/src/ndf/ci_cli.py::required_of",
+        "plugins/ndf/src/ndf/ci_cli.py::RequiredUnset",
+        "plugins/ndf/src/ndf/ci_cli.py::HeadReader",
+        "plugins/ndf/src/ndf/ci_cli.py::PROJECT_FILE",
+        "plugins/ndf/contracts/schemas/io/ci.args.schema.json",
+        "plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py"
+      ],
+      "lines": 240,
+      "criteria": [
+        "5041:1",
+        "5041:2",
+        "5041:3",
+        "5041:4"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "プランの CI の待ちに必須のチェックの並びの代わりに設定のキーを渡す",
+      "files": [
+        "plugins/ndf/contracts/templates/params.json",
+        "plugins/ndf/contracts/templates/parts/steps.json",
+        "plugins/ndf/contracts/templates/docs-ci.json",
+        "plugins/ndf/contracts/templates/release.json",
+        "plugins/ndf/src/ndf/progress/invoke.py::FILL_SOURCES",
+        "plugins/ndf/src/ndf/progress/invoke.py::PROJECT_KEYS",
+        "plugins/ndf/src/ndf/progress/invoke.py::_project_value",
+        "plugins/ndf/src/ndf/progress/units_invoke.py::unit_run",
+        "plugins/ndf/src/ndf/domains/docrebuild/cli.py::_ci_watch",
+        "plugins/ndf/tests/progress/test_invoke_required_key.py",
+        "plugins/ndf/tests/progress/test_invoke.py",
+        "plugins/ndf/tests/progress/test_invoke_template_values.py",
+        "plugins/ndf/tests/progress/test_units_invoke.py",
+        "plugins/ndf/tests/route/test_templates.py"
+      ],
+      "lines": 170,
+      "criteria": [
+        "5041:1",
+        "5041:2"
+      ],
+      "after": [
+        "T2"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "必須のチェックの並びを待つコミットの設定から読む",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3"
+      ],
+      "after": []
+    }
+  ]
+}

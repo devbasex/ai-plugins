@@ -1,0 +1,93 @@
+# プランの CI の待ち: 分割した pytest のジョブの落ちをテストの落ちとして読み、CI の修正へ進む実装計画（#4605）
+
+受け入れ条件のハッシュ値: #4605=84040dda2d30
+
+## 関連リンク
+
+- 要求仕様: [issue-4605-requirements.md](./issue-4605-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4605 ）。受け入れ条件は `4605:<番号>` で指す。番号は要求仕様書の受け入れ条件（取り消し線の無いもの）の番号である
+- 設計書: [issue-4605-design.md](./issue-4605-design.md)、詳細設計書: [issue-4605-design-detail.md](./issue-4605-design-detail.md)
+- モード: `standard`（CI の待ちの結果が変わり、スプリントの課題が 6 件あるため）
+
+## 修正対象
+
+詳細設計書の「モジュールマップ」と構成要素ごとの関数の仕様から引き写す。
+
+| ファイル | 変える中身 |
+| --- | --- |
+| `plugins/ndf/src/ndf/testing/declared.py` | `JobRef`・`CiJobs`・`ci_jobs_of` を新設し、設定の本文から suite の `ci_jobs` をテストとテストでないものに分けて読む |
+| `plugins/ndf/src/ndf/adapters/ci.py` | `workflow_checks`（ジョブ ID → チェックの名前）・`_job_pattern`（式を含む名前の照合の形）・`test_checks`（設計書の決定 1 の規則）を新設する |
+| `plugins/ndf/src/ndf/ci_setup.py` | `_job_checks` を `workflow_checks` の値の集合にする（振る舞いは変えない） |
+| `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.files_in` を新設し、1 つのコミットの複数のファイルを 1 回の GraphQL の要求で読む |
+| `plugins/ndf/src/ndf/ci_cli.py` | `HeadReader` に `always_tests`・`_tests_at` と `_tests_for` を足し、落ちた必須のチェックがあるときだけテストのチェックを決める。`_watch` は分類に `reader.tests` を使い、`_report` は引数 `tests` を受ける |
+| `.ndf/project.json` | `pytest-ndf` の `ci_jobs` を `.github/workflows/pytest.yml#pytest-shard`、`pytest` を `.github/workflows/pytest.yml#pytest` にする |
+| `plugins/ndf/tests/testing/test_declared_test_checks.py`（新設） | `ci_jobs_of`・`workflow_checks`・`_job_pattern`・`test_checks` のテスト |
+| `plugins/ndf/tests/adapters/test_ci_cli_watch_tests.py`（新設） | `ndf ci watch --required-key` がテストのチェックを決めるテスト |
+
+`GitHub.files_in` のテストは、既存の `plugins/ndf/tests/adapters/test_github_files_at.py` に足す。詳細設計の新設のテストのファイルには入っていないが、対になる `files_at` のテストと同じ差し替えの道具を使えるためである。
+
+見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
+
+## タスク分解
+
+分け方と順番の理由: 種類は不具合なので、最初に、分割した pytest のジョブの落ちを CI の待ちが `check_failed` と読む食い違いの再現テストを置く。次に、GitHub を呼ばない判定（設定とワークフローからテストのチェックを決める）と、ファイルを読む adapter の関数を、互いに依存しない 2 つのタスクとして作る。最後に `HeadReader` が両方を使ってテストのチェックを決め、ai-plugins の設定を書き換える。判定を GitHub から切り離して先に作るのは、設計書のテスト設計の決定 1 の行の多くを、ワークフローの本文を直接与えて確かめられるためである。この課題は #5041 の `--required-key` の経路と `HeadReader._project_at` の上に載るので、#5041 の単位の後に始める。
+
+### Task 1: 分割した pytest のジョブの落ちを CI の待ちが `check_failed` と読む不具合の再現テスト
+
+- **対象ファイル:** `plugins/ndf/tests/adapters/test_ci_cli_watch_tests.py`
+- **変更内容:** ai-plugins の設定（書き換え後）と `pytest.yml` の形を読んでいるコミットの中身として与え、`ndf ci watch --required-key=ci.required_checks` が `pytest (1/6)` の落ちを `test_failed`（結果の項目の `test` が真）と読むことを縛るテストを足す
+- **満たす受け入れ条件:** 4605:1・4605:2
+- **進め方:** 失敗するテストを書き、#5041 をマージした後のコードで落ちる（`check_failed` になる）ことを確かめてコミットする
+
+### Task 2: 設定の `ci_jobs` とワークフローのジョブから、必須のチェックのうちテストを走らせるものを決める
+
+- **対象ファイル:** `plugins/ndf/src/ndf/testing/declared.py`・`plugins/ndf/src/ndf/adapters/ci.py`・`plugins/ndf/src/ndf/ci_setup.py`・`plugins/ndf/tests/testing/test_declared_test_checks.py`
+- **変更内容:** 詳細設計の「設定から suite の `ci_jobs` を読む」と「ジョブのチェックの名前とテストのチェックの判定」のとおりに足す。`ci_setup._job_checks` は `workflow_checks` へ寄せる
+- **満たす受け入れ条件:** 4605:1・4605:4・4605:5
+- **進め方:** 失敗するテスト（設計書のテスト設計の決定 1 の 8 行、5（lint だけが必須）、4、5 の行を `test_checks` の入力で）→ 通す最小の実装 → 整理。`ci_setup._job_checks` は今のテストを変えずに通す
+
+### Task 3: 1 つのコミットの複数のファイルを 1 回の GraphQL の要求で読む
+
+- **対象ファイル:** `plugins/ndf/src/ndf/adapters/github.py`・`plugins/ndf/tests/adapters/test_github_files_at.py`
+- **変更内容:** 詳細設計の「1 つのコミットの複数のファイルを読む」のとおり `GitHub.files_in` を足す。照会の失敗は最初の `Unread.error` を上げる
+- **満たす受け入れ条件:** 無し（設計書の決定 2 の「読み方と回数」。条件は Task 4 で確かめる）
+- **進め方:** 失敗するテスト（4 つのパスを 1 回の要求で読む・無いファイルは None・照会の失敗で `GitHubError`）→ 通す最小の実装 → 整理
+
+### Task 4: CI の待ちが、落ちた必須のチェックを見つけたときだけ読んでいるコミットからテストのチェックを決める
+
+- **対象ファイル:** `plugins/ndf/src/ndf/ci_cli.py`・`.ndf/project.json`・`plugins/ndf/tests/adapters/test_ci_cli_watch_tests.py`
+- **変更内容:** 詳細設計の「CI の待ちがテストのチェックを決める」のとおり `HeadReader`・`_watch`・`_report` を変える（設計書の決定 2）。ai-plugins の設定の `ci_jobs` をジョブ ID で指す（設計書の「このリポジトリだけの事情」）
+- **満たす受け入れ条件:** 4605:1・4605:2・4605:3・4605:4・4605:5
+- **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・4、1（ai-plugins の設定の書き換え）、決定 2 の 5 行）→ 通す最小の実装（Task 1 のテストも通る）→ 整理。受け入れ条件 3（テンプレートの行き先）は、`plugins/ndf/tests/support/impl_plan_shape.py` の形を確かめる既存のテストを変えずに通すことで確かめる
+
+## レビューの単位
+
+分け方の理由: 見込みの差分は 570 行で上限の 1,000 行を下回るので、課題 1 つを 1 つの単位にする。目安の 400 行を超えるが、判定の部品だけを先にマージしても呼び手が無く、受け入れ条件を 1 つも満たせないため、1 つにまとめる。この単位は #5041 の単位の後に流す（`--required-key` の経路と `HeadReader._project_at` を使い、同じ `ci_cli.py` の `HeadReader`・`_watch` を触る）。
+
+| 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| テストのチェックを待つコミットから決める | Task 1・2・3・4 | 4605:1・4605:2・4605:3・4605:4・4605:5 | 570 | 2 | 必須のチェックの並びを待つコミットの設定から読む（#5041。テストのチェックを決める処理は、#5041 が足す --required-key の経路と、HeadReader が SHA ごとに覚えた設定（_project_at）の上に載る。同じ ci_cli.py の HeadReader・_watch も触る） | 7 |  |
+
+## 並列と直列
+
+| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
+| --- | --- | --- | --- |
+| 2 | テストのチェックを待つコミットから決める | テストのチェックを待つコミットから決める: 後の skipped が先の落ちを隠さない（#3594）、Draft の読み取りと解除の部品（#4594）、ndf ci merge の Draft の解除と待ち（#4594）、工程のチェックの待ちと手順書（#4594）、必須のチェックが現れないときに衝突を読む（#4604）、関連テストの suite の選び方を縛る（#5114） | 必須のチェックの並びを待つコミットの設定から読む（#5041） → テストのチェックを待つコミットから決める: テストのチェックを決める処理は、#5041 が足す --required-key の経路と、HeadReader が SHA ごとに覚えた設定（_project_at）の上に載る。同じ ci_cli.py の HeadReader・_watch も触る |
+
+## リファクタリングの時機
+
+| 時機 | 対象 | 理由 |
+| --- | --- | --- |
+| 実装の前（プレリファクタリング） | しない | 触るコードの行数は `ci_cli.py` 984 行・`ci_setup.py` 984 行・`adapters/ci.py` 889 行・`github.py` 989 行・`declared.py` 72 行。どのファイルも変えるのは新設の関数か 1〜3 つの関数で、追加は数十行である。同じコードのファイルを複数のタスクが触ることは無い（テストのファイルは Task 1・4 の 2 つ、4 タスク中 50%）。覆うテストは `test_ci_cli*.py` 371 件・`test_ci.py` 54 件・`test_github*.py` 248 件 |
+| 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
+| スプリントの終わり（cross-refactoring） | `github.py` の GraphQL の読み取りの関数の形と、`ci_cli.py` の大きさ | この課題の `files_in` と #4594 の `required_rollup`・`ready_event_at` が、同じ形（1 回の GraphQL の要求で読み、失敗を `GitHubError` で上げる）で足される。`ci_cli.py` は #4594・#5041 も触り、1,000 行を超える |
+
+## リスクと対処
+
+| リスク | 対処 |
+| --- | --- |
+| これまで `--test` が渡らなかったので、`ci-before-review` の後の `repeat-check-before-review` の経路は実際には通っていない（設計書の「壊れうる箇所」） | テストではテンプレートの行き先だけを縛る。リリースの後、テストの落ちたユニットで経路が最後まで進むかを見る |
+
+## 完了の定義
+
+- [ ] 受け入れ条件 4605:1〜5 をすべて満たし、条件ごとに確かめ方と結果が対応している
+- [ ] #5041 の単位の後にマージされている
