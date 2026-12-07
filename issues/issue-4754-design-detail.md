@@ -27,7 +27,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json` | 新設 | 読み直しの回数（`attempts`: 6）・間隔（`interval`: 10 秒）・最初の読み込みからの実経過の上限（`budget`: 120 秒）と読み手（`read_by`: `ndf.domains.crossreview.reviewed_pr`）を持つ | — | — | — |
 | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | GraphQL の `repository` の照会に、時間の上限の秒を渡せるようにする | — | クラス `GitHub` | `repository`（引数 `timeout: Optional[float] = None` を足す。既存の `_limited_to` を使う） |
-| `plugins/ndf/src/ndf/domains/crossreview/threads.py` | 変更 | スレッドの一覧を、期限の内でだけ読み、最初のページの head が古ければ後続のページを読まずに返す | `adapters.github` | クラス `GitHubPort`・`Reader`、関数 `patient` | `open_threads`（引数 `window: Optional[Window] = None` を足す）、`_thread_nodes`（同じ）、`patient`（引数 `until`・`clock` を足す）、`Window`（新設）、`HeadMoved`（新設） |
+| `plugins/ndf/src/ndf/domains/crossreview/threads.py` | 変更 | スレッドの一覧を、期限の内でだけ読み、最初のページの head が古ければ後続のページを読まずに返す。1 回の読み込み全体を絶対期限で打ち切る `bounded` を持つ | `adapters.github` | クラス `GitHubPort`・`Reader`、関数 `patient` | `open_threads`（引数 `window: Optional[Window] = None` を足す）、`_thread_nodes`（同じ）、`patient`（引数 `until`・`clock` を足す）、`Window`・`Expired`・`HeadMoved`・`bounded`（新設） |
 | `plugins/ndf/src/ndf/domains/crossreview/carry.py` | 変更 | 引き継ぎの材料を、スレッドと head・PR コメントの 2 回に分けて読む | `threads`、`prior_decide` | モジュール `carry` | `read_threads`（新設）、`read_comments`（新設）、`read_prior`（削除） |
 | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | 読んだ head が手元の先頭の祖先なら、上限まで間隔を空けて読み直す | `carry`、`store`、`contracts.limits`、`tenacity` | モジュール `reviewed_pr` | `must_check`（新設）、`behind`（新設）、`catch_up`（新設）、`why_unread`（確認が必要かの条件を `must_check` に分けるだけ） |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | 起動の始めに、対象のリポジトリの確かめ → 読み直し → 一致の判定 → PR コメントの順で進める | `carry`、`reviewed_pr` | モジュール `drive` | `drive`（変更）、`_drive_rounds`（変更） |
@@ -45,31 +45,39 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `read_threads` | `plugins/ndf/src/ndf/domains/crossreview/carry.py` | 新設 | `read_threads(prs: Optional[threads.Reader], warnings: list[str], window: Optional[threads.Window] = None) -> Prior` | PR のスレッドの一覧と、同じ応答から読んだ PR を `Prior(threads, (), pr)` で返す。読めなければ注意を `warnings` に足し、スレッドは空にする。`window` は `prs.open_threads` へそのまま渡す（下の「スレッドの一覧の期限と打ち切り」） |
+| `read_threads` | `plugins/ndf/src/ndf/domains/crossreview/carry.py` | 新設 | `read_threads(prs: Optional[threads.Reader], warnings: list[str], window: Optional[threads.Window] = None) -> Prior` | PR のスレッドの一覧と、同じ応答から読んだ PR を `Prior(threads, (), pr)` で返す。読めなければ（`Expired` を含む）注意を `warnings` に足し、スレッドは空にする。`HeadMoved` だけは受けずに、そのまま呼び手へ送る。`window` は `prs.open_threads` へそのまま渡す（下の「スレッドの一覧の期限と打ち切り」） |
 | `read_comments` | `plugins/ndf/src/ndf/domains/crossreview/carry.py` | 新設 | `read_comments(prs: Optional[threads.Reader], warnings: list[str]) -> list[prior_decide.Remark]` | PR コメントを読む。読めなければ注意を `warnings` に足して空を返す |
 
 - `read_threads`
   - 事後条件: `prs` が None なら `Prior()`。スレッドの一覧の続きを読めなくても、最初の応答で読めた PR は `pr` に入る（今の `read_prior` と同じ。#3780）
+  - 例外: `HeadMoved` を送る。今の `read_prior` は一覧の読み込みの例外をすべて注意に変えるが、`HeadMoved` を注意に変えると、`catch_up` は読み直せる回を「スレッドを読めない」回と見分けられず、`precondition` で止めてしまう。そのため、ほかの例外を受ける節より前で `HeadMoved` を受けずに送る
   - 副作用: GitHub の GraphQL の読み込み（`prs.open_threads()`。スレッドの一覧のページの数だけ）
 - `read_comments`
   - 副作用: GitHub の REST の読み込み（`prs.comments()`。一覧のページの数だけ）
 
 ### スレッドの一覧の期限と打ち切り（threads）
 
-読み直しの 1 回の読み込みは、2 つの条件で途中で終える。1 つは実経過の期限で、受け入れ条件 3 の 2 分を待ちの合計でなく実際の経過で守るためである。もう 1 つは古い head で、捨てる一覧の後続ページに GitHub の要求を使わないためである（Value 2）。この 2 つを、読み込みの窓 `Window` として `open_threads` に渡す。
+この設計では、読み直しの 1 回の読み込みを、実経過の期限と古い head の 2 つの条件で途中で終える。期限は、受け入れ条件 3 の 2 分を、待ちの合計でなく実際の経過で守るためにある。古い head での打ち切りは、捨てる一覧の後続ページに GitHub の要求を使わないためにある（Value 2）。期限と打ち切りの条件は、読み込みの窓 `Window` として `open_threads` に渡す。窓を渡すのは、読んだ PR の確認が必要な起動の読み込みだけである。確認が不要な起動は、`window=None` で今と同じく 1 回だけ、一覧を最後まで読む（`reviewed_pr` の節の `catch_up`）。
 
 | 名前 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- |
-| `Window` | 新設 | `NamedTuple(until: float, clock: Callable[[], float], keep: Callable[[Optional[ReadPr]], bool])` | 読み込みの期限（`clock` の値で表す時刻）と、最初のページの PR を見て後続のページを読むかを決める関数を持つ |
-| `HeadMoved` | 新設 | `Exception` の子 | 1 回の読み込みの途中のページで、head が最初のページと変わったことを示す |
+| `Window` | 新設 | `NamedTuple(until: float, clock: Callable[[], float], keep: Callable[[Optional[ReadPr]], bool])` | 読み込みの期限（`clock` の値で表す絶対時刻）と、最初のページの PR を見て後続のページを読むかを決める関数を持つ |
+| `Expired` | 新設 | `Exception` の子 | 期限を過ぎたので、要求を送らなかったか、読み込みを待つのをやめたことを示す。呼び手は、ほかの読み込みの失敗と同じに扱う |
+| `HeadMoved` | 新設 | `Exception` の子。欄 `first: ReadPr`・`last: ReadPr` | 1 回の読み込みの途中のページで、head が最初のページと変わったことを示す。最初のページと、変わったページで読んだ PR を持つ。読み込みの失敗とは別の例外で、`read_threads` は受けずに呼び手へ送る |
+| `bounded` | 新設 | `bounded(until: float, clock: Callable[[], float], call: Callable[[], T]) -> T` | `call` を daemon のスレッドで動かし、`until - clock()` 秒だけ終わりを待つ。終わればその結果か例外を返す。期限までに終わらなければ、待つのをやめて `Expired` を送る |
 | `GitHubPort.open_threads` | 変更 | `open_threads(window: Optional[Window] = None) -> list[prior_decide.Thread]` | `window` が None なら今と同じ。あれば下の規則で読む |
-| `patient` | 変更 | `patient(call, errors, sleep=time.sleep, block=None, until: Optional[float] = None, clock: Callable[[], float] = time.monotonic) -> T` | 二次レート制限の待ちの後の時刻が `until` を超えるなら、待たずに失敗をそのまま送る。`until` が None なら今と同じ |
+| `patient` | 変更 | `patient(call, errors, sleep=time.sleep, block=None, until: Optional[float] = None, clock: Callable[[], float] = time.monotonic) -> T` | 二次レート制限で待つ前に、待ちの後の時刻が `until` を超えるなら、待たずに `Expired` を送る。`until` が None なら今と同じ |
+
+期限は、2 つの層で守る。1 つ目の層だけでは、通信が途中で止まったときに期限を守れない。2 つ目の層だけでは、期限を過ぎても要求を送り続けてしまう。
+
+1. **1 回の読み込み全体（外側）**: `catch_up` は、各回の読み込み（`read`）を `bounded(until, clock, ...)` の中で呼ぶ。この読み込みには、スレッドの書き手を確かめる `hub.viewer()` の初回の照会と、全ページの要求と、二次レート制限での待ちが含まれる。HTTPX のタイムアウト（`_limited_to`）は、接続・送信・応答の読み取りなど通信の段階ごとの上限で、段階をまたいだ期限にはならない。そのため、絶対期限は `bounded` が守る。期限を過ぎて待つのをやめたスレッドは、HTTPX の段階ごとの上限で後から終わる。このとき `catch_up` は `Expired` を受けて止まる側へ進み、その起動は同じ `GitHubPort` で PR を読み書きしない。このため、後から終わったスレッドが `GitHubPort` の状態（読んだ head など）を書き換えても、結果は変わらない
+2. **要求の 1 回ごと（内側）**: `open_threads` の各ページの要求は、残り時間を `call` の内側で求める。`patient` は同じ `call` を呼び直すので、初回の送信と再試行の送信のどちらでも、送る直前に `window.until - window.clock()` を求め直す。0 以下なら要求を送らずに `Expired` を送る。正なら、その秒を通信の段階ごとの上限として `hub.repository(..., timeout=<残り時間>)` で要求する。ページの前に 1 度だけ求めた残り時間を、再試行で使い回さない。`call` は `patient(call, ..., until=window.until, clock=window.clock)` で包み、二次レート制限で待つ場合も期限を超えて待たない
 
 `window` があるときの `open_threads` の規則:
 
-1. 各ページの要求の前に、残り時間 `window.until - window.clock()` を求める。0 以下なら要求せずに `errors`（「PR の head の読み直しの期限を過ぎた」）を送る。正なら、その秒を時間の上限として `hub.repository(..., timeout=<残り時間>)` で要求する。要求は `patient(..., until=window.until, clock=window.clock)` で包む。二次レート制限からの回復を待つ場合も、期限を超えて待たない
+1. 各ページの要求は、上の 2 つ目の層のとおりに送る
 2. 最初のページの応答で `read_pr()` が決まったら、`window.keep(read_pr())` を呼ぶ。偽（head が古い・一致しない）なら、後続のページを要求せずに、それまでのスレッドを返す。呼び手はこの回の一覧を使わず、`read_pr()` だけで判定する
-3. 2 ページ目からの応答の head が最初のページと違えば、`HeadMoved` を送る。一覧が 2 つの時点の混ざったものになり、どの head の時点のスレッドかが決まらないためである
+3. 2 ページ目からの応答の head が最初のページと違えば、`HeadMoved(first, last)` を送る。一覧が 2 つの時点の混ざったものになり、どの head の時点のスレッドかが決まらないためである
 
 `_ahead`（`--base` の起動が先に読んだ一覧）が残っていれば、今と同じくそれを返す。この一覧は同期の前の 1 回の読み込みなので、`catch_up` の 1 回目として扱う。
 
@@ -91,7 +99,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `read_threads` | スレッドと PR を返し、`comments` は空 | `prs` が None で `Prior()` | 一覧の続きで失敗しても、最初の応答の PR を返して注意を 1 件足す |
+| `read_threads` | スレッドと PR を返し、`comments` は空 | `prs` が None で `Prior()` | 一覧の続きで失敗しても、最初の応答の PR を返して注意を 1 件足す。`Expired` は注意を 1 件足して空の一覧にする。`HeadMoved` は注意を足さずにそのまま送る |
 | `read_comments` | PR コメントを返す | `prs` が None で空 | 読めないと注意を 1 件足して空 |
 
 ## 読み直しの判定と繰り返し（reviewed_pr）
@@ -106,16 +114,18 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `must_check` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `must_check(run: Run) -> bool` | 読んだ PR の確認が必要な起動か（`run.cfg.check_pr` が真か、状態に対象のリポジトリの記録が無い）を返す |
 | `behind` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `behind(run: Run, pr: Optional[threads.ReadPr]) -> bool` | 次の 3 つがすべて成り立つときに真を返す。(1) 読んだ PR の head ブランチがレビューするブランチである。(2) head が手元の先頭（`run.synced_head` か `run.sent`）と違う。(3) head がそのどちらかの祖先である |
-| `catch_up` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `catch_up(run: Run, read: Callable[[list[str], Optional[threads.Window]], carry.Prior], sleep: Callable[[float], None], clock: Callable[[], float]) -> carry.Prior` | `read` を 1 回呼び、確認が必要な起動で `seen` が None かつ `behind` が真の間だけ、方針 `cross-review.pr-head-catch-up` の間隔を空けて読み直し、最後に読んだ結果を返す。最初の読み込みの前に期限（`clock()` に `budget` を足した時刻）を決め、各回の読み込みに窓 `Window(期限, clock, keep)` を渡す |
+| `catch_up` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `catch_up(run: Run, read: Callable[[list[str], Optional[threads.Window]], carry.Prior], sleep: Callable[[float], None], clock: Callable[[], float], bounded: Callable[..., carry.Prior] = threads.bounded) -> carry.Prior` | 確認が不要な起動では、`read(warnings, None)` を 1 回だけ呼んで返す。確認が必要な起動では、最初の読み込みの前に期限（`clock()` に `budget` を足した時刻）を決め、各回の読み込みを `bounded` の中で窓 `Window(期限, clock, keep)` を渡して呼ぶ。`seen` が None かつ `behind` が真の間と、`HeadMoved` を受けた回の後だけ、方針 `cross-review.pr-head-catch-up` の間隔を空けて読み直し、最後に読んだ結果を返す。`bounded` はテストが差し替える |
 | `drive` | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | `drive(cfg, launch=agents.run_agent, reader_for=None, clean=run_log.redact, ci_for=None, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> Outcome` | 待ちの関数 `sleep` と時計 `clock` を受け、`_drive_rounds` へ渡す（ほかは変えない） |
 | `_drive_rounds` | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | `_drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.ReaderFor], sleep: Callable[[float], None], clock: Callable[[], float]) -> Outcome` | 起動の始めの読み込みを、対象のリポジトリの確かめ → `catch_up` → `seen`・`why_unread` → `read_comments` の順にする |
 
 - `catch_up`
   - 事前条件: `run.synced_head` と `run.sent` は同期の後の値である（`drive._start` の後に呼ぶ）
   - 事後条件: 返す `Prior` は最後の読み込みの結果である。2 回目からの読み込みでスレッドを読めなかったときは、その回の `pr` を None にして返す。`read` が足した注意は、最後の読み込みの分だけを `run.warnings` に足す。上限まで読み直しても `behind` が真のままなら、上限まで待ったことを示す注意を 1 件足す
-  - 窓の `keep`: 確認が必要な起動では、`seen` が PR を返すとき（一致）だけ真にする。一致しない回は最初のページで読み込みを終え、後続のページを要求しない。確認が不要な起動では常に真にする（今と同じく一覧を最後まで読む）
-  - 実経過の期限: 最初の読み込みの直前に `until = clock() + budget` を決める。読み込みの要求と二次レート制限の待ちは、窓を通して `until` を超えない（上の「スレッドの一覧の期限と打ち切り」）。読み直しの待ちの前に `clock() + interval` が `until` を超えるなら、待たずに上限に達したものとして終える。このため、最初の読み込みから返るまでの実経過は `budget`（120 秒）を超えない。期限を過ぎて読み込みが失敗した回は、スレッドを読めなかった回と同じく `pr` を None にして返す
-  - 途中で head が変わった回（`HeadMoved`）: その回の一覧を捨て、読み直しの 1 回に数えて、上限と期限の内で次の回を読む。上限か期限に達したら、最後に読んだ head で今と同じ理由の文を作る
+  - 確認が不要な起動（`must_check` が偽）: 窓を渡さず（`window=None`）、`bounded` も通さずに 1 回だけ読む。期限・古い head での打ち切り・`HeadMoved` はどれも働かず、今と同じく一覧を最後まで読む。保存済みのラウンドを再開する起動が、ページを読む間の head の更新や期限で、未解決の指摘を引き継げなくならないためである
+  - 窓の `keep`（確認が必要な起動だけ）: `seen` が PR を返すとき（一致）だけ真にする。一致しない回は最初のページで読み込みを終え、後続のページを要求しない
+  - 実経過の期限: 最初の読み込みの直前に `until = clock() + budget` を決める。各回の読み込みは `bounded(until, clock, ...)` の中で呼ぶので、書き手の確認（`hub.viewer()`）も含めて `until` までしか待たない。中の各要求と二次レート制限の待ちも、窓を通して送る直前に残り時間を確かめる（上の「スレッドの一覧の期限と打ち切り」の 2 つの層）。読み直しの待ちの前に `clock() + interval` が `until` を超えるなら、待たずに上限に達したものとして終える。このため、最初の読み込みから返るまでの実経過は `budget`（120 秒）を超えない。期限を過ぎて読み込みが失敗した回は、スレッドを読めなかった回と同じく `pr` を None にして返す
+  - 途中で head が変わった回（`read` が送った `HeadMoved`）: その回の一覧を捨て、読み直しの 1 回に数えて、上限と期限の内で次の回を読む。`read_threads` は `HeadMoved` を注意に変えずに送るので、`catch_up` は読み込みの失敗と見分けられる
+  - `HeadMoved` の回で上限か期限に達したとき: その回の PR を読み込みの結果として返さず、`HeadMoved` をそのまま送る。最初のページの head は一致していたり、変わった先の head が `run.synced_head` か `run.sent` と同じだったりするので、PR として返すと `seen` が一致を返し、一覧を捨てた回のままレビューが始まってしまうためである。止める処理は `_drive_rounds` が受け持つ
   - 副作用: 次の 3 つ
     - `read` の呼び出しを最大 `attempts + 1` 回。GitHub の GraphQL の要求は、一致した回だけスレッドの一覧のページの数で、一致しない回は 1 回である
     - `behind` の Git の起動を読み込みごとに 1 か 2 回
@@ -124,6 +134,7 @@ plugins/ndf/
   - 副作用: Git の起動（`merge-base --is-ancestor` を、`run.synced_head` と `run.sent` が同じなら 1 回、違えば最大 2 回）
 - `_drive_rounds`
   - 事後条件: 確認が必要な起動で、最後に読んだ PR が一致しなければ、今と同じ理由の文で `DriveStopped("precondition")` を送る。一致したか確認が不要なら、PR コメントを 1 回読んで今と同じく進む
+  - 事後条件: `catch_up` が `HeadMoved` を送ったら、相手役を起動せずに `DriveStopped("precondition")` を送る。理由の文は「PR の head が読み込みの途中で <first の head> から <last の head> に変わり、スレッドの一覧を 1 つの時点で読めなかった」とする。変わった先の PR（`last`）で `why_unread` が理由を返せば、その文を続ける。観測した head は理由の文にだけ使い、`run.read_pr` には入れない
 
 `catch_up` の読み込みの関数は、注意の並びを引数で受ける。読み直しのたびに同じ注意（スレッドを読めない）が重ならないよう、回ごとに新しい並びへ書かせ、最後の回の分だけを残すためである。
 
@@ -138,7 +149,8 @@ plugins/ndf/
 | `behind` | 祖先かを確かめられない | head が手元に無いコミット（Git の終了コード 128）・壊れた参照 | `Git.is_ancestor` の `GitError` | 偽を返す（祖先でないものとして読み直さない。決定 1） | 今と同じ理由の文で止まる（`why_unread`） | 状態を書かないので後始末は無い。打ち直せる |
 | `catch_up` | 2 回目からの読み込みでスレッドを読めない | 認証・通信・二次レート制限 | `read` が足した注意 | その回の `pr` を None にして繰り返しを終える | 「PR のスレッドと head を読めない」で `precondition`（今の文）。注意に読めなかった理由が載る | 同上 |
 | `catch_up` | 期限を過ぎた | GitHub の応答か二次レート制限からの回復が遅く、最初の読み込みから `budget` 秒に達した | 窓の残り時間が 0 以下、または読み直しの待ちが期限を超える | 次の回を読まずに終える。読み込みの途中なら、その回の `pr` を None にする | 上限まで読み直したときと同じ注意と理由の文で `precondition`。注意の待った秒は実経過の秒にする | 同上 |
-| `catch_up` | 読み込みの途中で head が変わった | 読んでいる間に GitHub が push を反映した | `HeadMoved` | その回の一覧を捨て、読み直しの 1 回に数えて次の回を読む | 次の回が一致すればレビューを始める | 同上 |
+| `catch_up` | 読み込みの途中で head が変わった | 読んでいる間に GitHub が push を反映した | `read` が送った `HeadMoved` | その回の一覧を捨て、読み直しの 1 回に数えて次の回を読む。上限か期限に達したら `HeadMoved` を送る | 次の回が一致すればレビューを始める。上限か期限に達したら、`_drive_rounds` が「PR の head が読み込みの途中で変わり…」の文で `precondition` | 同上 |
+| `catch_up` | 1 回の読み込みが期限までに終わらない | GitHub の応答・書き手の確認（`hub.viewer()`）が遅い | `bounded` の `Expired` | 待つのをやめ、その回の `pr` を None にして終える（スレッドを読めなかった回と同じ） | 期限を過ぎたときの行と同じ | 同上。待つのをやめたスレッドは HTTPX の上限で後から終わり、結果に影響しない |
 | `catch_up` | 上限まで読み直しても祖先のまま | GitHub の反映が 60 秒より遅れた | 繰り返しの回数が `attempts + 1` に達した | 最後に読んだ結果を返し、注意「PR の head が手元の先頭の祖先のまま、<attempts> 回読み直しても（<attempts × interval> 秒待っても）GitHub に反映されなかった」を足す | 今と同じ理由の文に、この注意が続けて載る（`precondition`） | 同上 |
 | `catch_up` | 方針の値を読めない | 方針のファイルの欠け・形の誤り | `limits.value` の例外 | そのまま送る（ほかの方針を読む関数と同じ扱い） | トレースバック | 方針を直せば打ち直せる |
 
@@ -146,7 +158,7 @@ plugins/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `catch_up` | 確認が不要な起動（`must_check` が偽） | 1 回だけ読んで返す（`behind` を呼ばない） |
+| `catch_up` | 確認が不要な起動（`must_check` が偽） | `window=None` で 1 回だけ読んで返す（`bounded`・`behind` を呼ばず、期限と打ち切りも働かない） |
 | `catch_up` | 確認が必要・`seen` が PR を返す | 1 回で返す（待たない。受け入れ条件 5） |
 | `catch_up` | 確認が必要・`seen` が None・`behind` が偽 | 1 回で返す（待たない。受け入れ条件 4） |
 | `catch_up` | 確認が必要・`seen` が None・`behind` が真・上限に達していない | `interval` 秒待って読み直す |
@@ -186,10 +198,11 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `catch_up` | 1 回目に祖先、2 回目に一致: 待ち 1 回で一致した PR を返す（受け入れ条件 1）。祖先の回は、スレッドの一覧が 2 ページあっても 1 ページ目の要求だけで終える | 祖先のまま: 読み込み 7 回・待ち 6 回で、上限まで待った注意が 1 件（受け入れ条件 2・I2）。1 回目に一致: 待ち 0 回（受け入れ条件 5）。差し替えた応答が 1 回ごとに時計を 20 秒進めると、最初の読み込みから 120 秒を超える前に読み直しを終える（受け入れ条件 3）。2 ページ目で head が変わった回は捨てて次の回を読む | 2 回目でスレッドを読めない: `pr` が None で終わり、注意はその回の分だけ。二次レート制限の待ちが期限を超える回は、待たずに `pr` が None で終わる |
+| `catch_up` | 1 回目に祖先、2 回目に一致: 待ち 1 回で一致した PR を返す（受け入れ条件 1）。祖先の回は、スレッドの一覧が 2 ページあっても 1 ページ目の要求だけで終える | 祖先のまま: 読み込み 7 回・待ち 6 回で、上限まで待った注意が 1 件（受け入れ条件 2・I2）。1 回目に一致: 待ち 0 回（受け入れ条件 5）。差し替えた応答が 1 回ごとに時計を 20 秒進めると、最初の読み込みから 120 秒を超える前に読み直しを終える（受け入れ条件 3）。2 ページ目で head が変わった回は捨てて次の回を読む。差し替えた `bounded` が `Expired` を送る回（書き手の確認が遅い場合）は、`pr` が None で終わる |  2 回目でスレッドを読めない: `pr` が None で終わり、注意はその回の分だけ。二次レート制限の待ちが期限を超える回は、待たずに `pr` が None で終わる。最後の読み直しまで `HeadMoved` が続くと、PR を返さずに `HeadMoved` を送る（最初のページの head が手元の先頭と一致していても） |
 | `behind` | 同期した先頭の祖先・送り直した先頭の祖先で真 | head が手元の先頭と同じなら偽 | 手元に無いコミット・別の head ブランチで偽（受け入れ条件 4） |
 | `must_check` | `--reviewed-pr-out` か `--follow-base` の起動で真 | 状態に対象のリポジトリが無い起動で真 | — |
-| `_drive_rounds` | 一致の後に PR コメントを 1 回だけ読む（受け入れ条件 1） | 確認が不要な起動は祖先でも待たずに進む（働く範囲） | 対象のリポジトリが分からず保存済みのラウンドがある状態は、読み込みの前に `store.target_unknown` で止まる（働く範囲） |
+| `_drive_rounds` | 一致の後に PR コメントを 1 回だけ読む（受け入れ条件 1） | 確認が不要な起動は祖先でも待たずに進む（働く範囲）。確認が不要な起動では、読み込みに窓が渡らず（`window` が None）、ページの間で head が変わっても一覧を最後まで読んで進む | 対象のリポジトリが分からず保存済みのラウンドがある状態は、読み込みの前に `store.target_unknown` で止まる（働く範囲）。`catch_up` が `HeadMoved` を送ると、相手役を起動せずに、変わる前と後の head を載せた文で `precondition` |
 | 方針のファイル | `attempts × interval` と `budget` が 120 秒以下（受け入れ条件 3） | — | — |
-| `GitHubPort.open_threads` | `window` が None なら今と同じく最後のページまで読む | `keep` が偽なら 2 ページ目を要求しない。各ページの要求に残り時間が時間の上限として渡る | 期限を過ぎていれば要求せずに失敗。2 ページ目で head が変われば `HeadMoved` |
-| `patient` | `until` が None なら今と同じ | 待ちの後の時刻がちょうど `until` なら待つ | 待ちの後の時刻が `until` を超えるなら待たずに失敗を送る |
+| `GitHubPort.open_threads` | `window` が None なら今と同じく最後のページまで読む | `keep` が偽なら 2 ページ目を要求しない。各ページの初回と再試行のどちらの送信にも、送る直前に求め直した残り時間が時間の上限として渡る | 期限を過ぎていれば要求せずに失敗。2 ページ目で head が変われば `HeadMoved` |
+| `patient` | `until` が None なら今と同じ | 待ちの後の時刻がちょうど `until` なら待つ | 待ちの後の時刻が `until` を超えるなら、待たずに `Expired` を送り、要求をもう送らない（差し替えた `call` が 2 回目に呼ばれない） |
+| `bounded` | 期限までに終わる `call` の結果か例外をそのまま返す | 残り時間が 0 以下なら `call` を待たずに `Expired` | 期限までに終わらない `call` で `Expired` を送る（テストは止まり続ける `call` ではなく、差し替えた時計と待ちで確かめ、本物の時間を待たない） |

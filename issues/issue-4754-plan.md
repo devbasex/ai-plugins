@@ -15,7 +15,7 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json` | 新設。読み直しの回数（`attempts`: 6）・間隔（`interval`: 10 秒）・最初の読み込みからの実経過の上限（`budget`: 120 秒）・読み手 |
-| `plugins/ndf/src/ndf/domains/crossreview/threads.py` | スレッドの一覧に期限と古い head での打ち切り（`Window`・`HeadMoved`）を足し、`patient` が期限を超えて待たない |
+| `plugins/ndf/src/ndf/domains/crossreview/threads.py` | スレッドの一覧に期限と古い head での打ち切り（`Window`・`Expired`・`HeadMoved`）と、1 回の読み込み全体を絶対期限で打ち切る `bounded` を足し、`patient` が期限を超えて待たない |
 | `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.repository` に時間の上限の秒（`timeout`）を渡せるようにする |
 | `plugins/ndf/src/ndf/domains/crossreview/carry.py` | `read_prior` を消し、`read_threads` と `read_comments` に分ける |
 | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | `must_check`・`behind`・`catch_up` を足し、`why_unread` の確認が必要かの条件を `must_check` に分ける |
