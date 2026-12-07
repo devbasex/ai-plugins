@@ -148,26 +148,32 @@ def load(
 # --- 退避先と退避の記録 -------------------------------------------------------------------------------
 
 
-def _made_private_dir(wd: worker_paths.WorkDir, name: str) -> bool:
-    """`wd` の直下に `name` を所有者だけの権限で作ったか（既にあれば作らずに偽）。"""
-    try:
+def _made_private_dir(wd: worker_paths.WorkDir, name: str) -> None:
+    """`wd` の直下に `name` を所有者だけの権限で作る（既にあれば作らない）。"""
+    with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 既にあれば開く側の確かめを通して使う
         os.mkdir(name, 0o700, dir_fd=wd.fd)
-    except FileExistsError:  # noqa: NDF401 ファイル: 既にあれば開く側の確かめを通して使う
-        return False
-    return True
 
 
 @contextlib.contextmanager
 def _private_subdir(wd: worker_paths.WorkDir, name: str) -> Iterator[worker_paths.WorkDir]:
     """`wd` の直下の `name` を所有者だけの権限で作り（あれば作らない）、リンクをたどらずに開く。
 
-    新しく作ったときは、親のディレクトリを fsync して名前を残してから使う（初めての退避の途中で電源が落ちても、記録を置いた
-    ディレクトリが見つからなくならないように）。"""
-    if _made_private_dir(wd, name):
+    名前を使う前に、親のディレクトリを fsync して名前を残す（初めての退避の途中で電源が落ちても、記録を置いたディレクトリが
+    見つからなくならないように）。前の実行が作った直後に止まり同期していない名前もあるので、既にあった名前でも、この
+    プロセスで初めて使うときは同期する（同じ名前の同期は 1 プロセスで 1 回だけ）。"""
+    _made_private_dir(wd, name)
+    parent_id = os.fstat(wd.fd)
+    key = (parent_id.st_dev, parent_id.st_ino, name)
+    if key not in _SYNCED:
         with readable_dir(wd) as parent:
             os.fsync(parent)
+        _SYNCED.add(key)
     with worker_paths.open_subdir(wd, name) as inner:
         yield inner
+
+
+# このプロセスで親のディレクトリを fsync 済みの名前（親のデバイスと i ノードの番号と、名前）
+_SYNCED: set[tuple[int, int, str]] = set()
 
 
 @contextlib.contextmanager

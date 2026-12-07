@@ -244,7 +244,8 @@ def _run_cleanup(st: store.Store, main: Path, list_id: str, hub: Callable[[str],
         raise issues_ask.AskError("precondition", f"一覧 {list_id} に今の承認が無い（回答の後にもう一度実行する）。何も移していない")
     run = _Run(main, listed)
     rows = _rows_of(run)
-    pending = [r for r in rows if r.state == issues_decide.PENDING]
+    # 元へ戻す予定を記録した行は、記録した名前を使う復元の再開（`restore`）に任せ、片付けでは触れない
+    pending = [r for r in rows if r.state == issues_decide.PENDING and r.restore_id is None]
     steps, unsafe = _resume_steps(run, pending)
     movable = [r for r in pending if steps[r.index] == "move"]
     blocked = _blockers(run, movable, unsafe, hub)

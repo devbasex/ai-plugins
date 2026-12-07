@@ -572,11 +572,17 @@ def _each(run: _Run, lists: Sequence[tuple[Listed, str]], step: Callable[[Listed
 
 
 def _settle_rows(run: _Run, listed: Listed) -> None:
-    """「削除中」の行を進める。承認の無い行は、消さずに元の名前へ戻す。"""
-    for row in [r for r in listed.rows.values() if r.state == issues_decide.PURGING]:
+    """「削除中」の行を進める。承認の無い行は、消さずに元の名前へ戻す。
+
+    元へ戻す予定を記録した行（人が元へ戻すよう指示した行）は、文書が戻す前の名前にありうるので触れず、`restore` の再開に任せる。"""
+
+    def purging() -> list[QuarantineRow]:
+        return [r for r in listed.rows.values() if r.state == issues_decide.PURGING and r.restore_id is None]
+
+    for row in purging():
         _settle(run, listed, row)
     if listed.approval is None:
-        for row in [r for r in listed.rows.values() if r.state == issues_decide.PURGING]:
+        for row in purging():
             _keep(run, listed, row, issues_decide.VERIFIED, issues_decide.REFUSED)
 
 
