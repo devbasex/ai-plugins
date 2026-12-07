@@ -97,7 +97,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `hold_fixes` | `gate.py` | 新設 | `hold_fixes(run: Run, plan: Plan, exc: Incomplete) -> dict[str, Any]` | 決定 1 の手順 1〜6 を順に行い、`incomplete` の結果を返す |
 | `drive_gate` | `gate.py` | 変更 | 変えない | `Incomplete` を捕まえたとき、`run.args.gate` が `design` で `plan` があれば `hold_fixes` の結果を返す。ほかは今のまま |
-| `public_check` | `held_fix.py` | 新設 | `public_check(g: git.Git, candidates: Sequence[str], head: str, known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]) -> tuple[dict[str, str], Optional[Hold]]` | 候補の今の中身を blob にし（`git hash-object -w`）、2 つの検査に通して、パスごとの blob と保留を返す |
+| `public_check` | `held_fix.py` | 新設 | `public_check(g: git.Git, scratch: Path, candidates: Sequence[str], head: str, known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]) -> tuple[dict[str, str], Optional[Hold]]` | 候補の今の中身をバイト列で 1 回だけ読み、2 つの検査に通す。通ったときだけ、検査したバイト列を blob にして（`git hash-object -w`）パスごとの blob を返す。保留なら blob を書かずに保留を返す |
 | `new_identifiers` | `held_fix.py` | 新設 | `new_identifiers(added: Sequence[str], known: Sequence[str]) -> list[str]` | 足した行の識別子（URL・ホスト名・IP アドレス・メールアドレス・絶対パス・`owner/name`）のうち、`known` の本文に無いものを返す |
 | `commit_blobs` | `held_fix.py` | 新設 | `commit_blobs(g: git.Git, scratch: Path, head: str, blobs: Mapping[str, str], message: str) -> str` | 一時のインデックスに `head` の tree を読み、候補のパスだけを blob に差し替えてコミットを作る |
 | `write_bundle` | `held_fix.py` | 新設 | `write_bundle(g: git.Git, scratch: Path, path: Path, commit: str, base_tip: str) -> None` | 作業場所のオブジェクトを共有する一時の bare リポジトリ（`scratch` の下）の HEAD を `commit` にし、`git bundle create <path> HEAD --not <base_tip>` で bundle を書く |
@@ -110,7 +110,7 @@ plugins/ndf/
 | 手順 | 呼ぶもの | 終わったときにそろう値 |
 | --- | --- | --- |
 | 1 | `write_record`（候補は、`plan.docs` のうち `plan.fixable` にもあり、確認の前と中身が違うもの。`complete_check` の `fixed_docs` と同じ条件） | 記録 |
-| 2 | `public_check`（`known` は PR の今の head の文書と要求仕様書の本文。`guard` は `run.publish_all`） | 保留なら記録に `Hold` を書き足して手順 3 以降を飛ばす |
+| 2 | `public_check`（`known` は PR の今の head の文書と要求仕様書の本文。`guard` は `run.publish_all`。`scratch` は手順 3 と同じ保存先の下の一時ディレクトリ） | 保留なら記録に `Hold` を書き足して手順 3 以降を飛ばす。オブジェクトストアには何も書かない |
 | 3 | `commit_blobs`（`scratch` は保存先の下の一時ディレクトリ。メッセージは `push_fixed` と同じ題に `NDF-Reading-Check: <確認の id>` の行） | コミット |
 | 4 | `write_bundle`（`base_tip` は PR のマージ先のリモートの先頭）→ `advance` | bundle と、進んだ HEAD |
 | 5 | `reading.append_doc` で再レビュー待ちの行（`gate`・`pr`・`state_dir` つき） | 行 |
@@ -120,6 +120,10 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 
 候補が空なら手順 1 の記録だけを書き、コミットも行も作らない（設計書の「作業場所の変更ごとの扱い」の表の 3 行目と 4 行目）。記録だけを書くのは、範囲の外の変更の詳細の参照（決定 2）を `retry` の後に引くためである。
 
+- `public_check`
+  - 検査の前に Git のオブジェクトストアへ書かない。リンクされた作業場所（`git worktree`）は、オブジェクトストアを元のリポジトリと共有する。検査で保留にした中身を先に `git hash-object -w` で書くと、利用者が文書から値を消した後も、保留した認証情報などが作業場所の外の共有のストアに残り、そのストアを読める人が取得できるためである
+  - 検査したバイト列と、blob にするバイト列を同じにする。読んだ後に作業ファイルが変わっても、検査していない中身をコミットしないためである。通ったら、検査したバイト列を `scratch` の下へ所有者だけが読める形で書き、`git hash-object -w --stdin-paths` を 1 回だけ打って blob にする。書いた一時ファイルは、成否によらず消す
+  - 副作用: 検査を通ったときだけ、オブジェクトストアへの blob の書き込み
 - `commit_blobs`
   - 副作用: `git read-tree`・`git update-index --cacheinfo`・`git write-tree`・`git commit-tree` を打つ。どれも `GIT_INDEX_FILE` を `scratch` の下の一時ファイルにして打つ。作業場所の HEAD・インデックス・作業ファイルを動かさない
 - `advance`
@@ -173,7 +177,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `hold_fixes` | 候補を直したまま欠けで止まると、HEAD のコミットが直しと `NDF-Reading-Check` の行を持ち、偽の GitHub の PR の head がそれを指し、行があり、bundle が無く、CI を待たない | 候補が空なら HEAD も行も変わらない。承認資料だけの変更で Git に何も渡さない | push が拒まれると行と bundle が残る |
-| `public_check` | 秘密の形の値で保留になり、PR が変わらない | PR の head にすでにある URL を使うだけなら保留にならない | 照会できないと送らない |
+| `public_check` | 秘密の形の値で保留になり、PR が変わらず、その中身の blob がオブジェクトストアに無い（`git cat-file -e` が失敗する） | PR の head にすでにある URL を使うだけなら保留にならない | 照会できないと送らない |
 | `new_identifiers` | PR にも要求仕様書にも無いホスト名を返す | 同じ識別子が `known` にあれば返さない | — |
 | `commit_blobs`・`advance` | 作ったコミットの親が元の HEAD で、候補だけが変わる | 候補の外のインデックスと作業ファイルが呼ぶ前と同じ | 手順 1 の後に HEAD が動くと `advance` が断る |
 | 中断 | 手順 3 か、手順 4 で HEAD を進める前に止めると、作業場所が動いていない | HEAD を進めた後、インデックスをそろえる前に止めると、候補のインデックスだけが古い | — |
