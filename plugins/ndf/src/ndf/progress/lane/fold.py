@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import Any, Optional
 
@@ -195,26 +195,10 @@ def _fold_closed(view: PlanView, d: model.EventDraft) -> PlanView:
     return _with_request(view, ready, dispatched=resumed)
 
 
-def _fold_request_event(view: PlanView, d: model.EventDraft) -> PlanView:
-    """リクエスト 1 件に記録を足す事象（行のキーはリクエストのキー）。"""
-    body, key = d.payload, d.row_key
-    if d.kind == "request_closed":
-        return _fold_closed(view, d)
-    if d.kind == "request_answered":
-        return _with_request(view, key, answer=dict(body))
-    if d.kind == "answer_delivered":
-        return _with_request(view, key, delivered=body["via"])
-    if d.kind == "release_recorded":
-        return _with_request(view, key, release=dict(body))
-    if d.kind == "release_dispatched":
-        return _with_request(view, key, dispatched=dict(body))
-    return view
-
-
 def apply_merge_files(view: PlanView, body: Mapping[str, Any], seq: int, build: bool = False) -> PlanView:
     """`merge_files_set`（番号 `seq`、中身 `body`）を計画へ写す。写す欄はここだけで決める（#5298）。
 
-    履歴の畳み込み（`_fold_progress_event`）と、観測が追記した直後の計画（`plan.merge_sync.synced_view`）が共用する。
+    履歴の畳み込み（`_fold_plan_event`）と、観測が追記した直後の計画（`plan.merge_sync.synced_view`）が共用する。
     畳み込みは行だけを拾い（`build` が偽）、パターンは終わりに最後の一覧から 1 回だけ作る。追記した直後は 1 件だけなので
     ここで作る（`build` が真）。"""
     lines = tuple(body["files"])
@@ -222,16 +206,18 @@ def apply_merge_files(view: PlanView, body: Mapping[str, Any], seq: int, build: 
     return replace(view, merge_files=files, merge_files_invalid=body.get("invalid"), merge_files_seq=seq)
 
 
-def _fold_order_record(view: PlanView, d: model.EventDraft) -> PlanView:
-    """足した `after` を外さなかった記録（#5298）。`default_order_kept` は組の最後の理由を、`default_order_checked` は
-    計画の最後の判定を置き換える。
-    """
-    body = d.payload
-    if d.kind == ORDER_CHECKED:
-        return replace(view, checked=Checked(dict(body["basis"]), tuple(tuple(r) for r in body["refused"])))
+def _fold_order_kept(view: PlanView, ev: model.Event) -> PlanView:
+    """足した `after` を外さなかった記録（`default_order_kept`。#5298）。組の最後の理由を置き換える。"""
+    d = ev.draft
     spec = view.lanes[d.row_key]
-    pairs = tuple(replace(p, kept=d.reason) if p.ref == body["ref"] else p for p in spec.default_after)
+    pairs = tuple(replace(p, kept=d.reason) if p.ref == d.payload["ref"] else p for p in spec.default_after)
     return replace(view, lanes={**view.lanes, d.row_key: replace(spec, default_after=pairs)})
+
+
+def _fold_order_checked(view: PlanView, ev: model.Event) -> PlanView:
+    """足した `after` を外す判定の記録（`default_order_checked`。#5298）。計画の最後の判定を置き換える。"""
+    body = ev.draft.payload
+    return replace(view, checked=Checked(dict(body["basis"]), tuple(tuple(r) for r in body["refused"])))
 
 
 def _note_input(view: PlanView, ev: model.Event) -> PlanView:
@@ -247,52 +233,75 @@ def input_seq(events: Iterable[model.Event]) -> int:
     return max((e.seq for e in events if e.draft.kind in LANE_INPUT_KINDS), default=0)
 
 
-def _fold_progress_event(view: PlanView, ev: model.Event) -> PlanView:
-    """レーンが決めた記録・組み立ての開始・一覧の記録・足した `after` を外さなかった記録の事象。
-    ほかの事象はリクエストの事象として畳む。"""
+def _fold_lane(view: PlanView, ev: model.Event) -> PlanView:
+    """`lane_added`・`lane_changed` を当てたレーンと、触る場所・`after` の変更の記録。"""
     d = ev.draft
     body, key = d.payload, d.row_key
-    if d.kind == MERGE_FILES_SET:
-        # 行だけを拾う。パターンは畳み込みの終わりに最後の一覧から 1 回だけ作る（`fold_plan`）
-        return apply_merge_files(view, body, ev.seq)
-    if d.kind in (ORDER_KEPT, ORDER_CHECKED):
-        return _fold_order_record(view, d)
-    if d.kind == "lane_decided":
-        return replace(view, decided=(*view.decided, {"lane": key, **body}))
-    if d.kind == "release_assembly_started":
-        return replace(view, assemblies=(*view.assemblies, dict(body)))
-    if d.kind == "release_dispatched" and body.get("step") == DISPATCH_ASSEMBLE:
-        # 組み立ての起動の記録は、同じ世代の開始の記録の `dispatched` に置く（#4304 の決定の記録の前提 6）
-        got = tuple({**a, "dispatched": dict(body)} if a["generation"] == body["generation"] else a for a in view.assemblies)
-        return replace(view, assemblies=got)
-    return _fold_request_event(view, d)
+    if d.kind == LANE_CHANGED and key == PLAN_ROW:
+        # 計画の上限の変更の事象（11.0.13 までの max_lanes・max_plans。#3989 で廃止）は計画の状態を変えない
+        return view
+    spec = _spec(key, body) if d.kind == "lane_added" else _changed_spec(view.lanes[key], body)
+    return _scope_change(replace(view, lanes={**view.lanes, key: spec}), ev.seq, key, body)
+
+
+def _fold_completed(view: PlanView, ev: model.Event) -> PlanView:
+    body = ev.draft.payload
+    return replace(view, unverified=tuple(body[UNVERIFIED])) if body and UNVERIFIED in body else view
+
+
+def _fold_opened(view: PlanView, ev: model.Event) -> PlanView:
+    d = ev.draft
+    req = Request(d.row_key, d.payload.get("lane"), dict(d.payload["body"]), d.reason)
+    return replace(view, requests={**view.requests, d.row_key: req})
+
+
+def _fold_released(view: PlanView, ev: model.Event) -> PlanView:
+    """`touches_released`・`touches_restored` で、行の触る場所を手放した組を足し引きする。"""
+    d = ev.draft
+    pair = (d.row_key, d.payload["row"])
+    released = view.released | {pair} if d.kind == "touches_released" else view.released - {pair}
+    return replace(view, released=released, release_seqs={**view.release_seqs, pair: ev.seq})
+
+
+def _fold_dispatched(view: PlanView, ev: model.Event) -> PlanView:
+    """`release_dispatched`。組み立ての起動は同じ世代の開始の記録へ、ほかはリクエストの記録へ置く。"""
+    d = ev.draft
+    body = d.payload
+    if body.get("step") != DISPATCH_ASSEMBLE:
+        return _with_request(view, d.row_key, dispatched=dict(body))
+    # 組み立ての起動の記録は、同じ世代の開始の記録の `dispatched` に置く（#4304 の決定の記録の前提 6）
+    got = tuple({**a, "dispatched": dict(body)} if a["generation"] == body["generation"] else a for a in view.assemblies)
+    return replace(view, assemblies=got)
+
+
+_PLAN_FOLDS: dict[str, Callable[[PlanView, model.Event], PlanView]] = {
+    "lane_added": _fold_lane,
+    LANE_CHANGED: _fold_lane,
+    TOUCHES_FOUND: _fold_touches,
+    TOUCHES_RETRY: _fold_retry,
+    TOUCHES_COMPARED: _fold_compared,
+    "plan_completed": _fold_completed,
+    "request_opened": _fold_opened,
+    "touches_released": _fold_released,
+    "touches_restored": _fold_released,
+    # 行だけを拾う。パターンは畳み込みの終わりに最後の一覧から 1 回だけ作る（`fold_plan`）
+    MERGE_FILES_SET: lambda view, ev: apply_merge_files(view, ev.draft.payload, ev.seq),
+    ORDER_KEPT: _fold_order_kept,
+    ORDER_CHECKED: _fold_order_checked,
+    "lane_decided": lambda view, ev: replace(view, decided=(*view.decided, {"lane": ev.draft.row_key, **ev.draft.payload})),
+    "release_assembly_started": lambda view, ev: replace(view, assemblies=(*view.assemblies, dict(ev.draft.payload))),
+    "release_dispatched": _fold_dispatched,
+    "request_closed": lambda view, ev: _fold_closed(view, ev.draft),
+    "request_answered": lambda view, ev: _with_request(view, ev.draft.row_key, answer=dict(ev.draft.payload)),
+    "answer_delivered": lambda view, ev: _with_request(view, ev.draft.row_key, delivered=ev.draft.payload["via"]),
+    "release_recorded": lambda view, ev: _with_request(view, ev.draft.row_key, release=dict(ev.draft.payload)),
+}
+"""計画の事象の種類から、それを畳み込む関数への表。表に無い種類は計画を変えない。"""
 
 
 def _fold_plan_event(view: PlanView, ev: model.Event) -> PlanView:
-    d = ev.draft
-    body, key = d.payload, d.row_key
-    if d.kind in ("lane_added", LANE_CHANGED):
-        if d.kind == LANE_CHANGED and key == PLAN_ROW:
-            # 計画の上限の変更の事象（11.0.13 までの max_lanes・max_plans。#3989 で廃止）は計画の状態を変えない
-            return view
-        spec = _spec(key, body) if d.kind == "lane_added" else _changed_spec(view.lanes[key], body)
-        return _scope_change(replace(view, lanes={**view.lanes, key: spec}), ev.seq, key, body)
-    if d.kind == TOUCHES_FOUND:
-        return _fold_touches(view, ev)
-    if d.kind == TOUCHES_RETRY:
-        return _fold_retry(view, ev)
-    if d.kind == TOUCHES_COMPARED:
-        return _fold_compared(view, ev)
-    if d.kind == "plan_completed" and body and UNVERIFIED in body:
-        return replace(view, unverified=tuple(body[UNVERIFIED]))
-    if d.kind == "request_opened":
-        req = Request(key, body.get("lane"), dict(body["body"]), d.reason)
-        return replace(view, requests={**view.requests, key: req})
-    if d.kind in ("touches_released", "touches_restored"):
-        pair = (key, body["row"])
-        released = view.released | {pair} if d.kind == "touches_released" else view.released - {pair}
-        return replace(view, released=released, release_seqs={**view.release_seqs, pair: ev.seq})
-    return _fold_progress_event(view, ev)
+    fold = _PLAN_FOLDS.get(ev.draft.kind)
+    return view if fold is None else fold(view, ev)
 
 
 def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = None) -> PlanView:
