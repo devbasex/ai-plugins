@@ -136,17 +136,21 @@ def _write_lease(fd: int) -> Iterator[Optional[Callable[[], bool]]]:
         fcntl.fcntl(fd, set_lease, fcntl.F_UNLCK)
 
 
-def _same_as_verified(fd: int, row: QuarantineRow) -> bool:
-    """リンクの数が 1 で、中身を確かめたときと同じファイルで、中身が一覧の SHA-256 と同じか。"""
+def _verified_body(fd: int, row: QuarantineRow) -> tuple[bool, Optional[str]]:
+    """リンクの数が 1 で、中身を確かめたときと同じファイルで、中身が一覧の SHA-256 と同じか。
+
+    2 つ目は、リンクの数と識別が合ったときに読んだ中身の SHA-256（合わなければ None）。中身だけが変わった行は、この値を記録して
+    残す（後で元へ戻すときに、同じファイルかを中身でも確かめられる）。"""
     st = os.fstat(fd)
     if st.st_nlink != 1 or row.file_id != (st.st_dev, st.st_ino):
-        return False
+        return False, None
     digest = hashlib.sha256()
     offset = 0
     while chunk := os.pread(fd, 1 << 20, offset):
         digest.update(chunk)
         offset += len(chunk)
-    return digest.hexdigest() == row.sha256
+    body = digest.hexdigest()
+    return body == row.sha256, body
 
 
 def _keep(run: _Run, listed: Listed, row: QuarantineRow, state: str, reason: str, **changes: Any) -> None:
@@ -158,8 +162,9 @@ def _keep(run: _Run, listed: Listed, row: QuarantineRow, state: str, reason: str
 def _unlink_checked(run: _Run, listed: Listed, row: QuarantineRow, wd: worker_paths.WorkDir, fd: int, broken: Callable[[], bool]) -> None:
     """リースを持ったまま確かめて消す（確かめ → 「消す予定」の記録 → 通知と名前の確かめ → 削除 → リンクの数の確かめ）。"""
     assert row.purge_name is not None
-    if not _same_as_verified(fd, row):
-        _keep(run, listed, row, issues_decide.PRESERVED, _CHANGED)
+    same, body = _verified_body(fd, row)
+    if not same:
+        _keep(run, listed, row, issues_decide.PRESERVED, _CHANGED, held_sha256=body)
         return
     run.log(listed, row, issues_decide.J_PLANNED)
     if broken():
@@ -481,23 +486,20 @@ def _record_purged(run: _Run, listed: Listed, repo_id: str) -> None:
 def _remove_record_dir(run: _Run, listed: Listed) -> bool:
     """退避の記録のディレクトリを消す。行の退避先が空でない・NDF が作ったと分からない名前があれば、記録を残して偽を返す。
 
-    消すのは、空の行の退避先（数字の名前）と記録のファイルと、記録の書き込みが途中で止まって残した一時ファイル（名前・所有者・
-    中身の先頭で NDF が書いたと確かめたもの）だけである。ほかの名前は NDF が作ったと確かめられないので消さず、結果に載せて
-    知らせる（利用者がそこへ保全した文書を削除の承認なしに消さない）。"""
+    消すのは、空の行の退避先（数字の名前）と記録のファイルだけである。ほかの名前は、記録の書き込みが途中で止まって残した
+    一時ディレクトリと同じ形でも、NDF が作ったと確かめられないので消さず、結果に載せて知らせる（利用者がそこへ保全した文書を
+    削除の承認なしに消さない）。"""
     folder = issues_ask.quarantine_dir(run.main, listed.list_id)
     if not os.path.lexists(folder):
         return True
     with issues_quarantine.open_record_dir(run.main, listed.list_id) as wd:
         with issues_quarantine.readable_dir(wd) as fd:
             names = os.listdir(fd)
-        stale = [n for n in names if issues_quarantine.stale_record_tmp(wd, n, listed.list_id)]
-        unknown = [n for n in names if not (n.isdigit() or n == RECORD or n in stale)]
+        unknown = [n for n in names if not (n.isdigit() or n == RECORD)]
         for name in unknown:
             run.unknown[str(folder / name)] = issues_quarantine.unknown_item(folder / name)
         if unknown:
             return False
-        for name in stale:
-            os.unlink(name, dir_fd=wd.fd)
         try:
             for name in (n for n in names if n.isdigit()):
                 os.rmdir(name, dir_fd=wd.fd)
@@ -602,15 +604,17 @@ def _apply_locked(
     """消す候補の行と同じ組を拒否する回答とだけ直列にして、承認と拒否を読み直してから消す。成功した一覧の識別子を返す。
 
     ロックは一覧ごとに、その一覧の候補の行の区画だけを、その一覧を消し終えるまで持つ（後の一覧の区画を先に取らない）。
-    区画を取ってから、その一覧のスプリントの承認と拒否を読み直す（取る前に届いた拒否も読める）。ほかの一覧の行の回答は、
-    この一覧の処理を待たない。"""
+    区画を取ってから、その一覧のスプリントの承認と拒否を読む（取る前に届いた拒否も読める）。2 つ目からの一覧は、前に読んだ
+    ものに、その後に足された事象だけを読み足す（全履歴を一覧ごとに読み直さない）。ほかの一覧の行の回答は、この一覧の処理を待たない。"""
     secret = issues_ask.refusal_secret(run.main)
     done: set[str] = set()
+    read: list[issues_ask.Standing] = []
 
     def apply(listed: Listed, _repo: str) -> None:
         keys = list(issues_ask.row_refusal_keys(listed.data, secret))
         with issues_ask.RowLocks(run.main, [keys[r.index] for r in wanted[listed.list_id]]):
-            view = issues_ask.read_standing(run.st, [listed.machine_id])
+            view = issues_ask.read_standing(run.st, [listed.machine_id], read[0] if read else None)
+            read[:] = [view]
             listed.approval = issues_decide.latest_approval(view.answers[listed.machine_id], listed.list_id, listed.sha256)
             rows = [listed.rows[r.index] for r in wanted[listed.list_id]]
             _apply(run, listed, _drop_refused(run, listed, rows, view), verdicts)

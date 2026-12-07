@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
-from ndf.adapters.git import Git, GitError
+from ndf.adapters.git import Git, GitError, main_worktree_of, repo_roots
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_paths
 from ndf.core import durable_locks, issue_docs, places
@@ -125,17 +125,17 @@ def _put(run: _Run, row: QuarantineRow, state: str, reason: Optional[str] = None
     return issues_quarantine.put_row(run.main, run.listed, dataclasses.replace(row, state=state, reason=reason, **changes))
 
 
-def _restore(run: _Run, row: QuarantineRow, quarantine: worker_paths.WorkDir, seen: Optional[os.stat_result]) -> QuarantineRow:
-    """中身が一覧と一致しないファイルを元のパスへ戻す。戻せなければ退避先に残して保全し、そのファイルの識別（`seen`。通常の
-    ファイルでなければ None）を記録する（後で `restore` がこのファイルだと確かめて戻せるように）。"""
-    kept = None if seen is None else (seen.st_dev, seen.st_ino)
+def _restore(run: _Run, row: QuarantineRow, quarantine: worker_paths.WorkDir, seen: Optional[tuple[str, os.stat_result]]) -> QuarantineRow:
+    """中身が一覧と一致しないファイルを元のパスへ戻す。戻せなければ退避先に残して保全し、そのファイルの識別と SHA-256（`seen`。
+    通常のファイルでなければ None）を記録する（後で `restore` がこのファイルだと確かめて戻せるように）。"""
+    kept = {} if seen is None else {"file_id": (seen[1].st_dev, seen[1].st_ino), "held_sha256": seen[0]}
     try:
         with _open_origin(run.root, row.path) as found:
             if found is None:
-                return _put(run, row, issues_decide.PRESERVED, _RESTORE_FAILED, file_id=kept)
+                return _put(run, row, issues_decide.PRESERVED, _RESTORE_FAILED, **kept)
             rename_noreplace(quarantine, found[1], found[0], found[1])
     except (OSError, worker_paths.EntryError):
-        return _put(run, row, issues_decide.PRESERVED, _RESTORE_FAILED, file_id=kept)
+        return _put(run, row, issues_decide.PRESERVED, _RESTORE_FAILED, **kept)
     return _put(run, row, issues_decide.RESTORED, _CHANGED)
 
 
@@ -145,7 +145,7 @@ def _verify(run: _Run, row: QuarantineRow, reason: Optional[str] = None) -> Quar
     with issues_quarantine.open_record_dir(run.main, run.listed.list_id, row.index) as quarantine:
         digest = issues_quarantine.read_digest(quarantine, name)
         if digest is None or digest[0] != row.sha256:
-            return _restore(run, row, quarantine, None if digest is None else digest[1])
+            return _restore(run, row, quarantine, digest)
         return _put(run, row, issues_decide.VERIFIED, reason, file_id=(digest[1].st_dev, digest[1].st_ino))
 
 
@@ -294,14 +294,20 @@ def _make_origin(root: Path, rel: str, root_id: tuple[int, int]) -> Iterator[tup
 
 
 def _checked_root(run: _Run) -> tuple[int, int]:
-    """戻す先の作業場所が、退避の記録のあるメインディレクトリと同じリポジトリのチェックアウトかを確かめ、その識別を返す。"""
+    """戻す先の作業場所が、退避の記録のあるメインディレクトリと同じリポジトリの worktree の最上位かを確かめ、その識別を返す。
+
+    worktree を消した後に同じ場所へ作った普通のディレクトリは、親のリポジトリの中にあっても最上位でないので通さない。返す識別は
+    Git が最上位として返したディレクトリのもので、開くときにそれと突き合わせる（`_make_origin`）。"""
     try:
-        same = places.main_dir(run.root).resolve() == run.main.resolve()
-    except places.PlaceError:
+        top = repo_roots(run.root).top
+        same = top == Path(os.path.realpath(run.root)) and main_worktree_of(run.root) == Path(os.path.realpath(run.main))
+    except GitError:
         same = False
     if not same:
-        raise issues_ask.AskError("precondition", f"作業場所 {run.root} が、退避したリポジトリのチェックアウトでない。何も動かしていない")
-    st = os.stat(run.root)
+        raise issues_ask.AskError(
+            "precondition", f"作業場所 {run.root} が、退避したリポジトリの worktree の最上位でない。何も動かしていない"
+        )
+    st = os.stat(top)
     return st.st_dev, st.st_ino
 
 
@@ -313,15 +319,15 @@ def _quarantine_names(row: QuarantineRow) -> list[str]:
 def _quarantined_id(quarantine: worker_paths.WorkDir, name: str, row: QuarantineRow) -> Optional[tuple[int, int]]:
     """退避先の `name` が、この行で退避した文書と確かめられれば、その識別。
 
-    呼んだ利用者の持ち物の、リンクの数が 1 の通常のファイルに限る。識別を記録した行はデバイスと i ノードの番号で、記録の無い行
-    （移した直後に止まった行）は一覧の SHA-256 で確かめる。"""
+    呼んだ利用者の持ち物の、リンクの数が 1 の通常のファイルに限る。中身は、変わったと確かめて残した行ならそのときの SHA-256、
+    ほかの行は一覧の SHA-256 と同じであること。識別を記録した行は、デバイスと i ノードの番号も同じであること（消して作り直した
+    ファイルが同じ番号を再び使っても、中身が違えば戻さない）。"""
     digest = issues_quarantine.read_digest(quarantine, name)
     if digest is None or digest[1].st_uid != os.geteuid() or digest[1].st_nlink != 1:
         return None
     here = (digest[1].st_dev, digest[1].st_ino)
-    if row.file_id is not None:
-        return here if here == row.file_id else None
-    return here if digest[0] == row.sha256 else None
+    same_body = digest[0] == (row.held_sha256 or row.sha256)
+    return here if same_body and row.file_id in (None, here) else None
 
 
 def _held_document(quarantine: worker_paths.WorkDir, row: QuarantineRow) -> Optional[tuple[str, tuple[int, int]]]:
@@ -367,7 +373,26 @@ def _return_quarantined(run: _Run, row: QuarantineRow) -> QuarantineRow:
         row = _put(run, row, row.state, row.reason, restore_id=ident)
         with _make_origin(run.root, row.path, root_id) as origin:
             rename_noreplace(quarantine, name, origin[0], origin[1])
+            _check_moved(quarantine, name, origin, ident, row)
     return _put(run, row, issues_decide.RESTORED, _BY_USER)
+
+
+def _check_moved(
+    quarantine: worker_paths.WorkDir, name: str, origin: tuple[worker_paths.WorkDir, str], ident: tuple[int, int], row: QuarantineRow
+) -> None:
+    """移した先のファイルが、確かめた文書（`ident`）かを確かめる。名前で移すので、確かめてから移すまでに退避先の名前を
+    差し替えられると別のファイルが移りうる。違えば退避先の同じ名前へ戻して止める（戻せなければ、その場所を知らせて止める）。"""
+    here = issues_quarantine.file_id(*origin)
+    if here is not None and (here.dev, here.ino) == ident:
+        return
+    try:
+        rename_noreplace(origin[0], origin[1], quarantine, name)
+    except OSError:
+        raise issues_ask.AskError(
+            "precondition",
+            f"行 {row.index}: 確かめた文書と違うファイルが元のパス {row.path} へ移り、退避先へ戻せなかった。そのファイルを確かめる",
+        ) from None
+    raise issues_ask.AskError("precondition", f"行 {row.index}: 移す直前に退避先の名前が差し替わった。退避先へ戻し、何も戻していない")
 
 
 def _run_restore(st: store.Store, main: Path, list_id: str, index: int, order: RestoreOrder) -> dict[str, Any]:

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from issues_sandbox import OTHER_BLOB, SPEC, Sandbox, sandbox, valid  # noqa: F401
 
+from ndf.contracts import worker_paths
 from ndf.domains.records import issues_ask, issues_cleanup, issues_purge, issues_quarantine
 from ndf.progress import model, store
 
@@ -498,7 +499,7 @@ def test_purge_serializes_answers_only_around_the_deletion_of_each_list(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """GitHub の照会の間は回答のロックを持たず、一覧を消している間だけ、その一覧の行の区画を持つ。後の一覧の区画を先に取らない。
-    承認と拒否は、一覧ごとにロックを取った後に読む。"""
+    承認と拒否は、一覧ごとにロックを取った後に読む（2 つ目の一覧は、後から足された事象だけを読み足す）。"""
     _quarantined(sandbox)
     _quarantined(sandbox, sandbox.memo("issues/8/memo.md"))
     sandbox.end()
@@ -508,9 +509,11 @@ def test_purge_serializes_answers_only_around_the_deletion_of_each_list(
     monkeypatch.setattr(sandbox.hub, "aliased_partial", lambda sel: seen["query"].append(sandbox.answer_locked()) or query(sel))
     # 一覧ごとに 1 行なので、消している間に持つ区画は、その行の 1 つだけ
     monkeypatch.setattr(issues_purge, "_delete_row", lambda *a: seen["delete"].append(sandbox.answer_locks_held()) or delete(*a))
-    monkeypatch.setattr(issues_ask, "read_standing", lambda st, ids: reads.append(set(ids)) or stand(st, ids))
+    monkeypatch.setattr(
+        issues_ask, "read_standing", lambda st, ids, base=None: reads.append((set(ids), base is None)) or stand(st, ids, base)
+    )
     assert _categories(_purge(sandbox, sandbox.sprint)) == ["purged", "purged"]
-    assert seen == {"query": [False], "delete": [1, 1]} and reads == [{sandbox.sprint}, {sandbox.sprint}]
+    assert seen == {"query": [False], "delete": [1, 1]} and reads == [({sandbox.sprint}, True), ({sandbox.sprint}, False)]
 
 
 def test_purge_does_not_delete_a_row_refused_while_github_was_being_asked(sandbox: Sandbox) -> None:  # noqa: F811
@@ -537,38 +540,35 @@ def test_purge_does_not_delete_a_row_refused_while_github_was_being_asked(sandbo
 
 
 def test_purge_continues_after_a_stop_that_left_a_half_written_record(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    """退避の記録を書く途中でプロセスが止まり、書き込み用の一時ファイルが残っても、もう一度実行すると続けられる。
+    """退避の記録を書く途中でプロセスが止まり、書き込み用の一時ディレクトリが残っても、もう一度実行すると続けられる。
 
-    残った一時ファイルは名前・所有者・中身の先頭で NDF が書いたものと確かめられるので、一覧と記録と一緒に片付ける。"""
+    残った一時ディレクトリは NDF が作ったと確かめられないので消さず、結果に載せて一覧を残す。"""
     list_id = _quarantined(sandbox)
     sandbox.end()
-    real_replace = issues_quarantine.os.replace
+    real = issues_quarantine.save_record
 
-    def killed(src: Any, dst: Any, **kw: Any) -> None:
-        if dst != issues_quarantine.RECORD:
-            real_replace(src, dst, **kw)
-            return
-        # 退避の記録の中身を書いた後、名前を付ける前に止まる（プロセスの終了と同じく後始末も走らない）
+    def stop(*_a: Any, **_k: Any) -> Any:
         raise OSError(errno.EIO, "stop")
 
+    def killed(main: Path, lid: str, rows: Any) -> None:
+        if not any(r.state == "purged" for r in rows.values()):
+            real(main, lid, rows)
+            return
+        # 中身を書いた後、名前を付ける前に止まり、後始末も走らない（プロセスの終了と同じ）
+        with monkeypatch.context() as m:
+            m.setattr(worker_paths, "_retire_all", stop)
+            m.setattr(worker_paths, "_clean_tmp", lambda _wd, fd, *_a, **_k: os.close(fd))
+            real(main, lid, rows)
+
     with monkeypatch.context() as m:
-        m.setattr(issues_quarantine.os, "replace", killed)
+        m.setattr(issues_quarantine, "save_record", killed)
         assert _purge(sandbox, sandbox.sprint)["status"] == "stopped"
-    [left] = [p for p in sandbox.record_dir(list_id).iterdir() if p.name.startswith(".record-")]
-    assert left.is_file()
+    [left] = [p for p in sandbox.record_dir(list_id).iterdir() if p.name.startswith(".ndf-")]
+    assert (left / "data").is_file()
     got = _purge(sandbox, sandbox.sprint)
-    assert got["status"] == "ok" and _kinds(sandbox) == ["planned", "done"] and _categories(got) == ["purged"]
-    assert not sandbox.record_dir(list_id).exists() and not sandbox.list_file(list_id).exists()
-
-
-def test_purge_keeps_a_file_shaped_like_a_record_leftover_that_ndf_did_not_write(sandbox: Sandbox) -> None:  # noqa: F811
-    list_id = _quarantined(sandbox)
-    kept = sandbox.record_dir(list_id) / ".record-0123456789abcdef.tmp"
-    kept.write_text("mine\n", encoding="utf-8")
-    sandbox.end()
-    got = _purge(sandbox, sandbox.sprint)
-    assert _categories(got) == ["purged", "preserved"] and got["items"][1]["target"] == str(kept)
-    assert kept.read_text(encoding="utf-8") == "mine\n" and sandbox.list_file(list_id).exists()
+    assert got["status"] == "ok" and _kinds(sandbox) == ["planned", "done"]
+    assert _categories(got) == ["purged", "preserved"] and got["items"][1]["target"] == str(left)
+    assert (left / "data").is_file() and sandbox.list_file(list_id).exists()
 
 
 class _ShortWrites:

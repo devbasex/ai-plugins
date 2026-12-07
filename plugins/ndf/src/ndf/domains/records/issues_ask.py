@@ -634,34 +634,61 @@ class RowLocks:
 
 @dataclasses.dataclass
 class Standing:
-    """スプリントごとの回答と事象の時刻、リポジトリごとの拒否（時刻とキー）。1 つのトランザクションで読んだもの。"""
+    """スプリントごとの回答と事象の時刻、リポジトリごとの拒否（時刻とキー）。`seqs` はステートマシンごとに読み終えた事象の番号で、
+    次の `read_standing` に渡すと、それより後の事象だけを読み足す。"""
 
     answers: dict[str, list[Answer]]
     times: dict[str, dict[int, Any]]
     repos: dict[str, str]
     refusals: dict[str, list[tuple[Any, str]]]
     secret: Optional[bytes] = None
+    seqs: dict[str, int] = dataclasses.field(default_factory=dict)
 
 
-def read_standing(st: store.Store, machine_ids: Iterable[str]) -> Standing:
-    """スプリントの回答・事象の時刻と、そのリポジトリの拒否を、スプリントとリポジトリごとに 1 回だけ読む。"""
-    out = Standing({}, {}, {}, {})
+def read_standing(st: store.Store, machine_ids: Iterable[str], base: Optional[Standing] = None) -> Standing:
+    """スプリントの回答・事象の時刻と、そのリポジトリの拒否を、1 つのトランザクションで読む。
+
+    `base`（前に読んだもの）を渡すと、それを更新して返す。読み終えたスプリントとリポジトリは、`base` の後に足された事象だけを
+    読む（ロックを取り直すたびに全履歴を読み直さない）。"""
+    out = base if base is not None else Standing({}, {}, {}, {})
     with store.transaction(st) as conn:
         for machine_id in sorted(set(machine_ids)):
-            meta = store.read_machine(conn, machine_id)
-            if meta is None or meta["level"] != "sprint":
-                raise AskError("precondition", f"一覧のスプリント {machine_id} が進捗の保存先に無い")
-            # スプリントの事象は 1 回だけ読み、回答と時刻をそこから取り出す
-            events = store.read_events(conn, machine_id)
-            out.answers[machine_id] = _answers_of(events)
-            out.times[machine_id] = {e.seq: e.at for e in events}
-            repo = out.repos[machine_id] = str(meta["repo"])
-            if repo not in out.refusals:
-                mid = model.repo_machine_id(repo)
-                found = store.read_events_of_kind(conn, [mid], REFUSED_EVENT)
-                events = found[mid] if mid in found else []
-                out.refusals[repo] = [(e.at, e.draft.payload["key"]) for e in events if e.draft.payload is not None]
+            _read_sprint(conn, out, machine_id)
+            _read_refusals(conn, out, out.repos[machine_id])
     return out
+
+
+def _last_read_seq(out: Standing, machine_id: str) -> int:
+    """`out` が読み終えたステートマシンの事象の番号（まだ読んでいなければ 0）。"""
+    return out.seqs[machine_id] if machine_id in out.seqs else 0
+
+
+def _read_sprint(conn: Any, out: Standing, machine_id: str) -> None:
+    """スプリントの事象を、読み終えた番号の後から読み足し、回答と時刻を足す。"""
+    if machine_id not in out.repos:
+        meta = store.read_machine(conn, machine_id)
+        if meta is None or meta["level"] != "sprint":
+            raise AskError("precondition", f"一覧のスプリント {machine_id} が進捗の保存先に無い")
+        out.repos[machine_id] = str(meta["repo"])
+    events = store.read_events(conn, machine_id, after=_last_read_seq(out, machine_id))
+    out.answers.setdefault(machine_id, []).extend(_answers_of(events))
+    out.times.setdefault(machine_id, {}).update({e.seq: e.at for e in events})
+    if events:
+        out.seqs[machine_id] = events[-1].seq
+
+
+def _read_refusals(conn: Any, out: Standing, repo: str) -> None:
+    """リポジトリの拒否を読む。読み終えていれば、その後に足された事象だけを読む。"""
+    mid = model.repo_machine_id(repo)
+    if repo not in out.refusals:
+        out.seqs[mid] = store.last_seq(conn, mid)
+        found = store.read_events_of_kind(conn, [mid], REFUSED_EVENT)
+        events = found[mid] if mid in found else []
+        out.refusals[repo] = []
+    else:
+        events = [e for e in store.read_events(conn, mid, after=_last_read_seq(out, mid)) if e.draft.kind == REFUSED_EVENT]
+        out.seqs[mid] = store.last_seq(conn, mid)
+    out.refusals[repo] += [(e.at, e.draft.payload["key"]) for e in events if e.draft.payload is not None]
 
 
 def refused_rows(view: Standing, listed: Mapping[str, Any], approval_seq: int, main: Path) -> set[int]:

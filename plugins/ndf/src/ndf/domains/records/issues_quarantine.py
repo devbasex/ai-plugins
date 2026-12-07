@@ -36,9 +36,6 @@ _JOURNAL_ROW, _REPORT_ROW = "issues-purged", "issues-purge-report"
 PURGE_PREFIX, FINAL_PREFIX = ".purge-", ".unlink-"
 _PURGE_NAME = re.compile(r"\.purge-[0-9a-f]{16}")
 FINAL_NAME = re.compile(r"\.unlink-[0-9a-f]{16}")
-# 退避の記録を書き直すときの一時ファイルの名前。中身の先頭は `record_text` の決まった形で、書きかけで止まって残っても、
-# 名前と所有者と中身の先頭で NDF が書いたものと確かめて片付ける（`stale_record_tmp`）
-_RECORD_TMP = re.compile(r"\.record-[0-9a-f]{16}\.tmp")
 # 消す直前の名前へ移した後に止まり、削除用の名前にも別のファイルがあって戻せなかった行の理由（文書は消す直前の名前のまま残る）
 FINAL_KEPT = "final_name_kept"
 
@@ -232,60 +229,22 @@ def load_record(main: Path, list_id: str, sources: list[issues_ask.ListRow], roo
 
 
 def record_text(list_id: str, rows: Mapping[int, QuarantineRow]) -> str:
-    """退避の記録のファイルの中身。先頭は必ず `{"list_id": "<一覧>", "rows": [` である（書きかけの一時ファイルの見分けに使う）。"""
+    """退避の記録のファイルの中身。"""
     return json.dumps({"list_id": list_id, "rows": [dataclasses.asdict(rows[i]) for i in sorted(rows)]}, ensure_ascii=False)
 
 
-def _record_head(list_id: str) -> bytes:
-    """退避の記録の中身の、決まった先頭。"""
-    return record_text(list_id, {}).encode("utf-8")[: -len("]}")]
-
-
 def save_record(main: Path, list_id: str, rows: Mapping[int, QuarantineRow]) -> None:
-    """退避の記録を `0600` で書き直す（同じディレクトリの一時ファイルに書き切ってから名前を置き換える）。
-
-    一時ファイルは `.record-<乱数>.tmp` の名前で新しく作り、中身は決まった先頭から 1 回で書く。書きかけで止まって残った一時
-    ファイルは、名前・所有者・中身の先頭で NDF が書いたものと確かめられるので、一覧を片付けるときに消せる（`stale_record_tmp`）。"""
-    data = record_text(list_id, rows).encode("utf-8")
+    """退避の記録を `0600` で書き直す（新しいファイルに書いてから置き換える）。"""
     with open_record_dir(main, list_id) as wd:
-        tmp = f".record-{secrets.token_hex(8)}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=wd.fd)
-        try:
-            _write_synced(fd, data, "退避の記録")
-        finally:
-            os.close(fd)
-        os.replace(tmp, RECORD, src_dir_fd=wd.fd, dst_dir_fd=wd.fd)
-        with readable_dir(wd) as fd:
-            os.fsync(fd)
+        worker_paths.write_file(wd, RECORD, record_text(list_id, rows), owner_only=True)
 
 
 @contextlib.contextmanager
 def readable_dir(wd: worker_paths.WorkDir) -> Iterator[int]:
-    """`wd` 自身を読み取りで開き直した記述子（`wd.fd` は `O_PATH` で開いていて、一覧の読み出しと fsync に使えない）。"""
+    """`wd` 自身を読み取りで開き直した記述子（`wd.fd` は `O_PATH` で開いていて、名前の一覧の読み出しに使えない）。"""
     fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=wd.fd)
     try:
         yield fd
-    finally:
-        os.close(fd)
-
-
-def stale_record_tmp(wd: worker_paths.WorkDir, name: str, list_id: str) -> bool:
-    """`wd`（一覧の退避の記録のディレクトリ）の直下の `name` が、`save_record` が書きかけで残した一時ファイルか。
-
-    名前の形・呼んだ利用者の持ち物の通常のファイルでリンクの数が 1・中身の先頭がこの一覧の記録の形、のすべてがそろうときだけ真。
-    そろわないもの（利用者が置いたものかもしれない）は消さずに知らせる側へ回す。"""
-    if not _RECORD_TMP.fullmatch(name):
-        return False
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=wd.fd)
-    except OSError:  # noqa: NDF401 ファイル: 開けない名前は NDF が書いたものと確かめられない
-        return False
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1:
-            return False
-        head = _record_head(list_id)
-        return os.pread(fd, len(head), 0) == head
     finally:
         os.close(fd)
 

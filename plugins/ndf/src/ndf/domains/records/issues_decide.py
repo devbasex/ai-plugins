@@ -565,7 +565,9 @@ class QuarantineRow:
     `unnotified` は利用者への報告をまだ置いていないことである。`final_name` は消す直前に移す名前で、移す前に記録する
     （移した後に止まっても、再開のときにその行のファイルを名前で突き合わせられる）。
     `root` は退避したときに承認を確かめた一覧の作業場所で、戻す先をその作業場所に結び付ける。`restore_id` は元のパスへ戻す前に
-    記録した、戻すファイルのデバイスと i ノードの番号である（戻した後に止まっても、元のパスのファイルがそれかを確かめられる）。"""
+    記録した、戻すファイルのデバイスと i ノードの番号である（戻した後に止まっても、元のパスのファイルがそれかを確かめられる）。
+    `held_sha256` は、中身が一覧と違うと確かめたうえで退避先に残したときの、そのファイルの SHA-256 である（戻すときに、
+    i ノードの番号だけでなく中身でも同じファイルかを確かめる）。"""
 
     index: int
     path: str
@@ -581,6 +583,7 @@ class QuarantineRow:
     final_name: Optional[str] = None
     root: str = ""
     restore_id: Optional[tuple[int, int]] = None
+    held_sha256: Optional[str] = None
 
 
 @dataclass(frozen=True)

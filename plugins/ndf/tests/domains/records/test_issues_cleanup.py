@@ -304,64 +304,51 @@ def test_restore_finishes_the_record_when_stopped_after_the_move(sandbox: Sandbo
     assert _rows(_restore(sandbox, list_id)) == [("restored", rel, "restored_by_user")]
 
 
-def test_restore_does_not_count_a_copy_the_user_placed_at_the_original_path(sandbox: Sandbox) -> None:  # noqa: F811
-    """退避先に文書が無く、戻す予定の記録も無ければ、元のパスに同じ内容のファイルがあっても戻したことにしない。"""
+def test_restore_moves_only_the_identified_document_to_the_approved_place(sandbox: Sandbox) -> None:  # noqa: F811
+    """戻すのは、経路のある指示で、人が承認した一覧の作業場所へ、退避した文書と確かめたファイルだけである。
+
+    確かめられなければ何も動かさずに止まり、同じ内容のコピーを元のパスに置いても戻したことにしない。"""
     rel = sandbox.memo()
     list_id = sandbox.approved(rel)
     _run(sandbox, list_id)
-    sandbox.quarantined(list_id).unlink()
-    sandbox.memo(rel)  # 利用者が同じ内容のコピーを置いた
-    assert _stopped(_restore(sandbox, list_id)) and sandbox.record(list_id)[0]["state"] == "verified"
-
-
-def test_restore_moves_only_the_file_identified_as_the_quarantined_document(sandbox: Sandbox) -> None:  # noqa: F811
-    """退避した名前に別のファイルやリンクがあれば、文書と確かめられないので何も動かさない。"""
-    rel = sandbox.memo()
-    list_id = sandbox.approved(rel)
-    _run(sandbox, list_id)
-    held = sandbox.quarantined(list_id)
-    held.unlink()
-    held.write_text("memo\n", encoding="utf-8")  # 同じ内容でも、退避したときのファイルではない
-    assert _stopped(_restore(sandbox, list_id)) and held.is_file() and not (sandbox.root / rel).exists()
-    held.unlink()
-    held.symlink_to(sandbox.root / "elsewhere")
-    assert _stopped(_restore(sandbox, list_id)) and held.is_symlink() and not (sandbox.root / rel).exists()
-
-
-def test_restore_needs_the_approved_list_and_a_routed_order(sandbox: Sandbox) -> None:  # noqa: F811
-    """戻す先は人が承認した一覧の作業場所に限り、戻す指示は回答と同じ経路の決まりで確かめてから記録する。"""
-    rel = sandbox.memo()
-    list_id = sandbox.approved(rel)
-    _run(sandbox, list_id)
+    origin, held, aside = sandbox.root / rel, sandbox.quarantined(list_id), sandbox.root.parent / "aside.md"
+    # 経路の無い指示・ID の無いレーンの指示
     assert _stopped(_restore(sandbox, list_id, order=issues_cleanup.RestoreOrder("利用者", None)))
     assert _stopped(_restore(sandbox, list_id, order=issues_cleanup.RestoreOrder("利用者", "lane")))
+    # 一覧の作業場所だけを書き換えた
     path = sandbox.list_file(list_id)
     text = path.read_text(encoding="utf-8")
     other = sandbox.root.parent / "other"
     other.mkdir()
     path.write_text(text.replace(json.dumps(str(sandbox.root)), json.dumps(str(other))), encoding="utf-8")
-    assert _stopped(_restore(sandbox, list_id)) and not list(other.iterdir()) and sandbox.quarantined(list_id).is_file()
+    assert _stopped(_restore(sandbox, list_id)) and not list(other.iterdir()) and held.is_file()
     path.write_text(text, encoding="utf-8")
-    assert _rows(_restore(sandbox, list_id)) == [("restored", rel, "restored_by_user")]
-    assert sandbox.restore_orders() == [{"list_id": list_id, "row": 0, "by": "利用者", "via": "chat", "answer_id": None}]
-
-
-def test_restore_moves_nothing_onto_an_existing_file_or_through_a_link(sandbox: Sandbox) -> None:  # noqa: F811
-    rel = sandbox.memo()
-    list_id = sandbox.approved(rel)
-    _run(sandbox, list_id)
+    # 元のパスに別のファイルがある・元のパスの途中がリンク
     sandbox.memo(rel, "newer\n")
-    out = _restore(sandbox, list_id)
-    assert (out["status"], out["cause"]["kind"]) == ("stopped", "precondition")
-    assert (sandbox.root / rel).read_text(encoding="utf-8") == "newer\n" and sandbox.quarantined(list_id).is_file()
-    (sandbox.root / rel).unlink()
+    assert _stopped(_restore(sandbox, list_id)) and origin.read_text(encoding="utf-8") == "newer\n" and held.is_file()
+    origin.unlink()
     (sandbox.root / "issues" / "7").rmdir()
     outside = sandbox.root.parent / "outside"
     outside.mkdir()
     (sandbox.root / "issues" / "7").symlink_to(outside)
-    out = _restore(sandbox, list_id)
-    assert (out["status"], out["cause"]["kind"]) == ("stopped", "precondition")
-    assert not list(outside.iterdir()) and sandbox.quarantined(list_id).is_file()
+    assert _stopped(_restore(sandbox, list_id)) and not list(outside.iterdir()) and held.is_file()
+    (sandbox.root / "issues" / "7").unlink()
+    # 退避した名前に、同じ内容の別のファイル・リンクがある
+    held.rename(aside)
+    held.write_text("memo\n", encoding="utf-8")
+    assert _stopped(_restore(sandbox, list_id)) and held.is_file() and not origin.exists()
+    held.unlink()
+    held.symlink_to(sandbox.root / "elsewhere")
+    assert _stopped(_restore(sandbox, list_id)) and held.is_symlink() and not origin.exists()
+    held.unlink()
+    # 退避先に文書が無く、元のパスに利用者が同じ内容のコピーを置いた
+    sandbox.memo(rel)
+    assert _stopped(_restore(sandbox, list_id)) and sandbox.record(list_id)[0]["state"] == "verified"
+    origin.unlink()
+    aside.rename(held)
+    assert _rows(_restore(sandbox, list_id)) == [("restored", rel, "restored_by_user")]
+    assert origin.read_text(encoding="utf-8") == "memo\n" and not held.exists()
+    assert sandbox.restore_orders() == [{"list_id": list_id, "row": 0, "by": "利用者", "via": "chat", "answer_id": None}]
 
 
 def test_cleanup_command_runs_from_the_command_line(
