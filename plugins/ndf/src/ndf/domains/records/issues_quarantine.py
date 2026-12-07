@@ -10,8 +10,11 @@ import contextlib
 import dataclasses
 import fcntl
 import hashlib
+import errno
 import json
 import os
+import re
+import secrets
 import shlex
 import stat
 import uuid
@@ -29,6 +32,18 @@ from ndf.progress import store
 
 # 表 ndf-files の行
 _JOURNAL_ROW, _REPORT_ROW = "issues-purged", "issues-purge-report"
+# 削除用の名前（退避の記録に残す）と、消す直前に移す公開しない名前（記録に残さない）。どちらも行の退避先の直下の 1 つの名前
+PURGE_PREFIX, FINAL_PREFIX = ".purge-", ".unlink-"
+_PURGE_NAME = re.compile(r"\.purge-[0-9a-f]{16}")
+FINAL_NAME = re.compile(r"\.unlink-[0-9a-f]{16}")
+
+
+def new_purge_name() -> str:
+    return PURGE_PREFIX + secrets.token_hex(8)
+
+
+def new_final_name() -> str:
+    return FINAL_PREFIX + secrets.token_hex(8)
 
 
 @dataclasses.dataclass
@@ -39,18 +54,19 @@ class Listed:
     data: dict[str, Any]
     approval: Optional[Answer]
     rows: dict[int, QuarantineRow]
+    sources: list[issues_ask.ListRow]
 
     @property
     def machine_id(self) -> str:
-        return str(self.data["machine_id"])
+        return list_sprint(self.data)
 
     @property
     def operation(self) -> str:
         return str(self.data["operation"])
 
     def source(self, index: int) -> issues_ask.ListRow:
-        """一覧の行。"""
-        return issues_ask.listed_rows(self.data)[index]
+        """一覧の行（読み込んだときに一度だけ変換したもの）。"""
+        return self.sources[index]
 
 
 @contextlib.contextmanager
@@ -86,17 +102,36 @@ def list_ids(main: Path) -> list[str]:
     return sorted(p.stem for p in issues_ask.lists_dir(main).glob("*.json") if places.UUID_HEX.fullmatch(p.stem))
 
 
-def load(st: store.Store, main: Path, list_id: str) -> Listed:
-    """一覧と、今の承認と、退避の記録。一覧が無ければ `precondition`。
+def list_sprint(data: Mapping[str, Any]) -> str:
+    """一覧の回答を記録し、完全に削除する契機にするスプリント。"""
+    return str(data["machine_id"])
 
-    承認の SHA-256 は一覧のファイルから求め直すので、質問の後に書き換えた一覧には承認が当たらない。"""
+
+def read_list(main: Path, list_id: str) -> tuple[dict[str, Any], bytes]:
+    """一覧のファイルの中身と元のバイト列。回答と退避の記録は読まない。一覧が無ければ `precondition`。"""
     path = issues_ask.list_path(main, list_id)
     if not path.is_file():
         raise issues_ask.AskError("precondition", f"一覧 {list_id} が無い")
-    data, raw = issues_ask.read_listed(path)
-    answers = issues_ask.recorded_answers(st, data["machine_id"])
-    approval = issues_decide.latest_approval(answers, list_id, hashlib.sha256(raw).hexdigest())
-    return Listed(list_id, data, approval, load_record(main, list_id))
+    return issues_ask.read_listed(path)
+
+
+def load(
+    st: store.Store,
+    main: Path,
+    list_id: str,
+    *,
+    read: Optional[tuple[dict[str, Any], bytes]] = None,
+    answers: Optional[list[Answer]] = None,
+) -> Listed:
+    """一覧と、今の承認と、退避の記録。一覧が無ければ `precondition`。
+
+    承認の SHA-256 は一覧のファイルから求め直すので、質問の後に書き換えた一覧には承認が当たらない。`read` は `read_list` で
+    読んだ一覧、`answers` はそのスプリントの回答で、渡せば読み直さない（同じ実行で同じスプリントの回答を何度も照会しない）。"""
+    data, raw = read if read is not None else read_list(main, list_id)
+    found = answers if answers is not None else issues_ask.recorded_answers(st, data["machine_id"])
+    approval = issues_decide.latest_approval(found, list_id, hashlib.sha256(raw).hexdigest())
+    sources = issues_ask.listed_rows(data)
+    return Listed(list_id, data, approval, load_record(main, list_id, sources), sources)
 
 
 # --- 退避先と退避の記録 -------------------------------------------------------------------------------
@@ -123,16 +158,60 @@ def open_record_dir(main: Path, list_id: str, index: Optional[int] = None) -> It
         yield wd
 
 
-def load_record(main: Path, list_id: str) -> dict[int, QuarantineRow]:
-    """退避の記録の行。記録が無ければ空。"""
-    path = issues_ask.quarantine_dir(main, list_id) / RECORD
-    if not os.path.lexists(path):
+def _read_record(main: Path, list_id: str) -> Optional[bytes]:
+    """退避の記録のファイルを、どのディレクトリもリンクをたどらずに開いて読む（作らない）。無ければ None。"""
+    folder = issues_ask.quarantine_dir(main, list_id)
+    try:
+        with contextlib.ExitStack() as stack:
+            wd = stack.enter_context(worker_paths.open_resolved(folder.parent.parent))
+            for name in (folder.parent.name, folder.name):
+                wd = stack.enter_context(worker_paths.open_subdir(wd, name))
+            return worker_paths.read_bytes(wd, RECORD, owned=True)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 退避の記録の無い一覧は、まだ何も移していない
+        return None
+    except (worker_paths.EntryError, OSError) as exc:
+        raise issues_ask.AskError("precondition", f"一覧 {list_id} の退避の記録を安全に読めない: {exc}") from None
+
+
+def _expected_quarantine(main: Path, list_id: str, index: int, source: issues_ask.ListRow) -> str:
+    return str(issues_ask.quarantine_dir(main, list_id) / str(index) / PurePosixPath(source.path).name)
+
+
+def _checked_row(main: Path, list_id: str, raw: Mapping[str, Any], sources: list[issues_ask.ListRow]) -> QuarantineRow:
+    """退避の記録の 1 行を、承認の対象の一覧の同じ行と突き合わせる。行の番号・パス・SHA-256・退避先・削除用の名前の
+    どれかが一覧と合わなければ `precondition`（記録を差し替えられても、一覧に無いファイルを消さない）。"""
+    index = raw["index"]
+    if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(sources):
+        raise ValueError(f"行の番号 {index!r} が一覧に無い")
+    source = sources[index]
+    if raw["path"] != source.path or raw["sha256"] != str(source.sha256):
+        raise ValueError(f"行 {index} のパスか SHA-256 が一覧と違う")
+    if raw["quarantine"] != _expected_quarantine(main, list_id, index, source):
+        raise ValueError(f"行 {index} の退避先が一覧の退避先と違う")
+    purge_name = raw["purge_name"]
+    if purge_name is not None and not (isinstance(purge_name, str) and _PURGE_NAME.fullmatch(purge_name)):
+        raise ValueError(f"行 {index} の削除用の名前 {purge_name!r} が、退避先の直下の 1 つの名前でない")
+    file_id = None if raw["file_id"] is None else (int(raw["file_id"][0]), int(raw["file_id"][1]))
+    return QuarantineRow(**{**raw, "file_id": file_id})
+
+
+def load_record(main: Path, list_id: str, sources: list[issues_ask.ListRow]) -> dict[int, QuarantineRow]:
+    """退避の記録の行。記録が無ければ空。記録が一覧（`sources`）と合わなければ `precondition`。"""
+    data = _read_record(main, list_id)
+    if data is None:
         return {}
-    raw = json.loads(path.read_bytes())
-    rows = {}
-    for row in raw["rows"]:
-        file_id = None if row["file_id"] is None else (int(row["file_id"][0]), int(row["file_id"][1]))
-        rows[int(row["index"])] = QuarantineRow(**{**row, "file_id": file_id})
+    try:
+        raw = json.loads(data)
+        if raw["list_id"] != list_id:
+            raise ValueError(f"記録の一覧の識別子 {raw['list_id']!r} が違う")
+        rows: dict[int, QuarantineRow] = {}
+        for entry in raw["rows"]:
+            row = _checked_row(main, list_id, entry, sources)
+            if row.index in rows:
+                raise ValueError(f"行 {row.index} が 2 回ある")
+            rows[row.index] = row
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise issues_ask.AskError("precondition", f"一覧 {list_id} の退避の記録が承認した一覧と合わない: {exc}") from None
     return rows
 
 
@@ -211,7 +290,13 @@ def append_journal(main: Path, entry: dict[str, Any]) -> None:
     try:
         size = os.fstat(fd).st_size
         lead = "\n" if size and os.pread(fd, 1, size - 1) != b"\n" else ""
-        os.write(fd, (lead + json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8"))
+        rest = memoryview((lead + json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8"))
+        # 書けたバイト数が足りなければ残りを足す。書けなければ例外で止め、呼び出し元は削除へ進まない
+        while rest:
+            wrote = os.write(fd, rest)
+            if wrote <= 0:
+                raise OSError(errno.EIO, "完全な削除の手元の記録に 1 行を書き切れない")
+            rest = rest[wrote:]
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -272,14 +357,38 @@ def category(row: QuarantineRow) -> str:
     return row.state
 
 
-def item(listed: Listed, row: QuarantineRow) -> dict[str, Any]:
-    """結果と報告の 1 行。退避先に文書がありうる行には、元のパスへ戻す手順を添える。"""
-    out: dict[str, Any] = {"category": category(row), "path": row.path, "root": listed.data["root"], "target": row.quarantine}
+def restore_command(root: str, rel: str, quarantine: str) -> str:
+    """退避先のファイルを元のパスへ戻すコマンド。作業場所があることを確かめ、片付けで消えた親のディレクトリを作り直し、
+    元のパスに何か（壊れたリンクを含む）があれば何もせずに失敗する（上書きしない）。"""
+    origin = Path(root) / rel
+    steps = [
+        shlex.join(["test", "-d", root]),
+        shlex.join(["mkdir", "-p", "--", str(origin.parent)]),
+        shlex.join(["test", "!", "-e", str(origin)]),
+        shlex.join(["test", "!", "-L", str(origin)]),
+        shlex.join(["mv", "-n", "--", quarantine, str(origin)]),
+    ]
+    return " && ".join(steps)
+
+
+def unknown_item(path: Path) -> dict[str, Any]:
+    """退避の記録のディレクトリで見つけた、NDF が作ったと分からない名前の結果の 1 行（消さずに残した）。"""
+    return {"category": issues_decide.PRESERVED, "path": str(path), "target": str(path), "reason": "unknown_entry"}
+
+
+def item(listed: Listed, row: QuarantineRow, *, moved: bool = False) -> dict[str, Any]:
+    """結果と報告の 1 行。退避先に文書がありうる行には、元のパスへ戻す手順を添える。
+
+    `moved` は、記録が「退避前」のまま退避先に文書がある行（移した直後に止まった行）で、退避した行として載せる。"""
+    kind = "quarantined" if moved and row.state == issues_decide.PENDING else category(row)
+    out: dict[str, Any] = {"category": kind, "path": row.path, "root": listed.data["root"], "target": row.quarantine}
     if row.reason is not None:
         out["reason"] = row.reason
     # 文書が退避先に残りうる状態
-    if row.state in (issues_decide.VERIFIED, issues_decide.PURGING, issues_decide.PRESERVED, issues_decide.HELD):
-        origin = str(Path(listed.data["root"]) / row.path)
-        command = shlex.join(["mv", "-n", "--", row.quarantine, origin])
-        out["restore"] = f"元のパスに別のファイルが無いことを確かめてから戻す: {command}"
+    if moved or row.state in (issues_decide.VERIFIED, issues_decide.PURGING, issues_decide.PRESERVED, issues_decide.HELD):
+        root = listed.data["root"]
+        out["restore"] = (
+            f"作業場所 {root} が無ければ（worktree を片付けた後なら）先に作り直してから、次のコマンドで元のパスへ戻す。"
+            f"元のパスに別のファイルがあれば何もせずに失敗する: {restore_command(root, row.path, row.quarantine)}"
+        )
     return out

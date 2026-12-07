@@ -204,16 +204,40 @@ def _cleanup_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
 
 def _add_cleanup_parser(issues: Any) -> None:
-    """`issues cleanup` の引数を登録する（#5300 の決定 5）。"""
+    """`issues cleanup` の引数を登録する（#5300 の決定 5）。
+
+    退避は `cleanup --list <ID>`、完全な削除は `cleanup --purge --machine <ID>` か `cleanup --purge --due` で、`--report-file` と
+    `--lock-fd` は完全な削除にだけ足せる。引数のスキーマにも同じ組を表す（`ndf_one_of` の 2 つの組と `ndf_requires`）。"""
     c = issues.add_parser("cleanup")
     what = c.add_mutually_exclusive_group(required=True)
-    what.add_argument("--list", help="承認した一覧の識別子。追跡していないファイルを退避して中身を確かめる")
-    what.add_argument("--purge", action="store_true", help="完了か中止になったスプリントの、退避した文書を完全に削除する")
+    listed = what.add_argument(
+        "--list",
+        help="退避するときに渡す、承認した一覧の識別子（cleanup --list <ID>）。追跡していないファイルを退避して中身を確かめる。"
+        "--purge・--machine・--due とは一緒に渡さない",
+    )
+    purge = what.add_argument(
+        "--purge",
+        action="store_true",
+        help="完全に削除するときに渡す（cleanup --purge --machine <ID> か cleanup --purge --due）。完了か中止になったスプリントの、"
+        "退避した文書を完全に削除する。--list とは一緒に渡さない",
+    )
     target = c.add_mutually_exclusive_group()
-    target.add_argument(cli.MACHINE, help="--purge: このスプリントの一覧だけを扱う")
-    target.add_argument("--due", action="store_true", help="--purge: 続きの必要な一覧をすべて扱う")
-    c.add_argument("--report-file", action="store_true", help="--purge: 残した行と停止理由をファイルに書く（背景の起動）")
-    c.add_argument("--lock-fd", type=int, help="--purge: 呼び出し元が取って引き継いだ一覧の保存先のロックの記述子")
+    machine = target.add_argument(cli.MACHINE, help="--purge と一緒に渡す（--due とどちらか一方）。このスプリントの一覧だけを扱う")
+    due = target.add_argument(
+        "--due", action="store_true", help="--purge と一緒に渡す（--machine とどちらか一方）。続きの必要な一覧をすべて扱う"
+    )
+    report = c.add_argument(
+        "--report-file", action="store_true", help="--purge と一緒にだけ渡せる。残した行と停止理由をファイルに書く（背景の起動）"
+    )
+    lock = c.add_argument(
+        "--lock-fd", type=int, help="--purge と一緒にだけ渡せる。呼び出し元が取って引き継いだ一覧の保存先のロックの記述子"
+    )
+    # 引数のスキーマ: --list か --purge のどちらか 1 つ、かつ --list・--machine・--due のどれか 1 つ（--purge には対象が 1 つ必要）
+    purge.ndf_one_of = ("--list", "--purge")
+    for action in (listed, machine, due):
+        action.ndf_one_of = ("--list", cli.MACHINE, "--due")
+    for action in (machine, due, report, lock):
+        action.ndf_requires = ("--purge",)
     c.set_defaults(handler=_cleanup_cmd)
 
 

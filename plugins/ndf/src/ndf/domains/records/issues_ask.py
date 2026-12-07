@@ -618,9 +618,13 @@ def _check_route(via: Optional[str], answer_id: Optional[str]) -> None:
 def answer(st: store.Store, reply: Reply, *, machine_env: Optional[str], main_dir: Path) -> dict[str, Any]:
     """一覧への人の回答を、一覧のスプリントへ `issues_answered` で、拒否なら行ごとのキーを `issues_refused` で、1 つのトランザクションで書く。
 
-    同じ回答・同じ経路の再送は、前の事象の番号を返して何も書かない。ファイルには触れない。"""
+    同じ回答・同じ経路の再送は、前の事象の番号を返して何も書かない。ファイルには触れない。
+
+    回答は一覧の保存先のロック（`cleanup --list` と `--purge` が持つものと同じ）の中で書く。退避や削除の実行中に届いた拒否は、
+    その実行が終わってから記録されるので、実行が読んだ承認と食い違わない（次の実行は拒否を読む）。"""
     try:
-        return _write_reply(st, reply, machine_env, main_dir)
+        with durable_locks.exclusive_lock(lists_dir(main_dir) / LOCK):
+            return _write_reply(st, reply, machine_env, main_dir)
     except AskError as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)
     except model.Refused as exc:

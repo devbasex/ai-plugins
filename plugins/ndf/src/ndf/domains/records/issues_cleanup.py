@@ -228,7 +228,7 @@ def _drop_empty_dirs(run: _Run, row: QuarantineRow) -> None:
 def _rows_of(run: _Run) -> list[QuarantineRow]:
     """一覧の行ごとの退避の記録（まだ記録の無い行は「退避前」）。"""
     out = []
-    for index, source in enumerate(issues_ask.listed_rows(run.listed.data)):
+    for index, source in enumerate(run.listed.sources):
         if not issues_ask.relative_inside(source.path):
             raise issues_ask.AskError("precondition", f"一覧の行のパス {source.path!r} が作業場所の中の相対パスでない")
         quarantine = issues_ask.quarantine_dir(run.main, run.listed.list_id) / str(index) / PurePosixPath(source.path).name

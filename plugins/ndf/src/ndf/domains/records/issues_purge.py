@@ -14,7 +14,7 @@ import errno
 import fcntl
 import hashlib
 import os
-import secrets
+import re
 import signal
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -25,16 +25,18 @@ from ndf.adapters.github import GitHub
 from ndf.contracts import causes, result, worker_paths
 from ndf.core import durable_locks, places
 from ndf.domains.records import issues_ask, issues_conditions, issues_decide, issues_quarantine
-from ndf.domains.records.issues_decide import QuarantineRow
-from ndf.domains.records.issues_migrate import NOREPLACE_UNSUPPORTED, NoReplaceUnsupported, rename_noreplace
+from ndf.domains.records.issues_decide import Answer, QuarantineRow
+from ndf.domains.records.issues_migrate import NOREPLACE_UNSUPPORTED, RECORD, NoReplaceUnsupported, rename_noreplace
 from ndf.domains.records.issues_quarantine import Listed
 from ndf.domains.records.issues_scan import TOOL
 from ndf.progress import model, store
 
 PURGED_EVENT = "issues_purged"
-_PURGE_PREFIX = ".purge-"
 # 行を残すときの理由
 _IN_USE, _CHANGED, _LEASE_BROKEN, _BOTH_NAMES = "lease_unavailable", "changed", "lease_broken", "both_names"
+# 退避の記録のディレクトリの直下で、NDF が作ったと分かる名前のうち、行の退避先と記録のファイルのほかのもの。
+# 記録の書き込み（`worker_paths.write_file`）が途中で止まると残す一時ディレクトリである
+_WRITE_TMP = re.compile(r"\.ndf-[0-9a-f]{16}")
 _REPLACED = issues_decide.J_REPLACED
 # 利用者へ届ける状態（背景の処理はこの状態に決めた行へ「未通知」のフラグを付ける）
 _REPORTED = frozenset({issues_decide.HELD, issues_decide.PRESERVED, issues_decide.MISSING})
@@ -53,8 +55,13 @@ class _Run:
     background: bool
     items: dict[tuple[str, int], dict[str, Any]] = dataclasses.field(default_factory=dict)
     journal: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
-    delivered: set[tuple[str, int]] = dataclasses.field(default_factory=set)  # 報告のファイルに書いた行
+    delivered: set[Any] = dataclasses.field(default_factory=set)  # 報告のファイルに書いた行と名前
     failed: list[tuple[str, Exception]] = dataclasses.field(default_factory=list)  # (止まったスプリント, 失敗)
+    # 同じ実行の中で、同じスプリントの状態と回答を照会し直さない
+    sprints: dict[str, tuple[bool, Optional[str]]] = dataclasses.field(default_factory=dict)
+    answers: dict[str, list[Answer]] = dataclasses.field(default_factory=dict)
+    # 退避の記録のディレクトリに見つけた、NDF が作ったと分からない名前（一覧ごと残して知らせる）
+    unknown: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
 
     def note(self, listed: Listed, row: QuarantineRow) -> None:
         self.items[(listed.list_id, row.index)] = issues_quarantine.item(listed, row)
@@ -161,17 +168,38 @@ def _unlink_checked(run: _Run, listed: Listed, row: QuarantineRow, wd: worker_pa
     if broken():
         _keep(run, listed, row, issues_decide.VERIFIED, _LEASE_BROKEN)
         return
-    named, opened = issues_quarantine.file_id(wd, row.purge_name), os.fstat(fd)
-    if named is None or (named.dev, named.ino) != (opened.st_dev, opened.st_ino):
+    final = _hide_for_unlink(wd, row.purge_name, fd)
+    if final is None:
         _keep(run, listed, row, issues_decide.PRESERVED, _REPLACED)
         return
-    os.unlink(row.purge_name, dir_fd=wd.fd)
+    os.unlink(final, dir_fd=wd.fd)
     if os.fstat(fd).st_nlink != 0:
         run.log(listed, row, issues_decide.J_REPLACED)
         run.put(listed, row, issues_decide.PRESERVED, _REPLACED)
         raise _Replaced(f"一覧 {listed.list_id} の行 {row.index}: 消す直前に削除用の名前が差し替わった。退避の記録を確かめる")
     run.log(listed, row, issues_decide.J_DONE)
     run.put(listed, row, issues_decide.PURGED)
+
+
+def _hide_for_unlink(wd: worker_paths.WorkDir, name: str, fd: int) -> Optional[str]:
+    """消すファイルを、記録にも結果にも出さない新しい名前へ移す。その名前が開いた記述子と同じファイルを指すときだけ名前を返す。
+
+    削除用の名前は退避の記録に残るので、確かめてから消すまでの間に、ほかの処理が同じ名前へ別の文書を移せる。消すのは
+    この直前に乱数で決めた名前だけにし、移した結果を記述子と突き合わせてから消す。移した名前が別のファイルを指していれば
+    （移す前に削除用の名前が差し替わっていた）、元の名前へ戻して None を返し、呼び出し元は消さずに保全する。
+    移せないとき（名前が無い・上書きしない名前の変更を使えない）も None である。"""
+    final = issues_quarantine.new_final_name()
+    try:
+        rename_noreplace(wd, name, wd, final)
+    except (FileNotFoundError, FileExistsError, NoReplaceUnsupported):  # noqa: NDF401 ファイル: 移せなければ消さずに保全する
+        return None
+    named, opened = issues_quarantine.file_id(wd, final), os.fstat(fd)
+    if named is not None and (named.dev, named.ino) == (opened.st_dev, opened.st_ino):
+        return final
+    # 戻せなければ公開しない名前のまま残す。次の実行が `_recover_hidden` で拾い、行の退避先が空でないので一覧も消さない
+    with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 戻せなくても消さずに残すことは変わらない
+        rename_noreplace(wd, final, wd, name)
+    return None
 
 
 def _rename_for_purge(run: _Run, listed: Listed, row: QuarantineRow, wd: worker_paths.WorkDir) -> bool:
@@ -215,15 +243,29 @@ def _delete_row(run: _Run, listed: Listed, row: QuarantineRow) -> None:
     """1 行を消す。削除用の名前を記録してから名前を変え、書き込みのリースを取って確かめてから消す。"""
     if row.purge_name is None or row.state != issues_decide.PURGING:
         assert listed.approval is not None
-        name = _PURGE_PREFIX + secrets.token_hex(8)
+        name = issues_quarantine.new_purge_name()
         row = run.put(listed, row, issues_decide.PURGING, purge_name=name, approval_seq=listed.approval.seq, tried=False)
     with issues_quarantine.open_record_dir(run.main, listed.list_id, row.index) as wd:
         if _rename_for_purge(run, listed, row, wd):
             _unlink_leased(run, listed, row, wd)
 
 
+def _recover_hidden(run: _Run, listed: Listed, row: QuarantineRow) -> None:
+    """消す直前に移した名前（`_hide_for_unlink`）のファイルが残っていれば（移した後、消す前に止まった）、削除用の名前へ戻す。"""
+    folder = issues_ask.quarantine_dir(run.main, listed.list_id) / str(row.index)
+    if row.purge_name is None or not os.path.isdir(folder) or os.path.islink(folder):
+        return
+    hidden = [n for n in os.listdir(folder) if issues_quarantine.FINAL_NAME.fullmatch(n)]
+    if len(hidden) != 1:
+        return
+    with issues_quarantine.open_record_dir(run.main, listed.list_id, row.index) as wd:
+        with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 削除用の名前が埋まっていれば両方を残す
+            rename_noreplace(wd, hidden[0], wd, row.purge_name)
+
+
 def _settle(run: _Run, listed: Listed, row: QuarantineRow) -> None:
     """「削除中」の行のうち、条件を確かめ直さずに決まるものを決める（手元の記録を先に読む）。"""
+    _recover_hidden(run, listed, row)
     step = issues_decide.purge_resume(run.kinds(listed).get(row.index), *_ids(run, listed, row))
     if step == "mark_purged":
         run.put(listed, row, issues_decide.PURGED)
@@ -237,11 +279,20 @@ def _settle(run: _Run, listed: Listed, row: QuarantineRow) -> None:
 # --- 一覧の選び方 ----------------------------------------------------------------------------------------
 
 
-def _ended_sprint(st: store.Store, machine_id: str) -> tuple[bool, Optional[str]]:
-    """スプリントが完了か中止になったかと、そのリポジトリ。保存先に無ければ偽と None。"""
-    with store.transaction(st) as conn:
-        sp = issues_ask.sprint_facts(conn, machine_id)
-    return (False, None) if sp is None else (issues_ask.ended(sp), sp.repo)
+def _ended_sprint(run: _Run, machine_id: str) -> tuple[bool, Optional[str]]:
+    """スプリントが完了か中止になったかと、そのリポジトリ。保存先に無ければ偽と None。同じ実行では 1 回だけ照会する。"""
+    if machine_id not in run.sprints:
+        with store.transaction(run.st) as conn:
+            sp = issues_ask.sprint_facts(conn, machine_id)
+        run.sprints[machine_id] = (False, None) if sp is None else (issues_ask.ended(sp), sp.repo)
+    return run.sprints[machine_id]
+
+
+def _sprint_answers(run: _Run, machine_id: str) -> list[Answer]:
+    """スプリントの回答。同じ実行では 1 回だけ照会する（一覧の保存先のロックの中なので、実行の間に回答は増えない）。"""
+    if machine_id not in run.answers:
+        run.answers[machine_id] = issues_ask.recorded_answers(run.st, machine_id)
+    return run.answers[machine_id]
 
 
 def _held(run: _Run, listed: Listed) -> set[int]:
@@ -295,15 +346,19 @@ def _ended_lists(run: _Run, machine_id: Optional[str]) -> list[tuple[Listed, str
     """完了か中止になったスプリントの一覧と、そのリポジトリ。`machine_id` があればそのスプリントのものだけ。読めない一覧は飛ばす。"""
     out = []
     for list_id in issues_quarantine.list_ids(run.main):
+        # 一覧のファイルだけでスプリントを絞り、対象の一覧だけ回答と退避の記録を読む
         try:
-            listed = issues_quarantine.load(run.st, run.main, list_id)
-        except (issues_ask.AskError, ValueError, KeyError):  # noqa: S112 ファイル: 読めない一覧は消さずに残し、ほかの一覧を続ける
+            read = issues_quarantine.read_list(run.main, list_id)
+            owner = issues_quarantine.list_sprint(read[0])
+            if machine_id is not None and owner != machine_id:
+                continue
+            over, repo_id = _ended_sprint(run, owner)
+            if not over or repo_id is None:
+                continue
+            listed = issues_quarantine.load(run.st, run.main, list_id, read=read, answers=_sprint_answers(run, owner))
+        except (issues_ask.AskError, ValueError, KeyError, TypeError):  # noqa: S112 ファイル: 読めない・記録が一覧と合わない一覧は消さずに残し、ほかの一覧を続ける
             continue
-        if machine_id is not None and listed.machine_id != machine_id:
-            continue
-        over, repo_id = _ended_sprint(run.st, listed.machine_id)
-        if over and repo_id is not None:
-            out.append((listed, repo_id))
+        out.append((listed, repo_id))
     return out
 
 
@@ -342,9 +397,11 @@ def _report(run: _Run, lists: Sequence[tuple[Listed, str]], stop: Optional[tuple
 
     背景の処理は、この実行で確かめられずに残した行と、停止理由ともう一度実行するコマンドも書く。"""
     unnotified = [(listed, row) for listed, _ in lists for row in listed.rows.values() if row.unnotified]
-    items = {(listed.list_id, row.index): issues_quarantine.item(listed, row) for listed, row in unnotified}
+    items: dict[Any, dict[str, Any]] = {(listed.list_id, row.index): issues_quarantine.item(listed, row) for listed, row in unnotified}
     if run.background:
         unread = {k: v for k, v in run.items.items() if v.get("reason") == issues_conditions.UNREADABLE}
+        unread.update(_moved_pending(run, lists))
+        unread.update(run.unknown)
         items.update({k: v for k, v in unread.items() if k not in run.delivered})
     else:
         stop = None
@@ -384,13 +441,36 @@ def _record_purged(run: _Run, listed: Listed, repo_id: str) -> None:
     store.retrying_transaction(run.st, write)
 
 
+def _drop_write_tmp(wd: worker_paths.WorkDir, name: str) -> bool:
+    """記録の書き込みが止まって残した一時ディレクトリを消す。中身が書きかけの `data` だけのときに限り、ほかは残して偽。"""
+    try:
+        with worker_paths.open_subdir(wd, name) as tmp:
+            inside = os.listdir(tmp.path)
+            if set(inside) - {"data"}:
+                return False
+            if inside:
+                os.unlink("data", dir_fd=tmp.fd)
+    except worker_paths.EntryError:  # noqa: NDF401 ファイル: リンク・ほかの利用者の持ち物は作ったものと確かめられないので残す
+        return False
+    os.rmdir(name, dir_fd=wd.fd)
+    return True
+
+
 def _remove_record_dir(run: _Run, listed: Listed) -> bool:
-    """退避の記録のディレクトリを消す。行の退避先が空でなければ、記録を残して偽を返す。"""
+    """退避の記録のディレクトリを消す。行の退避先が空でない・NDF が作ったと分からない名前があれば、記録を残して偽を返す。
+
+    消すのは、空の行の退避先（数字の名前）・記録の書き込みが残した一時ディレクトリ・記録のファイルだけである。分からない名前は
+    結果に載せて知らせる（利用者がそこへ保全した文書を消さない）。"""
     folder = issues_ask.quarantine_dir(run.main, listed.list_id)
     if not os.path.lexists(folder):
         return True
     with issues_quarantine.open_record_dir(run.main, listed.list_id) as wd:
         names = os.listdir(folder)
+        unknown = [n for n in names if not (n.isdigit() or n == RECORD or _WRITE_TMP.fullmatch(n))]
+        for name in unknown:
+            run.unknown[str(folder / name)] = issues_quarantine.unknown_item(folder / name)
+        if unknown:
+            return False
         try:
             for name in (n for n in names if n.isdigit()):
                 os.rmdir(name, dir_fd=wd.fd)
@@ -398,8 +478,12 @@ def _remove_record_dir(run: _Run, listed: Listed) -> bool:
             if exc.errno not in (errno.ENOTEMPTY, errno.ENOTDIR):
                 raise
             return False
-        for name in (n for n in names if not n.isdigit()):
-            os.unlink(name, dir_fd=wd.fd)
+        for name in (n for n in names if _WRITE_TMP.fullmatch(n)):
+            if not _drop_write_tmp(wd, name):
+                run.unknown[str(folder / name)] = issues_quarantine.unknown_item(folder / name)
+                return False
+        if RECORD in names:
+            os.unlink(RECORD, dir_fd=wd.fd)
     folder.rmdir()
     return True
 
@@ -421,6 +505,19 @@ def _candidates(run: _Run, listed: Listed, retry_tried: bool) -> list[Quarantine
     return [r for r in listed.rows.values() if r.state in wanted and (retry_tried or not r.tried)]
 
 
+def _drop_refused(run: _Run, listed: Listed, rows: Sequence[QuarantineRow]) -> list[QuarantineRow]:
+    """承認の後に同じ行（リポジトリ・作業場所・操作・パス・SHA-256 の組）を別の一覧で拒否された行を保留にし、残りを返す。
+
+    退避の前（`cleanup --list`）と同じ判定を、消す直前にも行う。「削除中」の行は元の退避先の名前へ戻してから保留にする。"""
+    if not rows or listed.approval is None:
+        return list(rows)
+    refused = issues_ask.refused_after(run.st, listed.data, listed.approval.seq, run.main)
+    for row in rows:
+        if row.index in refused:
+            _keep(run, listed, row, issues_decide.HELD, issues_decide.REFUSED)
+    return [r for r in rows if r.index not in refused]
+
+
 def _apply(run: _Run, listed: Listed, rows: Sequence[QuarantineRow], verdicts: Mapping[Any, issues_conditions.Verdict]) -> None:
     """確かめ直した結果で、消す・保留にする・確認済みのまま残す。"""
     found = {r.index: verdicts[(listed.list_id, r.index)] for r in rows}
@@ -439,7 +536,7 @@ def _each(run: _Run, lists: Sequence[tuple[Listed, str]], step: Callable[[Listed
     for listed, repo_id in lists:
         try:
             step(listed, repo_id)
-        except (*_FAILURES, _Replaced) as exc:
+        except (*_FAILURES, _Replaced, issues_ask.AskError) as exc:
             run.failed.append((listed.machine_id, exc))
             continue
         done.append((listed, repo_id))
@@ -452,13 +549,18 @@ def _settle_rows(run: _Run, listed: Listed) -> None:
         _settle(run, listed, row)
     if listed.approval is None:
         for row in [r for r in listed.rows.values() if r.state == issues_decide.PURGING]:
-            _keep(run, listed, row, issues_decide.VERIFIED, "refused")
+            _keep(run, listed, row, issues_decide.VERIFIED, issues_decide.REFUSED)
 
 
 def _process(run: _Run, lists: Sequence[tuple[Listed, str]], hub: Callable[[str], GitHub], retry_tried: bool) -> list[tuple[Listed, str]]:
     """行を進め、成功した一覧を返す。条件の確かめ直しは、扱うすべての一覧の行を集めてリポジトリごとに 1 回だけ照会する。"""
     live = _each(run, lists, lambda listed, _: _settle_rows(run, listed))
-    wanted = {listed.list_id: _candidates(run, listed, retry_tried) for listed, _ in live}
+    wanted: dict[str, list[QuarantineRow]] = {}
+
+    def pick(listed: Listed, _repo: str) -> None:
+        wanted[listed.list_id] = _drop_refused(run, listed, _candidates(run, listed, retry_tried))
+
+    live = _each(run, live, pick)
     targets = [
         issues_conditions.Target((listed.list_id, r.index), listed.data["repo"], listed.source(r.index))
         for listed, _ in live
@@ -474,14 +576,24 @@ def _finish(run: _Run, listed: Listed, repo_id: str) -> None:
     _dispose(run, listed, repo_id)
 
 
+def _moved_pending(run: _Run, lists: Sequence[tuple[Listed, str]]) -> dict[tuple[str, int], dict[str, Any]]:
+    """記録が「退避前」のまま、退避先に文書がある行（退避で移した直後に止まった行）。退避先と元へ戻す手順を載せる。"""
+    out = {}
+    for listed, _ in lists:
+        for row in listed.rows.values():
+            if row.state == issues_decide.PENDING and _ids(run, listed, row)[0] is not None:
+                out[(listed.list_id, row.index)] = issues_quarantine.item(listed, row, moved=True)
+    return out
+
+
 def _left_items(run: _Run, lists: Sequence[tuple[Listed, str]]) -> list[dict[str, Any]]:
-    """この実行で進めた行と、退避先に残した行・見つからなかった行。"""
-    items = dict(run.items)
+    """この実行で進めた行と、退避先に残した行・見つからなかった行・NDF が作ったと分からず残した名前。"""
+    items = {**_moved_pending(run, lists), **run.items}
     for listed, _ in lists:
         for row in listed.rows.values():
             if row.state in _REPORTED or row.state == issues_decide.VERIFIED:
                 items.setdefault((listed.list_id, row.index), issues_quarantine.item(listed, row))
-    return [items[k] for k in sorted(items)]
+    return [items[k] for k in sorted(items)] + [run.unknown[k] for k in sorted(run.unknown)]
 
 
 def _retry(machine_id: Optional[str]) -> dict[str, Any]:
@@ -491,7 +603,7 @@ def _retry(machine_id: Optional[str]) -> dict[str, Any]:
 
 
 def _run_purge(run: _Run, hub: Callable[[str], GitHub], machine_id: Optional[str], include_retries: bool) -> dict[str, Any]:
-    if machine_id is not None and not _ended_sprint(run.st, machine_id)[0]:
+    if machine_id is not None and not _ended_sprint(run, machine_id)[0]:
         raise issues_ask.AskError("precondition", f"スプリント {machine_id} は完了でも中止でもない。何も消していない")
     run.journal = _latest(issues_quarantine.read_journal(run.main))
     lists = _select_lists(run, machine_id, include_retries)
@@ -502,6 +614,8 @@ def _run_purge(run: _Run, hub: Callable[[str], GitHub], machine_id: Optional[str
     _each(run, live, lambda listed, repo_id: _finish(run, listed, repo_id))
     if before == 0 and run.failed:
         _report(run, [], _purge_stop(run))
+    elif set(run.unknown) - run.delivered:
+        _report(run, [])  # 一覧の片付けで見つけた、分からない名前を知らせる
     items = _left_items(run, lists)
     stop = _purge_stop(run)
     if stop is None:

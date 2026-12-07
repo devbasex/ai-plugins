@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -12,7 +13,7 @@ import git_sandbox
 import pytest
 from issues_sandbox import OTHER_BLOB, SPEC, Sandbox, sandbox, valid  # noqa: F401
 
-from ndf.domains.records import issues_cleanup, issues_cmd, issues_migrate
+from ndf.domains.records import issues_ask, issues_cleanup, issues_cmd, issues_migrate
 
 
 def _run(box: Sandbox, list_id: str) -> dict[str, Any]:
@@ -67,6 +68,27 @@ def test_cleanup_does_not_use_the_approval_for_a_row_refused_afterwards_in_anoth
     sandbox.answer(second, "refused")
     got = _run(sandbox, first["metrics"]["list"])
     assert _rows(got) == [("skipped", rel, "refused")] and (sandbox.root / rel).is_file()
+
+
+def test_answer_is_written_under_the_lock_that_cleanup_holds(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """回答は `cleanup --list` と同じロックの中で書くので、退避の実行中に届いた拒否は、その実行が読んだ承認と食い違わない。"""
+    lock = sandbox.root / ".ndf" / "var" / "issues-lists" / "lock"
+
+    def held() -> bool:
+        fd = os.open(lock, os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(fd)
+        return False
+
+    seen: list[bool] = []
+    real = issues_ask._write_reply
+    monkeypatch.setattr(issues_ask, "_write_reply", lambda *a, **k: seen.append(held()) or real(*a, **k))
+    sandbox.approved(sandbox.memo())
+    assert seen == [True] and not held()
 
 
 def _track(box: Sandbox, rel: str) -> None:

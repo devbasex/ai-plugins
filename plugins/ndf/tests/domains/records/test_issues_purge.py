@@ -5,14 +5,17 @@ from __future__ import annotations
 import errno
 import fcntl
 import hashlib
+import json
 import os
+import shlex
 from pathlib import Path
 from typing import Any
 
 import pytest
 from issues_sandbox import OTHER_BLOB, SPEC, Sandbox, sandbox, valid  # noqa: F401
 
-from ndf.domains.records import issues_cleanup, issues_purge, issues_quarantine
+from ndf.contracts import worker_paths
+from ndf.domains.records import issues_ask, issues_cleanup, issues_purge, issues_quarantine
 from ndf.progress import model, store
 
 pytestmark = pytest.mark.skipif(not hasattr(fcntl, "F_SETLEASE"), reason="書き込みのリースを使えない OS では消さない")
@@ -159,6 +162,40 @@ def test_purge_does_not_delete_a_file_swapped_just_before_the_unlink(sandbox: Sa
     assert sandbox.quarantined(list_id).read_text(encoding="utf-8") == "another\n"
 
 
+@pytest.mark.parametrize("before", [True, False])
+def test_purge_deletes_only_the_checked_file_when_the_recorded_name_is_swapped_at_the_last_step(
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    before: bool,
+) -> None:
+    """消す直前の最後の名前の変更の前後で、記録に残る削除用の名前へ別の文書を置いても、その文書は消えない。"""
+    list_id = _quarantined(sandbox)
+    folder = sandbox.quarantined(list_id).parent
+    real = issues_purge.rename_noreplace
+
+    def hooked(src: Any, name: str, dst: Any, new: str) -> None:
+        last = new.startswith(".unlink-")
+        if last and before:
+            (folder / name).rename(folder.parent / "moved-away")
+            (folder / name).write_text("another\n", encoding="utf-8")
+        real(src, name, dst, new)
+        if last and not before:
+            (folder / name).write_text("another\n", encoding="utf-8")
+
+    monkeypatch.setattr(issues_purge, "rename_noreplace", hooked)
+    sandbox.end()
+    got = _purge(sandbox, sandbox.sprint)
+    if before:
+        assert _categories(got) == ["preserved"] and "done" not in _kinds(sandbox)
+        assert sandbox.quarantined(list_id).read_text(encoding="utf-8") == "another\n"
+        assert (folder.parent / "moved-away").read_text(encoding="utf-8") == "memo\n"
+    else:
+        assert _categories(got) == ["purged"] and _kinds(sandbox) == ["planned", "done"]
+        [kept] = [p for p in folder.iterdir() if p.name.startswith(".purge-")]
+        assert kept.read_text(encoding="utf-8") == "another\n" and sandbox.list_file(list_id).exists()
+    assert not [p for p in folder.iterdir() if p.name.startswith(".unlink-")]
+
+
 def test_purge_survives_a_lease_break_and_keeps_the_file(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     list_id = _quarantined(sandbox)
     folder = sandbox.quarantined(list_id).parent
@@ -247,6 +284,177 @@ def test_purge_does_not_delete_a_row_refused_after_the_approval(sandbox: Sandbox
     assert issues_purge.due_lists(sandbox.st, sandbox.root) == []
     _purge(sandbox, sandbox.sprint)
     assert sandbox.quarantined(list_id).is_file() and sandbox.list_file(list_id).exists()
+
+
+@pytest.mark.parametrize("stopped_while_purging", [False, True])
+def test_purge_holds_a_row_refused_in_another_list_after_the_approval(
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    stopped_while_purging: bool,
+) -> None:
+    """退避の後に、同じパス・同じ中身の文書を別の一覧で拒否したら、最初の一覧の承認では消さない（「削除中」の行も）。"""
+    rel = sandbox.memo()
+    list_id = _quarantined(sandbox, rel)
+    sandbox.end()
+    if stopped_while_purging:
+        with monkeypatch.context() as m:
+            _stop_at(m, "planned")
+            assert _purge(sandbox, sandbox.sprint)["status"] == "stopped"
+        assert sandbox.record(list_id)[0]["state"] == "purging"
+    # 拒否は終わったスプリントには書けないので、同じ作業場所の次のスプリントの一覧で拒否する
+    later = sandbox.new_sprint("s2")
+    sandbox.memo(rel)
+    sandbox.answer(sandbox.propose(rel, sprint=later), "refused")
+    got = _purge(sandbox, sandbox.sprint)
+    assert [(i["category"], i.get("reason")) for i in got["items"]] == [("held", "refused")]
+    assert sandbox.quarantined(list_id).read_text(encoding="utf-8") == "memo\n"
+    assert "done" not in _kinds(sandbox) and sandbox.list_file(list_id).exists()
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        {"state": "purging", "purge_name": "../../../victim.md"},
+        {"path": "victim.md"},
+        {"sha256": "0" * 64},
+        {"index": 3},
+    ],
+)
+def test_purge_does_not_use_a_record_that_disagrees_with_the_approved_list(sandbox: Sandbox, tamper: dict[str, Any]) -> None:  # noqa: F811
+    list_id = _quarantined(sandbox)
+    record = sandbox.record_dir(list_id) / "record.json"
+    data = json.loads(record.read_text(encoding="utf-8"))
+    data["rows"][0].update(tamper)
+    record.write_text(json.dumps(data), encoding="utf-8")
+    victim = sandbox.root / ".ndf" / "victim.md"
+    victim.write_text("keep\n", encoding="utf-8")
+    sandbox.end()
+    got = _purge(sandbox, sandbox.sprint)
+    assert got["status"] == "ok" and got["items"] == [] and sandbox.journal() == []
+    assert victim.is_file() and sandbox.quarantined(list_id).is_file() and sandbox.list_file(list_id).exists()
+
+
+def test_purge_does_not_read_a_record_through_a_link(sandbox: Sandbox, tmp_path: Path) -> None:  # noqa: F811
+    list_id = _quarantined(sandbox)
+    record = sandbox.record_dir(list_id) / "record.json"
+    elsewhere = tmp_path / "record.json"
+    record.rename(elsewhere)
+    record.symlink_to(elsewhere)
+    sandbox.end()
+    assert _purge(sandbox, sandbox.sprint)["items"] == []
+    assert sandbox.quarantined(list_id).is_file() and sandbox.journal() == []
+
+
+def test_purge_keeps_a_list_whose_folder_holds_a_name_ndf_did_not_make(sandbox: Sandbox) -> None:  # noqa: F811
+    list_id = _quarantined(sandbox)
+    kept = sandbox.record_dir(list_id) / "saved-by-me.md"
+    kept.write_text("mine\n", encoding="utf-8")
+    sandbox.end()
+    got = _purge(sandbox, sandbox.sprint)
+    assert _categories(got) == ["purged", "preserved"]
+    assert (got["items"][1]["target"], got["items"][1]["reason"]) == (str(kept), "unknown_entry")
+    assert kept.read_text(encoding="utf-8") == "mine\n" and sandbox.list_file(list_id).exists()
+
+
+def test_purge_reports_a_file_moved_just_before_the_cleanup_stopped(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+
+    def stop(*_a: Any, **_k: Any) -> Any:
+        raise OSError(errno.EIO, "stop")
+
+    with monkeypatch.context() as m:
+        m.setattr(issues_cleanup, "_verify", stop)
+        stopped = issues_cleanup.cleanup_list(list_id, st=sandbox.st, main_dir=sandbox.root, hub=sandbox.hub_of)
+    assert stopped["status"] == "stopped" and sandbox.record(list_id)[0]["state"] == "pending"
+    sandbox.end()
+    _purge(sandbox, sandbox.sprint, report_file=True)
+    [report] = sandbox.reports()
+    got = _purge(sandbox, sandbox.sprint)
+    for item in (report["items"][0], got["items"][0]):
+        assert (item["category"], item["target"]) == ("quarantined", str(sandbox.quarantined(list_id)))
+        steps = [shlex.split(step) for step in item["restore"].rsplit(": ", 1)[1].split(" && ")]
+        origin = str(sandbox.root / rel)
+        assert steps == [
+            ["test", "-d", str(sandbox.root)],
+            ["mkdir", "-p", "--", str(Path(origin).parent)],
+            ["test", "!", "-e", origin],
+            ["test", "!", "-L", origin],
+            ["mv", "-n", "--", str(sandbox.quarantined(list_id)), origin],
+        ]
+    assert sandbox.quarantined(list_id).is_file() and sandbox.list_file(list_id).exists()
+
+
+def test_purge_continues_after_a_stop_that_left_a_half_written_record(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """退避の記録を書く途中でプロセスが止まり、書き込み用の一時ディレクトリが残っても、もう一度実行すると一覧を片付けられる。"""
+    list_id = _quarantined(sandbox)
+    sandbox.end()
+    real = issues_quarantine.save_record
+
+    def stop(*_a: Any, **_k: Any) -> Any:
+        raise OSError(errno.EIO, "stop")
+
+    def killed(main: Path, lid: str, rows: Any) -> None:
+        if not any(r.state == "purged" for r in rows.values()):
+            real(main, lid, rows)
+            return
+        # 中身を書いた後、名前を付ける前に止まり、後始末も走らない（プロセスの終了と同じ）
+        with monkeypatch.context() as m:
+            m.setattr(worker_paths, "_retire_all", stop)
+            m.setattr(worker_paths, "_clean_tmp", lambda _wd, fd, *_a, **_k: os.close(fd))
+            real(main, lid, rows)
+
+    with monkeypatch.context() as m:
+        m.setattr(issues_quarantine, "save_record", killed)
+        assert _purge(sandbox, sandbox.sprint)["status"] == "stopped"
+    [left] = [p for p in sandbox.record_dir(list_id).iterdir() if p.name.startswith(".ndf-")]
+    assert (left / "data").is_file()
+    got = _purge(sandbox, sandbox.sprint)
+    assert got["status"] == "ok" and _kinds(sandbox) == ["planned", "done"]
+    assert not sandbox.record_dir(list_id).exists() and not sandbox.list_file(list_id).exists()
+
+
+class _ShortWrites:
+    """`os.write` が 1 回に 5 バイトだけ書く `os`（`wrote` を 0 にすると何も書かない）。"""
+
+    def __init__(self, wrote: int) -> None:
+        self.wrote = wrote
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(os, name)
+
+    def write(self, fd: int, data: Any) -> int:
+        return os.write(fd, bytes(data)[: self.wrote]) if self.wrote else 0
+
+
+def test_purge_journal_writes_the_whole_line_even_when_the_os_writes_part_of_it(
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(issues_quarantine, "os", _ShortWrites(5))
+    issues_quarantine.append_journal(sandbox.root, {"id": "x:0", "kind": "planned"})
+    assert sandbox.journal() == [{"id": "x:0", "kind": "planned"}]
+    monkeypatch.setattr(issues_quarantine, "os", _ShortWrites(0))
+    with pytest.raises(OSError):
+        issues_quarantine.append_journal(sandbox.root, {"id": "x:1", "kind": "planned"})
+
+
+def test_purge_of_one_sprint_reads_only_its_lists_and_its_answers_once(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    _quarantined(sandbox)
+    sandbox.approved(sandbox.memo("issues/9/memo.md"))  # 同じスプリントの 2 つ目の一覧（退避していない）
+    other_sprint = sandbox.new_sprint("s2")
+    _quarantined(sandbox, sandbox.memo("issues/8/memo.md"), sprint=other_sprint)
+    sandbox.end()
+    sandbox.end(other_sprint)
+    asked: list[str] = []
+    loaded: list[str] = []
+    built: list[int] = []
+    answers, record, rows = issues_ask.recorded_answers, issues_quarantine.load_record, issues_ask.listed_rows
+    monkeypatch.setattr(issues_ask, "recorded_answers", lambda st, mid: asked.append(mid) or answers(st, mid))
+    monkeypatch.setattr(issues_quarantine, "load_record", lambda main, lid, src: loaded.append(lid) or record(main, lid, src))
+    monkeypatch.setattr(issues_ask, "listed_rows", lambda data: built.append(1) or rows(data))
+    _purge(sandbox, sandbox.sprint)
+    assert asked == [sandbox.sprint] and len(loaded) == 2 and len(built) == 2
 
 
 def _stop_at(monkeypatch: pytest.MonkeyPatch, point: str) -> None:
