@@ -18,7 +18,7 @@
 | `plugins/ndf/docs/contracts/commands.md` | `ndf check --write-spec` で作り直す。手で書き換えない |
 | `plugins/ndf/tests/progress/test_plan_lane_add.py` | 4 つの値を渡した順に記録すること、行を始めるコマンドの並びで同じ順に並ぶこと、`--args a b` と省略の値、既定のモードの補いを縛るテストを足す |
 
-見込みの行数は追加と削除の和で、工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
+見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
 
 ## タスク分解
 

@@ -1,5 +1,7 @@
 # ndf lanes row add: ハイフンで始まる値を含む複数の引数を、行の引数として欠けずに記録できる（#5055）
 
+これまで、`ndf lanes row add` の `--args` はハイフンで始まる値を受け取れず、`--disable` や `--carry` を持つ行をコマンドから足せなかった（[要求仕様](./issue-5055-requirements.md)）。この設計では、`--args` を値を足し続ける形（argparse の `action="extend"`）にし、ハイフンで始まる値は `--args=<値>` の形で 1 つずつ重ねて渡せるようにする。渡し方はコマンドの説明と引数の表に書く。`--` の後ろで受ける形を採らなかった理由は決定の記録に、Python のバージョンごとの実測は末尾の外部の調査にある。
+
 この文書では、次の語をこの意味で使う。
 
 | 語 | 意味 |
@@ -9,8 +11,6 @@
 | 行の引数 | 行を始めるときに `ndf progress new` の後ろへ並べる文字列の配列（行の入力の `args`） |
 | 耐久ワークフロー | 計画を進め、レーンの conductor を中継のラッパーで起動・起動し直す処理（`ndf lanes run`）。落ちた後も計画の記録から続ける |
 | MVV の Value | このリポジトリの判断基準（プロジェクトの MVV。バージョン 11。本文は [.ndf/mvv.md](../.ndf/mvv.md)）の Value の番号と文。決定の記録の「根拠」で引く |
-
-これまで、`ndf lanes row add` の `--args` はハイフンで始まる値を受け取れず、`--disable` や `--carry` を持つ行をコマンドから足せなかった（[要求仕様](./issue-5055-requirements.md)）。この設計では、`--args` を値を足し続ける形（argparse の `action="extend"`）にし、ハイフンで始まる値は `--args=<値>` の形で 1 つずつ重ねて渡せるようにする。渡し方はコマンドの説明と引数の表に書く。`--` の後ろで受ける形を採らなかった理由は決定の記録に、Python のバージョンごとの実測は末尾の外部の調査にある。
 
 ## 今の姿
 
@@ -28,7 +28,7 @@ graph TD
 - 引数の定義 `_arg_args`（[plan/cli.py](../plugins/ndf/src/ndf/progress/plan/cli.py)）は `--args` を `nargs="*"` で受ける。この形は、ハイフンで始まる値を次のオプションの始まりとみなして受け取らない
 - 受け取った値は、`_row_add` が行の入力の `args`（文字列の配列）として記録する。行を始めるときは、`start_commands`（[lane/launch.py](../plugins/ndf/src/ndf/progress/lane/launch.py)）が `ndf progress new` の後ろへそのまま並べる。`--mode` が無ければ既定のモードを足す
 - 並列開発計画の JSON は `args` を文字列の配列で書け（[parallel-plan.schema.json](../plugins/ndf/contracts/workflow/parallel-plan.schema.json)）、ハイフンで始まる値も持てる
-- **根本原因**: コマンドの受け口の引数の定義だけが、約束（文字列の配列）より狭い値しか受けない
+- **根本原因**: 並列開発計画の JSON は `args` を文字列の配列として受けるのに、コマンドの受け口の引数の定義だけがそれより狭い値しか受けない
 - 今の `--args=--disable` の形は 1 つの値なら渡せるが、`--args` を 2 回書くと後の値で上書きされ、2 つ以上は渡せない
 
 ## 文脈と制約
@@ -56,7 +56,7 @@ graph TD
 - `--args` は `nargs="*"` のまま `action="extend"` にする。`--args a b` は今と同じ `["a", "b"]`、省けば `[]`、複数回書けば渡した順につながる
 - ハイフンで始まる値は `--args=<値>` と書く。例: `--args=--disable --args=要求と受け入れ条件=r1で済んだ --args=--carry --args=sprint:2cea9b46d998:p9-le2e-r1-9dbdb9f74be2`
 - `--args` の `help` に渡し方と例を書き、`ndf check --write-spec` で引数の表を作り直す
-- 記録の形・行を始める組み立て・並列開発計画の JSON からの行は変わらない
+- 行の引数を記録する形、行を始めるときのコマンドの組み立て、並列開発計画の JSON から作る行は変わらない
 
 ## 入出力のコントラクト
 
@@ -88,8 +88,8 @@ graph TD
 - **働く範囲**: 並列開発計画を使う、利用先のどのリポジトリでも働く（NDF のコマンドの引数の受け方が変わる）
 - **プロジェクトごとに違うもの**: 無い
 - **当たるモード**: 並列開発計画のレーンで動く、すべてのモード
-- 手順書: 行を足す手順（[sprint-plan.md](../plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md)・[parallel.md](../plugins/ndf/skills/development-workflow/references/parallel.md)）は `--args` の渡し方を書いていない。渡し方の正本は `--help` と引数の表に置き、手順書には写さない
-- 同じファイルを触る別の変更: #4558 の設計が同じ [plan/cli.py](../plugins/ndf/src/ndf/progress/plan/cli.py) の `row end`・`row resumed` の受け口を変える。関数の名前で見ると重ならない
+- 手順書: 行を足す手順（[sprint-plan.md](../plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md)・[parallel.md](../plugins/ndf/skills/development-workflow/references/parallel.md)）は `--args` の渡し方を書いていない。この設計では、渡し方の正本を `--help` と引数の表に置き、手順書には写さない
+- 同じファイルを触る別の変更: #4558 の設計が同じ [plan/cli.py](../plugins/ndf/src/ndf/progress/plan/cli.py) の `row end`・`row resumed` の受け口を変える。同じファイルでも、変える関数は重ならない
 
 ## テスト設計
 
@@ -111,7 +111,7 @@ graph TD
 | `plugins/ndf/docs/contracts/commands.md` | `ndf check --write-spec` で作り直し、`ndf lanes row add` の `--args` の行に `help` の説明が載る。手で書き換えない | 1 |
 | `plugins/ndf/tests/progress/test_plan_lane_add.py` | テスト設計の 1・2・4・5（4 つの値を渡した順に記録すること、行を始めるコマンドの並びで同じ順に並ぶこと、`--args a b` と省略の値、既定のモードの補い） | — |
 
-`default=[]` のまま `action="extend"` にしても、既定値のリストは書き換わらない。argparse は値をつなぐ前に既定値の写しを作るためである（Python 3.11.18・3.14.4 で、`--args=--disable --args a b` の後に既定値のリストが `[]` のままであることを 2026-12-07 に実測した）。
+`default=[]` のまま `action="extend"` にしても、既定値のリストは書き換わらない。argparse は値をつなぐ前に既定値の写しを作るためである。Python 3.11.18・3.14.4 で、`--args=--disable --args a b` の後に既定値のリストが `[]` のままであることを 2026-12-07 に実測した。
 
 ## 設計の結果
 

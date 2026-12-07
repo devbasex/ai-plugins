@@ -25,7 +25,7 @@
 | `plugins/ndf/tests/progress/gate/test_gate_release.py` | 計画へ出したときだけ要約に `TURN_END` があり、`gate_summary` には無いことを縛るテストを足す |
 | `plugins/ndf/tests/domains/hooks/test_stop_wait.py` | レーンの環境で `TURN_END` を含む応答が `skip:lane_wait` で通り、レーンの外では今の判定のままで、バックグラウンドの作業があれば `skip:background` で通ることを縛るテストを足す |
 
-見込みの行数は追加と削除の和で、工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
+見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
 
 ## タスク分解
 
@@ -55,14 +55,16 @@
 ### Task 4: stop-wait の hook がレーンの待ちの報告を通す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py`・`plugins/ndf/tests/domains/hooks/test_stop_wait.py`
-- **変更内容:** `check` で、レーンの conductor の環境（`actors.relay_plan(os.environ)` が真）で応答が `TURN_END` を含めば、ルールの判定の前に `skip:lane_wait` で通す（決定 3）
+- **変更内容:** `check` に、レーンの待ちの報告を通す確かめを足す（決定 3）。レーンの conductor の環境（`actors.relay_plan(os.environ)` が真）で応答が `TURN_END` を含めば、ルールの判定の前に `skip:lane_wait` で通す
 - **満たす受け入れ条件:** 5350:3・5350:4・5350:6・5350:10
-- **進め方:** 失敗するテスト（レーンの環境で合図を含む応答が `skip:lane_wait` で通る、レーンの外では合図を含んでも今の判定のまま、バックグラウンドの作業があれば `skip:background` で通る）→ 通す最小の実装 → 整理。条件 4・10（種別の無い質問を質問の検査が断る）は今の振る舞いで、既存の `plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py` を変えずに通すことで確かめる
+- **進め方:** 失敗するテスト（レーンの環境で合図を含む応答が `skip:lane_wait` で通る、レーンの外では合図を含んでも今の判定のまま、バックグラウンドの作業があれば `skip:background` で通る）→ 通す最小の実装 → 整理。条件 4・10（種別の無い質問を質問の検査が断る）は今の振る舞いである。既存の `plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py` を変えずに通すことで確かめる
 
 ### Task 5: レーンの conductor の手順に 3 つの待ちの終え方を書く
 
 - **対象ファイル:** `plugins/ndf/skills/development-workflow/references/parallel.md`
-- **変更内容:** 設計書の「構成要素」の表のレーンの conductor の手順の行のとおり、フェーズの待ちとリリース承認待ちでは作業を始めずに合図を引用してターンを終え、バックグラウンドの作業の完了待ちでは結果に依存しない作業を進めてからターンを終えると書く（決定 1・5）
+- **変更内容:** 設計書の「構成要素」の表のレーンの conductor の手順の行のとおり、次の 2 つを書く（決定 1・5）
+  - フェーズの待ちとリリース承認待ちでは、作業を始めずに合図を引用してターンを終える
+  - バックグラウンドの作業の完了待ちでは、結果に依存しない作業を進めてからターンを終える
 - **満たす受け入れ条件:** 5350:4・5350:5
 - **進め方:** 手順書の変更なのでテスト駆動にしない（`.md` の文言を照合するテストは書かない）。書いた後、Task 2〜4 の結果の文と手順書の引用する合図が同じであることを読んで確かめる
 

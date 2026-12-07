@@ -19,7 +19,7 @@
 | `plugins/ndf/tests/progress/test_lane_launch.py` | スプリントの行と開発ループの行の目標の行、目標の行の後のコマンドの並び、引き継ぎがあるときの並びを縛るテストを足す |
 | `plugins/ndf/tests/progress/test_plan_run_relaunch.py` | `first_input` が回答の後の起動で目標の行を先頭に持ち、中止の後の起動では持たないことを縛るテストを足す |
 
-見込みの行数は追加と削除の和で、工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
+見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
 
 ## タスク分解
 
