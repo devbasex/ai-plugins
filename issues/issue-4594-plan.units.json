@@ -23,12 +23,14 @@
         "plugins/ndf/src/ndf/adapters/github_merge.py::MergeOutcome",
         "plugins/ndf/src/ndf/adapters/github_merge.py::ReadyMark",
         "plugins/ndf/src/ndf/adapters/github_merge.py::RollupRun",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::Rollup",
         "plugins/ndf/src/ndf/adapters/github_merge.py::ready_mark_of",
         "plugins/ndf/src/ndf/adapters/github_merge.py::rollup_runs_of",
         "plugins/ndf/src/ndf/adapters/github_merge.py::ready_at_of",
         "plugins/ndf/src/ndf/adapters/github_merge.py::MARK_READY_MUTATION",
         "plugins/ndf/src/ndf/adapters/github_merge.py::REQUIRED_ROLLUP_QUERY",
         "plugins/ndf/src/ndf/adapters/github_merge.py::READY_EVENT_QUERY",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::ROLLUP_PAGES",
         "plugins/ndf/src/ndf/adapters/github.py::GitHub.mark_ready",
         "plugins/ndf/src/ndf/adapters/github.py::GitHub.required_rollup",
         "plugins/ndf/src/ndf/adapters/github.py::GitHub.ready_event_at",
@@ -86,6 +88,8 @@
         "plugins/ndf/src/ndf/ci_cli.py::_after_refusal",
         "plugins/ndf/src/ndf/ci_cli.py::_merge_checked",
         "plugins/ndf/src/ndf/adapters/github_merge.py::CHECKS_PENDING",
+        "plugins/ndf/src/ndf/adapters/ci.py::latest",
+        "plugins/ndf/src/ndf/adapters/ci.py::_next_interval",
         "plugins/ndf/contracts/causes/checks_pending.json",
         "plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py"
       ],
@@ -103,6 +107,8 @@
       "title": "merge_unit が --ready を渡し、チェックの待ちのユニットを待ちの一覧に載せて打ち直す",
       "files": [
         "plugins/ndf/src/ndf/progress/units_invoke.py::merge_unit",
+        "plugins/ndf/src/ndf/progress/units_invoke.py::_ci_budget",
+        "plugins/ndf/src/ndf/progress/units_invoke.py::_watching",
         "plugins/ndf/src/ndf/progress/units_invoke.py::_start_unit",
         "plugins/ndf/src/ndf/progress/units_flow.py::ChecksPending",
         "plugins/ndf/src/ndf/progress/units_flow.py::WAIT_KINDS",
@@ -159,6 +165,11 @@
           "unit": "必須のチェックの並びを待つコミットの設定から読む",
           "issue": 5041,
           "reason": "どちらも ndf ci の引数を変え、生成物 ci.args.schema.json を作り直す。同じ ci_cli.py も触る"
+        },
+        {
+          "unit": "後の skipped が先の落ちを隠さない",
+          "issue": 3594,
+          "reason": "必須のチェックを名前ごとに畳む規則に、#3594 で直した後の adapters/ci.py の latest を使い、同じ関数を分けて変える"
         }
       ]
     },

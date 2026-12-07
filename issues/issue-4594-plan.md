@@ -15,13 +15,14 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/adapters/github_pulls.py` | `Pull` に `draft`・`node_id` を足し、`from_rest`（`draft`・`node_id`）と `from_graphql`（`isDraft`・`id`）で読む。`PULL_FIELDS` に `isDraft id` を足す |
-| `plugins/ndf/src/ndf/adapters/github_merge.py` | `MergeOutcome` に `merge_state`・`base_ref` を足す。`ReadyMark`・`RollupRun`・`ready_mark_of`・`rollup_runs_of`・`ready_at_of`、問い合わせの文 `MARK_READY_MUTATION`・`REQUIRED_ROLLUP_QUERY`・`READY_EVENT_QUERY`、定数 `CHECKS_PENDING` を新設する |
+| `plugins/ndf/src/ndf/adapters/github_merge.py` | `MergeOutcome` に `merge_state`・`base_ref` を足す。`ReadyMark`・`RollupRun`・`Rollup`・`ready_mark_of`・`rollup_runs_of`・`ready_at_of`、問い合わせの文 `MARK_READY_MUTATION`・`REQUIRED_ROLLUP_QUERY`・`READY_EVENT_QUERY`、定数 `CHECKS_PENDING`・`ROLLUP_PAGES` を新設する |
 | `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.mark_ready`・`required_rollup`・`ready_event_at` を新設し、`_merge_with` が断られた後の `merge_state`・`base_ref` を `MergeOutcome` に入れる |
-| `plugins/ndf/src/ndf/ci_ready.py`（新設） | 解除の記録 `ReadyRecord`（`load`・`save`・`drop`）、Draft の解除 `mark`、解除の時刻の回復 `recover`、待ちの読み分け `sort_after_ready`（結果は `Sorted`）、記録を消す判定 `finish` |
-| `plugins/ndf/src/ndf/ci_cli.py` | `_add_merge_options` に `--ready` を足し、`_invalid_args` が 4 つの引数のそろいを確かめる。今の `_merge` の本体を `_merge_checked` へ移し、`_merge` は `--ready` があれば `ci_ready.finish` で包む。断られた後の読み分けと送り直しを `_after_refusal` に置く |
+| `plugins/ndf/src/ndf/adapters/ci.py` | 名前ごとに選んだ実行そのものを返す関数を `latest` から分け（#3594 で直した後の規則のまま）、`_next_interval` を公開する |
+| `plugins/ndf/src/ndf/ci_ready.py`（新設） | 回の保存先の証跡の確かめ `round_evidence`、解除の記録 `ReadyRecord`（`load`・`save`・`drop`）、Draft の解除 `mark`、解除の時刻の回復 `recover`、読み取りの失敗の分け方 `read_failure`、待ちの読み分け `sort_after_ready`（結果は `Sorted`）、記録を消す判定 `finish` |
+| `plugins/ndf/src/ndf/ci_cli.py` | `_add_merge_options` に `--ready` と `--ready-budget` を足し、`_invalid_args` が 4 つの引数のそろいを確かめる。今の `_merge` の本体を `_merge_checked` へ移し、`_merge` は `--ready` があれば `ci_ready.finish` で包む。断られた後の読み分けと送り直しを `_after_refusal` に置く |
 | `plugins/ndf/contracts/causes/checks_pending.json`（新設） | 停止理由 `checks_pending` の定義（`ci_pending.json` と同じ扱い） |
 | `plugins/ndf/contracts/schemas/io/ci.args.schema.json` | `plugins/ndf/bin/ndf check --write-spec` で作り直す（手で直さない） |
-| `plugins/ndf/src/ndf/progress/units_invoke.py` | `merge_unit` が `--ready <回の保存先>/ready.json` を渡し、`checks_pending` で `ChecksPending` を上げる。`_start_unit` の中の `merge` が `ChecksPending` にも打ち直しの `Ticket` を付ける |
+| `plugins/ndf/src/ndf/progress/units_invoke.py` | `merge_unit` が `--ready <回の保存先>` と `--ready-budget <スプリントで有効な ci_budget の秒>` を渡し、`checks_pending` で `ChecksPending` を上げる。`_start_unit` の中の `merge` が `ChecksPending` にも打ち直しの `Ticket` を付ける |
 | `plugins/ndf/src/ndf/progress/units_flow.py` | `ChecksPending` を新設し、`WAIT_KINDS` に `checks_pending` を足す。`_Flow.settle`・`poll`・`result` がチェックの待ちを扱う |
 | `plugins/ndf/src/ndf/progress/units_queue.py` | `Board.add_pending`・`due_pending` を新設し、`waiting`・`_target` に打ち直しの時刻を含める |
 | `plugins/ndf/skills/development-workflow/SKILL.md` | 「テストを CI に寄せる」の 4 から `pr-draft` を消し、ステップ `pr` の振る舞いと、マージの前に工程が Draft を外すことを書く |
@@ -65,7 +66,7 @@
 ### Task 4: `ndf ci merge --ready` が突き合わせの後に解除の記録を書いて Draft を外す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_ready.py`・`plugins/ndf/src/ndf/ci_cli.py`・`plugins/ndf/contracts/schemas/io/ci.args.schema.json`・`plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py`
-- **変更内容:** `ReadyRecord`・`mark`・`recover`・`finish` を `ci_ready.py` に置く。変える関数は `_add_merge_options`・`_invalid_args`・`_merge`・`_merge_checked` である。変え方は詳細設計の「`ndf ci merge` の流れ」のとおりである（設計書の決定 1・3）。Draft の解除は `_before_reading` の直後、設定の読み取りより前に置く。引数のスキーマは `plugins/ndf/bin/ndf check --write-spec` で作り直す
+- **変更内容:** `ReadyRecord`・`mark`・`recover`・`finish` を `ci_ready.py` に置く。変える関数は `_add_merge_options`・`_invalid_args`・`_merge`・`_merge_checked` である。変え方は詳細設計の「`ndf ci merge` の流れ」のとおりである（設計書の決定 1・3）。`--ready` があれば、PR を読む前に回の保存先の証跡（プランの成功とレビューした HEAD）を確かめる。Draft の解除は、承認の証跡と方式の確かめの後、マージを送る直前に置く。引数の誤りと証跡の不足では、`--ready` が指すディレクトリのファイルに触れない。引数のスキーマは `plugins/ndf/bin/ndf check --write-spec` で作り直す
 - **満たす受け入れ条件:** 4594:1・4594:2・4594:3・4594:4
 - **進め方:** 失敗するテスト → 通す最小の実装（Task 3 のテストも通る）→ 整理。失敗するテストは、設計書のテスト設計の次の行から作る
   - 受け入れ条件 1 の最初の行
@@ -73,18 +74,19 @@
   - 3・3（ほかの呼び出し元）
   - 4・4（応答の無い失敗）・4（応答を失った後の打ち直し）
   - 決定 2（記録の消去）
+  - 詳細設計の `_merge_checked` の異常の列（mutation を打たないケース）と、`_invalid_args` の異常の列（既存のファイルが変わらない）
 
 ### Task 5: Draft を外した後の必須のチェックを読み分け、進行中なら `checks_pending` で返す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_ready.py`・`plugins/ndf/src/ndf/ci_cli.py`・`plugins/ndf/src/ndf/adapters/github_merge.py`・`plugins/ndf/contracts/causes/checks_pending.json`・`plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py`
-- **変更内容:** `Sorted` と `sort_after_ready`（設計書の決定 2 の表・期限・登録の猶予）を `ci_ready.py` に足す。`_after_refusal` で送り直しを 1 回に限る。打ち直しの回は、マージを送る前に読み分ける。定数 `CHECKS_PENDING` と停止理由の定義を足す
+- **対象ファイル:** `plugins/ndf/src/ndf/ci_ready.py`・`plugins/ndf/src/ndf/ci_cli.py`・`plugins/ndf/src/ndf/adapters/github_merge.py`・`plugins/ndf/src/ndf/adapters/ci.py`・`plugins/ndf/contracts/causes/checks_pending.json`・`plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py`
+- **変更内容:** `Sorted` と `sort_after_ready`（設計書の決定 2 の表・期限・登録の猶予）を `ci_ready.py` に足す。名前ごとの畳み方は `adapters/ci.py` の `latest` と共通にし（#3594 の後）、間隔は `_next_interval` を公開して使う。`_after_refusal` で送り直しを 1 回に限る。打ち直しの回は、マージを送る前に読み分ける。定数 `CHECKS_PENDING` と停止理由の定義を足す
 - **満たす受け入れ条件:** 4594:1・4594:4
 - **進め方:** 失敗するテスト（設計書のテスト設計の受け入れ条件 1 の括弧つきの行のうち、工程の待ちを除く 13 行。`sort_after_ready` の境界値は詳細設計の単体テストの観点のとおり）→ 通す最小の実装 → 整理
 
 ### Task 6: `merge_unit` が `--ready` を渡し、チェックの待ちのユニットを待ちの一覧に載せて打ち直す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/units_invoke.py`・`plugins/ndf/src/ndf/progress/units_flow.py`・`plugins/ndf/src/ndf/progress/units_queue.py`・`plugins/ndf/tests/progress/test_units_invoke_draft.py`
-- **変更内容:** 詳細設計の「工程の待ち」のとおりに変える。`merge_unit` が `--ready` を渡して `ChecksPending` を上げ、`_Flow` と `Board` が打ち直しの時刻だけでチェックの待ちを扱う。`units_queue.action` の経路は通さない
+- **変更内容:** 詳細設計の「工程の待ち」のとおりに変える。`_watching` の `ci_budget` の求め方を `_ci_budget` に移し、`merge_unit` が `--ready` と `--ready-budget` を渡して `ChecksPending` を上げ、`_Flow` と `Board` が打ち直しの時刻だけでチェックの待ちを扱う。`units_queue.action` の経路は通さない
 - **満たす受け入れ条件:** 4594:1・4594:2
 - **進め方:** 失敗するテスト（設計書のテスト設計の受け入れ条件 1（工程の待ちとほかのユニット）と 2（呼び出し元）の行。時刻は差し替えた時計で進める）→ 通す最小の実装 → 整理
 
