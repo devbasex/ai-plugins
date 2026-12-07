@@ -26,7 +26,7 @@ LEGACY = {
     "issues/issue-5-design.md": "design 5\n",
     "issues/issue-5-requirements.md": "req 5\n",
     "issues/issue-4061-4062-plan.md": "plan\n",
-    "issues/README.md": "readme\n",
+    "issues/notes.md": "notes\n",
 }
 
 
@@ -106,7 +106,7 @@ def _glossary_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **extra:
     """旧い形の文書・相対リンクを持つ文書・用語集・追跡している設定をコミットしたメインディレクトリと、その worktree。"""
     files = {
         **LEGACY,
-        "issues/issue-5-design.md": "[要求](issue-5-requirements.md) [読む](README.md)\n",
+        "issues/issue-5-design.md": "[要求](issue-5-requirements.md) [読む](notes.md)\n",
         "docs/guide.md": "[設計](../issues/issue-5-design.md)\n",
         "g.json": _glossary_json(_TERMS),
         **extra,
@@ -147,7 +147,7 @@ def test_migrate_rewrites_glossary_references_and_links_in_a_second_commit_and_o
     terms = {t["term"]: t["pending_source"] for t in json.loads(_show(wt, "HEAD:g.json"))["terms"]}
     assert terms == {"語": "issues/5/design.md", "残す語": "issues/issue-7-design.md"}
     assert _show(wt, "HEAD:docs/guide.md") == "[設計](../issues/5/design.md)\n"
-    assert _show(wt, "HEAD:issues/5/design.md") == "[要求](requirements.md) [読む](../README.md)\n"
+    assert _show(wt, "HEAD:issues/5/design.md") == "[要求](requirements.md) [読む](../notes.md)\n"
     # 手元のインデックスとworktreeにも同じ書き換えが入り、旧い参照の差分が残らない。設定は --with-settings が無ければ変えない
     assert _status(wt) == []
     assert json.loads((wt / "g.json").read_text(encoding="utf-8"))["terms"][0]["pending_source"] == "issues/5/design.md"

@@ -493,38 +493,38 @@ def test_ref_rewrites_does_not_rewrite_when_the_contents_differ_from_the_record(
 _EXISTING = frozenset(
     {
         "issues/README.md",
-        "issues/issue-5300-requirements.md",
-        "issues/issue-5300-design.md",
+        "issues/issue-5-requirements.md",
+        "issues/issue-5-design.md",
         "plugins/ndf/src/ndf/progress/requirements_stage.py",
         "docs/guide.md",
     }
 )
-_PAIRS = [("issues/issue-5300-requirements.md", "issues/5300/requirements.md"), ("issues/issue-5300-design.md", "issues/5300/design.md")]
+_PAIRS = [("issues/issue-5-requirements.md", "issues/5/requirements.md"), ("issues/issue-5-design.md", "issues/5/design.md")]
 
 
 def test_link_rewrites_keeps_links_of_a_moved_document_pointing_at_the_same_files() -> None:
-    text = "[r](README.md) と [s](../plugins/ndf/src/ndf/progress/requirements_stage.py#L3) と [d](issue-5300-design.md)\n"
-    got = decide.link_rewrites({"issues/5300/requirements.md": text}, _PAIRS, _EXISTING)
+    text = "[r](README.md) と [s](../plugins/ndf/src/ndf/progress/requirements_stage.py#L3) と [d](issue-5-design.md)\n"
+    got = decide.link_rewrites({"issues/5/requirements.md": text}, _PAIRS, _EXISTING)
     assert got == {
-        "issues/5300/requirements.md": (
+        "issues/5/requirements.md": (
             "[r](../README.md) と [s](../../plugins/ndf/src/ndf/progress/requirements_stage.py#L3) と [d](design.md)\n"
         )
     }
 
 
 def test_link_rewrites_points_links_of_other_documents_at_the_new_path() -> None:
-    text = "[req](../issues/issue-5300-requirements.md)\n[ref]: ../issues/issue-5300-design.md\n"
-    got = decide.link_rewrites({"docs/guide.md": text, "issues/README.md": "[x](issue-5300-design.md)\n"}, _PAIRS, _EXISTING)
+    text = "[req](../issues/issue-5-requirements.md)\n[ref]: ../issues/issue-5-design.md\n"
+    got = decide.link_rewrites({"docs/guide.md": text, "issues/README.md": "[x](issue-5-design.md)\n"}, _PAIRS, _EXISTING)
     assert got == {
-        "docs/guide.md": "[req](../issues/5300/requirements.md)\n[ref]: ../issues/5300/design.md\n",
-        "issues/README.md": "[x](5300/design.md)\n",
+        "docs/guide.md": "[req](../issues/5/requirements.md)\n[ref]: ../issues/5/design.md\n",
+        "issues/README.md": "[x](5/design.md)\n",
     }
 
 
 def test_link_rewrites_leaves_urls_anchors_broken_links_and_code() -> None:
     text = (
-        "[u](https://example.com/issue-5300-design.md) [a](#用語) [b](issue-404-design.md) [m](mailto:x@y)\n"
-        "`[c](issue-5300-design.md)`\n```\n[f](issue-5300-design.md)\n```\n"
+        "[u](https://example.com/issue-5-design.md) [a](#用語) [b](issue-404-design.md) [m](mailto:x@y)\n"
+        "`[c](issue-5-design.md)`\n```\n[f](issue-5-design.md)\n```\n"
     )
     assert decide.link_rewrites({"issues/README.md": text}, _PAIRS, _EXISTING) == {}
 
