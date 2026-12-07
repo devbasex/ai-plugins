@@ -34,7 +34,7 @@ _WORKS_PLAN = _doc(
 )
 
 # p9 の事象の形: lphase が lcrefac と i2884 を待ち、lphase と lcrefac の触る場所が重なる
-_SHARED = "plugins/ndf/docs/contracts/commands.md"
+_SHARED = "src/shared/commands"
 _P9 = (
     _decl("lrelstuck", [[1]], touches=("src/relstuck",)),
     _decl("lcrefac", [[2]], touches=(_SHARED, "src/crefac")),
