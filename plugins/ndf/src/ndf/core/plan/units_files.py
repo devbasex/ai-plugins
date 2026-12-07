@@ -18,6 +18,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters.git import END_OF_OPTIONS, Git
 from ndf.contracts import limits
+from ndf.core import issue_docs
 from ndf.core.production_merge import PROJECT_FILE
 from ndf.core.plan import inputs_decide, queue_decide, review_units_decide
 from ndf.core.plan import units_decide as ud
@@ -27,10 +28,6 @@ SCHEMA = "workflow/review-units.schema.json"
 LIMITS_SCHEMA = "schemas/ndf-settings/project.schema.json#/$defs/ReviewUnits"
 LIMITS_KEY = "workflow.review_units"
 # 単位のファイルと設計書の名前の形（名前の番号の並びが課題。詳細設計書は設計書に数えない）
-_UNITS_PATH = re.compile(r"^issues/issue-(\d+(?:-\d+)*)-plan\.units\.json$")
-_DESIGN_PATH = re.compile(r"^issues/issue-(\d+(?:-\d+)*)-design\.md$")
-UNITS_SUFFIX = "-plan.units.json"
-PLAN_SUFFIX = "-plan.md"
 # 単位の回の保存先の、レビューした HEAD のファイル（`ndf cross-review run` の `--reviewed-out` の出力先）
 REVIEWED_HEAD = "reviewed-head"
 # 独立した単位を持たない扱い（設計書の「設計の結果」の表の値）
@@ -203,11 +200,6 @@ class Report(NamedTuple):
 # --- 読み手 -------------------------------------------------------------------------------------
 
 
-def _numbers_in(pattern: re.Pattern[str], path: str) -> frozenset[int]:
-    found = pattern.match(path)
-    return frozenset(int(n) for n in found.group(1).split("-")) if found else frozenset()
-
-
 def find_paths(tree: Tree, issues: Sequence[int], names: Optional[Sequence[str]] = None) -> dict[int, str]:
     """課題の番号 → ファイル名の番号の並びにその課題を持つ単位のファイル。無い課題は入らない。2 つあれば `UnitsFileError`。
 
@@ -216,7 +208,7 @@ def find_paths(tree: Tree, issues: Sequence[int], names: Optional[Sequence[str]]
     wanted = set(issues)
     out: dict[int, str] = {}
     for path in tree.names() if names is None else names:
-        for issue in sorted(_numbers_in(_UNITS_PATH, path) & wanted):
+        for issue in sorted(issue_docs.units_issues(path) & wanted):
             if issue in out:
                 raise UnitsFileError(f"#{issue} の単位のファイルが 2 つある: {out[issue]}、{path}")
             out[issue] = path
@@ -226,7 +218,7 @@ def find_paths(tree: Tree, issues: Sequence[int], names: Optional[Sequence[str]]
 def paths_naming(names: Sequence[str], issues: Sequence[int]) -> set[str]:
     """ファイル名の番号の並びに `issues` のどれかを持つ単位のファイル。`find` と違い、同じ課題のファイルが 2 つあっても止めない。"""
     wanted = set(issues)
-    return {path for path in names if _numbers_in(_UNITS_PATH, path) & wanted}
+    return {path for path in names if issue_docs.units_issues(path) & wanted}
 
 
 def load(tree: Tree, path: str) -> ud.UnitFile:
@@ -246,7 +238,7 @@ def parse_text(path: str, text: Optional[str]) -> ud.UnitFile:
     errs = contracts.broken_places(doc, SCHEMA)
     if errs:
         raise UnitsFileError(f"{path}: 形が違う: {'; '.join(_with_task_id(e, doc) for e in errs)}")
-    named = _numbers_in(_UNITS_PATH, path)
+    named = issue_docs.units_issues(path)
     if named and named != frozenset(doc["issues"]):
         raise UnitsFileError(f"{path}: issues がファイル名の番号と違う: {doc['issues']}")
     return ud.parse(doc, path)
@@ -317,14 +309,14 @@ def _collect(
 
 def design_paths(names: Sequence[str], issues: Sequence[int]) -> list[str]:
     """名前の番号の並びに課題のどれかを持つ設計書（`issues/issue-<番号の並び>-design.md`）のパス。"""
-    return [path for path in names if _numbers_in(_DESIGN_PATH, path) & set(issues)]
+    return [path for path in names if issue_docs.design_only_issues(path) & set(issues)]
 
 
 def _design_rows(
     tree: Tree, listing: Mapping[str, Optional[tuple[str, str, str]]], issues: Sequence[int]
 ) -> dict[int, list[tuple[str, Optional[int]]]]:
     """課題ごとの、名前の番号にその課題を持つ設計書の「設計の結果」の（扱い, 統合先）。設計書のパスの順に並ぶ。"""
-    named = {path: _numbers_in(_DESIGN_PATH, path) & set(issues) for path in design_paths(sorted(listing), issues)}
+    named = {path: issue_docs.design_only_issues(path) & set(issues) for path in design_paths(sorted(listing), issues)}
     texts = tree.read_all(list(named), listing)
     rows: dict[int, list[tuple[str, Optional[int]]]] = {}
     for path, text in texts.items():
@@ -424,7 +416,7 @@ def _report(
 
 def paired_plan(units_path: str) -> str:
     """単位のファイルと組の実装計画のパス。"""
-    return units_path.removesuffix(UNITS_SUFFIX) + PLAN_SUFFIX
+    return units_path.removesuffix(issue_docs.UNITS_SUFFIX) + issue_docs.PLAN_SUFFIX
 
 
 class Rewrite(NamedTuple):

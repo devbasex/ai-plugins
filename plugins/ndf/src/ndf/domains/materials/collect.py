@@ -370,7 +370,7 @@ def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> di
     ディレクトリの下の文書も読む。差し替えられうる `issues/` の下の文書は読まず、リンク・通常ファイルでない文書は飛ばす。
     """
     folder = design_folder()
-    names = sorted(f for f in files if f.startswith(f"{folder}/"))
+    names = sorted(f for f in files if design_issues(f))
     wanted = {n: [f for f in names if n in design_issues(f)] for n in numbers}
     out: dict[int, list[tuple[str, list[str]]]] = {n: [] for n in wanted}
     if not any(wanted.values()):

@@ -157,7 +157,7 @@ def requirements_of(cwd: Path, targets: Sequence[Target]) -> dict[str, list[str]
     作業場所の外を読み手役に渡さないため、`issues/` か要求仕様書がシンボリックリンクなら組にしない。
     """
     designs = [t for t in targets if t.kind == "design"]
-    if not designs or os.path.islink(cwd / "issues"):
+    if not designs or os.path.islink(cwd / issue_docs.FOLDER):
         return {}
     out: dict[str, list[str]] = {}
     for t in designs:

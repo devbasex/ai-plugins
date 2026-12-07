@@ -36,7 +36,7 @@ from ndf.progress import issue_values
 
 TOOL = cli.tool_of(f"{__package__}.cli")
 # 要求仕様書と実装計画を置くディレクトリ
-_FOLDER = posixpath.dirname(issue_docs.requirements_path(1))
+_FOLDER = issue_docs.FOLDER
 # GitHub CLI の作り先を決める環境変数（あれば `gh repo view` を打たない。`gh repo view` はこの値を読まない）
 GH_REPO = identity.env_name("gh-repo")
 
