@@ -179,7 +179,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | --- | --- | --- | --- | --- |
 | `LaunchError` | `launch_info.py` | 新設 | `LaunchError(code: int, reason: str)` | 終了コード（2 か 3）と理由の 1 行を持つ |
 | `describe` | `launch_info.py` | 新設 | `(root: Path, environ: Mapping[str, str]) -> list[str]` | `plugin.json` と `uv.lock` を読み、起動の 5 行（名前・バージョン・環境のパス・Python のパスか `-`・番号か `-`）を返す。ロックを持たずに読んだ `state_of` が「使える」なら `mark_used` を呼び、返った番号を 5 行目にする。`mark_used` が `None` を返したとき（共有のロックを待つ間に片付けが環境を退避した）は、4 行目・5 行目を `-` にして作成の分岐へ戻す |
-| `create` | `launch_info.py` | 新設 | `(root: Path, environ: Mapping[str, str], uv: Callable[[list[str], Mapping[str, str]], tuple[int, str]] = run_uv) -> list[str]` | `.in-use` の排他の下で決定 5 の「環境の作り方」の手順 1〜8 を行い、起動の 5 行を返す。uv の argv の先頭は `environ["NDF_UV_BIN"]` にする |
+| `create` | `launch_info.py` | 新設 | `(root: Path, environ: Mapping[str, str], uv: Callable[[list[str], Mapping[str, str], int], tuple[int, str]] = run_uv) -> list[str]` | `.in-use` の排他の下で決定 5 の「環境の作り方」の手順 1〜8 を行い、起動の 5 行を返す。uv の argv の先頭は `environ["NDF_UV_BIN"]` にする |
 | `run_uv` | `launch_info.py` | 新設 | `(argv: list[str], env: Mapping[str, str], cwd_fd: int) -> tuple[int, str]` | 子のプロセスの作業ディレクトリを `cwd_fd`（容器の記述子）へ `os.fchdir` で移してから argv をそのまま起動し（argv の先頭は `bin/ndf` が解決した uv の実行ファイルの絶対パス）、標準出力と標準エラーをすべて受け取って、終了コードと出力を返す。uv を名前で探さない |
 | `main` | `launch_info.py` | 新設 | `(argv: list[str]) -> int` | `<根> [--create]` を受け、成功なら 5 行を標準出力へ書いて 0、`LaunchError` なら理由の 1 行を標準エラーへ書いてそのコードを返す |
 
