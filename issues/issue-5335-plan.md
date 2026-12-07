@@ -1,0 +1,65 @@
+# cross-refactoring: 最終ゲートで止まった実行を、同じコマンドで最終ゲートからやり直せるようにするの実装計画（#5335）
+
+受け入れ条件のハッシュ値: #5335=5f3f9e8ac40c
+
+## 関連リンク
+
+- 要求仕様: [issue-5335-requirements.md](./issue-5335-requirements.md)
+- 設計書: [issue-5335-design.md](./issue-5335-design.md)（詳細設計は設計書の「どこを変えるか」に畳んである）
+- モード: `standard`（スプリントの課題が 3 つ（#4634・#4716・#5335）あり、実装計画を省く条件「課題 1」に当たらない）
+
+## 修正対象
+
+設計書の「どこを変えるか」の表から引き写す。
+
+| ファイル | 変える中身 |
+| --- | --- |
+| `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py` | `GateStopped.__init__` が、記録を渡されたかにかかわらず、`status` に停止理由を入れた辞書を `record` に持つ（決定 1） |
+| `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | `_final` の先頭が、`status` が `passed` の記録のときだけ最終ゲートを飛ばし、それ以外（記録が無い・`status` が無い・停止理由）は回し直す（決定 2） |
+| `plugins/ndf/tests/domains/crossrefactor/test_drive.py` | CI の経路の受け入れ条件 1・2・4・5・6・7 のテスト |
+| `plugins/ndf/tests/domains/crossrefactor/test_local_gate.py` | 手元のテストの経路の受け入れ条件 3・4 のテスト |
+
+## タスク分解
+
+分け方と順番の理由: 不具合なので、最初のタスクは今は落ちる再現のテストにする。書き手（停止の例外）と読み手（`_final` の先頭）は、設計書のテスト設計のとおり別の受け入れ条件が縛る（書き手は 4、読み手は 5）。そこで、受け入れ条件 1〜4 の再現テストと書き手の直しを先に置き、古い記録 `{}` を読む読み手の直しを後に置く。書き手を先にするのは、これから書かれる記録の形が決まってから、その形と古い形の両方を読み手が受けるかを確かめるためである。
+
+### Task 1: 停止の例外が、どの停止理由でも `status` を持つ記録を作る
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_local_gate.py`
+- **変更内容:** `GateStopped.__init__` を決定 1 のとおり変える。渡された辞書そのものは書き換えない。CI の経路（`base_conflict`・`push_rejected`・`ci_failed`）と手元の経路（`base_conflict`・`precondition`・`fix_limit`・`test_failed`）で、記録の `status` が結果 JSON の `cause.kind` と同じ値になるテストと、止まった後の実行し直しで提案と実装の担当を起動せずに最終ゲートを回し直すテストを足す
+- **満たす受け入れ条件:** 1・2・3・4
+- **進め方:** 受け入れ条件 1・2・3 の実行し直しのテストを先に書き、今の `KeyError: 'status'` で落ちることを確かめる → `GateStopped` を直して通す → 整理
+
+### Task 2: 最終ゲートを飛ばすのを `status` が `passed` の記録だけにする
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`
+- **変更内容:** `_final` の先頭を決定 2 のとおり変える。状態ファイルに `"final": {}` を置いた実行し直しのテスト（条件 5）、`status: passed` の記録で回し直さないテスト（条件 6）、`ci_failed` の後に回し直すテスト（条件 7）を足す
+- **満たす受け入れ条件:** 5・6・7
+- **進め方:** 条件 5 のテストを先に書き、Task 1 の後でも `KeyError` で落ちることを確かめる → `_final` の先頭を直して通す → 整理
+
+## レビューの単位
+
+| 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 最終ゲートの記録 | Task 1・2 | 5335:1・5335:2・5335:3・5335:4・5335:5・5335:6・5335:7 | 250 | 1 | 無し | 5 |  |
+
+分け方の理由: 課題 1 つを 1 つの単位にする。見込みの差分は約 250 行で、目安の 400 行に収まる。2 つのタスクは同じ不具合（記録の形の決まり）の書き手と読み手で、片方だけでは受け入れ条件 1〜3 の再開の振る舞いを確かめ切れないため、分けない。同じスプリントの #4634 の単位が `drive.py` と `test_drive.py` をこの単位の後に触る（#4634 の実装計画が依存を持つ）。
+
+## 並列と直列
+
+| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
+| --- | --- | --- | --- |
+| 1 | 最終ゲートの記録 | 最終ゲートの記録: 起点の規則（#4634）、route と invoke の準備（#4716）、PR を選ぶ部品とリファクタリングのコマンド（#4716）、レビューのコマンドの PR の選択（#4716）、既定の起動の切り替え（#4716）、前のバージョンの起動の組み直し（#4716）、最終ゲートの出力（#4716） | 無し |
+
+## リファクタリングの時機
+
+| 時機 | 対象 | 理由 |
+| --- | --- | --- |
+| 実装の前（準備のリファクタリング） | しない | 触るファイルの行数は `final_gate.py` 188 行・`drive.py` 987 行・`test_drive.py` 281 行・`test_local_gate.py` 533 行。この課題の差分は `drive.py` で数行なので、行数の上限（`ndf check` の規則 `lines`、1,000 行）を超えない。同じファイルを触るタスクの割合は 2 つのうち 1 つ（`test_drive.py` は 2 つとも）。既存のテストは `test_drive.py` 14 件・`test_local_gate.py` 31 件。`drive.py` を分けるのは #4634 の実装計画の準備のリファクタリングで、この単位の後に行う |
+| 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
+| スプリントの終わり（cross-refactoring） | `drive.py`（#4634 の再開の判定と、この課題の `_final`）と `final_gate.py`（#4716 の `run_gate` と、この課題の `GateStopped`） | 同じスプリントの別の単位が同じファイルの別の関数を変える。単位をまたいだ重複と、最終ゲートの記録の扱いの散らばりを見る |
+
+## 完了の定義
+
+- [ ] 受け入れ条件（1〜7）をすべて満たし、条件ごとに確かめ方と結果が対応している
+- [ ] `test_drive.py` と `test_local_gate.py` が通り、`ndf check` が通る（`quality-gates` の確かめの段階）
