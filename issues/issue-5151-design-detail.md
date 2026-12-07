@@ -231,7 +231,7 @@ contracts/
 
 照合は、これとは別に、回答の要求・確認待ち（ラッパーの `answer.json`・`answering`）と受領の記録も見る。その扱いは下の「`plan/run.py`・`plan/run_decide.py` と判断の部品」の異常系の表と「分岐の条件と結果」のとおりで、ここでは変えない。
 
-照合が見分けられない間もある。ハブが要求を処理し始めた後、`hub.submit` が時間切れで要求のファイルを消し、子がまだ一覧に載らない間である。この間は、起動の要求も子も見えない。回答の要求・確認待ち・受領の記録も無ければ、照合は打ち直し（`retry`）を選ぶ。先の起動が後から立つと、打ち直しの置き換えがその会話を止めうる。
+照合が見分けられない間もある。ハブが要求を処理し始めた後、`hub.submit` が時間切れで要求のファイルを消し、子がまだ一覧に載らない間である。この間は、起動の要求も子も見えない。回答の要求・確認待ち・受領の記録も無ければ、照合は打ち直し（`retry`）を選ぶ。時間切れになった先の起動が、打ち直しの後に遅れて子を立ち上げると、打ち直しの置き換えの起動と重なり、一方の会話がもう一方に止められうる。
 
 この設計は、この間の二重の起動を防がない。起動の結果が分からないときの確定（上の #4103）で扱う。そのため実装する人は、時間切れになった起動の要求が進んでいるかを見分ける手がかりとして、上の 2 つのほかに新しいもの（ハブの処理中の印や tmux のセッションの照会など）を足さない。
 
@@ -290,14 +290,14 @@ contracts/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Leave` | `src/ndf/progress/plan/run_acts.py` | 新設 | `Leave(lane: str, row: str, sprint: str, seq: int, covers: tuple[tuple[str, str], ...], requests: tuple[str, ...], reserved: Optional[str] = None, last_try: bool = False)` と性質 `key` | 待機を出る手。`covers` は解けた待ちの（理由, キー）、`requests` は覆う承認のリクエストのキー（計画の並びの順）、`reserved` は引き継ぐ予約の手のキー。`key` は、`reserved` があればその値（予約の `act`）を返す。無ければ今の回答の後の起動のキー（`_next_key(sprint, seq)`）を返す。`seq` は、覆う待ちの事象の番号と、覆うキーの最後の `standby_returned` の番号の最大である。同じ回答と同じ待ちの解消からは同じキーになり、一部受領で戻したキーを覆い直す手は前の予約と違うキーになる |
+| `Leave` | `src/ndf/progress/plan/run_acts.py` | 新設 | `Leave(lane: str, row: str, sprint: str, seq: int, covers: tuple[tuple[str, str], ...], requests: tuple[str, ...], reserved: Optional[str] = None, last_try: bool = False)` と性質 `key` | 待機を出る手。`covers` は解けた待ちの（理由, キー）、`requests` は覆う承認のリクエストのキー（計画の並びの順）、`reserved` は引き継ぐ予約の手のキー。`key` は、`reserved` があればその値（予約の `act`）を返す。無ければ今の回答の後の起動のキー（`_next_key(sprint, seq)`）を返す。`seq` は、覆う待ちを解いた事象の番号（承認の待ちでは回答を記録した事象、フェーズの待ちでは今の待ちの解けた後の起動がキーに使う事象）と、覆うキーの最後の `standby_returned` の番号の最大である。同じ回答と同じ待ちの解消からは同じキーになり、一部受領で戻したキーを覆い直す手は前の予約と違うキーになる |
 | `Snapshot.standby` | `src/ndf/progress/plan/run_snapshot.py` | 変更 | `list[Any]`（1 件は `{lane, row, sid, seq, covers, requests, reserved, vanished}`） | 写しに載せる、待機を出る手の対象。すべての待ちが解けた待機レーンと、未完了の予約を持つレーンの 2 種類がある。旧い写しには無いので空で補う |
 | `RunState.standby_waited` | `src/ndf/progress/plan/run_state.py` | 変更 | `bool = False` | この周で待機を出る手が上限で待ったか。読み直しで偽に戻す |
-| `_leaves` | `src/ndf/progress/plan/run_decide.py` | 新設 | `(state: RunState, policy: Policy) -> list[Leave]` | 写しの `standby` から、打った手・失敗が尽きた手を除いた `Leave` を計画の並びの順に作る。ただし未完了の予約（`reserved` を持つ項目）の手は、打った手（`launched`）でも除かず、周ごとに 1 回作る（受領の照合を続けるため。その周に試した手 `tried` は除く）。`last_try` は今の失敗の回数 + 1 が `Policy.attempts` 以上か |
+| `_leaves` | `src/ndf/progress/plan/run_decide.py` | 新設 | `(state: RunState, policy: Policy) -> list[Leave]` | 写しの `standby` から、打った手・失敗が尽きた手を除いた `Leave` を計画の並びの順に作る。ただし未完了の予約（`reserved` を持つ項目）の手は、打った手（`launched`）でも除かず、周ごとに 1 回作る（受領の照合を続けるため。その周に試した手 `tried` は除く）。`last_try` は今の失敗の回数 + 1 が上限の回数以上か。上限の回数は「繰り返しの終わる条件」のとおり、返送を試す手（「分岐の条件と結果」の 1 行目に当たる手）では `deliver_attempts`、ほかの手では `Policy.attempts`（`parallel-run.launch` の `attempts`）である |
 | `_launches` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | 写しの `standby` に載るレーンの回答の後の起動と待ちの解けた後の起動を作らない（`Leave` が代わる） |
 | `_candidates` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | 並びを「止める手 → 待機を出る手 → 行を始める手 → `/goal` の入れ直し → 中止 → 消えたレーンの起動し直し」にする。`standby_waited` が真なら行を始める手を除く |
 | `_assignable` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | `standby_waited` が真なら割り当てを作らない |
-| `_after_leave` | `src/ndf/progress/plan/run_decide.py` | 新設 | `(state: RunState, act: Leave, value: dict[str, Any], policy: Policy) -> RunState` | `waiting` なら `tried` に足す。`standby_waited` を立てるのは、待ちの理由が稼働上限の `machine-lanes`・`machine-total` のときだけである。排他の待ち `lock`・照合の `in-flight` では立てない。成功なら `launched`・`started` に、失敗なら今の `_fail` で数える |
+| `_after_leave` | `src/ndf/progress/plan/run_decide.py` | 新設 | `(state: RunState, act: Leave, value: dict[str, Any], policy: Policy) -> RunState` | `waiting` か `stale`（`_reserve` が書けなかった）なら `tried` に足し、失敗に数えない。`standby_waited` を立てるのは、待ちの理由が稼働上限の `machine-lanes`・`machine-total` のときだけである。排他の待ち `lock`・照合の `in-flight` では立てない。成功なら `launched`・`started` に、失敗なら今の `_fail` で数える |
 | `decide` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | `Leave` の結果を `_after_leave` へ渡す。読み直しで `standby_waited` を偽に戻す |
 | `_deliveries` | `src/ndf/progress/plan/deliver_decide.py` | 変更 | 変えない | 写しの `standby` に載るレーンと、待機中で待ちが残るレーンへの返送の手を作らない。閉じる手は今のまま作る |
 | `snapshot_of` | `src/ndf/progress/plan/run.py` | 変更 | 変えない | レーンごとに `waits.standby_of` を呼び、次の 2 つの条件のどちらかに当たるレーンを `standby` に載せる。(1) `Standby.reserved` がある（未完了の予約）。このときは待ちの一致を見ない。`act` を `reserved` に、予約の `covers` をそのまま `covers` に入れ、`requests` は `covers` の承認のキーを計画の並びの順に並べて復元する。(2) 予約が無く、`waits` が空でなく、`released` が `waits` と一致する。どちらも、ラッパーが消えていれば `vanished` を立てる |
@@ -330,7 +330,7 @@ contracts/
 | `_reconcile` | 処理中 | ラッパーに回答の要求か確認待ちがある・ハブに未処理の要求がある・予約の後に起動した子が生きていて `row_resumed` を書いていない | ラッパーの `answer.json`・`answering`、ハブの要求の置き場、ラッパーの子の起動時刻と生死 | `{"ok": False, "waiting": {"reason": "in-flight"}}` を返す（失敗に数えず、`standby_waited` も立てない） | 無し | 次の周で照合し直す |
 | `_reconcile` | 受領が無いまま終わった | 続きの起動は成功したが、子が `row_resumed` を書く前に終わった | 子の生死と受領の記録 | `retry`（同じ予約で `_send_leave`）。起動の成功は受領に数えない | 無し | — |
 | `_reconcile` | 一部のキーだけ受領 | 2 件の回答の 1 件だけ受領した子が終わった | 受領の記録 | 受領したキーに補い、受領していないキーだけを `_return_reservation` で戻す。受領したキーは再送しない | 無し | 次の周で、戻したキーだけを覆う新しい待機を出る手が出る |
-| `_return_reservation` | 書けない | 計画が止まった | 読み直し | 書かずに None（中止の流れに任せる） | 無し | 計画を止めた後は予約を数えない（中止の手が上限を読まない） |
+| `_return_reservation` | 書けない | 計画が止まった | 読み直し | 書かずに偽を返す（中止の流れに任せる） | 無し | 計画を止めた後は予約を数えない（中止の手が上限を読まない） |
 
 処理中の照合で `standby_waited` を立てないのは、照合の待ちは上限の待ちではなく、行を始める手と割り当てを止める理由（始めた作業を先に終える。決定 5）に当たらないためである。
 
@@ -339,6 +339,7 @@ contracts/
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `_send_leave` | 覆いが承認 1 件・リクエストに `tool_use_id` がある・前に画面へ渡していない | `ndf relay answer --require-cache` を打つ。`entered` なら受領として `answer_delivered` を書く。確定して入らない結果なら続きの起動へ。`pending` なら取り下げてから決める（異常系の表） |
+| `_send_leave` | 覆いが承認 1 件で、上の行の条件に当たらない（`tool_use_id` が無い・前に画面へ渡した） | 返送を打たず、`deliver.leave_line` の入力で続きの起動を 1 回 |
 | `_send_leave` | 覆いが承認 2 件以上、または承認とフェーズの待ちの両方を含む | 返送を打たず、`deliver.leave_line` の入力で続きの起動を 1 回 |
 | `_send_leave` | 覆いがフェーズの待ちだけ | 今の待ちの解けた後の起動と同じ入力に、`row resumed --act <予約の act>` を付けて続きの起動を 1 回（`--answered` は付けない） |
 | `_reconcile` | 承認のキーに `answer_delivered` がある | そのキーは受領 |
