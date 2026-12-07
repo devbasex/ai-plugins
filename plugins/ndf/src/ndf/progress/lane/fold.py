@@ -169,14 +169,24 @@ def _fold_request_event(view: PlanView, d: model.EventDraft) -> PlanView:
     return view
 
 
+def apply_merge_files(view: PlanView, body: Mapping[str, Any], seq: int, build: bool = False) -> PlanView:
+    """`merge_files_set`（番号 `seq`、中身 `body`）を計画へ写す。写す欄はここだけで決める（#5298）。
+
+    履歴の畳み込み（`_fold_progress_event`）と、観測が追記した直後の計画（`plan.merge_sync.synced_view`）が共用する。
+    畳み込みは行だけを拾い（`build` が偽）、パターンは終わりに最後の一覧から 1 回だけ作る。追記した直後は 1 件だけなので
+    ここで作る（`build` が真）。"""
+    lines = tuple(body["files"])
+    files = build_merge_files(lines) if build else MergeFiles(lines)
+    return replace(view, merge_files=files, merge_files_invalid=body.get("invalid"), merge_files_seq=seq)
+
+
 def _fold_progress_event(view: PlanView, ev: model.Event) -> PlanView:
     """触る場所の解放・レーンが決めた記録・組み立ての開始・一覧の記録の事象。ほかの事象はリクエストの事象として畳む。"""
     d = ev.draft
     body, key = d.payload, d.row_key
     if d.kind == MERGE_FILES_SET:
         # 行だけを拾う。パターンは畳み込みの終わりに最後の一覧から 1 回だけ作る（`fold_plan`）
-        lines = MergeFiles(tuple(body["files"]))
-        return replace(view, merge_files=lines, merge_files_invalid=body.get("invalid"), merge_files_seq=ev.seq)
+        return apply_merge_files(view, body, ev.seq)
     if d.kind == "touches_released":
         return replace(view, released=view.released | {(key, body["row"])})
     if d.kind == "touches_restored":

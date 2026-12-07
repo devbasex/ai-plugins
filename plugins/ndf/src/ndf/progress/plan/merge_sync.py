@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -209,13 +209,16 @@ def sync_against(
     read = source.read
     if (list(read.files), read.invalid) == (list(recorded[0]), recorded[1]):
         return None
-    new: dict[str, Any] = {"files": list(read.files), **({"invalid": read.invalid} if read.invalid is not None else {})}
-    return store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=new)])[0]
+    return store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=_payload(read))])[0]
+
+
+def _payload(read: MergeFilesRead) -> dict[str, Any]:
+    """`merge_files_set` の中身。診断が無ければ `invalid` を載せない。"""
+    return {"files": list(read.files), **({"invalid": read.invalid} if read.invalid is not None else {})}
 
 
 def synced_view(view: lane.PlanView, read: MergeFilesRead, seq: int) -> lane.PlanView:
     """`sync_against` が番号 `seq` で追記した一覧と診断を、読み込み済みの計画 `view` へ写した値。
 
-    畳み込み（`fold` の `merge_files_set`）と同じ 3 つの欄だけを置き換える。計画とレーンの履歴を読み直さずに、判定へ
-    新しい一覧を使うためである。"""
-    return replace(view, merge_files=build_merge_files(read.files), merge_files_invalid=read.invalid, merge_files_seq=seq)
+    写し方は畳み込みと同じ `lane.apply_merge_files` に任せる。計画とレーンの履歴を読み直さずに、判定へ新しい一覧を使うためである。"""
+    return lane.apply_merge_files(view, _payload(read), seq, build=True)

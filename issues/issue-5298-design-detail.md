@@ -43,7 +43,7 @@ progress/
 | `plugins/ndf/src/ndf/progress/lane/merge_files.py` | 新設 | 重なってもマージで解くファイルの一覧を持ち、パスが当たるかを答える | `pathspec` | `MergeFiles` | `build_merge_files`、`MergeFiles.matches` |
 | `plugins/ndf/src/ndf/progress/lane/lift.py` | 新設 | 既定の順序で足した待ちのうち、外せるものを決める | `lane/rules`、`lane/types` | `lift` | `lift_candidates`、`lift_decide` |
 | `plugins/ndf/src/ndf/progress/lane/types.py` | 変更 | 一覧・足した待ちの記録・判定の入力の印・閉じた結果の語の欄を足す | `lane/merge_files` | `PlanView`・`LaneSpec`・`Request`・`ScopeChange`・`DefaultAfter`・`Checked` | 欄の追加と、定数 `PLAN_INPUT_KINDS`・`LANE_INPUT_KINDS`・`MERGE_FILES_SET`（関数は無い） |
-| `plugins/ndf/src/ndf/progress/lane/fold.py` | 変更 | 新しい種類の事象と、足した待ちの記録を畳み込む | `lane/types`、`lane/merge_files` | `fold` | `_changed_spec`、`_fold_closed`、`_fold_merge_files`、`_fold_order_record`、`_note_input`、`input_seq` |
+| `plugins/ndf/src/ndf/progress/lane/fold.py` | 変更 | 新しい種類の事象と、足した待ちの記録を畳み込む | `lane/types`、`lane/merge_files` | `fold` | `_changed_spec`、`_fold_closed`、`apply_merge_files`、`_fold_order_record`、`_note_input`、`input_seq` |
 | `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | マージで解ける重なりを判定し、I13・知らせの材料・既定の順序に使う | `lane/types`、`lane/merge_files` | `rules` | `overlap_path`、`merge_solvable`、`pair_solvable`、`design_listed`、`_touch_pairs`、`_touch_hits`、`_id_pair_errors`、`_hits`、`overlap_pairs`、`default_order` |
 | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | 計画の読み込みで判定の入力の印を作る | `lane/fold` | `lane` | `read_view`（中身だけ。名前の再公開を足す） |
 | `plugins/ndf/src/ndf/progress/plan/merge_sync.py` | 新設 | 設定ファイルの一覧を読み、計画の記録の最後の値と違えば追記する | `adapters/git`、`contracts`、`lane` | `merge_sync` | `read_merge_files`、`sync_merge_files`、`sync_against`、`synced_view` |
@@ -69,13 +69,15 @@ progress/
 
 分け方の理由: 設定ファイルを読む処理（`read_merge_files`）と、計画の記録へ書く処理（`sync_merge_files`）を分ける。読む処理は DB のトランザクションの外で済ませ（ファイルの読み込みの間にロックを持たない）、書く処理だけをロックの下に置くためである。読んだ結果は `MergeFilesRead` の値にし、入れ物 `MergeSource` に入れて渡す。これは、リリースの回答の前処理 `_read_delivered` が設定を先に読んで引数の名前空間へ置く前例（`plan/cli.py`）と同じ形である。
 
-観測の比べ直しで同期する方法は、利用者が払うマシンの資源が最も小さいものを選ぶ。比べた案は次の 3 つである。
+観測の比べ直しで同期する方法は、利用者が払うマシンの資源が最も小さいものを選ぶ。3 つの案を、1 回の比べ直しで増える DB の読み込みの回数で比べる。時間は測っていないので、費用の比率は書かない。
+
+一覧が変わったときは、どの案でも `merge_files_set` を 1 件追記する。この追記（`store.append_latest`）は、追記の前に 3 つを読む。最新の事象の番号、計画のメタデータ、計画の全事象である。表の「追記に伴う読み込み」は、この 3 つを指す。
 
 | 案 | 一覧が変わらない比べ直し | 一覧が変わった比べ直し | 採否 |
 | --- | --- | --- | --- |
-| 計画を読む前に `sync_merge_files` を呼ぶ | 最後の `merge_files_set` を読む問い合わせが 1 回増える | 同じく 1 回増える | 採らない。一覧が変わらない比べ直し（ほとんどの比べ直し）でも費用が増える |
-| 計画を読んだ後に `sync_against` で比べ、追記したら `read_view` で読み直す | 増えない | 計画と全レーンの履歴を読み直して畳み込む処理が 1 回増える | 採らない。一覧を変えるたびに、比べ直しの費用が倍近くになる |
-| 計画を読んだ後に `sync_against` で比べ、追記したら `synced_view` で読み込んだ計画へ写す | 増えない | 追記の 1 件だけ | 採る。判定に要る欄は一覧・診断・事象の番号の 3 つだけで、畳み込みと同じ置き換えで足りる |
+| 計画を読む前に `sync_merge_files` を呼ぶ | 最後の `merge_files_set` を読む問い合わせが 1 回増える | 最後の `merge_files_set` を読む問い合わせ 1 回と、追記に伴う読み込みが増える | 採らない。一覧が変わらない比べ直し（ほとんどの比べ直し）でも読み込みが増える |
+| 計画を読んだ後に `sync_against` で比べ、追記したら `read_view` で読み直す | 増えない | 追記に伴う読み込みに加えて、`read_view` の読み込みが 1 回分増える。`read_view` は、計画の全事象、レーンごとの全事象、実装前の行のスプリントの文脈を読み、畳み込む | 採らない。一覧が変わるたびに、計画とすべてのレーンの履歴を読み直す |
+| 計画を読んだ後に `sync_against` で比べ、追記したら `synced_view` で読み込んだ計画へ写す | 増えない | 追記に伴う読み込みだけが増える | 採る。判定に要る欄は一覧・診断・事象の番号の 3 つだけで、畳み込みと同じ写し方（`lane.apply_merge_files`）で足りる |
 
 ### 関数の仕様
 
@@ -86,7 +88,7 @@ progress/
 | `read_merge_files` | `plan/merge_sync.py` | 新設 | `(cwd: Path) -> MergeFilesRead` | 計画のリポジトリの主の作業ディレクトリの `.ndf/project.json` から、一覧と診断を求める。例外を出さない |
 | `sync_merge_files` | `plan/merge_sync.py` | 新設 | `(conn: sa.Connection, pid: str, source: MergeSource, actor: str) -> None` | 設定ファイルが `source.read` の後に変わっていれば読み直して `source.read` を置き換え、記録の最後の（一覧, 診断）と違うときだけ `merge_files_set` を追記する。記録の最後の値は、最後の `merge_files_set` だけを問い合わせて求め、比較と追記は `sync_against` に任せる |
 | `sync_against` | `plan/merge_sync.py` | 新設 | `(conn: sa.Connection, pid: str, source: MergeSource, actor: str, recorded: tuple[list[str], Optional[str]]) -> Optional[int]` | `sync_merge_files` と同じ比較と追記を、呼び出し元が渡した記録の最後の（一覧, 診断）`recorded` で行い、追記した事象の番号を返す（書かなければ `None`）。ロックの下で計画を読み込み済みの観測が、読み込んだ値を渡して使う。最後の `merge_files_set` を別に問い合わせないので、比べ直しのたびに SQL が増えない |
-| `synced_view` | `plan/merge_sync.py` | 新設 | `(view: PlanView, read: MergeFilesRead, seq: int) -> PlanView` | `sync_against` が追記した一覧・診断・事象の番号を、読み込み済みの計画へ写す。畳み込みの `merge_files_set` と同じ 3 つの欄（`merge_files`・`merge_files_invalid`・`merge_files_seq`）だけを置き換える |
+| `synced_view` | `plan/merge_sync.py` | 新設 | `(view: PlanView, read: MergeFilesRead, seq: int) -> PlanView` | `sync_against` が追記した一覧・診断・事象の番号を、読み込み済みの計画へ写す。写し方は `lane.apply_merge_files`（「足した `after` の記録」の関数の表）に任せ、自分では欄を選ばない |
 | `change_lanes` | `plan/__init__.py` | 変更 | `(conn, pid, changes, reason, request=None, merge: Optional[MergeSource] = None) -> None` | 変える前は、ロックの後に読み直して変更前の検査を取った。変えた後は、ロックの直後に `merge` があれば同期し、変更前の検査を同期した後の一覧で取る |
 | `change_lane` | `plan/__init__.py` | 変更 | `(conn, pid, name, changes, reason, request=None, merge=None) -> None` | 引数 `merge` を `change_lanes` へ渡す。返り値と断り方は変えない |
 | `create_plan` | `plan/__init__.py` | 変更 | `(conn, repo, doc, start, sprint_plans=None, source=None, merge=None) -> str` | 変える前は、レーンを書いた後に作成の検査を 1 回かけた。変えた後は、検査の前に `merge` を同期する |
@@ -94,7 +96,7 @@ progress/
 | `add_lane` | `plan/__init__.py` | 変更 | `(conn, pid, decl, request=None, sprint_plan=None, replace=None, merge=None) -> str` | 変える前から、ロックを取った後に変更前の検査を取っている。変えた後は、ロックの直後に `merge` があれば同期し、変更前の検査を同期した後の一覧で取る |
 | `_one_round` | `plan/touches.py` | 変更 | `(ctx: Cycle) -> None`（同じ） | 変える前は、設計の記録・比べ直し・差分の記録を順に行った。変えた後は、最初の比べ直しの前に `read_merge_files(Path(ctx.spec["cwd"]))` を 1 回だけ呼び、結果を入れた `MergeSource` を `ctx.merge_source` に置く（ロックの外でファイルを読む） |
 | `compare_overlaps` | `plan/touches.py` | 変更 | `(ctx: Cycle, others: Optional[_Peers] = None) -> _Peers`（同じ） | 変えた後も、この関数は設定ファイルを読まない（読むのは `_one_round`）。1 周に 2 回呼ばれても、`_compare_body` は同じ `ctx.merge_source` を使う |
-| `_compare_body` | `plan/touches.py` | 変更 | `(ctx, conn, peers, fresh) -> None`（同じ） | ロックを取って計画を読み込んだ直後に、読み込んだ一覧（`view.merge_files.lines`・`view.merge_files_invalid`）を渡して `sync_against(conn, ctx.pid, ctx.merge_source, "workflow", recorded)` を呼ぶ。追記したときは計画を読み直さず、`synced_view` で追記した値を読み込んだ計画へ写して判定に使う。一覧が変わらない観測でも、変わった観測でも、同期のための読み込みを足さない（書くのは追記の 1 件だけ）。設定ファイルを読み直したときは `sync_against` が `ctx.merge_source.read` を置き換える |
+| `_compare_body` | `plan/touches.py` | 変更 | `(ctx, conn, peers, fresh) -> None`（同じ） | ロックを取って計画を読み込んだ直後に、読み込んだ一覧（`view.merge_files.lines`・`view.merge_files_invalid`）を渡して `sync_against(conn, ctx.pid, ctx.merge_source, "workflow", recorded)` を呼ぶ。一覧が変わらない観測では、同期のための読み込みを足さない。一覧が変わった観測では、`merge_files_set` を 1 件追記し、追記に伴う読み込み（最新の事象の番号・計画のメタデータ・計画の全事象）だけが増える。追記した後は `read_view` で計画とレーンを読み直さず、`synced_view` で追記した値を読み込んだ計画へ写して判定に使う。設定ファイルを読み直したときは `sync_against` が `ctx.merge_source.read` を置き換える |
 | `_lane_items` | `plan/status_view.py` | 変更 | シグネチャは同じ | 変える前は行ごとの状態だけを出した。変えた後は、レーンの `default_after` に最後の理由があれば、組ごとに「外さなかった理由」として出す |
 | `_plan_metrics` | `plan/status_view.py` | 変更 | シグネチャは同じ | 計画の出力に、一覧の診断（`merge_files_invalid`）があれば載せる |
 | `_read_merge_files` | `plan/cli.py` | 新設 | `(a: argparse.Namespace, cwd: Path) -> None` | `read_merge_files(cwd)` の結果を入れた `MergeSource` を `a.merge_source` に置く。前処理の表 `_BEFORE` の `set`・`lane`・`init`・`start` に登録する。コマンドは同じ入れ物を `merge` 引数で渡す |
@@ -312,7 +314,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | --- | --- | --- | --- | --- |
 | `_changed_spec` | `lane/fold.py` | 変更 | `(spec: LaneSpec, body: Mapping[str, Any]) -> LaneSpec` | 変える前は `touches`・`after` を置き換えた。変えた後は、設計書の「足した `after` の記録の書き換え」の表どおりに、足した組を足す・消す・変えない |
 | `_fold_order_record` | `lane/fold.py` | 新設 | `(view: PlanView, d: model.EventDraft, seq: int) -> PlanView` | `default_order_kept` で組の最後の理由を更新し、`default_order_checked` で `view.checked` を置き換える |
-| `_fold_merge_files` | `lane/fold.py` | 新設 | `(view: PlanView, d: model.EventDraft, seq: int) -> PlanView` | `merge_files_set` から `merge_files`・`merge_files_invalid`・`merge_files_seq` を作る |
+| `apply_merge_files` | `lane/fold.py` | 新設 | `(view: PlanView, body: Mapping[str, Any], seq: int, build: bool = False) -> PlanView` | `merge_files_set` の中身を計画の 3 つの欄（`merge_files`・`merge_files_invalid`・`merge_files_seq`）へ写す。写す欄はこの関数だけで決める。履歴の畳み込みは `build` を偽にして行だけを拾い、パターンは終わりに最後の一覧から 1 回だけ作る。観測が追記した直後の `synced_view` は `build` を真にしてパターンも作る。2 つの経路で写す欄が食い違わないように、1 か所にまとめる |
 | `_fold_closed` | `lane/fold.py` | 変更 | `(view, d) -> PlanView`（同じ） | 変える前は閉じた中身のうち `release` と `level` だけを写した。変えた後は `rule` も `Request.closed_rule` へ写す |
 | `_scope_change` | `lane/fold.py` | この課題では変えない | `(view, seq, lane, body) -> PlanView`（同じ） | 先に入る #5299（複数のレーンの変更を 1 回で記録する課題）が、一括の変更の識別子 `batch` を `ScopeChange` へ写すよう変える。この課題は、#5299 が変えた後の関数をそのまま使う |
 | `_note_input` | `lane/fold.py` | 新設 | `(view: PlanView, ev: model.Event) -> PlanView` | 判定の入力を変える種類の事象なら、`input_seqs` のこの計画の番号を進める |
