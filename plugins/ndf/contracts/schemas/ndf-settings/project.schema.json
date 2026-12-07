@@ -113,7 +113,7 @@
     },
     "workflow": {
       "type": "object",
-      "description": "工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）",
+      "description": "工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）と、重なってもマージで解くファイルの一覧（merge_files）",
       "properties": {
         "stages": {
           "type": "object",
@@ -137,6 +137,9 @@
             }
           },
           "additionalProperties": false
+        },
+        "merge_files": {
+          "$ref": "#/$defs/MergeFiles"
         },
         "launch": {
           "type": "object",
@@ -209,6 +212,10 @@
     {
       "by": "ndf cross-review run",
       "when": "残した指摘を起票するかを決めるときに issues.primary をメインディレクトリから読む（ndf cross-review report も同じ。#3780）"
+    },
+    {
+      "by": "ndf lanes",
+      "when": "並列開発計画の検査と順序付けで、workflow.merge_files（重なってもマージで解くファイルの一覧）を計画のリポジトリの主の作業ディレクトリの設定ファイルから読む（#5298）"
     }
   ],
   "examples": [
@@ -2055,6 +2062,14 @@
       },
       "title": "Seeds",
       "type": "object"
+    },
+    "MergeFiles": {
+      "type": "array",
+      "description": "重なってもマージで解くファイルの一覧（gitignore の書式の行の並び。先頭が ! の行は除外）。並列開発計画（ndf lanes）が、触る場所の重なりがすべてこの一覧のファイルなら、前後の順序を求めない。計画のリポジトリの主の作業ディレクトリの設定を読む。製品の既定は空。# で始まる行はコメントで、計画に記録しない。資格情報に見える行（トークン・認証ヘッダー・資格情報を含む URL・--token=<値> などのコマンドの引数・行の先頭から書いた password= などの代入）が 1 行でもあれば、一覧全体を使わず、その位置だけを警告する。/ を含むパスの中の = と : はファイル名の一部として扱う。ルートのファイル名が token=expired.json や authorization:example.json のように代入やヘッダーに見えるときは、先頭に / を付けて /token=expired.json と書く",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
     },
     "ReviewUnits": {
       "type": "object",
