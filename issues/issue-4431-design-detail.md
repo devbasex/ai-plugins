@@ -285,13 +285,14 @@ plugins/ndf/
 
 満たす決定: 決定 3・5、受け入れ条件 3
 
-分け方の理由: 判定（決定 3 の表）は、事象を読まない純粋な関数 `change_request_verdict` にし、表の 5 行を単体テストで確かめられるようにする。判定に使う値は次の 3 つで、どれも今の工程の記録から読む。
+分け方の理由: 判定（決定 3 の表）は、事象を読まない純粋な関数 `change_request_verdict` にし、下の分岐の表の 6 行を単体テストで確かめられるようにする。判定に使う値は次の 4 つで、どれも呼び手が今の工程の記録から求めて引数で渡す。
 
 | # | 値 | 読む場所 |
 | --- | --- | --- |
 | 1 | 今の世代の済んだステップの outputs の `change_request` | `stages.step_outputs`。変更要求を受けると済んだステップの記録（`done`）が空になるので、前の世代の outputs は入らない |
 | 2 | 変更要求の事象の `seen.head` | `StepProgress` に `requested_head` として持たせる |
 | 3 | PR の今の head | 承認ゲートの対象を読む既存の関数 |
+| 4 | 今回の変更要求の id（`expected_request`） | 今の工程の id と世代から `request_id` で求める |
 
 止めたときの流し直しの起点は、失敗の事象に載せ、`folding` が次の開始で未了に戻す。今の打ち直しは、失敗したステップ（承認ゲート）だけを流し直し、済んだステップを残す。処理は [folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_started` にある。そのため、起点を載せないと、指摘を受ける担当が流れずに同じ判定で止まり続ける（設計書の「未確認のまま残ること」の「止まった後の打ち直し」をこう確かめた）。
 
@@ -299,9 +300,9 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `change_request_verdict` | `progress/run_approval.py` | 新設 | `change_request_verdict(record: Any, requested_head: Optional[str], head: Optional[str]) -> Verdict` | 決定 3 の表で、質問するか止めるかと、止める理由の文を決める |
+| `change_request_verdict` | `progress/run_approval.py` | 新設 | `change_request_verdict(record: Any, expected_request: str, requested_head: Optional[str], head: Optional[str]) -> Verdict` | 決定 3 の表で、質問するか止めるかと、止める理由の文を決める。`expected_request` は、呼び手の `prior_approval` が今の工程の id と世代から `request_id` で求めて渡す |
 | `Verdict` | `progress/run_approval.py` | 新設（型） | `NamedTuple(ask: bool, detail: str)` | 判定の結果 |
-| `prior_approval` | `progress/run_approval.py` | 変更 | 変えない | 今の世代が変更要求で始まった（`m.progress.notes` がある）ときだけ、先の承認を探す前に判定し、止めるなら `d.hold_change_request` を呼んで None を返す |
+| `prior_approval` | `progress/run_approval.py` | 変更 | 変えない | 今の世代が変更要求で始まった（`m.progress.notes` がある）ときだけ、先の承認を探す前に、`request_id(今の工程の id, 今の世代)` を求めて判定へ渡す。止めるなら `d.hold_change_request` を呼んで None を返す |
 | `Hands.hold_change_request` | `progress/run_approval.py`（Protocol）・`progress/run.py`（`Driver`） | 新設 | `hold_change_request(self, v: View, m: Move, detail: str) -> None` | 工程を `incomplete` で失敗にし、事象に流し直しの起点を載せる |
 | `_failed_with` | `progress/run.py` | 変更 | 引数 `reopen_from: Optional[str] = None` を足す | 起点があれば payload の `reopen_from` に載せる |
 | `StepProgress._answered` | `progress/folding.py` | 変更 | 変えない | 変更要求のときに `seen.head` を `requested_head` に残す |
@@ -327,10 +328,11 @@ plugins/ndf/
 | 順 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- | --- |
 | 1 | `change_request_verdict` | 記録が無い・`check_items` が誤りを返す | 止める |
-| 2 | `change_request_verdict` | 記録に `request` があり、`request_id(今の工程の id, 今の世代)` と違う | 止める（前の変更要求の記録を今回の処理として使わない） |
+| 2 | `change_request_verdict` | 記録に `request` があり、引数の `expected_request` と違う | 止める（前の変更要求の記録を今回の処理として使わない） |
 | 3 | `change_request_verdict` | すべての項目の `outcome` が `deferred`（`withheld` の付いた項目も `outcome` の値で数える） | head によらず質問する |
-| 4 | `change_request_verdict` | `fixed` を 1 つ以上含み、head が `requested_head` と同じ | 止める（head の SHA を文に載せる） |
-| 5 | `change_request_verdict` | `fixed` を 1 つ以上含み、head が `requested_head` と違う（すべて `fixed` か、`fixed` と `deferred` が混ざる） | 質問する |
+| 4 | `change_request_verdict` | `fixed` を 1 つ以上含み、`requested_head` が None | 止める（比べる元が無く、直しが push されたかを確かめられない） |
+| 5 | `change_request_verdict` | `fixed` を 1 つ以上含み、head が `requested_head` と同じ | 止める（head の SHA を文に載せる） |
+| 6 | `change_request_verdict` | `fixed` を 1 つ以上含み、head が `requested_head` と違う（すべて `fixed` か、`fixed` と `deferred` が混ざる） | 質問する |
 
 判定は `check_items(record, guarded=True)` を使い、形の規則を `core/change_request.py` と 2 か所に持たない。判定が読むのは秘匿した後の記録なので、`withheld` の見送り（`reason` が null）を形の誤りとして止めない。
 
@@ -353,7 +355,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `change_request_verdict` | 分岐の表の 5 行 | `withheld` の `deferred` だけで質問する | `requested_head` が None のとき、`fixed` を含めば止める。前の世代の `request` を持つ、すべて `deferred` の記録で止まる（質問しない） |
+| `change_request_verdict` | 分岐の表の 6 行 | `withheld` の `deferred` だけで質問する | `requested_head` が None のとき、`fixed` を含めば止める。前の世代の `request` を持つ、すべて `deferred` の記録で止まる（質問しない） |
 | `prior_approval` | 変更要求の世代で記録がそろえば質問へ進む | 変更要求の無い世代は今のまま | 前の世代の結果にだけ記録があるときに止まる |
 | `StepProgress` | 止めた後の開始で、起点から承認ゲートまでが未了に戻り、世代が変わらない | 起点の無い失敗は今と同じ | — |
 | `question`・`material` | 直した指摘の一覧と見送りの理由が載る | `withheld` の項目に「伏せた」の文が載る | 伏せる前の値が載らない |
