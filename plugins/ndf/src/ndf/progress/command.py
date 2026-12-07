@@ -48,7 +48,8 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, facts, internal, result
 from ndf.core import branch_strategy, durable, places
-from ndf.progress import definition, model, requirements_stage, stages, store
+from ndf.domains.records import issues_quarantine
+from ndf.progress import definition, issues_entry, model, requirements_stage, stages, store
 from ndf.progress.settings_roots import ndf_settings, ndf_settings_path, read_json, settings_file_at, roots_once, settings_root
 from ndf.testing import means
 
@@ -670,7 +671,7 @@ def _cmd_toggle(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str,
     return write_stage_event(a, st, TOGGLE_KINDS[a.action], None)
 
 
-def _cmd_cancel(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
+def _cmd_cancel(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
     def build(rev: int, snap: stages.Snapshot, events: list[model.Event]) -> list[model.EventDraft]:
         folded = model.fold(events, rev)
         live = [s.name for s in snap.stages if s.name in folded and not model.is_terminal(folded[s.name].state)]
@@ -680,12 +681,15 @@ def _cmd_cancel(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str,
     with store.run_lock(st, a.machine_id):
         seqs = _append(st, a.machine_id, build)
     rows = len(seqs) - 1
-    return result.result(
+    out = result.result(
         TOOL,
         result.OK,
         f"ステートマシン {a.machine_id} を中止した（中止にした行 {rows}）",
         metrics={"machine_id": a.machine_id, "cancelled_rows": rows},
     )
+    # 中止の事象を書いた後に、退避した文書の完全な削除を打つ。止まっても中止は取り消さない（#5300 の決定 5）
+    warnings: list[str] = []
+    return with_warnings(issues_entry.with_purge(out, st, cwd, a.machine_id, warnings), after=warnings)
 
 
 def _cmd_restore(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
@@ -962,13 +966,17 @@ def run_main(ap: argparse.ArgumentParser, dispatch: Callable[[argparse.Namespace
     except SystemExit as exc:
         # 使い方の誤りは argparse が標準エラーへ書いた。--help は 0
         return causes.exit_code("invalid") if exc.code else 0
-    try:
-        out = dispatch(a, _target_cwd(a))
-    except STOPPABLE as exc:
-        out = stopped_from(exc)
-    if getattr(a, "cwd", None) is not None:
-        result.carry_cwd(out, _target_cwd(a), (TOOL, "answer"))
-    return result.emit(out)
+    with issues_entry.collecting() as taken:
+        try:
+            out = dispatch(a, _target_cwd(a))
+        except STOPPABLE as exc:
+            out = stopped_from(exc)
+        if getattr(a, "cwd", None) is not None:
+            result.carry_cwd(out, _target_cwd(a), (TOOL, "answer"))
+        code, delivered = result.emit_delivered(out)
+        if delivered:  # 背景の削除の報告は、結果に載せて出し終えた分だけ消す（#5300 の決定 5）
+            issues_quarantine.drop_purge_reports(taken)
+        return code
 
 
 def main(argv: list[str], driving: Optional[AddSubcommands] = None, extra: Iterable[AddSubcommands] = ()) -> int:

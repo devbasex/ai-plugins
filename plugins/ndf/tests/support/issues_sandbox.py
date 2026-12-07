@@ -19,7 +19,7 @@ from ndf.checks import spec_model
 from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.records import issues_ask
-from ndf.progress import model, store
+from ndf.progress import issues_entry, model, store
 from ndf.progress.gate import finishing
 
 COMMIT, BLOB, OTHER_BLOB = "1" * 40, "b" * 40, "c" * 40
@@ -87,9 +87,18 @@ class Sandbox:
         assert finishing.main(["new", name, "--mode", "light", "--issues", "5300"]) == 0
         return self._last(self._capsys.readouterr().out)["metrics"]["machine_id"]
 
-    def end(self, sprint: str | None = None) -> None:
-        assert finishing.main(["cancel", sprint or self.sprint, "--reason", "終えた"]) == 0
-        self._capsys.readouterr()
+    def end(self, sprint: str | None = None, *, purge: bool = False) -> dict[str, Any]:
+        """スプリントを中止にする。中止が打つ完全な削除（`issues_entry.purge_ended`）は、`purge` が偽なら外し（削除そのものを確かめる
+        テストは `issues_purge.purge` を直に打つ）、真なら仮の GitHub で打つ。中止の結果を返す。"""
+        with pytest.MonkeyPatch.context() as mp:
+            if purge:
+                mp.setattr(issues_entry, "hub_of", self.hub_of)
+            else:
+                mp.setattr(issues_entry, "purge_ended", lambda *_a: ([], None))
+            code = finishing.main(["cancel", sprint or self.sprint, "--reason", "終えた"])
+        out = self._last(self._capsys.readouterr().out)
+        assert code == 0, out
+        return out
 
     def memo(self, rel: str = "issues/7/memo.md", text: str = "memo\n") -> str:
         (self.root / rel).parent.mkdir(parents=True, exist_ok=True)

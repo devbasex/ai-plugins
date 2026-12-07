@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import sqlite3
+import subprocess
 import time
 from collections.abc import Callable, Collection, Iterator
 from contextlib import ExitStack, contextmanager
@@ -35,6 +36,7 @@ from filelock import FileLock, Timeout
 from sqlalchemy import event as sa_event
 
 from ndf import process_group
+from ndf.child_command import ndf_command
 from ndf.contracts import limits
 from ndf.core import durable, durable_locks
 from ndf.progress import backup as _backup
@@ -859,6 +861,18 @@ def work_root(root: Path, machine_id: str) -> Path:
 def launch_path(root: Path, machine_id: str) -> Path:
     """起動のマーカー。`next` が作業を起動した後、作業が排他を取るまでの間だけ置く（中身は作業の組の番号）。"""
     return work_root(root, machine_id) / LAUNCH_FILE
+
+
+def launch_worker(st: Store, machine_id: str, cwd: Path) -> Optional[int]:
+    """工程を流す作業（`ndf progress work`）を、自分の終わりに巻き込まれない別のプロセスの組で起動し、組の番号（pid）を返す。
+
+    作業の標準出力と標準エラーは作業の保存先の `work.log` へ追記する。"""
+    log = work_root(st.root, machine_id) / "work.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as out:
+        argv = ndf_command(__package__.rpartition(".")[2], "work", machine_id)
+        proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+    return proc.pid
 
 
 def launching(store: Store, machine_id: str) -> bool:

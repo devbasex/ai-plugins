@@ -14,7 +14,7 @@ import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf import cli
 from ndf.adapters import github
@@ -22,14 +22,15 @@ from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
 from ndf.contracts import internal
-from ndf.core import branch_strategy, durable_locks, places
+from ndf.core import branch_strategy, durable_locks, issue_docs, places
 from ndf.domains.release import route_decide
-from ndf.domains.records import issues_ask, issues_conditions, issues_decide, issues_migrate
+from ndf.domains.records import issues_ask, issues_conditions, issues_decide, issues_migrate, issues_refs
 from ndf.domains.records.issues_cleanup import cleanup_list as cleanup
 from ndf.domains.records.issues_cleanup import RestoreOrder, restore_row
 from ndf.domains.records.issues_migrate import migrate
 from ndf.domains.records.issues_purge import due_lists, purge
-from ndf.domains.records.issues_scan import TOOL, ScanError, scan
+from ndf.domains.records.issues_migrate_record import load_migrate_record
+from ndf.domains.records.issues_scan import TOOL, ScanError, glossary_settings, scan
 from ndf.progress import model, stages, store
 
 
@@ -220,6 +221,77 @@ def _approvals(where: Path) -> issues_migrate.Approvals:
     return issues_migrate.Approvals(settings=settings, rows=rows, gate=gate, hold=hold, consume=consume)
 
 
+# 背景の完全な削除に渡す引数（再開のエントリポイント `progress.issues_entry` も同じ名前で起動する）
+REPORT_FILE, LOCK_FD = "--report-file", "--lock-fd"
+# `needs_scan` の結果: 何も無い・前の移行の続きがある・走査して計画を作る
+NOTHING, RESUME, SCAN = "nothing", "resume", "scan"
+
+
+def needs_scan(root: Path) -> tuple[str, Optional[issues_decide.MigrateRecord]]:
+    """再開のエントリポイントで移行の計画を作る必要があるかを、安く読める物だけで決める（`git ls-files` も文書の本文も読まない）。
+
+    読むのは、作業場所の移行の記録・`issues/` の直下の名前・用語集の参照・設定の対象パスだけである。段階が `done` でない移行の
+    記録があれば（`resume`, 記録）、旧い形の名前か旧い形を指す参照・対象パスがあれば `scan`、どれも無ければ `nothing`。
+    読めなければ `ScanError`（移行の記録が壊れているときは `MigrateError`）。"""
+    record = load_migrate_record(root)
+    if record is not None and record.stage != issues_decide.DONE:
+        return RESUME, record
+    top = root / issue_docs.folder()
+    names = os.listdir(top) if top.is_dir() else []
+    if any(issue_docs.legacy_parts(f"{issue_docs.folder()}/{n}") is not None for n in names):
+        return SCAN, record
+    refs, _globs = glossary_settings(root)
+    if any(issue_docs.legacy_parts(r.path) is not None for r in refs):
+        return SCAN, record
+    settings = root / issues_refs.settings_rel_of(root)
+    if settings.is_file() and issues_refs.renewed(settings.read_bytes()) is not None:
+        return SCAN, record
+    return NOTHING, record
+
+
+class MigrationRows(NamedTuple):
+    """`migrate --dry-run` の結果の行の分類。`ready` はすぐ移せる、`awaiting` は人の承認待ち、`blocked` は移せない。
+    `with_settings` は `--with-settings` を付ければ設定も書ける。"""
+
+    ready: list[dict[str, Any]]
+    awaiting: list[dict[str, Any]]
+    blocked: list[dict[str, Any]]
+    with_settings: bool
+
+
+def migration_rows(got: dict[str, Any]) -> MigrationRows:
+    """`migrate --dry-run` の結果を、再開のエントリポイントが次の手を決める分類にする。"""
+    items = got["items"] if "items" in got else []
+    left = [i for i in items if i["category"] == "left"]
+    held = {issues_refs.WITH_SETTINGS, _AWAITING}
+    return MigrationRows(
+        [i for i in items if i["category"] == "moved"],
+        [i for i in left if "reason" in i and i["reason"] == _AWAITING],
+        [i for i in left if "reason" not in i or i["reason"] not in held],
+        any("reason" in i and i["reason"] == issues_refs.WITH_SETTINGS for i in left),
+    )
+
+
+def left_items(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """移行の計画の残す行を、結果の `items` の形にする。"""
+    return [{"category": "left", **r} for r in rows]
+
+
+# 移行の計画の残す行の理由のうち、人の承認待ち（`issues_decide.migration_plan`）
+_AWAITING = "awaiting_approval"
+
+
+def migrate_command(root: Path, *, with_settings: bool) -> dict[str, Any]:
+    """作業場所 `root` を移す `migrate` のコマンド（`next` に入れる値）。"""
+    return result.command(TOOL, "issues", "migrate", "--root", str(root), *(("--with-settings",) if with_settings else ()))
+
+
+def propose_command(root: Path, paths: Sequence[str]) -> dict[str, Any]:
+    """移行の承認待ちの文書を人に聞く一覧へ保存する `propose` のコマンド（`next` に入れる値）。"""
+    listed = [arg for p in paths for arg in ("--path", p)]
+    return result.command(TOOL, "issues", "propose", "--operation", "migrate", "--root", str(root), *listed)
+
+
 def _migrate_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     where = (args.root or root).resolve()
     return migrate(where, dry_run=args.dry_run, with_settings=args.with_settings, approvals=_approvals(where))
@@ -321,11 +393,9 @@ def _add_cleanup_parser(issues: Any) -> None:
         "--due", action="store_true", help="--purge と一緒に渡す（--machine とどちらか一方）。続きの必要な一覧をすべて扱う"
     )
     report = c.add_argument(
-        "--report-file", action="store_true", help="--purge と一緒にだけ渡せる。残した行と停止理由をファイルに書く（背景の起動）"
+        REPORT_FILE, action="store_true", help="--purge と一緒にだけ渡せる。残した行と停止理由をファイルに書く（背景の起動）"
     )
-    lock = c.add_argument(
-        "--lock-fd", type=int, help="--purge と一緒にだけ渡せる。呼び出し元が取って引き継いだ一覧の保存先のロックの記述子"
-    )
+    lock = c.add_argument(LOCK_FD, type=int, help="--purge と一緒にだけ渡せる。呼び出し元が取って引き継いだ一覧の保存先のロックの記述子")
     # 引数のスキーマ: --list か --purge のどちらか 1 つ、かつ --list・--machine・--due のどれか 1 つ（--purge には対象が 1 つ必要）
     purge.ndf_one_of = ("--list", "--purge")
     for action in (listed, machine, due):

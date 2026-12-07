@@ -141,6 +141,12 @@ def lists_dir(main: Path) -> Path:
     return folder
 
 
+def has_lists(main: Path) -> bool:
+    """保存した一覧のファイルが 1 つでもあるか。保存先を作らずに 1 回だけ読む（一覧が無ければ片付けの処理を始めない）。"""
+    folder = places.file_path(_LIST_ROW, main).parent
+    return folder.is_dir() and any(folder.glob("*.json"))
+
+
 def list_path(main: Path, list_id: str) -> Path:
     if not _LIST_ID.fullmatch(list_id):
         raise AskError("invalid", f"一覧の識別子の形が違う: {list_id!r}")
