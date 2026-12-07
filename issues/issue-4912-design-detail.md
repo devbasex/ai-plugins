@@ -160,7 +160,7 @@ plugins/ndf/
 `push-design` の 2 つのスクリプトは、次のとおりにする。
 
 1. `run`: `$0` をリモートとし、残りの引数のブランチごとに `HEAD:refs/heads/<ブランチ>` を組み、`git push --atomic -- <リモート> <組んだ並び>` を打つ。git の終了コードをそのまま返す（1 は `push_rejected`）
-2. `probe`: 残りの引数のブランチごとに、`git ls-remote -- <リモート> refs/heads/<ブランチ>` の SHA が `git rev-parse HEAD` と同じかを見る。1 つでも違えば終了コード 1（まだ）、全部同じなら 0 で終える
+2. `probe`: 残りの引数のブランチをすべて完全な参照名（`refs/heads/<ブランチ>`）にして、`git ls-remote -- <リモート> <参照名の並び>` を 1 回だけ打つ。同じリモートへの問い合わせを参照ごとに打つと、2 参照を送る設計のプランで起動の回数が倍になるためである。応答の各行を参照名で照合し、すべての参照の SHA が `git rev-parse HEAD` と同じなら 0 で終える。応答に無い参照が 1 つでもあるか、SHA が違うか、`ls-remote` が失敗すれば、終了コード 1（まだ）で終える
 
 `_fill_pr_branch` は、2 つが同じなら 1 要素の並びにする。同じ参照を 2 回並べた `git push --atomic` が失敗するためである。2026-12-07 に一時のリポジトリで確かめた結果は次のとおりである。
 
@@ -182,7 +182,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `push-design` | `standard` の 6 つのテンプレートで、引数が `HEAD:refs/heads/<branch>` と `HEAD:refs/heads/design/<branch>` の 2 つ | `light` の `design` で 1 つ（変更の前の `push` と同じ参照） | 片方だけが進んだリモートで `probe` が 1 |
+| `push-design` | `standard` の 6 つのテンプレートで、引数が `HEAD:refs/heads/<branch>` と `HEAD:refs/heads/design/<branch>` の 2 つ。`probe` は `ls-remote` を 1 回だけ打つ | `light` の `design` で 1 つ（変更の前の `push` と同じ参照） | 片方だけが進んだリモート・片方の参照が無いリモートで `probe` が 1 |
 | `pr`・`ci`・`conflict-check`・`head-check` | `standard` の `design` で `design/<branch>` を読む | `impl`・`fix` などで、組んだプランの値が変更の前と同じ | — |
 
 ## レビューの起動が読むブランチ
