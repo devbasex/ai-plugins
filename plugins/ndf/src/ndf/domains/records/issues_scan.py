@@ -9,7 +9,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Optional
 
@@ -48,6 +48,8 @@ class Scan:
     links: frozenset[str] = frozenset()
     unmerged: frozenset[str] = frozenset()
     irregular: frozenset[str] = frozenset()
+    # インデックスの `issues/` の下のステージ 0 のエントリ（パス → （モード, blob））。引き継ぐ組の確かめに、git を起動し直さずに使う
+    staged: Mapping[str, tuple[str, str]] = dataclasses.field(default_factory=dict)
 
 
 class _Tree:
@@ -113,15 +115,17 @@ def _entry_paths(entry: os.DirEntry[str], top: str, tree: _Tree) -> None:
             tree.irregular.add(path)
 
 
-def _git_entries(git: Git, *command: str, tree: Sequence[str] = ()) -> list[tuple[str, str, str]]:
-    """`git ls-files -s -z`・`git ls-tree -r -z <tree>` の出力の（モード, ステージ, パス）（`issues/` の下）。`ls-tree` のステージは `0`。"""
+def _git_entries(git: Git, *command: str, tree: Sequence[str] = ()) -> list[tuple[str, str, str, str]]:
+    """`git ls-files -s -z`・`git ls-tree -r -z <tree>` の出力の（モード, ステージ, パス, オブジェクト）（`issues/` の下）。
+    `ls-tree` のステージは `0`。"""
     out = git.run_bytes(*command, "-z", *tree, "--", issue_docs.folder())
     rows = []
     for rec in out.split(b"\0"):
         if b"\t" in rec:
             meta, path = rec.split(b"\t", 1)
             fields = meta.decode().split(" ")
-            rows.append((fields[0], fields[2] if command[0] == "ls-files" else "0", os.fsdecode(path)))
+            ls_files = command[0] == "ls-files"
+            rows.append((fields[0], fields[2] if ls_files else "0", os.fsdecode(path), fields[1] if ls_files else fields[2]))
     return rows
 
 
@@ -163,8 +167,8 @@ def scan(root: Path, *, digests: bool = False, head: Optional[str] = None) -> Sc
     git = Git(root)
     index_rows = _git_entries(git, "ls-files", "-s")
     head_rows = _git_entries(git, "ls-tree", "-r", tree=(head,)) if head else []
-    indexed = frozenset(p for _, _, p in index_rows)
-    in_head = frozenset(p for _, _, p in head_rows)
+    indexed = frozenset(p for _, _, p, _ in index_rows)
+    in_head = frozenset(p for _, _, p, _ in head_rows)
     refs, globs = glossary_settings(root)
     terms: dict[str, list[str]] = {p: [] for p in paths}
     for ref in refs:
@@ -184,8 +188,12 @@ def scan(root: Path, *, digests: bool = False, head: Optional[str] = None) -> Sc
     # `HEAD` にだけある旧い形のファイル（worktreeから消した・ステージした削除）。移行は `HEAD` のコミットで名前を変える
     gone = sorted(p for p in in_head if p not in terms and issue_docs.legacy_parts(p) is not None)
     seen += [FileSeen(path=p, in_head=True, in_index=p in indexed, in_worktree=False) for p in gone]
-    links = frozenset(tree.links) | {p for mode, _, p in (*index_rows, *head_rows) if mode == _LINK_MODE}
-    unmerged = frozenset(p for _, stage, p in index_rows if stage != "0")
+    # `HEAD` に無く、インデックスにだけある旧い形のファイル（`git add` の後に worktree から消したステージした追加）。
+    # `HEAD` を読まない走査（`check`）では、`HEAD` にあるかを決められないので拾わない
+    staged_only = sorted(p for p in indexed if head and p not in terms and p not in in_head and issue_docs.legacy_parts(p) is not None)
+    seen += [FileSeen(path=p, in_head=False, in_index=True, in_worktree=False) for p in staged_only]
+    links = frozenset(tree.links) | {p for mode, _, p, _ in (*index_rows, *head_rows) if mode == _LINK_MODE}
+    unmerged = frozenset(p for _, stage, p, _ in index_rows if stage != "0")
     return Scan(
         tuple(seen),
         tuple(refs),
@@ -194,6 +202,7 @@ def scan(root: Path, *, digests: bool = False, head: Optional[str] = None) -> Sc
         links=links,
         unmerged=unmerged,
         irregular=frozenset(tree.irregular),
+        staged={p: (mode, sha) for mode, stage, p, sha in index_rows if stage == "0"},
     )
 
 

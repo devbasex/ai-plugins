@@ -25,7 +25,7 @@ from typing import Any, Optional
 
 from ndf.contracts import worker_paths
 from ndf.core import durable_locks, places
-from ndf.domains.records import issues_ask, issues_decide
+from ndf.domains.records import issues_files, issues_ask, issues_decide
 from ndf.domains.records.issues_decide import Answer, FileId, QuarantineRow
 from ndf.domains.records.issues_migrate import RECORD
 from ndf.progress import store
@@ -242,7 +242,7 @@ def _checked_row(main: Path, list_id: str, raw: Mapping[str, Any], sources: list
         raise ValueError(f"行 {index} のパスか SHA-256 が一覧と違う")
     if raw["quarantine"] != _expected_quarantine(main, list_id, index, source):
         raise ValueError(f"行 {index} の退避先が一覧の退避先と違う")
-    if raw["root"] != root or not issues_ask.relative_inside(source.path):
+    if raw["root"] != root or not issues_files.relative_inside(source.path):
         raise ValueError(f"行 {index} の作業場所かパスが、退避したときの一覧と違う")
     purge_name = raw["purge_name"]
     if purge_name is not None and not (isinstance(purge_name, str) and _PURGE_NAME.fullmatch(purge_name)):

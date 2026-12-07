@@ -504,3 +504,53 @@ def test_cli_registers_propose_and_answer(
     )
     out = last_result(capsys.readouterr().out)
     assert out["status"] == "ok" and out["metrics"]["seqs"], out
+
+
+# --- 設定の書き換えの承認（#5300 の Task 9。`migrate --with-settings` が書く直前に確かめる） -----------------------------
+
+
+def _settings_list(st: store.Store, root: Path, sprint: str) -> tuple[dict[str, Any], str]:
+    settings = root / ".ndf" / "glossary.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(json.dumps({"source": "g.json", "document": "g.md", "check": {"paths": ["issues/*-design.md"]}}), encoding="utf-8")
+    (root / "g.json").write_text(json.dumps({"contexts": [], "terms": []}), encoding="utf-8")
+    got = issues_ask.propose_list(st, root, issues_ask.Proposal("settings", machine=sprint), hub=lambda _repo: FakeHub())  # type: ignore[arg-type,return-value]
+    assert got["status"] == "ok", got
+    return got, hashlib.sha256(settings.read_bytes()).hexdigest()
+
+
+def test_settings_approved_needs_a_current_approval_for_the_same_settings_digest(root: Path, st: store.Store, sprint: str) -> None:
+    got, sha = _settings_list(st, root, sprint)
+    assert not issues_ask.settings_approved(st, root, root, sha)  # 回答がまだ無い
+    _answer(st, root, got)
+    assert issues_ask.settings_approved(st, root, root, sha)
+    assert not issues_ask.settings_approved(st, root, root, "0" * 64)  # 承認の後に設定を編集した
+    assert not issues_ask.settings_approved(st, root, root / "other", sha)  # 別の作業場所
+
+
+def test_settings_approved_is_overturned_by_a_later_refusal(root: Path, st: store.Store, sprint: str) -> None:
+    got, sha = _settings_list(st, root, sprint)
+    _answer(st, root, got)
+    _answer(st, root, got, "refused")
+    assert not issues_ask.settings_approved(st, root, root, sha)
+
+
+def test_cli_migrate_moves_an_untracked_document_after_the_answer_and_not_before(
+    root: Path, sprint: str, capsys: pytest.CaptureFixture[str], last_result: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ndf.domains.records import cli as records_cli
+
+    _memo(root, "issues/issue-7-design.md", "設計\n")
+    monkeypatch.setenv("NDF_MACHINE_ID", sprint)
+    records_cli.main(["issues", "propose", "--operation", "migrate"])
+    asked = last_result(capsys.readouterr().out)
+    records_cli.main(["issues", "migrate"])
+    before = last_result(capsys.readouterr().out)
+    assert [i["reason"] for i in before["items"] if i["category"] == "left"] == ["awaiting_approval"]
+    answer = ["issues", "answer", "--list", asked["metrics"]["list"], "--sha256", asked["metrics"]["sha256"]]
+    records_cli.main([*answer, "--value", "approved", "--by", "u", "--via", "chat"])
+    capsys.readouterr()
+    records_cli.main(["issues", "migrate"])
+    got = last_result(capsys.readouterr().out)
+    assert [i["path"] for i in got["items"] if i["category"] == "moved"] == ["issues/issue-7-design.md"], got
+    assert (root / "issues/7/design.md").read_text(encoding="utf-8") == "設計\n"

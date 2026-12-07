@@ -11,12 +11,14 @@ import fnmatch
 import hashlib
 import hmac
 import json
+import posixpath
+import re
 import sys
 from collections import Counter, deque
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from re import _constants as sre  # noqa: PLC2701  # 標準の正規表現の構文木を読む（glob と旧い形の規則を同じ定義から組む）
 from re import _parser as sre_parser  # noqa: PLC2701
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from enum import StrEnum, auto
 from typing import Any, Optional
 
@@ -62,6 +64,16 @@ class MigrateRecord:
     利用者が間に作ったディレクトリを残す）。`staging` は、これから作る Issue のディレクトリの名前 → `issues/` の直下に作る一時の名前で、
     作る前に書く（作った後・本来の名前へ移す前に止まっても、次の実行が一時のディレクトリと `created` をそろえられるようにする）。`indexed` は利用者のインデックスで実際に新しいパスへ
     付け替えた組の旧いパスで、worktreeで移すのと、戻すときにインデックスを逆に付け替えるのは、この組だけである。
+    `renamed` は名前の変更だけの 1 つ目のコミットで、`commit` が参照の書き換えの 2 つ目のコミットのとき親になる（書き換えが無ければ
+    `commit` と同じ。移す文書が無く設定だけを書き換えるときは `head` と同じ）。`rewritten` は 2 つ目のコミットで書き換えたファイルの
+    パス → （モード, 1 つ目のコミットの blob, 書き換えた後の blob）、`settings` は 2 つ目のコミットに設定の対象パスの書き換えを載せたか。
+    `untracked` は承認済みの一覧から移す `HEAD` に無い文書で、移す前に書く。`extra` は 2 つ目のコミットで用語集の参照を直す、
+    `moves` のほかの移したファイル（移し元, 移し先, 移し先の中身の SHA-256）で、`untracked` と、前の移行で移して中身が同じと確かめた
+    ものである。`linked` は相対リンクの指し先を直す `moves` のほかの組（`untracked` の組）。`history` はこの作業場所で移し終えた
+    ファイルの（移し元, 移し先, 移し終えたときの移し先の中身の SHA-256）で、次の移行へ引き継ぐ（参照の書き換えだけが残ったときの直しに使う）。
+    `carried` は前の実行が先に移し終え、参照を直すコミットへまだ引き渡していない文書で、新しい組を移し始める前の記録に書く
+    （移す処理には渡さない。引き渡す前に、移し終えたままかを確かめ直す）。
+    `legacy` は参照の書き換えより前のバージョンの NDF が書いた記録で、そのコミットは名前の変更だけである（もう一度実行するときに参照の書き換えを求めない）。
     """
 
     head: str
@@ -75,6 +87,55 @@ class MigrateRecord:
     created: Mapping[str, tuple[int, int]] = field(default_factory=dict)
     staging: Mapping[str, str] = field(default_factory=dict)
     indexed: tuple[str, ...] = ()
+    renamed: str = ""
+    rewritten: Mapping[str, tuple[str, str, str]] = field(default_factory=dict)
+    settings: bool = False
+    untracked: tuple["UntrackedMove", ...] = ()
+    extra: tuple[tuple[str, str, str], ...] = ()
+    linked: tuple[tuple[str, str], ...] = ()
+    history: tuple[tuple[str, str, str], ...] = ()
+    legacy: bool = False
+    carried: tuple["UntrackedMove", ...] = ()
+
+
+@dataclass(frozen=True)
+class UntrackedMove:
+    """承認済みの一覧から移す、`HEAD` に無い旧い形の文書 1 つ（追跡していないファイルかステージした追加）。
+
+    `before`・`after` はworktreeのバージョンの元とリンクを直した後の SHA-256（worktreeに無ければ None）、`after_blob` は直した後の
+    本文の blob。`index_*` はインデックスのバージョン（ステージしていなければ None）で、`index_blob` は元の blob、`index_after_blob` は
+    直した後の blob、`index_mode` はエントリのモード。移す前に記録へ書き、もう一度実行するときはバージョンごとに今の中身と照らして続ける。
+    `list_id`・`list_sha256`・`row` は、移す根拠にした承認済みの一覧の識別子・一覧のファイルの SHA-256・行の番号である。もう一度実行する
+    ときも、書く直前にこの行の今の承認と拒否を確かめる（記録にある組だからといって承認済みとしない）。`before_blob` は、リンクを直す
+    worktree のバージョンの、直す前の本文の blob（直さなければ None）。依存先が移らずに止めるとき、直し終えたバージョンを承認した移行前のバージョンへ
+    戻すために使う。"""
+
+    source: str
+    target: str
+    before: Optional[str] = None
+    after: Optional[str] = None
+    after_blob: Optional[str] = None
+    index_before: Optional[str] = None
+    index_after: Optional[str] = None
+    index_blob: Optional[str] = None
+    index_after_blob: Optional[str] = None
+    index_mode: Optional[str] = None
+    list_id: Optional[str] = None
+    list_sha256: Optional[str] = None
+    row: Optional[int] = None
+    before_blob: Optional[str] = None
+
+    @property
+    def approval(self) -> Optional[tuple[str, str, int]]:
+        """移す根拠にした一覧の行（一覧の識別子, 一覧のファイルの SHA-256, 行の番号）。無ければ None（承認が無いものとして扱う）。"""
+        if self.list_id is None or self.list_sha256 is None or self.row is None:
+            return None
+        return (self.list_id, self.list_sha256, self.row)
+
+    @property
+    def digest(self) -> Optional[str]:
+        """移した後の移し先の中身の SHA-256（worktreeのバージョンがあればそれ、無ければインデックスのバージョン）。用語集の参照を同じ文書と確かめる値。"""
+        return self.after if self.before is not None else self.index_after
 
 
 @dataclass(frozen=True)
@@ -328,6 +389,258 @@ def verdict(items: Sequence[Mapping[str, Any]], unread: frozenset[int]) -> tuple
     if items:
         return result.STOPPED, "check_failed"
     return result.OK, None
+
+
+# --- 用語集の参照・設定の対象パス・相対リンクの書き換え（#5300 の決定 3「移し先との衝突・途中の失敗・参照の書き換え」） ----
+
+# 用語集の検査の対象パスで、移行が新しい形へ置き換える glob の、旧い名前の接尾辞（設定の書き換えの表）。
+# 利用者が独自に書いた glob は推測で書き換えない（C7）
+_CHECKED_SUFFIXES = (issue_docs.REQUIREMENTS_SUFFIX, issue_docs.DESIGN_SUFFIX, "-design-decisions.md", issue_docs.DETAIL_SUFFIX)
+
+
+def _legacy_globs() -> dict[str, str]:
+    top = issue_docs.folder()
+    return {f"{top}/*{suffix}": f"{top}/*/{suffix.removeprefix('-')}" for suffix in _CHECKED_SUFFIXES}
+
+
+def new_globs(paths: Sequence[Any]) -> list[Any]:
+    """用語集の検査の対象パスのうち、旧い形の glob と文字どおり一致するものだけを新しい形にした並び（順序と文字列でない値は保つ）。"""
+    table = _legacy_globs()
+    return [table[p] if isinstance(p, str) and p in table else p for p in paths]
+
+
+@dataclass(frozen=True)
+class MovedFile:
+    """移行で移した 1 つのファイル。`sha256` は移し元の中身の SHA-256（移行の記録の組）。"""
+
+    source: str
+    target: str
+    sha256: str
+
+
+def ref_rewrites(refs: Sequence[GlossaryRef], pairs: Sequence[MovedFile], present: Mapping[str, str]) -> dict[str, str]:
+    """用語集の参照のうち、同じ文書だと確かめられたものを 語 → 新しいパス で返す。
+
+    参照の旧いパスを移し元に持つ組があり、判定する時点の移し先の SHA-256（`present`）が組の SHA-256 と同じときだけ書き換える。
+    旧いパスが無く新しいパスがあるだけでは同じ文書だと決めない（組の無い参照は返さない）。"""
+    by_source = {p.source: p for p in pairs}
+    out: dict[str, str] = {}
+    for ref in refs:
+        moved = by_source.get(ref.path)
+        if moved is not None and present.get(moved.target) == moved.sha256:
+            out[ref.term] = moved.target
+    return out
+
+
+def verified_history(history: Sequence[tuple[str, str, str]], present: Mapping[str, str], existing: Collection[str]) -> list[MovedFile]:
+    """前の移行で移したファイルのうち、移し先の今の中身の SHA-256（`present`）が移し終えたときと同じで、移し元のパスに別のファイルが
+    無いもの。参照の書き換えだけが残ったときに、同じ文書だと確かめられた組だけを直すために使う。"""
+    return [MovedFile(s, t, d) for s, t, d in history if present.get(t) == d and s not in existing]
+
+
+def merged_history(old: Sequence[tuple[str, str, str]], new: Sequence[tuple[str, str, str]]) -> tuple[tuple[str, str, str], ...]:
+    """移し終えたファイルの履歴に、今回移したものを足す（同じ移し元は今回の値にする。並びは移し元の昇順）。"""
+    merged = {s: (s, t, d) for s, t, d in old}
+    merged.update({s: (s, t, d) for s, t, d in new})
+    return tuple(merged[k] for k in sorted(merged))
+
+
+def reference_rows(
+    refs: Sequence[GlossaryRef], rewritable: Mapping[str, str], present: Collection[str], *, writer: str, committed: bool
+) -> list[dict[str, Any]]:
+    """用語集の旧い形の参照のうち、移行が直さずに残す行（決定 3 の移行の計画の参照と書き先の分類）。
+
+    `rewritable` は同じ文書だと確かめた 旧いパス → 新しいパス（今回移す組と、前の移行の記録の組で中身が同じもの）。直せる参照は、
+    書き先（用語集の SSOT `writer`）を 2 つ目のコミットで書ける（`committed`: 追跡していて worktree）ときは行にせず、書けなければ
+    書き先の承認待ち（`awaiting_approval`）にする。直せない参照のうち、旧いパスにファイルが無い（`present` に無い）ものは、
+    同じ文書だと確かめられないので `unrecorded` にする。旧いパスにファイルがあるものは、そのファイルの行が扱う。"""
+    rows: list[dict[str, Any]] = []
+    for ref in refs:
+        if issue_docs.legacy_parts(ref.path) is None:
+            continue
+        new = rewritable.get(ref.path)
+        if new is not None and not committed:
+            rows.append({"path": writer, "term": ref.term, "target": new, "reason": "awaiting_approval"})
+        elif new is None and ref.path not in present:
+            rows.append({"path": ref.path, "term": ref.term, "reason": "unrecorded"})
+    return rows
+
+
+@dataclass(frozen=True)
+class RowVersions:
+    """移行の一覧の行が持つ、バージョンごとの SHA-256（worktree の元と直した後、インデックスの元と直した後）。無いバージョンは None。"""
+
+    before: Optional[str] = None
+    after: Optional[str] = None
+    index_before: Optional[str] = None
+    index_after: Optional[str] = None
+
+
+ROW_VERSIONS = tuple(f.name for f in fields(RowVersions))
+
+
+def untracked_row_holds(row: Mapping[str, Any], now: Mapping[str, Optional[str]]) -> bool:
+    """承認した一覧の行のバージョンごとの SHA-256（元とリンクを直した後、worktreeとインデックス）が、今求めた値とすべて同じか。"""
+    return all(row.get(k) == now.get(k) for k in ROW_VERSIONS)
+
+
+def settings_gate_holds(
+    *,
+    own_diff: bool,
+    sprint_target: str,
+    production: str,
+    gate_ahead: bool,
+    pr_known: bool,
+    same_place: bool,
+) -> bool:
+    """移行の 2 つ目のコミットの設定の差分を、スプリントの PR の承認ゲートで人が見ると確かめられるか（決定 3。C7）。
+
+    承認ゲートが見る差分がスプリントの PR 自身の差分である（`own_diff`: 版上げの PR を作らずスプリントの PR が本番の PR を兼ね、
+    承認の経路が承認ゲート）、スプリントの PR の
+    マージ先が承認ゲートの対象の本番ブランチと同じ、承認ゲート `release` を持つ工程がまだ始まっていない（`gate_ahead`。これから
+    通る承認ゲートでだけ、この差分を人が見る）、PR が記録済みか PR を作る工程がある（`pr_known`）、作業場所とブランチがスプリントのもの、
+    のすべてが真のときだけ真。1 つでも欠ければ偽（個別の承認を求める）。"""
+    return own_diff and sprint_target == production and gate_ahead and pr_known and same_place
+
+
+# Markdown のリンク。インラインのリンク・画像 `[..](先 "題")` と、行頭の参照の定義 `[名前]: 先`。リンク先は、山括弧で囲んだ形
+# （`<a b.md>`。空白を含められる）と囲まない形の両方を拾う
+_INLINE_LINK = re.compile(r"(\]\()(<[^<>\n]*>|[^)\s<>]+)((?:\s+\"[^\"]*\")?\))")
+_REF_DEF = re.compile(r"^( {0,3}\[[^\]]+\]:[ \t]*)(<[^<>\n]*>|\S+)", re.MULTILINE)
+_CODE_SPAN = re.compile(r"(`+)(?:.+?)\1")
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+# markdown-it と同じ行の区切り（`\r\n`・`\r`・`\n`）。`str.splitlines` は改ページなども区切るので、コードの行の判定とずれる
+_LINE_END = re.compile(r"(?<=\n)|(?<=\r)(?!\n)")
+
+
+# パーセントエンコーディングで書かずに残す字（RFC 3986 の予約しない字と、パスの区切りの `/`）
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
+_PERCENT_RUN = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
+
+
+def _percent_decoded(path: str) -> str:
+    """パーセントエンコーディングを戻したパス（続いた `%XX` を UTF-8 のバイト列として読む。読めないバイトは置き換え文字）。"""
+    return _PERCENT_RUN.sub(lambda m: bytes.fromhex(m.group(0).replace("%", "")).decode("utf-8", "replace"), path)
+
+
+def _percent_encoded(path: str) -> str:
+    """パスを、予約しない字と `/` のほかをパーセントエンコーディングで書いた形にする。"""
+    return "".join(c if c in _UNRESERVED else "".join(f"%{b:02X}" for b in c.encode("utf-8")) for c in path)
+
+
+def _link_parts(link: str) -> tuple[str, str]:
+    """リンク先を（パス, 後ろのクエリとアンカー）に分ける。`a.md?plain=1#背景` なら（`a.md`, `?plain=1#背景`）。"""
+    cut = min((i for i in (link.find("?"), link.find("#")) if i >= 0), default=len(link))
+    return link[:cut], link[cut:]
+
+
+def _link_target(base: str, link: str) -> Optional[tuple[str, str]]:
+    """リンクの先を（リポジトリの根からのパス, 後ろのクエリとアンカー）にする。パスはパーセントエンコーディングを戻した形で、
+    ファイルと照らす。URL・クエリかアンカーだけ・絶対パス・根の外は None。"""
+    path, suffix = _link_parts(link)
+    if not path or _SCHEME.match(path) or path.startswith("/"):
+        return None
+    joined = posixpath.normpath(posixpath.join(posixpath.dirname(base), _percent_decoded(path)))
+    if joined == ".." or joined.startswith("../"):
+        return None
+    return joined, suffix
+
+
+def _rewritten_link(link: str, origin: str, here: str, moved: Mapping[str, str], known: Collection[str]) -> str:
+    """文書 `here`（移す前は `origin`）の中の 1 つのリンク先の、移した後の書き方。変えないときは元のまま。
+
+    パスだけを照らして書き換え、元のクエリとアンカーはそのまま後ろへ付け直す（`?plain=1#背景` など）。山括弧で囲んだリンク先は
+    囲んだまま、パーセントエンコーディングで書いたリンク先はエンコードして書く。囲まない形で空白を含むパスになるときは山括弧で
+    囲む（囲まないと Markdown のリンクにならない）。"""
+    angled = len(link) >= 2 and link.startswith("<") and link.endswith(">")
+    raw = link[1:-1] if angled else link
+    found = _link_target(origin, raw)
+    if found is None or found[0] not in known:
+        return link
+    target, suffix = found
+    if origin == here and target not in moved:
+        return link  # 文書も指し先も動かない（`./x.md` などの書き方も保つ）
+    new = posixpath.relpath(moved[target] if target in moved else target, posixpath.dirname(here) or ".")
+    path = _link_parts(raw)[0]
+    if "%" in path:
+        new = _percent_encoded(new)
+    out = new + ("/" if path.endswith("/") else "") + suffix
+    return f"<{out}>" if angled or any(c.isspace() for c in out) else out
+
+
+def link_targets(base: str, text: str) -> set[str]:
+    """`base` にある Markdown の本文の相対リンクが指す、リポジトリの根からのパスの集合（コードの中のリンクも数える。多めに当てる）。"""
+    out: set[str] = set()
+    for m in (*_INLINE_LINK.finditer(text), *_REF_DEF.finditer(text)):
+        dest = m.group(2)
+        found = _link_target(base, dest[1:-1] if dest.startswith("<") and dest.endswith(">") else dest)
+        if found is not None:
+            out.add(found[0])
+    return out
+
+
+def changed_links(before: str, after: str) -> list[tuple[str, str]]:
+    """書き換える前と後の 1 行の、変わるリンク先のパスの組（承認する人に見せる。クエリとアンカーは出さない）。
+
+    行のほかの本文と、リンク先のクエリ（認証情報を含みうる）は、承認の一覧と出力へ写さない。"""
+
+    def dests(line: str) -> list[str]:
+        found = [m.group(2) for m in _INLINE_LINK.finditer(line)] + [m.group(2) for m in _REF_DEF.finditer(line)]
+        return [_link_parts(d[1:-1] if d.startswith("<") and d.endswith(">") else d)[0] for d in found]
+
+    return [(a, b) for a, b in zip(dests(before), dests(after)) if a != b]
+
+
+def _rewrite_line(line: str, rewrite: Callable[[str], str]) -> str:
+    """コードの部分（インラインのコード）を除いた 1 行の、リンクの先を書き換えた行。"""
+    spans = [m.span() for m in _CODE_SPAN.finditer(line)]
+
+    def outside(pos: int) -> bool:
+        return not any(a <= pos < b for a, b in spans)
+
+    def inline(m: re.Match[str]) -> str:
+        return m.group(1) + rewrite(m.group(2)) + m.group(3) if outside(m.start()) else m.group(0)
+
+    def ref_def(m: re.Match[str]) -> str:
+        return m.group(1) + rewrite(m.group(2)) if outside(m.start()) else m.group(0)
+
+    return _REF_DEF.sub(ref_def, _INLINE_LINK.sub(inline, line))
+
+
+def link_rewrites(
+    docs: Mapping[str, str],
+    pairs: Sequence[tuple[str, str]],
+    existing: Collection[str],
+    *,
+    code_lines: Callable[[str], Sequence[bool]],
+) -> dict[str, str]:
+    """移動の組から、指し先の変わる Markdown の相対リンクを直した文書を パス → 後の本文 で返す（変わる文書だけ）。
+
+    `docs` は移した後のパスの Markdown。移した文書の中のリンクは移す前のパスを起点に解決し、移した後のパスからの相対パスに直す。
+    ほかの文書から移す前のパスを指すリンクは、移した後のパスへ向ける。指し先が `existing`（移す前のツリーのファイル）にも、
+    そのファイルを持つディレクトリにも無いリンク・URL・アンカーだけのリンク・コードの中のリンクは書き換えない。
+    コードブロック（囲み・インデント）の行は `code_lines`（Markdown の解析器が行ごとにコードかを返す関数）で決める。"""
+    if not pairs:
+        return {}
+    moved = dict(pairs)
+    back = {new: old for old, new in pairs}
+    known = frozenset(existing) | _parent_dirs(existing)
+    out: dict[str, str] = {}
+    for here, text in docs.items():
+        origin = back[here] if here in back else here
+
+        def rewrite(link: str, origin: str = origin, here: str = here) -> str:
+            return _rewritten_link(link, origin, here, moved, known)
+
+        parts = [p for p in _LINE_END.split(text) if p]
+        rewritten = [_rewrite_line(line, rewrite) for line in parts]
+        if rewritten == parts:
+            continue  # コードブロックの中も含めて直すリンクが無ければ、文書を構文解析しない
+        code = code_lines(text)
+        new = "".join(line if i < len(code) and code[i] else got for i, (line, got) in enumerate(zip(parts, rewritten)))
+        if new != text:
+            out[here] = new
+    return out
 
 
 # 移行の記録の段階。`built`（コミットを作った）→ `branched`（ブランチを進めた）→ `indexed`（インデックスを付け替えた）→ `done`。

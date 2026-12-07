@@ -6,6 +6,7 @@ import dataclasses
 
 import pytest
 
+from ndf.adapters import markdown
 from ndf.domains.records import issues_decide as decide
 from ndf.domains.records.issues_decide import FileSeen, GlossaryRef
 
@@ -440,3 +441,105 @@ def test_list_disposal_keeps_while_a_document_stays_in_quarantine_or_a_record_is
     assert decide.list_disposal("cleanup", [restoring], set(), {}, recorded=True) == "keep"
     restored = dataclasses.replace(_qrow(0, "restored"), restore_id="r")
     assert decide.list_disposal("cleanup", [restored], set(), {}, recorded=True) == "remove"
+
+
+# --- 用語集の参照・設定の対象パス・相対リンクの書き換え（#5300 の Task 9） -------------------------------------
+
+
+def test_new_globs_rewrites_only_the_globs_of_the_migration_table() -> None:
+    paths = ["issues/*-requirements.md", "issues/*-design.md", "issues/*-design-decisions.md", "issues/*-design-detail.md", "docs/*.md"]
+    assert decide.new_globs(paths) == [
+        "issues/*/requirements.md",
+        "issues/*/design.md",
+        "issues/*/design-decisions.md",
+        "issues/*/design-detail.md",
+        "docs/*.md",
+    ]
+
+
+def test_new_globs_leaves_a_glob_the_user_wrote_even_when_it_is_old_form() -> None:
+    assert decide.new_globs(["issues/issue-5-*.md", "issues/*-plan.md"]) == ["issues/issue-5-*.md", "issues/*-plan.md"]
+
+
+def test_new_globs_make_a_new_form_requirements_document_visible_to_the_glossary_check() -> None:
+    """受け入れ条件 5: 書き換えた後の対象パスが、新しい配置の要求仕様書・設計書・詳細設計書に当たり、旧い形の glob を残さない。"""
+    import fnmatch
+
+    old = ["issues/*-requirements.md", "issues/*-design.md", "issues/*-design-detail.md"]
+    docs = ["issues/5300/requirements.md", "issues/5300/design.md", "issues/4061-4062/design-detail.md"]
+    assert not any(fnmatch.fnmatch(d, g) for d in docs for g in old)
+    assert all(any(fnmatch.fnmatch(d, g) for g in decide.new_globs(old)) for d in docs)
+    assert decide.legacy_items((), (), None, decide.new_globs(old)) == []
+
+
+_MOVED = decide.MovedFile("issues/issue-5-design.md", "issues/5/design.md", "a" * 64)
+
+
+def test_ref_rewrites_rewrites_a_reference_whose_moved_file_is_the_same_document() -> None:
+    refs = [GlossaryRef("語", "issues/issue-5-design.md"), GlossaryRef("別", "docs/x.md")]
+    assert decide.ref_rewrites(refs, [_MOVED], {"issues/5/design.md": "a" * 64}) == {"語": "issues/5/design.md"}
+
+
+def test_ref_rewrites_does_not_rewrite_when_only_the_new_path_exists() -> None:
+    refs = [GlossaryRef("語", "issues/issue-5-design.md")]
+    assert decide.ref_rewrites(refs, [], {"issues/5/design.md": "a" * 64}) == {}
+
+
+def test_ref_rewrites_does_not_rewrite_when_the_contents_differ_from_the_record() -> None:
+    refs = [GlossaryRef("語", "issues/issue-5-design.md")]
+    assert decide.ref_rewrites(refs, [_MOVED], {"issues/5/design.md": "b" * 64}) == {}
+    assert decide.ref_rewrites(refs, [_MOVED], {}) == {}
+
+
+_EXISTING = frozenset(
+    {
+        "issues/README.md",
+        "issues/issue-5-requirements.md",
+        "issues/issue-5-design.md",
+        "plugins/ndf/src/ndf/progress/requirements_stage.py",
+        "docs/guide.md",
+    }
+)
+_PAIRS = [("issues/issue-5-requirements.md", "issues/5/requirements.md"), ("issues/issue-5-design.md", "issues/5/design.md")]
+
+
+def test_link_rewrites_keeps_links_of_a_moved_document_pointing_at_the_same_files() -> None:
+    text = "[r](README.md) と [s](../plugins/ndf/src/ndf/progress/requirements_stage.py#L3) と [d](issue-5-design.md)\n"
+    got = decide.link_rewrites({"issues/5/requirements.md": text}, _PAIRS, _EXISTING, code_lines=markdown.code_lines)
+    assert got == {
+        "issues/5/requirements.md": (
+            "[r](../README.md) と [s](../../plugins/ndf/src/ndf/progress/requirements_stage.py#L3) と [d](design.md)\n"
+        )
+    }
+
+
+def test_link_rewrites_points_links_of_other_documents_at_the_new_path() -> None:
+    text = "[req](../issues/issue-5-requirements.md)\n[ref]: ../issues/issue-5-design.md\n"
+    got = decide.link_rewrites(
+        {"docs/guide.md": text, "issues/README.md": "[x](issue-5-design.md)\n"}, _PAIRS, _EXISTING, code_lines=markdown.code_lines
+    )
+    assert got == {
+        "docs/guide.md": "[req](../issues/5/requirements.md)\n[ref]: ../issues/5/design.md\n",
+        "issues/README.md": "[x](5/design.md)\n",
+    }
+
+
+def test_link_rewrites_leaves_urls_anchors_broken_links_and_code() -> None:
+    text = (
+        "[u](https://example.com/issue-5-design.md) [a](#用語) [b](issue-404-design.md) [m](mailto:x@y)\n"
+        "`[c](issue-5-design.md)`\n```\n[f](issue-5-design.md)\n```\n\n    [i](issue-5-design.md)\n"
+    )
+    assert decide.link_rewrites({"issues/README.md": text}, _PAIRS, _EXISTING, code_lines=markdown.code_lines) == {}
+
+
+def test_link_rewrites_follows_angle_bracket_and_percent_encoded_destinations() -> None:
+    """空白を含むファイル名へのリンク（山括弧で囲む形とパーセントエンコーディングの形）も、書き方を保って直す。"""
+    pairs = [("issues/issue-5-a b-design.md", "issues/5/a b-design.md")]
+    existing = frozenset({"issues/issue-5-a b-design.md", "docs/guide.md"})
+    text = "[x](<../issues/issue-5-a b-design.md>) [y](../issues/issue-5-a%20b-design.md#用語)\n"
+    got = decide.link_rewrites({"docs/guide.md": text}, pairs, existing, code_lines=markdown.code_lines)
+    assert got == {"docs/guide.md": "[x](<../issues/5/a b-design.md>) [y](../issues/5/a%20b-design.md#用語)\n"}
+
+
+def test_link_rewrites_returns_nothing_without_pairs() -> None:
+    assert decide.link_rewrites({"docs/guide.md": "[x](../README.md)\n"}, [], _EXISTING, code_lines=markdown.code_lines) == {}

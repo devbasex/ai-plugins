@@ -15,25 +15,27 @@ import dataclasses
 import hashlib
 import json
 import os
-import re
 import secrets
-import stat
 import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import internal, result
 from ndf.core import durable_locks, places
-from ndf.domains.records import glossary, issues_decide
+from ndf.domains.records import issues_decide, issues_destination, issues_untracked
+from ndf.domains.records.issues_destination import AskError
 from ndf.domains.records.issues_decide import Answer
-from ndf.domains.records.issues_scan import TOOL, ScanError, scan
+from ndf.domains.records.issues_files import file_bytes, relative_inside
+from ndf.domains.records.issues_scan import TOOL, ScanError
 from ndf.progress import model, stages, store
 
 OPERATIONS = ("migrate", "settings", "cleanup")
 CLEANUP, SETTINGS = "cleanup", "settings"
 ANSWERED, REFUSED_EVENT = "issues_answered", "issues_refused"
+# 完了した移行が使った一覧の行（リポジトリの記録。同じ行の承認を、次の移行で使い回さない）
+MIGRATED_EVENT = "issues_migrated"
 # 退避した文書を元のパスへ戻す人の指示（リポジトリの記録。スプリントを終えた後にも書ける）
 RESTORE_EVENT = "issues_restore_ordered"
 # 一覧のファイル（表 ndf-files の行。パスの <id> は一覧の識別子）と、その親の中のロックのファイル。ロックは消さない
@@ -46,31 +48,6 @@ _SECRET_ROW, _SECRET_BYTES = "issues-refusal-key", 32
 # 退避の記録の保存先（表 ndf-files の行。`cleanup` が一覧ごとに作る。ここでは再実行の判定で有無を見る）
 _QUARANTINE_ROW = "issues-cleanup"
 _LIST_ID = places.UUID_HEX  # 一覧の識別子は uuid4 の 16 進（チェックアウトの識別と同じ形）
-_SHA = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
-_SPEC_VERSION = re.compile(rf"commit:({_SHA}),blob:({_SHA})")
-_BODY_VERSION = re.compile(r"body-sha256:([0-9a-f]{64})")
-_GITHUB_URL = re.compile(r"https://github\.com/([^/\s]+)/([^/\s]+)/(issues|pull)/([1-9][0-9]*)")
-# URL の種類 → GitHub の応答の `__typename`
-_URL_TYPES = {"issues": "Issue", "pull": "PullRequest"}
-# 中身を移した先のバージョンを読む GraphQL の選択。1 行に 1 つのエイリアスで読む（照会の件数を行の数に抑える）。
-# 確定仕様は、既定のブランチの最新のコミットでの blob・渡したコミットとの比べた結果・渡したコミットでの blob
-_SPEC = (
-    "defaultBranchRef {{ target {{ ... on Commit {{ file(path: {path}) {{ oid }} }} }} compare(headRef: {commit}) {{ status }} "
-    "at: repository {{ object(expression: {expr}) {{ ... on Blob {{ oid }} }} }} }}"
-)
-# Issue・PR は種類（別名 kind）と本文
-_BODY = "issueOrPullRequest(number: {}) {{ kind: __typename ... on Issue {{ body }} ... on PullRequest {{ body }} }}"
-# 既定のブランチの履歴に、渡したコミットが含まれるときの比べた結果（GraphQL の `Ref.compare` の `status`）
-_IN_HISTORY = ("BEHIND", "IDENTICAL")
-
-
-class AskError(Exception):
-    """一覧を保存しない・回答を書かない理由。`kind` は停止理由の表の語。"""
-
-    def __init__(self, kind: str, detail: str) -> None:
-        super().__init__(detail)
-        self.kind = kind
-        self.detail = detail
 
 
 @dataclasses.dataclass(frozen=True)
@@ -108,6 +85,14 @@ class ListRow:
     condition: Optional[str] = None
     destination: Optional[str] = None
     destination_version: Optional[dict[str, str]] = None
+    before: Optional[str] = None
+    after: Optional[str] = None
+    index_before: Optional[str] = None
+    index_after: Optional[str] = None
+    # 承認する人に見せる、書き換えで変わる箇所（移行の文書はworktreeのバージョンとインデックスのバージョンの行、設定は対象パスの glob、
+    # 用語集の SSOT は語ごとの `pending_source`）。一覧のファイルに載るので、承認はこの中身に結び付く
+    changes: Optional[list[dict[str, Any]]] = None
+    index_changes: Optional[list[dict[str, Any]]] = None
 
 
 def listed_rows(listed: Mapping[str, Any]) -> list[ListRow]:
@@ -214,56 +199,9 @@ def _check_sprint(sp: Optional[SprintFacts], machine_id: str, root: Path, main: 
 
 
 def _file_sha(root: Path, rel: str) -> Optional[str]:
-    """作業場所の中の通常のファイルの SHA-256。無い・途中か末尾がリンク・通常のファイルでなければ None。
-
-    作業場所を起点に 1 つずつリンクをたどらずに開くので、親のディレクトリのリンクを介した作業場所の外のファイルを読まない。"""
-    parts = PurePosixPath(rel).parts
-    fd: Optional[int] = None
-    try:
-        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-        for name in parts[:-1]:
-            inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            os.close(fd)
-            fd = inner
-        leaf = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
-    except OSError:  # noqa: NDF401 利用者の入力: 無い・リンク・ディレクトリでないパスは、呼び手が invalid で断る
-        return None
-    finally:
-        if fd is not None:
-            os.close(fd)
-    with os.fdopen(leaf, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            return None
-        return _digest(f.read())
-
-
-def relative_inside(rel: str) -> bool:
-    """作業場所の中を指す、正規化した形（`./`・連続する `/`・末尾の `/` が無い）の相対パスか。"""
-    p = PurePosixPath(rel)
-    return bool(p.parts) and p.as_posix() == rel and not p.is_absolute() and ".." not in p.parts and "\\" not in rel
-
-
-def _destination_kind(dest: str, repo: str) -> tuple[str, Any]:
-    """中身を移した先を（種類, 値）にする。Issue・PR は一覧のリポジトリの中のものに限る。確定仕様はリポジトリの根からのパス。"""
-    m = _GITHUB_URL.fullmatch(dest)
-    if m:
-        if f"{m.group(1)}/{m.group(2)}".casefold() != repo.casefold():
-            raise AskError("invalid", f"中身を移した先 {dest} が一覧のリポジトリ {repo} の外にある")
-        return "url", (int(m.group(4)), _URL_TYPES[m.group(3)])
-    if "://" in dest or not relative_inside(dest):
-        raise AskError("invalid", f"中身を移した先 {dest!r} が確定仕様のパスでも GitHub の Issue・PR の URL でもない")
-    return "spec", dest
-
-
-def _version_given(rel: str, kind: str, given: Optional[str]) -> dict[str, str]:
-    """`--destination-version` の値を、中身を移した先の種類に合う書式で読む。"""
-    if given is None:
-        raise AskError("invalid", f"{rel} の中身を移した先のバージョン（--destination-version）が無い")
-    pattern, form = (_SPEC_VERSION, "commit:<SHA>,blob:<SHA>") if kind == "spec" else (_BODY_VERSION, "body-sha256:<SHA-256>")
-    m = pattern.fullmatch(given)
-    if m is None:
-        raise AskError("invalid", f"{rel} の中身を移した先のバージョンの書式が違う（{form}）: {given}")
-    return {"commit": m.group(1), "blob": m.group(2)} if kind == "spec" else {"body_sha256": m.group(1)}
+    """作業場所の中の通常のファイルの SHA-256。無い・途中か末尾がリンク・通常のファイルでなければ None。"""
+    data = file_bytes(root, rel)
+    return _digest(data) if data is not None else None
 
 
 def _cleanup_rows(root: Path, req: Proposal, repo: str) -> list[ListRow]:
@@ -278,11 +216,11 @@ def _cleanup_rows(root: Path, req: Proposal, repo: str) -> list[ListRow]:
         dest = req.destinations.get(rel)
         if not dest:
             raise AskError("invalid", f"{rel} の中身を移した先（--destination）が無い")
-        kind, _ = _destination_kind(dest, repo)
+        kind, _ = issues_destination.destination_kind(dest, repo)
         sha = _file_sha(root, rel)
         if sha is None:
             raise AskError("invalid", f"{rel} が作業場所に通常のファイルとして無い")
-        version = _version_given(rel, kind, req.versions.get(rel))
+        version = issues_destination.version_given(rel, kind, req.versions.get(rel))
         rows.append(ListRow(rel, sha, condition=issues_decide.candidate_condition(rel), destination=dest, destination_version=version))
     return rows
 
@@ -300,27 +238,12 @@ def _alias_plan(rows: Sequence[ListRow]) -> tuple[list[str], dict[str, ListRow]]
     return names, firsts
 
 
-def destination_selection(destination: str, version: Mapping[str, str], repo: str) -> str:
-    """中身を移した先の今の状態を読む選択。確定仕様は渡されたコミットでの blob・既定のブランチの最新のコミットでの blob・履歴、
-    Issue・PR は種類と本文。中身を移した先が一覧のリポジトリの形でなければ `AskError`。"""
-    kind, value = _destination_kind(destination, repo)
-    if kind == "spec":
-        commit = version["commit"]
-        return _SPEC.format(path=json.dumps(value), commit=json.dumps(commit), expr=json.dumps(commit + ":" + value))
-    return _BODY.format(value[0])
-
-
 def _version_selections(firsts: Mapping[str, ListRow], repo: str) -> dict[str, str]:
     """中身を移した先のバージョンを 1 回で読む選択（移した先とバージョンの組に 1 つのエイリアス）。"""
-    return {name: destination_selection(str(row.destination), _known(row.destination_version), repo) for name, row in firsts.items()}
-
-
-def _dig(node: Any, *keys: str) -> Any:
-    for key in keys:
-        if not isinstance(node, dict):
-            return None
-        node = node.get(key)
-    return node
+    return {
+        name: issues_destination.destination_selection(str(row.destination), _known(row.destination_version), repo)
+        for name, row in firsts.items()
+    }
 
 
 def _known(version: Optional[dict[str, str]]) -> dict[str, str]:
@@ -330,47 +253,18 @@ def _known(version: Optional[dict[str, str]]) -> dict[str, str]:
 
 
 def _same_version(row: ListRow, node: Any, repo: str) -> bool:
-    """行の、渡された移した先のバージョンが今のもの（照会の値 `node`）と同じか。
-
-    確定仕様は、渡したコミットが既定のブランチの履歴にあり、そこでの blob と最新のコミットでの blob が渡した blob と同じこと
-    （最新のコミットが進んでいても、そのパスの中身が同じなら受け付ける。ファイルが消えていれば違う）。Issue・PR は、URL の種類
-    （`issues`・`pull`）が GitHub の応答の種類と同じで、今の本文の SHA-256 が渡した値と同じこと。"""
-    kind, value = _destination_kind(str(row.destination), repo)
-    version = _known(row.destination_version)
-    if kind == "spec":
-        blob = version["blob"]
-        return (
-            _dig(node, "at", "object", "oid") == blob
-            and _dig(node, "target", "file", "oid") == blob
-            and _dig(node, "compare", "status") in _IN_HISTORY
-        )
-    return _same_body(node, value[1], version["body_sha256"])
+    """行の、渡された移した先のバージョンが今のもの（照会の値 `node`）と同じか（`issues_destination.destination_current`）。"""
+    return issues_destination.destination_current(node, str(row.destination), _known(row.destination_version), repo)
 
 
 def row_selection(row: ListRow, repo: str) -> str:
     """片付けの行の、中身を移した先の今の状態を読む選択。"""
-    return destination_selection(str(row.destination), _known(row.destination_version), repo)
+    return issues_destination.destination_selection(str(row.destination), _known(row.destination_version), repo)
 
 
 def row_kept(node: Any, row: ListRow, repo: str) -> bool:
     """片付けの行の承認のときに確かめた中身を、今も中身を移した先から取り出せるか。"""
-    return destination_kept(node, str(row.destination), _known(row.destination_version), repo)
-
-
-def destination_kept(node: Any, destination: str, version: Mapping[str, str], repo: str) -> bool:
-    """承認のときに確かめた中身を、今も中身を移した先から取り出せるか（`node` は `destination_selection` の照会の値）。
-
-    確定仕様は、既定のブランチの最新のコミットでの blob が同じか、記録したコミットが履歴に含まれること。Issue・PR は、本文の
-    SHA-256 が同じこと。"""
-    kind, value = _destination_kind(destination, repo)
-    if kind == "spec":
-        return _dig(node, "target", "file", "oid") == version["blob"] or _dig(node, "compare", "status") in _IN_HISTORY
-    return _same_body(node, value[1], version["body_sha256"])
-
-
-def _same_body(node: Any, type_name: str, digest: str) -> bool:
-    body = _dig(node, "body")
-    return _dig(node, "kind") == type_name and isinstance(body, str) and _digest(body.encode("utf-8")) == digest
+    return issues_destination.destination_kept(node, str(row.destination), _known(row.destination_version), repo)
 
 
 def _check_versions(rows: Sequence[ListRow], hub: GitHub, repo: str) -> None:
@@ -390,24 +284,39 @@ def _check_versions(rows: Sequence[ListRow], hub: GitHub, repo: str) -> None:
 
 
 def _migration_rows(root: Path, req: Proposal) -> list[ListRow]:
-    """移行と設定の一覧の行。`paths` を省くと、その操作で承認が必要な行をすべて載せる。"""
-    found = scan(root)
+    """移行と設定の一覧の行。`paths` を省くと、その操作で承認が必要な行をすべて載せる。
+
+    移行の行は、追跡していない文書とステージした追加の、worktreeとインデックスのバージョンごとの元とリンクを直した後の SHA-256 を持つ。
+    設定の行は、書き換えるバージョン（`HEAD` にあれば `HEAD` のバージョン、無ければworktreeのファイル）の書き換える前と後の SHA-256 を持つ。"""
     if req.operation == SETTINGS:
-        globs = [r for r in issues_decide.legacy_items((), (), None, found.globs) if "reason" in r]
-        settings = glossary.settings_file(root).relative_to(root).as_posix()
-        sha = _file_sha(root, settings)
-        rows = [ListRow(settings, sha)] if globs and sha is not None else []
-    else:
-        plan = issues_decide.migration_plan(
-            found.files, in_main=False, unmovable={}, occupied=found.occupied, links=found.links, irregular=found.irregular
+        row = issues_untracked.settings_row(root)
+        rows = (
+            [ListRow(row["path"], row["before"], before=row["before"], after=row["after"], changes=row["changes"])]
+            if row is not None
+            else []
         )
-        rows = [ListRow(r["path"], _file_sha(root, r["path"]), target=r["target"]) for r in plan.awaiting]
+    else:
+        rows = [
+            ListRow(
+                r["path"],
+                r["before"] or r["index_before"],
+                target=r["target"],
+                changes=r["changes"],
+                index_changes=r["index_changes"],
+                **_row_versions(r),
+            )
+            for r in issues_untracked.untracked_rows(root)
+        ]
     if req.paths:
         unknown = sorted(set(req.paths) - {r.path for r in rows})
         if unknown:
             raise AskError("invalid", f"承認が必要な行に無いパス: {', '.join(unknown)}")
         rows = [r for r in rows if r.path in set(req.paths)]
     return rows
+
+
+def _row_versions(row: Mapping[str, Any]) -> dict[str, Optional[str]]:
+    return {k: row[k] for k in issues_decide.ROW_VERSIONS}
 
 
 # --- 一覧の保存 ---------------------------------------------------------------------------------------
@@ -458,6 +367,168 @@ def _resendable(main: Path, folder: Path, request: tuple[Any, ...], answered: se
         listed, data = read_listed(path)
         if _request_of(listed) == request and path.stem not in answered and not os.path.lexists(quarantine_dir(main, path.stem)):
             return path.stem, _digest(data), listed_rows(listed)
+    return None
+
+
+def approved_rows(st: store.Store, main: Path, root: Path, operation: str) -> list[list[dict[str, Any]]]:
+    """作業場所 `root` の操作 `operation` の一覧のうち、今の承認がある一覧ごとの、承認の後に拒否されていない行（承認の古い順）。
+
+    今の承認は、人の経路を持つ最新の回答が承認で、回答の SHA-256 が一覧のファイルから求め直した値と同じことである
+    （`migrate` が書く直前に確かめる。`with_settings` などの指示は書き換えてよい理由にしない）。承認の順は回答の事象の時刻で決める
+    （事象の番号はスプリントの中の連番で、スプリントをまたいで比べられない）。完了した移行が使った行（リポジトリの記録の
+    `issues_migrated`）と、同じパスを移し終えた時刻より前に承認した行（別の一覧の古い承認）は返さない（移し終えたパスに同じ本文の
+    文書を作り直しても、前の承認で移さない。使えるのは、中断した移行の残りと、移し終えた後に承認した行だけ）。行には、書く直前に承認を
+    確かめ直すための一覧の識別子（`list_id`）・一覧のファイルの SHA-256（`list_sha256`）・行の番号（`row`）を足す。
+    進捗の保存先に無いスプリントの一覧は承認が無いものとして飛ばし、読めない一覧があれば `AskError`。"""
+    folder = places.file_path(_LIST_ROW, main).parent
+    if not folder.is_dir():
+        return []
+    mine: list[tuple[str, str, dict[str, Any]]] = []
+    for path in sorted(folder.glob("*.json")):
+        listed, data = read_listed(path)
+        if listed["operation"] == operation and listed["root"] == str(root):
+            mine.append((path.stem, _digest(data), listed))
+    view = _standing_of(st, {listed["machine_id"] for _, _, listed in mine})
+    used = migrated_rows(st, set(view.repos.values())) if mine else {}
+    moved_at = _moved_times(mine, used)
+    found: list[tuple[tuple[Any, str, int], list[dict[str, Any]]]] = []
+    for list_id, sha, listed in mine:
+        machine_id = listed["machine_id"]
+        if machine_id not in view.repos:
+            continue
+        approval = issues_decide.latest_approval(view.answers[machine_id], list_id, sha)
+        if approval is None:
+            continue
+        refused = refused_rows(view, listed, approval.seq, main)
+        approved_at = view.times[machine_id][approval.seq]
+        rows = [
+            {**row, "list_id": list_id, "list_sha256": sha, "row": i}
+            for i, row in enumerate(listed["rows"])
+            if i not in refused and (list_id, i) not in used and not (row["path"] in moved_at and approved_at <= moved_at[row["path"]])
+        ]
+        found.append(((approved_at, machine_id, approval.seq), rows))
+    return [rows for _, rows in sorted(found, key=lambda f: f[0])]
+
+
+def _standing_of(st: store.Store, machine_ids: Iterable[str]) -> Standing:
+    """スプリントごとの回答・事象の時刻とリポジトリの拒否。進捗の保存先に無いスプリントは含めない（`repos` に無い）。"""
+    view = Standing({}, {}, {}, {})
+    for machine_id in sorted(set(machine_ids)):
+        try:
+            read_standing(st, [machine_id], view)
+        except AskError:  # noqa: S112 ファイル: 進捗の保存先から消えたスプリントの一覧は、承認が無いものとして飛ばす
+            continue
+    return view
+
+
+# 承認済みの行（一覧の識別子, 一覧のファイルの SHA-256, 行の番号）
+RowRef = tuple[str, str, int]
+
+
+def migrated_rows(st: store.Store, repos: Iterable[str]) -> dict[tuple[str, int], Any]:
+    """リポジトリの記録にある、完了した移行が使った一覧の行（一覧の識別子, 行の番号）→ 移し終えた記録の時刻。"""
+    mids = [model.repo_machine_id(r) for r in sorted(set(repos))]
+    if not mids:
+        return {}
+    with store.transaction(st) as conn:
+        found = store.read_events_of_kind(conn, mids, MIGRATED_EVENT)
+    return {
+        (str(e.draft.payload["list"]), int(e.draft.payload["row"])): e.at
+        for events in found.values()
+        for e in events
+        if e.draft.payload is not None
+    }
+
+
+def _moved_times(mine: Sequence[tuple[str, str, Mapping[str, Any]]], used: Mapping[tuple[str, int], Any]) -> dict[str, Any]:
+    """パス → そのパスを移し終えた最後の記録の時刻（移し終えた行の一覧から引く）。"""
+    out: dict[str, Any] = {}
+    for list_id, _, listed in mine:
+        for i, row in enumerate(listed["rows"]):
+            at = used.get((list_id, i))
+            if at is not None and (row["path"] not in out or at > out[row["path"]]):
+                out[row["path"]] = at
+    return out
+
+
+def record_migrated(st: store.Store, main: Path, refs: Iterable[RowRef]) -> None:
+    """移し終えた行を、一覧のスプリントのリポジトリの記録へ `issues_migrated`（一覧の識別子と行の番号）で追記する。既にあれば足さない。
+
+    パスと作業場所は書かない（一覧の識別子と行の番号から、手元の一覧で引ける）。"""
+    wanted = sorted(set(refs))
+    machines = {ref: _read_asked(main, ref[0], ref[1])["machine_id"] for ref in wanted}
+    if not wanted:
+        return
+
+    def write(conn: Any) -> list[int]:
+        by_repo: dict[str, list[RowRef]] = {}
+        for ref in wanted:
+            meta = store.read_machine(conn, machines[ref])
+            if meta is not None:
+                by_repo.setdefault(str(meta["repo"]), []).append(ref)
+        for repo, refs_of in by_repo.items():
+            mid = model.repo_machine_id(repo)
+            found = store.read_events_of_kind(conn, [mid], MIGRATED_EVENT)
+            have = {
+                (e.draft.payload["list"], e.draft.payload["row"])
+                for e in (found[mid] if mid in found else [])
+                if e.draft.payload is not None
+            }
+            drafts = [
+                model.EventDraft(MIGRATED_EVENT, store.ACTOR, None, payload={"list": list_id, "row": row})
+                for list_id, _, row in refs_of
+                if (list_id, row) not in have
+            ]
+            if drafts:
+                append_to_repo(conn, repo, drafts)
+        return []
+
+    store.retrying_transaction(st, write)
+
+
+@contextlib.contextmanager
+def holding(st: store.Store, main: Path, refs: Iterable[RowRef]) -> Iterator[frozenset[RowRef]]:
+    """承認済みの行を書く間、その行の拒否の記録と排他し（片付けと同じ区画のロック `RowLocks`）、今も承認があり承認の後に拒否されて
+    いない行を返す。ロックを取った後に承認と拒否を読み直す（読んだ後に確定した拒否で、古い承認のまま書かない）。
+
+    一覧のファイルが無い・SHA-256 が合わない・行の番号が一覧に無い行と、スプリントが進捗の保存先に無い行は返さない。"""
+    wanted = sorted(set(refs))
+    lists: dict[tuple[str, str], Optional[dict[str, Any]]] = {}
+    for list_id, sha, _ in wanted:
+        if (list_id, sha) not in lists:
+            try:
+                lists[(list_id, sha)] = _read_asked(main, list_id, sha)
+            except AskError:
+                lists[(list_id, sha)] = None  # 一覧が無い・質問の後に変わった行は、承認が無いものとして書かない
+    usable = [r for r in wanted if (listed := lists[(r[0], r[1])]) is not None and 0 <= r[2] < len(listed["rows"])]
+    secret = refusal_secret(main) if usable else b""
+    keys = {(list_id, sha): list(row_refusal_keys(listed, secret)) for (list_id, sha), listed in lists.items() if listed is not None}
+    with RowLocks(main, [keys[(r[0], r[1])][r[2]] for r in usable]):
+        view = _standing_of(st, {lists[(r[0], r[1])]["machine_id"] for r in usable})  # type: ignore[index]
+        ok: set[RowRef] = set()
+        for (list_id, sha), listed in lists.items():
+            if listed is None or listed["machine_id"] not in view.repos:
+                continue
+            approval = issues_decide.latest_approval(view.answers[listed["machine_id"]], list_id, sha)
+            if approval is None:
+                continue
+            refused = refused_rows(view, listed, approval.seq, main)
+            ok |= {r for r in usable if (r[0], r[1]) == (list_id, sha) and r[2] not in refused}
+        yield frozenset(ok)
+
+
+def settings_approved(st: store.Store, main: Path, root: Path, sha256: str) -> bool:
+    """作業場所 `root` の設定の書き換え（操作 `settings`）に今の承認があり、承認した「書き換える前」の SHA-256 が `sha256` と同じか。"""
+    return settings_approval(st, main, root, sha256) is not None
+
+
+def settings_approval(st: store.Store, main: Path, root: Path, sha256: str) -> Optional[RowRef]:
+    """作業場所 `root` の設定の書き換え（操作 `settings`）の、承認した「書き換える前」の SHA-256 が `sha256` と同じで今の承認がある
+    最も新しい行（一覧の識別子, 一覧のファイルの SHA-256, 行の番号）。無ければ None。書く間は `holding` でこの行を確かめ直す。"""
+    for rows in reversed(approved_rows(st, main, root, SETTINGS)):
+        for row in rows:
+            if row["before"] == sha256:
+                return (row["list_id"], row["list_sha256"], row["row"])
     return None
 
 

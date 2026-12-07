@@ -25,7 +25,8 @@ from ndf.contracts import causes, result, worker_paths
 from ndf.core import durable_locks, places
 from ndf.domains.records import issues_ask, issues_conditions, issues_decide, issues_quarantine
 from ndf.domains.records.issues_decide import Answer, QuarantineRow
-from ndf.domains.records.issues_migrate import NOREPLACE_UNSUPPORTED, RECORD, NoReplaceUnsupported, rename_noreplace
+from ndf.domains.records.issues_migrate import RECORD
+from ndf.domains.records.issues_migrate_moves import NOREPLACE_UNSUPPORTED, NoReplaceUnsupported, rename_noreplace
 from ndf.domains.records.issues_quarantine import Listed
 from ndf.domains.records.issues_scan import TOOL
 from ndf.progress import model, store

@@ -20,9 +20,9 @@ from ndf.adapters.git import Git, GitError, main_worktree_of, repo_roots
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_paths
 from ndf.core import durable_locks, issue_docs, places
-from ndf.domains.records import issues_ask, issues_conditions, issues_decide, issues_quarantine
+from ndf.domains.records import issues_files, issues_ask, issues_conditions, issues_decide, issues_quarantine
 from ndf.domains.records.issues_decide import FileId, QuarantineRow
-from ndf.domains.records.issues_migrate import NOREPLACE_UNSUPPORTED, NoReplaceUnsupported, rename_noreplace
+from ndf.domains.records.issues_migrate_moves import NOREPLACE_UNSUPPORTED, NoReplaceUnsupported, rename_noreplace
 from ndf.domains.records.issues_quarantine import Listed
 from ndf.domains.records.issues_scan import TOOL, ScanError, glossary_settings
 from ndf.progress import model, store
@@ -228,7 +228,7 @@ def _rows_of(run: _Run) -> list[QuarantineRow]:
     """一覧の行ごとの退避の記録（まだ記録の無い行は「退避前」）。"""
     out = []
     for index, source in enumerate(run.listed.sources):
-        if not issues_ask.relative_inside(source.path):
+        if not issues_files.relative_inside(source.path):
             raise issues_ask.AskError("precondition", f"一覧の行のパス {source.path!r} が作業場所の中の相対パスでない")
         quarantine = issues_ask.quarantine_dir(run.main, run.listed.list_id) / str(index) / PurePosixPath(source.path).name
         fresh = QuarantineRow(index, source.path, str(source.sha256), issues_decide.PENDING, str(quarantine), root=str(run.root))
