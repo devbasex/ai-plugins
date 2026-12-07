@@ -16,7 +16,9 @@ from ndf.progress.lane.types import (
     IDLE_ADJUSTED,
     IDLE_LISTED,
     LANE_ROW_ENDED,
+    LIFT_RULE,
     MERGE_FILES_SET,
+    ORDER_RULE,
     PENDING,
     PLAN_ROW,
     RELEASE_STUCK,
@@ -30,6 +32,7 @@ from ndf.progress.lane.types import (
     TOUCHES_RETRY,
     DONE_STATES,
     RUNNING,
+    DefaultAfter,
     IdleFold,
     LaneRow,
     LaneSpec,
@@ -58,9 +61,27 @@ def _spec(name: str, body: Mapping[str, Any]) -> LaneSpec:
     )
 
 
+def _default_after(pairs: tuple[DefaultAfter, ...], body: Mapping[str, Any], after: tuple[str, ...]) -> tuple[DefaultAfter, ...]:
+    """`lane_changed`（中身 `body`）の後に持つ、既定の順序が足した組（#5298 の受け入れ条件 7）。`after` は変えた後の値。
+
+    オーガナイザー（`rule` なし）が `after` を書いたら、そのレーンの組をすべて手放す。触る場所だけの変更では変えない。
+    既定の順序は `ref` の組を足し（`ref` と `row` を持たない前の形は追わない）、外した変更は `ref` の組を消す。
+    `after` に無い `ref` の組は持たない（不変条件 I38）。
+    """
+    rule = body.get("rule")
+    if rule is None and "after" in body:
+        return ()
+    if rule == ORDER_RULE and "ref" in body and "row" in body:
+        pairs = (*pairs, DefaultAfter(body["row"], body["ref"]))
+    elif rule == LIFT_RULE:
+        pairs = tuple(p for p in pairs if p.ref != body["ref"])
+    return tuple(p for p in pairs if p.ref in after)
+
+
 def _changed_spec(spec: LaneSpec, body: Mapping[str, Any]) -> LaneSpec:
     changes = {k: (tuple(v) if isinstance(v, list) else v) for k, v in body.items() if k in ("touches", "after")}
-    return replace(spec, **changes)
+    changed = replace(spec, **changes)
+    return replace(changed, default_after=_default_after(spec.default_after, body, changed.after))
 
 
 def _plan_base(machine_id: str, body: Mapping[str, Any], state: str, repo: Optional[str] = None) -> PlanView:

@@ -9,7 +9,8 @@ from __future__ import annotations
 import pytest
 
 from ndf.progress import lane, model, plan, store
-from ndf.progress.lane import rules
+from ndf.progress.lane import fold, rules
+from ndf.progress.lane.types import DefaultAfter
 from ndf.progress.plan import merge_sync, run, run_decide, run_order, touches, touches_peers
 from ndf.progress.plan.run_decide import Done, Launch, Observe, Order, Policy, Release, RunState, Sleep
 from plan_decls import REPO
@@ -116,7 +117,10 @@ def test_4304_write_order_adds_the_after_with_the_rule_and_closes_the_notice(ope
     assert view.lanes["b"].after == ("a/r1",)
     assert view.requests[key].closed is not None
     changed = [d for d in drafts if d.kind == "lane_changed"]
-    assert [(d.row_key, d.actor, d.payload) for d in changed] == [("b", "workflow", {"after": ["a/r1"], "rule": "default_order"})]
+    added = {"after": ["a/r1"], "rule": "default_order", "ref": "a/r1", "row": "r1"}
+    assert [(d.row_key, d.actor, d.payload) for d in changed] == [("b", "workflow", added)]
+    # 足した組は記録の畳み込みから読める（再起動の後も同じ。#5298）
+    assert view.lanes["b"].default_after == (DefaultAfter("r1", "a/r1"),) and view.lanes["a"].default_after == ()
 
 
 def test_4304_write_order_closes_a_notice_without_a_reorderable_lane_with_the_reason(opened):
@@ -219,6 +223,101 @@ def test_5298_a_request_closed_by_the_organizer_has_no_rule(opened):
     view, drafts = _read(opened, pid)
     assert view.requests[key].closed_rule is None
     assert next(d for d in drafts if d.kind == "request_closed").payload is None
+
+
+# --- 足した after の組の記録（#5298 の受け入れ条件 7・不変条件 I38） -------------------------------------------
+
+
+def _ordered(st):
+    """既定の順序が、レーン b に `a/r1` の待ちを足した計画。"""
+    pid = _create(st, _two())
+    key = _notice(st, pid, ["a", "b"])
+    with store.transaction(st) as conn:
+        run_order.write_order(conn, pid, key)
+    return pid
+
+
+def _set(st, pid, name, changes):
+    with store.transaction(st) as conn:
+        plan.change_lane(conn, pid, name, changes, "オーガナイザーが決めた")
+    return _read(st, pid)[0].lanes[name]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"after": ["a/r1"]}, {"after": []}, {"after": ["a/r1"], "touches": ["src/b/y"]}],
+    ids=["same-after", "empty-after", "after-and-touches"],
+)
+def test_5298_7_a_set_that_writes_the_after_drops_the_recorded_pairs(opened, changes):
+    pid = _ordered(opened)
+    spec = _set(opened, pid, "b", changes)
+    # オーガナイザーが書いた after は、自動で外す対象の組に残らない
+    assert spec.after == tuple(changes["after"]) and spec.default_after == ()
+
+
+def test_5298_7_a_set_of_touches_only_keeps_the_recorded_pairs(opened):
+    pid = _ordered(opened)
+    spec = _set(opened, pid, "b", {"touches": ["src/b/y"]})
+    assert spec.after == ("a/r1",) and spec.default_after == (DefaultAfter("r1", "a/r1"),)
+
+
+def test_5298_7_an_after_the_organizer_wrote_first_is_not_recorded_as_a_default_order(opened):
+    pid = _create(opened, _two())
+    key = _notice(opened, pid, ["a", "b"])
+    # 知らせが開いてから順序を付けるまでの間に、オーガナイザーが同じ待ちを書いた
+    _set(opened, pid, "b", {"after": ["a/r1"]})
+    with store.transaction(opened) as conn:
+        assert run_order.write_order(conn, pid, key) == {"closed": True, "rule": "ordered", "lane": "b", "after": "a/r1"}
+    view, drafts = _read(opened, pid)
+    assert view.requests[key].closed is not None and view.requests[key].closed_rule == "ordered"
+    assert view.lanes["b"].after == ("a/r1",) and view.lanes["b"].default_after == ()
+    assert [d.actor for d in drafts if d.kind == "lane_changed"] == ["organizer"]
+
+
+@pytest.mark.parametrize("lanes", [["a", "b"], ["b", "a"]])
+def test_5298_the_recorded_pair_has_the_row_of_the_lane_put_later(opened, lanes):
+    pid = _create(opened, _doc(_decl("a", [[1]]), _decl("b", [[2], [3]], touches=("src/b",))))
+    rows = {"a": "r1", "b": "r2"}
+    body = {
+        "kind": rules.TOUCHES_OVERLAP,
+        "lanes": lanes,
+        "rows": [rows[n] for n in lanes],
+        "design_files": ["src/a/x.py"],
+        "reorderable": ["b"],
+    }
+    with store.transaction(opened) as conn:
+        key = plan.open_request(conn, pid, body, "触る場所が重なった", "workflow")
+    with store.transaction(opened) as conn:
+        run_order.write_order(conn, pid, key)
+    view, _ = _read(opened, pid)
+    assert view.lanes["b"].default_after == (DefaultAfter("r2", "a/r1"),)
+
+
+def _changed(spec, *bodies):
+    for body in bodies:
+        spec = fold._changed_spec(spec, body)
+    return spec
+
+
+def _order_body(ref, after, row="r1"):
+    return {"after": list(after), "rule": "default_order", "ref": ref, "row": row}
+
+
+def test_5298_i38_the_fold_keeps_only_the_pairs_that_are_still_in_the_after():
+    spec = lane.LaneSpec("c", "p-c", "sprint", ("src/c",))
+    both = _changed(spec, _order_body("a/r1", ["a/r1"]), _order_body("b/r1", ["a/r1", "b/r1"], row="r2"))
+    assert both.default_after == (DefaultAfter("r1", "a/r1"), DefaultAfter("r2", "b/r1"))
+    # 外した変更は、その組だけを消す
+    lifted = _changed(both, {"after": ["b/r1"], "rule": "default_order_lifted", "ref": "a/r1"})
+    assert lifted.after == ("b/r1",) and lifted.default_after == (DefaultAfter("r2", "b/r1"),)
+    # after から外れた組は、どの変更の後でも持たない
+    assert _changed(both, _order_body("d/r1", ["b/r1", "d/r1"])).default_after == (DefaultAfter("r2", "b/r1"), DefaultAfter("r1", "d/r1"))
+
+
+def test_5298_i38_a_default_order_recorded_without_ref_and_row_is_not_tracked():
+    spec = lane.LaneSpec("c", "p-c", "sprint", ("src/c",))
+    got = _changed(spec, {"after": ["a/r1"], "rule": "default_order"})
+    assert got.after == ("a/r1",) and got.default_after == ()
 
 
 # --- 一覧が変わったときの見直し（観測） ---------------------------------------------------------------------

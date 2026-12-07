@@ -42,6 +42,9 @@ DEFAULT_MODE = "standard"
 IDLE_LISTED, IDLE_ADJUSTED, LANE_ROW_ENDED = "idle_listed", "idle_adjusted", "lane_row_ended"
 # 重なってもマージで解くファイルの一覧の記録の事象（計画。#5298）。設定ファイルの一覧を同期した最後の値を持つ
 MERGE_FILES_SET = "merge_files_set"
+# `lane_changed` の中身の `rule` の値（#5298）: 既定の順序が `after` を足した変更と、足した `after` を外した変更。
+# `rule` の無い変更はオーガナイザーのもの
+ORDER_RULE, LIFT_RULE = "default_order", "default_order_lifted"
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,17 @@ class IdleFold:
 
 
 @dataclass(frozen=True)
+class DefaultAfter:
+    """既定の順序が足した `after` の組 1 つ（#5298）。`row` は後にした側の行のキー、`ref` は足した `after` の値、
+    `kept` は最後に記録した、外さなかった理由（記録が無ければ None）。
+    """
+
+    row: str
+    ref: str
+    kept: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class LaneSpec:
     """計画のステートマシンのレーンの行。`after` の要素は `<レーン>`（レーンの全行）か `<レーン>/<行のキー>`。
 
@@ -82,6 +96,8 @@ class LaneSpec:
     goal: Optional[str] = None
     # 設計で触る場所を決めるレーン。設計の記録の無い設計中の行を I13 の触る場所の比較から外す（#4295）
     touches_from_design: bool = False
+    # 既定の順序が足し、自動で外してよい `after` の組。どの組の `ref` も `after` にある（#5298 の不変条件 I38）
+    default_after: tuple[DefaultAfter, ...] = ()
 
 
 @dataclass(frozen=True)
