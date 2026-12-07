@@ -670,8 +670,8 @@ def _after_errors_at(
     置き換えた値（`ref`）が計画のレーン（か、そのレーンの行）を指すかを見る。"""
     name, _, row = ref.partition("/")
     if bad:
-        return [f"{at}: {'中止した行を指す' if row in gone.get(name, {}) else 'レーンの作業に無い'}（I21）"]
-    if name in view.lanes and (not row or row in {r.key for r in rows.get(name, [])}):
+        return [f"{at}: {'中止した行を指す' if name in gone and row in gone[name] else 'レーンの作業に無い'}（I21）"]
+    if name in view.lanes and (not row or (name in rows and row in {r.key for r in rows[name]})):
         return []
     return [f"{at}: 計画のレーンか行を指さない"]
 
