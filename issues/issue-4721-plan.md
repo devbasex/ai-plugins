@@ -16,8 +16,10 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/adapters/git.py` | `MergedStart`・`merged_tree`・`merged_start` を足す（`merged_tree` は `changes._merged_tree` を中身を変えずに移したもの） |
-| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | `_merged_tree` を消し、`merged_since` が `git.merged_start` を呼ぶ |
-| `plugins/ndf/src/ndf/progress/command.py` | `code_in_unreviewed_diff`・`_remote_tip`・`range_diff_kinds` を変え、`_merge_tip`・`_pr_target`・`range_names`・`_code_since` を足す |
+| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | `_merged_tree` を消し、`merged_since` が `git.merged_start` を呼ぶ（引数 `opened` を足す） |
+| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | `merged_diff` が、読んだ PR が開いているかを `merged_since` へ渡す |
+| `plugins/ndf/src/ndf/domains/crossreview/threads.py` | スレッドの照会に PR の状態（`state`）を足し、`ReadPr` に `opened` を持たせる |
+| `plugins/ndf/src/ndf/progress/command.py` | `code_in_unreviewed_diff`・`_remote_tip`・`range_diff_kinds` を変え、`_merge_tip`・`_pr_target`・`_code_touched`・`range_names`・`_code_since` を足す |
 | `plugins/ndf/tests/adapters/test_git_merged_tree.py` | 新設。移した処理の 3 つの返り方 |
 | `plugins/ndf/tests/progress/test_command.py` | 判定の受け入れ条件 3〜6 と決定 3 |
 | `plugins/ndf/tests/domains/crossreview/test_crossreview_follow_base.py` | 呼ぶ先を `changes._merged_tree` から `git.merged_tree` に変える（詳細設計書の「設計の結果に無いファイル」） |
@@ -35,8 +37,8 @@
 
 ### Task 2: 比較の起点を決める処理を Git を扱う層へ移す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/git.py`、`plugins/ndf/src/ndf/domains/crossreview/changes.py`、`plugins/ndf/tests/adapters/test_git_merged_tree.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_follow_base.py`
-- **変更内容:** 詳細設計書の「比較の起点を決める処理（Git を扱う層）」のとおり。`merged_start` の 3 つの返り方（祖先・同じ・それ以外）のテストを新設のファイルに書く。`test_crossreview_follow_base.py` の呼ぶ先を変える
+- **対象ファイル:** `plugins/ndf/src/ndf/adapters/git.py`、`plugins/ndf/src/ndf/domains/crossreview/changes.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewing.py`、`plugins/ndf/src/ndf/domains/crossreview/threads.py`、`plugins/ndf/tests/adapters/test_git_merged_tree.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_follow_base.py`
+- **変更内容:** 詳細設計書の「比較の起点を決める処理（Git を扱う層）」のとおり。`merged_start` の返り方（祖先・同じ・HEAD と同じで PR が開いている・それ以外）のテストを新設のファイルに書く。fast-forward の直後に PR が開いていれば差分が空になる振る舞いだけは、今の `merged_since` から変わる（設計書の決定 2）。`test_crossreview_follow_base.py` の呼ぶ先を変える
 - **満たす受け入れ条件:** #4721:1・#4721:2・#4721:4（#4850 の修正で既に満たしている。移した後も cross-review の今のテストが通ることで、退行しないことを確かめる）
 - **進め方:** `merged_start` のテストを先に書いて落ちることを確かめる → 移す → `uv run pytest tests/domains/crossreview tests/adapters -q` → 整理
 
@@ -49,17 +51,17 @@
 
 ## レビューの単位
 
-分け方の理由: 1 つの課題を 1 つの単位にした。見込みの差分は 640 行で、目安の 400 行を超えるが上限の 1,000 行には収まる。6 割はテストで、共有の部品を移す T2 と使う側の T3 は、片方だけでは判定の直しを読めない。
+分け方の理由: 1 つの課題を 1 つの単位にした。見込みの差分は 680 行で、目安の 400 行を超えるが上限の 1,000 行には収まる。6 割はテストで、共有の部品を移す T2 と使う側の T3 は、片方だけでは判定の直しを読めない。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| main のマージだけの差分を判定から外す | Task 1・2・3 | 4721:1・4721:2・4721:3・4721:4・4721:5・4721:6 | 640 | 1 | 無し | 1 |  |
+| main のマージだけの差分を判定から外す | Task 1・2・3 | 4721:1・4721:2・4721:3・4721:4・4721:5・4721:6 | 680 | 2 | PR の head の反映を待つ（#4754） | 2 |  |
 
 ## 並列と直列
 
 | 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
-| 1 | main のマージだけの差分を判定から外す | main のマージだけの差分を判定から外す: PR の head の反映を待つ（#4754）、退行テストと判定の部品（#5108）、ラウンドテストの設定を 1 回の Git で読む（#5108）、変更要求の回数を渡す（#5108）、上限で止まった結果を返す（#5108）、引き継いだ補助のファイルを外す（#5121） | 無し |
+| 2 | main のマージだけの差分を判定から外す | 退行テストと判定の部品（#5108）、ラウンドテストの設定を 1 回の Git で読む（#5108）、変更要求の回数を渡す（#5108）、引き継いだ補助のファイルを外す（#5121） | PR の head の反映を待つ（#4754）の後。どちらも `plugins/ndf/src/ndf/domains/crossreview/threads.py` を変える（#4721 は PR の状態を読む照会の項目を 1 つ足すだけなので、組み替えの大きい #4754 を先に入れる） |
 
 ## リファクタリングの時機
 
