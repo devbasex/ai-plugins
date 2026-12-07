@@ -157,7 +157,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `same_conditions` | `plugins/ndf/src/ndf/domains/crossreview/scope_decide.py` | 新設 | `same_conditions(record: Mapping[str, Any], basis: Basis, digest: str, checked: bool = False) -> Optional[bool]` | 記録が `basis` に合い（`_matches(record, basis, checked)`）、記録のラウンドテストの設定のハッシュが `digest` と同じかを返す。ハッシュが記録に無ければ None |
+| `same_conditions` | `plugins/ndf/src/ndf/domains/crossreview/scope_decide.py` | 新設 | `same_conditions(record: Mapping[str, Any], basis: Basis, digest: str, checked: bool = False) -> Optional[bool]` | 先に条件を比べ、記録が `basis` に合わなければ（`_matches(record, basis, checked)` が偽なら）偽を返す（注意は載せない。設計書の決定 3 の表の「レビューの条件」の行）。条件が合えば、記録のラウンドテストの設定のハッシュが `digest` と同じかを返す。条件が合い、ハッシュが記録に無いときだけ None を返す |
 | `reusable_record` | 同上 | 変更 | `reusable_record(record, basis, head, digest) -> bool`（変えない） | 振る舞いは変えない。条件とハッシュの比較は `same_conditions(record, basis, digest, checked=True)` に任せる。それ以外の確かめ（読んだ head、テストの記録の head と状態）は `reusable_record` に残す |
 
 - `same_conditions`
@@ -169,7 +169,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `same_conditions` | ハッシュが記録に無い | (b) の前の記録・この設計の前の記録 | キーの有無 | None を返す。呼び手（`drive._exhausted`）が比べられない欠けとして注意に載せて回し直す | 注意 | 状態を書かない |
+| `same_conditions` | ハッシュが記録に無い | 記録に `tests.settings` も `stopped_test_settings` も無い。次の 2 つのどちらかで起きる。(1) この設計の前の版が書いた記録（ラウンドテストの前に (b) の経路で止まった記録は、`stopped_test_settings` を書く仕組みが無かった）。(2) この設計の後に (b) の経路で止まったが、止まる時点のラウンドテストの設定を読めず、`stopped_test_settings` を書かなかった記録（下の `_judged` の行） | キーの有無 | None を返す。呼び手（`drive._exhausted`）が比べられない欠けとして注意に載せて回し直す | 注意 | 状態を書かない |
 
 ### 既存の部品の再利用
 
@@ -247,7 +247,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 | `_plan` | 同上 | 変更 | `_plan(run: _Run) -> rd.RoundPlan`（変えない） | 名前のある区分でも、`--gate-rejections` と状態の記録の大きいほうを状態の `gate_rejections` に入れる（決定 2）。名前のある区分では、ここで保存せず、この起動の最初のラウンドを確定させる保存で一緒に書く |
 | `_round_record` | 同上 | 変更 | `_round_record(run, slot, prep) -> dict[str, Any]`（変えない） | 記録に `handed_given` を書く（その時点のまだ決めていない足すべき内容の id と本文） |
 | `_judged` | 同上 | 変更 | `_judged(run, slot, record, prep, launch) -> Optional[str]`（変えない） | `PreFix.STOP` のとき、`drive_tests.stopped_settings(run)` が値を返せば `stopped_test_settings` を書く |
-| `_summary` | 同上 | 変更 | `_summary(run: _Run, final: str, ran: Sequence[Mapping[str, Any]], reused: bool = False, recheck: bool = False) -> Outcome` | `recheck` が真なら、前回の結果を返すときも最後の head の MVV の根拠を確かめ直す（効果指標の記録は書かない） |
+| `_summary` | 同上 | 変更 | `_summary(run: _Run, final: str, ran: Sequence[Mapping[str, Any]], reused: bool = False, recheck: bool = False) -> Outcome` | `recheck` が真なら、前回の結果を返すときも最後の head の MVV の根拠を確かめ直す（効果指標の記録は書かない）。確かめ直しは、上限で止まる今の経路と同じ `drive_mvv._check_final_head` を呼ぶ。確かめを終えられなければ要約の `mvv_checked` を偽にし、見つけた誤りは今の経路と同じく次の起動の最初のラウンドの指摘として状態ファイルに残す。返す結果の status と reason は変えない |
 
 - `_exhausted`
   - 事後条件: 次の順に確かめ、外れたところで None を返す
@@ -332,7 +332,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 | --- | --- | --- | --- |
 | `_drive_rounds` | (a)・(b)・(c) で止めた区分 A の後、同じ条件の区分 B の起動で相手役が起動されず、結果が `max_rounds` で、止まりの文が載る（受け入れ条件 1・2）。(c) の延長枠不足で止めた区分 A では、区分 B の結果 JSON の判定（`incomplete`）・`gaps`・延長枠の記録（必要な `limits.extension_rounds` と最後の修正が読まれたか）が、区分 A の停止の結果 JSON と同じ | 判定待ちの記録があると区分 B を再開する。`errored` の記録では区分 B の 1 回目から始まる | 比べられない欠け（決定 3 の表）で注意が載って回し直す |
 | `_exhausted` | 同じ `--findings` を渡し直すと前回の停止を返す | 同じ id で本文だけ違う `--findings`・新しい `--findings`・`--gate-rejections` の増加・HEAD の変化・延長枠か `--max-rounds` の引き上げ・テストの設定の変更で None | `handed_given` の無い記録は空とみなし、注意を載せない |
-| `_plan` | 名前のある区分でも、最初のラウンドの保存で `gate_rejections` を書く | 状態に無い・引数が小さいと書かない。ラウンドを回さずに終わる起動は書かない | 変更要求の後の起動を、相手役の起動の後・判定待ちの記録の保存の前で中断させ、同じ引数で打ち直すと、新しい区分で相手役が起動される（前回の停止を返さない） |
+| `_plan` | 名前のある区分でも、最初のラウンドの保存で `gate_rejections` を書く | 次のどれか 1 つでも当たれば書かない（「または」）。(1) 引数 `--gate-rejections` が状態の `gate_rejections` 以下（状態に値が無いときは 0 とみなすので、状態に値が無く引数が 0 のときも書かない）。(2) ラウンドを回さずに終わる起動。書くのは、引数が状態の値より大きく、かつ新しい区分のラウンドを状態に残す起動だけである | 変更要求の後の起動を、相手役の起動の後・判定待ちの記録の保存の前で中断させ、同じ引数で打ち直すと、新しい区分で相手役が起動される（前回の停止を返さない） |
 | `_round_record` | まだ決めていない内容の id と本文を書く | 無ければ空の並び | — |
 | `_judged` | (b) で `stopped_test_settings` を書き、ほかの経路では書かない | 先にラウンドテストを回した起動は Git を起動しない | 設定を読めないとキーを書かずに `max_rounds` |
 | `_summary` | `recheck` で MVV の根拠を確かめ直す | — | — |

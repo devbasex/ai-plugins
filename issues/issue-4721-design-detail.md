@@ -47,7 +47,7 @@ plugins/ndf/tests/
 
 満たす決定: 決定 1、決定 2、受け入れ条件 1・2・4、不変条件 I1・I2
 
-分け方の理由: 決定 2 の契約を 1 つの関数 `merged_start` にし、`merge-tree` の起動と出力の読み取りを `merged_tree` に分ける。`merged_tree` は今の `changes._merged_tree` を中身を変えずに移したものである。テスト（`test_crossreview_follow_base.py`）が誤りの文を直接確かめているため、関数を分けたまま残す。`merged_start` は、求め済みの merge-base を省略できる引数で受ける。merge-base を既に求めた呼び手（`reviewing.merged_diff` の `known`）が、Git を打ち直さないためである。
+分け方の理由: 決定 2 の契約を 1 つの関数 `merged_start` にし、`merge-tree` の起動と出力の読み取りを `merged_tree` に分ける。`merged_tree` は今の `changes._merged_tree` を中身を変えずに移したものである。テスト（`test_crossreview_follow_base.py`）が誤りの文を直接確かめているため、関数を分けたまま残す。`merged_start` は、求め済みの merge-base を省略できる引数で受ける。merge-base を既に求めた呼び手が、Git を打ち直さないためである。今の `reviewing.merged_diff` は、求め済みの merge-base を `known` として `changes.merged_since` の引数 `target` に渡している。`merged_since` はそれを `merged_start` の `target` へそのまま渡すので、`reviewing.py` は変えない。
 
 ### 関数の仕様
 
@@ -122,7 +122,7 @@ plugins/ndf/tests/
 - `_pr_target`
   - 事後条件: 同じリポジトリの開いた PR の候補を、一覧の最後まで読んでから、マージ先の集合を求める。フォークの PR は集合に入れない（`open_pulls_of_head` の `forks` を既定の偽のまま渡す。理由は設計書の決定 3 の手順 2）。集合が空なら None、1 つならその名前を返す。2 つ以上なら `FactUnknown` を送る
   - 副作用: GitHub の読み込み。アダプターの呼び出しと API の要求の回数は、次のとおり別々に上限を持つ
-    - アダプターの呼び出し: `GitHub.open_pulls_of_head(branch, enough=<候補の全件>)` を 1 回。`enough` には、一覧を読み終えるまで止めない値を渡す（2 件で止めると、3 件目以降のマージ先を確かめられないため）
+    - アダプターの呼び出し: `GitHub.open_pulls_of_head(branch, enough=sys.maxsize)` を 1 回。`open_pulls_of_head` は候補が `enough` 件そろうか一覧を読み終えるまでページを送るので、件数で止まらない `sys.maxsize` を渡すと一覧を最後まで読む（2 件で止めると、3 件目以降のマージ先を確かめられないため）
     - API の要求: GraphQL を 1 ページ（100 件）ごとに 1 回。同じ名前のブランチを head に持つ PR が 100 件以下なら 1 回で（フォークの PR は集合に入れないが、GitHub の一覧には含まれるのでページの数には数える）、多くても設定 `github.list-pages` の回数まで。超えたら `GitHubError` で、下の異常系の表の「PR を読めない」として止まる
   - PR の番号を直接読まない理由: この判定は、工程「コードレビュー」の起動の前に走る。工程が cross-review に渡す PR の番号は、起動の時点にブランチ名から `gh pr view` で求めるもの（`launch_scripts.REVIEW_WITH_PR`）で、判定の時点には記録が無い。番号が記録として渡る経路ができたら、この関数は番号で 1 件を読む形に替える
 - `_code_since`
