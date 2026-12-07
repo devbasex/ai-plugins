@@ -4005,14 +4005,13 @@
       "term": "版上げの PR",
       "context": "ndf-release",
       "meaning": "head が release/v<バージョン> で、版数を書き、本文に承認資料とパッケージごとの変更点を持ち、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk の通常の版上げでは、本番ブランチから切り、版数と設定の手順が書くファイルを変える。trunk の並列開発のまとめたリリースでは、それに加えて、まだ本番ブランチに入っていないまとめたスプリントの PR も入れる。ほかのリリース方式ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ",
-      "source": "docs/specifications/ndf-release-approval-included-prs.md",
-      "pending_source": "issues/issue-5119-design.md"
+      "source": "docs/specifications/ndf-parallel-release-bundle-unmerged-sprint-prs.md"
     },
     {
       "term": "まとめの PR",
       "context": "ndf-release",
       "meaning": "並列開発のまとめたリリースで、まとめたスプリントの PR がどれもバージョンを上げないときに、版上げの PR の代わりに作る本番ブランチ宛ての PR。head は release/bundle-<番号>-<番号> で、スプリントの PR を入れたコミットだけを持ち、バージョンを変えない",
-      "pending_source": "issues/issue-5119-design.md"
+      "source": "docs/specifications/ndf-parallel-release-bundle-unmerged-sprint-prs.md"
     },
     {
       "term": "条件の Skill",
