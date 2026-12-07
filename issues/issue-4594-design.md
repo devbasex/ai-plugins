@@ -6,7 +6,12 @@
 
 何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4594-requirements.md](./issue-4594-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
-ユニットのマージは、ユニットの実装のプラン（CI の待ち `ci` とレビューを含む）が成功し、レビューした HEAD が作業場所の HEAD と同じときだけ行う（`plugins/ndf/src/ndf/progress/units_flow.py` の `resume_of` が `merge` を返す条件）。マージは `units_invoke.py` の `merge_unit` が `ndf ci merge` を子プロセスで打つ。
+ユニットのマージは、次の 2 つがそろったときだけ行う（`plugins/ndf/src/ndf/progress/units_flow.py` の `resume_of` が `merge` を返す条件）。
+
+- ユニットの実装のプラン（CI の待ち `ci` とレビューを含む）が成功した
+- レビューした HEAD が作業場所の HEAD と同じである
+
+マージは `units_invoke.py` の `merge_unit` が `ndf ci merge` を子プロセスで打つ。
 
 ```mermaid
 graph TD
@@ -18,7 +23,7 @@ graph TD
 
 **根本原因**: ユニットの PR が Draft のままマージに着くと、それを外す処理がどこにも無い。PR を読む型（`plugins/ndf/src/ndf/adapters/github_pulls.py` の `Pull`）も Draft かどうかを持たない。マージを断られた後の分類（`plugins/ndf/src/ndf/adapters/github_merge.py` の `_REFUSAL_KINDS`）は、Draft を `not_ci` にまとめる。
 
-**手順書との食い違い**: `plugins/ndf/skills/development-workflow/SKILL.md` の「テストを CI に寄せる」の 4 は、実装のプランが Draft の PR を出す（`pr-draft`）と書く。今の実装のプランのステップは `pr`（`gh pr create` を Draft の指定なしで打つ）で、`pr-draft` はどのテンプレートにも無い（`git grep -n "pr-draft" plugins/ndf/contracts` が 0 件。2026-12-07 に確かめた）。
+**手順書との食い違い**: `plugins/ndf/skills/development-workflow/SKILL.md` の「テストを CI に寄せる」の 4 は、実装のプランが Draft の PR を出す（`pr-draft`）と書く。今の実装のプランのステップは `pr`（`gh pr create` を Draft の指定なしで打つ）である。`pr-draft` はどのテンプレートにも無い（`git grep -n "pr-draft" plugins/ndf/contracts` が 0 件。2026-12-07 に確かめた）。
 
 ## 文脈と制約
 
@@ -41,9 +46,13 @@ graph TD
     C -->|外せない| E["マージを打たずに precondition で止まる<br/>説明: PR #N は Draft のまま"]
 ```
 
+この設計では、次のようにする。
+
 - Draft かどうかは、PR を読む型 `Pull` に足す値（REST の `draft`・GraphQL の `isDraft`）で見る
-- Draft を外す操作は GitHub の adapter（`plugins/ndf/src/ndf/adapters/github.py`）の 1 つの関数にし、書き込みの制御（`write_gate`）を通す
-- 手順書の「テストを CI に寄せる」の 4 は、実装のプランが実装の後に Draft でない PR を出すこと（ステップ `pr`）と、Draft の PR でもユニットのマージの前に工程が Draft を外すことを書く
+- Draft を外す操作は、GitHub の adapter（`plugins/ndf/src/ndf/adapters/github.py`）の 1 つの関数にする。この関数は書き込みの制御（`write_gate`）を通す
+- 手順書の「テストを CI に寄せる」の 4 には、次の 2 つを書く
+  - 実装のプランは、実装の後に Draft でない PR を出す（ステップ `pr`）
+  - Draft の PR でも、ユニットのマージの前に工程が Draft を外す
 
 ## 決定の記録
 
@@ -81,7 +90,7 @@ graph TD
 
 - 質問: 手順書の「Draft の PR を出す（`pr-draft`）」を、実装に合わせるか、実装を手順書に合わせるか
 - 選んだ案: 手順書を実装に合わせる。実装のプランは実装の後に Draft でない PR を出し（ステップ `pr`）、Draft の PR でもユニットのマージの前に工程が外すと書く
-- 理由: 今のプランは Draft で PR を作らず、2026-11-28 14:31 UTC より後にスプリントブランチ宛てに作られた PR 188 件のうち Draft の記録のあるものは 0 件である（要求仕様書の「今の姿」）。Draft で作る方針の見直しは要求の対象範囲の外である
+- 理由: 今のプランは Draft で PR を作らない。2026-11-28 14:31 UTC より後にスプリントブランチ宛てに作られた PR 188 件のうち、Draft の記録のあるものは 0 件である（要求仕様書の「今の姿」）。Draft で作る方針の見直しは要求の対象範囲の外である
 - 採らなかった案: 実装のプランに Draft で PR を作るステップを戻す（Draft の方針の見直しは要求の「含まない」にあり、この Issue で決めない）
 - 代償: 無し（手順書の記述だけを変える）
 - 根拠: Value 14「判断の理由が残り、語がそろっている」（MVV バージョン 11）
@@ -92,8 +101,8 @@ graph TD
 - **プロジェクトごとに違うもの**: 無い（設定も引数も足さない）
 - **当たるモード**: ユニットに分けて実装する工程を通るモード（`standard`・`legacy-refactor`）
 - **壊れうる箇所**: Draft を外すと、GitHub は PR のイベント `ready_for_review` を出す。このイベントで動くワークフローがあるリポジトリでは、マージの前に CI がもう 1 度走る。`ndf ci merge` はマージ先の規則が求めるチェックを GitHub に任せるので、マージがその CI を待つことがある
-- **残る食い違い**: 確定仕様 `docs/specifications/ndf-ci-only-tests.md` も `pr-draft` を書くが、その節は 10 系の実装（`supervise_lib`）の並び全体を書いており、この Issue の対象範囲（`development-workflow` の手順書）の外である。確定仕様の書き直しは別の Issue にする
-- **同じファイルを触る別の変更**: 同じスプリントのほかの Issue は `units_invoke.py`・`github_pulls.py`・`github.py`・`development-workflow/SKILL.md` を変えない
+- **残る食い違い**: 確定仕様 `docs/specifications/ndf-ci-only-tests.md` も `pr-draft` を書く。ただし、その節は 10 系の実装（`supervise_lib`）の並び全体を書いている。この Issue の対象範囲（`development-workflow` の手順書）の外である。確定仕様の書き直しは別の Issue にする
+- **同じファイルを触る別の変更**: 同じスプリントのほかの Issue は、`units_invoke.py`・`github_pulls.py`・`github.py`・`development-workflow/SKILL.md` を変えない
 
 ### 代表のリポジトリでの振る舞い
 

@@ -1,12 +1,12 @@
 # CI の待ち: マージ先と衝突した PR では、ほかのチェックが一覧にあっても「衝突」と返し、プランがマージ先をマージする経路へ進む（#4604）
 
-これまで、CI の待ちは、チェックの一覧が空のときだけ PR の衝突を確かめていたため、マージ先の側のワークフローがチェックを作るリポジトリでは、衝突した PR を「必須のチェックが無い（`missing`）」と読んで止まっていた。この設計では、衝突を確かめる監視を「チェックの一覧が空の間」から「必須のチェックが現れない間」へ広げ、一覧のチェックがすべて終わっても必須のチェックが現れないときにも PR の衝突を読む。監視は `ndf ci watch`・`ndf ci merge --required`・リリースのマージの待ちが共有する 1 つの部品なので、3 か所が同じ規則で衝突を返す。採らなかった案は「決定の記録」に、外部の調査を省いた理由は末尾にある。
+これまで、CI の待ちはチェックの一覧が空のときだけ PR の衝突を確かめていたため、マージ先の側のワークフローがチェックを作るリポジトリでは、衝突した PR を「必須のチェックが無い（`missing`）」と読んで止まっていた。この設計では、衝突を確かめる監視を「チェックの一覧が空の間」から「必須のチェックが現れない間」へ広げ、一覧のチェックがすべて終わっても必須のチェックが現れないときにも PR の衝突を読む。監視は `ndf ci watch`・`ndf ci merge --required`・リリースのマージの待ちが共有する 1 つの部品なので、3 か所が同じ規則で衝突を返す。採らなかった案は「決定の記録」に、外部の調査を省いた理由は末尾にある。
 
 ## 今の姿
 
 何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4604-requirements.md](./issue-4604-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
-CI の待ちは、読み取り（`plugins/ndf/src/ndf/adapters/ci.py` の `read`）の判定が「待つ（`pending`）」の間だけ、監視（同じファイルの `NoChecks`。`Watch.decided` に差し込む）に止めるかを聞く。判定が `missing` になると、監視に聞かずに待ちを終える。
+CI の待ちが監視（`plugins/ndf/src/ndf/adapters/ci.py` の `NoChecks`。`Watch.decided` に差し込む）に止めるかを聞くのは、読み取り（同じファイルの `read`）の判定が「待つ（`pending`）」の間だけである。判定が `missing` になると、監視に聞かずに待ちを終える。
 
 ```mermaid
 graph TD
@@ -24,7 +24,7 @@ graph TD
 | `ndf ci merge --required` | `ci_cli.py` の `_failed_checks`（同上） |
 | リリースのマージの待ち | `plugins/ndf/src/ndf/domains/release/land.py` の `_watch` |
 
-**根本原因**: 衝突した PR でも、マージ先の側で動くワークフロー（`pull_request_target`）はチェックを作る。一覧が空でないので監視は衝突を読まず、一覧のチェックがすべて終わると読み取りは `missing` と判定し、監視に聞かないまま停止理由 `precondition` を返す。#5230（ https://github.com/devbasex/ai-plugins/issues/5230 ）の直しは「一覧が空」の場合だけを監視に持たせた。
+**根本原因**: 衝突した PR でも、マージ先の側で動くワークフロー（`pull_request_target`）はチェックを作る。一覧が空でないので、監視は衝突を読まない。一覧のチェックがすべて終わると、読み取りは `missing` と判定し、監視に聞かないまま停止理由 `precondition` を返す。#5230（ https://github.com/devbasex/ai-plugins/issues/5230 ）の直しは「一覧が空」の場合だけを監視に持たせた。
 
 ## 文脈と制約
 
@@ -36,18 +36,20 @@ graph TD
 
 ## 解き方の全体像
 
-この設計では、監視の役割を「必須のチェックが現れない間の監視」に広げ、`Watch` は判定が `missing` のときも監視に聞く。監視は PR の衝突を読み、衝突なら `base_conflict`、GitHub が計算中なら決まるまで待ち、衝突していなければ今と同じ `missing` で終える。
+この設計では、監視の役割を「必須のチェックが現れない間の監視」に広げ、`Watch` は判定が `missing` のときも監視に聞く。監視は PR の衝突を読む。衝突なら `base_conflict` を返し、GitHub が計算中なら決まるまで待ち、衝突していなければ今と同じ `missing` で終える。
 
 ```mermaid
 graph TD
     A["read の判定"] -->|pending| B["NoChecks（今と同じ）"]
     A -->|missing| C["NoChecks に聞く"]
     C --> D{"PR の mergeable"}
-    D -->|false| E["base_conflict<br/>説明に衝突と現れない必須のチェック"]
+    D -->|false| E["base_conflict<br/>説明に、衝突していることと<br/>現れない必須のチェック"]
     D -->|null| F["待ちの予算の残りで PR を読み直す"]
     F --> D
     D -->|true| G["missing（今と同じ precondition）"]
 ```
+
+この設計では、次のようになる。
 
 - 監視は 3 つの呼び手が共有しているので、`ndf ci watch` だけでなく `ndf ci merge --required` とリリースのマージの待ちも、衝突した PR を衝突として返す
 - 実装のプランは、`ci`・`ci-before-review` が `base_conflict` を返すと、今のテンプレートのまま `base-sync`（設計のプランでは `base-merge`）へ進む
@@ -58,9 +60,9 @@ graph TD
 ### 決定 1: 衝突を返す規則を 3 つの待ちでそろえるため、衝突の確かめを共有の監視 `NoChecks` に持たせ、`missing` の判定でも聞く
 
 - 質問: 必須のチェックが現れないまま一覧が終わったときの衝突の確かめを、どこに置くか
-- 選んだ案: `Watch` が判定 `missing` のときも監視（`Watch.decided`）に聞くようにし、監視 `NoChecks` が PR の `mergeable` を読んで `base_conflict` を決める。`ndf ci watch` の待ちの後に別の確かめを足さない
-- 理由: 衝突の確かめは #5230 で監視に集めてあり、`ndf ci watch`・`ndf ci merge --required`・リリースのマージの待ちの 3 つが同じ監視を差し込んでいる。監視で広げれば、3 つの待ちが 1 か所の変更で同じ規則になり、`ndf ci watch` にだけ足したときに残る同じ形の止まりが残らない
-- 採らなかった案: `ndf ci watch`（`ci_cli._watch`）の待ちの後に、`missing` なら PR を読む確かめを足す（`ndf ci merge --required` とリリースのマージの待ちに同じ形の止まりが残り、衝突の確かめが監視と `_watch` の 2 か所に分かれる）
+- 選んだ案: `Watch` が、判定 `missing` のときも監視（`Watch.decided`）に聞くようにする。監視 `NoChecks` が PR の `mergeable` を読んで、`base_conflict` を決める。`ndf ci watch` の待ちの後に別の確かめを足さない
+- 理由: 衝突の確かめは #5230 で監視に集めてある。`ndf ci watch`・`ndf ci merge --required`・リリースのマージの待ちの 3 つが、同じ監視を差し込んでいる。監視で広げれば、3 つの待ちが 1 か所の変更で同じ規則になる。`ndf ci watch` にだけ足すと、ほかの 2 つの待ちに同じ形の止まりが残る。監視で広げれば、それも残らない
+- 採らなかった案: `ndf ci watch`（`ci_cli._watch`）の待ちの後に、`missing` なら PR を読む確かめを足す（`ndf ci merge --required` とリリースのマージの待ちに、同じ形の止まりが残る。衝突の確かめが監視と `_watch` の 2 か所に分かれる）
 - 採らなかった案: 待つ間の毎回の読み直しで PR の衝突を読む（衝突していない大半の PR に、読み直しのたびに API の呼び出しを足す）
 - 代償: 監視が「一覧が空の間」と「必須のチェックが現れない間」の 2 つの場面を持ち、名前（`NoChecks`）と役割がずれる。名前を変えるかは詳細設計で決める
 - 根拠: Value 7「直す場所が現象の場所と違うときは、共通の層へ寄せてから設計される」・Value 3（MVV バージョン 11）
@@ -68,7 +70,7 @@ graph TD
 ### 決定 2: 設定の誤りを衝突と取り違えないため、衝突の有無が決まらない間は `missing` と判定せずに読み直す
 
 - 質問: GitHub が衝突の有無を計算中（`mergeable` が null）のときに、どう返すか
-- 選んだ案: 待ちの予算の残りで PR を読み直し、決まれば衝突なら `base_conflict`、衝突していなければ `missing` を返す。予算の終わりまで決まらなければ `infra_wait` を返す
+- 選んだ案: 待ちの予算の残りで PR を読み直す。決まれば、衝突なら `base_conflict`、衝突していなければ `missing` を返す。予算の終わりまで決まらなければ `infra_wait` を返す
 - 理由: 計算中に `missing` を返すと、衝突した PR が今と同じく `precondition` で止まる（受け入れ条件 4）。`infra_wait` は実行し直せる停止理由で、`ndf ci watch` が成功の前に衝突の判定を待つとき（`_confirm_target`）と同じ扱いになる
 - 採らなかった案: 計算中は衝突していないとみなして `missing` を返す（push の直後やマージ先が進んだ直後は計算中が多く、衝突した PR を取りこぼす）
 - 代償: 計算中の PR では、`missing` を返すまでに PR の読み直しの分だけ時間と API の呼び出しが増える
@@ -79,7 +81,7 @@ graph TD
 - **働く範囲**: 利用先のリポジトリでも働く。マージ先の側で動くワークフロー（`pull_request_target`）を持つリポジトリで、衝突した PR の停止理由が `precondition` から `base_conflict` に変わる
 - **プロジェクトごとに違うもの**: 無い（設定も引数も足さない。一覧が空のまま待つ上限 `ci.no_checks_seconds` は今と同じく一覧が空の場面だけに使う）
 - **当たるモード**: CI の待ちを持つすべてのモード（`standard`・`light`・`legacy-refactor` など）と、リリースのマージ
-- **壊れうる箇所**: `ndf ci merge --required` の呼び手（リリースのマージ）と `land.py` の呼び手は、これまで `precondition` を受けていた場面で `base_conflict` を受ける。`base_conflict` の扱いは、どちらも一覧が空の場面（#5230）で既に持っている
+- **壊れうる箇所**: `ndf ci merge --required` の呼び手（リリースのマージ）と `land.py` の呼び手は、これまで `precondition` を受けていた場面で、`base_conflict` を受けるようになる。`base_conflict` の扱いは、どちらも一覧が空の場面（#5230）で既に持っている
 - **同じファイルを触る別の変更**: 同じスプリントの #3594 は `ci.py::latest`、#5041 は `ci_cli.py` の `_watch` と `HeadReader` を変える。この設計は `ci.py::NoChecks` と `ci.py::Watch` だけを変え、関数ごとに見て重ならない
 
 ### 代表のリポジトリでの振る舞い
@@ -114,4 +116,4 @@ graph TD
 
 ## 外部の調査
 
-省く: 既存の部品の使い方を変えずに呼ぶ場所を増やす変更（衝突の読み方は #5230 の監視と `_confirm_target` が使う REST の `mergeable` の true・false・null の 3 値のまま使い、新しい外部の判断が必要ない）
+省く: 既存の部品の使い方を変えずに呼ぶ場所を増やす変更（衝突の読み方は、#5230 の監視と `_confirm_target` が使う REST の `mergeable` の true・false・null の 3 値のまま使う。新しい外部の判断が必要ない）
