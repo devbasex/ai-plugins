@@ -861,7 +861,7 @@ def _put(repo: Path, path: str, number: int = 7, mark: str = "甲") -> None:
 
 
 def _at(repo: Path, *paths: tuple[str, str]) -> str:
-    """`paths`（パス, 印）のファイルを持つコミットを作り、起点のリモート追跡ブランチをそれに向け、作業場所はその親へ戻す。"""
+    """`paths`（パス, 内容）のファイルを持つコミットを作り、起点のリモート追跡ブランチをそれに向け、作業場所はその親へ戻す。"""
     parent = git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
     for path, mark in paths:
         _put(repo, path, mark=mark)

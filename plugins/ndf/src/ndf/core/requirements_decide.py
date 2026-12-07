@@ -128,7 +128,7 @@ def criteria_list_digest(criteria: Sequence[Criterion]) -> str:
 def _issue_of(path: str) -> Optional[int]:
     """要求仕様書のパスの番号。新しい形（`issues/<番号>/requirements.md`）と旧い形（`issues/issue-<番号>-requirements.md`）のどちらも読む。
 
-    旧い形は `current_path` で新しい形へ対応付けてから読むので、番号を複数持つ旧い名前（行き先が決まらない）は None になる。
+    旧い形は `current_path` で新しい形へ対応付けてから読むので、番号を複数持つ旧い名前（移す先が決まらない）は None になる。
     """
     current = issue_docs.current_path(path)
     numbers = issue_docs.dir_numbers(current)

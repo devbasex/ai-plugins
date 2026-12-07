@@ -131,7 +131,7 @@ class _History:
         sub = self.found.get(f"{commit}:{issue_docs.folder()}/{head}")
         if sub is None and top[0] == _TREE_MODE:
             raise RequirementsError(
-                "precondition", f"コミット {commit} の {issue_docs.folder()}/{head} を読めない。`git fetch` の後で打ち直す"
+                "precondition", f"コミット {commit} の {issue_docs.folder()}/{head} を読めない。`git fetch` の後で実行する"
             )
         return sub[1].get(tail) if sub is not None and sub[0] == "tree" else None
 
@@ -174,11 +174,14 @@ class _History:
             if self.entry(merge, new) is not None:
                 continue
             for path in (new, legacy):
-                if self.entry(merge, path) is not None:
-                    continue
-                if any(self.entry(parent, path) is not None for parent in self.parents_of(merge)):
-                    if self._undecided(merge, path, starts):
-                        raise _undecidable("3 親以上のマージは再マージの差分が出ず、消した内容を特定できない", {path: {merge: ""}})
+                if self._deleted_undecided(merge, path, starts):
+                    raise _undecidable("3 親以上のマージは再マージの差分が出ず、消した内容を特定できない", {path: {merge: ""}})
+
+    def _deleted_undecided(self, merge: str, path: str, starts: Starts) -> bool:
+        """`merge` が持たない `path` を親のどれかが持ち、消した内容を特定できないか。"""
+        if self.entry(merge, path) is not None:
+            return False
+        return any(self.entry(parent, path) is not None for parent in self.parents_of(merge)) and self._undecided(merge, path, starts)
 
     def _undecided(self, merge: str, path: str, starts: Starts) -> bool:
         """`merge` で消えた `path` が、照会を止める理由になるか。履歴の優先順位は `on_history` と同じ。"""

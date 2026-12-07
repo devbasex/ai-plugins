@@ -698,7 +698,7 @@ def move_requirements(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict
     if not docs:
         return result.result(TOOL, result.OK, "移す要求仕様書の記録が無い", items=[], metrics={**metrics, "moved": 0})
     try:
-        # 照合は新しい形へ対応付けたパスで行い、メインディレクトリの読み出しと移送先の確かめは、記録のパスのままのものも含める
+        # MVV 判定は新しい形へ対応付けたパスで行い、メインディレクトリの読み出しと移送先の確かめは、記録のパスのままのものも含める
         # （ファイルを読み書きする側は記録のパスのままなので、旧い形のパスが `committed` と `dirty` の対象から外れない）
         recorded = [d["path"] for d in docs]
         target = move_target(requirements_root(cwd), a.to, list(dict.fromkeys([*recorded, *map(issue_docs.current_path, recorded)])))

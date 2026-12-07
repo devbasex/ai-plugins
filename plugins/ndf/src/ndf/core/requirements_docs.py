@@ -137,7 +137,7 @@ def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> tuple[dic
     local = git.pinned()
     listed = _listed(local, commit, numbers)
     present = {path for _, _, path in listed}
-    chosen, warnings = _chosen(numbers, present)
+    chosen, warnings = _pick_paths(numbers, present)
     picked = [entry for entry in listed if entry[2] in chosen.values()]
     wanted = [object_id for mode, object_id, _ in picked if mode in REGULAR_MODES]
     if not wanted:
@@ -149,7 +149,7 @@ def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> tuple[dic
     return _blob_bodies(commit, picked, got), warnings
 
 
-def _chosen(numbers: Iterable[int], present: Container[str]) -> tuple[dict[int, str], list[str]]:
+def _pick_paths(numbers: Iterable[int], present: Container[str]) -> tuple[dict[int, str], list[str]]:
     """番号ごとに、`present`（そのコミットにあるパス）から `chosen_path` で採るパスと、警告の文。どちらの形も無い番号は含めない。"""
     chosen: dict[int, str] = {}
     warnings: list[str] = []
@@ -206,6 +206,22 @@ class Place(NamedTuple):
     remote: str
 
 
+def _regular_ids(listed: Sequence[tuple[str, str, str]], wanted: Iterable[int]) -> list[str]:
+    """`wanted` の番号の、`chosen_path` で採る新旧どちらかの本文のうち通常ファイルの id（`listed` にあるものだけ）。"""
+    picked = set(_pick_paths(wanted, {path for _, _, path in listed})[0].values())
+    return [object_id for mode, object_id, path in listed if mode in REGULAR_MODES and path in picked]
+
+
+def _read_ref(git: Git, ref: str, numbers: frozenset[int]) -> tuple[str, Mapping[str, bytes], Sequence[str]]:
+    """`ref` が指すコミットと、そのツリーの `numbers` の候補（本文）と注記。解決できなければ `precondition`。"""
+    with _fetch_stops():
+        at = git.commit_or_none(ref)
+    if at is None:
+        raise RequirementsError("precondition", f"{ref} をコミットへ解決できない。`git fetch` の後で実行する")
+    read, notes = tree_candidates(git, at, numbers)
+    return at, read, notes
+
+
 def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -> Lookup:
     """読み先を順にたどって番号ごとの要求仕様書を返す。見つからない番号は `missing` に入れる。
 
@@ -219,18 +235,14 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
 
     def take(candidates: Mapping[str, bytes], source: str, commit: Optional[str], noted: Sequence[str] = ()) -> None:
         # 候補の中から番号ごとに採る 1 つを `chosen_path` で決める（読み先ごとの候補の選び方を 1 つにするため）
-        chosen, notes = _chosen(left, candidates)
+        chosen, notes = _pick_paths(left, candidates)
         warnings.extend(noted or notes)
         for number, path in chosen.items():
             found[number] = parse_doc(path, candidates[path], source=source, commit=commit, repo=repo)
             left.remove(number)
 
     if ref is not None:
-        with _fetch_stops():
-            at = git.commit_or_none(ref)
-        if at is None:
-            raise RequirementsError("precondition", f"{ref} をコミットへ解決できない。`git fetch` の後で打ち直す")
-        read, notes = tree_candidates(git, at, frozenset(left))
+        at, read, notes = _read_ref(git, ref, frozenset(left))
         take(read, _TREE, at, notes)
         return Lookup(found, tuple(sorted(left)), tuple(warnings))
     take(worktree_candidates(root, frozenset(left)), _WORKTREE, None)
@@ -244,30 +256,25 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
         listed: list[tuple[str, str, str]] = []
         asked = False
 
-        def regular(wanted: Iterable[int]) -> list[str]:
-            """`wanted` の番号の、`chosen_path` で採る新旧どちらかの本文のうち通常ファイルの id（一覧にあるものだけ）。"""
-            picked = set(_chosen(wanted, {path for _, _, path in listed})[0].values())
-            return [object_id for mode, object_id, path in listed if mode in REGULAR_MODES and path in picked]
-
         def base_tree(local: Git, rest: frozenset[int]) -> list[str]:
             nonlocal asked
             asked = True
             listed.extend(_listed(local, start, pending))
-            return regular(rest)
+            return _regular_ids(listed, rest)
 
         def base_bodies(local: Git, unchosen: frozenset[int]) -> list[str]:
             nonlocal asked
             if not asked:
                 asked = True
                 listed.extend(_listed(local, start, unchosen))
-            return regular(unchosen)
+            return _regular_ids(listed, unchosen)
 
         deleted, read = requirements_history.branch_deleted_reading(git, start, pending, base_tree, base_bodies)
         for number, gone in deleted.items():
             found[number] = parse_doc(gone.path, gone.raw, source=_HISTORY, commit=gone.commit, repo=repo)
             left.discard(number)
         if left:
-            chosen, notes = _chosen(left, {path for _, _, path in listed})
+            chosen, notes = _pick_paths(left, {path for _, _, path in listed})
             picked = [entry for entry in listed if entry[2] in chosen.values()]
             take(_blob_bodies(start, picked, read), _TREE, start, notes)
     return Lookup(found, tuple(sorted(left)), tuple(warnings))

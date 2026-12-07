@@ -477,7 +477,7 @@ def test_documents_approved_in_the_new_form_are_synced_as_they_are(world, tmp_pa
 
 
 def test_a_document_approved_in_the_legacy_form_keeps_the_executable_bit_at_the_new_path(world, tmp_path):
-    # 読み元の blob とモードをそのまま反映先のパスへ置く（作業ツリーへ書き直さない）
+    # 読み元の blob とモードをそのまま反映先のパスへ置く（worktreeへ書き直さない）
     other = tmp_path / "other"
     _sh(tmp_path, "clone", "-q", "-b", "design", str(world.bare), str(other))
     (other / PLAN).chmod(0o755)

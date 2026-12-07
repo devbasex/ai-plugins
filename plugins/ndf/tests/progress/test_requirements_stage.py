@@ -989,6 +989,6 @@ def test_a_move_recorded_with_the_legacy_path_is_found_by_the_migrated_path(repo
         assert last is MoveStep.DONE and moved_to is not None
         # ほかの内容の記録は、パスが対応付いても別の移送として扱う
         assert requirements_stage._last_step(st, tid, asked, "0" * 64) == (None, None)
-    # 打ち直しは移送済みとして終わり、結果は 1 回目と変わらない
+    # 再実行は移送済みとして終わり、結果は 1 回目と変わらない
     code, again = _move(capsys, last_result, tid, wt)
     assert code == 0 and again["items"][0]["moved"] is False

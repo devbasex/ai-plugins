@@ -274,14 +274,14 @@ def _issue_listing(s: _Sync, commit: str) -> dict[str, tuple[str, str, str]]:
     return s.listings[commit]
 
 
-def _kind_of(path: str) -> Optional[str]:
+def _doc_kind(path: str) -> Optional[str]:
     """文書の名前（`KINDS` の名前の 1 つ）か None。`issue-159-telemetry.md` のような補足の資料は文書に数えない。"""
     name = posixpath.basename(path)
     return name if name in issue_docs.KINDS.values() else None
 
 
 def _documents(s: _Sync) -> list[_Doc]:
-    """承認した HEAD にある、記録の課題の単位のファイル・実装計画・要求と設計の文書の（読み元, 反映先）。
+    """承認した HEAD にある、記録の Issue のユニットのファイル・実装計画・要求と設計の文書の（読み元, 反映先）。
 
     新しい形（`issues/<番号の並び>/<名前>`）はそのまま、旧い形（`issues/issue-<番号の並び>-<名前>`）は `migrated_path` で
     新しい形へ対応付けた反映先を持つ。番号と種類ごとに `chosen_path` で 1 つを選ぶので、両方の形があれば新しい形を採る。
@@ -293,7 +293,7 @@ def _documents(s: _Sync) -> list[_Doc]:
         parts = issue_docs.legacy_parts(path)
         dest = issue_docs.migrated_path(path) if parts is not None else path
         numbers = parts[0] if parts is not None else issue_docs.dir_numbers(path)
-        if dest is not None and numbers & issues and _kind_of(dest) is not None and issue_docs.dir_numbers(dest) == numbers:
+        if dest is not None and numbers & issues and _doc_kind(dest) is not None and issue_docs.dir_numbers(dest) == numbers:
             dests[dest] = None
     found = []
     for dest in dests:
@@ -346,11 +346,11 @@ def _check_outgoing(s: _Sync, files: Sequence[_Doc], tip: str, head: str) -> Non
 
 
 def _commit(s: _Sync, files: Sequence[_Doc], local: str) -> None:
-    """承認した HEAD の中身を、対象のファイルだけのコミットにする。コミットの直後に中断した打ち直しは、コミットしない。
+    """承認した HEAD の中身を、対象のファイルだけのコミットにする。コミットの直後に中断した再実行は、コミットしない。
 
     読み元と反映先が同じパスなら、これまでと同じく `checkout` と `commit` の 2 回で反映する。旧い形で承認した文書
     （読み元と反映先が違う）が 1 つでもあれば、読み元の blob とモードをそのまま反映先のパスへ置いたコミットを、一時の索引で作る
-    （作業ツリーへ書いて `git add` すると、パスごとの clean フィルターで本文が変わり、承認したモードも入らないため）。
+    （worktreeへ書いて `git add` すると、パスごとの clean フィルターで本文が変わり、承認したモードも入らないため）。
     """
     if _differing(s, local, files):
         if any(doc.source != doc.dest for doc in files):
@@ -365,7 +365,7 @@ def _commit(s: _Sync, files: Sequence[_Doc], local: str) -> None:
 def _commit_moved(s: _Sync, files: Sequence[_Doc]) -> None:
     """読み元の blob とモードを反映先のパスへ置いたコミットを、一時の索引で作り、手元のブランチを進める。
 
-    違う文書だけを置き、利用者の索引と作業ツリーは対象のパス以外へ触れない。旧いパスが手元にあれば同じコミットで消す。
+    違う文書だけを置き、利用者の索引とworktreeは対象のパス以外へ触れない。旧いパスが手元にあれば同じコミットで消す。
     """
     approved = _issue_listing(s, s.head)
     entries = []
@@ -376,14 +376,15 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc]) -> None:
         entries.append(f"{mode} {oid}\t{doc.dest}\n")
     head = s.git.rev_parse("HEAD")
     with tempfile.TemporaryDirectory() as tmp:
-        scratch = dataclasses.replace(s.git, env={**(s.git.env or {}), "GIT_INDEX_FILE": str(Path(tmp) / "index")})
+        base_env = {} if s.git.env is None else s.git.env
+        scratch = dataclasses.replace(s.git, env={**base_env, "GIT_INDEX_FILE": str(Path(tmp) / "index")})
         # 環境変数を渡せるのは `run_bytes` の起動だけ（`run` は渡さず、利用者の索引を読み書きしてしまう）
         scratch.run_bytes("read-tree", head)
         scratch.run_bytes("update-index", "--add", "--index-info", stdin="".join(entries).encode("utf-8"))
         tree = scratch.run_bytes("write-tree").decode().strip()
     new = s.git.run("commit-tree", tree, "-p", head, "-m", _COMMIT_MESSAGE.format(head=s.head)).strip()
     s.git.run("update-ref", "-m", "承認した文書を反映する", "HEAD", new, head)
-    # 利用者の索引と作業ツリーは、対象のパスだけを新しいコミットの中身にそろえる
+    # 利用者の索引とworktreeは、対象のパスだけを新しいコミットの中身にそろえる
     dests = [doc.dest for doc in files]
     s.git.run_bytes("update-index", "--add", "--index-info", stdin="".join(entries).encode("utf-8"))
     s.git.run("checkout-index", "-q", "-f", "--", *dests)

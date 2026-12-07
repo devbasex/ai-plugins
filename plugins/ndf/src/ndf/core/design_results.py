@@ -142,7 +142,7 @@ def _numbers_of(path: str) -> frozenset[int]:
     return parts[0] if parts else issue_docs.dir_numbers(path)
 
 
-def _chosen(tree: units_files.Tree, groups: Iterable[frozenset[int]], kind: str) -> dict[frozenset[int], str]:
+def _chosen_docs(tree: units_files.Tree, groups: Iterable[frozenset[int]], kind: str) -> dict[frozenset[int], str]:
     """番号の並びごとに、新しい形と旧い形の候補をまとめて読み、`chosen_path` で採る文書のパスを返す。どちらも無い並びは含めない。
 
     過去のコミットの設計の文書は書き換えないので、移行の前のコミットは旧い形だけ、後は新しい形、衝突で旧い形を残した
@@ -156,7 +156,7 @@ def _chosen(tree: units_files.Tree, groups: Iterable[frozenset[int]], kind: str)
 
 
 def _groups(names: Sequence[str], issues: Iterable[int], kind: str) -> set[frozenset[int]]:
-    """`names`（`issues/` の項目）のうち、課題のどれかを名前の番号に持つ、`kind` の文書の番号の並び。
+    """`names`（`issues/` の項目）のうち、Issue のどれかを名前の番号に持つ、`kind` の文書の番号の並び。
 
     旧い形は名前（`issue-<並び>-<kind>`）、新しい形は Issue のディレクトリ（`issues/<並び>/`）と、その中の文書の名前から読む。
     """
@@ -178,7 +178,7 @@ def _groups(names: Sequence[str], issues: Iterable[int], kind: str) -> set[froze
 
 def _results_documents(tree: units_files.Tree, issues: Sequence[int], names: Sequence[str]) -> dict[int, tuple[str, str]]:
     """課題ごとの、「設計の結果」の表にその課題の記載がある設計書の（パス, 本文）。当たる文書が 1 つでなければ `_Missing`。"""
-    chosen = _chosen(tree, _groups(names, issues, DESIGN_FILE), DESIGN_FILE)
+    chosen = _chosen_docs(tree, _groups(names, issues, DESIGN_FILE), DESIGN_FILE)
     texts = tree.read_all(sorted(chosen.values()))
     tables = {path: inputs_decide.design_handlings(text) for path, text in texts.items() if text is not None}
     out: dict[int, tuple[str, str]] = {}
@@ -203,7 +203,7 @@ def _detail_files(
     }
     # 詳細設計は設計書と同じ番号の並びの文書（設計書のパスの形は問わない）
     by_numbers = {_numbers_of(path): issues for path, (_, issues) in documents.items()}
-    chosen = _chosen(tree, by_numbers, DETAIL_FILE)
+    chosen = _chosen_docs(tree, by_numbers, DETAIL_FILE)
     found = {path: by_numbers[numbers] for numbers, path in chosen.items()}
     extra: list[str] = []
     for path, text in tree.read_all(list(found)).items():
