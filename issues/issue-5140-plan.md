@@ -1,0 +1,157 @@
+# 工程「要求と受け入れ条件」: まとめ用の Issue の要求仕様書 1 本で完了し、同じスプリントのまま先へ進める実装計画（#5140）
+
+受け入れ条件のハッシュ値: #5140=94c8a78d19bb
+
+## 関連リンク
+
+- 要求仕様: [issue-5140-requirements.md](./issue-5140-requirements.md)
+- 設計書: [issue-5140-design.md](./issue-5140-design.md)、詳細設計書: [issue-5140-design-detail.md](./issue-5140-design-detail.md)
+- モード: standard（スプリントの入力の値。課題が 2 件のスプリントなので、実装計画は省けない）
+
+## 修正対象
+
+詳細設計書の「モジュールマップ」と、構成要素ごとの関数の仕様から引き写した。テストと文書のファイルは設計書の「設計の結果」の触るファイルから引き写した。
+
+| ファイル | 変える中身 |
+| --- | --- |
+| `plugins/ndf/src/ndf/progress/repo_guard.py`（新設） | `repo_id`・`_without_userinfo`・`machine_repo` を移し、所属の照合 `ensure_same_repo` と定数 `GUARDED` を置く |
+| `plugins/ndf/src/ndf/progress/command.py` | `repo_id` を `repo_guard` から読み直す。`with_store` が照合を呼ぶ。`_prepare_new`・`_cmd_new`・`_cmd_toggle` が置き換え・照会の停止・有効に戻すときの値を扱う |
+| `plugins/ndf/src/ndf/progress/recover.py` | `machine_repo` を `repo_guard` から読み直す |
+| `plugins/ndf/src/ndf/core/issue_docs.py` | 本文の 1 行目からまとめた番号を読む `merged_issues` を足す |
+| `plugins/ndf/src/ndf/adapters/github_authors.py`（新設） | 番号の一覧について、Issue か・本文・作成者・編集した人を 1 回の照会で読む |
+| `plugins/ndf/src/ndf/progress/requirements_group.py`（新設） | スプリントの番号と出力のパスから、受ける番号・まとめの対応・誤りを決める |
+| `plugins/ndf/src/ndf/progress/requirements_wait.py`（新設） | 照会の待ちの記録を作り、読んで、再開してよいかを決める |
+| `plugins/ndf/src/ndf/progress/requirements_stage.py` | 出力の検査をまとめの解決へ差し替え、置き換えとまとめの対応を事象に載せる。移送を要求の工程の回に結び付ける |
+| `plugins/ndf/src/ndf/progress/reopening.py` | 開き直しと有効に戻すときに番号を戻す。`keep` の比較 |
+| `plugins/ndf/src/ndf/progress/run.py` | `_finish_stage`・`advance`・`wait` から、要求の工程の終わりと待ちの判定を呼ぶ |
+| `plugins/ndf/src/ndf/progress/gate/finishing.py` | `finish`・`check` の打ち直し・待ち・開き直しの扱い |
+| `plugins/ndf/src/ndf/progress/plan/touches.py` | 設計書を探す番号をスプリントの文脈から取る |
+| `plugins/ndf/contracts/workflow/context.schema.json` | `issues` の説明に書き込み元を足す |
+| テスト | `tests/progress/test_requirements_stage.py`・`test_requirements_group.py`（新設）・`test_requirements_wait.py`（新設）・`test_repo_guard.py`（新設）・`tests/adapters/test_github_authors.py`（新設） |
+| 手順書と確定仕様 | `skills/requirements-design/SKILL.md`・`skills/progress-tracking/SKILL.md`・`skills/issue-plan-strategy/references/parallel-plan.md`・`docs/specifications/ndf-requirements-doc-as-source.md` |
+
+## タスク分解
+
+分け方と順番の理由:
+
+- 行数の上限（1 ファイル 1000 行）に近い `command.py`（985 行）に、照会の停止と有効に戻す扱いを足す。足す前に、詳細設計書が決めたリポジトリの識別の移設を、振る舞いを変えない準備のリファクタリングとして最初に行う（Task 1）。移設でできた余地に後のタスクが積む
+- 種類が機能追加なので、次に今の振る舞いを縛る退行テストを置く（Task 2）。まとめないスプリントで、出力の検査が GitHub を読まず、受ける出力と断る理由が変わらないこと（受け入れ条件 10）を、検査を差し替える前に固定する
+- 依存の向き（詳細設計書の「依存の向き」）に沿って、下の層から作る。1 行目の形と照会（Task 4）→ まとめの解決（Task 5）→ 出力の検査の差し替え（Task 6）の順で、各タスクは前のタスクの関数を呼ぶ
+- 照会の待ち（Task 7）・移送（Task 9）・開き直し（Task 8）は、どれも Task 6 が置く工程の回（`stage_epoch`）と有効な完了（`effective_completion`）を使うので、Task 6 の後に置く
+- 所属の照合（Task 3）は、ほかのタスクの関数を使わず、移設した `repo_id` だけを使うので、Task 1 の直後に置く
+- 手順書と確定仕様（Task 10）は、振る舞いがそろってから書く
+
+### Task 1: リポジトリの識別を `repo_guard.py` へ移す（準備のリファクタリング）
+
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/repo_guard.py`（新設）、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/recover.py`
+- **変更内容:** `command.repo_id`・`command._without_userinfo`・`recover.machine_repo` の本体を `repo_guard.py` へ移し、元の場所は同じ名前で読み直すだけにする。今の呼び出し（それぞれ 7 か所）は変えない
+- **満たす受け入れ条件:** 無し（振る舞いを変えない）
+- **進め方:** テストを変えずに移し、既存のテストの差分が 0 件で通ることを確かめる
+
+### Task 2: まとめないスプリントの出力の検査を縛る退行テスト
+
+- **対象ファイル:** `plugins/ndf/tests/progress/test_requirements_stage.py`
+- **変更内容:** 出力がスプリントの Issue のパスだけのとき GitHub を読まないこと、欠けたパスと余分なパスを今の理由で断ることを確かめるテストを足す
+- **満たす受け入れ条件:** 10
+- **進め方:** 今のコードで通るテストを書く。Task 6 の差し替えの後も通り続けることで退行を拾う
+
+### Task 3: 所属の照合を DB を開く共通の入口に置く
+
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/repo_guard.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/tests/progress/test_repo_guard.py`（新設）
+- **変更内容:** `ensure_same_repo` と `GUARDED` を置き、`with_store` が `next`・`work`・`finish`・`check`・`move-requirements` の前に照合を呼ぶ。記録に `repo` が無いステートマシンは通す
+- **満たす受け入れ条件:** 無し（設計書の「処理の流れ」の所属の照合）
+- **進め方:** 違うリポジトリで 5 つの入口が本文とファイルを読む前に断るテストを書いて落とす → 照合を足して通す → 整理
+
+### Task 4: まとめの 1 行目の形と、Issue の書き手の照会
+
+- **対象ファイル:** `plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/adapters/github_authors.py`（新設）、`plugins/ndf/tests/adapters/test_github_authors.py`（新設）、`plugins/ndf/tests/core/test_issue_docs.py`
+- **変更内容:** `merged_issues` が本文の 1 行目 `まとめ: #A #B` を読む。`read_authors` が番号の一覧について、Issue か Pull Request か・本文・作成者・編集した人と編集の履歴の件数を `GitHub.aliased` の 1 回で読む。`merged_issues` の単体テストは、設計の結果の表に無い既存の `plugins/ndf/tests/core/test_issue_docs.py` に足す（`issue_docs.py` の既存のテストがここにあるため）
+- **満たす受け入れ条件:** 12
+- **進め方:** 1 行目でない行・コードの囲みの中を読まないこと、Pull Request の番号を Issue と扱わないこと、履歴が途中までしか返らない応答を見分けることのテストを書いて落とす → 実装 → 整理
+
+### Task 5: まとめの解決
+
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/requirements_group.py`（新設）、`plugins/ndf/tests/progress/test_requirements_group.py`（新設）
+- **変更内容:** `resolve` が、スプリントの番号と出力のパスから、受ける番号・まとめの対応・誤り（覆わない番号・スプリントの外の番号・重なり・信用できない書き手）を決める。照会の停止は `LookupStopped` で返す
+- **満たす受け入れ条件:** 3、4、5、11
+- **進め方:** 詳細設計書の「まとめの解決」の分岐の条件と結果の表から 1 行ずつテストを書いて落とす → 実装 → 整理
+
+### Task 6: 出力の検査をまとめの解決へ差し替え、スプリントの番号を置き換える
+
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/tests/progress/test_requirements_stage.py`
+- **変更内容:** `checked_output`・`converted`・`recorded_docs`・`finish_requirements` がまとめの解決を使い、置き換えとまとめの対応を終了と同じ書き込みに載せる。渡された `issues`・`merged` を外す。`stage_epoch`・`end_of_stage`・`effective_completion`・`replayed_finish` を置き、`_finish_stage`・`_finish_refusal`・`_cmd_finish` から呼ぶ。完了済みの工程への違う出力を断る
+- **満たす受け入れ条件:** 1、2、3、4、5、8、9、11、12
+- **進め方:** C の 1 本・C と D の 2 本で完了し文脈の `issues` が置き換わるテストを書いて落とす → 実装 → Task 2 の退行テストが通り続けることを確かめる → 整理
+
+### Task 7: 照会の待ちと再開
+
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/requirements_wait.py`（新設）、`plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/tests/progress/test_requirements_wait.py`（新設）
+- **変更内容:** GitHub に届かないとき工程を失敗にせず、待ちの記録を書く。`next` は作業のプロセスを起こす前に待ちを判定し、時刻の後は照会だけをやり直す。`wait`・`check`・`finish`・`new` の待ちの扱いと、やり直しの上限・待つ間の直しの検出を足す
+- **満たす受け入れ条件:** 6、10
+- **進め方:** 設計書のテスト設計の「やり直しの上限」「`finish`・`check` の待ち」「最初の停止を伝える」「待つ間の直し」「待ちの書き直しの競合」の行からテストを書いて落とす → 実装 → 整理
+
+### Task 8: 開き直しと有効に戻すときに番号を戻す
+
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/reopening.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/tests/progress/test_requirements_stage.py`
+- **変更内容:** 要求の工程を開き直すときと `enable` で有効に戻すとき、起点の番号から設計承認ゲートで外した番号を引いた `issues` を同じ書き込みで追記する。`--carry` で起点と `merged` を写す。`keep` で開き直した工程の対象を比べ、変われば後の工程を開き直して承認を取り消す。打ち直しは何も書かずに成功にする
+- **満たす受け入れ条件:** 13
+- **進め方:** 設計書のテスト設計の「開き直し」「有効に戻す」「`--carry` の開き直し」「`--later keep`」「閉じる対象（完了し直し）」の行からテストを書いて落とす → 実装 → 整理
+
+### Task 9: 移送を要求の工程の回に結び付け、設計書を探す番号を文脈から取る
+
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/tests/progress/test_requirements_stage.py`、`plugins/ndf/tests/progress/test_plan_touches.py`
+- **変更内容:** 移送の記録に有効な完了の番号を載せ、同じ回の記録だけを読み、退避の前に排他の内側で読み直す。`_design_from_merge` が設計書を探す番号を文脈の `issues` から取る。`touches.py` のテストは、設計の結果の表に無い既存の `plugins/ndf/tests/progress/test_plan_touches.py` に足す（設計書の「未確認のまま残ること」で実装に任せた保存先で、`touches.py` の既存のテストがここにあるため）
+- **満たす受け入れ条件:** 7、8
+- **進め方:** C の要求仕様書を移すテストと、C の番号で設計書を読むテストを書いて落とす → 実装 → 整理
+
+### Task 10: 手順書と確定仕様
+
+- **対象ファイル:** `plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`docs/specifications/ndf-requirements-doc-as-source.md`
+- **変更内容:** 要求の工程の中でまとめた場合は conductor の手当てが必要ないこと、1 行目にはスプリントの Issue だけを挙げること、開き直した要求の工程の中では完了を確かめるまで C の本文と状態を変えないこと、前回の作業場所の C の要求仕様書を消す順序、閉じる手順が記録したまとめの対応だけを読むことを書く
+- **満たす受け入れ条件:** 9、13
+- **進め方:** テスト駆動にしない（文書の変更で、文言を照合するテストは書かない決まり）。書いた手順のコマンドを打って結果を確かめる
+
+## レビューの単位
+
+分け方の理由: 見込みの差分は合わせて 3,300 行ほどで、上限の 1,000 行を超えるので、詳細設計書の依存の向きで 6 つに分けた。どの単位も前の単位の上で単独でテストが通る。所属の照合は準備のリファクタリングと同じファイルを触り、ほかの単位の関数を使わないので、準備と束ねて最初に流す。手順書と確定仕様は、記述が開き直しの振る舞いに最も依存するので、開き直しの単位に束ねる。照会の待ちと移送は、触るファイルと関数が重ならないので並列に流れる。目安の 400 行を超える単位が 4 つ（まとめの解決 800 行・出力の検査と番号の置き換え 710 行・照会の待ち 600 行・開き直しと手順書 750 行）あるが、どれも上限の 1,000 行に収まる。`render` の分け方の案のとおりにタスクごとに分けると、直列に流す単位が 5 段から 8 段に増え、単位ごとの PR と cross-review の回もそれだけ増える。束ねた 2 つのタスクは、片方が作る関数をもう片方が最初に使う組（照会とまとめの解決、退行テストと検査の差し替え）か、振る舞いとその手順書の組なので、1 回のレビューで合わせて読める。
+
+| 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 準備と所属の照合 | Task 1・3 | 無し | 320 | 1 | 無し | 2 |  |
+| まとめの解決 | Task 4・5 | 5140:3・5140:4・5140:5・5140:11・5140:12 | 800 | 2 | 準備と所属の照合（準備のリファクタリングを先に流す） | 3 |  |
+| 出力の検査と番号の置き換え | Task 2・6 | 5140:1・5140:2・5140:3・5140:4・5140:5・5140:8・5140:9・5140:10・5140:11・5140:12 | 710 | 3 | まとめの解決（出力の検査がまとめの解決（resolve）を呼ぶ） | 4 |  |
+| 照会の待ち | Task 7 | 5140:6・5140:10 | 600 | 4 | 出力の検査と番号の置き換え（待ちの記録が工程の回（stage_epoch）を使い、end_of_stage・_finish_stage・_cmd_finish を同じ関数で変える）、準備と所属の照合（command.py の _cmd_new に足す行が、移設でできた余地を使う） | 5 |  |
+| 移送と設計書を探す番号 | Task 9 | 5140:7・5140:8 | 300 | 4 | 出力の検査と番号の置き換え（移送が有効な完了（effective_completion）を使い、同じテストのファイルを触る） | 6 |  |
+| 開き直しと手順書 | Task 8・10 | 5140:9・5140:13 | 750 | 5 | 照会の待ち（gate/finishing.py の _cmd_finish を同じ関数で変える）、移送と設計書を探す番号（開き直しの後の移送のテストが移送の回の結び付けを使い、同じテストのファイルを触る） | 7 |  |
+
+## 並列と直列
+
+| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
+| --- | --- | --- | --- |
+| 1 | 準備と所属の照合 | 準備と所属の照合: 要求仕様書のパスの一覧を必須の出力にする（#4974） | 無し |
+| 2 | まとめの解決 | まとめの解決: 要求仕様書のパスの一覧を必須の出力にする（#4974） | 準備と所属の照合 → まとめの解決: 準備のリファクタリングを先に流す |
+| 3 | 出力の検査と番号の置き換え | 出力の検査と番号の置き換え: 要求仕様書のパスの一覧を必須の出力にする（#4974） | まとめの解決 → 出力の検査と番号の置き換え: 出力の検査がまとめの解決（resolve）を呼ぶ |
+| 4 | 照会の待ち、移送と設計書を探す番号 | 照会の待ち: 要求仕様書のパスの一覧を必須の出力にする（#4974）、移送と設計書を探す番号<br>移送と設計書を探す番号: 要求仕様書のパスの一覧を必須の出力にする（#4974）、照会の待ち | 出力の検査と番号の置き換え → 照会の待ち: 待ちの記録が工程の回（stage_epoch）を使い、end_of_stage・_finish_stage・_cmd_finish を同じ関数で変える<br>準備と所属の照合 → 照会の待ち: command.py の _cmd_new に足す行が、移設でできた余地を使う<br>出力の検査と番号の置き換え → 移送と設計書を探す番号: 移送が有効な完了（effective_completion）を使い、同じテストのファイルを触る |
+| 5 | 開き直しと手順書 | 開き直しと手順書: 要求仕様書のパスの一覧を必須の出力にする（#4974） | 照会の待ち → 開き直しと手順書: gate/finishing.py の _cmd_finish を同じ関数で変える<br>移送と設計書を探す番号 → 開き直しと手順書: 開き直しの後の移送のテストが移送の回の結び付けを使い、同じテストのファイルを触る |
+
+## リファクタリングの時機
+
+| 時機 | 対象 | 理由 |
+| --- | --- | --- |
+| 実装の前（準備のリファクタリング） | `command.repo_id`・`command._without_userinfo`・`recover.machine_repo` を `progress/repo_guard.py` へ移す（Task 1） | `command.py` は 985 行で、上限の 1000 行まで 15 行しか無い。照会の停止（Task 7）と有効に戻す扱い（Task 8）を足すと超える。移設で約 20 行の余地ができ、あわせて照合が `command.py` を読む循環を避けられる（詳細設計書の「分け方の理由」）。触るファイルの行数は `run.py` 1000・`command.py` 985・`plan/touches.py` 872・`requirements_stage.py` 720・`gate/finishing.py` 706・`recover.py` 677・`reopening.py` 173。同じファイルを触るタスクの割合は `requirements_stage.py` が 10 タスク中 3、`gate/finishing.py` が 3、`command.py` が 4。覆うテストは `test_requirements_stage.py` の 64 件 |
+| 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
+| スプリントの終わり（cross-refactoring） | `progress/requirements_stage.py` と `progress/gate/finishing.py` の `_cmd_finish`。あわせて、要求仕様書のパスの一覧を工程の終わりで変換する扱い（`requirements_stage.converted` と、#4974 が置く `contracts/internal.py` の `CONVERTED_AT_END`） | `requirements_stage.py` は 3 つの単位（出力の検査・照会の待ち・移送）が足し、720 行から上限の 1000 行に近づく。`_cmd_finish` は 3 つの単位（出力の検査・照会の待ち・開き直し）が分岐を足す。工程の終わりの変換は 2 つの課題が別々の場所で変える |
+
+## リスクと対処
+
+| リスク | 対処 |
+| --- | --- |
+| `run.py` は 1000 行ちょうどで、Task 6・7 が呼び出しを足すと上限を超える | 処理は `requirements_stage.py`・`requirements_wait.py` に置き、`run.py` には呼び出しだけを足す。足した行数は、詳細設計書のとおりほかの行を移して埋める |
+| `test_requirements_stage.py` は 972 行で、Task 2・6・8・9 のテストを足すと 1000 行を超える | 行数の上限に当たったら、足すテストを主題ごとの新しいテストのファイルへ分け、そのタスクの変更内容に分けた理由を書く |
+| 照会の待ちの状態の形は、`run.py` の行数の中で実装で決める（設計書の「未確認のまま残ること」） | Task 7 の中で決め、持つ値と `next`・`wait`・`finish`・`check` の扱いは設計書のとおりにする |
+
+## 完了の定義
+
+- [ ] 受け入れ条件（1〜13）をすべて満たし、条件ごとに確かめ方と結果が対応している
+- [ ] 範囲のテスト（`tests/progress/test_requirements_stage.py`・`test_requirements_group.py`・`test_requirements_wait.py`・`test_repo_guard.py`・`tests/adapters/test_github_authors.py`・`tests/core/test_issue_docs.py`・`tests/progress/test_plan_touches.py`）が通る
+- [ ] 実装の確かめの段階（`quality-gates`）の証跡がそろっている
