@@ -14,7 +14,8 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/adapters/github_merge.py` | 保護の判定の純粋な関数（`Guard`・`Pin`・`RequiredCheck`・`Required`・`CheckResult`・`guarded_verify_query`・`pin_of`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`・`review_verdict`・`state_verdict`・`protection_stop`）を足し、`MergeExpect`・`MergeRoute` に欄を足す |
+| `plugins/ndf/src/ndf/adapters/github_merge.py` | 保護の判定の純粋な関数（`Guard`・`Pin`・`RequiredCheck`・`Required`・`CheckResult`・`guarded_verify_query`・`pin_of`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`・`review_verdict`・`state_verdict`・`protection_stop`）を足し、`MergeExpect`・`MergeRoute`・`MergeOutcome` に欄を足す |
+| `plugins/ndf/src/ndf/domains/release/merge_rejudge.py` | `Rejudge.reading` を足す |
 | `plugins/ndf/src/ndf/adapters/github.py` | `GitHub._merge_with`・`GitHub.merge` を変え、`_guarded_read`・`_guarded_check`・`_queue_refusal` を足す |
 | `plugins/ndf/src/ndf/adapters/github_queue.py` | `MergedBasis`・`merged_basis` を足し、`pre_merge_commit` の中身を `merged_basis` へ移す。`send_guarded` が確かめの関数を受け取れるようにする |
 | `plugins/ndf/src/ndf/ci_queue_merged.py` | 通常のマージの記録（`PlainBinding`・`PlainSend`・`PlainCheck`・`PlainRecords`・`render_send`・`render_check`・`plain_records`・`reusable_send`・`pick_check`・`pick_send`）と突き合わせ（`PlainFound`・`config_drift_at`・`stale_base_of`・`rejection_ids`・`plain_warnings`・`plain_result`・`plain_reconcile`・`plain_unreconciled`）を足し、`config_drift` を `config_drift_at` を呼ぶ形に変える |
@@ -53,10 +54,10 @@
 
 ### Task 4: 印のある送り方で、送る直前に保護を照らしてから送る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/github.py`（`GitHub._merge_with`・`GitHub.merge`・`GitHub._guarded_read`・`GitHub._guarded_check`・`GitHub._queue_refusal`）、`plugins/ndf/src/ndf/adapters/github_merge.py`（`MergeExpect`・`MergeRoute`）、`plugins/ndf/src/ndf/adapters/github_queue.py`（`send_guarded`）、`plugins/ndf/tests/adapters/test_ci_cli_target.py`
-- **変更内容:** `MergeExpect.guard` があるときだけ、方式を `guard.commit` に決め、`record_send` を呼んでから `github_queue.send_guarded` で送る。書き込みの順番を取った後の確かめ（`_guarded_check`）が、`_guarded_read`（ページを先頭の `Pin` に固定して読む）→ `verify` → `protection_stop` を照らす。通ったときだけ、同じ順番の中でマージの要求を 1 回、クライアントの再試行なしで打つ。結果の分からない失敗（5xx・届かない）の後は PR を読み、マージされていなければ確かめからやり直す。必須の `--method` が `guard.commit` と違えば、記録を書く前に止める。照会の誤りでは、部分応答から版の本文だけを読み、キューにある PR を外さない（`verified_or_leave` を使わない）。405 では、キューへ切り替えずに `_queue_refusal` を返す。`guard` の無い送り方の照会と切り替えは変えない
+- **対象ファイル:** `plugins/ndf/src/ndf/adapters/github.py`（`GitHub._merge_with`・`GitHub.merge`・`GitHub._guarded_read`・`GitHub._guarded_check`・`GitHub._queue_refusal`）、`plugins/ndf/src/ndf/adapters/github_merge.py`（`MergeExpect`・`MergeRoute`）、`plugins/ndf/src/ndf/adapters/github_queue.py`（`send_guarded`）、`plugins/ndf/src/ndf/domains/release/merge_rejudge.py`（`Rejudge.reading`）、`plugins/ndf/tests/adapters/test_ci_cli_target.py`
+- **変更内容:** `MergeExpect.guard` があるときだけ、方式を `guard.commit` に決め、`record_send` を呼んでから `github_queue.send_guarded` で送る。書き込みの順番を取った後の確かめ（`_guarded_check`）が、`_guarded_read`（ページを先頭の `Pin` に固定して読む）→ `verify` → `protection_stop` を照らす。通ったときだけ、同じ順番の中でマージの要求を 1 回、クライアントの再試行なしで打つ。確かめは、保護の判定の前に照会の `merged`・`mergeCommit` でマージ済みを判定し、承認したマージ先と head でマージ済みなら送らずに `already` の成功を返す。承認の再検査（`Rejudge`）は `Rejudge.reading` で送り直さない接続に差し替え、試行ごとにコメント一覧を読み直す。結果の分からない失敗（5xx・届かない）の後は `merged_onto` で PR を読み、承認したマージ先と head でマージされていれば成功、別のマージ先か head でマージされていれば `refused`、マージされていなければ確かめからやり直す。必須の `--method` が `guard.commit` と違えば、記録を書く前に止める。照会の誤りでは、部分応答から版の本文だけを読み、キューにある PR を外さない（`verified_or_leave` を使わない）。405 では、キューへ切り替えずに `_queue_refusal` を返す。`guard` の無い送り方の照会と切り替えは変えない
 - **満たす受け入れ条件:** 4、5、11
-- **進め方:** GitHub の代役で、テスト設計の「ページの結び付け」「規則の読み直し」「I1（決定 4）」「I1（決定 5）」「I2」「9（決定 6）」の行を先に書き、実装する。あわせて次の失敗時のテストを先に書く。マージの要求が 5xx を返し、その後に承認が取り消される場合は、送り直しの前の確かめが止め、要求は 1 回だけになる。5xx でも実はマージ済みの場合は、送り直さずに成功で返る。足した保護の項目だけが誤りを返し、部分応答で PR がキューにある場合は、`unknown` で止まり、キューから外す要求を送らない。必須の `--method` が `guard.commit` と違う場合は、記録もマージの要求も無い。`guard` を付けて `GitHub.merge` を直接呼ぶ形で確かめ、`ndf ci merge` からの経路は Task 7 で確かめる
+- **進め方:** GitHub の代役で、テスト設計の「ページの結び付け」「規則の読み直し」「I1（決定 4）」「I1（決定 5）」「I2」「9（決定 6）」の行を先に書き、実装する。あわせて次の失敗時のテストを先に書く。マージの要求が 5xx を返し、その後に承認が取り消される場合は、送り直しの前の確かめが止め、要求は 1 回だけになる。5xx でも実はマージ済みの場合は、送り直さずに成功で返る。足した保護の項目だけが誤りを返し、部分応答で PR がキューにある場合は、`unknown` で止まり、キューから外す要求を送らない。必須の `--method` が `guard.commit` と違う場合は、記録もマージの要求も無い。5xx の後に別のマージ先か別の head でマージされていた場合は、成功にせず `refused` になる。初回の承認検査の後に承認が取り消された場合は、順番の中の再検査が止める。順番の中の照会でマージ済みなら、送らず `already` の成功になる。`guard` を付けて `GitHub.merge` を直接呼ぶ形で確かめ、`ndf ci merge` からの経路は Task 7 で確かめる
 
 ### Task 5: マージの後の突き合わせの部品を足す
 
@@ -77,14 +78,14 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_plan.py`（`Plan`・`method_check`・`plain_merge`・`UNENFORCEABLE`）、`plugins/ndf/src/ndf/ci_cli.py`（`_send_merge`・`_approval_of`・`_Reading`・`_Reading.expect`）、`plugins/ndf/tests/adapters/test_ci_cli_target.py`
 - **変更内容:** `method_check` は、`--presentation`・`--approval`・`--approved-config` の 3 つがそろった `direct` と規則のある `strict` で、`rule_refusal` を通した後に `Plan(bound=True, ...)` を返す。`--approved-config` だけの呼び出しと、設定の方式と違う必須の `--method` は `refused` で止める。`_send_merge` はそれを `plain_merge` へ渡す。`plain_merge` は、`_approval_of` が読んだコメントの一覧（`_Reading.seen`）から送信の記録を探し、`record_send` で渡して `plan.commit` の方式で送る。成功したらコメントを読み直して突き合わせ、記録を書く。Task 1 の xfail を外す
 - **満たす受け入れ条件:** 1、2、3、4、6、9
-- **進め方:** テスト設計の「1」「2」「3」「4・I1」「6」「2・11（決定 6）」「9」の行を `ndf ci merge` から通すテストで先に書き、実装する。次のテストも先に書く。`--approved-config` だけの `direct` で `refused` になり、記録もマージの要求も無い。送る前のコメントの読み取りが承認の照らし合わせの 1 回だけである。最後の照会の後・マージの時刻より前に書かれた却下で `approval_revoked: true` になる。同じ承認の 2 実行を重ねると、送信の記録は 2 件、マージの要求は 1 回になる。承認の値の無い呼び出し・`merge-queue`・規則の無い `strict` の既存のテストが通ることを確かめる
+- **進め方:** テスト設計の「1」「2」「3」「4・I1」「6」「2・11（決定 6）」「9」の行を `ndf ci merge` から通すテストで先に書き、実装する。次のテストも先に書く。`--approved-config` だけの `direct` で `refused` になり、記録もマージの要求も無い。コメントの読み取りは、初回の承認検査で 1 回、送る直前の再検査で試行ごとに 1 回、マージの後に 1 回で、送信の記録の検索のために読み直さない。後から順番を取った同時実行が `already` を受けたら、突き合わせの記録を書かずに打ち直しと同じ結果を返す。最後の照会の後・マージの時刻より前に書かれた却下で `approval_revoked: true` になる。同じ承認の 2 実行を重ねると、送信の記録は 2 件、マージの要求は 1 回になる。承認の値の無い呼び出し・`merge-queue`・規則の無い `strict` の既存のテストが通ることを確かめる
 
 ### Task 8: マージ済みの PR への打ち直しで、記録から結果を返す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_plan.py`（`reconcile_merged`）、`plugins/ndf/src/ndf/ci_queue_merged.py`（`plain_reconcile`・`plain_unreconciled`）、`plugins/ndf/tests/adapters/test_ci_cli_queue_merged.py`
 - **変更内容:** キューの記録が無いとき、同じコメントの一覧から通常のマージの記録を探す。突き合わせの記録は、時刻なしでマージのコミットと照合し（`pick_check`）、あればその値を返す。無ければ、送信の記録があるときだけ `merged_basis` を 1 回読み、その応答のマージの時刻で送信の記録を選ぶ（`pick_send`）。同じ応答の適用前のコミットを判定し直しに使い、履歴を読み直さない。承認側の値は引数から取り、PR の今の値から組まない。コメントか実行アカウントを読めない（経路を決める前）ときは、今の `_unreconciled` の結果のまま返す。通常のマージの記録が見つかった後に承認した設定を読めないときだけ、`plain_unreconciled` で 4 項目の `unknown` を返す
 - **満たす受け入れ条件:** 8、9
-- **進め方:** テスト設計の「8」と「9」の打ち直しの行を先に書き、実装する。マージの後に書かれた送信の記録しか無い PR を突き合わせないテストを書く。キューの経路の PR と通常のマージの PR のそれぞれで、コメントを読めないときに今の 2 項目の `unknown` が返り、`base_drift`・`stale_base` が載らないテストも書く
+- **進め方:** テスト設計の「8」と「9」の打ち直しの行を先に書き、実装する。マージの後に書かれた送信の記録しか無い PR を突き合わせないテストを書く。記録の照合では方式を `--method` と比べず、`--require-method` の無い `--method` を省いた・設定と違う値で渡した初回の呼び出しを打ち直すと、初回の `outputs` が返るテストも書く。キューの経路の PR と通常のマージの PR のそれぞれで、コメントを読めないときに今の 2 項目の `unknown` が返り、`base_drift`・`stale_base` が載らないテストも書く
 
 ### Task 9: 手順書と確定仕様を書き換える
 

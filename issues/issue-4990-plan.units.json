@@ -57,6 +57,8 @@
         "plugins/ndf/src/ndf/adapters/github_merge.py::MergeExpect",
         "plugins/ndf/src/ndf/adapters/github_merge.py::MergeRoute",
         "plugins/ndf/src/ndf/adapters/github_queue.py::send_guarded",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::MergeOutcome",
+        "plugins/ndf/src/ndf/domains/release/merge_rejudge.py::Rejudge.reading",
         "plugins/ndf/tests/adapters/test_ci_cli_target.py"
       ],
       "lines": 520,
