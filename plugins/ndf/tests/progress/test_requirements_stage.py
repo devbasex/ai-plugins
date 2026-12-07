@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -23,10 +22,15 @@ from ndf.progress import command, definition, model, requirements_stage, stages,
 from ndf.progress.gate import finishing
 from ndf.progress.gate import entry
 from ndf.progress.requirements_stage import MoveStep
+from requirements_move import BODY, ISSUE, MOVED, OLD
+from requirements_move import git as _git
+from requirements_move import machine as _machine
+from requirements_move import move as _move
+from requirements_move import stash as _stash
+from requirements_move import steps as _steps
+from requirements_move import write as _write
 
-ISSUE = 3369
 STAGE = requirements_stage.STAGE
-BODY = "# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/3369\n".encode()
 
 
 def _run(capsys, last_result, *argv: str) -> tuple[int, dict]:
@@ -432,52 +436,6 @@ def test_the_run_of_the_result_of_show_resolves_from_the_location_of_the_schema_
 
 
 # --- 要求仕様書の移送（`ndf progress move-requirements`。受け入れ条件 2） ---------------------------------------
-
-MOVED = issue_docs.requirements_path(ISSUE)
-OLD = "# 要求仕様書（コミット済みの旧版）\n".encode()
-
-
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True, capture_output=True)
-
-
-def _write(root: Path, body: bytes) -> None:
-    (root / MOVED).parent.mkdir(parents=True, exist_ok=True)
-    (root / MOVED).write_bytes(body)
-
-
-def _machine(repo: Path, tmp_path: Path, capsys, last_result, *, tracked: bool = False) -> tuple[str, Path]:
-    """要求仕様書 `BODY` を記録したステートマシンと、別のブランチの worktree。`tracked` なら旧版をコミットしておく。"""
-    if tracked:
-        _write(repo, OLD)
-        _git(repo, "add", MOVED)
-    _git(repo, "commit", "-q", "--allow-empty", "-m", "init")
-    wt = tmp_path / "wt"
-    _git(repo, "worktree", "add", "-q", "-b", "sprint/x", str(wt))
-    _write(repo, BODY)
-    out = tmp_path / "req.json"
-    out.write_text(json.dumps({"steps": [], "summary": "要求を書いた", "outputs": {"requirements_docs": [MOVED]}}))
-    code = command.main(["new", "s1", "--mode", "standard", "--issues", str(ISSUE), "--requirements", str(out)])
-    made = last_result(capsys.readouterr().out)
-    assert code == 0, made
-    return made["metrics"]["machine_id"], wt
-
-
-def _move(capsys, last_result, tid: str, wt: Path) -> tuple[int, dict]:
-    code = entry.progress_main(["move-requirements", tid, "--to", str(wt)])
-    return code, last_result(capsys.readouterr().out)
-
-
-def _steps(tid: str) -> list[str]:
-    root = command.store_root_of(Path.cwd())
-    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
-        events = store.read_events(conn, tid)
-    return [e.draft.payload["step"] for e in events if e.draft.kind == requirements_stage.MOVE_EVENT]
-
-
-def _stash(repo: Path, tid: str) -> Path:
-    return repo / Path(MOVED).parent / f"{requirements_stage.STASH_PREFIX}{requirements_stage.run_mark(tid)}-{Path(MOVED).name}"
-
 
 # --- 再開する順 ---------------------------------------------------------------------------------------
 
@@ -970,58 +928,3 @@ def test_the_input_context_gives_the_run_also_to_an_old_machine(held: dict, expe
     view = View("m-1", 1, None, {"context": {"issues": [7], **held}}, [])  # type: ignore[arg-type]
     want = requirements_stage.run_mark("m-1") if expected == "derived" else expected
     assert view.input_context()["run"] == want and view.input_context()["issues"] == [7]
-
-
-# --- 旧い形のパスで記録した後に移行する（#5300 の決定 3「履歴を読む経路」） ------------------------------------------
-
-
-def test_a_move_recorded_with_the_legacy_path_is_found_by_the_migrated_path(repo, tmp_path, capsys, last_result):
-    # 旧い形のパスで記録した後に `migrate` を打つと問い合わせのパスは新しい形になるが、どちらも対応付けて照らすので見つかる
-    tid, wt = _machine(repo, tmp_path, capsys, last_result)
-    assert _move(capsys, last_result, tid, wt)[0] == 0
-    asked = issue_docs.current_path(issue_docs.legacy_doc_path([ISSUE], "requirements.md"))
-    root = command.store_root_of(Path.cwd())
-    with store.open_store(store.default_url(root), root) as st:
-        last, moved_to = requirements_stage._last_step(st, tid, asked, hashlib.sha256(BODY).hexdigest())
-        assert last is MoveStep.DONE and moved_to is not None
-        assert requirements_stage._last_step(st, tid, asked, "0" * 64) == (None, None)  # ほかの内容は別の移送
-    code, again = _move(capsys, last_result, tid, wt)  # 再実行は移送済みとして終わり、結果は 1 回目と変わらない
-    assert code == 0 and again["items"][0]["moved"] is False
-
-
-def test_the_first_move_of_a_legacy_recorded_path_uses_the_migrated_path(repo, tmp_path, capsys, last_result):
-    tid, wt = _machine(repo, tmp_path, capsys, last_result)
-    legacy = issue_docs.legacy_doc_path([ISSUE], "requirements.md")
-    entry = {"path": legacy, "sha256": hashlib.sha256(BODY).hexdigest()}
-    root = command.store_root_of(Path.cwd())
-    with store.open_store(store.default_url(root), root) as st:
-        item = requirements_stage.move_one(st, tid, requirements_stage.move_target(repo, wt, [legacy, MOVED]), entry)
-    assert item == {**entry, "moved": True} and (wt / MOVED).read_bytes() == BODY
-    assert not (repo / MOVED).exists() and not (wt / legacy).exists()
-
-
-def _move_legacy(repo: Path, tid: str, wt: Path, legacy: str) -> dict:
-    entry = {"path": legacy, "sha256": hashlib.sha256(BODY).hexdigest()}
-    root = command.store_root_of(Path.cwd())
-    with store.open_store(store.default_url(root), root) as st:
-        return requirements_stage.move_one(st, tid, requirements_stage.move_target(repo, wt, [legacy, MOVED]), entry)
-
-
-def test_a_move_stashed_by_the_old_version_continues_from_the_old_stash_after_checking_its_sha256(repo, tmp_path, capsys, last_result):
-    """旧版が `issues/` の直下の退避先へ退避を終えて止まった移送を、版を上げた後に続ける（PR 5371 の r1-3）。"""
-    tid, wt = _machine(repo, tmp_path, capsys, last_result)
-    legacy = issue_docs.legacy_doc_path([ISSUE], "requirements.md")
-    old = repo / Path(legacy).parent / f"{requirements_stage.STASH_PREFIX}{requirements_stage.run_mark(tid)}-{Path(legacy).name}"
-    old.mkdir(mode=0o700)
-    kept = old / Path(legacy).name
-    kept.write_bytes(BODY + "直した\n".encode())
-    (repo / MOVED).unlink()
-    # 記録した SHA-256 と違う退避ファイルは移さずに止まり、場所を知らせる
-    with pytest.raises(requirements_stage.MoveStopped) as stopped:
-        _move_legacy(repo, tid, wt, legacy)
-    assert stopped.value.kept == kept and kept.read_bytes() == BODY + "直した\n".encode() and not (wt / MOVED).exists()
-    # 記録した内容なら、新しい形の退避先へ移して移送を続ける
-    kept.write_bytes(BODY)
-    item = _move_legacy(repo, tid, wt, legacy)
-    assert item["moved"] is True and (wt / MOVED).read_bytes() == BODY
-    assert not old.exists() and not _stash(repo, tid).exists() and not (repo / MOVED).exists()

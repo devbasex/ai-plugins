@@ -202,7 +202,7 @@ def test_design_files_check_the_folder_once_for_many_issues(tmp_path, monkeypatc
 
 
 def test_a_design_shared_by_many_issues_is_opened_and_checked_once(tmp_path, monkeypatch):
-    """まとめた設計 `issues/7-8/design.md` を 2 件の課題で共有しても、Issue のディレクトリを開いて確かめるのは 1 回である（PR 5371 の r1-5）。"""
+    """まとめた設計 `issues/7-8/design.md` を 2 件の Issue で共有しても、Issue のディレクトリを開いて確かめるのは 1 回である（PR 5371 の r1-5）。"""
     (tmp_path / "issues" / "7-8").mkdir(parents=True)
     (tmp_path / "issues" / "7-8/design.md").write_text(DESIGN, encoding="utf-8")
     calls: list[object] = []

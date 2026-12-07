@@ -390,8 +390,8 @@ def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> di
 def _designs_read(wd: worker_paths.WorkDir, rels: list[str]) -> dict[str, Optional[str]]:
     """`issues/` の記述子から、設計文書の本文をパスごとに読む。
 
-    Issue のディレクトリは 1 つにつき 1 回だけ開いて確かめ、その中の文書をすべて同じ記述子から読む。同じ設計書を N 件の課題で
-    共有しても、開き直しと祖先の検査を課題の数だけ繰り返さない（PR 5371 の r1-5）。ディレクトリが無い・リンクなら、その中の
+    Issue のディレクトリは 1 つにつき 1 回だけ開いて確かめ、その中の文書をすべて同じ記述子から読む。同じ設計書を N 件の Issue で
+    共有しても、開き直しと祖先の検査を Issue の数だけ繰り返さない（PR 5371 の r1-5）。ディレクトリが無い・リンクなら、その中の
     文書は None。ほかの利用者が差し替えられるディレクトリは、読まずに `EntryError` を上げる（`design_files` が材料にしない）。"""
     by_dir: dict[str, list[str]] = {}
     for rel in rels:

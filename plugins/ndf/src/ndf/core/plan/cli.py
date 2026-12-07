@@ -460,12 +460,9 @@ def _stage_plans(stack: contextlib.ExitStack, root: Path, texts: Mapping[str, un
     opened: dict[str, worker_paths.WorkDir] = {}
     for plan, text in texts.items():
         where, name = posixpath.split(plan)
-        parent, child = posixpath.split(where)
         try:
             if where not in opened:
-                if parent not in parents:
-                    parents[parent] = stack.enter_context(worker_paths.open_resolved(root / parent))
-                opened[where] = stack.enter_context(worker_paths.open_existing_subdir(parents[parent], child))
+                opened[where] = _issue_dir(stack, root, parents, where)
             stack.enter_context(worker_paths.staged_write(opened[where], name, text.after))
         except worker_paths.EntryUnsafe as exc:
             raise _UnitsStopped(
@@ -473,6 +470,14 @@ def _stage_plans(stack: contextlib.ExitStack, root: Path, texts: Mapping[str, un
                 f"{plan} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）",
             ) from None
     return opened
+
+
+def _issue_dir(stack: contextlib.ExitStack, root: Path, parents: dict[str, worker_paths.WorkDir], where: str) -> worker_paths.WorkDir:
+    """Issue のディレクトリ `where` を、親（`issues/`）の記述子からリンクをたどらずに開く。親は `parents` に 1 回だけ開いて持つ。"""
+    parent, child = posixpath.split(where)
+    if parent not in parents:
+        parents[parent] = stack.enter_context(worker_paths.open_resolved(root / parent))
+    return stack.enter_context(worker_paths.open_existing_subdir(parents[parent], child))
 
 
 def _render(targets: _Targets) -> None:

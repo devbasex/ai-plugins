@@ -643,43 +643,52 @@ def _stash_name(machine_id: str, path: str) -> str:
 
 
 def _adopt_legacy_stash(main_dir: Path, path: str, sha256: str, legacy_stash: str, stash_name: str) -> None:
-    """旧い形のパス `path` を移す途中で旧版が `issues/` の直下に残した退避ファイルを、新しい形の退避先へ移す（PR 5371 の r1-3）。
+    """旧い形のパス `path` を移す途中で移行の前のバージョンが `issues/` の直下に残した退避ファイルを、新しい形の退避先へ移す（PR 5371 の r1-3）。
 
-    版を上げる前に退避を終えて止まった移送を、版を上げた後も退避ファイルから続けるため。旧い退避先が無ければ何もしない。
+    バージョンを上げる前に退避を終えて止まった移送を、上げた後も退避ファイルから続けるため。旧い退避先が無ければ何もしない。
     退避ファイルを記録した SHA-256 に照らし、合わなければ移さずに止まる。旧い元の名前か元の名前を外す途中の名前が残っていれば、
     退避の途中の状態を新しい形で片付けられないので、移さずに止まる（どちらも退避ファイルの場所を知らせる）。
-    移すときは新しい退避先へリンクを作ってから旧い名前を消すので、途中で止まっても打ち直しで続く。"""
+    移すときは新しい退避先へリンクを作ってから旧い名前を消すので、途中で止まってももう一度実行すれば続く。"""
     legacy = PurePosixPath(path)
     with worker_paths.open_workdir(main_dir / legacy.parent) as old_main:
         if _inode_of(old_main, legacy_stash) is None:
             return
         worker_paths.check_unshared(old_main)
         with _stash_dir(old_main, legacy_stash) as old:
-            kept = old.path / legacy.name
-            if _inode_of(old, legacy.name + UNLINKING) is not None or _inode_of(old_main, legacy.name) is not None:
-                raise MoveStopped(path, "旧版の退避の途中の状態が残っていて、新しい形で続けられない。退避ファイルを確かめる", kept)
-            if _inode_of(old, legacy.name) is not None:
-                if not _matches(_read_held(old, legacy.name), sha256):
-                    raise MoveStopped(path, "旧版の退避ファイルが記録した SHA-256 と違う", kept)
-                _relink_stash(main_dir, path, stash_name, old, legacy.name)
+            _adopt_from(main_dir, path, sha256, stash_name, old_main, old)
         with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 空でない旧い退避先（残したファイル）は消さない
             os.rmdir(legacy_stash, dir_fd=old_main.fd)
 
 
-def _relink_stash(main_dir: Path, path: str, stash_name: str, old: worker_paths.WorkDir, name: str) -> None:
-    """旧い退避先 `old` の `name` を、記録のパス `path` を新しい形へ対応付けたパスの親に置く退避先 `stash_name` へ移す。
-
-    新しい退避先に同じファイル（同じ inode）があれば旧い名前を消すだけにし、別のファイルがあれば上書きせずに止まる。"""
+def _adopt_from(main_dir: Path, path: str, sha256: str, stash_name: str, old_main: worker_paths.WorkDir, old: worker_paths.WorkDir) -> None:
+    """開いた旧い退避先 `old` の退避ファイルを確かめ、新しい形の退避先へ移す（`_adopt_legacy_stash`）。"""
+    name = PurePosixPath(path).name
+    kept = old.path / name
+    if _inode_of(old, name + UNLINKING) is not None or _inode_of(old_main, name) is not None:
+        raise MoveStopped(path, "移行の前のバージョンの退避の途中の状態が残っていて、新しい形で続けられない。退避ファイルを確かめる", kept)
+    if _inode_of(old, name) is None:
+        return
+    if not _matches(_read_held(old, name), sha256):
+        raise MoveStopped(path, "移行の前のバージョンの退避ファイルが記録した SHA-256 と違う", kept)
     new = PurePosixPath(issue_docs.current_path(path))
     with worker_paths.open_workdir(main_dir / new.parent, create=True) as main:
         worker_paths.check_unshared(main)
         with _stash_dir(main, stash_name) as stash:
-            try:
-                os.link(name, new.name, src_dir_fd=old.fd, dst_dir_fd=stash.fd, follow_symlinks=False)
-            except FileExistsError:
-                if not _same_inode(_inode_of(stash, new.name), _inode_of(old, name)):
-                    raise MoveStopped(path, "新しい退避先に別のファイルがあるので、旧版の退避ファイルを移さない", old.path / name) from None
-            os.unlink(name, dir_fd=old.fd)
+            _relink(path, old, name, stash, new.name)
+
+
+def _relink(path: str, old: worker_paths.WorkDir, name: str, stash: worker_paths.WorkDir, new_name: str) -> None:
+    """旧い退避先 `old` の `name` を新しい退避先 `stash` の `new_name` へ移す。
+
+    新しい退避先に同じファイル（同じ inode）があれば旧い名前を消すだけにし、別のファイルがあれば上書きせずに止まる。"""
+    try:
+        os.link(name, new_name, src_dir_fd=old.fd, dst_dir_fd=stash.fd, follow_symlinks=False)
+    except FileExistsError:
+        if not _same_inode(_inode_of(stash, new_name), _inode_of(old, name)):
+            raise MoveStopped(
+                path, "新しい退避先に別のファイルがあるので、移行の前のバージョンの退避ファイルを移さない", old.path / name
+            ) from None
+    os.unlink(name, dir_fd=old.fd)
 
 
 def move_one(st: store.Store, machine_id: str, target: MoveTarget, entry: Mapping[str, str]) -> dict[str, Any]:
