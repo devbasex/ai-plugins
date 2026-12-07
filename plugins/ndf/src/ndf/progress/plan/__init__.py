@@ -389,6 +389,13 @@ def check_created(conn: sa.Connection, pid: str, merge: Optional[MergeSource] = 
     return pid
 
 
+def _lock_and_sync(conn: sa.Connection, pid: str, merge: Optional[MergeSource]) -> None:
+    """計画の排他（`lock_plan`）を取り、`merge` があれば直後に重なってもマージで解くファイルの一覧を同期する（#5298）。"""
+    lane.lock_plan(conn, pid)
+    if merge is not None:
+        sync_merge_files(conn, pid, merge, "organizer")
+
+
 def start_plan(conn: sa.Connection, pid: str, merge: Optional[MergeSource] = None) -> str:
     """計画を始める（オーガナイザー）。区切りで止めた計画は、同じ名前のまま止めた所から再開する。前の状態を返す。
 
@@ -397,9 +404,7 @@ def start_plan(conn: sa.Connection, pid: str, merge: Optional[MergeSource] = Non
     計画の同じ次の事象の番号を待ち合い、片方がデッドロックで落ちる。`merge` があれば、ロックの直後に一覧を同期する
     （計画の検査はかけず、断らない。#5298）。
     """
-    lane.lock_plan(conn, pid)
-    if merge is not None:
-        sync_merge_files(conn, pid, merge, "organizer")
+    _lock_and_sync(conn, pid, merge)
     view, _ = lane.read_plan(conn, pid)
     if view.state not in (lane.PENDING, lane.PAUSED, lane.RUNNING):
         raise model.Refused(f"計画 {view.name} は{model.label(view.state)}で、始められない", current_id=pid)
@@ -577,9 +582,7 @@ def assign_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], issue: int)
 def add_lane_with(conn: sa.Connection, pid: str, decl: dict[str, Any], how: Adding) -> str:
     """`add_lane` の本体。`how.merge` があれば、ロックの直後に一覧を同期する（#5298。変更前の検査が同期した後の一覧を読むため）。"""
     request, sprint_plan, replace = how.request, how.sprint_plan, how.replace
-    lane.lock_plan(conn, pid)
-    if how.merge is not None:
-        sync_merge_files(conn, pid, how.merge, "organizer")
+    _lock_and_sync(conn, pid, how.merge)
     view, rows = lane.read_view(conn, pid)
     meta = store.read_machine(conn, pid)
     if decl["name"] in view.lanes:
@@ -649,9 +652,7 @@ def change_lanes(
     """
     quote = how.quote
     # ロックを取り、一覧を同期し、読み直す
-    lane.lock_plan(conn, pid)
-    if how.merge is not None:
-        sync_merge_files(conn, pid, how.merge, "organizer")
+    _lock_and_sync(conn, pid, how.merge)
     view, rows = lane.read_view(conn, pid)
     # レーン・重複・変える値・リクエストを確かめ、after を置き換える
     _check_lanes(view, changes, quote)
