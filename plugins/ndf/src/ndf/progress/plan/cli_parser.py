@@ -48,9 +48,8 @@ ndf lanes row add|move|cancel|carry|start|end|resumed ...   （レーンの cond
 from __future__ import annotations
 
 import argparse
-import functools
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import Any, NamedTuple
 
 from ndf.core import merge_approval
 from ndf.progress import lane
@@ -70,55 +69,59 @@ def _replace_ref(value: str) -> tuple[str, str]:
     return name, row
 
 
-def _arg_row(p: argparse.ArgumentParser) -> Any:
+def arg_row(p: argparse.ArgumentParser) -> Any:
     return p.add_argument("row", help="行のキー（r1 など）")
 
 
-def _arg_issues(p: argparse.ArgumentParser) -> Any:
+def arg_issues(p: argparse.ArgumentParser) -> Any:
     return p.add_argument("--issues", type=int, nargs="+", required=True)
 
 
-def _arg_index(p: argparse.ArgumentParser, required: bool) -> Any:
+def arg_index(p: argparse.ArgumentParser, required: bool) -> Any:
     return p.add_argument("--index", type=int, required=required, help="並びの位置（0 が先頭）")
 
 
-def _arg_args(p: argparse.ArgumentParser) -> Any:
+def arg_args(p: argparse.ArgumentParser) -> Any:
     return p.add_argument("--args", nargs="*", default=[])
 
 
-def _arg_reason(p: argparse.ArgumentParser) -> Any:
+def arg_reason(p: argparse.ArgumentParser) -> Any:
     return p.add_argument("--reason", required=True)
 
 
-def _arg_sprint(p: argparse.ArgumentParser) -> Any:
+def arg_sprint(p: argparse.ArgumentParser) -> Any:
     return p.add_argument("--sprint", required=True, help="スプリントのステートマシンの ID")
 
 
-def _row_parser(sub: Any) -> None:
-    """row の引数。サブコマンドの名前ごとのハンドラは `cli._ROW` が持つ。"""
+def arg_sprint_id(p: argparse.ArgumentParser) -> Any:
+    return p.add_argument("sprint_id")
+
+
+def arg_outcome(p: argparse.ArgumentParser) -> Any:
+    return p.add_argument("--outcome", choices=lane.DONE_STATES, required=True)
+
+
+class RowCommand(NamedTuple):
+    """row のサブコマンド 1 つの定義。パーサーの登録と実行時の振り分けが同じ定義を読む。"""
+
+    handler: Callable[..., dict[str, Any]]
+    # True なら plan と lane を先に取り、ハンドラへ計画の ID を渡す
+    by_plan: bool
+    # plan と lane の後に足す引数（足す順）
+    makers: tuple[ArgMaker, ...]
+
+
+def _row_parser(sub: Any, commands: Mapping[str, RowCommand]) -> None:
+    """row の引数。サブコマンドの名前・引数・ハンドラは `commands`（`cli.ROW_COMMANDS`）の 1 つの表から作る。"""
     row = sub.add_parser("row", help="レーンのステートマシンを書く（レーンの conductor）").add_subparsers(dest="row_action", required=True)
-
-    def by_plan(name: str, *makers: ArgMaker) -> None:
-        """plan と lane で行を解決するサブコマンド。plan と lane の後に makers の引数を足す順に足す。"""
+    for name, cmd in commands.items():
         p = row.add_parser(name)
-        p.add_argument("plan")
-        p.add_argument("lane")
-        for make in makers:
+        if cmd.by_plan:
+            p.add_argument("plan")
+            p.add_argument("lane")
+        for make in cmd.makers:
             make(p)
-        p.set_defaults(row_by_plan=True)
-
-    by_plan("add", _arg_issues, functools.partial(_arg_index, required=False), _arg_args, _arg_reason)
-    by_plan("move", _arg_row, functools.partial(_arg_index, required=True), _arg_reason)
-    by_plan("cancel", _arg_row, _arg_reason)
-    by_plan("carry", _arg_row, _arg_issues, _arg_reason)
-    by_plan("start", _arg_row, _arg_sprint)
-    end = row.add_parser("end")
-    end.add_argument("sprint_id")
-    end.add_argument("--outcome", choices=lane.DONE_STATES, required=True)
-    end.set_defaults(row_by_plan=False)
-    resumed = row.add_parser("resumed")
-    resumed.add_argument("sprint_id")
-    resumed.set_defaults(row_by_plan=False)
+        p.set_defaults(row_handler=cmd.handler, row_by_plan=cmd.by_plan)
 
 
 def _idle_parser(sub: Any) -> None:
@@ -204,7 +207,8 @@ def _lanes_run_args(rn: argparse.ArgumentParser) -> None:
     rn.add_argument(INSTRUCTED, action="store_true", help="再開の指示を書かない（start が書いてから切り離して打つ）")
 
 
-def parser() -> argparse.ArgumentParser:
+def parser(row_commands: Mapping[str, RowCommand]) -> argparse.ArgumentParser:
+    """`ndf lanes` の解析器。row のサブコマンドの表は、ハンドラを持つ `cli` が渡す。"""
     ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)
     init = sub.add_parser("init")
@@ -260,5 +264,5 @@ def parser() -> argparse.ArgumentParser:
     rel.add_argument("--release")
     _idle_parser(sub)
     _answer_parsers(sub)
-    _row_parser(sub)
+    _row_parser(sub, row_commands)
     return ap

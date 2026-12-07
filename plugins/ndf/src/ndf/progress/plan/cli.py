@@ -66,7 +66,8 @@ from ndf.progress.plan import (
 from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch, machine
 from ndf.progress.plan import external, idle, keep, report, run, run_decide, wait
-from ndf.progress.plan.cli_parser import parser
+from ndf.progress.plan import cli_parser
+from ndf.progress.plan.cli_parser import RowCommand
 
 log = logging.getLogger(__name__)
 
@@ -419,11 +420,10 @@ def _row_change(a: argparse.Namespace) -> lane.RowChange:
 
 def _cmd_row(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
     """レーンの conductor のサブコマンド（レーンのステートマシンを書く）。計画の解決の要否は解析器が渡す。"""
-    handler = _ROW[a.row_action]
     if not a.row_by_plan:
-        return handler(a, conn)
+        return a.row_handler(a, conn)
     pid = _pid(conn, repo, a.plan)
-    return handler(a, conn, pid)
+    return a.row_handler(a, conn, pid)
 
 
 def _row_add(a: argparse.Namespace, conn: sa.Connection, pid: str) -> dict[str, Any]:
@@ -464,16 +464,27 @@ def _row_resumed(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
     return _ok(f"スプリント {a.sprint_id} の回答の後の next を記録した", seq=seq)
 
 
-# row のサブコマンドごとのハンドラ（引数は `cli_parser._row_parser` が定義する）
-_ROW: dict[str, Callable[..., dict[str, Any]]] = {
-    "add": _row_add,
-    "move": _row_move,
-    "cancel": _row_cancel,
-    "carry": _row_carry,
-    "start": _row_start,
-    "end": _row_end,
-    "resumed": _row_resumed,
+# row のサブコマンドごとの、ハンドラ・計画の解決の要否・plan と lane の後に足す引数（足す順）。パーサーの登録と振り分けが共有する
+ROW_COMMANDS: dict[str, RowCommand] = {
+    "add": RowCommand(
+        _row_add,
+        True,
+        (cli_parser.arg_issues, functools.partial(cli_parser.arg_index, required=False), cli_parser.arg_args, cli_parser.arg_reason),
+    ),
+    "move": RowCommand(
+        _row_move, True, (cli_parser.arg_row, functools.partial(cli_parser.arg_index, required=True), cli_parser.arg_reason)
+    ),
+    "cancel": RowCommand(_row_cancel, True, (cli_parser.arg_row, cli_parser.arg_reason)),
+    "carry": RowCommand(_row_carry, True, (cli_parser.arg_row, cli_parser.arg_issues, cli_parser.arg_reason)),
+    "start": RowCommand(_row_start, True, (cli_parser.arg_row, cli_parser.arg_sprint)),
+    "end": RowCommand(_row_end, False, (cli_parser.arg_sprint_id, cli_parser.arg_outcome)),
+    "resumed": RowCommand(_row_resumed, False, (cli_parser.arg_sprint_id,)),
 }
+
+
+def parser() -> argparse.ArgumentParser:
+    """`ndf lanes` の解析器（引数の定義は `cli_parser`。row の表はここから渡す）。"""
+    return cli_parser.parser(ROW_COMMANDS)
 
 
 def caller_actor(environ: Mapping[str, str]) -> str:
