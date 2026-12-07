@@ -4,7 +4,7 @@
   "tasks": [
     {"id": "T1", "title": "祖先の古い head で止まる再現のテストを書く", "files": ["plugins/ndf/tests/domains/crossreview/test_crossreview_pr_head_catch_up.py"], "lines": 260, "criteria": ["4754:4", "4754:5"], "after": []},
     {"id": "T2", "title": "引き継ぎの材料の読み込みを、スレッドと head・PR コメントの 2 回に分ける", "files": ["plugins/ndf/src/ndf/domains/crossreview/carry.py", "plugins/ndf/src/ndf/domains/crossreview/drive.py::_drive_rounds", "plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py"], "lines": 70, "criteria": [], "after": []},
-    {"id": "T3", "title": "祖先の head を上限まで読み直し、起動の始めの順序を組み替える", "files": ["plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json", "plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py", "plugins/ndf/src/ndf/domains/crossreview/drive.py::drive", "plugins/ndf/src/ndf/domains/crossreview/drive.py::_drive_rounds"], "lines": 150, "criteria": ["4754:1", "4754:2", "4754:3", "4754:4", "4754:5"], "after": ["T1", "T2"]}
+    {"id": "T3", "title": "祖先の head を上限まで読み直し、起動の始めの順序を組み替える", "files": ["plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json", "plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py", "plugins/ndf/src/ndf/domains/crossreview/drive.py::drive", "plugins/ndf/src/ndf/domains/crossreview/drive.py::_drive_rounds", "plugins/ndf/src/ndf/domains/crossreview/threads.py", "plugins/ndf/src/ndf/adapters/github.py::GitHub.repository"], "lines": 210, "criteria": ["4754:1", "4754:2", "4754:3", "4754:4", "4754:5"], "after": ["T1", "T2"]}
   ],
   "units": [
     {"name": "PR の head の反映を待つ", "tasks": ["T1", "T2", "T3"], "after": []}

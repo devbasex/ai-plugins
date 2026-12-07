@@ -112,7 +112,7 @@ graph TD
 ### 決定 2: 待ちの値を設定の 1 か所に置くため、上限の方針 `cross-review.pr-head-catch-up` を足し、10 秒おきに 6 回まで読み直す
 
 - 質問: 読み直す間隔と回数をどう決め、どこに置くか
-- 選んだ案: 上限の設定に方針 `cross-review.pr-head-catch-up` を足し、`attempts` を 6、`interval` を 10 秒にする。`attempts` は、最初の読み込みを含まない読み直しの回数である。最初の読み込みの後、読み直しのたびにその前に `interval` だけ待つ。このため、読み込みは最大 7 回、待ちは最大 6 回である。待ちの合計は 60 秒になり、前提 1 の 2 分に収まる
+- 選んだ案: 上限の設定に方針 `cross-review.pr-head-catch-up` を足し、`attempts` を 6、`interval` を 10 秒にする。`attempts` は、最初の読み込みを含まない読み直しの回数である。最初の読み込みの後、読み直しのたびにその前に `interval` だけ待つ。このため、読み込みは最大 7 回、待ちは最大 6 回である。待ちの合計は 60 秒になる。これに加え、最初の読み込みからの実経過の上限 `budget` を 120 秒にする。待ちの合計は GitHub の応答や二次レート制限からの回復にかかる時間を含まないので、前提 1 の 2 分は `budget` で守る。各回の読み込みの要求と二次レート制限の待ちにも残り時間を渡し、期限を超えて待たない（2026-12-07 のレビューの指摘 r6-4）
 - 回数の数え方: tenacity の `stop_after_attempt` は最初の呼び出しを 1 回目に数え、`Retrying` は最初の呼び出しの前には待たない。そこで、最初の読み込みも `Retrying` の 1 回目として回し、`stop_after_attempt(attempts + 1)` を渡す。2 回目から 7 回目の前にだけ `wait_fixed(interval)` の待ちが入る
 - 理由: 観測した 1 回は、push から 24 秒後でも古い head を読んでいた。遅れは 24 秒以上で、60 秒はその 24 秒の 2 倍を超える。間隔は、同じ種類の遅れを待つ既存の方針 `github.commit-pulls-retry` にそろえる。この方針は、マージの直後に PR の一覧が空で返る遅れを 10 秒おきに 5 回待つ（#4882 https://github.com/devbasex/ai-plugins/issues/4882 ）
 - 採らなかった案: 間隔を倍に伸ばしていく（指数的な待ち。数回で合計が 2 分を超えやすく、遅れが数秒で解ける多くの場合に待ちすぎる）
@@ -127,12 +127,13 @@ graph TD
   - 前半はスレッドの一覧と、同じ応答から読んだ PR（`open_threads` と `read_pr`）を返す。読み直しではこれだけを回す
   - 後半は PR コメント（`comments`）を読む。head が一致した後か、読み直さずに進むと決めた後に 1 回だけ呼ぶ
   - 一致したときは、`run.read_pr` を読み直して一致した PR に置き換える。スレッドも同じ応答の値を引き継ぎの材料にする
+  - 各回は、スレッドの一覧の最初のページの応答で head を判定する。古い head なら、その回の後続のページを読まずに打ち切る。捨てる一覧の後続ページに GitHub の要求を使わないためである（Value 2。2026-12-07 のレビューの指摘 r6-5）。読んでいる途中のページで head が変わった回は、一覧が 2 つの時点の混ざったものになるので捨て、読み直しの 1 回に数えて次の回を読む
 - 理由: head は今もスレッドの一覧と同じ GraphQL の応答から読んでいる。スレッドと head を別の時点の値にすると、どの head の時点のスレッドを引き継いだのかが決まらない。PR コメントは今も別の REST の呼び出しで読んでおり、head と同じ応答の値ではない。このため、読み直しのたびに読んでも時点はそろわず、呼び出しが増えるだけである
 - 比べた構成と最大の呼び出し回数（スレッドの一覧が 1 ページに収まる場合）:
 
 | 構成 | スレッドと head（GraphQL） | PR コメント（REST） | 祖先の確かめ（git） |
 | --- | --- | --- | --- |
-| 選んだ案: スレッドと head だけを読み直し、コメントは一致の後に 1 回 | 最大 7 回 | 1 回 | 最大 7 回 |
+| 選んだ案: スレッドと head だけを読み直し、コメントは一致の後に 1 回 | 最大 7 回（一致しない回は最初のページの 1 回だけ） | 1 回 | 最大 7 回 |
 | 引き継ぎの材料をまとめて読み直す | 最大 7 回 | 最大 7 回 | 最大 7 回 |
 
 - 採らなかった案: 引き継ぎの材料（スレッド・PR コメント・head）をまとめて読み直す（PR コメントの一覧の読み込みが、上限に達する起動で 6 回分増える。時点をそろえる効果は無い）
@@ -182,7 +183,8 @@ graph TD
 | --- | --- | --- |
 | 1 | 1 回目に祖先の古い head、2 回目に手元の先頭を返す PR では、相手役が起動され、待ちの関数が 1 回呼ばれる。記録に結ぶ PR（`run.read_pr`）は 2 回目に読んだ PR で、PR コメントの読み込みは 1 回だけである | 読み直さずに止める・コメントを読み直しのたびに読むように壊すと落ちる |
 | 2・I2 | 祖先の head を返し続ける PR では、スレッドと head の読み込みが 7 回、待ちが 6 回で止まる。理由の文はこれまでと同じで、上限まで待ったことを示す注意が載り、相手役は起動されない | 最初の読み込みを `attempts` に含める（読み込みが 6 回になる）・上限を見ずに読み直し続ける・理由の文を変えると落ちる |
-| 3 | 方針 `cross-review.pr-head-catch-up` の `attempts` と `interval` の積が 120 秒以下で、読み直しは設定の値で回る | 値をコードへコピーする・積が 120 秒を超える値にすると落ちる |
+| 3 | 方針 `cross-review.pr-head-catch-up` の `attempts` と `interval` の積と `budget` が 120 秒以下で、読み直しは設定の値で回る。時計と GitHub の応答を差し替え、読み込みそのものが時間を使うと、最初の読み込みから `budget` 秒を超える前に読み直しを終える | 値をコードへコピーする・積が 120 秒を超える値にする・待ちの合計だけで上限を数えると落ちる |
+| 決定 3 | 古い head を返す回は、スレッドの一覧が複数ページでも最初のページの要求だけで終える | 古い回でも一覧を最後まで読むと落ちる |
 | 4・I1 | 祖先でない head（別のコミット・手元に無いコミット・別の head ブランチ）を返す PR では、待ちの関数が 1 回も呼ばれずに止まり、上限まで待ったことを示す注意は載らない | 祖先の確かめを外す・即時の停止にも注意を載せると落ちる |
 | 5 | 1 回目に手元の先頭を返す PR では、待ちの関数が呼ばれずに相手役が起動される | 一致しても 1 回待つように壊すと落ちる |
 | 働く範囲 | 読んだ PR の確認が不要な起動（`--reviewed-pr-out` も `--follow-base` も無く、状態に対象のリポジトリの記録がある）では、祖先の古い head を読んでも待ちの関数が呼ばれずに進む | 確認が不要な起動まで読み直すと落ちる |
@@ -194,7 +196,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4754 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/crossreview/carry.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json`、`plugins/ndf/tests/domains/crossreview/test_crossreview_pr_head_catch_up.py` |
+| #4754 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/crossreview/carry.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/threads.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json`、`plugins/ndf/tests/domains/crossreview/test_crossreview_pr_head_catch_up.py` |
 
 ## 未確認のまま残ること
 

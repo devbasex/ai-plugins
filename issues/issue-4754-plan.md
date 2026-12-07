@@ -14,7 +14,9 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json` | 新設。読み直しの回数（`attempts`: 6）・間隔（`interval`: 10 秒）・読み手 |
+| `plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json` | 新設。読み直しの回数（`attempts`: 6）・間隔（`interval`: 10 秒）・最初の読み込みからの実経過の上限（`budget`: 120 秒）・読み手 |
+| `plugins/ndf/src/ndf/domains/crossreview/threads.py` | スレッドの一覧に期限と古い head での打ち切り（`Window`・`HeadMoved`）を足し、`patient` が期限を超えて待たない |
+| `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.repository` に時間の上限の秒（`timeout`）を渡せるようにする |
 | `plugins/ndf/src/ndf/domains/crossreview/carry.py` | `read_prior` を消し、`read_threads` と `read_comments` に分ける |
 | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | `must_check`・`behind`・`catch_up` を足し、`why_unread` の確認が必要かの条件を `must_check` に分ける |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | `drive`・`_drive_rounds` の起動の始めを、対象のリポジトリの確かめ → 読み直し → 一致の判定 → PR コメントの順にする |
@@ -41,18 +43,18 @@
 
 ### Task 3: 祖先の head を上限まで読み直し、起動の始めの順序を組み替える
 
-- **対象ファイル:** `plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json`、`plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`
-- **変更内容:** 詳細設計書の「読み直しの判定と繰り返し（reviewed_pr）」のとおり。読み直しの回数と間隔は方針のファイルから読み、コードへコピーしない。`drive`・`_drive_rounds` の起動の始めを、対象のリポジトリの確かめ → 読み直し → 一致の判定 → PR コメントの順にする
+- **対象ファイル:** `plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json`、`plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/threads.py`、`plugins/ndf/src/ndf/adapters/github.py`
+- **変更内容:** 詳細設計書の「スレッドの一覧の期限と打ち切り（threads）」と「読み直しの判定と繰り返し（reviewed_pr）」のとおり。読み直しの回数・間隔・実経過の上限は方針のファイルから読み、コードへコピーしない。`drive`・`_drive_rounds` の起動の始めを、対象のリポジトリの確かめ → 読み直し → 一致の判定 → PR コメントの順にする
 - **満たす受け入れ条件:** #4754:1・#4754:2・#4754:3・#4754:4・#4754:5
 - **進め方:** T1 のテストを通す最小の実装 → `uv run pytest tests/domains/crossreview -q` → 整理
 
 ## レビューの単位
 
-分け方の理由: 1 つの課題を 1 つの単位にした。見込みの差分は 480 行で、目安の 400 行を超えるが上限の 1,000 行には収まる。半分はテストのファイルの新設である。テストと実装を別の単位に分けると、単位が単独で読めなくなる。
+分け方の理由: 1 つの課題を 1 つの単位にした。見込みの差分は 540 行で、目安の 400 行を超えるが上限の 1,000 行には収まる。半分はテストのファイルの新設である。テストと実装を別の単位に分けると、単位が単独で読めなくなる。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| PR の head の反映を待つ | Task 1・2・3 | 4754:1・4754:2・4754:3・4754:4・4754:5 | 480 | 1 | 無し | 2 |  |
+| PR の head の反映を待つ | Task 1・2・3 | 4754:1・4754:2・4754:3・4754:4・4754:5 | 540 | 1 | 無し | 2 |  |
 
 ## 並列と直列
 
