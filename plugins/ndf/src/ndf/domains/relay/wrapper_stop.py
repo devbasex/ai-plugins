@@ -17,7 +17,17 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
 from ndf.contracts import limits
-from ndf.domains.relay import account_choice, account_decide, accounts, child_reap, key_helper, launch_inputs, observe, signals, switch_decide
+from ndf.domains.relay import (
+    account_choice,
+    account_decide,
+    accounts,
+    child_reap,
+    key_helper,
+    launch_inputs,
+    observe,
+    signals,
+    switch_decide,
+)
 from ndf.domains.relay.account_decide import Pick
 from ndf.domains.relay.account_registry import METERED
 from ndf.domains.relay.wrapper_auth import AUTH_FIX_METERED
