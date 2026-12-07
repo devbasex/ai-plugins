@@ -237,7 +237,7 @@ plugins/ndf/
 - `FindingJournal.pending` は、同じ id の行が決定済みなら修正担当に渡さない。2 回目の指摘は修正担当に届かない
 - `from_fixer` は 1 回目の見送りの行を読み、2 回目の指摘を処理しないまま承認ゲートの待ちへ戻る
 
-変更要求を受けると工程の世代が変わるので、工程の id と世代の組は変更要求の事象ごとに 1 つに決まる。起動（`write_findings` が書く id）と出力（`cmd_run` が読む行）の両方を同じ id にそろえ、今回の要求に対応する行だけを使う。
+今の仕組みでも、変更要求を受けると工程の世代が 1 つ上がる（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_answered`）。そのため、工程の id と世代の組は変更要求の事象ごとに 1 つに決まる。起動（`write_findings` が書く id）と出力（`cmd_run` が読む行）の両方を同じ id にそろえ、今回の要求に対応する行だけを使う。
 
 - `_fix_record`
   - 一部を直したかどうかは、本文を伏せる前に決める。担当の結果に `fixed_part` があれば `split: true`、無ければ `split: false` を項目に付け、そのあとで `reason`・`fixed_part`・`deferred_part` を伏せる。公開範囲を照会できずに 3 つの本文がすべて null になっても、`split` と `outcome` は真偽値と固定の値なので伏せずに残す。こうすると、本文を失っても `from_fixer` が直した部分と見送った部分の 2 つの outcome を復元できる
@@ -260,11 +260,11 @@ plugins/ndf/
 | `from_fixer` | `outcome` が `deferred`、`split` が偽、`withheld` が真 | `{"finding": null, "outcome": "deferred", "reason": null, "withheld": true}` の 1 項目 |
 | `from_fixer` | `outcome` が `deferred`、`split` が真、`withheld` が偽 | `fixed`（`finding` は `fixed_part`）と `deferred`（`finding` は `deferred_part`、`reason` は担当の理由）の 2 項目 |
 | `from_fixer` | `outcome` が `deferred`、`split` が真、`withheld` が真 | `{"finding": null, "outcome": "fixed", "reason": null, "withheld": true}` と `{"finding": null, "outcome": "deferred", "reason": null, "withheld": true}` の 2 項目。`fixed` を含むので、承認ゲートの待ちは head が `requested_head` と同じなら止める |
+| `from_fixer` | 行が無い・決めていない | None（`outputs.change_request` を載せない） |
 
 どの行でも、`withheld` が真なら `outcome` を保ち、`finding` と `reason` をどちらも null にした `withheld` の項目を返す。理由が null の通常の項目として返すと、承認ゲートの `check_items(guarded=True)` が形の誤りとして止めるためである。
 
 `from_fixer` は、一部を直したかを本文の欄（`fixed_part`・`deferred_part`）の有無で判定しない。照会に失敗すると 2 つの欄がどちらも null になり、全件の見送りと区別できなくなるためである。全件の見送りとして扱うと、直しが push されず head が同じでも質問へ進んでしまう。
-| `from_fixer` | 行が無い・決めていない | None（`outputs.change_request` を載せない） |
 
 ### 既存の部品の再利用
 
@@ -276,7 +276,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `from_fixer` | 分岐の表の 6 つの行 | `split` が真で `fixed_part`・`deferred_part` が null の `withheld` の行から、`fixed` と `deferred` の 2 項目 | 行が無ければ None |
+| `from_fixer` | 分岐の表の 7 つの行のうち、記録を返す 6 つの行（残る 1 行は異常の欄で確かめる） | `split` が真で `fixed_part`・`deferred_part` が null の `withheld` の行から、`fixed` と `deferred` の 2 項目 | 行が無ければ None |
 | `cmd_run` | 同じ PR への 2 回目の変更要求（世代が違う id）が修正担当に渡り、2 回目の行から `outputs.change_request` を組む | 1 回目の行が決定済みでも 2 回目の id は `pending` に入る | 前の世代の id の行しか無ければ `outputs.change_request` を載せない |
 | `_fix_record` | `fixed_part` に入れた秘密の形の値が状態ファイル・PR のコメント・結果の `outputs` のどれにも生で残らない | 変更要求の指摘の無いラウンドは今と同じ | `fixed_part` だけの結果を取り込まない |
 | `_fix_prompt` | 変更要求の指摘があれば見本に 2 つの欄がある | 無ければ変更の前と同じ本文 | — |
@@ -289,12 +289,12 @@ plugins/ndf/
 
 | # | 値 | 読む場所 |
 | --- | --- | --- |
-| 1 | 今の世代の済んだステップの outputs の `change_request` | `stages.step_outputs`。変更要求を受けると済んだステップの記録（`done`）が空になるので、前の世代の outputs は入らない |
+| 1 | 今の世代の済んだステップの outputs の `change_request` | `stages.step_outputs`。今の仕組みでも、変更要求を受けると済んだステップの記録（`done`）が空になる（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_answered`）。そのため、前の世代の outputs は入らない |
 | 2 | 変更要求の事象の `seen.head` | `StepProgress` に `requested_head` として持たせる |
 | 3 | PR の今の head | 承認ゲートの対象を読む既存の関数 |
 | 4 | 今回の変更要求の id（`expected_request`） | 今の工程の id と世代から `request_id` で求める |
 
-止めたときの流し直しの起点は、失敗の事象に載せ、`folding` が次の開始で未了に戻す。今の打ち直しは、失敗したステップ（承認ゲート）だけを流し直し、済んだステップを残す。処理は [folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_started` にある。そのため、起点を載せないと、指摘を受ける担当が流れずに同じ判定で止まり続ける（設計書の「未確認のまま残ること」の「止まった後の打ち直し」をこう確かめた）。
+この設計では、止めたときに、流し直しの起点を失敗の事象に載せる。次の開始で、`folding` がその起点から承認ゲートまでの済んだステップを未了に戻すようにする。これまでの打ち直しは、失敗したステップ（承認ゲート）だけを流し直し、済んだステップを残していた。処理は [folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_started` にある。そのため、起点を載せないと、指摘を受ける担当が流れずに同じ判定で止まり続ける（設計書の「未確認のまま残ること」の「止まった後の打ち直し」をこう確かめた）。
 
 ### 関数の仕様
 
@@ -319,7 +319,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `prior_approval` | 記録が無い・形が違う・直したのに head が同じ | 担当の書き忘れ・push が届かない | `change_request_verdict` | 質問を出さずに工程を `incomplete` で失敗にする（決定 3） | `ndf progress next` の結果の `cause.detail` に決定 3 の文と head の SHA | `ndf progress retry` で起点のステップから同じ世代で流し直す |
 | `prior_approval` | PR の今の head を読めない | GitHub の失敗 | 対象を読む既存の関数 | 今の承認ゲートの待ちと同じく `transient` で返す | 今のまま | 打ち直してよい |
-| `_handler_steps` | 起点が見つからない | 工程の定義が担当のプランを持たない | 戻り値が空 | 起点を載せずに失敗にする（今の打ち直しと同じ振る舞い） | 同上 | 手で流し直す |
+| `_handler_steps` | 起点が見つからない | 工程の定義が担当のプランを持たない | 戻り値が空 | 起点を載せずに、工程を `incomplete` で失敗にする（打ち直しは、これまでと同じく承認ゲートだけを流し直す） | 1 行目と同じく、`ndf progress next` の結果の `cause.detail` に決定 3 の文が載る | `ndf progress retry` では承認ゲートだけが流れ、同じ判定で再び止まる。指摘を受ける担当は手で流し直す必要があり、そのコマンドはこの設計では決めていない |
 
 ### 分岐の条件と結果
 

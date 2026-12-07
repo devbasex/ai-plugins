@@ -2,6 +2,13 @@
 
 元の設計書は [issue-5392-design.md](./issue-5392-design.md) である。新設する関数が 2 つ以上あり、`reading.pending_review`・`stages.reading_flags`・`gate._push_head` のシグネチャを変えるので、別ファイルにした。
 
+この文書で中心になる語を、先に説明する。
+
+- **読み手役**は、承認の前の確認で worker が起動し、設計の文書を読み手（エンジニア）の立場で読んで、通じない文を指摘する AI である
+- **欠け**は、確認が worker の報告と記録を確かめたとき（`gate.verify_worker`）に見つかる不足である。読み手役の確かめの記録が足りないときや、直してよいファイルの外を変えたときに見つかる。欠けがあると、確認は `Incomplete` を上げて `incomplete` で止まる
+- **範囲の外の変更**は、直してよいファイル（`plan.fixable`）の外のパスの変更である。worker の起動の前と後で比べて見つける（`gate._outside_fixable`）
+- **再レビュー待ちの行**は、読み手役の記録のファイル（`reading-docs.jsonl`。作業場所の外の NDF の状態の保存先にある）に `reading.append_doc` で書く、種類 `review_pending` の 1 行である。直した文書のコミットを持ち、次の起動の `open_review_again` が読む。この文書で「行」とだけ書くときも、この行を指す
+
 ## モジュールマップ
 
 ```text
@@ -104,7 +111,7 @@ plugins/ndf/
 | `advance` | `held_fix.py` | 新設 | `advance(g: git.Git, scratch: Path, commit: str, old_head: str, paths: Sequence[str], old_index: Sequence[str]) -> None` | インデックスのロック（`index_locked`）を取り、その下で、候補のパスのインデックスが `old_index` と同じかの照合、`git update-ref HEAD <commit> <old_head>`、候補のパスのインデックスの更新を順に行う |
 | `index_locked` | `held_fix.py` | 新設（コンテキストマネージャ） | `index_locked(g: git.Git, scratch: Path) -> ContextManager[Path]` | 作業場所のインデックスのロックファイル（`<git-dir>/index.lock`）を排他で作り、インデックスの写しのパスを渡す。正常に抜けたら写しをロックファイルへ書いてインデックスへ置き換え、例外で抜けたらロックファイルを消す |
 | `push_fixed` | `gate.py` | 変更 | 変えない | 再レビュー待ちの行に `gate`・`pr`・`state_dir` を足す（成功の経路の行も、新しい `pending_review` で選ばれるようにする） |
-| `_push_head` | `gate.py` | 変更 | `_push_head(run: Run, commit: str = "HEAD") -> None` | `commit` を、`_push_refs`（同じスプリントの #4912 の実装で新設する関数）が返すブランチすべてへ送る |
+| `_push_head` | `gate.py` | 変更 | `_push_head(run: Run, commit: str = "HEAD") -> None` | `commit` を、宛先のブランチすべてへ送る。宛先の一覧は、別の課題 #4912（設計 PR を `design/<スプリントブランチ名>` から出す変更）の実装で新設する `_push_refs` が返す（PR の head のブランチと、#4912 の決定 7 の条件に当たればスプリントブランチ）。#4912 のその単位は、この課題の単位「欠けの前に直しを残す」より先に要る（[issue-5392-plan.md](./issue-5392-plan.md) の「先に要る単位」） |
 
 `hold_fixes` の手順は、決定 1 の 1〜6 と同じ順である。各手順でどの関数を呼ぶかと、そろう値は次のとおりである。
 
@@ -157,7 +164,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `public_check` | 伏せる値か新しい識別子がある | 直しの中身 | 2 つの検査 | 保留にして止める（決定 1 の手順 2） | `incomplete`。停止の理由に検査の種類と文書の相対パスだけ | conductor が値を消すか、公開してよいと答えてから `retry`（決定 1） |
+| `public_check` | 伏せる値か新しい識別子がある | 直しの中身 | 2 つの検査 | 保留にして止める（決定 1 の手順 2） | `incomplete`。停止の理由に検査の種類と文書の相対パスだけ | 工程を進める AI（conductor）が後始末をする。値か識別子を消してから `retry` を打つ。識別子を公開してよいと利用者が答えたときは、直しをコミットして PR のブランチへ push してから `retry` を打つ（決定 1） |
 | `public_check` | 共有のストアへ書いた id が一時のストアの id と違う | 手順 1 と 4 の間に変換の設定が変わった | id の比較 | 送らずに止める。一時のストアは消す | `precondition` | `retry` で手順 2 からやり直す |
 | `public_check` | 公開範囲を照会できない | GitHub の失敗 | `run.publish_all` の `Precondition` | 保留と同じく送らずに止める | `precondition` | `retry` で手順 2 からやり直す |
 | `commit_blobs` | コミットを作れない | git の失敗 | `git.GitError` | 呼び手へ上げる（`precondition`） | `precondition` | 作業場所は動いていないので `retry` で手順 2 から |
@@ -227,7 +234,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `_resume_fix` | `gate.py` | 新設 | `_resume_fix(run: Run) -> Optional[Mapping[str, Any]]` | 手順 2 の例外の 2 つ（コミットの前・インデックスの前に止まった回）と手順 3 の行の補完を行い、使う行を返す。行があっても、行のコミットが手元に無ければ bundle から取り込んでから返す |
 | `_send_row` | `gate.py` | 新設 | `_send_row(run: Run, row: Mapping[str, Any]) -> Mapping[str, Any]` | 手順 4。宛先ごとにリモートの先頭を取り直し、宛先の表のとおりに送る。マージで行のコミットが変われば、書き換えた行を返す |
 | `_align_local` | `gate.py` | 新設 | `_align_local(run: Run) -> None` | 手順 5。手元の HEAD が PR の今の head の祖先なら早送りする |
-| `own_fix` | `held_fix.py` | 新設 | `own_fix(g: git.Git, commit: str, rec: CheckRecord) -> bool` | 決定 3 の 4 点（確認の id の行・ゲート・親・変えたパス）がすべて当たるか |
+| `own_fix` | `held_fix.py` | 新設 | `own_fix(g: git.Git, commit: str, rec: CheckRecord) -> bool` | 設計書の決定 3 の 4 点がすべて当たるかを返す。4 点は、(1) コミットメッセージの `NDF-Reading-Check: <確認の id>` の行の id が `rec` の確認の id と同じ、(2) `rec` のゲートが `design`、(3) コミットの親が `rec` の PR の head、(4) コミットが変えたパスがすべて `rec` の直してよいファイルの一覧の中にある、である |
 | `fix_index` | `held_fix.py` | 新設 | `fix_index(g: git.Git, scratch: Path, paths: Sequence[str], old_index: Sequence[str]) -> bool` | `index_locked` の下で、候補のパスの作業ファイルが HEAD と同じで、インデックスが `old_index`（記録の `index`）と同じなら、そのパスのインデックスだけを HEAD にそろえて真を返す。インデックスが違えば、利用者がステージした版として `IndexMoved` を上げる（照合と更新の手順は `advance` と同じ） |
 | `fetch_bundle` | `held_fix.py` | 新設 | `fetch_bundle(g: git.Git, path: Path, remote: str, base: str) -> BundleFetch` | bundle の先頭の部分（ヘッダ）から前提のコミットを読み、手元に無い前提をリモートから取得してから、`git bundle verify` と `git fetch <path> HEAD` で取り込む。結果を、取り込めた・一時的に確かめられない・失われたの 3 つに分けて返す |
 | `BundleFetch` | `held_fix.py` | 新設（型） | `NamedTuple(state: Literal["fetched", "unavailable", "lost"], commit: Optional[str], detail: str)` | `fetch_bundle` の結果。`commit` は `fetched` のときの `FETCH_HEAD` |
@@ -259,8 +266,9 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `_resume_fix` | 行があり、行のコミットが手元に無く、`fetch_bundle` が `unavailable` | 行も bundle も残し、`transient` で止める（打ち直せば続けられる） |
 | `_resume_fix` | 行があり、行のコミットが手元に無く、`fetch_bundle` が `lost` | 行を取り消して SHA を `warnings` に載せ、None |
 | `_resume_fix` | 行が無く、記録があり、HEAD が記録の head のままで、変更が候補のパスと、詳細のファイルに載る範囲の外のパスの中だけ | `hold_fixes` の手順 2 から（コミットの前に止まった回・保留の回） |
-| `_resume_fix` | 行が無く、HEAD のコミットが `own_fix` に当たり、`fix_index` が真 | インデックスをそろえて補完へ |
-| `_resume_fix` | 行が無く、HEAD のコミットが `own_fix` に当たる | HEAD のコミットで行を書き足す |
+| `_resume_fix` | 行が無く、HEAD のコミットが `own_fix` に当たり、`fix_index` が真（決定 1 の手順 4 で HEAD を進めた後、インデックスをそろえる前に止まった回） | `fix_index` が候補のパスのインデックスを HEAD にそろえる。続けて、次の行と同じく HEAD のコミットで行を書き足す |
+| `_resume_fix` | 行が無く、HEAD のコミットが `own_fix` に当たり、`fix_index` が `IndexMoved` を上げる（利用者が中断の後に候補の文書をステージした） | インデックスを上書きせずに `precondition` で止める（「欠けで止まる前の直しの保存」の異常系の表） |
+| `_resume_fix` | 行が無く、HEAD のコミットが `own_fix` に当たる（上の 2 行のどちらにも当たらない回） | HEAD のコミットで行を書き足す |
 | `_resume_fix` | 行が無く、bundle の先頭のコミットが `own_fix` に当たる | bundle のコミットで行を書き足す |
 | `_resume_fix` | 行が無く、`fetch_bundle` が `unavailable` | bundle を残し、`transient` で止める |
 | `_resume_fix` | どれにも当たらない | None（今と同じく `same_tree` へ） |
@@ -361,7 +369,7 @@ bundle の PR の番号を `spare` に足すのは、今の `after_merge` が、
 | `_drop_delivered` | PR を読めない | GitHub の失敗 | `pulls` に無い | 消さずに残す | 片付けの結果（`rec`）の `kept` | 次の片付けで再び確かめる |
 | `_drop_delivered` | マージ先を取得できない | 通信の失敗 | `git fetch` の終了コード | 消さずに残す | 片付けの結果（`rec`）の `kept` | 次の片付けで再び確かめる |
 | `_drop_delivered` | PR がマージされていない | 開いている・マージせずに閉じた | `pulls` の状態 | 書き換えられる参照しか根拠が無いので消さずに残す | 片付けの結果（`rec`）の `kept` | マージの後の片付けで確かめる。閉じた PR は、下の「届いていない bundle」と同じく利用者に問う |
-| `_drop_delivered` | 届いていない bundle | 直しがまだ PR に無い | `git merge-base --is-ancestor` | 消さずに残し、記録に PR の番号と確認の id を載せる（データの削除は人の承認が要る。共通原則の C4） | 片付けの結果 | conductor が利用者に問い、捨ててよいと答えたときだけ消す |
+| `_drop_delivered` | 届いていない bundle | 直しがまだ PR に無い | `git merge-base --is-ancestor` | 消さずに残し、記録に PR の番号と確認の id を載せる（データの削除は人の承認が要る。共通原則の C4） | 片付けの結果 | conductor が利用者に問い、利用者が捨ててよいと答えたときだけ消す |
 
 ### 内部のデータと定数
 

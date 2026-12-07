@@ -1,6 +1,8 @@
 # 設計 PR のレビュー: 直したバージョンを再レビューして「レビューした対象」を返すようにする詳細設計（#4987）
 
-元の設計書は [issue-4987-design.md](./issue-4987-design.md) である。新設する関数が 2 つ（`reviewed_pr.why_unreviewed`・`design_check.checked_at`）あるので、別ファイルにした。
+これまで、設計 PR のレビューで設計の検査の指摘を直した後の再レビューが、レビューした対象を空で返していた。そのため、工程「ドキュメントレビュー」が `approval_stale` で失敗していた。元の設計書（[issue-4987-design.md](./issue-4987-design.md)）は、テンプレート `design-pr-review` で、直したコミットを PR へ push してから再レビューする順に並べ替えると決めた。あわせて、再レビューがレビューした対象を返せないときは、前のステップの値で補わずに、返せなかった理由を載せて止めると決めた。この文書は、その実装の詳細を決める。
+
+新設する関数が 2 つ（`reviewed_pr.why_unreviewed`・`design_check.checked_at`）あるので、別ファイルにした。
 
 ## モジュールマップ
 
@@ -41,7 +43,7 @@ plugins/ndf/
 | `plugins/ndf/contracts/templates/parts/steps.json` | 変更 | 共通のステップの定義 | 無し | ステップ `design-check` | `probe`（新設） |
 | `plugins/ndf/contracts/templates/params.json` | 変更 | 差し込みの定義 | 無し | 差し込み | `design_branch`（新設） |
 | `plugins/ndf/contracts/worker/kinds.json` | 変更 | 作業の定義 | 無し | 作業 `fix-push` | `optional_inputs`・`summary`（変更） |
-| `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | 工程の入力からプランの差し込みを組む | `core/branch_strategy.py` | モジュール `invoke` | `_fill_pr_branch`（今は無く、同じスプリントの #4912 の実装で新設する関数。この設計では、その関数に `design_branch` を足す） |
+| `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | 工程の入力からプランの差し込みを組む | `core/branch_strategy.py` | モジュール `invoke` | `_fill_pr_branch`（注 1） |
 | `plugins/ndf/src/ndf/progress/plan_runs.py` | 変更 | プランの結果を工程の結果へ直す | 無し（結果 JSON のキーだけ） | モジュール `plan_runs` | `require_reviewed`（変更） |
 | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | レビューした HEAD と読んだ PR の確かめ | `crossreview/store.py`・`threads.py` | モジュール `reviewed_pr` | `why_unreviewed`（新設） |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | ラウンドを回して結果を返す | `reviewed_pr.py` | `Outcome`・`_summary` | `Outcome.reviewed_reason`（新設の欄）、`_summary`（変更） |
@@ -49,11 +51,13 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/records/design_check.py` | 変更 | 設計の検査の対象を集めて検査する | `core/start_point.py` | モジュール `design_check` | `checked_at`（新設） |
 | `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | `ndf records` の入口 | `design_check.py` | モジュール `cli` | `_design_check`（変更） |
 
+注 1: `_fill_pr_branch` は、プランの差し込み `pr_branch`（設計 PR のブランチ）と `push_branches`（push の送り先のブランチ）を、テンプレートの名前とモードから組む関数である。今のコードには無い。別の課題 #4912（`standard`・`legacy-refactor` の設計 PR を `design/<スプリントブランチ名>` のブランチから出す変更）の実装で新設する。この設計は、その関数に `design_branch` を組む処理を足す。
+
 ## テンプレート `design-pr-review` のステップの並び
 
 満たす決定: 決定 1、受け入れ条件 1・2・4
 
-分け方の理由: 並びは設計書の「処理の流れ」の表のとおりにする。新設の 3 つのステップは共通の定義を `{"use": ...}` で使い、別の id を付けるだけにする。定義を写すと、共通のステップを直したときに片方だけが古いまま残るためである。push のステップは、共通のステップ `push-design`（スプリントブランチと設計 PR のブランチの 2 つの参照へ送る）を使う。`push-design` は、#4912 の詳細設計が設計のプラン用に分けたステップである。設計書が「共通の `push`」と書いているのは、分ける前の名前である。
+分け方の理由: 並びは設計書の「処理の流れ」の表のとおりにする。新設の 3 つのステップは共通の定義を `{"use": ...}` で使い、別の id を付けるだけにする。定義を写すと、共通のステップを直したときに片方だけが古いまま残るためである。push のステップは、共通のステップ `push-design`（スプリントブランチと設計 PR のブランチの 2 つの参照へ送る）を使う。`push-design` は今のコードには無い。#4912 の実装で、設計の工程のプラン用に共通の `push` から分けて新設するステップである。設計書が「共通の `push`」と書いているのは、分ける前の今の名前である。
 
 ### 関数の仕様
 
@@ -75,7 +79,9 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `design-check-fixed` | 検査が落ちる | 直しが足りない | `ndf records design check` の `check_failed` | `design-check-repeat` へ戻る（止める回数は今の `ndf route repeat` が決める） | プランの結果の `cause` | 打ち直してよい |
 | `push-fixed` | push が拒まれる | リモートが先へ進んだ・スプリントブランチ側の拒否 | `git push` の終了コード 1（`push_rejected`） | 1 回だけ再試行し、だめなら `fix-push-fixed` | 無し（worker へ渡る） | worker の解消の後、`design-check-fixed` から流れ直す |
-| `fix-push-fixed`・`fix-push` | worker が取り込みを断る | スプリントブランチにだけコミットがある（設計書の「処理の流れ」） | worker の結果が `stopped` | プランを止める | プランの結果の `cause.detail` にコミットの SHA と題の一覧 | conductor が利用者に問うてから打ち直す（設計書の「処理の流れ」） |
+| `fix-push-fixed`・`fix-push` | worker が取り込みを断る（注 2） | スプリントブランチのリモートにだけコミットがある | worker の結果が `stopped` | プランを止める | プランの結果の `cause.detail` にコミットの SHA と題の一覧 | conductor が利用者に問うてから打ち直す（注 2） |
+
+注 2: 設計 PR のブランチは `design/<スプリントブランチ名>` である。#4912 の実装の後は、設計の工程の push が、同じコミットをスプリントブランチと設計 PR のブランチの 2 つへ送る。`fix-push` の worker は、push の拒否を解消するため、2 つのブランチのリモートの先頭のうち、手元の HEAD に無いコミットを持つ側を手元へマージする。ただし、スプリントブランチのリモートに、設計 PR のブランチのリモートにも手元の HEAD にも無いコミットがあるときは、そのコミットを手元へ取り込まない。取り込むと、次の push でそのコミットが設計 PR のブランチへ送られ、設計 PR に載るためである。このとき worker は作業を失敗として終え、プランは止まる。工程を進める AI（conductor）は、そのコミットを設計 PR に含めてよいかを利用者に問い、答えに従ってから打ち直す（設計書の「処理の流れ」の「2 つの参照への push の拒否を解消する」）。
 
 ### 単体テストの観点
 
@@ -108,7 +114,7 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 4. `git status --porcelain --untracked-files=all` が成功し、出力が空である
 5. 結果のファイルに、`"checked": {"head": "<HEAD>", "base": "<起点>"}` の字面がそのまま含まれる
 
-4 を足すのは、設計の検査が追跡していないファイルと未コミットの中身も読むためである（`design_check.from_base` の `ls-files --others --exclude-standard` と `_tree_text`）。HEAD と起点が同じでも、作業場所の中身が違えば検査の入力は違う。`--untracked-files=all` を明示するのは、利用者が `status.showUntrackedFiles=no` を設定していると、引数なしの `git status --porcelain` が未追跡のファイルを出さないためである。そのままでは、新しい設計文書を作った後も前回の検査の結果が使い回され、その文書の検査が飛ばされる。`--untracked-files=all` は設定より優先され、`.gitignore` で除いたファイルを出さない点は `from_base` の `--exclude-standard` と同じである。2・3・4 の Git のコマンドが失敗したときも、前回の結果を使わずに終了コード 1 で検査を打たせる。5 を字面の一致にするのは、`probe` が NDF の CLI も `jq` も起動しない約束を守るためである。結果の JSON は `json.dumps` の既定の区切り（`", "` と `": "`）で書かれ、`checked` のキーは `head`・`base` の順に固定するので、字面が一意に決まる。
+4 を足すのは、設計の検査が追跡していないファイルと未コミットの中身も読むためである（`design_check.from_base` の `ls-files --others --exclude-standard` と `_tree_text`）。HEAD と起点が同じでも、作業場所の中身が違えば検査の入力は違う。`--untracked-files=all` を明示するのは、利用者が `status.showUntrackedFiles=no` を設定していると、引数なしの `git status --porcelain` が未追跡のファイルを出さないためである。そのままでは、新しい設計文書を作った後も前回の検査の結果が使い回され、その文書の検査が飛ばされる。`--untracked-files=all` は設定より優先され、`.gitignore` で除いたファイルを出さない点は `from_base` の `--exclude-standard` と同じである。2・3・4 の Git のコマンドが失敗したときも、前回の結果を使わずに終了コード 1 で検査を打たせる。5 を字面の一致にするのは、`probe` が NDF の CLI も `jq` も起動しない約束を守るためである。NDF の CLI を起動しないことは、設計書の「設計の検査は同じ入力の結果を使い回す」が決めている。結果の JSON は `json.dumps` の既定の区切り（`", "` と `": "`）で書かれ、`checked` のキーは `head`・`base` の順に固定するので、字面が一意に決まる。
 
 - `checked_at`
   - 副作用: `git rev-parse`（起点の解き方は `start_point.resolve` を呼ぶ。取得はしない）
@@ -139,7 +145,7 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 分け方の理由: 違うときだけ値を持つ差し込みを `design_branch` として別に置き、作業の入力もこの名前にする。設計書の「違うときだけ渡す」を、この名前で満たす。
 
 - 設計書は、作業の入力の名前を `pr_branch` とし、`{{pr_branch}}` が `{{branch}}` と違うときだけ渡すとしている
-- 一方で #4912 の詳細設計では、差し込み `pr_branch` はどのモードでも値を持つ（PR の head を読むステップが使うため）
+- 一方で、#4912 の詳細設計（[issue-4912-design-detail.md](./issue-4912-design-detail.md)。#4912 の中身は上の注 1）では、差し込み `pr_branch` はどのモードでも値を持つ（PR の head を読むステップが使うため）
 - 作業の入力の値は、同じ名前の差し込みから取られる（`worker_kinds.kind_values`）。そのため、入力の名前を `pr_branch` にすると、違わないときも渡ってしまう
 
 ### 関数の仕様
@@ -147,7 +153,7 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | 差し込み `design_branch` | `contracts/templates/params.json` | 新設 | 文字列。既定は空 | 設計 PR のブランチがスプリントブランチと違うときだけ、その名前を持つ |
-| `_fill_pr_branch` | `progress/invoke.py` | 変更（同じスプリントの #4912 の実装で新設する関数） | 変えない | `pr_branch` が `branch` と違うときだけ、`design_branch` にも同じ値を入れる |
+| `_fill_pr_branch` | `progress/invoke.py` | 変更（#4912 の実装で新設する関数。上の注 1） | 変えない | `pr_branch` が `branch` と違うときだけ、`design_branch` にも同じ値を入れる |
 | 作業 `fix-push` | `contracts/worker/kinds.json` | 変更 | `optional_inputs` に `design_branch` を足す | 入力 `design_branch` があれば、設計書の「処理の流れ」の指示（`branch` と `design_branch` の 2 つのリモートのブランチの先頭の取得・取り込みの条件・取り込まないときの失敗の終え方）に従う |
 
 `fix-push` の説明（`summary`）に足す文は、設計書の「処理の流れ」の引用の文を、入力の名前を `design_branch` に置き換えて使う。`design_branch` の無い起動の説明の読み方は変わらない（「入力 `design_branch` があれば」で始めるため）。

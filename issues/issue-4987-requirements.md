@@ -4,13 +4,13 @@
 
 ## 何が起きたか
 
-2026-11-30、NDF 11.0.60 で PR #4955（ https://github.com/devbasex/ai-plugins/pull/4955 ）のスプリントの設計 PR をレビューしていた。cross-review が収束した後に、設計の検査（設計書の「人へ残す判断」の行に番号があるかなどを確かめる `ndf records design check`）が 1 件の指摘を出した。worker がそれを直してコミットし、直したバージョンをレビューし直した。ところが再レビューは「レビューした対象」（`outputs.reviewed`）を空（`null`）で返し、工程「ドキュメントレビュー」は承認の対象が決まらないとして失敗した（`approval_stale`）。
+2026-11-30、NDF 11.0.60 で PR #4955（ https://github.com/devbasex/ai-plugins/pull/4955 ）のスプリントの設計 PR をレビューしていた。cross-review が収束した後に、設計の検査（設計書の「人へ残す判断」の行に番号があるかなどを確かめる `ndf records design check`）が 1 件の指摘を出した。worker がそれを直してコミットした。続いて、手順のステップ `review-fixed` が、直したバージョンを cross-review でレビューし直した。ところが再レビューは「レビューした対象」（`outputs.reviewed`）を空（`null`）で返し、工程「ドキュメントレビュー」は承認の対象が決まらないとして失敗した（`approval_stale`）。
 
 困ったのは conductor と承認する人である。レビューは収束していたのに、`ndf progress retry` でレビューを最初からやり直す必要があり、1 回の流れに約 50 分かかった。
 
 ## 種類
 
-不具合。設計 PR のレビューは、直したバージョンをレビューし直してから検査へ戻り、レビューした対象を返すことを約束している。テンプレート `design-pr-review` の説明が「直したバージョンをレビューし直してから検査へ戻る」と述べている。この変更で、その約束に戻す。
+不具合。設計 PR のレビューは、直したバージョンをレビューし直してから検査へ戻り、レビューした対象を返すことを約束している。テンプレート `design-pr-review` の説明が「直したバージョンをレビューし直してから検査へ戻る」と述べている。この要求では、手順をその説明のとおりに動くようにする。
 
 ## 今の姿
 
@@ -30,11 +30,11 @@ cross-review の `--follow-base` の起動は、起動時に対象の PR の hea
 
 ## 事象
 
-NDF 11.0.60、2026-11-30、ステートマシン `sprint:2cea9b46d998:p9-lphase-r5-4982a1c07f33` の記録 52 で、次の順に進んだ。
+NDF 11.0.60、2026-11-30、工程の進行の記録（記録の場所は末尾の原文にある）では、次の順に進んだ。
 
 1. ステップ `review`（`ndf cross-review run --follow-base`）は収束し、`outputs.reviewed` の head は `bb38436b9` だった
 2. `design-check` が `check_failed` になり、`design-check-repeat` → `design-check-fix` の worker が 1 件を直してコミットした（未 push）
-3. 直しの後の `review-fixed` が `outputs.reviewed: null` を返した（`gaps` は空）
+3. 直しの後の `review-fixed` が `outputs.reviewed: null` を返した。残した作業を載せる欄（`gaps`）も空だった
 4. プランの `outputs.reviewed` が `null` で上書きされ、工程が `approval_stale`「設計の PR のレビューの結果に、レビューした対象（outputs.reviewed）が無い」で失敗した
 
 ## 期待する結果
@@ -105,7 +105,7 @@ NDF 11.0.60、Claude Code、Linux（2026-11-30）。今の姿の確かめは 202
 
 ## 起票者の推定
 
-| # | 条件 | 推した出所 | この要求での扱い |
+| # | 条件 | 推定の根拠 | この要求での扱い |
 | --- | --- | --- | --- |
 | S1 | `review-fixed` が読めない原因は、直しのコミットを push する前に PR の head を読むステップの順である | Issue の本文「起票者の推定」（プランのステップの並び `design-check-fix` → `review-fixed` → `design-check` → `push`。コードでは未確認） | 採る。2026-12-07 に、テンプレートの順と cross-review の `--follow-base` が head の一致を確かめられないときに `null` を返すことを確かめた。直し方（順を変えるか、読む対象を変えるか）は設計で決める |
 

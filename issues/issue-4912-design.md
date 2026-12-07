@@ -52,7 +52,7 @@ graph TD
 
 ## 解き方の全体像
 
-この設計では、設計 PR を作るプランが、作業場所のブランチ（スプリントブランチ）とは別に、PR の head のブランチ名を差し込み `{{pr_branch}}` として受け取る。値は `standard`・`legacy-refactor` では `design/<スプリントブランチ名>`、ほかのモードではスプリントブランチ名そのものである。PR を作る・読むステップは `{{pr_branch}}` を使う。push のステップは、同じコミットを `{{branch}}` と `{{pr_branch}}` の 2 つへ 1 回の push で送る。承認の前の確認（承認ゲートの前に、読み手役の AI が設計の文書を読んで確かめるステップ `design-reading`）には、工程が持つ設計 PR の番号を渡す。この確認が文書を直して push するときも、`{{branch}}` と `{{pr_branch}}` の 2 つへ送る。承認のマージで消えるのは `design/` のブランチだけである。スプリントブランチは承認した head と同じコミットを指したまま残り、反映が成り立つ。
+この設計では、設計 PR を作るプランが、作業場所のブランチ（スプリントブランチ）とは別に、PR の head のブランチ名を差し込み `{{pr_branch}}` として受け取る。値は `standard`・`legacy-refactor` では `design/<スプリントブランチ名>`、ほかのモードではスプリントブランチ名そのものである。PR を作る・読むステップは `{{pr_branch}}` を使う。push のステップは、同じコミットを `{{branch}}` と `{{pr_branch}}` の 2 つへ 1 回の push で送る。承認の前の確認（承認ゲートの前に、読み手役の AI が設計の文書を読んで確かめるステップ `design-reading`）には、工程が持つ設計 PR の番号を渡す。この確認が文書を直して push するときも、`{{branch}}` と `{{pr_branch}}` の 2 つへ送る。設計 PR をレビューする既定の起動を組む内部の関数 `review_launch` には、レビューするブランチを受ける引数を足す。`{{pr_branch}}` が `{{branch}}` と違うときだけ、cross-review の起動に `--branch <設計 PR のブランチ>` が付く。cross-review は、読んだ PR の head のブランチをこのブランチと照らすので、分けた設計 PR をレビューの対象として受け取れる。`--branch` は cross-review がすでに受け付ける引数なので、コマンドの引数は変わらない。承認のマージで消えるのは `design/` のブランチだけである。スプリントブランチは承認した head と同じコミットを指したまま残り、反映が成り立つ。
 
 ```mermaid
 graph TD
@@ -140,7 +140,9 @@ graph TD
 
 ### 決定 7: 承認の前の確認が直しを送るときも、同じコミットをスプリントブランチと設計 PR のブランチの 2 つへ送る
 
-- 質問: 承認の前の確認が読み手役の指摘で文書を直して push するとき（`push_fixed` と、同じスプリントの #5392 で足す、確認が記録の欠けで止まる前に直しをコミットして push する経路）、どの参照を進めるか
+- 質問: 承認の前の確認が読み手役の指摘で文書を直して push するとき、どの参照を進めるか。対象の経路は次の 2 つである
+  - `push_fixed`: 確認が欠けなく終わったときに、直した文書をコミットして push する、今もある経路
+  - 同じスプリントの #5392 で足す経路: 読み手役の記録が足りない（欠け）と分かって確認が止まる前に、直した文書をコミットして push する
 - 選んだ案: 確認の push（[gate.py](../plugins/ndf/src/ndf/domains/docrebuild/gate.py) の `_push_head` ）は、次の 3 つがすべて当たるときだけ、2 つのブランチの両方へ 1 回で送る。どれかが外れれば、今と同じく PR の head のブランチ（`run.pr.head_ref`）だけへ送る
   1. 確認が工程から起動され、工程の入力にスプリントブランチ（`branch`）と設計 PR の番号（`design_pr`）がある
   2. 確認が読む PR の番号が `design_pr` と同じで、作業場所のチェックアウト中のブランチが `branch` と同じ
@@ -196,6 +198,15 @@ graph TD
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
 | #4912 | 実装する | — | `plugins/ndf/src/ndf/progress/units_sync.py`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/design.json`、`plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/contracts/templates/design-detail.json`、`plugins/ndf/contracts/templates/implementation-plan.json`、`plugins/ndf/contracts/templates/document-rebuild.json`、`plugins/ndf/contracts/templates/close.json`、`plugins/ndf/contracts/templates/fix.json`、`plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/plan-to-spec.json`、`plugins/ndf/contracts/templates/check.json`、`plugins/ndf/contracts/templates/merge.json`、`plugins/ndf/contracts/templates/design-merge.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/src/ndf/core/branch_strategy.py`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/folding.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/progress/test_design_pr_branch.py` |
+
+触るファイルは、何のために触るかで次の群に分かれる（中身は詳細設計のモジュールマップにある）。
+
+- **名前の規則と差し込みの値**: `branch_strategy.py` に設計 PR のブランチ名の規則（決定 1）を置く。`invoke.py` と `route/__init__.py` は、モードとテンプレートから `{{pr_branch}}` と送り先のブランチの並びを決める（決定 3）。`params.json` はこの 2 つの差し込みを定義する
+- **設計 PR へ書き足すプランの push**: `parts/steps.json` に 2 つの参照へ送る共通のステップを足す。`design.json`・`design-pr-review.json`・`docs-ci.json`・`design-detail.json`・`implementation-plan.json`・`document-rebuild.json` の push をそのステップに替える（決定 2）
+- **PR を読む共通のステップを使うプラン**: `parts/steps.json` の PR を作る・CI を待つ・衝突を読むステップは、ブランチを `{{pr_branch}}` から読むように変える。この共通のステップは実装などのプランも使う。そのため、`close.json`・`fix.json`・`impl.json`・`plan-to-spec.json`・`check.json`・`merge.json`・`design-merge.json` には差し込み `pr_branch` の定義を足すだけにする。これらのプランでは値がスプリントブランチ名と同じになるので、振る舞いは変わらない（決定 3 の「ほかのモードは変えない」と同じく、今の動きを保つ）
+- **レビューの起動**: `launch_scripts.py` の `review_launch` に、レビューするブランチを受ける引数を足す
+- **反映と承認の前の確認**: `units_sync.py` は反映の確かめ（決定 5）、`folding.py` は確認へ渡す PR の番号（決定 6）、`gate.py` は確認の push（決定 7）を変える
+- **テスト**: `test_sprint_templates.py` と `test_design_pr_branch.py` が、上の振る舞いを確かめる
 
 ## 未確認のまま残ること
 

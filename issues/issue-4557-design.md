@@ -16,7 +16,7 @@ graph TD
 
 | 受け入れ条件 | 今のコード | 確かめるテスト |
 | --- | --- | --- |
-| 1. 結果に PR の番号と URL が入る | どのステップの出力にも `design_pr` が無ければ、作業のステップの結果の `items` の PR（番号が 1 つに決まるときだけ）で補う（[stages.py](../plugins/ndf/src/ndf/progress/stages.py) の `step_outputs`）。承認ゲートの質問は文脈の `design_pr` を読む（[gate/asking.py](../plugins/ndf/src/ndf/progress/gate/asking.py) の `question`） | `test_the_design_gate_question_carries_the_pr_of_the_plan_items`・`test_the_design_pr_is_filled_only_from_the_work_step_items`・`test_an_explicit_design_pr_wins_over_the_filled_one` |
+| 1. 結果に PR の番号と URL が入る | どのステップの出力にも `design_pr` が無ければ、作業のステップの結果の `items` から補う。作業のステップとは、種類が `work` のステップ（工程の成果物を作るステップ。レビュー・記録・マージのステップは含まない）で、工程「設計」では設計書を書いて PR を作るステップ `design` がこれに当たる。その `items` に PR が 1 つだけあれば、その PR の番号で補う（[stages.py](../plugins/ndf/src/ndf/progress/stages.py) の `step_outputs`）。承認ゲートの質問は文脈の `design_pr` を読む（[gate/asking.py](../plugins/ndf/src/ndf/progress/gate/asking.py) の `question`） | `test_the_design_gate_question_carries_the_pr_of_the_plan_items`・`test_the_design_pr_is_filled_only_from_the_work_step_items`・`test_an_explicit_design_pr_wins_over_the_filled_one` |
 | 2. MVV 判定の欄がその PR と head で組まれる | 承認資料の MVV 判定の欄は、質問の PR と head を `mvv_lines` に渡して組む（[gate/asking.py](../plugins/ndf/src/ndf/progress/gate/asking.py) の `material`）。質問が PR を持てば「#None」にならない | 次の 3 つの振る舞いを、別々のテストが縛る（下の表） |
 | 3. 回答の後の `ndf progress next` が「文脈のキー design_pr が無い」で失敗しない | 補った PR が工程の出力になり、承認の回答の記録にも入る（[gate/answering.py](../plugins/ndf/src/ndf/progress/gate/answering.py) の `_confirmed_pr`） | `test_the_design_stage_finishes_with_the_design_pr_of_the_plan_items`・`test_an_approval_bound_to_the_design_pr_is_not_undone` |
 
@@ -109,6 +109,7 @@ graph TD
 | conductor | スプリントの工程を `ndf progress next` などで進める、進行役の AI |
 | MVV 判定 | 設計がプロジェクト MVV に合うかを AI が判定した結果。承認資料の「MVV 判定」の欄に、判定した PR と head とともに載る |
 | MVV・Value <番号> | このリポジトリのプロジェクト MVV（[.ndf/mvv.md](../.ndf/mvv.md)。Mission・Vision・Value をまとめた判断の基準）の「Value」の節の <番号> 番目の項目。1 つの項目は複数の箇条を持ち、根拠にはその中の該当する箇条を引く |
+| スプリントの PR | スプリントの作業をまとめてマージ先へ出す PR。このリポジトリでは `main` から切って `main` へ出し、マージキューでマージする。設計の結果の表に挙げた課題は、この PR の本文の「閉じる課題」のセクションに載り、マージで閉じる |
 | モード | スプリントの進め方の種類（`standard`・`legacy-refactor`・`light`・`operation`・`documentation`）。どの工程と承認ゲートを通るかがモードで決まる |
 
 ## 外部の調査

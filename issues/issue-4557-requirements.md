@@ -10,7 +10,7 @@
 
 ## 種類
 
-不具合。設計承認ゲートは、承認を求める設計 PR を対象に質問と承認資料を作ることを約束している。この変更で、その約束に戻す。
+不具合。設計承認ゲートは、承認を求める設計 PR を対象に質問と承認資料を作ることを約束している。この約束は PR #4595（NDF 11.0.44）で戻っている。この Issue では、今のバージョンで約束が守られていることを確かめる。
 
 ## 今の姿
 
@@ -18,9 +18,9 @@
 
 報告の時点（NDF 11.0.39）の根本原因は、工程「設計」のどのステップも `design_pr` を出力に書かなかったことである。PR を作るステップは、PR の番号を出力（`outputs`）でなく結果の一覧（`items`）に返していた。そのため文脈に `design_pr` が無く、質問の PR が空になり、工程の出力の確かめが「文脈のキー design_pr が無い」で失敗した。
 
-この原因は、同じ事象を報告した #4455（ https://github.com/devbasex/ai-plugins/issues/4455 ）と #4495（ https://github.com/devbasex/ai-plugins/issues/4495 ）を直した PR #4595（ https://github.com/devbasex/ai-plugins/pull/4595 、2026-11-27 マージ、NDF 11.0.44 から）で取り除かれた。今は、工程が `design_pr` を出力に持ち、どのステップの出力にも無ければ、作業のステップの結果の一覧の PR（番号が 1 つに決まるときだけ）で補う（`plugins/ndf/src/ndf/progress/stages.py` の `step_outputs`）。補った PR は承認ゲートの回答の記録にも入る（`plugins/ndf/src/ndf/progress/gate/answering.py`）。2026-12-07 に、対応するテスト（`plugins/ndf/tests/progress/gate/test_gate_design_pr.py`）の 12 件が通ることを確かめた。
+この原因は、同じ事象を報告した #4455（ https://github.com/devbasex/ai-plugins/issues/4455 ）と #4495（ https://github.com/devbasex/ai-plugins/issues/4495 ）を直した PR #4595（ https://github.com/devbasex/ai-plugins/pull/4595 、2026-11-27 マージ、NDF 11.0.44 から）で取り除かれた。今は、工程が `design_pr` を出力に持ち、どのステップの出力にも無ければ、作業のステップの結果の一覧から補う。作業のステップとは、種類が `work` のステップ（工程の成果物を作るステップ。レビュー・記録・マージのステップは含まない）である。工程「設計」では、設計書を書いて PR を作るステップ `design` がこれに当たる。このステップの結果の一覧に PR が 1 つだけあれば、その PR の番号で補う（`plugins/ndf/src/ndf/progress/stages.py` の `step_outputs`）。補った PR は承認ゲートの回答の記録にも入る（`plugins/ndf/src/ndf/progress/gate/answering.py`）。2026-12-07 に、対応するテスト（`plugins/ndf/tests/progress/gate/test_gate_design_pr.py`）の 12 件が通ることを確かめた。
 
-この Issue で残る作業は、受け入れ条件が今のバージョンで満たされることを確かめ、満たされていれば直ったとして閉じることである。
+この Issue で残る作業は、受け入れ条件が今のバージョンで満たされることを確かめることである。閉じる条件は、スプリントの PR の CI で、受け入れ条件を縛るテストが通ることである（下の「検証手段」）。
 
 ## 事象
 
@@ -32,7 +32,9 @@
 
 ## 期待する結果
 
-設計 PR があるスプリントでは、設計承認ゲートの結果と承認資料がその PR を持ち、MVV 判定はその PR と head に対する判定で組まれる。
+設計 PR があるスプリントでは、設計承認ゲートの結果と承認資料が、その設計 PR の番号を持つ。
+
+承認資料の「MVV 判定」の欄は、設計 PR の番号と、資料を作る時点のその PR の先頭のコミット（head）に対して出された判定を表示する。残っている判定がほかの PR か前の head に対するものなら、その判定を載せず、判定がまだ無いと書く。
 
 ## 再現手順
 
@@ -65,7 +67,7 @@ NDF 11.0.39、Claude Code、Linux（2026-11-26）。今の姿の確かめは 202
 ## 受け入れ条件
 
 - [ ] 1. 設計 PR があるスプリントの設計承認ゲートの結果に、その PR の番号と URL が入る
-- [ ] 2. 承認資料の「MVV 判定」の欄が、その PR と head の判定を照らして組まれる（PR の番号を `#None` と書かない）
+- [ ] 2. 承認資料の「MVV 判定」の欄が、設計 PR の番号と、資料を作る時点のその PR の head に対する判定だけを表示する。判定がほかの PR か前の head に対するものなら、その判定を載せない。PR の番号を `#None` と書かない
 - [ ] 3. 設計承認ゲートに回答した後の `ndf progress next` で、工程「設計」が「文脈のキー design_pr が無い」で失敗しない
       前提の確認: `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress/gate/test_gate_design_pr.py -q` → 12 件が通る（2026-12-07、NDF 11.3.5）
 
@@ -91,7 +93,8 @@ NDF 11.0.39、Claude Code、Linux（2026-11-26）。今の姿の確かめは 202
 | 項目 | 手段 |
 | --- | --- |
 | テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress/gate/test_gate_design_pr.py -q` |
-| 手動確認 | 次に設計承認ゲートを通るスプリントで、conductor が、承認ゲートの結果の `pr`・`pr_url` と承認資料の「MVV 判定」の欄に設計 PR の番号が入ることを見る |
+| 閉じる条件 | スプリントの PR の CI で、上のテストと、受け入れ条件 2 を縛る `test_gate_mvv_lines.py`・`test_gate_present.py` のテストが通ること。この Issue はスプリントの PR のマージで閉じ、手動確認を待たない |
+| 手動確認 | 閉じた後、リリースの後に次に設計承認ゲートを通るスプリントで、conductor が、承認ゲートの結果の `pr`・`pr_url` と承認資料の「MVV 判定」の欄に設計 PR の番号が入ることを見る |
 
 ## 起票者の推定
 

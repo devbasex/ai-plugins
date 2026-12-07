@@ -244,6 +244,8 @@ graph TD
 | 変更要求 | 設計承認ゲートへの「変更を求める」回答（`ndf answer --result request_changes --notes <指摘ファイル>`）。回答はイベント `answered` に、指摘の本文（`notes`）と回答者が見た対象（`seen`。PR と head）を持って記録される |
 | 指摘 | 変更要求に添えた指摘ファイルの本文 |
 | 世代 | 承認ゲートを持つ工程の流し直しの回数。変更要求で 1 つ上がり、工程のステップを初めから流し直す（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_answered`） |
+| 設計の検査 | 設計書が決まりどおりに書かれているかを機械で確かめるコマンド（`ndf records design check`）。たとえば、設計書の「人へ残す判断」の行に番号があるかを確かめる |
+| 設計の検査の直し | 設計の検査が指摘を出したときに、その指摘に沿って設計書を直し、コミットする worker の作業（作業の定義 `design-check-fix`） |
 | 文書を直す worker | プランのステップが `ndf answer work` で起動する worker のうち、設計の文書を直す作業。作業の定義（[kinds.json](../plugins/ndf/contracts/worker/kinds.json)）の `design` と `design-check-fix` |
 | 起動指示 | `ndf answer work` が作業の定義と `values.json` から組み、worker に渡す本文（`<作業名>.prompt.md`）。作業の定義の `inputs` と `optional_inputs` の値が「入力」の欄に 1 行ずつ載る |
 | 見送り | 指摘を受けた担当が、指摘を直さずに理由を添えて終えること。cross-review では、変更要求の指摘は区分 `needs_user` の見送りだけが認められる（[plan_runs.py](../plugins/ndf/src/ndf/progress/plan_runs.py) の `CHANGE_REQUEST`） |
