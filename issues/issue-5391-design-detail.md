@@ -372,7 +372,8 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `render_dispatch_unsent` | `core/release_approval.py` | 新設 | `render_dispatch_unsent(intent: DispatchIntent, reason: str) -> str` | 状態の代わりに「送らなかった」と理由を持つ応答の記録を作る |
 | `DispatchSlots.next_turn` | `domains/release/approval_decide.py` | 新設 | `next_turn(slot: str) -> int` | 送らなかったものを含む全部の意図の次の番号を返す |
 | `DispatchSlots.segment` | 同上 | 変更 | 変えない | 送らなかった意図を外す（`used`・待ち・期限に数えない） |
-| `_dispatch_merge` | `progress/plan/release_settle.py` | 変更 | 変えない | `release_dispatched` を書いた後、登録が有効なら `export.run_once` でその事象を含む書き出しをロックの更新と同じ push で送り、受け付けられたときだけ起動の要求を送る。受け付けられないときと `DispatchBlocked` は、試行に数えず `release_unsent` を書く |
+| `_dispatch_merge` | `progress/plan/release_settle.py` | 変更 | 変えない | `DispatchBlocked` を試行に数えず `release_unsent` を書く |
+| `_observe_run` | `progress/plan/release_settle.py` | 変更 | 変えない | 取り込んだ範囲（`plan_imported`）にある `release_dispatched` では、一覧への反映の待ちの起点を、記録の `at` と取り込んだ時刻の遅い方にする |
 | `spawn`・`replace` | `progress/lane/launch.py` | 変更 | 引数に `registry: Optional[LaneEnv] = None` を足す | レーンの環境へ計画の保存先と控えの場所を渡す |
 
 - `check`
@@ -407,7 +408,6 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `check` | 期限切れ・読めない・項目の欠け | 通信・更新の遅れ | 判定 | `LandingRefused` | 一時的な失敗の結果 | 打ち直せる |
 | `attach` | 控えを読めない | 同上 | 読み | 必ず断る確認を付ける | `LandingRefused` と同じ | 打ち直せる |
 | `send_once` | 応答の記録を書けない | 通信 | コメントの投稿 | 送ったか不明として数える（今と同じ） | `LandingRefused` の結果 | 打ち直せる |
-| `_dispatch_merge` | 起動の前の書き出しが受け付けられない | ロックを取られた・通信 | push の結果 | 起動の要求を送らず、`release_unsent` を書く。ロックを取られたなら `lock_lost` | `lock_lost` か `registry_failed` の知らせ | 次の周回で続ける |
 | `_dispatch_merge` | `release_unsent` を書けない | DB | 追記 | 同上 | 同上 | 次の周回で続ける |
 
 ### 内部のデータと定数
