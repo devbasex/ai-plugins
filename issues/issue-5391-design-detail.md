@@ -596,7 +596,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `start_plan`、`plan/cli.py` の `RECOVERED_STATES` | `suspending`・`suspended` | `plan_started` で再開する |
-| `pause_plan`・`complete_plan`・`model.is_terminal`、idle の `WRITABLE`、`release_assemble`・`run_order` | 足した状態 | 変えない。今の判定は、`running` のときだけ動くか、終端の状態かどうかだけを見る。足した `suspending`・`suspended` ではこれらは動かず、終端にも数えない |
+| `pause_plan`・`complete_plan`・`model.is_terminal`、idle の `WRITABLE`、`release_assemble`・`run_order` | 足した状態 | 既存の条件を変えない。たとえば idle の `WRITABLE` は今の `running` と `paused` のまま残し、`model.is_terminal` は今の終端の状態の判定のまま残す。足した `suspending`・`suspended` は、`WRITABLE` に加えず、終端の状態にも加えない。そのため、これらの関数は 2 つの状態では動かない |
 | `stop_plan` | 足した状態 | 中止できる |
 | 作業単位の開始（`lane/__init__.py`）・`lane/waits.py` の起床 | `running` でないか保留 | 始めない・起こさない（I5） |
 | `run_state.WATCHED_STATES` | `suspending` | 足す（生存・精算・触る場所を読み続ける） |
