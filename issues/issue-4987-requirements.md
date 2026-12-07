@@ -116,6 +116,7 @@ NDF 11.0.60、Claude Code、Linux（2026-11-30）。今の姿の確かめは 202
 | conductor | スプリントの工程を進める進行役の AI。工程が止まったときに理由を読んで次の手を決める |
 | worker | 設計書を書く・直すなど、1 つの作業を任される AI |
 | プラン | 工程の中で順に流す手順の並び。手順ごとにコマンドか worker の作業を起動する |
+| cross-review | 複数の AI に設計書をレビューさせ、その指摘を別の AI に直させる仕組み（`ndf cross-review run`） |
 | モード | スプリントの進め方の種類（`standard`・`legacy-refactor`・`light`・`operation`・`documentation`）。どの工程と承認ゲートを通るかがモードで決まる |
 
 ## リクエスト（原文）
