@@ -230,11 +230,13 @@ PR を選ぶ判断は 2 つのコマンドの中にあるので、テストは G
 | 1・2（設定に書いた同じ形の起動） | 設定 `workflow.launch.review` に前のバージョンの既定の起動と同じコマンドを書いたプロジェクトで打ち直すと、保存した起動を組み直さずにそのまま使う | 設定の条件を外し、形の一致だけで組み直すように壊すと落ちる |
 | 7 | 最終ゲートが CI を待つ前に、PR の番号と送った HEAD の SHA を含む行を標準エラーへ出す。待ちの途中で打ち切られても、その行がステップのログに残る | 行を出す位置を CI の待ちの後へ移すと、待ちの途中の打ち切りで行が残らずに落ちる |
 
+詳細設計は [issue-4716-design-detail.md](./issue-4716-design-detail.md) にある（新設する関数 8・シグネチャを変える関数 2）。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4716 | 実装する | — | `plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/recover.py`、`plugins/ndf/src/ndf/progress/refactor_values.py`、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py::run_gate`、`plugins/ndf/src/ndf/domains/crossrefactor/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/tests/route/test_refactor_gate.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/test_invoke.py`、`plugins/ndf/tests/progress/test_invoke_refactor.py`、`plugins/ndf/tests/domains/crossrefactor/test_gate_and_probe.py`、`plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_run.py` |
+| #4716 | 実装する | — | `plugins/ndf/src/ndf/core/converge/sprint_pr.py`（新設）、`plugins/ndf/src/ndf/core/converge/__init__.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/recover.py`、`plugins/ndf/src/ndf/progress/refactor_values.py`、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py::run_gate`、`plugins/ndf/src/ndf/domains/crossrefactor/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/tests/route/test_refactor_gate.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/test_invoke.py`、`plugins/ndf/tests/progress/test_invoke_refactor.py`、`plugins/ndf/tests/progress/test_recover.py`、`plugins/ndf/tests/core/converge/test_sprint_pr.py`（新設）、`plugins/ndf/tests/domains/crossrefactor/test_gate_and_probe.py`、`plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_run.py` |
 
 ## 外部の調査
 

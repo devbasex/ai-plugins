@@ -154,6 +154,19 @@ graph LR
 | 6 | `status: passed` の記録を持つ実行を実行し直すと、最終ゲートを回し直さない | `_final` の先頭が `passed` でも回し直すように壊すと落ちる |
 | 7 | `ci_failed` で止まった後に実行し直すと、最終ゲートを回し直す | `_final` の先頭が停止理由の記録を済んだとみなすように壊すと落ちる |
 
+## どこを変えるか
+
+詳細設計は別ファイルにせず、この節に畳んだ（新設する関数 0・シグネチャを変える関数 0。変えるのは 2 つの関数の振る舞いだけである）。
+
+| ファイル | 変える中身 | 決定 |
+| --- | --- | --- |
+| `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py` | `GateStopped.__init__` の振る舞いを変える。これまでは、記録を渡されなければ `{}` を、渡されればその記録をそのまま `record` に持っていた。この設計では、どちらの場合も、渡された記録のキーを写した上で `status` を停止理由（`kind`）にした辞書を持つ（記録が無ければ `{"status": kind}`）。渡された辞書そのものは書き換えない。引数と属性（`kind`・`detail`・`record`）は変えない | 決定 1 |
+| `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | `_final` の先頭の振る舞いを変える。これまでは、`final` があれば `run.state["final"]["status"]` を読み、`status` の無い記録で `KeyError` を上げていた。この設計では、`final` の記録の `status` が `passed` のときだけ最終ゲートを飛ばし、`final` が無い・`status` が無い・停止理由の記録のときは、どれも最終ゲートを回し直す。`final` が辞書でない壊れた記録も回し直す側へ進む（決定 2 の代償） | 決定 2 |
+| `plugins/ndf/tests/domains/crossrefactor/test_drive.py` | CI の経路のテストを足す。受け入れ条件 1・2・6・7（止まった後の実行し直しで最終ゲートだけを回すか、回さないか）、受け入れ条件 4 の CI の経路の停止（`base_conflict`・`push_rejected` の記録を渡さない停止と、`ci_failed` の記録を渡す停止）、受け入れ条件 5（`"final": {}` の状態からの実行し直し） | 決定 1・2 |
+| `plugins/ndf/tests/domains/crossrefactor/test_local_gate.py` | 手元のテストの経路のテストを足す。受け入れ条件 3（`base_conflict` で止まった後の実行し直し）と、受け入れ条件 4 の手元の経路の停止（記録を渡さない `base_conflict`・`precondition`・`fix_limit` と、記録を渡す `test_failed`）で、記録の `status` が停止理由と同じ値になること | 決定 1 |
+
+停止の例外を受けるほかの 4 か所（今の姿の箇条）は、停止理由と説明だけを使うので変えない。記録を作る規則を例外の 1 か所に置いたので、記録を渡す呼び出し（`_record` で作った記録を渡す CI の経路の停止など）も変えない。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
