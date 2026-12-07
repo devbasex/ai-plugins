@@ -163,7 +163,7 @@ plugins/ndf/tests/
   - 2 つの値の両方に同じ規則を当てるので、`origin/main` と `origin/origin/main` は `main` と `origin/main` になり、`DIFFERENT` になる。`ndf refactor run` は 2 つの値を別のブランチとして取得するためである
 - `_fetch_if_spelling`
   - 副作用: `BASE_SPELLING` のときだけ `git fetch` を 1 回打つ（`worktree.fetch_tips`）。取得できなかったときだけ、取得先のブランチの有無を `Git.remote_head`（`git ls-remote` を 1 回）で確かめる。コミットとして解決し直さず、GitHub（`_base_of_pr`）にも照会しない
-  - 取得の失敗を 2 つに分けるのは、ネットワークの一時的な失敗で、範囲もブランチも同じ実行を引数の違いと取り違えないためである。`git fetch` の失敗だけでは、ブランチが無いのか、通信に失敗したのかを見分けられない
+  - 取得の失敗を 2 つに分けるのは、ネットワークの一時的な失敗で、範囲もブランチも同じ実行を引数の違いと取り違えないためである。`git fetch` の失敗だけでは、ブランチが無いのか、通信に失敗したのかを見分けられない。見分けずにすべて状態を残して `precondition` で止める案と比べた得失は、設計書の決定 3 の「採らなかった案」にある
     - `remote_head` が None を返した（取得先にブランチが無いと確認できた）: None を返す。ブランチの条件に当たらない
     - `remote_head` が SHA を返した（ブランチはあるのに取得できなかった。PR のブランチが無い場合を含む）か、`GitError` を上げた（照会できなかった）: 取得の `GitError` を上げる。状態ファイルは変えない
 - `_accepted_args`
