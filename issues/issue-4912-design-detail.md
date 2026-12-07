@@ -69,18 +69,20 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `design_pr_branch` | `core/branch_strategy.py` | 新設 | `design_pr_branch(branch: str) -> str` | スプリントブランチ名から設計 PR のブランチ名（`design/<branch>`）を返す |
-| `_fill_pr_branch` | `progress/invoke.py` | 新設 | `_fill_pr_branch(run: StageRun, wanted: Mapping[str, str], branch: Optional[str]) -> dict[str, route.Value]` | テンプレートが `pr_branch`・`push_branches` を使うとき、モードから 2 つの値を組む |
+| `_fill_pr_branch` | `progress/invoke.py` | 新設 | `_fill_pr_branch(run: StageRun, wanted: Mapping[str, str], branch: Optional[str]) -> dict[str, route.Value]` | テンプレートが `pr_branch`・`push_branches` を使うとき、テンプレートの名前とモードから 2 つの値を組む |
 | `_fill_from_sources` | `progress/invoke.py` | 変更 | 変えない | `_fill_branch` の直後に `_fill_pr_branch` を呼ぶ |
 | `FILL_SOURCES` | `progress/invoke.py` | 変更 | — | `pr_branch`・`push_branches` の出所を `FROM_WORKTREE` にする |
 | `derived_locally` | `core/route/__init__.py` | 変更 | 変えない | 単発の経路で `pr_branch` を省いたら `branch` と同じ値に、`push_branches` を省いたら `[branch]` にする |
 
 - `_fill_pr_branch`
   - 事後条件: 下の表の値を返す。`branch` が決まらなければ何も返さない（欠けは今の `_missing` が `branch` の欠けとして挙げる）
+  - `design/` を付けるのは、設計 PR を扱うテンプレート（定数 `DESIGN_PR_TEMPLATES`）を `standard`・`legacy-refactor` で組むときだけである。`impl`・`fix`・`close` などのテンプレートも `pr`・`ci`・`conflict-check` を通して `pr_branch` を読む。モードだけで切り替えると、`standard` の実装のプランが単位のブランチを push した後に `design/` のブランチで実装 PR を作る・探すことになり、PR を作れないか別の PR を使ってしまう
 
-    | モード | `pr_branch` | `push_branches` |
-    | --- | --- | --- |
-    | `standard`・`legacy-refactor` | `design_pr_branch(branch)` | `[branch, pr_branch]` |
-    | ほかのモードとモードの無い入力 | `branch` | `[branch]` |
+    | テンプレート | モード | `pr_branch` | `push_branches` |
+    | --- | --- | --- | --- |
+    | `DESIGN_PR_TEMPLATES` のどれか | `standard`・`legacy-refactor` | `design_pr_branch(branch)` | `[branch, pr_branch]` |
+    | `DESIGN_PR_TEMPLATES` のどれか | ほかのモードとモードの無い入力 | `branch` | `[branch]` |
+    | ほかのテンプレート（`impl`・`fix`・`close`・`plan-to-spec`・`check`・`merge`・`design-merge` など） | どのモードでも | `branch` | `[branch]` |
 
 ### 異常系の処理
 
@@ -95,6 +97,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `DESIGN_PR_PREFIX` | 定数 | `core/branch_strategy.py` | `"design/"`（手順書の決まり。設計書の「文脈と制約」） |
 | `SPLIT_DESIGN_MODES` | 定数 | `progress/invoke.py` | `("standard", "legacy-refactor")`（決定 3） |
+| `DESIGN_PR_TEMPLATES` | 定数 | `progress/invoke.py` | `("design", "design-pr-review", "docs-ci", "design-detail", "implementation-plan", "document-rebuild")`（`push-design` を使う 6 つのテンプレート。下の「設計のプランの push と PR を読むステップ」）。`design-merge` は `light`・`operation`・`documentation` だけで流れるので含めない |
 
 ### 既存の部品の再利用
 
@@ -108,7 +111,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `design_pr_branch` | `sprint/p9-x` → `design/sprint/p9-x` | 接頭辞の無いブランチ名 `topic` → `design/topic` | — |
-| `_fill_pr_branch` | `standard` で 2 つの値が分かれる | `light`・`documentation` とモードの無い入力で `pr_branch` が `branch` と同じ、`push_branches` が 1 要素 | `branch` が無ければ何も返さない |
+| `_fill_pr_branch` | `standard` の `design` で 2 つの値が分かれる | `light`・`documentation` とモードの無い入力で `pr_branch` が `branch` と同じ、`push_branches` が 1 要素。`standard` の `impl`・`fix` でも `pr_branch` が `branch` と同じ | `branch` が無ければ何も返さない |
 | `derived_locally` | 単発の経路で `pr_branch` を省くと `branch` になる | 渡した `pr_branch` を上書きしない | — |
 
 ## 設計のプランの push と PR を読むステップ
@@ -122,7 +125,7 @@ plugins/ndf/
 | 2 つの参照へ送る push | 別の共通のステップ `push-design` にし、設計 PR へ書き足すプランだけが使う | 共通の `push` は 19 のテンプレートが使い、そのほとんどは設計 PR と関係が無い |
 | PR を番号でなくブランチで読む共通のステップ（`pr`・`ci`・`conflict-check`） | ブランチを `{{pr_branch}}` から読むように、1 つの定義のまま変える | PR を作るスクリプトは長い。設計のプラン用に写すと、同じ処理が 2 か所になる |
 
-単発の経路と設計の外のプランでは、`pr_branch` が `branch` と同じ値になる（`derived_locally`・`_fill_pr_branch`）。そのため振る舞いは変わらない。
+単発の経路と設計の外のプラン（`DESIGN_PR_TEMPLATES` に無いテンプレート）では、`pr_branch` が `branch` と同じ値になる（`derived_locally`・`_fill_pr_branch`）。そのため振る舞いは変わらない。
 
 `push-design` を使うのは、次の 6 つのテンプレートである。
 
