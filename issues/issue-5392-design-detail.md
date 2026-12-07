@@ -135,7 +135,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
     2. インデックスを `scratch` の下の写しへコピーし、`GIT_INDEX_FILE=<写し>` で `git ls-files -s -- <候補>` を読み、`old_index` と照合する
     3. 照合が合えば `git update-ref HEAD <commit> <old_head>` を打ち、`GIT_INDEX_FILE=<写し>` で候補のパスの行だけを新しい HEAD の blob にそろえる（`git update-index --index-info`）
     4. 写しをロックファイルへ書き、ロックファイルをインデックスへ置き換える（`os.replace`。git がインデックスを書くときと同じ手順）
-  - 候補のパスのインデックスが `old_index` と違えば、ロックファイルを消し、インデックスを上書きせずに `IndexMoved`（違ったパスを持つ）を上げる。HEAD を進める前に違えば HEAD も動かさない。HEAD を進めた後に違えば HEAD は進めたままにし、インデックスだけを残す（次の `retry` の `fix_index` が同じ確かめをする）
+  - 候補のパスのインデックスが `old_index` と違えば、ロックファイルを消し、インデックスを上書きせずに `IndexMoved`（違ったパスを持つ）を上げる。照合は HEAD を進める前に行うので、このとき HEAD も動かさない。手順 3 で HEAD を進めた後、手順 4 の置き換えの前に処理が止まったときは、ロックファイルが残り、インデックスは古いままになる。次の `retry` は、残ったロックファイルを上の「すでにあれば止める」の扱いで知らせ、利用者が消した後に `fix_index` が同じ照合をする
 
 ### 異常系の処理
 
