@@ -16,7 +16,7 @@
 | --- | --- |
 | `plugins/ndf/contracts/limits/relay.five-hour-guard.json` | `count` を 85 から 80 にする。`read_by` は変えない |
 | `plugins/ndf/contracts/limits/relay.weekly-guard.json` | `count` を 90 から 80 にする。`read_by` は変えない |
-| `plugins/ndf/tests/domains/relay/test_relay_decide.py` | 381 行の `G` を、`limits.value("relay.five-hour-guard", "count")` と `limits.value("relay.weekly-guard", "count")` から作る。境界のテストは、使用率を `G` の値ちょうどと `G` の値 − 1 から作る。今の値（80）を数値で書いたテストは置かない |
+| `plugins/ndf/tests/domains/relay/test_relay_decide.py` | 381 行の `G` を、`limits.value("relay.five-hour-guard", "count")` と `limits.value("relay.weekly-guard", "count")` から作る。境界のテストは、使用率を `G` の値ちょうどと `G` の値 − 1 から作る。変更後の閾値の 80 はテストの入力に直書きせず、設定から読んだ値を使う |
 | `plugins/ndf/tests/support/relay_children.py::make_settings` | `guards` の既定の値を、上の 2 つの `limits.value` から作る。引数と返す型は変えない。呼び出し元が `guards` を渡したときは、今と同じく渡した値を使う |
 | `plugins/ndf/skills/development-workflow/references/relay-accounts.md` | 6 行・240 行・241 行の閾値を 80% と 80% にする |
 | `docs/specifications/ndf-relay-account-switching.md` | 11 行・45 行・190 行・344〜346 行・377 行・384 行を、閾値 A（80）と C（80）の 2 つの記述に直し、閾値 B と `relay.weekly-prefer` を消す。170〜182 行の組の表の前に、旧い判断の記述であることと、今の替え先の選び方は手順書を見ることを書き添え、179 行と 181 行は変えない |
@@ -41,7 +41,10 @@
 - **対象ファイル:** `plugins/ndf/contracts/limits/relay.five-hour-guard.json`・`plugins/ndf/contracts/limits/relay.weekly-guard.json`・`plugins/ndf/tests/domains/relay/test_relay_decide.py`
 - **変更内容:** 2 つの設定の `count` を 80 にする（決定 1）。テスト設計の条件 1〜4 の境界のテストを足す。閾値ちょうどで替える・閾値 − 1 で替えない・最初の起動で余裕の最も大きいアカウントを先頭に返す、のテストである
 - **満たす受け入れ条件:** 2588:1・2588:2・2588:3・2588:4・2588:8
-- **進め方:** 失敗するテスト → 設定の値を変える → 整理。失敗するテストの入力は、テスト設計の「どう壊したら落ちるべきか」に合わせる。例えば、7 日の窓が閾値ちょうどのとき替えることを、今の 90 とは違う使用率の組で縛る
+- **進め方:** 境界のテストは閾値と使用率を同じ設定から作るので、設定の値を変える前の 85・90 でも通る。そのため、設定の値の変更で失敗から成功へ変わるテストは作らない。手順は次のとおりである
+  1. 境界のテストを足す。テスト設計の「どう壊したら落ちるべきか」のとおりに判断のコードを一時的に壊し（比較演算子を「以上」から「より大きい」に変える、7 日の窓を比べないようにする、など）、テストが落ちることを確かめてから戻す。これでテストの検出力を確かめる
+  2. 2 つの設定の `count` を 80 にし、中継のテストがすべて通ることを確かめる
+  3. 2 つの宣言の値が 80 になったことは、設定ファイルの差分を読んで確かめる（完了の定義）
 
 ### Task 3: 手順書と確定仕様の閾値を 80% と 80% にする
 
@@ -76,4 +79,6 @@
 
 - [ ] 受け入れ条件（2588:1〜2588:8）をすべて満たし、条件ごとに確かめ方と結果が対応している
 - [ ] 中継のテスト（`plugins/ndf/tests/domains/relay`）がすべて通る
+- [ ] `relay.five-hour-guard.json` と `relay.weekly-guard.json` の `count` が、どちらも 80 になっていることを設定ファイルの差分で確かめた
+- [ ] 境界のテスト（条件 1〜3）が、判断のコードを一時的に壊すと落ちることを確かめた
 - [ ] 条件 5〜7 は、レビューする人がコードと文書を読んで確かめた
