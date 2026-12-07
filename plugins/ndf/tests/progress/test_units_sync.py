@@ -395,19 +395,19 @@ class _Interrupted(Exception):
 
 def _stopped_after_moving_the_branch(w, monkeypatch) -> None:
     """旧い形の反映を、ブランチを進めた直後（索引と worktree をそろえる取り出しの前）で止める。"""
-    real = units_sync._put_back
+    real = units_sync._checkout_changed_paths
 
     def stop_once(s, old, new):
-        monkeypatch.setattr(units_sync, "_put_back", real)
+        monkeypatch.setattr(units_sync, "_checkout_changed_paths", real)
         raise _Interrupted
 
-    monkeypatch.setattr(units_sync, "_put_back", stop_once)
+    monkeypatch.setattr(units_sync, "_checkout_changed_paths", stop_once)
     with pytest.raises(_Interrupted):
         _sync(w)
 
 
 def test_changes_made_after_the_last_check_are_kept(world, monkeypatch):
-    # 最後の照合の後、取り出しの前に、利用者が文書を保存し、別の文書をステージしてから worktree を元に戻した。
+    # 最後の確かめの後、取り出しの前に、利用者が文書を保存し、別の文書をステージしてから worktree を元に戻した。
     # どちらも上書きせずに残して止まる
     staged = DEST["issues/issue-3-design.md"]
     real = units_sync._unchanged_since_check
@@ -545,7 +545,7 @@ def test_an_approved_document_checked_out_with_crlf_needs_only_the_index(world, 
 
 
 def test_a_document_marked_export_ignore_is_compared_too(world, tmp_path, monkeypatch):
-    # 配布物から外す属性（export-ignore）が付いた文書も、同期の直前の（CRLF で取り出した）ままと分かれば取り出す
+    # リリース対象から外す属性（export-ignore）が付いた文書も、同期の直前の（CRLF で取り出した）ままと分かれば取り出す
     (world.work / ".git" / "info").mkdir(exist_ok=True)
     (world.work / ".git" / "info" / "attributes").write_text("issues/** export-ignore\n", encoding="utf-8")
     _stopped_while_updating(world, tmp_path, monkeypatch, crlf=True)

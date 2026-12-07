@@ -366,7 +366,7 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
     - 承認した中身を取り出したものとの比較（`_sort_converted`）: 承認した blob とも記録した中身とも生のバイト列で一致しない
       文書があるときだけ、一時の索引を作る 1 回と書き出す 1 回
     - 索引だけを合わせる `reset`: 承認した中身を既に持つファイルがあるときだけ 1 回
-    - 取り出す `read-tree -m -u`（`_put_back`）: 無いファイルか、同期の直前のまま残ったファイルがあるときだけ 1 回
+    - 取り出す `read-tree -m -u`（`_checkout_changed_paths`）: 無いファイルか、同期の直前のまま残ったファイルがあるときだけ 1 回
     `reset` と取り出しが両方あるとき（一部の文書だけを取り出した所で中断したとき）は、取り出しの 1 回で済んだ以前より
     1 回多い。承認した中身を既に持つファイルを取り出し直すと、利用者が変えた改行などを消し得るため、そのファイル
     は索引だけを合わせる。
@@ -405,7 +405,7 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
     if sorted_paths.same:
         s.git.run("reset", "-q", local, "--", *sorted_paths.same)
     if sorted_paths.checkout:
-        _put_back(s, str(pending["from"]), local)
+        _checkout_changed_paths(s, str(pending["from"]), local)
     return True
 
 
@@ -560,7 +560,7 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[
     触れずに名前を変えたコミットを作るため（`read-tree`・`update-index`・`write-tree`・`commit-tree`）と、手元の HEAD と同じとき
     だけブランチを進めるため（`update-ref`）である。代案の `git commit` に一時の索引を渡す形は 3 回を 1 回にできるが、フックが
     一時の索引を利用者の索引として扱い、worktree の全体を差分に数える。`git add` の形はパスごとの clean フィルターで本文を変え、
-    承認したモードも入らない。HEAD は呼び出し元が解決した `local` を使い、索引と worktree は `_put_back` の 1 回でそろえる。
+    承認したモードも入らない。HEAD は呼び出し元が解決した `local` を使い、索引と worktree は `_checkout_changed_paths` の 1 回でそろえる。
     """
     approved = _issue_listing(s, s.head)
     entries = []
@@ -584,16 +584,16 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[
     s.git.run("update-ref", "-m", "承認した文書を反映する", "HEAD", new, head)
     # 利用者の索引とworktreeは、対象のパスだけを新しいコミットの中身にそろえる。ここで中断しても、次の実行の
     # `_resume_moved` が跡を見分けてそろえ直す
-    _put_back(s, head, new)
+    _checkout_changed_paths(s, head, new)
     return new
 
 
-def _put_back(s: _Sync, old: str, new: str) -> None:
+def _checkout_changed_paths(s: _Sync, old: str, new: str) -> None:
     """HEAD を `old` から `new` へ進めた後に、変わったパスの索引と worktree を `new` の中身にそろえる。
 
     `git checkout <commit> -- <paths>` は worktree と索引を確かめずに上書きするので使わない。2 つのツリーのマージ
     （`read-tree -m -u`）は、そろえるパスの索引が `old` とも `new` とも違うとき（ステージした変更）と、worktree が索引と
-    違うとき（保存した編集・追跡していないファイル）に、どのファイルも書き換えずに失敗する。最後の照合
+    違うとき（保存した編集・追跡していないファイル）に、どのファイルも書き換えずに失敗する。最後の確かめ
     （`_unchanged_since_check`）の後に保存・ステージした変更も、こうして残る。`old` と `new` で同じパスには触れない。
     """
     done = s.git.attempt("read-tree", "-m", "-u", old, new)
