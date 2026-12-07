@@ -75,9 +75,9 @@ class Tree(NamedTuple):
     def listing(self) -> dict[str, Optional[tuple[str, str, str]]]:
         """`issues/` の直下の項目（ファイルのほか、ディレクトリとリンクも含む）。値はコミットなら (モード, 種類, id)、worktree なら None。"""
         if self.commit is not None:
-            return dict(self._entries("issues/"))
-        found = self.root / "issues"
-        return {f"issues/{p.name}": None for p in found.iterdir()} if found.is_dir() else {}
+            return dict(self._entries(f"{issue_paths.folder()}/"))
+        found = self.root / issue_paths.folder()
+        return {f"{issue_paths.folder()}/{p.name}": None for p in found.iterdir()} if found.is_dir() else {}
 
     def names(self) -> list[str]:
         """`listing` のパスの並び。"""
@@ -415,7 +415,7 @@ def _report(
 
 def paired_plan(units_path: str) -> str:
     """単位のファイルと組の実装計画のパス。"""
-    return units_path.removesuffix(issue_paths.UNITS_SUFFIX) + issue_paths.PLAN_SUFFIX
+    return issue_paths.plan_of_units(units_path)
 
 
 class Rewrite(NamedTuple):

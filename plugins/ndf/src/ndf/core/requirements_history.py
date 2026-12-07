@@ -25,8 +25,6 @@ SOURCES: tuple[str, ...] = tuple(
     contracts.load_json("schemas/io/records.result.schema.json")["properties"]["items"]["items"]["properties"]["source"]["enum"]
 )
 RELEASE = SOURCES[-1]
-# 要求仕様書を置くディレクトリ
-_FOLDER = posixpath.dirname(issue_docs.requirements_path(1))
 
 _Read = Callable[[Sequence[str]], list[Optional[tuple[str, Any]]]]
 _T = TypeVar("_T")
@@ -108,10 +106,10 @@ class _History:
         commits = [at for commit in (*deleted, *self.octopus) for at in (commit, *self.parents_of(commit))]
         if commits and tip is not None:
             commits.append(tip)
-        yield from (f"{at}:{_FOLDER}" for at in dict.fromkeys(commits))
+        yield from (f"{at}:{issue_docs.folder()}" for at in dict.fromkeys(commits))
 
     def tree(self, commit: str) -> Mapping[str, tuple[str, str]]:
-        got = self.found.get(f"{commit}:{_FOLDER}")
+        got = self.found.get(f"{commit}:{issue_docs.folder()}")
         return got[1] if got is not None and got[0] == "tree" else {}
 
     def entry(self, commit: str, path: str) -> Optional[tuple[str, str]]:

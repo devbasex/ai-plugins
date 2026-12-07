@@ -28,7 +28,7 @@ def test_design_issues_compares_numbers_not_prefixes() -> None:
 
 
 def test_plan_file_formats_the_issue_number() -> None:
-    assert issue_docs.PLAN_FILE.format(number=12) == "issues/issue-12-plan.md"
+    assert issue_docs.plan_doc_path(12) == "issues/issue-12-plan.md"
 
 
 @pytest.mark.parametrize(

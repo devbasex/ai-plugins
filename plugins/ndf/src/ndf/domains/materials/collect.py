@@ -21,7 +21,7 @@ from markdown_it.token import Token
 
 from ndf import contracts
 from ndf.contracts import worker_paths
-from ndf.core import places
+from ndf.core import issue_docs
 from ndf.core.issue_docs import design_issues
 from ndf.core.plan.inputs_decide import files_cell
 from ndf.core.plan.queue_decide import split_symbol
@@ -356,7 +356,7 @@ def tracked_names(raw: bytes) -> list[str]:
 def design_folder() -> str:
     """設計文書の保存先（保存先の表の行 `issues`）の、根からの相対パス。追跡パスとの突き合わせとディレクトリを開く処理の
     両方がここを使う。"""
-    return places.relpath("issues")
+    return issue_docs.folder()
 
 
 def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> dict[int, list[tuple[str, list[str]]]]:

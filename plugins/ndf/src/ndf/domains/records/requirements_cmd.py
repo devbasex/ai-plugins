@@ -35,8 +35,6 @@ from ndf.domains.release.acceptance_record_decide import AcceptanceError
 from ndf.progress import issue_values
 
 TOOL = cli.tool_of(f"{__package__}.cli")
-# 要求仕様書と実装計画を置くディレクトリ
-_FOLDER = issue_docs.FOLDER
 # GitHub CLI の作り先を決める環境変数（あれば `gh repo view` を打たない。`gh repo view` はこの値を読まない）
 GH_REPO = identity.env_name("gh-repo")
 
@@ -176,7 +174,7 @@ def release_requirements(args: argparse.Namespace, place: dict[str, Any]) -> lis
 
 def requirement_folders(root: Path, main: Path) -> list[Path]:
     """要求の正を置くディレクトリ（作業場所とメインディレクトリの `issues/`）のうち、あるもの。"""
-    return [folder for folder in dict.fromkeys(top / _FOLDER for top in (root, main)) if folder.is_dir()]
+    return [folder for folder in dict.fromkeys(top / issue_docs.folder() for top in (root, main)) if folder.is_dir()]
 
 
 def write_out(out: Path, docs: Sequence[Doc], sources: Sequence[Path]) -> dict[str, str]:
@@ -225,7 +223,7 @@ def _plan_name(root: Path, plan: str) -> tuple[Path, str]:
     親が作業場所の `issues/` かは、`_check_parent` が開いた `issues/` の記述子と突き合わせて確かめる。
     """
     given = Path(plan) if Path(plan).is_absolute() else root / plan
-    if not issue_docs.plan_issues(f"{_FOLDER}/{given.name}"):
+    if not issue_docs.plan_issues(f"{issue_docs.folder()}/{given.name}"):
         _not_a_plan(f"{plan} は実装計画の名前でない")
     return given.parent, given.name
 
@@ -240,7 +238,7 @@ def _check_parent(root: Path, plan: str, parent: Path, wd: worker_paths.WorkDir)
     except OSError:
         _not_a_plan(f"{plan} の親のディレクトリを開けない")
     if (st.st_dev, st.st_ino) != worker_paths.dir_id(wd):
-        _not_a_plan(f"{plan} は作業場所 {root} の {_FOLDER}/ の直下に無い")
+        _not_a_plan(f"{plan} は作業場所 {root} の {issue_docs.folder()}/ の直下に無い")
 
 
 def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote: str) -> list[dict[str, Any]]:
@@ -253,9 +251,9 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
     置き換えは `write_file`（同じディレクトリの一時ファイルから `os.replace`）で行う。変えるのはハッシュ値の行だけである。
     """
     parent, name = _plan_name(root, plan)
-    path = f"{_FOLDER}/{name}"
+    path = f"{issue_docs.folder()}/{name}"
     numbers = issue_docs.plan_issues(path)
-    with _stops(), worker_paths.open_resolved(root) as top, worker_paths.open_existing_subdir(top, _FOLDER) as wd:
+    with _stops(), worker_paths.open_resolved(root) as top, worker_paths.open_existing_subdir(top, issue_docs.folder()) as wd:
         _check_parent(root, plan, parent, wd)
         worker_paths.check_unshared(wd)
         raw = worker_paths.read_bytes(wd, name, trusted=True)

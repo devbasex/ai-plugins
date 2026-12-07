@@ -123,7 +123,9 @@ def _designs(g: git.Git, root: Path, a: argparse.Namespace) -> list[tuple[str, s
         return out
     want = {int(n) for n in a.issue}
     rels = [
-        r for r in g.run("ls-tree", "-r", "--name-only", "HEAD", "--", issue_docs.FOLDER).splitlines() if want & issue_docs.design_issues(r)
+        r
+        for r in g.run("ls-tree", "-r", "--name-only", "HEAD", "--", issue_docs.folder()).splitlines()
+        if want & issue_docs.design_issues(r)
     ]
     return [(rel, g.run("show", f"HEAD:{rel}")) for rel in rels]
 

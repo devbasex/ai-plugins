@@ -546,7 +546,7 @@ def _skip_decision(
 
 def _design_paths(rows: Sequence[Mapping[str, Any]]) -> list[str]:
     """差分の設計文書のうち、head に本文があるもの（削除したものは読まない）。"""
-    return [str(r["filename"]) for r in rows if issue_docs.DESIGN_FILE.match(str(r["filename"])) and r.get("status") != "removed"]
+    return [str(r["filename"]) for r in rows if issue_docs.design_issues(str(r["filename"])) and r.get("status") != "removed"]
 
 
 def _bound(
