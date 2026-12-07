@@ -130,6 +130,11 @@ def _body_key(body: Mapping[str, Any]) -> tuple[str, str, str, str, str]:
     return (body["lane"], body["row"], other["plan"], other["lane"], other["row"])
 
 
+def _with_of(key: tuple[str, str, str, str, str]) -> dict[str, str]:
+    """組のキーから、知らせと `design_overlaps` の `with`（相手の計画・レーン・行）を作る。"""
+    return {"plan": key[2], "lane": key[3], "row": key[4]}
+
+
 def _overlap_key(view: PlanView, names: Mapping[str, str], overlap: Overlap) -> tuple[str, str, str, str, str]:
     own, other = overlap.own, overlap.other
     return (own.lane, own.row, _name_of(other, view, names), other.lane, other.row)
@@ -271,7 +276,7 @@ def _overlap_notice(
         "added": sorted(fresh | newly),
         "design_files": sorted(design),
         "design_pairs": _kept_pairs(current, overlap, design),
-        "with": {"plan": key[2], "lane": key[3], "row": key[4]},
+        "with": _with_of(key),
         "reorderable": sorted({r.lane for r in refs if r in context.reorderable and context.reorderable[r]}),
     }
     return None if current is None else (current.key, reason), body
@@ -291,8 +296,7 @@ def overlap_notices(view: PlanView, overlaps: Sequence[Overlap], dirty: Collecti
         since = context.since[overlap.other.plan] if overlap.other.plan in context.since else seen
         newly = _newly(view, overlap, before, since, (overlap.own, overlap.other) in context.reordered)
         if overlap.scope_files:
-            with_ = {"plan": key[2], "lane": key[3], "row": key[4]}
-            designs[key] = {"lane": key[0], "row": key[1], "with": with_, "files": list(overlap.scope_files)}
+            designs[key] = {"lane": key[0], "row": key[1], "with": _with_of(key), "files": list(overlap.scope_files)}
         closing, body = _overlap_notice(view, key, overlap, newly, [r for r in requests if _body_key(r.body) == key], context)
         if closing is not None:
             close.append(closing)
