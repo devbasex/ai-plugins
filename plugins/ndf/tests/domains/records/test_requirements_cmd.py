@@ -134,6 +134,40 @@ def test_show_out_refuses_the_issues_folder_of_the_worktree(repo: Path, tmp_path
     assert "未コミットの直し" in (repo / REQ).read_text(encoding="utf-8")
 
 
+def _new_form(repo: Path, *numbers: int) -> str:
+    """番号ごとに新しい形の要求仕様書（`issues/<番号>/requirements.md`）を置いてコミットする。"""
+    for n in numbers:
+        (repo / "issues" / str(n)).mkdir(exist_ok=True)
+        (repo / "issues" / str(n) / "requirements.md").write_text(_doc(number=n), encoding="utf-8")
+    return _commit(repo, "新しい形")
+
+
+def test_show_out_names_each_new_form_body_by_its_number(repo: Path, tmp_path: Path, capsys, last_result) -> None:
+    at = _new_form(repo, 7, 8)
+    out = tmp_path / "out"
+    _, got = _show(capsys, last_result, repo, "--issue", "7", "--issue", "8", "--ref", at, "--out", str(out))
+    paths = {item["issue"]: Path(item["body_path"]) for item in got["items"]}
+    assert paths == {7: out / "issue-7-requirements.md", 8: out / "issue-8-requirements.md"}
+    assert {n: p.read_text(encoding="utf-8") for n, p in paths.items()} == {7: _doc(number=7), 8: _doc(number=8)}
+
+
+def test_show_out_refuses_the_issue_folder_of_the_new_form(repo: Path, tmp_path: Path, capsys, last_result) -> None:
+    at = _new_form(repo, 7)
+    edited = repo / "issues" / "7" / "requirements.md"
+    edited.write_text(_doc(criteria="- [ ] 未コミットの直し\n"), encoding="utf-8")
+    code, got = _show(capsys, last_result, repo, "--issue", "7", "--ref", at, "--out", str(repo / "issues" / "7"))
+    assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
+    assert "未コミットの直し" in edited.read_text(encoding="utf-8")
+
+
+def test_show_puts_the_left_legacy_form_in_the_warnings(repo: Path, capsys, last_result) -> None:
+    at = _new_form(repo, 7)  # 旧い形の REQ も並んで残っている
+    code, got = _run(capsys, last_result, repo, "show", "--issue", "7", "--ref", at)
+    assert code == 0
+    assert [item["path"] for item in got["items"]] == ["issues/7/requirements.md"]
+    assert any(REQ in warning for warning in got["warnings"])
+
+
 def test_show_out_writes_nothing_when_a_name_is_a_link(repo: Path, tmp_path: Path, capsys, last_result) -> None:
     (repo / "issues" / "issue-8-requirements.md").write_text(_doc(number=8), encoding="utf-8")
     out = tmp_path / "out"

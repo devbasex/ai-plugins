@@ -372,13 +372,20 @@ def _worktree_dir(worktree: Path, path: str, *, create: bool) -> Iterator[Option
 
 
 def _last_step(st: store.Store, machine_id: str, path: str, sha256: str) -> tuple[Optional[MoveStep], Optional[str]]:
-    """パスと SHA-256 の組の最後の進捗と、その進捗を書いたときの移送先の識別子。"""
+    """パスと SHA-256 の組の最後の進捗と、その進捗を書いたときの移送先の識別子。
+
+    記録のパスは旧い形のまま残るので、記録のパスと問い合わせのパスをどちらも `current_path` で新しい形へ対応付けて照らす
+    （要求の工程の後に `migrate` で移しても、移送済みの記録を見つけられる。#5300 の決定 3）。
+    """
     with store.transaction(st) as conn:
         events = store.read_events(conn, machine_id)
+    asked = (issue_docs.current_path(path), sha256)
     found = [
         e.draft.payload
         for e in events
-        if e.draft.kind == MOVE_EVENT and e.draft.payload and (e.draft.payload["path"], e.draft.payload["sha256"]) == (path, sha256)
+        if e.draft.kind == MOVE_EVENT
+        and e.draft.payload
+        and (issue_docs.current_path(e.draft.payload["path"]), e.draft.payload["sha256"]) == asked
     ]
     return (MoveStep(found[-1]["step"]), found[-1].get("worktree")) if found else (None, None)
 
@@ -691,7 +698,10 @@ def move_requirements(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict
     if not docs:
         return result.result(TOOL, result.OK, "移す要求仕様書の記録が無い", items=[], metrics={**metrics, "moved": 0})
     try:
-        target = move_target(requirements_root(cwd), a.to, [d["path"] for d in docs])
+        # MVV 判定は新しい形へ対応付けたパスで行い、メインディレクトリの読み出しと移送先の確かめは、記録のパスのままのものも含める
+        # （ファイルを読み書きする側は記録のパスのままなので、旧い形のパスが `committed` と `dirty` の対象から外れない）
+        recorded = [d["path"] for d in docs]
+        target = move_target(requirements_root(cwd), a.to, list(dict.fromkeys([*recorded, *map(issue_docs.current_path, recorded)])))
     except MoveInvalid as exc:
         return result.stopped(TOOL, "invalid", str(exc))
     except (GitError, OSError, UnicodeDecodeError) as exc:  # 管理領域の登録や識別子のファイルを読み書きできない
