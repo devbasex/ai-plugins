@@ -439,17 +439,34 @@ def test_a_deletion_by_the_user_is_kept_without_a_record_of_a_stopped_sync(world
     assert not (world.work / NEW_PLAN).exists()
 
 
-def test_a_stopped_sync_that_updates_an_existing_document_is_finished(world, tmp_path, monkeypatch):
-    # 新しい形の実装計画が既にあり、旧い形で承認した計画で書き換える同期が止まった。索引と worktree には前の計画が残る
-    _commit(world.work, {NEW_PLAN: "# 前の実装計画\n"}, "前の計画")
-    _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
+def test_a_deletion_after_the_paths_were_put_back_is_not_undone(world, monkeypatch):
+    # 取り出しまで終えた後（完了の記録の前）に利用者が文書を消した。索引は進めた後の中身なので、中断の跡とみなさない
+    _stopped_after_moving_the_branch(world, monkeypatch)
+    _sh(world.work, "checkout", "-q", "HEAD", "--", *DEST.values())
+    (world.work / NEW_PLAN).unlink()
+
+    out = _sync(world)
+
+    assert out["status"] == "stopped" and _kind(out) == "precondition", out
+    assert not (world.work / NEW_PLAN).exists()
+
+
+def _stopped_while_updating(w, tmp_path, monkeypatch) -> None:
+    """新しい形の実装計画が既にあり、旧い形で承認した計画で書き換える同期を、ブランチを進めた直後で止める。"""
+    _commit(w.work, {NEW_PLAN: "# 前の実装計画\n"}, "前の計画")
+    _sh(w.work, "push", "-q", str(w.bare), f"HEAD:refs/heads/{SPRINT}")
     other = tmp_path / "other"
-    _sh(tmp_path, "clone", "-q", "-b", SPRINT, str(world.bare), str(other))
+    _sh(tmp_path, "clone", "-q", "-b", SPRINT, str(w.bare), str(other))
     _sh(other, "rm", "-q", NEW_PLAN)
     head = _commit(other, DOCS, "旧い形の設計")
     _sh(other, "push", "-q", "origin", "HEAD:refs/heads/design2")
-    world.record["review"]["head"] = world.pull.head_sha = head
-    _stopped_after_moving_the_branch(world, monkeypatch)
+    w.record["review"]["head"] = w.pull.head_sha = head
+    _stopped_after_moving_the_branch(w, monkeypatch)
+
+
+def test_a_stopped_sync_that_updates_an_existing_document_is_finished(world, tmp_path, monkeypatch):
+    # 索引と worktree には前の計画が残る
+    _stopped_while_updating(world, tmp_path, monkeypatch)
     assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == "# 前の実装計画\n"
 
     out = _sync(world)
@@ -457,6 +474,17 @@ def test_a_stopped_sync_that_updates_an_existing_document_is_finished(world, tmp
     assert out["status"] == "ok", out
     _delivered(world)
     assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == DOCS[PLAN]
+
+
+def test_a_document_checked_out_with_crlf_is_not_counted_as_an_edit(world, tmp_path, monkeypatch):
+    _stopped_while_updating(world, tmp_path, monkeypatch)
+    _sh(world.work, "config", "core.autocrlf", "true")
+    (world.work / NEW_PLAN).write_bytes("# 前の実装計画\r\n".encode("utf-8"))
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    _delivered(world)
 
 
 def test_a_merge_in_progress_stops_before_the_paths_are_put_back(world, monkeypatch):

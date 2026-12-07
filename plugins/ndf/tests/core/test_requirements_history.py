@@ -556,3 +556,18 @@ def test_a_document_made_again_after_the_deletion_on_the_heads_is_read_from_the_
     blobs = _Objects({"v1": b"V1", "v2": b"V2", f"b:{SINGLE}": b"V1", f"a:{NEW7}": b"V2"})
     got = _pick(touches, parents, blobs, heads=("a",), fallback=("s",), tip="s")
     assert got == {7: history.Deleted(NEW7, "a", b"V2")}
+
+
+def test_an_old_deletion_shared_with_the_release_does_not_replace_the_heads_deletion() -> None:
+    # 共通の履歴（c0）で消した後、PR で旧い形を足し直して（a1）消し（d1）、新しい形で作り直した（r）。リリースの側（s）は
+    # squash で追加と削除がまとまり、c0 より後の削除を持たない。共通の古い削除ではなく、PR が消す直前の本文を採る
+    touches = [
+        history.Touch("c0", SINGLE, "D", "v1"),
+        history.Touch("a1", SINGLE, "A", "0" * 40),
+        history.Touch("d1", SINGLE, "D", "v2"),
+        history.Touch("r", NEW7, "A", "0" * 40),
+    ]
+    parents = {"c0": ("b",), "a1": ("c0",), "d1": ("a1",), "r": ("d1",), "s": ("c0",)}
+    blobs = _Objects({"v1": b"V1", "v2": b"V2", f"b:{SINGLE}": b"V1", f"a1:{SINGLE}": b"V2", f"r:{NEW7}": b"V2"})
+    got = _pick(touches, parents, blobs, heads=("r",), fallback=("s",), tip="s")
+    assert got == {7: history.Deleted(SINGLE, "a1", b"V2")}

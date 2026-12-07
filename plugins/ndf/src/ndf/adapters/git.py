@@ -945,6 +945,13 @@ class Git:
                 found[name, stage] = (mode, oid)
         return found
 
+    def hash_files(self, *paths: str) -> list[str]:
+        """作業場所のファイル `paths` の blob の id を、並びのとおりに返す（`git hash-object` 1 回。書き込まない）。
+
+        パスごとの属性（改行の変換・clean フィルター）を当てるので、Git が同じ内容と扱う本文は同じ id になる。
+        """
+        return self.run("hash-object", "--", *paths).split() if paths else []
+
     def status_paths(self) -> list[str]:
         """未コミットの変更のパス（追跡していないファイルは中まで含める）。改名と複製は変更前のパスも含める。"""
         return parse_status_z(self.run("status", "--porcelain", "-z", "--untracked-files=all"))

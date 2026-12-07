@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import posixpath
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -346,10 +345,9 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
 
     跡とみなすのは、`_commit_moved` が HEAD を進める前に保存した記録（`pending`）があり、その進めた先が今の手元の HEAD で、
     手元の HEAD がすべての反映先で承認した中身を持つときだけである（記録が無ければ、利用者が意図して消した・変えた文書を
-    戻さない）。そのうえで、未コミットに見えるパスの索引と worktree が、どれも進める前のコミット（記録の `from`）の中身か、
-    進めた先の中身のときだけそろえる。進める前のコミットに無いパスは「無い」も受ける。未解決の競合のステージ（0 以外）が
-    あれば跡とみなさない。そろえても失うものが無いためである。git の起動は、中断の跡があるときだけ、進める前のツリーの一覧・
-    索引の読み出し・そろえる取り出しの 3 回である。
+    戻さない）。そのうえで、未コミットに見えるパスごとに、索引と worktree の組が中断で実際に残り得るものかを確かめる
+    （`_left_by_sync`）。未解決の競合のステージ（0 以外）があれば跡とみなさない。git の起動は、中断の跡があるときだけ、
+    進める前のツリーの一覧・索引の読み出し・worktree の中身の id の計算・そろえる取り出しの 4 回である。
     """
     held = plan_files.read_json(s.saved)
     pending = (
@@ -369,36 +367,33 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
             if stage != "0":
                 return False
             staged[path] = (mode, oid)
-    if not all(_left_by_sync(s, path, approved[path], before.get(path), staged.get(path)) for path in dirty):
+    files_on_disk = [path for path in dirty if (s.root / path).is_file() and not (s.root / path).is_symlink()]
+    if any((s.root / path).is_symlink() or (s.root / path).is_dir() for path in dirty):
+        return False
+    # worktree の中身の id は、パスごとの属性（改行の変換・clean フィルター）を当てて Git に求めさせる。Git が同じ内容と扱う
+    # 本文を、生のバイト列の違い（CRLF で取り出した文書など）で編集と数えないため
+    held = dict(zip(files_on_disk, s.git.hash_files(*files_on_disk)))
+    if not all(_left_by_sync(approved[path], before.get(path), staged.get(path), held.get(path)) for path in dirty):
         return False
     s.git.checkout_paths(local, list(dirty))
     return True
 
 
 def _left_by_sync(
-    s: _Sync, path: str, after: tuple[str, str, str], before: Optional[tuple[str, str, str]], staged: Optional[tuple[str, str]]
+    after: tuple[str, str, str], before: Optional[tuple[str, str, str]], staged: Optional[tuple[str, str]], held: Optional[str]
 ) -> bool:
-    """`path` の索引（`staged`）と worktree が、進める前（`before`。無ければ None）か進めた後（`after`）の中身か。"""
-    states = [after, *([before] if before is not None else [])]
-    # 索引にエントリが無いのは、進める前のコミットにも無かったときだけ
-    if staged is None:
-        if before is not None:
-            return False
-    elif staged not in [(mode, oid) for mode, _, oid in states]:
+    """1 つのパスの索引（`staged`）と worktree の中身の id（`held`。ファイルが無ければ None）が、中断で残り得る組か。
+
+    `before` は進める前のコミットの項目（無ければ None）、`after` は進めた後の項目である。HEAD を進めた後の取り出しは、
+    worktree のファイルを書き、最後に索引をまとめて書く。そのため中断で残り得るのは、索引が進める前のまま（進める前に
+    無ければ索引にも無い）で、worktree が進める前か進めた後の中身（進める前に無ければ「無い」も）の組だけである。
+    索引が進めた後の中身なのに worktree が違う組は、取り出しを終えた後の利用者の変更なので受けない。
+    """
+    if staged != (None if before is None else (before[0], before[2])):
         return False
-    file = s.root / path
-    if file.is_symlink() or file.is_dir():
-        return False
-    if not file.exists():
+    if held is None:
         return before is None
-    data = file.read_bytes()
-    return any(_blob_id(data, len(oid)) == oid for _, _, oid in states)
-
-
-def _blob_id(data: bytes, length: int) -> str:
-    """`data` の blob の id（SHA-1 か SHA-256。`length` は比べる id の長さ）。Git を起動せずに求める。"""
-    digest = hashlib.sha1 if length == 40 else hashlib.sha256
-    return digest(b"blob %d\0" % len(data) + data).hexdigest()
+    return held in {after[2], *([] if before is None else [before[2]])}
 
 
 def _check_outgoing(s: _Sync, files: Sequence[_Doc], tip: str, head: str) -> None:

@@ -257,20 +257,23 @@ class _History:
         履歴を選ぶと、新旧で優先する履歴が混ざり、承認済みのコミットの本文より別のバージョンを採るため）。同じ履歴に新旧の両方の削除があれば、
         履歴の上で後の形を採る。同じコミットで両方を消したなら、削除の前のツリーに `chosen_path` を当てて決める。
         優先する履歴の削除の後で、同じ番号の文書（新旧どちらの形でも）を作り直していれば、その履歴の削除は最終版でないので
-        次の履歴を探す（次の履歴に削除が無ければ、優先する履歴の削除を採る）。
+        次の履歴を探す。次の履歴では、優先する履歴から届く削除（共通の履歴の古い削除など）を候補から外す。外した後に削除が
+        残らなければ、優先する履歴の削除を採る。
         """
         found: dict[str, list[str]] = {}
+        seen: frozenset[str] = frozenset()
         for history in (starts.heads, starts.fallback):
             on = self.reachable(tuple(history))
             here = {
                 path: commits
                 for path in reversed(issue_docs.requirements_pair(number))
-                if path in self.deletions and (commits := [c for c in self.deletions[path] if c in on])
+                if path in self.deletions and (commits := [c for c in self.deletions[path] if c in on and c not in seen])
             }
             if here:
                 found = here
                 if not self._recreated(number, here, on):
                     break
+            seen = on
         if len(found) < 2:
             return next(iter(found.items()), None)
         (first, before), (second, after) = found.items()
