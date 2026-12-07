@@ -472,8 +472,10 @@ def resume_plan(conn: sa.Connection, repo: str, name: str, merge: Optional[Merge
     return pid, start_plan(conn, pid, merge)
 
 
-def _close_request(request: Optional[str], reason: str) -> list[model.EventDraft]:
-    return [model.EventDraft("request_closed", "organizer", request, reason=reason)] if request else []
+def _close_request(
+    request: Optional[str], reason: str, actor: str = "organizer", payload: Optional[dict[str, Any]] = None
+) -> list[model.EventDraft]:
+    return [model.EventDraft("request_closed", actor, request, reason=reason, payload=payload)] if request else []
 
 
 def _check_request(view: lane.PlanView, request: Optional[str]) -> None:

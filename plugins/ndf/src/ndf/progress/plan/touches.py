@@ -31,7 +31,7 @@ from ndf.core.plan import units_files
 from ndf.progress import command, lane, model, stages, store
 from ndf.progress import plan as table
 from ndf.progress.lane import machine
-from ndf.progress.plan import run_decide
+from ndf.progress.plan import merge_sync, run_decide
 from ndf.progress.plan import touches_decide as decide
 from ndf.progress.plan.touches_peers import _all_rows, _dirty, _owed, _Peers, _read_peers, _tell
 from ndf.progress.store import TOUCHES
@@ -102,6 +102,8 @@ class Cycle:
     failed_peers: set[str] = field(default_factory=set)
     # 直近の `_observed_rows` でスプリントの記録を読めなかった（レーン, 行, 理由）
     unreadable: list[tuple[str, lane.LaneRow, str]] = field(default_factory=list)
+    # 1 周に 1 回だけ読んだ、マージで解くファイルの一覧の設定（`_one_round` が置き、比べ直しがロックの下で同期する。#5298）
+    merge_source: Optional[merge_sync.MergeSource] = None
 
     @property
     def pid(self) -> str:
@@ -690,14 +692,16 @@ def _compared_pairs(own: lane.PlanSide, peers: _Peers) -> tuple[list[lane.Overla
     view = own.view
     since = lane.seq_of(view.seen, view.machine_id)
     mine = _dirty(own, view.seen)
-    if any(c.after is not None and c.row is None and c.seq > since for c in view.scope_log):
+    # 一覧が変わった（前回の比較より後に `merge_files_set` がある）ときも、すべての行を比べ直す（#5298）
+    relisted = view.merge_files_seq > since
+    if relisted or any(c.after is not None and c.row is None and c.seq > since for c in view.scope_log):
         mine = _all_rows(own)
     dirty = set(mine)
     found = [o for o in lane.overlap_pairs(own, (), mine) if o.other.plan == view.machine_id]
     for side in peers.sides:
         other = side.view.machine_id
         base = view.owed[other]["since"] if other in view.owed else view.seen
-        rows = _dirty(own, base) | _dirty(side, base)
+        rows = _dirty(own, base) | _dirty(side, base) | (_all_rows(own) if relisted else set())
         dirty |= rows
         found += [o for o in lane.overlap_pairs(own, [side], rows) if o.other.plan == other]
     return found, dirty
@@ -736,8 +740,8 @@ def _behind(view: Any, rows: Mapping[str, list[lane.LaneRow]]) -> bool:
 
 
 def _write_compared(ctx: Cycle, conn: Any, notice: decide.Notices, payload: dict[str, Any]) -> None:
-    for key in notice.close:
-        table.close_request(conn, ctx.pid, key, "重なるファイルが増えた", ACTOR)
+    for key, reason in notice.close:
+        table.close_request(conn, ctx.pid, key, reason, ACTOR)
     for body in notice.open:
         table.open_request(conn, ctx.pid, body, f"レーン {body['lane']} の触る場所が重なる", ACTOR)
     store.append_latest(conn, ctx.pid, [model.EventDraft(lane.TOUCHES_COMPARED, ACTOR, payload=payload)])
@@ -747,6 +751,13 @@ def _write_compared(ctx: Cycle, conn: Any, notice: decide.Notices, payload: dict
 def _compare_body(ctx: Cycle, conn: Any, peers: _Peers, fresh: bool) -> None:
     lane.lock_plan(conn, ctx.pid)
     view, rows = lane.read_view(conn, ctx.pid)
+    if ctx.merge_source is not None:
+        # ロックの下で読み込んだ計画の一覧と比べて同期する（最後の `merge_files_set` を別に問い合わせない）。追記したときは
+        # 計画を読み直さず、追記した一覧・診断・事象の番号を読み込んだ計画へ写す。設定を読み直したら `ctx.merge_source.read` が置き換わる
+        recorded = (list(view.merge_files.lines), view.merge_files_invalid)
+        seq = merge_sync.sync_against(conn, ctx.pid, ctx.merge_source, ACTOR, recorded)
+        if seq is not None:
+            view = merge_sync.synced_view(view, ctx.merge_source.read, seq)
     if view.state not in run_decide.WATCHED_STATES:
         return
     repos = {name: _repository_of(ctx, _clone_of(ctx, view, name, ctx.spec["cwd"]))[0] for name in view.lanes}
@@ -828,6 +839,8 @@ def _cycle(spec: Mapping[str, Any], memory: Memory) -> Cycle:
 
 def _one_round(ctx: Cycle) -> None:
     record_designs(ctx)
+    # 一覧の設定は 1 周に 1 回だけ、ロックの外で読む（比べ直しを 2 回行う周も同じ入れ物を使う。#5298）
+    ctx.merge_source = merge_sync.MergeSource(merge_sync.read_merge_files(Path(ctx.spec["cwd"])))
     _read_own(ctx)
     if ctx.memory.diff_first:
         record_diffs(ctx)

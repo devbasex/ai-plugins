@@ -28,6 +28,7 @@ from ndf import identity
 from ndf.adapters.git import Git, GitError
 from ndf.core import durable
 from ndf.progress import command, definition, model, stages, store
+from ndf.progress.lane.fold import apply_merge_files as apply_merge_files
 from ndf.progress.lane.fold import fold_lane as fold_lane
 from ndf.progress.lane.fold import fold_plan as fold_plan
 from ndf.progress.lane import rules as rules

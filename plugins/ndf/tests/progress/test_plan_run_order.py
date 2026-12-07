@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import pytest
 
-from ndf.progress import lane, plan, store
+from ndf.progress import lane, model, plan, store
 from ndf.progress.lane import rules
-from ndf.progress.plan import run, run_decide, run_order
+from ndf.progress.plan import merge_sync, run, run_decide, run_order, touches, touches_peers
 from ndf.progress.plan.run_decide import Done, Launch, Observe, Order, Policy, Release, RunState, Sleep
 from plan_decls import REPO
 from plan_decls import decl as _decl
@@ -153,3 +153,108 @@ def test_4304_the_snapshot_carries_the_open_overlap_notices(opened):
     key = _notice(opened, pid, [])
     with store.transaction(opened) as conn:
         assert run.read_snapshot(conn, pid)["overlaps"] == [key]
+
+
+# --- 一覧のファイルだけの重なり（#5298 の受け入れ条件 4・5・8） ------------------------------------------------
+
+MD = "docs/a/x.md"
+
+
+def _pair(path):
+    return {"label": path, "a": {"value": path, "literal": True}, "b": {"value": path, "literal": True}, "same_repo": True}
+
+
+def _listed_notice(st, pid, design):
+    body = {
+        "kind": rules.TOUCHES_OVERLAP,
+        "lane": "a",
+        "row": "r1",
+        "with": {"plan": "p6", "lane": "b", "row": "r1"},
+        "lanes": ["a", "b"],
+        "rows": ["r1", "r1"],
+        "design_files": list(design),
+        "design_pairs": [_pair(p) for p in design],
+        "reorderable": ["a", "b"],
+    }
+    with store.transaction(st) as conn:
+        return plan.open_request(conn, pid, body, "触る場所が重なった", "workflow")
+
+
+def _set_list(st, pid, files):
+    with store.transaction(st) as conn:
+        lane.lock_plan(conn, pid)
+        store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, "organizer", payload={"files": list(files)})])
+
+
+def test_5298_4_write_order_closes_an_overlap_of_listed_files_without_after(opened):
+    pid = _create(opened, _two())
+    _set_list(opened, pid, [MD])
+    key = _listed_notice(opened, pid, [MD])
+    with store.transaction(opened) as conn:
+        assert run_order.write_order(conn, pid, key) == {"closed": True, "rule": "listed"}
+    view, drafts = _read(opened, pid)
+    assert view.lanes["b"].after == () and not [d for d in drafts if d.kind == "lane_changed"]
+    [closed] = [d for d in drafts if d.kind == "request_closed"]
+    assert "後にマージする側がベースブランチをマージして直す" in closed.reason
+    # 閉じた結果の語は閉じるイベントにあり、畳み込みが記録から読む（再起動の後も同じ）
+    assert closed.payload == {"rule": "listed"} and view.requests[key].closed_rule == "listed"
+
+
+@pytest.mark.parametrize("files", [[MD], []])
+def test_5298_5_8_write_order_still_adds_the_after_when_a_file_is_out_of_the_list(opened, files):
+    pid = _create(opened, _two())
+    _set_list(opened, pid, files)
+    key = _listed_notice(opened, pid, [MD, "src/a/x.py"] if files else [MD])
+    with store.transaction(opened) as conn:
+        assert run_order.write_order(conn, pid, key) == {"closed": True, "rule": "ordered", "lane": "b", "after": "a/r1"}
+    view, _ = _read(opened, pid)
+    assert view.lanes["b"].after == ("a/r1",) and view.requests[key].closed_rule == "ordered"
+
+
+def test_5298_a_request_closed_by_the_organizer_has_no_rule(opened):
+    pid = _create(opened, _two())
+    key = _notice(opened, pid, [])
+    with store.transaction(opened) as conn:
+        plan.close_request(conn, pid, key, "並行してよい")
+    view, drafts = _read(opened, pid)
+    assert view.requests[key].closed_rule is None
+    assert next(d for d in drafts if d.kind == "request_closed").payload is None
+
+
+# --- 一覧が変わったときの見直し（観測） ---------------------------------------------------------------------
+
+
+def _side(seen, merge_seq):
+    specs = {n: lane.LaneSpec(n, f"p-{n}", "sprint", (f"src/{n}",)) for n in ("a", "b")}
+    view = lane.PlanView("p", "p", "running", (), {}, None, specs, repo="o/r", seen=seen, merge_files_seq=merge_seq)
+    row = lane.LaneRow("r1", {"kind": "sprint", "issues": []}, "running")
+    return lane.PlanSide(view, {n: [row] for n in specs})
+
+
+def test_5298_every_row_is_compared_again_once_after_the_list_changes():
+    every = {lane.RowRef("p", n, "r1") for n in ("a", "b")}
+    assert touches._compared_pairs(_side({"p": 5}, 7), touches_peers._Peers())[1] == every
+    # 一覧が変わっていなければ、次の観測では比べ直さない
+    assert touches._compared_pairs(_side({"p": 8}, 7), touches_peers._Peers())[1] == set()
+
+
+def test_5298_one_round_reads_the_setting_once_for_both_comparisons(monkeypatch, tmp_path):
+    reads, seen = [], []
+    got = merge_sync.MergeFilesRead((MD,), None, None, None)
+    monkeypatch.setattr(touches.merge_sync, "read_merge_files", lambda cwd: reads.append(cwd) or got)
+    monkeypatch.setattr(touches, "record_designs", lambda ctx: None)
+    monkeypatch.setattr(touches, "_read_own", lambda ctx: None)
+
+    def record_diffs(ctx):
+        ctx.found += 1
+
+    def compare(ctx, others=None):
+        seen.append(ctx.merge_source)
+        return touches_peers._Peers()
+
+    monkeypatch.setattr(touches, "record_diffs", record_diffs)
+    monkeypatch.setattr(touches, "compare_overlaps", compare)
+    ctx = touches.Cycle({"plan_id": "p", "cwd": str(tmp_path)}, touches.Memory(), deadline=0.0)
+    touches._one_round(ctx)
+    # 差分で新しいファイルを見つけて 2 回比べ直す周でも、設定ファイルを読むのは 1 回で、同じ入れ物を使う
+    assert reads == [tmp_path] and len(seen) == 2 and seen[0] is seen[1] and seen[0].read is got

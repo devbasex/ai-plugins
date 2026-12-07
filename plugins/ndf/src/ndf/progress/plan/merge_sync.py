@@ -188,14 +188,37 @@ def sync_merge_files(conn: sa.Connection, pid: str, source: MergeSource, actor: 
     `plan.start_plan`・`plan.check_created` が呼ぶ）。ロックの下でスタンプを見るので、読む順とロックを取る順が逆になっても、
     後からロックを取った側がその時点の設定を書き、古い一覧で記録を巻き戻さない。比べる値は最後の `merge_files_set` だけを
     読んで求める（計画の全履歴を読まない）。書き込み元 `actor` はオーガナイザーのコマンドなら `organizer`、観測なら `workflow`。
+    計画をロックの下で読み込んだ後に同期する呼び出し元は、読み込んだ値と比べる `sync_against` を使う。
     """
-    _reread_if_changed(source)
     last = store.read_last_of_kind(conn, pid, lane.MERGE_FILES_SET)
     recorded: tuple[list[str], Optional[str]] = ([], None)
     if last is not None and last.draft.payload is not None:
         recorded = (list(last.draft.payload["files"]), last.draft.payload.get("invalid"))
+    sync_against(conn, pid, source, actor, recorded)
+
+
+def sync_against(
+    conn: sa.Connection, pid: str, source: MergeSource, actor: str, recorded: tuple[list[str], Optional[str]]
+) -> Optional[int]:
+    """`sync_merge_files` の比較と追記を、記録の最後の（一覧, 診断）`recorded` を渡して行う。追記した事象の番号を返す（書かなければ None）。
+
+    ロックの下で計画を読み込んだ呼び出し元（観測の比べ直し）が、読み込んだ計画の値（`PlanView.merge_files` の行と
+    `merge_files_invalid`）を渡す。最後の `merge_files_set` を別に問い合わせないので、比べ直しのたびの SQL が増えない。
+    """
+    _reread_if_changed(source)
     read = source.read
-    if (list(read.files), read.invalid) == recorded:
-        return
-    new: dict[str, Any] = {"files": list(read.files), **({"invalid": read.invalid} if read.invalid is not None else {})}
-    store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=new)])
+    if (list(read.files), read.invalid) == (list(recorded[0]), recorded[1]):
+        return None
+    return store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=_set_payload(read))])[0]
+
+
+def _set_payload(read: MergeFilesRead) -> dict[str, Any]:
+    """`merge_files_set` の中身。診断が無ければ `invalid` を載せない。"""
+    return {"files": list(read.files), **({"invalid": read.invalid} if read.invalid is not None else {})}
+
+
+def synced_view(view: lane.PlanView, read: MergeFilesRead, seq: int) -> lane.PlanView:
+    """`sync_against` が番号 `seq` で追記した一覧と診断を、読み込み済みの計画 `view` へ写した値。
+
+    写し方は畳み込みと同じ `lane.apply_merge_files` に任せる。計画とレーンの履歴を読み直さずに、判定へ新しい一覧を使うためである。"""
+    return lane.apply_merge_files(view, _set_payload(read), seq, build=True)

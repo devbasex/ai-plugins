@@ -125,6 +125,7 @@ class Request:
 
     `answer` は回答の記録（`request_answered`。`result`・`reason`・`by`・`row`・`sprint_id`）、`delivered` は回答を渡した記録の
     `via`（`answer_delivered`）、`level` は閉じるときに指定した上げる桁、`dispatched` はマージの起動の記録（`release_dispatched`）。
+    `closed_rule` は既定の順序が閉じたときの結果の語（閉じるイベントの `rule`。#5298）で、それ以外の閉じ方は None。
     """
 
     key: str
@@ -139,6 +140,7 @@ class Request:
     delivered: Optional[str] = None
     level: Optional[str] = None
     dispatched: Optional[dict[str, Any]] = None
+    closed_rule: Optional[str] = None
 
 
 @dataclass(frozen=True)
