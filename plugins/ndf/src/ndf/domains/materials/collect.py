@@ -370,8 +370,8 @@ def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> di
     ディレクトリの下の文書も読む。差し替えられうる `issues/` の下の文書は読まず、リンク・通常ファイルでない文書は飛ばす。
     """
     folder = design_folder()
-    # 名前の番号は 1 文書に 1 回だけ読み、課題ごとの振り分けにも使う
-    named = {f: issues for f in sorted(files) if (issues := design_issues(f))}
+    # 名前の番号は 1 文書に 1 回だけ読み、設計書に絞ってからパスの順に並べ、課題ごとの振り分けにも使う
+    named = dict(sorted(((f, issues) for f in files if (issues := design_issues(f))), key=lambda item: item[0]))
     wanted = {n: [f for f, issues in named.items() if n in issues] for n in numbers}
     out: dict[int, list[tuple[str, list[str]]]] = {n: [] for n in wanted}
     if not any(wanted.values()):
