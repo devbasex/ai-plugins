@@ -342,9 +342,9 @@ def move_approved(
     （ステージしたバージョンだけが新しいパスへ移り、手元のバージョンが旧いパスに残ることを防ぐ）。
 
     承認したリンクの書き換えは、組がすべて移る前提で求めた。そこで、移らない組（承認と違う状態・承認を確かめられない `held`・
-    移せなかった組）が 1 つでもあれば、まだ移し終えていない組のうち、どちらかの版でリンクを直す組を移さず、前の実行が移していれば
-    版ごとに旧いパスへ戻す（`_stop_dependents`）。移す前に分かる組は、何も動かす前に止める。worktreeから消したステージした追加は、
-    worktreeにファイルを作らない。"""
+    移せなかった組）があれば、まだ移し終えていない組のうち、どちらかの版の元の本文に移らない組を指すリンクがある組だけを移さず、
+    前の実行が移していれば版ごとに旧いパスへ戻す（`_stop_dependents`）。移す前に分かる組は、何も動かす前に止める。移らない組を
+    指さない組は、そのまま移す。worktreeから消したステージした追加は、worktreeにファイルを作らない。"""
     with issues_refs.index_snapshot(git) as snap:
         raw = snap.entries([p for m in moves for p in (m.source, m.target)])
         entries = {p: (mode, sha) for p, (mode, sha, stage) in raw.items() if stage == "0"}
@@ -352,7 +352,7 @@ def move_approved(
         left = [{"path": m.source, "target": m.target, "reason": REWRITE_CHANGED} for m in moves if None in states[m.source]]
         ok = [m for m in moves if None not in states[m.source]]
         blocked = [*held, *(m for m in moves if None in states[m.source])]
-        undone, stuck = _stop_dependents(ok, states, move_back, set()) if blocked else ([], [])
+        undone, stuck = _stop_dependents(ok, states, move_back, set(), _dependency(root, git, ok, blocked)) if blocked else ([], [])
         ok = [m for m in ok if m not in undone and m not in stuck]
         info = _entry_lines([m for m in ok if states[m.source][0] == "todo"], back=False)
         if info:
@@ -371,14 +371,15 @@ def move_approved(
         failed.append(m)
     if failed:
         rest = [m for m in ok if m not in failed]
-        more_undone, more_stuck = _stop_dependents(rest, states, move_back, renamed)
+        blocked += failed
+        more_undone, more_stuck = _stop_dependents(rest, states, move_back, renamed, _dependency(root, git, rest, blocked))
         ok = [m for m in rest if m not in more_undone and m not in more_stuck]
         undone += more_undone
         stuck += more_stuck
-        blocked += failed
     left += [{"path": m.source, "target": m.target, "reason": REWRITE_CHANGED} for m in (*undone, *stuck)]
-    # 戻せない組が残るときは、それが依存しうる移らなかった組も記録に残し、次の実行で続ける
-    pending = [*stuck, *(m for m in blocked if m not in held)] if stuck else []
+    # 戻せない組が残るときは、それが指す移らなかった組（承認を確かめられない組も含む）も記録に残し、次の実行でも依存先が
+    # 移っていないと分かるようにする
+    pending = [*stuck, *blocked] if stuck else []
     rewriting = [m for m in ok if states[m.source][1] in ("todo", "rewrite") and m.after != m.before]
     got = git.blobs(*(str(m.after_blob) for m in rewriting)) if rewriting else []
     bodies = dict(zip((m.source for m in rewriting), got))
@@ -401,8 +402,10 @@ def _stop_dependents(
     states: Mapping[str, tuple[Optional[str], Optional[str]]],
     move_back: MoveBack,
     renamed: set[str],
+    depends: Callable[[UntrackedMove], bool],
 ) -> tuple[list[UntrackedMove], list[UntrackedMove]]:
-    """移らない組があるとき、まだ移し終えていない組のうち、どちらかの版でリンクを直す組を止める。（止めた組, 戻せなかった組）を返す。
+    """移らない組があるとき、まだ移し終えていない組のうち、移らない組を指すリンクがある組（`depends`）を止める。
+    （止めた組, 戻せなかった組）を返す。
 
     worktree の版は、移した（この実行で移した `renamed`・前の実行が移してリンクを直す前に止まった）ファイルが承認した版のままの
     ときだけ旧いパスへ戻す（`move_back`）。まだ移していなければ何もしない。インデックスの版は呼び手が `revert_entries` で戻す
@@ -412,8 +415,8 @@ def _stop_dependents(
     stuck: list[UntrackedMove] = []
     for m in rest:
         index_state, tree_state = states[m.source]
-        if not _links_rewritten(m) or (index_state, tree_state) == ("done", "done"):
-            continue  # リンクを直さない組と、前の実行が両方の版を移し終えた組は、そのまま移し終える
+        if not _links_rewritten(m) or (index_state, tree_state) == ("done", "done") or not depends(m):
+            continue  # リンクを直さない組・前の実行が両方の版を移し終えた組・移らない組を指さない組は、そのまま移し終える
         moved_tree = m.before is not None and (tree_state == "rewrite" or (tree_state == "todo" and m.source in renamed))
         unmoved_tree = m.before is None or (tree_state == "todo" and m.source not in renamed)
         if unmoved_tree or (moved_tree and move_back(m.source, m.target, m.before)):
@@ -421,6 +424,29 @@ def _stop_dependents(
         else:
             stuck.append(m)
     return undone, stuck
+
+
+def _dependency(
+    root: Path, git: Git, candidates: Sequence[UntrackedMove], blocked: Sequence[UntrackedMove]
+) -> Callable[[UntrackedMove], bool]:
+    """組の、どちらかの版の元の本文（承認した書き換える前の版）に、移らない組の旧いパスを指すリンクがあるかを返す関数。
+
+    リンクは移す前のパスを起点に解決する。worktree の版は今ある場所（旧いパスか、前の実行が移した新しいパス）から読み、
+    インデックスの版は記録の blob を git の 1 回の起動でまとめて読む。読めない版は依存するものとして扱う（多めに止める）。"""
+    gone = {m.source for m in blocked}
+    wanted = [m for m in candidates if _links_rewritten(m) and m.index_blob is not None]
+    blobs = dict(zip((m.source for m in wanted), git.blobs(*(str(m.index_blob) for m in wanted)))) if wanted and gone else {}
+
+    def depends(m: UntrackedMove) -> bool:
+        bodies: list[Optional[bytes]] = []
+        if m.before is not None:
+            tree = file_bytes(root, m.source)
+            bodies.append(tree if tree is not None else file_bytes(root, m.target))
+        if m.index_blob is not None:
+            bodies.append(blobs.get(m.source))
+        return any(b is None or issues_decide.links_to(m.source, b.decode("utf-8", SURROGATE), gone) for b in bodies)
+
+    return depends
 
 
 def _done(root: Path, m: UntrackedMove, entries: Mapping[str, tuple[str, str]]) -> bool:

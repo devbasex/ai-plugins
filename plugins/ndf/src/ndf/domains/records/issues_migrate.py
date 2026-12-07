@@ -627,6 +627,7 @@ def _move_untracked(root: Path, git: Git, moves: Sequence[UntrackedMove], step: 
     両方の版を移し終えた組は、承認が後で取り消されても片方の版だけを戻さず、移し終えた組として扱う。"""
     if not moves:
         return issues_untracked.Outcome([], [], [])
+    recover_parked(root, moves)  # 前の実行が一時の名前へ移した後に止まっていれば、元へ戻してから照らし直す
     refs = [m.approval for m in moves if m.approval is not None]
     holding = contextlib.nullcontext(step.confirmed) if step.confirmed is not None else step.approvals.hold(root, refs)
     with holding as ok:
@@ -669,35 +670,73 @@ def _approved_leaf(wd: worker_paths.WorkDir, name: str, expected: Optional[str])
         return st.st_dev, st.st_ino
 
 
+def _park_name(name: str, new: str) -> str:
+    """`name` を `new` へ移す途中で使う一時の名前。移す組から決まる名前なので、途中で止まっても次の実行が見つけて元へ戻せる。"""
+    key = hashlib.sha256(name.encode() + b"\0" + new.encode()).hexdigest()[:16]
+    return f".ndf-migrate-park-{key}"
+
+
 def _move_verified(src: worker_paths.WorkDir, name: str, dst: worker_paths.WorkDir, new: str, expected: Optional[str]) -> Optional[str]:
     """`src` の `name` が承認した版（SHA-256 が `expected`）のときだけ、`dst` の `new` へ上書きしない名前の変更で移す。移せば None。
 
-    名前で照らしてから名前で移すと、間に差し替えられたファイルを移す。そこで、まず `dst` の中のこの呼び出しだけが使う一時の名前へ
-    移し、一時の名前のファイル（ほかの処理は名前を知らない）を照らしてから `new` へ移す。照らして違えば（差し替えられた・編集された）
-    `rewrite_changed`、`new` が塞がっていれば `conflict` で、どちらも一時の名前から `name` へ戻す。戻す先が間に塞がって戻せなければ、
-    実際に残したパスを添えた `MigrateError` で止まる（利用者のファイルを移したまま、次の変更へ進まない）。元が無い・リンクなら
-    `rewrite_changed`。"""
-    temp = f".ndf-migrate-move-{secrets.token_hex(8)}"
+    動かす前に、記述子から開いた `name` が承認した版かを照らし、違えば動かさずに `rewrite_changed` を返す。名前で照らしてから名前で
+    移すと、間に差し替えられたファイルを移しうる。そこで、移す組から決まる一時の名前（`_park_name`）へ移してから、そのファイルが
+    照らしたファイル（同じ（デバイス, i ノード）と中身）かを照らし、合えば `new` へ移す。照らして違えば `rewrite_changed`、`new` が
+    塞がっていれば `conflict` で、どちらも一時の名前から `name` へ戻す。戻す先が塞がって戻せなければ、実際に残したパスを添えた
+    `MigrateError` で止まる。一時の名前へ移した後に止まったときは、次の実行が `recover_parked` で元へ戻す。"""
+    mine = _approved_leaf(src, name, expected)
+    if mine is None:
+        return issues_untracked.REWRITE_CHANGED
+    temp = _park_name(name, new)
     try:
         rename_noreplace(src, name, dst, temp)
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 照らす前に元が消えた組は、承認した版でないとして残す
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 照らした後に元が消えた組は、承認した版でないとして残す
         return issues_untracked.REWRITE_CHANGED
-    reason = None if _approved_leaf(dst, temp, expected) is not None else issues_untracked.REWRITE_CHANGED
+    except FileExistsError:
+        raise MigrateError("precondition", f"一時の名前 {dst.path / temp} が既にある。確かめて片付けてからもう一度実行する") from None
+    reason = None if _approved_leaf(dst, temp, expected) == mine else issues_untracked.REWRITE_CHANGED
     if reason is None:
         try:
             rename_noreplace(dst, temp, dst, new)
             return None
         except FileExistsError:  # noqa: NDF401 ファイル: 照らした後に移し先が現れたら、移さずに元へ戻して衝突として返す
             reason = "conflict"
+    _unpark(dst, temp, src, name)
+    return reason
+
+
+def _unpark(dst: worker_paths.WorkDir, temp: str, src: worker_paths.WorkDir, name: str) -> None:
+    """一時の名前 `temp` のファイルを元の `name` へ戻す。元のパスが塞がって戻せなければ、残したパスを添えて `MigrateError` で止まる。"""
     try:
         rename_noreplace(dst, temp, src, name)
     except FileExistsError:
         raise MigrateError(
             "precondition",
-            f"{name} を照らすために一時の名前 {dst.path / temp} へ移した後、元のパスに別のファイルが現れて戻せない。"
-            f"どちらを残すかを確かめ、一時の名前のファイルを片付けてからもう一度実行する",
+            f"{name} を照らすために一時の名前 {dst.path / temp} へ移した後、元のパス {src.path / name} に別のファイルが現れて戻せない。"
+            "どちらを残すかを確かめ、一時の名前のファイルを片付けてからもう一度実行する",
         ) from None
-    return reason
+
+
+def recover_parked(root: Path, moves: Sequence[UntrackedMove]) -> None:
+    """前の実行が一時の名前へ移した後に止まったファイルを、元の名前へ戻す（`_move_verified` の途中から続ける）。
+
+    移す途中なら一時の名前は移し先の Issue のディレクトリに、戻す途中なら `issues/` にある。どちらも中身によらず、動かす前の
+    名前（移す途中なら旧いパス、戻す途中なら新しいパス）へ戻す。戻した後は、移す処理が今の状態を照らし直して続ける。
+    worktree の版が無い組・一時の名前が無い組は何もしない。"""
+    tree_moves = [m for m in moves if m.before is not None]
+    if not tree_moves:
+        return
+    with _issues_dir(root) as issues:
+        for m in tree_moves:
+            name, new = posixpath.basename(m.source), posixpath.basename(m.target)
+            with contextlib.ExitStack() as stack:
+                folder = _open_issue_dir(issues, stack, _folder(m.target), create=False)
+                if folder is None:
+                    continue
+                if _stat_entry(folder, _park_name(name, new)) is not None:
+                    _unpark(folder, _park_name(name, new), issues, name)
+                if _stat_entry(issues, _park_name(new, name)) is not None:
+                    _unpark(issues, _park_name(new, name), folder, new)
 
 
 def _move_untracked_file(root: Path, source: str, target: str, expected: Optional[str]) -> Optional[str]:

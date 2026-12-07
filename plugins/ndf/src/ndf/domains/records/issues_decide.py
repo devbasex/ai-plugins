@@ -565,6 +565,16 @@ def _rewritten_link(link: str, origin: str, here: str, moved: Mapping[str, str],
     return f"<{out}>" if angled or any(c.isspace() for c in out) else out
 
 
+def links_to(base: str, text: str, paths: Collection[str]) -> bool:
+    """`base` にある Markdown の本文に、`paths` のどれかを指す相対リンクがあるか（コードの中のリンクも数える。多めに当てる）。"""
+    for m in (*_INLINE_LINK.finditer(text), *_REF_DEF.finditer(text)):
+        dest = m.group(2)
+        found = _link_target(base, dest[1:-1] if dest.startswith("<") and dest.endswith(">") else dest)
+        if found is not None and found[0] in paths:
+            return True
+    return False
+
+
 def changed_links(before: str, after: str) -> list[tuple[str, str]]:
     """書き換える前と後の 1 行の、変わるリンク先のパスの組（承認する人に見せる。クエリとアンカーは出さない）。
 
