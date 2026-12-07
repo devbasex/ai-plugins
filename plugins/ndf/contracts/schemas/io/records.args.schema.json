@@ -267,6 +267,31 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "issues migrate",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--root": {
+          "type": "string",
+          "description": "移す作業場所（既定は --cwd のリポジトリのルート）"
+        },
+        "--dry-run": {
+          "type": "boolean",
+          "description": "何も書かずに、移すファイルと残すファイルだけを返す"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "mvv answer",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

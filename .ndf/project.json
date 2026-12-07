@@ -254,6 +254,16 @@
       },
       {
         "paths": [
+          "issues/README.md",
+          "issues/issue-159-telemetry.md"
+        ],
+        "tests": [
+          "plugins/ndf/tests/domains/records/test_issues_cmd.py",
+          "plugins/ndf/tests/domains/records/test_issues_decide.py"
+        ]
+      },
+      {
+        "paths": [
           ".ndf/mvv.md"
         ],
         "tests": [

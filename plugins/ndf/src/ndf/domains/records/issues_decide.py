@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import fnmatch
 import sys
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Iterable, Mapping, Sequence
 from re import _constants as sre  # noqa: PLC2701  # 標準の正規表現の構文木を読む（glob と旧い形の規則を同じ定義から組む）
 from re import _parser as sre_parser  # noqa: PLC2701
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ndf.contracts import result
@@ -34,6 +34,52 @@ class FileSeen:
     @property
     def tracked(self) -> bool:
         return self.in_index
+
+
+@dataclass(frozen=True)
+class Move:
+    """追跡している旧い形のファイル 1 つの移動。`index` はインデックスのエントリを付け替える、`worktree` はworktreeのファイルを移す。"""
+
+    source: str
+    target: str
+    index: bool
+    worktree: bool
+
+
+@dataclass(frozen=True)
+class MigrateRecord:
+    """移行の進み具合の記録。
+
+    `head` は移行の前の `HEAD`、`commit` は作った名前の変更のコミット、`unmovable` は上書きしない名前の変更を使えずに残したファイル。
+    `root` は移す作業場所の根、`ref` は移す対象のブランチの ref（detached HEAD なら `HEAD`）。もう一度実行するときは、両方を今の作業場所と照らす。
+    `inodes` はworktreeで移す元のファイルの（デバイス, i ノード）で、移す前に書く。戻すときは、移し先にこの i ノードのファイルが
+    あるときだけ戻す（利用者が移し先へ置いた別のファイルを戻さない）。`created` はこの移行が `mkdir` で作った Issue のディレクトリの
+    名前と（デバイス, i ノード）で、戻すときに消すのは、その名前が今も同じディレクトリのときだけである（移行の前からあった・
+    利用者が間に作ったディレクトリを残す）。`staging` は、これから作る Issue のディレクトリの名前 → `issues/` の直下に作る一時の名前で、
+    作る前に書く（作った後・本来の名前へ移す前に止まっても、次の実行が一時のディレクトリと `created` をそろえられるようにする）。`indexed` は利用者のインデックスで実際に新しいパスへ
+    付け替えた組の旧いパスで、worktreeで移すのと、戻すときにインデックスを逆に付け替えるのは、この組だけである。
+    """
+
+    head: str
+    commit: str
+    stage: str
+    moves: tuple[Move, ...] = ()
+    unmovable: Mapping[str, str] = field(default_factory=dict)
+    root: str = ""
+    ref: str = ""
+    inodes: Mapping[str, tuple[int, int]] = field(default_factory=dict)
+    created: Mapping[str, tuple[int, int]] = field(default_factory=dict)
+    staging: Mapping[str, str] = field(default_factory=dict)
+    indexed: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class MigrationPlan:
+    """旧い形のファイルの分類。`ready` はすぐ移せる、`awaiting` は人の承認待ち、`blocked` は移せない（行は `path`・`target`・`reason`）。"""
+
+    ready: tuple[Move, ...]
+    awaiting: tuple[dict[str, Any], ...]
+    blocked: tuple[dict[str, Any], ...]
 
 
 @dataclass(frozen=True)
@@ -278,3 +324,116 @@ def verdict(items: Sequence[Mapping[str, Any]], unread: frozenset[int]) -> tuple
     if items:
         return result.STOPPED, "check_failed"
     return result.OK, None
+
+
+# 移行の記録の段階。`built`（コミットを作った）→ `branched`（ブランチを進めた）→ `indexed`（インデックスを付け替えた）→ `done`。
+# `rolling_back` は上書きしない名前の変更を使えなくなって戻している途中
+BUILT, BRANCHED, INDEXED, ROLLING_BACK, DONE = "built", "branched", "indexed", "rolling_back", "done"
+_FROM_SCRATCH = ("build", "branch", "index", "worktree")
+
+
+def _parent_dirs(paths: Iterable[str]) -> frozenset[str]:
+    """`paths` の各パスの、途中のディレクトリのパスの集合（`a/b/c` なら `a` と `a/b`）。走査の結果から 1 回だけ作る。"""
+    out: set[str] = set()
+    for p in paths:
+        parts = p.split("/")
+        out.update("/".join(parts[:i]) for i in range(1, len(parts)))
+    return frozenset(out)
+
+
+def _occupied(target: str, taken: frozenset[str], parents: frozenset[str], shared: Mapping[str, int]) -> bool:
+    """移し先 `target` が塞がっているか。同じパス・途中のディレクトリの名前が `taken` にあるか、`target` の下にエントリがある
+    （`parents` にある）か、ほかの旧いパスと同じ移し先になるとき真。"""
+    parts = target.split("/")
+    ancestors = {"/".join(parts[:i]) for i in range(2, len(parts))}
+    return shared[target] > 1 or target in taken or target in parents or bool(ancestors & taken)
+
+
+def migration_plan(
+    files: Sequence[FileSeen],
+    *,
+    in_main: bool,
+    unmovable: Mapping[str, str],
+    occupied: frozenset[str] = frozenset(),
+    links: frozenset[str] = frozenset(),
+    irregular: frozenset[str] = frozenset(),
+) -> MigrationPlan:
+    """旧い形のファイルを、すぐ移せる・承認待ち・移せないに分ける。
+
+    `HEAD` にあるファイルだけをコミットで移す。`in_main`（メインディレクトリ）なら、`HEAD` にあるファイルは動かさず行にもしない
+    （移しても未コミットの変更に留まるため）。`HEAD` に無いファイル（ステージした追加・追跡していないファイル）は承認待ち。
+    移し先が決まらないファイルは `undetermined`。移し先が塞がっているものは `conflict` で、`occupied`（`HEAD`・インデックス・worktreeの
+    どこかにあるパス）に移し先か途中のディレクトリの名前があるとき、複数の旧いパスが同じ移し先になるときに当たる。
+    `links`（`HEAD`・インデックス・worktreeのどこかでシンボリックリンクのパス）は `symlink` で残す（相対リンクは 1 階層深い場所から
+    別の先を指すため）。`irregular`（`HEAD` やインデックスでは旧いパスなのに、worktreeではファイルでもリンクでもない名前。
+    利用者がディレクトリへ置き換えたなど）は `conflict` で残す。`unmovable` にあるファイルは、前の移行が上書きしない名前の変更を使えずに残したので、同じ環境でもう一度移そうとしない。
+    """
+    taken = frozenset({f.path for f in files if f.in_worktree} | occupied)
+    parents = _parent_dirs(taken)
+    candidates = [f for f in files if issue_docs.legacy_parts(f.path) is not None and not (f.in_head and in_main)]
+    shared = Counter(t for t in (issue_docs.migrated_path(f.path) for f in candidates) if t is not None)
+    ready: list[Move] = []
+    awaiting: list[dict[str, Any]] = []
+    blocked: list[dict[str, Any]] = []
+    for f in candidates:
+        target = issue_docs.migrated_path(f.path)
+        reason = _held_reason(f, target, _Taken(taken, parents, shared, irregular), links, unmovable)
+        row = {"path": f.path, "target": target, "reason": reason}
+        if reason is None and target is not None:
+            # worktreeのファイルを動かすのは、インデックスにもworktreeにもあるファイルだけ。ステージした削除のファイルが
+            # worktreeに残っていれば、コミットの後に追跡していないファイルになる
+            ready.append(Move(f.path, target, index=f.in_index, worktree=f.in_index and f.in_worktree))
+        else:
+            (awaiting if reason == "awaiting_approval" else blocked).append(row)
+    return MigrationPlan(tuple(ready), tuple(awaiting), tuple(blocked))
+
+
+@dataclass(frozen=True)
+class _Taken:
+    """移し先と移し元が塞がっているかを決める、走査から 1 回だけ組む値。"""
+
+    paths: frozenset[str]
+    parents: frozenset[str]
+    shared: Mapping[str, int]
+    irregular: frozenset[str]
+
+
+def _held_reason(
+    f: FileSeen,
+    target: Optional[str],
+    taken: _Taken,
+    links: frozenset[str],
+    unmovable: Mapping[str, str],
+) -> Optional[str]:
+    """移さずに残す理由（上から先に当たったもの）。すぐ移せれば None。"""
+    if target is None:
+        return "undetermined"
+    if f.path in taken.irregular or _occupied(target, taken.paths, taken.parents, taken.shared):
+        return "conflict"
+    if f.path in links:
+        return "symlink"
+    if not f.in_head:
+        return "awaiting_approval"
+    return unmovable.get(f.path)
+
+
+def migrate_resume(branch: str, ref: str, record: Optional[MigrateRecord]) -> tuple[str, ...]:
+    """もう一度実行して行う手順（`build`・`branch`・`index`・`worktree`・`rollback`）か、止まり（`moved_branch`）。
+
+    `branch` はブランチが今指しているコミット、`ref` は今チェックアウトしている ref。記録の段階だけを信じず、ブランチが記録の元の
+    `HEAD` と作ったコミットのどちらを指すかで決める（ブランチを進めた直後で記録を書く前に止まることがある）。同じコミットを指す
+    別のブランチへ切り替えていれば、移す対象に選んだブランチではないので止まる。
+    """
+    if record is None:
+        return _FROM_SCRATCH
+    if record.stage == DONE:
+        return ()
+    if ref != record.ref:
+        return ("moved_branch",)
+    if record.stage == ROLLING_BACK:
+        return ("rollback",) if branch in (record.head, record.commit) else ("moved_branch",)
+    if branch == record.head and record.stage == BUILT:
+        return _FROM_SCRATCH
+    if branch == record.commit:
+        return ("worktree",) if record.stage == INDEXED else ("index", "worktree")
+    return ("moved_branch",)
