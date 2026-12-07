@@ -36,6 +36,7 @@ NOT_LOCAL = "not_account_local"
 KEYCHAIN_UNAVAILABLE = "keychain_unavailable"
 QUIET_LIMIT = "relay.keychain"  # 利用者の操作なしに打つ経路（起動の前の確かめ・使用率の取得・ロックの確かめ）の待ちの上限
 PROMPT_LIMIT = "relay.keychain-prompt"  # 利用者がその場で操作する経路（登録・削除）の待ちの上限
+RECHECK_LIMIT = "relay.keychain-recheck"  # macOS の判定を使い回す上限と、既定の Keychain のパスを引き直す間隔（秒）
 # `read_auth` の返りの 2 つ目。Linux は読んだ認証ファイルの fstat、macOS は `claudeAiOauth` の `oauth_hash`。呼び手は中身を見ない
 Seen = Union[os.stat_result, str]
 REFRESH_LOCK = ".oauth_refresh.lock"  # claude 本体と同じ更新の排他（ディレクトリ）
@@ -246,10 +247,10 @@ def keychain_locked() -> Optional[Path]:
 
     2 つの `security`（パスを引く・`show-keychain-info`）の待ちは合わせて `QUIET_LIMIT` の秒まで。登録を続けられないと
     分かった後の診断で、利用者の操作を待たないため `PROMPT_LIMIT` は使わない。引き直しの間隔は
-    `account_dir.look_up_keychain_path` と同じ設定だが、`account_dir` はこのモジュールを読むので、設定の名前を文字列で書く。"""
+    `account_dir.look_up_keychain_path` と同じ設定（`RECHECK_LIMIT`）。"""
     total = limits.seconds(QUIET_LIMIT)
     deadline = time.monotonic() + total
-    path = keychain.default_keychain_path(total, limits.seconds("relay.keychain-recheck"))
+    path = keychain.default_keychain_path(total, limits.seconds(RECHECK_LIMIT))
     if path is None:
         return None
     left = deadline - time.monotonic()
