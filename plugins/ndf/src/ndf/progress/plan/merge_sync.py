@@ -212,6 +212,19 @@ def sync_against(
     return store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=_set_payload(read))])[0]
 
 
+def sync_view(conn: sa.Connection, pid: str, source: MergeSource, actor: str, view: lane.PlanView) -> lane.PlanView:
+    """ロックの下で読み込んだ計画 `view` の一覧・診断と比べて同期し、同期後の計画を返す（追記しなければ `view` のまま）。
+
+    最後の `merge_files_set` を別に問い合わせない（`sync_against`）。追記したときは計画を読み直さず、追記した一覧・診断・
+    事象の番号を `view` へ写す（`synced_view`）。設定を読み直したら `source.read` が置き換わる。
+    """
+    recorded = (list(view.merge_files.lines), view.merge_files_invalid)
+    seq = sync_against(conn, pid, source, actor, recorded)
+    if seq is None:
+        return view
+    return synced_view(view, source.read, seq)
+
+
 def _set_payload(read: MergeFilesRead) -> dict[str, Any]:
     """`merge_files_set` の中身。診断が無ければ `invalid` を載せない。"""
     return {"files": list(read.files), **({"invalid": read.invalid} if read.invalid is not None else {})}
