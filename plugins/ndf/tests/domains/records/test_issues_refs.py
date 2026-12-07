@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import hashlib
 import json
@@ -180,9 +181,8 @@ def test_migrate_with_settings_rewrites_the_globs_only_when_the_settings_are_app
     _, wt = _glossary_worktree(tmp_path, monkeypatch)
     asked: list[str] = []
 
-    def refuse(root: Path, sha256: str) -> bool:
+    def refuse(root: Path, sha256: str) -> None:
         asked.append(sha256)
-        return False
 
     got = issues_migrate.migrate(wt, with_settings=True, approvals=issues_migrate.Approvals(settings=refuse))
     assert got["status"] == "ok", got
@@ -197,7 +197,14 @@ def test_migrate_with_approved_settings_makes_new_form_documents_visible_to_the_
     """受け入れ条件 5: 移行の後、設定の対象パスが新しい配置の要求仕様書・設計書・詳細設計書に当たり、`check` が旧い glob を報告しない。"""
     _, wt = _glossary_worktree(tmp_path, monkeypatch)
     approved = hashlib.sha256((wt / _SETTINGS).read_bytes()).hexdigest()
-    got = issues_migrate.migrate(wt, with_settings=True, approvals=issues_migrate.Approvals(settings=lambda root, sha: sha == approved))
+    ref = ("s1", "sha-of-list", 0)
+
+    @contextlib.contextmanager
+    def hold(root: Path, refs: Any) -> Any:
+        yield frozenset(refs)
+
+    approvals = issues_migrate.Approvals(settings=lambda root, sha: ref if sha == approved else None, hold=hold)
+    got = issues_migrate.migrate(wt, with_settings=True, approvals=approvals)
     assert got["status"] == "ok" and _SETTINGS not in _left(got), got
     paths = json.loads(_show(wt, f"HEAD:{_SETTINGS}"))["check"]["paths"]
     assert paths == ["issues/*/requirements.md", "issues/*/design.md", "issues/*/design-decisions.md", "issues/*/design-detail.md"]

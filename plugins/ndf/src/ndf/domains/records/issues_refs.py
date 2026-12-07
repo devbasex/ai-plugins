@@ -566,34 +566,52 @@ def renewed(data: bytes) -> Optional[bytes]:
 @dataclasses.dataclass(frozen=True)
 class SettingsPlan:
     """設定の対象パスの書き換えの決め方。`commit` は 2 つ目のコミットに載せる（追跡している設定）、`write` はworktreeの
-    追跡していない設定を書き換える中身（書き換える前の SHA-256, 後の中身）、`rows` は書き換えずに残す行。"""
+    追跡していない設定を書き換える中身（書き換える前の SHA-256, 後の中身）、`rows` は書き換えずに残す行。`approval` は書いてよい
+    根拠にした操作 `settings` の一覧の行（一覧の識別子, 一覧のファイルの SHA-256, 行の番号）で、承認ゲートを根拠にしたときは None。
+    呼び手は書き終えるまで、この行を拒否の記録と排他して今の承認を確かめ直す。"""
 
     commit: bool = False
     write: Optional[tuple[str, bytes]] = None
     rows: tuple[dict[str, str], ...] = ()
+    approval: Optional[tuple[str, str, int]] = None
+
+
+def unapproved_plan(rel: str) -> SettingsPlan:
+    """承認を確かめられず、設定を書き換えずに `settings_unapproved` の行で残す計画。"""
+    return SettingsPlan(rows=({"path": rel, "reason": SETTINGS_UNAPPROVED},))
 
 
 def settings_plan(
-    root: Path, head: str, *, in_main: bool, with_settings: bool, gate: bool, approved: Optional[Callable[[Path, str], bool]]
+    root: Path,
+    head: str,
+    *,
+    in_main: bool,
+    with_settings: bool,
+    gate: bool,
+    approved: Optional[Callable[[Path, str], Optional[tuple[str, str, int]]]],
 ) -> SettingsPlan:
     """設定 `.ndf/glossary.json` の対象パスの旧い形の glob を、どう書き換えるかを決める（決定 3。分類と書く直前の確かめで同じ条件）。
 
     `HEAD` にある設定は 2 つ目のコミットで書き換える。`gate`（スプリントの PR の承認ゲートで人が差分を見ると確かめられた）なら
     個別の承認なしで、そうでなければ操作 `settings` の一覧への今の承認と `HEAD` のバージョンの SHA-256 が合うときだけ。メインディレクトリでは
     コミットを作らないので扱わない。`HEAD` に無い設定（追跡していない設定）は、承認とworktreeのバージョンの SHA-256 が合うときだけ書き換える
-    （`gate` は使わない）。書き換えてよいのに `with_settings` が無ければ `with_settings`、承認が無ければ `settings_unapproved` の行で残す。"""
+    （`gate` は使わない）。書き換えてよいのに `with_settings` が無ければ `with_settings`、承認が無ければ `settings_unapproved` の行で残す。
+    `approved` は今の承認がある一覧の行を返す関数で、その行を計画の `approval` に載せる（書く直前に呼び手が排他して確かめ直す）。"""
     rel = settings_rel_of(root)
     at_head = _settings_at(Git(root), head, rel)
     tracked = at_head is not None
     data = at_head if tracked else _plain_file(root, rel)
     if data is None or renewed(data) is None or (tracked and in_main):
         return SettingsPlan()
-    ready = (tracked and gate) or (approved is not None and approved(root, _sha(data)))
-    if not ready:
-        return SettingsPlan(rows=({"path": rel, "reason": SETTINGS_UNAPPROVED},))
+    by_gate = tracked and gate
+    approval = approved(root, _sha(data)) if not by_gate and approved is not None else None
+    if not by_gate and approval is None:
+        return unapproved_plan(rel)
     if not with_settings:
         return SettingsPlan(rows=({"path": rel, "reason": WITH_SETTINGS},))
-    return SettingsPlan(commit=True) if tracked else SettingsPlan(write=(_sha(data), _renewed_or_fail(data)))
+    if tracked:
+        return SettingsPlan(commit=True, approval=approval)
+    return SettingsPlan(write=(_sha(data), _renewed_or_fail(data)), approval=approval)
 
 
 def _renewed_or_fail(data: bytes) -> bytes:

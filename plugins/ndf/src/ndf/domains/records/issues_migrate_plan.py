@@ -1,7 +1,7 @@
 """`ndf records issues migrate` の移行の計画と、書く直前に確かめる人の承認（#5300 の決定 3。詳細設計の issues_cmd の migrate。Task 9）。
 
 走査から、すぐ移す追跡しているファイル・承認済みの追跡していない文書・用語集の参照を直す前の移行の文書・設定の書き換えを決める
-（`migration_batch`）。承認済みの行は、書く実行では行の拒否の記録と排他してから確かめ直す（`Approvals.hold`）。ファイルは動かさない。
+（`migration_batch`）。承認済みの行（文書と設定）は、書く実行では行の拒否の記録と排他してから確かめ直す（`Approvals.hold`）。ファイルは動かさない。
 """
 
 from __future__ import annotations
@@ -19,8 +19,9 @@ from ndf.domains.records.issues_scan import scan
 
 # 承認済みの一覧の行（一覧の識別子, 一覧のファイルの SHA-256, 行の番号）
 RowRef = tuple[str, str, int]
-# 設定の書き換えの承認を確かめる関数（作業場所, `HEAD` のバージョンの設定の SHA-256 → 今の承認があるか）
-SettingsApproval = Callable[[Path, str], bool]
+# 設定の書き換えの承認を探す関数（作業場所, 書き換えるバージョンの設定の SHA-256 → 今の承認がある一覧の行。無ければ None）。
+# 書く間は、その行を `hold` で拒否の記録と排他して確かめ直す
+SettingsApproval = Callable[[Path, str], Optional[RowRef]]
 # 承認済みの一覧の行を返す関数（作業場所 → 操作 `migrate` の今の承認がある一覧ごとの行。承認の古い順）
 ApprovedRows = Callable[[Path], Sequence[Sequence[Mapping[str, Any]]]]
 # 承認済みの行を書く間、その行の拒否の記録と排他し、今も承認がある行を返す関数（作業場所, 行 → 文脈。抜けるまで排他する）
@@ -41,7 +42,7 @@ def _consume_nothing(_root: Path, _refs: Sequence[RowRef]) -> None:
 
 @dataclasses.dataclass(frozen=True)
 class Approvals:
-    """`migrate` が書く直前に確かめる人の承認。`settings` は設定の書き換え（操作 `settings`）の今の承認、`rows` は追跡していない文書と
+    """`migrate` が書く直前に確かめる人の承認。`settings` は設定の書き換え（操作 `settings`）の今の承認がある一覧の行を探す関数（書く間は `hold` でその行を確かめ直す）、`rows` は追跡していない文書と
     ステージした追加（操作 `migrate`）の承認済みの行、`gate` は追跡している設定の差分をスプリントの PR の承認ゲートで人が見ると
     確かめられたか（`issues_cmd.settings_gate`）。`hold` は行を書く間、その行の拒否の記録と排他して今の承認を確かめ直す関数（既定は
     どの行も承認しない）、`consume` は移し終えた行を記録する関数。"""
@@ -82,16 +83,26 @@ def _writer(root: Path, git: Git, head: str, in_main: bool) -> tuple[str, bool]:
     return source, not in_main and bool(git.tree_entries(head, source))
 
 
-def _approved_lists(root: Path, approvals: Approvals, stack: Optional[contextlib.ExitStack]) -> Sequence[Sequence[Mapping[str, Any]]]:
-    """承認済みの一覧の行。書く実行（`stack` がある）では、行の拒否の記録と排他してから今の承認を確かめ直し、残る行だけを返す。
+def _held_approvals(
+    root: Path,
+    approvals: Approvals,
+    stack: Optional[contextlib.ExitStack],
+    lists: Sequence[Sequence[Mapping[str, Any]]],
+    settings: issues_refs.SettingsPlan,
+) -> tuple[Sequence[Sequence[Mapping[str, Any]]], issues_refs.SettingsPlan]:
+    """承認済みの一覧の行と設定の計画。書く実行（`stack` がある）では、文書の行と設定の書き換えの根拠の行をまとめて拒否の記録と
+    排他してから今の承認を確かめ直し、残る行と、承認が残る設定の計画を返す（設定の承認が取り消されていれば書かない計画にする）。
 
-    排他は `stack` を閉じるまで続く（承認を確かめてから文書を移し終えるまでの間に、拒否が確定しない）。"""
-    lists = approvals.rows(root) if approvals.rows is not None else []
-    if stack is None or not lists:
-        return lists
-    refs = [ref for rows in lists for r in rows if (ref := row_ref(r)) is not None]
+    排他は `stack` を閉じるまで続く（承認を確かめてから文書を移し終え、設定を書き終えるまでの間に、拒否が確定しない）。1 回の
+    `hold` でまとめて取る（同じ区画のロックを同じプロセスの中で 2 回取らない）。"""
+    need = settings.approval if settings.commit or settings.write is not None else None
+    if stack is None or not (lists or need):
+        return lists, settings
+    refs = [ref for rows in lists for r in rows if (ref := row_ref(r)) is not None] + ([need] if need is not None else [])
     ok = stack.enter_context(approvals.hold(root, refs))
-    return [[r for r in rows if row_ref(r) in ok] for rows in lists]
+    if need is not None and need not in ok:
+        settings = issues_refs.unapproved_plan(issues_refs.settings_rel_of(root))
+    return [[r for r in rows if row_ref(r) in ok] for rows in lists], settings
 
 
 @dataclasses.dataclass(frozen=True)
@@ -120,15 +131,16 @@ def migration_batch(
     history = record.history if record else ()
     awaiting = {r["path"]: r["target"] for r in plan.awaiting}
     ready_pairs = [(m.source, m.target) for m in plan.ready]
-    lists = _approved_lists(root, approvals, stack) if awaiting else []
+    settings = issues_refs.settings_plan(
+        root, head, in_main=in_main, with_settings=target.with_settings, gate=approvals.gate, approved=approvals.settings
+    )
+    found_lists = approvals.rows(root) if awaiting and approvals.rows is not None else []
+    lists, settings = _held_approvals(root, approvals, stack, found_lists, settings)
     pending = issues_untracked.Awaiting(awaiting, ready_pairs, history)
     untracked, bad = issues_untracked.approved_moves(root, git, lists, pending, write=stack is not None) if lists else ([], [])
     held = {u.source for u in untracked} | {b["path"] for b in bad}
     present_paths = found.occupied | {f.path for f in found.files}
     verified = issues_untracked.verified_moves(root, git, head, history, present_paths)
-    settings = issues_refs.settings_plan(
-        root, head, in_main=in_main, with_settings=target.with_settings, gate=approvals.gate, approved=approvals.settings
-    )
     rewritable = {**{v.source: v.target for v in verified}, **dict(ready_pairs), **{u.source: u.target for u in untracked}}
     writer, committed = _writer(root, git, head, in_main)
     refs = issues_decide.reference_rows(found.refs, rewritable, present_paths, writer=writer, committed=committed)
@@ -137,16 +149,20 @@ def migration_batch(
     return Batch(plan.ready, tuple(untracked), extra, settings, tuple(history), unmovable), left, found
 
 
-def unapproved_settings(root: Path, git: Git, record: MigrateRecord, approvals: Approvals) -> frozenset[str]:
-    """もう一度実行するとき、記録のコミットに載せた設定の書き換えのうち、今の承認を確かめられず手元へ反映しないもののパス。
+@contextlib.contextmanager
+def resume_hold(root: Path, git: Git, record: MigrateRecord, approvals: Approvals) -> Iterator[tuple[frozenset[str], frozenset[RowRef]]]:
+    """もう一度実行するとき、残りを書き終えるまで、記録の文書の承認の行と、記録のコミットに載せた設定の書き換えの根拠の行を
+    まとめて拒否の記録と排他する。（手元へ反映しない設定のパス, 今も承認がある文書の行）を渡す。
 
-    承認ゲートでこの差分を人が見ると今も確かめられるか、移行の前のコミットの設定への個別の承認が今もあるときだけ反映する（C7）。"""
-    if not record.settings:
-        return frozenset()
+    設定は、承認ゲートでこの差分を人が見ると今も確かめられるか、移行の前のコミットの設定への個別の承認が今もあるときだけ反映する（C7）。"""
     rel = issues_refs.settings_rel_of(root)
-    if approvals.gate:
-        return frozenset()
-    sha = issues_refs.settings_sha(git, record.head, rel)
-    if sha is not None and approvals.settings is not None and approvals.settings(root, sha):
-        return frozenset()
-    return frozenset({rel})
+    settled = not record.settings or approvals.gate
+    need: Optional[RowRef] = None
+    if not settled and approvals.settings is not None:
+        sha = issues_refs.settings_sha(git, record.head, rel)
+        need = approvals.settings(root, sha) if sha is not None else None
+    rows = [u.approval for u in record.untracked if u.approval is not None]
+    refs = rows + ([need] if need is not None else [])
+    with approvals.hold(root, refs) if refs else contextlib.nullcontext(frozenset()) as ok:
+        skip = frozenset() if settled or (need is not None and need in ok) else frozenset({rel})
+        yield skip, frozenset(r for r in rows if r in ok)

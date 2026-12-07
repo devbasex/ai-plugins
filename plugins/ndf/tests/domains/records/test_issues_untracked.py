@@ -97,6 +97,20 @@ def _rows_approved(rows: list[dict[str, Any]]) -> issues_migrate.Approvals:
     return issues_migrate.Approvals(rows=lambda root: [listed], hold=hold)
 
 
+_SETTINGS_REF = ("s1", "sha-of-list", 0)
+
+
+def _settings_approved(sha: str, *, revoked: bool = False) -> issues_migrate.Approvals:
+    """設定の一覧の行 `_SETTINGS_REF` に、書き換える前の SHA-256 が `sha` の今の承認があるときの承認。`revoked` なら書く直前の
+    確かめ直しで承認が取り消されている。"""
+
+    @contextlib.contextmanager
+    def hold(root: Path, refs: Any) -> Any:
+        yield frozenset() if revoked else frozenset(refs)
+
+    return issues_migrate.Approvals(settings=lambda root, s: _SETTINGS_REF if s == sha else None, hold=hold)
+
+
 def _index(root: Path, rel: str) -> str:
     return git_sandbox.sh(root, "show", f":{rel}")
 
@@ -118,7 +132,7 @@ def test_untracked_document_moves_with_its_links_and_glossary_reference_after_ap
             "after": _sha(after),
             "index_before": None,
             "index_after": None,
-            "changes": [{"line": 1, "before": plan.rstrip("\n"), "after": after.rstrip("\n")}],  # 承認する人に見せる変わる行
+            "changes": [{"line": 1, "before": "issue-5-design.md", "after": "design.md"}],  # 承認する人に見せる変わるリンク先
             "index_changes": None,
         }
     ]
@@ -189,7 +203,7 @@ def test_migrate_resumes_the_worktree_version_after_stopping_once_the_index_move
     rows = issues_untracked.untracked_rows(wt)
     calls = []
 
-    def stop_once(root: Path, source: str, target: str) -> Any:
+    def stop_once(root: Path, source: str, target: str, expected: Any) -> Any:
         calls.append(source)
         raise OSError("disk full")
 
@@ -236,12 +250,15 @@ def test_untracked_settings_are_rewritten_only_with_a_current_approval(tmp_path:
     _, wt = _repo(tmp_path, monkeypatch, terms={}, settings=False)
     _write(wt, _SETTINGS, _settings(_OLD_GLOBS))
     sha = hashlib.sha256((wt / _SETTINGS).read_bytes()).hexdigest()
-    got = _migrate(wt, with_settings=True, approvals=issues_migrate.Approvals(settings=lambda root, s: False))
+    got = _migrate(wt, with_settings=True, approvals=issues_migrate.Approvals(settings=lambda root, s: None))
     assert _left(got)[_SETTINGS] == "settings_unapproved"
+    got = _migrate(wt, with_settings=True, approvals=_settings_approved(sha, revoked=True))  # 書く直前に取り消された
+    assert _left(got)[_SETTINGS] == "settings_unapproved"
+    assert json.loads((wt / _SETTINGS).read_text(encoding="utf-8"))["check"]["paths"] == _OLD_GLOBS
     assert json.loads((wt / _SETTINGS).read_text(encoding="utf-8"))["check"]["paths"] == _OLD_GLOBS
     row = issues_untracked.settings_row(wt)
     assert row is not None and row["before"] == sha
-    got = _migrate(wt, with_settings=True, approvals=issues_migrate.Approvals(settings=lambda root, s: s == sha))
+    got = _migrate(wt, with_settings=True, approvals=_settings_approved(sha))
     assert _SETTINGS not in _left(got)
     assert json.loads((wt / _SETTINGS).read_text(encoding="utf-8"))["check"]["paths"] == _NEW_GLOBS
     assert hashlib.sha256((wt / _SETTINGS).read_bytes()).hexdigest() == row["after"]
@@ -258,7 +275,7 @@ def test_tracked_settings_are_committed_without_a_list_when_the_gate_shows_the_d
 ) -> None:
     _, wt = _repo(tmp_path, monkeypatch, terms={})
     asked: list[str] = []
-    got = _migrate(wt, with_settings=True, approvals=issues_migrate.Approvals(settings=lambda r, s: bool(asked.append(s)), gate=True))
+    got = _migrate(wt, with_settings=True, approvals=issues_migrate.Approvals(settings=lambda r, s: asked.append(s), gate=True))
     assert _SETTINGS not in _left(got) and asked == []
     assert json.loads(_git(wt, "show", f"HEAD:{_SETTINGS}"))["check"]["paths"] == _NEW_GLOBS
 
@@ -267,7 +284,7 @@ def test_tracked_settings_approved_for_the_worktree_version_only_are_not_committ
     _, wt = _repo(tmp_path, monkeypatch, terms={})
     _write(wt, _SETTINGS, _settings([*_OLD_GLOBS, "docs/*.md"]))
     worktree_sha = hashlib.sha256((wt / _SETTINGS).read_bytes()).hexdigest()
-    got = _migrate(wt, with_settings=True, approvals=issues_migrate.Approvals(settings=lambda r, s: s == worktree_sha))
+    got = _migrate(wt, with_settings=True, approvals=_settings_approved(worktree_sha))
     assert _left(got)[_SETTINGS] == "settings_unapproved"
     assert json.loads(_git(wt, "show", f"HEAD:{_SETTINGS}"))["check"]["paths"] == _OLD_GLOBS
 

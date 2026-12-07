@@ -196,8 +196,8 @@ def _approvals(where: Path) -> issues_migrate.Approvals:
     main = places.main_dir(where)
     machine = os.environ.get("NDF_MACHINE_ID")
 
-    def settings(root: Path, sha256: str) -> bool:
-        return bool(_read_store(main, lambda st: issues_ask.settings_approved(st, main, root, sha256), False))
+    def settings(root: Path, sha256: str) -> Optional[issues_ask.RowRef]:
+        return _read_store(main, lambda st: issues_ask.settings_approval(st, main, root, sha256), None)
 
     def rows(root: Path) -> list[list[dict[str, Any]]]:
         return list(_read_store(main, lambda st: issues_ask.approved_rows(st, main, root, "migrate"), []))

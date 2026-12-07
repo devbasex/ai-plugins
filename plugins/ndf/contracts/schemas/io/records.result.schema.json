@@ -366,13 +366,13 @@
               "additionalProperties": false,
               "required": ["before", "after"],
               "properties": {
-                "line": {"type": "integer", "description": "変わる行の番号（1 始まり。移す文書）"},
+                "line": {"type": "integer", "description": "変わるリンク先のある行の番号（1 始まり。移す文書）"},
                 "term": {"type": ["string", "null"], "description": "pending_source が変わる語（用語集の SSOT）"},
-                "before": {"description": "書き換える前の行・glob・pending_source"},
-                "after": {"description": "書き換えた後の行・glob・pending_source"}
+                "before": {"description": "書き換える前のリンク先のパス・glob・pending_source（リンク先のクエリとアンカー、行のほかの本文は載せない）"},
+                "after": {"description": "書き換えた後のリンク先のパス・glob・pending_source"}
               }
             },
-            "description": "承認する人に見せる、書き換えで変わる箇所（issues propose）。移す文書はworktreeのバージョンの行、設定は対象パスの glob、用語集の SSOT は語ごとの pending_source"
+            "description": "承認する人に見せる、書き換えで変わる箇所（issues propose）。移す文書はworktreeのバージョンのリンク先のパス、設定は対象パスの glob、用語集の SSOT は語ごとの pending_source"
           },
           "index_changes": {
             "type": "array",
@@ -386,7 +386,7 @@
                 "after": {"type": "string"}
               }
             },
-            "description": "ステージした追加のインデックスのバージョンで変わる行（issues propose。ステージしていなければ省く）"
+            "description": "ステージした追加のインデックスのバージョンで変わるリンク先のパス（issues propose。ステージしていなければ省く）"
           },
           "condition": {
             "type": "string",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import secrets
 import stat
 from pathlib import Path, PurePosixPath
 from typing import Literal, Optional, Union
@@ -81,7 +82,7 @@ def replace_verified(root: Path, rel: str, expected_sha256: Optional[str], body:
         parent = _open_parent(root, parts, create=expected_sha256 is None)
     except OSError:  # noqa: NDF401 ファイル: 親がリンク・ディレクトリでない・無いときは書かずに、利用者の変更として呼び手へ返す
         return False
-    name, tmp = parts[-1], f".{parts[-1]}.ndf-refs.{os.getpid()}"
+    name, tmp = parts[-1], ""
     try:
         seen = _checked_leaf(parent, name)
         if seen is False or (seen is None) != (expected_sha256 is None):
@@ -89,7 +90,7 @@ def replace_verified(root: Path, rel: str, expected_sha256: Optional[str], body:
         if seen is not None and hashlib.sha256(seen[1]).hexdigest() != expected_sha256:
             return False
         # 新しいファイルは umask に従うモード、置き換えるファイルは元のモード
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600 if seen is not None else 0o666, dir_fd=parent)
+        tmp, fd = _own_temp(parent, name, 0o600 if seen is not None else 0o666)
         with os.fdopen(fd, "wb") as out:
             out.write(body)
             out.flush()
@@ -108,11 +109,22 @@ def replace_verified(root: Path, rel: str, expected_sha256: Optional[str], body:
         os.rename(tmp, name, src_dir_fd=parent, dst_dir_fd=parent)
         return True
     finally:
-        try:
-            os.unlink(tmp, dir_fd=parent)
-        except FileNotFoundError:  # noqa: S110 ファイル: 名前を変えた後は一時のファイルが無い
-            pass
+        if tmp:  # この呼び出しが作った一時のファイルだけを片付ける（作れなかった名前は、ほかのファイルなので消さない）
+            try:
+                os.unlink(tmp, dir_fd=parent)
+            except FileNotFoundError:  # noqa: S110 ファイル: 名前を変えた後は一時のファイルが無い
+                pass
         os.close(parent)
+
+
+def _own_temp(parent: int, name: str, mode: int) -> tuple[str, int]:
+    """親の記述子の中に、この呼び出しだけが使う一時のファイルを排他的に作り、（名前, 記述子）を返す。名前が既にあれば別の名前で作り直す。"""
+    while True:
+        tmp = f".{name}.ndf-refs.{secrets.token_hex(8)}"
+        try:
+            return tmp, os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=parent)
+        except FileExistsError:  # noqa: S112 ファイル: 同じ名前のほかのファイルには触れず、別の名前で作り直す
+            continue
 
 
 def _checked_leaf(parent: int, name: str) -> Union[tuple[os.stat_result, bytes], None, Literal[False]]:

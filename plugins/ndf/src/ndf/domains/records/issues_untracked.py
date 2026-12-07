@@ -28,8 +28,11 @@ from ndf.domains.records.issues_scan import scan
 
 Pair = tuple[str, str]
 REWRITE_CHANGED = "rewrite_changed"
-# worktreeの 1 ファイルを上書きしない名前の変更で移す関数（移し元, 移し先 → 移せなかった理由。移せば None）
-MoveFile = Callable[[str, str], Optional[str]]
+# worktreeの 1 ファイルを上書きしない名前の変更で移す関数（移し元, 移し先, 承認した版の SHA-256 → 移せなかった理由。移せば None）。
+# 移す直前と移した後に、ファイルが承認した版のままかを照らす
+MoveFile = Callable[[str, str, Optional[str]], Optional[str]]
+# 同じ実行で移したファイルを旧いパスへ戻す関数（移し元, 移し先 → 戻せば真）
+MoveBack = Callable[[str, str], bool]
 # 利用者のインデックスを、読んだときのままなら置き換える関数（インデックスのパス, 読んだ中身, 新しい中身）
 Publish = Callable[[Path, bytes, bytes], None]
 
@@ -67,14 +70,21 @@ def _linked_bodies(bodies: Mapping[Pair, bytes], pairs: Sequence[Pair], known: f
 
 
 def line_changes(before: Optional[bytes], after: Optional[bytes]) -> Optional[list[dict[str, Any]]]:
-    """承認する人に見せる、書き換えで変わる行（行の番号は 1 始まり。書き換える前と後の行の文）。書き換えが無ければ空、バージョンが無ければ None。
+    """承認する人に見せる、書き換えで変わるリンク先（行の番号は 1 始まり。書き換える前と後のリンク先のパス）。書き換えが無ければ空、
+    バージョンが無ければ None。
 
-    リンクの書き換えは行の中だけを変えるので、前と後の行を同じ番号どうしで比べる。"""
+    リンクの書き換えは行の中だけを変えるので、前と後の行を同じ番号どうしで比べる。行の全文とリンク先のクエリ・アンカーは載せない
+    （同じ行の無関係な本文や、クエリの認証情報を、承認の一覧と出力へ写さない）。"""
     if before is None or after is None:
         return None
     a = before.decode("utf-8", "replace").splitlines()
     b = after.decode("utf-8", "replace").splitlines()
-    return [{"line": i + 1, "before": x, "after": y} for i, (x, y) in enumerate(zip(a, b)) if x != y]
+    return [
+        {"line": i + 1, "before": old, "after": new}
+        for i, (x, y) in enumerate(zip(a, b))
+        if x != y
+        for old, new in issues_decide.changed_links(x, y)
+    ]
 
 
 def versions(
@@ -244,13 +254,15 @@ def approved_moves(
 
 
 def _index_progress(m: UntrackedMove, entries: Mapping[str, tuple[str, str]]) -> Optional[str]:
-    """インデックスのバージョンの進み具合（`todo`・`done`）。承認と違う状態なら None。"""
+    """インデックスのバージョンの進み具合（`todo`・`done`）。承認と違う状態なら None。
+
+    blob に加えてモードも記録の `index_mode` と照らす（中断の間に利用者が変えた実行の権限を、再開や戻しで元に戻さない）。"""
     src, dst = entries.get(m.source), entries.get(m.target)
     if m.index_before is None:
         return "done" if src is None and dst is None else None
-    if src is not None and src[1] == m.index_blob and dst is None:
+    if src == (m.index_mode, m.index_blob) and dst is None:
         return "todo"
-    if src is None and dst is not None and dst[1] == m.index_after_blob:
+    if src is None and dst == (m.index_mode, m.index_after_blob):
         return "done"
     return None
 
@@ -282,13 +294,17 @@ def _entry_lines(todo: Sequence[UntrackedMove], *, back: bool) -> bytes:
 
 
 def revert_entries(git: Git, failed: Sequence[UntrackedMove], publish: Publish) -> None:
-    """worktree を移せなかった組のインデックスを、移し先が移したときの blob のままで移し元が無いときだけ、元のパスへ戻す。"""
+    """worktree を移せなかった組のインデックスを、移し先が移したときのモードと blob のままで移し元が無いときだけ、元のパスへ戻す。"""
     staged = [m for m in failed if m.index_before is not None]
     if not staged:
         return
     with issues_refs.index_snapshot(git) as snap:
         entries = snap.entries([p for m in staged for p in (m.source, m.target)])
-        back = [m for m in staged if m.source not in entries and m.target in entries and entries[m.target][1:] == (m.index_after_blob, "0")]
+        back = [
+            m
+            for m in staged
+            if m.source not in entries and m.target in entries and entries[m.target] == (m.index_mode, m.index_after_blob, "0")
+        ]
         if back:
             snap.apply(_entry_lines(back, back=True), publish)
 
@@ -300,14 +316,15 @@ def move_approved(
     *,
     publish: Publish,
     move_file: MoveFile,
+    move_back: MoveBack,
 ) -> tuple[list[UntrackedMove], list[dict[str, Any]]]:
     """承認済みの組を、インデックス、worktreeの順に移す。（移した組, 移さなかった行）を返す。
 
     どちらかのバージョンを変える前に、両方のバージョンの今の状態を照らし、承認と違うバージョンが 1 つでもある組はどちらも動かさずに
     `rewrite_changed` で返す。インデックスは 1 回だけ読んだ写しで照らし、同じ写しへ書いて読んだときのままのときだけ置く。
     worktree のファイルを移せなかった（移し先が塞がった・別のファイルシステムなど）組は、付け替えたインデックスを元のパスへ戻す
-    （ステージしたバージョンだけが新しいパスへ移り、手元のバージョンが旧いパスに残ることを防ぐ）。worktreeから消したステージした追加は、
-    worktreeにファイルを作らない。"""
+    （ステージしたバージョンだけが新しいパスへ移り、手元のバージョンが旧いパスに残ることを防ぐ）。移せなかった組があるときは、
+    リンクを直す文書も旧いパスへ戻して残す（`move_back`）。worktreeから消したステージした追加は、worktreeにファイルを作らない。"""
     with issues_refs.index_snapshot(git) as snap:
         raw = snap.entries([p for m in moves for p in (m.source, m.target)])
         entries = {p: (mode, sha) for p, (mode, sha, stage) in raw.items() if stage == "0"}
@@ -320,16 +337,27 @@ def move_approved(
     rewriting = [m for m in ok if states[m.source][1] in ("todo", "rewrite") and m.after != m.before]
     got = git.blobs(*(str(m.after_blob) for m in rewriting)) if rewriting else []
     bodies = dict(zip((m.source for m in rewriting), got))
-    moved: list[UntrackedMove] = []
+    renamed: list[UntrackedMove] = []
     failed: list[UntrackedMove] = []
     for m in ok:
-        tree = states[m.source][1]
-        if tree == "todo":
-            reason = move_file(m.source, m.target)
-            if reason is not None:
-                left.append({"path": m.source, "target": m.target, "reason": reason})
-                failed.append(m)
-                continue
+        if states[m.source][1] != "todo":
+            continue
+        # 移す直前に承認した版のままかを照らし、移した後の版も照らす（`move_file`）
+        reason = move_file(m.source, m.target, m.before)
+        if reason is None:
+            renamed.append(m)
+            continue
+        left.append({"path": m.source, "target": m.target, "reason": reason})
+        failed.append(m)
+    if failed:
+        # 承認したリンクの書き換えは、組がすべて移る前提で求めた。移せなかった組があれば、リンクを直す文書は移さずに戻し、
+        # 次の実行で移す組を求め直して承認を聞き直す（存在しない移し先を指すリンクを書かない）
+        undone = [m for m in renamed if m in rewriting and move_back(m.source, m.target)]
+        left += [{"path": m.source, "target": m.target, "reason": REWRITE_CHANGED} for m in undone]
+        failed += undone
+        ok = [m for m in ok if m not in failed]
+    moved: list[UntrackedMove] = []
+    for m in ok:
         if m in rewriting:
             body = bodies.get(m.source)
             if body is None:

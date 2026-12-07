@@ -468,7 +468,8 @@ def approved_rows(st: store.Store, main: Path, root: Path, operation: str) -> li
     今の承認は、人の経路を持つ最新の回答が承認で、回答の SHA-256 が一覧のファイルから求め直した値と同じことである
     （`migrate` が書く直前に確かめる。`with_settings` などの指示は書き換えてよい理由にしない）。承認の順は回答の事象の時刻で決める
     （事象の番号はスプリントの中の連番で、スプリントをまたいで比べられない）。完了した移行が使った行（リポジトリの記録の
-    `issues_migrated`）は返さない（移し終えたパスに同じ本文の文書を作り直しても、前の承認で移さない）。行には、書く直前に承認を
+    `issues_migrated`）と、同じパスを移し終えた時刻より前に承認した行（別の一覧の古い承認）は返さない（移し終えたパスに同じ本文の
+    文書を作り直しても、前の承認で移さない。使えるのは、中断した移行の残りと、移し終えた後に承認した行だけ）。行には、書く直前に承認を
     確かめ直すための一覧の識別子（`list_id`）・一覧のファイルの SHA-256（`list_sha256`）・行の番号（`row`）を足す。
     進捗の保存先に無いスプリントの一覧は承認が無いものとして飛ばし、読めない一覧があれば `AskError`。"""
     folder = places.file_path(_LIST_ROW, main).parent
@@ -480,7 +481,8 @@ def approved_rows(st: store.Store, main: Path, root: Path, operation: str) -> li
         if listed["operation"] == operation and listed["root"] == str(root):
             mine.append((path.stem, _digest(data), listed))
     view = _standing_of(st, {listed["machine_id"] for _, _, listed in mine})
-    used = migrated_rows(st, set(view.repos.values())) if mine else set()
+    used = migrated_rows(st, set(view.repos.values())) if mine else {}
+    moved_at = _moved_times(mine, used)
     found: list[tuple[tuple[Any, str, int], list[dict[str, Any]]]] = []
     for list_id, sha, listed in mine:
         machine_id = listed["machine_id"]
@@ -490,12 +492,13 @@ def approved_rows(st: store.Store, main: Path, root: Path, operation: str) -> li
         if approval is None:
             continue
         refused = refused_rows(view, listed, approval.seq, main)
+        approved_at = view.times[machine_id][approval.seq]
         rows = [
             {**row, "list_id": list_id, "list_sha256": sha, "row": i}
             for i, row in enumerate(listed["rows"])
-            if i not in refused and (list_id, i) not in used
+            if i not in refused and (list_id, i) not in used and not (row["path"] in moved_at and approved_at <= moved_at[row["path"]])
         ]
-        found.append(((view.times[machine_id][approval.seq], machine_id, approval.seq), rows))
+        found.append(((approved_at, machine_id, approval.seq), rows))
     return [rows for _, rows in sorted(found, key=lambda f: f[0])]
 
 
@@ -514,19 +517,30 @@ def _standing_of(st: store.Store, machine_ids: Iterable[str]) -> Standing:
 RowRef = tuple[str, str, int]
 
 
-def migrated_rows(st: store.Store, repos: Iterable[str]) -> set[tuple[str, int]]:
-    """リポジトリの記録にある、完了した移行が使った一覧の行（一覧の識別子, 行の番号）。"""
+def migrated_rows(st: store.Store, repos: Iterable[str]) -> dict[tuple[str, int], Any]:
+    """リポジトリの記録にある、完了した移行が使った一覧の行（一覧の識別子, 行の番号）→ 移し終えた記録の時刻。"""
     mids = [model.repo_machine_id(r) for r in sorted(set(repos))]
     if not mids:
-        return set()
+        return {}
     with store.transaction(st) as conn:
         found = store.read_events_of_kind(conn, mids, MIGRATED_EVENT)
     return {
-        (str(e.draft.payload["list"]), int(e.draft.payload["row"]))
+        (str(e.draft.payload["list"]), int(e.draft.payload["row"])): e.at
         for events in found.values()
         for e in events
         if e.draft.payload is not None
     }
+
+
+def _moved_times(mine: Sequence[tuple[str, str, Mapping[str, Any]]], used: Mapping[tuple[str, int], Any]) -> dict[str, Any]:
+    """パス → そのパスを移し終えた最後の記録の時刻（移し終えた行の一覧から引く）。"""
+    out: dict[str, Any] = {}
+    for list_id, _, listed in mine:
+        for i, row in enumerate(listed["rows"]):
+            at = used.get((list_id, i))
+            if at is not None and (row["path"] not in out or at > out[row["path"]]):
+                out[row["path"]] = at
+    return out
 
 
 def record_migrated(st: store.Store, main: Path, refs: Iterable[RowRef]) -> None:
@@ -597,7 +611,17 @@ def holding(st: store.Store, main: Path, refs: Iterable[RowRef]) -> Iterator[fro
 
 def settings_approved(st: store.Store, main: Path, root: Path, sha256: str) -> bool:
     """作業場所 `root` の設定の書き換え（操作 `settings`）に今の承認があり、承認した「書き換える前」の SHA-256 が `sha256` と同じか。"""
-    return any(row["before"] == sha256 for rows in approved_rows(st, main, root, SETTINGS) for row in rows)
+    return settings_approval(st, main, root, sha256) is not None
+
+
+def settings_approval(st: store.Store, main: Path, root: Path, sha256: str) -> Optional[RowRef]:
+    """作業場所 `root` の設定の書き換え（操作 `settings`）の、承認した「書き換える前」の SHA-256 が `sha256` と同じで今の承認がある
+    最も新しい行（一覧の識別子, 一覧のファイルの SHA-256, 行の番号）。無ければ None。書く間は `holding` でこの行を確かめ直す。"""
+    for rows in reversed(approved_rows(st, main, root, SETTINGS)):
+        for row in rows:
+            if row["before"] == sha256:
+                return (row["list_id"], row["list_sha256"], row["row"])
+    return None
 
 
 def _write_list(main: Path, listed: Mapping[str, Any]) -> str:

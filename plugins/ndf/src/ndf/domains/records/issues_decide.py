@@ -522,36 +522,56 @@ def _percent_encoded(path: str) -> str:
     return "".join(c if c in _UNRESERVED else "".join(f"%{b:02X}" for b in c.encode("utf-8")) for c in path)
 
 
+def _link_parts(link: str) -> tuple[str, str]:
+    """リンク先を（パス, 後ろのクエリとアンカー）に分ける。`a.md?plain=1#背景` なら（`a.md`, `?plain=1#背景`）。"""
+    cut = min((i for i in (link.find("?"), link.find("#")) if i >= 0), default=len(link))
+    return link[:cut], link[cut:]
+
+
 def _link_target(base: str, link: str) -> Optional[tuple[str, str]]:
-    """リンクの先を（リポジトリの根からのパス, アンカー）にする。パスはパーセントエンコーディングを戻した形で、ファイルと照らす。
-    URL・アンカーだけ・絶対パス・根の外は None。"""
-    path, _, anchor = link.partition("#")
+    """リンクの先を（リポジトリの根からのパス, 後ろのクエリとアンカー）にする。パスはパーセントエンコーディングを戻した形で、
+    ファイルと照らす。URL・クエリかアンカーだけ・絶対パス・根の外は None。"""
+    path, suffix = _link_parts(link)
     if not path or _SCHEME.match(path) or path.startswith("/"):
         return None
     joined = posixpath.normpath(posixpath.join(posixpath.dirname(base), _percent_decoded(path)))
     if joined == ".." or joined.startswith("../"):
         return None
-    return joined, f"#{anchor}" if anchor or link.endswith("#") else ""
+    return joined, suffix
 
 
 def _rewritten_link(link: str, origin: str, here: str, moved: Mapping[str, str], known: Collection[str]) -> str:
     """文書 `here`（移す前は `origin`）の中の 1 つのリンク先の、移した後の書き方。変えないときは元のまま。
 
-    山括弧で囲んだリンク先は囲んだまま、パーセントエンコーディングで書いたリンク先はエンコードして書く。囲まない形で空白を含む
-    パスになるときは山括弧で囲む（囲まないと Markdown のリンクにならない）。"""
+    パスだけを照らして書き換え、元のクエリとアンカーはそのまま後ろへ付け直す（`?plain=1#背景` など）。山括弧で囲んだリンク先は
+    囲んだまま、パーセントエンコーディングで書いたリンク先はエンコードして書く。囲まない形で空白を含むパスになるときは山括弧で
+    囲む（囲まないと Markdown のリンクにならない）。"""
     angled = len(link) >= 2 and link.startswith("<") and link.endswith(">")
     raw = link[1:-1] if angled else link
     found = _link_target(origin, raw)
     if found is None or found[0] not in known:
         return link
-    target, anchor = found
+    target, suffix = found
     if origin == here and target not in moved:
         return link  # 文書も指し先も動かない（`./x.md` などの書き方も保つ）
     new = posixpath.relpath(moved[target] if target in moved else target, posixpath.dirname(here) or ".")
-    if "%" in raw.split("#", 1)[0]:
+    path = _link_parts(raw)[0]
+    if "%" in path:
         new = _percent_encoded(new)
-    out = new + ("/" if raw.split("#", 1)[0].endswith("/") else "") + anchor
+    out = new + ("/" if path.endswith("/") else "") + suffix
     return f"<{out}>" if angled or any(c.isspace() for c in out) else out
+
+
+def changed_links(before: str, after: str) -> list[tuple[str, str]]:
+    """書き換える前と後の 1 行の、変わるリンク先のパスの組（承認する人に見せる。クエリとアンカーは出さない）。
+
+    行のほかの本文と、リンク先のクエリ（認証情報を含みうる）は、承認の一覧と出力へ写さない。"""
+
+    def dests(line: str) -> list[str]:
+        found = [m.group(2) for m in _INLINE_LINK.finditer(line)] + [m.group(2) for m in _REF_DEF.finditer(line)]
+        return [_link_parts(d[1:-1] if d.startswith("<") and d.endswith(">") else d)[0] for d in found]
+
+    return [(a, b) for a, b in zip(dests(before), dests(after)) if a != b]
 
 
 def _rewrite_line(line: str, rewrite: Callable[[str], str]) -> str:
@@ -595,12 +615,12 @@ def link_rewrites(
         def rewrite(link: str, origin: str = origin, here: str = here) -> str:
             return _rewritten_link(link, origin, here, moved, known)
 
+        parts = [p for p in _LINE_END.split(text) if p]
+        rewritten = [_rewrite_line(line, rewrite) for line in parts]
+        if rewritten == parts:
+            continue  # コードブロックの中も含めて直すリンクが無ければ、文書を構文解析しない
         code = code_lines(text)
-        lines = [
-            line if i < len(code) and code[i] else _rewrite_line(line, rewrite)
-            for i, line in enumerate(p for p in _LINE_END.split(text) if p)
-        ]
-        new = "".join(lines)
+        new = "".join(line if i < len(code) and code[i] else got for i, (line, got) in enumerate(zip(parts, rewritten)))
         if new != text:
             out[here] = new
     return out
