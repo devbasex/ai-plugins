@@ -10,13 +10,15 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import io
 import os
 import posixpath
 import stat
+import tarfile
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, Literal, NamedTuple, Optional, Union
 
 from ndf import contracts
 from ndf.adapters import github
@@ -350,14 +352,20 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
     手元の HEAD がすべての反映先で承認した中身を持ち、未コミットに見えるパスの索引が進める前のまま（進める前に無ければ
     索引にも無い。未解決の競合のステージも無い）のときだけである。それ以外は False を返す（呼び出し元が止まる）。
 
-    跡でも、worktree に既にあるファイルは上書きしない。改行の変換や clean フィルターがあると、取り出した状態と利用者の
-    編集をバイト列から見分けられず、上書きすると編集が Git から戻せなくなるためである。
-    - ファイルが無く、進める前にも無かったパス: 失うものが無いので取り出す
-    - 承認した blob とバイト列と実行ビットが同じ通常ファイル: worktree はそのままにし、索引だけを HEAD に合わせる
-    - それ以外（進める前の中身のまま・利用者の編集・通常ファイルでないもの）: 残して、パスと次に打つコマンドを示して止まる
+    worktree のファイルは、Git がそのパスへ取り出す中身（改行の変換・smudge フィルターを当てたもの）と実行ビットが、
+    すべてのバイトまで一致すると確かめられたときだけ自動で扱う（`_sorted_paths`）。一致すれば、上書きしても同じ中身を
+    Git からいつでも取り出せるので、利用者のデータを失わない。確かめられないファイルは上書きせずに残し、パスと手順を
+    示して止まる。
 
-    git の起動は、中断の跡があるときだけ、進める前のツリーの一覧・索引の読み出しと、そろえる処理の 2 回以下である。
-    文書の数によらない（中身はプロセスの中で blob の id にして比べる）。
+    git の起動は、中断の跡があるときだけ、進める前のツリーの一覧・索引の読み出しの 2 回と、次の 3 つである。どれも
+    文書の数によらない。
+    - 取り出す中身の読み出し（`git archive`）: 生のバイト列で一致しない文書があるときだけ、進めた後と進める前のコミット
+      ごとに 1 回（最大 2 回）
+    - 索引だけを合わせる `reset`: 承認した中身を既に持つファイルがあるときだけ 1 回
+    - 取り出す `checkout`: 無いファイルか、同期の前のまま残ったファイルがあるときだけ 1 回
+    `reset` と `checkout` が両方あるとき（一部の文書だけを取り出した所で中断したとき）は、取り出しの 1 回で済んだ以前より
+    1 回多い。承認した中身を既に持つファイルを `checkout` で書き直すと、利用者が変えた改行などを消し得るため、そのファイル
+    は索引だけを合わせる。
     """
     held = plan_files.read_json(s.saved)
     pending = (
@@ -380,38 +388,104 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
     # 索引は進める前のまま（進める前に無ければ索引にも無い）でなければならない
     if any(staged.get(path) != ((before[path][0], before[path][2]) if path in before else None) for path in dirty):
         return False
-    absent, same, kept = _sorted_paths(s, dirty, approved, before)
-    if kept:
-        listed = " ".join(kept)
+    sorted_paths = _sorted_paths(
+        s, dirty, approved, {path: before[path] for path in dirty if path in before}, (local, str(pending["from"]))
+    )
+    if sorted_paths.kept:
+        listed = " ".join(sorted_paths.kept)
         raise _Stop(
             "precondition",
-            f"同期が中断した後の {', '.join(kept)} は承認した中身と違うので、上書きせずに残した。承認した中身にするなら"
-            f" `git checkout HEAD -- {listed}` を、手元の内容を残すなら別の場所へ移してから、同期をもう一度実行する",
+            f"同期が中断した後の {', '.join(sorted_paths.kept)} は、同期の前の中身とも承認した中身とも違うので、上書きせずに残した。"
+            f"手元の内容を残すなら、先に別の場所へコピーする（次のコマンドは手元の内容を上書きし、その編集は Git から取り戻せない）。"
+            f"そのうえで `git checkout HEAD -- {listed}` で承認した中身を取り出し、同期をもう一度実行する",
         )
-    if same:
-        s.git.run("reset", "-q", local, "--", *same)
-    if absent:
-        s.git.checkout_paths(local, absent)
+    if sorted_paths.same:
+        s.git.run("reset", "-q", local, "--", *sorted_paths.same)
+    if sorted_paths.checkout:
+        s.git.checkout_paths(local, sorted_paths.checkout)
     return True
 
 
+class _Sorted(NamedTuple):
+    """中断の跡のパスの扱い。`checkout` は取り出す、`same` は索引だけを合わせる、`kept` は残して止まるパス。"""
+
+    checkout: list[str]
+    same: list[str]
+    kept: list[str]
+
+
 def _sorted_paths(
-    s: _Sync, dirty: Sequence[str], approved: Mapping[str, tuple[str, str, str]], before: Mapping[str, tuple[str, str, str]]
-) -> tuple[list[str], list[str], list[str]]:
-    """`dirty` を（取り出すパス, 索引だけを合わせるパス, 残して止まるパス）に分ける（`_resume_moved` の 3 つの場合）。"""
-    absent: list[str] = []
-    same: list[str] = []
-    kept: list[str] = []
+    s: _Sync,
+    dirty: Sequence[str],
+    approved: Mapping[str, tuple[str, str, str]],
+    before: Mapping[str, tuple[str, str, str]],
+    commits: tuple[str, str],
+) -> _Sorted:
+    """`dirty` を、worktree の状態から 3 つに分ける。`commits` は（進めた後, 進める前）のコミット。
+
+    - ファイルが無く、進める前にも無かった: 取り出す
+    - 承認した blob と生のバイト列と実行ビットが同じか、Git が承認した中身を取り出したものと同じ: 索引だけを合わせる
+    - Git が進める前の中身を取り出したものと同じ（同期の前から変わっていない）: 取り出す
+    - それ以外（ファイルが無いが進める前にはあった・通常ファイルでない・どれとも違う）: 残して止まる
+    """
+    out = _Sorted([], [], [])
+    found: dict[str, tuple[bytes, bool]] = {}
     for path in dirty:
-        try:
-            st = os.lstat(s.root / path)
-        except FileNotFoundError:
-            (absent if path not in before else kept).append(path)
+        held = _on_disk(s, path)
+        if held is None:
+            (out.checkout if path not in before else out.kept).append(path)
             continue
         mode, _, oid = approved[path]
-        regular = stat.S_ISREG(st.st_mode) and bool(st.st_mode & 0o111) == (mode == "100755")
-        (same if regular and _blob_id((s.root / path).read_bytes(), len(oid)) == oid else kept).append(path)
-    return absent, same, kept
+        if held is False:
+            out.kept.append(path)
+        elif held[1] == (mode == "100755") and _blob_id(held[0], len(oid)) == oid:
+            out.same.append(path)
+        else:
+            found[path] = held
+    if found:
+        _sort_converted(out, found, _archived(s, commits[0], list(found)), _archived(s, commits[1], [p for p in found if p in before]))
+    return out
+
+
+def _sort_converted(
+    out: _Sorted, found: Mapping[str, tuple[bytes, bool]], after: Mapping[str, tuple[bytes, bool]], prior: Mapping[str, tuple[bytes, bool]]
+) -> None:
+    """生のバイト列で一致しなかったファイルを、Git が取り出す中身（進めた後 `after`・進める前 `prior`）と比べて `out` へ分ける。"""
+    for path, held in found.items():
+        if after.get(path) == held:
+            out.same.append(path)
+        elif prior.get(path) == held:
+            out.checkout.append(path)
+        else:
+            out.kept.append(path)
+
+
+def _on_disk(s: _Sync, path: str) -> Union[None, Literal[False], tuple[bytes, bool]]:
+    """worktree の `path` の（中身, 実行ビット）。無ければ None、通常ファイルでなければ False（リンクはたどらない）。"""
+    try:
+        st = os.lstat(s.root / path)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 無いことは「無い」として呼び出し元が扱い方を決める（取り出すか、残して止まる）
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    return (s.root / path).read_bytes(), bool(st.st_mode & 0o111)
+
+
+def _archived(s: _Sync, commit: str, paths: Sequence[str]) -> dict[str, tuple[bytes, bool]]:
+    """`commit` の `paths` を、Git が worktree へ取り出す中身（改行の変換・smudge フィルターを当てたもの）と実行ビットで返す。
+
+    `git archive` の 1 回で、文書ごとの変換した中身を得る（`cat-file --batch --filters` は見出しの大きさが変換の前の値で、
+    変換した中身を切り分けられない）。`paths` が空なら起動しない。
+    """
+    if not paths:
+        return {}
+    with tarfile.open(fileobj=io.BytesIO(s.git.run_bytes("archive", "--format=tar", commit, "--", *paths))) as tar:
+        got = {}
+        for member in tar.getmembers():
+            body = tar.extractfile(member) if member.isfile() else None
+            if body is not None:
+                got[member.name] = (body.read(), bool(member.mode & 0o111))
+        return got
 
 
 def _blob_id(data: bytes, length: int) -> str:

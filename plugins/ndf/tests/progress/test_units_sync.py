@@ -465,19 +465,44 @@ def _stopped_while_updating(w, tmp_path, monkeypatch) -> None:
     _stopped_after_moving_the_branch(w, monkeypatch)
 
 
-def test_a_document_left_before_the_sync_is_kept_and_the_command_is_shown(world, tmp_path, monkeypatch):
-    # 索引と worktree には前の計画が残る。worktree の既存のファイルは上書きせず、パスと打つコマンドを示して止まる
+def test_a_document_left_as_before_the_sync_is_finished_by_the_next_run(world, tmp_path, monkeypatch):
+    # 索引と worktree には前の計画が、同期の前のまま残る。Git が取り出す中身と同じなので、上書きしても失うものは無い
     _stopped_while_updating(world, tmp_path, monkeypatch)
 
     out = _sync(world)
 
+    assert out["status"] == "ok", out
+    _delivered(world)
+    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == DOCS[PLAN]
+
+
+def test_an_edited_document_is_kept_and_the_steps_shown_lead_to_the_sync(world, tmp_path, monkeypatch):
+    # 中断の後に編集した文書は上書きせず、残す手順と取り出すコマンドを示して止まる。示した手順のとおりにすれば送れる
+    _stopped_while_updating(world, tmp_path, monkeypatch)
+    _write(world.work, {NEW_PLAN: "利用者の編集\n"})
+
+    out = _sync(world)
+
     assert out["status"] == "stopped" and _kind(out) == "precondition", out
-    assert f"git checkout HEAD -- {NEW_PLAN}" in out["summary"]
-    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == "# 前の実装計画\n"
-    # 示したコマンドの後は、続きを反映して送る
+    assert "コピー" in out["summary"] and f"git checkout HEAD -- {NEW_PLAN}" in out["summary"]
+    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == "利用者の編集\n"
+    shutil.copy(world.work / NEW_PLAN, tmp_path / "saved.md")
     _sh(world.work, "checkout", "HEAD", "--", NEW_PLAN)
     assert _sync(world)["status"] == "ok"
     _delivered(world)
+    assert (tmp_path / "saved.md").read_text(encoding="utf-8") == "利用者の編集\n"
+
+
+def test_an_approved_document_checked_out_with_crlf_needs_only_the_index(world, tmp_path, monkeypatch):
+    # 取り出しの途中で、承認した計画を CRLF で書き出した所で止まった。ファイルはそのままにし、索引だけを合わせて送る
+    _stopped_while_updating(world, tmp_path, monkeypatch)
+    _sh(world.work, "config", "core.autocrlf", "true")
+    crlf = DOCS[PLAN].replace("\n", "\r\n").encode("utf-8")
+    (world.work / NEW_PLAN).write_bytes(crlf)
+
+    assert _sync(world)["status"] == "ok"
+    _delivered(world)
+    assert (world.work / NEW_PLAN).read_bytes() == crlf
 
 
 def test_a_line_ending_change_after_the_stop_is_not_overwritten(world, tmp_path, monkeypatch):
@@ -504,7 +529,7 @@ def test_a_file_with_the_approved_bytes_is_kept_as_it_is(world, tmp_path, monkey
     assert _sync(world)["status"] == "ok"
     _delivered(world)
     assert (world.work / NEW_PLAN).read_bytes() == DOCS[PLAN].encode("utf-8")
-    assert not any(args[:1] in (("cat-file",), ("hash-object",)) for args in calls)
+    assert not any(args[:1] in (("cat-file",), ("hash-object",), ("archive",)) for args in calls)
 
 
 def test_an_edit_that_a_clean_filter_drops_is_not_put_back(world, tmp_path, monkeypatch):
