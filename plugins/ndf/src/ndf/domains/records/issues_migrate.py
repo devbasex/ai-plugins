@@ -84,11 +84,8 @@ def check_recorded_commits(git: Git, record: MigrateRecord, settings_rel: str) -
 
     書き換えは、1 つ目のコミットのツリーと移動の組から求め直した期待する書き換えと一致を見る（`check_migration_commits`）。
     違えば `MigrateError`（何も変えない）。"""
-    pairs = [(m.source, m.target) for m in record.moves]
     renamed = record.renamed
-    first_ok = renamed == record.head or (
-        git.run("rev-parse", f"{renamed}^@").split() == [record.head] and _renames_only(_diff_entries(git, record.head, renamed), pairs)
-    )
+    first_ok = renamed == record.head or _renamed_ok(git, record)
     migration = _migration_of(git, record)
     faults = (
         issues_refs.check_migration_commits(migration, record.commit, settings=record.settings, settings_rel=settings_rel)
@@ -102,6 +99,35 @@ def check_recorded_commits(git: Git, record: MigrateRecord, settings_rel: str) -
             "precondition",
             f"移行の記録のコミット {record.commit} が、記録の組の名前の変更と参照の書き換えだけのコミットでない"
             f"（{'; '.join(faults) or '名前の変更のコミットが違う'}）。記録を確かめて消してからもう一度実行する",
+        )
+
+
+def _renamed_ok(git: Git, record: MigrateRecord) -> bool:
+    """1 つ目のコミットが、記録の元の `HEAD` を親にした、記録の組の名前の変更だけのコミットか。"""
+    pairs = [(m.source, m.target) for m in record.moves]
+    return git.run("rev-parse", f"{record.renamed}^@").split() == [record.head] and _renames_only(
+        _diff_entries(git, record.head, record.renamed), pairs
+    )
+
+
+def check_rebased_rewrite(git: Git, record: MigrateRecord, parent: str, commit: str, settings_rel: str) -> None:
+    """1 つ目のコミット（名前の変更）が送り先に届いた後で、2 つ目のコミット（参照の書き換え）だけが rebase で `parent` の上に
+    作り直されたときの照らし方。違えば `MigrateError`（何も変えない）。
+
+    1 つ目は記録どおりに照らす。2 つ目は、`parent` のツリーから求め直した書き換えと一致するかを見る（移し元の中身とリンクの指し先は、
+    記録の元の `HEAD` で求める。`check_recorded_commits` と同じ `check_migration_commits` を使う）。"""
+    faults = (
+        issues_refs.check_migration_commits(
+            dataclasses.replace(_migration_of(git, record), renamed=parent), commit, settings=record.settings, settings_rel=settings_rel
+        )
+        if record.renamed != record.head and not record.legacy and _renamed_ok(git, record)
+        else ["名前の変更のコミットが違う"]
+    )
+    if faults:
+        raise MigrateError(
+            "precondition",
+            f"rebase で作り直した参照の書き換えのコミット {commit} が、記録の組の書き換えだけのコミットでない（{'; '.join(faults)}）。"
+            "記録を確かめて消してからもう一度実行する",
         )
 
 

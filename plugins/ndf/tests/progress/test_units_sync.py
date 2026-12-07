@@ -447,7 +447,7 @@ def test_keeping_the_approved_body_by_the_guided_commands_lets_the_sync_go_on(wo
     _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
     stopped = _sync(world)
     detail = stopped["cause"]["detail"]
-    assert _kind(stopped) == "base_conflict" and "FETCH_HEAD..HEAD" in detail, stopped
+    assert _kind(stopped) == "base_conflict" and "git rev-parse FETCH_HEAD HEAD" in detail and "git diff HEAD --" not in detail, stopped
     _write(world.work, {"other.txt": "別の作業\n"})
     _sh(world.work, "add", "--", "other.txt")
     keep = detail.split("(1) ", 1)[1].split("(2) ", 1)[0]

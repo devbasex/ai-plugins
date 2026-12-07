@@ -599,12 +599,43 @@ def test_unsent_migration_sees_migration_commits_remade_by_a_rebase(tmp_path: Pa
     assert issues_entry.unsent_migration(Git(root), root, shas["new"]) is False
 
 
-def test_unsent_migration_does_not_count_a_rebased_commit_that_fails_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_rebased_commit_that_fails_the_check_is_not_taken_as_synced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 送り先に無いコミットを移行のコミットと確かめられなければ、同期済みとせず送る側へ進める（送る前の確かめが理由を示して止まる）
     root, shas = _history(tmp_path, monkeypatch)
     monkeypatch.setattr(issues_entry, "_done_record", lambda _root: _Record(shas["base"], shas["old"], shas["old"]))
     monkeypatch.setattr(issues_entry, "_verified", lambda *_a: "移動の組と合わない")
     monkeypatch.setattr(issues_entry, "save_migrate_record", lambda *_a: pytest.fail("照らして通らない記録を書いた"))
-    assert issues_entry.unsent_migration(Git(root), root, shas["tip"]) is False
+    assert issues_entry.unsent_migration(Git(root), root, shas["tip"]) is True
+    commits, faults = issues_entry.migration_commits(Git(root), root, shas["tip"], "HEAD")
+    assert commits == [] and faults
+
+
+@dataclasses.dataclass(frozen=True)
+class _TwoCommits(_Record):
+    """名前の変更と参照の書き換えの 2 つのコミットを持つ移行の記録。"""
+
+    legacy: bool = False
+    settings: bool = False
+
+
+def test_a_rewrite_remade_after_the_rename_arrived_is_unsent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 名前の変更だけが先に送り先へ届き、参照の書き換えだけが rebase で作り直されても、移行の全体で照らして未送信と判定する
+    root, shas = _history(tmp_path, monkeypatch)
+    record = _TwoCommits(shas["base"], shas["tip"], shas["old"])  # 名前の変更（tip）は送り先に届き、書き換え（old）は作り直された
+    monkeypatch.setattr(issues_entry, "_done_record", lambda _root: record)
+    checked: list[tuple[str, str]] = []
+    monkeypatch.setattr(issues_entry, "_verified_rewrite", lambda _git, _root, _rec, parent, commit: checked.append((parent, commit)))
+    monkeypatch.setattr(issues_entry, "save_migrate_record", lambda *_a: pytest.fail("記録の形で表せない組を書いた"))
+    git = _Counting(root)
+    git.launches = []
+
+    assert issues_entry.unsent_migration(git, root, shas["tip"]) is True
+    assert checked == [(shas["tip"], shas["new"])]
+    # 送り先に無いコミットとその親は 1 回で読む（照らす分を除き、記録が手元に無いときの起動は 4 回）
+    assert git.launches == ["cat-file", "rev-list", "rev-list", "rev-list"]
+    assert issues_entry.migration_commits(Git(root), root, shas["tip"], "HEAD") == ([shas["new"]], [])
+    # 作り直した書き換えも送り先に届いていれば、未送信は無い
+    assert issues_entry.unsent_migration(Git(root), root, shas["new"]) is False
 
 
 def test_unsent_migration_shares_the_presence_check_between_both_sides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
