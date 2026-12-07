@@ -2,17 +2,6 @@
 
 これまで、設計承認ゲートで変更を求めても、指摘が直す担当の AI に届かず、設計書が直らないまま同じ head で承認ゲートへ戻っていた（[要求仕様](./issue-4431-requirements.md)）。この設計では、指摘ファイルのパスを、文書を直す worker（設計の worker と設計の検査の直し）の起動指示の入力として渡し、cross-review の直す担当へは今と同じ足すべき内容（`findings.json`）で渡す。あわせて、変更要求の後に承認ゲートへ着いたとき、head が変更要求を受けたときと同じで見送りの理由も無ければ、質問を出さずに工程を止める。採らなかった形は決定の記録に、外部の調査は末尾にある。
 
-この文書では、次の語をこの意味で使う。
-
-| 語 | 意味 |
-| --- | --- |
-| 変更要求 | 設計承認ゲートへの「変更を求める」回答（`ndf answer --result request_changes --notes <指摘ファイル>`）。回答は事象 `answered` に、指摘の本文（`notes`）と回答者が見た対象（`seen`。PR と head）を持って記録される |
-| 指摘 | 変更要求に添えた指摘ファイルの本文 |
-| 世代 | 承認ゲートを持つ工程の流し直しの回数。変更要求で 1 つ上がり、工程のステップを初めから流し直す（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_answered`） |
-| 文書を直す worker | プランのステップが `ndf answer work` で起動する worker のうち、設計の文書を直す作業。作業の定義（[kinds.json](../plugins/ndf/contracts/worker/kinds.json)）の `design` と `design-check-fix` |
-| 起動指示 | `ndf answer work` が作業の定義と `values.json` から組み、worker に渡す本文（`<作業名>.prompt.md`）。作業の定義の `inputs` と `optional_inputs` の値が「入力」の欄に 1 行ずつ載る |
-| 見送り | cross-review で、直す担当が指摘を直さずに理由を添えて終えること。変更要求の指摘は区分 `needs_user` の見送りだけが認められる（[plan_runs.py](../plugins/ndf/src/ndf/progress/plan_runs.py) の `CHANGE_REQUEST`） |
-
 ## 今の姿
 
 要求仕様書（[issue-4431-requirements.md](./issue-4431-requirements.md)。要求の正本）が、4 つのスプリントで指摘が届かなかった事象と、2 つの根本原因を示している。この文書は、指摘を直す担当へ届ける形と、届かなかったときに承認ゲートの前で止める形だけを書く。
@@ -28,10 +17,17 @@ graph TD
     F --> G
 ```
 
-- 指摘の本文は工程の実行（`StageRun.notes`）に保たれ、3 つの経路で渡る。環境変数 `NDF_STAGE_NOTES`（読む処理が無い）、Skill を直接呼ぶ工程の質問の末尾（[skill_invoke.py](../plugins/ndf/src/ndf/progress/skill_invoke.py)）、設計 PR のレビューの `findings.json`（[plan_runs.py](../plugins/ndf/src/ndf/progress/plan_runs.py) の `write_findings`）である
-- プランの worker の起動指示は、作業の定義の入力と `values.json` の値だけから組まれる（[gate/entry.py](../plugins/ndf/src/ndf/progress/gate/entry.py) の `work_prompt`・[worker_kinds.py](../plugins/ndf/src/ndf/contracts/worker_kinds.py) の `kind_values`）。指摘はどちらにも入らない
-- 承認ゲートの待ち（[run_approval.py](../plugins/ndf/src/ndf/progress/run_approval.py) の `prior_approval`）は、先の承認が無ければそのまま質問を返す。変更要求の後に head が動いたかは見ない
-- 2026-12-07 の main（NDF 11.3.5）では、工程「設計」の承認ゲート（ステップ `design-gate`）は `documentation` のモードだけが通る（[design.json](../plugins/ndf/contracts/workflow/stages/design.json) の `modes`）。`light`・`operation` の工程「設計」には承認ゲートが無く、変更要求が起きない。工程「ドキュメントレビュー」の承認ゲートは `standard`・`legacy-refactor` が通る
+- 指摘の本文は工程の実行（`StageRun.notes`）に保たれ、次の 3 つの経路で渡る
+
+| 経路 | 場所 |
+| --- | --- |
+| 環境変数 `NDF_STAGE_NOTES` | 読む処理が無い |
+| Skill を直接呼ぶ工程の質問の末尾 | [skill_invoke.py](../plugins/ndf/src/ndf/progress/skill_invoke.py) |
+| 設計 PR のレビューの `findings.json` | [plan_runs.py](../plugins/ndf/src/ndf/progress/plan_runs.py) の `write_findings` |
+
+- プランの worker の起動指示は、作業の定義の入力と `values.json` の値だけから組まれる。組む処理は [gate/entry.py](../plugins/ndf/src/ndf/progress/gate/entry.py) の `work_prompt` と [worker_kinds.py](../plugins/ndf/src/ndf/contracts/worker_kinds.py) の `kind_values` である。指摘はどちらにも入らない
+- 承認ゲートの待ちは、先の承認が無ければそのまま質問を返す（[run_approval.py](../plugins/ndf/src/ndf/progress/run_approval.py) の `prior_approval`）。変更要求の後に head が動いたかは見ない
+- 2026-12-07 の main（NDF 11.3.5）では、工程「設計」の承認ゲート（ステップ `design-gate`）を通るのは `documentation` のモードだけである。定義は [design.json](../plugins/ndf/contracts/workflow/stages/design.json) の `modes` にある。`light`・`operation` の工程「設計」には承認ゲートが無く、変更要求が起きない。工程「ドキュメントレビュー」の承認ゲートは `standard`・`legacy-refactor` が通る
 
 ## 文脈と制約
 
@@ -43,7 +39,7 @@ graph TD
 
 ## 解き方の全体像
 
-この設計では、変更要求のある世代でプランを組むたびに、指摘をプランの保存先の `change-request.md` へ書き、そのパスを工程の入力 `change_request` として `values.json` に載せる。文書を直す worker は作業の定義の `optional_inputs` に `change_request` を持つので、起動指示の「入力」の欄に指摘ファイルのパスが載る。cross-review の直す担当には、今と同じ `findings.json` で渡す。承認ゲートの待ちは、質問を返す前に、この世代を始めた変更要求の head と今の PR の head を比べ、同じで見送りの記録も無ければ、質問を出さずに工程を止める。
+この設計では、変更要求のある世代でプランを組むたびに、指摘をプランの保存先の `change-request.md` へ書く。そのパスを工程の入力 `change_request` として `values.json` に載せる。文書を直す worker は作業の定義の `optional_inputs` に `change_request` を持つので、起動指示の「入力」の欄に指摘ファイルのパスが載る。cross-review の直す担当には、今と同じ `findings.json` で渡す。承認ゲートの待ちは、質問を返す前に、この世代を始めた変更要求の head と今の PR の head を比べる。同じで見送りの記録も無ければ、質問を出さずに工程を止める。
 
 ```mermaid
 graph TD
@@ -62,9 +58,9 @@ graph TD
 ### 決定 1: worker が指摘を確実に読むよう、指摘ファイルのパスを起動指示の入力として渡す
 
 - 質問: プランで流す worker へ、指摘をどの経路で渡すか
-- 選んだ案: プランの保存先へ指摘を `change-request.md` として書き、そのパスを工程の入力 `change_request` として `values.json` の `inputs` に載せる。作業の定義の `design` と `design-check-fix` の `optional_inputs` に `change_request` を足す。指摘の無い起動では値を載せず、`optional_inputs` は空の値を起動指示に出さないので、起動指示は変わらない
+- 選んだ案: プランの保存先へ指摘を `change-request.md` として書く。そのパスを工程の入力 `change_request` として `values.json` の `inputs` に載せる。作業の定義の `design` と `design-check-fix` の `optional_inputs` に `change_request` を足す。指摘の無い起動では値を載せず、`optional_inputs` は空の値を起動指示に出さないので、起動指示は変わらない
 - 理由: 起動指示の「入力」の欄は、作業の定義の入力から自動で組まれる。作業の定義に名前を 1 つ足すだけで、テンプレートを変えずに指摘が起動指示に載る。本文でなくパスにするのは、指摘が長いときも起動指示の大きさが変わらず、worker が必要なときに全文を読めるためである
-- 採らなかった案: 起動指示のテンプレート（`contracts/worker/prompt.md`）に指摘の欄を足す（指摘を受けない作業の起動指示にも欄が増え、受け入れ条件 4 の「変わらない」を満たすために欄を消す分岐が必要になる）
+- 採らなかった案: 起動指示のテンプレート（`contracts/worker/prompt.md`）に指摘の欄を足す（指摘を受けない作業の起動指示にも欄が増える。受け入れ条件 4 の「変わらない」を満たすには、欄を消す分岐が必要になる）
 - 採らなかった案: 指摘の本文を値として起動指示に直に載せる（指摘は利用者が書く長い文で、起動指示の 1 行の入力の欄に収まらない。改行を含む値は `_shown` の表示で崩れる）
 - 代償: worker は起動指示からファイルを 1 回読む手間が増える
 - 根拠: Value 3「判断の要らない手順（待ち・集計・検査・記録・整形・起動の組み立て）は仕組みが進めるので、結果が実行ごとにばらつかない」（MVV バージョン 11）
@@ -73,7 +69,7 @@ graph TD
 
 - 質問: 決定 1 の経路を足した後、環境変数 `NDF_STAGE_NOTES` を残すか
 - 選んだ案: `StageRun.env` が環境変数を足す処理と、定数 `NOTES_ENV` を消す
-- 理由: NDF のコード・Skill・テンプレートで、この環境変数を読む処理は定義と代入の 2 か所のほかに無い（`grep -rn NDF_STAGE_NOTES plugins/ndf` の結果。要求仕様の「今の姿」）。残すと、指摘が渡っているように読めて、同じ取り違えが再び起きる
+- 理由: NDF のコード・Skill・テンプレートで、この環境変数が現れるのは定義と代入の 2 か所だけで、読む処理は無い（`grep -rn NDF_STAGE_NOTES plugins/ndf` の結果。要求仕様の「今の姿」）。残すと、指摘が渡っているように読めて、同じ取り違えが再び起きる
 - 採らなかった案: 互換のために残す（読む側が無く、普及のフェーズに入るまで後方互換は求めない）
 - 代償: 無し。読む側が無いことを検索で確かめた
 - 根拠: Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」・Value 4「普及のフェーズに入るまで、後方互換は求めない」（MVV バージョン 11）
@@ -81,9 +77,13 @@ graph TD
 ### 決定 3: 反映しないまま承認する人へ同じ設計を見せないよう、承認ゲートの待ちで head と見送りの記録を確かめて止める
 
 - 質問: 指摘が届いても直されなかったとき（2026-12-02 の #5120 のように、レビューが終わり切らずに先へ進んだときを含む）、どこで止めるか
-- 選んだ案: 設計承認ゲートの待ち（`prior_approval`）で、質問を返す前に次の 2 つを確かめる。(1) この世代を始めた変更要求の事象の `seen.head` と、今の PR の head が違う。(2) この世代の cross-review の結果に、指摘（id `change-request`）を理由を添えて見送った記録がある。どちらも無ければ、質問を出さずに工程を失敗にし、停止の理由に「変更要求の指摘が反映されていない（head が変更要求を受けたときと同じ <SHA>）」と載せる。停止の理由の語は `incomplete` にする
-- 理由: 指摘が届かない経路は原因によって変わる（届かない、届いても直す担当が起動しない、直しても push されない）。承認ゲートの直前で結果だけを見れば、どの原因でも同じ head で戻ることを止められる（要求仕様の起票者の推定 S3）。`incomplete` は作業が終わり切らなかったことを表す既存の語で、新しい語を足さずに済む
-- 採らなかった案: cross-review の中で、変更要求の指摘を見送りなしで収束させない（レビューが `incomplete` で終わって先へ進む経路と、工程「設計」の worker が直さない経路を止められない）
+- 選んだ案: 設計承認ゲートの待ち（`prior_approval`）で、質問を返す前に次の 2 つを確かめる。
+  - (1) この世代を始めた変更要求のイベントの `seen.head` と、今の PR の head が違う
+  - (2) この世代の cross-review の結果に、指摘（id `change-request`）を理由を添えて見送った記録がある
+
+  どちらも無ければ、質問を出さずに工程を失敗にする。停止の理由の文には「変更要求の指摘が反映されていない（head が変更要求を受けたときと同じ <SHA>）」と載せる。停止の理由の値は `incomplete` にする
+- 理由: 指摘が届かない経路は原因によって変わる（届かない、届いても直す担当が起動しない、直しても push されない）。承認ゲートの直前で結果だけを見れば、どの原因でも、同じ head で戻ることを止められる（要求仕様の起票者の推定 S3）。`incomplete` は作業が終わり切らなかったことを表す既存の語で、新しい語を足さずに済む
+- 採らなかった案: cross-review の中で、変更要求の指摘を見送りなしで収束させない（次の 2 つの経路を止められない。レビューが `incomplete` で終わって先へ進む経路と、工程「設計」の worker が直さない経路である）
 - 採らなかった案: 止めずに、承認資料へ「指摘が反映されていない」と載せて質問する（承認する人が反映されたかを自分で探すことになり、目的の 2 つ目に反する）
 - 代償: 指摘が設計書でなく PR の題や本文だけを直すもので head が動かないときも止まる。その場合は conductor が理由を読み、見送りの記録を残すか文書を直して流し直す
 - 根拠: Value 1「利用者が手を止めるのは、作るかを決めるときと、出してよいかを決めるときだけである」・Value 7「不具合は、現象が出た場所ではなく根本原因の場所で直され、形を変えて戻ってこない」（MVV バージョン 11）
@@ -91,7 +91,7 @@ graph TD
 ### 決定 4: 指摘を受ける担当を文書を直す作業に限り、組み直しと読み手役へは渡さない
 
 - 質問: 変更要求の後に動くどの作業へ指摘を渡すか
-- 選んだ案: 設計の worker（`design`）、設計の検査の直し（`design-check-fix`）、cross-review の直す担当（`findings.json`。今のまま）の 3 つに渡す。組み直し（`rebuild`）、CI の直し（`ci-fix`）、push の直し（`fix-push`）、承認の前の確認の読み手役には渡さない
+- 選んだ案: 次の 3 つに渡す。設計の worker（`design`）、設計の検査の直し（`design-check-fix`）、cross-review の直す担当（`findings.json`。今のまま）である。組み直し（`rebuild`）、CI の直し（`ci-fix`）、push の直し（`fix-push`）、承認の前の確認の読み手役には渡さない
 - 理由: 指摘は設計の中身を直す依頼で、受け取って意味があるのは設計の文書を書き換える担当である。CI と push の直しは落ちた原因だけを直す作業で、指摘を渡すと範囲の外の書き換えが起きる。組み直しは直す作業でないため、要求仕様も渡すことを条件にしていない（起票者の推定 S1）
 - 採らなかった案: 変更要求の世代のすべての作業へ渡す（CI の直しが設計の中身まで書き換え、範囲の外の差分が増える）
 - 代償: 組み直しが、指摘で決めた内容を書き換えることは防げない。書き換えたときは、その後の cross-review が指摘を足すべき内容として持つので、そこで戻す
@@ -116,7 +116,7 @@ graph TD
 
 - 承認ゲートの待ちで止める判定が誤ると、正しく直した設計でも質問が出なくなる。判定は head の比較と見送りの記録の有無の 2 つに限り、どちらかがあれば質問する。テスト設計の受け入れ条件 3 の行で両方の向きを縛る
 - 同じスプリントの #4912（[issue-4912-design.md](./issue-4912-design.md)）は設計 PR の head のブランチを変える。この設計の head の比較は PR の head の SHA を見るので、ブランチ名が変わっても影響しない
-- 同じスプリントの #4987（[issue-4987-design.md](./issue-4987-design.md)）は、テンプレート `design-pr-review` のステップの順を変える。この設計はそのテンプレートを変えず、作業の定義と保存先のファイルだけを足すので、衝突しない
+- 同じスプリントの #4987（[issue-4987-design.md](./issue-4987-design.md)）は、テンプレート `design-pr-review` のステップの順を変える。この設計はそのテンプレートを変えない。足すのは作業の定義と保存先のファイルだけなので、衝突しない
 - `values.json` の `inputs` に値が 1 つ増える。`values.json` を読む側は名前で値を引くので、知らない名前は読み飛ばす
 
 ## テスト設計
@@ -141,6 +141,19 @@ graph TD
 | --- | --- |
 | 見送りの記録の形 | cross-review が指摘 `change-request` を `needs_user` で見送ったことが、工程のステップの結果（`design-pr-review` のプランの結果の `items`）にどの形で載るかを確かめていない。詳細設計で、cross-review の結果 JSON の項目の形を読んで決める |
 | 2026-12-02 の再発の原因 | レビューのラウンドを使い切った後で直す担当が起動しなかったかは、記録から確かめていない（要求仕様の「今の姿」）。決定 3 は原因によらず止めるので、原因が分からなくても受け入れ条件 3 は満たせる |
+
+## この文書で使う語
+
+この文書では、次の語をこの意味で使う。
+
+| 語 | 意味 |
+| --- | --- |
+| 変更要求 | 設計承認ゲートへの「変更を求める」回答（`ndf answer --result request_changes --notes <指摘ファイル>`）。回答はイベント `answered` に、指摘の本文（`notes`）と回答者が見た対象（`seen`。PR と head）を持って記録される |
+| 指摘 | 変更要求に添えた指摘ファイルの本文 |
+| 世代 | 承認ゲートを持つ工程の流し直しの回数。変更要求で 1 つ上がり、工程のステップを初めから流し直す（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_answered`） |
+| 文書を直す worker | プランのステップが `ndf answer work` で起動する worker のうち、設計の文書を直す作業。作業の定義（[kinds.json](../plugins/ndf/contracts/worker/kinds.json)）の `design` と `design-check-fix` |
+| 起動指示 | `ndf answer work` が作業の定義と `values.json` から組み、worker に渡す本文（`<作業名>.prompt.md`）。作業の定義の `inputs` と `optional_inputs` の値が「入力」の欄に 1 行ずつ載る |
+| 見送り | cross-review で、直す担当が指摘を直さずに理由を添えて終えること。変更要求の指摘は区分 `needs_user` の見送りだけが認められる（[plan_runs.py](../plugins/ndf/src/ndf/progress/plan_runs.py) の `CHANGE_REQUEST`） |
 
 ## 外部の調査
 
