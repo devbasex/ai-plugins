@@ -166,7 +166,7 @@ NDF 11.0.39・11.0.61・11.0.63（Claude Code、Linux）で発生。目標の終
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests -q -n 4 -k "stop_wait or lane_launch or ask or gate_release or plan_held_status"`（条件 6・7・10 と、NDF の hook が 3 つの待ちで作業を続けさせないこと、フェーズの待ちとリリース承認ゲートの結果が合図を返すこと。2026-12-07 に、設計で触るテストのファイル `test_gate_release.py`・`test_plan_held_status.py` を含めるよう `-k` を広げた） |
+| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests -q -n 4 -k "stop_wait or lane_launch or ask or gate_release or plan_held_status or plan_run_relaunch or plan_run_deliver"`（条件 6・7・10 と、NDF の hook が 3 つの待ちで作業を続けさせないこと、フェーズの待ちとリリース承認ゲートの結果が合図を返すこと。2026-12-07 に、設計で触るテストのファイル `test_gate_release.py`・`test_plan_held_status.py` を含めるよう `-k` を広げた。同じ日に、条件 7 の回答の後の起動（`test_plan_run_relaunch.py`）と、まとめたリリースの結果を返した後の起動（`test_plan_run_deliver.py`）を確かめるテストを含めるよう、もう一度 `-k` を広げた） |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 | 手動確認 | 並列開発計画のレーンを 3 つの待ちのそれぞれに入らせ、レーンの画面と計画のリクエストを見て、ターンを終えた後に待ちが解けるまで新しいターンが始まらず、待つための質問と計画の DB を開くコマンドが出ないことを、オーガナイザーか利用者が確かめる（条件 1〜5・8・9。目標の判定は Claude Code の機能で、実際のセッションでしか確かめられない。リリース後に確かめる） |
 
