@@ -67,8 +67,7 @@ def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optio
     if any(rules.touches_unsettled(view, name, row) or rules.recorded_design_stale(view, name, row) for name, row in sides):
         return None
     pairs = rules.touch_pairs(*(rules.row_scope(view, name, row) for name, row in sides))
-    # 一覧は計画のリポジトリのものなので、2 本のレーンがどちらも計画のリポジトリのときだけ当てる
-    same_repo = all(view.lane_repo(name) == view.repo for name, _ in sides)
+    same_repo = rules.in_plan_repo(view, candidate.lane, other)
     if not all(rules.merge_solvable(view.merge_files, a, b, same_repo) for a, b in pairs):
         return None
     return LISTED if pairs else GONE

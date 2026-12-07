@@ -92,6 +92,13 @@ def _same_repo(view: PlanView, a: str, b: str) -> bool:
     return view.lane_repo(a) == view.lane_repo(b)
 
 
+def in_plan_repo(view: PlanView, a: str, b: str) -> bool:
+    """2 本のレーンがどちらも計画のリポジトリで動くか。マージで解けるファイルの一覧は計画のリポジトリのものなので、
+    `merge_solvable` の `same_repo` にはこの値を渡す（規則は `PlanView.lane_repo`）。
+    """
+    return view.lane_repo(a) == view.repo and view.lane_repo(b) == view.repo
+
+
 def _issue_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     errs = []
     for a, b in itertools.combinations(live, 2):
