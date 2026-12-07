@@ -163,13 +163,37 @@ def save_migrate_record(root: Path, record: MigrateRecord) -> None:
 
 
 PARKED = "parked.json"
-# 一時の名前へ退避するファイル 1 つ（退避先のディレクトリ, 退避先の名前, 元のディレクトリ, 元の名前, デバイス, i ノード, 段階）。
-# ディレクトリは `issues/` なら空、Issue のディレクトリならその名前。段階は、名前を変える前に照らしたファイルを書いた `PARK_INTENT`
-# か、名前を変えた後に一時の名前にある実際のファイルで書き直した `PARK_DONE`
-Parked = tuple[str, str, str, str, int, int, str]
-PARK_INTENT = "intent"
-PARK_DONE = "parked"
+# 退避先のディレクトリ（移行の記録の保存先の下。移行だけが使い、ほかの利用者が名前を作る・差し替えることはできない）
+PARK_DIR = "park"
+# 退避するファイル 1 つ（退避先の名前, 元のディレクトリ, 元の名前）。元のディレクトリは `issues/` なら空、Issue のディレクトリならその名前
+Parked = tuple[str, str, str]
 PARK_NAME = re.compile(r"\.ndf-migrate-park-[0-9a-f]{16}")
+
+
+@contextlib.contextmanager
+def open_park_dir(root: Path, *, create: bool) -> Iterator[Optional[worker_paths.WorkDir]]:
+    """退避先のディレクトリを、移行の記録の保存先（`open_migrate_dir`）の下に開く（`create` なら無ければ 0o700 で作る。作らないときに
+    無ければ None）。
+
+    退避先を `issues/` の外の移行だけが使う場所に置くのは、退避したファイルを元の名前へ戻すまで、退避先の名前にあるファイルが
+    元の名前から移したファイルだと言えるようにするためである。`issues/` の中に置くと、名前を変えた直後に別のプロセスが退避先を
+    差し替えられ、そのファイルを移行で退避した文書として扱いうる。"""
+    with contextlib.ExitStack() as stack:
+        base = open_migrate_dir(stack, root, create=create)
+        park: Optional[worker_paths.WorkDir] = None
+        if base is not None:
+            try:
+                if create:
+                    make_dir(base, PARK_DIR, 0o700)
+                park = stack.enter_context(worker_paths.open_subdir(base, PARK_DIR))
+                worker_paths.check_unshared(park)
+            except FileNotFoundError:
+                if create:
+                    raise
+                park = None
+            except worker_paths.EntryError as exc:
+                raise MigrateError("precondition", f"退避先 {base.path / PARK_DIR} を安全に開けない: {exc}") from None
+        yield park
 
 
 def load_parked(root: Path) -> list[Parked]:
@@ -181,7 +205,7 @@ def load_parked(root: Path) -> list[Parked]:
         try:
             data = worker_paths.read_bytes(wd, PARKED, owned=True)
             rows = json.loads(data) if data is not None else []
-            got: list[Parked] = [(str(a), str(b), str(c), str(d), int(e), int(f), str(g)) for a, b, c, d, e, f, g in rows]
+            got: list[Parked] = [(str(a), str(b), str(c)) for a, b, c in rows]
         except (worker_paths.EntryError, ValueError, TypeError) as exc:
             raise MigrateError(
                 "precondition", f"退避の記録 {wd.path / PARKED} を読めない。確かめて消してからもう一度実行する: {exc}"
@@ -195,13 +219,28 @@ def load_parked(root: Path) -> list[Parked]:
 
 
 def _parked_holds(row: Parked) -> bool:
-    """退避の記録の行が移行の書く形か。一時の名前は移行が付ける乱数の名前、ディレクトリは `issues/` か Issue のディレクトリ、
-    元の名前は、`issues/` へ戻すなら旧い形の文書の名前、Issue のディレクトリへ戻すなら区切りを含まず `.` で始まらない名前。"""
-    temp_dir, temp, origin_dir, name, _, _, stage = row
-    dirs_ok = all(not d or bool(issue_docs.issue_dir_numbers(d)) for d in (temp_dir, origin_dir))
-    plain = bool(name) and "/" not in name and not name.startswith(".")
-    name_ok = plain and (bool(origin_dir) or issue_docs.legacy_parts(f"{issue_docs.folder()}/{name}") is not None)
-    return bool(PARK_NAME.fullmatch(temp)) and dirs_ok and name_ok and stage in (PARK_INTENT, PARK_DONE)
+    """退避の記録の行が移行の書く形か。退避先の名前は移行が付ける乱数の名前、元のパスは移行の対象と同じパスの規則に合うもの
+    （`origin_holds`）。"""
+    temp, origin_dir, name = row
+    return bool(PARK_NAME.fullmatch(temp)) and origin_holds(origin_dir, name)
+
+
+def origin_holds(origin_dir: str, name: str) -> bool:
+    """退避したファイルの元のパスが、移行が動かすパスか。`issues/` の直下（`origin_dir` が空）なら旧い形の文書のパス、Issue の
+    ディレクトリの中なら、旧い形の文書の移し先（`issue_docs.migrated_path` が返すパス）。名前が空・区切りを含む・`.`・`..` は拒む。
+
+    移し先の名前は旧い形の名前の残りなので `.` で始まることがある（`issues/issue-123-.draft.md` の移し先は `issues/123/.draft.md`）。
+    `.` で始まる名前を一律に拒むと、そうした文書を旧いパスへ戻すときに書いた記録を次の実行で読めず、文書が退避先に残る。"""
+    if not name or "/" in name or name in (".", ".."):
+        return False
+    if not origin_dir:
+        return issue_docs.legacy_parts(f"{issue_docs.folder()}/{name}") is not None
+    numbers = issue_docs.issue_dir_numbers(origin_dir)
+    try:
+        legacy = issue_docs.legacy_doc_path(numbers, name)
+    except ValueError:  # noqa: NDF401 ファイル: 番号の無いディレクトリの名前は移行の書く形でないとして拒む
+        return False
+    return issue_docs.migrated_path(legacy) == f"{issue_docs.folder()}/{origin_dir}/{name}"
 
 
 def save_parked(root: Path, rows: list[Parked]) -> None:
