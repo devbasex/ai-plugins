@@ -915,8 +915,9 @@ def test_render_keeps_a_plan_edited_after_it_was_read(tmp_path, monkeypatch):
     assert plan.read_text(encoding="utf-8") == _plan(1) + "追記\n"
 
 
-def test_render_does_not_follow_an_issue_directory_replaced_by_a_link(tmp_path, monkeypatch):
-    """読んだ後に Issue のディレクトリを同じ本文の計画を持つ外のディレクトリへのリンクに差し替えても、外を書き換えない。"""
+@pytest.mark.parametrize("swapped", ["issues/7", "issues"])
+def test_render_does_not_follow_a_directory_replaced_by_a_link(tmp_path, monkeypatch, swapped):
+    """読んだ後に Issue のディレクトリか `issues/` を、同じ本文の計画を持つ外のディレクトリへのリンクに差し替えても、外を書き換えない。"""
     _units(tmp_path, "7")
     _put(tmp_path, "7/plan.md", _plan(1))
     outside = tmp_path / "outside"
@@ -924,9 +925,8 @@ def test_render_does_not_follow_an_issue_directory_replaced_by_a_link(tmp_path, 
 
     def render_then_swap(*args):
         texts = rendered(*args)
-        issue_dir = tmp_path / "issues" / "7"
-        issue_dir.rename(outside)
-        issue_dir.symlink_to(outside, target_is_directory=True)
+        (tmp_path / swapped).rename(outside)
+        (tmp_path / swapped).symlink_to(outside, target_is_directory=True)
         return texts
 
     monkeypatch.setattr(uf, "rendered", render_then_swap)
@@ -934,4 +934,5 @@ def test_render_does_not_follow_an_issue_directory_replaced_by_a_link(tmp_path, 
     with pytest.raises(cli._UnitsStopped) as stopped:
         cli._render(cli._Targets(tmp_path, (7,), (), ()))
     assert "symlink" in str(stopped.value)
-    assert (outside / "plan.md").read_text(encoding="utf-8") == _plan(1)
+    plan = outside / ("plan.md" if swapped == "issues/7" else "7/plan.md")
+    assert plan.read_text(encoding="utf-8") == _plan(1)

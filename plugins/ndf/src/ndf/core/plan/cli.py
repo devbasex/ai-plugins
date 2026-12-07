@@ -452,17 +452,17 @@ def _refuse_changed(opened: Mapping[str, worker_paths.WorkDir], texts: Mapping[s
 def _stage_plans(stack: contextlib.ExitStack, root: Path, texts: Mapping[str, units_files.Rewrite]) -> dict[str, worker_paths.WorkDir]:
     """実装計画ごとの一時ファイルを用意し、Issue のディレクトリの記述子をパスごとに返す。置き換えは `stack` を抜けるときに行われる。
 
-    `issues/` は祖先のリンクを解いて 1 回だけ開き、Issue のディレクトリはその記述子からリンクをたどらずに開く。読んだ後に
-    Issue のディレクトリをリンクへ差し替えられても、作業場所の外の実装計画を書き換えない（PR 5371 の r1-2）。
-    記述子はスタックに積むので、公開の後に閉じる。
+    祖先のリンクを解くのは worktree の根だけで、`issues/` と Issue のディレクトリは根の記述子から 1 要素ずつリンクをたどらずに
+    開く。読んだ後に `issues/` か Issue のディレクトリを同じ本文を持つ別の場所へのリンクに差し替えられても、worktree の外の
+    実装計画を書き換えない（PR 5371 の r1-2・r2-1）。記述子はスタックに積むので、公開の後に閉じる。
     """
-    parents: dict[str, worker_paths.WorkDir] = {}
+    top = stack.enter_context(worker_paths.open_resolved(root))
     opened: dict[str, worker_paths.WorkDir] = {}
     for plan, text in texts.items():
         where, name = posixpath.split(plan)
         try:
             if where not in opened:
-                opened[where] = _issue_dir(stack, root, parents, where)
+                opened[where] = _issue_dir(stack, top, opened, where)
             stack.enter_context(worker_paths.staged_write(opened[where], name, text.after))
         except worker_paths.EntryUnsafe as exc:
             raise _UnitsStopped(
@@ -472,12 +472,16 @@ def _stage_plans(stack: contextlib.ExitStack, root: Path, texts: Mapping[str, un
     return opened
 
 
-def _issue_dir(stack: contextlib.ExitStack, root: Path, parents: dict[str, worker_paths.WorkDir], where: str) -> worker_paths.WorkDir:
-    """Issue のディレクトリ `where` を、親（`issues/`）の記述子からリンクをたどらずに開く。親は `parents` に 1 回だけ開いて持つ。"""
+def _issue_dir(
+    stack: contextlib.ExitStack, top: worker_paths.WorkDir, opened: dict[str, worker_paths.WorkDir], where: str
+) -> worker_paths.WorkDir:
+    """根からの相対パス `where` のディレクトリを、根の記述子 `top` から 1 要素ずつリンクをたどらずに開く。
+
+    開いた途中のディレクトリ（`issues/`）も `opened` に持ち、ほかの Issue のディレクトリを開くときに使い回す。"""
     parent, child = posixpath.split(where)
-    if parent not in parents:
-        parents[parent] = stack.enter_context(worker_paths.open_resolved(root / parent))
-    return stack.enter_context(worker_paths.open_existing_subdir(parents[parent], child))
+    base = top if not parent else opened.get(parent) or _issue_dir(stack, top, opened, parent)
+    opened[where] = stack.enter_context(worker_paths.open_existing_subdir(base, child))
+    return opened[where]
 
 
 def _render(targets: _Targets) -> None:
