@@ -39,7 +39,7 @@ _LIST_ROW, _LIST_ID_PART, _LOCK = "issues-list", "<id>", "lock"
 _SECRET_ROW, _SECRET_BYTES = "issues-refusal-key", 32
 # 退避の記録の保存先（`cleanup` が一覧ごとに作る。再実行の判定でだけ有無を見る）
 _QUARANTINE = "issues-cleanup"
-_LIST_ID = re.compile(r"[0-9a-f]{32}")
+_LIST_ID = places.UUID_HEX  # 一覧の識別子は uuid4 の 16 進（チェックアウトの識別と同じ形）
 _SHA = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
 _SPEC_VERSION = re.compile(rf"commit:({_SHA}),blob:({_SHA})")
 _BODY_VERSION = re.compile(r"body-sha256:([0-9a-f]{64})")
@@ -50,10 +50,10 @@ _URL_TYPES = {"issues": "Issue", "pull": "PullRequest"}
 # 確定仕様は、既定のブランチの最新のコミットでの blob・渡したコミットとの比べた結果・渡したコミットでの blob
 _SPEC = (
     "defaultBranchRef {{ target {{ ... on Commit {{ file(path: {path}) {{ oid }} }} }} compare(headRef: {commit}) {{ status }} "
-    "repository {{ object(expression: {expr}) {{ ... on Blob {{ oid }} }} }} }}"
+    "at: repository {{ object(expression: {expr}) {{ ... on Blob {{ oid }} }} }} }}"
 )
-# Issue・PR は種類と本文
-_BODY = "issueOrPullRequest(number: {}) {{ __typename ... on Issue {{ body }} ... on PullRequest {{ body }} }}"
+# Issue・PR は種類（別名 kind）と本文
+_BODY = "issueOrPullRequest(number: {}) {{ kind: __typename ... on Issue {{ body }} ... on PullRequest {{ body }} }}"
 # 既定のブランチの履歴に、渡したコミットが含まれるときの比べた結果（GraphQL の `Ref.compare` の `status`）
 _IN_HISTORY = ("BEHIND", "IDENTICAL")
 
@@ -210,7 +210,7 @@ def _file_sha(root: Path, rel: str) -> Optional[str]:
             os.close(fd)
             fd = inner
         leaf = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
-    except OSError:
+    except OSError:  # noqa: NDF401 利用者の入力: 無い・リンク・ディレクトリでないパスは、呼び手が invalid で断る
         return None
     finally:
         if fd is not None:
@@ -271,17 +271,30 @@ def _cleanup_rows(root: Path, req: Proposal, repo: str) -> list[ListRow]:
     return rows
 
 
-def _version_selections(rows: Sequence[ListRow], repo: str) -> dict[str, str]:
-    """中身を移した先のバージョンを 1 回で読む選択（1 行に 1 つのエイリアス）。確定仕様は渡されたコミットでの blob・既定のブランチの
-    最新のコミットでの blob・履歴、Issue・PR は種類と本文。"""
+def _alias_plan(rows: Sequence[ListRow]) -> tuple[list[str], dict[str, ListRow]]:
+    """行ごとのエイリアスの名前と、名前ごとに照会する代表の行。同じ移した先と同じバージョンの行は 1 つのエイリアスにまとめる。"""
+    names: list[str] = []
+    firsts: dict[str, ListRow] = {}
+    seen: dict[tuple[str, str], str] = {}
+    for row in rows:
+        key = (str(row.destination), json.dumps(_known(row.destination_version), sort_keys=True))
+        name = seen.setdefault(key, f"v{len(seen)}")
+        firsts.setdefault(name, row)
+        names.append(name)
+    return names, firsts
+
+
+def _version_selections(firsts: Mapping[str, ListRow], repo: str) -> dict[str, str]:
+    """中身を移した先のバージョンを 1 回で読む選択（移した先とバージョンの組に 1 つのエイリアス）。確定仕様は渡されたコミットでの
+    blob・既定のブランチの最新のコミットでの blob・履歴、Issue・PR は種類と本文。"""
     out: dict[str, str] = {}
-    for i, row in enumerate(rows):
+    for name, row in firsts.items():
         kind, value = _destination_kind(str(row.destination), repo)
         if kind == "spec":
             commit = _known(row.destination_version)["commit"]
-            out[f"v{i}"] = _SPEC.format(path=json.dumps(value), commit=json.dumps(commit), expr=json.dumps(commit + ":" + value))
+            out[name] = _SPEC.format(path=json.dumps(value), commit=json.dumps(commit), expr=json.dumps(commit + ":" + value))
         else:
-            out[f"v{i}"] = _BODY.format(value[0])
+            out[name] = _BODY.format(value[0])
     return out
 
 
@@ -299,7 +312,7 @@ def _known(version: Optional[dict[str, str]]) -> dict[str, str]:
     return version
 
 
-def _stale_rows(rows: Sequence[ListRow], got: Mapping[str, Any], repo: str) -> list[str]:
+def _stale_rows(rows: Sequence[ListRow], names: Sequence[str], got: Mapping[str, Any], repo: str) -> list[str]:
     """渡されたバージョンが今のものと合わない行。確定仕様は、渡したコミットが既定のブランチの履歴にあり、そこでの blob と最新の
     コミットでの blob が渡した blob と同じこと（最新のコミットが進んでいても、そのパスの中身が同じなら受け付ける）。
     Issue・PR は、URL の種類（`issues`・`pull`）が GitHub の応答の種類と同じで、今の本文の SHA-256 が渡した値と同じこと。"""
@@ -307,19 +320,17 @@ def _stale_rows(rows: Sequence[ListRow], got: Mapping[str, Any], repo: str) -> l
     for i, row in enumerate(rows):
         kind, value = _destination_kind(str(row.destination), repo)
         version = _known(row.destination_version)
-        node = got.get(f"v{i}")
+        node = got.get(names[i])
         if kind == "spec":
             blob = version["blob"]
             same = (
-                _dig(node, "repository", "object", "oid") == blob
+                _dig(node, "at", "object", "oid") == blob
                 and _dig(node, "target", "file", "oid") == blob
                 and _dig(node, "compare", "status") in _IN_HISTORY
             )
         else:
             body = _dig(node, "body")
-            same = (
-                _dig(node, "__typename") == value[1] and isinstance(body, str) and _digest(body.encode("utf-8")) == version["body_sha256"]
-            )
+            same = _dig(node, "kind") == value[1] and isinstance(body, str) and _digest(body.encode("utf-8")) == version["body_sha256"]
         if not same:
             stale.append(row.path)
     return stale
@@ -327,11 +338,12 @@ def _stale_rows(rows: Sequence[ListRow], got: Mapping[str, Any], repo: str) -> l
 
 def _check_versions(rows: Sequence[ListRow], hub: GitHub, repo: str) -> None:
     """一覧のリポジトリへの 1 回の照会で、中身を移した先のバージョンを裏付ける。合わない行が 1 つでもあれば `invalid`。"""
+    names, firsts = _alias_plan(rows)
     try:
-        got = hub.aliased(_version_selections(rows, repo))
+        got = hub.aliased(_version_selections(firsts, repo))
     except GitHubError as exc:
         raise AskError("github", f"中身を移した先のバージョンを GitHub から読めない: {exc}") from None
-    stale = _stale_rows(rows, got, repo)
+    stale = _stale_rows(rows, names, got, repo)
     if stale:
         raise AskError("invalid", f"中身を移した先が、確かめた後に変わった。確かめ直す: {', '.join(stale)}")
 
@@ -459,13 +471,14 @@ def _save_list(st: store.Store, root: Path, req: Proposal, hub: Callable[[str], 
     }
     folder = _lists_dir(main)
     with durable_locks.exclusive_lock(folder / _LOCK):
-        if req.operation == CLEANUP:
-            # 打ち直しでも、渡した版が今の版と合うことを先に確かめる（合わなければ前の一覧も返さない）
-            _check_versions(rows, hub(repo), repo)
         with store.transaction(st) as conn:
             answered = {a.list_id for a in _replies_in(conn, machine_id)}
         again = _resendable(main, folder, _request_of(listed), answered)
-        if again is not None:
+        if req.operation == CLEANUP:
+            unread = _verify_destinations(rows, hub, repo, resending=again is not None)
+            if again is not None:
+                return _proposed(*again, resent=True, unread=unread)
+        elif again is not None:
             return _proposed(*again, resent=True)
         list_id = uuid.uuid4().hex
         listed.update(list_id=list_id, repo=repo, repo_id=sp.repo, purge_trigger=_purge_trigger(req.operation, machine_id, root, main))
@@ -477,6 +490,20 @@ def _save_list(st: store.Store, root: Path, req: Proposal, hub: Callable[[str], 
     return _proposed(list_id, sha, rows, resent=False)
 
 
+def _verify_destinations(rows: Sequence[ListRow], hub: Callable[[str], GitHub], repo: str, *, resending: bool) -> Optional[str]:
+    """片付けの行の、移した先のバージョンを今のものと照らす。変わったと確かめられたら `invalid`（同じリクエストの再実行でも前の一覧を返さない）。
+
+    同じリクエストの再実行（`resending`）で GitHub を読めなかったときだけは止めず、読めなかった理由を返す。前の一覧は保存の時点で照らし済みで、
+    完全な削除の前にも移した先を確かめ直すので、一時的な障害で保存済みの識別子と SHA-256 を受け取れなくなるのを避ける。"""
+    try:
+        _check_versions(rows, hub(repo), repo)
+    except AskError as exc:
+        if exc.kind != "github" or not resending:
+            raise
+        return exc.detail
+    return None
+
+
 def _purge_trigger(operation: str, machine_id: str, root: Path, main: Path) -> Optional[dict[str, Any]]:
     """片付けの一覧の、完全に削除する契機のスプリント（その完了か中止で消す）と、一覧の作業場所が worktree か（偽ならメインディレクトリ）。ほかの操作は持たない。"""
     if operation != CLEANUP:
@@ -484,10 +511,13 @@ def _purge_trigger(operation: str, machine_id: str, root: Path, main: Path) -> O
     return {"machine_id": machine_id, "in_worktree": root != main}
 
 
-def _proposed(list_id: str, sha: str, rows: Sequence[ListRow], *, resent: bool) -> dict[str, Any]:
+def _proposed(list_id: str, sha: str, rows: Sequence[ListRow], *, resent: bool, unread: Optional[str] = None) -> dict[str, Any]:
+    """`unread` は、同じリクエストの再実行で移した先を GitHub から読めなかった理由（警告に載せる）。"""
     items = [{k: v for k, v in dataclasses.asdict(r).items() if v is not None and k not in _UNSHOWN} for r in rows]
     how = "前に保存した一覧を返した（同じリクエストの再実行）" if resent else "一覧を保存した"
-    return result.result(TOOL, result.OK, f"{how}: {len(items)} 行（{list_id}）", items=items, metrics={"list": list_id, "sha256": sha})
+    warnings = [f"移した先が保存の後に変わっていないかを確かめられなかった（完全な削除の前に確かめ直す）: {unread}"] if unread else []
+    metrics = {"list": list_id, "sha256": sha}
+    return result.result(TOOL, result.OK, f"{how}: {len(items)} 行（{list_id}）", items=items, metrics=metrics, warnings=warnings)
 
 
 # --- 回答 ---------------------------------------------------------------------------------------------
@@ -601,7 +631,13 @@ def _append_refusals(conn: Any, repo_id: str, listed: Mapping[str, Any], secret:
     組そのもの（パス・作業場所）は書かない。"""
     mid = model.repo_machine_id(repo_id)
     if store.read_machine(conn, mid) is None:
-        store.create_machine(conn, (model.REPO_LEVEL, repo_id, model.REPO_ISSUES), None, None, [])
+        try:
+            store.create_machine(conn, (model.REPO_LEVEL, repo_id, model.REPO_ISSUES), None, None, [])
+        except model.Refused as exc:
+            if exc.current_id != mid:
+                raise
+            # 別のスプリントの拒否が先に同じ記録を作った。トランザクションごと読み直し、作られた記録へ追記する
+            raise store.Conflict(f"リポジトリの記録 {mid} を同時に作った") from None
     drafts = [model.EventDraft(REFUSED_EVENT, store.ACTOR, None, payload={"key": k}) for k in _row_refusal_keys(listed, secret)]
     store.append_latest(conn, mid, drafts)
 

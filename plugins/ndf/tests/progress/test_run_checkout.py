@@ -151,7 +151,7 @@ def test_propose_passes_the_precondition_after_next_wrote_the_checkout_id(repo, 
 
     def _answer(_sel: str) -> Any:  # 確定仕様の 1 行 1 つのエイリアス（最新の blob・履歴・渡したコミットの blob）
         blob = {"oid": "b" * 40}
-        return {"target": {"file": blob}, "compare": {"status": "BEHIND"}, "repository": {"object": blob}}
+        return {"target": {"file": blob}, "compare": {"status": "BEHIND"}, "at": {"object": blob}}
 
     before = issues_ask.propose_list(default_store, repo, req, hub=lambda _repo: Hub())  # type: ignore[arg-type,return-value]
     assert (before["status"], before["cause"]["kind"]) == ("stopped", "precondition")

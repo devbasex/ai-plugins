@@ -41,8 +41,8 @@ VAR, STATE = "ndf-var", "ndf-state"
 CHECKOUT_ID = "checkout-id"
 # スプリントの文脈で、チェックアウトの識別を持つキー（作成が書き、人に聞く一覧の保存が照らす。#5300 の決定 5）
 CONTEXT_CHECKOUT = "checkout_id"
-# チェックアウトの識別の形（`uuid.uuid4().hex`。文脈のスキーマの checkout_id と同じ）
-_CHECKOUT_FORM = re.compile(r"[0-9a-f]{32}")
+# `uuid.uuid4().hex` の形。チェックアウトの識別（文脈のスキーマの checkout_id と同じ）と、人に聞く一覧の識別子が使う
+UUID_HEX = re.compile(r"[0-9a-f]{32}")
 # 移し替えを済ませた共通ディレクトリ
 _MIGRATED: set[Path] = set()
 T = TypeVar("T")
@@ -148,7 +148,7 @@ def read_checkout_id(cwd: Path) -> Optional[str]:
             os.close(fd)
     except OSError as exc:
         raise PlaceError("precondition", f"チェックアウトの識別を読めない: {exc}", (path,)) from None
-    if not _CHECKOUT_FORM.fullmatch(value):
+    if not UUID_HEX.fullmatch(value):
         raise PlaceError("precondition", f"チェックアウトの識別 {path} の中身が識別の形でない", (path,))
     return value
 
@@ -167,7 +167,7 @@ def publish_new(path: Path, data: bytes) -> bool:
             os.close(fd)
         os.link(tmp, path)
         return True
-    except FileExistsError:
+    except FileExistsError:  # noqa: NDF401 ファイル: 同時に作った別の処理が先に名前を付けた。呼び手はその中身を読む
         return False
     finally:
         tmp.unlink(missing_ok=True)

@@ -56,12 +56,12 @@ class FakeHub:
             return {
                 "target": {"file": {"oid": tip} if tip else None},
                 "compare": {"status": "BEHIND" if head.group(1) in self.history else "DIVERGED"},
-                "repository": {"object": {"oid": oid} if oid else None},
+                "at": {"object": {"oid": oid} if oid else None},
             }
         if m := re.search(r"issueOrPullRequest\(number: (\d+)\)", sel):
             n = int(m.group(1))
             body = self.bodies.get(n)
-            return {"__typename": self.kinds.get(n, "Issue"), "body": body} if body is not None else None
+            return {"kind": self.kinds.get(n, "Issue"), "body": body} if body is not None else None
         raise AssertionError(sel)
 
 
@@ -252,9 +252,28 @@ def test_propose_resent_checks_the_version_again_and_returns_the_saved_rows(root
     first = _cleanup(st, root, sprint, hub)
     again = _cleanup(st, root, sprint, hub)
     assert again["metrics"] == first["metrics"] and again["items"] == first["items"] and "target" in again["items"][0]
-    hub.tip[SPEC] = OTHER_BLOB  # 行き先が編集された後の打ち直しは、前の一覧を返さない
+    hub.tip[SPEC] = OTHER_BLOB  # 移した先が編集された後の再実行には、前の一覧を返さない
     stale = _cleanup(st, root, sprint, hub)
     assert (stale["status"], stale["cause"]["kind"]) == ("stopped", "invalid")
+
+
+def test_propose_resent_returns_the_saved_list_with_a_warning_when_github_is_down(root: Path, st: store.Store, sprint: str) -> None:
+    hub = FakeHub()
+    first = _cleanup(st, root, sprint, hub)
+    hub.failing = True
+    again = _cleanup(st, root, sprint, hub)
+    assert again["status"] == "ok" and again["metrics"] == first["metrics"] and again["warnings"]
+    _answer(st, root, first)
+    after = _cleanup(st, root, sprint, hub)  # 新しく保存する一覧は、照らせなければ保存しない
+    assert after["status"] == "stopped" and len(_lists(root)) == 1
+
+
+def test_propose_asks_github_once_for_rows_with_the_same_destination(root: Path, st: store.Store, sprint: str) -> None:
+    a, b = _memo(root), _memo(root, "issues/8/memo.md")
+    ver = f"commit:{C1},blob:{BLOB}"
+    hub = FakeHub()
+    got = _propose(st, root, hub, [a, b], {a: SPEC, b: SPEC}, {a: ver, b: ver}, machine=sprint)
+    assert got["status"] == "ok" and (hub.calls, hub.aliases) == (1, 1)
 
 
 def test_propose_resent_without_an_answer_returns_the_same_list_and_a_new_one_after_an_answer(
@@ -388,6 +407,25 @@ def test_answer_writes_both_records_or_neither(root: Path, st: store.Store, spri
         issues_ask.answer(st, reply, machine_env=None, main_dir=root)
     assert _events(st, sprint, "issues_answered") == []
     monkeypatch.setattr(store, "append_latest", real)
+    assert _answer(st, root, got, "refused")["status"] == "ok"
+    assert len(_events(st, sprint, "issues_answered")) == 1
+    assert len(issues_ask.refusal_keys(st, places.repo_id(root))) == 1
+
+
+def test_answer_retries_when_another_sprint_made_the_repository_record_first(
+    root: Path, st: store.Store, sprint: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    got = _cleanup(st, root, sprint)
+    real = store.create_machine
+    raced: list[str] = []
+
+    def first_loses(conn: Any, key: tuple[str, str, str], *rest: Any) -> str:
+        if not raced:  # 1 回目は、別のスプリントが同じ記録を先に作ったときと同じ断り方をする
+            raced.append(model.machine_id(*key))
+            raise model.Refused("同じステートマシンが既にある", current_id=raced[0])
+        return real(conn, key, *rest)
+
+    monkeypatch.setattr(store, "create_machine", first_loses)
     assert _answer(st, root, got, "refused")["status"] == "ok"
     assert len(_events(st, sprint, "issues_answered")) == 1
     assert len(issues_ask.refusal_keys(st, places.repo_id(root))) == 1
