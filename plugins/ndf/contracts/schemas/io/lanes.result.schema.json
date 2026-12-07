@@ -326,6 +326,13 @@
             },
             "description": "先に終わるレーン（status）"
           },
+          "kept_after": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "既定の順序が足した after のうち、外すと計画の検査に新しく当たるので残した組（status。あるときだけ）。ref は足した after、row は後にした側の行、reason は外さなかった理由"
+          },
           "rows": {
             "type": "array",
             "items": {

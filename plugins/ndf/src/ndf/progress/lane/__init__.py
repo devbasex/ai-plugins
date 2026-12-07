@@ -31,6 +31,7 @@ from ndf.progress import command, definition, model, stages, store
 from ndf.progress.lane.fold import apply_merge_files as apply_merge_files
 from ndf.progress.lane.fold import fold_lane as fold_lane
 from ndf.progress.lane.fold import fold_plan as fold_plan
+from ndf.progress.lane.fold import input_seq as input_seq
 from ndf.progress.lane import rules as rules
 from ndf.progress.lane.rules import (
     DESIGN_STAGE as DESIGN_STAGE,
@@ -170,10 +171,13 @@ def folded(events: Mapping[str, list[model.Event]]) -> dict[str, list[LaneRow]]:
 def read_view(conn: sa.Connection, plan_id: str) -> tuple[PlanView, dict[str, list[LaneRow]]]:
     """計画のステートマシンの畳み込みと、レーンごとの順番表の行。
 
-    設計の記録を持つ実装前のスプリントの行には、スプリントの文脈の今の `design_pr` を載せる（#4295 の決定 3）。"""
+    設計の記録を持つ実装前のスプリントの行には、スプリントの文脈の今の `design_pr` を載せる（#4295 の決定 3）。
+    判定の入力の番号（`input_seqs`）には、レーンのステートマシンの番号を足す（#5298）。"""
     view, _ = read_plan(conn, plan_id)
-    rows = folded(read_lanes(conn, view))
-    return replace(view, current_design_prs=_current_design_prs(conn, view, rows)), rows
+    events = read_lanes(conn, view)
+    rows = folded(events)
+    seqs = {**view.input_seqs, **{view.lanes[name].machine_id: input_seq(evs) for name, evs in events.items()}}
+    return replace(view, current_design_prs=_current_design_prs(conn, view, rows), input_seqs=seqs), rows
 
 
 def sprint_context(conn: sa.Connection, sprint_id: str) -> dict[str, Any]:

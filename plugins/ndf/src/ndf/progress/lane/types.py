@@ -45,6 +45,16 @@ MERGE_FILES_SET = "merge_files_set"
 # `lane_changed` の中身の `rule` の値（#5298）: 既定の順序が `after` を足した変更と、足した `after` を外した変更。
 # `rule` の無い変更はオーガナイザーのもの
 ORDER_RULE, LIFT_RULE = "default_order", "default_order_lifted"
+# 足した `after` を外さなかった理由（組ごと）と、断った組と判定の入力の番号を残す事象（計画。#5298）
+ORDER_KEPT, ORDER_CHECKED = "default_order_kept", "default_order_checked"
+# レーンの設定の変更の事象（計画）と、順番表の行を足す・動かす事象（レーン）
+LANE_CHANGED, ROW_ADDED, ROW_MOVED = "lane_changed", "row_added", "row_moved"
+# 足した `after` を外せるかの判定の入力を変える事象の種類（#5298）。計画の事象と、レーンのステートマシンの事象。
+# `touches_found` は設計の記録だけを数える（`fold._note_input`）。外す判断は差分を読まない
+PLAN_INPUT_KINDS = frozenset(
+    {"created", "lane_added", LANE_CHANGED, TOUCHES_FOUND, "touches_released", "touches_restored", MERGE_FILES_SET}
+)
+LANE_INPUT_KINDS = frozenset({ROW_ADDED, ROW_MOVED, "row_cancelled", "row_started", "row_ended"})
 # `lane_changed` の中身の、`lane add --replace` が移した元の行 `<レーン>/<行>`（#5298）。この変更は `after` を付け替えるだけで、
 # オーガナイザーが `after` を書いた変更と違い、既定の順序が足した組を手放さない
 MOVED = "moved_from"
@@ -78,6 +88,16 @@ class DefaultAfter:
     row: str
     ref: str
     kept: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class Checked:
+    """最後の `default_order_checked`（#5298）。`basis` はステートマシンの ID → 判定の入力を変えた最後の事象の番号、
+    `refused` はそのとき断った組（レーン, 行のキー, ref）。
+    """
+
+    basis: Mapping[str, int]
+    refused: tuple[tuple[str, str, str], ...]
 
 
 @dataclass(frozen=True)
@@ -210,6 +230,10 @@ class PlanView:
     merge_files: MergeFiles = field(default_factory=MergeFiles)
     merge_files_invalid: Optional[str] = None
     merge_files_seq: int = 0
+    # 足した `after` を外さなかった最後の判定と、ステートマシンの ID → 判定の入力を変えた最後の事象の番号（#5298。
+    # レーンのステートマシンの番号は `lane.read_view` が足す）
+    checked: Optional[Checked] = None
+    input_seqs: dict[str, int] = field(default_factory=dict)
 
     def open_requests(self) -> list[Request]:
         return [r for r in self.requests.values() if r.closed is None]

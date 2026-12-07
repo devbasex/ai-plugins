@@ -15,14 +15,21 @@ from ndf.progress.lane.types import (
     DISPATCH_ASSEMBLE,
     IDLE_ADJUSTED,
     IDLE_LISTED,
+    LANE_CHANGED,
+    LANE_INPUT_KINDS,
     LANE_ROW_ENDED,
     LIFT_RULE,
     MERGE_FILES_SET,
     MOVED,
+    ORDER_CHECKED,
+    ORDER_KEPT,
     ORDER_RULE,
     PENDING,
+    PLAN_INPUT_KINDS,
     PLAN_ROW,
     RELEASE_STUCK,
+    ROW_ADDED,
+    ROW_MOVED,
     ROW_DRIFT_REVIEWED,
     ROW_ENTERED,
     ROW_HELD,
@@ -33,6 +40,7 @@ from ndf.progress.lane.types import (
     TOUCHES_RETRY,
     DONE_STATES,
     RUNNING,
+    Checked,
     DefaultAfter,
     IdleFold,
     LaneRow,
@@ -204,13 +212,41 @@ def apply_merge_files(view: PlanView, body: Mapping[str, Any], seq: int, build: 
     return replace(view, merge_files=files, merge_files_invalid=body.get("invalid"), merge_files_seq=seq)
 
 
+def _fold_order_record(view: PlanView, d: model.EventDraft, seq: int) -> PlanView:
+    """足した `after` を外さなかった記録（#5298）。`default_order_kept` は組の最後の理由を、`default_order_checked` は
+    計画の最後の判定を置き換える。
+    """
+    body = d.payload
+    if d.kind == ORDER_CHECKED:
+        return replace(view, checked=Checked(dict(body["basis"]), tuple(tuple(r) for r in body["refused"])))
+    spec = view.lanes[d.row_key]
+    pairs = tuple(replace(p, kept=d.reason) if p.ref == body["ref"] else p for p in spec.default_after)
+    return replace(view, lanes={**view.lanes, d.row_key: replace(spec, default_after=pairs)})
+
+
+def _note_input(view: PlanView, ev: model.Event) -> PlanView:
+    """判定の入力を変える計画の事象なら、`input_seqs` のこの計画の番号を進める（#5298）。差分の `touches_found` は数えない。"""
+    kind = ev.draft.kind
+    if kind not in PLAN_INPUT_KINDS or (kind == TOUCHES_FOUND and ev.draft.payload["source"] != "design"):
+        return view
+    return replace(view, input_seqs={**view.input_seqs, view.machine_id: ev.seq})
+
+
+def input_seq(events: Iterable[model.Event]) -> int:
+    """レーンのステートマシンの事象のうち、判定の入力を変える種類の最後の番号（無ければ 0。#5298）。"""
+    return max((e.seq for e in events if e.draft.kind in LANE_INPUT_KINDS), default=0)
+
+
 def _fold_progress_event(view: PlanView, ev: model.Event) -> PlanView:
-    """触る場所の解放・レーンが決めた記録・組み立ての開始・一覧の記録の事象。ほかの事象はリクエストの事象として畳む。"""
+    """触る場所の解放・レーンが決めた記録・組み立ての開始・一覧の記録・足した `after` を外さなかった記録の事象。
+    ほかの事象はリクエストの事象として畳む。"""
     d = ev.draft
     body, key = d.payload, d.row_key
     if d.kind == MERGE_FILES_SET:
         # 行だけを拾う。パターンは畳み込みの終わりに最後の一覧から 1 回だけ作る（`fold_plan`）
         return apply_merge_files(view, body, ev.seq)
+    if d.kind in (ORDER_KEPT, ORDER_CHECKED):
+        return _fold_order_record(view, d, ev.seq)
     if d.kind == "touches_released":
         return replace(view, released=view.released | {(key, body["row"])})
     if d.kind == "touches_restored":
@@ -232,7 +268,7 @@ def _fold_plan_event(view: PlanView, ev: model.Event) -> PlanView:
     if d.kind == "lane_added":
         added = replace(view, lanes={**view.lanes, key: _spec(key, body)})
         return _scope_change(added, ev.seq, key, body)
-    if d.kind == "lane_changed":
+    if d.kind == LANE_CHANGED:
         if key == PLAN_ROW:
             # 計画の上限の変更の事象（11.0.13 までの max_lanes・max_plans。#3989 で廃止）は計画の状態を変えない
             return view
@@ -262,7 +298,7 @@ def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = 
     state = model.table_state("plan", events)
     view = _plan_base(machine_id, created[0].draft.payload, state, repo)
     for ev in events:
-        view = _fold_plan_event(view, ev)
+        view = _note_input(_fold_plan_event(view, ev), ev)
     return replace(view, merge_files=build_merge_files(view.merge_files.lines), idle=fold_idle(events))
 
 
@@ -287,7 +323,7 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     """1 件の事象を当てた後の行。行の位置を変えない事象だけを扱う（位置は `fold_lane` が持つ）。"""
     d = ev.draft
     row = rows.get(d.row_key)
-    if d.kind == "row_added":
+    if d.kind == ROW_ADDED:
         # 作業から作った行だけが作業の名前と触る場所を持つ（欄の無い事象は None として読む。#4550）
         touches = d.payload.get("touches")
         seed = {"work": d.payload.get("work"), "touches": None if touches is None else tuple(touches)}
@@ -360,7 +396,7 @@ def fold_lane(events: Iterable[model.Event]) -> list[LaneRow]:
     order: list[str] = []
     for ev in events:
         d = ev.draft
-        if d.kind in ("row_added", "row_moved"):
+        if d.kind in (ROW_ADDED, ROW_MOVED):
             order = _placed(order, d.row_key, d.payload.get("index"))
         got = _row_from(rows, ev)
         if got is not None:

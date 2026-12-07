@@ -86,6 +86,8 @@ class RunState:
     delivered: tuple[tuple[str, int, int], ...] = ()
     # まとめたリリースの手（組み立て・承認の後）が続けて失敗した回数。2 つの手は同じ観測で出ないので 1 つで数える
     assemble_fails: int = 0
+    # この観測の後に `Lift` を打ったか（#5298）
+    lifted: bool = False
 
     def count(self, key: str) -> int:
         return next((n for k, n in self.attempts if k == key), 0)
