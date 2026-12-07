@@ -193,10 +193,10 @@ def context_design_pr(context: Mapping[str, Any]) -> Optional[int]:
 
 
 def _current_design_prs(conn: sa.Connection, view: PlanView, rows: Mapping[str, list[LaneRow]]) -> dict[tuple[str, str], Optional[int]]:
-    """設計の記録を持つ実行中のスプリントの行の、今の `design_pr`。設計中の行（`touches_wait` が照合する）と、既定の順序が
-    足した組の行（`Lift` が照合する。実装に入った後で設計を開き直した行を含む。#5298）だけを読む。"""
+    """設計の記録を持つ実行中のスプリントの行の、今の `design_pr`。設計中の行（`touches_wait` が使う）と、`Lift` が
+    今の設計 PR と突き合わせる行（`rules.lift_rows`。実装に入った後で設計を開き直した行を含む。#5298）だけを読む。"""
     found: dict[tuple[str, str], Optional[int]] = {}
-    paired = rules.lift_rows(view)
+    paired = rules.lift_rows(view, rows)
     for name in view.lanes:
         for row in rows[name]:
             got = view.touches.get((name, row.key))

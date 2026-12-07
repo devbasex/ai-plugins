@@ -463,14 +463,38 @@ def test_5298_a_design_record_that_dropped_the_file_makes_the_pair_a_candidate()
 
 
 @pytest.mark.parametrize(
-    ("current", "lifted"), [({("a", "r1"): 11}, False), ({("a", "r1"): 10}, True), ({}, True)], ids=["remade", "same", "unknown"]
+    ("current", "lifted"),
+    [({("a", "r1"): 11}, False), ({("a", "r1"): None}, False), ({("a", "r1"): 10}, True), ({}, True)],
+    ids=["remade", "reopened", "same", "unknown"],
 )
 def test_5298_a_design_record_of_an_older_design_pr_holds_the_pair(current, lifted):
-    # 実装に入った後で設計を開き直した行も、touches_from_design の無いレーンの行も、比べる記録の PR を今の設計 PR と照合する
+    # 実装に入った後で設計を開き直した行も、touches_from_design の無いレーンの行も、比べる記録の PR を今の設計 PR と突き合わせる。
+    # 項目が None（開き直しで PR 番号が消えた）は保留し、項目が無いだけなら保留しない
     recorded = {("a", "r1"): lane.RowTouches(design_seq=3, design_pr=10, design=("src/a/only.py",))}
     view = _view({"a": ([MD], (), ()), "b": ([MD], ("a/r1",), ())}, touches=recorded)
     view = dataclasses.replace(view, current_design_prs=current)
     assert bool(lift.lift_candidates(view, _rows(view, a="running"))) is lifted
+
+
+def test_5298_a_released_row_lifts_the_pair_without_waiting_for_the_other_design():
+    # 先の行がマージ済みで比較から外れていれば、後の行が設計を開き直していても待たずに外す
+    recorded = {("b", "r1"): lane.RowTouches(design_seq=3, design_pr=10, design=(MD,))}
+    view = _view({"a": ([MD], (), ()), "b": ([MD], ("a/r1",), ())}, touches=recorded, released=frozenset({("a", "r1")}))
+    view = dataclasses.replace(view, current_design_prs={("b", "r1"): 11})
+    got = lift.lift_decide(view, _rows(view, a="running", b="running"))
+    assert [x.why for x in got.lifted] == [lift.RELEASED]
+
+
+def test_5298_only_rows_whose_design_record_lift_compares_read_the_current_design_pr():
+    recorded = {key: lane.RowTouches(design_seq=3, design_pr=10, design=(MD,)) for key in [("a", "r1"), ("b", "r1")]}
+    view = _view({"a": ([MD], (), ()), "b": ([MD], ("a/r1",), ()), "c": (["src/c"], (), ())}, touches=recorded)
+    rows = _rows(view, a="running", b="running")
+    assert rules.lift_rows(view, rows) == {("a", "r1"), ("b", "r1")}
+    # 参照先が終わった組と、比較から外れた行を含む組は、設計 PR を見ずに決まるので読まない
+    assert rules.lift_rows(view, _rows(view, a="completed", b="running")) == frozenset()
+    assert rules.lift_rows(dataclasses.replace(view, released=frozenset({("a", "r1")})), rows) == frozenset()
+    # 設計の記録を使わない行は読まない
+    assert rules.lift_rows(dataclasses.replace(view, touches={("b", "r1"): recorded[("b", "r1")]}), rows) == {("b", "r1")}
 
 
 def test_5298_a_lane_of_another_repository_is_lifted_only_when_the_overlap_is_gone():

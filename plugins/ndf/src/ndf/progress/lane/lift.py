@@ -56,7 +56,8 @@ def _row(lanes: Lanes, name: str, key: str) -> Optional[LaneRow]:
 
 def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optional[str]:
     """組の 2 つの行を今比べて、外してよい根拠。比較から外した行（`view.released`）を含めば `RELEASED`、重なりが無ければ
-    `GONE`、すべてマージで解ければ `LISTED`。解けない重なりがあるか、比べられないなら None。比べられないのは、行が無いか、
+    `GONE`、すべてマージで解ければ `LISTED`。比較から外した行を含む組は、設計の記録を待たずに `RELEASED`。
+    解けない重なりがあるか、比べられないなら None。比べられないのは、行が無いか、
     設計の値を待つ（`touches_unsettled`）か、比べる設計の記録が今の設計 PR と違う PR の記録（`recorded_design_stale`。
     実装に入った後で設計を開き直した行を含む）とき。
     """
@@ -65,10 +66,11 @@ def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optio
     if mine is None or theirs is None:
         return None
     sides = ((candidate.lane, mine), (other, theirs))
-    if any(rules.touches_unsettled(view, name, row) or rules.recorded_design_stale(view, name, row) for name, row in sides):
-        return None
+    # 比較から外れた行を含む組は、触る場所を比べずに外せるので、設計の記録を待たない（外せるかは計画の検査が決める）
     if any((name, row.key) in view.released for name, row in sides):
         return RELEASED
+    if any(rules.touches_unsettled(view, name, row) or rules.recorded_design_stale(view, name, row) for name, row in sides):
+        return None
     pairs = rules._touch_pairs(*(rules.row_scope(view, name, row) for name, row in sides))
     # 一覧は計画のリポジトリのものなので、2 本のレーンがどちらも計画のリポジトリのときだけ当てる
     same_repo = all(view.lane_repo(name) == view.repo for name, _ in sides)
