@@ -113,6 +113,20 @@ graph TD
 | 6 | 既に終わった行のスプリントの ID の `row end` が、何も書かずに `ok` を返す | 終わった行を見つからないと扱う |
 | 7 | 承認の回答の処理がレーンの外のスプリントで行の終わりを書こうとしても、例外にならず何も書かない | `end_row` の中で断る |
 
+## どこを変えるか
+
+詳細設計はこのセクションに畳む。新設する関数 1（`_lane_row_of`）・シグネチャを変える関数 0 のため。
+
+| ファイル | 変える中身 | 決定 |
+| --- | --- | --- |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | `_lane_row_of(conn: sa.Connection, sprint_id: str) -> None` を新設する。入力は受け口が開いた接続と、渡されたスプリントの ID。返りは無い（行があれば何もせずに戻る）。異常系: `lane.sprint_row` が `None` を返したら（ステートマシンが無い ID・行の名前・レーンの子でないスプリントの ID）、何も書かずに `model.Refused` を投げる。文は「スプリント <渡した ID> を持つレーンの行が無い。スプリントのステートマシンの ID（`sprint:<…>`。`ndf lanes status` の行の `sprint_id`）を渡す」。DB を読めない失敗は捕まえずに上げ、今と同じ既存の変換に任せる | 1、2 |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | `_row_end`: これまでは、どの ID でも `lane.end_row` を呼んで `ok` を返していた。この設計では、先頭で `_lane_row_of(conn, a.sprint_id)` を呼び、行があるときだけ今と同じく `end_row` を呼んで `ok` と `next_row` を返す。行が無ければ `Refused` が上がり、`command.stopped_refused` が `status: stopped`・`cause.kind: refused`・終了コード 1 にする。既に終わった行も `sprint_row` が見つけるので、今と同じく何も書かずに `ok` を返す | 1 |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | `_row_resumed`: これまでは、行が無くても `seq` を `null` にして `ok` を返していた。この設計では、`_row_end` と同じく先頭で `_lane_row_of` を呼び、行が無ければ書く前に断る。行があるときの返り（`ok`・`seq`）は今と同じ | 1 |
+| `plugins/ndf/tests/progress/test_lane.py` | テスト設計の 5〜7（正しい ID の行の終わり、終わった行への冪等な `row end`、承認の回答の処理がレーンの外のスプリントで例外にならないこと） | — |
+| `plugins/ndf/tests/progress/test_plan.py` | テスト設計の 1〜4 と 4 の前提（見つからない ID・行の名前・レーンの子でないスプリントの ID で、`row end` と `row resumed` が `refused` を返し、レーンと計画のステートマシンの事象の数が変わらない） | — |
+
+`_lane_row_of` に返りを持たせないのは、2 つの受け口がどちらも行の値を使わず、確かめだけに呼ぶためである。行の値は `end_row`・`record_resumed` が中で読み直す（決定 1 の代償）。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |

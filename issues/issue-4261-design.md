@@ -98,6 +98,19 @@ graph TD
 | 4 | 中止の指示の後の起動の入力は、目標の行を持たない | 中止の分岐にも目標の行を付ける |
 | 5 | 実地: 回答を 1 回返して起動し直したレーンの画面に `/goal active` が出る | （リリース後に、オーガナイザーか利用者が画面を見て確かめる） |
 
+## どこを変えるか
+
+詳細設計はこのセクションに畳む。新設する関数 1（`resume_prompt`）・シグネチャを変える関数 0 のため。
+
+| ファイル | 変える中身 | 決定 |
+| --- | --- | --- |
+| `plugins/ndf/src/ndf/progress/lane/launch.py` | `resume_prompt(plan: str, lane: str, row: LaneRow, sprint_id: str, loop: Optional[str] = None, takeover: bool = False) -> str` を新設する。入力は計画の名前・レーン・回答の後に続ける行・その行のスプリントの ID・開発ループの名前（スプリントの行なら None）・引き継ぎを並べるか。返りは `start_prompt` と同じ形の文字列で、`_goal_line(_workflow_args(lane, row))`・`GOAL_END`・`prompt(plan, lane, resume_commands(sprint_id, loop, takeover))` をこの順につなぐ。例外を自分では投げない。`identity.load()` が NDF のプラグインの定義を読めないときの失敗は、`start_prompt` と同じく呼び出し元へそのまま上げる | 1 |
+| `plugins/ndf/src/ndf/progress/plan/run.py` | `first_input` の回答の後の分岐（`act.resume is not None`）だけを、`launch.prompt(…resume_commands…)` から `launch.resume_prompt(view.name, act.lane, row, act.resume, loop, takeover)` に替える。シグネチャ・中止の分岐・認証の失敗の後の分岐・行を始める分岐は変えない | 1、2 |
+| `plugins/ndf/tests/progress/test_lane_launch.py` | テスト設計の 1〜3（スプリントの行と開発ループの行の目標の行、目標の行の後のコマンドの並び、引き継ぎがあるときの並び） | — |
+| `plugins/ndf/tests/progress/test_plan_run_relaunch.py` | テスト設計の 1・4（`first_input` が回答の後の起動で目標の行を先頭に持ち、中止の後の起動では持たない） | — |
+
+`resume_prompt` の引数に `row` と `sprint_id` を両方持つのは、目標の行の Skill の引数を行から（`_workflow_args`）、続けるコマンドの並びを回答を受けたスプリントの ID（`act.resume`）から組むためである。どちらも `first_input` が既に読んでいる値で、`resume_prompt` の中で計画の記録を読み直さない。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |

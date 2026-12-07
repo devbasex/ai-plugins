@@ -227,6 +227,25 @@ graph TD
 | 9 | 自動のテスト: 目標の終わりの条件（`GOAL_END`）を組む部品が、行の終わりの節（`ndf lanes row end` で終わったとき）とターンを終える合図（`TURN_END`）の 2 つだけである。待ちでない間に判定役が実際に続けさせるかは、リリース後に実地で確かめる | 終わりの条件に 3 つ目の終わり方（例: 「待っていると報告したとき」）を足す・行の終わりの節を落とす |
 | 1〜5・8・9 | 実地: 3 つの待ちのそれぞれで、ターンを終えた後に待ちが解けるまで新しいターンが始まらず、質問と計画の DB を開くコマンドが出ない | （リリース後に、オーガナイザーか利用者がレーンの画面と計画のリクエストを見て確かめる） |
 
+## どこを変えるか
+
+詳細設計はこのセクションに畳む。新設する関数 0・シグネチャを変える関数 0 のため（新設するのは定数 1 つだけ）。
+
+| ファイル | 変える中身 | 決定 |
+| --- | --- | --- |
+| `plugins/ndf/src/ndf/contracts/lane_wait.py`（新設） | 定数 `TURN_END = "応答を終える（耐久ワークフローが起動し直す）"` だけを置く。ほかのモジュールを読み込まない（hook が読むため） | 2 |
+| `plugins/ndf/src/ndf/progress/lane/launch.py` | `GOAL_END` を、行の終わりの節と `TURN_END` を埋め込んだ節の 2 つから組む。文は決定 1 の「選んだ案」のとおり。モジュールの説明（冒頭の docstring）の「終わりの条件は行が `ndf lanes row end` で終わったとき」も同じ 2 つの終わり方に直す | 1 |
+| `plugins/ndf/src/ndf/progress/run_view.py` | `phase_report`: これまでは、フェーズの待ちの要約の末尾に「応答を終える（耐久ワークフローが起動し直す）」を文字列リテラルで持っていた。この設計では、同じ位置に `TURN_END` を埋め込む。要約の文面・`metrics.held`・`next` を持たないことは変わらない | 2 |
+| `plugins/ndf/src/ndf/progress/gate/entry.py` | `present`: これまでは、リリースのリクエストを出しても要約は `gate_summary` のままだった。この設計では、`request_release` の返りの `kind` が `plan` のときだけ、`gate_result` が組んだ結果の `summary` の末尾に「。」と `TURN_END` を足す。`kind` が `file`（外のオーガナイザー）・返りが `None`・リクエストを出せずに警告にしたときは足さない。`gate_summary`・`question`・`routes` は変えない | 4 |
+| `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py` | `check`: これまでは、レーンの conductor の待ちの報告も、ほかの会話と同じルールの判定（`prose_wait` なら変更を要求）を通っていた。この設計では、`skip:asked` の確かめの後・ルールの判定の前に、`actors.relay_plan(os.environ)` が真で、`ctx.last_reply` が `TURN_END` を含むときは `_result(None, "skip:lane_wait", False)` で通す。それ以外の入力の振る舞いは変えない。環境を読むだけで、DB もファイルも開かない | 3 |
+| `plugins/ndf/skills/development-workflow/references/parallel.md` | レーンの conductor の手順に、3 つの待ちの終え方を足す。内容は「構成要素」の表のレーンの conductor の手順の行のとおり | 1、5 |
+| `plugins/ndf/tests/progress/test_lane_launch.py` | テスト設計の 1（目標の終わりの条件が `TURN_END` を含む）・9（終わりの条件の部品が行の終わりの節と `TURN_END` の 2 つだけ） | — |
+| `plugins/ndf/tests/progress/test_plan_held_status.py` | テスト設計の 1（フェーズの待ちの要約が `TURN_END` を含む） | — |
+| `plugins/ndf/tests/progress/gate/test_gate_release.py` | テスト設計の 2 と 2 の補足（計画へ出したときだけ要約に `TURN_END` があり、`gate_summary` には無い。ファイルへ出したとき・出し先が無いときは無い） | — |
+| `plugins/ndf/tests/domains/hooks/test_stop_wait.py` | テスト設計の 1・2・6 と 6 の補足・3（レーンの環境で `TURN_END` を含む応答が `skip:lane_wait` で通ること、レーンの外では今の判定のままであること、バックグラウンドの作業があれば `skip:background` で通ること） | — |
+
+`stop_wait.check` で合図の確かめを `skip:asked` の後に置くのは、その回に質問の Tool を呼んだ応答の扱い（`skip:asked`）を今のまま残すためである。ルールの判定より前に置くのは決定 3 のとおりで、合図を含む待ちの報告が `prose_wait` に当たっても変更を要求しないためである。`stop_wait.py` は `ndf.core.actors`（質問の検査 `ask.py` が既に読んでいる）と `ndf.contracts.lane_wait` を新しく読み込む。どちらも `progress` を読まないので、hook がコマンドの側を読まない制約（文脈と制約）は保たれる。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
