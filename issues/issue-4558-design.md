@@ -1,6 +1,6 @@
 # ndf lanes row end・row resumed: レーンの行が見つからない ID を渡したら、何も書かずに失敗で返す（#4558）
 
-これまで、`ndf lanes row end` と `ndf lanes row resumed` は、どのレーンの行にも無い ID を渡されても何も書かずに `ok` を返し、引数を取り違えた conductor が行を終えたと思い込んでいた（[要求仕様](./issue-4558-requirements.md)）。この設計では、コマンドの受け口が書く前にスプリントの ID からレーンの行を引き、見つからなければ書かずに `refused`（終了コード 1）で返す。工程の内部から行の終わりを書く関数は変えない。採らなかった形は決定の記録に、調べなかった理由は末尾の外部の調査にある。
+これまで、`ndf lanes row end` と `ndf lanes row resumed` は、どのレーンの行にも無い ID を渡されても何も書かずに `ok` を返し、引数を取り違えた conductor が行を終えたと思い込んでいた（[要求仕様](./issue-4558-requirements.md)）。この設計では、コマンドの受け口が書く前にスプリントの ID からレーンの行を引き、見つからなければ書かずに `status: stopped`（`cause.kind: refused`、終了コード 1）で返す。工程の内部から行の終わりを書く関数は変えない。採らなかった形は決定の記録に、調べなかった理由は末尾の外部の調査にある。
 
 ## 今の姿
 
@@ -43,8 +43,10 @@ graph TD
     OP --> OK[ok を返す]
 ```
 
-- 受け口が共有する 1 つの確かめ（`_lane_row_of`）が `lane.sprint_row` を呼び、`None` なら `model.Refused` を投げる。断りの文は、渡した ID と「スプリントのステートマシンの ID（`sprint:<…>`）を渡す」ことを含む
-- `Refused` は既存の変換（`command.stopped_refused`）で `status: stopped`・`cause.kind: refused`・終了コード 1 になる。書く前に断るので事象は増えない
+この設計では、次のようにする。
+
+- 2 つの受け口が共有する確かめの関数 `_lane_row_of` を足す。この関数は `lane.sprint_row` を呼び、`None` なら `model.Refused` を投げる。断りの文は、渡した ID と「スプリントのステートマシンの ID（`sprint:<…>`）を渡す」ことを含む
+- `Refused` は、既存の変換（`command.stopped_refused`）で `status: stopped`・`cause.kind: refused`・終了コード 1 になる。書く前に断るので、事象は増えない
 - 行の操作の関数（`end_row`・`record_resumed`）と、工程の内部からの呼び出しは変わらない
 
 ## 入出力のコントラクト

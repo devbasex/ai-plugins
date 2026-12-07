@@ -41,6 +41,8 @@ graph TD
     ADD --> SC[start_commands<br/>progress new の後ろへ同じ順で]
 ```
 
+この設計では、次のようにする。
+
 - `--args` は `nargs="*"` のまま `action="extend"` にする。`--args a b` は今と同じ `["a", "b"]`、省けば `[]`、複数回書けば渡した順につながる
 - ハイフンで始まる値は `--args=<値>` と書く。例: `--args=--disable --args=要求と受け入れ条件=r1で済んだ --args=--carry --args=sprint:2cea9b46d998:p9-le2e-r1-9dbdb9f74be2`
 - `--args` の `help` に渡し方と例を書き、`ndf check --write-spec` で引数の表を作り直す

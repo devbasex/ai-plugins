@@ -40,6 +40,8 @@ graph TD
     FI -->|行を始める| SP[start_prompt<br/>目標あり]
 ```
 
+この設計では、次のようにする。
+
 - `resume_prompt` は、行を始める入力と同じ `_goal_line(_workflow_args(lane, row))` と `GOAL_END` を先頭に置く。続けて `resume_commands` の並びを `prompt` で渡す
 - 目標の行を組む部品（Skill の引数と終わりの条件）は、行を始める入力と同じ関数を使う。#5350 で終わりの条件を変えると、回答の後の起動にも同じ条件が付く
 - 中止の入力と、動いている会話へ回答を入力する経路は変わらない
