@@ -213,3 +213,25 @@ def test_finalize_stops_when_the_issue_dir_is_a_link(tmp_path: Path) -> None:
     with pytest.raises(spec.SpecError):
         spec.finalize(root, ["docs/a.md"], ["issues/5300/design.md"], {})
     assert (real / "design.md").exists()
+
+
+def test_finalize_stops_before_the_glossary_when_others_can_write_issues(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    d = _issue_dir(root)
+    before = (root / "glossary.json").read_text(encoding="utf-8")
+    (root / "issues").chmod(0o777)
+    with pytest.raises(spec.SpecError):
+        spec.finalize(root, ["docs/a.md"], ["issues/5300/design.md"], {})
+    assert (d / "design.md").exists() and (root / "glossary.json").read_text(encoding="utf-8") == before
+
+
+def test_finalize_stops_on_a_link_below_the_issue_dir(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    d = _issue_dir(root)
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (real / "x.md").write_text("外", encoding="utf-8")
+    (d / "sub").symlink_to(real)
+    with pytest.raises(spec.SpecError):
+        spec.finalize(root, ["docs/a.md"], ["issues/5300/sub/x.md"], {})
+    assert (real / "x.md").exists()
