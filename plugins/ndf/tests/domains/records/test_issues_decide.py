@@ -279,7 +279,7 @@ def test_migrate_resume_stops_on_another_branch_at_the_same_commit(stage: str) -
 # --- 人に聞く一覧と回答（Task 7。決定 5） ------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", ["issues/5300/design.md", "issues/issue-5300-design.md", "issues/4061-4062/plan.md"])
+@pytest.mark.parametrize("path", ["issues/7/design.md", "issues/issue-7-design.md", "issues/4061-4062/plan.md"])
 def test_candidate_condition_of_an_issue_document_always_looks_at_the_issue(path: str) -> None:
     assert decide.candidate_condition(path) == "closed_with_destination"
 
