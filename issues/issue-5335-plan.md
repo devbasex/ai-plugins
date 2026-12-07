@@ -36,13 +36,14 @@
 ### Task 2: 最終ゲートを飛ばすのを `status` が `passed` の記録だけにする
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_local_gate.py`
-- **変更内容:** `_final` の先頭を決定 2 のとおり変える。`_steps` は、`final` の記録があれば、`_ready` と `_read_mvv` を飛ばす。最終ゲートを回し直すときは、`run_gate`・`run_local_gate` に足す引数 `ready` で、修正が必要だと判定した直後に修正の担当だけを 1 回確かめる。確かめるのは、失敗したテストの情報の取得・基準側との比較・修正用の出力の初期化・`fix_or_undo`・`fixing` の保存のどれよりも前である。起動できなければ `GateStopped("precondition", ...)` を上げ、最終ゲートの停止として記録する（設計書の「どこを変えるか」の `final_gate.py`・`local_gate.py`・`drive.py` の行）。済んだ工程の担当や MVV の準備に阻まれず、最終ゲートから続けるためである。次の 7 つのテストを足す
+- **変更内容:** `_final` の先頭を決定 2 のとおり変える。`_steps` は、`final` の記録があれば、`_ready` と `_read_mvv` を飛ばす。最終ゲートを回し直すときは、`run_gate`・`run_local_gate` に足す引数 `ready` で、修正が必要だと判定した直後に修正の担当だけを 1 回確かめる。CI の経路では、失敗したテストの情報の取得・修正用の出力の初期化・`fix_or_undo` のどれよりも前に確かめる。手元の経路では、基準側との比較（`_compare`）が直させる suite を返した直後、`fixing` の保存と `fix_or_undo` より前に確かめる。起動できなければ `GateStopped("precondition", ...)` を上げ、最終ゲートの停止として記録する（設計書の「どこを変えるか」の `final_gate.py`・`local_gate.py`・`drive.py` の行）。済んだ工程の担当や MVV の準備に阻まれず、最終ゲートから続けるためである。次の 8 つのテストを足す
   - 条件 5: 状態ファイルに `"final": {}` を置いて実行し直す
   - 条件 1: 最終ゲートが `base_conflict` で止まった後、提案の担当を起動できなくして実行し直しても、最終ゲートを回し直す
   - 条件 6: `status: passed` の記録では回し直さない
   - 条件 6: `status: passed` の記録を保存した後に止まった状態から、修正の担当を起動できなくして実行し直しても、完了へ進む
-  - 条件 7: `ci_failed` の後、修正の担当を起動できなくして実行し直すと、修正が必要だと判定した直後に止まり、最終ゲートの記録が `{"status": "precondition"}` になる。失敗したテストの取得と修正担当の起動は呼ばれず、作業場所の未コミットの編集が残る（`test_drive.py`）
-  - 手元の経路の同じ場面で、基準側との比較を打たず、`fixing` を保存しない（`test_local_gate.py`）
+  - 条件 7: `ci_failed` の後、修正の担当を起動できなくして実行し直すと、修正が必要だと判定した直後に止まり、最終ゲートの記録で `status` が `precondition` になり、`rounds` と `head` も保存される（辞書全体の一致でなく、この 3 つのキーの値を確かめる）。失敗したテストの取得と修正担当の起動は呼ばれず、作業場所の未コミットの編集が残る（`test_drive.py`）
+  - 手元の経路で、基準側との比較が直させる suite を返した後に修正の担当を起動できないと、記録の `status` が `precondition` になり、`rounds`・`head`・`means` も保存される（この 4 つのキーの値を確かめる）。`fixing` を保存せず、修正担当を起動しない（`test_local_gate.py`）
+  - 手元の経路で、修正の担当を起動できなくても、基準側でも落ちる場合と修正回数の上限の場合は、`ready()` を呼ばずに今と同じ `test_failed` で止まる（`test_local_gate.py`）
   - 条件 7: `ci_failed` の後に回し直す
 - **満たす受け入れ条件:** 1・5・6・7
 - **進め方:** 条件 5 のテストを先に書き、Task 1 の後でも `KeyError` で落ちることを確かめる → `_final` の先頭を直して通す → 提案の担当を起動できなくした条件 1 のテストと、修正の担当を起動できなくした条件 6 のテストを書き、`_ready` で止まって落ちることを確かめる → `_steps` と、`run_gate`・`run_local_gate` の引数 `ready` を直して通す → 整理
