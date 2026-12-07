@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from ndf.progress.lane import liveness
-from ndf.progress.plan import run_decide
+from ndf.progress.plan import deliver_decide, run_decide
 from ndf.progress.plan.run_decide import Done, Launch, Observe, Policy, Report, RunState, Sleep
 
 POLICY = Policy(poll=30.0, attempts=2)
@@ -263,7 +263,7 @@ def test_4575_a_paused_plan_reports_the_launch_failures_of_instructed_works_only
         act, state, _ = _step(state, Done(Observe(), snap))
     act, state, _ = _step(state, Done(act, NG))
     assert act == Report("a", "recover:s1", "recover:s1: tmux が無い")
-    assert run_decide._reportable(state, run_decide._snap(state)) == [state.unreported[1]]
+    assert deliver_decide._reportable(state, run_decide._snap(state)) == [state.unreported[1]]
 
 
 def test_4575_all_cancel_recoveries_run_out_into_cancel_failed():

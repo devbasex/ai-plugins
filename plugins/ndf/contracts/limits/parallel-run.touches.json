@@ -11,6 +11,7 @@
   "read_by": [
     "ndf.progress.lane.machine",
     "ndf.progress.lane.rules",
+    "ndf.progress.lane.waits",
     "ndf.progress.plan.run",
     "ndf.progress.plan.touches",
     "ndf.progress.store"
