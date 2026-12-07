@@ -99,16 +99,16 @@ plugins/ndf/tests/
 | --- | --- | --- | --- | --- |
 | `code_in_unreviewed_diff` | `plugins/ndf/src/ndf/progress/command.py` | 変更 | `code_in_unreviewed_diff(context: Mapping[str, Any], cwd: Path) -> bool`（変えない） | 手元の HEAD とリモートのスプリントブランチの先頭のそれぞれについて、比較の起点から先頭までにスプリントで足したコードがあるかを決める |
 | `_remote_tip` | `plugins/ndf/src/ndf/progress/command.py` | 変更 | `_remote_tip(git: Git, context: Mapping[str, Any], gathered: str) -> Optional[str]` | リモートのスプリントブランチを取得し、その先頭の SHA を返す（リモートを持たない・detached HEAD なら None）。今の `_remote_unreviewed_range` の範囲の文字列の代わりに先頭を返す |
-| `_merge_tip` | `plugins/ndf/src/ndf/progress/command.py` | 新設 | `_merge_tip(git: Git, context: Mapping[str, Any], cwd: Path, gathered: str, heads: Sequence[str]) -> Optional[str]` | 決定 3 の手順 1〜4 でマージ先の先頭のコミットを決める。`gathered` から `heads` のどれにもマージのコミットが無ければ None |
+| `_merge_tip` | `plugins/ndf/src/ndf/progress/command.py` | 新設 | `_merge_tip(git: Git, context: Mapping[str, Any], cwd: Path) -> str` | 決定 3 の手順 2〜4 でマージ先の先頭のコミットを決める。手順 1（差分にコードが無ければ読まない）は呼び手の `code_in_unreviewed_diff` が先に決め、当たればこの関数を呼ばない |
 | `_pr_target` | `plugins/ndf/src/ndf/progress/command.py` | 新設 | `_pr_target(git: Git, remote: str, branch: str) -> Optional[str]` | `branch` を head に持つこのリポジトリの開いた PR のマージ先のブランチ名を返す（PR が無ければ None）。テストが差し替える |
 | `range_names` | `plugins/ndf/src/ndf/progress/command.py` | 新設 | `range_names(git: Git, rng: str, cwd: Path) -> tuple[set[str], set[str], set[str]]` | 範囲の差分のパスを、全体・文書・振る舞いを決める文書の 3 つの集合で返す（今の `range_diff_kinds` の前半） |
 | `_code_since` | `plugins/ndf/src/ndf/progress/command.py` | 新設 | `_code_since(git: Git, gathered: str, head: str, start: MergedStart, cwd: Path) -> bool` | 決定 1 の 2 つの集合を合わせたファイルにコードがあるかを返す |
 
 - `code_in_unreviewed_diff`
-  - 事後条件: 文脈に `gathered` が無ければ真（今と同じ）。あれば、`heads`（手元の HEAD と、取得できればリモートの先頭）のどれかで `_code_since` が真なら真
-  - 副作用: Git の起動（後述の `_merge_tip`・`merged_start`・差分）。GitHub の読み込みは `_merge_tip` の中で 0 か 1 回
+  - 事後条件: 文脈に `gathered` が無ければ真（今と同じ）。あれば、`heads`（手元の HEAD と、取得できればリモートの先頭）のそれぞれで、まず `<gathered>..<head>` の差分にコードのファイルがあるかを見る（決定 3 の手順 1）。どの head にも無ければ偽を返し、`_merge_tip` を呼ばない。ある head があれば `_merge_tip` を 1 回だけ呼び、その head を `merged_start` の結果で `_code_since` に渡す。どれかが真なら真
+  - 副作用: Git の起動（差分・後述の `_merge_tip`・`merged_start`）。GitHub の読み込みは `_merge_tip` の中で 0 か 1 回
 - `_merge_tip`
-  - 事後条件: 手順 1 に当たれば None を返す。それ以外は、次の表のとおりにマージ先の先頭の SHA を返す
+  - 事後条件: 次の表のとおりにマージ先の先頭の SHA を返す
 
     | 場合 | マージ先 | 返す SHA |
     | --- | --- | --- |
@@ -117,18 +117,22 @@ plugins/ndf/tests/
     | リモートを持たないリポジトリ | 同上（設定のマージ先） | 手元のブランチ |
 
   - 副作用: Git の起動と GitHub の読み込み
-    - Git: `log --merges --max-count=1` を head ごとに 1 回、`fetch` を 0 か 1 回、`rev-parse` を 1 回
+    - Git: `fetch` を 0 か 1 回、`rev-parse` を 1 回
     - GitHub: `_pr_target` を 0 か 1 回
 - `_pr_target`
-  - 副作用: GitHub の GraphQL の読み込み（`GitHub.open_pulls_of_head(branch, enough=2)`）を 1 回
+  - 事後条件: 同じリポジトリの開いた PR の候補を、一覧の最後まで読んでから、マージ先の集合を求める。集合が空なら None、1 つならその名前を返す。2 つ以上なら `FactUnknown` を送る
+  - 副作用: GitHub の読み込み。アダプターの呼び出しと API の要求の回数は、次のとおり別々に上限を持つ
+    - アダプターの呼び出し: `GitHub.open_pulls_of_head(branch, enough=<候補の全件>)` を 1 回。`enough` には、一覧を読み終えるまで止めない値を渡す（2 件で止めると、3 件目以降のマージ先を確かめられないため）
+    - API の要求: GraphQL を 1 ページ（100 件）ごとに 1 回。同じ名前のブランチを head に持つ PR（フォークを含む）が 100 件以下なら 1 回で、多くても設定 `github.list-pages` の回数まで。超えたら `GitHubError` で、下の異常系の表の「PR を読めない」として止まる
+  - PR の番号を直接読まない理由: この判定は、工程「コードレビュー」の起動の前に走る。工程が cross-review に渡す PR の番号は、起動の時点にブランチ名から `gh pr view` で求めるもの（`launch_scripts.REVIEW_WITH_PR`）で、判定の時点には記録が無い。番号が記録として渡る経路ができたら、この関数は番号で 1 件を読む形に替える
 - `_code_since`
   - 事後条件: `start.tree` が None なら `range_diff_kinds(git, f"{gathered}..{head}", cwd)["code_in_diff"]` と同じ。あれば、`range_names` を `<tree>..<head>` と `<gathered>..<head>` の 2 つの範囲で求める。集合ごとに次の 2 つを合わせて `diff_kinds` に渡し、その `code_in_diff` を返す。衝突したファイルが無ければ後者は求めない
     - 前者から衝突したファイルを除いたもの
     - 後者のうち衝突したファイル
 
-マージのコミットの有無を `log --merges` で先に見るのは、決定 3 の手順 1（マージが無いスプリントは GitHub を読まない）を、PR を読む前に決めるためである。`<tree>..<head>` の形の範囲は、tree の ID を起点にしても `git diff --name-only` が受けることを 2026-12-07 に Git 2.53.0 で確かめた。
+`<gathered>..<head>` の差分にコードがあるかを先に見るのは、決定 3 の手順 1（コードの変更が無いスプリントは GitHub を読まない）を、PR を読む前に決めるためである。マージのコミットの有無（`log --merges`）では決めない。集めた後にスプリントのコミットが無いまま main を取り込むと fast-forward になり、マージのコミットが無いまま main の変更が履歴に入る。その後に文書だけを変えても、マージのコミットの有無で決めると起点は G のままになり、main のコードの変更でコードレビューが必要と判定される。差分を先に見る形なら、この履歴でもマージ先を読み、`merged_start` が B（G の子孫）と G の自動マージ、つまり B の tree を起点にするので、文書の変更だけが残る。`<tree>..<head>` の形の範囲は、tree の ID を起点にしても `git diff --name-only` が受けることを 2026-12-07 に Git 2.53.0 で確かめた。
 
-`_pr_target` は開いた PR を 2 件まで読み、マージ先が 2 つ以上に分かれたら止める。cross-review が読む PR は工程が渡す番号で決まり、工程の判定の側ではどちらの PR かを決められないためである。推測で 1 つを選ぶと、決定 3 が避けたい「判定と相手役へ渡す差分が別の B になる」状態になる。
+`_pr_target` は開いた PR の候補をすべて読み、マージ先が 2 つ以上に分かれたら止める。新しい順の 2 件だけを読むと、2 件のマージ先が同じで 3 件目だけが違うときに、マージ先を誤って 1 つと決めてしまう。cross-review が読む PR は工程が渡す番号で決まり、工程の判定の側ではどちらの PR かを決められないためである。推測で 1 つを選ぶと、決定 3 が避けたい「判定と相手役へ渡す差分が別の B になる」状態になる。
 
 ### 異常系の処理
 
@@ -148,12 +152,11 @@ plugins/ndf/tests/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `_merge_tip` | `gathered` からどの head までにもマージのコミットが無い | None（GitHub も設定も読まない） |
-| `_merge_tip` | マージあり・リモートあり・ブランチ名あり・開いた PR のマージ先が 1 つ | その PR のマージ先をリモートから取得した先頭 |
-| `_merge_tip` | マージあり・リモートあり・開いた PR が無いか detached HEAD | 設定のマージ先をリモートから取得した先頭 |
-| `_merge_tip` | マージあり・リモートが無い | 設定のマージ先の手元のブランチの先頭（PR を読まない） |
-| `code_in_unreviewed_diff` | `_merge_tip` が None | 各 head を `MergedStart(None, ())` で `_code_since` に渡す（`merged_start` を呼ばず、その中の Git も起動しない。受け入れ条件 5） |
-| `code_in_unreviewed_diff` | `_merge_tip` が SHA | 各 head を `merged_start(git, gathered, <head の SHA>, tip)` の結果で `_code_since` に渡す |
+| `code_in_unreviewed_diff` | どの head でも `<gathered>..<head>` の差分にコードのファイルが無い | 偽（`_merge_tip` を呼ばず、GitHub も設定も読まない。`merged_start` も呼ばない） |
+| `code_in_unreviewed_diff` | どれかの head の差分にコードのファイルがある | `_merge_tip` を 1 回呼び、コードのある head を `merged_start(git, gathered, <head の SHA>, tip)` の結果で `_code_since` に渡す。main を取り込んでいなければ B が G の祖先になり、`merged_start` は `MergedStart(None, ())` を返すので、今と同じ G からの差分で決まる（受け入れ条件 5） |
+| `_merge_tip` | リモートあり・ブランチ名あり・開いた PR のマージ先が 1 つ | その PR のマージ先をリモートから取得した先頭 |
+| `_merge_tip` | リモートあり・開いた PR が無いか detached HEAD | 設定のマージ先をリモートから取得した先頭 |
+| `_merge_tip` | リモートが無い | 設定のマージ先の手元のブランチの先頭（PR を読まない） |
 
 ### 既存の部品の再利用
 
@@ -168,8 +171,8 @@ plugins/ndf/tests/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `code_in_unreviewed_diff` | main をマージしただけで偽・その後にコードを変えると真・コードの衝突を解消すると真（元の設計書のテスト設計の表の 3・4 の行）。リモートの先頭だけにマージがある場合も偽 | バイナリの衝突で残った側を採った解消を数える（4・I2）。マージが無ければ今と同じ（5）。`gathered` が無ければ真（6） | 取得できない・PR を読めない・`merge-tree` を使えないときに `FactUnknown` |
-| `_merge_tip` | PR のマージ先を読む（決定 3 の 2）。手元の main が古くても、リモートの先頭で B を求める（決定 3 の 4） | マージが無ければ PR も設定も読まない（`_pr_target` の差し替えが呼ばれない）。リモートを持たないリポジトリは手元のブランチ | PR を読めないときに `FactUnknown`（決定 3） |
-| `_pr_target` | 開いた PR が 1 件ならそのマージ先 | 0 件なら None。同じマージ先の 2 件ならそのマージ先 | マージ先の違う 2 件で `FactUnknown` |
+| `code_in_unreviewed_diff` | main をマージしただけで偽・その後にコードを変えると真・コードの衝突を解消すると真（元の設計書のテスト設計の表の 3・4 の行）。リモートの先頭だけにマージがある場合も偽。集めた後にスプリントのコミットが無いまま main を fast-forward で取り込み、その後に文書だけを変えた直線の履歴でも偽（マージのコミットが無い） | バイナリの衝突で残った側を採った解消を数える（4・I2）。マージが無ければ今と同じ（5）。`gathered` が無ければ真（6）。差分にコードが無ければ PR も設定も読まない（`_pr_target` の差し替えが呼ばれない） | 取得できない・PR を読めない・`merge-tree` を使えないときに `FactUnknown` |
+| `_merge_tip` | PR のマージ先を読む（決定 3 の 2）。手元の main が古くても、リモートの先頭で B を求める（決定 3 の 4） | リモートを持たないリポジトリは手元のブランチ | PR を読めないときに `FactUnknown`（決定 3） |
+| `_pr_target` | 開いた PR が 1 件ならそのマージ先 | 0 件なら None。同じマージ先の 2 件ならそのマージ先。`open_pulls_of_head` に一覧を読み終えるまで止めない `enough` を渡す | マージ先の違う 2 件で `FactUnknown`。新しい 2 件のマージ先が同じで 3 件目だけが違う 3 件でも `FactUnknown` |
 | `range_names` | 今の `range_diff_kinds` のテストがそのまま通る | — | — |
 | `_code_since` | 衝突の無い自動マージで、main 側だけのファイルを数えない | 衝突したファイルが文書だけなら偽 | — |
