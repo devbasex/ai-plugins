@@ -507,9 +507,10 @@ def _read_pending_item(store: Path, name: str, config_dir: Path, environ: Mappin
     if account_register.keychain_failed(got):
         fallback = (config_dir / reg.CRED_FILE).is_file()
         # claude が Keychain に書けず予備のファイルへ逃がしたときだけ、原因がロックかを確かめる（#5331 の決定 3）
-        locked = account_files.keychain_locked() if fallback and account_files.item_missing(got) else None
-        if locked is not None:
-            raise keychain_failure(keychain.Result("locked"), name, keychain_file=locked)
+        if fallback and account_files.item_missing(got):
+            locked = account_files.keychain_locked()
+            if locked is not None:
+                raise keychain_failure(keychain.Result("locked"), name, keychain_file=locked)
         raise keychain_failure(got, name, fallback=fallback)
     body = _parse_body(got.value)
     if body is None:
