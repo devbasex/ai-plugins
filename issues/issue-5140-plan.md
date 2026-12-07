@@ -104,9 +104,9 @@
 ### Task 9: 移送を要求の工程の回に結び付け、設計書を探す番号を文脈から取る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/tests/progress/test_requirements_stage.py`、`plugins/ndf/tests/progress/test_plan_touches.py`
-- **変更内容:** 移送の記録に有効な完了の番号を載せ、同じ回の記録だけを読み、退避の前に排他の内側で読み直す。退避ファイルの名前に完了の番号を入れ、`_continue_move` は今回の番号の退避ファイルだけを使う。完了の事象に `move_binding` を載せ、その完了が有効な間は番号の無い記録を読まない。`replayed_finish` は、移送の記録があるだけでは移送済みとみなさない。所属を確定できない記録では移さずに止める。`_design_from_merge` が設計書を探す番号を文脈の `issues` から取る。`touches.py` のテストは、設計の結果の表に無い既存の `plugins/ndf/tests/progress/test_plan_touches.py` に足す（設計書の「未確認のまま残ること」で実装に任せた保存先で、`touches.py` の既存のテストがここにあるため）
+- **変更内容:** 移送の記録に有効な完了の番号を載せ、同じ回の記録だけを読み、退避の前に排他の内側で読み直す。退避ファイルの名前に完了の番号を入れ、`_continue_move` は今回の番号の退避ファイルを使う。完了の事象に `move_binding` を載せ、その完了が有効な間は番号の無い記録も旧い名前の退避ファイルも使わない。有効な完了が `move_binding` を持たない（更新より前の版の完了か、旧版の `--carry` の引き継ぎ）ときに限り、詳細設計の「採る進捗と退避先の選び方」の条件を満たす旧い名前の退避ファイルを今の番号の名前へ改名して使う。`effective_completion` は作成の時点の文脈（定義の改訂のスナップショット）を引数で受け、旧版の引き継ぎを見分ける。採る進捗と退避先は `move_state` の 1 か所で決め、`move_one` と `replayed_finish` の両方が使う（`_last_step` は採った記録が完了の番号を持つかも返す）。`replayed_finish` は、移送の記録があるだけでは移送済みとみなさない。所属を確定できない記録では移さずに止める。`_design_from_merge` が設計書を探す番号を文脈の `issues` から取る。`touches.py` のテストは、設計の結果の表に無い既存の `plugins/ndf/tests/progress/test_plan_touches.py` に足す（設計書の「未確認のまま残ること」で実装に任せた保存先で、`touches.py` の既存のテストがここにあるため）
 - **満たす受け入れ条件:** 7、8
-- **進め方:** C の要求仕様書を移すテストと、C の番号で設計書を読むテストを書いて落とす → 実装 → 整理
+- **進め方:** C の要求仕様書を移すテストと、C の番号で設計書を読むテストに加え、旧版の記録から続けるテスト（旧版の `--carry --disable` の記録で移す。旧版の移送が元の名前を `.unlinking` へ外した直後で記録が無い状態から、記録済みの SHA-256 と同じ旧い名前の退避先で移し終える。旧版で移し終えた後の `finish` の打ち直しがファイルを読まずに成功する。採った最後の記録が完了の番号を持つときは旧い名前の退避先を使わない）を書いて落とす → 実装 → 整理
 
 ### Task 10: 手順書と確定仕様
 
