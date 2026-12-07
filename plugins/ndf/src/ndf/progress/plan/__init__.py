@@ -396,6 +396,12 @@ def _lock_and_sync(conn: sa.Connection, pid: str, merge: Optional[MergeSource]) 
         sync_merge_files(conn, pid, merge, "organizer")
 
 
+def _locked_view(conn: sa.Connection, pid: str, merge: Optional[MergeSource]) -> tuple[lane.PlanView, lane.Lanes]:
+    """ロックを取り、`merge` があれば一覧を同期し、計画を読み直す（`_lock_and_sync` の後の `lane.read_view`）。"""
+    _lock_and_sync(conn, pid, merge)
+    return lane.read_view(conn, pid)
+
+
 def start_plan(conn: sa.Connection, pid: str, merge: Optional[MergeSource] = None) -> str:
     """計画を始める（オーガナイザー）。区切りで止めた計画は、同じ名前のまま止めた所から再開する。前の状態を返す。
 
@@ -582,8 +588,7 @@ def assign_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], issue: int)
 def add_lane_with(conn: sa.Connection, pid: str, decl: dict[str, Any], how: Adding) -> str:
     """`add_lane` の本体。`how.merge` があれば、ロックの直後に一覧を同期する（#5298。変更前の検査が同期した後の一覧を読むため）。"""
     request, sprint_plan, replace = how.request, how.sprint_plan, how.replace
-    _lock_and_sync(conn, pid, how.merge)
-    view, rows = lane.read_view(conn, pid)
+    view, rows = _locked_view(conn, pid, how.merge)
     meta = store.read_machine(conn, pid)
     if decl["name"] in view.lanes:
         raise model.Refused(f"計画 {view.name} にレーン {decl['name']} は既にある")
@@ -601,20 +606,27 @@ def add_lane_with(conn: sa.Connection, pid: str, decl: dict[str, Any], how: Addi
         after = list(dict.fromkeys([*after, *waits]))
     seeds = lane_seeds(decl, given)
     tid, added = _lane_added(meta["repo"], view.name, decl, after, given, seeds)
-    assert added.payload is not None  # `lane_added` は中身を必ず持つ（`lane_payload`）
-    payload = added.payload if how.idle is None else {**added.payload, "idle": how.idle}
-    drafts = [dataclasses.replace(added, actor=how.actor, payload=payload)]
     why = f"行 {replace[0]}/{replace[1]} をレーン {decl['name']} へ移す" if replace is not None else None
-    # 付け替えの変更は移した元の行を載せ、既定の順序が足した組を残す（`fold._default_after`。#5298 の受け入れ条件 7）
-    moved = None if replace is None else f"{replace[0]}/{replace[1]}"
-    drafts += [model.EventDraft("lane_changed", "organizer", n, reason=why, payload={"after": a, MOVED: moved}) for n, a in changed.items()]
-    _append(conn, pid, drafts + _close_request(request, f"レーン {decl['name']} を足した"))
+    _append(conn, pid, _add_drafts(added, decl, changed, why, how))
     lane.create_lane(conn, (meta["repo"], view.name, decl["name"]), pid, seeds)
     if replace is not None:
         # 行の状態は checked_write を通して書く。付け替えた後の after で、元の行を別のレーンが指さないこと（I18）も確かめる
         lane.cancel_row(conn, pid, replace[0], replace[1], lane.RowChange("organizer", why))
     _refuse_if(_new_errors(conn, pid, before))
     return tid
+
+
+def _add_drafts(
+    added: model.EventDraft, decl: Mapping[str, Any], changed: Mapping[str, list[str]], why: Optional[str], how: Adding
+) -> list[model.EventDraft]:
+    """`add_lane_with` が追記する事象: `lane_added`（書き手と `idle` を載せる）、付け替えの `lane_changed`、閉じるリクエスト。"""
+    assert added.payload is not None  # `lane_added` は中身を必ず持つ（`lane_payload`）
+    payload = added.payload if how.idle is None else {**added.payload, "idle": how.idle}
+    drafts = [dataclasses.replace(added, actor=how.actor, payload=payload)]
+    # 付け替えの変更は移した元の行を載せ、既定の順序が足した組を残す（`fold._default_after`。#5298 の受け入れ条件 7）
+    moved = None if how.replace is None else f"{how.replace[0]}/{how.replace[1]}"
+    drafts += [model.EventDraft("lane_changed", "organizer", n, reason=why, payload={"after": a, MOVED: moved}) for n, a in changed.items()]
+    return drafts + _close_request(how.request, f"レーン {decl['name']} を足した")
 
 
 @dataclass(frozen=True)
@@ -652,8 +664,7 @@ def change_lanes(
     """
     quote = how.quote
     # ロックを取り、一覧を同期し、読み直す
-    _lock_and_sync(conn, pid, how.merge)
-    view, rows = lane.read_view(conn, pid)
+    view, rows = _locked_view(conn, pid, how.merge)
     # レーン・重複・変える値・リクエストを確かめ、after を置き換える
     _check_lanes(view, changes, quote)
     _check_change_request(view, request)
