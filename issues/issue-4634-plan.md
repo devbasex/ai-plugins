@@ -14,10 +14,14 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/progress/command.py` | `base_ref` が、リモート追跡ブランチを読めればそれを先に使い、読めないときだけ手元のブランチを使う（決定 1・2） |
-| `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | 再開の判定で `--base` を同じベースブランチかで比べる。引数を比べるだけでは判定できないときに限り、取得を比べる前へ移す。`ArgsMatch`・`_compare_args`・`_fetch_if_spelling`・`_accepted_args` を新設し、`_reused`・`_reverify`・`_resume_mismatch`・`_fetch_both`・`_open`・`_Fetched` を変える（決定 3） |
+| `plugins/ndf/src/ndf/progress/command.py` | `base_ref` が、リモート追跡ブランチを読めればそれを先に使い、読めないときだけ手元のブランチを使う（決定 1・2）。差分に渡す完全な名前の参照と、`--base` に渡す短い表記を `BaseRef` の組で返し、`_sprint_range` は完全な名前を使う |
+| `plugins/ndf/src/ndf/progress/refactor_values.py` | `_default_launch` が、`BaseRef` の完全な名前を台本の起点に、短い表記を `--base` に渡す |
+| `plugins/ndf/src/ndf/core/route/launch_scripts.py` | `refactor_launch` が、台本の起点と `--base` の値を別の引数で受ける |
+| `plugins/ndf/src/ndf/core/converge/worktree.py` | `fetch_base` の中の、`--base` の値からブランチ名を求める規則を `base_branch` に切り出す（振る舞いは変えない） |
+| `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | 再開の判定で `--base` を同じベースブランチかで比べる。引数を比べるだけでは判定できないときに限り、取得を比べる前へ移す。`ArgsMatch`・`_compare_args`・`_fetch_if_spelling`・`_accepted_args` を新設し、`_reused`・`_reverify`・`_resume_mismatch`・`_open` を変える（決定 3） |
 | `plugins/ndf/tests/progress/test_command.py` | 起点を求める関数のテストを、新しいテストのファイルへ移す（下の準備の理由） |
 | `plugins/ndf/tests/progress/test_invoke_refactor.py` | 既定の起動が `--base` と `--scope` に渡す値を、受け入れ条件 1〜5・7 で確かめる |
+| `plugins/ndf/tests/route/test_templates.py` | 台本の `git diff` が完全な名前の参照を使い、同じ短い名前のタグに取り違えないことを確かめる |
 | `plugins/ndf/tests/domains/crossrefactor/test_drive.py` | 再開の判定と取得の順序を、受け入れ条件 4〜6 で確かめる |
 | `plugins/ndf/src/ndf/domains/crossrefactor/drive_types.py`（新設） | 準備のリファクタリングで、`drive.py` の実行の設定と状態のデータクラスを移す先 |
 | `plugins/ndf/tests/progress/test_command_base_ref.py`（新設） | 起点を求める関数のテストを、`test_command.py` から移して決定 1 の期待値へ書き直す先 |
@@ -39,10 +43,13 @@
 
 - **対象ファイル:**
   - `plugins/ndf/src/ndf/progress/command.py`
+  - `plugins/ndf/src/ndf/progress/refactor_values.py`
+  - `plugins/ndf/src/ndf/core/route/launch_scripts.py`
   - `plugins/ndf/tests/progress/test_command.py`
   - `plugins/ndf/tests/progress/test_command_base_ref.py`（新設）
   - `plugins/ndf/tests/progress/test_invoke_refactor.py`
-- **変更内容:** `base_ref` を決定 1・2 のとおり変える。`test_command.py` は今ちょうど 1,000 行で、期待値の書き直しで上限を超える。そのため、`base_ref` のテスト（今の `test_base_ref_*` の 9 か所の参照を含むテスト）を `test_command_base_ref.py` へ移してから書き直す。足す理由: 上の行数の上限。`test_invoke_refactor.py` に、設計書のテスト設計の受け入れ条件 1・2・3・4・5・7 の行のテストを足す
+  - `plugins/ndf/tests/route/test_templates.py`
+- **変更内容:** `base_ref` を決定 1・2 のとおり変え、詳細設計書の「起点を求める関数」のとおり `BaseRef` の組で返す。`_sprint_range` と `refactor_values._default_launch` は、差分には完全な名前、`--base` には短い表記を使い分ける。`refactor_launch` は 2 つを別の引数で受ける。`test_command.py` は今ちょうど 1,000 行で、期待値の書き直しで上限を超える。そのため、`base_ref` のテスト（今の `test_base_ref_*` の 9 か所の参照を含むテスト）を `test_command_base_ref.py` へ移してから書き直す。足す理由: 上の行数の上限。`test_invoke_refactor.py` に、設計書のテスト設計の受け入れ条件 1・2・3・4・5・7 の行のテストを足す。`test_templates.py` に、`origin/main` という名前のタグとリモート追跡ブランチ `origin/main` が別のコミットを指すとき、差分の起点がリモート追跡ブランチになるテストを足す
 - **満たす受け入れ条件:** 1・2・3・4・5・7
 - **進め方:**
   1. 条件 1 のテスト（手元の `main` が古いリポジトリで `--scope` にベースブランチの側のファイルが入る）を先に書き、落ちることを確かめる
@@ -54,8 +61,9 @@
 
 - **対象ファイル:**
   - `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`
+  - `plugins/ndf/src/ndf/core/converge/worktree.py`
   - `plugins/ndf/tests/domains/crossrefactor/test_drive.py`
-- **変更内容:** 詳細設計書の「再開の判定」のとおり、`ArgsMatch` と 3 つの関数を新設する。`_reused`・`_reverify`・`_resume_mismatch`・`_fetch_both`・`_open`・`_Fetched` を変える。設計書のテスト設計の次の行のテストを足す
+- **変更内容:** 詳細設計書の「再開の判定」のとおり、`ArgsMatch` と 3 つの関数を新設し、`worktree.fetch_base` の規則を `base_branch` に切り出す。`_reused`・`_reverify`・`_resume_mismatch`・`_open` を変える。設計書のテスト設計の次の行のテストを足す
   - 4・5（版上げの前の記録）
   - 4・5（取得の順序）
   - 4・5（ブランチでない表記の切り替え）
