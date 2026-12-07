@@ -2,12 +2,13 @@
 
 `check` は、作業場所の `issues/` の走査（`issues_scan`）と GitHub の Issue の開閉を読み、`issues_decide` へ渡して、閉じた Issue の
 文書と旧い形のファイルを知らせる。何も書き換えない。開閉を読めなかったときは読めなかったことを知らせ、文書が残っていないとは言わない。
-`migrate` は `issues_migrate` にある。
+`migrate` は `issues_migrate` に、人に聞く一覧の `propose` と回答の `answer` は `issues_ask` にある。
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
@@ -18,9 +19,11 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
-from ndf.domains.records import issues_decide
+from ndf.core import places
+from ndf.domains.records import issues_ask, issues_decide
 from ndf.domains.records.issues_migrate import migrate
 from ndf.domains.records.issues_scan import TOOL, ScanError, scan
+from ndf.progress import store
 
 
 def issue_states(hub: GitHub, numbers: Iterable[int]) -> tuple[dict[int, bool], frozenset[int]]:
@@ -134,8 +137,76 @@ def _check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return check([r.resolve() for r in args.root] if args.root else [root], repo_hub)
 
 
+def _path_pairs(values: Iterable[str], flag: str) -> dict[str, str]:
+    """`<元のパス>=<値>` の並びを辞書にする。`=` が無ければ `AskError`（invalid）。"""
+    out: dict[str, str] = {}
+    for v in values:
+        path, sep, value = v.partition("=")
+        if not sep or not path or not value:
+            raise issues_ask.AskError("invalid", f"{flag} は <元のパス>=<値> の形で渡す: {v!r}")
+        out[path] = value
+    return out
+
+
+def _with_store(root: Path, work: Callable[[store.Store], dict[str, Any]]) -> dict[str, Any]:
+    """進捗の保存先（`NDF_PROGRESS_DB`、無ければチェックアウトの SQLite）を開いて `work` を打つ。"""
+    state = places.prepare(places.STATE, root)
+    with store.open_existing(store.default_url(state), state) as st:
+        return work(st)
+
+
+def _propose_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    where = (args.root or root).resolve()
+    try:
+        dest, ver = _path_pairs(args.destination, "--destination"), _path_pairs(args.destination_version, "--destination-version")
+    except issues_ask.AskError as exc:
+        return result.stopped(TOOL, exc.kind, exc.detail)
+    req = issues_ask.Proposal(args.operation, args.path, dest, ver, args.machine, os.environ.get("NDF_MACHINE_ID"))
+    return _with_store(where, lambda st: issues_ask.propose_list(st, where, req, hub=lambda repo: GitHub(repo, github.client())))
+
+
+def _answer_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    main = places.main_dir(root)
+    reply = issues_ask.Reply(args.list, args.sha256, args.value, args.by, args.via, args.answer_id)
+    env = os.environ.get("NDF_MACHINE_ID")
+    return _with_store(main, lambda st: issues_ask.answer(st, reply, machine_env=env, main_dir=main))
+
+
+def _add_ask_parsers(issues: Any) -> None:
+    """`issues propose`・`answer` の引数を登録する（#5300 の決定 5）。"""
+    p = issues.add_parser("propose")
+    p.add_argument("--operation", required=True, choices=issues_ask.OPERATIONS, help="一覧の操作（移行・設定の書き換え・片付け）")
+    p.add_argument("--root", type=Path, help="一覧を作る作業場所（既定は --cwd のリポジトリのルート）")
+    p.add_argument(cli.MACHINE, help="回答を記録し、完全に削除する契機にするスプリント（無ければ環境変数 NDF_MACHINE_ID）")
+    p.add_argument("--path", action="append", default=[], help="一覧に載せる元のパス（繰り返せる。片付けでは省けない）")
+    p.add_argument(
+        "--destination",
+        action="append",
+        default=[],
+        help="<元のパス>=<AI が確かめた中身を移した先>（片付け。確定仕様のパスか Issue・PR の URL）",
+    )
+    p.add_argument(
+        "--destination-version",
+        dest="destination_version",
+        action="append",
+        default=[],
+        help="<元のパス>=<確かめたときに読んだ、中身を移した先のバージョン>（片付け。commit:<SHA>,blob:<SHA> か body-sha256:<SHA-256>）",
+    )
+    p.set_defaults(handler=_propose_cmd)
+    a = issues.add_parser("answer")
+    a.add_argument("--list", required=True, help="一覧の識別子（propose の metrics.list）")
+    a.add_argument("--sha256", required=True, help="質問に添えた一覧のファイルの SHA-256（propose の metrics.sha256）")
+    a.add_argument("--value", required=True, choices=(issues_decide.APPROVED, issues_decide.REFUSED), help="人の回答")
+    a.add_argument("--by", required=True, help="回答者の名前（記録に残すだけで、人の回答かの判定には使わない）")
+    a.add_argument(
+        "--via", required=True, choices=issues_decide.VIAS, help="回答を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）"
+    )
+    a.add_argument("--answer-id", help="質問のリクエストの ID（--via lane のとき）")
+    a.set_defaults(handler=_answer_cmd)
+
+
 def add_parsers(sub: Any) -> None:
-    """`records issues check` の引数を登録する。"""
+    """`records issues check`・`migrate`・`propose`・`answer` の引数を登録する。"""
     issues = sub.add_parser("issues").add_subparsers(dest="action", required=True)
     c = issues.add_parser("check")
     c.add_argument(
@@ -150,3 +221,4 @@ def add_parsers(sub: Any) -> None:
     m.add_argument("--root", type=Path, help="移す作業場所（既定は --cwd のリポジトリのルート）")
     m.add_argument(cli.DRY_RUN, action="store_true", help="何も書かずに、移すファイルと残すファイルだけを返す")
     m.set_defaults(handler=_migrate_cmd)
+    _add_ask_parsers(issues)

@@ -274,3 +274,84 @@ def test_migrate_resume_starts_from_scratch_without_a_record() -> None:
 @pytest.mark.parametrize("stage", ["built", "branched", "indexed", "rolling_back"])
 def test_migrate_resume_stops_on_another_branch_at_the_same_commit(stage: str) -> None:
     assert decide.migrate_resume("bbb", "refs/heads/other", _record(stage)) == ("moved_branch",)
+
+
+# --- 人に聞く一覧と回答（Task 7。決定 5） ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["issues/5300/design.md", "issues/issue-5300-design.md", "issues/4061-4062/plan.md"])
+def test_candidate_condition_of_an_issue_document_always_looks_at_the_issue(path: str) -> None:
+    assert decide.candidate_condition(path) == "closed_with_destination"
+
+
+@pytest.mark.parametrize("path", ["issues/ai-dev-guideline/x.md", "issues/execution-plan-issue-1574.md", "issues/README.md"])
+def test_candidate_condition_without_an_issue_number_looks_only_at_the_destination(path: str) -> None:
+    assert decide.candidate_condition(path) == "destination_only"
+
+
+_KEY = ("o/r", "/w/a", "cleanup", "issues/7/memo.md", "ab" * 32)
+
+
+def test_refusal_key_matches_the_same_tuple_and_secret_only() -> None:
+    key = decide.refusal_key(b"s" * 32, *_KEY)
+    assert decide.refusal_found({key}, decide.refusal_key(b"s" * 32, *_KEY))
+    other_root = decide.refusal_key(b"s" * 32, "o/r", "/w/b", *_KEY[2:])
+    assert not decide.refusal_found({key}, other_root)  # 別の作業場所の同じファイルに当てない
+    assert not decide.refusal_found({key}, decide.refusal_key(b"s" * 32, *_KEY[:4], "cd" * 32))  # 中身が変われば聞き直す
+    assert not decide.refusal_found({key}, decide.refusal_key(b"t" * 32, *_KEY))  # 秘密の値が変われば聞き直す
+
+
+def test_refusal_key_does_not_show_the_path_and_cannot_be_rebuilt_without_the_secret() -> None:
+    key = decide.refusal_key(b"s" * 32, *_KEY)
+    assert "issues" not in key and "memo" not in key and "/w/a" not in key
+    assert key != decide.refusal_key(b"", *_KEY)
+
+
+def test_refusal_key_does_not_confuse_fields_that_share_a_separator() -> None:
+    a = decide.refusal_key(b"s", "o/r", "/w/a", "cleanup", "x\0y", "z")
+    b = decide.refusal_key(b"s", "o/r", "/w/a", "cleanup", "x", "y\0z")
+    assert a != b
+
+
+def _answer(
+    seq: int, value: str = "approved", *, via: str | None = "chat", answer_id: str | None = None, sha: str = "h", by: str = "u"
+) -> decide.Answer:
+    return decide.Answer(list_id="L", list_sha256=sha, value=value, by=by, via=via, answer_id=answer_id, seq=seq)
+
+
+def test_approval_is_the_latest_answer_with_a_route_for_the_same_list_file() -> None:
+    got = decide.latest_approval([_answer(1, via="lane", answer_id="q1")], "L", "h")
+    assert got is not None and got.seq == 1
+
+
+def test_approval_is_overturned_by_a_later_refusal() -> None:
+    assert decide.latest_approval([_answer(1), _answer(2, "refused")], "L", "h") is None
+
+
+def test_approval_needs_a_route_even_when_the_name_says_human() -> None:
+    assert decide.latest_approval([_answer(1, via=None, by="human")], "L", "h") is None
+    assert decide.latest_approval([_answer(1, via="human", by="human")], "L", "h") is None
+    assert decide.latest_approval([_answer(1, via="lane")], "L", "h") is None  # lane は質問のリクエストの ID が必要
+
+
+def test_approval_does_not_hold_after_the_list_file_was_rewritten() -> None:
+    assert decide.latest_approval([_answer(1, sha="h")], "L", "rewritten") is None
+
+
+def test_approval_ignores_answers_to_another_list() -> None:
+    other = decide.Answer(list_id="M", list_sha256="h", value="approved", by="u", via="chat", answer_id=None, seq=1)
+    assert decide.latest_approval([other], "L", "h") is None
+
+
+def test_resent_finds_the_same_answer_on_the_same_route() -> None:
+    first = _answer(1, via="lane", answer_id="q1")
+    assert decide.resent([first], _answer(0, via="lane", answer_id="q1")) == first
+    assert decide.resent([first], _answer(0, via="lane", answer_id="q2")) is None
+    assert decide.resent([first], _answer(0, "refused", via="lane", answer_id="q1")) is None
+
+
+def test_resent_original_approval_after_a_refusal_keeps_the_refusal_latest() -> None:
+    answers = [_answer(1), _answer(2, "refused")]
+    again = decide.resent(answers, _answer(0))
+    assert again is not None and again.seq == 1
+    assert decide.latest_approval(answers, "L", "h") is None

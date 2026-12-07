@@ -20,6 +20,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `backlog-journal` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/journal.json` | record | — | 棚卸し（M6） | kept | 内部（予告なく変えてよい） |
 | `backlog-rank` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/rank.json` | record | — | 棚卸し（M6） | replaced | 内部（予告なく変えてよい） |
 | `backlog-rejected` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/rejected.json` | record | — | 棚卸し（M6） | kept | 内部（予告なく変えてよい） |
+| `checkout-id` | `ndf-var` main:.ndf/var | `checkout-id` | record | — | 最初に必要とした処理（スプリントの作成。チェックアウトごとの無作為な識別。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
 | `close-release-state` | `ndf-closing` main:.ndf/closing | `pr<pr>-<key>.json` | record | — | スプリントを閉じる工程（records close-release。<pr> は記録の PR、<key> は値と単位の SHA-256 の先頭 12 桁） | run | 内部（予告なく変えてよい） |
 | `code-metrics` | `ndf` repo:.ndf | `code-metrics.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `design` | `issues` repo:issues | `issue-<n>-design.md` | document | 追跡 | 設計の工程 | archived | 内部（予告なく変えてよい） |
@@ -32,6 +33,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `instructions` | `ndf` repo:.ndf | `instructions.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `issue-items` | `ndf` repo:.ndf | `issue-items.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `issue-request` | `issue-request` env:.（NDF_ISSUE_REQUEST_FILE で差し替え） | `.` | exchange | — | 起票（M7） | kept | 公開 |
+| `issues-list` | `ndf-var` main:.ndf/var | `issues-lists/<id>.json` | record | — | ndf records issues propose（人に聞く一覧。<id> は一覧の識別子。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
+| `issues-refusal-key` | `ndf-var` main:.ndf/var | `issues-refusal.key` | record | — | ndf records issues answer（拒否のキーの秘密の値。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
 | `launch` | `ndf` repo:.ndf | `launch.json` | ndf_settings | 追跡 | 人（Skill launch-config の承認の後の反映か、手の編集。#1959） | kept | 内部（予告なく変えてよい） |
 | `launch-answers` | `state-root` state:. | `launch-answers.jsonl` | record | — | 承認の質問への回答（hook launch-answer。#1959。追記だけ・所有者だけが読める） | kept | 公開 |
 | `launch-approvals` | `state-root` state:. | `launch-approvals.jsonl` | record | — | 起動の承認と取り消し（#1959。追記だけ・所有者だけが読める） | kept | 内部（予告なく変えてよい） |

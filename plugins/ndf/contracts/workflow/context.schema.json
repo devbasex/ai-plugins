@@ -12,6 +12,7 @@
     "pace": {"anyOf": [{"$ref": "#/$defs/plain_pace"}, {"$ref": "#/$defs/mvv_pace"}], "description": "進め方。モード判定が書く"},
     "mvv_ref": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "スプリントが参照する承認済みプロジェクト MVV の sha256（.ndf/mvv.json の versions の最後）。ステートマシンの作成が書き、承認が無ければ null。MVV 判定の前の検査 2 が承認の記録と照らす"},
     "mvv_gate": {"$ref": "#/$defs/mvv_gate", "description": "承認ゲートの直前の MVV 判定の結果。判定のステップが書き、承認ゲートのステップが読む", "x-source": "ステートマシンの MVV 判定のステップ（設計は design-mvv、デプロイは release-mvv）の outputs"},
+    "checkout_id": {"type": "string", "pattern": "^[0-9a-f]{32}$", "minLength": 32, "maxLength": 32, "description": "スプリントを作ったチェックアウト（メインディレクトリ）の無作為な識別（.ndf/var/checkout-id）。ステートマシンの作成が書く。人に聞く一覧（ndf records issues propose）が、このチェックアウトのスプリントかを照らす（#5300 の決定 5）"},
     "worktree": {"type": "string", "pattern": "^/[^\\u0000]*$", "description": "作業場所の絶対パス。作業場所の用意が書く。git と作業へ渡す前にこの形で確かめる（3364-7）"},
     "branch": {"type": "string", "pattern": "^(?!.*\\.\\.)(?!.*//)[A-Za-z0-9_][A-Za-z0-9._/-]*(?<![./])$", "description": "スプリントのブランチ。作業場所の用意が書く。先頭の - と .. を断る形で確かめてから渡す（3364-7）"},
     "design_pr": {"type": "integer", "minimum": 1, "description": "設計の Pull Request の番号"},

@@ -40,7 +40,6 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
-from urllib.parse import urlsplit, urlunsplit
 
 import sqlalchemy as sa
 
@@ -74,30 +73,8 @@ def store_root_of(cwd: Path) -> Path:
     return places.prepare(places.STATE, cwd)
 
 
-def _without_userinfo(url: str) -> str:
-    """URL の userinfo（`user:token@`）を外す。トークンを DB へ残さず、トークンの入れ替えで識別を変えない。"""
-    parts = urlsplit(url)
-    if not parts.scheme or "@" not in parts.netloc:
-        # scp の形（git@host:o/r）と userinfo の無い URL はそのまま
-        return url
-    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
-
-
-def repo_id(cwd: Path) -> str:
-    """リポジトリの識別。リモート名のリモートの URL（userinfo を外す）、無ければ git の共通ディレクトリの親の絶対パス。
-
-    git の外と、主 worktree かリモート名を決められないときは `places.PlaceError`（パスへ代えるのはリモートが無いときだけ）。
-    """
-    git = Git(cwd)
-    try:
-        remote = git.remote()
-    except GitError as exc:
-        raise places.PlaceError("precondition", f"{cwd} のリポジトリの識別を求められない: {exc}") from None
-    try:
-        return _without_userinfo(git.remote_url(remote))
-    except GitError:
-        # リモートの無いリポジトリ。識別に使うだけで開かないので、`--separate-git-dir` やサブモジュールでも同じ求め方にする
-        return str(places.common_dir(cwd).parent)
+# リポジトリの識別は下の層（`core.places`）が持つ。呼び出し元（`command.repo_id`）は今の名前で読む（#5300）
+repo_id = places.repo_id
 
 
 # --- 工程の定義の条件（`when`）の語のうち、ステートマシンの外（git の差分と設定のファイル・スプリントの文脈）から求める語 ---
@@ -570,6 +547,8 @@ def _prepare_new(
     run_of = requirements_stage.context_run(machine_context(carry.current), a.carry) if carry else None
     context = {"issues": a.issues, "mode": a.mode, "pace": a.pace, "mvv_ref": mvv_ref(cwd), **_carried(a, snap, disables, carry, repo)}
     context.update({**docs, "run": run_of or requirements_stage.run_mark(model.machine_id("sprint", repo, a.name))})
+    # チェックアウトの識別。人に聞く一覧（`ndf records issues propose`）が、このチェックアウトのスプリントかを照らす（#5300 の決定 5）
+    context[places.CONTEXT_CHECKOUT] = places.checkout_id(cwd)
     errs = contracts.schema_errors(context, definition.CONTEXT)
     if errs:
         raise definition.WorkflowDefError([f"スプリントの文脈: {e}" for e in errs])

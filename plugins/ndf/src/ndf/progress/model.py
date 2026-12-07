@@ -23,6 +23,8 @@ SCHEMA = "workflow/progress.schema.json"
 NEW = "new"
 # ステートマシンの識別子に入れるリポジトリの短いキーの長さ（sha256 の 16 進の桁数）
 REPO_KEY_LENGTH = 12
+# リポジトリごとの記録の階層と、その名前（リポジトリに 1 つ。#5300 の決定 5）
+REPO_LEVEL, REPO_ISSUES = "repo", "issues"
 # ステートマシンのワークフロー（耐久ワークフロー）が事象を書くときの書き手（progress.json の actors のキー）
 WORKFLOW_ACTOR = "workflow"
 # スプリントの文脈のスキーマ
@@ -365,6 +367,13 @@ def machine_id(level: str, repo: str, name: str) -> str:
     """ステートマシンの識別子 `<階層>:<リポジトリの短いキー>:<名前>`。同じ 3 つの値から常に同じ文字列（決定 15）。"""
     key = hashlib.sha256(repo.encode()).hexdigest()[:REPO_KEY_LENGTH]
     return f"{level}:{key}:{name}"
+
+
+def repo_machine_id(repo: str) -> str:
+    """リポジトリごとの記録（階層 `repo`）のステートマシンの識別子。リポジトリに 1 つで、工程も状態も持たない（#5300 の決定 5）。
+
+    人に聞く一覧の拒否（`issues_refused`）と完全な削除の写し（`issues_purged`）を、スプリントをまたいで読めるように置く。"""
+    return machine_id(REPO_LEVEL, repo, REPO_ISSUES)
 
 
 def resulting_state(level: str, draft: EventDraft) -> Optional[str]:

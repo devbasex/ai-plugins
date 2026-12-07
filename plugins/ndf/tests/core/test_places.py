@@ -704,3 +704,8 @@ def test_an_unreadable_identity_stops_as_a_precondition_with_its_message(tmp_pat
     # 元の例外の kind と paths は引き継がず、元の例外は連鎖に出さない
     assert stopped.paths == ()
     assert stopped.__cause__ is None and stopped.__suppress_context__
+
+
+@pytest.mark.parametrize("url", ["git@example.invalid:o/r.git", "https://example.invalid/o/r.git", "/srv/o/r"])
+def test_without_userinfo_keeps_urls_without_credentials(url):
+    assert places._without_userinfo(url) == url

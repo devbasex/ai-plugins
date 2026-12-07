@@ -8,9 +8,12 @@
 from __future__ import annotations
 
 import fnmatch
+import hashlib
+import hmac
+import json
 import sys
 from collections import Counter, deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from re import _constants as sre  # noqa: PLC2701  # 標準の正規表現の構文木を読む（glob と旧い形の規則を同じ定義から組む）
 from re import _parser as sre_parser  # noqa: PLC2701
 from dataclasses import dataclass, field
@@ -437,3 +440,75 @@ def migrate_resume(branch: str, ref: str, record: Optional[MigrateRecord]) -> tu
     if branch == record.commit:
         return ("worktree",) if record.stage == INDEXED else ("index", "worktree")
     return ("moved_branch",)
+
+
+# --- 人に聞く一覧と回答（#5300 の決定 5「人に聞くこと」「回答の記録と、拒否の扱い」） ---------------------------
+
+# 片付けの行の候補の条件。Issue の番号を持つ文書は開閉と中身を移した先を、持たない文書は中身を移した先だけを確かめる
+CLOSED_WITH_DESTINATION, DESTINATION_ONLY = "closed_with_destination", "destination_only"
+# 回答の値と、人の回答と数える経路（`ndf progress recover` の `--via` と同じ。`lane` は質問のリクエストの ID が必要）
+APPROVED, REFUSED = "approved", "refused"
+VIAS, LANE = ("chat", "lane"), "lane"
+
+
+@dataclass(frozen=True)
+class Answer:
+    """一覧への 1 つの回答（事象 `issues_answered`）。`list_sha256` は質問に添えた一覧のファイルの SHA-256、`seq` は事象の番号。"""
+
+    list_id: str
+    list_sha256: str
+    value: str
+    by: str
+    via: Optional[str]
+    answer_id: Optional[str]
+    seq: int
+
+
+def candidate_condition(path: str) -> str:
+    """片付けの行の候補の条件をパスだけから決める。呼び手の指定は受けない。
+
+    Issue の番号を持つパス（新しい形の Issue のディレクトリの中か、旧い形の `issue-<番号>-…`）は、作業中の Issue の文書が
+    開いたまま退避されないよう必ず `closed_with_destination`。番号を持たないときだけ `destination_only`。"""
+    if issue_docs.dir_numbers(path) or issue_docs.legacy_parts(path) is not None:
+        return CLOSED_WITH_DESTINATION
+    return DESTINATION_ONLY
+
+
+def refusal_key(secret: bytes, repo: str, root: str, operation: str, path: str, sha256: str) -> str:
+    """拒否のキー。組（リポジトリ・作業場所・操作・パス・SHA-256）を決まった順に並べた文字列の HMAC-SHA256。
+
+    進捗の保存先には組でなくこの値だけを書く。秘密の値を持たない人は、パスと本文の候補から同じ値を作れない。
+    区切りの字を含む値で組が入れ替わって見えないよう、JSON の配列として並べる。"""
+    message = json.dumps([repo, root, operation, path, sha256], ensure_ascii=False, separators=(",", ":"))
+    return hmac.new(secret, message.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def refusal_found(refusals: Collection[str], key: str) -> bool:
+    """今見つけたファイルの拒否のキーが、記録した拒否にあるか。"""
+    return key in refusals
+
+
+def _has_route(a: Answer) -> bool:
+    """利用者が実際に回答した経路で記録した回答か。`by` は名前で、判定に使わない。"""
+    return a.via in VIAS and (a.via != LANE or bool(a.answer_id))
+
+
+def latest_approval(answers: Sequence[Answer], list_id: str, list_sha256: str) -> Optional[Answer]:
+    """一覧への、経路を持ち SHA-256 が一覧のファイルから求め直した値と合う回答のうち最新。最新が拒否なら None。
+
+    質問の後に一覧のファイルが書き換えられたら、記録の値は人が見た値のままなので合わず、承認にならない。"""
+    mine = [a for a in answers if a.list_id == list_id and a.list_sha256 == list_sha256 and _has_route(a)]
+    if not mine:
+        return None
+    latest = max(mine, key=lambda a: a.seq)
+    return latest if latest.value == APPROVED else None
+
+
+def resent(answers: Sequence[Answer], new: Answer) -> Optional[Answer]:
+    """同じ一覧に同じ回答と同じ経路（`via`・`answer_id`）の事象が既にあれば、それ（最初のもの）。再送なら記録を足さない。
+
+    承認の後に拒否を記録してから元の承認が再送されても、書き足さないので拒否が最新のまま残る。"""
+    for a in sorted(answers, key=lambda a: a.seq):
+        if (a.list_id, a.value, a.via, a.answer_id) == (new.list_id, new.value, new.via, new.answer_id):
+            return a
+    return None
