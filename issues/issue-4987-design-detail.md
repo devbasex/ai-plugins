@@ -105,10 +105,10 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 1. 結果のファイルがある
 2. `git rev-parse HEAD` で今の HEAD を読める
 3. 起点の SHA を `refs/remotes/<remote>/<base>`、無ければ `refs/heads/<base>` から読める（`start_point.resolve` と同じ順）
-4. `git status --porcelain` が空である
+4. `git status --porcelain --untracked-files=all` が成功し、出力が空である
 5. 結果のファイルに、`"checked": {"head": "<HEAD>", "base": "<起点>"}` の字面がそのまま含まれる
 
-4 を足すのは、設計の検査が追跡していないファイルと未コミットの中身も読むためである（`design_check.from_base` の `ls-files --others` と `_tree_text`）。HEAD と起点が同じでも、作業場所の中身が違えば検査の入力は違う。5 を字面の一致にするのは、`probe` が NDF の CLI も `jq` も起動しない約束を守るためである。結果の JSON は `json.dumps` の既定の区切り（`", "` と `": "`）で書かれ、`checked` のキーは `head`・`base` の順に固定するので、字面が一意に決まる。
+4 を足すのは、設計の検査が追跡していないファイルと未コミットの中身も読むためである（`design_check.from_base` の `ls-files --others --exclude-standard` と `_tree_text`）。HEAD と起点が同じでも、作業場所の中身が違えば検査の入力は違う。`--untracked-files=all` を明示するのは、利用者が `status.showUntrackedFiles=no` を設定していると、引数なしの `git status --porcelain` が未追跡のファイルを出さないためである。そのままでは、新しい設計文書を作った後も前回の検査の結果が使い回され、その文書の検査が飛ばされる。`--untracked-files=all` は設定より優先され、`.gitignore` で除いたファイルを出さない点は `from_base` の `--exclude-standard` と同じである。2・3・4 の Git のコマンドが失敗したときも、前回の結果を使わずに終了コード 1 で検査を打たせる。5 を字面の一致にするのは、`probe` が NDF の CLI も `jq` も起動しない約束を守るためである。結果の JSON は `json.dumps` の既定の区切り（`", "` と `": "`）で書かれ、`checked` のキーは `head`・`base` の順に固定するので、字面が一意に決まる。
 
 - `checked_at`
   - 副作用: `git rev-parse`（起点の解き方は `start_point.resolve` を呼ぶ。取得はしない）
@@ -122,6 +122,7 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 | `checked_at` | 起点を解けない | リモートの設定の誤り | `start_point.StartPointError` | `DesignCheckError` に包んで呼び手へ返す（`from_base` と同じ扱い） | `precondition` の結果 | 設定を直して打ち直す |
 | `checked_at` | HEAD を読めない | 作業場所が壊れている | `git.GitError` | `DesignCheckError` に包んで呼び手へ返す | `precondition` の結果 | 打ち直してよい |
 | `probe` | 結果のファイルが無い・字面が無い・変更がある | 初回・前回が落ちた・コミットが変わった | スクリプトの各確かめ | 終了コード 1 で検査を打たせる | 無し | — |
+| `probe` | `git rev-parse`・`git status` が失敗する | 作業場所が壊れている・ロック | 終了コード | 前回の結果を使わず、終了コード 1 で検査を打たせる | 無し | — |
 
 ### 単体テストの観点
 
@@ -129,7 +130,7 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 | --- | --- | --- | --- |
 | `checked_at` | HEAD と起点の SHA を返す | リモート追跡ブランチが無く手元の参照だけがあるとき、手元の SHA | 起点を解けないと `DesignCheckError` |
 | `_design_check` | ok の結果に `outputs.checked` がある | ファイルを渡した検査（`--base` なし）には `checked` が無い | `check_failed` の結果に `checked` が無い |
-| `probe` | 前回 ok・HEAD と起点が同じ・変更なしで終了コード 0 | 未追跡のファイルが 1 つあるだけで終了コード 1 | 結果のファイルが無い・前回 `check_failed`・HEAD が進んだ・起点が進んだときに終了コード 1（2 にならない） |
+| `probe` | 前回 ok・HEAD と起点が同じ・変更なしで終了コード 0 | 未追跡のファイルが 1 つあるだけで終了コード 1。`status.showUntrackedFiles=no` を設定した作業場所でも同じく 1 | 結果のファイルが無い・前回 `check_failed`・HEAD が進んだ・起点が進んだときに終了コード 1（2 にならない） |
 
 ## 作業 `fix-push` への設計 PR のブランチの受け渡し
 
