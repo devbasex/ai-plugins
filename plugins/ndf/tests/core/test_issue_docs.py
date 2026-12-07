@@ -95,10 +95,11 @@ def test_origin_issues_ignores_other_repositories_and_other_forms(line: str) -> 
 
 
 # 新しい形（`issues/<番号の並び>/<種類>`）のパス（#5300 の詳細設計の「issue_docs」）
+# 例のパスは追跡している文書と重ならない番号と名前にする。重なると文書への依存と見なされる（scripts/tests/test_docs_decl.py）
 
 
 def test_dir_name_sorts_and_dedupes_the_numbers() -> None:
-    assert issue_docs.dir_name([4062, 4061, 4064]) == "4061-4062-4064"
+    assert issue_docs.dir_name([9062, 9061, 9064]) == "9061-9062-9064"
     assert issue_docs.dir_name([7, 7]) == "7"
 
 
@@ -111,7 +112,7 @@ def test_dir_name_refuses_empty_or_non_positive_numbers(numbers: list[int]) -> N
 @pytest.mark.parametrize(
     ("numbers", "kind", "path"),
     [
-        ([5300], "design.md", "issues/5300/design.md"),
+        ([9300], "design.md", "issues/9300/design.md"),
         ([8, 7], "design-cli.md", "issues/7-8/design-cli.md"),
         ([7], "plan.units.json", "issues/7/plan.units.json"),
     ],
@@ -129,8 +130,8 @@ def test_doc_path_refuses_a_kind_with_a_slash_or_no_number(numbers: list[int], k
 @pytest.mark.parametrize(
     ("name", "numbers"),
     [
-        ("5300", {5300}),
-        ("4061-4062-4064", {4061, 4062, 4064}),
+        ("9300", {9300}),
+        ("9061-9062-9064", {9061, 9062, 9064}),
         ("ai-dev-guideline", set()),
         ("old", set()),
         ("0", set()),
@@ -150,7 +151,7 @@ def test_issue_dir_numbers_reads_only_a_number_sequence(name: str, numbers: set[
         ("issues/7-8/design.md", {7, 8}),
         ("issues/1234/design.md", {1234}),
         ("issues/ai-dev-guideline/x.md", set()),
-        ("issues/README.md", set()),
+        ("issues/index.md", set()),
         ("issues/old/x.md", set()),
         ("issues/7/sub/x.md", set()),
         ("docs/7/design.md", set()),
@@ -171,12 +172,12 @@ def test_dir_numbers_compares_numbers_not_prefixes() -> None:
 @pytest.mark.parametrize(
     ("path", "parts"),
     [
-        ("issues/issue-5300-design.md", ({5300}, "design.md")),
-        ("issues/issue-4061-4062-4064-requirements.md", ({4061, 4062, 4064}, "requirements.md")),
-        ("issues/issue-4879-design-detail-2.md", ({4879}, "design-detail-2.md")),
+        ("issues/issue-9300-design.md", ({9300}, "design.md")),
+        ("issues/issue-9061-9062-9064-requirements.md", ({9061, 9062, 9064}, "requirements.md")),
+        ("issues/issue-9879-design-detail-2.md", ({9879}, "design-detail-2.md")),
         ("issues/issue-7-plan.units.json", ({7}, "plan.units.json")),
-        ("issues/5300/design.md", None),
-        ("issues/README.md", None),
+        ("issues/9300/design.md", None),
+        ("issues/index.md", None),
         ("issues/sub/issue-7-plan.md", None),
         ("issues/issue-007-plan.md", None),
         ("issues/issue-7-plan.md\n", None),
@@ -190,14 +191,14 @@ def test_legacy_parts_splits_the_numbers_and_the_rest(path: str, parts: Optional
 @pytest.mark.parametrize(
     ("path", "new"),
     [
-        ("issues/issue-5300-design.md", "issues/5300/design.md"),
-        ("issues/issue-5300-design-detail.md", "issues/5300/design-detail.md"),
-        ("issues/issue-5300-requirements.md", "issues/5300/requirements.md"),
+        ("issues/issue-9300-design.md", "issues/9300/design.md"),
+        ("issues/issue-9300-design-detail.md", "issues/9300/design-detail.md"),
+        ("issues/issue-9300-requirements.md", "issues/9300/requirements.md"),
         ("issues/issue-7-8-plan.units.json", "issues/7-8/plan.units.json"),
-        ("issues/issue-159-telemetry.md", "issues/159/telemetry.md"),
-        ("issues/issue-4061-4062-4064-requirements.md", None),
-        ("issues/5300/design.md", None),
-        ("issues/README.md", None),
+        ("issues/issue-959-telemetry.md", "issues/959/telemetry.md"),
+        ("issues/issue-9061-9062-9064-requirements.md", None),
+        ("issues/9300/design.md", None),
+        ("issues/index.md", None),
     ],
 )
 def test_migrated_path_maps_the_legacy_name_to_the_new_shape(path: str, new: Optional[str]) -> None:
@@ -205,7 +206,7 @@ def test_migrated_path_maps_the_legacy_name_to_the_new_shape(path: str, new: Opt
 
 
 def test_migrated_path_keeps_the_numbers_and_the_rest_of_the_name() -> None:
-    path = "issues/issue-4062-4061-design-cli.md"
+    path = "issues/issue-9062-9061-design-cli.md"
     new = issue_docs.migrated_path(path)
     assert new is not None
     numbers, rest = issue_docs.legacy_parts(path) or (frozenset(), "")
@@ -216,10 +217,10 @@ def test_migrated_path_keeps_the_numbers_and_the_rest_of_the_name() -> None:
 @pytest.mark.parametrize(
     ("path", "current"),
     [
-        ("issues/issue-5300-requirements.md", "issues/5300/requirements.md"),
-        ("issues/5300/requirements.md", "issues/5300/requirements.md"),
+        ("issues/issue-9300-requirements.md", "issues/9300/requirements.md"),
+        ("issues/9300/requirements.md", "issues/9300/requirements.md"),
         ("issues/issue-7-8-requirements.md", "issues/issue-7-8-requirements.md"),
-        ("issues/README.md", "issues/README.md"),
+        ("issues/index.md", "issues/index.md"),
     ],
 )
 def test_current_path_maps_only_when_the_destination_is_known(path: str, current: str) -> None:
