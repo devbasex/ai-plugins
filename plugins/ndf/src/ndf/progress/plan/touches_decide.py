@@ -102,6 +102,8 @@ def counted_failures(failures: int, failed: bool, attempts: int) -> tuple[Option
 # 判定の材料（`design_pairs`。重なりを作った値の組）だけが変わったとき（#5298）とで分ける
 CLOSE_GROWN = "重なるファイルが増えた"
 CLOSE_REPAIRED = "重なるファイルは同じで、マージで解けるかの判定に使う値の組が変わった"
+# 差分だけの知らせを、一覧から外れた設計の重なりを含む知らせに置き換えるときの理由（#5298 の「一覧が変わったときの見直し」）
+CLOSE_RELISTED = "マージで解くファイルの一覧から外れた、設計の重なりを含めて知らせ直す"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -217,10 +219,13 @@ def _design_rule(held: Sequence[lane.Request]) -> Optional[str]:
 
 
 def _reopens(view: PlanView, overlap: Overlap, held: Sequence[lane.Request], current: Optional[lane.Request]) -> bool:
-    """`listed` で閉じた組を開き直すか（#5298 の「一覧が変わったときの見直し」）。開いている知らせが無く、設計の重なりを最後に
-    扱った知らせ（`_design_rule`）が `listed` で閉じ、今回の設計の重なりの材料に今の一覧で解けない組があれば真。
-    新しいファイルや新しい待ちの有無は見ない。"""
-    if current is not None or _design_rule(held) != rules.LISTED:
+    """`listed` で閉じた組を開き直すか（#5298 の「一覧が変わったときの見直し」）。開いている知らせが無いか差分だけの知らせで、
+    設計の重なりを最後に扱った知らせ（`_design_rule`）が `listed` で閉じ、今回の設計の重なりの材料に今の一覧で解けない組が
+    あれば真。新しいファイルや新しい待ちの有無は見ない。
+
+    開いている差分だけの知らせも対象にするのは、その知らせが後で `base_sync` で閉じても比べ直しのきっかけにならず、
+    一覧の変更を通り過ぎた観測の後では、設計の重なりを見直す機会が無くなるためである。"""
+    if (current is not None and _listed(current.body, "design_files")) or _design_rule(held) != rules.LISTED:
         return False
     return any(not rules.pair_solvable(view, p) for p in overlap.design_pairs)
 
@@ -236,6 +241,7 @@ def _overlap_notice(
     """組 1 つの（閉じるリクエストの（キー, 理由）, 開く知らせの中身）。増えたファイルも新しい待ちも無ければ書かない（I4）。
 
     ただし、`listed` で閉じた組の材料が今の一覧で解けなくなったときは、ほかの分岐より先に、設計の全表示値で開き直す。
+    差分だけの知らせが開いていれば、それを閉じて置き換える。
     開いている知らせの保存する組（`_kept_pairs`）が変わったときは、表示値が増えなくても作り直す（#5298）。
     """
     last = _listed(held[-1].body, "files") if held else set()
@@ -244,7 +250,7 @@ def _overlap_notice(
     waiting = _listed(current.body, "design_files") if current is not None else set()
     reason = CLOSE_GROWN
     if _reopens(view, overlap, held, current):
-        design = {p["label"] for p in overlap.design_pairs} | newly
+        design, reason = {p["label"] for p in overlap.design_pairs} | newly, CLOSE_RELISTED
     elif fresh or newly - (waiting if held else set()):
         design = waiting | newly
     elif current is not None and _kept_pairs(current, overlap, waiting) != _saved_pairs(current):
