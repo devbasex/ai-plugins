@@ -594,3 +594,23 @@ def test_direct_run_with_isolated_path_loads_sibling_modules(monkeypatch, tmp_pa
     finally:
         for name in [n for n in sys.modules if n == "ndf_cli" or n.startswith("ndf_cli.")]:
             sys.modules.pop(name)
+
+
+@pytest.mark.parametrize("pwd, shown", [("/work/gone", "/work/gone"), ("gone", "（不明）"), (None, "（不明）")])
+def test_5331_9_a_missing_cwd_stops_with_one_line_before_searching(ndf_cli, world, monkeypatch, capsys, pwd, shown):
+    # #5331 の受け入れ条件 9: 作業ディレクトリが消えていれば、導入を探さずに 1 行を出して 3 で止まる（トレースバックを出さない）
+    env = {k: v for k, v in world[4].items() if k != "PWD"}
+    if pwd is not None:
+        env["PWD"] = pwd
+
+    def gone():
+        raise FileNotFoundError(2, "No such file or directory")
+
+    def no_survey(*args, **kwargs):
+        raise AssertionError("作業ディレクトリが無いのに導入を探した")
+
+    monkeypatch.setattr(ndf_cli.launch.Path, "cwd", staticmethod(gone))
+    monkeypatch.setattr(ndf_cli.launch, "survey", no_survey)
+    assert ndf_cli.launch.main(["relay", "run"], env) == 3
+    err = capsys.readouterr().err.splitlines()
+    assert err == [f"ndf: 作業ディレクトリ {shown} が無い。在るディレクトリへ移ってから実行し直す"]
