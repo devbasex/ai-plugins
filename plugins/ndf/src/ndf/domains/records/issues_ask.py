@@ -441,10 +441,10 @@ def _save_list(st: store.Store, root: Path, req: Proposal, hub: Callable[[str], 
 
 
 def _purge_trigger(operation: str, machine_id: str, root: Path, main: Path) -> Optional[dict[str, Any]]:
-    """片付けの一覧の、完全に削除する契機のスプリント（その完了か中止で消す）と、一覧の作業場所の種類。ほかの操作は持たない。"""
+    """片付けの一覧の、完全に削除する契機のスプリント（その完了か中止で消す）と、一覧の作業場所が worktree か（偽ならメインディレクトリ）。ほかの操作は持たない。"""
     if operation != CLEANUP:
         return None
-    return {"machine_id": machine_id, "where": "main" if root == main else "worktree"}
+    return {"machine_id": machine_id, "in_worktree": root != main}
 
 
 def _proposed(list_id: str, sha: str, rows: Sequence[ListRow], *, resent: bool) -> dict[str, Any]:
