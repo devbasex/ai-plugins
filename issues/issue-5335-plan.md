@@ -15,7 +15,7 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py` | `GateStopped.__init__` が、記録を渡されたかにかかわらず、`status` に停止理由を入れた辞書を `record` に持つ（決定 1） |
-| `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | `_final` の先頭が、`status` が `passed` の記録のときだけ最終ゲートを飛ばし、それ以外（記録が無い・`status` が無い・停止理由）は回し直す（決定 2） |
+| `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | `_final` の先頭が、`status` が `passed` の記録のときだけ最終ゲートを飛ばし、それ以外（記録が無い・`status` が無い・停止理由）は回し直す。`_steps` は、最終ゲートの記録があれば、修正の担当だけの起動を確かめ、MVV を読まずに最終ゲートへ進む（決定 2） |
 | `plugins/ndf/tests/domains/crossrefactor/test_drive.py` | CI の経路の受け入れ条件 1・2・4・5・6・7 のテスト |
 | `plugins/ndf/tests/domains/crossrefactor/test_local_gate.py` | 手元のテストの経路の受け入れ条件 3・4 のテスト |
 
@@ -35,12 +35,13 @@
 ### Task 2: 最終ゲートを飛ばすのを `status` が `passed` の記録だけにする
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`
-- **変更内容:** `_final` の先頭を決定 2 のとおり変える。次の 3 つのテストを足す
+- **変更内容:** `_final` の先頭を決定 2 のとおり変える。`_steps` は、`final` の記録があれば、`_ready` で修正の担当だけを確かめ、`_read_mvv` を飛ばす（設計書の「どこを変えるか」の `drive.py` の行）。最終ゲートで使わない担当や MVV の準備に阻まれず、最終ゲートから続けるためである。次の 4 つのテストを足す
   - 条件 5: 状態ファイルに `"final": {}` を置いて実行し直す
+  - 条件 1: 最終ゲートが `base_conflict` で止まった後、提案の担当を起動できなくして実行し直しても、最終ゲートを回し直す
   - 条件 6: `status: passed` の記録では回し直さない
   - 条件 7: `ci_failed` の後に回し直す
-- **満たす受け入れ条件:** 5・6・7
-- **進め方:** 条件 5 のテストを先に書き、Task 1 の後でも `KeyError` で落ちることを確かめる → `_final` の先頭を直して通す → 整理
+- **満たす受け入れ条件:** 1・5・6・7
+- **進め方:** 条件 5 のテストを先に書き、Task 1 の後でも `KeyError` で落ちることを確かめる → `_final` の先頭を直して通す → 提案の担当を起動できなくした条件 1 のテストを書き、`_ready` で止まって落ちることを確かめる → `_steps` を直して通す → 整理
 
 ## レビューの単位
 
