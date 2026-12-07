@@ -32,7 +32,6 @@ import enum
 import functools
 import hashlib
 import os
-import stat
 import sys
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -463,8 +462,8 @@ def _link_back(place: _Names, kept: str, why: str) -> None:
     """退避先の `kept` を元の名前へ、上書きせずに原子的に移す（`_rename_noreplace`）。元の名前が埋まっていれば `FileExistsError`。
 
     元の名前は利用者が差し替えられるので、元の名前を見て退避側の名前を消す手順は使わない（PR 5371 の r4-1・r5-1・r6-3）。
-    原子的な移動を使えない環境では、リンクやコピーで戻さずに何も変えないで止まる。停止理由には、戻すことになった理由 `why`
-    と、退避ファイルの場所を載せる（r7-1〜r7-4・r8-2）。"""
+    移送を始める前に `_require_atomic_rename` で使えることを確かめているが、それでも使えなければ何も変えずに止まる。
+    停止理由には、戻すことになった理由 `why` と、退避ファイルの場所を載せる（r7-1〜r7-4・r8-2）。"""
     try:
         _rename_noreplace(place.stash, kept, place.main, place.name)
     except _NoAtomicRename:
@@ -473,35 +472,12 @@ def _link_back(place: _Names, kept: str, why: str) -> None:
         ) from None
 
 
-def _read_linked(wd: worker_paths.WorkDir, name: str) -> bytes:
-    """私有の退避先 `wd` の `name` を、元の名前とのハードリンクのまま読む（`trusted` の読み取りはリンク数 2 を拒むため）。
+def _detach_original(place: _Names) -> None:
+    """前のバージョンが残した、元の名前と退避ファイルが同じ inode の状態なら、元の名前を `_finish_stash` で外す。
 
-    リンクをたどらずに開き、呼んだ利用者が持つ通常のファイルだけを読む。ほかは `EntryUnsafe`。"""
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=wd.fd)
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid():
-            raise worker_paths.EntryUnsafe(name, "foreign")
-        with os.fdopen(fd, "rb", closefd=False) as f:
-            return f.read()
-    finally:
-        os.close(fd)
-
-
-def _detach_original(place: _Names, sha256: str) -> None:
-    """元の名前と退避ファイルが同じ inode なら、元の名前を `_finish_stash` で外す。
-
-    原子的な移動を使えない環境では、外した後に記録と違うと分かっても元の名前へ戻せない。そこで外す前に、2 つの名前が残った
-    まま内容を記録に照らし、違えば元の名前から外さずに止まる（利用者は元のパスで開き続けられる。PR 5371 の r8-1）。"""
-    if not _same_inode(_inode_of(place.main, place.name), _inode_of(place.stash, place.name)):
-        return
-    if _rename_call() is None and not _matches(_read_linked(place.stash, place.name), sha256):
-        raise MoveStopped(
-            place.path,
-            "記録した SHA-256 と内容が違う（要求の工程の完了の後に書き直された）。この環境では上書きしない名前の変更を使えないので、元の名前から外さない",
-            place.main.path / place.name,
-        )
-    _finish_stash(place)
+    今のバージョンは元の名前を 1 回の名前の変更で退避するので、この状態を作らない（PR 5371 の r9-5）。"""
+    if _same_inode(_inode_of(place.main, place.name), _inode_of(place.stash, place.name)):
+        _finish_stash(place)
 
 
 _RENAME_NOREPLACE = {"linux": ("renameat2", 1), "darwin": ("renameatx_np", 0x4)}  # RENAME_NOREPLACE・RENAME_EXCL
@@ -509,7 +485,7 @@ _RENAME_UNSUPPORTED = (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSU
 
 
 class _NoAtomicRename(Exception):
-    """OS かファイルシステムが上書きしない名前の変更を持たない。呼ぶ側が、消してよい名前の条件に沿って代わりの手順を選ぶ。"""
+    """OS かファイルシステムが上書きしない名前の変更を持たない。呼ぶ側は何も変えずに止まる。"""
 
 
 @functools.cache
@@ -520,7 +496,7 @@ def _rename_call() -> Optional[Callable[..., int]]:
         return None
     try:
         call = getattr(ctypes.CDLL(None, use_errno=True), known[0])
-    except (OSError, AttributeError):  # noqa: NDF401 ファイル: 古い libc は関数を持たないので、呼ぶ側の代わりの手順へ落とす
+    except (OSError, AttributeError):  # noqa: NDF401 ファイル: 古い libc は関数を持たないので、未対応として扱い移す前に止まる
         return None
     call.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
     call.restype = ctypes.c_int
@@ -544,6 +520,32 @@ def _rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.Wo
     raise OSError(code, os.strerror(code), new_name)
 
 
+PROBE = ".ndf-probe"  # 上書きしない名前の変更を試す仮のファイルの接尾辞（退避先の中だけに作り、すぐ消す）
+
+
+def _require_atomic_rename(place: _Names) -> None:
+    """退避先の中で、上書きしない名前の変更を実際に試す。使えなければ何も変えずに止まる（PR 5371 の r9-1）。
+
+    libc が関数を持っていても、ファイルシステムが未対応を返すことがある。元の名前を外した後で使えないと分かると、記録と違う
+    本文を元の名前へ戻せない。そこで元の名前に触れる前に、私有の退避先の中だけで試す（仮のファイルは前の回の残りも含めて消す）。"""
+    names = (place.name + PROBE, place.name + PROBE + ".renamed")
+    try:
+        _drop_probe(place.stash, names)
+        os.close(os.open(names[0], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=place.stash.fd))
+        _rename_noreplace(place.stash, names[0], place.stash, names[1])
+    except _NoAtomicRename:
+        raise MoveStopped(place.path, "この環境では上書きしない名前の変更を使えないので、移さない") from None
+    finally:
+        _drop_probe(place.stash, names)
+
+
+def _drop_probe(stash: worker_paths.WorkDir, names: tuple[str, ...]) -> None:
+    """私有の退避先 `stash` から、`_require_atomic_rename` の仮のファイル `names` を消す。無い名前は飛ばす。"""
+    for name in names:
+        if _inode_of(stash, name) is not None:
+            os.unlink(name, dir_fd=stash.fd)
+
+
 def _finish_stash(place: _Names) -> None:
     """元の名前と退避ファイルが同じ inode を指す状態から、元の名前を `.unlinking` 経由で安全に外す。"""
     os.rename(place.name, place.name + UNLINKING, src_dir_fd=place.main.fd, dst_dir_fd=place.stash.fd)
@@ -551,30 +553,31 @@ def _finish_stash(place: _Names) -> None:
 
 
 def _stash_original(place: _Place) -> None:
-    """順 1: 元のファイルを、記録のときと同じ検査（`trusted`）に通してから退避先へ名前ごと移す（既に退避ファイルがあれば失敗する方法で）。"""
+    """順 1: 元のファイルを、記録のときと同じ検査（`trusted`）に通してから、退避先へ 1 回の名前の変更で移す（既に退避ファイルが
+    あれば `FileExistsError`）。
+
+    元の名前と退避ファイルを同じファイルが指す状態を作らない。読んだ後に元の名前が別のファイルへ替わっていれば、移したのはその
+    ファイルであり、順 2 で SHA-256 が記録と合わずに元の名前へ戻す（PR 5371 の r9-5）。"""
     if worker_paths.read_bytes(place.main, place.name, trusted=True) is None:
         raise MoveStopped(place.path, "メインディレクトリに元のファイルが無い")
     try:
-        os.link(place.name, place.name, src_dir_fd=place.main.fd, dst_dir_fd=place.stash.fd, follow_symlinks=False)
+        _rename_noreplace(place.main, place.name, place.stash, place.name)
     except FileNotFoundError:
         raise MoveStopped(place.path, "メインディレクトリに元のファイルが無い") from None
-    _detach_original(place, place.sha256)
+    except _NoAtomicRename:
+        raise MoveStopped(place.path, "この環境では上書きしない名前の変更を使えないので、移さない") from None
     _record_move(place, MoveStep.STASHED)
 
 
 def _unstash(place: _Names, why: str) -> NoReturn:
     """退避ファイルを元の名前へ上書きせずに戻して止まる（順 3）。元の名前が埋まっていれば退避先に残す。
 
-    元の名前を外す途中（`.unlinking` か元の名前が退避ファイルと同じ inode）で止まった状態からも戻す。"""
+    前のバージョンが元の名前を外す途中（`.unlinking` か元の名前が退避ファイルと同じ inode）で止まった状態からも戻す。"""
     unlinking = place.name + UNLINKING
     if _same_inode(_inode_of(place.stash, unlinking), _inode_of(place.stash, place.name)):
         os.unlink(unlinking, dir_fd=place.stash.fd)
-    if _same_inode(_inode_of(place.main, place.name), _inode_of(place.stash, place.name)):
-        if _rename_call() is None:
-            # 原子的に戻せない環境では、元の名前から外さずに止まる（元のパスで開ける。PR 5371 の r8-1）
-            raise MoveStopped(place.path, f"{why}。元の名前に残した", place.main.path / place.name)
-        # 元の名前を利用者が差し替えられる間は退避側の名前を消さない。元の名前を私有の退避先へ外してから原子的に戻す（PR 5371 の r5-1）
-        _finish_stash(place)
+    # 元の名前を利用者が差し替えられる間は退避側の名前を消さない。元の名前を私有の退避先へ外してから原子的に戻す（PR 5371 の r5-1）
+    _detach_original(place)
     try:
         _link_back(place, place.name, why)
     except FileExistsError:
@@ -723,8 +726,9 @@ def _run_from(place: _Place, step: int) -> None:
 
 def _continue_move(place: _Place, last: Optional[MoveStep], moved_to: Optional[str]) -> None:
     """退避の途中の状態を片付け、`resume_step` の順から進める。「書いた」からの再開は `_written_resume` で決め直す。"""
+    _require_atomic_rename(place)
     _settle_unlinking(place)
-    _detach_original(place, place.sha256)
+    _detach_original(place)
     stashed = _inode_of(place.stash, place.name) is not None
     if last is MoveStep.WRITTEN:
         last = _written_resume(place, moved_to, stashed)
@@ -780,95 +784,65 @@ def _adopt_legacy_stash(main_dir: Path, path: str, sha256: str, legacy_stash: st
 def _adopt_from(main_dir: Path, path: str, sha256: str, stash_name: str, old_main: worker_paths.WorkDir, old: worker_paths.WorkDir) -> None:
     """開いた旧い退避先 `old` の退避ファイルを確かめ、新しい形の退避先へ移す（`_adopt_legacy_stash`）。
 
-    途中の状態の片付けは今の形の移送（`_continue_move`）と同じ処理を同じ順で使う（PR 5371 の r3-3）。`.unlinking` は
-    `_settle_unlinking` で照らして片付ける。元の名前が退避ファイルと同じ inode なら `_finish_stash` で外し、移した後に inode を
-    照らし直す（別のファイルに替わっていれば元の名前へ上書きせずに戻して止まる。r3-1）。元の名前が別のファイルなら、上書きも
-    削除もせずにその場所を知らせて止まる。退避ファイルはリンク数が 1 になってから記録した SHA-256 に照らし（リンク数が 2 の
-    ファイルは `trusted` で読まない）、合わなければ `_unstash` で空いた元の名前へ上書きせずに戻して止まる。元の名前で開ける
-    状態に戻してから止まるので、記録の後に書き足した要求仕様書を退避先に置いたままにしない（r3-2）。"""
+    まず旧い退避先の中で上書きしない名前の変更を試し、使えなければ何も変えずに止まる（PR 5371 の r9-1）。途中の状態の片付けは
+    今の形の移送（`_continue_move`）と同じ処理を同じ順で使う（r3-3）。`.unlinking` は `_settle_unlinking` で照らして片付ける。
+    元の名前が退避ファイルと同じ inode なら `_finish_stash` で外し、移した後に inode を照らし直す（別のファイルに替わっていれば
+    元の名前へ上書きせずに戻して止まる。r3-1）。元の名前が別のファイルなら、上書きも削除もせずにその場所を知らせて止まる。
+    退避ファイルはリンク数が 1 になってから記録した SHA-256 に照らし、合わなければ `_unstash` で空いた元の名前へ上書きせずに
+    戻して止まる（r3-2）。合えば新しい形の退避先を開いて（無ければ作って）、1 回の名前の変更で移す（r5-2）。"""
     names = _LegacyNames(path, old_main, old, PurePosixPath(path).name)
+    _require_atomic_rename(names)
     _settle_unlinking(names)
-    stashed = _inode_of(old, names.name)
-    if stashed is None:
+    if _inode_of(old, names.name) is None:
         return
     original = _inode_of(old_main, names.name)
-    if _same_inode(original, stashed):
-        _detach_original(names, sha256)
+    if _same_inode(original, _inode_of(old, names.name)):
+        _detach_original(names)
     elif original is not None:
         raise MoveStopped(path, "移行の前のバージョンの退避ファイルと別のファイルが元の名前にある", old_main.path / names.name)
+    if not _matches(_read_held(old, names.name), sha256):
+        _unstash(names, "移行の前のバージョンの退避ファイルが記録した SHA-256 と違う")
     new = PurePosixPath(issue_docs.current_path(path))
     with contextlib.ExitStack() as stack:
-        # 新しい形の親と退避先は 1 回だけ開き、中断の戻しと引き継ぎで同じ記述子を使う（PR 5371 の r7-5）。無ければまだ作らない
-        main, stash = _open_new_stash_or_stop(names, lambda: _new_stash(stack, main_dir / new.parent, stash_name, None, create=False))
-        _undo_relink(stash, new.name, old, names.name)
-        if not _matches(_read_held(old, names.name), sha256):
-            _unstash(names, "移行の前のバージョンの退避ファイルが記録した SHA-256 と違う")
-        if stash is None:
-            main, stash = _open_new_stash_or_stop(names, lambda: _new_stash(stack, main_dir / new.parent, stash_name, main, create=True))
-        assert stash is not None
+        stash = _open_new_stash_or_stop(names, lambda: _new_stash(stack, main_dir / new.parent, stash_name))
         _relink(path, old, names.name, stash, new.name)
 
 
-_Opened = tuple[Optional[worker_paths.WorkDir], Optional[worker_paths.WorkDir]]
-
-
-def _open_new_stash_or_stop(names: _Names, open_new: Callable[[], _Opened]) -> _Opened:
-    """新しい退避先を開く。安全に使えなければ、旧い退避ファイルを動かさずに、その場所を知らせて止まる（PR 5371 の r8-3）。"""
+def _open_new_stash_or_stop(names: _Names, open_new: Callable[[], worker_paths.WorkDir]) -> worker_paths.WorkDir:
+    """新しい退避先を開く。安全に使えないか開けなければ、旧い退避ファイルを動かさずに、その場所を知らせて止まる（PR 5371 の r8-3・r9-6）。"""
     try:
         return open_new()
-    except worker_paths.EntryError as exc:
+    except (worker_paths.EntryError, OSError) as exc:
         raise MoveStopped(
             names.path,
-            f"新しい形の退避先を安全に使えないので、移行の前のバージョンの退避ファイルを移さない（{exc}）",
+            f"新しい形の退避先を使えないので、移行の前のバージョンの退避ファイルを移さない（{exc}）",
             names.stash.path / names.name,
         ) from None
 
 
 def _relink(path: str, old: worker_paths.WorkDir, name: str, stash: worker_paths.WorkDir, new_name: str) -> None:
-    """旧い退避先 `old` の `name` を新しい退避先 `stash` の `new_name` へ、上書きせずに移す。
+    """旧い退避先 `old` の `name` を新しい退避先 `stash` の `new_name` へ、上書きせずに 1 回の名前の変更で移す。
 
-    原子的な移動が使えればそれで移す。使えなければリンクしてから旧い名前を消す。どちらの名前も私有の退避先の中にあるので、
-    消してよい名前の条件（`_link_back`）を満たす。リンクした直後に止まった状態は `_undo_relink` が戻す。新しい退避先に
-    別のファイルがあれば、移さずに止まる。"""
+    新しい退避先に別のファイルがあるか、名前の変更を使えなければ、移さずに旧い退避ファイルの場所を知らせて止まる。"""
     try:
-        try:
-            _rename_noreplace(old, name, stash, new_name)
-        except _NoAtomicRename:
-            os.link(name, new_name, src_dir_fd=old.fd, dst_dir_fd=stash.fd, follow_symlinks=False)
-            os.unlink(name, dir_fd=old.fd)
+        _rename_noreplace(old, name, stash, new_name)
     except FileExistsError:
         raise MoveStopped(
             path, "新しい退避先に別のファイルがあるので、移行の前のバージョンの退避ファイルを移さない", old.path / name
         ) from None
+    except _NoAtomicRename:
+        raise MoveStopped(
+            path, "この環境では上書きしない名前の変更を使えないので、移行の前のバージョンの退避ファイルを移さない", old.path / name
+        ) from None
 
 
-def _new_stash(
-    stack: contextlib.ExitStack, parent: Path, stash_name: str, opened: Optional[worker_paths.WorkDir], *, create: bool
-) -> _Opened:
-    """新しい形の親 `parent` と退避先 `stash_name` を開き、`stack` に積んで（親, 退避先）を返す。
+def _new_stash(stack: contextlib.ExitStack, parent: Path, stash_name: str) -> worker_paths.WorkDir:
+    """新しい形の親 `parent` と退避先 `stash_name` を（無ければ作って）開き、`stack` に積んで退避先を返す。
 
-    `opened`（前に開いた親）があれば開き直さずに使う。`create` が偽なら何も作らず、親か退避先が無ければその側を None にする。
-    `create` が真なら、無い親と退避先を作って開く。"""
-    main = opened
-    if main is None:
-        try:
-            main = stack.enter_context(worker_paths.open_workdir(parent, create=create))
-        except FileNotFoundError:  # 作らずに開くとき、新しい形の Issue のディレクトリがまだ無い
-            return None, None
-    if not create and _inode_of(main, stash_name) is None:
-        return main, None
-    # 新しい退避先を使うときだけ、親をほかの利用者が差し替えられないことを確かめる（使わないなら旧い場所の確かめへ進める。PR 5371 の r8-3）
+    親をほかの利用者が差し替えられないことを確かめてから退避先を開く（PR 5371 の r8-3）。"""
+    main = stack.enter_context(worker_paths.open_workdir(parent, create=True))
     worker_paths.check_unshared(main)
-    return main, stack.enter_context(_stash_dir(main, stash_name))
-
-
-def _undo_relink(stash: Optional[worker_paths.WorkDir], new_name: str, old: worker_paths.WorkDir, name: str) -> None:
-    """`_relink` がリンクした直後に止まった状態（旧い退避ファイルと新しい退避先の名前が同じ inode）なら、新しい名前を外す。
-
-    旧い名前を残したまま戻すので、続く SHA-256 の確かめは旧い場所で行い、合わなければ旧い元の名前へ戻せる（PR 5371 の r5-3・r6-2）。
-    外す名前も残る名前も私有の退避先の中にある。新しい退避先 `stash` が無ければ何もしない。"""
-    if stash is not None and _same_inode(_inode_of(stash, new_name), _inode_of(old, name)):
-        os.unlink(new_name, dir_fd=stash.fd)
+    return stack.enter_context(_stash_dir(main, stash_name))
 
 
 def move_one(st: store.Store, machine_id: str, target: MoveTarget, entry: Mapping[str, str]) -> dict[str, Any]:

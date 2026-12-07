@@ -14,6 +14,7 @@ from ndf.progress.requirements_stage import MoveStep
 from requirements_move import BODY, ISSUE, MOVED
 from requirements_move import machine as _machine
 from requirements_move import move as _move
+from requirements_move import no_atomic_rename as _no_atomic_rename
 
 
 # --- 旧い形のパスで記録した後に移行する（#5300 の決定 3「履歴を読む経路」） ------------------------------------------
@@ -147,12 +148,8 @@ def test_a_name_saved_right_before_the_restore_keeps_the_stashed_file(tmp_path, 
     assert stopped.value.kept == kept and kept.read_bytes() == EDITED and (tmp_path / LEGACY).read_bytes() == OTHER
 
 
-@pytest.mark.parametrize("atomic", [True, False], ids=["atomic", "link-and-unlink"])
-def test_an_old_stash_moves_without_leaving_two_names_for_one_file(tmp_path, monkeypatch, atomic):
-    """旧い退避ファイルは新しい退避先へ 1 回の名前の変更で移り、同じファイルを 2 つの名前が指す途中の状態を残さない（r5-2・r5-3）。
-    上書きしない名前の変更を持たない環境では、リンクと削除へ落とす。"""
-    if not atomic:
-        monkeypatch.setattr(requirements_stage, "_rename_call", lambda: None)
+def test_an_old_stash_moves_without_leaving_two_names_for_one_file(tmp_path):
+    """旧い退避ファイルは新しい退避先へ 1 回の名前の変更で移り、同じファイルを 2 つの名前が指す途中の状態を残さない（r5-2・r5-3）。"""
     kept = _old_stash(tmp_path)
     _adopt(tmp_path)
     assert _adopted(tmp_path).read_bytes() == BODY and os.stat(_adopted(tmp_path)).st_nlink == 1 and not kept.parent.exists()
@@ -167,25 +164,28 @@ def test_another_file_in_the_new_stash_is_not_overwritten(tmp_path):
     assert stopped.value.kept == kept and kept.read_bytes() == BODY and _adopted(tmp_path).read_bytes() == OTHER
 
 
-def test_without_an_atomic_rename_the_stashed_file_is_not_put_back_and_its_place_is_reported(tmp_path, monkeypatch):
-    """原子的な移動を使えない環境では、元の名前へリンクやコピーで戻さず、退避ファイルをそのまま残して場所を知らせる（PR 5371 の r7-1〜r7-4）。"""
-    monkeypatch.setattr(requirements_stage, "_rename_call", lambda: None)
-    kept = _old_stash(tmp_path, EDITED)
-    with pytest.raises(requirements_stage.MoveStopped) as stopped:
-        _adopt(tmp_path)
-    assert stopped.value.kept == kept and kept.read_bytes() == EDITED and os.stat(kept).st_nlink == 1
-    assert not (tmp_path / LEGACY).exists() and sorted(p.name for p in kept.parent.iterdir()) == [kept.name]
-    assert "SHA-256 と違う" in str(stopped.value)  # 戻すことになった理由も載せる（r8-2）
-
-
-def test_without_an_atomic_rename_an_edited_original_is_not_unlinked(tmp_path, monkeypatch):
-    """原子的な移動を使えない環境では、元の名前と同じ inode の退避ファイルが記録と違えば、元の名前から外さずに止まる（r8-1）。"""
-    monkeypatch.setattr(requirements_stage, "_rename_call", lambda: None)
+def test_a_file_system_without_an_atomic_rename_stops_before_touching_the_original(tmp_path, monkeypatch):
+    """関数があっても実際の名前の変更が未対応なら、元の名前を外す前に止まり、何も変えない（PR 5371 の r9-1）。"""
+    _no_atomic_rename(monkeypatch)
     kept = _old_stash(tmp_path, EDITED)
     os.link(kept, tmp_path / LEGACY)
+    with pytest.raises(requirements_stage.MoveStopped, match="上書きしない名前の変更を使えない"):
+        _adopt(tmp_path)
+    assert (tmp_path / LEGACY).read_bytes() == EDITED and os.path.samefile(kept, tmp_path / LEGACY)
+    assert sorted(p.name for p in kept.parent.iterdir()) == [kept.name] and not _adopted(tmp_path).exists()
+
+
+def test_a_new_stash_that_cannot_be_opened_keeps_the_old_stash_and_reports_it(tmp_path, monkeypatch):
+    """新しい形の退避先を権限などで開けなくても、旧い退避ファイルを動かさずにその場所を知らせる（PR 5371 の r9-6）。"""
+    kept = _old_stash(tmp_path)
+
+    def refused(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(requirements_stage, "_new_stash", refused)
     with pytest.raises(requirements_stage.MoveStopped) as stopped:
         _adopt(tmp_path)
-    assert stopped.value.kept == tmp_path / LEGACY and (tmp_path / LEGACY).read_bytes() == EDITED
+    assert stopped.value.kept == kept and kept.read_bytes() == BODY
 
 
 def test_a_new_issue_directory_others_can_replace_keeps_the_old_stash_and_reports_it(tmp_path):
@@ -200,19 +200,3 @@ def test_a_new_issue_directory_others_can_replace_keeps_the_old_stash_and_report
     finally:
         issue_dir.chmod(0o755)
     assert stopped.value.kept == kept and kept.read_bytes() == BODY and not _adopted(tmp_path).exists()
-
-
-@pytest.mark.parametrize("body", [BODY, EDITED], ids=["recorded", "edited"])
-def test_a_move_stopped_right_after_linking_to_the_new_stash_continues_from_the_old_name(tmp_path, body):
-    """リンクと削除で移す途中、新しい退避先へリンクした直後に止まった状態から再開する（PR 5371 の r6-2）。
-    新しい名前を外して旧い名前で照らし直すので、記録の後に書き足した本文は旧い元の名前へ戻る（r5-3）。"""
-    kept = _old_stash(tmp_path, body)
-    _adopted(tmp_path).parent.mkdir(parents=True, mode=0o700)
-    os.link(kept, _adopted(tmp_path))
-    if body == BODY:
-        _adopt(tmp_path)
-        assert _adopted(tmp_path).read_bytes() == BODY and os.stat(_adopted(tmp_path)).st_nlink == 1 and not kept.parent.exists()
-        return
-    with pytest.raises(requirements_stage.MoveStopped):
-        _adopt(tmp_path)
-    assert (tmp_path / LEGACY).read_bytes() == EDITED and not _adopted(tmp_path).exists()

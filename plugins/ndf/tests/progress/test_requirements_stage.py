@@ -26,6 +26,7 @@ from requirements_move import BODY, ISSUE, MOVED, OLD
 from requirements_move import git as _git
 from requirements_move import machine as _machine
 from requirements_move import move as _move
+from requirements_move import no_atomic_rename as _no_atomic_rename
 from requirements_move import stash as _stash
 from requirements_move import steps as _steps
 from requirements_move import write as _write
@@ -554,6 +555,30 @@ def test_another_file_left_as_unlinking_goes_back_to_the_original_name(repo, tmp
     code, out = _move(capsys, last_result, tid, wt)
     assert code != 0 and out["cause"]["kind"] == "precondition"
     assert (repo / MOVED).read_bytes() == BODY and not (wt / MOVED).exists()
+
+
+def test_a_file_system_without_an_atomic_rename_stops_before_stashing(repo, tmp_path, capsys, last_result, monkeypatch):
+    """関数があっても実際の名前の変更が未対応なら、元のファイルを退避する前に止まり、何も変えない（PR 5371 の r9-1）。"""
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    _no_atomic_rename(monkeypatch)
+    code, out = _move(capsys, last_result, tid, wt)
+    assert code != 0 and out["cause"]["kind"] == "precondition", out
+    assert (repo / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists() and not (wt / MOVED).exists()
+
+
+def test_the_original_is_stashed_without_a_second_name_for_the_same_file(repo, tmp_path, capsys, last_result, monkeypatch):
+    """順 1 は元の名前を 1 回の名前の変更で退避し、同じファイルを 2 つの名前が指す状態で「退避した」を記録しない（PR 5371 の r9-5）。"""
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    record, seen = requirements_stage._record_move, []
+
+    def look(place, step):
+        if step is MoveStep.STASHED:
+            seen.append(((repo / MOVED).exists(), os.stat(_stash(repo, tid) / Path(MOVED).name).st_nlink))
+        record(place, step)
+
+    monkeypatch.setattr(requirements_stage, "_record_move", look)
+    assert _move(capsys, last_result, tid, wt)[0] == 0
+    assert seen == [(False, 1)]
 
 
 class _Interrupted(Exception):

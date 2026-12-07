@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import json
 import subprocess
 from pathlib import Path
@@ -59,3 +61,13 @@ def steps(tid: str) -> list[str]:
 
 def stash(repo: Path, tid: str) -> Path:
     return repo / Path(MOVED).parent / f"{requirements_stage.STASH_PREFIX}{requirements_stage.run_mark(tid)}-{Path(MOVED).name}"
+
+
+def no_atomic_rename(monkeypatch) -> None:
+    """libc は関数を持つが、ファイルシステムが上書きしない名前の変更に未対応を返す環境にする（PR 5371 の r9-1）。"""
+
+    def call(*args):
+        ctypes.set_errno(errno.EINVAL)
+        return -1
+
+    monkeypatch.setattr(requirements_stage, "_rename_call", lambda: call)
