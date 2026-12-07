@@ -1,6 +1,6 @@
 # NDF のコマンド: 依存の環境を uv.lock の中身ごとに分ける詳細設計（#4006）
 
-元の設計書は [issue-4006-design.md](./issue-4006-design.md) にある。この文書は、設計書の決定 1〜5 と構成要素をファイルと関数の粒度へ下ろす。別ファイルにしたのは、関数を 2 つ以上新設し、既存の関数（`child_command._boot`）のシグネチャを変えるためである。
+元の設計書は [issue-4006-design.md](./issue-4006-design.md) にある。この文書は、設計書の決定 1〜5 と構成要素をファイルと関数の粒度へ下ろす。別ファイルにした理由は、関数を 2 つ以上新設し、既存の関数（`child_command._boot`）のシグネチャを変えるためである。
 
 ## モジュールマップ
 
@@ -27,15 +27,22 @@ plugins/ndf/
 docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの行
 ```
 
-依存の向き: `bin/ndf` → `bin/launch_info.py` → `core/cli_venv.py`、`bin/start.py` → `core/cli_venv.py`・`domains/hooks/env.py`、`child_command.py`・`progress/run.py`・`progress/gate/entry.py` → `core/cli_venv.py`、`domains/hooks/env.py` → `core/cli_venv.py`・`domains/hooks/tables.py` の一方向である。`core/cli_venv.py` は標準ライブラリだけを読み、NDF のほかのモジュールを読まない。循環は無い。
+依存の向きは、次の一方向である。
 
-分け方の理由: 名前の規則・記録のファイルの開き方・ロックの取り方・退避の手順は、起動・NDF の子・片付けの 3 者が同じものを使うので `core/cli_venv.py` の 1 か所に置く（決定 2・決定 3）。毎回の起動で走るのは `launch_info.py` と `start.py` の確かめだけにし、片付けを始める処理と片付けそのものは `env.py` に置く。`start.py` は予定時刻を過ぎたときだけ `env.py` を読むので、ふだんの起動の所要に `env.py` の import が入らない（決定 4）。
+- `bin/ndf` → `bin/launch_info.py` → `core/cli_venv.py`
+- `bin/start.py` → `core/cli_venv.py`・`domains/hooks/env.py`
+- `child_command.py`・`progress/run.py`・`progress/gate/entry.py` → `core/cli_venv.py`
+- `domains/hooks/env.py` → `core/cli_venv.py`・`domains/hooks/tables.py`
+
+`core/cli_venv.py` は標準ライブラリだけを読み、NDF のほかのモジュールを読まない。循環は無い。
+
+分け方の理由: 名前の規則・記録のファイルの開き方・ロックの取り方・退避の手順は、起動・NDF の子・片付けの 3 者が同じものを使う。そのため `core/cli_venv.py` の 1 か所に置く（決定 2・決定 3）。毎回の起動で走るのは、`launch_info.py` と `start.py` の確かめだけにする。片付けを始める処理と片付けそのものは `env.py` に置く。`start.py` は予定時刻を過ぎたときだけ `env.py` を読む。そのため、ふだんの起動の所要に `env.py` の import が入らない（決定 4）。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/core/cli_venv.py` | 新設 | 環境の名前と、来歴・使用の記録とロックの規則を 1 か所に持つ | 標準ライブラリ | `Paths`・`State`・`CliVenvError`・モジュール | `lock_hash`、`paths`、`env_id`、`open_record`、`read_marker`、`write_marker`、`hold`、`mark_used`、`state_of`、`retire_to_trash`、`remove_trash`、`hold_running`、`remember_id`・`current_id`、`mark_used_current` |
 | `plugins/ndf/bin/launch_info.py` | 新設 | 環境のパスと状態を返し、`--create` で環境を作る | `core/cli_venv.py` | `LaunchError`・モジュール | `describe`、`create`、`run_uv`、`main` |
-| `plugins/ndf/bin/ndf` | 変更 | `launch_info.py` の 5 行で環境を決め、その Python で同期して起動する | `bin/launch_info.py` | シェル | 39 行の `python3 -c` を置き換える手順、`--create` の 2 回目、`--python` の付与、`NDF_CLI_VENV_ID` の受け渡し |
+| `plugins/ndf/bin/ndf` | 変更 | `launch_info.py` の 5 行で環境を決め、その Python で同期して起動する | `bin/launch_info.py` | シェル | 39 行目の `python3 -c` を置き換える手順、`--create` の 2 回目、`--python` の付与、`NDF_CLI_VENV_ID` の受け渡し |
 | `plugins/ndf/bin/start.py` | 変更 | 使用中のロックを持ち、片付けの予定時刻を過ぎていれば片付けを始めさせる | `core/cli_venv.py`・`domains/hooks/env.py` | モジュール | `hold_venv`（新設）、`prune_due`（新設）、`main`（変更） |
 | `plugins/ndf/src/ndf/child_command.py` | 変更 | NDF の子の起動の 1 行に、環境の番号の照合とロックを足す | `core/cli_venv.py` | モジュール | `_boot`（変更）、`ndf_command`（変更） |
 | `plugins/ndf/src/ndf/progress/run.py` | 変更 | 子を起動する前に `.last-used` を更新する | `core/cli_venv.py` | モジュール | `launch_worker`（変更） |
@@ -53,7 +60,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 
 満たす決定: 決定 1・決定 2・決定 3・決定 4・決定 5、受け入れ条件 1・2・6、I1〜I4
 
-分け方の理由: 記録のファイルの扱いは、開く（`open_record`）・中身を確かめる（`read_marker`）・置く（`write_marker`）・ロックを取る（`hold`）の 4 つに分け、ほかの関数はこの 4 つを組み合わせる。設計書の決定 3 の「記録のファイルの開き方」の手順 1〜5 が、この 4 つにそのまま当たる。退避の手順（`retire_to_trash`・`remove_trash`）も、片付けと `--create` の両方が使うのでここに置く（決定 4・決定 5）。
+分け方の理由: 記録のファイルの扱いは、開く（`open_record`）・中身を確かめる（`read_marker`）・置く（`write_marker`）・ロックを取る（`hold`）の 4 つに分ける。ほかの関数は、この 4 つを組み合わせる。設計書の決定 3 の「記録のファイルの開き方」の手順 1〜5 が、この 4 つにそのまま当たる。退避の手順（`retire_to_trash`・`remove_trash`）も、片付けと `--create` の両方が使う。そのためここに置く（決定 4・決定 5）。
 
 ### 関数の仕様
 
@@ -74,7 +81,13 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | `remember_id`・`current_id` | `cli_venv.py` | 新設 | `(value: Optional[str]) -> None`・`() -> Optional[str]` | このプロセスが照合に使った環境の番号を覚え、返す（`ndf_command` が子へ載せる） |
 | `mark_used_current` | `cli_venv.py` | 新設 | `() -> None` | 今のプロセスの `sys.prefix` が `cli-<hash>` の環境なら、その `.last-used` を `mark_used` で更新する。そうでなければ何もしない |
 
-`Paths` は 4 つのパス（`env`・`origin`・`last_used`・`in_use`）を持つ不変のデータクラス、`State` は 4 つの状態の列挙、`CliVenvError` は確かめられなかった理由とパスを持つ例外で、どれも `cli_venv.py` に置く。
+次の 3 つも、`cli_venv.py` に置く。
+
+| 名前 | 中身 |
+| --- | --- |
+| `Paths` | 4 つのパス（`env`・`origin`・`last_used`・`in_use`）を持つ不変のデータクラス |
+| `State` | 4 つの状態の列挙 |
+| `CliVenvError` | 確かめられなかった理由とパスを持つ例外 |
 
 - `open_record`
   - 副作用: `create` が真で無いときは `O_RDWR | O_CREAT | O_NOFOLLOW`（`O_TRUNC` は付けない）、そうでなければ `O_RDWR | O_NOFOLLOW` で開く
@@ -121,7 +134,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | `hold_running` | 番号が違うか `.in-use` を確かめられない環境が無い | 時刻の更新から 7 日を超えて止まっていた | `hold_running` | `CliVenvError` を投げる | 呼び出し元が `deps_missing` の結果 JSON で止まる | 打ち直せば新しい環境で動く |
 | `remove_trash` | 容器か `env` の番号が違う・容器にほかのファイルがある | 利用者が差し替えたか置いた | `remove_trash` | 何も消さずに偽 | 無し | 次の片付けでも同じく確かめる |
 
-`hold_running` は、`.in-use` を確かめられない（決定 3 の表の「`.in-use`」の行）ときはロックを持たずに番号の照合だけを行う。ロックを持たないので片付けは排他を取れず、その環境を消さない。
+`hold_running` は、`.in-use` を確かめられない（決定 3 の表の「`.in-use`」の行）ときは、ロックを持たずに番号の照合だけを行う。ロックを持たないので、片付けは排他を取れず、その環境を消さない。
 
 ### 並行と排他
 
@@ -171,7 +184,9 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | `main` | `launch_info.py` | 新設 | `(argv: list[str]) -> int` | `<根> [--create]` を受け、成功なら 5 行を標準出力へ書いて 0、`LaunchError` なら理由の 1 行を標準エラーへ書いてそのコードを返す |
 
 - `create`
-  - 副作用: 容器（`.cli-creating-<…>`）と作成の記録、`venv/cli-<hash>`、来歴の印、`.last-used` を作る。uv を 2 回起動する（`uv venv --relocatable --project <根> <容器>/env`、`uv sync --frozen --no-dev --inexact --project <根>` に `UV_PROJECT_ENVIRONMENT` と `--python` を付けたもの）
+  - 副作用: 容器（`.cli-creating-<…>`）と作成の記録、`venv/cli-<hash>`、来歴の印、`.last-used` を作る。uv を次の 2 回起動する
+    - `uv venv --relocatable --project <根> <容器>/env`
+    - `uv sync --frozen --no-dev --inexact --project <根>` に `UV_PROJECT_ENVIRONMENT` と `--python` を付けたもの
   - 事後条件: 成功したときは `venv/cli-<hash>` が「使える」状態で、容器と作成の記録は無い
 - キャッシュのホームは `environ` の `XDG_CACHE_HOME`（無ければ `~/.cache`）の下の `<プラグイン名>` で、`bin/ndf` と同じ規則にする
 
@@ -192,7 +207,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `describe` | `bin/ndf` の 39 行の `python3 -c`、`env.Ident.of` | 2 つを読んだ | 39 行の読み方を移す。`Ident.of` は `env.py` を読むので、起動の所要が増える（決定 2） |
+| `describe` | `bin/ndf` の 39 行目の `python3 -c`、`env.Ident.of` | 2 つを読んだ | 39 行目の読み方を移す。`Ident.of` は `env.py` を読むので、起動の所要が増える（決定 2） |
 | `create` | `env.prepare`・`env._uv_sync` | `env.py` を読んだ | 使えない。hook の環境は一時の場所で `uv sync` だけで作り、Python を固定しない（決定 1・決定 5） |
 | `run_uv` | `env._uv_sync` の `subprocess.run` | `env.py` を読んだ | 同じ形（`capture_output`）にする |
 | `main` | 無し | — | 新設する |
@@ -221,7 +236,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | 115 行と `exec` の行 | `uv sync …`・`uv run --no-sync …` | どちらにも `--python <4 行目のパス>` を付ける |
 | `exec` の前 | — | `export NDF_CLI_VENV_ID=<5 行目>` |
 
-`set -e` の下でもコマンド置換の失敗で止まらないよう、終了コードは `&& code=0 || code=$?` の形で保存する（決定 2）。
+終了コードは `&& code=0 || code=$?` の形で保存する。`set -e` の下でも、コマンド置換の失敗で止まらないようにするためである（決定 2）。
 
 ### 異常系の処理
 
@@ -240,7 +255,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 
 満たす決定: 決定 3・決定 4、受け入れ条件 4・6、I3
 
-分け方の理由: ロックの取得は `hold_venv`、片付けの予定の確かめは `prune_due` に分け、どちらも `main` の最初に呼ぶ。予定時刻を過ぎたときだけ `env.kick_cli_prune` を読んで呼ぶので、ふだんの起動は `.cli-prune-next` の属性を 1 回読むだけで済む（決定 4）。
+分け方の理由: ロックの取得は `hold_venv`、片付けの予定の確かめは `prune_due` に分け、どちらも `main` の最初に呼ぶ。`env.kick_cli_prune` は、予定時刻を過ぎたときだけ読んで呼ぶ。そのため、ふだんの起動は `.cli-prune-next` の属性を 1 回読むだけで済む（決定 4）。
 
 ### 関数の仕様
 
@@ -273,7 +288,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 
 満たす決定: 決定 3、受け入れ条件 6、I3
 
-分け方の理由: `ndf_command` は argv を組むだけにし、ファイルを読まず書かない（決定 3）。ロックは子の起動の 1 行が自分で取り、親が子の終わりを待たずに終わりうる 2 か所だけが子を起動する前に `.last-used` を更新する。
+分け方の理由: `ndf_command` は argv を組むだけにし、ファイルを読まず書かない（決定 3）。ロックは子の起動の 1 行が自分で取る。子を起動する前に `.last-used` を更新するのは、親が子の終わりを待たずに終わりうる 2 か所だけである。
 
 ### 関数の仕様
 
@@ -284,11 +299,11 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | `launch_worker` | `progress/run.py` | 変更 | 変えない | `subprocess.Popen` の前に `cli_venv.mark_used_current()` を呼ぶ |
 | `_cmd_work` | `progress/gate/entry.py` | 変更 | 変えない | `exec_` の前に `cli_venv.mark_used_current()` を呼ぶ |
 
-`child_encoding` は変えない。`ndf_command()` の頭と比べる今の形のままで、番号は起動の 1 行の文字列に入るので、同じプロセスの中では一致する。
+`child_encoding` は変えない。`ndf_command()` の頭と比べる今の形のままにする。番号は起動の 1 行の文字列に入るので、同じプロセスの中では一致する。
 
-設計書の決定 4 は `hook.venv-keep.json` の `read_by` に片付けのモジュールを足すとしているが、片付けは `ndf.domains.hooks.env` に置き、このモジュールは既に `read_by` にある。そのため `read_by` は変えない（モジュールマップの表）。
+設計書の決定 4 は、`hook.venv-keep.json` の `read_by` に片付けのモジュールを足すとしている。片付けは `ndf.domains.hooks.env` に置き、このモジュールは既に `read_by` にある。そのため `read_by` は変えない（モジュールマップの表）。
 
-実装では `ndf_command` の呼び出し元を 1 つずつ読み、親が子の終わりを待たずに終わりうる箇所がこの 2 か所のほかにあれば、同じく `mark_used_current` を足す（設計書の決定 3）。2026-12-07 に `grep -rn "ndf_command(" plugins/ndf/src` で呼び出し元を集めた時点では、この 2 か所が当たる。
+実装では、`ndf_command` の呼び出し元を 1 つずつ読む。親が子の終わりを待たずに終わりうる箇所がこの 2 か所のほかにあれば、同じく `mark_used_current` を足す（設計書の決定 3）。2026-12-07 に `grep -rn "ndf_command(" plugins/ndf/src` で呼び出し元を集めた時点では、この 2 か所が当たる。
 
 ### 異常系の処理
 
@@ -309,7 +324,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 
 満たす決定: 決定 1・決定 3・決定 4、受け入れ条件 2・6、I3・I4
 
-分け方の理由: 片付けを始める処理（`kick_cli_prune`）と、片付けそのもの（`prune_cli`）と、1 つの環境の退避（`_retire_cli_env`）を分ける。hook の環境の片付け（`prune`）とは対象の名前の空間が違うので関数を分け、保持の秒（`hook.venv-keep`）と `tables` の読み方を共有する（決定 1）。
+分け方の理由: 片付けを始める処理（`kick_cli_prune`）と、片付けそのもの（`prune_cli`）と、1 つの環境の退避（`_retire_cli_env`）を分ける。hook の環境の片付け（`prune`）とは対象の名前の空間が違うので、関数を分ける。保持の秒（`hook.venv-keep`）と `tables` の読み方は共有する（決定 1）。
 
 ### 関数の仕様
 
@@ -327,7 +342,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 
 ### 分岐の条件と結果
 
-`prune_cli` が環境を対象にする条件は、設計書の決定 4 の「対象」の 5 つをすべて満たすことである。`_retire_cli_env` は排他の下でそのうちの来歴の印と `.last-used` を読み直す。
+`prune_cli` が環境を対象にする条件は、設計書の決定 4 の「対象」の 5 つをすべて満たすことである。`_retire_cli_env` は、排他の下でそのうちの来歴の印と `.last-used` を読み直す。
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
@@ -353,7 +368,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | 片付けのロックと予定 | 定数 | `cli_venv.py` の `PRUNE_LOCK`・`PRUNE_NEXT` | `.cli-prune.lock`・`.cli-prune-next` |
 | 退避と作成の接頭辞 | 定数 | `cli_venv.py` の `TRASH_PREFIX`・`CREATING_PREFIX` | `.cli-trash-`・`.cli-creating-` |
 
-間隔を `start.py` でなく `kick_cli_prune` で読むのは、上限の設定を読むモジュールを `env.py` の 1 つにするためである。`start.py` は予定時刻を過ぎたかを属性で確かめるだけで、間隔を知る必要が無い。
+間隔は、`start.py` でなく `kick_cli_prune` で読む。上限の設定を読むモジュールを `env.py` の 1 つにするためである。`start.py` は予定時刻を過ぎたかを属性で確かめるだけで、間隔を知る必要が無い。
 
 ### 並行と排他
 

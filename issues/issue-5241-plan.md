@@ -4,13 +4,16 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5241-requirements.md](./issue-5241-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5241 ）。受け入れ条件は `5241:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5241-design.md](./issue-5241-design.md)、詳細設計書: [issue-5241-design-detail.md](./issue-5241-design-detail.md)
+- 要求仕様: [issue-5241-requirements.md](./issue-5241-requirements.md)
+  - 課題: https://github.com/devbasex/ai-plugins/issues/5241
+  - 受け入れ条件は `5241:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5241-design.md](./issue-5241-design.md)
+- 詳細設計書: [issue-5241-design-detail.md](./issue-5241-design-detail.md)
 - モード: `standard`（スプリントの課題が 4 件あり、取得の部品 `Fetcher` のシグネチャを変えるため）
 
 ## 修正対象
 
-詳細設計書の「モジュールマップ」と、構成要素ごとの関数の仕様から引き写す。
+詳細設計書の「モジュールマップ」と、構成要素ごとの関数の仕様から転記する。
 
 | ファイル | 変える中身 |
 | --- | --- |
@@ -20,7 +23,11 @@
 | `plugins/ndf/tests/domains/relay/test_wrapper_fetch.py` | `_Host` を `start` の差し替えで書き直し、`put` のテストを新設する |
 | `pyproject.toml`・`uv.lock` | 開発用の依存に pytest-repeat を足す（要求の検証手段の 100 回の繰り返し） |
 
-見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` と、再生成で作るロックファイル `uv.lock` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclude)uv.lock'`）。
+見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` と、再生成で作るロックファイル `uv.lock` は数えない。数えるコマンドは次のとおりである。
+
+```bash
+git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclude)uv.lock'
+```
 
 ## タスク分解
 
@@ -38,25 +45,32 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py`・`plugins/ndf/tests/domains/relay/test_wrapper_fetch.py`
 - **変更内容:** 詳細設計の「取得の部品」の関数の仕様のとおり（設計書の決定 1・3）。`_Host` は `Fetcher(fetch, start=…)` で起動を止め、`run_jobs` は `run_pending` を呼ぶ
 - **満たす受け入れ条件:** 5241:5・5241:6
-- **進め方:** 失敗するテスト（`put` が `start` へ `_work` を 1 回だけ渡し取得を呼ばずに返る・`run_pending` が溜まった仕事を流して数を返す・`close` の後は何も流さない・`start` が `None` を返した `Fetcher` の `close` が待たずに返る）→ 通す最小の実装 → 整理。既存の保留のテストがすべて通ることで、例外の包み方を変えていないことを確かめる
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。既存の保留のテストがすべて通ることで、例外の包み方を変えていないことを確かめる。失敗するテストは次の 4 つである
+  - `put` が `start` へ `_work` を 1 回だけ渡し取得を呼ばずに返る
+  - `run_pending` が溜まった仕事を流して数を返す
+  - `close` の後は何も流さない
+  - `start` が `None` を返した `Fetcher` の `close` が待たずに返る
 
 ### Task 3: ラッパーのテストの補助に偽の壁時計と取得を流す偽の子を足す
 
 - **対象ファイル:** `plugins/ndf/tests/support/relay_children.py`
 - **変更内容:** 詳細設計の「ラッパーのテストの補助」の関数の仕様のとおり（決定 2）
 - **満たす受け入れ条件:** 5241:3
-- **進め方:** 失敗するテスト（`FakeWall` の `advance` と `now`・`manual_fetch` で返る `w.fetcher.thread` が `None`・`fetch` を渡さずに `manual_fetch` を真にすると落ちる）→ 通す最小の実装 → 整理。補助のテストは `test_relay_wrapper_guard.py` に置く（補助だけのテストのファイルは今無いため）
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。補助のテストは `test_relay_wrapper_guard.py` に置く（補助だけのテストのファイルは今無いため）。失敗するテストは次の 3 つである
+  - `FakeWall` の `advance` と `now`
+  - `manual_fetch` で返る `w.fetcher.thread` が `None`
+  - `fetch` を渡さずに `manual_fetch` を真にすると落ちる
 
 ### Task 4: 上限の取り直しのテストを、流す時点をテストが決める形にする
 
 - **対象ファイル:** `plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py`
-- **変更内容:** 詳細設計の「対象のテスト」の関数の仕様のとおり。`_refetched`・2 つの `test_4404_…`・`test_d8_d11_…`・`test_d4_…` を書き換え、読む順のテスト `test_4404_the_limit_check_reads_the_refetch_in_either_order` を新設する
+- **変更内容:** 詳細設計の「対象のテスト」の関数の仕様のとおり。`_refetched`・2 つの `test_4404_…`・`test_d8_d11_…`・`test_d4_…` を書き換える。読む順のテスト `test_4404_the_limit_check_reads_the_refetch_in_either_order` を新設する
 - **満たす受け入れ条件:** 5241:1・5241:2・5241:3・5241:4・5241:5・5241:6
-- **進め方:** 読む順のテストを先に書き、`_limit_by_api` の中の 2 つの読み取りの順を逆にした実装で落ちることを確かめてから戻す → 4 つのテストを書き換える → 整理。最後に条件 1・2 のテストを `pytest --count 100` で打ち、100 回とも通ることを確かめる。条件 3 は、レビューする人がテストと補助を読み、スレッド・`threading.Event` の待ち・sleep・`time.time()` が無いことを確かめる
+- **進め方:** 読む順のテストを先に書く。`_limit_by_api` の中の 2 つの読み取りの順を逆にした実装で落ちることを確かめてから戻す → 4 つのテストを書き換える → 整理。最後に条件 1・2 のテストを `pytest --count 100` で打ち、100 回とも通ることを確かめる。条件 3 は、レビューする人がテストと補助を読んで確かめる。確かめるのは、スレッド・`threading.Event` の待ち・sleep・`time.time()` が無いことである
 
 ## レビューの単位
 
-分け方の理由: 課題 1 つを 1 つの単位にする。見込みの差分は `uv.lock` を除いて 330 行で、目安の 400 行に収まる。`relay_children.py` は #2588 の単位も触るが、こちらは `run_wrapper` と新しい補助、#2588 は `make_settings` で、名前が交わらないので依存を置かず並列に流す。
+分け方の理由: 課題 1 つを 1 つの単位にする。見込みの差分は `uv.lock` を除いて 330 行で、目安の 400 行に収まる。`relay_children.py` は #2588 の単位も触る。こちらが触るのは `run_wrapper` と新しい補助で、#2588 は `make_settings` である。名前が交わらないので依存を置かず並列に流す。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |

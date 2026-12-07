@@ -1,6 +1,6 @@
 # 中継のテスト: 上限の取り直しの順序をテストが決める詳細設計（#5241）
 
-元の設計書は [issue-5241-design.md](./issue-5241-design.md) にある。この文書は、設計書の決定 1〜3 をファイルと関数の粒度へ下ろす。別ファイルにしたのは、既存の関数のシグネチャを変える（`Fetcher.__init__` と、テストの補助の `run_wrapper`）ためである。
+元の設計書は [issue-5241-design.md](./issue-5241-design.md) にある。この文書は、設計書の決定 1〜3 をファイルと関数の粒度へ下ろす。別ファイルにしたのは、既存の関数のシグネチャを変えるためである。変えるのは `Fetcher.__init__` と、テストの補助の `run_wrapper` である。
 
 ## モジュールマップ
 
@@ -17,9 +17,9 @@ plugins/ndf/
 pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
 ```
 
-依存の向き: テストのファイル → `tests/support/relay_children.py` → `ndf.domains.relay.wrapper_fetch` の一方向で、本番のコード（`wrapper_fetch.py`）はテストの補助を読まない。循環は無い。
+依存の向き: テストのファイル → `tests/support/relay_children.py` → `ndf.domains.relay.wrapper_fetch` の一方向である。本番のコード（`wrapper_fetch.py`）はテストの補助を読まない。循環は無い。
 
-分け方の理由: 仕事の走らせ方を差し替える口は `Fetcher` に置き（決定 1）、差し替えの組み立てはテストの補助に閉じる（決定 2）。偽の壁時計と取得を流す偽の子は 4 つのテストが共有するので、テストのファイルでなく補助に置く。
+分け方の理由: 仕事の走らせ方を差し替えるインターフェースは `Fetcher` に置く（決定 1）。差し替えの組み立てはテストの補助に閉じる（決定 2）。偽の壁時計と取得を流す偽の子は 4 つのテストが共有するので、テストのファイルでなく補助に置く。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -34,7 +34,7 @@ pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
 
 満たす決定: 決定 1・決定 3、受け入れ条件 1〜6
 
-分け方の理由: 仕事 1 つを流す処理を `_run_one` に切り出し、スレッドの本体（`_work`）とテストから流す関数（`run_pending`）の両方から呼ぶ（決定 1）。こうすれば、テストが流す処理と本番のスレッドが流す処理は同じになる。既定の走らせ方は、モジュールの関数 `start_thread` に置く。`Fetcher` の中のラムダにすると、テストが既定の振る舞いを名前で指せないためである。
+分け方の理由: 仕事 1 つを流す処理を `_run_one` に切り出す。それを、スレッドの本体（`_work`）とテストから流す関数（`run_pending`）の両方から呼ぶ（決定 1）。こうすれば、テストが流す処理と本番のスレッドが流す処理は同じになる。既定の走らせ方は、モジュールの関数 `start_thread` に置く。`Fetcher` の中のラムダにすると、テストが既定の振る舞いを名前で指せないためである。
 
 ### 関数の仕様
 
@@ -48,7 +48,9 @@ pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
 | `Fetcher.run_pending` | `wrapper_fetch.py` | 新設 | `(self) -> int` | キューに溜まった仕事を待たずに取り出して `_run_one` で流し、流した数を返す |
 | `Fetcher.close` | `wrapper_fetch.py` | 変更 | 変えない（`(self) -> None`） | 今の手順のまま、`thread` が `threading.Thread` のときだけ上限の秒まで待つ |
 
-- `Start` は `Callable[[Callable[[], None]], Optional[threading.Thread]]` の型の別名、`Job` はキューに入る組 `tuple[accounts.FetchTarget, float, bool, Optional[float]]` の型の別名とし、どちらも `wrapper_fetch.py` に置く
+- 型の別名を 2 つ置き、どちらも `wrapper_fetch.py` に置く
+  - `Start` は `Callable[[Callable[[], None]], Optional[threading.Thread]]` の型の別名とする
+  - `Job` はキューに入る組 `tuple[accounts.FetchTarget, float, bool, Optional[float]]` の型の別名とする
 - `Fetcher.put`
   - 事後条件: `started` が真で、`start` は `Fetcher` 1 つにつき 1 回だけ呼ばれている。`busy`・`tried`・`jobs` は今と同じく更新されている
   - 副作用: 既定の `start` ならスレッドを 1 つ起動する
@@ -56,7 +58,7 @@ pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
   - 事前条件: 呼ぶのは、スレッドを起動しない `start` を渡した `Fetcher` だけである。既定の `start` で起動したスレッドと同時に呼ぶと、どちらが仕事を流すかが決まらない
   - 事後条件: 呼んだ時点でキューにあった仕事はすべて流れ、結果は返りのキュー（`done`）にある
   - 副作用: 渡された取得の関数（テストでは偽物）を呼ぶ
-- `Fetcher._run_one` の例外の包み方（`accounts.LOCK_BUSY` を `accounts.Busy` へ変えること、例外を返りのキューへ渡すこと）は、今の `_work` の中身をそのまま移す
+- `Fetcher._run_one` の例外の包み方は、今の `_work` の中身をそのまま移す。包み方とは、`accounts.LOCK_BUSY` を `accounts.Busy` へ変えることと、例外を返りのキューへ渡すことである
 
 起動を済ませたかを `thread` の有無でなく `started` で持つのは、テストの `start` が `None` を返すためである。`thread` で判定すると、`put` のたびに `start` が呼ばれる。
 
@@ -69,7 +71,7 @@ pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
 | `Fetcher.run_pending` | キューに `None` がある | `close` が呼ばれた後 | `run_pending` | そこで流すのをやめて、それまでに流した数を返す | 無し | `close` の後の呼び出しは何も流さない |
 | `Fetcher.close` | `thread` がスレッドでない | テストの `start` が `None` を返した | `close` | 待たずに返る | 無し | 何度呼んでも同じ |
 
-`run_pending` が `None` で止まる扱いは設計書の決定に無い。`close` の後に流すと、閉じた取得の門（`FetchGate`）に対して取得を呼ぶことになるため、スレッドの本体と同じく `None` を終わりの合図として扱う。
+`run_pending` が `None` で止まる扱いは設計書の決定に無い。`close` の後に流すと、閉じた取得の門（`FetchGate`）に対して取得を呼ぶことになる。そのため、スレッドの本体と同じく `None` を終わりの合図として扱う。
 
 ### 既存の部品の再利用
 
@@ -92,7 +94,7 @@ pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
 
 満たす決定: 決定 2、受け入れ条件 1〜5
 
-分け方の理由: 差し替えは `run_wrapper` の 1 つの引数で選び、本番の `Wrapper` の引数を増やさない（決定 2）。取り直しを流す時点は偽の子の見回りの回で決める。ラッパーは見回りのたびに偽の子の `isalive()` を 1 回呼ぶので、その中で流せば、見回りとの前後が毎回同じになる。
+分け方の理由: 差し替えは `run_wrapper` の 1 つの引数で選ぶ。本番の `Wrapper` の引数は増やさない（決定 2）。取り直しを流す時点は偽の子の見回りの回で決める。ラッパーは見回りのたびに偽の子の `isalive()` を 1 回呼ぶ。その中で流せば、見回りとの前後が毎回同じになる。
 
 ### 関数の仕様
 
@@ -106,7 +108,7 @@ pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
 - `run_wrapper`
   - 事前条件: `manual_fetch` が真のときは、`changes` で `fetch` を渡し、`wall` に `FakeWall` を渡す
   - 事後条件: 返す `w.fetcher` は、スレッドを起動していない `Fetcher` である
-- `WALL_BASE` は偽の壁時計の基準の時刻（`relay_children.py` の定数）で、使用率のリセットの時刻と取得済みの記録の時刻は、この値からの差で作る
+- `WALL_BASE` は偽の壁時計の基準の時刻（`relay_children.py` の定数）である。使用率のリセットの時刻と取得済みの記録の時刻は、この値からの差で作る
 
 `FakeWall` の `now` を属性でなくメソッドにするのは、本番の `WallClock` と同じく `wall.now()` で呼ばれるためである。
 
@@ -117,7 +119,7 @@ pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
 | `run_wrapper` | `manual_fetch` が真なのに `fetch` が無い | テストの書き誤り | `run_wrapper` の最初 | `assert` で落とす | テストの失敗 | テストを直して打ち直す |
 | `FetchingChild.isalive` | `pump` が無いまま `run_at` の回が来た | `manual_fetch` を付けずに `FetchingChild` を渡した | `isalive` | `assert` で落とす | テストの失敗 | テストを直して打ち直す |
 
-取り直しを流す回を誤ったときは、取り直しが流れないまま偽の子が終わり、テストは毎回同じ形で落ちる（設計書の「影響と危険」）。補助の側では検出しない。
+取り直しを流す回を誤ったときは、取り直しが流れないまま偽の子が終わる。テストは毎回同じ形で落ちる（設計書の「影響と危険」）。補助の側では検出しない。
 
 ### 既存の部品の再利用
 
@@ -138,7 +140,7 @@ pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
 
 満たす決定: 決定 1〜3、受け入れ条件 1〜6
 
-分け方の理由: 4 つのテストの書き換えは、どれも「スレッドと `threading.Event` を外し、流す時点を偽の子の回で決め、時刻を `FakeWall` から取る」の同じ形にする。読む順のテストは、設計書のテスト設計の「1（読む順）」の行を 1 つのテストにする。
+分け方の理由: 4 つのテストの書き換えは、どれも同じ形にする。その形は「スレッドと `threading.Event` を外し、流す時点を偽の子の回で決め、時刻を `FakeWall` から取る」である。読む順のテストは、設計書のテスト設計の「1（読む順）」の行を 1 つのテストにする。
 
 ### 関数の仕様
 
@@ -153,7 +155,7 @@ pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
 | `_Host.__init__`・`_Host.run_jobs` | `test_wrapper_fetch.py` | 変更 | 変えない | `Fetcher(fetch, start=…)` で起動を止め、`run_jobs` は `run_pending` を呼ぶ。`thread` の属性へ偽の値を入れない |
 | `test_put_hands_the_body_to_start_without_fetching` | `test_wrapper_fetch.py` | 新設 | `()` | `put` が `start` へ `_work` を渡し、取得を呼ばずに返ることを確かめる |
 
-読む順のテストで差し替える 2 つの読み取りは、設計書のテスト設計の「1（読む順）」の行のとおりである。差し替えは `monkeypatch.setattr` で行い、本物の関数を呼んで同じ値を返すので、判断のコードの振る舞いは変えない。
+読む順のテストで差し替える 2 つの読み取りは、設計書のテスト設計の「1（読む順）」の行のとおりである。差し替えは `monkeypatch.setattr` で行う。差し替えた関数は本物の関数を呼んで同じ値を返すので、判断のコードの振る舞いは変えない。
 
 ### 異常系の処理
 
