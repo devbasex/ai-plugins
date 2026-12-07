@@ -420,7 +420,7 @@
         },
         {
           "unit": "公開と保留の選び方",
-          "reason": "欠けの欄の本文を絞る _finding_gaps が mvv_decide.restricted を呼ぶ"
+          "reason": "欠けの欄の本文を絞る _gap_text が mvv_decide.restricted を呼ぶ"
         }
       ]
     },
