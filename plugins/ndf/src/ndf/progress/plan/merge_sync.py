@@ -28,18 +28,18 @@ KEY = "merge_files"
 # 一覧の形（設定のスキーマの `$defs/MergeFiles`。`core/plan/units_files.py` の `LIMITS_SCHEMA` と同じ、断片つきの読み方）
 MERGE_FILES_SCHEMA = f"{branch_strategy.SCHEMA}#/$defs/MergeFiles"
 # 行の先頭から書いた資格情報の代入（`password = <値>`・`GITHUB_TOKEN=<値>`）と認証ヘッダー（`Authorization: Bearer <値>`）。
-# 行の先頭に限るのは、パスの途中の同じ名前（`fixtures/token=expired.json`・`fixtures/authorization=example.json`）と分けるため
+# 代入を行の先頭に限るのは、パスの途中の同じ名前（`fixtures/token=expired.json`）と分けるため
 CREDENTIAL_LINE = re.compile(
     r"(?i)^\s*(?:export\s+)?[\"']?(?:[a-z0-9]+[_-])*"
     r"(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|credentials?|(?:proxy-)?authorization)"
     r"(?:[_-][a-z0-9]+)*[\"']?\s*[=:]\s*\S"
-    r"|^\s*bearer\s+\S{8,}"
+    r"|\bbearer\s+[a-z0-9._~+/=-]{8,}"
+    # URL のクエリの資格情報（`https://host/p?token=<値>`）。URL の語はパスとして扱わないので、ここで拾う
+    r"|://\S*[?&][a-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|credentials?)[a-z0-9_-]*=[^&\s]"
 )
-# パスの 1 要素の先頭（`/` の直後）に書いた `authorization=`（`fixtures/authorization=example.json`）。`run_log.secret_spans` は
-# 位置によらず認証ヘッダーとみなすので、当てる前にこの部分だけを除く（ヘッダーの `Authorization:` と URL の資格情報は残す）
-AUTHORIZATION_IN_PATH = re.compile(r"(?i)(?<=/)(?:proxy-)?authorization\s*=")
-# 代入に見える行の診断に添える案内（入力の値を含めない）
-ROOT_HINT = "。代入に見える行がルートのファイルを指すなら、先頭に / を付けて書く（/<ファイル名>）"
+# パスとして書いた語（空白で区切った語のうち、`/` を含み `://` を含まない語）の最初の `/` より後ろ。ここに現れる `=`・`:` は
+# ファイル名の一部（`fixtures/http-authorization=example.json`）なので、ログ向けの規則を当てる前に `_` へ置き換える
+PATH_TAIL = re.compile(r"(?<!\S)(?![^\s]*://)([^\s/]*/)(\S*)")
 # 読む直前の設定ファイルのスタンプ: （`st_ino`, `st_mtime_ns`, `st_size`）
 Stamp = tuple[int, int, int]
 
@@ -74,21 +74,33 @@ def _unusable(reason: str, path: Optional[Path], stamp: Optional[Stamp]) -> Merg
     return MergeFilesRead((), reason, path, stamp)
 
 
+def _paths_neutralized(line: str) -> str:
+    """パスとして書いた語の最初の `/` より後ろの `=`・`:` を `_` に置き換えた行（検査にだけ使い、保存しない）。"""
+    return PATH_TAIL.sub(lambda m: m.group(1) + re.sub(r"[=:]", "_", m.group(2)), line)
+
+
 def _secret_shaped(line: str) -> bool:
     """認証情報を含む行か。次のどれかに当たれば真。
 
-    - トークンに固有の形（`SECRET_VALUE`）
-    - ログに書く前に伏せる形（`run_log.secret_spans`）: トークンだけをユーザー情報に持つ URL・`Authorization:`・`x-access-token:`。
-      ただし、パスの 1 要素の先頭の `authorization=`（`AUTHORIZATION_IN_PATH`）は除いてから当てる
-    - 行の先頭から書いた資格情報の代入・認証ヘッダー（`assigned_shaped`）
+    - トークンに固有の形（`SECRET_VALUE`。行の原文に当てる）
+    - ログに書く前に伏せる形: URL の資格情報・`Authorization:`・`X-Access-Token:`（`run_log.secret_spans`）と、コマンド引数の
+      `--token=<値>`・JSON の `"token": "<値>"`・環境変数の代入 `GH_TOKEN=<値>`（`run_log.STRUCTURED_SECRETS`）
+    - 行の先頭から書いた資格情報の代入・`Bearer <値>`・URL のクエリの資格情報（`CREDENTIAL_LINE`）
+
+    後ろの 2 つは、パスとして書いた語の `=`・`:` を除いた行（`_paths_neutralized`）に当てる。ファイル名の一部の `token=`・
+    `authorization=`・`authorization:` を代入やヘッダーとみなさないためである。
     """
-    return bool(SECRET_VALUE.search(line) or run_log.secret_spans(AUTHORIZATION_IN_PATH.sub("", line), []) or assigned_shaped(line))
+    if SECRET_VALUE.search(line):
+        return True
+    neutral = _paths_neutralized(line)
+    if run_log.secret_spans(neutral, []) or CREDENTIAL_LINE.search(neutral):
+        return True
+    return any(pattern.search(neutral) for pattern in run_log.STRUCTURED_SECRETS)
 
 
-def assigned_shaped(line: str) -> bool:
-    """行の先頭から書いた資格情報の代入・認証ヘッダー（`CREDENTIAL_LINE`）か。パスの途中の同じ名前（`fixtures/token=expired.json`）
-    は当てない。ルートの `token=expired.json` は代入と区別できないので当てる。ルートのファイルは先頭に `/` を付けて書けば当たらない。"""
-    return bool(CREDENTIAL_LINE.search(line))
+def _root_fixable(line: str) -> bool:
+    """先頭に `/` を付ければ（ルートのファイルを指す書き方にすれば）秘密の形に当たらなくなる行か。"""
+    return not line.startswith("/") and not _secret_shaped("/" + line)
 
 
 def _checked_setting(setting: Any, path: Path, stamp: Optional[Stamp]) -> MergeFilesRead:
@@ -106,7 +118,8 @@ def _checked_setting(setting: Any, path: Path, stamp: Optional[Stamp]) -> MergeF
     found = [(at, line) for at, line in lines if _secret_shaped(line)]
     if found:
         secret = "".join(f"[{at}]" for at, _ in found)
-        hint = ROOT_HINT if any(assigned_shaped(line) for _, line in found) else ""
+        fixable = "".join(f"[{at}]" for at, line in found if _root_fixable(line))
+        hint = f"。{fixable} がルートのファイルを指すなら、先頭に / を付けて書く（/<ファイル名>）" if fixable else ""
         return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の {secret} が秘密の形に当たる{hint}", path, stamp)
     patterns = [line for _, line in lines]
     try:
