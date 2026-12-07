@@ -514,6 +514,7 @@ def test_an_executable_bit_set_after_the_stop_is_not_put_back(world, tmp_path, m
 
 def test_a_fifo_placed_at_a_new_document_is_not_replaced(world, monkeypatch):
     _stopped_after_moving_the_branch(world, monkeypatch)
+    (world.work / NEW_PLAN).parent.mkdir(parents=True, exist_ok=True)
     os.mkfifo(world.work / NEW_PLAN)
 
     out = _sync(world)

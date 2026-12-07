@@ -352,7 +352,8 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
     索引が進める前のままで、worktree の各ファイルが進める前か進めた後に取り出した状態の組だけである（`_as_checked_out`）。
     それ以外の組（未解決の競合のステージを含む）は利用者の変更なので、そろえずに False を返す（呼び出し元が止まる）。
     git の起動は、中断の跡があるときだけ、進める前のツリーの一覧・索引の読み出し・そろえる取り出しの 3 回である。
-    生のバイト列で比べられない文書（改行を変換して取り出したものなど）があるときだけ、取り出した中身の読み出しを 1 回足す。
+    生のバイト列で比べられない文書（改行を変換して取り出したものなど）があるときだけ、その文書の候補ごとに、取り出す中身の
+    読み出しを 1 回ずつ足す。
     """
     held = plan_files.read_json(s.saved)
     pending = (
@@ -407,29 +408,19 @@ def _as_checked_out(s: _Sync, states: Mapping[str, Sequence[tuple[str, tuple[str
         if not shapes:
             return False
         if not any(_blob_id(data, len(entry[2])) == entry[2] for _, entry in shapes):
-            later.append((path, data, [f"{commit}:{path}" for commit, _ in shapes]))
-    if not later:
-        return True
-    got = _checked_out(s, [name for _, _, names in later for name in names])
-    return all(any(got.get(name) == data for name in names) for _, data, names in later)
+            later.append((path, data, [f"{entry[2]} {path}" for _, entry in shapes]))
+    return all(any(_checked_out(s, name) == data for name in names) for _, data, names in later)
 
 
-def _checked_out(s: _Sync, names: Sequence[str]) -> dict[str, Optional[bytes]]:
-    """`<コミット>:<パス>` ごとに、Git がそのパスへ取り出す中身（`cat-file --batch --filters`。1 回の起動）。無ければ None。"""
-    out = s.git.run_bytes("cat-file", "--batch", "--filters", stdin="".join(f"{name}\n" for name in names).encode("utf-8"))
-    got: dict[str, Optional[bytes]] = {}
-    at = 0
-    for name in names:
-        end = out.index(b"\n", at)
-        header = out[at:end].split()
-        at = end + 1
-        if len(header) < 3 or header[1] != b"blob":
-            got[name] = None
-            continue
-        size = int(header[2])
-        got[name] = out[at : at + size]
-        at += size + 1
-    return got
+def _checked_out(s: _Sync, name: str) -> bytes:
+    """`<blob の id> <パス>` の blob を、Git がそのパスへ取り出す中身（改行の変換・smudge フィルターを当てたもの）。
+
+    `cat-file --filters --path` を 1 件ずつ打つ。`--batch --filters` は見出しの大きさが変換の前の値で、変換した中身を
+    切り分けられないためである。生のバイト列で一致しない文書（変換して取り出したもの）があるときだけ打つ。改行を変えずに
+    比べるため、標準出力はバイト列のまま読む。blob はどれも手元のツリーの一覧から得たものなので、読めなければ止まる。
+    """
+    oid, _, path = name.partition(" ")
+    return s.git.run_bytes("cat-file", "--filters", f"--path={path}", oid)
 
 
 def _blob_id(data: bytes, length: int) -> str:
