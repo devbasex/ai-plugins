@@ -64,7 +64,8 @@
         "plugins/ndf/src/ndf/domains/hooks/counter.py",
         "plugins/ndf/src/ndf/domains/hooks/transcript_tail.py",
         "plugins/ndf/src/ndf/domains/hooks/context.py",
-        "plugins/ndf/tests/domains/hooks/test_dispatch.py"
+        "plugins/ndf/tests/domains/hooks/test_dispatch.py",
+        "plugins/ndf/tests/domains/hooks/test_counter.py"
       ],
       "lines": 130,
       "criteria": [
