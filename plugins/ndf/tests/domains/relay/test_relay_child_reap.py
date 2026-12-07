@@ -38,6 +38,26 @@ class Clock:
         self.now += seconds
 
 
+class Jumping(Clock):
+    """期限までは `JUMPS` 回の読み取りで進み、期限を過ぎた後は 1 回に `TICK / 2` 秒ずつ進む偽の時計。
+
+    パイプを毎回書き足す子では `select` がすぐ返り、`sleep` で時刻が進まない。1 回に少しずつ進む `Clock` では、期限の
+    数秒を進めるだけで数千回の読み捨てになるので、期限までは大きく進め、猶予（`2 × tick` 秒）は数回に分けて進める。"""
+
+    JUMPS = 3
+
+    def __init__(self, deadline: float, now: float = 100.0):
+        super().__init__(now, step=TICK / 2)
+        self.deadline, self.jump = deadline, max(0.0, deadline - now) / self.JUMPS
+
+    def __call__(self) -> float:
+        if self.now < self.deadline:
+            self.calls += 1
+            self.now = min(self.now + self.jump, self.deadline)
+            return self.now
+        return super().__call__()
+
+
 class Draining:
     """書き口のデータが読み切られるまで生き続ける偽の子（macOS で出力の排出を待つ子）。
 
@@ -140,14 +160,19 @@ def test_grace_keeps_checking_while_output_keeps_coming(clock, children):
 
 
 @pytest.mark.parametrize("past", [False, True], ids=["deadline-ahead", "deadline-passed"])
-def test_child_that_never_ends_is_reported_after_grace(clock, children, past):
-    """読んでも終わらない子は偽（今と同じ）。期限を過ぎてから `2 × tick` 秒の猶予が尽きる前には返さない。"""
-    child = children(refills=None)
-    start = clock.now
+def test_child_that_never_ends_is_reported_after_grace(monkeypatch, children, past):
+    """読んでも終わらない子は偽（今と同じ）。期限を過ぎてから `2 × tick` 秒の猶予が尽きる前には返さない。
+
+    時計は期限までを数回で進める `Jumping` で、期限を進めるための読み捨てを数回に抑える。"""
+    start = 100.0
     deadline = start - 1 if past else start + limits.seconds("relay.child-exit")
+    clock = Jumping(deadline, start)
+    monkeypatch.setattr(time, "sleep", clock.sleep)
+    child = children(refills=None)
     assert stop(clock, child, deadline) is False
     assert clock.now >= max(start, deadline) + 2 * TICK
     assert child.drains > 2 and child.written == []
+    assert clock.calls <= Jumping.JUMPS + 2 * TICK / clock.step + 3  # 期限と猶予を数回の読み取りで進めた
 
 
 def test_eof_then_sleep_until_child_ends(clock, children):
