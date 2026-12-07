@@ -449,9 +449,7 @@ def _refuse_changed(opened: Mapping[str, worker_paths.WorkDir], texts: Mapping[s
             raise _UnitsStopped("precondition", f"{plan} が読んだ後に変わったので、実装計画を書き換えない（打ち直す）")
 
 
-def _stage_plans(
-    stack: contextlib.ExitStack, root: Path, texts: Mapping[str, units_files.Rewrite]
-) -> dict[str, worker_paths.WorkDir]:
+def _stage_plans(stack: contextlib.ExitStack, root: Path, texts: Mapping[str, units_files.Rewrite]) -> dict[str, worker_paths.WorkDir]:
     """実装計画ごとの一時ファイルを用意し、Issue のディレクトリの記述子をパスごとに返す。置き換えは `stack` を抜けるときに行われる。
 
     `issues/` は祖先のリンクを解いて 1 回だけ開き、Issue のディレクトリはその記述子からリンクをたどらずに開く。読んだ後に
