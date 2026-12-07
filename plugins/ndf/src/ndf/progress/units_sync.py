@@ -10,13 +10,11 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import io
 import os
 import posixpath
 import stat
-import tarfile
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Optional, Union
 
@@ -359,8 +357,9 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
 
     git の起動は、中断の跡があるときだけ、進める前のツリーの一覧・索引の読み出しの 2 回と、次の 3 つである。どれも
     文書の数によらない。
-    - 取り出す中身の読み出し（`git archive`）: 生のバイト列で一致しない文書があるときだけ、進めた後と進める前のコミット
-      ごとに 1 回（最大 2 回）
+    - 取り出す中身の読み出し（`_sort_converted`）: 生のバイト列で一致しない文書があるときだけ、一時の索引を作る 1 回と
+      承認した中身を書き出す 1 回。承認した中身とも一致しない文書が進める前にもあったときだけ、進める前の中身を書き出す
+      1 回を足す（最大 3 回）
     - 索引だけを合わせる `reset`: 承認した中身を既に持つファイルがあるときだけ 1 回
     - 取り出す `checkout`: 無いファイルか、同期の前のまま残ったファイルがあるときだけ 1 回
     `reset` と `checkout` が両方あるとき（一部の文書だけを取り出した所で中断したとき）は、取り出しの 1 回で済んだ以前より
@@ -388,9 +387,7 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
     # 索引は進める前のまま（進める前に無ければ索引にも無い）でなければならない
     if any(staged.get(path) != ((before[path][0], before[path][2]) if path in before else None) for path in dirty):
         return False
-    sorted_paths = _sorted_paths(
-        s, dirty, approved, {path: before[path] for path in dirty if path in before}, (local, str(pending["from"]))
-    )
+    sorted_paths = _sorted_paths(s, dirty, approved, {path: before[path] for path in dirty if path in before})
     if sorted_paths.kept:
         listed = " ".join(sorted_paths.kept)
         raise _Stop(
@@ -419,9 +416,8 @@ def _sorted_paths(
     dirty: Sequence[str],
     approved: Mapping[str, tuple[str, str, str]],
     before: Mapping[str, tuple[str, str, str]],
-    commits: tuple[str, str],
 ) -> _Sorted:
-    """`dirty` を、worktree の状態から 3 つに分ける。`commits` は（進めた後, 進める前）のコミット。
+    """`dirty` を、worktree の状態から 3 つに分ける。`approved` は進めた後、`before` は進める前の一覧の項目。
 
     - ファイルが無く、進める前にも無かった: 取り出す
     - 承認した blob と生のバイト列と実行ビットが同じか、Git が承認した中身を取り出したものと同じ: 索引だけを合わせる
@@ -443,21 +439,58 @@ def _sorted_paths(
         else:
             found[path] = held
     if found:
-        _sort_converted(out, found, _archived(s, commits[0], list(found)), _archived(s, commits[1], [p for p in found if p in before]))
+        _sort_converted(s, out, found, approved, before)
     return out
 
 
 def _sort_converted(
-    out: _Sorted, found: Mapping[str, tuple[bytes, bool]], after: Mapping[str, tuple[bytes, bool]], prior: Mapping[str, tuple[bytes, bool]]
+    s: _Sync,
+    out: _Sorted,
+    found: Mapping[str, tuple[bytes, bool]],
+    approved: Mapping[str, tuple[str, str, str]],
+    before: Mapping[str, tuple[str, str, str]],
 ) -> None:
-    """生のバイト列で一致しなかったファイルを、Git が取り出す中身（進めた後 `after`・進める前 `prior`）と比べて `out` へ分ける。"""
-    for path, held in found.items():
-        if after.get(path) == held:
-            out.same.append(path)
-        elif prior.get(path) == held:
-            out.checkout.append(path)
-        else:
-            out.kept.append(path)
+    """生のバイト列で一致しなかったファイルを、Git が取り出す中身と比べて `out` へ分ける。
+
+    比べる中身は、承認した blob（ステージ 2）と進める前の blob（ステージ 1）だけを置いた一時の索引から、`checkout-index` で
+    一時のディレクトリへ書き出す。一時の索引には `.gitattributes` が無いので、属性は作業場所の `.gitattributes` から読まれ、
+    この後の `checkout` と同じ変換になる。そのため、一致したファイルは上書きしても同じ中身を Git から取り出し直せる。
+    `git archive` は比べるコミットの属性で変換し、`export-ignore` の付いた文書を出力しないので使わない。
+    進める前の中身は、承認した中身と一致しないファイルが進める前にもあったときだけ書き出す。
+    """
+    prior = {path: before[path] for path in found if path in before and before[path][0] in REGULAR_MODES}
+    entries = [f"{approved[path][0]} {approved[path][2]} 2\t{path}\n" for path in found]
+    entries += [f"{mode} {oid} 1\t{path}\n" for path, (mode, _, oid) in prior.items()]
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = _scratch_index(s, Path(tmp) / "index")
+        scratch.run_bytes("update-index", "--add", "--index-info", stdin="".join(entries).encode("utf-8"))
+        after = _checked_out(scratch, Path(tmp) / "after", "2", found)
+        left = [path for path, held in found.items() if after.get(path) != held]
+        out.same.extend(path for path in found if path not in left)
+        rest = [path for path in left if path in prior]
+        old = _checked_out(scratch, Path(tmp) / "before", "1", rest) if rest else {}
+    for path in left:
+        (out.checkout if old.get(path) == found[path] else out.kept).append(path)
+
+
+def _scratch_index(s: _Sync, index: Path) -> Git:
+    """利用者の索引の代わりに `index` を読み書きする `Git`（環境変数を渡せるのは `run_bytes` の起動だけ）。"""
+    base_env = {} if s.git.env is None else s.git.env
+    return dataclasses.replace(s.git, env={**base_env, "GIT_INDEX_FILE": str(index)})
+
+
+def _checked_out(scratch: Git, dest: Path, stage: str, paths: Iterable[str]) -> dict[str, tuple[bytes, bool]]:
+    """一時の索引の `stage` の中身を `dest` の下へ Git が worktree へ取り出すのと同じ変換で書き出し、`paths` の（中身, 実行ビット）を返す。"""
+    scratch.run_bytes("checkout-index", "-a", f"--stage={stage}", f"--prefix={dest}{os.sep}")
+    got = {}
+    for path in paths:
+        try:
+            st = os.lstat(dest / path)
+        except FileNotFoundError:  # noqa: NDF401 ファイル: 書き出されなかった中身は「一致しない」として呼び出し元が残す
+            continue
+        if stat.S_ISREG(st.st_mode):
+            got[path] = ((dest / path).read_bytes(), bool(st.st_mode & 0o111))
+    return got
 
 
 def _on_disk(s: _Sync, path: str) -> Union[None, Literal[False], tuple[bytes, bool]]:
@@ -469,23 +502,6 @@ def _on_disk(s: _Sync, path: str) -> Union[None, Literal[False], tuple[bytes, bo
     if not stat.S_ISREG(st.st_mode):
         return False
     return (s.root / path).read_bytes(), bool(st.st_mode & 0o111)
-
-
-def _archived(s: _Sync, commit: str, paths: Sequence[str]) -> dict[str, tuple[bytes, bool]]:
-    """`commit` の `paths` を、Git が worktree へ取り出す中身（改行の変換・smudge フィルターを当てたもの）と実行ビットで返す。
-
-    `git archive` の 1 回で、文書ごとの変換した中身を得る（`cat-file --batch --filters` は見出しの大きさが変換の前の値で、
-    変換した中身を切り分けられない）。`paths` が空なら起動しない。
-    """
-    if not paths:
-        return {}
-    with tarfile.open(fileobj=io.BytesIO(s.git.run_bytes("archive", "--format=tar", commit, "--", *paths))) as tar:
-        got = {}
-        for member in tar.getmembers():
-            body = tar.extractfile(member) if member.isfile() else None
-            if body is not None:
-                got[member.name] = (body.read(), bool(member.mode & 0o111))
-        return got
 
 
 def _blob_id(data: bytes, length: int) -> str:
@@ -537,8 +553,7 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str) -> str:
         entries.append(f"{mode} {oid}\t{doc.dest}\n")
     head = local
     with tempfile.TemporaryDirectory() as tmp:
-        base_env = {} if s.git.env is None else s.git.env
-        scratch = dataclasses.replace(s.git, env={**base_env, "GIT_INDEX_FILE": str(Path(tmp) / "index")})
+        scratch = _scratch_index(s, Path(tmp) / "index")
         # 環境変数を渡せるのは `run_bytes` の起動だけ（`run` は渡さず、利用者の索引を読み書きしてしまう）
         scratch.run_bytes("read-tree", head)
         scratch.run_bytes("update-index", "--add", "--index-info", stdin="".join(entries).encode("utf-8"))

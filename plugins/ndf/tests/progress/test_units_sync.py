@@ -494,14 +494,49 @@ def test_an_edited_document_is_kept_and_the_steps_shown_lead_to_the_sync(world, 
 
 
 def test_an_approved_document_checked_out_with_crlf_needs_only_the_index(world, tmp_path, monkeypatch):
-    # 取り出しの途中で、承認した計画を CRLF で書き出した所で止まった。ファイルはそのままにし、索引だけを合わせて送る
+    # 取り出しの途中で、承認した計画を CRLF で書き出した所で止まった。ファイルはそのままにし、索引だけを合わせて送る。
+    # 承認した中身と一致したので、進める前の中身は書き出さない
     _stopped_while_updating(world, tmp_path, monkeypatch)
     _sh(world.work, "config", "core.autocrlf", "true")
     crlf = DOCS[PLAN].replace("\n", "\r\n").encode("utf-8")
     (world.work / NEW_PLAN).write_bytes(crlf)
+    calls: list[tuple[str, ...]] = []
+    real = Git.run_bytes
+    monkeypatch.setattr(Git, "run_bytes", lambda self, *a, **kw: calls.append(a) or real(self, *a, **kw))
 
     assert _sync(world)["status"] == "ok"
     _delivered(world)
+    assert (world.work / NEW_PLAN).read_bytes() == crlf
+    assert [args[2] for args in calls if args[:1] == ("checkout-index",)] == ["--stage=2"]
+
+
+def test_a_document_marked_export_ignore_is_compared_too(world, tmp_path, monkeypatch):
+    # 配布物から外す属性（export-ignore）が付いた文書も、Git が取り出す中身と比べて同期の前のままと分かれば取り出す
+    _stopped_while_updating(world, tmp_path, monkeypatch)
+    _sh(world.work, "config", "core.autocrlf", "true")
+    (world.work / ".git" / "info").mkdir(exist_ok=True)
+    (world.work / ".git" / "info" / "attributes").write_text("issues/** export-ignore\n", encoding="utf-8")
+    (world.work / NEW_PLAN).write_bytes("# 前の実装計画\r\n".encode("utf-8"))
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    _delivered(world)
+    assert (world.work / NEW_PLAN).read_bytes() == DOCS[PLAN].replace("\n", "\r\n").encode("utf-8")
+
+
+def test_a_match_only_under_the_old_commit_attributes_is_not_overwritten(world, tmp_path, monkeypatch):
+    # 進める前のコミットは CRLF で取り出す属性で、作業場所の属性は LF に変わった。中断後に利用者が改行を CRLF に変えた文書は、
+    # 今の属性で取り出し直せないので上書きしない
+    _commit(world.work, {".gitattributes": "issues/** text eol=crlf\n"}, "改行の属性")
+    _stopped_while_updating(world, tmp_path, monkeypatch)
+    (world.work / ".gitattributes").write_text("issues/** text eol=lf\n", encoding="utf-8")
+    crlf = "# 前の実装計画\r\n".encode("utf-8")
+    (world.work / NEW_PLAN).write_bytes(crlf)
+
+    out = _sync(world)
+
+    assert out["status"] == "stopped" and _kind(out) == "precondition", out
     assert (world.work / NEW_PLAN).read_bytes() == crlf
 
 
@@ -529,7 +564,7 @@ def test_a_file_with_the_approved_bytes_is_kept_as_it_is(world, tmp_path, monkey
     assert _sync(world)["status"] == "ok"
     _delivered(world)
     assert (world.work / NEW_PLAN).read_bytes() == DOCS[PLAN].encode("utf-8")
-    assert not any(args[:1] in (("cat-file",), ("hash-object",), ("archive",)) for args in calls)
+    assert not any(args[:1] in (("cat-file",), ("hash-object",), ("update-index",), ("checkout-index",)) for args in calls)
 
 
 def test_an_edit_that_a_clean_filter_drops_is_not_put_back(world, tmp_path, monkeypatch):
