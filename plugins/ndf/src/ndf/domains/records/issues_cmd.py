@@ -201,7 +201,7 @@ def _add_ask_parsers(issues: Any) -> None:
     a.add_argument(
         "--via", required=True, choices=issues_decide.VIAS, help="回答を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）"
     )
-    a.add_argument("--answer-id", help="質問のリクエストの ID（--via lane のとき）")
+    a.add_argument("--answer-id", help="レーンに届いた質問のリクエストの ID。--via lane の場合は必須で、省くと回答を記録しない")
     a.set_defaults(handler=_answer_cmd)
 
 

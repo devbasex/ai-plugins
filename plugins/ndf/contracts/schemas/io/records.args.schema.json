@@ -280,7 +280,7 @@
         },
         "--answer-id": {
           "type": "string",
-          "description": "質問のリクエストの ID（--via lane のとき）"
+          "description": "レーンに届いた質問のリクエストの ID。--via lane の場合は必須で、省くと回答を記録しない"
         }
       },
       "required": [
