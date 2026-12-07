@@ -46,7 +46,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/child_command.py` | 変更 | このプラグインのモジュールを子のプロセスで打つ argv | 標準ライブラリ | モジュール | `module_command`（新設）、`_boot`（変更: 引数 `module`） |
 | `plugins/ndf/src/ndf/process_group.py` | 変更 | プロセスの組と、マーカーを持つプロセスを止める | `psutil` | モジュール | `stop_marked`（変更: 引数 `deadline`。#5004 の詳細設計に書いた） |
 | `plugins/ndf/src/ndf/core/plan/lease.py` | 新設 | 見張りのプロセスと、記録のロック・識別値・時計 | 標準ライブラリ・`core/plan/files`（`process_group` は関数の中で） | モジュール、`Lease`・`Marks` | `main`・`claim`・`renew`・`beat_decide`・`patrol_decide`・`exit_plan`・`die_like`・`notify`・`held`・`machine_marks`・`boottime`・`clock`・`Lease.from_arg`（いずれも新設） |
-| `plugins/ndf/src/ndf/core/plan/steps.py` | 変更 | ステップを打ち、結果を読む | `lease`・`process_group`・`psutil` | モジュール、`StepRefused`・`Verdict` | `run`（変更）、`ensure_previous_stopped`（変更: 返りと引数）、`StepRefused`（変更）、`judge_record`（新設）、`_read_bytes`（新設）、`_store_is_local`（新設）、`_parent_alive`（新設）、`_reserve`（新設）、`_drop_if_ours`（新設）、`_note_created`（新設）、`_spawn_watcher`（新設）、`_wait_watcher`（新設）、`_read_notice`（新設）、`_after_lost`（新設）、`child_record_metrics`（新設）、`_write_pid`（削除。予約と見張りの受け取りが代わる） |
+| `plugins/ndf/src/ndf/core/plan/steps.py` | 変更 | ステップを打ち、結果を読む | `lease`・`process_group`・`psutil` | モジュール、`StepRefused`・`Verdict`・`Notice`・`Waited` | `run`（変更）、`ensure_previous_stopped`（変更: 返りと引数）、`StepRefused`（変更）、`judge_record`（新設）、`_read_bytes`（新設）、`_store_is_local`（新設）、`_parent_alive`（新設）、`_reserve`（新設）、`_drop_if_ours`（新設）、`_note_created`（新設）、`_spawn_watcher`（新設）、`_wait_watcher`（新設）、`_read_notice`（新設）、`_after_lost`（新設）、`child_record_metrics`（新設）、`_write_pid`（削除。予約と見張りの受け取りが代わる） |
 | `plugins/ndf/src/ndf/core/plan/records.py` | 変更 | 状態の保存先の記録 | `files` | モジュール | `_keep_step_child`（新設）、`recorded_step_child`（新設） |
 | `plugins/ndf/src/ndf/core/plan/runner.py` | 変更 | プランの回を進める | `records` | モジュール | `run_step`（変更）、`_result_of`（変更）、`final_result`（変更） |
 | `plugins/ndf/src/ndf/progress/run.py` | 変更 | 工程を流し、結果を返す | `run_failed` | モジュール | `_step_draft`（変更）、`_failed_with`（変更: 引数 `child_record`）、`_failed_report`（変更） |
@@ -337,17 +337,20 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `run` | `plugins/ndf/src/ndf/core/plan/steps.py` | 変更 | 変えない（`(ctx: StepContext, step: Step) -> dict[str, Any]`） | 判定と予約 → `probe` → 見張りの起動 → 待ち（知らせの読み取りを含む）→ 自分の記録の削除の順に進める |
 | `_spawn_watcher` | 同上 | 新設 | `_spawn_watcher(ctx: StepContext, step: Step, launch: str, path: Path, lease: lease.Lease) -> tuple[subprocess.Popen, int]` | 知らせのパイプを作り、見張りを `child_command.module_command("ndf.core.plan.lease", …)` の argv で新しいセッションに起動し、読み取り側の fd を返す。読み取り側は待たずに読める（`O_NONBLOCK`）ようにする |
-| `_wait_watcher` | 同上 | 新設 | `_wait_watcher(proc: subprocess.Popen, fd: int, launch: str, timeout: float, lease: lease.Lease) -> Waited` | 見張りの終わりと知らせを、見回りの間隔（1 秒）ごとに交互に見て待つ。ステップの上限を過ぎたら見張りへ SIGTERM を送り、止め終えるのを待つ |
+| `_wait_watcher` | 同上 | 新設 | `_wait_watcher(proc: subprocess.Popen, fd: int, launch: str, timeout: float, lease: lease.Lease) -> Waited` | 見張りの終わりと知らせを、見回りの間隔（1 秒）ごとに交互に見て待つ。ステップの上限を過ぎたときの止め方は、下の「親の待ち方と記録の寿命」の箇条に従う（見張りの pid にだけ SIGUSR1 を送る） |
 | `_after_lost` | 同上 | 新設 | `_after_lost(state_dir: Path, step_id: str, launch: str, lease: lease.Lease) -> dict[str, Any]` | 見張りが予約を受け取れなかった（`lost`）ときに、ロックの中で記録を読み直して判定し、ステップの結果を返す |
 | `_note_created` | 同上 | 新設 | `_note_created(path: Path, launch: str, created: Optional[float], lease: lease.Lease) -> None` | ロックの中で記録の `launch` が同じなら `created`（見張りの作成時刻。#5004 の `_created_of`）を書き足す |
-| `_read_notice` | 同上 | 新設 | `_read_notice(fd: int, launch: str) -> Optional[str]` | 知らせのパイプを待たずに読み、`launch` が同じ行の理由を返す。無ければ None。待ちの途中でも見張りが終わった後でも呼ぶ |
+| `_read_notice` | 同上 | 新設 | `_read_notice(fd: int, launch: str) -> Optional[Notice]` | 知らせのパイプを待たずに読み、`launch` が同じ行を `Notice` にして返す。無ければ None。待ちの途中でも見張りが終わった後でも呼ぶ |
 
-`Waited` は `@dataclass(frozen=True)` で、`stdout: str`・`stderr: str`・`notice: Optional[str]`・`timed_out: bool`・`stopped: Optional[bool]` を持つ。`stopped` は、ステップの上限で止めたときに止め終えたと確かめられたか（上限で止めていなければ None）である。
+`Notice` は `@dataclass(frozen=True)` で、`reason: str`（`lost`・`expired`・`taken`・`stop_unconfirmed`・`stopped`）と `by: Optional[str]`（`stopped` のときのきっかけ。`parent` か `signal`。ほかの理由と古い形の行では None）を持つ。
+
+`Waited` は `@dataclass(frozen=True)` で、`stdout: str`・`stderr: str`・`notice: Optional[Notice]`・`timed_out: bool`・`stopped: Optional[bool]` を持つ。`stopped` は、ステップの上限で止めたときに止め終えたと確かめられたか（上限で止めていなければ None）である。
 
 親の待ち方と記録の寿命は、次のとおりにする。停止を確かめられるまで、見張りか記録のどちらかが残り、次のやり直しを止める。
 
 - 親は `proc.communicate(timeout=1)` を繰り返し、その合間に `_read_notice` を呼ぶ。`communicate` は時間切れの後に呼び直しても、それまでの出力を保つ
-- 見張りが終わったら、もう一度 `_read_notice` を呼び、知らせで結果を決める。知らせが無ければ今の読み方（`outcome_of`）で決める。どちらでも `_drop_if_ours` で記録を消す
+- 待ちの途中で読んだ `Notice` は、`reason` と `by` をそのまま `_wait_watcher` の中に保ち、返す `Waited.notice` に入れる。パイプから一度読んだ行は二度読めないので、見張りが終わった後に読み直して捨てない
+- 見張りが終わったら、まだ `Notice` を読んでいなければもう一度 `_read_notice` を呼ぶ。結果は `Waited.notice` の `reason` と `by` で決める。知らせが無ければ今の読み方（`outcome_of`）で決める。どちらでも `_drop_if_ours` で記録を消す
 - 待ちの途中で `stop_unconfirmed` を読んだら、見張りの終わりを待たずに `interrupted`「ステップ <ステップ> は見張りが止めた（stop_unconfirmed）」を返す。見張りには触らず、記録も消さない。見張りは止める試みと更新を続け、止め終えたら自分で記録を消す（「見張り」の節）。親は自分の側のパイプを閉じてから返る
 - ステップの上限（`timeout`）を過ぎたら、見張りの組へまとめて送らず、見張りの pid にだけ SIGUSR1 を送る。見張りは SIGUSR1 を親からの「止めて」の頼みとして受け、子孫を止め終えてから終わる（「見張り」の節）。組へ送ると見張りとコマンドが同時に止まり、見張りが止め終えたかを確かめられないためである
 - SIGUSR1 の後は、`stop` と見回りの間隔 2 回分（12 秒）を上限に、見張りの終わりか知らせを待つ。見張りが `stopped` を知らせてから終わったときだけ記録を消し、説明は `stopped` の `by` で決める（`parent` なら「N 秒で打ち切った」、`signal` なら「見張りが外から止められた」、無ければ「見張りが止めた（stopped）」）。`stop_unconfirmed` を読んだら、上と同じく記録を残して返す
@@ -370,8 +373,9 @@ plugins/ndf/
 | `_spawn_watcher` | `OSError` | 起動できない | `subprocess.Popen` | パイプを閉じて上げる。`run` が予約を消して `precondition` | 今と同じ | 今と同じ |
 | `_read_notice` | 読めない（`BlockingIOError` を含む）・JSON でない・`launch` が違う | まだ書かれていない・見張りが知らせずに終わった・別の起動の行 | `os.read`・`json.loads` | None を返す。見張りが終わった後なら、今の結果の読み方（`outcome_of`）で決める | 無し | 無し |
 | `run` | 知らせが `expired`・`taken` | 見張りが止めた | `_read_notice` | 子の終了コードや結果 JSON より先に `interrupted`「ステップ <ステップ> は見張りが止めた（<理由>）」。記録を消す | 停止結果の説明 | やり直しで流し直す |
-| `run` | 知らせが `stopped` で `by` が `signal`（親が SIGUSR1 を送ったかによらない） | 利用者などが外から見張りに SIGTERM を送った | `_read_notice` | `interrupted`「ステップ <ステップ> の見張りが外から止められた（stopped）」を返し、記録を消す。上限の打ち切りとは報告しない |
-| `run` | 知らせが `stopped` で `by` が無いか知らない値 | 古い形の知らせ・壊れた行 | `_read_notice` | `interrupted`「ステップ <ステップ> は見張りが止めた（stopped）」を返し、記録を消す | 停止結果の説明 | やり直しで流し直す | 停止結果の説明 | やり直しで流し直す |
+| `run` | `Waited.notice` が `stopped` で `by` が `signal`（親が SIGUSR1 を送ったかによらない） | 利用者などが外から見張りに SIGTERM を送った | `_read_notice` | `interrupted`「ステップ <ステップ> の見張りが外から止められた（stopped）」を返し、記録を消す。上限の打ち切りとは報告しない | 停止結果の説明 | やり直しで流し直す |
+| `run` | `Waited.notice` が `stopped` で `by` が `parent` | 親が上限で SIGUSR1 を送った | `_read_notice` | 打ち切りの結果（`interrupted`「N 秒で打ち切った」）を返し、記録を消す | 停止結果の説明 | やり直しで流し直す |
+| `run` | `Waited.notice` が `stopped` で `by` が無いか知らない値 | 古い形の知らせ・壊れた行 | `_read_notice` | `interrupted`「ステップ <ステップ> は見張りが止めた（stopped）」を返し、記録を消す | 停止結果の説明 | やり直しで流し直す |
 | `run` | 知らせが `stop_unconfirmed` | 見張りが止め終えたと確かめられない | 待ちの途中の `_read_notice` | 見張りの終わりを待たずに `interrupted`（stop_unconfirmed）を返す。記録は消さない | 停止結果の説明 | 見張りが止め終えて記録を消した後のやり直しで流し直す。それまでは `active`・`lease` で止まる |
 | `run` | 知らせが `lost` | 予約を受け取れなかった | `_read_notice` | `_after_lost` の結果を返す。見張りの終了コード 0 は成功として読まない | 下の `_after_lost` の行 | 下の行 |
 | `_after_lost` | 読み直した判定が `refuse` | 別のやり直しが予約した・期限の内の記録 | `judge_record` | その判定の `refused`（`child_record` 付き）を返す | `refused` の説明 | 判定に従う |
@@ -391,7 +395,8 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `run` | 見張りの起動の差し替えが 1 回だけ呼ばれ、終わると自分の記録を消す | `probe` が済んでいれば予約が消え、見張りは起動しない | 見張りの起動が失敗すれば予約が消える。親の後始末は `launch` が違えば消さない |
-| `_read_notice` | `expired` の知らせで、子の終了コード 0・結果 `ok` でも `interrupted` | 知らせが無ければ今の読み方 | `launch` が違う知らせは無視する |
+| `_read_notice` | `expired` の知らせで、子の終了コード 0・結果 `ok` でも `interrupted`。`stopped` の行は `by` を持つ `Notice` になる | 知らせが無ければ今の読み方。`by` の無い `stopped` の行は `by` が None | `launch` が違う知らせは無視する |
+| `_wait_watcher`（通知の保持） | 待ちの途中で `stopped`（`by` が `signal`）を読んだ後に見張りが終わると、`Waited.notice` が同じ `reason` と `by` を持ち、結果は「見張りが外から止められた」 | 終わった後のパイプが空でも、途中で読んだ `Notice` は失われない | 途中で読んだ通知を捨てて読み直すように壊すと落ちる |
 | `_wait_watcher` | 見張りが終わる前に `stop_unconfirmed` を読むと、見張りの終わりを待たずに返し、記録を消さない | 上限を過ぎると見張りの pid にだけ SIGUSR1 が届き（組への送信の差し替えは呼ばれない）、見張りが `stopped` を知らせて終われば記録を消す。`stopped` を知らせずに終わると、組の停止と `stop_marked` の差し替えが呼ばれ、`done` でなければ記録が残る | 12 秒の内に見張りが終わらないと、`stop_marked` の差し替えが `deadline` 付きで呼ばれ、`done` でなければ記録が残る |
 | `_wait_watcher`（`stopped` のきっかけ） | `by` が `parent` の `stopped` は「N 秒で打ち切った」 | 見張りのハンドラーへ SIGTERM、続けて SIGUSR1 の順に差し替えて渡すと、`by` は `signal` のままで、親が上限で SIGUSR1 を送った後に読んでも「見張りが外から止められた」になる。逆の順なら `parent` | `by` の無い `stopped` は「見張りが止めた（stopped）」 |
 | `_after_lost` | 読み直した記録が別の予約なら `active` の `refused` | 記録が消えていれば（判定が `go`）、見張りの起動の差し替えを呼ばずに `interrupted`（lost）。見張りの終了コード 0 でも `ok` にならない | ロックの上限なら `locked`。記録が自分の予約のままなら消してから `interrupted` |
