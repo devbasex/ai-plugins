@@ -47,7 +47,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 ### Task 2: 設定の `ci_jobs` とワークフローのジョブから、必須のチェックのうちテストを走らせるものを決める
 
 - **対象ファイル:** `plugins/ndf/src/ndf/testing/declared.py`・`plugins/ndf/src/ndf/adapters/ci.py`・`plugins/ndf/src/ndf/ci_setup.py`・`plugins/ndf/tests/testing/test_declared_test_checks.py`
-- **変更内容:** 詳細設計の 2 つの節のとおりに足す。「設定から suite の `ci_jobs` を読む」と「ジョブのチェックの名前とテストのチェックの判定」である。テストとテスト以外の suite が同じジョブを指せば、指定の形によらずそのジョブを除く。`read`・`split_failed`・`Classifier`・`is_test_check` に `named` を足す。`ci_setup._job_checks` は `workflow_checks` へ寄せる
+- **変更内容:** 詳細設計の 2 つの節のとおりに足す。「設定から suite の `ci_jobs` を読む」と「ジョブのチェックの名前とテストのチェックの判定」である。テストとテスト以外の suite が同じジョブを指せば、指定の形によらずそのジョブを除く。除いたジョブと同じ名前に当たる必須のチェックは保留にする。`read`・`split_failed`・`Classifier`・`is_test_check` に `named` を足す。`ci_setup._job_checks` は `workflow_checks` へ寄せる
 - **満たす受け入れ条件:** 4605:1・4605:4・4605:5
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは、設計書のテスト設計の行を `test_checks` の入力で書く（決定 1 の 8 行、5（lint だけが必須）、4、5）。詳細設計の `test_checks` の異常の列（テストと lint が同じ `<ファイル>#<ジョブ ID>` を指す）と、`named` が真のときに名指しの分割だけをテストと数えるテストも足す。`ci_setup._job_checks` は今のテストを変えずに通す
 
