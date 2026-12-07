@@ -558,21 +558,21 @@ def _record_design(st, pid, name, files):
         store.append_latest(conn, pid, [model.EventDraft(lane.TOUCHES_FOUND, "workflow", name, payload=payload)])
 
 
-def test_5298_6_write_lift_removes_the_after_and_records_the_reason(opened):
-    pid = _ordered(opened)
+def test_5298_6_write_lift_removes_the_after_and_records_the_reason(lite):
+    pid = _ordered(lite)
     # a の設計の触るファイルから、重なったファイルが消えた
-    _record_design(opened, pid, "a", ["src/a/other.py"])
-    _record_design(opened, pid, "b", ["src/a/x.py"])
-    with store.transaction(opened) as conn:
+    _record_design(lite, pid, "a", ["src/a/other.py"])
+    _record_design(lite, pid, "b", ["src/a/x.py"])
+    with store.transaction(lite) as conn:
         assert run.read_snapshot(conn, pid)["lifts"] is True
-    assert _lift(opened, pid) == {"lifted": 1, "kept": 0}
-    view, drafts = _read(opened, pid)
+    assert _lift(lite, pid) == {"lifted": 1, "kept": 0}
+    view, drafts = _read(lite, pid)
     assert view.lanes["b"].after == () and view.lanes["b"].default_after == ()
     last = _kinds(drafts, "lane_changed")[-1]
     assert (last.row_key, last.actor, last.payload) == ("b", "workflow", {"after": [], "rule": "default_order_lifted", "ref": "a/r1"})
     assert "a/r1" in last.reason and "重なりが消えた" in last.reason
     assert not _kinds(drafts, "default_order_kept", "default_order_checked")
-    with store.transaction(opened) as conn:
+    with store.transaction(lite) as conn:
         assert run.read_snapshot(conn, pid)["lifts"] is False
 
 

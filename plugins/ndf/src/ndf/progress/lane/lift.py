@@ -21,14 +21,17 @@ class LiftCandidate(NamedTuple):
     ref: str
 
 
+# 外してよい根拠（`Lifted.why`）。重なりが残りすべてマージで解ける・触る場所の範囲が変わって重ならない・
+# どちらかの行がマージ済みで比較から外れた
+LISTED, GONE, RELEASED = "listed", "gone", "released"
+
+
 class Lifted(NamedTuple):
-    """外すと決めた組。`after` は外した後のレーンの `after`。`listed` は、重なりが残り、すべてマージで解ける（一覧に当たる）
-    なら真で、重なりが無くなったなら偽。
-    """
+    """外すと決めた組。`after` は外した後のレーンの `after`。`why` は外してよい根拠（`LISTED`・`GONE`・`RELEASED`）。"""
 
     candidate: LiftCandidate
     after: tuple[str, ...]
-    listed: bool
+    why: str
 
 
 class Kept(NamedTuple):
@@ -51,38 +54,40 @@ def _row(lanes: Lanes, name: str, key: str) -> Optional[LaneRow]:
     return next((r for r in rules._rows_of(lanes, name) if r.key == key), None)
 
 
-def _overlap_listed(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optional[bool]:
-    """組の 2 つの行の今の重なり。重なりが無ければ偽、すべてマージで解ければ真、解けない重なりがあるか、
-    比べられない（行が無い・設計の値を待つ）なら None。比較から外した行（`view.released`）は重なりが無いとする。
+def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optional[str]:
+    """組の 2 つの行を今比べて、外してよい根拠。比較から外した行（`view.released`）を含めば `RELEASED`、重なりが無ければ
+    `GONE`、すべてマージで解ければ `LISTED`。解けない重なりがあるか、比べられない（行が無い・設計の記録を待つ。設計 PR を
+    作り直して新しい PR の記録が届いていない行も含む）なら None。
     """
     other, key = rules._target(candidate.ref)
     mine, theirs = _row(lanes, candidate.lane, candidate.row), None if key is None else _row(lanes, other, key)
     if mine is None or theirs is None:
         return None
     sides = ((candidate.lane, mine), (other, theirs))
-    if any(rules.touches_unsettled(view, name, row) for name, row in sides):
+    if any(rules.design_record_pending(view, name, row) for name, row in sides):
         return None
     if any((name, row.key) in view.released for name, row in sides):
-        return False
+        return RELEASED
     pairs = rules._touch_pairs(*(rules.row_scope(view, name, row) for name, row in sides))
     # 一覧は計画のリポジトリのものなので、2 本のレーンがどちらも計画のリポジトリのときだけ当てる
     same_repo = all(view.lane_repo(name) == view.repo for name, _ in sides)
     if not all(rules.merge_solvable(view.merge_files, a, b, same_repo) for a, b in pairs):
         return None
-    return bool(pairs)
+    return LISTED if pairs else GONE
 
 
-def _refused(view: PlanView, candidate: LiftCandidate) -> bool:
-    """前に断った組で、その後に判定の入力が変わっていないか。"""
+def _refused(view: PlanView) -> frozenset[tuple[str, str, str]]:
+    """前に断った組のうち、その後に判定の入力が変わっていないもの。入力が変わっていれば空。"""
     checked = view.checked
-    return checked is not None and tuple(candidate) in checked.refused and checked.basis == view.input_seqs
+    return frozenset(checked.refused) if checked is not None and checked.basis == view.input_seqs else frozenset()
 
 
-def _found(view: PlanView, lanes: Lanes) -> list[tuple[LiftCandidate, bool]]:
-    """候補と、その重なりがマージで解けるものとして残っているか。辞書順（レーン・行のキー・`ref`）。"""
+def _found(view: PlanView, lanes: Lanes) -> list[tuple[LiftCandidate, str]]:
+    """候補と、外してよい根拠。辞書順（レーン・行のキー・`ref`）。"""
+    refused = _refused(view)
     pairs = sorted(LiftCandidate(name, p.row, p.ref) for name, spec in view.lanes.items() for p in spec.default_after)
-    judged = ((c, _overlap_listed(view, lanes, c)) for c in pairs if not rules.after_met(c.ref, lanes) and not _refused(view, c))
-    return [(c, listed) for c, listed in judged if listed is not None]
+    judged = ((c, _lift_basis(view, lanes, c)) for c in pairs if c not in refused and not rules.after_met(c.ref, lanes))
+    return [(c, why) for c, why in judged if why is not None]
 
 
 def lift_candidates(view: PlanView, lanes: Lanes) -> list[LiftCandidate]:
@@ -108,12 +113,12 @@ def lift_decide(view: PlanView, lanes: Lanes) -> LiftDecision:
     lifted: list[Lifted] = []
     kept: list[Kept] = []
     current = view
-    for candidate, listed in found:
+    for candidate, why in found:
         changed = _view_without(current, candidate)
         added = set(rules.plan_errors(changed, lanes)) - before
         if added:
             kept.append(Kept(candidate, KEPT_REASON.format(ref=candidate.ref, error=min(added))))
         else:
             current = changed
-            lifted.append(Lifted(candidate, current.lanes[candidate.lane].after, listed))
+            lifted.append(Lifted(candidate, current.lanes[candidate.lane].after, why))
     return LiftDecision(tuple(lifted), tuple(kept))

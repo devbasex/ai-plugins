@@ -373,6 +373,17 @@ def touches_unsettled(view: PlanView, lane: str, row: LaneRow) -> bool:
     return _uses_design_touches(view, lane, row) and (key not in view.touches or view.touches[key].design_seq == 0)
 
 
+def design_record_pending(view: PlanView, lane: str, row: LaneRow) -> bool:
+    """設計の記録を待つ行か（`touches_wait` の `touches_design`）。設計の値を待つ行か、開き直しで設計 PR が作り直され、
+    今の設計 PR（`view.current_design_prs`）が記録した PR と違う行。"""
+    if touches_unsettled(view, lane, row):
+        return True
+    if not _uses_design_touches(view, lane, row):
+        return False
+    key = (lane, row.key)
+    return key in view.current_design_prs and view.current_design_prs[key] != view.touches[key].design_pr
+
+
 _Origin = tuple[tuple[Touch, ...], list[LaneRow]]
 
 

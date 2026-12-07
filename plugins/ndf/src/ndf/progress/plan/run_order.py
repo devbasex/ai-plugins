@@ -17,9 +17,13 @@ ORDER_REASONS = {
     rules.BASE_SYNC: "after は足さない（変えたファイルだけの重なり・マージ済みの作業・順序を付け直せるレーンが無い、のどれか）。後にマージする側がベースブランチをマージして直す",
     rules.LISTED: "after は足さない（各レーンが触る場所として設定または記録した範囲どうしの重なりが、すべてマージで解くファイルの一覧にある。変えたファイルだけの重なりは一覧と照らさず、順序の根拠にもしない）。後にマージする側がベースブランチをマージして直す",
 }
-# 外した理由（重なりがマージで解けるものとして残るか → 添える文）
+# 外した理由（外してよい根拠 → 添える文）
 LIFT_REASON = "重なりの元が無くなったので、既定の順序で足した after {ref} を外した（{why}）"
-LIFT_WHY = {True: "重なりがすべて一覧に当たる", False: "相手の触る場所から重なりが消えた"}
+LIFT_WHY = {
+    lift.LISTED: "重なりがすべてマージで解くファイルの一覧に当たる",
+    lift.GONE: "触る場所の範囲が変わり、重なりが消えた",
+    lift.RELEASED: "どちらかの行の作業がマージ済みで、重なりの比較から外れた",
+}
 
 
 def _adds_errors(view: lane.PlanView, rows: lane.Lanes, later: str, after: list[str]) -> bool:
@@ -78,16 +82,17 @@ def write_lift(conn: Any, plan_id: str) -> dict[str, Any] | None:
             LANE_CHANGED,
             model.WORKFLOW_ACTOR,
             item.candidate.lane,
-            reason=LIFT_REASON.format(ref=item.candidate.ref, why=LIFT_WHY[item.listed]),
+            reason=LIFT_REASON.format(ref=item.candidate.ref, why=LIFT_WHY[item.why]),
             payload={"after": list(item.after), "rule": LIFT_RULE, "ref": item.candidate.ref},
         )
         for item in got.lifted
     ]
+    basis = view.input_seqs
     if drafts:
-        table._append(conn, plan_id, drafts)
+        # 外した事象（`lane_changed`）は計画の判定の入力なので、計画の番号をその最後の番号へ進める。読み直さない
+        basis = {**basis, view.machine_id: table._append(conn, plan_id, drafts)[-1]}
     if got.kept:
         # 外した事象で番号が進んだ後の値を残し、同じ組を次の観測で判定し直さない
-        basis = lane.read_view(conn, plan_id)[0].input_seqs if got.lifted else view.input_seqs
         table._append(conn, plan_id, _kept_drafts(view, got.kept, basis))
     return {"lifted": len(got.lifted), "kept": len(got.kept)}
 
