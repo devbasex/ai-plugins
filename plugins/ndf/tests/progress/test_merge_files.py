@@ -176,8 +176,20 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
         "password = hunter2-leaked",
         "api_key=leaked-value",
         "GITHUB_TOKEN=leaked-value",
+        "https://leaked1234567890@example.com/repo",
+        'curl -H "Authorization: Bearer abcdefgh12345678" https://example.com',
+        "x-access-token:leaked-value",
     ],
-    ids=["token-shape", "auth-header", "password-assignment", "api-key-assignment", "env-assignment"],
+    ids=[
+        "token-shape",
+        "auth-header",
+        "password-assignment",
+        "api-key-assignment",
+        "env-assignment",
+        "url-userinfo",
+        "header-in-command",
+        "x-access-token",
+    ],
 )
 def test_a_line_holding_a_credential_is_neither_kept_nor_shown(tmp_path, line):
     # gitignore の書式として正しくても、一覧に入れず（記録へ保存せず）、診断には位置だけを書く
@@ -190,6 +202,19 @@ def test_comment_lines_are_not_kept(tmp_path):
     # パスの判定に使わないコメント行は記録へ保存しない（検出の形に当たらない値を貼っても残らない）
     got = _loaded(tmp_path, ["# 貼り間違えた値 abcdefgh12345678", "docs/a.md"])
     assert (got.files, got.invalid) == (("docs/a.md",), None)
+
+
+def test_a_root_file_that_looks_like_an_assignment_is_refused_with_a_hint(tmp_path):
+    # ルートの `token=expired.json` は代入と区別できないので断り、先頭に / を付ける書き方を値を出さずに案内する
+    got = _loaded(tmp_path, ["docs/a.md", "token=expired.json"])
+    assert got.files == () and got.invalid is not None and "[1]" in got.invalid and "/<ファイル名>" in got.invalid
+    assert "expired" not in got.invalid
+
+
+def test_a_root_file_written_with_a_leading_slash_is_kept(tmp_path):
+    got = _loaded(tmp_path, ["/token=expired.json", "docs/a.md"])
+    assert (got.files, got.invalid) == (("/token=expired.json", "docs/a.md"), None)
+    assert build_merge_files(got.files).matches("token=expired.json")
 
 
 @pytest.mark.parametrize("name", ["fixtures/token=expired.json", "fixtures/authorization=example.json"])

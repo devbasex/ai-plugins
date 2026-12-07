@@ -17,6 +17,7 @@ import sqlalchemy as sa
 
 from ndf import contracts
 from ndf.adapters.git import GitError, main_worktree_of
+from ndf.adapters import run_log
 from ndf.adapters.secret_lines import SECRET_VALUE
 from ndf.core import branch_strategy
 from ndf.core.branch_strategy import PROJECT as PROJECT_FILE
@@ -34,6 +35,11 @@ CREDENTIAL_LINE = re.compile(
     r"(?:[_-][a-z0-9]+)*[\"']?\s*[=:]\s*\S"
     r"|^\s*bearer\s+\S{8,}"
 )
+# パスの 1 要素の先頭（`/` の直後）に書いた `authorization=`（`fixtures/authorization=example.json`）。`run_log.secret_spans` は
+# 位置によらず認証ヘッダーとみなすので、当てる前にこの部分だけを除く（ヘッダーの `Authorization:` と URL の資格情報は残す）
+AUTHORIZATION_IN_PATH = re.compile(r"(?i)(?<=/)(?:proxy-)?authorization\s*=")
+# 代入に見える行の診断に添える案内（入力の値を含めない）
+ROOT_HINT = "。代入に見える行がルートのファイルを指すなら、先頭に / を付けて書く（/<ファイル名>）"
 # 読む直前の設定ファイルのスタンプ: （`st_ino`, `st_mtime_ns`, `st_size`）
 Stamp = tuple[int, int, int]
 
@@ -69,13 +75,20 @@ def _unusable(reason: str, path: Optional[Path], stamp: Optional[Stamp]) -> Merg
 
 
 def _secret_shaped(line: str) -> bool:
-    """認証情報を含む行か。トークンに固有の形（`SECRET_VALUE`。URL の資格情報を含む）か、行の先頭から書いた資格情報の代入・
-    認証ヘッダー（`CREDENTIAL_LINE`）に当たれば真。
+    """認証情報を含む行か。次のどれかに当たれば真。
 
-    パスの途中に現れる代入に似た名前（`fixtures/token=expired.json`）は当てない。行の先頭の同じ名前（ルートの
-    `token=expired.json`）は代入と区別できないので当てる（貼った秘密を記録に残さない向きに倒す）。
+    - トークンに固有の形（`SECRET_VALUE`）
+    - ログに書く前に伏せる形（`run_log.secret_spans`）: トークンだけをユーザー情報に持つ URL・`Authorization:`・`x-access-token:`。
+      ただし、パスの 1 要素の先頭の `authorization=`（`AUTHORIZATION_IN_PATH`）は除いてから当てる
+    - 行の先頭から書いた資格情報の代入・認証ヘッダー（`assigned_shaped`）
     """
-    return bool(SECRET_VALUE.search(line) or CREDENTIAL_LINE.search(line))
+    return bool(SECRET_VALUE.search(line) or run_log.secret_spans(AUTHORIZATION_IN_PATH.sub("", line), []) or assigned_shaped(line))
+
+
+def assigned_shaped(line: str) -> bool:
+    """行の先頭から書いた資格情報の代入・認証ヘッダー（`CREDENTIAL_LINE`）か。パスの途中の同じ名前（`fixtures/token=expired.json`）
+    は当てない。ルートの `token=expired.json` は代入と区別できないので当てる。ルートのファイルは先頭に `/` を付けて書けば当たらない。"""
+    return bool(CREDENTIAL_LINE.search(line))
 
 
 def _checked_setting(setting: Any, path: Path, stamp: Optional[Stamp]) -> MergeFilesRead:
@@ -90,9 +103,11 @@ def _checked_setting(setting: Any, path: Path, stamp: Optional[Stamp]) -> MergeF
     if places:
         return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の形が違う: {'; '.join(places)}", path, stamp)
     lines = [(at, line) for at, line in enumerate(setting) if not line.startswith("#")]
-    secret = "".join(f"[{at}]" for at, line in lines if _secret_shaped(line))
-    if secret:
-        return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の {secret} が秘密の形に当たる", path, stamp)
+    found = [(at, line) for at, line in lines if _secret_shaped(line)]
+    if found:
+        secret = "".join(f"[{at}]" for at, _ in found)
+        hint = ROOT_HINT if any(assigned_shaped(line) for _, line in found) else ""
+        return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の {secret} が秘密の形に当たる{hint}", path, stamp)
     patterns = [line for _, line in lines]
     try:
         build_merge_files(patterns)
