@@ -739,6 +739,60 @@ def test_migrate_untracks_the_new_path_when_a_users_file_takes_it_while_stopped(
     assert _git(wt, "ls-files", "--", "issues/5/design.md", "issues/issue-5-design.md") == "issues/issue-5-design.md"
     assert (wt / "issues/5/design.md").read_text(encoding="utf-8") == "user's\n"
     assert (wt / "issues/issue-5-design.md").read_text(encoding="utf-8") == "design 5\n"
+    again = _migrate(wt)  # 残した組を外して書いた記録を、次の実行が読める
+    assert again["status"] == "ok" and _left(again) == {"issues/issue-5-design.md": "conflict"}
+
+
+def test_migrate_finishes_the_index_when_the_user_removed_the_whole_issues_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    shutil.rmtree(wt / "issues")
+    got = _migrate(wt)
+    assert got["status"] == "ok" and _record_stage(wt) == "done"
+    assert _git(wt, "show", "HEAD:issues/5/design.md") == "design 5" and not (wt / "issues").exists()
+
+
+def test_migrate_stops_before_moving_the_branch_when_an_issue_directory_is_writable_by_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    before = _git(wt, "rev-parse", "HEAD")
+    (wt / "issues/5").mkdir()
+    (wt / "issues/5").chmod(0o777)  # ほかの利用者が名前を作る・差し替えることができる
+    got = _migrate(wt)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
+    assert _git(wt, "rev-parse", "HEAD") == before and "issues/issue-5-design.md" in _names(wt)
+
+
+def test_migrate_does_not_move_a_branch_switched_to_while_scanning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    before = _git(wt, "rev-parse", "HEAD")
+    real = issues_cmd.scan
+
+    def switch_after_scanning(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        _git(wt, "checkout", "-q", "-b", "other")  # 同じコミットを指す別のブランチへ切り替える
+        return found
+
+    monkeypatch.setattr(issues_cmd, "scan", switch_after_scanning)
+    got = _migrate(wt)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
+    assert _git(wt, "rev-parse", "feat") == before and _git(wt, "rev-parse", "other") == before
+    assert _git(wt, "status", "--porcelain") == "" and "issues/issue-5-design.md" in _names(wt)
+
+
+def test_migrate_leaves_an_old_path_the_user_replaced_with_a_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    (wt / "issues/issue-5-design.md").unlink()
+    _write(wt, "issues/issue-5-design.md/notes.md", "user's work\n")
+    got = _migrate(wt)
+    assert _left(got) == {"issues/issue-5-design.md": "conflict"}
+    assert _git(wt, "ls-tree", "-r", "--name-only", "HEAD", "--", "issues/issue-5-design.md") == "issues/issue-5-design.md"
+    assert (wt / "issues/issue-5-design.md/notes.md").read_text(encoding="utf-8") == "user's work\n"
+    assert "issues/5/requirements.md" in _names(wt)
 
 
 def _stop_the_rollback_midway(wt: Path, monkeypatch: pytest.MonkeyPatch) -> None:

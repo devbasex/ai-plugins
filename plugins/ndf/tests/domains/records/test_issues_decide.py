@@ -221,6 +221,17 @@ def test_migration_plan_leaves_a_symlink_out_of_the_commit() -> None:
     assert [m.source for m in plan.ready] == ["issues/issue-6-design.md"]
 
 
+def test_migration_plan_leaves_an_old_path_the_user_replaced_with_a_directory_as_a_conflict() -> None:
+    plan = decide.migration_plan(
+        [_seen("issues/issue-5-design.md", worktree=False), _seen("issues/issue-6-design.md")],
+        in_main=False,
+        unmovable={},
+        irregular=frozenset({"issues/issue-5-design.md"}),
+    )
+    assert [(r["path"], r["reason"]) for r in plan.blocked] == [("issues/issue-5-design.md", "conflict")]
+    assert [m.source for m in plan.ready] == ["issues/issue-6-design.md"]
+
+
 def test_migration_plan_does_not_return_a_file_the_previous_run_could_not_move() -> None:
     plan = _plan([_seen("issues/issue-5-design.md")], unmovable={"issues/issue-5-design.md": "noreplace_unsupported"})
     assert plan.ready == () and [r["reason"] for r in plan.blocked] == ["noreplace_unsupported"]

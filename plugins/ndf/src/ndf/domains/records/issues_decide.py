@@ -329,13 +329,21 @@ BUILT, BRANCHED, INDEXED, ROLLING_BACK, DONE = "built", "branched", "indexed", "
 _FROM_SCRATCH = ("build", "branch", "index", "worktree")
 
 
-def _occupied(target: str, taken: frozenset[str], shared: Mapping[str, int]) -> bool:
-    """移し先 `target` が塞がっているか。同じパス・途中のディレクトリの名前・下にエントリを持つディレクトリのどれかが `taken` にあるか、
-    ほかの旧いパスと同じ移し先になるとき真。"""
+def _parent_dirs(paths: Iterable[str]) -> frozenset[str]:
+    """`paths` の各パスの、途中のディレクトリのパスの集合（`a/b/c` なら `a` と `a/b`）。走査の結果から 1 回だけ作る。"""
+    out: set[str] = set()
+    for p in paths:
+        parts = p.split("/")
+        out.update("/".join(parts[:i]) for i in range(1, len(parts)))
+    return frozenset(out)
+
+
+def _occupied(target: str, taken: frozenset[str], parents: frozenset[str], shared: Mapping[str, int]) -> bool:
+    """移し先 `target` が塞がっているか。同じパス・途中のディレクトリの名前が `taken` にあるか、`target` の下にエントリがある
+    （`parents` にある）か、ほかの旧いパスと同じ移し先になるとき真。"""
     parts = target.split("/")
     ancestors = {"/".join(parts[:i]) for i in range(2, len(parts))}
-    prefix = target + "/"
-    return shared[target] > 1 or target in taken or bool(ancestors & taken) or any(p.startswith(prefix) for p in taken)
+    return shared[target] > 1 or target in taken or target in parents or bool(ancestors & taken)
 
 
 def migration_plan(
@@ -345,6 +353,7 @@ def migration_plan(
     unmovable: Mapping[str, str],
     occupied: frozenset[str] = frozenset(),
     links: frozenset[str] = frozenset(),
+    irregular: frozenset[str] = frozenset(),
 ) -> MigrationPlan:
     """旧い形のファイルを、すぐ移せる・承認待ち・移せないに分ける。
 
@@ -353,9 +362,11 @@ def migration_plan(
     移し先が決まらないファイルは `undetermined`。移し先が塞がっているものは `conflict` で、`occupied`（`HEAD`・インデックス・worktreeの
     どこかにあるパス）に移し先か途中のディレクトリの名前があるとき、複数の旧いパスが同じ移し先になるときに当たる。
     `links`（`HEAD`・インデックス・worktreeのどこかでシンボリックリンクのパス）は `symlink` で残す（相対リンクは 1 階層深い場所から
-    別の先を指すため）。`unmovable` にあるファイルは、前の移行が上書きしない名前の変更を使えずに残したので、同じ環境でもう一度移そうとしない。
+    別の先を指すため）。`irregular`（`HEAD` やインデックスでは旧いパスなのに、worktreeではファイルでもリンクでもない名前。
+    利用者がディレクトリへ置き換えたなど）は `conflict` で残す。`unmovable` にあるファイルは、前の移行が上書きしない名前の変更を使えずに残したので、同じ環境でもう一度移そうとしない。
     """
     taken = frozenset({f.path for f in files if f.in_worktree} | occupied)
+    parents = _parent_dirs(taken)
     candidates = [f for f in files if issue_docs.legacy_parts(f.path) is not None and not (f.in_head and in_main)]
     shared = Counter(t for t in (issue_docs.migrated_path(f.path) for f in candidates) if t is not None)
     ready: list[Move] = []
@@ -363,7 +374,7 @@ def migration_plan(
     blocked: list[dict[str, Any]] = []
     for f in candidates:
         target = issue_docs.migrated_path(f.path)
-        reason = _held_reason(f, target, taken, shared, links, unmovable)
+        reason = _held_reason(f, target, _Taken(taken, parents, shared, irregular), links, unmovable)
         row = {"path": f.path, "target": target, "reason": reason}
         if reason is None and target is not None:
             # worktreeのファイルを動かすのは、インデックスにもworktreeにもあるファイルだけ。ステージした削除のファイルが
@@ -374,18 +385,27 @@ def migration_plan(
     return MigrationPlan(tuple(ready), tuple(awaiting), tuple(blocked))
 
 
+@dataclass(frozen=True)
+class _Taken:
+    """移し先と移し元が塞がっているかを決める、走査から 1 回だけ組む値。"""
+
+    paths: frozenset[str]
+    parents: frozenset[str]
+    shared: Mapping[str, int]
+    irregular: frozenset[str]
+
+
 def _held_reason(
     f: FileSeen,
     target: Optional[str],
-    taken: frozenset[str],
-    shared: Mapping[str, int],
+    taken: _Taken,
     links: frozenset[str],
     unmovable: Mapping[str, str],
 ) -> Optional[str]:
     """移さずに残す理由（上から先に当たったもの）。すぐ移せれば None。"""
     if target is None:
         return "undetermined"
-    if _occupied(target, taken, shared):
+    if f.path in taken.irregular or _occupied(target, taken.paths, taken.parents, taken.shared):
         return "conflict"
     if f.path in links:
         return "symlink"
