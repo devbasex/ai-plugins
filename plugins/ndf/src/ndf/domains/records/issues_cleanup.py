@@ -290,7 +290,7 @@ def _make_origin(root: Path, rel: str, root_id: tuple[int, int]) -> Iterator[tup
         for name in parts[:-1]:
             try:
                 os.mkdir(name, dir_fd=wd.fd)
-            except FileExistsError:  # noqa: NDF401 ファイル: 既にあれば開く側でリンクでないことを確かめる
+            except FileExistsError:  # noqa: S110 ファイル: 既にあれば開く側でリンクでないことを確かめる
                 pass
             else:
                 # 作ったディレクトリの名前を、文書を移す前に親へ残す（電源断で戻した文書ごと見えなくならないように）
@@ -408,7 +408,7 @@ def _publish(
             moved = True
             _check_moved(staged, origin, ident, row)
             # 戻した記録を書く前に、移動先と移動元のディレクトリを同期する。失敗したら記録は戻す途中のまま残り、
-            # 打ち直した `restore` が元のパスのファイルを確かめ、同期し直してから戻した記録を書く（`_confirm_returned`）
+            # 次に実行した `restore` が元のパスのファイルを確かめ、同期し直してから戻した記録を書く（`_confirm_returned`）
             issues_quarantine.sync_dir(origin[0])
             issues_quarantine.sync_dir(quarantine)
     except (OSError, worker_paths.EntryError):

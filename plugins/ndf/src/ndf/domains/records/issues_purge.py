@@ -379,7 +379,7 @@ def _is_due(run: _Run, listed: Listed, repo_id: str) -> bool:
         waiting = row.state == issues_decide.VERIFIED and not row.tried and listed.approval is not None
         if waiting or row.state == issues_decide.PURGING or row.unnotified:
             return True
-        if _unfinished(run, listed, row):
+        if _needs_resume(run, listed, row):
             return True  # 退避で移した直後か、元へ戻す途中で止まった行。文書の場所と続きのコマンドを届ける
     return bool(_unrecorded_ids(run, listed, repo_id)) or _disposal(run, listed, repo_id) == issues_decide.REMOVE
 
@@ -643,7 +643,7 @@ def _finish(run: _Run, listed: Listed, repo_id: str) -> None:
     _dispose(run, listed, repo_id)
 
 
-def _unfinished(run: _Run, listed: Listed, row: QuarantineRow) -> bool:
+def _needs_resume(run: _Run, listed: Listed, row: QuarantineRow) -> bool:
     """途中で止まった操作の続きを利用者が打つ必要のある行か。
 
     元へ戻す途中で止まった行（`restoring`。文書は退避先か、既に元のパスにある）と、記録が「退避前」のまま退避先に文書がある行
@@ -654,11 +654,11 @@ def _unfinished(run: _Run, listed: Listed, row: QuarantineRow) -> bool:
 
 
 def _unfinished_items(run: _Run, lists: Sequence[tuple[Listed, str]]) -> dict[tuple[str, int], dict[str, Any]]:
-    """`_unfinished` の行の結果。戻す途中の行には続きから戻すコマンドを、退避で移した直後の行には退避先と戻す手順を載せる。"""
+    """`_needs_resume` の行の結果。戻す途中の行には続きから戻すコマンドを、退避で移した直後の行には退避先と戻す手順を載せる。"""
     out = {}
     for listed, _ in lists:
         for row in listed.rows.values():
-            if _unfinished(run, listed, row):
+            if _needs_resume(run, listed, row):
                 out[(listed.list_id, row.index)] = issues_quarantine.item(listed, row, moved=True)
     return out
 
