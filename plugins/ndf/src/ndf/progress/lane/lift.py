@@ -56,8 +56,10 @@ def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optio
     設計の値を待つ（`touches_unsettled`）か、比べる設計の記録が今の設計 PR と違う PR の記録（`recorded_design_stale`。
     実装に入った後で設計を開き直した行を含む）とき。
     """
-    other, key = rules.target(candidate.ref)
-    mine, theirs = rules.find_row(lanes, candidate.lane, candidate.row), None if key is None else rules.find_row(lanes, other, key)
+    ends = rules.pair_ends(lanes, candidate.lane, candidate.row, candidate.ref)
+    if ends is None:
+        return None
+    (_, mine), ((other, _), theirs) = ends
     if mine is None or theirs is None:
         return None
     sides = ((candidate.lane, mine), (other, theirs))

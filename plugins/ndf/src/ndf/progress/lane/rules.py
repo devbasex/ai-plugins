@@ -428,15 +428,24 @@ def lift_rows(view: PlanView, lanes: Lanes) -> frozenset[tuple[str, str]]:
     return frozenset(end for name, row_key, ref in lift_pairs(view, lanes) for end in _lift_ends(view, lanes, name, row_key, ref))
 
 
-def _lift_ends(view: PlanView, lanes: Lanes, name: str, row_key: str, ref: str) -> list[tuple[str, str]]:
-    """組 1 つの、`lift_rows` に入る行。参照先が終わっていないこと（`after_met` が偽）は `lift_pairs` が済ませている。"""
+_PairEnd = tuple[tuple[str, str], Optional[LaneRow]]
+
+
+def pair_ends(lanes: Lanes, name: str, row_key: str, ref: str) -> Optional[tuple[_PairEnd, _PairEnd]]:
+    """組（レーン, 行のキー, ref）の両端の（（レーン, 行のキー）, 行）。後にした側、参照先の順。行が無い端は行が None。
+    `ref` が行を指さない（レーン全体を指す）なら None。`_lift_ends` と `lift._lift_basis` が共用する。"""
     other, key = target(ref)
     if key is None:
+        return None
+    return ((name, row_key), find_row(lanes, name, row_key)), ((other, key), find_row(lanes, other, key))
+
+
+def _lift_ends(view: PlanView, lanes: Lanes, name: str, row_key: str, ref: str) -> list[tuple[str, str]]:
+    """組 1 つの、`lift_rows` に入る行。参照先が終わっていないこと（`after_met` が偽）は `lift_pairs` が済ませている。"""
+    ends = pair_ends(lanes, name, row_key, ref)
+    if ends is None or any(end in view.released for end, _ in ends):
         return []
-    ends = [(name, row_key), (other, key)]
-    if any(end in view.released for end in ends):
-        return []
-    rows = {end: find_row(lanes, *end) for end in ends}
+    rows = dict(ends)
     return [end for end, row in rows.items() if row is not None and _recorded(view, end[0], row) is not None]
 
 
