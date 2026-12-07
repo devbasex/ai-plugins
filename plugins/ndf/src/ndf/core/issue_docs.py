@@ -43,19 +43,19 @@ ISSUE_DIR = re.compile(rf"({_NUMBER_SEQUENCE})\Z")
 # （#5300 の決定 1。分けた設計書 `design-<主題>.md` は設計書の正規表現で受ける）
 KINDS = {suffix: suffix.removeprefix("-") for suffix in (REQUIREMENTS_SUFFIX, DESIGN_SUFFIX, DETAIL_SUFFIX, PLAN_SUFFIX, UNITS_SUFFIX)}
 # ディレクトリを持たない 1 つの名前（改行を含めない。`$` が末尾の改行の前に当たるのと同じ取りこぼしを避ける）
-_NAME = r"[^/\r\n]+"
+NAME = r"[^/\r\n]+"
 
 
 @cache
 def _new_shape() -> re.Pattern[str]:
     """新しい形 `issues/<Issue のディレクトリ>/<名前>`（第 1 グループがディレクトリの名前）。"""
-    return re.compile(f"{re.escape(folder())}/({_NAME})/{_NAME}")
+    return re.compile(f"{re.escape(folder())}/({NAME})/{NAME}")
 
 
 @cache
 def legacy_shape() -> re.Pattern[str]:
     """旧い形 `issues/issue-<番号の並び>-<残りの名前>`（第 1 グループが番号の並び、第 2 グループが残りの名前）。"""
-    return re.compile(f"{re.escape(folder())}/{re.escape(PREFIX)}({_NUMBER_SEQUENCE})-({_NAME})")
+    return re.compile(f"{re.escape(folder())}/{re.escape(PREFIX)}({_NUMBER_SEQUENCE})-({NAME})")
 
 
 def dir_name(numbers: Iterable[int]) -> str:
