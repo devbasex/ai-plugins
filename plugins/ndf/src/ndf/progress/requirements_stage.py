@@ -549,7 +549,7 @@ def _drop_set_aside(wd: worker_paths.WorkDir, aside: str, current: bytes) -> Opt
         return kept
     try:
         fcntl.fcntl(fd, setlease, fcntl.F_WRLCK)
-        if not stashing.same_inode(os.fstat(fd), stashing.inode_of(wd, aside)) or _read_fd(fd) != current:
+        if not stashing.same_inode(os.fstat(fd), stashing.inode_of(wd, aside)) or _pread_all(fd) != current:
             return kept
         os.unlink(aside, dir_fd=wd.fd)
     except OSError:  # リースを取れない（開いている記述子がある・未対応）か消せなければ残す
@@ -559,7 +559,7 @@ def _drop_set_aside(wd: worker_paths.WorkDir, aside: str, current: bytes) -> Opt
     return None
 
 
-def _read_fd(fd: int) -> bytes:
+def _pread_all(fd: int) -> bytes:
     """開いた記述子 `fd` の本文を先頭から終わりまで読む。"""
     chunks = []
     offset = 0
