@@ -56,15 +56,16 @@ def _row(lanes: Lanes, name: str, key: str) -> Optional[LaneRow]:
 
 def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optional[str]:
     """組の 2 つの行を今比べて、外してよい根拠。比較から外した行（`view.released`）を含めば `RELEASED`、重なりが無ければ
-    `GONE`、すべてマージで解ければ `LISTED`。解けない重なりがあるか、比べられない（行が無い・設計の記録を待つ。設計 PR を
-    作り直して新しい PR の記録が届いていない行も含む）なら None。
+    `GONE`、すべてマージで解ければ `LISTED`。解けない重なりがあるか、比べられないなら None。比べられないのは、行が無いか、
+    設計の値を待つ（`touches_unsettled`）か、比べる設計の記録が今の設計 PR と違う PR の記録（`recorded_design_stale`。
+    実装に入った後で設計を開き直した行を含む）とき。
     """
     other, key = rules._target(candidate.ref)
     mine, theirs = _row(lanes, candidate.lane, candidate.row), None if key is None else _row(lanes, other, key)
     if mine is None or theirs is None:
         return None
     sides = ((candidate.lane, mine), (other, theirs))
-    if any(rules.design_record_pending(view, name, row) for name, row in sides):
+    if any(rules.touches_unsettled(view, name, row) or rules.recorded_design_stale(view, name, row) for name, row in sides):
         return None
     if any((name, row.key) in view.released for name, row in sides):
         return RELEASED

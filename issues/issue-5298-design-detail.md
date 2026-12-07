@@ -401,7 +401,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `after_met(ref, lanes)` が偽（参照先の行が完了か中止になっていない） | 候補にしない |
 | 組の 2 つの行（後にした側の行・`ref` の行）の `row_scope` を `_touch_pairs` で比べ、重なる組が無いか、重なる組がすべて `merge_solvable` で真になる。`merge_solvable` に渡す `same_repo` は、2 本のレーンの `view.lane_repo` がどちらも `view.repo` と等しいときだけ真にする（追加の条件ではなく、引数 `same_repo` の求め方である）。比較から外した行（`view.released`）は重なりが無いものとして扱う | 候補にしない |
 | `checked` の `refused` に含まれないか、含まれても `checked.basis != view.input_seqs` である | 候補にしない（同じ状態で断った組） |
-| 2 つの行のどちらも `rules.design_record_pending` が偽（`touches_unsettled` が偽で、`view.current_design_prs` の今の設計 PR が記録した PR と同じ。`touches_wait` の `touches_design` と同じ判定を共用する） | 候補にしない（保留） |
+| 2 つの行のどちらも、比べる設計の記録を待っていない。設計の記録が必要な行は、記録がまだ無い場合（`touches_unsettled` が真）に保留する。`row_scope` が設計の記録を使う行は、現在の設計 PR の項目（`view.current_design_prs`）があり、記録した PR と異なる場合（`rules.recorded_design_stale` が真）に保留する。現在の設計 PR の項目が無いことだけでは保留しない | 候補にしない（保留） |
 
 比較から外した行（`view.released`）を重なり無しとして扱うのは、I13 が同じ行を比べる対象から外す（`_origins`）のと合わせるためである。設計書はこの扱いを書いていないので、ここで決める。外せるかどうかの検査は、手順 4 の検査が最終の判断をするので、この扱いで外しすぎても I13 に新しく当たれば外さない。
 
@@ -443,7 +443,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `lift_decide` | `run_order._adds_errors`（`after` を差し替えて検査する） | `run_order.py` を読んだ | 検査の仕方（`after` の並びから `ref` を 1 件除いた `PlanView` を作って `plan_errors` に前後の鎖を作り直させる）は同じ。`_adds_errors` は 1 件の追加を、変更前の検査を毎回取り直して調べるので、変更前の検査を 1 回だけ取る `lift_decide` には使わず、同じ作り方で別に書く |
-| `lift_candidates` | `rules.after_met`・`rules.row_scope`・`rules.design_record_pending`（`touches_unsettled` と `touches_wait` の設計 PR の照合をまとめて切り出す）・`rules.touches_meet` | `grep -n "def " rules.py` | 使う。新しく書く比べ方は無い |
+| `lift_candidates` | `rules.after_met`・`rules.row_scope`・`rules.touches_unsettled`・`rules.recorded_design_stale`（新設。`row_scope` が使う設計の記録を、現在の設計 PR と照合する）・`rules.touches_meet` | `grep -n "def " rules.py` | 使う。新しく書く比べ方は無い |
 | `write_lift` | `write_order` の「ロック・読み直し・追記」の形 | `run_order.py` | 同じ形で書く（共通にできる部分は 3 行で、関数にするほどではない） |
 | `lift_order`・`_lifts`・`_after_lift` | `order_overlap`・`_orders`・`_after_order` | `run.py`・`run_decide.py` | 同じ形で足す |
 

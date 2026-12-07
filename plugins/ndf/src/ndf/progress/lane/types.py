@@ -212,7 +212,7 @@ class PlanView:
     design_overlaps: tuple[dict[str, Any], ...] = ()
     places: tuple[dict[str, str], ...] = ()
     owed: dict[str, dict[str, Any]] = field(default_factory=dict)
-    # （レーン, 行）→ スプリントの文脈の今の design_pr（`lane.read_view` が埋める。実装前の記録を持つ行だけ）
+    # （レーン, 行）→ スプリントの文脈の今の design_pr（`lane.read_view` が埋める。記録を持つ実行中の行のうち、実装前の行と既定の順序が足した組の行だけ）
     current_design_prs: dict[tuple[str, str], Optional[int]] = field(default_factory=dict)
     # 比べられないまま完了した相手（`plan_completed` の unverified）
     unverified: tuple[dict[str, Any], ...] = ()

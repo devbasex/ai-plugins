@@ -384,6 +384,29 @@ def design_record_pending(view: PlanView, lane: str, row: LaneRow) -> bool:
     return key in view.current_design_prs and view.current_design_prs[key] != view.touches[key].design_pr
 
 
+def recorded_design_stale(view: PlanView, lane: str, row: LaneRow) -> bool:
+    """行の触る場所に使う設計の記録（`row_scope` が使う `_recorded`）が、今の設計 PR と違う PR の記録か。
+
+    実装に入った後で設計を開き直した行も対象にする（`touches_from_design` の有無と設計中かを問わない）。今の設計 PR を
+    取れていない行（`view.current_design_prs` に項目が無い）は偽。"""
+    key = (lane, row.key)
+    if _recorded(view, lane, row) is None or key not in view.current_design_prs:
+        return False
+    return view.current_design_prs[key] != view.touches[key].design_pr
+
+
+def lift_rows(view: PlanView) -> frozenset[tuple[str, str]]:
+    """既定の順序が足した組（`default_after`）の 2 つの行の（レーン, 行のキー）。行のキーの無いレーン全体の参照は含めない。"""
+    found: set[tuple[str, str]] = set()
+    for name, spec in view.lanes.items():
+        for pair in spec.default_after:
+            other, key = _target(pair.ref)
+            found.add((name, pair.row))
+            if key is not None:
+                found.add((other, key))
+    return frozenset(found)
+
+
 _Origin = tuple[tuple[Touch, ...], list[LaneRow]]
 
 

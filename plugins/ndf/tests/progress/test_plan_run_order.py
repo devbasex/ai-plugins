@@ -462,6 +462,17 @@ def test_5298_a_design_record_that_dropped_the_file_makes_the_pair_a_candidate()
     assert lift.lift_candidates(dataclasses.replace(view, touches=recorded), _rows(view))
 
 
+@pytest.mark.parametrize(
+    ("current", "lifted"), [({("a", "r1"): 11}, False), ({("a", "r1"): 10}, True), ({}, True)], ids=["remade", "same", "unknown"]
+)
+def test_5298_a_design_record_of_an_older_design_pr_holds_the_pair(current, lifted):
+    # 実装に入った後で設計を開き直した行も、touches_from_design の無いレーンの行も、比べる記録の PR を今の設計 PR と照合する
+    recorded = {("a", "r1"): lane.RowTouches(design_seq=3, design_pr=10, design=("src/a/only.py",))}
+    view = _view({"a": ([MD], (), ()), "b": ([MD], ("a/r1",), ())}, touches=recorded)
+    view = dataclasses.replace(view, current_design_prs=current)
+    assert bool(lift.lift_candidates(view, _rows(view, a="running"))) is lifted
+
+
 def test_5298_a_lane_of_another_repository_is_lifted_only_when_the_overlap_is_gone():
     view = _view({"a": ([MD], (), ()), "b": ([MD], ("a/r1",), ())}, merge=(MD,))
     other = dataclasses.replace(view.lanes["b"], repo="o/other")
