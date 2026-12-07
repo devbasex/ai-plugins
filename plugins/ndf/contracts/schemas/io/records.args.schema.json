@@ -243,6 +243,60 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "issues answer",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--list": {
+          "type": "string",
+          "description": "一覧の識別子（propose の metrics.list）"
+        },
+        "--sha256": {
+          "type": "string",
+          "description": "質問に添えた一覧のファイルの SHA-256（propose の metrics.sha256）"
+        },
+        "--value": {
+          "type": "string",
+          "enum": [
+            "approved",
+            "refused"
+          ],
+          "description": "人の回答"
+        },
+        "--by": {
+          "type": "string",
+          "description": "回答者の名前（記録に残すだけで、人の回答かの判定には使わない）"
+        },
+        "--via": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "lane"
+          ],
+          "description": "回答を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）"
+        },
+        "--answer-id": {
+          "type": "string",
+          "description": "レーンに届いた質問のリクエストの ID。--via lane の場合は必須で、省くと回答を記録しない"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--list",
+        "--sha256",
+        "--value",
+        "--by",
+        "--via"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "issues check",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -285,6 +339,62 @@
       },
       "required": [
         "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "issues propose",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--operation": {
+          "type": "string",
+          "enum": [
+            "migrate",
+            "settings",
+            "cleanup"
+          ],
+          "description": "一覧の操作（移行・設定の書き換え・片付け）"
+        },
+        "--root": {
+          "type": "string",
+          "description": "一覧を作る作業場所（既定は --cwd のリポジトリのルート）"
+        },
+        "--machine": {
+          "type": "string",
+          "description": "回答を記録し、完全に削除する契機にするスプリント（無ければ環境変数 NDF_MACHINE_ID）"
+        },
+        "--path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "一覧に載せる元のパス（繰り返せる。片付けでは省けない）"
+        },
+        "--destination": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "<元のパス>=<AI が確かめた中身を移した先>（片付け。確定仕様のパスか Issue・PR の URL）"
+        },
+        "--destination-version": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "<元のパス>=<確かめたときに読んだ、中身を移した先のバージョン>（片付け。commit:<SHA>,blob:<SHA> か body-sha256:<SHA-256>）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--operation"
       ]
     },
     {

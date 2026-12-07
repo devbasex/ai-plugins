@@ -48,6 +48,21 @@
             "body_sha256": {"type": "string"}
           },
           "description": "記録と照らした PR の HEAD・マージ先・題と本文の sha256（本文が無い PR は空文字で計算する）。同じ 1 回の取得の値（reading check）"
+        },
+        "list": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "人に聞く一覧の識別子（issues propose・answer）。回答を記録するときに --list で渡す"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "一覧のファイルの SHA-256（issues propose・answer）。質問に添え、回答を記録するときに --sha256 で渡す"
+        },
+        "seqs": {
+          "type": "array",
+          "items": {"type": "integer"},
+          "description": "記録した回答の事象の番号（issues answer）。同じ回答の再送なら前に記録した番号"
         }
       }
     },
@@ -322,7 +337,20 @@
           },
           "target": {
             "type": "string",
-            "description": "移した先のパス（issues migrate）"
+            "description": "移した先のパス（issues migrate）か、移す先・退避先のパス（issues propose）"
+          },
+          "sha256": {
+            "type": "string",
+            "description": "一覧を作った時点のファイルの本文の SHA-256（issues propose）"
+          },
+          "condition": {
+            "type": "string",
+            "enum": ["closed_with_destination", "destination_only"],
+            "description": "片付けの行の候補の条件（issues propose）。パスから決まる。Issue の番号を持つ文書は Issue が閉じていて中身を移した先があること、持たない文書は中身を移した先があることだけ"
+          },
+          "destination": {
+            "type": "string",
+            "description": "AI が確かめた、中身を移した先（issues propose）。確定仕様のパスか、このリポジトリの Issue・PR の URL"
           }
         }
       }

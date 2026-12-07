@@ -46,6 +46,8 @@ TOOL = "cli"
 
 # `--dry-run`（何も書かずに結果だけ返す）の引数の名前。サブコマンドが同じ綴りを持たないよう、ここから読む
 DRY_RUN = "--dry-run"
+# 対象のステートマシンを指す引数（ndf records・ndf records issues propose が持つ）
+MACHINE = "--machine"
 
 # サブコマンドの名前 → モジュールのパス
 COMMANDS: dict[str, str] = {

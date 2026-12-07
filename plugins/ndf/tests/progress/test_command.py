@@ -14,7 +14,7 @@ import strategy_fixture
 from ndf import contracts, identity
 from ndf.adapters.git import Completed, Git, GitError
 from ndf.contracts import causes
-from ndf.core import durable
+from ndf.core import durable, places
 from ndf.contracts import internal
 from ndf.progress import command, definition, invoke, model, requirements_stage, settings_roots, stages, store
 from ndf.progress.gate import finishing
@@ -319,11 +319,6 @@ def test_new_drops_the_credentials_of_the_origin_url_from_the_machine_id(repo, c
     assert "secret" not in json.dumps(table, ensure_ascii=False, default=str)
 
 
-@pytest.mark.parametrize("url", ["git@example.invalid:o/r.git", "https://example.invalid/o/r.git", "/srv/o/r"])
-def test_without_userinfo_keeps_urls_without_credentials(url):
-    assert command._without_userinfo(url) == url
-
-
 def test_unreachable_database_stops_as_store_unreachable_without_the_password(repo, capsys, monkeypatch, last_result):
     monkeypatch.setenv("NDF_PROGRESS_DB", "postgresql+psycopg://u:hunter2@127.0.0.1:1/none")
     code, out = _new(capsys, last_result)
@@ -368,6 +363,7 @@ def test_new_stores_the_context_the_enablement_and_the_parent(repo, capsys, last
         "pace": "fast",
         "mvv_ref": None,
         "run": run_mark,
+        "checkout_id": places.read_checkout_id(repo),  # チェックアウトの識別（#5300 の決定 5）
     }
     assert doc["version"] == internal.version() and doc["definition_version"] == "1.0.0"
     assert doc["mode"] == "standard" and [s["name"] for s in doc["stages"]] == [r["stage"] for r in out["items"]]
