@@ -323,8 +323,11 @@ def design_listed(view: PlanView, body: Mapping[str, Any]) -> bool:
     """
     if "design_pairs" not in body or "design_files" not in body or not body["design_files"]:
         return False
+    by_label: dict[Any, list[Any]] = collections.defaultdict(list)
+    for p in body["design_pairs"]:
+        by_label[p["label"]].append(p)
     for label in body["design_files"]:
-        found = [p for p in body["design_pairs"] if p["label"] == label]
+        found = by_label.get(label)
         if not found or not all(pair_solvable(view, p) for p in found):
             return False
     return True
