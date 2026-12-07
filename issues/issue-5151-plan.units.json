@@ -43,12 +43,11 @@
       "title": "リレーハブが要求の standby を本数から引き、ndf relay spawn が --standby を受ける",
       "files": [
         "plugins/ndf/src/ndf/domains/relay/hub.py",
-        "plugins/ndf/src/ndf/core/durable_locks.py",
         "plugins/ndf/src/ndf/domains/relay/cli.py::_parser",
         "plugins/ndf/src/ndf/domains/relay/cli.py::_hub",
         "plugins/ndf/tests/domains/relay/test_relay_hub_held.py"
       ],
-      "lines": 240,
+      "lines": 210,
       "criteria": ["5151:4"],
       "after": []
     },

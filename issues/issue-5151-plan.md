@@ -68,8 +68,8 @@
 
 ### Task 4: リレーハブが要求の `standby` を本数から引く
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/hub.py`（`_standby`・`_over_cap`・`submit`・`drain`）、`plugins/ndf/src/ndf/core/durable_locks.py`（処理中の印・`in_flight`）、`plugins/ndf/src/ndf/domains/relay/cli.py`（`_parser`・`_hub`）、`plugins/ndf/tests/domains/relay/test_relay_hub_held.py`
-- **変更内容:** `ndf relay spawn --standby <名前>`（繰り返し可・`--replace` を要する）と要求の `standby` を受け、本数を `｜(動いているラッパー ∪ held) − standby − 対象｜` で数える。`held` に無い名前は無視し、`held` にある名前の通常の起動は今のとおり断る（不変条件 I6・I7）。`hub.submit` が処理中の起動の要求の印を書き、`drain` が処理する要求を `processing/` へ移し、時間切れで処理が始まっていれば `hub_in_flight` を返す（詳細設計書の「処理中の起動の要求」。印の書き消しと読み取りは `core/durable_locks.py`）
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/hub.py`（`_standby`・`_over_cap`・`submit`）、`plugins/ndf/src/ndf/domains/relay/cli.py`（`_parser`・`_hub`）、`plugins/ndf/tests/domains/relay/test_relay_hub_held.py`
+- **変更内容:** `ndf relay spawn --standby <名前>`（繰り返し可・`--replace` を要する）と要求の `standby` を受け、本数を `｜(動いているラッパー ∪ held) − standby − 対象｜` で数える。`held` に無い名前は無視し、`held` にある名前の通常の起動は今のとおり断る（不変条件 I6・I7）。`hub.submit` は待ち時間を過ぎたら、ハブの排他（`hub.lock`）を待って取り、結果を読むか未処理の要求を消すかで結果を確定してから返す。結果を書く前にハブが終わっていたら `hub_lost` を返す（詳細設計書の「時間切れの後に、起動の結果を確定する」）
 - **満たす受け入れ条件:** 5151:4
 - **進め方:** 失敗するテスト → 実装 → 整理
 
@@ -83,14 +83,14 @@
 ### Task 6: 起動の許可が待機レーンを引き、`--standby` をハブへ渡す
 
 - **対象ファイル:** `plugins/ndf/contracts/limits/parallel-machine.standby.json`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`（`Seat`・`replace`）、`plugins/ndf/src/ndf/progress/plan/run.py`（`launch_lane`・`_relaunch`・`_retry_without_seat`）、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_plan_run_relaunch.py`
-- **変更内容:** `count` が稼働中の数と残りうる数を返し、処理中の起動の要求の印の対象も稼働中に数える。`over_cap` が `machine-lanes` と、行を始める起動に限り `machine-total` を判定する。倍率は上限の設定の既存の項目 `factor` で持ち、`limits.value("parallel-machine.standby", "factor")` で読む（`Policy` とスキーマに項目を足さない）。`standby_seats` で待機レーンの名前を作り、`Seat.standby` から `--standby` で渡す。`admitted` の `go` を `go(held, standby)` に切り替えるのと同時に、既存の呼び手を同じ単位で直す。`launch_lane`・`_relaunch` の `go` は `go(held, standby, *, seated, chosen)` にし、席を使う呼び出しは `seated=True` をキーワードで渡す。`_retry_without_seat` の `again` は `again(held, standby)` にする。行を始める起動だけが `starts=True` で呼ぶ。引き継いだ予約の打ち直しのための `recounted` もここで作る。`lanes_of` はまだ `standby_of` を呼ばず、`PlanLanes.standby` を空のまま返す（除外を有効にするのは Task 14）
+- **変更内容:** `count` が稼働中の数と残りうる数を返す。`over_cap` が `machine-lanes` と、行を始める起動に限り `machine-total` を判定する。倍率は上限の設定の既存の項目 `factor` で持ち、`limits.value("parallel-machine.standby", "factor")` で読む（`Policy` とスキーマに項目を足さない）。`standby_seats` で待機レーンの名前を作り、`Seat.standby` から `--standby` で渡す。`admitted` の `go` を `go(held, standby)` に切り替えるのと同時に、既存の呼び手を同じ単位で直す。`launch_lane`・`_relaunch` の `go` は `go(held, standby, *, seated, chosen)` にし、席を使う呼び出しは `seated=True` をキーワードで渡す。`_retry_without_seat` の `again` は `again(held, standby)` にする。行を始める起動だけが `starts=True` で呼ぶ。引き継いだ予約の打ち直しのための `recounted` もここで作る。`lanes_of` はまだ `standby_of` を呼ばず、`PlanLanes.standby` を空のまま返す（除外を有効にするのは Task 14）
 - **満たす受け入れ条件:** 5151:1・5151:2・5151:4・5151:7・5151:12
 - **進め方:** 設計書のテスト設計の 1・2・4・7・I5 の行を、`PlanLanes.standby` を直接与える失敗するテストにする。既存の `launch_lane`・`_relaunch` の席あり・席なしの起動のテストが、`go` の形を変えた後も通ることを確かめる → 実装 → 整理
 
 ### Task 7: `ndf lanes seats` の待機の理由と、通常の起動の排他
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/cli.py`（`_cmd_seats`）、`plugins/ndf/src/ndf/domains/relay/seats.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`（`_lane_seats`・`_under_admit_lock`）、`plugins/ndf/tests/progress/test_plan_seats.py`、`plugins/ndf/tests/domains/relay/test_relay_cli_seats.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`
-- **変更内容:** `ndf lanes seats` が `items[].standby` を返し、通常の `spawn`・`restart` が起動の排他を取ってから seats を読み、要求に `standby` を載せる。排他を取れない間は `relay.hub-wait` の内で待ち、越えたら要求を送っていないと分かる失敗を返す。要求を送った後にハブの処理中で時間切れになったら `hub_in_flight` を返す
+- **変更内容:** `ndf lanes seats` が `items[].standby` を返し、通常の `spawn`・`restart` が起動の排他を取ってから seats を読み、要求に `standby` を載せる。排他を取れない間は `relay.hub-wait` の内で待ち、越えたら要求を送っていないと分かる失敗を返す。要求を送った後にハブの処理中で時間切れになっても、起動の排他を持ったまま結果を確定してから返す
 - **満たす受け入れ条件:** 5151:4
 - **進め方:** 設計書のテスト設計の「I4（通常の起動との競合）」「I7」の行を失敗するテストにする → 実装 → 整理
 
@@ -176,7 +176,7 @@
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 待機の判定 | Task 1・2・3 | 5151:1・5151:2・5151:7・5151:8・5151:10・5151:12 | 400 | 1 | 無し | 1 |  |
-| ハブの standby | Task 4 | 5151:4 | 240 | 1 | 無し | 2 |  |
+| ハブの standby | Task 4 | 5151:4 | 210 | 1 | 無し | 2 |  |
 | 起動の許可の数え方 | Task 5・6 | 5151:1・5151:2・5151:4・5151:7・5151:12 | 490 | 2 | 待機の判定（count と admitted が standby_of の結果で待機レーンを引く。T1 の退行テストと同じ test_lane_machine.py も触る）、ハブの standby（起動の許可が ndf relay spawn へ --standby を渡すので、CLI とハブが先に受けられないと起動が引数の誤りで落ちる） | 3 |  |
 | 待機の見え方と通常の起動の排他 | Task 7・8 | 5151:4・5151:11 | 420 | 3 | 起動の許可の数え方（通常の spawn・restart が core へ移した起動の排他を取り、status が count の稼働中の数と残りうる数を読む）、ハブの standby（通常の spawn・restart の要求に載せる standby をハブが引くので、ハブが先に読めないと待機レーンで断られる） | 6 |  |
 | 返送の直前のキャッシュの確かめ | Task 9・10 | 無し | 580 | 2 | ハブの standby（どちらも relay/cli.py の引数の定義（_parser）に引数を足すので、片方を先にして衝突を避ける） | 4 |  |
