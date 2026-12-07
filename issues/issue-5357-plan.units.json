@@ -62,7 +62,7 @@
         "plugins/ndf/contracts/worker/kinds.json",
         "plugins/ndf/docs/contracts/commands.md",
         "plugins/ndf/tests/domains/records/test_design_check.py",
-        "plugins/ndf/contracts/templates/design-detail.json"
+        "plugins/ndf/contracts/templates/design.json"
       ],
       "lines": 350,
       "criteria": [
@@ -123,6 +123,7 @@
         "plugins/ndf/src/ndf/domains/crossreview/design_return_decide.py",
         "plugins/ndf/contracts/causes/design_return.json",
         "plugins/ndf/contracts/limits/cross-review.design-return-rounds.json",
+        "plugins/ndf/contracts/limits/cross-review.design-return-renewals.json",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py"
       ],
       "lines": 400,
