@@ -2,6 +2,13 @@
 
 元の設計書: [issue-5140-design.md](./issue-5140-design.md)
 
+語と記号は元の設計書に合わせる。
+
+- 記号は設計書の「入出力のコントラクト」の例と同じである。スプリントの Issue を A・B・D、まとめ用の Issue を C・E と書く。`C→A・B` は、C の 1 行目が A と B を挙げることを表す
+- 「回」は、要求の工程の 1 回分の区切りである。工程の行で回を変える事象（開始・開き直し・有効に戻す・完了・出力の記録）のうち、最後のものの番号で表す（設計書の不変条件 I5）
+- 「移送」は、`move-requirements` がメインディレクトリ（リポジトリを clone したディレクトリ）の要求仕様書を、作業場所の worktree へ移す処理である
+- 「工程の行」は、ステートマシンの中で工程ごとに事象を記録する単位（`row_key`）で、レーンの行（計画の中で並行して進める作業の系列の、実行順の表の 1 行）とは別のものである
+
 ## モジュールマップ
 
 この詳細設計では、新しい処理を 4 つの新設のモジュールに置く。行数の上限（1 ファイル 1000 行）に近い `run.py`（1000 行）・`command.py`（985 行）・`adapters/github.py`（989 行）には呼び出しだけを足し、足した行数はほかの行を移して埋める。`*` は新設である。
@@ -23,13 +30,17 @@ plugins/ndf/src/ndf/
     └── plan/touches.py                # 設計書を探す番号
 ```
 
-依存の向き: `core/issue_docs.py` ← `adapters/github_authors.py` ← `progress/requirements_group.py` ← `progress/requirements_wait.py` ← `progress/requirements_stage.py` ← `progress/reopening.py`・`gate/finishing.py`・`command.py`・`run.py` の一方向である。`progress/repo_guard.py` は `adapters/git`・`core/places`・`progress/store` だけを読み、`command.py`・`recover.py`・`requirements_stage.py` から読まれる。循環は無い。
+依存の向き（`A ← B` は、B が A に依存することを表す）:
+
+- 次の一方向である。`core/issue_docs.py` ← `adapters/github_authors.py` ← `progress/requirements_group.py` ← `progress/requirements_wait.py` ← `progress/requirements_stage.py` ← `progress/reopening.py`・`gate/finishing.py`・`command.py`・`run.py`
+- `progress/repo_guard.py` は `adapters/git`・`core/places`・`progress/store` だけを読む。読む側は `command.py`・`recover.py`・`requirements_stage.py` である
+- 循環は無い
 
 分け方の理由:
 
 - **待ちの記録を `requirements_wait.py` に分けた。** 設計書は待ちの処理を `requirements_stage.py` に置くとした。今の 720 行に、検査の差し替え・移送の回の結び付け・待ちの記録を足すと、およそ 950 行になり、上限の 1000 行に近づく。待ちの記録は「照会が止まった後をどう再開するか」という独立した責務なので、別のモジュールにする（決定 3 の「照会だけをやり直す」）
-- **リポジトリの識別（`repo_id`）を `command.py` から `repo_guard.py` へ移す。** `requirements_stage.py`（`move-requirements` の入口）が照合を呼ぶ。`command.py` は `requirements_stage.py` を読むので、照合が `command.py` を読むと循環になる。`command.py` には `from ndf.progress.repo_guard import repo_id` の 1 行を残し、今の 7 か所の呼び出し（`command.repo_id`）は変えない。`command.py` の行数は約 20 行減り、`new` の停止の扱いを足す余地になる
-- **`recover.machine_repo` の本体も `repo_guard.py` へ移す。** `recover.py` は `command.py` を読むので、照合が `recover.py` を読むと同じ循環になる。`recover.py` は `repo_guard.machine_repo` を同じ名前で読み直すだけにし、今の 7 か所の呼び出しは変えない
+- **リポジトリの識別（`repo_id`）を `command.py` から `repo_guard.py` へ移す。** `requirements_stage.py`（`move-requirements` の入口）が照合を呼ぶ。`command.py` は `requirements_stage.py` を import するので、照合が `command.py` を import すると循環になる。`command.py` には `from ndf.progress.repo_guard import repo_id` の 1 行を残し、今の 7 か所の呼び出し（`command.repo_id`）は変えない。`command.py` の行数は約 20 行減り、`new` の停止の扱いを足す余地になる
+- **`recover.machine_repo` の本体も `repo_guard.py` へ移す。** `recover.py` は `command.py` を import するので、照合が `recover.py` を import すると同じ循環になる。`recover.py` は `repo_guard.machine_repo` を同じ名前で読み直すだけにし、今の 7 か所の呼び出しは変えない
 - **GitHub の照会を `adapters/github_authors.py` に置く。** `adapters/github.py` は 989 行で足せない（設計書の「文脈と制約」）。照会は `GitHub.aliased` と `GitHub.permission_strict` を呼ぶだけで、クライアントの中身を読まない
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
@@ -169,7 +180,10 @@ plugins/ndf/src/ndf/
 | `_checked_group` | 確定した誤り | Issue が無い・PR・1 行目が形でない・スプリントの Issue を挙げない・スプリントの外の番号・書き手を特定できない・権限が write 未満 | `IssueAuthors` の値と `permission` の戻り | 誤りの文を返す | 呼び出し元が工程を完了にせず、誤りを並べる | 何も書かない。出力か本文を直して再実行できる |
 | `_overlaps` | 重なり | C と A を並べた・2 つの C が同じ A を挙げた | 対応と出力の番号の突き合わせ | 誤りの文を返す | 同上 | 同上 |
 
-`_stopped_of` が `progress/invoke.py` の `_github_kind` を呼ばずに `GitHubError.passing` を直接読む理由: `_github_kind` は `passing` を 1 行で読むだけで、区分の規則の正は `passing` にある。`invoke.py` を読むと、要求の工程の検査が工程の起動の部品に依存する。
+`_stopped_of` は、`progress/invoke.py` の `_github_kind` を呼ばずに、`GitHubError.passing` を直接読む。理由は次の 2 つである。
+
+- `_github_kind` は `passing` を 1 行で読むだけで、区分の規則の正は `passing` にある
+- `invoke.py` を読むと、要求の工程の検査が工程の起動の部品に依存する
 
 ### 分岐の条件と結果
 
@@ -288,7 +302,7 @@ plugins/ndf/src/ndf/
 | `end_of_stage` | 同上 | 新設 | `(v: View, s: stages.StageDef, out: Any, merged: Mapping[str, Any], cwd: Path) -> StageEnd` | 工程の終わりの検査と、書く事象（出力・置き換え・終了）か失敗か待ちを決める。`run._finish_stage` から移す |
 | `creation_finish` | 同上 | 変更 | `(snap, path, output, cwd, issues) -> tuple[list[tuple[str, str]], dict[str, Any], Optional[model.EventDraft]]` | 今の 2 つの値に、置き換えと `merged` を載せた出力の事象（置き換えが無ければ None）を足す |
 | `finish_requirements` | 同上 | 変更 | `(rev, events, done, draft, created, *, epoch: int) -> list[model.EventDraft]` | 書き込みの時点で `stage_epoch` を読み直し、`epoch` と違えば `EpochMoved` を投げる。完了済みの工程へのパスの違う出力を断る |
-| `replayed_finish` | 同上 | 新設 | `(events: Sequence[model.Event], rev: int, paths: Sequence[str], root: Path) -> Optional[Replay]` | 完了済みでパスの集まりが同じときの打ち直しと、移す前の直しを分ける |
+| `replayed_finish` | 同上 | 新設 | `(events: Sequence[model.Event], rev: int, paths: Sequence[str], root: Path) -> Optional[Replay]` | 完了済みの要求の工程へ、同じパスの集まりで `finish` が打ち直されたときを扱う。移送の記録があるか SHA-256 が同じなら、何も書かない（空の事象）。移送の前に要求仕様書の内容が変わっていれば、新しい SHA-256 の事象を返す |
 | `effective_completion` | 同上 | 新設 | `(events: Sequence[model.Event], rev: int) -> Optional[model.Event]` | 最後の開き直しか有効に戻す事象より後の、最後の完了の事象を返す |
 | `move_requirements` | 同上 | 変更 | 変えない | 始めに `effective_completion` の番号を覚え、移送の記録に載せる |
 | `move_one` | 同上 | 変更 | 変えない | 退避の前に `store.approval_lock` を取り、その内側で完了の番号を読み直す |
@@ -371,6 +385,8 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 5、不変条件 I6
 
+`keep` は、`ndf progress retry` の `--later keep` である。完了済みの設計と承認を残したまま、要求の工程だけを開き直す（設計書の「`--later keep` で開き直したとき」）。
+
 分け方の理由: 戻す値を求める関数（`restored_issues`）と、事象を組む関数（`restore_draft`）を分ける。`retry` の開き直しと `enable` は、どちらも同じ値を別の事象に結び付けて書くので、値の求め方を 1 か所に置く。
 
 ### 関数の仕様
@@ -379,11 +395,11 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- |
 | `restored_issues` | `plugins/ndf/src/ndf/progress/reopening.py` | 新設 | `(v: View, created: Mapping[str, Any]) -> list[int]` | 起点の番号（引き継ぎの起点か作成の時点の `issues`）から、設計承認ゲートで外した番号を古い順に引いた値を返す |
 | `restore_draft` | 同上 | 新設 | `(v: View, created: Mapping[str, Any], bound_seq: int, bound_kind: str) -> model.EventDraft` | 戻した値の `outputs_recorded` を、同じ書き込みの `reopened` か `enabled` の番号を payload に載せて組む |
-| `replayed_enable` | 同上 | 新設 | `(v: View) -> bool` | 要求の工程の最後の事象が `enabled` とそれに結び付いた戻した値の組で、その後に開始が無いかを返す |
+| `replayed_enable` | 同上 | 新設 | `(v: View) -> bool` | 要求の工程の最後の事象が、`enabled` と、それに結び付いた戻した値の `outputs_recorded` の組であり、その後に工程の開始が無いかを返す |
 | `approved_target` | 同上 | 新設 | `(v: View) -> Target` | 前回の完了の記録から、その後の設計承認ゲートで外した番号を除いた `issues`・パス・`merged` を返す |
 | `keep_reopen` | 同上 | 新設 | `(v: View, done: Target) -> Optional[Reopen]` | `keep` で開き直した要求の工程の完了の対象が `approved_target` と違えば、後の工程を `--later reopen` と同じに開き直す `Reopen` を返す |
 | `plan_reopen` | 同上 | 変更 | 変えない | 開き直す工程に要求の工程が入るとき、`restore_draft` を同じ下書きに足す |
-| `committed_reopen` | 同上 | 変更 | 変えない | payload の `bound_seq` が開き直しの事象を指す戻した値の事象を、「その後の記録」に数えない |
+| `committed_reopen` | 同上 | 変更 | 変えない | 開き直しの後に別の記録があるかで、再送かどうかを見分ける。戻した値の事象のうち、payload の `bound_seq` がその開き直しを指すものは、この「その後の記録」に数えない |
 
 `Target` は `issues: frozenset[int]`、`paths: frozenset[str]`、`merged: frozenset[tuple[int, frozenset[int]]]` を持つ。
 
@@ -484,13 +500,13 @@ plugins/ndf/src/ndf/
 | `_finish_stage` | `plugins/ndf/src/ndf/progress/run.py` | 変更 | 変えない | `requirements_stage.end_of_stage` を呼び、事象を書くか、失敗を書くか、待ちの記録を書いて抜ける |
 | `advance` | 同上 | 変更 | 変えない | 作業のプロセスを起こす前に `current_wait` を読み、時刻の前なら `waiting_result` を返し、後なら照会だけをやり直す |
 | `wait` | 同上 | 変更 | 変えない | 作業のプロセスが止まった後、今の回の待ちの記録があれば `waiting_result` を返す |
-| `_prepare_new` | `plugins/ndf/src/ndf/progress/command.py` | 変更 | 変えない | `creation_finish` の置き換えの事象を完了と同じ書き込みに載せ、`--carry` では引き継ぎの起点と `merged` を写す |
+| `_prepare_new` | `plugins/ndf/src/ndf/progress/command.py` | 変更 | 変えない | `creation_finish` の置き換えの事象を完了と同じ書き込みに載せ、`--carry` では引き継ぎの起点と `merged` をコピーする |
 | `_cmd_new` | 同上 | 変更 | 変えない | `LookupStopped` を受け、ステートマシンを作らずに停止理由と、打ったのと同じ `new` を `next` に載せた結果を返す |
 | `_cmd_toggle` | 同上 | 変更 | 変えない | `enable` で要求の工程を有効に戻すとき、`replayed_enable` が真なら何も書かずに成功し、偽なら `restore_draft` を同じ書き込みに足す |
 | `_finish_refusal` | `plugins/ndf/src/ndf/progress/gate/finishing.py` | 変更 | 変えない | 完了済みの要求の工程への `finish` は、パスが同じなら通し（`replayed_finish` が扱う）、違えば開き直しを案内して断る |
 | `_cmd_finish` | 同上 | 変更 | 変えない | 待ちの記録の判定、`replayed_finish`、`EpochMoved` のやり直し、`keep_reopen` と承認の取り消しを呼ぶ |
 | `_cmd_check` | 同上 | 変更 | 変えない | 今の回の待ちの記録があれば GitHub を呼ばずに `waiting_result` を返す |
-| `_append_reopen` | 同上 | 変更 | 変えない | 要求の工程の開き直しの下書きに `restore_draft` が入ることを、`committed_reopen` の再送の判定と合わせる |
+| `_append_reopen` | 同上 | 変更 | 変えない | 要求の工程を開き直す下書きには、`restore_draft` の事象も入る。再送の判定では、`committed_reopen` と同じ規則でこの事象を数えない |
 | `_design_from_merge` | `plugins/ndf/src/ndf/progress/plan/touches.py` | 変更 | 変えない | 設計書を探す番号を `target.row.issues()` から `target.context["issues"]` に変える（文脈に無ければ行の番号） |
 
 `--carry` の引き継ぎの起点の保存先: 作成の書き込みで、要求の工程の行に `outputs_recorded` を 1 つ書き、payload を `{"outputs": {}, "origin": [A, B], "merged": {...}}` にする。`origin` と `merged` は `outputs` の外に置くので、文脈のキーにならない。文脈の定義（`context.schema.json`）に新しいキーを足さずに済む。
@@ -505,7 +521,7 @@ plugins/ndf/src/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `advance` | 待つ間に要求仕様書が直された | 利用者か担当がファイルを書き換えた | `changed_paths` | 照会せず、完了も書かない | `bad_report`、変わったパス、`finish` で渡し直す案内 | 待ちの記録は残り、時刻と回数を引き継ぐ |
-| `_cmd_new` | 照会が止まった | `LookupStopped` | `creation_finish` | ステートマシンを作らない | `transient`（`cause.retry_after` は GitHub が示したときだけ）か `precondition`、`next` は同じ `new` | 何も書かないので、打ち直しても 1 つしかできない |
+| `_cmd_new` | 照会が止まった | `LookupStopped` | `creation_finish` | ステートマシンを作らない | `transient`（`cause.retry_after` は GitHub が示したときだけ）か `precondition`、`next` は同じ `new` | 何も書かないので、打ち直してもステートマシンが二重にできることは無い |
 | `_cmd_finish` | 回が 2 回続けて変わった | 開き直しが続いた | `EpochMoved` | 断る | `refused`、打ち直しの案内 | 何も書かない |
 
 ### 単体テストの観点
@@ -515,7 +531,7 @@ plugins/ndf/src/ndf/
 | `_finish_stage` | C の 1 本で完了し、文脈の `issues` が C | A・B だけで GitHub を読まない | 照会の停止で工程が失敗にならず、待ちの記録が書かれる |
 | `advance` | 時刻の後に照会が通り、出力と終了を 1 回で書く | 時刻の前は作業も照会も起こさない | SHA-256 の違い → `bad_report` |
 | `wait` | 待ちの記録 → `transient` と残りの秒と `next` | `precondition` の記録 | — |
-| `_cmd_new` | `--requirements` で C → 作成の時点の `issues` は A・B、`show` に `merged` | `--carry` で起点が写る | 停止 → ステートマシンが無い |
+| `_cmd_new` | `--requirements` で C → 作成の時点の `issues` は A・B、`show` に `merged` | `--carry` で起点がコピーされる | 停止 → ステートマシンが無い |
 | `_cmd_toggle` | `enable` で A・B に戻る | 打ち直し → 何も書かない | — |
 | `_cmd_finish`・`_cmd_check` | 待ちの記録の前後の扱い（設計書の「`finish` と `check` の扱い」） | `check` は時刻の後も GitHub を呼ばない | パスの違う出力 → `Refused` |
 | `_design_from_merge` | 文脈の C で設計書を探す | 文脈に `issues` が無い → 行の番号 | — |
