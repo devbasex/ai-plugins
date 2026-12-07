@@ -49,7 +49,8 @@
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは次のとおりである
   - `write_origin` が既にあれば書かずに偽を返す
   - `write_origin` が名前の無い一時ファイルで書き、`os.link` が例外を投げても `ndf-origin.json` もほかの名前も残らない
-  - `O_TMPFILE` を使えない形でも記録を置け、来歴の記録の権限が `0o600` で、ほかの名前が増えない
+  - `O_TMPFILE` を使えない形でも、作業ディレクトリで書き終えてから記録を公開し、権限が `0o600` で、作業ディレクトリが残らない。公開の前に止めた形から呼び直しても記録を置け、移し替えのやり直しも止まらない
+  - 短い書き込みでも残りを書き、完成した記録だけを置く
   - 移し先に移し元と同じデータと、今回の移し元を指す `ndf-origin.json` があり、ほかの名前が無い形（名前を付けた後に止まった）から移し替えをやり直すと、移行が終わる
   - 移し元に `ndf-origin.json` があれば、`migrate` が何もコピーせず移し元を消さずに止まり、そのファイルを移して打ち直すと移行が終わる
   - `read_origin` がリンクと決まった形でない記録を返さない
@@ -75,7 +76,7 @@
   - `placed` の記録と読めない `format.json` を持つ保存先で `StoreNotNdf` で止まり、`format.json` と `loops/` が元のパスに残る
   - 形の番号が今のもので `dbos` のキーの無い `format.json` を持つ保存先で、共有で使う経路も `StoreNotNdf` で止まり、`format.json` が書き換えられない
   - `ndf-state` と同じパスに通常のファイルがあると、`places.prepare` が今と同じく `PlaceError` で止まる
-  - フォルダを作った後、開く前に中身を持つ別のディレクトリへ差し替えると、来歴の記録を書かない
+  - フォルダを作った後、開く前に `backup/` だけを持つ別のディレクトリへ差し替えると、来歴の記録を書かない（`loops/<名前>/record.jsonl` だけを持つディレクトリなら `placed` を書く）
 
   この時点の保存先の用意は、`_align_store` の `placed` の分岐のほかは記録を読まない
 
@@ -107,7 +108,7 @@
 ### Task 6: 書く直前と退避の後にも確かめ、10 系の保存先を引き継ぐ
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/durable.py`・`plugins/ndf/tests/core/test_durable_store.py`
-- **変更内容:** `_open_seen` を新設する。`_hold_if_current`・`_align_store`・`_retire_store`・`_write_format`・`_record_dbos` を変える。変え方は、詳細設計の「保存先の用意の流れ」の関数の仕様と「並行と排他」のとおりである（決定 3・決定 4）
+- **変更内容:** `_open_seen` を新設する。書く直前の `format.json` の確かめを `_open_seen` の `_judge_store` へ集め、Task 3 で `_align_store` と `_hold_if_current` に置いた `_format_is_ndf` の直接の呼び出しを外す（詳細設計の「`_align_store` の分岐」の後の段落）。`_hold_if_current`・`_align_store`・`_retire_store`・`_write_format`・`_record_dbos` を変える。変え方は、詳細設計の「保存先の用意の流れ」の関数の仕様と「並行と排他」のとおりである（決定 3・決定 4）
 - **満たす受け入れ条件:** 5160:2・5160:5・5160:7
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは、設計書のテスト設計の次の行である
   - 決定 3 の各行
