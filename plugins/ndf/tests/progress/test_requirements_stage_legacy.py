@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from ndf.core import issue_docs
-from ndf.progress import command, requirements_stage, store
+from ndf.progress import command, requirements_stage, requirements_stage_legacy, requirements_stash, store
 from ndf.progress.requirements_stage import MoveStep
 from requirements_move import BODY, ISSUE, MOVED
 from requirements_move import machine as _machine
@@ -60,7 +60,7 @@ def _old_stash(main: Path, body: bytes = BODY) -> Path:
 
 def _adopt(main: Path) -> None:
     new_stash = requirements_stage._stash_name(TID, MOVED)
-    requirements_stage._adopt_legacy_stash(main, LEGACY, SHA, requirements_stage._stash_name(TID, LEGACY), new_stash)
+    requirements_stage_legacy.adopt_legacy_stash(main, LEGACY, SHA, requirements_stage._stash_name(TID, LEGACY), new_stash)
 
 
 def _adopted(main: Path) -> Path:
@@ -126,7 +126,7 @@ def test_an_original_replaced_while_it_is_unlinked_goes_back_to_the_original_nam
         (tmp_path / LEGACY).write_bytes(OTHER)  # エディターの保存が新しいファイルを作る
         rename(src, dst, **kwargs)
 
-    monkeypatch.setattr(requirements_stage.os, "rename", save_then_rename)
+    monkeypatch.setattr(requirements_stash.os, "rename", save_then_rename)
     with pytest.raises(requirements_stage.MoveStopped):
         _adopt(tmp_path)
     assert (tmp_path / LEGACY).read_bytes() == OTHER and kept.read_bytes() == BODY and not _adopted(tmp_path).exists()
@@ -135,14 +135,14 @@ def test_an_original_replaced_while_it_is_unlinked_goes_back_to_the_original_nam
 def test_a_name_saved_right_before_the_restore_keeps_the_stashed_file(tmp_path, monkeypatch):
     """元の名前の点検の後、戻す直前に元の名前へ保存されても、戻す内容を退避先に残して止まる（PR 5371 の r4-1・r5-1）。"""
     kept = _old_stash(tmp_path, EDITED)
-    rename = requirements_stage._rename_noreplace
+    rename = requirements_stash.rename_without_overwrite
 
     def save_then_rename(src, name, dst, new_name):
         if new_name == Path(LEGACY).name:
             (tmp_path / LEGACY).write_bytes(OTHER)  # エディターの保存が新しいファイルを作る
         rename(src, name, dst, new_name)
 
-    monkeypatch.setattr(requirements_stage, "_rename_noreplace", save_then_rename)
+    monkeypatch.setattr(requirements_stash, "rename_without_overwrite", save_then_rename)
     with pytest.raises(requirements_stage.MoveStopped) as stopped:
         _adopt(tmp_path)
     assert stopped.value.kept == kept and kept.read_bytes() == EDITED and (tmp_path / LEGACY).read_bytes() == OTHER
@@ -183,7 +183,7 @@ def test_a_new_stash_that_cannot_be_opened_keeps_the_old_stash_and_reports_it(tm
     def refused(*args, **kwargs):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(requirements_stage, "_new_stash", refused)
+    monkeypatch.setattr(requirements_stage_legacy, "_new_stash", refused)
     with pytest.raises(requirements_stage.MoveStopped) as stopped:
         _adopt(tmp_path)
     assert stopped.value.kept == kept and kept.read_bytes() == BODY
