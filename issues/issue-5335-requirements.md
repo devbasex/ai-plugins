@@ -6,7 +6,7 @@
 
 ## 何が起きたか
 
-リファクタリングの実行（`ndf refactor run`）は、改善の項目を適用した後、最後に最終ゲートで CI かテストの合否を確かめる。この最終ゲートがベースブランチとの衝突（`base_conflict`）で止まった後、衝突を解いて同じコマンドで実行し直すと、捕まえない例外 `KeyError: 'status'` で落ちた。これが 2026-11-21 から 2026-12-07（JST）までに、少なくとも 6 回起きた。
+リファクタリングの実行（`ndf refactor run`）は、改善の項目を適用した後、最後に最終ゲートで CI かテストの合否を確かめる。この最終ゲートがベースブランチとの衝突（`base_conflict`）で止まった後、衝突を解いて同じコマンドで実行し直すと、捕まえない例外 `KeyError: 'status'` で落ちた。ここでの「同じコマンド」は、同じ引数の `ndf refactor run` である。工程の中では、止まったステップを打ち直す `ndf progress retry` が、このコマンドを実行し直す。これが 2026-11-21 から 2026-12-07（JST）までに、少なくとも 6 回起きた。
 
 | 日付 | PR | NDF | 出所 |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@
 | 2026-12-03 06:00（JST）ごろ | #5152（レーン lmq） | 記録なし | #3890 の「再発」 |
 | 2026-12-07（JST） | #5319（レーン lrelstuck） | 11.3.1 | #3890 のコメント |
 
-困ったのは、リファクタリングの工程を流していた conductor と、その作業を見ていた利用者である。採った項目と push したコミットは残っていたのに、同じコマンドでは先へ進めなかった。そのたびに、状態ファイルから中身の無い最終ゲートの記録を手で外して実行し直すか（#4163・#3890）、状態ファイルに触れずに `ndf ci watch` で PR の CI を手で確かめた（#4007）。
+困ったのは、リファクタリングの工程を流していた conductor（スプリントを受け持ち、工程を順に流す AI）と、その作業を見ていた利用者である。採った項目と push したコミットは残っていたのに、同じコマンドでは先へ進めなかった。そのたびに、状態ファイルから中身の無い最終ゲートの記録を手で外して実行し直すか（#4163・#3890）、状態ファイルに触れずに `ndf ci watch` で PR の CI を手で確かめた（#4007）。
 
 ## 種類
 
@@ -25,14 +25,14 @@
 
 ## 今の姿
 
-最終ゲートは、リファクタリングの実行の最後に、全体テストか CI で合否を確かめる手順である。従来の仕様は、停止時に作業の記録（状態ファイル `rf<PR>/state.json`）を残し、原因を直してから、停止した工程を再実行する `ndf progress retry` で続けると定めていた。中断と再開については「最終ゲートで止まった実行は提案と実装をやり直さない」と定めていた（[cross-refactoring-local-test-gate.md](../docs/specifications/cross-refactoring-local-test-gate.md) の停止の表と「中断と再開」）。ところが、最終ゲートの一部の停止では、この再実行に失敗していた。
+最終ゲートは、リファクタリングの実行の最後に、全体テストか CI で合否を確かめる手順である。確定仕様は、停止時に作業の記録（状態ファイル `rf<PR>/state.json`）を残し、原因を直してから、停止した工程を再実行する `ndf progress retry` で続けると定めている。中断と再開については「最終ゲートで止まった実行は提案と実装をやり直さない」と定めている（[cross-refactoring-local-test-gate.md](../docs/specifications/cross-refactoring-local-test-gate.md) の停止の表と「中断と再開」）。ところが、最終ゲートの一部の停止では、この再実行に失敗していた。
 
 これまでの動きは次のとおりだった（main の 07325531d、NDF 11.3.3 で確かめた）。
 
 | 動き | これまでの振る舞い | 根拠 |
 | --- | --- | --- |
 | 最終ゲートが止まったとき | 停止を知らせる例外（`GateStopped`）が持つ記録を、そのまま状態ファイルの `final` に保存していた | [drive.py の `_record_final`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) |
-| 記録を持たない停止 | 例外に記録を渡さないと、記録は中身の無い `{}` になっていた。CI の経路の `base_conflict`・`push_rejected`、手元のテストの経路（`--local-test`）の `base_conflict` と多くの `precondition` が、記録を渡していなかった。記録を渡す停止（`ci_failed`・`refused`・`work_stopped` など）は、`status` に停止理由を入れていた | [final_gate.py の `GateStopped`・`send`・`run_gate`](../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py)、[local_gate.py](../plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py) |
+| 記録を持たない停止 | 例外に記録を渡さないと、記録は中身の無い `{}` になっていた。CI の経路の `base_conflict`・`push_rejected`、手元のテストの経路（`--local-test`）の `base_conflict`・すべての `precondition`・修正回数の上限（`fix_limit`）が、記録を渡していなかった。記録を渡す停止（`ci_failed`・`refused`・`work_stopped` など）は、`status` に停止理由を入れていた | [final_gate.py の `GateStopped`・`send`・`run_gate`](../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py)、[local_gate.py](../plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py) |
 | 実行し直したとき | 最終ゲートの関数（`_final`）の先頭が、`final` があれば必ず `status` を持つとして `run.state["final"]["status"]` を読み、`passed` なら最終ゲートを飛ばしていた | [drive.py の `_final`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) |
 
 **根本原因:** 最終ゲートの止まった記録を書く側と読む側で、記録の形の決まりが食い違っていた。書く側は記録を省いた停止で `{}` を保存し、読む側は `status` が必ずあるものとして読んでいた。そのため、記録を省いた停止の後に実行し直すと、最終ゲートの関数の先頭で `KeyError` が起きていた。
@@ -86,7 +86,7 @@ KeyError: 'status'
 含まない:
 - ベースブランチとの衝突を自動で解くこと（衝突を解くのは今と同じく利用者か conductor であるため）
 - 最終ゲートを通った（`passed`）記録と、完了の記録（`done`）を再利用する規則（この不具合とは別の経路で、今のまま正しく動くため）
-- 範囲の作り方と、引数の違いによる再開の断り（#4634、 https://github.com/devbasex/ai-plugins/issues/4634 で扱う）
+- リファクタリングの対象にするファイル（範囲）の決め方と、前回と違う引数で実行し直したときに再開を断る判定（#4634、 https://github.com/devbasex/ai-plugins/issues/4634 で扱う）
 
 ## 受け入れ条件
 
@@ -109,7 +109,7 @@ KeyError: 'status'
 | 公開インタフェース | 変わらない（`ndf refactor run` の引数と結果 JSON の形は変えない） |
 | 重さ | これまでは、最終ゲートで止まった実行を同じコマンドで続けられず、状態ファイルの記録を手で直して実行し直すか、`ndf ci watch` で CI を手で確かめていた。この変更の後は、停止の原因を直して同じコマンドで続けられる |
 | データ | 状態ファイルの最終ゲートの記録に、停止理由が必ず入るようになる。前のバージョンが残した `{}` も読める（受け入れ条件 5） |
-| 既存の振る舞い | 最終ゲートが止まったときの記録の保存と、実行し直したときの最終ゲートの関数の先頭の判定 |
+| 既存の振る舞い | 変わるのは 2 か所である。最終ゲートが止まったときに記録を保存する処理と、実行し直したときに最終ゲートの関数（`_final`）の先頭で行う判定である |
 
 ## ドメインイベント
 

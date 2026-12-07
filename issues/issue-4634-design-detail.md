@@ -130,6 +130,8 @@ plugins/ndf/tests/
 - `_fetch_if_spelling`: 比べた結果が「`--base` の表記だけが違う」のときだけ、そのブランチを取得する
 - `_accepted_args`: 取得できたかでブランチの条件を確かめ、今回の引数として比べる並びを返す
 
+記録と今回で `--base` の表記だけが違うのは、この変更の前のバージョン（版上げの前）が止めた実行である。これまでの既定の起動は `--base` に `main` のような手元のブランチ名を渡して状態ファイルに記録しており、この変更の後は `origin/main` を渡す。そのため、版上げの前に止まった実行の記録は `--base main`、版上げの後の今回の引数は `--base origin/main` になる。以下の「版上げの前の記録」は、この `--base main` の記録を指す。
+
 3 か所（`_reused`・`_reverify`・`_resume_mismatch`）は、今の `cfg.args()` の代わりに `_accepted_args` が返す並びと記録を比べる。比べる操作（並びが等しいか）は今のまま 3 か所に残し、どの並びと比べるかだけを 1 つの関数で決める。`_reused` が使う `finished_decide.finished` は引数の並びを受け取るだけなので変えない。
 
 ブランチの確かめの取得は、通常の取得（`_fetch_both`）と分ける。`_fetch_both` が使う `worktree.fetch_base` は、ブランチとして取得できないと、`--base` をタグや短縮した SHA として解決し、PR のマージ先を GitHub に照会して別のブランチを取得し直す。ブランチの確かめでこの代わりの経路を通すと、表記の違う記録で止まるだけの実行が、GitHub の照会と 2 回目の取得を打つ。ブランチの確かめでは、ブランチとして取得できるかだけが分かればよいので、代わりの経路を通さない。
@@ -142,7 +144,7 @@ plugins/ndf/tests/
 | `fetch_base` | 同上 | 変更 | 変えない | ブランチ名を `base_branch` で求める（振る舞いは変えない） |
 | `ArgsMatch` | `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | 新設 | `class ArgsMatch(enum.Enum)`（`SAME`・`BASE_SPELLING`・`DIFFERENT`） | 記録の引数と今回の引数を、取得の前に比べた結果の 3 つを表す |
 | `_compare_args` | 同上 | 新設 | `_compare_args(recorded: Sequence[str], current: Sequence[str], remote: str) -> ArgsMatch` | 並びが同じなら `SAME`、先頭（`--base`）だけが違い表記の条件に当たるなら `BASE_SPELLING`、それ以外は `DIFFERENT` を返す |
-| `_fetch_if_spelling` | 同上 | 新設 | `_fetch_if_spelling(cfg: RunConfig, repo: git.Git, recorded: Optional[Sequence[str]], remote: str) -> Optional[_Fetched]` | 記録の引数があり、比べた結果が `BASE_SPELLING` のときだけ、PR のブランチと `base_branch(cfg.base, remote)` を `worktree.fetch_tips` で 1 回取得する。取得できれば `_Fetched` を返す。取得しなかったときと、取得先にブランチが無いと確認できたときは None を返す。ブランチの有無を確認できなければ `GitError` を上げる |
+| `_fetch_if_spelling` | 同上 | 新設 | `_fetch_if_spelling(cfg: RunConfig, repo: git.Git, recorded: Optional[Sequence[str]], remote: str) -> Optional[_Fetched]` | 記録の引数があり、比べた結果が `BASE_SPELLING` のときだけ、PR のブランチと `base_branch(cfg.base, remote)` を `worktree.fetch_tips` で 1 回取得する。取得できれば `_Fetched` を返す。取得しなかったときと、取得に失敗して取得先にブランチが無いと確認できたときは None を返す。取得に失敗し、ブランチがあると分かったとき（PR のブランチが無い場合を含む）と、ブランチの有無を照会できなかったときは、取得の `GitError` を上げる |
 | `_accepted_args` | 同上 | 新設 | `_accepted_args(cfg: RunConfig, recorded: Optional[Sequence[str]], fetched: Optional[_Fetched], remote: str) -> list[str]` | ブランチの条件に当たれば記録の引数の並びを、当たらなければ `cfg.args()` を、今回の引数として比べる並びにして返す |
 | `_reused` | 同上 | 変更 | `_reused(cfg: RunConfig, state: Mapping[str, Any], path: Path, head: str, args: Sequence[str]) -> Optional[Finish]` | 完了の記録の引数を `cfg.args()` でなく `args` と比べて、前回の結果を返すかを決める |
 | `_reverify` | 同上 | 変更 | `_reverify(cfg: RunConfig, state: Mapping[str, Any], head: str, args: Sequence[str]) -> bool` | 完了の記録の引数を `cfg.args()` でなく `args` と比べる |
@@ -180,7 +182,7 @@ plugins/ndf/tests/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_fetch_if_spelling` | 取得先にブランチが無い | `--base` の名前がタグや短縮した SHA でブランチでない。追跡参照だけが残り、リモートのブランチが消えている | `worktree.fetch_tips` の失敗の後、`Git.remote_head` が None を返す | 既定値で続ける（None を返し、`_accepted_args` が `cfg.args()` を返す。3 か所が今と同じく違いとして扱う） | 未完了の記録なら `_resume_mismatch` の `invalid`、終了コード 2。完了の記録なら再利用せずに打ち直す | 未完了の記録は状態ファイルのパスを示す。前の引数で打ち直すか、状態ファイルを消して打ち直す |
-| `_fetch_if_spelling` | ブランチの有無を確認できない（`GitError`） | ネットワークの失敗・認証の失敗。ブランチはあるが PR のブランチを取得できない | `worktree.fetch_tips` の失敗の後、`Git.remote_head` が SHA を返すか `GitError` を上げる | 呼び出し元へ返す（`cli.py` の `STOP_KINDS` が `precondition` にする） | `precondition` の結果 JSON、終了コード 3 | 状態ファイルは変えない。通信を直してから同じ引数で打ち直せる |
+| `_fetch_if_spelling` | ブランチを取得できず、無いとも確認できない（`GitError`） | ネットワークの失敗・認証の失敗。ブランチはあるが PR のブランチを取得できない | `worktree.fetch_tips` の失敗の後、`Git.remote_head` が SHA を返すか `GitError` を上げる | 呼び出し元へ返す（`cli.py` の `STOP_KINDS` が `precondition` にする） | `precondition` の結果 JSON、終了コード 3 | 状態ファイルは変えない。通信を直してから同じ引数で打ち直せる |
 | `_open`（続けるときの `_fetch_both`） | PR のマージ先を読めない（`DriveStopped`）・取得もコミットの解決もできない（`GitError`） | 今と同じ | `_base_of_pr`・`worktree.fetch_base` | 今のまま | 今のまま（`precondition`、終了コード 3） | 今のまま |
 | `_resume_mismatch` | 範囲など、`--base` 以外の引数が違う | スプリントにファイルを足した・引数を変えた | 並びの比較 | 止める（今のまま） | `invalid` の結果 JSON、終了コード 2。説明に状態ファイルのパスを載せる | 同上 |
 

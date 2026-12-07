@@ -10,6 +10,9 @@
 - 前のバージョンの起動: この変更より前の NDF が組んで `values.json` に保存した既定の起動（設計書の決定 5）
 - 区分: レビューの起動の後ろに付く `--round-pool <区分>` の値。引数の名前は `plan_runs.POOL_FLAG` が持つ
 - conductor: スプリントを受け持ち、工程を順に流す AI
+- 提案の担当: `ndf refactor run` が起動し、改善の項目を提案させる AI
+- 相手役: `ndf cross-review run` が起動し、レビューをさせる AI
+- `gathered`: 範囲が「まだレビューしていない差分」（`unreviewed_diff`）のステップで、前回のレビューが見終えた位置のコミット。`invoke.py` の `unreviewed_range` が求め、レビューの `--base`（差分の起点）にする
 - #4634: 同じスプリントで、差分の起点の求め方を変える別の設計（[issue-4634-design.md](./issue-4634-design.md) ）
 
 別ファイルにしたのは、関数の数が多いためである。新設する関数が 8 つ、シグネチャを変える既存の関数が 3 つ（`launch_scripts.review_launch`・`launch_scripts.refactor_launch`・`crossreview/cli.py` の `_run_locked`）ある。
@@ -125,7 +128,7 @@ plugins/ndf/src/ndf/
 
 分け方の理由: 作業の記録の保存先（`rf<PR>`。`workspace.root_of`）は PR の番号で決まるので、PR は `drive.drive` を呼ぶ前に選ぶ（設計書の「同じファイルを触る別の変更」）。GitHub の部品は、`drive` が PR へ書き込むのと同じ `drive.Ports.github` から作る。そのため、照会先と書き込み先が同じ設定から決まる。
 
-選択に使った GitHub の部品は、`drive.drive` に引き継ぐ。既定の `Ports.github` は、呼ぶたびに `github.client()` を作る。環境変数にトークンが無い利用者では、作るたびに `gh auth token` を起動する。選択のために作った部品を捨てると、既定の起動 1 回につき認証の取得が 1 回増える。そこで `_picked_pr` は、作った部品を返す `Ports`（`dataclasses.replace(ports, hub=lambda _work: 選択に使った部品)`）を返し、`_run` はその `Ports` を `drive.drive` に渡す。`drive` が部品を求める作業場所は `a.work` と同じなので、同じ部品を使っても照会先と書き込み先は変わらない。
+選択に使った GitHub の部品は、`drive.drive` に引き継ぐ。既定の `Ports.github` は、呼ぶたびに `github.client()` を作る。環境変数にトークンが無い利用者では、作るたびに `gh auth token` を起動する。選択のために作った部品を捨てると、既定の起動 1 回につき認証の取得が 1 回増える。`Ports` は、GitHub の部品を作る関数を欄 `hub` に持ち、メソッド `Ports.github` はその関数で部品を作る（欄が無ければ `github.client()` で作る）。そこで `_picked_pr` は、欄 `hub` を差し替えて作った部品を返す `Ports`（`dataclasses.replace(ports, hub=lambda _work: 選択に使った部品)`）を返し、`_run` はその `Ports` を `drive.drive` に渡す。`drive` が部品を求める作業場所は `a.work` と同じなので、同じ部品を使っても照会先と書き込み先は変わらない。
 
 ### 関数の仕様
 

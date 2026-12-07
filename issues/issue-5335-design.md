@@ -1,6 +1,6 @@
 # cross-refactoring: 最終ゲートで止まった実行を、同じコマンドで最終ゲートからやり直せるようにする（#5335）
 
-これまで、最終ゲートが、例外に記録を渡さない停止（`base_conflict`・`push_rejected` など）で止まると、状態ファイルに中身の無い最終ゲートの記録 `{}` が残っていた。同じコマンドで実行し直すと、`KeyError: 'status'` で落ちていた。この設計では、最終ゲートの停止を知らせる例外が、どの停止理由でも `status` に停止理由を入れた記録を作るようにする。あわせて、実行し直したときの最終ゲートの関数の先頭は、`status` が `passed` の記録のときだけ最終ゲートを飛ばし、`status` の無い古い記録を読んでも落ちないようにする。採らなかった案は「決定の記録」に、外部の調査を省いた理由は末尾にある。
+これまで、最終ゲートが、例外に記録を渡さない停止（`base_conflict`・`push_rejected` など）で止まると、状態ファイルに中身の無い最終ゲートの記録 `{}` が残っていた。同じコマンドで実行し直すと、`KeyError: 'status'` で落ちていた。この設計では、最終ゲートの停止を知らせる例外が、どの停止理由でも `status` に停止理由を入れた記録を作るようにする。あわせて、実行し直したときの最終ゲートの関数の先頭は、`status` が `passed` の記録のときだけ最終ゲートを飛ばし、`status` の無い古い記録を読んでも落ちないようにする。最終ゲートまで進んだ実行を再開するときは、使わない担当の起動の確かめと MVV の読み込みを飛ばし、修正の担当を起動できるかは、最終ゲートが修正が必要だと判定した直後に確かめる（決定 2）。採らなかった案は「決定の記録」に、外部の調査を省いた理由は末尾にある。
 
 ## 今の姿
 
@@ -88,6 +88,7 @@ graph LR
 - 停止の例外は、渡された記録の有無にかかわらず、`status` に停止理由を入れた記録を持つ。呼び出す側の 20 か所あまりは変えない
 - 最終ゲートの関数の先頭は、`status` が `passed` のときだけ最終ゲートを飛ばし、それ以外（停止理由・`status` が無い）は最終ゲートを回し直す
 - こうすると、新しく足す停止の呼び出しが記録を渡し忘れても、記録の `status` が欠けない。古いバージョンが残した `{}` を読んだときも、最終ゲートを回し直す
+- 最終ゲートまで進んだ実行を再開するときは、提案と実装の担当の起動の確かめ（`_ready`）と MVV の読み込み（`_read_mvv`）を飛ばす。修正の担当を起動できるかは、最終ゲートが修正が必要だと判定した直後に確かめ、起動できなければ `precondition` で止まる（決定 2 の代償）
 
 ## データ構造
 
@@ -134,8 +135,8 @@ graph LR
 - **当たるモード**: 工程「リファクタリング」を通るモード（`standard`・`legacy-refactor`）と、`ndf refactor run` を直接打つとき
 - **壊れうる箇所**: 完了報告（`report.md`）の「最終ゲート」の行は、これまで `{}` のときに「未実施」と出ていた。この設計の後は、止まった実行で停止理由の記録が出る。読み手は conductor と利用者で、停止理由が読めるようになる向きの変化である
 - **同じファイルを触る別の変更**: 同じスプリントのほかの 2 つの設計との重なりは次のとおりである
-  - #4716 の設計（[issue-4716-design.md](./issue-4716-design.md)）: `final_gate.py` の `run_gate` に CI を待つ前の出力を足す。この設計が変えるのは `GateStopped` だけで、関数が重ならない
-  - #4634 の設計（[issue-4634-design.md](./issue-4634-design.md)）: `drive.py` の再開の判定（`_resume_mismatch`・`_reused`・`_reverify`）を変える。この設計が変えるのは同じファイルの `_final` で、関数は重ならない。テストの `test_drive.py` は両方の設計が足すので重なる
+  - #4716 の設計（[issue-4716-design.md](./issue-4716-design.md)）: `final_gate.py` の `run_gate` に CI を待つ前の出力を足す。この設計も `run_gate` を変える（引数 `ready` を足し、修正が必要だと判定した直後に呼ぶ）ので、関数が重なる。変える位置は、#4716 の設計が CI を待つ前、この設計が CI の結果を受けた後で、別である
+  - #4634 の設計（[issue-4634-design.md](./issue-4634-design.md)）: `drive.py` の再開の判定（`_resume_mismatch`・`_reused`・`_reverify`）を変える。この設計が変えるのは同じファイルの `_final` と `_steps`（最終ゲートの記録がある再開で `_ready`・`_read_mvv` を飛ばす）で、関数は重ならない。テストの `test_drive.py` は両方の設計が足すので重なる
 
 ### 代表のリポジトリでの振る舞い
 
@@ -169,7 +170,7 @@ graph LR
 | --- | --- | --- |
 | `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py` | `GateStopped.__init__` の振る舞いを変える。これまでは、記録を渡されなければ `{}` を、渡されればその記録をそのまま `record` に持っていた。この設計では、どちらの場合も、渡された記録のキーを写した上で `status` を停止理由（`kind`）にした辞書を持つ（記録が無ければ `{"status": kind}`）。渡された辞書そのものは書き換えない。引数と属性（`kind`・`detail`・`record`）は変えない。あわせて `run_gate` に引数 `ready: Callable[[], Optional[str]]`（既定は常に None を返す関数）を足す。`run_gate` は、CI の結果が `test_failed` で周が残っている（修正が必要だと判定した）直後に `ready()` を呼ぶ。理由の文が返れば、失敗したテストの取得（`port.failed_tests`）、修正用の出力の初期化（`workspace.reset_results`）、`fix_or_undo` のどれよりも前に、`GateStopped("precondition", <理由>, _record("precondition", round_no, sha))` を上げる。`fix_or_undo` の中で確かめないのは、担当を一度も起動していなくても `fix_or_undo` の `finally` が `git reset --hard` を打ち、利用者が CI の待ちの間に作業場所へ加えた未コミットの編集を消すためである。`DriveStopped` でなく `GateStopped` にするのは、`_record_final` が拾うのが `GateStopped` だけで、今回の停止の記録（`status` が `precondition` で、`rounds` と `head` を持つ記録）を状態ファイルに残すためである | 決定 1・2 |
 | `plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py` | `run_local_gate` に、`run_gate` と同じ引数 `ready` を足す。基準側との比較（`_compare`）が直させる suite を返した（修正が必要だと判定した）直後、修正中の印（`fixing`）の保存と `fix_or_undo` より前に `ready()` を呼ぶ。テストが落ちただけでは呼ばない。基準側でも落ちる・テスト環境の不備・修正回数の上限の場合は、`_compare` が今と同じ停止理由で止めるためである。理由の文が返れば、`GateStopped("precondition", <理由>, _record("precondition", round_no, head))` を上げる。`fixing` を保存する前に止まるので、起動していない修正の範囲の検査が次の再開の頭（`_check_pending_fix`）で走ることは無い | 決定 2 |
-| `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | `_final` の先頭の振る舞いを変える。これまでは、`final` があれば `run.state["final"]["status"]` を読み、`status` の無い記録で `KeyError` を上げていた。この設計では、`final` の記録の `status` が `passed` のときだけ最終ゲートを飛ばし、`final` が無い・`status` が無い・停止理由の記録のときは、どれも最終ゲートを回し直す。`final` が辞書でない壊れた記録も回し直す側へ進む（決定 2 の代償）。あわせて `_steps` の振る舞いを変える。これまでは、最終ゲートの記録があっても、最終ゲートの前に担当すべての起動の確かめ（`_ready`）と MVV の読み込み（`_read_mvv`）を行っていた。そのため、再開に使わない提案の担当を起動できないだけで、最終ゲートに戻れなかった。この設計では、`final` の記録がある（最終ゲートまで到達した）状態では、`_ready` と `_read_mvv` をどちらも飛ばす。`_init`・`_plan`・`_items` は、今と同じく済んだ記録を見て何もしない。`status` が `passed` の記録では、最終ゲートを回さずに完了へ進むので、どの担当の起動も確かめない。最終ゲートを回し直すときは、修正の担当を起動できるかを、最終ゲートが修正が必要だと判定した直後に 1 回だけ確かめる（下の `final_gate.py`・`local_gate.py` の行）。修正が要らずに最終ゲートを通れば、修正の担当を起動できなくても完了する。`drive.py` は、その確かめの関数を `run_gate`・`run_local_gate` に渡す。渡す関数は、最終ゲートの記録がある状態から始めた実行に限り、`participants.unready((participants.FIXER,))` で修正の担当だけを確かめ、起動できない理由を返す。記録が無い実行では、始めの `_ready` で確かめ済みなので、何もせずに None を返す | 決定 2 |
+| `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | `_final` の先頭の振る舞いを変える。これまでは、`final` があれば `run.state["final"]["status"]` を読み、`status` の無い記録で `KeyError` を上げていた。この設計では、`final` の記録の `status` が `passed` のときだけ最終ゲートを飛ばし、`final` が無い・`status` が無い・停止理由の記録のときは、どれも最終ゲートを回し直す。`final` が辞書でない壊れた記録も回し直す側へ進む（決定 2 の代償）。あわせて `_steps` の振る舞いを変える。これまでは、最終ゲートの記録があっても、最終ゲートの前に担当すべての起動の確かめ（`_ready`）と MVV の読み込み（`_read_mvv`）を行っていた。そのため、再開に使わない提案の担当を起動できないだけで、最終ゲートに戻れなかった。この設計では、`final` の記録がある（最終ゲートまで到達した）状態では、`_ready` と `_read_mvv` をどちらも飛ばす。`_read_mvv` が読む MVV は提案と計画の指示文にだけ足すもので、最終ゲートと修正の担当は使わないためである。`_init`・`_plan`・`_items` は、今と同じく済んだ記録を見て何もしない。`status` が `passed` の記録では、最終ゲートを回さずに完了へ進むので、どの担当の起動も確かめない。最終ゲートを回し直すときは、修正の担当を起動できるかを、最終ゲートが修正が必要だと判定した直後に 1 回だけ確かめる（上の `final_gate.py`・`local_gate.py` の行）。修正が要らずに最終ゲートを通れば、修正の担当を起動できなくても完了する。`drive.py` は、その確かめの関数を `run_gate`・`run_local_gate` に渡す。渡す関数は、最終ゲートの記録がある状態から始めた実行に限り、`participants.unready((participants.FIXER,))` で修正の担当だけを確かめ、起動できない理由を返す。記録が無い実行では、始めの `_ready` で確かめ済みなので、何もせずに None を返す | 決定 2 |
 | `plugins/ndf/tests/domains/crossrefactor/test_drive.py` | CI の経路のテストを足す。受け入れ条件 1・2・6・7（止まった後の実行し直しで最終ゲートだけを回すか、回さないか）、受け入れ条件 4 の CI の経路の停止（`base_conflict`・`push_rejected` の記録を渡さない停止と、`ci_failed` の記録を渡す停止）、受け入れ条件 5（`"final": {}` の状態からの実行し直し）。受け入れ条件 1 の実行し直しは、止まった後に提案の担当を起動できなくした状態でも確かめる。受け入れ条件 6 は、`status: passed` の記録を保存した後（完了の記録の前）に止まった状態から、修正の担当を起動できなくして実行し直しても完了へ進むことも確かめる。修正が必要だと判定した直後に修正の担当を起動できない場合は、状態ファイルの最終ゲートの記録で `status` が `precondition` になり、`rounds` と `head` も保存されること（記録の辞書全体の一致ではなく、この 3 つのキーの値）、失敗したテストの取得と修正担当の起動が呼ばれず、作業場所の未コミットの編集が残ることを確かめる | 決定 1・2 |
 | `plugins/ndf/tests/domains/crossrefactor/test_local_gate.py` | 手元のテストの経路のテストを足す。基準側との比較が直させる suite を返した後に修正の担当を起動できない場合に、最終ゲートの記録で `status` が `precondition` になり、`rounds`・`head`・`means` も保存されること（記録の辞書全体の一致ではなく、この 4 つのキーの値）と、`fixing` を保存せず修正担当を起動しないことを確かめる。同じく修正の担当を起動できなくても、基準側でも落ちる場合と修正回数の上限の場合は、`ready()` を呼ばずに今と同じ停止理由（`test_failed`）で止まることを確かめる。受け入れ条件 3（`base_conflict` で止まった後の実行し直し）と、受け入れ条件 4 の手元の経路の停止（記録を渡さない `base_conflict`・`precondition`・`fix_limit` と、記録を渡す `test_failed`）で、記録の `status` が停止理由と同じ値になること | 決定 1 |
 
@@ -179,7 +180,7 @@ graph LR
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5335 | 実装する | — | `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py::GateStopped`、`plugins/ndf/src/ndf/domains/crossrefactor/drive.py::_final`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_local_gate.py` |
+| #5335 | 実装する | — | `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py::GateStopped`・`run_gate`、`plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py::run_local_gate`、`plugins/ndf/src/ndf/domains/crossrefactor/drive.py::_final`・`_steps`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_local_gate.py` |
 
 ## 外部の調査
 
