@@ -180,7 +180,8 @@ graph TD
 | シグナルファイル `resume.json` | 形は `next.json` と同じ | 古いラッパーは読まない |
 | 引継ぎ文書の登録 `<状態の保存先>/relay/handoff/<会話の ID>.json` | `session_id`・`path`（文書の正規化した絶対パス）・`name`（引継ぎの対象の名）・`sha256`（内容の識別子）・`checked_at`（claude が `check` を通した時刻）・`wrapper_at`（ラッパーが 1 行を書いた時刻。無ければ `null`） | 書けなくても `check` の結果は変えず、結果 JSON で知らせる |
 | `ndf relay spawn` | オプション `--continue-conversation --work <作業の識別子>`。同じ名前の直前のセグメントの作業の識別子が一致すれば、その会話を `--resume` で開いて渡した入力を送る（I8）。ラッパーの状態に作業の識別子を書く | 直前の会話の ID が無いか、作業の識別子が一致しなければ新しい会話 |
-| `ndf relay restart <名前>` | 直前の会話を `--resume` で開く。最初の入力は、渡していない入力の保存（`pending-input.json`）が会話と作業に一致すればその入力、無ければ決定 13 の文。オプション `--attend` は、利用者が端末を開いて確認の画面で選ぶための起動で、確認待ちを記録した会話だけを開き、文脈の量による経路の選び分けと `--resume` の失敗からの戻りをしない。確認待ちになっても子を止めない | 直前の会話の ID が無ければ、これまでどおり登録の引数で起動する。`--attend` で確認待ちの会話の記録が無いか、その会話を開けなければ、`ndf-relay:` の 1 行を出して `precondition` で止まる |
+| `ndf relay restart <名前>` | 直前の会話を `--resume` で開く。最初の入力は、渡していない入力の保存（`relay/pending/<会話の ID>.json`）が会話と作業に一致すればその入力、無ければ決定 13 の文。オプション `--attend` は、利用者が端末を開いて確認の画面で選ぶための起動で、確認待ちを記録した会話だけを開き、文脈の量による経路の選び分けと `--resume` の失敗からの戻りをしない。確認待ちになっても子を止めない | 直前の会話の ID が無ければ、これまでどおり登録の引数で起動する。`--attend` で確認待ちの会話の記録が無いか、その会話を開けなければ、`ndf-relay:` の 1 行を出して `precondition` で止まる |
+| `ndf relay pending show <会話の ID>` / `ndf relay pending drop <会話の ID>` | その会話の渡していない入力の本文を表示する / 保存を消す。読めるのは同じ OS の利用者だけ | 保存が無ければ終了コード 0 で、無いことを返す |
 | `ndf lanes attend <名前>` | 確認待ちで止まったレーンの確認の再開を予約する。耐久ワークフローが次の空き枠で `ndf relay restart <名前> --attend` を起動する。同じレーンへ 2 回打っても予約は 1 つ | レーンが確認待ちで止まっていなければ、予約せずに理由を返す |
 | `--resume` に失敗して戻れないときの 1 行 | `ndf-relay: 会話 <会話の ID> を --resume で開けず、引継ぎ文書の再開コマンドも無いので、新しい会話を起動しない。<渡していない入力の有無>。<続け方>`。停止理由は `precondition`（ラッパーが続ける前提を満たせずに止まったことを表す、これまでもある停止理由） | 起動の引数・最初の入力・作業ディレクトリは出さない。渡していない入力の中身も出さず、有無だけを書く |
 
@@ -321,12 +322,57 @@ Claude Code は、長い会話を時間を置いて再開すると確認の画�
 
 #### 渡していない入力の保存
 
-確認待ちや起動の失敗で子へ渡せなかった入力は、ラッパーが終わっても失わないよう保存し、次の起動で渡す。
+確認待ちや起動の失敗で子へ渡せなかった入力は、ラッパーが終わっても失わないよう会話ごとに保存し、次にその会話か、その会話から切り替えた先の会話を起動するときに 1 回だけ渡す。保存は、名前つきのラッパーと端末のラッパーのどちらでも同じ形で行う。
 
-- 保存先は `<状態の保存先>/relay/wrappers/<名前>/pending-input.json` で、会話の ID・作業の識別子・入力の種類（回答の 1 行・中止の指示・続きの入力）・入力の本文・回答なら質問の ID を持つ。子を止める前に書く
-- 次に同じ名前で起動するとき（`ndf relay restart`・`spawn --continue-conversation`・`--resume` の失敗からの戻り）は、保存した会話の ID と作業の識別子が、これから開く会話と作業に一致するときだけ読む。一致しなければ使わず、ラッパーのログに残して知らせる
+**保存する項目と置き場**
+
+- 保存先は `<状態の保存先>/relay/pending/<会話の ID>.json` である。名前ではなく会話の ID で置くのは、端末のラッパーが名前を持たず、`cli.py` が起動ごとに新しい状態ディレクトリを割り当てるためである。会話の ID は、端末のラッパーでも `claude --resume <会話の ID>` で利用者が指定する値なので、名前が無くても同じ保存内容を引ける
+- 持つ項目は、会話の ID（`session_id`）・切り替え元の会話の ID（`from`。切り替えで移したときだけ）・作業の識別子（`work`。端末のラッパーでは会話の ID と同じ）・ラッパーの名前（`name`。端末のラッパーでは `null`）・保存した時刻・入力の並び（入力ごとに、ラッパーが振る識別子・種類（回答の 1 行・中止の指示・続きの入力）・本文・回答なら質問の ID）・送った記録（`sent`。送った起動の ID・送り先の会話の ID・送った時刻・送った最初の入力の全文。送る前は `null`）である。子を止める前に書く
+- アクセスの範囲: ディレクトリは `0700`、ファイルは `0600` で作り、同じ OS の利用者だけが読める。ラッパーは入力の本文をログ・停止の 1 行・オーガナイザーへの知らせに出さず、種類と識別子だけを出す
+
+**読む条件（切り替え元で確かめ、確定した切り替え先へ移す）**
+
+- 起動するラッパーは、開く会話の ID で保存先を引く。名前つきのラッパーは直前のセグメントの会話の ID、端末のラッパーは利用者が `--resume` に指定した会話の ID を使う。利用者が会話の ID を指定せずに打った `--resume` では引かない
+- 読むのは、ファイルの `session_id` と `work` が、開く会話とその作業に一致するときだけである。一致しなければ使わず、ラッパーのログに残して知らせる
+- 新しい会話へ移る起動（`--resume` の失敗からの戻り・超過のレーンの続きの起動・超過の `ndf relay restart` で引継ぎの後に出た `ndf-next`）では、照合は切り替え元の会話で行う。切り替え先の新しい会話の ID は、照合を通らない。ラッパーは、切り替え元の会話の ID と作業の識別子でファイルを確かめた後、新しい会話の ID を決めて（ラッパーが `--session-id` に渡す ID）、起動の前に保存を移す。移す順は、新しい会話の ID のファイル（`from` に切り替え元を書く）を書き、それから切り替え元のファイルを消す。途中でラッパーが終わっても、どちらかのファイルが残る。次の起動は、開く会話の ID で引けなければ、そのセグメントが記録した切り替え元の会話の ID でも引く
+
+**新しく渡された入力と重なったとき**
+
+起動に新しい入力（`spawn --continue-conversation` に渡された入力・`ndf-resume` の中身・端末で利用者が `--resume` に続けて打った入力）があり、保存した入力も読めたときは、次の順に決める。
+
+| 重なり | 送るもの | 残りの扱い |
+| --- | --- | --- |
+| どちらかに中止の指示がある | 中止の指示だけ | 送らなかった入力は、中止が受理された後にファイルごと消す。消した入力の種類と識別子をログに残す |
+| 同じ種類が重なる（同じ質問への回答どうし・続きの入力どうし） | 新しい方だけ | 古い方は送らず、上と同じく受理の後に消してログに残す |
+| 上のどちらでもない | 保存した入力を先に、新しい入力を後に並べた 1 つの最初の入力 | — |
+
+中止を優先するのは、利用者かオーガナイザーが止めると決めた作業を、前の指示で進めないためである。決めた並びは、起動の前にファイルへ書き直す。これで、送る前にラッパーが終わっても、次の起動は同じ並びを送る。
+
+**渡し方と、打ち直しで同じ入力を 2 回送らないこと**
+
 - 読んだ入力は、決定 13 の続きの指示の代わりに最初の入力として渡す（超過で引継ぎを頼む場合は、引継ぎの後の新しい会話の最初の入力に続けて渡す）
+- 送る前に、ファイルの `sent` に送る起動の ID・送り先の会話の ID・時刻・最初の入力の全文を書く
 - 入力を渡し終えた（「この文書で使う語」）と確かめてから、ファイルを消し、回答なら `entered` を書く。確かめる前に子が終わったら消さずに残す
+- 次の起動で `sent` のあるファイルを読んだら、送る前に、`sent` の送り先の会話の記録に、送った時刻より後で `sent` の全文と同じ利用者の発言が載っているかを確かめる。載っていれば受理済みとし、再送しない。ファイルを消し、回答なら `entered` を書いて結果を戻す。載っていなければ、送っていないものとして渡し直す。これで、記録に載った直後にラッパーが終わっても、同じ回答や指示が 2 回実行されない
+
+**片付け**
+
+保存は、その会話か切り替え先の会話を再開できる間だけ残し、次のどれかで消す。消すのはラッパー・耐久ワークフロー・下のコマンドで、利用者に片付けの操作は求めない。
+
+| 時点 | 消すもの | 消す主体 |
+| --- | --- | --- |
+| 入力が受理された（受理済みと確かめた場合を含む） | そのファイル | ラッパー |
+| 切り替え先へ移した | 切り替え元のファイル | ラッパー |
+| レーンが別の作業を始めた（作業の識別子が違う起動・`--continue-conversation` の無い `spawn`） | そのレーンの名前を持ち、作業の識別子が違うファイル | ラッパー |
+| レーンの作業が終わった（スプリントのマージ・開発ループの完了・計画からの除外） | そのレーンの名前と作業のファイル | 耐久ワークフロー |
+| 利用者が破棄を決めた | 指定した会話のファイル。端末のラッパーでは `ndf relay pending drop <会話の ID>`、レーンではオーガナイザーが同じコマンドを打つ | コマンド |
+| 端末のラッパーのファイルで、会話の記録が無くなったか、保存から `relay.resume-confirm` の `pending_days`（初期値 30 日。実測していない）を過ぎた | そのファイル | ラッパー（起動のたびに保存先の全体を見る） |
+
+端末のラッパーが `--resume` の失敗で止まったときの 1 行は、渡していない入力があれば、`ndf relay pending show <会話の ID>` で本文を表示できることと、`drop` で破棄できることを書く。利用者が新しい会話で続けるときに、その入力を自分で渡し直せる。
+
+**承認**
+
+利用者の回答や指示の本文を別のファイルへ保存し、新しい会話へも渡すので、共通原則の C3（利用者のデータを変える・移す）に当たる。設計承認ゲートを自動の承認で通さず、利用者が次の 3 点を確かめる。保存する項目（上の「保存する項目と置き場」）、アクセスの範囲（同じ OS の利用者だけ。本文はログと知らせに出さない）、渡し先を決める条件（切り替え元の会話と作業で照合し、確定した切り替え先へだけ移す。中止の優先）である。
 
 ## 非機能の実現方式
 
@@ -525,6 +571,7 @@ Claude Code は、長い会話を時間を置いて再開すると確認の画�
 | 再起動ループの検出に、リクエストによる起動し直しが数えられる | 短い間隔で `/ndf:restart` を繰り返すと止まる。ほかの起動と同じ扱いにする |
 | ラッパーが引継ぎ文書へ書く 1 行で、行数かバイト数の上限を超える | 1 行を書き換えるだけにし、超えても起動し直しは続ける |
 | ラッパーが、conductor の作る引継ぎ文書を書き換える | 書くのは、登録と一致すると I7 で確かめた文書の「現在地」の印の付いた 1 行だけで、ほかの行は変えない（決定 12）。対象と範囲は設計承認ゲートで利用者が確かめる |
+| 利用者の回答や指示の本文を別のファイルへ保存し、新しい会話へも渡す（共通原則の C3） | 同じ OS の利用者だけが読める形で保存し、本文をログと知らせに出さない。切り替え元で照合して確定した切り替え先へだけ移し、役目を終えたら消す（「渡していない入力の保存」）。設計承認ゲートを自動の承認で通さず、保存する項目・アクセスの範囲・渡し先を決める条件を利用者が確かめる |
 | 確認の画面で入力を待つ子を、無応答として起動し直し続ける | 確認の画面を出さない設定か自動の選択を先に使う。利用者の判断が必要なときだけ確認待ちにし、レーンでは子を止めて枠を空ける。印の無い無応答はこれまでどおり起動し直す（「再開の確認の画面で入力を待つとき」） |
 | 同じファイル（`wrapper.py`・`hub.py`・`relay.md`）を触る別の Issue（ https://github.com/devbasex/ai-plugins/issues/5249 ・ https://github.com/devbasex/ai-plugins/issues/5273 ） | 起動し直した子のアカウントと接続先の選び方（#5249）と、新しい会話への切り替えで止まったときに `ndf-next` のブロックをラッパーが預かって後で送る仕組み（#5273）は変えない |
 | `/ndf:restart` を内側で打っても会話が残るので、文脈を捨てる前提の使い方が変わる | Skill の説明を直す（決定 15） |
@@ -578,7 +625,11 @@ Claude Code は、長い会話を時間を置いて再開すると確認の画�
 | `--attend` の優先 | 超過の会話でも `--attend` は確認待ちを記録した会話を `--resume` で開き、引継ぎのリクエストを送らない。その会話を開けなければ戻りに入らず 1 行を出して止まり、保存した入力は残る | 超過で引継ぎを頼む。開けないときに再開コマンドで新しい会話を起動する |
 | 確認の再開の予約 | `ndf lanes attend` の後、本数の上限に空きが無い間は起動せず、枠が空いた最初の判定で `--attend` の起動を打ち、ほかの待っている作業より先にする。2 回打っても起動は 1 回。期限で止まったら予約が消える（計画の状態と時計は差し替える） | 空きが無いときに起動を打って断られたまま終える。予約を残したまま 2 回起動する |
 | 入力の受理 | SessionStart → 確認の画面 → 入力の受理の順に信号が届くとき、`entered` は受理の後にだけ書く。確認待ちを解いただけでは書かない。API キーの子は保留を送り終えるまで書かない | 開始の記録か確認待ちの解除で `entered` を書く。確認の画面が出ていないことを条件に `entered` を書く |
-| 渡していない入力の保存 | 確認待ちで止めた名前つきのラッパーの入力が `pending-input.json` に残り、次の `ndf relay restart` が会話の ID と作業の識別子の一致を確かめて最初の入力に使い、受理の後に消す。一致しなければ使わない | 決定 13 の文だけを送る。受理の前に消す。別の作業の入力を使う |
+| 渡していない入力の保存 | 確認待ちで止めた名前つきのラッパーの入力が `relay/pending/<会話の ID>.json` に残り、次の `ndf relay restart` が会話の ID と作業の識別子の一致を確かめて最初の入力に使い、受理の後に消す。一致しなければ使わない。端末のラッパーでも、`--resume <会話の ID>` で同じ保存を引く。ファイルは `0600` で、本文はログに出ない | 決定 13 の文だけを送る。受理の前に消す。別の作業の入力を使う。端末のラッパーで引けない。本文をログに出す |
+| 切り替え先への移し | `--resume` の失敗からの戻りと超過の新しい会話で、切り替え元の会話と作業で照合し、新しい会話の ID のファイルを書いてから元を消し、新しい会話の最初の入力に入る。移した後に終わったラッパーの次の起動も、切り替え元の ID でも引ける | 新しい会話の ID で照合して読まない。元を先に消す |
+| 新しい入力との重なり | 新しい中止と保存した続きの入力では中止だけを送り、受理の後に保存を消す。保存した中止と新しい続きの入力でも中止だけ。同じ質問への回答が重なれば新しい方。ほかは保存を先に並べる | 保存した続きの入力を中止より先に送る。両方の回答を送る |
+| 打ち直しで 2 回送らない | `sent` のあるファイルで、送り先の会話の記録に同じ全文の発言が載っていれば再送せず、消して `entered` を書く。載っていなければ渡し直す | 受理済みでも再送する。載っていないのに消す |
+| 片付け | 受理・移し・別の作業の開始・作業の終わり・`ndf relay pending drop`・会話の記録の消失か `pending_days` の経過で消える（時計と保存先は差し替える） | 終わった作業のファイルを残す。再開できる会話のファイルを消す |
 
 ## 設計の結果
 
@@ -586,7 +637,7 @@ Claude Code は、長い会話を時間を置いて再開すると確認の画�
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5339 | 実装する | — | `plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/context-window.md`、`plugins/ndf/skills/development-workflow/references/handoff.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/waiting.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`docs/glossary.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-relay.md`、`docs/glossary/ndf-context.md`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/limits/relay.plugin-update.json`、`plugins/ndf/contracts/limits/relay.resume-confirm.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_update.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_resume.py`、`plugins/ndf/src/ndf/domains/relay/handoff_index.py`、`plugins/ndf/src/ndf/domains/relay/switch_decide.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/cli_context.py`、`plugins/ndf/src/ndf/domains/relay/context_thresholds.py`、`plugins/ndf/src/ndf/domains/relay/claude_args.py`、`plugins/ndf/src/ndf/domains/relay/notice.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/keep.py`、`plugins/ndf/src/ndf/progress/plan/cli_parser.py`、`plugins/ndf/tests/domains/relay/test_relay_decide.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_resume.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_version.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/domains/relay/test_context_thresholds.py`、`plugins/ndf/tests/domains/relay/test_notice.py`、`plugins/ndf/tests/domains/hooks/test_guards.py`、`plugins/ndf/tests/domains/records/test_cli.py`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_keep.py`、`plugins/ndf/tests/progress/test_plan_run_relaunch.py` |
+| #5339 | 実装する | — | `plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/context-window.md`、`plugins/ndf/skills/development-workflow/references/handoff.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/waiting.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`docs/glossary.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-relay.md`、`docs/glossary/ndf-context.md`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/limits/relay.plugin-update.json`、`plugins/ndf/contracts/limits/relay.resume-confirm.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_update.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_resume.py`、`plugins/ndf/src/ndf/domains/relay/handoff_index.py`、`plugins/ndf/src/ndf/domains/relay/pending_input.py`、`plugins/ndf/src/ndf/domains/relay/switch_decide.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/cli_context.py`、`plugins/ndf/src/ndf/domains/relay/context_thresholds.py`、`plugins/ndf/src/ndf/domains/relay/claude_args.py`、`plugins/ndf/src/ndf/domains/relay/notice.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/keep.py`、`plugins/ndf/src/ndf/progress/plan/cli_parser.py`、`plugins/ndf/tests/domains/relay/test_relay_decide.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_resume.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_version.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/domains/relay/test_context_thresholds.py`、`plugins/ndf/tests/domains/relay/test_notice.py`、`plugins/ndf/tests/domains/hooks/test_guards.py`、`plugins/ndf/tests/domains/records/test_cli.py`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_keep.py`、`plugins/ndf/tests/progress/test_plan_run_relaunch.py` |
 
 ## 未確認のまま残ること
 
