@@ -147,10 +147,7 @@ _SPRINT_PLAN_FILES_HELP = (
 
 
 # `ndf lanes set --touches` の説明（引数のスキーマと commands.md の生成元。#5298）
-_SET_TOUCHES_HELP = (
-    "レーンが触る場所。前後の順序の無い 2 本のレーンの触る場所が重なると、計画の検査が断る。"
-    "重なりがすべて設定 workflow.merge_files（重なってもマージで解くファイルの一覧）のファイルなら断らない"
-)
+_SET_TOUCHES_HELP = "レーンが触る場所。前後の順序がない 2 本のレーンで触る場所が重なると、計画の検査で変更を拒否する"
 
 
 # `ndf lanes set --from` の説明（引数のスキーマと commands.md の生成元。#5299）

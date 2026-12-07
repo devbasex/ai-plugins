@@ -59,14 +59,19 @@ def _unusable(reason: str, path: Optional[Path], stamp: Optional[Stamp]) -> Merg
 
 
 def _checked_setting(setting: Any, path: Path, stamp: Optional[Stamp]) -> MergeFilesRead:
-    """`workflow.merge_files` の値を、スキーマと各パターンの作りやすさで確かめる。最初に失敗した所で止める。"""
-    errors = contracts.schema_errors(setting, MERGE_FILES_SCHEMA)
-    if errors:
-        return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の形が違う: {'; '.join(errors)}", path, stamp)
-    try:
-        build_merge_files(setting)
-    except ValueError as exc:
-        return _unusable(f"{PROJECT_FILE} の workflow.{KEY} のパターンを作れない: {exc}", path, stamp)
+    """`workflow.merge_files` の値を、スキーマと各パターンの作りやすさで確かめる。最初に失敗した所で止める。
+
+    診断は警告に出し、計画の記録（`merge_files_set`）にも残る。取り違えて貼った認証情報を載せないよう、設定のキー・配列の位置・
+    誤りの種類だけで書き、入力の値（パターンの原文・スキーマの誤りの文）を含めない。
+    """
+    places = contracts.broken_places(setting, MERGE_FILES_SCHEMA)
+    if places:
+        return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の形が違う: {'; '.join(places)}", path, stamp)
+    for at, line in enumerate(setting):
+        try:
+            build_merge_files([line])
+        except ValueError as exc:
+            return _unusable(f"{PROJECT_FILE} の workflow.{KEY}[{at}] のパターンを作れない（{type(exc).__name__}）", path, stamp)
     return MergeFilesRead(tuple(setting), None, path, stamp)
 
 
@@ -78,7 +83,8 @@ def _load_setting(path: Path) -> MergeFilesRead:
     try:
         project = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:  # ValueError は JSON の誤りと UTF-8 として読めない場合
-        return _unusable(f"{PROJECT_FILE} を JSON として読めない: {exc}", path, stamp)
+        # 誤りの文は読めなかった所の文字を含みうるので、種類だけを書く
+        return _unusable(f"{PROJECT_FILE} を JSON として読めない（{type(exc).__name__}）", path, stamp)
     workflow = project.get("workflow") if isinstance(project, dict) else None
     if not isinstance(workflow, dict) or KEY not in workflow:
         return MergeFilesRead((), None, path, stamp)
@@ -107,24 +113,18 @@ def _reread_if_changed(source: MergeSource) -> None:
 def sync_merge_files(conn: sa.Connection, pid: str, source: MergeSource, actor: str) -> None:
     """設定ファイルが `source.read` の後に変わっていれば読み直し、記録の最後の（一覧, 診断）と違うときだけ `merge_files_set` を追記する。
 
-    計画のロック（`lane.lock_plan`）を取った後で、同じトランザクションの中で呼ぶ。ロックの下でスタンプを見るので、読む順とロックを取る順が
-    逆になっても、後からロックを取った側がその時点の設定を書き、古い一覧で記録を巻き戻さない。書き込み元 `actor` は
-    オーガナイザーのコマンドなら `organizer`、観測なら `workflow`。
+    計画のロック（`lane.lock_plan`）を取った直後に、同じトランザクションの中で呼ぶ（`plan.change_lanes`・`plan.add_lane`・
+    `plan.start_plan`・`plan.check_created` が呼ぶ）。ロックの下でスタンプを見るので、読む順とロックを取る順が逆になっても、
+    後からロックを取った側がその時点の設定を書き、古い一覧で記録を巻き戻さない。比べる値は最後の `merge_files_set` だけを
+    読んで求める（計画の全履歴を読まない）。書き込み元 `actor` はオーガナイザーのコマンドなら `organizer`、観測なら `workflow`。
     """
     _reread_if_changed(source)
-    view, _ = lane.read_plan(conn, pid)
+    last = store.read_last_of_kind(conn, pid, lane.MERGE_FILES_SET)
+    recorded: tuple[list[str], Optional[str]] = ([], None)
+    if last is not None and last.draft.payload is not None:
+        recorded = (list(last.draft.payload["files"]), last.draft.payload.get("invalid"))
     read = source.read
-    if (read.files, read.invalid) == (view.merge_files.lines, view.merge_files_invalid):
+    if (list(read.files), read.invalid) == recorded:
         return
-    body: dict[str, Any] = {"files": list(read.files), **({"invalid": read.invalid} if read.invalid is not None else {})}
-    store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=body)])
-
-
-def lock_and_sync(conn: sa.Connection, pid: str, source: MergeSource, actor: str = "organizer") -> None:
-    """計画のロックを取り、直後に一覧を同期する。オーガナイザーのコマンドが、計画を読む前（変更前の検査を取る前）に打つ。
-
-    ロックは同じトランザクションの中で取り直せる（`lane.lock_plan` は再び取っても待たない）ので、続けて打つ `plan.change_lanes`
-    と `plan.add_lane` は、同期の後の一覧で変更前の検査を取る。
-    """
-    lane.lock_plan(conn, pid)
-    sync_merge_files(conn, pid, source, actor)
+    new: dict[str, Any] = {"files": list(read.files), **({"invalid": read.invalid} if read.invalid is not None else {})}
+    store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=new)])

@@ -537,14 +537,16 @@ def _replace_afters(view: lane.PlanView, rows: lane.Lanes, src: tuple[str, str],
 
 
 @dataclass(frozen=True)
-class _Adding:
-    """`add_lane`・`assign_lane` の足し方。`actor` は `lane_added` の書き手、`idle` は一覧から割り当てた課題（#4050 の Task 12）。"""
+class Adding:
+    """`add_lane`・`assign_lane`・`add_lane_with` の足し方。`actor` は `lane_added` の書き手、`idle` は一覧から割り当てた課題（#4050 の
+    Task 12）、`merge` はロックの直後に同期する、重なってもマージで解くファイルの一覧（#5298。`ndf lanes lane add` が渡す）。"""
 
     request: Optional[str] = None
     sprint_plan: Optional[PlanFile] = None
     replace: Optional[tuple[str, str]] = None
     actor: str = "organizer"
     idle: Optional[int] = None
+    merge: Optional[MergeSource] = None
 
 
 def add_lane(
@@ -561,18 +563,20 @@ def add_lane(
     合わせて確かめる。`after` の作業の名前は行のキーへ置き換える。`replace`（元のレーン, 行）があれば、元の行の中止・`after` の
     付け替えと待ち・レーンの追加を同じトランザクションで書き、どれかが決まりに当たればすべてを戻す（#4550）。
     """
-    return _add_lane(conn, pid, decl, _Adding(request, sprint_plan, replace))
+    return add_lane_with(conn, pid, decl, Adding(request, sprint_plan, replace))
 
 
 def assign_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], issue: int) -> str:
     """一覧から割り当てた課題のレーンを足す（耐久ワークフロー）。`lane_added` に書き手と課題 `idle` を載せる（#4050 の Task 12）。"""
-    return _add_lane(conn, pid, decl, _Adding(actor=model.WORKFLOW_ACTOR, idle=int(issue)))
+    return add_lane_with(conn, pid, decl, Adding(actor=model.WORKFLOW_ACTOR, idle=int(issue)))
 
 
-def _add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], how: _Adding) -> str:
-    """`add_lane` の本体。"""
+def add_lane_with(conn: sa.Connection, pid: str, decl: dict[str, Any], how: Adding) -> str:
+    """`add_lane` の本体。`how.merge` があれば、ロックの直後に一覧を同期する（#5298。変更前の検査が同期した後の一覧を読むため）。"""
     request, sprint_plan, replace = how.request, how.sprint_plan, how.replace
     lane.lock_plan(conn, pid)
+    if how.merge is not None:
+        sync_merge_files(conn, pid, how.merge, "organizer")
     view, rows = lane.read_view(conn, pid)
     meta = store.read_machine(conn, pid)
     if decl["name"] in view.lanes:
@@ -605,6 +609,15 @@ def _add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], how: _Adding)
     return tid
 
 
+@dataclass(frozen=True)
+class Changing:
+    """`change_lanes` の変え方。`quote` は拒否の文に入力の値を載せるか（`--from` の変更のファイルでは偽。#5299）、`merge` はロックの直後に
+    同期する、重なってもマージで解くファイルの一覧（#5298。`ndf lanes set` が渡す）。"""
+
+    quote: bool = True
+    merge: Optional[MergeSource] = None
+
+
 def change_lane(conn: sa.Connection, pid: str, name: str, changes: dict[str, Any], reason: str, request: Optional[str] = None) -> None:
     """レーンの触る場所・after を変える。1 件の `change_lanes` で、引数・結果・断り方は複数のときと同じ手順で決まる。"""
     change_lanes(conn, pid, [(name, changes)], reason, request)
@@ -616,19 +629,23 @@ def change_lanes(
     changes: Sequence[tuple[str, dict[str, Any]]],
     reason: str,
     request: Optional[str] = None,
-    quote: bool = True,
+    how: Changing = Changing(),
 ) -> None:
     """複数のレーンの触る場所・after を 1 回で変える（#5299）。`changes` はレーンの名前と変える値（`after` は入力した値）の組。
 
     すべての変更を当てた後の計画に検査を 1 回だけかけ、変更前に無い誤りがあれば断る（トランザクションごと戻すので、
     どのレーンも記録されない）。入れ替えの途中の状態は I13・I21 に当たるので、1 本ずつ変えると入れ替えられない。
     after の作業の名前は行のキーへ置き換えて書く（#4550）。2 件以上のとき、全件の `lane_changed` に同じ `batch` を入れる。
-    `quote=False`（`--from` の変更のファイル）では、計画に無いレーンと after の先を、入力の値でなく変更の位置
+    `how.quote` が偽（`--from` の変更のファイル）なら、計画に無いレーンと after の先を、入力の値でなく変更の位置
     （`changes[<i>].after[<j>]`）と誤りの種類で断る。取り違えて貼った認証情報を拒否の文に載せないためで、計画の検査へは
     計画にある名前だけが届く。リリース承認のリクエストは、レーンの変更では閉じない（承認の経路で回答する）。
+    `how.merge` があれば、ロックの直後に重なってもマージで解くファイルの一覧を同期する（#5298。変更前の検査が同期した後の一覧を読むため）。
     """
-    # ロックを取り、読み直す
+    quote = how.quote
+    # ロックを取り、一覧を同期し、読み直す
     lane.lock_plan(conn, pid)
+    if how.merge is not None:
+        sync_merge_files(conn, pid, how.merge, "organizer")
     view, rows = lane.read_view(conn, pid)
     # レーン・重複・変える値・リクエストを確かめ、after を置き換える
     _check_lanes(view, changes, quote)

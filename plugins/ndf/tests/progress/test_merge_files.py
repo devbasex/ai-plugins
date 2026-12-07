@@ -14,21 +14,17 @@ from ndf.progress import plan
 from ndf.progress.lane.merge_files import MergeFiles, build_merge_files
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import merge_sync
-from ndf.progress.plan.merge_sync import MergeFilesRead, MergeSource, lock_and_sync, read_merge_files, sync_merge_files
+from ndf.progress.plan.merge_sync import MergeFilesRead, MergeSource, read_merge_files, sync_merge_files
 from plan_cli_calls import run_cli as _cli
 from plan_cli_calls import write_plan_file as _plan_file
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
 
-# 受け入れ条件 10: このリポジトリの設定の一覧
-THE_SIX = (
-    "plugins/ndf/docs/contracts/commands.md",
-    "plugins/ndf/skills/development-workflow/references/parallel.md",
-    "docs/glossary.md",
-    "docs/glossary/*",
-    "plugins/ndf/src/ndf/checks/children.json",
-    "plugins/ndf/src/ndf/checks/ratchet.json",
-)
+# 受け入れ条件 10: このリポジトリの設定の一覧。期待値は検査用のデータに置く（テストの本文が文書のパスを名指すと、
+# 文書だけの変更でもこのテストが文書向けの CI で走る）
+THE_SIX = tuple(json.loads((Path(__file__).with_name("merge_files_this_repo.json")).read_text(encoding="utf-8")))
+# 一覧の 6 件のうち、1 つのファイルを指す行と、ディレクトリの下を指す行（`<dir>/*`）
+ONE_FILE, UNDER_DIR = THE_SIX[2], THE_SIX[3]
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
@@ -75,15 +71,15 @@ def _sync(st, pid, read, actor="organizer"):
 
 def test_the_six_paths_of_this_repository_match_only_their_own_files():
     got = build_merge_files(THE_SIX)
-    assert got.matches("docs/glossary/glossary.json") and got.matches("docs/glossary.md")
-    assert got.matches("plugins/ndf/src/ndf/checks/ratchet.json")
+    assert got.matches(UNDER_DIR.replace("*", "a.json")) and got.matches(ONE_FILE)
+    assert got.matches(THE_SIX[5])
     # 先頭に / の無い複数の階層のパターンは、根からの位置に固定される
-    assert not got.matches("x/docs/glossary.md") and not got.matches("src/a")
+    assert not got.matches(f"x/{ONE_FILE}") and not got.matches("src/a")
 
 
 def test_an_empty_list_matches_nothing_and_has_no_negation():
     got = build_merge_files(())
-    assert got == MergeFiles((), None, False) and not got.matches("docs/glossary.md")
+    assert got == MergeFiles((), None, False) and not got.matches("src/a")
 
 
 def test_a_negated_pattern_is_remembered_and_excludes_its_file():
@@ -142,7 +138,7 @@ def test_the_list_is_read_from_the_main_worktree_of_a_linked_worktree(repo, tmp_
         (json.dumps({"workflow": {"merge_files": "docs/a.md"}}), "merge_files"),
         (json.dumps({"workflow": {"merge_files": ["a.md", 1]}}), "merge_files"),
         (json.dumps({"workflow": {"merge_files": [""]}}), "merge_files"),
-        (json.dumps({"workflow": {"merge_files": ["a.md", "!"]}}), "!"),
+        (json.dumps({"workflow": {"merge_files": ["a.md", "!"]}}), "merge_files[1]"),
     ],
     ids=["broken-json", "null", "string", "number", "empty-string", "bad-pattern"],
 )
@@ -152,6 +148,15 @@ def test_an_invalid_setting_reads_as_an_empty_list_with_a_diagnosis_and_never_ra
     path.write_text(body, encoding="utf-8")
     got = read_merge_files(repo)
     assert got.files == () and got.invalid is not None and word in got.invalid
+
+
+def test_the_diagnosis_names_the_place_but_not_the_value(repo):
+    # 診断は計画の記録（共有の DB）にも残るので、取り違えて貼った値を載せない
+    path = repo / ".ndf" / "project.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"workflow": {"merge_files": ["a.md", {"token": "ghp_leaked"}]}}), encoding="utf-8")
+    got = read_merge_files(repo)
+    assert got.invalid is not None and "1" in got.invalid and "ghp_leaked" not in got.invalid
 
 
 def test_a_directory_without_a_main_worktree_reads_as_empty_with_a_diagnosis(tmp_path, monkeypatch):
@@ -173,7 +178,7 @@ def test_sync_writes_the_list_once_and_not_again_while_it_is_the_same(opened):
     _sync(opened, pid, _read(THE_SIX), actor="workflow")
     view = _view(opened, pid)
     assert _kinds(opened, pid).count(lane.MERGE_FILES_SET) == 1
-    assert view.merge_files.lines == THE_SIX and view.merge_files.matches("docs/glossary.md")
+    assert view.merge_files.lines == THE_SIX and view.merge_files.matches(ONE_FILE)
     assert view.merge_files_invalid is None and view.merge_files_seq > 0
 
 
@@ -218,8 +223,7 @@ def test_create_plan_syncs_the_list_before_it_returns(opened):
 def test_the_command_syncs_after_the_lock_and_before_the_change_reads_the_plan(opened):
     pid = _plan(opened)
     with store.transaction(opened) as conn:
-        lock_and_sync(conn, pid, MergeSource(_read(THE_SIX)))
-        plan.change_lanes(conn, pid, [("a", {"touches": ["src/a2"]})], "触る場所")
+        plan.change_lanes(conn, pid, [("a", {"touches": ["src/a2"]})], "触る場所", plan.Changing(merge=MergeSource(_read(THE_SIX))))
     kinds = _kinds(opened, pid)
     assert kinds.index(lane.MERGE_FILES_SET) < kinds.index("lane_changed")
     assert _view(opened, pid).merge_files.lines == THE_SIX
@@ -229,8 +233,7 @@ def test_a_refused_change_leaves_no_synced_list(opened, refused):
     pid = _plan(opened)
 
     def refuse(conn):
-        lock_and_sync(conn, pid, MergeSource(_read(THE_SIX)))
-        plan.change_lanes(conn, pid, [("a", {"after": ["nothing"]})], "断る")
+        plan.change_lanes(conn, pid, [("a", {"after": ["nothing"]})], "断る", plan.Changing(merge=MergeSource(_read(THE_SIX))))
 
     assert "nothing" in refused(opened, refuse) and lane.MERGE_FILES_SET not in _kinds(opened, pid)
 
@@ -238,8 +241,7 @@ def test_a_refused_change_leaves_no_synced_list(opened, refused):
 def test_a_lane_added_after_the_sync_sees_the_synced_list(opened):
     pid = _plan(opened)
     with store.transaction(opened) as conn:
-        lock_and_sync(conn, pid, MergeSource(_read(THE_SIX)))
-        plan.add_lane(conn, pid, _decl("c", [[3]], touches=("src/c",)))
+        plan.add_lane_with(conn, pid, _decl("c", [[3]], touches=("src/c",)), plan.Adding(merge=MergeSource(_read(THE_SIX))))
     assert _view(opened, pid).merge_files.lines == THE_SIX
 
 

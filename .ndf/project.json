@@ -305,17 +305,6 @@
       },
       {
         "paths": [
-          "docs/glossary.md",
-          "docs/glossary/glossary.json",
-          "plugins/ndf/docs/contracts/commands.md",
-          "plugins/ndf/skills/development-workflow/references/parallel.md"
-        ],
-        "tests": [
-          "plugins/ndf/tests/progress/test_merge_files.py"
-        ]
-      },
-      {
-        "paths": [
           "docs/presentations/2026-10-17-skill-plugin-development/README.md",
           "docs/presentations/2026-10-17-skill-plugin-development/notes.md",
           "docs/presentations/2026-10-17-skill-plugin-development/script.md"

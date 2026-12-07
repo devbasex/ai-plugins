@@ -35,11 +35,13 @@ from ndf.progress.plan import (
     RETURNED,
     SPRINT_PLAN,
     TOOL,
+    Adding,
+    Changing,
     PlanInputError,
     PlanInputs,
     ReleaseAnswer,
     RequestAnswer,
-    add_lane,
+    add_lane_with,
     answer_request,
     answerable_request,
     answered_row,
@@ -70,7 +72,7 @@ from ndf.progress.lane import launch, machine
 from ndf.progress.plan import external, idle, keep, report, run, run_decide, wait
 from ndf.progress.plan import cli_parser
 from ndf.progress.plan.cli_parser import RowCommand
-from ndf.progress.plan.merge_sync import MergeSource, lock_and_sync, read_merge_files
+from ndf.progress.plan.merge_sync import MergeSource, read_merge_files
 
 log = logging.getLogger(__name__)
 
@@ -198,8 +200,7 @@ def _cmd_lane_add(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict
     if sprint_plan is not None and sprint_plan.kind != SPRINT_PLAN:
         raise PlanInputError(f"lane add の 3 つ目に渡すのはスプリント実行計画だけ: {sprint_plan.path}")
     pid = _pid(conn, repo, a.plan)
-    lock_and_sync(conn, pid, a.merge_source)
-    tid = add_lane(conn, pid, decl, a.request, sprint_plan, a.replace)
+    tid = add_lane_with(conn, pid, decl, Adding(a.request, sprint_plan, a.replace, merge=a.merge_source))
     return _ok(f"計画 {a.plan} にレーン {decl['name']} を足した", lane_machine_id=tid)
 
 
@@ -238,8 +239,7 @@ def _cmd_set(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str,
     """1 本のレーン（位置引数）か、複数のレーンの変更のファイル（`--from`。#5299）。引数とファイルは `_read_changes` が先に読む。"""
     items = a.lane_changes
     pid = _pid(conn, repo, a.plan)
-    lock_and_sync(conn, pid, a.merge_source)
-    change_lanes(conn, pid, items, a.reason, a.request, quote=a.from_file is None)
+    change_lanes(conn, pid, items, a.reason, a.request, Changing(quote=a.from_file is None, merge=a.merge_source))
     if a.from_file is None:
         return _ok(f"計画 {a.plan} のレーン {a.lane} を変えた", changes=items[0][1])
     return _ok(f"計画 {a.plan} のレーン {'・'.join(n for n, _ in items)} を変えた", changes=dict(items))
