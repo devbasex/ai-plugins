@@ -83,21 +83,26 @@ def _check_issue_dirs(root: Path, removed: Sequence[str]) -> None:
         with worker_paths.open_resolved(root) as top, worker_paths.open_existing_subdir(top, issue_docs.folder()) as wd:
             worker_paths.check_owned(wd, names)
             for name in names:
-                with worker_paths.open_existing_subdir(wd, name) as d:
-                    worker_paths.check_owned(d, [Path(p).name for p in removed if Path(p).parent.name == name])
+                _check_issue_dir(wd, name, removed)
     except (worker_paths.EntryError, OSError) as exc:
         raise SpecError(f"{issue_docs.folder()}/ の境界を確かめられない: {exc}") from exc
+
+
+def _check_issue_dir(wd: worker_paths.WorkDir, name: str, removed: Sequence[str]) -> None:
+    """Issue のディレクトリ `name` がリンクでなく、その中の消す設計が呼んだ利用者の持ち物かを確かめる。"""
+    with worker_paths.open_existing_subdir(wd, name) as d:
+        worker_paths.check_owned(d, [Path(p).name for p in removed if Path(p).parent.name == name])
 
 
 def _remove_empty_dirs(root: Path, removed: Sequence[str]) -> list[str]:
     """消した設計の親の Issue のディレクトリが空なら消し、消したディレクトリを返す。空でなければ残す。`issues/` は消さない。"""
     gone: list[str] = []
     for name in _issue_dirs(removed):
-        try:
-            (root / issue_docs.folder() / name).rmdir()
-        except OSError:  # noqa: NDF402 ファイル: 追跡していないファイルが残るディレクトリは消さない（次の check が知らせる）
-            continue
-        gone.append(f"{issue_docs.folder()}/{name}")
+        d = root / issue_docs.folder() / name
+        # 追跡していないファイルが残るディレクトリは消さない（次の check が知らせる）
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+            gone.append(f"{issue_docs.folder()}/{name}")
     return gone
 
 
