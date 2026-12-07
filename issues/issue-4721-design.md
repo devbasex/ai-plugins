@@ -1,6 +1,6 @@
 # コードレビュー: ユニットの PR を集めた後に main をマージしただけなら、コードレビューが必要と判定しない（#4721）
 
-集めた後のコードレビューで、相手役が main からマージしただけの変更まで読んでいた事象のうち、相手役へ渡す差分は #4850 の修正（11.1 系）でマージ先の変更を除くようになったが、コードレビューが必要かの判定は、これまでどおり集めた時点から最新のコミットまでの差分の全部で決めている。この設計では、判定も cross-review と同じく「集めた時点のコミットに、その後に取り込んだ main を Git で自動マージした状態」を起点にして、スプリントで足した変更だけで決める。自動マージの処理は cross-review の中から Git を扱う層へ移し、レビューの差分と判定が同じ処理を使う。採らなかった案は「決定の記録」に、比べた Git の機能は末尾の「外部の調査」にある。
+これまで、集めた後のコードレビューが必要かの判定は、main からマージしただけの変更まで数えている（相手役へ渡す差分は #4850 の修正で既に除いている）。この設計では、判定も cross-review と同じく「集めた時点のコミットに、その後に取り込んだ main を Git で自動マージした状態」を起点にし、スプリントで足した変更だけで決める。自動マージの処理は Git を扱う層へ移し、レビューの差分と判定が同じ処理を使う。採らなかった案は「決定の記録」に、比べた Git の機能は末尾の「外部の調査」にある。
 
 ## 今の姿
 
@@ -27,12 +27,12 @@ graph TD
     style D stroke-width:4px
 ```
 
-- **相手役へ渡す差分は、既に main の変更を除いている。** cross-review は `--base` がコミットのとき、PR のマージ先（main）のうち HEAD が取り込んだ最新のコミット B を求め、B が G の祖先でなければ G と B を `git merge-tree --write-tree` で自動マージした状態から差分を作る（`plugins/ndf/src/ndf/domains/crossreview/changes.py` の `merged_since`・`_merged_tree`。#4850 の決定 8、2026-11-30 のコミット `ccbe39404`）。テスト `test_issue_4850_17_a_commit_base_also_leaves_out_the_merged_target` がこの振る舞いを縛る。事象の PR #4715（2026-11-27）はこの修正の前だった
-- **コードレビューが必要かの判定は、まだ main の変更を数える。** `plugins/ndf/src/ndf/progress/command.py` の `code_in_unreviewed_diff` は、手元とリモートのスプリントブランチの `<G>..<HEAD>` の差分（`unreviewed_range`・`_remote_unreviewed_range`）にコードのファイルがあるかで決める
+- **相手役へ渡す差分は、既に main の変更を除いている。** cross-review は `--base` がコミットのとき、PR のマージ先（main）のうち HEAD が取り込んだ最新のコミット B を求める。B が G の祖先でなければ、G と B を `git merge-tree --write-tree` で自動マージした状態から差分を作る（`plugins/ndf/src/ndf/domains/crossreview/changes.py` の `merged_since`・`_merged_tree`。#4850 の決定 8、2026-11-30 のコミット `ccbe39404`）。テスト `test_issue_4850_17_a_commit_base_also_leaves_out_the_merged_target` がこの振る舞いを縛る。事象の PR #4715（2026-11-27）はこの修正の前だった
+- **コードレビューが必要かの判定は、まだ main の変更を数える。** 判定は `plugins/ndf/src/ndf/progress/command.py` の `code_in_unreviewed_diff` が行う。手元とリモートのスプリントブランチの `<G>..<HEAD>` の差分（`unreviewed_range`・`_remote_unreviewed_range`）に、コードのファイルがあるかで決める
 
-2026-12-06 に一時のリポジトリで確かめた。G の後に main を取り込み（main 側で `m.py` を変え、`s.txt` は衝突させて解消した）、`changes.merged_since` を打つと、差分のファイルは衝突を解消した `s.txt` だけで、`m.py` は入らなかった。同じ履歴で `git diff --name-only G HEAD` は `m.py` と `s.txt` の 2 つを返す。
+2026-12-06 に一時のリポジトリで確かめた。G の後に main を取り込んだ（main 側で `m.py` を変え、`s.txt` は衝突させて解消した）。`changes.merged_since` を打つと、差分のファイルは衝突を解消した `s.txt` だけで、`m.py` は入らなかった。同じ履歴で `git diff --name-only G HEAD` は `m.py` と `s.txt` の 2 つを返す。
 
-根本原因は、判定の範囲を「G から HEAD までの差分の全部」で決め、main からマージしただけの変更を区別する処理（`merged_since` の前半）を cross-review の中にだけ持っていることである。工程の側（`ndf.progress.command`）は、依存の向きの表（`plugins/ndf/src/ndf/checks/children.json`）で cross-review（`ndf.domains.crossreview`）を読めないため、同じ処理を使えない。
+根本原因は、判定の範囲を「G から HEAD までの差分の全部」で決め、main からマージしただけの変更を区別する処理（`merged_since` の前半）を cross-review の中にだけ持っていることである。工程の側（`ndf.progress.command`）は、依存の向きの表（`plugins/ndf/src/ndf/checks/children.json`）で cross-review（`ndf.domains.crossreview`）を読めない。このため、同じ処理を使えない。
 
 ## 文脈と制約
 
@@ -59,8 +59,8 @@ graph TD
 ```
 
 - 自動マージした状態は「スプリントが main を取り込んだだけなら、こうなっていたはずの姿」である。そこから HEAD までの差分には、スプリントで足した変更と、衝突の解消で人が書き換えた行のファイルだけが残る
-- マージ先は、工程の側ではブランチ戦略の設定のスプリントの PR のマージ先（今の `_sprint_range` と同じ読み方）、cross-review の側ではこれまでどおり PR のマージ先から読む
-- 同じ処理を使うので、レビューする範囲と、レビューが必要かを決める範囲は食い違わない
+- この設計では、マージ先を次のように読む。工程の側は、ブランチ戦略の設定にあるスプリントの PR のマージ先を読む（今の `_sprint_range` と同じ読み方）。cross-review の側は、これまでどおり PR のマージ先から読む
+- この設計では両方が同じ処理を使うので、レビューする範囲と、レビューが必要かを決める範囲が食い違わなくなる
 
 ## ドメインモデル
 
@@ -87,7 +87,7 @@ graph TD
 ### 決定 1: 衝突の解消を残して main の変更だけを除くため、判定も G と B を自動マージした状態を起点にする
 
 - 質問: コードレビューが必要かの判定で、main からマージしただけの変更をどう除くか
-- 選んだ案: cross-review の差分と同じく、B が G の祖先でなければ G と B を `git merge-tree --write-tree` で自動マージした状態を起点にし、そこから HEAD までの差分にコードのファイルがあるかで決める
+- 選んだ案: cross-review の差分と同じく、B が G の祖先でなければ G と B を `git merge-tree --write-tree` で自動マージした状態を起点にする。そこから HEAD までの差分にコードのファイルがあるかで決める
 - 理由: 自動マージは Git が衝突の無い部分を機械的に合わせた結果で、そこからの差分には人の手が入ったファイルだけが残る。衝突したファイルは、自動マージの状態にコンフリクトマーカーが残るので、解消した後の HEAD と必ず違い、差分に残る（前提 1）。相手役へ渡す差分が既にこの起点を使っており、判定だけ別の起点にすると、渡す差分が空なのにレビューが必要と判定される食い違いが残る
 - 採らなかった案: main で変わったファイルを、ファイルごとに差分から外す（main とスプリントの両方が変えたファイルが判定から消え、スプリントのコードの変更を見落とす）
 - 採らなかった案: main をマージしたコミット M を起点にする（G から M までのスプリントの変更と、M の中の衝突の解消が判定から消える）
@@ -99,11 +99,11 @@ graph TD
 ### 決定 2: 同じ処理を 2 か所に持たないため、自動マージの起点を決める処理を Git を扱う層へ移す
 
 - 質問: 工程の判定が、cross-review の中にある起点の決め方をどう使うか
-- 選んだ案: `changes._merged_tree` と、`merged_since` の「B を求め、G の祖先かを見て、自動マージした状態を作る」部分を、Git を扱う層（`plugins/ndf/src/ndf/adapters/git.py`）の 1 つの処理へ移す。`merged_since` はその処理を呼ぶ形に変え、振る舞いは変えない。工程の判定（`code_in_unreviewed_diff`）も同じ処理を呼ぶ
+- 選んだ案: 次の 2 つを、Git を扱う層（`plugins/ndf/src/ndf/adapters/git.py`）の 1 つの処理へ移す。`changes._merged_tree` と、`merged_since` の「B を求め、G の祖先かを見て、自動マージした状態を作る」部分である。`merged_since` はその処理を呼ぶ形に変え、振る舞いは変えない。工程の判定（`code_in_unreviewed_diff`）も同じ処理を呼ぶ
 - 理由: 依存の向きの表で、工程の側（子 P1a）は cross-review（子 M5）を読めないが、どちらも Git を扱う層（子 AD1）は読める。移す処理は Git の操作（merge-base・祖先の確かめ・`merge-tree`）だけでできており、cross-review の指摘や行の帰属の知識を持たない
 - 採らなかった案: 工程の側に同じ処理を書く（同じ規則が 2 か所に分かれ、片方だけ直したときに範囲が食い違う）
 - 採らなかった案: 依存の向きの表を変えて、工程の側から cross-review を読む（工程の基盤が cross-review の内部に依存し、子の順番が変わる）
-- 採らなかった案: 工程の側で起点のコミットを作り、`--base` に渡す（起点は HEAD の祖先でないので、cross-review が merge-base を求めると G か B に戻り、起点が失われる）
+- 採らなかった案: 工程の側で起点のコミットを作り、`--base` に渡す（起点は HEAD の祖先でない。cross-review が merge-base を求めると G か B に戻り、起点が失われる）
 - 代償: Git を扱う層に、Git の操作を組み合わせた処理が 1 つ増える
 - 根拠: Value 9・Value 11（MVV バージョン 11）
 

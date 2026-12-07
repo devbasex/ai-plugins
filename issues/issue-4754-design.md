@@ -1,6 +1,6 @@
 # cross-review: push の直後に読んだ PR の head が古くても、GitHub の反映を待って読み直してからレビューを始める（#4754）
 
-これまでの cross-review は、push の直後に GitHub から読んだ PR の head が更新前の古いコミットだと、別のコミットを読んだときと同じように止まり、工程が失敗になっていた。この設計では、読んだ head が手元の先頭の祖先（同じブランチの過去のコミット）のときだけ、間隔を空けて PR を読み直し、一致した時点でレビューを始める。祖先でない head と、読み直しの上限まで一致しない head は、これまでと同じ理由の文で止める。採らなかった案は「決定の記録」に、調べた外部の事例は末尾の「外部の調査」にある。
+これまでの cross-review は、push の直後に GitHub から読んだ PR の head が更新前の古いコミットだと止まり、工程が失敗になっていた（別のコミットを読んだときと同じ扱い）。この設計では、読んだ head が手元の先頭の祖先（同じブランチの過去のコミット）のときだけ、間隔を空けて PR を読み直し、一致した時点でレビューを始める。祖先でない head と、読み直しの上限まで一致しない head は、これまでと同じ理由の文で止める。採らなかった案は「決定の記録」に、調べた外部の事例は末尾の「外部の調査」にある。
 
 ## 今の姿
 
@@ -19,20 +19,21 @@ graph TD
 
 変更に関わる今の構造は次のとおりである（根拠は 11.3.3 のコミット `07325531d`）。
 
-- 引き継ぎの材料（スレッド・PR コメント・読んだ PR）は `carry.read_prior` が 1 回の起動で 1 回だけ読む（`plugins/ndf/src/ndf/domains/crossreview/carry.py:53`）。読んだ PR の head は、スレッドの一覧と同じ GraphQL の応答から取る（`threads.GitHubPort._thread_nodes`）。`open_threads` は呼ぶたびに GitHub を読み直す
-- 一致の判定は `reviewed_pr.seen`（head ブランチがレビューするブランチで、head が同期で取得した先頭か送り直した後の先頭のときだけ PR を採る）、止まる理由の文は `reviewed_pr.why_unread` が作る
+- 引き継ぎの材料（スレッド・PR コメント・読んだ PR）は、`carry.read_prior` が 1 回の起動で 1 回だけ読む（`plugins/ndf/src/ndf/domains/crossreview/carry.py:53`）。読んだ PR の head は、スレッドの一覧と同じ GraphQL の応答から取る（`threads.GitHubPort._thread_nodes`）。`open_threads` は呼ぶたびに GitHub を読み直す
+- 一致の判定は `reviewed_pr.seen` が行う。head ブランチがレビューするブランチで、head が同期で取得した先頭か送り直した後の先頭のときだけ PR を採る
+- 止まる理由の文は `reviewed_pr.why_unread` が作る
 - `drive._drive_rounds` が、`why_unread` が理由を返せば `DriveStopped("precondition")` で止める（`drive.py:862-866`）
 
-根本原因は、判定が 1 回だけ読んだ値で決まり、GitHub が push を PR の head に反映するまでの遅れを考えていないことである。2026-12-06 に `git merge-base --is-ancestor df594f249 d1c5b8a48` を実行し、止まったときの古い head が新しいコミットの祖先であることを確かめた（要求仕様書の「エンジニア向けの補足」）。
+根本原因は、判定が 1 回だけ読んだ値で決まり、GitHub が push を PR の head に反映するまでの遅れを考えていないことである。2026-12-06 に `git merge-base --is-ancestor df594f249 d1c5b8a48` を実行した。止まったときの古い head が、新しいコミットの祖先であることを確かめた（要求仕様書の「エンジニア向けの補足」）。
 
 同じ形の判定は、読んだ PR を記録に結ぶ `reviewed_pr.confirmed` にもある。こちらは起動の始めに採った PR（`run.read_pr`）と比べるだけで GitHub を読み直さないため、この設計で読み直した PR を採れば同じ値で働く。
 
 ## 文脈と制約
 
 - 止まったときの理由の文、`ndf cross-review run` の引数、結果の形は変えない（要求仕様書の「影響」）
-- 別のコミット・別のリポジトリ・フォークを指す PR を読んだときに止める目的（#4369 https://github.com/devbasex/ai-plugins/issues/4369 ・#3780 https://github.com/devbasex/ai-plugins/issues/3780 ）は変えない
+- 別のコミット・別のリポジトリ・フォークを指す PR を読んだときに止める目的は変えない（#4369 https://github.com/devbasex/ai-plugins/issues/4369 ・#3780 https://github.com/devbasex/ai-plugins/issues/3780 ）
 - 読み直しを続ける合計の長さは 2 分を超えない（要求仕様書の前提 1）
-- 時間・回数・間隔の値は上限の設定（`plugins/ndf/contracts/limits/<方針の名前>.json`）だけが持ち、コードは方針の名前で引く（`plugins/ndf/src/ndf/contracts/limits.py`）
+- 時間・回数・間隔の値は、上限の設定（`plugins/ndf/contracts/limits/<方針の名前>.json`）だけが持つ。コードは方針の名前で引く（`plugins/ndf/src/ndf/contracts/limits.py`）
 - テストは GitHub の応答と待ちを差し替え、実際には待たない（要求仕様書の「検証手段」）
 
 ## 解き方の全体像
@@ -51,9 +52,9 @@ graph TD
     G --> B
 ```
 
-- 遅れだけを待つ形にするのは、古い head が手元の先頭の祖先であることが「同じブランチの更新がまだ反映されていない」ことの証拠になり、待てば一致すると言えるためである
-- 祖先でない head は待っても一致しない見込みが無いので、待たずに止める。これで別の差分を読んだ結果を記録しない目的を守る
-- 一致したときは 1 回目で抜けるので、これまでのレビューに待ちは入らない
+- この設計で遅れだけを待つ形にするのは、古い head が手元の先頭の祖先であることが「同じブランチの更新がまだ反映されていない」ことの証拠になり、待てば一致すると言えるためである
+- この設計でも、祖先でない head は待っても一致する見込みが無いので、待たずに止める。これで別の差分を読んだ結果を記録しない目的を守る
+- この設計でも、1 回目で一致した起動は読み直しを抜けるので、待たずにレビューを始める
 
 ## ドメインモデル
 
@@ -120,7 +121,7 @@ graph TD
 ### 決定 4: 待ちの繰り返しを自前で書かないため、既に依存しているライブラリ tenacity で読み直しを回す
 
 - 質問: 読み直しの繰り返しと待ちを何で書くか
-- 選んだ案: tenacity の `Retrying`（結果で再試行を決める条件・回数の上限・一定の間隔）で回し、待ちの関数を差し替えられるようにする。tenacity は NDF の依存に既にあり（`plugins/ndf/pyproject.toml` の `tenacity==9.2.1`）、承認の排他の待ち（`progress/store.py` の `approval_lock_after_answer`）が同じ形で使っている
+- 選んだ案: tenacity の `Retrying`（結果で再試行を決める条件・回数の上限・一定の間隔）で回し、待ちの関数を差し替えられるようにする。tenacity は NDF の依存に既にある（`plugins/ndf/pyproject.toml` の `tenacity==9.2.1`）。承認の排他の待ち（`progress/store.py` の `approval_lock_after_answer`）が同じ形で使っている
 - 理由: 回数・間隔・再試行の条件を宣言で書け、テストは待ちの関数を差し替えるだけで実際に待たない
 - 採らなかった案: `for` の繰り返しと `sleep` を自前で書く（`release/tagging.py` の `_await_bump_pull` の形。動くが、同じ役割の書き方がリポジトリに 2 通り残る）
 - 代償: 結果で再試行を決める書き方（`retry_if_result`）を読む人に tenacity の知識を求める
