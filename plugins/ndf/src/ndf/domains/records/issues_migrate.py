@@ -441,7 +441,7 @@ def _move_checked_out_branch(git: Git, record: MigrateRecord, new: str, old: str
 
     `HEAD` を通すので、動くのはこの worktree が今チェックアウトしているブランチで、インデックスと worktree を合わせる先と同じである。
     記録の ref と別の ref をチェックアウトしていれば `MigrateError`（同じコミットを指す別のブランチへ切り替えたときも、元のブランチを動かさない）。
-    照合と更新は別の git の起動である。`update-ref --stdin` の 1 つのトランザクションに `symref-verify HEAD` と参照先の `update` を
+    ref を確かめる処理と動かす処理は、別々に git を起動する。`update-ref --stdin` の 1 つのトランザクションに `symref-verify HEAD` と参照先の `update` を
     入れると、Git は HEAD への二重の更新として拒む（Git 2.53 で確かめた）ため、同じトランザクションにはできない。
     """
     head, ref = _head_and_ref(git)
@@ -522,15 +522,24 @@ def _move_back_one(issues: worker_paths.WorkDir, folder: Optional[worker_paths.W
     return True
 
 
+def _stuck_sources(root: Path, record: MigrateRecord) -> set[str]:
+    """戻すときに旧いパスと新しいパスの両方にファイルがあって戻せない組の旧いパス。何も変えない。
+
+    worktreeで移す前に戻す（i ノードの記録が無い）なら `issues/` を開かない。"""
+    if not record.inodes:
+        return set()
+    stuck: set[str] = set()
+    with _issues_dir(root) as issues:
+        for name, group in _by_folder([m for m in record.moves if m.source in record.inodes]).items():
+            with contextlib.ExitStack() as stack:  # 確かめたディレクトリから閉じる
+                folder = _open_issue_dir(issues, stack, name, create=False)
+                stuck |= {m.source for m in group if _moved_back_state(issues, folder, m, record.inodes[m.source]) == "stuck"}
+    return stuck
+
+
 def _rollback_preview(root: Path, record: MigrateRecord) -> dict[str, Any]:
     """`rolling_back` の記録での `--dry-run`。移す予定ではなく、戻す組（`noreplace_unsupported`）と戻せない組（`conflict`）を返す。"""
-    stuck: set[str] = set()
-    if record.inodes:  # worktreeで移す前に戻すなら `issues/` を開かない
-        with _issues_dir(root) as issues:
-            for name, group in _by_folder([m for m in record.moves if m.source in record.inodes]).items():
-                with contextlib.ExitStack() as stack:  # 確かめたディレクトリから閉じる
-                    folder = _open_issue_dir(issues, stack, name, create=False)
-                    stuck |= {m.source for m in group if _moved_back_state(issues, folder, m, record.inodes[m.source]) == "stuck"}
+    stuck = _stuck_sources(root, record)
     rows = [
         {"path": m.source, "target": m.target, "reason": "conflict" if m.source in stuck else _NOREPLACE_UNSUPPORTED} for m in record.moves
     ]
