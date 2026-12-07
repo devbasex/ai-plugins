@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shlex
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,11 +36,14 @@ class LoginError(Exception):
         self.kind = kind
 
 
-def keychain_failure(got: Union[keychain.Result, str], name: str, fallback: bool = False, remove: bool = False) -> LoginError:
+def keychain_failure(
+    got: Union[keychain.Result, str], name: str, fallback: bool = False, remove: bool = False, keychain_file: Optional[Path] = None
+) -> LoginError:
     """`security` の失敗を、原因の種類と利用者への文にする（決定 8 の表）。値と標準エラーは文に入れない。
 
     `got` が文字列のときは、対象がアカウント専用のディレクトリでない（`not_account_local`）。`fallback` は、項目が無いときに
-    予備のファイルがあったことを添える。`remove` は削除の失敗で、実行し直す案内を `account remove` にする。"""
+    予備のファイルがあったことを添える。`remove` は削除の失敗で、実行し直す案内を `account remove` にする。
+    `keychain_file` はロックを確かめた Keychain のパスで、`locked` の文でそのパスの解除を案内する（#5331 の決定 4）。"""
     retry = f"ndf relay account {'remove' if remove else 'add'} {name} をやり直す"
     if isinstance(got, str):
         if remove:
@@ -52,7 +56,7 @@ def keychain_failure(got: Union[keychain.Result, str], name: str, fallback: bool
         )
     kind = got.kind
     if kind == "locked":
-        return LoginError("precondition", f"Keychain がロックされている。ロックを解除してから {retry}")
+        return _locked_failure(retry, keychain_file)
     if kind == "denied":
         return LoginError("refused", f"Keychain の利用を許可されなかった。許可してから {retry}")
     if account_files.item_missing(got):
@@ -72,6 +76,21 @@ def keychain_failure(got: Union[keychain.Result, str], name: str, fallback: bool
         )
     code = "不明" if got.code is None else got.code
     return LoginError("precondition", f"security が失敗した（終了コード {code}）。{retry}")
+
+
+def _locked_failure(retry: str, keychain_file: Optional[Path]) -> LoginError:
+    """Keychain のロックの文（#5331 の決定 4）。ロックを確かめた Keychain が分かればそのパスを名指し、分からなければ断定しない。"""
+    if keychain_file is not None:
+        path = shlex.quote(str(keychain_file))
+        return LoginError(
+            "precondition",
+            f"Keychain（{path}）がロックされている（SSH のセッションでは自動で解除されない）。security unlock-keychain {path} で解除してから {retry}",
+        )
+    return LoginError(
+        "precondition",
+        "Keychain がロックされている（SSH のセッションでは自動で解除されない）。資格情報を置く Keychain を"
+        f" security unlock-keychain <Keychain のファイル> で解除してから {retry}（検索の対象の Keychain は security list-keychains で一覧できる）",
+    )
 
 
 def item_exists_failure(name: str) -> LoginError:

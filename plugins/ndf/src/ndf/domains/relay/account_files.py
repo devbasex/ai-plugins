@@ -241,6 +241,22 @@ def prompt_seconds() -> float:
     return limits.seconds(PROMPT_LIMIT)
 
 
+def keychain_locked() -> Optional[Path]:
+    """登録用。既定の Keychain がロックされていればそのパス。引けない・ほかの結果・待ちの秒が尽きたときは None（#5331 の決定 3）。
+
+    2 つの `security`（パスを引く・`show-keychain-info`）の待ちは合わせて `prompt_seconds()` 秒まで。引き直しの間隔は
+    `account_dir.look_up_keychain_path` と同じ設定だが、`account_dir` はこのモジュールを読むので、設定の名前を文字列で書く。"""
+    total = prompt_seconds()
+    deadline = time.monotonic() + total
+    path = keychain.default_keychain_path(total, limits.seconds("relay.keychain-recheck"))
+    if path is None:
+        return None
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return None
+    return path if keychain.keychain_info(path, left).kind == "locked" else None
+
+
 def item_read(target: Target) -> Union[keychain.Result, str]:
     """登録用。対象の項目を読む。拒めば `security` を打たずに `not_account_local`。"""
     return check_target(target) or keychain.read(target.config_dir, target.environ, prompt_seconds())
