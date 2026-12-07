@@ -35,6 +35,7 @@
       "title": "保存先の表の位置の用意が来歴の記録を書く",
       "files": [
         "plugins/ndf/src/ndf/core/places.py",
+        "plugins/ndf/src/ndf/core/durable.py::_align_store",
         "plugins/ndf/tests/core/test_durable_store.py"
       ],
       "lines": 150,

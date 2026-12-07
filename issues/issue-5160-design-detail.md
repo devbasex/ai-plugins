@@ -62,8 +62,8 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | 列 `legacy` | 設定値（真偽、省略できる） | `ndf-files.json` の `columns` | 省略は偽。真の行は、今の NDF が書かず、保存先の用意が古い保存先を見分けるときだけ読む |
-| 列 `match` | 設定値（文字列、省略できる） | `ndf-files.json` の `columns` | 省略できる。`path` が `<…>` を含む `ndf-state` の行は必ず持つ。Python の正規表現で、`re.fullmatch` で照合する |
-| `ndf-state` の行（今の名前） | 設定値 | `ndf-files.json` の `rows` | `format.json`・`ndf-origin.json`・`dbos/…`・`backup/…`・`retired/…`・`progress.sqlite`・`progress.sqlite-wal`・`progress.sqlite-shm`・`progress.sqlite.lock`・`progress.sqlite.<hash>.lock`（`match` は `progress\.sqlite\.[0-9a-f]{16}\.lock`）・`progress.checked`・`progress-work/…`・`loops/<id>/…` |
+| 列 `match` | 設定値（文字列、省略できる） | `ndf-files.json` の `columns` | 省略できる。`ndf-state` の行のうち、直下の名前（`path` の最初の `/` より前。`/` が無ければ `path` 全体）が `<…>` を含む行だけが必ず持つ。Python の正規表現で、直下の名前を `re.fullmatch` で照合する。`loops/<id>/…` のように `<…>` が 2 段目より下にだけある行は、直下の名前（`loops`）を完全一致で照合するので `match` を持たない |
+| `ndf-state` の行（今の名前） | 設定値 | `ndf-files.json` の `rows` | `format.json`・`ndf-origin.json`・`dbos/…`・`backup/…`・`retired/…`・`progress.sqlite`・`progress.sqlite-wal`・`progress.sqlite-shm`・`progress.sqlite.lock`・`progress.sqlite.<hash>.lock`（`match` は `progress\.sqlite\.[0-9a-f]{16}\.lock`）・`.ndf-origin.json.<pid>.<乱数>.tmp`（来歴の記録の書き途中の一時ファイル。`match` は `\.ndf-origin\.json\.[0-9]+\.[0-9A-Za-z_]+\.tmp`）・`progress.checked`・`progress-work/…`・`loops/<id>/…`（直下の名前は `loops`） |
 | `ndf-state` の行（10 系の名前、`legacy` が真） | 設定値 | `ndf-files.json` の `rows` | `sv/…`・`stale/…`（`dbos` は今の行だけを置く） |
 
 上の今の名前は、次の 2 つから集めた候補である。
@@ -82,9 +82,9 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| 表の読み込み（`_ndf_names` を通す） | `ndf-state` の行が読め、`<…>` を含む行はすべて `match` を持つ | — | `<…>` を含み `match` の無い行は照合から外れ、テストが落とす |
+| 表の読み込み（`_ndf_names` を通す） | `ndf-state` の行が読め、直下の名前に `<…>` を含む行はすべて `match` を持つ。`loops/<id>/…` の行は `match` が無くても直下の名前 `loops` で当たる | — | 直下の名前に `<…>` を含み `match` の無い行は照合から外れ、テストが落とす |
 
-`<…>` を含む行の `match` の有無は、`test_durable_store.py` の表の読み込みのテストで確かめる。表の列の型は、今の表の読み込み（`ndf.contracts.facts` の行の検査）が確かめる。
+直下の名前に `<…>` を含む行の `match` の有無は、`test_durable_store.py` の表の読み込みのテストで確かめる。表の列の型は、今の表の読み込み（`ndf.contracts.facts` の行の検査）が確かめる。
 
 ## 来歴の記録（`identity.py`）
 
@@ -97,14 +97,18 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `ORIGIN_FILE` | `identity.py` | 新設 | 定数 `"ndf-origin.json"` | 来歴の記録のファイルの名前 |
-| `write_origin` | `identity.py` | 新設 | `(state_dir: Path, kind: str, at: datetime, source: Optional[Path] = None) -> bool` | 来歴の記録を、既存のパスを開かない作り方で作って書く。書いたら真、既にあれば何もせず偽 |
+| `write_origin` | `identity.py` | 新設 | `(dir_fd: int, kind: str, at: datetime, source: Optional[Path] = None) -> bool` | 記述子のディレクトリに、書き終えた来歴の記録を既存のファイルを上書きしない方法で置く。置いたら真、既にあれば何もせず偽 |
 | `read_origin` | `identity.py` | 新設 | `(dir_fd: int) -> Optional[dict[str, Any]]` | 記述子のディレクトリの来歴の記録を、リンクをたどらずに開き、通常のファイルで決まった形のときだけ中身を返す |
-| `holds_data` | `identity.py` | 変更 | 変えない（`(location: Path) -> bool`） | 書き途中の一時ファイルの名前でも、通常のファイルでなければ（リンクなど）データとみなす |
+| `holds_data` | `identity.py` | 変更 | 変えない（`(location: Path) -> bool`） | `format.json` の一時ファイルに加えて、来歴の記録の一時ファイル（`.ndf-origin.json.` で始まり `.tmp` で終わる）の通常のファイルもデータとみなさない。どちらの名前でも、通常のファイルでなければ（リンクなど）データとみなす |
 
 - `write_origin`
-  - 事前条件: `kind` は `migrated` か `placed`。`migrated` は `source` を渡す
-  - 事後条件: `state_dir/ndf-origin.json` が通常のファイルで、`{"kind": …, "at": <ISO 8601>, "source": <パス>}` の 1 行を持つ。`placed` は `source` を持たない
-  - 副作用: `os.open(…, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)` で作って書く
+  - 事前条件: `kind` は `migrated` か `placed`。`migrated` は `source` を渡す。`dir_fd` は呼び出し元が保存先を `O_DIRECTORY | O_NOFOLLOW` で開いた記述子で、リンクの保存先には書かない
+  - 事後条件: 真を返したときは `ndf-origin.json` が通常のファイルで、`{"kind": …, "at": <ISO 8601>, "source": <パス>}` の 1 行を持つ。`placed` は `source` を持たない。偽を返したときは、既にある `ndf-origin.json` を変えない
+  - 副作用: 次の順に進める。すべて `dir_fd` を基準にした操作で行う
+    1. 一時ファイル `.ndf-origin.json.<pid>.<乱数>.tmp` を `O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW`（`0o600`）で作り、中身をすべて書いて `fsync` する
+    2. `os.link(<一時ファイル>, "ndf-origin.json", src_dir_fd=dir_fd, dst_dir_fd=dir_fd, follow_symlinks=False)` で置く。`ndf-origin.json` が既にあれば（リンクを含む）`FileExistsError` になり、上書きしない
+    3. 置けても置けなくても、自分の一時ファイルを消す
+    4. 置いた後に、同じ形の名前の一時ファイルのうち、名前の pid のプロセスがもう無い（`os.kill(pid, 0)` が `ProcessLookupError`）通常のファイルを消す。前に途中で止まった書き込みの残りである
 - `read_origin` が決まった形とみなすのは、JSON のオブジェクトで、次のどちらかのものだけである
   - `kind` が `placed` のもの
   - `kind` が `migrated` で、`source` が前のバージョンの保存先の形（`<…>/<プラグイン名>/state` で終わる絶対パス）のもの
@@ -115,11 +119,11 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `write_origin` | 既にある | 前の実行が書いた、または同じ名前のリンクやファイルがある | `os.open` の `FileExistsError` | 何もせず偽を返す | 無し | 何度呼んでも同じ |
-| `write_origin` | 書き込みに失敗する | ディスクの不足・権限 | `os.write` の `OSError` | 自分が作ったファイルを消してから呼び出し元へ投げる | 呼び出し元の停止（`legacy_store` は `LegacyError`、`places` は `PlaceError`） | 打ち直せば書き直す |
+| `write_origin` | 既にある | 前の実行が書いた、または同じ名前のリンクやファイルがある | `os.link` の `FileExistsError` | 一時ファイルを消し、何もせず偽を返す | 無し | 何度呼んでも同じ |
+| `write_origin` | 書き込みに失敗する | ディスクの不足・権限 | `os.write`・`fsync`・`os.link` の `OSError` | 自分が作った一時ファイルを消してから呼び出し元へ投げる。`ndf-origin.json` は作られていない | 呼び出し元の停止（`legacy_store` は `LegacyError`、`places` は `PlaceError`） | 打ち直せば書き直す |
 | `read_origin` | 無い・リンク・通常のファイルでない・JSON でない・形が違う | 来歴の記録が無いか、利用者が同じ名前で置いた | `read_origin` | `None` を返す | 無し（保存先の用意が「来歴の記録が無い」として止まる） | — |
 
-書いている途中でプロセスが落ちると、中身の欠けた来歴の記録が残る。読む側は形の違う記録として `None` を返し、保存先の用意は `StoreNotNdf` で止まる。止まる側に倒れるので利用者のファイルは動かない。利用者は停止の内容のパスを確かめ、欠けた記録を消してから打ち直す。設計書の決定に無い扱いで、既にあるパスを開かない作り方（決定 1）を保ったまま一時ファイルを置かないためである。一時ファイルを置くと、その名前も NDF の名前として表に足す必要がある。
+書いている途中でプロセスが落ちても、`ndf-origin.json` は作られない。書き終えた一時ファイルを `os.link` で置くので、`ndf-origin.json` は中身がそろった形でだけ現れる。残るのは一時ファイルだけで、利用者が消す必要は無い。次の `places.prepare` か移し替えが `write_origin` を呼び直して記録を置き、残った一時ファイルを消す。保存先の移し替え（`legacy_store`）の途中で止まった場合も、`places.prepare` の途中で止まった場合も同じである。一時ファイルの名前は NDF の書くファイルの表に載せ（「NDF の書くファイルの表」）、通常のファイルの一時ファイルだけなら空の保存先とみなす（`_judge_store`・`holds_data`）。そのため、一時ファイルだけが残った保存先でも、次の起動は止まらない。
 
 ### 既存の部品の再利用
 
@@ -132,7 +136,7 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `write_origin` | 無いディレクトリの記録を書き、真を返す | 2 回目は偽を返し、中身は 1 回目のまま | 同じ名前のリンクがあれば偽を返し、リンク先は変わらない |
+| `write_origin` | 無いディレクトリの記録を書き、真を返す。一時ファイルは残らない | 2 回目は偽を返し、中身は 1 回目のまま。一時ファイルを書いた後、置く前に止めた形（`os.link` を差し替えて例外を投げる）で `ndf-origin.json` が無く、もう一度呼ぶと置ける。pid の無い一時ファイルは置いた後に消える | 同じ名前のリンクがあれば偽を返し、リンク先は変わらない |
 | `read_origin` | `placed` と `migrated` の記録を返す | `migrated` の `source` が前のバージョンの保存先でなければ `None` | リンク・ディレクトリ・壊れた JSON は `None` |
 | `holds_data` | 通常のファイルの一時ファイルだけなら偽 | — | 一時ファイルの名前のリンクがあれば真 |
 
@@ -151,7 +155,7 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | `_format_is_ndf` | `durable.py` | 新設 | `(dir_fd: int) -> bool` | `format.json` が通常のファイルで、整数の `format` とオブジェクトの `dbos` を持つ JSON のオブジェクトかを返す |
 | `_judge_store` | `durable.py` | 新設 | `(dir_fd: int) -> Optional[str]` | 記述子のディレクトリが NDF の保存先と見分けられれば `None`、見分けられなければ停止理由の文を返す |
 | `_seen_store` | `durable.py` | 新設 | `(root: Path) -> Seen` | 最初の確かめ。`root` と親のロックのファイルの場所を確かめ、見分けられれば番号を覚えて返し、見分けられなければ何も作らずに `StoreNotNdf` を投げる |
-| `_open_seen` | `durable.py` | 新設 | `(seen: Seen) -> int` | 書く直前の確かめ。最初に確かめたのと同じディレクトリを開くか、無ければ確かめた親の下に作って開き、`_judge_store` を通った記述子を返す |
+| `_open_seen` | `durable.py` | 新設 | `(seen: Seen, rejudge: bool = True) -> int` | 書く直前の確かめ。最初に確かめたのと同じディレクトリを開くか、無ければ確かめた親の下に作って開き、`_judge_store` を通った記述子を返す。`rejudge` が偽なら、作るときに名前が既にあれば判定し直さずに `StoreNotNdf` で止まる |
 
 `NameRules` は `_ndf_names` が返す内部の型で、`durable.py` に置く。次の 2 つを持つ。
 
@@ -176,7 +180,7 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | 条件の組み合わせ | 結果 |
 | --- | --- |
 | 直下に `.git` がある（種類によらない） | 停止理由「`.git` がある」 |
-| 直下が空か、通常のファイルの書き途中の一時ファイル（`.format.json.` で始まり `.tmp` で終わる）だけ | 見分けられる（空） |
+| 直下が空か、通常のファイルの書き途中の一時ファイル（`.format.json.` か `.ndf-origin.json.` で始まり `.tmp` で終わる）だけ | 見分けられる（空） |
 | `format.json` が通常のファイルで、`_format_is_ndf` が真 | 見分けられる（形の番号を持つ保存先） |
 | `format.json` があるが、通常のファイルでないか `_format_is_ndf` が偽 | 停止理由「`format.json` が NDF の形でない」 |
 | `format.json` が無く、`identity.read_origin` が `None` | 停止理由「来歴の記録が無い」 |
@@ -194,7 +198,9 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | `root` がディレクトリ | `O_DIRECTORY`・`O_NOFOLLOW` で開いて `_judge_store` を通し、通れば `exists` が真の `Seen` |
 | 親の `state.lock` か `maint.lock` が `durable_locks.lock_place_ok` を通らない | `StoreNotNdf`（理由にそのパスを載せる） |
 
-`_open_seen` の分岐は、設計書の決定 3 の「書く直前の同じディレクトリの確かめ」の表のとおりである。名前が既にあって作れなかったときは `_seen_store` で 1 回だけ判定し直し、判定し直しても作れなければ `StoreNotNdf` で止まる。回数を限らないと、ほかのプロセスが名前を置き続ける場合に止まらなくなる。そのため 1 回に限る。
+`_open_seen` の分岐は、設計書の決定 3 の「書く直前の同じディレクトリの確かめ」の表のとおりである。名前が既にあって作れなかったときは、`rejudge` が真なら `_seen_store` で 1 回だけ判定し直し、判定し直しても作れなければ `StoreNotNdf` で止まる。回数を限らないと、ほかのプロセスが名前を置き続ける場合に止まらなくなる。そのため 1 回に限る。
+
+`_retire_store` が退避の後に新しい保存先を作るときは、`rejudge` を偽にして呼ぶ。退避の後に元のパスへ現れたディレクトリは、空でも NDF が作ったものではないので採用しない。判定し直すと、利用者が同じ名前で用意した空のディレクトリが新しい保存先として書き換えられる。止まるときは、`retired_to` に退避先を持たせる（下の異常系の表）。
 
 ### 内部のデータと定数
 
@@ -241,8 +247,8 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | --- | --- | --- | --- | --- |
 | `prepare_store` | `durable.py` | 変更 | 変えない（`(root: Path, now: datetime \| None = None) -> StoreReady`） | 繰り返しの各回の最初に `_seen_store` を呼び、その `Seen` を下の 3 つへ渡す |
 | `_hold_if_current` | `durable.py` | 変更 | `(root: Path, seen: Seen) -> bool` | 共有のロックの下で、今の形なら `_open_seen` を通してから `_record_dbos` を呼び、どちらも済んでから `_held_stores` へ登録する。失敗したら登録せずにロックを閉じて伝える |
-| `_align_store` | `durable.py` | 変更 | `(root: Path, now: datetime, seen: Seen) -> Path \| None` | 排他の下で、空と読めば `_open_seen` を通してから `_write_format` で書き、古ければ `_retire_store` へ渡す |
-| `_retire_store` | `durable.py` | 変更 | `(root: Path, found: int, now: datetime, seen: Seen) -> Path` | 旧い NDF のロックと退避先を確かめた後、名前を変える直前に `_open_seen` を通す。名前を変えた後は、親の下に新しく作る形の `Seen` で `_open_seen` を通して書く |
+| `_align_store` | `durable.py` | 変更 | `(root: Path, now: datetime, seen: Seen) -> Path \| None` | 排他の下で、空と読めば `_open_seen` を通してから `_write_format` で書く。形の番号が 0 で、`identity.read_origin` が `placed` を返し、`dbos/` が無ければ、退避せずに同じく `_open_seen` を通してから `_write_format` で書く（設計書の決定 1 の表の `placed` の扱い）。ほかの古い保存先（`migrated` の記録を持つもの、`placed` でも `dbos/` を持つものを含む）は `_retire_store` へ渡す |
+| `_retire_store` | `durable.py` | 変更 | `(root: Path, found: int, now: datetime, seen: Seen) -> Path` | 旧い NDF のロックと退避先を確かめた後、名前を変える直前に `_open_seen` を通す。名前を変えた後は、親の下に新しく作る形の `Seen` で `_open_seen(…, rejudge=False)` を通して書く |
 | `_write_format` | `durable.py` | 変更 | `(dir_fd: int) -> None` | 記述子のディレクトリに、既存のパスを開かない作り方で一時ファイルを作って書き、`os.replace(src_dir_fd=…, dst_dir_fd=…)` で `format.json` へ置き換える |
 | `_record_dbos` | `durable.py` | 変更 | `(dir_fd: int) -> None` | 記述子のディレクトリの `format.json` の DBOS の記録が今のものと違えば `_write_format` で書き直す |
 
@@ -260,7 +266,7 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | `_hold_if_current` | `_record_dbos` が失敗する | 書けない | `_write_format` の `OSError` | 登録せずにロックを閉じて伝える | 今と同じ | 同上 |
 | `_align_store` | 書く直前の確かめで止まる | 排他を取った後に中身が変わった | `_open_seen` | 書かずに `StoreNotNdf` を伝える | 結果 JSON（`precondition`） | 親の `state.lock` は残る |
 | `_retire_store` | 名前を変える前の確かめで止まる | 旧い NDF のロックを取る間に中身が変わった | `_open_seen` | 名前を変えずに `StoreNotNdf` を伝える | 同上 | 何も動いていない |
-| `_retire_store` | 名前を変えた後の確かめで止まる | 退避の後の `root` に、ほかのものが置かれた | `_open_seen` | `StoreNotNdf` を、`paths` に渡されたパスと退避先、`retired_to` に退避先を持たせて投げる。メッセージに「`<渡されたパス>` を `<退避先>` へ退避したが、その後の確かめで止まった」と書く（決定 4） | 結果 JSON（`precondition`）。`items` に退避先が載る | 退避した記録は退避先に残る |
+| `_retire_store` | 名前を変えた後の確かめで止まる | 退避の後の `root` に、ほかのもの（空のディレクトリを含む）が置かれた | `_open_seen(…, rejudge=False)` | `StoreNotNdf` を、`paths` に渡されたパスと退避先、`retired_to` に退避先を持たせて投げる。メッセージに「`<渡されたパス>` を `<退避先>` へ退避したが、その後の確かめで止まった」と書く（決定 4） | 結果 JSON（`precondition`）。`items` に退避先が載る | 退避した記録は退避先に残る |
 | `_write_format` | 書けない | ディスクの不足・権限 | `OSError` | 作った一時ファイルを消して伝える | `_retire_store` の中なら今と同じ `StoreConfigBroken` | 打ち直せば書き直す |
 
 ### 並行と排他
@@ -275,9 +281,9 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `prepare_store` | 受け入れ条件 6・7・8（古い番号の退避・空への作成・今の形の利用） | 退避した後の繰り返しの回で、新しい `root` を見分けて使う | 受け入れ条件 1〜4 の停止 |
-| `_hold_if_current` | 今の形なら登録して真 | — | 確かめの直後に `README.md` を足すと、登録されずロックが放されている（設計書のテスト設計の決定 3 の行） |
-| `_align_store` | 空なら書く | — | `_read_format` の直後に `README.md` を足すと書かずに止まる |
-| `_retire_store` | 古い保存先を退避して新しく書く | — | 旧いロックの取得の中で `.git` を足すと名前を変えずに止まる。退避の後だけ止めると `retired_to` が載る |
+| `_hold_if_current` | 今の形なら登録して真 | 今の形の `format.json` が残っていれば、確かめの後に `README.md` だけを足しても止まらない（`_judge_store` は妥当な `format.json` で見分けるため） | 確かめの直後に `README.md` を足し、`format.json` を `dbos` のキーの無い形へ書き換えると、登録されずロックが放されている（設計書のテスト設計の決定 3 の行） |
+| `_align_store` | 空なら書く。`placed` の来歴の記録と `loops/<名前>/record.jsonl` だけを持つ保存先は、退避されずに `format.json` が書かれ、`loops/` が元の場所に残る | `placed` の記録と `dbos/` を持つ保存先は退避される。`migrated` の記録を持つ保存先は今と同じく退避される | `_read_format` の直後に `README.md` を足すと書かずに止まる |
+| `_retire_store` | 古い保存先を退避して新しく書く | — | 旧いロックの取得の中で `.git` を足すと名前を変えずに止まる。退避の後だけ止めると `retired_to` が載る。名前を変えた直後に元のパスへ空のディレクトリを置くと、そのディレクトリに書かずに止まり、`retired_to` が載る |
 | `_write_format` | 書いた `format.json` が今の形 | — | `.format.json.<今の pid>.tmp` のリンクがあっても、リンク先は変わらない |
 
 ## ロックのファイル（`durable_locks.py`）
@@ -291,11 +297,11 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `StoreNotNdf` | `durable_locks.py` | 新設 | `StoreNotNdf(message: str, paths: tuple[Path, ...] = (), retired_to: Optional[Path] = None)`。`kind = "precondition"`、`reason = "not_ndf_store"` | 保存先と見分けられないディレクトリで止まったことを表し、退避の後に止まったときは退避先を持つ |
-| `open_lock_file` | `durable_locks.py` | 変更 | 変えない（`(path: Path) -> IO[str]`） | `os.open(path, O_WRONLY \| O_APPEND \| O_CREAT \| O_NOFOLLOW)` で開き、リンクをたどらない。`O_TRUNC` は付けない |
+| `open_lock_file` | `durable_locks.py` | 変更 | 変えない（`(path: Path) -> IO[str]`） | `os.open(path, O_RDWR \| O_CREAT \| O_NOFOLLOW)` で開き、読み書きできる記述子を返す。リンクをたどらない。`O_TRUNC` と `O_APPEND` は付けない |
 | `owner_text_ok` | `durable_locks.py` | 新設 | `(text: str) -> bool` | 中身が空か、`write_owner` が書く `host`・`pid`・`at` を持つ JSON のオブジェクトの 1 行かを返す |
 | `lock_place_ok` | `durable_locks.py` | 新設 | `(path: Path) -> bool` | パスが無いか、リンクでない通常のファイルで中身が `owner_text_ok` を通るかを返す |
-| `_held_file_ok` | `durable_locks.py` | 新設 | `(handle: IO[str], path: Path) -> bool` | 排他を取った記述子が、今のパスと同じ inode で、リンク数 1 の通常のファイルで、中身が `owner_text_ok` を通るかを返す（設計書の決定 3 の 3 つ） |
-| `write_owner` | `durable_locks.py` | 変更 | `(handle: IO[str], path: Path) -> None` | `_held_file_ok` が偽なら書かずに `StoreNotNdf` を投げ、真なら今と同じくオーナーの記録で置き換える |
+| `_held_file_ok` | `durable_locks.py` | 新設 | `(handle: IO[str], path: Path) -> bool` | 排他を取った記述子が、今のパスと同じ inode で、リンク数 1 の通常のファイルで、同じ記述子の先頭から読んだ中身が `owner_text_ok` を通るかを返す（設計書の決定 3 の 3 つ） |
+| `write_owner` | `durable_locks.py` | 変更 | `(handle: IO[str], path: Path) -> None` | `_held_file_ok` が偽なら書かずに `StoreNotNdf` を投げる。真なら、同じ記述子で先頭へ戻り（`seek(0)`）、空にして（`truncate(0)`）オーナーの記録を書く |
 
 `lock` と `store_lock` は `write_owner` へパスを渡すだけで、シグネチャと責務は変えない。
 
@@ -326,7 +332,7 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | `StoreNotNdf` | `stopped` の結果の `kind` が `precondition`、`items` の `reason` が `not_ndf_store` | `retired_to` を渡したとき `paths` に退避先がある | — |
 | `owner_text_ok` | 空と `write_owner` の 1 行で真 | 末尾の改行の有無で変わらない | 利用者の文で偽 |
 | `lock_place_ok` | 無いパスと、NDF のロックのファイルで真 | — | リンク・ディレクトリ・利用者の中身で偽 |
-| `write_owner` | NDF のロックのファイルなら書く | — | 確かめの後に利用者のファイルへ差し替えるか、ハードリンクにすると、書かずに止まる（設計書のテスト設計の決定 3 の行） |
+| `write_owner` | NDF のロックのファイルなら書く。`open_lock_file` で開いた記述子で、既存の空のファイルと、オーナーの記録を持つファイルのどちらも、排他を取った後に読んで確かめてから書ける | — | 確かめの後に利用者のファイルへ差し替えるか、ハードリンクにすると、書かずに止まる（設計書のテスト設計の決定 3 の行） |
 
 ## 前のバージョンの記録の移し替え（`legacy_store.py`）
 
@@ -338,18 +344,19 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `moved_to` | `legacy_store.py` | 新設 | `(legacy: Path) -> Optional[Path]` | 旧位置の目印が通常のファイルで読め、`format` が `MOVED_FORMAT` なら、`MOVED_KEY` の移し先のパスを返す。そうでなければ `None` |
-| `_migrate_target` | `legacy_store.py` | 変更 | 変えない | `state` では、`_settle` の後、`_drop_source` の前に `identity.write_origin(target, "migrated", now, source=legacy / STATE)` を呼ぶ |
-| `_difference` | `legacy_store.py` | 変更 | 変えない | `name` が `state` のときは、比べから来歴の記録（`ndf-origin.json`）を外す |
+| `moved_to` | `legacy_store.py` | 新設 | `(legacy: Path) -> Optional[Path]` | `legacy` は今の `moved` と同じく前のバージョンのディレクトリ（`<git の共通ディレクトリ>/ndf`。`places._legacy_dir(cwd)` の値）を受ける。目印 `legacy / STATE / FORMAT_FILE`（`<…>/ndf/state/format.json`）が通常のファイルで読め、`format` が `MOVED_FORMAT` なら、`MOVED_KEY` の移し先のパスを返す。そうでなければ `None` |
+| `_migrate_target` | `legacy_store.py` | 変更 | 変えない | `state` では、`_settle` の後、`_drop_source` の前に、移し先を `O_DIRECTORY \| O_NOFOLLOW` で開いた記述子で `identity.write_origin(<記述子>, "migrated", now, source=legacy / STATE)` を呼ぶ。移し元の `state` の直下に `ndf-origin.json` か来歴の記録の一時ファイルの名前があるときは、来歴の記録を書かず、移し元を残して `LegacyError` で止まる |
+| `_difference` | `legacy_store.py` | 変更 | 変えない | `name` が `state` のときだけ、移し先の側の `ndf-origin.json` を比べから外す。外すのは、移し元に同じ名前が無く、移し先の記録が `read_origin` で妥当な `migrated` で、その `source` が今回の移し元（`legacy / STATE`）と同じときに限る。移し先の側の来歴の記録の一時ファイル（通常のファイル）も、移し元に同じ名前が無いときに限って外す。移し元の側の同じ名前のファイルは外さず、今と同じく比べる |
 
 - `moved_to`
-  - 副作用: 目印をリンクをたどらずに開いて読む
+  - 副作用: 目印 `legacy / STATE / FORMAT_FILE` をリンクをたどらずに開いて読む。パスの組み立ては今の `moved` と `_write_marker` と同じにする
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_migrate_target` | 来歴の記録を書けない | ディスクの不足・権限 | `write_origin` の `OSError` | 今の `_as_legacy_error` で `LegacyError` にする | 今の移し替えの停止と同じ（`precondition`） | 移し元は残るので、打ち直せば移し直す |
+| `_migrate_target` | 移し元に `ndf-origin.json` か来歴の記録の一時ファイルの名前がある | 利用者が同じ名前のファイルを置いた | `_settle` の後、`write_origin` の前 | 来歴の記録を書かず、移し元を消さずに `LegacyError` で止まる。理由に「移し元 `<パス>` に NDF の来歴の記録と同じ名前のファイルがあり、移し先に来歴を書けない。そのファイルを移してから打ち直す」と書く | `precondition` | 移し元は残る。ファイルを移して打ち直せば移し直す |
 | `moved_to` | 目印が無い・リンク・読めない | 移していない、または壊れた目印 | `moved_to` | `None` を返す | 無し | — |
 
 ### 単体テストの観点
@@ -357,7 +364,7 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_migrate_target` | 移した先に `migrated` の来歴の記録がある（設計書のテスト設計の 5・I3 の通常の移行の行） | 来歴の記録を書いた後、移し元を消す前に止めた形からやり直すと通る | — |
-| `_difference` | 来歴の記録だけが違えば同じとみなす | — | 来歴の記録のほかの差は今と同じく違いとして返す |
+| `_difference` | 移し先にだけある、今回の移し元を指す `migrated` の来歴の記録は同じとみなす | 移し先の来歴の記録が別の移し元を指すか形が違えば、違いとして返す | 移し元にある同じ名前のファイルは比べの対象に残り、移し先に同じ中身が無ければ違いとして返す。`_migrate_target` は移し元を消さずに止まる。来歴の記録のほかの差は今と同じく違いとして返す |
 | `moved_to` | 今の `_write_marker` が書いた目印から移し先を返す | — | リンクの目印・壊れた JSON で `None` |
 
 ## 保存先の表の位置の用意（`places.py`）
@@ -371,8 +378,8 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `prepare` | `places.py` | 変更 | 変えない | 行が `ndf-state` なら、フォルダを用意した後に `_mark_state` を呼ぶ。作る前にフォルダが無かったかを渡す |
-| `_mark_state` | `places.py` | 新設 | `(path: Path, cwd: Path, created: bool) -> None` | 下の分岐の表に当たれば `identity.write_origin` を呼ぶ |
-| `_only_loop_records` | `places.py` | 新設 | `(path: Path) -> bool` | 直下が `loops/` だけで、その下がディレクトリだけで、各ディレクトリの中が `record.jsonl` だけで、各行が `version`・`at`・`kind` を持つ JSON のオブジェクトかを返す。どれもリンクをたどらずに見る |
+| `_mark_state` | `places.py` | 新設 | `(path: Path, cwd: Path, created: bool) -> None` | 最初に `path` を `O_DIRECTORY \| O_NOFOLLOW` で開き、リンクなら何も書かずに戻る（続く保存先の用意がリンクを拒む）。開けたら、その記述子を基準に下の分岐の表を当てはめ、当たれば同じ記述子で `identity.write_origin` を呼ぶ |
+| `_only_loop_records` | `places.py` | 新設 | `(dir_fd: int) -> bool` | 直下が `loops/` だけで、その下がディレクトリだけで、各ディレクトリの中が `record.jsonl` だけで、各行が `version`・`at`・`kind` を持つ JSON のオブジェクトかを返す。どれもリンクをたどらずに見る |
 
 ### 分岐の条件と結果
 
@@ -381,12 +388,14 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | 条件の組み合わせ | 結果 |
 | --- | --- |
 | `format.json` か来歴の記録がある（種類によらない） | 書かない |
-| `legacy_store.moved_to(<前のバージョンの保存先>)` が `path.resolve()` と同じ | `migrated` の記録を、移し元を前のバージョンの保存先にして書く |
+| `legacy_store.moved_to(_legacy_dir(cwd))` が `path.resolve()` と同じ | `migrated` の記録を、移し元を `_legacy_dir(cwd) / "state"` にして書く |
 | `created` が真か、`path` が空 | `placed` の記録を書く |
 | `dbos/` が無く、`_only_loop_records(path)` が真 | `placed` の記録を書く |
 | 上のどれにも当たらない（`backup/` だけ、`dbos/` だけなど） | 書かない |
 
-前のバージョンの保存先は、今の `_legacy_dir(cwd)` の下の `state` である。目印の引き継ぎは `placed` より先に置く。10 系の名前を持つ保存先に `placed` を付けると、`dbos/` を持つ古い保存先が退避されずに今の形として使われうるためである（設計書の決定 1 の表の `placed` の扱い）。
+`moved_to` へ渡すのは、旧位置の今の `_legacy_dir(cwd)`（`<git の共通ディレクトリ>/ndf`）である。目印はその下の `state/format.json` にある。`state` まで含めたパスを渡すと `<…>/ndf/state/state/format.json` を読み、目印を見つけられない。来歴の記録の移し元には、前のバージョンの保存先 `_legacy_dir(cwd) / "state"` を書く（`read_origin` が `<…>/<プラグイン名>/state` の形を求めるため）。目印の引き継ぎは `placed` より先に置く。10 系の名前を持つ保存先に `placed` を付けると、`dbos/` を持つ古い保存先が退避されずに今の形として使われうるためである（設計書の決定 1 の表の `placed` の扱い）。
+
+`_mark_state` は、来歴の記録を書く前に `ndf-state` そのものをリンクをたどらずに開く。今の `_make` は、既にあるリンクの参照先がディレクトリなら通す。`write_origin` の `O_NOFOLLOW` は末尾のファイル名にしか効かないので、記述子を基準にしないとリンク先へ来歴の記録を書いてしまう。
 
 - 繰り返しの終わる条件: `_only_loop_records` は、条件に合わない項目を 1 つ見つけた時点で偽を返す
 - 計算量の注意: `record.jsonl` の全行を読む。この判定は、来歴の記録も `format.json` も無いフォルダでだけ走るので、1 つのチェックアウトで記録が付くまでの最初の数回に限られる
@@ -409,5 +418,5 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_mark_state` | 作った直後と空で `placed`、目印が今のフォルダを指せば `migrated` | `loops/<名前>/record.jsonl` だけで `placed` | `backup/` だけ・`dbos/` だけ・目印が別の場所を指す、で書かない（設計書のテスト設計の決定 1・I1 と 5・I3 の行） |
+| `_mark_state` | 作った直後と空で `placed`、`_legacy_dir(cwd)` の下の `state/format.json` の目印が今のフォルダを指せば `migrated` | `loops/<名前>/record.jsonl` だけで `placed` | `backup/` だけ・`dbos/` だけ・目印が別の場所を指す、で書かない（設計書のテスト設計の決定 1・I1 と 5・I3 の行）。`ndf-state` を空のディレクトリへのシンボリックリンクにして `ndf progress` の保存先の用意の経路（`progress/command.py` の `prepare_checkout_store`）を呼ぶと、保存先の用意が止まり、リンク先に `ndf-origin.json` が作られない |
 | `_only_loop_records` | ループの記録だけで真 | 空の `loops/` で真 | `loops/` の隣に別の名前、`record.jsonl` の隣に別のファイル、壊れた行、リンクで偽 |
