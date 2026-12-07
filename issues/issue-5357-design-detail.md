@@ -1,6 +1,6 @@
 # 設計の工程: 危険と失敗の形を設計で洗い出し、実装中の設計の抜けを設計へ戻す仕組みの詳細設計（#5357）
 
-元の設計書は [issue-5357-design.md](./issue-5357-design.md)（以下「設計書」）である。この文書の「決定 N」「不変条件 IN」は設計書の決定と不変条件を、「受け入れ条件 N」は要求仕様の受け入れ条件を、「#5304」は先に実装される変更の詳細設計（[issue-5304-design-detail.md](./issue-5304-design-detail.md)）を指す。#5304 の関数は、その詳細設計の名前で書く。
+元の設計書は [issue-5357-design.md](./issue-5357-design.md)（以下「設計書」）である。この文書の「決定 N」「不変条件 IN」は設計書の決定と不変条件を、「受け入れ条件 N」は要求仕様の受け入れ条件を、「#5304」は先に実装される変更の詳細設計（[issue-5304-design-detail.md](./issue-5304-design-detail.md)）を指す。#5304 の関数は、その詳細設計の名前で書く。「時点 A〜D」は、設計書の「処理の流れ」の 2 つの表の時点を指す。
 
 ## モジュールマップ
 
@@ -240,10 +240,10 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- |
 | `design_line` | `domains/crossreview/criteria_decide.py` | 新設 | `design_line(key: str) -> str` | 表の `design_pr` の 1 項目を返す |
 | `criteria_lines` | 同上 | 変更 | `criteria_lines(focus, mvv=None, design_pr: bool = False) -> list[str]` | `design_pr` なら基準 7 を番号の順に入れる |
-| `reviewer_block` | 同上 | 変更 | `reviewer_block(focus, mvv=None, design_pr: bool = False) -> list[str]` | 基準の一覧の前に確かめる順、書かないものの行の後に境界の時点の注記 |
+| `reviewer_block` | 同上 | 変更 | `reviewer_block(focus, mvv=None, design_pr: bool = False) -> list[str]` | 基準の一覧の前に確かめる順（`reviewer_order`）を、書かないものの行の後に境界の時点の注記（`not_written_note`）を入れる |
 | `fixer_block` | 同上 | 変更 | `fixer_block(focus, mvv=None, design_pr: bool = False) -> list[str]` | 直す順の 1 文と注記 |
 
-表のキー `design_pr` は `number`（`7`）・`criterion`・`not_written_note`・`reviewer_order`・`fixer_order`・`verify_result` を持つ。判定役の指示は書かないものの行を持たない。そのため、`verify._prepare` が基準の行の末尾へ `verify_result` と `not_written_note` を 1 回ずつ足す。`verify_decide.instruction` は変えない。
+表のキー `design_pr` は `number`（`7`）・`criterion`・`not_written_note`・`reviewer_order`・`fixer_order`・`verify_result` を持つ。今の判定役の指示は、書かないものの行を持たない。そのため、この設計では `verify._prepare` が基準の行の末尾へ `verify_result` と `not_written_note` を 1 回ずつ足す。`verify_decide.instruction` は変えない。
 
 ### 異常系の処理
 
@@ -284,8 +284,8 @@ plugins/ndf/src/ndf/
 - `counted_record`・`judge`
   - 事前条件: `rows` は判定役の確認を終えたジャーナルの行。「新しく出た」は行の `round` が `round_no` と一致すること（持ち越しは前の番号を持つ）。
   - 事後条件: 同じ入力には同じ結果。`judge` は状態を持たず、保護だけで達した回数は並びを頭から読み直して数える。
-- `origins` は、MVV の記録の行の出所と、#5304 の取り込みが指摘の行へ書く `origin` を合わせて呼び出し側が作る。同じ事実の 2 つの書き先で、時点 B で記録の行がまだ書かれていなくても (2) を数え落とさないためである。
-- `StopFinding` は設計書の `findings[]` の欄を持つ型である。`resolved` は「終わり方が直した、判定役が下げていない、理由が `protect`」で決める。
+- `origins` は、MVV の記録の行の出所と、#5304 の取り込みが指摘の行へ書く `origin` を合わせて呼び出し側が作る。同じ事実の 2 つの書き先で、時点 B で記録の行がまだ書かれていなくても、設計書の決定 6 の (2) を数え落とさないためである。
+- `StopFinding` は設計書の `findings[]` の欄を持つ型である。`resolved` は、終わり方が直した・判定役が下げていない・理由が `protect` の 3 つがすべて成り立つときに真にする。
 
 ### 分岐の条件と結果
 
@@ -297,7 +297,9 @@ plugins/ndf/src/ndf/
 | `reason_of` | 実在する C・P の番号がある | `redline`（同上） |
 | `reason_of` | 保護の種類だけで critical・major | `protect` |
 | `judge` | `accepted_through` 以下の番号 | 読まない |
-| `judge` | 空でない記録が `limit` 個続き、設計書の決定 6 の (1)・(2) を含む／`redline` を含む／保護だけで 2 回目 | `design_gap`／`redline`／`second` |
+| `judge` | 空でない記録が `limit` 個続き、設計書の決定 6 の (1)・(2) を含む | `design_gap` |
+| `judge` | 空でない記録が `limit` 個続き、`redline` を含む | `redline` |
+| `judge` | 空でない記録が `limit` 個続き、保護だけで達したのが 2 回目 | `second` |
 | `judge` | 保護だけで 1 回目 | 続いた数を 0 に戻して読み進める |
 | `judge` | 空の記録 | 続いた数を 0 に戻す |
 | `uncovered` | `listed` が `None` | `design_unavailable` |
@@ -472,7 +474,7 @@ plugins/ndf/src/ndf/
 | `verify` | `pr`: 課題の設計書を変えていない | `invalid` |
 | `verify` | `pr`: 対象の `hold_uid` が無い・印に無い・回答に無い。対象は、`safety` が真で `resolved` が偽の指摘と、`boundary` で `safety` が真のパスがあるときの停止である | `invalid` |
 | `verify` | `pr`・`boundary`: `uncovered_now` が空でない | `invalid` |
-| `verify` | `filed`: 停止が `design_gap` でない、`safety` の指摘がある、番号が無い Issue、ラベル `design-gap` が無い、印の無い `finding_key` がある | `invalid` |
+| `verify` | `filed`: 停止が `design_gap` でない、`safety` の指摘がある、渡した番号の Issue が無い、ラベル `design-gap` が無い、印の無い `finding_key` がある | `invalid` |
 
 `finding_key` は #5304 の印の形の全体で一致させる。素の部分一致では `r1-1` が `r1-10` に当たるためである。
 
