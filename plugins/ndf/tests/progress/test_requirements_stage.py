@@ -804,7 +804,7 @@ def test_a_document_put_back_by_a_failed_rewrite_elsewhere_is_moved_again_to_the
         m.setattr(requirements_stage.worker_paths, "create_file", _refused)
         code, out = _move(capsys, last_result, tid, other)
     assert code != 0 and (repo / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists(), out
-    # 置き換えの途中で作れなくても、移送先のコミット済みの版は元の名前に戻り、退けた名前を残さない（PR 5371 の r12-1）
+    # 置き換えの途中で作れなくても、移送先のコミット済みのファイルは元の名前に戻り、退けた名前を残さない（PR 5371 の r12-1）
     assert [p.name for p in (other / MOVED).parent.iterdir()] == ([Path(MOVED).name] if tracked else [])
     assert (other / MOVED).read_bytes() == OLD if tracked else not (other / MOVED).exists()
     code, out = _move(capsys, last_result, tid, wt)

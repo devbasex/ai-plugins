@@ -127,7 +127,7 @@ def test_a_failed_rename_check_still_reports_the_stashed_file(tmp_path, monkeypa
 
 
 def test_an_empty_directory_that_only_looks_like_a_probe_is_kept(tmp_path, monkeypatch):
-    """名前の形が試験と同じでも、この退避先で NDF の試験が作った印を持たない空のディレクトリは片付けない（PR 5371 の r12-2）。"""
+    """名前の形が試験と同じでも、この退避先で NDF の試験が作ったマーカーを持たない空のディレクトリは片付けない（PR 5371 の r12-2）。"""
     target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
     stash = _direct_stash(target)
     stash.mkdir(mode=0o700)
@@ -156,7 +156,7 @@ def test_a_written_move_with_a_matching_stash_finishes_without_an_atomic_rename(
 
 
 def test_a_committed_file_in_the_worktree_is_replaced_without_leaving_the_set_aside_copy(tmp_path, monkeypatch):
-    """移送先の同じパスのコミット済みの版は、退けてから新しい本文を所有者だけの権限で置き、退けた版を残さない（PR 5371 の r12-1）。"""
+    """移送先の同じパスのコミット済みのファイルは、退けてから新しい本文を所有者だけの権限で置き、退けたファイルを残さない（PR 5371 の r12-1）。"""
     target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
     (target.worktree / MOVED).parent.mkdir(parents=True)
     (target.worktree / MOVED).write_bytes(OLD)

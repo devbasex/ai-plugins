@@ -156,7 +156,7 @@ def rename_without_overwrite(src: worker_paths.WorkDir, name: str, dst: worker_p
     raise OSError(code, os.strerror(code), new_name)
 
 
-PROBE = ".ndf-probe-"  # 上書きしない名前の変更を試す空のディレクトリの名前の頭（後ろに乱数と作成元の印。退避先の中だけに作る）
+PROBE = ".ndf-probe-"  # 上書きしない名前の変更を試す空のディレクトリの名前の頭（後ろに乱数と作成元のマーカー。退避先の中だけに作る）
 RENAMED = ".renamed"  # 試験で名前を変えた後の接尾辞
 _PROBE_LEFT = re.compile(rf"{re.escape(PROBE)}([0-9a-f]{{32}})-[0-9a-f]{{32}}(?:{re.escape(RENAMED)})?")  # 前の回の試験が残しうる名前の形
 NO_RENAME = "この環境では上書きしない名前の変更を使えないので、移さない"
@@ -182,10 +182,10 @@ def rename_works(place: Names) -> bool:
 
 
 def probe_name(stash: os.stat_result, nonce: str) -> str:
-    """退避先 `stash`（`fstat` の結果）の中に作る試験用のディレクトリの名前。乱数 `nonce`（32 桁の 16 進）と作成元の印を持つ。
+    """退避先 `stash`（`fstat` の結果）の中に作る試験用のディレクトリの名前。乱数 `nonce`（32 桁の 16 進）と作成元のマーカーを持つ。
 
-    印は、NDF の試験であることを示す固定の文字列と、退避先のデバイスと inode と、乱数から導いた SHA-256 の先頭 32 桁である。
-    同じ退避先で NDF の試験が作った名前だけが印と合うので、名前の形が一致するだけの利用者のディレクトリを試験の残りと取り違えない
+    マーカーは、NDF の試験であることを示す固定の文字列と、退避先のデバイスと inode と、乱数から導いた SHA-256 の先頭 32 桁である。
+    同じ退避先で NDF の試験が作った名前だけがマーカーと合うので、名前の形が一致するだけの利用者のディレクトリを試験の残りと取り違えない
     （PR 5371 の r12-2）。"""
     mark = hashlib.sha256(f"ndf-rename-probe\0{stash.st_dev}\0{stash.st_ino}\0{nonce}".encode()).hexdigest()[:32]
     return f"{PROBE}{nonce}-{mark}"
@@ -202,7 +202,7 @@ def _probe_rename(stash: worker_paths.WorkDir) -> bool:
 
     試すのは、この呼び出しが作った空のディレクトリだけで、片付けもその名前を `rmdir` で外すだけにする（退避先にある利用者の
     ファイルを、名前が一致しても消さない。r10-1）。試す前に、前の回が試験の途中で強制終了して残した空のディレクトリを片付ける
-    （r11-2）。片付けるのは、名前の印からこの退避先で NDF の試験が作ったと確かめられたものだけで、名前の形が一致するだけの
+    （r11-2）。片付けるのは、名前のマーカーからこの退避先で NDF の試験が作ったと確かめられたものだけで、名前の形が一致するだけの
     ディレクトリは残す（r12-2）。`rmdir` は空のディレクトリしか外さないので、中身のあるディレクトリも残る。
     片付けに失敗しても試験の結果は変えない（次の回がまた片付ける）。"""
     here = os.fstat(stash.fd)

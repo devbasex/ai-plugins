@@ -461,10 +461,10 @@ def _write_worktree(place: _Place, data: bytes) -> None:
     親は worktree の根の記述子からリンクをたどらずに開く。開いたら、既存のファイルを読む前に 1 回、親から根までをほかの利用者が
     差し替えられないことを確かめ（`check_unshared`。外れれば書かずに戻して止まる）、書き込みにも同じ記述子を使う。
     既存のファイルは種類とオーナーを開く前に確かめる。
-    新しい本文は所有者だけが読める権限で書き、置き換える旧版のアクセス権を引き継がない（移送元より読める人を広げない）。
+    新しい本文は所有者だけが読める権限で書き、置き換える旧ファイルのアクセス権を引き継がない（移送元より読める人を広げない）。
 
     同じパスが空いていれば排他的に作る（確かめた後に利用者が作ったファイルを上書きしない）。既存のファイルは `_replace_checked` で、
-    検査した版を退けてから置き換える（PR 5371 の r12-1）。"""
+    検査したファイルを退けてから置き換える（PR 5371 の r12-1）。"""
     with _worktree_dir(place.target.worktree, place.where, create=True) as wd:
         assert wd is not None
         worker_paths.check_unshared(wd)
@@ -478,12 +478,12 @@ def _write_worktree(place: _Place, data: bytes) -> None:
 
 
 def _replace_checked(place: _Place, wd: worker_paths.WorkDir, current: bytes, data: bytes) -> None:
-    """移送先の既存のファイル（読んだ内容 `current`）を、未コミットの変更が無いと確かめた版に限って `data` へ置き換える。
+    """移送先の既存のファイル（読んだ内容 `current`）を、未コミットの変更が無いと確かめたファイルに限って `data` へ置き換える。
 
-    状態はこのパスを置き換える直前に Git へ問い直す（`MoveTarget.changed`）。次に、既存のファイルを同じディレクトリの退避用の名前へ
-    上書きしない名前の変更で退け、退けた版が確かめた `current` と同じことを確かめてから、空いた名前へ新しい本文を排他的に作る。
-    確かめた後に利用者が保存していれば、退けた版を元の名前へ戻して止まり、元の名前も埋まっていれば退けた場所を知らせる。
-    新しい本文を置いた後か、置く前に名前が埋まったときだけ、退けた版（コミット済みと同じ内容）を消す。"""
+    状態はこのパスを置き換える直前に Git で確かめ直す（`MoveTarget.changed`）。次に、既存のファイルを同じディレクトリの退避用の名前へ
+    上書きしない名前の変更で退け、退けたファイルが確かめた `current` と同じことを確かめてから、空いた名前へ新しい本文を排他的に作る。
+    確かめた後に利用者が保存していれば、退けたファイルを元の名前へ戻して止まり、元の名前も埋まっていれば退けた場所を知らせる。
+    新しい本文を置いた後か、置く前に名前が埋まったときだけ、退けたファイル（コミット済みと同じ内容）を消す。"""
     worktree = place.target.worktree
     if place.target.changed(place.where):
         _return_stash(place, f"作業場所 {worktree} の同じパスに未コミットの別の内容がある")
@@ -496,26 +496,26 @@ def _replace_checked(place: _Place, wd: worker_paths.WorkDir, current: bytes, da
         _return_stash(place, f"作業場所 {worktree} では上書きしない名前の変更を使えないので、既存のファイルを置き換えない")
     try:
         same = stashing.read_held(wd, aside) == current
-    except _FAILURES:  # noqa: NDF401 ファイル: 退けた版を確かめられなければ、書き換えられたときと同じく元の名前へ戻す
+    except _FAILURES:  # 退けたファイルを確かめられなければ、書き換えられたときと同じく元の名前へ戻す
         same = False
     if not same:
         why = f"作業場所 {worktree} の同じパスのファイルが確かめる間に書き換えられた"
         try:
             stashing.rename_without_overwrite(wd, aside, wd, place.name)
         except FileExistsError:
-            _return_stash(place, f"{why}。書き換えた版を {wd.path / aside} に残した")
+            _return_stash(place, f"{why}。書き換えたファイルを {wd.path / aside} に残した")
         _return_stash(place, why)
     try:
         created = worker_paths.create_file(wd, place.name, data, owner_only=True)
     except BaseException:
-        # 作れなければ、退けた版を空いた元の名前へ上書きせずに戻してから上げ直す（移送先のファイルを退けた名前のまま残さない）
-        with contextlib.suppress(OSError, stashing.NoAtomicRename):  # noqa: NDF402 ファイル: 元の名前が埋まっていれば退けた版を残し、元の失敗を上げる
+        # 作れなければ、退けたファイルを空いた元の名前へ上書きせずに戻してから上げ直す（移送先のファイルを退けた名前のまま残さない）
+        with contextlib.suppress(OSError, stashing.NoAtomicRename):  # noqa: NDF402 ファイル: 元の名前が埋まっていれば退けたファイルを残し、元の失敗を上げる
             stashing.rename_without_overwrite(wd, aside, wd, place.name)
         raise
     if not created:
         worker_paths.remove_file(wd, aside)
         _return_stash(place, f"作業場所 {worktree} の同じパスに、書く間に別のファイルができた")
-    with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 書き終えた後の退けた版（コミット済みと同じ内容）を消せなくても移送は進める
+    with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 書き終えた後の退けたファイル（コミット済みと同じ内容）を消せなくても移送は進める
         worker_paths.remove_file(wd, aside)
 
 
