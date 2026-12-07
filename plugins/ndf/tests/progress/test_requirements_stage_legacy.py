@@ -129,3 +129,29 @@ def test_an_original_replaced_while_it_is_unlinked_goes_back_to_the_original_nam
     with pytest.raises(requirements_stage.MoveStopped):
         _adopt(tmp_path)
     assert (tmp_path / LEGACY).read_bytes() == OTHER and kept.read_bytes() == BODY and not _adopted(tmp_path).exists()
+
+
+def test_a_restored_name_saved_again_keeps_the_stashed_file(tmp_path, monkeypatch):
+    """元の名前へ戻した直後に別のファイルへ保存し直されても、戻す内容を退避先に残して止まる（PR 5371 の r4-1）。"""
+    kept = _old_stash(tmp_path, EDITED)
+    link = os.link
+
+    def link_then_save(src, dst, **kwargs):
+        link(src, dst, **kwargs)
+        (tmp_path / LEGACY).unlink()
+        (tmp_path / LEGACY).write_bytes(OTHER)  # エディターの保存が新しいファイルを作る
+
+    monkeypatch.setattr(requirements_stage.os, "link", link_then_save)
+    with pytest.raises(requirements_stage.MoveStopped) as stopped:
+        _adopt(tmp_path)
+    assert stopped.value.kept == kept and kept.read_bytes() == EDITED and (tmp_path / LEGACY).read_bytes() == OTHER
+
+
+def test_a_move_stopped_right_after_linking_to_the_new_stash_continues(tmp_path):
+    """新しい退避先へリンクした直後に止まった状態（リンク数 2）から、旧い名前を外して続ける（PR 5371 の r4-2）。"""
+    kept = _old_stash(tmp_path)
+    _adopted(tmp_path).parent.mkdir(parents=True, mode=0o700)
+    os.link(kept, _adopted(tmp_path))
+    _adopt(tmp_path)
+    assert _adopted(tmp_path).read_bytes() == BODY and os.stat(_adopted(tmp_path)).st_nlink == 1
+    assert not kept.parent.exists()

@@ -447,13 +447,25 @@ def _settle_unlinking(place: _Names) -> None:
         os.unlink(unlinking, dir_fd=place.stash.fd)
         return
     try:
-        os.link(unlinking, place.name, src_dir_fd=place.stash.fd, dst_dir_fd=place.main.fd, follow_symlinks=False)
+        _link_back(place, unlinking)
     except FileExistsError:
         raise MoveStopped(
             place.path, "外した元の名前が別のファイルで、元の名前も埋まっていて戻せない", place.stash.path / unlinking
         ) from None
-    os.unlink(unlinking, dir_fd=place.stash.fd)
     raise MoveStopped(place.path, "退避の途中で元の名前が別のファイルに替わった。元の名前へ戻した")
+
+
+def _link_back(place: _Names, kept: str) -> None:
+    """退避先の `kept` を元の名前へ上書きせずにリンクし、元の名前が同じ inode のままと照らしてから `kept` を消す。
+
+    リンクした後に元の名前が別のファイルへ保存し直されていれば、`kept` が戻す内容の最後のリンクなので消さずに、その場所を
+    知らせて止まる（PR 5371 の r4-1）。元の名前が埋まっていれば `FileExistsError`。"""
+    os.link(kept, place.name, src_dir_fd=place.stash.fd, dst_dir_fd=place.main.fd, follow_symlinks=False)
+    if not _same_inode(_inode_of(place.main, place.name), _inode_of(place.stash, kept)):
+        raise MoveStopped(
+            place.path, "元の名前へ戻した直後に、元の名前が別のファイルに替わった。戻す内容を退避先に残した", place.stash.path / kept
+        )
+    os.unlink(kept, dir_fd=place.stash.fd)
 
 
 def _finish_stash(place: _Names) -> None:
@@ -485,10 +497,9 @@ def _unstash(place: _Names, why: str) -> NoReturn:
         os.unlink(place.name, dir_fd=place.stash.fd)
         raise MoveStopped(place.path, f"{why}。元の名前に残した")
     try:
-        os.link(place.name, place.name, src_dir_fd=place.stash.fd, dst_dir_fd=place.main.fd, follow_symlinks=False)
+        _link_back(place, place.name)
     except FileExistsError:
         raise MoveStopped(place.path, f"{why}。元の名前に別のファイルがあるので戻さない", place.stash.path / place.name) from None
-    os.unlink(place.name, dir_fd=place.stash.fd)
     raise MoveStopped(place.path, f"{why}。元の名前へ戻した")
 
 
@@ -707,13 +718,29 @@ def _adopt_from(main_dir: Path, path: str, sha256: str, stash_name: str, old_mai
         _finish_stash(names)
     elif original is not None:
         raise MoveStopped(path, "移行の前のバージョンの退避ファイルと別のファイルが元の名前にある", old_main.path / names.name)
+    new = PurePosixPath(issue_docs.current_path(path))
+    if _relinked(main_dir / new.parent, stash_name, new.name, old, names.name):
+        # 前の回が SHA-256 を照らしてから新しい退避先へリンクした直後に止まった。旧い名前を外して続ける（PR 5371 の r4-2）
+        os.unlink(names.name, dir_fd=old.fd)
+        return
     if not _matches(_read_held(old, names.name), sha256):
         _unstash(names, "移行の前のバージョンの退避ファイルが記録した SHA-256 と違う")
-    new = PurePosixPath(issue_docs.current_path(path))
     with worker_paths.open_workdir(main_dir / new.parent, create=True) as main:
         worker_paths.check_unshared(main)
         with _stash_dir(main, stash_name) as stash:
             _relink(path, old, names.name, stash, new.name)
+
+
+def _relinked(parent: Path, stash_name: str, new_name: str, old: worker_paths.WorkDir, name: str) -> bool:
+    """新しい退避先 `parent/stash_name/new_name` が、旧い退避ファイル `old/name` と同じ inode か。無ければ偽（何も作らない）。"""
+    try:
+        with worker_paths.open_workdir(parent) as main:
+            if _inode_of(main, stash_name) is None:
+                return False
+            with _stash_dir(main, stash_name) as stash:
+                return _same_inode(_inode_of(stash, new_name), _inode_of(old, name))
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 新しい形の Issue のディレクトリがまだ無ければ、リンクしていない
+        return False
 
 
 def _relink(path: str, old: worker_paths.WorkDir, name: str, stash: worker_paths.WorkDir, new_name: str) -> None:
