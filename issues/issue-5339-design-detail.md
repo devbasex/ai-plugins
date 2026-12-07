@@ -1,0 +1,850 @@
+# 中継の起動し直し: 新しい会話へ切り替えるのは文脈の量が上限以上のときだけにするの詳細設計（#5339）
+
+元の設計書: [issue-5339-design.md](./issue-5339-design.md)。決定・不変条件（I）・入出力のコントラクトの番号と語は設計書のものを使う。
+
+この詳細設計は、設計書の構成要素をファイルと関数の粒度へ下ろす。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、設計書の「どこを変えるか」に畳まずに別ファイルにした。関数の中の細かい作り（文の文字列、引数の並びの細部）は書かず、テストで決める。
+
+## モジュールマップ
+
+```text
+plugins/ndf/
+├── contracts/
+│   ├── hooks/guards.json                       （relay-marker の params に resume_fence を足す）
+│   ├── limits/relay.plugin-update.json         （fresh_seconds・recover_seconds を足す）
+│   ├── limits/relay.resume-confirm.json *
+│   ├── limits/relay.handoff-index.json *
+│   └── schemas/limits.schema.json
+└── src/ndf/
+    ├── domains/
+    │   ├── hooks/guards/
+    │   │   ├── relay_mark.py                   （Stop: ndf-resume のブロックを resume.json へ）
+    │   │   └── turn.py                         （UserPromptSubmit: 受理の記録・バージョンの知らせ）
+    │   ├── records/cli.py                      （handoff check の後に登録）
+    │   └── relay/
+    │       ├── context_thresholds.py           （超過の判定の 1 つの関数）
+    │       ├── cli_context.py                  （context resolve が tokens・over を返す）
+    │       ├── signals.py                      （resume.json・reopen.json・受理の環境変数）
+    │       ├── switch_decide.py                （reopen・fallback・確認の画面の手）
+    │       ├── wrapper.py                      （手の振り分け・起動の行・アカウントの判定の入口）
+    │       ├── wrapper_launch.py               （受理の環境変数・入力の保留）
+    │       ├── wrapper_answer.py               （渡し済みを受理で決める）
+    │       ├── wrapper_resume.py *             （開き直し・失敗からの戻り・確認の画面・引継ぎ文書の 1 行）
+    │       ├── wrapper_update.py               （期限つきの更新・共有の結果の記録）
+    │       ├── plugin_update.py                （共有の結果・期限）
+    │       ├── handoff_index.py *              （引継ぎ文書の登録）
+    │       ├── pending_input.py *              （渡していない入力の保存・受理の記録）
+    │       ├── notice.py                       （reopen の対応・バージョンの知らせの保存）
+    │       ├── hub.py                          （restart・spawn が直前の会話を開く）
+    │       └── cli.py                          （spawn・restart の引数、pending show / drop、notice の reopen）
+    └── progress/
+        ├── lane/launch.py                      （続きの起動の引数・確認の再開の起動）
+        ├── lane/liveness.py                    （区分 resume_confirm）
+        └── plan/
+            ├── run.py                          （続きの起動・確認の予約の起動・作業の完了での片付け）
+            ├── cli.py                          （ndf lanes confirm の振り分け）
+            └── cli_parser.py                   （ndf lanes confirm の引数）
+```
+
+依存の向き: `progress/` → `ndf relay` のコマンド（サブプロセス）→ `domains/relay/`。`domains/relay/` の中は、`wrapper*.py` → `switch_decide.py`・`pending_input.py`・`handoff_index.py`・`notice.py`・`context_thresholds.py`・`plugin_update.py` → `signals.py` の一方向で、下の層は上の層を読み込まない。hook（`domains/hooks/guards/`）は `signals.py`・`pending_input.py`・`notice.py` だけを読み込み、`wrapper*.py` を読み込まない。`records/cli.py` は `relay/handoff_index.py` を呼び、`handoff_index.py` は `records/handoff_decide.py`（セクションの分け方）だけを読み込む。`handoff_decide.py` は `relay` を読み込まないので、循環は無い。
+
+分け方の理由:
+
+- 開き直し・失敗からの戻り・確認の画面・引継ぎ文書の 1 行は `wrapper_resume.py`（`Wrapper` の基底クラス `ResumeSteps`）に置く。`wrapper.py` は 926 行で、これまでも手ごとに `wrapper_answer.py` などへ分けてきたためである（設計書の「構成要素」の最後の段落）
+- 引継ぎ文書の登録（`handoff_index.py`）と渡していない入力の保存（`pending_input.py`）は、ラッパーのほかに `ndf records handoff check`・hook・CLI から呼ぶ。`Wrapper` の状態を持たない関数のモジュールにし、hook がラッパーの重いモジュールを読み込まずに済むようにした（詳細設計で決めた）
+- バージョンの知らせの保存は、カットポイントの知らせを持つ `notice.py` に置く。会話ごとの小さなファイルで、hook からも読むためである（詳細設計で決めた）
+- ハブ（`hub.py`）は、開く会話の ID と作業の識別子をラッパーへ渡すだけにし、文脈の量で経路を選ぶのも、渡していない入力を読むのもラッパーが行う。経路の判定と入力の排他をラッパーの 1 か所に集めるためである（詳細設計で決めた）
+
+| パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
+| --- | --- | --- | --- | --- | --- |
+| `plugins/ndf/src/ndf/domains/relay/context_thresholds.py` | 変更 | 超過の判定を 1 つの関数で返す | `domains/relay/observe.py`（読むだけ） | モジュール | `over`（新設）・`session_transcript`（新設） |
+| `plugins/ndf/src/ndf/domains/relay/cli_context.py` | 変更 | `context resolve` が今の会話の文脈の量と超過を返す | `context_thresholds` | モジュール | `_context_resolve`（変更） |
+| `plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py` | 変更 | 最後の応答の `ndf-resume` を `resume.json` へ書く | `signals`・`blocks` | モジュール | `check`・`_mark`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/signals.py` | 変更 | 中継のシグナルファイルの読み書き | — | モジュール | `write_resume`・`read_resume`・`write_reopen`・`take_reopen`・`reopen_on`（新設）、`write_next`・`launch_env`・`set_launch`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/switch_decide.py` | 変更 | 次の手を決める | — | `SectionState`・`Step`・モジュール | `decide`・`_ended`・`_alive`（変更）、`_confirm`（新設） |
+| `plugins/ndf/src/ndf/domains/relay/wrapper.py` | 変更 | 手の振り分けと起動 | `wrapper_resume` ほか | `Launch`・`Section`・`Wrapper` | `_state`・`_act`・`_on_switch`・`_on_resume`・`_on_handover`・`_relaunch`・`_start`・`_first_start`（変更）、`_launch_choice`（`_cut_choice` を改名して変更） |
+| `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 変更 | 起動先を試して子を起動する | `signals` | `LaunchSteps` | `_try`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/wrapper_answer.py` | 変更 | 回答の 1 行を渡して結果を書く | `pending_input` | `AnswerSteps` | `_note_answer`・`_on_answer`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/wrapper_resume.py` | 新設 | 開き直し・失敗からの戻り・確認の画面・引継ぎ文書の 1 行・受理の確かめ | `switch_decide`・`pending_input`・`handoff_index`・`notice`・`context_thresholds`・`signals` | `ResumeSteps` | `_on_reopen`・`_on_fallback`・`_resume_failed`・`_first_route`・`_write_handoff_line`・`_version_notice`・`_confirm_seen`・`_on_confirm_pick`・`_on_confirm_wait`・`_delivered`・`_settle_delivered`・`_carry_to` |
+| `plugins/ndf/src/ndf/domains/relay/wrapper_update.py` | 変更 | 更新の手と記録 | `plugin_update` | `UpdateSteps` | `_update_plugin`・`_log_update`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/plugin_update.py` | 変更 | 更新のコマンドと共有の結果 | — | `Updater`・`InstallKey`（新設）・モジュール | `Updater.__call__`・`Updater._update`（変更）、`read_shared`・`write_shared`（新設） |
+| `plugins/ndf/src/ndf/domains/relay/handoff_index.py` | 新設 | 引継ぎ文書の登録と、ラッパーの 1 行の書き込み | `signals`・`blocks`・`records/handoff_decide` | `Entry`・モジュール | `register`・`lookup`・`verify`・`resume_command`・`write_wrapper_line`・`transfer`・`drop`・`sweep`・`doc_lock` |
+| `plugins/ndf/src/ndf/domains/relay/pending_input.py` | 新設 | 渡していない入力の保存・移し・受理の記録 | `signals` | `Pending`・`Item`・`PendingError`・モジュール | `valid_session_id`・`locked`・`save`・`open_for`・`merge`・`move`・`mark_sent`・`write_accepted`・`accepted`・`settle`・`drop`・`drop_work`・`sweep_expired`・`show` |
+| `plugins/ndf/src/ndf/domains/relay/notice.py` | 変更 | カットポイントの知らせと、バージョンの知らせの保存 | `signals` | `Notice`・モジュール | `lines`（変更）、`save_version`・`take_version`（新設） |
+| `plugins/ndf/src/ndf/domains/hooks/guards/turn.py` | 変更 | 利用者の入力で数え手を数え直す。受理の記録とバージョンの知らせ | `pending_input`・`notice` | モジュール | `check`（変更）、`_accept`・`_version_context`（新設） |
+| `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | `handoff check` が通った文書を登録する | `relay/handoff_index` | モジュール | `_handoff`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | 直前の会話の ID と作業の識別子をラッパーへ渡す | `registry`・`signals` | モジュール | `restart`・`spawn`（変更）、`_last_segment`・`_confirm_matches`（新設） |
+| `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | `ndf relay` の引数と出力 | `hub`・`pending_input`・`notice` | モジュール | `_parser`・`_spawn_flags_error`・`_notice`（変更）、`_pending`（新設） |
+| `plugins/ndf/src/ndf/progress/lane/launch.py` | 変更 | レーンのラッパーの起動 | `ndf relay`（サブプロセス） | モジュール | `spawn`・`replace`・`_spawn_args`（変更）、`confirm`（新設） |
+| `plugins/ndf/src/ndf/progress/lane/liveness.py` | 変更 | レーンの生死の判定 | — | モジュール | `judge`（変更） |
+| `plugins/ndf/src/ndf/progress/plan/run.py` | 変更 | 続きの起動・確認の予約の起動・作業の完了の片付け | `lane/launch` | モジュール | `launch_lane`・`_relaunch`・`lanes_workflow`（変更）、`write_confirm`・`confirm_due`・`drop_pending`（新設） |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes confirm` の振り分け | `run` | モジュール | `_cmd_confirm`（新設） |
+| `plugins/ndf/src/ndf/progress/plan/cli_parser.py` | 変更 | `ndf lanes confirm` の引数 | — | モジュール | `confirm` の parser（変更） |
+| `plugins/ndf/contracts/hooks/guards.json` | 変更 | `relay-marker` の `params.resume_fence` | — | — | — |
+| `plugins/ndf/contracts/limits/relay.plugin-update.json` | 変更 | `fresh_seconds`・`recover_seconds` | — | — | — |
+| `plugins/ndf/contracts/limits/relay.resume-confirm.json` | 新設 | 確認の画面の印・`appear_seconds`・`pending_days` | — | — | — |
+| `plugins/ndf/contracts/limits/relay.handoff-index.json` | 新設 | `sweep_count` | — | — | — |
+| `plugins/ndf/contracts/schemas/limits.schema.json` | 変更 | 上の 3 つの設定の形 | — | — | — |
+
+設計の結果に挙がるが関数を変えないファイルは次の 2 つである。`claude_args.py` は、利用者が `--resume` に渡した値をこれまでの `Parsed.resume` から読むので変えない。`progress/plan/keep.py` は、本数の判定と起動の打ち方を `run.py` が持つので変えない。
+
+## 基準の文書と restart の Skill
+
+満たす決定: 決定 1・4・5・6・15、受け入れ条件 1・2・3・4
+
+分け方の理由: 基準の本文は `context-window.md` の新しいセクション「起動し直しの経路」だけが持ち（決定 1）、ほかの文書はリンクする。関数は持たない。
+
+### 関数の仕様
+
+この構成要素は文書だけで、関数を持たない。変える文書と中身は次の表のとおりである。
+
+| 文書 | 変える中身 |
+| --- | --- |
+| `plugins/ndf/skills/development-workflow/references/context-window.md` | 「起動し直しの経路」を新設し、設計書の「場面ごとの経路」の 2 つの表を置く。カットポイントで切る理由は 2 つの値のセクションへ移す。カットポイントの手順を「`ndf relay context resolve` の `metrics.over` が真なら `ndf-next`、偽なら引継ぎ文書を更新して `check` を通し、次の工程へ進む。ランタイムが Claude Code でなければ読まずに切る」にする |
+| `plugins/ndf/skills/restart/SKILL.md` | `ndf relay notice` の `metrics.reopen` と `ndf relay context resolve` の `metrics.over` を読んで、`ndf-resume` か `ndf-next` を出す。どちらでも先に引継ぎ文書を更新して `check` を通す（文書を持てない会話は除く）。内側で文脈を捨てる手段は足さない（決定 15） |
+| `relay.md`・`relay-accounts.md`・`relay-background.md`・`handoff.md`・`parallel.md`・`waiting.md`・`asking.md`・`development-workflow/SKILL.md` | 基準の本文を消してリンクにする。`relay.md` に `ndf-resume`・`resume.json`・戻りの 1 行・確認待ち・`pending show / drop` を足す。`handoff.md` の「書く・消すのは conductor だけ」に、ラッパーの印の付いた 1 行の例外を足す（決定 12）。`parallel.md` は 500 行のまま直す |
+| `glossary.md`（Skill の側と `docs/`）・`docs/glossary/glossary.json`・`ndf-relay.md`・`ndf-context.md` | 設計書の「用語」の表のとおり足すか、意味を変える |
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `restart` の Skill の手順 | 引継ぎ文書を書けない・`check` が通らない | 文書の違反、書き込みの失敗 | `ndf records handoff check` の結果 JSON | ブロックを出さずに止める（決定 12） | 理由を会話で伝える | 直して打ち直せる |
+| `restart` の Skill の手順 | `notice` か `context resolve` を読めない | ラッパーの外・古いラッパー | 結果 JSON の `metrics` | `reopen` が偽なら `ndf-next`。`over` が読めなければ内側（設計書「文脈と制約」） | 無し | — |
+
+### 単体テストの観点
+
+`.md` の文言と突き合わせるテストは書かない。受け入れ条件 1 は読んで確かめる（設計書の「テスト設計」）。
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| （文書） | レビューで 6 つの文書がリンクし本文をコピーしていないことを読む | — | — |
+
+## `ndf relay context resolve`
+
+満たす決定: 決定 3、受け入れ条件 3・4
+
+分け方の理由: 超過の判定（`over`）は、コマンド・ラッパー・ハブが同じ関数を呼ぶ（決定 3）。会話の記録の探し方は、ラッパーが子に渡した環境で組むパスを持っているので、会話の ID だけで探す関数（`session_transcript`）はコマンドの側だけが使う。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `over` | `context_thresholds.py` | 新設 | `(tokens: Optional[int], t: Thresholds) -> bool` | `tokens` が `t.decide_from` 以上なら真、`None` なら偽 |
+| `session_transcript` | `context_thresholds.py` | 新設 | `(environ: Mapping[str, str], session_id: str) -> Optional[Path]` | Claude Code の設定の根の `projects/*/<会話の ID>.jsonl` を探し、1 つに決まればそのパスを返す |
+| `_context_resolve` | `cli_context.py` | 変更 | `(args: argparse.Namespace) -> int` | これまでの値に `metrics.tokens`・`metrics.over` を足す |
+
+- `session_transcript`
+  - 事前条件: `session_id` は `signals.SESSION_ID_RE` に合う（合わなければ探さずに `None`）
+  - 副作用: ディレクトリの一覧を読むだけ
+- `_context_resolve`
+  - 事後条件: `CLAUDE_CODE_SESSION_ID` が無い・記録が無い・読めないときも終了コード 0 で、`tokens` は `null`、`over` は偽
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `session_transcript` | 記録が無い・2 つ以上ある | 会話の ID が別の設定の根にある、同じ ID が別のディレクトリにある | glob の結果の数 | `None` を返す（読めないとして内側） | 無し | 再実行できる |
+| `_context_resolve` | 記録を読めない | 壊れた記録・権限 | `observe.context_tokens` が `None` | 既定値で続ける（`tokens: null`・`over: false`） | 終了コード 0 | 再実行できる |
+
+2 つ以上見つかったときに最も新しいものを選ばないのは、別のディレクトリの同じ ID を取り違えると経路を誤るためである。読めないときは内側とみなすので、誤りは「切らない」側に倒れ、運用上限の仕組みが受け止める（決定 3 の代償）。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `over` | `switch_decide._context_over`（運用上限との比較） | `grep -rn "context_limit\|decide_from" plugins/ndf/src/ndf/domains/relay` | 使えない。比べる値が運用上限で、判断開始の値ではない。`_context_over` は変えない |
+| `session_transcript` | `observe.transcript_path`（作業ディレクトリから組む） | `grep -rnE "def (transcript_path\|find_transcript)"` | 使えない。conductor は worktree の中で打つので起動ディレクトリが分からない（決定 3 の理由）。量の読み取りは `observe.context_tokens` を使う |
+
+### 単体テストの観点
+
+`plugins/ndf/tests/domains/relay/test_context_thresholds.py`
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `over` | 判断開始の値より多いと真 | ちょうどで真、1 少ないと偽 | `None` で偽 |
+| `session_transcript` | 1 つだけあるとそのパス | — | 無い・2 つある・形の違う ID で `None` |
+| `_context_resolve` | `tokens` と `over` が入る | — | 会話の ID が無い・記録が壊れているとき終了コード 0 で `null`・偽 |
+
+## relay-marker の hook
+
+満たす決定: 決定 4、受け入れ条件 2・3
+
+分け方の理由: `ndf-resume` は `ndf-next` と同じ守り（作業が残る間は書かない）を通すので、同じ `_mark` を書き先だけ変えて使う。ファイルの書き方は `signals` の 1 つの内部の関数にまとめ、`next.json` と `resume.json` で重ねて持たない（Value 11）。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `check` | `relay_mark.py` | 変更 | `(ctx, svc) -> Verdict \| None` | `ndf-next` が無ければ `params.resume_fence` のブロックを探し、あれば `resume.json` を書く。両方あれば `ndf-next` だけを書く |
+| `_mark` | `relay_mark.py` | 変更 | `(ctx, directory: Path, block: str, counted: tuple[int, int], notes: dict, write: Callable[..., bool]) -> Verdict` | 作業が残れば変更要求、無ければ `write` でブロックを書く |
+| `write_resume` | `signals.py` | 新設 | `(directory: Path, session_id: str, block: str, goal_active: bool, wait: float) -> bool` | `resume.json` を `next.json` と同じ形で書く |
+| `read_resume` | `signals.py` | 新設 | `(directory: Path) -> Optional[dict[str, Any]]` | `resume.json` を読む |
+| `write_next` | `signals.py` | 変更 | シグネチャは変えない | 書き方を内部の関数 `_write_block(directory, file, ...)` へ移し、`write_resume` と共有する |
+
+- `check`
+  - 副作用: `resume.json` を書く。空のブロック・2 つ以上のブロックは、`ndf-next` と同じく `blocks.last_block` が拾わない
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `check` | 作業が残る | バックグラウンドの作業 | `_remaining` | 変更要求（これまでどおり） | 会話へ理由 | 作業が終われば書き直せる |
+| `write_resume` | 書けない・ロックを取れない | 権限・競合 | `signals.held` | `False` を返し、判定の記録に残す | 無し（ラッパーは起動し直さない） | claude がブロックを出し直せば書ける |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `write_resume`・`read_resume` | `signals.write_next`・`read_next` | `grep -n "def write_next\|def read_next" plugins/ndf/src/ndf/domains/relay/signals.py` | 使う。書き方と読み方を内部の関数へ移して共有し、ファイル名だけを変える |
+
+### 単体テストの観点
+
+`plugins/ndf/tests/domains/hooks/test_guards.py`
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `check` | `ndf-resume` だけで `resume.json` が書かれ、`next.json` は書かれない | 両方あると `next.json` だけ | 空・2 つ以上で書かない。作業が残ると変更要求 |
+
+## ラッパーの判定（`switch_decide`）
+
+満たす決定: 決定 4・10、受け入れ条件 2・9・12・13・14、I3
+
+分け方の理由: 判定は状態（`SectionState`）だけを読む純粋な関数のまま保つ。失敗の判定（決定 10）と確認の画面の印は、画面と記録を読む必要があるのでラッパー（`wrapper_resume`）が求めて `SectionState` に入れる。ログの `why` を手から引けるよう、`Step` に `why` を持たせる（詳細設計で決めた。`restart` の手は異常終了と無応答の両方に使われ、手の名前だけでは分けられないため）。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `SectionState` | `switch_decide.py` | 変更 | 項目 `resume_block: Optional[str]`・`resume_age_seconds: float`・`resume_failed: bool`・`confirm: Optional[str]`（`"pick"`・`"wait"`・`None`）を足す | 判定の材料 |
+| `Step` | `switch_decide.py` | 変更 | 項目 `why: Optional[str] = None` を足す | ログの `why` の値を手と一緒に返す |
+| `decide` | `switch_decide.py` | 変更 | シグネチャは変えない | `ndf-next` の枝の後に `resume_block` の枝（手 `reopen`、`why="restart_request"`）を置く。`_limit_or_auth` の後に `_confirm` を置く |
+| `_confirm` | `switch_decide.py` | 新設 | `(state: SectionState) -> Optional[Step]` | `confirm` が `"pick"` なら手 `confirm_pick`、`"wait"` なら手 `confirm_wait`、無ければ `None` |
+| `_ended` | `switch_decide.py` | 変更 | シグネチャは変えない | `resume_failed` なら手 `fallback`（再起動ループの検出を通す）、ほかの非 0 は `restart`（`why="abnormal_exit"`） |
+| `_alive` | `switch_decide.py` | 変更 | シグネチャは変えない | 無応答の `restart` に `why="stalled"`、引継ぎの `handover` に `why="over_limit"` を付ける |
+
+### 分岐の条件と結果
+
+上から順に最初に当たった行で決まる。太字の行がこの設計で足す行で、ほかはこれまでの順のままである。
+
+| 関数 | 条件の組み合わせ | 結果 |
+| --- | --- | --- |
+| `decide` | 質問の止まりの保持・API キーの子の停止・拒否の上限 | これまでどおり（`_overriding`） |
+| `decide` | 回答待ちの質問がある | これまでどおり（`_question`）。`reopen`・`fallback` より先なので I3 を守る |
+| `decide` | 利用上限・認証の失敗 | これまでどおり（`account`、`why="account"`） |
+| `decide` | **`confirm` がある** | **`confirm_pick` か `confirm_wait`** |
+| `decide` | `next_block` がある | `switch`（`why="over_limit"`）。静かな時間を待つのはこれまでどおり |
+| `decide` | **`resume_block` がある** | **`reopen`。`next_block` と同じく、子が動いていて静かでなく、ブロックが新しい間は `wait`** |
+| `decide` | 子が終わった・**`resume_failed`** | **`fallback`** |
+| `decide` | 子が終わった・非 0 | `restart`（`why="abnormal_exit"`） |
+| `decide` | 運用上限を超えた | `handover`（1 回だけ。I6 の `handover_asked`） |
+| `decide` | 無応答 | `restart`（`why="stalled"`） |
+
+- `confirm` を `next_block` より先に置くのは、確認の画面が出ている子は応答を書けず、ブロックも出ないためである。質問より後に置くのは、確認の画面の間は質問を出せないので、順を入れ替えても結果が同じで、I3 の守りを先頭に保てるためである
+- 停止シグナルファイル（I3・受け入れ条件 14）は、手を打つ側（`_before_start`）がこれまでどおり読むので、判定の順には足さない
+
+### 異常系の処理
+
+`decide` は例外を出さない。読めない材料はラッパーが `None`・偽で渡す。
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `decide` | `fallback` が続く | 戻った会話も起動に失敗する | `_spin_or` | `spin`（これまでの再起動ループの検出で止める） | `ndf-relay:` の 1 行 | 利用者が直して起動し直す |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `_confirm` | `_limit_or_auth`（画面から読んだ材料で手を返す形） | `switch_decide.py` を読む | 形をそろえる。確認の画面の手を返す関数はこれまで無い |
+
+### 単体テストの観点
+
+`plugins/ndf/tests/domains/relay/test_relay_decide.py`
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `decide` | `resume_block` で `reopen`。`resume_failed` で `fallback`。`confirm="pick"` で `confirm_pick` | ブロックを書いた直後で子が動いていれば `wait` | 質問があると `reopen`・`fallback` を返さない。`next_block` と両方で `switch` |
+| `_ended` | 非 0 で `why="abnormal_exit"` | 終了コード 0 で `finish` | 再起動ループで `spin` |
+
+## ラッパーの起動（開き直し・失敗からの戻り・ログ）
+
+満たす決定: 決定 2・5・7・9・10・12・16、受け入れ条件 2・5・6・8・9・10・11、I1・I2・I4・I6・I7・I8
+
+分け方の理由: 手ごとの処理は `wrapper_resume.ResumeSteps` に置き、`wrapper.py` の `_act` は振り分けだけを持つ。アカウントの判定は、これまでカットポイントだけが使っていた `_cut_choice` を `_launch_choice` に改名し、回答の受け渡しを除くすべての起動の直前に呼ぶ（決定 7）。判定の中身は、これまでの見回りと同じ `account_decide.choose("running", …)` で、新しい関数は作らない。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `Launch` | `wrapper.py` | 変更 | 項目 `why: str`・`fallback: bool = False`・`deliver: bool = False`・`work: Optional[str] = None`・`carried: Optional[str] = None` を足す | 起動の理由・戻りか・入力を渡す起動か・作業の識別子・保存した入力を持つ会話の ID |
+| `Section` | `wrapper.py` | 変更 | 項目 `why`・`resumed: bool`・`stopped: bool`・`sent_digest: Optional[str]`・`work: Optional[str]` を足す | 失敗の判定と受理の確かめの材料 |
+| `_state` | `wrapper.py` | 変更 | シグネチャは変えない | `resume.json`・`_resume_failed`・`_confirm_seen` の結果を `SectionState` へ入れる |
+| `_act` | `wrapper.py` | 変更 | シグネチャは変えない | 手 `reopen`・`fallback`・`confirm_pick`・`confirm_wait` を `ResumeSteps` へ振り分ける |
+| `_launch_choice` | `wrapper.py` | 変更（`_cut_choice` を改名） | `(self, sec: Section) -> Choice` | 子を起動する直前のアカウントの判定。見回りと同じ `account_decide.choose("running", …)` を、見回りが保存した使用率で呼ぶ |
+| `_on_switch` | `wrapper.py` | 変更 | シグネチャは変えない | 新しい会話の起動の前に、渡していない入力を新しい会話へ移す（`_carry_to`）。中止の指示があれば起動せずに止まる |
+| `_on_resume`・`_on_handover` | `wrapper.py` | 変更 | シグネチャは変えない | アカウントの手以外の起動でも `_launch_choice` を呼ぶ。子を止めた後に `_write_handoff_line` を呼ぶ |
+| `_relaunch` | `wrapper.py` | 変更 | `(self, step, sec, choice, reason, handover_asked) -> Optional[Ended]`（変えない） | `_before_start(update=True, deadline=…)` で更新する（I2）。復旧の手は `recover_seconds` の期限を渡す |
+| `_before_start` | `wrapper.py` | 変更 | `(self, update: bool, at: str, deadline: Optional[float] = None) -> Optional[Ended]` | 期限を `_update_plugin` へ渡す。期限を過ぎたら前のセグメントの起動先のまま続ける |
+| `_start` | `wrapper.py` | 変更 | シグネチャは変えない | 起動の行に `route`・`why`・`fallback`・`launch_id`・`context_tokens`・`plugin`・`update`・`handoff_write` を書く。`set_launch(…, reopen=True)` を書く。`req.deliver` なら受理の環境変数を渡す。`_version_notice` で最初の入力に知らせを足すか、知らせの保存を書く |
+| `_first_start` | `wrapper.py` | 変更 | シグネチャは変えない | `signals.take_reopen` があればその会話を開く（`_first_route`）。端末で `--resume <ID>` なら、その ID の保存を引く |
+| `_try` | `wrapper_launch.py` | 変更 | シグネチャは変えない | API キーの子では、どの経路でも最初の入力を引数に載せずに `held` に入れる（これまでの回答と同じ） |
+| `_on_reopen` | `wrapper_resume.py` | 新設 | `(self, step: Step, sec: Section) -> Optional[Ended]` | `ndf-next` と同じ守りで子を止め、`resume.json` を消し、同じ会話を `--resume` で開く |
+| `_resume_failed` | `wrapper_resume.py` | 新設 | `(self, sec: Section) -> bool` | 決定 10 の 4 つの条件を確かめる |
+| `_on_fallback` | `wrapper_resume.py` | 新設 | `(self, step: Step, sec: Section) -> Optional[Ended]` | 登録した引継ぎ文書の再開コマンドで新しい会話を起動するか、`ndf-relay:` の 1 行で止まる |
+| `_first_route` | `wrapper_resume.py` | 新設 | `(self, reopen: Mapping[str, Any]) -> Launch` | ハブが渡した会話の ID と作業の識別子・文脈の量・保存した入力から、最初の起動（経路と入力）を決める |
+| `_carry_to` | `wrapper_resume.py` | 新設 | `(self, src: str, dst: str, work: Optional[str]) -> Union[str, Ended, None]` | 切り替え元の保存を受理の確かめの後に移し、続けて渡す入力を返す。中止の指示なら止まりを返す |
+| `_write_handoff_line` | `wrapper_resume.py` | 新設 | `(self, sec: Section, why: str) -> str` | 登録した引継ぎ文書の「現在地」の印の 1 行を書き換え、`handoff_write` の値を返す |
+| `_version_notice` | `wrapper_resume.py` | 新設 | `(self, req: Launch, before: Optional[str], after: Optional[str]) -> str` | バージョンが替わった起動で、入力があれば末尾に 1 行を足した入力を返し、無ければ知らせの保存と端末の 1 行を書いて空を返す |
+
+- `_resume_failed`
+  - 事前条件: 子が終わっている
+  - 事後条件: 真になるのは、`sec.resumed`（会話の ID を指定して `--resume` した）・`signals.read_busy` が `None`（会話の開始の記録が無い）・`not sec.stopped`・終了コードが 0 以外、がすべて成り立ち、`relay-busy` を止めていないときだけ
+- `_on_fallback`
+  - 副作用: `handoff_index.lookup`・`verify` で文書を読む。`pending_input.move` で入力を移す。起動できたら `handoff_index.transfer` で登録を新しい会話の ID へ移す
+  - 事後条件: 起動した子の最初の入力は「再開コマンド →（`wrapper_at` が `checked_at` より新しいか `handoff_write` が `failed` なら）現在地を確かめる 1 文 → 渡すはずだった入力」の順（I4）
+- `_write_handoff_line`
+  - 事前条件: 子が終わっているか、ラッパーが止めた後である（決定 12 の書き込みの排他）
+  - 副作用: 引継ぎ文書と登録を書き換える（`handoff_index.write_wrapper_line`）
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_on_reopen` | 子を止められない | 作業が残る・質問がある | `_stop_if_clear` | 起動し直さず待つ（`ndf-next` と同じ） | 無し | `resume.json` を残し、次の見回りで再試行 |
+| `_on_fallback` | 登録・文書・再開コマンドが無い、I7 で一致しない | `check` を打っていない会話、文書の書き換え | `lookup`・`verify`・`resume_command` | 止める（`precondition`） | `ndf-relay: 会話 <ID> を --resume で開けず、…`（設計書のコントラクト）。名前つきと端末で続け方を分ける | 保存した入力は残す。利用者かオーガナイザーが続けられる |
+| `_on_fallback` | 渡すはずだった入力に中止の指示がある | — | `pending_input.open_for` | 止める（`precondition`） | 中止の指示を渡せない 1 行 | 保存を残し、オーガナイザーへ知らせる |
+| `_carry_to` | 移すときにロックを取れない | 別の起動が同じ会話を引き受け中 | `pending_input.locked` | 入力を移さずに新しい会話を起動し、ログに残す | 無し | 保存は元に残り、次の起動で移す |
+| `_write_handoff_line` | 書けない・一致しない | 文書が無い・識別子が違う | `write_wrapper_line` の返り | 既定値で続ける（起動し直しは続ける） | 無し。ログの `handoff_write` が `failed`・`mismatch`・`none` | 次の起動し直しで書き直す |
+| `_version_notice` | 知らせの保存を書けない | 権限 | `notice.save_version` の例外 | 既定値で続ける | 端末の 1 行とログ | 無し |
+| `_start` | ログを書けない | ディスク | `_log` | 既定値で続ける（起動は止めない。設計書の非機能） | 無し | — |
+| `_launch_choice` | 指定が壊れている | 利用者の設定 | `accounts.AccountError` | 止める（これまでの `_halt_broken`） | `ndf-relay:` の 1 行 | 直して起動し直す |
+
+`_carry_to` でロックを取れなくても新しい会話を起動するのは、切り替えを止めると引継ぎを書き終えた会話が上限を超えたまま残るためである（設計書「切り替え先へ移す手順」と同じ理由）。
+
+### 分岐の条件と結果
+
+`_first_route` は、ハブが `reopen.json` で渡した起動の最初の経路を決める。上から順に最初に当たった行で決まる。
+
+| 関数 | 条件の組み合わせ | 結果 |
+| --- | --- | --- |
+| `_first_route` | `confirm` がある | 記録した会話を `--resume`。文脈の量を読まない。最初の入力はその会話の保存（無ければ送らない）。失敗しても戻らない |
+| `_first_route` | 保存に中止の指示がある | 同じ会話を `--resume` し、中止の指示だけを送る（超過でも） |
+| `_first_route` | `why` が `lane_restart` の `restart` で内側 | `--resume`。最初の入力は保存した入力か、無ければ決定 13 の続きの文 |
+| `_first_route` | `restart` で超過 | `--resume`。最初の入力は引継ぎのリクエスト。保存した入力は送らない（`ndf-next` の切り替えで移す） |
+| `_first_route` | `continue` で作業の識別子が直前と一致し内側 | `--resume`。最初の入力は保存した入力と渡された入力の重なりの結果（`pending_input.merge`） |
+| `_first_route` | `continue` で一致し超過 | 新しい会話。`_carry_to` で保存を移し、渡された入力の後に続ける |
+| `_first_route` | `continue` で一致しない・直前の識別子が無い | 新しい会話（I8）。作業ごとの保存の会話に前の作業の保存があれば、それを移す |
+| `_first_route` | 直前の会話の ID が無い | これまでどおり登録の引数で新しい会話 |
+
+### 内部のデータと定数
+
+| 名前 | 種類 | 保存先 | 既定値 |
+| --- | --- | --- | --- |
+| `WHY_START` などの `why` の値 | 定数 | `switch_decide.py`（`Step.why` の値の唯一の保存先） | 設計書のコントラクトの 8 つ |
+| `reopen.json` | 型（ハブが書きラッパーが 1 回だけ読む） | ラッパーの状態のディレクトリ | `session_id`・`why`（`restart` / `continue` / `confirm`）・`work`・`carried`・`confirm`（`choice`・`choices`） |
+| `wrapper.json` の項目 `work`・`works`・`confirm` | 型 | ラッパーの状態（`registry.write_state`） | 作業の識別子、作業の識別子 → 保存を持つ会話の ID の表、確認待ちの会話の ID・作業・選択肢の一覧と識別子 |
+| `launch.json` の項目 `reopen` | 型 | `signals.set_launch` | 新しいラッパーは常に真 |
+| 現在地を確かめる 1 文・続きの文・引継ぎのリクエスト・戻りの 1 行 | 定数 | `wrapper_resume.py`（引継ぎのリクエストはこれまでの `switch_decide.HANDOVER_PROMPT`） | 設計書の文 |
+
+`reopen.json` を登録簿の引数に入れないのは、登録簿の引数は次の `restart` でも使い回され、1 回だけの指定が残るためである（詳細設計で決めた）。
+
+### 並行と排他
+
+| 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
+| --- | --- | --- | --- |
+| ハブの `restart`・`spawn` とラッパーの最初の起動 | `reopen.json`・`wrapper.json` の確認待ちの記録 | ラッパーの状態のディレクトリの `reopen.lock`（`signals.held`）。ハブは書くときと `--confirm-choice` の照合のとき、ラッパーは読むときと確認の記録を照合するときに取る | `take_reopen` は読んで消す。読んだ後に終わっても、ハブが次の `restart` で書き直す |
+| ラッパーの 1 行と `handoff check` | 引継ぎ文書と登録 | 文書ごとの `<名>.lock`（`handoff_index.doc_lock`） | 置き換える直前に識別子を確かめ直す（`mismatch`）。登録は何回書いても同じ結果 |
+| 同じ会話を開く 2 つの起動 | 渡していない入力の保存 | 会話ごとの `<会話の ID>.lock` を ID の文字の順に取る（`pending_input.locked`） | `sent` を書いた起動だけが送る。下の「渡していない入力の保存」 |
+
+### ログと記録の出力
+
+| 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
+| --- | --- | --- | --- |
+| `_start` | 起動の行（`kind: section`）に `route`・`why`・`fallback`・`launch_id`・`context_tokens`・`plugin`・`update`・`handoff_write`。これまでの `resume` は残す | `log.jsonl` | 最初の入力・起動の引数・作業ディレクトリ |
+| `_on_fallback` | 戻ったか、止まったか（理由の区分） | `log.jsonl`・端末の `ndf-relay:` の 1 行 | 渡していない入力の本文（有無だけ） |
+| `_on_confirm_pick` | 自動か予約で選んだ番号と一覧の識別子 | `log.jsonl` | 画面の全文 |
+
+`context_tokens` は、起動し直すと決めた時点で前のセグメントの会話の記録（`_recorded_transcript`）から `observe.context_tokens` で読む。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `_on_reopen` | `_on_switch` の止め方（`_stop_if_clear`・`_not_stopped`） | `wrapper.py` の `_on_switch` を読む | 使う。守りの 5 つ（決定 4）をそのまま通す |
+| `_resume_failed` | `signals.read_busy`（会話の開始の記録）、`exit_code` | `grep -n "def read_busy\|def exit_code"` | 使う |
+| `_on_fallback` | `_start`・`Launch` | — | 使う。`resume=False`・`fallback=True` の `Launch` で起動する |
+| `_first_route` | `context_thresholds.over`・`observe.context_tokens` | 上の構成要素 | 使う |
+| `_write_handoff_line` | `handoff_index.write_wrapper_line` | — | 使う。書き方はそちらに置き、ラッパーは理由と時刻を渡すだけ |
+| `_version_notice` | `markers.mark`（中継が送った入力の印） | `turn.py` を読む | 使う。足した 1 行を含む入力にも、これまでどおり印を付ける |
+| `_launch_choice` | `_cut_choice`・`account_decide.choose` | `grep -n "account_decide.choose" wrapper*.py` | 使う。改名だけで判定の中身は変えない |
+| `_carry_to` | `pending_input.move`・`accepted`・`settle` | 下の「渡していない入力の保存」 | 使う。ラッパーの側は起動の ID と作業を渡すだけ |
+
+### 単体テストの観点
+
+`plugins/ndf/tests/domains/relay/test_relay_wrapper_resume.py`（新設のテストは `wrapper_resume` の手ごとに置く）、`test_relay_wrapper.py`・`test_relay_wrapper_guard.py`・`test_relay_wrapper_version.py`
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_on_reopen` | `resume.json` で同じ会話の ID の `--resume`、`why="restart_request"` | — | 質問・停止シグナルファイル・再起動ループで起動しない（受け入れ条件 12・14） |
+| `_resume_failed` | 4 つの条件がそろうと真 | 終了コード 0・開始の記録がある・ラッパーが止めた・ID の無い `--resume` で偽 | `relay-busy` を止めた環境で偽 |
+| `_on_fallback` | 再開コマンド＋入力で新しい会話、登録が新しい ID へ移る | `wrapper_at` が新しいと現在地の 1 文が入る | 登録・コマンドが無い・I7 の不一致・中止の指示で起動せず 1 行（受け入れ条件 10） |
+| `_first_route` | 上の判定表の各行 | 判断開始の値ちょうどで超過 | 作業の識別子が違うと新しい会話（I8） |
+| `_write_handoff_line` | ラッパーの行が 1 つだけになり、`checked_at` を含む | 2 回書いても行は 1 つ | 子が動いている間は呼ばれない。一致しない文書に書かない |
+| `_version_notice` | 入力のある起動の末尾に 1 行 | バージョンが同じなら何も足さない | 入力の無い起動へ何も送らず、保存と端末の 1 行 |
+| `_start` | 各経路の行が 8 つの項目を持つ | 最初のセグメントの `context_tokens` は `null` | 項目の無い古い行を読む側が落ちない（受け入れ条件 11） |
+| `_launch_choice` | 見回りと同じ判定で選ぶ。超過のカットポイントの直後に見回りが起動し直さない | 替えないときは今のアカウント | 判定だけで新しい会話を起動しない（受け入れ条件 6） |
+
+## ラッパーの起動（プラグインの更新）
+
+満たす決定: 決定 8、受け入れ条件 5、I2
+
+分け方の理由: 共有の結果と期限は `plugin_update.Updater` の中に置き、ラッパーは期限を渡して結果を記録するだけにする。更新のロックを持つのが `Updater` なので、ロックの前後の鮮度の確かめも同じ場所に置く（決定 8）。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `InstallKey` | `plugin_update.py` | 新設 | `NamedTuple(market: str, url: str, scope: str, config_dir: str)` | 「同じ導入」の 3 つ（導入元・スコープ・設定ディレクトリ）を持つ |
+| `read_shared` | `plugin_update.py` | 新設 | `(path: Path, key: InstallKey, now: float, fresh: float) -> Optional[Updated]` | 鍵が一致し `fresh` 秒以内の `updated` か `up_to_date` の結果を返す |
+| `write_shared` | `plugin_update.py` | 新設 | `(path: Path, key: InstallKey, got: Updated, now: float) -> None` | ロックを持ったまま結果を書く |
+| `Updater.__call__` | `plugin_update.py` | 変更 | `(self, deadline: Optional[float] = None) -> Updated` | ロックの前と後に `read_shared` を確かめ、あれば結果 `shared` で一覧から起動先を決める。期限を過ぎたら結果 `timeout` |
+| `Updater._update` | `plugin_update.py` | 変更 | `(self, deadline: Optional[float]) -> Updated` | 一覧の読み取り・ロックの待ち・2 つのコマンドの待ちを `deadline` で打ち切る。打ち切ったコマンドは止めずに背景で終わらせる |
+| `RESULTS` | `plugin_update.py` | 変更 | `shared`・`timeout` を足す | 結果の値の唯一の保存先 |
+| `_update_plugin` | `wrapper_update.py` | 変更 | `(self, deadline: Optional[float] = None) -> Optional[Updated]` | 期限を渡して呼び、記録する |
+| `_log_update` | `wrapper_update.py` | 変更 | シグネチャは変えない | 起動の行に載せる `update` と `plugin`（前と後）を覚える。`timeout` では `known_version` を進めない |
+
+- `Updater.__call__`
+  - 副作用: 共有の結果のファイル（更新のロックの横の `plugin-update.result.json`）を書く。`updated` か `up_to_date` のときだけ書く
+  - 事後条件: `timeout` の結果の `target` は `UNKNOWN`。ラッパーは前のセグメントの起動先（`launched_root`）のまま起動し、一覧を読み直さない
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Updater.__call__` | 共有の結果を書けない | 権限 | `write_shared` の `OSError` | 既定値で続ける（更新の結果は返す） | 無し | 次の更新で書く |
+| `read_shared` | 読めない・形が違う・鍵が違う | 古いラッパー・別の設定ディレクトリ | JSON の読み取り | 結果が無いとして更新のコマンドを打つ | 無し | — |
+| `write_shared` | 書けない | 権限 | `OSError` | 既定値で続ける（更新の結果は返す） | 無し | 次の更新で書く |
+| `Updater._update` | 期限を過ぎた | 一覧・ロック・コマンドが遅い | `deadline` との比較 | 既定値で続ける（`timeout`） | 無し。ログの `update` が `timeout` | 次の起動で一覧を読み、結果を使う |
+| `Updater._update` | コマンドの失敗 | ネットワーク | これまでどおり | これまでどおり（`failed`、今のバージョンで起動） | これまでの 1 行 | — |
+
+### 並行と排他
+
+| 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
+| --- | --- | --- | --- |
+| 同じマシンの N 本のラッパーの更新 | 更新のロックと共有の結果 | これまでの更新のロック。鮮度をロックの前と、取った直後の 2 回確かめる | 先に取った 1 本だけがコマンドを打ち、後の本数は `shared` になる |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `InstallKey` | `plugin_update.Origin`（導入元の名前と取得元） | `grep -n "class Origin" plugins/ndf/src/ndf/domains/relay/plugin_update.py` | 使う。`Origin` の 2 つにスコープと設定ディレクトリを足した組にする |
+| `read_shared`・`write_shared` | `signals.write_json`・`replace_json` | `grep -n "def write_json\|def replace_json"` | 使う。置き換えで書くので、読む側が書きかけを読まない |
+
+### 単体テストの観点
+
+`plugins/ndf/tests/domains/relay/test_relay_plugin_update.py`・`test_relay_wrapper_version.py`（時計・一覧・更新の手は差し替える）
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `Updater.__call__` | 新しい結果があればコマンドを打たず `shared`。ロックを待つ間に別の結果が書かれたら取った後に `shared` | `fresh_seconds` ちょうど | 鍵が 1 つでも違う結果は使わない |
+| `Updater._update` | 期限の内なら更新 | — | 期限を過ぎると `timeout` で一覧を読み直さない |
+| `_relaunch` | `account`・`restart`・`handover`・`reopen`・レーンの起動で更新の手が呼ばれる。回答では呼ばない | 復旧の手だけ `recover_seconds` を渡す | 失敗しても起動する |
+
+## UserPromptSubmit の hook
+
+満たす決定: 決定 9、受け入れ条件 9（入力の受理）、I4
+
+分け方の理由: これまでの `turn` の guard に、受理の記録（`_accept`）とバージョンの知らせ（`_version_context`）の 2 つの関数を足す。どちらも同じ入力の時点で、会話の ID と起動の ID で引く小さなファイルを読み書きするだけで、新しい guard を足すほどの責務ではないためである（詳細設計で決めた）。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `check` | `turn.py` | 変更 | `(ctx, svc) -> Verdict` | 先に `_accept`、次にこれまでの数え直し、最後に `_version_context` を呼ぶ |
+| `_accept` | `turn.py` | 新設 | `(ctx, svc) -> Optional[Verdict]` | 受理の環境変数があれば、その起動で最初の入力の SHA-256 と時刻を書く。書けなければ入力を止める `deny` を返す |
+| `_version_context` | `turn.py` | 新設 | `(ctx, svc) -> Optional[str]` | 会話の ID が一致するバージョンの知らせの保存を読んで消し、添える文を返す |
+
+- `_accept`
+  - 事前条件: 受理の環境変数（`signals.launch_env` が入力を渡す起動でだけ渡す）がある
+  - 事後条件: 2 回目以降の入力では記録を書き換えない
+  - 副作用: `pending_input.write_accepted`
+- `_version_context`
+  - 副作用: `notice.take_version`（読んで消す）
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_accept` | 書けない | 権限・ディスク・想定しない例外 | `_accept` の中ですべての例外を捕まえる | 止める（入力を `deny` で拒む） | 入力が拒まれた理由 | 子は入力を実行しない。ラッパーは受理を確かめられず、次の起動で渡し直す |
+| `_accept` | hook の時間切れ | マシンの過負荷 | Claude Code（`turn` は `fail_closed: false`） | 入力は記録なしで通る | 無し | 残る危険として扱う。次の起動が同じ入力を渡し直しうる |
+| `_version_context` | 読めない・消せない | 権限 | `OSError` | 既定値で続ける（何も添えない）。hook のログに残す | 無し | — |
+
+`_accept` が書けないときに入力を止めるのは、受理の記録が無いのに子が入力を実行すると、次の起動が同じ入力を渡し直して 2 回実行されるためである（設計書「保存する項目と置き場」）。`guards.json` の `turn` は `deny_key: none` なので、この拒否は数え手で案内へ下げられない（`dispatch._counted`）。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `_accept` | `pending_input.write_accepted`、`signals.relay_launch`（子の起動の ID の読み方） | `grep -n "def relay_launch" plugins/ndf/src/ndf/domains/relay/signals.py` | 使う |
+| `_version_context` | `notice.take_version`、`Verdict` の `advise`（会話へ入る案内の文） | `grep -n "def advise" plugins/ndf/src/ndf/domains/hooks/verdict.py` | 使う |
+
+hook の時間切れでは入力が記録なしで通る。`turn` を `fail_closed: true` にすると、数え直しの失敗でも利用者のすべての入力が止まるので、変えない（詳細設計で決めた）。記録はファイル 1 つの書き込みで、時間切れはまず起きない。起きると、設計書の「打ち直しで同じ入力を 2 回送らないこと」が守れない場合が 1 つ残る。
+
+### 単体テストの観点
+
+`plugins/ndf/tests/domains/hooks/test_guards.py`
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_accept` | 最初の入力で記録が書かれる | 2 回目の入力で書き換えない。環境変数が無ければ何もしない | 書けないと `deny` |
+| `_version_context` | 一致する保存で 1 行を添えて消す | 2 回目の入力では添えない | 別の会話の保存では添えない。読めなくても入力を止めない |
+
+## 引継ぎ文書の登録
+
+満たす決定: 決定 11・12、受け入れ条件 8・9・10、I5・I7
+
+分け方の理由: 登録・照合・ラッパーの 1 行・引き継ぎ・片付けを 1 つのモジュールに置き、ロックの取り方を `doc_lock` の 1 か所に決める。再開コマンドの取り出しは、`handoff check` が使うセクションの分け方（`handoff_decide.sections`）と、`ndf-next` を拾う `blocks.last_block` を使い、別の読み方を作らない。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `Entry` | `handoff_index.py` | 新設 | `NamedTuple(session_id, path, name, sha256, checked_at, wrapper_at)` | 登録 1 件 |
+| `doc_lock` | `handoff_index.py` | 新設 | `(state_dir: Path, name: str, wait: float) -> ContextManager[bool]` | 文書ごとのロック `relay/handoff/<名>.lock` |
+| `register` | `handoff_index.py` | 新設 | `(state_dir: Path, session_id: str, doc: Path, now: str) -> Entry` | ロックの中で文書を読み、識別子を登録する。同じ会話の前の登録を置き換え、`sweep` を呼ぶ |
+| `lookup` | `handoff_index.py` | 新設 | `(state_dir: Path, session_id: str) -> Optional[Entry]` | 会話の ID の登録を読む |
+| `verify` | `handoff_index.py` | 新設 | `(entry: Entry, handoff_root: Path) -> Optional[str]` | I7 の 3 つ（保存先の中・名が同じ・識別子が同じ）を確かめ、文書の本文を返す |
+| `resume_command` | `handoff_index.py` | 新設 | `(text: str) -> Optional[str]` | 「次に実行するコマンド」のセクションの `ndf-next` のブロックの中身を返す |
+| `write_wrapper_line` | `handoff_index.py` | 新設 | `(state_dir: Path, entry: Entry, handoff_root: Path, line: str, now: str) -> str` | ロックの中で照合し、「現在地」の印の 1 行を書き換え、置き換える直前に識別子を確かめ直す。`written`・`failed`・`mismatch` を返す |
+| `transfer` | `handoff_index.py` | 新設 | `(state_dir: Path, old: str, new: str) -> bool` | 登録を新しい会話の ID へ移す |
+| `drop` | `handoff_index.py` | 新設 | `(state_dir: Path, session_id: str) -> None` | 登録を消す |
+| `sweep` | `handoff_index.py` | 新設 | `(state_dir: Path, count: int) -> int` | 古い順に `count` 件だけ見て、文書が無い登録を消す |
+| `_handoff` | `records/cli.py` | 変更 | シグネチャは変えない | `check` が通ったら `register` を呼び、結果 JSON の `items` に登録の結果を足す |
+
+- `register`
+  - 事前条件: `check` が通った（I5）。会話の ID は `CLAUDE_CODE_SESSION_ID` から読み、無いか形が違えば呼ばない
+  - 副作用: `relay/handoff/<会話の ID>.json` を `0600` で書く
+- `write_wrapper_line`
+  - 事後条件: 文書の「現在地」に印の付いた行が 1 つだけあり、登録の `sha256` と `wrapper_at` が書き換わっている
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `register` | 書けない・ロックを取れない | 権限・競合 | `OSError`・`doc_lock` | 呼び出し元へ返す。`_handoff` は `check` の結果を変えずに `items` に知らせる | 結果 JSON の項目 | 次の `check` で登録する |
+| `verify` | 外にある・名が違う・識別子が違う | 文書の移動・書き換え | パスの正規化と比較 | `None` を返す（文書が無いとして扱う） | 無し | — |
+| `write_wrapper_line` | 照合の後に内容が変わった | conductor が書き換えた | 置き換える直前の識別子の確かめ | 置き換えず `mismatch` | 無し | — |
+| `sweep` | 消せない | 権限 | `OSError` | 既定値で続ける | 無し | 後の `check` で順に片付く |
+
+### 並行と排他
+
+| 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
+| --- | --- | --- | --- |
+| `handoff check` とラッパーの 1 行 | 引継ぎ文書と登録 | `doc_lock`。`check` はロックの中で文書を読んで識別子を登録し、ラッパーはロックの中で照合してから一時ファイルへ書いて置き換える | 一時ファイルからの置き換えなので、途中で終わっても文書は前か後のどちらか |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `resume_command` | `handoff_decide.sections`・`section_of`、`blocks.last_block` | `grep -n "def " domains/records/handoff_decide.py domains/relay/blocks.py` | 使う |
+| `doc_lock` | `signals.held` | `grep -n "def held" domains/relay/signals.py` | 使う |
+| `write_wrapper_line` | `signals.replace_text`（一時ファイルからの置き換え） | 同上 | 使う |
+| `verify` | `core/places.main_dir`（メインディレクトリの解決） | `grep -rn "def main_dir"` | 使う。保存先 `.ndf/handoff/` はメインディレクトリから求める |
+| `register` | `domains/records/handoff.py` の `check_file` | `_handoff` を読む | 使う。登録は検査が通った後にだけ呼ぶ |
+| `Entry`・`lookup`・`transfer`・`drop`・`sweep` | `signals.write_json`・`replace_json`・`_read`（状態のファイルの読み書き） | `grep -n "def write_json\|def replace_json\|def _read" plugins/ndf/src/ndf/domains/relay/signals.py` | 使う。会話の ID の形の確かめは `pending_input.valid_session_id` を使う |
+
+### 単体テストの観点
+
+`plugins/ndf/tests/domains/relay/test_handoff_index.py`・`plugins/ndf/tests/domains/records/test_cli.py`（ロックと時計は差し替える）
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `register` | 登録が書かれ、同じ会話の前の登録が置き換わる | `sweep_count` を超える登録で古い順に見る | `check` が失敗すると登録を変えない（I5） |
+| `verify` | 一致で本文 | — | 外・名が違う・識別子が違うで `None` |
+| `write_wrapper_line` | 行が 1 つだけになる | 2 回書いても 1 行 | ロックの間に変わると `mismatch` |
+| `transfer`・`drop`・`sweep` | 戻りで移る。文書が無い登録が消える | 起動の前のラッパーは開く会話の登録だけを見る | 全体を読まない |
+
+## 渡していない入力の保存
+
+満たす決定: 決定 13・14、受け入れ条件 7・9、I4（設計書「渡していない入力の保存」）
+
+分け方の理由: 保存・移し・重なり・受理・片付けをすべて `pending_input.py` に置き、ロックの取り方を `locked` の 1 か所に決める（取る順を会話の ID の文字の順に固定する）。ファイルの状態（`ready`・`moving`・`forwarded`）の移り変わりは、純粋な関数で決められるものを分け、ファイルに触れる関数から呼ぶ（詳細設計で決めた。移しの続きの表をテストで縛りやすくするため）。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `Pending`・`Item` | `pending_input.py` | 新設 | dataclass。項目は設計書の「保存する項目と置き場」 | 保存 1 件と入力 1 つ |
+| `PendingError` | `pending_input.py` | 新設 | `ValueError` の派生 | 会話の ID の形とパスの違い |
+| `valid_session_id` | `pending_input.py` | 新設 | `(value: str) -> str` | UUID の正規の表記でなければ `PendingError` |
+| `locked` | `pending_input.py` | 新設 | `(state_dir: Path, ids: Iterable[str], wait: float) -> ContextManager[bool]` | 会話ごとのロックを ID の文字の順に取る |
+| `save` | `pending_input.py` | 新設 | `(state_dir: Path, p: Pending, now: float, days: float) -> None` | `0600` で書き、`sweep_expired` を呼ぶ |
+| `open_for` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, work: Optional[str]) -> Optional[Pending]` | 開く会話のファイルだけを引き、`moving`・`forwarded` なら移しの続きを終えて、入力を持つ本体を返す |
+| `merge` | `pending_input.py` | 新設 | `(saved: Sequence[Item], fresh: Sequence[Item]) -> tuple[list[Item], list[Item]]` | 重なりの表で送る入力と捨てる入力を決める（純粋な関数） |
+| `move` | `pending_input.py` | 新設 | `(state_dir: Path, src: str, dst: str, work: Optional[str]) -> Optional[Pending]` | 手順 1〜4 で切り替え先へ移す |
+| `mark_sent` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, launch: str, digest: str, now: float) -> bool` | ロックの中で `sent` を書く。ほかの動いている起動が引き受けていれば偽 |
+| `write_accepted` | `pending_input.py` | 新設 | `(state_dir: Path, launch: str, digest: str, now: float) -> bool` | 受理の記録を書く（既にあれば書き換えずに偽） |
+| `accepted` | `pending_input.py` | 新設 | `(state_dir: Path, launch: str, digest: str) -> bool` | 起動の ID と SHA-256 が一致する受理の記録があるか |
+| `settle` | `pending_input.py` | 新設 | `(state_dir: Path, p: Pending) -> None` | 受理の後に、本体と `from` の元と受理の記録を消す |
+| `drop` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, alive: Callable[[str], bool]) -> str` | 指定の会話の保存を消す。動いている起動が引き受けていれば `in_use` |
+| `drop_work` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, work: str) -> bool` | 作業の完了で、その作業のファイルを消す |
+| `sweep_expired` | `pending_input.py` | 新設 | `(state_dir: Path, now: float, days: float) -> int` | 期限を過ぎた保存と受理の記録を消す |
+| `show` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str) -> Optional[Pending]` | 本文を含めて返す（`pending show` 用） |
+| `_pending` | `relay/cli.py` | 新設 | `(args: argparse.Namespace) -> int` | `pending show / drop` の結果 JSON を出す |
+| `_on_answer`・`_note_answer` | `wrapper_answer.py` | 変更 | シグネチャは変えない | `entered` を書くのを、会話の開始の記録ではなく `_delivered`（保留の解除と受理）で決める。受理の前に子が終わったら `failed` を書かずに保存へ残す |
+| `_delivered` | `wrapper_resume.py` | 新設 | `(self, sec: Section) -> bool` | `sec.held is None` かつ `accepted(sec.launch, sec.sent_digest)` |
+| `_settle_delivered` | `wrapper_resume.py` | 新設 | `(self, sec: Section) -> None` | 回答なら `entered` を書き、その後に `settle` を呼ぶ |
+
+- `open_for`
+  - 事前条件: `session_id` は `valid_session_id` を通っている
+  - 事後条件: 返る `Pending` は `ready` で、`session_id`（とレーンでは `work`）が開く会話と作業に一致する。一致しなければ `None` を返し、ログに残す
+- `move`
+  - 事後条件: 入力は切り替え先の 1 か所にだけあり、切り替え元と `from` の元はどれも `to` が切り替え先の `forwarded`
+- `_note_answer`
+  - 事後条件: `entered` は受理の記録が載った後にだけ書かれる。会話の開始の記録だけ・確認待ちを解いただけでは書かない
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `valid_session_id` | 形が違う | 利用者の入力・壊れたファイルの `to`・`from` | 正規表現と、解決したパスが保存先の直下の通常のファイルか | 呼び出し元へ返す。コマンドは何も読まず消さない。ラッパーは保存を引かずに続ける。ファイルの中の値ならたどらず消さずログに残す | `pending show / drop` は理由と終了コード 0 以外 | — |
+| `open_for` | 作業の識別子が違う | レーンの使い回し | `work` の比較 | 使わずにログに残す | 無し | ファイルは残る |
+| `open_for` | 転送先が同じ ID に戻る | 壊れた連鎖 | たどった ID の集合 | たどるのをやめてログに残す | 無し | 期限で消える |
+| `mark_sent` | 別の起動が引き受け中 | 同じ会話を 2 つ開いた | `sent` の起動の子かラッパーが動いている | 保存した入力を送らず、新しい入力だけで続ける | 無し | 引き受けた起動が受理を確かめる |
+| `drop` | 使用中 | 動いている起動が引き受けた | 同上 | 消さずに `in_use` | 結果 JSON | 終わってから打ち直す |
+| `_note_answer` | 受理の前に子が終わった | 確認の画面・起動の失敗 | 子の生き死に | 結果を書かずに保存へ残す（次の起動で渡し直す） | `ndf relay answer` は 30 秒の待ちで結果が無いと返す | 次の起動が渡し直す |
+
+### 分岐の条件と結果
+
+`merge` は上から順に最初に当たった行で決まる（設計書「新しく渡された入力と重なったとき」）。
+
+| 関数 | 条件の組み合わせ | 結果 |
+| --- | --- | --- |
+| `merge` | どちらかに中止の指示がある | 中止の指示だけを送り、ほかを捨てる側に入れる |
+| `merge` | 同じ質問への回答どうし・続きの入力どうし | 新しい方だけ |
+| `merge` | ほか | 保存を先、新しい入力を後に並べる |
+
+`open_for` の移しの続きは、設計書の「移しの続きと転送先のたどり方」の表の 6 行をそのまま使う。
+
+- 繰り返しの終わる条件: 転送先をたどるのは、入力を持つ本体（`ready` か `moving`）に着くか、無いか、同じ ID に戻るまで。手順 3 で `from` の元の `to` を書き換えるので、正しく移し終えた連鎖では 1 回で着く
+- 計算量の注意: 期限切れを探すのは `save` のときだけで、会話を開く起動は開く会話のファイル（と転送先）だけを読む
+
+### 内部のデータと定数
+
+| 名前 | 種類 | 保存先 | 既定値 |
+| --- | --- | --- | --- |
+| 受理の環境変数の名前 | 定数 | `signals.py`（`identity.env_name("relay-accept")`。`launch_env` が渡し、hook が読む唯一の名前） | — |
+| 保存先 | 定数 | `pending_input.py`（`relay/pending/`・`relay/accepted/`） | — |
+| `pending_days` | 設定値 | `contracts/limits/relay.resume-confirm.json` | 30 日（実測していない） |
+
+### 並行と排他
+
+| 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
+| --- | --- | --- | --- |
+| 移し・移しの続き・引き受け・受理の後の削除・`drop`・期限切れの削除 | 切り替え元・切り替え先・`from` の元のファイル | 触れるすべての会話のロックを ID の文字の順に取る。取った後に読み直し、`from`・`to`・`state` が変わっていれば放して取り直す | 各手順の後に終わっても、次の起動が移しの続きの表で同じ結果にする |
+| `entered` の書き込みと削除 | `answer-result.json`・保存 | 結果を先に書き、それから消す | 同じ `entered` を何回書いても同じ結果 |
+
+### ログと記録の出力
+
+| 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
+| --- | --- | --- | --- |
+| `open_for`・`merge`・`move`・`settle` | 入力の種類と識別子、捨てた入力の種類と識別子 | `log.jsonl` | 入力の本文 |
+| `_pending`（`show`） | 本文 | 標準出力の結果 JSON（同じ OS の利用者が打ったときだけ読める） | — |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `locked` | `signals.held` | `grep -n "def held"` | 使う。複数のロックを順に取る部分だけを足す |
+| `save` | `signals.write_json`（モードを指定して書く） | `grep -n "def write_json"` | 使う |
+| `valid_session_id` | `signals.SESSION_ID_RE` | `grep -n "SESSION_ID_RE" signals.py` | 使う。UUID の形の正規表現がすでにある |
+| `merge` | `wrapper_answer` の回答の 1 行の扱い | 読む | 使えない。保存と新しい入力の重なりを扱う関数は無い |
+| `_delivered` | `signals.read_busy`（これまでの渡し済みの判定） | `wrapper_answer._note_answer` を読む | 使えない。開始の記録だけでは受理の印にならない（設計書「入力を渡し終えた」） |
+| `Pending`・`Item`・`PendingError` | `signals.SignalError`・`signals.Background`（状態の型の作り方） | `grep -n "class .*Error\|class Background" plugins/ndf/src/ndf/domains/relay/signals.py` | 形をそろえる。保存の型はこれまで無い |
+| `open_for`・`move`・`mark_sent`・`settle`・`drop`・`drop_work`・`sweep_expired`・`show` | 渡していない入力を保存する仕組み | `grep -rn "pending" plugins/ndf/src/ndf/domains/relay/*.py` | 使えない。`relay/pending.py` と `relay.pending` の設定は、プラグインの更新を反映する再起動の前に読む「待ちを抱えた実行の一覧」（`ndf plan pending`）で、会話ごとの入力を保存しない。名前が近いので、モジュールの先頭の説明で違いを書く |
+| `write_accepted`・`accepted` | `signals.write_busy`・`read_busy`（起動の ID ごとの記録） | `grep -n "def write_busy\|def _busy_path"` | 形をそろえる。起動の ID の形の確かめは `signals.LAUNCH_ID_RE` を使う |
+| `_pending` | `relay/cli.py` の `_denials_reset`（引数を確かめて結果 JSON を出すサブコマンド） | `grep -n "def _denials_reset"` | 形をそろえる |
+| `_settle_delivered` | `wrapper_answer._answer_result`（`answer-result.json` の書き方） | `wrapper_answer.py` を読む | 使う |
+
+### 単体テストの観点
+
+`plugins/ndf/tests/domains/relay/test_pending_input.py`・`test_relay_wrapper_question.py`・`test_relay_cli.py`（ロック・時計・保存先は差し替える）
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `open_for` | `ready` を返す | 移しの続きの表の 6 行。2 回切り替えた後に最初の ID から引いても 1 回で着く | 作業が違う・ID の形が違う・連鎖が戻るで使わない |
+| `merge` | ほかは保存が先 | 中止が保存と新しい入力のどちらにあっても中止だけ | 同じ質問への回答で両方を送らない |
+| `move` | 手順 1〜4 で入力が 1 か所 | 各手順の後で終わらせても次の起動が続ける | 端末で `work` が `null` のまま |
+| `mark_sent`・`accepted` | 受理の記録で再送しない | 別の起動の同じ文で受理にしない | 送達の途中の起動の入力を再送しない |
+| `drop`・`sweep_expired` | 消える | `pending_days` ちょうど | 使用中は消さない。会話を開く起動は全体を読まない |
+| `_note_answer` | 受理の記録の後に `entered` | SessionStart → 確認の画面 → 受理の順でも受理の後 | 開始の記録・確認待ちの解除だけで書かない。API キーの子は保留を送り終えるまで書かない |
+
+## 再開の確認の画面
+
+満たす決定: 設計書「再開の確認の画面で入力を待つとき」、受け入れ条件 7
+
+分け方の理由: 画面の印の照合（`_confirm_seen`）と、自動の選択・確認待ちの手（`_on_confirm_pick`・`_on_confirm_wait`）を `wrapper_resume` に置く。端末への送り方は、これまで API キーの子へ保留した回答を送る処理を使う。印は設定（`relay.resume-confirm`）が持ち、空なら確認の画面の扱いを入れない（設計書の表の最後の行）。実装の前の実測で印が決まらなければ、空のまま出せる。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `_confirm_seen` | `wrapper_resume.py` | 新設 | `(self, sec: Section) -> Optional[str]` | 画面の末尾に印があれば、自動で選べるなら `"pick"`、利用者の判断が必要なら `"wait"` を返す |
+| `_on_confirm_pick` | `wrapper_resume.py` | 新設 | `(self, step: Step, sec: Section) -> Optional[Ended]` | 「そのまま再開する」か予約の番号を送る。予約なら一覧の識別子を確かめ、違えば `_on_confirm_wait` と同じく止める |
+| `_on_confirm_wait` | `wrapper_resume.py` | 新設 | `(self, step: Step, sec: Section) -> Optional[Ended]` | 端末のラッパーは 1 行を出して子を止めない。名前つきのラッパーは選択肢を記録し、入力を保存してから子を止め、`stalled`（`resume_confirm`）で終わる |
+
+- `_on_confirm_wait`（名前つき）
+  - 副作用: `wrapper.json` に確認待ちの記録、`pending_input.save`、子の停止
+  - 事後条件: レーンの実行枠は空いている
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_confirm_seen` | 印が当たらない | Claude Code の文言の変更 | 画面の照合 | `None`（これまでの無応答として扱う） | 無し | 再起動ループで止まり、作業は失われない |
+| `_on_confirm_pick` | 一覧が予約と違う | 画面の選択肢の変更 | 一覧の識別子の比較 | 送らずに止める（`resume_confirm`） | オーガナイザーへの知らせ | オーガナイザーが聞き直す |
+| `_on_confirm_pick` | `appear_seconds` の間に印が出ない | 確認が要らなくなった | 起動からの秒 | そのまま続ける | 無し | — |
+| `_on_confirm_wait` | 保存を書けない | 権限 | `OSError` | 子を止めずに端末のラッパーと同じ扱いにする | ログ | 次の見回りで再試行 |
+
+`_on_confirm_wait` で保存を書けないときに子を止めないのは、止めると渡すはずだった入力が失われるためである（詳細設計で決めた）。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `_confirm_seen` | `observe.auth_failed`・利用上限の行の照合（画面の文字で見分ける読み方） | `grep -n "def auth_failed" plugins/ndf/src/ndf/domains/relay/observe.py` | 形をそろえる。印は設定から読む |
+| `_on_confirm_pick` | `StopSteps.typed` と API キーの子への保留した入力の送り方 | `grep -n "def typed\|held" plugins/ndf/src/ndf/domains/relay/wrapper_stop.py` | 使う |
+| `_on_confirm_wait` | `_write_state`（`stalled` と止まりの原因）・子の止め方（`StopSteps._stop_child`） | `wrapper.py`・`wrapper_stop.py` を読む | 使う。止まりの原因に `resume_confirm` を足す |
+
+### 内部のデータと定数
+
+| 名前 | 種類 | 保存先 | 既定値 |
+| --- | --- | --- | --- |
+| 確認の画面の印・自動で選ぶ選択肢の印 | 設定値 | `contracts/limits/relay.resume-confirm.json` | 実装の前の実測で入れる。空なら扱いを入れない |
+| `appear_seconds` | 設定値 | 同上 | 30 秒（実測していない） |
+
+### 単体テストの観点
+
+`plugins/ndf/tests/domains/relay/test_relay_wrapper_resume.py`（子・画面・時計は差し替える）
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_confirm_seen` | 印で `"pick"` か `"wait"` | 印の設定が空で `None` | 入力の無い起動で印が無ければ何もしない |
+| `_on_confirm_pick` | 送ってログに残す | `appear_seconds` を過ぎたらそのまま続ける | 一覧が違うと送らない |
+| `_on_confirm_wait` | 端末では子を止めず、印が消えたら会話の記録を待たずに解く。名前つきでは記録と保存の後に止める | — | 保存せずに止めない |
+
+## リレーハブ（`restart`・`spawn`）
+
+満たす決定: 決定 13・14、受け入れ条件 7、I8
+
+分け方の理由: ハブは直前の会話の ID と作業の識別子を読み、`reopen.json` に書いてラッパーを起動するだけにする。文脈の量と保存した入力はラッパーの `_first_route` が読む（モジュールマップの分け方の理由）。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `_last_segment` | `hub.py` | 新設 | `(ctx: Context, name: str) -> Optional[dict[str, Any]]` | ラッパーの状態（`wrapper.json`）から直前の会話の ID・作業の識別子・作業ごとの保存の会話・確認待ちの記録を読む |
+| `_confirm_matches` | `hub.py` | 新設 | `(seg: Mapping[str, Any], req: Mapping[str, Any]) -> bool` | 確認待ちの会話の ID・作業の識別子・一覧の識別子が引数の 3 つと一致するか |
+| `restart` | `hub.py` | 変更 | シグネチャは変えない | 直前の会話の ID があれば `reopen.json`（`why: restart`）を書いて起動する。`confirm_choice` があれば、`reopen.lock` の中で `_confirm_matches` を確かめ、一致したときだけ `why: confirm` で起動する |
+| `spawn` | `hub.py` | 変更 | シグネチャは変えない | 要求の `continue_conversation` と `work` を `reopen.json`（`why: continue`）に書く。作業ごとの保存の会話から前の作業の会話の ID を `carried` に入れる |
+| `_parser`・`_spawn_flags_error` | `relay/cli.py` | 変更 | シグネチャは変えない | `spawn --continue-conversation --work`、`restart --confirm-choice --choices --session --work`、`pending show / drop` を足す。`--continue-conversation` に `--work` が無ければ断る |
+| `_notice` | `relay/cli.py` | 変更 | シグネチャは変えない | `metrics.reopen` を足す |
+| `lines` | `notice.py` | 変更 | シグネチャは変えない | 位置の起動の記録（`launch.json`）の `reopen` を `Notice.reopen` に入れる |
+| `save_version`・`take_version` | `notice.py` | 新設 | `(state_dir: Path, session_id: str, before: str, after: str) -> None` / `(state_dir: Path, session_id: str) -> Optional[tuple[str, str]]` | バージョンの知らせの保存を書く・読んで消す |
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `restart` | 直前の会話の ID が無い | 古いラッパー・最初の起動の前 | `_last_segment` | これまでどおり登録の引数で起動 | 無し | — |
+| `restart` | `--confirm-choice` の照合が合わない・記録が無い | レーンが別の作業に使われた | `_confirm_matches` | 起動しない（`precondition`） | `ndf-relay:` の 1 行と結果 JSON | 予約を消して知らせる（耐久ワークフロー） |
+| `_parser` | `--continue-conversation` に `--work` が無い | 呼び出しの誤り | `_spawn_flags_error` | 断る（`invalid`） | 結果 JSON | 直して打ち直す |
+| `lines` | 起動の記録を読めない | ラッパーの外・古いラッパー | `signals.reopen_on` | 既定値（偽）で続ける | `metrics.reopen: false` | — |
+
+### 並行と排他
+
+| 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
+| --- | --- | --- | --- |
+| ハブの `restart --confirm-choice` と、同じレーンの別の作業の起動 | `wrapper.json` の確認待ちの記録 | `reopen.lock` の中で照合し、`reopen.json` を書いてから放す | 合わなければ何も書かない |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `_last_segment` | `registry.write_state` と、その読み手（`listing` の `_session`） | `grep -n "def write_state\|def read_state\|def _session" plugins/ndf/src/ndf/domains/relay/registry.py plugins/ndf/src/ndf/domains/relay/hub.py` | 使う。`wrapper.json` の読み方をそろえる |
+| `_confirm_matches` | 無し | 同上 | 3 つの値の比較だけなので新しく書く |
+| `save_version`・`take_version` | `markers.mark`・`take`（会話ごとの小さなファイルを書いて読んで消す） | `grep -n "def mark\|def take" plugins/ndf/src/ndf/domains/relay/markers.py` | 形をそろえる。中身（前と後のバージョン）を持つので、`markers` には入れない |
+
+### 単体テストの観点
+
+`plugins/ndf/tests/domains/relay/test_relay_hub.py`・`test_relay_cli.py`・`test_notice.py`
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `restart` | 直前の会話の ID で `reopen.json` を書く | ID が無いと登録の引数 | 照合が合わないと起動しない |
+| `spawn` | `--continue-conversation --work` を渡す | 作業の識別子が違う起動も `reopen.json` に `work` を書く | `--work` が無いと断る |
+| `lines` | 新しいラッパーで `reopen` が真 | — | 古い起動の記録で偽 |
+
+## レーンの起動（`progress/`）
+
+満たす決定: 決定 2・14、受け入れ条件 7、I8（確認の予約は設計書「確認待ち」）
+
+分け方の理由: 続きの起動かどうかは、これまでの `Launch.continues`（中止・回答の後の next・`/goal` の入れ直し）と、再開の指示による起動し直し（`act.recovery`）で決まるので、`run.py` がそこから `--continue-conversation --work` を付ける。確認の予約は計画のステートマシンへ事象として書き、空いた枠で起動するのは `run.py` の 1 か所に置く。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `spawn` | `lane/launch.py` | 変更 | `(repo, plan, lane, cwd, first, run=None, work: Optional[str] = None, continue_conversation: bool = False) -> dict[str, Any]` | 引数を `_spawn_args` へ渡す |
+| `replace` | `lane/launch.py` | 変更 | `(repo, plan, lane, cwd, first, seat, work: Optional[str] = None, continue_conversation: bool = False) -> dict[str, Any]` | 同上 |
+| `_spawn_args` | `lane/launch.py` | 変更 | `(repo, plan, lane, cwd, first, own, work: Optional[str] = None, continue_conversation: bool = False) -> list[str]` | `--work`（いつも）と `--continue-conversation`（続きだけ）を足す |
+| `confirm` | `lane/launch.py` | 新設 | `(repo, plan, lane, reservation: Mapping[str, Any], run=None) -> dict[str, Any]` | `ndf relay restart <名前> --confirm-choice … --choices … --session … --work …` を打つ |
+| `judge` | `lane/liveness.py` | 変更 | シグネチャは変えない | ラッパーの止まりの原因が `resume_confirm` なら区分 `resume_confirm` を返す（`ask_stalled` と分ける） |
+| `launch_lane`・`_relaunch` | `plan/run.py` | 変更 | シグネチャは変えない | 続きの起動に `continue_conversation=True` を、すべての起動に作業の識別子（スプリントの ID か開発ループの名前）を付ける |
+| `write_confirm` | `plan/run.py` | 新設 | `(conn: Any, plan_id: str, reservation: Mapping[str, Any]) -> bool` | 予約を計画のステートマシンへ書く。同じレーンの前の予約を置き換える |
+| `confirm_due` | `plan/run.py` | 新設 | `(spec: dict[str, Any]) -> list[dict[str, Any]]` | 空いた枠があれば、予約したレーンがまだ同じ確認待ちかを確かめて `launch.confirm` を打つ。違えば予約を消して知らせる |
+| `drop_pending` | `plan/run.py` | 新設 | `(spec: dict[str, Any], lane_name: str, work: str) -> None` | 作業の完了で、作業ごとの保存の会話を引いて `ndf relay pending drop <会話の ID>` を打つ |
+| `lanes_workflow` | `plan/run.py` | 変更 | シグネチャは変えない | 1 回の判定で、ほかの起動より先に `confirm_due` を呼ぶ |
+| `_cmd_confirm` | `plan/cli.py` | 新設 | `(a: argparse.Namespace, conn: Any, repo: str) -> dict[str, Any]` | レーンが確認待ちで番号が記録にあるかを確かめ、`write_confirm` を呼ぶ |
+| `confirm` の parser | `plan/cli_parser.py` | 変更 | `ndf lanes confirm <名前> --choice <番号>` | 引数を足す |
+
+`ndf lanes confirm` の `<名前>` は、レーンのラッパーの名前にする。計画は登録簿の項目の `plan` から引く。オーガナイザーへの知らせと `ndf relay restart <名前>` と同じ名前で打てるようにするためである（詳細設計で決めた）。
+
+`confirm_due` を `lanes_workflow` の中で先に呼ぶのは、利用者が判断を済ませた作業を、まだ枠を得ていない作業より先に進めるためである（設計書「確認待ち」）。本数の上限の判定はこれまでの `_free` を使い、別の数え方を作らない。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_cmd_confirm` | 確認待ちでない・番号が無い | 状態の変化・誤入力 | ラッパーの一覧の記録 | 予約せずに理由を返す | 結果 JSON | 直して打ち直す |
+| `confirm_due` | 空きが無い | 本数の上限 | `_free` | 起動を打たずに次の判定を待つ | 無し | 予約は残る |
+| `confirm_due` | 会話の ID か作業の識別子が予約と違う | レーンが別の作業に使われた | 起動の直前の一覧 | 起動せず予約を消し、オーガナイザーへ知らせる（`report`） | 計画の知らせ | オーガナイザーが聞き直す |
+| `confirm_due` | ハブが `precondition` で断った | 照合の間の変化 | `launch.confirm` の結果 | 同上 | 同上 | 同上 |
+| `drop_pending` | 消せない・使用中 | 動いている起動 | `pending drop` の結果 | 既定値で続ける（期限で消える） | 無し | — |
+
+### 並行と排他
+
+| 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
+| --- | --- | --- | --- |
+| `ndf lanes confirm` と耐久ワークフローの判定 | 計画のステートマシンの予約 | 計画のステートマシンへの書き込み（これまでのトランザクション） | 予約は 1 つで、後の選択が置き換える |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `confirm` | `_relay`・`_entry`（`ndf relay` の打ち方） | `lane/launch.py` を読む | 使う |
+| `write_confirm` | `table.open_request`・`store`（計画のステートマシンへの書き込み） | `run.py` の `write_report` を読む | 使う |
+| `confirm_due` | `_free`・`_relaunch_check`・`launch.wrappers` | `grep -n "def _free\|def _relaunch_check" run.py` | 使う |
+| `drop_pending` | `launch.wrappers`（ラッパーの状態の一覧） | 同上 | 使う。作業ごとの保存の会話は一覧の `works` から読む |
+| `_cmd_confirm` | `plan/cli.py` の `_cmd_answered`（計画のステートマシンへ書くサブコマンド） | `grep -n "def _cmd_answered" plugins/ndf/src/ndf/progress/plan/cli.py` | 形をそろえる |
+
+### 単体テストの観点
+
+`plugins/ndf/tests/progress/test_lane_launch.py`・`test_lane_liveness.py`・`test_plan_run.py`・`test_plan_run_relaunch.py`・`test_plan_confirm.py`
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `launch_lane` | 続きの起動に `--continue-conversation --work`、新しい作業の起動は `--work` だけ | — | 名前の一致だけで続きにしない |
+| `judge` | `resume_confirm` を返す | — | `ask_stalled` として返さない |
+| `confirm_due` | 空いた最初の判定で、ほかより先に打つ | 空きが無い間は打たない | 会話か作業が違えば打たずに予約を消して知らせる |
+| `_cmd_confirm` | 予約が書かれ、2 回目で置き換わる | — | 確認待ちでない・番号が無いで予約しない |
+| `drop_pending` | 作業の完了で消える | レーンが別の作業を始めただけでは消さない | 消せなくても止まらない |
