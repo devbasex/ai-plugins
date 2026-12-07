@@ -73,6 +73,19 @@ def doc_path(numbers: Iterable[int], kind: str) -> str:
     return f"{folder()}/{dir_name(numbers)}/{kind}"
 
 
+def legacy_doc_path(numbers: Iterable[int], kind: str) -> str:
+    """旧い形のパス `issues/issue-<番号の並び>-<kind>`。`migrated_path` の逆で、履歴の旧い形の候補を作るために使う。"""
+    if not kind or "/" in kind:
+        raise ValueError(f"文書の名前は `/` を含まない 1 つの名前にする: {kind!r}")
+    return f"{folder()}/{PREFIX}{dir_name(numbers)}-{kind}"
+
+
+def requirements_pair(number: int) -> tuple[str, str]:
+    """番号の要求仕様書の（新しい形のパス, 旧い形のパス）。履歴を読む処理は両方を候補にして `chosen_path` で選ぶ。"""
+    kind = KINDS[REQUIREMENTS_SUFFIX]
+    return doc_path([number], kind), legacy_doc_path([number], kind)
+
+
 def issue_dir_numbers(name: str) -> frozenset[int]:
     """ディレクトリの名前が番号の並びなら番号の集合、違えば空集合。"""
     return name_numbers(ISSUE_DIR, name)

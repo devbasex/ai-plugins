@@ -464,7 +464,7 @@ def record_reads(g: git.Git, branch: str, report: Mapping[str, Any], targets: Se
     read = [(path, rec) for path, rec in read if rec["verdict"] in CHECKED]
     try:
         repo = g.remote_repo(remote)
-        blobs = g.run("hash-object", "--", *(path for path, _ in read)).split() if read else []
+        blobs = g.hash_files(*(path for path, _ in read))
         check = new_check_id()
         base = {"repo": repo, "check": check, "branch": branch, "gate": None, "pr": None}
         for (path, rec), blob in zip(read, blobs, strict=True):
