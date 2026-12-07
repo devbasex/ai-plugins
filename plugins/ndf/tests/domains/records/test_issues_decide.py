@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ndf.domains.records import issues_decide as decide
 from ndf.domains.records.issues_decide import FileSeen, GlossaryRef
 
@@ -85,6 +87,12 @@ def test_legacy_items_lists_old_form_files_references_and_globs() -> None:
     ]
     assert got[1]["term"] == "語"
     assert all(r["root"] == "/w" for r in got)
+
+
+@pytest.mark.parametrize("glob", ["issues/issue-53*-design.md", "issues/issue-*-notes.md", "issues/issue-5300*"])
+def test_legacy_items_reports_a_glob_narrowed_by_number_or_with_any_document_name(glob: str) -> None:
+    got = decide.legacy_items([], [], None, globs=(glob, "issues/**/*.md"))
+    assert [r["path"] for r in got] == [glob]
 
 
 def test_verdict_follows_the_table_from_the_top() -> None:

@@ -84,14 +84,25 @@ def _git_paths(git: Git, *command: str, tree: Sequence[str] = ()) -> frozenset[s
     return frozenset(os.fsdecode(rec.split(b"\t", 1)[1]) for rec in out.split(b"\0") if b"\t" in rec)
 
 
+def _inside(root: Path, path: Path, what: str) -> None:
+    """`path` の実体（リンク・`..`・絶対パスをたどった先）が作業場所の中になければ `ScanError`（作業場所の外のファイルを読まない）。"""
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise ScanError("precondition", f"{what} が作業場所の外を指すので読まない")
+
+
 def _glossary_settings(root: Path) -> tuple[list[GlossaryRef], list[str]]:
-    """用語集の `pending_source` に残った参照と、検査の対象パス（`check.paths`）。設定が無ければどちらも空。"""
+    """用語集の `pending_source` に残った参照と、検査の対象パス（`check.paths`）。設定が無ければどちらも空。
+
+    設定と `source` は作業場所の中にあるときだけ読む。設定は 1 回だけ解析し、保存先と対象パスの両方をそこから求める。"""
     settings = glossary.settings_file(root)
     if not settings.is_file():
         return [], []
+    _inside(root, settings, "用語集の設定")
     try:
         raw = jsonfile.read_object(settings)
-        source = glossary.load(root, glossary.layout(root))
+        lay = glossary.layout_of(raw)
+        _inside(root, root / lay.source, "用語集の source")
+        source = glossary.load(root, lay)
     except (jsonfile.JsonFileError, glossary.GlossaryError) as exc:
         raise ScanError("precondition", f"用語集の設定を読めない: {exc}") from None
     refs = [GlossaryRef(str(t["term"]), t["pending_source"]) for t in source["terms"] if isinstance(t.get("pending_source"), str)]
@@ -155,21 +166,41 @@ def repo_hub(root: Path) -> GitHub:
     return GitHub(Git(root).remote_repo(), github.client())
 
 
+def _repo_key(hub: GitHub) -> str:
+    """リポジトリを集約するキー。GitHub は所有者とリポジトリの名前の大文字と小文字を区別しないので、小文字にそろえる。"""
+    return hub.repo.casefold()
+
+
+def _hubs(dirs: dict[Path, list[issues_decide.IssueDir]], hub: Callable[[Path], GitHub]) -> dict[Path, GitHub]:
+    """Issue のディレクトリがある作業場所だけの GitHub。番号の無い作業場所では認証情報を取らない。
+
+    認証情報を取れない（`GitHubError`）作業場所は含めない（その番号は読めなかったことになる）。リモートを読めなければ `GitError`。"""
+    hubs: dict[Path, GitHub] = {}
+    for root, found in dirs.items():
+        if not found:
+            continue
+        try:
+            hubs[root] = hub(root)
+        except GitHubError:
+            continue
+    return hubs
+
+
 def _repo_states(
-    roots: Sequence[Path], scans: dict[Path, Scan], hubs: dict[Path, GitHub]
+    dirs: dict[Path, list[issues_decide.IssueDir]], hubs: dict[Path, GitHub]
 ) -> dict[str, tuple[dict[int, bool], frozenset[int]]]:
     """GitHub のリポジトリごとの、Issue の開閉と読めなかった番号。リポジトリごとに 1 回だけ読み、全体が失敗したら全部の番号を読めなかったことにする。"""
     numbers: dict[str, set[int]] = {}
-    for root in roots:
-        for d in issues_decide.issue_dirs(scans[root].files):
-            numbers.setdefault(hubs[root].repo, set()).update(d.numbers)
+    for root, h in hubs.items():
+        for d in dirs[root]:
+            numbers.setdefault(_repo_key(h), set()).update(d.numbers)
     states: dict[str, tuple[dict[int, bool], frozenset[int]]] = {}
-    for root in roots:
-        repo = hubs[root].repo
+    for h in hubs.values():
+        repo = _repo_key(h)
         if repo in states:
             continue
         try:
-            states[repo] = issue_states(hubs[root], numbers.setdefault(repo, set()))
+            states[repo] = issue_states(h, numbers[repo])
         except GitHubError:
             states[repo] = ({}, frozenset(numbers[repo]))
     return states
@@ -195,23 +226,24 @@ def check(roots: Sequence[Path], hub: Callable[[Path], GitHub] = repo_hub) -> di
     """作業場所ごとに走査し、GitHub のリポジトリごとに開閉を 1 回だけ読んで、閉じた Issue の文書と旧い形の行を返す。
 
     Issue の番号はリポジトリの中でしか一意でないので、別のリポジトリの作業場所の番号は 1 つの照会にまとめない。
+    GitHub の認証情報を取れない作業場所の番号は、開閉の照会に失敗したときと同じく読めなかった番号にする。
     """
     try:
         scans = {root: scan(root) for root in roots}
-        hubs = {root: hub(root) for root in roots}
+        dirs = {root: issues_decide.issue_dirs(scans[root].files) for root in roots}
+        hubs = _hubs(dirs, hub)
     except ScanError as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)
     except GitError as exc:
         return result.stopped(TOOL, "precondition", f"作業場所のリモートを読めない: {exc}")
-    states = _repo_states(roots, scans, hubs)
+    states = _repo_states(dirs, hubs)
     items: list[dict[str, Any]] = []
     unread: set[int] = set()
     for root in roots:
-        closed, missed = states[hubs[root].repo]
-        dirs = issues_decide.issue_dirs(scans[root].files)
+        closed, missed = states[_repo_key(hubs[root])] if root in hubs else ({}, frozenset())
         items += issues_decide.legacy_items(scans[root].files, scans[root].refs, str(root), scans[root].globs)
-        items += issues_decide.stale_items(dirs, closed, missed, str(root))
-        unread |= {n for d in dirs for n in d.numbers if n in missed or n not in closed}
+        items += issues_decide.stale_items(dirs[root], closed, missed, str(root))
+        unread |= {n for d in dirs[root] for n in d.numbers if n in missed or n not in closed}
     return _report(items, frozenset(unread))
 
 

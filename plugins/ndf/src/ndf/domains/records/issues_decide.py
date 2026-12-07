@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import fnmatch
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -85,11 +86,31 @@ def stale_items(dirs: Sequence[IssueDir], closed: Mapping[int, bool], unread: fr
     return rows
 
 
+# glob の 1 つのワイルドカード（`*`・`?`・`[...]`）
+_WILDCARD = re.compile(r"\*+|\?|\[!?\]?[^\]]*\]")
+
+
+def _filled(m: re.Match[str]) -> str:
+    """ワイルドカードを埋める 1 つの例。`*` は番号の続きと名前の両方になれる `1-x`、`?` は `1`、`[...]` は最初の文字。"""
+    token = m.group(0)
+    if token.startswith("*"):
+        return "1-x"
+    if token == "?" or token.startswith("[!"):
+        return "1"
+    return token[1]
+
+
 def _is_legacy_glob(glob: str) -> bool:
-    """用語集の検査の対象パスの glob が、旧い形のファイルに当たり、新しい形のファイルに当たらないか。"""
-    legacy = [f"{issue_docs.folder()}/{issue_docs.PREFIX}1-{name}" for name in (*issue_docs.KINDS.values(), "design-decisions.md")]
-    current = [f"{issue_docs.folder()}/1/{name}" for name in (*issue_docs.KINDS.values(), "design-decisions.md")]
-    return any(fnmatch.fnmatchcase(p, glob) for p in legacy) and not any(fnmatch.fnmatchcase(p, glob) for p in current)
+    """用語集の検査の対象パスの glob が、旧い形のファイルに当たり、新しい形のファイルに当たらないか。
+
+    ワイルドカードを埋めた例が旧い形のパスの定義（`issue_docs.legacy_parts`）に当たるか、どの番号・名前でも当たる glob が
+    旧い形の例に当たれば旧い形とみなす（`issues/issue-53*-design.md` や任意の文書名も拾う）。"""
+    names = (*issue_docs.KINDS.values(), "design-decisions.md")
+    current = [f"{issue_docs.folder()}/1/{name}" for name in names]
+    if any(fnmatch.fnmatchcase(p, glob) for p in current):
+        return False
+    legacy = [f"{issue_docs.folder()}/{issue_docs.PREFIX}1-{name}" for name in names]
+    return issue_docs.legacy_parts(_WILDCARD.sub(_filled, glob)) is not None or any(fnmatch.fnmatchcase(p, glob) for p in legacy)
 
 
 def legacy_items(

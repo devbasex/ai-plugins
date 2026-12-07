@@ -199,3 +199,51 @@ def test_records_issues_check_runs_through_the_command(root: Path, monkeypatch: 
     got = last_result(capsys.readouterr().out)
     assert code != 0 and result.errors(got, code) == []
     assert [r["path"] for r in _rows(got, "stale_docs")] == ["issues/7"]
+
+
+def _no_credentials(root: Path) -> FakeHub:
+    raise GitHubError("GitHub の認証が無い")
+
+
+def test_check_without_credentials_reports_unreadable_like_a_failed_query(root: Path) -> None:
+    _write(root, "issues/7/design.md")
+    got = issues_cmd.check([root], _no_credentials)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "github")
+    assert [r["path"] for r in _rows(got, "unreadable")] == ["issues/7"]
+
+
+def test_check_without_issue_directories_does_not_ask_for_credentials(root: Path) -> None:
+    _write(root, "issues/issue-5-design.md")
+    got = issues_cmd.check([root], _no_credentials)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "check_failed")
+    assert [r["category"] for r in got["items"]] == ["legacy_layout"]
+
+
+def test_check_reads_once_when_repository_names_differ_only_in_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    a, b = _repo(tmp_path, "r"), _repo(tmp_path, "r2")
+    _write(a, "issues/7/design.md")
+    _write(b, "issues/8/design.md")
+    hub_a, hub_b = FakeHub("Owner/Repo", {7: "CLOSED", 8: "OPEN"}), FakeHub("owner/repo", {7: "CLOSED", 8: "OPEN"})
+    _check([a, b], {a: hub_a, b: hub_b})
+    assert (hub_a.calls, hub_b.calls) == ([[7, 8]], [])
+
+
+@pytest.mark.parametrize("source", ["../outside/g.json", "link/g.json"])
+def test_check_does_not_read_a_glossary_source_outside_the_worktree(root: Path, tmp_path: Path, source: str) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "g.json").write_text(json.dumps({"contexts": [], "terms": []}), encoding="utf-8")
+    (root / "link").symlink_to(outside)
+    _write(root, ".ndf/glossary.json", json.dumps({"source": source, "document": "g.md"}))
+    got = issues_cmd.check([root], lambda r: FakeHub("o/r", {}))  # type: ignore[arg-type,return-value]
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
+
+
+def test_check_does_not_read_a_glossary_settings_link_outside_the_worktree(root: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps({"source": "g.json", "document": "g.md"}), encoding="utf-8")
+    (root / ".ndf").mkdir()
+    (root / ".ndf" / "glossary.json").symlink_to(outside)
+    got = issues_cmd.check([root], lambda r: FakeHub("o/r", {}))  # type: ignore[arg-type,return-value]
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
