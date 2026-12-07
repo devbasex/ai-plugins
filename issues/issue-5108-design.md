@@ -218,6 +218,8 @@ graph TD
 | 4（決定 3） | 状態ファイルに `gate_rejections` が無く、`--gate-rejections 1` の起動は回し直す | 欠けを今の引数の値で埋めると落ちる |
 | 決定 2 | `--round-pool` と `--gate-rejections` が付いた既定のレビューの起動を、再実行の検査が既定の起動と見分ける | 検査を直さないと落ちる |
 
+詳細設計は別ファイルにした（新設する関数 11・シグネチャを変える関数 1）: [issue-5108-design-detail.md](./issue-5108-design-detail.md)
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
