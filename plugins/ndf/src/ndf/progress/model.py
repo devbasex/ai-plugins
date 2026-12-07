@@ -40,6 +40,8 @@ AFTER_RELEASE = "after_release"
 MVV_GATE_STEPS = {gate: f"{gate}-mvv" for gate in contracts.schema_enum(CONTEXT, "/$defs/mvv_gate/properties/gate")}
 # 承認ゲートが人の回答を待つと決まった工程の MVV 判定へ渡す引数（`ndf records mvv gate`。判定は打つが省かない。#4795）
 ASK_HUMAN_FLAG = "--ask-human"
+# ステートマシンの ID を受ける引数（`ndf records mvv gate`・`ndf worktree remove`・`ndf loop close-plan`）
+MACHINE_FLAG = "--machine"
 # MVV 判定で省いてよい承認ゲートの区分。リリース承認ゲートは保留を読む PR の範囲が決まるまで省かない（#3959 の決定 3。#4105 が足す）
 MVV_SKIP_GATES: tuple[str, ...] = ("design",)
 # 承認ゲートの質問の id の長さ（sha256 の頭）

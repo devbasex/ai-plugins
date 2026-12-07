@@ -35,6 +35,10 @@ on:
         description: release_branch の設定で集めるスプリントブランチ（空白か改行の区切り）
         required: false
         default: ""
+      prs:
+        description: assemble で、本番ブランチの最新コミットを起点に一時の作業場所へマージするスプリントの PR（<番号>@<HEAD の SHA> を空白か改行で区切る。本番ブランチは変えず、承認用のリリースの PR を作る）
+        required: false
+        default: ""
       pr:
         description: merge するリリースの PR の番号
         required: false
@@ -68,6 +72,7 @@ jobs:
       channel: ${{ inputs.channel || 'production' }}
       level: ${{ inputs.level || 'patch' }}
       units: ${{ inputs.units || '' }}
+      prs: ${{ inputs.prs || '' }}
       pr: ${{ inputs.pr || '' }}
       approval: ${{ inputs.approval || '' }}
       since: ${{ github.event_name == 'push' && github.event.before || '' }}

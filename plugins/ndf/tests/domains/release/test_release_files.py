@@ -12,7 +12,6 @@ from typing import Any
 import git_sandbox
 import pytest
 
-from ndf import cli
 from ndf.adapters.github import GitHubError
 from ndf.contracts import result as contracts_result
 from ndf.adapters import git as git_mod
@@ -689,255 +688,141 @@ def test_issue_3106_cleanup_uses_the_given_remover() -> None:
     assert swept.removed == (Path("/w1"),) and swept.kept == ((Path("/w3"), "locked"),)
 
 
-def test_release_steps_is_registered_and_stops_with_cause(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.COMMANDS[release_cli.TOOL] == release_cli.__name__
-    hub = FakeHub(pulls={7: pull(base="develop")})
-    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: hub)
-    code = release_cli.main(["approval-check", "--pr", "7", "--production", "main"])
-    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert out["status"] == "stopped" and out["cause"]["kind"] == "not_applicable" and code != 0
+def _config_commit(root: Path, release: dict[str, Any], message: str) -> str:
+    """`.ndf/project.json` の `release` を差し替えた plugin の設定を書いてコミットし、SHA を返す。"""
+    sec = section("plugin")
+    sec["release"].update(release)
+    write_json(root / ".ndf" / "project.json", {"version": 1, "branch_strategy": sec})
+    git_sandbox.sh(root, "add", "-A")
+    git_sandbox.sh(root, "commit", "-q", "--allow-empty", "-m", message)
+    return git_sandbox.sh(root, "rev-parse", "HEAD").strip()
 
 
-def test_approval_check_skips_sprint_pulls_on_trunk(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """trunk で本番宛てでも、head がリリースブランチの書式に合わない PR は証跡を読まず not_applicable で終える。"""
-    hub = FakeHub(pulls={7: pull(ref="sprint/x")})
-    # 判定はマージ先の設定で行う（#4795）
-    hub.files = {"main": (json.dumps({"version": 1, "branch_strategy": strategy("plugin").section}), "c1")}
-    monkeypatch.setattr(release_cli, "_hub", lambda args, remote=None: hub)
-    monkeypatch.setattr(release_cli.land, "gauge", lambda *a, **k: pytest.fail("証跡を読んだ"))
-    code = release_cli.main(["approval-check", "--pr", "7", "--production", "main"])
-    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert out["status"] == "stopped" and out["cause"]["kind"] == "not_applicable" and code != 0
-    assert hub.requests == []
+@pytest.mark.parametrize(("then", "made_tag"), [({"tag": None}, None), ({"tag": "{plugin}-v{version}"}, "kit-v1.2.3")])
+def test_pr_5197_publish_decides_each_commit_with_its_own_release_setting(
+    tmp_path: Path, then: dict[str, Any], made_tag: str | None
+) -> None:
+    """PR 5197 の r2-6: 1 回の push の前のコミットは、公開するか・タグの書式を、そのコミットの設定で決める。後のコミットで
+    `release.tag` を `null` から有効にしても、前のコミットのタグは作らない。前のコミットと後のコミットで書式が違えば、前のコミットの
+    書式の名前で作る。"""
+    root, _ = _bumped_repo(tmp_path)
+    before = git_sandbox.sh(root, "rev-parse", "HEAD^").strip()
+    git_sandbox.sh(root, "reset", "-q", "--soft", "HEAD^")
+    bumped = _config_commit(root, then, "Release: kit v1.2.3")
+    head = _config_commit(root, {}, "公開の設定を既定へ戻した")
+    hub = FakeHub()
+    _bump_pull(hub, bumped, (_block(),))
+    _absent(hub, "kit--v1.2.3", "kit-v1.2.3")
+    made = tagging.publish(root, hub, head, strategy("plugin"), since=before)
+    assert {m.name for m in made} == ({made_tag} if made_tag else set())
+    if made_tag:
+        tag = next(p for m, path, p in hub.requests if m == "POST" and path.endswith("/git/refs"))
+        assert tag == {"ref": f"refs/tags/{made_tag}", "sha": bumped}
 
 
-def _options(parser: argparse.ArgumentParser) -> dict[str, list[tuple]]:
-    """サブコマンドごとの引数の (名前, 必須, 既定, 選択肢, 型, 種類)。"""
-    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-    return {
-        name: [
-            (a.option_strings[0], a.required, a.default, tuple(a.choices) if a.choices else None, a.type, type(a).__name__)
-            for a in sp._actions
-            if a.option_strings and a.dest != "help"
-        ]
-        for name, sp in sub.choices.items()
-    }
+def test_pr_5197_publish_reads_the_settings_of_the_pushed_commits_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 5197 の r2-10: HEAD より前のコミットの設定と登録は、コミットの数によらず git の 1 回の起動でまとめて読み、同じ中身の設定は
+    作り直さない。"""
+    root, _ = _bumped_repo(tmp_path)
+    _config_commit(root, {}, "設定を置いた")
+    before = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
+    for n in range(3):
+        git_sandbox.sh(root, "commit", "-q", "--allow-empty", "-m", f"直し {n}")
+    head = git_sandbox.sh(root, "rev-parse", "HEAD").strip()
+    git_sandbox.sh(root, "checkout", "-q", "--detach", before)  # 作業場所の HEAD より後のコミットも読む
+    batches: list[int] = []
+    loads: list[str] = []
+    real_blobs, real_load = git_mod.Git.blobs, tagging.branch_strategy.load_from_blobs
+    monkeypatch.setattr(git_mod.Git, "blobs", lambda self, *names: batches.append(len(names)) or real_blobs(self, *names))
+    monkeypatch.setattr(tagging.branch_strategy, "load_from_blobs", lambda b, c, cwd: loads.append(c) or real_load(b, c, cwd))
+    assert tagging.publish(root, FakeHub(), head, strategy("plugin"), since=before) == []
+    assert len(batches) == 1 and len(loads) == 1
 
 
-def test_release_steps_parser_current_behavior() -> None:
-    """現状固定（_parser）: サブコマンドの並びと、サブコマンドごとの引数の必須・既定・選択肢・型。"""
-    common = [("--root", False, ".", None, None, "_StoreAction"), ("--repo", False, None, None, None, "_StoreAction")]
-
-    def req(name: str, type_: type | None = None, choices: tuple | None = None) -> tuple:
-        return (name, True, None, choices, type_, "_StoreAction")
-
-    def opt(name: str, default: str | None = None, choices: tuple | None = None) -> tuple:
-        return (name, False, default, choices, None, "_StoreAction")
-
-    target = [
-        req("--base"),
-        req("--production"),
-        req("--channel", choices=("production", "dev")),
-        opt("--level", "patch", ("major", "minor", "patch")),
-        opt("--plugin"),
-        ("--units", False, (), None, None, "_StoreAction"),
-        ("--pr", False, None, None, int, "_StoreAction"),
-    ]
-    pr = req("--pr", int)
-    expected = {
-        "assemble": common + target,
-        "materials": common + target + [opt("--out")],
-        "present": common + [pr, opt("--material"), ("--reask", False, False, None, None, "_StoreTrueAction")],
-        "answer": common
-        + [
-            pr,
-            opt("--answer", choices=("approved", "rejected")),
-            opt("--presented"),
-            ("--resume", False, None, None, int, "_StoreAction"),
-            opt("--material-sha256"),
-            ("--presentation", False, None, None, int, "_StoreAction"),
-            opt("--after"),
-            opt("--judged-base"),
-            opt("--judged-config"),
-            req("--by", choices=("user", "mvv")),
-        ],
-        "approval-check": common + [pr, req("--production")],
-        "approval-state": common + [pr],
-        "notes": common + [pr],
-        "pull-checks": common + [pr],
-        "merge": common + [pr, req("--budget", float), opt("--approval")],
-        "dispatch-merge": common
-        + [
-            pr,
-            req("--approval", int),
-            opt("--deadline"),
-            ("--wait-run", False, None, None, int, "_StoreAction"),
-            ("--wait-listed", False, False, None, None, "_StoreTrueAction"),
-            ("--wait-queue", False, False, None, None, "_StoreTrueAction"),
-            ("--recheck", False, False, None, None, "_StoreTrueAction"),
-            ("--redispatch", False, False, None, None, "_StoreTrueAction"),
-            ("--reopen", False, False, None, None, "_StoreTrueAction"),
-            ("--after-cancel", False, None, None, int, "_StoreAction"),
-        ],
-        "record": common
-        + [
-            pr,
-            req("--production"),
-            opt("--production-sha"),
-            opt("--version"),
-            ("--environment", False, [], None, None, "_AppendAction"),
-            ("--target", False, [], None, None, "_AppendAction"),
-            ("--observed", False, [], None, None, "_AppendAction"),
-            ("--correct-targets", False, False, None, None, "_StoreTrueAction"),
-            opt("--reason"),
-        ],
-        "record-acceptance": common
-        + [
-            pr,
-            req("--version"),
-            req("--commit"),
-            ("--release-pr", False, None, None, int, "_StoreAction"),
-            ("--included", True, None, None, int, "_AppendAction"),
-            opt("--unit"),
-            opt("--reason"),
-        ],
-        "verification-record": common + [pr, req("--record"), opt("--records")],
-        "records": common
-        + [
-            pr,
-            opt("--version"),
-            ("--release", False, None, None, int, "_StoreAction"),
-            opt("--unit"),
-            ("--bodies", False, False, None, None, "_StoreTrueAction"),
-            ("--issues", False, None, None, int, "_StoreAction"),
-            ("--pr-body-only", False, False, None, None, "_StoreTrueAction"),
-            ("--landed", False, False, None, None, "_StoreTrueAction"),
-        ],
-        "publish": common + [req("--revision"), opt("--since")],
-        "notes-check": common + [req("--file")],
-        "sync-base": common + [req("--main-dir"), req("--base")],
-        "config-snapshot": common + [req("--out")],
-        "config-check": common + [req("--before")],
-        "cleanup": common + [("--branch", True, None, None, None, "_AppendAction")],
-    }
-    got = _options(release_cli._parser())
-    assert list(got) == list(expected) == list(release_cli.HANDLERS)
-    assert got == expected
+def test_pr_5197_publish_reads_no_registration_of_a_commit_that_makes_no_tag(tmp_path: Path) -> None:
+    """PR 5197 の r3-5: 公開するかを設定で決めてから登録を読む。タグを作らない設定の作業場所の HEAD でマーケットプレイスの登録を
+    外しても、同じ push の前のコミット（タグを作る設定の版上げ）のタグを作る。"""
+    root, _ = _bumped_repo(tmp_path)
+    before = git_sandbox.sh(root, "rev-parse", "HEAD^").strip()
+    git_sandbox.sh(root, "reset", "-q", "--soft", "HEAD^")
+    bumped = _config_commit(root, {}, "Release: kit v1.2.3")
+    (root / ".claude-plugin" / "marketplace.json").unlink()
+    head = _config_commit(root, {"tag": None}, "タグを止めて登録を外した")
+    hub = FakeHub()
+    _bump_pull(hub, bumped, (_block(),))
+    _absent(hub, "kit--v1.2.3")
+    off = section("plugin")
+    off["release"]["tag"] = None
+    made = tagging.publish(root, hub, head, Strategy(off), since=before)
+    assert [m.name for m in made if m.kind == "tag"] == ["kit--v1.2.3"]
 
 
-def test_release_steps_parser_parses_and_requires_a_command() -> None:
-    """現状固定（_parser）: サブコマンドは必須で、引数は名前空間の属性になる。"""
-    parser = release_cli._parser()
-    with pytest.raises(SystemExit):
-        parser.parse_args([])
-    args = parser.parse_args(["cleanup", "--branch", "a", "--branch", "b"])
-    assert vars(args) == {"command": "cleanup", "root": ".", "repo": None, "branch": ["a", "b"]}
-    # merge のブランチの名前は設定（branch_strategy.branches）から読み、引数で受けない
-    args = parser.parse_args(["merge", "--pr", "3", "--budget", "1.5"])
-    assert (args.pr, args.budget) == (3, 1.5) and not hasattr(args, "base")
+def test_pr_5197_publish_keeps_a_newer_latest_across_a_tag_format_change(tmp_path: Path) -> None:
+    """PR 5197 の r3-6: タグの書式を変えた後に、古い書式のコミットのバージョンを公開し直しても、今の書式で読んだ Latest が同じユニットのより
+    新しいバージョンなら Latest にしない。"""
+    root, _ = _bumped_repo(tmp_path)
+    before = git_sandbox.sh(root, "rev-parse", "HEAD^").strip()
+    git_sandbox.sh(root, "reset", "-q", "--soft", "HEAD^")
+    bumped = _config_commit(root, {"tag": "{plugin}-v{version}"}, "Release: kit v1.2.3")
+    head = _config_commit(root, {}, "タグの書式を変えた")
+    hub = FakeHub()
+    _bump_pull(hub, bumped, (_block(),))
+    _absent(hub, "kit-v1.2.3")
+    hub.responses[("GET", "/repos/o/r/releases/latest")] = {"tag_name": "kit--v1.3.0"}
+    tagging.publish(root, hub, head, strategy("plugin"), since=before)
+    release = next(p for m, path, p in hub.requests if m == "POST" and path.endswith("/releases"))
+    assert (release["tag_name"], release["make_latest"]) == ("kit-v1.2.3", "false")
 
 
-def test_ndf_settings_parse_reads_every_key(tmp_path: Path) -> None:
-    """現状固定（_parse）: すべてのキーを読む。`undistributed` は既定（テストのファイルの表）へ足す形で、無ければ空。生の設定を `raw` に持つ。"""
-    init_repo(tmp_path)
-    raw = {
-        "version": 1,
-        "steps": [{"name": "a", "stage": "verify", "command": ["echo", "{version}"], "writes": ["x"], "timeout_seconds": 5}],
-        "undistributed": ["docs/"],
-        "bump_undistributed": True,
-    }
-    write_json(decl_mod.path_of(tmp_path), raw)
-    got = decl_mod.load(tmp_path)
-    assert got == decl_mod.NdfSettings((decl_mod.Step("a", "verify", ("echo", "{version}"), ("x",), 5.0),), ("docs/",), True)
-    assert got.raw == raw
-    write_json(decl_mod.path_of(tmp_path), {"version": 1, "undistributed": []})
-    assert decl_mod.load(tmp_path) == decl_mod.NdfSettings(undistributed=())
-    write_json(decl_mod.path_of(tmp_path), {"version": 1})
-    assert decl_mod.load(tmp_path) == decl_mod.NdfSettings()
+def _tag_setting(hub: FakeHub, tag: str, form: str | None) -> None:
+    """Latest のタグ `tag` が指すコミットの `.ndf/project.json`（`release.tag` が `form`。None ならファイルが無い）の内容の API の応答。"""
+    import base64
+
+    path = "/repos/o/r/contents/.ndf/project.json"
+    if form is None:
+        hub.responses[("GET", path)] = not_found()
+        return
+    sec = section("plugin")
+    sec["release"]["tag"] = form
+    text = json.dumps({"version": 1, "branch_strategy": sec})
+    hub.responses[("GET", path)] = {"content": base64.b64encode(text.encode()).decode(), "encoding": "base64"}
 
 
-# NOTE: 現状固定。timeout_seconds に真偽の true を書くと 1 秒として通る（bool は int の一種）。直すなら別の変更で行う。
-def test_ndf_settings_parse_accepts_bool_timeout_as_number(tmp_path: Path) -> None:
-    init_repo(tmp_path)
-    write_json(
-        decl_mod.path_of(tmp_path), {"version": 1, "steps": [{"name": "a", "stage": "dev", "command": ["t"], "timeout_seconds": True}]}
-    )
-    assert decl_mod.load(tmp_path).steps == (decl_mod.Step("a", "dev", ("t",), (), 1.0),)
+def test_pr_5197_publish_reads_the_latest_version_with_the_tag_format_at_its_commit(tmp_path: Path) -> None:
+    """PR 5197 の r4-3・r5-6: 失敗した古い実行を再実行すると、公開するコミットも作業場所の HEAD も古いタグの書式で、新しい書式の
+    Latest のタグを読めない。そのときはタグが指すコミットの設定の書式でタグを読む。人が編集できる Release の名前（ここでは古い
+    バージョンに書き換えた）は根拠にせず、同じユニットのより新しいバージョンなら Latest にしない。"""
+    root, _ = _bumped_repo(tmp_path)
+    before = git_sandbox.sh(root, "rev-parse", "HEAD^").strip()
+    git_sandbox.sh(root, "reset", "-q", "--soft", "HEAD^")
+    old = {"tag": "{plugin}-v{version}"}
+    bumped = _config_commit(root, old, "Release: kit v1.2.3")
+    hub = FakeHub()
+    _bump_pull(hub, bumped, (_block(),))
+    _absent(hub, "kit-v1.2.3")
+    hub.responses[("GET", "/repos/o/r/releases/latest")] = {"tag_name": "release-kit-1.3.0", "name": "kit v1.2.0"}
+    _tag_setting(hub, "release-kit-1.3.0", "release-{plugin}-{version}")
+    sec = section("plugin")
+    sec["release"].update(old)
+    tagging.publish(root, hub, bumped, Strategy(sec), since=before)
+    release = next(p for m, path, p in hub.requests if m == "POST" and path.endswith("/releases"))
+    assert (release["tag_name"], release["make_latest"]) == ("kit-v1.2.3", "false")
 
 
 @pytest.mark.parametrize(
-    ("raw", "message"),
+    ("tag", "form", "want"),
     [
-        ({"version": 2}, "設定の version が 1 でない: 2"),
-        ({}, "設定の version が 1 でない: None"),
-        ({"version": "1"}, "設定の version が 1 でない: '1'"),
-        ({"version": 1, "steps": {}}, "steps は配列"),
-        ({"version": 1, "bump_undistributed": "yes"}, "bump_undistributed は真偽"),
-        ({"version": 1, "bump_undistributed": None}, "bump_undistributed は真偽"),
-        ({"version": 1, "undistributed": "x"}, "undistributed は文字列の配列"),
-        ({"version": 1, "steps": [1]}, "steps の行がオブジェクトでない: 1"),
-        (
-            {"version": 1, "steps": [{"name": "a", "stage": "x", "command": ["t"]}]},
-            "steps の行の name か stage（production, dev, verify）が違う: {'name': 'a', 'stage': 'x', 'command': ['t']}",
-        ),
-        ({"version": 1, "steps": [{"name": "a", "stage": "dev", "command": []}]}, "steps の a の command は空でない文字列の配列"),
-        (
-            {"version": 1, "steps": [{"name": "a", "stage": "dev", "command": ["t"], "timeout_seconds": 0}]},
-            "steps の a の timeout_seconds は正の数",
-        ),
-        ({"version": 1, "steps": [{"name": "a", "stage": "dev", "command": ["t"], "writes": "x"}]}, "writes は文字列の配列"),
+        ("release-kit-1.3.0", "release-{plugin}-{version}", "false"),
+        ("release-kit-1.2.0", "release-{plugin}-{version}", "true"),
+        ("release-kit-extra-9.0.0", "release-{plugin}-{version}", "true"),
+        ("release-kit-1.3.0", None, "true"),
     ],
 )
-def test_ndf_settings_parse_errors(tmp_path: Path, raw: dict, message: str) -> None:
-    """現状固定（_parse）: 形の違う設定は、キーごとの文言の `NdfSettingsError`。"""
-    init_repo(tmp_path)
-    write_json(decl_mod.path_of(tmp_path), raw)
-    with pytest.raises(decl_mod.NdfSettingsError) as caught:
-        decl_mod.load(tmp_path)
-    assert str(caught.value) == message
-
-
-def test_ndf_settings_load_errors_name_the_file(tmp_path: Path) -> None:
-    """現状固定（load）: 読めない・オブジェクトでない設定はファイルのパスを書いた `NdfSettingsError`。"""
-    init_repo(tmp_path)
-    path = decl_mod.path_of(tmp_path)
-    assert path == tmp_path / ".ndf" / "release.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("[1]", encoding="utf-8")
-    with pytest.raises(decl_mod.NdfSettingsError) as caught:
-        decl_mod.load(tmp_path)
-    assert str(caught.value) == f"{path} が JSON のオブジェクトでない"
-    path.write_text("{bad", encoding="utf-8")
-    with pytest.raises(decl_mod.NdfSettingsError) as caught:
-        decl_mod.load(tmp_path)
-    assert str(caught.value).startswith(f"{path} を読めない: ")
-
-
-def test_release_steps_args_table_matches_handlers() -> None:
-    """ハンドラーの表（HANDLERS）は引数の表（ARGS）のハンドラーを同じ順に持つ。"""
-    assert list(release_cli.HANDLERS.values()) == list(release_cli.ARGS)
-
-
-def test_name_formats_current_behavior() -> None:
-    """現状固定（I-021）: 名前の書式の作る側と読み戻す側。タグは基底のバージョン（接尾辞を落とす）で作り、
-    リリースブランチは接尾辞もビルドのメタデータも残す。リリースブランチの `{plugin}` は空で埋め、`{version}` の無い書式は読み戻さない。"""
-    default = names_decide.NameFormats(None)
-    assert default.branch_of("1.2.3-dev.4") == "release/v1.2.3-dev.4" and default.branch_of("1.2.3+b.1") == "release/v1.2.3+b.1"
-    with pytest.raises(names_decide.version_decide.VersionError, match="バージョンとして読めない"):
-        default.branch_of("1.2")
-    assert default.version_of_branch("release/v1.2.3-dev.4") == "1.2.3-dev.4" and default.is_release_branch("release/v1.2.3-dev.4")
-    assert not default.is_release_branch("release/v01.2.3")
-    with pytest.raises(names_decide.FormatMismatch, match=r"リリースブランチ（release/v\{version\}）でない: 'release/v1.2'"):
-        default.version_of_branch("release/v1.2")
-
-    custom = names_decide.NameFormats("{plugin}/v{version}/{version}", branch="{plugin}rel/{version}")
-    assert custom.tag_of("a.b", "1.2.3-dev.4") == "a.b/v1.2.3/1.2.3"
-    assert custom.version_of_tag("a.b", "a.b/v1.2.3/1.2.3") == "1.2.3" and custom.version_of_tag("a.b", "a.b/v1.2.3/1.2.4") is None
-    assert custom.branch_of("1.2.3") == "rel/1.2.3" and custom.version_of_branch("rel/1.2.3") == "1.2.3"
-    assert not custom.is_release_branch("a.brel/1.2.3")
-
-    fixed = names_decide.NameFormats("latest", branch="release")
-    assert fixed.tag_of("app", "1.2.3") == "latest" and fixed.version_of_tag("app", "latest") is None
-    assert fixed.branch_of("1.2.3") == "release" and not fixed.is_release_branch("release")
-    with pytest.raises(names_decide.FormatMismatch):
-        fixed.version_of_branch("release")
+def test_pr_5197_latest_is_judged_by_the_tag_format_at_its_commit(tag: str, form: str | None, want: str) -> None:
+    """PR 5197 の r5-6・r5-10: 既知の書式で読めない Latest のタグは、タグが指すコミットの設定の書式で読む。同じユニットのより新しい
+    バージョンだけ Latest にせず、別のユニット・より古いバージョン・設定が無いタグなら Latest にする（Release の名前は読まない）。"""
+    hub = FakeHub()
+    hub.responses[("GET", "/repos/o/r/releases/latest")] = {"tag_name": tag, "name": "kit v9.9.9"}
+    _tag_setting(hub, tag, form)
+    formats = names_decide.formats_of({"tag": "{plugin}-v{version}"})
+    assert tagging._makes_latest(hub, (formats,), "kit", "1.2.3") == want

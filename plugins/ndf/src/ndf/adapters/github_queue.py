@@ -7,6 +7,8 @@
 - `send_guarded`・`send_guard`: マージ先を決めた書き込み（`merge_onto` の REST のマージとキューへの追加）の送信。書き込みの
   順番を取った後・送る直前に PR を照らし、結果の分からない失敗は今の状態（`merged_onto`・`queued_onto`）を確かめてから送り直す
 - `actions_app_id`・`rule_workflow_text`: キューの検査を照らせる構成か（`merge_method.queue_checkable`）を決める読み取り
+- `contents_text`: ある時点のファイルの本文を内容の API で読む（版数の確かめと Latest の書式の解決が共有する）
+- `entries_selection`・`read_page`: merge queue の項目を 1 ページ読む選択と、読み切れたかの解釈（版上げの衝突の確かめとキューの検査が共有する）
 - `pre_merge_commit`・`config_oid_at`: マージ済みの PR を適用する前のマージ先のコミットと、そのコミットの設定のバージョンの読み取り（マージ後の突き合わせ。#5099）
 
 `GitHub` の口（`dequeue`・`in_merge_queue`・`update_ref`）はここを呼ぶ。`github` を最上位で読まない
@@ -20,13 +22,14 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from http import HTTPStatus
 from typing import Any, NamedTuple, Optional, Protocol, TypeVar
 from urllib.parse import quote, urlsplit
 
 from ndf.adapters import github_merge, github_pulls
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_merge import Dequeued, MergeExpect, MergeOutcome
-from ndf.adapters.github_pulls import PER_PAGE, Pull, previous_name, repository_of, target_of, text_of
+from ndf.adapters.github_pulls import PER_PAGE, Pull, pin_pull_of, previous_name, repository_of, target_of, text_of
 
 
 class GitHub(Protocol):
@@ -51,6 +54,31 @@ class GitHub(Protocol):
         expect: Optional[MergeExpect] = None,
         onto: Optional[Destination] = None,
     ) -> Optional[MergeOutcome]: ...
+
+
+# merge queue の entries の 1 ページの件数（GitHub の上限）。版上げの衝突の確かめ（`merge_queue.heads`）とキューの検査
+# （`release_config.read_queue_group`）が同じ規則で読む（PR 5197 の r5-9）
+QUEUE_ENTRIES_PER_PAGE = 100
+
+
+def entries_selection(nodes: str, after: str = "$after") -> str:
+    """`mergeQueue` の中で `entries` を 1 ページ読む選択（`nodes` は項目ごとに読むフィールド。`read_page` が解釈する `pageInfo` を含む）。"""
+    return f"entries(first: {QUEUE_ENTRIES_PER_PAGE}, after: {after}) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {nodes} }} }}"
+
+
+def read_page(entries: Any) -> tuple[list[dict], Optional[str]]:
+    """`entries_selection` の応答の 1 ページの項目と、次のページの位置（最後のページなら None）。形が違えば `GitHubError`。"""
+    if not isinstance(entries, dict):
+        raise GitHubError("merge queue の項目の応答の形が違う")
+    nodes, page = entries.get("nodes"), entries.get("pageInfo")
+    if not isinstance(nodes, list) or not isinstance(page, dict) or not all(isinstance(n, dict) for n in nodes):
+        raise GitHubError("merge queue の項目の応答の形が違う")
+    if not page.get("hasNextPage"):
+        return nodes, None
+    after = page.get("endCursor")
+    if not isinstance(after, str):
+        raise GitHubError("merge queue の次のページの位置を読めない")
+    return nodes, after
 
 
 # github.com の API のホスト名と、そこでの GitHub Actions のアプリの ID（GitHub Enterprise Server では `GET /apps/github-actions` で読む）
@@ -146,6 +174,18 @@ def release_stopped(
 def in_queue(hub: GitHub, number: int) -> bool:
     """PR `number` が今キューに入っているか（キューが外したら偽）。"""
     return github_merge.dequeue_decision(_queue_node(hub, number), None) is None
+
+
+def queued_pull(hub: GitHub, number: int) -> Optional[tuple[Pull, bool]]:
+    """PR `number`（HEAD を読む項目だけ）と、キューに入っているかを、GraphQL の 1 回の照会の同じ応答から読む。PR が無ければ None。
+    キューに入っているかを読めなければ `GitHubError`。"""
+    node = hub.repository(github_merge.QUEUED_PULL_QUERY, {"number": int(number)}).get("pullRequest")
+    if node is None:
+        return None
+    queued = github_merge.queued_of(node)
+    if queued is None:
+        raise GitHubError(f"PR #{number} がマージキューにあるかを読めない（応答に項目が無い）")
+    return pin_pull_of(node), queued
 
 
 def dequeue(hub: GitHub, number: int, entry_at: Optional[str] = None, keep: Optional[Callable[[str, str], bool]] = None) -> Dequeued:
@@ -441,6 +481,26 @@ def actions_app_id(hub: GitHub) -> Optional[int]:
     return found if isinstance(found, int) else None
 
 
+def contents_text(hub: GitHub, repo: str, path: str, ref: str) -> Optional[str]:
+    """リポジトリ `repo` の `ref`（ブランチ・タグ・SHA）の時点の `path` のファイルの本文（GitHub の内容の API）。
+
+    無い（404）・base64 でなければ None。ほかの失敗は `GitHubError`。マージの前の版数の確かめ（`land`）と、Latest のタグの書式の
+    解決（`tagging`）が共有する（PR 5197 の r5-6）。"""
+    try:
+        got = hub.rest("GET", f"/repos/{repo}/contents/{quote(path)}", params={"ref": ref})
+    except GitHubError as exc:
+        if exc.status != HTTPStatus.NOT_FOUND:
+            raise
+        return None
+    if not isinstance(got, dict) or got.get("encoding") != "base64":
+        return None
+    return base64.b64decode(text_of(got.get("content"))).decode("utf-8", errors="replace")
+
+
+# 注釈付きのタグをたどる回数の上限（タグを指すタグの連なり。git は連なりを許すが、リリースタグはタグのオブジェクト 1 つで足りる）
+_TAG_DEPTH = 4
+
+
 def rule_workflow_text(hub: GitHub, repository_id: int, path: str, sha: str) -> Optional[str]:
     """規則の `workflows` の 1 件が指すリポジトリ（ID）の、SHA `sha` の `path` のファイルの本文。読めなければ None。"""
     try:
@@ -449,6 +509,25 @@ def rule_workflow_text(hub: GitHub, repository_id: int, path: str, sha: str) -> 
         return None
     name = text_of(repo.get("full_name")) if isinstance(repo, dict) else ""
     return repo_file_text(hub, name, path, sha) if name else None
+
+
+def tag_commit(hub: GitHub, repo: str, tag: str) -> Optional[str]:
+    """リポジトリ `repo` のタグ `tag` が指すコミットの SHA。注釈付きのタグはタグのオブジェクトをたどる。解決できなければ None。
+
+    呼び手は、タグの名前でなくこの SHA でソースを読む。名前で読み直すと、確かめた後にタグが付け替えられたとき別のコミットを読む。"""
+    try:
+        got = hub.rest("GET", f"/repos/{repo}/git/ref/tags/{quote(tag)}")
+        for _ in range(_TAG_DEPTH):
+            target = got.get("object") if isinstance(got, dict) else None
+            kind, sha = (text_of(target.get("type")), text_of(target.get("sha"))) if isinstance(target, dict) else ("", "")
+            if kind == "commit" and sha:
+                return sha
+            if kind != "tag" or not sha:
+                return None
+            got = hub.rest("GET", f"/repos/{repo}/git/tags/{sha}")
+    except GitHubError:  # noqa: NDF401 ネットワーク: 解決できないタグは確かめられないとして呼び手が止める
+        return None
+    return None
 
 
 def repo_file_text(hub: GitHub, repo: str, path: str, ref: Optional[str] = None) -> Optional[str]:
@@ -485,11 +564,10 @@ def repo_listing(hub: GitHub, repo: str, path: str) -> list[str]:
 FILES_MAX = 3000
 
 
-# entries を 1 ページ（100 件）ずつ読むクエリの外枠（`nodes` の中身は呼び手が選ぶ）
+# entries を 1 ページ（`QUEUE_ENTRIES_PER_PAGE` 件）ずつ読むクエリの外枠（`nodes` の中身は呼び手が選ぶ）
 _QUEUE_QUERY = (
     "query($owner: String!, $name: String!, $branch: String!, $after: String) { repository(owner: $owner, name: $name) {"
-    " mergeQueue(branch: $branch) { entries(first: 100, after: $after) { pageInfo { hasNextPage endCursor }"
-    " nodes { %s } } } } }"
+    " mergeQueue(branch: $branch) { %s } } }"
 )
 
 
@@ -497,7 +575,7 @@ def entry_nodes(hub: GitHub, branch: str, pages: int, fields: str) -> tuple[list
     """ブランチ `branch` のキューの項目の節点（`nodes { fields }`）を先頭から `pages` ページまで読み、（節点, 読み切ったか）を返す。
     キューが無ければ（`mergeQueue` が null）空で読み切った。"""
     owner, _, name = hub.repo.partition("/")
-    query = _QUEUE_QUERY % fields
+    query = _QUEUE_QUERY % entries_selection(fields)
     nodes: list[dict] = []
     after = None
     for _ in range(pages):
@@ -508,15 +586,10 @@ def entry_nodes(hub: GitHub, branch: str, pages: int, fields: str) -> tuple[list
         queue = repo.get("mergeQueue")
         if queue is None:
             return [], True
-        entries = queue.get("entries") if isinstance(queue, dict) else None
-        page = entries.get("pageInfo") if isinstance(entries, dict) else None
-        got = entries.get("nodes") if isinstance(entries, dict) else None
-        if not isinstance(page, dict) or not isinstance(got, list):
-            raise GitHubError(f"{hub.repo} のブランチ {branch} の merge queue の項目を読めない（entries か nodes が null）")
+        got, after = read_page(queue.get("entries") if isinstance(queue, dict) else None)
         nodes += got
-        if not page["hasNextPage"]:
+        if after is None:
             return nodes, True
-        after = page["endCursor"]
     return nodes, False
 
 

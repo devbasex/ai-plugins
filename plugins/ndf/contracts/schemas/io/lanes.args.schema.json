@@ -449,7 +449,11 @@
             "minor",
             "patch"
           ],
-          "description": "release_ready を閉じて組み直すときに上げる桁（省けば直前に指定した桁を保つ）"
+          "description": "release_ready を閉じて組み直すときに上げる桁（省けば直前の桁を保つ）"
+        },
+        "--resume-run": {
+          "type": "integer",
+          "description": "取り消された CD の実行で止まった release_stuck を閉じて再開する実行の id"
         }
       },
       "required": [
@@ -457,7 +461,31 @@
         "plan",
         "request",
         "--reason"
-      ]
+      ],
+      "dependentSchemas": {
+        "--level": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "--resume-run"
+                ]
+              }
+            ]
+          }
+        },
+        "--resume-run": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "--level"
+                ]
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "type": "object",

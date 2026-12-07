@@ -22,8 +22,9 @@ ndf lanes lane add <計画> <lane.json> [<スプリント実行計画のファ�
 ndf lanes set <計画> <レーン> [--touches <場所>...] [--after <先>...] --reason <理由> [--request <リクエスト>]
 ndf lanes move <計画> <元のレーン> <行> <先のレーン> --reason <理由>
 ndf lanes stop <計画> [--now] --reason <理由>       区切りで止める（--now はすぐ中止する）。再開は start --resume <計画> を打つ
-ndf lanes request close <計画> <リクエスト> --reason <理由> [--level patch|minor|major]
-                                                 回答していないリクエストを閉じる。--level は release_ready を閉じて組み直すときの桁
+ndf lanes request close <計画> <リクエスト> --reason <理由> [--level patch|minor|major] [--resume-run <実行の ID>]
+                                                 回答していないリクエストを閉じる。--level は release_ready を閉じて組み直すときの桁、
+                                                 --resume-run は取り消された CD の実行で止まった release_stuck を閉じて再開する指定
 ndf lanes question <計画> --wrapper <ラッパーの名前> --question <question.json>
                                                  レーンの質問（AskUserQuestion）をリクエストとして載せる（中継のラッパーが打つ）
 ndf lanes release <計画> <リクエスト>... --result released|rejected --reason <理由> [--version <バージョン>] [--release <PR>]
@@ -55,7 +56,7 @@ import logging
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional, TextIO
@@ -64,7 +65,7 @@ import sqlalchemy as sa
 
 from ndf import contracts, identity
 from ndf.child_command import ndf_command
-from ndf.adapters import github, launch_records
+from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, limits, result
 from ndf.core import actors, durable, merge_approval, places
@@ -102,6 +103,7 @@ from ndf.progress.plan import (
     record_decided,
     record_release,
     released_where,
+    resume_cancelled,
     resume_plan,
     source_of,
     start_from,
@@ -276,7 +278,12 @@ def _stop_at_boundary(a: argparse.Namespace, conn: sa.Connection, repo: str) -> 
 
 
 def _cmd_request_close(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
-    close_request(conn, _pid(conn, repo, a.plan), a.request, a.reason, level=a.level)
+    if a.resume_run is not None:
+        if a.level is not None:
+            raise model.Refused("--resume-run と --level は一緒に指定しない")
+        resume_cancelled(conn, _pid(conn, repo, a.plan), a.request, a.reason, a.resume_run)
+    else:
+        close_request(conn, _pid(conn, repo, a.plan), a.request, a.reason, level=a.level)
     level = "" if a.level is None else f"（組み直す桁 {a.level}）"
     return _ok(f"計画 {a.plan} のリクエスト {a.request} を閉じた{level}", request=a.request)
 
@@ -376,6 +383,11 @@ def _record_request_answer(
         if got["status"] != result.OK:
             return got
         written = got["warnings"] if "warnings" in got else []
+        outputs = got["outputs"] if "outputs" in got else {}
+        approval = outputs["approval"] if "approval" in outputs else None
+        if isinstance(approval, int):
+            # `merge_on: dispatch` の CD の起動に渡す承認の ID を回答と一緒に記録する（PR 5319 の r1-2）
+            answer = replace(answer, approval=approval)
     with store.transaction(st) as conn:
         new, in_lane = answer_request(conn, pid, a.request, answer)
     return request, new, in_lane, written
@@ -509,23 +521,8 @@ def _row_resumed(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
     return _ok(f"スプリント {a.sprint_id} の回答の後の next を記録した", seq=seq)
 
 
-def caller_actor(environ: Mapping[str, str]) -> str:
-    """CLI を打った書き手（#4050 の決定 23）。オーガナイザーでないものを先に見て決め、`organizer` に決め打ちしない。
-
-    (1) 中継の子（`NDF_RELAY_PLAN`）は conductor (2) 耐久ワークフローの起動経路（`NDF_LANES_RUN`）は workflow
-    (3) NDF が起動した AI の子・人のいない実行・外のオーガナイザーのレーン（`launch_records.unattended`）は conductor (4) ほかは organizer。
-    """
-    if environ.get(identity.env_name("relay-plan")):
-        return "conductor"
-    if environ.get(identity.env_name("lanes-run")):
-        return model.WORKFLOW_ACTOR
-    if launch_records.unattended(environ):
-        return "conductor"
-    return "organizer"
-
-
 def _idle_refresh(a: argparse.Namespace, where: run.Where, pid: str, st: store.Store) -> dict[str, Any]:
-    actor = caller_actor(os.environ)
+    actor = idle.caller_actor(os.environ)
     model.check_writer("plan", "idle_listed", actor)
 
     def source_of() -> idle.Source:
@@ -540,7 +537,7 @@ def _idle_refresh(a: argparse.Namespace, where: run.Where, pid: str, st: store.S
 def _idle_set(a: argparse.Namespace, _where: run.Where, pid: str, st: store.Store) -> dict[str, Any]:
     how, issue = next((h, getattr(a, h)) for h in idle.HOWS if getattr(a, h) is not None)
     with store.transaction(st) as conn:
-        idle.adjust(conn, pid, issue, how, a.reason, caller_actor(os.environ))
+        idle.adjust(conn, pid, issue, how, a.reason, idle.caller_actor(os.environ))
     return _ok(f"計画 {a.plan} の一覧の課題 #{issue} を {how} にした", issue=issue, how=how)
 
 
@@ -558,7 +555,7 @@ _IDLE: dict[str, Callable[[argparse.Namespace, run.Where, str, store.Store], dic
 
 
 def _cmd_idle(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
-    """空いた時間にやることの一覧（`refresh`・`set`・`show`）。書き手は `caller_actor` が決め、事象の `actors` が断る。"""
+    """空いた時間にやることの一覧（`refresh`・`set`・`show`）。書き手は `idle.caller_actor` が決め、事象の `actors` が断る。"""
     with store.open_store(where.url, where.root) as st:
         with store.transaction(st) as conn:
             pid = _pid(conn, where.repo, a.plan)
@@ -670,6 +667,16 @@ _SPRINT_PLAN_FILES_HELP = (
 )
 
 
+def _request_close_args(req: argparse.ArgumentParser) -> None:
+    """request close の引数。`_cmd_request_close` が断る同時指定を、引数のスキーマと引数表にも載せる（r5-5）。"""
+    for arg in ("plan", "request"):
+        req.add_argument(arg)
+    req.add_argument("--reason", required=True)
+    level = req.add_argument("--level", choices=RELEASE_LEVELS, help="release_ready を閉じて組み直すときに上げる桁（省けば直前の桁を保つ）")
+    resume = req.add_argument("--resume-run", type=int, help="取り消された CD の実行で止まった release_stuck を閉じて再開する実行の id")
+    level.ndf_excludes, resume.ndf_excludes = ("--resume-run",), ("--level",)
+
+
 def _start_args(begin: argparse.ArgumentParser) -> None:
     """start の引数。"""
     # 計画のファイルを渡して始めるか、--resume で保存済みの計画を選ぶ。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`）
@@ -769,11 +776,7 @@ def parser() -> argparse.ArgumentParser:
     stop.add_argument("plan")
     stop.add_argument("--now", action="store_true", help="区切りを待たずに中止する（未着手の行を中止にし、実行中のスプリントを中止させる）")
     stop.add_argument("--reason", required=True)
-    req = sub.add_parser("request").add_subparsers(dest="request_action", required=True).add_parser("close")
-    for arg in ("plan", "request"):
-        req.add_argument(arg)
-    req.add_argument("--reason", required=True)
-    req.add_argument("--level", choices=RELEASE_LEVELS, help="release_ready を閉じて組み直すときに上げる桁（省けば直前に指定した桁を保つ）")
+    _request_close_args(sub.add_parser("request").add_subparsers(dest="request_action", required=True).add_parser("close"))
     qn = sub.add_parser("question")
     qn.add_argument("plan")
     qn.add_argument("--wrapper", required=True, help="質問を出したレーンのラッパーの名前（NDF_RELAY_NAME）")

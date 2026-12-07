@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ndf.progress import approval_decide, command, folding, invoke, model, redo, redo_decide, run_view, stages, store
+from ndf.progress import approval_decide, command, folding, invoke, model, redo, redo_decide, run_view, stages
 
 
 def stage_inputs_of(cwd: Path, machine_id: str, step_id: str) -> dict[str, Any]:
@@ -25,15 +25,7 @@ def stage_inputs_of(cwd: Path, machine_id: str, step_id: str) -> dict[str, Any]:
     打った側の GitHub 接続で PR へ書くためである。拒否の文には、どちらのリポジトリの識別も載せない（所属を漏らさない）。
     文脈の `design_pr` などの、工程の入力に無いキーは足さない（プランの経路と判定する PR が分かれないように）。
     """
-    root = command.store_root_of(cwd)
-    url = store.default_url(root)
-    with store.open_existing(url, root) as st, store.transaction(st) as conn:
-        meta = store.read_machine(conn, machine_id)
-        if meta is None:
-            raise model.Refused(f"ステートマシン {machine_id} は無い")
-        if meta["repo"] != command.repo_id(cwd):
-            raise model.Refused(f"ステートマシン {machine_id} はこのリポジトリのものでない")
-        current = command.read_current(conn, machine_id)
+    current = command.read_own_current(cwd, machine_id)
     found = [s for s in current.snapshot.stages if any(step.id == step_id for step in s.steps)]
     if not found:
         raise model.Refused(f"ステートマシンのモード {current.snapshot.mode} は判定のステップ {step_id} を持たない")

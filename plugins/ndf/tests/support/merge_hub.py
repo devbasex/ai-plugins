@@ -86,6 +86,8 @@ class MergeHub:
     timeline: Optional[dict[str, Any]] = None
     # ブランチ → 規則の一覧（`method_rules`。無いブランチは規則が無い）と、読めないことにするブランチ
     rules_of: dict[str, list[dict]] = field(default_factory=dict)
+    # キューの照会（`mergeQueue`）の応答。None なら読めない
+    merge_queue: Optional[dict[str, Any]] = None
     rules_unreadable: tuple[str, ...] = ()
     # 照会の応答の従来のブランチ保護（`read_pair` の `strict_protected`・`protected`）
     classic: Optional[dict[str, Any]] = None
@@ -244,6 +246,8 @@ class MergeHub:
             elif expr:
                 text, oid = self.head_files.get(expr.group(1), self.files.get(base, (None, None)))
                 out[key] = {"oid": oid, "text": text} if oid is not None else None
+            elif sel.startswith("mergeQueue("):
+                out[key] = self.merge_queue
             elif (version := re.search(r'object\(oid: "([0-9A-Za-z]+)"', sel)) is not None:
                 text = self.texts_at.get(version.group(1))
                 out[key] = {"file": {"object": {"text": text}}} if text is not None else None

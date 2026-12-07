@@ -23,6 +23,7 @@ from ndf.domains.release import (
     materials_decide,
     notes_decide,
     version_decide,
+    workspace,
 )
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import ndf_settings as decl_mod
@@ -671,7 +672,7 @@ def test_pr_4854_failed_worktree_removal_leaves_the_path_and_prunes_nothing(
     left = next(
         Path(line.split()[1])
         for line in git_sandbox.sh(work, "worktree", "list", "--porcelain").splitlines()
-        if line.startswith("worktree ") and assemble.WORK_PREFIX in line
+        if line.startswith("worktree ") and workspace.WORK_PREFIX in line
     )
     assert left.name == "work" and left.parent.name in err and "外せない" in err
     assert git_sandbox.sh(work, "branch", "--list", "release/v1.2.4").strip() != ""
@@ -828,7 +829,15 @@ def test_4795_assemble_leaves_the_body_unwritten_when_the_pull_moved(tmp_path: P
     monkeypatch.setattr(release_cli, "_committed_strategy", lambda args: STRATEGY)
     monkeypatch.setattr(release_cli.assemble, "assemble", lambda *a, **k: (_ for _ in ()).throw(got.value))
     args = argparse.Namespace(
-        root=str(work), channel="production", level="patch", base="develop", production="main", plugin=None, units=(), target_pr=None
+        root=str(work),
+        channel="production",
+        level="patch",
+        base="develop",
+        production="main",
+        plugin=None,
+        units=(),
+        target_pr=None,
+        prs=(),
     )
     out = release_cli.cmd_assemble(args)
     assert out["status"] == "stopped" and out["cause"]["kind"] == "refused" and out["outputs"] == {"pr": 9}
@@ -863,6 +872,20 @@ def test_4795_materials_with_pr_rebuild_the_existing_release_pull(tmp_path: Path
     hub.pulls[9] = _fakes_pull(9, head=fixed, base="main", ref="release/v1.2.4")
     with pytest.raises(assemble.TrailError, match="照会と取得の間に PR の HEAD が進んだ"):
         assemble.collect(work, hub, dataclasses.replace(_target("production", "patch"), pr=9), STRATEGY)
+
+
+def test_pr_5177_materials_with_pr_keep_the_users_tracking_ref(tmp_path: Path) -> None:
+    """r2-2: `--pr` の資料の PR の取得は参照を作らず、利用者のリモート追跡の参照 `origin/pull/<番号>` を書き換えない。"""
+    work = _origin_with_change(tmp_path, test_only=False)
+    hub = _hub(tmp_path)
+    built = assemble.assemble(work, hub, _target("production", "patch"), STRATEGY)
+    mine = git_sandbox.sh(work, "rev-parse", "origin/main").strip()
+    git_sandbox.sh(work, "update-ref", "refs/remotes/origin/pull/9", mine)
+    before = set(git_sandbox.sh(work, "for-each-ref", "--format=%(refname)").split())
+    assert _rebuilt(tmp_path, work, hub, built.facts.head).head == built.facts.head
+    assert git_sandbox.sh(work, "rev-parse", "refs/remotes/origin/pull/9").strip() == mine
+    after = set(git_sandbox.sh(work, "for-each-ref", "--format=%(refname)").split())
+    assert [r for r in after - before if "pull" in r] == []
 
 
 def test_4795_merge_target_without_a_setting_stops(tmp_path: Path) -> None:

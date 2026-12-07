@@ -60,7 +60,7 @@ def on_production_channel(row: object) -> bool:
     return on_channel(row, "production")
 
 
-def _automatic_row(row: object) -> bool:
+def automatic_row(row: object) -> bool:
     """本番に適用される自動反映の行か。"""
     return on_production_channel(row) and isinstance(row, dict) and row.get("kind") != "manual"
 
@@ -74,7 +74,7 @@ def automatic_rows(section: object) -> Verdict:
         rows = release[DELIVERIES]
         if not isinstance(rows, list):
             return Verdict.UNKNOWN
-        return Verdict.AUTOMATIC if any(_automatic_row(r) for r in rows) else Verdict.MANUAL
+        return Verdict.AUTOMATIC if any(automatic_row(r) for r in rows) else Verdict.MANUAL
     if "cd" not in release:
         return Verdict.UNKNOWN
     cd = release["cd"]

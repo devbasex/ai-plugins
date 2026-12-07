@@ -467,7 +467,7 @@ def discard_workspace(st: store.Store, v: Machine, cwd: Path, rec: Record, wait:
     if not rec["needed"] or not rec["created"] or "left" in rec:
         return []
     main = places.main_dir(cwd)
-    words = ["remove", "--machine", v.machine_id, "--redo", str(rec["redo"]), *([] if wait else ["--no-wait"])]
+    words = ["remove", model.MACHINE_FLAG, v.machine_id, "--redo", str(rec["redo"]), *([] if wait else ["--no-wait"])]
     got = run_ndf(_worktree_words(main, *words), main)
     if got is None or got["status"] != result.OK:
         why = got["summary"] if got is not None else "ndf worktree remove の結果を読めない"

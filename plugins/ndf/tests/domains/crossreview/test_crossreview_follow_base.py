@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.adapters import git
+from ndf.adapters import git, git_merge
 from ndf.domains.crossreview import changes, leftover_decide, reviewed_pr, threads
 
 from ._repos import BRANCH, Repos, commit, sh
@@ -349,4 +349,4 @@ def test_issue_4850_17_a_git_without_merge_tree_stops(repos: Repos) -> None:
     """`git merge-tree` がツリーを返さなければ（引数の誤り・git 2.38 より前）`GitError` で止める。"""
     g = git.Git.offline(repos.other)
     with pytest.raises(git.GitError, match="2.38"):
-        changes._merged_tree(g, "HEAD", "nosuch")
+        git_merge.merged_tree(g, "HEAD", "nosuch")
