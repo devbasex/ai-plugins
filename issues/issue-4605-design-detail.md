@@ -199,7 +199,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `HeadReader` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 項目 `always_tests: bool = False` と、SHA → テストのチェックを覚える `_tests_at: dict[str, list[str]]`（`init=False`）を足す。設定の値は #5041 の `_project_at` が SHA ごとに覚えたものを使う | テストのチェックの名前を、`required_key` があるときは読んでいるコミットから決める |
 | `HeadReader.__call__` | 同上 | 変更 | 変えない | `required_key` があるとき、落ちた必須のチェックがあるか `always_tests` が真なら `_tests_for(sha)` で `self.tests` を決め、同じチェックの一覧で読み直す |
-| `HeadReader._tests_for` | 同上 | 新設 | `(self, sha: str) -> list[str]` | 覚えた設定から `ci_jobs_of` を読み、そのファイルを `GitHub.files_in` で読み、`test_checks` で名前を決めて覚える |
+| `HeadReader._tests_for` | 同上 | 新設 | `(self, sha: str) -> list[str]` | 覚えた設定から `ci_jobs_of` を読む。テストの suite の `ci_jobs`（`CiJobs.tests`）が空なら、GitHub を読まずに空の並びを覚えて返す。空でなければ、`CiJobs.files` のファイルを `GitHub.files_in` で読み、`test_checks` で名前を決めて覚える |
 | `_watch` | 同上 | 変更 | 変えない | `--required-key` のとき、停止理由を決める分類（`Classifier`。`named` を真にする）と `known_cause` に `reader.tests` を使う。`HeadReader` の読み直しも `read` に `named` を真で渡す。`always_tests` を「`--after-merge` があり `--merge-failed` が空でない」ときに真にする |
 | `_report` | 同上 | 変更 | 引数 `tests: Optional[list[str]] = None` を足す（None なら今と同じ `args.test`） | 結果の項目の `test` を、決めたテストのチェックで付ける |
 | `read`・`split_failed`・`Classifier`・`is_test_check` | `plugins/ndf/src/ndf/adapters/ci.py` | 変更 | 引数（`Classifier` は項目）`named: bool = False` を足す | 真なら、チェックがテストのチェックかを `fulfils`（必須のチェックの検証のキー `required_key` の規則。分割を名指しした名前はその分割だけに当たる）で決める。偽なら今と同じ `bare_names` で決める |
@@ -209,7 +209,8 @@ plugins/ndf/
 - `HeadReader._tests_for`
   - 事前条件: `_required_for(sha)` が同じ SHA の設定を読んで覚えている
   - 事後条件: `self._tests_at[sha]` に返した並びがある。同じ SHA の 2 回目は GitHub を読まない
-  - 副作用: GitHub の GraphQL の読み取り（SHA ごとに 1 回。読むファイルが無ければ 0 回）
+  - 副作用: GitHub の GraphQL の読み取り（SHA ごとに 1 回。テストの suite の `ci_jobs` が空なら 0 回）
+  - テストの suite の `ci_jobs` が空なら照会しない理由: `CiJobs.files` は、テストでない suite が指すファイルも返す。テストの候補が無いのにそれらを読むと、静的解析のワークフローだけを設定したリポジトリで、必須のチェックが落ちた SHA ごとに照会が 1 回増える。その照会が失敗すると、本来の `check_failed` を返せずに止まる。テストの候補が無ければ `test_checks` は必ず空を返すので、読まずに決めても結果は変わらない
 
 `always_tests` を置く理由: `--merge-failed` の名前は、マージの処理から引き継いだ落ちである。読んでいるコミットの一覧に落ちが無くても、テストかどうかを分ける必要がある（`Classifier.from_merge`）。テンプレートは `--after-merge` を使っていない。それでも、手で打つ使い方で分類が変わらないようにする。
 
@@ -218,7 +219,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `HeadReader._tests_for` | ワークフローの照会が失敗した | 上限・通信 | `GitHub.files_in` の `GitHubError` | 呼び出し元へ返す（覚えない） | `main` の `_github_stopped`（`retry_after` があれば `infra_wait`）。テストのチェックが無いものとみなして `check_failed` を返すことはしない | 打ち直せる |
-| `HeadReader._tests_for` | テストのチェックが決まらない | suite が無い・保留など | `test_checks` が空 | 既定値で続ける（空を覚える） | 今と同じく `check_failed` | 後始末なし |
+| `HeadReader._tests_for` | テストのチェックが決まらない | suite が無い・保留など | テストの suite の `ci_jobs` が空か、`test_checks` が空 | 既定値で続ける（空を覚える）。テストの suite の `ci_jobs` が空なら照会しないので、照会の失敗も起きない | 今と同じく `check_failed` | 後始末なし |
 
 ### 分岐の条件と結果
 
@@ -228,6 +229,7 @@ plugins/ndf/
 | `HeadReader.__call__` | `required_key` があり、落ちた必須のチェックが無く、`always_tests` が偽 | テストのチェックを空のまま返す（ワークフローを読まない） |
 | `HeadReader.__call__` | `required_key` があり、落ちた必須のチェックがあるか `always_tests` が真、SHA が初めて | `_tests_for` で決めて読み直す |
 | `HeadReader.__call__` | 同上で、SHA を前に読んだ | 覚えた名前で読み直す（GitHub を読まない） |
+| `HeadReader._tests_for` | テストの suite の `ci_jobs` が空（テストでない suite の `ci_jobs` はあってもよい） | ワークフローを読まずに空の並びを覚えて返す |
 
 ### 単体テストの観点
 
@@ -236,7 +238,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `HeadReader.__call__` | `pytest (1/6)` の落ちで停止理由 `test_failed`、結果の項目の `test` が真（受け入れ条件 1・2）。必須のチェック `pytest (1/6)` と `pytest (2/6)` のうちテストと決めたのが `pytest (1/6)` だけなら、`pytest (2/6)` の落ちは `check_failed` で、結果 JSON の `test` は `pytest (1/6)` | 必須のチェックがすべて通るコミットでワークフローを読まない。同じ SHA の落ちの読み直しで取得が 1 回のまま。HEAD が動くと新しいコミットで決め直す。読んでいるコミットで `unit-tests` に改名されていれば、その落ちを `test_failed` | ワークフローの照会の失敗で `_github_stopped` と同じ停止理由。`lint` の落ちは `check_failed`（受け入れ条件 5） |
-| `_watch` | `--required` と `--test` の呼び出しは設定もワークフローも読まない（決定 2 の「手で渡す名前」） | テストの suite の無い設定のコミットで今と同じ結果（受け入れ条件 4） | — |
+| `_watch` | `--required` と `--test` の呼び出しは設定もワークフローも読まない（決定 2 の「手で渡す名前」） | テストの suite の無い設定のコミットで今と同じ結果（受け入れ条件 4）。テストの suite の `ci_jobs` が無く、静的解析の suite がワークフローを 1 件指す設定で、必須のチェックが落ちてもワークフローの照会が 0 回で、停止理由が `check_failed` | — |
 
 受け入れ条件 3（テンプレートの `on_cause` の行き先）は、テンプレートを読むテストで確かめる（設計書のテスト設計の 3 の行）。
 
