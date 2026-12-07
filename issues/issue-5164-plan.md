@@ -14,7 +14,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/core/plan/steps.py` | `run`・`_keep_stderr` を変え、`finish_mark`・`_mark_finished`・`_clear_mark`・`own_children`・`_read_record`（`_live_start` と共有）・`keep_outcome`・`_kept_outcome`・`drop_used_outcomes`・`_signal_outcome`・`FinishMark` を新設する。終わりを受けた印・読み終えた結果のファイル・シグナルの停止理由・ログの失敗の扱い |
+| `plugins/ndf/src/ndf/core/plan/steps.py` | `run`・`_keep_stderr` を変え、`finish_mark`・`_mark_finished`・`clear_mark`・`own_children`・`_read_record`（`_live_start` と共有）・`keep_outcome`・`_kept_outcome`・`drop_used_outcomes`・`_signal_outcome`・`FinishMark` を新設する。終わりを受けた印・読み終えた結果のファイル・シグナルの停止理由・ログの失敗の扱い |
 | `plugins/ndf/src/ndf/core/plan/runner.py` | `_watch`・`advance`（引数名 `on_gate` → `exit_with`）・`_finish` を変え、`judge_children`・`_observe`・`_settle_vanished`・`_vanished_result`・`_cancel_leftover`・`ChildSight`・`Vanish`・`Streak` を新設する。主の流れの見回り・消えた子の結果・取り消せなかった印 |
 | `plugins/ndf/src/ndf/core/durable.py` | 動いている耐久ワークフローを取り消す `cancel` を新設 |
 | `plugins/ndf/contracts/limits/plan.step-finish.json` | 新設。子の終わりを受けてから `steps.run` が戻るまでを待つ上限（`seconds` 30） |
@@ -34,14 +34,14 @@
 ### Task 1: 終わりを受けた印と読み終えた結果を残す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/plan/steps.py`、`plugins/ndf/tests/core/plan/test_steps.py`
-- **変更内容:** `run` が子の終わりを受けたら印を書く（`_mark_finished`）。結果を読み終えたら `steps/<ステップ>.outcome.json` に残し（`keep_outcome`）、戻る前に印を消す（`_clear_mark`）。続けて同じステップを打つと、残した結果をそのまま返す（`_kept_outcome`）。シグナルで終わった子の停止理由を `_signal_outcome` で決める。ステップのログの保存先が無いときは、`_keep_stderr` が例外を上げずに結果を返す。`own_children` と `_read_record` は Task 2 の見回りが読む
+- **変更内容:** `run` が子の終わりを受けたら印を書き（`_mark_finished`）、結果を読み終えたら印に足す。`run` は結果をファイルへ書かず、印も消さない。印を消すのは、耐久ステップの結果の保存が終わった後の `runner._perform`（Task 2）である。読み終えた結果を `steps/<ステップ>.outcome.json` に書く `keep_outcome` は、保存の止まりで打ち切ったときに `runner._settle_vanished`（Task 3）だけが呼ぶ。このタスクでは関数とその単体テストだけを足す。`run` は、その回の前の回（`after`）に向けて残された結果があれば、それを返す（`_kept_outcome`）。子が普通に終わったときと普通に失敗したときはファイルを書かないので、普通の失敗の後のやり直しはコマンドを打ち直す。シグナルで終わった子の停止理由を `_signal_outcome` で決める。ステップのログの保存先が無いときは、`_keep_stderr` が例外を上げずに結果を返す。`own_children` と `_read_record` は Task 2 の見回りが読む
 - **満たす受け入れ条件:** 無し（Task 2・3 が読む印と結果。設計書の「テスト設計」の「決定 1（保存の止まり）」の steps の側と「決定 4」の行をここで縛る）
-- **進め方:** 「決定 4」の行と、印と読み終えた結果の単体テストを失敗するテストとして先に書き、通す最小の実装を足す
+- **進め方:** 「決定 4」の行と、印と読み終えた結果の単体テストを失敗するテストとして先に書き、通す最小の実装を足す。テストには次を入れる。子が普通に終わったときと普通に失敗したときに `steps/<ステップ>.outcome.json` が書かれないこと。普通の失敗の後に同じステップをやり直すと、子の起動の差し替えが呼ばれること。前の回と違う回に向けた結果のファイルは使われないこと
 
 ### Task 2: 主の流れの見回りで、子が消えたことに気づく
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/plan/runner.py`、`plugins/ndf/tests/core/plan/test_runner.py`
-- **変更内容:** 見回りごとの観測（記録の有無・組の生死・終わりを受けた印・時刻）を引数に取る純粋な関数 `judge_children` を新設する。型 `ChildSight`・`Vanish`・`Streak` も新設する。`_watch` は `_observe` で観測し、2 回続けて「消えた」と見たら待ちを抜ける。`parent` が別の pid の記録は対象にしない
+- **変更内容:** 見回りごとの観測（記録の有無・組の生死・終わりを受けた印・時刻）を引数に取る純粋な関数 `judge_children` を新設する。型 `ChildSight`・`Vanish`・`Streak`・`RecordCache` も新設する。`_watch` は 1 秒ごとに `_observe` で観測し（記録は stat が変わったときだけ読み直す）、2 回続けて「消えた」と見たら待ちを抜ける。`parent` が別の pid の記録は対象にしない。`_perform` は `run_step` の後に `steps.clear_mark` で印を消す
 - **満たす受け入れ条件:** 5164:1・5164:2・5164:5・5164:6
 - **進め方:** 受け入れ条件 1 の再現テスト（組の生死を「終わった」に差し替えても今は待ちを抜けずに落ちる）を先に書き、続けて 2・5・6 と「決定 1」の行のテストを書いてから実装する。時計と観測を差し替え、見回りを回数で進める
 
