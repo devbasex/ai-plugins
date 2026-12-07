@@ -107,7 +107,7 @@ plugins/ndf/src/ndf/
 | `read_authors` | `plugins/ndf/src/ndf/adapters/github_authors.py` | 新設 | `(hub: GitHub, numbers: Sequence[int]) -> dict[int, IssueAuthors]` | 番号ごとの選択を `github.graphql-batch` 件ずつ別名のクエリ（`github_pulls.aliased_query`）にし、`hub.repository(query, every_error=True)` で読んで、番号ごとの結果を返す |
 | `_missing_of` | 同上 | 新設 | `(exc: GitHubError, aliases: Mapping[str, int]) -> Optional[frozenset[int]]` | 1 回の照会の失敗が、別名ごとの明示的な不存在だけかを判定する。だけなら存在しない番号の集まりを、ほかの誤りを含めば None を返す |
 | `_selection` | 同上 | 新設 | `(number: int) -> str` | 1 つの番号の GraphQL の選択を、1 つのフィールドの選択文字列として返す（下の形） |
-| `_parsed` | 同上 | 新設 | `(number: int, raw: Optional[Mapping[str, Any]]) -> IssueAuthors` | 1 つの番号の応答（別名 1 つの値）を、種類・本文・書き手・特定できない理由へ読む |
+| `_parsed` | 同上 | 新設 | `(number: int, raw: Mapping[str, Any]) -> IssueAuthors` | 1 つの番号の応答（null でない別名 1 つの値）を、種類・本文・書き手・特定できない理由へ読む。null は受けない（null の扱いは `read_authors` が決める） |
 
 `IssueAuthors` は `number: int`、`kind: str`（`issue`・`pull`・`missing`）、`body: str`、`author: Optional[str]`、`association: str`、`editors: tuple[str, ...]`、`unknown: Optional[str]`（書き手を特定できない理由。特定できれば None）を持つ。
 
@@ -136,12 +136,14 @@ issueOrPullRequest(number: 5335) {
 
 1. `hub.repository(query, every_error=True)` で読む。`every_error` が真なら、`graphql` は `NOT_FOUND` だけの応答でも `GitHubError` を投げ、すべての誤りの `path` を `paths` に載せる（既存の振る舞い）
 2. `GitHub.graphql` は、`paths` と同じ並びで誤りの種類を組にした `typed_paths`（`(path, 種類)` の組の並び。種類が無い誤りは None）も `GitHubError` に残す。`adapters/github.py` の変更はこの 1 行で、`github_limits.GitHubError` に既定値が空の `typed_paths` を足す
-3. 照会が通れば、すべての別名の値を `_parsed` に渡す。誤りの無い応答で値が null の別名は、不存在と決められないので `GitHubError` として投げる（区分は `precondition`）
-4. 照会が `GitHubError` になれば、`_missing_of` で判定する。次をすべて満たすときだけ、誤りが指す番号を `missing` とし、ほかの別名は `GitHubError.partial` の値から読む
+3. 照会が通れば、null でない別名の値を `_parsed` に渡す。誤りの無い応答で値が null の別名は、不存在と決められないので `GitHubError` として投げる（区分は `precondition`）
+4. 照会が `GitHubError` になれば、`_missing_of` で判定する。次をすべて満たすときだけ、誤りが指す番号を `missing` とし、ほかの別名は `GitHubError.partial` の値から読む。ほかの別名のうち値が null のもの（対応する `NOT_FOUND` が無い null）は、3 と同じく `missing` にせず `GitHubError`（`precondition`）として投げる
    - `partial` の `repository` が null でない
    - `typed_paths` が空でなく、すべての組の `path` が `repository` の下の別名を指す
    - すべての組の種類が `NOT_FOUND` である
    - 誤りが指す別名の値が、`partial` の中で null である
+`missing` にするのは、その別名を指す `NOT_FOUND` がある null だけである。成功の応答でも部分の応答でも、対応する `NOT_FOUND` の無い null は、権限や照会の問題で読めなかった可能性があるので、利用者に照会を直して再開する案内（`precondition`）を返す。
+
 5. 1 つでも満たさなければ（種類が `FORBIDDEN` などの誤りが 1 つでもある・`path` の無い誤り・`repository` が null・`partial` が無い）、その `GitHubError` をそのまま投げる。区分は `requirements_group._stopped_of` が `passing` で決めるので、権限の不足は `precondition` で止まり、利用者に認証を直して再開する案内が返る
 
 - `read_authors`
@@ -178,9 +180,9 @@ issueOrPullRequest(number: 5335) {
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `read_authors` | 2 件の番号で `hub.repository` が `every_error` を真にして 1 回呼ばれ、送るクエリの各別名の選択が `issueOrPullRequest` の 1 フィールドである（GitHub へ送る文字列を記録して確かめる） | B＋1 件で 2 回呼ばれる。存在しない番号の別名だけを指す `NOT_FOUND` → その番号が `missing`、ほかの番号は読める | 1 つの別名に `FORBIDDEN`、別の別名に `NOT_FOUND` → どちらも `missing` にせず `GitHubError` が上がる。`FORBIDDEN` だけ → `GitHubError`。`path` の無い誤り・`repository` が null・誤りの無い null → `GitHubError` がそのまま上がる |
+| `read_authors` | 2 件の番号で `hub.repository` が `every_error` を真にして 1 回呼ばれ、送るクエリの各別名の選択が `issueOrPullRequest` の 1 フィールドである（GitHub へ送る文字列を記録して確かめる） | B＋1 件で 2 回呼ばれる。存在しない番号の別名だけを指す `NOT_FOUND` → その番号が `missing`、ほかの番号は読める | 1 つの別名に `FORBIDDEN`、別の別名に `NOT_FOUND` → どちらも `missing` にせず `GitHubError` が上がる。1 つの別名に `NOT_FOUND`、別の別名が誤りの無い null → `NOT_FOUND` の番号だけでなく全体を `GitHubError`（`precondition`）にし、null の番号を `missing` にしない。誤りの無い応答で null → `GitHubError`（`precondition`）。`FORBIDDEN` だけ → `GitHubError`。`path` の無い誤り・`repository` が null・誤りの無い null → `GitHubError` がそのまま上がる |
 | `_missing_of` | `NOT_FOUND` だけで、指す別名の値が null → その番号の集まり | 種類の無い誤りが混ざる → None | `FORBIDDEN` が混ざる → None。`path` が別名を指さない → None |
-| `_parsed` | GitHub の実際の応答の形（別名の値 1 つに `__typename`・本文・作成者・履歴が入る）から、作成者と編集した 2 人がそろう | `totalCount` が 99 と 100。返った件数が `totalCount` より少ない。`hasNextPage` が真 | `__typename` が `PullRequest` → `pull`。値が null → `missing`。`author` が null → `unknown`。`author` はあるが `login` が無い → `unknown`。`editor` が null → `unknown`。`editor` はあるが `login` が無い → `unknown` |
+| `_parsed` | GitHub の実際の応答の形（別名の値 1 つに `__typename`・本文・作成者・履歴が入る）から、作成者と編集した 2 人がそろう | `totalCount` が 99 と 100。返った件数が `totalCount` より少ない。`hasNextPage` が真 | `__typename` が `PullRequest` → `pull`。`author` が null → `unknown`。`author` はあるが `login` が無い → `unknown`。`editor` が null → `unknown`。`editor` はあるが `login` が無い → `unknown` |
 
 ## まとめの解決
 
