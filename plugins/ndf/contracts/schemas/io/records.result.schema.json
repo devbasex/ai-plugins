@@ -305,8 +305,8 @@
           },
           "category": {
             "type": "string",
-            "enum": ["legacy_layout", "legacy_reference", "stale_docs", "unreadable", "moved", "left", "quarantined", "restored", "preserved", "held", "missing", "skipped", "purged"],
-            "description": "issues check・migrate・cleanup の行の種類。旧い形のファイル・用語集か対象パスの旧い形の参照・閉じた Issue の文書・開閉を読めなかった Issue の文書・移したファイル・移さずに残したファイル（check・migrate）。退避して確認した・元へ戻した・どちらも消さずに保全した・条件が崩れて保留にした・見つからないか消したか確かめられない・退避せずに残した・完全に削除した（cleanup）"
+            "enum": ["legacy_layout", "legacy_reference", "stale_docs", "unreadable", "moved", "left", "quarantined", "restoring", "restored", "preserved", "held", "missing", "skipped", "purged"],
+            "description": "issues check・migrate・cleanup の行の種類。旧い形のファイル・用語集か対象パスの旧い形の参照・閉じた Issue の文書・開閉を読めなかった Issue の文書・移したファイル・移さずに残したファイル（check・migrate）。退避して確認した・元へ戻す途中で止まった・元へ戻した・どちらも消さずに保全した・条件が崩れて保留にした・見つからないか消したか確かめられない・退避せずに残した・完全に削除した（cleanup）"
           },
           "numbers": {
             "type": "array",

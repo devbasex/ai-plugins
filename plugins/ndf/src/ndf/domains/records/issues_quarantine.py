@@ -87,15 +87,30 @@ def list_lock(main: Path, lock_fd: Optional[int] = None) -> Iterator[None]:
     `precondition`。どちらの場合も、放すときは記述子を閉じるだけにする（明示的に外すと、記述子を共有する子のロックまで外れる）。"""
     path = issues_ask.lists_dir(main) / issues_ask.LOCK
     if lock_fd is None:
-        with durable_locks.exclusive_lock(path):
+        with durable_locks.exclusive_lock(path), _sync_scope():
             yield
         return
     if not _is_lock(lock_fd, path):
         raise issues_ask.AskError("precondition", f"--lock-fd {lock_fd} が一覧の保存先のロックでないか、ロックを取れない")
     try:
-        yield
+        with _sync_scope():
+            yield
     finally:
         os.close(lock_fd)
+
+
+@contextlib.contextmanager
+def _sync_scope() -> Iterator[None]:
+    """一覧のロックを持つ間だけ、親のディレクトリを同期した名前を覚える（ロックを放したら忘れる）。
+
+    ロックの外では覚えないので、ほかの実行が名前を消して作り直した後でも、次に使うときに同期し直す。"""
+    global _SYNCED  # noqa: PLW0603 ロックを持つ実行の間だけの同期済みの名前
+    outer = _SYNCED
+    _SYNCED = set()
+    try:
+        yield
+    finally:
+        _SYNCED = outer
 
 
 def _is_lock(fd: int, path: Path) -> bool:
@@ -148,10 +163,13 @@ def load(
 # --- 退避先と退避の記録 -------------------------------------------------------------------------------
 
 
-def _made_private_dir(wd: worker_paths.WorkDir, name: str) -> None:
-    """`wd` の直下に `name` を所有者だけの権限で作る（既にあれば作らない）。"""
+def _made_private_dir(wd: worker_paths.WorkDir, name: str) -> bool:
+    """`wd` の直下に `name` を所有者だけの権限で作る（既にあれば作らない）。作ったら True。"""
+    made = False
     with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 既にあれば開く側の確かめを通して使う
         os.mkdir(name, 0o700, dir_fd=wd.fd)
+        made = True
+    return made
 
 
 @contextlib.contextmanager
@@ -159,21 +177,23 @@ def _private_subdir(wd: worker_paths.WorkDir, name: str) -> Iterator[worker_path
     """`wd` の直下の `name` を所有者だけの権限で作り（あれば作らない）、リンクをたどらずに開く。
 
     名前を使う前に、親のディレクトリを fsync して名前を残す（初めての退避の途中で電源が落ちても、記録を置いたディレクトリが
-    見つからなくならないように）。前の実行が作った直後に止まり同期していない名前もあるので、既にあった名前でも、この
-    プロセスで初めて使うときは同期する（同じ名前の同期は 1 プロセスで 1 回だけ）。"""
-    _made_private_dir(wd, name)
+    見つからなくならないように）。ここで作ったときは必ず同期する。前の実行が作った直後に止まり同期していない名前もあるので、
+    既にあった名前も同期する。既にあった名前の同期を省くのは、一覧のロックを持つ同じ実行の中で同期済みのときだけ
+    （`_sync_scope`。ロックの中ではほかの実行が名前を消して作り直せない）。"""
+    made = _made_private_dir(wd, name)
     parent_id = os.fstat(wd.fd)
     key = (parent_id.st_dev, parent_id.st_ino, name)
-    if key not in _SYNCED:
+    if made or _SYNCED is None or key not in _SYNCED:
         with readable_dir(wd) as parent:
             os.fsync(parent)
-        _SYNCED.add(key)
+        if _SYNCED is not None:
+            _SYNCED.add(key)
     with worker_paths.open_subdir(wd, name) as inner:
         yield inner
 
 
-# このプロセスで親のディレクトリを fsync 済みの名前（親のデバイスと i ノードの番号と、名前）
-_SYNCED: set[tuple[int, int, str]] = set()
+# 一覧のロックを持つ実行の中で、親のディレクトリを fsync 済みの名前（親のデバイスと i ノードの番号と、名前）。ロックの外は None
+_SYNCED: Optional[set[tuple[int, int, str]]] = None
 
 
 @contextlib.contextmanager
@@ -452,16 +472,35 @@ def item(listed: Listed, row: QuarantineRow, *, moved: bool = False) -> dict[str
     """結果と報告の 1 行。退避先に文書がありうる行には、元のパスへ戻す手順を添える。
 
     `moved` は、記録が「退避前」のまま退避先に文書がある行（移した直後に止まった行）で、退避した行として載せる。"""
+    root = listed.data["root"]
+    if issues_decide.restoring(row):
+        return _restoring_item(listed, row)
     kind = "quarantined" if moved and row.state == issues_decide.PENDING else category(row)
-    out: dict[str, Any] = {"category": kind, "path": row.path, "root": listed.data["root"], "target": current_place(row)}
+    out: dict[str, Any] = {"category": kind, "path": row.path, "root": root, "target": current_place(row)}
     if row.reason is not None:
         out["reason"] = row.reason
     # 文書が退避先に残りうる状態
     if moved or row.state in (issues_decide.VERIFIED, issues_decide.PURGING, issues_decide.PRESERVED, issues_decide.HELD):
-        root = listed.data["root"]
         out["restore"] = (
             f"利用者が元のパスへ戻すと回答したら、作業場所 {root} が無ければ（worktree を片付けた後なら）先に作り直してから、"
             "次のコマンドで戻す。元のパスに別のファイルがあれば何もせずに止まり、退避先の文書は残る: "
             f"{restore_command(root, listed.list_id, row.index)}"
         )
     return out
+
+
+def _restoring_item(listed: Listed, row: QuarantineRow) -> dict[str, Any]:
+    """戻す途中で止まった行の結果。文書は退避先のディレクトリ（退避した名前か戻す途中の名前）か元のパスにある。"""
+    root = listed.data["root"]
+    return {
+        "category": "restoring",
+        "path": row.path,
+        "root": root,
+        "target": str(Path(row.quarantine).parent),
+        "reason": "restore_unfinished",
+        "restore": (
+            f"元のパスへ戻す途中で止まった。文書は退避先のディレクトリ {Path(row.quarantine).parent} か元のパス {row.path} にある。"
+            "退避も削除もせず残しているので、作業場所が無ければ作り直してから、戻すと回答した人の名前で次のコマンドを実行すると"
+            f"続きから戻す: {restore_command(root, listed.list_id, row.index)}"
+        ),
+    }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from ndf.domains.records import issues_decide as decide
@@ -433,3 +435,8 @@ def test_list_disposal_keeps_while_a_document_stays_in_quarantine_or_a_record_is
     assert decide.list_disposal("cleanup", purged, set(), {0: "done"}, recorded=False) == "keep"
     assert decide.list_disposal("cleanup", purged, set(), {0: "done"}, recorded=True) == "remove"
     assert decide.list_disposal("cleanup", purged, set(), {0: "unconfirmed"}, recorded=True) == "remove"
+    # 戻すと記録して、戻し終える前に止まった行（文書は退避先・戻す途中の名前・元のパスのどれか）
+    restoring = dataclasses.replace(_qrow(0, "verified"), restore_id="r")
+    assert decide.list_disposal("cleanup", [restoring], set(), {}, recorded=True) == "keep"
+    restored = dataclasses.replace(_qrow(0, "restored"), restore_id="r")
+    assert decide.list_disposal("cleanup", [restored], set(), {}, recorded=True) == "remove"

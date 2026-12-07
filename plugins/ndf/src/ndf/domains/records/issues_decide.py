@@ -632,16 +632,22 @@ def purge_resume(journal: Optional[str], quarantine: Optional[FileId], purging: 
     return J_UNCONFIRMED if journal in (J_PLANNED, J_UNCONFIRMED) else J_MISSING
 
 
+def restoring(row: QuarantineRow) -> bool:
+    """戻すと記録して、まだ戻し終えていない行か（途中で止まった `issues restore`）。"""
+    return row.restore_id is not None and row.state != RESTORED
+
+
 def list_disposal(
     operation: str, rows: Sequence[QuarantineRow], held: Collection[int], journal: Mapping[int, str], *, recorded: bool
 ) -> str:
     """スプリントを完了か中止にした後の一覧の扱い（`remove`・`keep`）。
 
     `held` は退避先に文書が残っている行の番号、`journal` は行の番号ごとの手元の記録の最後の種類、`recorded` はそれを進捗の記録に
-    写したか。「削除中」まで進んだ行が無ければ、削除の記録を求めない。最新の回答は判定に使わない。"""
+    写したか。戻す途中の行（`restoring`）があれば残す。「削除中」まで進んだ行が無ければ、削除の記録を求めない。最新の回答は判定に使わない。"""
     if operation != "cleanup":
         return REMOVE
-    if held:
+    # 戻すと記録して、まだ戻し終えていない行（退避先か戻す途中の名前に文書がありうる）は、続きを打てるよう一覧ごと残す
+    if held or any(restoring(r) for r in rows):
         return KEEP
     reached = [r for r in rows if r.purge_name is not None]
     if not reached:
