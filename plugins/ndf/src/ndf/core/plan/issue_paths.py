@@ -34,19 +34,19 @@ def folder() -> str:
     return places.relpath("issues")
 
 
-def doc_path(numbers: str | int, suffix: str) -> str:
+def _doc_path(numbers: str | int, suffix: str) -> str:
     """番号（`-` 区切りの並びの字か、1 つの番号）と接尾辞の文書のパス。"""
     return f"{folder()}/{PREFIX}{numbers}{suffix}"
 
 
 def plan_doc_path(number: str | int) -> str:
     """番号の実装計画のパス。"""
-    return doc_path(number, PLAN_SUFFIX)
+    return _doc_path(number, PLAN_SUFFIX)
 
 
 def requirements_path(number: int) -> str:
     """番号の要求仕様書のパス。"""
-    return doc_path(number, REQUIREMENTS_SUFFIX)
+    return _doc_path(number, REQUIREMENTS_SUFFIX)
 
 
 def plan_of_units(units_path: str) -> str:
