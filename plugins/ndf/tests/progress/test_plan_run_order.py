@@ -327,7 +327,7 @@ def test_5298_7_moving_a_row_keeps_the_pairs_the_move_does_not_touch():
     spec = lane.LaneSpec("b", "p-b", "sprint", ("src/b",))
     ordered = _changed(spec, _order_body("x/r1", ["x/r1"]), _order_body("a/r1", ["x/r1", "a/r1"], row="r2"))
     # `lane add --replace` が x/r1 を y/r1 へ付け替えても、付け替えに関係しない a/r1 の組は残る
-    moved = _changed(ordered, {"after": ["y/r1", "a/r1"], "moved": "x/r1"})
+    moved = _changed(ordered, {"after": ["y/r1", "a/r1"], "moved_from": "x/r1"})
     assert moved.after == ("y/r1", "a/r1") and moved.default_after == (DefaultAfter("r2", "a/r1"),)
 
 

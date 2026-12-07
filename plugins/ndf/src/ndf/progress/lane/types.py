@@ -47,7 +47,7 @@ MERGE_FILES_SET = "merge_files_set"
 ORDER_RULE, LIFT_RULE = "default_order", "default_order_lifted"
 # `lane_changed` の中身の、`lane add --replace` が移した元の行 `<レーン>/<行>`（#5298）。この変更は `after` を付け替えるだけで、
 # オーガナイザーが `after` を書いた変更と違い、既定の順序が足した組を手放さない
-MOVED = "moved"
+MOVED = "moved_from"
 
 
 @dataclass(frozen=True)
