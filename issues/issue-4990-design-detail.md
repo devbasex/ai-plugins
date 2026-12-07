@@ -36,7 +36,7 @@ plugins/ndf/src/ndf/
     └── github_queue.py *     # 適用前のコミットと PR の事実を 1 回で読む関数を足す
 ```
 
-この設計の関数が使う依存の向きは次の 2 本で、どちらも今のコードに既にある（この設計で新しい依存は足さない）。`ci_cli` → `ci_plan` → `ci_queue_merged` → `adapters.github_queue` と、`ci_plan` → `adapters.github` → `adapters.github_merge` である。`github_merge` は応答の dict を受けて判定するだけで、ほかのモジュールを呼ばない。逆向きの依存は足さないので、循環は無い。
+この設計の関数が使う依存の向きは次の 2 本で、どちらも今のコードに既にある（この設計で新しい依存は足さない）。`ci_cli` → `ci_plan` → `ci_queue_merged` → `adapters.github_queue` と、`ci_plan` → `adapters.github` → `adapters.github_merge` である。この設計が `github_merge` に足す関数は、応答の dict を受けて判定するだけで、ほかのモジュールを呼ばない（`github_merge` 自体は今も `git`・`github_pulls`・`github_rules` を読み込んでいる）。逆向きの依存は足さないので、循環は無い。
 
 分け方の理由:
 
