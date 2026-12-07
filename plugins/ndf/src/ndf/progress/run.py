@@ -619,6 +619,7 @@ def _compared_move(d: Drive, first: bool) -> tuple[View, Move]:
 
 
 def _drive(d: Drive) -> dict[str, Any]:
+    command.note_checkout(d.st, d.machine_id, d.cwd)  # この変更より前のスプリントへチェックアウトの識別を書き足す（#5300）
     first = read(d.st, d.machine_id)
     # 1 手ごとに行かステップが 1 つ進む（行ごとに始めと終わり、ステップごとに流すと回答の読み取り）に、最後の完了の 1 手を
     # 足す。手の数はこの数を超えない。工程の無いステートマシン（開発ループの行。#3558）も完了の 1 手で終わる
@@ -630,17 +631,12 @@ def _drive(d: Drive) -> dict[str, Any]:
     raise AssertionError("手の数が行とステップの数を超えた")
 
 
-def working_report(machine_id: str) -> dict[str, Any]:  # 流す作業が動いていて、何も流さないときの結果
-    summary = f"ステートマシン {machine_id} を流す作業が動いている。終わりは wait で待つ"
-    return result.result(TOOL, result.OK, summary, metrics={"machine_id": machine_id}, next=_cmd("wait", machine_id))
-
-
 def advance(
     st: store.Store, machine_id: str, cwd: Path, env: Env, spec_paths: Optional[list[str]] = None, reviewed: Optional[str] = None
 ) -> dict[str, Any]:
     """`next`: 排他を取り、終わるか待つか作業を起動するまで手を進める（作業が動いていれば `wait`）。引数は `--spec-paths`・`--drift-reviewed`。"""
     if is_live(st, machine_id):
-        return working_report(machine_id)
+        return units_wait.working_report(machine_id)
     with store.run_lock(st, machine_id):
         migrate_definition(st, machine_id)
         run_view.note_drift_review(st, machine_id, env.review_drift, reviewed)

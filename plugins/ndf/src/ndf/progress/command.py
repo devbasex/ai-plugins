@@ -479,6 +479,27 @@ def machine_context(current: Current) -> dict[str, Any]:
     return stages.compose_context(current.raw["context"], stages.recorded_outputs(current.events, current.rev))
 
 
+def note_checkout(st: store.Store, machine_id: str, cwd: Path) -> None:
+    """この変更より前に作ったスプリントの工程の記録にチェックアウトの識別が無ければ、書き足す（`next`・`work`。#5300 の決定 5）。
+
+    書き足すのは、保存先がこのチェックアウトの既定の SQLite（`NDF_PROGRESS_DB` を設定していない）のときだけ。この保存先は
+    ほかの clone から書かれないので、そこにあるスプリントはこのチェックアウトで作ったものである。共有の保存先には元の
+    チェックアウトを示す記録が無いので書き足さない。worktree のパスとブランチ名は別のホストの clone でも同じになりうるので
+    根拠にしない。記録の形は作成（`_prepare_new`）と同じ文脈のキーで、どの工程にも属さない出力として書く。"""
+    if not st.url == store.default_url(st.root) == f"{durable.SQLITE_PREFIX}{st.root / store.DB_NAME}":
+        return
+
+    def write(conn: Any) -> list[int]:
+        current = read_current(conn, machine_id)
+        if model.is_terminal(model.table_state("sprint", current.events)) or places.CONTEXT_CHECKOUT in machine_context(current):
+            return []
+        outputs = {places.CONTEXT_CHECKOUT: places.checkout_id(cwd)}
+        draft = model.EventDraft(stages.OUTPUTS_EVENT, ACTOR, payload={"outputs": outputs}, rev=current.rev)
+        return store.append_events(conn, machine_id, [draft], current.events[-1].seq if current.events else 0)
+
+    retrying_transaction(st, write)
+
+
 def _read_carry(st: store.Store, machine_id: str) -> Carry:
     with store.transaction(st) as conn:
         current = read_current(conn, machine_id)

@@ -166,7 +166,9 @@ def _check_sprint(sp: Optional[SprintFacts], machine_id: str, root: Path, main: 
         raise AskError("precondition", f"スプリント {machine_id} はこのリポジトリのものでない")
     recorded = sp.context.get(places.CONTEXT_CHECKOUT)
     if recorded is None or recorded != places.read_checkout_id(root):
-        raise AskError("precondition", f"スプリント {machine_id} をこのチェックアウトで作ったと確かめられない（チェックアウトの識別が無いか違う）")
+        raise AskError(
+            "precondition", f"スプリント {machine_id} をこのチェックアウトで作ったと確かめられない（チェックアウトの識別が無いか違う）"
+        )
     if root != main and sp.context.get("worktree") != str(root):
         raise AskError("precondition", f"{root} はスプリント {machine_id} の作業場所でない")
     return sp
@@ -413,7 +415,12 @@ def _save_list(st: store.Store, root: Path, req: Proposal, hub: Callable[[str], 
     rows = _cleanup_rows(root, req, repo) if req.operation == CLEANUP else _migration_rows(root, req)
     if not rows:
         return result.result(TOOL, result.OK, f"{req.operation} で人の承認が必要な行は無い。一覧を保存していない")
-    listed: dict[str, Any] = {"root": str(root), "operation": req.operation, "machine_id": machine_id, "rows": [dataclasses.asdict(r) for r in rows]}
+    listed: dict[str, Any] = {
+        "root": str(root),
+        "operation": req.operation,
+        "machine_id": machine_id,
+        "rows": [dataclasses.asdict(r) for r in rows],
+    }
     folder = _lists_dir(main)
     with durable_locks.exclusive_lock(folder / _LOCK):
         with store.transaction(st) as conn:
@@ -473,7 +480,9 @@ def refusal_keys(st: store.Store, repo_id: str) -> set[str]:
 
 def _check_route(via: Optional[str], answer_id: Optional[str]) -> None:
     if via not in issues_decide.VIAS:
-        raise AskError("precondition", f"回答の経路（--via）が {', '.join(issues_decide.VIAS)} のどれでもない。経路の無い回答は承認に数えない")
+        raise AskError(
+            "precondition", f"回答の経路（--via）が {', '.join(issues_decide.VIAS)} のどれでもない。経路の無い回答は承認に数えない"
+        )
     if via == issues_decide.LANE and not answer_id:
         raise AskError("precondition", "--via lane には質問のリクエストの ID（--answer-id）が必要")
 
