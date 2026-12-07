@@ -114,6 +114,7 @@
         "plugins/ndf/src/ndf/progress/units_flow.py::WAIT_KINDS",
         "plugins/ndf/src/ndf/progress/units_flow.py::_Flow",
         "plugins/ndf/src/ndf/progress/units_flow.py::remerge",
+        "plugins/ndf/src/ndf/progress/units_flow.py::RetryNote",
         "plugins/ndf/src/ndf/progress/units_queue.py::Board",
         "plugins/ndf/tests/progress/test_units_invoke_draft.py"
       ],
