@@ -117,7 +117,7 @@ PR 5235 の作業の報告による（2026-12-05）。
 | 項目 | 手段 |
 | --- | --- |
 | テスト | `cd plugins/ndf && uv run --frozen --project . pytest tests/domains/relay -q -n 4`（条件 1・2・5・6） |
-| テスト（繰り返し） | 条件 1・2 のテストを、1 回の pytest の起動の中で 100 回ずつ実行する（条件 4）。繰り返しには pytest のプラグイン pytest-repeat の `--count` を使う。このプラグインは 1 回ごとに別のテストとして実行し、fixture と一時ディレクトリを作り直す。コマンド: `cd plugins/ndf && uv run --frozen --project . pytest -q --count 100 tests/domains/relay/test_relay_wrapper_guard.py::test_4404_a_limit_line_confirmed_by_the_refetch_switches tests/domains/relay/test_relay_wrapper_guard.py::test_4404_a_limit_line_refuted_by_the_refetch_keeps_the_account`。対象はテストの名前で直に指定するので、どちらかが見つからなければ pytest は収集の誤りで非ゼロの終了コードを返す。途中の 1 回でも落ちれば非ゼロで終わる。出力はファイルへ書かず、画面に出す。終了コード 0 で、最後の行が `200 passed` のときだけ、2 つのテストが 100 回とも通ったと判定する |
+| テスト（繰り返し） | 条件 1・2 のテストを、1 回の pytest の起動の中で 100 回ずつ実行する（条件 4）。繰り返しには pytest のプラグイン pytest-repeat の `--count` を使う。このプラグインは 1 回ごとに別のテストとして実行し、fixture と一時ディレクトリを作り直す。コマンド: `cd plugins/ndf && uv run --frozen --project . pytest -q --count 100 tests/domains/relay/test_relay_wrapper_guard.py::test_4404_a_limit_line_confirmed_by_the_refetch_switches tests/domains/relay/test_relay_wrapper_guard.py::test_4404_a_limit_line_refuted_by_the_refetch_keeps_the_account`。対象はテストの名前で直に指定するので、どちらかが見つからなければ pytest は収集の誤りで非ゼロの終了コードを返す。途中の 1 回でも落ちれば非ゼロで終わる。出力はファイルへ書かず、画面に出す。終了コードが 0 で、最後の集計行が成功 200 件を示す（`200 passed in 12.34s` のように所要時間が付く。失敗やエラーの件数を含まない）ときだけ、2 つのテストが 100 回とも通ったと判定する |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 | 手動確認（マージ前） | レビューする人が、条件 1・2 のテストと「含む」のテストに `threading.Thread`・`threading.Event` の待ち・本物の時計の待ちが残っていないことを読んで確かめる（条件 3・5） |
 
