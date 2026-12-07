@@ -17,13 +17,13 @@ plugins/ndf/src/ndf/
     └── github_queue.py *     # 適用前のコミットと PR の事実を 1 回で読む関数を足す
 ```
 
-依存の向き: `ci_cli` → `ci_plan` → `ci_queue_merged` → `adapters.github_queue`、`ci_plan` → `adapters.github` → `adapters.github_merge`。`github_merge` は応答の dict を受けて判定するだけで、ほかのモジュールを呼ばない。逆向きの依存は足さないので、循環は無い。
+依存の向きは次の 2 本である。`ci_cli` → `ci_plan` → `ci_queue_merged` → `adapters.github_queue` と、`ci_plan` → `adapters.github` → `adapters.github_merge` である。`github_merge` は応答の dict を受けて判定するだけで、ほかのモジュールを呼ばない。逆向きの依存は足さないので、循環は無い。
 
 分け方の理由:
 
 - 保護の判定（決定 6）は、GraphQL の応答を受けて分類を返す純粋な関数として `github_merge.py` に置く。`github_merge.verify` と `refusal_kind` が既にここにあり、同じ照会の応答を同じ場所で照らせる。GitHub の代役を使わずに、表の組み合わせを単体テストで網羅できる
 - 照会を打つ処理（ページ送りを含む）は `github.py` の `GitHub` に置く。今の `_verify_read` と同じ場所で、送る直前の照会とマージの要求の間に書き込みを挟まない順序（決定 4）を 1 つのメソッドの中で守れる
-- 通常のマージの記録（`ndf:merge-send`・`ndf:merge-check`）と突き合わせは `ci_queue_merged.py` に置く。キューの突き合わせの `config_drift`・`revoked_before` を共有するためである（決定 2）。キューの記録は `core/merge_approval.py` にあるが、新しい記録の読み手は通常のマージの突き合わせだけなので、読み手の近くに置く。キューの記録の読み手（`queue_records_of`）は印が違うので、新しい記録を数えない
+- 通常のマージの記録（`ndf:merge-send`・`ndf:merge-check`）と突き合わせは `ci_queue_merged.py` に置く。キューの突き合わせの `config_drift`・`revoked_before` を共有するためである（決定 2）。キューの記録は `core/merge_approval.py` にあるが、新しい記録の読み手は通常のマージの突き合わせだけなので、読み手の近くに置く。キューの記録の読み手（`queue_records_of`）は、コメントの目印の文字列が違うので、新しい記録を数えない
 - 送る順序（記録 → 照会 → 要求 → 突き合わせ → 記録）の組み立ては `ci_plan.plain_merge` に置く。キューの経路の `ci_plan.queue_merge` と同じ置き方にそろえる
 - 適用前のコミットと、マージの後の PR の事実（マージ先・マージの時刻）を 1 回の照会で読むため（決定 2 の読み取りの回数の表）、`github_queue.py` の履歴の照会に PR の項目を足す。設計書の「設計の結果」の触るファイルに、このファイルを足した
 
@@ -55,10 +55,10 @@ plugins/ndf/src/ndf/
 | `method_check` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 変えない: `(args, hub, pull, pair) -> tuple[Plan, Optional[dict]]` | 承認の値つきの `direct` と規則のある `strict` を断らず、`rule_refusal` を通した後に `Plan(bound=True, ...)` を返す |
 | `UNENFORCEABLE` | `plugins/ndf/src/ndf/ci_plan.py` | 削除 | — | 使う箇所が無くなるので消す |
 
-`Plan` の 2 つの印を 1 つの欄 `bound` にまとめた理由: 設計書は 2 つの印を挙げるが、どちらも「承認に結び付いた `direct` と保護のある `strict`」のときだけ真になり、片方だけが真になる送り方が無い。欄を分けると、片方だけを立てた組み合わせをテストで扱う必要が生じる。
+`Plan` の 2 つの印を 1 つの欄 `bound` にまとめた理由: 設計書は 2 つの印を挙げる。どちらも「承認に結び付いた `direct` と保護のある `strict`」のときだけ真になり、片方だけが真になる送り方が無い。欄を分けると、片方だけを立てた組み合わせをテストで扱う必要が生じる。
 
 - `method_check`
-  - 事後条件: 承認の値つきで本番宛ての `direct`、または規則のある `strict` で `rule_refusal` が None なら、`Plan(bound=True, branch=pull.base_ref, commit=strategy.merge_commit, method=strategy.merge_method, base_tip=<strict なら compare_tip の tip、direct なら空>)` を返す。承認の値の無い呼び出し・`merge-queue`・規則の無い `strict` の返り値は今と同じ
+  - 事後条件: 承認の値つきの本番宛ての `direct` か規則のある `strict` で、`rule_refusal` が None なら、次の値を返す。`Plan(bound=True, branch=pull.base_ref, commit=strategy.merge_commit, method=strategy.merge_method, base_tip=<strict なら compare_tip の tip、direct なら空>)`。承認の値の無い呼び出し・`merge-queue`・規則の無い `strict` の返り値は今と同じ
   - 副作用: `strict` では今と同じ比較の GET 1 回（`hub.compare_tip`）。回数は変わらない
 
 ### 異常系の処理
@@ -117,7 +117,7 @@ plugins/ndf/src/ndf/
 | `GitHub._queue_refusal` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(pull: Pull, exc: GitHubError) -> MergeOutcome` | 405 を受けた印のある送り方で、キューの状態を 1 回読み、キューが有効なら案内つきの `refused`、それ以外は今の拒否の分類を返す |
 | `GitHub.merge` | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 変えない | `expect.guard` があれば `MergeRoute(no_queue=True)` で組む |
 
-`check_verdict` が head とテストマージコミットの結果を別の引数で受ける理由: 決定 6 の「結果を読むコミット」は、テストマージコミットに結果があればそれを使い、無ければ head の結果を使う。2 つを混ぜた一覧で受けると、どちらのコミットの結果かを `CheckResult` に持たせることになり、選び方の 1〜3 がコミットをまたいで働いてしまう。
+`check_verdict` が head とテストマージコミットの結果を別の引数で受ける理由: 決定 6 の「結果を読むコミット」は、テストマージコミットに結果があればそれを使う。無ければ head の結果を使う。2 つを混ぜた一覧で受けると、どちらのコミットの結果かを `CheckResult` に持たせることになり、選び方の 1〜3 がコミットをまたいで働いてしまう。
 
 `protection_stop` が条件 5 を先に照らす理由: 条件 5 は打ち直しても進まない `refused` である。条件 1 の `not_ci` を先に返すと、利用者は待って打ち直し、その後に `refused` を受ける。
 
@@ -126,7 +126,7 @@ plugins/ndf/src/ndf/
   - 事後条件: `guard` があるとき、`record_send` が止める結果を返した・照会が止めた場合は、マージの要求を送っていない。最後の照会とマージの要求の間に GitHub への書き込みが無い
   - 副作用: `record_send` が PR へのコメント 1 件を書く（同じ承認の記録が既にあれば書かない）。照会は GraphQL 1 回＋100 件を超えるページごとに 1 回。405 のときだけキューの状態の照会 1 回
 - `GitHub._guarded_read`
-  - 副作用: GraphQL の照会。後続のページのチェックの結果は `repository.object(oid:)` に先頭のページの `test_merge`・`head` を指定して読み、規則は先頭のページの `base` の `ref` から、レビューは PR から読む。最後のページに `Pin` の 5 つの値を並べる
+  - 副作用: GraphQL の照会。後続のページのチェックの結果は、`repository.object(oid:)` に先頭のページの `test_merge`・`head` を指定して読む。規則は先頭のページの `base` の `ref` から、レビューは PR から読む。最後のページに `Pin` の 5 つの値を並べる
 
 ### 異常系の処理
 
@@ -149,7 +149,7 @@ plugins/ndf/src/ndf/
 
 ### 分岐の条件と結果
 
-`check_verdict` と `review_verdict` と `state_verdict` の判定表は、設計書の決定 6 の 3 つの表（送り手と同じ名前の結果・5 つの条件・規則の種類による扱い）をそのまま使う。ここで足すのは、表の行を関数の中で照らす順序だけである。
+`check_verdict` と `review_verdict` と `state_verdict` の判定表は、設計書の決定 6 の 3 つの表をそのまま使う。3 つの表は、送り手と同じ名前の結果・5 つの条件・規則の種類による扱いである。ここで足すのは、表の行を関数の中で照らす順序だけである。
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
@@ -294,7 +294,7 @@ plugins/ndf/src/ndf/
   - 事後条件: マージが成功したら、`outputs` に違いの値を載せた `ok`。突き合わせの記録を書けなければ、`summary` にそのことを添えた同じ `ok`
   - 副作用: 実行アカウントとコメントを 1 回ずつ読む（記録の使い回しのため）。送信の記録 1 件（使い回せば 0 件）、マージの要求、突き合わせの記録 1 件を書く
 
-`plain_merge` が送信の記録を `MergeExpect.record_send` のコールバックで渡す理由: 決定 4 は「送信の記録を書く → 送る直前の照会 → 通ったときだけマージの要求」の順序を求める。照会とマージの要求は `GitHub._merge_with` の中で続けて打つので、記録を書く時点もその中に置かないと、`_merge_with` の先の確認（`preflight`・方式の選択）の前に書くことになり、先の確認で止まった場合に記録だけが残る。
+`plain_merge` が送信の記録を `MergeExpect.record_send` のコールバックで渡す理由: 決定 4 は「送信の記録を書く → 送る直前の照会 → 通ったときだけマージの要求」の順序を求める。照会とマージの要求は `GitHub._merge_with` の中で続けて打つ。記録を書く時点もその中に置かないと、`_merge_with` が照会より前に行う確認（`preflight`・方式の選択）の前に書くことになる。その場合、その確認で止まると記録だけが残る。
 
 ### 異常系の処理
 
@@ -331,7 +331,7 @@ plugins/ndf/src/ndf/
 `_unreconciled` のシグネチャを変える理由: 決定 4 の表は、承認した設定が `strict` か読めないときだけ `stale_base` にも `unknown` を載せると定める。今の `_unreconciled` は PR しか受けず、`strict` かを知らない。
 
 - `reconcile_merged`
-  - 事後条件: 承認側の値は `--approved-base`・`--approved-head`・`--approved-config` から取り、`pull.base_ref`・`pull.head_sha` から組まない。今のキューの経路の `BoundNow` の組み立ては変えない
+  - 事後条件: 承認側の値は `--approved-base`・`--approved-head`・`--approved-config` から取る。`pull.base_ref`・`pull.head_sha` から組まない。今のキューの経路の `BoundNow` の組み立ては変えない
   - 副作用: 送信の記録だけのときに、承認した設定のファイル（`--approved-config` の oid の blob）を 1 回読み、`merge.method` が `strict` かを決める
 
 ### 異常系の処理

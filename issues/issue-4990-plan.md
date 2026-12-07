@@ -28,19 +28,19 @@
 
 ## タスク分解
 
-分け方と順番の理由: 種類が不具合なので、最初に再現のテストを置く。続けて、詳細設計書の依存の向き（`ci_cli` → `ci_plan` → `ci_queue_merged`・`adapters.github` → `adapters.github_merge`）の下流から作る。断り（`method_check` の `refused`）を外すのは、送る直前の保護の照らし合わせ（Task 2〜4）とマージの後の記録と突き合わせ（Task 5・6）がそろった後の Task 7 にする。先に断りを外すと、保護を迂回できる主体で必須チェックが未達の PR を送れる状態（受け入れ条件 11 を満たさない状態）がスプリントブランチに残るためである。Task 2〜6 は、呼ぶ側がまだ無い部品を足すだけなので、どの時点でも今の振る舞いは変わらない。
+分け方と順番の理由: 種類が不具合なので、最初に再現のテストを置く。続けて、詳細設計書の依存の向き（`ci_cli` → `ci_plan` → `ci_queue_merged`・`adapters.github` → `adapters.github_merge`）の下流から作る。断り（`method_check` の `refused`）は Task 7 で外す。Task 7 は、送る直前の保護の照らし合わせ（Task 2〜4）と、マージの後の記録と突き合わせ（Task 5・6）がそろった後に置く。先に断りを外すと、保護を迂回できる主体で必須チェックが未達の PR を送れる状態（受け入れ条件 11 を満たさない状態）がスプリントブランチに残るためである。Task 2〜6 は、呼ぶ側がまだ無い部品を足すだけなので、どの時点でも今の振る舞いは変わらない。
 
 ### Task 1: 承認の後の `direct` のマージが断られることを再現する
 
 - **対象ファイル:** `plugins/ndf/tests/adapters/test_ci_cli_target.py`
-- **変更内容:** 従来のブランチ保護がある `direct` の本番宛ての PR に、承認の値つきの `ndf ci merge` を打つと、`merge.commit` の方式でマージされ終了コード 0 になることを確かめるテストを足す。今は `refused` で落ちるので、`pytest.mark.xfail(strict=True)` を付けておき、Task 7 で外す（この単位だけでテストを通すため）
+- **変更内容:** 従来のブランチ保護がある `direct` の本番宛ての PR に、承認の値つきの `ndf ci merge` を打つテストを足す。`merge.commit` の方式でマージされ、終了コード 0 になることを確かめる。今は `refused` で落ちるので、`pytest.mark.xfail(strict=True)` を付けておき、Task 7 で外す（この単位だけでテストを通すため）
 - **満たす受け入れ条件:** 無し（受け入れ条件 1 は Task 7 で満たす）
 - **進め方:** テストを書き、今のコードで落ちることを確かめてから xfail を付ける
 
 ### Task 2: 規則の読み直しと必須チェックの判定を足す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/github_merge.py`（`Guard`・`RequiredCheck`・`Required`・`CheckResult`・`guarded_verify_query`・`required_of`・`chosen_results`・`check_verdict`）、`plugins/ndf/tests/adapters/test_github_merge.py`
-- **変更内容:** 詳細設計書の「マージの送信」の関数の仕様のうち、規則の種類による扱い（決定 6 の「規則の種類による扱い」の表）と、評価する結果の選び方・送り手・同じ名前の結果・7 日の有効期間・テストマージコミットの判定を、GraphQL の応答の dict を受ける純粋な関数で足す
+- **変更内容:** 詳細設計書の「マージの送信」の関数の仕様のうち、次の 2 つを、GraphQL の応答の dict を受ける純粋な関数で足す。1 つは規則の種類による扱い（決定 6 の「規則の種類による扱い」の表）である。もう 1 つは、評価する結果の選び方・送り手・同じ名前の結果・7 日の有効期間・テストマージコミットの判定である
 - **満たす受け入れ条件:** 11
 - **進め方:** 設計書のテスト設計の「I1・11（決定 6）」「評価する結果の選び方」「送り手と同じ名前の結果」「規則の種類」の行を、代役なしの単体テストで先に書き、通る最小の実装を足して整える
 
@@ -54,7 +54,7 @@
 ### Task 4: 印のある送り方で、送る直前に保護を照らしてから送る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/github.py`（`GitHub._merge_with`・`GitHub.merge`・`GitHub._guarded_read`・`GitHub._queue_refusal`）、`plugins/ndf/src/ndf/adapters/github_merge.py`（`MergeExpect`・`MergeRoute`）、`plugins/ndf/tests/adapters/test_ci_cli_target.py`
-- **変更内容:** `MergeExpect.guard` があるときだけ、`record_send` → `_guarded_read`（ページを先頭の `Pin` に固定して読む）→ `verify` → `protection_stop` の順に照らしてから送り、405 ではキューへ切り替えずに `_queue_refusal` を返す。`guard` の無い送り方の照会と切り替えは変えない
+- **変更内容:** `MergeExpect.guard` があるときだけ、`record_send` → `_guarded_read`（ページを先頭の `Pin` に固定して読む）→ `verify` → `protection_stop` の順に照らしてから送る。405 では、キューへ切り替えずに `_queue_refusal` を返す。`guard` の無い送り方の照会と切り替えは変えない
 - **満たす受け入れ条件:** 4、5、11
 - **進め方:** GitHub の代役で、テスト設計の「ページの結び付け」「規則の読み直し」「I1（決定 4）」「I1（決定 5）」「I2」「9（決定 6）」の行を先に書き、実装する。`guard` を付けて `GitHub.merge` を直接呼ぶ形で確かめ、`ndf ci merge` からの経路は Task 7 で確かめる
 
@@ -68,21 +68,21 @@
 ### Task 6: 通常のマージの送信と突き合わせの記録を足す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_queue_merged.py`（`PlainBinding`・`PlainSend`・`PlainCheck`・`PlainRecords`・`PlainPick`・`render_send`・`render_check`・`plain_records`・`reusable_send`・`pick_plain`）、`plugins/ndf/tests/adapters/test_ci_cli_queue_merged.py`
-- **変更内容:** 記録（印 `ndf:merge-send`・`ndf:merge-check`）の書式と、実行アカウントが書いた編集されていない記録だけを読む処理、記録の使い回しと、打ち直しで使う記録の選び方を足す。文字列とコメントの一覧だけを扱い、GitHub を呼ばない
+- **変更内容:** 記録（印 `ndf:merge-send`・`ndf:merge-check`）の書式と、実行アカウントが書いた編集されていない記録だけを読む処理を足す。あわせて、記録の使い回しと、打ち直しで使う記録の選び方を足す。文字列とコメントの一覧だけを扱い、GitHub を呼ばない
 - **満たす受け入れ条件:** 8
 - **進め方:** テスト設計の「8（決定 4。マージより前の記録）」「I1（決定 4。記録の使い回し）」の行を、コメントの一覧を入力にした単体テストで先に書き、実装する
 
 ### Task 7: 承認の後の `direct` と保護のある `strict` を断らずに送る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_plan.py`（`Plan`・`method_check`・`plain_merge`・`UNENFORCEABLE`）、`plugins/ndf/src/ndf/ci_cli.py`（`_send_merge`・`_Reading.expect`）、`plugins/ndf/tests/adapters/test_ci_cli_target.py`
-- **変更内容:** `method_check` が承認の値つきの `direct` と規則のある `strict` で `rule_refusal` を通した後に `Plan(bound=True, ...)` を返し、`_send_merge` が `plain_merge` へ渡す。`plain_merge` は送信の記録を `record_send` で渡して送り、成功したら突き合わせて記録を書く。Task 1 の xfail を外す
+- **変更内容:** `method_check` は、承認の値つきの `direct` と規則のある `strict` で、`rule_refusal` を通した後に `Plan(bound=True, ...)` を返す。`_send_merge` はそれを `plain_merge` へ渡す。`plain_merge` は送信の記録を `record_send` で渡して送り、成功したら突き合わせて記録を書く。Task 1 の xfail を外す
 - **満たす受け入れ条件:** 1、2、3、4、6、9
 - **進め方:** テスト設計の「1」「2」「3」「4・I1」「6」「2・11（決定 6）」「9」の行を `ndf ci merge` から通すテストで先に書き、実装する。承認の値の無い呼び出し・`merge-queue`・規則の無い `strict` の既存のテストが通ることを確かめる
 
 ### Task 8: マージ済みの PR への打ち直しで、記録から結果を返す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_plan.py`（`reconcile_merged`・`_unreconciled`）、`plugins/ndf/src/ndf/ci_queue_merged.py`（`plain_reconcile`）、`plugins/ndf/tests/adapters/test_ci_cli_queue_merged.py`
-- **変更内容:** キューの記録が無いとき、同じコメントの一覧から通常のマージの記録を探し、突き合わせの記録があればその値を、送信の記録だけなら判定し直した値を返す。承認側の値は引数から取り、PR の今の値から組まない
+- **変更内容:** キューの記録が無いとき、同じコメントの一覧から通常のマージの記録を探す。突き合わせの記録があればその値を、送信の記録だけなら判定し直した値を返す。承認側の値は引数から取り、PR の今の値から組まない
 - **満たす受け入れ条件:** 8、9
 - **進め方:** テスト設計の「8」と「9」の打ち直しの行を先に書き、実装する
 
