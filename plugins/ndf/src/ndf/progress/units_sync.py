@@ -9,7 +9,10 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import os
 import posixpath
+import stat
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -345,9 +348,11 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
 
     跡とみなすのは、`_commit_moved` が HEAD を進める前に保存した記録（`pending`）があり、その進めた先が今の手元の HEAD で、
     手元の HEAD がすべての反映先で承認した中身を持つときだけである（記録が無ければ、利用者が意図して消した・変えた文書を
-    戻さない）。そのうえで、未コミットに見えるパスごとに、索引と worktree の組が中断で実際に残り得るものかを確かめる
-    （`_left_by_sync`）。未解決の競合のステージ（0 以外）があれば跡とみなさない。git の起動は、中断の跡があるときだけ、
-    進める前のツリーの一覧・索引の読み出し・worktree の中身の id の計算・そろえる取り出しの 4 回である。
+    戻さない）。HEAD を進めた後の取り出しは worktree のファイルを書き、最後に索引をまとめて書くので、中断で残り得るのは、
+    索引が進める前のままで、worktree の各ファイルが進める前か進めた後に取り出した状態の組だけである（`_as_checked_out`）。
+    それ以外の組（未解決の競合のステージを含む）は利用者の変更なので、そろえずに False を返す（呼び出し元が止まる）。
+    git の起動は、中断の跡があるときだけ、進める前のツリーの一覧・索引の読み出し・そろえる取り出しの 3 回である。
+    生のバイト列で比べられない文書（改行を変換して取り出したものなど）があるときだけ、取り出した中身の読み出しを 1 回足す。
     """
     held = plan_files.read_json(s.saved)
     pending = (
@@ -367,33 +372,70 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
             if stage != "0":
                 return False
             staged[path] = (mode, oid)
-    files_on_disk = [path for path in dirty if (s.root / path).is_file() and not (s.root / path).is_symlink()]
-    if any((s.root / path).is_symlink() or (s.root / path).is_dir() for path in dirty):
+    # 索引は進める前のまま（進める前に無ければ索引にも無い）でなければならない
+    if any(staged.get(path) != ((before[path][0], before[path][2]) if path in before else None) for path in dirty):
         return False
-    # worktree の中身の id は、パスごとの属性（改行の変換・clean フィルター）を当てて Git に求めさせる。Git が同じ内容と扱う
-    # 本文を、生のバイト列の違い（CRLF で取り出した文書など）で編集と数えないため
-    held = dict(zip(files_on_disk, s.git.hash_files(*files_on_disk)))
-    if not all(_left_by_sync(approved[path], before.get(path), staged.get(path), held.get(path)) for path in dirty):
+    states = {path: [(local, approved[path]), *([(str(pending["from"]), before[path])] if path in before else [])] for path in dirty}
+    if not _as_checked_out(s, states):
         return False
     s.git.checkout_paths(local, list(dirty))
     return True
 
 
-def _left_by_sync(
-    after: tuple[str, str, str], before: Optional[tuple[str, str, str]], staged: Optional[tuple[str, str]], held: Optional[str]
-) -> bool:
-    """1 つのパスの索引（`staged`）と worktree の中身の id（`held`。ファイルが無ければ None）が、中断で残り得る組か。
+def _as_checked_out(s: _Sync, states: Mapping[str, Sequence[tuple[str, tuple[str, str, str]]]]) -> bool:
+    """各パスの worktree が、`states`（パスごとの（コミット, 項目）の候補）のどれかを取り出したそのままの状態か。
 
-    `before` は進める前のコミットの項目（無ければ None）、`after` は進めた後の項目である。HEAD を進めた後の取り出しは、
-    worktree のファイルを書き、最後に索引をまとめて書く。そのため中断で残り得るのは、索引が進める前のまま（進める前に
-    無ければ索引にも無い）で、worktree が進める前か進めた後の中身（進める前に無ければ「無い」も）の組だけである。
-    索引が進めた後の中身なのに worktree が違う組は、取り出しを終えた後の利用者の変更なので受けない。
+    ファイルが無いのは、候補が進めた後の 1 つだけ（進める前に無かった）ときに限る。あれば通常ファイルで、実行ビットが候補の
+    モードと同じで、中身が候補の blob とすべてのバイトが同じでなければならない。生のバイト列が blob と違うときは、Git がその
+    パスへ取り出す中身（改行の変換・smudge フィルターを当てたもの）とすべてのバイトを比べる。利用者のファイルの側には変換を
+    当てないので、clean フィルターが捨てる編集（行末の空白など）を同じ内容とみなさない。
     """
-    if staged != (None if before is None else (before[0], before[2])):
-        return False
-    if held is None:
-        return before is None
-    return held in {after[2], *([] if before is None else [before[2]])}
+    later: list[tuple[str, bytes, list[str]]] = []
+    for path, candidates in states.items():
+        try:
+            st = os.lstat(s.root / path)
+        except FileNotFoundError:
+            # 無いのは、進める前に無かった文書を取り出す前の状態に限る
+            if len(candidates) > 1:
+                return False
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            return False
+        executable = bool(st.st_mode & 0o111)
+        shapes = [(commit, entry) for commit, entry in candidates if (entry[0] == "100755") == executable]
+        data = (s.root / path).read_bytes()
+        if not shapes:
+            return False
+        if not any(_blob_id(data, len(entry[2])) == entry[2] for _, entry in shapes):
+            later.append((path, data, [f"{commit}:{path}" for commit, _ in shapes]))
+    if not later:
+        return True
+    got = _checked_out(s, [name for _, _, names in later for name in names])
+    return all(any(got.get(name) == data for name in names) for _, data, names in later)
+
+
+def _checked_out(s: _Sync, names: Sequence[str]) -> dict[str, Optional[bytes]]:
+    """`<コミット>:<パス>` ごとに、Git がそのパスへ取り出す中身（`cat-file --batch --filters`。1 回の起動）。無ければ None。"""
+    out = s.git.run_bytes("cat-file", "--batch", "--filters", stdin="".join(f"{name}\n" for name in names).encode("utf-8"))
+    got: dict[str, Optional[bytes]] = {}
+    at = 0
+    for name in names:
+        end = out.index(b"\n", at)
+        header = out[at:end].split()
+        at = end + 1
+        if len(header) < 3 or header[1] != b"blob":
+            got[name] = None
+            continue
+        size = int(header[2])
+        got[name] = out[at : at + size]
+        at += size + 1
+    return got
+
+
+def _blob_id(data: bytes, length: int) -> str:
+    """`data` をそのまま blob にしたときの id（SHA-1 か SHA-256。`length` は比べる id の長さ）。Git を起動せずに求める。"""
+    digest = hashlib.sha1 if length == 40 else hashlib.sha256
+    return digest(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 def _check_outgoing(s: _Sync, files: Sequence[_Doc], tip: str, head: str) -> None:

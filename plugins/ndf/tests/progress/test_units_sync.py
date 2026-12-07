@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -485,6 +486,51 @@ def test_a_document_checked_out_with_crlf_is_not_counted_as_an_edit(world, tmp_p
 
     assert out["status"] == "ok", out
     _delivered(world)
+
+
+def test_an_edit_that_a_clean_filter_drops_is_not_put_back(world, tmp_path, monkeypatch):
+    # clean フィルターが行末の空白を除いても、利用者が足した空白は取り出した中身と違うので、上書きせずに止まる
+    _stopped_while_updating(world, tmp_path, monkeypatch)
+    _sh(world.work, "config", "filter.strip.clean", "sed 's/ *$//'")
+    (world.work / ".git" / "info").mkdir(exist_ok=True)
+    (world.work / ".git" / "info" / "attributes").write_text("issues/** filter=strip\n", encoding="utf-8")
+    (world.work / NEW_PLAN).write_text("# 前の実装計画   \n", encoding="utf-8")
+
+    out = _sync(world)
+
+    assert out["status"] == "stopped" and _kind(out) == "precondition", out
+    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == "# 前の実装計画   \n"
+
+
+def test_an_executable_bit_set_after_the_stop_is_not_put_back(world, tmp_path, monkeypatch):
+    _stopped_while_updating(world, tmp_path, monkeypatch)
+    (world.work / NEW_PLAN).chmod(0o755)
+
+    out = _sync(world)
+
+    assert out["status"] == "stopped" and _kind(out) == "precondition", out
+    assert os.stat(world.work / NEW_PLAN).st_mode & 0o111
+
+
+def test_a_fifo_placed_at_a_new_document_is_not_replaced(world, monkeypatch):
+    _stopped_after_moving_the_branch(world, monkeypatch)
+    os.mkfifo(world.work / NEW_PLAN)
+
+    out = _sync(world)
+
+    assert out["status"] == "stopped" and _kind(out) == "precondition", out
+    assert not (world.work / NEW_PLAN).is_file()
+
+
+def test_documents_that_match_as_they_are_are_not_read_through_git_again(world, tmp_path, monkeypatch):
+    # 生のバイト列で比べて一致するときは、取り出す中身を Git に読ませない
+    _stopped_while_updating(world, tmp_path, monkeypatch)
+    calls: list[tuple[str, ...]] = []
+    real = Git.run_bytes
+    monkeypatch.setattr(Git, "run_bytes", lambda self, *a, **kw: calls.append(a) or real(self, *a, **kw))
+
+    assert _sync(world)["status"] == "ok"
+    assert not any(args[:1] == ("cat-file",) for args in calls)
 
 
 def test_a_merge_in_progress_stops_before_the_paths_are_put_back(world, monkeypatch):
