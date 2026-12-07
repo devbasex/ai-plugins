@@ -16,10 +16,10 @@ graph TD
     P -.->|上限で組へ SIGTERM・SIGKILL| S
 ```
 
-- `plugins/ndf/src/ndf/core/plan/steps.py` の `run` は、子を `start_new_session=True` で起動し、上限を超えると `process_group.stop_group` で子の組を止める。やり直しの前の `ensure_previous_stopped` も、子の記録（`steps/<ステップ>.pid.json`）の組だけを止める
-- `ndf answer work` は自分を `ndf worker run` に置き換え（`os.execv`）、worker を `plugins/ndf/src/ndf/adapters/claude.py` の `_popen` で起動する。起動の選び方（`LaunchOptions.new_group`）の既定は真で、`claude -p` は新しいセッションで動く
+- `plugins/ndf/src/ndf/core/plan/steps.py` の `run` は、子を `start_new_session=True` で起動する。上限を超えると、`process_group.stop_group` で子の組を止める。やり直しの前の `ensure_previous_stopped` も、子の記録（`steps/<ステップ>.pid.json`）の組だけを止める
+- `ndf answer work` は自分を `ndf worker run` に置き換える（`os.execv`）。`ndf worker run` は、worker を `plugins/ndf/src/ndf/adapters/claude.py` の `_popen` で起動する。起動の選び方（`LaunchOptions.new_group`）の既定は真で、`claude -p` は新しいセッションで動く
 - `ndf worker run` は SIGTERM の扱いを置いていない。Python の既定では SIGTERM で即座に終わり、`claude.py` の `_read_answer` が例外のときに組を止める処理（`except BaseException` の枝）を通らない
-- 2026-12-07 に手元で確かめた: 環境変数を付けて起動した子が `setsid` で別のセッションへ孫を起動すると、子の組を SIGKILL で止めても孫とその子は残り、親は 1（init）になる。残った 3 つのプロセスは、どれも付けた環境変数を持っていた（`psutil.process_iter` で環境を読んで見つけた）
+- 2026-12-07 に手元で確かめた: 環境変数を付けて起動した子が、`setsid` で別のセッションへ孫を起動する。このとき子の組を SIGKILL で止めても、孫とその子は残り、親は 1（init）になる。残った 3 つのプロセスは、どれも付けた環境変数を持っていた（`psutil.process_iter` で環境を読んで見つけた）
 
 ## 文脈と制約
 
@@ -42,7 +42,9 @@ graph TD
     F[やり直しの前<br/>子の記録を読む] --> D
 ```
 
-- 打ち切りでは、今の組の停止の後に、マーカーを持つプロセスを探して SIGTERM から SIGKILL までの手順で止めてから `interrupted` を返す（受け入れ条件 1）
+この設計では、次のように止める。
+
+- 打ち切りでは、今の組の停止の後に、マーカーを持つプロセスを探して止める。止め方は SIGTERM から SIGKILL までの手順で、止めてから `interrupted` を返す（受け入れ条件 1）
 - やり直しの前（`ensure_previous_stopped`）でも、同じホストの子の記録にマーカーがあれば、組の生死にかかわらず同じ探し方で止める。親が落ちて残った worker もここで止まる（受け入れ条件 3）
 - `ndf worker run` は SIGTERM を受けたら中断として扱い、起動中の `claude -p` の組を止めてから終わる（受け入れ条件 2）。親の側の探し方と二重にするのは、プランの外から `ndf worker run` を止めた場合にも worker を残さないためである
 - 上限の前に終わったステップは、今と同じく結果を読んで進み、マーカーで探す処理を通らない（受け入れ条件 5）
@@ -60,7 +62,7 @@ graph TD
 
 | 対象 | 変える内容 |
 | --- | --- |
-| 環境変数 `NDF_STEP_LAUNCH` | 新しく足す。プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（32 文字の 16 進数）。中継が起動する対話のセッションへは渡さない（表の `child` は `drop`） |
+| 環境変数 `NDF_STEP_LAUNCH` | 新しく足す。プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（32 文字の 16 進数）。中継（`ndf relay`）が起動する対話のセッションへは渡さない。環境変数の表では、子へ引き継ぐかの欄 `child` を `drop` にする |
 | 子の記録 `steps/<ステップ>.pid.json` | 欄 `launch` を足す（起動のマーカーの値）。今の欄（`pid`・`host`・`started`）はそのまま。`launch` の無い記録は、今と同じく組だけを止める |
 | 打ち切りの結果 | 変えない（`interrupted`「N 秒で打ち切った」） |
 | `ndf worker run` の SIGTERM | 起動中の `claude -p` の組を止め、終了コード 143（128 + 15）で終わる |
@@ -106,7 +108,7 @@ graph TD
 - **当たるモード**: すべてのモード
 - ステップが意図して残すプロセス（ステップが起動したまま終わるサーバーなど）も、打ち切りとやり直しの前には止まる。今の NDF のプランのテンプレートに、そうしたステップは無い（打ち切りもやり直しも、そのステップが終わっていないときにだけ起きる）
 - macOS では、`psutil` が同じ利用者のほかのプロセスの環境を読めないことがある（未確認）。読めないプロセスは止めない。この場合の振る舞いは今と同じになる
-- 同じスプリントの #4806・#5164 の設計も子の記録の欄と `steps.py` の `run`・`ensure_previous_stopped` を変える。欄は互いに独立に足し、実装は触るファイルが重なるので 1 本ずつ流れる
+- 同じスプリントには、ほかに 2 つの設計がある（#4806 の別のホストの子の記録の扱い・#5164 の子が結果を書かずに消えたときの親の待ち）。どちらも、子の記録の欄と `steps.py` の `run`・`ensure_previous_stopped` を変える。足す欄は互いに独立である。触るファイルが重なるので、実装は 1 つずつ順に進める
 
 ### 代表のリポジトリでの振る舞い
 
