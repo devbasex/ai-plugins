@@ -167,15 +167,14 @@ def test_another_file_in_the_new_stash_is_not_overwritten(tmp_path):
     assert stopped.value.kept == kept and kept.read_bytes() == BODY and _adopted(tmp_path).read_bytes() == OTHER
 
 
-def test_without_an_atomic_rename_the_restored_file_also_stays_under_a_recovery_name(tmp_path, monkeypatch):
-    """原子的な移動を使えない環境では、元の名前へ戻した後も退避側を消さず、回収用の名前に残して知らせる（PR 5371 の r6-1・r6-3）。"""
+def test_without_an_atomic_rename_the_stashed_file_is_not_put_back_and_its_place_is_reported(tmp_path, monkeypatch):
+    """原子的な移動を使えない環境では、元の名前へリンクやコピーで戻さず、退避ファイルをそのまま残して場所を知らせる（PR 5371 の r7-1〜r7-4）。"""
     monkeypatch.setattr(requirements_stage, "_rename_call", lambda: None)
     kept = _old_stash(tmp_path, EDITED)
     with pytest.raises(requirements_stage.MoveStopped) as stopped:
         _adopt(tmp_path)
-    spare = stopped.value.kept
-    assert spare is not None and spare.parent == kept.parent and spare.name.endswith(requirements_stage.RECOVERY_SUFFIX)
-    assert spare.read_bytes() == EDITED and (tmp_path / LEGACY).read_bytes() == EDITED and not kept.exists()
+    assert stopped.value.kept == kept and kept.read_bytes() == EDITED and os.stat(kept).st_nlink == 1
+    assert not (tmp_path / LEGACY).exists() and sorted(p.name for p in kept.parent.iterdir()) == [kept.name]
 
 
 @pytest.mark.parametrize("body", [BODY, EDITED], ids=["recorded", "edited"])
