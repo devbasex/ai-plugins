@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "issues": [5299],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "引数の定義を cli.py から cli_parser.py へ移す（準備のリファクタリング）",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/cli.py::parser",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_arg_row",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_arg_issues",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_arg_index",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_arg_args",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_arg_reason",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_arg_sprint",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_row_parser",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_idle_parser",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_PLAN_FILE_HELP",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_SPRINT_PLAN_FILES_HELP",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_start_args",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_answer_parsers",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_lane_add_parser",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_lanes_run_args",
+        "plugins/ndf/src/ndf/progress/plan/cli_parser.py"
+      ],
+      "lines": 430,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "複数のレーンの変更を 1 回の検査と 1 つのトランザクションで記録する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::change_lanes",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::change_lane",
+        "plugins/ndf/src/ndf/progress/plan/files.py::LANE_CHANGES_SCHEMA",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_set",
+        "plugins/ndf/src/ndf/progress/plan/cli_parser.py::parser",
+        "plugins/ndf/contracts/workflow/parallel-plan.schema.json",
+        "plugins/ndf/tests/progress/test_plan.py"
+      ],
+      "lines": 400,
+      "criteria": ["5299:1", "5299:2", "5299:3", "5299:4", "5299:5", "5299:6", "5299:7", "5299:8"],
+      "after": ["T1"]
+    },
+    {
+      "id": "T3",
+      "title": "一括の変更を再生するとき、途中の状態で前後の鎖を調べない",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/types.py::ScopeChange",
+        "plugins/ndf/src/ndf/progress/lane/fold.py::_scope_change",
+        "plugins/ndf/src/ndf/progress/lane/rules.py::ordered_since",
+        "plugins/ndf/tests/progress/test_plan_touches.py"
+      ],
+      "lines": 120,
+      "criteria": ["5299:2"],
+      "after": ["T2"]
+    }
+  ],
+  "units": [
+    {"name": "引数の定義の分割", "tasks": ["T1"], "after": []},
+    {
+      "name": "複数のレーンの一括変更",
+      "tasks": ["T2", "T3"],
+      "after": [
+        {"unit": "引数の定義の分割", "reason": "_cmd_set と parser() の変更が、移した後の cli.py と cli_parser.py を書き換える"}
+      ]
+    }
+  ]
+}
