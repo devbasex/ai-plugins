@@ -76,7 +76,7 @@ graph TD
 
 | 順 | 担当 | すること |
 | --- | --- | --- |
-| 1 | オーガナイザー | 人が設計を承認し、#5239 を外すことに同意したら、`ndf lanes answer <計画> <リクエスト> --result approved --gate <質問の id> ... --drop 5239` で記録する。`--gate` などには、提示した質問の routes の値をそのまま渡す。`--drop` を受けるのは設計承認ゲートの承認（`approved`）だけで、変更要求や却下に付けると回答ごと断られる（`progress/gate/answering.py` の `_refusal`）。変更要求や却下は `--drop` を付けず、通常の手順で記録する。この回答は #5239 を今のスプリントから外し、同じレーンに #5239 だけを持つ次のスプリントの行を作る。`ndf progress answer` は `--drop` を受けないので使わない |
+| 1 | オーガナイザー | 人が設計を承認し、#5239 を外すことに同意したら、`ndf lanes answer <計画> <リクエスト> --result approved --gate <質問の id> ... --drop 5239` で記録する。`--gate` などには、提示した質問の routes の値をそのまま渡す。`--drop` を受けるのは設計承認ゲートの承認（`approved`）だけで、変更要求や却下に付けると回答ごと断られる（`progress/gate/answering.py` の `_refusal`）。変更要求や却下は `--drop` を付けず、通常の手順で記録する。`--drop 5239` を付けて承認を記録すると、#5239 が今のスプリントから外れ、同じレーンに #5239 だけを含む次のスプリントの行が作られる。`ndf progress answer` は `--drop` を受けないので使わない |
 | 2 | レーンの conductor | 承認が工程に取り込まれ、次の工程へ進んだ後に、`ndf progress show <スプリントの ID>` を 1 回打つ。その `metrics.history` で、設計承認ゲートの工程の終了の事象を探し、その `payload.approval`（工程が実際に読んだ回答の番号）を読む。同じ履歴で、この番号と `seq` が同じ `answered` の事象を探し、その `payload.dropped` が `[5239]` であることを確かめ、`payload.carried_row`（作られた行のキー）を控える |
 | 3 | レーンの conductor | 次のスプリントの行が始まる前に、`ndf lanes row cancel <計画> <レーン> <carried_row の行> --reason "#5239 は採らずに閉じた（NOT_PLANNED）ため、次のスプリントで扱わない"` で取り消す。行が始まるのは今のスプリントが終わった後なので、取り消す時間はある |
 | 4 | レーンの conductor | 手順 3 の結果が成功（`ok`）で、その `metrics.row` が `carried_row` と同じであることを確かめる。このコマンドは、指定した行へ取り消しの事象を書けた後にだけ成功と行のキーを返すので、計画全体を読む `ndf lanes status` は打たない（`ndf lanes status` は、実行中のレーンごとにスプリントを照会するため、確認 1 回の費用が大きい） |
