@@ -29,6 +29,7 @@ from ndf.core import actors, durable, merge_approval, places
 from ndf.progress import command, lane, model, store
 from ndf.progress.plan import (
     BY_HUMAN,
+    LANE_CHANGES_SCHEMA,
     LANE_SCHEMA,
     RELEASED,
     RETURNED,
@@ -43,7 +44,7 @@ from ndf.progress.plan import (
     answerable_request,
     answered_row,
     ask_request,
-    change_lane,
+    change_lanes,
     close_request,
     create_plan,
     gate_question,
@@ -197,10 +198,31 @@ def _cmd_lane_add(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict
     return _ok(f"計画 {a.plan} にレーン {decl['name']} を足した", lane_machine_id=tid)
 
 
+def _read_changes(a: argparse.Namespace, _cwd: Path) -> None:
+    """`set` の引数の排他を確かめ、`--from` の変更のファイルを読んで `a.lane_changes` に置く（#5299）。
+
+    計画の状態に依らない検査なので、書き込みのトランザクションを開く前に済ませる（SQLite の `BEGIN IMMEDIATE` は保存先全体の
+    書き込みを排他するので、ファイルを読む間ほかのレーンの記録を待たせない）。形の誤りは、取り違えたファイルの値を出さないよう
+    場所と規則の名前だけで返す。"""
+    if (a.lane is None) == (a.from_file is None):
+        raise PlanInputError("set にはレーンか --from <変更のファイル> のどちらか一方を渡す")
+    if a.from_file is None:
+        changes = {k: v for k, v in (("touches", a.touches), ("after", a.after)) if v is not None}
+        a.lane_changes = [(a.lane, changes)]
+        return
+    if a.touches is not None or a.after is not None:
+        raise PlanInputError("set --from に --touches・--after を一緒に渡さない（変更のファイルに書く）")
+    doc = read_doc(Path(a.from_file), LANE_CHANGES_SCHEMA, "レーンの変更", quote=False)
+    a.lane_changes = [(c["lane"], {k: c[k] for k in ("touches", "after") if k in c}) for c in doc["changes"]]
+
+
 def _cmd_set(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
-    changes = {k: v for k, v in (("touches", a.touches), ("after", a.after)) if v is not None}
-    change_lane(conn, _pid(conn, repo, a.plan), a.lane, changes, a.reason, a.request)
-    return _ok(f"計画 {a.plan} のレーン {a.lane} を変えた", changes=changes)
+    """1 本のレーン（位置引数）か、複数のレーンの変更のファイル（`--from`。#5299）。引数とファイルは `_read_changes` が先に読む。"""
+    items = a.lane_changes
+    change_lanes(conn, _pid(conn, repo, a.plan), items, a.reason, a.request, quote=a.from_file is None)
+    if a.from_file is None:
+        return _ok(f"計画 {a.plan} のレーン {a.lane} を変えた", changes=items[0][1])
+    return _ok(f"計画 {a.plan} のレーン {'・'.join(n for n, _ in items)} を変えた", changes=dict(items))
 
 
 def _cmd_move(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
@@ -596,7 +618,7 @@ def _detach_keep(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -
 # トランザクションと保存先を閉じた後に打つ、サブコマンドごとの後処理
 _AFTER: dict[str, Callable[[argparse.Namespace, dict[str, Any], run.Where], None]] = {"start": _detach_keep}
 # トランザクションを開く前に打つ、サブコマンドごとの前処理（設定のファイルを DB のトランザクションの外で読む）
-_BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"release": _read_delivered}
+_BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"release": _read_delivered, "set": _read_changes}
 
 
 # 保存先を準備する前に打つ、サブコマンドごとの前処理（保存先を変えずに断れる誤りを先に断る）

@@ -167,7 +167,7 @@
 | `ndf lanes row start` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`row`（string・必須・位置）: 行のキー（r1 など）<br>`--sprint`（string・必須）: スプリントのステートマシンの ID |
 | `ndf lanes run` | `plan`（string・必須・位置）<br>`--instructed`（boolean・任意）: 再開の指示を書かない（start が書いてから切り離して打つ） |
 | `ndf lanes seats` | 引数を受けない |
-| `ndf lanes set` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`--touches`（array of string・任意）<br>`--after`（array of string・任意）<br>`--request`（string・任意）<br>`--reason`（string・必須） |
+| `ndf lanes set` | `plan`（string・必須・位置）<br>`lane`（string・`--from` とどちらか一方が必須・位置）: 変えるレーン（1 本）。--from とは一緒に渡さない<br>`--touches`（array of string・任意）<br>`--after`（array of string・任意）<br>`--from`（string・`lane` とどちらか一方が必須）: 複数のレーンの変更を持つ JSON ファイル（形は parallel-plan.schema.json の $defs/lane_changes）。{"changes": [{"lane": "<レーン>", "after": [...], "touches": [...]}, ...]} の形で、各件は after か touches の少なくとも 1 つを持つ。すべてを当てた後の計画に検査を 1 回だけかけ、新しく当たればどのレーンも記録しない。レーンの位置引数・--touches・--after とは一緒に渡さない<br>`--request`（string・任意）<br>`--reason`（string・必須） |
 | `ndf lanes start` | `plan_file`（string・`--resume` とどちらか一方が必須・位置）: 並列開発計画か、単独のスプリント実行計画のファイル（保存済みの計画を名前で選ぶときは、代わりに --resume を渡す）<br>`sprint_plan_files`（array of string・任意・位置）: 先頭に並列開発計画を渡すときは、レーンが参照するスプリント実行計画のファイルをすべて続けて渡す。先頭にスプリント実行計画を渡すときは、追加のファイルを渡さない<br>`--resume`（string・`plan_file` とどちらか一方が必須）: ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画のファイルと一緒には渡さない |
 | `ndf lanes status` | `plan`（string・必須・位置） |
 | `ndf lanes stop` | `plan`（string・必須・位置）<br>`--now`（boolean・任意）: 区切りを待たずに中止する（未着手の行を中止にし、実行中のスプリントを中止させる）<br>`--reason`（string・必須） |
