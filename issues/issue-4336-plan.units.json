@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "issues": [4336],
+  "tasks": [
+    {"id": "T1", "title": "止まった工程の欠けが、next・show・受け入れ条件の確かめの経路で結果に届くことをテストで縛る", "files": ["plugins/ndf/tests/progress/test_incomplete_report.py"], "lines": 180, "criteria": [], "after": []}
+  ],
+  "units": [
+    {"name": "incomplete の欠けの受け渡しのテスト", "tasks": ["T1"], "after": []}
+  ]
+}

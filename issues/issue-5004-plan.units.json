@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "issues": [5004],
+  "tasks": [
+    {"id": "T1", "title": "worker.py から実装計画の書き換えを移す", "files": ["plugins/ndf/src/ndf/core/worker.py", "plugins/ndf/src/ndf/core/worker_plan_edit.py", "plugins/ndf/tests/core/test_worker_launch.py"], "lines": 220, "criteria": [], "after": []},
+    {"id": "T2", "title": "マーカーを持つプロセスを探して止める部品を作る", "files": ["plugins/ndf/src/ndf/process_group.py", "plugins/ndf/tests/process_group/test_process_group.py"], "lines": 220, "criteria": [], "after": []},
+    {"id": "T3", "title": "ステップの打ち切りとやり直しの前に、マーカーで子孫を止める", "files": ["plugins/ndf/src/ndf/core/plan/steps.py", "plugins/ndf/contracts/domains/env.json", "plugins/ndf/tests/core/plan/test_steps.py"], "lines": 260, "criteria": ["5004:1", "5004:3", "5004:4", "5004:5"], "after": ["T2"]},
+    {"id": "T4", "title": "ndf worker run が SIGTERM を受けたら、worker を止めてから終わる", "files": ["plugins/ndf/src/ndf/core/worker.py", "plugins/ndf/tests/core/test_worker_launch.py"], "lines": 80, "criteria": ["5004:2"], "after": ["T1"]}
+  ],
+  "units": [
+    {"name": "worker の入口を分ける", "tasks": ["T1"], "after": []},
+    {"name": "打ち切りで子孫を止める", "tasks": ["T2", "T3"], "after": []},
+    {"name": "worker の SIGTERM", "tasks": ["T4"], "after": [{"unit": "worker の入口を分ける", "reason": "worker.py を 1,000 行の上限より下げてから SIGTERM の受け口を足す"}]}
+  ]
+}
