@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import subprocess
 from datetime import UTC, datetime
@@ -17,6 +18,7 @@ from ndf.core import durable, places
 from ndf.progress import command, definition, lane, model, plan, store
 from ndf.progress.lane import fold
 from ndf.progress.lane import launch
+from ndf.progress.plan import after_refs
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import run as plan_run
 from plan_decls import REPO, doc, sprint_decl, sprint_doc, work
@@ -117,7 +119,8 @@ def test_recorded_limits_of_older_versions_are_read_as_no_change(opened):
         ]
         plan._append(conn, pid, old)
     view, rows = _view(opened, pid)
-    assert (view, rows) == before
+    # 判定の入力の番号（#5298）は事象の番号なので、レーンの変更の事象が増えれば進む
+    assert (dataclasses.replace(view, input_seqs=before[0].input_seqs), rows) == before
     legacy = {**created, "max_lanes": 6, "max_plans": 6}
     assert fold._plan_base(pid, legacy, "running").name == view.name
     spec = fold._spec("c", {"machine_id": "t-c", "kind": "sprint", "plans": 2, "touches": ["src/c"], "after": []})
@@ -502,7 +505,7 @@ def test_the_two_plans_make_lanes_whose_rows_are_the_works_in_order(opened, tmp_
     view, rows = _view(opened, pid)
     assert view.source == source and view.lanes["lfac"].sprint_plan == "s2400"
     assert view.lanes["lfac"].touches == ("plugins/ndf/skills/cross-review/", "docs/") and rows["lfac"][1].touches == ("docs/",)
-    assert plan._works_by_lane(view, rows) == {"lfac": {"review-scope": "r1", "issue-3010": "r2"}}
+    assert after_refs.works_by_lane(view, rows) == {"lfac": {"review-scope": "r1", "issue-3010": "r2"}}
     # 先のレーンが終われば、作業の最初の行が実装のフェーズへ入れる（スプリントの行は after を見ずに始まる。#4050 の決定 2）
     _run_sprint(opened, pid, "lroot", "r1", "s-root")
     view, rows = _view(opened, pid)

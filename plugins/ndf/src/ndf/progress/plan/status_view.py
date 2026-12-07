@@ -117,6 +117,12 @@ def machine_waits(
     return out, summary
 
 
+def _kept_after(spec: lane.LaneSpec) -> dict[str, Any]:
+    """既定の順序が足した `after` のうち、外さなかった理由のある組（`kept_after`）。無ければ項目を載せない（#5298）。"""
+    kept = [{"ref": p.ref, "row": p.row, "reason": p.kept} for p in spec.default_after if p.kept is not None]
+    return {"kept_after": kept} if kept else {}
+
+
 def _lane_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], now: datetime) -> list[dict[str, Any]]:
     """レーンごとの表示の基本の項目（生死とマシンの上限の待ちは呼び手が足す）。
 
@@ -129,6 +135,7 @@ def _lane_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], now: d
             "touches": list(spec.touches),
             **({"goal": spec.goal} if spec.goal is not None else {}),
             "after": list(spec.after),
+            **_kept_after(spec),
             "rows": [_row_item(r, now, _held_item(view, rows, name, r) if r.holding else None) for r in rows[name]],
         }
         for name, spec in view.lanes.items()
@@ -170,6 +177,8 @@ def _plan_metrics(
         "stalled": len(stalls),
         "releases": release_counts(view),
         **({lane.UNVERIFIED: list(view.unverified)} if view.unverified else {}),
+        # 重なってもマージで解くファイルの一覧の設定が使えない理由（空の一覧として扱っている。#5298）
+        **({"merge_files_invalid": view.merge_files_invalid} if view.merge_files_invalid is not None else {}),
     }
     if machine_sum is not None:
         body["machine"] = machine_sum
