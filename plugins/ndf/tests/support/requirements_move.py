@@ -7,10 +7,14 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import functools
+import hashlib
 import json
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Optional
 
+from ndf.contracts import worker_paths
 from ndf.core import issue_docs
 from ndf.progress import command, requirements_stage, store
 from ndf.progress.gate import entry
@@ -71,3 +75,44 @@ def no_atomic_rename(monkeypatch) -> None:
         return -1
 
     monkeypatch.setattr(requirements_stage, "_rename_call", lambda: call)
+
+
+# --- Git を起動せずに移送処理を直接呼ぶ（PR 5371 の r10-5） -------------------------------------------------
+
+DIRECT = "m-direct"  # 直接呼ぶ移送のステートマシンの ID（退避先の名前を導くのに使う）
+SHA = hashlib.sha256(BODY).hexdigest()
+
+
+def direct_target(tmp_path: Path, *, original: Optional[bytes] = BODY, committed: Optional[bytes] = None) -> requirements_stage.MoveTarget:
+    """作成済みの移送元（`original` を置いたメインディレクトリ）と移送先の、Git を読まない `MoveTarget`。
+
+    コミット済みの内容（`committed`）と移送先の未コミットのパス（なし）は、Git を打つ代わりに先に入れておく。"""
+    main, wt = tmp_path / "main", tmp_path / "wt"
+    (main / MOVED).parent.mkdir(parents=True)
+    wt.mkdir()
+    if original is not None:
+        (main / MOVED).write_bytes(original)
+    target = requirements_stage.MoveTarget(main, tmp_path / "common", wt, f"{wt}#direct", (MOVED,))
+    target.__dict__.update(committed={MOVED: committed}, dirty=frozenset())
+    return target
+
+
+def direct_stash(target: requirements_stage.MoveTarget) -> Path:
+    return target.main_dir / Path(MOVED).parent / requirements_stage._stash_name(DIRECT, MOVED)
+
+
+def recorded_steps(monkeypatch) -> list:
+    """進捗の追記を DB に書かずに並べる差し替え。並べた `MoveStep` の一覧を返す。"""
+    steps: list = []
+    monkeypatch.setattr(requirements_stage, "_record_move", lambda place, step: steps.append(step))
+    return steps
+
+
+def move_directly(
+    target: requirements_stage.MoveTarget, last: Optional[requirements_stage.MoveStep] = None, moved_to: Optional[str] = None
+) -> None:
+    """`move_one` のうちロックと進捗の読み出しを除いた移送処理（`_move_from`）を直接呼ぶ。"""
+    where = PurePosixPath(MOVED)
+    with worker_paths.open_workdir(target.main_dir / where.parent) as main:
+        place_at = functools.partial(requirements_stage._Place, None, DIRECT, MOVED, SHA, target, main)
+        requirements_stage._move_from(main, requirements_stage._stash_name(DIRECT, MOVED), place_at, last, moved_to)

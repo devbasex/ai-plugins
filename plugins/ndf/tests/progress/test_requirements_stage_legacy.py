@@ -169,8 +169,9 @@ def test_a_file_system_without_an_atomic_rename_stops_before_touching_the_origin
     _no_atomic_rename(monkeypatch)
     kept = _old_stash(tmp_path, EDITED)
     os.link(kept, tmp_path / LEGACY)
-    with pytest.raises(requirements_stage.MoveStopped, match="上書きしない名前の変更を使えない"):
+    with pytest.raises(requirements_stage.MoveStopped, match="上書きしない名前の変更を使えない") as stopped:
         _adopt(tmp_path)
+    assert stopped.value.kept == kept  # 旧い退避先に残った退避ファイルの場所を知らせる（r10-3）
     assert (tmp_path / LEGACY).read_bytes() == EDITED and os.path.samefile(kept, tmp_path / LEGACY)
     assert sorted(p.name for p in kept.parent.iterdir()) == [kept.name] and not _adopted(tmp_path).exists()
 
@@ -200,3 +201,19 @@ def test_a_new_issue_directory_others_can_replace_keeps_the_old_stash_and_report
     finally:
         issue_dir.chmod(0o755)
     assert stopped.value.kept == kept and kept.read_bytes() == BODY and not _adopted(tmp_path).exists()
+
+
+@pytest.mark.parametrize("body", [BODY, EDITED], ids=["recorded", "edited"])
+def test_a_move_stopped_right_after_linking_to_the_new_stash_continues_from_the_old_name(tmp_path, body):
+    """前の実装がリンクと削除で移す途中、新しい退避先へリンクした直後に止まった状態から再開する（PR 5371 の r6-2・r10-4）。
+    新しい名前を外して旧い名前で照らし直すので、記録の後に書き足した本文は旧い元の名前へ戻る（r5-3）。"""
+    kept = _old_stash(tmp_path, body)
+    _adopted(tmp_path).parent.mkdir(parents=True, mode=0o700)
+    os.link(kept, _adopted(tmp_path))
+    if body == BODY:
+        _adopt(tmp_path)
+        assert _adopted(tmp_path).read_bytes() == BODY and os.stat(_adopted(tmp_path)).st_nlink == 1 and not kept.parent.exists()
+        return
+    with pytest.raises(requirements_stage.MoveStopped):
+        _adopt(tmp_path)
+    assert (tmp_path / LEGACY).read_bytes() == EDITED and not _adopted(tmp_path).exists()
