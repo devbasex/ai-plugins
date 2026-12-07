@@ -14,7 +14,7 @@
 | worker | 1 つの作業（調査・修正・検証など）を行う AI。`ndf worker run` が `claude -p` として起動する |
 | conductor | スプリント（まとめて進める Issue の組）を工程の順に進める AI。`ndf progress` のコマンドを打ち、結果 JSON を読んで次の手を選ぶ |
 | レーン | 同じマシンで並べて進める作業の単位。レーンごとに conductor が 1 つ動き、ほかのレーンのプランと同時に動く |
-| MVV | このリポジトリの判断の基準（Mission・Vision・Value）。「Value <番号>」は本文（バージョン 11）の Value の項目の番号で、「」の中はその項目の下の文の引用である |
+| MVV | このリポジトリの判断の基準（Mission・Vision・Value）。「Value <番号>」は本文（バージョン 11）の Value の項目の番号で、「」の中はその項目の見出しか、その下の文の引用である |
 | devbase | NDF の開発に使っているコンテナの開発環境 |
 | モード | 変更の目的物で決める工程の振り分け（operation・documentation・standard・legacy-refactor・light） |
 

@@ -16,7 +16,7 @@
 | レーン | 同じマシンで並べて進める作業の単位。レーンごとに conductor が 1 つ動く |
 | 工程の事象 | `ndf progress` が工程ごとに追記だけで残す記録（開始・失敗・やり直しなど）。工程の状態はこの記録から組み立て、`ndf progress show` の履歴にも出る |
 | 状態の保存先 | プランを流すときの `--state-dir`。工程から流すときは、`ndf progress` が工程の実行ごとに決めたディレクトリ（`plugins/ndf/src/ndf/progress/invoke.py` の `work_dir`）を渡す。子の記録・ログ・結果を置く |
-| MVV | このリポジトリの判断の基準（Mission・Vision・Value）。「Value <番号>」は本文（バージョン 11）の Value の項目の番号である |
+| MVV | このリポジトリの判断の基準（Mission・Vision・Value）。「Value <番号>」は本文（バージョン 11）の Value の項目の番号で、「」の中はその項目の見出しか、その下の文の引用である |
 | devbase | NDF の開発に使っているコンテナの開発環境。`/work` の下がコンテナの再起動の後も残る |
 | モード | 変更の目的物で決める工程の振り分け（operation・documentation・standard・legacy-refactor・light） |
 
