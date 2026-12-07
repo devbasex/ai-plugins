@@ -51,7 +51,7 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 送り方を決め、承認に結び付いた通常のマージの順序を組む | `ci_queue_merged`・`adapters.github`・`core.merge_method` | `ci_plan`、`Plan` | `Plan`（変更）、`method_check`（変更）、`plain_merge`（新設）、`reconcile_merged`（変更）、`UNENFORCEABLE`（削除）。`_unreconciled` は変えない |
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` の結果を組み立てる | `ci_plan` | `ci_cli`、`_Reading` | `_send_merge`（変更）、`_approval_of`（変更）、`_Reading`（欄 `seen` を足す）、`_Reading.expect`（変更） |
 | `plugins/ndf/src/ndf/ci_queue_merged.py` | 変更 | マージの後の突き合わせと、通常のマージの記録を持つ | `adapters.github_queue`・`core.merge_approval`・`core.release_approval` | `ci_queue_merged` | `PlainBinding`・`PlainSend`・`PlainCheck`・`PlainRecords`（新設）、`render_send`・`render_check`・`plain_records`・`reusable_send`・`pick_check`・`pick_send`・`attributed_check`・`config_drift_at`・`stale_base_of`・`rejection_ids`・`plain_warnings`・`plain_result`・`plain_reconcile`・`plain_unreconciled`（新設）、`config_drift`（変更） |
-| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 送る直前の照会とマージの要求を打つ | `adapters.github_merge`・`adapters.github_queue` | `GitHub` | `_merge_with`（変更）、`_guarded_read`・`_guarded_check`・`_queue_refusal`（新設） |
+| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 送る直前の照会とマージの要求を打つ | `adapters.github_merge`・`adapters.github_queue` | `GitHub` | `_merge_with`（変更）、`_guarded_read`・`_guarded_check`・`_rejected_merged`・`_queue_refusal`（新設） |
 | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 送る直前の照会の文と、承認・保護の判定を持つ | 無し | `github_merge`、`MergeExpect`、`MergeRoute` | `Guard`・`Pin`・`RequiredCheck`・`Required`・`CheckResult`（新設）、`guarded_verify_query`・`pin_of`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`・`review_verdict`・`state_verdict`・`protection_stop`（新設）、`MergeExpect`・`MergeRoute`・`MergeOutcome`（変更） |
 | `plugins/ndf/src/ndf/domains/release/merge_rejudge.py` | 変更 | 送る直前の承認の再検査 | `adapters.github` | `Rejudge` | `Rejudge.reading`（新設） |
 | `plugins/ndf/src/ndf/adapters/github_queue.py` | 変更 | 適用前のコミットを求め、送る直前の確かめを書き込みの順番の中で打つ | `adapters.github`（Protocol） | `github_queue` | `MergedBasis`（新設）、`merged_basis`（新設）、`pre_merge_commit`（変更。中身を `merged_basis` へ移す）、`send_guarded`（変更。確かめの関数を受け取れるようにする） |
@@ -129,7 +129,7 @@ plugins/ndf/src/ndf/
 | `Guard` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(commit: str, strict: bool, base_tip: str)` | 保護の判定に使う承認側の値（承認した方式・`strict` か・最新化を確かめた本番の先頭）。`commit` は実際に送る方式でもある |
 | `MergeExpect` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 欄を足す: `guard: Optional[Guard] = None`、`record_send: Optional[Callable[[], Optional[MergeOutcome]]] = None` | `guard` があれば保護つきの照会で照らし、405 でキューへ切り替えない。`record_send` は送る直前の照会の前に 1 回呼ぶ |
 | `MergeRoute` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 欄を足す: `no_queue: bool = False` | 真なら 405 を受けてもキューへ入れない |
-| `MergeOutcome` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 欄を足す: `already: str = ""` | 空でなければ、この実行の要求がマージしたと決められないマージ済みで、値はマージ済みを見つけた経路を表す（`ALREADY_IN_TURN`・`ALREADY_SETTLED`） |
+| `MergeOutcome` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 欄を足す: `already: str = ""` | 空でなければ、この実行の要求がマージしたと決められないマージ済みで、値はマージ済みを見つけた経路を表す（`ALREADY_IN_TURN`・`ALREADY_SETTLED`・`ALREADY_REJECTED`） |
 | `Rejudge.reading` | `plugins/ndf/src/ndf/domains/release/merge_rejudge.py` | 新設 | `(reader: GitHub) -> Rejudge` | 読み取りに使う接続だけを `reader` に差し替えた写し。書き込みの順番の中の承認の再検査を、再試行しない接続で読むために使う |
 | `guarded_verify_query` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(body: str = "", after: PageCursors = PageCursors()) -> str` | `verify_query` の項目に、規則・チェックの結果・レビュー・`isDraft`・`mergeStateStatus`・本番の先頭・テストマージコミット・`updatedAt`・`merged`・`mergeCommit { oid }` を並べた照会の文 |
 | `Pin` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(head: str, base: str, base_tip: str, test_merge: str, updated_at: str)` | ページの間で変わっていないかを照らす 5 つの値（決定 6 の「ページを足すときの結び付け」） |
@@ -145,9 +145,10 @@ plugins/ndf/src/ndf/
 | `review_verdict` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(req: Required, reviews: Sequence[dict], decision: Optional[str]) -> Optional[tuple[str, str]]` | 決定 6 の条件 3 の判定 |
 | `state_verdict` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(is_draft: Optional[bool], merge_state: Optional[str]) -> Optional[tuple[str, str]]` | 決定 6 の条件 4 の判定 |
 | `protection_stop` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(number: int, repo: dict, guard: Guard, now: float) -> Optional[MergeOutcome]` | 決定 5 の本番の先頭と、決定 6 の条件 5 → 1 → 3 → 4 の順に照らし、最初に止まった条件の結果を返す。すべて通れば None。条件 1 は `required_targets` が返す判定対象のすべてを `check_verdict` で照らす |
-| `GitHub._merge_with` | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 変えない | `expect.guard` があれば、方式を `guard.commit` に決め、`record_send` を 1 回呼んでから、`github_queue.send_guarded` で送る。書き込みの順番を取った後の確かめ（`_guarded_check`）が `_guarded_read` → `verify` → `protection_stop` を照らし、通ったときだけ同じ順番の中でマージの要求を 1 回打つ。405 では `_queue_refusal` を返し、キューへ入れない |
+| `GitHub._merge_with` | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 変えない | `expect.guard` があれば、方式を `guard.commit` に決め、`record_send` を 1 回呼んでから、`github_queue.send_guarded` で送る。書き込みの順番を取った後の確かめ（`_guarded_check`）が `_guarded_read` → `verify` → `protection_stop` を照らし、通ったときだけ同じ順番の中でマージの要求を 1 回打つ。要求が断られたら（405・409）、まず `_rejected_merged` で PR を読み、承認したマージ先と head でマージ済みなら `ALREADY_REJECTED` の成功を返す。マージされていなければ、405 では `_queue_refusal` を返し、キューへ入れない |
 | `GitHub._guarded_read` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(reader: GitHub, number: int, variables: dict[str, Any], expect: MergeExpect) -> tuple[dict[str, Any], int] \| MergeOutcome` | 送り直さない接続 `reader` で保護つきの照会を打つ。最初の応答で PR がマージ済みなら、`Pin` を作らずページも読まずに、マージ済みの判定の結果（下の表）を返す。マージされていなければ、後続のページを先頭の `Pin` に固定して読み、最後のページで `Pin` を照らす。応答をまとめた dict と並べたバージョンの件数を返し、ページの間で動いたら `TARGET_MOVED` の結果を返す |
 | `GitHub._guarded_check` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(number: int, variables: dict[str, Any], expect: MergeExpect) -> Callable[[GitHub], Callable[[], None]]` | `send_guarded` が試行ごとに呼ぶ確かめを作る。手順は下の「確かめの順序」のとおり。止める結果かマージ済みの結果なら `github_merge.NotSent`、読めなければ `github_queue.GuardUnread` を投げる |
+| `GitHub._rejected_merged` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(number: int, expect: MergeExpect, expect_head: str) -> Optional[MergeOutcome]` | 要求が断られた（405・409）フラグのある送り方で、順番の外で `github_queue.merged_onto` を 1 回呼ぶ。承認したマージ先と head でマージ済みなら `MergeOutcome(merged=True, already=ALREADY_REJECTED, merge_sha=<マージのコミット>)`、別のマージ先か別の head でマージ済みなら `refused`（`preflight` の文）、マージされていなければ None を返す。None のときだけ今の拒否の扱い（405 は `_queue_refusal`）へ進む |
 | `GitHub._queue_refusal` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(pull: Pull, exc: GitHubError) -> MergeOutcome` | 405 を受けたフラグのある送り方で、キューの状態を 1 回読み、キューが有効なら案内つきの `refused`、それ以外は今の拒否の分類を返す |
 | `GitHub.merge` | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 変えない | `expect.guard` があれば `MergeRoute(no_queue=True)` で組む |
 | `github_queue.send_guarded` | `plugins/ndf/src/ndf/adapters/github_queue.py` | 変更 | 引数を足す: `check: Optional[Callable[[GitHub], Callable[[], None]]] = None` | `check` があれば、試行ごとに今の `send_guard` の代わりに `check(reader)` を `sending_once` の `before_send` に渡す。無ければ今と同じ |
@@ -179,7 +180,7 @@ plugins/ndf/src/ndf/
 - 確かめの照会が読めない不達・5xx は、順番を放してから取り直す（`GuardUnread`）。上限とほかの失敗は送り直さずに返す
 - 代償: 確かめの照会（GraphQL 1 回＋ページ）と承認の再検査の間、同じマシンのほかの書き込みが待つ。今の `send_guard` は PR を 1 回読むだけなので、待つ時間が延びる
 
-`_guarded_check` は、今の `send_guard` が照らしていたマージ済みの判定を引き継ぎ、マージ済みかを最初に確かめる。同じ承認で並行して打った実行のうち、後から順番を取った実行は、ここでマージ済みを見て送らない。並行実行の契約（「並行と排他」）はこの判定に頼る。確かめの順序は次のとおりである。
+`_guarded_check` は、今の `send_guard` が照らしていたマージ済みの判定を引き継ぎ、マージ済みかを最初に確かめる。同じマシンで同じ承認を並行して打った実行のうち、後から順番を取った実行は、ここでマージ済みを見て送らない。書き込みの順番は別のマシンの書き込みを止めないので、別のマシンの実行どうしはここで防げず、後に届いた要求を GitHub が断った後に `_rejected_merged` がマージ済みを見つける。並行実行の契約（「並行と排他」）はこの 2 つの判定に頼る。確かめの順序は次のとおりである。
 
 1. 保護つきの照会の最初の応答を読む
 2. 最初の応答でマージ済み（`merged` が真）なら、`merged`・`mergeCommit`・`baseRefName`・`headRefOid` を `github_merge.preflight(..., expect_head, expect.base)` で照らし、下の表の結果を返す。`Pin` は作らず、後続のページも読まず、`verify` と `protection_stop` も呼ばない。マージ済みの PR では GitHub がテストマージコミット（`potentialMergeCommit`）を返さないことがあり、`Pin` を作れないためである（[GitHub GraphQL の PullRequest リファレンス](https://docs.github.com/en/graphql/reference/pulls#pullrequest)）。承認の再検査で止めると、`already` を返すべき呼び出しを止めてしまうためでもある
@@ -200,15 +201,16 @@ plugins/ndf/src/ndf/
 | --- | --- | --- |
 | `ALREADY_IN_TURN`（`"in_turn"`） | 書き込みの順番の中の照会（`_guarded_check` の手順 2） | 送っていない |
 | `ALREADY_SETTLED`（`"settled"`） | 5xx・不達の後の `settled`（`merged_onto`） | 送ったが、結果が分からない |
+| `ALREADY_REJECTED`（`"rejected"`） | 要求が 405・409 で断られた後の `_rejected_merged`（`merged_onto`） | 送ったが、GitHub が断った。この実行の要求はマージしていない |
 
-`_guarded_check` は `NotSent` に `ALREADY_IN_TURN` の結果を載せ、`send_guarded` の `settled` を包む関数は `ALREADY_SETTLED` の結果を返す。`_merge_with` は、`NotSent` を受けたときも結果の `already` を書き換えずに呼び手へ返す。真偽値 1 つでは 2 つの経路を区別できず、送っていない実行が記録を書くか、5xx の後に必要な記録を書かないことになるので、経路を値で渡す。
+`_guarded_check` は `NotSent` に `ALREADY_IN_TURN` の結果を載せ、`send_guarded` の `settled` を包む関数は `ALREADY_SETTLED` の結果を、`_rejected_merged` は `ALREADY_REJECTED` の結果を返す。`_merge_with` は、`NotSent` を受けたときも結果の `already` を書き換えずに呼び手へ返す。真偽値 1 つでは、要求を送らなかった・断られた経路（記録を書かない）と、結果の分からない経路（記録を書く）を区別できず、送っていない実行が記録を書くか、5xx の後に必要な記録を書かないことになるので、経路を値で渡す。
 
 `plain_merge` は `already` を受けたら、マージの後のコメントを 1 回読み、`plain_reconcile` と同じ手順で記録を選ぶ。返すものと書く記録は、経路と、読めた記録で次のように決める。
 
 | 経路 | 読めた記録 | 返すもの | 書く記録 |
 | --- | --- | --- | --- |
 | どちらでも | 同じ承認とマージのコミットの突き合わせの記録がある（主体を確定したかを問わない） | その記録の値（下の「返す値と主体の確認の記録の選び方」） | 書かない。主体を確定しない記録が既にあるときも書き足さない |
-| `ALREADY_IN_TURN` | 突き合わせの記録が無く、経路の証拠の送信の記録がある | 送信の記録と今読めた情報から判定し直した値（`plain_reconcile` の「送信の記録だけ」の行） | 書かない。この実行はマージの要求を送っていない。NDF の別の実行がマージしたなら、その実行が主体を確定した突き合わせの記録（`attributed` が真）を書く |
+| `ALREADY_IN_TURN`・`ALREADY_REJECTED` | 突き合わせの記録が無く、経路の証拠の送信の記録がある | 送信の記録と今読めた情報から判定し直した値（`plain_reconcile` の「送信の記録だけ」の行） | 書かない。この実行はマージの要求を送っていないか、送った要求を GitHub に断られた。NDF の別の実行がマージしたなら、その実行が主体を確定した突き合わせの記録（`attributed` が真）を書く |
 | `ALREADY_SETTLED` | 突き合わせの記録が無く、経路の証拠の送信の記録がある | 同じく判定し直した値 | 主体を確定しない突き合わせの記録を 1 件書く |
 | どちらでも | 経路の証拠の送信の記録が無い（`pick_send` が None。マージより後の送信の記録しか無い） | 今と同じ `ok`（`metrics.merge: already`）。突き合わせない | 書かない。送信の記録より前に別の操作で成立したマージに、この承認の監査結果を結び付けない |
 
@@ -256,6 +258,7 @@ plugins/ndf/src/ndf/
 | `review_verdict` | 承認の数の不足・変更の要求・`reviewDecision` の未達 | レビュー | 最新のレビューの数え上げ | 止める | `not_ci` | レビューの後に打ち直せる |
 | `review_verdict` | レビューの一覧を読めない・`reviewDecision` が表に無い値 | 通信・GitHub の新しい値 | 応答の形 | 止める | `unknown` | 打ち直せる |
 | `state_verdict` | 下書き・`BLOCKED`・`BEHIND`・`DIRTY`・`UNKNOWN`・値なし | PR の状態 | `isDraft`・`mergeStateStatus` | 止める | `not_ci`・`base_conflict`・`unknown` | 打ち直せる |
+| `GitHub._merge_with` | マージの要求が断られた（405・409）が、PR は承認したマージ先と head でマージ済み | 別のマシンから同じ承認で打った実行が先にマージした（書き込みの順番は別のマシンの書き込みを止めない） | `_rejected_merged` の `merged_onto` | 拒否の分類へ進まず、マージ済みとして扱う | `ok`（`metrics.merge: already`）。結果は「`already` になった経路」の表の `ALREADY_REJECTED` の行 | 打ち直せる。打ち直しは記録から同じ結果を返す |
 | `GitHub._queue_refusal` | 405 でキューが有効 | 送る直前に merge queue が足された | キューの状態の照会の `isMergeQueueEnabled` | 止める。キューへ入れない | `refused`。`merge.method` を `merge-queue` に直す案内 | 設定を直して承認し直す |
 | `GitHub._queue_refusal` | 405 でキューが無い・状態を読めない | 必須チェック・競合など | 照会の結果か `GitHubError` | 今の拒否の分類を返す | `refusal_kind` の分類 | 打ち直せる |
 
@@ -299,7 +302,7 @@ plugins/ndf/src/ndf/
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 同じ PR への `ndf ci merge` の打ち直し、人の画面の操作 | PR のコメント・PR の先頭・本番ブランチ | 取らない。マージの要求に先頭の SHA を添え、GitHub の 409 に任せる（受け入れ条件 5） | 前の実行が終わった後に打ち直すなら、送信の記録は同じ承認なら使い回すので 1 件のまま（決定 4） |
-| 同じ承認での `ndf ci merge` の同時実行（利用者が 1 つ目の終了を待たずに 2 つ目を打つ） | PR のコメント（送信の記録） | 取らない。重複を許す | 2 つの実行がともに記録なしと判断すると、送信の記録が実行ごとに 1 件書かれる（2 実行なら最大 2 件）。マージは 1 回だけである。後から確かめる実行は、書き込みの順番の中の照会でマージ済みを見て送らず、`already` の成功を返す（「マージの送信」のマージ済みの表）。突き合わせの記録はマージした実行だけが書く。後から確かめる実行が、マージした実行の突き合わせの記録より先にコメントを読んだときは、「マージの送信」の「`already` になった経路」の表のとおり、判定し直した値と、確定記録が見つからなかった旨の `summary` を返す。突き合わせの記録が書かれた後の打ち直しの結果は変わらない。マージした実行が突き合わせの記録を書いていればそれを返し、書けていなくても、重複した送信の記録は 6 つの値が同じで、`pick_send` は決定 4 の順（マージより前と確かめられるうちの最も新しいもの）で 1 件を選ぶからである。費用は、余分な送信の記録 1 件と、それを `issue_comment` で受ける workflow の実行 1 件（同時に打った実行の数から 1 を引いた数だけ） |
+| 同じ承認での `ndf ci merge` の同時実行（利用者が 1 つ目の終了を待たずに 2 つ目を打つ） | PR のコメント（送信の記録） | 取らない。重複を許す | 2 つの実行がともに記録なしと判断すると、送信の記録が実行ごとに 1 件書かれる（2 実行なら最大 2 件）。マージは 1 回だけである。後から確かめる実行がマージ済みを見つける所は、2 つの実行が同じマシン（同じ OS のユーザー）かどうかで分かれる。同じマシンなら、書き込みの順番が 2 つの確かめと要求を 1 つずつ通すので、後から順番を取った実行は順番の中の照会でマージ済みを見て送らず、`ALREADY_IN_TURN` の成功を返す（「マージの送信」のマージ済みの表）。別のマシンなら、書き込みの順番は互いを止めないので、両方が照会で未マージを読み、両方がマージの要求を送ることがある。GitHub は後に届いた要求を断る（405 か 409）ので、マージは 1 回のままである。断られた実行は拒否の分類へ進む前に PR を 1 回読み、承認したマージ先と head でマージ済みなら `ALREADY_REJECTED` の成功を返す（異常系の処理の表）。どちらの場合も、突き合わせの記録はマージした実行だけが書く。後から確かめる実行が、マージした実行の突き合わせの記録より先にコメントを読んだときは、「マージの送信」の「`already` になった経路」の表のとおり、判定し直した値と、確定記録が見つからなかった旨の `summary` を返す。突き合わせの記録が書かれた後の打ち直しの結果は変わらない。マージした実行が突き合わせの記録を書いていればそれを返し、書けていなくても、重複した送信の記録は 6 つの値が同じで、`pick_send` は決定 4 の順（マージより前と確かめられるうちの最も新しいもの）で 1 件を選ぶからである。費用は、余分な送信の記録 1 件と、それを `issue_comment` で受ける workflow の実行 1 件（同時に打った実行の数から 1 を引いた数だけ） |
 
 同時実行で記録の検索と追加を直列化しない理由: 記録は PR のコメントなので、マシンをまたいで排他を取る手段が GitHub に無い。同じマシンの中だけの排他では、別のマシンの実行との重複を防げない。毎回の書き込みの直前にコメントを読み直す方法は、すべての実行で読み取りを 1 回増やす。同時実行は利用者がまれに起こす操作で、重複しても増えるのはコメントと workflow の実行だけで、マージの回数と結果は変わらない。そのため、重複を許す契約にした。
 
@@ -334,7 +337,7 @@ plugins/ndf/src/ndf/
 | `state_verdict` | `isDraft` 偽で `CLEAN`・`HAS_HOOKS`・`UNSTABLE` → None | `isDraft` 真で `CLEAN` → `not_ci` | `BLOCKED`・`BEHIND` → `not_ci`、`DIRTY` → `base_conflict`、`UNKNOWN`・表に無い値・値なし・`isDraft` 値なし → `unknown` |
 | `protection_stop` | すべて通れば None | `direct` で規則なし → 条件 1・3 なしで送る | `strict` で本番の先頭が違う → `TARGET_MOVED`。条件 5 と条件 1 が両方未達 → `refused` |
 | `GitHub._guarded_read` | ページ 1 つで照会 1 回 | チェック 101 件で 2 ページ。後続のページは先頭のページの SHA で読む | ページの間に `Pin` の 5 つのどれかが変わる → `TARGET_MOVED`。足した保護の項目だけが誤りを返し、部分応答で PR がキューにある → `unknown` で止まり、キューから外す要求を送らない |
-| `GitHub._merge_with` | フラグのある送り方で、記録 → 順番を取る → 照会 → 要求の順に打つ。要求の方式が `guard.commit` | フラグの無い送り方は `verify_query` のまま、100 件を超えてもページを読まない（受け入れ条件 9） | 記録を書けない → 照会も要求も送らない。405 でキューあり → `refused`、キューなし → 今の分類。必須の `--method` が `guard.commit` と違う → 記録も要求も無い。要求が 5xx で、その後に承認が取り消される → 送り直しの前の確かめが止め、要求は 1 回だけ。要求が 5xx でも実はマージ済み → 送り直さずに成功。要求が 5xx の後、別のマージ先か別の head でマージされている → `refused` で、成功として返さない。初回の承認検査の後・順番の中の再検査の前に承認が取り消される → `approval_stale` で要求を送らない。順番の中の再検査のコメント取得が 5xx → 順番を放して取り直す。順番の中の照会で、承認したマージ先と head でマージ済み（代役は `potentialMergeCommit: null` を返す）→ `Pin` を作らず、`verify` も呼ばず、要求を送らず `already` の成功、保護の条件で止めない。要求が 5xx の後、承認したマージ先と head でマージ済み → `already`（`ALREADY_SETTLED`）と `merge_sha` を返す。`_merge_with` 自身は突き合わせの記録を書かない（書くのは呼び手の `plain_merge`。下の `plain_merge` の行） |
+| `GitHub._merge_with` | フラグのある送り方で、記録 → 順番を取る → 照会 → 要求の順に打つ。要求の方式が `guard.commit` | フラグの無い送り方は `verify_query` のまま、100 件を超えてもページを読まない（受け入れ条件 9） | 記録を書けない → 照会も要求も送らない。別のマシンの実行が照会と要求の間にマージし、この実行の要求が 405 で断られる（代役は PR をマージ済みにしてから 405 を返す）→ `merge_sha` 付きの `ALREADY_REJECTED` の成功を返し、キューの状態を読まず、拒否として返さない。断られた後に別のマージ先か別の head でマージされている → `refused`。405 でキューあり → `refused`、キューなし → 今の分類。必須の `--method` が `guard.commit` と違う → 記録も要求も無い。要求が 5xx で、その後に承認が取り消される → 送り直しの前の確かめが止め、要求は 1 回だけ。要求が 5xx でも実はマージ済み → 送り直さずに成功。要求が 5xx の後、別のマージ先か別の head でマージされている → `refused` で、成功として返さない。初回の承認検査の後・順番の中の再検査の前に承認が取り消される → `approval_stale` で要求を送らない。順番の中の再検査のコメント取得が 5xx → 順番を放して取り直す。順番の中の照会で、承認したマージ先と head でマージ済み（代役は `potentialMergeCommit: null` を返す）→ `Pin` を作らず、`verify` も呼ばず、要求を送らず `already` の成功、保護の条件で止めない。要求が 5xx の後、承認したマージ先と head でマージ済み → `already`（`ALREADY_SETTLED`）と `merge_sha` を返す。`_merge_with` 自身は突き合わせの記録を書かない（書くのは呼び手の `plain_merge`。下の `plain_merge` の行） |
 
 ## マージの後の突き合わせ（`ci_queue_merged`）
 
