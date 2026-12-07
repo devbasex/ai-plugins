@@ -127,10 +127,10 @@ def kind(out: dict) -> str:
     return out["cause"]["kind"]
 
 
-def untouched(w, out: dict, kind: str) -> None:
-    """止まり、コミットも push も起きていない。"""
+def untouched(w, out: dict, expected: str) -> None:
+    """止まり（停止理由の種類は `expected`）、コミットも push も起きていない。"""
     before_head, before_remote = w.before
-    assert out["status"] == "stopped" and kind(out) == kind, out
+    assert out["status"] == "stopped" and kind(out) == expected, out
     assert (sh(w.work, "rev-parse", "HEAD"), remote(w)) == (before_head, before_remote)
 
 

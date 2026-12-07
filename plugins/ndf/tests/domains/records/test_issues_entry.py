@@ -134,6 +134,7 @@ def test_complete_does_not_wait_for_the_purge_launched_by_the_same_call(
     spawned: Spawned,
 ) -> None:
     _quarantined(sandbox)
+    sandbox.end()  # 中止の事象を書いた後に呼ばれる（終わったスプリントの一覧だけが対象になる）
     monkeypatch.setattr(issues_entry, "purge_ended", lambda *_a: pytest.fail("同じ呼び出しで起動した削除のロックを待った"))
     warnings: list[str] = []
     out = issues_entry.with_purge({"status": "ok"}, sandbox.st, sandbox.root, sandbox.sprint, warnings, launched=True)
@@ -157,6 +158,7 @@ def test_complete_after_a_failed_background_launch_returns_the_command_in_warnin
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _quarantined(sandbox)
+    sandbox.end()  # 中止の事象を書いた後に呼ばれる（終わったスプリントの一覧だけが対象になる）
     monkeypatch.setattr(issues_entry, "spawn_purge", Spawned(failing=True))
     warnings: list[str] = []
     out = issues_entry.with_purge({"status": "ok"}, sandbox.st, sandbox.root, sandbox.sprint, warnings, launched=True)
