@@ -1,6 +1,23 @@
 # 並列開発計画: リポジトリに登録して別の PC で一時停止から再開し、ほかの人の計画を一覧で見られるようにする詳細設計（#5391）
 
-元の設計書は [issue-5391-design.md](./issue-5391-design.md)（データ構造と処理の流れは [issue-5391-design-behavior.md](./issue-5391-design-behavior.md)、決定は [issue-5391-design-decisions.md](./issue-5391-design-decisions.md)）。
+元の設計書は次の 3 つである。
+
+| 文書 | 中身 |
+| --- | --- |
+| [issue-5391-design.md](./issue-5391-design.md) | 設計書の本体 |
+| [issue-5391-design-behavior.md](./issue-5391-design-behavior.md) | データ構造と処理の流れ |
+| [issue-5391-design-decisions.md](./issue-5391-design-decisions.md) | 決定 |
+
+この文書は、元の設計書の語と記号を説明せずに使う。それぞれの定義は次の場所にある。
+
+| 語・記号 | 定義の場所 |
+| --- | --- |
+| 耐久ワークフロー・作業単位・オーガナイザーなど、並列開発計画の語 | 設計書の本体の「この設計で使う語」と「用語」 |
+| I1〜I10 | 設計書の本体の「不変条件」 |
+| E1〜E12 | 設計書の本体の「ドメインイベント」 |
+| C3 | 設計書の本体の「人へ残す判断」の区分 |
+| 決定 1〜15 | 決定の記録 |
+| 段階 1〜4 | データ構造と処理の流れの「再開の手順」と「段階ごとの完了の条件」 |
 
 ## モジュールマップ
 
@@ -37,7 +54,15 @@ domains/{loop/cli,relay/cli,relay/hub,hooks/guards/launch_answer}.py
 ci_cli.py / ci_queue.py
 ```
 
-依存の向き: エントリポイント（`plan/cli`・`progress/run`・`loop/cli`・`ci_cli`・`release/cli`）→ `plan/{suspend,importing,reconcile,listing}` → `registry/{export,lock,guard}` → `registry/{refs,record}` → 純粋な判定（`names`・`portable`・`scan`・`lock_decide`・`compare`）の一方向である。`registry/guard` が計画の保留を書くために呼ぶ `plan/__init__` は `registry` を import しないので、循環しない。`adapters/github` は `registry` を知らず、渡された確認の関数を呼ぶだけにする。
+依存の向きは、次の上から下への一方向である。
+
+1. エントリポイント（`plan/cli`・`progress/run`・`loop/cli`・`ci_cli`・`release/cli`）
+2. `plan/{suspend,importing,reconcile,listing}`
+3. `registry/{export,lock,guard}`
+4. `registry/{refs,record}`
+5. 純粋な判定（`names`・`portable`・`scan`・`lock_decide`・`compare`）
+
+`registry/guard` が計画の保留を書くために呼ぶ `plan/__init__` は `registry` を import しないので、循環しない。`adapters/github` は `registry` を知らず、渡された確認の関数を呼ぶだけにする。
 
 分け方の理由:
 
@@ -71,7 +96,7 @@ ci_cli.py / ci_queue.py
 | `progress/plan/{run,run_decide,run_state,run_acts}.py` | 変更 | 書き出しの時機と一時停止 | `export`・`suspend` | `Export`・`SuspendStep`（新設の act） | `_after_observe`・`_end_of`・`_perform`（変更） |
 | `progress/plan/{deliver_decide,keep,keep_decide,wait,wait_decide,status_view}.py` | 変更 | 足した状態の扱い | 今と同じ | モジュール | 状態の分岐（変更） |
 | `progress/plan/{release_ports,release_settle,release_shared}.py` | 変更 | 送らなかった CD の起動 | `adapters/github` | `DispatchBlocked`（新設） | `dispatch`・`_dispatch_merge`（変更） |
-| `progress/lane/{__init__,types,fold,waits}.py` | 変更 | 足した事象の畳み込み | 今と同じ | `PlanView` に `hold`・`detached` | `_fold` の表・行の開始と起床の判定（変更） |
+| `progress/lane/{__init__,types,fold,waits}.py` | 変更 | 足した事象の畳み込み | 今と同じ | `PlanView` に `hold`・`detached` | `_fold` の表・作業単位の開始と起床の判定（変更） |
 | `progress/lane/launch.py` | 変更 | レーンの起動 | 今と同じ | `LaneEnv`（新設） | `spawn`・`replace`・`_spawn_args`（変更） |
 | `progress/run.py` | 変更 | `ndf progress next` | `suspend` | モジュール | next のエントリポイント（変更） |
 | `domains/loop/cli.py` | 変更 | `ndf loop get` | `suspend` | モジュール | `_get`（変更） |
@@ -170,9 +195,14 @@ ci_cli.py / ci_queue.py
   - 事後条件: 同じ内容を 2 回渡しても事象の数は変わらない
   - 副作用: DB の書き込み
 
-置き換えるのは、識別子の中の `:<12 桁>:`（本体の `id`・`parent_id`・事象の中身・`dedupe_key` の文字列すべて）、`repo` 列、メインディレクトリの根の頭、別のリポジトリのレーンの `repo` である。
+置き換えるのは次の 4 つである。
 
-clone の無いリポジトリのハッシュを持つステートマシンは取り込まない。レーンは `lane_repo_missing` で起動せず、控えの `skipped` にパスを残す。書き出しは、そのレーンが送る条件を満たす間、親の tree のファイルをそのまま引き継ぐ。仮の識別子で取り込むと、clone した後に同じステートマシンが 2 つになるためである。clone した後の再開は、手元に無いステートマシンの追記として取り込む。
+- 識別子の中の `:<12 桁>:`（本体の `id`・`parent_id`・事象の中身・`dedupe_key` の文字列すべて）
+- `repo` 列
+- パスのうち、メインディレクトリ（clone した場所）までの頭の部分
+- 別のリポジトリのレーンの `repo`
+
+clone の無いリポジトリのハッシュを持つステートマシンは取り込まない。レーンは `lane_repo_missing` で起動せず、控えの `skipped` にパスを残す。そのレーンが送る条件を満たす間、書き出しはそのレーンのファイルを作り直さない。前回受け付けられたコミット（親）の tree にあるファイルを、そのまま引き継ぐ。仮の識別子で取り込むと、clone した後に同じステートマシンが 2 つになるためである。clone した後の再開は、手元に無いステートマシンの追記として取り込む。
 
 ### 異常系の処理
 
@@ -201,7 +231,11 @@ clone の無いリポジトリのハッシュを持つステートマシンは�
 
 満たす決定: 決定 6、受け入れ条件 26、27
 
-分け方の理由: 値の置き換え（`redact_text`）、区分と除くレーンの判定（`inspect`）、置き換えられない名前の判定（`blocked_names`）は、失敗したときの扱いが違う（伏せて送る / 送らない）ためである。
+分け方の理由: 次の 3 つは、失敗したときの扱い（伏せて送る / 送らない）が違うためである。
+
+- 値の置き換え（`redact_text`）
+- 区分と除くレーンの判定（`inspect`）
+- 置き換えられない名前の判定（`blocked_names`）
 
 ### 関数の仕様
 
@@ -211,9 +245,9 @@ clone の無いリポジトリのハッシュを持つステートマシンは�
 | `blocked_names` | `progress/registry/scan.py` | 新設 | `blocked_names(strings: Iterable[str]) -> list[str]` | 参照名・パス・メッセージのうち検査に通らない種類を返す |
 | `inspect` | `progress/registry/scan.py` | 新設 | `inspect(content: Content, policy: Policy) -> Inspected` | 除くレーンを外し、承認の無い区分を伏せ、値を置き換え、残りを探し直す |
 
-`Policy` は、公開の範囲（公開か確かめられないなら真）・`publish`・`cross_repo`・レーンのリポジトリの公開の範囲を持つ。公開の範囲は、呼び手が `GET /repos/{repo}` の `visibility` で読む。
+`Policy` は、公開のリポジトリか（公開か確かめられないときも真）・`publish`・`cross_repo`・レーンのリポジトリの公開の範囲を持つ。公開の範囲は、呼び手が `GET /repos/{repo}` の `visibility` で読む。
 
-項目の分類は、事象の種類とキーから区分（決まった形・`names`・`handoff`・`requests`・`reasons`）を引く 1 つの表に持つ。**表に無い文字列は、公開のリポジトリでは自由記述の 3 区分がすべて承認されたときだけ送る。** 後から足された項目が、分類を忘れたまま公開されないためである。
+項目の分類は、事象の種類とキーから区分（決まった形・`names`・`handoff`・`requests`・`reasons`）を引く 1 つの表に持つ。**表に無い文字列は、公開のリポジトリでは自由記述の 3 区分（`handoff`・`requests`・`reasons`）がすべて設定 `parallel.registry.publish` で承認されたときだけ送る。** 後から足された項目が、分類を忘れたまま公開されないためである。
 
 ### 異常系の処理
 
@@ -227,14 +261,14 @@ clone の無いリポジトリのハッシュを持つステートマシンは�
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `redact_text`・`blocked_names` | `adapters/secret_lines` の `SECRET_VALUE`・`ASSIGNED_SECRET`・`redact`、`adapters/run_log` の鍵のブロックの印 | `grep -rn 'SECRET_VALUE\|_KEY_BEGIN' .` | 秘密の形の規則は使う。`redact` は行単位で、`SECRET_VALUE` は鍵の `BEGIN` の行しか当たらないので、鍵は `END` までをまとめて伏せる。メールアドレスと絶対パスの規則を足す |
+| `redact_text`・`blocked_names` | `adapters/secret_lines` の `SECRET_VALUE`・`ASSIGNED_SECRET`・`redact`、`adapters/run_log` の鍵のブロックのマーカー | `grep -rn 'SECRET_VALUE\|_KEY_BEGIN' .` | 秘密の形の規則は使う。`redact` は行単位で、`SECRET_VALUE` は鍵の `BEGIN` の行しか当たらないので、鍵は `END` までをまとめて伏せる。メールアドレスと絶対パスの規則を足す |
 | `inspect` | 区分と除くレーンで伏せる処理 | `grep -rn 'withheld' .` | 無いので新設 |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `redact_text` | 3 種類を伏せる | 複数行の鍵・`{main}` で始まる値は伏せない | 伏せた後の文に元の値が無い |
+| `redact_text` | 3 種類を伏せる | 複数行の鍵・`{main}`（持ち運べる形への変換がメインディレクトリまでの部分を置き換えたマーカー）で始まる値は伏せない | 伏せた後の文に元の値が無い |
 | `blocked_names` | 通る名前は空 | 主題にメールアドレスの形 | トークンの形を含む参照名 |
 | `inspect` | 非公開は全区分を送る | 表に無いキー・除くレーンが 1 本で自由記述を全部伏せる | `names` 未承認・参照が残る |
 
@@ -302,13 +336,13 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `checks_lock` | 同上 | 新設 | `checks_lock(record: Record) -> bool` | 一度受け付けられ、外し終えていないなら真 |
 | `lock_commit` | `progress/registry/lock.py` | 新設 | `lock_commit(refs, parent, holder: Holder, held: bool, now) -> str` | ロックの子のコミットを作る |
 | `acquire` | 同上 | 新設 | `acquire(refs, plan, holder, now, ttl, force) -> Acquired \| Held` | 判定して保持を push する |
-| `release` | 同上 | 新設 | `release(refs, plan, parent: str, holder, now) -> bool` | 自分の保持を親に解放を push する |
+| `release` | 同上 | 新設 | `release(refs, plan, parent: str, holder, now) -> bool` | 自分の保持のコミットを親にして、解放のコミットを push する |
 | `attach` | `progress/registry/guard.py` | 新設 | `attach(hub: GitHub, env: Mapping[str, str], cwd: Path) -> GitHub` | 確認が必要な呼び出しなら `landing_check` を付けて返す |
 | `check` | 同上 | 新設 | `check(plan_hub: GitHub, plan: str, own: str, ttl, now) -> None` | ロックを GraphQL で 1 回読み、自分の期限内の保持でなければ `LandingRefused` |
 | `GitHub.landing` | `adapters/github.py` | 新設 | `landing() -> GitHub` | `landing_check` があれば `sending_once(landing_check)` を返し、無ければ自身を返す |
 | `put_in_queue`・`update_ref` | `adapters/github_queue.py` | 変更 | 変えない | 送る側を `landing()` にする |
 | `dispatch_workflow`・`_send_rest_merge`・`_send_admin_merge` | `adapters/github_actions.py`・`adapters/github.py` | 変更 | 変えない | 同上 |
-| `dispatch` | `progress/plan/release_ports.py` | 変更 | 変えない | `merge` の段のときだけ確認を通し、`LandingRefused` を `DispatchBlocked` にする |
+| `dispatch` | `progress/plan/release_ports.py` | 変更 | 変えない | `merge` のステップのときだけ確認を通し、`LandingRefused` を `DispatchBlocked` にする |
 | `_put_in_queue` | `ci_queue.py` | 変更 | 変えない | 送らなかった予約の記録を `_discard` で消してから送出する |
 | `send_once` | `domains/release/dispatch.py` | 変更 | 変えない | 番号を `next_turn` で取り、送らなかった応答を残す |
 | `render_dispatch_unsent` | `core/release_approval.py` | 新設 | `render_dispatch_unsent(intent: DispatchIntent, reason: str) -> str` | 状態の代わりに「送らなかった」と理由を持つ応答の記録を作る |
@@ -318,7 +352,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `spawn`・`replace` | `progress/lane/launch.py` | 変更 | 引数に `registry: Optional[LaneEnv] = None` を足す | レーンの環境へ計画の保存先と控えの場所を渡す |
 
 - `check`
-  - 事前条件: `GitHub` が書き込みの順番を取った後に呼ぶ
+  - 事前条件: `GitHub` が書き込みの順番（throttler）を取った後、要求を送る直前に呼ぶ
   - 事後条件: 戻ったなら、読んだ時点で自分の期限内の保持
   - 副作用: GraphQL の読み出し 1 回
 - `acquire`・`release`・`pc_id`・`save`
@@ -327,9 +361,13 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 
 詳細設計で決めたことは次のとおりである。
 
-- **レーンの環境変数**: 計画名は今の `NDF_RELAY_PLAN` を使い、`NDF_PLAN_REGISTRY_REPO`（計画の保存先の `<所有者>/<リポジトリ>`）と `NDF_PLAN_REGISTRY_DIR`（`registry.json` を持つディレクトリ）を足す。`ndf relay spawn --registry-repo --registry-dir` で常に渡し、実行中に登録を有効にしても起動し直さずに確かめられるようにする。更新前の NDF が起動したレーンは、起動し直すまで値を持たない
+- **レーンの環境変数**: 計画名は今の `NDF_RELAY_PLAN` を使い、次の 2 つを足す。
+  - `NDF_PLAN_REGISTRY_REPO`: 計画の保存先の `<所有者>/<リポジトリ>`
+  - `NDF_PLAN_REGISTRY_DIR`: `registry.json` を持つディレクトリ
+
+  `ndf relay spawn --registry-repo --registry-dir` で常に渡し、実行中に登録を有効にしても起動し直さずに確かめられるようにする。更新前の NDF が起動したレーンは、起動し直すまで値を持たない
 - **番号の取り方**: 今の `used(slot) + 1` のままだと、送らなかった意図を数えない分だけ打ち直しが同じ番号になり、`first_per_key` が後の記録を無効にする。そこで番号だけは全部の意図から取る
-- **まとめたリリースの事象**: 名前は `release_unsent`（中身は起動の識別子・理由・前の起動の記録）。畳み込みはリクエストの起動の記録を前の値へ戻すので、`attempts_of` と待ちは変えない。次の起動は、この事象より後のロックの更新が受け付けられてから行い、事象が積み上がらないようにする
+- **まとめたリリースの事象**: 名前は `release_unsent` で、中身は起動の識別子・理由・前の起動の記録である。事象を畳み込むと、リクエストの起動の記録はこの事象の前の値へ戻る。そのため、`attempts_of` と待ちは変えない。次の起動は、この事象より後のロックの更新が受け付けられてから行い、事象が積み上がらないようにする
 - **`LandingRefused` は `GitHubError` の下に置かない**: `send_guarded` の送り直しに拾われないようにするためである
 
 ### 異常系の処理
@@ -337,7 +375,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `parse` | 項目の欠け | 壊れた `lock.json` | 読み | `ValueError` | 呼び手は「読めない」と扱う | — |
-| `load` | 控えが壊れている | 手の編集など | 読み | 空と扱わず呼び手へ返す | `work_stopped` | 直して打ち直す |
+| `load` | 控えが壊れている | 手作業の編集など | 読み | 空と扱わず呼び手へ返す | `work_stopped` | 直して打ち直す |
 | `save`・`pc_id` | 書けない | ディスク・権限 | 書き込み | 呼び手へ返し、push しない | `registry_failed` | `write_json` の置き換えなので半端に残らない |
 | `acquire` | ほかの PC の期限内の保持・push の拒否 | I1 | 判定と読み直し | `Held` を返す | `gate`（持ち主・人・最後の更新） | `--force` で打ち直せる |
 | `release` | 早送りできない | ロックを取られた | 読み直し | 偽を返す | `lock_lost` | 何も変えない |
@@ -383,7 +421,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `put_in_queue`・`update_ref`・`dispatch_workflow`・`_send_rest_merge`・`_send_admin_merge` | 自分の期限内の保持なら要求が出る | `landing_check` が無いと今と同じ | 確認が断ると要求が出ず、`send_guarded` が送り直さない |
 | `attach`・`check`・`landing` | 経路ごとに送る 1 回につき照会 1 回 | 環境の値が無いと今と同じ呼び出し数・別のリポジトリの PR | 他人・期限切れ・読めないで要求が出ない。送り直しの前にも確かめる |
 | `_put_in_queue`・`send_once`・`render_dispatch_unsent`・`next_turn`・`segment` | 打ち直しが新しい番号で送れる | 送らなかった後の起動の上限 | 応答を書けないと数える |
-| `dispatch`・`_dispatch_merge` | `release_unsent` の後に起動し直せる | `assemble` の段は確かめない | `lock_lost` で起動しない |
+| `dispatch`・`_dispatch_merge` | `release_unsent` の後に起動し直せる | `assemble` のステップは確かめない | `lock_lost` で起動しない |
 | `spawn`・`replace` | 2 つの環境変数が渡る | `registry` が None | — |
 
 ## 書き出し
@@ -408,7 +446,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 
 `final` は、耐久ワークフローが `running` 以外で終わるときに呼ぶ。控えが一度も受け付けられていないか外し終えていれば何も送らず、外すところなら `detach` にする。`lock_lost` なら打ち直しをやめ、控えに理由を残す。登録を有効に戻した計画は、`run_once` が `detached` を偽にした書き出しとロックの取得を送る。
 
-`hold=False` は `ndf lanes init` で、ロックを作らない（I1 の例外）。内容の識別値は、`exported_at` を除いた目録とほかのファイルから作る tree の識別子である。引継ぎ文書を読むのは `build` の中の 1 か所にする（決定 9）。
+`ndf lanes init` は `hold=False` で呼び、ロックを作らない（I1 の例外）。内容の識別値は、`exported_at` を除いた目録とほかのファイルから作る tree の識別子である。引継ぎ文書を読むのは `build` の中の 1 か所にする（決定 9）。
 
 ### 異常系の処理
 
@@ -486,7 +524,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `step` | 残りがある・push できない | 止まらないレーン・変更・権限 | 確認点と push の後 | `blocked`、ロックを保つ | `suspend_blocked`（対象と理由） | 変更を捨てない。打ち直せる |
 | `step` | 最後の書き出しの失敗 | 通信・`lock_lost` | `final` | `blocked` | `suspend_blocked` | 同上 |
 | `step` | 受け付けの後に落ちた | PC の停止 | 次の実行で参照と控えを照らす | `finish_suspend` だけ行う | 完了 | 重複のキーで 1 回 |
-| `finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached` | 書き手か遷移が合わない・同じ事象がある | 競合 | `append_events` | 重複は何もしない、ほかは `model.Refused` | `refused` | 打ち直せる |
+| `finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached` | 書き込み元か遷移が合わない・同じ事象がある | 競合 | `append_events` | 重複は何もしない、ほかは `model.Refused` | `refused` | 打ち直せる |
 | `_stop_at_boundary` | ほかの PC がロックを持つ | 移った後 | `acquire` | 手元だけ中止する | `lock_lost` を `items` に出す | — |
 
 ### 分岐の条件と結果
@@ -498,7 +536,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `start_plan`、`plan/cli.py` の `RECOVERED_STATES` | `suspending`・`suspended` | `plan_started` で再開する |
 | `pause_plan`・`complete_plan`・`model.is_terminal`、idle の `WRITABLE`、`release_assemble`・`run_order` | 足した状態 | 変えない（`running` だけ、または終端でない） |
 | `stop_plan` | 足した状態 | 中止できる |
-| 行の開始（`lane/__init__.py`）・`lane/waits.py` の起床 | `running` でないか保留 | 始めない・起こさない（I5） |
+| 作業単位の開始（`lane/__init__.py`）・`lane/waits.py` の起床 | `running` でないか保留 | 始めない・起こさない（I5） |
 | `run_state.WATCHED_STATES` | `suspending` | 足す（生存・精算・触る場所を読み続ける） |
 | `run_decide` の `OBSERVED_STATES` | `suspending` | 足さない（起動と割り当てをしない） |
 | `run_decide` | 保留 | 起動・割り当て・新しいリリースをしない |
@@ -510,7 +548,19 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `wait`・`wait_decide` | `suspended` | 見守りプロセスが終わったことを確かめてから完了を返す |
 | `status_view` | 足した状態・保留・済んでいない書き出し | 表示名「一時停止の途中」「一時停止」と理由を出す |
 
-`progress.json` には、状態 `suspending`・`suspended` と表示名、事象 `plan_suspending`・`plan_imported`・`plan_reconciled`・`approval_verified`（organizer）、`plan_suspended`（durable）、`plan_held`（durable・conductor）、`plan_hold_released`（organizer・durable）、`plan_detached`（durable・organizer）、`release_unsent`（workflow）を足す。`PlanView` の保留は `hold`（理由）にする。今の `LaneRow.held`（工程の待ち）とは別の値である。
+`progress.json` には次を足す。
+
+| 種類 | 足すもの | 書き込み元 |
+| --- | --- | --- |
+| 状態 | `suspending`・`suspended` と表示名 | — |
+| 事象 | `plan_suspending`・`plan_imported`・`plan_reconciled`・`approval_verified` | organizer |
+| 事象 | `plan_suspended` | durable |
+| 事象 | `plan_held` | durable・conductor |
+| 事象 | `plan_hold_released` | organizer・durable |
+| 事象 | `plan_detached` | durable・organizer |
+| 事象 | `release_unsent` | workflow |
+
+`PlanView` の保留は `hold`（理由）にする。今の `LaneRow.held`（工程の待ち）とは別の値である。
 
 耐久ワークフローには act `Export` と `SuspendStep` の 2 つを足し、`_after_observe` が観測のたびに出す。時機の判定は `run_once` と `step` が持つ。
 
@@ -552,7 +602,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `boundary_stop` | 同上 | 新設 | `boundary_stop(st, sprint_id: Optional[str], cwd: Path, env) -> Optional[str]` | 当たる計画だけを読んで理由を返す |
 | next のエントリポイント・`_get` | `progress/run.py`・`domains/loop/cli.py` | 変更 | 変えない | 理由があれば次の 1 手を返さず、止まる結果を返す |
 
-`boundary_stop` は、DB を読む前に「設定が有効」か「控えが `checks_lock`」（登録の外しが済んでいない）かをファイルで見る。どちらでもなければ何も読まない。控えの場所は `NDF_PLAN_REGISTRY_DIR`、無ければ `NDF_RELAY_PLAN` の名前から求める。計画の全体は畳み込まない。計画の事象は大きく（実例で約 11 MB）、工程ごとに読むためである。開発ループのスプリントは、ループの状態の `row` から引く。
+`boundary_stop` は、DB を読む前に 2 つをファイルで見る。設定で登録が有効か。控えに `checks_lock` が真を返すか（登録を外し終えていないか）。どちらでもなければ何も読まない。控えの場所は `NDF_PLAN_REGISTRY_DIR`、無ければ `NDF_RELAY_PLAN` の名前から求める。計画の全体は畳み込まない。計画の事象は大きく（実例で約 11 MB）、工程ごとに読むためである。開発ループのスプリントは、ループの状態の `row` から引く。
 
 ### 異常系の処理
 
@@ -597,7 +647,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `lane_head` | 同上 | 新設 | `lane_head(lane, fetchable, suspended: bool) -> tuple[Optional[str], Optional[str]]` | 作業場所の HEAD と起動しない理由を返す |
 | `write_question` | 同上 | 新設 | `write_question(state_dir, plan, sides: Mapping[str, str], items) -> dict` | 承認の質問と、ラベル → ダイジェストのリクエストを残す |
 | `approved_digests` | 同上 | 新設 | `approved_digests(state_dir, plan) -> dict[str, str]` | 人の回答の記録にあるダイジェスト → 選んだ側を返す |
-| `resume` | 同上 | 新設 | `resume(ctx, plan, *, force, adopt, approved) -> ResumeResult` | ロック → 固定 → 洗い出し → 段階 1〜3 → `reconcile` を進める |
+| `resume` | 同上 | 新設 | `resume(ctx, plan, *, force, adopt, approved) -> ResumeResult` | ロック → 固定（読む記録のコミットを 1 つに決める）→ 洗い出し → 段階 1〜3 → `reconcile` を進める |
 | `_check_start` | `progress/plan/cli.py` | 変更 | 変えない | 登録が有効なら、手元に無い計画の `--resume` を断らない |
 | `_cmd_create` | 同上 | 変更 | 変えない | 有効なら名前を判定し、`run_once` で登録する（`init` は `hold=False`） |
 | `check` | `domains/hooks/guards/launch_answer.py` | 変更 | 変えない | 再開のリクエストにも当て、`resume-answers.jsonl` へ追記する |
@@ -613,7 +663,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 - `write_question`
   - 副作用: 状態の保存先の `resume-questions.jsonl`
 
-**承認の回答の保存先**は、状態の保存先の `resume-questions.jsonl` と `resume-answers.jsonl` にする。設計書の図は回答を手元の記録から探すと描くが、計画が手元に無い PC には DB に回答を残すステートマシンが無い。人の回答だけを記録する今の仕組み（hook `launch-answer`）を広げると、AI が `--approved` を打つだけでは通らない。`--approved` は、記録にあり、今の内容から求め直した値と一致するときだけ使う。Codex には `AskUserQuestion` が無いので、承認が必要な再開は Claude Code のホストで行う（`gate` の `items` に示す）。1 本のレーンにだけ関わる入力は、計画のリクエスト `resume_inputs` と `ndf lanes answer --by human` を使う。
+**承認の回答の保存先**は、状態の保存先の `resume-questions.jsonl` と `resume-answers.jsonl` にする。設計書の図は回答を手元の記録から探すと描くが、計画が手元に無い PC には DB に回答を残すステートマシンが無い。回答の記録には、人の回答だけを記録する今の仕組み（hook `launch-answer`）を広げて使う。こうすると、AI が `--approved` を打つだけでは承認として通らない。`--approved` は、記録にあり、今の内容から求め直した値と一致するときだけ使う。Codex には `AskUserQuestion` が無いので、承認が必要な再開は Claude Code のホストで行う（`gate` の `items` に示す）。1 本のレーンにだけ関わる入力は、計画のリクエスト `resume_inputs` と `ndf lanes answer --by human` を使う。
 
 `resume` は、控えに済んでいない最後の書き出しがあれば `final` だけを打ち直して終わる。ロックを失った保留は、`--force` で取り直せたら `lift_hold` で解く。一時停止を経ない中断の後は、レーンを起動する前に `lost_work` の結果を `resume_lost_work` として記録する。
 
@@ -657,10 +707,10 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `branch`・`relation` | 表の行ごと | 件数が同じで中身が違う・短い置き換えの履歴・伏せた値だけが違う | 先頭が一致しない |
+| `branch`・`relation` | データ構造と処理の流れの「手元の記録と登録の比べ方」の表の行ごと | 件数が同じで中身が違う・短い置き換えの履歴・伏せた値だけが違う | 先頭が一致しない |
 | `approval_digest`・`unverified` | 同じ入力で同じ値 | 同じ内容を別のレーンに割り当てる | 側や中身を変えると別の値 |
 | `placeable`・`place_handoffs` | 置いて 2 回目は飛ばす | 伏せた本文は手元を残す | `..`・シンボリックリンク・承認の後の書き換え |
-| `find_clone`・`lane_head` | 表の 6 行 | worktree は clone に数えない | 2 個の clone |
+| `find_clone`・`lane_head` | データ構造と処理の流れの「レーンの作業場所（段階 3）」の表の 6 行 | worktree は clone に数えない | 2 個の clone |
 | `write_question`・`approved_digests`・hook の `check` | 選んだ側のダイジェストが残る | 同じ質問の 2 回目 | 自由入力の回答・無人の会話は記録しない |
 | `resume`・`_check_start`・`_cmd_create` | 別の clone で次の工程から続く | 各段階の後で落として打ち直す | 異常系の表の行ごと |
 
@@ -697,7 +747,12 @@ GitHub に承認者・権限・対象への結び付きの 3 つがそろって�
 
 承認の対象を見分けるダイジェストは、承認資料の SHA-256（`model.MATERIAL_KEY`）と PR の HEAD である。目録の `approvals` にこの 2 つが無い承認は開き直す。
 
-戻す工程は、登録の定義の写しではなく、**この PC の工程のコントラクト**で決める。設計の承認ゲートは `design-gate` を持つ工程（`design`・`document-review`）、本番の承認ゲートは `deploy` である。登録の定義を書き換えてゲートを外せないようにするためである。取り込んだ範囲の事象で、ゲートの工程が通過した状態（`finished`・`manual_finished`・`carried`、またはモードの除外でない無効化）になっていて承認を確かめられなければ、`reopening.plan_reopen(v, stage, later=REOPEN, ...)` で戻す。
+戻す工程は、登録の定義のコピーではなく、**この PC の工程のコントラクト**で決める。設計の承認ゲートは `design-gate` を持つ工程（`design`・`document-review`）、本番の承認ゲートは `deploy` である。登録の定義を書き換えてゲートを外せないようにするためである。
+
+次の 2 つがそろうと、`reopening.plan_reopen(v, stage, later=REOPEN, ...)` で戻す。
+
+- 取り込んだ範囲の事象で、ゲートの工程が通過した状態（`finished`・`manual_finished`・`carried`、またはモードの除外でない無効化）になっている
+- 承認を確かめられない
 
 ### 異常系の処理
 
@@ -748,7 +803,7 @@ GitHub に承認者・権限・対象への結び付きの 3 つがそろって�
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `entries`・`_cmd_list` | 参照を読めない | 通信 | `Unreadable` | 止める | `work_stopped` | 打ち直せる |
-| `entries` | 1 件の目録かロックが壊れている | 手の push | 解析 | その計画を「読めない」で出し、続ける | `items` に出る | — |
+| `entries` | 1 件の目録かロックが壊れている | 手作業の push | 解析 | その計画を「読めない」で出し、続ける | `items` に出る | — |
 
 ### 既存の部品の再利用
 

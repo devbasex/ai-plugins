@@ -4,13 +4,23 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5391-requirements.md](./issue-5391-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5391 ）。受け入れ条件は `5391:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5391-design.md](./issue-5391-design.md)。データ構造と処理の流れは [issue-5391-design-behavior.md](./issue-5391-design-behavior.md)、決定は [issue-5391-design-decisions.md](./issue-5391-design-decisions.md)、ファイルと関数の粒度は詳細設計書 [issue-5391-design-detail.md](./issue-5391-design-detail.md) にある
+- 要求仕様: [issue-5391-requirements.md](./issue-5391-requirements.md)
+  - 課題: https://github.com/devbasex/ai-plugins/issues/5391
+  - 受け入れ条件は `5391:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5391-design.md](./issue-5391-design.md)
+  - データ構造と処理の流れ: [issue-5391-design-behavior.md](./issue-5391-design-behavior.md)
+  - 決定: [issue-5391-design-decisions.md](./issue-5391-design-decisions.md)
+  - ファイルと関数の粒度（詳細設計書）: [issue-5391-design-detail.md](./issue-5391-design-detail.md)
 - モード: `standard`（新しいコマンドと計画の状態を足して公開インタフェースに触れ、触るファイルが 4 を超えるため）
 
 ## 修正対象
 
-詳細設計書の「モジュールマップ」と、設計書の「設計の結果」の触るファイル（コントラクト・文書・テスト）から引き写す。関数ごとの仕様は詳細設計書の各セクションにある。コードのパスは `plugins/ndf/src/ndf/` から、コントラクトと文書のパスは `plugins/ndf/` から書く。
+詳細設計書の「モジュールマップ」と、設計書の「設計の結果」の触るファイル（コントラクト・文書・テスト）から引き写す。関数ごとの仕様は詳細設計書の各セクションにある。
+
+表のパスの起点は次のとおりである。
+
+- コードのパス: `plugins/ndf/src/ndf/` から書く
+- コントラクトと文書のパス: `plugins/ndf/` から書く
 
 | ファイル | 変える中身 |
 | --- | --- |
@@ -54,18 +64,27 @@
 | `skills/development-workflow/references/parallel.md`・`skills/issue-plan-strategy/references/parallel-plan.md` | オーガナイザーの手順と計画の作り方 |
 | `tests/` の 22 ファイル | 設計書の「設計の結果」のテストのファイル（各タスクの対象ファイルに挙げる） |
 
-設計書の「設計の結果」に無いファイルとして、Task 1・2 のプレリファクタリングで移す先のモジュールが増える（理由は各タスクと「リファクタリングの時機」）。
+設計書の「設計の結果」に無いファイルとして、Task 1・2 のプレリファクタリングで移す先のモジュールが増える。理由は各タスクと「リファクタリングの時機」にある。
 
 ## タスク分解
 
-分け方と順番の理由: 設計書の依存の向き（エントリポイント → 計画の操作 → 書き出し・ロック・直前の確認 → 参照の読み書きと控え → 純粋な判定）の逆順に、下から積む。純粋な判定と参照の読み書きを先に置くのは、時刻・git・GitHub を差し替えずにテストでき、上に積む機能がどれもそれを使うためである。機能は、作成（F1）→ 動いている間の書き出し（F2）→ 一時停止（F3）→ 再開（F4）→ 一覧（F5）の順にする。一時停止で書いた登録を再開が読み、一覧は再開のための引数の変更と同じファイルを触るためである。機能追加なので、最初に今の振る舞いを縛る退行テストを置き、その前に、上限（1 モジュール 1,000 行。`ndf check` の規則 `structure.max_lines`）に近いモジュールを整えるプレリファクタリングを置く。
+分け方と順番の理由: 設計書の依存の向きの逆順に、下から積む。依存の向きは次のとおりである。
+
+エントリポイント → 計画の操作 → 書き出し・ロック・直前の確認 → 参照の読み書きと控え → 純粋な判定
+
+- **純粋な判定と参照の読み書きを先に置く。** 時刻・git・GitHub を差し替えずにテストでき、上に積む機能がどれもそれを使うためである
+- **機能は、作成（F1）→ 動いている間の書き出し（F2）→ 一時停止（F3）→ 再開（F4）→ 一覧（F5）の順にする。** 一時停止で書いた登録を再開が読み、一覧は再開のための引数の変更と同じファイルを触るためである
+- **機能追加なので、最初に今の振る舞いを縛る退行テストを置く。** その前に、上限に近いモジュールを整えるプレリファクタリングを置く。上限は 1 モジュール 1,000 行で、`ndf check` の規則 `structure.max_lines` が見る
 
 ### Task 1: 上限に近い計画の遷移と周回のモジュールから、まとまり 1 つずつを別のモジュールへ移す（プレリファクタリング）
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/run.py`（1,000 行）、`plugins/ndf/src/ndf/progress/plan/__init__.py`（979 行）、`plugins/ndf/src/ndf/progress/plan/run.py`（941 行）
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/run.py`（1,000 行）
+  - `plugins/ndf/src/ndf/progress/plan/__init__.py`（979 行）
+  - `plugins/ndf/src/ndf/progress/plan/run.py`（941 行）
 - **変更内容:** 3 つのモジュールから、責務のまとまり 1 つずつを新しいモジュールへ移し、それぞれ 100 行以上の余地を作る。振る舞いは変えない。移す先のモジュールは設計の結果に無く、このタスクで足す。理由は、この 3 つに Task 10・11・14・15 が関数と分岐を足すと上限を超え、`ndf check` が落ちるためである
 - **満たす受け入れ条件:** 無し（振る舞いを変えない）
-- **進め方:** 既存のテストを変えずに通すことを確かめとし、テスト駆動にしない（振る舞いを変えない移動で、テストの差分が 0 件であることが確かめになる）
+- **進め方:** 既存のテストを変えずに通すことを確かめとし、テスト駆動にしない。振る舞いを変えない移動なので、テストの差分が 0 件であることが確かめになる
 
 ### Task 2: 上限に近い GitHub への送出のモジュールから、まとまり 1 つずつを別のモジュールへ移す（プレリファクタリング）
 
@@ -77,20 +96,33 @@
 ### Task 3: 登録を有効にしないときの今の振る舞いを縛る退行テスト
 
 - **対象ファイル:** `plugins/ndf/tests/progress/test_plan_suspend.py`
-- **変更内容:** 登録の設定が無いリポジトリで、`ndf progress next` と `ndf loop get` の 1 回の DB の読み出しの回数、レーンに属さない作業単位で計画を読まないこと、`ndf lanes` がリモートへ何も送らないことを縛る（設計書のテスト設計の「決定 5」と 28 の行）。29 は既存のテスト（要求仕様書の条件 29 の前提の確認の 2 つ）が通り続けることで確かめる
+- **変更内容:** 登録の設定が無いリポジトリで、次の 3 つを縛る（設計書のテスト設計の「決定 5」と 28 の行）
+  - `ndf progress next` と `ndf loop get` の 1 回の DB の読み出しの回数
+  - レーンに属さない作業単位で計画を読まないこと
+  - `ndf lanes` がリモートへ何も送らないこと
+
+  29 は既存のテストが通り続けることで確かめる。既存のテストは、要求仕様書の条件 29 の前提の確認の 2 つである
 - **満たす受け入れ条件:** 5391:28・5391:29
 - **進め方:** 今の振る舞いで通るテストを書く。後のタスクがこれを壊さないことを確かめる
 
 ### Task 4: 登録の設定・名前の規則・ロックの判定・登録の控えを置く
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/registry/__init__.py`、`names.py`、`lock_decide.py`、`record.py`、`plugins/ndf/contracts/limits/parallel-registry.export-interval.json`、`parallel-registry.lock-ttl.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、テスト `test_names.py`・`test_lock_decide.py`・`test_record.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/registry/__init__.py`、`names.py`、`lock_decide.py`、`record.py`
+  - `plugins/ndf/contracts/limits/parallel-registry.export-interval.json`、`parallel-registry.lock-ttl.json`
+  - `plugins/ndf/contracts/domains/ndf-files.json`
+  - `plugins/ndf/skills/development-workflow/schemas/project.schema.json`
+  - テスト `test_names.py`・`test_lock_decide.py`・`test_record.py`
 - **変更内容:** 詳細設計書の「登録の設定」「名前の規則」「計画のロック」の `lock_decide`・`record` の関数を置く。設定の項目と、書き出しの間隔とロックの期限の値をコントラクトに置く
 - **満たす受け入れ条件:** 5391:2・5391:19・5391:20・5391:21（判定の部分。コマンドを通した確かめは Task 7・9・17）
 - **進め方:** 詳細設計書の単体テストの観点の表から失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 5: 計画の下のステートマシンを読み書きし、持ち運べる形へ変換する
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/store_transfer.py`、`plugins/ndf/src/ndf/progress/registry/portable.py`、テスト `test_store_transfer.py`・`test_portable.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/store_transfer.py`
+  - `plugins/ndf/src/ndf/progress/registry/portable.py`
+  - テスト `test_store_transfer.py`・`test_portable.py`
 - **変更内容:** 詳細設計書の「持ち運べる形への変換」の 4 つの関数を置く。事象の番号と時刻を保って書くため、`append_events` を使わない（詳細設計書の分け方の理由）
 - **満たす受け入れ条件:** 5391:15
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
@@ -125,42 +157,79 @@
 
 ### Task 10: 耐久ワークフローが区切りと 10 分ごとに書き出し、ロックを更新する
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/run.py`、`run_decide.py`、`run_state.py`、`run_acts.py`、テスト `test_export.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/plan/run.py`、`run_decide.py`、`run_state.py`、`run_acts.py`
+  - テスト `test_export.py`
 - **変更内容:** 周回の判定に書き出しの act を足し、区切りの事象と間隔で `due` を判定する。失敗は `registry_failed` で知らせ、周回を止めない
 - **満たす受け入れ条件:** 5391:7・5391:8・5391:9・5391:19・5391:22
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 11: ロックを失ったときと登録を外す移行の間、計画を保留にする
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/__init__.py`（`hold_plan`・`lift_hold`・`mark_detached`）、`run_decide.py`、`run_acts.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/progress/lane/{__init__,types,fold,waits,launch}.py`、`plugins/ndf/src/ndf/domains/relay/{cli,hub}.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/schemas/io/relay.args.schema.json`、テスト `test_lane_launch.py`・`test_relay_hub.py`
-- **変更内容:** 保留と外した印の事象を足して畳み込み、保留の間は新しい作業単位・レーンを始めず、ラッパーが次のセッションを起動しない。登録を外す移行（`detach`）を周回から呼ぶ。レーンの環境へ登録の保存先と控えの場所を渡す
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/plan/__init__.py`（`hold_plan`・`lift_hold`・`mark_detached`）、`run_decide.py`、`run_acts.py`
+  - `plugins/ndf/contracts/workflow/progress.json`
+  - `plugins/ndf/src/ndf/progress/lane/{__init__,types,fold,waits,launch}.py`
+  - `plugins/ndf/src/ndf/domains/relay/{cli,hub}.py`
+  - `plugins/ndf/contracts/domains/env.json`
+  - `plugins/ndf/contracts/schemas/io/relay.args.schema.json`
+  - テスト `test_lane_launch.py`・`test_relay_hub.py`
+- **変更内容:**
+  - 保留の事象と、登録を外したことを示す事象を足して畳み込む
+  - 保留の間は新しい作業単位・レーンを始めず、ラッパーが次のセッションを起動しない
+  - 登録を外す移行（`detach`）を周回から呼ぶ
+  - レーンの環境へ登録の保存先と控えの場所を渡す
 - **満たす受け入れ条件:** 5391:21・5391:23
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 12: マージと CD の起動の要求を送る直前にロックを確かめる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/registry/guard.py`、`plugins/ndf/src/ndf/adapters/{github,github_queue,github_actions}.py`、`plugins/ndf/src/ndf/ci_cli.py`（`_hub`）、`plugins/ndf/src/ndf/domains/release/cli.py`（`main`）、`plugins/ndf/src/ndf/ci_queue.py`（`_put_in_queue`）、テスト `test_guard.py`・`test_github.py`・`test_github_actions.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/registry/guard.py`
+  - `plugins/ndf/src/ndf/adapters/{github,github_queue,github_actions}.py`
+  - `plugins/ndf/src/ndf/ci_cli.py`（`_hub`）
+  - `plugins/ndf/src/ndf/domains/release/cli.py`（`main`）
+  - `plugins/ndf/src/ndf/ci_queue.py`（`_put_in_queue`）
+  - テスト `test_guard.py`・`test_github.py`・`test_github_actions.py`
 - **変更内容:** 詳細設計書の `attach`・`check`・`GitHub.landing` と、送る側を `landing()` にする変更を入れる
 - **満たす受け入れ条件:** 5391:23
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 13: 直前の確認で送らなかった CD の起動を試行に数えない
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/{release_ports,release_settle,release_shared}.py`、`plugins/ndf/src/ndf/core/release_approval.py`、`plugins/ndf/src/ndf/domains/release/{approval_decide,dispatch_decide,dispatch}.py`、テスト `test_plan_release_retry.py`・`test_plan_release_ports.py`・`test_dispatch.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/plan/{release_ports,release_settle,release_shared}.py`
+  - `plugins/ndf/src/ndf/core/release_approval.py`
+  - `plugins/ndf/src/ndf/domains/release/{approval_decide,dispatch_decide,dispatch}.py`
+  - テスト `test_plan_release_retry.py`・`test_plan_release_ports.py`・`test_dispatch.py`
 - **変更内容:** 詳細設計書の `dispatch`・`_dispatch_merge`・`send_once`・`render_dispatch_unsent`・`next_turn`・`segment` の行のとおり
 - **満たす受け入れ条件:** 5391:23
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 14: 一時停止の途中と保留の計画で、レーンの作業単位が工程の区切りで止まる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/store.py`（`read_last_of_kinds`）、`plugins/ndf/src/ndf/progress/plan/suspend.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/domains/loop/cli.py`（`_get`）、テスト `test_plan_suspend.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/store.py`（`read_last_of_kinds`）
+  - `plugins/ndf/src/ndf/progress/plan/suspend.py`
+  - `plugins/ndf/src/ndf/progress/run.py`
+  - `plugins/ndf/src/ndf/domains/loop/cli.py`（`_get`）
+  - テスト `test_plan_suspend.py`
 - **変更内容:** 詳細設計書の「工程の区切りでの停止」の 3 つの関数を置き、`ndf progress next` と `ndf loop get` から呼ぶ。Task 3 の退行テストを通したまま足す
 - **満たす受け入れ条件:** 5391:10
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 15: 計画を一時停止し、最後の書き出しとロックの解放で終える
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/suspend.py`、`__init__.py`（`suspend_plan`・`finish_suspend`・`start_plan`）、`cli.py`（`_cmd_suspend`・`_stop_at_boundary`）、`cli_parser.py`、`run_decide.py`、`run_acts.py`、`deliver_decide.py`、`keep.py`、`keep_decide.py`、`wait.py`、`wait_decide.py`、`status_view.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/docs/contracts/commands.md`、テスト `test_plan_suspend.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/plan/suspend.py`、`__init__.py`（`suspend_plan`・`finish_suspend`・`start_plan`）
+  - 同じディレクトリの `cli.py`（`_cmd_suspend`・`_stop_at_boundary`）、`cli_parser.py`
+  - 同じディレクトリの `run_decide.py`、`run_acts.py`、`deliver_decide.py`、`keep.py`
+  - 同じディレクトリの `keep_decide.py`、`wait.py`、`wait_decide.py`、`status_view.py`
+  - `plugins/ndf/contracts/workflow/progress.json`
+  - `plugins/ndf/contracts/schemas/io/lanes.args.schema.json`
+  - `plugins/ndf/contracts/domains/entrypoints.json`
+  - `plugins/ndf/docs/contracts/commands.md`
+  - テスト `test_plan_suspend.py`
 - **変更内容:** 詳細設計書の「一時停止の進行」のとおり。計画の状態で分岐する箇所（設計書の「影響と危険」）に一時停止の状態を足す
 - **満たす受け入れ条件:** 5391:10・5391:11・5391:12・5391:21
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
@@ -174,7 +243,12 @@
 
 ### Task 17: 別の PC の再開で、登録から手元の記録と作業場所を作る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/importing.py`、`cli.py`（`_check_start`）、`cli_parser.py`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`（`check`）、`plugins/ndf/contracts/hooks/guards.json`、テスト `test_plan_registry_resume.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/plan/importing.py`、`cli.py`（`_check_start`）、`cli_parser.py`
+  - `plugins/ndf/contracts/schemas/io/lanes.args.schema.json`
+  - `plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`（`check`）
+  - `plugins/ndf/contracts/hooks/guards.json`
+  - テスト `test_plan_registry_resume.py`
 - **変更内容:** 詳細設計書の「取り込み」の段階 1〜3 と、`--force`・`--adopt`・`--approved` の引数を入れる。テストは 2 つの clone（それぞれ別の状態の保存先）で確かめる
 - **満たす受け入れ条件:** 5391:13・5391:15・5391:16・5391:17・5391:20・5391:21
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
@@ -188,14 +262,21 @@
 
 ### Task 19: 登録された計画を一覧で見る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/listing.py`、`cli.py`（`_cmd_list`）、`cli_parser.py`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/docs/contracts/commands.md`、テスト `test_plan_listing.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/plan/listing.py`、`cli.py`（`_cmd_list`）、`cli_parser.py`
+  - `plugins/ndf/contracts/schemas/io/lanes.args.schema.json`
+  - `plugins/ndf/contracts/domains/entrypoints.json`
+  - `plugins/ndf/docs/contracts/commands.md`
+  - テスト `test_plan_listing.py`
 - **変更内容:** 詳細設計書の「一覧」のとおり
 - **満たす受け入れ条件:** 5391:1・5391:3・5391:24・5391:25
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 20: オーガナイザーの手順書と計画の作り方に、登録・一時停止・再開・一覧を書く
 
-- **対象ファイル:** `plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`
+- **対象ファイル:**
+  - `plugins/ndf/skills/development-workflow/references/parallel.md`
+  - `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`
 - **変更内容:** 名前の規則、一時停止と再開の打ち方、再開で問われる承認、一覧の見方を書く。書くコマンドは打って確かめてから書く
 - **満たす受け入れ条件:** 無し（手順書。振る舞いは Task 1〜19 が満たす）
 - **進め方:** 手順書の変更なのでテスト駆動にしない。`.md` の文言を照合するテストは書かない
@@ -204,7 +285,13 @@
 
 （`ndf plan units render` が単位のファイルから表を作る。手で書かない）
 
-分け方の理由: 見込みの差分は全体で約 9,000 行あり、1 つの単位では上限の 1,000 行を超えるので、タスクの依存の向きで 19 の単位に分ける。どの単位も、先に要る単位をマージした後に単独でテストが通る。純粋な判定と参照の読み書き（登録の基礎・持ち運べる形・公開の検査・参照とロック）は互いに依存が少ないので並列に流し、計画の操作（作成・書き出しの時機・保留・一時停止・再開・一覧）は同じ `plan/` のファイルを触るので、依存で順序を付ける。プレリファクタリングは振る舞いを変えない変更をレビューで区別できるよう、それぞれ独立の単位にする。見込みの行数は追加と削除の和で、テストを含む。
+分け方の理由: 見込みの差分は全体で約 9,000 行あり、1 つの単位では上限の 1,000 行を超える。そのため、タスクの依存の向きで 19 の単位に分ける。どの単位も、先に要る単位をマージした後に単独でテストが通る。
+
+- **純粋な判定と参照の読み書きは並列に流す。** 登録の基礎・持ち運べる形・公開の検査・参照とロックは、互いに依存が少ないためである
+- **計画の操作は依存で順序を付ける。** 作成・書き出しの時機・保留・一時停止・再開・一覧は、同じ `plan/` のファイルを触るためである
+- **プレリファクタリングは、それぞれ独立の単位にする。** 振る舞いを変えない変更をレビューで区別できるようにするためである
+
+見込みの行数は追加と削除の和で、テストを含む。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
