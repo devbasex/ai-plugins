@@ -33,6 +33,7 @@ import argparse
 import contextlib
 import json
 import os
+import posixpath
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -44,7 +45,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, exit_codes, internal, limits, result, worker_paths
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
 from ndf.core import actors, durable, places
-from ndf.core.plan import files, issue_paths, inputs_decide, model, queue_decide, queue_run, runner, units_files, wait_decide
+from ndf.core.plan import files, inputs_decide, model, queue_decide, queue_run, runner, units_files, wait_decide
 
 TOOL = runner.TOOL
 # 待ちの上限の既定と、見回りの間隔の方針（contracts/limits/）
@@ -444,6 +445,25 @@ def _refuse_changed(root: Path, texts: Mapping[str, units_files.Rewrite]) -> Non
             raise _UnitsStopped("precondition", f"{plan} が読んだ後に変わったので、実装計画を書き換えない（打ち直す）")
 
 
+def _stage_plans(stack: contextlib.ExitStack, root: Path, texts: Mapping[str, units_files.Rewrite]) -> None:
+    """実装計画ごとの一時ファイルを用意する。置き換えは `stack` を抜けるときに行われる。
+
+    Issue のディレクトリは先に 1 回だけ開く。スタックに積むので、公開の後に閉じる。
+    """
+    opened: dict[str, worker_paths.WorkDir] = {}
+    for plan, text in texts.items():
+        where, name = posixpath.split(plan)
+        try:
+            if where not in opened:
+                opened[where] = stack.enter_context(worker_paths.open_resolved(root / where))
+            stack.enter_context(worker_paths.staged_write(opened[where], name, text.after))
+        except worker_paths.EntryUnsafe as exc:
+            raise _UnitsStopped(
+                "precondition",
+                f"{plan} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）",
+            ) from None
+
+
 def _render(targets: _Targets) -> None:
     """実装計画の 2 つの表を書き直す。"""
     tree = units_files.Tree(targets.root)
@@ -451,19 +471,12 @@ def _render(targets: _Targets) -> None:
     texts = units_files.rendered(tree, targets.issues, targets.omitted, limits_held)
     if not texts:
         return
-    # 実装計画はどれも `issues/` の直下にある。全部の準備（権限・ACL・所有者の確かめと一時ファイルへの書き込み）が済むまで
+    # 実装計画は Issue のディレクトリごとにある。全部の準備（権限・ACL・所有者の確かめと一時ファイルへの書き込み）が済むまで
     # どれも置き換えない。置き換えは `ExitStack` を抜けるときに行われる
-    try:
-        with worker_paths.open_resolved(targets.root / issue_paths.folder()) as wd, contextlib.ExitStack() as staged:
-            for plan, text in texts.items():
-                staged.enter_context(worker_paths.staged_write(wd, Path(plan).name, text.after))
-            # `ExitStack` の中で上げると、どの実装計画も置き換わらない
-            _refuse_changed(targets.root, texts)
-    except worker_paths.EntryUnsafe as exc:
-        raise _UnitsStopped(
-            "precondition",
-            f"{issue_paths.folder()}/{exc.name} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）",
-        ) from None
+    with contextlib.ExitStack() as staged:
+        _stage_plans(staged, targets.root, texts)
+        # `ExitStack` の中で上げると、どの実装計画も置き換わらない
+        _refuse_changed(targets.root, texts)
 
 
 def _units(a: argparse.Namespace) -> dict[str, Any]:

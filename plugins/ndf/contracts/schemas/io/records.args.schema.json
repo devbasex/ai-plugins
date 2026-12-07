@@ -645,7 +645,7 @@
         },
         "--plan": {
           "type": "string",
-          "description": "条件一覧のハッシュ値の行を書く実装計画（作業場所の issues/ の issue-<番号>-plan.md）"
+          "description": "条件一覧のハッシュ値の行を書く実装計画（作業場所の issues/<番号>/plan.md）"
         },
         "--base": {
           "type": "string",

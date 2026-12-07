@@ -55,12 +55,12 @@ def _put(root: Path, name: str, content) -> str:
 
 def _units(root: Path, key: str, **doc) -> str:
     doc.setdefault("issues", [int(n) for n in key.split("-")])
-    return _put(root, f"issue-{key}-plan.units.json", _doc(**doc))
+    return _put(root, f"{key}/plan.units.json", _doc(**doc))
 
 
 def _design(root: Path, key: str, *rows: str) -> None:
     table = "\n".join(["| 課題 | 扱い | 統合先 |", "| --- | --- | --- |", *rows])
-    _put(root, f"issue-{key}-design.md", f"# 設計\n\n## 設計の結果\n\n{table}\n")
+    _put(root, f"{key}/design.md", f"# 設計\n\n## 設計の結果\n\n{table}\n")
 
 
 def _plan(*numbers: int) -> str:
@@ -113,7 +113,7 @@ def test_load_parses_a_file_that_matches_the_schema(tmp_path):
     ],
 )
 def test_load_refuses_a_broken_file_with_its_name_and_place(tmp_path, content, word):
-    path = _put(tmp_path, "issue-7-plan.units.json", content)
+    path = _put(tmp_path, "7/plan.units.json", content)
 
     with pytest.raises(uf.UnitsFileError) as stopped:
         uf.load(uf.Tree(tmp_path), path)
@@ -124,20 +124,22 @@ def test_load_refuses_a_broken_file_with_its_name_and_place(tmp_path, content, w
 
 def test_load_refuses_a_missing_path_a_directory_and_a_symlink(tmp_path):
     real = _units(tmp_path, "7")
-    (tmp_path / "issues" / "issue-8-plan.units.json").mkdir()
-    (tmp_path / "issues" / "issue-9-plan.units.json").symlink_to(tmp_path / real)
+    (tmp_path / "issues" / "8" / "plan.units.json").mkdir(parents=True)
+    (tmp_path / "issues" / "9").mkdir()
+    (tmp_path / "issues" / "9" / "plan.units.json").symlink_to(tmp_path / real)
     tree = uf.Tree(tmp_path)
 
     for number, word in ((8, "ディレクトリ"), (9, "シンボリックリンク"), (10, "無い")):
         with pytest.raises(uf.UnitsFileError) as stopped:
-            uf.load(tree, f"issues/issue-{number}-plan.units.json")
+            uf.load(tree, f"issues/{number}/plan.units.json")
         assert word in str(stopped.value)
 
 
 def test_commit_tree_reads_the_commit_and_not_the_working_tree(tmp_path):
     root = H.make_repo(tmp_path / "repo")
     path = _units(root, "7")
-    (root / "issues" / "issue-8-plan.units.json").symlink_to("issue-7-plan.units.json")
+    (root / "issues" / "8").mkdir()
+    (root / "issues" / "8" / "plan.units.json").symlink_to("../7/plan.units.json")
     git_sandbox.sh(root, "add", "issues", identity=True)
     git_sandbox.sh(root, "commit", "-q", "-m", "units", identity=True)
     (root / path).write_text("壊れた", encoding="utf-8")
@@ -147,8 +149,70 @@ def test_commit_tree_reads_the_commit_and_not_the_working_tree(tmp_path):
     assert uf.find_paths(tree, [7, 9]) == {7: path}
     assert uf.load(tree, path).issues == (7,)
     with pytest.raises(uf.UnitsFileError) as stopped:
-        uf.load(tree, "issues/issue-8-plan.units.json")
+        uf.load(tree, "issues/8/plan.units.json")
     assert "シンボリックリンク" in str(stopped.value)
+
+
+def _layout(root: Path) -> None:
+    """番号を持たない直下の文書・Issue のディレクトリの中の文書・その下の階層・番号でないディレクトリを置く。"""
+    _put(root, "memo.txt", "issues\n")
+    _put(root, "7/plan.md", _plan(1))
+    _put(root, "7-8/plan.units.json", _doc(issues=(7, 8)))
+    _put(root, "7/sub/deep.md", "深い\n")
+    _put(root, "ai-dev-guideline/x.md", "番号でない\n")
+    (root / "issues" / "9").mkdir()
+    (root / "issues" / "linked").symlink_to(root / "issues" / "7")
+
+
+def test_listing_goes_down_one_level_into_each_issue_directory_of_the_working_tree(tmp_path):
+    _layout(tmp_path)
+    (tmp_path / "issues" / "10").symlink_to(tmp_path / "issues" / "7")
+
+    got = set(uf.Tree(tmp_path).listing())
+
+    assert got == {
+        "issues/memo.txt",
+        "issues/7",
+        "issues/7/plan.md",
+        "issues/7/sub",
+        "issues/7-8",
+        "issues/7-8/plan.units.json",
+        "issues/9",
+        "issues/ai-dev-guideline",
+        "issues/linked",
+        "issues/10",
+    }
+
+
+def test_listing_of_a_commit_has_the_same_entries_as_the_working_tree(tmp_path):
+    root = H.make_repo(tmp_path / "repo")
+    _layout(root)
+    (root / "issues" / "10").symlink_to(root / "issues" / "7")
+    (root / "issues" / "9" / "keep").write_text("x\n", encoding="utf-8")
+    git_sandbox.sh(root, "add", "-A", identity=True)
+    git_sandbox.sh(root, "commit", "-q", "-m", "docs", identity=True)
+
+    got = uf.Tree(root, "HEAD").listing()
+
+    assert set(got) == {
+        "issues/memo.txt",
+        "issues/7",
+        "issues/7/plan.md",
+        "issues/7/sub",
+        "issues/7-8",
+        "issues/7-8/plan.units.json",
+        "issues/9",
+        "issues/9/keep",
+        "issues/ai-dev-guideline",
+        "issues/linked",
+        "issues/10",
+    }
+    assert got["issues/7/plan.md"][1] == "blob" and got["issues/7"][1] == "tree"
+    assert uf.find_paths(uf.Tree(root, "HEAD"), [7, 8]) == {7: "issues/7-8/plan.units.json", 8: "issues/7-8/plan.units.json"}
+
+
+def test_listing_without_the_folder_is_empty(tmp_path):
+    assert uf.Tree(tmp_path).listing() == {}
 
 
 # --- limits_of -------------------------------------------------------------------------------
@@ -202,7 +266,7 @@ def test_collect_sorts_issues_into_files_omitted_excluded_and_missing(tmp_path):
 
 
 def test_collect_ignores_the_detail_design_for_handlings(tmp_path):
-    _put(tmp_path, "issue-8-design-detail.md", "## 設計の結果\n\n| 課題 | 扱い |\n| --- | --- |\n| #8 | 閉じる |\n")
+    _put(tmp_path, "8/design-detail.md", "## 設計の結果\n\n| 課題 | 扱い |\n| --- | --- |\n| #8 | 閉じる |\n")
 
     got = uf.collect(uf.Tree(tmp_path), [8], [])
 
@@ -240,13 +304,13 @@ def test_check_applies_the_given_limits(tmp_path):
 def test_check_docs_passes_after_the_tables_are_rendered(tmp_path):
     _units(tmp_path, "7", tasks=[_task("T1"), _task("T2")])
     tree = uf.Tree(tmp_path)
-    _put(tmp_path, "issue-7-plan.md", _plan(1, 2))
+    _put(tmp_path, "7/plan.md", _plan(1, 2))
     before = uf.check(tree, [7], [], LIMITS, {7: 0}, True)
-    _put(tmp_path, "issue-7-plan.md", uf.render_tables(_plan(1, 2), before.judgement.views))
+    _put(tmp_path, "7/plan.md", uf.render_tables(_plan(1, 2), before.judgement.views))
 
     after = uf.check(tree, [7], [], LIMITS, {7: 0}, True)
 
-    assert before.stale_tables == ("issues/issue-7-plan.md",)
+    assert before.stale_tables == ("issues/7/plan.md",)
     assert after.stale_tables == () and after.task_gaps == ()
 
 
@@ -255,18 +319,18 @@ def test_check_docs_reports_a_hand_edited_table(tmp_path):
     tree = uf.Tree(tmp_path)
     views = uf.check(tree, [7], [], LIMITS, {7: 0}, False).judgement.views
     rendered = uf.render_tables(_plan(1), views)
-    _put(tmp_path, "issue-7-plan.md", rendered.replace("| A | Task 1 |", "| A | Task 1・2 |"))
+    _put(tmp_path, "7/plan.md", rendered.replace("| A | Task 1 |", "| A | Task 1・2 |"))
 
-    assert uf.check(tree, [7], [], LIMITS, {7: 0}, True).stale_tables == ("issues/issue-7-plan.md",)
+    assert uf.check(tree, [7], [], LIMITS, {7: 0}, True).stale_tables == ("issues/7/plan.md",)
 
 
 def test_check_docs_reports_tasks_on_one_side_and_duplicate_headings(tmp_path):
     _units(tmp_path, "7", tasks=[_task("T1"), _task("T3")])
-    _put(tmp_path, "issue-7-plan.md", _plan(1, 2, 2) + "```\n### Task 9: 例\n```\n")
+    _put(tmp_path, "7/plan.md", _plan(1, 2, 2) + "```\n### Task 9: 例\n```\n")
 
     gaps = uf.check(uf.Tree(tmp_path), [7], [], LIMITS, {7: 0}, True).task_gaps
 
-    assert gaps == (uf.TaskGap("issues/issue-7-plan.md", duplicated=("T2",), only_plan=("T2",), only_units=("T3",)),)
+    assert gaps == (uf.TaskGap("issues/7/plan.md", duplicated=("T2",), only_plan=("T2",), only_units=("T3",)),)
 
 
 def test_check_docs_reports_a_units_file_without_its_plan(tmp_path):
@@ -274,7 +338,7 @@ def test_check_docs_reports_a_units_file_without_its_plan(tmp_path):
 
     got = uf.check(uf.Tree(tmp_path), [7], [], LIMITS, {7: 0}, True)
 
-    assert got.task_gaps == (uf.TaskGap("issues/issue-7-plan.md", duplicated=(), only_plan=(), only_units=("T1",)),)
+    assert got.task_gaps == (uf.TaskGap("issues/7/plan.md", duplicated=(), only_plan=(), only_units=("T1",)),)
 
 
 # --- render_tables・differs ------------------------------------------------------------------
@@ -289,11 +353,11 @@ def _two_files():
                 _unit("読む|側", "T3", after=[{"unit": "形", "reason": "形を読む"}]),
             ],
         ),
-        "issues/issue-7-plan.units.json",
+        "issues/7/plan.units.json",
     )
     second = ud.parse(
         _doc(issues=(8,), units=[_unit("形", "T1", after=[{"unit": "形", "issue": 7, "reason": "共有の型"}])]),
-        "issues/issue-8-plan.units.json",
+        "issues/8/plan.units.json",
     )
     return first, ud.judge([first, second], LIMITS, {7: 2, 8: 0}).views
 
@@ -322,7 +386,7 @@ def test_render_tables_writes_both_tables_for_the_units_of_the_file():
 def test_render_tables_names_a_dependency_in_another_file_with_its_issue():
     _, views = _two_files()
 
-    text = uf.render_tables(_plan(1), views, "issues/issue-8-plan.units.json")
+    text = uf.render_tables(_plan(1), views, "issues/8/plan.units.json")
 
     assert _rows(text, "レビューの単位") == ["| 形 | Task 1 | 無し | 10 | 2 | 形（#7。共有の型） | 3 |  |"]
     assert _rows(text, "並列と直列") == ["| 2 | 形 | 形: 読む\\|側（#7） | 形（#7） → 形: 共有の型 |"]
@@ -361,7 +425,7 @@ def test_render_tables_keeps_other_tables_when_there_is_no_generated_table():
 def test_render_tables_leaves_units_that_touch_the_same_file_out_of_the_parallel_column():
     unit_file = ud.parse(
         _doc(tasks=[_task("T1", files=["a.py"]), _task("T2", files=["a.py"])], units=[_unit("A", "T1"), _unit("B", "T2")]),
-        "issues/issue-7-plan.units.json",
+        "issues/7/plan.units.json",
     )
 
     text = uf.render_tables(_plan(1, 2), ud.judge([unit_file], LIMITS, {7: 0}).views)
@@ -372,7 +436,7 @@ def test_render_tables_leaves_units_that_touch_the_same_file_out_of_the_parallel
 def test_render_tables_puts_units_changing_separate_functions_in_the_parallel_column():
     unit_file = ud.parse(
         _doc(tasks=[_task("T1", files=["a.py::f"]), _task("T2", files=["a.py::g"])], units=[_unit("A", "T1"), _unit("B", "T2")]),
-        "issues/issue-7-plan.units.json",
+        "issues/7/plan.units.json",
     )
 
     text = uf.render_tables(_plan(1, 2), ud.judge([unit_file], LIMITS, {7: 0}).views)
@@ -393,7 +457,7 @@ def test_the_reader_picks_the_generated_table_after_a_note_table():
 
 
 def test_render_tables_keeps_an_omitted_issue_out_of_the_parallel_column():
-    unit_file = ud.parse(_doc(), "issues/issue-7-plan.units.json")
+    unit_file = ud.parse(_doc(), "issues/7/plan.units.json")
     views = ud.judge([unit_file, ud.single(8)], LIMITS, {7: 0, 8: 0}).views
 
     assert _rows(uf.render_tables(_plan(1), views, unit_file.path), "並列と直列") == ["| 1 | A | A: 無し | 無し |"]
@@ -411,7 +475,7 @@ def test_read_refuses_a_path_outside_the_repository(tmp_path):
 
 
 def test_load_does_not_copy_the_content_into_a_schema_error(tmp_path):
-    path = _put(tmp_path, "issue-7-plan.units.json", {"token-key": "s3cret", **_doc(tasks=[_task("s3cret", lines="s3cret")])})
+    path = _put(tmp_path, "7/plan.units.json", {"token-key": "s3cret", **_doc(tasks=[_task("s3cret", lines="s3cret")])})
 
     with pytest.raises(uf.UnitsFileError) as stopped:
         uf.load(uf.Tree(tmp_path), path)
@@ -459,7 +523,7 @@ def _requirements(root: Path, issue: int, count: int = 2) -> None:
     """条件を `count` 件持つ、課題の要求仕様書を作業場所に置く。"""
     rows = "".join(f"- [ ] {n}. 条件 {n}\n" for n in range(1, count + 1))
     head = f"# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/{issue}\n\n"
-    _put(root, f"issue-{issue}-requirements.md", f"{head}## 受け入れ条件\n\n{rows}")
+    _put(root, f"{issue}/requirements.md", f"{head}## 受け入れ条件\n\n{rows}")
 
 
 @pytest.fixture
@@ -501,10 +565,10 @@ def test_cli_check_returns_one_item_per_unit(hub, work, capsys):
     assert _kinds(out, "unit")[1] == {
         "kind": "unit",
         "name": "B",
-        "file": "issues/issue-7-plan.units.json",
+        "file": "issues/7/plan.units.json",
         "order": 2,
         "merge": 2,
-        "after": [{"file": "issues/issue-7-plan.units.json", "unit": "A", "reason": "形を使う"}],
+        "after": [{"file": "issues/7/plan.units.json", "unit": "A", "reason": "形を使う"}],
         "issues": [7],
         "tasks": [{"id": "T2", "issue": 7}],
         "criteria": [],
@@ -560,7 +624,7 @@ def test_cli_check_stops_on_a_missing_file_unless_omitted(hub, work, capsys):
 
 def test_cli_render_writes_the_tables_and_then_passes_the_docs_check(hub, work, capsys):
     _two_units(work)
-    plan = work / "issues" / "issue-7-plan.md"
+    plan = work / "issues" / "7/plan.md"
     plan.write_text(_plan(1, 2), encoding="utf-8")
 
     _, out = _run(capsys, "check", "--issue", "7", "--docs")
@@ -578,7 +642,7 @@ def test_cli_render_writes_the_tables_and_then_passes_the_docs_check(hub, work, 
 
 def test_cli_docs_check_reports_the_tasks_on_one_side_only(hub, work, capsys):
     _two_units(work)
-    (work / "issues" / "issue-7-plan.md").write_text(_plan(1, 3), encoding="utf-8")
+    (work / "issues" / "7/plan.md").write_text(_plan(1, 3), encoding="utf-8")
 
     _, out = _run(capsys, "render", "--issue", "7")
 
@@ -620,7 +684,7 @@ def test_cli_counts_the_criteria_of_the_requirements_doc(hub, work, capsys, comm
     # Issue の本文（`_BODY`）の条件は 2 件で、要求仕様書の条件は 3 件。要求仕様書はコミットもベースブランチへの反映もしていない
     _requirements(work, 7, 3)
     _units(work, "7", tasks=[_task("T1", criteria=["7:3"])])
-    _put(work, "issue-7-plan.md", _plan(1))
+    _put(work, "7/plan.md", _plan(1))
 
     _, out = _run(capsys, *command, "--issue", "7")
 
@@ -664,7 +728,7 @@ def test_ndf_plan_units_counts_from_the_requirements_doc(hub, work, capsys):
 
 def test_cli_check_stops_without_the_requirements_doc(hub, work, capsys):
     _two_units(work)
-    (work / "issues" / "issue-7-requirements.md").unlink()
+    (work / "issues" / "7/requirements.md").unlink()
     git_sandbox.sh(work, "update-ref", "refs/remotes/origin/main", "HEAD")
 
     _, out = _run(capsys, "check", "--issue", "7")
@@ -673,7 +737,7 @@ def test_cli_check_stops_without_the_requirements_doc(hub, work, capsys):
     assert "--mode legacy-refactor" in out["cause"]["detail"]
 
 
-@pytest.mark.parametrize("argv", [[], ["--issue", "7", "issues/issue-7-plan.units.json"], ["../outside.units.json"]])
+@pytest.mark.parametrize("argv", [[], ["--issue", "7", "issues/7/plan.units.json"], ["../outside.units.json"]])
 def test_cli_check_refuses_targets_it_cannot_decide(hub, work, capsys, argv):
     _, out = _run(capsys, "check", *argv)
 
@@ -704,7 +768,7 @@ def reviewed(hub, work, monkeypatch) -> dict:
     """単位をコミットした作業場所と、そのコミットをレビューしたという `outputs.reviewed`。"""
     _two_units(work)
     _design(work, "7", "| #7 | 実装する | — |")
-    _put(work, "issue-7-plan.md", _plan(1, 2))
+    _put(work, "7/plan.md", _plan(1, 2))
     for path, text in uf.rendered(uf.Tree(work), [7], [], LIMITS).items():
         (work / path).write_text(text.after, encoding="utf-8")
     held = {"repo": "o/r", "pr": 12, "head": _commit(work), "base": "main"}
@@ -722,7 +786,7 @@ def _snapshot(root: Path) -> dict:
 
 
 def test_cli_design_gate_returns_the_units_of_the_reviewed_commit(reviewed, work, capsys):
-    (work / "issues" / "issue-7-plan.units.json").write_text("壊れた", encoding="utf-8")
+    (work / "issues" / "7/plan.units.json").write_text("壊れた", encoding="utf-8")
     # コミットしていない条件の足し引きは数えない
     _requirements(work, 7, 5)
     before = _snapshot(work)
@@ -776,7 +840,7 @@ def test_cli_design_gate_returns_no_design_units_when_it_stops(reviewed, work, c
 
 
 def test_cli_design_gate_compares_the_plan_without_docs(reviewed, work, capsys, monkeypatch):
-    (work / "issues" / "issue-7-plan.md").write_text(_plan(1, 2), encoding="utf-8")
+    (work / "issues" / "7/plan.md").write_text(_plan(1, 2), encoding="utf-8")
     _stage(monkeypatch, work, reviewed={**reviewed, "head": _commit(work)})
 
     _, out = _run(capsys, "check", "--design-gate")
@@ -794,7 +858,7 @@ def test_cli_design_gate_names_the_review_launch_setting(reviewed, work, capsys,
     assert "workflow.launch.review" in out["cause"]["detail"] and "--follow-base" in out["cause"]["detail"]
 
 
-@pytest.mark.parametrize("extra", [("--issue", "7"), ("issues/issue-7-plan.units.json",), ("--mode", "standard")])
+@pytest.mark.parametrize("extra", [("--issue", "7"), ("issues/7/plan.units.json",), ("--mode", "standard")])
 def test_cli_design_gate_takes_only_the_stage_input(reviewed, capsys, extra):
     _, out = _run(capsys, "check", "--design-gate", *extra)
 
@@ -824,7 +888,7 @@ def test_render_changes_no_plan_when_one_of_them_cannot_be_replaced(tmp_path, pr
     plans = []
     for issue in ("7", "8"):
         _units(tmp_path, issue)
-        plans.append(tmp_path / _put(tmp_path, f"issue-{issue}-plan.md", _plan(1)))
+        plans.append(tmp_path / _put(tmp_path, f"{issue}/plan.md", _plan(1)))
     protect(plans[1])
     before = sorted((tmp_path / "issues").iterdir())
 
@@ -836,7 +900,7 @@ def test_render_changes_no_plan_when_one_of_them_cannot_be_replaced(tmp_path, pr
 
 def test_render_keeps_a_plan_edited_after_it_was_read(tmp_path, monkeypatch):
     _units(tmp_path, "7")
-    plan = tmp_path / _put(tmp_path, "issue-7-plan.md", _plan(1))
+    plan = tmp_path / _put(tmp_path, "7/plan.md", _plan(1))
     rendered = uf.rendered
 
     def render_then_edit(*args):

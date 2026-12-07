@@ -54,7 +54,7 @@ REQ = """# 要求
 
 ## 対象範囲
 
-`lib/req_only.py` と `src/app.py` を使い、[保存先から解くリンク](../lib/req_link.py) と [根の外](../../outside.py) を指す。
+`lib/req_only.py` と `src/app.py` を使い、[保存先から解くリンク](../../lib/req_link.py) と [根の外](../../../outside.py) を指す。
 
 ## 受け入れ条件
 
@@ -67,19 +67,20 @@ FILES = [
     "lib/extra.py",
     "lib/req_only.py",
     "lib/req_link.py",
-    "issues/issue-7-design.md",
+    "issues/7/design.md",
 ]
 
 
 def _doc(text: str = REQ, number: int = 7) -> rd.Doc:
-    return rd.parse_doc(f"issues/issue-{number}-requirements.md", text.encode(), source="worktree", commit=None, repo="o/r")
+    return rd.parse_doc(f"issues/{number}/requirements.md", text.encode(), source="worktree", commit=None, repo="o/r")
 
 
 def test_issue_materials_reads_kind_and_interface_from_the_requirements(tmp_path):
     (tmp_path / "issues").mkdir()
-    (tmp_path / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
+    (tmp_path / "issues" / "7").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "issues" / "7/design.md").write_text(DESIGN, encoding="utf-8")
     designs = collect.design_files(tmp_path, [7], FILES)[7]
-    assert designs == [("issues/issue-7-design.md", ["lib/extra.py", "src/app.py"])]
+    assert designs == [("issues/7/design.md", ["lib/extra.py", "src/app.py"])]
     # 報告の本文の種類と影響（不具合・変わらない）は使わない
     got = collect.issue_materials(7, BODY, FILES, designs, _doc())
     assert got["kind"] == "機能追加"
@@ -99,9 +100,9 @@ def test_requirements_links_are_decoded_and_may_name_new_files_at_the_root():
     """リンク先はパス成分をデコードして突き合わせし、リンクで明示した直下の新しいファイルも候補に残す。"""
     text = REQ.replace(
         "## 受け入れ条件",
-        "[日本語](../docs/設定%20一覧.md) と [空白](<../docs/my file.md>) と [クエリ](../lib/req_link.py?plain=1#L3) と"
-        " [直下の新規](../config.toml) と [メール](mailto:a@example.com) と [外](https://example.com/x.md) と"
-        " [接続先](//[host:port]/docs) と [拡張子なし](../Dockerfile) と [隠し](../.gitignore)。\n\n## 受け入れ条件",
+        "[日本語](../../docs/設定%20一覧.md) と [空白](<../../docs/my file.md>) と [クエリ](../../lib/req_link.py?plain=1#L3) と"
+        " [直下の新規](../../config.toml) と [メール](mailto:a@example.com) と [外](https://example.com/x.md) と"
+        " [接続先](//[host:port]/docs) と [拡張子なし](../../Dockerfile) と [隠し](../../.gitignore)。\n\n## 受け入れ条件",
     )
     files = [*FILES, "docs/設定 一覧.md", "docs/my file.md"]
     paths = {f["path"]: f for f in collect.issue_materials(7, "", files, [], _doc(text))["files"]}
@@ -118,7 +119,7 @@ def test_requirements_links_are_decoded_and_may_name_new_files_at_the_root():
 def test_links_that_do_not_resolve_inside_the_repository_are_not_new_candidates():
     """GitHub のサイトのページや、リポジトリに無いディレクトリを指すリンクは、本文でも要求仕様書でも新規の候補にしない。"""
     body = "[組織](/orgs/example) と [設定画面](settings/profile) と [新規](conf/new.toml)。"
-    text = REQ.replace("## 受け入れ条件", "[外の保存先](../orgs/example) と [新規](../lib/new.py)。\n\n## 受け入れ条件")
+    text = REQ.replace("## 受け入れ条件", "[外の保存先](../../orgs/example) と [新規](../../lib/new.py)。\n\n## 受け入れ条件")
     paths = {f["path"]: f for f in collect.issue_materials(7, body, FILES, [], _doc(text))["files"]}
     assert not {"orgs/example", "/orgs/example", "settings/profile"} & set(paths)
     assert (paths["conf/new.toml"]["exists"], paths["conf/new.toml"]["source"]) == (False, "本文")
@@ -129,7 +130,7 @@ def test_links_that_do_not_resolve_inside_the_repository_are_not_new_candidates(
 def test_links_to_files_in_new_directories_stay_candidates():
     """課題がディレクトリごと足すファイルは、置くディレクトリが追跡されていなくても、拡張子を持つリンク先なら新規の候補に残す。"""
     body = "[新しい保存先](newpkg/sub/mod.py) と [案内](newpkg/guide)。"
-    text = REQ.replace("## 受け入れ条件", "[新設](../tools/gen/run.sh)。\n\n## 受け入れ条件")
+    text = REQ.replace("## 受け入れ条件", "[新設](../../tools/gen/run.sh)。\n\n## 受け入れ条件")
     paths = {f["path"]: f for f in collect.issue_materials(7, body, FILES, [], _doc(text))["files"]}
     assert (paths["newpkg/sub/mod.py"]["exists"], paths["newpkg/sub/mod.py"]["source"]) == (False, "本文")
     assert (paths["tools/gen/run.sh"]["exists"], paths["tools/gen/run.sh"]["source"]) == (False, "要求仕様書")
@@ -151,10 +152,12 @@ def test_design_files_skip_links_that_leave_the_work_tree(tmp_path):
     (root / "issues").mkdir(parents=True)
     outside = tmp_path / "outside.md"
     outside.write_text(DESIGN, encoding="utf-8")
-    (root / "issues" / "issue-7-design-外.md").symlink_to(outside)
-    (root / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
-    names = ["issues/issue-7-design-外.md", "issues/issue-7-design.md"]
-    assert collect.design_files(root, [7], names) == {7: [("issues/issue-7-design.md", ["lib/extra.py", "src/app.py"])]}
+    (root / "issues" / "7").mkdir(parents=True, exist_ok=True)
+    (root / "issues" / "7" / "design-外.md").symlink_to(outside)
+    (root / "issues" / "7").mkdir(parents=True, exist_ok=True)
+    (root / "issues" / "7/design.md").write_text(DESIGN, encoding="utf-8")
+    names = ["issues/7/design-外.md", "issues/7/design.md"]
+    assert collect.design_files(root, [7], names) == {7: [("issues/7/design.md", ["lib/extra.py", "src/app.py"])]}
 
 
 def test_design_files_do_not_follow_a_linked_parent_directory(tmp_path):
@@ -163,15 +166,17 @@ def test_design_files_do_not_follow_a_linked_parent_directory(tmp_path):
     root.mkdir()
     outside = tmp_path / "outside"
     outside.mkdir()
-    (outside / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
+    (outside / "7").mkdir()
+    (outside / "7" / "design.md").write_text(DESIGN, encoding="utf-8")
     (root / "issues").symlink_to(outside)
-    assert collect.design_files(root, [7], ["issues/issue-7-design.md"]) == {7: []}
+    assert collect.design_files(root, [7], ["issues/7/design.md"]) == {7: []}
 
 
 def test_design_files_are_not_read_from_a_directory_others_can_replace(tmp_path):
     """`issues/` をほかの利用者が書き換えられれば、設計文書を差し替えられうるので読まない。"""
     (tmp_path / "issues").mkdir()
-    (tmp_path / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
+    (tmp_path / "issues" / "7").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "issues" / "7/design.md").write_text(DESIGN, encoding="utf-8")
     (tmp_path / "issues").chmod(0o777)
     try:
         assert collect.design_files(tmp_path, [7], FILES) == {7: []}
@@ -180,26 +185,30 @@ def test_design_files_are_not_read_from_a_directory_others_can_replace(tmp_path)
 
 
 def test_design_files_check_the_folder_once_for_many_issues(tmp_path, monkeypatch):
-    """複数の課題をまとめて集めても、設計文書の保存先を開いて確かめるのは 1 回だけである。"""
+    """複数の課題をまとめて集めても、設計文書の保存先 `issues/` を開いて確かめるのは 1 回だけで、あとは設計書のある Issue のディレクトリごとに 1 回ずつである。"""
     (tmp_path / "issues").mkdir()
-    (tmp_path / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
-    (tmp_path / "issues" / "issue-8-design.md").write_text(DESIGN.replace("#7", "#8"), encoding="utf-8")
+    (tmp_path / "issues" / "7").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "issues" / "7/design.md").write_text(DESIGN, encoding="utf-8")
+    (tmp_path / "issues" / "8").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "issues" / "8/design.md").write_text(DESIGN.replace("#7", "#8"), encoding="utf-8")
     calls: list[object] = []
     real = collect.worker_paths.check_unshared
     monkeypatch.setattr(collect.worker_paths, "check_unshared", lambda wd: (calls.append(wd), real(wd))[1])
-    got = collect.design_files(tmp_path, [7, 8], [*FILES, "issues/issue-8-design.md"])
-    assert [rel for rel, _ in got[7]] == ["issues/issue-7-design.md"]
-    assert [rel for rel, _ in got[8]] == ["issues/issue-8-design.md"]
-    assert len(calls) == 1
+    got = collect.design_files(tmp_path, [7, 8], [*FILES, "issues/8/design.md"])
+    assert [rel for rel, _ in got[7]] == ["issues/7/design.md"]
+    assert [rel for rel, _ in got[8]] == ["issues/8/design.md"]
+    # `issues/` は 1 回で、あとは設計書のある Issue のディレクトリごとに 1 回ずつ
+    assert [wd.path.name for wd in calls] == ["issues", "7", "8"]
 
 
 def test_design_files_are_read_with_search_permission_only(tmp_path):
     """一覧を読めず検索だけできる `issues/` の下の設計文書も読む。"""
     (tmp_path / "issues").mkdir()
-    (tmp_path / "issues" / "issue-7-design.md").write_text(DESIGN, encoding="utf-8")
+    (tmp_path / "issues" / "7").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "issues" / "7/design.md").write_text(DESIGN, encoding="utf-8")
     (tmp_path / "issues").chmod(0o311)
     try:
-        assert collect.design_files(tmp_path, [7], FILES) == {7: [("issues/issue-7-design.md", ["lib/extra.py", "src/app.py"])]}
+        assert collect.design_files(tmp_path, [7], FILES) == {7: [("issues/7/design.md", ["lib/extra.py", "src/app.py"])]}
     finally:
         (tmp_path / "issues").chmod(0o755)
 
@@ -260,7 +269,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git_sandbox.sh(root, "commit", "-qm", "root")
     git_sandbox.sh(root, "update-ref", "refs/remotes/origin/main", "HEAD")
     (root / "issues").mkdir()
-    (root / "issues" / "issue-7-requirements.md").write_text(REQ, encoding="utf-8")
+    (root / "issues" / "7").mkdir(parents=True, exist_ok=True)
+    (root / "issues" / "7/requirements.md").write_text(REQ, encoding="utf-8")
     # 浅い clone を示すファイル（`git rev-parse --is-shallow-repository` が true を返す）。git を起動せずに置く
     (root / ".git" / "shallow").write_text((root / ".git" / "refs" / "heads" / "main").read_text(encoding="utf-8"), encoding="utf-8")
 
@@ -295,9 +305,8 @@ def test_main_reads_the_requirements_and_writes_the_draft(repo, tmp_path, capsys
 
 
 def test_main_stops_when_the_requirements_lack_the_origin_url(repo, capsys, last_result):
-    (repo / "issues" / "issue-7-requirements.md").write_text(
-        REQ.replace("元の Issue: https://github.com/o/r/issues/7\n", ""), encoding="utf-8"
-    )
+    (repo / "issues" / "7").mkdir(parents=True, exist_ok=True)
+    (repo / "issues" / "7/requirements.md").write_text(REQ.replace("元の Issue: https://github.com/o/r/issues/7\n", ""), encoding="utf-8")
     assert cli.main(["--issue", "7", "--root", str(repo)]) != 0
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == "check_failed"
 
@@ -396,9 +405,10 @@ def test_design_files_drop_the_names_and_read_multi_issue_documents(tmp_path):
     """触るファイルの値は `::` より前だけをパスにし、番号を複数持つ名前の設計書も読む（#2037）。"""
     (tmp_path / "issues").mkdir()
     text = DESIGN.replace("`lib/extra.py`、`src/app.py`", "`src/app.py::run`、`src/app.py::C.m`、`lib/extra.py`")
-    (tmp_path / "issues" / "issue-7-8-design.md").write_text(text, encoding="utf-8")
-    names = ["issues/issue-7-8-design.md"]
+    (tmp_path / "issues" / "7-8").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "issues" / "7-8/design.md").write_text(text, encoding="utf-8")
+    names = ["issues/7-8/design.md"]
     assert collect.design_files(tmp_path, [7, 8], names) == {
-        7: [("issues/issue-7-8-design.md", ["src/app.py", "lib/extra.py"])],
-        8: [("issues/issue-7-8-design.md", ["other.py"])],
+        7: [("issues/7-8/design.md", ["src/app.py", "lib/extra.py"])],
+        8: [("issues/7-8/design.md", ["other.py"])],
     }

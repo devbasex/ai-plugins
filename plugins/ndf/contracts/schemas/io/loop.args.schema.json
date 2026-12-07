@@ -391,7 +391,7 @@
           "items": {
             "type": "integer"
           },
-          "description": "HEAD の issues/issue-<N>-design*.md を読む"
+          "description": "HEAD の issues/<N>/design*.md を読む"
         },
         "--design": {
           "type": "array",

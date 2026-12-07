@@ -311,8 +311,13 @@ class _Place:
     stash: worker_paths.WorkDir
 
     @property
+    def where(self) -> str:
+        """ファイルのある場所（メインディレクトリと移送先の相対パス）。記録のパス（`path`）を新しい形へ対応付けたもの。"""
+        return issue_docs.current_path(self.path)
+
+    @property
     def name(self) -> str:
-        return PurePosixPath(self.path).name
+        return PurePosixPath(self.where).name
 
 
 def resume_step(last: Optional[MoveStep], stashed: bool) -> int:
@@ -503,7 +508,7 @@ def _held_at(place: _Place) -> Optional[Path]:
 def _written_at(place: _Place) -> Optional[Path]:
     """移送先の同じパスに記録した内容があると確かめられれば、そのパス。無いか読めなければ None。"""
     try:
-        return place.target.worktree / place.path if _written_here(place) else None
+        return place.target.worktree / place.where if _written_here(place) else None
     except _FAILURES:  # noqa: NDF401 ファイル: 読めない場所は本文を保持していると確かめられないので案内しない
         return None
 
@@ -525,7 +530,7 @@ def _stash_verified(place: _Place) -> Optional[bytes]:
 
 def _written_here(place: _Place) -> bool:
     """移送先の同じパスに、記録した内容があるか。親は `_worktree_dir` で開き、`_read_checked` で読む（復旧先の探索でも同じ）。"""
-    with _worktree_dir(place.target.worktree, place.path, create=False) as wd:
+    with _worktree_dir(place.target.worktree, place.where, create=False) as wd:
         return wd is not None and _matches(_read_checked(wd, place.name), place.sha256)
 
 
@@ -536,11 +541,11 @@ def _write_worktree(place: _Place, data: bytes) -> None:
     差し替えられないことを確かめ（`check_unshared`。外れれば書かずに戻して止まる）、書き込みにも同じ記述子を使う。
     既存のファイルは種類とオーナーを開く前に確かめる。
     新しい本文は所有者だけが読める権限で書き、置き換える旧版のアクセス権を引き継がない（移送元より読める人を広げない）。"""
-    with _worktree_dir(place.target.worktree, place.path, create=True) as wd:
+    with _worktree_dir(place.target.worktree, place.where, create=True) as wd:
         assert wd is not None
         worker_paths.check_unshared(wd)
         current = _read_held(wd, place.name)
-        if current is not None and current != data and place.path in place.target.dirty:
+        if current is not None and current != data and place.where in place.target.dirty:
             _return_stash(place, f"作業場所 {place.target.worktree} の同じパスに未コミットの別の内容がある")
         if current != data:
             worker_paths.write_file(wd, place.name, data.decode("utf-8"), owner_only=True)
@@ -560,7 +565,7 @@ def _restore_main(place: _Place) -> None:
     """順 6: 元が追跡ファイルなら、空いた元の名前にコミット済みの内容を作る。同じ内容があれば戻し終えたものとする。
 
     元が未追跡なら、元の名前に記録した内容が残っていない（退避を終えた）ことを確かめてから完了を記録する。"""
-    blob = place.target.committed[place.path]
+    blob = place.target.committed[place.where]
     if blob is None:
         if _main_holds_record(place):
             raise _Halt("元の名前に移す前の要求仕様書が残っている。完了にしない")
@@ -645,9 +650,10 @@ def move_one(st: store.Store, machine_id: str, target: MoveTarget, entry: Mappin
             if moved_to != target.worktree_id:
                 raise MoveStopped(path, f"別の作業場所（{moved_to}）へ移し終えている。{target.worktree} へは移していない")
             return item
-        with worker_paths.open_workdir(target.main_dir / PurePosixPath(path).parent) as main:
+        # 読む元と書く先は、記録のパスを新しい形へ対応付けたパス（記録のパスと SHA-256 は、完了の判定と事象の値としてそのまま残す）
+        with worker_paths.open_workdir(target.main_dir / PurePosixPath(issue_docs.current_path(path)).parent) as main:
             worker_paths.check_unshared(main)  # 記録のときと同じく、ほかの利用者が差し替えられる名前を退避しない
-            stash_name = f"{STASH_PREFIX}{run_mark(machine_id)}-{PurePosixPath(path).name}"
+            stash_name = f"{STASH_PREFIX}{run_mark(machine_id)}-{PurePosixPath(issue_docs.current_path(path)).name}"
             place_at = functools.partial(_Place, st, machine_id, path, sha256, target, main)
             _move_from(main, stash_name, place_at, last, moved_to)
     return {**item, "moved": True}
@@ -698,8 +704,8 @@ def move_requirements(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict
     if not docs:
         return result.result(TOOL, result.OK, "移す要求仕様書の記録が無い", items=[], metrics={**metrics, "moved": 0})
     try:
-        # MVV 判定は新しい形へ対応付けたパスで行い、メインディレクトリの読み出しと移送先の確かめは、記録のパスのままのものも含める
-        # （ファイルを読み書きする側は記録のパスのままなので、旧い形のパスが `committed` と `dirty` の対象から外れない）
+        # 読み書きは記録のパスを新しい形へ対応付けたパスで行う（`move_one`）。`committed` と `dirty` の対象には、対応付けたパスに加えて
+        # 記録のパスのままのものも含める
         recorded = [d["path"] for d in docs]
         target = move_target(requirements_root(cwd), a.to, list(dict.fromkeys([*recorded, *map(issue_docs.current_path, recorded)])))
     except MoveInvalid as exc:

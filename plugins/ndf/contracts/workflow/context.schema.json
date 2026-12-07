@@ -28,7 +28,7 @@
   },
   "$defs": {
     "run": {"type": "string", "minLength": 12, "maxLength": 12, "pattern": "^[0-9a-f]{12}$", "description": "1 回の作業を指す 12 桁の値の形（文脈の run と ndf progress show の metrics.run が参照する）。Python の正規表現の $ は末尾の改行の直前にも一致するので、長さも 12 文字に限る"},
-    "requirements_path": {"type": "string", "pattern": "^issues/issue-[1-9][0-9]*-requirements\\.md$", "description": "要求仕様書のリポジトリの根からのパス（ndf.core.issue_docs.requirements_path）"},
+    "requirements_path": {"type": "string", "pattern": "^issues/[1-9][0-9]*/requirements\\.md$", "description": "要求仕様書のリポジトリの根からのパス（ndf.core.issue_docs.requirements_path）"},
     "requirements_doc": {
       "type": "object",
       "description": "記録した要求仕様書 1 つ。担当はハッシュを書かず、出力を文脈へ書くコマンドが読んだ内容から計算する",

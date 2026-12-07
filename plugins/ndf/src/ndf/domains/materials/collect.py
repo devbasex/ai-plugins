@@ -360,13 +360,13 @@ def design_folder() -> str:
 
 
 def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> dict[int, list[tuple[str, list[str]]]]:
-    """課題ごとの、設計文書（`issues/issue-<番号の並び>-design*.md`。名前の番号のどれかが当たれば読む）と、その文書にある課題の触るファイル。読めない文書は飛ばす。
+    """課題ごとの、設計文書（`issues/<番号の並び>/design*.md`。ディレクトリの番号のどれかが当たれば読む）と、その文書にある課題の触るファイル。読めない文書は飛ばす。
 
     要求仕様書の読み出し（`requirements_docs.worktree_candidates`）と同じく、worktree の根を祖先のリンクを検査しながら開き
     （`worker_paths.open_resolved`）、その記述子から `issues/` をリンクをたどらずに開く。`issues/` から根までの項目をほかの
     利用者が差し替えられないこと（`check_unshared`）を確かめてから、その記述子を起点に文書を読む（`read_bytes`）。
     根か祖先を差し替えられると、worktree の外の文書の表が材料と下書きに載るためである。`issues/` を開いて確かめるのは、課題の
-    数によらず 1 回だけで、すべての課題の文書をその記述子から読む。ディレクトリは検索権限だけで開くので、一覧を読めない
+    数によらず 1 回だけで、すべての課題の文書をその記述子から読む（設計書のある Issue のディレクトリは、その記述子から 1 つずつ開いて確かめる）。ディレクトリは検索権限だけで開くので、一覧を読めない
     ディレクトリの下の文書も読む。差し替えられうる `issues/` の下の文書は読まず、リンク・通常ファイルでない文書は飛ばす。
     """
     folder = design_folder()
@@ -387,18 +387,31 @@ def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> di
 
 
 def _designs_in(wd: worker_paths.WorkDir, number: int, rels: list[str]) -> list[tuple[str, list[str]]]:
-    """`issues/` の記述子から課題の設計文書を読み、触るファイルを持つ文書ごとの (パス, 触るファイル)。"""
+    """`issues/` の記述子から Issue のディレクトリをたどって課題の設計文書を読み、触るファイルを持つ文書ごとの (パス, 触るファイル)。"""
     out: list[tuple[str, list[str]]] = []
     for rel in rels:
-        text = _read_design(wd, posixpath.basename(rel))
+        text = _read_design_in(wd, posixpath.dirname(rel).rpartition("/")[2], posixpath.basename(rel))
         paths = design_rows(text, number) if text is not None else []
         if paths:
             out.append((rel, paths))
     return out
 
 
+def _read_design_in(wd: worker_paths.WorkDir, issue_dir: str, name: str) -> Optional[str]:
+    """`issues/` の記述子から Issue のディレクトリを開いて設計文書を読む。ディレクトリが無い・リンクなら None。
+    ほかの利用者が差し替えられるディレクトリは、読まずに `EntryError` を上げる（`design_files` が材料にしない）。"""
+    try:
+        with worker_paths.open_existing_subdir(wd, issue_dir) as sub:
+            worker_paths.check_unshared(sub)
+            return _read_design(sub, name)
+    except (FileNotFoundError, worker_paths.EntryUnsafe) as exc:
+        if isinstance(exc, worker_paths.EntryUnsafe) and exc.kind not in ("symlink", "other"):
+            raise
+        return None
+
+
 def _read_design(wd: worker_paths.WorkDir, name: str) -> Optional[str]:
-    """`issues/` の記述子から設計文書を UTF-8 で読む。無い・リンク・通常ファイルでない・読めない・UTF-8 でなければ None。"""
+    """Issue のディレクトリの記述子から設計文書を UTF-8 で読む。無い・リンク・通常ファイルでない・読めない・UTF-8 でなければ None。"""
     try:
         raw = worker_paths.read_bytes(wd, name)
     except worker_paths.EntryError:  # noqa: NDF401 ファイル: 読めない設計文書は材料にしない（旧い design_files と同じ）

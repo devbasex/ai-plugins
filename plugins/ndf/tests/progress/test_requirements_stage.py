@@ -135,7 +135,7 @@ def test_requirements_at_creation_records_each_path_with_its_sha256(repo, capsys
     [
         (None, "requirements_docs が無い"),
         ([], "要求仕様書のパスが無い"),
-        (["issues/issue-1-requirements.md"], "対象の Issue の要求仕様書でない"),
+        (["issues/1/requirements.md"], "対象の Issue の要求仕様書でない"),
     ],
 )
 def test_requirements_at_creation_refuses_an_output_without_the_path_of_each_issue(repo, capsys, tmp_path, last_result, paths, words):
@@ -476,7 +476,7 @@ def _steps(tid: str) -> list[str]:
 
 
 def _stash(repo: Path, tid: str) -> Path:
-    return repo / "issues" / f"{requirements_stage.STASH_PREFIX}{requirements_stage.run_mark(tid)}-{Path(MOVED).name}"
+    return repo / Path(MOVED).parent / f"{requirements_stage.STASH_PREFIX}{requirements_stage.run_mark(tid)}-{Path(MOVED).name}"
 
 
 # --- 再開する順 ---------------------------------------------------------------------------------------
@@ -976,19 +976,25 @@ def test_the_input_context_gives_the_run_also_to_an_old_machine(held: dict, expe
 
 
 def test_a_move_recorded_with_the_legacy_path_is_found_by_the_migrated_path(repo, tmp_path, capsys, last_result):
-    # 旧い形のパスで要求の工程の出力と移送の完了を記録した後に `migrate` を打つと、問い合わせのパスは新しい形になる。
-    # 記録のパスと問い合わせのパスをどちらも新しい形へ対応付けて照らすので、移送済みとして見つかる
+    # 旧い形のパスで記録した後に `migrate` を打つと問い合わせのパスは新しい形になるが、どちらも対応付けて照らすので見つかる
     tid, wt = _machine(repo, tmp_path, capsys, last_result)
     assert _move(capsys, last_result, tid, wt)[0] == 0
-    sha = hashlib.sha256(BODY).hexdigest()
     asked = issue_docs.current_path(issue_docs.legacy_doc_path([ISSUE], "requirements.md"))
-    assert asked == issue_docs.doc_path([ISSUE], "requirements.md")
     root = command.store_root_of(Path.cwd())
     with store.open_store(store.default_url(root), root) as st:
-        last, moved_to = requirements_stage._last_step(st, tid, asked, sha)
+        last, moved_to = requirements_stage._last_step(st, tid, asked, hashlib.sha256(BODY).hexdigest())
         assert last is MoveStep.DONE and moved_to is not None
-        # ほかの内容の記録は、パスが対応付いても別の移送として扱う
-        assert requirements_stage._last_step(st, tid, asked, "0" * 64) == (None, None)
-    # 再実行は移送済みとして終わり、結果は 1 回目と変わらない
-    code, again = _move(capsys, last_result, tid, wt)
+        assert requirements_stage._last_step(st, tid, asked, "0" * 64) == (None, None)  # ほかの内容は別の移送
+    code, again = _move(capsys, last_result, tid, wt)  # 再実行は移送済みとして終わり、結果は 1 回目と変わらない
     assert code == 0 and again["items"][0]["moved"] is False
+
+
+def test_the_first_move_of_a_legacy_recorded_path_uses_the_migrated_path(repo, tmp_path, capsys, last_result):
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    legacy = issue_docs.legacy_doc_path([ISSUE], "requirements.md")
+    entry = {"path": legacy, "sha256": hashlib.sha256(BODY).hexdigest()}
+    root = command.store_root_of(Path.cwd())
+    with store.open_store(store.default_url(root), root) as st:
+        item = requirements_stage.move_one(st, tid, requirements_stage.move_target(repo, wt, [legacy, MOVED]), entry)
+    assert item == {**entry, "moved": True} and (wt / MOVED).read_bytes() == BODY
+    assert not (repo / MOVED).exists() and not (wt / legacy).exists()

@@ -57,7 +57,7 @@ def add_parsers(sub: Any) -> None:
     )
     show.set_defaults(handler=_show)
     stamp = r.add_parser("stamp")
-    stamp.add_argument("--plan", required=True, help="条件一覧のハッシュ値の行を書く実装計画（作業場所の issues/ の issue-<番号>-plan.md）")
+    stamp.add_argument("--plan", required=True, help="条件一覧のハッシュ値の行を書く実装計画（作業場所の issues/<番号>/plan.md）")
     stamp.add_argument("--base", default=None, help="起点のベースブランチ（既定は設定のスプリントの PR のマージ先）")
     stamp.set_defaults(handler=_stamp)
     body = r.add_parser("pr-body")
@@ -233,47 +233,53 @@ def _stamp(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
 
 def _not_a_plan(detail: str) -> NoReturn:
-    raise Stop("invalid", f"{detail}。作業場所の issues/ の実装計画（issue-<番号>-plan.md）を渡す")
+    raise Stop("invalid", f"{detail}。作業場所の issues/<番号>/ の実装計画（plan.md）を渡す")
 
 
-def _plan_name(root: Path, plan: str) -> tuple[Path, str]:
-    """`plan`（作業場所の根からの相対か絶対のパス）の親のディレクトリと、実装計画の形のファイル名。名前が違えば止まる。
+def _plan_name(root: Path, plan: str) -> tuple[Path, str, str]:
+    """`plan`（作業場所の根からの相対か絶対のパス）の親のディレクトリ・親の名前（Issue のディレクトリ）・実装計画の形のファイル名。形が違えば止まる。
 
-    親が作業場所の `issues/` かは、`_check_parent` が開いた `issues/` の記述子と突き合わせて確かめる。
+    親が作業場所の `issues/<親の名前>/` かは、`_check_parent` が開いた Issue のディレクトリの記述子と突き合わせて確かめる。
     """
     given = Path(plan) if Path(plan).is_absolute() else root / plan
-    if not issue_docs.plan_issues(f"{issue_docs.folder()}/{given.name}"):
+    if not issue_docs.plan_issues(f"{issue_docs.folder()}/{given.parent.name}/{given.name}"):
         _not_a_plan(f"{plan} は実装計画の名前でない")
-    return given.parent, given.name
+    return given.parent, given.parent.name, given.name
 
 
 def _check_parent(root: Path, plan: str, parent: Path, wd: worker_paths.WorkDir) -> None:
-    """渡したパスの親を OS に引かせ、開いた作業場所の `issues/`（`wd`）と同じディレクトリでなければ止まる。
+    """渡したパスの親を OS に引かせ、開いた作業場所の Issue のディレクトリ（`wd`）と同じディレクトリでなければ止まる。
 
-    文字列の上で `..` を打ち消さないので、無いディレクトリを経たパス（`no-such-parent/../issues/...`）は受けない。
+    文字列の上で `..` を打ち消さないので、無いディレクトリを経たパス（`no-such-parent/../issues/7/...`）は受けない。
     """
     try:
         st = os.stat(parent)
     except OSError:
         _not_a_plan(f"{plan} の親のディレクトリを開けない")
     if (st.st_dev, st.st_ino) != worker_paths.dir_id(wd):
-        _not_a_plan(f"{plan} は作業場所 {root} の {issue_docs.folder()}/ の直下に無い")
+        _not_a_plan(f"{plan} は作業場所 {root} の {issue_docs.folder()}/{parent.name}/ の直下に無い")
 
 
 def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote: str) -> list[dict[str, Any]]:
     """実装計画 `plan` のハッシュ値の行を、1 回の読み出しから作った条件一覧のハッシュ値で書き直し、指す条件ごとの文を返す。
 
-    実装計画は作業場所の `issues/` の通常ファイルで、名前が実装計画の形で「レビューの単位」のセクションを持つものだけを受ける。
-    条件を指す Issue の番号がファイル名の番号と 1 つも重ならない計画も受けない（どれも `invalid`。何も書かない）。
-    単位の表がどの条件も指さなければ、ファイル名の番号のハッシュ値を書く。条件の範囲は、要求仕様書を読んで端を条件の数に
+    実装計画は作業場所の `issues/<番号の並び>/` の通常ファイルで、パスが実装計画の形で「レビューの単位」のセクションを持つものだけを受ける。
+    条件を指す Issue の番号がディレクトリの番号と 1 つも重ならない計画も受けない（どれも `invalid`。何も書かない）。
+    単位の表がどの条件も指さなければ、ディレクトリの番号のハッシュ値を書く。条件の範囲は、要求仕様書を読んで端を条件の数に
     照らしてから展開する。置き換える直前に読み直し、最初に読んだ内容と違えば何も書かずに `precondition` で止まる。
     置き換えは `write_file`（同じディレクトリの一時ファイルから `os.replace`）で行う。変えるのはハッシュ値の行だけである。
     """
-    parent, name = _plan_name(root, plan)
-    path = f"{issue_docs.folder()}/{name}"
+    parent, issue_dir, name = _plan_name(root, plan)
+    path = f"{issue_docs.folder()}/{issue_dir}/{name}"
     numbers = issue_docs.plan_issues(path)
-    with _stops(), worker_paths.open_resolved(root) as top, worker_paths.open_existing_subdir(top, issue_docs.folder()) as wd:
+    with (
+        _stops(),
+        worker_paths.open_resolved(root) as top,
+        worker_paths.open_existing_subdir(top, issue_docs.folder()) as issues,
+        worker_paths.open_existing_subdir(issues, issue_dir) as wd,
+    ):
         _check_parent(root, plan, parent, wd)
+        worker_paths.check_unshared(issues)
         worker_paths.check_unshared(wd)
         raw = worker_paths.read_bytes(wd, name, trusted=True)
         if raw is None:
@@ -290,7 +296,7 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
             _not_a_plan("・".join(exc.reasons))
         issues = sorted({issue for issue, _ in cited}) or sorted(numbers)  # 範囲は展開しない
         if not numbers & set(issues):
-            _not_a_plan(f"{plan} の単位の表は、ファイル名の Issue（#{'・#'.join(map(str, sorted(numbers)))}）の条件を指さない")
+            _not_a_plan(f"{plan} の単位の表は、ディレクトリの Issue（#{'・#'.join(map(str, sorted(numbers)))}）の条件を指さない")
         docs = {doc.issue: doc for doc in requirements_docs.find(issues, root=root, git=git, repo=repo, base=base, remote=remote)}
         lacking = [_span_text(issue, span) for issue, span in cited if span.start < 1 or span.stop - 1 > len(docs[issue].criteria)]
         if lacking:

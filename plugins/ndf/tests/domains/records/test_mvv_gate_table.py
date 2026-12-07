@@ -45,7 +45,7 @@ class Hub(base.Hub):
         return out
 
 
-DESIGN_DOC, DETAIL_DOC = "issues/issue-7-design.md", "issues/issue-7-design-detail.md"
+DESIGN_DOC, DETAIL_DOC = "issues/7/design.md", "issues/7/design-detail.md"
 TABLE_C7 = "# 設計\n\n## 人へ残す判断\n\n| 判断 | 当たるレッドライン | なぜ当たるか |\n| --- | --- | --- |\n| 設定を書き換える | `C7` | .ndf/ を変える |\n"
 NO_TABLE = "# 設計\n\n## 決定の記録\n\nA を採る\n"
 
@@ -89,7 +89,7 @@ def test_two_design_documents_are_read_in_one_request_and_removed_ones_are_not(r
         {DESIGN_DOC: NO_TABLE, DETAIL_DOC: TABLE_C7},
         (DESIGN_DOC, "modified"),
         (DETAIL_DOC, "added"),
-        ("issues/issue-8-design.md", "removed"),
+        ("issues/8/design.md", "removed"),
     )
     out, hub = _gate_with(repo, case)
     (selection,) = hub.selections

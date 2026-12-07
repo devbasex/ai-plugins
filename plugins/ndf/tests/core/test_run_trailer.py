@@ -8,7 +8,7 @@ from __future__ import annotations
 from ndf.core import run_trailer_decide as rt
 
 RUN = "5d1c9e0a44b7"
-TABLES = ((7, "issues/issue-7-requirements.md"), (9, "issues/issue-9-requirements.md"))
+TABLES = ((7, "issues/7/requirements.md"), (9, "issues/9/requirements.md"))
 
 
 def _body(lines: str, after: str = "- 要求 — 2026-11-29 10:00") -> str:
@@ -19,8 +19,8 @@ def test_two_requirements_write_two_table_lines_and_read_back_the_same_values() 
     lines = rt.run_lines([7, 9], TABLES, RUN, "standard")
     assert lines.splitlines() == [
         "対象の Issue: #7 #9",
-        "確認の表: #7 issues/issue-7-requirements.md",
-        "確認の表: #9 issues/issue-9-requirements.md",
+        "確認の表: #7 issues/7/requirements.md",
+        "確認の表: #9 issues/9/requirements.md",
         f"実行: {RUN}",
         "モード: standard",
     ]
