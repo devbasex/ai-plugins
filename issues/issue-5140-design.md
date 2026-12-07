@@ -517,11 +517,13 @@ C を出力に残したまま一部の番号だけを外す場合（例: C の 1
 | 待つ間の直し | 照会を待つ間に要求仕様書を直すと、時刻の後の `next` は照会せず完了も書かずに、変わったパスを示して `finish` での渡し直しを案内する。直さなければ、残した SHA-256 のまま完了する | 古い SHA-256 のまま完了する。直した内容を黙って出力にする |
 | 待ちの書き直しの競合 | 2 つの `next` が同じ待ちの記録を書き直そうとすると、後から書くほうは書かずに新しい待ちの記録から判定し直す | 待ちの記録を読んだ番号と照らさずに書く |
 
+詳細設計: [issue-5140-design-detail.md](./issue-5140-design-detail.md)（新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにした）
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5140 | 実装する | — | `plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/adapters/github_authors.py`（新設）、`plugins/ndf/src/ndf/progress/requirements_group.py`（新設）、`plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/src/ndf/progress/reopening.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/repo_guard.py`（新設）、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/tests/progress/test_requirements_stage.py`、`plugins/ndf/tests/progress/test_requirements_group.py`（新設）、`plugins/ndf/tests/adapters/test_github_authors.py`（新設）、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`docs/specifications/ndf-requirements-doc-as-source.md` |
+| #5140 | 実装する | — | `plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/adapters/github_authors.py`（新設）、`plugins/ndf/src/ndf/progress/requirements_group.py`（新設）、`plugins/ndf/src/ndf/progress/requirements_wait.py`（新設）、`plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/src/ndf/progress/reopening.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/repo_guard.py`（新設）、`plugins/ndf/src/ndf/progress/recover.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/tests/progress/test_requirements_stage.py`、`plugins/ndf/tests/progress/test_requirements_group.py`（新設）、`plugins/ndf/tests/progress/test_requirements_wait.py`（新設）、`plugins/ndf/tests/progress/test_repo_guard.py`（新設）、`plugins/ndf/tests/adapters/test_github_authors.py`（新設）、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`docs/specifications/ndf-requirements-doc-as-source.md` |
 
 ## 未確認のまま残ること
 

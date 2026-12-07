@@ -182,6 +182,25 @@ sequenceDiagram
 | 5 | 文字列 1 つ・組の並び・要求仕様書でないパスの並びは、どれも同じ欠けになる | 一覧のキーの形の検査を丸ごと飛ばす |
 | 6 | パスの欠けやファイルの欠けは、今と同じく工程を完了にしない | 既存の検査のテスト（`tests/progress/test_requirements_stage.py`）が落ちる変更を入れる |
 
+## どこを変えるか
+
+詳細設計はこのセクションに畳んだ（新設する関数は 0、シグネチャを変える関数は 0）。この設計で新しく置くのは定数 1 つで、変える関数は責務か失敗の扱いだけを変える。
+
+| ファイル | 変える中身 | 決定 |
+| --- | --- | --- |
+| `plugins/ndf/contracts/worker/kinds.json` | `requirements` の `outputs` を `["requirements_docs"]` にする | 決定 1 |
+| `plugins/ndf/src/ndf/contracts/internal.py` | 定数 `CONVERTED_AT_END`（作業が返す形と文脈の形が違うキーの集まり。要素は `REQUIREMENTS_DOCS` の 1 つ）を置く | 決定 2 |
+| `plugins/ndf/src/ndf/core/worker_outcome.py` | `_output_gap`: これまでは、どの名前にも結果の形（`OUTPUTS_SCHEMA`）と文脈の形（`internal.CONTEXT`）の両方を当てていた。この設計では、`internal.CONVERTED_AT_END` にある名前には結果の形だけを当て、ほかの名前は今のまま両方を当てる。返す欠けの形（`kind` が `output`）と、呼び出し元の `require_outputs`・`_gate_outputs` は変えない | 決定 2 |
+| `plugins/ndf/src/ndf/progress/plan_runs.py` | `finished`: 文脈の形の検査から外すキーを、`internal.REQUIREMENTS_DOCS` との比較から `internal.CONVERTED_AT_END` への所属に変える。外す対象は今と同じ | 決定 2 |
+| `plugins/ndf/src/ndf/progress/gate/entry.py` | `_outputs_of`: 見本の値を、結果の形（`$defs/outputs`）でその名前の `type` が `array` なら `["<値>"]`、ほかは今と同じ `"<値>"` にする。型は `contracts.load_schema` で読んだ結果の形から取り、名前ごとの分岐を書かない | 決定 3 |
+| `plugins/ndf/tests/core/test_worker_outcome.py` | 受け入れ条件 4・5 の欠け（キーが無い・文字列 1 つ・組の並び・要求仕様書でないパスの並び）と、パスの並びが通ることを足す | 決定 2 |
+| `plugins/ndf/tests/progress/gate/test_gate_work.py` | `requirements` に `--require-output requirements_docs` が渡ることへ期待を逆にする。起動指示の見本が並びの形になることを足す | 決定 1・3 |
+| `plugins/ndf/tests/progress/test_sprint_templates.py` | 要求の工程を `ok` と `gate` の結果で流し、プランの結果を経て工程が完了することを足す（受け入れ条件 1・2） | 決定 1 |
+
+定数を `contracts/internal.py` に置く理由: `core/worker_outcome.py` と `progress/plan_runs.py` の両方から読める層は `contracts` だけである（層の向きは `contracts` → `adapters` → `core` → `progress`）。`REQUIREMENTS_DOCS` も同じファイルにある。
+
+`_outputs_of` の型の読み方: 名前が結果の形に無いときと `type` が並びでないときは、今と同じ `"<値>"` にする。結果の形を読めないときは、今の `contracts.schema_errors` と同じく `contracts.ContractError` で起動指示の組み立てが止まる（形の定義はリポジトリに同梱するので、読めないのは配布の壊れである）。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
