@@ -33,6 +33,15 @@ def _adds_errors(view: lane.PlanView, rows: lane.Lanes, later: str, after: list[
     return bool(set(lane.plan_errors(changed, rows)) - set(lane.plan_errors(view, rows)))
 
 
+def _locked_running(conn: Any, plan_id: str) -> tuple[lane.PlanView, lane.Lanes] | None:
+    """計画をロックして同じトランザクションで読み直す。動いていない計画なら None。"""
+    lane.lock_plan(conn, plan_id)
+    view, rows = lane.read_view(conn, plan_id)
+    if view.state != lane.RUNNING:
+        return None
+    return view, rows
+
+
 def write_order(conn: Any, plan_id: str, request: str) -> dict[str, Any] | None:
     """重なりの知らせに既定の順序（`rules.default_order`）を付ける。`after` を足して（`lane_changed`。中身に `rule` と、
     自動で外すときに追う組の `ref`・`row`）閉じるか、理由を書いて閉じる。足す `ref` が書く直前の `after` に既にあれば、
@@ -41,10 +50,12 @@ def write_order(conn: Any, plan_id: str, request: str) -> dict[str, Any] | None:
     閉じるイベントに結果の語を載せる（`Request.closed_rule`。#5298）。
 
     同じトランザクションで計画を読み直し、動いていない計画か、知らせが既に閉じていれば書かずに None。"""
-    lane.lock_plan(conn, plan_id)
-    view, rows = lane.read_view(conn, plan_id)
+    read = _locked_running(conn, plan_id)
+    if read is None:
+        return None
+    view, rows = read
     found = view.requests.get(request)
-    if view.state != lane.RUNNING or found is None or found.closed is not None:
+    if found is None or found.closed is not None:
         return None
     word, later, ref = rules.default_order(view, rows, found.body)
     if word == rules.CYCLE:
@@ -72,10 +83,10 @@ def write_lift(conn: Any, plan_id: str) -> dict[str, Any] | None:
     同じトランザクションで計画を読み直して決めるので、観測の後にオーガナイザーが書いた `after` は外さない。外した組は
     `lane_changed`、外すと計画の検査に新しく当たる組は `default_order_kept`（理由が変わったときだけ）に書き、断った組が
     あれば判定の入力の番号とともに `default_order_checked` を追記する。動いていない計画には書かずに None。"""
-    lane.lock_plan(conn, plan_id)
-    view, rows = lane.read_view(conn, plan_id)
-    if view.state != lane.RUNNING:
+    read = _locked_running(conn, plan_id)
+    if read is None:
         return None
+    view, rows = read
     got = lift.lift_decide(view, rows)
     drafts = [
         model.EventDraft(
