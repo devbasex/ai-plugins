@@ -48,7 +48,7 @@ plugins/ndf/
 | `_marked` | 同上 | 新設 | `_marked(name: str, value: str, since: float, skip: Collection[int], known: Collection[Ident], group: Optional[int]) -> tuple[list[psutil.Process], int]` | 同じ uid で `create_time() >= since` のプロセスのうち、マーカーが `value` のもの・組が `group` の成員（環境は読まない）・`known` に一致して残るものと、環境を読めなかったものの数を返す |
 | `_marker_of` | 同上 | 新設 | `_marker_of(proc: psutil.Process, name: str) -> Marker` | プロセスの環境を読み、`name` の値だけを返して環境を捨てる。読めなかった理由も返す |
 | `collect_stderr` | 同上 | 新設 | `collect_stderr(proc: subprocess.Popen, *, grace_key: str = STOP_TREE) -> str` | 止めた後の子の出力を猶予の秒を上限に回収し、標準エラーを返す。上限を超えたらパイプを閉じ、それまでの分を返す |
-| `pick_targets` | 同上 | 新設 | `pick_targets(group_members: Iterable[int], marked: Iterable[int], known: Iterable[int], skip: Collection[int]) -> list[int]` | 組の成員・マーカーのプロセス・`known` の和から `skip` を除き、重なりを 1 回にした止める pid を返す純粋な関数。`stop_marked` は探しのたびにこの関数で対象を選ぶ |
+| `pick_targets` | 同上 | 新設 | `pick_targets(group_members: Iterable[int], marked: Iterable[int], known_alive: Iterable[int], skip: Collection[int]) -> list[int]` | 組の成員・マーカーのプロセス・`known_alive` の和から `skip` を除き、重なりを 1 回にした止める pid を返す純粋な関数。`stop_marked` は探しのたびにこの関数で対象を選ぶ。`known_alive` には、`_marked` が今のプロセスの pid と作成時刻を `known` の `Ident` と照らし、一致したものの pid だけを渡す。前の呼び出しの `known` の pid をそのまま渡さない。同じ pid が別のプロセスに使い回されていると、無関係なプロセスにシグナルを送るためである |
 | `grace_seconds` | 同上 | 新設 | `grace_seconds(grace_key: str = STOP_TREE) -> float` | 猶予の秒を返す（`_grace` の 1 つ目の値。ほかのモジュールが上限の表を直に読まずに済むようにする） |
 
 `Marker` は `@dataclass(frozen=True)` で、`kind: str` と `value: Optional[str]` を持つ。`kind` は次の 4 つのどれかで、`value` は `found` のときだけ持つ。
@@ -141,7 +141,8 @@ plugins/ndf/
 | `_marker_of` | 値を `found` で返す | 名前が無ければ `absent` | `AccessDenied` で `denied`、`NoSuchProcess` で `gone`。秘密に見える値を環境に入れても、ログ・例外の文に出ない |
 | `collect_stderr` | 上限の内に終われば標準エラーを返す | — | `communicate` の差し替えが `TimeoutExpired` を上げると、パイプを閉じて途中の分を返す |
 | `grace_seconds` | 上限の表の `seconds` を返す | — | — |
-| `pick_targets` | 組の成員とマーカーのプロセスの和から `skip` を除く | 重なる pid は 1 回。`known` だけに残る pid も入る | `skip` の pid は和に入っていても返さない |
+| `pick_targets` | 組の成員とマーカーのプロセスの和から `skip` を除く | 重なる pid は 1 回。`known_alive` だけに残る pid も入る | `skip` の pid は和に入っていても返さない |
+| `stop_marked`（pid の使い回し） | — | 前の呼び出しの `known` にある pid を、作成時刻の違う別のプロセス（マーカーも無く組も違う）に差し替えて呼び直すと、そのプロセスにはシグナルが送られず（`send_signal` の差し替えが呼ばれない）、残りにも数えない | `known` の pid をそのまま対象に入れるように壊すと落ちる |
 
 ## ステップの起動と停止（`core/plan/steps.py`）
 
