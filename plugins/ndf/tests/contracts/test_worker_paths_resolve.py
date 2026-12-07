@@ -685,6 +685,35 @@ def test_check_unshared_counts_group_write_only_for_a_group_others_are_in(tmp_pa
             worker_paths.check_unshared(wd, "f")
 
 
+def _posix_acl(named_perm: int) -> bytes:
+    """POSIX ACL の xattr（利用者 12345 の名前付きの項目に `named_perm` を許し、マスクは rwx）。"""
+    import struct
+
+    def entry(tag: int, perm: int, ident: int = 0xFFFFFFFF) -> bytes:
+        return struct.pack("<HHI", tag, perm, ident)
+
+    return struct.pack("<I", 2) + entry(0x01, 7) + entry(0x02, named_perm, 12345) + entry(0x04, 7) + entry(0x10, 7) + entry(0x20, 5)
+
+
+@pytest.mark.skipif(not hasattr(os, "setxattr"), reason="POSIX ACL は Linux の xattr で付ける")
+@pytest.mark.parametrize(("named_perm", "shared"), [(7, True), (5, False)])
+def test_check_unshared_refuses_a_private_group_directory_whose_acl_lets_a_named_entry_write(tmp_path, monkeypatch, named_perm, shared):
+    # PR 5368 の r3-2: 個人グループの書き込みのビットは、POSIX ACL があると名前付きの項目にも効くマスクになる
+    work = tmp_path / "w"
+    work.mkdir()
+    try:
+        os.setxattr(work, worker_paths_open.ACL_ACCESS, _posix_acl(named_perm))
+    except OSError:
+        pytest.skip("このファイルシステムは POSIX ACL を付けられない")
+    monkeypatch.setattr(worker_paths_open, "_private_group", lambda gid: True)
+    with worker_paths.open_workdir(work) as wd:
+        if shared:
+            with pytest.raises(worker_paths.EntryUnsafe, match="shared"):
+                worker_paths.check_unshared(wd)
+        else:
+            worker_paths.check_unshared(wd)
+
+
 @pytest.mark.parametrize("remade", [False, True])
 def test_check_unshared_refuses_a_directory_moved_after_it_was_opened(tmp_path, remade):
     # PR 4325 の r1-3: 確かめた連鎖（今ある場所）と、渡すパス（開いた時点の場所）が違えば渡さない

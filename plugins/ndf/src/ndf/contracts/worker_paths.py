@@ -19,10 +19,12 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Literal, NamedTuple, Optional
 
+from ndf.contracts.worker_paths_open import ACL_ACCESS as _ACL_ACCESS
 from ndf.contracts.worker_paths_open import ACL_FIRST_ENTRY as _ACL_FIRST_ENTRY
 from ndf.contracts.worker_paths_open import ACL_TYPE_EXTENDED as _ACL_TYPE_EXTENDED
 from ndf.contracts.worker_paths_open import darwin_acl_lib as _darwin_acl_lib
 from ndf.contracts.worker_paths_open import others_write as _others_write
+from ndf.contracts.worker_paths_open import posix_acl_present as _has_acl
 from ndf.contracts.worker_paths_open import (
     EntryError,
     EntryUnsafe,
@@ -623,9 +625,6 @@ def _fill_data(wd: WorkDir, fd: int, name: str, data: bytes, existing: Optional[
         f.write(data)
 
 
-_ACL_ACCESS = "system.posix_acl_access"
-
-
 def _refuse_acl(wd: WorkDir, name: str, existing: os.stat_result) -> None:
     """置き換える既存のファイルが拡張 ACL を持つ・持つかを確かめられないなら `EntryUnsafe`（`acl`）。
 
@@ -660,15 +659,6 @@ def has_acl(fd: int) -> bool:
     if hasattr(os, "getxattr"):
         return _has_acl(fd)
     return sys.platform != "darwin" or _has_acl_darwin(fd)
-
-
-def _has_acl(fd: int) -> bool:
-    """`O_PATH` で開いた記述子（`/proc/self/fd` 経由）に拡張 ACL があるか。確かめられなければ真（置き換えない側へ倒す）。"""
-    try:
-        os.getxattr(f"/proc/self/fd/{fd}", _ACL_ACCESS)
-    except OSError as e:
-        return e.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP)
-    return True
 
 
 def _has_acl_darwin(fd: int) -> bool:
