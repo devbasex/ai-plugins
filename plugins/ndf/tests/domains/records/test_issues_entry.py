@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import fcntl
 import io
 import os
@@ -16,6 +17,7 @@ import pytest
 from issues_sandbox import Sandbox, sandbox  # noqa: F401
 
 from ndf import contracts
+from ndf.adapters.git import Git
 from ndf.contracts import result, text_view
 from ndf.domains.records import issues_ask, issues_cleanup, issues_cmd, issues_entry, issues_purge, issues_quarantine, issues_scan
 from ndf.progress import command, store
@@ -97,8 +99,9 @@ def test_cancel_keeps_the_cancellation_and_returns_the_retry_when_the_purge_stop
     _quarantined(sandbox)
     monkeypatch.setattr(issues_cmd, "purge", lambda *_a, **_k: result.stopped("records", "interrupted", "止まった"))
     out = sandbox.end(purge=True)
-    assert out["status"] == "ok" and out["next"]["argv"][-3:] == ["--purge", "--machine", sandbox.sprint]
-    assert any("止まった" in w and "cleanup --purge --machine" in w for w in out["warnings"])
+    # もう一度実行するコマンドは、完了・中止の後の削除と同じ対象（ほかの終わったスプリントの行も扱う）
+    assert out["status"] == "ok" and out["next"]["argv"][-4:] == ["--purge", "--machine", sandbox.sprint, "--with-retries"]
+    assert any("止まった" in w and f"cleanup --purge --machine {sandbox.sprint} --with-retries" in w for w in out["warnings"])
     with store.transaction(sandbox.st) as conn:  # 中止は取り消されていない
         facts = issues_ask.sprint_facts(conn, sandbox.sprint)
     assert facts is not None and issues_ask.ended(facts)
@@ -162,7 +165,51 @@ def test_complete_after_a_failed_background_launch_returns_the_command_in_warnin
     monkeypatch.setattr(issues_entry, "spawn_purge", Spawned(failing=True))
     warnings: list[str] = []
     out = issues_entry.with_purge({"status": "ok"}, sandbox.st, sandbox.root, sandbox.sprint, warnings, launched=True)
-    assert "next" not in out and any("起動できなかった" in w and f"--purge --machine {sandbox.sprint}" in w for w in warnings)
+    assert "next" not in out and any(
+        "起動できなかった" in w and f"--purge --machine {sandbox.sprint} --with-retries" in w for w in warnings
+    )
+
+
+def test_the_retry_after_a_failed_listing_keeps_the_same_targets(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    # 子を起動する前に一覧を読めなくても、手で打つコマンドは起動する子と同じ対象（--with-retries）を扱う
+    _quarantined(sandbox)
+    sandbox.end()
+
+    def broken(*_a: Any) -> bool:
+        raise OSError("読めない")
+
+    monkeypatch.setattr(issues_cmd, "ended_targets", broken)
+    warnings: list[str] = []
+    issues_entry.with_purge({"status": "ok"}, sandbox.st, sandbox.root, sandbox.sprint, warnings, launched=True)
+    assert any(f"--purge --machine {sandbox.sprint} --with-retries" in w for w in warnings), warnings
+
+
+def test_a_background_purge_with_retries_that_stops_before_its_lists_reports_the_same_targets(sandbox: Sandbox) -> None:  # noqa: F811
+    # 完了・中止の後に起動した子（--with-retries）が一覧を選ぶ前に止まっても、報告のコマンドは元と同じ対象を扱う
+    out = issues_purge.purge(sandbox.st, sandbox.root, sandbox.hub_of, sandbox.sprint, include_retries=True, report_file=True)
+    assert out["status"] == "stopped"
+    [report] = sandbox.reports()
+    assert report["retry"].endswith(f"--machine {sandbox.sprint} --with-retries"), report
+
+
+@_LEASE
+def test_complete_hands_the_purge_to_the_background_while_another_holds_the_lock(
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    spawned: Spawned,
+) -> None:
+    # 前に起動した削除がロックを持つ間にエントリポイントを通った。完了の削除は同期でロックを待たず、ロックを子が待つ形で背景に回す
+    _quarantined(sandbox)
+    sandbox.end()
+    with open(issues_ask.lists_dir(sandbox.root) / issues_ask.LOCK, "a+") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        warnings: list[str] = []
+        launched = issues_entry.drive_entry(sandbox.st, sandbox.root, warnings)
+        assert launched is True and spawned.argv == []
+        monkeypatch.setattr(issues_entry, "purge_ended", lambda *_a: pytest.fail("ほかの処理が持つロックを同期で待った"))
+        issues_entry.with_purge({"status": "ok"}, sandbox.st, sandbox.root, sandbox.sprint, warnings, launched=launched)
+    [argv] = spawned.argv
+    assert "--lock-fd" not in argv and argv[-2:] == ["--with-retries", "--report-file"]
 
 
 def test_a_background_purge_that_stops_before_its_rows_still_reports_why(sandbox: Sandbox) -> None:  # noqa: F811
@@ -256,7 +303,8 @@ def test_entry_launches_one_background_purge_after_the_sprint_ended_without_wait
     sandbox.end()  # 中止の事象を書いた直後に止まった（完全な削除はまだ）
     warnings: list[str] = []
     assert issues_entry.drive_entry(sandbox.st, sandbox.root, warnings) is True
-    assert issues_entry.drive_entry(sandbox.st, sandbox.root, warnings) is False  # 続けて通った 2 つ目のエントリポイント
+    # 続けて通った 2 つ目のエントリポイントは起動しないが、削除が動いているので真（同じ呼び出しの完了がロックを同期で待たない）
+    assert issues_entry.drive_entry(sandbox.st, sandbox.root, warnings) is True
     [argv] = spawned.argv
     assert argv[-5:-1] == ["--purge", "--due", "--report-file", "--lock-fd"] and argv[-1].isdigit() and "--cwd" in argv
     assert sum("背景で起動した" in w for w in warnings) == 1 and sandbox.hub.calls == 0
@@ -484,3 +532,85 @@ def test_migration_move_reads_each_workplace_once_per_drive(tmp_path: Path, monk
 def test_has_lists_does_not_create_the_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     wt = _worktree(tmp_path, monkeypatch, {})
     assert not issues_ask.has_lists(wt) and not (wt / ".ndf").exists()
+
+
+# --- 承認した文書の同期の部品（未送信の移行） ------------------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class _Record:
+    """完了した移行の記録のうち、未送信の確かめが読む値。"""
+
+    head: str
+    renamed: str
+    commit: str
+
+
+class _Counting(Git):
+    """git の起動を数える。"""
+
+    launches: list[str]
+
+    def attempt(self, *args: str) -> Any:
+        self.launches.append(args[0])
+        return super().attempt(*args)
+
+    def run_bytes(self, *args: str, stdin: Optional[bytes] = None, codes: Any = (0,)) -> bytes:
+        self.launches.append(args[0])
+        return super().run_bytes(*args, stdin=stdin, codes=codes)
+
+
+def _history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, dict[str, str]]:
+    """元の HEAD・送り先が進めたコミット・rebase の前の移行・rebase の後の移行を持つリポジトリ。手元の HEAD は rebase の後の移行。"""
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    root = tmp_path / "r"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    (root / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    shas = {"base": _git(root, "rev-parse", "HEAD")}
+    _git(root, "checkout", "-q", "-b", "old")
+    (root / "m.txt").write_text("m\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "移行")
+    shas["old"] = _git(root, "rev-parse", "HEAD")
+    _git(root, "checkout", "-q", "main")
+    (root / "else.txt").write_text("x\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "送り先のほかの変更")
+    shas["tip"] = _git(root, "rev-parse", "HEAD")
+    _git(root, "cherry-pick", shas["old"])
+    shas["new"] = _git(root, "rev-parse", "HEAD")
+    return root, shas
+
+
+def test_unsent_migration_sees_migration_commits_remade_by_a_rebase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, shas = _history(tmp_path, monkeypatch)
+    monkeypatch.setattr(issues_entry, "_done_record", lambda _root: _Record(shas["base"], shas["old"], shas["old"]))
+    checked: list[Any] = []
+    monkeypatch.setattr(issues_entry, "_verified", lambda _git, _root, record: checked.append(record))  # 照らすと通る
+    saved: list[Any] = []
+    monkeypatch.setattr(issues_entry, "save_migrate_record", lambda _root, record: saved.append(record))
+    # 文書が先に届いていても、rebase で作り直した移行のコミットが送り先に無ければ未送信
+    assert issues_entry.unsent_migration(Git(root), root, shas["tip"]) is True
+    assert checked == [_Record(shas["tip"], shas["new"], shas["new"])] and saved == checked
+    # 作り直した移行も送り先に届いていれば、未送信は無い
+    assert issues_entry.unsent_migration(Git(root), root, shas["new"]) is False
+
+
+def test_unsent_migration_does_not_count_a_rebased_commit_that_fails_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, shas = _history(tmp_path, monkeypatch)
+    monkeypatch.setattr(issues_entry, "_done_record", lambda _root: _Record(shas["base"], shas["old"], shas["old"]))
+    monkeypatch.setattr(issues_entry, "_verified", lambda *_a: "移動の組と合わない")
+    monkeypatch.setattr(issues_entry, "save_migrate_record", lambda *_a: pytest.fail("照らして通らない記録を書いた"))
+    assert issues_entry.unsent_migration(Git(root), root, shas["tip"]) is False
+
+
+def test_unsent_migration_shares_the_presence_check_between_both_sides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, shas = _history(tmp_path, monkeypatch)
+    monkeypatch.setattr(issues_entry, "_done_record", lambda _root: _Record(shas["tip"], shas["new"], shas["new"]))
+    git = _Counting(root)
+    git.launches = []
+    assert issues_entry.unsent_migration(git, root, shas["tip"]) is True
+    assert git.launches == ["cat-file", "rev-list", "rev-list"]  # 手元にあるかは 1 回、手元と送り先に含まれるかを 1 回ずつ

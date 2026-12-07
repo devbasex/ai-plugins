@@ -781,16 +781,16 @@ class Git:
 
     def contained(self, shas: Iterable[str], of: str) -> frozenset[str]:
         """完全な SHA `shas` のうち、手元にあり `of` の履歴に含まれるコミット。件数によらず git の起動は 2 回までである。"""
+        return self.contained_in(shas, (of,))[of]
+
+    def contained_in(self, shas: Iterable[str], refs: Sequence[str]) -> dict[str, frozenset[str]]:
+        """`refs` の各々の履歴に含まれる、手元にある完全な SHA `shas`。手元にあるかの確かめを共用し、起動は `1 + len(refs)` 回まで。"""
         wanted = sorted({s for s in shas if FULL_SHA.match(s)})
-        if not wanted:
-            return frozenset()
         stdin = "".join(f"{s}\n" for s in wanted).encode("ascii")
-        kinds = self.run_bytes("cat-file", "--batch-check=%(objecttype)", stdin=stdin).split(b"\n")
-        held = [s for s, kind in zip(wanted, kinds) if kind == b"commit"]
-        if not held:
-            return frozenset()
-        # `of` から届かないコミットの一覧に無いものが、`of` の履歴にある
-        return frozenset(held) - frozenset(self.run("rev-list", END_OF_OPTIONS, *held, f"^{of}").split())
+        kinds = self.run_bytes("cat-file", "--batch-check=%(objecttype)", stdin=stdin).split(b"\n") if wanted else []
+        held = frozenset(s for s, kind in zip(wanted, kinds) if kind == b"commit")
+        # `ref` から届かないコミットの一覧に無いものが、`ref` の履歴にある
+        return {r: held - frozenset(self.run("rev-list", END_OF_OPTIONS, *sorted(held), f"^{r}").split()) if held else held for r in refs}
 
     def has_ref(self, ref: str) -> bool:
         """完全な参照の名前（`refs/heads/<名前>` など）があるか。git の失敗（終了コード 1 以外）は `GitError`。"""

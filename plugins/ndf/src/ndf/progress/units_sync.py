@@ -239,9 +239,10 @@ def _sync_documents(s: _Sync, hub: Hub) -> str:
 
 
 def _migration_unsent(s: _Sync, tip: str) -> bool:
-    """作業場所の完了した移行の記録のコミットのうち、手元の HEAD にあって送り先の HEAD `tip` に無いものがあるか。
+    """作業場所の完了した移行の記録のコミットのうち、手元の HEAD にあって送り先の HEAD `tip` に無いものがあるか（rebase で作り直された
+    移行のコミットは、送る前の確かめと同じ照らし方で見る）。
 
-    移行の記録が無ければ git を起動しない。あれば起動は 2 回（手元と送り先に含まれるかを 1 回ずつ）。"""
+    移行の記録が無ければ git を起動しない。あれば起動は 3 回（手元にあるかの確かめを 1 回、手元と送り先に含まれるかを 1 回ずつ）。"""
     docs = command.issue_docs
     return docs is not None and docs.unsent_migration(s.git, s.root, tip)
 
@@ -527,7 +528,9 @@ def _both_forms(s: _Sync, both: Sequence[_Doc], local: str) -> str:
     （`_tip_after_checks`）は、新しい形のパスの中身が承認した写しか共通の祖先の写しと同じときだけ通る。そこで、承認した本文を
     残す手順（両方のパスを共通の祖先の状態へ戻し、反映は同期に任せる）と、別の本文を残す手順（承認を取り直す）を分けて示す。
     コミットは対象のパスに限り（ほかのステージ済みの変更をコミットに含めない）、送る前に送り先に未到達のコミットを確かめさせる
-    （push は手元の HEAD までの未到達の祖先もすべて送る）。旧いパスの中身は、そのコミットの親に残るので失われない。
+    （push は手元の HEAD までの未到達の祖先もすべて送る）。始める直前に対象のパスの未コミットの変更を保全させ、送り先の HEAD は
+    fetch が成功して手元の祖先であるときだけ比べに使わせ、送るのは確かめた SHA だけ（タグを送らない）にする。
+    旧いパスの中身は、そのコミットの親に残るので失われない。
     この関数は止まるときだけ呼ばれ、共通の祖先とその一覧を読む git の起動もそのときだけである。"""
     base = s.git.merge_base(local, s.head)
     there = _issue_listing(s, base)
@@ -545,19 +548,28 @@ def _both_forms(s: _Sync, both: Sequence[_Doc], local: str) -> str:
     olds = shlex.join(doc.source for doc in both)
     url, ref = shlex.quote(mask_urls(s.url)), shlex.quote(f"refs/heads/{s.branch}")
     commit = f"git commit -m '同じ文書の旧い形と新しい形を 1 つにする' -- {shlex.join(paths)}"
+    pathspec = shlex.join(paths)
     return (
         f"{s.branch} の手元に、同じ文書の旧い形のパスと新しい形のパスが両方ある: {pairs}。同期はどちらの中身を残すかを決められないので止めた。"
         f"同期を続けられるのは、新しい形のパスの中身が、承認した本文（承認した HEAD {s.head}）か、手元の HEAD との共通の祖先 {base} の"
         "本文と同じときだけである。どちらを残すかを人に確かめ、次のどちらかの手順で直す。"
+        f"どちらの手順でも、始める直前に `git status --porcelain -- {pathspec}` を打つ。何か出たら（この案内の後に保存した編集か"
+        f"ステージした内容がある）、`git diff HEAD -- {pathspec}` の出力をリポジトリの外のファイルへ保存してから続ける。下の "
+        "`git checkout` と `git rm` は対象のパスのworktree とインデックスを確かめずに上書きし、末尾の `git show` で取り出せるのは"
+        "コミットした中身だけだからである。"
         f"(1) 承認した本文を残す: {back} で両方のパスを共通の祖先の状態へ戻す。承認した本文は、もう一度実行した同期が新しい形のパスへ反映する。"
         "(2) 別の本文（手元の旧い形の編集など）を残す: 残す中身を新しい形のパスに置き、"
         f"`git rm -q -- {olds}` で旧い形のパスを消す。その本文を設計の PR に入れて設計の承認を取り直す。"
         "承認を取り直さないと、その本文は承認した本文とも共通の祖先の本文とも違うので、もう一度実行しても衝突で止まる。"
         f"どちらの手順でも、コミットは対象のパスだけに限る（`{commit}`。引数の無い `git commit` は、ほかのステージ済みの変更もコミットに含める）。"
-        f"送り先は、同期が確かめた {mask_urls(s.url)} の {s.branch} である。送る前に `git fetch {url} {ref}` の後で "
-        "`git log --oneline FETCH_HEAD..HEAD` を打ち、送り先にまだ無いコミットを確かめる（push は、作ったコミットに加えて、"
-        "このコミットの一覧に出るほかのコミットもすべて送る）。作ったコミットだけが出るときに "
-        f"`git push {url} HEAD:{ref}` で送り、同期をもう一度実行する。消した旧い形の中身は、"
+        f"送り先は、同期が確かめた {mask_urls(s.url)} の {s.branch} である。送る前に `git fetch {url} {ref}` を打つ。"
+        "fetch が失敗したら FETCH_HEAD は前の取得の値なので使わず、理由を解いて fetch からもう一度実行する。成功したら "
+        "`git merge-base --is-ancestor FETCH_HEAD HEAD` を打つ。終了コードが 0 でなければ送り先が先に進んでいる（送り先にだけある"
+        "コミットがある）ので、`git rebase FETCH_HEAD` で作ったコミットを送り先の HEAD の上へ載せ直し（マージのコミットは作らない。"
+        "衝突したら解く）、fetch からもう一度実行する。0 なら `git log --oneline FETCH_HEAD..HEAD` を打ち、送り先にまだ無いコミットを確かめる"
+        "（push は、作ったコミットに加えて、このコミットの一覧に出るほかのコミットもすべて送る）。作ったコミットだけが出るときに、"
+        "`git rev-parse HEAD` で確かめたコミットの SHA を読み、タグを送らない "
+        f"`git push --no-follow-tags {url} <その SHA>:{ref}` で送って、同期をもう一度実行する。消した旧い形の中身は、"
         "`git show <そのコミット>^:<旧い形のパス>` で取り出せる"
     )
 

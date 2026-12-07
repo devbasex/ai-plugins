@@ -86,7 +86,8 @@ def purge_ended(st: store.Store, cwd: Path, machine_id: str) -> tuple[list[str],
         return warnings, None
     metrics = out["metrics"] if isinstance(out.get("metrics"), dict) else {}
     stopped_at = str(metrics["machine_id"]) if isinstance(metrics.get("machine_id"), str) else machine_id
-    retry = _cleanup_command(main, cli.MACHINE, stopped_at)
+    # 今回のスプリントで止まったなら、ほかの終わったスプリントの行も含めた元と同じ対象をもう一度扱う
+    retry = _cleanup_command(main, cli.MACHINE, stopped_at, *((issues_cmd.WITH_RETRIES,) if stopped_at == machine_id else ()))
     cause = out["cause"]
     warnings.append(
         f"スプリント {stopped_at} の完全な削除が止まった（{cause['kind']}: {cause['detail']}）。完了・中止はそのまま。"
@@ -100,8 +101,8 @@ def with_purge(
 ) -> dict[str, Any]:
     """完了・中止の結果 `out` に、`purge_ended` の警告を `warnings` へ、もう一度実行するコマンドを `next` へ足して返す。
 
-    `launched` は、同じ呼び出しのエントリポイント（`drive_entry`）が背景の削除を起動したこと。その子は完了・中止の事象を書く前に
-    一覧を選んだかもしれないので、今回のスプリントの一覧を対象に含むとは限らない。そこで、今回のスプリントだけを対象にした削除
+    `launched` は、同じ呼び出しのエントリポイント（`drive_entry`）が背景の削除を起動したか、前に起動した削除がロックを持っていたこと。
+    その子は完了・中止の事象を書く前に一覧を選んだかもしれないので、今回のスプリントの一覧を対象に含むとは限らない。そこで、今回のスプリントだけを対象にした削除
     （`cleanup --purge --machine <ID> --with-retries --report-file`。対象は `purge_ended` と同じ）をもう 1 つ背景で起動する。後の子は一覧の保存先のロックを自分で待って取るので、
     前の子が終わってから、完了・中止の事象を書いた後の一覧を扱う。今の呼び出しはどちらの子も待たない。結果は次の `next`・`work` の
     `warnings` に載る。終わったスプリントの一覧の続きも、次の `next`・`work` のエントリポイントが背景で続ける（決定 5）。"""
@@ -123,7 +124,8 @@ def _launch_after_end(st: store.Store, cwd: Path, machine_id: str, warnings: lis
     main = _main_of(cwd)
     if main is None or not issues_ask.has_lists(main):
         return
-    retry = _cleanup_command(main, cli.MACHINE, machine_id)
+    # 手でもう一度実行するコマンドも、起動する子と同じ対象（--with-retries）を扱う
+    retry = _cleanup_command(main, cli.MACHINE, machine_id, issues_cmd.WITH_RETRIES)
     try:
         if not issues_cmd.ended_targets(st, main, machine_id):
             return
@@ -132,7 +134,7 @@ def _launch_after_end(st: store.Store, cwd: Path, machine_id: str, warnings: lis
             f"スプリント {machine_id} の片付けの一覧を読めず、完全な削除を起動しなかった。続きは: {text_view.command_line(retry)}（{exc}）"
         )
         return
-    argv = ndf_command(*retry["argv"][1:], issues_cmd.WITH_RETRIES, issues_cmd.REPORT_FILE)
+    argv = ndf_command(*retry["argv"][1:], issues_cmd.REPORT_FILE)
     try:
         spawn_purge(argv, None)
     except OSError as exc:
@@ -168,7 +170,8 @@ def drive_entry(st: store.Store, cwd: Path, warnings: list[str]) -> bool:
     """`next`・`work` のエントリポイント。前の背景の削除の報告を `warnings` に載せ、続きの必要な一覧があれば背景の削除を 1 つだけ起動する。
 
     一覧の選び分けは手元のファイルと工程の記録だけで行い、GitHub を読まない。起動したことともう一度実行するコマンドは `warnings` にだけ
-    載せ、今のスプリントの `next` は変えない。背景の削除を起動したら真（同じ呼び出しの完了が、子のロックの解放を待たないため）。"""
+    載せ、今のスプリントの `next` は変えない。背景の削除を起動したか、前に起動した削除がまだロックを持っていれば真（同じ呼び出しの
+    完了が、子のロックの解放を同期で待たずに、完了時の削除を背景へ回すため）。"""
     main = _main_of(cwd)
     if main is None:
         return False
@@ -189,7 +192,8 @@ def drive_entry(st: store.Store, cwd: Path, warnings: list[str]) -> bool:
 def _launch_purge(main: Path, due: Sequence[str], warnings: list[str]) -> bool:
     """一覧の保存先のロックを待たずに取り、取れたときだけ記述子を引き継いで背景の削除を起動する。親の記述子は起動の後に閉じる。
 
-    取れなければ、前の削除が動いているか、別のエントリポイントが起動の途中なので起動しない。起動に失敗したら記述子を閉じてロックを放す。"""
+    取れなければ、前の削除が動いているか、別のエントリポイントが起動の途中なので起動しない。このときも真を返す（ロックを持つ処理が
+    いるので、同じ呼び出しの完了は削除を同期で打たず、ロックを子が待つ形で背景へ回す）。起動に失敗したら記述子を閉じてロックを放し、偽を返す。"""
     try:
         handle = durable_locks.open_lock_file(issues_ask.lists_dir(main) / issues_ask.LOCK)
     except durable_locks.StoreConfigBroken as exc:
@@ -197,7 +201,7 @@ def _launch_purge(main: Path, due: Sequence[str], warnings: list[str]) -> bool:
         return False
     with handle:  # 閉じればロックを放す（起動した子は引き継いだ記述子でロックを持ち続ける）
         if not durable_locks.try_flock(handle, fcntl.LOCK_EX):
-            return False
+            return True  # 背景の削除はもう動いている（起動はしない）
         fd = handle.fileno()
         retry = _cleanup_command(main, "--due")
         argv = ndf_command(*retry["argv"][1:], issues_cmd.REPORT_FILE, issues_cmd.LOCK_FD, str(fd))
@@ -393,14 +397,38 @@ def _record_commits(record: Optional[issues_decide.MigrateRecord]) -> list[str]:
 def unsent_migration(git: Git, root: Path, tip: str) -> bool:
     """完了した移行の記録のコミットのうち、手元の HEAD の履歴にあって送り先の HEAD `tip` に無いものがあるか（同期の早い終わりの前に見る）。
 
-    記録を読めなければ真にする（送る側の確かめ `migration_commits` が理由を示して止まる）。記録が無ければ git を起動しない。"""
+    記録のコミットが手元の HEAD の履歴に無ければ（送り先が進み、rebase で作り直された）、送る側の確かめ（`migration_commits`）と
+    同じ照らし方で、送り先に無いコミットの先頭が作り直された移行のコミットかを見る。記録を読めなければ真にする（送る側の確かめが理由を
+    示して止まる）。記録が無ければ git を起動しない。あれば、手元にあるかの確かめを手元と送り先で共用し、起動は 3 回（rebase の後は
+    送り先に無いコミットの一覧と照らす分が増える）。"""
     try:
-        commits = _record_commits(_done_record(root))
+        record = _done_record(root)
     except ScanError:  # noqa: NDF401 ファイル: 記録を読めなければ送る側へ進め、送る前の確かめ（migration_commits）が停止理由を示す
         return True
-    if not commits:
+    commits = _record_commits(record)
+    if record is None or not commits:
         return False
-    return bool(git.contained(commits, "HEAD") - git.contained(commits, tip))
+    held = git.contained_in(commits, ("HEAD", tip))
+    if held["HEAD"] == frozenset(commits):
+        return bool(held["HEAD"] - held[tip])
+    return _remade_by_rebase(git, root, record, commits, tip, "HEAD") is not None
+
+
+def _remade_by_rebase(
+    git: Git, root: Path, record: issues_decide.MigrateRecord, commits: Sequence[str], tip: str, head: str
+) -> Optional[list[str]]:
+    """送り先に無いコミットの先頭の 1〜2 個を、その実際の親と記録の移動の組で照らす。通れば記録のコミットと元の HEAD をその値に
+    書き換え、作り直された移行のコミット（記録の順）を返す。通らないか、送り先に無いコミットが足りなければ None。"""
+    outgoing = git.run("rev-list", "--reverse", f"{tip}..{head}", "--").split()[: len(commits)]
+    parent = git.commit_or_none(f"{outgoing[0]}^") if len(outgoing) == len(commits) else None
+    if parent is None:
+        return None
+    renamed = parent if record.renamed == record.head else outgoing[0]  # 設定だけの移行は 1 つ目のコミットを持たない
+    moved = dataclasses.replace(record, head=parent, renamed=renamed, commit=outgoing[-1])
+    if _verified(git, root, moved) is not None:
+        return None
+    save_migrate_record(root, moved)
+    return outgoing
 
 
 def migration_commits(git: Git, root: Path, tip: str, head: str) -> tuple[list[str], list[str]]:
@@ -418,14 +446,9 @@ def migration_commits(git: Git, root: Path, tip: str, head: str) -> tuple[list[s
     if git.contained(commits, head) == frozenset(commits):
         fault = _verified(git, root, record)
         return (commits, []) if fault is None else ([], [f"移行のコミットが記録の移動と合わない: {fault}"])
-    outgoing = git.run("rev-list", "--reverse", f"{tip}..{head}", "--").split()[: len(commits)]
-    parent = git.commit_or_none(f"{outgoing[0]}^") if len(outgoing) == len(commits) else None
-    if parent is not None:
-        renamed = parent if record.renamed == record.head else outgoing[0]  # 設定だけの移行は 1 つ目のコミットを持たない
-        moved = dataclasses.replace(record, head=parent, renamed=renamed, commit=outgoing[-1])
-        if _verified(git, root, moved) is None:
-            save_migrate_record(root, moved)
-            return outgoing, []
+    outgoing = _remade_by_rebase(git, root, record, commits, tip, head)
+    if outgoing is not None:
+        return outgoing, []
     return [], [
         f"移行の記録のコミット（{', '.join(c[:12] for c in commits)}）を手元の履歴で確かめられない。ndf records issues migrate をやり直す"
     ]

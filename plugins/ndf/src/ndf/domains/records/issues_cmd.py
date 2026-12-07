@@ -28,7 +28,7 @@ from ndf.domains.records import issues_ask, issues_conditions, issues_decide, is
 from ndf.domains.records.issues_cleanup import cleanup_list as cleanup
 from ndf.domains.records.issues_cleanup import RestoreOrder, restore_row
 from ndf.domains.records.issues_migrate import migrate
-from ndf.domains.records.issues_purge import due_lists, ended_targets, purge, report_stop
+from ndf.domains.records.issues_purge import WITH_RETRIES, due_lists, ended_targets, purge, report_stop
 from ndf.domains.records.issues_migrate_record import load_migrate_record
 from ndf.domains.records.issues_scan import TOOL, ScanError, glossary_settings, scan
 from ndf.progress import model, stages, store
@@ -232,7 +232,7 @@ def approvals(where: Path, machine: Optional[str] = None, opened: Optional[store
 
 
 # 背景の完全な削除に渡す引数（再開のエントリポイント `issues_entry` も同じ名前で起動する）
-REPORT_FILE, LOCK_FD, WITH_RETRIES = "--report-file", "--lock-fd", "--with-retries"
+REPORT_FILE, LOCK_FD = "--report-file", "--lock-fd"
 # `needs_scan` の結果: 何も無い・前の移行の続きがある・走査して計画を作る
 NOTHING, RESUME, SCAN = "nothing", "resume", "scan"
 
@@ -396,7 +396,8 @@ def _cleanup_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         # 背景の起動は標準出力を捨てるので、保存先を開けずに止まったときの停止理由も報告のファイルで次の next・work へ届ける
         if args.report_file:
             detail = exc.detail if isinstance(getattr(exc, "detail", None), str) else type(exc).__name__
-            report_stop(main, "precondition", f"完全な削除を始められなかった: {detail}", args.machine)
+            retries_of = args.machine if args.with_retries else None
+            report_stop(main, "precondition", f"完全な削除を始められなかった: {detail}", args.machine, retries_of)
         raise
 
 
@@ -428,7 +429,7 @@ def _add_cleanup_parser(issues: Any) -> None:
     machine = target.add_argument(
         cli.MACHINE,
         help="--purge と一緒に渡す（--due とどちらか一方）。--with-retries を省くと、指定したスプリントの一覧だけを扱う。"
-        "付けると、ほかの完了・中止済みスプリントで一時的に確かめられなかった行も確かめ直す",
+        "付けると、削除の再試行が必要な一覧を持つほかの完了・中止済みスプリントも削除処理の対象にする",
     )
     due = target.add_argument(
         "--due", action="store_true", help="--purge と一緒に渡す（--machine とどちらか一方）。続きの必要な一覧をすべて扱う"
@@ -440,8 +441,9 @@ def _add_cleanup_parser(issues: Any) -> None:
     retries = c.add_argument(
         WITH_RETRIES,
         action="store_true",
-        help="--purge --machine と一緒にだけ渡せる。指定したスプリントの一覧に加え、ほかの完了・中止済みスプリントで一時的に"
-        "確かめられなかった行も確かめ直す（完了・中止の後の削除と同じ対象）",
+        help="--purge --machine と一緒にだけ渡せる。指定したスプリントに加え、削除の再試行が必要な一覧（一時的に確かめられなかった"
+        "行が残る一覧）を持つほかの完了・中止済みスプリントも削除処理の対象にする。削除条件を満たす退避文書は完全に削除する"
+        "（完了・中止の後の削除と同じ対象）",
     )
     # 引数のスキーマ: --list か --purge のどちらか 1 つ、かつ --list・--machine・--due のどれか 1 つ（--purge には対象が 1 つ必要）
     purge.ndf_one_of = ("--list", "--purge")
@@ -520,7 +522,9 @@ def add_parsers(sub: Any) -> None:
         "--with-settings",
         dest="with_settings",
         action="store_true",
-        help="用語集の設定の対象パスの旧い形の glob も新しい形にする。操作 settings の一覧に今の承認があるときと、追跡している設定の差分をスプリントの PR の承認ゲートで人が見ると確かめられたときだけ書く",
+        help="用語集の設定の対象パスの旧い形の glob も新しい形にする。追跡している設定は、書き換える前の内容に対する個別の承認"
+        "（操作 settings の一覧）があるか、スプリントの PR の承認ゲートで人が差分を見ると確かめられたときに書き換える。"
+        "追跡していない設定は、個別の承認があるときだけ書き換える",
     )
     m.add_argument(
         cli.MACHINE,
