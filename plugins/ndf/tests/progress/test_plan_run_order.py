@@ -571,6 +571,66 @@ def test_i002_a_pair_whose_ref_names_a_whole_lane_is_left_to_the_plan():
     assert rules.lift_rows(view, rows) == frozenset()
 
 
+def _recorded_pair(**kwargs):
+    """b の r1 が a/r1 の後に足され、a・b の r1 がどちらも別の場所を触る設計の記録を持つ（I-002 の端の場合）。"""
+    recorded = {(n, "r1"): lane.RowTouches(design_seq=3, design_pr=10, design=(f"src/{n}/only.py",)) for n in "ab"}
+    return _view({"a": (["src/a"], (), ()), "b": (["src/b"], ("a/r1",), ())}, touches=recorded, **kwargs)
+
+
+def _with_pair(view, row, ref):
+    """b の足した組を（`row`, `ref`）の 1 つに差し替える。"""
+    b = dataclasses.replace(view.lanes["b"], after=(ref,), default_after=(DefaultAfter(row, ref),))
+    return dataclasses.replace(view, lanes={**view.lanes, "b": b})
+
+
+def test_i002_a_pair_whose_ref_row_is_missing_reads_only_the_existing_end():
+    # 参照先の行が無い組は Lift が比べられず候補にしないが、lift_rows は残る側の記録のある行を読む
+    view = _with_pair(_recorded_pair(), "r1", "a/r9")
+    rows = _rows(view, a="running", b="running")
+    assert lift._lift_basis(view, rows, lift.LiftCandidate("b", "r1", "a/r9")) is None
+    assert lift.lift_candidates(view, rows) == []
+    assert rules.lift_rows(view, rows) == {("b", "r1")}
+
+
+def test_i002_a_pair_whose_later_row_is_missing_reads_only_the_ref_end():
+    view = _with_pair(_recorded_pair(), "r9", "a/r1")
+    rows = _rows(view, a="running", b="running")
+    assert lift._lift_basis(view, rows, lift.LiftCandidate("b", "r9", "a/r1")) is None
+    assert lift.lift_candidates(view, rows) == []
+    assert rules.lift_rows(view, rows) == {("a", "r1")}
+
+
+def test_i002_a_released_key_of_a_missing_row_skips_the_pair_in_lift_rows_only():
+    # 無い行のキーが比較から外れていれば、lift_rows はその組の行を読まない。Lift は行が無いので比べない
+    view = _with_pair(_recorded_pair(released=frozenset({("a", "r9")})), "r1", "a/r9")
+    rows = _rows(view, a="running", b="running")
+    assert lift.lift_candidates(view, rows) == []
+    assert rules.lift_rows(view, rows) == frozenset()
+
+
+def test_i002_a_released_later_row_lifts_the_pair_and_is_not_read():
+    view = _recorded_pair(released=frozenset({("b", "r1")}))
+    rows = _rows(view, a="running", b="running")
+    assert lift._lift_basis(view, rows, lift.LiftCandidate("b", "r1", "a/r1")) == lift.RELEASED
+    assert rules.lift_rows(view, rows) == frozenset()
+
+
+@pytest.mark.parametrize("current", [{("a", "r1"): 11}, {("a", "r1"): None}], ids=["remade", "reopened"])
+def test_i002_rows_with_a_stale_design_record_are_still_read_while_lift_holds_the_pair(current):
+    # 設計 PR が作り直された行は Lift が保留するが、今の設計 PR を読み続けるので lift_rows に残る
+    view = dataclasses.replace(_recorded_pair(), current_design_prs=current)
+    rows = _rows(view, a="running", b="running")
+    assert lift._lift_basis(view, rows, lift.LiftCandidate("b", "r1", "a/r1")) is None
+    assert rules.lift_rows(view, rows) == {("a", "r1"), ("b", "r1")}
+
+
+def test_i002_a_pair_of_unrecorded_rows_is_compared_by_lift_without_being_read():
+    view = _view({"a": (["src/a"], (), ()), "b": (["src/b"], ("a/r1",), ())})
+    rows = _rows(view, a="running", b="running")
+    assert lift._lift_basis(view, rows, lift.LiftCandidate("b", "r1", "a/r1")) == lift.GONE
+    assert rules.lift_rows(view, rows) == frozenset()
+
+
 def test_5298_a_lane_of_another_repository_is_lifted_only_when_the_overlap_is_gone():
     view = _view({"a": ([MD], (), ()), "b": ([MD], ("a/r1",), ())}, merge=(MD,))
     other = dataclasses.replace(view.lanes["b"], repo="o/other")
