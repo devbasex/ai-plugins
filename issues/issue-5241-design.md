@@ -31,13 +31,13 @@ sequenceDiagram
 | `test_d8_d11_a_fetch_that_returns_100_keeps_the_patrol_on_metered` | 次の子の起動の前に `threading.Event.wait(10)` で取り直しの書き込みを待つ |
 | `test_d4_a_fetch_that_waits_does_not_stop_the_patrol_or_the_relay` | 取得を `threading.Event.wait(10)` で止めたまま、次の子の起動まで進むかを見る |
 
-`plugins/ndf/tests/domains/relay/test_wrapper_fetch.py` は本物のスレッドを起動しないが、`Fetcher` の内部の属性（`thread`）に偽の値を入れてスレッドの起動を止め、`_work` を直に呼んでいる。
+`plugins/ndf/tests/domains/relay/test_wrapper_fetch.py` は本物のスレッドを起動しない。ただし、`Fetcher` の内部の属性（`thread`）に偽の値を入れてスレッドの起動を止め、`_work` を直に呼んでいる。
 
 ## 文脈と制約
 
 - 本番のラッパーは、見回りと端末の中継を止めないために、取得を別のスレッドで行う。この作りは変えない（要求の「含まない」）
 - 中継のラッパーの取り直しと切り替えの振る舞いは変えない（受け入れ条件 6）
-- テストは 1 つのプロセス・1 つのスレッドで動き、sleep とブロックする呼び出しを持たない Small テストにする（ [tdd-cycle の test-quality.md](../plugins/ndf/skills/tdd-cycle/references/test-quality.md) の例 5・9）
+- テストは Small テストにする。1 つのプロセス・1 つのスレッドで動き、sleep とブロックする呼び出しを持たない（ [tdd-cycle の test-quality.md](../plugins/ndf/skills/tdd-cycle/references/test-quality.md) の例 5・9）
 - 中継のほかのテストファイル（ `test_relay_wrapper_winsize.py` など）の本物のスレッドは扱わない（要求の「含まない」）
 
 ## 解き方の全体像
@@ -51,7 +51,9 @@ graph TD
     RP --> ONE
 ```
 
-- この設計では、`Fetcher` が「取得の仕事をどう走らせるか」（`start`）を引数で受ける。既定は今と同じく、デーモンのスレッドを起動する
+この設計では、次のようにする。
+
+- `Fetcher` が「取得の仕事をどう走らせるか」（`start`）を引数で受ける。既定は今と同じく、デーモンのスレッドを起動する
 - 溜まった仕事をブロックせずにその場で流すメソッド `run_pending` を足す。スレッドの本体（`_work`）と `run_pending` は、仕事 1 つを流す同じ処理を呼ぶ
 - テストは、何も起動しない `start` を渡した `Fetcher` を使い、偽の子の見回りの中で `run_pending` を呼ぶ。取り直しを頼む → 記録を書く → 見回りが読む、の順をテストが決めるので、何回打っても同じ結果になる
 - 本番の経路で変わるのは、`_work` の中身を仕事 1 つの処理へ切り出すことだけで、スレッドの起動・止め方・返りのキューは今と同じである
@@ -64,7 +66,7 @@ graph TD
 - 選んだ案: `Fetcher(fetch, start=<既定はデーモンのスレッドを起動する関数>)` とし、`put` は初回に `start(self._work)` を呼ぶ。`run_pending()` は、キューに溜まった仕事を `get_nowait` で取り出し、仕事 1 つの処理（`_work` から切り出す）で流して返る。テストは何もしない `start` を渡し、`run_pending` を呼ぶ時点で順序を決める
 - 理由: 揺れの原因は「スレッドがいつ記録を書くか」をテストが決められないことである。走らせ方を引数にすれば、本番はスレッドのまま、テストは同じ `Fetcher` の同じ仕事の処理をその場で流せる。仕事の処理を本番とテストで共有するので、テストが本番と違う取得の経路を確かめることにならない
 - 採らなかった案: テストの中で `Fetcher` を継承した偽物を作り、`put` でその場で取得する（取得の処理をテストの側にコピーすることになり、本番の仕事の処理の変更をテストが拾えない）
-- 採らなかった案: `concurrent.futures` の executor へ置き換え、テストでは同期の executor を渡す（`close` の「未開始の仕事を捨て、送り始めた往復だけを上限の秒まで待つ」振る舞いを executor の `shutdown` で同じに作れず、本番の振る舞いが変わる）
+- 採らなかった案: `concurrent.futures` の executor へ置き換え、テストでは同期の executor を渡す（`Fetcher` の `close` は「未開始の仕事を捨て、送り始めた往復だけを上限の秒まで待つ」。この振る舞いを executor の `shutdown` で同じに作れず、本番の振る舞いが変わる）
 - 採らなかった案: テストの中で `Fetcher.thread` に偽の値を入れて起動を止める今の書き方を広げる（内部の属性に頼り、属性の名前を変えるとテストが黙って本物のスレッドを起動する）
 - 代償: `Fetcher` の引数とメソッドが 1 つずつ増える。`run_pending` は本番の経路からは呼ばれない
 - 根拠: Value 9「外部のシステムとの接続はインタフェースの裏にあり、テストで差し替えられる」・Value 3（MVV バージョン 11）
@@ -72,7 +74,7 @@ graph TD
 ### 決定 2: ラッパーの引数を増やさないよう、テストは作ったラッパーの `fetcher` を差し替えてから走らせる
 
 - 質問: スレッドを起動しない `Fetcher` を、ラッパー（`Wrapper`）へどう渡すか
-- 選んだ案: テストの補助（ `plugins/ndf/tests/support/relay_children.py` の `run_wrapper` ）が、ラッパーを作った後、走らせる前に、`w.fetcher` を `start` を差し替えた `Fetcher`（設定の `fetch` を使う）に置き換える。差し替えは補助関数の引数で選ぶ
+- 選んだ案: テストの補助（ `plugins/ndf/tests/support/relay_children.py` の `run_wrapper` ）が、ラッパーを作った後、走らせる前に `w.fetcher` を置き換える。置き換え先は、`start` を差し替えた `Fetcher`（設定の `fetch` を使う）である。差し替えは補助関数の引数で選ぶ
 - 理由: `Wrapper` は今も `fetcher` を属性として持ち、テストは `w.fetcher.done` などを直に使っている。差し替えをテストの補助に閉じれば、本番の `Wrapper` の作り方と呼び出し元は変わらない
 - 採らなかった案: `Wrapper` のコンストラクタに `fetcher` か `start` の引数を足す（本番の呼び出し元に関係の無い引数を見せ、テストのためだけに本番のインターフェースが増える）
 - 採らなかった案: 設定（`Settings`）に走らせ方の値を足す（設定は利用者の環境から組む値で、テストの差し替えの値を混ぜると本番の設定の意味が増える）
@@ -97,7 +99,7 @@ graph TD
 壊れうる箇所とその扱い:
 
 - `_work` の中身を仕事 1 つの処理へ切り出すとき、例外を返りのキューへ渡す扱い（`accounts.Busy` と例外の包み方）を変えると、本番の取得の返りが変わる。切り出しの前後で `test_wrapper_fetch.py` の既存のテストがすべて通ることで確かめる
-- `relay_children.py` は、Issue 2588 の設計（ [issue-2588-design.md](./issue-2588-design.md) ）も `make_settings` を変える。この設計が変えるのは `run_wrapper` だけで、関数が重ならない
+- Issue 2588 の設計（ [issue-2588-design.md](./issue-2588-design.md) ）も、`relay_children.py` の `make_settings` を変える。この設計が変えるのは `run_wrapper` だけで、関数が重ならない
 - `run_pending` を呼ぶ時点をテストが誤ると、取り直しが流れないまま偽の子が終わり、テストは「替えなかった」として落ちる。揺れではなく毎回同じ結果で落ちるので、原因はすぐに分かる
 
 ### 代表のリポジトリでの振る舞い
@@ -131,4 +133,4 @@ graph TD
 
 ## 外部の調査
 
-省く: テストの差し替えの形は、プロジェクトのテストの決まり（tdd-cycle の test-quality.md の例 5・9）と既存のラッパーの差し替え（起動・時計・壁時計を引数で受ける形）の延長で決まるため
+省く: テストの差し替えの形は、次の 2 つの延長で決まるため。プロジェクトのテストの決まり（tdd-cycle の test-quality.md の例 5・9）と、既存のラッパーの差し替え（起動・時計・壁時計を引数で受ける形）である

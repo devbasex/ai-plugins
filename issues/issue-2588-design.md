@@ -17,11 +17,13 @@ graph TD
 ```
 
 - 判断のコード（`account_choice.py` の 893〜894 行、`cli.py` の 398 行）は、上限の設定から閾値を読む。コードを変える必要は無い
-- テストは閾値を数値で直に持つ（`plugins/ndf/tests/domains/relay/test_relay_decide.py` の 381 行の `G = account_decide.Guards(85.0, 90.0)` と、`plugins/ndf/tests/support/relay_children.py` の 173 行）。閾値を変えると、テストだけが古い値で判断を確かめ続ける
-- 手順書（ `plugins/ndf/skills/development-workflow/references/relay-accounts.md` ）は 6 行・240 行・241 行で 85% と 90% を書く
-- 確定仕様（ `docs/specifications/ndf-relay-account-switching.md` ）は、11 行・45 行・190 行・344〜346 行・377 行・384 行で、閾値 A（85）・B（`relay.weekly-prefer`、70）・C（90）の 3 つを書く。11 系の判断は B を持たない（上限の設定に `relay.weekly-prefer` のファイルは無い）
+- テストは閾値を数値で直に持つ。閾値を変えると、テストだけが古い値で判断を確かめ続ける
+  - `plugins/ndf/tests/domains/relay/test_relay_decide.py` の 381 行の `G = account_decide.Guards(85.0, 90.0)`
+  - `plugins/ndf/tests/support/relay_children.py` の 173 行
+- 手順書は 85% と 90% を書く。場所は `plugins/ndf/skills/development-workflow/references/relay-accounts.md` の 6 行・240 行・241 行である
+- 確定仕様は、閾値 A（85）・B（`relay.weekly-prefer`、70）・C（90）の 3 つを書く。場所は `docs/specifications/ndf-relay-account-switching.md` の 11 行・45 行・190 行・344〜346 行・377 行・384 行である。11 系の判断は B を持たない（上限の設定に `relay.weekly-prefer` のファイルは無い）
 
-すべての候補が閾値の外側のときの振る舞い（最初の起動では余裕の最も大きいアカウントで起動し、動いている間は切り替えない）は、今の `account_decide` の並びの規則がすでに満たしている（モジュールの説明の「並び」と `_running`）。この設計ではその規則を変えない。
+すべての候補が閾値の外側のときの振る舞いは、最初の起動では余裕の最も大きいアカウントで起動し、動いている間は切り替えないことである。今の `account_decide` の並びの規則が、これをすでに満たしている（モジュールの説明の「並び」と `_running`）。この設計ではその規則を変えない。
 
 ## 文脈と制約
 
@@ -41,10 +43,12 @@ graph TD
     L -.値をコピーする.-> M[手順書と確定仕様<br/>A 80%・C 80% の 2 つ]
 ```
 
-- この設計では、閾値 A（5 時間）と閾値 C（7 日）をどちらも 80 にする。値を持つのは上限の設定の 2 つのファイルだけになる
+この設計では、次のようにする。
+
+- 閾値 A（5 時間）と閾値 C（7 日）をどちらも 80 にする。値を持つのは上限の設定の 2 つのファイルだけになる
 - 判断のテストとラッパーのテストは、閾値を上限の設定から読む。境界のテストは「読んだ閾値ちょうど」と「読んだ閾値より 1 小さい値」の使用率で書く
 - 手順書と確定仕様は、閾値を A（80%）と C（80%）の 2 つとして載せ、11 系に無い閾値 B（ `relay.weekly-prefer` ）を消す
-- 使用率が 80% に達した時点で切り替えが始まるので、止めてよい時点を待つ間に上限へ当たる余地が、これまでの 85%・90% より 5〜10 ポイント広がる
+- 使用率が 80% に達した時点で切り替えが始まるので、止めてよい時点を待つ間に上限へ当たるまでの余裕が、これまでの 85%・90% より 5〜10 ポイント大きくなる
 
 ## 決定の記録
 
@@ -60,7 +64,7 @@ graph TD
 ### 決定 2: 閾値を変えるたびにテストを直さずに済むよう、テストは閾値を上限の設定から読み、境界は読んだ値からの差で書く
 
 - 質問: 受け入れ条件 1〜3 の境界（80% で切り替える、79% で切り替えない）を、テストにどう書くか
-- 選んだ案: `test_relay_decide.py` の `G` と `relay_children.py` の `make_settings` の `guards` を、`limits.value("relay.five-hour-guard", "count")` と `limits.value("relay.weekly-guard", "count")` から作る。境界のテストは、使用率を「閾値ちょうど」と「閾値 − 1」で作る。今の値（80）で振る舞いを固定するテストは置かない
+- 選んだ案: 2 つのテストの閾値を、上限の設定から読んで作る。対象は `test_relay_decide.py` の `G` と、`relay_children.py` の `make_settings` の `guards` である。読む値は `limits.value("relay.five-hour-guard", "count")` と `limits.value("relay.weekly-guard", "count")` である。境界のテストは、使用率を「閾値ちょうど」と「閾値 − 1」で作る。今の値（80）で振る舞いを固定するテストは置かない
 - 理由: 受け入れ条件 5 は、判断のコードとテストが値を上限の設定から読むことを求める。数値を直に書くと、設定を変えたときにテストが古い値のまま通り、設定と判断のずれを見つけられない
 - 採らなかった案: テストに 80 と 79 を数値で直に書く（受け入れ条件 5 に反し、値を変えるたびにテストの直しが必要になる）
 - 代償: テストを読むだけでは閾値の今の値が分からない。値は上限の設定のファイルを読んで確かめる
