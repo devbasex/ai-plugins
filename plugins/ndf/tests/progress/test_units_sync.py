@@ -392,8 +392,8 @@ class _Interrupted(Exception):
     pass
 
 
-def test_a_sync_stopped_after_moving_the_branch_is_finished_by_the_next_run(world, monkeypatch):
-    # 旧い形の反映がブランチを進めた直後（索引と worktree をそろえる前）に止まっても、次の実行がそろえて送る
+def _stopped_after_moving_the_branch(w, monkeypatch) -> None:
+    """旧い形の反映を、ブランチを進めた直後（索引と worktree をそろえる取り出しの前）で止める。"""
     real = Git.checkout_paths
 
     def stop_once(self, commit, paths):
@@ -402,7 +402,12 @@ def test_a_sync_stopped_after_moving_the_branch_is_finished_by_the_next_run(worl
 
     monkeypatch.setattr(Git, "checkout_paths", stop_once)
     with pytest.raises(_Interrupted):
-        _sync(world)
+        _sync(w)
+
+
+def test_a_sync_stopped_after_moving_the_branch_is_finished_by_the_next_run(world, monkeypatch):
+    # 旧い形の反映がブランチを進めた直後に止まっても、次の実行がそろえて送る
+    _stopped_after_moving_the_branch(world, monkeypatch)
     assert not (world.work / NEW_PLAN).exists()
 
     out = _sync(world)
@@ -414,21 +419,55 @@ def test_a_sync_stopped_after_moving_the_branch_is_finished_by_the_next_run(worl
 
 
 def test_an_edit_left_after_the_branch_moved_still_stops_the_sync(world, monkeypatch):
-    real = Git.checkout_paths
-
-    def stop_once(self, commit, paths):
-        monkeypatch.setattr(Git, "checkout_paths", real)
-        raise _Interrupted
-
-    monkeypatch.setattr(Git, "checkout_paths", stop_once)
-    with pytest.raises(_Interrupted):
-        _sync(world)
+    _stopped_after_moving_the_branch(world, monkeypatch)
     _write(world.work, {NEW_PLAN: "利用者の編集\n"})
 
     out = _sync(world)
 
     assert out["status"] == "stopped" and _kind(out) == "precondition", out
     assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == "利用者の編集\n"
+
+
+def test_a_deletion_by_the_user_is_kept_without_a_record_of_a_stopped_sync(world):
+    # 手元の HEAD が承認した中身を持っていても、同期が止まった記録が無ければ、利用者が消した文書を戻さない
+    _commit(world.work, {DEST[name]: text for name, text in DOCS.items()}, "手で入れた文書")
+    (world.work / NEW_PLAN).unlink()
+
+    out = _sync(world)
+
+    assert out["status"] == "stopped" and _kind(out) == "precondition", out
+    assert not (world.work / NEW_PLAN).exists()
+
+
+def test_a_stopped_sync_that_updates_an_existing_document_is_finished(world, tmp_path, monkeypatch):
+    # 新しい形の実装計画が既にあり、旧い形で承認した計画で書き換える同期が止まった。索引と worktree には前の計画が残る
+    _commit(world.work, {NEW_PLAN: "# 前の実装計画\n"}, "前の計画")
+    _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
+    other = tmp_path / "other"
+    _sh(tmp_path, "clone", "-q", "-b", SPRINT, str(world.bare), str(other))
+    _sh(other, "rm", "-q", NEW_PLAN)
+    head = _commit(other, DOCS, "旧い形の設計")
+    _sh(other, "push", "-q", "origin", "HEAD:refs/heads/design2")
+    world.record["review"]["head"] = world.pull.head_sha = head
+    _stopped_after_moving_the_branch(world, monkeypatch)
+    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == "# 前の実装計画\n"
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    _delivered(world)
+    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == DOCS[PLAN]
+
+
+def test_a_merge_in_progress_stops_before_the_paths_are_put_back(world, monkeypatch):
+    _stopped_after_moving_the_branch(world, monkeypatch)
+    git_dir = world.work / ".git"
+    (git_dir / "MERGE_HEAD").write_text(_sh(world.work, "rev-parse", "HEAD^") + "\n", encoding="utf-8")
+
+    out = _sync(world)
+
+    assert out["status"] == "stopped" and "マージの途中" in out["summary"], out
+    assert not (world.work / NEW_PLAN).exists()
 
 
 def test_a_recorded_commit_that_was_dropped_is_made_again(world):

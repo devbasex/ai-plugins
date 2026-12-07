@@ -256,17 +256,21 @@ class _History:
         新旧の形の削除を番号でまとめ、`heads` の履歴を先に探し、どちらの形の削除も無いときだけ `fallback` の履歴を探す（パスごとに
         履歴を選ぶと、新旧で優先する履歴が混ざり、承認済みのコミットの本文より別のバージョンを採るため）。同じ履歴に新旧の両方の削除があれば、
         履歴の上で後の形を採る。同じコミットで両方を消したなら、削除の前のツリーに `chosen_path` を当てて決める。
+        優先する履歴の削除の後で、同じ番号の文書（新旧どちらの形でも）を作り直していれば、その履歴の削除は最終版でないので
+        次の履歴を探す（次の履歴に削除が無ければ、優先する履歴の削除を採る）。
         """
         found: dict[str, list[str]] = {}
         for history in (starts.heads, starts.fallback):
             on = self.reachable(tuple(history))
-            found = {
+            here = {
                 path: commits
                 for path in reversed(issue_docs.requirements_pair(number))
                 if path in self.deletions and (commits := [c for c in self.deletions[path] if c in on])
             }
-            if found:
-                break
+            if here:
+                found = here
+                if not self._recreated(number, here, on):
+                    break
         if len(found) < 2:
             return next(iter(found.items()), None)
         (first, before), (second, after) = found.items()
@@ -274,6 +278,15 @@ class _History:
             if all(any(self._deleted_after(old, c, number, later) for c in commits) for old in olds):
                 return later, list(commits)
         raise _undecidable("新旧の形の削除の前後が分からない", {path: self.deletions[path] for path in found})
+
+    def _recreated(self, number: int, found: Mapping[str, Sequence[str]], on: frozenset[str]) -> bool:
+        """`on` の履歴に、`found` のすべての削除より後で番号の文書（新旧どちらの形でも）を足すか変えたコミットがあるか。"""
+        deleted = [c for commits in found.values() for c in commits]
+        return any(
+            t.status != "D" and t.commit in on and all(c in self.ancestors(t.commit) for c in deleted)
+            for path in issue_docs.requirements_pair(number)
+            for t in (self.by_path[path] if path in self.by_path else ())
+        )
 
     def _deleted_after(self, old: str, commit: str, number: int, later: str) -> bool:
         """`commit` の削除が `old` の削除より後か。同じコミットなら、削除の前のツリーで `chosen_path` が `later` を採るとき後とみなす。"""

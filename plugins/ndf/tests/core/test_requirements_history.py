@@ -542,3 +542,17 @@ def test_the_heads_are_searched_for_either_form_before_the_fallback() -> None:
     )
     got = _pick(touches, parents, blobs, heads=("h",), fallback=("s",))
     assert got == {7: history.Deleted(SINGLE, "w", b"APPROVED")}
+
+
+def test_a_document_made_again_after_the_deletion_on_the_heads_is_read_from_the_release() -> None:
+    # PR の head の履歴で旧い形を消し（h1）、後で新しい形を書き直し（a）、リリースの側（s）で確定仕様化して消した。
+    # 先に消した旧い形の本文ではなく、リリースの直前の新しい形の本文を採る
+    touches = [
+        history.Touch("h1", SINGLE, "D", "v1"),
+        history.Touch("a", NEW7, "A", "0" * 40),
+        history.Touch("s", NEW7, "D", "v2"),
+    ]
+    parents = {"h1": ("b",), "a": ("h1",), "s": ("a",)}
+    blobs = _Objects({"v1": b"V1", "v2": b"V2", f"b:{SINGLE}": b"V1", f"a:{NEW7}": b"V2"})
+    got = _pick(touches, parents, blobs, heads=("a",), fallback=("s",), tip="s")
+    assert got == {7: history.Deleted(NEW7, "a", b"V2")}

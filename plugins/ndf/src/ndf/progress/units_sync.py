@@ -325,11 +325,12 @@ def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tu
     """ファイルを書き換える前に作業場所を確かめ、送り先の HEAD と手元の HEAD の SHA を返す。"""
     dests = [doc.dest for doc in files]
     dirty = parse_status_z(s.git.run("status", "--porcelain", "-z", "--untracked-files=all", "--ignored", "--", *dests))
+    # マージの途中かは、索引と worktree をそろえ直す（`_resume_moved`）前に確かめる（競合の解消を取り消さないため）
+    if s.git.commit_or_none("MERGE_HEAD") is not None:
+        raise _Stop("precondition", "作業場所がマージの途中である。終えるか中止してから打ち直す")
     local = s.git.rev_parse("HEAD")
     if dirty and not _resume_moved(s, files, local, dirty):
         raise _Stop("precondition", f"対象のファイルに未コミットの変更がある: {', '.join(sorted(dirty))}")
-    if s.git.commit_or_none("MERGE_HEAD") is not None:
-        raise _Stop("precondition", "作業場所がマージの途中である。終えるか中止してから打ち直す")
     base, ours = _issue_listing(s, s.git.merge_base(local, s.head)), _issue_listing(s, local)
     # 基点と手元の HEAD は、反映先のパスか同じ文書の旧い形のパスで照らす（旧い形の基点にある文書を移した手元の HEAD を独立した編集に数えない）
     conflicts = [path for path in _differing(s, local, files) if _entry_at(ours, path) != _entry_at(base, path)]
@@ -343,30 +344,55 @@ def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tu
 def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[str]) -> bool:
     """`_commit_moved` が手元の HEAD を進めた後、索引と worktree をそろえる前に中断した跡なら、そろえて True を返す。
 
-    手元の HEAD がすべての反映先で承認した中身を持ち、未コミットに見えるパスの索引と worktree が、どれも「無い」か
-    「承認した中身」のときだけ跡とみなす。そろえても失うものが無いためである。利用者の編集が 1 つでも混ざれば False
-    （呼び出し元がこれまでどおり止まる）。git の起動は、索引の読み出しとそろえる取り出しの 2 回で、中断の跡があるときだけ打つ。
+    跡とみなすのは、`_commit_moved` が HEAD を進める前に保存した記録（`pending`）があり、その進めた先が今の手元の HEAD で、
+    手元の HEAD がすべての反映先で承認した中身を持つときだけである（記録が無ければ、利用者が意図して消した・変えた文書を
+    戻さない）。そのうえで、未コミットに見えるパスの索引と worktree が、どれも進める前のコミット（記録の `from`）の中身か、
+    進めた先の中身のときだけそろえる。進める前のコミットに無いパスは「無い」も受ける。未解決の競合のステージ（0 以外）が
+    あれば跡とみなさない。そろえても失うものが無いためである。git の起動は、中断の跡があるときだけ、進める前のツリーの一覧・
+    索引の読み出し・そろえる取り出しの 3 回である。
     """
+    held = plan_files.read_json(s.saved)
+    pending = (
+        held["pending"] if isinstance(held, dict) and held.get("record_head") == s.head and isinstance(held.get("pending"), dict) else None
+    )
+    if pending is None or pending.get("to") != local or not isinstance(pending.get("from"), str):
+        return False
     approved = {doc.dest: _issue_listing(s, s.head)[doc.source] for doc in files}
     if any(path not in approved for path in dirty) or _differing(s, local, files):
         return False
+    before = _issue_listing(s, pending["from"])
     staged: dict[str, tuple[str, str]] = {}
     for record in s.git.run_bytes("ls-files", "-s", "-z", "--", *dirty).decode("utf-8", "replace").split("\0"):
         if record:
             meta, _, path = record.partition("\t")
-            mode, oid, _stage = meta.split(" ", 2)
+            mode, oid, stage = meta.split(" ", 2)
+            if stage != "0":
+                return False
             staged[path] = (mode, oid)
-    for path in dirty:
-        mode, _, oid = approved[path]
-        if path in staged and staged[path] != (mode, oid):
-            return False
-        held = s.root / path
-        if held.is_symlink() or held.is_dir():
-            return False
-        if held.exists() and _blob_id(held.read_bytes(), len(oid)) != oid:
-            return False
+    if not all(_left_by_sync(s, path, approved[path], before.get(path), staged.get(path)) for path in dirty):
+        return False
     s.git.checkout_paths(local, list(dirty))
     return True
+
+
+def _left_by_sync(
+    s: _Sync, path: str, after: tuple[str, str, str], before: Optional[tuple[str, str, str]], staged: Optional[tuple[str, str]]
+) -> bool:
+    """`path` の索引（`staged`）と worktree が、進める前（`before`。無ければ None）か進めた後（`after`）の中身か。"""
+    states = [after, *([before] if before is not None else [])]
+    # 索引にエントリが無いのは、進める前のコミットにも無かったときだけ
+    if staged is None:
+        if before is not None:
+            return False
+    elif staged not in [(mode, oid) for mode, _, oid in states]:
+        return False
+    file = s.root / path
+    if file.is_symlink() or file.is_dir():
+        return False
+    if not file.exists():
+        return before is None
+    data = file.read_bytes()
+    return any(_blob_id(data, len(oid)) == oid for _, _, oid in states)
 
 
 def _blob_id(data: bytes, length: int) -> str:
@@ -425,6 +451,8 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str) -> str:
         scratch.run_bytes("update-index", "--add", "--index-info", stdin="".join(entries).encode("utf-8"))
         tree = scratch.run_bytes("write-tree").decode().strip()
     new = s.git.run("commit-tree", tree, "-p", head, "-m", _COMMIT_MESSAGE.format(head=s.head)).strip()
+    # HEAD を進める前に記録する。中断した次の実行は、この記録があるときだけ索引と worktree をそろえ直す（`_resume_moved`）
+    plan_files.write_json(s.saved, {"record_head": s.head, "pending": {"from": head, "to": new}})
     s.git.run("update-ref", "-m", "承認した文書を反映する", "HEAD", new, head)
     # 利用者の索引とworktreeは、対象のパスだけを新しいコミットの中身にそろえる。ここで中断しても、次の実行の
     # `_resume_moved` が跡を見分けてそろえ直す
