@@ -12,7 +12,7 @@
 - conductor: スプリントを受け持ち、工程を順に流す AI
 - 提案の担当: `ndf refactor run` が起動し、改善の項目を提案させる AI
 - 相手役: `ndf cross-review run` が起動し、レビューをさせる AI
-- `gathered`: 範囲が「まだレビューしていない差分」（`unreviewed_diff`）のステップで、前回のレビューが見終えた位置のコミット。`invoke.py` の `unreviewed_range` が求め、レビューの `--base`（差分の起点）にする
+- `gathered`: 実装単位の PR をすべて集めた時点のスプリントブランチのコミット。`ndf progress gathered` が記録する。範囲が「まだレビューしていない差分」（`unreviewed_diff`）のステップでは、`unreviewed_range`（`progress/command.py`。`invoke.py` が呼ぶ）がこの記録を読み、レビューの `--base`（差分の起点）にする
 - #4634: 同じスプリントで、差分の起点の求め方を変える別の設計（[issue-4634-design.md](./issue-4634-design.md) ）
 
 別ファイルにしたのは、関数の数が多いためである。新設する関数が 8 つ、シグネチャを変える既存の関数が 3 つ（`launch_scripts.review_launch`・`launch_scripts.refactor_launch`・`crossreview/cli.py` の `_run_locked`）ある。
