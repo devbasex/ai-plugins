@@ -47,8 +47,8 @@
 
 ### Task 4: 設計の検査に境界の規則をつなぐ
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/design_check.py`（`boundary_layers`・`touched_of`・`pairs_of`・`check`）・`plugins/ndf/src/ndf/domains/records/cli.py`（設計の検査のサブコマンドの呼び出し）・`plugins/ndf/contracts/schemas/io/records.result.schema.json`・`plugins/ndf/contracts/worker/kinds.json`（`design-check-fix`）・`plugins/ndf/docs/contracts/commands.md`・`plugins/ndf/tests/domains/records/test_design_check.py`
-- **変更内容:** 詳細設計書の「設計の検査の入口」。分岐点と HEAD の設定を読み、設計文書の種類ごとに触るファイルを取り出して、Task 2 の照合と Task 3 の判定へ渡す。`design-check-fix` の worker が雛形からセクションを書けるようにする。生成する文書は生成し直す
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/design_check.py`（`boundary_layers`・`touched_of`・`pairs_of`・`check`）・`plugins/ndf/src/ndf/domains/records/cli.py`（設計の検査のサブコマンドの呼び出しと引数 `--require-detail`）・`plugins/ndf/contracts/templates/design-detail.json`（承認へ進む前の検査に `--require-detail` を付ける）・`plugins/ndf/contracts/schemas/io/records.result.schema.json`・`plugins/ndf/contracts/worker/kinds.json`（`design-check-fix`）・`plugins/ndf/docs/contracts/commands.md`・`plugins/ndf/tests/domains/records/test_design_check.py`
+- **変更内容:** 詳細設計書の「設計の検査の入口」。分岐点と HEAD の設定を読み、設計文書の種類ごとに触るファイルを取り出して、Task 2 の照合と Task 3 の判定へ渡す。`design-check-fix` の worker が雛形からセクションを書けるようにする。組の 2 つの文書は検査する文書と同じ作業場所から読む。`legacy-refactor` の詳細設計書の欠けは、設計書だけを書いた時点では警告にし、詳細設計のプランの検査（`--require-detail`）で止める。生成する文書は生成し直す
 - **満たす受け入れ条件:** 5357:3・5357:5・5357:6
 - **進め方:** 失敗するテスト（セクションの無い設計書が `stopped`（`check_failed`）になる・設定の無いリポジトリでは今と同じ）→ 通す最小の実装 → 整理
 
@@ -64,7 +64,7 @@
 - **対象ファイル:** `plugins/ndf/contracts/data/review-criteria.json`・`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`（`design_line`・`criteria_lines`・`reviewer_block`・`fixer_block`）・`plugins/ndf/src/ndf/domains/crossreview/reviewing.py`・`plugins/ndf/src/ndf/domains/crossreview/fixer.py`・`plugins/ndf/src/ndf/domains/crossreview/verify.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`
 - **変更内容:** 詳細設計書の「指摘の基準」（決定 5）。`every_section` が真の起動にだけ、基準 7・確かめる順の指示・境界の時点の注記を出す
 - **満たす受け入れ条件:** 5357:7・5357:8
-- **進め方:** 失敗するテスト（設計の PR の指示に基準 7 と確かめる順の文が基準の一覧より前に入る・注記が書かないものの行の後に 1 回だけ入る）→ 通す最小の実装 → 整理。Task 1 の条件 9 のテストが通り続けることも確かめる
+- **進め方:** 失敗するテスト（設計の PR の指示では、基準 7 が基準の一覧に番号の順で入り、確かめる順の文がその一覧の前に入る。注記は書かないものの行の後に 1 回だけ入る）→ 通す最小の実装 → 整理。Task 1 の条件 9 のテストが通り続けることも確かめる
 
 ### Task 7: 設計へ戻るかを判定する
 
@@ -78,7 +78,7 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/github_queue.py`（`pull_body`・`merged_files`）・`plugins/ndf/src/ndf/adapters/github_pulls.py`（`issue_marks`）・`plugins/ndf/src/ndf/progress/gate/answering.py`（`answered_holds_on`）・`plugins/ndf/tests/adapters/test_github.py`・`plugins/ndf/tests/progress/test_gate_answering.py`
 - **変更内容:** 詳細設計書の「再開の受け取り」のうち、外部の読み出しと承認の回答の部分（決定 7、設計書の表「外部の入力」）。`test_gate_answering.py` は設計の結果に無いが、`answering.py` の今のテストの置き場所なので、PR の番号と head で回答を選ぶ関数のテストをここへ足す
 - **満たす受け入れ条件:** 無し（受け取りの条件として使うのは Task 9）
-- **進め方:** 失敗するテスト（マージの前後・変えたファイル 100 件の境・番号に無い Issue の応答を作り物の値で組む。往復の回数を数える）→ 通す最小の実装 → 整理。通信はしない
+- **進め方:** 失敗するテスト（マージの前後・変えたファイル 100 件ちょうどと 101 件・番号に無い Issue の応答を作り物の値で組む。往復の回数を数え、100 件ちょうどで空の第 2 ページを読まないことを確かめる）→ 通す最小の実装 → 整理。通信はしない
 
 ### Task 9: 再開の受け取りの条件を確かめる
 
@@ -89,36 +89,36 @@
 
 ### Task 10: cross-review が設計へ戻る終わり方で止まる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/drive_design_return.py`（新設。`pending_stop`・`accept`・`check_boundary`・`at_a`・`at_b`・`withhold`・`outputs_of`・`hold_stop`）・`plugins/ndf/src/ndf/domains/crossreview/drive.py`（`_start`・`_drive_rounds`・`_round`・`_judged`・`_summary` へ呼び出しを足す、`Outcome` の欄）・`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`（`FINALS`・`_finish`）・`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py`
-- **変更内容:** 詳細設計書の「駆動と結果」（決定 6・7）。状態ファイルの読み書き、時点 A〜D の判定、受け取りの前にラウンドを始めないことを `drive_design_return` に置き、`drive.py` には呼び出しだけを足す（`drive.py` は 988 行で 1,000 行に近いため）
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/drive_design_return.py`（新設。`pending_stop`・`accept`・`check_boundary`・`at_a`・`at_b`・`catch_up`・`round_pool`・`withhold`・`outputs_of`・`hold_stop`）・`plugins/ndf/src/ndf/domains/crossreview/drive.py`（`_start`・`_drive_rounds`・`_round`・`_judged`・`_summary`・`_run_pool` へ呼び出しを足す、`Outcome` の欄）・`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`（`FINALS`・`_finish`）・`plugins/ndf/src/ndf/domains/crossreview/settings.py`（`DriveStopped` に `retry_after`）・`plugins/ndf/src/ndf/adapters/git.py`（`touched_paths`）・`plugins/ndf/tests/adapters/test_git.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py`
+- **変更内容:** 詳細設計書の「駆動と結果」（決定 6・7）。状態ファイルの読み書き、時点 A〜D の判定、受け取りの前にラウンドを始めず保留中の修正も取り込まない・送らないこと、中断したラウンドの確定（`catch_up`）、受け取り後のラウンドの区分（`round_pool`）を `drive_design_return` に置き、`drive.py` には呼び出しだけを足す（`drive.py` は 988 行で 1,000 行に近いため）
 - **満たす受け入れ条件:** 5357:10
 - **進め方:** 設計書の「テスト設計」の 10・I4・10・I4（確定）・10・I4（`boundary`）の行の壊し方を先に書く → 通す最小の実装 → 整理
 
 ### Task 11: 結果の欄と、停止の指摘の保留を足す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/cli_args.py`（`_run_parser`・`_hold_parser`・`_run_config`）・`plugins/ndf/src/ndf/domains/crossreview/cli.py`（`_emit_verdict`・`cmd_hold`）・`plugins/ndf/src/ndf/domains/crossreview/journal.py`（`FindingJournal.hold`）・`plugins/ndf/contracts/schemas/io/cross-review.result.schema.json`・`plugins/ndf/docs/contracts/commands.md`・`plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py`
-- **変更内容:** 詳細設計書の「駆動と結果」の引数と結果の欄、「保留と公開の範囲」の `hold` の部分（決定 7・8）。`--accept-design-return` を受け、`outputs.design_return` と `design_return_ref` を結果に載せる。`hold` が停止の指摘と停止の `key` も受けるようにする。生成する文書は生成し直す
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/cli_args.py`（`_run_parser`・`_hold_parser`・`_run_config`）・`plugins/ndf/src/ndf/domains/crossreview/cli.py`（`_emit_verdict`・`cmd_hold`・`_drive_or_stop`）・`plugins/ndf/src/ndf/domains/crossreview/journal.py`（`FindingJournal.hold`）・`plugins/ndf/contracts/schemas/io/cross-review.result.schema.json`・`plugins/ndf/docs/contracts/commands.md`・`plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py`
+- **変更内容:** 詳細設計書の「駆動と結果」の引数と結果の欄、「保留と公開の範囲」の `hold` の部分（決定 7・8）。`--accept-design-return` を受け、`outputs.design_return` と `design_return_ref` を結果に載せる。`DriveStopped.retry_after` を `_drive_or_stop` から結果の `cause.retry_after` へ載せ、`cross-review run` の入口から結果 JSON を検査する。`hold` が停止の指摘と停止の `key` も受けるようにする。生成する文書は生成し直す
 - **満たす受け入れ条件:** 5357:10
 - **進め方:** 失敗するテスト（`--stop-on-hold` の保留と同時に成り立つと `design_return` を返し保留の欄が残る・`hold` が `design_gap` でない指摘を人に問う区分へ移す）→ 通す最小の実装 → 整理
 
 ### Task 12: 公開の範囲と保留の選び方を出所の集合にする
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/report_decide.py`（`_finding_rows`）・`plugins/ndf/src/ndf/domains/crossreview/threads.py`（`opening`・`replying`・`closing`）・`plugins/ndf/src/ndf/domains/crossreview/leftover.py`（`candidates`）・`plugins/ndf/src/ndf/domains/records/mvv_decide.py`（`GAP_ORIGINS`・`release_gap_holds`・`design_gate_holds`）・`plugins/ndf/src/ndf/domains/records/mvv_gate.py`（`_judge_pull`）・`plugins/ndf/src/ndf/progress/gate/checks.py`（`check_design_gap_holds`）・`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json`・`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`・`plugins/ndf/tests/domains/records/test_mvv_gate_inputs.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/report_decide.py`（`public_row`・`_finding_rows`・`_open_item`）・`plugins/ndf/src/ndf/domains/crossreview/threads.py`（`opening`・`replying`・`closing`）・`plugins/ndf/src/ndf/domains/crossreview/leftover.py`（`candidates`）・`plugins/ndf/src/ndf/domains/records/mvv_decide.py`（`GAP_ORIGINS`・`release_gap_holds`・`design_gate_holds`）・`plugins/ndf/src/ndf/domains/records/mvv_gate.py`（`_judge_pull`）・`plugins/ndf/src/ndf/progress/gate/checks.py`（`check_design_gap_holds`）・`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json`・`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`・`plugins/ndf/tests/domains/records/test_mvv_gate_inputs.py`
 - **変更内容:** 詳細設計書の「保留と公開の範囲」のうち、公開を絞る部分と保留を選ぶ部分（決定 8）。設計の不足に由来する出所の集合を `mvv_decide` の 1 か所に置き、両方の承認ゲートがこの集合で選ぶ
 - **満たす受け入れ条件:** 5357:12
-- **進め方:** 設計書の「テスト設計」の 12・13・I5 と I5（承認の振り分け）の行の壊し方を先に書く（止まる前の最初のラウンドの公開から本文が載らない・保留の選び方を `design_gap` だけに戻すと落ちる）→ 通す最小の実装 → 整理
+- **進め方:** 設計書の「テスト設計」の 12・13・I5 と I5（承認の振り分け）の行の壊し方を先に書く（止まる前の最初のラウンドの公開から本文が載らない。`report_decide.comment` が返す全文を、末尾の埋め込み一覧も含めて確かめる・保留の選び方を `design_gap` だけに戻すと落ちる）→ 通す最小の実装 → 整理
 
 ### Task 13: ユニットの起動と工程の再開に停止を運ぶ
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/units_design_return.py`（新設。`unit_env`・`stop_ref`・`accept_args`）・`plugins/ndf/src/ndf/progress/units_invoke.py`（`_unit_file_and_env`）・`plugins/ndf/src/ndf/progress/units_flow.py`（`_unit_stop_of`・`stopped_stage`・`UnitsStopped`）・`plugins/ndf/src/ndf/progress/command.py`（`_add_stage_writes`）・`plugins/ndf/src/ndf/progress/carry.py`（`retry_failed`）・`plugins/ndf/contracts/workflow/context.schema.json`・`plugins/ndf/contracts/workflow/stages/implement.json`・`plugins/ndf/contracts/domains/env.json`・`plugins/ndf/tests/progress/test_units_invoke.py`
-- **変更内容:** 詳細設計書の「ユニットの起動と再開」（決定 7）。補ったユニットを含むすべてのユニットに経路の環境変数を渡し、停止を参照つきで工程の結果まで運び、再開の入力をそのユニットの PR の `key` だけに絞って渡す。`units_invoke.py`（990 行）と `command.py`（985 行）には呼び出しだけを足す
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/units_design_return.py`（新設。`unit_env`・`stop_ref`・`accept_args`）・`plugins/ndf/src/ndf/progress/units_invoke.py`（`_unit_file_and_env`）・`plugins/ndf/src/ndf/progress/units_flow.py`（`_unit_stop_of`・`stopped_stage`・`UnitsStopped`）・`plugins/ndf/src/ndf/progress/command.py`（`_add_stage_writes`）・`plugins/ndf/src/ndf/progress/carry.py`（`retry_failed`）・`plugins/ndf/src/ndf/progress/units_wait.py`（`UnitsReader.unit`・`request_resume`・`resume` の引数）・`plugins/ndf/src/ndf/progress/run.py`（`_cmd_resume`）・`plugins/ndf/tests/progress/test_wait_units.py`・`plugins/ndf/contracts/workflow/context.schema.json`・`plugins/ndf/contracts/workflow/stages/implement.json`・`plugins/ndf/contracts/domains/env.json`・`plugins/ndf/tests/progress/test_units_invoke.py`
+- **変更内容:** 詳細設計書の「ユニットの起動と再開」（決定 7）。補ったユニットを含むすべてのユニットに経路の環境変数を渡し、再開の入力をそのユニットの PR の `key` だけに絞って渡す。停止の参照は、ユニットが止まった時点で `ndf progress wait` の項目に載せ、`ndf progress resume --accept-design-return` で工程を止めずにそのユニットだけを再開できるようにする。独立ユニットを流し続けながら設計の PR を始めるためである。工程が止まった後のために、工程の結果（`stopped_stage`）にも参照を載せる。`units_invoke.py`（990 行）と `command.py`（985 行）には呼び出しだけを足す
 - **満たす受け入れ条件:** 5357:10
 - **進め方:** 設計書の「テスト設計」の 10（プランの入口）の行の壊し方を先に書く。子のプロセスは起動せず、今のテストと同じ差し替えで確かめる → 通す最小の実装 → 整理
 
 ### Task 14: 手順書と用語集をそろえる
 
 - **対象ファイル:** `plugins/ndf/skills/cross-review/SKILL.md`・`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`・`plugins/ndf/skills/development-workflow/references/parallel.md`・`plugins/ndf/skills/development-workflow/references/agent-layers.md`・`plugins/ndf/skills/implementation-plan/references/pre-refactoring.md`・`plugins/ndf/skills/implementation-plan/SKILL.md`・`docs/glossary/glossary.json`・`docs/glossary.md`・`docs/glossary/ndf-design.md`・`docs/glossary/ndf-cross-review.md`
-- **変更内容:** 詳細設計書の「手順書・契約・用語集」の手順書と用語集の行（決定 7・8・9）。`design_return` を受けたときの conductor とオーガナイザーの流れ（待つユニットと続けるユニット・`hold`・再開の順と `retry --accept-design-return`・起票の前の一覧の読み方）、直すバージョンの振り分け、プレリファクタリングの「同じ処理を書く層の数」、設計書の「用語」の 4 語を書く
+- **変更内容:** 詳細設計書の「手順書・契約・用語集」の手順書と用語集の行（決定 7・8・9）。`design_return` を受けたときの conductor とオーガナイザーの流れ（待つユニットと続けるユニット・`hold`・再開の順と `resume --accept-design-return`・`retry --accept-design-return`・`no-change` を選べるとき・起票の前の一覧の読み方）、直すバージョンの振り分け、プレリファクタリングの「同じ処理を書く層の数」、設計書の「用語」の 4 語を書く
 - **満たす受け入れ条件:** 5357:11・5357:14
 - **進め方:** 手順書の変更でテストは置かない。条件 11 は承認ゲートの種類の表（`progress/model.py`）を変えないことで守り、今の承認ゲートのテストが通ることを確かめる。用語集は `ndf check` で確かめる
 

@@ -61,7 +61,8 @@
         "plugins/ndf/contracts/schemas/io/records.result.schema.json",
         "plugins/ndf/contracts/worker/kinds.json",
         "plugins/ndf/docs/contracts/commands.md",
-        "plugins/ndf/tests/domains/records/test_design_check.py"
+        "plugins/ndf/tests/domains/records/test_design_check.py",
+        "plugins/ndf/contracts/templates/design-detail.json"
       ],
       "lines": 350,
       "criteria": [
@@ -168,7 +169,10 @@
         "plugins/ndf/src/ndf/domains/crossreview/drive.py",
         "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py",
-        "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py"
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py",
+        "plugins/ndf/src/ndf/domains/crossreview/settings.py",
+        "plugins/ndf/src/ndf/adapters/git.py",
+        "plugins/ndf/tests/adapters/test_git.py"
       ],
       "lines": 600,
       "criteria": [
@@ -233,7 +237,10 @@
         "plugins/ndf/contracts/workflow/context.schema.json",
         "plugins/ndf/contracts/workflow/stages/implement.json",
         "plugins/ndf/contracts/domains/env.json",
-        "plugins/ndf/tests/progress/test_units_invoke.py"
+        "plugins/ndf/tests/progress/test_units_invoke.py",
+        "plugins/ndf/src/ndf/progress/units_wait.py",
+        "plugins/ndf/src/ndf/progress/run.py",
+        "plugins/ndf/tests/progress/test_wait_units.py"
       ],
       "lines": 400,
       "criteria": [

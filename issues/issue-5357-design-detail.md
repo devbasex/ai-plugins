@@ -29,32 +29,36 @@ plugins/ndf/src/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/contracts/data/trust-boundary.json` | 新設 | セクションと表の形の正本 | — | データ | — |
-| `plugins/ndf/src/ndf/domains/records/design_boundary_rules.py` | 新設 | 欠けを指摘し、雛形を組む | `design_check_rules`・`adapters/markdown` | `design_boundary_rules` | `shape_of`・`has_section`・`covered_kinds`・`findings`・`skeleton`（新設） |
+| `plugins/ndf/src/ndf/domains/records/design_boundary_rules.py` | 新設 | 欠けを指摘し、雛形を組む | `design_check_rules`・`adapters/markdown` | `design_boundary_rules` | `shape_of`・`has_section`・`kind_findings`・`covered_kinds`・`findings`・`skeleton`（新設） |
 | `plugins/ndf/src/ndf/domains/records/design_check_rules.py` | 変更 | 見出しの範囲とセルの正規化を公開する | — | `design_check_rules` | `section_ranges`・`normal_cell`（改名） |
 | `plugins/ndf/src/ndf/domains/records/boundary_match.py` | 新設 | パスが当たる種類を返す | `pathspec` | `boundary_match` | `layer_of`・`match`（新設） |
 | `plugins/ndf/src/ndf/core/design_results.py` | 変更 | 「実装する」行の触るファイルを公開する | `inputs_decide` | `design_results` | `implementing_files`・`compared_path`（新設） |
 | `plugins/ndf/src/ndf/domains/records/design_check.py` | 変更 | 設定と文書の組を読み、規則を当てる | `boundary_match`・`design_boundary_rules`・`design_results` | `design_check` | `boundary_layers`・`touched_of`・`pairs_of`（新設）・`check`（変更） |
-| `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | 検査に境界の入力を渡す | `design_check` | `cli` | 設計の検査のサブコマンド（呼び出しだけ） |
+| `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | 検査に境界の入力を渡す | `design_check` | `cli` | 設計の検査のサブコマンド（呼び出しと引数 `--require-detail`） |
+| `plugins/ndf/contracts/templates/design-detail.json` | 変更 | 承認へ進む前の検査で詳細設計書の欠けを止める | — | プランの雛形 | 設計の検査の手順に `--require-detail` を付ける |
 | `plugins/ndf/contracts/schemas/ndf-settings/design-settings.schema.json` | 新設 | `.ndf/design.json` の形 | — | スキーマ | — |
 | `plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/entrypoints.json` | 変更 | 設定の行 `design-settings` を登録する | — | 表 | — |
 | `plugins/ndf/contracts/data/review-criteria.json` | 変更 | 設計の PR だけの項目を持つ | — | データ | — |
 | `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 設計の PR の指示を足す | — | `criteria_decide` | `design_line`（新設）・`criteria_lines`・`reviewer_block`・`fixer_block`（変更） |
 | `plugins/ndf/src/ndf/domains/crossreview/reviewing.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/verify.py` | 変更 | `every_section` を指示の組み立てへ渡す | `criteria_decide` | 各モジュール | 呼び出しだけ |
 | `plugins/ndf/src/ndf/domains/crossreview/design_return_decide.py` | 新設 | 数える・止める・安全か・覆われているかを判定する | `criteria_decide` | `design_return_decide` | `StopFinding`・`PathHit`・`safety_of`・`reason_of`・`counted_record`・`judge`・`uncovered`・`boundary_key`（新設） |
-| `plugins/ndf/src/ndf/domains/crossreview/drive_design_return.py` | 新設 | 状態を読み書きし、時点 A〜D と受け取りと停止の保留を行う | `design_return_decide`・`design_return_accept`・`design_check`・`fix_brief` | `drive_design_return` | `pending_stop`・`accept`・`check_boundary`・`at_a`・`at_b`・`withhold`・`outputs_of`・`hold_stop`（新設） |
-| `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | 時点ごとに `drive_design_return` を呼ぶ | `drive_design_return` | `drive` | `_start`・`_drive_rounds`・`_round`・`_judged`・`_summary`（呼び出しを足す）・`Outcome`（欄） |
+| `plugins/ndf/src/ndf/domains/crossreview/drive_design_return.py` | 新設 | 状態を読み書きし、時点 A〜D と受け取りと停止の保留を行う | `design_return_decide`・`design_return_accept`・`design_check`・`fix_brief` | `drive_design_return` | `pending_stop`・`accept`・`check_boundary`・`at_a`・`at_b`・`catch_up`・`round_pool`・`withhold`・`outputs_of`・`hold_stop`（新設） |
+| `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | 時点ごとに `drive_design_return` を呼ぶ | `drive_design_return` | `drive` | `_start`（受け取りと停止の確かめを `_ingest_pending`・`_resend` の前へ）・`_drive_rounds`・`_round`・`_judged`・`_summary`・`_run_pool`（呼び出しを足す）・`Outcome`（欄） |
 | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 終わり方 `design_return` を足す | — | `finish_decide` | `FINALS`・`_finish` |
-| `plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | 引数と結果の欄を足す | `design_return_accept`・`drive_design_return` | `cli_args`・`cli` | `_run_parser`・`_hold_parser`・`_run_config`・`_emit_verdict`・`cmd_hold` |
+| `plugins/ndf/src/ndf/domains/crossreview/settings.py` | 変更 | 停止の例外が待ち秒を運ぶ | — | `DriveStopped` | `__init__`（`retry_after` を足す） |
+| `plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | 引数と結果の欄を足し、停止の待ち秒を結果へ載せる | `design_return_accept`・`drive_design_return` | `cli_args`・`cli` | `_run_parser`・`_hold_parser`・`_run_config`・`_emit_verdict`・`cmd_hold`・`_drive_or_stop` |
+| `plugins/ndf/src/ndf/adapters/git.py` | 変更 | 改名の前後の両方のパスを返す | — | `Git` | `touched_paths`（新設） |
 | `plugins/ndf/contracts/causes/design_return.json`、`plugins/ndf/contracts/limits/cross-review.design-return-rounds.json` | 新設 | 停止理由と上限 2 | — | 表 | — |
 | `plugins/ndf/src/ndf/domains/crossreview/design_return_accept.py` | 新設 | 受け取りの値を読み、条件を確かめる | `design_return_decide`・`github_queue` | `design_return_accept` | `Action`・`AcceptPort`・`Refused`・`parse`・`verify`（新設） |
 | `plugins/ndf/src/ndf/adapters/github_queue.py` | 変更 | PR 本体と、マージ済みの PR の変えたファイルを読む | `github` | `github_queue` | `pull_body`・`merged_files`（新設） |
 | `plugins/ndf/src/ndf/adapters/github_pulls.py` | 変更 | 番号の Issue のラベルと本文を読む | `github` | `github_pulls` | `issue_marks`（新設） |
 | `plugins/ndf/src/ndf/progress/gate/answering.py` | 変更 | PR と head への承認が含む保留を返す | — | `answering` | `answered_holds_on`（新設） |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | 変更 | `hold` が停止の指摘も受ける | `mvv_decide` | `FindingJournal` | `hold`（変更） |
-| `plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/threads.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py` | 変更 | 公開を絞る行の本文を外へ出さない | — | 各モジュール | `_finding_rows`・`opening`・`replying`・`closing`・`candidates` |
+| `plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/threads.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py` | 変更 | 公開を絞る行の本文を外へ出さない | — | 各モジュール | `public_row`（新設）・`_finding_rows`・`_open_item`・`opening`・`replying`・`closing`・`candidates` |
 | `plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/src/ndf/domains/records/mvv_gate.py`、`plugins/ndf/src/ndf/progress/gate/checks.py`、`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json` | 変更 | 出所の集合で保留を選ぶ | `mvv_decide` | 各モジュール | `GAP_ORIGINS`（新設）・`release_gap_holds`・`design_gate_holds`・`check_design_gap_holds`・`_judge_pull` |
 | `plugins/ndf/src/ndf/progress/units_design_return.py` | 新設 | ユニットの経路の値を作る | `design_return_accept` | `units_design_return` | `unit_env`・`stop_ref`・`accept_args`（新設） |
 | `plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_flow.py` | 変更 | 環境変数・引数・停止の参照を運ぶ | `units_design_return` | `units_invoke`・`units_flow` | `_unit_file_and_env`・`_unit_stop_of`・`stopped_stage`・`UnitsStopped`（欄） |
+| `plugins/ndf/src/ndf/progress/units_wait.py`、`plugins/ndf/src/ndf/progress/run.py` | 変更 | 工程が動いている間に、止まったユニットの停止の参照を見せ、受け取りの値つきで再開を頼めるようにする | `units_design_return` | `units_wait`・`run` | `UnitsReader.unit` の項目・`request_resume`・`resume` の引数・`_cmd_resume` |
 | `plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/carry.py` | 変更 | `retry` で受け取りの値を文脈へ書く | `design_return_accept` | `command`・`carry` | `_add_stage_writes`・`retry_failed` |
 | `plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/stages/implement.json`、`plugins/ndf/contracts/domains/env.json` | 変更 | 文脈のキー・工程の入力・環境変数を登録する | — | 表 | — |
 
@@ -72,13 +76,15 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- |
 | `shape_of` | `domains/records/design_boundary_rules.py` | 新設 | `shape_of(data: Mapping[str, Any]) -> Shape` | 正本の JSON を型にする |
 | `has_section` | 同上 | 新設 | `has_section(text: str, shape: Shape) -> bool` | セクションの見出しがあるか |
-| `covered_kinds` | 同上 | 新設 | `covered_kinds(text: str, shape: Shape) -> frozenset[str]` | 欠けの指摘が 1 件も無い表か、理由のある `該当なし` を持つ種類 |
-| `findings` | 同上 | 新設 | `findings(text: str, path: str, required: frozenset[str], shape: Shape) -> list[BoundaryFinding]` | `boundary_missing`・`boundary_blank` の指摘 |
+| `kind_findings` | 同上 | 新設 | `kind_findings(text: str, path: str, kind: str, shape: Shape) -> list[BoundaryFinding]` | 1 つの種類の欠けの指摘。表か `該当なし` の欄と、`external_input` ではテスト設計の行も見る |
+| `covered_kinds` | 同上 | 新設 | `covered_kinds(text: str, shape: Shape) -> frozenset[str]` | `kind_findings` が 0 件の種類 |
+| `findings` | 同上 | 新設 | `findings(text: str, path: str, required: frozenset[str], shape: Shape) -> list[BoundaryFinding]` | 求める種類ごとの `kind_findings` の和 |
 | `skeleton` | 同上 | 新設 | `skeleton(kinds: frozenset[str], shape: Shape) -> str` | 貼れる形の雛形 |
 | `section_ranges`・`normal_cell` | `domains/records/design_check_rules.py` | 変更 | 今の `_ranges`・`_normal` のまま公開名にする | 2 つの規則のモジュールで同じ読み方を使う |
 
 - `findings` の `required` は、パスで当たった種類である。本文にセクションがあれば、`required` に無い種類も含めて 2 つの種類すべてに表か `該当なし` を求める。この切り替えは呼び出し側でなくこの関数が行う（I6）。
 - `BoundaryFinding` は `rule`・`path`・`line`・`text` を持つ。`boundary_missing` の `text` の後ろに `skeleton` を添える。
+- 種類ごとの判定は `kind_findings` の 1 か所だけに書き、`findings` と `covered_kinds` はどちらもこれを呼ぶ。表「外部の入力」が埋まっていても、テスト設計の行が無いか値が規則に合わなければ、`external_input` は覆われていない。設計の検査と止める条件 `boundary` が、同じ文書で同じ欠けを見つけるためである。
 
 ### 内部のデータと定数
 
@@ -115,7 +121,7 @@ plugins/ndf/src/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `shape_of` | `contracts.load_json` | `grep -rn "load_json" src/ndf/domains` | 読み込みは使う。型への変換は無い |
-| `has_section`・`covered_kinds`・`findings` | `adapters/markdown`（`atx_headings`・`gfm_tables`・`code_lines`）、`design_check_rules`（`_ranges`・`_normal`・`blank`） | `design_check_rules.py` を読んだ | 使う。`blank` は `—` も空とするので、`dash_allowed` の列だけ別に見る |
+| `has_section`・`kind_findings`・`covered_kinds`・`findings` | `adapters/markdown`（`atx_headings`・`gfm_tables`・`code_lines`）、`design_check_rules`（`_ranges`・`_normal`・`blank`） | `design_check_rules.py` を読んだ | 使う。`blank` は `—` も空とするので、`dash_allowed` の列だけ別に見る |
 | `skeleton` | 雛形を組む部品 | `grep -rn "def skeleton\|def template_of" src/ndf` | 無いので作る |
 
 ### 単体テストの観点
@@ -124,7 +130,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- |
 | `shape_of` | 配る正本が読める | — | キーが欠けると例外 |
 | `has_section` | 見出しがある | コードブロックの中の見出しは数えない | — |
-| `covered_kinds` | 埋まった表と `該当なし` の種類を返す | 欠けのある行が 1 つでもあれば含めない | セクションが無ければ空 |
+| `kind_findings`・`covered_kinds` | 埋まった表と `該当なし` の種類を返す | 欠けのある行が 1 つでもあれば含めない。表「外部の入力」が埋まり、テスト設計の行が無いか値が規則に合わない文書では、`external_input` を含めず、同じ文書の `findings` も同じ欠けを返す | セクションが無ければ空 |
 | `findings` | 雛形を埋めた本文で 0 件 | 行が 0・`該当なし:` の理由が空・埋まった行と欠けた行の混在 | 列の欠け |
 | `skeleton` | 組んだ雛形を埋めると `findings` が 0 件 | 種類が 1 つ | — |
 
@@ -186,9 +192,10 @@ plugins/ndf/src/ndf/
 | `touched_of` | 同上 | 新設 | `touched_of(doc: DesignDoc) -> ImplementedFiles` | 組の種類ごとの取り出し元から触るファイルを返す |
 | `check` | 同上 | 変更 | `check(targets: Sequence[Target], boundary: Optional[BoundaryInput] = None) -> dict[str, Any]` | 今の規則に、設計文書の組ごとの境界の規則を足す |
 
-- `BoundaryInput` は `layers`・`docs`・`shape` を持つ。`records/cli` が組んで渡す。
-- `read` は、`--base` では HEAD の blob を、ファイル指定では作業場所を読む。
-- 起点の層は分岐点（`merge_base`）と `HEAD` の 2 つで、blob は `g.blobs` の 1 回でまとめて読む。
+- `BoundaryInput` は `layers`・`docs`・`shape`・`require_detail` を持つ。`records/cli` が組んで渡す。
+- 組の 2 つの文書は、同じスナップショットから読む。検査する文書の `Target.text` は、`--base` でもファイル指定でも作業場所（未コミットと未追跡を含む）から読まれる。そのため `read` も作業場所を読み、組の相方を HEAD から読まない。設計のプランは、worker が書いた作業場所で検査を打ち、通った後に push する。検査の入力と push の前の作業場所が同じものになる。
+- 起点の層は分岐点（`merge_base`）と `HEAD` の 2 つで、blob は `g.blobs` の 1 回でまとめて読む。層は設定の履歴を読むためのもので、文書の読み先とは別である。
+- `require_detail` は、設計書だけを書いた時点と、詳細設計書がそろって承認へ進む時点を分ける。設計のプラン（`contracts/templates/design.json`）は詳細設計を書く前に検査を打つので、偽で呼ぶ。詳細設計のプラン（`contracts/templates/design-detail.json`）の検査は承認ゲートの前に必ず通るので、新しい引数 `--require-detail` を付けて真で呼ぶ。偽のとき、`legacy-refactor` の形で詳細設計書が無いことは止めず、`warnings` に「詳細設計書がそろった時点で触るファイルを確かめる」と書く。真のときは `boundary_unknown` で止める。詳細設計書が読めない・モジュールマップが読めないときは、どちらでも `boundary_unknown` にする。
 
 ### 分岐の条件と結果
 
@@ -196,7 +203,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- |
 | `touched_of` | 「設計の結果」があり、詳細設計書が無い | 表の触るファイル |
 | `touched_of` | 両方ある | 表とモジュールマップの和 |
-| `touched_of` | 「設計の結果」が無く「現状の構造」「変更後の構造」がある（`legacy-refactor` の形。モードは読まない） | モジュールマップのパス。詳細設計書が無いか読めなければ `unreadable` |
+| `touched_of` | 「設計の結果」が無く「現状の構造」「変更後の構造」がある（`legacy-refactor` の形。モードは読まない） | モジュールマップのパス。詳細設計書が読めなければ `unreadable`。詳細設計書が無ければ、`require_detail` が真なら `unreadable`、偽なら `pending_detail`（触るファイルを照らさず、`warnings` に出す） |
 | `check` | どの層にもパターンが無い | 触るファイルを読まず、セクションを書いた設計書だけを見る。`warnings` に「パスでは当てていない」 |
 | `check` | パターンがあり `unreadable` が空でない | `boundary_unknown` |
 | `check` | 設計文書の名前でないファイル | 今の `unnamed_redline` だけ |
@@ -224,8 +231,8 @@ plugins/ndf/src/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `boundary_layers` | 2 つの時点の層を返す | 片方の時点に無い | 壊れた JSON で `config_broken` |
-| `pairs_of` | 設計書と詳細設計書が 1 組 | 詳細設計書だけが変わった | 設計書が無い |
-| `touched_of` | 分岐の表の 3 行 | `legacy-refactor` の形 | モジュールマップが読めない |
+| `pairs_of` | 設計書と詳細設計書が 1 組 | 詳細設計書だけが変わった。作業場所で直した未コミットの設計書を、相方としてその内容のまま読む | 設計書が無い |
+| `touched_of` | 分岐の表の 3 行 | `legacy-refactor` の形で詳細設計書が無いとき、`require_detail` が偽なら止めず、真なら `boundary_unknown` | モジュールマップが読めない |
 | `check` | 設定なしで今と同じ結果 | ファイル指定の別名のファイル | `boundary_unknown` |
 
 ## 指摘の基準
@@ -274,9 +281,9 @@ plugins/ndf/src/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `safety_of` | `domains/crossreview/design_return_decide.py` | 新設 | `safety_of(protect: Collection[str], mvv: Collection[str], redlines: AbstractSet[str]) -> bool` | 保護の種類か実在する C・P の番号があるか |
-| `reason_of` | 同上 | 新設 | `reason_of(row: Mapping[str, Any], origin: Optional[str], redlines: AbstractSet[str]) -> Optional[str]` | `design_gap`・`design_gap_exception`・`redline`・`protect`・数えない（`None`） |
-| `counted_record` | 同上 | 新設 | `counted_record(round_no: int, rows: Sequence[Mapping[str, Any]], origins: Mapping[str, str], redlines: AbstractSet[str]) -> dict[str, Any]` | そのラウンドで新しく出た数える指摘の id と理由 |
+| `safety_of` | `domains/crossreview/design_return_decide.py` | 新設 | `safety_of(protect: Collection[str], mvv: Optional[str], redlines: AbstractSet[str]) -> bool` | 保護の種類があるか、`mvv` の値全体が `redlines` にあるか |
+| `reason_of` | 同上 | 新設 | `reason_of(row: Mapping[str, Any], redlines: AbstractSet[str]) -> Optional[str]` | `design_gap`・`design_gap_exception`・`redline`・`protect`・数えない（`None`） |
+| `counted_record` | 同上 | 新設 | `counted_record(round_no: int, rows: Sequence[Mapping[str, Any]], redlines: AbstractSet[str]) -> dict[str, Any]` | そのラウンドで新しく出た数える指摘の id と理由 |
 | `judge` | 同上 | 新設 | `judge(counted: Sequence[Mapping[str, Any]], limit: int, accepted_through: int) -> Optional[Judgement]` | 数えた記録の並びから、止める条件と数えたラウンド |
 | `uncovered` | 同上 | 新設 | `uncovered(hits: Mapping[str, AbstractSet[str]], listed: Optional[AbstractSet[str]], covered: AbstractSet[str]) -> tuple[PathHit, ...]` | 覆われていないパス・種類・理由・`safety` |
 | `boundary_key` | 同上 | 新設 | `boundary_key(repo: str, pr: int, head: str, hits: Sequence[PathHit]) -> str` | 停止の `key`（並べ替えた組と HEAD のハッシュの先頭 12 文字） |
@@ -284,7 +291,8 @@ plugins/ndf/src/ndf/
 - `counted_record`・`judge`
   - 事前条件: `rows` は判定役の確認を終えたジャーナルの行。「新しく出た」は行の `round` が `round_no` と一致すること（持ち越しは前の番号を持つ）。
   - 事後条件: 同じ入力には同じ結果。`judge` は状態を持たず、保護だけで達した回数は並びを頭から読み直して数える。
-- `origins` は、MVV の記録の行の出所と、#5304 の取り込みが指摘の行へ書く `origin` を合わせて呼び出し側が作る。同じ事実の 2 つの書き先で、時点 B で記録の行がまだ書かれていなくても、設計書の決定 6 の (2) を数え落とさないためである。
+- 設計書の決定 6 の (2)（人に問う区分へ移した設計の不足）は、指摘ジャーナルの行の `origin` だけで見分ける。#5304 の取り込みは、修正担当の結果を読んだときに行へ `origin` を書き、MVV の記録の行はその同じ取り込みから作られる。正本はジャーナルの行で、MVV の記録は読まない。2 つの記録を突き合わせると、食い違ったときにどちらで数えるかが実装によって変わるためである。`origin` を持たない行（#5304 より前に書かれた行）は、出所が無いものとして読み、(2) に数えない。#5304 が先にマージされるので、この変更が数えるラウンドの行はすべて `origin` を持つ。
+- `mvv` は指摘の行の値そのもので、`C7` のような 1 つの文字列か `None` である。`safety_of` は値全体が `redlines` にあるかを見る。文字列を集合として走査すると `C`・`7` の文字に分かれ、実在する番号を見落とすためである。`findings[]` の `mvv` の配列は、真のときだけこの値 1 つを入れて作る。
 - `StopFinding` は設計書の `findings[]` の欄を持つ型である。`resolved` は、終わり方が直した・判定役が下げていない・理由が `protect` の 3 つがすべて成り立つときに真にする。
 
 ### 分岐の条件と結果
@@ -293,7 +301,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- |
 | `reason_of` | 判定役が退けた（`criteria_decide.is_lowered`） | `None` |
 | `reason_of` | 区分 `defer` が `design_gap` | `design_gap`（重要度を問わない） |
-| `reason_of` | 出所が `design_gap` | `design_gap_exception`（同上） |
+| `reason_of` | 行の `origin` が `design_gap` | `design_gap_exception`（同上） |
 | `reason_of` | 実在する C・P の番号がある | `redline`（同上） |
 | `reason_of` | 保護の種類だけで critical・major | `protect` |
 | `judge` | `accepted_through` 以下の番号 | 読まない |
@@ -335,8 +343,8 @@ plugins/ndf/src/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `safety_of` | 5 つの種類と実在の番号で真 | `Value 5`・表に無い番号で偽 | 欄が空 |
-| `reason_of` | 分岐の表の行ごと | 退けた指摘・保護だけの minor | 欄の無い行 |
+| `safety_of` | 5 つの種類と実在の番号で真。保護の種類が無く `mvv` が文字列 `C7` の、ジャーナルの実際の形の行で真 | `Value 5`・表に無い番号で偽 | 欄が空 |
+| `reason_of` | 分岐の表の行ごと | 退けた指摘・保護だけの minor | 欄の無い行・`origin` の無い行 |
 | `counted_record` | 新しい指摘だけを持つ | 持ち越しだけなら空 | — |
 | `judge` | 3 つの止める条件 | 保護だけの 1 回目・間の空の記録・受け取り済みの番号 | — |
 | `uncovered` | 3 つの理由 | `trust` だけ `safety` が真 | `listed` が `None` |
@@ -355,36 +363,63 @@ plugins/ndf/src/ndf/
 | `accept` | `domains/crossreview/drive_design_return.py` | 新設 | `accept(run: _Run, given: Mapping[str, Action], port: AcceptPort) -> None` | 受け取りの値を確かめ、すべて通れば状態へ 1 回で書く |
 | `pending_stop` | 同上 | 新設 | `pending_stop(run: _Run) -> Optional[Mapping[str, Any]]` | 受け取っていない停止 |
 | `check_boundary` | 同上 | 新設 | `check_boundary(run: _Run, head: str) -> Optional[Mapping[str, Any]]` | 時点 C・D の検査。当たれば停止を記録して返す |
-| `at_a` | 同上 | 新設 | `at_a(run: _Run, round_no: int) -> Optional[Mapping[str, Any]]` | 仮に判定し、`redline`・`second` なら数えた記録と停止を書く |
+| `at_a` | 同上 | 新設 | `at_a(run: _Run, round_no: int) -> Optional[Mapping[str, Any]]` | 仮に判定し、`design_gap`・`redline` に当たれば数えた記録と停止を書く |
 | `at_b` | 同上 | 新設 | `at_b(run: _Run, round_no: int) -> Optional[Mapping[str, Any]]` | 数えた記録を番号ごとに 1 回だけ書いて判定する |
+| `catch_up` | 同上 | 新設 | `catch_up(run: _Run) -> Optional[Mapping[str, Any]]` | 修正の記録を持つのに `counted_rounds` に無いラウンドを `at_b` で確定する |
+| `round_pool` | 同上 | 新設 | `round_pool(run: _Run, given: str) -> str` | 受け取り済みの停止の数から、再開後のラウンドを数える区分を返す |
 | `withhold` | 同上 | 新設 | `withhold(run: _Run) -> None` | 保護の種類か実在の番号を持つ行に `withheld` を書く |
 | `outputs_of` | 同上 | 新設 | `outputs_of(run: _Run, stop: Mapping[str, Any]) -> tuple[dict[str, Any], Path]` | `outputs.design_return` と結果ファイル |
 | `hold_stop` | 同上 | 新設 | `hold_stop(data: dict, key: str, reason: str, by: str) -> Mapping[str, Any]` | `boundary` の停止を保留の対象にする |
 | `_finish` | `domains/crossreview/finish_decide.py` | 変更 | シグネチャは同じ | `final` が `design_return` なら `stopped`（`design_return`）を、予備延長枠・保留の判定より前に返す |
 
-- ユニットの経路は `NDF_REVIEW_UNIT` があり、課題の番号が決まるときである。`cli._run_config` が `RunConfig` の欄 `review_unit`（課題の番号の組。空ならユニットでない）にする。ユニットでなければ、`accept` 以外の関数は何もしない。
+- ユニットの経路は `NDF_REVIEW_UNIT` があり、課題の番号が決まるときである。`cli._run_config` が `RunConfig` の欄 `review_unit`（課題の番号の組。空ならユニットでない）にする。環境変数が決めるのは、新しい停止を判定するかだけである。ユニットでなければ `check_boundary`・`at_a`・`at_b`・`catch_up`・`withhold` は何もしない。一方、`pending_stop` と `accept` は環境変数によらず、状態ファイルに記録された停止を読む。停止の記録は PR ごとの状態ファイルにあるので、環境変数の無い `cross-review run`（手で打った再開など）でも、受け取っていない停止があればラウンドを始めずに同じ停止を返す。停止の記録には課題の番号（`issue`）も書き、`accept` は環境変数が無くてもこの番号で設計書を選ぶ。
 - `accept`
   - 事後条件: 失敗したら `accepted` を変えない。同じ `key` と処置が記録にあれば `port` を呼ばない。
   - 副作用: GitHub の読み出し、`git fetch`、状態ファイル。
 - `check_boundary`
   - 副作用: git の読み出し、状態ファイル。
-  - 読むもの: 差分のファイルは比較元との `changed_files`、層は `design_check.boundary_layers(分岐点, head)` である。承認済みの設計書は #5304 の `find_docs` が返す blob だけを読む。
+  - 読むもの: 差分のファイルは比較元と `head` の `git.Git.touched_paths` で、改名と複製では元と先の両方のパスを返す。`git diff --name-only` は改名の先だけを返し、利用先の `diff.renames` の設定で結果も変わる。そのため `--name-status -z --find-renames` を明示して打つ（コミット `05e29cdfe` の改名で、`--name-only` が先だけを、`--name-status --find-renames` が両方を返すことを確かめた）。層は `design_check.boundary_layers(分岐点, head)` である。承認済みの設計書は、#5304 の `find_docs` が返す blob から、下の「承認済みの設計書の選び方」で 1 組を選んで読む。
+  - 読み直しを減らす: 照合の結果は、比較元と `head` の組をキーにして実行の中に 1 つだけ持つ。同じ組なら設定・差分・設計書を読み直さない。層を先に読み、どの層にもパターンが無ければ差分を読まない。
+  - 承認済みの設計書の選び方: `find_docs` は同じ課題の設計書（`-design.md`）と詳細設計書（`-design-detail.md`）を別々の blob で返す。blob の件数では判定しない。停止の記録と同じ課題の番号で設計書を 1 つ選び、同じ番号の詳細設計書があれば組にする。組を `design_check.touched_of` と `covered_kinds` に渡す。`design_unavailable` になるのは、その番号の設計書が無い・`DOC_CHANGED_BY_PR` で除かれた・読めないとき、`legacy-refactor` の形で詳細設計書が無い・読めないとき、課題の番号が決まらず候補の組が 2 つ以上あるときである。
 - `outputs_of`
-  - 事後条件: 指摘の本文は `run_log.redact` を通す。結果ファイルは状態の保存先の `design-return-pr<番号>.json` で、`core/worker_paths.write_file(private=True)`（0600）で書く。`outputs.py`（`--reviewed-out` の出力先の持ち主の確かめ）は使わない。
+  - 事後条件: 指摘の本文は `run_log.redact` を通す。結果ファイルは状態の保存先の `design-return-pr<番号>.json` で、`contracts/worker_paths.write_file(owner_only=True)` で書く。`private=True` はほかの利用者の書き込み権限を外すだけで、置き換える既存のファイルから読み取り権限を引き継ぐので使わない。`owner_only=True` は、置き換えるときも既存の権限をコピーせず 0600 にする。`outputs.py`（`--reviewed-out` の出力先の持ち主の確かめ）は使わない。
+- `at_a`
+  - 時点 A では、修正担当の結果が無いので、このラウンドの (3) と、前のラウンドまでに確定した記録を入力にする。止めるのは `design_gap` と `redline` に当たったときである。前のラウンドに確定した (1)・(2) があり、このラウンドに新しい (3) があれば、上限の 2 ラウンドに達して `design_gap` に当たるので止める。
+  - `second`（保護の種類だけで 2 回目に達した）は時点 A では止めない。修正担当を起動し、承認済みの設計の範囲で直す機会を残すためである。`second` は時点 B で判定する。
+- `at_b`・`catch_up`
+  - `at_b` は、修正担当の結果を取り込んだ後に呼ぶ。修正担当を起動せずにラウンドを終える分岐（振動で終わる・`PreFix.STOP` で上限として終わる）でも、`_judged` が終わり方を返す前に呼ぶ。この分岐では修正担当の結果が無いので、(3) と前のラウンドまでの記録だけで確定する。止める条件に当たれば、その終わり方より `design_return` を先に返す（設計書の決定 7 の表の順）。
+  - `catch_up` は、`_drive_rounds` が計画を作る前に呼ぶ。`_fix_required` は修正の記録を保存してから push するので、push の直後に中断したラウンドは、状態ファイルに修正の記録があっても `counted_rounds` に無い。`_ingest_pending` や `_resend` が回復したラウンドも同じである。`catch_up` はこれらのラウンドを番号の順に `at_b` で確定し、止める条件に当たれば次のラウンドを計画しない。中断を挟んでも挟まなくても、同じ修正結果からは同じ判定になる。
+  - `second` で止めた停止では、指摘ごとの `resolved` を時点 B の値で書く。すべての指摘の `resolved` が真なら、受け取りの処置 `no-change` を選べる（「再開の受け取り」）。
+- `round_pool`
+  - これまで、`rounds_decide.plan` は PR の全履歴から通常枠と予備延長枠の使った数を数えていた。最終枠で止まると、受け取った後のラウンドに枠が残らない。この設計では、受け取り済みの停止が 1 つ以上あるとき、再開後のラウンドをラウンドの区分（`rounds_decide.POOL`）`design-return-<受け取り済みの数>` で数える。`--round-pool` が渡されていれば `<渡した区分>+design-return-<数>` にする。`drive._run_pool` はこの関数の値を使う。区分を分けるだけなので、前のラウンドの記録は消さずに残り、再開後のラウンドは既定の通常枠と予備延長枠で回る。
 - `withhold`
   - 事後条件: 一度書いた `withheld` は消さない。公開する側は状態の行だけを読むので、環境変数の無い `cross-review report` の打ち直しでも絞られる。
 
 `drive.py` の呼ぶ場所は次のとおりである。
 
+`_start` は、読み取りと、状態の更新・push を分ける。今の `_start` は同期と状態の読み出しの後に `_ingest_pending`（保留中の修正を状態へ取り込む）と `_resend`（送れなかった修正を push する）を打つ。この設計では、その 2 つの前に `accept` と `pending_stop` を置く。受け取っていない停止があれば、`_ingest_pending` と `_resend` を打たずに、同じ停止を返す。設計を直すまで直しを積み増さないためで、保存済みの修正も受け取りの前には PR へ送らない。受け取りの確かめに要るのは、同期した作業場所と状態ファイルの読み取りだけなので、この順で足りる。
+
 | 場所 | 呼ぶもの |
 | --- | --- |
-| `_start` の状態を読んだ後 | `accept` |
-| `_drive_rounds` の計画を作る前 | `pending_stop`。あれば何も起動せず `_summary` |
+| `_start` の状態を読んだ後、`_ingest_pending`・`_resend` の前 | `accept`、`pending_stop`。停止があれば `_ingest_pending`・`_resend` を打たず、何も起動せずに `_summary` |
+| `_drive_rounds` の計画を作る前 | `catch_up`。止まれば何も起動せず `_summary` |
 | `_round` の `_prepare_round` の後 | `check_boundary`（時点 C） |
 | `_round` の `_enter_raised` の後 | `withhold` |
 | `_round` の相手役が読めたことを確かめた後、`_judged` の前 | `at_a` |
+| `_judged` の振動の分岐と `PreFix.STOP` の分岐で、終わり方を返す前 | `withhold`、`at_b`。止まれば `design_return` を返す |
 | `_judged` の `_fix_required` が `None` を返した後（修正が要らないときも通る）、`after_tests` の前 | `withhold`、`at_b` |
 | `_summary` | 終わり方が収束・責了・上限・振動なら `check_boundary`（時点 D。最後に push した HEAD）。誤り・読めなかった相手役・テストの失敗は変えない |
+
+時点 C・D で増える git の起動は次のとおりである。比べた案は、毎回すべてを読み直す案である。
+
+| 場面 | 毎回読み直す案 | この設計（比較元と HEAD の組で再利用） |
+| --- | --- | --- |
+| 設定の無いリポジトリの 1 ラウンド | 設定の blob 1 回・差分 1 回 | HEAD が変わったときだけ設定の blob 1 回。差分は読まない |
+| 設定のあるリポジトリの 1 ラウンド（修正担当が push しない） | 2 回 | 0 回（前のラウンドの D か C と同じ組） |
+| 設定のあるリポジトリの 1 ラウンド（修正担当が push した） | 2 回 | 2 回（新しい HEAD の設定の blob と、改名を含む差分） |
+| 通常の終わり方の時点 D | 2 回 | 最後の C と HEAD が同じなら 0 回 |
+
+`Prepared.files`（`_prepare_round` が読んだ差分のファイル）は改名の元のパスを持たないので、照合には使えない。改名を含む差分は `touched_paths` で、HEAD が変わったときだけ 1 回読む。
 
 `Outcome` に欄 `design_return` を足し、`cli._emit_verdict` はどの終わり方でも `outputs.design_return` と `outputs.design_return_ref` を載せる。`mvv_record_failed` への置き換えは今のとおり先に効く。
 
@@ -395,13 +430,14 @@ plugins/ndf/src/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `accept` | `key` の停止が無い・同じ `key` に別の処置・条件を満たさない | 渡し間違い・手順の抜け | `accept` と `verify` | `DriveStopped`（`invalid`） | 終了コード 2 | 状態を変えない。条件を満たして打ち直す |
-| `accept` | 読めない | GitHub・git | `verify` | `DriveStopped`（`transient` か `precondition`。`retry_after` を持たせる） | 終了コード 1 | 同上 |
+| `accept` | 読めない | GitHub・git | `verify` | `DriveStopped`（`transient` か `precondition`）。`Refused.retry_after` を `DriveStopped.retry_after` へ写す | 終了コード 1。結果 JSON の `cause.retry_after` に待ち秒 | 同上 |
 | `check_boundary` | 設定が壊れている | JSON・スキーマ | `boundary_layers` | `DriveStopped`（`config_broken`） | 終了コード 1 | 設定を直して再実行 |
-| `check_boundary` | 承認済みの設計書が無い・2 つ以上・PR が変えた・読めない | — | `find_docs` の `skipped` と件数 | `listed=None`（`design_unavailable`）。差分がパスに当たらなければ止めない | 停止の `paths[].why` | — |
+| `check_boundary` | 承認済みの設計書を 1 組に選べない（上の「承認済みの設計書の選び方」） | — | `find_docs` の `skipped` と、課題の番号で選んだ組 | `listed=None`（`design_unavailable`）。差分がパスに当たらなければ止めない | 停止の `paths[].why` | — |
 | `check_boundary` | 差分を読めない | git | `changed_files` | `DriveStopped`（`precondition`）。当たらないとは見なさない | 終了コード 1 | 再実行できる |
 | `outputs_of` | 結果ファイルを書けない | 権限・容量 | `write_file` | `DriveStopped`（`precondition`）。停止の記録は状態に残る | 終了コード 1 | 打ち直すと同じ停止を返し、書き直す |
-| `at_a`・`at_b` | MVV の記録を読めない | 記録の壊れ | 記録の読み出し | 指摘の行の `origin` だけで数え、`warnings` に出す | 結果の `warnings` | — |
 | `hold_stop` | `key` が無いか `boundary` でない | 渡し間違い | 関数の中 | `invalid` | 終了コード 2 | 何も書かない |
+
+待ち秒を結果まで運ぶため、今は `kind` と本文しか持たない `DriveStopped` に省ける欄 `retry_after`（秒。`None` なら載せない）を足す。`cli._drive_or_stop` の `DriveStopped` の分岐は、値があれば `_stop(exc.kind, str(exc), retry_after=exc.retry_after)` で結果 JSON の `cause.retry_after` に載せる。ユニットの経路では、`units_invoke._unit_stop_of` が今のとおりこの値を `UnitsStopped.retry_after` へ写す。
 
 `hold_stop` から後（保留の行の書き込み・途中で止まったときの続き・版上げの PR の承認の取り消し）は、#5304 の `cmd_hold` の手順をそのまま使う。指摘の行の代わりに、停止の記録の欄 `stop_hold_uid` へ保留の `hold_uid` を結ぶ。打ち直しは同じ `hold_uid` を返す。
 
@@ -411,7 +447,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- |
 | 同じ PR の `run` と `hold` | 状態ファイル | 今の状態のロック（`run` は起動の間持つ） | 数えた記録は番号ごとに 1 回。停止は `key` ごとに 1 回で、打ち直しは同じ結果 |
 | ユニットごとの `run` | 無し（状態は PR ごと） | — | — |
-| 中断の後の打ち直し | `counted_rounds`・`stops` | 同上 | 時点 A の仮の判定は、止める条件に当たらなければ何も書かないので、やり直すと同じ結果 |
+| 中断の後の打ち直し | `counted_rounds`・`stops` | 同上 | 時点 A の仮の判定は、止める条件に当たらなければ何も書かないので、やり直すと同じ結果。修正を記録した後に中断したラウンドは、次の起動の `catch_up` が B で確定する |
 
 ### ログと記録の出力
 
@@ -424,21 +460,25 @@ plugins/ndf/src/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `pending_stop`・`accept`・`at_a`・`at_b`・`withhold` | `store.write_object`・`store.list_of`、`drive._save` | `drive.py` を読んだ | 保存に使う |
-| `check_boundary` | `fix_brief.find_docs`（#5304）、`drive._merge_base`、`git.Git.changed_files`・`blobs` | 同上 | 使う |
-| `outputs_of` | `core/worker_paths.write_file`、`run_log.redact`、`report_decide.design_gap_key`（#5304） | `units_invoke._write_unit_file` を読んだ | 使う |
+| `pending_stop`・`accept`・`at_a`・`at_b`・`catch_up`・`withhold` | `store.write_object`・`store.list_of`、`drive._save` | `drive.py` を読んだ | 保存に使う |
+| `round_pool` | `rounds_decide.POOL`・`in_pool`、`drive._run_pool` | `rounds_decide.py` を読んだ | 区分の仕組みを使い、枠の数え方は変えない |
+| `check_boundary` | `fix_brief.find_docs`（#5304）、`drive._merge_base`、`git.Git.changed_files`・`blobs`、`Prepared.files` | 同上 | `blobs` は使う。`changed_files` と `Prepared.files` は `--name-only` で改名の元を返さないので使わず、`touched_paths` を足す |
+| `outputs_of` | `contracts/worker_paths.write_file`、`run_log.redact`、`report_decide.design_gap_key`（#5304） | `worker_paths.py` と `units_invoke._write_unit_file` を読んだ | `owner_only=True` で使う |
 | `hold_stop` | `cmd_hold`（#5304） | #5304 の関数の仕様 | 手順を共有し、対象の組み立てだけを足す |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `accept` | 条件を満たすと記録する | 受け取り済みは `port` を呼ばない | 異常系の `accept` の 2 行で状態が変わらない |
-| `pending_stop` | 同じ停止を返す | 受け取り後は `None` | — |
-| `check_boundary` | 時点 C・D で止まる | 設定なしでは何もしない | 壊れた設定・差分が読めない |
-| `at_a`・`at_b` | 設計書のテスト設計「10・I4」「10・I4（確定）」 | 同じ番号の処理し直し | 記録が読めない |
+| `accept` | 条件を満たすと記録する | 受け取り済みは `port` を呼ばない | 異常系の `accept` の 2 行で状態が変わらない。待ち秒つきの読めない失敗で、`cross-review run` の入口の結果 JSON に `cause.retry_after` が載る |
+| `pending_stop` | 同じ停止を返す | 受け取り後は `None`。`NDF_REVIEW_UNIT` の無い起動でも、記録された停止を返す | — |
+| `_start` の順 | 受け取っていない停止があると、保留中の修正の結果ファイルを取り込まず、送れなかった修正を push しない | 受け取った後の起動では今のとおり取り込んで送る | — |
+| `check_boundary` | 時点 C・D で止まる | 設定なしでは何もしない。改名でパターンの外へ移したファイルの元のパスが当たる（`diff.renames` を偽にした設定でも同じ）。同じ比較元と HEAD では git を読み直さない。設計書と詳細設計書の 2 つの blob がある課題で 1 組に選び、`design_unavailable` にしない | 壊れた設定・差分が読めない |
+| `at_a`・`at_b` | 設計書のテスト設計「10・I4」「10・I4（確定）」 | 同じ番号の処理し直し。前のラウンドの `design_gap` と今のラウンドの新しい (3) で時点 A が止まる。保護の種類だけの 2 回目は時点 A で止まらず、修正担当を起動した後の時点 B で `second` になる。振動と `PreFix.STOP` の分岐でも B を確定し、`design_return` を先に返す | — |
+| `catch_up` | 修正を記録して push した直後に中断したラウンドを、次の起動で B として確定する | `_ingest_pending`・`_resend` で回復したラウンドも確定する。中断を挟まない起動と同じ判定になる | — |
+| `round_pool` | 受け取りの後のラウンドが新しい区分で数えられ、最終枠で止まった PR でも既定の枠でレビューできる | 受け取り前は今の区分のまま。前のラウンドの記録は残る | — |
 | `withhold` | 該当の行に書く | 下げられた指摘にも書く | ユニットでなければ書かない |
-| `outputs_of` | 欄がそろい 0600 | `boundary` で `rounds` が空 | 書けない |
+| `outputs_of` | 欄がそろい 0600 | `boundary` で `rounds` が空。0644 の既存のファイルを置き換えても 0600 になる | 書けない |
 | `hold_stop` | 停止に `hold_uid` を結ぶ | 打ち直しで同じ値 | `boundary` でない `key` |
 | `_finish` | `stopped`（`design_return`） | `stop_on_hold` と同時でも `design_return` | 今の止まりが先 |
 
@@ -452,16 +492,18 @@ plugins/ndf/src/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `parse` | `domains/crossreview/design_return_accept.py` | 新設 | `parse(values: Sequence[str]) -> dict[str, Action]` | `<key>=pr:<番号>`・`<key>=filed:<番号>,...` を読む |
-| `verify` | 同上 | 新設 | `verify(stop: Mapping[str, Any], action: Action, port: AcceptPort) -> None` | 決定 7 の表の条件。満たさなければ `Refused(kind, detail, retry_after)` |
+| `parse` | `domains/crossreview/design_return_accept.py` | 新設 | `parse(values: Sequence[str]) -> dict[str, Action]` | `<key>=pr:<番号>`・`<key>=filed:<番号>,...`・`<key>=no-change` を読む |
+| `verify` | 同上 | 新設 | `verify(stop: Mapping[str, Any], action: Action, holds_of: Mapping[str, str], port: AcceptPort) -> None` | 決定 7 の表の条件。満たさなければ `Refused(kind, detail, retry_after)` |
 | `pull_body` | `adapters/github_queue.py` | 新設 | `pull_body(hub, number: int) -> Mapping[str, Any]` | PR 本体の REST の応答 |
-| `merged_files` | 同上 | 新設 | `merged_files(hub, number: int, pull: Mapping[str, Any]) -> Optional[frozenset[str]]` | 変えたファイル。件数が `changed_files` と合わなければ 1 回だけ読み直し、なお違えば `None` |
+| `merged_files` | 同上 | 新設 | `merged_files(hub, number: int, pull: Mapping[str, Any]) -> Optional[frozenset[str]]` | 変えたファイル。取得した累計が PR 本体の `changed_files` に達したら読み終える。短いページで終わって件数が合わなければ 1 回だけ読み直し、なお違えば `None` |
 | `issue_marks` | `adapters/github_pulls.py` | 新設 | `issue_marks(hub, numbers: Sequence[int]) -> dict[int, Optional[tuple[frozenset[str], str]]]` | 番号ごとのラベルと本文。無い番号は `None`、本文が null なら空文字 |
 | `answered_holds_on` | `progress/gate/answering.py` | 新設 | `answered_holds_on(st: store.Store, repo: str, pr: int, head: str) -> frozenset[str]` | その PR のその head への `approved` の回答が持つ `holds` |
 
 - `answered_holds_on` は、回答の事象の payload の `seen` の `repo`・`pr`・`head`（`asking.Target.as_dict` が書く）で選ぶ。`seen` に `pr` か `head` の無い事象は選ばない。
 - `AcceptPort` は `pull_body`・`merged_files`・`is_merged_into(sha, head)`（手元に無ければ `fetch` を 1 回）・`design_marks(sha, paths)`・`issue_marks`・`answered_holds`・`uncovered_now(paths)` を持つ。`answered_holds` は `cli` が `answered_holds_on` を渡す。`uncovered_now` は `check_boundary` と同じ判定を今の承認済みの設計書で行う。
-- 設計書の保留の印は #5304 の `<!-- ndf-design-gap-hold: <hold_uid> -->` を、#5304 が読む関数で読む。
+- 設計書の保留の印は #5304 の `<!-- ndf-design-gap-hold: <hold_uid> -->` を、#5304 が読む関数で読む。`finding_key` の印も #5304 の形で読む。
+- `design_marks(sha, paths)` は、コミット `sha` の設計書の blob から、保留の印と `finding_key` の印の集合を返す。`pr:` では、マージのコミット（`merge_commit_sha`）とその第 1 親（マージ先の、取り込む前の側）の 2 つを読む。git の blob を読むだけなので、GitHub の往復は増えない。
+- `holds_of` は、停止の指摘の id から今の保留の `hold_uid` を引く対応表である。停止の辞書に書いた `hold_uid` は止めた時点の値で、その後の `hold --finding` が書き換えるのは指摘ジャーナルの行だけである。そのため `accept` は、受け取りの時点で停止の `findings[].id` ごとにジャーナルの最新の行の `hold_uid` を引いて `holds_of` を作り、`verify` へ渡す。`verify` は指摘の `hold_uid` を停止の辞書から読まない。止める条件 `boundary` の停止は、今のとおり停止の記録の `stop_hold_uid` を読む。
 
 ### 分岐の条件と結果
 
@@ -472,9 +514,15 @@ plugins/ndf/src/ndf/
 | `verify` | `pr`: 未マージ | `invalid`（ファイルは読まない） |
 | `verify` | `pr`: `base.ref` がユニットのマージ先でない、または `merge_commit_sha` が HEAD の祖先でない | `invalid` |
 | `verify` | `pr`: 課題の設計書を変えていない | `invalid` |
-| `verify` | `pr`: 対象の `hold_uid` が無い・印に無い・回答に無い。対象は、`safety` が真で `resolved` が偽の指摘と、`boundary` で `safety` が真のパスがあるときの停止である | `invalid` |
+| `verify` | `pr`（`boundary` 以外の停止）: 停止のどれかの指摘の `finding_key` の印が、マージのコミットの設計書に無いか、第 1 親の設計書に既にある（この PR で追記していない） | `invalid` |
+| `verify` | `pr`: 対象の `hold_uid`（`holds_of` か `stop_hold_uid`）が無い・印に無い・回答に無い。対象は、`safety` が真で `resolved` が偽の指摘と、`boundary` で `safety` が真のパスがあるときの停止である | `invalid` |
 | `verify` | `pr`・`boundary`: `uncovered_now` が空でない | `invalid` |
 | `verify` | `filed`: 停止が `design_gap` でない、`safety` の指摘がある、渡した番号の Issue が無い、ラベル `design-gap` が無い、印の無い `finding_key` がある | `invalid` |
+| `verify` | `no-change`: 停止が `second` でない、または `resolved` が偽の指摘がある | `invalid`（外部は読まない） |
+
+- `pr:` の印の確かめは、その PR が今回の停止のために設計書へ追記した設計の PR であることを確かめるためである。課題の設計書に触れただけの過去のマージ済みの PR では、今回の指摘の `finding_key` の印を追記していないので通らない。
+- 1 つの `key` には 1 つの処置だけを渡す（`parse` が 2 つ目を断る）。処置を混ぜない。`pr:` の停止で、振り分けにより別の Issue へ起票した指摘や後のスプリントへ回す指摘があっても、conductor は設計の PR の追記に、その指摘の参照と `finding_key` の印を書く。そのため、`pr:` ではすべての指摘をその PR の印で照らせる。
+- `no-change` は、保護の種類だけの続きで止めた停止（`second`）で、すべての指摘を修正担当が承認済みの設計の範囲で直したときの処置である。conductor は設計書と指摘を読み、設計の変更も人の承認も要らないと判断したときだけ渡す。要ると判断したときは、設計の PR を作って `pr:` で再開する。`resolved` が偽の指摘があれば、`safety` が真の指摘を人に問わずに通すことになるので受けない（設計書の決定 8 の「承認を省かない」）。
 
 `finding_key` は #5304 の印の形の全体で一致させる。素の部分一致では `r1-1` が `r1-10` に当たるためである。
 
@@ -494,7 +542,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- |
 | `parse` | `argparse` の型 | — | 形の確かめは使えるものが無い |
 | `verify` | `design_results.design_commit`、`github_queue.failure_kind` | `design_results.py`・`github_queue.py` を読んだ | `failure_kind` を使う。`design_commit` は失敗の種類を 1 つの例外にまとめ、PR 本体も返さないので使えない |
-| `pull_body`・`merged_files` | `github_queue.pull_files`・`_read_file_rows`・`_old_and_new_paths`、`GitHub.pull` | 同上 | 行の読み取りは使う。`pull_files` は本体を 2 回読み、`Pull` は `changed_files` を持たない |
+| `pull_body`・`merged_files` | `github_queue.pull_files`・`_read_file_rows`・`_old_and_new_paths`、`GitHub.pull` | 同上 | 行の形の確かめと `_old_and_new_paths` は使う。`_read_file_rows` は短いページに出会うまで読むので、100 件ちょうどで空の第 2 ページを読む。総件数で読み終える引数（`total`）を足して使う。`pull_files` は本体を 2 回読み、`Pull` は `changed_files` を持たない |
 | `issue_marks` | `GitHub.nodes` | `github.py` を読んだ | 使う |
 | `answered_holds_on` | `answered_holds`（#5304） | #5304 の関数の仕様 | 事象を巡る部分を共有し、選ぶ条件を足す |
 
@@ -502,9 +550,9 @@ plugins/ndf/src/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `parse` | 2 つの形 | 番号が複数 | 形の違い・処置の食い違い |
-| `verify` | 条件を満たす | 分岐の表の行ごと | 異常系の行ごと（設計書の「10・I4（受け取りの読み出し）」） |
-| `pull_body`・`merged_files` | REST 2 回 | 101 件で 2 ページ・件数の不一致で 3 回 | 形の違う応答 |
+| `parse` | 3 つの形 | 番号が複数 | 形の違い・処置の食い違い |
+| `verify` | 条件を満たす | 分岐の表の行ごと。課題の設計書に触れた過去のマージ済みの PR を渡すと断る。停止の後に `hold --finding` で保留にし、その保留を人が承認した指摘は、停止の辞書の `hold_uid` が空でも通る | 異常系の行ごと（設計書の「10・I4（受け取りの読み出し）」） |
+| `pull_body`・`merged_files` | REST 2 回 | 変えたファイルが 100 件ちょうどで REST 2 回（空の第 2 ページを読まない）・101 件で 3 回（ファイルは 2 ページ）・件数の不一致で 1 回多い | 形の違う応答 |
 | `issue_marks` | 1 回で読む | 本文が null・無い番号 | 形の違う応答 |
 | `answered_holds_on` | その PR と head の回答の保留 | 別の PR・別の head・`seen` に欄が無い | — |
 
@@ -512,15 +560,19 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 8、受け入れ条件 12・13
 
-分け方の理由: 公開を絞るかは状態の行の `withheld` の 1 つで決め、書く場所は `withhold` だけにする。保留の出所の集合は `mvv_decide.GAP_ORIGINS` の 1 か所に置く。
+分け方の理由: 公開を絞るかは状態の行の `withheld` の 1 つで決め、書く場所は `withhold` だけにする。公開用の値を作る処理は `report_decide.public_row` の 1 つにし、記録のコメントの表・スレッド・末尾の埋め込み一覧の 3 つの書き先がどれもこれを通す。保留の出所の集合は `mvv_decide.GAP_ORIGINS` の 1 か所に置く。
+
+これまで、記録のコメント（`report_decide.comment`）は、表のほかに、末尾の HTML コメント（`open_block`）へ未解決の指摘の一覧を埋めていた。一覧の項目（`_open_item`）は指摘の `text` をそのまま写す。HTML コメントは画面に出ないが、PR のコメントを API で取得できる読者には本文が見える。表とスレッドだけを絞ると、この経路から本文が出る。#5304 の詳細設計もこの経路を変えていない。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `hold` | `domains/crossreview/journal.py` | 変更 | `FindingJournal.hold(fid, reason, by, returned: AbstractSet[str] = frozenset())` | `design_gap` でなくても `returned`（停止の指摘の id）なら保留へ移し、出所を `design_return` にする |
-| `_finding_rows` | `domains/crossreview/report_decide.py` | 変更 | シグネチャは #5304 のまま | `withheld` の行と出所が `GAP_ORIGINS` の行を、#5304 の公開用の内容にする |
-| `opening`・`replying`・`closing` | `domains/crossreview/threads.py` | 変更 | シグネチャは同じ | 同じ条件の行は公開用の内容にする |
+| `public_row` | `domains/crossreview/report_decide.py` | 新設 | `public_row(f: Mapping[str, Any]) -> Mapping[str, Any]` | `withheld` の行と出所が `GAP_ORIGINS` の行なら、`text`・`design_decision`・修正担当の `reason`・`hold` の理由を #5304 の公開用の内容（固定の文と、PR と指摘の id の参照）に置き換えた行を返す。ほかの行はそのまま返す |
+| `_finding_rows` | 同上 | 変更 | シグネチャは #5304 のまま | 行を `public_row` に通してから表にする |
+| `_open_item` | 同上 | 変更 | シグネチャは同じ | 行を `public_row` に通してから項目にする。同じ保存先の次の実行は状態ファイルの行を使う（`prior_decide` が状態ファイルにある id を一覧から戻さない）。別の保存先の実行が一覧から引き継ぐ指摘は、本文の代わりに固定の文と指摘の id を受け取る |
+| `opening`・`replying`・`closing` | `domains/crossreview/threads.py` | 変更 | シグネチャは同じ | 行を `public_row` に通してから本文にする |
 | `candidates` | `domains/crossreview/leftover.py` | 変更 | シグネチャは同じ | `withheld` の行を自動の起票の候補にしない |
 | `release_gap_holds`・`design_gate_holds`・`_judge_pull` | `domains/records/mvv_gate.py` | 変更 | シグネチャは #5304 のまま | 出所を `GAP_ORIGINS` で選び、公開の値と閲覧を限る理由を分ける |
 | `check_design_gap_holds` | `progress/gate/checks.py` | 変更 | 同上 | 同上 |
@@ -540,7 +592,7 @@ plugins/ndf/src/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `hold` | 保護の指摘を移し出所が `design_return` | `design_gap` の行は今の出所のまま | `returned` に無い id |
-| `_finding_rows`・`opening`・`replying`・`closing` | `withheld` の行に本文と理由が出ない | 最初のラウンドの公開 | `withheld` の無い行は今のまま |
+| `public_row`・`_finding_rows`・`_open_item`・`opening`・`replying`・`closing` | `withheld` の行の本文と理由が、`report_decide.comment` が返す公開コメントの全文（末尾の埋め込み一覧を含む）とスレッドの本文のどこにも含まれない | 最初のラウンドの公開。未解決のまま一覧に載る行 | `withheld` の無い行は今のまま |
 | `candidates` | `withheld` の行を除く | 手の公開（`manual`）でも除く | — |
 | `release_gap_holds`・`design_gate_holds`・`check_design_gap_holds` | 出所 `design_return` を選ぶ | 印から漏れた保留をリリースで拾う | 出所の無い行は選ばない |
 
@@ -550,7 +602,14 @@ plugins/ndf/src/ndf/
 
 分け方の理由: `units_invoke.py` は 990 行なので、値の組み立てを新しいモジュールに置く。実装のプラン（`impl.json`）は変えない。理由は 2 つある。引数は、今のプランのままレビューの起動の値（`review`）の末尾に足せる。プランには停止理由 `design_return` の行き先を置かないので、この停止でプランが止まる。
 
-受け取りの値は `ndf progress retry <ステートマシンの ID> <工程> --reason <理由> --accept-design-return <key>=<処置>`（繰り返し可）で渡す。止まった工程を再開する操作は今も `retry` で、文脈へ値を書く別のコマンドを持たないためである。値は `retry` の事象と同じトランザクションで文脈のキー `accept_design_return`（文字列の配列。毎回置き換える）に書く。受け取り済みの値が残っても、`cross-review` は同じ値を何度受けても状態を変えない。
+止まったユニットを conductor へ渡す経路は 2 つある。設計書の決定 7 は「設計の PR も同じ枠で動かす」とし、独立したユニットを流し続けながら設計をやり直す。これまで、`units_flow.flow` は独立ユニットも流し終えてから `stopped_stage` の結果を返していた。工程の結果だけに停止の参照を載せると、conductor は独立ユニットのレビューや CI が終わるまで停止を知れない。そのため、この設計では工程が動いている間の経路を主にし、工程の結果は工程が止まった後の経路にする。
+
+| 経路 | 停止を知る | 再開を頼む |
+| --- | --- | --- |
+| 工程が動いている間（主） | `ndf progress wait` が返す止まったユニットの項目（`units_wait.UnitsReader.unit`）。ユニットが止まった時点で、`units_invoke` がユニットのディレクトリに停止の参照（`key` と `ref`）を 0600 で書き、項目はそれを `design_return` として載せる | `ndf progress resume <ステートマシンの ID> --unit <ブランチ> --stopped-at <時刻> --accept-design-return <key>=<処置>`（繰り返し可）。値は再開のリクエストに書かれ、工程がそのユニットを始め直すときに `accept_args` で cross-review の引数にする |
+| 工程が止まった後 | `stopped_stage` の止まったユニットの項目の `design_return` | `ndf progress retry <ステートマシンの ID> <工程> --reason <理由> --accept-design-return <key>=<処置>`（繰り返し可） |
+
+工程が止まった後の経路で `retry` を使うのは、止まった工程を再開する操作が今も `retry` で、文脈へ値を書く別のコマンドを持たないためである。値は `retry` の事象と同じトランザクションで文脈のキー `accept_design_return`（文字列の配列。毎回置き換える）に書く。どちらの経路でも、受け取り済みの値が残っても、`cross-review` は同じ値を何度受けても状態を変えない。
 
 ### 関数の仕様
 
@@ -563,6 +622,9 @@ plugins/ndf/src/ndf/
 | `_unit_stop_of` | 同上 | 変更 | シグネチャは同じ | `UnitsStopped.design_return` に `stop_ref` を持たせる |
 | `stopped_stage` | `progress/units_flow.py` | 変更 | シグネチャは同じ | 止まったユニットの項目に `design_return` を載せる |
 | `retry_failed` | `progress/carry.py` | 変更 | シグネチャは同じ | 受け取りの値を文脈へ書く |
+| `UnitsReader.unit` | `progress/units_wait.py` | 変更 | シグネチャは同じ | 止まったユニットの項目に、ユニットのディレクトリの停止の参照を `design_return` として載せる |
+| `request_resume` | 同上 | 変更 | `request_resume(target, branch, stopped_at, after, accept: Sequence[str] = ())` | 受け取りの値を再開のリクエストに書く。形は `design_return_accept.parse` で確かめる |
+| `_cmd_resume` | `progress/run.py` | 変更 | シグネチャは同じ | `resume` の引数 `--accept-design-return` を `request_resume` へ渡す |
 
 ユニットの PR の番号は、`stopped_stage` の `pr_of` と同じ読み方で起動の時に求める。
 
@@ -590,6 +652,7 @@ plugins/ndf/src/ndf/
 | `stop_ref`・`_unit_stop_of`・`stopped_stage` | `key` と `ref` が項目に載る | ほかの停止理由では載らない | `outputs` が無い |
 | `accept_args` | 同じ PR の `key` だけ | `pr:1` と `pr:10` の `key` を取り違えない | 番号が無いと空 |
 | `retry_failed` | 文脈へ書かれ、再開した子の引数に渡る | 値なしの `retry` は文脈を変えない | 形の違う値・対象でない工程 |
+| `UnitsReader.unit`・`request_resume` | 独立ユニットが流れている間に、止まったユニットの項目に `key` と `ref` が載り、`resume --accept-design-return` の値が始め直したユニットの cross-review の引数に渡る | 値なしの `resume` は今のまま | 形の違う値は再開のリクエストを書かずに断る |
 
 ## 手順書・契約・用語集
 
@@ -603,7 +666,7 @@ plugins/ndf/src/ndf/
 | `contracts/worker/kinds.json` の `design-check-fix` | 境界の規則の指摘を受けて、雛形からセクションを書く |
 | `causes/design_return.json` | `exit` は `failed`、`route` は `conductor`、`retry` は無し |
 | `records.result.schema.json`・`cross-review.result.schema.json`・`docs/contracts/` | 規則の名前と `outputs.design_return`・`design_return_ref`。生成する文書は生成し直す |
-| `parallel.md`・`agent-layers.md`・`cross-review` の手順書 | 振り分け（決定 8）、`hold`、再開の順と `retry --accept-design-return`、起票の前の一覧の読み方 |
+| `parallel.md`・`agent-layers.md`・`cross-review` の手順書 | 振り分け（決定 8）、`hold`、再開の順と `resume --accept-design-return`（工程が動いている間）・`retry --accept-design-return`（工程が止まった後）、`second` の停止で `no-change` を選べるときの読み方、起票の前の一覧の読み方 |
 | `pre-refactoring.md`・`implementation-plan` の SKILL.md | 決定 9 |
 | 用語集 | 設計書の「用語」の 4 語 |
 
