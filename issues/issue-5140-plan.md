@@ -15,7 +15,7 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/progress/repo_guard.py`（新設） | `repo_id`・`_without_userinfo`・`machine_repo` を移し、所属の照合 `ensure_same_repo` と、それを必要になった時点で 1 回だけ行う `lazy_affiliation`、所属が空の記録を ID のキーで確かめる `same_repo`、定数 `GUARDED` を置く |
-| `plugins/ndf/src/ndf/progress/command.py` | `repo_id` を `repo_guard` から読み直す。`with_store` が照合を呼ぶ。`_check_carry` が `same_repo` で写し元を照合し、断る文から識別を外す。`_prepare_new`・`_cmd_new`・`_cmd_toggle` が置き換え・照会の停止・有効に戻すときの値を扱う |
+| `plugins/ndf/src/ndf/progress/command.py` | `repo_id` を `repo_guard` から読み直す。`with_store` が照合を呼ぶ。`_check_carry` が `same_repo` で写し元を照合し、断る文から識別を外す。`_prepare_new`・`_cmd_new`・`_cmd_toggle` が置き換え・照会の停止・有効に戻すときの値を扱う。`_cmd_new` は `--lookup-attempt` を受け、照会の一時的な失敗で待つ秒と次に打つコマンドを結果に載せる |
 | `plugins/ndf/src/ndf/progress/recover.py` | `machine_repo` を `repo_guard` から読み直す |
 | `plugins/ndf/src/ndf/core/issue_docs.py` | 本文の 1 行目からまとめた番号を読む `merged_issues` を足す |
 | `plugins/ndf/src/ndf/adapters/github_authors.py`（新設） | 番号の一覧について、Issue か・本文・作成者・編集した人を 1 回の照会で読む。存在しない番号と、権限の不足などで読めない番号を誤りの種類で見分ける |
@@ -89,7 +89,7 @@
 ### Task 7: 照会の待ちと再開
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/requirements_wait.py`（新設）、`plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/tests/progress/test_requirements_wait.py`（新設）
-- **変更内容:** GitHub に届かないとき工程を失敗にせず、待ちの記録を書く。`_finish_stage` は待ちを書いたら停止の結果を返し、`_resume`・`_drive` はそれを返して `work` の駆動のループを抜ける。`next` と `work` は照会の前に待ちを判定し、時刻の後は `claimed_resume` で再開する呼び出しを 1 つに決めてから照会だけをやり直す。`wait`・`check`・`finish`・`new` の待ちの扱い、待ちのある実行中の要求の工程への `finish`（`_finish_refusal` と `progress.json` の `manual_finished`）、やり直しの上限（再実行済みの回数で数え、上限で待ちを閉じる）・待つ間の直しの検出を足す
+- **変更内容:** GitHub に届かないとき工程を失敗にせず、待ちの記録を書く。`_finish_stage` は待ちを書いたら停止の結果を返し、`_resume`・`_drive` はそれを返して `work` の駆動のループを抜ける。`next` と `work` は照会の前に待ちを判定し、時刻の後は `claimed_resume` で再開する呼び出しを 1 つに決めてから照会だけをやり直す。`wait`・`check`・`finish`・`new` の待ちの扱い（`new` は `--lookup-attempt` で回数を受け、待つ秒と次に打つコマンドを `creation_retry` で求めて返す）、待ちのある実行中の要求の工程への `finish`（`_finish_refusal` と `progress.json` の `manual_finished`）、やり直しの上限（再実行済みの回数で数え、上限で待ちを閉じる）・待つ間の直しの検出を足す
 - **満たす受け入れ条件:** 6、10
 - **進め方:** 設計書のテスト設計の「やり直しの上限」「`finish`・`check` の待ち」「最初の停止を伝える」「待つ間の直し」「待ちの書き直しの競合」の行からテストを書いて落とす → 実装 → 整理
 

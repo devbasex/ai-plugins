@@ -53,7 +53,7 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/core/issue_docs.py` | 変更 | 本文の 1 行目からまとめた番号を読む | `core/plan/inputs_decide`（`body_lines`・`outside_fences`） | モジュール | `merged_issues`（新設） |
 | `plugins/ndf/src/ndf/adapters/github_authors.py` | 新設 | 番号の一覧について、Issue か・本文・作成者・編集した人を 1 回の照会で読む | `adapters/github`（`GitHub.repository`）、`adapters/github_pulls`（`aliased_query`・`alias`）、`adapters/github_limits`（`GitHubError.typed_paths`） | `IssueAuthors`（NamedTuple）、モジュール | `read_authors`、`_selection`、`_parsed`、`_missing_of` |
 | `plugins/ndf/src/ndf/progress/requirements_group.py` | 新設 | スプリントの番号と出力のパスから、受ける番号・まとめの対応・誤りを決める | `core/issue_docs`、`adapters/github_authors`、`adapters/github`、`adapters/git`（`repo_of_url`） | `Resolved`・`Lookup`（NamedTuple）、`LookupStopped`（例外）、モジュール | `resolve`、`github_lookup`、`replaced_issues`、`_extra_numbers`、`_checked_group`、`_overlaps`、`_trusted`、`_stopped_of` |
-| `plugins/ndf/src/ndf/progress/requirements_wait.py` | 新設 | 照会の待ちの記録を作り、読んで、再開してよいかを決める | `contracts/causes`、`contracts/result`、`progress/model`、`progress/store`（`run_lock`）、`progress/requirements_group` | `WaitRecord`（NamedTuple）、モジュール | `current_wait`、`wait_drafts`、`waiting_result`、`changed_paths`、`due`、`claimed_resume`、`retry_used` |
+| `plugins/ndf/src/ndf/progress/requirements_wait.py` | 新設 | 照会の待ちの記録を作り、読んで、再開してよいかを決める | `contracts/causes`、`contracts/result`、`progress/model`、`progress/store`（`run_lock`）、`progress/requirements_group` | `WaitRecord`（NamedTuple）、モジュール | `current_wait`、`wait_drafts`、`waiting_result`、`changed_paths`、`due`、`claimed_resume`、`retry_used`、`creation_retry` |
 | `plugins/ndf/src/ndf/progress/repo_guard.py` | 新設 | 保存済みのスプリントの所属と、作業場所のリポジトリが同じかを確かめる | `adapters/git`、`core/places`、`progress/store`、`progress/model` | `Affiliation`（NamedTuple）、モジュール | `repo_id`（移設）、`_without_userinfo`（移設）、`machine_repo`（移設）、`ensure_same_repo`、`same_repo`、`lazy_affiliation`、`GUARDED` |
 | `plugins/ndf/src/ndf/progress/requirements_stage.py` | 変更 | 要求の工程の出力の検査、記録の事象、移送 | `progress/requirements_group`、`progress/requirements_wait`、`progress/repo_guard` | モジュール | `stage_epoch`（新設）、`checked_output`（変更）、`converted`（変更）、`recorded_docs`（変更）、`creation_finish`（変更）、`finish_requirements`（変更）、`guarded_write`（新設）、`replayed_finish`（新設）、`end_of_stage`（新設）、`effective_completion`（新設）、`move_requirements`・`move_one`・`_last_step`・`_record_move`・`_continue_move`（変更）、`add_parser`（変更） |
 | `plugins/ndf/src/ndf/progress/reopening.py` | 変更 | 開き直しの事象と、開き直しで戻す値。要求の工程の完了に共通の比較と確定 | `progress/requirements_stage`、`progress/requirements_wait`、`progress/run_view`、`progress/store`、`adapters/github` | `RevokeStopped`（例外）、モジュール | `restored_issues`（新設）、`restore_draft`（新設）、`replayed_enable`（新設）、`approved_target`（新設）、`keep_reopen`（新設）、`complete_requirements`（新設）、`revoker`（移設）、`plan_reopen`（変更）、`committed_reopen`（変更）、`work_stopped`（変更） |
@@ -280,6 +280,7 @@ issueOrPullRequest(number: 5335) {
 | `current_wait` | `plugins/ndf/src/ndf/progress/requirements_wait.py` | 新設 | `(events: Sequence[model.Event], rev: int, epoch: int) -> Optional[WaitRecord]` | 要求の工程の行の最後の待ちの記録が、今の回のもので閉じていなければ返す。待ちの記録より後に同じ行の `failed` か `retry` があれば、閉じたものとして None を返す |
 | `wait_drafts` | 同上 | 新設 | `(stop: Stopped, epoch: int, outputs: Sequence[Mapping[str, str]], previous: Optional[WaitRecord], now: datetime, rev: int) -> list[model.EventDraft]` | 待ちの記録を書き直す事象か、回数を使い切ったときの「待ちを閉じる事象と `transient` の失敗の事象」の組を返す |
 | `retry_used` | 同上 | 新設 | `(failures: int) -> int` | `causes.retry_delay` に渡す再実行済みの回数（`failures - 1`）を返す |
+| `creation_retry` | 同上 | 新設 | `(stop: LookupStopped, attempt: int) -> Optional[float]` | `new` の照会が `transient` で止まったときの、打ち直すまでの秒を返す。`retry_delay({"kind": "transient"}, retry_used(attempt))` と `stop.retry_after` の長いほう。`retry_delay` が None（回数を使い切った）なら None。`wait_drafts` の時刻の求め方と同じ規則を使う |
 | `claimed_resume` | 同上 | 新設 | `(st: store.Store, machine_id: str, record: WaitRecord, *, held: bool) -> ContextManager[Optional[WaitRecord]]` | 照会の再開を 1 つの呼び出しに限る。`store.run_lock` を待たずに取り、取れなければ None を渡す。呼び出し元が既に同じ排他を持つとき（`held` が真。`work` と、`reopening.work_stopped` の中の `finish`）は取り直さない。取れたら待ちの記録を読み直し、`seq` が同じで時刻を過ぎていればその記録を、変わっていれば読み直した記録を渡す |
 | `waiting_result` | 同上 | 新設 | `(machine_id: str, record: WaitRecord, now: datetime) -> dict[str, Any]` | 停止理由・残りの秒（`cause.retry_after`）・再開に打つ `next` を持つ結果 JSON を返す |
 | `due` | 同上 | 新設 | `(record: WaitRecord, now: datetime) -> bool` | やり直してよい時刻を過ぎたかを返す（`precondition` の記録は時刻を持たず、いつも真） |
@@ -353,6 +354,7 @@ GitHub が回復までの秒を示したときは、表の間隔とその秒の�
 | `current_wait` | 今の回の記録を返す | 記録の後に回が変わった → None。閉じた記録 → None。記録の後に `failed` か `retry` → None | 形の違う記録 → `InternalError` |
 | `wait_drafts` | 1 回目 → `failures` 1、2 秒後 | 上の対応の表の各行の間隔。`retry_after` 60 秒と間隔 2 秒 → 60 秒後。時刻付きの失敗だけが続いても 6 回目の失敗で、待ちを閉じる事象と失敗の事象を同じ下書きで返す | `precondition` は回数を増やさない |
 | `retry_used` | 1 → 0 | 6 → 5 | — |
+| `creation_retry` | 1 回目で GitHub が 60 秒 → 60。示さない → 2 | 5 回目 → 32 | 6 回目 → None |
 | `claimed_resume` | 排他が空いていれば記録を渡す | 取った後に `seq` が変わっていた → 読み直した記録 | 排他を取れない → None |
 | `waiting_result` | `transient` と残りの秒と `next` | 時刻を過ぎた → 残りの秒 0 | — |
 | `due` | 時刻の後 → 真 | ちょうどの時刻 | `retry_at` が無い → 真 |
@@ -649,7 +651,7 @@ GitHub が回復までの秒を示したときは、表の間隔とその秒の�
 | `wait` | 同上 | 変更 | 変えない | 作業のプロセスが止まった後、今の回の待ちの記録があれば `waiting_result` を返す |
 | `_new_drafts` | `plugins/ndf/src/ndf/progress/command.py` | 変更 | 変えない | `--carry` のとき、引き継ぎの事象（要求の工程の行の `outputs_recorded`）を、`created` の直後で `disabled` より前に置く |
 | `_prepare_new` | 同上 | 変更 | 変えない | `creation_finish` の置き換えの事象を完了と同じ書き込みに載せ、`--carry` では引き継ぎの起点と `merged` と `requirements_docs` を引き継ぎの事象にコピーする |
-| `_cmd_new` | 同上 | 変更 | 変えない | `LookupStopped` を受け、ステートマシンを作らずに停止理由と、打ったのと同じ `new` を `next` に載せた結果を返す |
+| `_cmd_new` | 同上 | 変更 | `--lookup-attempt <回>`（既定 1）を受ける | `LookupStopped` を受け、ステートマシンを作らずに停止理由を返す。`transient` なら `requirements_wait.creation_retry` で待つ秒を求め、`cause.retry_after` にその秒、`next` に `--lookup-attempt` を 1 つ増やした同じ `new` を載せる。秒が None なら `next` を載せない。`precondition` なら `--lookup-attempt` を付けない同じ `new` を載せる |
 | `_cmd_toggle` | 同上 | 変更 | 変えない | `enable` で要求の工程を有効に戻すとき、`replayed_enable` が真なら何も書かずに成功し、偽なら `restore_draft` を同じ書き込みに足す |
 | `_finish_refusal` | `plugins/ndf/src/ndf/progress/gate/finishing.py` | 変更 | 変えない | 完了済みの要求の工程への `finish` は、パスが同じなら通し（`replayed_finish` が扱う）、違えば開き直しを案内して断る。実行中の要求の工程への `finish` は、今の回の待ちの記録（`current_wait`）があるときだけ通し、無ければ今と同じく断る |
 | `_cmd_finish` | 同上 | 変更 | 変えない | 待ちの記録の判定、`claimed_resume`、`replayed_finish`、`EpochMoved` のやり直し、`complete_requirements` を呼ぶ |
@@ -677,7 +679,7 @@ GitHub が回復までの秒を示したときは、表の間隔とその秒の�
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `advance` | 待つ間に要求仕様書が直された | 利用者か担当がファイルを書き換えた | `changed_paths` | 照会せず、完了も書かない | `bad_report`、変わったパス、`finish` で渡し直す案内 | 待ちの記録は残り、時刻と回数を引き継ぐ |
-| `_cmd_new` | 照会が止まった | `LookupStopped` | `creation_finish` | ステートマシンを作らない | `transient`（`cause.retry_after` は GitHub が示したときだけ）か `precondition`、`next` は同じ `new` | 何も書かないので、打ち直してもステートマシンが二重にできることは無い |
+| `_cmd_new` | 照会が止まった | `LookupStopped` | `creation_finish` | ステートマシンを作らない | `transient` なら `cause.retry_after`（設定の間隔と GitHub が示した秒の長いほう）と、`--lookup-attempt` を 1 つ増やした `next`。回数を使い切れば `next` を載せない。`precondition` なら同じ `new` | 何も書かないので、打ち直してもステートマシンが二重にできることは無い |
 | `_cmd_finish` | 回が 2 回続けて変わった | 開き直しが続いた | `EpochMoved` | 断る | `refused`、打ち直しの案内 | 何も書かない |
 
 ### 単体テストの観点
@@ -689,7 +691,7 @@ GitHub が回復までの秒を示したときは、表の間隔とその秒の�
 | `advance` | 時刻の後に照会が通り、出力と終了を 1 回で書く | 時刻の前は作業も照会も起こさない | SHA-256 の違い → `bad_report`。上限に達した直後の `next` → 照会せず、失敗の続け方を返す。明示的な `retry` の後の `next` → 古い待ちから照会を再開しない |
 | 照会の再開の競合 | 同じ時刻に `next` と `finish` を打つ → GitHub の呼び出しは 1 組だけ、書き込みは 1 回だけ（呼び出しと書き込みの件数を数えて確かめる） | 照会の途中で中断 → 次の `next` が同じ待ちの記録から引き継ぐ | — |
 | `wait` | 待ちの記録 → `transient` と残りの秒と `next` | `precondition` の記録 | — |
-| `_cmd_new` | `--requirements` で C → 作成の時点の `issues` は A・B、`show` に `merged` | `--carry` で起点がコピーされる。`new --carry --disable` の実際の作成の処理で、引き継ぎの事象が `disabled` より前に書かれ、トランザクションが通る | 停止 → ステートマシンが無い |
+| `_cmd_new` | `--requirements` で C → 作成の時点の `issues` は A・B、`show` に `merged` | `--carry` で起点がコピーされる。`new --carry --disable` の実際の作成の処理で、引き継ぎの事象が `disabled` より前に書かれ、トランザクションが通る。`--lookup-attempt 1` の `transient`（GitHub が 60 秒を示す）→ `cause.retry_after` が 60、`next` が `--lookup-attempt 2`。示さない → 2。`--lookup-attempt 6` → `next` が無い | 停止 → ステートマシンが無い |
 | `_cmd_toggle` | `enable` で A・B に戻る | 打ち直し → 何も書かない | — |
 | `_cmd_finish`・`_cmd_check` | 待ちの記録の前後の扱い（設計書の「`finish` と `check` の扱い」） | `check` は時刻の後も GitHub を呼ばない。待ちのある実行中の要求の工程へ、直した出力で `finish` → 照会が通れば `manual_finished` でその回が完了する | パスの違う出力 → `Refused`。待ちの無い実行中の要求の工程への `finish` → 今と同じく断る |
 | 移送（`--carry`） | 要求を無効にして `--carry` で引き継いだ後、`move-requirements` が引き継ぎの事象の番号で要求仕様書を移す。旧版の `--carry` で作った記録でも、作成の書き込みの `disabled` の番号で移す | 要求の工程を `enable` した後 → 引き継ぎの事象の番号では移さない | — |
