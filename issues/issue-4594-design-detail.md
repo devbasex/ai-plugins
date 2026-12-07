@@ -34,7 +34,7 @@ plugins/ndf/
 - Draft の解除と待ちの読み分けは、`ci_cli.py` に書かずに `ci_ready.py` へ分ける。`ci_cli.py` は 984 行あり、`ndf ci merge` の補助を `ci_plan.py`・`ci_queue.py` へ分けている前例に合わせる。表の読み分け（決定 2）は GitHub を呼ばない関数にし、テストで時計と応答を差し替えて表の行ごとに確かめられるようにする
 - GitHub の問い合わせの文と応答の読み方は `github_merge.py`、送る処理は `github.py` に置く。管理者の迂回のマージ（`PULL_ID_QUERY`・`ADMIN_MERGE_MUTATION` と `_send_admin_merge`）と同じ分け方である（決定 4）
 - 停止理由の値は `contracts/causes/` の 1 ファイルが 1 つの値を持つ。`checks_pending` を結果 JSON に出すため、定義を足す（設計書の「設計の結果」に足した）
-- `ndf ci merge` の引数が変わるので、生成物の `contracts/schemas/io/ci.args.schema.json` を `plugins/ndf/bin/ndf check --write-spec` で作り直す（手で直さない。設計書の「設計の結果」に足した）
+- `ndf ci merge` の引数が変わるので、生成物の `contracts/schemas/io/ci.args.schema.json` を作り直す。作り直しは `plugins/ndf/bin/ndf check --write-spec` で行う（手で直さない。設計書の「設計の結果」に足した）
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -56,7 +56,7 @@ plugins/ndf/
 
 満たす決定: 決定 1、決定 4、受け入れ条件 1・3
 
-分け方の理由: 決定 1 は「照らし合わせの直後に、ほかの読み取りを挟まずに mutation を送る」と決めた。mutation は PR の node ID を引数に取るので、node ID を別に読むと、照らし合わせと mutation の間に読み取りが 1 回入る。そこで、`ndf ci merge` がもともと読む PR の選択（`PULL_FIELDS` と REST の応答）から node ID も受け取る。決定 4 の代償の「node ID を読む処理」は、この形で読み取りの回数を増やさずに満たす。
+分け方の理由: 決定 1 は「突き合わせの直後に、ほかの読み取りを挟まずに mutation を送る」と決めた。mutation は PR の node ID を引数に取るので、node ID を別に読むと、突き合わせと mutation の間に読み取りが 1 回入る。そこで、`ndf ci merge` がもともと読む PR の選択（`PULL_FIELDS` と REST の応答）から node ID も受け取る。決定 4 の代償の「node ID を読む処理」は、この形で読み取りの回数を増やさずに満たす。
 
 ### 関数の仕様
 
@@ -93,7 +93,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `MergeOutcome` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 項目 `merge_state: str = ""`・`base_ref: str = ""` を足す | 断られた後に読み直した PR の `mergeStateStatus` とマージ先を、呼び手へ渡す |
+| `MergeOutcome` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 項目 `merge_state: str = ""`・`base_ref: str = ""` を足す | 断られた後に読み直した PR の `mergeStateStatus` とマージ先を、呼び出し元へ渡す |
 | `ReadyMark` | 同上 | 新設 | `NamedTuple(draft: bool, head_sha: str, base_ref: str, ready_at: Optional[str])` | mutation の応答の PR（Draft か・HEAD・マージ先・最後の解除の時刻）を持つ |
 | `RollupRun` | 同上 | 新設 | `NamedTuple(run: dict, required: bool)` | 必須のチェックの問い合わせの 1 件を、REST の check run の形（`ci.check_of` が読む形）と必須かどうかで持つ |
 | `ready_mark_of` | 同上 | 新設 | `(data: dict) -> ReadyMark` | mutation の応答の `markPullRequestReadyForReview.pullRequest` を読む |
@@ -110,10 +110,17 @@ plugins/ndf/
 - `REQUIRED_ROLLUP_QUERY`: `pullRequest(number:)` の `commits(last: 1)` の `statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { ... on CheckRun { databaseId name status conclusion startedAt completedAt isRequired(pullRequestNumber: $number) } ... on StatusContext { context state createdAt isRequired(pullRequestNumber: $number) } } } }`
 - `READY_EVENT_QUERY`: `pullRequest(number:) { timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) { nodes { ... on ReadyForReviewEvent { createdAt } } } }`
 
-`rollup_runs_of` は、`CheckRun` を REST の check run の形（`name`・`status`・`conclusion`・`started_at`・`completed_at`・`id`）へ写す。`StatusContext` は、`domains/release/required_checks.status_run` と同じ規則（結論の出ていない `pending` は実行中、ほかは終わった結論）で写し、始まった時刻を `createdAt` にする。`status_run` は REST の commit status（`updated_at`・`id` を持つ）を受けるので、そのままは使えない。写した後の状態と結論は `ci.check_of` で読む（「既存の部品の再利用」）。
+`rollup_runs_of` は、応答の 2 種類の実行を REST の check run の形へ変換する。変換した後の状態と結論は `ci.check_of` で読む（「既存の部品の再利用」）。
+
+| 応答の種類 | 変換の規則 |
+| --- | --- |
+| `CheckRun` | REST の check run の形（`name`・`status`・`conclusion`・`started_at`・`completed_at`・`id`）へ変換する |
+| `StatusContext` | `domains/release/required_checks.status_run` と同じ規則（結論の出ていない `pending` は実行中、ほかは終わった結論）で変換し、始まった時刻を `createdAt` にする |
+
+`status_run` そのものは使えない。`status_run` は REST の commit status（`updated_at`・`id` を持つ）を受けるためである。
 
 - `GitHub.mark_ready`
-  - 事前条件: `pull.draft` が真で、呼び手が head のブランチ・マージ先・HEAD を照らし終えている。`pull.node_id` が空なら、`PULL_ID_QUERY` で node ID を読んでから送る（読み取りが 1 回入る。`Pull` を node ID の無い選択から作った呼び手だけが通る）
+  - 事前条件: `pull.draft` が真で、呼び出し元が head のブランチ・マージ先・HEAD を突き合わせ終えている。`pull.node_id` が空なら、`PULL_ID_QUERY` で node ID を読んでから送る（読み取りが 1 回入る。`Pull` を node ID の無い選択から作った呼び出し元だけが通る）
   - 副作用: GitHub の PR を Draft でない状態にする（ネットワーク）
 - `GitHub.required_rollup`・`GitHub.ready_event_at`
   - 副作用: GitHub の GraphQL の読み取り 1 回（ネットワーク）
@@ -122,11 +129,11 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `GitHub.mark_ready` | GitHub が要求を断った | 権限が無い・PR が閉じたなど（`GitHubError` の `passing` が偽） | `GitHub.graphql` が `GitHubError` を上げる | 呼び出し元へ返す（`ci_ready.mark` が `precondition` にする） | 呼び手の結果に任せる | 呼び手が記録を消す。権限が直れば打ち直せる |
+| `GitHub.mark_ready` | GitHub が要求を断った | 権限が無い・PR が閉じたなど（`GitHubError` の `passing` が偽） | `GitHub.graphql` が `GitHubError` を上げる | 呼び出し元へ返す（`ci_ready.mark` が `precondition` にする） | 呼び出し元の結果に任せる | 呼び出し元が記録を消す。権限が直れば打ち直せる |
 | `GitHub.mark_ready` | 応答を受け取れない | 通信の切断・時間切れ・5xx・上限（`passing` が真） | 同上 | 呼び出し元へ返す（`ci_ready.mark` が `infra_wait` にする） | 同上 | 記録は残す。打ち直せる（決定 3） |
 | `GitHub.required_rollup`・`GitHub.ready_event_at` | 読めない | 通信・上限・権限 | 同上 | 呼び出し元へ返す | `ndf ci merge` の `main` が今と同じ `_github_stopped`（`retry_after` があれば `infra_wait`、無ければ `unknown`） | 記録は残る。打ち直せる |
 | `ready_mark_of` | 応答に `pullRequest` が無い | GitHub の応答の形の変化 | 読む関数の中 | 呼び出し元へ返す（`GitHubError` にする） | 同上 | 同上 |
-| `rollup_runs_of` | 続きのページがある | 101 件以上のチェック | 読む関数の中 | 既定値で続ける（2 つ目の値を真にする） | 呼び手が「読み切れていない必須のチェックがある」として待ちにする | 後始末なし |
+| `rollup_runs_of` | 続きのページがある | 101 件以上のチェック | 読む関数の中 | 読めた分だけを返し、2 つ目の値（読み残しあり）を真にする | 呼び出し元が「読み切れていない必須のチェックがある」として待ちにする | 後始末なし |
 
 `rollup_runs_of` で続きのページを読まずに待ちにする理由: 読めていない実行に必須のチェックがあるかは分からない。読めた分だけで「すべて通った」と決めると、待つべきチェックを見落としてマージを送る。期限（決定 2）で `not_ci` に止まるので、待ち続けることは無い。リリースの PR の読み取り（`domains/release/gather.py` の `UNREAD_CHECKS`）と同じ倒し方である。
 
@@ -134,7 +141,7 @@ plugins/ndf/
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `GitHub.mark_ready` | 無し（結果は呼び手が結果 JSON に書く） | — | node ID と token |
+| `GitHub.mark_ready` | 無し（結果は呼び出し元が結果 JSON に書く） | — | node ID と token |
 
 ### 既存の部品の再利用
 
@@ -149,7 +156,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `GitHub.mark_ready` | 差し替えた GraphQL の応答から `ReadyMark` を返し、送った文書が mutation で引数が `pull.node_id` | `node_id` が空なら `PULL_ID_QUERY` を先に 1 回読む | 断られた誤り（`passing` が偽）と応答の無い誤り（`unreached`）を、そのまま `GitHubError` で上げる |
-| `rollup_runs_of` | `CheckRun` と `StatusContext` を 1 件ずつ含む応答を、REST の形と `isRequired` に写す | 実行が 0 件で空の並び | `hasNextPage` が真で 2 つ目の値が真 |
+| `rollup_runs_of` | `CheckRun` と `StatusContext` を 1 件ずつ含む応答を、REST の形と `isRequired` に変換する | 実行が 0 件で空の並び | `hasNextPage` が真で 2 つ目の値が真 |
 | `ready_at_of` | イベントが 1 件で、その `createdAt` | イベントが 0 件で None | — |
 | `GitHub._merge_with` | 405 で断られた後の `MergeOutcome` に、読み直した PR の `merge_state` と `base_ref` が入る | — | — |
 
@@ -167,7 +174,7 @@ plugins/ndf/
 | `ReadyRecord.load` | 同上 | 新設 | `(path: Path, pull: Pull, reviewed: str) -> Optional[ReadyRecord]` | 記録を読み、PR・レビューした HEAD・マージ先が今の PR と同じときだけ返す |
 | `ReadyRecord.save` | 同上 | 新設 | `(self, path: Path) -> None` | 記録を書く（一時ファイルからの置き換え） |
 | `ReadyRecord.drop` | 同上 | 新設 | `(path: Path) -> None` | 記録を消す（無ければ何もしない） |
-| `mark` | 同上 | 新設 | `(hub: GitHub, pull: Pull, path: Path, reviewed: str, now: datetime) -> ReadyRecord \| dict` | 記録を書いてから Draft を外し、応答を照らして、解除の時刻を書いた記録か、止まる結果を返す |
+| `mark` | 同上 | 新設 | `(hub: GitHub, pull: Pull, path: Path, reviewed: str, now: datetime) -> ReadyRecord \| dict` | 記録を書いてから Draft を外し、応答を突き合わせて、解除の時刻を書いた記録か、止まる結果を返す |
 | `recover` | 同上 | 新設 | `(hub: GitHub, pull: Pull, record: ReadyRecord, path: Path) -> ReadyRecord` | 解除の時刻が空の記録に、Draft 解除のイベントの時刻（無ければ要求の時刻）を書いて返す |
 | `Sorted` | 同上 | 新設 | `NamedTuple(action: str, cause: Optional[str], detail: str, retry_after: Optional[float] = None, behind: bool = False)` | 読み分けの結果。`action` は `merge`・`wait`・`stop` |
 | `sort_after_ready` | 同上 | 新設 | `(pull: Pull, merge_state: str, runs: list[RollupRun], unread: bool, record: ReadyRecord, now: datetime, budget: float, grace: float, interval: float) -> Sorted` | 決定 2 の表と期限・登録の猶予で、送る・待つ・止まるを決める |
@@ -176,8 +183,8 @@ plugins/ndf/
 - `ReadyRecord.load`
   - 事後条件: 返した記録の `pr`・`reviewed`・`base` は、`pull.number`・`reviewed`・`pull.base_ref` と同じである。違う記録と壊れた記録は None で、ファイルは消さない（次の `save` が上書きする）
 - `mark`
-  - 事前条件: `pull.draft` が真で、呼び手が head のブランチ・マージ先・HEAD を照らし終えている
-  - 事後条件: 返り値が記録なら、PR は Draft でなく、記録の `ready_at` に解除の時刻（応答のイベントの時刻。無ければ要求の時刻）がある。返り値が結果 JSON なら、`infra_wait` のときだけ記録が残る
+  - 事前条件: `pull.draft` が真で、呼び出し元が head のブランチ・マージ先・HEAD を突き合わせ終えている
+  - 事後条件: 返り値が記録なら、PR は Draft でなく、記録の `ready_at` に解除の時刻（応答のイベントの時刻。無ければ要求の時刻）がある。返り値が結果 JSON のとき、`mark` は記録を消さない。後で `finish` が、`infra_wait` のときだけ記録を残し、ほかの停止理由では消す
   - 副作用: 記録のファイル（書く）、GitHub の mutation 1 回
 - `recover`
   - 事前条件: `record.ready_at` が None で、`pull.draft` が偽
@@ -203,7 +210,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `mark` | GitHub が解除を断った | 権限が無いなど（`GitHubError.passing` が偽） | `GitHub.mark_ready` の送出 | 止める | `precondition`。説明に「PR #N は Draft のまま」と GitHub の応答。終了コードは `precondition` の値 | `finish` が記録を消す。権限を直して打ち直せる |
 | `mark` | 応答を受け取れない | `GitHubError.passing` が真 | 同上 | 止める | `infra_wait`。説明に「Draft を外す要求の結果を確かめられなかった」。`retry_after` は誤りの値 | 記録は残す。打ち直しで `recover` か `mark` をやり直す |
-| `mark` | 応答の HEAD かマージ先が照らした値と違う | 照らした後の push・マージ先の変更 | `mark` の中で `ReadyMark` と照らす | 止める | `refused`。説明に HEAD かマージ先が変わったことと「Draft は外れている」 | `finish` が記録を消す。単位の打ち直しは今の `refused` と同じ |
+| `mark` | 応答の HEAD かマージ先が突き合わせた値と違う | 突き合わせた後の push・マージ先の変更 | `mark` の中で `ReadyMark` と突き合わせる | 止める | `refused`。説明に HEAD かマージ先が変わったことと「Draft は外れている」 | `finish` が記録を消す。ユニットの打ち直しは今の `refused` と同じ |
 | `recover` | イベントを読めない | 通信・上限 | `GitHub.ready_event_at` の送出 | 呼び出し元へ返す | `main` の `_github_stopped`（`retry_after` があれば `infra_wait`） | 記録は残る。打ち直せる |
 | `ReadyRecord.save` | 書けない | ディスク・権限 | `OSError` | 呼び出し元へ返す（上げる） | `ndf ci merge` が例外で落ちる（結果 JSON が無く、`merge_unit` は今と同じ `bad_report`） | mutation の前に書くので、書けなければ Draft は変えていない。打ち直せる |
 | `sort_after_ready` | 期限を過ぎた | 要求の時刻＋`budget` を過ぎても待ちの行に当たる | 関数の中 | 止める | `not_ci`。説明に「Draft を外した後の必須のチェックを期限まで待った」と待っていたチェックの名前 | `finish` が記録を消す |
@@ -227,7 +234,12 @@ plugins/ndf/
 | `sort_after_ready` | `blocked` で、必須のチェックがすべて通っていて、新しい実行の無い必須のチェックがある | 要求の時刻＋`grace` の内なら待ちの行。過ぎたら `stop`・`not_ci`。説明に「Draft を外した後に走り直さなかった必須のチェック（名前）があり、マージ先の規則が断った」 |
 | `sort_after_ready` | `blocked` で、必須のチェックのすべてに新しい実行があり、すべて通っている（必須のチェックが 0 件を含む） | `stop`・`not_ci`。説明に「必須のチェックは Draft を外した後に走り直して通っているが、マージ先の規則が断った」 |
 
-待ちの行の扱い: 今の時刻が要求の時刻＋`budget` を過ぎていれば `stop`・`not_ci`（異常系の表の期限の行）。過ぎていなければ `wait`・`checks_pending` で、`retry_after` は `interval` を「期限まで」と「猶予の終わりまで（登録待ちの行だけ）」の近いほうの残りの秒で切り詰めた値（1 秒より短くしない）、説明は待っているチェックの名前（登録待ちなら新しい実行の無いチェックの名前）である。
+待ちの行の扱い: 今の時刻が要求の時刻＋`budget` を過ぎていれば `stop`・`not_ci`（異常系の表の期限の行）。過ぎていなければ `wait`・`checks_pending` で、返す値は次のとおりである。
+
+| 値 | 中身 |
+| --- | --- |
+| `retry_after` | `interval` を、「期限まで」と「猶予の終わりまで（登録待ちの行だけ）」の近いほうの残りの秒で切り詰めた値（1 秒より短くしない） |
+| 説明 | 待っているチェックの名前（登録待ちなら新しい実行の無いチェックの名前） |
 
 分け方の理由: 期限の判定を行ごとに書かず「待ちの行の扱い」にまとめたのは、設計書の決定 2 の「期限」が、表で待ちになる行すべてに同じ規則で当たるためである。
 
@@ -249,7 +261,7 @@ plugins/ndf/
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 同じユニットの `ndf ci merge` の打ち直し | 回の保存先の `ready.json` | 取らない。1 つのユニットのマージは `units_flow` が 1 本ずつ打つ（同じキーの `_Flow.settle` は同時に走らない） | mutation の前に記録を書くので、どこで中断しても、打ち直しは PR を読み直して Draft なら `mark`、Draft でなければ `recover` から続く |
-| 別のユニットの `ndf ci merge` | 無し（回の保存先は単位ごとに別） | 不要 | — |
+| 別のユニットの `ndf ci merge` | 無し（回の保存先はユニットごとに別） | 不要 | — |
 
 ### 単体テストの観点
 
@@ -271,7 +283,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_add_merge_options` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 変えない | 引数 `--ready <ファイル>` を足す（help に、照らし合わせの後に Draft を外すこと、4 つの引数が必要なこと、`checks_pending` を返すことを書く） |
+| `_add_merge_options` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 変えない | 引数 `--ready <ファイル>` を足す（help に、突き合わせの後に Draft を外すこと、4 つの引数が必要なこと、`checks_pending` を返すことを書く） |
 | `_invalid_args` | 同上 | 変更 | 変えない | `--ready` があり `--pr`・`--branch`・`--base`・`--reviewed` のどれかが無ければ、PR を読む前に `invalid` を返す |
 | `_merge` | 同上 | 変更 | 変えない | `--ready` があれば `ci_ready.finish(Path(args.ready), _merge_checked(args))`、無ければ `_merge_checked(args)` を返す |
 | `_merge_checked` | 同上 | 新設 | `(args: argparse.Namespace) -> dict` | 今の `_merge` の本体。`_before_reading` の直後に、Draft の PR は `ci_ready.mark`、記録のある Draft でない PR は `ci_ready.recover` と `sort_after_ready` を通し、送るときだけ今の流れへ進む |
@@ -281,21 +293,21 @@ plugins/ndf/
   - 事後条件: Draft を外した回で送ったマージは最大 2 回、打ち直しの回は最大 1 回である。`--ready` が無い呼び出しと、記録の無い Draft でない PR では、今と同じ読み取りと送り方になる
   - 副作用: `ci_ready.mark`・`recover` を通じて記録のファイルと GitHub
 
-`_merge_checked` で Draft の解除を置く場所は、`_before_reading`（`--match-head-commit` と `--reviewed` の照らし合わせ）の直後、`release_config.read_pair_of` より前である。head のブランチとマージ先の照らし合わせ（`_foreign`）は、その前の `_numbered_target` で済んでいる。設定の読み取りより前に置くのは、決定 1 の「照らし合わせの直後に、ほかの読み取りを挟まない」ためである。
+`_merge_checked` で Draft の解除を置く場所は、`_before_reading` の直後で、`release_config.read_pair_of` より前である。`_before_reading` は `--match-head-commit` と `--reviewed` を突き合わせる。head のブランチとマージ先の突き合わせ（`_foreign`）は、その前の `_numbered_target` で済んでいる。設定の読み取りより前に置くのは、決定 1 の「突き合わせの直後に、ほかの読み取りを挟まない」ためである。
 
-断られた後に `_after_refusal` へ入るのは、Draft を外した回で、`MergeOutcome` がマージされておらず、種類がキューの待ち（`MERGE_QUEUE_PENDING`）・`TARGET_MOVED`・方式の断り（`METHOD_REFUSED`）・承認の取り直しのどれでもないときだけである。キューの待ちは今と同じ結果を返す（設計書のテスト設計の「キュー」の行）。
+断られた後に `_after_refusal` へ入るのは、Draft を外した回で、`MergeOutcome` がマージされていないときだけである。ただし、`MergeOutcome` の種類が次のどれかなら入らない。キューの待ち（`MERGE_QUEUE_PENDING`）・`TARGET_MOVED`・方式の断り（`METHOD_REFUSED`）・承認の取り直しである。キューの待ちは今と同じ結果を返す（設計書のテスト設計の「キュー」の行）。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_invalid_args` | `--ready` の組の引数が足りない | 呼び手の誤り | 引数の確かめ | 止める | `invalid`。説明に「--ready は --pr・--branch・--base・--reviewed と組で渡す」 | 記録に触れない。引数を直して打ち直す |
+| `_invalid_args` | `--ready` の組の引数が足りない | 呼び出し元の誤り | 引数の確かめ | 止める | `invalid`。説明に「--ready は --pr・--branch・--base・--reviewed と組で渡す」 | 記録に触れない。引数を直して打ち直す |
 | `_after_refusal` | 送り直しも断られた | チェックの再実行・規則の変化 | `resend` の `MergeOutcome` | 止める | 今の分類（`_merged` が組む `refusal_kind` の種類） | `finish` が記録を消す |
 | `_after_refusal` | 必須のチェックを読めない | 通信・上限 | `GitHub.required_rollup` の送出 | 呼び出し元へ返す | `main` の `_github_stopped` | 記録は残る。打ち直しで読み分けから続く |
 
 ### 単体テストの観点
 
-設計書のテスト設計の受け入れ条件 1〜4 と「`Pull` の読み方」の行を、`ndf ci merge` を `main` から呼び、GitHub を差し替えて確かめる（`plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py`）。関数ごとの観点は次のとおりである。
+設計書のテスト設計の受け入れ条件 1〜4 と「`Pull` の読み方」の行を確かめる。`ndf ci merge` を `main` から呼び、GitHub を差し替える（`plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py`）。関数ごとの観点は次のとおりである。
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
@@ -307,7 +319,7 @@ plugins/ndf/
 
 満たす決定: 決定 2（工程の側の待ち）、受け入れ条件 1
 
-分け方の理由: 決定 2 は、`checks_pending` をマージキューの待ちと区別できる種類で待ちの一覧に載せると決めた。キューの待ちの例外 `Queued` を流用すると、`units_flow` の `except Queued` が受けてキューの一覧へ入れ、`units_queue.action` が「キューに無い開いた PR」を打ち直し 1 回の後に失敗にする。そこで、例外 `ChecksPending` と一覧の欄を別に足し、打ち直しの時刻だけで動かす。期限は `ndf ci merge` が記録から決めるので、一覧の欄は期限を持たない（決定 2）。
+分け方の理由: 決定 2 は、`checks_pending` をマージキューの待ちと区別できる種類で待ちの一覧に載せると決めた。キューの待ちの例外 `Queued` を流用すると、`units_flow` の `except Queued` が受けてキューの一覧へ入れる。すると `units_queue.action` が、「キューに無い開いた PR」を打ち直し 1 回の後に失敗にする。そこで、例外 `ChecksPending` と一覧の欄を別に足し、打ち直しの時刻だけで動かす。期限は `ndf ci merge` が記録から決めるので、一覧の欄は期限を持たない（決定 2）。
 
 ### 関数の仕様
 
@@ -329,7 +341,7 @@ plugins/ndf/
 - `Board.add_pending`
   - 事前条件: `ticket.retry_after` が数値（`ndf ci merge` の `retry_after`）。無ければ方針 `test-triage.check-wait` の最初の間隔を使う
 
-中断から起動し直したときは、今の `land(None)` → `units_flow.remerge` を通る。PR は開いたままキューに無いので、`queue.json` の無いユニットは `ticket.resend()`（`merge_unit`）を打ち、`ndf ci merge` は同じ `ready.json` から読み分けを続ける。
+中断から起動し直したときは、今の `land(None)` → `units_flow.remerge` を通る。PR は開いたままキューに無いので、`queue.json` の無いユニットは `ticket.resend()`（`merge_unit`）を打つ。`ndf ci merge` は同じ `ready.json` から読み分けを続ける。
 
 ### 異常系の処理
 

@@ -2,7 +2,7 @@
 
 元の設計書: [issue-4605-design.md](./issue-4605-design.md)
 
-この詳細設計は、#5041 の詳細設計（[issue-5041-design-detail.md](./issue-5041-design-detail.md)）の `HeadReader` と `--required-key` の経路の上に書く。
+この詳細設計は、#5041 の詳細設計を前提に書く。前提にするのは、その `HeadReader` と `--required-key` の経路である（[issue-5041-design-detail.md](./issue-5041-design-detail.md)）。
 
 ## モジュールマップ
 
@@ -25,12 +25,14 @@ plugins/ndf/
 
 分け方の理由（設計書の「解き方の全体像」の最後の箇条からの変更を含む）:
 
-- 設計書は「名前を決める処理は `testing/declared.py` の 1 つの関数に置く」とした。しかし、判定は必須のチェックの名前の規則（`adapters/ci.py` の `required_key`・`fulfils`・`bare_name` と、分割の番号の形 `_SHARD`）に依る。`declared.py` は「標準ライブラリと `ndf.identity`・`ndf.testing.weight` だけで書く（hook の guard も読む）」とモジュールの説明で決めてあり、`adapters/ci.py` を import できない（`adapters/ci.py` が `declared.py` を import しているので、循環にもなる）。規則を `declared.py` へ写すと、同じ規則が 2 か所に分かれる（設計書の決定 2 の根拠の Value 11 に反する）
-- そこで、判定の関数 `test_checks` は名前の規則と同じ `adapters/ci.py` に置く。`adapters/ci.py` には、ワークフローのファイルから suite の `runner` を決める `runner_of` があり、`ci_jobs` を読む前例もある。`declared.py` には、設定の本文から suite の `ci_jobs` を「テストの suite」と「テストでない suite」に分けて読む部分（`ci_jobs_of`）だけを置く。設定を読む規則（`kind` の既定は `test`）を、今の `load_suites` と同じ所に保つためである
-- ワークフローの YAML からジョブのチェックの名前を読む処理は、`ci_setup._job_checks`（ジョブの `name`、無ければジョブ ID の集合）が既にある。ジョブ ID ごとの名前が要るので、`adapters/ci.py` に `workflow_checks`（ジョブ ID → 名前）を作り、`_job_checks` はその値の集合を返す形に寄せる。YAML を読む処理を 2 つにしない
-- 1 つのコミットの複数のファイルを読む処理は、今の `GitHub.files_at`（複数のコミットの 1 つのファイル）と対になる `GitHub.files_in` として adapter に置く（設計書の決定 2 の「読み方と回数」）
+- 設計書は「名前を決める処理は `testing/declared.py` の 1 つの関数に置く」とした。しかし、判定は必須のチェックの名前の規則に依る。規則は、`adapters/ci.py` の `required_key`・`fulfils`・`bare_name` と、分割の番号の形 `_SHARD` である
+  - `declared.py` は、モジュールの説明で「標準ライブラリと `ndf.identity`・`ndf.testing.weight` だけで書く（hook の guard も読む）」と決めてある。そのため、`adapters/ci.py` を import できない。`adapters/ci.py` が `declared.py` を import しているので、循環にもなる
+  - 規則を `declared.py` へコピーすると、同じ規則が 2 か所に分かれる（設計書の決定 2 の根拠の Value 11 に反する）
+- そこで、判定の関数 `test_checks` は名前の規則と同じ `adapters/ci.py` に置く。`adapters/ci.py` には `runner_of` があり、`ci_jobs` を読む前例もある。`runner_of` は、ワークフローのファイルから suite の `runner` を決める。`declared.py` には、`ci_jobs_of` だけを置く。設定の本文から suite の `ci_jobs` を、「テストの suite」と「テストでない suite」に分けて読む部分である。設定を読む規則（`kind` の既定は `test`）を、今の `load_suites` と同じ所に保つためである
+- ワークフローの YAML からジョブのチェックの名前を読む処理は、`ci_setup._job_checks` が既にある（ジョブの `name`、無ければジョブ ID の集合）。ジョブ ID ごとの名前が要るので、`adapters/ci.py` に `workflow_checks`（ジョブ ID → 名前）を作る。`_job_checks` は、その値の集合を返す形に寄せる。YAML を読む処理を 2 つにしない
+- 1 つのコミットの複数のファイルを読む処理は、`GitHub.files_in` として adapter に置く。今の `GitHub.files_at`（複数のコミットの 1 つのファイル）と対になる関数である（設計書の決定 2 の「読み方と回数」）
 
-設計書の「設計の結果」には、`adapters/ci.py`・`adapters/github.py`・`ci_setup.py` を足した。
+設計書の「設計の結果」は、`adapters/ci.py`・`adapters/github.py`・`ci_setup.py` も触るファイルに挙げている。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -45,7 +47,7 @@ plugins/ndf/
 
 満たす決定: 決定 1、受け入れ条件 4・5
 
-分け方の理由: 上のモジュールマップの理由のとおり。`load_suites` は作業場所のファイルを読むが、この経路は GitHub から読んだ本文を受けるので、本文を受ける関数を足す。
+分け方の理由: 上のモジュールマップの理由のとおり。`load_suites` は作業場所のファイルを読む。この経路は GitHub から読んだ本文を受けるので、本文を受ける関数を足す。
 
 ### 関数の仕様
 
@@ -56,7 +58,7 @@ plugins/ndf/
 | `ci_jobs_of` | 同上 | 新設 | `(project: object) -> CiJobs` | 設定の値の `test.suites` の `ci_jobs` を、`weight.is_test_suite` でテストとテストでないものに分けて読む |
 
 - `ci_jobs_of`
-  - 事後条件: 形の違う値（`test.suites` が並びでない、suite が辞書でない、`ci_jobs` が文字列の並びでない、空の文字列）は読み飛ばし、例外を上げない
+  - 事後条件: 形の違う値は読み飛ばし、例外を上げない。形の違う値は、`test.suites` が並びでない、suite が辞書でない、`ci_jobs` が文字列の並びでない、空の文字列である
 
 ### 異常系の処理
 
@@ -74,7 +76,7 @@ plugins/ndf/
 
 満たす決定: 決定 1、受け入れ条件 1・4・5
 
-分け方の理由: 判定 `test_checks` は GitHub を呼ばない関数にし、設定とワークフローの本文をテストで直接与えられるようにする。式（`${{ … }}`）を含むジョブの名前を照らす規則は `_job_pattern` 1 つに置き、「必須のチェックに当たるか」と「1 つの名前にまとまるか」の両方がそれを使う。
+分け方の理由: 判定 `test_checks` は GitHub を呼ばない関数にし、設定とワークフローの本文をテストで直接与えられるようにする。式（`${{ … }}`）を含むジョブの名前を突き合わせる規則は、`_job_pattern` 1 つに置く。「必須のチェックに当たるか」と「1 つの名前にまとまるか」の両方が、それを使う。
 
 ### 関数の仕様
 
@@ -87,15 +89,15 @@ plugins/ndf/
 
 `_job_pattern` の規則:
 
-- 末尾の分割の番号の形は、`(<a>/<b>)` の `<a>`・`<b>` がそれぞれ数か `${{ … }}` の式のものとする（設計書の「式を数に置き換えると末尾が分割の番号 `(k/n)` になる名前」）。`pytest (${{ matrix.shard }}/6)` のまとまりの名前は `pytest` である
+- 末尾の分割の番号の形は `(<a>/<b>)` とする。`<a>`・`<b>` は、それぞれ数か `${{ … }}` の式である（設計書の「式を数に置き換えると末尾が分割の番号 `(k/n)` になる名前」）。`pytest (${{ matrix.shard }}/6)` のまとまりの名前は `pytest` である
 - それ以外の式を含む名前（`test (${{ matrix.os }})`）は、式を含んだままの名前を 1 つのまとまりの名前として数える
 - 照合の形は、名前の式でない部分を文字どおりにし、式の部分を 1 文字以上の任意の文字列にした正規表現である
 
 `test_checks` の手順:
 
-1. テストの suite の `ci_jobs` が指すジョブを集める。`job` があればそのジョブだけ、ファイルだけならそのファイルのすべてのジョブから、テストでない suite が指すジョブ（ファイルだけの指定ならそのファイルのすべてのジョブ）を除いたもの
+1. テストの suite の `ci_jobs` が指すジョブを集める。`job` があれば、そのジョブだけを集める。ファイルだけなら、そのファイルのすべてのジョブから、テストでない suite が指すジョブを除いたものを集める。テストでない suite がファイルだけを指すなら、そのファイルのすべてのジョブを除く
 2. ファイルだけの指定から集めたジョブは、そのファイルの残りのジョブのまとまりの名前が 1 つのときだけ使う。2 つ以上なら、そのファイルからは集めない（分類の保留）
-3. `required` の名前ごとに、集めたジョブのどれかの照合の形に当たれば、テストのチェックに入れる。当たるかは、必須のチェックの検証のキー（`required_key`）を照合の形で調べる。キーが分割を名指ししていなければ、ジョブのまとまりの名前の照合の形でも調べる（`Tests / pytest` は前置きを外した `pytest` で、`pytest (1/6)` は名指しのまま照らす）
+3. `required` の名前ごとに、集めたジョブのどれかの照合の形に当たれば、テストのチェックに入れる。当たるかは、必須のチェックの検証のキー（`required_key`）を照合の形で調べる。キーが分割を名指ししていなければ、ジョブのまとまりの名前の照合の形でも調べる。`Tests / pytest` は前置きを外した `pytest` で、`pytest (1/6)` は名指しのまま突き合わせる
 4. `workflows` の値が None のファイル（無い・読めない）は、ジョブが無いものとして飛ばす
 
 - `workflow_checks`
@@ -132,7 +134,7 @@ plugins/ndf/
 
 ### 単体テストの観点
 
-設計書のテスト設計の「決定 1」の行と受け入れ条件 4・5 の行を、`test_checks` の入力（`CiJobs`・ワークフローの読んだ値・必須のチェックの並び）で確かめる（`plugins/ndf/tests/testing/test_declared_test_checks.py`）。
+設計書のテスト設計の「決定 1」の行と受け入れ条件 4・5 の行を、`test_checks` の入力で確かめる。入力は `CiJobs`・ワークフローの読んだ値・必須のチェックの並びである。テストのファイルは `plugins/ndf/tests/testing/test_declared_test_checks.py` である。
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
@@ -145,7 +147,7 @@ plugins/ndf/
 
 満たす決定: 決定 2
 
-分け方の理由: 設計書の決定 2 の「読み方と回数」のとおり、パスごとの選択（`github_pulls.files_at_selections([SHA], パス)` の値）をパスを名前にした 1 つの辞書にまとめ、`GitHub.aliased_partial` へ渡す。照会の失敗とファイルの無さを分けて返す形は、今の `files_at` に合わせる。
+分け方の理由: 設計書の決定 2 の「読み方と回数」のとおりにする。パスごとの選択（`github_pulls.files_at_selections([SHA], パス)` の値）を、パスを名前にした 1 つの辞書にまとめる。その辞書を `GitHub.aliased_partial` へ渡す。照会の失敗とファイルの無さを分けて返す形は、今の `files_at` に合わせる。
 
 ### 関数の仕様
 
@@ -163,7 +165,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `GitHub.files_in` | 照会が失敗した選択がある | 上限・通信・5xx | `aliased_partial` の `Unread` | 呼び出し元へ返す（最初の `Unread.error` を上げる） | `ndf ci watch` の `main` の `_github_stopped`（`retry_after` があれば `infra_wait`） | 打ち直せる |
 
-読めた本文があっても失敗を上げる理由: 一部のワークフローだけで分類すると、同じコミットの同じ落ちが、取得の成否で `test_failed` にも `check_failed` にもなる（設計書の決定 2 の「読めないときの扱い」）。
+読めた本文があっても失敗を上げる理由: 一部のワークフローだけで分類すると、取得の成否で結果が変わる。同じコミットの同じ落ちが、`test_failed` にも `check_failed` にもなる（設計書の決定 2 の「読めないときの扱い」）。
 
 ### 単体テストの観点
 
@@ -175,7 +177,7 @@ plugins/ndf/
 
 満たす決定: 決定 2、受け入れ条件 1・2・3
 
-分け方の理由: 決定 2 の「ワークフローを読む時点」のとおり、ワークフローを読むのは読んでいるコミットで落ちた必須のチェックを見つけたときだけにする。`HeadReader.__call__` は、まずテストのチェックを空として読み、落ちた必須のチェック（`failed_other`）があるときだけ `_tests_for(sha)` で名前を決めて、同じチェックの一覧で読み直す。チェックの一覧を GitHub から読み直さない。設定の値は #5041 の `_required_for` が SHA ごとに覚えたもの（`_project_at`）を使い、設定を 2 度読まない。
+分け方の理由: 決定 2 の「ワークフローを読む時点」のとおりにする。ワークフローを読むのは、読んでいるコミットで落ちた必須のチェックを見つけたときと、`always_tests` が真のとき（下の「`always_tests` を置く理由」）だけである。`HeadReader.__call__` は、まずテストのチェックを空として読む。落ちた必須のチェック（`failed_other`）があるか `always_tests` が真のときだけ、`_tests_for(sha)` で名前を決め、同じチェックの一覧で読み直す。チェックの一覧を GitHub から読み直さない。設定の値は、#5041 の `_required_for` が SHA ごとに覚えたもの（`_project_at`）を使う。設定を 2 度読まない。
 
 ### 関数の仕様
 
@@ -192,13 +194,13 @@ plugins/ndf/
   - 事後条件: `self._tests_at[sha]` に返した並びがある。同じ SHA の 2 回目は GitHub を読まない
   - 副作用: GitHub の GraphQL の読み取り（SHA ごとに 1 回。読むファイルが無ければ 0 回）
 
-`always_tests` を置く理由: `--merge-failed` の名前は、マージの段階から引き継いだ落ちで、読んでいるコミットの一覧に落ちが無くてもテストかどうかを分ける必要がある（`Classifier.from_merge`）。テンプレートは `--after-merge` を使っていないが、手で打つ使い方で分類が変わらないようにする。
+`always_tests` を置く理由: `--merge-failed` の名前は、マージの処理から引き継いだ落ちである。読んでいるコミットの一覧に落ちが無くても、テストかどうかを分ける必要がある（`Classifier.from_merge`）。テンプレートは `--after-merge` を使っていない。それでも、手で打つ使い方で分類が変わらないようにする。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `HeadReader._tests_for` | ワークフローの照会が失敗した | 上限・通信 | `GitHub.files_in` の `GitHubError` | 呼び出し元へ返す（覚えない） | `main` の `_github_stopped`（`retry_after` があれば `infra_wait`）。テストのチェックを空として `check_failed` を返さない | 打ち直せる |
+| `HeadReader._tests_for` | ワークフローの照会が失敗した | 上限・通信 | `GitHub.files_in` の `GitHubError` | 呼び出し元へ返す（覚えない） | `main` の `_github_stopped`（`retry_after` があれば `infra_wait`）。テストのチェックが無いものとみなして `check_failed` を返すことはしない | 打ち直せる |
 | `HeadReader._tests_for` | テストのチェックが決まらない | suite が無い・保留など | `test_checks` が空 | 既定値で続ける（空を覚える） | 今と同じく `check_failed` | 後始末なし |
 
 ### 分岐の条件と結果
@@ -212,7 +214,7 @@ plugins/ndf/
 
 ### 単体テストの観点
 
-設計書のテスト設計の受け入れ条件 1〜4 と「決定 2」の行を、`ndf ci watch --required-key=ci.required_checks` を GitHub を差し替えて打って確かめる（`plugins/ndf/tests/adapters/test_ci_cli_watch_tests.py`）。
+設計書のテスト設計の受け入れ条件 1〜4 と「決定 2」の行を確かめる。確かめ方は、GitHub を差し替えて `ndf ci watch --required-key=ci.required_checks` を打つことである。テストのファイルは `plugins/ndf/tests/adapters/test_ci_cli_watch_tests.py` である。
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
@@ -235,7 +237,11 @@ plugins/ndf/
 
 ### 異常系の処理
 
-設定の値の変更なので、関数の失敗は無い。`ci_jobs` のほかの読み手（`adapters/ci.runner_of`・`domains/project/write.py`）は `#` より前だけを読むので、振る舞いは変わらない（`grep -rn "ci_jobs" plugins/ndf/src/ndf` で確かめた）。
+設定の値の変更なので、関数の失敗は無い。`ci_jobs` のほかの読み手は `#` より前だけを読むので、振る舞いは変わらない。ほかの読み手は `adapters/ci.runner_of`・`domains/project/write.py` で、次のコマンドで確かめた。
+
+```bash
+grep -rn "ci_jobs" plugins/ndf/src/ndf
+```
 
 ### 単体テストの観点
 

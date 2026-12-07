@@ -4,30 +4,32 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5114-requirements.md](./issue-5114-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5114 ）。受け入れ条件は `5114:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 要求仕様: [issue-5114-requirements.md](./issue-5114-requirements.md)。課題は https://github.com/devbasex/ai-plugins/issues/5114 にある。受け入れ条件は `5114:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
 - 設計書: [issue-5114-design.md](./issue-5114-design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 0・シグネチャを変える関数 0）
 - モード: `standard`（スプリントの課題が 6 件あるため）
 
 ## 修正対象
 
-設計書の「どこを変えるか」の表から引き写す。
+設計書の「どこを変えるか」の表からコピーする。
 
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/tests/testing/test_scoped.py` | `scoped_runs` のテストを 1 つ足す。`paths` の重なる 2 つの suite（`plugins/ndf` と `.`）と両方の下のファイルを渡し、suite の並びを 2 通りに変えて、設計書のテスト設計の 2 と 2（並びの反転）の振る舞いを確かめる。`scoped_runs` は変えない |
 
-見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
+見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない。数えるコマンドは `git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'` である。
 
 ## タスク分解
 
-分け方と順番の理由: 根本原因は #5081（ https://github.com/devbasex/ai-plugins/issues/5081 ）で直してあり、受け入れ条件 1〜3 はスプリントの起点で満たされている（設計書の決定 1）。そのため再現のテスト（今は落ちる）は置けない。今の振る舞いを縛るテストを 1 つ足すタスクだけにする。
+分け方と順番の理由: 根本原因は #5081（ https://github.com/devbasex/ai-plugins/issues/5081 ）で直してある。受け入れ条件 1〜3 は、スプリントの起点で満たされている（設計書の決定 1）。そのため再現のテスト（今は落ちる）は置けない。今の振る舞いを縛るテストを 1 つ足すタスクだけにする。
 
 ### Task 1: 設定の順で最初の suite がテストのファイルを取る振る舞いをテストで縛る
 
 - **対象ファイル:** `plugins/ndf/tests/testing/test_scoped.py`
 - **変更内容:** 設計書の「どこを変えるか」の行のとおりにテストを足す
 - **満たす受け入れ条件:** 5114:1・5114:2・5114:3
-- **進め方:** 今の振る舞いを縛るテストなので、書いた時点で通る。`scoped_runs` を「設定の順の最後」「最も深く当たる suite」「当たるすべての suite」を選ぶように一時的に壊して、それぞれでテストが落ちることを確かめてから戻す。受け入れ条件 1・3 は、ユニットの新しい worktree で追加の `uv sync` を打たずに、要求仕様書の「前提の確かめ」のコマンド（`scoped_runs` が選ぶ `pytest-ndf` のコマンドで `plugins/ndf/tests/checks/test_run.py`、`uv run --frozen --project . --all-extras pytest scripts/tests/test_check_lint.py`）を打ち、すべて通ることを確かめる
+- **進め方:** 今の振る舞いを縛るテストなので、書いた時点で通る。`scoped_runs` を、「設定の順の最後」「最も深く当たる suite」「当たるすべての suite」を選ぶように一時的に壊す。それぞれでテストが落ちることを確かめてから戻す。受け入れ条件 1・3 は、ユニットの新しい worktree で、追加の `uv sync` を打たずに確かめる。要求仕様書の「前提の確かめ」の次のコマンドを打ち、すべて通ることを確かめる
+  - `scoped_runs` が選ぶ `pytest-ndf` のコマンドで `plugins/ndf/tests/checks/test_run.py`
+  - `uv run --frozen --project . --all-extras pytest scripts/tests/test_check_lint.py`
 
 ## レビューの単位
 

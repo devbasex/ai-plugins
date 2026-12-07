@@ -4,49 +4,55 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4604-requirements.md](./issue-4604-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4604 ）。受け入れ条件は `4604:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 要求仕様: [issue-4604-requirements.md](./issue-4604-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4604 ）
+- 受け入れ条件は `4604:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
 - 設計書: [issue-4604-design.md](./issue-4604-design.md)、詳細設計書: [issue-4604-design-detail.md](./issue-4604-design-detail.md)
-- モード: `standard`（3 つの待ちが共有する監視の振る舞いが変わり、スプリントの課題が 6 件あるため）
+- モード: `standard`。3 つの待ちが共有する監視の振る舞いが変わり、スプリントの課題が 6 件あるため
 
 ## 修正対象
 
-詳細設計書の「モジュールマップ」と構成要素ごとの関数の仕様から引き写す。
+詳細設計書の「モジュールマップ」と構成要素ごとの関数の仕様から転記する。
 
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/adapters/ci.py` | `Watch._round` が判定 `missing` のときも監視に聞く。`NoChecks` に `until`・`unlisted` を足し、`__call__` は判定で振り分け、`missing` の処理を新設の `_unlisted` に置く。`detail` が衝突の説明に現れない必須のチェックの名前を添え、`infra_wait` の説明を足す。`stop_when_unlisted` が `stall.until` に `watch.until` を入れる |
 | `plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` | 設計書のテスト設計の行を足す |
 
-見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
+見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない。数え方は `git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'` である。
 
 ## タスク分解
 
-分け方と順番の理由: 種類は不具合なので、最初に、衝突した PR を一覧にほかのチェックがあるときに `missing` と読む食い違いの再現テストを置く。次に、`mergeable` が決まっている場合（false なら衝突、true なら今の `missing`）を直し、最後に計算中（null）の読み直しを足す。計算中の扱いを分けるのは、待ちの予算を使う読み直し（`until` の差し込み）と、待った後のチェックの読み直しが加わり、確かめる入力の組み合わせが別に増えるためである。
+分け方と順番の理由: 種類は不具合なので、最初に再現テストを置く。再現するのは、一覧にほかのチェックがあるときに、衝突した PR を `missing` と読む食い違いである。次に、`mergeable` が決まっている場合（false なら衝突、true なら今の `missing`）を直す。最後に、計算中（null）の読み直しを足す。
+
+計算中の扱いを別のタスクに分けるのは、確かめる入力の組み合わせが別に増えるためである。計算中の扱いでは、次の 2 つの読み直しが加わる。
+
+- 待ちの予算を使う PR の読み直し（`until` の差し込み）
+- 待った後のチェックの読み直し
 
 ### Task 1: 衝突した PR をほかのチェックがあるときに `missing` と読む不具合の再現テスト
 
 - **対象ファイル:** `plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py`
-- **変更内容:** 衝突した PR（`mergeable` が false）で、必須でない終わったチェックだけが一覧にあるとき、`ndf ci watch` が停止理由 `base_conflict` を返し、説明に衝突していることが書かれることを縛るテストを足す
+- **変更内容:** 衝突した PR（`mergeable` が false）で、必須でない終わったチェックだけが一覧にある場面のテストを足す。このとき `ndf ci watch` が停止理由 `base_conflict` を返し、説明に衝突していることが書かれることを縛る
 - **満たす受け入れ条件:** 4604:1・4604:3
-- **進め方:** 失敗するテストを書き、今のコードで落ちる（`precondition` になる）ことを確かめてコミットする
+- **進め方:** 失敗するテストを書く。今のコードで落ちる（`precondition` になる）ことを確かめて、コミットする
 
 ### Task 2: 判定が `missing` のときも監視に聞き、監視が PR の衝突を読む
 
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/ci.py`・`plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py`
-- **変更内容:** 詳細設計の `_unlisted` の順序の 1・2 と、`Watch._round`・`NoChecks.__call__`・`NoChecks.detail` の変更（設計書の決定 1）。クラスの docstring の 1 行目に、役割が「必須のチェックが現れない間の監視」に広がったことを書く
+- **変更内容:** 詳細設計の `_unlisted` の順序の 1・2 を実装する。あわせて `Watch._round`・`NoChecks.__call__`・`NoChecks.detail` を変える（設計書の決定 1）。クラスの docstring の 1 行目に、役割が「必須のチェックが現れない間の監視」に広がったことを書く
 - **満たす受け入れ条件:** 4604:1・4604:2・4604:3・4604:5・4604:6
-- **進め方:** 失敗するテスト（設計書のテスト設計の 5・6・同じ監視の呼び手（`ndf ci merge --required`）の行）→ 通す最小の実装（Task 1 のテストも通る）→ 整理。受け入れ条件 2（テンプレートの `on_cause`）は、`plugins/ndf/tests/support/impl_plan_shape.py` の形を確かめる既存のテストを変えずに通すことで確かめる
+- **進め方:** 失敗するテスト → 通す最小の実装（Task 1 のテストも通る）→ 整理。テストは、設計書のテスト設計の 5・6・同じ監視の呼び手（`ndf ci merge --required`）の行である。受け入れ条件 2（テンプレートの `on_cause`）は、既存のテストを変えずに通すことで確かめる。そのテストは、`plugins/ndf/tests/support/impl_plan_shape.py` の形を確かめる
 
 ### Task 3: GitHub が衝突の有無を計算中の間は、待ちの予算の残りで PR を読み直す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/ci.py`・`plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py`
-- **変更内容:** 詳細設計の `_unlisted` の順序の 3〜5 と `stop_when_unlisted` の変更（設計書の決定 2）。計算を待った後は、`Watch` の次の周で同じ HEAD のチェックを読み直す
+- **変更内容:** 詳細設計の `_unlisted` の順序の 3〜5 を実装し、`stop_when_unlisted` を変える（設計書の決定 2）。計算を待った後は、`Watch` の次の周で同じ HEAD のチェックを読み直す
 - **満たす受け入れ条件:** 4604:4
-- **進め方:** 失敗するテスト（設計書のテスト設計の 4 と 4（待つ間に現れたチェック）の行）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テストは、設計書のテスト設計の 4 と 4（待つ間に現れたチェック）の行である
 
 ## レビューの単位
 
-分け方の理由: 見込みの差分は 310 行で目安の 400 行を下回るので、課題 1 つを 1 つの単位にする。#3594（`ci.py::latest`）と #4605（`ci.py` の新設の関数）も同じ `ci.py` を触るが、変える関数が重ならないので並列に流す。
+分け方の理由: 見込みの差分は 310 行で、目安の 400 行を下回る。そのため、課題 1 つを 1 つの単位にする。#3594（`ci.py::latest`）と #4605（`ci.py` の新設の関数）も、同じ `ci.py` を触る。変える関数が重ならないので、並列に流す。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |

@@ -25,18 +25,25 @@
 | `plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`（新設） | `ndf ci watch --required-key` のテスト |
 | `plugins/ndf/tests/progress/test_invoke_required_key.py`（新設） | 差し込み `required_key` とテンプレートのテスト |
 
-あわせて、差し込み `required`・`tests` を読む既存のテスト（`plugins/ndf/tests/progress/test_invoke.py`・`plugins/ndf/tests/progress/test_invoke_template_values.py`・`plugins/ndf/tests/progress/test_units_invoke.py`・`plugins/ndf/tests/route/test_templates.py`）を `required_key` に直す。設計書の「壊れうる箇所」が挙げた「差し込みの名前 `required` を読むテスト」を `git grep` で特定したもので、引き写し元の表には無い。
+あわせて、差し込み `required`・`tests` を読む次の既存のテスト 4 つを `required_key` に直す。
+
+- `plugins/ndf/tests/progress/test_invoke.py`
+- `plugins/ndf/tests/progress/test_invoke_template_values.py`
+- `plugins/ndf/tests/progress/test_units_invoke.py`
+- `plugins/ndf/tests/route/test_templates.py`
+
+この 4 つは、設計書の「壊れうる箇所」が挙げた「差し込みの名前 `required` を読むテスト」を `git grep` で特定したものである。引き写し元の表には無い。
 
 見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
 
 ## タスク分解
 
-分け方と順番の理由: 種類は不具合なので、最初に、プランを組んだ後に設定から外れたチェックを CI の待ちが待ち続ける食い違いの再現テストを置く。次に `ndf ci watch` が設定のキーを受けて待つコミットから並びを読むようにし、最後にプランの側がキーを渡すように切り替える。依存の向き（受ける側 → 渡す側）に並べるのは、プランが `--required-key` を渡しても `ndf ci watch` が受けなければ、CI の待ちが引数の誤りで止まるためである。
+分け方と順番の理由: 種類は不具合なので、最初に、プランを組んだ後に設定から外れたチェックを CI の待ちが待ち続ける食い違いの再現テストを置く。次に `ndf ci watch` が設定のキーを受けて待つコミットから並びを読むようにし、最後にプランの側がキーを渡すように切り替える。依存の向き（受ける側 → 渡す側）に並べる理由は、次のとおりである。プランが `--required-key` を渡しても `ndf ci watch` が受けなければ、CI の待ちが引数の誤りで止まる。
 
 ### Task 1: 設定から外れたチェックを CI の待ちが待ち続ける不具合の再現テスト
 
 - **対象ファイル:** `plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`
-- **変更内容:** 読むコミットの設定に X が無いとき、`ndf ci watch --required-key=ci.required_checks` が X を待たずに、ほかの必須のチェックが通れば通ったと返すことを縛るテストを足す
+- **変更内容:** 縛るテストを足す。読むコミットの設定に X が無いとき、`ndf ci watch --required-key=ci.required_checks` が X を待たずに、ほかの必須のチェックが通れば通ったと返すこと
 - **満たす受け入れ条件:** 5041:1
 - **進め方:** 失敗するテストを書き、今の `ndf ci watch` で落ちる（`--required-key` を受けない）ことを確かめてコミットする
 
@@ -45,7 +52,9 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_cli.py`・`plugins/ndf/contracts/schemas/io/ci.args.schema.json`・`plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`
 - **変更内容:** 詳細設計の「`ndf ci watch` の引数」と「待つコミットの設定から並びを読む」のとおりに変える（設計書の決定 1）。同じ SHA の設定は 1 度だけ読み、HEAD が動けば新しいコミットの設定を読む。照会の失敗は `GitHubError`、並びの無さは `RequiredUnset` に分ける
 - **満たす受け入れ条件:** 5041:1・5041:2・5041:3・5041:4
-- **進め方:** 失敗するテスト（設計書のテスト設計の 1〜4、決定 1（HEAD が動いたとき・キーに並びが無い・`--test` との組み合わせ）の行と、詳細設計の `required_of`・`_watch_invalid` の単体テストの観点）→ 通す最小の実装（Task 1 のテストも通る）→ 整理
+- **進め方:** 失敗するテスト → 通す最小の実装（Task 1 のテストも通る）→ 整理。失敗するテストは次の 2 つから作る
+  - 設計書のテスト設計の 1〜4 と、決定 1（HEAD が動いたとき・キーに並びが無い・`--test` との組み合わせ）の行
+  - 詳細設計の `required_of`・`_watch_invalid` の単体テストの観点
 
 ### Task 3: プランの CI の待ちに必須のチェックの並びの代わりに設定のキーを渡す
 
@@ -56,7 +65,7 @@
 
 ## レビューの単位
 
-分け方の理由: 見込みの差分は 460 行で上限の 1,000 行を下回るので、課題 1 つを 1 つの単位にする。目安の 400 行をわずかに超えるが、受ける側と渡す側を別の単位に分けると、渡す側だけを先にマージしたときにプランの CI の待ちが止まるため、1 つにまとめる。この単位は、#4605 と #4594 の `ndf ci merge` の単位より先に流す。#4605 はこの単位が足す `--required-key` の経路の上に処理を足し、#4594 の単位とは生成物 `ci.args.schema.json` が重なるためである。
+分け方の理由: 見込みの差分は 460 行で上限の 1,000 行を下回るので、課題 1 つを 1 つの単位にする。目安の 400 行をわずかに超えるが、1 つにまとめる。受ける側と渡す側を別の単位に分けると、渡す側だけを先にマージしたときにプランの CI の待ちが止まるためである。この単位は、#4605 と #4594 の `ndf ci merge` の単位より先に流す。#4605 は、この単位が足す `--required-key` の経路の上に処理を足す。#4594 の単位とは、生成物 `ci.args.schema.json` が重なる。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |

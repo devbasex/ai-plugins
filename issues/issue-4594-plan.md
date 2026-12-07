@@ -6,11 +6,11 @@
 
 - 要求仕様: [issue-4594-requirements.md](./issue-4594-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4594 ）。受け入れ条件は `4594:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
 - 設計書: [issue-4594-design.md](./issue-4594-design.md)、詳細設計書: [issue-4594-design-detail.md](./issue-4594-design-detail.md)
-- モード: `standard`（`ndf ci merge` に引数 `--ready` と停止理由 `checks_pending` が増え、スプリントの課題が 6 件あるため）
+- モード: `standard`。`ndf ci merge` に引数 `--ready` と停止理由 `checks_pending` が増え、スプリントの課題が 6 件あるため
 
 ## 修正対象
 
-詳細設計書の「モジュールマップ」と構成要素ごとの関数の仕様から引き写す。
+詳細設計書の「モジュールマップ」と構成要素ごとの関数の仕様から転記する。
 
 | ファイル | 変える中身 |
 | --- | --- |
@@ -33,7 +33,13 @@
 
 ## タスク分解
 
-分け方と順番の理由: 種類は不具合なので、各単位の最初に、その単位が直す食い違いの再現テストを置く。全体の見込みは 1,370 行で上限の 1,000 行を超えるため、依存の向きで 3 つの単位に分ける。(1) GitHub への問い合わせの部品（PR を読む型と adapter）を作る、(2) `ndf ci merge` がその部品で Draft を外し、待ちを読み分ける、(3) 工程の側（`merge_unit` と待ちの一覧）が `--ready` を渡して待ちを扱う、の順である。部品だけの単位は振る舞いを変えないので単独で通り、`ndf ci merge` の単位は `--ready` を渡す呼び手がまだ無くても今の呼び出しを変えない。工程の単位を最後にするのは、`--ready` を受けない `ndf ci merge` へ渡すと、ユニットのマージが引数の誤りで止まるためである。
+分け方と順番の理由: 種類は不具合なので、各単位の最初に、その単位が直す食い違いの再現テストを置く。全体の見込みは 1,370 行で上限の 1,000 行を超えるため、依存の向きで 3 つの単位に分ける。順は次のとおりである。
+
+1. GitHub への問い合わせの部品（PR を読む型と adapter）を作る
+2. `ndf ci merge` がその部品で Draft を外し、待ちを読み分ける
+3. 工程の側（`merge_unit` と待ちの一覧）が `--ready` を渡して待ちを扱う
+
+部品だけの単位は振る舞いを変えないので、単独で通る。`ndf ci merge` の単位は、`--ready` を渡す呼び出し元がまだ無くても今の呼び出しを変えない。工程の単位を最後にするのは、`--ready` を受けない `ndf ci merge` へ渡すと、ユニットのマージが引数の誤りで止まるためである。
 
 ### Task 1: PR を読む型が Draft と node ID を読めない不具合の再現テストと、`Pull` の直し
 
@@ -45,48 +51,57 @@
 ### Task 2: Draft を外す mutation と、必須のチェック・Draft 解除のイベントの読み取りを adapter に足す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/github_merge.py`・`plugins/ndf/src/ndf/adapters/github.py`・`plugins/ndf/tests/adapters/test_github_mark_ready.py`
-- **変更内容:** 詳細設計の「GitHub への問い合わせ」のとおり、問い合わせの文 3 つ、応答の読み方 3 つ（`ready_mark_of`・`rollup_runs_of`・`ready_at_of`）、送る関数 3 つ（`mark_ready`・`required_rollup`・`ready_event_at`）を足し、`_merge_with` が断られた後の `merge_state`・`base_ref` を返す
+- **変更内容:** 詳細設計の「GitHub への問い合わせ」のとおり、問い合わせの文 3 つ、応答の読み方 3 つ、送る関数 3 つを足す。応答の読み方は `ready_mark_of`・`rollup_runs_of`・`ready_at_of` である。送る関数は `mark_ready`・`required_rollup`・`ready_event_at` である。`_merge_with` は、断られた後の `merge_state`・`base_ref` を返す
 - **満たす受け入れ条件:** 無し（受け入れ条件 1・4 の部品。条件は Task 4・5 で `ndf ci merge` から確かめる）
 - **進め方:** 失敗するテスト（詳細設計の単体テストの観点の表の `mark_ready`・`rollup_runs_of`・`ready_at_of`・`_merge_with` の行）→ 通す最小の実装 → 整理
 
 ### Task 3: Draft のユニットの PR で `ndf ci merge` がマージまで進まない不具合の再現テスト
 
 - **対象ファイル:** `plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py`
-- **変更内容:** Draft の PR に、`--pr`・`--branch`・`--base`・`--reviewed` と `--ready` をそろえて `ndf ci merge` を打つと、Draft を外してからマージした結果を返すことを縛るテストを足す
+- **変更内容:** Draft の PR に `ndf ci merge` を打つテストを足す。引数は `--pr`・`--branch`・`--base`・`--reviewed` と `--ready` をそろえる。テストは、Draft を外してからマージした結果を返すことを縛る
 - **満たす受け入れ条件:** 4594:1
 - **進め方:** 失敗するテストを書き、今の `ndf ci merge` で落ちる（`--ready` を受けない）ことを確かめてコミットする
 
-### Task 4: `ndf ci merge --ready` が照らし合わせの後に解除の記録を書いて Draft を外す
+### Task 4: `ndf ci merge --ready` が突き合わせの後に解除の記録を書いて Draft を外す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_ready.py`・`plugins/ndf/src/ndf/ci_cli.py`・`plugins/ndf/contracts/schemas/io/ci.args.schema.json`・`plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py`
-- **変更内容:** `ReadyRecord`・`mark`・`recover`・`finish` を `ci_ready.py` に置き、`_add_merge_options`・`_invalid_args`・`_merge`・`_merge_checked` を詳細設計の「`ndf ci merge` の流れ」のとおりに変える（設計書の決定 1・3）。Draft の解除は `_before_reading` の直後、設定の読み取りより前に置く。引数のスキーマは `plugins/ndf/bin/ndf check --write-spec` で作り直す
+- **変更内容:** `ReadyRecord`・`mark`・`recover`・`finish` を `ci_ready.py` に置く。変える関数は `_add_merge_options`・`_invalid_args`・`_merge`・`_merge_checked` である。変え方は詳細設計の「`ndf ci merge` の流れ」のとおりである（設計書の決定 1・3）。Draft の解除は `_before_reading` の直後、設定の読み取りより前に置く。引数のスキーマは `plugins/ndf/bin/ndf check --write-spec` で作り直す
 - **満たす受け入れ条件:** 4594:1・4594:2・4594:3・4594:4
-- **進め方:** 失敗するテスト（設計書のテスト設計の受け入れ条件 1 の最初の行、2・2（引数のそろい）・2（mutation の後の変化）・3・3（ほかの呼び手）・4・4（応答の無い失敗）・4（応答を失った後の打ち直し）の行と、決定 2（記録の消去）の行）→ 通す最小の実装（Task 3 のテストも通る）→ 整理
+- **進め方:** 失敗するテスト → 通す最小の実装（Task 3 のテストも通る）→ 整理。失敗するテストは、設計書のテスト設計の次の行から作る
+  - 受け入れ条件 1 の最初の行
+  - 2・2（引数のそろい）・2（mutation の後の変化）
+  - 3・3（ほかの呼び出し元）
+  - 4・4（応答の無い失敗）・4（応答を失った後の打ち直し）
+  - 決定 2（記録の消去）
 
 ### Task 5: Draft を外した後の必須のチェックを読み分け、進行中なら `checks_pending` で返す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_ready.py`・`plugins/ndf/src/ndf/ci_cli.py`・`plugins/ndf/src/ndf/adapters/github_merge.py`・`plugins/ndf/contracts/causes/checks_pending.json`・`plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py`
-- **変更内容:** `Sorted` と `sort_after_ready`（設計書の決定 2 の表・期限・登録の猶予）を `ci_ready.py` に足し、`_after_refusal` で送り直しを 1 回に限る。打ち直しの回は、マージを送る前に読み分ける。定数 `CHECKS_PENDING` と停止理由の定義を足す
+- **変更内容:** `Sorted` と `sort_after_ready`（設計書の決定 2 の表・期限・登録の猶予）を `ci_ready.py` に足す。`_after_refusal` で送り直しを 1 回に限る。打ち直しの回は、マージを送る前に読み分ける。定数 `CHECKS_PENDING` と停止理由の定義を足す
 - **満たす受け入れ条件:** 4594:1・4594:4
 - **進め方:** 失敗するテスト（設計書のテスト設計の受け入れ条件 1 の括弧つきの行のうち、工程の待ちを除く 13 行。`sort_after_ready` の境界値は詳細設計の単体テストの観点のとおり）→ 通す最小の実装 → 整理
 
 ### Task 6: `merge_unit` が `--ready` を渡し、チェックの待ちのユニットを待ちの一覧に載せて打ち直す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/units_invoke.py`・`plugins/ndf/src/ndf/progress/units_flow.py`・`plugins/ndf/src/ndf/progress/units_queue.py`・`plugins/ndf/tests/progress/test_units_invoke_draft.py`
-- **変更内容:** 詳細設計の「工程の待ち」のとおり、`merge_unit` が `--ready` を渡して `ChecksPending` を上げ、`_Flow` と `Board` が打ち直しの時刻だけでチェックの待ちを扱う。`units_queue.action` の経路は通さない
+- **変更内容:** 詳細設計の「工程の待ち」のとおりに変える。`merge_unit` が `--ready` を渡して `ChecksPending` を上げ、`_Flow` と `Board` が打ち直しの時刻だけでチェックの待ちを扱う。`units_queue.action` の経路は通さない
 - **満たす受け入れ条件:** 4594:1・4594:2
-- **進め方:** 失敗するテスト（設計書のテスト設計の受け入れ条件 1（工程の待ちとほかのユニット）と 2（呼び手）の行。時刻は差し替えた時計で進める）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（設計書のテスト設計の受け入れ条件 1（工程の待ちとほかのユニット）と 2（呼び出し元）の行。時刻は差し替えた時計で進める）→ 通す最小の実装 → 整理
 
 ### Task 7: 手順書から `pr-draft` を消し、ステップ `pr` と Draft の解除の振る舞いを書く
 
 - **対象ファイル:** `plugins/ndf/skills/development-workflow/SKILL.md`
-- **変更内容:** 「テストを CI に寄せる」の 4 に、実装のプランは実装の後に Draft でない PR を出す（ステップ `pr`）ことと、Draft の PR でもユニットのマージの前に工程が Draft を外すことを書き、`pr-draft` を消す（設計書の決定 5）
+- **変更内容:** 「テストを CI に寄せる」の 4 から `pr-draft` を消し、次の 2 つを書く（設計書の決定 5）
+  - 実装のプランは、実装の後に Draft でない PR を出す（ステップ `pr`）
+  - Draft の PR でも、ユニットのマージの前に工程が Draft を外す
 - **満たす受け入れ条件:** 4594:5
-- **進め方:** 手順書の変更なのでテスト駆動にしない（`.md` の文言を照合するテストは書かない）。`git grep -n "pr-draft" plugins/ndf/skills/development-workflow/SKILL.md` が 0 件であることと、記述がステップ `pr` の振る舞いと合うことを読んで確かめる
+- **進め方:** 手順書の変更なのでテスト駆動にしない（`.md` の文言を照合するテストは書かない）。次の 2 つを確かめる
+  - `git grep -n "pr-draft" plugins/ndf/skills/development-workflow/SKILL.md` が 0 件である
+  - 記述がステップ `pr` の振る舞いと合う（読んで確かめる）
 
 ## レビューの単位
 
-分け方の理由: 見込みの差分が 1,370 行で上限の 1,000 行を超えるので、タスクの依存の向き（部品 → `ndf ci merge` → 工程）で 3 つに分ける。どの単位も単独でテストが通り、マージした後も今の呼び出しの振る舞いを変えない。`ndf ci merge` の単位は #5041 の単位の後に流す。どちらも `ndf ci` の引数を変えて生成物 `ci.args.schema.json` を作り直すので、並列に流すと同じファイルで衝突するためである。手順書（Task 7）は 10 行で、工程の振る舞いを書く文なので、工程の単位に束ねる。
+分け方の理由: 見込みの差分が 1,370 行で、上限の 1,000 行を超える。そこで、タスクの依存の向き（部品 → `ndf ci merge` → 工程）で 3 つに分ける。どの単位も単独でテストが通り、マージした後も今の呼び出しの振る舞いを変えない。`ndf ci merge` の単位は #5041 の単位の後に流す。どちらも `ndf ci` の引数を変えて生成物 `ci.args.schema.json` を作り直す。並列に流すと、同じファイルで衝突するためである。手順書（Task 7）は 10 行で、工程の振る舞いを書く文なので、工程の単位にまとめる。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -115,7 +130,7 @@
 | リスク | 対処 |
 | --- | --- |
 | 走り直した必須のチェックが進行中のとき、REST のマージが HTTP 405 で断られることを、設計の時点で試していない（設計書の「確かめられなかったこと」） | Task 5 のテストは、断られる形と保留される形（マージが通る）の両方を置く。保留されてもマージされるだけなので受け入れ条件 1 は満たす |
-| 照らし合わせから mutation が届くまでの間の push は、GitHub の側で不可分にできない（設計書の決定 1 の設計上の制約） | mutation の応答の HEAD とマージ先を照らし、違えばマージを送らず `refused` で止まる（Task 4 のテスト） |
+| 突き合わせから mutation が届くまでの間の push は、GitHub の側で不可分にできない（設計書の決定 1 の設計上の制約） | mutation の応答の HEAD とマージ先を突き合わせ、違えばマージを送らず `refused` で止まる（Task 4 のテスト） |
 
 ## 完了の定義
 

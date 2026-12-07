@@ -24,14 +24,14 @@ plugins/ndf/
     └── progress/test_invoke_required_key.py *
 ```
 
-依存の向き: プラン（テンプレート）→ `ndf ci watch`（子プロセス）。`progress/invoke`・`progress/units_invoke`・`domains/docrebuild/cli` はキーの文字列を渡すだけで、`ci_cli` を import しない。`ci_cli` → `adapters/github`（設定のファイルの読み取り）・`adapters/ci`（読み取り）。循環は無い。
+依存の向き: プラン（テンプレート）→ `ndf ci watch`（子プロセス）。この設計では、`progress/invoke`・`progress/units_invoke`・`domains/docrebuild/cli` は、並びではなくキーの文字列を渡すだけにする。`ci_cli` を import しない。`ci_cli` → `adapters/github`（設定のファイルの読み取り）・`adapters/ci`（読み取り）。循環は無い。
 
 分け方の理由:
 
-- 設定のキーから並びを取り出す処理は、`ci_cli.py` の最上位の関数 `required_of` 1 つにし、プランの側（`invoke.py`）と `ndf ci watch` の側が同じ規則（キーを `.` で区切った道、空でない文字列の並び）で読む。プランの側は今の `_strings`・`definition.dig` を使い、`ndf ci watch` の側は `required_of` を使う。両者は「空でない並びか」の同じ判定を持つが、`ci_cli` から `progress` を import すると層の向きが逆になるので、`required_of` の docstring に `invoke._strings` と同じ判定であることを書く
+- 設定のキーから並びを取り出す処理は、`ci_cli.py` の最上位の関数 `required_of` 1 つにする。プランの側（`invoke.py`）と `ndf ci watch` の側は、同じ規則で読む。規則は、キーを `.` で区切ったパスと、空でない文字列の並びである。プランの側は今の `_strings`・`definition.dig` を使い、`ndf ci watch` の側は `required_of` を使う。両者は「空でない並びか」の同じ判定を持つ。`ci_cli` から `progress` を import すると層の向きが逆になるので、`required_of` の docstring に `invoke._strings` と同じ判定であることを書く
 - コミットごとの並びは `HeadReader` が読んで覚える。HEAD が動いたことを知っているのが `HeadReader`（`pull` を読み直し、`local` への追いつきを待つ所）だからである（決定 1）
 - `--test={{tests}}` を消すのは `steps.json` と `docs-ci.json` だけでなく、`release.json` も含める。差し込み `tests` を消すと、`release.json` の `ndf ci merge` の `--test={{tests}}` が埋まらずにプランを組めなくなる。`release.json` の `--test` は今も空の並びしか入らないので、消しても振る舞いは変わらない（設計書の「設計の結果」に足した）
-- `ndf ci watch` の引数が変わるので、生成物の `contracts/schemas/io/ci.args.schema.json` を `plugins/ndf/bin/ndf check --write-spec` で作り直す（手で直さない。設計書の「設計の結果」に足した）
+- `ndf ci watch` の引数が変わるので、生成物の `contracts/schemas/io/ci.args.schema.json` を作り直す。作り直しは `plugins/ndf/bin/ndf check --write-spec` で行う（手で直さない。設計書の「設計の結果」に足した）
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -86,14 +86,14 @@ plugins/ndf/
 | `HeadReader` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 項目 `required_key: Optional[str] = None` と、SHA → 並びを覚える `_required_at: dict[str, list[str]]`、SHA → 読んだ設定の値を覚える `_project_at: dict[str, object]`（どちらも `field(default_factory=dict, init=False)`）を足す。`_project_at` は #4605 がテストのチェックを決めるときに使い、設定を 2 度読まない | 並びを、引数の名前か、待つコミットの設定のキーのどちらかから決める |
 | `HeadReader.__call__` | 同上 | 変更 | 変えない | 読む SHA（`pinned` か `pull.head_sha`）を決めた後、`required_key` があれば `_required_for(sha)` で `self.required` を決めてから `read` する。追いつきの待ち（`BEHIND`）を返す周は設定を読まない |
 | `HeadReader._required_for` | 同上 | 新設 | `(self, sha: str) -> list[str]` | SHA の `.ndf/project.json` を `GitHub.files_at([sha], PROJECT_FILE)` で読み、`required_of` でキーの並びを返す。同じ SHA は覚えた値を返す |
-| `required_of` | 同上 | 新設 | `(text: Optional[str], key: str) -> Optional[list[str]]` | 設定の本文のキー（`.` で区切った道）の値が空でない文字列の並びならその並び、ほかは None |
+| `required_of` | 同上 | 新設 | `(text: Optional[str], key: str) -> Optional[list[str]]` | 設定の本文のキー（`.` で区切ったパス）の値が空でない文字列の並びならその並び、ほかは None |
 | `RequiredUnset` | 同上 | 新設 | `class RequiredUnset(Exception)`（項目 `key: str`・`sha: str`） | 待つコミットの設定にキーの並びが無いことを `_watch` へ知らせる |
 
 - `HeadReader._required_for`
   - 事後条件: 返した並びは空でない。`self._required_at[sha]` に同じ並びがある
   - 副作用: GitHub の GraphQL の読み取り（SHA ごとに 1 回）
 - `required_of`
-  - 事後条件: 本文が無い・JSON として読めない・キーの道の途中が辞書でない・値が空の並びや文字列でない要素を含む並びなら None
+  - 事後条件: 本文が無い・JSON として読めない・キーのパスの途中が辞書でない・値が空の並びや文字列でない要素を含む並びなら None
 
 `required_of` を「空でない文字列の並び」に限る理由: プランを組む時点の判定（`invoke._strings`）と同じ条件にする。プランを組む時点で通った並びが、待つ時点で違う規則によって無いと読まれることを避ける（決定 2）。
 
@@ -105,7 +105,7 @@ plugins/ndf/
 | `HeadReader._required_for` | 設定が無い・読めない・キーの並びが無い | そのコミットの設定 | `required_of` が None | 止める（`RequiredUnset` を上げる） | `_watch` が `precondition` | 打ち直しても同じ結果。設定を直す |
 | `HeadReader.__call__` | チェックを読めない | 通信・上限 | `check_runs` の `GitHubError` | 今と同じ | 今と同じ | 今と同じ |
 
-照会の失敗を `precondition` にしない理由: 一時的な失敗で並びが無いと読むと、同じコミットの待ちが取得の成否で `precondition` にも通過にもなる。`GitHub.files_at` は照会の失敗とファイルの無さを分けて返すので、前者だけを `GitHubError` にする。
+照会の失敗を `precondition` にしない理由: 一時的な失敗で並びが無いと読むと、同じコミットの待ちが、取得の成否で `precondition` にも通過にもなるためである。`GitHub.files_at` は照会の失敗とファイルの無さを分けて返すので、前者だけを `GitHubError` にする。
 
 ### 分岐の条件と結果
 
@@ -138,21 +138,21 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `HeadReader` | 読むコミットの設定に X が無ければ、X が現れなくても通る（受け入れ条件 1）。Y が加わっていれば Y を待ち、Y が落ちれば落ちる（受け入れ条件 2） | 待つ間に HEAD が新しいコミットへ動くと、新しいコミットの並びで読む（決定 1 の HEAD が動いたとき）。同じ SHA の読み直しで設定の取得が 1 回のまま | 照会の失敗で `GitHubError`。並びが無いと `RequiredUnset` |
-| `required_of` | `ci.required_checks` と `workflow.unit_required_checks` の並びを返す | 空の並びで None | 本文が None・壊れた JSON・道の途中が並び・文字列でない要素で None |
+| `required_of` | `ci.required_checks` と `workflow.unit_required_checks` の並びを返す | 空の並びで None | 本文が None・壊れた JSON・パスの途中が並び・文字列でない要素で None |
 | `_watch`（受け入れ条件 3・4） | 一覧のほかのチェックが動いている間に必須のチェックが作られていなければ待つ | — | 一覧が終わっても現れなければ `missing`（`precondition`）で、結果の項目に無いチェックの名前 |
 
 ## プランの差し込み `required_key`
 
 満たす決定: 決定 1、決定 2、受け入れ条件 1・2
 
-分け方の理由: 決定 2 のとおり、プランを組む時点では作業場所の設定のキーに並びがあることだけを確かめる。今の出所の表（`FILL_SOURCES`・`PROJECT_KEYS`）と足りない値の挙げ方（`_missing`）をそのまま使うため、`_project_value` の中で `required_key` だけを「並びがあればキーの文字列、無ければ None」にする。
+分け方の理由: 決定 2 のとおり、プランを組む時点では作業場所の設定のキーに並びがあることだけを確かめる。今の出所の表（`FILL_SOURCES`・`PROJECT_KEYS`）と、足りない値の挙げ方（`_missing`）はそのまま使う。そのため、`_project_value` の中で `required_key` だけを「並びがあればキーの文字列、無ければ None」にする。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `FILL_SOURCES`・`PROJECT_KEYS` | `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | — | `required` の行を `required_key` に替える（道は `("ci", "required_checks")` のまま） |
-| `_project_value` | 同上 | 変更 | 変えない | `required_key` なら、道の値が空でない文字列の並び（`_strings`）のときだけ道を `.` でつないだ文字列を返し、ほかは None |
+| `FILL_SOURCES`・`PROJECT_KEYS` | `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | — | `required` の行を `required_key` に替える（パスは `("ci", "required_checks")` のまま） |
+| `_project_value` | 同上 | 変更 | 変えない | `required_key` なら、パスの値が空でない文字列の並び（`_strings`）のときだけパスを `.` でつないだ文字列を返し、ほかは None |
 | `unit_run` | `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 変えない | `ctx.unit_ci["required"]` が空でなければ、上書き `required_key` に `ctx.unit_ci["key"]` を入れる（今の `required` の上書きを置き換える）。空なら今と同じく CI のステップを外す |
 | `_ci_watch` | `plugins/ndf/src/ndf/domains/docrebuild/cli.py` | 変更 | 変えない | `invoke._project_value("required_key", project)` があれば `--required-key=<キー>` を渡す |
 
@@ -163,7 +163,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_project_value` | 作業場所の設定にキーの並びが無い | 設定に `ci.required_checks` が無い | `_strings` が None | 呼び出し元へ返す（今の `_missing` が足りない値として `required_key` を挙げる） | 今の「足りない値」の止まりと同じ形で、名前が `required_key` | 設定を直してプランを組み直す |
-| `_ci_watch` | 設定にキーの並びが無い | 同上 | `_project_value` が None | 既定値で続ける（`--required-key` を渡さずに打ち、`ndf ci watch` が `invalid` を返す） | `ndf ci watch` の結果をそのまま返す | 設定を直して打ち直す |
+| `_ci_watch` | 設定にキーの並びが無い | 同上 | `_project_value` が None | ここでは止めない。`--required-key` を渡さずに `ndf ci watch` を打ち、`ndf ci watch` が `invalid` を返す | `ndf ci watch` の結果をそのまま返す | 設定を直して打ち直す |
 
 `_ci_watch` で並びが無いときに止めずに打つ理由: 今も並びが無ければ `--required` を渡さずに打ち、`ndf ci watch` が引数の誤りで止まる。ドキュメント再構成の止まり方を変えない。
 
