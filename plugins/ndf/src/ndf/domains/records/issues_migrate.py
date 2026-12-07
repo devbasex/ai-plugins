@@ -183,7 +183,7 @@ def _check_commit(git: Git, record: MigrateRecord, settings_rel: str) -> None:
 
 
 def _migration_of(git: Git, record: MigrateRecord) -> issues_refs.Migration:
-    """記録から、2 つ目のコミットの書き換えを求め直す元を組む（作った直後と打ち直しで同じ値）。"""
+    """記録から、2 つ目のコミットの書き換えを求め直す元を組む（作った直後ともう一度の実行で同じ値）。"""
     return issues_refs.Migration(
         git,
         record.head,
