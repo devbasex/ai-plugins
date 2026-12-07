@@ -46,7 +46,7 @@ progress/
 | `plugins/ndf/src/ndf/progress/lane/fold.py` | 変更 | 新しい種類の事象と、足した待ちの記録を畳み込む | `lane/types`、`lane/merge_files` | `fold` | `_changed_spec`、`_fold_closed`、`_fold_merge_files`、`_fold_order_record`、`_note_input`、`input_seq` |
 | `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | マージで解ける重なりを判定し、I13・知らせの材料・既定の順序に使う | `lane/types`、`lane/merge_files` | `rules` | `overlap_path`、`merge_solvable`、`pair_solvable`、`design_listed`、`_touch_pairs`、`_touch_hits`、`_id_pair_errors`、`_hits`、`overlap_pairs`、`default_order` |
 | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | 計画の読み込みで判定の入力の印を作る | `lane/fold` | `lane` | `read_view`（中身だけ。名前の再公開を足す） |
-| `plugins/ndf/src/ndf/progress/plan/merge_sync.py` | 新設 | 設定ファイルの一覧を読み、計画の記録の最後の値と違えば追記する | `adapters/git`、`contracts`、`lane` | `merge_sync` | `read_merge_files`、`sync_merge_files` |
+| `plugins/ndf/src/ndf/progress/plan/merge_sync.py` | 新設 | 設定ファイルの一覧を読み、計画の記録の最後の値と違えば追記する | `adapters/git`、`contracts`、`lane` | `merge_sync` | `read_merge_files`、`sync_merge_files`、`sync_against` |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | レーンの変更・追加・計画の作成と始め直しで、ロックの直後に同期する | `plan/merge_sync` | `plan` | `change_lanes`、`change_lane`、`create_plan`、`start_plan`、`add_lane`。ほかに、引数 `merge` を受け渡すために引数と呼び出しだけを変える関数: `_add_lane`・`_init`・`start_from`・`resume_plan` |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | 設定ファイルを前処理で読み、診断を結果の `warnings` へ載せる | `plan/merge_sync` | `cli` | `_read_merge_files`、`_warn_merge_files`。ほかに、引数 `merge` を受け渡すために呼び出しだけを変える関数: `_cmd_set`・`_cmd_lane_add`・`_cmd_create` |
 | `plugins/ndf/src/ndf/progress/plan/cli_parser.py` | 変更 | `ndf lanes set` の `--touches` の説明に、一覧のファイルの重なりを数えないことを足す | なし | `cli_parser` | `parser`（`help=` だけ） |
@@ -76,7 +76,8 @@ progress/
 | `build_merge_files` | `lane/merge_files.py` | 新設 | `(lines: Sequence[str]) -> MergeFiles` | gitignore の書式の行から一覧を作る。否定のパターン（`!` で始まる行）の有無を持つ |
 | `MergeFiles.matches` | `lane/merge_files.py` | 新設 | `(self, path: str) -> bool` | パスが一覧に当たるか。一覧が空なら偽 |
 | `read_merge_files` | `plan/merge_sync.py` | 新設 | `(cwd: Path) -> MergeFilesRead` | 計画のリポジトリの主の作業ディレクトリの `.ndf/project.json` から、一覧と診断を求める。例外を出さない |
-| `sync_merge_files` | `plan/merge_sync.py` | 新設 | `(conn: sa.Connection, pid: str, source: MergeSource, actor: str) -> None` | 設定ファイルが `source.read` の後に変わっていれば読み直して `source.read` を置き換え、記録の最後の（一覧, 診断）と違うときだけ `merge_files_set` を追記する |
+| `sync_merge_files` | `plan/merge_sync.py` | 新設 | `(conn: sa.Connection, pid: str, source: MergeSource, actor: str) -> None` | 設定ファイルが `source.read` の後に変わっていれば読み直して `source.read` を置き換え、記録の最後の（一覧, 診断）と違うときだけ `merge_files_set` を追記する。記録の最後の値は、最後の `merge_files_set` だけを問い合わせて求め、比較と追記は `sync_against` に任せる |
+| `sync_against` | `plan/merge_sync.py` | 新設 | `(conn: sa.Connection, pid: str, source: MergeSource, actor: str, recorded: tuple[list[str], Optional[str]]) -> bool` | `sync_merge_files` と同じ比較と追記を、呼び出し元が渡した記録の最後の（一覧, 診断）`recorded` で行い、追記したら真を返す。ロックの下で計画を読み込み済みの観測が、読み込んだ値を渡して使う。最後の `merge_files_set` を別に問い合わせないので、比べ直しのたびに SQL が増えない |
 | `change_lanes` | `plan/__init__.py` | 変更 | `(conn, pid, changes, reason, request=None, merge: Optional[MergeSource] = None) -> None` | 変える前は、ロックの後に読み直して変更前の検査を取った。変えた後は、ロックの直後に `merge` があれば同期し、変更前の検査を同期した後の一覧で取る |
 | `change_lane` | `plan/__init__.py` | 変更 | `(conn, pid, name, changes, reason, request=None, merge=None) -> None` | 引数 `merge` を `change_lanes` へ渡す。返り値と断り方は変えない |
 | `create_plan` | `plan/__init__.py` | 変更 | `(conn, repo, doc, start, sprint_plans=None, source=None, merge=None) -> str` | 変える前は、レーンを書いた後に作成の検査を 1 回かけた。変えた後は、検査の前に `merge` を同期する |
@@ -84,7 +85,7 @@ progress/
 | `add_lane` | `plan/__init__.py` | 変更 | `(conn, pid, decl, request=None, sprint_plan=None, replace=None, merge=None) -> str` | 変える前から、ロックを取った後に変更前の検査を取っている。変えた後は、ロックの直後に `merge` があれば同期し、変更前の検査を同期した後の一覧で取る |
 | `_one_round` | `plan/touches.py` | 変更 | `(ctx: Cycle) -> None`（同じ） | 変える前は、設計の記録・比べ直し・差分の記録を順に行った。変えた後は、最初の比べ直しの前に `read_merge_files(Path(ctx.spec["cwd"]))` を 1 回だけ呼び、結果を入れた `MergeSource` を `ctx.merge_source` に置く（ロックの外でファイルを読む） |
 | `compare_overlaps` | `plan/touches.py` | 変更 | `(ctx: Cycle, others: Optional[_Peers] = None) -> _Peers`（同じ） | 変えた後も、この関数は設定ファイルを読まない（読むのは `_one_round`）。1 周に 2 回呼ばれても、`_compare_body` は同じ `ctx.merge_source` を使う |
-| `_compare_body` | `plan/touches.py` | 変更 | `(ctx, conn, peers, fresh) -> None`（同じ） | ロックを取った直後、計画を読む前に `sync_merge_files(conn, ctx.pid, ctx.merge_source, "workflow")` を呼ぶ。読み直したときは `sync_merge_files` が `ctx.merge_source.read` を置き換える |
+| `_compare_body` | `plan/touches.py` | 変更 | `(ctx, conn, peers, fresh) -> None`（同じ） | ロックを取って計画を読み込んだ直後に、読み込んだ一覧（`view.merge_files.lines`・`view.merge_files_invalid`）を渡して `sync_against(conn, ctx.pid, ctx.merge_source, "workflow", recorded)` を呼ぶ。追記したときだけ計画を読み直し、判定に新しい一覧を使う。一覧が変わらない観測では、同期のための SQL を足さない。設定ファイルを読み直したときは `sync_against` が `ctx.merge_source.read` を置き換える |
 | `_lane_items` | `plan/status_view.py` | 変更 | シグネチャは同じ | 変える前は行ごとの状態だけを出した。変えた後は、レーンの `default_after` に最後の理由があれば、組ごとに「外さなかった理由」として出す |
 | `_plan_metrics` | `plan/status_view.py` | 変更 | シグネチャは同じ | 計画の出力に、一覧の診断（`merge_files_invalid`）があれば載せる |
 | `_read_merge_files` | `plan/cli.py` | 新設 | `(a: argparse.Namespace, cwd: Path) -> None` | `read_merge_files(cwd)` の結果を入れた `MergeSource` を `a.merge_source` に置く。前処理の表 `_BEFORE` の `set`・`lane`・`init`・`start` に登録する。コマンドは同じ入れ物を `merge` 引数で渡す |

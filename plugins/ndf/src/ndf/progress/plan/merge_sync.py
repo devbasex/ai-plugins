@@ -188,14 +188,25 @@ def sync_merge_files(conn: sa.Connection, pid: str, source: MergeSource, actor: 
     `plan.start_plan`・`plan.check_created` が呼ぶ）。ロックの下でスタンプを見るので、読む順とロックを取る順が逆になっても、
     後からロックを取った側がその時点の設定を書き、古い一覧で記録を巻き戻さない。比べる値は最後の `merge_files_set` だけを
     読んで求める（計画の全履歴を読まない）。書き込み元 `actor` はオーガナイザーのコマンドなら `organizer`、観測なら `workflow`。
+    計画をロックの下で読み込んだ後に同期する呼び出し元は、読み込んだ値と比べる `sync_against` を使う。
     """
-    _reread_if_changed(source)
     last = store.read_last_of_kind(conn, pid, lane.MERGE_FILES_SET)
     recorded: tuple[list[str], Optional[str]] = ([], None)
     if last is not None and last.draft.payload is not None:
         recorded = (list(last.draft.payload["files"]), last.draft.payload.get("invalid"))
+    sync_against(conn, pid, source, actor, recorded)
+
+
+def sync_against(conn: sa.Connection, pid: str, source: MergeSource, actor: str, recorded: tuple[list[str], Optional[str]]) -> bool:
+    """`sync_merge_files` の比較と追記を、記録の最後の（一覧, 診断）`recorded` を渡して行う。追記したら真。
+
+    ロックの下で計画を読み込んだ呼び出し元（観測の比べ直し）が、読み込んだ計画の値（`PlanView.merge_files` の行と
+    `merge_files_invalid`）を渡す。最後の `merge_files_set` を別に問い合わせないので、比べ直しのたびの SQL が増えない。
+    """
+    _reread_if_changed(source)
     read = source.read
-    if (list(read.files), read.invalid) == recorded:
-        return
+    if (list(read.files), read.invalid) == (list(recorded[0]), recorded[1]):
+        return False
     new: dict[str, Any] = {"files": list(read.files), **({"invalid": read.invalid} if read.invalid is not None else {})}
     store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=new)])
+    return True

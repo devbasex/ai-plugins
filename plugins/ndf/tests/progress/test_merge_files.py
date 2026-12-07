@@ -286,6 +286,20 @@ def test_sync_writes_the_list_once_and_not_again_while_it_is_the_same(opened):
     assert view.merge_files_invalid is None and view.merge_files_seq > 0
 
 
+def test_sync_against_the_loaded_plan_does_not_ask_for_the_last_list(opened, monkeypatch):
+    # 観測の比べ直しは、ロックの下で読み込んだ計画の一覧と比べ、最後の `merge_files_set` を別に問い合わせない
+    pid = _plan(opened)
+    _sync(opened, pid, _read(THE_SIX))
+    monkeypatch.setattr(merge_sync.store, "read_last_of_kind", lambda *a: pytest.fail("最後の一覧を問い合わせた"))
+    with store.transaction(opened) as conn:
+        lane.lock_plan(conn, pid)
+        view = lane.read_view(conn, pid)[0]
+        recorded = (list(view.merge_files.lines), view.merge_files_invalid)
+        assert not merge_sync.sync_against(conn, pid, MergeSource(_read(THE_SIX)), "workflow", recorded)
+        assert merge_sync.sync_against(conn, pid, MergeSource(_read(THE_SIX[:1])), "workflow", recorded)
+    assert _kinds(opened, pid).count(lane.MERGE_FILES_SET) == 2 and _view(opened, pid).merge_files.lines == THE_SIX[:1]
+
+
 def test_sync_records_a_diagnosis_even_when_the_list_stays_empty_and_clears_it_when_fixed(opened):
     pid = _plan(opened)
     _sync(opened, pid, _read((), "JSON として読めない"))
