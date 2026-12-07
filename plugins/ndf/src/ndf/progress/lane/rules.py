@@ -406,19 +406,19 @@ def refused_pairs(view: PlanView) -> frozenset[tuple[str, str, str]]:
     return frozenset(checked.refused) if checked is not None and checked.basis == view.input_seqs else frozenset()
 
 
-def lift_rows(view: PlanView, lanes: Lanes) -> frozenset[tuple[str, str]]:
-    """`Lift` が今の設計 PR と突き合わせる行の（レーン, 行のキー）。既定の順序が足した組（`default_after`）のうち、同じ入力で
-    断っておらず（`refused_pairs` に無い）、参照先が終わっておらず（`after_met` が偽）、どちらの行も比較から外れていない
-    （`view.released` に無い）組の、触る場所に設計の記録を使う（`_recorded` がある）行。ほかの組は `Lift` が設計 PR を
-    見ずに決めるので、文脈を読まない。`view.input_seqs` はレーンの番号を足した後の値を渡す。"""
+def lift_pairs(view: PlanView, lanes: Lanes) -> list[tuple[str, str, str]]:
+    """`Lift` が判定に回す、既定の順序が足した組（レーン, 行のキー, ref）。辞書順。同じ入力で断っておらず
+    （`refused_pairs` に無い）、参照先が終わっていない（`after_met` が偽）組。`lift_rows` と `lift._found` が共用する。"""
     refused = refused_pairs(view)
-    return frozenset(
-        end
-        for name, spec in view.lanes.items()
-        for pair in spec.default_after
-        if (name, pair.row, pair.ref) not in refused
-        for end in _lift_ends(view, lanes, name, pair.row, pair.ref)
-    )
+    pairs = sorted((name, p.row, p.ref) for name, spec in view.lanes.items() for p in spec.default_after)
+    return [pair for pair in pairs if pair not in refused and not after_met(pair[2], lanes)]
+
+
+def lift_rows(view: PlanView, lanes: Lanes) -> frozenset[tuple[str, str]]:
+    """`Lift` が今の設計 PR と突き合わせる行の（レーン, 行のキー）。判定に回す組（`lift_pairs`）のうち、どちらの行も
+    比較から外れていない（`view.released` に無い）組の、触る場所に設計の記録を使う（`_recorded` がある）行。ほかの組は
+    `Lift` が設計 PR を見ずに決めるので、文脈を読まない。`view.input_seqs` はレーンの番号を足した後の値を渡す。"""
+    return frozenset(end for name, row_key, ref in lift_pairs(view, lanes) for end in _lift_ends(view, lanes, name, row_key, ref))
 
 
 def _lift_ends(view: PlanView, lanes: Lanes, name: str, row_key: str, ref: str) -> list[tuple[str, str]]:

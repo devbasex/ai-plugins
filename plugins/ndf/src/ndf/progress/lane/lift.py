@@ -81,9 +81,7 @@ def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optio
 
 def _found(view: PlanView, lanes: Lanes) -> list[tuple[LiftCandidate, str]]:
     """候補と、外してよい根拠。辞書順（レーン・行のキー・`ref`）。"""
-    refused = rules.refused_pairs(view)
-    pairs = sorted(LiftCandidate(name, p.row, p.ref) for name, spec in view.lanes.items() for p in spec.default_after)
-    judged = ((c, _lift_basis(view, lanes, c)) for c in pairs if c not in refused and not rules.after_met(c.ref, lanes))
+    judged = ((c, _lift_basis(view, lanes, c)) for c in map(LiftCandidate._make, rules.lift_pairs(view, lanes)))
     return [(c, why) for c, why in judged if why is not None]
 
 
