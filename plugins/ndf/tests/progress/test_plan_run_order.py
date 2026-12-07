@@ -418,16 +418,20 @@ def _counted(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("b_files", "merge", "listed"),
-    [(["src/b"], (), False), ([MD], (MD,), True)],
-    ids=["overlap-gone", "overlap-listed"],
+    ("b_files", "merge", "released", "why"),
+    [
+        (["src/b"], (), frozenset(), lift.GONE),
+        ([MD], (MD,), frozenset(), lift.LISTED),
+        ([MD], (), frozenset({("a", "r1")}), lift.RELEASED),
+    ],
+    ids=["overlap-gone", "overlap-listed", "row-released"],
 )
-def test_5298_6_a_pair_whose_overlap_is_gone_or_listed_is_lifted(b_files, merge, listed):
-    view = _view({"a": ([MD], (), ()), "b": (b_files, ("a/r1",), ())}, merge=merge)
+def test_5298_6_a_pair_whose_overlap_is_gone_or_listed_is_lifted(b_files, merge, released, why):
+    view = _view({"a": ([MD], (), ()), "b": (b_files, ("a/r1",), ())}, merge=merge, released=released)
     rows = _rows(view)
     assert lift.lift_candidates(view, rows) == [lift.LiftCandidate("b", "r1", "a/r1")]
     got = lift.lift_decide(view, rows)
-    assert got.lifted == (lift.Lifted(lift.LiftCandidate("b", "r1", "a/r1"), (), listed),) and got.kept == ()
+    assert got.lifted == (lift.Lifted(lift.LiftCandidate("b", "r1", "a/r1"), (), why),) and got.kept == ()
 
 
 def test_5298_6_a_pair_still_overlapping_out_of_the_list_is_not_a_candidate(monkeypatch):
