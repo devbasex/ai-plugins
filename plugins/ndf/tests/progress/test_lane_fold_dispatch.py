@@ -108,13 +108,6 @@ def test_request_opened_and_the_request_events_fill_the_request():
     assert (r.dispatched, r.closed, r.level, r.closed_rule) == ({"step": "merge", "run": 1}, "閉じた", "patch", "kept")
 
 
-def test_touches_released_and_restored_change_the_released_rows():
-    released = _fold(_draft("touches_released", "a", {"row": "r1"}))
-    assert released.released == frozenset({("a", "r1")}) and released.release_seqs == {("a", "r1"): 2}
-    restored = _fold(_draft("touches_released", "a", {"row": "r1"}), _draft("touches_restored", "a", {"row": "r1"}))
-    assert restored.released == frozenset() and restored.release_seqs == {("a", "r1"): 3}
-
-
 def test_merge_files_set_keeps_the_last_list_and_its_seq():
     view = _fold(
         _draft("merge_files_set", None, {"files": ["a.lock"]}), _draft("merge_files_set", None, {"files": ["b.lock"], "invalid": "x"})

@@ -940,10 +940,13 @@ def test_released_touches_are_restored_and_released_again():
     body = {"row": "r1", "sprint_id": "s1"}
     out = model.EventDraft("touches_released", "workflow", "a", payload=body)
     back = model.EventDraft("touches_restored", "workflow", "a", payload=body)
-    assert _fold_plan().released == frozenset()
-    assert _fold_plan(out).released == {("a", "r1")}
-    assert _fold_plan(out, back).released == frozenset()
-    assert _fold_plan(out, back, out).released == {("a", "r1")}
+    assert _fold_plan().released == frozenset() and _fold_plan().release_seqs == {}
+    released = _fold_plan(out)
+    assert released.released == {("a", "r1")} and released.release_seqs == {("a", "r1"): 3}
+    restored = _fold_plan(out, back)
+    assert restored.released == frozenset() and restored.release_seqs == {("a", "r1"): 4}
+    again = _fold_plan(out, back, out)
+    assert again.released == {("a", "r1")} and again.release_seqs == {("a", "r1"): 5}
 
 
 def test_decisions_of_lanes_and_assemblies_are_kept_in_order():
