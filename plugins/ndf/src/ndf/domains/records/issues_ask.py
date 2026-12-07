@@ -678,17 +678,21 @@ def _read_sprint(conn: Any, out: Standing, machine_id: str) -> None:
 
 
 def _read_refusals(conn: Any, out: Standing, repo: str) -> None:
-    """リポジトリの拒否を読む。読み終えていれば、その後に足された事象だけを読む。"""
+    """リポジトリの拒否を読む。読み終えていれば、その後に足された事象だけを読む。
+
+    読み終えた番号は、実際に取り出した事象の最後の番号にする（別の問い合わせで最大の番号を引くと、その間に確定した拒否を
+    読まずに番号だけ進めうる）。初めは拒否だけを 1 回で読み、次からはその番号より後のすべての種類を読んで拒否を選ぶ。"""
     mid = model.repo_machine_id(repo)
     if repo not in out.refusals:
-        out.seqs[mid] = store.last_seq(conn, mid)
         found = store.read_events_of_kind(conn, [mid], REFUSED_EVENT)
-        events = found[mid] if mid in found else []
+        fetched = found[mid] if mid in found else []
         out.refusals[repo] = []
     else:
-        events = [e for e in store.read_events(conn, mid, after=_last_read_seq(out, mid)) if e.draft.kind == REFUSED_EVENT]
-        out.seqs[mid] = store.last_seq(conn, mid)
-    out.refusals[repo] += [(e.at, e.draft.payload["key"]) for e in events if e.draft.payload is not None]
+        fetched = store.read_events(conn, mid, after=_last_read_seq(out, mid))
+    if fetched:
+        out.seqs[mid] = fetched[-1].seq
+    refusals = [e for e in fetched if e.draft.kind == REFUSED_EVENT and e.draft.payload is not None]
+    out.refusals[repo] += [(e.at, e.draft.payload["key"]) for e in refusals]
 
 
 def refused_rows(view: Standing, listed: Mapping[str, Any], approval_seq: int, main: Path) -> set[int]:

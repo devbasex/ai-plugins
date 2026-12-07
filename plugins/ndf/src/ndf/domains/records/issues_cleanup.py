@@ -349,12 +349,13 @@ def _held_document(quarantine: worker_paths.WorkDir, row: QuarantineRow) -> Opti
 def _confirm_returned(run: _Run, row: QuarantineRow) -> QuarantineRow:
     """退避先に文書が無いとき、前の実行が記録した戻す予定のファイルが元のパスにあれば、戻した記録だけを直す。
 
-    予定の記録が無い・元のパスのファイルが予定のファイルでなければ、戻したとは数えずに `precondition`（同じ内容のファイルを
-    利用者が別に置いても、戻したことにしない）。"""
+    予定の記録が無い・元のパスのファイルの識別か中身が予定と違えば、戻したとは数えずに `precondition`（同じ内容のファイルを
+    利用者が別に置いても、番号を再び使った別の中身のファイルがあっても、戻したことにしない）。"""
     if row.restore_id is not None:
         with _open_origin(run.root, row.path) as found:
             here = None if found is None else issues_quarantine.read_digest(*found)
-        if here is not None and (here[1].st_dev, here[1].st_ino) == row.restore_id:
+        same_body = here is not None and here[0] == (row.held_sha256 or row.sha256)
+        if same_body and here is not None and (here[1].st_dev, here[1].st_ino) == row.restore_id:
             return _put(run, row, issues_decide.RESTORED, _BY_USER)
     raise issues_ask.AskError("precondition", f"行 {row.index} の文書が退避先に無い（{row.state}）。何も動かしていない")
 
@@ -373,26 +374,23 @@ def _return_quarantined(run: _Run, row: QuarantineRow) -> QuarantineRow:
         row = _put(run, row, row.state, row.reason, restore_id=ident)
         with _make_origin(run.root, row.path, root_id) as origin:
             rename_noreplace(quarantine, name, origin[0], origin[1])
-            _check_moved(quarantine, name, origin, ident, row)
+            _check_moved(name, origin, ident, row)
     return _put(run, row, issues_decide.RESTORED, _BY_USER)
 
 
-def _check_moved(
-    quarantine: worker_paths.WorkDir, name: str, origin: tuple[worker_paths.WorkDir, str], ident: tuple[int, int], row: QuarantineRow
-) -> None:
-    """移した先のファイルが、確かめた文書（`ident`）かを確かめる。名前で移すので、確かめてから移すまでに退避先の名前を
-    差し替えられると別のファイルが移りうる。違えば退避先の同じ名前へ戻して止める（戻せなければ、その場所を知らせて止める）。"""
+def _check_moved(name: str, origin: tuple[worker_paths.WorkDir, str], ident: tuple[int, int], row: QuarantineRow) -> None:
+    """移した先のファイルが、確かめた文書（`ident`）かを確かめる。違えば何も動かさずに止め、元のパスと退避先の名前を知らせる。
+
+    名前で移すので、確かめてから移すまでに退避先の名前を差し替えられると別のファイルが移りうる。一方、正しく移した直後に
+    利用者が元のパスへ保存し直した可能性もあり、どちらかは見分けられない。見分けられないファイルは動かさない。"""
     here = issues_quarantine.file_id(*origin)
     if here is not None and (here.dev, here.ino) == ident:
         return
-    try:
-        rename_noreplace(origin[0], origin[1], quarantine, name)
-    except OSError:
-        raise issues_ask.AskError(
-            "precondition",
-            f"行 {row.index}: 確かめた文書と違うファイルが元のパス {row.path} へ移り、退避先へ戻せなかった。そのファイルを確かめる",
-        ) from None
-    raise issues_ask.AskError("precondition", f"行 {row.index}: 移す直前に退避先の名前が差し替わった。退避先へ戻し、何も戻していない")
+    raise issues_ask.AskError(
+        "precondition",
+        f"行 {row.index}: 元のパス {row.path} のファイルが、確かめた文書と違う。どちらも動かしていない。"
+        f"元のパスと退避先 {row.quarantine}（名前 {name}）を確かめる",
+    )
 
 
 def _run_restore(st: store.Store, main: Path, list_id: str, index: int, order: RestoreOrder) -> dict[str, Any]:

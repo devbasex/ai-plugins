@@ -234,9 +234,19 @@ def record_text(list_id: str, rows: Mapping[int, QuarantineRow]) -> str:
 
 
 def save_record(main: Path, list_id: str, rows: Mapping[int, QuarantineRow]) -> None:
-    """退避の記録を `0600` で書き直す（新しいファイルに書いてから置き換える）。"""
+    """退避の記録を `0600` で書き直す（新しいファイルに書いてから置き換える）。
+
+    置き換えた後に、記録のファイルとディレクトリを fsync してから戻る（呼び出し元は、記録が残ったことを前提に文書を移す・
+    名前を変える・消すので、障害で再起動しても、移した文書に対応する記録が失われない）。"""
     with open_record_dir(main, list_id) as wd:
         worker_paths.write_file(wd, RECORD, record_text(list_id, rows), owner_only=True)
+        fd = os.open(RECORD, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=wd.fd)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        with readable_dir(wd) as folder:
+            os.fsync(folder)
 
 
 @contextlib.contextmanager
