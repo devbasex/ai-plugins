@@ -91,7 +91,7 @@ cause.kind: bad_report
 ### エンジニア向けの補足
 
 - 受け入れ条件 4・5 の「未完了で止まる」は、作業の結果が `stopped`（理由 `incomplete`）になることを指す。残した作業の一覧 `gaps` に、`kind` が `output`、`name` が `requirements_docs` の項目が載る。工程の失敗の種類は `bad_report` にならない
-- 止まった後は、conductor が `ndf progress retry` で作業をやり直すか、要求仕様書ができていれば `ndf progress check` の後に `ndf progress finish --output` でパスの一覧を渡して工程を終える
+- 止まった後は、conductor が `ndf progress retry` で作業をやり直すか、要求仕様書ができていれば、パスの一覧を補った出力を `ndf progress finish --output` に渡して工程を終える。`finish` 自体が同じ検査をするので、`ndf progress check` は、書き込む前に結果を確かめたいときにだけ打つ
 
 ## 影響
 
