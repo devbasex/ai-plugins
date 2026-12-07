@@ -557,7 +557,7 @@ def test_prod_branch_cannot_be_decided_without_the_strategy(repo):
 
 
 def test_facts_of_reads_a_ndf_settings_that_is_not_an_object_as_empty_and_refuses_broken_json(repo):
-    # 現状固定（I-018）: 設定の読み方は command._declared と同じ（オブジェクトでなければ空、読めなければ ContractError）
+    # 現状固定（I-018）: 設定の読み方は settings_roots.declared_stages と同じ（オブジェクトでなければ空、読めなければ ContractError）
     (repo / ".ndf").mkdir(exist_ok=True)
     (repo / ".ndf" / "project.json").write_text("[1]")
     assert command.facts_of(("ci_declared",), {}, repo) == {"ci_declared": False}

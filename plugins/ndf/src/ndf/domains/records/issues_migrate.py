@@ -79,7 +79,7 @@ def commit_moves(git: Git, head: str, pairs: Sequence[tuple[str, str]]) -> str:
     return commit
 
 
-def _check_commit(git: Git, record: MigrateRecord, settings_rel: str) -> None:
+def check_recorded_commits(git: Git, record: MigrateRecord, settings_rel: str) -> None:
     """記録のコミットが、記録の元の `HEAD` を親にした名前の変更だけのコミットと、その上の参照の書き換えだけのコミットか。
 
     書き換えは、1 つ目のコミットのツリーと移動の組から求め直した期待する書き換えと一致を見る（`check_migration_commits`）。
@@ -512,7 +512,7 @@ class _Resumed:
 
 def _resume_recorded(root: Path, git: Git, record: MigrateRecord, steps: Sequence[str], *, dry_run: bool, approvals: Approvals) -> _Resumed:
     """記録の段階から前の移行を続ける。追跡していない文書を先に移す段階で止まっていたら、移し終えた文書をコミットの段階へ引き渡す。"""
-    _check_commit(git, record, issues_refs.settings_rel_of(root))
+    check_recorded_commits(git, record, issues_refs.settings_rel_of(root))
     if dry_run:
         if steps == ("rollback",):
             return _Resumed(_rollback_preview(root, record), record, (), [])

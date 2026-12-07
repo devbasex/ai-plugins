@@ -39,7 +39,7 @@ import subprocess
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional, Protocol
 
 import sqlalchemy as sa
 
@@ -48,9 +48,8 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, facts, internal, result
 from ndf.core import branch_strategy, durable, places
-from ndf.domains.records import issues_quarantine
-from ndf.progress import definition, issues_entry, model, requirements_stage, stages, store
-from ndf.progress.settings_roots import ndf_settings, ndf_settings_path, read_json, settings_file_at, roots_once, settings_root
+from ndf.progress import definition, model, requirements_stage, stages, store
+from ndf.progress.settings_roots import declared_stages, ndf_settings, read_json, roots_once, settings_root
 from ndf.testing import means
 
 # 結果 JSON の tool の名前はサブコマンドの名前（パッケージの名前）と同じ
@@ -361,32 +360,6 @@ def facts_of(words: tuple[str, ...], context: Mapping[str, Any], cwd: Path) -> d
     return out
 
 
-def _declared(cwd: Path) -> dict[str, Any]:
-    """`.ndf/project.json` の `workflow.stages`（工程の名前 → 有効と理由）。ファイルか項目が無ければ空。"""
-    path = ndf_settings_path(cwd, PROJECT_FILE)
-    raw = settings_file_at(path)
-    workflow = raw.get("workflow")
-    declared = workflow.get("stages") if isinstance(workflow, dict) else None
-    if not isinstance(declared, dict):
-        return {}
-    errs = [f"workflow.stages.{name}: {e}" for name, value in declared.items() for e in _ndf_settings_errors(value)]
-    if errs:
-        raise contracts.ContractError(f"{path} の設定が形に合わない: {'; '.join(errs)}")
-    return declared
-
-
-def _ndf_settings_errors(value: Any) -> list[str]:
-    """工程の設定 1 つの形 `{"enabled": 真偽, "reason": 理由（無効のとき必須）}` を破る理由。"""
-    if not isinstance(value, dict):
-        return ['{"enabled": 真偽, "reason": 理由} の形でない']
-    if not isinstance(value.get("enabled"), bool):
-        return ["enabled が真偽でない"]
-    reason = value.get("reason")
-    if not value["enabled"] and not (isinstance(reason, str) and reason):
-        return ["無効にするときの reason が空か文字列でない"]
-    return []
-
-
 # --- ステートマシンの読み書き ---------------------------------------------------------------------
 
 
@@ -566,7 +539,7 @@ def _prepare_new(
     unknown = stages.unknown_stages(snap, disables)
     if unknown:
         raise definition.WorkflowDefError([f"--disable の工程がモード {a.mode} に無い: {', '.join(unknown)}"])
-    enabled = stages.resolve_enabled(snap, None, _declared(cwd), disables)
+    enabled = stages.resolve_enabled(snap, None, declared_stages(cwd, PROJECT_FILE), disables)
     finished, docs = [], {}
     if a.requirements is not None:
         given = read_json(Path(a.requirements))
@@ -687,9 +660,11 @@ def _cmd_cancel(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, 
         f"ステートマシン {a.machine_id} を中止した（中止にした行 {rows}）",
         metrics={"machine_id": a.machine_id, "cancelled_rows": rows},
     )
+    if issue_docs is None:
+        return out
     # 中止の事象を書いた後に、退避した文書の完全な削除を打つ。止まっても中止は取り消さない（#5300 の決定 5）
     warnings: list[str] = []
-    return with_warnings(issues_entry.with_purge(out, st, cwd, a.machine_id, warnings), after=warnings)
+    return with_warnings(issue_docs.with_purge(out, st, cwd, a.machine_id, warnings), after=warnings)
 
 
 def _cmd_restore(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
@@ -863,6 +838,30 @@ def parser(driving: Optional[AddSubcommands] = None, extra: Iterable[AddSubcomma
     return ap
 
 
+class IssueDocs(Protocol):
+    """Issue の文書の移行と片付け（`ndf.domains.records.issues_entry` が満たす。#5300 の決定 3・5）。progress は上の層の domains を
+    読めないので、一番上のエントリポイントが `set_issue_docs` で差し込む。差し込まれていなければ移行も片付けもしない。"""
+
+    def drive_entry(self, st: store.Store, cwd: Path, warnings: list[str]) -> None: ...
+    def migration_move(
+        self, tool: str, context: Mapping[str, Any], cwd: Path, action: str, cache: dict[Path, Any], warnings: list[str]
+    ) -> Optional[dict[str, Any]]: ...
+    def with_purge(self, out: dict[str, Any], st: store.Store, cwd: Path, machine_id: str, warnings: list[str]) -> dict[str, Any]: ...
+    def collecting(self) -> contextlib.AbstractContextManager[Callable[[], None]]: ...
+    def migration_pairs(self, root: Path) -> tuple[tuple[str, str], ...]: ...
+    def relink(self, docs: Mapping[str, str], pairs: Sequence[tuple[str, str]], existing: Iterable[str]) -> dict[str, str]: ...
+    def migration_commits(self, git: Git, root: Path, tip: str, head: str) -> tuple[list[str], list[str]]: ...
+
+
+issue_docs: Optional[IssueDocs] = None
+
+
+def set_issue_docs(docs: Optional[IssueDocs]) -> None:
+    """Issue の文書の移行と片付けを差し込む（一番上のエントリポイントが起動時に 1 回呼ぶ）。"""
+    global issue_docs
+    issue_docs = docs
+
+
 def with_warnings(out: dict[str, Any], before: Sequence[str] = (), after: Sequence[str] = ()) -> dict[str, Any]:
     """結果の `warnings` の前に `before`、後ろに `after` を足す。足すものが無ければ結果に触れない。"""
     if before or after:
@@ -966,7 +965,7 @@ def run_main(ap: argparse.ArgumentParser, dispatch: Callable[[argparse.Namespace
     except SystemExit as exc:
         # 使い方の誤りは argparse が標準エラーへ書いた。--help は 0
         return causes.exit_code("invalid") if exc.code else 0
-    with issues_entry.collecting() as taken:
+    with contextlib.nullcontext(lambda: None) if issue_docs is None else issue_docs.collecting() as drop_reports:
         try:
             out = dispatch(a, _target_cwd(a))
         except STOPPABLE as exc:
@@ -975,7 +974,7 @@ def run_main(ap: argparse.ArgumentParser, dispatch: Callable[[argparse.Namespace
             result.carry_cwd(out, _target_cwd(a), (TOOL, "answer"))
         code, delivered = result.emit_delivered(out)
         if delivered:  # 背景の削除の報告は、結果に載せて出し終えた分だけ消す（#5300 の決定 5）
-            issues_quarantine.drop_purge_reports(taken)
+            drop_reports()
         return code
 
 

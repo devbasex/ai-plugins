@@ -42,7 +42,6 @@ from ndf.progress import (
     design_record,
     invoke,
     issue_values,
-    issues_entry,
     model,
     recover,
     redo,
@@ -541,7 +540,10 @@ def _complete(d: Drive, v: View) -> dict[str, Any]:
     d.synced()
     done = read(d.st, d.machine_id)
     out = result.result(TOOL, result.OK, f"ステートマシン {d.machine_id} を完了にした", metrics=_metrics(done, Move(Action.DONE)))
-    return issues_entry.with_purge(out, d.st, d.cwd, d.machine_id, d.warnings)  # 退避した文書の完全な削除（#5300 の決定 5）
+    docs = command.issue_docs
+    return (
+        out if docs is None else docs.with_purge(out, d.st, d.cwd, d.machine_id, d.warnings)
+    )  # 退避した文書の完全な削除（#5300 の決定 5）
 
 
 def _resume(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
@@ -614,12 +616,15 @@ def _drive(d: Drive) -> dict[str, Any]:
     if not model.is_terminal(first.whole) and places.CONTEXT_CHECKOUT not in first.context():
         # この変更より前のスプリントへチェックアウトの識別を書き足す（#5300）。識別を持つスプリントでは読み直さない
         command.note_checkout(d.st, d.machine_id, d.cwd)
-    issues_entry.drive_entry(d.st, d.cwd, d.warnings)  # 前の背景の削除の報告を載せ、続きの必要な片付けを背景で起動する（#5300 の決定 5）
+    docs = command.issue_docs
+    if docs is not None:  # 前の背景の削除の報告を載せ、続きの必要な片付けを背景で起動する（#5300 の決定 5）
+        docs.drive_entry(d.st, d.cwd, d.warnings)
     # 1 手ごとに行かステップが 1 つ進む（行ごとに始めと終わり、ステップごとに流すと回答の読み取り）に、最後の完了の 1 手を
     # 足す。手の数はこの数を超えない。工程の無いステートマシン（開発ループの行。#3558）も完了の 1 手で終わる
     for n in range(3 * (len(first.snap.stages) + len(first.snap.steps())) + 1):
         v, m = _compared_move(d, n == 0)
-        out = issues_entry.migration_move(TOOL, v.context(), d.cwd, m.action, d.scans, d.warnings) or play_move(d, v, m)
+        moved = None if docs is None else docs.migration_move(TOOL, v.context(), d.cwd, m.action, d.scans, d.warnings)
+        out = moved or play_move(d, v, m)
         if out is not None:
             return command.with_warnings(run_view.with_drift(out, d.drift), before=d.warnings)
     raise AssertionError("手の数が行とステップの数を超えた")

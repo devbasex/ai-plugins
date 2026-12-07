@@ -1,6 +1,6 @@
 """`ndf.progress.run` が再開のエントリポイントの移行と完了の後の完全な削除を呼ぶこと（#5300 の決定 3・5）。
 
-工程の作業は偽物に差し替え（`lanes.py` の結果）、`issues_entry` の 2 つの口を代役にして、呼ぶ時機だけを確かめる。
+工程の作業は偽物に差し替え（`lanes.py` の結果）、差し込んだ `issues_entry` の 2 つの口を代役にして、呼ぶ時機だけを確かめる。
 """
 
 from __future__ import annotations
@@ -13,10 +13,17 @@ import pytest
 from result_json import last_result
 
 from ndf.contracts import result
+from ndf.domains.records import issues_entry as issue_entry
 from ndf.progress import command, records, run
-from ndf.progress import issues_entry as issue_entry
 
 pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
+
+
+@pytest.fixture(autouse=True)
+def _issue_docs(monkeypatch):
+    """一番上のエントリポイント（`ndf.__main__`）と同じく、`issues_entry` を差し込む。"""
+    monkeypatch.setattr(command, "issue_docs", issue_entry)
+
 
 ISSUE = 3092
 

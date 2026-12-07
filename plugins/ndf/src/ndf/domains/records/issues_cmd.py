@@ -221,7 +221,7 @@ def _approvals(where: Path) -> issues_migrate.Approvals:
     return issues_migrate.Approvals(settings=settings, rows=rows, gate=gate, hold=hold, consume=consume)
 
 
-# 背景の完全な削除に渡す引数（再開のエントリポイント `progress.issues_entry` も同じ名前で起動する）
+# 背景の完全な削除に渡す引数（再開のエントリポイント `issues_entry` も同じ名前で起動する）
 REPORT_FILE, LOCK_FD = "--report-file", "--lock-fd"
 # `needs_scan` の結果: 何も無い・前の移行の続きがある・走査して計画を作る
 NOTHING, RESUME, SCAN = "nothing", "resume", "scan"

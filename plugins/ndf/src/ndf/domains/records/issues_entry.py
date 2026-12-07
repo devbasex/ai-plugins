@@ -7,24 +7,33 @@
 - `drive_entry`: `next`・`work` のエントリポイント。前に背景で起動した削除の報告を警告に載せ、続きの必要な一覧があれば、一覧の保存先のロックを
   待たずに取れたときだけ削除を背景で 1 つ起動する。報告のファイルは、結果を出し終えた後に `run_main` が消す（`collecting`）
 
-`progress.command` と `progress.run` は読まない（どちらもここを読む）。
+- `migration_pairs`・`relink`・`migration_commits`: 承認した文書の同期（`progress.units_sync`）が、旧い形で承認した文書を移行と同じ変換で
+  新しい配置に写し、送る前に移行のコミットを確かめるための部品
+
+下の層の `progress` は domains を読めないので、一番上のエントリポイント（`ndf.__main__`）がこのモジュールを
+`progress.command.set_issue_docs` で差し込む（`progress.command.IssueDocs` を満たす）。
 """
 
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import fcntl
 import subprocess
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf import cli
+from ndf.adapters import markdown
+from ndf.adapters.git import Git
 from ndf.adapters.github import GitHub
 from ndf.child_command import ndf_command
 from ndf.contracts import result
 from ndf.core import durable_locks, issue_docs, places
-from ndf.domains.records import issues_ask, issues_cmd, issues_quarantine
+from ndf.domains.records import issues_ask, issues_cmd, issues_decide, issues_quarantine, issues_refs
+from ndf.domains.records.issues_migrate import check_recorded_commits
+from ndf.domains.records.issues_migrate_record import MigrateError, load_migrate_record, save_migrate_record
 from ndf.domains.records.issues_scan import ScanError
 from ndf.progress import store
 
@@ -96,12 +105,13 @@ _TAKEN: Optional[list[Path]] = None  # `collecting` の中で、結果に載せ�
 
 
 @contextlib.contextmanager
-def collecting() -> Iterator[list[Path]]:
-    """この中で `drive_entry` が結果に載せた報告のファイルを集める。呼び手は結果を出し終えたことを確かめてから消す。"""
+def collecting() -> Iterator[Callable[[], None]]:
+    """この中で `drive_entry` が結果に載せた報告のファイルを集め、それを消す関数を渡す。呼び手は結果を出し終えたことを確かめてから呼ぶ。"""
     global _TAKEN  # noqa: PLW0603 1 回のコマンドの間だけ、結果に載せた報告を覚える
     outer, _TAKEN = _TAKEN, []
+    taken = _TAKEN
     try:
-        yield _TAKEN
+        yield lambda: issues_quarantine.drop_purge_reports(taken)
     finally:
         _TAKEN = outer
 
@@ -259,4 +269,69 @@ def _needs_human(tool: str, root: Path, awaiting: Sequence[Mapping[str, Any]], b
     return result.stopped(tool, "needs_human", detail, items=items)
 
 
-__all__ = ["collecting", "drive_entry", "migration_move", "purge_ended", "spawn_purge"]
+# --- 承認した文書の同期（`progress.units_sync`）の部品 --------------------------------------------------------------
+
+
+def _done_record(root: Path) -> Optional[issues_decide.MigrateRecord]:
+    """作業場所の完了した移行の記録（参照の書き換えより前のバージョンの記録は除く）。無ければ None。"""
+    record = load_migrate_record(root)
+    return record if record is not None and record.stage == issues_decide.DONE and not record.legacy else None
+
+
+def migration_pairs(root: Path) -> tuple[tuple[str, str], ...]:
+    """作業場所の完了した移行の記録の（旧いパス, 新しいパス）。移した文書・追跡していない文書の移動・前の移行から引き継いだ組を含む。"""
+    record = _done_record(root)
+    if record is None:
+        return ()
+    found = [(m.source, m.target) for m in record.moves] + list(record.linked) + [(a, b) for a, b, _ in record.history]
+    return tuple(dict(found).items())
+
+
+def relink(docs: Mapping[str, str], pairs: Sequence[tuple[str, str]], existing: Iterable[str]) -> dict[str, str]:
+    """`migrate` と同じ規則で、移した後のパスの Markdown の相対リンクを直す（変わる文書だけ。`issues_decide.link_rewrites`）。"""
+    return issues_decide.link_rewrites(docs, pairs, frozenset(existing), code_lines=markdown.code_lines)
+
+
+# 1 回のプロセスの中で確かめ終えた移行（元の HEAD, 1 つ目のコミット, 2 つ目のコミット）。同じ組は組み立て直さない
+_VERIFIED: set[tuple[str, str, str]] = set()
+
+
+def _verified(git: Git, root: Path, record: issues_decide.MigrateRecord) -> Optional[str]:
+    """移行のコミットを `commit_moves` が作るときと同じ関数で照らす。外れていれば理由、合えば None。"""
+    key = (record.head, record.renamed, record.commit)
+    if key in _VERIFIED:
+        return None
+    try:
+        check_recorded_commits(git, record, issues_refs.settings_rel_of(root))
+    except MigrateError as exc:
+        return exc.detail
+    _VERIFIED.add(key)
+    return None
+
+
+def migration_commits(git: Git, root: Path, tip: str, head: str) -> tuple[list[str], list[str]]:
+    """完了した移行の記録のコミット（記録の順）と、送ってはいけない理由。記録が無ければ（[], []）。
+
+    記録のコミットが手元の HEAD の履歴にあれば、移行の全体を確かめる。無ければ（送り先が進み、rebase で作り直された）、送り先に無い
+    コミットの先頭の 1〜2 個を、その実際の親と記録の移動の組で照らし、通れば記録のコミットと元の HEAD をその値に書き換えて返す。"""
+    try:
+        record = _done_record(root)
+    except ScanError as exc:
+        return [], [f"移行の記録を読めない: {exc.detail}"]
+    commits = [] if record is None else list(dict.fromkeys(c for c in (record.renamed, record.commit) if c and c != record.head))
+    if record is None or not commits:
+        return [], []
+    if git.contained(commits, head) == frozenset(commits):
+        fault = _verified(git, root, record)
+        return (commits, []) if fault is None else ([], [f"移行のコミットが記録の移動と合わない: {fault}"])
+    outgoing = git.run("rev-list", "--reverse", f"{tip}..{head}", "--").split()[: len(commits)]
+    parent = git.commit_or_none(f"{outgoing[0]}^") if len(outgoing) == len(commits) else None
+    if parent is not None:
+        renamed = parent if record.renamed == record.head else outgoing[0]  # 設定だけの移行は 1 つ目のコミットを持たない
+        moved = dataclasses.replace(record, head=parent, renamed=renamed, commit=outgoing[-1])
+        if _verified(git, root, moved) is None:
+            save_migrate_record(root, moved)
+            return outgoing, []
+    return [], [
+        f"移行の記録のコミット（{', '.join(c[:12] for c in commits)}）を手元の履歴で確かめられない。ndf records issues migrate をやり直す"
+    ]

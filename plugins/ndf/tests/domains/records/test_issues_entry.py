@@ -1,4 +1,4 @@
-"""再開のエントリポイントの移行と、完了・中止の後の完全な削除（`ndf.progress.issues_entry`。#5300 の決定 3・5、詳細設計の「次の工程を決める処理」）。"""
+"""再開のエントリポイントの移行と、完了・中止の後の完全な削除（`ndf.domains.records.issues_entry`。#5300 の決定 3・5、詳細設計の「次の工程を決める処理」）。"""
 
 from __future__ import annotations
 
@@ -14,8 +14,15 @@ import pytest
 from issues_sandbox import Sandbox, sandbox  # noqa: F401
 
 from ndf.contracts import result
-from ndf.domains.records import issues_ask, issues_cleanup, issues_cmd, issues_purge, issues_quarantine, issues_scan
-from ndf.progress import command, issues_entry, store
+from ndf.domains.records import issues_ask, issues_cleanup, issues_cmd, issues_entry, issues_purge, issues_quarantine, issues_scan
+from ndf.progress import command, store
+
+
+@pytest.fixture(autouse=True)
+def _issue_docs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """一番上のエントリポイント（`ndf.__main__`）と同じく、progress へこのモジュールを差し込む。"""
+    monkeypatch.setattr(command, "issue_docs", issues_entry)
+
 
 _LEASE = pytest.mark.skipif(not hasattr(fcntl, "F_SETLEASE"), reason="書き込みのリースを使えない OS では消さない")
 
