@@ -24,7 +24,7 @@
 | `plugins/ndf/src/ndf/core/worker.py` | `_cmd_run` が `require_outputs` の直後に、作業場所のリモートの口で組んだ `publisher_guard` を渡して `guard_change_request` を呼ぶ |
 | `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | `_fix_prompt` が結果の見本に `fixed_part`・`deferred_part` を足す。`_fix_record` が形を確かめて伏せてから取り込む。`FixRun.guard` を新設する |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | `FindingJournal.apply_fix` が `fixed_part`・`deferred_part` を行に残す |
-| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | `cmd_run` が `--findings` に `change-request` があるときだけ `outputs.change_request` を出す |
+| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | `cmd_run` が `--findings` に今回の変更要求の指摘（id は詳細設計の `request_id` の形）があるときだけ、その id の行から `outputs.change_request` を出す |
 | `plugins/ndf/src/ndf/progress/run_approval.py` | `change_request_verdict`・型 `Verdict`・`Hands.hold_change_request` を新設し、`prior_approval` が変更要求の世代で判定して止める |
 | `plugins/ndf/src/ndf/progress/run.py` | `Driver.hold_change_request` を新設し、`_failed_with` が流し直しの起点 `reopen_from` を事象に載せる |
 | `plugins/ndf/src/ndf/progress/folding.py` | `StepProgress._answered` が変更要求の `seen.head` を残し、`_failed`・`_started` が起点から承認ゲートまでを未了に戻す。`_handler_steps` を新設する |

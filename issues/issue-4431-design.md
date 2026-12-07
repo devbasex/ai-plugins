@@ -107,7 +107,7 @@ graph TD
   | 書き手 | 書く場所 | 工程の記録に残る経路 |
   | --- | --- | --- |
   | 文書を直す worker（`design`・`design-check-fix`） | 作業の結果ファイルの `outputs.change_request`。決定 1 の `when_input` で、指摘があるときだけ結果の契約に入る | `ndf worker run` が契約の値として確かめて工程へ渡す。プランの結果は、ステップの `outputs` を後のステップの値が勝つ形で重ねる。そのため、工程のステップの結果の `outputs.change_request` に、最後に書いた担当の記録が残る |
-  | cross-review の直す担当（指摘 id `change-request`） | 直す担当の処理結果（直したか、区分 `needs_user` の見送りと理由）。一部だけ直して残りを見送ったときは、見送りの結果に 2 つの欄を足す。直した指摘を書く `fixed_part` と、見送った指摘を書く `deferred_part` である（この設計で足す。指摘 id `change-request` のときだけ読み、`fixed_part` があれば `deferred_part` も必須にする） | cross-review は指摘ファイルの全体を 1 つの指摘 id として扱い、担当の結果の欄から項目を次のように作る。直したときは `finding` を「変更要求の指摘の全体」とする `fixed` の 1 項目。見送っただけのときは `finding` を「変更要求の指摘の全体」、`reason` を担当の理由とする `deferred` の 1 項目。一部だけ直したときは、`finding` を `fixed_part` とする `fixed` の項目と、`finding` を `deferred_part`、`reason` を担当の理由とする `deferred` の項目の 2 項目。レビューの起動が、その処理結果を自分の結果の `outputs.change_request` に同じ形で出す。出す箇所が今のコードに無ければ足す（下の「未確認のまま残ること」） |
+  | cross-review の直す担当（変更要求の指摘（id は工程と世代ごとに作る。規則は[詳細設計](./issue-4431-design-detail.md)の「cross-review の処理の記録」の `request_id`）） | 直す担当の処理結果（直したか、区分 `needs_user` の見送りと理由）。一部だけ直して残りを見送ったときは、見送りの結果に 2 つの欄を足す。直した指摘を書く `fixed_part` と、見送った指摘を書く `deferred_part` である（この設計で足す。変更要求の指摘のときだけ読み、`fixed_part` があれば `deferred_part` も必須にする） | cross-review は指摘ファイルの全体を 1 つの指摘 id として扱い、担当の結果の欄から項目を次のように作る。直したときは `finding` を「変更要求の指摘の全体」とする `fixed` の 1 項目。見送っただけのときは `finding` を「変更要求の指摘の全体」、`reason` を担当の理由とする `deferred` の 1 項目。一部だけ直したときは、`finding` を `fixed_part` とする `fixed` の項目と、`finding` を `deferred_part`、`reason` を担当の理由とする `deferred` の項目の 2 項目。レビューの起動が、その処理結果を自分の結果の `outputs.change_request` に同じ形で出す。出す箇所が今のコードに無ければ足す（下の「未確認のまま残ること」） |
 
   承認ゲートの待ちは、同じ工程の今の世代（この変更要求で上がった世代）のステップの結果だけを読む。前の世代の記録は使わない。判定は次のとおりである。
 
@@ -197,7 +197,7 @@ graph TD
 | 2 | 工程「ドキュメントレビュー」で変更要求を記録した後、設計の検査の直しの起動指示に指摘ファイルのパスと読む指示があり、cross-review へ渡す `findings.json` に指摘の項目がある | どちらかの経路で指摘を渡さないように壊すと落ちる |
 | 3 | 変更要求の後に承認ゲートへ着いたときの、決定 3 の表の 5 つの行。すべて `fixed` で head が動いていれば質問する。`fixed` と `deferred` が混ざり head が動いていれば、見送った指摘ごとの理由を載せて質問する。すべて `deferred` なら head によらず理由を載せて質問する。`fixed` を含み head が `seen.head` と同じとき、記録が無いか形が違うときは、質問を返さずに工程が `incomplete` で失敗し、理由に head の SHA が載る。前の世代の結果にだけ記録があるときも止まる。`documentation` の工程「設計」で、設計の worker の結果の `deferred` で質問へ進むことも確かめる | 記録を読まない・head の比較を外す・混ざる記録で見送りの理由を落とす・前の世代の記録を読む・比べる head を前の世代の承認のものにすると落ちる |
 | 決定 3 の秘匿処理 | `finding`・`reason`・`fixed_part`・`deferred_part` のそれぞれに、秘密の形の値（トークンの形の文字列）と非公開のリポジトリへの参照を含めたとき、工程の結果・cross-review の状態と PR のコメント・質問の文・承認資料のどれにも生の値が載らない。公開範囲の照会に失敗したときは、本文を保存せず、`withheld` の付いた項目が残り、承認ゲートはその `deferred` の項目を理由ありとして質問へ進み、承認資料に伏せたことが載る。`reason` が空の `deferred` は、照会の前の形の確かめで止まる | どの欄でも、初めて保存される箇所の 2 つの秘匿処理のどちらかを外すと落ちる |
-| 決定 3 の cross-review の一部の直し | cross-review の直す担当が指摘 `change-request` を `fixed_part` と `deferred_part` 付きで見送ったとき、レビューの結果の `outputs.change_request` が、`finding` に直した指摘を持つ `fixed` の項目と、`finding` に見送った指摘・`reason` に理由を持つ `deferred` の項目の 2 項目になる。`fixed_part` があり `deferred_part` が無い結果は形の誤りとして止まる。head が `seen.head` と同じなら止まり、違えば見送りの理由を載せて質問する | `fixed_part` を読まずに 1 項目の `deferred` にすると、head が同じでも質問して落ちる |
+| 決定 3 の cross-review の一部の直し | cross-review の直す担当が変更要求の指摘（id は `request_id` の形）を `fixed_part` と `deferred_part` 付きで見送ったとき、レビューの結果の `outputs.change_request` が、`finding` に直した指摘を持つ `fixed` の項目と、`finding` に見送った指摘・`reason` に理由を持つ `deferred` の項目の 2 項目になる。`fixed_part` があり `deferred_part` が無い結果は形の誤りとして止まる。head が `seen.head` と同じなら止まり、違えば見送りの理由を載せて質問する | `fixed_part` を読まずに 1 項目の `deferred` にすると、head が同じでも質問して落ちる |
 | 4 | 指摘の無い初回の起動と、変更要求の無い世代での `ndf progress retry` の起動で、設計の worker と設計の検査の直しの起動指示と `ndf worker run` の引数が、変更の前と同じ文字列になる | 指摘が無いときも `change_request` を空で載せる・`note` の文か `--require-output change_request` を足す・`summary` に指示を足すと落ちる |
 | 5 | 受け入れ条件 1 と 2 の行が、変更要求を記録したステートマシンから工程の作業を組む形で確かめている | — |
 
@@ -216,7 +216,7 @@ graph TD
 | `plan_runs.py` | `change-request.md` を書く処理と、入力 `change_request` を組む処理を、`findings.json` を書く `write_findings` の隣に置く。環境変数を足す処理と定数 `NOTES_ENV` を消す（決定 2） |
 | `invoke.py` | プランを書く `plan_path` から、`findings.json` と同じ保存先へ `change-request.md` を書く処理を呼ぶ（決定 1） |
 | `run_approval.py` | 承認ゲートの待ち `prior_approval` で、今の世代の処理の記録と head を確かめて止める。保存済みの伏せた記録から、質問の文と承認資料へ見送りの理由を載せる（決定 3） |
-| `crossreview/cli.py` | cross-review の結果の `outputs` に、指摘 `change-request` の処理結果を `change_request` として出す（決定 3。詳細設計で今の出力を確かめてから決める） |
+| `crossreview/cli.py` | cross-review の結果の `outputs` に、今回の変更要求の指摘（id は `request_id` の形）の処理結果を `change_request` として出す（決定 3。詳細設計で今の出力を確かめてから決める） |
 | `gate/entry.py` | 入力に値があるときだけ、`when_input` の `note` の文を「入力」の欄に足し、`outputs` の名前を結果の契約（`_outputs_of`・`work_argv`）に足す（決定 1） |
 | `worker_outcome.py` | 結果ファイルの `outputs.change_request` を工程の結果へ渡す前に、`finding` と `reason` に 2 つの秘匿処理を通す。照会に失敗したら本文を保存しない（決定 3） |
 | `worker_kinds.py` | 作業の定義の新しい項目 `when_input` を読んで確かめる（決定 1） |
@@ -231,7 +231,7 @@ graph TD
 
 | 項目 | 内容 |
 | --- | --- |
-| cross-review の処理結果の出所 | cross-review の直す担当が指摘 `change-request` を直したか見送ったかが、今のレビューの起動の結果のどこに載るかを確かめていない。直す担当の結果の形に `fixed_part` と `deferred_part` を足す場所と、cross-review が担当の結果を初めて保存する箇所も、同じく詳細設計で決める。後者の候補は、結果の JSON の検査と、直す担当への指示（`findings.json` の文）の 2 つである。詳細設計で cross-review の結果 JSON を読み、`outputs.change_request` に出す箇所を決める。工程「設計」の worker の経路は作業の結果ファイルに書くので、この確かめに依らない |
+| cross-review の処理結果の出所 | cross-review の直す担当が変更要求の指摘を直したか見送ったかが、今のレビューの起動の結果のどこに載るかを確かめていない。直す担当の結果の形に `fixed_part` と `deferred_part` を足す場所と、cross-review が担当の結果を初めて保存する箇所も、同じく詳細設計で決める。後者の候補は、結果の JSON の検査と、直す担当への指示（`findings.json` の文）の 2 つである。詳細設計で cross-review の結果 JSON を読み、`outputs.change_request` に出す箇所を決める。工程「設計」の worker の経路は作業の結果ファイルに書くので、この確かめに依らない |
 | 止まった後の打ち直し | 承認ゲートの待ちで止めた工程を `ndf progress retry` で打ち直したとき、同じ世代のままこの世代のプランを初めから流すか（待ちのステップだけを打ち直さないか）を、コードで確かめていない。詳細設計で確かめ、待ちのステップだけを打ち直すなら、指摘を受ける担当のステップから流し直す形にする |
 | 2026-12-02 の再発の原因 | レビューのラウンドを使い切った後で直す担当が起動しなかったかは、記録から確かめていない（要求仕様の「今の姿」）。決定 3 は原因によらず止めるので、原因が分からなくても受け入れ条件 3 は満たせる |
 
