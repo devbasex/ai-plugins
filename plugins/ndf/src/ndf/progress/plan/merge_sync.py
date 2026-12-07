@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -16,7 +17,6 @@ import sqlalchemy as sa
 
 from ndf import contracts
 from ndf.adapters.git import GitError, main_worktree_of
-from ndf.adapters import run_log
 from ndf.adapters.secret_lines import SECRET_VALUE
 from ndf.core import branch_strategy
 from ndf.core.branch_strategy import PROJECT as PROJECT_FILE
@@ -26,6 +26,14 @@ from ndf.progress.lane.merge_files import build_merge_files
 KEY = "merge_files"
 # 一覧の形（設定のスキーマの `$defs/MergeFiles`。`core/plan/units_files.py` の `LIMITS_SCHEMA` と同じ、断片つきの読み方）
 MERGE_FILES_SCHEMA = f"{branch_strategy.SCHEMA}#/$defs/MergeFiles"
+# 行の先頭から書いた資格情報の代入（`password = <値>`・`GITHUB_TOKEN=<値>`）と認証ヘッダー（`Authorization: Bearer <値>`）。
+# 行の先頭に限るのは、パスの途中の同じ名前（`fixtures/token=expired.json`・`fixtures/authorization=example.json`）と分けるため
+CREDENTIAL_LINE = re.compile(
+    r"(?i)^\s*(?:export\s+)?[\"']?(?:[a-z0-9]+[_-])*"
+    r"(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|credentials?|(?:proxy-)?authorization)"
+    r"(?:[_-][a-z0-9]+)*[\"']?\s*[=:]\s*\S"
+    r"|^\s*bearer\s+\S{8,}"
+)
 # 読む直前の設定ファイルのスタンプ: （`st_ino`, `st_mtime_ns`, `st_size`）
 Stamp = tuple[int, int, int]
 
@@ -61,12 +69,13 @@ def _unusable(reason: str, path: Optional[Path], stamp: Optional[Stamp]) -> Merg
 
 
 def _secret_shaped(line: str) -> bool:
-    """認証情報に固有の形（トークンの形 `SECRET_VALUE`、認証ヘッダー・URL の資格情報 `run_log.secret_spans`）を含むか。
+    """認証情報を含む行か。トークンに固有の形（`SECRET_VALUE`。URL の資格情報を含む）か、行の先頭から書いた資格情報の代入・
+    認証ヘッダー（`CREDENTIAL_LINE`）に当たれば真。
 
-    `token=` のような代入の形（`ASSIGNED_SECRET`）は当てない。パスの一部（`fixtures/token=expired.json`）にも現れるためで、
-    設定の値の判定（`domains/project/secret.has_secret`）と同じ扱いである。
+    パスの途中に現れる代入に似た名前（`fixtures/token=expired.json`）は当てない。行の先頭の同じ名前（ルートの
+    `token=expired.json`）は代入と区別できないので当てる（貼った秘密を記録に残さない向きに倒す）。
     """
-    return bool(SECRET_VALUE.search(line) or run_log.secret_spans(line, []))
+    return bool(SECRET_VALUE.search(line) or CREDENTIAL_LINE.search(line))
 
 
 def _checked_setting(setting: Any, path: Path, stamp: Optional[Stamp]) -> MergeFilesRead:
@@ -103,7 +112,7 @@ def _broken_line(lines: list[tuple[int, str]]) -> str:
     return ""
 
 
-def _load_setting(path: Path) -> MergeFilesRead:
+def load_setting(path: Path) -> MergeFilesRead:
     """設定ファイル `path` から一覧を求める。ファイルかキーが無ければ空（診断なし）。"""
     stamp = _file_stamp(path)
     if stamp is None:
@@ -128,14 +137,14 @@ def read_merge_files(cwd: Path) -> MergeFilesRead:
         root = main_worktree_of(cwd)
     except GitError as exc:
         return _unusable(f"設定のある主の作業ディレクトリを求められない: {exc}", None, None)
-    return _load_setting(root / PROJECT_FILE)
+    return load_setting(root / PROJECT_FILE)
 
 
 def _reread_if_changed(source: MergeSource) -> None:
     """読んだ後に設定ファイルのスタンプが変わっていれば、読み直して `source.read` を置き換える（変わっていなければ読まない）。"""
     read = source.read
     if read.path is not None and _file_stamp(read.path) != read.stamp:
-        source.read = _load_setting(read.path)
+        source.read = load_setting(read.path)
 
 
 def sync_merge_files(conn: sa.Connection, pid: str, source: MergeSource, actor: str) -> None:

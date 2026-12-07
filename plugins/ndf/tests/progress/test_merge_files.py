@@ -130,68 +130,73 @@ def test_the_list_is_read_from_the_main_worktree_of_a_linked_worktree(repo, tmp_
     assert read_merge_files(linked).files == ("a.md",)
 
 
+# 設定の値の検査は、主の作業ディレクトリを求めず（git を起動せず）設定ファイルを直接読む `load_setting` で確かめる。
+# 主の作業ディレクトリから読むことは、上の linked worktree のテストが確かめる
+
+
+BROKEN_JSON = object()
+
+
+def _loaded(tmp_path, value):
+    """`workflow.merge_files` が `value` の設定ファイルを読む（`BROKEN_JSON` なら JSON として読めない本文）。"""
+    path = tmp_path / "project.json"
+    path.write_text("{" if value is BROKEN_JSON else json.dumps({"workflow": {"merge_files": value}}), encoding="utf-8")
+    return merge_sync.load_setting(path)
+
+
 @pytest.mark.parametrize(
     ("body", "word"),
     [
-        ("{", "JSON"),
-        (json.dumps({"workflow": {"merge_files": None}}), "merge_files"),
-        (json.dumps({"workflow": {"merge_files": "docs/a.md"}}), "merge_files"),
-        (json.dumps({"workflow": {"merge_files": ["a.md", 1]}}), "merge_files"),
-        (json.dumps({"workflow": {"merge_files": [""]}}), "merge_files"),
-        (json.dumps({"workflow": {"merge_files": ["a.md", "!"]}}), "merge_files[1]"),
-        (json.dumps({"workflow": {"merge_files": ["a.md", "[z-a].md"]}}), "merge_files[1]"),
+        (BROKEN_JSON, "JSON"),
+        (None, "merge_files"),
+        ("docs/a.md", "merge_files"),
+        (["a.md", 1], "merge_files"),
+        ([""], "merge_files"),
+        (["a.md", "!"], "merge_files[1]"),
+        (["a.md", "[z-a].md"], "merge_files[1]"),
     ],
     ids=["broken-json", "null", "string", "number", "empty-string", "bad-pattern", "reversed-range"],
 )
-def test_an_invalid_setting_reads_as_an_empty_list_with_a_diagnosis_and_never_raises(repo, body, word):
-    path = repo / ".ndf" / "project.json"
-    path.parent.mkdir(parents=True)
-    path.write_text(body, encoding="utf-8")
-    got = read_merge_files(repo)
+def test_an_invalid_setting_reads_as_an_empty_list_with_a_diagnosis_and_never_raises(tmp_path, body, word):
+    got = _loaded(tmp_path, body)
     assert got.files == () and got.invalid is not None and word in got.invalid
 
 
-def test_the_diagnosis_names_the_place_but_not_the_value(repo):
+def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
     # 診断は計画の記録（共有の DB）にも残るので、取り違えて貼った値を載せない
-    path = repo / ".ndf" / "project.json"
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"workflow": {"merge_files": ["a.md", {"token": "ghp_leaked"}]}}), encoding="utf-8")
-    got = read_merge_files(repo)
+    got = _loaded(tmp_path, ["a.md", {"token": "ghp_leaked"}])
     assert got.invalid is not None and "1" in got.invalid and "ghp_leaked" not in got.invalid
 
 
-def test_a_secret_shaped_pattern_is_neither_kept_nor_shown(repo):
-    # gitignore の書式として正しいトークンの形の行も、一覧に入れず（記録へ保存せず）、診断には位置だけを書く
-    token = "ghp_" + "A" * 36
-    path = repo / ".ndf" / "project.json"
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"workflow": {"merge_files": ["a.md", token]}}), encoding="utf-8")
-    got = read_merge_files(repo)
-    assert got.files == () and got.invalid is not None and "[1]" in got.invalid and token not in got.invalid
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ghp_" + "A" * 36,
+        "Authorization: Bearer abcdefgh12345678",
+        "password = hunter2-leaked",
+        "api_key=leaked-value",
+        "GITHUB_TOKEN=leaked-value",
+    ],
+    ids=["token-shape", "auth-header", "password-assignment", "api-key-assignment", "env-assignment"],
+)
+def test_a_line_holding_a_credential_is_neither_kept_nor_shown(tmp_path, line):
+    # gitignore の書式として正しくても、一覧に入れず（記録へ保存せず）、診断には位置だけを書く
+    got = _loaded(tmp_path, ["a.md", line])
+    assert got.files == () and got.invalid is not None and "[1]" in got.invalid and line not in got.invalid
+    assert "leaked" not in got.invalid and "abcdefgh" not in got.invalid
 
 
-def _setting_read(repo, lines):
-    path = repo / ".ndf" / "project.json"
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"workflow": {"merge_files": lines}}), encoding="utf-8")
-    return read_merge_files(repo)
-
-
-def test_comment_lines_are_not_kept(repo):
+def test_comment_lines_are_not_kept(tmp_path):
     # パスの判定に使わないコメント行は記録へ保存しない（検出の形に当たらない値を貼っても残らない）
-    got = _setting_read(repo, ["# 貼り間違えた値 abcdefgh12345678", "docs/a.md"])
+    got = _loaded(tmp_path, ["# 貼り間違えた値 abcdefgh12345678", "docs/a.md"])
     assert (got.files, got.invalid) == (("docs/a.md",), None)
 
 
-def test_an_authorization_header_is_a_secret_shape(repo):
-    got = _setting_read(repo, ["docs/a.md", "Authorization: Bearer abcdefgh12345678"])
-    assert got.files == () and got.invalid is not None and "[1]" in got.invalid and "abcdefgh" not in got.invalid
-
-
-def test_an_assignment_like_file_name_is_not_a_secret(repo):
-    # `token=` はパスの一部にも現れるので、認証情報に固有の形だけで判定する
-    got = _setting_read(repo, ["fixtures/token=expired.json", "docs/a.md"])
-    assert (got.files, got.invalid) == (("fixtures/token=expired.json", "docs/a.md"), None)
+@pytest.mark.parametrize("name", ["fixtures/token=expired.json", "fixtures/authorization=example.json"])
+def test_an_assignment_like_name_inside_a_path_is_not_a_secret(tmp_path, name):
+    # 資格情報の名前もパスの途中に現れるので、行の先頭から書いた代入・認証ヘッダーだけを秘密とみなす
+    got = _loaded(tmp_path, [name, "docs/a.md"])
+    assert (got.files, got.invalid) == ((name, "docs/a.md"), None)
 
 
 def test_a_directory_without_a_main_worktree_reads_as_empty_with_a_diagnosis(tmp_path, monkeypatch):
