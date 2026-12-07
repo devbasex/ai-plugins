@@ -87,10 +87,10 @@ def test_empty_probe_directories_a_killed_check_left_are_cleared_next_time(tmp_p
     target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
     stash = _direct_stash(target)
     stash.mkdir(mode=0o700)
-    probe = requirements_stash.PROBE
-    (stash / f"{probe}{'a' * 32}").mkdir()
-    (stash / f"{probe}{'b' * 32}.renamed").mkdir()
-    kept = [stash / f"{probe}{'c' * 32}", stash / f"{probe}{'d' * 32}"]
+    here = os.stat(stash)
+    (stash / requirements_stash.probe_name(here, "a" * 32)).mkdir()
+    (stash / (requirements_stash.probe_name(here, "b" * 32) + requirements_stash.RENAMED)).mkdir()
+    kept = [stash / requirements_stash.probe_name(here, "c" * 32), stash / requirements_stash.probe_name(here, "d" * 32)]
     if user:
         kept[0].write_bytes(OLD)
         kept[1].mkdir()
@@ -124,3 +124,62 @@ def test_a_failed_rename_check_still_reports_the_stashed_file(tmp_path, monkeypa
         _move_directly(target, MoveStep.STASHED, target.worktree_id)
     assert stopped.value.kept == stash / Path(MOVED).name and stopped.value.kept.read_bytes() == BODY
     assert steps == [] and not (target.worktree / MOVED).exists()
+
+
+def test_an_empty_directory_that_only_looks_like_a_probe_is_kept(tmp_path, monkeypatch):
+    """名前の形が試験と同じでも、この退避先で NDF の試験が作った印を持たない空のディレクトリは片付けない（PR 5371 の r12-2）。"""
+    target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
+    stash = _direct_stash(target)
+    stash.mkdir(mode=0o700)
+    probe = requirements_stash.PROBE
+    kept = [stash / f"{probe}{'e' * 32}-{'f' * 32}", stash / f"{probe}{'e' * 32}-{'f' * 32}{requirements_stash.RENAMED}"]
+    for path in kept:
+        path.mkdir()
+    _move_directly(target)
+    assert steps == [MoveStep.STASHED, MoveStep.WRITTEN, MoveStep.DONE]
+    assert sorted(p.name for p in stash.iterdir()) == sorted(p.name for p in kept)
+
+
+def test_a_written_move_with_a_matching_stash_finishes_without_an_atomic_rename(tmp_path, monkeypatch):
+    """「書いた」まで進み、移送先と退避ファイルがどちらも記録と同じなら、名前の変更を使わずに順 5・6 を終える（PR 5371 の r12-3）。"""
+    target = _direct_target(tmp_path, original=None, committed=OLD)
+    stash = _direct_stash(target)
+    stash.mkdir(mode=0o700)
+    (stash / Path(MOVED).name).write_bytes(BODY)
+    (target.worktree / MOVED).parent.mkdir(parents=True)
+    (target.worktree / MOVED).write_bytes(BODY)
+    steps = _recorded_steps(monkeypatch)
+    _no_atomic_rename(monkeypatch)
+    _move_directly(target, MoveStep.WRITTEN, target.worktree_id)
+    assert steps == [MoveStep.DONE] and not stash.exists()
+    assert (target.main_dir / MOVED).read_bytes() == OLD and (target.worktree / MOVED).read_bytes() == BODY
+
+
+def test_a_committed_file_in_the_worktree_is_replaced_without_leaving_the_set_aside_copy(tmp_path, monkeypatch):
+    """移送先の同じパスのコミット済みの版は、退けてから新しい本文を所有者だけの権限で置き、退けた版を残さない（PR 5371 の r12-1）。"""
+    target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
+    (target.worktree / MOVED).parent.mkdir(parents=True)
+    (target.worktree / MOVED).write_bytes(OLD)
+    _move_directly(target)
+    assert steps == [MoveStep.STASHED, MoveStep.WRITTEN, MoveStep.DONE]
+    assert (target.worktree / MOVED).read_bytes() == BODY and (target.worktree / MOVED).stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in (target.worktree / MOVED).parent.iterdir()] == [Path(MOVED).name]
+
+
+def test_an_edit_saved_after_the_check_is_kept_and_the_move_stops(tmp_path, monkeypatch):
+    """状態を確かめた後に利用者が移送先の同じパスへ保存した編集は上書きせず、元の名前へ戻して止まる（PR 5371 の r12-1）。"""
+    target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
+    edited = target.worktree / MOVED
+    edited.parent.mkdir(parents=True)
+    edited.write_bytes(OLD)
+
+    def saved_after_the_check(path):
+        edited.write_bytes("確かめた後に保存した編集\n".encode())
+        return False
+
+    target.__dict__["changed"] = saved_after_the_check
+    with pytest.raises(requirements_stash.MoveStopped, match="書き換えられた"):
+        _move_directly(target)
+    assert steps == [MoveStep.STASHED]
+    assert edited.read_bytes() == "確かめた後に保存した編集\n".encode() and (target.main_dir / MOVED).read_bytes() == BODY
+    assert [p.name for p in edited.parent.iterdir()] == [Path(MOVED).name]

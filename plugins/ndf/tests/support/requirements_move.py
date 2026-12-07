@@ -86,14 +86,14 @@ SHA = hashlib.sha256(BODY).hexdigest()
 def direct_target(tmp_path: Path, *, original: Optional[bytes] = BODY, committed: Optional[bytes] = None) -> requirements_stage.MoveTarget:
     """作成済みの移送元（`original` を置いたメインディレクトリ）と移送先の、Git を読まない `MoveTarget`。
 
-    コミット済みの内容（`committed`）と移送先の未コミットのパス（なし）は、Git を打つ代わりに先に入れておく。"""
+    コミット済みの内容（`committed`）と移送先の未コミットの変更の有無（なし）は、Git を打つ代わりに先に入れておく。"""
     main, wt = tmp_path / "main", tmp_path / "wt"
     (main / MOVED).parent.mkdir(parents=True)
     wt.mkdir()
     if original is not None:
         (main / MOVED).write_bytes(original)
     target = requirements_stage.MoveTarget(main, tmp_path / "common", wt, f"{wt}#direct", (MOVED,))
-    target.__dict__.update(committed={MOVED: committed}, dirty=frozenset())
+    target.__dict__.update(committed={MOVED: committed}, changed=lambda path: False)
     return target
 
 

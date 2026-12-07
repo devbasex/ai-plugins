@@ -189,6 +189,8 @@ def finish_requirements(
 ACTION = "move-requirements"
 MOVE_EVENT = "requirements_move"  # 移送の進捗の事象（contracts/workflow/progress.json）
 STASH_PREFIX = ".ndf-move-"  # 退避先のディレクトリの名前の頭（後ろにステートマシンの ID の SHA-256 の先頭 12 桁とファイル名）
+# 移送先の既存のファイルを置き換える間だけ退ける名前の頭（後ろに呼び出しごとの乱数とファイル名。`_replace_checked`）
+REPLACED_PREFIX = ".ndf-replaced-"
 # linked worktree の管理領域に置く、登録ごとの識別子のファイル。`git worktree remove`・`prune` が管理領域ごと消すので、
 # 同じパスに作り直した worktree は別の値を持つ（パスや inode は作り直しの後も同じ値になりうる）
 REGISTRATION = "ndf-registration"
@@ -219,7 +221,8 @@ class MoveTarget:
 
     `worktree_id` は移送先の識別子（パスと、管理領域に置いた登録ごとの値 `REGISTRATION`）で、進捗に記録し、再開と完了の判定を
     移送した worktree に結び付ける（同じパスに作り直した worktree を、移送を終えた場所と取り違えない）。git はここでは、メインディレクトリの
-    コミット済みの内容をまとめて読む `cat-file` と、移送先に記録と違う同名のファイルがあるときの `status` を、要ったときに 1 回ずつだけ打つ。
+    コミット済みの内容をまとめて読む `cat-file` を 1 回と、移送先に記録と違う同名のファイルがあるときの `status` を、そのパスを
+    置き換える直前に 1 回ずつ打つ（`changed`）。
     """
 
     main_dir: Path
@@ -233,10 +236,11 @@ class MoveTarget:
         """メインディレクトリの HEAD の各パスの blob（コミットが無いか追跡していなければ None）。"""
         return dict(zip(self.paths, Git(self.main_dir).blobs(*(f"HEAD:{p}" for p in self.paths))))
 
-    @functools.cached_property
-    def dirty(self) -> frozenset[str]:
-        """移送先で HEAD と違うパス（`Git.changed_among`。チェックアウトの規則を通すので、変えていない旧版は含まない）。"""
-        return frozenset(Git(self.worktree).changed_among(*self.paths))
+    def changed(self, path: str) -> bool:
+        """移送先の `path` が今 HEAD と違うか（`Git.changed_among`。チェックアウトの規則を通すので、変えていない旧版は含まない）。
+
+        結果を持ち越さない。前のパスを移す間に利用者が後のパスへ保存した編集を、古い結果で「変更なし」と見ないため（PR 5371 の r12-1）。"""
+        return bool(Git(self.worktree).changed_among(path))
 
 
 def move_target(main_dir: Path, to: Path, paths: Sequence[str]) -> MoveTarget:
@@ -457,16 +461,55 @@ def _write_worktree(place: _Place, data: bytes) -> None:
     親は worktree の根の記述子からリンクをたどらずに開く。開いたら、既存のファイルを読む前に 1 回、親から根までをほかの利用者が
     差し替えられないことを確かめ（`check_unshared`。外れれば書かずに戻して止まる）、書き込みにも同じ記述子を使う。
     既存のファイルは種類とオーナーを開く前に確かめる。
-    新しい本文は所有者だけが読める権限で書き、置き換える旧版のアクセス権を引き継がない（移送元より読める人を広げない）。"""
+    新しい本文は所有者だけが読める権限で書き、置き換える旧版のアクセス権を引き継がない（移送元より読める人を広げない）。
+
+    同じパスが空いていれば排他的に作る（確かめた後に利用者が作ったファイルを上書きしない）。既存のファイルは `_replace_checked` で、
+    検査した版を退けてから置き換える（PR 5371 の r12-1）。"""
     with _worktree_dir(place.target.worktree, place.where, create=True) as wd:
         assert wd is not None
         worker_paths.check_unshared(wd)
         current = stashing.read_held(wd, place.name)
-        if current is not None and current != data and place.where in place.target.dirty:
-            _return_stash(place, f"作業場所 {place.target.worktree} の同じパスに未コミットの別の内容がある")
-        if current != data:
-            worker_paths.write_file(wd, place.name, data.decode("utf-8"), owner_only=True)
+        if current is None:
+            if not worker_paths.create_file(wd, place.name, data, owner_only=True):
+                _return_stash(place, f"作業場所 {place.target.worktree} の同じパスに、書く間に別のファイルができた")
+        elif current != data:
+            _replace_checked(place, wd, current, data)
     _record_move(place, MoveStep.WRITTEN)
+
+
+def _replace_checked(place: _Place, wd: worker_paths.WorkDir, current: bytes, data: bytes) -> None:
+    """移送先の既存のファイル（読んだ内容 `current`）を、未コミットの変更が無いと確かめた版に限って `data` へ置き換える。
+
+    状態はこのパスを置き換える直前に Git へ問い直す（`MoveTarget.changed`）。次に、既存のファイルを同じディレクトリの退避用の名前へ
+    上書きしない名前の変更で退け、退けた版が確かめた `current` と同じことを確かめてから、空いた名前へ新しい本文を排他的に作る。
+    確かめた後に利用者が保存していれば、退けた版を元の名前へ戻して止まり、元の名前も埋まっていれば退けた場所を知らせる。
+    新しい本文を置いた後か、置く前に名前が埋まったときだけ、退けた版（コミット済みと同じ内容）を消す。"""
+    worktree = place.target.worktree
+    if place.target.changed(place.where):
+        _return_stash(place, f"作業場所 {worktree} の同じパスに未コミットの別の内容がある")
+    aside = f"{REPLACED_PREFIX}{uuid.uuid4().hex}-{place.name}"
+    try:
+        stashing.rename_without_overwrite(wd, place.name, wd, aside)
+    except FileNotFoundError:
+        _return_stash(place, f"作業場所 {worktree} の同じパスのファイルが、確かめる間に消えた")
+    except stashing.NoAtomicRename:
+        _return_stash(place, f"作業場所 {worktree} では上書きしない名前の変更を使えないので、既存のファイルを置き換えない")
+    try:
+        same = stashing.read_held(wd, aside) == current
+    except _FAILURES:  # noqa: NDF401 ファイル: 退けた版を確かめられなければ、書き換えられたときと同じく元の名前へ戻す
+        same = False
+    if not same:
+        why = f"作業場所 {worktree} の同じパスのファイルが確かめる間に書き換えられた"
+        try:
+            stashing.rename_without_overwrite(wd, aside, wd, place.name)
+        except FileExistsError:
+            _return_stash(place, f"{why}。書き換えた版を {wd.path / aside} に残した")
+        _return_stash(place, why)
+    if not worker_paths.create_file(wd, place.name, data, owner_only=True):
+        worker_paths.remove_file(wd, aside)
+        _return_stash(place, f"作業場所 {worktree} の同じパスに、書く間に別のファイルができた")
+    with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 書き終えた後の退けた版（コミット済みと同じ内容）を消せなくても移送は進める
+        worker_paths.remove_file(wd, aside)
 
 
 def _drop_stash(place: _Place) -> None:
@@ -524,11 +567,15 @@ def _run_from(place: _Place, step: int) -> None:
 def _continue_move(place: _Place, last: Optional[MoveStep], moved_to: Optional[str]) -> None:
     """退避の途中の状態を片付け、`resume_step` の順から進める。「書いた」からの再開は `_written_resume` で決め直す。
 
-    上書きしない名前の変更を試すのは、残っている処理が名前の変更を使うときだけである（PR 5371 の r10-2）。退避先に退避ファイルか
-    `.unlinking` が残っていれば片付けの前に試し、残っていなければ、順 1〜5 から進めるときだけ試す。順 6 だけが残っていれば
-    （退避ファイルを消し終え、移送先に記録した内容がある）、名前の変更を使わずに元の追跡ファイルを戻して完了を記録する。"""
-    left = stashing.stash_left(place) is not None
-    if left:
+    上書きしない名前の変更を試すのは、残っている処理が名前の変更を使うときだけである（PR 5371 の r10-2・r12-3）。片付けが要る状態
+    （`.unlinking` が残っているか、元の名前が退避ファイルと同じ inode）なら片付けの前に試し、ほかは順 1〜4 から進めるときだけ試す。
+    順 5・6 だけが残っていれば（移送先に記録した内容があり、退避ファイルが記録と同じか消し終えている）、名前の変更を使わずに
+    退避ファイルを消し、元の追跡ファイルを戻して完了を記録する。順 5 で退避ファイルが記録と違えば `_return_stash` が名前の変更を
+    使うが、使えなければ何も変えずに退避ファイルの場所を知らせて止まる。"""
+    held = stashing.inode_of(place.stash, place.name)
+    if stashing.inode_of(place.stash, place.name + UNLINKING) is not None or (
+        held is not None and stashing.same_inode(stashing.inode_of(place.main, place.name), held)
+    ):
         stashing.require_atomic_rename(place)
         stashing.settle_unlinking(place)
         stashing.detach_original(place)
@@ -536,7 +583,7 @@ def _continue_move(place: _Place, last: Optional[MoveStep], moved_to: Optional[s
     if last is MoveStep.WRITTEN:
         last = _written_resume(place, moved_to, stashed)
     step = resume_step(last, stashed)
-    if not left and 0 < step <= 5:
+    if 0 < step <= 4:
         stashing.require_atomic_rename(place)
     _run_from(place, step)
 
@@ -638,7 +685,7 @@ def move_requirements(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict
     if not docs:
         return result.result(TOOL, result.OK, "移す要求仕様書の記録が無い", items=[], metrics={**metrics, "moved": 0})
     try:
-        # 読み書きは記録のパスを新しい形へ対応付けたパスで行う（`move_one`）。`committed` と `dirty` の対象には、対応付けたパスに加えて
+        # 読み書きは記録のパスを新しい形へ対応付けたパスで行う（`move_one`）。`committed` の対象には、対応付けたパスに加えて
         # 記録のパスのままのものも含める
         recorded = [d["path"] for d in docs]
         target = move_target(requirements_root(cwd), a.to, list(dict.fromkeys([*recorded, *map(issue_docs.current_path, recorded)])))
