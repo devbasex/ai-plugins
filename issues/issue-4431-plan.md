@@ -62,8 +62,8 @@
 
 ### Task 4: cross-review の直す担当の処理の記録を結果に出す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/change_request.py`・`plugins/ndf/src/ndf/domains/crossreview/fixer.py`・`plugins/ndf/src/ndf/domains/crossreview/journal.py`・`plugins/ndf/src/ndf/domains/crossreview/cli.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_fixer_sessions.py`
-- **変更内容:** 詳細設計の「cross-review の処理の記録」のとおりにする。`from_fixer` を足し、直す担当の結果の形に `fixed_part`・`deferred_part` を足して、初めて保存する `_fix_record` で伏せる。`cmd_run` が `outputs.change_request` を出す。テストは、ジャーナルと直す担当の既存のテストのファイルに足す（`test_change_request_notes.py` を触らず、Task 2 の単位と並列に流すため）
+- **対象ファイル:** `plugins/ndf/src/ndf/core/change_request.py`・`plugins/ndf/src/ndf/progress/plan_runs.py`（`write_findings` だけ）・`plugins/ndf/src/ndf/domains/crossreview/fixer.py`・`plugins/ndf/src/ndf/domains/crossreview/journal.py`・`plugins/ndf/src/ndf/domains/crossreview/cli.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_fixer_sessions.py`
+- **変更内容:** 詳細設計の「cross-review の処理の記録」のとおりにする。変更要求の指摘の id を事象ごとの `request_id`（工程の id と世代）にし、`from_fixer` を足し、直す担当の結果の形に `fixed_part`・`deferred_part` を足して、初めて保存する `_fix_record` で伏せる。`cmd_run` が `outputs.change_request` を出す。テストは、ジャーナルと直す担当の既存のテストのファイルに足す（`test_change_request_notes.py` を触らず、Task 2 の単位と並列に流すため）
 - **満たす受け入れ条件:** 4431:2・4431:3
 - **進め方:** 失敗するテスト（設計書のテスト設計の「決定 3 の cross-review の一部の直し」と秘匿処理の cross-review の欄。`fixed_part` だけの結果を取り込まない）→ 通す最小の実装 → 整理
 

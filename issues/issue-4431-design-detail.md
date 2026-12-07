@@ -16,7 +16,7 @@ plugins/ndf/
     │   └── worker.py                       … 伏せる関数を組んで渡す
     ├── contracts/worker_kinds.py           … when_input の読み取り
     ├── domains/crossreview/
-    │   ├── fixer.py                        … 指摘 change-request の結果の形と秘匿
+    │   ├── fixer.py                        … 変更要求の指摘の結果の形と秘匿
     │   ├── journal.py                      … fixed_part・deferred_part を残す
     │   └── cli.py                          … outputs.change_request を出す
     └── progress/
@@ -40,13 +40,13 @@ plugins/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/core/change_request.py` | 新設 | 変更要求の処理の記録の形・秘匿・項目の組み立て | `adapters/run_log`・`adapters/publish` | モジュール `change_request` | `check_items`・`guard_items`・`publisher_guard`・`from_fixer`（新設）、型 `Guard`・定数 `OUTPUT_KEY` |
+| `plugins/ndf/src/ndf/core/change_request.py` | 新設 | 変更要求の処理の記録の形・秘匿・項目の組み立て | `adapters/run_log`・`adapters/publish` | モジュール `change_request` | `check_items`・`guard_items`・`publisher_guard`・`from_fixer`・`request_id`・`is_request_id`（新設）、型 `Guard`・定数 `OUTPUT_KEY` |
 | `plugins/ndf/src/ndf/core/worker_outcome.py` | 変更 | worker の結果ファイルの確かめ | `change_request` | モジュール `worker_outcome` | `guard_change_request`（新設） |
 | `plugins/ndf/src/ndf/core/worker.py` | 変更 | `ndf worker run` | `worker_outcome`・`adapters/publish` | モジュール `worker` | 結果を返す箇所（`require_outputs` の直後。変更） |
 | `plugins/ndf/src/ndf/contracts/worker_kinds.py` | 変更 | 作業の定義の読み取り | 無し | モジュール `worker_kinds` | `input_notes`（新設） |
 | `plugins/ndf/contracts/worker/kinds.json` | 変更 | 作業の定義 | 無し | 作業 `design`・`design-check-fix` | `optional_inputs`・`when_input`（変更・新設） |
 | `plugins/ndf/src/ndf/progress/gate/entry.py` | 変更 | worker の起動指示と `ndf worker run` の引数 | `worker_kinds` | モジュール `entry` | `_inputs_of`・`_outputs_of`・`work_prompt`・`work_argv`・`_work_handoff`・`_cmd_work`、`WorkHandoff`（変更） |
-| `plugins/ndf/src/ndf/progress/plan_runs.py` | 変更 | 工程のプランを実行するための補助 | `worker_paths` | `StageRun`・モジュール `plan_runs` | `change_request_inputs`・`write_change_request`（新設）、`StageRun.env`（変更）、`NOTES_ENV`（削除） |
+| `plugins/ndf/src/ndf/progress/plan_runs.py` | 変更 | 工程のプランを実行するための補助 | `worker_paths` | `StageRun`・モジュール `plan_runs` | `change_request_inputs`・`write_change_request`（新設）、`StageRun.env`・`write_findings`（変更）、`NOTES_ENV`（削除） |
 | `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | プランを組む | `plan_runs` | モジュール `invoke` | `prepare_plan`・`_written_plan`（変更） |
 | `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | 変更 | 修正担当の起動と結果の取り込み | `change_request` | モジュール `fixer`・`FixRun` | `_fix_prompt`・`_fix_record`（変更）、`FixRun.guard`（新設の属性） |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | 変更 | 指摘の記録 | 無し | `FindingJournal` | `apply_fix`（変更） |
@@ -206,18 +206,28 @@ plugins/ndf/
 
 満たす決定: 決定 3、受け入れ条件 2・3、設計書の「未確認のまま残ること」の「cross-review の処理結果の出所」
 
-分け方の理由: 今は、直す担当の結果を `fixer._fix_record` が結果ファイルから読み、`journal.apply_fix` が状態ファイルの指摘の行へ写している。ここが NDF の記録に初めて保存される箇所である。そのため、この設計では、指摘 `change-request` の `reason`・`fixed_part`・`deferred_part` を `_fix_record` で形を確かめてから秘匿し、伏せた値だけを `apply_fix` へ渡す。PR のコメントと結果の `outputs` は今も状態ファイルの行から組まれるので、これで伏せた値だけを読むようになる。結果の `outputs.change_request` は、ジャーナルの行から `change_request.from_fixer` が決定 3 の表のとおりに項目を組む。
+分け方の理由: 今は、直す担当の結果を `fixer._fix_record` が結果ファイルから読み、`journal.apply_fix` が状態ファイルの指摘の行へ写している。ここが NDF の記録に初めて保存される箇所である。そのため、この設計では、変更要求の指摘（id は下の `request_id`）の `reason`・`fixed_part`・`deferred_part` を `_fix_record` で形を確かめてから秘匿し、伏せた値だけを `apply_fix` へ渡す。PR のコメントと結果の `outputs` は今も状態ファイルの行から組まれるので、これで伏せた値だけを読むようになる。結果の `outputs.change_request` は、ジャーナルの行から `change_request.from_fixer` が決定 3 の表のとおりに項目を組む。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `from_fixer` | `core/change_request.py` | 新設 | `from_fixer(row: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]` | 指摘 `change-request` のジャーナルの行から、決定 3 の表の 1 項目か 2 項目の記録を組む。行が無いか決めていなければ None |
-| `_fix_prompt` | `domains/crossreview/fixer.py` | 変更 | 変えない | 修正担当へ渡す足すべき内容（`--findings` で渡す項目）に id `change-request` があるときだけ、結果の形の見本に `fixed_part`・`deferred_part` を足し、一部だけ直したときに書くよう 1 行足す |
-| `_fix_record` | `domains/crossreview/fixer.py` | 変更 | 変えない | id `change-request` の項目の形（`fixed_part` があれば `deferred_part` も必須）を確かめ、`run.guard` で伏せてから `apply_fix` へ渡す |
+| `request_id` | `core/change_request.py` | 新設 | `request_id(stage_id: str, generation: int) -> str` | 変更要求の事象を識別する指摘 id `change-request-<工程の id>-g<世代>` を返す |
+| `is_request_id` | `core/change_request.py` | 新設 | `is_request_id(fid: str) -> bool` | 指摘 id が `request_id` の形かを返す |
+| `write_findings` | `progress/plan_runs.py` | 変更 | 変えない | 指摘の id を固定の `change-request` から `request_id(工程の id, 世代)` に変える |
+| `from_fixer` | `core/change_request.py` | 新設 | `from_fixer(row: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]` | 今回の変更要求の id のジャーナルの行から、決定 3 の表の 1 項目か 2 項目の記録を組み、`request` に行の id を載せる。行が無いか決めていなければ None |
+| `_fix_prompt` | `domains/crossreview/fixer.py` | 変更 | 変えない | 修正担当へ渡す足すべき内容（`--findings` で渡す項目）に `is_request_id` に当たる id があるときだけ、結果の形の見本に `fixed_part`・`deferred_part` を足し、一部だけ直したときに書くよう 1 行足す |
+| `_fix_record` | `domains/crossreview/fixer.py` | 変更 | 変えない | 今回の `--findings` で渡した変更要求の id の項目の形（`fixed_part` があれば `deferred_part` も必須）を確かめ、`run.guard` で伏せてから `apply_fix` へ渡す |
 | `FixRun.guard` | `domains/crossreview/fixer.py` | 新設（属性） | `guard: change_request.Guard` | PR の `Publisher` から組んだ `publisher_guard` |
 | `apply_fix` | `domains/crossreview/journal.py` | 変更 | 変えない | 項目に `fixed_part`・`deferred_part` があれば行に残す（今の `reason` と同じ扱い） |
-| `cmd_run` | `domains/crossreview/cli.py` | 変更 | 変えない | `--findings` に `change-request` があるときだけ、`from_fixer` の値を `outputs.change_request` に載せる |
+| `cmd_run` | `domains/crossreview/cli.py` | 変更 | 変えない | `--findings` に `is_request_id` に当たる id があるときだけ、その id の行を `from_fixer` へ渡し、値を `outputs.change_request` に載せる。ほかの変更要求の id の行は読まない |
+
+指摘の id を変更要求の事象ごとに変えるのは、cross-review の状態が PR の番号で引き継がれるためである。固定の id `change-request` のままだと、同じ PR への 2 回目の変更要求で次のことが起きる。
+
+- `FindingJournal.pending` は、同じ id の行が決定済みなら修正担当に渡さない。2 回目の指摘は修正担当に届かない
+- `from_fixer` は 1 回目の見送りの行を読み、2 回目の指摘を処理しないまま承認ゲートの待ちへ戻る
+
+変更要求を受けると工程の世代が変わるので、工程の id と世代の組は変更要求の事象ごとに 1 つに決まる。起動（`write_findings` が書く id）と出力（`cmd_run` が読む行）の両方を同じ id にそろえ、今回の要求に対応する行だけを使う。
 
 - `_fix_record`
   - 事後条件: 状態ファイルの行に残る `reason`・`fixed_part`・`deferred_part` は、伏せた値か null（`withheld`）だけである
@@ -249,8 +259,9 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `from_fixer` | 分岐の表の 3 つの行 | `withheld` の行から `withheld` の項目 | 行が無ければ None |
-| `_fix_record` | `fixed_part` に入れた秘密の形の値が状態ファイル・PR のコメント・結果の `outputs` のどれにも生で残らない | `change-request` の無いラウンドは今と同じ | `fixed_part` だけの結果を取り込まない |
-| `_fix_prompt` | `change-request` があれば見本に 2 つの欄がある | 無ければ変更の前と同じ本文 | — |
+| `cmd_run` | 同じ PR への 2 回目の変更要求（世代が違う id）が修正担当に渡り、2 回目の行から `outputs.change_request` を組む | 1 回目の行が決定済みでも 2 回目の id は `pending` に入る | 前の世代の id の行しか無ければ `outputs.change_request` を載せない |
+| `_fix_record` | `fixed_part` に入れた秘密の形の値が状態ファイル・PR のコメント・結果の `outputs` のどれにも生で残らない | 変更要求の指摘の無いラウンドは今と同じ | `fixed_part` だけの結果を取り込まない |
+| `_fix_prompt` | 変更要求の指摘があれば見本に 2 つの欄がある | 無ければ変更の前と同じ本文 | — |
 
 ## 承認ゲートの待ちの判定と停止
 
@@ -300,6 +311,7 @@ plugins/ndf/
 | `change_request_verdict` | すべての項目の `outcome` が `deferred`（`withheld` の付いた項目も `outcome` の値で数える） | head によらず質問する |
 | `change_request_verdict` | `fixed` を 1 つ以上含み、head が `requested_head` と同じ | 止める（head の SHA を文に載せる） |
 | `change_request_verdict` | 記録が無い・`check_items` が誤りを返す | 止める |
+| `change_request_verdict` | 記録に `request` があり、`request_id(今の工程の id, 今の世代)` と違う | 止める（前の変更要求の記録を今回の処理として使わない） |
 
 判定は `check_items` を使い、形の規則を `core/change_request.py` と 2 か所に持たない。
 

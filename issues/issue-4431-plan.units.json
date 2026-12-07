@@ -56,6 +56,9 @@
       "title": "cross-review の直す担当の処理の記録を結果に出す",
       "files": [
         "plugins/ndf/src/ndf/core/change_request.py::from_fixer",
+        "plugins/ndf/src/ndf/core/change_request.py::request_id",
+        "plugins/ndf/src/ndf/core/change_request.py::is_request_id",
+        "plugins/ndf/src/ndf/progress/plan_runs.py::write_findings",
         "plugins/ndf/src/ndf/domains/crossreview/fixer.py::_fix_prompt",
         "plugins/ndf/src/ndf/domains/crossreview/fixer.py::_fix_record",
         "plugins/ndf/src/ndf/domains/crossreview/fixer.py::FixRun",
