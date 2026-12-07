@@ -14,7 +14,7 @@ plugins/ndf/
 │   ├── threads.py                              # スレッドの一覧に期限と古い head での打ち切りを足す
 │   ├── carry.py                                # read_prior を 2 つに分ける
 │   ├── reviewed_pr.py                          # 祖先の確かめと読み直しの繰り返しを足す
-│   └── drive.py                                # 起動の始めの読み込みの順序を変える
+│   └── drive.py                                # 起動の始めの読み込みの順序と、期限を決める時点を変える
 └── tests/domains/crossreview/
     └── test_crossreview_pr_head_catch_up.py *  # 受け入れ条件 1〜5 と働く範囲
 ```
@@ -28,10 +28,10 @@ plugins/ndf/
 | `plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json` | 新設 | 読み直しの回数（`attempts`: 6）・間隔（`interval`: 10 秒）・最初の読み込みからの実経過の上限（`budget`: 120 秒）と読み手（`read_by`: `ndf.domains.crossreview.reviewed_pr`）を持つ | — | — | — |
 | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | GraphQL の `repository` の照会に時間の上限の秒を渡せるようにする。あわせて、期限を過ぎたら初回の送信も再送もしない読み書きの口を返す `within` を足す | `github_limits` | クラス `GitHub` | `repository`（引数 `timeout: Optional[float] = None` を足す。既存の `_limited_to` を使う）、`within`（新設） |
 | `plugins/ndf/src/ndf/adapters/github_limits.py` | 変更 | githubkit の再送の判断に、サーバーの誤り（5xx）の再送も残り時間で止める選択を足し、期限切れの例外を置く | — | クラス `RetryWithin`・`Expired` | `RetryWithin.__init__`（引数 `every: bool = False` を足す）、`RetryWithin.__call__`（変更）、`Expired`（新設）、`deadline_client`（新設。既存の `_ThenCall` を使う） |
-| `plugins/ndf/src/ndf/domains/crossreview/threads.py` | 変更 | スレッドの一覧を、期限の内でだけ読み、最初のページの head が古ければ後続のページを読まずに返す。1 回の読み込み全体を絶対期限で打ち切る `bounded` を持つ | `adapters.github` | クラス `GitHubPort`・`Reader`、関数 `patient` | `open_threads`（引数 `window: Optional[Window] = None` を足す）、`_thread_nodes`（同じ）、`patient`（引数 `until`・`clock` を足す）、`Window`・`HeadMoved`・`bounded`（新設）。`Expired` は `adapters/github_limits.py` に新設し、`threads` は読み込んで使う |
+| `plugins/ndf/src/ndf/domains/crossreview/threads.py` | 変更 | スレッドの一覧を、期限の内でだけ読み、最初のページの head が古ければ後続のページを読まずに返す。1 回の読み込み全体を絶対期限で打ち切る `bounded` を持つ | `adapters.github` | クラス `GitHubPort`・`Reader`、関数 `patient` | `open_threads`（引数 `window: Optional[Window] = None` を足す）、`base`（同じ）、`_thread_nodes`（同じ）、`patient`（引数 `until`・`clock` を足す）、`Window`・`HeadMoved`・`bounded`（新設）。`Expired` は `adapters/github_limits.py` に新設し、`threads` は読み込んで使う |
 | `plugins/ndf/src/ndf/domains/crossreview/carry.py` | 変更 | 引き継ぎの材料を、スレッドと head・PR コメントの 2 回に分けて読む | `threads`、`prior_decide` | モジュール `carry` | `read_threads`（新設）、`read_comments`（新設）、`read_prior`（削除） |
-| `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | 読んだ head が手元の先頭の祖先なら、上限まで間隔を空けて読み直す | `carry`、`store`、`contracts.limits`、`tenacity` | モジュール `reviewed_pr` | `must_check`（新設）、`behind`（新設）、`catch_up`（新設）、`why_unread`（確認が必要かの条件を `must_check` に分けるだけ） |
-| `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | 起動の始めに、対象のリポジトリの確かめ → 読み直し → 一致の判定 → PR コメントの順で進める | `carry`、`reviewed_pr` | モジュール `drive` | `drive`（変更）、`_drive_rounds`（変更） |
+| `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | 読んだ head が手元の先頭の祖先なら、上限まで間隔を空けて読み直す | `carry`、`store`、`contracts.limits`、`tenacity` | モジュール `reviewed_pr` | `must_check`（新設）、`behind`（新設）、`catch_up`（新設）、`_merge_target`（変更。期限を受ける）、`synced_base`（同じ）、`why_unread`（確認が必要かの条件を `must_check` に分けるだけ） |
+| `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | 起動の始めに、対象のリポジトリの確かめ → 読み直し → 一致の判定 → PR コメントの順で進める。同期の前に PR を読む起動では、その読み込みの直前に読み直しの期限を決める | `carry`、`reviewed_pr` | モジュール `drive` | `drive`（変更）、`_start`（変更）、`_drive_rounds`（変更）、`_Run`（欄 `catch_up_until` を足す） |
 | `plugins/ndf/tests/domains/crossreview/test_crossreview_pr_head_catch_up.py` | 新設 | 元の設計書のテスト設計の表の 8 行（受け入れ条件 1〜5・決定 3・働く範囲の 2 行）を確かめる | `drive`、`reviewed_pr`、`carry` | — | — |
 
 設計の結果に無いファイルを 1 つ直す。`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py` は `carry.read_prior` を差し替えて呼んでいる。差し替える先を `carry.read_threads` と `carry.read_comments` に変える。
@@ -86,7 +86,12 @@ plugins/ndf/
 2. 最初のページの応答で `read_pr()` が決まったら、`window.keep(read_pr())` を呼ぶ。偽（head が古い・一致しない）なら、後続のページを要求せずに、それまでのスレッドを返す。呼び手はこの回の一覧を使わず、`read_pr()` だけで判定する
 3. 2 ページ目からの応答の head が最初のページと違えば、`HeadMoved(first, last)` を送る。一覧が 2 つの時点の混ざったものになり、どの head の時点のスレッドかが決まらないためである
 
-`_ahead` は、`--base` にコミットを渡した起動が、同期（起動の始めにリモートからレビューするブランチを取得すること）の前に PR のマージ先を読むため、先に 1 回読んでおいたスレッドの一覧である（元の設計書の「今の姿」）。`_ahead` が残っていれば、今と同じくそれを返す。この一覧は同期の前の 1 回の読み込みなので、`catch_up` の 1 回目として扱う。窓の規則のうち、期限（内側の送信の直前の確かめと規則 1）は `_ahead` に当たらない。`_ahead` は既に読み終えた一覧で、新しく送信する要求が無いためである。`budget` は `catch_up` の始め（この 1 回目を返す前）から数える。`_ahead` の回の判定は、2 回目からの回と同じ手順で行う（2026-12-07 に決めた）。`catch_up` が `read_pr()` を `seen` で照らし、一致すればその一覧を使う。一致しなければ一覧を使わず、祖先の確かめ（`behind(run, pr, until)`）を `bounded` の中で行う。祖先なら間隔を空けて次の回を読み直し、祖先でなければ読み直さずに止める（規則 2 と同じ結果）。規則 3（ページの間の head の変化）も、`_ahead` は全ページを読み終えているので、今と同じく当たらない。
+`_ahead` は、`--base` にコミットを渡した起動（と `--follow-base` の起動）が、同期（起動の始めにリモートからレビューするブランチを取得すること）の前に PR のマージ先を読むため、先に 1 回読んでおいたスレッドの一覧である（元の設計書の「今の姿」）。この設計では、この読み込みを「最初に PR を読み始めた時点」として扱い、期限もページ間の head の照合も、同期の後の回と同じ契約にそろえる（2026-12-07 のレビューの指摘による）。
+
+1. **期限はこの読み込みから数える**: 読んだ PR の確認が必要な起動（`must_check` が真）では、`drive._start` が `GitHubPort.base` を呼ぶ直前に `until = clock() + budget` を決め、`_Run.catch_up_until` に覚える。`must_check` は設定と状態のファイルだけで決まり、同期の前にも求められる。`base` には窓 `Window(until, clock, keep=<常に真>)` を渡し、呼び出しを `bounded(until, clock, ...)` で包む。この読み込みにも、内側（送信の直前の確かめ・`patient` の待ち）と外側（`bounded`）の期限が働く。`keep` を常に真にするのは、同期の前は手元の先頭が決まらず、古い head かを判定できないためである（一覧は最後まで読む）。後の `catch_up` は、`catch_up_until` があれば新しく期限を決めずにその値を使う。確認が不要な起動は、今と同じく窓を渡さずに読む
+2. **この読み込みで期限を過ぎたら、同期の前に止める**: `Expired` は `reviewed_pr._merge_target` が今の例外と同じく受け、「PR #<番号> のマージ先のブランチを読めないので、MVV と比較元を決められない: <誤り>」で止める。`Expired` の文には「PR の head の読み直しが期限（<budget> 秒）を過ぎた」を入れる。同期の前なので、作業場所は変わらない
+3. **ページ間の head を照合する**: この読み込みでも規則 3 を当てる。2 ページ目からの応答の head が最初のページと違えば、`base` はマージ先の名前（最初のページの `baseRefName`）だけを返し、一覧を `_ahead` に残さない。読んだ PR（`_read`）も空に戻す。混ざった一覧を、最後のページの head で同期の後に採らないためである。`HeadMoved` は送らない（同期に必要なマージ先の名前は読めているため）。確認が不要な起動でも同じに捨てる
+4. **同期の後の 1 回目**: `_ahead` が残っていれば、`catch_up` の 1 回目として今と同じくそれを返す。新しく送信する要求は無いので、送信の直前の確かめは働かない。判定は 2 回目からの回と同じ手順で行う（2026-12-07 に決めた）。`catch_up` が `read_pr()` を `seen` で照らし、一致すればその一覧を使う。一致しなければ一覧を使わず、祖先の確かめ（`behind(run, pr, until)`）を `bounded` の中で行う。祖先なら間隔を空けて次の回を読み直し、祖先でなければ読み直さずに止める（規則 2 と同じ結果）。上の 3 で `_ahead` を捨てた場合は、1 回目を GitHub から読み直す（窓のある読み込み。期限は 1 で決めた `until`）
 
 ### 異常系の処理
 
@@ -119,10 +124,12 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `must_check` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `must_check(run: Run) -> bool` | 読んだ PR の確認が必要な起動か（`run.cfg.check_pr` が真か、状態に対象のリポジトリの記録が無い）を返す |
+| `must_check` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `must_check(cfg: RunConfig, data: Mapping[str, Any]) -> bool` | 読んだ PR の確認が必要な起動か（`cfg.check_pr` が真か、状態 `data` に対象のリポジトリの記録が無い）を返す。同期の前の `drive._start` も呼ぶので、`Run` でなく設定と状態を受ける |
 | `behind` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `behind(run: Run, pr: Optional[threads.ReadPr], until: Optional[float] = None) -> bool` | 次の 3 つがすべて成り立つときに真を返す。(1) 読んだ PR の head ブランチがレビューするブランチである。(2) head が手元の先頭（`run.synced_head` か `run.sent`）と違う。(3) head がそのどちらかの祖先である |
 | `catch_up` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `catch_up(run: Run, read: Callable[[list[str], Optional[threads.Window]], carry.Prior], sleep: Callable[[float], None], clock: Callable[[], float], bounded: Callable[..., carry.Prior] = threads.bounded) -> carry.Prior` | 確認が不要な起動では、`read(warnings, None)` を 1 回だけ呼んで返す。確認が必要な起動では、最初の読み込みの前に期限（`clock()` に `budget` を足した時刻）を決め、各回の読み込みと祖先の確かめを `bounded` の中で、窓 `Window(期限, clock, keep)` を渡して呼ぶ。`seen` が None かつ `behind` が真の間と、変わった先の head が読み直せる `HeadMoved` を受けた回の後だけ、方針 `cross-review.pr-head-catch-up` の間隔を空けて読み直し、最後に読んだ結果を返す。`bounded` はテストが差し替える |
-| `drive` | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | `drive(cfg, launch=agents.run_agent, reader_for=None, clean=run_log.redact, ci_for=None, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> Outcome` | 待ちの関数 `sleep` と時計 `clock` を受け、`_drive_rounds` へ渡す（ほかは変えない） |
+| `drive` | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | `drive(cfg, launch=agents.run_agent, reader_for=None, clean=run_log.redact, ci_for=None, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> Outcome` | 待ちの関数 `sleep` と時計 `clock` を受け、`_start` と `_drive_rounds` へ渡す（ほかは変えない） |
+| `_start` | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | `_start(cfg, reader_for, clean, clock: Callable[[], float]) -> _Run` | 同期の前に PR のマージ先を読む起動で、確認が必要なら読み込みの直前に読み直しの期限を決め、`_Run.catch_up_until` に覚える（上の「スレッドの一覧の期限と打ち切り」の `_ahead` の 1） |
+| `_merge_target` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | `_merge_target(cfg, reader_for, window: Optional[threads.Window] = None) -> str` | `window` があれば `bounded(window.until, window.clock, lambda: reader.base(window))` で読む。`Expired` も今の例外と同じく受けて止める |
 | `_drive_rounds` | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | `_drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.ReaderFor], sleep: Callable[[float], None], clock: Callable[[], float]) -> Outcome` | 起動の始めの読み込みを、対象のリポジトリの確かめ → `catch_up` → `seen`・`why_unread` → `read_comments` の順にする |
 
 - `catch_up`
@@ -130,7 +137,7 @@ plugins/ndf/
   - 事後条件: 返す `Prior` は最後の読み込みの結果である。2 回目からの読み込みでスレッドを読めなかったときは、その回の `pr` を None にして返す。`read` が足した注意は、最後の読み込みの分だけを `run.warnings` に足す。上限まで読み直しても `behind` が真のままなら、上限まで待ったことを示す注意を 1 件足す
   - 確認が不要な起動（`must_check` が偽）: 窓を渡さず（`window=None`）、`bounded` も通さずに 1 回だけ読む。期限・古い head での打ち切り・`HeadMoved` はどれも働かず、今と同じく一覧を最後まで読む。保存済みのラウンドを再開する起動が、ページを読む間の head の更新や期限で、未解決の指摘を引き継げなくならないためである
   - 窓の `keep`（確認が必要な起動だけ）: `seen` が PR を返すとき（一致）だけ真にする。一致しない回は最初のページで読み込みを終え、後続のページを要求しない
-  - 実経過の期限: 最初の読み込みの直前に `until = clock() + budget` を決める。止め方は場面ごとに次の 3 つの箇条に分ける。どの場面でも、最初の読み込みから返るまでの実経過は `budget`（120 秒）を超えない。
+  - 実経過の期限: 最初の読み込みの直前に `until = clock() + budget` を決める。ただし、同期の前に PR を読んだ起動では、`drive._start` がその読み込みの直前に決めた `run.catch_up_until` を使う（最初に PR を読み始めた時点から数える。要求仕様書の前提 1）。止め方は場面ごとに次の 3 つの箇条に分ける。どの場面でも、最初の読み込みから返るまでの実経過は `budget`（120 秒）を超えない。
     - 期限の守り方: 各回の読み込みと祖先の確かめは `bounded(until, clock, ...)` の中で呼ぶので、書き手の確認（`hub.viewer()`）と `git merge-base` も含めて `until` までしか待たない。中の各送信（githubkit の中の再送を含む）も、送る直前に残り時間を確かめる（上の「スレッドの一覧の期限と打ち切り」の外側と内側）。祖先の確かめは `behind(run, pr, until)` で呼び、Git の起動に既存の締め切り（`Git` の `deadline`。`time.monotonic()` の値）を渡す。祖先の確かめの後に `clock()` が期限に達していれば、確かめの結果（真か偽か）によらず、読み直さずに期限切れとして終える。この優先は、`HeadMoved` の回の祖先の確かめ（下の箇条）にも当てる。本番の `clock` は `time.monotonic` なので、Git の締め切りと同じ時計で数える。
     - 次の待ちが期限に収まらない回（止まる理由の文は、head が違うというこれまでの文）: 読み直しの待ちの前に `clock() + interval` が `until` を超えるなら、待たずにその時点で読み直しを終え、最後に読んだ結果（`seen` が None の古い head の PR）を返す。上限まで待った注意の代わりに、注意「PR の head の読み直しの次の待ち（<interval> 秒）が期限（<budget> 秒）に収まらないので、待たずに止めた」を足す。`_drive_rounds` は、今の precondition の停止（`DriveStopped("precondition")`）と同じく `why_unread` の head が違うという理由の文で止め、止まるときの詳細に理由の文に続けてこの注意を載せる（期限切れが止まった理由として見える）。
     - 読み込みの途中で期限を過ぎた回（止まる理由の文は「PR のスレッドと head を読めない」）: 期限を過ぎた回は、内側の `Expired`（`read_threads` がそのまま送る）も外側の `Expired`（`bounded`）も、同じ停止に変える。その回で読んだ PR は、最初のページで一致していても使わず、`pr` を None にし、注意「PR の head の読み直しが期限（<budget> 秒）を過ぎた」を足して返す。`_drive_rounds` は `why_unread` の「PR のスレッドと head を読めない」で止める。期限は 1 回目の読み込みの途中でも働き、#3780 の「最初の応答の PR を使う」扱いは期限切れの回には当てない
@@ -230,6 +237,8 @@ plugins/ndf/
 | `catch_up` | 1 回目に祖先、2 回目に一致: 待ち 1 回で一致した PR を返す（受け入れ条件 1）。祖先の回は、スレッドの一覧が 2 ページあっても 1 ページ目の要求だけで終える | 祖先のまま: 読み込み 7 回・待ち 6 回で、上限まで待った注意が 1 件（受け入れ条件 2・I2）。1 回目に一致: 待ち 0 回（受け入れ条件 5）。差し替えた応答が 1 回ごとに時計を 20 秒進めると、最初の読み込みから 120 秒を超える前に読み直しを終える（受け入れ条件 3）。2 ページ目で head が変わり、変わった先の head が手元の先頭か、その祖先なら、その回は捨てて次の回を読む。差し替えた `bounded` が `Expired` を送る回（書き手の確認が遅い場合）は、`pr` が None で終わる |  2 回目でスレッドを読めない: `pr` が None で終わり、注意はその回の分だけ。二次レート制限の待ちが期限を超える回は、待たずに `pr` が None で終わる。最後の読み直しまで `HeadMoved` が続くと、PR を返さずに `HeadMoved` を送る（最初のページの head が手元の先頭と一致していても）。1 回目の最初のページで一致し、2 ページ目の送信の前に内側が `Expired` を送ると、一致した PR を使わずに `pr` が None で終わる。期限の直前に古い head を読み、差し替えた祖先の確かめが時計を期限まで進めると、待たずに期限切れで終わる。`HeadMoved` の `last` が手元に無い head か祖先でない head なら、待ちも次の読み込みも無く `HeadMoved` を送る。最後の読み直しの回か、次の待ちが期限を超える回で `HeadMoved` を受けると、差し替えた祖先の確かめが呼ばれずに `HeadMoved` を送る。`HeadMoved` の回で、差し替えた `last` の祖先の確かめが時計を期限まで進めると、確かめの結果が真でも偽でも、`HeadMoved` ではなく期限切れ（`pr` が None・期限の注意）で終わる |
 | `behind` | 同期した先頭の祖先・送り直した先頭の祖先で真 | head が手元の先頭と同じなら偽 | 手元に無いコミット・別の head ブランチで偽（受け入れ条件 4） |
 | `must_check` | `--reviewed-pr-out` か `--follow-base` の起動で真 | 状態に対象のリポジトリが無い起動で真 | — |
+| `_start` と `_merge_target` | `--base` にコミットを渡した確認が必要な起動で、同期の前の読み込みに時計を 50 秒進める応答を差し替えると、`catch_up` の期限はその読み込みの直前から 120 秒で、同期の後の待ちは残りの 70 秒に収まる（受け入れ条件 3） | 確認が不要な起動は、同期の前の読み込みに窓を渡さない | 同期の前の読み込みで、差し替えた `bounded` が `Expired` を送ると、同期せずにマージ先を読めない理由の文で止まる |
+| `GitHubPort.base` | 全ページで head が同じなら、一覧を `_ahead` に残し、次の `open_threads` は要求せずにそれを返す | — | 2 ページ目で head が変わると、マージ先の名前は返すが一覧も読んだ PR も残さず、次の `open_threads` は 1 ページ目から読み直す（最後のページの head が同期の後の先頭と一致していても、混ざった一覧を採らない） |
 | `_drive_rounds` | 一致の後に PR コメントを 1 回だけ読む（受け入れ条件 1） | 確認が不要な起動は祖先でも待たずに進む（働く範囲）。確認が不要な起動では、読み込みに窓が渡らず（`window` が None）、ページの間で head が変わっても一覧を最後まで読んで進む | 対象のリポジトリが分からず保存済みのラウンドがある状態は、読み込みの前に `store.target_unknown` で止まる（働く範囲）。`catch_up` が `HeadMoved` を送ると、相手役を起動せずに、変わる前と後の head を載せた文で `precondition` |
 | 方針のファイル | `attempts × interval` と `budget` が 120 秒以下（受け入れ条件 3） | — | — |
 | `GitHubPort.open_threads` | `window` が None なら今と同じく最後のページまで読む | `keep` が偽なら 2 ページ目を要求しない。各ページの初回と再試行のどちらの送信にも、送る直前に求め直した残り時間が時間の上限として渡る | 期限を過ぎていれば要求せずに失敗。2 ページ目で head が変われば `HeadMoved` |
