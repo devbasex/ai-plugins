@@ -16,13 +16,17 @@ from ndf.core.plan.inputs_decide import body_lines, outside_fences
 
 # パスの形（ディレクトリ・接尾辞・生成・名前の番号の判定）は C2 の `ndf.core.plan.issue_paths` が 1 か所で持ち、ここから読めるようにする
 from ndf.core.plan.issue_paths import (  # noqa: F401
+    DESIGN_SUFFIX,
+    DETAIL_SUFFIX,
     PLAN_SUFFIX,
+    REQUIREMENTS_SUFFIX,
     UNITS_SUFFIX,
     design_issues,
     design_only_issues,
     document_issues,
     folder,
     is_design_or_detail,
+    name_numbers,
     plan_issues,
     plan_doc_path,
     requirements_issue,
@@ -32,15 +36,11 @@ from ndf.core.plan.issue_paths import (  # noqa: F401
 
 # Issue のディレクトリの名前（昇順の番号を `-` でつないだ並び）。ASCII の数字だけで、先頭に 0 を付けない
 _NUMBER_SEQUENCE = r"[1-9][0-9]*(?:-[1-9][0-9]*)*"
-ISSUE_DIR = re.compile(_NUMBER_SEQUENCE)
-# 文書の種類とファイルの名前（#5300 の決定 1。分けた設計書 `design-<主題>.md` は設計書の正規表現で受ける）
-KINDS = {
-    "requirements": "requirements.md",
-    "design": "design.md",
-    "detail": "design-detail.md",
-    "plan": "plan.md",
-    "units": "plan.units.json",
-}
+# 番号の並びだけの名前（第 1 グループが並び。`\Z` で末尾の改行を受けない）
+ISSUE_DIR = re.compile(rf"({_NUMBER_SEQUENCE})\Z")
+# 文書の種類（旧い名前の接尾辞）と新しいファイルの名前。新しい名前は旧い接尾辞から先頭の `-` を除いたもの
+# （#5300 の決定 1。分けた設計書 `design-<主題>.md` は設計書の正規表現で受ける）
+KINDS = {suffix: suffix.removeprefix("-") for suffix in (REQUIREMENTS_SUFFIX, DESIGN_SUFFIX, DETAIL_SUFFIX, PLAN_SUFFIX, UNITS_SUFFIX)}
 # ディレクトリを持たない 1 つの名前（改行を含めない。`$` が末尾の改行の前に当たるのと同じ取りこぼしを避ける）
 _NAME = r"[^/\r\n]+"
 
@@ -55,10 +55,6 @@ def _new_shape() -> re.Pattern[str]:
 def legacy_shape() -> re.Pattern[str]:
     """旧い形 `issues/issue-<番号の並び>-<残りの名前>`（第 1 グループが番号の並び、第 2 グループが残りの名前）。"""
     return re.compile(f"{re.escape(folder())}/issue-({_NUMBER_SEQUENCE})-({_NAME})")
-
-
-def _numbers(sequence: str) -> frozenset[int]:
-    return frozenset(int(n) for n in sequence.split("-"))
 
 
 def dir_name(numbers: Iterable[int]) -> str:
@@ -78,7 +74,7 @@ def doc_path(numbers: Iterable[int], kind: str) -> str:
 
 def issue_dir_numbers(name: str) -> frozenset[int]:
     """ディレクトリの名前が番号の並びなら番号の集合、違えば空集合。"""
-    return _numbers(name) if ISSUE_DIR.fullmatch(name) else frozenset()
+    return name_numbers(ISSUE_DIR, name)
 
 
 def dir_numbers(path: str) -> frozenset[int]:
@@ -90,26 +86,26 @@ def dir_numbers(path: str) -> frozenset[int]:
 def legacy_parts(path: str) -> Optional[tuple[frozenset[int], str]]:
     """旧い形のパスなら番号の集合と残りの名前、違えば None。"""
     m = legacy_shape().fullmatch(path)
-    return (_numbers(m.group(1)), m.group(2)) if m else None
+    return (name_numbers(ISSUE_DIR, m.group(1)), m.group(2)) if m else None
 
 
 def migrated_path(path: str) -> Optional[str]:
     """旧い形のパスを名前だけから新しい形へ対応付ける。
 
-    行き先が決まらないパス（番号が 2 つ以上の要求仕様書。要求仕様書は番号が 1 つのディレクトリにだけ置く）と、
+    対応するパスが決まらないもの（番号が 2 つ以上の要求仕様書。要求仕様書は番号が 1 つのディレクトリにだけ置く）と、
     旧い形でないパスは None。
     """
     parts = legacy_parts(path)
     if parts is None:
         return None
     numbers, rest = parts
-    if rest == KINDS["requirements"] and len(numbers) > 1:
+    if rest == KINDS[REQUIREMENTS_SUFFIX] and len(numbers) > 1:
         return None
     return doc_path(numbers, rest)
 
 
 def current_path(path: str) -> str:
-    """記録のパスを照らすときの形。旧い形で行き先が決まれば新しい形、そうでなければ渡したパス。"""
+    """記録のパスを照らすときの形。旧い形で対応するパスが決まれば新しい形、そうでなければ渡したパス。"""
     return migrated_path(path) or path
 
 
