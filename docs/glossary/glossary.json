@@ -9168,6 +9168,35 @@
       "meaning": "Issue のディレクトリのうち、名前のすべての番号の Issue が GitHub で閉じているものの中の文書",
       "source": "",
       "pending_source": "issues/issue-5300-design.md"
+    },
+    {
+      "term": "信頼の境界と失敗の形",
+      "context": "ndf-design",
+      "meaning": "危険を扱う変更の設計書に置くセクション。信頼できない入力・実行され得る場所・近くにある権限・塞ぎ方（構造で断つ案を先に書く）と、外部の入力の実測の回数と時点・境界の時点での振る舞い・一時的な失敗と続く失敗の区別を書く。欄が空なら設計の検査が止める",
+      "source": "",
+      "pending_source": "issues/issue-5357-design.md"
+    },
+    {
+      "term": "境界の時点",
+      "context": "ndf-design",
+      "meaning": "外部の入力の値が切り替わる、定期的に必ず来る時点（使用率の窓の切り替わり・トークンの更新・日付の変わり目など）。cross-review の「まず起きない条件」には含めない",
+      "source": "",
+      "pending_source": "issues/issue-5357-design.md"
+    },
+    {
+      "term": "危険を扱う変更",
+      "context": "ndf-design",
+      "meaning": "設計書の触るファイルが .ndf/design.json の boundary_paths に当たるか、「信頼の境界と失敗の形」のセクションを書いた変更。設計の検査がセクションと欄を求める",
+      "source": "",
+      "pending_source": "issues/issue-5357-design.md"
+    },
+    {
+      "term": "設計へ戻る",
+      "context": "ndf-cross-review",
+      "meaning": "ユニットの PR で設計に関わる指摘（設計の不足か、保護の種類の付いた指摘）が新しく出たラウンドが 2 つ続いたときに、cross-review がレビューを止め、conductor が設計書への追記を設計の PR として通してから実装を再開すること",
+      "source": "",
+      "pending_source": "issues/issue-5357-design.md",
+      "code": "design_return"
     }
   ]
 }
