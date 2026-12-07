@@ -14,7 +14,8 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py` | `GateStopped.__init__` が、記録を渡されたかにかかわらず、`status` に停止理由を入れた辞書を `record` に持つ（決定 1） |
+| `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py` | `GateStopped.__init__` が、記録を渡されたかにかかわらず、`status` に停止理由を入れた辞書を `record` に持つ（決定 1）。`run_gate` に、修正が必要だと判定した直後に修正の担当を確かめる引数 `ready` を足す（決定 2） |
+| `plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py` | `run_local_gate` に、`run_gate` と同じ引数 `ready` を足す（決定 2） |
 | `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | `_final` の先頭が、`status` が `passed` の記録のときだけ最終ゲートを飛ばし、それ以外（記録が無い・`status` が無い・停止理由）は回し直す。`_steps` は、最終ゲートの記録があれば、担当の起動の確かめと MVV の読み込みを飛ばして最終ゲートへ進む。回し直すときの修正の担当の確かめは、修正が必要になった時点で行う（決定 2） |
 | `plugins/ndf/tests/domains/crossrefactor/test_drive.py` | CI の経路の受け入れ条件 1・2・4・5・6・7 のテスト |
 | `plugins/ndf/tests/domains/crossrefactor/test_local_gate.py` | 手元のテストの経路の受け入れ条件 3・4 のテスト |
@@ -34,17 +35,17 @@
 
 ### Task 2: 最終ゲートを飛ばすのを `status` が `passed` の記録だけにする
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_local_gate.py`
-- **変更内容:** `_final` の先頭を決定 2 のとおり変える。`_steps` は、`final` の記録があれば、`_ready` と `_read_mvv` を飛ばす。最終ゲートを回し直すときは、`_final_fixer` が最初に修正の担当を起動する直前に、修正の担当だけを 1 回確かめる。起動できなければ `GateStopped("precondition", ...)` を上げ、最終ゲートの停止として記録し、手元の経路では `fixing` を消す（設計書の「どこを変えるか」の `drive.py` の行）。済んだ工程の担当や MVV の準備に阻まれず、最終ゲートから続けるためである。次の 7 つのテストを足す
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_local_gate.py`
+- **変更内容:** `_final` の先頭を決定 2 のとおり変える。`_steps` は、`final` の記録があれば、`_ready` と `_read_mvv` を飛ばす。最終ゲートを回し直すときは、`run_gate`・`run_local_gate` に足す引数 `ready` で、修正が必要だと判定した直後に修正の担当だけを 1 回確かめる。確かめるのは、失敗したテストの情報の取得・基準側との比較・修正用の出力の初期化・`fix_or_undo`・`fixing` の保存のどれよりも前である。起動できなければ `GateStopped("precondition", ...)` を上げ、最終ゲートの停止として記録する（設計書の「どこを変えるか」の `final_gate.py`・`local_gate.py`・`drive.py` の行）。済んだ工程の担当や MVV の準備に阻まれず、最終ゲートから続けるためである。次の 7 つのテストを足す
   - 条件 5: 状態ファイルに `"final": {}` を置いて実行し直す
   - 条件 1: 最終ゲートが `base_conflict` で止まった後、提案の担当を起動できなくして実行し直しても、最終ゲートを回し直す
   - 条件 6: `status: passed` の記録では回し直さない
   - 条件 6: `status: passed` の記録を保存した後に止まった状態から、修正の担当を起動できなくして実行し直しても、完了へ進む
-  - 条件 7: `ci_failed` の後、修正の担当を起動できなくして実行し直すと、修正が必要になった時点で止まり、最終ゲートの記録が `{"status": "precondition"}` になる（`test_drive.py`）
-  - 手元の経路で、同じ場面の後に `fixing` が残らない（`test_local_gate.py`）
+  - 条件 7: `ci_failed` の後、修正の担当を起動できなくして実行し直すと、修正が必要だと判定した直後に止まり、最終ゲートの記録が `{"status": "precondition"}` になる。失敗したテストの取得と修正担当の起動は呼ばれず、作業場所の未コミットの編集が残る（`test_drive.py`）
+  - 手元の経路の同じ場面で、基準側との比較を打たず、`fixing` を保存しない（`test_local_gate.py`）
   - 条件 7: `ci_failed` の後に回し直す
 - **満たす受け入れ条件:** 1・5・6・7
-- **進め方:** 条件 5 のテストを先に書き、Task 1 の後でも `KeyError` で落ちることを確かめる → `_final` の先頭を直して通す → 提案の担当を起動できなくした条件 1 のテストと、修正の担当を起動できなくした条件 6 のテストを書き、`_ready` で止まって落ちることを確かめる → `_steps` と `_final_fixer` を直して通す → 整理
+- **進め方:** 条件 5 のテストを先に書き、Task 1 の後でも `KeyError` で落ちることを確かめる → `_final` の先頭を直して通す → 提案の担当を起動できなくした条件 1 のテストと、修正の担当を起動できなくした条件 6 のテストを書き、`_ready` で止まって落ちることを確かめる → `_steps` と、`run_gate`・`run_local_gate` の引数 `ready` を直して通す → 整理
 
 ## レビューの単位
 
