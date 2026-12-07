@@ -71,5 +71,5 @@ def _drain(fd: Optional[int], wait: float) -> Optional[int]:
             return fd
         data = os.read(fd, DRAIN_BYTES)
     except (ValueError, OSError):  # fd が -1 か閉じている・EIO（子の側の端末が閉じた）: 以後は眠って待つ
-        data = b""
+        return None
     return fd if data else None
