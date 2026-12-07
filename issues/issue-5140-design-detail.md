@@ -46,12 +46,12 @@ plugins/ndf/src/ndf/
 - **リポジトリの識別（`repo_id`）を `command.py` から `repo_guard.py` へ移す。** `requirements_stage.py`（`move-requirements` の入口）が照合を呼ぶ。`command.py` は `requirements_stage.py` を import するので、照合が `command.py` を import すると循環になる。`command.py` には `from ndf.progress.repo_guard import repo_id` の 1 行を残し、今の 7 か所の呼び出し（`command.repo_id`）は変えない。`command.py` の行数は約 20 行減り、`new` の停止の扱いを足す余地になる
 - **`recover.machine_repo` の本体も `repo_guard.py` へ移す。** `recover.py` は `command.py` を import するので、照合が `recover.py` を import すると同じ循環になる。`recover.py` は `repo_guard.machine_repo` を同じ名前で読み直すだけにし、今の 7 か所の呼び出しは変えない
 - **承認の取り消しの口（`revoker`）を `gate/finishing.py` から `reopening.py` へ移す。** 自動の完了（`run.py`）も、`keep` で開き直した要求の工程の完了で承認を取り消す。`run.py` は `gate/finishing.py` に読まれる側なので、`gate/finishing.py` を読むと輪になる。`gate/finishing.py` には同じ名前で読み直す 1 行を残し、今の 5 か所の呼び出しは変えない
-- **GitHub の照会を `adapters/github_authors.py` に置く。** `adapters/github.py` は 989 行で足せない（設計書の「文脈と制約」）。照会は `GitHub.aliased` と `GitHub.permission_strict` を呼ぶだけで、クライアントの中身を読まない
+- **GitHub の照会を `adapters/github_authors.py` に置く。** `adapters/github.py` は 989 行で足せない（設計書の「文脈と制約」）。照会は `GitHub.repository`（`every_error` を真にした別名のクエリ）と `GitHub.permission_strict` を呼ぶだけで、クライアントの中身を読まない。`adapters/github.py` で変えるのは、GraphQL の誤りの `path` と種類の組を `GitHubError` に残す 1 行だけで、989 行から 990 行になる（下の「別名ごとの不存在と、ほかの誤りの見分け」）
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/core/issue_docs.py` | 変更 | 本文の 1 行目からまとめた番号を読む | `core/plan/inputs_decide`（`body_lines`・`outside_fences`） | モジュール | `merged_issues`（新設） |
-| `plugins/ndf/src/ndf/adapters/github_authors.py` | 新設 | 番号の一覧について、Issue か・本文・作成者・編集した人を 1 回の照会で読む | `adapters/github`（`GitHub.aliased`） | `IssueAuthors`（NamedTuple）、モジュール | `read_authors`、`_selection`、`_parsed` |
+| `plugins/ndf/src/ndf/adapters/github_authors.py` | 新設 | 番号の一覧について、Issue か・本文・作成者・編集した人を 1 回の照会で読む | `adapters/github`（`GitHub.repository`）、`adapters/github_pulls`（`aliased_query`・`alias`）、`adapters/github_limits`（`GitHubError.typed_paths`） | `IssueAuthors`（NamedTuple）、モジュール | `read_authors`、`_selection`、`_parsed`、`_missing_of` |
 | `plugins/ndf/src/ndf/progress/requirements_group.py` | 新設 | スプリントの番号と出力のパスから、受ける番号・まとめの対応・誤りを決める | `core/issue_docs`、`adapters/github_authors`、`adapters/github`、`adapters/git`（`repo_of_url`） | `Resolved`・`Lookup`（NamedTuple）、`LookupStopped`（例外）、モジュール | `resolve`、`github_lookup`、`replaced_issues`、`_extra_numbers`、`_checked_group`、`_overlaps`、`_trusted`、`_stopped_of` |
 | `plugins/ndf/src/ndf/progress/requirements_wait.py` | 新設 | 照会の待ちの記録を作り、読んで、再開してよいかを決める | `contracts/causes`、`contracts/result`、`progress/model`、`progress/store`（`run_lock`）、`progress/requirements_group` | `WaitRecord`（NamedTuple）、モジュール | `current_wait`、`wait_drafts`、`waiting_result`、`changed_paths`、`due`、`claimed_resume`、`retry_used` |
 | `plugins/ndf/src/ndf/progress/repo_guard.py` | 新設 | 保存済みのスプリントの所属と、作業場所のリポジトリが同じかを確かめる | `adapters/git`、`core/places`、`progress/store`、`progress/model` | `Affiliation`（NamedTuple）、モジュール | `repo_id`（移設）、`_without_userinfo`（移設）、`machine_repo`（移設）、`ensure_same_repo`、`same_repo`、`GUARDED` |
@@ -104,7 +104,8 @@ plugins/ndf/src/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `read_authors` | `plugins/ndf/src/ndf/adapters/github_authors.py` | 新設 | `(hub: GitHub, numbers: Sequence[int]) -> dict[int, IssueAuthors]` | 番号ごとの選択を `hub.aliased_partial` に渡し、`github.graphql-batch` 件ずつの照会で読んで、番号ごとの結果を返す |
+| `read_authors` | `plugins/ndf/src/ndf/adapters/github_authors.py` | 新設 | `(hub: GitHub, numbers: Sequence[int]) -> dict[int, IssueAuthors]` | 番号ごとの選択を `github.graphql-batch` 件ずつ別名のクエリ（`github_pulls.aliased_query`）にし、`hub.repository(query, every_error=True)` で読んで、番号ごとの結果を返す |
+| `_missing_of` | 同上 | 新設 | `(exc: GitHubError, aliases: Mapping[str, int]) -> Optional[frozenset[int]]` | 1 回の照会の失敗が、別名ごとの明示的な不存在だけかを判定する。だけなら存在しない番号の集まりを、ほかの誤りを含めば None を返す |
 | `_selection` | 同上 | 新設 | `(number: int) -> str` | 1 つの番号の GraphQL の選択を、1 つのフィールドの選択文字列として返す（下の形） |
 | `_parsed` | 同上 | 新設 | `(number: int, raw: Optional[Mapping[str, Any]]) -> IssueAuthors` | 1 つの番号の応答（別名 1 つの値）を、種類・本文・書き手・特定できない理由へ読む |
 
@@ -126,7 +127,22 @@ issueOrPullRequest(number: 5335) {
 
 応答の別名の値は、Issue なら `{"__typename": "Issue", "body": ..., "author": {...}, ...}`、PR なら `{"__typename": "PullRequest"}` である。`_parsed` は `__typename` で `kind` を決め、`Issue` のときだけ本文と履歴を読む（[GitHub の Repository 型](https://docs.github.com/en/graphql/reference/repos#repository) の `issueOrPullRequest`）。`repository.issue` は使わない。PR の番号でも存在しない番号でも null を返し、「Issue でない」と「Issue が無い」を書き分けられないためである。
 
-**存在しない番号**: 存在しない番号では、GitHub はその別名の値を null にし、`path` がその別名を指す誤り（`NOT_FOUND`）を返す。`aliased` はこの誤りで照会の全体を `GitHubError` にするので、`read_authors` は `aliased_partial` を使う。読めなかった選択（`Unread`）のうち、`repository` が返り、誤りの `path` がその別名だけを指すもの（`github_pulls.points_only_at`）は `missing` にする。ほかの `Unread`（`path` を持たない誤り・`repository` が null・`blocks_rest`）は、最初のものの `GitHubError` をそのまま投げる。
+**別名ごとの不存在と、ほかの誤りの見分け**: 存在しない番号では、GitHub はその別名の値を null にし、`path` がその別名を指す誤り（種類 `NOT_FOUND`）を返す。権限の不足では、種類が `FORBIDDEN` などの誤りが、同じく別名を指して返る。既存の読み方では、この 2 つを見分けられない。
+
+- 通常の `GitHub.graphql`（`aliased`・`aliased_partial` が使う）は、誤りがすべて `NOT_FOUND` なら誤りを捨てて応答を返し、その別名の値は null になる。別の誤りと混ざれば、`NOT_FOUND` の `path` を `GitHubError.paths` から除く
+- `github_pulls.points_only_at` は `path` が別名を指すかだけを見て、誤りの種類を見ない
+
+このため、`aliased_partial` の `Unread` や別名の値が null であることを不存在の判定に使うと、権限の不足で読めない Issue を「Issue が無い」と断ってしまう。この設計では、`read_authors` は `aliased`・`aliased_partial` を使わず、次の応答の契約で読む。
+
+1. `hub.repository(query, every_error=True)` で読む。`every_error` が真なら、`graphql` は `NOT_FOUND` だけの応答でも `GitHubError` を投げ、すべての誤りの `path` を `paths` に載せる（既存の振る舞い）
+2. `GitHub.graphql` は、`paths` と同じ並びで誤りの種類を組にした `typed_paths`（`(path, 種類)` の組の並び。種類が無い誤りは None）も `GitHubError` に残す。`adapters/github.py` の変更はこの 1 行で、`github_limits.GitHubError` に既定値が空の `typed_paths` を足す
+3. 照会が通れば、すべての別名の値を `_parsed` に渡す。誤りの無い応答で値が null の別名は、不存在と決められないので `GitHubError` として投げる（区分は `precondition`）
+4. 照会が `GitHubError` になれば、`_missing_of` で判定する。次をすべて満たすときだけ、誤りが指す番号を `missing` とし、ほかの別名は `GitHubError.partial` の値から読む
+   - `partial` の `repository` が null でない
+   - `typed_paths` が空でなく、すべての組の `path` が `repository` の下の別名を指す
+   - すべての組の種類が `NOT_FOUND` である
+   - 誤りが指す別名の値が、`partial` の中で null である
+5. 1 つでも満たさなければ（種類が `FORBIDDEN` などの誤りが 1 つでもある・`path` の無い誤り・`repository` が null・`partial` が無い）、その `GitHubError` をそのまま投げる。区分は `requirements_group._stopped_of` が `passing` で決めるので、権限の不足は `precondition` で止まり、利用者に認証を直して再開する案内が返る
 
 - `read_authors`
   - 事前条件: `numbers` は空でない
@@ -139,7 +155,7 @@ issueOrPullRequest(number: 5335) {
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `read_authors` | `GitHubError` | 通信の失敗・5xx・利用上限・401・`repository` が null | `GitHub.aliased_partial` の `Unread`（別名だけを指す `NOT_FOUND` を除く） | 呼び出し元へそのまま投げる（区分は `requirements_group._stopped_of` が決める） | 無し（呼び出し元が出す） | 何も書かないので再実行できる |
+| `read_authors` | `GitHubError` | 通信の失敗・5xx・利用上限・401・`repository` が null・別名を指す `NOT_FOUND` 以外の誤り（`FORBIDDEN` など）・`path` の無い誤り・誤りの無い null | `hub.repository` の `GitHubError` のうち、`_missing_of` が None を返したもの | 呼び出し元へそのまま投げる（区分は `requirements_group._stopped_of` が決める） | 無し（呼び出し元が出す） | 何も書かないので再実行できる |
 | `_parsed` | 応答の形が違う | GitHub の応答の変化 | キーの欠け | `unknown` に理由を入れて返す（書き手を特定できないとして断る側へ倒す） | 呼び出し元が番号と理由を出す | 再実行できる |
 
 ### 内部のデータと定数
@@ -155,14 +171,15 @@ issueOrPullRequest(number: 5335) {
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `read_authors` | `GitHub.aliased`・`GitHub.aliased_partial`・`GitHub.nodes`・`GitHub.issue_body` | `grep -n "def aliased\|def nodes\|def issue_body" adapters/github.py` | `aliased_partial` を使う（存在しない番号を `missing` として読むため）。`nodes` は 1 つの節点の名前しか選べず、`__typename` で分けられない。`issue_body` は REST の `/issues/<番号>` で PR も返すので使えない（受け入れ条件 12） |
+| `read_authors` | `GitHub.aliased`・`GitHub.aliased_partial`・`github_pulls.points_only_at`・`GitHub.repository`・`GitHub.nodes`・`GitHub.issue_body` | `grep -n "def aliased\|def repository\|def nodes\|def issue_body\|def graphql" adapters/github.py`、`grep -n "def points_only_at" adapters/github_pulls.py` | `aliased`・`aliased_partial` は使えない。通常の `graphql` が `NOT_FOUND` だけの誤りを捨て、混在した誤りから `NOT_FOUND` の `path` を除くので、不存在と権限の不足を見分けられない。`points_only_at` も誤りの種類を見ない。`GitHub.repository` の `every_error` と `github_pulls.aliased_query` を使う。`nodes` は 1 つの節点の名前しか選べず、`__typename` で分けられない。`issue_body` は REST の `/issues/<番号>` で PR も返すので使えない（受け入れ条件 12） |
 | `_parsed` | `Authored.from_rest` | `grep -n "class Authored" adapters/github_pulls.py` | 使えない。REST の形を読み、編集の履歴を持たない |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `read_authors` | 2 件の番号で `aliased_partial` が 1 回呼ばれ、送るクエリの各別名の選択が `issueOrPullRequest` の 1 フィールドである（GitHub へ送る文字列を記録して確かめる） | B＋1 件で 2 回呼ばれる。存在しない番号の別名だけを指す `NOT_FOUND` → その番号が `missing`、ほかの番号は読める | `path` の無い誤り・`repository` が null → `GitHubError` がそのまま上がる |
+| `read_authors` | 2 件の番号で `hub.repository` が `every_error` を真にして 1 回呼ばれ、送るクエリの各別名の選択が `issueOrPullRequest` の 1 フィールドである（GitHub へ送る文字列を記録して確かめる） | B＋1 件で 2 回呼ばれる。存在しない番号の別名だけを指す `NOT_FOUND` → その番号が `missing`、ほかの番号は読める | 1 つの別名に `FORBIDDEN`、別の別名に `NOT_FOUND` → どちらも `missing` にせず `GitHubError` が上がる。`FORBIDDEN` だけ → `GitHubError`。`path` の無い誤り・`repository` が null・誤りの無い null → `GitHubError` がそのまま上がる |
+| `_missing_of` | `NOT_FOUND` だけで、指す別名の値が null → その番号の集まり | 種類の無い誤りが混ざる → None | `FORBIDDEN` が混ざる → None。`path` が別名を指さない → None |
 | `_parsed` | GitHub の実際の応答の形（別名の値 1 つに `__typename`・本文・作成者・履歴が入る）から、作成者と編集した 2 人がそろう | `totalCount` が 99 と 100。返った件数が `totalCount` より少ない。`hasNextPage` が真 | `__typename` が `PullRequest` → `pull`。値が null → `missing`。`author` が null → `unknown`。`author` はあるが `login` が無い → `unknown`。`editor` が null → `unknown`。`editor` はあるが `login` が無い → `unknown` |
 
 ## まとめの解決

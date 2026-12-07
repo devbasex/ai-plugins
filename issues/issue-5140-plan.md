@@ -14,11 +14,12 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/progress/repo_guard.py`（新設） | `repo_id`・`_without_userinfo`・`machine_repo` を移し、所属の照合 `ensure_same_repo` と定数 `GUARDED` を置く |
-| `plugins/ndf/src/ndf/progress/command.py` | `repo_id` を `repo_guard` から読み直す。`with_store` が照合を呼ぶ。`_prepare_new`・`_cmd_new`・`_cmd_toggle` が置き換え・照会の停止・有効に戻すときの値を扱う |
+| `plugins/ndf/src/ndf/progress/repo_guard.py`（新設） | `repo_id`・`_without_userinfo`・`machine_repo` を移し、所属の照合 `ensure_same_repo`、所属が空の記録を ID のキーで確かめる `same_repo`、定数 `GUARDED` を置く |
+| `plugins/ndf/src/ndf/progress/command.py` | `repo_id` を `repo_guard` から読み直す。`with_store` が照合を呼ぶ。`_check_carry` が `same_repo` で写し元を照合し、断る文から識別を外す。`_prepare_new`・`_cmd_new`・`_cmd_toggle` が置き換え・照会の停止・有効に戻すときの値を扱う |
 | `plugins/ndf/src/ndf/progress/recover.py` | `machine_repo` を `repo_guard` から読み直す |
 | `plugins/ndf/src/ndf/core/issue_docs.py` | 本文の 1 行目からまとめた番号を読む `merged_issues` を足す |
-| `plugins/ndf/src/ndf/adapters/github_authors.py`（新設） | 番号の一覧について、Issue か・本文・作成者・編集した人を 1 回の照会で読む |
+| `plugins/ndf/src/ndf/adapters/github_authors.py`（新設） | 番号の一覧について、Issue か・本文・作成者・編集した人を 1 回の照会で読む。存在しない番号と、権限の不足などで読めない番号を誤りの種類で見分ける |
+| `plugins/ndf/src/ndf/adapters/github.py`・`github_limits.py` | `GitHub.graphql` が誤りの `path` と種類の組（`typed_paths`）を `GitHubError` に残す（`github.py` は 1 行の変更） |
 | `plugins/ndf/src/ndf/progress/requirements_group.py`（新設） | スプリントの番号と出力のパスから、受ける番号・まとめの対応・誤りを決める |
 | `plugins/ndf/src/ndf/progress/requirements_wait.py`（新設） | 照会の待ちの記録を作り、読んで、再開してよいかを決める |
 | `plugins/ndf/src/ndf/progress/requirements_stage.py` | 出力の検査をまとめの解決へ差し替え、置き換えとまとめの対応を事象に載せる。移送を要求の工程の回に結び付ける |
@@ -60,16 +61,16 @@
 ### Task 3: 所属の照合を DB を開く共通の入口に置く
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/repo_guard.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/tests/progress/test_repo_guard.py`（新設）
-- **変更内容:** `ensure_same_repo` と `GUARDED` を置き、`with_store` が `next`・`work`・`finish`・`check`・`move-requirements` の前に照合を呼ぶ。記録に `repo` が無いステートマシンは通す
+- **変更内容:** `ensure_same_repo`・`same_repo`・`GUARDED` を置き、`with_store` が `next`・`work`・`finish`・`check`・`move-requirements` の前に照合を呼ぶ。記録に `repo` が無いステートマシンは、ID のキーが一致すれば所属を確かめたとし、違えば `known` を偽にして通す。`_check_carry` も `same_repo` で照合し、断る文から両方の識別を外す
 - **満たす受け入れ条件:** 無し（設計書の「処理の流れ」の所属の照合）
-- **進め方:** 違うリポジトリで 5 つの入口が本文とファイルを読む前に断るテストを書いて落とす → 照合を足して通す → 整理
+- **進め方:** 違うリポジトリで 5 つの入口が本文とファイルを読む前に断るテストと、所属が空で ID のキーが一致する記録を通し `--carry` で引き継げるテスト、`--carry` の断る文に識別が出ないテストを書いて落とす → 照合を足して通す → 整理
 
 ### Task 4: まとめの 1 行目の形と、Issue の書き手の照会
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/adapters/github_authors.py`（新設）、`plugins/ndf/tests/adapters/test_github_authors.py`（新設）、`plugins/ndf/tests/core/test_issue_docs.py`
-- **変更内容:** `merged_issues` が本文の 1 行目 `まとめ: #A #B` を読む。`read_authors` が番号の一覧について、Issue か Pull Request か・本文・作成者・編集した人と編集の履歴の件数を `GitHub.aliased` の 1 回で読む。`merged_issues` の単体テストは、設計の結果の表に無い既存の `plugins/ndf/tests/core/test_issue_docs.py` に足す（`issue_docs.py` の既存のテストがここにあるため）
+- **対象ファイル:** `plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/adapters/github_authors.py`（新設）、`plugins/ndf/tests/adapters/test_github_authors.py`（新設）、`plugins/ndf/tests/core/test_issue_docs.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_limits.py`
+- **変更内容:** `merged_issues` が本文の 1 行目 `まとめ: #A #B` を読む。`read_authors` が番号の一覧について、Issue か Pull Request か・本文・作成者・編集した人と編集の履歴の件数を、別名でまとめた 1 回の照会（`GitHub.repository` に `every_error=True`）で読む。存在しない番号は、別名を指す誤りがすべて `NOT_FOUND` のときだけ `missing` にし、`FORBIDDEN` などが混ざれば `GitHubError` を投げる（詳細設計の「別名ごとの不存在と、ほかの誤りの見分け」）。そのため `GitHub.graphql` が誤りの `path` と種類の組（`typed_paths`）を `GitHubError` に残す 1 行を変える。`merged_issues` の単体テストは、設計の結果の表に無い既存の `plugins/ndf/tests/core/test_issue_docs.py` に足す（`issue_docs.py` の既存のテストがここにあるため）
 - **満たす受け入れ条件:** 12
-- **進め方:** 1 行目でない行・コードの囲みの中を読まないこと、Pull Request の番号を Issue と扱わないこと、履歴が途中までしか返らない応答を見分けることのテストを書いて落とす → 実装 → 整理
+- **進め方:** 1 行目でない行・コードの囲みの中を読まないこと、Pull Request の番号を Issue と扱わないこと、履歴が途中までしか返らない応答を見分けること、`FORBIDDEN` と `NOT_FOUND` が混ざった応答を不存在にしないことのテストを書いて落とす → 実装 → 整理
 
 ### Task 5: まとめの解決
 
