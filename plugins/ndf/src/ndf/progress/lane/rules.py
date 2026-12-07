@@ -841,11 +841,10 @@ def ordered_since(view: PlanView, lanes: Lanes, a: RowRef, b: RowRef, seq: int) 
         edges = _order_graph(dataclasses.replace(view, lanes=specs), lanes)
         return not _concurrent(edges, (a.lane, a.row), (b.lane, b.row))
 
-    later = [c for c in changes if c.seq > seq]
-    for change, following in zip(later, [*later[1:], None]):
-        after[change.lane] = change.after
-        if change.batch is not None and following is not None and following.batch == change.batch:
-            continue
+    # 一括の単位: 同じ `batch` の連続した変更は 1 単位、`batch` の無い変更は 1 件ずつ（object() は互いに等しくない）
+    units = itertools.groupby((c for c in changes if c.seq > seq), key=lambda c: object() if c.batch is None else c.batch)
+    for _, unit in units:
+        after.update((c.lane, c.after) for c in unit)
         if ordered():
             return True
     return False
