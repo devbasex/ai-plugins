@@ -33,7 +33,7 @@ from typing import Any, Optional
 
 from ndf.contracts import causes, facts, limits, result
 from ndf.contracts.worker_kinds import Recorded
-from ndf.core import durable, merge_approval
+from ndf.core import durable, merge_approval, places
 from ndf.core.plan import cli as plan_cli
 from ndf.progress import (
     approval_decide,
@@ -619,8 +619,10 @@ def _compared_move(d: Drive, first: bool) -> tuple[View, Move]:
 
 
 def _drive(d: Drive) -> dict[str, Any]:
-    command.note_checkout(d.st, d.machine_id, d.cwd)  # この変更より前のスプリントへチェックアウトの識別を書き足す（#5300）
     first = read(d.st, d.machine_id)
+    if not model.is_terminal(first.whole) and places.CONTEXT_CHECKOUT not in first.context():
+        # この変更より前のスプリントへチェックアウトの識別を書き足す（#5300）。識別を持つスプリントでは読み直さない
+        command.note_checkout(d.st, d.machine_id, d.cwd)
     # 1 手ごとに行かステップが 1 つ進む（行ごとに始めと終わり、ステップごとに流すと回答の読み取り）に、最後の完了の 1 手を
     # 足す。手の数はこの数を超えない。工程の無いステートマシン（開発ループの行。#3558）も完了の 1 手で終わる
     for n in range(3 * (len(first.snap.stages) + len(first.snap.steps())) + 1):
