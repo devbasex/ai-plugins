@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import subprocess
 import unicodedata
+from pathlib import Path
 from typing import Any, Optional
 
 import pytest
@@ -350,3 +351,26 @@ def test_default_keychain_path_waits_before_retrying(fake, monkeypatch: pytest.M
     now[0] += 61
     assert str(keychain.default_keychain_path(10, 60)) == "/k.keychain-db"
     assert len(f.calls) == 3
+
+
+# --- Keychain のロックの確かめ（#5331 の決定 3） ---
+
+
+@pytest.mark.parametrize(
+    ("outcome", "kind", "code"),
+    [
+        (0, "ok", 0),
+        (36, "locked", 36),
+        (51, "denied", 51),
+        (7, "failed", 7),
+        (OSError("no such file"), "unavailable", None),
+        (subprocess.TimeoutExpired(cmd="security", timeout=4), "timeout", None),
+    ],
+)
+def test_keychain_info_maps_the_exit_code_to_a_kind_without_a_value(fake, outcome: Any, kind: str, code: Optional[int]) -> None:
+    """`show-keychain-info <パス>` を残りの秒の上限で打ち、終了コードを `_KINDS` の種類にする（値は持たない）。"""
+    f = fake((outcome, "info text") if isinstance(outcome, int) else outcome)
+    got = keychain.keychain_info(Path("/k dir/login.keychain-db"), 4)
+    assert (got.kind, got.code, got.value) == (kind, code, "")
+    assert f.calls[0]["args"] == [keychain.SECURITY, "show-keychain-info", "/k dir/login.keychain-db"]
+    assert f.calls[0]["timeout"] == 4

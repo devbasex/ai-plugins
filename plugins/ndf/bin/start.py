@@ -22,7 +22,7 @@ import json
 import os
 import runpy
 import sys
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from importlib import metadata
 from pathlib import Path
 
@@ -82,18 +82,35 @@ def stop(broken: list[str]) -> int:
 def emit_deps_missing(detail: str) -> int:
     """依存の欠けを結果 JSON（stopped・deps_missing）1 行で出し、説明を標準エラーへ書き、終了コードの表の deps_missing の
     終了コードを返す。隣のシェルのスクリプト（uv を入れられないとき）もここを呼ぶ。"""
+    return _emit_stopped("deps_missing", detail)
+
+
+def cwd_label(environ: Mapping[str, str]) -> str:
+    """消えた作業ディレクトリの表示。`PWD` が絶対パスならその値、無いか相対なら「（不明）」。"""
+    pwd = environ.get("PWD", "")
+    return pwd if pwd.startswith("/") else "（不明）"
+
+
+def emit_cwd_missing(environ: Mapping[str, str]) -> int:
+    """作業ディレクトリが読めないことを結果 JSON（stopped・precondition）1 行で出し、説明を標準エラーへ書き、終了コードの表の
+    precondition の終了コードを返す（#5331 の決定 5）。隣のシェルのスクリプトが依存を用意する前に呼ぶ。"""
+    return _emit_stopped("precondition", f"作業ディレクトリ {cwd_label(environ)} が無い。在るディレクトリへ移ってから実行し直す")
+
+
+def _emit_stopped(kind: str, detail: str) -> int:
+    """止まった結果 JSON を 1 行で出し、説明を標準エラーへ書き、終了コードの表の `kind` の終了コードを返す。"""
     report = {
         "tool": "cli",
         "status": "stopped",
         "summary": detail,
         "items": [],
         "metrics": {},
-        "cause": {"kind": "deps_missing", "detail": detail},
+        "cause": {"kind": kind, "detail": detail},
     }
     print(json.dumps(report, ensure_ascii=False))
     print(detail, file=sys.stderr)
     rows = json.loads((ROOT / "contracts" / "facts" / "exit-codes.json").read_text(encoding="utf-8"))["rows"]
-    return next(row["code"] for row in rows if row["id"] == "deps_missing")
+    return next(row["code"] for row in rows if row["id"] == kind)
 
 
 def restore_caller_env(env: MutableMapping[str, str]) -> None:

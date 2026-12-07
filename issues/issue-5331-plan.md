@@ -1,6 +1,6 @@
 # relay: macOS でも子を止めて切り替え、Keychain のロックと消えた作業ディレクトリを正しく案内するの実装計画（#5331）
 
-受け入れ条件のハッシュ値: #5331=b861949f4a5c
+受け入れ条件のハッシュ値: #5331=c68b30ca397e
 
 ## 関連リンク
 
@@ -14,9 +14,9 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/domains/relay/child_reap.py` | 新設。`reap(child, deadline, clock, tick) -> bool` |
-| `plugins/ndf/src/ndf/domains/relay/wrapper_stop.py` | `_stop_child` が `reap` を呼ぶ。`_terminate_by` を消す |
-| `plugins/ndf/src/ndf/domains/relay/launch_target.py` | `_reaped` が `reap` を呼ぶ |
+| `plugins/ndf/src/ndf/domains/relay/child_reap.py` | 新設。`reap_child(child, deadline, clock, tick) -> bool` |
+| `plugins/ndf/src/ndf/domains/relay/wrapper_stop.py` | `_stop_child` が `reap_child` を呼ぶ。`_terminate_by` を消す |
+| `plugins/ndf/src/ndf/domains/relay/launch_target.py` | `_reaped` が `reap_child` を呼ぶ |
 | `plugins/ndf/src/ndf/adapters/keychain.py` | `keychain_info(path, seconds) -> Result` を足す |
 | `plugins/ndf/src/ndf/domains/relay/account_files.py` | `keychain_locked() -> Optional[Path]` を足す |
 | `plugins/ndf/contracts/limits/relay.keychain-recheck.json` | `read_by` に `ndf.domains.relay.account_files` を足す |
@@ -51,14 +51,14 @@ macOS の確かめの決まり（すべてのタスクに当たる）:
 ### Task 1: 子の停止の契約のテストを書いて落ちることを確かめ、Mac で本物の子の再現を `_stop_child` と `_reaped` で打つ
 
 - **対象ファイル:** `plugins/ndf/tests/domains/relay/test_relay_child_reap.py`
-- **変更内容:** 設計書のテスト設計の条件 1・2・4 の行のテストを書く。読まれるまで生き続ける偽の子（`os.pipe` の読み口を `fd` に持ち、書き口のデータが読み切られるまで `isalive()` が真）を `_stop_child` と `_reaped` で止める契約のテストである。期限を既に過ぎた `deadline` での呼び出しと、最後まで終わらない子（条件 4）は、ラッパーの `clock` を差し替えた `_stop_child` で確かめ、本物の `relay.child-exit` の秒を待たない（`_reaped` は `time.monotonic` で本物の 5 秒を待つので、終わらない子の確かめに使わない）。この時点では `reap` が無いので、`_stop_child`・`_reaped` を通して書く。本物の擬似端末の子を起動するテストはファイルに入れない（設計書の決定 7）
+- **変更内容:** 設計書のテスト設計の条件 1・2・4 の行のテストを書く。読まれるまで生き続ける偽の子（`os.pipe` の読み口を `fd` に持ち、書き口のデータが読み切られるまで `isalive()` が真）を `_stop_child` と `_reaped` で止める契約のテストである。期限を既に過ぎた `deadline` での呼び出しと、最後まで終わらない子（条件 4）は、ラッパーの `clock` を差し替えた `_stop_child` で確かめ、本物の `relay.child-exit` の秒を待たない（`_reaped` は `time.monotonic` で本物の 5 秒を待つので、終わらない子の確かめに使わない）。この時点では `reap_child` が無いので、`_stop_child`・`_reaped` を通して書く。本物の擬似端末の子を起動するテストはファイルに入れない（設計書の決定 7）
 - **満たす受け入れ条件:** 無し（T2 で満たす条件を縛るテストを先に置く）
 - **進め方:** 書いたテストが今のコードで落ちることを確かめて結果を残す。あわせて Mac の手元で、出力を続ける子を `PtyProcess.spawn` で起動し、マスター側を読まずに止める確かめを打つ（使い捨ての短いスクリプトか `python -c`。テストのファイルには残さない）。止める関数は 2 つで、`wrapper_stop._stop_child`（受け入れ条件 1）と `launch_target._reaped`（受け入れ条件 2）である。子は関数ごとに 1 つずつ起動する。どちらも今のコードで偽になることを、コマンドと結果で実装の PR に残す。T2 の後に同じコマンドを打ち、どちらも真になることも残す
 
-### Task 2: 子を止める手順を `child_reap.reap` に寄せ、待つ間マスター側を読み捨てる
+### Task 2: 子を止める手順を `child_reap.reap_child` に寄せ、待つ間マスター側を読み捨てる
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/child_reap.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_stop.py`、`plugins/ndf/src/ndf/domains/relay/launch_target.py`
-- **変更内容:** 詳細設計書の「子の停止（A: #5329）」のとおり。`reap` を新設し、`_stop_child` と `_reaped` から呼ぶ
+- **変更内容:** 詳細設計書の「子の停止（A: #5329）」のとおり。`reap_child` を新設し、`_stop_child` と `_reaped` から呼ぶ
 - **満たす受け入れ条件:** #5331:1・#5331:2・#5331:4
 - **進め方:** T1 のテストを通す最小の実装 → 既存の relay のテスト（`uv run pytest tests/domains/relay -q`）を Mac で通す → 整理
 

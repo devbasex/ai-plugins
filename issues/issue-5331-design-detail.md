@@ -17,8 +17,8 @@ plugins/ndf/
 │   └── keychain.py                 … keychain_info を足す（変更）
 ├── src/ndf/domains/relay/
 │   ├── child_reap.py *             … 子を強制終了して終わりを待つ手順（新設）
-│   ├── wrapper_stop.py             … _stop_child が reap を呼ぶ（変更）
-│   ├── launch_target.py            … _reaped が reap を呼ぶ（変更）
+│   ├── wrapper_stop.py             … _stop_child が reap_child を呼ぶ（変更）
+│   ├── launch_target.py            … _reaped が reap_child を呼ぶ（変更）
 │   ├── account_files.py            … keychain_locked を足す（変更）
 │   ├── account_login.py            … _read_pending_item がロックを確かめる（変更）
 │   └── account_register.py         … locked の文を直す（変更）
@@ -28,11 +28,11 @@ plugins/ndf/
 
 依存の向き: `wrapper_stop`・`launch_target` → `child_reap`（`child_reap` は relay のほかのモジュールを読まない）。`account_login` → `account_files` → `adapters/keychain`。`bin/ndf` → `bin/start.py`。ランチャーはプラグインのどれにも依存しない。どれも一方向で、輪は無い。
 
-分け方の理由: 決定 2（子を止める手順を 1 か所に寄せる）。`child_reap` を `wrapper_stop` の中に置かないのは、`launch_target` が `wrapper_stop` を import すると `wrapper_stop` → `wrapper_launch` → `launch_target` の輪になるためである。ロックの判定を `account_files` に置くのは、Keychain の項目を読む手（`item_read`）と期限（`prompt_seconds`）が既にそこにあり、`keychain_failure`（純粋な文の組み立て）に外部コマンドを持ち込まないためである。
+分け方の理由: 決定 2（子を止める手順を 1 か所に寄せる）。`child_reap` を `wrapper_stop` の中に置かないのは、`launch_target` が `wrapper_stop` を import すると `wrapper_stop` → `wrapper_launch` → `launch_target` の輪になるためである。ロックの判定を `account_files` に置くのは、Keychain の項目を読む手（`item_read`）と `security` の待ちの上限（`QUIET_LIMIT`・`PROMPT_LIMIT`）が既にそこにあり、`keychain_failure`（純粋な文の組み立て）に外部コマンドを持ち込まないためである。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/domains/relay/child_reap.py` | 新設 | 擬似端末の子を強制終了し、待つ間マスター側を読み捨てて終わりを確かめる | `os`・`select`・`errno` | モジュール | `reap`（新設） |
+| `plugins/ndf/src/ndf/domains/relay/child_reap.py` | 新設 | 擬似端末の子を強制終了し、待つ間マスター側を読み捨てて終わりを確かめる | `os`・`select`・`errno` | モジュール | `reap_child`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/wrapper_stop.py` | 変更 | ラッパーの子を止める手順 | `child_reap` | `StopSteps` | `_stop_child`（変更）、`_terminate_by`（削除） |
 | `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | 起動の関所（登録したアカウントの子が claude になれたかを確かめる手順）の子の後始末 | `child_reap` | モジュール | `_reaped`（変更） |
 | `plugins/ndf/src/ndf/adapters/keychain.py` | 変更 | `security` の呼び出し | `subprocess` | モジュール | `keychain_info`（新設） |
@@ -58,11 +58,11 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `reap` | `plugins/ndf/src/ndf/domains/relay/child_reap.py` | 新設 | `reap(child: Any, deadline: float, clock: Callable[[], float], tick: float) -> bool` | 子を `terminate(force=True)` で止め、`deadline` までに終わりを確かめたら真。待つ間はマスター側を読み捨てる |
-| `StopSteps._stop_child` | `plugins/ndf/src/ndf/domains/relay/wrapper_stop.py` | 変更 | 変えない（`(self, sec, deadline=None) -> bool`） | 期限を決めて `reap(sec.child, deadline, self.clock, self.s.tick)` を返す |
-| `_reaped` | `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | 変えない（`(child) -> bool`） | `reap(child, time.monotonic() + limits.seconds("relay.child-exit"), time.monotonic, 0.05)` を返す（`relay.child-exit` は子の終わりを待つ秒の設定で、5 秒。今の `_reaped` と同じ読み方） |
+| `reap_child` | `plugins/ndf/src/ndf/domains/relay/child_reap.py` | 新設 | `reap_child(child: Any, deadline: float, clock: Callable[[], float], tick: float) -> bool` | 子を `terminate(force=True)` で止め、終わりを確かめたら真。`deadline` を過ぎても `2 × tick` 秒の猶予の間は確かめを続け、猶予が尽きても子が生きていれば偽。待つ間はマスター側を読み捨てる |
+| `StopSteps._stop_child` | `plugins/ndf/src/ndf/domains/relay/wrapper_stop.py` | 変更 | 変えない（`(self, sec, deadline=None) -> bool`） | 期限を決めて `reap_child(sec.child, deadline, self.clock, self.s.tick)` を返す |
+| `_reaped` | `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | 変えない（`(child) -> bool`） | `reap_child(child, time.monotonic() + limits.seconds("relay.child-exit"), time.monotonic, 0.05)` を返す（`relay.child-exit` は子の終わりを待つ秒の設定で、5 秒。今の `_reaped` と同じ読み方） |
 
-- `reap`
+- `reap_child`
   - 事前条件: `child` は `isalive()`・`terminate(force)` を持つ。`fd` の属性が無い子（テストの子）では、fd を読まずに `tick` の秒ずつ眠って `isalive()` を見る。`delayafterterminate` の属性が無い子では、待ちを縮めずに `terminate(force=True)` をそのまま打つ（今の `_terminate_by` と同じ）。2 つの属性の有無は別々に扱う
   - 事後条件: 真なら `child.isalive()` が偽。偽なら、最後の確かめの猶予（下）が尽きた後の `isalive()` も真だった。返るのは遅くとも、期限を過ぎたと分かった時刻から `2 × tick` 秒後の頃である。`child.fd` は開いたまま（閉じない。決定 1）
   - 副作用: シグナルを送る。マスター側の fd を読む（読んだ分は捨て、端末へも画面の記録へも渡さない。決定 2）。`delayafterterminate` は呼ぶ間だけ `min(元の値, max(0, 残り) / 4)` に縮め、終われば戻す（今の `_terminate_by` と同じ）。`max(0, …)` を外すと、期限を過ぎてから呼ばれたとき負の秒になり、`PtyProcess.terminate()` の中の `time.sleep` が `ValueError` を投げて子を回収できない
@@ -72,10 +72,10 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `reap` | 読むと `OSError`（`EIO` など） | 子の側の端末が閉じた | `os.read` | 以後は読まずに `select` を使わず `tick` の秒ずつ `isalive()` を見る | 無し | 無し |
-| `reap` | 読むと 0 バイト | EOF | `os.read` | 同上 | 無し | 無し |
-| `reap` | `select` が `ValueError`・`OSError` | fd が -1 か閉じている（待ちの秒は `max(0, …)` で負にしないので、期限を過ぎたことでは起きない） | `select.select` | 同上 | 無し | 無し |
-| `reap` | 期限までに終わらない | 子が終わらない | 期限の確かめ | 最後の確かめの猶予（下）が尽きた後も真なら偽を返す | 呼び手が今の `CHILD_ALIVE` で止まる（今と同じ） | 呼び手が次の子を起動しない（今と同じ） |
+| `reap_child` | 読むと `OSError`（`EIO` など） | 子の側の端末が閉じた | `os.read` | 以後は読まずに `select` を使わず `tick` の秒ずつ `isalive()` を見る | 無し | 無し |
+| `reap_child` | 読むと 0 バイト | EOF | `os.read` | 同上 | 無し | 無し |
+| `reap_child` | `select` が `ValueError`・`OSError` | fd が -1 か閉じている（待ちの秒は `max(0, …)` で負にしないので、期限を過ぎたことでは起きない） | `select.select` | 同上 | 無し | 無し |
+| `reap_child` | 期限までに終わらない | 子が終わらない | 期限の確かめ | 最後の確かめの猶予（下）が尽きた後も真なら偽を返す | 呼び手が今の `CHILD_ALIVE` で止まる（今と同じ） | 呼び手が次の子を起動しない（今と同じ） |
 
 `select` の待ちは `max(0, min(tick, 残り))` 秒とする。残りが負のまま `select.select` に渡すと `ValueError` になり、上の表で「fd が閉じている」と扱われて読み捨てが抜けるためである。
 
@@ -90,7 +90,7 @@ plugins/ndf/
 
 読めるデータが続く間は、`select` がすぐ返って 1〜3 を繰り返し、そのたびに出力を読み捨てる。この間も猶予の期限までは `isalive()` を見続けるので、読み捨ての直後に子が終わる場合を取りこぼさない。
 
-最後の確かめを置くのは、期限を既に過ぎてから `reap` が呼ばれる経路があるためである。ラッパーは定期の見回りの中の `_stop_revoked` で古い子を止め、そのときの期限は、子を止めると決めた時刻に `relay.child-exit` の秒を足した `stop_by` である。見回りが遅れて `stop_by` を過ぎてから呼ぶと、待ちの間が 0 秒になる。最後の確かめが無ければ、macOS でマスター側を読めば終わる子を、一度も読まずに「終わらなかった」と判定してしまう。読んだ直後の `isalive()` は子の終わりが間に合わず真になりうるので、猶予の `2 × tick` 秒の間、確かめを続ける。そのため `reap` は、期限を過ぎたと分かった時刻から最大 `2 × tick` 秒後に返る。
+最後の確かめを置くのは、期限を既に過ぎてから `reap_child` が呼ばれる経路があるためである。ラッパーは定期の見回りの中の `_stop_revoked` で古い子を止め、そのときの期限は、子を止めると決めた時刻に `relay.child-exit` の秒を足した `stop_by` である。見回りが遅れて `stop_by` を過ぎてから呼ぶと、待ちの間が 0 秒になる。最後の確かめが無ければ、macOS でマスター側を読めば終わる子を、一度も読まずに「終わらなかった」と判定してしまう。読んだ直後の `isalive()` は子の終わりが間に合わず真になりうるので、猶予の `2 × tick` 秒の間、確かめを続ける。そのため `reap_child` は、期限を過ぎたと分かった時刻から最大 `2 × tick` 秒後に返る。
 
 最後の確かめのテスト（`clock` と `child_reap.time.sleep` を差し替え、本物の時間を待たない）:
 
@@ -137,7 +137,7 @@ plugins/ndf/
 
 - `keychain_locked`
   - 事前条件: macOS（`_read_pending_item` は macOS の経路だけで呼ばれる）
-  - 待ちの秒: 2 つの `security` の待ちを合わせて `prompt_seconds()` 秒までにする。呼んだ時刻に `prompt_seconds()` を足した時刻を期限とし、パスを引く `default_keychain_path` には `prompt_seconds()` を、`keychain_info` には期限までの残りの秒を渡す。残りが 0 以下なら `keychain_info` を打たずに None を返す
+  - 待ちの秒: 2 つの `security` の待ちを合わせて、設定 `relay.keychain`（`QUIET_LIMIT`。10 秒）の秒までにする。呼んだ時刻にその秒を足した時刻を期限とし、パスを引く `default_keychain_path` にはその秒を、`keychain_info` には期限までの残りの秒を渡す。残りが 0 以下なら `keychain_info` を打たずに None を返す。登録を続けられないと分かった後の診断で、利用者の操作を待たないので、許可の画面へ応答する時間を残す `relay.keychain-prompt`（`prompt_seconds()`。120 秒）は使わない。使うと、案内が出るまで最大 120 秒待たせる。`relay.keychain` の契約の `read_by` には `account_files` が既にある
   - `default_keychain_path` の 2 つ目の値（失敗の後に引き直すまでの秒）: `account_dir.look_up_keychain_path` と同じ設定 `relay.keychain-recheck` を `limits.seconds` で読む。`account_dir` は `account_files` を import しているので、`account_files` からは `account_dir.RECHECK_LIMIT` を読まず、設定の名前を文字列で書く。そのため `account_files` がこの設定の新しい読み手になり、設定の契約（`plugins/ndf/contracts/limits/relay.keychain-recheck.json`）の `read_by` に `ndf.domains.relay.account_files` を足す。足さないと `ndf check` の `limit-readers` が未宣言の読み手として止める
   - テストで差し替える入口: `_read_pending_item` のテストは `account_files.keychain_locked` を差し替える。`keychain_locked` のテストは `keychain.default_keychain_path` と `keychain.keychain_info` を差し替える
   - 事後条件: パスを返すのは、`show-keychain-info` が終了コード 36 を返したときだけ
@@ -163,10 +163,10 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `cwd_label` | `plugins/ndf/bin/start.py` | 新設 | `cwd_label(environ: Mapping[str, str]) -> str` | `PWD` が `/` で始まればその値、そうでなければ（無い・相対）「（不明）」 |
-| `emit_cwd_missing` | `plugins/ndf/bin/start.py` | 新設 | `emit_cwd_missing(environ: Mapping[str, str]) -> int` | `cwd_label(environ)` を表示にして、結果 JSON（`tool: cli`・`status: stopped`・`cause.kind: precondition`・`summary`: 「作業ディレクトリ <表示> が無い。在るディレクトリへ移ってから打ち直す」）を標準出力へ 1 行で出し、同じ `summary` の文を標準エラーへも書き、終了コードの表（`plugins/ndf/contracts/facts/exit-codes.json`）の `precondition` の値（3）を返す。今の `emit_deps_missing` と同じ出し方である |
+| `emit_cwd_missing` | `plugins/ndf/bin/start.py` | 新設 | `emit_cwd_missing(environ: Mapping[str, str]) -> int` | `cwd_label(environ)` を表示にして、結果 JSON（`tool: cli`・`status: stopped`・`cause.kind: precondition`・`summary`: 「作業ディレクトリ <表示> が無い。在るディレクトリへ移ってから実行し直す」）を標準出力へ 1 行で出し、同じ `summary` の文を標準エラーへも書き、終了コードの表（`plugins/ndf/contracts/facts/exit-codes.json`）の `precondition` の値（3）を返す。今の `emit_deps_missing` と同じ出し方である |
 | `stop_cwd_missing` | `plugins/ndf/bin/ndf` | 新設（シェル関数） | `stop_cwd_missing` | `python3 -I` で `emit_cwd_missing(os.environ)` を呼び、その終了コードで `exit` する。`PWD` の読み分けはしない（`start.py` の `cwd_label` に任せる） |
 | `cwd_label` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 新設 | `cwd_label(environ: Mapping[str, str]) -> str` | `PWD` が絶対パスならその値、そうでなければ「（不明）」 |
-| `main` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | 変えない | 最初に `Path.cwd()` を打ち、`OSError` なら `ndf: 作業ディレクトリ <cwd_label> が無い。在るディレクトリへ移ってから打ち直す` を標準エラーへ出して `PRECONDITION` を返す |
+| `main` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | 変えない | 最初に `Path.cwd()` を打ち、`OSError` なら `ndf: 作業ディレクトリ <cwd_label> が無い。在るディレクトリへ移ってから実行し直す` を標準エラーへ出して `PRECONDITION` を返す |
 
 - `bin/ndf` の確かめ: プラグインの根と `plugin.json` を読んだ直後（uv を探す前）に `if ! pwd -P >/dev/null 2>&1; then stop_cwd_missing; fi` を置く。`root` の今の求め方（`cd -P "$(dirname "$self")"` の絶対パス。変えない）は作業ディレクトリに依らないので、確かめより前に置いてよい。`bin/ndf` を相対パスで打つと、消えた作業ディレクトリではシェルがファイルを見つけられず、このファイルに届かない。届いたときの `$self` は絶対パスか、PATH の上の絶対パスのリンクである
 - テスト: 表示の 3 通り（`PWD` が絶対・相対・無い）と結果 JSON・終了コードは、`tests/bin/test_start.py` から `start.emit_cwd_missing` を同じプロセスで呼んで確かめる。`bin/ndf` を子のプロセスで打つテストは置かない。シェルの `pwd -P` の分岐は、Mac の手元で消えた作業ディレクトリから `bin/ndf relay run` を直す前と後に打ち、コマンドと結果を実装の PR に残す（設計書の決定 5・7）

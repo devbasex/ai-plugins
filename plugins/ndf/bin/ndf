@@ -59,6 +59,24 @@ sys.exit(start.emit_deps_missing(sys.argv[2]))
   exit "$code"
 }
 
+# 作業ディレクトリの欠けを結果 JSON 1 行で出して止まる（#5331 の決定 5）。表示（PWD かどうか）は start.py の cwd_label が決める
+stop_cwd_missing() {
+  local code=0
+  python3 -I -c '
+import os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import start
+sys.exit(start.emit_cwd_missing(os.environ))
+' "$root/bin" || code=$?
+  exit "$code"
+}
+
+# 作業ディレクトリが読めなければ（消えた・権限が無い）、uv を探す前に止まる。依存の同期の失敗をネットワークの問題と取り違えない
+if ! pwd -P >/dev/null 2>&1; then
+  stop_cwd_missing
+fi
+
 uv_bin="$(command -v uv || true)"
 if [ -z "$uv_bin" ]; then
   uv_dir="$cache_home/uv/$UV_VERSION"

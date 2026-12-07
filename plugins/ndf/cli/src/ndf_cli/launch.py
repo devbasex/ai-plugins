@@ -109,11 +109,22 @@ def candidates(
     return survey(environ, cwd, managed, mdm, codex).roots
 
 
+def cwd_label(environ: Mapping[str, str]) -> str:
+    """消えた作業ディレクトリの表示。`PWD` が絶対パスならその値、無いか相対なら「（不明）」（`bin/start.py` の同名の関数と同じ規則）。"""
+    pwd = environ.get("PWD", "")
+    return pwd if pwd.startswith("/") else "（不明）"
+
+
 def main(argv: list[str] | None = None, environ: Mapping[str, str] = os.environ) -> int:
     """候補から `bin/ndf` を選び、引数のまま `os.execve` する。見つからなければ 1 行を出して 3 を返す。"""
     args = sys.argv[1:] if argv is None else argv
+    try:
+        cwd = Path.cwd()
+    except OSError:  # noqa: NDF401 ファイル: 作業ディレクトリが消えた・読めない。導入を探す範囲が決まらないので探さずに止まる（#5331 の決定 6）
+        print(f"ndf: 作業ディレクトリ {cwd_label(environ)} が無い。在るディレクトリへ移ってから実行し直す", file=sys.stderr)
+        return PRECONDITION
     # 同じバージョンが並ぶときは入れ元を選ぶ（試用のバージョンから入れたとき、入れる前も後も同じ導入へ渡すため）
-    found = survey(environ, Path.cwd())
+    found = survey(environ, cwd)
     chosen = pick(found.roots, prefer=lambda: origin(Path(os.path.abspath(__file__))))
     if chosen is None:
         # 外した導入のうち、このコンテナから起動できるパスを持つものだけを案内する（設定は読み直さない）
