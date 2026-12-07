@@ -196,7 +196,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4754 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/crossreview/carry.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/threads.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json`、`plugins/ndf/tests/domains/crossreview/test_crossreview_pr_head_catch_up.py` |
+| #4754 | 実装する | — | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/crossreview/carry.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/threads.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_limits.py`、`plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json`、`plugins/ndf/tests/domains/crossreview/test_crossreview_pr_head_catch_up.py` |
 
 ## 未確認のまま残ること
 

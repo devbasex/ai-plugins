@@ -16,7 +16,8 @@
 | --- | --- |
 | `plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json` | 新設。読み直しの回数（`attempts`: 6）・間隔（`interval`: 10 秒）・最初の読み込みからの実経過の上限（`budget`: 120 秒）・読み手 |
 | `plugins/ndf/src/ndf/domains/crossreview/threads.py` | スレッドの一覧に期限と古い head での打ち切り（`Window`・`Expired`・`HeadMoved`）と、1 回の読み込み全体を絶対期限で打ち切る `bounded` を足し、`patient` が期限を超えて待たない |
-| `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.repository` に時間の上限の秒（`timeout`）を渡せるようにする |
+| `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.repository` に時間の上限の秒（`timeout`）を渡せるようにし、期限の内でだけ再送する口 `GitHub.within` を足す |
+| `plugins/ndf/src/ndf/adapters/github_limits.py` | `RetryWithin` に、5xx の再送も残り時間で止める `every` を足す |
 | `plugins/ndf/src/ndf/domains/crossreview/carry.py` | `read_prior` を消し、`read_threads` と `read_comments` に分ける |
 | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | `must_check`・`behind`・`catch_up` を足し、`why_unread` の確認が必要かの条件を `must_check` に分ける |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | `drive`・`_drive_rounds` の起動の始めを、対象のリポジトリの確かめ → 読み直し → 一致の判定 → PR コメントの順にする |
@@ -43,7 +44,7 @@
 
 ### Task 3: 祖先の head を上限まで読み直し、起動の始めの順序を組み替える
 
-- **対象ファイル:** `plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json`、`plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/threads.py`、`plugins/ndf/src/ndf/adapters/github.py`
+- **対象ファイル:** `plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json`、`plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/threads.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_limits.py`
 - **変更内容:** 詳細設計書の「スレッドの一覧の期限と打ち切り（threads）」と「読み直しの判定と繰り返し（reviewed_pr）」のとおり。読み直しの回数・間隔・実経過の上限は方針のファイルから読み、コードへコピーしない。`drive`・`_drive_rounds` の起動の始めを、対象のリポジトリの確かめ → 読み直し → 一致の判定 → PR コメントの順にする
 - **満たす受け入れ条件:** #4754:1・#4754:2・#4754:3・#4754:4・#4754:5
 - **進め方:** T1 のテストを通す最小の実装 → `uv run pytest tests/domains/crossreview -q` → 整理
