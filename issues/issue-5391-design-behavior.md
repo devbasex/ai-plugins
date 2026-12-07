@@ -176,9 +176,9 @@ push の前に、作ったコミットのオブジェクト全体（author・com
 
 1. 既存の `git_remote.push_url`（`release_ports.delete_branch` が使う確かめ）で、push の URL が 1 件だけで、承認の対象のリポジトリを指し、認証情報を含まず、Git がもう一度読み替えないことを確かめる
 2. 確かめた URL へ、リモート名を介さずに直接送る
-3. `--no-follow-tags` を付け、手元のタグを一緒に送らない
+3. `--no-follow-tags` と `--recurse-submodules=no` を付ける（既存の `units_sync` の push と同じ）。手元のタグと、送り先を確かめていないサブモジュールのコミットを一緒に送らないためである。`push.followTags` や `push.recurseSubmodules=on-demand` の設定があっても、送るのは承認した参照だけになる
 
-確かめられなければ送らない。登録の push は `registry_failed`、ブランチの push は `suspend_blocked` で知らせ、どちらも理由を `push_target_mismatch` にする。
+確かめられなければ送らない。確かめられない場合には、`push_url` が理由を返したときのほかに、確かめの途中で `GitError` が起きたとき（リモートが無く `git remote get-url` が失敗したときなど）も含める。どちらも、1 の確かめを包む 1 つの関数（詳細設計の `refs.push_target`）が理由の付いた不一致に変える。登録の push は `registry_failed`、ブランチの push は `suspend_blocked` で知らせ、どちらも理由を `push_target_mismatch` にして、直す対象（リモートの名前と設定の内容）を載せる。
 
 ### CRUD
 

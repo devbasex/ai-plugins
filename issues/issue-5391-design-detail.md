@@ -81,7 +81,7 @@ ci_cli.py / ci_queue.py
 | `progress/registry/lock_decide.py` | 新設 | ロックの状態を判定する | 無し | `Lock` | `parse`・`judge`・`acquirable`（新設） |
 | `progress/registry/compare.py` | 新設 | 手元と登録を比べる | `model` | `Relation` | `branch`・`relation`・`approval_digest`・`unverified`（新設） |
 | `progress/registry/record.py` | 新設 | 控えと PC の識別値を持つ | `core/plan/files`・`identity` | `Record` | `load`・`save`・`pc_id`・`checks_lock`（新設） |
-| `progress/registry/refs.py` | 新設 | 参照を読み、コミットして送る | `adapters/git`・`scan` | `RegistryRefs`・`Unreadable` | `heads`・`files`・`commit`・`push`・`names`（新設） |
+| `progress/registry/refs.py` | 新設 | 参照を読み、コミットして送る | `adapters/git`・`scan` | `RegistryRefs`・`Unreadable` | `push_target`・`heads`・`files`・`read_paths`・`commit`・`push`・`names`（新設） |
 | `progress/registry/lock.py` | 新設 | ロックを取り、手放す | `refs`・`lock_decide` | モジュール | `lock_commit`・`acquire`・`release`（新設） |
 | `progress/registry/export.py` | 新設 | 内容を組んで送る | `store_transfer`・`portable`・`scan`・`refs`・`lock`・`record` | `Context`・`Content`・`Outcome` | `due`・`build`・`run_once`・`final`・`detach`（新設） |
 | `progress/registry/guard.py` | 新設 | 送る直前にロックを確かめる | `lock_decide`・`record`・`adapters/github`・`plan` | モジュール | `attach`・`check`（新設） |
@@ -285,7 +285,12 @@ clone の無いリポジトリのハッシュを持つステートマシンは�
 
 満たす決定: 決定 1、2、4、受け入れ条件 6、23
 
-分け方の理由: git を呼ぶ箇所を 1 つにし、強制の指定と削除の経路を持たないこと（I4）と、公開用の author・committer（I8）をここだけで保証するためである。テストは手元の bare リポジトリをリモートにする。
+分け方の理由: git を呼ぶ箇所を 1 つにし、強制の指定と削除の経路を持たないこと（I4）と、公開用の author・committer（I8）をここだけで保証するためである。
+
+テストは、送り先の確かめと送る処理を分けて試す。`git_remote.push_url` は GitHub の URL の形しか受け付けず、手元の bare リポジトリのパスは不一致になるためである。
+
+- 送り先の確かめ（`push_target`）は、`Git` の応答（`remote`・`push_urls`・`rewrites_again`）を差し替えて試す。不一致・`GitError`・認証情報を含む URL・別のリポジトリの `pushurl` を、git を起動せずに確かめる
+- 送る処理（`push`）は、手元の bare リポジトリをリモートにして試す。`RegistryRefs` は確かめの関数を引数で受け取り、テストだけが bare リポジトリのパスを返す関数を渡す。本番の既定は `push_target` で、確かめにローカルパスを許す分岐を足さない
 
 ### 関数の仕様
 
@@ -294,7 +299,8 @@ clone の無いリポジトリのハッシュを持つステートマシンは�
 | `RegistryRefs.heads` | `progress/registry/refs.py` | 新設 | `heads(plan: str) -> tuple[Optional[str], Optional[str]]` | 記録とロックの参照の最新を読む |
 | `RegistryRefs.files` | 同上 | 新設 | `files(commit: str) -> dict[str, tuple[str, bytes]]` | 取得して、パス → モードと中身を返す |
 | `RegistryRefs.commit` | 同上 | 新設 | `commit(files, parent: Optional[str], message: str) -> str` | 公開用の値でコミットし、読み直して確かめる |
-| `RegistryRefs.push` | 同上 | 新設 | `push(updates: Mapping[str, str]) -> Pushed` | 送り先を `git_remote.push_url` で計画の保存先だと確かめ、その URL へ `--no-follow-tags` で直接送る。2 件なら `--atomic` で早送りし、受け付け・拒否・不明・送り先の不一致を返す |
+| `push_target` | 同上 | 新設 | `push_target(git: Git, repo: str) -> tuple[Optional[str], list[str]]` | `git_remote.push_url` を呼び、確かめの途中の `GitError` も理由の付いた不一致（None, 理由）に変える。登録の push と一時停止の作業ブランチの push の両方が使う唯一の確かめ |
+| `RegistryRefs.push` | 同上 | 新設 | `push(updates: Mapping[str, str]) -> Pushed` | 送り先を `push_target` で計画の保存先だと確かめ、その URL へ `--no-follow-tags --recurse-submodules=no` で直接送る。2 件なら `--atomic` で早送りし、受け付け・拒否・不明・送り先の不一致を返す |
 | `RegistryRefs.names` | 同上 | 新設 | `names() -> list[tuple[str, Optional[str], Optional[str]]]` | 登録された計画名と 2 つの最新を返す |
 | `RegistryRefs.read_paths` | 同上 | 新設 | `read_paths(commits: Sequence[str], paths: Sequence[str]) -> dict[tuple[str, str], Optional[bytes]]` | 渡したコミットをまとめて 1 回の `git fetch` で取得し、指定したパスのファイルだけを 1 回の `git cat-file --batch` で読む。コミットの全ファイルを展開しない |
 
@@ -312,14 +318,14 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `heads`・`files`・`names`・`read_paths` | 読めない | 通信・認証 | 終了コード | `Unreadable` を送出（「無い」にしない） | 呼び手による（`work_stopped` か `registry_failed`） | 打ち直せる |
 | `commit` | 値が合わない | 利用者の Git の設定が混ざった | 読み直し | 送らない | `registry_failed` | 作ったオブジェクトは参照されない |
 | `push` | 拒否・応答なし | 早送りでない・通信 | `--porcelain` の行 | 呼び手が参照を読み直す | 呼び手による | 打ち直せる |
-| `push` | 送り先が計画の保存先でない | `pushurl`・`insteadOf`・`pushInsteadOf`・push の URL が複数 | 送る前の `push_url` | 何も送らない（読み直さない） | `registry_failed`（`push_target_mismatch`） | 設定を直して打ち直せる |
+| `push`・`push_target` | 送り先が計画の保存先でないか、確かめられない | `pushurl`・`insteadOf`・`pushInsteadOf`・push の URL が複数・リモートが無く `git remote get-url` が `GitError` | 送る前の `push_target`（例外もここで不一致に変える） | 何も送らない（読み直さない） | `registry_failed`（`push_target_mismatch`） | 設定を直して打ち直せる |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `heads`・`files`・`names`・`read_paths`・`commit`・`push` | `adapters/git.Git`（`run`・`run_bytes`・`attempt`・`fetch`・`remote`、`env`）、`git_isolated.isolated_env` | `grep -n 'def ' adapters/git*.py` | `Git` を使い、author・committer は `env` で渡す。ブランチの外の参照を組んで送る操作は無いので新設 |
-| `push` の送り先の確かめ | `adapters/git_remote.push_url`（`release_ports.delete_branch` が使う） | `adapters/git_remote.py` と `progress/plan/release_ports.py` を読んだ | 使う。一時停止の作業ブランチの push（`suspend.step`）も、レーンのリポジトリを対象に同じ関数で確かめる |
+| `push` の送り先の確かめ | `adapters/git_remote.push_url`（`release_ports.delete_branch` が使う） | `adapters/git_remote.py` と `progress/plan/release_ports.py` を読んだ | `push_target` で包んで使う。一時停止の作業ブランチの push（`suspend.step`）も、レーンのリポジトリを対象に `push_target` で確かめ、同じ `--no-follow-tags --recurse-submodules=no` で送る。送る引数は `units_sync` の push と同じ形にする |
 
 ### 単体テストの観点
 
@@ -328,7 +334,8 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `heads`・`names` | 2 つの最新を返す | 参照が無い | 接続できないと `Unreadable` |
 | `files` | 作った内容と一致 | シンボリックリンクのモードを返す | 無いコミット |
 | `commit` | 利用者の設定のメールアドレスと署名が入らない | 親の無いコミット | 検証に合わないと失敗 |
-| `push` | 2 つが進む。手元のタグが送られない | 同じ名前の新規作成は拒否 | 片方が古いと両方拒否。`pushurl` が別のリポジトリなら送らない |
+| `push` | bare リポジトリで 2 つが進む。手元のタグとサブモジュールのコミットが送られない（`push.followTags`・`push.recurseSubmodules=on-demand` を設定しても） | 同じ名前の新規作成は拒否 | 片方が古いと両方拒否 |
+| `push_target` | `Git` の応答を差し替え、GitHub の URL 1 件なら URL を返す | — | `pushurl` が別のリポジトリ・URL が複数・`git remote get-url` の `GitError` で不一致と理由を返す |
 
 ## 計画のロック
 
