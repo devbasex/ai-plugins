@@ -608,7 +608,7 @@ def test_purge_of_one_sprint_reads_only_its_lists_and_its_answers_once(sandbox: 
     built: list[int] = []
     answers, record, rows = issues_ask.recorded_answers, issues_quarantine.load_record, issues_ask.listed_rows
     monkeypatch.setattr(issues_ask, "recorded_answers", lambda st, mid: asked.append(mid) or answers(st, mid))
-    monkeypatch.setattr(issues_quarantine, "load_record", lambda main, lid, src: loaded.append(lid) or record(main, lid, src))
+    monkeypatch.setattr(issues_quarantine, "load_record", lambda main, lid, src, root: loaded.append(lid) or record(main, lid, src, root))
     monkeypatch.setattr(issues_ask, "listed_rows", lambda data: built.append(1) or rows(data))
     _purge(sandbox, sandbox.sprint)
     assert asked == [sandbox.sprint] and len(loaded) == 2 and len(built) == 2
