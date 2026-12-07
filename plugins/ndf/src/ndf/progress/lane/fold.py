@@ -10,11 +10,13 @@ from dataclasses import replace
 from typing import Any, Optional
 
 from ndf.progress import definition, model, stages
+from ndf.progress.lane.merge_files import MergeFiles, build_merge_files
 from ndf.progress.lane.types import (
     DISPATCH_ASSEMBLE,
     IDLE_ADJUSTED,
     IDLE_LISTED,
     LANE_ROW_ENDED,
+    MERGE_FILES_SET,
     PENDING,
     PLAN_ROW,
     RELEASE_STUCK,
@@ -165,9 +167,14 @@ def _fold_request_event(view: PlanView, d: model.EventDraft) -> PlanView:
     return view
 
 
-def _fold_progress_event(view: PlanView, d: model.EventDraft) -> PlanView:
-    """触る場所の解放・レーンが決めた記録・組み立ての開始の事象。ほかの事象はリクエストの事象として畳む。"""
+def _fold_progress_event(view: PlanView, ev: model.Event) -> PlanView:
+    """触る場所の解放・レーンが決めた記録・組み立ての開始・一覧の記録の事象。ほかの事象はリクエストの事象として畳む。"""
+    d = ev.draft
     body, key = d.payload, d.row_key
+    if d.kind == MERGE_FILES_SET:
+        # 行だけを拾う。パターンは畳み込みの終わりに最後の一覧から 1 回だけ作る（`fold_plan`）
+        lines = MergeFiles(tuple(body["files"]))
+        return replace(view, merge_files=lines, merge_files_invalid=body.get("invalid"), merge_files_seq=ev.seq)
     if d.kind == "touches_released":
         return replace(view, released=view.released | {(key, body["row"])})
     if d.kind == "touches_restored":
@@ -208,7 +215,7 @@ def _fold_plan_event(view: PlanView, ev: model.Event) -> PlanView:
         return replace(view, requests={**view.requests, key: req})
     if d.kind in ("touches_released", "touches_restored"):
         view = replace(view, release_seqs={**view.release_seqs, (key, body["row"]): ev.seq})
-    return _fold_progress_event(view, d)
+    return _fold_progress_event(view, ev)
 
 
 def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = None) -> PlanView:
@@ -220,7 +227,7 @@ def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = 
     view = _plan_base(machine_id, created[0].draft.payload, state, repo)
     for ev in events:
         view = _fold_plan_event(view, ev)
-    return replace(view, idle=fold_idle(events))
+    return replace(view, merge_files=build_merge_files(view.merge_files.lines), idle=fold_idle(events))
 
 
 def fold_idle(events: Iterable[model.Event]) -> IdleFold:

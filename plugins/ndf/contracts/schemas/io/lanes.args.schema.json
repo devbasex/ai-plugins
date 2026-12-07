@@ -748,7 +748,8 @@
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "レーンが触る場所。前後の順序がない 2 本のレーンで触る場所が重なると、計画の検査で変更を拒否する"
         },
         "--after": {
           "type": "array",

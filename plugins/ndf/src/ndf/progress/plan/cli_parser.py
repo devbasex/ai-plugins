@@ -146,6 +146,10 @@ _SPRINT_PLAN_FILES_HELP = (
 )
 
 
+# `ndf lanes set --touches` の説明（引数のスキーマと commands.md の生成元。#5298）
+_SET_TOUCHES_HELP = "レーンが触る場所。前後の順序がない 2 本のレーンで触る場所が重なると、計画の検査で変更を拒否する"
+
+
 # `ndf lanes set --from` の説明（引数のスキーマと commands.md の生成元。#5299）
 _SET_FROM_HELP = (
     "複数のレーンの変更を持つ JSON ファイル（形は parallel-plan.schema.json の $defs/lane_changes）。"
@@ -215,7 +219,7 @@ def _set_parser(sub: Any) -> None:
     st = sub.add_parser("set")
     st.add_argument("plan")
     one = st.add_argument("lane", nargs="?", help="変えるレーン（1 本）。--from とは一緒に渡さない")
-    st.add_argument("--touches", nargs="+")
+    st.add_argument("--touches", nargs="+", help=_SET_TOUCHES_HELP)
     st.add_argument("--after", nargs="*")
     many = st.add_argument("--from", dest="from_file", help=_SET_FROM_HELP)
     one.ndf_one_of = many.ndf_one_of = ("lane", "--from")

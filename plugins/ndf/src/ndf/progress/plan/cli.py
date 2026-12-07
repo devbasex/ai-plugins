@@ -35,19 +35,22 @@ from ndf.progress.plan import (
     RETURNED,
     SPRINT_PLAN,
     TOOL,
+    Adding,
+    Changing,
     PlanInputError,
     PlanInputs,
     ReleaseAnswer,
     RequestAnswer,
-    add_lane,
+    add_lane_with,
     answer_request,
     answerable_request,
     answered_row,
     ask_request,
     change_lanes,
     close_request,
-    create_plan,
+    check_created,
     gate_question,
+    make_plan,
     move_row,
     pause_plan,
     plan_doc_of,
@@ -69,6 +72,7 @@ from ndf.progress.lane import launch, machine
 from ndf.progress.plan import external, idle, keep, report, run, run_decide, wait
 from ndf.progress.plan import cli_parser
 from ndf.progress.plan.cli_parser import RowCommand
+from ndf.progress.plan.merge_sync import MergeSource, read_merge_files
 
 log = logging.getLogger(__name__)
 
@@ -122,14 +126,15 @@ def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[s
     """計画を作る（`init`・`start`）。`start` は作ってあれば始め、実行中か区切りで止めた計画なら同じトランザクションで
     再開の指示を書く（#4575 の決定 1）。前の状態（作ったときは None）を `a.prior` に置き、後処理（`_detach_run`）が読む。"""
     a.prior = None
+    merge = a.merge_source
     if a.resume is not None:
-        pid, a.prior = resume_plan(conn, repo, a.resume)
+        pid, a.prior = resume_plan(conn, repo, a.resume, merge)
     else:
         inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
         if a.action == "start":
-            pid, a.prior = start_from(conn, repo, inputs)
+            pid, a.prior = start_from(conn, repo, inputs, merge)
         else:
-            pid = _init(conn, repo, inputs)
+            pid = _init(conn, repo, inputs, merge)
     if a.prior in RECOVERED_STATES:
         lane.request_recovery(conn, pid, "organizer")
     view, _ = lane.read_plan(conn, pid)
@@ -137,13 +142,13 @@ def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[s
     return _ok(summary, plan_id=pid, plan=view.name, state=view.state)
 
 
-def _init(conn: sa.Connection, repo: str, inputs: PlanInputs) -> str:
+def _init(conn: sa.Connection, repo: str, inputs: PlanInputs, merge: MergeSource) -> str:
     """計画を未着手で作る。同じ名前の計画が既にあれば断る。"""
     doc, sprint_plans = plan_doc_of(inputs)
     existing = store.read_machine(conn, plan_id(repo, doc["name"]))
     if existing is not None:
         raise model.Refused(f"計画 {doc['name']} のステートマシンは既にある", current_id=existing["id"])
-    return create_plan(conn, repo, doc, False, sprint_plans, source_of(inputs))
+    return check_created(conn, make_plan(conn, repo, doc, False, sprint_plans, source_of(inputs)), merge)
 
 
 def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
@@ -194,7 +199,8 @@ def _cmd_lane_add(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict
     sprint_plan = None if a.sprint_plan_file is None else read_plan_file(Path(a.sprint_plan_file))
     if sprint_plan is not None and sprint_plan.kind != SPRINT_PLAN:
         raise PlanInputError(f"lane add の 3 つ目に渡すのはスプリント実行計画だけ: {sprint_plan.path}")
-    tid = add_lane(conn, _pid(conn, repo, a.plan), decl, a.request, sprint_plan, a.replace)
+    pid = _pid(conn, repo, a.plan)
+    tid = add_lane_with(conn, pid, decl, Adding(a.request, sprint_plan, a.replace, merge=a.merge_source))
     return _ok(f"計画 {a.plan} にレーン {decl['name']} を足した", lane_machine_id=tid)
 
 
@@ -216,10 +222,24 @@ def _read_changes(a: argparse.Namespace, _cwd: Path) -> None:
     a.lane_changes = [(c["lane"], {k: c[k] for k in ("touches", "after") if k in c}) for c in doc["changes"]]
 
 
+def _read_merge_files(a: argparse.Namespace, cwd: Path) -> None:
+    """打った作業ディレクトリのリポジトリの主の作業ディレクトリの設定から、重なってもマージで解くファイルの一覧を読み、入れ物を
+    `a.merge_source` に置く（#5298）。設定のファイルを DB のトランザクションの外で読むための前処理で、コマンドは同じ入れ物を渡す。"""
+    a.merge_source = MergeSource(read_merge_files(cwd))
+
+
+def _warn_merge_files(out: dict[str, Any], a: argparse.Namespace) -> dict[str, Any]:
+    """コマンドの結果の `warnings` に、一覧の設定の診断を足す。同期がロックの下で読み直したときは置き換えた後の値を読むので、
+    計画の検査が使った一覧と `warnings` が食い違わない。"""
+    invalid = a.merge_source.read.invalid
+    return out if invalid is None else {**out, "warnings": [*out["warnings"], invalid] if "warnings" in out else [invalid]}
+
+
 def _cmd_set(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
     """1 本のレーン（位置引数）か、複数のレーンの変更のファイル（`--from`。#5299）。引数とファイルは `_read_changes` が先に読む。"""
     items = a.lane_changes
-    change_lanes(conn, _pid(conn, repo, a.plan), items, a.reason, a.request, quote=a.from_file is None)
+    pid = _pid(conn, repo, a.plan)
+    change_lanes(conn, pid, items, a.reason, a.request, how=Changing(quote=a.from_file is None, merge=a.merge_source))
     if a.from_file is None:
         return _ok(f"計画 {a.plan} のレーン {a.lane} を変えた", changes=items[0][1])
     return _ok(f"計画 {a.plan} のレーン {'・'.join(n for n, _ in items)} を変えた", changes=dict(items))
@@ -617,8 +637,24 @@ def _detach_keep(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -
 
 # トランザクションと保存先を閉じた後に打つ、サブコマンドごとの後処理
 _AFTER: dict[str, Callable[[argparse.Namespace, dict[str, Any], run.Where], None]] = {"start": _detach_keep}
+
+
 # トランザクションを開く前に打つ、サブコマンドごとの前処理（設定のファイルを DB のトランザクションの外で読む）
-_BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {"release": _read_delivered, "set": _read_changes}
+def _then(*steps: Callable[[argparse.Namespace, Path], None]) -> Callable[[argparse.Namespace, Path], None]:
+    def run_all(a: argparse.Namespace, cwd: Path) -> None:
+        for step in steps:
+            step(a, cwd)
+
+    return run_all
+
+
+_BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {
+    "release": _read_delivered,
+    "set": _then(_read_changes, _read_merge_files),
+    "lane": _read_merge_files,
+    "init": _read_merge_files,
+    "start": _read_merge_files,
+}
 
 
 # 保存先を準備する前に打つ、サブコマンドごとの前処理（保存先を変えずに断れる誤りを先に断る）
@@ -646,6 +682,8 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
     with store.open_store(where.url, where.root) as st:
         with store.transaction(st) as conn:
             out = COMMANDS[a.action](a, conn, where.repo)
+        if hasattr(a, "merge_source"):
+            out = _warn_merge_files(out, a)
         if st.warnings:
             out.setdefault("warnings", []).extend(st.warnings)
     after = _AFTER.get(a.action)

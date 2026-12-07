@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Optional
 
+from ndf.progress.lane.merge_files import MergeFiles
+
 # 計画のステートマシンの中の、計画そのものの行のキー（規則・形の番号を持つ）。レーン名の形に当たらない語にする
 PLAN_ROW = "@plan"
 # 行の状態の語（コントラクト progress.json の row_states.lane。計画の状態 table_states.plan も同じ語）
@@ -38,6 +40,8 @@ FAILURES, UNVERIFIED = "failures", "unverified"
 DEFAULT_MODE = "standard"
 # 空いた時間にやることの一覧の事象（計画。#4050 の決定 7）と、一覧を作り直す時点になる行の終わりの知らせ（計画）
 IDLE_LISTED, IDLE_ADJUSTED, LANE_ROW_ENDED = "idle_listed", "idle_adjusted", "lane_row_ended"
+# 重なってもマージで解くファイルの一覧の記録の事象（計画。#5298）。設定ファイルの一覧を同期した最後の値を持つ
+MERGE_FILES_SET = "merge_files_set"
 
 
 @dataclass(frozen=True)
@@ -181,6 +185,10 @@ class PlanView:
     decided: tuple[dict[str, Any], ...] = ()
     # まとめたリリースの組み立ての開始の記録（`release_assembly_started` の中身）。書いた順
     assemblies: tuple[dict[str, Any], ...] = ()
+    # 重なってもマージで解くファイルの一覧と、同期の失敗の診断・最後の `merge_files_set` の事象の番号（無ければ空・None・0。#5298）
+    merge_files: MergeFiles = field(default_factory=MergeFiles)
+    merge_files_invalid: Optional[str] = None
+    merge_files_seq: int = 0
 
     def open_requests(self) -> list[Request]:
         return [r for r in self.requests.values() if r.closed is None]

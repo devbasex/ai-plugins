@@ -25,9 +25,7 @@ import semver
 import sqlalchemy as sa
 
 from ndf import contracts
-from ndf.contracts import internal
-from ndf.contracts.worker_kinds import PRODUCT_VERSION, store_kind_of
-from ndf.core import approval_words, branch_strategy, production_delivery
+from ndf.core import approval_words
 from ndf.progress import lane, model, store
 from ndf.progress.lane import launch, liveness
 from ndf.progress.plan import idle as idle_list
@@ -52,6 +50,10 @@ from ndf.progress.plan.files import (
     read_plan_file as read_plan_file,
 )
 from ndf.progress.plan import keep_decide
+from ndf.progress.plan.merge_sync import MergeSource, sync_merge_files
+from ndf.progress.plan.release_answer import ReleaseAnswer as ReleaseAnswer
+from ndf.progress.plan.release_answer import release_answer_errors as release_answer_errors
+from ndf.progress.plan.release_answer import released_where as released_where
 from ndf.progress.plan.run_decide import RELEASE_READY
 from ndf.progress.plan.status_view import (
     ANSWER_NEXT as ANSWER_NEXT,
@@ -337,6 +339,18 @@ def create_plan(
     sprint_plans: Optional[Mapping[str, Mapping[str, Any]]] = None,
     source: Optional[Mapping[str, Any]] = None,
 ) -> str:
+    """`make_plan` で作り、作成の検査をかける（一覧は同期しない。同期するコマンドは `make_plan` と `check_created` を続けて打つ）。"""
+    return check_created(conn, make_plan(conn, repo, doc, start, sprint_plans, source))
+
+
+def make_plan(
+    conn: sa.Connection,
+    repo: str,
+    doc: dict[str, Any],
+    start: bool,
+    sprint_plans: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    source: Optional[Mapping[str, Any]] = None,
+) -> str:
     """計画のステートマシンと各レーンのステートマシン（最初の順番表）を 1 つのトランザクションで作る。決まりに当たれば何も残さない。
 
     スプリント実行計画を指すレーンは、`sprint_plans`（名前 → 中身）の作業から最初の順番表を作る。書く前に I31〜I34 と
@@ -360,18 +374,31 @@ def create_plan(
     store.create_machine(conn, ("plan", repo, name), None, None, drafts)
     for d in doc["lanes"]:
         lane.create_lane(conn, (repo, name, d["name"]), pid, seeds[d["name"]])
+    return pid
+
+
+def check_created(conn: sa.Connection, pid: str, merge: Optional[MergeSource] = None) -> str:
+    """作ったばかりの計画に作成の検査を 1 回かけ、誤りがあれば `Refused`（作ったものを残さない）。計画の ID を返す。
+
+    `merge` があれば、検査の前に重なってもマージで解くファイルの一覧を同期する（#5298。検査が同期した後の一覧を読むため）。
+    """
+    if merge is not None:
+        sync_merge_files(conn, pid, merge, "organizer")
     _refuse_if(_new_errors(conn, pid, set()))
     return pid
 
 
-def start_plan(conn: sa.Connection, pid: str) -> str:
+def start_plan(conn: sa.Connection, pid: str, merge: Optional[MergeSource] = None) -> str:
     """計画を始める（オーガナイザー）。区切りで止めた計画は、同じ名前のまま止めた所から再開する。前の状態を返す。
 
     実行中の計画は断らず、何も書かない（再開の指示は呼び手が書く。#4575 の決定 1）。排他（`lock_plan`）を状態を
     読むより前に取り、`stop --now`（`cancel_pending`）と追記の順をそろえる。読んでから書くと、PostgreSQL で 2 つが
-    計画の同じ次の事象の番号を待ち合い、片方がデッドロックで落ちる。
+    計画の同じ次の事象の番号を待ち合い、片方がデッドロックで落ちる。`merge` があれば、ロックの直後に一覧を同期する
+    （計画の検査はかけず、断らない。#5298）。
     """
     lane.lock_plan(conn, pid)
+    if merge is not None:
+        sync_merge_files(conn, pid, merge, "organizer")
     view, _ = lane.read_plan(conn, pid)
     if view.state not in (lane.PENDING, lane.PAUSED, lane.RUNNING):
         raise model.Refused(f"計画 {view.name} は{model.label(view.state)}で、始められない", current_id=pid)
@@ -405,7 +432,7 @@ def source_mismatch(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> O
     )
 
 
-def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs) -> tuple[str, Optional[str]]:
+def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs, merge: Optional[MergeSource] = None) -> tuple[str, Optional[str]]:
     """渡したファイルから計画を始める。計画が無ければ作って始め、あれば要約を比べてから始めるか再開する（#4550）。
 
     計画の ID と前の状態（作ったときは None）を返す。
@@ -413,12 +440,12 @@ def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs) -> tuple[str,
     doc, sprint_plans = plan_doc_of(inputs)
     pid = plan_id(repo, doc["name"])
     if store.read_machine(conn, pid) is None:
-        return create_plan(conn, repo, doc, True, sprint_plans, source_of(inputs)), None
+        return check_created(conn, make_plan(conn, repo, doc, True, sprint_plans, source_of(inputs)), merge), None
     view, _ = lane.read_plan(conn, pid)
     reason = source_mismatch(view.source, inputs)
     if reason is not None:
         raise PlanInputError(reason)
-    return pid, start_plan(conn, pid)
+    return pid, start_plan(conn, pid, merge)
 
 
 def missing_plan(name: str) -> model.Refused:
@@ -436,13 +463,13 @@ def saved_plan(conn: sa.Connection, repo: str, name: str) -> tuple[str, lane.Pla
     return pid, view
 
 
-def resume_plan(conn: sa.Connection, repo: str, name: str) -> tuple[str, str]:
+def resume_plan(conn: sa.Connection, repo: str, name: str, merge: Optional[MergeSource] = None) -> tuple[str, str]:
     """ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画が無ければ作らずに断る（#4550）。
 
     計画の ID と前の状態を返す。
     """
     pid, _ = saved_plan(conn, repo, name)
-    return pid, start_plan(conn, pid)
+    return pid, start_plan(conn, pid, merge)
 
 
 def _close_request(request: Optional[str], reason: str) -> list[model.EventDraft]:
@@ -510,14 +537,16 @@ def _replace_afters(view: lane.PlanView, rows: lane.Lanes, src: tuple[str, str],
 
 
 @dataclass(frozen=True)
-class _Adding:
-    """`add_lane`・`assign_lane` の足し方。`actor` は `lane_added` の書き手、`idle` は一覧から割り当てた課題（#4050 の Task 12）。"""
+class Adding:
+    """`add_lane`・`assign_lane`・`add_lane_with` の足し方。`actor` は `lane_added` の書き手、`idle` は一覧から割り当てた課題（#4050 の
+    Task 12）、`merge` はロックの直後に同期する、重なってもマージで解くファイルの一覧（#5298。`ndf lanes lane add` が渡す）。"""
 
     request: Optional[str] = None
     sprint_plan: Optional[PlanFile] = None
     replace: Optional[tuple[str, str]] = None
     actor: str = "organizer"
     idle: Optional[int] = None
+    merge: Optional[MergeSource] = None
 
 
 def add_lane(
@@ -534,18 +563,20 @@ def add_lane(
     合わせて確かめる。`after` の作業の名前は行のキーへ置き換える。`replace`（元のレーン, 行）があれば、元の行の中止・`after` の
     付け替えと待ち・レーンの追加を同じトランザクションで書き、どれかが決まりに当たればすべてを戻す（#4550）。
     """
-    return _add_lane(conn, pid, decl, _Adding(request, sprint_plan, replace))
+    return add_lane_with(conn, pid, decl, Adding(request, sprint_plan, replace))
 
 
 def assign_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], issue: int) -> str:
     """一覧から割り当てた課題のレーンを足す（耐久ワークフロー）。`lane_added` に書き手と課題 `idle` を載せる（#4050 の Task 12）。"""
-    return _add_lane(conn, pid, decl, _Adding(actor=model.WORKFLOW_ACTOR, idle=int(issue)))
+    return add_lane_with(conn, pid, decl, Adding(actor=model.WORKFLOW_ACTOR, idle=int(issue)))
 
 
-def _add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], how: _Adding) -> str:
-    """`add_lane` の本体。"""
+def add_lane_with(conn: sa.Connection, pid: str, decl: dict[str, Any], how: Adding) -> str:
+    """`add_lane` の本体。`how.merge` があれば、ロックの直後に一覧を同期する（#5298。変更前の検査が同期した後の一覧を読むため）。"""
     request, sprint_plan, replace = how.request, how.sprint_plan, how.replace
     lane.lock_plan(conn, pid)
+    if how.merge is not None:
+        sync_merge_files(conn, pid, how.merge, "organizer")
     view, rows = lane.read_view(conn, pid)
     meta = store.read_machine(conn, pid)
     if decl["name"] in view.lanes:
@@ -578,6 +609,15 @@ def _add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], how: _Adding)
     return tid
 
 
+@dataclass(frozen=True)
+class Changing:
+    """`change_lanes` の変え方。`quote` は拒否の文に入力の値を載せるか（`--from` の変更のファイルでは偽。#5299）、`merge` はロックの直後に
+    同期する、重なってもマージで解くファイルの一覧（#5298。`ndf lanes set` が渡す）。"""
+
+    quote: bool = True
+    merge: Optional[MergeSource] = None
+
+
 def change_lane(conn: sa.Connection, pid: str, name: str, changes: dict[str, Any], reason: str, request: Optional[str] = None) -> None:
     """レーンの触る場所・after を変える。1 件の `change_lanes` で、引数・結果・断り方は複数のときと同じ手順で決まる。"""
     change_lanes(conn, pid, [(name, changes)], reason, request)
@@ -589,19 +629,23 @@ def change_lanes(
     changes: Sequence[tuple[str, dict[str, Any]]],
     reason: str,
     request: Optional[str] = None,
-    quote: bool = True,
+    how: Changing = Changing(),
 ) -> None:
     """複数のレーンの触る場所・after を 1 回で変える（#5299）。`changes` はレーンの名前と変える値（`after` は入力した値）の組。
 
     すべての変更を当てた後の計画に検査を 1 回だけかけ、変更前に無い誤りがあれば断る（トランザクションごと戻すので、
     どのレーンも記録されない）。入れ替えの途中の状態は I13・I21 に当たるので、1 本ずつ変えると入れ替えられない。
     after の作業の名前は行のキーへ置き換えて書く（#4550）。2 件以上のとき、全件の `lane_changed` に同じ `batch` を入れる。
-    `quote=False`（`--from` の変更のファイル）では、計画に無いレーンと after の先を、入力の値でなく変更の位置
+    `how.quote` が偽（`--from` の変更のファイル）なら、計画に無いレーンと after の先を、入力の値でなく変更の位置
     （`changes[<i>].after[<j>]`）と誤りの種類で断る。取り違えて貼った認証情報を拒否の文に載せないためで、計画の検査へは
     計画にある名前だけが届く。リリース承認のリクエストは、レーンの変更では閉じない（承認の経路で回答する）。
+    `how.merge` があれば、ロックの直後に重なってもマージで解くファイルの一覧を同期する（#5298。変更前の検査が同期した後の一覧を読むため）。
     """
-    # ロックを取り、読み直す
+    quote = how.quote
+    # ロックを取り、一覧を同期し、読み直す
     lane.lock_plan(conn, pid)
+    if how.merge is not None:
+        sync_merge_files(conn, pid, how.merge, "organizer")
     view, rows = lane.read_view(conn, pid)
     # レーン・重複・変える値・リクエストを確かめ、after を置き換える
     _check_lanes(view, changes, quote)
@@ -902,43 +946,6 @@ def answer_request(conn: sa.Connection, pid: str, key: str, answer: RequestAnswe
     if sprint_id is not None:
         lane.record_answer(conn, sprint_id, {"answer": answer.result, "request": key, "reason": answer.reason})
     return True, sprint_id is not None
-
-
-@dataclass(frozen=True)
-class ReleaseAnswer:
-    """まとめたリリースの回答。`result` は released か rejected、`version` と `release` は出したバージョンとリリース記録の PR。
-
-    `store` と `delivery` は、オーガナイザーがリリースしたリポジトリの設定から記録の時点に決めた、バージョンの保存先の種類
-    （`none`・`versioned`・`unknown`）と本番の届け先の 1 行（#4513）。レーンは回答を受け取る時点の設定で決め直さない。
-    """
-
-    result: str
-    reason: str
-    version: Optional[str] = None
-    release: Optional[str] = None
-    store: Optional[str] = None
-    delivery: Optional[dict[str, Any]] = None
-
-
-def released_where(strategy: Optional[branch_strategy.Strategy]) -> tuple[str, Optional[dict[str, Any]]]:
-    """リリースしたリポジトリの設定 `strategy`（読めなければ None）から決まる、バージョンの保存先の種類と本番の届け先の 1 行（#4513）。
-
-    届け先は種類が `none` で、本番に届く行が 1 つに決まるときだけ返す（`none` 以外は worker が `delivery` を返す）。
-    """
-    kind = store_kind_of(None if strategy is None else strategy.has_version_number)
-    row = production_delivery.production_delivery(strategy.section) if strategy is not None and not strategy.has_version_number else None
-    return kind, row
-
-
-def release_answer_errors(result: str, version: Optional[str]) -> list[str]:
-    """まとめたリリースの回答の `version` が、文脈の `product_version`（1 行のリリースの識別子）に合わない誤り（#4513）。
-
-    `released` の回答だけを確かめる（`rejected` は `version` を持たなくてよい）。オーガナイザーの記録（`record_release`）と
-    外のオーガナイザーの回答のファイル（`external.read_answer`）の 2 つの受け口で同じ規則を使う。
-    """
-    if result != RELEASED:
-        return []
-    return contracts.schema_errors({PRODUCT_VERSION: version}, internal.CONTEXT)
 
 
 def record_release(conn: sa.Connection, pid: str, keys: list[str], answer: ReleaseAnswer) -> None:

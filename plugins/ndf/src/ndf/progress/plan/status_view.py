@@ -170,6 +170,8 @@ def _plan_metrics(
         "stalled": len(stalls),
         "releases": release_counts(view),
         **({lane.UNVERIFIED: list(view.unverified)} if view.unverified else {}),
+        # 重なってもマージで解くファイルの一覧の設定が使えない理由（空の一覧として扱っている。#5298）
+        **({"merge_files_invalid": view.merge_files_invalid} if view.merge_files_invalid is not None else {}),
     }
     if machine_sum is not None:
         body["machine"] = machine_sum
