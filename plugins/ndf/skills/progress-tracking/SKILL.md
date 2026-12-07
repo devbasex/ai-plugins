@@ -199,7 +199,7 @@ ndf progress show <ステートマシンの ID>
 
 1. 質問の本文に、止まった工程・PR の URL（`pr`）・説明（`explanation`）・続けるのに要る値（`required`）・PR に残る未解決の指摘の重要度別の件数（`findings`）・未完了の検査（`checks`）を、選択肢より先に書く。選択肢は `choices` の各項目の文で、推奨の選択肢を 1 番目に置く。「上限を上げて再開する」を選ぶ場合に再開の値も同じ回答で決まるように、質問の本文で、その選択肢を選ぶならどの値にするかも回答するよう求める。値の候補は、推奨の値（`metrics.recovery.recommended` の整数）と、最小の値（`metrics.recovery.required` の整数）と、最小の値以上のほかの整数である。値は結果から読み、この手順書に数を写さない
 2. `AskUserQuestion` の `metadata.source` に結果の `ask_source` を付ける
-3. 質問の文を読み手役に確かめさせ、`ndf records reading add` で記録する（質問の直前に hook の guard `reading-check` が確かめる。`development-workflow` の `references/asking.md` の「質問の前に調べること」）
+3. 質問の文を読み手役に確かめさせ、`ndf records reading add` で記録する（hook は記録を調べず、質問を止めない。`development-workflow` の `references/asking.md` の「質問の前に調べること」）
 4. 並列開発のレーンでは、hook の guard `ask-forward` が質問をオーガナイザーへの質問のリクエストへ写す。回答はオーガナイザーが返すので、`development-workflow` の `references/parallel.md` の質問のリクエストの規約で受け取る
 5. 回答を受けたら、選んだ選択肢のコマンド（`choices` の項目）に回答の値を入れて打つ。`--answer` は回答の文、`--by` は回答者、`--via` は会話で受けたなら `chat`、レーンの質問のリクエストで受けたなら `lane` にする。`lane` のときは、質問のリクエストの ID を `--answer-id` に、回答の記録の回答者を `--by` に渡す。`extend` は、利用者が「上限を上げて再開する」と明示的に回答したときだけ打つ。`--value` には整数だけを指定する。`recover` は整数でない値を受け付けず、回答を記録しない。回答の値ごとの指定は次のとおりにする。推奨の値を選んだなら、`metrics.recovery.recommended` に入っている整数を指定する（`--value` を省いても推奨の値が入る）。最小の値を選んだなら、`metrics.recovery.required` に入っている整数を指定する。整数を回答したなら、その整数を指定する。回答から値を決められなければ、設定を書き換える前に利用者に確かめる
 6. 打った後は、結果の `next` に従う。`recover` は、回答と設定の確認・回答の記録・設定の書き換え・打ち直しを、この順に 1 つのコマンドで行う。断られたときと中断したときは、次のとおりにする。回答の修正が要る 1 つ目の場合と、表で新しい停止や選択肢について質問する場合のほかは、復旧の選択を利用者に質問し直さない。2 つ目の場合の `.ndf` の置き換えの承認は、復旧の選択とは別の質問として求める
