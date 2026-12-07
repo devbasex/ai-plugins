@@ -379,35 +379,34 @@ def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> di
     try:
         with worker_paths.open_resolved(Path(root)) as top, worker_paths.open_existing_subdir(top, folder) as wd:
             worker_paths.check_unshared(wd)
-            for n, rels in wanted.items():
-                out[n] = _designs_in(wd, n, rels)
+            texts = _designs_read(wd, sorted({rel for rels in wanted.values() for rel in rels}))
     except (worker_paths.EntryError, OSError):
         return {n: [] for n in wanted}
+    for n, rels in wanted.items():
+        out[n] = [(rel, paths) for rel in rels if (text := texts.get(rel)) is not None and (paths := design_rows(text, n))]
     return out
 
 
-def _designs_in(wd: worker_paths.WorkDir, number: int, rels: list[str]) -> list[tuple[str, list[str]]]:
-    """`issues/` の記述子から Issue のディレクトリをたどって課題の設計文書を読み、触るファイルを持つ文書ごとの (パス, 触るファイル)。"""
-    out: list[tuple[str, list[str]]] = []
+def _designs_read(wd: worker_paths.WorkDir, rels: list[str]) -> dict[str, Optional[str]]:
+    """`issues/` の記述子から、設計文書の本文をパスごとに読む。
+
+    Issue のディレクトリは 1 つにつき 1 回だけ開いて確かめ、その中の文書をすべて同じ記述子から読む。同じ設計書を N 件の課題で
+    共有しても、開き直しと祖先の検査を課題の数だけ繰り返さない（PR 5371 の r1-5）。ディレクトリが無い・リンクなら、その中の
+    文書は None。ほかの利用者が差し替えられるディレクトリは、読まずに `EntryError` を上げる（`design_files` が材料にしない）。"""
+    by_dir: dict[str, list[str]] = {}
     for rel in rels:
-        text = _read_design_in(wd, posixpath.dirname(rel).rpartition("/")[2], posixpath.basename(rel))
-        paths = design_rows(text, number) if text is not None else []
-        if paths:
-            out.append((rel, paths))
-    return out
-
-
-def _read_design_in(wd: worker_paths.WorkDir, issue_dir: str, name: str) -> Optional[str]:
-    """`issues/` の記述子から Issue のディレクトリを開いて設計文書を読む。ディレクトリが無い・リンクなら None。
-    ほかの利用者が差し替えられるディレクトリは、読まずに `EntryError` を上げる（`design_files` が材料にしない）。"""
-    try:
-        with worker_paths.open_existing_subdir(wd, issue_dir) as sub:
-            worker_paths.check_unshared(sub)
-            return _read_design(sub, name)
-    except (FileNotFoundError, worker_paths.EntryUnsafe) as exc:
-        if isinstance(exc, worker_paths.EntryUnsafe) and exc.kind not in ("symlink", "other"):
-            raise
-        return None
+        by_dir.setdefault(posixpath.dirname(rel).rpartition("/")[2], []).append(rel)
+    texts: dict[str, Optional[str]] = {}
+    for issue_dir, names in by_dir.items():
+        try:
+            with worker_paths.open_existing_subdir(wd, issue_dir) as sub:
+                worker_paths.check_unshared(sub)
+                texts.update((rel, _read_design(sub, posixpath.basename(rel))) for rel in names)
+        except (FileNotFoundError, worker_paths.EntryUnsafe) as exc:
+            if isinstance(exc, worker_paths.EntryUnsafe) and exc.kind not in ("symlink", "other"):
+                raise
+            texts.update((rel, None) for rel in names)
+    return texts
 
 
 def _read_design(wd: worker_paths.WorkDir, name: str) -> Optional[str]:

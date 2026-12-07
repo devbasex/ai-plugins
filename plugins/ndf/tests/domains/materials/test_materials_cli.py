@@ -201,6 +201,18 @@ def test_design_files_check_the_folder_once_for_many_issues(tmp_path, monkeypatc
     assert [wd.path.name for wd in calls] == ["issues", "7", "8"]
 
 
+def test_a_design_shared_by_many_issues_is_opened_and_checked_once(tmp_path, monkeypatch):
+    """まとめた設計 `issues/7-8/design.md` を 2 件の課題で共有しても、Issue のディレクトリを開いて確かめるのは 1 回である（PR 5371 の r1-5）。"""
+    (tmp_path / "issues" / "7-8").mkdir(parents=True)
+    (tmp_path / "issues" / "7-8/design.md").write_text(DESIGN, encoding="utf-8")
+    calls: list[object] = []
+    real = collect.worker_paths.check_unshared
+    monkeypatch.setattr(collect.worker_paths, "check_unshared", lambda wd: (calls.append(wd), real(wd))[1])
+    got = collect.design_files(tmp_path, [7, 8], ["issues/7-8/design.md"])
+    assert [rel for rel, _ in got[7]] == [rel for rel, _ in got[8]] == ["issues/7-8/design.md"]
+    assert [wd.path.name for wd in calls] == ["issues", "7-8"]
+
+
 def test_design_files_are_read_with_search_permission_only(tmp_path):
     """一覧を読めず検索だけできる `issues/` の下の設計文書も読む。"""
     (tmp_path / "issues").mkdir()
