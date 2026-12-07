@@ -133,7 +133,7 @@ relay は作業ディレクトリが消えていると、子を起動せずに�
 
 - [ ] 5. ロックされた login.keychain の下で `account add --code -` が、Keychain に項目が無く、claude が資格情報を予備のファイルへ置いたために失敗したとき、`account add` が出す失敗の文が Keychain のロックと、ロックを確かめた Keychain のパスを付けた `security unlock-keychain <パス>` での解除を案内し、claude の更新を案内しない（パスの無い `security unlock-keychain` だけの案内は満たさない。設計書の決定 4）
 - [ ] 6. ~~次の (1)(2) のどちらでも、`account add` が出す失敗の文が今と同じである。(1) Keychain がロックされておらず、claude が項目を書かなかった。(2) ロックの有無によらず、予備のファイルが無い~~ → 次の (1)(2) のどちらでも、`account add` が出す失敗の文が今と同じである。(1) Keychain がロックされておらず、claude が項目を書かなかった。(2) Keychain に項目が無く、予備のファイルも無い。Keychain の項目を読もうとしたとき、`security` 自体がロックを返した場合はこの条件に含めない。その場合も今と同じくロックを案内し、解除の手段（`security unlock-keychain`）を添える（設計書の決定 4）（2026-12-07、設計のレビューの指摘で変更。旧文の (2) は `security` 自体がロックを返す場合も含み、その場合の文を変える決定 4 と両立しなかったため）
-- [ ] 7. Keychain に項目が無く予備のファイルがあるとき、ロックの状態を確かめられなければ、`account add` が出す失敗の文が今と同じである。確かめられない場合は次のすべてを指す: 既定の Keychain のパスを引く `security default-keychain` が失敗した、パスを引くのに確かめの待ちの秒（`prompt_seconds()`）を使い切った、`security show-keychain-info` を起動できない・時間切れになった・36 でも 0 でもない終了コードを返した
+- [ ] 7. Keychain に項目が無く予備のファイルがあるとき、ロックの状態を確かめられなければ、`account add` が出す失敗の文が今と同じである。確かめられない場合は次のすべてを指す: 既定の Keychain のパスを引く `security default-keychain` が失敗した、パスを引くのに確かめの待ちの秒（~~`prompt_seconds()`~~ → 利用者の操作を待たない経路の上限 `relay.keychain`。10 秒）を使い切った、`security show-keychain-info` を起動できない・時間切れになった・36 でも 0 でもない終了コードを返した（2026-12-07、実装のレビューの指摘で変更。旧文の `prompt_seconds()` は、利用者が Keychain の許可の画面に応答するための 120 秒の待ちである。登録を続けられないと分かった後の確かめにまで使うと、失敗の案内が出るまで最大 120 秒待たせるため）
 
 #5330（消えた作業ディレクトリ）:
 

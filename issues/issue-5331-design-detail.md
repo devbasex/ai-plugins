@@ -28,7 +28,7 @@ plugins/ndf/
 
 依存の向き: `wrapper_stop`・`launch_target` → `child_reap`（`child_reap` は relay のほかのモジュールを読まない）。`account_login` → `account_files` → `adapters/keychain`。`bin/ndf` → `bin/start.py`。ランチャーはプラグインのどれにも依存しない。どれも一方向で、輪は無い。
 
-分け方の理由: 決定 2（子を止める手順を 1 か所に寄せる）。`child_reap` を `wrapper_stop` の中に置かないのは、`launch_target` が `wrapper_stop` を import すると `wrapper_stop` → `wrapper_launch` → `launch_target` の輪になるためである。ロックの判定を `account_files` に置くのは、Keychain の項目を読む手（`item_read`）と期限（`prompt_seconds`）が既にそこにあり、`keychain_failure`（純粋な文の組み立て）に外部コマンドを持ち込まないためである。
+分け方の理由: 決定 2（子を止める手順を 1 か所に寄せる）。`child_reap` を `wrapper_stop` の中に置かないのは、`launch_target` が `wrapper_stop` を import すると `wrapper_stop` → `wrapper_launch` → `launch_target` の輪になるためである。ロックの判定を `account_files` に置くのは、Keychain の項目を読む手（`item_read`）と `security` の待ちの上限（`QUIET_LIMIT`・`PROMPT_LIMIT`）が既にそこにあり、`keychain_failure`（純粋な文の組み立て）に外部コマンドを持ち込まないためである。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -137,7 +137,7 @@ plugins/ndf/
 
 - `keychain_locked`
   - 事前条件: macOS（`_read_pending_item` は macOS の経路だけで呼ばれる）
-  - 待ちの秒: 2 つの `security` の待ちを合わせて `prompt_seconds()` 秒までにする。呼んだ時刻に `prompt_seconds()` を足した時刻を期限とし、パスを引く `default_keychain_path` には `prompt_seconds()` を、`keychain_info` には期限までの残りの秒を渡す。残りが 0 以下なら `keychain_info` を打たずに None を返す
+  - 待ちの秒: 2 つの `security` の待ちを合わせて、設定 `relay.keychain`（`QUIET_LIMIT`。10 秒）の秒までにする。呼んだ時刻にその秒を足した時刻を期限とし、パスを引く `default_keychain_path` にはその秒を、`keychain_info` には期限までの残りの秒を渡す。残りが 0 以下なら `keychain_info` を打たずに None を返す。登録を続けられないと分かった後の診断で、利用者の操作を待たないので、許可の画面へ応答する時間を残す `relay.keychain-prompt`（`prompt_seconds()`。120 秒）は使わない。使うと、案内が出るまで最大 120 秒待たせる。`relay.keychain` の契約の `read_by` には `account_files` が既にある
   - `default_keychain_path` の 2 つ目の値（失敗の後に引き直すまでの秒）: `account_dir.look_up_keychain_path` と同じ設定 `relay.keychain-recheck` を `limits.seconds` で読む。`account_dir` は `account_files` を import しているので、`account_files` からは `account_dir.RECHECK_LIMIT` を読まず、設定の名前を文字列で書く。そのため `account_files` がこの設定の新しい読み手になり、設定の契約（`plugins/ndf/contracts/limits/relay.keychain-recheck.json`）の `read_by` に `ndf.domains.relay.account_files` を足す。足さないと `ndf check` の `limit-readers` が未宣言の読み手として止める
   - テストで差し替える入口: `_read_pending_item` のテストは `account_files.keychain_locked` を差し替える。`keychain_locked` のテストは `keychain.default_keychain_path` と `keychain.keychain_info` を差し替える
   - 事後条件: パスを返すのは、`show-keychain-info` が終了コード 36 を返したときだけ

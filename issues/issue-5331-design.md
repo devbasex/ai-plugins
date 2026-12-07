@@ -104,12 +104,12 @@ flowchart TD
 ### 決定 3: ロックを原因どおりに案内するため、項目が無く予備のファイルがあるときだけ既定の Keychain のロックを確かめる
 
 - 質問: claude が Keychain に書けなかった原因がロックかどうかを、ndf はいつ・何で確かめるか
-- 選んだ案: `_read_pending_item` で、結果が「項目が無い」かつ予備のファイル（`.credentials.json`）があるときだけ、`account_files.keychain_locked()`（引数なし。`security` の 2 つのコマンドはどちらも環境変数を使わない）を呼ぶ。中で `keychain.default_keychain_path` で既定の Keychain のパスを引き、`security show-keychain-info <パス>` を打つ。2 つの `security` の待ちは合わせて `prompt_seconds()` 秒までとし、パスを引いた後の残りの秒を `show-keychain-info` の期限にする。引き直しの間隔は `account_dir.look_up_keychain_path` と同じ設定 `relay.keychain-recheck` を使う。`account_files` は `account_dir` を import できないので、設定の名前を文字列で書き、設定の契約（`contracts/limits/relay.keychain-recheck.json`）の読み手に `account_files` を足す。`show-keychain-info` を打つ関数 `keychain_info` は、`security` を呼ぶほかの関数と同じ `adapters/keychain.py` に足す。終了コード 36（`locked`）ならロックとし、`keychain_failure` に `Result("locked")` とロックを確かめた Keychain のパスを渡す（決定 4）。ほかの結果（0・パスを引けない・起動できない・時間切れ・ほかの終了コード）は、今の「claude が Keychain に書けなかった」の文のまま出す
+- 選んだ案: `_read_pending_item` で、結果が「項目が無い」かつ予備のファイル（`.credentials.json`）があるときだけ、`account_files.keychain_locked()`（引数なし。`security` の 2 つのコマンドはどちらも環境変数を使わない）を呼ぶ。中で `keychain.default_keychain_path` で既定の Keychain のパスを引き、`security show-keychain-info <パス>` を打つ。2 つの `security` の待ちは合わせて、利用者の操作を待たない経路の上限 `relay.keychain`（10 秒）までとし、パスを引いた後の残りの秒を `show-keychain-info` の期限にする。登録を続けられないと分かった後の診断なので、Keychain の許可の画面へ応答する時間を残す `relay.keychain-prompt`（`prompt_seconds()`。120 秒）は使わない。引き直しの間隔は `account_dir.look_up_keychain_path` と同じ設定 `relay.keychain-recheck` を使う。`account_files` は `account_dir` を import できないので、設定の名前を文字列で書き、設定の契約（`contracts/limits/relay.keychain-recheck.json`）の読み手に `account_files` を足す。`show-keychain-info` を打つ関数 `keychain_info` は、`security` を呼ぶほかの関数と同じ `adapters/keychain.py` に足す。終了コード 36（`locked`）ならロックとし、`keychain_failure` に `Result("locked")` とロックを確かめた Keychain のパスを渡す（決定 4）。ほかの結果（0・パスを引けない・起動できない・時間切れ・ほかの終了コード）は、今の「claude が Keychain に書けなかった」の文のまま出す
 - 理由: claude が Keychain に書けずに予備のファイルへ逃がすのは、ロックが代表の原因である（#5326。解除の後は 5 件とも 1 回で登録できた）。確かめを失敗の経路だけに置けば、成功の経路に `security` の起動を足さない。終了コード 36 を `locked` と読む表は `adapters/keychain.py` の `_KINDS` に既にあり、新しい読み方を足さない
 - 採らなかった案: `show-keychain-info` をパスなしで打ち、パスを引く起動を省く（この Mac で 2026-12-07 にパスなしで打つと、`Keychain "<NULL>"` と出て終了コード 0 だった。既定の Keychain のロックを見たとは読めない）
 - 採らなかった案: ログインの前に毎回ロックを確かめて止める（成功する登録にも `security` の起動が 1 回増える。GUI のセッションでは、ロックされていても claude が解除の画面を出して書ける場合がある）
 - 採らなかった案: SSH のセッションか（`SSH_CONNECTION` など）で推す（SSH でも解除済みなら書けるし、GUI でもロックされうる。原因はセッションの種類でなくロックである）
-- 代償: 項目が無く予備のファイルがある失敗の経路で、`security` の起動が増える。増える回数は、そのプロセスで既定の Keychain のパスを引けていなければ 2 回（パスを引く `default-keychain` と `show-keychain-info`）、引けていれば 1 回である。`account add` は 1 回の登録で終わるプロセスなので、ふつうは 2 回になる。2 回の待ちは合わせて `prompt_seconds()` 秒までで、案内が遅れるのはその秒までである。既定の Keychain が login.keychain でない利用者では、既定の方のロックを見る
+- 代償: 項目が無く予備のファイルがある失敗の経路で、`security` の起動が増える。増える回数は、そのプロセスで既定の Keychain のパスを引けていなければ 2 回（パスを引く `default-keychain` と `show-keychain-info`）、引けていれば 1 回である。`account add` は 1 回の登録で終わるプロセスなので、ふつうは 2 回になる。2 回の待ちは合わせて `relay.keychain` の 10 秒までで、案内が遅れるのはその秒までである。既定の Keychain が login.keychain でない利用者では、既定の方のロックを見る
 - 作り方: 標準に倣う
 - 比べた候補: STD1
 - 根拠: Value 1「AI が決められないことは、理由と根拠を添えて人へ戻ってくる」・Value 7「原因が特定でき、既存の契約を壊さず、既存の方針の範囲に収まり、revert 1 つで戻せる不具合は、見つけたその場で直される」（MVV バージョン 11）
@@ -179,7 +179,7 @@ flowchart TD
 | 4 | 偽の子が `terminate` で終わる・最後まで終わらない（読んでも `isalive()` が真のまま）ときの結果が今と同じ（真・偽）。終わらない子は、`clock` を差し替えた `_stop_child` か `reap_child` を直接呼び、期限を進めて確かめる（本物の秒を待たない。`_reaped` では確かめない）。既存の relay のテストが通る | 終わらない子で真を返す。読み捨てた出力を端末へ写す |
 | 5 | 項目が無く、予備のファイルがあり、`security show-keychain-info` が 36 のとき、文が `security unlock-keychain <ロックを確かめた Keychain のパス>` を含み「claude を更新して」を含まない | ロックを確かめない。ロックでも更新を案内する。確かめた Keychain と違う Keychain（引数なし）の解除を案内する |
 | 6 | 同じ条件で `show-keychain-info` が 0 のとき、文が今と同じ。項目が無く予備のファイルも無いとき、文が今と同じで、ロックを確かめない（`security` を打たない）。項目の読み取りが直接ロックを返したときは、文が `security unlock-keychain <Keychain のファイル>` と `security list-keychains` を含み、既定の Keychain を解除の対象と断定しない（決定 4） | 0 でもロックの文を出す。予備のファイルが無いのに `security` を打つ。直接ロックを返した経路で引数なしの解除を案内する |
-| 7 | `show-keychain-info` を起動できない・時間切れ・36 でも 0 でもない・既定の Keychain のパスを引けない・パスを引くのに `prompt_seconds()` 秒を使い切ったとき、文が今と同じ。`show-keychain-info` に渡す期限が、パスを引いた後の残りの秒である | 確かめられないときにロックの文を出す。2 つの `security` にそれぞれ `prompt_seconds()` 秒を渡す |
+| 7 | `show-keychain-info` を起動できない・時間切れ・36 でも 0 でもない・既定の Keychain のパスを引けない・パスを引くのに `relay.keychain` の秒を使い切ったとき、文が今と同じ。`show-keychain-info` に渡す期限が、パスを引いた後の残りの秒である | 確かめられないときにロックの文を出す。2 つの `security` にそれぞれ `relay.keychain` の秒を渡す。待ちに `prompt_seconds()` を使う |
 | 8 | `start.emit_cwd_missing` を同じプロセスで呼ぶと、終了コード 3・`cause.kind` が `precondition`・`summary` に `PWD` の値を含み、「ネットワーク」を含まない。`PWD` が無いか相対なら「（不明）」（3 通りを 1 つのテストのパラメータで確かめる）。`bin/ndf` の `pwd -P` の分岐は、Mac の手元で消えた作業ディレクトリから `bin/ndf relay run` を打ち、直す前は `deps_missing`・69、直した後は `precondition`・3 になることを PR に残す | 表示を `PWD` から決めない。`deps_missing` の形で出す |
 | 9 | 消えた作業ディレクトリでランチャーの `main` を呼ぶと、例外を出さずに 3 を返し、標準エラーの 1 行に `PWD` の値を含む | `Path.cwd()` の例外が外へ出る。導入を探す |
 | 10 | 作業ディレクトリが在るとき、`bin/ndf` は今と同じに依存を用意し、`uv sync` の失敗は今と同じ「ネットワークを確かめる」の `deps_missing` で止まる。ランチャーは今と同じに導入を探す | 在る作業ディレクトリで止まる。`uv sync` の失敗の文が変わる |
@@ -207,7 +207,7 @@ flowchart TD
 
 | 項目 | 内容 |
 | --- | --- |
-| GUI のセッションでの `show-keychain-info` | ロックされた Keychain に GUI のセッションで `show-keychain-info` を打ったとき、解除の画面を出すかは確かめていない。確かめは失敗の経路だけで、期限（`prompt_seconds()`）の内に返らなければ今の文のまま出す。リリース後テストで、GUI の端末の利用者がいれば確かめる |
+| GUI のセッションでの `show-keychain-info` | ロックされた Keychain に GUI のセッションで `show-keychain-info` を打ったとき、解除の画面を出すかは確かめていない。確かめは失敗の経路だけで、期限（`relay.keychain` の 10 秒）の内に返らなければ今の文のまま出す。リリース後テストで、GUI の端末の利用者がいれば確かめる |
 | 本物の claude での切り替え | 偽の子と出力を続ける子での確かめが、ネイティブの claude の終わり方と同じかは、Mac の実機のリリース後テスト（受け入れ条件 3）で分かる |
 
 ## 外部の調査

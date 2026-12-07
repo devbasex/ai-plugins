@@ -248,10 +248,13 @@ def _lock_fakes(monkeypatch, path, info_kind="locked", path_takes=0.0):
 
 
 def test_5331_7_keychain_locked_returns_the_path_and_shares_the_wait(monkeypatch):
-    """条件 5・7: ロックならそのパス。パスを引くのに `prompt_seconds()` を、`show-keychain-info` には残りの秒を渡す。"""
+    """条件 5・7: ロックならそのパス。パスを引くのに `relay.keychain` の秒を、`show-keychain-info` には残りの秒を渡す。
+
+    診断は利用者の操作を待たないので、許可の画面へ応答する待ち（`prompt_seconds()`）より短い。"""
     calls = _lock_fakes(monkeypatch, LOCKED_FILE, path_takes=3.0)
     assert account_files.keychain_locked() == LOCKED_FILE
-    total = account_files.prompt_seconds()
+    total = limits.seconds(account_files.QUIET_LIMIT)
+    assert total < account_files.prompt_seconds()
     assert calls["path"] == [(total, limits.seconds("relay.keychain-recheck"))]
     assert calls["info"] == [(LOCKED_FILE, pytest.approx(total - 3.0))]
 
@@ -273,7 +276,7 @@ def test_5331_7_keychain_locked_is_none_when_the_default_path_is_unknown(monkeyp
 
 @pytest.mark.parametrize("extra", [0.0, 1.0])
 def test_5331_7_keychain_locked_is_none_when_the_lookup_used_up_the_wait(monkeypatch, extra):
-    """条件 7: パスを引くのに `prompt_seconds()` 秒を使い切ったら `show-keychain-info` を打たずに None。"""
-    calls = _lock_fakes(monkeypatch, LOCKED_FILE, path_takes=account_files.prompt_seconds() + extra)
+    """条件 7: パスを引くのに `relay.keychain` の秒を使い切ったら `show-keychain-info` を打たずに None。"""
+    calls = _lock_fakes(monkeypatch, LOCKED_FILE, path_takes=limits.seconds(account_files.QUIET_LIMIT) + extra)
     assert account_files.keychain_locked() is None
     assert calls["info"] == []
