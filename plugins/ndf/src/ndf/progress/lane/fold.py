@@ -248,7 +248,7 @@ def input_seq(events: Iterable[model.Event]) -> int:
 
 
 def _fold_progress_event(view: PlanView, ev: model.Event) -> PlanView:
-    """触る場所の解放・レーンが決めた記録・組み立ての開始・一覧の記録・足した `after` を外さなかった記録の事象。
+    """レーンが決めた記録・組み立ての開始・一覧の記録・足した `after` を外さなかった記録の事象。
     ほかの事象はリクエストの事象として畳む。"""
     d = ev.draft
     body, key = d.payload, d.row_key
@@ -257,10 +257,6 @@ def _fold_progress_event(view: PlanView, ev: model.Event) -> PlanView:
         return apply_merge_files(view, body, ev.seq)
     if d.kind in (ORDER_KEPT, ORDER_CHECKED):
         return _fold_order_record(view, d)
-    if d.kind == "touches_released":
-        return replace(view, released=view.released | {(key, body["row"])})
-    if d.kind == "touches_restored":
-        return replace(view, released=view.released - {(key, body["row"])})
     if d.kind == "lane_decided":
         return replace(view, decided=(*view.decided, {"lane": key, **body}))
     if d.kind == "release_assembly_started":
