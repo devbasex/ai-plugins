@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "issues": [
+    5241
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "100 回の繰り返しを打てるようにし、今の落ち方を再現する",
+      "files": [
+        "pyproject.toml",
+        "uv.lock"
+      ],
+      "lines": 2,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "取得の部品に走らせ方の口と溜まった仕事を流すメソッドを足す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py",
+        "plugins/ndf/tests/domains/relay/test_wrapper_fetch.py"
+      ],
+      "lines": 110,
+      "criteria": [
+        "5241:5",
+        "5241:6"
+      ],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "ラッパーのテストの補助に偽の壁時計と取得を流す偽の子を足す",
+      "files": [
+        "plugins/ndf/tests/support/relay_children.py::FakeWall",
+        "plugins/ndf/tests/support/relay_children.py::no_start",
+        "plugins/ndf/tests/support/relay_children.py::FetchingChild",
+        "plugins/ndf/tests/support/relay_children.py::run_wrapper",
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py"
+      ],
+      "lines": 90,
+      "criteria": [
+        "5241:3"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "上限の取り直しのテストを、流す時点をテストが決める形にする",
+      "files": [
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py"
+      ],
+      "lines": 130,
+      "criteria": [
+        "5241:1",
+        "5241:2",
+        "5241:3",
+        "5241:4",
+        "5241:5",
+        "5241:6"
+      ],
+      "after": [
+        "T1",
+        "T3"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "取り直しの順序をテストが決める",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "after": []
+    }
+  ]
+}

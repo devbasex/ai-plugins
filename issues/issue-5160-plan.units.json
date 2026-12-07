@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "issues": [
+    5160
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "変えた後も残る今の保存先の用意の振る舞いを縛る",
+      "files": [
+        "plugins/ndf/tests/core/test_durable_store.py"
+      ],
+      "lines": 60,
+      "criteria": [
+        "5160:6",
+        "5160:7",
+        "5160:8"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "来歴の記録を置き、移し替えが書く",
+      "files": [
+        "plugins/ndf/src/ndf/identity.py",
+        "plugins/ndf/src/ndf/core/legacy_store.py",
+        "plugins/ndf/tests/core/test_legacy_store.py"
+      ],
+      "lines": 220,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "保存先の表の位置の用意が来歴の記録を書く",
+      "files": [
+        "plugins/ndf/src/ndf/core/places.py",
+        "plugins/ndf/tests/core/test_durable_store.py"
+      ],
+      "lines": 150,
+      "criteria": [],
+      "after": [
+        "T1",
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "ロックのファイルを NDF のものと確かめてから開いて書く",
+      "files": [
+        "plugins/ndf/src/ndf/core/durable_locks.py",
+        "plugins/ndf/tests/core/test_durable_store.py"
+      ],
+      "lines": 180,
+      "criteria": [
+        "5160:4"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "保存先の用意の最初に、NDF の保存先と見分けられるかを確かめる",
+      "files": [
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/src/ndf/core/durable.py",
+        "plugins/ndf/tests/core/test_durable_store.py"
+      ],
+      "lines": 300,
+      "criteria": [
+        "5160:1",
+        "5160:2",
+        "5160:3",
+        "5160:4"
+      ],
+      "after": [
+        "T2",
+        "T3",
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "書く直前と退避の後にも確かめ、10 系の保存先を引き継ぐ",
+      "files": [
+        "plugins/ndf/src/ndf/core/durable.py",
+        "plugins/ndf/tests/core/test_durable_store.py"
+      ],
+      "lines": 240,
+      "criteria": [
+        "5160:2",
+        "5160:5",
+        "5160:7"
+      ],
+      "after": [
+        "T5"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "来歴の記録とロックのファイル",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "after": []
+    },
+    {
+      "name": "保存先の見分けと用意",
+      "tasks": [
+        "T5",
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "来歴の記録とロックのファイル",
+          "reason": "保存先の見分けが来歴の記録（identity.read_origin）と StoreNotNdf・ロックのファイルの確かめ（durable_locks）を使う。来歴の記録を書く移し替えと保存先の表の位置の用意が先に無いと、10 系の保存先が止まる。同じ test_durable_store.py も触る"
+        }
+      ]
+    }
+  ]
+}
