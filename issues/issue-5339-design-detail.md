@@ -617,18 +617,33 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | 回答の保存の `sent` の起動の子とラッパーが両方終わっている | `pending_input.sent_status` で分ける。受理済みなら `entered` を書いて返し、受理が不明なら上の手順で `unknown_at`・知らせ・`unknown`・`notified_at` を書いて返す。未送達なら `not_entered` を返し、保存は次の起動のために残す |
 | 上限に達した | これまでどおり `not_entered` |
 
-**利用者とオーガナイザーが解決する操作**: 知らせの 1 行は次の手順を案内する。どのコマンドも、`pending show` で見た `sent` の起動の ID を `--sent` で渡す。どのコマンドも、入力を持つ本体（`state` が `ready` の保存）にだけ解決操作を適用し、触れる会話のロックをすべて持ったまま確かめて書く。移しの途中（`moving`）や転送済み（`forwarded`）の保存に直接適用すると、切り替え先に残ったコピーが解決されず、破棄したはずの入力や受理済みの回答が次の起動で未解決のまま残るためである。
+**利用者とオーガナイザーが解決する操作**: 知らせの 1 行は次の手順を案内する。どのコマンドも、`pending show` で見た `sent` の起動の ID を `--sent` で渡す。解決操作は、移しを終えたときに入力を持つ保存（以下「本体」）だけに適用する。移しの途中（`moving`）や転送済み（`forwarded`）の保存に直接適用すると、切り替え先に残ったコピーが解決されず、破棄したはずの入力や受理済みの回答が次の起動で未解決のまま残るためである。
 
-手順は、何も書かずに対象を見つけて確かめる前半（1〜3）と、確かめた後にだけ書く後半（4〜6）に分ける。古い `--sent` や承認の無い打ち間違いで、保存や転送元の記録を変えないためである。どの手順でも、会話の ID は `valid_session_id` で確かめてからロックを取る。確かめが外れた ID と、解決したパスが保存先の直下の通常のファイルでない保存は、たどらず、変えず、消さずに理由を返す（`pending show` と同じ）。
+手順は、何も書かずに本体を見つけて `--sent` を照合する前半と、照合が通った後にだけ書く後半に分ける。古い `--sent` や承認の無い打ち間違いで、保存や転送元の記録を変えないためである。どの手順でも、会話の ID は `valid_session_id` で確かめてからロックを取る。確かめが外れた ID と、解決したパスが保存先の直下の通常のファイルでない保存は、たどらず、変えず、消さずに理由を返す（`pending show` と同じ）。ロックは、1 つの会話のロックを持ったまま別のロックを取り足さない。複数の会話のロックが必要になったら、持っているロックを放してから、必要なロックを会話の ID の文字の順にまとめて取る（`locked`）。
+
+前半で照合する本体は、指定した会話の保存と転送先の状態で、次の表のとおりに決まる。表は設計書の「移しの続きと転送先のたどり方」と同じ場合分けで、「照合が通った後」はその表の続きの列にあたる。
+
+| 指定した会話の保存 | 転送先の保存 | 照合する本体 | 照合が通った後 |
+| --- | --- | --- | --- |
+| 無い | — | 無い。`none`（保存が無い）を終了コード 0 で返す | — |
+| `ready` | — | 指定した保存 | 移しは要らない。前半のロックを持ったまま後半へ進む |
+| `moving`（入力を持つ切り替え元） | 無い | 指定した保存（切り替え先を作る前に中断した移しで、入力と `sent` はここに残っている） | 移しを手順 2 から続ける |
+| `moving`（入力を持つ切り替え元） | `moving` | 転送先 | 移しを手順 3 から続ける |
+| `moving`（`from` を持つ切り替え先） | — | 指定した保存 | `from` の最後の元から移しを続ける |
+| `forwarded` | `moving` か `ready` | 転送先 | `moving` なら転送先を `ready` にする |
+| `forwarded` | `forwarded` | 連鎖の `to` をたどった先 | 連鎖の元の `to` を本体へ書き換える |
+| `forwarded` | 無い | 無い。本体はすでに解決か期限切れで消えている。`none` を返す（中断した解決の打ち直しもここで終わる） | 残った元は、次に引いた起動が設計書の表のとおりに消す |
+
+前半と後半の手順は次のとおりである。
 
 1. `accept` と `drop --sent` に `--human-approved` が無ければ、何も読まずに `needs_approval` を返す
-2. 指定された会話の ID を確かめ、その会話のロックを取って保存を読む。保存が無ければ、終了コード 0 で `none`（保存が無い）を返す。中断した解決を打ち直した場合もここで終わる（下の削除の順を参照）。`state` が `moving` か `forwarded` なら、ロックを放し、`to` を読むだけでたどって入力を持つ本体を見つける（`open_for` と同じ表を使うが、この時点では書かない）。たどった先に本体が無いときも `none` を返す
-3. 本体のロックを取り、本体の `sent` が `--sent` の起動を指しているかを確かめる。指していなければ、何も書かずに `sent_changed` を返す。結果 JSON には本体の会話の ID（`session`）を載せ、利用者はその ID を `pending show` に渡して、今の入力と起動の ID を確かめる
-4. 2 で移しの途中か転送済みだったなら、ここで初めて「移しの続きと転送先のたどり方」の表で移しを終え（触れる会話のロックを ID の文字の順に取る）、本体の会話の ID で 2 からやり直す
-5. `retry` は、本体のロックだけを持って下の 4 つを確かめる。`accept` と `drop --sent` は本体と `from` の元を消すので、本体の `from` の各 ID を確かめて控え、いったんロックを放す。本体と控えた `from` の元のすべてのロックを、会話の ID の文字の順に取り直す（「並行と排他」の表の「受理の後の削除・`drop`」と同じ取り方）
-6. 取り直した後に、本体と `from` の元を読み直し、ロックを放す前に読んだ値と比べる。比べるのは、本体の `state`・`to`・`from`・`sent` と、`from` の元の `state`・`to` である。ロックを放した間に変わっていれば、移しか別の解決が走ったので、すべてのロックを放して 2 からやり直す（新しく読んだ `from` も 5 で確かめ直す）。変わっておらず、`from` の元が無いだけなら、その元はもう消えているので、消す対象から外して続ける。変わっておらず、`from` の元が「`to` が本体の `forwarded`」でもないなら、ロックを放しても直らない壊れた保存なので、何も変えずに `inconsistent` を返し、ログに残す
+2. 指定された会話のロックを取って保存を読む。転送先を読む必要があれば、ロックを放してから、指定した会話と転送先（連鎖ならたどった先まで）のロックをまとめて取り直して読む。上の表で本体を決め、本体の `sent` が `--sent` の起動を指しているかを確かめる。指していなければ、何も書かずに `sent_changed` を返す。結果には本体の会話の ID を載せ、利用者はその ID を `pending show` に渡して、今の入力と起動の ID を確かめる
+3. 表の「照合が通った後」が移しの続きなら、ロックを放し、移しで触れるすべての会話のロックをまとめて取る。取った後、最初に書く前に、2 で読んだ値と読み直した値を比べる。比べるのは、指定した保存と転送先の `state`・`to`・`from` と、本体の `sent` である。1 つでも変わっていれば、何も書かずにロックを放して 2 からやり直す。変わっていなければ移しを終え、本体の会話の ID で 2 からやり直す
+4. 本体が `ready` になったら、2 で取った本体のロックを持ち続けて進む。`retry` は、このロックのまま下の 4 つを確かめる。通れば本体の `sent` を消し、保存は残す。次の起動が通常の経路で送る
+5. `accept` と `drop --sent` は本体と `from` の元を消す。本体の `state`・`to`・`from`・`sent` を控え、`from` の各 ID を確かめて控える。本体のロックを放してから、本体と控えた `from` の元のすべてのロックをまとめて取る（「並行と排他」の表の「受理の後の削除・`drop`」と同じ取り方）
+6. 取った後に本体を読み直し、5 で控えた値と比べる。変わっていれば、ロックを放した間に移しか別の解決が走ったので、ロックを放して 2 からやり直す。新しく読んだ `from` も 5 で確かめ直す。変わっていなければ、`from` の各元を、ある場合だけ読む。無い元は、消えているので消す対象から外す。`forwarded` の元は、`to` が本体でなくても（移しの手順 3 の途中で終わった連鎖）消す対象に入れる。入力を持つ元（`ready` か `moving`）は、ロックを取り直しても直らない壊れた保存なので、何も変えずに `inconsistent` を返し、ログに残す
 
-すべてのロックを持ったまま次の 4 つを確かめ、1 つでも外れれば保存を変えずに理由を返す。通れば、このロックを放さずに次の順で書く。(1) 回答なら `answer-result.json` を書き直す（`accept` は `entered`、`drop` は `failed`）。(2) 本体を消す。(3) `from` の元を消す。この順にするのは、どこで中断しても、打ち直しと次の起動が同じ結果に着くためである（Value 3）。(1) の後に中断すれば、本体が残るので打ち直しで同じ結果を書き直して続ける。(2) の後に中断すれば、本体が無いので打ち直しは 2 の `none` で終わり、残った元は「移しの続き」の表の「`forwarded` で転送先が無い」の行で、次に引いた起動が消す。
+4 と 6 で確かめるのは次の 4 つで、1 つでも外れれば保存を変えずに理由を返す。`accept` と `drop --sent` は、通れば 5 で取ったロックを放さずに、回答の `answer-result.json` を書き直してから（`accept` は `entered`、`drop` は `failed`）、本体、`from` の元の順に消す。消す順と中断した後の扱いは、設計書の「移しの続きと転送先のたどり方」の後の「入力を消す順」に従う。
 
 - 保存の `sent` がまだその起動を指している（外れれば `sent_changed`）
 - `sent` に `unknown_at` がある（外れれば `not_unknown`。受理が不明と決まっていない保存は、ラッパーの通常の照合に任せる）
@@ -757,12 +772,12 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | `mark_typed` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, launch: str, transcript_offset: Optional[int], now: float) -> bool` | 端末へ送る直前に、ロックの中で `typed_at` と `transcript_offset` を書く。`sent` が `launch` を指していなければ偽で、送らない |
 | `sent_status` | `pending_input.py` | 新設 | `(state_dir: Path, p: Pending, transcript: Optional[Path]) -> str` | 上の「受理の記録が無いときの扱い」の表で、`undelivered`・`accepted`・`unknown` を返す。ラッパーと `ndf relay answer` が共有する |
 | `notify_unknown` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, launch: str, notify: Callable[[Pending], None], now: float) -> bool` | 会話のロックの中で、確かめ直し・`unknown_at`・知らせ・`answer-result.json` の `unknown`・`notified_at` を順に行う（上の「受理が不明のときの起動」の手順 1〜5）。確かめ直しが外れれば何も書かずに偽 |
-| `retry` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, sent: str, alive: Callable[[str], bool]) -> str` | ロックの中で解決の 4 つの確かめ（上の「利用者とオーガナイザーが解決する操作」）を通れば、`sent` を消して送っていない状態に戻す。外れれば `sent_changed`・`not_unknown`・`accepted`・`in_use` |
-| `accept` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, sent: str, alive: Callable[[str], bool], human_approved: bool) -> str` | `human_approved` が偽なら `needs_approval`。同じ確かめを通れば、回答なら `entered` を書いてから `settle` と同じく消す |
+| `retry` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, sent: str, alive: Callable[[str], bool]) -> Resolution` | ロックの中で解決の 4 つの確かめ（上の「利用者とオーガナイザーが解決する操作」）を通れば、`sent` を消して送っていない状態に戻す。外れれば `sent_changed`・`not_unknown`・`accepted`・`in_use`。保存が無ければ `none`、壊れた保存なら `inconsistent`。`Resolution` は結果の状態（`status`）と、照合した本体の会話の ID（`session`。本体が無ければ `None`）の組で、`_pending` が結果 JSON にそのまま載せる |
+| `accept` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, sent: str, alive: Callable[[str], bool], human_approved: bool) -> Resolution` | `human_approved` が偽なら `needs_approval`。同じ確かめを通れば、回答なら `entered` を書いてから `settle` と同じく消す |
 | `write_accepted` | `pending_input.py` | 新設 | `(state_dir: Path, launch: str, digest: str, expected: str, now: float) -> bool` | `digest` が予定の `expected` と一致するときだけ受理の記録を書く（一致しないか、既にあれば書き換えずに偽） |
 | `accepted` | `pending_input.py` | 新設 | `(state_dir: Path, launch: str, digest: str) -> bool` | 起動の ID と SHA-256 が一致する受理の記録があるか |
-| `settle` | `pending_input.py` | 新設 | `(state_dir: Path, p: Pending) -> None` | 受理の後に、本体・`from` の元・受理の記録の順に消す（本体を先に消せば、中断で残った元は「移しの続き」の表の「`forwarded` で転送先が無い」の行で消える） |
-| `drop` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, alive: Callable[[str], bool], work: Optional[str] = None, sent: Optional[str] = None, human_approved: bool = False) -> str` | 指定の会話の保存を消す。動いている起動が引き受けていれば `in_use`。`work` を渡したら、会話のロックの中で保存の `work` と照合し、違えば消さずに `work_mismatch` を返す。`sent` を渡したら、`human_approved` が真で、`retry` と同じ 4 つの確かめを通ったときだけ、回答なら `failed` を書いてから消す（偽なら `needs_approval`） |
+| `settle` | `pending_input.py` | 新設 | `(state_dir: Path, p: Pending) -> None` | 受理の後に、本体・`from` の元・受理の記録を消す。順と中断した後の扱いは、設計書の「入力を消す順」に従う |
+| `drop` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, alive: Callable[[str], bool], work: Optional[str] = None, sent: Optional[str] = None, human_approved: bool = False) -> Resolution` | 指定の会話の保存を消す。動いている起動が引き受けていれば `in_use`。`work` を渡したら、会話のロックの中で保存の `work` と照合し、違えば消さずに `work_mismatch` を返す。`sent` を渡したら、`human_approved` が真で、`retry` と同じ 4 つの確かめを通ったときだけ、回答なら `failed` を書いてから消す（偽なら `needs_approval`） |
 | `drop_work` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, work: str) -> bool` | 作業の完了で、その作業のファイルを消す。`drop(…, work=work)` と同じく、ロックの中で作業を照合してから消す |
 | `sweep_expired` | `pending_input.py` | 新設 | `(state_dir: Path, now: float, days: float) -> int` | 期限を過ぎた保存と受理の記録を消す |
 | `show` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str) -> Optional[Pending]` | 本文を含めて返す（`pending show` 用） |
