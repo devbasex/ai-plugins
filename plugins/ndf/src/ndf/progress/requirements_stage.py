@@ -646,8 +646,9 @@ def _adopt_legacy_stash(main_dir: Path, path: str, sha256: str, legacy_stash: st
     """旧い形のパス `path` を移す途中で移行の前のバージョンが `issues/` の直下に残した退避ファイルを、新しい形の退避先へ移す（PR 5371 の r1-3）。
 
     バージョンを上げる前に退避を終えて止まった移送を、上げた後も退避ファイルから続けるため。旧い退避先が無ければ何もしない。
-    退避ファイルを記録した SHA-256 に照らし、合わなければ移さずに止まる。旧い元の名前か元の名前を外す途中の名前が残っていれば、
-    退避の途中の状態を新しい形で片付けられないので、移さずに止まる（どちらも退避ファイルの場所を知らせる）。
+    旧い元の名前か元の名前を外す途中の名前（`.unlinking`）が退避ファイルと同じ inode なら、`_settle_unlinking`・`_finish_stash` と
+    同じく外してから続ける（PR 5371 の r2-2・r2-3）。別のファイルなら、そのファイルの場所を知らせて止まる。
+    退避ファイルを記録した SHA-256 に照らし、合わなければ移さずに止まる。
     移すときは新しい退避先へリンクを作ってから旧い名前を消すので、途中で止まってももう一度実行すれば続く。"""
     legacy = PurePosixPath(path)
     with worker_paths.open_workdir(main_dir / legacy.parent) as old_main:
@@ -664,9 +665,7 @@ def _adopt_from(main_dir: Path, path: str, sha256: str, stash_name: str, old_mai
     """開いた旧い退避先 `old` の退避ファイルを確かめ、新しい形の退避先へ移す（`_adopt_legacy_stash`）。"""
     name = PurePosixPath(path).name
     kept = old.path / name
-    if _inode_of(old, name + UNLINKING) is not None or _inode_of(old_main, name) is not None:
-        raise MoveStopped(path, "移行の前のバージョンの退避の途中の状態が残っていて、新しい形で続けられない。退避ファイルを確かめる", kept)
-    if _inode_of(old, name) is None:
+    if not _settle_legacy(path, old_main, old, name):
         return
     if not _matches(_read_held(old, name), sha256):
         raise MoveStopped(path, "移行の前のバージョンの退避ファイルが記録した SHA-256 と違う", kept)
@@ -675,6 +674,29 @@ def _adopt_from(main_dir: Path, path: str, sha256: str, stash_name: str, old_mai
         worker_paths.check_unshared(main)
         with _stash_dir(main, stash_name) as stash:
             _relink(path, old, name, stash, new.name)
+
+
+def _settle_legacy(path: str, old_main: worker_paths.WorkDir, old: worker_paths.WorkDir, name: str) -> bool:
+    """旧い退避先 `old` に残った退避の途中の状態を片付け、退避ファイル `name` があるかを返す。
+
+    `.unlinking` と旧い元の名前は、退避ファイルと同じ inode なら外す（旧い元の名前は `_finish_stash` と同じく `.unlinking` を
+    経て外す）。退避ファイルが無いか別のファイルなら、上書きも削除もせずに、残っているファイルの場所を知らせて止まる。"""
+    unlinking = name + UNLINKING
+    stashed = _inode_of(old, name)
+    moved = _inode_of(old, unlinking)
+    if moved is not None:
+        if not _same_inode(moved, stashed):
+            raise MoveStopped(
+                path, "移行の前のバージョンが元の名前を外す途中で止まり、退避ファイルと別のファイルが残っている", old.path / unlinking
+            )
+        os.unlink(unlinking, dir_fd=old.fd)
+    original = _inode_of(old_main, name)
+    if original is not None and stashed is not None:
+        if not _same_inode(original, stashed):
+            raise MoveStopped(path, "移行の前のバージョンの退避ファイルと別のファイルが元の名前にある", old_main.path / name)
+        os.rename(name, unlinking, src_dir_fd=old_main.fd, dst_dir_fd=old.fd)
+        os.unlink(unlinking, dir_fd=old.fd)
+    return stashed is not None
 
 
 def _relink(path: str, old: worker_paths.WorkDir, name: str, stash: worker_paths.WorkDir, new_name: str) -> None:
