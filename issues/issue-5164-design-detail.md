@@ -31,9 +31,9 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/contracts/limits/plan.step-finish.json` | 新設 | 子の終わりを受けてから耐久ステップの結果の保存が終わるまでを待つ上限と、取り消しの応答を待つ上限 | — | JSON | `seconds`（30）・`cancel`（10）・`read_by`（`ndf.core.plan.runner`） |
 | `plugins/ndf/contracts/schemas/io/plan.result.schema.json` | 変更 | プランの結果の形 | — | JSON | `metrics.step_outcome`（新設。任意の欄） |
-| `plugins/ndf/src/ndf/core/durable.py` | 変更 | 耐久ワークフローの殻 | `dbos` | モジュール | `cancel`（新設。応答の期限つき） |
+| `plugins/ndf/src/ndf/core/durable.py` | 変更 | 耐久ワークフローの殻 | `dbos` | モジュール | `cancel`（新設。応答の期限つき）、`within`（新設） |
 | `plugins/ndf/src/ndf/core/plan/steps.py` | 変更 | ステップを打ち、結果を読む | `process_group`・`files` | モジュール、`FinishMark` | `run`（変更）、`_keep_stderr`（変更）、`finish_mark`（新設）、`_mark_finished`（新設）、`clear_mark`（新設）、`own_children`（新設）、`_read_record`（新設。`_live_start` と共有）、`keep_outcome`（新設）、`_kept_outcome`（新設）、`drop_used_outcomes`（新設）、`_signal_outcome`（新設）、`FinishMark`（新設） |
-| `plugins/ndf/src/ndf/core/plan/runner.py` | 変更 | プランの回を進める | `steps`・`durable`・`process_group` | モジュール、`ChildSight`・`Vanish`・`Streak` | `_watch`（変更）、`advance`（変更: 引数名 `on_gate` → `exit_with`）、`_finish`（変更）、`_perform`（変更: 耐久ステップの後に印を消す）、`judge_children`（新設）、`_observe`（新設）、`_settle_vanished`（新設）、`_vanished_result`（新設）、`_cancel_leftover`（新設）、`ChildSight`・`Vanish`・`Streak`（新設） |
+| `plugins/ndf/src/ndf/core/plan/runner.py` | 変更 | プランの回を進める | `steps`・`durable`・`process_group` | モジュール、`ChildSight`・`Vanish`・`Streak` | `_watch`（変更）、`assemble`（変更）、`_resume_same`（新設）、`advance`（変更: 引数名 `on_gate` → `exit_with`）、`_finish`（変更）、`_perform`（変更: 耐久ステップの後に印を消す）、`judge_children`（新設）、`_observe`（新設）、`_settle_vanished`（新設）、`_vanished_result`（新設）、`_cancel_leftover`（新設）、`ChildSight`・`Vanish`・`Streak`（新設） |
 | `plugins/ndf/tests/core/plan/test_steps.py` | 変更 | 印・読み終えた結果・シグナル・ログの失敗のテスト | `steps` | テスト | — |
 | `plugins/ndf/tests/core/plan/test_runner.py` | 変更 | 見回り・取り消し・取り消せなかった印のテスト | `runner` | テスト | — |
 
@@ -59,6 +59,8 @@ plugins/ndf/
 | `_cancel_leftover` | 同上 | 新設 | `_cancel_leftover(root: Path, state_dir: Path, url: Optional[str]) -> None` | 取り消せなかった印があれば取り消しを試み、取り消せたら印を消す。取り消せなければ `LeftoverRunning` を上げる |
 | `advance` | 同上 | 変更 | `advance(root: Path, inv: Invocation, reply: Optional[Reply], exit_with: Callable[[dict[str, Any]], None], url: Optional[str] = None) -> dict[str, Any]` | `durable.session` の `before` に `_cancel_leftover` を渡し、`LeftoverRunning` を `refused` の結果にする。`_watch` が `vanished` を返したら `_settle_vanished` の結果で `exit_with` を呼ぶ |
 | `_finish` | 同上 | 変更 | 変えない（`(inv: Invocation) -> dict[str, Any]`） | 回の結果を書いた後に `steps.drop_used_outcomes` を呼ぶ |
+| `assemble` | 同上 | 変更 | 変えない | `--after` が前の回を指しても、その回が終わっていなければ同じキーを選ぶ（`restart` の条件に `_finished` を足す）。前の回の記録と違うキーを選んだら、前の回の識別子を `prev` として回の記録へ書く |
+| `_resume_same` | 同上 | 新設 | `_resume_same(inv: Invocation) -> dict[str, Any]` | 今回と同じ開始点で `--after` を付けない `next` のコマンドを返す（取り消しも印も確かめられず、回を終えなかったときの再試行） |
 | `_perform` | 同上 | 変更 | 変えない | `run_step`（耐久ステップ）から戻った後、`finally` で `steps.clear_mark` を呼ぶ。DBOS は耐久ステップの関数が戻ってから結果を保存し、保存を終えてから `_perform` へ戻るので、印は結果の保存が終わるまで残る |
 
 型（どれも `@dataclass(frozen=True)`）:
@@ -81,12 +83,20 @@ plugins/ndf/
 3. `durable.cancel` を、応答の期限（`plan.step-finish` の `cancel`。10 秒）つきで呼ぶ
 4. 取り消しを確かめられたら、印を消す。消せなくても続ける（次の `next` の `_cancel_leftover` が、取り消し済みの流れに取り消しを打ち直して印を消す）
 5. 取り消しを確かめられなければ（偽・期限切れ）、印を残す
-6. 手順 2 で印を書けず、手順 3 でも取り消しを確かめられなかったときは、回の結果を書かずに `exit_with` で抜ける。停止結果の説明に「耐久ワークフロー <識別子> の取り消しを確かめられず、記録も残せなかった。次の `next` は新しい回を始めず、この回を DBOS の回復で続ける」を足す。回の結果が無い回は終わっていないので、次の `next` は `--after` でも新しい回を始めず、DBOS の起動の回復がこの回の流れを続ける。そのため、古い流れと新しい回の 2 つが同じステップを打つことは無い
+6. 手順 2 で印を書けず、手順 3 でも取り消しを確かめられなかったときは、回を終えず（回の結果を書かず、回の記録も終わりにしない）、`exit_with` で抜ける。停止結果の説明に「耐久ワークフロー <識別子> の取り消しを確かめられず、記録も残せなかった。次の `next` はこの回を DBOS の回復で続ける」を足す。停止結果の `routes` の再試行のコマンドは、`_restart_of` でなく `_resume_same` で組む。今回と同じ開始点で、`--after` を付けない `next` である。下の「終わっていない回の続け方」のとおり、このコマンドは同じキーを選び、DBOS の起動の回復がこの回の流れを 1 つだけ続ける
 7. それ以外は、停止結果を回の結果として書き、`exit_with` で抜ける
 - `_cancel_leftover`
   - 事前条件: `durable.session` の `before`（キーのロックを取った後、DBOS の起動の前）から呼ぶ
   - 事後条件: 戻ったときは、印が無いか、印の耐久ワークフローを取り消して印を消した
-  - 副作用: 印の回の DBOS の記録を書き換える（`durable.cancel_before_launch`）。印を消す
+  - 副作用: 印の回の DBOS の記録を書き換える（`durable.cancel_before_launch` を `durable.within` で応答の期限つきに呼ぶ。期限は `_settle_vanished` と同じ `plan.step-finish` の `cancel`、10 秒）。印を消す
+
+終わっていない回の続け方は、DBOS を起動する前の回の選び方（`runner.assemble`）で次のとおり決める。
+
+- 同じプランで同じ開始点の `next` は、前の回の記録（`run.json`）のキーの回が終わっていなければ、今と同じく同じキーを選ぶ（`choose_run`）。`_resume_same` の返すコマンドはこれに当たる
+- `--after <run_id>` が前の回を指していても、その回が終わっていなければ（`_finished` が偽）、新しい回を始めず同じキーを選ぶ。この設計で `assemble` の `restart` の条件に「前の回が終わっている」を足す。`--after` は止まって終わった回を打ち直すための引数（`_restart_of`）で、終わっていない回に新しい回を重ねる用途は無いためである
+- 開始点を変えた `next` は、今と同じく次の番号のキーを選ぶ。DBOS の起動の回復はキーごとで（`durable.launch` は自分のキーの途中の耐久ワークフローだけを回復し、`application_version` もキーごとに分かれる）、新しいキーを起動しても古い回の流れは動かない。その後の回の記録は新しいキーを指すので、古いキーが選ばれて回復することも無い。古いキーの記録は `durable.sweep` が片付ける
+
+テストでは、手順 6 の停止結果の再試行のコマンドに `--after` が無く開始点が今回と同じこと、そのコマンドと `--after <この回>` の両方で `assemble` が同じキーを選ぶこと、開始点を変えた `next` の起動で回復の対象に古いキーの流れが入らないこと（起動の差し替えに渡るキー）を確かめる。
 
 印のファイル（`steps/cancel-pending.json`）は、設計書の識別子（`workflow_id`）に加えて回のキー（`key`）を持つ。SQLite の保存先はキーごとにファイルが分かれ（`durable.run_url`）、取り消す先のデータベースを決めるのにキーが必要なためである。`NDF_PROGRESS_DB` の URL は秘密を含みうるので書かず、取り消すときに `_url()` から読み直す。
 
@@ -98,7 +108,7 @@ plugins/ndf/
 | `_settle_vanished` | 取り消しが偽か、応答の期限（10 秒）を過ぎた | DBOS の記録の書き込みの失敗・データベースが応答しない | `durable.cancel` | 先に書いた印を残し、停止結果に取り消せなかったことを足す。期限を過ぎた呼び出しは待たない | 説明に「耐久ワークフローを取り消せなかった。次の `next` は取り消しを確かめてから進む」 | 次の `next` が `_cancel_leftover` で取り消しを試みる |
 | `_settle_vanished` | 読み終えた結果を書けない | 保存先の `OSError` | `steps.keep_outcome` | 結果を残さずに続ける | 説明に「結果を保存できなかったので、やり直しでは `probe` で済んだかを確かめてから打ち直す」 | やり直しはコマンドを打ち直す（`probe` があれば済んだ操作を繰り返さない） |
 | `_settle_vanished` | 取り消せなかった印を書けない | 保存先の `OSError` | `files.write_json` | 取り消しを試す。確かめられれば今と同じく回の結果を書く。確かめられなければ、回の結果を書かずに抜ける（上の順序の 6） | 説明に、取り消しを確かめられず記録も残せなかったことと、次の `next` がこの回を続けること | 次の `next` は新しい回を始めず、DBOS の回復でこの回を続ける。2 つの流れにならない |
-| `_cancel_leftover` | 取り消しが例外で終わる | DBOS のデータベースが壊れているなど | `durable.cancel_before_launch` | `LeftoverRunning` を上げる | `advance` が `refused`「前の回の耐久ワークフロー <識別子> を取り消せていないので、新しい回を始めない」 | 印を残す。次の `next` で再び試す |
+| `_cancel_leftover` | 取り消しが例外で終わるか、応答の期限（10 秒）を過ぎる | DBOS のデータベースが壊れている・応答しない | `durable.within` の返り | 印を残し、`LeftoverRunning` を上げる。期限を過ぎた呼び出しは待たない | `advance` が `refused`「前の回の耐久ワークフロー <識別子> を取り消せていないので、新しい回を始めない」 | 印を残す。次の `next` で再び試す |
 | `_cancel_leftover` | 印が壊れている | 書きかけ | `files.read_json` が None | 印を消さずに `LeftoverRunning`（識別子は「読めない印」） | `refused` の説明に印のパスを載せる | 利用者が印を確かめて消す |
 
 `_cancel_leftover` は、印が壊れていても消さない。壊れた印を消すと、取り消せていない古い流れが残ったまま新しい回を始め、設計書の決定 2 が防ぎたい 2 つの流れになりうるためである。
@@ -180,7 +190,7 @@ plugins/ndf/
 | `_observe` | `parent` が自分の pid の記録だけを返す。記録の無い印も返す | 記録の stat が変わらなければ、読み込みの差し替えは 2 回目の見回りで呼ばれない。`parent` の無い記録・予約（`state` が `reserved`）は返さない | `parent` が別の pid の記録（前の回の親が残した記録）は返さない |
 | `_perform` | `run_step` の差し替えが戻ると印が消える | `run_step` が例外でも印が消える | `steps.run` が戻った後、`run_step` の保存の差し替えを止めたまま時計を上限まで進めると、見回りが `stuck` を返す |
 | `_settle_vanished` | 取り消しの差し替えに渡る識別子が `<run_id>-plan` で、結果のファイルの名前は `<run_id>`。印は取り消しの差し替えが呼ばれる前に書かれ、取り消せたら消える。結果は `interrupted` で、説明にステップと pid が載る | `stuck` なら `steps/<ステップ>.outcome.json` が書かれ、`metrics.step_outcome` が載る | 取り消しを失敗に差し替えると、印が残り、説明に取り消せなかったことが載る。印の書き込みと取り消しを両方失敗に差し替えると、回の結果のファイルが無く、続く `next` は新しい回を始めない。取り消しの差し替えが応答しない（待ちの関数の差し替えが期限切れを返す）と、待たずに印を残して結果を返す |
-| `_cancel_leftover` | 印が無ければ何もしない。取り消しの差し替えが成功すれば印を消す | — | 取り消しが失敗し続ける間は `LeftoverRunning`。`advance` は `refused` を返し、耐久ワークフローを起動しない |
+| `_cancel_leftover` | 印が無ければ何もしない。取り消しの差し替えが成功すれば印を消す | `cancel_before_launch` の差し替えを止めたまま、待ちの関数の差し替えが期限切れを返すと、印を残して `LeftoverRunning`（本物の時間は待たない） | 取り消しが失敗し続ける間は `LeftoverRunning`。`advance` は `refused` を返し、耐久ワークフローを起動しない |
 | `advance` | 子が消えると、回の結果のファイルに停止結果が書かれてから `exit_with` が同じ停止結果で呼ばれる（受け入れ条件 3） | — | — |
 
 ## 終わりを受けた印と読み終えた結果（`steps.py`）
@@ -200,7 +210,7 @@ plugins/ndf/
 | `own_children` | 同上 | 新設 | `own_children(state_dir: Path, parent: int) -> dict[str, int]` | `parent` が `parent`・`host` がこのホスト・`pid` が整数・`state` が `reserved` でない記録の、ステップと pid を返す |
 | `_read_record` | 同上 | 新設 | `_read_record(path: Path) -> Optional[dict[str, Any]]` | 子の記録を読み、読めないか辞書でなければ None（`_live_start` と共有） |
 | `keep_outcome` | 同上 | 新設 | `keep_outcome(state_dir: Path, step_id: str, run_id: str, outcome: dict[str, Any]) -> bool` | 保存の止まりで打ち切った回（`run_id`）の読み終えた結果を、`{"run": run_id, "step": step_id, "outcome": …}` の形で `steps/<ステップ>.outcome.json` へ書き、書けたかを返す。呼ぶのは `runner._settle_vanished` だけ |
-| `_kept_outcome` | 同上 | 新設 | `_kept_outcome(state_dir: Path, step_id: str, after: Optional[str]) -> Optional[dict[str, Any]]` | 読み終えた結果のファイルを読み、`run` がこの回の前の回（`after`）で `step` が同じときだけ結果を返して「使った」に数える。合わなければ使わず、消すことを試みる |
+| `_kept_outcome` | 同上 | 新設 | `_kept_outcome(state_dir: Path, step_id: str, prev: Optional[str]) -> Optional[dict[str, Any]]` | 読み終えた結果のファイルを読み、`run` がこの回の前の回（`prev`）で `step` が同じときだけ結果を返して「使った」に数える。合わなければ使わず、消すことを試みる |
 | `drop_used_outcomes` | 同上 | 新設 | `drop_used_outcomes(state_dir: Path) -> None` | このプロセスで使った読み終えた結果のファイルを消す |
 | `_signal_outcome` | 同上 | 新設 | `_signal_outcome(step: Step, pid: int, code: int) -> dict[str, Any]` | 結果 JSON を出さずにシグナルで終わった子の結果（`exit_cause` に無ければ `interrupted`、説明にステップ・pid・シグナルの番号） |
 | `_keep_stderr` | 同上 | 変更 | 変えない（`(ctx, step, stderr) -> None`） | ログを書けない（`OSError`）ときは警告を出して戻る（変える前は例外が上がった） |
@@ -209,7 +219,7 @@ plugins/ndf/
 
 `FinishMark` は `@dataclass(frozen=True)` で、`at: float`（`time.monotonic()`）・`pid: int`（終わった子の pid）・`outcome: Optional[dict[str, Any]]` を持つ。印は `(str(state_dir), step_id)` をキーにした辞書に置く。
 
-`after` は、この回が続ける前の回の識別子（`--after` で選ばれた `run_id`）である。`runner` は回の始めに回の記録へ `after` を書き、耐久ステップへ渡す引数（`spec`）にも入れ、`StepContext.after` として `steps.run` へ渡す。回復で流れ直しても回の記録から同じ値を読む。読み終えた結果は、保存の止まりで打ち切った回の直後の回（`after` がその回）だけが使う。その後のやり直しは `after` が違うので使わず、コマンドを打つ。ファイルを消せなかった場合も、同じ結果を返し続けない。
+`prev` は、この回の 1 つ前の回の識別子である。`assemble` が前の回の記録（`run.json`）と違うキーを選んだときに、前の回の記録のキーから `durable.run_name` で求める。`--after` の有無にはよらない。`_restart_of` は、止まったステップが今回の開始点と違うと `--after` を付けずに途中のステップから始めるので、`--after` だけで前の回を決めると、その経路で保存した結果を使えないためである。`runner` は回の始めに回の記録へ `prev` を書き、耐久ステップへ渡す引数（`spec`）にも入れ、`StepContext.prev` として `steps.run` へ渡す。回復で流れ直しても回の記録から同じ値を読む。読み終えた結果は、保存の止まりで打ち切った回の直後の回（`prev` がその回）だけが使う。その後のやり直しは `prev` が違うので使わず、コマンドを打つ。ファイルを消せなかった場合も、同じ結果を返し続けない。
 
 - `run`
   - 事後条件: 子の終わりを受けた後に戻ったときは、そのステップの印が残る（消すのは `runner._perform`）。子を起動する前に戻ったとき・例外で抜けたときは、印を付けていない
@@ -219,7 +229,7 @@ plugins/ndf/
 - `drop_used_outcomes`
   - 副作用: ファイルを消す。消せなくても例外にしない
 
-読み終えた結果を使ったら、すぐには消さず、回の終わり（`runner._finish`）で消す。返した直後に消すと、耐久ステップの結果を保存する前にプロセスが落ちたとき、回復でコマンドを打ち直すためである（設計書の「解き方の全体像」）。「使った」は同じプロセスの中の集合に残し、別のプロセスの回のファイルは消さない。消せなかったファイルは次の回に残るが、`run` が次の回の `after` と合わないので使われない。
+読み終えた結果を使ったら、すぐには消さず、回の終わり（`runner._finish`）で消す。返した直後に消すと、耐久ステップの結果を保存する前にプロセスが落ちたとき、回復でコマンドを打ち直すためである（設計書の「解き方の全体像」）。「使った」は同じプロセスの中の集合に残し、別のプロセスの回のファイルは消さない。消せなかったファイルは次の回に残るが、`run` がその後の回の `prev` と合わないので使われない。
 
 読み終えた結果のファイルを書くのは、保存の止まりで打ち切ったときの `_settle_vanished` だけである。子が普通に終わったときと、普通に失敗したときは、結果を耐久ステップの結果として DBOS が保存するので、ファイルは書かない。そのため、普通の失敗の後のやり直しはコマンドを打ち直す。
 
@@ -230,14 +240,14 @@ plugins/ndf/
 | `_keep_stderr` | `OSError` | ログの保存先が無い・書けない | `open`・`write` | 警告をログに出して戻る。ステップの結果はそのまま返す | 無し（ステップの結果は変わらない） | その回の標準エラーは残らない |
 | `_kept_outcome` | 読めない・JSON でない・`status` が知らない値 | 書きかけ・壊れた | `files.read_json`・形の確かめ | 無いものとして扱い、コマンドを打つ。警告をログに出す | 無し | `probe` を持つステップは済んだ操作を繰り返さない |
 | `keep_outcome` | `OSError` | 保存先を書けない | `files.write_json` | 偽を返す | 呼ぶ側が説明に足す | 無し |
-| `drop_used_outcomes` | `OSError` | 消せない | `Path.unlink` | 警告をログに出して続ける | 無し | 次の回は `after` が合わないので使わず、コマンドを打つ。次の回の `_kept_outcome` が消すことを再び試みる |
+| `drop_used_outcomes` | `OSError` | 消せない | `Path.unlink` | 警告をログに出して続ける | 無し | 次の回は `prev` が合わないので使わず、コマンドを打つ。次の回の `_kept_outcome` が消すことを再び試みる |
 | `own_children` | 記録を読めない | 消えかけ・書きかけ | `_read_record` | その記録を返さない | 無し | 次の見回りで読み直す |
 
 ### 分岐の条件と結果
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `run` | 読み終えた結果のファイルがあり、`run` が `ctx.after`・`step` が同じ | 子の記録の確かめ（`ensure_previous_stopped`）の後、`probe` とコマンドを打たずにその結果を返す |
+| `run` | 読み終えた結果のファイルがあり、`run` が `ctx.prev`・`step` が同じ | 子の記録の確かめ（`ensure_previous_stopped`）の後、`probe` とコマンドを打たずにその結果を返す |
 | `run` | 読み終えた結果のファイルがあるが、`run` か `step` が合わない | 使わずに消すことを試み、今と同じくコマンドを打つ |
 | `run` | 結果 JSON が無く、終了コードが負 | `_signal_outcome` の結果 |
 | `run` | 結果 JSON が無く、終了コードが 0 以上 | 今と同じ（`outcome_of`） |
@@ -272,12 +282,13 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `run` | 子の終わりの後、結果を読む前に印が付き、読み終えると結果が足され、戻っても印は残る | この回の `after` に向けた読み終えた結果のファイルがあると、子の起動の差し替えも `probe` も呼ばれずにその結果が返る | 子が普通に終わったとき・普通に失敗したときは、結果のファイルを書かない。普通の失敗の後に同じステップをやり直すと、子の起動の差し替えが呼ばれる。`run` が別の回の結果のファイル（消せずに残った）は使わず、子の起動の差し替えが呼ばれる |
+| `run`（前の回の識別子） | プランの途中のステップで保存の止まりが起き、`_restart_of` の返す `--after` の無い `next`（開始点はそのステップ）で再試行すると、新しい回の `prev` が打ち切った回になり、そのステップは子の起動の差し替えを呼ばずに保存した結果を返す | `--after` 付きの再試行でも同じ | 打ち切った回の次の次の回では `prev` が合わず、コマンドを打つ |
+| `run` | 子の終わりの後、結果を読む前に印が付き、読み終えると結果が足され、戻っても印は残る | この回の `prev` に向けた読み終えた結果のファイルがあると、子の起動の差し替えも `probe` も呼ばれずにその結果が返る | 子が普通に終わったとき・普通に失敗したときは、結果のファイルを書かない。普通の失敗の後に同じステップをやり直すと、子の起動の差し替えが呼ばれる。`run` が別の回の結果のファイル（消せずに残った）は使わず、子の起動の差し替えが呼ばれる |
 | `_signal_outcome` | 終了コード -15 で `interrupted`、説明にステップと pid と 15 | `exit_cause` に -15 があればその種類 | — |
 | `_keep_stderr` | 書ける保存先なら今と同じ | 標準エラーが空なら何もしない | 保存先が無いとき、`run` の結果はそのまま返る（決定 4） |
 | `own_children` | 自分の pid の記録だけ | 予約・`parent` の無い記録は返さない | 壊れた記録は返さない |
 | `keep_outcome` | 書けば真で、ファイルが `run` と `step` を持つ | — | 書けなければ偽 |
-| `drop_used_outcomes` | 使ったファイルだけを消す | 使っていないファイルは残す | 消せなくても例外にならない。消せずに残ったファイルは、その後のやり直し（`after` が違う）で使われず、失敗の結果を返し続けない |
+| `drop_used_outcomes` | 使ったファイルだけを消す | 使っていないファイルは残す | 消せなくても例外にならない。消せずに残ったファイルは、その後のやり直し（`prev` が違う）で使われず、失敗の結果を返し続けない |
 
 ## 耐久ワークフローの取り消し（`durable.py`）
 
@@ -289,6 +300,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
+| `within` | `plugins/ndf/src/ndf/core/durable.py` | 新設 | `within(seconds: float, fn: Callable[..., R], *args: Any) -> tuple[bool, Optional[R]]` | `fn` をデーモンのスレッドで呼び、`seconds` まで待つ。戻れば `(True, 返り値)`、期限を過ぎれば `(False, None)`。`fn` の例外は呼ぶ側へ上げる。`cancel` と `_cancel_leftover`（`cancel_before_launch`）が使い、応答の期限の取り方を 1 か所にまとめる |
 | `cancel` | `plugins/ndf/src/ndf/core/durable.py` | 新設 | `cancel(workflow_id: str, timeout: float) -> Optional[bool]` | 別のスレッド（デーモン）で `DBOS.cancel_workflow(workflow_id)` と状態の読み取りを行い、`timeout` 秒まで待つ。`CANCELLED` になれば真、なっていなければ偽、期限までに応答が無ければ None を返す |
 
 - `cancel`
