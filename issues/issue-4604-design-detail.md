@@ -53,17 +53,17 @@ plugins/ndf/
 
 `_unlisted` の順序は次のとおりである。
 
-必須のチェックが欠けた状態で一覧が終わったとき、マージ可否がその一覧より前に読んだ値なら、PR を一度読み直してから `missing` と衝突を区別する。最新なのはチェックの一覧であり、`self.pull` に持つマージ可否とは読んだ時点が違う。待つ間にマージ先へ別の PR が入ると、対象の PR の HEAD が変わらないまま衝突が生じうるためである。
+必須のチェックが欠けた状態で一覧が終わったとき、マージ可否がその一覧より前に読んだ値なら、true でも false でも PR を一度読み直してから `missing` と衝突を区別する。最新なのはチェックの一覧であり、`self.pull` に持つマージ可否とは読んだ時点が違う。待つ間にマージ先へ別の PR が入ると、対象の PR の HEAD が変わらないまま衝突が生じうる。逆に、マージ先の変更を別の PR が取り消せば、対象の PR の HEAD が変わらないまま衝突が解ける。どちらの向きも、対象の PR へのマージ先の取り込みを待たずに起きる。
 
-1. `self.pull` がマージされずに衝突していれば（`mergeable` が false）、真。このとき `kind` を `base_conflict`、`unlisted` を `reading.missing` にする。`self.pull` は、待ち始めの PR か、監視が前に読んだ PR である。衝突は待つ間に解けることがあるが、解けるのはマージ先を取り込む操作の後なので、ここでは読み直さない
-2. `self.pull.mergeable` が true で、`self.fresh_for` が今の `reading` なら（この一覧より後に読んだ PR なら）、`kind` を置かずに真（今と同じ `missing`）
-3. `self.pull.mergeable` が true で、この一覧より前に読んだ値なら、`hub.pull` で PR を 1 回読み直し、`self.pull` と `self.fresh_for`（今の `reading`）を入れ替える。読み直した PR が `target` から動いていれば 5 へ、false なら 1 と同じく真、true なら 2 と同じく真、null なら 4 へ進む
+1. `self.fresh_for` が今の `reading` でなく（この一覧より前に読んだ PR で）、`mergeable` が true か false なら、`hub.pull` で PR を 1 回読み直し、`self.pull` と `self.fresh_for`（今の `reading`）を入れ替える。読み直した PR が `target` から動いていれば 5 へ、null なら 4 へ進む。読み直す前の値を、6 のために覚えておく
+2. 読み直した（またはこの一覧より後に読んだ）PR がマージされずに衝突していれば（`mergeable` が false）、真。このとき `kind` を `base_conflict`、`unlisted` を `reading.missing` にする
+3. この一覧より後に読んだ PR の `mergeable` が true なら、`kind` を置かずに真（今と同じ `missing`）。ただし、1 で false から true に変わったときは 6 と同じく偽にする
 4. 計算中（null）なら、`self.until` で PR を読み直す。`done` は「`mergeable` が null でないか、PR が `target` から動いた」である。`stop_when_unlisted` を通さずに作った監視（`until` が None）は、`hub.pull` を 1 回だけ読む
 5. 読み直した PR が `target` から動いていれば、今の `__call__` と同じく `retarget` に聞く。`retarget` が真か無ければ、`kind` を `MOVED` にして真。偽なら、対象を差し替えて偽
-6. 4 で読み直して false なら、1 と同じく真。true なら偽。このとき `Watch` が次の周で同じ HEAD のチェックを読み直し、まだ欠けていれば 3 で PR を 1 回読み直してから決まる。null のまま予算が尽きたら、`kind` を `infra_wait` にして真
+6. 4 で読み直して false なら、2 と同じく真。true なら偽。1 で false から true に変わったときも偽。衝突が解けた後か計算を待った後は、必須のチェックが新しく登録されうるためである。このとき `Watch` が次の周で同じ HEAD のチェックを読み直す。まだ欠けていれば、次の呼び出しの 1 で PR を 1 回読み直してから決まる。null のまま予算が尽きたら、`kind` を `infra_wait` にして真
 
 - `NoChecks._unlisted`
-  - 副作用: GitHub の PR の読み取り。判定が `missing` で `mergeable` が true のとき 1 回（一覧より前に読んだ値のときだけ）、計算中のときは `until` の間隔で予算の残りまで
+  - 副作用: GitHub の PR の読み取り。判定が `missing` で `mergeable` が true か false のとき 1 回（一覧より前に読んだ値のときだけ）、計算中のときは `until` の間隔で予算の残りまで
 - `stop_when_unlisted`
   - 事後条件: `watch.decided` に監視、`watch.cap` に `stall.left`、`stall.until` に `watch.until` が入っている
 
@@ -88,7 +88,9 @@ plugins/ndf/
 | `Watch._round` | 判定が `pending`・`missing` 以外 | 今と同じく結果を返す（監視に聞かない） |
 | `Watch._round` | 判定が `pending` か `missing`、`decided` が真 | 結果を返す |
 | `Watch._round` | 判定が `pending` か `missing`、`decided` が偽か無い | `pending` は読み直す（今と同じ）。`missing` は `decided` が無ければ今と同じく結果を返し、偽なら読み直す |
-| `NoChecks._unlisted` | 読んである PR の `mergeable` が false | 真・`base_conflict` |
+| `NoChecks._unlisted` | この一覧より後に読んだ PR の `mergeable` が false | 真・`base_conflict` |
+| `NoChecks._unlisted` | この一覧より前に読んだ PR の `mergeable` が false → 1 回読み直して false | 真・`base_conflict` |
+| `NoChecks._unlisted` | この一覧より前に読んだ PR の `mergeable` が false → 1 回読み直して true | 偽（次の周でチェックを読み直す） |
 | `NoChecks._unlisted` | この一覧より後に読んだ PR の `mergeable` が true | 真・種類なし（`missing`） |
 | `NoChecks._unlisted` | この一覧より前に読んだ PR の `mergeable` が true → 1 回読み直して true | 真・種類なし（`missing`） |
 | `NoChecks._unlisted` | この一覧より前に読んだ PR の `mergeable` が true → 1 回読み直して false | 真・`base_conflict` |
@@ -98,14 +100,14 @@ plugins/ndf/
 | `NoChecks._unlisted` | マージ済みの PR | 真・種類なし（衝突を読まない。今の `pending` の扱いと同じ） |
 
 - 繰り返しの終わる条件: `Watch.run` の予算（今と同じ）。`until` も同じ予算の残りで終わる
-- 計算量の注意: PR の読み取りは、判定が `missing` のときだけ増える。`mergeable` が true なら 1 回、計算中なら予算の残りまで（設計書の文脈と制約）
+- 計算量の注意: PR の読み取りは、判定が `missing` のときだけ増える。`mergeable` が true か false なら 1 回、計算中なら予算の残りまで（設計書の文脈と制約）
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `Watch._round` | `missing` で監視が真を返すと結果を返す | `decided` の無い `Watch` は今と同じく `missing` で返す | — |
-| `NoChecks._unlisted` | 衝突した PR で `base_conflict`、`unlisted` に現れない必須のチェックの名前（受け入れ条件 1・3） | 初めから true で、PR を 1 回だけ読み直して true なら `missing`（受け入れ条件 5）。待つ間にマージ先が進んで、読み直した PR が false なら `base_conflict`。null → true の間に必須のチェックが現れると、次の周の判定（待つ）を返す（受け入れ条件 4） | 予算の終わりまで null で `infra_wait`。null → false で `base_conflict`（受け入れ条件 4） |
+| `NoChecks._unlisted` | 衝突した PR で、PR を 1 回読み直しても false なら `base_conflict`、`unlisted` に現れない必須のチェックの名前（受け入れ条件 1・3）。待ち始めに false で、待つ間にマージ先だけが変わって読み直した PR が true なら、`base_conflict` を返さず次の周でチェックを読み直す（HEAD は同じ） | 初めから true で、PR を 1 回だけ読み直して true なら `missing`（受け入れ条件 5）。待つ間にマージ先が進んで、読み直した PR が false なら `base_conflict`。null → true の間に必須のチェックが現れると、次の周の判定（待つ）を返す（受け入れ条件 4） | 予算の終わりまで null で `infra_wait`。null → false で `base_conflict`（受け入れ条件 4） |
 | `NoChecks.detail` | `base_conflict` の説明に衝突と現れない必須のチェックの名前 | `unlisted` が空（一覧が空の場面。#5230）なら今の説明 | — |
 | 3 つの呼び手 | `ndf ci merge --required` でも、受け入れ条件 1 の場面で `base_conflict`（設計書の「同じ監視の呼び手」の行） | 一覧が空で衝突した PR は今と同じ `base_conflict`（受け入れ条件 6） | — |
 

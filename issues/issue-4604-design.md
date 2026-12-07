@@ -50,10 +50,11 @@ graph TD
     A["read の判定"] -->|pending| B["NoChecks（今と同じ）"]
     A -->|missing| C["NoChecks に聞く"]
     C --> D{"PR の mergeable"}
-    D -->|false| E["base_conflict<br/>説明に、衝突していることと<br/>現れない必須のチェック"]
+    D -->|"false（一覧より前に読んだ値）"| J
+    D -->|"false（一覧より後に読んだ値）"| E["base_conflict<br/>説明に、衝突していることと<br/>現れない必須のチェック"]
     D -->|null| F["待ちの予算の残りで PR を読み直す"]
     F --> D
-    D -->|"true（計算中の後）"| H["同じ HEAD のチェックを read で読み直す"]
+    D -->|"true（計算中の後・false から変わった後）"| H["同じ HEAD のチェックを read で読み直す"]
     D -->|"true（一覧より前に読んだ値）"| J["PR を 1 回読み直す"]
     J --> D
     D -->|"true（一覧より後に読んだ値）"| G["missing（今と同じ precondition）"]
@@ -84,7 +85,7 @@ graph TD
 
 - 質問: GitHub が衝突の有無を計算中（`mergeable` が null）のときに、どう返すか
 - 選んだ案: 待ちの予算（`--budget`）の残りで PR を読み直す。決まって衝突なら `base_conflict` を返す。衝突していないと決まったら、`missing` を返す前に、同じ HEAD のチェックの一覧を今の読み取り（`read`）で読み直す。計算を待つ間に必須のチェックが現れていれば、その判定（待つ・通った・落ちた）へ戻す。まだ欠けているときだけ `missing` を返す。予算の終わりまで決まらなければ `infra_wait` を返す
-- 計算を待った後に読み直す理由: 計算中の間は一覧を読み直さないので、待つ間に必須のチェックが登録されることがある。待ち始めの一覧のまま `missing` を返すと、チェックが現れた PR を設定の誤りとして止める。`mergeable` が true でも、その値がチェックの一覧より前に読んだものなら、PR を 1 回読み直してから `missing` と衝突を区別する。最新なのはチェックの一覧で、待ち始めに読んだ `mergeable` ではない。待つ間にマージ先へ別の PR が入ると、対象の PR の HEAD が変わらないまま衝突が生じうるためである
+- 計算を待った後に読み直す理由: 計算中の間は一覧を読み直さないので、待つ間に必須のチェックが登録されることがある。待ち始めの一覧のまま `missing` を返すと、チェックが現れた PR を設定の誤りとして止める。`mergeable` が true でも false でも、その値がチェックの一覧より前に読んだものなら、PR を 1 回読み直してから `missing` と衝突を区別する。最新なのはチェックの一覧で、待ち始めに読んだ `mergeable` ではない。待つ間にマージ先へ別の PR が入ると、対象の PR の HEAD が変わらないまま衝突が生じうる。マージ先の変更を別の PR が取り消せば、HEAD が変わらないまま衝突が解けることもある
 - 理由: 計算中に `missing` を返すと、衝突した PR が今と同じく `precondition` で止まる（受け入れ条件 4）。`infra_wait` は実行し直せる停止理由である。`ndf ci watch` が成功の前に衝突の判定を待つとき（`_confirm_target`）と同じ扱いになる
 - 採らなかった案: 計算中は衝突していないとみなして `missing` を返す。push の直後やマージ先が進んだ直後は計算中が多く、この案では衝突した PR を取りこぼす
 - 代償: 計算中の PR では、`missing` を返すまでに PR の読み直しの分だけ時間と API の呼び出しが増える
@@ -140,6 +141,7 @@ graph TD
 | 4 | `mergeable` が null の間は `missing` を返さずに PR を読み直し、false になれば `base_conflict`、true になれば `missing` を返す。予算の終わりまで null なら `infra_wait` | 計算中を衝突なしとみなすと、null → false の並びで `precondition` になり落ちる |
 | 4（待つ間に現れたチェック） | `mergeable` が null → true と変わる間に必須のチェックが一覧に現れたとき、`missing` を返さず、読み直した一覧の判定（実行中なら待つ）を返す | 待ち始めの一覧のまま `missing` を返すと落ちる |
 | 5 | 衝突していない PR（`mergeable` が true）で必須のチェックが現れないときは `missing`（`precondition`）を返す | 現れないときに常に `base_conflict` を返すと落ちる |
+| 1（待つ間に解けた衝突） | 待ち始めに `mergeable` が false だった PR で、一覧が終わった後に PR を 1 回読み直して true なら、`base_conflict` を返さず同じ HEAD のチェックを読み直す | 待ち始めの `mergeable` で `base_conflict` を返すと落ちる |
 | 5（待つ間のマージ先の変化） | 待ち始めに `mergeable` が true だった PR で、一覧が終わった後に PR を 1 回読み直し、false なら `base_conflict` を返す | 待ち始めの `mergeable` で `missing` を返すと落ちる |
 | 6 | 一覧が空で衝突している PR は `base_conflict` を返す（#5230 のテストを保つ） | 一覧が空の場面の確かめを外すと落ちる |
 | 同じ監視の呼び手 | `ndf ci merge --required` でも、条件 1 の場面で `base_conflict` を返す | 監視の外で衝突を確かめる形に戻すと、`merge` の側だけ `precondition` になり落ちる |
