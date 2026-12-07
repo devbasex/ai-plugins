@@ -168,3 +168,48 @@ def test_finalize_skips_the_glossary_without_its_ndf_settings(tmp_path: Path) ->
     before = (root / "glossary.json").read_text(encoding="utf-8")
     assert spec.finalize(root, ["docs/a.md"], ["issues/d.md"], {}) == ["docs/a.md", "issues/d.md"]
     assert not (root / "issues" / "d.md").exists() and (root / "glossary.json").read_text(encoding="utf-8") == before
+
+
+def _issue_dir(root: Path, name: str = "5300") -> Path:
+    d = root / "issues" / name
+    d.mkdir()
+    (d / "design.md").write_text("設計", encoding="utf-8")
+    return d
+
+
+def test_finalize_removes_the_issue_dir_left_empty_and_moves_the_term(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    d = _issue_dir(root)
+    g = json.loads((root / "glossary.json").read_text(encoding="utf-8"))
+    g["terms"][0]["pending_source"] = "issues/5300/design.md"
+    (root / "glossary.json").write_text(json.dumps(g, ensure_ascii=False), encoding="utf-8")
+    spec.finalize(root, ["docs/a.md", "docs/b.md"], ["issues/5300/design.md"], {})
+    assert not d.exists() and (root / "issues").is_dir()
+    g = json.loads((root / "glossary.json").read_text(encoding="utf-8"))
+    assert g["terms"][0]["source"] == "docs/a.md"
+
+
+def test_finalize_keeps_the_issue_dir_holding_an_untracked_file(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    d = _issue_dir(root)
+    (d / "memo.txt").write_text("残す", encoding="utf-8")
+    spec.finalize(root, ["docs/a.md"], ["issues/5300/design.md"], {})
+    assert (d / "memo.txt").exists() and not (d / "design.md").exists()
+
+
+def test_finalize_keeps_a_dir_without_a_number(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    d = _issue_dir(root, "notes")
+    spec.finalize(root, ["docs/a.md"], ["issues/notes/design.md"], {})
+    assert d.is_dir() and not (d / "design.md").exists()
+
+
+def test_finalize_stops_when_the_issue_dir_is_a_link(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (real / "design.md").write_text("設計", encoding="utf-8")
+    (root / "issues" / "5300").symlink_to(real)
+    with pytest.raises(spec.SpecError):
+        spec.finalize(root, ["docs/a.md"], ["issues/5300/design.md"], {})
+    assert (real / "design.md").exists()

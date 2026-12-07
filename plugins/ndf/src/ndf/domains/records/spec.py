@@ -12,6 +12,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ndf.adapters.git import Git
+from ndf.contracts import worker_paths
+from ndf.core import issue_docs
 from ndf.domains.records import files, glossary
 from ndf.domains.records import glossary_decide as gd
 from ndf.domains.records import spec_decide as sd
@@ -59,10 +61,44 @@ def finalize(root: Path, specs: Sequence[str], removed: Sequence[str], overrides
     if missing:
         raise SpecError("消す設計が無い: " + "、".join(missing))
     # 用語集の設定が無いプロジェクトは、用語集の処理だけを省く（plan-to-spec と同じ）
+    _check_issue_dirs(root, removed)
     touched = _glossary(root, set(removed), texts, overrides) if files.path(root, "glossary").is_file() else []
     for p in removed:
         (root / p).unlink()
+    _remove_empty_dirs(root, removed)
     return sd.commit_paths(specs, touched, removed)
+
+
+def _issue_dirs(removed: Sequence[str]) -> list[str]:
+    """消す設計の親が Issue のディレクトリ（`issues/<番号の並び>/`）なら、そのディレクトリの名前。"""
+    return sorted({Path(p).parent.name for p in removed if issue_docs.dir_numbers(p)})
+
+
+def _check_issue_dirs(root: Path, removed: Sequence[str]) -> None:
+    """消す前に、`issues/` と Issue のディレクトリがリンクでなく、呼んだ利用者の持ち物かを確かめる。違えば `SpecError`。"""
+    names = _issue_dirs(removed)
+    if not names:
+        return
+    try:
+        with worker_paths.open_resolved(root) as top, worker_paths.open_existing_subdir(top, issue_docs.folder()) as wd:
+            worker_paths.check_owned(wd, names)
+            for name in names:
+                with worker_paths.open_existing_subdir(wd, name) as d:
+                    worker_paths.check_owned(d, [Path(p).name for p in removed if Path(p).parent.name == name])
+    except (worker_paths.EntryError, OSError) as exc:
+        raise SpecError(f"{issue_docs.folder()}/ の境界を確かめられない: {exc}") from exc
+
+
+def _remove_empty_dirs(root: Path, removed: Sequence[str]) -> list[str]:
+    """消した設計の親の Issue のディレクトリが空なら消し、消したディレクトリを返す。空でなければ残す。`issues/` は消さない。"""
+    gone: list[str] = []
+    for name in _issue_dirs(removed):
+        try:
+            (root / issue_docs.folder() / name).rmdir()
+        except OSError:  # noqa: NDF402 ファイル: 追跡していないファイルが残るディレクトリは消さない（次の check が知らせる）
+            continue
+        gone.append(f"{issue_docs.folder()}/{name}")
+    return gone
 
 
 def _glossary(root: Path, removed: set[str], texts: Mapping[str, str], overrides: Mapping[str, str]) -> list[str]:
