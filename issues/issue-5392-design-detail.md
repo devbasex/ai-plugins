@@ -123,7 +123,12 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 
 - `public_check`
   - 検査の前に Git のオブジェクトストアへ書かない。リンクされた作業場所（`git worktree`）は、オブジェクトストアを元のリポジトリと共有する。検査で保留にした中身を先に `git hash-object -w` で書くと、利用者が文書から値を消した後も、保留した認証情報などが作業場所の外の共有のストアに残り、そのストアを読める人が取得できるためである
-  - 検査したバイト列と、blob にするバイト列を同じにする。読んだ後に作業ファイルが変わっても、検査していない中身をコミットしないためである。通ったら、検査したバイト列を `scratch` の下へ所有者だけが読める形で書き、`git hash-object -w --stdin-paths` を 1 回だけ打って blob にする。書いた一時ファイルは、成否によらず消す
+  - 検査したバイト列と、blob にするバイト列を同じにする。読んだ後に作業ファイルが変わっても、検査していない中身をコミットしないためである。通ったら、検査したバイト列を `scratch` の下へ所有者だけが読める形で書き、`git hash-object -w --no-filters --stdin-paths` を 1 回だけ打って blob にする。書いた一時ファイルは、成否によらず消す
+  - `--no-filters` を付けるのは、付けないと、clean フィルタや改行の変換（`core.autocrlf`・属性 `text`・`eol`）が書く前に当たり、検査した中身と違う blob がコミットされうるためである
+  - そのうえで、変換が当たる候補は送らずに止める。変換が当たるのに変換前のバイト列を blob にすると、通常の `git add` と違う blob になる。変換後のバイト列は、オブジェクトストアへ書かずに得る手段が無く、書けば検査の前に共有のストアへ残る。見分け方は次のとおりで、検査の前に `git check-attr filter text eol -- <候補>` を 1 回だけ打つ
+    - 属性 `filter` が付いた候補がある
+    - 属性 `text`・`eol` か `core.autocrlf` で改行を変換する候補で、中身に CRLF がある
+  - 止めるときは、`public_check` の保留と同じく送らずに `precondition` で止め、停止の理由に文書の相対パスと「属性による変換があるため公開前の検査で扱えない」ことを載せる。設計の文書に clean フィルタを当てるプロジェクトは無い前提で、当たった場合は利用者が手で送る
   - 副作用: 検査を通ったときだけ、オブジェクトストアへの blob の書き込み
 - `commit_blobs`
   - 副作用: `git read-tree`・`git update-index --cacheinfo`・`git write-tree`・`git commit-tree` を打つ。どれも `GIT_INDEX_FILE` を `scratch` の下の一時ファイルにして打つ。作業場所の HEAD・インデックス・作業ファイルを動かさない
@@ -142,6 +147,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `public_check` | 伏せる値か新しい識別子がある | 直しの中身 | 2 つの検査 | 保留にして止める（決定 1 の手順 2） | `incomplete`。停止の理由に検査の種類と文書の相対パスだけ | conductor が値を消すか、公開してよいと答えてから `retry`（決定 1） |
+| `public_check` | 候補に属性による変換（clean フィルタ・改行の変換）が当たる | プロジェクトの `.gitattributes`・`core.autocrlf` | `git check-attr` と中身の CRLF | 送らずに止める。blob を書かない | `precondition`。停止の理由に文書の相対パス | 利用者が手で送るか、変換を外してから `retry` |
 | `public_check` | 公開範囲を照会できない | GitHub の失敗 | `run.publish_all` の `Precondition` | 保留と同じく送らずに止める | `precondition` | `retry` で手順 2 からやり直す |
 | `commit_blobs` | コミットを作れない | git の失敗 | `git.GitError` | 呼び手へ上げる（`precondition`） | `precondition` | 作業場所は動いていないので `retry` で手順 2 から |
 | `write_bundle` | bundle を書けない | 保存先の権限・git の失敗 | 終了コード | 呼び手へ上げる（`precondition`）。一時の bare リポジトリは消す | `precondition` | HEAD を進める前なので作業場所は動いていない。`retry` で決定 1 の手順 2 から |
@@ -187,7 +193,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `hold_fixes` | 候補を直したまま欠けで止まると、HEAD のコミットが直しと `NDF-Reading-Check` の行を持ち、偽の GitHub の PR の head がそれを指し、行があり、bundle が無く、CI を待たない | 候補が空なら HEAD も行も変わらない。承認資料だけの変更で Git に何も渡さない | push が拒まれると行と bundle が残る |
-| `public_check` | 秘密の形の値で保留になり、PR が変わらず、その中身の blob がオブジェクトストアに無い（`git cat-file -e` が失敗する） | PR の head にすでにある URL を使うだけなら保留にならない | 照会できないと送らない |
+| `public_check` | 秘密の形の値で保留になり、PR が変わらず、その中身の blob がオブジェクトストアに無い（`git cat-file -e` が失敗する）。通ったときの blob の中身が検査したバイト列と同じ | PR の head にすでにある URL を使うだけなら保留にならない | 照会できないと送らない。属性 `filter` の付いた候補や、改行の変換が当たり CRLF を持つ候補では、blob を書かずに止まる |
 | `new_identifiers` | PR にも要求仕様書にも無いホスト名を返す | 同じ識別子が `known` にあれば返さない | — |
 | `commit_blobs`・`advance` | 作ったコミットの親が元の HEAD で、候補だけが変わる | 候補の外のインデックスと作業ファイルが呼ぶ前と同じ | 手順 1 の後に HEAD が動くと `advance` が断る。手順 1 の後に候補の文書を `git add` すると、`advance` がインデックスを上書きせずに `IndexMoved` を上げ、ステージした版が残る |
 | `fix_index` | 記録と同じインデックスなら HEAD にそろえる | — | 中断の後に候補の文書をステージしていれば、インデックスを上書きせずに `IndexMoved` |
