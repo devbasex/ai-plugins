@@ -656,6 +656,13 @@ def read_kind(conn: sa.Connection, machine_id: str, kind: str, rev: int) -> list
     return [_event(r) for r in conn.execute(sa.select(EVENTS).where(*where).order_by(EVENTS.c.seq))]
 
 
+def read_last_of_kind(conn: sa.Connection, machine_id: str, kind: str) -> Optional[model.Event]:
+    """1 つのステートマシンの、種類 `kind` の最後の事象（無ければ None）。SQL は 1 回で、全履歴を読まない。"""
+    q = sa.select(EVENTS).where(EVENTS.c.machine_id == machine_id, EVENTS.c.kind == kind)
+    row = conn.execute(q.order_by(EVENTS.c.seq.desc()).limit(1)).first()
+    return None if row is None else _event(row)
+
+
 def last_seq(conn: sa.Connection, machine_id: str) -> int:
     """最後の事象の番号（事象が無ければ 0）。事象を読まずに、追記が増えたかを確かめる。"""
     latest = sa.func.coalesce(sa.func.max(EVENTS.c.seq), 0)
