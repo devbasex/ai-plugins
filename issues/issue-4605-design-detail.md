@@ -37,7 +37,7 @@ plugins/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/testing/declared.py` | 変更 | 設定の本文から suite の `ci_jobs` を、テストとテストでないものに分けて読む | `testing/weight` | `JobRef`（新設）、`CiJobs`（新設） | `ci_jobs_of`（新設） |
-| `plugins/ndf/src/ndf/adapters/ci.py` | 変更 | ジョブのチェックの名前を読み、必須のチェックと突き合わせてテストのチェックを決める | `testing/declared` | モジュール | `workflow_checks`（新設）、`test_checks`（新設）、`_job_pattern`（新設） |
+| `plugins/ndf/src/ndf/adapters/ci.py` | 変更 | ジョブのチェックの名前を読み、必須のチェックと突き合わせてテストのチェックを決める。設定から決めた名前は分割の番号を保って分類する | `testing/declared` | モジュール | `workflow_checks`（新設）、`test_checks`（新設）、`_job_pattern`（新設）、`read`・`split_failed`・`Classifier`・`is_test_check`（変更。`named`） |
 | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 1 つのコミットの複数のファイルを 1 回の GraphQL の要求で読む | `github_pulls` | `GitHub` | `files_in`（新設） |
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `--required-key` の経路で、落ちた必須のチェックがあるときだけテストのチェックを決める | `adapters/ci`・`adapters/github`・`testing/declared` | `HeadReader` | `HeadReader.__call__`（変更）、`HeadReader._tests_for`（新設）、`_watch`（変更）、`_report`（変更） |
 | `plugins/ndf/src/ndf/ci_setup.py` | 変更 | `_job_checks` を `workflow_checks` の値の集合にする | `adapters/ci` | モジュール | `_job_checks`（変更） |
@@ -95,10 +95,15 @@ plugins/ndf/
 
 `test_checks` の手順:
 
-1. テストの suite の `ci_jobs` が指すジョブを集める。`job` があれば、そのジョブだけを集める。ファイルだけなら、そのファイルのすべてのジョブから、テストでない suite が指すジョブを除いたものを集める。テストでない suite がファイルだけを指すなら、そのファイルのすべてのジョブを除く
-2. ファイルだけの指定から集めたジョブは、そのファイルの残りのジョブのまとまりの名前が 1 つのときだけ使う。2 つ以上なら、そのファイルからは集めない（分類の保留）
-3. `required` の名前ごとに、集めたジョブのどれかの照合の形に当たれば、テストのチェックに入れる。当たるかは、必須のチェックの検証のキー（`required_key`）を照合の形で調べる。キーが分割を名指ししていなければ、ジョブのまとまりの名前の照合の形でも調べる。`Tests / pytest` は前置きを外した `pytest` で、`pytest (1/6)` は名指しのまま突き合わせる
-4. `workflows` の値が None のファイル（無い・読めない）は、ジョブが無いものとして飛ばす
+1. テストの suite の `ci_jobs` が指すジョブを集める。`job` があれば、そのジョブを集める。ファイルだけなら、そのファイルのすべてのジョブを集める
+2. 集めたジョブから、テストでない suite の `ci_jobs` が指すジョブを除く。除くのは指定の形によらない。テストとテスト以外の suite が同じジョブを指せば、テストの側が `<ファイル>#<ジョブ ID>` で明示していても、そのジョブは分類から除く。テストでない suite がファイルだけを指すなら、そのファイルのすべてのジョブを除く
+
+除く側を優先する理由: 共用のジョブの落ちは、テストの落ちか静的解析の落ちかを結果から決められない。テストの側を優先すると、静的解析の落ちを `test_failed` に分け、プランが静的解析の修正の経路から外れる。除けば、今と同じ `check_failed` の側になる（基本設計の「テストでない suite の `ci_jobs` が指すジョブに当たる必須のチェックは除く」）。
+3. ファイルだけの指定から集めたジョブは、そのファイルの残りのジョブのまとまりの名前が 1 つのときだけ使う。2 つ以上なら、そのファイルからは集めない（分類の保留）
+4. `required` の名前ごとに、集めたジョブのどれかの照合の形に当たれば、テストのチェックに入れる。当たるかは、必須のチェックの検証のキー（`required_key`）を照合の形で調べる。キーが分割を名指ししていなければ、ジョブのまとまりの名前の照合の形でも調べる。`Tests / pytest` は前置きを外した `pytest` で、`pytest (1/6)` は名指しのまま突き合わせる
+5. `workflows` の値が None のファイル（無い・読めない）は、ジョブが無いものとして飛ばす
+
+返す名前は、`required` の名前そのままである。分割を名指しした必須のチェック（`pytest (1/6)`）は分割の番号を保つ。
 
 - `workflow_checks`
   - 事後条件: `YAML(typ="safe")` で読み、任意のオブジェクトを作らない（設計書の外部の調査 LIB1）
@@ -114,7 +119,9 @@ plugins/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `test_checks` | テストの suite が `<ファイル>#<ジョブ ID>` を指す | そのジョブだけを候補にする |
+| `test_checks` | テストの suite が `<ファイル>#<ジョブ ID>` を指し、テストでない suite はそのジョブを指さない | そのジョブを候補にする |
+| `test_checks` | テストの suite とテストでない suite が、どちらも同じ `<ファイル>#<ジョブ ID>` を指す | そのジョブを候補から除く（テストでない側を優先） |
+| `test_checks` | テストの suite が `<ファイル>#<ジョブ ID>` を指し、テストでない suite がそのファイルだけを指す | そのジョブを候補から除く |
 | `test_checks` | テストの suite がファイルだけを指し、テストでない suite が同じファイルのジョブを指す | そのジョブを候補から除く |
 | `test_checks` | 同上で、テストでない suite もファイルだけを指す | そのファイルのどのジョブも候補にしない |
 | `test_checks` | ファイルだけの指定で、残りのジョブのまとまりの名前が 1 つ | 残りのジョブを候補にする |
@@ -140,7 +147,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `workflow_checks` | `name` のあるジョブはその名前、無いジョブはジョブ ID | `jobs` が空で空の辞書 | 読めない本文・`jobs` の無い本文で None |
 | `_job_pattern` | `pytest (${{ matrix.shard }}/6)` のまとまりの名前が `pytest`、照合の形が `pytest (1/6)` に当たる | `test (${{ matrix.os }})` が `test (ubuntu)` に当たり、まとまりの名前は式を含んだまま | 式の無い名前は文字どおりにだけ当たる |
-| `test_checks` | ai-plugins の設定（書き換え後）と `pytest.yml` の形で `["pytest"]`（受け入れ条件 1） | ファイルだけの指定で分割と集約のジョブだけなら `pytest`。`Tests / pytest` と `pytest (1/6)` の必須のチェックにも当たる | `pytest-scope` が同居すれば保留、lint だけが必須なら保留、テストと lint が同じファイルだけを指せば空（受け入れ条件 5） |
+| `test_checks` | ai-plugins の設定（書き換え後）と `pytest.yml` の形で `["pytest"]`（受け入れ条件 1） | ファイルだけの指定で分割と集約のジョブだけなら `pytest`。`Tests / pytest` と `pytest (1/6)` の必須のチェックにも当たる | `pytest-scope` が同居すれば保留、lint だけが必須なら保留、テストと lint が同じファイルだけを指せば空（受け入れ条件 5）。テストと lint の suite がどちらも `<ファイル>#<ジョブ ID>` で同じジョブを指せば、そのジョブの必須のチェックを返さない。テストの suite が `#<ジョブ ID>` で指し、lint の suite が同じファイルだけを指しても返さない |
 | `ci_setup._job_checks` | 今のテストが通る（振る舞いを変えない） | — | — |
 
 ## 1 つのコミットの複数のファイルを読む（`GitHub.files_in`）
@@ -186,8 +193,11 @@ plugins/ndf/
 | `HeadReader` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 項目 `always_tests: bool = False` と、SHA → テストのチェックを覚える `_tests_at: dict[str, list[str]]`（`init=False`）を足す。設定の値は #5041 の `_project_at` が SHA ごとに覚えたものを使う | テストのチェックの名前を、`required_key` があるときは読んでいるコミットから決める |
 | `HeadReader.__call__` | 同上 | 変更 | 変えない | `required_key` があるとき、落ちた必須のチェックがあるか `always_tests` が真なら `_tests_for(sha)` で `self.tests` を決め、同じチェックの一覧で読み直す |
 | `HeadReader._tests_for` | 同上 | 新設 | `(self, sha: str) -> list[str]` | 覚えた設定から `ci_jobs_of` を読み、そのファイルを `GitHub.files_in` で読み、`test_checks` で名前を決めて覚える |
-| `_watch` | 同上 | 変更 | 変えない | `--required-key` のとき、停止理由を決める分類（`Classifier`）と `known_cause` に `reader.tests` を使う。`always_tests` を「`--after-merge` があり `--merge-failed` が空でない」ときに真にする |
+| `_watch` | 同上 | 変更 | 変えない | `--required-key` のとき、停止理由を決める分類（`Classifier`。`named` を真にする）と `known_cause` に `reader.tests` を使う。`HeadReader` の読み直しも `read` に `named` を真で渡す。`always_tests` を「`--after-merge` があり `--merge-failed` が空でない」ときに真にする |
 | `_report` | 同上 | 変更 | 引数 `tests: Optional[list[str]] = None` を足す（None なら今と同じ `args.test`） | 結果の項目の `test` を、決めたテストのチェックで付ける |
+| `read`・`split_failed`・`Classifier`・`is_test_check` | `plugins/ndf/src/ndf/adapters/ci.py` | 変更 | 引数（`Classifier` は項目）`named: bool = False` を足す | 真なら、チェックがテストのチェックかを `fulfils`（必須のチェックの検証のキー `required_key` の規則。分割を名指しした名前はその分割だけに当たる）で決める。偽なら今と同じ `bare_names` で決める |
+
+設定から決める経路で `named` を真にする理由: `test_checks` は、分割を名指しした必須のチェック（`pytest (1/6)`）を分割の番号を保ったまま返す。その名前を今の `read` と `Classifier` に渡すと、`bare_names` が分割の番号を外して `pytest` にまとめる。すると、テストと判定した分割が 1 件だけでも、同じ名前にまとまる別の分割の落ちまで `test_failed` になり、プランが誤った修正の経路へ進む。`--test` で手で渡す名前は、今と同じく分割ジョブの一致で数える（#3153）ので、`named` は偽のままにする。結果 JSON の `test` には、`test_checks` が返した名前をそのまま書く。
 
 - `HeadReader._tests_for`
   - 事前条件: `_required_for(sha)` が同じ SHA の設定を読んで覚えている
@@ -218,7 +228,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `HeadReader.__call__` | `pytest (1/6)` の落ちで停止理由 `test_failed`、結果の項目の `test` が真（受け入れ条件 1・2） | 必須のチェックがすべて通るコミットでワークフローを読まない。同じ SHA の落ちの読み直しで取得が 1 回のまま。HEAD が動くと新しいコミットで決め直す。読んでいるコミットで `unit-tests` に改名されていれば、その落ちを `test_failed` | ワークフローの照会の失敗で `_github_stopped` と同じ停止理由。`lint` の落ちは `check_failed`（受け入れ条件 5） |
+| `HeadReader.__call__` | `pytest (1/6)` の落ちで停止理由 `test_failed`、結果の項目の `test` が真（受け入れ条件 1・2）。必須のチェック `pytest (1/6)` と `pytest (2/6)` のうちテストと決めたのが `pytest (1/6)` だけなら、`pytest (2/6)` の落ちは `check_failed` で、結果 JSON の `test` は `pytest (1/6)` | 必須のチェックがすべて通るコミットでワークフローを読まない。同じ SHA の落ちの読み直しで取得が 1 回のまま。HEAD が動くと新しいコミットで決め直す。読んでいるコミットで `unit-tests` に改名されていれば、その落ちを `test_failed` | ワークフローの照会の失敗で `_github_stopped` と同じ停止理由。`lint` の落ちは `check_failed`（受け入れ条件 5） |
 | `_watch` | `--required` と `--test` の呼び出しは設定もワークフローも読まない（決定 2 の「手で渡す名前」） | テストの suite の無い設定のコミットで今と同じ結果（受け入れ条件 4） | — |
 
 受け入れ条件 3（テンプレートの `on_cause` の行き先）は、テンプレートを読むテストで確かめる（設計書のテスト設計の 3 の行）。

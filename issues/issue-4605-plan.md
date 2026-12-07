@@ -15,7 +15,7 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/testing/declared.py` | `JobRef`・`CiJobs`・`ci_jobs_of` を新設し、設定の本文から suite の `ci_jobs` をテストとテストでないものに分けて読む |
-| `plugins/ndf/src/ndf/adapters/ci.py` | `workflow_checks`（ジョブ ID → チェックの名前）・`_job_pattern`（式を含む名前の照合の形）・`test_checks`（設計書の決定 1 の規則）を新設する |
+| `plugins/ndf/src/ndf/adapters/ci.py` | `workflow_checks`（ジョブ ID → チェックの名前）・`_job_pattern`（式を含む名前の照合の形）・`test_checks`（設計書の決定 1 の規則）を新設する。`read`・`split_failed`・`Classifier`・`is_test_check` に `named` を足し、設定から決めた名前を分割の番号を保って分類する |
 | `plugins/ndf/src/ndf/ci_setup.py` | `_job_checks` を `workflow_checks` の値の集合にする（振る舞いは変えない） |
 | `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.files_in` を新設し、1 つのコミットの複数のファイルを 1 回の GraphQL の要求で読む |
 | `plugins/ndf/src/ndf/ci_cli.py` | `HeadReader` に `always_tests`・`_tests_at` と `_tests_for` を足し、落ちた必須のチェックがあるときだけテストのチェックを決める。`_watch` は分類に `reader.tests` を使い、`_report` は引数 `tests` を受ける |
@@ -47,9 +47,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 ### Task 2: 設定の `ci_jobs` とワークフローのジョブから、必須のチェックのうちテストを走らせるものを決める
 
 - **対象ファイル:** `plugins/ndf/src/ndf/testing/declared.py`・`plugins/ndf/src/ndf/adapters/ci.py`・`plugins/ndf/src/ndf/ci_setup.py`・`plugins/ndf/tests/testing/test_declared_test_checks.py`
-- **変更内容:** 詳細設計の 2 つの節のとおりに足す。「設定から suite の `ci_jobs` を読む」と「ジョブのチェックの名前とテストのチェックの判定」である。`ci_setup._job_checks` は `workflow_checks` へ寄せる
+- **変更内容:** 詳細設計の 2 つの節のとおりに足す。「設定から suite の `ci_jobs` を読む」と「ジョブのチェックの名前とテストのチェックの判定」である。テストとテスト以外の suite が同じジョブを指せば、指定の形によらずそのジョブを除く。`read`・`split_failed`・`Classifier`・`is_test_check` に `named` を足す。`ci_setup._job_checks` は `workflow_checks` へ寄せる
 - **満たす受け入れ条件:** 4605:1・4605:4・4605:5
-- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは、設計書のテスト設計の行を `test_checks` の入力で書く（決定 1 の 8 行、5（lint だけが必須）、4、5）。`ci_setup._job_checks` は今のテストを変えずに通す
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは、設計書のテスト設計の行を `test_checks` の入力で書く（決定 1 の 8 行、5（lint だけが必須）、4、5）。詳細設計の `test_checks` の異常の列（テストと lint が同じ `<ファイル>#<ジョブ ID>` を指す）と、`named` が真のときに名指しの分割だけをテストと数えるテストも足す。`ci_setup._job_checks` は今のテストを変えずに通す
 
 ### Task 3: 1 つのコミットの複数のファイルを 1 回の GraphQL の要求で読む
 
@@ -62,6 +62,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_cli.py`・`.ndf/project.json`・`plugins/ndf/tests/adapters/test_ci_cli_watch_tests.py`
 - **変更内容:** `HeadReader`・`_watch`・`_report` を変える。詳細設計の「CI の待ちがテストのチェックを決める」のとおりである（設計書の決定 2）。ai-plugins の設定の `ci_jobs` をジョブ ID で指す（設計書の「このリポジトリだけの事情」）
+- **人の承認が必要な操作（共通原則 C7）:** このタスクは、既存の利用者の設定 `.ndf/project.json` の `test.suites` を書き換える。書き換えるのは `pytest-ndf` の `ci_jobs` を `.github/workflows/pytest.yml#pytest-shard` に、`pytest` の `ci_jobs` を `.github/workflows/pytest.yml#pytest` にする 2 か所である。新しい承認の工程は足さない。変更は実装の中でコミットし、この変更を含む既存の承認ゲート（リリース承認ゲート）では、MVV 判定による自動の承認を使わず、人が承認する。承認資料には、C7 に当たることと、書き換える前と後の値を載せる
 - **満たす受け入れ条件:** 4605:1・4605:2・4605:3・4605:4・4605:5
 - **進め方:** 失敗するテスト → 通す最小の実装（Task 1 のテストも通る）→ 整理。失敗するテストは、設計書のテスト設計の 1・2・4、1（ai-plugins の設定の書き換え）、決定 2 の 5 行である。受け入れ条件 3（テンプレートの行き先）は、既存のテストを変えずに通すことで確かめる。そのテストは `plugins/ndf/tests/support/impl_plan_shape.py` の形を確かめる
 

@@ -27,6 +27,10 @@
         "plugins/ndf/src/ndf/adapters/ci.py::workflow_checks",
         "plugins/ndf/src/ndf/adapters/ci.py::test_checks",
         "plugins/ndf/src/ndf/adapters/ci.py::_job_pattern",
+        "plugins/ndf/src/ndf/adapters/ci.py::read",
+        "plugins/ndf/src/ndf/adapters/ci.py::split_failed",
+        "plugins/ndf/src/ndf/adapters/ci.py::Classifier",
+        "plugins/ndf/src/ndf/adapters/ci.py::is_test_check",
         "plugins/ndf/src/ndf/ci_setup.py::_job_checks",
         "plugins/ndf/tests/testing/test_declared_test_checks.py"
       ],
