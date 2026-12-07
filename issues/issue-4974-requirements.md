@@ -83,19 +83,28 @@ cause.kind: bad_report
 - [ ] 1. 作業の担当が結果ファイルを status `ok` で書き、outputs の `requirements_docs` に Issue ごとの要求仕様書のパス（SHA-256 を書かない文字列の並び）を並べると、工程「要求と受け入れ条件」は完了する。`ndf progress show` の記録には、各パスと SHA-256 が載る。conductor は `ndf progress finish` を打たない
 - [ ] 2. 作業の担当が結果ファイルを status `gate` で書いて同じパスを並べ、`ndf progress answer --answer approved` で承認すると、工程は完了し、受け入れ条件 1 と同じく記録にパスと SHA-256 が載る。`足りない出力: requirements_docs` で失敗しない
 - [ ] 3. 作業種別 `requirements` の起動指示に、「結果ファイルに必ず入れる outputs: 無し」の行が載らない。代わりに `requirements_docs` を必ず入れる名前として示す
-- [ ] 4. 作業の担当が status `ok` で、outputs に `requirements_docs` を書かずに終えると、工程の結果は作業を残したものとして返る。残した作業の一覧（gaps）に `requirements_docs` の欠けが載る。工程の出力の規約違反（`bad_report`）としては止まらない
-- [ ] 5. 作業の担当が `requirements_docs` に文字列の並びでない値を書いたときも、受け入れ条件 4 と同じく、作業を残したものとして返る
+- [ ] 4. ~~作業の担当が status `ok` で、outputs に `requirements_docs` を書かずに終えると、工程の結果は作業を残したものとして返る。残した作業の一覧（gaps）に `requirements_docs` の欠けが載る。工程の出力の規約違反（`bad_report`）としては止まらない~~ → 作業の担当が完了を返したのに、結果ファイルに要求仕様書のパスの一覧が無い場合、工程は未完了で止まり、足りないものとして要求仕様書のパスの一覧を示す。工程の出力の誤りとしては失敗しない。要求仕様書ができている場合は、パスの一覧を補って工程を完了できる（2026-12-07、設計のレビューで、利用者が次に何をすればよいか分かる文に直した。条件の中身は変えていない）
+- [ ] 5. ~~作業の担当が `requirements_docs` に文字列の並びでない値を書いたときも、受け入れ条件 4 と同じく、作業を残したものとして返る~~ → 作業の担当がパスの一覧の欄に、パスを並べたもの以外の値を書いた場合も、受け入れ条件 4 と同じく工程は未完了で止まり、足りないものとしてパスの一覧を示す（2026-12-07、受け入れ条件 4 と同じ理由で文を直した。条件の中身は変えていない）
 - [ ] 6. 出力に対象の Issue のパスが欠けているか、パスのファイルが無いときは、今と同じく工程を完了にしない（退行しない）
       前提の確認: `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress/test_requirements_stage.py -q -n 4 -k "refuses_an_output_without_the_path_of_each_issue or records_each_path_with_its_sha256 or check_on_the_requirements_stage_refuses or finish_refuses_requirements"` → 6 件が通る（NDF 11.3.5、2026-12-07）
+
+### エンジニア向けの補足
+
+- 受け入れ条件 4・5 の「未完了で止まる」は、作業の結果が `stopped`（理由 `incomplete`）になることを指す。残した作業の一覧 `gaps` に、`kind` が `output`、`name` が `requirements_docs` の項目が載る。工程の失敗の種類は `bad_report` にならない
+- 止まった後は、conductor が `ndf progress retry` で作業をやり直すか、要求仕様書ができていれば `ndf progress check` の後に `ndf progress finish --output` でパスの一覧を渡して工程を終える
 
 ## 影響
 
 | 対象 | 影響 |
 | --- | --- |
 | 公開インタフェース | 変わらない。コマンドと工程の出力の形は今の約束のままで、作業の担当への起動指示の文だけが変わる |
-| 重さ | 無人で流すスプリントが、最初の工程で毎回止まる。回避の手段は、conductor が `steps`・`summary`・`outputs` をそろえた出力の JSON を作り、`ndf progress check` の後に `ndf progress finish --output` で工程を終えること |
+| 重さ | これまでは、無人で流すスプリントが最初の工程で止まり、スプリントを進める AI が出力を作って工程を手で終えていた。この変更で、作業の担当がパスの一覧を結果ファイルに書けば、その操作は必要なくなる（これまでの手順の詳細は下の補足） |
 | データ | 記録の形は変わらない。移行は無い |
 | 既存の振る舞い | 作業種別 `requirements` の作業の結果の受け取り方と、その起動指示 |
+
+### エンジニア向けの補足
+
+これまでの回避の手順は、conductor が `steps`・`summary`・`outputs` をそろえた出力の JSON を作り、`ndf progress check` の後に `ndf progress finish --output` で工程を終えることだった。
 
 ## 用語
 
