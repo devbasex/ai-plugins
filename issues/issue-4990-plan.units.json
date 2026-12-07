@@ -20,6 +20,8 @@
         "plugins/ndf/src/ndf/adapters/github_merge.py::CheckResult",
         "plugins/ndf/src/ndf/adapters/github_merge.py::guarded_verify_query",
         "plugins/ndf/src/ndf/adapters/github_merge.py::required_of",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::flagged_required",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::required_targets",
         "plugins/ndf/src/ndf/adapters/github_merge.py::chosen_results",
         "plugins/ndf/src/ndf/adapters/github_merge.py::check_verdict",
         "plugins/ndf/tests/adapters/test_github_merge.py"
@@ -50,9 +52,11 @@
         "plugins/ndf/src/ndf/adapters/github.py::GitHub._merge_with",
         "plugins/ndf/src/ndf/adapters/github.py::GitHub.merge",
         "plugins/ndf/src/ndf/adapters/github.py::GitHub._guarded_read",
+        "plugins/ndf/src/ndf/adapters/github.py::GitHub._guarded_check",
         "plugins/ndf/src/ndf/adapters/github.py::GitHub._queue_refusal",
         "plugins/ndf/src/ndf/adapters/github_merge.py::MergeExpect",
         "plugins/ndf/src/ndf/adapters/github_merge.py::MergeRoute",
+        "plugins/ndf/src/ndf/adapters/github_queue.py::send_guarded",
         "plugins/ndf/tests/adapters/test_ci_cli_target.py"
       ],
       "lines": 520,
@@ -87,12 +91,12 @@
         "plugins/ndf/src/ndf/ci_queue_merged.py::PlainSend",
         "plugins/ndf/src/ndf/ci_queue_merged.py::PlainCheck",
         "plugins/ndf/src/ndf/ci_queue_merged.py::PlainRecords",
-        "plugins/ndf/src/ndf/ci_queue_merged.py::PlainPick",
         "plugins/ndf/src/ndf/ci_queue_merged.py::render_send",
         "plugins/ndf/src/ndf/ci_queue_merged.py::render_check",
         "plugins/ndf/src/ndf/ci_queue_merged.py::plain_records",
         "plugins/ndf/src/ndf/ci_queue_merged.py::reusable_send",
-        "plugins/ndf/src/ndf/ci_queue_merged.py::pick_plain",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::pick_check",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::pick_send",
         "plugins/ndf/tests/adapters/test_ci_cli_queue_merged.py"
       ],
       "lines": 380,
@@ -108,6 +112,8 @@
         "plugins/ndf/src/ndf/ci_plan.py::plain_merge",
         "plugins/ndf/src/ndf/ci_plan.py::UNENFORCEABLE",
         "plugins/ndf/src/ndf/ci_cli.py::_send_merge",
+        "plugins/ndf/src/ndf/ci_cli.py::_approval_of",
+        "plugins/ndf/src/ndf/ci_cli.py::_Reading",
         "plugins/ndf/src/ndf/ci_cli.py::_Reading.expect",
         "plugins/ndf/tests/adapters/test_ci_cli_target.py"
       ],
@@ -120,8 +126,8 @@
       "title": "マージ済みの PR への打ち直しで、記録から結果を返す",
       "files": [
         "plugins/ndf/src/ndf/ci_plan.py::reconcile_merged",
-        "plugins/ndf/src/ndf/ci_plan.py::_unreconciled",
         "plugins/ndf/src/ndf/ci_queue_merged.py::plain_reconcile",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::plain_unreconciled",
         "plugins/ndf/tests/adapters/test_ci_cli_queue_merged.py"
       ],
       "lines": 350,

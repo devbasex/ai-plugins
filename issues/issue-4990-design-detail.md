@@ -29,17 +29,17 @@ plugins/ndf/src/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 送り方を決め、承認に結び付いた通常のマージの順序を組む | `ci_queue_merged`・`adapters.github`・`core.merge_method` | `ci_plan`、`Plan` | `Plan`（変更）、`method_check`（変更）、`plain_merge`（新設）、`reconcile_merged`（変更）、`_unreconciled`（変更）、`UNENFORCEABLE`（削除） |
-| `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` の結果を組み立てる | `ci_plan` | `ci_cli`、`_Reading` | `_send_merge`（変更）、`_Reading.expect`（変更） |
-| `plugins/ndf/src/ndf/ci_queue_merged.py` | 変更 | マージの後の突き合わせと、通常のマージの記録を持つ | `adapters.github_queue`・`core.merge_approval`・`core.release_approval` | `ci_queue_merged` | `PlainBinding`・`PlainSend`・`PlainCheck`・`PlainRecords`（新設）、`render_send`・`render_check`・`plain_records`・`reusable_send`・`pick_plain`・`config_drift_at`・`stale_base_of`・`rejection_ids`・`plain_warnings`・`plain_result`・`plain_reconcile`（新設）、`config_drift`（変更） |
-| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 送る直前の照会とマージの要求を打つ | `adapters.github_merge`・`adapters.github_queue` | `GitHub` | `_merge_with`（変更）、`_guarded_read`（新設）、`_queue_refusal`（新設） |
-| `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 送る直前の照会の文と、承認・保護の判定を持つ | 無し | `github_merge`、`MergeExpect`、`MergeRoute` | `Guard`・`Pin`・`RequiredCheck`・`Required`・`CheckResult`（新設）、`guarded_verify_query`・`pin_of`・`required_of`・`chosen_results`・`check_verdict`・`review_verdict`・`state_verdict`・`protection_stop`（新設）、`MergeExpect`・`MergeRoute`（変更） |
-| `plugins/ndf/src/ndf/adapters/github_queue.py` | 変更 | 適用前のコミットを求める | `adapters.github`（Protocol） | `github_queue` | `MergedBasis`（新設）、`merged_basis`（新設）、`pre_merge_commit`（変更。中身を `merged_basis` へ移す） |
+| `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 送り方を決め、承認に結び付いた通常のマージの順序を組む | `ci_queue_merged`・`adapters.github`・`core.merge_method` | `ci_plan`、`Plan` | `Plan`（変更）、`method_check`（変更）、`plain_merge`（新設）、`reconcile_merged`（変更）、`UNENFORCEABLE`（削除）。`_unreconciled` は変えない |
+| `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` の結果を組み立てる | `ci_plan` | `ci_cli`、`_Reading` | `_send_merge`（変更）、`_approval_of`（変更）、`_Reading`（欄 `seen` を足す）、`_Reading.expect`（変更） |
+| `plugins/ndf/src/ndf/ci_queue_merged.py` | 変更 | マージの後の突き合わせと、通常のマージの記録を持つ | `adapters.github_queue`・`core.merge_approval`・`core.release_approval` | `ci_queue_merged` | `PlainBinding`・`PlainSend`・`PlainCheck`・`PlainRecords`（新設）、`render_send`・`render_check`・`plain_records`・`reusable_send`・`pick_check`・`pick_send`・`config_drift_at`・`stale_base_of`・`rejection_ids`・`plain_warnings`・`plain_result`・`plain_reconcile`・`plain_unreconciled`（新設）、`config_drift`（変更） |
+| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 送る直前の照会とマージの要求を打つ | `adapters.github_merge`・`adapters.github_queue` | `GitHub` | `_merge_with`（変更）、`_guarded_read`・`_guarded_check`・`_queue_refusal`（新設） |
+| `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 送る直前の照会の文と、承認・保護の判定を持つ | 無し | `github_merge`、`MergeExpect`、`MergeRoute` | `Guard`・`Pin`・`RequiredCheck`・`Required`・`CheckResult`（新設）、`guarded_verify_query`・`pin_of`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`・`review_verdict`・`state_verdict`・`protection_stop`（新設）、`MergeExpect`・`MergeRoute`（変更） |
+| `plugins/ndf/src/ndf/adapters/github_queue.py` | 変更 | 適用前のコミットを求め、送る直前の確かめを書き込みの順番の中で打つ | `adapters.github`（Protocol） | `github_queue` | `MergedBasis`（新設）、`merged_basis`（新設）、`pre_merge_commit`（変更。中身を `merged_basis` へ移す）、`send_guarded`（変更。確かめの関数を受け取れるようにする） |
 | `plugins/ndf/tests/adapters/test_ci_cli_target.py` | 変更 | 承認に結び付いた `direct`・保護のある `strict` の送り方と止まり方を縛る | — | — | — |
 | `plugins/ndf/tests/adapters/test_ci_cli_queue_merged.py` | 変更 | マージの後の突き合わせと打ち直しを縛る | — | — | — |
 | `plugins/ndf/tests/adapters/test_github_merge.py` | 変更 | 保護の判定の純粋な関数を縛る | — | — | — |
 | `plugins/ndf/skills/release/references/release-workflow.md` | 変更 | 断ると書いた記述を消し、新しい `outputs` の値を受けたら利用者へ知らせると定める | — | — | — |
-| `docs/specifications/ndf-release-approval-from-settings.md`・`docs/specifications/ndf-ci-merge-queue-self-check.md` | 変更 | 断ると書いた記述を、事前に防ぐ範囲とマージの後に知らせる内容へ書き換える | — | — | — |
+| `docs/specifications/ndf-release-approval-from-settings.md`・`docs/specifications/ndf-ci-merge-queue-self-check.md` | 変更 | 断ると書いた記述を、送信前に確認する条件・事前には防げない変更・マージの後に知らせる内容へ書き換える | — | — | — |
 
 ## 送り方の決定（`ci_plan.method_check`）
 
@@ -52,13 +52,16 @@ plugins/ndf/src/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Plan` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 欄を足す: `bound: bool = False`、`method: str = ""`、`base_tip: str = ""` | `bound` が真なら「キューへ切り替えない」「マージの後に突き合わせる」の 2 つの印を同時に表す。`method` は設定の `merge.method`（`direct`・`strict`）、`base_tip` は `strict` で最新化を確かめた本番ブランチの先頭 |
-| `method_check` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 変えない: `(args, hub, pull, pair) -> tuple[Plan, Optional[dict]]` | 承認の値つきの `direct` と規則のある `strict` を断らず、`rule_refusal` を通した後に `Plan(bound=True, ...)` を返す |
+| `method_check` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 変えない: `(args, hub, pull, pair) -> tuple[Plan, Optional[dict]]` | 承認の値つきの `direct` と規則のある `strict` を断らず、`rule_refusal` を通した後に `Plan(bound=True, ...)` を返す。`--approved-config` だけの呼び出しと、設定の方式と違う必須の `--method` は止める |
 | `UNENFORCEABLE` | `plugins/ndf/src/ndf/ci_plan.py` | 削除 | — | 使う箇所が無くなるので消す |
+
+この節の「承認の値つき」は、`--presentation`・`--approval`・`--approved-config` の 3 つがそろった呼び出しをいう。今の `method_check` は `--approved-config` の有無だけで分けているが、新しい経路はこの分け方を引き継がない。`--approved-config` だけの呼び出しは、`bound_check` が設定の一致だけを照らし、承認のコメントを照らさないためである（`bound_of` は `--approval` が無いと None を返す）。3 つがそろえば、`method_check` より前に `_approval_of` の `bound_check` が承認を照らし終えている。そのため `method_check` は 3 つがそろったことだけを確かめれば、有効な承認を確かめた呼び出しだけを新しい経路へ進められる。
 
 `Plan` の 2 つの印を 1 つの欄 `bound` にまとめた理由: 設計書は 2 つの印を挙げる。どちらも「承認に結び付いた `direct` と保護のある `strict`」のときだけ真になり、片方だけが真になる送り方が無い。欄を分けると、片方だけを立てた組み合わせをテストで扱う必要が生じる。
 
 - `method_check`
   - 事後条件: 承認の値つきの本番宛ての `direct` か規則のある `strict` で、`rule_refusal` が None なら、次の値を返す。`Plan(bound=True, branch=pull.base_ref, commit=strategy.merge_commit, method=strategy.merge_method, base_tip=<strict なら compare_tip の tip、direct なら空>)`。承認の値の無い呼び出し・`merge-queue`・規則の無い `strict` の返り値は今と同じ
+  - 事後条件: `Plan(bound=True)` の `commit` は、この後に送る方式そのものである。`--require-method` の `--method` が `commit` と違えば、`Plan(bound=True)` を返さずに `refused` を返す（送信の記録を書く前に止める。`_fast_forward_plan` と同じ照らし方）。`--require-method` の無い `--method` は使わない
   - 副作用: `strict` では今と同じ比較の GET 1 回（`hub.compare_tip`）。回数は変わらない
 
 ### 異常系の処理
@@ -67,17 +70,23 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `method_check` | 規則と設定が食い違う | `direct` なのに merge queue がある、`strict` なのに最新化を求めない、head が最新を含まない | `merge_method.rule_refusal` | 止める | `refused`（食い違いの理由の文。承認の値の無い呼び出しと同じ文）、終了コードは今の `refused` と同じ | 後始末は無い。設定か PR を直して打ち直せる |
 | `method_check` | 規則か設定を読めない | 権限・通信 | `hub.method_rules` が None、`_strategy_of` が None | 止める（今と同じ） | `refused` | 打ち直せる |
+| `method_check` | `--approved-config` だけを受けた | `--presentation` か `--approval` が無い | 3 つの値の有無 | 止める。新しい経路へ進めない | `refused`。理由の文は `_queue_plan` と同じ「承認に結び付けるには `--presentation` と `--approval` も要る」 | 後始末は無い。3 つの値をそろえて打ち直せる |
+| `method_check` | 必須の方式が設定と違う | `--require-method` の `--method` が `merge.commit` と違う | `args.method` と `strategy.merge_commit` の比較 | 止める。送信の記録も書かない | `refused`（指定した方式と設定の方式） | 設定の方式で打ち直せる |
 
 ### 分岐の条件と結果
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `method_check` | 承認の値なし | 今と同じ（変えない） |
+| `method_check` | 承認の値なし（`--approved-config` も無い） | 今と同じ（変えない） |
+| `method_check` | `--approved-config` だけ・`merge-queue` | `_queue_plan` の `refused`（変えない） |
+| `method_check` | `--approved-config` だけ・`strict`・規則なし | `_fast_forward_plan`（変えない） |
+| `method_check` | `--approved-config` だけ・`direct` か規則のある `strict` | `refused`（3 つの値が要る。今も `refused` なので、止まることは変わらず理由の文だけが変わる） |
 | `method_check` | 承認の値つき・`merge-queue` | `_queue_plan`（変えない） |
-| `method_check` | 承認の値つき・`direct`・`rule_refusal` が None | `Plan(bound=True, method="direct")` |
+| `method_check` | 承認の値つき・`direct`・`rule_refusal` が None・必須の方式が設定と同じか指定なし | `Plan(bound=True, method="direct")` |
 | `method_check` | 承認の値つき・`strict`・規則なし | `_fast_forward_plan`（変えない） |
-| `method_check` | 承認の値つき・`strict`・規則あり・`rule_refusal` が None | `Plan(bound=True, method="strict", base_tip=tip)` |
+| `method_check` | 承認の値つき・`strict`・規則あり・`rule_refusal` が None・必須の方式が設定と同じか指定なし | `Plan(bound=True, method="strict", base_tip=tip)` |
 | `method_check` | 承認の値つき・`direct` か `strict`・`rule_refusal` が理由を返す | `refused`（食い違いの理由） |
+| `method_check` | 承認の値つき・`direct` か規則のある `strict`・必須の `--method` が `merge.commit` と違う | `refused`（指定した方式と設定の方式） |
 
 `direct` では規則の照らし合わせのために `hub.method_rules` を読む。今の `direct` の断りは規則を読む前に返していたが、受け入れ条件 6 の「`direct` なのに merge queue がある」を照らすには規則が必要である。
 
@@ -85,7 +94,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `method_check` | 承認の値つきの `direct`（規則なし・従来の保護だけ・ルールセットだけ）と規則のある `strict` で `bound=True` の `Plan` が返り、`strict` では `base_tip` が `compare_tip` の値 | 承認の値の無い `direct`・`strict`、`merge-queue`、規則の無い `strict` の返り値が今と同じ（受け入れ条件 9） | `direct` で merge queue がある、`strict` で最新化を求めない、head が最新を含まない、規則を読めない、で `refused` |
+| `method_check` | 承認の値つきの `direct`（規則なし・従来の保護だけ・ルールセットだけ）と規則のある `strict` で `bound=True` の `Plan` が返り、`strict` では `base_tip` が `compare_tip` の値。`commit` が設定の `merge.commit` | 承認の値の無い `direct`・`strict`、`merge-queue`、規則の無い `strict` の返り値が今と同じ（受け入れ条件 9）。`--approved-config` だけの規則の無い `strict` は今と同じ早送り | `direct` で merge queue がある、`strict` で最新化を求めない、head が最新を含まない、規則を読めない、で `refused`。`--approved-config` だけの `direct` と規則のある `strict` で `refused`、マージの要求も送信の記録も無い。必須の `--method` が設定の方式と違えば `refused`、送信の記録も無い |
 
 ## マージの送信（`GitHub.merge` と `github_merge`）
 
@@ -97,36 +106,62 @@ plugins/ndf/src/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Guard` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(commit: str, strict: bool, base_tip: str)` | 保護の判定に使う承認側の値（承認した方式・`strict` か・最新化を確かめた本番の先頭） |
+| `Guard` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(commit: str, strict: bool, base_tip: str)` | 保護の判定に使う承認側の値（承認した方式・`strict` か・最新化を確かめた本番の先頭）。`commit` は実際に送る方式でもある |
 | `MergeExpect` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 欄を足す: `guard: Optional[Guard] = None`、`record_send: Optional[Callable[[], Optional[MergeOutcome]]] = None` | `guard` があれば保護つきの照会で照らし、405 でキューへ切り替えない。`record_send` は送る直前の照会の前に 1 回呼ぶ |
 | `MergeRoute` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 欄を足す: `no_queue: bool = False` | 真なら 405 を受けてもキューへ入れない |
 | `guarded_verify_query` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(body: str = "", after: PageCursors = PageCursors()) -> str` | `verify_query` の項目に、規則・チェックの結果・レビュー・`isDraft`・`mergeStateStatus`・本番の先頭・テストマージコミット・`updatedAt` を並べた照会の文 |
 | `Pin` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(head: str, base: str, base_tip: str, test_merge: str, updated_at: str)` | ページの間で変わっていないかを照らす 5 つの値（決定 6 の「ページを足すときの結び付け」） |
 | `pin_of` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(repo: dict) -> Optional[Pin]` | 応答から `Pin` を読む。どれかが欠ければ None |
 | `RequiredCheck` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(context: str, app_id: Optional[int])` | 必須チェック 1 つ（名前と送り手の App） |
-| `Required` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(checks: tuple[RequiredCheck, ...], approvals: Optional[int], fine: tuple[str, ...], linear: bool, methods: Optional[tuple[str, ...]], unverifiable: tuple[str, ...])` | 読み直した規則を、NDF が照らす形へまとめたもの |
+| `Required` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(checks: tuple[RequiredCheck, ...], approvals: Optional[int], fine: tuple[str, ...], linear: bool, methods: Optional[tuple[str, ...]], unverifiable: tuple[str, ...])` | 読み直した規則を、NDF が照らす形へまとめたもの。`checks` は規則に載る必須チェックだけで、GitHub が PR ごとに必須と返すチェックは含まない（`required_targets` で足す） |
 | `required_of` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(repo: dict) -> Optional[Required]` | ルールセットの規則（`Ref.rules`）と従来の保護（`Ref.branchProtectionRule`）を、決定 6 の「規則の種類による扱い」の表で分ける。読めなければ None |
-| `CheckResult` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(name: str, kind: str, app_id: Optional[int], state: str, at: Optional[float])` | 評価に使う結果 1 つ。`kind` は `check_run` か `status` |
-| `chosen_results` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(commit: dict) -> list[CheckResult]` | 1 つのコミットの結果から、決定 6 の「評価する結果の選び方」の 1〜3 で評価する結果だけを残す |
+| `CheckResult` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(name: str, kind: str, app_id: Optional[int], state: str, at: Optional[float], required: bool)` | 評価に使う結果 1 つ。`kind` は `check_run` か `status`。`required` は、その結果に GitHub が返した `isRequired(pullRequestNumber:)` の値 |
+| `flagged_required` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(commit: dict) -> frozenset[str]` | 1 つのコミットのすべての結果（選び方で残す前）から、`isRequired` が真の結果の名前を集める |
+| `required_targets` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(req: Required, flagged: frozenset[str]) -> tuple[RequiredCheck, ...]` | 決定 6 の条件 1 の判定対象。規則の必須チェック（`req.checks`）に、`flagged` のうち規則に同じ名前が無いものを `RequiredCheck(name, None)` として足す |
+| `chosen_results` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(commit: dict) -> list[CheckResult]` | 1 つのコミットの結果から、決定 6 の「評価する結果の選び方」の 1〜3 で評価する結果だけを残す。残した結果の `required` は応答の値のまま持つ |
 | `check_verdict` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(req: RequiredCheck, merge: Sequence[CheckResult], head: Sequence[CheckResult], now: float) -> Optional[tuple[str, str]]` | 必須チェック 1 つの合否。合格なら None、不合格なら `(拒否の分類, 理由の文)` |
 | `review_verdict` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(req: Required, reviews: Sequence[dict], decision: Optional[str]) -> Optional[tuple[str, str]]` | 決定 6 の条件 3 の判定 |
 | `state_verdict` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(is_draft: Optional[bool], merge_state: Optional[str]) -> Optional[tuple[str, str]]` | 決定 6 の条件 4 の判定 |
-| `protection_stop` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(number: int, repo: dict, guard: Guard, now: float) -> Optional[MergeOutcome]` | 決定 5 の本番の先頭と、決定 6 の条件 5 → 1 → 3 → 4 の順に照らし、最初に止まった条件の結果を返す。すべて通れば None |
-| `GitHub._merge_with` | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 変えない | `expect.guard` があれば、`record_send` → `_guarded_read` → `verify` → `protection_stop` の順に照らしてから送る。405 では `_queue_refusal` を返し、キューへ入れない |
-| `GitHub._guarded_read` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(number: int, variables: dict[str, Any], expect: MergeExpect) -> tuple[dict[str, Any], int] \| MergeOutcome` | 保護つきの照会を打ち、後続のページを先頭の `Pin` に固定して読み、最後のページで `Pin` を照らす。応答をまとめた dict と並べたバージョンの件数を返し、ページの間で動いたら `TARGET_MOVED` の結果を返す |
+| `protection_stop` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(number: int, repo: dict, guard: Guard, now: float) -> Optional[MergeOutcome]` | 決定 5 の本番の先頭と、決定 6 の条件 5 → 1 → 3 → 4 の順に照らし、最初に止まった条件の結果を返す。すべて通れば None。条件 1 は `required_targets` が返す判定対象のすべてを `check_verdict` で照らす |
+| `GitHub._merge_with` | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 変えない | `expect.guard` があれば、方式を `guard.commit` に決め、`record_send` を 1 回呼んでから、`github_queue.send_guarded` で送る。書き込みの順番を取った後の確かめ（`_guarded_check`）が `_guarded_read` → `verify` → `protection_stop` を照らし、通ったときだけ同じ順番の中でマージの要求を 1 回打つ。405 では `_queue_refusal` を返し、キューへ入れない |
+| `GitHub._guarded_read` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(reader: GitHub, number: int, variables: dict[str, Any], expect: MergeExpect) -> tuple[dict[str, Any], int] \| MergeOutcome` | 送り直さない接続 `reader` で保護つきの照会を打ち、後続のページを先頭の `Pin` に固定して読み、最後のページで `Pin` を照らす。応答をまとめた dict と並べたバージョンの件数を返し、ページの間で動いたら `TARGET_MOVED` の結果を返す |
+| `GitHub._guarded_check` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(number: int, variables: dict[str, Any], expect: MergeExpect) -> Callable[[GitHub], Callable[[], None]]` | `send_guarded` が試行ごとに呼ぶ確かめを作る。確かめは `_guarded_read` → `verify` → `protection_stop` を照らし、止める結果なら `github_merge.NotSent`、読めなければ `github_queue.GuardUnread` を投げる |
 | `GitHub._queue_refusal` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(pull: Pull, exc: GitHubError) -> MergeOutcome` | 405 を受けた印のある送り方で、キューの状態を 1 回読み、キューが有効なら案内つきの `refused`、それ以外は今の拒否の分類を返す |
 | `GitHub.merge` | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 変えない | `expect.guard` があれば `MergeRoute(no_queue=True)` で組む |
+| `github_queue.send_guarded` | `plugins/ndf/src/ndf/adapters/github_queue.py` | 変更 | 引数を足す: `check: Optional[Callable[[GitHub], Callable[[], None]]] = None` | `check` があれば、試行ごとに今の `send_guard` の代わりに `check(reader)` を `sending_once` の `before_send` に渡す。無ければ今と同じ |
 
 `check_verdict` が head とテストマージコミットの結果を別の引数で受ける理由: 決定 6 の「結果を読むコミット」は、テストマージコミットに結果があればそれを使う。無ければ head の結果を使う。2 つを混ぜた一覧で受けると、どちらのコミットの結果かを `CheckResult` に持たせることになり、選び方の 1〜3 がコミットをまたいで働いてしまう。
 
 `protection_stop` が条件 5 を先に照らす理由: 条件 5 は打ち直しても進まない `refused` である。条件 1 の `not_ci` を先に返すと、利用者は待って打ち直し、その後に `refused` を受ける。
 
+条件 1 の判定対象は、規則に載る必須チェックと、GitHub が当該 PR で必須と返したチェック（`isRequired(pullRequestNumber:)` が真）の和である。規則だけを評価すると、GitHub が当該 PR で必須と返した失敗チェックを見落とし、保護を迂回できる実行アカウントで本番へマージしてしまう。データは次の順に流す。
+
+1. `guarded_verify_query` は、テストマージコミットと head の check run とコミットステータスのそれぞれに `isRequired(pullRequestNumber: $number)` を並べる
+2. `flagged_required` は、2 つのコミットのすべての結果から、選び方で残す前に `isRequired` が真の名前を集める。古い check suite の結果だけが `isRequired` を持っていても、名前を判定対象から失わない
+3. `required_targets` は、規則の必須チェックに、集めた名前のうち規則に無いものを送り手を問わない必須チェックとして足す
+4. `protection_stop` は、判定対象のすべてを `check_verdict` で照らす。結果は `chosen_results` で選んだ最新のものを使う
+
+送る方式は `guard.commit` に固定する。今の `GitHub.merge` は、方式を省くと許可された方式の一覧から選ぶ。そのため、承認した設定の方式で保護を照らしながら、別の方式でマージできてしまう。印のある送り方では次のように決める。
+
+- `plain_merge` は `method=plan.commit`、`require_method=True` で `hub.merge` を呼び、`Guard.commit` にも同じ `plan.commit` を入れる
+- `_merge_with` は、受けた `method` が `guard.commit` と違えば、記録を書く前に `method_refusal` で止める。許可された方式の一覧に `guard.commit` が無いときも同じく止める
+- 保護の判定（直線の履歴・`PULL_REQUEST` の `allowedMergeMethods`）、送信の記録の `PlainBinding.method`、マージの要求の方式は、すべてこの `chosen`（＝`guard.commit`）を使う
+
+送信の直前の確かめは、書き込みの順番を取った後に打つ。最後の照会の後に `route.send` を呼ぶ順番だけでは、実際に送る直前の確かめにならない。今の REST の接続は GitHub クライアントの再試行を使い、`RetryWithin` は 5xx の再試行を残している。そのため、5xx の後に承認が取り消されても、確かめ直さないマージの要求が送り直される。印のある送り方では、既存の `github_queue.send_guarded` を使い、次の契約にする。
+
+- マージの要求は `sending_once` の接続で打ち、クライアントの再試行を使わない
+- 確かめ（`_guarded_check`）は、書き込みの順番を取った後・送る直前に、試行ごとに打つ。送り直すときは、確かめも先頭のページからやり直す
+- 結果の分からない失敗（`unsure_failure`。5xx・届かない）の後は、順番の外で PR を読み、マージ済みならその結果を返す。マージされていなければ、確かめから送り直す（`SEND_TRIES` 回まで）
+- 確かめの照会が読めない不達・5xx は、順番を放してから取り直す（`GuardUnread`）。上限とほかの失敗は送り直さずに返す
+- 代償: 確かめの照会（GraphQL 1 回＋ページ）の間、同じマシンのほかの書き込みが待つ。今の `send_guard` は PR を 1 回読むだけなので、待つ時間が延びる
+
 - `GitHub._merge_with`
-  - 事前条件: `expect.guard` があるときは `expect.always` が真（承認に結び付いたマージだけが `guard` を持つ）
-  - 事後条件: `guard` があるとき、`record_send` が止める結果を返した・照会が止めた場合は、マージの要求を送っていない。最後の照会とマージの要求の間に GitHub への書き込みが無い
-  - 副作用: `record_send` が PR へのコメント 1 件を書く（同じ承認の記録が既にあれば書かない）。照会は GraphQL 1 回＋100 件を超えるページごとに 1 回。405 のときだけキューの状態の照会 1 回
+  - 事前条件: `expect.guard` があるときは `expect.always` が真（承認に結び付いたマージだけが `guard` を持つ）。`method` は `guard.commit` と同じ
+  - 事後条件: `guard` があるとき、`record_send` が止める結果を返した・確かめが止めた場合は、マージの要求を送っていない。どの試行でも、確かめとマージの要求の間に GitHub への書き込みが無く、マージの要求は直前の確かめを通った後にだけ送る
+  - 副作用: `record_send` が PR へのコメント 1 件を書く（同じ承認の記録が既にあれば書かない）。照会は試行ごとに GraphQL 1 回＋100 件を超えるページごとに 1 回。結果の分からない失敗の後だけ PR の読み取り 1 回。405 のときだけキューの状態の照会 1 回
 - `GitHub._guarded_read`
   - 副作用: GraphQL の照会。後続のページのチェックの結果は、`repository.object(oid:)` に先頭のページの `test_merge`・`head` を指定して読む。規則は先頭のページの `base` の `ref` から、レビューは PR から読む。最後のページに `Pin` の 5 つの値を並べる
+  - 照会の誤りの扱い: 部分応答の解釈とキューの取り消しを分ける。部分応答からは、版の本文（`github_merge.partial_repo`）だけを読む。`github_queue.verified_or_leave` と `leave_unverified` は呼ばず、PR がキューにあってもキューから外さない。印のある送り方はキューへ入れないので、キューにある項目は別の実行が入れたものである。この経路はその項目の承認と追加時刻を持たないので、外せば別の実行の有効な承認を消してしまう
 
 ### 異常系の処理
 
@@ -134,7 +169,9 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `GitHub._merge_with` | 送信の記録を書けない | 通信・権限 | `record_send` が結果を返す | 止める。照会もマージの要求も送らない | `record_send` が返した分類（`unknown`）と理由の文 | 打ち直せる |
 | `GitHub._guarded_read` | ページの間に `Pin` のどれかが変わった | PR の更新・本番の進み・コメントとレビューの追加 | 最後のページの `Pin` と先頭のページの比較 | 止める | `TARGET_MOVED` | 打ち直すと先頭のページから読む |
-| `GitHub._guarded_read` | 照会が誤りを返す | 通信・権限 | `GitHubError` | 規則か PR の値が無いときは `unknown` で止める。届かない・上限は今の `_verify_read` と同じく投げ直す | `unknown` | 打ち直せる |
+| `GitHub._merge_with` | 送る方式が承認した方式と違う | 必須の `--method` と `guard.commit` の食い違い・許可された方式に無い | `method` と `guard.commit` の比較、`allowed_merge_methods` | 止める。記録も照会もマージの要求も送らない | `refused`（`method_refusal`） | 設定の方式で打ち直せる |
+| `GitHub._merge_with` | マージの要求の結果が分からない | 5xx・届かない | `unsure_failure` | 順番の外で PR を読み、マージ済みならその結果を返す。マージされていなければ確かめから送り直す | マージ済みなら成功、送り直しで止まればその分類 | `SEND_TRIES` 回を超えたら投げ直す。打ち直せる |
+| `GitHub._guarded_read` | 照会が誤りを返す | 通信・権限 | `GitHubError` | 規則か PR の値が無いときは `unknown` で止める。キューにある PR を外さない。届かない・5xx は `GuardUnread` で順番を放してから取り直し、上限は投げ直す | `unknown` | 打ち直せる |
 | `protection_stop` | `strict` で本番の先頭が `guard.base_tip` と違う | 必須チェックを待つ間に本番が進んだ | `Pin.base_tip` | 止める | `TARGET_MOVED`（決定 5） | 最新化してから打ち直す |
 | `protection_stop` | NDF が照らせない規則がある | `Required.unverifiable` が空でない・直線の履歴で `merge`・`methods` に承認した方式が無い・細かいレビューの条件 | `required_of`・`review_verdict` | 止める | `refused`。理由の文は規則の名前と `QUEUE_GUIDE` | 設定を変えるまで進まない |
 | `check_verdict` | 必須チェックが失敗・実行中・未報告・期限切れ | CI の結果 | 選んだ結果の値と時刻 | 止める | `not_ci` | 待って打ち直せる |
@@ -184,7 +221,10 @@ plugins/ndf/src/ndf/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 同じ PR への `ndf ci merge` の打ち直し、人の画面の操作 | PR のコメント・PR の先頭・本番ブランチ | 取らない。マージの要求に先頭の SHA を添え、GitHub の 409 に任せる（受け入れ条件 5） | 送信の記録は同じ承認なら使い回すので、打ち直しても 1 件のまま（決定 4） |
+| 同じ PR への `ndf ci merge` の打ち直し、人の画面の操作 | PR のコメント・PR の先頭・本番ブランチ | 取らない。マージの要求に先頭の SHA を添え、GitHub の 409 に任せる（受け入れ条件 5） | 前の実行が終わった後に打ち直すなら、送信の記録は同じ承認なら使い回すので 1 件のまま（決定 4） |
+| 同じ承認での `ndf ci merge` の同時実行（利用者が 1 つ目の終了を待たずに 2 つ目を打つ） | PR のコメント（送信の記録） | 取らない。重複を許す | 2 つの実行がともに記録なしと判断すると、送信の記録が実行ごとに 1 件書かれる（2 実行なら最大 2 件）。マージは 1 回だけである。後から確かめる実行は、書き込みの順番の中の確かめでマージ済みを見て送らない。突き合わせの記録はマージした実行だけが書く。打ち直しの結果も変わらない。マージした実行が突き合わせの記録を書いていればそれを返し、書けていなくても、重複した送信の記録は 6 つの値が同じで、`pick_send` は決定 4 の順（マージより前と確かめられるうちの最も新しいもの）で 1 件を選ぶからである。費用は、余分な送信の記録 1 件と、それを `issue_comment` で受ける workflow の実行 1 件（同時に打った実行の数から 1 を引いた数だけ） |
+
+同時実行で記録の検索と追加を直列化しない理由: 記録は PR のコメントなので、マシンをまたいで排他を取る手段が GitHub に無い。同じマシンの中だけの排他では、別のマシンの実行との重複を防げない。毎回の書き込みの直前にコメントを読み直す方法は、すべての実行で読み取りを 1 回増やす。同時実行は利用者がまれに起こす操作で、重複しても増えるのはコメントと workflow の実行だけで、マージの回数と結果は変わらない。そのため、重複を許す契約にした。
 
 ### ログと記録の出力
 
@@ -201,7 +241,8 @@ plugins/ndf/src/ndf/
 | `chosen_results`・`check_verdict` | `ci_cli` のチェックの待ち（`Reading`） | `grep -rn "class Reading\|def read_checks" plugins/ndf/src/ndf` | 待ちは `--required` の名前で結果を読むだけで、check suite の選び方・送り手・期間を持たないので使えない。待ちの処理は条件 2 としてそのまま残す |
 | `state_verdict` | `github_merge.refusal_kind`・`_REFUSAL_KINDS` | `grep -n "_REFUSAL_KINDS" plugins/ndf/src/ndf/adapters/github_merge.py` | 分類の表は使う。`refusal_kind` は先頭の SHA の比較を含み、`isDraft` を読まないので、表だけを共有する |
 | `pin_of` | `github_merge.target_of` | `grep -rn "def target_of" plugins/ndf/src/ndf` | マージ先と先頭は `target_of` で読み、残りの 3 つを足す |
-| `GitHub._guarded_read` | `GitHub._verify_read`・`github_queue.verified_or_leave` | `grep -n "def _verify_read" plugins/ndf/src/ndf/adapters/github.py` | 最初のページは `_verify_read` と同じ手順（`before_verify` の本文を並べる・部分の誤り）で打つ。ページ送りだけを足す |
+| `GitHub._guarded_read` | `GitHub._verify_read`・`github_queue.verified_or_leave`・`github_merge.partial_repo` | `grep -n "def _verify_read\|def verified_or_leave\|def leave_unverified" plugins/ndf/src/ndf/adapters/github.py plugins/ndf/src/ndf/adapters/github_queue.py` | 最初のページは `_verify_read` と同じく `before_verify` の本文を並べて打ち、ページ送りを足す。部分の誤りは `partial_repo` で版の本文だけを読む。`verified_or_leave` は使わない。読めないときに `release` が無ければ PR のノード ID だけでキューから外すので、足した保護の項目の読み取りの誤りだけで、別の実行が有効な承認で入れた PR を外してしまう |
+| `GitHub._merge_with` の送信 | `github_queue.send_guarded`・`send_guard`・`GitHub.sending_once`・`unsure_failure` | `grep -n "def send_guarded\|def send_guard\|def unsure_failure" plugins/ndf/src/ndf/adapters/github_queue.py` | `send_guarded` の、書き込みの順番を取った後に確かめて 1 回だけ送り、結果が分からなければ読み直してから送り直す手順をそのまま使う。確かめの関数だけを差し替えられるようにする |
 | `GitHub._queue_refusal` | `GitHub._queue_state`・`github_merge.refusal_kind` | `grep -n "def _queue_state" plugins/ndf/src/ndf/adapters/github.py` | `_queue_state(pull, None)` で `isMergeQueueEnabled` を読み、キューが無ければ今の分類の手順を呼ぶ |
 
 ### 単体テストの観点
@@ -211,11 +252,12 @@ plugins/ndf/src/ndf/
 | `required_of` | ルールセットだけ・従来の保護だけ・両方で、必須チェック（送り手あり・なし）と承認の数を読む | `branchProtectionRule` が値なしで誤り無し → 従来の条件なし。`CREATION` などだけ → 照らす規則なし | `WORKFLOWS`・`REQUIRED_DEPLOYMENTS`・`UNKNOWN`・表に無い種類・従来の `requiresDeployments` などが真 → `unverifiable` に入る。読めない → None |
 | `chosen_results` | ワークフローごとに最新の check suite だけを残す | 作成の時刻が同じなら `databaseId` が最大の check suite。同じ check suite の同じ名前は `databaseId` が最大 | 古い成功と新しい失敗・実行中 → 新しい方が残る |
 | `check_verdict` | `SUCCESS`・`NEUTRAL`・`SKIPPED` で 7 日以内 → 合格。送り手の表の合格の行 | ちょうど 7 日前・時刻なし → 数えない。テストマージコミットにだけ結果がある・head にだけある | 送り手の表の `not_ci` と `refused` の各行。head は合格でテストマージコミットが失敗 → `not_ci` |
+| `flagged_required`・`required_targets` | `isRequired` が真の名前を集め、規則の必須チェックに足す | 規則と同じ名前は重ねない。`isRequired` が古い check suite の結果にだけある → 名前は残る | 規則に無く、`isRequired` だけで必須と分かるチェックが失敗 → `protection_stop` が `not_ci` |
 | `review_verdict` | 規則なし → None。承認の数を満たし変更の要求なし・`reviewDecision` 値なし → None | 承認の数 0 で `CHANGES_REQUESTED` あり → `not_ci` | 承認の不足（`reviewDecision` が `APPROVED` でも）→ `not_ci`。一覧なし・表に無い値 → `unknown`。細かい条件 → `refused` |
 | `state_verdict` | `isDraft` 偽で `CLEAN`・`HAS_HOOKS`・`UNSTABLE` → None | `isDraft` 真で `CLEAN` → `not_ci` | `BLOCKED`・`BEHIND` → `not_ci`、`DIRTY` → `base_conflict`、`UNKNOWN`・表に無い値・値なし・`isDraft` 値なし → `unknown` |
 | `protection_stop` | すべて通れば None | `direct` で規則なし → 条件 1・3 なしで送る | `strict` で本番の先頭が違う → `TARGET_MOVED`。条件 5 と条件 1 が両方未達 → `refused` |
-| `GitHub._guarded_read` | ページ 1 つで照会 1 回 | チェック 101 件で 2 ページ。後続のページは先頭のページの SHA で読む | ページの間に `Pin` の 5 つのどれかが変わる → `TARGET_MOVED` |
-| `GitHub._merge_with` | 印のある送り方で、記録 → 照会 → 要求の順に打つ | 印の無い送り方は `verify_query` のまま、100 件を超えてもページを読まない（受け入れ条件 9） | 記録を書けない → 照会も要求も送らない。405 でキューあり → `refused`、キューなし → 今の分類 |
+| `GitHub._guarded_read` | ページ 1 つで照会 1 回 | チェック 101 件で 2 ページ。後続のページは先頭のページの SHA で読む | ページの間に `Pin` の 5 つのどれかが変わる → `TARGET_MOVED`。足した保護の項目だけが誤りを返し、部分応答で PR がキューにある → `unknown` で止まり、キューから外す要求を送らない |
+| `GitHub._merge_with` | 印のある送り方で、記録 → 順番を取る → 照会 → 要求の順に打つ。要求の方式が `guard.commit` | 印の無い送り方は `verify_query` のまま、100 件を超えてもページを読まない（受け入れ条件 9） | 記録を書けない → 照会も要求も送らない。405 でキューあり → `refused`、キューなし → 今の分類。必須の `--method` が `guard.commit` と違う → 記録も要求も無い。要求が 5xx で、その後に承認が取り消される → 送り直しの前の確かめが止め、要求は 1 回だけ。要求が 5xx でも実はマージ済み → 送り直さずに成功 |
 
 ## マージの後の突き合わせ（`ci_queue_merged`）
 
@@ -234,7 +276,7 @@ plugins/ndf/src/ndf/
 | `config_drift` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 変更 | 変えない | `pre_merge_commit` で適用前のコミットを求めてから `config_drift_at` を呼ぶ |
 | `stale_base_of` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(hub: Any, before: Optional[str], head: str) -> str` | 適用前のコミットを head が含むかを比較の GET 1 回で照らし、`ok`・`true`・`unknown` を返す |
 | `rejection_ids` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(w: Any, merged_at: Optional[str], seen: Sequence[Authored], anchor: int) -> tuple[int, ...]` | `revoked_before` が `yes` と判定したときに、判定に使った却下のコメントの ID を返す |
-| `plain_warnings` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(w: Any, basis: MergedBasis, bound: PlainBinding, strict: bool, seen: Sequence[Authored], anchor: int) -> PlainFound` | 4 つを突き合わせ、違いか `unknown` の項目だけを載せた `outputs`、注意の文、却下の ID を返す |
+| `plain_warnings` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(w: Any, basis: MergedBasis, bound: PlainBinding, strict: bool, seen: Optional[Sequence[Authored]], anchor: int) -> PlainFound` | 4 つを突き合わせ、違いか `unknown` の項目だけを載せた `outputs`、注意の文、却下の ID を返す |
 | `plain_result` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(number: int, merge_sha: str, found: PlainFound, how: str, note: str = "") -> dict` | `ok` の結果 JSON を組む。`summary` の末尾に注意の文と `note` を添える |
 
 `merged_basis` で、設計書の決定 2 の表に挙がる「マージした主体」を読まない理由: 決定 4 で、マージした主体は経路の判定に使わないと決めており、突き合わせの 4 つの項目も使わない。読み手の無い値を読まない。
@@ -244,7 +286,7 @@ plugins/ndf/src/ndf/
 - `plain_warnings`
   - 事前条件: `w.bound` は承認した値（`--approved-base`・`--approved-head`・`--approved-config`）から組んだ `BoundNow`。PR の今の値から組まない（決定 4 の「打ち直しで使う承認側の値」）
   - 事後条件: `outputs` には `base_drift`・`config_drift`・`approval_revoked`・`stale_base` のうち、違いか `unknown` の項目だけがある。`strict` でなければ `stale_base` を載せない
-  - 副作用: `config_oid_at` の GraphQL 1 回、`strict` なら比較の GET 1 回。コメントは `seen` を使い、読み直さない
+  - 副作用: `config_oid_at` の GraphQL 1 回、`strict` なら比較の GET 1 回。コメントは `seen` を使い、読み直さない。`seen` は呼び手がマージの後に読んだ一覧である（初回は `plain_merge`、打ち直しは記録を探した一覧）。`seen` が None（読めなかった）なら `approval_revoked` を `unknown` にする
 
 ### 異常系の処理
 
@@ -264,7 +306,7 @@ plugins/ndf/src/ndf/
 | `config_drift` | キューの経路の既存のテスト（`test_ci_cli_queue_merged.py`）が通り、照会の回数が変わらない | — | — |
 | `config_drift_at` | 同じ oid → `ok`、違う → `drift` | 承認した値が None → `unknown` | `before` が None・読めない → `unknown` |
 | `stale_base_of` | 含む → `ok`、含まない → `true` | `identical` → `ok` | 読めない・`before` が None → `unknown` |
-| `plain_warnings` | 違いが無ければ `outputs` が空 | `direct` では `stale_base` を載せない | 4 つそれぞれの違いで該当するキーだけが載る。読めなければ `unknown` |
+| `plain_warnings` | 違いが無ければ `outputs` が空 | `direct` では `stale_base` を載せない | 4 つそれぞれの違いで該当するキーだけが載る。読めなければ `unknown`。`seen` が None → `approval_revoked: unknown` |
 
 ## 通常のマージの記録と送る順序（`ci_plan.plain_merge`・`ci_queue_merged` の記録）
 
@@ -276,7 +318,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `PlainBinding` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `NamedTuple(approval: int, presentation: int, config: str, method: str, base: str, head: str)` | 記録と引数を照らす 6 つの値 |
+| `PlainBinding` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `NamedTuple(approval: int, presentation: int, config: str, method: str, base: str, head: str)` | 記録と引数を照らす 6 つの値。`method` は実際に送る方式（`plan.commit`＝`Guard.commit`） |
 | `PlainSend` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `NamedTuple(comment_id: int, created_at: Optional[str], binding: PlainBinding)` | 送信の記録 1 件 |
 | `PlainCheck` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `NamedTuple(comment_id: int, binding: PlainBinding, merge_sha: str, outputs: dict[str, Any], revoked_by: tuple[int, ...], send_id: Optional[int])` | 突き合わせの記録 1 件 |
 | `PlainRecords` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `NamedTuple(sends: tuple[PlainSend, ...], checks: tuple[PlainCheck, ...])` | PR の記録の一覧 |
@@ -284,15 +326,19 @@ plugins/ndf/src/ndf/
 | `render_check` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(b: PlainBinding, merge_sha: str, found: PlainFound, send_id: Optional[int]) -> str` | 突き合わせの記録（印 `ndf:merge-check`）の本文。違いが無ければ「違い無し」の行を書く |
 | `plain_records` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(comments: Sequence[Authored], viewer: Viewer) -> PlainRecords` | 実行アカウントが書き、編集されていない記録だけを読む（前提 3） |
 | `reusable_send` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(records: PlainRecords, b: PlainBinding) -> Optional[PlainSend]` | 同じ 6 つの値の送信の記録があれば返す（決定 4 の「送信の記録の使い回し」） |
-| `pick_plain` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(records: PlainRecords, b: PlainBinding, merge_sha: str, merged_at: Optional[str]) -> PlainPick` | 決定 4 の「打ち直しの判定」の 1〜4 で記録を選ぶ |
+| `pick_check` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(records: PlainRecords, b: PlainBinding, merge_sha: str) -> Optional[PlainCheck]` | 決定 4 の「打ち直しの判定」の 1。6 つの値とマージのコミットが一致する突き合わせの記録を選ぶ。マージの時刻を使わない |
+| `pick_send` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(records: PlainRecords, b: PlainBinding, merged_at: Optional[str]) -> tuple[Optional[PlainSend], int]` | 決定 4 の「打ち直しの判定」の 2〜4。マージの時刻と比べて経路の証拠に使う送信の記録と、`anchor`（使えなければ 0）を返す。使える記録が無ければ `(None, 0)` |
 | `plain_merge` | `plugins/ndf/src/ndf/ci_plan.py` | 新設 | `(args: argparse.Namespace, hub: GitHub, got: Any, rejudge: merge_rejudge.Rejudge, expect_head: str, plan: Plan) -> dict` | 送信の記録を照会の前に書くよう `MergeExpect` を組んで `hub.merge` を送り、成功したら突き合わせて突き合わせの記録を書き、結果を返す |
 
-`PlainPick` は `NamedTuple(check: Optional[PlainCheck], send: Optional[PlainSend], anchor: int)` で、保存先は `plugins/ndf/src/ndf/ci_queue_merged.py` である。`check` があれば記録の値を返し、`send` だけなら判定し直し、どちらも無ければ突き合わせない。
+記録の選び方を `pick_check` と `pick_send` の 2 つに分けた理由: 送信の記録の採否と `anchor` には PR のマージの時刻が必要である。しかし今の `Pull` はマージの時刻を持たず、時刻は `merged_basis` の照会で初めて読む。突き合わせの記録は、マージのコミットの SHA で照合でき、時刻が要らない。そこで、時刻なしの `pick_check` を先に照らし、見つからないときだけ `merged_basis` を読んで、その `merged_at` で `pick_send` を照らす。時刻なしで送信の記録を選ぶと、マージの後に別の実行が書いた送信の記録まで経路の証拠に採ってしまう。その結果、本来は突き合わせない PR に結果を返すことになる。
 
 - `plain_merge`
-  - 事前条件: `plan.bound` が真。`args.presentation`・`args.approval`・`args.approved_config` がある（`method_check` が `bound=True` を返すのはこのときだけ）
+  - 事前条件: `plan.bound` が真。`args.presentation`・`args.approval`・`args.approved_config` がある（`method_check` が `bound=True` を返すのはこのときだけ）。`got.seen` は、`_approval_of` が承認の照らし合わせ（`bound_check`）のために読んだコメントの一覧で、None でない（3 つの値がそろい、設定が承認と同じときは必ず読む）
   - 事後条件: マージが成功したら、`outputs` に違いの値を載せた `ok`。突き合わせの記録を書けなければ、`summary` にそのことを添えた同じ `ok`
-  - 副作用: 実行アカウントとコメントを 1 回ずつ読む（記録の使い回しのため）。送信の記録 1 件（使い回せば 0 件）、マージの要求、突き合わせの記録 1 件を書く
+  - 送る前のコメント: 送信の記録の使い回し（`reusable_send`）は、`got.seen` から探す。読み直さない。承認の照らし合わせと記録の検索で同じ PR の一覧を 2 回読まないためである
+  - マージの後のコメント: マージが成功したら、コメントを読み直して `plain_warnings` へ渡す。送る前の一覧（`got.seen`）は使わない。最後の照会からマージの確定までに書かれた却下を拾うためである（決定 2 の読み取りの回数の表）。マージより後の却下は、`revoked_before` がマージの時刻で除く。読み直せなければ、`seen` を None で渡し、`approval_revoked: unknown` を載せる
+  - `anchor`: マージの後に `merged_basis` で読んだ `merged_at` で `pick_send` を照らし、得た値を使う。この実行が書いた送信の記録か使い回した記録が選ばれる
+  - 副作用: 送る前に実行アカウントを 1 回読む（記録の書き手を照らすため）。コメントは送る前に読まず、マージの後に 1 回（100 件を超えるごとに 1 ページ）読む。送信の記録 1 件（使い回せば 0 件）、マージの要求、突き合わせの記録 1 件を書く
 
 `plain_merge` が送信の記録を `MergeExpect.record_send` のコールバックで渡す理由: 決定 4 は「送信の記録を書く → 送る直前の照会 → 通ったときだけマージの要求」の順序を求める。照会とマージの要求は `GitHub._merge_with` の中で続けて打つ。記録を書く時点もその中に置かないと、`_merge_with` が照会より前に行う確認（`preflight`・方式の選択）の前に書くことになる。その場合、その確認で止まると記録だけが残る。
 
@@ -300,7 +346,8 @@ plugins/ndf/src/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `plain_merge` | 実行アカウントかコメントを読めない | 通信 | `GitHubError` | 止める（送らない） | `unknown` | 打ち直せる |
+| `plain_merge` | 実行アカウントを読めない | 通信 | `GitHubError` | 止める（送らない） | `unknown` | 打ち直せる |
+| `plain_merge` | マージの後にコメントを読めない | 通信 | `GitHubError` | 既定値で続ける（成功を失敗にしない） | `ok` に `approval_revoked: unknown` を載せる | 打ち直しは記録から判定し直す |
 | `plain_merge` | 送信の記録を書けない | 通信・権限 | `record_send` の中の `GitHubError` | 止める（照会も要求も送らない） | `unknown` | 打ち直せる |
 | `plain_merge` | 突き合わせの記録を書けない | 通信・権限 | `GitHubError` | 既定値で続ける | `ok` と `outputs` はそのまま。`summary` に記録を書けなかったことを添える | 打ち直しは「送信の記録だけ」の行で判定し直す |
 | `plain_records` | 記録の本文が壊れている・編集されている | 人の編集 | 書式の読み取り・`edited` | 数えない | 無し | — |
@@ -311,8 +358,9 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- |
 | `render_send`・`render_check`・`plain_records` | 書いた本文を読み直すと同じ値になる | 違いが無い `render_check` は「違い無し」を書き、読み直すと空の `outputs` | 別のアカウント・編集された記録・`ndf:release-approval` を含む本文は数えない |
 | `reusable_send` | 同じ 6 つの値の記録を返す | 6 つのうち 1 つでも違えば None | — |
-| `pick_plain` | マージのコミットが一致する突き合わせの記録を選ぶ | 送信の記録がマージと同じ秒だけ → `anchor` 0 で `send` を返す | マージより後の送信の記録しか無い → どちらも None。マージのコミットが違う突き合わせの記録は選ばない |
-| `plain_merge` | 記録 → 照会 → 要求 → 突き合わせ → 記録の順に打つ | 3 回打ち直しても送信の記録は 1 件 | 記録を書けない → 要求を送らない。突き合わせの記録を書けない → `ok` に注意を添える |
+| `pick_check` | マージのコミットが一致する突き合わせの記録を選ぶ（時刻なしで照合できる） | — | マージのコミットが違う突き合わせの記録は選ばない |
+| `pick_send` | マージより前の送信の記録のうち最も新しいものと、その ID の `anchor` | 送信の記録がマージと同じ秒だけ・`merged_at` が None → `anchor` 0 で記録を返す | マージより後の送信の記録しか無い → `(None, 0)` |
+| `plain_merge` | 記録 → 照会 → 要求 → 突き合わせ → 記録の順に打つ。送る前のコメントの読み取りは 0 回で、`got.seen` から記録を探す | 3 回打ち直しても送信の記録は 1 件。同じ承認で 2 つの実行を同時に打ち、どちらも記録なしの一覧を読む → 送信の記録は 2 件、マージの要求は 1 回、打ち直しの結果は 1 件のときと同じ | 記録を書けない → 要求を送らない。突き合わせの記録を書けない → `ok` に注意を添える。最後の照会の後・マージの時刻より前に却下が書かれる → `approval_revoked: true`。マージの後にコメントを読めない → `approval_revoked: unknown` |
 
 ## 打ち直しの突き合わせ（`ci_plan.reconcile_merged`）
 
@@ -325,30 +373,46 @@ plugins/ndf/src/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `reconcile_merged` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 変えない | キューの追加の記録が無ければ、同じコメントの一覧から通常のマージの記録を探し、`plain_reconcile` へ渡す。どちらも無ければ None（今と同じ `ok`） |
-| `_unreconciled` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | `(pull: Pull, strict: Optional[bool] = None) -> dict` | 読めなかったときの `ok` に `base_drift` も載せ、`strict` が真か None なら `stale_base` も載せる |
-| `plain_reconcile` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(w: Any, pick: PlainPick, b: PlainBinding, strict: Optional[bool], merge_sha: str) -> dict` | 突き合わせの記録があればその値を、送信の記録だけなら判定し直した値を `outputs` に載せた `ok`（`metrics.merge: already`）を返す |
+| `_unreconciled` | `plugins/ndf/src/ndf/ci_plan.py` | 変えない | `(pull: Pull) -> dict` | 経路を決められないときの `ok`（`config_drift`・`approval_revoked` が `unknown`）。今のまま |
+| `plain_reconcile` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(w: Any, records: PlainRecords, b: PlainBinding, seen: Sequence[Authored], merge_sha: str) -> Optional[dict]` | 下の順で記録を選び、突き合わせの記録があればその値を、送信の記録だけなら判定し直した値を `outputs` に載せた `ok`（`metrics.merge: already`）を返す。通常のマージの経路と決まらなければ None |
+| `plain_unreconciled` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(number: int, merge_sha: str, strict: Optional[bool]) -> dict` | 通常のマージの経路と決まった後に読めなかったときの `ok`。`base_drift`・`config_drift`・`approval_revoked` に `unknown` を載せ、`strict` が真か None なら `stale_base` にも載せる |
 
-`_unreconciled` のシグネチャを変える理由: 決定 4 の表は、承認した設定が `strict` か読めないときだけ `stale_base` にも `unknown` を載せると定める。今の `_unreconciled` は PR しか受けず、`strict` かを知らない。
+打ち直しで読めなかったときの結果を、経路を決められたかで分ける。コメントか実行アカウントを読めない時点では、記録を探せないので、キューの経路か通常のマージかを区別できない。共有の `_unreconciled` を 4 項目へ変えると、キューの経路を打ち直した利用者にも、今は返らない `base_drift` と `stale_base` が返る。受け入れ条件 9（`merge-queue` の動きは変わらない）に反するので、次のように分ける。
+
+| 読めなかった時点 | 返すもの | 理由 |
+| --- | --- | --- |
+| コメントか実行アカウントを読めない（経路を決める前） | 今の `_unreconciled(pull)` のまま（`config_drift`・`approval_revoked` が `unknown`）。`summary` は今と同じく、記録を読めず突き合わせられなかったことを示す | 経路が分からず、キューの経路の結果を変えない（受け入れ条件 9）。通常のマージの利用者も、`unknown` と `summary` で突き合わせられなかったことを知り、打ち直せる |
+| 通常のマージの記録が見つかった後に、承認した設定を読めない | `plain_unreconciled(..., strict=None)`（4 項目が `unknown`） | 経路が通常のマージと決まっているので、決定 4 の表の 4 項目を返す |
+| 通常のマージの記録が見つかった後に、マージの後の事実（`merged_basis`）か設定（`config_oid_at`）か比較を読めない | `plain_warnings` が、読めなかった項目だけを `unknown` にする | 決定 2 と同じ |
+
+`plain_reconcile` の手順（記録の選び方とマージの時刻の出どころ）:
+
+1. `pick_check(records, b, pull.merge_sha)` で突き合わせの記録を探す。時刻は使わない。見つかれば、その値を返す。ほかの読み取りはしない
+2. 見つからず、6 つの値が一致する送信の記録が 1 件も無ければ None を返す（今と同じ `ok`）
+3. 一致する送信の記録があれば、`merged_basis` を 1 回読む。マージの時刻（`merged_at`）は、この応答の PR の項目から得る
+4. `pick_send(records, b, basis.merged_at)` で、経路の証拠に使う送信の記録と `anchor` を決める。マージより後の記録しか無ければ None を返す（決定 4 の「打ち直しの判定」の 4）
+5. 承認した設定のファイルを 1 回読み、`strict` かを決める。読めなければ `plain_unreconciled(..., strict=None)` を返す
+6. 3 で読んだ `basis` をそのまま `plain_warnings` へ渡す。適用前のコミットとマージの時刻のために履歴を読み直さない。コメントは記録を探した一覧（`seen`）を使う
 
 - `reconcile_merged`
   - 事後条件: 承認側の値は `--approved-base`・`--approved-head`・`--approved-config` から取る。`pull.base_ref`・`pull.head_sha` から組まない。今のキューの経路の `BoundNow` の組み立ては変えない
-  - 副作用: 送信の記録だけのときに、承認した設定のファイル（`--approved-config` の oid の blob）を 1 回読み、`merge.method` が `strict` かを決める
+  - 副作用: 送信の記録だけのときに、`merged_basis` の照会を 1 回（`rebase` は 100 コミットごとに 1 ページ）と、承認した設定のファイル（`--approved-config` の oid の blob）を 1 回読む。マージより後の送信の記録しか無いときも、`merged_basis` の 1 回は読む（時刻が無いと前後を決められない）
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `reconcile_merged` | コメントか実行アカウントを読めない | 通信 | `GitHubError` | 既定値で続ける | `_unreconciled(pull, None)` の `ok`（4 つとも `unknown`） | 打ち直せる |
-| `reconcile_merged` | 承認した設定を読めない | 通信・blob が無い | `GitHubError`・値なし | 既定値で続ける | `_unreconciled(pull, None)` の `ok` | 打ち直せる |
+| `reconcile_merged` | コメントか実行アカウントを読めない | 通信 | `GitHubError` | 既定値で続ける。経路を決めない | 今の `_unreconciled(pull)` の `ok`（`config_drift`・`approval_revoked` が `unknown`。キューの経路と同じ） | 打ち直せる |
+| `plain_reconcile` | 承認した設定を読めない | 通信・blob が無い | `GitHubError`・値なし | 既定値で続ける | `plain_unreconciled(..., strict=None)` の `ok`（4 つとも `unknown`） | 打ち直せる |
 | `plain_reconcile` | 判定し直しで取り消しが見つからない | 却下のコメントが削除されたかもしれない | `revoked_before` が `no` | `unknown` にする（決定 4 の表） | `approval_revoked: unknown` | — |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `reconcile_merged` | 突き合わせの記録がある PR で初回と同じ `outputs` を返し、マージの要求を送らない | 1 回目が 405、2 回目でマージした PR で 2 回目の記録を選ぶ。承認したマージ先と実際が違う PR で `base_drift` | 記録が無い PR（規則の無い `strict` の早送り・画面のマージ）では今の `ok`。読めなければ `unknown` を載せた `ok` |
-| `_unreconciled` | `strict` が偽なら `stale_base` を載せない | `strict` が None → `stale_base: unknown` | — |
-| `plain_reconcile` | 記録の値をそのまま載せる。却下を後で編集・削除しても変わらない | 送信の記録だけ → 判定し直し、取り消しが無ければ `approval_revoked: unknown` | — |
+| `reconcile_merged` | 突き合わせの記録がある PR で初回と同じ `outputs` を返し、マージの要求を送らない | 1 回目が 405、2 回目でマージした PR で 2 回目の記録を選ぶ。承認したマージ先と実際が違う PR で `base_drift` | 記録が無い PR（規則の無い `strict` の早送り・画面のマージ）では今の `ok`。コメントか実行アカウントを読めない → キューの経路の PR でも通常のマージの PR でも、今の `_unreconciled` と同じ 2 項目の `unknown`（`base_drift`・`stale_base` は載らない） |
+| `plain_unreconciled` | `strict` が偽なら `stale_base` を載せない | `strict` が None → `stale_base: unknown` | — |
+| `plain_reconcile` | 記録の値をそのまま載せる。却下を後で編集・削除しても変わらない。突き合わせの記録があれば `merged_basis` を読まない | 送信の記録だけ → `merged_basis` を 1 回読み、その `merged_at` で記録を選び、同じ `basis` で判定し直す（履歴の照会は 1 回）。取り消しが無ければ `approval_revoked: unknown` | マージより後に書かれた送信の記録しか無い → None（突き合わせない）。承認した設定を読めない → 4 項目の `unknown` |
 
 ## 結果の組み立て（`ci_cli._send_merge`・`_Reading`）
 
@@ -361,6 +425,8 @@ plugins/ndf/src/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `_send_merge` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 変えない | `plan.bound` なら `ci_plan.plain_merge` を返す。ほかは今と同じ |
+| `_Reading` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 欄を足す: `seen: Optional[list[Authored]] = None` | `_approval_of` が承認の照らし合わせのために読んだコメントの一覧。`plain_merge` が送信の記録を探すときに使い、読み直さない |
+| `_approval_of` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 返り値に読んだ `seen` を足す | `_merge` は返った `seen` を `_Reading` に入れてから `_send_merge` へ渡す |
 | `_Reading.expect` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 引数を足す: `guard: Optional[Guard] = None`、`record_send: Optional[Callable[[], Optional[MergeOutcome]]] = None` | 足した 2 つを `MergeExpect` へ渡す |
 
 ### 異常系の処理
@@ -384,7 +450,7 @@ plugins/ndf/src/ndf/
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/skills/release/references/release-workflow.md` | `direct` と保護のある `strict` を断ると書いた記述を消す。`outputs` に `base_drift`・`config_drift`・`approval_revoked`・`stale_base` が載ったら、値と意味を利用者へ知らせると定める |
-| `docs/specifications/ndf-release-approval-from-settings.md` | 断ると書いた記述を、送る直前に防ぐ範囲（決定 6 の 5 つの条件と決定 5）と、マージの後に知らせる値へ書き換える |
+| `docs/specifications/ndf-release-approval-from-settings.md` | 断ると書いた記述を消し、次の 3 つを書く。(1) 送信前に確認する条件（決定 6 の 5 つの条件と決定 5 の本番の先頭）。(2) 最後の照会からマージの確定までに起きる変更のうち、事前に防げないもの（規則や必須レビューの変更、承認の取り消し、設定の変更など）。(3) マージの後に検出して返す差分（`base_drift`・`config_drift`・`approval_revoked`・`stale_base`）と、その時点でも判定できない項目（`unknown` になる場合と、事後にも確かめない規則や必須レビューの変更）。利用者が、最後の照会の後の変更まで防げると読まないようにするためである（受け入れ条件 10） |
 | `docs/specifications/ndf-ci-merge-queue-self-check.md` | `config_drift`・`approval_revoked` を通常のマージでも使うことと、`config_drift_at` の共有を書く |
 
 文言を固定するテストは書かず、レビューで読んで確かめる。
