@@ -49,7 +49,7 @@ class Arg:
     requires: tuple[str, ...] = ()
     # この引数を含み、どれか 1 つだけを渡す引数の名前の組（action の属性 `ndf_one_of`。argparse は位置引数とオプションの排他を表せない）
     one_of: tuple[str, ...] = ()
-    # この引数と一緒に渡せない引数の名前（action の属性 `ndf_excludes`。実行時に断る組を引数のスキーマにも載せる）
+    # この引数と一緒に渡せない引数の名前（action の属性 `ndf_excludes`。argparse が表せない排他で、実行時に断る組を引数のスキーマにも載せる）
     excludes: tuple[str, ...] = ()
 
 

@@ -26,7 +26,7 @@ from ndf.core import durable
 from ndf import contracts
 from ndf.progress import command, definition, model, store
 from ndf.progress.lane import launch, liveness
-from ndf.progress.plan import keep
+from ndf.progress.plan import keep, merge_sync
 from ndf.progress.plan import run as plan_run
 
 # モードの定義はテストの間に変わらない。読むたびに流す公式のスキーマでの検査（1 回 0.3〜1.7 秒）をモードごとに 1 回で済ませる
@@ -144,6 +144,8 @@ def no_git(tmp_path, monkeypatch, detached, no_wait_no_child):
     root = tmp_path / "store"
     monkeypatch.setattr(command, "store_root_of", lambda _cwd: root)
     monkeypatch.setattr(command, "repo_id", lambda _cwd: "https://example.invalid/o/work")
+    # 一覧の設定は主の作業ディレクトリ（git で求める）から読む。この作業ディレクトリは `git init` しないので、その場所を主とする
+    monkeypatch.setattr(merge_sync, "main_worktree_of", lambda cwd: cwd)
 
     def probes(repo, name):
         return liveness.Probes(functools.partial(launch.wrapper_name, repo, name), lambda: {}, lambda _sid: None)
