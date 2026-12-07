@@ -563,13 +563,14 @@ def test_migrate_without_noreplace_changes_nothing_and_is_not_retried(tmp_path: 
     assert _git(wt, "rev-parse", "HEAD") == before
 
 
-@pytest.mark.parametrize("fail_at", [2, 3])
+@pytest.mark.parametrize("fail_at", [4, 5])
 def test_migrate_rolls_back_the_branch_the_index_and_the_moved_files_when_noreplace_stops_working(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_at: int
 ) -> None:
     _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
     before, status = _git(wt, "rev-parse", "HEAD"), _git(wt, "status", "--porcelain")
-    _renameat2_fails_from(monkeypatch, fail_at)  # 1 回目は使えるかの確かめ。2 回目以降の最初が移す 1 つ目
+    # 1 回目は使えるかの確かめ、2・3 回目は 2 つの Issue のディレクトリを本来の名前へ移す。4 回目が移す 1 つ目
+    _renameat2_fails_from(monkeypatch, fail_at)
     got = _migrate(wt)
     assert got["status"] == "ok" and {i["reason"] for i in got["items"] if i["category"] == "left"} == {"noreplace_unsupported"}
     assert _git(wt, "rev-parse", "HEAD") == before and _git(wt, "status", "--porcelain") == status
@@ -581,7 +582,7 @@ def test_migrate_rolls_back_the_branch_the_index_and_the_moved_files_when_norepl
 def test_migrate_resumes_a_rollback_that_stopped_midway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
     before = _git(wt, "rev-parse", "HEAD")
-    _renameat2_fails_from(monkeypatch, 3)
+    _renameat2_fails_from(monkeypatch, 5)
     # _swap_index の 1 回目は移行のインデックスの付け替え。それは止めずに、戻すときの 2 回目を止める
     first_swap = issues_migrate._swap_index
     calls = [0]
@@ -603,7 +604,7 @@ def test_migrate_resumes_a_rollback_that_stopped_midway(tmp_path: Path, monkeypa
 
 def test_migrate_stops_when_the_rollback_finds_both_the_old_and_new_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
-    _renameat2_fails_from(monkeypatch, 3)
+    _renameat2_fails_from(monkeypatch, 5)
     real = issues_migrate._finish_rollback
 
     def clobber_first(root: Path, git: Any, record: Any) -> Any:
@@ -635,7 +636,7 @@ def test_migrate_rolls_back_when_the_target_is_on_another_filesystem(tmp_path: P
 
     def cross_device_on_the_second_move(*args: Any) -> int:
         calls[0] += 1
-        return errno.EXDEV if calls[0] == 3 else real(*args)
+        return errno.EXDEV if calls[0] == 5 else real(*args)
 
     monkeypatch.setattr(issues_migrate, "_renameat2", cross_device_on_the_second_move)
     got = _migrate(wt)
@@ -649,7 +650,7 @@ def test_migrate_rollback_keeps_a_users_file_on_the_new_path_and_a_directory_mad
 ) -> None:
     _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
     (wt / "issues/5").mkdir()  # 利用者が移行の前に用意した空の Issue のディレクトリ
-    _renameat2_fails_from(monkeypatch, 3)  # 移した 1 つ目は issues/4061-4062/plan.md
+    _renameat2_fails_from(monkeypatch, 4)  # 作るのは issues/4061-4062 だけ。移した 1 つ目は issues/4061-4062/plan.md
     real = issues_migrate._finish_rollback
 
     def replace_the_moved_file(root: Path, git: Any, record: Any) -> Any:
@@ -818,18 +819,42 @@ def test_migrate_rollback_keeps_an_issue_directory_the_user_made_after_the_prepa
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
-    _renameat2_fails_from(monkeypatch, 3)  # 移した 1 つ目（issues/4061-4062/plan.md）の後に戻し始める
-    real = issues_migrate._make_issue_dir
+    _renameat2_fails_from(monkeypatch, 5)  # 移した 1 つ目（issues/4061-4062/plan.md）の後に戻し始める
+    real = issues_migrate._make_issue_dirs
 
-    def user_makes_it_first(issues: Any, name: str) -> Any:
-        if name == "5":
-            (wt / "issues/5").mkdir()  # 名前が空いていたのを見た後、作る前に利用者が作った
-        return real(issues, name)
+    def user_makes_it_first(root: Path, issues: Any, record: Any, names: Any) -> Any:
+        (wt / "issues/5").mkdir()  # 名前が空いていたのを見た後、作る前に利用者が作った
+        return real(root, issues, record, names)
 
-    monkeypatch.setattr(issues_migrate, "_make_issue_dir", user_makes_it_first)
+    monkeypatch.setattr(issues_migrate, "_make_issue_dirs", user_makes_it_first)
     got = _migrate(wt)
     assert got["status"] == "ok" and _record_stage(wt) == "done"
     assert (wt / "issues/5").is_dir() and not (wt / "issues/4061-4062").exists()
+    assert sorted(_names(wt)) == sorted(LEGACY) and not _staging_left(wt)
+
+
+def _staging_left(root: Path) -> list[str]:
+    return [p.name for p in (root / "issues").iterdir() if p.name.startswith(".ndf-migrate-dir-")]
+
+
+def test_migrate_removes_the_directories_it_made_even_after_stopping_before_renaming_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    real = issues_migrate.rename_noreplace
+
+    def killed_before_renaming(src: Any, name: str, dst: Any, new: str) -> None:
+        if name.startswith(".ndf-migrate-dir-"):
+            raise OSError("killed")  # 一時の名前で作って記録した後、本来の名前へ移す前に止まる
+        real(src, name, dst, new)
+
+    monkeypatch.setattr(issues_migrate, "rename_noreplace", killed_before_renaming)
+    assert _migrate(wt)["cause"]["kind"] == "interrupted" and _staging_left(wt)
+    monkeypatch.setattr(issues_migrate, "rename_noreplace", real)
+    _renameat2_fails_from(monkeypatch, 3)  # もう一度実行する: 2 つのディレクトリを作り直し、移す 1 つ目で戻し始める
+    got = _migrate(wt)
+    assert got["status"] == "ok" and _record_stage(wt) == "done"
+    assert not (wt / "issues/4061-4062").exists() and not (wt / "issues/5").exists() and not _staging_left(wt)
     assert sorted(_names(wt)) == sorted(LEGACY)
 
 
@@ -858,8 +883,8 @@ def test_migrate_keeps_one_issue_directory_open_at_a_time(tmp_path: Path, monkey
 
 
 def _stop_the_rollback_midway(wt: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """3 回目の名前の変更で戻し始め、インデックスを戻す前に止める（ファイルは旧いパスへ戻り、インデックスとブランチは新しいまま）。"""
-    _renameat2_fails_from(monkeypatch, 3)
+    """5 回目の名前の変更（移す 2 つ目）で戻し始め、インデックスを戻す前に止める（ファイルは旧いパスへ戻り、インデックスとブランチは新しいまま）。"""
+    _renameat2_fails_from(monkeypatch, 5)
     real, calls = issues_migrate._swap_index, [0]
 
     def stop_on_the_rollback(git: Any, pairs: Any) -> Any:
@@ -894,7 +919,7 @@ def test_migrate_does_not_use_a_record_behind_a_symlink_or_from_another_worktree
     _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
     before = _git(wt, "rev-parse", "HEAD")
     record = {"head": before, "commit": before, "stage": "built", "moves": [], "unmovable": {}, "root": str(tmp_path / "elsewhere")}
-    record |= {"ref": "refs/heads/feat", "inodes": {}, "created": {}, "indexed": []}
+    record |= {"ref": "refs/heads/feat", "inodes": {}, "created": {}, "indexed": [], "staging": []}
     _write(wt, ".ndf/tmp/issues-migrate/record.json", json.dumps(record))
     (wt / ".ndf/tmp/issues-migrate/record.json").chmod(0o600)
     got = _migrate(wt)

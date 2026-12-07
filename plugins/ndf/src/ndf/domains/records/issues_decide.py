@@ -55,7 +55,8 @@ class MigrateRecord:
     `inodes` はworktreeで移す元のファイルの（デバイス, i ノード）で、移す前に書く。戻すときは、移し先にこの i ノードのファイルが
     あるときだけ戻す（利用者が移し先へ置いた別のファイルを戻さない）。`created` はこの移行が `mkdir` で作った Issue のディレクトリの
     名前と（デバイス, i ノード）で、戻すときに消すのは、その名前が今も同じディレクトリのときだけである（移行の前からあった・
-    利用者が間に作ったディレクトリを残す）。`indexed` は利用者のインデックスで実際に新しいパスへ
+    利用者が間に作ったディレクトリを残す）。`staging` は、Issue のディレクトリを作るために `issues/` の直下に作る一時の名前で、
+    作る前に書く（作った後・本来の名前へ移す前に止まっても、次の実行がこの名前だけを片付けられるようにする）。`indexed` は利用者のインデックスで実際に新しいパスへ
     付け替えた組の旧いパスで、worktreeで移すのと、戻すときにインデックスを逆に付け替えるのは、この組だけである。
     """
 
@@ -68,6 +69,7 @@ class MigrateRecord:
     ref: str = ""
     inodes: Mapping[str, tuple[int, int]] = field(default_factory=dict)
     created: Mapping[str, tuple[int, int]] = field(default_factory=dict)
+    staging: tuple[str, ...] = ()
     indexed: tuple[str, ...] = ()
 
 
