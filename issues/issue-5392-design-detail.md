@@ -27,7 +27,7 @@ plugins/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py` | 新設 | 欠けで止まる確認の直しを、作業場所の外に残し、取り込み直す | `adapters/git`・`adapters/publish` | モジュール `held_fix`・`CheckRecord`・`Hold` | `write_record`・`read_record`・`records_for`・`public_check`・`new_identifiers`・`commit_blobs`・`write_bundle`・`fetch_bundle`・`advance`・`fix_index`・`own_fix`・`merge_detached`・`write_outside`・`outside_ref`・`drop`（新設） |
+| `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py` | 新設 | 欠けで止まる確認の直しを、作業場所の外に残し、取り込み直す | `adapters/git`・`adapters/publish` | モジュール `held_fix`・`CheckRecord`・`Hold` | `write_record`・`read_record`・`records_for`・`public_check`・`new_identifiers`・`commit_blobs`・`write_bundle`・`replace_bundle`・`fetch_bundle`・`advance`・`fix_index`・`own_fix`・`merge_detached`・`write_outside`・`outside_ref`・`drop`（新設） |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | 承認の前の確認の流れ | `held_fix`・`records/reading` | モジュール `gate` | `hold_fixes`・`_resume_fix`・`_send_row`・`_align_local`（新設）、`drive_gate`・`open_review_again`・`same_tree`・`_outside_fixable`・`push_fixed`・`_push_head`（変更） |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | 変更 | 読み手役の記録の読み書き | 無し | モジュール `reading` | `pending_review`（変更） |
 | `plugins/ndf/contracts/schemas/internal/reading-docs.schema.json` | 変更 | 読み手役の記録の行の形 | 無し | スキーマ | `state_dir` の欄（新設）、`review_pending` の必須に `gate`・`pr`・`state_dir`（変更） |
@@ -198,12 +198,13 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | --- | --- | --- | --- | --- |
 | `pending_review` | `records/reading.py` | 変更 | `pending_review(rows: Iterable[Mapping[str, Any]], repo: str, branch: str, pr: int, gate: str) -> Optional[Mapping[str, Any]]` | リポジトリ・ブランチ・PR の番号・ゲートが同じ、解消していない再レビュー待ちの行を返す |
 | `open_review_again` | `gate.py` | 変更 | 変えない | 決定 3 の手順 1〜6 を順に行う。`--gate design` のときだけ手順 2・3・3a・4・5 を通る |
-| `_resume_fix` | `gate.py` | 新設 | `_resume_fix(run: Run) -> Optional[Mapping[str, Any]]` | 手順 2 の例外の 2 つ（コミットの前・インデックスの前に止まった回）と手順 3 の行の補完を行い、使う行を返す |
+| `_resume_fix` | `gate.py` | 新設 | `_resume_fix(run: Run) -> Optional[Mapping[str, Any]]` | 手順 2 の例外の 2 つ（コミットの前・インデックスの前に止まった回）と手順 3 の行の補完を行い、使う行を返す。行があっても、行のコミットが手元に無ければ bundle から取り込んでから返す |
 | `_send_row` | `gate.py` | 新設 | `_send_row(run: Run, row: Mapping[str, Any]) -> Mapping[str, Any]` | 手順 4。宛先ごとにリモートの先頭を取り直し、宛先の表のとおりに送る。マージで行のコミットが変われば、書き換えた行を返す |
 | `_align_local` | `gate.py` | 新設 | `_align_local(run: Run) -> None` | 手順 5。手元の HEAD が PR の今の head の祖先なら早送りする |
 | `own_fix` | `held_fix.py` | 新設 | `own_fix(g: git.Git, commit: str, rec: CheckRecord) -> bool` | 決定 3 の 4 点（確認の id の行・ゲート・親・変えたパス）がすべて当たるか |
 | `fix_index` | `held_fix.py` | 新設 | `fix_index(g: git.Git, paths: Sequence[str], old_index: Sequence[str]) -> bool` | 候補のパスの作業ファイルが HEAD と同じで、インデックスが `old_index`（記録の `index`）と同じなら、そのパスのインデックスだけを HEAD にそろえて真を返す。インデックスが違えば、利用者がステージした版として `IndexMoved` を上げる |
 | `fetch_bundle` | `held_fix.py` | 新設 | `fetch_bundle(g: git.Git, path: Path, remote: str, base: str) -> Optional[str]` | マージ先を取得し、`git bundle verify` で前提がそろえば `git fetch <path> HEAD` で取り込み、`FETCH_HEAD` のコミットを返す |
+| `replace_bundle` | `held_fix.py` | 新設 | `replace_bundle(g: git.Git, scratch: Path, path: Path, commit: str, base_tip: str) -> None` | `commit` の bundle を同じディレクトリの一時の名前（`<bundle の名前>.new`）へ書き、`git bundle verify` が通ってから元の名前へ置き換える（`os.replace`） |
 | `merge_detached` | `held_fix.py` | 新設 | `merge_detached(g: git.Git, scratch: Path, commit: str, other: str) -> Optional[str]` | 一時の作業場所（`git worktree add --detach`）で `commit` に `other` をマージし、マージのコミットを返す。衝突なら None。どちらでも一時の作業場所を消す |
 
 ### 異常系の処理
@@ -215,7 +216,8 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `_send_row` | マージが衝突する | PR のブランチの側が進んだ | `merge_detached` が None | 一時の作業場所を消し、行と bundle を残して `precondition`（決定 3 の停止の手順の文を載せる） | `precondition` | 利用者が解いて送ってから `retry` |
 | `_send_row` | 送れない | 取り直した後にまた進んだ | git の終了コード | 行と bundle を残して `precondition` | `precondition` | `retry` で取り直す |
 | `fetch_bundle` | 前提がそろわない | マージ先を取得できない・bundle が壊れた | `git bundle verify` の終了コード | 補完しない（行を書かない） | 下の分岐の表の `_resume_fix` の「どれにも当たらない」の扱い | — |
-| `_resume_fix` | 行のコミットがリポジトリにも bundle にも無い | 作業場所を消した後に bundle も無い | `own_fix` と `fetch_bundle` | 今と同じく行を取り消し、SHA を `warnings` に載せる | `warnings` | — |
+| `_resume_fix` | 行のコミットがリポジトリにも bundle にも無い | 作業場所を消した後に bundle も無い | `git cat-file -e`・`own_fix` と `fetch_bundle` | 今と同じく行を取り消し、SHA を `warnings` に載せる | `warnings` | — |
+| `replace_bundle` | 一時の名前の bundle を書けない・検証できない | 保存先の権限・git の失敗 | 終了コード | 元の bundle を残したまま、行を書き換えずに `precondition` | `precondition` | `retry` でマージからやり直す |
 
 ### 分岐の条件と結果
 
@@ -223,12 +225,29 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `_resume_fix` | 行がある | 行を返す（補完しない） |
+| `_resume_fix` | 行があり、行のコミットが手元にある（`git cat-file -e <コミット>^{commit}`） | 行を返す（補完しない） |
+| `_resume_fix` | 行があり、行のコミットが手元に無い | `fetch_bundle` で取り込み、行のコミットが `FETCH_HEAD` か、その祖先なら行を返す。取り込めないか含まれなければ、今と同じく行を取り消して SHA を `warnings` に載せ、None |
 | `_resume_fix` | 行が無く、記録があり、HEAD が記録の head のままで、変更が候補のパスと、詳細のファイルに載る範囲の外のパスの中だけ | `hold_fixes` の手順 2 から（コミットの前に止まった回・保留の回） |
 | `_resume_fix` | 行が無く、HEAD のコミットが `own_fix` に当たり、`fix_index` が真 | インデックスをそろえて補完へ |
 | `_resume_fix` | 行が無く、HEAD のコミットが `own_fix` に当たる | HEAD のコミットで行を書き足す |
 | `_resume_fix` | 行が無く、bundle の先頭のコミットが `own_fix` に当たる | bundle のコミットで行を書き足す |
 | `_resume_fix` | どれにも当たらない | None（今と同じく `same_tree` へ） |
+
+行があるときにもコミットの有無を確かめるのは、行を保存した後に push を拒まれた利用者が、作業場所を作り直して `retry` する場合があるためである。新しい clone には行のコミットが無い。行が無い場合だけ bundle を読むと、保存済みの bundle があっても直しのコミットを送れず、再開できない。
+
+`_send_row` が分岐を解消するマージを作ったときは、bundle と行を次の順で保存する。この順にすると、どこで止まっても、行のコミットが bundle の先頭か、その祖先になる。
+
+1. `replace_bundle` で、マージのコミットの bundle を一時の名前へ書き、検証してから元の名前へ置き換える。マージのコミットは行のコミットを親に持つので、新しい bundle は元の行のコミットも含む
+2. マージのコミットを持つ行を `reading.append_doc` で書き足す。同じ確認の id の行が複数あるときは、`pending_review` は最後の行を使う
+3. 宛先へ送る
+
+| 止まった時点 | 行のコミット | bundle の先頭 | 再開のときに使うコミット |
+| --- | --- | --- | --- |
+| 1 の置き換えの前 | 元のコミット | 元のコミット | 元のコミット（マージは次の `retry` で作り直す） |
+| 1 と 2 の間 | 元のコミット | マージのコミット | 元のコミット（bundle の先頭の祖先として取り込める） |
+| 2 の後 | マージのコミット | マージのコミット | マージのコミット |
+
+1 の置き換えの前に止まって一時の名前のファイルが残ったときは、次の `replace_bundle` が書き直す。行を先に書いて bundle を後にする順にすると、行がマージのコミットを指すのに bundle が元のコミットのままの状態が生まれる。作業場所を作り直すと、行のコミットをどこからも取り込めなくなる。
 
 - 繰り返しの終わる条件: 宛先は多くて 2 つ（PR のブランチとスプリントブランチ）で、宛先ごとに 1 回だけ取り直す。取り直した後にまた進んでいれば止める（上の異常系の表）
 
@@ -256,6 +275,8 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `pending_review` | PR とゲートが同じ行を返す | 同じブランチの `release` の行と、PR の番号の違う行を返さない | — |
 | `own_fix` | 4 点がそろえば真 | 1 点ずつ外した 4 通りで偽 | — |
 | `fetch_bundle` | PR のブランチを消した偽のリモートでも、マージ先だけを取得して取り込める | — | 前提がそろわなければ None |
+| `_resume_fix` | 行を書いた後に push が拒まれ、作業場所を作り直した clone で、bundle から行のコミットを取り込んで行を返す | 行のコミットが手元にあれば bundle を読まない | 行のコミットが bundle にも無ければ行を取り消す |
+| `_send_row` のマージの保存 | マージの後、bundle の先頭と行のコミットがマージのコミットになる | 1 と 2 の間で止めて作業場所を作り直すと、元の行のコミットを bundle から取り込んで送り直せる | 一時の名前の bundle が書けなければ、元の bundle と行が残る |
 | `merge_detached` | 衝突しなければマージのコミットを返し、利用者の作業場所のブランチが動かない | 前の一時の作業場所が残っていても作り直せる | 衝突なら None で、一時の作業場所が無い |
 | `_send_row` | 設計書のテスト設計の「決定 3（宛先）」の 5 つの場合 | 片方の宛先だけが進んだときに、進んでいない宛先だけへ送る | 送る引数が HEAD でなく行のコミット |
 | `open_review_again` | 決定 3 の手順の順で進み、CI を待って `outputs.review_again` を返す | `--gate release` で設計の行を選ばない | 範囲の外の変更で、作業場所を動かさずに止まる |
