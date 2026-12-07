@@ -38,6 +38,9 @@ from ndf.domains.records.issues_migrate_record import (
     load_migrate_record as _load_record,
     make_dir as _make_dir,
     migrate_lock as _migrate_lock,
+    BODY_SUFFIX,
+    Parked,
+    drop_park_dir,
     load_parked,
     open_park_dir,
     save_parked,
@@ -644,7 +647,7 @@ def _move_untracked(root: Path, git: Git, moves: Sequence[UntrackedMove], step: 
             allowed,
             publish=_publish_index,
             move_file=lambda a, b, sha: _move_untracked_file(root, a, b, sha),
-            move_back=lambda a, b, sha: _move_untracked_back(root, a, b, sha),
+            move_back=lambda a, b, sha, body: _move_untracked_back(root, a, b, sha, body),
             held=denied,
         )
         step.approvals.consume(root, [m.approval for m in got.moved if m.approval is not None])
@@ -673,50 +676,87 @@ def _approved_leaf(wd: worker_paths.WorkDir, name: str, expected: Optional[str])
         return st.st_dev, st.st_ino
 
 
-def _move_verified(root: Path, src: _Dir, name: str, dst: _Dir, new: str, expected: Optional[str]) -> Optional[str]:
+def _move_verified(
+    root: Path,
+    issues: worker_paths.WorkDir,
+    src: _Dir,
+    name: str,
+    dst: _Dir,
+    new: str,
+    expected: Optional[str],
+    body: Optional[bytes] = None,
+) -> Optional[str]:
     """`src` の `name` が承認した版（SHA-256 が `expected`）のときだけ、`dst` の `new` へ上書きしない名前の変更で移す。移せば None。
+    `body` があれば、`name` のファイルの代わりに `body` を本文とするファイル（モードは `name` のまま）を `new` に置き、`name` のファイルは消す。
 
     動かす前に、記述子から開いた `name` が承認した版かを照らし、違えば動かさずに `rewrite_changed` を返す。名前で照らしてから名前で
     移すと、間に差し替えられたファイルを移しうる。そこで、移行だけが使う退避先（`open_park_dir`）のこの呼び出しだけが使う名前へ
     移してから、そのファイルが照らしたファイル（同じ（デバイス, i ノード）と中身）かを照らし、合えば `new` へ移す。照らして違えば
-    `rewrite_changed`、`new` が塞がっていれば `conflict` で、どちらも退避先から `name` へ戻す。戻す先が塞がって戻せなければ、実際に
-    残したパスを添えた `MigrateError` で止まる。
+    `rewrite_changed`、`new` が塞がっていれば `conflict` で、どちらも退避先から `name` へ戻す（`body` があるときも、退避したファイルを
+    そのまま戻すので、`name` の本文は変わらない）。戻す先が塞がって戻せなければ、実際に残したパスを添えた `MigrateError` で止まる。
 
-    退避先へ移す前に、退避先の名前と元のパスを退避の記録に書く。退避先には移行のほかに誰も名前を作れないので、退避先の名前に
-    あるファイルは、元の名前から移したファイルである。そのため、移した後に記録を書き直さずに済み、途中で止まったときは、次の実行が
-    退避先にあるファイルを元へ戻す（`recover_parked`）。記録はこの呼び出しの始めに 1 回だけ読み、移行のロックの中で書くのは
-    この呼び出しだけなので、外すときは読み直さずに書く。"""
+    退避先へ移す前に、退避先の名前・元のパス・置き換え先（`body` があるときの `new` と `body` の SHA-256）を退避の記録に書く。
+    退避先には移行のほかに誰も名前を作れないので、退避先の名前にあるファイルは、元の名前から移したファイルである。途中で止まった
+    ときは、次の実行が、置き換え先に `body` が置かれていれば退避したファイルを消し、そうでなければ元へ戻す（`recover_parked`）。
+    記録はこの呼び出しの始めに 1 回だけ読み、移行のロックの中で書くのはこの呼び出しだけなので、外すときは読み直さずに書く。"""
     mine = _approved_leaf(src.wd, name, expected)
     if mine is None:
         return issues_untracked.REWRITE_CHANGED
     temp = f".ndf-migrate-park-{secrets.token_hex(8)}"
-    with open_park_dir(root, create=True) as park:
-        assert park is not None
-        rows = load_parked(root)
-        save_parked(root, [*rows, (temp, src.name, name)])
-        try:
-            rename_noreplace(src.wd, name, park, temp)
-        except OSError as exc:
-            save_parked(root, rows)
-            if isinstance(exc, FileExistsError):
-                raise MigrateError("precondition", f"一時の名前 {park.path / temp} が既にある。もう一度実行する") from None
-            if isinstance(exc, FileNotFoundError):
-                return issues_untracked.REWRITE_CHANGED  # 照らした後に元が消えた組は、承認した版でないとして残す
-            raise
-        reason = None if _approved_leaf(park, temp, expected) == mine else issues_untracked.REWRITE_CHANGED
-        if reason is None:
+    swap = (dst.name, new, hashlib.sha256(body).hexdigest()) if body is not None else ("", "", "")
+    try:
+        with open_park_dir(issues, create=True) as park:
+            assert park is not None
+            rows = load_parked(root)
+            save_parked(root, [*rows, (temp, src.name, name, *swap)])
             try:
-                rename_noreplace(park, temp, dst.wd, new)
-            except FileExistsError:  # noqa: NDF401 ファイル: 照らした後に移し先が現れたら、移さずに元へ戻して衝突として返す
-                reason = "conflict"
-            except OSError:
-                _unpark(park, temp, src.wd, name)  # 移し先へ移せない（別のファイルシステムなど）ときも、元へ戻してから返す
+                rename_noreplace(src.wd, name, park, temp)
+            except OSError as exc:
                 save_parked(root, rows)
+                if isinstance(exc, FileExistsError):
+                    raise MigrateError("precondition", f"一時の名前 {park.path / temp} が既にある。もう一度実行する") from None
+                if isinstance(exc, FileNotFoundError):
+                    return issues_untracked.REWRITE_CHANGED  # 照らした後に元が消えた組は、承認した版でないとして残す
                 raise
-        if reason is not None:
-            _unpark(park, temp, src.wd, name)
-    save_parked(root, rows)
+            reason = None if _approved_leaf(park, temp, expected) == mine else issues_untracked.REWRITE_CHANGED
+            if reason is None:
+                try:
+                    if body is None:
+                        rename_noreplace(park, temp, dst.wd, new)
+                    else:
+                        _put_body(park, temp, body, dst.wd, new)
+                except FileExistsError:  # noqa: NDF401 ファイル: 照らした後に移し先が現れたら、移さずに元へ戻して衝突として返す
+                    reason = "conflict"
+                except OSError:
+                    _unpark(park, temp, src.wd, name)  # 移し先へ移せない（別のファイルシステムなど）ときも、元へ戻してから返す
+                    save_parked(root, rows)
+                    raise
+            if reason is not None:
+                _unpark(park, temp, src.wd, name)
+            elif body is not None:
+                _drop_file(temp, dir_fd=park.fd)  # 置き換え先に置き終えたので、退避した元の版は要らない
+        save_parked(root, rows)
+    finally:
+        drop_park_dir(issues)
     return reason
+
+
+def _put_body(park: worker_paths.WorkDir, temp: str, body: bytes, dst: worker_paths.WorkDir, new: str) -> None:
+    """退避先の `temp` と同じモードで `body` を本文とするファイルを退避先に作り、`dst` の `new` へ上書きしない名前の変更で移す。
+    移し先が塞がっていれば `FileExistsError`（作ったファイルは消す）。"""
+    side = temp + BODY_SUFFIX
+    _drop_file(side, dir_fd=park.fd)  # 前の実行が途中で残した同じ名前のファイルは、退避先にしか無いこの移行のファイル
+    mode = stat.S_IMODE(os.stat(temp, dir_fd=park.fd, follow_symlinks=False).st_mode)
+    fd = os.open(side, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=park.fd)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(body)
+            out.flush()
+            os.fchmod(out.fileno(), mode)
+            os.fsync(out.fileno())
+        rename_noreplace(park, side, dst, new)
+    finally:
+        _drop_file(side, dir_fd=park.fd)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -744,25 +784,45 @@ def recover_parked(root: Path) -> None:
     """前の実行が退避先へ移した後に止まったファイルを、元の名前へ戻す（`_move_verified` の途中から続ける）。
 
     退避先（`open_park_dir`）には移行のほかに誰も名前を作れないので、記録の退避先の名前にあるファイルは、元の名前から移したファイル
-    である。退避先の名前が無い記録は、名前を変える前に止まったか、移し終えた・戻し終えたものとして外す。戻す先のディレクトリが
+    である。置き換え先のある記録で、置き換え先に置き換える本文（記録の SHA-256 の通常のファイル）が既にあれば、置き換えは済んで
+    いるので、退避したファイルを消す。そうでなければ元の名前へ戻す（置き換え先へ本文を移す前に止まった文書は、元のパスの版のまま
+    残る）。退避先の名前が無い記録は、名前を変える前に止まったか、移し終えた・戻し終えたものとして外す。戻す先のディレクトリが
     無い・元の名前が塞がっている間は、ファイルにも記録にも触れず、退避先と戻す先を添えた `MigrateError` で止まる。記録の名前は、
     読むときに移行の対象と同じパスの規則に限る（`load_parked`）。戻した後は、移す処理が今の状態を照らし直して続ける。"""
     rows = load_parked(root)
     if not rows:
         return
-    with _issues_dir(root) as issues, open_park_dir(root, create=False) as park:
-        for at, (temp, origin_dir, name) in enumerate(rows):
-            if park is not None and _stat_entry(park, temp) is not None:
-                with contextlib.ExitStack() as stack:
-                    back = issues if not origin_dir else _open_issue_dir(issues, stack, origin_dir, create=False)
-                    if back is None:
-                        raise MigrateError(
-                            "precondition",
-                            f"一時の名前 {park.path / temp} の文書を {issues.path / origin_dir / name} へ戻せない（戻す先のディレクトリが無い）。"
-                            "ディレクトリを作ってからもう一度実行する",
-                        )
-                    _unpark(park, temp, back, name)
-            save_parked(root, rows[at + 1 :])
+    with _issues_dir(root) as issues:
+        try:
+            with open_park_dir(issues, create=False) as park:
+                for at, row in enumerate(rows):
+                    if park is not None:
+                        _recover_one(issues, park, row)
+                    save_parked(root, rows[at + 1 :])
+        finally:
+            drop_park_dir(issues)
+
+
+def _recover_one(issues: worker_paths.WorkDir, park: worker_paths.WorkDir, row: Parked) -> None:
+    """退避の記録の 1 行を片付ける（`recover_parked`）。"""
+    temp, origin_dir, name, swap_dir, swap_name, swap_sha = row
+    _drop_file(temp + BODY_SUFFIX, dir_fd=park.fd)  # 置き換え先へ移す前に止まった本文は、退避先にしか無いこの移行のファイル
+    if _stat_entry(park, temp) is None:
+        return
+    with contextlib.ExitStack() as stack:
+        if swap_name:
+            there = issues if not swap_dir else _open_issue_dir(issues, stack, swap_dir, create=False)
+            if there is not None and _approved_leaf(there, swap_name, swap_sha) is not None:
+                _drop_file(temp, dir_fd=park.fd)
+                return
+        back = issues if not origin_dir else _open_issue_dir(issues, stack, origin_dir, create=False)
+        if back is None:
+            raise MigrateError(
+                "precondition",
+                f"一時の名前 {park.path / temp} の文書を {issues.path / origin_dir / name} へ戻せない（戻す先のディレクトリが無い）。"
+                "ディレクトリを作ってからもう一度実行する",
+            )
+        _unpark(park, temp, back, name)
 
 
 def _move_untracked_file(root: Path, source: str, target: str, expected: Optional[str]) -> Optional[str]:
@@ -775,7 +835,7 @@ def _move_untracked_file(root: Path, source: str, target: str, expected: Optiona
             assert folder is not None
             if _stat_entry(folder, new) is not None:
                 return "conflict"
-            return _move_verified(root, _Dir(issues, ""), name, _Dir(folder, _folder(target)), new, expected)
+            return _move_verified(root, issues, _Dir(issues, ""), name, _Dir(folder, _folder(target)), new, expected)
     except NoReplaceUnsupported:
         return NOREPLACE_UNSUPPORTED
     except OSError as exc:
@@ -784,22 +844,32 @@ def _move_untracked_file(root: Path, source: str, target: str, expected: Optiona
         raise
 
 
-def _move_untracked_back(root: Path, source: str, target: str, expected: Optional[str]) -> bool:
-    """移した追跡していない文書を、移し先が承認した版（SHA-256 が `expected`）のときだけ、上書きしない名前の変更で旧いパスへ
-    戻す（`_move_verified`）。戻せば真。移し先で利用者が差し替えた・編集したファイルは戻さない。旧いパスが塞がっていれば偽。"""
+def _move_untracked_back(root: Path, source: str, target: str, expected: Optional[str], body: Optional[bytes]) -> bool:
+    """移した追跡していない文書を、移し先が `expected`（SHA-256）の版のときだけ、上書きしない名前の変更で旧いパスへ戻す
+    （`_move_verified`）。戻せば真。`body` があれば、移し先の版の代わりに `body`（リンクを直す前の本文）を旧いパスに置く。
+
+    移し先で利用者が差し替えた・編集したファイルは戻さない。旧いパスが塞がっていれば偽で、移し先の版はそのまま残す（リンクを
+    直し終えた版は、新しいパスを基準にした本文のまま残る）。"""
     try:
         with _issues_dir(root) as issues, contextlib.ExitStack() as stack:
             folder = _open_issue_dir(issues, stack, _folder(target), create=False)
-            if folder is None:
+            if folder is None or _stat_entry(issues, posixpath.basename(source)) is not None:
                 return False
             back = _move_verified(
-                root, _Dir(folder, _folder(target)), posixpath.basename(target), _Dir(issues, ""), posixpath.basename(source), expected
+                root,
+                issues,
+                _Dir(folder, _folder(target)),
+                posixpath.basename(target),
+                _Dir(issues, ""),
+                posixpath.basename(source),
+                expected,
+                body,
             )
             return back is None
     except NoReplaceUnsupported:  # noqa: NDF401 ファイル: 戻せない組は移した先に残し、呼び手が続ける組にする
         return False
     except OSError as exc:
-        if exc.errno == errno.EXDEV:  # 退避先が別のファイルシステムで戻せない組も、移した先に残して続ける組にする
+        if exc.errno == errno.EXDEV:  # 戻せない組は、移した先に残して続ける組にする
             return False
         raise
 

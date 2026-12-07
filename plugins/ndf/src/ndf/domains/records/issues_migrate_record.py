@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import json
 import os
 import re
@@ -163,37 +164,48 @@ def save_migrate_record(root: Path, record: MigrateRecord) -> None:
 
 
 PARKED = "parked.json"
-# 退避先のディレクトリ（移行の記録の保存先の下。移行だけが使い、ほかの利用者が名前を作る・差し替えることはできない）
-PARK_DIR = "park"
-# 退避するファイル 1 つ（退避先の名前, 元のディレクトリ, 元の名前）。元のディレクトリは `issues/` なら空、Issue のディレクトリならその名前
-Parked = tuple[str, str, str]
+# 退避先のディレクトリ（`issues/` の直下。移行だけが使い、ほかの利用者が名前を作る・差し替えることはできない）
+PARK_DIR = ".ndf-migrate-park"
+# 退避するファイル 1 つ（退避先の名前, 元のディレクトリ, 元の名前, 置き換え先のディレクトリ, 置き換え先の名前, 置き換える本文の SHA-256）。
+# ディレクトリは `issues/` なら空、Issue のディレクトリならその名前。置き換え先は、退避したファイルの代わりに別の本文を置く先
+# （リンクを直し終えた文書を、承認した移行前の版にして旧いパスへ戻すとき）で、置き換えないときは 3 つとも空
+Parked = tuple[str, str, str, str, str, str]
 PARK_NAME = re.compile(r"\.ndf-migrate-park-[0-9a-f]{16}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+# 置き換える本文を、置き換え先へ移すまで置く退避先の名前（退避先の名前に足す）
+BODY_SUFFIX = ".body"
 
 
 @contextlib.contextmanager
-def open_park_dir(root: Path, *, create: bool) -> Iterator[Optional[worker_paths.WorkDir]]:
-    """退避先のディレクトリを、移行の記録の保存先（`open_migrate_dir`）の下に開く（`create` なら無ければ 0o700 で作る。作らないときに
-    無ければ None）。
+def open_park_dir(issues: worker_paths.WorkDir, *, create: bool) -> Iterator[Optional[worker_paths.WorkDir]]:
+    """退避先のディレクトリを `issues/` の直下に開く（`create` なら無ければ 0o700 で作る。作らないときに無ければ None）。
 
-    退避先を `issues/` の外の移行だけが使う場所に置くのは、退避したファイルを元の名前へ戻すまで、退避先の名前にあるファイルが
-    元の名前から移したファイルだと言えるようにするためである。`issues/` の中に置くと、名前を変えた直後に別のプロセスが退避先を
-    差し替えられ、そのファイルを移行で退避した文書として扱いうる。"""
+    退避先を `issues/` の直下に置くのは、移す文書と同じファイルシステムに置くためである（`.ndf/tmp` を別のマウントに置いても、
+    文書を退避できる）。退避先は呼んだ利用者の持ち物で、ほかの利用者が書き込めないことを確かめてから記述子で使う。退避したファイルを
+    元の名前へ戻すまで、退避先の名前にあるファイルが元の名前から移したファイルだと言えるようにするためである。"""
+    park: Optional[worker_paths.WorkDir] = None
     with contextlib.ExitStack() as stack:
-        base = open_migrate_dir(stack, root, create=create)
-        park: Optional[worker_paths.WorkDir] = None
-        if base is not None:
-            try:
-                if create:
-                    make_dir(base, PARK_DIR, 0o700)
-                park = stack.enter_context(worker_paths.open_subdir(base, PARK_DIR))
-                worker_paths.check_unshared(park)
-            except FileNotFoundError:
-                if create:
-                    raise
-                park = None
-            except worker_paths.EntryError as exc:
-                raise MigrateError("precondition", f"退避先 {base.path / PARK_DIR} を安全に開けない: {exc}") from None
+        try:
+            if create:
+                make_dir(issues, PARK_DIR, 0o700)
+            park = stack.enter_context(worker_paths.open_subdir(issues, PARK_DIR))
+            worker_paths.check_unshared(park)
+        except FileNotFoundError:
+            if create:
+                raise
+            park = None
+        except worker_paths.EntryError as exc:
+            raise MigrateError("precondition", f"退避先 {issues.path / PARK_DIR} を安全に開けない: {exc}") from None
         yield park
+
+
+def drop_park_dir(issues: worker_paths.WorkDir) -> None:
+    """空になった退避先のディレクトリを消す（`git status` に残さない）。中にファイルが残っていれば残す。"""
+    try:
+        os.rmdir(PARK_DIR, dir_fd=issues.fd)
+    except OSError as exc:
+        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT, errno.ENOTDIR):
+            raise
 
 
 def load_parked(root: Path) -> list[Parked]:
@@ -205,8 +217,8 @@ def load_parked(root: Path) -> list[Parked]:
         try:
             data = worker_paths.read_bytes(wd, PARKED, owned=True)
             rows = json.loads(data) if data is not None else []
-            got: list[Parked] = [(str(a), str(b), str(c)) for a, b, c in rows]
-        except (worker_paths.EntryError, ValueError, TypeError) as exc:
+            got: list[Parked] = [(str(a), str(b), str(c), str(d), str(e), str(f)) for a, b, c, d, e, f in rows]
+        except (worker_paths.EntryError, ValueError, TypeError) as exc:  # 6 つでない行は ValueError
             raise MigrateError(
                 "precondition", f"退避の記録 {wd.path / PARKED} を読めない。確かめて消してからもう一度実行する: {exc}"
             ) from None
@@ -219,10 +231,14 @@ def load_parked(root: Path) -> list[Parked]:
 
 
 def _parked_holds(row: Parked) -> bool:
-    """退避の記録の行が移行の書く形か。退避先の名前は移行が付ける乱数の名前、元のパスは移行の対象と同じパスの規則に合うもの
-    （`origin_holds`）。"""
-    temp, origin_dir, name = row
-    return bool(PARK_NAME.fullmatch(temp)) and origin_holds(origin_dir, name)
+    """退避の記録の行が移行の書く形か。退避先の名前は移行が付ける乱数の名前、元のパスと置き換え先のパスは移行の対象と同じパスの
+    規則に合うもの（`origin_holds`）。置き換えない行は、置き換え先の 3 つが空。"""
+    temp, origin_dir, name, swap_dir, swap_name, swap_sha = row
+    if not (PARK_NAME.fullmatch(temp) and origin_holds(origin_dir, name)):
+        return False
+    if not (swap_dir or swap_name or swap_sha):
+        return True
+    return origin_holds(swap_dir, swap_name) and bool(_SHA256.fullmatch(swap_sha))
 
 
 def origin_holds(origin_dir: str, name: str) -> bool:

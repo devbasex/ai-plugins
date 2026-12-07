@@ -31,8 +31,9 @@ REWRITE_CHANGED = "rewrite_changed"
 # worktreeの 1 ファイルを上書きしない名前の変更で移す関数（移し元, 移し先, 承認した版の SHA-256 → 移せなかった理由。移せば None）。
 # 移す直前と移した後に、ファイルが承認した版のままかを照らす
 MoveFile = Callable[[str, str, Optional[str]], Optional[str]]
-# 移したファイルを旧いパスへ戻す関数（移し元, 移し先, 承認した版の SHA-256 → 戻せば真）。移し先が承認した版のままのときだけ戻す
-MoveBack = Callable[[str, str, Optional[str]], bool]
+# 移したファイルを旧いパスへ戻す関数（移し元, 移し先, 移し先の今の版の SHA-256, 旧いパスに置く本文 → 戻せば真）。移し先がその版の
+# ままのときだけ戻す。本文が None なら移し先のファイルをそのまま戻し、本文があれば移し先のファイルの代わりにその本文を旧いパスに置く
+MoveBack = Callable[[str, str, Optional[str], Optional[bytes]], bool]
 # 利用者のインデックスを、読んだときのままなら置き換える関数（インデックスのパス, 読んだ中身, 新しい中身）
 Publish = Callable[[Path, bytes, bytes], None]
 
@@ -342,7 +343,7 @@ def move_approved(
     承認したリンクの書き換えは、組がすべて移る前提で求めた。そこで、移らない組（承認と違う状態・承認を確かめられない `held`・
     移せなかった組）があれば、どちらかの版の本文（前の実行がリンクを直し終えた版も含む）に移らない組を指すリンクがある組だけを
     移さず、前の実行が移していれば版ごとに旧いパスへ戻す（`_stop_dependents`）。前の実行がリンクを直し終えた組は、承認した移行前の
-    版へ書き戻してから戻す（`_Back`）。移し先で編集されたなどで戻せない組は、移し終えたとせず続きで移し直す組（`pending`）に残す。移す前に分かる組は、何も動かす前に止める。移らない組を指さない組は、そのまま移す。
+    版を旧いパスに置いて戻す（`_Back`）。移し先で編集されたなどで戻せない組は、移し終えたとせず続きで移し直す組（`pending`）に残す。移す前に分かる組は、何も動かす前に止める。移らない組を指さない組は、そのまま移す。
     worktreeから消したステージした追加は、worktreeにファイルを作らない。"""
     with issues_refs.index_snapshot(git) as snap:
         raw = snap.entries([p for m in moves for p in (m.source, m.target)])
@@ -352,7 +353,7 @@ def move_approved(
         ok = [m for m in moves if None not in states[m.source]]
         blocked = [*held, *(m for m in moves if None in states[m.source])]
         reader = _Bodies(root, git, moves, held)
-        back = _Back(root, git, states, move_back)
+        back = _Back(git, states, move_back)
         undone, stuck = _stop_closure(ok, states, back, set(), reader, blocked) if blocked else ([], [])
         ok = [m for m in ok if m not in undone and m not in stuck]
         info = _entry_lines([m for m in ok if states[m.source][0] == "todo"], back=False)
@@ -400,45 +401,61 @@ def move_approved(
 
 class _Back:
     """止める組の worktree の版を旧いパスへ戻す。前の実行がリンクを直し終えた版（`done` で直す前と後が違う）は、移し先が直した後の
-    版のままのときだけ、記録の直す前の本文（`before_blob`）へ書き戻してから戻す。
+    版のままのときだけ、記録の直す前の本文（`before_blob`）を旧いパスに置き、移し先の版を消す（`move_back` に本文を渡す）。
 
-    書き戻した後に旧いパスへ戻せなければ、移し先には直す前の版が残り、次の実行は `rewrite` の状態として旧いパスへ戻し直す。
-    直した版を戻さずに残すと、依存先の新しい版を承認し直しても、記録の古い承認のまま止まり続けるためである。"""
+    書き戻しと名前の復元は、移し先の版を退避してから照らし、旧いパスへ直す前の本文を置く 1 つの手順で行う（途中で止まっても、
+    次の実行が退避の記録から続ける）。旧いパスが塞がって戻せなければ、移し先には直した後の版（新しいパスを基準にした本文）が
+    そのまま残る。直す前の本文は、戻す組が決まった時点で、戻す組の分を git の 1 回の起動でまとめて読む。"""
 
-    def __init__(self, root: Path, git: Git, states: Mapping[str, tuple[Optional[str], Optional[str]]], move_back: MoveBack) -> None:
-        self._root, self._git, self._states, self._move_back = root, git, states, move_back
+    def __init__(self, git: Git, states: Mapping[str, tuple[Optional[str], Optional[str]]], move_back: MoveBack) -> None:
+        self._git, self._states, self._move_back = git, states, move_back
 
-    def __call__(self, m: UntrackedMove) -> bool:
-        if self._states[m.source][1] == "done" and m.after != m.before:
-            body = self._git.blobs(str(m.before_blob))[0] if m.before_blob is not None else None
-            if body is None or _body_sha(body) != m.before or not replace_verified(self._root, m.target, m.after, body):
-                return False
-        return self._move_back(m.source, m.target, m.before)
+    def _rewritten(self, m: UntrackedMove) -> bool:
+        return self._states[m.source][1] == "done" and m.after != m.before
+
+    def __call__(self, ms: Sequence[UntrackedMove]) -> set[str]:
+        """`ms` を戻し、戻せた組の移し元のパスを返す。"""
+        want = [m for m in ms if self._rewritten(m) and m.before_blob is not None]
+        got = self._git.blobs(*(str(m.before_blob) for m in want)) if want else []
+        bodies = dict(zip((m.source for m in want), got))
+        back: set[str] = set()
+        for m in ms:
+            if self._rewritten(m):
+                body = bodies.get(m.source)
+                if body is None or _body_sha(body) != m.before or not self._move_back(m.source, m.target, m.after, body):
+                    continue
+            elif not self._move_back(m.source, m.target, m.before, None):
+                continue
+            back.add(m.source)
+        return back
 
 
 def _stop_dependents(
     stopping: Sequence[UntrackedMove],
     states: Mapping[str, tuple[Optional[str], Optional[str]]],
-    move_back: Callable[[UntrackedMove], bool],
+    move_back: Callable[[Sequence[UntrackedMove]], set[str]],
     renamed: set[str],
 ) -> tuple[list[UntrackedMove], list[UntrackedMove]]:
     """移らない組に依存する組（`stopping`）を止める。（止めた組, 戻せなかった組）を返す。
 
     worktree の版は、移した（この実行で移した `renamed`・前の実行が移した）ファイルを旧いパスへ戻す（`move_back`。`_Back`）。前の実行が
     両方の版を移し終えた組（リンクを書き換えない組は、依存先の移動に失敗して戻す前に止まっても、名前と中身だけは移し終えた状態に
-    なる）も戻し、リンクを直し終えた組は承認した移行前の版へ書き戻してから戻す。まだ移していなければ何もしない。インデックスの版は
-    呼び手が `revert_entries` で戻す。worktree の版を戻せない組（移し先で編集された・差し替えられた）は完了扱いにせず、続きで
-    移し直す組として返す。止めた組は、次の実行で移す組を求め直して承認を聞き直す。"""
-    undone: list[UntrackedMove] = []
-    stuck: list[UntrackedMove] = []
-    for m in stopping:
+    なる）も戻し、リンクを直し終えた組は承認した移行前の版を旧いパスに置いて戻す。戻す組はまとめて `move_back` へ渡す。まだ移して
+    いなければ何もしない。インデックスの版は呼び手が `revert_entries` で戻す。worktree の版を戻せない組（移し先で編集された・
+    差し替えられた・旧いパスが塞がった）は完了扱いにせず、続きで移し直す組として返す。止めた組は、次の実行で移す組を求め直して
+    承認を聞き直す。"""
+
+    def moved_tree(m: UntrackedMove) -> bool:
         tree_state = states[m.source][1]
-        unmoved_tree = m.before is None or (tree_state == "todo" and m.source not in renamed)
-        moved_tree = m.before is not None and (tree_state in ("rewrite", "done") or (tree_state == "todo" and m.source in renamed))
-        if unmoved_tree or (moved_tree and move_back(m)):
-            undone.append(m)
-        else:
-            stuck.append(m)
+        return m.before is not None and (tree_state in ("rewrite", "done") or (tree_state == "todo" and m.source in renamed))
+
+    def unmoved_tree(m: UntrackedMove) -> bool:
+        return m.before is None or (states[m.source][1] == "todo" and m.source not in renamed)
+
+    moving = [m for m in stopping if moved_tree(m)]
+    returned = move_back(moving) if moving else set()
+    undone = [m for m in stopping if unmoved_tree(m) or m.source in returned]
+    stuck = [m for m in stopping if m not in undone]
     return undone, stuck
 
 
@@ -495,7 +512,7 @@ class _Bodies:
 def _stop_closure(
     candidates: Sequence[UntrackedMove],
     states: Mapping[str, tuple[Optional[str], Optional[str]]],
-    move_back: Callable[[UntrackedMove], bool],
+    move_back: Callable[[Sequence[UntrackedMove]], set[str]],
     renamed: set[str],
     reader: _Bodies,
     blocked: Sequence[UntrackedMove],
