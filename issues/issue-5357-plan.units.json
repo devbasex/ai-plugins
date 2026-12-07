@@ -172,6 +172,7 @@
         "plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py",
         "plugins/ndf/src/ndf/domains/crossreview/settings.py",
+        "plugins/ndf/src/ndf/domains/crossreview/store.py",
         "plugins/ndf/src/ndf/adapters/git.py",
         "plugins/ndf/tests/adapters/test_git.py",
         "plugins/ndf/contracts/limits/cross-review.boundary-rename-limit.json"
