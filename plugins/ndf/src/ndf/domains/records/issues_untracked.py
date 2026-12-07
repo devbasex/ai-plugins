@@ -10,16 +10,19 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
+import json
 import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.adapters import markdown
 from ndf.adapters.git import SURROGATE, Git, main_worktree_of, repo_roots
 from ndf.domains.records import issues_decide, issues_refs
 from ndf.domains.records.issues_decide import MovedFile, UntrackedMove
-from ndf.domains.records.issues_files import file_bytes
+from ndf.domains.records.issues_files import file_bytes, replace_verified
 from ndf.domains.records.issues_migrate_record import load_migrate_record
 from ndf.domains.records.issues_scan import scan
 
@@ -59,8 +62,19 @@ def _existing(git: Git) -> frozenset[str]:
 def _linked_bodies(bodies: Mapping[Pair, bytes], pairs: Sequence[Pair], known: frozenset[str]) -> dict[str, bytes]:
     """移す文書の 移し元 → リンクを直した後の本文。Markdown でない文書と、直すリンクの無い文書は元の本文のまま。"""
     docs = {t: body.decode("utf-8", SURROGATE) for (s, t), body in bodies.items() if s.endswith(".md")}
-    changed = issues_decide.link_rewrites(docs, pairs, known)
+    changed = issues_decide.link_rewrites(docs, pairs, known, code_lines=markdown.code_lines)
     return {s: changed[t].encode("utf-8", SURROGATE) if t in changed else body for (s, t), body in bodies.items()}
+
+
+def line_changes(before: Optional[bytes], after: Optional[bytes]) -> Optional[list[dict[str, Any]]]:
+    """承認する人に見せる、書き換えで変わる行（行の番号は 1 始まり。書き換える前と後の行の文）。書き換えが無ければ空、バージョンが無ければ None。
+
+    リンクの書き換えは行の中だけを変えるので、前と後の行を同じ番号どうしで比べる。"""
+    if before is None or after is None:
+        return None
+    a = before.decode("utf-8", "replace").splitlines()
+    b = after.decode("utf-8", "replace").splitlines()
+    return [{"line": i + 1, "before": x, "after": y} for i, (x, y) in enumerate(zip(a, b)) if x != y]
 
 
 def versions(
@@ -92,6 +106,8 @@ def versions(
             "after": _body_sha(body) if body is not None else None,
             "index_before": _body_sha(index_bodies[s]) if s in index_bodies else None,
             "index_after": _body_sha(staged_body) if staged_body is not None else None,
+            "changes": line_changes(tree_bodies.get(s), body),
+            "index_changes": line_changes(index_bodies.get(s), staged_body),
             "body": body,
             "index_body": staged_body,
             "index_mode": index[s][0] if s in index_bodies else None,
@@ -122,16 +138,16 @@ def _source_row(root: Path, git: Git, head: str, moved: Mapping[str, str]) -> li
         return []
     path, before, after = got
     row = {"path": path, "target": None, "before": _body_sha(before), "after": _body_sha(after)}
-    return [{**row, "index_before": None, "index_after": None}]
+    return [{**row, "index_before": None, "index_after": None, "changes": issues_refs.source_changes(before, after), "index_changes": None}]
 
 
-def write_approved_source(
+def approved_source(
     root: Path, git: Git, head: str, history: Sequence[tuple[str, str, str]], lists: Callable[[], Sequence[Sequence[Mapping[str, Any]]]]
-) -> Optional[str]:
-    """追跡していない用語集の SSOT を、移し終えて中身が同じと確かめた参照だけ直す。書いたパスを返す（書かなければ None）。
+) -> Optional[tuple[str, str, bytes, Mapping[str, Any]]]:
+    """追跡していない用語集の SSOT を直す書き換えのうち、承認済みの行と合うもの（パス, 今の中身の SHA-256, 後の中身, 承認の行）。
 
-    最も新しい承認の行の書き換える前と後の SHA-256 が、今の中身と今求めた中身の両方に合うときだけ書く。承認の一覧（`lists`）は、
-    直す参照があるときだけ読む。"""
+    移し終えて中身が同じと確かめた参照だけを直す。最も新しい承認の行の書き換える前と後の SHA-256 が、今の中身と今求めた中身の
+    両方に合うときだけ返す。承認の一覧（`lists`）は、直す参照があるときだけ読む。"""
     existing = _existing(git)
     moved = {m.source: m.target for m in verified_moves(root, git, head, history, existing)}
     got = issues_refs.untracked_source_rewrite(root, git, head, moved)
@@ -141,8 +157,7 @@ def write_approved_source(
     row = next((r for rows in reversed(lists()) for r in rows if r.get("path") == path), None)
     if row is None or (row.get("before"), row.get("after")) != (_body_sha(before), _body_sha(after)):
         return None
-    issues_refs.write_over(root / path, after)
-    return path
+    return path, _body_sha(before), after, row
 
 
 def proposal_rows(
@@ -150,42 +165,62 @@ def proposal_rows(
 ) -> list[dict[str, Any]]:
     """`propose` の移行の一覧の行（`path`・`target` とバージョンごとの SHA-256）。承認待ちの文書がすべて移るものとしてリンクを直す。"""
     got = versions(root, git, awaiting, ready, history)
-    return [{k: got[s][k] for k in ("path", "target", *issues_decide.ROW_VERSIONS)} for s, _ in awaiting]
+    return [{k: got[s][k] for k in ("path", "target", *issues_decide.ROW_VERSIONS, *_CHANGES)} for s, _ in awaiting]
 
 
-def _move_of(git: Git, v: Mapping[str, Any]) -> UntrackedMove:
-    bodies = [b for b in (v["body"], v["index_body"]) if b is not None]
-    blobs = iter(issues_refs.write_blobs(git, bodies))
-    after_blob = next(blobs) if v["body"] is not None else None
-    index_after_blob = next(blobs) if v["index_body"] is not None else None
-    return UntrackedMove(
-        v["path"],
-        v["target"],
-        before=v["before"],
-        after=v["after"],
-        after_blob=after_blob,
-        index_before=v["index_before"],
-        index_after=v["index_after"],
-        index_blob=v["index_blob"],
-        index_after_blob=index_after_blob,
-        index_mode=v["index_mode"],
-    )
+# 一覧の行に載せる、書き換えで変わる箇所（worktree のバージョンとインデックスのバージョン）
+_CHANGES = ("changes", "index_changes")
+
+
+def _moves_of(git: Git, found: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]], *, write: bool) -> list[UntrackedMove]:
+    """求め直した値（`versions` の 1 件）と承認の行の組から移す組を作る。直した後の本文の blob は、git の 1 回の起動でまとめて求める。
+
+    `write` のときだけ本文をオブジェクトとして書く（もう一度実行しても同じ本文を書けるように、移す前に書く。`--dry-run` では書かない）。"""
+    bodies = [b for v, _ in found for b in (v["body"], v["index_body"]) if b is not None]
+    blobs = iter(issues_refs.blob_ids(git, bodies, write=write))
+    out = []
+    for v, row in found:
+        after_blob = next(blobs) if v["body"] is not None else None
+        index_after_blob = next(blobs) if v["index_body"] is not None else None
+        out.append(
+            UntrackedMove(
+                v["path"],
+                v["target"],
+                before=v["before"],
+                after=v["after"],
+                after_blob=after_blob,
+                index_before=v["index_before"],
+                index_after=v["index_after"],
+                index_blob=v["index_blob"],
+                index_after_blob=index_after_blob,
+                index_mode=v["index_mode"],
+                list_id=row.get("list_id"),
+                list_sha256=row.get("list_sha256"),
+                row=row.get("row"),
+            )
+        )
+    return out
+
+
+@dataclasses.dataclass(frozen=True)
+class Awaiting:
+    """承認待ちの文書（旧いパス → 移し先）と、リンクを直す組を求める元（同じ実行でコミットで移す組 `ready`・前の移行の記録 `history`）。"""
+
+    targets: Mapping[str, str]
+    ready: Sequence[Pair]
+    history: Sequence[tuple[str, str, str]]
 
 
 def approved_moves(
-    root: Path,
-    git: Git,
-    lists: Sequence[Sequence[Mapping[str, Any]]],
-    awaiting: Mapping[str, str],
-    ready: Sequence[Pair],
-    history: Sequence[tuple[str, str, str]],
+    root: Path, git: Git, lists: Sequence[Sequence[Mapping[str, Any]]], pending: Awaiting, *, write: bool
 ) -> tuple[list[UntrackedMove], list[dict[str, Any]]]:
     """承認済みの一覧（承認の順）の行のうち、今も承認待ちの文書で、バージョンごとの値が実際の移動の組で求め直した値と同じものを移す組にする。
 
     新しい承認の一覧から見る（同じ文書は最も新しい承認の行で決める）。1 つの一覧の中で照らして合わなかった行は移さないので、その行を
     除いた組で残りの行を求め直し、すべて合うまで繰り返す（移さない文書へのリンクを直した本文を承認と取り違えない）。落ちた行は
-    `rewrite_changed` で返す。"""
-    moves: list[UntrackedMove] = []
+    `rewrite_changed` で返す。`write` のときだけ直した後の本文を Git のオブジェクトとして書く（`--dry-run` では書かない）。"""
+    awaiting, ready, history = pending.targets, pending.ready, pending.history
+    found: list[tuple[Mapping[str, Any], Mapping[str, Any]]] = []
     left: list[dict[str, Any]] = []
     seen: set[str] = set()
     for rows in reversed(lists):
@@ -201,8 +236,8 @@ def approved_moves(
                 break
             keep -= bad
             left += [{"path": p, "target": awaiting[p], "reason": REWRITE_CHANGED} for p in sorted(bad)]
-        moves += [_move_of(git, got[p]) for p in sorted(keep)]
-    return moves, left
+        found += [(got[p], wanted[p]) for p in sorted(keep)]
+    return _moves_of(git, found, write=write), left
 
 
 # --- 移す（`apply_moves` のworktreeの段階から呼ぶ） ----------------------------------------------------
@@ -235,23 +270,27 @@ def _tree_progress(root: Path, m: UntrackedMove) -> Optional[str]:
     return "rewrite" if _body_sha(dst) == m.before else None
 
 
-def _publish_entries(git: Git, todo: Sequence[UntrackedMove], publish: Publish) -> None:
-    """利用者のインデックスで、移し元のエントリを消し、移し先にリンクを直した blob を同じモードで入れる。"""
+def _entry_lines(todo: Sequence[UntrackedMove], *, back: bool) -> bytes:
+    """インデックスの行。移す（`back` が偽）なら移し元を消して移し先にリンクを直した blob を、戻すなら逆を、同じモードで入れる。"""
     if not todo:
-        return
+        return b""
     zero = "0" * len(str(todo[0].index_blob))
-    info = b"".join(f"0 {zero}\t{m.source}\0".encode() for m in todo)
-    info += b"".join(f"{m.index_mode} {m.index_after_blob}\t{m.target}\0".encode() for m in todo)
-    issues_refs.update_user_index(git, info, publish)
+    gone = [m.target if back else m.source for m in todo]
+    info = b"".join(f"0 {zero}\t{p}\0".encode() for p in gone)
+    put = [(m.source, m.index_blob) if back else (m.target, m.index_after_blob) for m in todo]
+    return info + b"".join(f"{m.index_mode} {blob}\t{p}\0".encode() for m, (p, blob) in zip(todo, put))
 
 
-def _write_after(root: Path, git: Git, m: UntrackedMove, write_over: Callable[[Path, bytes], None]) -> None:
-    if m.after == m.before:
+def revert_entries(git: Git, failed: Sequence[UntrackedMove], publish: Publish) -> None:
+    """worktree を移せなかった組のインデックスを、移し先が移したときの blob のままで移し元が無いときだけ、元のパスへ戻す。"""
+    staged = [m for m in failed if m.index_before is not None]
+    if not staged:
         return
-    [body] = git.blobs(str(m.after_blob))
-    if body is None:
-        raise OSError(f"リンクを直した後の {m.target} の本文（{m.after_blob}）を読めない")
-    write_over(root / m.target, body)
+    with issues_refs.index_snapshot(git) as snap:
+        entries = snap.entries([p for m in staged for p in (m.source, m.target)])
+        back = [m for m in staged if m.source not in entries and m.target in entries and entries[m.target][1:] == (m.index_after_blob, "0")]
+        if back:
+            snap.apply(_entry_lines(back, back=True), publish)
 
 
 def move_approved(
@@ -261,28 +300,45 @@ def move_approved(
     *,
     publish: Publish,
     move_file: MoveFile,
-    write_over: Callable[[Path, bytes], None],
 ) -> tuple[list[UntrackedMove], list[dict[str, Any]]]:
     """承認済みの組を、インデックス、worktreeの順に移す。（移した組, 移さなかった行）を返す。
 
-    どちらかのバージョンを変える前に、両方のバージョンの今の状態を照らし、承認と違うバージョンが 1 つでもある組はどちらも動かさずに `rewrite_changed` で返す。
-    worktreeから消したステージした追加は、worktreeにファイルを作らない。"""
-    entries = _staged_entries(git, [p for m in moves for p in (m.source, m.target)])
-    states = {m.source: (_index_progress(m, entries), _tree_progress(root, m)) for m in moves}
-    left = [{"path": m.source, "target": m.target, "reason": REWRITE_CHANGED} for m in moves if None in states[m.source]]
-    ok = [m for m in moves if None not in states[m.source]]
-    _publish_entries(git, [m for m in ok if states[m.source][0] == "todo"], publish)
+    どちらかのバージョンを変える前に、両方のバージョンの今の状態を照らし、承認と違うバージョンが 1 つでもある組はどちらも動かさずに
+    `rewrite_changed` で返す。インデックスは 1 回だけ読んだ写しで照らし、同じ写しへ書いて読んだときのままのときだけ置く。
+    worktree のファイルを移せなかった（移し先が塞がった・別のファイルシステムなど）組は、付け替えたインデックスを元のパスへ戻す
+    （ステージしたバージョンだけが新しいパスへ移り、手元のバージョンが旧いパスに残ることを防ぐ）。worktreeから消したステージした追加は、
+    worktreeにファイルを作らない。"""
+    with issues_refs.index_snapshot(git) as snap:
+        raw = snap.entries([p for m in moves for p in (m.source, m.target)])
+        entries = {p: (mode, sha) for p, (mode, sha, stage) in raw.items() if stage == "0"}
+        states = {m.source: (_index_progress(m, entries), _tree_progress(root, m)) for m in moves}
+        left = [{"path": m.source, "target": m.target, "reason": REWRITE_CHANGED} for m in moves if None in states[m.source]]
+        ok = [m for m in moves if None not in states[m.source]]
+        info = _entry_lines([m for m in ok if states[m.source][0] == "todo"], back=False)
+        if info:
+            snap.apply(info, publish)
+    rewriting = [m for m in ok if states[m.source][1] in ("todo", "rewrite") and m.after != m.before]
+    got = git.blobs(*(str(m.after_blob) for m in rewriting)) if rewriting else []
+    bodies = dict(zip((m.source for m in rewriting), got))
     moved: list[UntrackedMove] = []
+    failed: list[UntrackedMove] = []
     for m in ok:
         tree = states[m.source][1]
         if tree == "todo":
             reason = move_file(m.source, m.target)
             if reason is not None:
                 left.append({"path": m.source, "target": m.target, "reason": reason})
+                failed.append(m)
                 continue
-        if tree in ("todo", "rewrite"):
-            _write_after(root, git, m, write_over)
+        if m in rewriting:
+            body = bodies.get(m.source)
+            if body is None:
+                raise OSError(f"リンクを直した後の {m.target} の本文（{m.after_blob}）を読めない")
+            if not replace_verified(root, m.target, m.before, body):
+                left.append({"path": m.source, "target": m.target, "reason": REWRITE_CHANGED})
+                continue
         moved.append(m)
+    revert_entries(git, failed, publish)
     return moved, left
 
 
@@ -319,9 +375,9 @@ def untracked_rows(root: Path) -> list[dict[str, Any]]:
     return [*proposal_rows(root, git, awaiting, ready, history), *_source_row(root, git, head, moved)]
 
 
-def settings_row(root: Path) -> Optional[dict[str, str]]:
+def settings_row(root: Path) -> Optional[dict[str, Any]]:
     """`propose --operation settings` の行。書き換えるバージョン（`HEAD` にあれば `HEAD` のバージョン、無ければworktreeのファイル）の、書き換える前と
-    後の SHA-256。旧い形の glob が無ければ None。"""
+    後の SHA-256 と、変わる対象パスの glob（`changes`）。旧い形の glob が無ければ None。"""
     root = root.resolve()
     git = Git(root)
     head = _head_commit(git)
@@ -331,4 +387,16 @@ def settings_row(root: Path) -> Optional[dict[str, str]]:
     after = issues_refs.renewed(data) if data is not None else None
     if data is None or after is None:
         return None
-    return {"path": rel, "before": hashlib.sha256(data).hexdigest(), "after": hashlib.sha256(after).hexdigest()}
+    return {
+        "path": rel,
+        "before": hashlib.sha256(data).hexdigest(),
+        "after": hashlib.sha256(after).hexdigest(),
+        "changes": _glob_changes(data, after),
+    }
+
+
+def _glob_changes(before: bytes, after: bytes) -> list[dict[str, Any]]:
+    """設定の対象パス（`check.paths`）の書き換えで変わる glob（承認する人に見せる。書き換える前と後）。"""
+    old = json.loads(before)["check"]["paths"]
+    new = json.loads(after)["check"]["paths"]
+    return [{"before": a, "after": b} for a, b in zip(old, new) if a != b]

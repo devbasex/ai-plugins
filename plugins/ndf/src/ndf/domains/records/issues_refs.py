@@ -8,19 +8,21 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.adapters import markdown
 from ndf.adapters.git import FULL_TREE, REGULAR_MODES, SURROGATE, Git
 from ndf.domains.records import glossary, issues_decide
 from ndf.domains.records import glossary_decide as gd
-from ndf.domains.records.issues_files import file_bytes, relative_inside
+from ndf.domains.records.issues_files import file_bytes, relative_inside, replace_verified
 from ndf.domains.records.issues_decide import GlossaryRef, MovedFile
 from ndf.domains.records.issues_scan import ScanError
 
@@ -199,16 +201,26 @@ def expected_rewrites(m: Migration, *, settings: bool, settings_rel: str) -> dic
     書き先がツリーでシンボリックリンクなど通常のファイルでなければ `ScanError`（`precondition`。何も書かない）。"""
     tree = _commit_files(m.git, m.renamed)
     out = _glossary_rewrites(m, tree, settings_rel, settings)
-    docs = _blob_map(m.git, {p: f"{m.renamed}:{p}" for p, (mode, _) in tree.items() if p.endswith(".md") and mode in REGULAR_MODES})
-    # UTF-8 でないバイトも、リンクの外はそのまま往復させる
-    texts = {p: body.decode("utf-8", SURROGATE) for p, body in docs.items()}
-    existing = set(_commit_files(m.git, m.head)) | {s for s, _ in m.linked}
-    for path, text in issues_decide.link_rewrites(texts, (*m.pairs, *m.linked), existing).items():
-        out.setdefault(path, text.encode("utf-8", SURROGATE))
+    if m.pairs or m.linked:  # 移す組が無ければ（設定だけの書き換え）リンクを直す文書は無いので、Markdown を読まない
+        out.update({p: body for p, body in _link_rewrites(m, tree).items() if p not in out})
     odd = sorted(p for p in out if p in tree and tree[p][0] not in REGULAR_MODES)
     if odd:
         raise ScanError("precondition", f"書き換える {', '.join(odd)} が通常のファイルでない（シンボリックリンクなど）。何も書かずに止める")
     return out
+
+
+def _link_rewrites(m: Migration, tree: Mapping[str, tuple[str, str]]) -> dict[str, bytes]:
+    """1 つ目のコミットの Markdown のうち、移動の組で相対リンクを直す文書の パス → 後の中身。"""
+    docs = _blob_map(m.git, {p: f"{m.renamed}:{p}" for p, (mode, _) in tree.items() if p.endswith(".md") and mode in REGULAR_MODES})
+    # UTF-8 でないバイトも、リンクの外はそのまま往復させる
+    texts = {p: body.decode("utf-8", SURROGATE) for p, body in docs.items()}
+    got = issues_decide.link_rewrites(texts, (*m.pairs, *m.linked), _link_existing(m), code_lines=markdown.code_lines)
+    return {p: text.encode("utf-8", SURROGATE) for p, text in got.items()}
+
+
+def _link_existing(m: Migration) -> set[str]:
+    """リンクの指し先として解決できる、移す前のファイル（移行の前のコミットのツリーと、追跡していない文書の移し元）。"""
+    return set(_commit_files(m.git, m.head)) | {s for s, _ in m.linked}
 
 
 def _write_tree(m: Migration, files: Mapping[str, bytes]) -> tuple[str, dict[str, Rewrite]]:
@@ -249,19 +261,79 @@ def check_migration_commits(m: Migration, commit: str, *, settings: bool, settin
         return [f"書き換えるはずのファイルがコミットに無い: {', '.join(sorted(files))}"] if files else []
     if m.git.run("rev-parse", f"{commit}^@").split() != [m.renamed]:
         return [f"{commit} の親が 1 つ目のコミット {m.renamed} だけでない"]
-    expected, _ = _write_tree(m, files)
-    actual = m.git.run("rev-parse", f"{commit}^{{tree}}").strip()
-    if expected == actual:
-        return []
-    differ = m.git.diff_between(expected, actual, "--name-only", "-z").split("\0")
-    return [f"期待する書き換えと違う: {p}" for p in differ if p]
+    return _tree_faults(m, files, commit)
+
+
+def raw_diff(git: Git, old: str, new: str) -> list[tuple[str, str, tuple[str, str], tuple[str, str]]]:
+    """2 つのコミットの差分（名前の変更を検出しない）の（状態, パス, 前の（モード, blob）, 後の（モード, blob））。"""
+    raw = git.diff_between(old, new, "--raw", "-z", "--no-renames", "--no-abbrev").split("\0")
+    out = []
+    for meta, path in zip(raw[0::2], raw[1::2]):
+        old_mode, new_mode, old_sha, new_sha, status = meta.lstrip(":").split(" ")
+        out.append((status, path, (old_mode, old_sha), (new_mode, new_sha)))
+    return out
+
+
+def _tree_faults(m: Migration, files: Mapping[str, bytes], commit: str) -> list[str]:
+    """`commit` の 1 つ目のコミットからの差分が、`files` を置いた差分と同じかを、オブジェクトを書かずに照らす（`--dry-run` でも使う）。
+
+    期待する blob の ID は `hash-object`（`-w` なし）で求め、実際の差分は `diff-tree` の各エントリのモードと blob で見る。"""
+    paths = sorted(files)
+    modes = _commit_files(m.git, m.renamed)
+    expected: dict[str, tuple[str, str]] = {}
+    for path, blob in zip(paths, blob_ids(m.git, [files[p] for p in paths], write=False)):
+        mode, old = modes[path] if path in modes else (_NEW_FILE_MODE, "")
+        if blob != old:
+            expected[path] = (mode, blob)
+    actual = {path: ("", "") if status == "D" else after for status, path, _, after in raw_diff(m.git, m.renamed, commit)}
+    return [f"期待する書き換えと違う: {p}" for p in sorted(set(expected) | set(actual)) if expected.get(p) != actual.get(p)]
 
 
 # --- 手元への反映 --------------------------------------------------------------------------------------------
 
+Publish = Callable[[Path, bytes, bytes], None]
+# 利用者のバージョンの中身を、コミットの書き換えと同じ規則で直す関数（パス, 1 つ目のコミットの中身, 書き換えた後の中身, 利用者のバージョンの中身 →
+# 直した中身。同じ規則で直せないファイルなら None）
+Relink = Callable[[str, bytes, bytes, bytes], Optional[bytes]]
+
+
+@dataclasses.dataclass(frozen=True)
+class IndexSnapshot:
+    """利用者のインデックスを読んだときの中身（`before`）と、その写しを読み書きする git。
+
+    エントリの照らし合わせも書き換えも写しの上で行い、`publish` で読んだときのままのときだけ置く。照らしたバージョンと置くバージョンが同じに
+    なるので、照らした後に利用者がステージした変更を上書きしない。"""
+
+    index: Path
+    before: bytes
+    path: Path
+    git: Git
+
+    def entries(self, paths: Sequence[str]) -> dict[str, tuple[str, str, str]]:
+        """写しの `paths` の パス → （モード, blob, ステージ）。"""
+        return _index_blobs(self.git, paths)
+
+    def apply(self, info: bytes, publish: Publish) -> None:
+        """写しに `update-index --index-info` の行 `info` を当て、読んだときのままなら利用者のインデックスへ置く。"""
+        self.git.run_bytes("update-index", "-z", "--add", "--index-info", stdin=info)
+        publish(self.index, self.before, self.path.read_bytes())
+
+
+@contextlib.contextmanager
+def index_snapshot(git: Git) -> Iterator[IndexSnapshot]:
+    """利用者のインデックスを 1 回だけ読み、その写しを読み書きする `IndexSnapshot`。抜けるときに写しを消す。"""
+    index = user_index(git)
+    before = index.read_bytes()
+    scratch_path = index.with_name(f"{index.name}.ndf-migrate.{os.getpid()}")
+    try:
+        scratch_path.write_bytes(before)
+        yield IndexSnapshot(index, before, scratch_path, scratch_index(git, scratch_path))
+    finally:
+        scratch_path.unlink(missing_ok=True)
+
 
 def _index_blobs(git: Git, paths: Sequence[str]) -> dict[str, tuple[str, str, str]]:
-    """利用者のインデックスの `paths` の パス → （モード, blob, ステージ）。"""
+    """インデックスの `paths` の パス → （モード, blob, ステージ）。"""
     out: dict[str, tuple[str, str, str]] = {}
     if not paths:
         return out
@@ -284,21 +356,57 @@ def _index_line(path: str, rw: Rewrite, got: Optional[tuple[str, str, str]]) -> 
     return None
 
 
-def reflect_index(git: Git, rewrites: Mapping[str, Rewrite], publish: Callable[[Path, bytes, bytes], None]) -> list[dict[str, str]]:
-    """利用者のインデックスで、エントリが 1 つ目のコミットの blob のままのファイルだけを書き換えた後の blob にする。
+def reflect_index(git: Git, rewrites: Mapping[str, Rewrite], publish: Publish, relink: Optional[Relink] = None) -> list[dict[str, str]]:
+    """利用者のインデックスで、エントリが 1 つ目のコミットの blob のままのファイルを書き換えた後の blob にする。
 
-    既に書き換えた後の blob のエントリは何もしない（もう一度実行しても重ねない）。利用者がステージした別の中身・追跡から外した
-    ファイル・未解決の競合は触らずに `user_changed` で返す。`publish` は `index.lock` を取って読んだときのままなら置く関数。"""
-    entries = _index_blobs(git, sorted(rewrites))
-    lines = {p: _index_line(p, rw, entries.get(p)) for p, rw in sorted(rewrites.items())}
-    info = b"".join(line for line in lines.values() if line)
-    if info:
-        update_user_index(git, info, publish)
+    既に書き換えた後の blob のエントリは何もしない（もう一度実行しても重ねない）。利用者がステージした別の中身は、`relink` が
+    同じ規則で直せる（相対リンクと用語集の `pending_source` だけの書き換え）ときは、そのステージしたバージョンの旧い値の残る箇所だけを直す。
+    直せないもの・追跡から外したファイル・未解決の競合は触らずに `user_changed` で返す。エントリは 1 回だけ読んだ写しで照らし、
+    同じ写しへ書いて読んだときのままのときだけ置く（`index_snapshot`）。"""
+    if not rewrites:
+        return []
+    with index_snapshot(git) as snap:
+        entries = snap.entries(sorted(rewrites))
+        lines = {p: _index_line(p, rw, entries.get(p)) for p, rw in sorted(rewrites.items())}
+        if relink is not None:
+            lines.update(_relinked_lines(git, rewrites, entries, [p for p, line in lines.items() if line is None], relink))
+        info = b"".join(line for line in lines.values() if line)
+        if info:
+            snap.apply(info, publish)
     return [{"path": p, "reason": USER_CHANGED} for p, line in lines.items() if line is None]
+
+
+def _relinked_lines(
+    git: Git,
+    rewrites: Mapping[str, Rewrite],
+    entries: Mapping[str, tuple[str, str, str]],
+    paths: Sequence[str],
+    relink: Relink,
+) -> dict[str, Optional[bytes]]:
+    """利用者がステージした別のバージョンを `relink` で直すインデックスの行（直せない・旧い値が残っていなければ None）。blob は 1 回で読み書きする。"""
+    wanted = [p for p in paths if p in entries and entries[p][2] == "0" and rewrites[p].old and rewrites[p].new]
+    if not wanted:
+        return {}
+    got = git.blobs(*(sha for p in wanted for sha in (rewrites[p].old, rewrites[p].new, entries[p][1])))
+    fixed: dict[str, bytes] = {}
+    for i, p in enumerate(wanted):
+        old, new, here = got[3 * i : 3 * i + 3]
+        cand = relink(p, old, new, here) if old is not None and new is not None and here is not None else None
+        if cand is not None and cand != here:  # 旧い値が残っていなければ直さずに `user_changed` で返す
+            fixed[p] = cand
+    blobs = dict(zip(fixed, write_blobs(git, list(fixed.values()))))
+    out: dict[str, Optional[bytes]] = {p: None for p in wanted if p not in fixed}
+    out.update({p: f"{entries[p][0]} {blobs[p]}\t{p}\0".encode() for p in blobs})
+    return out
 
 
 def write_blobs(git: Git, bodies: Sequence[bytes]) -> list[str]:
     """本文をオブジェクトとして書き、blob の ID を返す（もう一度実行しても同じ本文を書けるように、移す前に書く）。"""
+    return blob_ids(git, bodies, write=True)
+
+
+def blob_ids(git: Git, bodies: Sequence[bytes], *, write: bool) -> list[str]:
+    """本文の blob の ID を、git の 1 回の起動でまとめて求める。`write` のときだけオブジェクトとして書く（`--dry-run` では書かない）。"""
     if not bodies:
         return []
     with tempfile.TemporaryDirectory() as td:
@@ -307,7 +415,8 @@ def write_blobs(git: Git, bodies: Sequence[bytes]) -> list[str]:
             path = Path(td) / f"body-{i}"
             path.write_bytes(body)
             names.append(str(path))
-        return git.run_bytes("hash-object", "-w", "--stdin-paths", stdin="\n".join(names).encode()).decode().split()
+        flags = ("-w",) if write else ()
+        return git.run_bytes("hash-object", *flags, "--stdin-paths", stdin="\n".join(names).encode()).decode().split()
 
 
 def user_index(git: Git) -> Path:
@@ -315,77 +424,120 @@ def user_index(git: Git) -> Path:
     return Path(git.run("rev-parse", "--path-format=absolute", "--git-path", "index").strip())
 
 
-def update_user_index(git: Git, info: bytes, publish: Callable[[Path, bytes, bytes], None], before: Optional[bytes] = None) -> None:
-    """利用者のインデックスに `update-index --index-info` の行 `info` を当てる。読んだ中身（`before`。無ければここで読む）の写しへ当て、
-    `publish` が `index.lock` を取って読んだときのままのときだけ置く（利用者のインデックスを直接書き換えない）。"""
-    index = user_index(git)
-    held = index.read_bytes() if before is None else before
-    scratch_path = index.with_name(f"{index.name}.ndf-migrate.{os.getpid()}")
-    try:
-        scratch_path.write_bytes(held)
-        scratch_index(git, scratch_path).run_bytes("update-index", "-z", "--add", "--index-info", stdin=info)
-        publish(index, held, scratch_path.read_bytes())
-    finally:
-        scratch_path.unlink(missing_ok=True)
-
-
 def reverted(rewrites: Mapping[str, Rewrite]) -> dict[str, Rewrite]:
     """書き換えを逆に当てる組（戻しで、インデックスの書き換えを 1 つ目のコミットの blob へ戻す）。"""
     return {p: Rewrite(rw.mode, rw.new, rw.old) for p, rw in rewrites.items()}
 
 
-def write_over(path: Path, body: bytes) -> None:
-    """同じディレクトリの一時のファイルに書いてから名前を変えて置き換える（モードは元のファイルのまま）。"""
-    mode = path.stat().st_mode & 0o7777
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.ndf-refs.")
+def relinker(m: Migration) -> Relink:
+    """利用者のバージョン（インデックスか worktree の、コミットと違う中身）を、コミットと同じ規則で直す関数。
+
+    コミットの書き換えが相対リンクだけ（Markdown）か、用語集の `pending_source` だけ（JSON）のファイルに限り、利用者のバージョンの旧い値の
+    残る箇所を直す。どちらの規則で 1 つ目のコミットの中身を直してもコミットの中身にならないファイル（設定の対象パス・用語集の生成先）は
+    None（利用者のバージョンを触らない。設定は個別の承認の値とファイル全体で照らす）。"""
+    pairs = (*m.pairs, *m.linked)
+    existing: list[set[str]] = []
+
+    def links(path: str, body: bytes) -> bytes:
+        if not existing:
+            existing.append(_link_existing(m))
+        text = body.decode("utf-8", SURROGATE)
+        got = issues_decide.link_rewrites({path: text}, pairs, existing[0], code_lines=markdown.code_lines)
+        return got[path].encode("utf-8", SURROGATE) if path in got else body
+
+    def relink(path: str, old: bytes, new: bytes, here: bytes) -> Optional[bytes]:
+        if path.endswith(".md") and links(path, old) == new:
+            return links(path, here)
+        moved = _pending_moves(old, new)
+        if moved and _repointed(old, moved) == new:
+            return _repointed(here, moved)
+        return None
+
+    return relink
+
+
+def _terms_of(body: bytes) -> Optional[tuple[dict[str, Any], list[Any]]]:
     try:
-        with os.fdopen(fd, "wb") as out:
-            out.write(body)
-            out.flush()
-            os.fsync(out.fileno())
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    finally:
-        Path(tmp).unlink(missing_ok=True)
+        g = json.loads(body)
+    except ValueError:  # noqa: NDF401 利用者の入力: JSON として読めない利用者のバージョンは書き換えず、利用者の変更として残す
+        return None
+    terms = g.get("terms") if isinstance(g, dict) else None
+    return (g, terms) if isinstance(terms, list) else None
 
 
-def _reflect_file(target: Path, rw: Rewrite, old: Optional[bytes], new: bytes) -> bool:
-    """worktree の 1 ファイルへ書き換えを入れる。入れた・入れ終えていれば真、利用者の変更があって触らなければ偽。"""
-    if not os.path.lexists(target):
-        if rw.old:
-            return False  # 利用者が消した
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(new)
-        return True
-    if target.is_symlink() or not target.is_file():
-        return False
-    here = target.read_bytes()
+def _pending_moves(old: bytes, new: bytes) -> dict[str, str]:
+    """用語集の 2 つのバージョンの、語ごとの `pending_source` の書き換え（旧い値 → 新しい値）。読めなければ空。"""
+    a, b = _terms_of(old), _terms_of(new)
+    if a is None or b is None or len(a[1]) != len(b[1]):
+        return {}
+    out: dict[str, str] = {}
+    for x, y in zip(a[1], b[1]):
+        px = x.get("pending_source") if isinstance(x, dict) else None
+        py = y.get("pending_source") if isinstance(y, dict) else None
+        if isinstance(px, str) and isinstance(py, str) and px != py:
+            out[px] = py
+    return out
+
+
+def _repointed(body: bytes, moved: Mapping[str, str]) -> Optional[bytes]:
+    """用語集の `pending_source` のうち `moved` の旧い値だけを新しい値にした中身。直すものが無ければ元のまま、読めなければ None。"""
+    got = _terms_of(body)
+    if got is None:
+        return None
+    g, terms = got
+    new_terms = [
+        {**t, "pending_source": moved[t["pending_source"]]}
+        if isinstance(t, dict) and isinstance(t.get("pending_source"), str) and t["pending_source"] in moved
+        else t
+        for t in terms
+    ]
+    return _json_bytes({**g, "terms": new_terms}) if new_terms != terms else body
+
+
+def source_changes(before: bytes, after: bytes) -> list[dict[str, Any]]:
+    """用語集の SSOT の書き換えで変わる語ごとの `pending_source`（承認する人に見せる）。"""
+    old, new = json.loads(before)["terms"], json.loads(after)["terms"]  # 書き換えを求めた側が、どちらも語の並びと確かめている
+    return [
+        {"term": a.get("term"), "before": a.get("pending_source"), "after": b.get("pending_source")}
+        for a, b in zip(old, new)
+        if isinstance(a, dict) and isinstance(b, dict) and a.get("pending_source") != b.get("pending_source")
+    ]
+
+
+def _reflect_file(root: Path, path: str, rw: Rewrite, old: Optional[bytes], new: bytes, relink: Optional[Relink]) -> bool:
+    """worktree の 1 ファイルへ書き換えを入れる。入れた・入れ終えていれば真、利用者の変更があって触らなければ偽。
+
+    書く直前に、確かめた中身のファイルのままかを見てから置き換える（`replace_verified`。途中のリンクはたどらない）。"""
+    here = file_bytes(root, path)
+    if here is None:
+        # 無い（利用者が消した・まだ無い生成先）か、リンクなど通常のファイルでない。無かった生成先だけを作る
+        return not rw.old and replace_verified(root, path, None, new)
     if here == new:
         return True
-    if old is None or here != old:
-        return False
-    write_over(target, new)
-    return True
+    if old is not None and here == old:
+        return replace_verified(root, path, _sha(old), new)
+    cand = relink(path, old, new, here) if relink is not None and old is not None else None
+    # 旧い値が残っていない（直す箇所が無い）利用者のバージョンは触らずに `user_changed` で返す（詳細設計の「参照のファイルの反映」）
+    return cand is not None and cand != here and replace_verified(root, path, _sha(here), cand)
 
 
-def reflect_worktree(root: Path, git: Git, commits: tuple[str, str], rewrites: Mapping[str, Rewrite]) -> list[dict[str, str]]:
-    """worktree で、1 つ目のコミットの中身のままのファイルだけを書き換えた後の中身にする。
+def reflect_worktree(
+    root: Path, git: Git, commits: tuple[str, str], rewrites: Mapping[str, Rewrite], relink: Optional[Relink] = None
+) -> list[dict[str, str]]:
+    """worktree で、1 つ目のコミットの中身のままのファイルを書き換えた後の中身にする。
 
-    既に書き換えた後の中身なら何もしない。利用者が編集した・消した・シンボリックリンクなどに置き換えたファイルは触らずに
-    `user_changed` で返す（無かった生成先は作る）。中身は blob のバイト列で比べ、改行を変換した worktree のファイルも利用者の
-    変更として残す（推測で書き換えない）。"""
+    既に書き換えた後の中身なら何もしない。利用者が編集したファイルは、`relink` が同じ規則で直せるときだけ、そのバージョンの旧い値の
+    残る箇所を直す。直せない・消した・シンボリックリンクなどに置き換えたファイルは触らずに `user_changed` で返す（無かった生成先は
+    作る）。中身は blob のバイト列で比べ、改行を変換した worktree のファイルも利用者の変更として扱う（推測で書き換えない）。"""
     renamed, commit = commits
     names = {**{f"n:{p}": f"{commit}:{p}" for p in rewrites}, **{f"o:{p}": f"{renamed}:{p}" for p, rw in rewrites.items() if rw.old}}
     blobs = _blob_map(git, names)
-    resolved = root.resolve()
     left: list[dict[str, str]] = []
     for path, rw in sorted(rewrites.items()):
         new = blobs.get(f"n:{path}")
         if new is None:
             raise ScanError("precondition", f"書き換えた後の {path} をコミット {commit} から読めない")
-        target = root / path
-        inside = target.parent.resolve().is_relative_to(resolved)
-        if not (inside and _reflect_file(target, rw, blobs.get(f"o:{path}"), new)):
+        if not _reflect_file(root, path, rw, blobs.get(f"o:{path}"), new, relink):
             left.append({"path": path, "reason": USER_CHANGED})
     return left
 
@@ -459,24 +611,24 @@ def _plain_file(root: Path, rel: str) -> Optional[bytes]:
     return file_bytes(root, rel)
 
 
-def write_settings(root: Path, git: Git, plan: SettingsPlan) -> list[dict[str, str]]:
+def write_settings(root: Path, git: Git, plan: SettingsPlan, publish: Publish) -> list[dict[str, str]]:
     """追跡していない設定を、書く直前に今の中身の SHA-256 が承認した「書き換える前」と同じと確かめてから書き換える。
 
-    違えば書かずに `settings_unapproved` で残す。インデックスにステージしたバージョン（`HEAD` に無い追加）は、承認したバージョンと同じ中身のとき
-    だけ書き換えた後の blob にし、違えば触らずに `user_changed` で残す。"""
+    違えば書かずに `settings_unapproved` で残す。worktree のファイルは、確かめた中身のままのときだけ置き換える（`replace_verified`）。
+    インデックスにステージしたバージョン（`HEAD` に無い追加）は、承認したバージョンと同じ中身のときだけ書き換えた後の blob にし、
+    違えば触らずに `user_changed` で残す。インデックスは 1 回だけ読んだ写しで照らし、同じ写しへ書いて読んだときのままのときだけ置く。"""
     assert plan.write is not None
     rel = settings_rel_of(root)
     before, after = plan.write
     data = _plain_file(root, rel)
-    if data is None or _sha(data) != before:
+    if data is None or _sha(data) != before or not replace_verified(root, rel, before, after):
         return [{"path": rel, "reason": SETTINGS_UNAPPROVED}]
-    entries = _index_blobs(git, [rel])
-    staged = entries.get(rel)
-    write_over(root / rel, after)
-    if staged is None:
-        return []
-    old_blob, blob = write_blobs(git, [data, after])
-    if staged[1] != old_blob or staged[2] != "0":
-        return [{"path": rel, "reason": USER_CHANGED}]
-    git.run("update-index", "--cacheinfo", f"{staged[0]},{blob},{rel}")
+    with index_snapshot(git) as snap:
+        staged = snap.entries([rel]).get(rel)
+        if staged is None:
+            return []
+        old_blob, blob = write_blobs(git, [data, after])
+        if staged[1] != old_blob or staged[2] != "0":
+            return [{"path": rel, "reason": USER_CHANGED}]
+        snap.apply(f"{staged[0]} {blob}\t{rel}\0".encode(), publish)
     return []

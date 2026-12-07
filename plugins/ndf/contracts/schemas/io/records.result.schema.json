@@ -359,6 +359,35 @@
             "type": "string",
             "description": "ステージした追加のインデックスのバージョンの、相対リンクを直した後の本文の SHA-256（issues propose）"
           },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["before", "after"],
+              "properties": {
+                "line": {"type": "integer", "description": "変わる行の番号（1 始まり。移す文書）"},
+                "term": {"type": ["string", "null"], "description": "pending_source が変わる語（用語集の SSOT）"},
+                "before": {"description": "書き換える前の行・glob・pending_source"},
+                "after": {"description": "書き換えた後の行・glob・pending_source"}
+              }
+            },
+            "description": "承認する人に見せる、書き換えで変わる箇所（issues propose）。移す文書はworktreeのバージョンの行、設定は対象パスの glob、用語集の SSOT は語ごとの pending_source"
+          },
+          "index_changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["line", "before", "after"],
+              "properties": {
+                "line": {"type": "integer"},
+                "before": {"type": "string"},
+                "after": {"type": "string"}
+              }
+            },
+            "description": "ステージした追加のインデックスのバージョンで変わる行（issues propose。ステージしていなければ省く）"
+          },
           "condition": {
             "type": "string",
             "enum": ["closed_with_destination", "destination_only"],

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 from pathlib import Path
@@ -86,7 +87,14 @@ def _moved(got: dict[str, Any]) -> set[str]:
 
 
 def _rows_approved(rows: list[dict[str, Any]]) -> issues_migrate.Approvals:
-    return issues_migrate.Approvals(rows=lambda root: [rows])
+    """一覧 `rows` に今の承認があり、拒否も移し終えた記録も無いときの承認（行には一覧の識別子と行の番号を足す）。"""
+    listed = [{**r, "list_id": "l1", "list_sha256": "s1", "row": i} for i, r in enumerate(rows)]
+
+    @contextlib.contextmanager
+    def hold(root: Path, refs: Any) -> Any:
+        yield frozenset(refs)
+
+    return issues_migrate.Approvals(rows=lambda root: [listed], hold=hold)
 
 
 def _index(root: Path, rel: str) -> str:
@@ -110,6 +118,8 @@ def test_untracked_document_moves_with_its_links_and_glossary_reference_after_ap
             "after": _sha(after),
             "index_before": None,
             "index_after": None,
+            "changes": [{"line": 1, "before": plan.rstrip("\n"), "after": after.rstrip("\n")}],  # 承認する人に見せる変わる行
+            "index_changes": None,
         }
     ]
     assert _left(_migrate(wt))["issues/issue-5-plan.md"] == "awaiting_approval"  # 承認の前は動かさない
@@ -273,7 +283,7 @@ def test_settings_gate_is_false_outside_a_sprint(tmp_path: Path, monkeypatch: py
         ({}, True),
         ({"own_diff": False}, False),  # 承認ゲートが見るのは後の版上げの PR の差分か、承認の経路がレビュー
         ({"sprint_target": "develop"}, False),
-        ({"gate_stages": False}, False),
+        ({"gate_ahead": False}, False),  # 承認ゲートの工程が始まった・終えた（この後の差分を人が見ると言えない）
         ({"pr_known": False}, False),
         ({"same_place": False}, False),
     ],
@@ -283,7 +293,7 @@ def test_settings_gate_holds_only_when_every_condition_is_confirmed(change: dict
         "own_diff": True,
         "sprint_target": "main",
         "production": "main",
-        "gate_stages": True,
+        "gate_ahead": True,
         "pr_known": True,
         "same_place": True,
     }

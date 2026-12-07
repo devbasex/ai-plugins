@@ -18,7 +18,7 @@ import os
 import re
 import secrets
 import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
@@ -34,6 +34,8 @@ from ndf.progress import model, stages, store
 OPERATIONS = ("migrate", "settings", "cleanup")
 CLEANUP, SETTINGS = "cleanup", "settings"
 ANSWERED, REFUSED_EVENT = "issues_answered", "issues_refused"
+# 完了した移行が使った一覧の行（リポジトリの記録。同じ行の承認を、次の移行で使い回さない）
+MIGRATED_EVENT = "issues_migrated"
 # 退避した文書を元のパスへ戻す人の指示（リポジトリの記録。スプリントを終えた後にも書ける）
 RESTORE_EVENT = "issues_restore_ordered"
 # 一覧のファイル（表 ndf-files の行。パスの <id> は一覧の識別子）と、その親の中のロックのファイル。ロックは消さない
@@ -112,6 +114,10 @@ class ListRow:
     after: Optional[str] = None
     index_before: Optional[str] = None
     index_after: Optional[str] = None
+    # 承認する人に見せる、書き換えで変わる箇所（移行の文書はworktreeのバージョンとインデックスのバージョンの行、設定は対象パスの glob、
+    # 用語集の SSOT は語ごとの `pending_source`）。一覧のファイルに載るので、承認はこの中身に結び付く
+    changes: Optional[list[dict[str, Any]]] = None
+    index_changes: Optional[list[dict[str, Any]]] = None
 
 
 def listed_rows(listed: Mapping[str, Any]) -> list[ListRow]:
@@ -376,10 +382,21 @@ def _migration_rows(root: Path, req: Proposal) -> list[ListRow]:
     設定の行は、書き換えるバージョン（`HEAD` にあれば `HEAD` のバージョン、無ければworktreeのファイル）の書き換える前と後の SHA-256 を持つ。"""
     if req.operation == SETTINGS:
         row = issues_untracked.settings_row(root)
-        rows = [ListRow(row["path"], row["before"], before=row["before"], after=row["after"])] if row is not None else []
+        rows = (
+            [ListRow(row["path"], row["before"], before=row["before"], after=row["after"], changes=row["changes"])]
+            if row is not None
+            else []
+        )
     else:
         rows = [
-            ListRow(r["path"], r["before"] or r["index_before"], target=r["target"], **_row_versions(r))
+            ListRow(
+                r["path"],
+                r["before"] or r["index_before"],
+                target=r["target"],
+                changes=r["changes"],
+                index_changes=r["index_changes"],
+                **_row_versions(r),
+            )
             for r in issues_untracked.untracked_rows(root)
         ]
     if req.paths:
@@ -446,24 +463,136 @@ def _resendable(main: Path, folder: Path, request: tuple[Any, ...], answered: se
 
 
 def approved_rows(st: store.Store, main: Path, root: Path, operation: str) -> list[list[dict[str, Any]]]:
-    """作業場所 `root` の操作 `operation` の一覧のうち、今の承認がある一覧ごとの、承認の後に拒否されていない行（承認の順）。
+    """作業場所 `root` の操作 `operation` の一覧のうち、今の承認がある一覧ごとの、承認の後に拒否されていない行（承認の古い順）。
 
     今の承認は、人の経路を持つ最新の回答が承認で、回答の SHA-256 が一覧のファイルから求め直した値と同じことである
-    （`migrate` が書く直前に確かめる。`with_settings` などの指示は書き換えてよい理由にしない）。読めない一覧があれば `AskError`。"""
+    （`migrate` が書く直前に確かめる。`with_settings` などの指示は書き換えてよい理由にしない）。承認の順は回答の事象の時刻で決める
+    （事象の番号はスプリントの中の連番で、スプリントをまたいで比べられない）。完了した移行が使った行（リポジトリの記録の
+    `issues_migrated`）は返さない（移し終えたパスに同じ本文の文書を作り直しても、前の承認で移さない）。行には、書く直前に承認を
+    確かめ直すための一覧の識別子（`list_id`）・一覧のファイルの SHA-256（`list_sha256`）・行の番号（`row`）を足す。
+    進捗の保存先に無いスプリントの一覧は承認が無いものとして飛ばし、読めない一覧があれば `AskError`。"""
     folder = places.file_path(_LIST_ROW, main).parent
     if not folder.is_dir():
         return []
-    found: list[tuple[int, list[dict[str, Any]]]] = []
+    mine: list[tuple[str, str, dict[str, Any]]] = []
     for path in sorted(folder.glob("*.json")):
         listed, data = read_listed(path)
-        if listed["operation"] != operation or listed["root"] != str(root):
+        if listed["operation"] == operation and listed["root"] == str(root):
+            mine.append((path.stem, _digest(data), listed))
+    view = _standing_of(st, {listed["machine_id"] for _, _, listed in mine})
+    used = migrated_rows(st, set(view.repos.values())) if mine else set()
+    found: list[tuple[tuple[Any, str, int], list[dict[str, Any]]]] = []
+    for list_id, sha, listed in mine:
+        machine_id = listed["machine_id"]
+        if machine_id not in view.repos:
             continue
-        approval = issues_decide.latest_approval(recorded_answers(st, listed["machine_id"]), path.stem, _digest(data))
+        approval = issues_decide.latest_approval(view.answers[machine_id], list_id, sha)
         if approval is None:
             continue
-        refused = refused_after(st, listed, approval.seq, main)
-        found.append((approval.seq, [row for i, row in enumerate(listed["rows"]) if i not in refused]))
+        refused = refused_rows(view, listed, approval.seq, main)
+        rows = [
+            {**row, "list_id": list_id, "list_sha256": sha, "row": i}
+            for i, row in enumerate(listed["rows"])
+            if i not in refused and (list_id, i) not in used
+        ]
+        found.append(((view.times[machine_id][approval.seq], machine_id, approval.seq), rows))
     return [rows for _, rows in sorted(found, key=lambda f: f[0])]
+
+
+def _standing_of(st: store.Store, machine_ids: Iterable[str]) -> Standing:
+    """スプリントごとの回答・事象の時刻とリポジトリの拒否。進捗の保存先に無いスプリントは含めない（`repos` に無い）。"""
+    view = Standing({}, {}, {}, {})
+    for machine_id in sorted(set(machine_ids)):
+        try:
+            read_standing(st, [machine_id], view)
+        except AskError:  # noqa: S112 ファイル: 進捗の保存先から消えたスプリントの一覧は、承認が無いものとして飛ばす
+            continue
+    return view
+
+
+# 承認済みの行（一覧の識別子, 一覧のファイルの SHA-256, 行の番号）
+RowRef = tuple[str, str, int]
+
+
+def migrated_rows(st: store.Store, repos: Iterable[str]) -> set[tuple[str, int]]:
+    """リポジトリの記録にある、完了した移行が使った一覧の行（一覧の識別子, 行の番号）。"""
+    mids = [model.repo_machine_id(r) for r in sorted(set(repos))]
+    if not mids:
+        return set()
+    with store.transaction(st) as conn:
+        found = store.read_events_of_kind(conn, mids, MIGRATED_EVENT)
+    return {
+        (str(e.draft.payload["list"]), int(e.draft.payload["row"]))
+        for events in found.values()
+        for e in events
+        if e.draft.payload is not None
+    }
+
+
+def record_migrated(st: store.Store, main: Path, refs: Iterable[RowRef]) -> None:
+    """移し終えた行を、一覧のスプリントのリポジトリの記録へ `issues_migrated`（一覧の識別子と行の番号）で追記する。既にあれば足さない。
+
+    パスと作業場所は書かない（一覧の識別子と行の番号から、手元の一覧で引ける）。"""
+    wanted = sorted(set(refs))
+    machines = {ref: _read_asked(main, ref[0], ref[1])["machine_id"] for ref in wanted}
+    if not wanted:
+        return
+
+    def write(conn: Any) -> list[int]:
+        by_repo: dict[str, list[RowRef]] = {}
+        for ref in wanted:
+            meta = store.read_machine(conn, machines[ref])
+            if meta is not None:
+                by_repo.setdefault(str(meta["repo"]), []).append(ref)
+        for repo, refs_of in by_repo.items():
+            mid = model.repo_machine_id(repo)
+            found = store.read_events_of_kind(conn, [mid], MIGRATED_EVENT)
+            have = {
+                (e.draft.payload["list"], e.draft.payload["row"])
+                for e in (found[mid] if mid in found else [])
+                if e.draft.payload is not None
+            }
+            drafts = [
+                model.EventDraft(MIGRATED_EVENT, store.ACTOR, None, payload={"list": list_id, "row": row})
+                for list_id, _, row in refs_of
+                if (list_id, row) not in have
+            ]
+            if drafts:
+                append_to_repo(conn, repo, drafts)
+        return []
+
+    store.retrying_transaction(st, write)
+
+
+@contextlib.contextmanager
+def holding(st: store.Store, main: Path, refs: Iterable[RowRef]) -> Iterator[frozenset[RowRef]]:
+    """承認済みの行を書く間、その行の拒否の記録と排他し（片付けと同じ区画のロック `RowLocks`）、今も承認があり承認の後に拒否されて
+    いない行を返す。ロックを取った後に承認と拒否を読み直す（読んだ後に確定した拒否で、古い承認のまま書かない）。
+
+    一覧のファイルが無い・SHA-256 が合わない・行の番号が一覧に無い行と、スプリントが進捗の保存先に無い行は返さない。"""
+    wanted = sorted(set(refs))
+    lists: dict[tuple[str, str], Optional[dict[str, Any]]] = {}
+    for list_id, sha, _ in wanted:
+        if (list_id, sha) not in lists:
+            try:
+                lists[(list_id, sha)] = _read_asked(main, list_id, sha)
+            except AskError:
+                lists[(list_id, sha)] = None  # 一覧が無い・質問の後に変わった行は、承認が無いものとして書かない
+    usable = [r for r in wanted if (listed := lists[(r[0], r[1])]) is not None and 0 <= r[2] < len(listed["rows"])]
+    secret = refusal_secret(main) if usable else b""
+    keys = {(list_id, sha): list(row_refusal_keys(listed, secret)) for (list_id, sha), listed in lists.items() if listed is not None}
+    with RowLocks(main, [keys[(r[0], r[1])][r[2]] for r in usable]):
+        view = _standing_of(st, {lists[(r[0], r[1])]["machine_id"] for r in usable})  # type: ignore[index]
+        ok: set[RowRef] = set()
+        for (list_id, sha), listed in lists.items():
+            if listed is None or listed["machine_id"] not in view.repos:
+                continue
+            approval = issues_decide.latest_approval(view.answers[listed["machine_id"]], list_id, sha)
+            if approval is None:
+                continue
+            refused = refused_rows(view, listed, approval.seq, main)
+            ok |= {r for r in usable if (r[0], r[1]) == (list_id, sha) and r[2] not in refused}
+        yield frozenset(ok)
 
 
 def settings_approved(st: store.Store, main: Path, root: Path, sha256: str) -> bool:

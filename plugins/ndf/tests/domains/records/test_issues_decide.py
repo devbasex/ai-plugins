@@ -6,6 +6,7 @@ import dataclasses
 
 import pytest
 
+from ndf.adapters import markdown
 from ndf.domains.records import issues_decide as decide
 from ndf.domains.records.issues_decide import FileSeen, GlossaryRef
 
@@ -504,7 +505,7 @@ _PAIRS = [("issues/issue-5-requirements.md", "issues/5/requirements.md"), ("issu
 
 def test_link_rewrites_keeps_links_of_a_moved_document_pointing_at_the_same_files() -> None:
     text = "[r](README.md) と [s](../plugins/ndf/src/ndf/progress/requirements_stage.py#L3) と [d](issue-5-design.md)\n"
-    got = decide.link_rewrites({"issues/5/requirements.md": text}, _PAIRS, _EXISTING)
+    got = decide.link_rewrites({"issues/5/requirements.md": text}, _PAIRS, _EXISTING, code_lines=markdown.code_lines)
     assert got == {
         "issues/5/requirements.md": (
             "[r](../README.md) と [s](../../plugins/ndf/src/ndf/progress/requirements_stage.py#L3) と [d](design.md)\n"
@@ -514,7 +515,9 @@ def test_link_rewrites_keeps_links_of_a_moved_document_pointing_at_the_same_file
 
 def test_link_rewrites_points_links_of_other_documents_at_the_new_path() -> None:
     text = "[req](../issues/issue-5-requirements.md)\n[ref]: ../issues/issue-5-design.md\n"
-    got = decide.link_rewrites({"docs/guide.md": text, "issues/README.md": "[x](issue-5-design.md)\n"}, _PAIRS, _EXISTING)
+    got = decide.link_rewrites(
+        {"docs/guide.md": text, "issues/README.md": "[x](issue-5-design.md)\n"}, _PAIRS, _EXISTING, code_lines=markdown.code_lines
+    )
     assert got == {
         "docs/guide.md": "[req](../issues/5/requirements.md)\n[ref]: ../issues/5/design.md\n",
         "issues/README.md": "[x](5/design.md)\n",
@@ -524,10 +527,19 @@ def test_link_rewrites_points_links_of_other_documents_at_the_new_path() -> None
 def test_link_rewrites_leaves_urls_anchors_broken_links_and_code() -> None:
     text = (
         "[u](https://example.com/issue-5-design.md) [a](#用語) [b](issue-404-design.md) [m](mailto:x@y)\n"
-        "`[c](issue-5-design.md)`\n```\n[f](issue-5-design.md)\n```\n"
+        "`[c](issue-5-design.md)`\n```\n[f](issue-5-design.md)\n```\n\n    [i](issue-5-design.md)\n"
     )
-    assert decide.link_rewrites({"issues/README.md": text}, _PAIRS, _EXISTING) == {}
+    assert decide.link_rewrites({"issues/README.md": text}, _PAIRS, _EXISTING, code_lines=markdown.code_lines) == {}
+
+
+def test_link_rewrites_follows_angle_bracket_and_percent_encoded_destinations() -> None:
+    """空白を含むファイル名へのリンク（山括弧で囲む形とパーセントエンコーディングの形）も、書き方を保って直す。"""
+    pairs = [("issues/issue-5-a b-design.md", "issues/5/a b-design.md")]
+    existing = frozenset({"issues/issue-5-a b-design.md", "docs/guide.md"})
+    text = "[x](<../issues/issue-5-a b-design.md>) [y](../issues/issue-5-a%20b-design.md#用語)\n"
+    got = decide.link_rewrites({"docs/guide.md": text}, pairs, existing, code_lines=markdown.code_lines)
+    assert got == {"docs/guide.md": "[x](<../issues/5/a b-design.md>) [y](../issues/5/a%20b-design.md#用語)\n"}
 
 
 def test_link_rewrites_returns_nothing_without_pairs() -> None:
-    assert decide.link_rewrites({"docs/guide.md": "[x](../README.md)\n"}, [], _EXISTING) == {}
+    assert decide.link_rewrites({"docs/guide.md": "[x](../README.md)\n"}, [], _EXISTING, code_lines=markdown.code_lines) == {}

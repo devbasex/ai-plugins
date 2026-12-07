@@ -71,6 +71,7 @@ class MigrateRecord:
     `moves` のほかの移したファイル（移し元, 移し先, 移し先の中身の SHA-256）で、`untracked` と、前の移行で移して中身が同じと確かめた
     ものである。`linked` は相対リンクの指し先を直す `moves` のほかの組（`untracked` の組）。`history` はこの作業場所で移し終えた
     ファイルの（移し元, 移し先, 移し終えたときの移し先の中身の SHA-256）で、次の移行へ引き継ぐ（参照の書き換えだけが残ったときの直しに使う）。
+    `legacy` は参照の書き換えより前のバージョンの NDF が書いた記録で、そのコミットは名前の変更だけである（もう一度実行するときに参照の書き換えを求めない）。
     """
 
     head: str
@@ -91,6 +92,7 @@ class MigrateRecord:
     extra: tuple[tuple[str, str, str], ...] = ()
     linked: tuple[tuple[str, str], ...] = ()
     history: tuple[tuple[str, str, str], ...] = ()
+    legacy: bool = False
 
 
 @dataclass(frozen=True)
@@ -99,7 +101,9 @@ class UntrackedMove:
 
     `before`・`after` はworktreeのバージョンの元とリンクを直した後の SHA-256（worktreeに無ければ None）、`after_blob` は直した後の
     本文の blob。`index_*` はインデックスのバージョン（ステージしていなければ None）で、`index_blob` は元の blob、`index_after_blob` は
-    直した後の blob、`index_mode` はエントリのモード。移す前に記録へ書き、もう一度実行するときはバージョンごとに今の中身と照らして続ける。"""
+    直した後の blob、`index_mode` はエントリのモード。移す前に記録へ書き、もう一度実行するときはバージョンごとに今の中身と照らして続ける。
+    `list_id`・`list_sha256`・`row` は、移す根拠にした承認済みの一覧の識別子・一覧のファイルの SHA-256・行の番号である。もう一度実行する
+    ときも、書く直前にこの行の今の承認と拒否を確かめる（記録にある組だからといって承認済みとしない）。"""
 
     source: str
     target: str
@@ -111,6 +115,16 @@ class UntrackedMove:
     index_blob: Optional[str] = None
     index_after_blob: Optional[str] = None
     index_mode: Optional[str] = None
+    list_id: Optional[str] = None
+    list_sha256: Optional[str] = None
+    row: Optional[int] = None
+
+    @property
+    def approval(self) -> Optional[tuple[str, str, int]]:
+        """移す根拠にした一覧の行（一覧の識別子, 一覧のファイルの SHA-256, 行の番号）。無ければ None（承認が無いものとして扱う）。"""
+        if self.list_id is None or self.list_sha256 is None or self.row is None:
+            return None
+        return (self.list_id, self.list_sha256, self.row)
 
     @property
     def digest(self) -> Optional[str]:
@@ -469,7 +483,7 @@ def settings_gate_holds(
     own_diff: bool,
     sprint_target: str,
     production: str,
-    gate_stages: bool,
+    gate_ahead: bool,
     pr_known: bool,
     same_place: bool,
 ) -> bool:
@@ -477,40 +491,67 @@ def settings_gate_holds(
 
     承認ゲートが見る差分がスプリントの PR 自身の差分である（`own_diff`: 版上げの PR を作らずスプリントの PR が本番の PR を兼ね、
     承認の経路が承認ゲート）、スプリントの PR の
-    マージ先が承認ゲートの対象の本番ブランチと同じ、スプリントの工程に承認ゲート `release` を持つ工程がある、PR が記録済みか
-    PR を作る工程がある（`pr_known`）、作業場所とブランチがスプリントのもの、のすべてが真のときだけ真。1 つでも欠ければ偽（個別の承認を求める）。"""
-    return own_diff and sprint_target == production and gate_stages and pr_known and same_place
+    マージ先が承認ゲートの対象の本番ブランチと同じ、承認ゲート `release` を持つ工程がまだ始まっていない（`gate_ahead`。これから
+    通る承認ゲートでだけ、この差分を人が見る）、PR が記録済みか PR を作る工程がある（`pr_known`）、作業場所とブランチがスプリントのもの、
+    のすべてが真のときだけ真。1 つでも欠ければ偽（個別の承認を求める）。"""
+    return own_diff and sprint_target == production and gate_ahead and pr_known and same_place
 
 
-# Markdown のリンク。インラインのリンク・画像 `[..](先 "題")` と、行頭の参照の定義 `[名前]: 先`
-_INLINE_LINK = re.compile(r"(\]\()([^)\s<>]+)((?:\s+\"[^\"]*\")?\))")
-_REF_DEF = re.compile(r"^( {0,3}\[[^\]]+\]:[ \t]*)(\S+)", re.MULTILINE)
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+# Markdown のリンク。インラインのリンク・画像 `[..](先 "題")` と、行頭の参照の定義 `[名前]: 先`。リンク先は、山括弧で囲んだ形
+# （`<a b.md>`。空白を含められる）と囲まない形の両方を拾う
+_INLINE_LINK = re.compile(r"(\]\()(<[^<>\n]*>|[^)\s<>]+)((?:\s+\"[^\"]*\")?\))")
+_REF_DEF = re.compile(r"^( {0,3}\[[^\]]+\]:[ \t]*)(<[^<>\n]*>|\S+)", re.MULTILINE)
 _CODE_SPAN = re.compile(r"(`+)(?:.+?)\1")
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+# markdown-it と同じ行の区切り（`\r\n`・`\r`・`\n`）。`str.splitlines` は改ページなども区切るので、コードの行の判定とずれる
+_LINE_END = re.compile(r"(?<=\n)|(?<=\r)(?!\n)")
+
+
+# パーセントエンコーディングで書かずに残す字（RFC 3986 の予約しない字と、パスの区切りの `/`）
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
+_PERCENT_RUN = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
+
+
+def _percent_decoded(path: str) -> str:
+    """パーセントエンコーディングを戻したパス（続いた `%XX` を UTF-8 のバイト列として読む。読めないバイトは置き換え文字）。"""
+    return _PERCENT_RUN.sub(lambda m: bytes.fromhex(m.group(0).replace("%", "")).decode("utf-8", "replace"), path)
+
+
+def _percent_encoded(path: str) -> str:
+    """パスを、予約しない字と `/` のほかをパーセントエンコーディングで書いた形にする。"""
+    return "".join(c if c in _UNRESERVED else "".join(f"%{b:02X}" for b in c.encode("utf-8")) for c in path)
 
 
 def _link_target(base: str, link: str) -> Optional[tuple[str, str]]:
-    """リンクの先を（リポジトリの根からのパス, アンカー）にする。URL・アンカーだけ・絶対パス・根の外・`%` を含むものは None。"""
+    """リンクの先を（リポジトリの根からのパス, アンカー）にする。パスはパーセントエンコーディングを戻した形で、ファイルと照らす。
+    URL・アンカーだけ・絶対パス・根の外は None。"""
     path, _, anchor = link.partition("#")
-    if not path or _SCHEME.match(path) or path.startswith("/") or "%" in path:
+    if not path or _SCHEME.match(path) or path.startswith("/"):
         return None
-    joined = posixpath.normpath(posixpath.join(posixpath.dirname(base), path))
+    joined = posixpath.normpath(posixpath.join(posixpath.dirname(base), _percent_decoded(path)))
     if joined == ".." or joined.startswith("../"):
         return None
     return joined, f"#{anchor}" if anchor or link.endswith("#") else ""
 
 
 def _rewritten_link(link: str, origin: str, here: str, moved: Mapping[str, str], known: Collection[str]) -> str:
-    """文書 `here`（移す前は `origin`）の中の 1 つのリンクの、移した後の書き方。変えないときは元のまま。"""
-    found = _link_target(origin, link)
+    """文書 `here`（移す前は `origin`）の中の 1 つのリンク先の、移した後の書き方。変えないときは元のまま。
+
+    山括弧で囲んだリンク先は囲んだまま、パーセントエンコーディングで書いたリンク先はエンコードして書く。囲まない形で空白を含む
+    パスになるときは山括弧で囲む（囲まないと Markdown のリンクにならない）。"""
+    angled = len(link) >= 2 and link.startswith("<") and link.endswith(">")
+    raw = link[1:-1] if angled else link
+    found = _link_target(origin, raw)
     if found is None or found[0] not in known:
         return link
     target, anchor = found
     if origin == here and target not in moved:
         return link  # 文書も指し先も動かない（`./x.md` などの書き方も保つ）
     new = posixpath.relpath(moved[target] if target in moved else target, posixpath.dirname(here) or ".")
-    return new + ("/" if link.split("#", 1)[0].endswith("/") else "") + anchor
+    if "%" in raw.split("#", 1)[0]:
+        new = _percent_encoded(new)
+    out = new + ("/" if raw.split("#", 1)[0].endswith("/") else "") + anchor
+    return f"<{out}>" if angled or any(c.isspace() for c in out) else out
 
 
 def _rewrite_line(line: str, rewrite: Callable[[str], str]) -> str:
@@ -529,12 +570,19 @@ def _rewrite_line(line: str, rewrite: Callable[[str], str]) -> str:
     return _REF_DEF.sub(ref_def, _INLINE_LINK.sub(inline, line))
 
 
-def link_rewrites(docs: Mapping[str, str], pairs: Sequence[tuple[str, str]], existing: Collection[str]) -> dict[str, str]:
+def link_rewrites(
+    docs: Mapping[str, str],
+    pairs: Sequence[tuple[str, str]],
+    existing: Collection[str],
+    *,
+    code_lines: Callable[[str], Sequence[bool]],
+) -> dict[str, str]:
     """移動の組から、指し先の変わる Markdown の相対リンクを直した文書を パス → 後の本文 で返す（変わる文書だけ）。
 
     `docs` は移した後のパスの Markdown。移した文書の中のリンクは移す前のパスを起点に解決し、移した後のパスからの相対パスに直す。
     ほかの文書から移す前のパスを指すリンクは、移した後のパスへ向ける。指し先が `existing`（移す前のツリーのファイル）にも、
-    そのファイルを持つディレクトリにも無いリンク・URL・アンカーだけのリンク・コードの中のリンクは書き換えない。"""
+    そのファイルを持つディレクトリにも無いリンク・URL・アンカーだけのリンク・コードの中のリンクは書き換えない。
+    コードブロック（囲み・インデント）の行は `code_lines`（Markdown の解析器が行ごとにコードかを返す関数）で決める。"""
     if not pairs:
         return {}
     moved = dict(pairs)
@@ -547,16 +595,11 @@ def link_rewrites(docs: Mapping[str, str], pairs: Sequence[tuple[str, str]], exi
         def rewrite(link: str, origin: str = origin, here: str = here) -> str:
             return _rewritten_link(link, origin, here, moved, known)
 
-        lines, fence = [], None
-        for line in text.splitlines(keepends=True):
-            opened = _FENCE.match(line)
-            if fence is None and opened:
-                fence = opened.group(1)[0]
-            elif fence is not None and opened and opened.group(1)[0] == fence:
-                fence = None
-            elif fence is None:
-                line = _rewrite_line(line, rewrite)
-            lines.append(line)
+        code = code_lines(text)
+        lines = [
+            line if i < len(code) and code[i] else _rewrite_line(line, rewrite)
+            for i, line in enumerate(p for p in _LINE_END.split(text) if p)
+        ]
         new = "".join(lines)
         if new != text:
             out[here] = new

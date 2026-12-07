@@ -11,7 +11,7 @@ import dataclasses
 import json
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
@@ -67,7 +67,23 @@ def open_migrate_dir(stack: contextlib.ExitStack, root: Path, *, create: bool) -
     return wd
 
 
+def _or(raw: Mapping[str, Any], key: str, missing: Any) -> Any:
+    """記録の欄の値。前のバージョンの NDF の記録に無い欄は `missing`。"""
+    return raw[key] if key in raw else missing
+
+
+def _untracked_from(u: Mapping[str, Any]) -> UntrackedMove:
+    """記録の追跡していない文書の 1 組。行の番号だけは整数で、ほかの値は文字列か None。"""
+    fields = {k: (None if v is None else (int(v) if k == "row" else str(v))) for k, v in u.items()}
+    return UntrackedMove(**fields)
+
+
 def record_from(raw: Any) -> MigrateRecord:
+    """保存した記録を読む。参照の書き換え（Task 9）より前のバージョンの NDF が書いた記録も読む。
+
+    前のバージョンの NDF の記録には、名前の変更だけのコミット（`renamed`）・書き換えたファイル・設定・追跡していない文書・用語集の参照・
+    相対リンク・履歴の欄が無い。前のバージョンの NDF のコミット（`commit`）は名前の変更だけのコミットなので `renamed` をそれと同じにし、
+    ほかの欄は空として読む（版上げの前に止まった移行を、版上げの後に続けられる）。"""
     moves = tuple(Move(str(m["source"]), str(m["target"]), bool(m["index"]), bool(m["worktree"])) for m in raw["moves"])
     return MigrateRecord(
         str(raw["head"]),
@@ -81,13 +97,14 @@ def record_from(raw: Any) -> MigrateRecord:
         created={str(k): (int(v[0]), int(v[1])) for k, v in raw["created"].items()},
         staging={str(k): str(v) for k, v in raw["staging"].items()},
         indexed=tuple(str(c) for c in raw["indexed"]),
-        renamed=str(raw["renamed"]),
-        rewritten={str(k): (str(v[0]), str(v[1]), str(v[2])) for k, v in raw["rewritten"].items()},
-        settings=bool(raw["settings"]),
-        untracked=tuple(UntrackedMove(**{k: (None if v is None else str(v)) for k, v in u.items()}) for u in raw["untracked"]),
-        extra=tuple((str(a), str(b), str(c)) for a, b, c in raw["extra"]),
-        linked=tuple((str(a), str(b)) for a, b in raw["linked"]),
-        history=tuple((str(a), str(b), str(c)) for a, b, c in raw["history"]),
+        renamed=str(_or(raw, "renamed", raw["commit"])),
+        rewritten={str(k): (str(v[0]), str(v[1]), str(v[2])) for k, v in _or(raw, "rewritten", {}).items()},
+        settings=bool(_or(raw, "settings", False)),
+        untracked=tuple(_untracked_from(u) for u in _or(raw, "untracked", [])),
+        extra=tuple((str(a), str(b), str(c)) for a, b, c in _or(raw, "extra", [])),
+        linked=tuple((str(a), str(b)) for a, b in _or(raw, "linked", [])),
+        history=tuple((str(a), str(b), str(c)) for a, b, c in _or(raw, "history", [])),
+        legacy=bool(_or(raw, "legacy", "renamed" not in raw)),
     )
 
 

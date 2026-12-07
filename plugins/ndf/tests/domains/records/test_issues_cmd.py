@@ -14,7 +14,7 @@ from ndf import cli
 from ndf.adapters.github import GitHubError
 from ndf.adapters.github_pulls import Unread
 from ndf.contracts import result
-from ndf.domains.records import issues_cmd, issues_migrate
+from ndf.domains.records import issues_cmd, issues_migrate, issues_migrate_plan
 
 
 class FakeHub:
@@ -773,14 +773,14 @@ def test_migrate_stops_before_moving_the_branch_when_an_issue_directory_is_writa
 def test_migrate_does_not_move_a_branch_switched_to_while_scanning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
     before = _git(wt, "rev-parse", "HEAD")
-    real = issues_migrate.scan
+    real = issues_migrate_plan.scan
 
     def switch_after_scanning(*args: Any, **kwargs: Any) -> Any:
         found = real(*args, **kwargs)
         _git(wt, "checkout", "-q", "-b", "other")  # 同じコミットを指す別のブランチへ切り替える
         return found
 
-    monkeypatch.setattr(issues_migrate, "scan", switch_after_scanning)
+    monkeypatch.setattr(issues_migrate_plan, "scan", switch_after_scanning)
     got = _migrate(wt)
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
     assert _git(wt, "rev-parse", "feat") == before and _git(wt, "rev-parse", "other") == before

@@ -9,9 +9,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
@@ -21,7 +22,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
 from ndf.contracts import internal
-from ndf.core import branch_strategy, places
+from ndf.core import branch_strategy, durable_locks, places
 from ndf.domains.release import route_decide
 from ndf.domains.records import issues_ask, issues_conditions, issues_decide, issues_migrate
 from ndf.domains.records.issues_cleanup import cleanup_list as cleanup
@@ -144,9 +145,10 @@ def settings_gate(root: Path, st: Optional[store.Store], machine: Optional[str])
     """移行の 2 つ目のコミットの追跡している設定の差分を、マージの前にスプリントの PR の承認ゲートで人が見ると確かめられるか（決定 3）。
 
     `machine`（`NDF_MACHINE_ID`）のスプリントが進捗の保存先にあり完了でも中止でもない、文脈の worktree が `root` で今のブランチが
-    スプリントのブランチ、PR の記録があるか PR を作る工程がある、工程に承認ゲート `release` がある、ブランチ運用の設定で承認の対象が
-    スプリントの PR 自身（本番の PR を兼ねる）でマージ先が本番ブランチ、のすべてを既存の記録だけで確かめたときだけ真。GitHub は読まない。
-    スプリントの外の直接の実行と、どれかを読めないときは偽（設定の差分は操作 `settings` の一覧で人の承認を求める。C7）。"""
+    スプリントのブランチ、PR の記録があるか PR を作る工程がある、承認ゲート `release` を持つ工程がまだ始まっていない（これから通る
+    承認ゲートで、この差分を含む PR を人が見る。始まった・終えた工程のゲートは、この後の差分を見たと言えない）、ブランチ運用の
+    設定で承認の対象がスプリントの PR 自身（本番の PR を兼ねる）でマージ先が本番ブランチ、のすべてを既存の記録だけで確かめたときだけ真。
+    GitHub は読まない。スプリントの外の直接の実行と、どれかを読めないときは偽（設定の差分は操作 `settings` の一覧で人の承認を求める。C7）。"""
     if st is None or not machine:
         return False
     try:
@@ -155,7 +157,8 @@ def settings_gate(root: Path, st: Optional[store.Store], machine: Optional[str])
             sp = issues_ask.sprint_facts(conn, machine)
             if sp is None:
                 return False
-            _, saved = store.read_definition(conn, machine)
+            rev, saved = store.read_definition(conn, machine)
+            rows = model.fold(store.read_events(conn, machine), rev)
         snap = stages.snapshot_from(internal.read_record(internal.STAGE_SNAPSHOT, saved))
         _, branch = issues_migrate.head_and_ref(Git(root))
     except (branch_strategy.StrategyError, GitError, model.Refused, internal.InternalError, KeyError, ValueError, OSError):  # noqa: NDF401 ファイル: 確かめられないときは個別の承認を求める側へ倒す
@@ -167,7 +170,7 @@ def settings_gate(root: Path, st: Optional[store.Store], machine: Optional[str])
         and strategy.approval_via != route_decide.Merger.REVIEW,  # 経路は gate か review
         sprint_target=strategy.pr_target("sprint"),
         production=strategy.production,
-        gate_stages=any(_RELEASE_GATE in s.gates for s in snap.stages),
+        gate_ahead=any(_RELEASE_GATE in s.gates and (s.name not in rows or rows[s.name].state == "pending") for s in snap.stages),
         pr_known=isinstance(ctx.get(_PR_KEY), int) or any(_PR_KEY in (*s.outputs, *s.optional_outputs) for s in snap.stages),
         same_place=same_place,
     )
@@ -186,7 +189,10 @@ def _read_store(main: Path, read: Callable[[store.Store], Any], default: Any) ->
 
 
 def _approvals(where: Path) -> issues_migrate.Approvals:
-    """`migrate` が書く直前に確かめる人の承認を、メインディレクトリの一覧と進捗の記録から読む関数と、設定のゲートの判定。"""
+    """`migrate` が書く直前に確かめる人の承認を、メインディレクトリの一覧と進捗の記録から読む関数と、設定のゲートの判定。
+
+    `hold` は書く間だけ、行の拒否の記録と排他して今の承認を確かめ直す（片付けと同じ区画のロック）。`consume` は移し終えた行を
+    リポジトリの記録へ書く（次の移行で同じ承認を使い回さない）。"""
     main = places.main_dir(where)
     machine = os.environ.get("NDF_MACHINE_ID")
 
@@ -196,8 +202,22 @@ def _approvals(where: Path) -> issues_migrate.Approvals:
     def rows(root: Path) -> list[list[dict[str, Any]]]:
         return list(_read_store(main, lambda st: issues_ask.approved_rows(st, main, root, "migrate"), []))
 
+    @contextlib.contextmanager
+    def hold(_root: Path, refs: Sequence[issues_ask.RowRef]) -> Iterator[frozenset[issues_ask.RowRef]]:
+        with contextlib.ExitStack() as stack:
+            try:
+                st = stack.enter_context(_opened_store(main))
+                ok = stack.enter_context(issues_ask.holding(st, main, refs)) if refs else frozenset()
+            except (store.StoreNotReady, issues_ask.AskError, durable_locks.StoreStopped):
+                ok = frozenset()  # 承認を確かめられないときは書かない
+            yield ok
+
+    def consume(_root: Path, refs: Sequence[issues_ask.RowRef]) -> None:
+        if refs:
+            _with_store(main, lambda st: {"v": issues_ask.record_migrated(st, main, refs)})
+
     gate = bool(_read_store(main, lambda st: settings_gate(where, st, machine), False))
-    return issues_migrate.Approvals(settings=settings, rows=rows, gate=gate)
+    return issues_migrate.Approvals(settings=settings, rows=rows, gate=gate, hold=hold, consume=consume)
 
 
 def _migrate_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -222,9 +242,13 @@ def _path_pairs(values: Iterable[str], flag: str) -> dict[str, str]:
 
 def _with_store(root: Path, work: Callable[[store.Store], dict[str, Any]]) -> dict[str, Any]:
     """進捗の保存先（`NDF_PROGRESS_DB`、無ければチェックアウトの SQLite）を開いて `work` を打つ。"""
-    state = places.prepare(places.STATE, root)
-    with store.open_existing(store.default_url(state), state) as st:
+    with _opened_store(root) as st:
         return work(st)
+
+
+def _opened_store(root: Path) -> contextlib.AbstractContextManager[store.Store]:
+    state = places.prepare(places.STATE, root)
+    return store.open_existing(store.default_url(state), state)
 
 
 def _propose_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
