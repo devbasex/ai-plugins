@@ -47,7 +47,7 @@
         "plugins/ndf/src/ndf/domains/relay/cli.py::_hub",
         "plugins/ndf/tests/domains/relay/test_relay_hub_held.py"
       ],
-      "lines": 210,
+      "lines": 180,
       "criteria": ["5151:4"],
       "after": []
     },

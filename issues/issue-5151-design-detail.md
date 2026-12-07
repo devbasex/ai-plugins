@@ -36,7 +36,7 @@ src/ndf/
     ├── wrapper.py                wrapper.json の answer_features
     ├── seats.py                  ndf lanes seats の standby を読む
     ├── cli.py                    --standby・--require-cache・--withdraw・通常の起動の排他
-    └── hub.py                    要求の standby を本数から引く。時間切れの後に結果を確定する
+    └── hub.py                    要求の standby を本数から引く
 contracts/
 ├── workflow/progress.json        事象 standby_left・standby_returned
 └── limits/parallel-machine.standby.json *  倍率 2
@@ -71,7 +71,7 @@ contracts/
 | `src/ndf/domains/relay/wrapper.py` | 変更 | ラッパーの状態を書く | `registry` | `Wrapper` | 変更: `_write_state`（`answer_features`） |
 | `src/ndf/domains/relay/seats.py` | 変更 | `ndf lanes seats` を読む | 無し | `Seats` | 変更: `Seats`・`read` |
 | `src/ndf/domains/relay/cli.py` | 変更 | `ndf relay` の入口 | `hub.py`・`seats.py`・`signals.py`・`ndf.core.durable_locks` | モジュール | 新設: `_under_admit_lock`。変更: `_lane_seats`・`_hub`・`_answer`・`_wait_result`・`_parser` |
-| `src/ndf/domains/relay/hub.py` | 変更 | 要求を処理し本数の上限で断る | 無し | モジュール | 新設: `_standby`。変更: `_over_cap`・`_spawn_admitted`・`restart`・`submit` |
+| `src/ndf/domains/relay/hub.py` | 変更 | 要求を処理し本数の上限で断る | 無し | モジュール | 新設: `_standby`。変更: `_over_cap`・`_spawn_admitted`・`restart` |
 | `contracts/workflow/progress.json` | 変更 | 計画の事象の契約 | 無し | — | 事象 `standby_left`・`standby_returned` |
 | `contracts/limits/parallel-machine.standby.json` | 新設 | 生きているラッパーの枠の倍率（既存の項目 `factor`） | 無し | — | — |
 
@@ -209,29 +209,22 @@ contracts/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 複数の計画の耐久ワークフローの起動の許可・待機を出る手、通常の `ndf relay spawn`・`restart` | マシン全体の上限の空き | `admit.lock` の排他ロック（`flock`）。計画は `admitted`・`recounted` の間、中継は `ndf lanes seats` を読む前から結果を確定するまで持つ（時間切れの後も、下の手順で確定してから放す） | 排他はプロセスが終われば外れる。待機を出る手は排他の中で `standby_left` を書くので、次に数える側は書いた後を読む |
-| 時間切れで結果を受けられなかった起動の要求と、後続の許可 | マシン全体の上限の空き | 頼む側が `admit.lock` を持ったまま、ハブの排他（`hub.lock`）を待って結果を確定する（下記） | 確定するまで `admit.lock` を放さないので、後続の許可は確定した後の一覧を読む。印やファイルを新しく残さない |
+| 複数の計画の耐久ワークフローの起動の許可・待機を出る手、通常の `ndf relay spawn`・`restart` | マシン全体の上限の空き | `admit.lock` の排他ロック（`flock`）。計画は `admitted`・`recounted` の間、中継は `ndf lanes seats` を読む前から結果を受けるか時間切れで返るまで持つ（時間切れの後の扱いは下の「時間切れの後の起動」） | 排他はプロセスが終われば外れる。待機を出る手は排他の中で `standby_left` を書くので、次に数える側は書いた後を読む |
 
-#### 時間切れの後に、起動の結果を確定する
+#### 時間切れの後の起動（既知の限界。この設計では扱わない）
 
-これまで `hub.submit` は、待ち時間を過ぎると要求のファイルを消して時間切れを返していた。別のプロセスの `drain` が既に要求を読み込んでいれば、その起動は止まらない。頼む側が `admit.lock` を放すと、後続の許可がその起動の使う空きを使えてしまう。
+この設計では、ハブの結果の待ち時間（`relay.hub-wait`）を過ぎた起動の要求の扱いを変えない。これまでどおり、`hub.submit` は要求のファイルを消して時間切れ（原因 `wait_timeout`）を返し、頼む側はその後に `admit.lock` を放す。
 
-この設計では、時間切れの後も、頼む側が `admit.lock` を持ったまま結果を確定してから放す。手がかりは、ハブが要求を処理する間ずっと持つ排他（`hub.lock` の `flock`）である。今のハブも旧い版のハブも、`drain` の間この排他を持つ。
+この扱いには次の穴が残る。別のプロセスの `drain` が既に要求を処理していれば、起動は止まらない。そのため、起動したラッパーが一覧に載る前に、後続の許可が同じ空きを使いうる。
 
-1. `hub.submit` の待ち時間が過ぎたら、`hub.lock` を待って取る（待つ上限は設けない。今の `drain` は要求ごとに自分の待ちの上限を持つので、処理は必ず終わる。`drain` のプロセスが途中で終われば `flock` は外れる）
-2. `hub.lock` を持った状態で、自分の要求の結果のファイルを見る。あれば読んで消し、その結果を返す（起動したか断ったかが確定する）
-3. 結果が無く、自分の要求のファイルが `requests/` に残っていれば、どのハブも処理していない。要求を消し、要求を送らなかったと分かる時間切れ（原因 `wait_timeout`、送っていない旨）を返す
-4. 結果も要求も無ければ、処理していた `drain` のプロセスが結果を書く前に終わった。起動したかは動いているラッパーの一覧でしか分からないので、原因 `hub_lost` を返す。後続の許可は一覧を読んで数えるので、起動していれば 1 本と数えられる
-5. `hub.lock` を放し、その後で `admit.lock` を放す
+この穴は、待機レーンを数えない変更より前からある。今の計画の起動の許可（`admitted`）も、`go` の中の `ndf relay spawn` が時間切れで返れば排他を放す。起動の結果が分からないときに確定させる手段は、次の Issue でまとめて扱う。
 
-この形にした理由は次の 3 つである。
+- 起動の結果が分からないときの確定（ハブに残った起動の要求、起動の確かめの期限切れの後に残る tmux のセッション、tmux の照会の失敗）: [並列の計画: 取り直しの起動の結果が不明なとき・手動の再起動・期限を越えて生きる手で、席を数え落とすか取り直しが止まる](https://github.com/devbasex/ai-plugins/issues/4103)
+- 上の Issue は、利用者の決定（2026-11-22）で、本数の数えをハブの席の予約 1 か所へまとめる中継の分離の設計（[中継を NDF から別のプラグインへ分ける調査と設計](https://github.com/devbasex/ai-plugins/issues/4171)）へ回してある
 
-- 起動する名前が決まっていなくてもよい。名前を省いた通常の `ndf relay spawn` は、ハブが処理するときに空いている名前を選ぶ。確定を待つ間は `admit.lock` を持つので、名前が決まる前に後続の許可が同じ空きを使うことは無い
-- 旧い版のハブと混ざってもよい。要求を処理中の置き場へ移すような、新しい版のハブだけが守る約束に頼らない
-- 後片付けが要らない。頼む側は時間切れでも自分の結果を読んで消すので、誰も読まない結果や印が状態の保存先に残らない
-- 待ち合いが循環しない。頼む側は `admit.lock` → `hub.lock` の順に取る。ハブの `drain` は `hub.lock` だけを取り、`admit.lock` を取らない
+この設計で時間切れの扱いを変えないのは、レビューで穴が出続けたためである。直そうとすると、ハブの処理の途中で終わった場合の照合・再処理、起動途中の tmux のセッション、停止の要求との分け方、呼び手の中断を、どれもこの設計で決める必要があった。これらは上の Issue の範囲そのものである。
 
-頼む側（通常の `ndf relay spawn` か計画の起動）は、時間切れの後も起動したか断られたかを受け取る。通常の起動の利用者が、結果の分からないまま打ち直して 2 本目を起動することも無い。`hub_lost` だけは起動したかが分からないので、結果 JSON に「動いているラッパーの一覧（`ndf relay list`）で確かめてから打ち直す」旨を載せる。計画の起動は `hub_lost` を待ちとして扱い、失敗に数えない。次の周の照合が、動いているラッパーの一覧で確かめる。
+待機を出る手は、時間切れを今の続きの起動の失敗と同じに扱う。同じ予約のまま打ち直す前に、照合（`_reconcile`）が、予約の後に起動した子が生きていないかを確かめる。そのため、実際には起動していた場合も、動いている会話を置き換えない。
 
 ### 既存の部品の再利用
 
@@ -250,7 +243,6 @@ contracts/
 | `over_cap` | `total_limit` が無ければ今の判定 | `alive + 1 == 上限 × 2` は通り、1 つ多ければ `machine-total` | 稼働中で超えるときは `machine-lanes` が先 |
 | `admitted` | `go` に `held` と `standby` が渡る | `starts=False` は枠を見ない | 排他を取れなければ `lock` の待ち。上限の壊れは `final`。`factor` が無い設定は `final` |
 | `recounted` | 別のレーンが待機に入った後に呼ぶと、その名前が `standby` に入った値で `go` が呼ばれる | 稼働中の数が上限ちょうどでも待たずに `go` を呼ぶ | 排他を取れなければ `lock` の待ち |
-| `hub.submit` | 待ち時間の内に結果を受ければ今のとおり返す | 時間切れの時点で別のプロセスの `drain` が処理中なら、`hub.lock` が外れるのを待ち、その結果を読んで返す。名前を省いた起動でも同じ。旧い版の `drain` が処理していても同じ | どのハブも処理していなければ要求を消して `wait_timeout`。`drain` が結果を書く前に終わっていれば `hub_lost`。どの場合も、返った後に結果・要求のファイルが残らない |
 
 ## `lane/launch.py`
 
@@ -296,7 +288,7 @@ contracts/
 | `_launches` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | 写しの `standby` に載るレーンの回答の後の起動と待ちの解けた後の起動を作らない（`Leave` が代わる） |
 | `_candidates` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | 並びを「止める手 → 待機を出る手 → 行を始める手 → `/goal` の入れ直し → 中止 → 消えたレーンの起動し直し」にする。`standby_waited` が真なら行を始める手を除く |
 | `_assignable` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | `standby_waited` が真なら割り当てを作らない |
-| `_after_leave` | `src/ndf/progress/plan/run_decide.py` | 新設 | `(state: RunState, act: Leave, value: dict[str, Any], policy: Policy) -> RunState` | `waiting` なら `tried` に足す。`standby_waited` を立てるのは、待ちの理由が稼働上限の `machine-lanes`・`machine-total` のときだけである。排他の待ち `lock`・照合の `in-flight`・ハブの `hub_lost` では立てない。成功なら `launched`・`started` に、失敗なら今の `_fail` で数える |
+| `_after_leave` | `src/ndf/progress/plan/run_decide.py` | 新設 | `(state: RunState, act: Leave, value: dict[str, Any], policy: Policy) -> RunState` | `waiting` なら `tried` に足す。`standby_waited` を立てるのは、待ちの理由が稼働上限の `machine-lanes`・`machine-total` のときだけである。排他の待ち `lock`・照合の `in-flight` では立てない。成功なら `launched`・`started` に、失敗なら今の `_fail` で数える |
 | `decide` | `src/ndf/progress/plan/run_decide.py` | 変更 | 変えない | `Leave` の結果を `_after_leave` へ渡す。読み直しで `standby_waited` を偽に戻す |
 | `_deliveries` | `src/ndf/progress/plan/deliver_decide.py` | 変更 | 変えない | 写しの `standby` に載るレーンと、待機中で待ちが残るレーンへの返送の手を作らない。閉じる手は今のまま作る |
 | `snapshot_of` | `src/ndf/progress/plan/run.py` | 変更 | 変えない | レーンごとに `waits.standby_of` を呼び、次の 2 つの条件のどちらかに当たるレーンを `standby` に載せる。(1) `Standby.reserved` がある（未完了の予約）。このときは待ちの一致を見ない。`act` を `reserved` に、予約の `covers` をそのまま `covers` に入れ、`requests` は `covers` の承認のキーを計画の並びの順に並べて復元する。(2) 予約が無く、`waits` が空でなく、`released` が `waits` と一致する。どちらも、ラッパーが消えていれば `vanished` を立てる |
@@ -313,7 +305,7 @@ contracts/
 
 - `leave_standby`
   - 事前条件: `leave` は `Leave` の項目の辞書（耐久の記録に残すため）
-  - 事後条件: 返送の `entered` で終えたなら、覆ったキーに `answer_delivered` がある。続きの起動が成功したなら、予約を残したまま `launched` を返す。受領（予約の `act` を持つ `row_resumed`）は後の周の照合が確かめ、受領したキーに `answer_delivered` を補う。待ちなら、`standby_left` を書いていない（許可の待ち）か、予約を残したまま（照合の `in-flight`・ハブの `hub_lost`）。失敗で `last_try` か `final` なら、受領していないキーだけを覆う `standby_returned` がある
+  - 事後条件: 返送の `entered` で終えたなら、覆ったキーに `answer_delivered` がある。続きの起動が成功したなら、予約を残したまま `launched` を返す。受領（予約の `act` を持つ `row_resumed`）は後の周の照合が確かめ、受領したキーに `answer_delivered` を補う。待ちなら、`standby_left` を書いていない（許可の待ち）か、予約を残したまま（照合の `in-flight`）。失敗で `last_try` か `final` なら、受領していないキーだけを覆う `standby_returned` がある
   - 副作用: 計画の事象（`standby_left`・`answer_delivered`・`standby_returned`）、`ndf relay answer`・`ndf relay spawn` の子プロセス、起動の排他
 
 ### 異常系の処理
@@ -325,7 +317,6 @@ contracts/
 | `_send_leave` | 返送が確定して入らない: `cache-expired`・`no_question`・`unsupported`・`withdrawn`・`not_entered`（ラッパーが書いた失敗の結果。待ち時間切れは含まない） | キャッシュの失効・質問が閉じた・ラッパーが `require_cache` に対応しない・入力できなかった・取り下げた | `ndf relay answer` の結果 | 同じ予約のまま続きの起動へ進む（決定 2・8）。どれも、ラッパーがこの試行の回答を後から入れることは無い | 無し | — |
 | `_send_leave` | 返送の結果が未確定: `pending` | 結果の待ち時間を過ぎた（ラッパーが処理していない・遅い・旧い版） | `ndf relay answer` の結果 | 続きの起動へ進む前に、同じ試行の要求を取り下げる（`ndf relay answer --withdraw <attempt>`。`relay/signals.py` の `withdraw_answer`）。取り下げられた（`withdrawn`）なら上の行と同じく続きの起動へ進む。ラッパーが既に要求を取っていて取り下げられなければ、予約を残して `in-flight` の待ちを返し、次の周の照合でこの試行の結果を読む | 無し | 次の周で照合する |
 | `_send_leave` | 続きの起動が `no-seat` | 登録簿に席が無い | `launch.replace` の返り | `_retry_without_seat` を、受け取った `counted` 付きで打つ（同じ排他の中で、許可も数え上げも呼び直さない） | 無し | — |
-| `_send_leave` | 続きの起動が `hub_lost` | ハブの `drain` が結果を書く前に終わり、起動したかが分からない | `launch.replace` の返り | 予約を残して `in-flight` の待ちを返す（失敗に数えない） | 無し | 次の周の照合が、動いているラッパーの一覧と受領の記録で確かめる |
 | `_send_leave` | 続きの起動の失敗 | ハブの断り・ラッパーの起動の失敗 | `launch.replace` の返り | 失敗を返し、判断が `_fail` で数える。`last_try` か `final` なら `_return_reservation`（受領していないキーだけを戻す） | 尽きたら `launch_failed`・`delivery_failed` の知らせ | 知らせを閉じると、戻したキーで、もう一度許可を通して打ち直す |
 | `_reconcile` | 処理中 | ラッパーに回答の要求か確認待ちがある・ハブに未処理の要求がある・予約の後に起動した子が生きていて `row_resumed` を書いていない | ラッパーの `answer.json`・`answering`、ハブの要求の置き場、ラッパーの子の起動時刻と生死 | `{"ok": False, "waiting": {"reason": "in-flight"}}` を返す（失敗に数えず、`standby_waited` も立てない） | 無し | 次の周で照合し直す |
 | `_reconcile` | 受領が無いまま終わった | 続きの起動は成功したが、子が `row_resumed` を書く前に終わった | 子の生死と受領の記録 | `retry`（同じ予約で `_send_leave`）。起動の成功は受領に数えない | 無し | — |
@@ -380,7 +371,7 @@ contracts/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_candidates` | 待機を出る手が行を始める手より先 | `standby_waited` の周は行を始める手と割り当てが無く、中止・止める手・`/goal` の入れ直しは残る | — |
-| `_after_leave` | `machine-lanes`・`machine-total` の待ちで `standby_waited` が立つ | 待機を出る手が排他の待ち `lock` になった周は `standby_waited` が立たず、排他の要らない割り当てが候補に残る | `in-flight`・`hub_lost` の待ちでも立たない |
+| `_after_leave` | `machine-lanes`・`machine-total` の待ちで `standby_waited` が立つ | 待機を出る手が排他の待ち `lock` になった周は `standby_waited` が立たず、排他の要らない割り当てが候補に残る | `in-flight` の待ちでも立たない |
 | `_leaves` | 承認 2 件がそろったレーンは `requests` が 2 件の `Leave` 1 つ | 片方だけ解けたレーンは作らない。A だけ受領して B を戻した後は、B だけを覆い、前の予約と違うキーの `Leave` 1 つ | 失敗が尽きた手は作らない |
 | `snapshot_of`・`_leaves`（予約の復元） | `_reserve` が `standby_left` を書いた直後にステップが途切れた計画から、`snapshot_of` → `_leaves` で、同じ `key`（予約の `act`）・同じ `covers`・同じ `requests` を持ち `reserved` が立った `Leave` が作られる | 予約で待ちがすべて覆われ `waits` が空のレーンでも作られる。待ちも予約も無いレーンは載らない | 受領が済んだ予約からは作らない |
 | `leave_standby` | 許可 → `standby_left` → 返送 → `entered` → `answer_delivered` | 承認 1 件でキャッシュが失効なら続きの起動 1 回。`no-seat` の打ち直しは許可を呼び直さない。引き継いだ予約の打ち直しは `recounted` が数えた、別レーンの新しい待機を含む `standby` をハブへ渡す | 返送が `pending` で取り下げられなければ予約を残して `in-flight`。尽きた失敗では受領していないキーだけを覆う `standby_returned` を書く |
@@ -464,7 +455,6 @@ contracts/
 | `_standby` | `src/ndf/domains/relay/hub.py` | 新設 | `(req: Mapping[str, Any]) -> tuple[str, ...]` | 要求の `standby` のうち `held` にある名前だけを返す。無い・形が違えば空 |
 | `_over_cap` | `src/ndf/domains/relay/hub.py` | 変更 | `(ctx, running, target, held=(), standby=()) -> Optional[Outcome]` | 本数を `｜(動いているラッパー ∪ held) − standby − 対象｜` で数える |
 | `_spawn_admitted`・`restart` | `src/ndf/domains/relay/hub.py` | 変更 | 変えない | `_standby(req)` を `_over_cap` へ渡す。`held` にある名前の通常の起動を断る今の判定は変えない（I7） |
-| `submit` | `src/ndf/domains/relay/hub.py` | 変更 | 変えない | 「`lane/machine.py` と `core/durable_locks.py`」の「時間切れの後に、起動の結果を確定する」のとおり、待ち時間を過ぎたら `hub.lock` を待って取り、結果を読むか、未処理の要求を消すか、`hub_lost` を返す。`drain` は変えない |
 
 ### 異常系の処理
 
@@ -479,7 +469,7 @@ contracts/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_over_cap` | `standby` の名前のラッパーが動いていても本数に入らない | 上限ちょうどで通り、1 つ多ければ断る | `held` に無い `standby` の名前は引かない |
-| `_hub`（通常の起動） | 計画が排他を持つ間は待ち、放された後に `ndf lanes seats` を読む | 待機中の名前の通常の `spawn` は、登録の席と起動引数を変えずに断る | `relay.hub-wait` を越えたら送らずに断る。要求を送った後にハブの処理中で時間切れになっても、`admit.lock` を持ったまま結果を確定してから返す。その間、計画の許可は排他を待つ |
+| `_hub`（通常の起動） | 計画が排他を持つ間は待ち、放された後に `ndf lanes seats` を読む | 待機中の名前の通常の `spawn` は、登録の席と起動引数を変えずに断る | `relay.hub-wait` を越えたら送らずに断る |
 
 ## `plan/deliver.py`
 
