@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import functools
 import os
+import re
 import stat
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -709,3 +710,19 @@ def test_an_unreadable_identity_stops_as_a_precondition_with_its_message(tmp_pat
 @pytest.mark.parametrize("url", ["git@example.invalid:o/r.git", "https://example.invalid/o/r.git", "/srv/o/r"])
 def test_without_userinfo_keeps_urls_without_credentials(url):
     assert places._without_userinfo(url) == url
+
+
+def test_checkout_id_is_published_whole_and_a_partial_file_is_not_an_id(tmp_path):
+    main = _repo(tmp_path / "r")
+    made = places.checkout_id(main)
+    assert re.fullmatch(r"[0-9a-f]{32}", made) and places.read_checkout_id(main) == made
+    assert [p.name for p in places.file_path(places.CHECKOUT_ID, main).parent.glob(".checkout-id.*")] == []
+    places.file_path(places.CHECKOUT_ID, main).write_text("", encoding="utf-8")  # 作りかけの空のファイル
+    _stops("precondition", lambda: places.read_checkout_id(main))
+
+
+def test_repo_ids_reads_the_remote_once_for_the_identity_and_the_github_repository(tmp_path):
+    main = _repo(tmp_path / "r")
+    git_sandbox.sh(main, "remote", "add", "origin", "https://user:token@github.com/o/r.git")
+    assert places.repo_ids(main) == ("https://github.com/o/r.git", "o/r")
+    assert places.repo_id(main) == "https://github.com/o/r.git"

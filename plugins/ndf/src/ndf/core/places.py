@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import os
+import re
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
@@ -40,6 +41,8 @@ VAR, STATE = "ndf-var", "ndf-state"
 CHECKOUT_ID = "checkout-id"
 # スプリントの文脈で、チェックアウトの識別を持つキー（作成が書き、人に聞く一覧の保存が照らす。#5300 の決定 5）
 CONTEXT_CHECKOUT = "checkout_id"
+# チェックアウトの識別の形（`uuid.uuid4().hex`。文脈のスキーマの checkout_id と同じ）
+_CHECKOUT_FORM = re.compile(r"[0-9a-f]{32}")
 # 移し替えを済ませた共通ディレクトリ
 _MIGRATED: set[Path] = set()
 T = TypeVar("T")
@@ -110,31 +113,68 @@ def repo_id(cwd: Path) -> str:
 
     git の外と、主 worktree かリモート名を決められないときは `PlaceError`（パスへ代えるのはリモートが無いときだけ）。
     """
+    return repo_ids(cwd)[0]
+
+
+def repo_ids(cwd: Path) -> tuple[str, Optional[str]]:
+    """リポジトリの識別（`repo_id` と同じ値）と、GitHub の `<所有者>/<リポジトリ>`（GitHub のリモートでなければ None）。
+
+    両方が要る呼び手が、同じリモートの URL を git から読み直さずに済むよう、1 回読んだ URL から両方を求める。"""
     repo = git.Git(cwd)
     try:
         remote = repo.remote()
     except git.GitError as exc:
         raise PlaceError("precondition", f"{cwd} のリポジトリの識別を求められない: {exc}") from None
     try:
-        return _without_userinfo(repo.remote_url(remote))
+        url = repo.remote_url(remote)
     except git.GitError:
         # リモートの無いリポジトリ。識別に使うだけで開かないので、`--separate-git-dir` やサブモジュールでも同じ求め方にする
-        return str(common_dir(cwd).parent)
+        return str(common_dir(cwd).parent), None
+    return _without_userinfo(url), git.repo_of_url(url)
 
 
 def read_checkout_id(cwd: Path) -> Optional[str]:
-    """チェックアウト（メインディレクトリ）の識別。まだ作っていなければ None。worktree からもメインディレクトリのファイルを読む。"""
+    """チェックアウト（メインディレクトリ）の識別。まだ作っていなければ None。worktree からもメインディレクトリのファイルを読む。
+
+    中身が識別の形（32 桁の 16 進）でなければ `PlaceError`（空や途中のファイルを識別として使わない）。"""
     path = file_path(CHECKOUT_ID, cwd)
     if not os.path.lexists(path):
         return None
     try:
-        return path.read_text(encoding="utf-8").strip()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            value = os.read(fd, 64).decode("utf-8", "replace").strip()
+        finally:
+            os.close(fd)
     except OSError as exc:
         raise PlaceError("precondition", f"チェックアウトの識別を読めない: {exc}", (path,)) from None
+    if not _CHECKOUT_FORM.fullmatch(value):
+        raise PlaceError("precondition", f"チェックアウトの識別 {path} の中身が識別の形でない", (path,))
+    return value
+
+
+def publish_new(path: Path, data: bytes) -> bool:
+    """`path` が無ければ、中身を書き終えた一時のファイルを `0600` でその名前へリンクして公開する（既にあれば上書きせず偽）。
+
+    読み手が作りかけの空のファイルを見ないよう、名前は中身がそろってから付ける。"""
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            os.write(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.link(tmp, path)
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def checkout_id(cwd: Path) -> str:
-    """チェックアウトの識別（無作為な UUID）。無ければ、既にあれば上書きしない作り方（`O_EXCL`・`0600`）で作る（#5300 の決定 5）。
+    """チェックアウトの識別（無作為な UUID）。無ければ、既にあれば上書きしない作り方（`0600`）で作る（#5300 の決定 5）。
 
     値はパスもホスト名も含まないので、別のホストの同じパスの clone とも重ならない。同時に作った別の処理があれば、その値を使う。"""
     found = read_checkout_id(cwd)
@@ -143,16 +183,10 @@ def checkout_id(cwd: Path) -> str:
     path = prepare_file(CHECKOUT_ID, cwd)
     value = uuid.uuid4().hex
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    except FileExistsError:
-        return checkout_id(cwd)
+        made = publish_new(path, f"{value}\n".encode())
     except OSError as exc:
         raise PlaceError("precondition", f"チェックアウトの識別を作れない: {exc}", (path,)) from None
-    try:
-        os.write(fd, f"{value}\n".encode())
-    finally:
-        os.close(fd)
-    return value
+    return value if made else checkout_id(cwd)
 
 
 def _identity() -> identity.PluginIdentity:

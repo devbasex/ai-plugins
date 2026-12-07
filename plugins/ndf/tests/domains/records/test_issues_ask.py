@@ -25,7 +25,8 @@ SPEC = "docs/specifications/x.md"
 
 
 class FakeHub:
-    """`aliased` だけを持つ GitHub。中身を移した先のバージョンの照会（確定仕様の blob・最新のコミットの blob・履歴・本文）を返し、照会の回数を数える。"""
+    """`aliased` だけを持つ GitHub。中身を移した先のバージョンの照会（確定仕様の blob・最新のコミットの blob・履歴、Issue・PR の
+    種類と本文）を返し、照会の回数とエイリアスの数を数える。"""
 
     def __init__(self, repo: str = "o/r") -> None:
         self.repo = repo
@@ -33,27 +34,34 @@ class FakeHub:
         self.tip: dict[str, str] = {SPEC: BLOB}
         self.history = {C1}
         self.bodies: dict[int, str] = {}
+        self.kinds: dict[int, str] = {}
         self.calls = 0
+        self.aliases = 0
         self.failing = False
 
     def aliased(self, selections: dict[str, str]) -> dict[str, Any]:
         if self.failing:
             raise GitHubError("down")
         self.calls += 1
+        self.aliases += len(selections)
         return {k: self._one(v) for k, v in selections.items()}
 
     def _one(self, sel: str) -> Any:
-        if m := re.search(r'object\(expression: "([0-9a-f]+):(.*)"\)', sel):
-            oid = self.blobs.get((m.group(1), m.group(2)))
-            return {"oid": oid} if oid else None
-        if m := re.search(r'file\(path: "(.*)"\)', sel):
-            oid = self.tip.get(m.group(1))
-            return {"target": {"file": {"oid": oid} if oid else None}}
-        if m := re.search(r'compare\(headRef: "([0-9a-f]+)"\)', sel):
-            return {"compare": {"status": "BEHIND" if m.group(1) in self.history else "DIVERGED"}}
+        if m := re.search(r'file\(path: "(.*?)"\)', sel):
+            tip = self.tip.get(m.group(1))
+            head = re.search(r'compare\(headRef: "([0-9a-f]+)"\)', sel)
+            at = re.search(r'object\(expression: "([0-9a-f]+):(.*?)"\)', sel)
+            assert head is not None and at is not None, sel
+            oid = self.blobs.get((at.group(1), at.group(2)))
+            return {
+                "target": {"file": {"oid": tip} if tip else None},
+                "compare": {"status": "BEHIND" if head.group(1) in self.history else "DIVERGED"},
+                "repository": {"object": {"oid": oid} if oid else None},
+            }
         if m := re.search(r"issueOrPullRequest\(number: (\d+)\)", sel):
-            body = self.bodies.get(int(m.group(1)))
-            return {"body": body} if body is not None else None
+            n = int(m.group(1))
+            body = self.bodies.get(n)
+            return {"__typename": self.kinds.get(n, "Issue"), "body": body} if body is not None else None
         raise AssertionError(sel)
 
 
@@ -140,7 +148,7 @@ def _events(st: store.Store, machine_id: str, kind: str) -> list[model.Event]:
 def test_propose_saves_the_cleanup_list_and_returns_its_id_and_file_digest(root: Path, st: store.Store, sprint: str) -> None:
     hub = FakeHub()
     got = _cleanup(st, root, sprint, hub)
-    assert got["status"] == "ok" and hub.calls == 1
+    assert got["status"] == "ok" and (hub.calls, hub.aliases) == (1, 1)  # 確定仕様の行も 1 行 1 つのエイリアス
     [saved] = _lists(root)
     assert saved.stem == got["metrics"]["list"]
     assert got["metrics"]["sha256"] == hashlib.sha256(saved.read_bytes()).hexdigest()
@@ -209,6 +217,44 @@ def test_propose_checks_an_issue_destination_by_the_body_digest_and_refuses_anot
     elsewhere = _propose(st, root, hub, [rel], {rel: other}, {rel: f"body-sha256:{digest}"}, machine=sprint)
     assert elsewhere["cause"]["kind"] == "invalid"
     assert len(_lists(root)) == 1
+
+
+def test_propose_refuses_a_url_whose_kind_differs_from_github(root: Path, st: store.Store, sprint: str) -> None:
+    rel = _memo(root)
+    hub = FakeHub()
+    hub.bodies[9], hub.kinds[9] = "本文", "Issue"
+    digest = hashlib.sha256("本文".encode()).hexdigest()
+    got = _propose(st, root, hub, [rel], {rel: "https://github.com/o/r/pull/9"}, {rel: f"body-sha256:{digest}"}, machine=sprint)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "invalid")
+    assert _lists(root) == []
+
+
+@pytest.mark.parametrize("given", ["./issues/7/memo.md", "issues//7/memo.md", "issues/7/memo.md/"])
+def test_propose_refuses_a_path_that_is_not_normalized(root: Path, st: store.Store, sprint: str, given: str) -> None:
+    _memo(root)
+    got = _propose(st, root, FakeHub(), [given], {given: SPEC}, {given: f"commit:{C1},blob:{BLOB}"}, machine=sprint)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "invalid")
+    assert _lists(root) == []
+
+
+def test_propose_does_not_read_a_file_through_a_linked_parent_directory(root: Path, st: store.Store, sprint: str, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    _memo(outside, "7/memo.md")
+    (root / "issues").mkdir()
+    (root / "issues" / "linked").symlink_to(outside)
+    rel = "issues/linked/7/memo.md"
+    got = _propose(st, root, FakeHub(), [rel], {rel: SPEC}, {rel: f"commit:{C1},blob:{BLOB}"}, machine=sprint)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "invalid")
+
+
+def test_propose_resent_checks_the_version_again_and_returns_the_saved_rows(root: Path, st: store.Store, sprint: str) -> None:
+    hub = FakeHub()
+    first = _cleanup(st, root, sprint, hub)
+    again = _cleanup(st, root, sprint, hub)
+    assert again["metrics"] == first["metrics"] and again["items"] == first["items"] and "target" in again["items"][0]
+    hub.tip[SPEC] = OTHER_BLOB  # 行き先が編集された後の打ち直しは、前の一覧を返さない
+    stale = _cleanup(st, root, sprint, hub)
+    assert (stale["status"], stale["cause"]["kind"]) == ("stopped", "invalid")
 
 
 def test_propose_resent_without_an_answer_returns_the_same_list_and_a_new_one_after_an_answer(
@@ -285,6 +331,23 @@ def test_answer_does_not_approve_a_list_rewritten_after_the_question(root: Path,
     answers = issues_ask.recorded_answers(st, sprint)
     assert issues_decide.latest_approval(answers, got["metrics"]["list"], got["metrics"]["sha256"]) is None
     assert forged["status"] == "ok"  # 書き換えた一覧への回答は、質問に添えた値と合わないので承認に数えない
+
+
+def test_answer_refuses_a_sprint_of_another_checkout(root: Path, st: store.Store, sprint: str) -> None:
+    got = _cleanup(st, root, sprint)
+    (root / ".ndf" / "var" / "checkout-id").write_text("f" * 32 + "\n", encoding="utf-8")
+    out = _answer(st, root, got)
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "precondition")
+    assert _events(st, sprint, "issues_answered") == []
+
+
+def test_refusal_secret_refuses_a_key_of_the_wrong_length(root: Path, st: store.Store, sprint: str) -> None:
+    got = _cleanup(st, root, sprint)
+    key = places.prepare_file("issues-refusal-key", root)
+    key.write_bytes(b"")
+    out = _answer(st, root, got, "refused")
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "precondition")
+    assert _events(st, sprint, "issues_answered") == []
 
 
 def test_answer_refuses_another_sprint_in_the_environment(root: Path, st: store.Store, sprint: str) -> None:
