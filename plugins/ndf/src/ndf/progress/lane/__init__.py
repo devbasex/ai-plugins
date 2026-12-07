@@ -177,7 +177,9 @@ def read_view(conn: sa.Connection, plan_id: str) -> tuple[PlanView, dict[str, li
     events = read_lanes(conn, view)
     rows = folded(events)
     seqs = {**view.input_seqs, **{view.lanes[name].machine_id: input_seq(evs) for name, evs in events.items()}}
-    return replace(view, current_design_prs=_current_design_prs(conn, view, rows), input_seqs=seqs), rows
+    # 同じ入力で断った組を設計 PR を読む行から除くので、レーンの番号を足した後の計画を渡す
+    view = replace(view, input_seqs=seqs)
+    return replace(view, current_design_prs=_current_design_prs(conn, view, rows)), rows
 
 
 def sprint_context(conn: sa.Connection, sprint_id: str) -> dict[str, Any]:

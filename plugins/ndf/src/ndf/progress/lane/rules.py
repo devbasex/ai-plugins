@@ -394,12 +394,25 @@ def recorded_design_stale(view: PlanView, lane: str, row: LaneRow) -> bool:
     return _recorded(view, lane, row) is not None and _design_pr_changed(view, (lane, row.key))
 
 
+def refused_pairs(view: PlanView) -> frozenset[tuple[str, str, str]]:
+    """前に断った組（レーン, 行のキー, ref）のうち、その後に判定の入力が変わっていないもの。入力が変わっていれば空（#5298）。
+    `Lift` の候補（`lift.lift_candidates`）と、設計 PR を読む行（`lift_rows`）が共用する。"""
+    checked = view.checked
+    return frozenset(checked.refused) if checked is not None and checked.basis == view.input_seqs else frozenset()
+
+
 def lift_rows(view: PlanView, lanes: Lanes) -> frozenset[tuple[str, str]]:
-    """`Lift` が今の設計 PR と突き合わせる行の（レーン, 行のキー）。既定の順序が足した組（`default_after`）のうち、参照先が
-    終わっておらず（`after_met` が偽）、どちらの行も比較から外れていない（`view.released` に無い）組の、触る場所に設計の
-    記録を使う（`_recorded` がある）行。ほかの組は `Lift` が設計 PR を見ずに決めるので、文脈を読まない。"""
+    """`Lift` が今の設計 PR と突き合わせる行の（レーン, 行のキー）。既定の順序が足した組（`default_after`）のうち、同じ入力で
+    断っておらず（`refused_pairs` に無い）、参照先が終わっておらず（`after_met` が偽）、どちらの行も比較から外れていない
+    （`view.released` に無い）組の、触る場所に設計の記録を使う（`_recorded` がある）行。ほかの組は `Lift` が設計 PR を
+    見ずに決めるので、文脈を読まない。`view.input_seqs` はレーンの番号を足した後の値を渡す。"""
+    refused = refused_pairs(view)
     return frozenset(
-        end for name, spec in view.lanes.items() for pair in spec.default_after for end in _lift_ends(view, lanes, name, pair.row, pair.ref)
+        end
+        for name, spec in view.lanes.items()
+        for pair in spec.default_after
+        if (name, pair.row, pair.ref) not in refused
+        for end in _lift_ends(view, lanes, name, pair.row, pair.ref)
     )
 
 

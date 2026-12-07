@@ -493,6 +493,10 @@ def test_5298_only_rows_whose_design_record_lift_compares_read_the_current_desig
     # 参照先が終わった組と、比較から外れた行を含む組は、設計 PR を見ずに決まるので読まない
     assert rules.lift_rows(view, _rows(view, a="completed", b="running")) == frozenset()
     assert rules.lift_rows(dataclasses.replace(view, released=frozenset({("a", "r1")})), rows) == frozenset()
+    # 同じ入力で断った組は Lift が候補にしないので読まない。入力が変われば読む
+    refused = Checked({"p": 5}, (("b", "r1", "a/r1"),))
+    assert rules.lift_rows(dataclasses.replace(view, checked=refused, input_seqs={"p": 5}), rows) == frozenset()
+    assert rules.lift_rows(dataclasses.replace(view, checked=refused, input_seqs={"p": 6}), rows) == {("a", "r1"), ("b", "r1")}
     # 設計の記録を使わない行は読まない
     assert rules.lift_rows(dataclasses.replace(view, touches={("b", "r1"): recorded[("b", "r1")]}), rows) == {("b", "r1")}
 

@@ -79,15 +79,9 @@ def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optio
     return LISTED if pairs else GONE
 
 
-def _refused(view: PlanView) -> frozenset[tuple[str, str, str]]:
-    """前に断った組のうち、その後に判定の入力が変わっていないもの。入力が変わっていれば空。"""
-    checked = view.checked
-    return frozenset(checked.refused) if checked is not None and checked.basis == view.input_seqs else frozenset()
-
-
 def _found(view: PlanView, lanes: Lanes) -> list[tuple[LiftCandidate, str]]:
     """候補と、外してよい根拠。辞書順（レーン・行のキー・`ref`）。"""
-    refused = _refused(view)
+    refused = rules.refused_pairs(view)
     pairs = sorted(LiftCandidate(name, p.row, p.ref) for name, spec in view.lanes.items() for p in spec.default_after)
     judged = ((c, _lift_basis(view, lanes, c)) for c in pairs if c not in refused and not rules.after_met(c.ref, lanes))
     return [(c, why) for c, why in judged if why is not None]
