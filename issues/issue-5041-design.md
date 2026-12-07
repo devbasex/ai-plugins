@@ -1,0 +1,121 @@
+# CI の待ち: プランを組んだ後に必須のチェックの設定が変わっても、PR の CI が作らなくなったチェックを待って止まらない（#5041）
+
+これまで、プランの CI の待ちは、プランを組んだ時点の設定から読み込んだ必須のチェックの並びを待っていたため、その後のマージ先のマージで設定から外れたチェックを待ち続け、`missing` で止まっていた。この設計では、プランが渡すのを「必須のチェックの並び」から「並びを持つ設定のキー」に変え、`ndf ci watch` が読んでいる PR の HEAD のコミットの設定から、そのキーの並びを読んで待つ。プランを組む時点では、キーに並びがあることだけを確かめる。採らなかった案は「決定の記録」に、外部の調査を省いた理由は末尾にある。
+
+## 今の姿
+
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5041-requirements.md](./issue-5041-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+
+必須のチェックの並びは、工程に入ったときに 1 度だけ設定から読み込まれ、プランの引数に固定される。その後、プランはマージ先をマージして PR を作り、CI の待ちに着く。
+
+```mermaid
+graph TD
+    A["ndf progress: プランを組む<br/>設定の ci.required_checks を読み込む<br/>★ 変える所"] --> B["プランの引数に固定<br/>--required=X --required=…"]
+    B --> C["base-merge: マージ先をマージ<br/>（設定から X が外れることがある）"]
+    C --> D["PR の HEAD の CI は X を作らない"]
+    D --> E["ndf ci watch が X を待つ → missing"]
+```
+
+並びを読み込む箇所は 4 つある（`git grep -n "{{required}}" plugins/ndf/contracts/templates`、`git grep -n '"required"' plugins/ndf/src/ndf/progress plugins/ndf/src/ndf/domains/docrebuild` で確かめた）。
+
+| 箇所 | 読み込む設定のキー | 場所 |
+| --- | --- | --- |
+| 設計・実装などのプランの CI の待ち（`ci`・`ci-before-review`） | `ci.required_checks` | `plugins/ndf/contracts/templates/parts/steps.json` の `ci`、`plugins/ndf/src/ndf/progress/invoke.py` の `FILL_SOURCES`・`PROJECT_KEYS` |
+| ユニットの実装のプランの CI の待ち | `workflow.unit_required_checks`（無ければ `ci.required_checks`） | `plugins/ndf/src/ndf/progress/units_read.py` の `unit_ci`、`units_invoke.py` の差し込みの上書き |
+| 設計 PR の CI の待ち（ドキュメントレビュー） | `ci.required_checks` | `plugins/ndf/contracts/templates/docs-ci.json` |
+| ドキュメント再構成の CI の待ち | `ci.required_checks` | `plugins/ndf/src/ndf/domains/docrebuild/cli.py` の `_ci_watch` |
+
+**根本原因**: 必須のチェックの並びの正は PR の HEAD の設定である（要求の前提 1）。プランはその並びを組んだ時点の作業場所の設定から読み込んで固定するので、組んだ後のマージ先のマージで設定が変わると、CI の待ちが待つ並びと PR の CI が作るチェックが食い違う。
+
+## 文脈と制約
+
+- 必須のチェックが本当に現れないときは、今と同じく `missing`（停止理由 `precondition`）を返し、無いチェックの名前を結果に載せる（受け入れ条件 4）
+- 後続のジョブのチェックがまだ作られていない間は、今と同じく待つ（受け入れ条件 3）
+- ユニットの実装のプランは、設定の `workflow.unit_required_checks` があればそちらを待つ（今の振る舞い）。並びが空なら CI の待ちを持たない（今の振る舞い）
+- 設定に必須のチェックの並びが無いリポジトリでは、今と同じくプランを組む時点で止まる
+- 手で `ndf ci watch --required <名前>` を打つ使い方（`merged` の手順など）は残す
+- 衝突した PR の `missing` は #4604 の設計が扱う。この設計は扱わない
+
+## 解き方の全体像
+
+この設計では、CI の待ちが待つ並びを、待っているコミットの設定から読む。プランは並びの代わりに設定のキーを渡し、プランを組む時点ではキーに並びがあることだけを確かめる。
+
+```mermaid
+graph TD
+    A["ndf progress: プランを組む<br/>キーに並びがあるかだけ確かめる"] --> B["プランの引数<br/>--required-key=ci.required_checks"]
+    B --> C["base-merge → PR → CI"]
+    C --> D["ndf ci watch<br/>読むコミットの .ndf/project.json から<br/>キーの並びを読む"]
+    D --> E["その並びを待つ（HEAD が動けば読み直す）"]
+```
+
+- `ndf ci watch` は、必須のチェックを `--required`（名前の並び）か `--required-key`（設定のキー）のどちらか一方で受ける。`--required-key` を受けたら、チェックを読むコミットの `.ndf/project.json` を GitHub から読み、そのキーの並びを待つ
+- 待つ間に PR の HEAD が動いたら（push の直後に追いついたときを含む）、新しいコミットの設定を読み直す
+- キーに並びが無いコミットでは、待たずに停止理由 `precondition` で止まり、説明にキーと読んだコミットを書く
+- プランの差し込み `required`（並び）は使われなくなるので消し、差し込み `required_key`（キー）に置き換える
+
+## 決定の記録
+
+### 決定 1: 待つ並びを PR の HEAD の設定とそろえるため、プランは設定のキーを渡し、`ndf ci watch` が待つコミットの設定から並びを読む
+
+- 質問: プランを組んだ後に必須のチェックの設定が変わったとき、CI の待ちが待つ並びをどこで決めるか
+- 選んだ案: プランの CI の待ちに `--required-key=<キー>` を渡し、`ndf ci watch` がチェックを読むコミットの `.ndf/project.json` からそのキーの並びを読む。キーは差し込み `required_key` で渡し、ユニットの実装のプランは `unit_ci` が選んだキー（`workflow.unit_required_checks` か `ci.required_checks`）で上書きする
+- 理由: 並びの正は PR の HEAD の設定で、HEAD の設定とワークフローは同じコミットで揃って変わる（要求の前提 1）。待っているコミットから読めば、マージ先のマージで外れたチェックも加わったチェックも、そのコミットの CI と同じ並びになる。キーを渡せば、ユニットのように使う設定のキーが違うプランも同じ形で扱える
+- 採らなかった案: `ndf ci watch` が `--required` の並びを受けたまま、HEAD の設定の `ci.required_checks` があればそちらで置き換える（ユニットが待つ `workflow.unit_required_checks` を `ci.required_checks` で置き換えてしまい、手で並びを渡した呼び出しも黙って置き換わる）
+- 採らなかった案: マージ先をマージした後に、`ndf progress` がプランの差し込みを組み直す（組み直す時点の後にも `base-sync` でマージ先が入るので、待ちの直前の値と一致する保証にならず、プランの組み直しの仕組みを足すことになる）
+- 採らなかった案: `missing` で止まった後に、差し込みを組み直して工程を自動で実行し直す（止まってから直す形で、止まりと実行し直しの時間が毎回残る）
+- 代償: `ndf ci watch` に引数 `--required-key` が増え、`--required` は「どちらか一方」の引数になる（要求仕様書の「影響」の表は引数を変えないと見積もっていた）。CI の待ちのたびに設定を読む GitHub の呼び出しが、コミットごとに 1 回増える
+- 根拠: Value 3「同じ手順は毎回同じ結果になる」・Value 7（MVV バージョン 11）
+
+### 決定 2: 並びの無い設定を今と同じ時点で知らせるため、プランを組む時点ではキーに並びがあることだけを確かめる
+
+- 質問: 設定に必須のチェックの並びが無いリポジトリを、プランを組む時点で止めるか、CI の待ちで止めるか
+- 選んだ案: 差し込み `required_key` を埋めるとき、作業場所の設定のそのキーに空でない並びがあれば埋め、無ければ今の `required` と同じく足りない値として挙げてプランを組まない
+- 理由: 今は並びが無ければプランを組む時点で止まり、設定を直してから流せる。CI の待ちまで止まりを遅らせると、実装と PR の作成を済ませた後に止まる
+- 採らなかった案: キーの既定値を置き、プランを組む時点では確かめない（並びの無いリポジトリが CI の待ちまで進み、作業の後に止まる）
+- 代償: プランを組む時点と CI の待ちの時点の 2 回、同じキーを読む
+- 根拠: Value 3・Value 13（MVV バージョン 11）
+
+## 影響と危険
+
+- **働く範囲**: 利用先のリポジトリでも働く。必須のチェックの設定を持つすべてのリポジトリのプランの CI の待ちに効く
+- **プロジェクトごとに違うもの**: 設定で受ける（`ci.required_checks` と `workflow.unit_required_checks`。キーと形は変えない）
+- **当たるモード**: CI の待ちを持つすべてのモード（`standard`・`light`・`legacy-refactor` など）と、ドキュメントレビュー・ドキュメント再構成の CI の待ち
+- **公開インタフェース**: `ndf ci watch` に `--required-key` が増える。`--required` を渡す今の打ち方はそのまま使える。結果 JSON の形は変わらない
+- **壊れうる箇所**: `--required` を前提にしたプランのテンプレートの検査とテスト（差し込みの名前の一覧、`ndf ci watch` の引数のスキーマ）が変わる。プランのテンプレートの差し込みの名前 `required` を消すので、それを読むテストも直す
+- **残る食い違い**: テストのチェックの名前（差し込み `tests`。#4605 で埋める）は、今後もプランを組む時点の値である。ユニットが使うキー（`workflow.unit_required_checks` の有無）も、ユニットを始めた時点で決まる。どちらもマージ先のマージで変わることはまれで、この設計の範囲に含めない
+- **同じファイルを触る別の変更**: #4604 は `ci.py::NoChecks`・`ci.py::Watch`、#3594 は `ci.py::latest`、#4605 は `invoke.py` の `FILL_SOURCES`・`params.json`・`docrebuild/cli.py` を変える。#4605 とはこの 3 つのファイルが重なるため、実装プランは 1 本ずつ流れる
+
+### 代表のリポジトリでの振る舞い
+
+| 代表のリポジトリ | 設定の要点 | 直した後に起きること | この種類で扱えなくなること |
+| --- | --- | --- | --- |
+| Web サービス（GitHub Actions の必須のチェックを持つ） | `ci.required_checks` がある | プランの CI の待ちが PR の HEAD の設定の並びを待つ。並行するスプリントが CI の設定を変えても止まらない | 無し |
+| モバイルアプリ（ユニットに別の必須のチェックを置くことがある） | `workflow.unit_required_checks` を置くことがある | ユニットの CI の待ちは、今と同じキーの並びを、待つコミットの設定から読む | 無し |
+| 業務文書だけ（CI を持たないか、文書の検査だけ） | 必須のチェックが無いか少ない | 並びが無ければ、今と同じくプランを組む時点で知らせる（ユニットは CI の待ちを持たない） | 無し |
+
+### このリポジトリだけの事情
+
+- 無し（ai-plugins の `ci.required_checks` の値はこの設計の振る舞いに関わらない）
+
+## テスト設計
+
+| 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
+| --- | --- | --- |
+| 1 | `--required-key=ci.required_checks` で、読むコミットの設定に X が無いとき、X のチェックが現れなくても、ほかの必須のチェックが通れば通ったと返す | 設定を読まずに渡した並びを待つ形に戻すと `missing` になり落ちる |
+| 2 | 読むコミットの設定に Y が加わっているとき、Y のチェックが終わるまで待ち、Y が落ちれば落ちたと返す | 設定を読まずに渡した並びを待つ形に戻すと、Y を待たずに通ったと返し落ちる |
+| 3 | 一覧のほかのチェックが動いている間に、必須のチェックがまだ作られていないときは `pending` で待つ | 設定を読んだ後に現れていないチェックを即座に `missing` とすると落ちる |
+| 4 | 読むコミットの設定の並びのチェックが、一覧が終わっても現れないときは `missing`（`precondition`）を返し、結果の項目に無いチェックの名前が載る | 設定の並びに無いチェックを黙って外す（現れないものを待たない）と落ちる |
+| 決定 1（HEAD が動いたとき） | 待つ間に PR の HEAD が新しいコミットへ動くと、新しいコミットの設定の並びで読む | コミットごとに読まず最初の設定を使い続けると落ちる |
+| 決定 1（キーに並びが無い） | 読むコミットの設定にキーの並びが無ければ、待たずに `precondition` で止まり、説明にキーが書かれる | 並びが無いときに空の並びとして通ったと返すと落ちる |
+| 決定 2 | 作業場所の設定に `ci.required_checks` が無いと、`ndf progress` がプランを組まずに足りない値として `required_key` を挙げる | 既定値で埋めて組むと落ちる |
+| ユニットのキー | `workflow.unit_required_checks` を持つ設定で組んだユニットのプランの CI の待ちが、`--required-key=workflow.unit_required_checks` を持つ | `ci.required_checks` のキーで組むと落ちる |
+
+## 設計の結果
+
+| 課題 | 扱い | 統合先 | 触るファイル |
+| --- | --- | --- | --- |
+| #5041 | 実装する | — | `plugins/ndf/src/ndf/ci_cli.py::_watch_parser`、`plugins/ndf/src/ndf/ci_cli.py::HeadReader`、`plugins/ndf/src/ndf/ci_cli.py::_watch`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/units_invoke.py::unit_run`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`（新設）、`plugins/ndf/tests/progress/test_invoke_required_key.py`（新設） |
+
+## 外部の調査
+
+省く: 外部の判断が必要ない変更（必須のチェックの並びをどのコミットの設定から読むかは、NDF の設定 `.ndf/project.json` の取り決めだけで決まる。設定のファイルは既存の `GitHub.files_at` でコミットを指定して読む）
