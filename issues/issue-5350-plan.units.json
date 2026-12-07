@@ -24,7 +24,8 @@
         "plugins/ndf/src/ndf/progress/lane/launch.py::GOAL_END",
         "plugins/ndf/src/ndf/progress/run_view.py::phase_report",
         "plugins/ndf/tests/progress/test_lane_launch.py",
-        "plugins/ndf/tests/progress/test_plan_held_status.py"
+        "plugins/ndf/tests/progress/test_plan_held_status.py",
+        "plugins/ndf/tests/progress/test_plan_run_deliver.py"
       ],
       "lines": 90,
       "criteria": [

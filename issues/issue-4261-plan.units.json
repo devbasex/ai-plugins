@@ -8,21 +8,25 @@
       "id": "T1",
       "title": "回答の後の起動の入力に目標の行が無い不具合の再現テスト",
       "files": [
-        "plugins/ndf/tests/progress/test_plan_run_relaunch.py"
+        "plugins/ndf/tests/progress/test_plan_run_relaunch.py",
+        "plugins/ndf/tests/progress/test_plan_run_deliver.py"
       ],
-      "lines": 60,
+      "lines": 100,
       "criteria": [
         "4261:1",
+        "4261:3",
         "4261:4"
       ],
       "after": []
     },
     {
       "id": "T2",
-      "title": "回答の後の起動の入力を組む関数を足し、first_input を切り替える",
+      "title": "目標の行を付ける関数を足し、回答の後の 2 つの経路を切り替える",
       "files": [
-        "plugins/ndf/src/ndf/progress/lane/launch.py::resume_prompt",
+        "plugins/ndf/src/ndf/progress/lane/launch.py::with_goal",
+        "plugins/ndf/src/ndf/progress/lane/launch.py::start_prompt",
         "plugins/ndf/src/ndf/progress/plan/run.py::first_input",
+        "plugins/ndf/src/ndf/progress/plan/run.py::deliver",
         "plugins/ndf/tests/progress/test_lane_launch.py"
       ],
       "lines": 90,

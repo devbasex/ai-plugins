@@ -40,10 +40,10 @@
 
 ### Task 2: 合図の定数を置き、目標の終わりの条件とフェーズの待ちの要約を同じ合図にする
 
-- **対象ファイル:** `plugins/ndf/src/ndf/contracts/lane_wait.py`・`plugins/ndf/src/ndf/progress/lane/launch.py`・`plugins/ndf/src/ndf/progress/run_view.py`・`plugins/ndf/tests/progress/test_lane_launch.py`・`plugins/ndf/tests/progress/test_plan_held_status.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/contracts/lane_wait.py`・`plugins/ndf/src/ndf/progress/lane/launch.py`・`plugins/ndf/src/ndf/progress/run_view.py`・`plugins/ndf/tests/progress/test_lane_launch.py`・`plugins/ndf/tests/progress/test_plan_held_status.py`・`plugins/ndf/tests/progress/test_plan_run_deliver.py`
 - **変更内容:** `TURN_END` を新設し（設計書の決定 2）、`GOAL_END` を行の終わりの節と合図の節の 2 つから組む（決定 1）。`phase_report` の要約の末尾を定数に替える
 - **満たす受け入れ条件:** 5350:1・5350:7・5350:9
-- **進め方:** 失敗するテスト（フェーズの待ちの要約が `TURN_END` を含む、終わりの条件の部品が行の終わりの節と `TURN_END` の 2 つだけ、回答の後とフェーズの待ちが解けた後の起動し直しの入力が目標の行と新しい終わりの条件を持つ）→ 通す最小の実装（Task 1 のテストも通る）→ 整理
+- **進め方:** 失敗するテスト（フェーズの待ちの要約が `TURN_END` を含む、終わりの条件の部品が行の終わりの節と `TURN_END` の 2 つだけ、回答の後とフェーズの待ちが解けた後の起動し直しの入力が目標の行と新しい終わりの条件を持つ。`first_input` の回答の後の入力と、`deliver` がまとめたリリースの結果を返して起動し直す入力の両方で確かめる）→ 通す最小の実装（Task 1 のテストも通る）→ 整理
 
 ### Task 3: リリース承認ゲートの結果の要約に合図を足す
 
@@ -94,7 +94,7 @@
 | --- | --- | --- |
 | 実装の前（プレリファクタリング） | しない | 触るコードは `launch.py`（448 行）・`run_view.py`（642 行）・`entry.py`（891 行）・`stop_wait.py`（148 行）で、どれも変える箇所は 1 つ。5 タスクのうち同じコードのファイルを触るタスクは無く、`test_lane_launch.py` を触るのが Task 1・2 の 2 つ（40%）。覆うテストは `test_lane_launch.py`（43 件）・`test_plan_held_status.py`（2 件）・`test_gate_release.py`（32 件）・`test_stop_wait.py`（31 件）にある |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
-| スプリントの終わり（cross-refactoring） | `launch.py` の目標の行と終わりの条件を組む部品（`GOAL_END`・`start_prompt`・`goal_prompt`・`resume_prompt`） | #4261 の単位が同じファイルに `resume_prompt` を足す。終わりの条件を組む部品と起動の入力を組む関数が 1 か所にそろっているかを、単位をまたいで見る候補にする |
+| スプリントの終わり（cross-refactoring） | `launch.py` の目標の行と終わりの条件を組む部品（`GOAL_END`・`start_prompt`・`goal_prompt`・`with_goal`） | #4261 の単位が同じファイルに `with_goal` を足す。終わりの条件を組む部品と起動の入力を組む関数が 1 か所にそろっているかを、単位をまたいで見る候補にする |
 
 ## リスクと対処
 
