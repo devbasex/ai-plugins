@@ -65,7 +65,7 @@ stop_deps_missing() {
   stop_with_start 'emit_deps_missing(sys.argv[2])' "$1"
 }
 
-# 作業ディレクトリの欠けを結果 JSON 1 行で出して止まる（#5331 の決定 5）。表示（PWD かどうか）は start.py の cwd_label が決める
+# 作業ディレクトリの欠けを結果 JSON 1 行で出して止まる（#5331 の決定 5）。表示（PWD かどうか）と文は start.py がランチャーと同じ cli/src/ndf_cli/cwd_missing.py で決める
 stop_cwd_missing() {
   stop_with_start 'emit_cwd_missing(os.environ)'
 }

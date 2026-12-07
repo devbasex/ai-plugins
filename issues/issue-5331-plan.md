@@ -22,9 +22,10 @@
 | `plugins/ndf/contracts/limits/relay.keychain-recheck.json` | `read_by` に `ndf.domains.relay.account_files` を足す |
 | `plugins/ndf/src/ndf/domains/relay/account_login.py` | `_read_pending_item` が、項目が無く予備のファイルがあるときロックを確かめる |
 | `plugins/ndf/src/ndf/domains/relay/account_register.py` | `keychain_failure` に引数 `keychain_file` を足し、`locked` の文を `security unlock-keychain` を名指す文にする（ロックを確かめた Keychain があればそのパスを入れる） |
-| `plugins/ndf/bin/start.py` | `cwd_label(environ) -> str` と `emit_cwd_missing(environ) -> int` を足す |
+| `plugins/ndf/bin/start.py` | `emit_cwd_missing(environ) -> int` を足す（表示と文は `cli/src/ndf_cli/cwd_missing.py` を直に読む） |
 | `plugins/ndf/bin/ndf` | 最初に `pwd -P` で作業ディレクトリを確かめ、読めなければ `stop_cwd_missing` で止まる |
-| `plugins/ndf/cli/src/ndf_cli/launch.py` | `main` の最初で作業ディレクトリを確かめる。`cwd_label(environ)` を足す |
+| `plugins/ndf/cli/src/ndf_cli/launch.py` | `main` の最初で作業ディレクトリを確かめる。案内は `cwd_missing.message` |
+| `plugins/ndf/cli/src/ndf_cli/cwd_missing.py` | 新設。消えた作業ディレクトリの表示 `label` と文 `message`（標準ライブラリだけ） |
 | `plugins/ndf/skills/development-workflow/references/relay.md` | 子の止め方とロックの案内の記述 |
 | `plugins/ndf/tests/domains/relay/test_relay_child_reap.py` | 新設。偽の子の契約のテスト（本物の擬似端末の子は起動しない） |
 | `plugins/ndf/tests/domains/relay/test_account_register_mac.py`・`test_account_register_require_ok.py` | ロックの確かめと文のテスト |

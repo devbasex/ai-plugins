@@ -8,7 +8,7 @@
 plugins/ndf/
 ├── bin/
 │   ├── ndf                         … 最初に作業ディレクトリを確かめる（変更）
-│   └── start.py                    … cwd_label と emit_cwd_missing を足す（変更）
+│   └── start.py                    … emit_cwd_missing を足す（変更）
 ├── cli/src/ndf_cli/
 │   └── launch.py                   … main の最初で作業ディレクトリを確かめる（変更）
 ├── contracts/limits/
@@ -40,9 +40,9 @@ plugins/ndf/
 | `plugins/ndf/contracts/limits/relay.keychain-recheck.json` | 変更 | 設定 `relay.keychain-recheck` の契約 | — | JSON | `read_by` に `ndf.domains.relay.account_files` を足す |
 | `plugins/ndf/src/ndf/domains/relay/account_login.py` | 変更 | ログインした資格情報の読み取り | `account_files`・`account_register` | モジュール | `_read_pending_item`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/account_register.py` | 変更 | 登録の失敗の文 | `account_files` | モジュール | `keychain_failure`（変更: `locked` の文と引数 `keychain_file`） |
-| `plugins/ndf/bin/start.py` | 変更 | 依存の欠けと作業ディレクトリの欠けの結果 JSON | 標準ライブラリ | モジュール | `cwd_label`（新設）、`emit_cwd_missing`（新設） |
+| `plugins/ndf/bin/start.py` | 変更 | 依存の欠けと作業ディレクトリの欠けの結果 JSON | 標準ライブラリ・`cli/src/ndf_cli/cwd_missing.py` | モジュール | `emit_cwd_missing`（新設） |
 | `plugins/ndf/bin/ndf` | 変更 | エントリポイント | `bin/start.py` | シェル | `stop_cwd_missing`（新設のシェル関数） |
-| `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | ランチャーのエントリポイント | `os`・`sys` | モジュール | `main`（変更）、`cwd_label`（新設） |
+| `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | ランチャーのエントリポイント | `os`・`sys` | モジュール | `main`（変更） |
 
 ## 子の停止（A: #5329）
 
@@ -162,11 +162,11 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `cwd_label` | `plugins/ndf/bin/start.py` | 新設 | `cwd_label(environ: Mapping[str, str]) -> str` | `PWD` が `/` で始まればその値、そうでなければ（無い・相対）「（不明）」 |
-| `emit_cwd_missing` | `plugins/ndf/bin/start.py` | 新設 | `emit_cwd_missing(environ: Mapping[str, str]) -> int` | `cwd_label(environ)` を表示にして、結果 JSON（`tool: cli`・`status: stopped`・`cause.kind: precondition`・`summary`: 「作業ディレクトリ <表示> が無い。在るディレクトリへ移ってから実行し直す」）を標準出力へ 1 行で出し、同じ `summary` の文を標準エラーへも書き、終了コードの表（`plugins/ndf/contracts/facts/exit-codes.json`）の `precondition` の値（3）を返す。今の `emit_deps_missing` と同じ出し方である |
-| `stop_cwd_missing` | `plugins/ndf/bin/ndf` | 新設（シェル関数） | `stop_cwd_missing` | `python3 -I` で `emit_cwd_missing(os.environ)` を呼び、その終了コードで `exit` する。`PWD` の読み分けはしない（`start.py` の `cwd_label` に任せる） |
-| `cwd_label` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 新設 | `cwd_label(environ: Mapping[str, str]) -> str` | `PWD` が絶対パスならその値、そうでなければ「（不明）」 |
-| `main` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | 変えない | 最初に `Path.cwd()` を打ち、`OSError` なら `ndf: 作業ディレクトリ <cwd_label> が無い。在るディレクトリへ移ってから実行し直す` を標準エラーへ出して `PRECONDITION` を返す |
+| `label` | `plugins/ndf/cli/src/ndf_cli/cwd_missing.py`（新設。標準ライブラリだけ） | 新設 | `label(environ: Mapping[str, str]) -> str` | `PWD` が `/` で始まればその値、そうでなければ（無い・相対）「（不明）」 |
+| `message` | 同上 | 新設 | `message(environ: Mapping[str, str]) -> str` | 「作業ディレクトリ <label> が無い。在るディレクトリへ移ってから実行し直す」。ランチャーと `start.py` が使う |
+| `emit_cwd_missing` | `plugins/ndf/bin/start.py` | 新設 | `emit_cwd_missing(environ: Mapping[str, str]) -> int` | `cwd_missing.py` をファイルから直に読み、`message(environ)` を `summary` にして、結果 JSON（`tool: cli`・`status: stopped`・`cause.kind: precondition`）を標準出力へ 1 行で出し、同じ `summary` の文を標準エラーへも書き、終了コードの表（`plugins/ndf/contracts/facts/exit-codes.json`）の `precondition` の値（3）を返す。今の `emit_deps_missing` と同じ出し方である |
+| `stop_cwd_missing` | `plugins/ndf/bin/ndf` | 新設（シェル関数） | `stop_cwd_missing` | `python3 -I` で `emit_cwd_missing(os.environ)` を呼び、その終了コードで `exit` する。`PWD` の読み分けはしない（`cwd_missing.label` に任せる） |
+| `main` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | 変えない | 最初に `Path.cwd()` を打ち、`OSError` なら `ndf: <cwd_missing.message>` を標準エラーへ出して `PRECONDITION` を返す |
 
 - `bin/ndf` の確かめ: プラグインの根と `plugin.json` を読んだ直後（uv を探す前）に `if ! pwd -P >/dev/null 2>&1; then stop_cwd_missing; fi` を置く。`root` の今の求め方（`cd -P "$(dirname "$self")"` の絶対パス。変えない）は作業ディレクトリに依らないので、確かめより前に置いてよい。`bin/ndf` を相対パスで打つと、消えた作業ディレクトリではシェルがファイルを見つけられず、このファイルに届かない。届いたときの `$self` は絶対パスか、PATH の上の絶対パスのリンクである
 - テスト: 表示の 3 通り（`PWD` が絶対・相対・無い）と結果 JSON・終了コードは、`tests/bin/test_start.py` から `start.emit_cwd_missing` を同じプロセスで呼んで確かめる。`bin/ndf` を子のプロセスで打つテストは置かない。シェルの `pwd -P` の分岐は、Mac の手元で消えた作業ディレクトリから `bin/ndf relay run` を直す前と後に打ち、コマンドと結果を実装の PR に残す（設計書の決定 5・7）

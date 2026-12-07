@@ -18,6 +18,7 @@ NDF が自分のパッケージを子で打つときは `ndf.child_command` の 
 from __future__ import annotations
 
 import csv
+import importlib.util
 import json
 import os
 import runpy
@@ -85,16 +86,16 @@ def emit_deps_missing(detail: str) -> int:
     return _emit_stopped("deps_missing", detail)
 
 
-def cwd_label(environ: Mapping[str, str]) -> str:
-    """消えた作業ディレクトリの表示。`PWD` が絶対パスならその値、無いか相対なら「（不明）」。"""
-    pwd = environ.get("PWD", "")
-    return pwd if pwd.startswith("/") else "（不明）"
-
-
 def emit_cwd_missing(environ: Mapping[str, str]) -> int:
     """作業ディレクトリが読めないことを結果 JSON（stopped・precondition）1 行で出し、説明を標準エラーへ書き、終了コードの表の
-    precondition の終了コードを返す（#5331 の決定 5）。隣のシェルのスクリプトが依存を用意する前に呼ぶ。"""
-    return _emit_stopped("precondition", f"作業ディレクトリ {cwd_label(environ)} が無い。在るディレクトリへ移ってから実行し直す")
+    precondition の終了コードを返す（#5331 の決定 5）。隣のシェルのスクリプトが依存を用意する前に呼ぶ。
+
+    表示と文は、ランチャーと同じ `cli/src/ndf_cli/cwd_missing.py` を直に読んで組む（標準ライブラリだけのファイル。パッケージは import しない）。"""
+    path = ROOT / "cli" / "src" / "ndf_cli" / "cwd_missing.py"
+    spec = importlib.util.spec_from_file_location("_ndf_cwd_missing", path)
+    rule = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rule)
+    return _emit_stopped("precondition", rule.message(environ))
 
 
 def _emit_stopped(kind: str, detail: str) -> int:

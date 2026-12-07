@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import places, report, sources
+from . import cwd_missing, places, report, sources
 from .claude import claude_survey
 from .codex import CodexPaths, codex_survey
 from .digest import package_digest
@@ -109,12 +109,6 @@ def candidates(
     return survey(environ, cwd, managed, mdm, codex).roots
 
 
-def cwd_label(environ: Mapping[str, str]) -> str:
-    """消えた作業ディレクトリの表示。`PWD` が絶対パスならその値、無いか相対なら「（不明）」（`bin/start.py` の同名の関数と同じ規則）。"""
-    pwd = environ.get("PWD", "")
-    return pwd if pwd.startswith("/") else "（不明）"
-
-
 def _report_not_found(found: report.Survey, environ: Mapping[str, str]) -> None:
     """導入が選べなかったときの案内を標準エラーへ出す。起動できる外した導入があればその案内だけ、無ければ探した場所を 1 行。"""
     # 外した導入のうち、このコンテナから起動できるパスを持つものだけを案内する（設定は読み直さない）
@@ -137,7 +131,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] = os.environ)
     try:
         cwd = Path.cwd()
     except OSError:  # noqa: NDF401 ファイル: 作業ディレクトリが消えた・読めない。導入を探す範囲が決まらないので探さずに止まる（#5331 の決定 6）
-        print(f"ndf: 作業ディレクトリ {cwd_label(environ)} が無い。在るディレクトリへ移ってから実行し直す", file=sys.stderr)
+        print(f"ndf: {cwd_missing.message(environ)}", file=sys.stderr)
         return PRECONDITION
     # 同じバージョンが並ぶときは入れ元を選ぶ（試用のバージョンから入れたとき、入れる前も後も同じ導入へ渡すため）
     found = survey(environ, cwd)
