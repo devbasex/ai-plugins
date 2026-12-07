@@ -213,7 +213,7 @@ def test_5298_a_notice_is_made_again_when_the_pair_of_a_label_changes():
     assert touches_decide.overlap_notices(view, [_ov(_pair(path, path))], own).open == ()
     # 表示値が増えなくても、リテラルどうしから接頭辞どうしへ変われば作り直す
     again = touches_decide.overlap_notices(view, [_ov(_pair(path, path, literal=False))], own)
-    assert again.close == ("q1",) and [b["design_pairs"] for b in again.open] == [[_pair(path, path, literal=False)]]
+    assert again.close == (("q1", touches_decide.CLOSE_REPAIRED),) and [b["design_pairs"] for b in again.open] == [[_pair(path, path, literal=False)]]
 
 
 def test_5298_pairs_of_labels_not_observed_again_are_kept_without_making_the_notice_again():

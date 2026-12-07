@@ -98,11 +98,17 @@ def counted_failures(failures: int, failed: bool, attempts: int) -> tuple[Option
     return (0 if failures else None), False
 
 
+# 開いている知らせを作り直すときに、古い知らせを閉じる理由。重なるファイルか新しい待ちが増えたときと、表示値は同じまま
+# 判定の材料（`design_pairs`。重なりを作った値の組）だけが変わったとき（#5298）とで分ける
+CLOSE_GROWN = "重なるファイルが増えた"
+CLOSE_REPAIRED = "重なるファイルは同じで、マージで解けるかの判定に使う値の組が変わった"
+
+
 @dataclasses.dataclass(frozen=True)
 class Notices:
-    """比較 1 回の知らせ。`close` は閉じるリクエストのキー、`open` は開く知らせの中身、`design_overlaps` は書く全件。"""
+    """比較 1 回の知らせ。`close` は閉じるリクエストの（キー, 理由）、`open` は開く知らせの中身、`design_overlaps` は書く全件。"""
 
-    close: tuple[str, ...] = ()
+    close: tuple[tuple[str, str], ...] = ()
     open: tuple[dict[str, Any], ...] = ()
     design_overlaps: tuple[dict[str, Any], ...] = ()
 
@@ -226,8 +232,8 @@ def _overlap_notice(
     newly: set[str],
     held: Sequence[lane.Request],
     context: Context,
-) -> tuple[Optional[str], Optional[dict[str, Any]]]:
-    """組 1 つの（閉じるリクエストのキー, 開く知らせの中身）。増えたファイルも新しい待ちも無ければ書かない（I4）。
+) -> tuple[Optional[tuple[str, str]], Optional[dict[str, Any]]]:
+    """組 1 つの（閉じるリクエストの（キー, 理由）, 開く知らせの中身）。増えたファイルも新しい待ちも無ければ書かない（I4）。
 
     ただし、`listed` で閉じた組の材料が今の一覧で解けなくなったときは、ほかの分岐より先に、設計の全表示値で開き直す。
     開いている知らせの保存する組（`_kept_pairs`）が変わったときは、表示値が増えなくても作り直す（#5298）。
@@ -236,12 +242,13 @@ def _overlap_notice(
     fresh = set(overlap.files) - last
     current = next((r for r in held if r.closed is None), None)
     waiting = _listed(current.body, "design_files") if current is not None else set()
+    reason = CLOSE_GROWN
     if _reopens(view, overlap, held, current):
         design = {p["label"] for p in overlap.design_pairs} | newly
     elif fresh or newly - (waiting if held else set()):
         design = waiting | newly
     elif current is not None and _kept_pairs(current, overlap, waiting) != _saved_pairs(current):
-        design = waiting
+        design, reason = waiting, CLOSE_REPAIRED
     else:
         return None, None
     before = _listed(current.body, "files") if current is not None else {f for r in held for f in _listed(r.body, "files")}
@@ -261,14 +268,14 @@ def _overlap_notice(
         "with": {"plan": key[2], "lane": key[3], "row": key[4]},
         "reorderable": sorted({r.lane for r in refs if r in context.reorderable and context.reorderable[r]}),
     }
-    return None if current is None else current.key, body
+    return None if current is None else (current.key, reason), body
 
 
 def overlap_notices(view: PlanView, overlaps: Sequence[Overlap], dirty: Collection[RowRef], context: Context = Context()) -> Notices:
     """I4 で閉じる知らせ・開く知らせの中身・`design_overlaps` を決める。"""
     previous = {_body_key(d): d for d in view.design_overlaps}
     requests = [r for r in view.requests.values() if "kind" in r.body and r.body["kind"] == lane.TOUCHES_OVERLAP]
-    close: list[str] = []
+    close: list[tuple[str, str]] = []
     opened: list[dict[str, Any]] = []
     designs: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
     for overlap in overlaps:

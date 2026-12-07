@@ -740,8 +740,8 @@ def _behind(view: Any, rows: Mapping[str, list[lane.LaneRow]]) -> bool:
 
 
 def _write_compared(ctx: Cycle, conn: Any, notice: decide.Notices, payload: dict[str, Any]) -> None:
-    for key in notice.close:
-        table.close_request(conn, ctx.pid, key, "重なるファイルが増えた", ACTOR)
+    for key, reason in notice.close:
+        table.close_request(conn, ctx.pid, key, reason, ACTOR)
     for body in notice.open:
         table.open_request(conn, ctx.pid, body, f"レーン {body['lane']} の触る場所が重なる", ACTOR)
     store.append_latest(conn, ctx.pid, [model.EventDraft(lane.TOUCHES_COMPARED, ACTOR, payload=payload)])

@@ -265,7 +265,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `default_order` | 上に当たらず、`design_listed` が偽 | 今と同じ（`ordered` か `cycle` か `base_sync`） |
 | `_overlap_notice` | `listed` からの開き直しに当たる（下の段落の条件） | 開く。`design` は今回の `overlap.design_pairs` の全表示値と `newly` を合わせたもの。新しいファイルか新しい待ちが同じ観測にあっても、この行を使う |
 | `_overlap_notice` | 上に無く、新しいファイルか新しい待ちがある | 今と同じ（作る。`design` は `waiting \| newly`） |
-| `_overlap_notice` | 上に無く、`current` があり、`_kept_pairs` が `current.body["design_pairs"]` と違う | 作り直す（今の知らせを閉じて新しい知らせを開く） |
+| `_overlap_notice` | 上に無く、`current` があり、`_kept_pairs` が `current.body["design_pairs"]` と違う | 作り直す（今の知らせを閉じて新しい知らせを開く）。古い知らせを閉じる理由は「重なるファイルは同じで、マージで解けるかの判定に使う値の組が変わった」と書き、ファイルが増えて作り直すときの理由（「重なるファイルが増えた」）と分ける。利用者が記録から、作り直した実際の理由を確かめられるようにするためである |
 | `_overlap_notice` | 上のどれでもない | 出さない。一覧が変わった後もすべて解ける組と、`listed` 以外で閉じた組は、一覧が変わっただけでは開かない |
 
 `listed` からの開き直しの条件は、ほかの分岐と独立に、最初に求める。条件は、開いている知らせが無く、設計の重なりを最後に扱った知らせが `closed_rule == listed` で閉じ、`overlap.design_pairs` に `pair_solvable` が偽の要素があることである。新しいファイルか新しい待ちの有無は見ない。
