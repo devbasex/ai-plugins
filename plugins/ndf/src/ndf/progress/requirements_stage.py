@@ -637,6 +637,51 @@ def _main_holds_record(place: _Place) -> bool:
     return _matches(_read_held(place.main, place.name), place.sha256)
 
 
+def _stash_name(machine_id: str, path: str) -> str:
+    """パス `path` のファイルの退避先のディレクトリの名前（`path` の親に置く）。"""
+    return f"{STASH_PREFIX}{run_mark(machine_id)}-{PurePosixPath(path).name}"
+
+
+def _adopt_legacy_stash(main_dir: Path, path: str, sha256: str, legacy_stash: str, stash_name: str) -> None:
+    """旧い形のパス `path` を移す途中で旧版が `issues/` の直下に残した退避ファイルを、新しい形の退避先へ移す（PR 5371 の r1-3）。
+
+    版を上げる前に退避を終えて止まった移送を、版を上げた後も退避ファイルから続けるため。旧い退避先が無ければ何もしない。
+    退避ファイルを記録した SHA-256 に照らし、合わなければ移さずに止まる。旧い元の名前か元の名前を外す途中の名前が残っていれば、
+    退避の途中の状態を新しい形で片付けられないので、移さずに止まる（どちらも退避ファイルの場所を知らせる）。
+    移すときは新しい退避先へリンクを作ってから旧い名前を消すので、途中で止まっても打ち直しで続く。"""
+    legacy = PurePosixPath(path)
+    with worker_paths.open_workdir(main_dir / legacy.parent) as old_main:
+        if _inode_of(old_main, legacy_stash) is None:
+            return
+        worker_paths.check_unshared(old_main)
+        with _stash_dir(old_main, legacy_stash) as old:
+            kept = old.path / legacy.name
+            if _inode_of(old, legacy.name + UNLINKING) is not None or _inode_of(old_main, legacy.name) is not None:
+                raise MoveStopped(path, "旧版の退避の途中の状態が残っていて、新しい形で続けられない。退避ファイルを確かめる", kept)
+            if _inode_of(old, legacy.name) is not None:
+                if not _matches(_read_held(old, legacy.name), sha256):
+                    raise MoveStopped(path, "旧版の退避ファイルが記録した SHA-256 と違う", kept)
+                _relink_stash(main_dir, path, stash_name, old, legacy.name)
+        with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 空でない旧い退避先（残したファイル）は消さない
+            os.rmdir(legacy_stash, dir_fd=old_main.fd)
+
+
+def _relink_stash(main_dir: Path, path: str, stash_name: str, old: worker_paths.WorkDir, name: str) -> None:
+    """旧い退避先 `old` の `name` を、記録のパス `path` を新しい形へ対応付けたパスの親に置く退避先 `stash_name` へ移す。
+
+    新しい退避先に同じファイル（同じ inode）があれば旧い名前を消すだけにし、別のファイルがあれば上書きせずに止まる。"""
+    new = PurePosixPath(issue_docs.current_path(path))
+    with worker_paths.open_workdir(main_dir / new.parent, create=True) as main:
+        worker_paths.check_unshared(main)
+        with _stash_dir(main, stash_name) as stash:
+            try:
+                os.link(name, new.name, src_dir_fd=old.fd, dst_dir_fd=stash.fd, follow_symlinks=False)
+            except FileExistsError:
+                if not _same_inode(_inode_of(stash, new.name), _inode_of(old, name)):
+                    raise MoveStopped(path, "新しい退避先に別のファイルがあるので、旧版の退避ファイルを移さない", old.path / name) from None
+            os.unlink(name, dir_fd=old.fd)
+
+
 def move_one(st: store.Store, machine_id: str, target: MoveTarget, entry: Mapping[str, str]) -> dict[str, Any]:
     """1 つのパスを順 1〜6 で移す。ロックは進捗を読む前に取り、終わるまで持つ。取れなければ `filelock.Timeout`。
 
@@ -651,9 +696,12 @@ def move_one(st: store.Store, machine_id: str, target: MoveTarget, entry: Mappin
                 raise MoveStopped(path, f"別の作業場所（{moved_to}）へ移し終えている。{target.worktree} へは移していない")
             return item
         # 読む元と書く先は、記録のパスを新しい形へ対応付けたパス（記録のパスと SHA-256 は、完了の判定と事象の値としてそのまま残す）
-        with worker_paths.open_workdir(target.main_dir / PurePosixPath(issue_docs.current_path(path)).parent) as main:
+        where = PurePosixPath(issue_docs.current_path(path))
+        stash_name = f"{STASH_PREFIX}{run_mark(machine_id)}-{where.name}"
+        if where != PurePosixPath(path):
+            _adopt_legacy_stash(target.main_dir, path, sha256, _stash_name(machine_id, path), stash_name)
+        with worker_paths.open_workdir(target.main_dir / where.parent) as main:
             worker_paths.check_unshared(main)  # 記録のときと同じく、ほかの利用者が差し替えられる名前を退避しない
-            stash_name = f"{STASH_PREFIX}{run_mark(machine_id)}-{PurePosixPath(issue_docs.current_path(path)).name}"
             place_at = functools.partial(_Place, st, machine_id, path, sha256, target, main)
             _move_from(main, stash_name, place_at, last, moved_to)
     return {**item, "moved": True}

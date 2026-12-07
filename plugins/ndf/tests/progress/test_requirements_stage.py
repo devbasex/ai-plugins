@@ -998,3 +998,30 @@ def test_the_first_move_of_a_legacy_recorded_path_uses_the_migrated_path(repo, t
         item = requirements_stage.move_one(st, tid, requirements_stage.move_target(repo, wt, [legacy, MOVED]), entry)
     assert item == {**entry, "moved": True} and (wt / MOVED).read_bytes() == BODY
     assert not (repo / MOVED).exists() and not (wt / legacy).exists()
+
+
+def _move_legacy(repo: Path, tid: str, wt: Path, legacy: str) -> dict:
+    entry = {"path": legacy, "sha256": hashlib.sha256(BODY).hexdigest()}
+    root = command.store_root_of(Path.cwd())
+    with store.open_store(store.default_url(root), root) as st:
+        return requirements_stage.move_one(st, tid, requirements_stage.move_target(repo, wt, [legacy, MOVED]), entry)
+
+
+def test_a_move_stashed_by_the_old_version_continues_from_the_old_stash_after_checking_its_sha256(repo, tmp_path, capsys, last_result):
+    """旧版が `issues/` の直下の退避先へ退避を終えて止まった移送を、版を上げた後に続ける（PR 5371 の r1-3）。"""
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    legacy = issue_docs.legacy_doc_path([ISSUE], "requirements.md")
+    old = repo / Path(legacy).parent / f"{requirements_stage.STASH_PREFIX}{requirements_stage.run_mark(tid)}-{Path(legacy).name}"
+    old.mkdir(mode=0o700)
+    kept = old / Path(legacy).name
+    kept.write_bytes(BODY + "直した\n".encode())
+    (repo / MOVED).unlink()
+    # 記録した SHA-256 と違う退避ファイルは移さずに止まり、場所を知らせる
+    with pytest.raises(requirements_stage.MoveStopped) as stopped:
+        _move_legacy(repo, tid, wt, legacy)
+    assert stopped.value.kept == kept and kept.read_bytes() == BODY + "直した\n".encode() and not (wt / MOVED).exists()
+    # 記録した内容なら、新しい形の退避先へ移して移送を続ける
+    kept.write_bytes(BODY)
+    item = _move_legacy(repo, tid, wt, legacy)
+    assert item["moved"] is True and (wt / MOVED).read_bytes() == BODY
+    assert not old.exists() and not _stash(repo, tid).exists() and not (repo / MOVED).exists()
