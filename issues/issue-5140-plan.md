@@ -26,6 +26,7 @@
 | `plugins/ndf/src/ndf/progress/reopening.py` | 開き直しと有効に戻すときに番号を戻す。`keep` の比較と、要求の工程の完了に共通の確定（`complete_requirements`）。`revoker` を `gate/finishing.py` から移し、`run` への依存を外す |
 | `plugins/ndf/src/ndf/progress/run.py` | `_finish_stage`・`_resume`・`_drive`・`advance`・`work`・`wait` から、要求の工程の終わり・共通の確定・待ちの判定を呼ぶ |
 | `plugins/ndf/src/ndf/progress/gate/finishing.py` | `finish`・`check` の打ち直し・待ち・開き直しの扱い |
+| `plugins/ndf/src/ndf/core/merge_approval.py` | `write_revocations` が `hub.dequeue` の結果を捨てずに、PR ごとの結果を返す |
 | `plugins/ndf/src/ndf/progress/plan/touches.py` | 設計書を探す番号をスプリントの文脈から取る |
 | `plugins/ndf/contracts/workflow/context.schema.json` | `issues` の説明に書き込み元を足す |
 | `plugins/ndf/contracts/workflow/progress.json` | `manual_finished` の `from` に `running` を足す（待ちのある要求の工程への `finish`） |

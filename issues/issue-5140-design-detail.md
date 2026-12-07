@@ -61,6 +61,7 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/progress/command.py` | 変更 | `new`・`enable` と、DB を開く共通の入口 | `progress/repo_guard`、`progress/reopening`、`progress/requirements_stage` | モジュール | `with_store`（変更）、`_new_drafts`（変更）、`_prepare_new`（変更）、`_check_carry`（変更）、`_cmd_new`（変更）、`_cmd_toggle`（変更） |
 | `plugins/ndf/src/ndf/progress/run.py` | 変更 | 工程の終わりの書き込みと、`next`・`work`・`wait` の待ちの判定 | `progress/requirements_stage`、`progress/requirements_wait`、`progress/reopening` | モジュール | `_finish_stage`（変更）、`_resume`（変更）、`_drive`（変更）、`advance`（変更）、`work`（変更）、`wait`（変更） |
 | `plugins/ndf/src/ndf/progress/gate/finishing.py` | 変更 | `finish`・`check` | `progress/requirements_stage`、`progress/requirements_wait`、`progress/reopening` | モジュール | `_finish_refusal`（変更）、`_cmd_finish`（変更）、`_cmd_check`（変更）、`_append_reopen`（変更）、`revoker`（移設先を読む） |
+| `plugins/ndf/src/ndf/core/merge_approval.py` | 変更 | 承認の取り消しの PR ごとの結果を返す | `adapters/github`（`GitHub.dequeue`） | `RevokeOutcome`（NamedTuple）、モジュール | `write_revocations`（変更。`hub.dequeue` の結果を捨てずに返す） |
 | `plugins/ndf/src/ndf/progress/plan/touches.py` | 変更 | 設計書から行の触るファイルを決める | — | モジュール | `_design_from_merge`（変更） |
 | `plugins/ndf/contracts/workflow/context.schema.json` | 変更 | `issues` の説明に書き込み元を足す | — | — | — |
 | `plugins/ndf/contracts/workflow/progress.json` | 変更 | 事象の遷移 | — | — | `manual_finished` の `from` に `running` を足す（下の「入口の呼び出し」の `finish` の再提出） |
