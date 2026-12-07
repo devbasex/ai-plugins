@@ -109,7 +109,7 @@ GitHub の更新の時間差に依存するため、手順どおりに打って�
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests -q -n 4 -k "reviewed_pr or drive"`（GitHub の応答と待ちを差し替え、実際には待たない） |
+| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/crossreview/test_crossreview_pr_head_catch_up.py -q`（今回足す読み直しのテスト。GitHub の応答と待ちを差し替え、実際には待たない）。既存の振る舞いの退行は `uv run --frozen --project . --all-extras pytest plugins/ndf/tests -q -n 4 -k "reviewed_pr or drive"` で確かめる |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 
 ## 起票者の推定
