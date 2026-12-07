@@ -76,7 +76,7 @@ def replace_verified(root: Path, rel: str, expected_sha256: Optional[str], body:
 
     `expected_sha256` が None なら、ファイルが無いときだけ作る（上書きしない）。途中か末尾がリンク・通常のファイルでない・中身が違う
     ときは何も書かずに偽を返す。親は作業場所から 1 つずつリンクをたどらずに開き、同じ親の中の一時のファイルへ書いてから、元の
-    ファイルを退避して照らし直し、確かめたファイル（同じ i ノードと中身）のときだけ置き換える（`_swap_in`。照らしてから置き換える
+    ファイルを退避して照らし直し、確かめたファイル（同じ i ノードと中身）のときだけ置き換える（`_swap_if_unchanged`。照らしてから置き換える
     までに利用者が保存したファイルを上書きしない）。モードは元のファイルのままにする。"""
     parts = PurePosixPath(rel).parts
     try:
@@ -97,7 +97,7 @@ def replace_verified(root: Path, rel: str, expected_sha256: Optional[str], body:
 
 def _write_over(parent: int, name: str, seen: Optional[tuple[os.stat_result, bytes]], body: bytes) -> bool:
     """`body` をこの呼び出しだけが使う一時のファイルへ書き、`seen` が None なら `name` が無いときだけ作る。`seen` があれば
-    `_swap_in` で、確かめたファイル（同じ i ノードと中身）のままのときだけ置き換える。書けば真。"""
+    `_swap_if_unchanged` で、確かめたファイル（同じ i ノードと中身）のままのときだけ置き換える。書けば真。"""
     # 新しいファイルは umask に従うモード、置き換えるファイルは元のモード
     tmp, fd = _own_temp(parent, name, 0o600 if seen is not None else 0o666)
     try:
@@ -108,13 +108,13 @@ def _write_over(parent: int, name: str, seen: Optional[tuple[os.stat_result, byt
             if seen is not None:
                 os.fchmod(out.fileno(), stat.S_IMODE(seen[0].st_mode))
         if seen is None:
-            return _link_new(parent, tmp, name)
-        return _swap_in(parent, name, seen, tmp)
+            return _link_if_absent(parent, tmp, name)
+        return _swap_if_unchanged(parent, name, seen, tmp)
     finally:  # この呼び出しが作った一時のファイルだけを片付ける（作れなかった名前は、ほかのファイルなので消さない）
         _drop(parent, tmp)
 
 
-def _link_new(parent: int, tmp: str, name: str) -> bool:
+def _link_if_absent(parent: int, tmp: str, name: str) -> bool:
     """`tmp` を `name` として置く（上書きしない）。`name` が既にあれば偽。"""
     try:
         os.link(tmp, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
@@ -123,7 +123,7 @@ def _link_new(parent: int, tmp: str, name: str) -> bool:
     return True
 
 
-def _swap_in(parent: int, name: str, seen: tuple[os.stat_result, bytes], tmp: str) -> bool:
+def _swap_if_unchanged(parent: int, name: str, seen: tuple[os.stat_result, bytes], tmp: str) -> bool:
     """`name` を、確かめたファイル（`seen` と同じ i ノードと中身）のままのときだけ `tmp` の本文に置き換える。置き換えれば真。
 
     照らしてから名前で上書きすると、間に利用者が保存したファイルを消しうる。そこで、先に `name` をこの呼び出しだけが使う名前へ
@@ -140,8 +140,8 @@ def _swap_in(parent: int, name: str, seen: tuple[os.stat_result, bytes], tmp: st
         if not _same_file(parent, aside, seen):
             _restore(parent, aside, name)
             return False
-        if not _link_new(parent, tmp, name):
-            return False  # 退避の後に利用者が保存した。そのファイルを残し、退避した確かめた版は片付ける
+        if not _link_if_absent(parent, tmp, name):
+            return False  # 退避の後に利用者が保存した。そのファイルを残し、退避した確かめたバージョンは片付ける
         if not _same_file(parent, aside, seen):
             # 置いた後に、退避したファイルへ書き込まれた。置いた本文（この呼び出しのもの）を退避したファイルで置き換えて戻す
             os.rename(aside, name, src_dir_fd=parent, dst_dir_fd=parent)

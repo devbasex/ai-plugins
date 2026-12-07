@@ -235,7 +235,7 @@ def _recover_one(issues: worker_paths.WorkDir, park: worker_paths.WorkDir, row: 
     with contextlib.ExitStack() as stack:
         if swap_name and swap_id and not unplaced:
             there = issues if not swap_dir else open_issue_dir(issues, stack, swap_dir, create=False)
-            if there is not None and _file_id(approved_leaf(there, swap_name, swap_sha)) == swap_id:
+            if there is not None and _dev_ino_text(approved_leaf(there, swap_name, swap_sha)) == swap_id:
                 drop_file(temp, dir_fd=park.fd)
                 return
         back = issues if not origin_dir else open_issue_dir(issues, stack, origin_dir, create=False)
@@ -248,7 +248,7 @@ def _recover_one(issues: worker_paths.WorkDir, park: worker_paths.WorkDir, row: 
         _unpark(park, temp, back, name)
 
 
-def _file_id(key: Optional[tuple[int, int]]) -> Optional[str]:
+def _dev_ino_text(key: Optional[tuple[int, int]]) -> Optional[str]:
     """（デバイス, i ノード）を退避の記録に書く「デバイス:i ノード」の形にする。無ければ None。"""
     return f"{key[0]}:{key[1]}" if key is not None else None
 
