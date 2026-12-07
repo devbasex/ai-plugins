@@ -63,6 +63,8 @@ def repo(tmp_path: Path) -> Path:
     (where / "tests" / "test_document_rebuild_stage.py").write_text("def test_stage():\n    pass\n", encoding="utf-8")
     (where / "issues" / "2086").mkdir(parents=True)
     (where / "issues" / "2086" / "design.md").write_text(DESIGN, encoding="utf-8")
+    # 移行の前の旧い形の設計書（`--issue 6` だけが読む）。ケースごとにコミットを足さないよう、最初のコミットに含める
+    (where / "issues" / "issue-6-design.md").write_text("## テスト設計\n\n`tests/test_kept.py::test_gone`\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(where), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "c"], check=True)
     return where
@@ -114,11 +116,8 @@ def test_a_design_over_several_issues_is_read_for_each_issue(design_tests, repo:
     assert design_tests("--issue", "78")["cause"]["kind"] == "not_applicable"
 
 
-def test_a_design_still_in_the_legacy_form_at_head_is_read_too(design_tests, repo: Path):
-    # 移行の前の作業場所でも、HEAD の旧い形の設計書を読む（`--issue` は HEAD を読む）
-    (repo / "issues" / "issue-6-design.md").write_text("## テスト設計\n\n`tests/test_kept.py::test_gone`\n", encoding="utf-8")
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "c4"], check=True)
+def test_a_design_still_in_the_legacy_form_at_head_is_read_too(design_tests):
+    # 移行の前の作業場所でも、HEAD の旧い形の設計書（fixture の `issues/issue-6-design.md`）を読む（`--issue` は HEAD を読む）
     got = design_tests("--issue", "6")
     assert got["status"] == "stopped" and got["cause"]["kind"] == "check_failed"
 
