@@ -251,3 +251,22 @@ def test_5298_a_notice_closed_as_listed_opens_again_when_the_file_leaves_the_lis
         lines=("docs/glossary/*",), requests=_held(body, closed="同期", rule="base_sync"), design_overlaps=first.design_overlaps
     )
     assert touches_decide.overlap_notices(synced, [_ov(_pair(md, md))], own).open == ()
+
+
+def test_5298_a_diff_only_notice_closed_after_listed_does_not_hide_the_listed_close():
+    md, py = "docs/a/x.md", "src/new.py"
+    own = {lane.RowRef("p", "a", "r1")}
+    first = touches_decide.overlap_notices(_notice_view(), [_ov(_pair(md, md))], own)
+    [body] = first.open
+    closed = _held(body, closed="一覧", rule="listed")
+    # 一覧にあるまま差分だけの新しい重なりが見つかると、設計の重なりを持たない知らせが開き、base_sync で閉じる
+    view = _notice_view(requests=closed, design_overlaps=first.design_overlaps)
+    [diff] = touches_decide.overlap_notices(view, [_ov(_pair(md, md), files=(md, py))], own).open
+    assert (diff["source"], diff["design_files"]) == ("diff", [])
+    both = {**closed, **_held(diff, closed="同期", rule="base_sync", key="q2")}
+    # 一覧から外すと、設計の重なりを最後に扱った知らせが listed で閉じているので開き直し、既定の順序が after を足す
+    out = _notice_view(lines=("docs/glossary/*",), requests=both, design_overlaps=first.design_overlaps)
+    every = touches_decide.Context(reorderable={lane.RowRef("p", n, "r1"): True for n in ("a", "b")})
+    [opened] = touches_decide.overlap_notices(out, [_ov(_pair(md, md), files=(md, py))], own, every).open
+    assert (opened["source"], opened["design_files"]) == ("design", [md])
+    assert rules.default_order(out, PENDING_TWO, opened) == ("ordered", "b", "a/r1")

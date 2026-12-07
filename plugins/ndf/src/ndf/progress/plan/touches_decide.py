@@ -199,10 +199,22 @@ def _kept_pairs(current: Optional[lane.Request], overlap: Overlap, design: set[s
     return sorted(kept, key=_pair_key)
 
 
+def _design_rule(held: Sequence[lane.Request]) -> Optional[str]:
+    """設計の重なりを最後に扱った知らせ（`design_files` が空でない知らせ）の閉じた結果の語。無ければ None。
+
+    差分だけの知らせ（`design_files` が空。`source: diff`）は設計の重なりを扱わないので飛ばす。飛ばさないと、`listed` で
+    閉じた後に差分だけの知らせが `base_sync` で閉じたとき、設計の重なりを `listed` で閉じた事実が見えなくなる。"""
+    for request in reversed(held):
+        if _listed(request.body, "design_files"):
+            return request.closed_rule
+    return None
+
+
 def _reopens(view: PlanView, overlap: Overlap, held: Sequence[lane.Request], current: Optional[lane.Request]) -> bool:
-    """`listed` で閉じた組を開き直すか（#5298 の「一覧が変わったときの見直し」）。開いている知らせが無く、最後の知らせが
-    `listed` で閉じ、今回の設計の重なりの材料に今の一覧で解けない組があれば真。新しいファイルや新しい待ちの有無は見ない。"""
-    if current is not None or not held or held[-1].closed_rule != rules.LISTED:
+    """`listed` で閉じた組を開き直すか（#5298 の「一覧が変わったときの見直し」）。開いている知らせが無く、設計の重なりを最後に
+    扱った知らせ（`_design_rule`）が `listed` で閉じ、今回の設計の重なりの材料に今の一覧で解けない組があれば真。
+    新しいファイルや新しい待ちの有無は見ない。"""
+    if current is not None or _design_rule(held) != rules.LISTED:
         return False
     return any(not rules.pair_solvable(view, p) for p in overlap.design_pairs)
 
