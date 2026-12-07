@@ -326,17 +326,21 @@ def check_created(conn: sa.Connection, pid: str, merge: Optional[MergeSource] = 
 
     `merge` があれば、検査の前に重なってもマージで解くファイルの一覧を同期する（#5298。検査が同期した後の一覧を読むため）。
     """
-    if merge is not None:
-        sync_merge_files(conn, pid, merge, "organizer")
+    _sync_if_given(conn, pid, merge)
     _refuse_if(_new_errors(conn, pid, set()))
     return pid
+
+
+def _sync_if_given(conn: sa.Connection, pid: str, merge: Optional[MergeSource]) -> None:
+    """`merge` があれば、重なってもマージで解くファイルの一覧を同期する（#5298）。"""
+    if merge is not None:
+        sync_merge_files(conn, pid, merge, "organizer")
 
 
 def _lock_and_sync(conn: sa.Connection, pid: str, merge: Optional[MergeSource]) -> None:
     """計画の排他（`lock_plan`）を取り、`merge` があれば直後に重なってもマージで解くファイルの一覧を同期する（#5298）。"""
     lane.lock_plan(conn, pid)
-    if merge is not None:
-        sync_merge_files(conn, pid, merge, "organizer")
+    _sync_if_given(conn, pid, merge)
 
 
 def _locked_view(conn: sa.Connection, pid: str, merge: Optional[MergeSource]) -> tuple[lane.PlanView, lane.Lanes]:
