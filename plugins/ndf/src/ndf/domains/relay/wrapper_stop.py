@@ -13,12 +13,11 @@
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
 from ndf.contracts import limits
-from ndf.domains.relay import account_choice, account_decide, accounts, key_helper, launch_inputs, observe, signals, switch_decide
+from ndf.domains.relay import account_choice, account_decide, accounts, child_reap, key_helper, launch_inputs, observe, signals, switch_decide
 from ndf.domains.relay.account_decide import Pick
 from ndf.domains.relay.account_registry import METERED
 from ndf.domains.relay.wrapper_auth import AUTH_FIX_METERED
@@ -121,34 +120,10 @@ class StopSteps:
     def _stop_child(self, sec: Section, deadline: Optional[float] = None) -> bool:
         """子を強制終了し、`deadline`（`clock`。既定は今から `relay.child-exit` の秒）までに子の終わりを確かめたら真。
 
-        シグナルの間の待ちも終わりの確かめの待ちも、残り時間の中に収める（`_terminate_by`）。
+        待つ間はマスター側を読み捨てる（`child_reap.reap`。macOS で出力の排出を待って残る子を終わらせる。#5329）。
         """
-        child = sec.child
-        if not child.isalive():
-            return True
         deadline = self.clock() + limits.seconds("relay.child-exit") if deadline is None else deadline
-        if self._terminate_by(child, deadline):
-            return True
-        while child.isalive():
-            left = deadline - self.clock()
-            if left <= 0:
-                return False
-            time.sleep(min(self.s.tick, left))
-        return True
-
-    def _terminate_by(self, child: Any, deadline: float) -> bool:
-        """`PtyProcess.terminate(force=True)` を打つ。シグナル 4 つの後の待ち（`delayafterterminate`）を残り時間の 4 等分までに縮める。
-
-        期限を過ぎていれば待たずに 4 つを送る（最後は SIGKILL）。待ちの属性の無い子（テストの子）はそのまま打つ。
-        """
-        delay = getattr(child, "delayafterterminate", None)
-        if delay is None:
-            return bool(child.terminate(force=True))
-        child.delayafterterminate = min(delay, max(0.0, deadline - self.clock()) / 4)
-        try:
-            return bool(child.terminate(force=True))
-        finally:
-            child.delayafterterminate = delay
+        return child_reap.reap(sec.child, deadline, self.clock, self.s.tick)
 
     # ---------------------------------------------------------------- キーの子の停止（決定 12）
 

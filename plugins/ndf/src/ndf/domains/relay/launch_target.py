@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional
 
 from ndf import process_group
 from ndf.contracts import limits
-from ndf.domains.relay import account_choice, account_decide, account_dir, account_effective, key_helper, made_files
+from ndf.domains.relay import account_choice, account_decide, account_dir, account_effective, child_reap, key_helper, made_files
 from ndf.domains.relay import account_registry as reg
 
 # 起動先を試す起動（#3604 #3864 の決定 3・7）。理由の文に値・メールアドレス・パスを入れない
@@ -137,15 +137,8 @@ class ChildLeft(OSError):
 
 
 def _reaped(child: Any) -> bool:
-    """子を強制終了し、`relay.child-exit` の秒のうちに終わりを確かめたら真。"""
-    if not child.isalive() or child.terminate(force=True):
-        return True
-    deadline = time.monotonic() + limits.seconds("relay.child-exit")
-    while child.isalive():
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.05)
-    return True
+    """子を強制終了し、`relay.child-exit` の秒のうちに終わりを確かめたら真（待つ間はマスター側を読み捨てる。`child_reap.reap`）。"""
+    return child_reap.reap(child, time.monotonic() + limits.seconds("relay.child-exit"), time.monotonic, 0.05)
 
 
 def spawn(spawn_fn: Callable[..., Any], target: Target, cwd: Path, store: Path) -> Any:
