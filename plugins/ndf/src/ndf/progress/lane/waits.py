@@ -22,6 +22,7 @@ from ndf.progress.lane.rules import (
     after_met,
     design_record_pending,
     final_seq,
+    row_of,
     seq_of,
     touch_hit,
 )
@@ -209,7 +210,7 @@ def touches_wait(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]
     `touches_design`（設計の記録が無い・開き直しで設計 PR が作り直された）、`touches_compare`（自分の比較が記録に届いて
     いない）、`touches_overlap:<リクエストのキー>`（設計で確定した値どうしの重なりの知らせが開いている）。
     """
-    row = next((r for r in _rows_of(lanes, lane) if r.key == key), None)
+    row = row_of(lanes, lane, key)
     if row is None:
         return []
     waits: list[str] = []

@@ -51,7 +51,7 @@ KEPT_REASON = "既定の順序で足した after {ref} は、外すと計画の�
 
 
 def _row(lanes: Lanes, name: str, key: str) -> Optional[LaneRow]:
-    return next((r for r in rules._rows_of(lanes, name) if r.key == key), None)
+    return rules.row_of(lanes, name, key)
 
 
 def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optional[str]:

@@ -40,6 +40,11 @@ def _rows_of(lanes: Lanes, name: str) -> list[LaneRow]:
     return list(lanes[name]) if name in lanes else []
 
 
+def row_of(lanes: Lanes, name: str, key: str) -> Optional[LaneRow]:
+    """レーン `name` の行のうちキーが `key` のもの（無ければ None）。"""
+    return next((r for r in _rows_of(lanes, name) if r.key == key), None)
+
+
 def _next_of(edges: Mapping[tuple[str, str], set[tuple[str, str]]], node: tuple[str, str]) -> set[tuple[str, str]]:
     return edges[node] if node in edges else set()
 
@@ -424,7 +429,7 @@ def _lift_ends(view: PlanView, lanes: Lanes, name: str, row_key: str, ref: str) 
     ends = [(name, row_key), (other, key)]
     if any(end in view.released for end in ends):
         return []
-    rows = {end: next((r for r in _rows_of(lanes, end[0]) if r.key == end[1]), None) for end in ends}
+    rows = {end: row_of(lanes, *end) for end in ends}
     return [end for end, row in rows.items() if row is not None and _recorded(view, end[0], row) is not None]
 
 
