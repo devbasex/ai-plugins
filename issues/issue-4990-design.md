@@ -492,11 +492,13 @@ sequenceDiagram
 | 9 | `merge-queue`・規則の無い `strict`・承認の値を付けない呼び出しの既存のテスト（`test_ci_cli_target.py`・`test_ci_cli_queue_merged.py` ほか）が通る。加えて、送信の記録が無い次の PR へ打ち直すと、突き合わせの `outputs` を載せず、今までと同じ `ok`（`metrics.merge: already`）を返す: 規則の無い `strict` の早送りで `merge`・`squash`・`rebase` のそれぞれで入れた PR、実行と同じアカウントが GitHub の画面でマージした PR、別のアカウントがマージした PR | 規則の無い `strict` や承認の値の無い呼び出しの分岐を変える / 打ち直しの対象を承認した設定の `merge.method`・マージした主体・マージのコミットの形で決める |
 | 10 | 手順書と確定仕様の該当する記述を、レビューする人が読んで確かめる（文言を固定するテストは書かない） | — |
 
+詳細設計: [issue-4990-design-detail.md](./issue-4990-design-detail.md)（新設する関数が 2 つ以上で、既存の関数のシグネチャも変えるため、別ファイルにした）
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4990 | 実装する | — | `plugins/ndf/src/ndf/ci_plan.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/ci_queue_merged.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_merge.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_merged.py`、`plugins/ndf/skills/release/references/release-workflow.md`、`docs/specifications/ndf-release-approval-from-settings.md`、`docs/specifications/ndf-ci-merge-queue-self-check.md` |
+| #4990 | 実装する | — | `plugins/ndf/src/ndf/ci_plan.py`、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/ci_queue_merged.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_merge.py`、`plugins/ndf/src/ndf/adapters/github_queue.py`、`plugins/ndf/tests/adapters/test_ci_cli_target.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_merged.py`、`plugins/ndf/tests/adapters/test_github_merge.py`、`plugins/ndf/skills/release/references/release-workflow.md`、`docs/specifications/ndf-release-approval-from-settings.md`、`docs/specifications/ndf-ci-merge-queue-self-check.md` |
 
 ## 人へ残す判断
 
