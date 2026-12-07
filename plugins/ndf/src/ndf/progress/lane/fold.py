@@ -212,7 +212,7 @@ def apply_merge_files(view: PlanView, body: Mapping[str, Any], seq: int, build: 
     return replace(view, merge_files=files, merge_files_invalid=body.get("invalid"), merge_files_seq=seq)
 
 
-def _fold_order_record(view: PlanView, d: model.EventDraft, seq: int) -> PlanView:
+def _fold_order_record(view: PlanView, d: model.EventDraft) -> PlanView:
     """足した `after` を外さなかった記録（#5298）。`default_order_kept` は組の最後の理由を、`default_order_checked` は
     計画の最後の判定を置き換える。
     """
@@ -246,7 +246,7 @@ def _fold_progress_event(view: PlanView, ev: model.Event) -> PlanView:
         # 行だけを拾う。パターンは畳み込みの終わりに最後の一覧から 1 回だけ作る（`fold_plan`）
         return apply_merge_files(view, body, ev.seq)
     if d.kind in (ORDER_KEPT, ORDER_CHECKED):
-        return _fold_order_record(view, d, ev.seq)
+        return _fold_order_record(view, d)
     if d.kind == "touches_released":
         return replace(view, released=view.released | {(key, body["row"])})
     if d.kind == "touches_restored":

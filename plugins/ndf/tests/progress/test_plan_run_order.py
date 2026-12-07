@@ -604,11 +604,11 @@ def test_5298_the_fold_records_the_last_reason_and_the_last_check():
     spec = lane.LaneSpec("b", "p-b", "sprint", ("src/b",), after=("a/r1",), default_after=(DefaultAfter("r1", "a/r1"),))
     view = lane.PlanView("p", "p", "running", (), {}, None, {"b": spec})
     kept = model.EventDraft("default_order_kept", "workflow", "b", reason="理由", payload={"ref": "a/r1"})
-    view = fold._fold_order_record(view, kept, 5)
+    view = fold._fold_order_record(view, kept)
     assert view.lanes["b"].default_after == (DefaultAfter("r1", "a/r1", "理由"),)
     for seq in (6, 7):
         body = {"basis": {"p": seq}, "refused": [["b", "r1", "a/r1"]]}
-        view = fold._fold_order_record(view, model.EventDraft("default_order_checked", "workflow", payload=body), seq)
+        view = fold._fold_order_record(view, model.EventDraft("default_order_checked", "workflow", payload=body))
     assert view.checked == Checked({"p": 7}, (("b", "r1", "a/r1"),))
 
 
