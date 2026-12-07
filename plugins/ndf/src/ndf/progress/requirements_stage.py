@@ -489,7 +489,8 @@ def _replace_checked(place: _Place, wd: worker_paths.WorkDir, current: bytes, da
     置き換える直前に、`current` が移送先の HEAD をチェックアウトしたバイト列と同じことを確かめる（`MoveTarget.checked_out`）。
     次に、既存のファイルを同じディレクトリの退避用の名前へ上書きしない名前の変更で退け、退けたファイルが確かめた `current` と
     同じことを確かめてから、空いた名前へ新しい本文を排他的に作る。確かめた後に利用者が保存していれば、退けたファイルを元の名前へ
-    戻して止まり、元の名前も埋まっていれば退けた場所を知らせる。置く前に名前が埋まったときは、退けたファイルを消す。
+    戻して止まり、元の名前も埋まっていれば退けた場所を知らせる。置く前に名前が埋まったときは、退けたファイルを残して
+    その場所を知らせて止まる（PR 5371 の r14-2）。
     新しい本文を置いた後は `_drop_set_aside` で片付け、残したときはその場所を返す（PR 5371 の r13-1）。"""
     worktree = place.target.worktree
     if place.target.checked_out(place.where) != current:
@@ -522,17 +523,22 @@ def _replace_checked(place: _Place, wd: worker_paths.WorkDir, current: bytes, da
             stashing.rename_without_overwrite(wd, aside, wd, place.name)
         raise
     if not created:
-        worker_paths.remove_file(wd, aside)
-        _return_stash(place, f"作業場所 {worktree} の同じパスに、書く間に別のファイルができた")
-    return _drop_set_aside(wd, aside)
+        # 退けたファイルには、開いていたエディタが保存した編集が入っているかもしれないので消さずに残す（PR 5371 の r14-2）
+        _return_stash(
+            place, f"作業場所 {worktree} の同じパスに、書く間に別のファイルができた。置き換える前のファイルを {wd.path / aside} に残した"
+        )
+    return _drop_set_aside(wd, aside, current)
 
 
-def _drop_set_aside(wd: worker_paths.WorkDir, aside: str) -> Optional[Path]:
-    """新しい本文を置いた後に、退けたファイル `aside` を消す。消すのは、ほかに開いている記述子が無いと確かめられたときだけである。
+def _drop_set_aside(wd: worker_paths.WorkDir, aside: str, current: bytes) -> Optional[Path]:
+    """新しい本文を置いた後に、退けたファイル `aside` を消す。消すのは、ほかに開いている記述子が無く、本文が置き換える前に
+    確かめた `current` のままだと確かめられたときだけである。
 
     利用者のエディタが置き換える前から開いていた記述子で保存すると、その内容は退けたファイルへ書かれる。そこで Linux の書き込み
-    リース（`F_SETLEASE`）を取り、取れたとき（ほかのプロセスもこのプロセスも、ほかに開いていない）だけ消す。リースを使えない OS・
-    ファイルシステムと、開いている記述子があるときは消さずに残し、その場所を返す（呼び手が利用者へ知らせる。PR 5371 の r13-1）。"""
+    リース（`F_SETLEASE`）を取り、取れたとき（ほかのプロセスもこのプロセスも、ほかに開いていない）にリースを持ったまま本文を
+    読み直し、`current` と同じときだけ消す（保存して閉じた後でもリースは取れるので、本文も照らす。PR 5371 の r14-1）。
+    リースを使えない OS・ファイルシステム、開いている記述子があるとき、本文が変わっていたときは消さずに残し、その場所を返す
+    （呼び手が利用者へ知らせる。PR 5371 の r13-1）。"""
     kept = wd.path / aside
     setlease = getattr(fcntl, "F_SETLEASE", None)
     if setlease is None:
@@ -543,7 +549,7 @@ def _drop_set_aside(wd: worker_paths.WorkDir, aside: str) -> Optional[Path]:
         return kept
     try:
         fcntl.fcntl(fd, setlease, fcntl.F_WRLCK)
-        if not stashing.same_inode(os.fstat(fd), stashing.inode_of(wd, aside)):
+        if not stashing.same_inode(os.fstat(fd), stashing.inode_of(wd, aside)) or _read_fd(fd) != current:
             return kept
         os.unlink(aside, dir_fd=wd.fd)
     except OSError:  # リースを取れない（開いている記述子がある・未対応）か消せなければ残す
@@ -551,6 +557,16 @@ def _drop_set_aside(wd: worker_paths.WorkDir, aside: str) -> Optional[Path]:
     finally:
         os.close(fd)  # 閉じるとリースも外れる
     return None
+
+
+def _read_fd(fd: int) -> bytes:
+    """開いた記述子 `fd` の本文を先頭から終わりまで読む。"""
+    chunks = []
+    offset = 0
+    while chunk := os.pread(fd, 1 << 16, offset):
+        chunks.append(chunk)
+        offset += len(chunk)
+    return b"".join(chunks)
 
 
 def _drop_stash(place: _Place) -> None:

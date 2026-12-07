@@ -181,6 +181,55 @@ def test_a_set_aside_file_still_open_elsewhere_is_kept_and_reported(tmp_path, mo
     assert kept.read_bytes().startswith("開いたまま保存した編集\n".encode())
 
 
+def _after_create(monkeypatch, before=None, after=None):
+    """`worker_paths.create_file` の前後に処理を挟む。"""
+    create = requirements_stage.worker_paths.create_file
+
+    def wrapped(wd, name, *args, **kwargs):
+        if before:
+            before(wd.path / name)
+        created = create(wd, name, *args, **kwargs)
+        if after:
+            after(wd.path / name)
+        return created
+
+    monkeypatch.setattr(requirements_stage.worker_paths, "create_file", wrapped)
+
+
+@pytest.mark.skipif(not hasattr(fcntl, "F_SETLEASE"), reason="書き込みリースが無い OS では、退けたファイルを常に残す")
+def test_a_set_aside_file_saved_and_closed_before_the_lease_is_kept(tmp_path, monkeypatch):
+    """開いていたエディタが退けたファイルへ保存して閉じた後でも、本文が置き換える前と違えば消さずに残す（PR 5371 の r14-1）。"""
+    target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
+    edited = target.worktree / MOVED
+    edited.parent.mkdir(parents=True)
+    edited.write_bytes(OLD)
+
+    def saved_and_closed(path):
+        if path != edited:
+            return
+        (aside,) = path.parent.glob(requirements_stage.REPLACED_PREFIX + "*")
+        aside.write_bytes("閉じる前に保存した編集\n".encode())
+
+    _after_create(monkeypatch, after=saved_and_closed)
+    kept = _move_directly(target)
+    assert steps == [MoveStep.STASHED, MoveStep.WRITTEN, MoveStep.DONE] and edited.read_bytes() == BODY
+    assert kept is not None and kept.read_bytes() == "閉じる前に保存した編集\n".encode()
+
+
+def test_a_set_aside_file_is_kept_when_the_name_is_taken_before_writing(tmp_path, monkeypatch):
+    """退けた後に移送先の名前が別の保存で埋まれば、退けたファイルを消さずに残し、その場所を知らせて止まる（PR 5371 の r14-2）。"""
+    target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
+    edited = target.worktree / MOVED
+    edited.parent.mkdir(parents=True)
+    edited.write_bytes(OLD)
+    _after_create(monkeypatch, before=lambda path: path.write_bytes("別の保存\n".encode()) if path == edited else None)
+    with pytest.raises(requirements_stash.MoveStopped, match=requirements_stage.REPLACED_PREFIX):
+        _move_directly(target)
+    assert steps == [MoveStep.STASHED] and edited.read_bytes() == "別の保存\n".encode()
+    (aside,) = edited.parent.glob(requirements_stage.REPLACED_PREFIX + "*")
+    assert aside.read_bytes() == OLD and (target.main_dir / MOVED).read_bytes() == BODY
+
+
 def test_a_file_that_differs_from_the_committed_checkout_is_not_replaced(tmp_path, monkeypatch):
     """移送先の既存のファイルがコミットをチェックアウトしたバイト列と違えば、Git の表示（`assume-unchanged` など）によらず
     置き換えずに止まる（PR 5371 の r13-2）。"""
