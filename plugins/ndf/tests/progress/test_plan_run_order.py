@@ -528,7 +528,7 @@ def test_5298_only_rows_whose_design_record_lift_compares_read_the_current_desig
 
 
 def _three():
-    """c が b と a を、b が a を待つ 3 本。どの行も別の場所を触る設計の記録を持つ（宣言の順は c・a・b）。"""
+    """c が b と a を、b が a を待つ 3 本。どの行も別の場所を触る設計の記録を持つ（設定の順は c・a・b）。"""
     recorded = {(n, "r1"): lane.RowTouches(design_seq=3, design=(f"src/{n}/only.py",)) for n in "abc"}
     lanes = {"c": (["src/c"], ("b/r1", "a/r1"), ()), "a": (["src/a"], (), ()), "b": (["src/b"], ("a/r1",), ())}
     return _view(lanes, touches=recorded)
@@ -537,7 +537,7 @@ def _three():
 def test_i002_lift_and_lift_rows_walk_every_recorded_pair_in_the_same_way():
     view = _three()
     rows = _rows(view, a="running", b="running", c="running")
-    # 候補は宣言の順でなく（レーン・行のキー・ref）の辞書順
+    # 候補は設定の順でなく（レーン・行のキー・ref）の辞書順
     assert lift.lift_candidates(view, rows) == [
         lift.LiftCandidate("b", "r1", "a/r1"),
         lift.LiftCandidate("c", "r1", "a/r1"),

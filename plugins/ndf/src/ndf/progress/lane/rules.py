@@ -40,7 +40,7 @@ def _rows_of(lanes: Lanes, name: str) -> list[LaneRow]:
     return list(lanes[name]) if name in lanes else []
 
 
-def row_of(lanes: Lanes, name: str, key: str) -> Optional[LaneRow]:
+def find_row(lanes: Lanes, name: str, key: str) -> Optional[LaneRow]:
     """レーン `name` の行のうちキーが `key` のもの（無ければ None）。"""
     return next((r for r in _rows_of(lanes, name) if r.key == key), None)
 
@@ -436,7 +436,7 @@ def _lift_ends(view: PlanView, lanes: Lanes, name: str, row_key: str, ref: str) 
     ends = [(name, row_key), (other, key)]
     if any(end in view.released for end in ends):
         return []
-    rows = {end: row_of(lanes, *end) for end in ends}
+    rows = {end: find_row(lanes, *end) for end in ends}
     return [end for end, row in rows.items() if row is not None and _recorded(view, end[0], row) is not None]
 
 
@@ -848,7 +848,7 @@ def ordered_since(view: PlanView, lanes: Lanes, a: RowRef, b: RowRef, seq: int) 
         edges = _order_graph(dataclasses.replace(view, lanes=specs), lanes)
         return not _concurrent(edges, (a.lane, a.row), (b.lane, b.row))
 
-    # 一括の単位: 同じ `batch` の連続した変更は 1 単位、`batch` の無い変更は 1 件ずつ（object() は互いに等しくない）
+    # 一括のまとまり: 同じ `batch` の連続した変更は 1 まとまり、`batch` の無い変更は 1 件ずつ（object() は互いに等しくない）
     units = itertools.groupby((c for c in changes if c.seq > seq), key=lambda c: object() if c.batch is None else c.batch)
     for _, unit in units:
         after.update((c.lane, c.after) for c in unit)

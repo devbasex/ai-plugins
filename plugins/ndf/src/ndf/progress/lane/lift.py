@@ -57,7 +57,7 @@ def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optio
     実装に入った後で設計を開き直した行を含む）とき。
     """
     other, key = rules.target(candidate.ref)
-    mine, theirs = rules.row_of(lanes, candidate.lane, candidate.row), None if key is None else rules.row_of(lanes, other, key)
+    mine, theirs = rules.find_row(lanes, candidate.lane, candidate.row), None if key is None else rules.find_row(lanes, other, key)
     if mine is None or theirs is None:
         return None
     sides = ((candidate.lane, mine), (other, theirs))

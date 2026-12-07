@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Mapping
+from enum import StrEnum
 from typing import Any, NamedTuple
 
 from ndf.core import merge_approval
@@ -102,6 +103,19 @@ def arg_outcome(p: argparse.ArgumentParser) -> Any:
     return p.add_argument("--outcome", choices=lane.DONE_STATES, required=True)
 
 
+class RowAction(StrEnum):
+    """row のサブコマンドの名前（`ndf lanes row <名前>`）。`cli.ROW_COMMANDS` のキー。"""
+
+    ADD = "add"
+    MOVE = "move"
+    CANCEL = "cancel"
+    CARRY = "carry"
+    START = "start"
+    END = "end"
+    # 回答の後の next を打ったマーカー（事象 `row_resumed`）。リリースの再開の項目（`lane.types.RESUMED`）とは別の語
+    RESUMED = "resumed"
+
+
 class RowCommand(NamedTuple):
     """row のサブコマンド 1 つの定義。パーサーの登録と実行時の振り分けが同じ定義を読む。"""
 
@@ -112,7 +126,7 @@ class RowCommand(NamedTuple):
     makers: tuple[ArgMaker, ...]
 
 
-def _row_parser(sub: Any, commands: Mapping[str, RowCommand]) -> None:
+def _row_parser(sub: Any, commands: Mapping[RowAction, RowCommand]) -> None:
     """row の引数。サブコマンドの名前・引数・ハンドラは `commands`（`cli.ROW_COMMANDS`）の 1 つの表から作る。"""
     row = sub.add_parser("row", help="レーンのステートマシンを書く（レーンの conductor）").add_subparsers(dest="row_action", required=True)
     for name, cmd in commands.items():
@@ -245,7 +259,7 @@ def _lanes_run_args(rn: argparse.ArgumentParser) -> None:
     rn.add_argument(INSTRUCTED, action="store_true", help="再開の指示を書かない（start が書いてから切り離して打つ）")
 
 
-def parser(row_commands: Mapping[str, RowCommand]) -> argparse.ArgumentParser:
+def parser(row_commands: Mapping[RowAction, RowCommand]) -> argparse.ArgumentParser:
     """`ndf lanes` の解析器。row のサブコマンドの表は、ハンドラを持つ `cli` が渡す。"""
     ap = argparse.ArgumentParser(prog=f"ndf {TOOL}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="action", required=True)

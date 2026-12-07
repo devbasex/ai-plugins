@@ -72,7 +72,7 @@ from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch, machine
 from ndf.progress.plan import external, idle, keep, report, run, run_decide, wait
 from ndf.progress.plan import cli_parser
-from ndf.progress.plan.cli_parser import RowCommand
+from ndf.progress.plan.cli_parser import RowAction, RowCommand
 from ndf.progress.plan.merge_sync import MergeSource, read_merge_files
 
 log = logging.getLogger(__name__)
@@ -518,20 +518,20 @@ def _row_resumed(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
 
 
 # row のサブコマンドごとの、ハンドラ・計画の解決の要否・plan と lane の後に足す引数（足す順）。パーサーの登録と振り分けが共有する
-ROW_COMMANDS: dict[str, RowCommand] = {
-    "add": RowCommand(
+ROW_COMMANDS: dict[RowAction, RowCommand] = {
+    RowAction.ADD: RowCommand(
         _row_add,
         True,
         (cli_parser.arg_issues, functools.partial(cli_parser.arg_index, required=False), cli_parser.arg_args, cli_parser.arg_reason),
     ),
-    "move": RowCommand(
+    RowAction.MOVE: RowCommand(
         _row_move, True, (cli_parser.arg_row, functools.partial(cli_parser.arg_index, required=True), cli_parser.arg_reason)
     ),
-    "cancel": RowCommand(_row_cancel, True, (cli_parser.arg_row, cli_parser.arg_reason)),
-    "carry": RowCommand(_row_carry, True, (cli_parser.arg_row, cli_parser.arg_issues, cli_parser.arg_reason)),
-    "start": RowCommand(_row_start, True, (cli_parser.arg_row, cli_parser.arg_sprint)),
-    "end": RowCommand(_row_end, False, (cli_parser.arg_sprint_id, cli_parser.arg_outcome)),
-    "resumed": RowCommand(_row_resumed, False, (cli_parser.arg_sprint_id,)),
+    RowAction.CANCEL: RowCommand(_row_cancel, True, (cli_parser.arg_row, cli_parser.arg_reason)),
+    RowAction.CARRY: RowCommand(_row_carry, True, (cli_parser.arg_row, cli_parser.arg_issues, cli_parser.arg_reason)),
+    RowAction.START: RowCommand(_row_start, True, (cli_parser.arg_row, cli_parser.arg_sprint)),
+    RowAction.END: RowCommand(_row_end, False, (cli_parser.arg_sprint_id, cli_parser.arg_outcome)),
+    RowAction.RESUMED: RowCommand(_row_resumed, False, (cli_parser.arg_sprint_id,)),
 }
 
 
