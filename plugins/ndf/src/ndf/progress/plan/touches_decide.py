@@ -258,9 +258,10 @@ def _overlap_notice(
         design, reason = {p["label"] for p in overlap.design_pairs} | newly, CLOSE_RELISTED
     elif fresh or newly - (waiting if held else set()):
         design = waiting | newly
-    elif current is not None and _kept_pairs(current, overlap, waiting) != _saved_pairs(current):
-        design, reason = waiting, CLOSE_REPAIRED
     else:
+        design, reason = waiting, CLOSE_REPAIRED
+    pairs = _kept_pairs(current, overlap, design)
+    if reason == CLOSE_REPAIRED and (current is None or pairs == _saved_pairs(current)):
         return None, None
     before = _listed(current.body, "files") if current is not None else {f for r in held for f in _listed(r.body, "files")}
     refs = (overlap.own, overlap.other) if overlap.own.plan == overlap.other.plan else ()
@@ -275,7 +276,7 @@ def _overlap_notice(
         "files": sorted(before | set(overlap.files)),
         "added": sorted(fresh | newly),
         "design_files": sorted(design),
-        "design_pairs": _kept_pairs(current, overlap, design),
+        "design_pairs": pairs,
         "with": _with_of(key),
         "reorderable": sorted({r.lane for r in refs if r in context.reorderable and context.reorderable[r]}),
     }
