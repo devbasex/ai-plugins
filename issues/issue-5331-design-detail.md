@@ -163,10 +163,10 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `cwd_label` | `plugins/ndf/bin/start.py` | 新設 | `cwd_label(environ: Mapping[str, str]) -> str` | `PWD` が `/` で始まればその値、そうでなければ（無い・相対）「（不明）」 |
-| `emit_cwd_missing` | `plugins/ndf/bin/start.py` | 新設 | `emit_cwd_missing(environ: Mapping[str, str]) -> int` | `cwd_label(environ)` を表示にして、結果 JSON（`tool: cli`・`status: stopped`・`cause.kind: precondition`・`summary`: 「作業ディレクトリ <表示> が無い。在るディレクトリへ移ってから打ち直す」）を標準出力へ 1 行で出し、同じ `summary` の文を標準エラーへも書き、終了コードの表（`plugins/ndf/contracts/facts/exit-codes.json`）の `precondition` の値（3）を返す。今の `emit_deps_missing` と同じ出し方である |
+| `emit_cwd_missing` | `plugins/ndf/bin/start.py` | 新設 | `emit_cwd_missing(environ: Mapping[str, str]) -> int` | `cwd_label(environ)` を表示にして、結果 JSON（`tool: cli`・`status: stopped`・`cause.kind: precondition`・`summary`: 「作業ディレクトリ <表示> が無い。在るディレクトリへ移ってから実行し直す」）を標準出力へ 1 行で出し、同じ `summary` の文を標準エラーへも書き、終了コードの表（`plugins/ndf/contracts/facts/exit-codes.json`）の `precondition` の値（3）を返す。今の `emit_deps_missing` と同じ出し方である |
 | `stop_cwd_missing` | `plugins/ndf/bin/ndf` | 新設（シェル関数） | `stop_cwd_missing` | `python3 -I` で `emit_cwd_missing(os.environ)` を呼び、その終了コードで `exit` する。`PWD` の読み分けはしない（`start.py` の `cwd_label` に任せる） |
 | `cwd_label` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 新設 | `cwd_label(environ: Mapping[str, str]) -> str` | `PWD` が絶対パスならその値、そうでなければ「（不明）」 |
-| `main` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | 変えない | 最初に `Path.cwd()` を打ち、`OSError` なら `ndf: 作業ディレクトリ <cwd_label> が無い。在るディレクトリへ移ってから打ち直す` を標準エラーへ出して `PRECONDITION` を返す |
+| `main` | `plugins/ndf/cli/src/ndf_cli/launch.py` | 変更 | 変えない | 最初に `Path.cwd()` を打ち、`OSError` なら `ndf: 作業ディレクトリ <cwd_label> が無い。在るディレクトリへ移ってから実行し直す` を標準エラーへ出して `PRECONDITION` を返す |
 
 - `bin/ndf` の確かめ: プラグインの根と `plugin.json` を読んだ直後（uv を探す前）に `if ! pwd -P >/dev/null 2>&1; then stop_cwd_missing; fi` を置く。`root` の今の求め方（`cd -P "$(dirname "$self")"` の絶対パス。変えない）は作業ディレクトリに依らないので、確かめより前に置いてよい。`bin/ndf` を相対パスで打つと、消えた作業ディレクトリではシェルがファイルを見つけられず、このファイルに届かない。届いたときの `$self` は絶対パスか、PATH の上の絶対パスのリンクである
 - テスト: 表示の 3 通り（`PWD` が絶対・相対・無い）と結果 JSON・終了コードは、`tests/bin/test_start.py` から `start.emit_cwd_missing` を同じプロセスで呼んで確かめる。`bin/ndf` を子のプロセスで打つテストは置かない。シェルの `pwd -P` の分岐は、Mac の手元で消えた作業ディレクトリから `bin/ndf relay run` を直す前と後に打ち、コマンドと結果を実装の PR に残す（設計書の決定 5・7）
