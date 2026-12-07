@@ -129,6 +129,21 @@ graph TD
 | 6・7 | 手順書と確定仕様の閾値の記述を、レビューする人が読んで確かめる（`.md` の文言を照合するテストは書かない） | — |
 | 8 | 明示の指定（`ndf relay account use`）と、5 時間の窓が返らないアカウントの扱いのテスト（`test_relay_decide.py` の `ranked`・`choose` のテスト）が、閾値の値に依らない部分ですべて通る | 明示の指定を並びの先頭に置かないように壊すと落ちる |
 
+## どこを変えるか
+
+詳細設計は別ファイルにせず、このセクションに畳んだ。新設する関数が 0、シグネチャを変える関数が 0 のためである。
+
+| ファイル | 変える中身 | 決定 |
+| --- | --- | --- |
+| `plugins/ndf/contracts/limits/relay.five-hour-guard.json` | `count` を 85 から 80 にする。`read_by` は変えない | 決定 1 |
+| `plugins/ndf/contracts/limits/relay.weekly-guard.json` | `count` を 90 から 80 にする。`read_by` は変えない | 決定 1 |
+| `plugins/ndf/tests/domains/relay/test_relay_decide.py` | 381 行の `G` を、`limits.value("relay.five-hour-guard", "count")` と `limits.value("relay.weekly-guard", "count")` から作る。テスト設計の条件 1〜4 の境界のテストは、使用率を `G` の値ちょうどと `G` の値 − 1 から作る。今の値（80）を数値で書いたテストは置かない | 決定 2 |
+| `plugins/ndf/tests/support/relay_children.py::make_settings` | `guards` の既定の値を、上の 2 つの `limits.value` から作る。引数と返す型は変えない。呼び出し元が `guards` を渡したときは、今と同じく渡した値を使う | 決定 2 |
+| `plugins/ndf/skills/development-workflow/references/relay-accounts.md` | 6 行・240 行・241 行の閾値を 80% と 80% にする | 受け入れ条件 6 |
+| `docs/specifications/ndf-relay-account-switching.md` | 11 行・45 行・190 行・344〜346 行・377 行・384 行を、閾値 A（80）と C（80）の 2 つの記述に直し、閾値 B と `relay.weekly-prefer` を消す。170〜182 行の組の表の前に、旧い判断の記述であることと、今の替え先の選び方は手順書を見ることを書き添え、179 行と 181 行は変えない | 決定 3 |
+
+`make_settings` で `guards` を上限の設定から読むと、閾値を変えた後も、ラッパーのテストは判断のコードと同じ値で動く。`test_relay_decide.py` の `G` と同じ値の出どころにそろえるためである（決定 2）。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |

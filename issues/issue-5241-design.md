@@ -139,6 +139,8 @@ graph TD
 | 5 | `test_d8_d11_…` は、次の子を起動する前に取り直しの仕事を流し（`run_pending`）、従量の接続から元のアカウントへ戻らないことを確かめる。`test_d4_a_fetch_that_waits…` は、次の子の起動の時点で、取得の仕事が投入済みで未完了であり、偽の取得の関数がまだ呼ばれていないことを確かめる（決定 3）。`test_wrapper_fetch.py` は `put` が取得を呼ばずに `start` へ本体を渡して返ることを確かめる | `put` の中で取得を呼ぶように壊すと、`test_wrapper_fetch.py` の新しいテストが落ちる。ラッパーが取得を投入しなくなるように壊すと、`test_d4_…` が (a) で落ちる。ラッパーが取得の返りを待つように壊すと、`test_d4_…` が (b)・(c) で落ちる |
 | 6 | 中継のテスト（ `plugins/ndf/tests/domains/relay` ）がすべて通る | `_work` の例外の包み方を変えると `test_wrapper_fetch.py` の既存のテストが落ちる |
 
+詳細設計は [issue-5241-design-detail.md](./issue-5241-design-detail.md) にある。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |

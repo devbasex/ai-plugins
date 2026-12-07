@@ -272,6 +272,8 @@ classDiagram
 | 決定 3 | 今の形の保存先で、`_hold_if_current` の中の `_read_format` が今の形を返した直後に中身へ `README.md` を足し、`format.json` を `dbos` のキーの無い形へ書き換えると、`StoreNotNdf` で止まり、`_held_stores` に登録されず、共有のロックが放されている（別の記述子で排他を待たずに取れる） | 登録を確かめの前に置くか、止まるときにロックを閉じないように壊すと落ちる |
 | 決定 3・I2 | ロックの下の確かめで止まったとき、親の `state.lock` は残り、渡したディレクトリの中には何も作られない | 止まるときに `state.lock` を消すか、中へ書くように壊すと落ちる |
 
+詳細設計は [issue-5160-design-detail.md](./issue-5160-design-detail.md) にある。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |

@@ -364,11 +364,13 @@ graph TD
 - 同じ `uv.lock` を持つ 2 つの根を用意し、片方の根の上のディレクトリに別の版を書いた `.python-version` を置く。もう片方の根からは `UV_PYTHON` に別の版を、さらに `UV_PYTHON_ARCH` に別のアーキテクチャを指定して起動する（手元に無ければ指定だけを変える）。2 つの根から `ndf` を交互に起動し、`venv/cli-<hash>/pyvenv.cfg` の Python の版と環境のディレクトリの inode 番号が変わらず、環境が作り直されないことを確かめる（決定 5）
 - 変更の前と後の `bin/ndf` の 1 回の所要を、決定 2 の手順で比べ、差が 10 ms 以内であることを PR に書く
 
+詳細設計は [issue-4006-design-detail.md](./issue-4006-design-detail.md) にある。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4006 | 実装する | — | `plugins/ndf/bin/ndf`、`plugins/ndf/bin/launch_info.py`、`plugins/ndf/bin/start.py`、`plugins/ndf/src/ndf/core/cli_venv.py`、`plugins/ndf/src/ndf/child_command.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/gate/entry.py`、`plugins/ndf/src/ndf/domains/hooks/env.py`、`plugins/ndf/contracts/limits/hook.venv-keep.json`、`plugins/ndf/contracts/limits/cli.venv-prune-interval.json`、`docs/specifications/ndf-rebuild.md`、`plugins/ndf/tests/bin/test_start.py`、`plugins/ndf/tests/bin/test_launch_info.py`、`plugins/ndf/tests/domains/hooks/test_env.py` |
+| #4006 | 実装する | — | `plugins/ndf/bin/ndf`、`plugins/ndf/bin/launch_info.py`、`plugins/ndf/bin/start.py`、`plugins/ndf/src/ndf/core/cli_venv.py`、`plugins/ndf/src/ndf/child_command.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/gate/entry.py`、`plugins/ndf/src/ndf/domains/hooks/env.py`、`plugins/ndf/contracts/limits/hook.venv-keep.json`、`plugins/ndf/contracts/limits/cli.venv-prune-interval.json`、`docs/specifications/ndf-rebuild.md`、`plugins/ndf/tests/bin/test_start.py`、`plugins/ndf/tests/bin/test_launch_info.py`、`plugins/ndf/tests/domains/hooks/test_env.py`、`plugins/ndf/tests/test_child_command.py` |
 
 ## 未確認のまま残ること
 
