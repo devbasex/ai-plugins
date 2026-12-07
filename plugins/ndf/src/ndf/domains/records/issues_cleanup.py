@@ -88,7 +88,7 @@ def _tracked(root: Path, paths: Sequence[str]) -> set[str]:
     return {os.fsdecode(p) for p in out.split(b"\0") if p}
 
 
-def _local_blockers(run: _Run, rows: Sequence[QuarantineRow], refused: set[int], unsafe: dict[int, str]) -> dict[int, str]:
+def _local_blockers(run: _Run, rows: Sequence[QuarantineRow], unsafe: dict[int, str]) -> dict[int, str]:
     """手元で分かる、退避しない理由（行の番号 → 理由）。Git と用語集は 1 回だけ読む。"""
     if not rows:
         return {}
@@ -97,7 +97,6 @@ def _local_blockers(run: _Run, rows: Sequence[QuarantineRow], refused: set[int],
     out: dict[int, str] = {}
     for row in rows:
         checks = (
-            (row.index in refused, _REFUSED),
             (row.index in unsafe, _UNSAFE),
             (row.path in tracked, _TRACKED),
             (row.path in referred, _GLOSSARY),
@@ -109,14 +108,10 @@ def _local_blockers(run: _Run, rows: Sequence[QuarantineRow], refused: set[int],
     return out
 
 
-def _blockers(
-    st: store.Store, run: _Run, rows: Sequence[QuarantineRow], unsafe: dict[int, str], hub: Callable[[str], GitHub]
-) -> dict[int, str]:
-    """退避の直前に確かめ直す実行条件。GitHub は、手元の確かめを通った行だけを 1 回で照会する。"""
+def _blockers(run: _Run, rows: Sequence[QuarantineRow], unsafe: dict[int, str], hub: Callable[[str], GitHub]) -> dict[int, str]:
+    """退避の前に確かめ直す実行条件（拒否のほか）。GitHub は、手元の確かめを通った行だけを 1 回で照会する。"""
     listed = run.listed
-    assert listed.approval is not None
-    refused = issues_ask.refused_after(st, listed.data, listed.approval.seq, run.main)
-    out = _local_blockers(run, rows, refused, unsafe)
+    out = _local_blockers(run, rows, unsafe)
     left = [issues_conditions.Target(r.index, listed.data["repo"], listed.source(r.index)) for r in rows if r.index not in out]
     for index, verdict in issues_conditions.check(hub, left).items():
         if verdict.result != issues_decide.CHECK_OK:
@@ -247,9 +242,18 @@ def _run_cleanup(st: store.Store, main: Path, list_id: str, hub: Callable[[str],
     rows = _rows_of(run)
     pending = [r for r in rows if r.state == issues_decide.PENDING]
     steps, unsafe = _resume_steps(run, pending)
-    blocked = _blockers(st, run, [r for r in pending if steps[r.index] == "move"], unsafe, hub)
-    for row in pending:
-        rows[row.index] = _advance_row(run, row, steps[row.index], blocked.get(row.index))
+    movable = [r for r in pending if steps[r.index] == "move"]
+    blocked = _blockers(run, movable, unsafe, hub)
+    # 承認と拒否を読み直してから移し終えるまでの間だけ、回答と直列にする（GitHub の照会の間は回答を待たせない）
+    with issues_ask.answer_lock(main):
+        view = issues_ask.read_standing(st, [listed.machine_id])
+        approval = issues_decide.latest_approval(view.answers[listed.machine_id], list_id, listed.sha256)
+        if approval is None:
+            raise issues_ask.AskError("precondition", f"一覧 {list_id} の承認が取り消された。何も移していない")
+        refused = issues_ask.refused_rows(view, listed.data, approval.seq, main) if movable else set()
+        blocked.update(dict.fromkeys(refused & {r.index for r in movable}, _REFUSED))
+        for row in pending:
+            rows[row.index] = _advance_row(run, row, steps[row.index], blocked.get(row.index))
     for row in rows:
         if row.state == issues_decide.VERIFIED:
             _drop_empty_dirs(run, row)

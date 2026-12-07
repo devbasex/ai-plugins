@@ -555,7 +555,8 @@ class QuarantineRow:
 
     `file_id` は一致を確かめたときのデバイスと i ノードの番号、`purge_name` は「削除中」にするときに決めた削除用の名前（「削除中」まで
     進んだ行の目印として残す）。`approval_seq` はそのときの承認の事象の番号、`tried` は条件を一時的に確かめられなかったこと、
-    `unnotified` は利用者への報告をまだ置いていないことである。"""
+    `unnotified` は利用者への報告をまだ置いていないことである。`final_name` は消す直前に移す名前で、移す前に記録する
+    （移した後に止まっても、再開のときにその行のファイルを名前で突き合わせられる）。"""
 
     index: int
     path: str
@@ -568,6 +569,7 @@ class QuarantineRow:
     reason: Optional[str] = None
     tried: bool = False
     unnotified: bool = False
+    final_name: Optional[str] = None
 
 
 @dataclass(frozen=True)

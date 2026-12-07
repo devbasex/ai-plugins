@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -18,7 +19,7 @@ import re
 import secrets
 import stat
 import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
@@ -35,6 +36,8 @@ CLEANUP, SETTINGS = "cleanup", "settings"
 ANSWERED, REFUSED_EVENT = "issues_answered", "issues_refused"
 # 一覧のファイル（表 ndf-files の行。パスの <id> は一覧の識別子）と、その親の中のロックのファイル。ロックは消さない
 _LIST_ROW, _LIST_ID_PART, LOCK = "issues-list", "<id>", "lock"
+# 回答の記録と、退避・削除のファイル操作だけを直列にするロック（一覧の保存先のロックより内側で、GitHub の照会を含めずに短く持つ）
+ANSWER_LOCK = "answer.lock"
 # 拒否のキーの秘密の値（表 ndf-files の行）とその長さ（バイト）
 _SECRET_ROW, _SECRET_BYTES = "issues-refusal-key", 32
 # 退避の記録の保存先（表 ndf-files の行。`cleanup` が一覧ごとに作る。ここでは再実行の判定で有無を見る）
@@ -590,20 +593,58 @@ def refusal_keys(st: store.Store, repo_id: str) -> set[str]:
     return {e.draft.payload["key"] for e in (found[mid] if mid in found else []) if e.draft.payload is not None}
 
 
-def refused_after(st: store.Store, listed: Mapping[str, Any], approval_seq: int, main: Path) -> set[int]:
-    """承認（事象の番号 `approval_seq`）より後に、同じ組（リポジトリ・作業場所・操作・パス・SHA-256）を拒否された行の番号。"""
-    machine_id = listed["machine_id"]
+@contextlib.contextmanager
+def answer_lock(main: Path) -> Iterator[None]:
+    """回答の記録と、退避・削除のファイル操作を直列にするロック。抜けるときに閉じる。"""
+    with durable_locks.exclusive_lock(lists_dir(main) / ANSWER_LOCK):
+        yield
+
+
+@dataclasses.dataclass
+class Standing:
+    """スプリントごとの回答と事象の時刻、リポジトリごとの拒否（時刻とキー）。1 つのトランザクションで読んだもの。"""
+
+    answers: dict[str, list[Answer]]
+    times: dict[str, dict[int, Any]]
+    repos: dict[str, str]
+    refusals: dict[str, list[tuple[Any, str]]]
+    secret: Optional[bytes] = None
+
+
+def read_standing(st: store.Store, machine_ids: Iterable[str]) -> Standing:
+    """スプリントの回答・事象の時刻と、そのリポジトリの拒否を、スプリントとリポジトリごとに 1 回だけ読む。"""
+    out = Standing({}, {}, {}, {})
     with store.transaction(st) as conn:
-        sp = sprint_facts(conn, machine_id)
-        if sp is None:
-            raise AskError("precondition", f"一覧のスプリント {machine_id} が進捗の保存先に無い")
-        approved_at = next(e.at for e in store.read_events(conn, machine_id) if e.seq == approval_seq)
-        mid = model.repo_machine_id(sp.repo)
-        found = store.read_events_of_kind(conn, [mid], REFUSED_EVENT)
-    later = {e.draft.payload["key"] for e in found.get(mid, []) if e.at > approved_at and e.draft.payload is not None}  # noqa: NDF502 利用者の入力: 拒否の記録の無いリポジトリは空
+        for machine_id in sorted(set(machine_ids)):
+            sp = sprint_facts(conn, machine_id)
+            if sp is None:
+                raise AskError("precondition", f"一覧のスプリント {machine_id} が進捗の保存先に無い")
+            out.answers[machine_id] = _replies_in(conn, machine_id)
+            out.times[machine_id] = {e.seq: e.at for e in store.read_events(conn, machine_id)}
+            out.repos[machine_id] = sp.repo
+            if sp.repo not in out.refusals:
+                mid = model.repo_machine_id(sp.repo)
+                found = store.read_events_of_kind(conn, [mid], REFUSED_EVENT)
+                events = found[mid] if mid in found else []
+                out.refusals[sp.repo] = [(e.at, e.draft.payload["key"]) for e in events if e.draft.payload is not None]
+    return out
+
+
+def refused_rows(view: Standing, listed: Mapping[str, Any], approval_seq: int, main: Path) -> set[int]:
+    """`view` で、承認（事象の番号 `approval_seq`）より後に同じ組（リポジトリ・作業場所・操作・パス・SHA-256）を拒否された行の番号。"""
+    machine_id = listed["machine_id"]
+    approved_at = view.times[machine_id][approval_seq]
+    later = {key for at, key in view.refusals[view.repos[machine_id]] if at > approved_at}
     if not later:
         return set()
-    return {i for i, key in enumerate(row_refusal_keys(listed, refusal_secret(main))) if key in later}
+    if view.secret is None:
+        view.secret = refusal_secret(main)
+    return {i for i, key in enumerate(row_refusal_keys(listed, view.secret)) if key in later}
+
+
+def refused_after(st: store.Store, listed: Mapping[str, Any], approval_seq: int, main: Path) -> set[int]:
+    """承認（事象の番号 `approval_seq`）より後に、同じ組（リポジトリ・作業場所・操作・パス・SHA-256）を拒否された行の番号。"""
+    return refused_rows(read_standing(st, [listed["machine_id"]]), listed, approval_seq, main)
 
 
 def _check_route(via: Optional[str], answer_id: Optional[str]) -> None:
@@ -620,10 +661,10 @@ def answer(st: store.Store, reply: Reply, *, machine_env: Optional[str], main_di
 
     同じ回答・同じ経路の再送は、前の事象の番号を返して何も書かない。ファイルには触れない。
 
-    回答は一覧の保存先のロック（`cleanup --list` と `--purge` が持つものと同じ）の中で書く。退避や削除の実行中に届いた拒否は、
-    その実行が終わってから記録されるので、実行が読んだ承認と食い違わない（次の実行は拒否を読む）。"""
+    回答は回答のロック（`answer_lock`）の中で書く。`cleanup --list` と `--purge` は、GitHub の照会を終えた後、承認と拒否を
+    読み直してファイルを移す・消す間だけ同じロックを持つので、回答はそのファイル操作だけを待ち、照会やほかの一覧の処理を待たない。"""
     try:
-        with durable_locks.exclusive_lock(lists_dir(main_dir) / LOCK):
+        with answer_lock(main_dir):
             return _write_reply(st, reply, machine_env, main_dir)
     except AskError as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)

@@ -368,21 +368,143 @@ def test_purge_reports_a_file_moved_just_before_the_cleanup_stopped(sandbox: San
         stopped = issues_cleanup.cleanup_list(list_id, st=sandbox.st, main_dir=sandbox.root, hub=sandbox.hub_of)
     assert stopped["status"] == "stopped" and sandbox.record(list_id)[0]["state"] == "pending"
     sandbox.end()
-    _purge(sandbox, sandbox.sprint, report_file=True)
+    assert issues_purge.due_lists(sandbox.st, sandbox.root) == [sandbox.sprint]  # --due で起動しても届ける
+    _purge(sandbox, report_file=True)
     [report] = sandbox.reports()
-    got = _purge(sandbox, sandbox.sprint)
+    got = _purge(sandbox)
+    held = str(sandbox.quarantined(list_id))
+    origin = str(sandbox.root / rel)
     for item in (report["items"][0], got["items"][0]):
-        assert (item["category"], item["target"]) == ("quarantined", str(sandbox.quarantined(list_id)))
-        steps = [shlex.split(step) for step in item["restore"].rsplit(": ", 1)[1].split(" && ")]
-        origin = str(sandbox.root / rel)
-        assert steps == [
-            ["test", "-d", str(sandbox.root)],
-            ["mkdir", "-p", "--", str(Path(origin).parent)],
-            ["test", "!", "-e", origin],
-            ["test", "!", "-L", origin],
-            ["mv", "-n", "--", str(sandbox.quarantined(list_id)), origin],
-        ]
+        assert (item["category"], item["target"]) == ("quarantined", held)
+        command = item["restore"].rsplit(": ", 1)[1]
+        steps = command.split(" && ")
+        # 作業場所と元のパスまでの各ディレクトリがリンクでないことを確かめ、移し先そのものへハードリンクを作ってから退避先を消す
+        for folder in (str(sandbox.root), str(sandbox.root / "issues"), str(sandbox.root / "issues" / "7")):
+            assert shlex.join(["test", "!", "-L", folder]) in steps
+        assert [shlex.split(step) for step in steps[-2:]] == [["link", held, origin], ["rm", "--", held]]
+        assert "mv" not in command and "mkdir -p" not in command
     assert sandbox.quarantined(list_id).is_file() and sandbox.list_file(list_id).exists()
+
+
+def test_purge_does_not_delete_when_other_users_could_replace_names_in_the_folder(sandbox: Sandbox) -> None:  # noqa: F811
+    """名前を確かめてから消すまでの間に、ほかの利用者が名前を差し替えられるディレクトリでは消さない。"""
+    list_id = _quarantined(sandbox)
+    folder = sandbox.quarantined(list_id).parent
+    folder.chmod(0o707)
+    sandbox.end()
+    got = _purge(sandbox, sandbox.sprint)
+    folder.chmod(0o700)
+    assert [(i["category"], i.get("reason")) for i in got["items"]] == [("preserved", "shared_directory")]
+    assert sandbox.quarantined(list_id).read_text(encoding="utf-8") == "memo\n" and "done" not in _kinds(sandbox)
+
+
+def test_purge_keeps_the_file_when_the_folder_turns_shared_after_the_last_check(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """消す直前の名前へ移して記述子と突き合わせた後に境界が崩れたら、消さずに元の名前へ戻す。"""
+    list_id = _quarantined(sandbox)
+    folder = sandbox.quarantined(list_id).parent
+    real = issues_purge._hide_for_unlink
+
+    def then_shared(*args: Any) -> bool:
+        moved = real(*args)
+        folder.chmod(0o707)
+        return moved
+
+    monkeypatch.setattr(issues_purge, "_hide_for_unlink", then_shared)
+    sandbox.end()
+    got = _purge(sandbox, sandbox.sprint)
+    folder.chmod(0o700)
+    assert [(i["category"], i.get("reason")) for i in got["items"]] == [("preserved", "shared_directory")]
+    assert sandbox.quarantined(list_id).read_text(encoding="utf-8") == "memo\n"
+    assert not [p for p in folder.iterdir() if p.name.startswith(".unlink-")]
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_purge_resumes_a_row_stopped_after_the_last_rename_by_its_recorded_name(
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    blocked: bool,
+) -> None:
+    """消す直前の名前へ移した後に止まっても、記録した名前で突き合わせて続ける。削除用の名前が埋まっていれば、両方を残して文書の場所を載せる。"""
+    list_id = _quarantined(sandbox)
+    folder = sandbox.quarantined(list_id).parent
+    decoy = folder / ".unlink-0123456789abcdef"
+    decoy.write_text("decoy\n", encoding="utf-8")  # 同じ形の名前のファイルがほかにあっても、記録した名前だけを見る
+    real = issues_purge._hide_for_unlink
+
+    def stop_after(*args: Any) -> bool:
+        real(*args)
+        raise OSError(errno.EIO, "stop")
+
+    sandbox.end()
+    with monkeypatch.context() as m:
+        m.setattr(issues_purge, "_hide_for_unlink", stop_after)
+        assert _purge(sandbox, sandbox.sprint)["status"] == "stopped"
+    [row] = sandbox.record(list_id)
+    final = folder / row["final_name"]
+    assert final.read_text(encoding="utf-8") == "memo\n"
+    if blocked:
+        (folder / row["purge_name"]).write_text("another\n", encoding="utf-8")
+    got = _purge(sandbox, sandbox.sprint)
+    if blocked:
+        [item] = got["items"]
+        assert (item["category"], item["reason"], item["target"]) == ("preserved", "final_name_kept", str(final))
+        assert shlex.join(["link", str(final), str(sandbox.root / "issues/7/memo.md")]) in item["restore"]
+        assert final.read_text(encoding="utf-8") == "memo\n" and sandbox.list_file(list_id).exists()
+    else:
+        assert _categories(got) == ["purged"] and _kinds(sandbox) == ["planned", "done"] and not final.exists()
+    assert decoy.read_text(encoding="utf-8") == "decoy\n"
+
+
+def test_purge_keeps_a_folder_shaped_like_a_write_leftover_whose_data_ndf_did_not_write(sandbox: Sandbox) -> None:  # noqa: F811
+    list_id = _quarantined(sandbox)
+    kept = sandbox.record_dir(list_id) / ".ndf-0123456789abcdef"
+    kept.mkdir(mode=0o700)
+    (kept / "data").write_text("mine\n", encoding="utf-8")
+    sandbox.end()
+    got = _purge(sandbox, sandbox.sprint)
+    assert _categories(got) == ["purged", "preserved"] and got["items"][1]["target"] == str(kept)
+    assert (kept / "data").read_text(encoding="utf-8") == "mine\n" and sandbox.list_file(list_id).exists()
+
+
+def test_purge_serializes_answers_only_around_the_deletion_and_reads_refusals_once(
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GitHub の照会の間は回答のロックを持たず、消している間だけ持つ。承認と拒否は、ロックを取った後にスプリントとリポジトリごとに 1 回だけ読む。"""
+    _quarantined(sandbox)
+    _quarantined(sandbox, sandbox.memo("issues/8/memo.md"))
+    sandbox.end()
+    seen: dict[str, list[bool]] = {"query": [], "delete": []}
+    reads: list[set[str]] = []
+    query, delete, stand = sandbox.hub.aliased_partial, issues_purge._delete_row, issues_ask.read_standing
+    monkeypatch.setattr(sandbox.hub, "aliased_partial", lambda sel: seen["query"].append(sandbox.answer_locked()) or query(sel))
+    monkeypatch.setattr(issues_purge, "_delete_row", lambda *a: seen["delete"].append(sandbox.answer_locked()) or delete(*a))
+    monkeypatch.setattr(issues_ask, "read_standing", lambda st, ids: reads.append(set(ids)) or stand(st, ids))
+    assert _categories(_purge(sandbox, sandbox.sprint)) == ["purged", "purged"]
+    assert seen == {"query": [False], "delete": [True, True]} and reads == [{sandbox.sprint}]
+
+
+def test_purge_does_not_delete_a_row_refused_while_github_was_being_asked(sandbox: Sandbox) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    got = sandbox.propose(rel)
+    sandbox.answer(got)
+    list_id = got["metrics"]["list"]
+    issues_cleanup.cleanup_list(list_id, st=sandbox.st, main_dir=sandbox.root, hub=sandbox.hub_of)
+    later = sandbox.new_sprint("s2")
+    sandbox.memo(rel)
+    other = sandbox.propose(rel, sprint=later)  # 同じパス・同じ中身の文書を、次のスプリントの一覧に載せた
+    (sandbox.root / rel).unlink()
+    sandbox.end()
+    query = sandbox.hub.aliased_partial
+
+    def refuse_then_query(sel: dict[str, str]) -> Any:
+        sandbox.answer(other, "refused")  # 照会の間に、その一覧で拒否した
+        return query(sel)
+
+    sandbox.hub.aliased_partial = refuse_then_query  # type: ignore[method-assign]
+    out = _purge(sandbox, sandbox.sprint)
+    assert [(i["category"], i.get("reason")) for i in out["items"]] == [("held", "refused")]
+    assert sandbox.quarantined(list_id).is_file() and "done" not in _kinds(sandbox)
 
 
 def test_purge_continues_after_a_stop_that_left_a_half_written_record(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811

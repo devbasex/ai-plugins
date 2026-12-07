@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import errno
-import fcntl
 import hashlib
 import json
 import os
@@ -70,25 +69,34 @@ def test_cleanup_does_not_use_the_approval_for_a_row_refused_afterwards_in_anoth
     assert _rows(got) == [("skipped", rel, "refused")] and (sandbox.root / rel).is_file()
 
 
-def test_answer_is_written_under_the_lock_that_cleanup_holds(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    """回答は `cleanup --list` と同じロックの中で書くので、退避の実行中に届いた拒否は、その実行が読んだ承認と食い違わない。"""
-    lock = sandbox.root / ".ndf" / "var" / "issues-lists" / "lock"
+def test_cleanup_serializes_answers_only_around_the_move_not_the_github_query(
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """回答は回答のロックの中で書く。退避は GitHub の照会の間はそのロックを持たず、承認を読み直してから移し終えるまでの間だけ持つ。"""
+    seen: dict[str, list[bool]] = {"answer": [], "query": [], "move": []}
+    write, query, move = issues_ask._write_reply, sandbox.hub.aliased_partial, issues_cleanup._move_row
+    monkeypatch.setattr(issues_ask, "_write_reply", lambda *a, **k: seen["answer"].append(sandbox.answer_locked()) or write(*a, **k))
+    monkeypatch.setattr(sandbox.hub, "aliased_partial", lambda sel: seen["query"].append(sandbox.answer_locked()) or query(sel))
+    monkeypatch.setattr(issues_cleanup, "_move_row", lambda *a, **k: seen["move"].append(sandbox.answer_locked()) or move(*a, **k))
+    list_id = sandbox.approved(sandbox.memo())
+    assert _rows(_run(sandbox, list_id))[0][0] == "quarantined"
+    assert seen == {"answer": [True], "query": [False], "move": [True]} and not sandbox.answer_locked()
 
-    def held() -> bool:
-        fd = os.open(lock, os.O_RDWR)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        finally:
-            os.close(fd)
-        return False
 
-    seen: list[bool] = []
-    real = issues_ask._write_reply
-    monkeypatch.setattr(issues_ask, "_write_reply", lambda *a, **k: seen.append(held()) or real(*a, **k))
-    sandbox.approved(sandbox.memo())
-    assert seen == [True] and not held()
+def test_cleanup_moves_nothing_when_the_approval_is_withdrawn_during_the_github_query(sandbox: Sandbox) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    got = sandbox.propose(rel)
+    sandbox.answer(got)
+    query = sandbox.hub.aliased_partial
+
+    def refuse_then_query(sel: dict[str, str]) -> Any:
+        sandbox.answer(got, "refused", answer_id="q1")  # 照会の間に拒否が届いた
+        return query(sel)
+
+    sandbox.hub.aliased_partial = refuse_then_query  # type: ignore[method-assign]
+    out = _run(sandbox, got["metrics"]["list"])
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "precondition") and (sandbox.root / rel).is_file()
 
 
 def _track(box: Sandbox, rel: str) -> None:

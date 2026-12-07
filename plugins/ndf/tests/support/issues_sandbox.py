@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -132,6 +134,17 @@ class Sandbox:
     def journal(self) -> list[dict[str, Any]]:
         path = self.root / ".ndf" / "var" / "issues-purged.jsonl"
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
+
+    def answer_locked(self) -> bool:
+        """回答のロック（`issues_ask.answer_lock`）を、ほかの記述子が持っているか（待たずに確かめる）。"""
+        fd = os.open(self.root / ".ndf" / "var" / "issues-lists" / "answer.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(fd)
+        return False
 
     def reports(self) -> list[dict[str, Any]]:
         folder = self.root / ".ndf" / "var" / "issues-purge-reports"
