@@ -69,15 +69,15 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | `lock_hash` | `cli_venv.py` | 新設 | `(plugin_root: Path) -> str` | `<plugin_root>/uv.lock` のバイト列の sha256 の先頭 16 字を返す |
 | `paths` | `cli_venv.py` | 新設 | `(venv_root: Path, digest: str) -> Paths` | 環境・来歴の印・`.last-used`・`.in-use` の 4 つのパスを返す |
 | `env_id` | `cli_venv.py` | 新設 | `(path: Path) -> Optional[str]` | パスがリンクでないディレクトリなら `<装置番号>:<inode 番号>` を、そうでなければ `None` を返す |
-| `open_record` | `cli_venv.py` | 新設 | `(path: Path, create: bool) -> Optional[int]` | リンクをたどらずに開き（`create` なら無いとき作る）、通常のファイル・所有者が自分・リンク数 1 を確かめた記述子を返す。確かめられなければ閉じて `None` |
+| `open_record` | `cli_venv.py` | 新設 | `(path: Path, create: bool) -> Optional[int]` | リンクをたどらずに開き（`create=True` なら無いとき作る。`create=False` なら既存のファイルだけを開く）、通常のファイル・所有者が自分・リンク数 1 を確かめた記述子を返す。確かめられなければ閉じて `None` |
 | `read_marker` | `cli_venv.py` | 新設 | `(fd: int, kind: str) -> Optional[dict[str, Any]]` | 記述子から先頭 256 バイトまでを読み、`{"ndf": kind, …}` の形の JSON のオブジェクトなら返す |
 | `write_marker` | `cli_venv.py` | 新設 | `(path: Path, body: dict[str, Any]) -> bool` | 一時ファイルを既存のパスを開かない作り方で作って書き、置く先が無いか NDF の同じ種類の形のときだけ `os.replace` で置く。置いたら真 |
 | `hold` | `cli_venv.py` | 新設 | `(path: Path, shared: bool, wait: bool) -> Optional[int]` | ロックのファイルを `open_record(create=True)` で開いてロックを取り、記述子とパスの番号が一致すれば継承しない記述子を返す。違えば 1 回だけ開き直し、それでも違うか取れなければ `None` |
-| `mark_used` | `cli_venv.py` | 新設 | `(p: Paths) -> bool` | `.in-use` の共有を待って取り、`.last-used` が NDF の形なら記述子に対して更新時刻を今にし、共有を放す。更新したら真 |
+| `mark_used` | `cli_venv.py` | 新設 | `(p: Paths) -> Optional[str]` | `.in-use` の共有を待って取り、その下で `state_of` を読み直す。「使える」なら環境の番号を `env_id` で取り、`.last-used` が NDF の形なら記述子に対して更新時刻を今にする。共有を放してから、「使える」なら番号を、そうでなければ（片付けが先に退避した、など）`None` を返す。`.last-used` を更新できなくても、環境が使えれば番号を返す |
 | `state_of` | `cli_venv.py` | 新設 | `(p: Paths) -> State` | 環境を「無い」「使える」「来歴は一致するが壊れている」「NDF が作っていない」の 4 つに分ける（決定 5 の表） |
 | `retire_to_trash` | `cli_venv.py` | 新設 | `(venv_root: Path, env: Path, prefix: str) -> Path` | `mkdtemp(prefix=prefix, dir=venv_root)` で容器を作り、容器と環境の番号を持つ記録を書いてから、環境を容器の中の `env` へ移し、記録のパスを返す |
-| `remove_trash` | `cli_venv.py` | 新設 | `(record: Path) -> bool` | 記録の番号と容器・`env` を照合し、すべて一致したときだけ `env`・容器・記録の順に消す。消したら真 |
-| `hold_running` | `cli_venv.py` | 新設 | `(prefix: Path, expected: str) -> int` | `prefix`（`sys.prefix`）の隣の `.in-use` の共有を待って取り、`prefix` の番号が `expected` と一致すればプロセスの終わりまで持つ記述子を返す。一致しなければ `CliVenvError` |
+| `remove_trash` | `cli_venv.py` | 新設 | `(record: Path) -> bool` | 記録の番号と容器・`env` を照合し、すべて一致したときだけ `env`・容器・記録の順に消す（設計書の決定 4 の「退避用のディレクトリの消し方」）。作成の記録で `env` の番号が null なら、容器の中の `env` がリンクでなく自分が所有するディレクトリのときに一致とみなす。消したら真 |
+| `hold_running` | `cli_venv.py` | 新設 | `(prefix: Path, expected: str) -> Optional[int]` | `prefix`（`sys.prefix`）の隣の `.in-use` の共有を待って取り、`prefix` の番号が `expected` と一致すればプロセスの終わりまで持つ記述子を返す。`.in-use` を確かめられないときは、ロックを持たずに番号だけを照合し、一致すれば `None` を返す。番号が一致しないか環境のディレクトリが無ければ `CliVenvError` |
 | `remember_id`・`current_id` | `cli_venv.py` | 新設 | `(value: Optional[str]) -> None`・`() -> Optional[str]` | このプロセスが照合に使った環境の番号を覚え、返す（`ndf_command` が子へ載せる） |
 | `mark_used_current` | `cli_venv.py` | 新設 | `() -> None` | 今のプロセスの `sys.prefix` が `cli-<hash>` の環境なら、その `.last-used` を `mark_used` で更新する。そうでなければ何もしない |
 
@@ -90,7 +90,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | `CliVenvError` | 確かめられなかった理由とパスを持つ例外 |
 
 - `open_record`
-  - 副作用: `create` が真で無いときは `O_RDWR | O_CREAT | O_NOFOLLOW`（`O_TRUNC` は付けない）、そうでなければ `O_RDWR | O_NOFOLLOW` で開く
+  - 副作用: `create=True` なら `O_RDWR | O_CREAT | O_NOFOLLOW` で開く（`O_TRUNC` は付けない）。ファイルが無ければ作り、あれば中身を変えずに開く。`create=False` なら `O_RDWR | O_NOFOLLOW` で既存のファイルだけを開き、無ければ `None` を返す
 - `write_marker`
   - 事後条件: 置いたときは、置く先が通常のファイルで `body` の中身を持つ。置かなかったときは、置く先の中身と更新時刻は変わらない
   - 副作用: 一時ファイル（`.<名前>.<乱数>.tmp`）を `O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW` で作る。置けなければ消す
@@ -107,7 +107,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | 来歴の印 `cli-<hash>.origin` | `{"ndf": "cli-venv-origin", "dev": <装置番号>, "ino": <inode 番号>}` |
 | `cli-<hash>.last-used` | `{"ndf": "cli-venv-last-used"}` |
 | `.cli-prune-next` | `{"ndf": "cli-venv-prune-next"}` |
-| 退避の記録 `.cli-trash-<…>.json`・作成の記録 `.cli-creating-<…>.json` | `{"ndf": "cli-venv-trash", "container": [<dev>, <ino>], "env": [<dev>, <ino>] か null, "hash": <16 字>}` |
+| 退避の記録 `.cli-trash-<…>.json`・作成の記録 `.cli-creating-<…>.json` | `{"ndf": "cli-venv-trash", "container": [<dev>, <ino>], "env": [<dev>, <ino>] か null, "hash": <16 字>}`。`env` が null になるのは作成の記録だけで、`uv venv` が戻る前の間である |
 
 ### 分岐の条件と結果
 
@@ -131,10 +131,10 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | `open_record` | リンク・ディレクトリ・ほかの所有者・リンク数 2 以上 | 利用者が同じ名前で置いた | `os.open` の `ELOOP`・`fstat` | 閉じて `None` | 無し（呼び出し元が決定 3 の表で扱う） | ファイルは変わらない |
 | `write_marker` | 置く先が NDF の形でない | 利用者の同じ名前のファイル | 置く前の `open_record`・`read_marker` | 一時ファイルを消して偽 | 無し | ファイルは変わらない |
 | `hold` | 番号の照合が 2 回続けて違う | 取る間にパスが置き換わった | `hold` | 閉じて `None` | 無し（呼び出し元が「確かめられない」として扱う） | — |
-| `hold_running` | 番号が違うか `.in-use` を確かめられない環境が無い | 時刻の更新から 7 日を超えて止まっていた | `hold_running` | `CliVenvError` を投げる | 呼び出し元が `deps_missing` の結果 JSON で止まる | 打ち直せば新しい環境で動く |
+| `hold_running` | 番号が違う、または環境のディレクトリが無い | 時刻の更新から 7 日を超えて止まっていた | `hold_running` | `CliVenvError` を投げる | 呼び出し元が `deps_missing` の結果 JSON で止まる | 打ち直せば新しい環境で動く |
 | `remove_trash` | 容器か `env` の番号が違う・容器にほかのファイルがある | 利用者が差し替えたか置いた | `remove_trash` | 何も消さずに偽 | 無し | 次の片付けでも同じく確かめる |
 
-`hold_running` は、`.in-use` を確かめられない（決定 3 の表の「`.in-use`」の行）ときは、ロックを持たずに番号の照合だけを行う。ロックを持たないので、片付けは排他を取れず、その環境を消さない。
+`hold_running` は、`.in-use` を確かめられない（決定 3 の表の「`.in-use`」の行）ときは、ロックを持たずに番号だけを照合し、一致すれば `None` を返す。例外は投げない。`.in-use` を確かめられない環境は、片付けも排他を取れないので消さない。
 
 ### 並行と排他
 
@@ -159,13 +159,13 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `lock_hash` | 同じ中身の 2 つの根で同じ値、違う中身で違う値 | — | `uv.lock` が無ければ `OSError` |
-| `open_record` | 自分の通常のファイルで記述子を返す | `create` が偽で無ければ `None` | リンク・ディレクトリ・リンク数 2 で `None` |
+| `open_record` | 自分の通常のファイルで記述子を返す | ファイルが無いとき、`create=True` なら作って記述子を返し、`create=False` なら作らずに `None` を返す | リンク・ディレクトリ・リンク数 2 で `None` |
 | `write_marker` | 無い置く先に置く | NDF の形の置く先を置き換える | 利用者の内容のファイルとリンクは変わらない |
 | `hold` | 共有と排他を取る。記述子は継承しない | 別の記述子が排他を持つ間、待たない取得は `None` | 取る間に置き換えると開き直す |
-| `mark_used` | 共有の下で更新時刻だけが変わる | — | `.last-used` が利用者のファイルなら更新せず偽 |
+| `mark_used` | 共有の下で `.last-used` の更新時刻だけが変わり、環境の番号を返す | 共有のロックを待つ間に環境を退避すると（ロックの関数を差し替え、取った直後に環境を移す）、更新せず `None` | `.last-used` が利用者のファイルなら更新せず、番号は返す |
 | `state_of` | 決定 5 の表の 4 つの状態 | 来歴の印の番号が違えば「NDF が作っていない」 | リンクの環境は「NDF が作っていない」 |
-| `remove_trash` | 記録と番号の一致する容器を消す | 容器が無ければ記録だけを消す | `env` の差し替え・容器へのファイルの追加で何も消さない |
-| `hold_running` | 番号が一致すれば記述子を返す | — | 同じパスに別のディレクトリか、ディレクトリが無いとき `CliVenvError` |
+| `remove_trash` | 記録と番号の一致する容器を消す。`env` を名前を変えて移した後の空の容器と記録を消す | 容器が無ければ記録だけを消す。作成の記録で `env` の番号が null（`uv venv` の最中に止まった形）なら、自分のディレクトリの `env` を消す | `env` の差し替え・容器へのファイルの追加で何も消さない。番号が null でも `env` がリンクなら何も消さない |
+| `hold_running` | 番号が一致すれば記述子を返す | `.in-use` が利用者のファイルかリンクなら、番号が一致すれば `None` を返し、リンク先は変わらない | 同じパスに別のディレクトリか、ディレクトリが無いとき `CliVenvError` |
 
 ## 起動の情報のスクリプト（`bin/launch_info.py`）
 
@@ -178,16 +178,18 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `LaunchError` | `launch_info.py` | 新設 | `LaunchError(code: int, reason: str)` | 終了コード（2 か 3）と理由の 1 行を持つ |
-| `describe` | `launch_info.py` | 新設 | `(root: Path, environ: Mapping[str, str]) -> list[str]` | `plugin.json` と `uv.lock` を読み、起動の 5 行（名前・バージョン・環境のパス・Python のパスか `-`・番号か `-`）を返す。使える環境なら `mark_used` を呼ぶ |
-| `create` | `launch_info.py` | 新設 | `(root: Path, environ: Mapping[str, str], uv: Callable[[list[str], Mapping[str, str]], tuple[int, str]] = run_uv) -> list[str]` | `.in-use` の排他の下で決定 5 の「環境の作り方」の手順 1〜8 を行い、起動の 5 行を返す |
-| `run_uv` | `launch_info.py` | 新設 | `(argv: list[str], env: Mapping[str, str]) -> tuple[int, str]` | uv を起動し、標準出力と標準エラーをすべて受け取って、終了コードと出力を返す |
+| `describe` | `launch_info.py` | 新設 | `(root: Path, environ: Mapping[str, str]) -> list[str]` | `plugin.json` と `uv.lock` を読み、起動の 5 行（名前・バージョン・環境のパス・Python のパスか `-`・番号か `-`）を返す。ロックを持たずに読んだ `state_of` が「使える」なら `mark_used` を呼び、返った番号を 5 行目にする。`mark_used` が `None` を返したとき（共有のロックを待つ間に片付けが環境を退避した）は、4 行目・5 行目を `-` にして作成の分岐へ戻す |
+| `create` | `launch_info.py` | 新設 | `(root: Path, environ: Mapping[str, str], uv: Callable[[list[str], Mapping[str, str]], tuple[int, str]] = run_uv) -> list[str]` | `.in-use` の排他の下で決定 5 の「環境の作り方」の手順 1〜8 を行い、起動の 5 行を返す。uv の argv の先頭は `environ["NDF_UV_BIN"]` にする |
+| `run_uv` | `launch_info.py` | 新設 | `(argv: list[str], env: Mapping[str, str]) -> tuple[int, str]` | argv をそのまま起動し（argv の先頭は `bin/ndf` が解決した uv の実行ファイルの絶対パス）、標準出力と標準エラーをすべて受け取って、終了コードと出力を返す。uv を名前で探さない |
 | `main` | `launch_info.py` | 新設 | `(argv: list[str]) -> int` | `<根> [--create]` を受け、成功なら 5 行を標準出力へ書いて 0、`LaunchError` なら理由の 1 行を標準エラーへ書いてそのコードを返す |
 
 - `create`
-  - 副作用: 容器（`.cli-creating-<…>`）と作成の記録、`venv/cli-<hash>`、来歴の印、`.last-used` を作る。uv を次の 2 回起動する
-    - `uv venv --relocatable --project <根> <容器>/env`
-    - `uv sync --frozen --no-dev --inexact --project <根>` に `UV_PROJECT_ENVIRONMENT` と `--python` を付けたもの
+  - 副作用: 容器（`.cli-creating-<…>`）と作成の記録、`venv/cli-<hash>`、来歴の印、`.last-used` を作る。uv を次の 2 回だけ起動する。`<uv>` は `environ["NDF_UV_BIN"]` の値である
+    - `<uv> venv --relocatable --project <根> <容器>/env`
+    - `<uv> sync --frozen --no-dev --inexact --quiet --project <根>` に `UV_PROJECT_ENVIRONMENT` と `--python` を付けたもの。引数は `bin/ndf` の同期と同じにする。`bin/ndf` は `--create` で得た環境に `uv sync` を打たないので、この同期がその起動の唯一の同期になる
+  - 手順の順序: `uv venv` が戻ったら、終了コードによらず、`<容器>/env` があれば `env_id` で番号を取り、作成の記録へ `write_marker` で書き込む。成功したら、排他の下で `venv/cli-<hash>` が無いことを読み直し、来歴の印と `.last-used` を書いてから名前を変え、最後に容器と作成の記録を消す（設計書の決定 5 の手順 7）
   - 事後条件: 成功したときは `venv/cli-<hash>` が「使える」状態で、容器と作成の記録は無い
+  - 事前条件: `environ` に `NDF_UV_BIN` がある。`bin/ndf` は、PATH に `uv` があればそのパスを、無ければキャッシュに用意した `uv` の絶対パスを `NDF_UV_BIN` に入れてから `--create` を打つ（今の `bin/ndf` の 62〜92 行）
 - キャッシュのホームは `environ` の `XDG_CACHE_HOME`（無ければ `~/.cache`）の下の `<プラグイン名>` で、`bin/ndf` と同じ規則にする
 
 ### 異常系の処理
@@ -197,6 +199,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | `describe` | `plugin.json` が無い・読めない | プラグインの置き方 | `json.loads`・`OSError` | `LaunchError(2, …)` | 標準エラーに「plugin.json を読めない: <パス>: <理由>」、終了コード 2 | 置き方を直す |
 | `describe` | `uv.lock` が無い・読めない | 同上 | `lock_hash` の `OSError` | `LaunchError(3, …)` | `bin/ndf` が `deps_missing` の結果 JSON で止まる | 同上 |
 | `describe`・`create` | NDF が作っていない同じ名前のディレクトリがある | 利用者が置いた | `state_of` | `LaunchError(3, …)`。理由は設計書の決定 5 の表の文 | `deps_missing` の結果 JSON | そのディレクトリを移して打ち直す |
+| `create` | `environ` に `NDF_UV_BIN` が無い | `bin/ndf` を通らずに呼んだ | `create` の最初 | 作らずに `LaunchError(3, …)` | `deps_missing` の結果 JSON | `bin/ndf` から打ち直す |
 | `create` | `.in-use` を開けないかロックを取れない | 利用者のファイルかリンク | `hold` が `None` | 作らずに `LaunchError(3, …)`。理由にそのパスを載せる | 同上 | ファイルを移して打ち直す |
 | `create` | `uv venv` か `uv sync` が失敗する | ネットワーク・Python の要件 | `run_uv` の終了コード | 容器を `remove_trash` で消してから `LaunchError(3, <uv の error: の行か最後の行>)` | 同上 | 失敗した呼び出しの Python は残らない。打ち直せば作り直す |
 | `create` | 名前を変える前に `venv/cli-<hash>` がある | 排他を持たないものが置いた | 名前を変える前の `os.lstat` | 容器を消してから `LaunchError(3, …)` | 同上 | — |
@@ -209,15 +212,15 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | --- | --- | --- | --- |
 | `describe` | `bin/ndf` の 39 行目の `python3 -c`、`env.Ident.of` | 2 つを読んだ | 39 行目の読み方を移す。`Ident.of` は `env.py` を読むので、起動の所要が増える（決定 2） |
 | `create` | `env.prepare`・`env._uv_sync` | `env.py` を読んだ | 使えない。hook の環境は一時の場所で `uv sync` だけで作り、Python を固定しない（決定 1・決定 5） |
-| `run_uv` | `env._uv_sync` の `subprocess.run` | `env.py` を読んだ | 同じ形（`capture_output`）にする |
+| `run_uv` | `env._uv_sync` の `subprocess.run`、`bin/ndf` の `NDF_UV_BIN` | 2 つを読んだ | 同じ形（`capture_output`）にする。uv の実行ファイルは `bin/ndf` が解決した `NDF_UV_BIN` を使う |
 | `main` | 無し | — | 新設する |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `describe` | 違う中身の `uv.lock` で違うパス、同じ中身で同じパス。使える環境で 4 行目に Python、5 行目に番号 | 環境が無いと、壊れた環境で 4 行目・5 行目が `-` | 来歴の無い同じ名前のディレクトリで終了コード 3、中身と更新時刻は変わらない。`uv.lock` が読めず 3、`plugin.json` が読めず 2 |
-| `create` | uv を差し替えて呼ぶと、排他を取ってから読み直し、置いた環境の Python を返す | 排他を取った直後に環境が置かれると uv を呼ばない | uv の失敗で `venv/cli-<hash>` も容器も残らず終了コード 3。壊れた環境は退避して作り直す。`.in-use` がリンクなら作らずに 3 |
+| `describe` | 違う中身の `uv.lock` で違うパス、同じ中身で同じパス。使える環境で 4 行目に Python、5 行目に番号 | 環境が無いと、壊れた環境で 4 行目・5 行目が `-`。`mark_used` が共有のロックを待つ間に環境が退避されると 4 行目・5 行目が `-` | 来歴の無い同じ名前のディレクトリで終了コード 3、中身と更新時刻は変わらない。`uv.lock` が読めず 3、`plugin.json` が読めず 2 |
+| `create` | uv を差し替えて呼ぶと、排他を取ってから読み直し、置いた環境の Python を返す。空のキャッシュからの作成で、差し替えた uv の起動は `venv` と `sync` の 2 回だけで、どちらの argv の先頭も `environ["NDF_UV_BIN"]`（PATH に無いパス）である | 排他を取った直後に環境が置かれると uv を呼ばない。名前を変える処理を差し替えて、変えた直後に止めると、次の `state_of` は「使える」と読む。来歴の印を書いた後、名前を変える前に止めると、次の `create` が作り直す | uv の失敗で `venv/cli-<hash>` も容器も残らず終了コード 3。`uv venv` が環境を残して非ゼロで終わっても、容器も記録も残らない。壊れた環境は退避して作り直す。`.in-use` がリンクなら作らずに 3。`NDF_UV_BIN` が無ければ uv を呼ばずに 3 |
 | `main` | 標準出力は 5 行だけ | — | 失敗のとき標準出力は空 |
 
 ## 起動スクリプト（`bin/ndf`）
@@ -232,11 +235,16 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | --- | --- | --- |
 | 39 行 | `python3 -c` で `plugin.json` の名前とバージョンを読む | `meta="$(python3 -I "$root/bin/launch_info.py" "$root" 2>&1)" && code=0 \|\| code=$?` で 5 行を受け、`code` が 2 なら今と同じく終了コード 2、3 なら `stop_deps_missing "$meta"`。成功ならヒアストリングで 5 回 `read` する |
 | 98 行 | `UV_PROJECT_ENVIRONMENT="$cache_home/venv/$version"` | `UV_PROJECT_ENVIRONMENT` を 3 行目の環境のパスにする |
-| uv を用意した後 | — | 4 行目が `-` なら、`python3 -I "$root/bin/launch_info.py" "$root" --create` を同じ形で打ち、返った 5 行で読み直す |
-| 115 行と `exec` の行 | `uv sync …`・`uv run --no-sync …` | どちらにも `--python <4 行目のパス>` を付ける |
+| uv を用意し `truthy` を定義した後（92 行の `export NDF_UV_BIN` と 103 行の `truthy` の後、115 行の前） | — | 4 行目が `-` のとき、`UV_NO_SYNC` が真なら `--create` を打たずに `stop_deps_missing` で止まる。理由は「同期を止める UV_NO_SYNC が真で、この uv.lock の環境がまだ無い。UV_NO_SYNC を外して打ち直す」とする。真でなければ、`python3 -I "$root/bin/launch_info.py" "$root" --create` を同じ形で打ち、返った 5 行で読み直し、`created=1` を置く |
+| 115 行 | `uv sync …` | `--python <4 行目のパス>` を付ける。`created=1` のときは打たない（`create` が同じ引数の同期を済ませている） |
+| `exec` の行 | `uv run --no-sync …` | `--python <4 行目のパス>` を付ける |
 | `exec` の前 | — | `export NDF_CLI_VENV_ID=<5 行目>` |
 
 終了コードは `&& code=0 || code=$?` の形で保存する。`set -e` の下でも、コマンド置換の失敗で止まらないようにするためである（決定 2）。
+
+`UV_NO_SYNC` が真で環境が無いときに止まるのは、作成は同期まで済ませないと環境を置けないためである（設計書の決定 5 の手順 5）。同期を止めた利用者の指示に反して同期することはしない。今の `bin/ndf` でも、このときは空の環境で起動し、`start.py` の依存の確かめが `deps_missing` で止まるので、利用者に見える結果は変わらない。
+
+`--create` で得た環境に `uv sync` を打たないのは、`create` が返す環境が、どれも作成の中で同じ `uv.lock` に対して同じ引数で同期を済ませてから置かれたものだからである。排他を待って、ほかの起動が作った環境を受け取った場合も同じである。
 
 ### 異常系の処理
 
@@ -249,7 +257,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `bin/ndf` | 手動確認（設計書のテスト設計の「手動確認」の 1 つ目〜5 つ目） | — | 終了コード 3 を `stop_deps_missing` に渡すことは、レビューする人が読んで確かめる |
+| `bin/ndf` | 手動確認（設計書のテスト設計の「手動確認」の 1 つ目〜5 つ目）。空のキャッシュからの起動で、PATH に `uv` が無くても（キャッシュの `uv` を使って）環境が作られること、uv の `sync` の起動が 1 回だけであることも確かめる | — | 終了コード 3 を `stop_deps_missing` に渡すこと、`UV_NO_SYNC` が真で環境が無ければ `--create` を打たずに止まることは、レビューする人が読んで確かめる |
 
 ## 起動の補助（`bin/start.py`）
 
@@ -310,7 +318,7 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 子の起動の 1 行（`_boot`） | 番号が違う・環境が無い | 親の環境が片付けられた | `cli_venv.hold_running` | `deps_missing` の結果 JSON を出して終わる | 結果 JSON（`deps_missing`） | 親を打ち直す |
-| `mark_used_current` | `.last-used` を確かめられない | 利用者のファイル | `mark_used` が偽 | 更新せずに続ける | 無し | — |
+| `mark_used_current` | `.last-used` を確かめられない | 利用者のファイル | `mark_used` の中 | 更新せずに続ける | 無し | — |
 
 ### 単体テストの観点
 
@@ -348,12 +356,20 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | --- | --- | --- |
 | `prune_cli` | 名前が `cli-[0-9a-f]{16}` に完全一致しない | 触らない |
 | `prune_cli` | 名前は一致するが、`state_of` が「使える」でも「壊れている」でもない | 触らない |
+| `prune_cli` | `state_of` が「壊れている」で、中に `pyvenv.cfg` が無い | 触らない（設計書の決定 4 の対象は `pyvenv.cfg` を必須にする） |
 | `prune_cli` | `.last-used` を確かめられないか、7 日より新しい | 触らない |
 | `_retire_cli_env` | `.in-use` の排他を取れない | 消さない |
 | `_retire_cli_env` | 排他の下で読み直すと条件が崩れている | 消さない |
 | `_retire_cli_env` | 上のどれにも当たらない | 退避して消す |
 | `prune_cli`（前回の残り） | `.cli-trash-*.json`・`.cli-creating-*.json` が NDF の形 | `remove_trash`。`.cli-creating-` は記録の hash の `.in-use` の排他を待たずに取れたときだけ |
 | `prune_cli`（前回の残り） | 記録の無い `.cli-trash-*` | 触らない |
+
+自動の片付けと起動の時の修復は、対象の条件が違う。
+
+| 処理 | 対象にする条件 | 来歴の印が一致し `pyvenv.cfg` だけが無い環境 |
+| --- | --- | --- |
+| 自動の片付け（`prune_cli`） | 設計書の決定 4 の「対象」の 5 つ（`pyvenv.cfg` を必須にする） | 消さない |
+| 起動の時の修復（`create`） | 設計書の決定 5 の表の「来歴の印は一致するが壊れている」（来歴の印と番号の一致だけを求める） | 次の `ndf` の起動が `--create` で退避して作り直す。退避した容器は `remove_trash` が消す |
 
 - 繰り返しの終わる条件: `venv/` の直下を 1 回だけ走査する
 - 計算量の注意: 消す環境 1 つにつき `shutil.rmtree` が数百 ms 掛かる。切り離したプロセスで走るので、起動の所要には入らない
@@ -397,5 +413,5 @@ docs/specifications/ndf-rebuild.md   決定 89 の表の NDF のコマンドの�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `kick_cli_prune` | 予定時刻を過ぎていれば 1 回起動し、`.cli-prune-next` を先へ進める | 2 回続けて呼んでも 1 回だけ起動する | `.cli-prune-next` が利用者のファイルかリンクなら起動せず、中身と更新時刻は変わらない |
-| `prune_cli` | 古く、ロックの無い `cli-` の環境を消し、`.in-use` を残す | 排他の後に読み直した `.last-used` が新しければ消さない | 設計書のテスト設計の 6・I3 と 6・I4 の行（バージョンの名前の環境・`<名前>.lock`・hook の環境・`cli-<hash>.bak`・来歴の無い環境・リンクの記録・差し替えた環境・利用者の `.last-used`） |
+| `prune_cli` | 古く、ロックの無い `cli-` の環境を消し、`.in-use` を残す | 排他の後に読み直した `.last-used` が新しければ消さない | 設計書のテスト設計の 6・I3 と 6・I4 の行（バージョンの名前の環境・`<名前>.lock`・hook の環境・`cli-<hash>.bak`・来歴の無い環境・リンクの記録・差し替えた環境・利用者の `.last-used`）。来歴の印が一致し `pyvenv.cfg` だけが無い環境は、古くても消さない |
 | `prune_cli`（前回の残り） | 記録と番号の一致する容器を消す | 容器が無ければ記録だけを消す | 記録の無い容器・番号の違う容器・差し替えた `env`・作成中の `.cli-creating-` を消さない |

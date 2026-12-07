@@ -46,7 +46,7 @@
 ### Task 2: 環境の名前と記録の規則を 1 か所に置く
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/cli_venv.py`・`plugins/ndf/src/ndf/domains/hooks/env.py::lock_hash`・`plugins/ndf/tests/bin/test_launch_info.py`
-- **変更内容:** 詳細設計の「環境の名前と記録の規則」の関数の仕様のうち、起動の経路が使うものを作る（設計書の決定 2・決定 3・決定 5）。作る関数は、`lock_hash`・`paths`・`env_id`・`open_record`・`read_marker`・`write_marker`・`hold`・`mark_used`・`state_of`・`retire_to_trash` である。作るクラスは、`Paths`・`State`・`CliVenvError` である。`env.lock_hash` は `cli_venv.lock_hash` を呼ぶ形にする
+- **変更内容:** 詳細設計の「環境の名前と記録の規則」の関数の仕様のうち、起動の経路が使うものを作る（設計書の決定 2・決定 3・決定 5）。作る関数は、`lock_hash`・`paths`・`env_id`・`open_record`・`read_marker`・`write_marker`・`hold`・`mark_used`・`state_of`・`retire_to_trash`・`remove_trash` である。`remove_trash` をここで作るのは、Task 3 の `create` が uv の失敗と壊れた環境の作り直しの後始末に使うためである。Task 6 の片付けは同じ関数を呼ぶ。作るクラスは、`Paths`・`State`・`CliVenvError` である。`env.lock_hash` は `cli_venv.lock_hash` を呼ぶ形にする
 - **満たす受け入れ条件:** 4006:1・4006:2
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは次のとおりである
   - `uv.lock` の中身が違えば hash が違い、同じなら同じ
@@ -55,6 +55,7 @@
   - `write_marker` が利用者の内容のファイルを置き換えない
   - `mark_used` が共有のロックの下で NDF の形の `.last-used` の時刻だけを更新する
   - `state_of` が 4 つの状態を分ける
+  - `remove_trash` が記録と番号の一致する容器だけを消し、差し替えた `env` と容器へ追加したファイルがあれば何も消さない
 
   `cli_venv.py` の単体のテストは、使う側の `test_launch_info.py` に置く（モジュールマップのテストのファイルに `cli_venv.py` だけのものが無いため）
 
@@ -92,8 +93,8 @@
 
 ### Task 6: 使われなくなった NDF の環境を片付ける
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/cli_venv.py::remove_trash`・`plugins/ndf/src/ndf/domains/hooks/env.py::kick_cli_prune`・`plugins/ndf/src/ndf/domains/hooks/env.py::prune_cli`・`plugins/ndf/src/ndf/domains/hooks/env.py::_retire_cli_env`・`plugins/ndf/src/ndf/domains/hooks/env.py::main`・`plugins/ndf/bin/start.py::prune_due`・`plugins/ndf/bin/start.py::main`・`plugins/ndf/contracts/limits/hook.venv-keep.json`・`plugins/ndf/contracts/limits/cli.venv-prune-interval.json`・`plugins/ndf/tests/domains/hooks/test_env.py`・`plugins/ndf/tests/bin/test_start.py`
-- **変更内容:** 詳細設計の「環境の片付け」の関数の仕様と分岐の条件、「起動の補助」の `prune_due` と `main` の片付けの部分、`cli_venv.remove_trash` のとおり（決定 4）。間隔の設定を新設し、`hook.venv-keep` の `summary` を書き足す
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/hooks/env.py::kick_cli_prune`・`plugins/ndf/src/ndf/domains/hooks/env.py::prune_cli`・`plugins/ndf/src/ndf/domains/hooks/env.py::_retire_cli_env`・`plugins/ndf/src/ndf/domains/hooks/env.py::main`・`plugins/ndf/bin/start.py::prune_due`・`plugins/ndf/bin/start.py::main`・`plugins/ndf/contracts/limits/hook.venv-keep.json`・`plugins/ndf/contracts/limits/cli.venv-prune-interval.json`・`plugins/ndf/tests/domains/hooks/test_env.py`・`plugins/ndf/tests/bin/test_start.py`
+- **変更内容:** 詳細設計の「環境の片付け」の関数の仕様と分岐の条件、「起動の補助」の `prune_due` と `main` の片付けの部分のとおり（決定 4）。容器と記録を消す処理は、Task 2 で作った `cli_venv.remove_trash` を呼ぶ。間隔の設定を新設し、`hook.venv-keep` の `summary` を書き足す
 - **満たす受け入れ条件:** 4006:6
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは、設計書のテスト設計の次の行である
   - 6・I3、6・I4 の `test_env.py` の行（共有のロックを持たれた環境・排他の後の読み直し・消さない名前と記録・退避の記録の照合・作成中の容器）
@@ -113,7 +114,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | uv.lock ごとの環境で起動する | Task 1・2・3・4 | 4006:1・4006:2・4006:4・4006:5・4006:7 | 680 | 1 | 無し | 2 |  |
 | 走っているプロセスのロック | Task 5 | 4006:3・4006:4・4006:6 | 430 | 2 | uv.lock ごとの環境で起動する（hold_running・mark_used_current が名前と記録の規則（cli_venv.py の paths・hold・mark_used）を使う。同じ cli_venv.py と test_start.py も触る） | 5 |  |
-| 使われなくなった環境の片付け | Task 6 | 4006:6 | 640 | 3 | uv.lock ごとの環境で起動する（片付けが来歴の印と記録の規則（cli_venv.py の state_of・open_record・hold・retire_to_trash）を使う）、走っているプロセスのロック（ロックを持つ側が無いまま片付けを入れると、走っているプロセスの環境を消しうる。同じ start.py::main と test_start.py も触る） | 7 |  |
+| 使われなくなった環境の片付け | Task 6 | 4006:6 | 640 | 3 | uv.lock ごとの環境で起動する（片付けが来歴の印と記録の規則（cli_venv.py の state_of・open_record・hold・retire_to_trash・remove_trash）を使う）、走っているプロセスのロック（ロックを持つ側が無いまま片付けを入れると、走っているプロセスの環境を消しうる。同じ start.py::main と test_start.py も触る） | 7 |  |
 
 ## 並列と直列
 
@@ -121,7 +122,7 @@
 | --- | --- | --- | --- |
 | 1 | uv.lock ごとの環境で起動する | uv.lock ごとの環境で起動する: 切り替えの閾値を 80% にする（#2588）、来歴の記録とロックのファイル（#5160）、保存先の見分けと用意（#5160）、取り直しの順序をテストが決める（#5241） | 無し |
 | 2 | 走っているプロセスのロック | 走っているプロセスのロック: 切り替えの閾値を 80% にする（#2588）、来歴の記録とロックのファイル（#5160）、保存先の見分けと用意（#5160）、取り直しの順序をテストが決める（#5241） | uv.lock ごとの環境で起動する → 走っているプロセスのロック: hold_running・mark_used_current が名前と記録の規則（cli_venv.py の paths・hold・mark_used）を使う。同じ cli_venv.py と test_start.py も触る |
-| 3 | 使われなくなった環境の片付け | 使われなくなった環境の片付け: 切り替えの閾値を 80% にする（#2588）、来歴の記録とロックのファイル（#5160）、保存先の見分けと用意（#5160）、取り直しの順序をテストが決める（#5241） | uv.lock ごとの環境で起動する → 使われなくなった環境の片付け: 片付けが来歴の印と記録の規則（cli_venv.py の state_of・open_record・hold・retire_to_trash）を使う<br>走っているプロセスのロック → 使われなくなった環境の片付け: ロックを持つ側が無いまま片付けを入れると、走っているプロセスの環境を消しうる。同じ start.py::main と test_start.py も触る |
+| 3 | 使われなくなった環境の片付け | 使われなくなった環境の片付け: 切り替えの閾値を 80% にする（#2588）、来歴の記録とロックのファイル（#5160）、保存先の見分けと用意（#5160）、取り直しの順序をテストが決める（#5241） | uv.lock ごとの環境で起動する → 使われなくなった環境の片付け: 片付けが来歴の印と記録の規則（cli_venv.py の state_of・open_record・hold・retire_to_trash・remove_trash）を使う<br>走っているプロセスのロック → 使われなくなった環境の片付け: ロックを持つ側が無いまま片付けを入れると、走っているプロセスの環境を消しうる。同じ start.py::main と test_start.py も触る |
 
 ## リファクタリングの時機
 

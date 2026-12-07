@@ -94,7 +94,6 @@
       "id": "T6",
       "title": "使われなくなった NDF の環境を片付ける",
       "files": [
-        "plugins/ndf/src/ndf/core/cli_venv.py::remove_trash",
         "plugins/ndf/src/ndf/domains/hooks/env.py::kick_cli_prune",
         "plugins/ndf/src/ndf/domains/hooks/env.py::prune_cli",
         "plugins/ndf/src/ndf/domains/hooks/env.py::_retire_cli_env",
@@ -147,7 +146,7 @@
       "after": [
         {
           "unit": "uv.lock ごとの環境で起動する",
-          "reason": "片付けが来歴の印と記録の規則（cli_venv.py の state_of・open_record・hold・retire_to_trash）を使う"
+          "reason": "片付けが来歴の印と記録の規則（cli_venv.py の state_of・open_record・hold・retire_to_trash・remove_trash）を使う"
         },
         {
           "unit": "走っているプロセスのロック",
