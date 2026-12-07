@@ -422,9 +422,9 @@ def lift_rows(view: PlanView, lanes: Lanes) -> frozenset[tuple[str, str]]:
 
 
 def _lift_ends(view: PlanView, lanes: Lanes, name: str, row_key: str, ref: str) -> list[tuple[str, str]]:
-    """組 1 つの、`lift_rows` に入る行。"""
+    """組 1 つの、`lift_rows` に入る行。参照先が終わっていないこと（`after_met` が偽）は `lift_pairs` が済ませている。"""
     other, key = _target(ref)
-    if key is None or after_met(ref, lanes):
+    if key is None:
         return []
     ends = [(name, row_key), (other, key)]
     if any(end in view.released for end in ends):
