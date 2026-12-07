@@ -162,6 +162,39 @@ def save_migrate_record(root: Path, record: MigrateRecord) -> None:
         worker_paths.write_file(wd, RECORD, json.dumps(dataclasses.asdict(record), ensure_ascii=False), private=True)
 
 
+PARKED = "parked.json"
+# 一時の名前へ退避したファイル 1 つ（退避先のディレクトリ, 退避先の名前, 元のディレクトリ, 元の名前, デバイス, i ノード）。
+# ディレクトリは `issues/` なら空、Issue のディレクトリならその名前
+Parked = tuple[str, str, str, str, int, int]
+
+
+def load_parked(root: Path) -> list[Parked]:
+    """退避の記録（退避する前に書き、元へ戻すか移し終えたら消す）。無ければ空。読めなければ `MigrateError`。"""
+    with contextlib.ExitStack() as stack:
+        wd = open_migrate_dir(stack, root, create=False)
+        if wd is None:
+            return []
+        try:
+            data = worker_paths.read_bytes(wd, PARKED, owned=True)
+            rows = json.loads(data) if data is not None else []
+            return [(str(a), str(b), str(c), str(d), int(e), int(f)) for a, b, c, d, e, f in rows]
+        except (worker_paths.EntryError, ValueError, TypeError) as exc:
+            raise MigrateError(
+                "precondition", f"退避の記録 {wd.path / PARKED} を読めない。確かめて消してからもう一度実行する: {exc}"
+            ) from None
+
+
+def save_parked(root: Path, rows: list[Parked]) -> None:
+    """退避の記録を書く（空なら消す）。"""
+    with contextlib.ExitStack() as stack:
+        wd = open_migrate_dir(stack, root, create=True)
+        assert wd is not None
+        if rows:
+            worker_paths.write_file(wd, PARKED, json.dumps(rows), private=True)
+        else:
+            worker_paths.remove_file(wd, PARKED)
+
+
 @contextlib.contextmanager
 def migrate_lock(root: Path) -> Iterator[None]:
     """作業場所の移行を 1 つずつにする。ほかの migrate が持っていれば `MigrateError`（`store_in_use`）。

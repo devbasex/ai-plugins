@@ -38,6 +38,9 @@ from ndf.domains.records.issues_migrate_record import (
     load_migrate_record as _load_record,
     make_dir as _make_dir,
     migrate_lock as _migrate_lock,
+    Parked,
+    load_parked,
+    save_parked,
     save_migrate_record as _save_record,
 )
 
@@ -627,7 +630,7 @@ def _move_untracked(root: Path, git: Git, moves: Sequence[UntrackedMove], step: 
     両方の版を移し終えた組は、承認が後で取り消されても片方の版だけを戻さず、移し終えた組として扱う。"""
     if not moves:
         return issues_untracked.Outcome([], [], [])
-    recover_parked(root, moves)  # 前の実行が一時の名前へ移した後に止まっていれば、元へ戻してから照らし直す
+    recover_parked(root)  # 前の実行が一時の名前へ移した後に止まっていれば、元へ戻してから照らし直す
     refs = [m.approval for m in moves if m.approval is not None]
     holding = contextlib.nullcontext(step.confirmed) if step.confirmed is not None else step.approvals.hold(root, refs)
     with holding as ok:
@@ -670,73 +673,85 @@ def _approved_leaf(wd: worker_paths.WorkDir, name: str, expected: Optional[str])
         return st.st_dev, st.st_ino
 
 
-def _park_name(name: str, new: str) -> str:
-    """`name` を `new` へ移す途中で使う一時の名前。移す組から決まる名前なので、途中で止まっても次の実行が見つけて元へ戻せる。"""
-    key = hashlib.sha256(name.encode() + b"\0" + new.encode()).hexdigest()[:16]
-    return f".ndf-migrate-park-{key}"
+def _drop_parked(root: Path, entry: Parked) -> None:
+    rows = load_parked(root)
+    if entry in rows:
+        rows.remove(entry)
+        save_parked(root, rows)
 
 
-def _move_verified(src: worker_paths.WorkDir, name: str, dst: worker_paths.WorkDir, new: str, expected: Optional[str]) -> Optional[str]:
+def _move_verified(root: Path, src: _Dir, name: str, dst: _Dir, new: str, expected: Optional[str]) -> Optional[str]:
     """`src` の `name` が承認した版（SHA-256 が `expected`）のときだけ、`dst` の `new` へ上書きしない名前の変更で移す。移せば None。
 
     動かす前に、記述子から開いた `name` が承認した版かを照らし、違えば動かさずに `rewrite_changed` を返す。名前で照らしてから名前で
-    移すと、間に差し替えられたファイルを移しうる。そこで、移す組から決まる一時の名前（`_park_name`）へ移してから、そのファイルが
-    照らしたファイル（同じ（デバイス, i ノード）と中身）かを照らし、合えば `new` へ移す。照らして違えば `rewrite_changed`、`new` が
-    塞がっていれば `conflict` で、どちらも一時の名前から `name` へ戻す。戻す先が塞がって戻せなければ、実際に残したパスを添えた
-    `MigrateError` で止まる。一時の名前へ移した後に止まったときは、次の実行が `recover_parked` で元へ戻す。"""
-    mine = _approved_leaf(src, name, expected)
+    移すと、間に差し替えられたファイルを移しうる。そこで、この呼び出しだけが使う一時の名前へ移してから、そのファイルが照らした
+    ファイル（同じ（デバイス, i ノード）と中身）かを照らし、合えば `new` へ移す。照らして違えば `rewrite_changed`、`new` が塞がって
+    いれば `conflict` で、どちらも一時の名前から `name` へ戻す。戻す先が塞がって戻せなければ、実際に残したパスを添えた `MigrateError`
+    で止まる。一時の名前へ移す前に、退避先・元の名前・（デバイス, i ノード）を退避の記録に書く。途中で止まったときは、次の実行が
+    記録と同じファイルだけを元へ戻す（`recover_parked`。記録に無いファイル・別のファイルには触れない）。"""
+    mine = _approved_leaf(src.wd, name, expected)
     if mine is None:
         return issues_untracked.REWRITE_CHANGED
-    temp = _park_name(name, new)
+    temp = f".ndf-migrate-park-{secrets.token_hex(8)}"
+    entry: Parked = (dst.name, temp, src.name, name, *mine)
+    save_parked(root, [*load_parked(root), entry])
     try:
-        rename_noreplace(src, name, dst, temp)
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 照らした後に元が消えた組は、承認した版でないとして残す
-        return issues_untracked.REWRITE_CHANGED
-    except FileExistsError:
-        raise MigrateError("precondition", f"一時の名前 {dst.path / temp} が既にある。確かめて片付けてからもう一度実行する") from None
-    reason = None if _approved_leaf(dst, temp, expected) == mine else issues_untracked.REWRITE_CHANGED
+        rename_noreplace(src.wd, name, dst.wd, temp)
+    except (FileNotFoundError, FileExistsError) as exc:
+        _drop_parked(root, entry)
+        if isinstance(exc, FileExistsError):
+            raise MigrateError("precondition", f"一時の名前 {dst.wd.path / temp} が既にある。もう一度実行する") from None
+        return issues_untracked.REWRITE_CHANGED  # 照らした後に元が消えた組は、承認した版でないとして残す
+    reason = None if _approved_leaf(dst.wd, temp, expected) == mine else issues_untracked.REWRITE_CHANGED
     if reason is None:
         try:
-            rename_noreplace(dst, temp, dst, new)
-            return None
+            rename_noreplace(dst.wd, temp, dst.wd, new)
         except FileExistsError:  # noqa: NDF401 ファイル: 照らした後に移し先が現れたら、移さずに元へ戻して衝突として返す
             reason = "conflict"
-    _unpark(dst, temp, src, name)
+    if reason is not None:
+        _unpark(dst.wd, temp, src.wd, name)
+    _drop_parked(root, entry)
     return reason
 
 
+@dataclasses.dataclass(frozen=True)
+class _Dir:
+    """開いたディレクトリと、退避の記録に書く名前（`issues/` なら空、Issue のディレクトリならその名前）。"""
+
+    wd: worker_paths.WorkDir
+    name: str
+
+
 def _unpark(dst: worker_paths.WorkDir, temp: str, src: worker_paths.WorkDir, name: str) -> None:
-    """一時の名前 `temp` のファイルを元の `name` へ戻す。元のパスが塞がって戻せなければ、残したパスを添えて `MigrateError` で止まる。"""
+    """一時の名前 `temp` のファイルを元の `name` へ戻す。元のパスが塞がって戻せなければ、残したパスを添えて `MigrateError` で止まる
+    （退避の記録は残し、片付けた後の次の実行がもう一度戻す）。"""
     try:
         rename_noreplace(dst, temp, src, name)
     except FileExistsError:
         raise MigrateError(
             "precondition",
             f"{name} を照らすために一時の名前 {dst.path / temp} へ移した後、元のパス {src.path / name} に別のファイルが現れて戻せない。"
-            "どちらを残すかを確かめ、一時の名前のファイルを片付けてからもう一度実行する",
+            "どちらを残すかを確かめ、元のパスを空けてからもう一度実行する",
         ) from None
 
 
-def recover_parked(root: Path, moves: Sequence[UntrackedMove]) -> None:
-    """前の実行が一時の名前へ移した後に止まったファイルを、元の名前へ戻す（`_move_verified` の途中から続ける）。
+def recover_parked(root: Path) -> None:
+    """前の実行が一時の名前へ退避した後に止まったファイルを、元の名前へ戻す（`_move_verified` の途中から続ける）。
 
-    移す途中なら一時の名前は移し先の Issue のディレクトリに、戻す途中なら `issues/` にある。どちらも中身によらず、動かす前の
-    名前（移す途中なら旧いパス、戻す途中なら新しいパス）へ戻す。戻した後は、移す処理が今の状態を照らし直して続ける。
-    worktree の版が無い組・一時の名前が無い組は何もしない。"""
-    tree_moves = [m for m in moves if m.before is not None]
-    if not tree_moves:
+    退避の記録にある一時の名前のファイルが、記録した（デバイス, i ノード）のときだけ戻す。一時の名前が無い（移し終えた・戻し終えた）
+    記録と、別のファイルに置き換わった記録は、ファイルに触れずに記録から外す。戻した後は、移す処理が今の状態を照らし直して続ける。"""
+    rows = load_parked(root)
+    if not rows:
         return
     with _issues_dir(root) as issues:
-        for m in tree_moves:
-            name, new = posixpath.basename(m.source), posixpath.basename(m.target)
+        for entry in rows:
+            temp_dir, temp, origin_dir, name, dev, ino = entry
             with contextlib.ExitStack() as stack:
-                folder = _open_issue_dir(issues, stack, _folder(m.target), create=False)
-                if folder is None:
-                    continue
-                if _stat_entry(folder, _park_name(name, new)) is not None:
-                    _unpark(folder, _park_name(name, new), issues, name)
-                if _stat_entry(issues, _park_name(new, name)) is not None:
-                    _unpark(issues, _park_name(new, name), folder, new)
+                there = issues if not temp_dir else _open_issue_dir(issues, stack, temp_dir, create=False)
+                back = issues if not origin_dir else _open_issue_dir(issues, stack, origin_dir, create=False)
+                if there is not None and back is not None and _file_key(_stat_entry(there, temp)) == (dev, ino):
+                    _unpark(there, temp, back, name)
+            _drop_parked(root, entry)
 
 
 def _move_untracked_file(root: Path, source: str, target: str, expected: Optional[str]) -> Optional[str]:
@@ -749,7 +764,7 @@ def _move_untracked_file(root: Path, source: str, target: str, expected: Optiona
             assert folder is not None
             if _stat_entry(folder, new) is not None:
                 return "conflict"
-            return _move_verified(issues, name, folder, new, expected)
+            return _move_verified(root, _Dir(issues, ""), name, _Dir(folder, _folder(target)), new, expected)
     except NoReplaceUnsupported:
         return NOREPLACE_UNSUPPORTED
     except OSError as exc:
@@ -766,7 +781,10 @@ def _move_untracked_back(root: Path, source: str, target: str, expected: Optiona
             folder = _open_issue_dir(issues, stack, _folder(target), create=False)
             if folder is None:
                 return False
-            return _move_verified(folder, posixpath.basename(target), issues, posixpath.basename(source), expected) is None
+            back = _move_verified(
+                root, _Dir(folder, _folder(target)), posixpath.basename(target), _Dir(issues, ""), posixpath.basename(source), expected
+            )
+            return back is None
     except NoReplaceUnsupported:  # noqa: NDF401 ファイル: 戻せない組は移した先に残し、呼び手が続ける組にする
         return False
 

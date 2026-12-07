@@ -14,7 +14,7 @@ import dataclasses
 import hashlib
 import json
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
@@ -319,11 +319,6 @@ class Outcome:
     pending: list[UntrackedMove]
 
 
-def _links_rewritten(m: UntrackedMove) -> bool:
-    """どちらかの版で相対リンクを直す組か（移す組がすべて移る前提で求めた書き換えを持つ）。"""
-    return m.after != m.before or m.index_after != m.index_before
-
-
 def move_approved(
     root: Path,
     git: Git,
@@ -352,7 +347,8 @@ def move_approved(
         left = [{"path": m.source, "target": m.target, "reason": REWRITE_CHANGED} for m in moves if None in states[m.source]]
         ok = [m for m in moves if None not in states[m.source]]
         blocked = [*held, *(m for m in moves if None in states[m.source])]
-        undone, stuck = _stop_dependents(ok, states, move_back, set(), _dependency(root, git, ok, blocked)) if blocked else ([], [])
+        reader = _Bodies(root, git, moves)
+        undone, stuck = _stop_closure(ok, states, move_back, set(), reader, blocked) if blocked else ([], [])
         ok = [m for m in ok if m not in undone and m not in stuck]
         info = _entry_lines([m for m in ok if states[m.source][0] == "todo"], back=False)
         if info:
@@ -372,14 +368,14 @@ def move_approved(
     if failed:
         rest = [m for m in ok if m not in failed]
         blocked += failed
-        more_undone, more_stuck = _stop_dependents(rest, states, move_back, renamed, _dependency(root, git, rest, blocked))
+        more_undone, more_stuck = _stop_closure(rest, states, move_back, renamed, reader, [*blocked, *undone, *stuck])
         ok = [m for m in rest if m not in more_undone and m not in more_stuck]
         undone += more_undone
         stuck += more_stuck
     left += [{"path": m.source, "target": m.target, "reason": REWRITE_CHANGED} for m in (*undone, *stuck)]
     # 戻せない組が残るときは、それが指す移らなかった組（承認を確かめられない組も含む）も記録に残し、次の実行でも依存先が
     # 移っていないと分かるようにする
-    pending = [*stuck, *blocked] if stuck else []
+    pending = [*stuck, *blocked, *undone] if stuck else []
     rewriting = [m for m in ok if states[m.source][1] in ("todo", "rewrite") and m.after != m.before]
     got = git.blobs(*(str(m.after_blob) for m in rewriting)) if rewriting else []
     bodies = dict(zip((m.source for m in rewriting), got))
@@ -415,8 +411,8 @@ def _stop_dependents(
     stuck: list[UntrackedMove] = []
     for m in rest:
         index_state, tree_state = states[m.source]
-        if not _links_rewritten(m) or (index_state, tree_state) == ("done", "done") or not depends(m):
-            continue  # リンクを直さない組・前の実行が両方の版を移し終えた組・移らない組を指さない組は、そのまま移し終える
+        if (index_state, tree_state) == ("done", "done") or not depends(m):
+            continue  # 前の実行が両方の版を移し終えた組と、移らない組を指さない組は、そのまま移し終える
         moved_tree = m.before is not None and (tree_state == "rewrite" or (tree_state == "todo" and m.source in renamed))
         unmoved_tree = m.before is None or (tree_state == "todo" and m.source not in renamed)
         if unmoved_tree or (moved_tree and move_back(m.source, m.target, m.before)):
@@ -426,27 +422,58 @@ def _stop_dependents(
     return undone, stuck
 
 
-def _dependency(
-    root: Path, git: Git, candidates: Sequence[UntrackedMove], blocked: Sequence[UntrackedMove]
-) -> Callable[[UntrackedMove], bool]:
-    """組の、どちらかの版の元の本文（承認した書き換える前の版）に、移らない組の旧いパスを指すリンクがあるかを返す関数。
+class _Bodies:
+    """組の両方の版の元の本文（承認した書き換える前の版）を読む。インデックスの版の blob は、最初に要るときに 1 回の git の起動で
+    すべての組の分をまとめて読み、同じ実行の中で使い回す。"""
 
-    リンクは移す前のパスを起点に解決する。worktree の版は今ある場所（旧いパスか、前の実行が移した新しいパス）から読み、
-    インデックスの版は記録の blob を git の 1 回の起動でまとめて読む。読めない版は依存するものとして扱う（多めに止める）。"""
-    gone = {m.source for m in blocked}
-    wanted = [m for m in candidates if _links_rewritten(m) and m.index_blob is not None]
-    blobs = dict(zip((m.source for m in wanted), git.blobs(*(str(m.index_blob) for m in wanted)))) if wanted and gone else {}
+    def __init__(self, root: Path, git: Git, moves: Sequence[UntrackedMove]) -> None:
+        self._root, self._git, self._moves = root, git, moves
+        self._index: Optional[dict[str, Optional[bytes]]] = None
 
-    def depends(m: UntrackedMove) -> bool:
+    def of(self, m: UntrackedMove) -> list[Optional[bytes]]:
+        """worktree の版は今ある場所（旧いパスか、前の実行が移した新しいパス）から、インデックスの版は記録の blob から読む。"""
         bodies: list[Optional[bytes]] = []
         if m.before is not None:
-            tree = file_bytes(root, m.source)
-            bodies.append(tree if tree is not None else file_bytes(root, m.target))
+            tree = file_bytes(self._root, m.source)
+            bodies.append(tree if tree is not None else file_bytes(self._root, m.target))
         if m.index_blob is not None:
-            bodies.append(blobs.get(m.source))
-        return any(b is None or issues_decide.links_to(m.source, b.decode("utf-8", SURROGATE), gone) for b in bodies)
+            if self._index is None:
+                staged = [u for u in self._moves if u.index_blob is not None]
+                self._index = dict(zip((u.source for u in staged), self._git.blobs(*(str(u.index_blob) for u in staged))))
+            bodies.append(self._index.get(m.source))
+        return bodies
 
-    return depends
+    def depends(self, gone: Collection[str]) -> Callable[[UntrackedMove], bool]:
+        """組の、どちらかの版の元の本文に、`gone`（移らない組の旧いパス）を指すリンクがあるかを返す関数。リンクは移す前のパスを
+        起点に解決する。本文が変わらない組（同じ Issue のディレクトリへ移る文書どうしのリンク）も数える。読めない版は依存する
+        ものとして扱う（多めに止める）。"""
+
+        def depends(m: UntrackedMove) -> bool:
+            return any(b is None or issues_decide.links_to(m.source, b.decode("utf-8", SURROGATE), gone) for b in self.of(m))
+
+        return depends
+
+
+def _stop_closure(
+    candidates: Sequence[UntrackedMove],
+    states: Mapping[str, tuple[Optional[str], Optional[str]]],
+    move_back: MoveBack,
+    renamed: set[str],
+    reader: _Bodies,
+    blocked: Sequence[UntrackedMove],
+) -> tuple[list[UntrackedMove], list[UntrackedMove]]:
+    """移らない組を指す組を止め、止めた組を指す組も、止める組が増えなくなるまでたどって止める。（止めた組, 戻せなかった組）を返す。"""
+    undone: list[UntrackedMove] = []
+    stuck: list[UntrackedMove] = []
+    gone = {m.source for m in blocked}
+    while True:
+        rest = [m for m in candidates if m not in undone and m not in stuck]
+        more_undone, more_stuck = _stop_dependents(rest, states, move_back, renamed, reader.depends(gone))
+        if not more_undone and not more_stuck:
+            return undone, stuck
+        undone += more_undone
+        stuck += more_stuck
+        gone |= {m.source for m in (*more_undone, *more_stuck)}
 
 
 def _done(root: Path, m: UntrackedMove, entries: Mapping[str, tuple[str, str]]) -> bool:
