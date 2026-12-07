@@ -18,8 +18,8 @@
 | `plugins/ndf/src/ndf/progress/lane/launch.py` | `GOAL_END` を、行の終わりの節と `TURN_END` を埋め込んだ節の 2 つから組む。モジュールの説明も同じ 2 つの終わり方に直す |
 | `plugins/ndf/src/ndf/progress/run_view.py` | `phase_report` のフェーズの待ちの要約の末尾の文字列リテラルを `TURN_END` に替える |
 | `plugins/ndf/src/ndf/progress/gate/entry.py` | `present` で、リリースのリクエストを計画へ出したとき（`kind` が `plan`）だけ、結果の `summary` の末尾に `TURN_END` を足す |
-| `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py` | `check` で、`skip:asked` の後・ルールの判定の前に、レーンの conductor の応答が `TURN_END` を含み、引用の外の本文に利用者への判断の依頼が無い（`reply_wait.asks_user(ctx.reply_prose_lines)` が偽）ときだけ `skip:lane_wait` で通す。バックグラウンドの作業の判定は変えない |
-| `plugins/ndf/src/ndf/domains/hooks/reply_wait.py` | 本文の全体（Markdown の引用・かぎ括弧の引用の中を除く）に、質問・承認・選択を求める見出しか、別の場所の待ちの報告でない回答・承認を待つ文があるかを返す `asks_user` を新設する。今の `read_prose`・`_waits` は変えない |
+| `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py` | `check` で、`skip:asked` の後・ルールの判定の前に、レーンの conductor の応答が `TURN_END` を含み、引用の外の本文に利用者への判断の依頼が無い（`reply_wait.asks_user(ctx.reply_prose_lines)` が偽）ときだけ `skip:lane_wait` で通す。合図を含み `asks_user` が真なら、今のルールの判定に戻さずにその場で変更を要求する（`rule:lane_ask`）。合図の無い応答のバックグラウンドの作業の判定は変えない |
+| `plugins/ndf/src/ndf/domains/hooks/reply_wait.py` | `asks_user` を新設する。判定の条件は設計書の「どこを変えるか」の `reply_wait.py` の行のとおりで、本文の全体（Markdown の引用・かぎ括弧の引用の中を除く）に次のどちらかがあれば真を返す。(1) `_heading_kind` が `ASKS`・`REQUESTS`・`UNSURE` のどれかの見出し（質問・承認・選択を求める見出しと、そのどれかを語の形で決められない見出し。`UNSURE` も含める）(2) 別の場所の待ちの報告でない、回答・承認を待つ文。今の `read_prose`・`_waits` は変えない |
 | `plugins/ndf/skills/development-workflow/references/parallel.md` | レーンの conductor の手順に、3 つの待ちの終え方を足す |
 | `plugins/ndf/tests/progress/test_lane_launch.py` | 目標の終わりの条件が `TURN_END` を含み、部品が行の終わりの節と `TURN_END` の 2 つだけであることを縛るテストを足す |
 | `plugins/ndf/tests/progress/test_plan_held_status.py` | フェーズの待ちの要約が `TURN_END` を含むことを縛るテストを足す |
@@ -56,9 +56,9 @@
 ### Task 4: stop-wait の hook がレーンの待ちの報告を通す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py`・`plugins/ndf/src/ndf/domains/hooks/reply_wait.py`・`plugins/ndf/tests/domains/hooks/test_stop_wait.py`
-- **変更内容:** `check` に、レーンの待ちの報告を通す確かめを足す（決定 3）。レーンの conductor の環境（`actors.relay_plan(os.environ)` が真）で、ルールの判定の前に、応答が `TURN_END` を含み、`reply_wait.asks_user(ctx.reply_prose_lines)` が偽のときだけ `skip:lane_wait` で通す。`asks_user` は本文の全体（Markdown の引用・かぎ括弧の引用の中を除く）を見て、判断を求める見出しか、別の場所の待ちの報告でない回答・承認を待つ文があれば真を返す。語尾では見分けない。判断の依頼は合図より優先する。バックグラウンドの作業の完了待ちには例外を足さず、今の `skip:background` のままにする
+- **変更内容:** `check` に、レーンの待ちの報告を通す確かめを足す（決定 3）。レーンの conductor の環境（`actors.relay_plan(os.environ)` が真）で、ルールの判定の前に、応答が `TURN_END` を含み、`reply_wait.asks_user(ctx.reply_prose_lines)` が偽のときだけ `skip:lane_wait` で通す。`asks_user` は本文の全体（Markdown の引用・かぎ括弧の引用の中を除く）を見て、`ASKS`・`REQUESTS`・`UNSURE` のどれかの見出しか、別の場所の待ちの報告でない回答・承認を待つ文があれば真を返す（条件は設計書の「どこを変えるか」の `reply_wait.py` の行のとおり）。語尾では見分けない。判断の依頼は合図より優先し、`asks_user` が真なら今のルールの判定に戻さず、その場で `rule:lane_ask` として変更を要求する（バックグラウンドの作業・モデルの判定を通らない）。バックグラウンドの作業の完了待ちには例外を足さず、今の `skip:background` のままにする
 - **満たす受け入れ条件:** 5350:3・5350:6・5350:10
-- **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・6、6 の 2 つの補足、3、3 の補足の入力どおり。6 の補足（合図と判断の依頼）は (a)〜(e) の 5 つの入力をすべて置く。(c) は最後の 3 行より前の質問、(d) は判断を求める見出しと本人への待ちの文が同じ応答にある入力、(e) は承認ゲートの要約を引用せずに写した入力で、それぞれ別の実装の誤りを落とす）→ 通す最小の実装 → 整理。条件 10（種別の無い質問を質問の検査が断る）は今の振る舞いで、既存の `plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py` を変えずに通すことで確かめる。条件 4（待つための質問が 1 件も出ない）はこの確かめでは満たさない。既存のテストは、種別の付いた質問がレーンで許されることも確かめており、待つための種別付きの質問は質問の検査を通るためである。条件 4 は Task 5 で扱う
+- **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・6、6 の 2 つの補足、3、3 の補足の入力どおり。6 の補足（合図と判断の依頼）は (a)〜(f) の 6 つの入力をすべて置き、どれもバックグラウンドの作業がある場合と無い場合の両方で、モデルを呼べない状態で `rule:lane_ask` の変更要求になることを確かめる。(c) は最後の 3 行より前の質問で、判断の依頼を今のルールの判定に戻す実装を落とす。(d) は見出しと本人への待ちの文が同じ応答にある場合の回帰の確かめ。(e) は承認ゲートの要約を引用せずに写した入力。(f) は引用の外に判断を求める見出しと待ちでない報告だけがある入力で、見出しの検査を外した実装を落とす）→ 通す最小の実装 → 整理。条件 10（種別の無い質問を質問の検査が断る）は今の振る舞いで、既存の `plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py` を変えずに通すことで確かめる。条件 4（待つための質問が 1 件も出ない）はこの確かめでは満たさない。既存のテストは、種別の付いた質問がレーンで許されることも確かめており、待つための種別付きの質問は質問の検査を通るためである。条件 4 は Task 5 で扱う
 
 ### Task 5: レーンの conductor の手順に 3 つの待ちの終え方を書く
 
