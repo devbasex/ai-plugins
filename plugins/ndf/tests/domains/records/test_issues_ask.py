@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+import os
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -280,10 +282,27 @@ def test_propose_refuses_a_spec_destination_that_was_deleted(root: Path, st: sto
     assert first["status"] == "ok" and (gone["status"], gone["cause"]["kind"]) == ("stopped", "invalid")
 
 
-def test_propose_does_not_resend_a_list_answered_while_asking_github(root: Path, st: store.Store, sprint: str) -> None:
+def _lock_held(root: Path) -> bool:
+    """一覧の保存先のロックを、ほかの記述子が持っているか（待たずに確かめる）。"""
+    fd = os.open(root / ".ndf" / "var" / "issues-lists" / "lock", os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
+def test_propose_holds_the_list_lock_while_asking_github_so_no_answer_slips_in(root: Path, st: store.Store, sprint: str) -> None:
+    """回答は一覧の保存先のロックの中で書くので、照会の間には記録されない。照会の後に記録した回答の一覧は返し直さない。"""
     hub = FakeHub()
     first = _cleanup(st, root, sprint, hub)
-    hub.during = lambda: _answer(st, root, first)  # 照会の間に回答が記録された
+    held: list[bool] = []
+    hub.during = lambda: held.append(_lock_held(root))
+    resent = _cleanup(st, root, sprint, hub)
+    assert held == [True] and resent["metrics"]["list"] == first["metrics"]["list"]
+    _answer(st, root, first)
     again = _cleanup(st, root, sprint, hub)
     assert again["status"] == "ok" and again["metrics"]["list"] != first["metrics"]["list"]
     assert len(_lists(root)) == 2
