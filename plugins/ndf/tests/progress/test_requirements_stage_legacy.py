@@ -175,6 +175,31 @@ def test_without_an_atomic_rename_the_stashed_file_is_not_put_back_and_its_place
         _adopt(tmp_path)
     assert stopped.value.kept == kept and kept.read_bytes() == EDITED and os.stat(kept).st_nlink == 1
     assert not (tmp_path / LEGACY).exists() and sorted(p.name for p in kept.parent.iterdir()) == [kept.name]
+    assert "SHA-256 と違う" in str(stopped.value)  # 戻すことになった理由も載せる（r8-2）
+
+
+def test_without_an_atomic_rename_an_edited_original_is_not_unlinked(tmp_path, monkeypatch):
+    """原子的な移動を使えない環境では、元の名前と同じ inode の退避ファイルが記録と違えば、元の名前から外さずに止まる（r8-1）。"""
+    monkeypatch.setattr(requirements_stage, "_rename_call", lambda: None)
+    kept = _old_stash(tmp_path, EDITED)
+    os.link(kept, tmp_path / LEGACY)
+    with pytest.raises(requirements_stage.MoveStopped) as stopped:
+        _adopt(tmp_path)
+    assert stopped.value.kept == tmp_path / LEGACY and (tmp_path / LEGACY).read_bytes() == EDITED
+
+
+def test_a_new_issue_directory_others_can_replace_keeps_the_old_stash_and_reports_it(tmp_path):
+    """新しい形の Issue のディレクトリをほかの利用者が書き換えられれば、旧い退避ファイルを移さずにその場所を知らせる（r8-3）。"""
+    kept = _old_stash(tmp_path)
+    issue_dir = _adopted(tmp_path).parent.parent
+    issue_dir.mkdir(parents=True)
+    issue_dir.chmod(0o777)
+    try:
+        with pytest.raises(requirements_stage.MoveStopped) as stopped:
+            _adopt(tmp_path)
+    finally:
+        issue_dir.chmod(0o755)
+    assert stopped.value.kept == kept and kept.read_bytes() == BODY and not _adopted(tmp_path).exists()
 
 
 @pytest.mark.parametrize("body", [BODY, EDITED], ids=["recorded", "edited"])
