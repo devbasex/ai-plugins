@@ -25,7 +25,7 @@ from typing import Any, Optional
 from ndf.adapters.git import FULL_SHA, REGULAR_MODES, Git, GitError, main_worktree_of, repo_roots
 from ndf.contracts import result, worker_paths
 from ndf.core import issue_docs, places
-from ndf.domains.records import issues_files, glossary, issues_decide, issues_refs, issues_untracked
+from ndf.domains.records import glossary, issues_decide, issues_refs, issues_untracked
 from ndf.domains.records.issues_decide import MigrateRecord, Move, MovedFile, UntrackedMove
 from ndf.domains.records.issues_scan import TOOL, ScanError, scan
 from ndf.domains.records.issues_migrate_record import (
@@ -710,19 +710,6 @@ class _Batch:
     unmovable: dict[str, str]
 
 
-def _verified(root: Path, git: Git, head: str, history: Sequence[tuple[str, str, str]], present_paths: frozenset[str]) -> list[MovedFile]:
-    """前の移行で移したファイルのうち、移し先の今の中身（`HEAD` にあればそのバージョン、無ければworktree）が移し終えたときと同じもの。"""
-    if not history:
-        return []
-    got = git.blobs(*(f"{head}:{t}" for _, t, _ in history))
-    present: dict[str, str] = {}
-    for (_, t, _), body in zip(history, got):
-        body = body if body is not None else issues_files.file_bytes(root, t)
-        if body is not None:
-            present[t] = hashlib.sha256(body).hexdigest()
-    return issues_decide.verified_history(history, present, present_paths)
-
-
 def _writer(root: Path, git: Git, head: str, in_main: bool) -> tuple[str, bool]:
     """用語集の SSOTのパスと、それを 2 つ目のコミットで書けるか（worktree で `HEAD` にある）。設定を読めなければ（パス無し, 偽）。"""
     try:
@@ -749,7 +736,7 @@ def _migration_batch(
     untracked, bad = issues_untracked.approved_moves(root, git, lists, awaiting, ready_pairs, history) if lists else ([], [])
     held = {u.source for u in untracked} | {b["path"] for b in bad}
     present_paths = found.occupied | {f.path for f in found.files}
-    verified = _verified(root, git, head, history, present_paths)
+    verified = issues_untracked.verified_moves(root, git, head, history, present_paths)
     settings = issues_refs.settings_plan(
         root, head, in_main=in_main, with_settings=with_settings, gate=approvals.gate, approved=approvals.settings
     )
@@ -844,6 +831,22 @@ def _build_and_apply(root: Path, at: tuple[str, str], batch: _Batch, left: list[
     return _migrate_report(root, [m for m in (*ready, *map(_as_move, batch.untracked)) if m.source not in skipped], left)
 
 
+def _write_source(root: Path, approvals: Approvals, got: dict[str, Any]) -> dict[str, Any]:
+    """移し終えた後に、承認のある追跡していない用語集の SSOT を直し、その残した行を結果から除く。
+
+    移行の記録の履歴（実際に移し終えた組）から求めるので、移せなかった文書を指す参照は書き換えず、途中で止まってももう一度実行すれば続く。"""
+    record = _load_record(root)
+    if approvals.rows is None or record is None or record.stage != issues_decide.DONE or got["status"] != "ok":
+        return got
+    git = Git(root)
+    written = issues_untracked.write_approved_source(root, git, head_and_ref(git)[0], record.history, approvals.rows(root))
+    if written is None:
+        return got
+    items = [i for i in got["items"] if not (i["category"] == "left" and i["path"] == written)]
+    count = sum(i["category"] == "moved" for i in items)
+    return result.result(TOOL, "ok", f"移した: {count} 件、残した: {len(items) - count} 件、直した用語集: {written}", items=items)
+
+
 def migrate(root: Path, *, dry_run: bool = False, with_settings: bool = False, approvals: Approvals = Approvals()) -> dict[str, Any]:
     """作業場所の旧い形のファイルを Issue ごとのディレクトリへ移し、移した文書を指す参照を直す。`dry_run` は何も書かない。
 
@@ -865,7 +868,8 @@ def migrate(root: Path, *, dry_run: bool = False, with_settings: bool = False, a
         if dry_run:
             return _run_migrate(root, in_main=in_main, dry_run=True, with_settings=with_settings, approvals=approvals)
         with _migrate_lock(root):
-            return _run_migrate(root, in_main=in_main, dry_run=False, with_settings=with_settings, approvals=approvals)
+            got = _run_migrate(root, in_main=in_main, dry_run=False, with_settings=with_settings, approvals=approvals)
+            return _write_source(root, approvals, got)
     except ScanError as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)
     except GitError as exc:

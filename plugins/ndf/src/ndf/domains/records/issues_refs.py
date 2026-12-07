@@ -158,6 +158,31 @@ def _glossary_rewrites(m: Migration, tree: Mapping[str, tuple[str, str]], settin
     return out
 
 
+def untracked_source_rewrite(root: Path, git: Git, head: str, moved: Mapping[str, str]) -> Optional[tuple[str, bytes, bytes]]:
+    """`HEAD` に無い用語集の SSOT の `pending_source` を `moved`（同じ文書と確かめた 旧いパス → 新しいパス）で直す書き換え
+    （パス, 今の中身, 後の中身）。コミットに載らず承認ゲートで人に見えないので、書く前に人の承認が必要である（決定 3。C3）。
+
+    SSOT が `HEAD` にある・読めない・直す参照が無いときは None。生成先の本文は `pending_source` を持たないので書き換えない。"""
+    try:
+        source = glossary.layout(root).source
+        if not relative_inside(source) or git.tree_entries(head, source):
+            return None
+        data = file_bytes(root, source)
+        g = json.loads(data) if data is not None else None
+    except (glossary.GlossaryError, OSError, ValueError):  # noqa: NDF401 利用者の入力: 読めない設定と用語集は書き換えず、参照は残す行になる
+        return None
+    terms = g.get("terms") if isinstance(g, dict) else None
+    if data is None or not isinstance(terms, list):
+        return None
+    new_terms = [
+        {**t, "pending_source": moved[t["pending_source"]]}
+        if isinstance(t, dict) and isinstance(t.get("pending_source"), str) and t["pending_source"] in moved
+        else t
+        for t in terms
+    ]
+    return (source, data, _json_bytes({**g, "terms": new_terms})) if new_terms != terms else None
+
+
 def _moved_term(term: Any, new_paths: Mapping[str, str], by_source: Mapping[str, str]) -> Any:
     """語の `pending_source` を、同じ文書だと確かめた移し先へ書き換えた語（当たらなければ元のまま）。"""
     if not isinstance(term, dict):

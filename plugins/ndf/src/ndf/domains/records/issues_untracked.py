@@ -18,7 +18,7 @@ from typing import Any, Optional
 
 from ndf.adapters.git import SURROGATE, Git, main_worktree_of, repo_roots
 from ndf.domains.records import issues_decide, issues_refs
-from ndf.domains.records.issues_decide import UntrackedMove
+from ndf.domains.records.issues_decide import MovedFile, UntrackedMove
 from ndf.domains.records.issues_files import file_bytes
 from ndf.domains.records.issues_migrate_record import load_migrate_record
 from ndf.domains.records.issues_scan import scan
@@ -98,6 +98,50 @@ def versions(
             "index_blob": index[s][1] if s in index_bodies else None,
         }
     return out
+
+
+def verified_moves(
+    root: Path, git: Git, head: str, history: Sequence[tuple[str, str, str]], present_paths: frozenset[str]
+) -> list[MovedFile]:
+    """前の移行で移したファイルのうち、移し先の今の中身（`HEAD` にあればそのバージョン、無ければworktree）が移し終えたときと同じもの。"""
+    if not history:
+        return []
+    got = git.blobs(*(f"{head}:{t}" for _, t, _ in history))
+    present: dict[str, str] = {}
+    for (_, t, _), body in zip(history, got):
+        body = body if body is not None else file_bytes(root, t)
+        if body is not None:
+            present[t] = _body_sha(body)
+    return issues_decide.verified_history(history, present, present_paths)
+
+
+def _source_row(root: Path, git: Git, head: str, moved: Mapping[str, str]) -> list[dict[str, Any]]:
+    """`propose` の移行の一覧に足す、追跡していない用語集の SSOT の行（移し先は無い。書き換える前と後の SHA-256）。"""
+    got = issues_refs.untracked_source_rewrite(root, git, head, moved)
+    if got is None:
+        return []
+    path, before, after = got
+    row = {"path": path, "target": None, "before": _body_sha(before), "after": _body_sha(after)}
+    return [{**row, "index_before": None, "index_after": None}]
+
+
+def write_approved_source(
+    root: Path, git: Git, head: str, history: Sequence[tuple[str, str, str]], lists: Sequence[Sequence[Mapping[str, Any]]]
+) -> Optional[str]:
+    """追跡していない用語集の SSOT を、移し終えて中身が同じと確かめた参照だけ直す。書いたパスを返す（書かなければ None）。
+
+    最も新しい承認の行の書き換える前と後の SHA-256 が、今の中身と今求めた中身の両方に合うときだけ書く。"""
+    existing = _existing(git)
+    moved = {m.source: m.target for m in verified_moves(root, git, head, history, existing)}
+    got = issues_refs.untracked_source_rewrite(root, git, head, moved)
+    if got is None:
+        return None
+    path, before, after = got
+    row = next((r for rows in reversed(lists) for r in rows if r.get("path") == path), None)
+    if row is None or (row.get("before"), row.get("after")) != (_body_sha(before), _body_sha(after)):
+        return None
+    issues_refs.write_over(root / path, after)
+    return path
 
 
 def proposal_rows(
@@ -250,7 +294,8 @@ def _head_commit(git: Git) -> str:
 
 def untracked_rows(root: Path) -> list[dict[str, Any]]:
     """`propose --operation migrate` の行。承認待ちの文書（追跡していないファイルとステージした追加）の、バージョンごとの元とリンクを
-    直した後の SHA-256。リンクは、同じ実行でコミットで移す組と前の移行の記録の組と、承認待ちの文書がすべて移るものとして直す。"""
+    直した後の SHA-256。リンクは、同じ実行でコミットで移す組と前の移行の記録の組と、承認待ちの文書がすべて移るものとして直す。
+    追跡していない用語集の SSOT の参照が同じ組で変わるときは、その行も足す。"""
     root = root.resolve()
     git = Git(root)
     head = _head_commit(git)
@@ -267,7 +312,10 @@ def untracked_rows(root: Path) -> list[dict[str, Any]]:
     )
     awaiting = [(r["path"], r["target"]) for r in plan.awaiting]
     ready = [(m.source, m.target) for m in plan.ready]
-    return proposal_rows(root, git, awaiting, ready, record.history if record else ())
+    history = record.history if record else ()
+    verified = verified_moves(root, git, head, history, found.occupied | {f.path for f in found.files})
+    moved = {**{v.source: v.target for v in verified}, **dict(ready), **dict(awaiting)}
+    return [*proposal_rows(root, git, awaiting, ready, history), *_source_row(root, git, head, moved)]
 
 
 def settings_row(root: Path) -> Optional[dict[str, str]]:

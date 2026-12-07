@@ -302,3 +302,37 @@ def test_proposal_rows_and_approval_use_the_same_pairs_and_recheck_after_droppin
     got = _migrate(wt, approvals=_rows_approved(rows))
     assert _left(got)["issues/issue-7-plan.md"] == "rewrite_changed"
     assert _left(got)["issues/issue-7-design.md"] == "rewrite_changed"
+
+
+def _untracked_glossary(wt: Path) -> None:
+    """用語集の SSOT を追跡から外してコミットする（利用者の手元にだけある形）。"""
+    _git(wt, "rm", "-q", "--cached", "g.json")
+    _write(wt, ".gitignore", ".ndf/\ng.json\n")
+    _git(wt, "add", ".gitignore")
+    _git(wt, "commit", "-qm", "untrack glossary")
+
+
+def test_untracked_glossary_is_rewritten_only_after_its_list_is_approved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _repo(tmp_path, monkeypatch, terms={"設計の語": "issues/issue-5-design.md"})
+    _untracked_glossary(wt)
+    before = (wt / "g.json").read_text(encoding="utf-8")
+    rows = issues_untracked.untracked_rows(wt)
+    assert [r["path"] for r in rows if r["target"] is None] == ["g.json"]
+    assert _left(_migrate(wt))["g.json"] == "awaiting_approval"  # 承認の前は書かない
+    assert (wt / "g.json").read_text(encoding="utf-8") == before
+    got = _migrate(wt, approvals=_rows_approved(rows))
+    assert "g.json" not in _left(got), got
+    assert json.loads((wt / "g.json").read_text(encoding="utf-8"))["terms"][0]["pending_source"] == "issues/5/design.md"
+    assert "g.json" not in _git(wt, "ls-files").splitlines()
+
+
+def test_untracked_glossary_edited_after_approval_is_not_rewritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _repo(tmp_path, monkeypatch, terms={"設計の語": "issues/issue-5-design.md"})
+    _untracked_glossary(wt)
+    _migrate(wt)
+    rows = issues_untracked.untracked_rows(wt)
+    edited = _glossary({"設計の語": "issues/issue-5-design.md", "足した語": ""})
+    _write(wt, "g.json", edited)
+    got = _migrate(wt, approvals=_rows_approved(rows))
+    assert _left(got)["g.json"] == "awaiting_approval"
+    assert (wt / "g.json").read_text(encoding="utf-8") == edited
