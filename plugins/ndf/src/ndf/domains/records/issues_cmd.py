@@ -155,7 +155,9 @@ def repo_hub(root: Path) -> GitHub:
     return GitHub(Git(root).remote_repo(), github.client())
 
 
-def _repo_states(roots: Sequence[Path], scans: dict[Path, Scan], hubs: dict[Path, GitHub]) -> dict[str, tuple[dict[int, bool], frozenset[int]]]:
+def _repo_states(
+    roots: Sequence[Path], scans: dict[Path, Scan], hubs: dict[Path, GitHub]
+) -> dict[str, tuple[dict[int, bool], frozenset[int]]]:
     """GitHub のリポジトリごとの、Issue の開閉と読めなかった番号。リポジトリごとに 1 回だけ読み、全体が失敗したら全部の番号を読めなかったことにする。"""
     numbers: dict[str, set[int]] = {}
     for root in roots:
@@ -181,7 +183,10 @@ def _report(items: list[dict[str, Any]], unread: frozenset[int]) -> dict[str, An
         return result.result(TOOL, status, "閉じた Issue の文書も旧い形の文書も残っていない")
     if unread:
         return result.stopped(
-            TOOL, cause, f"Issue {len(unread)} 件の開閉を GitHub から読めなかったので、閉じた Issue の文書が残っていないとは言えない（{detail}）", items=items
+            TOOL,
+            cause,
+            f"Issue {len(unread)} 件の開閉を GitHub から読めなかったので、閉じた Issue の文書が残っていないとは言えない（{detail}）",
+            items=items,
         )
     return result.stopped(TOOL, cause, f"閉じた Issue の文書か旧い形の文書が残っている: {detail}", items=items)
 
@@ -219,6 +224,10 @@ def add_parsers(sub: Any) -> None:
     issues = sub.add_parser("issues").add_subparsers(dest="action", required=True)
     c = issues.add_parser("check")
     c.add_argument(
-        "--root", type=Path, action="append", default=[], help="調べる作業場所（繰り返せる。既定は --cwd のリポジトリのルート）。何も書き換えない"
+        "--root",
+        type=Path,
+        action="append",
+        default=[],
+        help="調べる作業場所（繰り返せる。既定は --cwd のリポジトリのルート）。何も書き換えない",
     )
     c.set_defaults(handler=_check)

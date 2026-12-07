@@ -15,6 +15,7 @@ from typing import Any, Optional
 from ndf.contracts import result
 from ndf.core import issue_docs
 
+
 @dataclass(frozen=True)
 class FileSeen:
     """走査した 1 ファイル。`tracked` は Git のインデックスにあるか。"""
@@ -68,9 +69,7 @@ def _row(root: Optional[str], **fields: Any) -> dict[str, Any]:
     return {**fields, "root": root} if root is not None else fields
 
 
-def stale_items(
-    dirs: Sequence[IssueDir], closed: Mapping[int, bool], unread: frozenset[int], root: Optional[str]
-) -> list[dict[str, Any]]:
+def stale_items(dirs: Sequence[IssueDir], closed: Mapping[int, bool], unread: frozenset[int], root: Optional[str]) -> list[dict[str, Any]]:
     """名前のすべての番号が閉じたディレクトリを `stale_docs`、読めなかった番号を持つディレクトリを `unreadable` の行にする。
 
     番号が 1 つでも開いていれば行にしない（開いた Issue と共有する文書は作業中の文書）。開閉が分からない番号は読めなかった番号として扱う。
@@ -102,12 +101,12 @@ def legacy_items(
         parts = issue_docs.legacy_parts(f.path)
         if f.in_worktree and parts is not None:
             rows.append(_row(root, category="legacy_layout", numbers=sorted(parts[0]), path=f.path))
+    rows += [_row(root, category="legacy_reference", path=r.path, term=r.term) for r in refs if issue_docs.legacy_parts(r.path) is not None]
     rows += [
-        _row(root, category="legacy_reference", path=r.path, term=r.term)
-        for r in refs
-        if issue_docs.legacy_parts(r.path) is not None
+        _row(root, category="legacy_reference", path=g, reason="対象パスの glob が旧い形のファイルに当たる")
+        for g in globs
+        if _is_legacy_glob(g)
     ]
-    rows += [_row(root, category="legacy_reference", path=g, reason="対象パスの glob が旧い形のファイルに当たる") for g in globs if _is_legacy_glob(g)]
     return rows
 
 
