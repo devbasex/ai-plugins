@@ -105,7 +105,7 @@ plugins/ndf/tests/
 | `base_ref` | 手元の `main` と `origin/main` の両方があると、`ref` が `refs/remotes/origin/main`、`arg` が `origin/main` になる（これまでの期待値を書き直す）。`origin/main` だけがあっても同じ値になる | `base_refs_once` の中で 2 回呼ぶと、2 回目は `git` を打たずに同じ値を返す。手元に `origin/main` という名前のタグだけがあり、リモート追跡ブランチが無いときは、`arg` が `main` になる | リモートが無い作業場所で `arg` が `main` になる（受け入れ条件 3）。リモート名を求められない作業場所でも `arg` が `main` になる |
 | `_sprint_range`・`refactor_launch` | 既定の起動の台本の `git diff` と、工程の条件の `git merge-base` が、`refs/remotes/origin/main` を使う | `origin/main` という名前のタグと、リモート追跡ブランチ `origin/main` の両方があり、別のコミットを指すとき、差分の起点はリモート追跡ブランチのコミットになり、`--base` は `origin/main` になる | — |
 
-受け入れ条件 1・2・4・5・7 の、既定の起動が `--base` と `--scope` に渡す値は、設計書のテスト設計のとおり `test_invoke_refactor.py` で確かめる。タグと追跡ブランチの両方があるケースは、台本の `git diff` を実際に打つ `test_templates.py` の既存のテストの形で確かめる。
+受け入れ条件 1・2・4・5・7 の、既定の起動が `--base` と `--scope` に渡す値は、設計書のテスト設計のとおり `test_invoke_refactor.py` で確かめる。タグと追跡ブランチの両方があるケースは、台本の `git diff` を実際に打つ `test_templates.py` の既存のテスト（`_run_refactor_wrap` を使う、PR の番号を渡す場面）の作業場所に、同じ名前のタグとリモート追跡ブランチを置いて確かめる。子のプロセスを起動するテストは増やさない。工程の条件の `git merge-base` に渡す参照は、偽の Git で確かめる。
 
 ## 再開の判定
 

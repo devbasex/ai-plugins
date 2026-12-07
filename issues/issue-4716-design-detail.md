@@ -12,7 +12,7 @@
 - conductor: スプリントを受け持ち、工程を順に流す AI
 - #4634: 同じスプリントで、差分の起点の求め方を変える別の設計（[issue-4634-design.md](./issue-4634-design.md) ）
 
-別ファイルにしたのは、関数の数が多いためである。新設する関数が 8 つ、シグネチャを変える既存の関数が 2 つ（`launch_scripts.review_launch`・`launch_scripts.refactor_launch`）ある。
+別ファイルにしたのは、関数の数が多いためである。新設する関数が 8 つ、シグネチャを変える既存の関数が 3 つ（`launch_scripts.review_launch`・`launch_scripts.refactor_launch`・`crossreview/cli.py` の `_run_locked`）ある。
 
 ## モジュールマップ
 
@@ -57,9 +57,9 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/core/converge/sprint_pr.py` | 新設 | head のブランチとマージ先から、同じリポジトリの開いている PR を 1 本選び、選べなければ理由を返す | `adapters/github.py` | `sprint_pr`、`Unpicked`（新設） | `pick`（新設） |
 | `plugins/ndf/src/ndf/core/converge/__init__.py` | 変更 | 部品の一覧の説明に `sprint_pr` を足す | — | — | — |
-| `plugins/ndf/src/ndf/domains/crossrefactor/cli.py` | 変更 | `ndf refactor run` が `--pr-base` を受けたら PR を選んでから実行する | `core/converge/sprint_pr.py`・`drive.py` | `cli` | `_picked_pr`（新設）、`_run`・`_drive_parsers`（変更） |
+| `plugins/ndf/src/ndf/domains/crossrefactor/cli.py` | 変更 | `ndf refactor run` が `--pr-base` を受けたら PR を選び、選択に使った GitHub のクライアントを実行に引き継ぐ | `core/converge/sprint_pr.py`・`drive.py` | `cli` | `_picked_pr`（新設）、`_run`・`_drive_parsers`（変更） |
 | `plugins/ndf/src/ndf/domains/crossreview/cli_args.py` | 変更 | `run` の `--pr` と `--pr-base` を、どちらか 1 つを必ず渡す組にする | — | `cli_args` | `_run_parser`（変更） |
-| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | `ndf cross-review run` が `--pr-base` を受けたら PR を選んでから収束ループを回す | `core/converge/sprint_pr.py`・`repo.py` | `cli` | `_picked_pr`（新設）、`cmd_run`（変更） |
+| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | `ndf cross-review run` が `--pr-base` を受けたら PR を選び、選択に使った書き込みの口を収束ループに引き継ぐ | `core/converge/sprint_pr.py`・`repo.py` | `cli`、`Hub`（変更） | `_picked_pr`（新設）、`cmd_run`・`_begin_run`・`_run_locked`・`_github_hub`（変更） |
 | `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py` | 変更 | 最終ゲートの周ごとに、CI を待つ前に PR と HEAD を標準エラーへ出す | — | `final_gate` | `run_gate`（変更） |
 | `plugins/ndf/src/ndf/core/route/launch_scripts.py` | 変更 | 既定のレビューの起動を台本で包まずに組み、リファクタリングの台本から `gh` を外す。前のバージョンの起動を見分ける | — | `launch_scripts`、`LegacyLaunch`（新設） | `review_launch`・`refactor_launch`（変更）、`legacy_review`・`legacy_refactor`（新設）。定数 `REFACTOR_WITH_SCOPE`（新設）、`LEGACY_REVIEW_WITH_PR`・`LEGACY_REFACTOR_WITH_PR`（改名）、`REVIEW_WITH_PR`・`REFACTOR_WITH_PR`（削除） |
 | `plugins/ndf/src/ndf/core/route/__init__.py` | 変更 | 既定のレビューの起動に、差し込み `base` を `--pr-base` として渡す | `launch_scripts.py` | `route` | `review_pr_base`（新設）、`_review_value`（変更） |
@@ -123,28 +123,34 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 1、受け入れ条件 1・3・4・5
 
-分け方の理由: 作業の記録の保存先（`rf<PR>`。`workspace.root_of`）は PR の番号で決まるので、PR は `drive.drive` を呼ぶ前に選ぶ（設計書の「同じファイルを触る別の変更」）。GitHub の部品は、`drive` が PR へ書き込むのと同じ `drive.Ports.github` から作る。`_run` が `Ports` を 1 つ作って PR の選択と `drive.drive` の両方へ渡すので、照会先と書き込み先が同じ設定から決まる。
+分け方の理由: 作業の記録の保存先（`rf<PR>`。`workspace.root_of`）は PR の番号で決まるので、PR は `drive.drive` を呼ぶ前に選ぶ（設計書の「同じファイルを触る別の変更」）。GitHub の部品は、`drive` が PR へ書き込むのと同じ `drive.Ports.github` から作る。そのため、照会先と書き込み先が同じ設定から決まる。
+
+選択に使った GitHub の部品は、`drive.drive` に引き継ぐ。既定の `Ports.github` は、呼ぶたびに `github.client()` を作る。環境変数にトークンが無い利用者では、作るたびに `gh auth token` を起動する。選択のために作った部品を捨てると、既定の起動 1 回につき認証の取得が 1 回増える。そこで `_picked_pr` は、作った部品を返す `Ports`（`dataclasses.replace(ports, hub=lambda _work: 選択に使った部品)`）を返し、`_run` はその `Ports` を `drive.drive` に渡す。`drive` が部品を求める作業場所は `a.work` と同じなので、同じ部品を使っても照会先と書き込み先は変わらない。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_picked_pr` | `plugins/ndf/src/ndf/domains/crossrefactor/cli.py` | 新設 | `_picked_pr(a: argparse.Namespace, ports: drive.Ports) -> Optional[dict[str, Any]]` | `--pr-base` を受けたときに `sprint_pr.pick` で PR を選んで `a.pr` に入れ、選べなければ `precondition` の結果を返す |
-| `_run` | 同上 | 変更 | `_run(a: argparse.Namespace) -> dict[str, Any]`（変えない） | `drive.Ports` を 1 つ作り、`_picked_pr` の後に `drive.drive(run_config(a), ports)` を呼ぶ |
+| `_picked_pr` | `plugins/ndf/src/ndf/domains/crossrefactor/cli.py` | 新設 | `_picked_pr(a: argparse.Namespace, ports: drive.Ports) -> drive.Ports \| dict[str, Any]` | `--pr-base` を受けたときに `sprint_pr.pick` で PR を選んで `a.pr` に入れ、選択に使った GitHub の部品を引き継ぐ `Ports` を返す。部品を作れないか PR を選べなければ `precondition` の結果を返す |
+| `_run` | 同上 | 変更 | `_run(a: argparse.Namespace) -> dict[str, Any]`（変えない） | `drive.Ports` を 1 つ作り、`_picked_pr` が返した `Ports` で `drive.drive(run_config(a), ports)` を呼ぶ |
 | `_drive_parsers` | 同上 | 変更 | 変えない | `run` の `--pr` と `--pr-base` を、必須の排他の組（`add_mutually_exclusive_group(required=True)`）にする |
 
 - `_picked_pr`
   - 事前条件: `a.pr` と `a.pr_base` のどちらか 1 つだけが None でない（引数の解析が保証する）
-  - 事後条件: None を返したときは `a.pr` が整数である。`--pr` を渡したときは照会しない
-  - 副作用: `--pr-base` のときだけ GitHub へ 1 回照会する
+  - 事後条件: `Ports` を返したときは `a.pr` が整数である。`--pr` を渡したときは照会せず、受け取った `ports` をそのまま返す
+  - 事後条件: `--pr-base` で `Ports` を返したときは、その `Ports.github` が何度呼ばれても、選択に使った部品を返す
+  - 副作用: `--pr-base` のときだけ、GitHub の部品を 1 回作り（認証の取得が 1 回）、GitHub へ 1 回照会する。`drive` の中では部品を作り直さないので、既定の起動 1 回の認証の取得は、`--pr` で起動したときと同じ回数か、それより少ない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
+| `_picked_pr` | GitHub の部品を作れない（`GitHubError`） | 認証を取得できない（トークンが無い・`gh` にログインしていない） | `Ports.github` の `github.client()` | 止める | `result.stopped(TOOL, "precondition", 例外の文, summary="<リポジトリ> の PR を探す GitHub の認証を取得できない")`、終了コード 3。`summary` に PR を作るよう書かない | 作業の記録を作らない。認証を直してから打ち直せる |
 | `_picked_pr` | PR を選べない | `pick` が `Unpicked` を返した | `pick` | 止める | `result.stopped(TOOL, "precondition", 説明, summary=要約)`、終了コード 3 | 作業の記録を作らない。PR を作ってから打ち直せる |
 | `_picked_pr` | リポジトリを求められない（`GitError`） | 作業場所のリモートを読めない | `Ports.github` の `remote_repo` | 呼び出し元へ返す（`main` の `STOP_KINDS` が `precondition` にする。今と同じ） | `precondition` の結果 JSON、終了コード 3 | 同上 |
 | `_drive_parsers` | `--pr` と `--pr-base` の両方か、どちらも無い | 呼び出しの誤り | `argparse` | 止める（今の解析の誤りと同じ） | 終了コード 2（`invalid`） | 引数を直して打ち直す |
+
+部品を作れない失敗を `_picked_pr` の中で `precondition` にするのは、`pick` の照会の失敗と同じ止まり方にそろえるためである。拾わないと、`main` が `GitHubError` を `transient` にするので、設計で約束した `precondition` にならない。
 
 既定の起動の台本は、今と同じく、範囲の差分が空のときに `ndf refactor run` を打たずに止まる。PR も差分も無いときは、これまでの「PR が無い」でなく「差分が空」で止まる。差分が空なら PR があっても走らないので、どちらで止まっても利用者の次の手（差分を作るか PR を作るか）は止まった文から読める。
 
@@ -152,38 +158,60 @@ plugins/ndf/src/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_picked_pr` | 偽の GitHub が開いている PR を返すと、その番号で走る（受け入れ条件 5）。`--pr` を渡すと照会しない | 開いている PR がベースブランチと違うマージ先のものしか無いと走らない（受け入れ条件 3）。マージ済みと開いている PR が両方あると、開いている PR で走る（受け入れ条件 4） | PR が無いと、提案の担当を起動せずに `precondition` を返す（受け入れ条件 1）。照会の失敗で `precondition` を返し、`summary` が PR を作るよう書かない。偽の GitHub が受けたリポジトリが、PR へ書き込む部品と同じ |
+| `_picked_pr` | 偽の GitHub が開いている PR を返すと、その番号で走る（受け入れ条件 5）。`--pr` を渡すと照会しない。`--pr-base` で走り切る間に、GitHub の部品を作る関数（偽の `Ports.hub`）が 1 回だけ呼ばれる | 開いている PR がベースブランチと違うマージ先のものしか無いと走らない（受け入れ条件 3）。マージ済みと開いている PR が両方あると、開いている PR で走る（受け入れ条件 4） | PR が無いと、提案の担当を起動せずに `precondition` を返す（受け入れ条件 1）。照会の失敗で `precondition` を返し、`summary` が PR を作るよう書かない。部品を作る関数が `GitHubError` を上げると、提案の担当を起動せずに `precondition` と終了コード 3 を返す。偽の GitHub が受けたリポジトリが、PR へ書き込む部品と同じ |
 
 ## レビューのコマンドの PR の選択
 
 満たす決定: 決定 1・決定 3、受け入れ条件 2・3・4・5・6
 
-分け方の理由: 状態の保存先とロックは PR の番号で決まる（`_ready` の `_open_session(layout, args.pr, ...)`）ので、PR は `_ready` より前に選ぶ。前の起動の出力を片付ける `_begin_run` の後に置くのは、PR を選べずに止まったときにも前の起動の値を残さないためである（`cmd_run` の説明の決まり）。
+分け方の理由: 状態の保存先とロックは PR の番号で決まる（`_ready` の `_open_session(layout, args.pr, ...)`）ので、PR は `_ready` より前に選ぶ。
 
-照会するリポジトリは、書き込みの口（`HUB`）と同じ `repo.resolve_target_repo(args.repo, None, <作業場所>)` で決める。選んだ後、`--repo` が無ければ照会に使ったリポジトリを `args.repo` に入れ、子の `gh` にも `GH_REPO` で渡す（`_begin_run` が `--repo` を受けたときと同じ）。これは詳細設計で決めた扱いで、理由は次のとおりである。`HUB` は `--repo`・状態ファイルの対象・作業場所のリモートの順でリポジトリを決める。そのため、`args.repo` が無いままだと困る場合がある。状態ファイルの対象が作業場所のリモートと違うとき、照会したのと別のリポジトリへ書く。`args.repo` に入れれば、`_run_locked` の既存の確かめ（`--repo` と状態ファイルの対象が違えば `precondition`）が、その場合を止める。
+処理の順序は次のとおりにする。前の起動の出力（`--reviewed-out`・`--reviewed-pr-out`）を消すのは、起動できると確かめてからにするためである。これは、`_begin_run` が明示された `--repo` を片付けの前に確かめる今の決まり（`cmd_run` の説明と PR 4638 の C4）と同じである。
+
+1. `_begin_run` が、片付けの前に照会するリポジトリを決める。`--pr-base` を受けたときは、`--repo` が無くても `repo.resolve_target_repo(args.repo, None, <作業場所>)` で決める。決められなければ、出力を消さずに `invalid` で止まる
+2. `_begin_run` が、前の起動の出力を片付ける（`outputs.settle`。今のまま）
+3. `_begin_run` が、決めたリポジトリを `args.repo` に入れ、子の `gh` にも `GH_REPO` で渡す（`--repo` を受けたときと同じ）
+4. `_picked_pr` が、書き込みの口（`HUB(args.repo, None, <作業場所>)`）を 1 つ作り、その口で PR を照会する
+
+PR を選べずに止まったときは、手順 2 で前の起動の値を片付けた後なので、前の起動の値は残らない（`cmd_run` の説明の決まり）。
+
+`--repo` が無いときに `args.repo` を入れるのは、詳細設計で決めた扱いで、理由は次のとおりである。`HUB` は `--repo`・状態ファイルの対象・作業場所のリモートの順でリポジトリを決める。そのため、`args.repo` が無いままだと困る場合がある。状態ファイルの対象が作業場所のリモートと違うとき、照会したのと別のリポジトリへ書く。`args.repo` に入れれば、`_run_locked` の既存の確かめ（`--repo` と状態ファイルの対象が違えば `precondition`）が、その場合を止める。
+
+選択に使った書き込みの口は、`_run_locked` に引き継ぐ。今の `_run_locked` は、`hub_once` で 1 回の run に 1 つの口を作り、認証の取得（`gh auth token` の起動など）を 1 回にしている。選択で作った口を捨てて `hub_once` が作り直すと、既定の起動 1 回につき認証の取得が 1 回増える。そこで `_run_locked` は、引き継いだ口があれば `hub_once` の最初の値にする。`args.repo` が入っているので、`HUB(args.repo, state_repo, ...)` も同じリポジトリを選ぶ。そのため、引き継いだ口を使っても書き込み先は変わらない。
+
+PR の照会は書き込みの口から行う。口に `pick` の欄を足し、`_github_hub` は口を作るのと同じ GitHub の部品で `sprint_pr.pick` を呼ぶ関数を入れる。口の外で別の部品を作らないためである。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_picked_pr` | `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 新設 | `_picked_pr(args: argparse.Namespace) -> Optional[int]` | `--pr-base` を受けたときに `sprint_pr.pick` で PR を選んで `args.pr` と `args.repo` に入れ、選べなければ止まった結果を出した終了コードを返す |
-| `cmd_run` | 同上 | 変更 | `cmd_run(args: argparse.Namespace) -> int`（変えない） | `_begin_run` の後、`_ready` の前に `_picked_pr` を呼ぶ |
+| `Hub` | `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | 欄 `pick: Optional[Callable[[str, str], int \| sprint_pr.Unpicked]] = None` を足す | head のブランチとマージ先から PR を選ぶ口（無ければ選べない） |
+| `_github_hub` | 同上 | 変更 | 変えない | 口を作るのと同じ GitHub の部品で `sprint_pr.pick` を呼ぶ関数を `pick` に入れる |
+| `_begin_run` | 同上 | 変更 | 変えない | `--pr-base` を受けたときは、`--repo` が無くても片付けの前に照会するリポジトリを決め、片付けの後に `args.repo` と `GH_REPO` に入れる |
+| `_picked_pr` | 同上 | 新設 | `_picked_pr(args: argparse.Namespace) -> tuple[Optional[int], Optional[Hub]]` | `--pr-base` を受けたときに書き込みの口を作り、`Hub.pick` で PR を選んで `args.pr` に入れ、口を返す。止まったときは止まった結果を出した終了コードを返す |
+| `_run_locked` | 同上 | 変更 | `_run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[str], session: Session, picked: Optional[Hub]) -> int` | 引き継いだ口があれば、`hub_once` の最初の値にする |
+| `cmd_run` | 同上 | 変更 | `cmd_run(args: argparse.Namespace) -> int`（変えない） | `_begin_run` の後、`_ready` の前に `_picked_pr` を呼び、返った口を `_run_locked` に渡す |
 | `_run_parser` | `plugins/ndf/src/ndf/domains/crossreview/cli_args.py` | 変更 | 変えない | `run` の `--pr` と `--pr-base` を、必須の排他の組にする |
 
 - `_picked_pr`
-  - 事前条件: `args.pr` と `args.pr_base` のどちらか 1 つだけが None でない
-  - 事後条件: None を返したときは `args.pr` が整数で、`args.repo` が照会したリポジトリか、呼び手が渡した `--repo` である
-  - 副作用: `--pr-base` のときだけ GitHub へ 1 回照会し、環境変数 `GH_REPO`（`GH_REPO_ENV`）を照会したリポジトリにする
+  - 事前条件: `args.pr` と `args.pr_base` のどちらか 1 つだけが None でない。`--pr-base` のときは、`_begin_run` が `args.repo` を入れてある
+  - 事後条件: 終了コードが None のときは `args.pr` が整数である。`--pr` を渡したときは照会せず、口も作らない（`(None, None)` を返す）
+  - 副作用: `--pr-base` のときだけ、書き込みの口を 1 つ作り（認証の取得が 1 回）、GitHub へ 1 回照会する
+- `_run_locked`
+  - 事後条件: `picked` があれば、1 回の run で `HUB` を呼ばない。無ければ今と同じく `HUB` を多くとも 1 回呼ぶ
 
-head のブランチは `args.branch`、無ければ `_branch_of(<作業場所>)` で、`_run_config` と同じ規則で決める。
+head のブランチは `args.branch`、無ければ `_branch_of(<作業場所>)` で、`_run_config` と同じ規則で決める。`<作業場所>` も `_run_config` と同じ規則で決め、`_run_locked` が使う `cfg.worktree` と同じ値にする。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_picked_pr` | PR を選べない | `pick` が `Unpicked` を返した | `pick` | 止める | `_stop("precondition", 説明, summary=要約)` の結果 JSON、終了コード 3（決定 3）。これまでの終了コード 1 だけの停止をやめる | 状態ファイルとロックを作らない。PR を作ってから打ち直せる |
-| `_picked_pr` | リポジトリを求められない（`RepoUnresolved`） | 作業場所のリモートを読めない・`--repo` の形が違う | `repo.resolve_target_repo` | 呼び出し元へ返す（`main` が `invalid` にする。今と同じ） | `invalid` の結果 JSON、終了コード 2 | 同上 |
-| `_run_locked`（変えない） | 照会したリポジトリと状態ファイルの対象が違う | 状態ファイルが別のリポジトリのレビューのもの | 既存の `--repo` と状態の比較 | 止める（今のまま） | `precondition` の結果 JSON、終了コード 3 | 別の `--state-dir` を指定して打ち直す |
+| `_begin_run` | リポジトリを求められない（`RepoUnresolved`） | 作業場所のリモートを読めない・`--repo` の形が違う | `repo.resolve_target_repo` | 止める（`--repo` の誤りと同じ） | `invalid` の結果 JSON、終了コード 2 | 前の起動の出力を消さない。状態ファイルとロックを作らない。リモートか `--repo` を直してから打ち直せる |
+| `_picked_pr` | 書き込みの口を作れない（`GitHubError`） | 認証を取得できない（トークンが無い・`gh` にログインしていない） | `HUB` の中の `github.client()` | 止める | `_stop("precondition", 例外の文, summary="<リポジトリ> の PR を探す GitHub の認証を取得できない")` の結果 JSON、終了コード 3。`summary` に PR を作るよう書かない | 状態ファイルとロックを作らない。認証を直してから打ち直せる |
+| `_picked_pr` | PR を選べない | `Hub.pick` が `Unpicked` を返した | `pick` | 止める | `_stop("precondition", 説明, summary=要約)` の結果 JSON、終了コード 3（決定 3）。これまでの終了コード 1 だけの停止をやめる | 状態ファイルとロックを作らない。PR を作ってから打ち直せる |
+| `_run_locked`（確かめは変えない） | 照会したリポジトリと状態ファイルの対象が違う | 状態ファイルが別のリポジトリのレビューのもの | 既存の `--repo` と状態の比較 | 止める（今のまま） | `precondition` の結果 JSON、終了コード 3 | 別の `--state-dir` を指定して打ち直す |
+
+口を作れない失敗を `_picked_pr` の中で拾うのは、拾わないと `cmd_run` の外へ未処理の例外として出て、設計で約束した `precondition` の結果 JSON にならないためである。
 
 終了コード 1 だけを見ている呼び手が無いことは、次の検索で確かめた（2026-12-07、この作業場所の `sprint/p9-lrefstep-r2`）。
 
@@ -198,7 +226,8 @@ grep -rn '"review"' plugins/ndf/contracts/templates/*.json | grep '"id"'
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_picked_pr` | 開いているスプリントの PR だけがあると、その PR で走る（受け入れ条件 5）。`--pr` を渡すと照会しない | 違うマージ先の PR しか無いと走らない（受け入れ条件 3）。同名のフォークの PR が先頭に来ても、同じリポジトリの PR で走る（受け入れ条件 4） | PR が無いと、相手役を起動せずに `precondition` と終了コード 3 を返す（受け入れ条件 2）。`--purpose code` の起動でも、`summary` が `--branch` から `--pr-base` への PR を作るよう書く（受け入れ条件 2・6）。照会の失敗で `summary` が PR を作るよう書かない |
+| `_picked_pr` | 開いているスプリントの PR だけがあると、その PR で走る（受け入れ条件 5）。`--pr` を渡すと照会しない。`--pr-base` で走り切る間に、偽の `HUB` が 1 回だけ呼ばれる | 違うマージ先の PR しか無いと走らない（受け入れ条件 3）。同名のフォークの PR が先頭に来ても、同じリポジトリの PR で走る（受け入れ条件 4） | PR が無いと、相手役を起動せずに `precondition` と終了コード 3 を返す（受け入れ条件 2）。`--purpose code` の起動でも、`summary` が `--branch` から `--pr-base` への PR を作るよう書く（受け入れ条件 2・6）。照会の失敗で `summary` が PR を作るよう書かない。偽の `HUB` が `GitHubError` を上げると、相手役を起動せずに `precondition` と終了コード 3 を返す |
+| `_begin_run` | `--repo` を省いた `--pr-base` の起動で、作業場所のリモートから決めたリポジトリが `args.repo` と `GH_REPO` に入る | — | `--repo` を省き、作業場所のリモートを読めないとき、前の起動の `--reviewed-out` と `--reviewed-pr-out` を消さずに `invalid` で止まる |
 | `_run_parser` | `--pr` だけ、`--pr-base` だけを受ける | — | 両方か、どちらも無いと解析の誤りで止まる |
 
 ## 既定の起動の組み立て
@@ -212,10 +241,10 @@ grep -rn '"review"' plugins/ndf/contracts/templates/*.json | grep '"id"'
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `review_launch` | `plugins/ndf/src/ndf/core/route/launch_scripts.py` | 変更 | `review_launch(template_name: str, branch: str, base: str, pr_base: str) -> list[str]` | `impl`・`design-pr-review` は今のまま、ほかのテンプレートは台本で包まずに `[*review_command(template_name, base), "--branch", branch, "--pr-base", pr_base]` を返す |
-| `refactor_launch` | 同上 | 変更 | `refactor_launch(branch: str, base_ref: str, pr_base: str, gate: Sequence[str]) -> list[str]` | `["bash", "-c", REFACTOR_WITH_SCOPE, base_ref, <ndf>, "refactor", "run", "--branch", branch, "--base", base_ref, "--pr-base", pr_base, *gate]` を返す |
+| `refactor_launch` | 同上 | 変更 | `refactor_launch(branch: str, diff_ref: str, base: str, pr_base: str, gate: Sequence[str]) -> list[str]` | `["bash", "-c", REFACTOR_WITH_SCOPE, diff_ref, <ndf>, "refactor", "run", "--branch", branch, "--base", base, "--pr-base", pr_base, *gate]` を返す。`diff_ref` と `base` は #4634 の `command.base_ref` が返す組（差分に渡す完全な名前と、`--base` の短い表記）である |
 | `review_pr_base` | `plugins/ndf/src/ndf/core/route/__init__.py` | 新設 | `review_pr_base(values: Mapping[str, Value]) -> Optional[str]` | 差し込み `base` があればその値を、無ければ `repo` の `default_base` を返す（決まらなければ None） |
 | `_review_value` | 同上 | 変更 | 変えない | `review_pr_base` で得たマージ先を、`impl` のリモート名を付ける前の値のまま `review_launch` の `pr_base` に渡す |
-| `_default_launch` | `plugins/ndf/src/ndf/progress/refactor_values.py` | 変更 | 変えない | 求めたマージ先（`pr_target("sprint")`）を、起点（`command.base_ref`）と別に `refactor_launch` の `pr_base` に渡す |
+| `_default_launch` | `plugins/ndf/src/ndf/progress/refactor_values.py` | 変更 | 変えない | 求めたマージ先（`pr_target("sprint")`）を、起点（`command.base_ref` の組）と別に `refactor_launch` の `pr_base` に渡す |
 | `_fill_review` | `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | 変えない | 既定の起動を `gathered` で組み直すとき、`review_pr_base(values)` を `pr_base` に渡す |
 
 `impl` と `design-pr-review` は `pr_base` を使わない。2 つは保存した番号か決まった番号で PR を選ぶ台本（`REVIEW_WITH_SAVED_PR`・`REVIEW_WITH_PR_URL`）のままで、マージ済みの PR を選ぶ事象が起きないためである（設計書の今の姿の表）。引数を省ける形にせずに必ず受け取るのは、ほかのテンプレートで渡し忘れたときに、型の検査とテストが落ちるようにするためである。
@@ -226,9 +255,18 @@ grep -rn '"review"' plugins/ndf/contracts/templates/*.json | grep '"id"'
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `REFACTOR_WITH_SCOPE` | 定数（台本の本文） | `plugins/ndf/src/ndf/core/route/launch_scripts.py` | これまでの `REFACTOR_WITH_PR` から `gh pr view` と `--pr` を外した本文。`$0` が起点、`"$@"` が `ndf refactor run` の並びで、差分のファイルを `--scope` に足して打つ。差分を読めない・空のときの `contracts emit` は今のまま |
+| `REFACTOR_WITH_SCOPE` | 定数（台本の本文） | `plugins/ndf/src/ndf/core/route/launch_scripts.py` | これまでの `REFACTOR_WITH_PR` を、位置引数の並びの変更に合わせて書き換えた本文。下の「台本の本文の変え方」のとおりに変える |
 | `LEGACY_REVIEW_WITH_PR` | 定数（目印） | 同上 | この変更の前の `REVIEW_WITH_PR` の本文。前のバージョンの起動を見分けるためだけに持ち、起動しない |
 | `LEGACY_REFACTOR_WITH_PR` | 定数（目印） | 同上 | この変更の前の `REFACTOR_WITH_PR` の本文。同上 |
+
+#### 台本の本文の変え方
+
+これまでの台本は、`$0` がブランチ、`$1` が起点で、本文の先頭の `ref=$1; shift` で起点を取り出してから、`"$@"`（先頭の `$1` が `ndf` の実行ファイル）を `ndf refactor run` の並びとして使っていた。新しい並びでは、`$0` が起点、`$1` が `ndf` の実行ファイルになる。そのため、`gh pr view` と `--pr` を外すだけでは足りず、次の 4 点を変える。
+
+- 本文の先頭を `ref=$0` にし、`shift` を取り除く。`shift` を残すと、`ndf` の実行ファイルが引数から落ちる
+- `gh pr view` で PR の番号を引く 5 行（PR が無いときの `contracts emit` を含む）を取り除く
+- 最後の行を `exec "$@" --scope "${files[@]}"` にする（`--pr "$n"` を取り除く）
+- 差分を読めない・空のときの `exec "$1" contracts emit ...` は今のまま残す。`$1` は `ndf` の実行ファイルのままなので、正常時（`exec "$@"`）と停止時（`exec "$1" contracts emit`）の両方で同じ実行ファイルを打つ
 
 `REFACTOR_WITH_PR` を `REFACTOR_WITH_SCOPE` に改名するのは、台本が PR を引かなくなり、名前が中身と食い違うためである。前のバージョンの本文は、名前に `LEGACY_` を付けて目印として残す（決定 5）。
 
@@ -244,10 +282,12 @@ grep -rn '"review"' plugins/ndf/contracts/templates/*.json | grep '"id"'
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `review_launch` | `cross-review`・`check`・`design`・`document-review` で、`--branch` と `--pr-base` を後ろに持つ `ndf cross-review run` の並びを返し、`sh -c` で包まない | `impl`・`design-pr-review` は今と同じ並びを返す | — |
-| `refactor_launch` | 台本の位置引数が起点だけで、並びに `--pr-base` があり `--pr` が無い | 台本の本文に `gh` が無い | — |
+| `refactor_launch` | 台本の位置引数が起点だけで、並びに `--pr-base` があり `--pr` が無い。台本を打つと、`ndf` の実行ファイルの位置に置いた偽の実行ファイルが `refactor run ... --scope <差分のファイル>` の引数で起動される | 台本の本文に `gh` と `shift` が無い | 起点からの差分が空のとき、偽の実行ファイルが `contracts emit` の引数で起動される（`ndf` の実行ファイルを起点と取り違えない） |
 | `review_pr_base` | 差し込み `base` があればその値を返す | `base` が無く `repo` があれば `default_base` を返す | ブランチ戦略の設定が無ければ `RouteError` |
 | `_review_value`・`_default_launch` | 設定 `sprint.doc_prs` が `base` でも `sprint` でも、PR を作るステップの `--base` とレビューの `--pr-base` が同じ値（設計書のテスト設計の受け入れ条件 6 の行の 3 つの組。(1) テンプレート `design` のステップ `pr` とレビュー、(2) 設計の工程の `pr` と `design-review`、(3) 文書の工程の `docs-pr` と `docs-review`） | `impl` の `--base` は `<リモート名>/<base>` で、`--pr-base` は付かない | — |
 | `_fill_review` | 範囲が「まだレビューしていない差分」のステップで、`--base` が `gathered` になり、`--pr-base` は差し込み `base` のまま | 設定の起動なら今と同じく後ろへ `--base <gathered>` を足すだけ | — |
+
+台本を打つ 2 つのテストは、`test_templates.py` の今の `_run_refactor_wrap` を使う 2 つのテスト（`gh` が番号を返す場面と、PR が無い場面）を置き換える。`gh` を外すと今の 2 つの場面は無くなるので、子のプロセスを起動するテストの数は増えない。
 
 ## 前のバージョンの起動の組み直し
 
