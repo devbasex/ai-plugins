@@ -165,3 +165,30 @@ def test_another_file_in_the_new_stash_is_not_overwritten(tmp_path):
     with pytest.raises(requirements_stage.MoveStopped) as stopped:
         _adopt(tmp_path)
     assert stopped.value.kept == kept and kept.read_bytes() == BODY and _adopted(tmp_path).read_bytes() == OTHER
+
+
+def test_without_an_atomic_rename_the_restored_file_also_stays_under_a_recovery_name(tmp_path, monkeypatch):
+    """原子的な移動を使えない環境では、元の名前へ戻した後も退避側を消さず、回収用の名前に残して知らせる（PR 5371 の r6-1・r6-3）。"""
+    monkeypatch.setattr(requirements_stage, "_rename_call", lambda: None)
+    kept = _old_stash(tmp_path, EDITED)
+    with pytest.raises(requirements_stage.MoveStopped) as stopped:
+        _adopt(tmp_path)
+    spare = stopped.value.kept
+    assert spare is not None and spare.parent == kept.parent and spare.name.endswith(requirements_stage.RECOVERY_SUFFIX)
+    assert spare.read_bytes() == EDITED and (tmp_path / LEGACY).read_bytes() == EDITED and not kept.exists()
+
+
+@pytest.mark.parametrize("body", [BODY, EDITED], ids=["recorded", "edited"])
+def test_a_move_stopped_right_after_linking_to_the_new_stash_continues_from_the_old_name(tmp_path, body):
+    """リンクと削除で移す途中、新しい退避先へリンクした直後に止まった状態から再開する（PR 5371 の r6-2）。
+    新しい名前を外して旧い名前で照らし直すので、記録の後に書き足した本文は旧い元の名前へ戻る（r5-3）。"""
+    kept = _old_stash(tmp_path, body)
+    _adopted(tmp_path).parent.mkdir(parents=True, mode=0o700)
+    os.link(kept, _adopted(tmp_path))
+    if body == BODY:
+        _adopt(tmp_path)
+        assert _adopted(tmp_path).read_bytes() == BODY and os.stat(_adopted(tmp_path)).st_nlink == 1 and not kept.parent.exists()
+        return
+    with pytest.raises(requirements_stage.MoveStopped):
+        _adopt(tmp_path)
+    assert (tmp_path / LEGACY).read_bytes() == EDITED and not _adopted(tmp_path).exists()
