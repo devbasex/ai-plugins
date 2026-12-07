@@ -27,6 +27,8 @@
         "plugins/ndf/src/ndf/domains/crossrefactor/workspace.py::prepare",
         "plugins/ndf/src/ndf/domains/crossrefactor/workspace.py::release",
         "plugins/ndf/src/ndf/domains/crossreview/cli.py::cmd_run",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py::synced_base",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_resend",
         "plugins/ndf/src/ndf/domains/crossreview/store.py::sweep",
         "plugins/ndf/src/ndf/domains/crossreview/push.py::FixedRange",
         "plugins/ndf/src/ndf/domains/crossreview/push.py::push_fix",
