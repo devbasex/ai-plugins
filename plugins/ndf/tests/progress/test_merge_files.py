@@ -384,6 +384,17 @@ def test_init_and_set_sync_the_list_of_the_main_worktree(repo, capsys, tmp_path)
     assert code == 0 and "merge_files_invalid" not in out["metrics"]
 
 
+def test_set_accepts_an_overlap_of_listed_files_and_still_refuses_any_other(no_git, capsys, tmp_path):
+    # 受け入れ条件 2・3: 一覧のファイルだけの重なりは書き換えが記録され、一覧の外が 1 つでも重なれば断る
+    _project(no_git, {"merge_files": [ONE_FILE]})
+    name = _init(no_git, capsys, tmp_path)
+    for lane_name in ("a", "b"):
+        code, out = _cli(capsys, "set", name, lane_name, "--touches", f"src/{lane_name}", ONE_FILE, "--reason", "触る場所")
+        assert code == 0, out
+    code, out = _cli(capsys, "set", name, "b", "--touches", "src/b", ONE_FILE, "src/a", "--reason", "触る場所")
+    assert code != 0 and "I13" in out["summary"] and "src/a・src/a" in out["summary"]
+
+
 def test_set_reports_a_broken_list_as_a_warning_and_still_changes_the_lane(repo, capsys, tmp_path):
     name = _init(repo, capsys, tmp_path)
     _project(repo, {"merge_files": None})

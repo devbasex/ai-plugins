@@ -17,6 +17,7 @@ from ndf.contracts import limits
 from ndf.core.plan import queue_decide
 from ndf.progress import model, stages
 from ndf.progress.store import TOUCHES
+from ndf.progress.lane.merge_files import MergeFiles
 from ndf.progress.lane.types import (
     DONE_STATES,
     FAILURES,
@@ -262,9 +263,50 @@ def touches_meet(a: Touch, b: Touch) -> bool:
     return covers(pattern.value, queue_decide._norm(literal.value))
 
 
-def _touch_hits(xs: Sequence[Touch], ys: Sequence[Touch]) -> list[str]:
+def overlap_path(a: Touch, b: Touch) -> Optional[tuple[str, bool]]:
+    """重なった 2 つの値の中身が 1 つのパスに決まるときだけ、（パス, 狭い側がリテラルか）を返す（#5298 の決定 2）。
+
+    狭い側（もう一方に含まれる側）は、リテラルを先に試す（同じパスのリテラルとパターンは、引数の順によらずリテラルを採る）。
+    ディレクトリ（`/` で終わる値）と glob のパターンは 1 つのパスを指さない。リテラルの `[`・`*`・`?` はファイル名の一部である。
+    """
+    for narrow, wide in sorted(((a, b), (b, a)), key=lambda p: not p[0].literal):
+        if queue_decide.declares_dir(narrow.value) or (not narrow.literal and _literal_prefix(narrow.value) is not None):
+            continue
+        path = queue_decide._norm(narrow.value)
+        if touches_meet(Touch(path, True), wide):
+            return path, narrow.literal
+    return None
+
+
+def merge_solvable(files: MergeFiles, a: Touch, b: Touch, same_repo: bool) -> bool:
+    """重なりをマージで解けるものと数えるか。I13・既定の順序・外す判断が同じこの判定を使う（#5298）。
+
+    一覧は計画のリポジトリのものなので、`same_repo`（2 本のレーンがどちらも計画のリポジトリ）でなければ数えない。
+    計画に書いた接頭辞はディレクトリかもしれず、否定のパターンのある一覧は下の一部を外せるので、解けると数えない。
+    """
+    if not same_repo or files.spec is None:
+        return False
+    found = overlap_path(a, b)
+    if found is None:
+        return False
+    path, literal = found
+    return files.matches(path) and (literal or not files.negated)
+
+
+def pair_solvable(view: PlanView, pair: Mapping[str, Any]) -> bool:
+    """重なりの知らせの材料 1 件（`design_pairs` の要素）を、今の一覧で判定し直す。"""
+    a, b = (Touch(pair[side]["value"], pair[side]["literal"]) for side in ("a", "b"))
+    return merge_solvable(view.merge_files, a, b, pair["same_repo"])
+
+
+def _touch_pairs(xs: Sequence[Touch], ys: Sequence[Touch]) -> list[tuple[Touch, Touch]]:
     """2 つの触る場所の並びの重なる組。"""
-    return sorted({f"{x.value}・{y.value}" for x, y in itertools.product(xs, ys) if touches_meet(x, y)})
+    return [(x, y) for x, y in itertools.product(xs, ys) if touches_meet(x, y)]
+
+
+def _touch_hits(pairs: Sequence[tuple[Touch, Touch]]) -> list[str]:
+    """重なる組の、誤りの文に載せる表示。"""
+    return sorted({f"{x.value}・{y.value}" for x, y in pairs})
 
 
 def row_touches(spec: LaneSpec, row: LaneRow) -> tuple[str, ...]:
@@ -403,15 +445,29 @@ def _lane_pair_errors(
     return [((pa, pb, xi, yi), f"同時に動き得る行 {' / '.join(found)} の触る場所が重なる（I13）: {', '.join(hits)}")]
 
 
-def _id_pair_errors(index: _TouchIndex, x: int, y: int, hits: list[str]) -> list[tuple[tuple[int, int, int, int], str]]:
+def _id_pair_errors(
+    index: _TouchIndex, x: int, y: int, pairs: Sequence[tuple[Touch, Touch]], view: PlanView
+) -> list[tuple[tuple[int, int, int, int], str]]:
     """重なった並びの組 (x, y) について、リポジトリごとにその組を持つレーンの組を列挙して結果を当てる。
 
     結果を当てるのは同じリポジトリのレーンの組だけで、別のリポジトリの組は走査しない。
+    マージで解ける重なりを除くのは、リポジトリが決まるここである（共有の比較の結果から先に落とすと、同じパスを定義した
+    別のリポジトリの組でも重なりが消える。#5298）。除いた後に重なりが残らなければ誤りにしない。
+    一覧が空か計画の外のリポジトリでは何も除かないので、判定を打たず、除かない表示を組 (x, y) につき 1 回だけ作って共有する。
     """
     found = []
+    whole: Optional[list[str]] = None
     for repo, firsts in index.holders[x].items():
         if repo not in index.holders[y]:
             continue
+        if view.merge_files.spec is None or repo != view.repo:
+            whole = _touch_hits(pairs) if whole is None else whole
+            hits = whole
+        else:
+            left = [(a, b) for a, b in pairs if not merge_solvable(view.merge_files, a, b, True)]
+            if not left:
+                continue
+            hits = _touch_hits(left)
         for first, second in itertools.product(firsts, index.holders[y][repo]):
             if first[0] < second[0]:
                 found.extend(_lane_pair_errors(index, first, second, hits))
@@ -426,7 +482,8 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     触る場所の重なりは、触る場所の並びの組（先のレーンの並び, 後のレーンの並び）ごとに計画全体で 1 回だけ比べ、
     重なった組についてだけ、リポジトリごとにその組を持つレーンの組を列挙して結果を当てる（別のリポジトリの組は走査しない）。
     比べた結果は保持せず、次の組へ進む前に捨てる。レーンの組の一覧は展開して持たない。
-    重なった組の行だけで同時に動き得るかを調べ、誤りはレーンの組と並びの組ごとに 1 件にする。行の組は出どころの組ごとに
+    重なった組のうちマージで解けるもの（`merge_solvable`）はリポジトリごとに除き、残りがあるときだけ、
+    その組の行が同時に動き得るかを調べる。誤りはレーンの組と並びの組ごとに 1 件にする。行の組は出どころの組ごとに
     分けて並べ、重なるパスの一覧はその 1 件に 1 回だけ載せる（同じ一覧を出どころの組ごとに繰り返さない）。
     誤りはレーンの組・並びの組の順に並べ直して返す（#4550）。
     """
@@ -434,9 +491,9 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     found: list[tuple[tuple[int, int, int, int], str]] = []
     for x in index.holders:
         for y in _later_ids(index, x):
-            hits = _touch_hits(index.keys[x], index.keys[y])
-            if hits:
-                found.extend(_id_pair_errors(index, x, y, hits))
+            pairs = _touch_pairs(index.keys[x], index.keys[y])
+            if pairs:
+                found.extend(_id_pair_errors(index, x, y, pairs, view))
     return [err for _, err in sorted(found)]
 
 
