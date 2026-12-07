@@ -164,7 +164,9 @@ graph TD
 - 選んだ案: 次の 3 つに渡す。設計の worker（`design`）、設計の検査の直し（`design-check-fix`）、cross-review の直す担当（`findings.json`。今のまま）である。組み直し（`rebuild`。文書の章立てと文を整える作業で、内容は変えない）、CI の直し（`ci-fix`）、push の直し（`fix-push`）、承認の前の確認の読み手役には渡さない
 - 理由: 指摘は設計の中身を直す依頼で、受け取って意味があるのは設計の文書を書き換える担当である。CI と push の直しは落ちた原因だけを直す作業で、指摘を渡すと範囲の外の書き換えが起きる。組み直しは直す作業でないため、要求仕様も渡すことを条件にしていない（起票者の推定 S1）
 - 採らなかった案: 変更要求の世代のすべての作業へ渡す（CI の直しが設計の中身まで書き換え、範囲の外の差分が増える）
-- 代償: 組み直しが、指摘で決めた内容を書き換えることは防げない。書き換えたときは、その後の cross-review が指摘を足すべき内容（`--findings` で受け取る、レビューの中で扱う項目）として持つので、そこで戻す
+- 代償: 組み直しが、指摘で決めた内容を書き換えることは防げない。書き換えが起きうるのは、変更要求の世代で組み直しが動く工程「設計」（`documentation` のモード）だけで、cross-review はその書き換えを戻さない。モードごとの扱いは次のとおりである（2026-12-07 の main のコードで確かめた）
+  - `documentation` の工程「設計」: テンプレート `design` は、設計の worker（`design`）の後に組み直し（`rebuild`）を流し、その後の cross-review（`review`・`review-fixed`）へは `--findings {state_dir}/rebuild.json` で組み直しの結果だけを渡す（[design.json](../plugins/ndf/contracts/templates/design.json)）。変更要求の指摘は渡らないので、cross-review は組み直しが指摘で決めた内容を書き換えたかを見分けない。cross-review は渡された足すべき内容を、直したか見送ったかを決めた後は未決に戻さない（[crossreview/journal.py](../plugins/ndf/src/ndf/domains/crossreview/journal.py) の `pending`）。書き換えは、承認ゲートで承認する人が設計 PR の差分を読んで見つける
+  - `standard`・`legacy-refactor` の工程「ドキュメントレビュー」: 変更要求の世代で流れるステップ（`design-pr-review`・`units-check`・`docs-ci`・`design-mvv`・`design-reading`・`design-gate`・`design-merge-approved`・`design-sync`）に組み直しは無い（[document-review.json](../plugins/ndf/contracts/workflow/stages/document-review.json)）。組み直しは前の工程「ドキュメント再構成」にだけあるので、指摘を直した後に組み直しが書き換えることは起きない
 - 根拠: Value 9「1 つのモジュール・クラス・関数が 1 つの責務を持ち、名前から役割が読める」（MVV バージョン 11）
 
 ### 決定 5: 工程「設計」でも同じ仕組みが働くよう、モードでなく工程の実行の指摘の有無で渡す

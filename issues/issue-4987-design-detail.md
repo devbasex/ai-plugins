@@ -14,6 +14,9 @@ plugins/ndf/
 │   │   ├── params.json                … 差し込み design_branch を足す
 │   │   └── parts/steps.json           … design-check に probe を足す
 │   └── worker/kinds.json              … fix-push の optional_inputs と説明
+├── skills/progress-tracking/
+│   ├── SKILL.md                       … conductor の操作の表に 1 行
+│   └── references/design-push-held-commits.md* … conductor が利用者に問う手順（新設）
 └── src/ndf/
     ├── domains/
     │   ├── crossreview/
@@ -43,6 +46,8 @@ plugins/ndf/
 | `plugins/ndf/contracts/templates/parts/steps.json` | 変更 | 共通のステップの定義 | 無し | ステップ `design-check` | `probe`（新設） |
 | `plugins/ndf/contracts/templates/params.json` | 変更 | 差し込みの定義 | 無し | 差し込み | `design_branch`（新設） |
 | `plugins/ndf/contracts/worker/kinds.json` | 変更 | 作業の定義 | 無し | 作業 `fix-push` | `optional_inputs`・`summary`（変更） |
+| `plugins/ndf/skills/progress-tracking/SKILL.md` | 変更 | conductor の工程の操作 | 無し | 「conductor の操作」の表 | 行を 1 つ足す（設計書の決定 3） |
+| `plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md` | 新設 | スプリントブランチにだけあるコミットで止まった工程を、conductor が利用者に問うて続ける手順 | `development-workflow` の `references/asking.md` | 参照文書 | 設計書の「2 つの参照への push の拒否を解消する」の表・結び付ける値・強制の push・拒まれたときの扱い |
 | `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | 工程の入力からプランの差し込みを組む | `core/branch_strategy.py` | モジュール `invoke` | `_fill_pr_branch`（注 1） |
 | `plugins/ndf/src/ndf/progress/plan_runs.py` | 変更 | プランの結果を工程の結果へ直す | 無し（結果 JSON のキーだけ） | モジュール `plan_runs` | `require_reviewed`（変更） |
 | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | レビューした HEAD と読んだ PR の確かめ | `crossreview/store.py`・`threads.py` | モジュール `reviewed_pr` | `why_unreviewed`（新設） |
@@ -81,7 +86,7 @@ plugins/ndf/
 | `push-fixed` | push が拒まれる | リモートが先へ進んだ・スプリントブランチ側の拒否 | `git push` の終了コード 1（`push_rejected`） | 1 回だけ再試行し、だめなら `fix-push-fixed` | 無し（worker へ渡る） | worker の解消の後、`design-check-fixed` から流れ直す |
 | `fix-push-fixed`・`fix-push` | worker が取り込みを断る（注 2） | スプリントブランチのリモートにだけコミットがある | worker の結果が `stopped` | プランを止める | プランの結果の `cause.detail` にコミットの SHA と題の一覧 | conductor が利用者に問うてから打ち直す（注 2） |
 
-注 2: 設計 PR のブランチは `design/<スプリントブランチ名>` である。#4912 の実装の後は、設計の工程の push が、同じコミットをスプリントブランチと設計 PR のブランチの 2 つへ送る。`fix-push` の worker は、push の拒否を解消するため、2 つのブランチのリモートの先頭のうち、手元の HEAD に無いコミットを持つ側を手元へマージする。ただし、スプリントブランチのリモートに、設計 PR のブランチのリモートにも手元の HEAD にも無いコミットがあるときは、そのコミットを手元へ取り込まない。取り込むと、次の push でそのコミットが設計 PR のブランチへ送られ、設計 PR に載るためである。このとき worker は作業を失敗として終え、プランは止まる。工程を進める AI（conductor）は、そのコミットを設計 PR に含めてよいかを利用者に問い、答えに従ってから打ち直す（設計書の「処理の流れ」の「2 つの参照への push の拒否を解消する」）。
+注 2: 設計 PR のブランチは `design/<スプリントブランチ名>` である。#4912 の実装の後は、設計の工程の push が、同じコミットをスプリントブランチと設計 PR のブランチの 2 つへ送る。`fix-push` の worker は、push の拒否を解消するため、2 つのブランチのリモートの先頭のうち、手元の HEAD に無いコミットを持つ側を手元へマージする。ただし、スプリントブランチのリモートに、設計 PR のブランチのリモートにも手元の HEAD にも無いコミットがあるときは、そのコミットを手元へ取り込まない。取り込むと、次の push でそのコミットが設計 PR のブランチへ送られ、設計 PR に載るためである。このとき worker は作業を失敗として終え、プランは止まる。工程を進める AI（conductor）は、そのコミットを設計 PR に含めてよいかを利用者に問い、答えに従ってから打ち直す（設計書の「処理の流れ」の「2 つの参照への push の拒否を解消する」）。conductor が読む手順は `progress-tracking` の `references/design-push-held-commits.md` にあり、SKILL.md の「conductor の操作」の表から引く（設計書の決定 3）。
 
 ### 単体テストの観点
 
@@ -175,12 +180,12 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 
 満たす決定: 決定 2、受け入れ条件 3
 
-分け方の理由: `reviewed` が `null` になる箇所は 4 つある（下の分岐の表）。設計書の「未確認のまま残ること」の「`null` を決める箇所」を、この 4 つと数えた。
+分け方の理由: `reviewed` が `null` になる箇所は 5 つある。設計書の決定 2 の箇所の数え方を、2026-12-07 の main のコードで次のとおり確かめた。
 
-| 箇所 | 理由を決める処理 |
-| --- | --- |
-| ラウンドを回した後に `reviewed_pr` の値で決まる 3 つ | `why_unreviewed` が 1 か所で理由を選ぶ |
-| ラウンドを回す前に止まる 1 つ | `main` が置く既定の値を固定の文にし、`cmd_run` がラウンドの後に上書きする |
+- 駆動の結果（`drive.Outcome`）を得ずに止まる 1 つ。`main` が `run --follow-base` の既定の outputs に `reviewed: None` を置き、`cmd_run` は `_drive_or_stop` が終了コードを返すとそのまま返すので、既定の値が残る
+- 駆動の結果を得た後の 4 つ。`cmd_run` が `reviewed_pr.output(read, base, pr)` で `reviewed` を組み、`read`・`base`・`pr` のどれかが None なら None になる。`read` は `read_by_all_this_run`、`pr` は `confirmed`、`base` は `drive._summary` が決める。`pr` が None になる理由は 2 つ（読んだ PR が無い・読んだ head が PR の head でも送ったコミットでもない）に分かれ、`read` の None と `base` の None と合わせて 4 つになる
+
+5 つの箇所と、どれにも当たらないのに `reviewed` が決まらないときの予備の文 1 つを、下の「分岐の条件と結果」の 1 つの表にまとめる。文を返す行は、`main` の既定の 1 行・`why_unreviewed` の 4 行・予備の 1 行の 6 行である。
 
 今の `_ALWAYS_OUTPUTS` は、止まった結果にも載る。この設計では `reviewed_reason` をそこへ置くので、どの止まり方でも欠けない。
 
@@ -191,32 +196,37 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 | `why_unreviewed` | `domains/crossreview/reviewed_pr.py` | 新設 | `why_unreviewed(run: Run, read: Optional[str], pr: Optional[str], base: Optional[str]) -> Optional[str]` | `reviewed` が決まらない理由の文を、固定の文に PR の番号と SHA だけを差し込んで返す。決まれば None |
 | `Outcome` | `domains/crossreview/drive.py` | 変更 | 欄 `reviewed_reason: Optional[str] = None` を足す | 駆動の結果に理由を持たせる |
 | `_summary`（`Outcome` を組む箇所） | `domains/crossreview/drive.py` | 変更 | 変えない | `follow_base` の起動のときだけ `why_unreviewed` を呼んで `reviewed_reason` を埋める |
-| `main` | `domains/crossreview/cli.py` | 変更 | 変えない | `run --follow-base` の既定の outputs に `reviewed_reason` を固定の文（下の「止まった」）で置く |
+| `main` | `domains/crossreview/cli.py` | 変更 | 変えない | `run --follow-base` の既定の outputs に `reviewed_reason` を固定の文（下の分岐の表の 1）で置く |
 | `cmd_run` | `domains/crossreview/cli.py` | 変更 | 変えない | `reviewed` と並べて `reviewed_reason` を `_ALWAYS_OUTPUTS` に置く。値は `run_log.redact` を通す |
 | `require_reviewed` | `progress/plan_runs.py` | 変更 | 変えない | `approval_stale` の停止の詳細に、プランの結果の `outputs.reviewed_reason` を写す。無ければ「再レビューが理由を返さなかった」を写す |
 
 - `why_unreviewed`
-  - 事後条件: 返す文は下の分岐の表の 4 つの文のどれかで、差し込むのは PR の番号（`<所有者>/<リポジトリ>#<番号>` の番号の部分）と 9 桁の SHA だけである
+  - 事後条件: 返す文は下の分岐の表の 2〜5 の行の文のどれかで、差し込むのは PR の番号（`<所有者>/<リポジトリ>#<番号>` の番号の部分）と 9 桁の SHA だけである
 - `cmd_run`
-  - 事後条件: `reviewed` が dict のとき `reviewed_reason` は None、`reviewed` が None のとき `reviewed_reason` は空でない文字列
+  - 事後条件: `reviewed` が dict のとき `reviewed_reason` は None、`reviewed` が None のとき `reviewed_reason` は空でない文字列。`why_unreviewed` が None を返したのに `reviewed` が None なら、分岐の表の 6 の行の予備の文を置く
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `why_unreviewed` | 4 つのどれにも当たらないのに `reviewed` が決まらない | 実装の誤り | `cmd_run` の事後条件 | 「レビューした対象を決められなかった」を返す（理由の無い `null` を出さない） | 結果の `outputs.reviewed_reason` | 原因を直して打ち直す |
+| `why_unreviewed` | 分岐の表の 2〜5 のどれにも当たらないのに `reviewed` が決まらない | 実装の誤り | `cmd_run` の事後条件 | 分岐の表の 6 の行の予備の文を置く（理由の無い `null` を出さない） | 結果の `outputs.reviewed_reason` | 原因を直して打ち直す |
 | `require_reviewed` | `reviewed_reason` が文字列でない | 古い NDF の cross-review が書いた結果 | `isinstance` の確かめ | 「再レビューが理由を返さなかった」で止める | `approval_stale` の `cause.detail` | 打ち直してよい |
 
 ### 分岐の条件と結果
 
-| 関数 | 条件の組み合わせ | 結果 |
-| --- | --- | --- |
-| `main` の既定 | ラウンドを回す前に止まった（状態を開けない・PR を読めないなど） | 「レビューした対象を決める前に cross-review が止まった（停止の理由は同じ結果の cause にある）」 |
-| `why_unreviewed` | `read` が None | 「今回の起動で、相手役の全員が読んだラウンドが無い」 |
-| `why_unreviewed` | `read` があり、`run.read_pr` が None | 「PR の head が、レビューするブランチの取得した先頭 <synced_head の 9 桁> と違うか、PR を読めなかった」 |
-| `why_unreviewed` | `read` と `run.read_pr` があり、`pr` が None | 「レビューした head <read の 9 桁> が、PR #<番号> の head <head の 9 桁> でも、この起動が送ったコミットでもない」 |
-| `why_unreviewed` | `read` と `pr` があり、`base` が None | 「PR #<番号> の比較元のブランチを決められなかった」 |
-| `why_unreviewed` | 3 つがそろう | None |
+`reviewed` と `reviewed_reason` の組み合わせは、この表だけが決める。上から順に当て、最初に当たった行の文を `reviewed_reason` に置く。
+
+| # | いつ決まるか | 文を決める処理 | 条件 | `reviewed` | `reviewed_reason` |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 駆動の結果を得る前 | `main` の既定 | 駆動の結果を得ずに止まった（状態を開けない・PR を読めない・ラウンドの途中で止まったなど） | null | 「レビューした対象を決める前に cross-review が止まった（停止の理由は同じ結果の cause にある）」 |
+| 2 | 駆動の結果を得た後 | `why_unreviewed` | `read` が None | null | 「今回の起動で、相手役の全員が読んだラウンドが無い」 |
+| 3 | 駆動の結果を得た後 | `why_unreviewed` | `read` があり、`run.read_pr` が None | null | 「PR の head が、レビューするブランチの取得した先頭 <synced_head の 9 桁> と違うか、PR を読めなかった」 |
+| 4 | 駆動の結果を得た後 | `why_unreviewed` | `read` と `run.read_pr` があり、`pr` が None | null | 「レビューした head <read の 9 桁> が、PR #<番号> の head <head の 9 桁> でも、この起動が送ったコミットでもない」 |
+| 5 | 駆動の結果を得た後 | `why_unreviewed` | `read` と `pr` があり、`base` が None | null | 「PR #<番号> の比較元のブランチを決められなかった」 |
+| 6 | 駆動の結果を得た後 | `cmd_run` の事後条件（予備） | `reviewed` が null なのに、2〜5 のどれにも当たらない（実装の誤り） | null | 「レビューした対象を決められなかった」 |
+| 7 | 駆動の結果を得た後 | `why_unreviewed` | `read`・`pr`・`base` の 3 つがそろう | `{repo, pr, head, base}` | null |
+
+数: `reviewed` が null になる箇所は 1〜5 の 5 つ（駆動の結果を得る前 1・後 4）、予備の文は 6 の 1 つ、`why_unreviewed` が文を返すのは 2〜5 の 4 つである。
 
 ### ログと記録の出力
 
@@ -236,6 +246,6 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `why_unreviewed` | 3 つがそろえば None | 分岐の表の `why_unreviewed` の、文を返す 4 つの行ごとに、その文が返る | 文に PR の番号と SHA 以外の値（ブランチ名・コマンドの出力）が入らない |
-| `cmd_run` | `--follow-base` で決まれば `reviewed_reason` が None | ラウンドの前に止まったとき、`reviewed` が None で `reviewed_reason` が「止まった」の文 | 原因の元の文にトークンの形の値と認証情報の付いた URL を入れても、`reviewed_reason` に生の値が無い |
+| `why_unreviewed` | 3 つがそろえば None（分岐の表の 7） | 分岐の表の 2〜5 の行ごとに、その文が返る | 文に PR の番号と SHA 以外の値（ブランチ名・コマンドの出力）が入らない |
+| `cmd_run` | `--follow-base` で決まれば `reviewed_reason` が None | 駆動の結果を得ずに止まったとき、`reviewed` が None で `reviewed_reason` が分岐の表の 1 の文。`why_unreviewed` が None を返したのに `reviewed` が None なら 6 の文 | 原因の元の文にトークンの形の値と認証情報の付いた URL を入れても、`reviewed_reason` に生の値が無い |
 | `require_reviewed` | 再レビューの `reviewed_reason` が停止の詳細に載る | 最初の `review` が別の理由を返し、後の検査が `warnings` を返していても、載るのは再レビューの理由だけ | `reviewed_reason` が無いと「再レビューが理由を返さなかった」が載る |

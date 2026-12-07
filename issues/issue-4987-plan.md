@@ -18,6 +18,7 @@
 | `plugins/ndf/contracts/templates/parts/steps.json` | 共通のステップ `design-check` に `probe` を足し、head と比較元が同じなら検査を打たずに通す |
 | `plugins/ndf/contracts/templates/params.json` | 差し込み `design_branch` を新設する |
 | `plugins/ndf/contracts/worker/kinds.json` | 作業 `fix-push` の `optional_inputs` に `design_branch` を足し、説明（`summary`）に 2 つの参照の取り込みの指示を足す |
+| `plugins/ndf/skills/progress-tracking/SKILL.md`・`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`（新設） | 作業 `fix-push` がスプリントブランチにだけあるコミットで失敗して止まった工程を、conductor が利用者に問うて続ける手順を参照文書に置き、SKILL.md の「conductor の操作」の表から指す（設計書の決定 3） |
 | `plugins/ndf/src/ndf/progress/invoke.py` | #4912 が新設する `_fill_pr_branch` が、`pr_branch` が `branch` と違うときだけ `design_branch` にも値を入れる |
 | `plugins/ndf/src/ndf/domains/records/design_check.py` | `checked_at` を新設し、検査した head と比較元を返す |
 | `plugins/ndf/src/ndf/domains/records/cli.py` | `_design_check` が検査の結果に `outputs.checked` を載せる |
@@ -56,7 +57,7 @@
 
 ### Task 3: 設計の検査の直しの後、push してから再レビューする順に並べ替える
 
-- **対象ファイル:** `plugins/ndf/contracts/templates/design-pr-review.json`・`plugins/ndf/contracts/templates/parts/steps.json`・`plugins/ndf/contracts/templates/params.json`・`plugins/ndf/contracts/worker/kinds.json`・`plugins/ndf/src/ndf/progress/invoke.py`・`plugins/ndf/src/ndf/domains/records/design_check.py`・`plugins/ndf/src/ndf/domains/records/cli.py`・`plugins/ndf/tests/progress/test_sprint_templates.py`・`plugins/ndf/tests/domains/records/test_design_check.py`
+- **対象ファイル:** `plugins/ndf/contracts/templates/design-pr-review.json`・`plugins/ndf/contracts/templates/parts/steps.json`・`plugins/ndf/contracts/templates/params.json`・`plugins/ndf/contracts/worker/kinds.json`・`plugins/ndf/skills/progress-tracking/SKILL.md`・`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`・`plugins/ndf/src/ndf/progress/invoke.py`・`plugins/ndf/src/ndf/domains/records/design_check.py`・`plugins/ndf/src/ndf/domains/records/cli.py`・`plugins/ndf/tests/progress/test_sprint_templates.py`・`plugins/ndf/tests/domains/records/test_design_check.py`
 - **変更内容:** 詳細設計の「テンプレート `design-pr-review` のステップの並び」「設計の検査の使い回し（`design-check` の `probe`）」「作業 `fix-push` への設計 PR のブランチの受け渡し」のとおりにする。`checked_at` の単体テストは、設計の検査の既存のテストのファイル `test_design_check.py` に足す（検査の対象を集める処理のテストが同じファイルにあるため）
 - **満たす受け入れ条件:** 4987:1・4987:2・4987:4
 - **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・4、「二参照の push の拒否」「設計の検査の使い回し」「処理の流れの 9」「決定 1 の代償」）→ 通す最小の実装（Task 1 のテストも通る）→ 整理。受け入れ条件 4 は、既存の `design_pr_review` の 8 件のテストを変えずに通すことでも確かめる

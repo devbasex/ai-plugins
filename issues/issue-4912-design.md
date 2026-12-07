@@ -22,10 +22,25 @@ graph TD
 | `design` | `pr` | `gh pr create --head {{branch}}`。PR があるかは `gh pr list --head {{branch}}` で見る |
 | `design` | `head-check`・`conflict-check` | `gh pr view {{branch}}` で PR の head と衝突の状態を読む |
 | `design` | `review`・`review-fixed` | 既定のレビューの起動が `{{branch}}` の PR を引く（[launch_scripts.py](../plugins/ndf/src/ndf/core/route/launch_scripts.py) の `review_launch`） |
+| `document-review`（[document-review.json](../plugins/ndf/contracts/templates/document-review.json)） | `push` | 上の `push` と同じ |
+| `document-review` | `review`・`review-fixed` | 上の `review` と同じく、既定のレビューの起動が `{{branch}}` の PR を引く |
+| `design-detail`（[design-detail.json](../plugins/ndf/contracts/templates/design-detail.json)） | `push` | 上の `push` と同じ |
+| `implementation-plan`（[implementation-plan.json](../plugins/ndf/contracts/templates/implementation-plan.json)） | `push` | 上の `push` と同じ |
+| `document-rebuild`（[document-rebuild.json](../plugins/ndf/contracts/templates/document-rebuild.json)） | `push` | 上の `push` と同じ |
 | `design-pr-review`（[design-pr-review.json](../plugins/ndf/contracts/templates/design-pr-review.json)） | `push` | 上の `push` と同じ |
 | `docs-ci`（[docs-ci.json](../plugins/ndf/contracts/templates/docs-ci.json)） | `push` | 上の `push` と同じ |
 
 共通のステップの定義は [parts/steps.json](../plugins/ndf/contracts/templates/parts/steps.json) にある。
+
+表の 7 つのテンプレートは、`standard`・`legacy-refactor` で設計 PR を作ってから設計承認ゲートまでに、設計 PR の head へコミットを書き足すプランである。どの工程がどのテンプレートを流すかは次のとおりである（[contracts/workflow/stages](../plugins/ndf/contracts/workflow/stages) と [contracts/workflow/modes](../plugins/ndf/contracts/workflow/modes) の定義。2026-12-07 に確かめた）。
+
+| 工程 | ステップ | テンプレート |
+| --- | --- | --- |
+| 設計 | `design`・`design-review` | `design`・`document-review` |
+| 詳細設計 | `design-detail` | `design-detail` |
+| 計画 | `plan`（`plan-design.json`） | `implementation-plan` |
+| ドキュメント再構成 | `document-rebuild` | `document-rebuild` |
+| ドキュメントレビュー | `design-pr-review`・`docs-ci` | `design-pr-review`・`docs-ci` |
 
 設計 PR のマージ先（base）は、PR を作るときにテンプレートの差し込み `{{base}}` で決まる。値はブランチ戦略の PR の種類 `sprint` のマージ先（ベースブランチ）である。決めているのは [route/\_\_init\_\_.py](../plugins/ndf/src/ndf/core/route/__init__.py) の `pr_target("sprint")` である。
 
@@ -77,8 +92,9 @@ graph TD
 ### 決定 2: 反映の送り先を残すため、push は同じコミットをスプリントブランチと設計 PR のブランチの 2 つへ送る
 
 - 質問: 設計 PR のブランチを分けたとき、リモートのスプリントブランチをどう保つか
-- 選んだ案: 設計のプラン（`design`・`design-pr-review`・`docs-ci`）の push のステップは、同じコミットを 2 つの参照へ 1 回で送る。形は `git push --atomic -- <remote> HEAD:refs/heads/{{branch}} HEAD:refs/heads/{{pr_branch}}` である。push が届いたかの確かめ（`probe`）は 2 つの参照の両方を見る。`{{pr_branch}}` が `{{branch}}` と同じモードでは、今と同じ 1 つの参照だけを送る
+- 選んだ案: 設計 PR の head へ書き足す 7 つのテンプレート（「今の姿」の表の `design`・`document-review`・`design-detail`・`implementation-plan`・`document-rebuild`・`design-pr-review`・`docs-ci`）の push のステップは、同じコミットを 2 つの参照へ 1 回で送る。形は `git push --atomic -- <remote> HEAD:refs/heads/{{branch}} HEAD:refs/heads/{{pr_branch}}` である。push が届いたかの確かめ（`probe`）は 2 つの参照の両方を見る。`{{pr_branch}}` が `{{branch}}` と同じモードでは、今と同じ 1 つの参照だけを送る
 - 理由: 承認した文書の反映は、リモートのスプリントブランチの先頭から手元の HEAD までに 1 コミットまでしか送らない（`outgoing_errors`）。スプリントブランチを設計 PR と同じコミットに保てば、反映は今の規則のまま成り立つ。反映の側は変えずに済む。`--atomic` にすると、片方だけが進んだ状態が残らない
+- 範囲を 7 つにする理由: 7 つのどれか 1 つでもスプリントブランチだけへ送ると、設計 PR の head がスプリントブランチより遅れたまま後の工程へ進む。遅れた head を `review` の `--follow-base` が読むと、承認の対象が手元の先頭と食い違う。`document-review` は工程「設計」の `design` の直後にどのモードでも流れ、設計 PR を `{{branch}}` で引いてレビューするので、push とレビューの起動の両方を設計 PR のブランチへ向ける。`design-merge` は `light`・`operation`・`documentation` だけで流れるので含めない
 - 採らなかった案: スプリントブランチは push せず、反映の側でリモートに無いスプリントブランチを作る（反映が送るコミットの数の制約を緩める必要がある。承認した文書だけを送るという反映の安全の決まりを変えることになる）
 - 採らなかった案: 承認のマージの前に自動削除を一時的に外す（リポジトリの設定を変えることになり、要求仕様の「対象範囲」の外である）
 - 代償: cross-review の直す担当が設計 PR のブランチへ直接 push した直後は、リモートのスプリントブランチが設計 PR のブランチより 1 コミット以上遅れる。各テンプレートの最後の push のステップが 2 つの参照をそろえる。そのため、承認ゲートへ着く時点では同じコミットになる
@@ -90,6 +106,7 @@ graph TD
 - 選んだ案: 工程の入力のモードが `standard`・`legacy-refactor` のときだけ `{{pr_branch}}` を `design/<スプリントブランチ名>` にする。ほかのモードでは `{{branch}}` と同じ値にし、プランの動きは今と変わらない
 - 理由: 要求仕様は `light`・`operation`・`documentation` の設計 PR を範囲の外にしている（承認した文書の反映を持たず、事象も起きていない）。値を 1 つの差し込みに集め、モードで値だけを変えれば、ステップの定義はモードで分かれない
 - 採らなかった案: すべてのモードで `design/` のブランチを使う（手順書の決まりにはより近いが、範囲の外のモードの PR の head とマージの後の動きが変わる）
+- 受け入れ条件と確かめの範囲: 受け入れ条件 1 とテスト設計の 1・2 の行は、`standard` と `legacy-refactor` の両方を対象にする。要求仕様の「対象範囲」が 2 つのモードを含み、2 つのモードは工程「設計」から「ドキュメントレビュー」までで同じ工程とテンプレートを流すためである（[contracts/workflow/modes](../plugins/ndf/contracts/workflow/modes) の `standard.json`・`legacy-refactor.json`）。値を決めるのはモードの一覧（`SPLIT_DESIGN_MODES`）だけなので、片方のモードを一覧から落とすとテストが落ちる形で縛る。手動確認は、それぞれのモードの最初のスプリントで行う
 - 代償: `light` などでは、設計 PR の head が手順書の決まり（`design/` で始める）と違うまま残る。そのモードの扱いは別の課題で決める
 - 根拠: Value 4「テストのコマンド・起点のブランチ・配布の手段・言語・ランタイム・課題の置き場が違っても、設定か引数を渡せば同じ工程が使える」（MVV バージョン 11）
 
@@ -180,8 +197,8 @@ graph TD
 
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| 1 | `standard` の工程から組んだ設計のプランで、`pr` のステップの `--head` と PR を読むステップの値が `design/<スプリントブランチ名>` になり、スプリントブランチ名と違う | `{{pr_branch}}` をスプリントブランチ名のままにすると落ちる |
-| 2 | `standard` の設計のプランの push のステップが、同じコミットをスプリントブランチと設計 PR のブランチの両方へ送る（2 つの参照の push の引数） | スプリントブランチへの参照を外すと落ちる |
+| 1 | `standard` と `legacy-refactor` の工程から組んだ設計のプランで、`pr` のステップの `--head` と PR を読むステップの値が `design/<スプリントブランチ名>` になり、スプリントブランチ名と違う | `{{pr_branch}}` をスプリントブランチ名のままにすると落ちる |
+| 2 | `standard` と `legacy-refactor` の 7 つのテンプレートの push のステップが、同じコミットをスプリントブランチと設計 PR のブランチの両方へ送る（2 つの参照の push の引数） | スプリントブランチへの参照を外すと落ちる |
 | 3 | リモートのスプリントブランチが承認した head を指し、設計 PR のブランチが消えた状態で、承認した文書の反映が成功する | 反映が設計 PR のブランチを読むように壊すと落ちる |
 | 4 | 受け入れ条件 2 と 3 の行のテストが兼ねる。受け入れ条件 4 は「自動削除が有効なリポジトリでも、2 と 3 が成り立つ」ことである。2 の行は、スプリントブランチを設計 PR のブランチと別の参照として送ることを確かめる。自動削除が消すのは PR の head のブランチだけなので、これでスプリントブランチが残る。3 の行は、自動削除の後の状態（設計 PR のブランチが無く、スプリントブランチが残る）から反映を流す。別のテストを足すと、同じ契約を 2 か所で確かめることになる | — |
 | 決定 5 | `sprint.doc_prs` が `base` と `sprint` の 2 つの設定で、分けた設計 PR を作るステップの `--base` が PR の種類 `sprint` のマージ先になり、head が `design/<スプリントブランチ名>` でマージ済みの PR の反映の確かめが、その base で通る | `_check_merged` が分けた設計 PR を `doc` のマージ先と照合するように戻すと、`doc_prs` が `sprint` の場合で落ちる |
@@ -191,20 +208,20 @@ graph TD
 | 5 | 承認の後に設計 PR のブランチへ push すると、承認待ちへ戻る（既存のテスト `test_a_push_after_the_approval_sends_the_gate_back_to_waiting`） | 承認の結び付きをブランチ名に変えると落ちる |
 | 範囲の外のモード | `light` の工程から組んだ設計のプランの push と `pr` のステップの値が、変更の前と同じ | `light` でも `design/` を付けると落ちる |
 
-詳細設計: [issue-4912-design-detail.md](./issue-4912-design-detail.md) 。新設する関数が 3 つあり、`review_launch` のシグネチャを変えるので別ファイルにした。
+詳細設計: [issue-4912-design-detail.md](./issue-4912-design-detail.md) 。新設する関数が 6 つと型が 1 つあり、`review_launch` のシグネチャを変えるので別ファイルにした。
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4912 | 実装する | — | `plugins/ndf/src/ndf/progress/units_sync.py`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/design.json`、`plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/contracts/templates/design-detail.json`、`plugins/ndf/contracts/templates/implementation-plan.json`、`plugins/ndf/contracts/templates/document-rebuild.json`、`plugins/ndf/contracts/templates/close.json`、`plugins/ndf/contracts/templates/fix.json`、`plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/plan-to-spec.json`、`plugins/ndf/contracts/templates/check.json`、`plugins/ndf/contracts/templates/merge.json`、`plugins/ndf/contracts/templates/design-merge.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/src/ndf/core/branch_strategy.py`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/folding.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/progress/test_design_pr_branch.py` |
+| #4912 | 実装する | — | `plugins/ndf/src/ndf/progress/units_sync.py`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/design.json`、`plugins/ndf/contracts/templates/document-review.json`、`plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/contracts/templates/design-detail.json`、`plugins/ndf/contracts/templates/implementation-plan.json`、`plugins/ndf/contracts/templates/document-rebuild.json`、`plugins/ndf/contracts/templates/close.json`、`plugins/ndf/contracts/templates/fix.json`、`plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/plan-to-spec.json`、`plugins/ndf/contracts/templates/check.json`、`plugins/ndf/contracts/templates/merge.json`、`plugins/ndf/contracts/templates/design-merge.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/src/ndf/core/branch_strategy.py`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/folding.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/progress/test_design_pr_branch.py` |
 
 触るファイルは、何のために触るかで次の群に分かれる（中身は詳細設計のモジュールマップにある）。
 
 - **名前の規則と差し込みの値**: `branch_strategy.py` に設計 PR のブランチ名の規則（決定 1）を置く。`invoke.py` と `route/__init__.py` は、モードとテンプレートから `{{pr_branch}}` と送り先のブランチの並びを決める（決定 3）。`params.json` はこの 2 つの差し込みを定義する
-- **設計 PR へ書き足すプランの push**: `parts/steps.json` に 2 つの参照へ送る共通のステップを足す。`design.json`・`design-pr-review.json`・`docs-ci.json`・`design-detail.json`・`implementation-plan.json`・`document-rebuild.json` の push をそのステップに替える（決定 2）
+- **設計 PR へ書き足すプランの push**: `parts/steps.json` に 2 つの参照へ送る共通のステップを足す。`design.json`・`document-review.json`・`design-detail.json`・`implementation-plan.json`・`document-rebuild.json`・`design-pr-review.json`・`docs-ci.json` の 7 つの push をそのステップに替える（決定 2）
 - **PR を読む共通のステップを使うプラン**: `parts/steps.json` の PR を作る・CI を待つ・衝突を読むステップは、ブランチを `{{pr_branch}}` から読むように変える。この共通のステップは実装などのプランも使う。そのため、`close.json`・`fix.json`・`impl.json`・`plan-to-spec.json`・`check.json`・`merge.json`・`design-merge.json` には差し込み `pr_branch` の定義を足すだけにする。これらのプランでは値がスプリントブランチ名と同じになるので、振る舞いは変わらない（決定 3 の「ほかのモードは変えない」と同じく、今の動きを保つ）
-- **レビューの起動**: `launch_scripts.py` の `review_launch` に、レビューするブランチを受ける引数を足す
+- **レビューの起動**: `launch_scripts.py` の `review_launch` に、レビューするブランチを受ける引数を足す。`route/__init__.py` は、`design`・`document-review`・`design-pr-review` のレビューの起動にその引数を渡す
 - **反映と承認の前の確認**: `units_sync.py` は反映の確かめ（決定 5）、`folding.py` は確認へ渡す PR の番号（決定 6）、`gate.py` は確認の push（決定 7）を変える
 - **テスト**: `test_sprint_templates.py` と `test_design_pr_branch.py` が、上の振る舞いを確かめる
 
@@ -213,7 +230,7 @@ graph TD
 | 項目 | 内容 |
 | --- | --- |
 | `--follow-base` の比べるブランチ | cross-review の `--follow-base` が「レビューするブランチの先頭」として手元の HEAD とリモートのどのブランチを比べるかを、コードで確かめていない。詳細設計で cross-review の起動の確かめを読み、設計 PR のブランチを比べる形になっているかを決める |
-| 共通の `push` のステップの利用先 | 共通の `push` は `design`・`design-pr-review`・`docs-ci` のほかに実装のプランも使う。差し込み `{{pr_branch}}` を持たないテンプレートで 2 つ目の参照を送らないことを、詳細設計で共通のステップの定義の分け方として決める |
+| 共通の `push` のステップの利用先 | 共通の `push` は、決定 2 の 7 つのテンプレートのほかに実装のプランも使う。差し込み `{{pr_branch}}` を持たないテンプレートで 2 つ目の参照を送らないことを、詳細設計で共通のステップの定義の分け方として決める |
 
 ## この文書で使う語
 

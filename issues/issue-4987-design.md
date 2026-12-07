@@ -78,6 +78,8 @@ graph TD
 
 作業が上の理由で失敗したとき、プランは止まる。conductor は、一覧のコミットを設計 PR に含めてよいかを利用者に問う。
 
+conductor が問う手順（下の表・結び付ける値・強制の push・拒まれたときの扱い）は、`progress-tracking` の参照文書 `plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`（新設）に置く。`progress-tracking` の SKILL.md の「conductor の操作」の表に 1 行を足し、工程「ドキュメントレビュー」がこの理由で止まったときにその文書へ進ませる（決定 3）。
+
 | 利用者の答え | conductor が打ち直す前に行うこと |
 | --- | --- |
 | 含めてよい | そのコミットを手元へマージする |
@@ -150,11 +152,22 @@ push が拒まれたら、強制の push を打ち直さず、2 つの参照の�
   - cross-review を `--follow-base` で起動したときは、結果の `outputs` に `reviewed` と並べて `reviewed_reason` を必ず書く。`reviewed_reason` の値は、`reviewed` を決められたときは `null`、決められなかったときは理由の文（例: PR の head が手元の先頭と違う）である。書く場所は [crossreview/cli.py](../plugins/ndf/src/ndf/domains/crossreview/cli.py) の `_ALWAYS_OUTPUTS` である。ここは `reviewed` を全結果の `outputs` に載せている
   - 理由の文は、決める箇所ごとの固定の文に、PR の番号と SHA だけを差し込んで組む。外部コマンドの出力や例外の文はそのまま入れない。そのうえで、結果の `outputs` に載せる前に、`crossreview/cli.py` が結果の値に通している既存の秘匿処理（`run_log.redact`）を通す。`require_reviewed` は、伏せた後の文をそのまま停止の詳細へ写す
   - `require_reviewed` は、プランの結果の `outputs.reviewed_reason` を、`approval_stale` の停止の詳細に載せる。`reviewed_reason` が無いか `null` のまま `reviewed` が `null` のときは、「再レビューが理由を返さなかった」と載せる
+  - `reviewed` を `null` に決める箇所は 5 つである。cross-review が駆動の結果を得ずに止まる 1 つと、駆動の結果を得た後に、読んだラウンド・読んだ PR・比較元のどれかが決まらない 4 つ（読んだ PR は、PR を読めない場合と、読んだ head が PR の head でも送ったコミットでもない場合の 2 つに分かれる）である。5 つのそれぞれに固定の文を 1 つ当て、どれにも当たらないのに `null` になる実装の誤りには予備の文を 1 つ当てる。箇所・条件・文は、詳細設計の「再レビューが返せなかった理由」の分岐の表 1 つにまとめる。表を 1 つにするのは、箇所ごとに表を分けると、箇所と文の数が表の間で食い違っても気づけないためである
 - 理由: 最初の `review` の値は直す前の head を指す。補うと、承認する人が直す前の設計を承認することになる（目的の 2 つ目に反する）。理由を再レビューのステップ自身に必ず書かせるのは、別の場所から拾うと別のステップの理由を取り違えるためである。プランの結果の `outputs` は後のステップの値が勝つ形で重なる。`reviewed_reason` を書くのは 2 つのレビューのステップだけで、どちらも毎回書く。そのため、重なった結果には最後に動いたレビューのステップの値が残る。最初の `review` の理由や、後に続く設計の検査の `warnings` が代わりに載ることは無い
 - 採らなかった案: 再レビューが `null` を返したら、最初の `review` の値を使って進める（直す前の head を承認の対象にしてしまう）
 - 採らなかった案: プランの結果の `warnings` か `cause` から理由を拾う（cross-review がそこへ理由を出しているかを確かめていない。出していても、後に続くステップの警告と見分けられない）
 - 代償: cross-review の結果の `outputs` に、キーが 1 つ増える。理由の文から外部コマンドの出力を外すので、細かな原因は cross-review の診断の記録で読む。理由の無い `null` は受け入れ条件 3 を満たさない実装の誤りとして扱い、テスト設計の受け入れ条件 3 の行で縛る
 - 根拠: Value 13「確かめたことだけが済んだとされる」（MVV バージョン 11）
+
+### 決定 3: conductor が止まった工程の手順を同じ場所で引けるよう、利用者に問う手順を `progress-tracking` の参照文書に置く
+
+- 質問: 作業 `fix-push` がスプリントブランチにだけあるコミットで失敗し、工程が止まったときに conductor が利用者に問う手順（「処理の流れ」の「2 つの参照への push の拒否を解消する」の表・結び付ける値・強制の push・拒まれたときの扱い）を、どのファイルに置くか
+- 選んだ案: 新しい参照文書 `plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md` に手順の全体を置く。`plugins/ndf/skills/progress-tracking/SKILL.md` の「conductor の操作」の表には、「工程「ドキュメントレビュー」が作業 `fix-push` の失敗（スプリントブランチにだけあるコミット）で止まった工程を続ける」の 1 行だけを足し、参照文書へリンクする。強制の push の承認の求め方は、参照文書から `development-workflow` の `references/asking.md` のレッドラインの手順（区分 `ndf-ask:redline:C4`）を指し、写さない
+- 理由: 止まった工程を conductor がどう続けるかは、`progress-tracking` の「conductor の操作」が持つ。延長ラウンドを使い切って止まった工程の続け方（利用者に問う手順）も同じ節にあり、conductor は止まった工程の扱いをここで引く。worker と supervisor は人に問えないので、作業の定義（`kinds.json`）の説明には置けない。手順は 40 行ほどになり、SKILL.md（2026-12-07 の時点で 499 行）へ本文を足すと、`document-style` の分割の目安の 500 行を超える。そのため、まとめの PR で入った実行の読み替え（`references/bundle-close.md`）と同じく、参照文書へ分ける
+- 採らなかった案: `development-workflow` の `references/approval-answer.md` に置く（承認ゲートの回答の手順を持つ文書で、この停止は承認ゲートではない）
+- 採らなかった案: `progress-tracking` の SKILL.md の本文に置く（上の行数の理由）
+- 代償: conductor は SKILL.md の表から参照文書を 1 回開く。参照文書は利用者に問う場面でだけ読まれる
+- 根拠: Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 11）
 
 ## 影響と危険
 
@@ -194,7 +207,7 @@ push が拒まれたら、強制の push を打ち直さず、2 つの参照の�
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4987 | 実装する | — | `plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/design_check.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/domains/crossreview/` の `--follow-base` の結果のテスト |
+| #4987 | 実装する | — | `plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`（新設）、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/design_check.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/domains/crossreview/` の `--follow-base` の結果のテスト |
 
 ## 未確認のまま残ること
 
@@ -202,7 +215,6 @@ push が拒まれたら、強制の push を打ち直さず、2 つの参照の�
 | --- | --- |
 | 2026-11-30 の `null` を選んだ箇所 | 再レビューの起動の中で、何が `null` を選んだか（PR の head の不一致か、ラウンドを回さずに終えたか）を記録から確かめていない（要求仕様の「今の姿」）。決定 1 は不一致の経路を無くし、決定 2 はほかの経路でも理由を載せて止めるので、受け入れ条件 1〜3 は原因によらず確かめられる |
 | 設計の検査の結果の中身 | `design-check.json` が検査した head と比較元を持つかを確かめていない。持たなければ、詳細設計で検査の結果に 2 つを足す |
-| `null` を決める箇所 | cross-review の中で、`reviewed` を `null` に決める箇所が何か所あるかを確かめていない。決定 2 で、どの箇所も `reviewed_reason` に理由を書く。詳細設計で箇所を数え、それぞれの理由の文を決める |
 
 ## この文書で使う語
 

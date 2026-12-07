@@ -36,6 +36,7 @@
         "plugins/ndf/contracts/templates/params.json",
         "plugins/ndf/contracts/templates/parts/steps.json",
         "plugins/ndf/contracts/templates/design.json",
+        "plugins/ndf/contracts/templates/document-review.json",
         "plugins/ndf/contracts/templates/design-pr-review.json",
         "plugins/ndf/contracts/templates/docs-ci.json",
         "plugins/ndf/contracts/templates/design-detail.json",

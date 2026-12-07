@@ -1,6 +1,6 @@
 # 設計 PR: スプリントブランチと別のブランチから出し、承認のマージでスプリントブランチが残るようにする詳細設計（#4912）
 
-元の設計書は [issue-4912-design.md](./issue-4912-design.md) である。新設する関数が 3 つ（`design_pr_branch`・`_fill_pr_branch`・`_push_refs`）ある。`launch_scripts.review_launch` のシグネチャも変えるので、別ファイルにした。
+元の設計書は [issue-4912-design.md](./issue-4912-design.md) である。新設する関数が 6 つ（`design_pr_branch`・`_fill_pr_branch`・`detached_workspace`・`release_workspace`・`sync_clean`・`_push_refs`）と型が 1 つ（`FixedRange`）ある。`launch_scripts.review_launch` のシグネチャも変えるので、別ファイルにした。
 
 ## モジュールマップ
 
@@ -10,6 +10,7 @@ plugins/ndf/
 │   ├── params.json                    … 差し込み pr_branch・push_branches
 │   ├── parts/steps.json               … push-design*、pr・ci・conflict-check が pr_branch を読む
 │   ├── design.json                    … push-design、head-check が pr_branch を読む
+│   ├── document-review.json           … push-design
 │   ├── design-pr-review.json          … push-design
 │   ├── docs-ci.json                   … push-design
 │   ├── design-detail.json             … push-design
@@ -60,7 +61,7 @@ plugins/ndf/
 | `plugins/ndf/contracts/templates/design.json` | 変更 | 設計のプラン | `parts/steps.json` | テンプレート `design` | `push`・`push-reviewed`・`head-check`（変更） |
 | `plugins/ndf/contracts/templates/design-pr-review.json` | 変更 | 設計 PR のレビューのプラン | `parts/steps.json` | テンプレート `design-pr-review` | `push`（変更） |
 | `plugins/ndf/contracts/templates/docs-ci.json` | 変更 | 承認の前の CI のプラン | `parts/steps.json` | テンプレート `docs-ci` | `push`（変更） |
-| `plugins/ndf/contracts/templates/design-detail.json`・`plugins/ndf/contracts/templates/implementation-plan.json`・`plugins/ndf/contracts/templates/document-rebuild.json` | 変更 | 設計 PR へ書き足す工程のプラン | `parts/steps.json` | テンプレート | `push`（変更） |
+| `plugins/ndf/contracts/templates/document-review.json`・`plugins/ndf/contracts/templates/design-detail.json`・`plugins/ndf/contracts/templates/implementation-plan.json`・`plugins/ndf/contracts/templates/document-rebuild.json` | 変更 | 設計 PR へ書き足す工程のプラン | `parts/steps.json` | テンプレート | `push`（変更） |
 | `plugins/ndf/contracts/templates/close.json`・`plugins/ndf/contracts/templates/fix.json`・`plugins/ndf/contracts/templates/impl.json`・`plugins/ndf/contracts/templates/plan-to-spec.json`・`plugins/ndf/contracts/templates/check.json`・`plugins/ndf/contracts/templates/merge.json`・`plugins/ndf/contracts/templates/design-merge.json` | 変更 | `pr`・`ci`・`conflict-check` を使うプラン | `parts/steps.json` | テンプレート | `params` に `pr_branch` を足すだけ |
 | `plugins/ndf/src/ndf/progress/units_sync.py` | 変更 | 承認した文書のスプリントブランチへの反映 | `branch_strategy` | モジュール `units_sync` | `_check_merged`（変更） |
 | `plugins/ndf/src/ndf/progress/folding.py` | 変更 | 工程の記録から次の手を組む | `invoke` | モジュール `folding` | `reading_run`（変更） |
@@ -111,7 +112,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `DESIGN_PR_PREFIX` | 定数 | `core/branch_strategy.py` | `"design/"`（手順書の決まり。設計書の「文脈と制約」） |
 | `SPLIT_DESIGN_MODES` | 定数 | `progress/invoke.py` | `("standard", "legacy-refactor")`（決定 3） |
-| `DESIGN_PR_TEMPLATES` | 定数 | `progress/invoke.py` | `("design", "design-pr-review", "docs-ci", "design-detail", "implementation-plan", "document-rebuild")`（`push-design` を使う 6 つのテンプレート。下の「設計のプランの push と PR を読むステップ」）。`design-merge` は `light`・`operation`・`documentation` だけで流れるので含めない |
+| `DESIGN_PR_TEMPLATES` | 定数 | `progress/invoke.py` | `("design", "document-review", "design-detail", "implementation-plan", "document-rebuild", "design-pr-review", "docs-ci")`（`push-design` を使う 7 つのテンプレート。設計書の決定 2 の範囲。下の「設計のプランの push と PR を読むステップ」）。`design-merge` は `light`・`operation`・`documentation` だけで流れるので含めない |
 
 ### 既存の部品の再利用
 
@@ -125,7 +126,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `design_pr_branch` | `sprint/p9-x` → `design/sprint/p9-x` | 接頭辞の無いブランチ名 `topic` → `design/topic` | — |
-| `_fill_pr_branch` | `standard` の `design` で 2 つの値が分かれる | `light`・`documentation` とモードの無い入力で `pr_branch` が `branch` と同じ、`push_branches` が 1 要素。`standard` の `impl`・`fix` でも `pr_branch` が `branch` と同じ | `branch` が無ければ何も返さない |
+| `_fill_pr_branch` | `standard`・`legacy-refactor` の `design` で 2 つの値が分かれる | `light`・`documentation` とモードの無い入力で `pr_branch` が `branch` と同じ、`push_branches` が 1 要素。`standard` の `impl`・`fix` でも `pr_branch` が `branch` と同じ | `branch` が無ければ何も返さない |
 | `derived_locally` | 単発の経路で `pr_branch` を省くと `branch` になる | 渡した `pr_branch` を上書きしない | — |
 
 ## 設計のプランの push と PR を読むステップ
@@ -141,14 +142,15 @@ plugins/ndf/
 
 単発の経路では、`pr_branch` を省くと `derived_locally` が `branch` と同じ値で補う。工程から組む設計の外のプラン（`DESIGN_PR_TEMPLATES` に無いテンプレート）では、`_fill_pr_branch` が `branch` と同じ値を入れる。どちらも振る舞いは変わらない。
 
-`push-design` を使うのは、次の 6 つのテンプレートである。
+`push-design` を使うのは、次の 7 つのテンプレートである（設計書の決定 2 の範囲）。
 
 | テンプレート | 出所 |
 | --- | --- |
-| `design`・`design-pr-review`・`docs-ci` | 設計書の表の 3 つ |
-| `design-detail`・`implementation-plan`・`document-rebuild` | 設計 PR へ書き足す工程の 3 つ。`standard` の工程「詳細設計」「計画」「ドキュメント再構成」が流すプランで、設計書の表には無い（[contracts/workflow/stages](../plugins/ndf/contracts/workflow/stages) の `design-detail.json`・`plan.json`・`document-rebuild.json`） |
+| `design`・`document-review` | 工程「設計」のステップ `design`・`design-review` が流す（[contracts/workflow/stages](../plugins/ndf/contracts/workflow/stages) の `design.json`） |
+| `design-detail`・`implementation-plan`・`document-rebuild` | `standard`・`legacy-refactor` の工程「詳細設計」「計画」「ドキュメント再構成」が流す（同じディレクトリの `design-detail.json`・`plan-design.json`・`document-rebuild.json`） |
+| `design-pr-review`・`docs-ci` | 工程「ドキュメントレビュー」のステップ `design-pr-review`・`docs-ci` が流す（同じディレクトリの `document-review.json`） |
 
-決定 2 の「設計のプランの push は 2 つの参照へ送る」を満たすには、後の 3 つも含める必要がある。これらがスプリントブランチだけへ送ると、設計 PR の head が遅れたまま工程「ドキュメントレビュー」に入る。そのため、`review` の `--follow-base` がスプリントブランチの先頭ではなく遅れた head を読む。承認の対象が手元の先頭と食い違う。
+7 つのうちどれか 1 つでもスプリントブランチだけへ送ると、設計 PR の head が遅れたまま工程「ドキュメントレビュー」に入る。そのため、`review` の `--follow-base` がスプリントブランチの先頭ではなく遅れた head を読む。承認の対象が手元の先頭と食い違う。
 
 ### 関数の仕様
 
@@ -161,7 +163,7 @@ plugins/ndf/
 | ステップ `ci` | `parts/steps.json` | 変更 | `pr_source.arg` を `"{{pr_branch}}"` にする | PR の head のブランチから PR を引いて CI を待つ |
 | ステップ `conflict-check` | `parts/steps.json` | 変更 | `"{{branch}}"` を `"{{pr_branch}}"` にする | PR の衝突の状態を読む |
 | ステップ `head-check` | `contracts/templates/design.json` | 変更 | `"{{branch}}"` を `"{{pr_branch}}"` にする | PR の head が手元の HEAD と同じかを確かめる |
-| 6 つのテンプレートの `push`（`design` は `push-reviewed` も） | 各テンプレート | 変更 | `{"use": "push-design", ...}`（`on_fail`・`next` は今のまま） | 設計 PR へ書き足すコミットを 2 つの参照へ送る |
+| 7 つのテンプレートの `push`（`design` は `push-reviewed` も） | 各テンプレート | 変更 | `{"use": "push-design", ...}`（`on_fail`・`next` は今のまま） | 設計 PR へ書き足すコミットを 2 つの参照へ送る |
 
 `push-design` の 2 つのスクリプトは、次のとおりにする。
 
@@ -188,8 +190,8 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `push-design` | `standard` の 6 つのテンプレートで、引数が `HEAD:refs/heads/<branch>` と `HEAD:refs/heads/design/<branch>` の 2 つ。`probe` は `ls-remote` を 1 回だけ打つ | `light` の `design` で 1 つ（変更の前の `push` と同じ参照） | 片方だけが進んだリモート・片方の参照が無いリモートで `probe` が 1 |
-| `pr`・`ci`・`conflict-check`・`head-check` | `standard` の `design` で `design/<branch>` を読む | `impl`・`fix` などで、組んだプランの値が変更の前と同じ | — |
+| `push-design` | `standard`・`legacy-refactor` の 7 つのテンプレートで、引数が `HEAD:refs/heads/<branch>` と `HEAD:refs/heads/design/<branch>` の 2 つ。`probe` は `ls-remote` を 1 回だけ打つ | `light` の `design` で 1 つ（変更の前の `push` と同じ参照） | 片方だけが進んだリモート・片方の参照が無いリモートで `probe` が 1 |
+| `pr`・`ci`・`conflict-check`・`head-check` | `standard`・`legacy-refactor` の `design` で `design/<branch>` を読む | `impl`・`fix` などで、組んだプランの値が変更の前と同じ | — |
 
 ## レビューの起動が読むブランチ
 
@@ -296,7 +298,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `review_launch` | `core/route/launch_scripts.py` | 変更 | `review_launch(template_name: str, branch: str, base: str, *, review_branch: Optional[str] = None) -> list[str]` | `review_branch` があれば、レビューの起動に `--branch <review_branch>` を足す |
-| `_review_value` | `core/route/__init__.py` | 変更 | 変えない | `design` の PR を探すブランチを `pr_branch` にし、`pr_branch` が `branch` と違えば `review_branch` に渡す |
+| `_review_value` | `core/route/__init__.py` | 変更 | 変えない | `design`・`document-review` の PR を探すブランチを `pr_branch` にし、`pr_branch` が `branch` と違えば `review_branch` に渡す（`design-pr-review` は今のまま PR の番号で探し、`review_branch` だけを渡す） |
 | `_fill_review` | `progress/invoke.py` | 変更 | 変えない | `review_launch` を組み直すときも同じく `review_branch` を渡す |
 | `detached_workspace`・`release_workspace` | `core/converge/workspace.py` | 新設（`crossrefactor/workspace.py` の `prepare`・`release` の作り方を移す） | `detached_workspace(repo: git.Git, root: Path, head: str) -> git.Git`・`release_workspace(repo: git.Git, root: Path) -> None` | PR の head から detached の作業場所を作る（すでに登録があれば使い回す）・片付ける。cross-refactoring と cross-review の両方が使う |
 | `cmd_run` | `domains/crossreview/cli.py` | 変更 | 変えない | `cfg.branch` がチェックアウト中のブランチと違えば、`detached_workspace` で作るか使い回す作業場所の `git.Git` で起動の全体を進める。終えるときに、`outputs.reviewed.head`・設計 PR のリモートの今の先頭・専用の作業場所の HEAD の一致を確かめ、一致すれば上の表のとおり利用者の作業場所をそろえ、違えば止める |
@@ -308,7 +310,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | `FixedRange` | `domains/crossreview/push.py` | 新設（型） | `NamedTuple(base: str, sha: str)` | 許可した範囲 `base..sha`（`base` は `synced.after`）。`sha` を送る |
 | `send_fix` | `domains/crossreview/fixer.py` | 変更 | 変えない | 専用の作業場所で動くときは、`synced.after` と修正担当の後に読んだ SHA から `FixedRange` を組んで `push_fix` へ渡す |
 
-`review_launch` に引数を足すのは、PR を探す値とレビューするブランチが別の値になるためである。PR を探す値は、`design` では PR のブランチ、`design-pr-review` では PR の番号である。1 つの引数で兼ねると、`design-pr-review` で PR の番号をブランチとして渡すことになる。
+`review_launch` に引数を足すのは、PR を探す値とレビューするブランチが別の値になるためである。PR を探す値は、`design`・`document-review` では PR のブランチ、`design-pr-review` では PR の番号である。1 つの引数で兼ねると、`design-pr-review` で PR の番号をブランチとして渡すことになる。
 
 ### 異常系の処理
 
@@ -324,7 +326,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `review_launch` | `review_branch` を渡すと末尾に `--branch <値>` がある | 省くと変更の前と同じ並び | — |
-| `_review_value` | `standard` の `design` と `design-pr-review` で `--branch design/<branch>` を持つ | `light` の `design` で `--branch` を持たない | — |
+| `_review_value` | `standard`・`legacy-refactor` の `design`・`document-review`・`design-pr-review` で `--branch design/<branch>` を持つ | `light` の `design`・`document-review` で `--branch` を持たない | — |
 | 工程の入口 | `standard` の `design-pr-review` で、作業場所がスプリントブランチにいて設計 PR の head が `design/<branch>` のとき、`outputs.reviewed` が決まる | — | `--branch` を外すと `reviewed` が `null` になる |
 | `cmd_run`（専用の作業場所） | 修正担当の直しが設計 PR へ届き、利用者の作業場所が設計 PR の head へ早送りされる。手元にだけあるコミットがあれば設計 PR の head がマージされる。2 回目の起動は `git worktree add` を打たない | 取り込むファイルと同じパスに無視対象のファイルがあると、上書きせずに止まる。修正が無く HEAD が設計 PR の head と同じなら、終わりの処理が `rev-parse` だけ | `--branch` がチェックアウト中のブランチと同じなら今のまま利用者の作業場所で動く | 起動の間に利用者が作業場所へ積んだコミットと、手元にだけあるコミットが設計 PR へ送られず、利用者のブランチが変わらない |
 | `sync_clean` | 前の起動の修正担当がコミットを作り、記録を書いた後に送る前に止まった作業場所で、打ち直すと修正が載せ直され、`_resend` がそれを送って続く。`base` に比較元の先頭が入る | 記録の無いコミット・未コミットの変更は `leftover/` に保存され、先頭の変更の無い状態から始まる。残りが無ければ保存・`reset --hard`・`clean -fd` を打たない | 先頭で新しく追跡されるパスに無視対象のファイルがあれば、上書きの前に `leftover/` へ写される |

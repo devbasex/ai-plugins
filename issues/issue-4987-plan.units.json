@@ -36,6 +36,8 @@
         "plugins/ndf/contracts/templates/parts/steps.json",
         "plugins/ndf/contracts/templates/params.json",
         "plugins/ndf/contracts/worker/kinds.json::fix-push",
+        "plugins/ndf/skills/progress-tracking/SKILL.md",
+        "plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md",
         "plugins/ndf/src/ndf/progress/invoke.py::_fill_pr_branch",
         "plugins/ndf/src/ndf/domains/records/design_check.py::checked_at",
         "plugins/ndf/src/ndf/domains/records/cli.py::_design_check",
