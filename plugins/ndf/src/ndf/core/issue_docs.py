@@ -94,6 +94,15 @@ def dir_numbers(path: str) -> frozenset[int]:
     return issue_dir_numbers(m.group(1)) if m else frozenset()
 
 
+def holding_numbers(path: str) -> frozenset[int]:
+    """ファイルを持つ Issue の番号: Issue のディレクトリの下（深さを問わない）か、旧い形のファイル。番号を持たなければ空集合。"""
+    parts = path.split("/")
+    if len(parts) >= 3 and parts[0] == folder() and issue_dir_numbers(parts[1]):
+        return issue_dir_numbers(parts[1])
+    legacy = legacy_parts(path)
+    return legacy[0] if legacy is not None else frozenset()
+
+
 def legacy_parts(path: str) -> Optional[tuple[frozenset[int], str]]:
     """旧い形のパスなら番号の集合と残りの名前、違えば None。"""
     m = legacy_shape().fullmatch(path)

@@ -1,0 +1,271 @@
+"""`ndf records issues cleanup --list`（#5300 の決定 5「追跡していないファイルの退避」）。
+
+人の承認がある一覧の追跡していないファイルを、実行条件を確かめてから、メインディレクトリの退避先へ上書きしない名前の変更で
+移し、移した後のファイルの SHA-256 が一覧と一致するかを確かめる。一致しなければ元へ戻す。ここでは何も消さない。行の状態を退避の記録に書き、
+止まった後にもう一度実行すると記録から続ける。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import errno
+import os
+from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
+from pathlib import Path, PurePosixPath
+from typing import Any, Optional
+
+from ndf.adapters.git import Git, GitError
+from ndf.adapters.github import GitHub
+from ndf.contracts import result, worker_paths
+from ndf.core import durable_locks, issue_docs, places
+from ndf.domains.records import issues_ask, issues_conditions, issues_decide, issues_quarantine
+from ndf.domains.records.issues_decide import FileId, QuarantineRow
+from ndf.domains.records.issues_migrate import NOREPLACE_UNSUPPORTED, NoReplaceUnsupported, rename_noreplace
+from ndf.domains.records.issues_quarantine import Listed
+from ndf.domains.records.issues_scan import TOOL, ScanError, glossary_settings
+from ndf.progress import store
+
+# 退避せずに残す理由
+_REFUSED, _TRACKED, _GLOSSARY, _CHANGED, _UNSAFE = "refused", "tracked", "glossary_ref", "changed", "unsafe"
+_CROSS_DEVICE = "cross_device"
+# 移した後の確認で添える理由
+_ORIGIN_REMAINS, _SAME_FILE, _RESTORE_FAILED = "origin_remains", "same_file", "restore_failed"
+
+
+@dataclasses.dataclass(frozen=True)
+class _Run:
+    main: Path
+    listed: Listed
+
+    @property
+    def root(self) -> Path:
+        return Path(self.listed.data["root"])
+
+
+@contextlib.contextmanager
+def _open_origin(root: Path, rel: str) -> Iterator[Optional[tuple[worker_paths.WorkDir, str]]]:
+    """元のパスの親のディレクトリを、根からリンクをたどらずに開く。親が無ければ None、途中がリンクなら `EntryError`。"""
+    parts = PurePosixPath(rel).parts
+    with contextlib.ExitStack() as stack:
+        try:
+            wd = stack.enter_context(worker_paths.open_resolved(root))
+            for name in parts[:-1]:
+                wd = stack.enter_context(worker_paths.open_existing_subdir(wd, name))
+        except FileNotFoundError:
+            yield None
+            return
+        yield wd, parts[-1]
+
+
+def _origin_id(run: _Run, row: QuarantineRow) -> tuple[Optional[FileId], Optional[str]]:
+    """元のパスが指すファイルと、安全に扱えない理由（途中がリンク・通常のファイルでない・呼んだ利用者の持ち物でない）。"""
+    try:
+        with _open_origin(run.root, row.path) as found:
+            if found is None:
+                return None, None
+            wd, name = found
+            here = issues_quarantine.file_id(wd, name)
+            if here is None:
+                return None, None
+            digest = issues_quarantine.read_digest(wd, name)
+            safe = digest is not None and digest[1].st_uid == os.geteuid()
+            return here, None if safe else _UNSAFE
+    except worker_paths.EntryError:
+        return FileId(0, 0, 0), _UNSAFE
+
+
+def _digest_of_origin(run: _Run, row: QuarantineRow) -> Optional[str]:
+    with _open_origin(run.root, row.path) as found:
+        digest = None if found is None else issues_quarantine.read_digest(*found)
+        return None if digest is None else digest[0]
+
+
+def _tracked(root: Path, paths: Sequence[str]) -> set[str]:
+    """`paths` のうち Git のインデックスにあるもの。"""
+    out = Git(root).run_bytes("--literal-pathspecs", "ls-files", "-z", "--", *paths)
+    return {os.fsdecode(p) for p in out.split(b"\0") if p}
+
+
+def _local_blockers(run: _Run, rows: Sequence[QuarantineRow], refused: set[int], unsafe: dict[int, str]) -> dict[int, str]:
+    """手元で分かる、退避しない理由（行の番号 → 理由）。Git と用語集は 1 回だけ読む。"""
+    if not rows:
+        return {}
+    tracked = _tracked(run.root, [r.path for r in rows])
+    referred = {ref.path for ref in glossary_settings(run.root)[0]}
+    out: dict[int, str] = {}
+    for row in rows:
+        checks = (
+            (row.index in refused, _REFUSED),
+            (row.index in unsafe, _UNSAFE),
+            (row.path in tracked, _TRACKED),
+            (row.path in referred, _GLOSSARY),
+            (row.index not in unsafe and _digest_of_origin(run, row) != row.sha256, _CHANGED),
+        )
+        reason = next((why for hit, why in checks if hit), None)
+        if reason is not None:
+            out[row.index] = reason
+    return out
+
+
+def _blockers(
+    st: store.Store, run: _Run, rows: Sequence[QuarantineRow], unsafe: dict[int, str], hub: Callable[[str], GitHub]
+) -> dict[int, str]:
+    """退避の直前に確かめ直す実行条件。GitHub は、手元の確かめを通った行だけを 1 回で照会する。"""
+    listed = run.listed
+    assert listed.approval is not None
+    refused = issues_ask.refused_after(st, listed.data, listed.approval.seq, run.main)
+    out = _local_blockers(run, rows, refused, unsafe)
+    left = [issues_conditions.Target(r.index, listed.data["repo"], listed.source(r.index)) for r in rows if r.index not in out]
+    for index, verdict in issues_conditions.check(hub, left).items():
+        if verdict.result != issues_decide.CHECK_OK:
+            out[int(str(index))] = str(verdict.reason)
+    return out
+
+
+def _put(run: _Run, row: QuarantineRow, state: str, reason: Optional[str] = None, **changes: Any) -> QuarantineRow:
+    return issues_quarantine.put_row(run.main, run.listed, dataclasses.replace(row, state=state, reason=reason, **changes))
+
+
+def _restore(run: _Run, row: QuarantineRow, quarantine: worker_paths.WorkDir) -> QuarantineRow:
+    """中身が一覧と一致しないファイルを元のパスへ戻す。戻せなければ退避先に残して保全する。"""
+    try:
+        with _open_origin(run.root, row.path) as found:
+            if found is None:
+                return _put(run, row, issues_decide.PRESERVED, _RESTORE_FAILED)
+            rename_noreplace(quarantine, found[1], found[0], found[1])
+    except (OSError, worker_paths.EntryError):
+        return _put(run, row, issues_decide.PRESERVED, _RESTORE_FAILED)
+    return _put(run, row, issues_decide.RESTORED, _CHANGED)
+
+
+def _verify(run: _Run, row: QuarantineRow, reason: Optional[str] = None) -> QuarantineRow:
+    """退避先のファイルの SHA-256 を一覧と比べる。一致すればファイルの識別と一緒に「確認済み」にする。"""
+    name = PurePosixPath(row.path).name
+    with issues_quarantine.open_record_dir(run.main, run.listed.list_id, row.index) as quarantine:
+        digest = issues_quarantine.read_digest(quarantine, name)
+        if digest is None or digest[0] != row.sha256:
+            return _restore(run, row, quarantine)
+        return _put(run, row, issues_decide.VERIFIED, reason, file_id=(digest[1].st_dev, digest[1].st_ino))
+
+
+def _rename_in(run: _Run, row: QuarantineRow, quarantine: worker_paths.WorkDir) -> Optional[tuple[str, Optional[str]]]:
+    """元のパスから退避先へ、上書きしない名前の変更で移す。移せなければ、行の状態と理由を返す。"""
+    try:
+        with _open_origin(run.root, row.path) as found:
+            if found is None:
+                return issues_decide.MISSING, None
+            rename_noreplace(found[0], found[1], quarantine, found[1])
+    except NoReplaceUnsupported:
+        return issues_decide.PENDING, NOREPLACE_UNSUPPORTED
+    except FileNotFoundError:
+        return issues_decide.MISSING, None
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        return issues_decide.PENDING, _CROSS_DEVICE
+    return None
+
+
+def _move_row(run: _Run, row: QuarantineRow) -> QuarantineRow:
+    """元のパスから退避先へ移して中身を確かめる。上書きしない名前の変更を使えない・別のファイルシステムなら、元を残す。"""
+    row = _put(run, row, issues_decide.PENDING)
+    with issues_quarantine.open_record_dir(run.main, run.listed.list_id, row.index) as quarantine:
+        left = _rename_in(run, row, quarantine)
+    return _verify(run, row) if left is None else _put(run, row, *left)
+
+
+def _resume_steps(run: _Run, rows: Sequence[QuarantineRow]) -> tuple[dict[int, str], dict[int, str]]:
+    """「退避前」の行ごとの続け方と、安全に扱えない元のパスの理由。"""
+    steps: dict[int, str] = {}
+    unsafe: dict[int, str] = {}
+    for row in rows:
+        origin, why = _origin_id(run, row)
+        steps[row.index] = issues_decide.cleanup_resume(origin, issues_quarantine.quarantine_id(run.main, run.listed.list_id, row))
+        if why is not None:
+            unsafe[row.index] = why
+    return steps, unsafe
+
+
+def _advance_row(run: _Run, row: QuarantineRow, step: str, blocked: Optional[str]) -> QuarantineRow:
+    if step == "move":
+        return _move_row(run, row) if blocked is None else _put(run, row, issues_decide.PENDING, blocked)
+    if step == "verify":
+        return _verify(run, row)
+    if step == "verify_keep_origin":
+        return _verify(run, row, _ORIGIN_REMAINS)
+    if step == "preserve":
+        return _put(run, row, issues_decide.PRESERVED, _SAME_FILE)
+    return _put(run, row, issues_decide.MISSING)
+
+
+def _remove_empty(root: Path, rel: str) -> bool:
+    """空のディレクトリを消す。親へ進んでよければ真（空でないので残したら偽）。"""
+    try:
+        with _open_origin(root, rel) as found:
+            if found is not None:
+                os.rmdir(found[1], dir_fd=found[0].fd)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 既に無いディレクトリは消すものが無い
+        return True
+    except OSError as exc:
+        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR):
+            raise
+        return False
+    return True
+
+
+def _drop_empty_dirs(run: _Run, row: QuarantineRow) -> None:
+    """退避で空になった Issue のディレクトリ（とその中の空のディレクトリ）を消す。空でなければ残す。"""
+    parts = PurePosixPath(row.path).parts
+    if len(parts) < 3 or parts[0] != issue_docs.folder() or not issue_docs.issue_dir_numbers(parts[1]):
+        return
+    for depth in range(len(parts) - 1, 1, -1):
+        if not _remove_empty(run.root, "/".join(parts[:depth])):
+            return
+
+
+def _rows_of(run: _Run) -> list[QuarantineRow]:
+    """一覧の行ごとの退避の記録（まだ記録の無い行は「退避前」）。"""
+    out = []
+    for index, source in enumerate(issues_ask.listed_rows(run.listed.data)):
+        if not issues_ask.relative_inside(source.path):
+            raise issues_ask.AskError("precondition", f"一覧の行のパス {source.path!r} が作業場所の中の相対パスでない")
+        quarantine = issues_ask.quarantine_dir(run.main, run.listed.list_id) / str(index) / PurePosixPath(source.path).name
+        fresh = QuarantineRow(index, source.path, str(source.sha256), issues_decide.PENDING, str(quarantine))
+        out.append(run.listed.rows[index] if index in run.listed.rows else fresh)
+    return out
+
+
+def _run_cleanup(st: store.Store, main: Path, list_id: str, hub: Callable[[str], GitHub]) -> dict[str, Any]:
+    listed = issues_quarantine.load(st, main, list_id)
+    if listed.operation != issues_ask.CLEANUP:
+        raise issues_ask.AskError("precondition", f"一覧 {list_id} は片付けの一覧でない（{listed.operation}）")
+    if listed.approval is None:
+        raise issues_ask.AskError("precondition", f"一覧 {list_id} に今の承認が無い（回答の後にもう一度実行する）。何も移していない")
+    run = _Run(main, listed)
+    rows = _rows_of(run)
+    pending = [r for r in rows if r.state == issues_decide.PENDING]
+    steps, unsafe = _resume_steps(run, pending)
+    blocked = _blockers(st, run, [r for r in pending if steps[r.index] == "move"], unsafe, hub)
+    for row in pending:
+        rows[row.index] = _advance_row(run, row, steps[row.index], blocked.get(row.index))
+    for row in rows:
+        if row.state == issues_decide.VERIFIED:
+            _drop_empty_dirs(run, row)
+    items = [issues_quarantine.item(listed, r) for r in rows]
+    counts = "、".join(f"{c} {n} 件" for c, n in Counter(map(issues_quarantine.category, rows)).items())
+    return result.result(TOOL, result.OK, f"一覧 {list_id} の片付け: {counts}", items=items)
+
+
+def cleanup_list(list_id: str, *, st: store.Store, main_dir: Path, hub: Callable[[str], GitHub]) -> dict[str, Any]:
+    """承認した一覧の文書を退避して中身を確かめ、行ごとの状態を返す。承認が無ければ何も移さずに `precondition`。"""
+    try:
+        with issues_quarantine.list_lock(main_dir):
+            return _run_cleanup(st, main_dir, list_id, hub)
+    except (issues_ask.AskError, ScanError, places.PlaceError) as exc:
+        return result.stopped(TOOL, exc.kind, exc.detail)
+    except durable_locks.StoreStopped as exc:
+        return exc.stopped(TOOL)
+    except (OSError, GitError, worker_paths.EntryError) as exc:
+        return result.stopped(TOOL, "interrupted", f"片付けの途中で止まった。もう一度実行すると退避の記録から続ける: {exc}")

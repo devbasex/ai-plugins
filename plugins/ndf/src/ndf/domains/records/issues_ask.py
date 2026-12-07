@@ -34,11 +34,11 @@ OPERATIONS = ("migrate", "settings", "cleanup")
 CLEANUP, SETTINGS = "cleanup", "settings"
 ANSWERED, REFUSED_EVENT = "issues_answered", "issues_refused"
 # 一覧のファイル（表 ndf-files の行。パスの <id> は一覧の識別子）と、その親の中のロックのファイル。ロックは消さない
-_LIST_ROW, _LIST_ID_PART, _LOCK = "issues-list", "<id>", "lock"
+_LIST_ROW, _LIST_ID_PART, LOCK = "issues-list", "<id>", "lock"
 # 拒否のキーの秘密の値（表 ndf-files の行）とその長さ（バイト）
 _SECRET_ROW, _SECRET_BYTES = "issues-refusal-key", 32
-# 退避の記録の保存先（`cleanup` が一覧ごとに作る。再実行の判定でだけ有無を見る）
-_QUARANTINE = "issues-cleanup"
+# 退避の記録の保存先（表 ndf-files の行。`cleanup` が一覧ごとに作る。ここでは再実行の判定で有無を見る）
+_QUARANTINE_ROW = "issues-cleanup"
 _LIST_ID = places.UUID_HEX  # 一覧の識別子は uuid4 の 16 進（チェックアウトの識別と同じ形）
 _SHA = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
 _SPEC_VERSION = re.compile(rf"commit:({_SHA}),blob:({_SHA})")
@@ -104,6 +104,11 @@ class ListRow:
     destination_version: Optional[dict[str, str]] = None
 
 
+def listed_rows(listed: Mapping[str, Any]) -> list[ListRow]:
+    """一覧のファイルの行。"""
+    return [ListRow(**row) for row in listed["rows"]]
+
+
 # 結果の `items` に載せない、一覧の行の欄
 _UNSHOWN = frozenset({"destination_version"})
 
@@ -127,26 +132,31 @@ def _var(main: Path) -> Path:
     return places.prepare(places.VAR, main)
 
 
-def _declared_list(main: Path, list_id: str) -> Path:
-    """表 ndf-files の行 issues-list のパスの `<id>` を、一覧の識別子で埋めたもの。"""
+def declared(row: str, main: Path, ident: str) -> Path:
+    """表 ndf-files の行 `row` のパスの `<id>` を `ident` で埋めたもの。"""
     _var(main)
-    return Path(str(places.file_path(_LIST_ROW, main)).replace(_LIST_ID_PART, list_id))
+    return Path(str(places.file_path(row, main)).replace(_LIST_ID_PART, ident))
 
 
-def _lists_dir(main: Path) -> Path:
+def quarantine_dir(main: Path, list_id: str) -> Path:
+    """一覧の退避先と退避の記録のディレクトリ。"""
+    return declared(_QUARANTINE_ROW, main, list_id)
+
+
+def lists_dir(main: Path) -> Path:
     folder = places.file_path(_LIST_ROW, main).parent
     _var(main)
     folder.mkdir(mode=0o700, exist_ok=True)
     return folder
 
 
-def _list_path(main: Path, list_id: str) -> Path:
+def list_path(main: Path, list_id: str) -> Path:
     if not _LIST_ID.fullmatch(list_id):
         raise AskError("invalid", f"一覧の識別子の形が違う: {list_id!r}")
-    return _declared_list(main, list_id)
+    return declared(_LIST_ROW, main, list_id)
 
 
-def _sprint_facts(conn: Any, machine_id: str) -> Optional[SprintFacts]:
+def sprint_facts(conn: Any, machine_id: str) -> Optional[SprintFacts]:
     """スプリントのリポジトリ・状態・文脈。スプリント（階層 `sprint`）でなければ None。"""
     meta = store.read_machine(conn, machine_id)
     if meta is None or meta["level"] != "sprint":
@@ -158,7 +168,7 @@ def _sprint_facts(conn: Any, machine_id: str) -> Optional[SprintFacts]:
     return SprintFacts(machine_id, meta["repo"], model.table_state("sprint", events), context, events[-1].seq if events else 0)
 
 
-def _ended(sp: SprintFacts) -> bool:
+def ended(sp: SprintFacts) -> bool:
     return sp.state is not None and model.is_terminal(sp.state)
 
 
@@ -184,7 +194,7 @@ def _check_sprint(sp: Optional[SprintFacts], machine_id: str, root: Path, main: 
     """一覧を保存してよいスプリントか（作業中・このリポジトリ（識別 `ident`）・このチェックアウト・この作業場所）。"""
     if sp is None:
         raise AskError("precondition", f"スプリント {machine_id} が進捗の保存先に無い")
-    if _ended(sp):
+    if ended(sp):
         raise AskError("precondition", f"スプリント {machine_id} は{model.label(sp.state)}で、回答を書けない")
     if sp.repo != ident:
         raise AskError("precondition", f"スプリント {machine_id} はこのリポジトリのものでない")
@@ -221,7 +231,7 @@ def _file_sha(root: Path, rel: str) -> Optional[str]:
         return _digest(f.read())
 
 
-def _relative_inside(rel: str) -> bool:
+def relative_inside(rel: str) -> bool:
     """作業場所の中を指す、正規化した形（`./`・連続する `/`・末尾の `/` が無い）の相対パスか。"""
     p = PurePosixPath(rel)
     return bool(p.parts) and p.as_posix() == rel and not p.is_absolute() and ".." not in p.parts and "\\" not in rel
@@ -234,7 +244,7 @@ def _destination_kind(dest: str, repo: str) -> tuple[str, Any]:
         if f"{m.group(1)}/{m.group(2)}".casefold() != repo.casefold():
             raise AskError("invalid", f"中身を移した先 {dest} が一覧のリポジトリ {repo} の外にある")
         return "url", (int(m.group(4)), _URL_TYPES[m.group(3)])
-    if "://" in dest or not _relative_inside(dest):
+    if "://" in dest or not relative_inside(dest):
         raise AskError("invalid", f"中身を移した先 {dest!r} が確定仕様のパスでも GitHub の Issue・PR の URL でもない")
     return "spec", dest
 
@@ -257,7 +267,7 @@ def _cleanup_rows(root: Path, req: Proposal, repo: str) -> list[ListRow]:
         raise AskError("invalid", "同じ --path を 2 回渡している")
     rows = []
     for rel in req.paths:
-        if not _relative_inside(rel):
+        if not relative_inside(rel):
             raise AskError("invalid", f"{rel!r} が作業場所の中の正規化した相対パスでない（`./`・連続する `/`・`..` を使わずに渡す）")
         dest = req.destinations.get(rel)
         if not dest:
@@ -284,18 +294,19 @@ def _alias_plan(rows: Sequence[ListRow]) -> tuple[list[str], dict[str, ListRow]]
     return names, firsts
 
 
+def destination_selection(destination: str, version: Mapping[str, str], repo: str) -> str:
+    """中身を移した先の今の状態を読む選択。確定仕様は渡されたコミットでの blob・既定のブランチの最新のコミットでの blob・履歴、
+    Issue・PR は種類と本文。中身を移した先が一覧のリポジトリの形でなければ `AskError`。"""
+    kind, value = _destination_kind(destination, repo)
+    if kind == "spec":
+        commit = version["commit"]
+        return _SPEC.format(path=json.dumps(value), commit=json.dumps(commit), expr=json.dumps(commit + ":" + value))
+    return _BODY.format(value[0])
+
+
 def _version_selections(firsts: Mapping[str, ListRow], repo: str) -> dict[str, str]:
-    """中身を移した先のバージョンを 1 回で読む選択（移した先とバージョンの組に 1 つのエイリアス）。確定仕様は渡されたコミットでの
-    blob・既定のブランチの最新のコミットでの blob・履歴、Issue・PR は種類と本文。"""
-    out: dict[str, str] = {}
-    for name, row in firsts.items():
-        kind, value = _destination_kind(str(row.destination), repo)
-        if kind == "spec":
-            commit = _known(row.destination_version)["commit"]
-            out[name] = _SPEC.format(path=json.dumps(value), commit=json.dumps(commit), expr=json.dumps(commit + ":" + value))
-        else:
-            out[name] = _BODY.format(value[0])
-    return out
+    """中身を移した先のバージョンを 1 回で読む選択（移した先とバージョンの組に 1 つのエイリアス）。"""
+    return {name: destination_selection(str(row.destination), _known(row.destination_version), repo) for name, row in firsts.items()}
 
 
 def _dig(node: Any, *keys: str) -> Any:
@@ -327,8 +338,33 @@ def _same_version(row: ListRow, node: Any, repo: str) -> bool:
             and _dig(node, "target", "file", "oid") == blob
             and _dig(node, "compare", "status") in _IN_HISTORY
         )
+    return _same_body(node, value[1], version["body_sha256"])
+
+
+def row_selection(row: ListRow, repo: str) -> str:
+    """片付けの行の、中身を移した先の今の状態を読む選択。"""
+    return destination_selection(str(row.destination), _known(row.destination_version), repo)
+
+
+def row_kept(node: Any, row: ListRow, repo: str) -> bool:
+    """片付けの行の承認のときに確かめた中身を、今も中身を移した先から取り出せるか。"""
+    return destination_kept(node, str(row.destination), _known(row.destination_version), repo)
+
+
+def destination_kept(node: Any, destination: str, version: Mapping[str, str], repo: str) -> bool:
+    """承認のときに確かめた中身を、今も中身を移した先から取り出せるか（`node` は `destination_selection` の照会の値）。
+
+    確定仕様は、既定のブランチの最新のコミットでの blob が同じか、記録したコミットが履歴に含まれること。Issue・PR は、本文の
+    SHA-256 が同じこと。"""
+    kind, value = _destination_kind(destination, repo)
+    if kind == "spec":
+        return _dig(node, "target", "file", "oid") == version["blob"] or _dig(node, "compare", "status") in _IN_HISTORY
+    return _same_body(node, value[1], version["body_sha256"])
+
+
+def _same_body(node: Any, type_name: str, digest: str) -> bool:
     body = _dig(node, "body")
-    return _dig(node, "kind") == value[1] and isinstance(body, str) and _digest(body.encode("utf-8")) == version["body_sha256"]
+    return _dig(node, "kind") == type_name and isinstance(body, str) and _digest(body.encode("utf-8")) == digest
 
 
 def _check_versions(rows: Sequence[ListRow], hub: GitHub, repo: str) -> None:
@@ -398,7 +434,7 @@ def _replies_in(conn: Any, machine_id: str) -> list[Answer]:
     return out
 
 
-def _read_listed(path: Path) -> tuple[dict[str, Any], bytes]:
+def read_listed(path: Path) -> tuple[dict[str, Any], bytes]:
     data = path.read_bytes()
     try:
         return json.loads(data), data
@@ -408,18 +444,17 @@ def _read_listed(path: Path) -> tuple[dict[str, Any], bytes]:
 
 def _resendable(main: Path, folder: Path, request: tuple[Any, ...], answered: set[str]) -> Optional[tuple[str, str, list[ListRow]]]:
     """同じリクエストで、まだ回答も退避の記録も無い一覧（識別子, SHA-256, 保存した行）。"""
-    quarantine = _var(main) / _QUARANTINE
     for path in sorted(folder.glob("*.json")):
-        listed, data = _read_listed(path)
-        if _request_of(listed) == request and path.stem not in answered and not os.path.lexists(quarantine / path.stem):
-            return path.stem, _digest(data), [ListRow(**row) for row in listed["rows"]]
+        listed, data = read_listed(path)
+        if _request_of(listed) == request and path.stem not in answered and not os.path.lexists(quarantine_dir(main, path.stem)):
+            return path.stem, _digest(data), listed_rows(listed)
     return None
 
 
 def _write_list(main: Path, listed: Mapping[str, Any]) -> str:
     """一覧のファイルを `0600` で書く（一時のファイルに書いてから名前を変える）。保存した後に書き換えない。"""
     data = (json.dumps(listed, ensure_ascii=False, sort_keys=True, indent=1) + "\n").encode("utf-8")
-    final = _list_path(main, listed["list_id"])
+    final = list_path(main, listed["list_id"])
     tmp = final.with_name(f".{listed['list_id']}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
@@ -455,7 +490,7 @@ def _save_list(st: store.Store, root: Path, req: Proposal, hub: Callable[[str], 
     machine_id = _target_sprint(req.machine, req.machine_env)
     ident, github_repo = places.repo_ids(root)  # 同じリモートの URL を 1 回だけ読み、識別と GitHub のリポジトリを求める
     with store.transaction(st) as conn:
-        sp = _check_sprint(_sprint_facts(conn, machine_id), machine_id, root, main, ident)
+        sp = _check_sprint(sprint_facts(conn, machine_id), machine_id, root, main, ident)
     if github_repo is None:
         raise AskError("precondition", "作業場所のリモートが GitHub のリポジトリでない")
     repo = github_repo
@@ -468,8 +503,8 @@ def _save_list(st: store.Store, root: Path, req: Proposal, hub: Callable[[str], 
         "machine_id": machine_id,
         "rows": [dataclasses.asdict(r) for r in rows],
     }
-    folder = _lists_dir(main)
-    with durable_locks.exclusive_lock(folder / _LOCK):
+    folder = lists_dir(main)
+    with durable_locks.exclusive_lock(folder / LOCK):
         resent = _saved_result(st, main, folder, listed, rows, lambda: _check_versions(rows, hub(repo), repo))
         if resent is not None:
             return resent
@@ -477,7 +512,7 @@ def _save_list(st: store.Store, root: Path, req: Proposal, hub: Callable[[str], 
         listed.update(list_id=list_id, repo=repo, repo_id=sp.repo, purge_trigger=_purge_trigger(req.operation, machine_id, root, main))
         if req.operation == CLEANUP:
             for i, row in enumerate(rows):
-                row.target = str(_var(main) / _QUARANTINE / list_id / str(i) / PurePosixPath(row.path).name)
+                row.target = str(quarantine_dir(main, list_id) / str(i) / PurePosixPath(row.path).name)
             listed["rows"] = [dataclasses.asdict(r) for r in rows]
         sha = _write_list(main, listed)
     return _proposed(list_id, sha, rows, resent=False)
@@ -555,6 +590,22 @@ def refusal_keys(st: store.Store, repo_id: str) -> set[str]:
     return {e.draft.payload["key"] for e in (found[mid] if mid in found else []) if e.draft.payload is not None}
 
 
+def refused_after(st: store.Store, listed: Mapping[str, Any], approval_seq: int, main: Path) -> set[int]:
+    """承認（事象の番号 `approval_seq`）より後に、同じ組（リポジトリ・作業場所・操作・パス・SHA-256）を拒否された行の番号。"""
+    machine_id = listed["machine_id"]
+    with store.transaction(st) as conn:
+        sp = sprint_facts(conn, machine_id)
+        if sp is None:
+            raise AskError("precondition", f"一覧のスプリント {machine_id} が進捗の保存先に無い")
+        approved_at = next(e.at for e in store.read_events(conn, machine_id) if e.seq == approval_seq)
+        mid = model.repo_machine_id(sp.repo)
+        found = store.read_events_of_kind(conn, [mid], REFUSED_EVENT)
+    later = {e.draft.payload["key"] for e in found.get(mid, []) if e.at > approved_at and e.draft.payload is not None}  # noqa: NDF502 利用者の入力: 拒否の記録の無いリポジトリは空
+    if not later:
+        return set()
+    return {i for i, key in enumerate(row_refusal_keys(listed, refusal_secret(main))) if key in later}
+
+
 def _check_route(via: Optional[str], answer_id: Optional[str]) -> None:
     if via not in issues_decide.VIAS:
         raise AskError(
@@ -582,10 +633,10 @@ def answer(st: store.Store, reply: Reply, *, machine_env: Optional[str], main_di
 
 def _read_asked(main: Path, list_id: str, list_sha256: str) -> dict[str, Any]:
     """質問した一覧。ファイルから求めた SHA-256 が質問に添えた値と合わなければ `precondition`。"""
-    path = _list_path(main, list_id)
+    path = list_path(main, list_id)
     if not path.is_file():
         raise AskError("precondition", f"一覧 {list_id} が無い")
-    listed, data = _read_listed(path)
+    listed, data = read_listed(path)
     if _digest(data) != list_sha256:
         raise AskError("precondition", f"一覧 {list_id} のファイルが、質問に添えた SHA-256 と合わない（質問の後に変わった）。聞き直す")
     return listed
@@ -608,8 +659,8 @@ def _write_reply(st: store.Store, reply: Reply, machine_env: Optional[str], main
     def write(conn: Any) -> list[int]:
         # 番号がぶつかれば（完了・中止や別の回答と重なった）、スプリントの状態と再送の判定から読み直す
         nonlocal resent
-        sp = _sprint_facts(conn, machine_id)
-        if sp is None or _ended(sp):
+        sp = sprint_facts(conn, machine_id)
+        if sp is None or ended(sp):
             raise AskError("precondition", f"一覧のスプリント {machine_id} が無いか終わっていて、回答を書けない")
         # 一覧のファイルは手元のものなので、スプリントがこのチェックアウトのものであることを進捗の記録で確かめる
         _check_checkout(sp, checkout)
@@ -629,9 +680,8 @@ def _write_reply(st: store.Store, reply: Reply, machine_env: Optional[str], main
     return _reply_result(reply, seqs, resent=resent)
 
 
-def _append_refusals(conn: Any, repo_id: str, listed: Mapping[str, Any], secret: bytes) -> None:
-    """拒否の行ごとのキーを、スプリントのリポジトリ（`repo_id`。一覧のファイルの値は使わない）の記録（無ければ作る）へ追記する。
-    組そのもの（パス・作業場所）は書かない。"""
+def append_to_repo(conn: Any, repo_id: str, drafts: list[model.EventDraft]) -> None:
+    """リポジトリの記録（階層 `repo`。無ければ作る）へ事象を追記する。"""
     mid = model.repo_machine_id(repo_id)
     if store.read_machine(conn, mid) is None:
         try:
@@ -639,13 +689,19 @@ def _append_refusals(conn: Any, repo_id: str, listed: Mapping[str, Any], secret:
         except model.Refused as exc:
             if exc.current_id != mid:
                 raise
-            # 別のスプリントの拒否が先に同じ記録を作った。トランザクションごと読み直し、作られた記録へ追記する
+            # 別の処理が先に同じ記録を作った。トランザクションごと読み直し、作られた記録へ追記する
             raise store.Conflict(f"リポジトリの記録 {mid} を同時に作った") from None
-    drafts = [model.EventDraft(REFUSED_EVENT, store.ACTOR, None, payload={"key": k}) for k in _row_refusal_keys(listed, secret)]
     store.append_latest(conn, mid, drafts)
 
 
-def _row_refusal_keys(listed: Mapping[str, Any], secret: bytes) -> Iterable[str]:
+def _append_refusals(conn: Any, repo_id: str, listed: Mapping[str, Any], secret: bytes) -> None:
+    """拒否の行ごとのキーを、スプリントのリポジトリ（`repo_id`。一覧のファイルの値は使わない）の記録へ追記する。
+    組そのもの（パス・作業場所）は書かない。"""
+    drafts = [model.EventDraft(REFUSED_EVENT, store.ACTOR, None, payload={"key": k}) for k in row_refusal_keys(listed, secret)]
+    append_to_repo(conn, repo_id, drafts)
+
+
+def row_refusal_keys(listed: Mapping[str, Any], secret: bytes) -> Iterable[str]:
     for row in listed["rows"]:
         yield issues_decide.refusal_key(secret, listed["repo"], listed["root"], listed["operation"], row["path"], str(row["sha256"]))
 

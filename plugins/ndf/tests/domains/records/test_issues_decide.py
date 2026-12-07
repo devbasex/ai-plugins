@@ -279,7 +279,7 @@ def test_migrate_resume_stops_on_another_branch_at_the_same_commit(stage: str) -
 # --- 人に聞く一覧と回答（Task 7。決定 5） ------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", ["issues/7/design.md", "issues/issue-7-design.md", "issues/4061-4062/plan.md"])
+@pytest.mark.parametrize("path", ["issues/7/design.md", "issues/issue-7-design.md", "issues/4061-4062/plan.md", "issues/7/sub/memo.md"])
 def test_candidate_condition_of_an_issue_document_always_looks_at_the_issue(path: str) -> None:
     assert decide.candidate_condition(path) == "closed_with_destination"
 
@@ -355,3 +355,81 @@ def test_resent_original_approval_after_a_refusal_keeps_the_refusal_latest() -> 
     again = decide.resent(answers, _answer(0))
     assert again is not None and again.seq == 1
     assert decide.latest_approval(answers, "L", "h") is None
+
+
+# --- 退避と完全な削除（#5300 の決定 5） ---------------------------------------------------------------
+
+_A, _B = decide.FileId(1, 10, 1), decide.FileId(1, 11, 1)
+
+
+@pytest.mark.parametrize(
+    ("origin", "quarantine", "step"),
+    [
+        (_A, None, "move"),
+        (None, _A, "verify"),
+        (_A, _A, "preserve"),
+        (_B, _A, "verify_keep_origin"),
+        (None, None, "missing"),
+    ],
+)
+def test_cleanup_resume_decides_from_the_two_names(origin: object, quarantine: object, step: str) -> None:
+    assert decide.cleanup_resume(origin, quarantine) == step  # type: ignore[arg-type]
+
+
+def _qrow(index: int, state: str, purge_name: str | None = None) -> decide.QuarantineRow:
+    return decide.QuarantineRow(index=index, path=f"issues/7/{index}.md", sha256="s", state=state, purge_name=purge_name)
+
+
+def _approval() -> decide.Answer:
+    return decide.Answer("L", "h", "approved", "u", "chat", None, 1)
+
+
+def test_purge_rows_splits_verified_and_purging_rows_by_the_recheck() -> None:
+    rows = [_qrow(0, "verified"), _qrow(1, "verified"), _qrow(2, "purging", ".purge-x"), _qrow(3, "verified")]
+    plan = decide.purge_rows(rows, _approval(), {0: "ok", 1: "broken", 2: "ok", 3: "unknown"})
+    assert ([r.index for r in plan.delete], [r.index for r in plan.held], [r.index for r in plan.unknown]) == ([0, 2], [1], [3])
+
+
+def test_purge_rows_ignores_rows_without_approval_and_other_states() -> None:
+    checked = dict.fromkeys(range(6), "ok")
+    assert decide.purge_rows([_qrow(0, "verified")], None, checked) == decide.PurgePlan((), (), ())
+    others = [_qrow(i, s) for i, s in enumerate(("pending", "preserved", "held", "restored", "missing", "purged"))]
+    assert decide.purge_rows(others, _approval(), checked) == decide.PurgePlan((), (), ())
+
+
+@pytest.mark.parametrize(
+    ("journal", "quarantine", "purging", "step"),
+    [
+        ("done", _A, _B, "mark_purged"),
+        ("planned", None, None, "unconfirmed"),
+        ("planned", None, _A, "recheck"),
+        (None, _A, None, "rename"),
+        ("planned", _A, None, "rename"),
+        (None, None, _A, "recheck"),
+        (None, _A, _A, "preserve"),
+        (None, _A, _B, "preserve"),
+        (None, None, None, "missing"),
+        ("unconfirmed", None, None, "unconfirmed"),
+        ("missing", None, None, "missing"),
+    ],
+)
+def test_purge_resume_reads_the_journal_first(journal: str | None, quarantine: object, purging: object, step: str) -> None:
+    assert decide.purge_resume(journal, quarantine, purging) == step  # type: ignore[arg-type]
+
+
+def test_list_disposal_removes_migration_lists_and_cleanup_lists_that_never_reached_purging() -> None:
+    assert decide.list_disposal("migrate", [], set(), {}, recorded=False) == "remove"
+    assert decide.list_disposal("settings", [], set(), {}, recorded=False) == "remove"
+    assert decide.list_disposal("cleanup", [], set(), {}, recorded=False) == "remove"  # 未回答・拒否
+    done = [_qrow(0, "restored"), _qrow(1, "missing")]
+    assert decide.list_disposal("cleanup", done, set(), {}, recorded=False) == "remove"
+
+
+def test_list_disposal_keeps_while_a_document_stays_in_quarantine_or_a_record_is_missing() -> None:
+    purged = [_qrow(0, "purged", ".purge-a")]
+    assert decide.list_disposal("cleanup", [_qrow(0, "preserved")], {0}, {}, recorded=True) == "keep"
+    assert decide.list_disposal("cleanup", purged, set(), {}, recorded=True) == "keep"
+    assert decide.list_disposal("cleanup", purged, set(), {0: "planned"}, recorded=True) == "keep"
+    assert decide.list_disposal("cleanup", purged, set(), {0: "done"}, recorded=False) == "keep"
+    assert decide.list_disposal("cleanup", purged, set(), {0: "done"}, recorded=True) == "remove"
+    assert decide.list_disposal("cleanup", purged, set(), {0: "unconfirmed"}, recorded=True) == "remove"

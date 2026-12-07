@@ -17,6 +17,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from re import _constants as sre  # noqa: PLC2701  # 標準の正規表現の構文木を読む（glob と旧い形の規則を同じ定義から組む）
 from re import _parser as sre_parser  # noqa: PLC2701
 from dataclasses import dataclass, field
+from enum import StrEnum, auto
 from typing import Any, Optional
 
 from ndf.contracts import result
@@ -467,11 +468,9 @@ class Answer:
 def candidate_condition(path: str) -> str:
     """片付けの行の候補の条件をパスだけから決める。呼び手の指定は受けない。
 
-    Issue の番号を持つパス（新しい形の Issue のディレクトリの中か、旧い形の `issue-<番号>-…`）は、作業中の Issue の文書が
+    Issue の番号を持つパス（新しい形の Issue のディレクトリの下か、旧い形の `issue-<番号>-…`）は、作業中の Issue の文書が
     開いたまま退避されないよう必ず `closed_with_destination`。番号を持たないときだけ `destination_only`。"""
-    if issue_docs.dir_numbers(path) or issue_docs.legacy_parts(path) is not None:
-        return CLOSED_WITH_DESTINATION
-    return DESTINATION_ONLY
+    return CLOSED_WITH_DESTINATION if issue_docs.holding_numbers(path) else DESTINATION_ONLY
 
 
 def refusal_key(secret: bytes, repo: str, root: str, operation: str, path: str, sha256: str) -> str:
@@ -512,3 +511,122 @@ def resent(answers: Sequence[Answer], new: Answer) -> Optional[Answer]:
         if (a.list_id, a.value, a.via, a.answer_id) == (new.list_id, new.value, new.via, new.answer_id):
             return a
     return None
+
+
+# --- 退避と完全な削除（#5300 の決定 5「追跡していないファイルの退避」「完全な削除」） ---------------------------
+
+# 退避の記録の行の状態。`pending`（退避前）・`verified`（確認済み）・`restored`（復元済み）・`preserved`（衝突で保全）・
+# `missing`（見つからない）・`purging`（削除中）・`held`（保留）・`purged`（削除済み）
+PENDING, VERIFIED, RESTORED, PRESERVED = "pending", "verified", "restored", "preserved"
+MISSING, PURGING, HELD, PURGED = "missing", "purging", "held", "purged"
+# 完全な削除の手元の記録の種類。消す予定・消した・消したか確かめられない・見つからない・消す直前に名前が差し替わった
+
+
+class JournalKind(StrEnum):
+    """完全な削除の手元の記録の種類（値は名前の小文字）。"""
+
+    PLANNED = auto()
+    DONE = auto()
+    UNCONFIRMED = auto()
+    MISSING = auto()
+    REPLACED = auto()
+
+
+J_PLANNED, J_DONE, J_UNCONFIRMED, J_MISSING, J_REPLACED = tuple(JournalKind)
+# これがあれば、その行の削除の記録はそろっている
+J_ENDED = frozenset({J_DONE, J_UNCONFIRMED, J_MISSING})
+# 消す前の条件の確かめ直しの結果。成り立つ・崩れたと確かめた・一時的に確かめられない
+CHECK_OK, CHECK_BROKEN, CHECK_UNKNOWN = "ok", "broken", "unknown"
+REMOVE, KEEP = "remove", "keep"
+
+
+@dataclass(frozen=True)
+class FileId:
+    """名前が指すファイル（デバイス・i ノードの番号・リンクの数）。"""
+
+    dev: int
+    ino: int
+    links: int
+
+
+@dataclass(frozen=True)
+class QuarantineRow:
+    """退避の記録の 1 行。`index` は一覧の行の番号（一覧の識別子との組が削除の記録の識別子）。
+
+    `file_id` は一致を確かめたときのデバイスと i ノードの番号、`purge_name` は「削除中」にするときに決めた削除用の名前（「削除中」まで
+    進んだ行の目印として残す）。`approval_seq` はそのときの承認の事象の番号、`tried` は条件を一時的に確かめられなかったこと、
+    `unnotified` は利用者への報告をまだ置いていないことである。"""
+
+    index: int
+    path: str
+    sha256: str
+    state: str
+    quarantine: str = ""
+    file_id: Optional[tuple[int, int]] = None
+    purge_name: Optional[str] = None
+    approval_seq: Optional[int] = None
+    reason: Optional[str] = None
+    tried: bool = False
+    unnotified: bool = False
+
+
+@dataclass(frozen=True)
+class PurgePlan:
+    """完全な削除の対象の行の分け方。消す行・保留にする行・確認済みのまま残す行。"""
+
+    delete: tuple[QuarantineRow, ...]
+    held: tuple[QuarantineRow, ...]
+    unknown: tuple[QuarantineRow, ...]
+
+
+def cleanup_resume(origin: Optional[FileId], quarantine: Optional[FileId]) -> str:
+    """「退避前」の行の続け方（`move`・`preserve`・`verify`・`verify_keep_origin`・`missing`）。"""
+    if quarantine is None:
+        return "missing" if origin is None else "move"
+    if origin is None:
+        return "verify"
+    same = (origin.dev, origin.ino) == (quarantine.dev, quarantine.ino)
+    return "preserve" if same else "verify_keep_origin"
+
+
+def purge_rows(rows: Sequence[QuarantineRow], approval: Optional[Answer], checked: Mapping[int, str]) -> PurgePlan:
+    """「確認済み」と、名前が残る「削除中」の行のうち、今の承認がある行を、確かめ直しの結果で分ける。
+
+    結果の無い行は、確かめられないものとして残す。"""
+    targets = [r for r in rows if approval is not None and r.state in (VERIFIED, PURGING)]
+
+    def of(result_: str) -> tuple[QuarantineRow, ...]:
+        return tuple(r for r in targets if checked.get(r.index, CHECK_UNKNOWN) == result_)  # noqa: NDF502 利用者の入力: 結果の無い行は消さない側
+
+    return PurgePlan(of(CHECK_OK), of(CHECK_BROKEN), of(CHECK_UNKNOWN))
+
+
+def purge_resume(journal: Optional[str], quarantine: Optional[FileId], purging: Optional[FileId]) -> str:
+    """「削除中」の行の続け方（`mark_purged`・`unconfirmed`・`recheck`・`rename`・`preserve`・`missing`）。
+
+    手元の記録の最後の種類 `journal` を先に見るので、消した後に止まった行を、消していない行と取り違えない。"""
+    if journal == J_DONE:
+        return "mark_purged"
+    if purging is not None:
+        return "recheck" if quarantine is None else "preserve"
+    if quarantine is not None:
+        return "rename"
+    return J_UNCONFIRMED if journal in (J_PLANNED, J_UNCONFIRMED) else J_MISSING
+
+
+def list_disposal(
+    operation: str, rows: Sequence[QuarantineRow], held: Collection[int], journal: Mapping[int, str], *, recorded: bool
+) -> str:
+    """スプリントを完了か中止にした後の一覧の扱い（`remove`・`keep`）。
+
+    `held` は退避先に文書が残っている行の番号、`journal` は行の番号ごとの手元の記録の最後の種類、`recorded` はそれを進捗の記録に
+    写したか。「削除中」まで進んだ行が無ければ、削除の記録を求めない。最新の回答は判定に使わない。"""
+    if operation != "cleanup":
+        return REMOVE
+    if held:
+        return KEEP
+    reached = [r for r in rows if r.purge_name is not None]
+    if not reached:
+        return REMOVE
+    ended = all(journal.get(r.index) in J_ENDED for r in reached)
+    return REMOVE if ended and recorded else KEEP

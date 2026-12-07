@@ -1,0 +1,239 @@
+"""追跡していないファイルの退避（`ndf records issues cleanup --list`。#5300 の決定 5）。"""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import json
+import os
+from typing import Any
+
+import git_sandbox
+import pytest
+from issues_sandbox import OTHER_BLOB, SPEC, Sandbox, sandbox, valid  # noqa: F401
+
+from ndf.domains.records import issues_cleanup, issues_cmd, issues_migrate
+
+
+def _run(box: Sandbox, list_id: str) -> dict[str, Any]:
+    return valid(issues_cleanup.cleanup_list(list_id, st=box.st, main_dir=box.root, hub=box.hub_of))
+
+
+def _rows(got: dict[str, Any]) -> list[tuple[str, str, str | None]]:
+    return [(i["category"], i["path"], i.get("reason")) for i in got["items"]]
+
+
+def test_cleanup_moves_the_approved_file_to_quarantine_and_removes_the_empty_issue_directory(sandbox: Sandbox) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    got = _run(sandbox, list_id)
+    assert got["status"] == "ok" and _rows(got) == [("quarantined", rel, None)]
+    moved = sandbox.quarantined(list_id)
+    assert moved.read_text(encoding="utf-8") == "memo\n" and got["items"][0]["target"] == str(moved)
+    assert not (sandbox.root / "issues" / "7").exists() and (sandbox.root / "issues").is_dir()
+    assert sandbox.record_dir(list_id).stat().st_mode & 0o777 == 0o700
+    [row] = sandbox.record(list_id)
+    assert (row["state"], row["file_id"]) == ("verified", [moved.stat().st_dev, moved.stat().st_ino])
+    assert row["sha256"] == hashlib.sha256(b"memo\n").hexdigest()
+
+
+@pytest.mark.parametrize("answers", [[], ["refused"], ["approved", "refused"]])
+def test_cleanup_moves_nothing_without_a_standing_approval(sandbox: Sandbox, answers: list[str]) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    got = sandbox.propose(rel)
+    for i, value in enumerate(answers):
+        sandbox.answer(got, value, answer_id=f"q{i}")
+    out = _run(sandbox, got["metrics"]["list"])
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "precondition")
+    assert (sandbox.root / rel).is_file()
+
+
+def test_cleanup_ignores_the_approval_of_a_rewritten_list_and_of_another_list(sandbox: Sandbox) -> None:  # noqa: F811
+    first = sandbox.approved(sandbox.memo())
+    other = sandbox.propose(sandbox.memo("issues/8/memo.md"))["metrics"]["list"]
+    assert _run(sandbox, other)["cause"]["kind"] == "precondition"
+    path = sandbox.list_file(first)
+    path.write_text(path.read_text(encoding="utf-8").replace('"o/r"', '"o/x"'), encoding="utf-8")
+    assert _run(sandbox, first)["cause"]["kind"] == "precondition"
+    assert (sandbox.root / "issues/7/memo.md").is_file()
+    assert _run(sandbox, "0" * 32)["cause"]["kind"] == "precondition"
+
+
+def test_cleanup_does_not_use_the_approval_for_a_row_refused_afterwards_in_another_list(sandbox: Sandbox) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    first = sandbox.propose(rel)
+    sandbox.answer(first)
+    second = sandbox.propose(rel)  # 前の一覧に回答があるので別の識別子
+    sandbox.answer(second, "refused")
+    got = _run(sandbox, first["metrics"]["list"])
+    assert _rows(got) == [("skipped", rel, "refused")] and (sandbox.root / rel).is_file()
+
+
+def _track(box: Sandbox, rel: str) -> None:
+    git_sandbox.sh(box.root, "add", "-f", rel)
+
+
+def _edit(box: Sandbox, rel: str) -> None:
+    (box.root / rel).write_text("edited\n", encoding="utf-8")
+
+
+def _link_dir(box: Sandbox, rel: str) -> None:
+    outside = box.root.parent / "outside"
+    (box.root / "issues" / "7").rename(outside)
+    (box.root / "issues" / "7").symlink_to(outside)
+
+
+@pytest.mark.parametrize(
+    ("arrange", "reason"),
+    [
+        (_track, "tracked"),
+        (_edit, "changed"),
+        (_link_dir, "unsafe"),
+        (lambda box, rel: box.hub.states.update({7: "OPEN"}), "issue_open"),
+        (lambda box, rel: (box.hub.tip.update({SPEC: OTHER_BLOB}), box.hub.history.clear()), "destination_changed"),
+        (lambda box, rel: setattr(box.hub, "failing", True), "unreadable"),
+    ],
+)
+def test_cleanup_leaves_a_row_whose_conditions_no_longer_hold(sandbox: Sandbox, arrange: Any, reason: str) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    arrange(sandbox, rel)
+    got = _run(sandbox, list_id)
+    assert got["status"] == "ok" and _rows(got) == [("skipped", rel, reason)]
+    assert (sandbox.root / rel).is_file() and not sandbox.quarantined(list_id).exists()
+
+
+def test_cleanup_leaves_a_file_that_a_glossary_term_still_points_to(sandbox: Sandbox) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    (sandbox.root / ".ndf" / "glossary.json").write_text(json.dumps({"source": "g.json", "document": "g.md"}), encoding="utf-8")
+    term = {"term": "語", "pending_source": rel}
+    (sandbox.root / "g.json").write_text(json.dumps({"version": 1, "contexts": [], "terms": [term]}), encoding="utf-8")
+    got = _run(sandbox, list_id)
+    assert _rows(got)[0][0] == "skipped" and (sandbox.root / rel).is_file()
+
+
+@pytest.mark.parametrize("rel", ["issues/7-8/memo.md", "issues/issue-7-8-plan.md", "issues/8/sub/deep/memo.md"])
+def test_cleanup_leaves_a_document_that_belongs_to_an_open_issue(sandbox: Sandbox, rel: str) -> None:  # noqa: F811
+    """閉じた Issue と開いている Issue が共有する文書と、Issue のディレクトリの下の深い階層の文書は、移さない。"""
+    sandbox.memo(rel)
+    list_id = sandbox.approved(rel)
+    sandbox.hub.states[8] = "OPEN"
+    got = _run(sandbox, list_id)
+    assert _rows(got) == [("skipped", rel, "issue_open")] and (sandbox.root / rel).is_file()
+
+
+def test_cleanup_reads_github_once_for_all_rows_including_legacy_requirements(sandbox: Sandbox) -> None:  # noqa: F811
+    paths = [sandbox.memo(), sandbox.memo("issues/8/memo.md"), sandbox.memo("issues/issue-4883-requirements.md")]
+    list_id = sandbox.approved(*paths)
+    sandbox.hub.states[4883] = "OPEN"
+    got = _run(sandbox, list_id)
+    assert sandbox.hub.calls == 1
+    assert [c for c, _, _ in _rows(got)] == ["quarantined", "quarantined", "skipped"]
+
+
+def test_cleanup_does_not_look_at_issue_state_for_a_file_without_an_issue_number(sandbox: Sandbox) -> None:  # noqa: F811
+    rel = sandbox.memo("issues/ai-dev-guideline/x.md")
+    got = _run(sandbox, sandbox.approved(rel))
+    assert _rows(got) == [("quarantined", rel, None)]
+    assert not [s for s in sandbox.hub.asked if s.startswith("issue(")]
+
+
+@pytest.mark.parametrize(("code", "reason"), [(errno.EINVAL, "noreplace_unsupported"), (errno.EXDEV, "cross_device")])
+def test_cleanup_keeps_the_original_when_it_cannot_rename_without_overwriting(
+    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, code: int, reason: str  # noqa: F811
+) -> None:
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    monkeypatch.setattr(issues_migrate, "_renameat2", lambda *_a: code)
+    got = _run(sandbox, list_id)
+    assert _rows(got) == [("skipped", rel, reason)] and (sandbox.root / rel).is_file()
+
+
+def _interrupted_after_move(box: Sandbox, monkeypatch: pytest.MonkeyPatch, list_id: str) -> None:
+    """移した直後（中身を確かめる前）に止める。"""
+    real = issues_cleanup._verify
+
+    def stop(*_a: Any, **_k: Any) -> Any:
+        raise OSError(errno.EIO, "stop")
+
+    monkeypatch.setattr(issues_cleanup, "_verify", stop)
+    out = _run(box, list_id)
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "interrupted")
+    monkeypatch.setattr(issues_cleanup, "_verify", real)
+
+
+def test_cleanup_continues_from_the_record_after_an_interruption(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    _interrupted_after_move(sandbox, monkeypatch, list_id)
+    assert sandbox.record(list_id)[0]["state"] == "pending"
+    assert _rows(_run(sandbox, list_id)) == [("quarantined", rel, None)]
+
+
+def test_cleanup_does_not_move_a_file_recreated_after_the_move(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    _interrupted_after_move(sandbox, monkeypatch, list_id)
+    sandbox.memo(rel)
+    got = _run(sandbox, list_id)
+    assert _rows(got) == [("quarantined", rel, "origin_remains")] and (sandbox.root / rel).is_file()
+    again = _run(sandbox, list_id)  # 確認済みの行に、古い承認をもう一度当てない
+    assert [c for c, _, _ in _rows(again)] == ["quarantined"] and (sandbox.root / rel).is_file()
+
+
+def test_cleanup_preserves_both_names_of_the_same_file(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    _interrupted_after_move(sandbox, monkeypatch, list_id)
+    (sandbox.root / rel).parent.mkdir(parents=True, exist_ok=True)
+    os.link(sandbox.quarantined(list_id), sandbox.root / rel)
+    got = _run(sandbox, list_id)
+    assert _rows(got)[0][0] == "preserved" and (sandbox.root / rel).is_file() and sandbox.quarantined(list_id).is_file()
+
+
+def test_cleanup_reports_a_file_missing_from_both_places(sandbox: Sandbox) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    (sandbox.root / rel).unlink()
+    assert _rows(_run(sandbox, list_id))[0][0] == "missing"
+
+
+@pytest.mark.parametrize(("recreate", "category"), [(False, "restored"), (True, "preserved")])
+def test_cleanup_restores_a_file_swapped_during_the_move_without_overwriting(
+    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, recreate: bool, category: str  # noqa: F811
+) -> None:
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    real = issues_cleanup._verify
+
+    def swapped(*args: Any, **kw: Any) -> Any:
+        sandbox.quarantined(list_id).write_text("other\n", encoding="utf-8")
+        if recreate:
+            sandbox.memo(rel, "new\n")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(issues_cleanup, "_verify", swapped)
+    got = _run(sandbox, list_id)
+    assert _rows(got)[0][0] == category
+    assert (sandbox.root / rel).read_text(encoding="utf-8") == ("new\n" if recreate else "other\n")
+    assert sandbox.quarantined(list_id).exists() == recreate
+
+
+def test_cleanup_command_runs_from_the_command_line(
+    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], last_result: Any  # noqa: F811
+) -> None:
+    from ndf.domains.records import cli
+
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    monkeypatch.setattr(issues_cmd, "named_hub", sandbox.hub_of)
+    assert cli.main(["issues", "cleanup", "--list", list_id]) == 0
+    assert last_result(capsys.readouterr().out)["items"][0]["category"] == "quarantined"
+    assert cli.main(["issues", "cleanup", "--purge"]) != 0  # --machine か --due が必要
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "invalid"
+    assert cli.main(["issues", "cleanup", "--purge", "--machine", sandbox.sprint]) != 0
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "precondition"
+    sandbox.end()
+    assert cli.main(["issues", "cleanup", "--purge", "--due"]) == 0
+    assert last_result(capsys.readouterr().out)["items"][0]["category"] == "purged"

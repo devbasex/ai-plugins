@@ -321,6 +321,47 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "issues cleanup",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--list": {
+          "type": "string",
+          "description": "承認した一覧の識別子。追跡していないファイルを退避して中身を確かめる"
+        },
+        "--purge": {
+          "type": "boolean",
+          "description": "完了か中止になったスプリントの、退避した文書を完全に削除する"
+        },
+        "--machine": {
+          "type": "string",
+          "description": "--purge: このスプリントの一覧だけを扱う"
+        },
+        "--due": {
+          "type": "boolean",
+          "description": "--purge: 続きの必要な一覧をすべて扱う"
+        },
+        "--report-file": {
+          "type": "boolean",
+          "description": "--purge: 残した行と停止理由をファイルに書く（背景の起動）"
+        },
+        "--lock-fd": {
+          "type": "integer",
+          "description": "--purge: 呼び出し元が取って引き継いだ一覧の保存先のロックの記述子"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "issues migrate",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
