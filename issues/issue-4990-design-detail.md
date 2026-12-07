@@ -2,6 +2,14 @@
 
 元の設計書: [issue-4990-design.md](./issue-4990-design.md)。この文書は、設計書の構成要素をファイルと関数の粒度へ下ろす。決定の中身と理由は設計書の「決定の記録」にあり、ここでは番号で指す。
 
+この文書で使う語:
+
+| 語 | 指すもの |
+| --- | --- |
+| 入れ方 | 設定の `merge.method`（`direct`・`strict`・`merge-queue`）。`Plan.method` に入る値 |
+| 方式 | 設定の `merge.commit`（`merge`・`squash`・`rebase`）。`--method`・`PlainBinding.method`・`Guard.commit` と、「送る方式」「記録の方式」に入る値 |
+| 書き込みの順番 | 同じマシン（同じ OS のユーザー）の NDF が GitHub へ送る書き込みを、間隔を空けて 1 つずつ通す仕組み（`adapters/write_gate.py` の throttler）。順番を取った後・要求を送る直前に確かめを挟める（`github_queue.send_guarded`）。別のマシンの書き込みは止めない |
+
 ## モジュールマップ
 
 この設計では、新しいファイルを作らず、既存の 6 つのモジュールに関数を足す。触るファイルと依存の向きは次のとおりである（`*` は関数を新設するファイル）。
@@ -221,7 +229,7 @@ plugins/ndf/src/ndf/
   - 副作用: `record_send` が PR へのコメント 1 件を書く（同じ承認の記録が既にあれば書かない）。照会は試行ごとに GraphQL 1 回＋100 件を超えるページごとに 1 回。承認の再検査のコメント一覧を試行ごとに 1 回（100 件を超えるごとに 1 ページ）。結果の分からない失敗の後だけ PR の読み取り 1 回。405 のときだけキューの状態の照会 1 回
 - `GitHub._guarded_read`
   - 副作用: GraphQL の照会。後続のページのチェックの結果は、`repository.object(oid:)` に先頭のページの `test_merge`・`head` を指定して読む。規則は先頭のページの `base` の `ref` から、レビューは PR から読む。最後のページに `Pin` の 5 つの値を並べる
-  - 照会の誤りの扱い: 部分応答の解釈とキューの取り消しを分ける。部分応答からは、版の本文（`github_merge.partial_repo`）だけを読む。`github_queue.verified_or_leave` と `leave_unverified` は呼ばず、PR がキューにあってもキューから外さない。印のある送り方はキューへ入れないので、キューにある項目は別の実行が入れたものである。この経路はその項目の承認と追加時刻を持たないので、外せば別の実行の有効な承認を消してしまう
+  - 照会の誤りの扱い: 部分応答の解釈とキューの取り消しを分ける。部分応答は、誤りが設定のバージョンの本文（照会に並べた `.ndf/project.json` の各バージョン）だけを指し、確認に要る項目がそろっているときだけ読む（`github_merge.partial_repo`）。`github_queue.verified_or_leave` と `leave_unverified` は呼ばず、PR がキューにあってもキューから外さない。印のある送り方はキューへ入れないので、キューにある項目は別の実行が入れたものである。この経路はその項目の承認と追加時刻を持たないので、外せば別の実行の有効な承認を消してしまう
 
 ### 異常系の処理
 
@@ -317,7 +325,7 @@ plugins/ndf/src/ndf/
 | `state_verdict` | `isDraft` 偽で `CLEAN`・`HAS_HOOKS`・`UNSTABLE` → None | `isDraft` 真で `CLEAN` → `not_ci` | `BLOCKED`・`BEHIND` → `not_ci`、`DIRTY` → `base_conflict`、`UNKNOWN`・表に無い値・値なし・`isDraft` 値なし → `unknown` |
 | `protection_stop` | すべて通れば None | `direct` で規則なし → 条件 1・3 なしで送る | `strict` で本番の先頭が違う → `TARGET_MOVED`。条件 5 と条件 1 が両方未達 → `refused` |
 | `GitHub._guarded_read` | ページ 1 つで照会 1 回 | チェック 101 件で 2 ページ。後続のページは先頭のページの SHA で読む | ページの間に `Pin` の 5 つのどれかが変わる → `TARGET_MOVED`。足した保護の項目だけが誤りを返し、部分応答で PR がキューにある → `unknown` で止まり、キューから外す要求を送らない |
-| `GitHub._merge_with` | 印のある送り方で、記録 → 順番を取る → 照会 → 要求の順に打つ。要求の方式が `guard.commit` | 印の無い送り方は `verify_query` のまま、100 件を超えてもページを読まない（受け入れ条件 9） | 記録を書けない → 照会も要求も送らない。405 でキューあり → `refused`、キューなし → 今の分類。必須の `--method` が `guard.commit` と違う → 記録も要求も無い。要求が 5xx で、その後に承認が取り消される → 送り直しの前の確かめが止め、要求は 1 回だけ。要求が 5xx でも実はマージ済み → 送り直さずに成功。要求が 5xx の後、別のマージ先か別の head でマージされている → `refused` で、成功として返さない。初回の承認検査の後・順番の中の再検査の前に承認が取り消される → `approval_stale` で要求を送らない。順番の中の再検査のコメント取得が 5xx → 順番を放して取り直す。順番の中の照会で、承認したマージ先と head でマージ済み（代役は `potentialMergeCommit: null` を返す）→ `Pin` を作らず、`verify` も呼ばず、要求を送らず `already` の成功、保護の条件で止めない。要求が 5xx の後、承認したマージ先と head でマージ済み → `already` で返し、突き合わせの記録を書かない |
+| `GitHub._merge_with` | 印のある送り方で、記録 → 順番を取る → 照会 → 要求の順に打つ。要求の方式が `guard.commit` | 印の無い送り方は `verify_query` のまま、100 件を超えてもページを読まない（受け入れ条件 9） | 記録を書けない → 照会も要求も送らない。405 でキューあり → `refused`、キューなし → 今の分類。必須の `--method` が `guard.commit` と違う → 記録も要求も無い。要求が 5xx で、その後に承認が取り消される → 送り直しの前の確かめが止め、要求は 1 回だけ。要求が 5xx でも実はマージ済み → 送り直さずに成功。要求が 5xx の後、別のマージ先か別の head でマージされている → `refused` で、成功として返さない。初回の承認検査の後・順番の中の再検査の前に承認が取り消される → `approval_stale` で要求を送らない。順番の中の再検査のコメント取得が 5xx → 順番を放して取り直す。順番の中の照会で、承認したマージ先と head でマージ済み（代役は `potentialMergeCommit: null` を返す）→ `Pin` を作らず、`verify` も呼ばず、要求を送らず `already` の成功、保護の条件で止めない。要求が 5xx の後、承認したマージ先と head でマージ済み → `already`（`ALREADY_SETTLED`）と `merge_sha` を返す。`_merge_with` 自身は突き合わせの記録を書かない（書くのは呼び手の `plain_merge`。下の `plain_merge` の行） |
 
 ## マージの後の突き合わせ（`ci_queue_merged`）
 

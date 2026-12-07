@@ -144,7 +144,7 @@ graph LR
 
 ## 入出力のコントラクト
 
-`ndf ci merge` の引数は変えない。`release-steps answer` が返すマージのコマンドも変えない。入れ方によらず `--approved-config`・`--presentation`・`--approval`・`--method`・`--require-method` を付ける今の形のままである。
+`ndf ci merge` の引数は変えない。`release-steps answer` が返すマージのコマンドも変えない。入れ方によらず `--approved-head`・`--approved-base`・`--approved-config`・`--presentation`・`--approval`・`--method`・`--require-method` を付ける今の形のままである（`--approved-head`・`--approved-base` も今あり、新しく足す引数は無い）。
 
 この設計により、結果 JSON は次のように変わる。
 
