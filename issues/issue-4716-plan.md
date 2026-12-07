@@ -78,6 +78,7 @@
   - `route` に `review_pr_base` を足して `_review_value` から渡す。`refactor_values._default_launch` がマージ先を渡す
   - 既存の呼び手を直す。`invoke._fill_review` は `review_pr_base(values)` を `pr_base` に渡す。`recover.is_default_review` は、今の既定の形の目印に `_PR_BASE` を足して `review_launch` を呼ぶ
   - `review_launch` を直接呼ぶテスト（`test_cli.py`・`test_invoke_template_values.py`・`test_recover.py`・`test_invoke.py`・`test_templates.py`）と、`refactor_launch` を直接呼ぶテスト（`test_invoke_refactor.py`・`test_templates.py`）の呼び方を直す。`test_invoke.py` は既定のレビューの起動の並びの期待値を書き換えるだけにし、行を増やさない
+  - `test_templates.py` の、台本を実際に打つ 2 つのテスト（`gh` が番号を返す場面と、PR が無い場面）を、正常と差分が空の 2 つに置き換える（詳細設計書の「既定の起動の組み立て」の単体テストの観点）。#4634 の Task 2 が正常系のテストに組み込んだ条件（同じ名前のタグとリモート追跡ブランチがあっても、差分の起点がリモート追跡ブランチになる）は、置き換えた正常のテストに引き継ぐ
 - **満たす受け入れ条件:** 1・2・6
 - **進め方:** 条件 6 のテストを先に書く → 起動の組み立てを変えて通す → 既存の起動の並びのテストを今の形へ直す → 整理。条件 6 は、PR を作るステップの `--base` とレビューの `--pr-base` が、設定 `sprint.doc_prs` の 2 つの値のどちらでも同じになることである
 

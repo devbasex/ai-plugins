@@ -82,11 +82,24 @@ plugins/ndf/tests/
 
 これまでは、手元のベースブランチを読めればリモート名を読まなかった。この設計では、リモート追跡ブランチを先に確かめるため、どの作業場所でも先にリモート名（`Git.remote()`）を読む。リモート名は主 worktree の設定（`.ndf/worktree.json`）にあり、主 worktree を求めないと読めない。
 
-- `Git.remote()` は `main_worktree_of` を通して `repo_roots` を呼ぶ。覚えた値（キャッシュ）が無ければ、作業場所で `git rev-parse` を 1 回起動する
-- linked worktree では、主 worktree の候補でも `repo_roots` の `git rev-parse` を 1 回起動する
-- そのため、初回は最大 2 回の起動が増える。手元のベースブランチだけで済んでいた作業場所で増える
-- 工程の始まり（`base_refs_once`）は `roots_once` の中で動く。同じ工程の始まりで、ほかの処理が同じ作業場所の `repo_roots` を先に求めていれば、その分は増えない
-- リモート名を呼び手から受け取る形は採らない。2 つの呼び手（`_sprint_range`・`_default_launch`）は、どちらもリモート名をまだ求めていないためである。受け取る形にしても、起動の数は減らない
+`Git.remote()` は `main_worktree_of` を通して主 worktree を求める。そのとき起動する Git の数は、作業場所の構成で次のように決まる。どれも、キャッシュが空のときの上限である。
+
+| 作業場所の構成 | 起動する Git | 増える起動の上限 |
+| --- | --- | --- |
+| 主 worktree（Git ディレクトリと共通 Git ディレクトリが同じ） | 作業場所の `repo_roots`（`git rev-parse`） | 1 回 |
+| linked worktree で、共通 Git ディレクトリの末尾が `.git` | 作業場所の `repo_roots`、主 worktree の候補（`.git` の親）の `repo_roots` | 2 回 |
+| linked worktree で、共通 Git ディレクトリの末尾が `.git` でない（`--separate-git-dir` など） | 作業場所の `repo_roots`、共通 Git ディレクトリでの `Git.toplevel()`（`git rev-parse --show-toplevel`）、主 worktree の候補の `repo_roots` | 3 回 |
+
+増えるのは、手元のベースブランチだけで済んでいた作業場所である。
+
+どの呼び出しが結果を共有できるかは、次のとおりである。
+
+- `repo_roots` の結果と、求めた主 worktree は、`adapters/git.py` のモジュールのキャッシュ（`_ROOTS`）に覚える。キャッシュは CLI の 1 回の起動（1 プロセス）の間残る。同じプロセスで、同じ作業場所か主 worktree の `repo_roots` を先に求めた処理があれば、その分は起動しない
+- `settings_roots.roots_once` が覚えるのは、設定を読む根（`Git.toplevel()` の結果）だけである。`repo_roots` のキャッシュとは別なので、`roots_once` の中で根を求めていても、`Git.remote()` の起動は減らない
+- 共通 Git ディレクトリでの `Git.toplevel()` は、どちらのキャッシュにも入らない。ただし、求めた主 worktree を `_ROOTS` に覚えるので、同じプロセスの 2 回目からは起動しない
+- `base_refs_once` の中の 2 回目からは、`base_ref` 自身が値を覚えているので、どの起動も打たない
+
+リモート名を呼び手から受け取る形は採らない。2 つの呼び手（`_sprint_range`・`_default_launch`）は、どちらもリモート名をまだ求めていないためである。受け取る形にしても、起動の数は減らない
 
 ### 異常系の処理
 
@@ -129,7 +142,7 @@ plugins/ndf/tests/
 | `fetch_base` | 同上 | 変更 | 変えない | ブランチ名を `base_branch` で求める（振る舞いは変えない） |
 | `ArgsMatch` | `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | 新設 | `class ArgsMatch(enum.Enum)`（`SAME`・`BASE_SPELLING`・`DIFFERENT`） | 記録の引数と今回の引数を、取得の前に比べた結果の 3 つを表す |
 | `_compare_args` | 同上 | 新設 | `_compare_args(recorded: Sequence[str], current: Sequence[str], remote: str) -> ArgsMatch` | 並びが同じなら `SAME`、先頭（`--base`）だけが違い表記の条件に当たるなら `BASE_SPELLING`、それ以外は `DIFFERENT` を返す |
-| `_fetch_if_spelling` | 同上 | 新設 | `_fetch_if_spelling(cfg: RunConfig, repo: git.Git, recorded: Optional[Sequence[str]], remote: str) -> Optional[_Fetched]` | 記録の引数があり、比べた結果が `BASE_SPELLING` のときだけ、PR のブランチと `base_branch(cfg.base, remote)` を `worktree.fetch_tips` で 1 回取得する。取得できれば `_Fetched` を返し、取得しなかったか取得できなければ None を返す |
+| `_fetch_if_spelling` | 同上 | 新設 | `_fetch_if_spelling(cfg: RunConfig, repo: git.Git, recorded: Optional[Sequence[str]], remote: str) -> Optional[_Fetched]` | 記録の引数があり、比べた結果が `BASE_SPELLING` のときだけ、PR のブランチと `base_branch(cfg.base, remote)` を `worktree.fetch_tips` で 1 回取得する。取得できれば `_Fetched` を返す。取得しなかったときと、取得先にブランチが無いと確認できたときは None を返す。ブランチの有無を確認できなければ `GitError` を上げる |
 | `_accepted_args` | 同上 | 新設 | `_accepted_args(cfg: RunConfig, recorded: Optional[Sequence[str]], fetched: Optional[_Fetched], remote: str) -> list[str]` | ブランチの条件に当たれば記録の引数の並びを、当たらなければ `cfg.args()` を、今回の引数として比べる並びにして返す |
 | `_reused` | 同上 | 変更 | `_reused(cfg: RunConfig, state: Mapping[str, Any], path: Path, head: str, args: Sequence[str]) -> Optional[Finish]` | 完了の記録の引数を `cfg.args()` でなく `args` と比べて、前回の結果を返すかを決める |
 | `_reverify` | 同上 | 変更 | `_reverify(cfg: RunConfig, state: Mapping[str, Any], head: str, args: Sequence[str]) -> bool` | 完了の記録の引数を `cfg.args()` でなく `args` と比べる |
@@ -149,7 +162,10 @@ plugins/ndf/tests/
     - 先頭の 2 つの値に `worktree.base_branch(値, remote)` を当てた結果が同じで、空でない
   - 2 つの値の両方に同じ規則を当てるので、`origin/main` と `origin/origin/main` は `main` と `origin/main` になり、`DIFFERENT` になる。`ndf refactor run` は 2 つの値を別のブランチとして取得するためである
 - `_fetch_if_spelling`
-  - 副作用: `BASE_SPELLING` のときだけ `git fetch` を 1 回打つ（`worktree.fetch_tips`）。取得できなくても、コミットとして解決し直さず、GitHub（`_base_of_pr`）にも照会しない
+  - 副作用: `BASE_SPELLING` のときだけ `git fetch` を 1 回打つ（`worktree.fetch_tips`）。取得できなかったときだけ、取得先のブランチの有無を `Git.remote_head`（`git ls-remote` を 1 回）で確かめる。コミットとして解決し直さず、GitHub（`_base_of_pr`）にも照会しない
+  - 取得の失敗を 2 つに分けるのは、ネットワークの一時的な失敗で、範囲もブランチも同じ実行を引数の違いと取り違えないためである。`git fetch` の失敗だけでは、ブランチが無いのか、通信に失敗したのかを見分けられない
+    - `remote_head` が None を返した（取得先にブランチが無いと確認できた）: None を返す。ブランチの条件に当たらない
+    - `remote_head` が SHA を返した（ブランチはあるのに取得できなかった。PR のブランチが無い場合を含む）か、`GitError` を上げた（照会できなかった）: 取得の `GitError` を上げる。状態ファイルは変えない
 - `_accepted_args`
   - 事後条件: 記録の引数の並びを返すのは、次の 3 つがすべて成り立つときだけである。ほかはすべて `cfg.args()` を返す
     - `recorded` が None でない
@@ -163,11 +179,12 @@ plugins/ndf/tests/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_fetch_if_spelling` | ブランチとして取得できない（`GitError`） | `--base` の名前がタグや短縮した SHA でブランチでない。追跡参照だけが残り、リモートのブランチが消えている。ネットワークの失敗 | `worktree.fetch_tips` | 既定値で続ける（None を返し、`_accepted_args` が `cfg.args()` を返す。3 か所が今と同じく違いとして扱う） | 未完了の記録なら `_resume_mismatch` の `invalid`、終了コード 2。完了の記録なら再利用せずに打ち直す | 未完了の記録は状態ファイルのパスを示す。前の引数で打ち直すか、状態ファイルを消して打ち直す |
+| `_fetch_if_spelling` | 取得先にブランチが無い | `--base` の名前がタグや短縮した SHA でブランチでない。追跡参照だけが残り、リモートのブランチが消えている | `worktree.fetch_tips` の失敗の後、`Git.remote_head` が None を返す | 既定値で続ける（None を返し、`_accepted_args` が `cfg.args()` を返す。3 か所が今と同じく違いとして扱う） | 未完了の記録なら `_resume_mismatch` の `invalid`、終了コード 2。完了の記録なら再利用せずに打ち直す | 未完了の記録は状態ファイルのパスを示す。前の引数で打ち直すか、状態ファイルを消して打ち直す |
+| `_fetch_if_spelling` | ブランチの有無を確認できない（`GitError`） | ネットワークの失敗・認証の失敗。ブランチはあるが PR のブランチを取得できない | `worktree.fetch_tips` の失敗の後、`Git.remote_head` が SHA を返すか `GitError` を上げる | 呼び出し元へ返す（`cli.py` の `STOP_KINDS` が `precondition` にする） | `precondition` の結果 JSON、終了コード 3 | 状態ファイルは変えない。通信を直してから同じ引数で打ち直せる |
 | `_open`（続けるときの `_fetch_both`） | PR のマージ先を読めない（`DriveStopped`）・取得もコミットの解決もできない（`GitError`） | 今と同じ | `_base_of_pr`・`worktree.fetch_base` | 今のまま | 今のまま（`precondition`、終了コード 3） | 今のまま |
 | `_resume_mismatch` | 範囲など、`--base` 以外の引数が違う | スプリントにファイルを足した・引数を変えた | 並びの比較 | 止める（今のまま） | `invalid` の結果 JSON、終了コード 2。説明に状態ファイルのパスを載せる | 同上 |
 
-ブランチの確かめでネットワークが失敗したときも、引数の違いとして `invalid` で止まる。これまでも、表記の違う未完了の記録は取得の前に `invalid` で止まっていたので、利用者に見える止まり方は変わらない。
+ブランチの確かめで通信に失敗したときは、引数の違いとして扱わずに `precondition` で止まる。状態ファイルは残るので、利用者は状態ファイルを消さずに、同じ引数で打ち直せば続けられる。
 
 ### 分岐の条件と結果
 
@@ -178,9 +195,10 @@ plugins/ndf/tests/
 | `_open` | 完了の記録があり、`_compare_args` が `SAME` | 今と同じく `fetch_head` を打ち、`_reused` で前回の結果を返すかを決める。続けるときは後で `_fetch_both` を 1 回打つ |
 | `_open` | 完了の記録があり、`_compare_args` が `DIFFERENT` | 今と同じく `fetch_head` を打つ。`_reused` は引数の違いで再利用しない |
 | `_open` | 完了の記録があり、`_compare_args` が `BASE_SPELLING` で、ブランチを取得できた | `fetch_head` の代わりに `_fetch_if_spelling` の取得を使い、記録の引数の並びと比べて再利用を決める。続けるときはこの取得の結果を使い、取得し直さない |
-| `_open` | 完了の記録があり、`_compare_args` が `BASE_SPELLING` で、ブランチを取得できない | 今と同じく `fetch_head` を打ち、`cfg.args()` と比べる（再利用しない）。続けるときは後で `_fetch_both` を 1 回打つ。この経路だけ、取得が 1 回増える |
+| `_open` | 完了の記録があり、`_compare_args` が `BASE_SPELLING` で、取得先にブランチが無いと確認できた | 今と同じく `fetch_head` を打ち、`cfg.args()` と比べる（再利用しない）。続けるときは後で `_fetch_both` を 1 回打つ。この経路だけ、取得が 1 回とブランチの確認（`git ls-remote`）が 1 回増える |
+| `_open` | `_compare_args` が `BASE_SPELLING` で、ブランチの有無を確認できない（記録が完了でも未完了でも） | `precondition` で止まる。状態ファイルは変えない |
 | `_open` | 未完了の記録があり、`_compare_args` が `SAME` か `DIFFERENT` | 今と同じく取得の前に `_resume_mismatch` で比べる。`DIFFERENT` なら取得せずに `invalid` で止まる |
-| `_open` | 未完了の記録があり、`_compare_args` が `BASE_SPELLING` で、まだ取得していない | `_fetch_if_spelling` で 1 回取得し、取得できれば続け、取得できなければ `invalid` で止まる。止まる経路は、これまで取得せずに止まっていたので取得が 1 回増える。GitHub への照会は増えない |
+| `_open` | 未完了の記録があり、`_compare_args` が `BASE_SPELLING` で、まだ取得していない | `_fetch_if_spelling` で 1 回取得し、取得できれば続ける。取得先にブランチが無いと確認できれば `invalid` で止まる。止まる経路は、これまで取得せずに止まっていたので、取得 1 回とブランチの確認 1 回が増える。GitHub への照会は増えない |
 | `_open` | 記録の引数が無い（初めての実行・完了の記録を捨てた後） | 今と同じく比べずに `_fetch_both` を 1 回打って続ける |
 
 完了の記録の経路と未完了の記録の経路の両方で `BASE_SPELLING` になるのは、完了の記録を確かめ直すと決めて状態を残した（`_reverify` が真）ときだけである。そのときは完了の記録の経路で取得した結果を使い回し、2 回目の取得はしない。
@@ -191,8 +209,8 @@ plugins/ndf/tests/
 | --- | --- | --- | --- |
 | `base_branch` | `origin/main` から `main`、`main` から `main` を返す | `origin/origin/main` から `origin/main` を返す（先頭を 1 回だけ除く） | — |
 | `_compare_args` | 同じ並びで `SAME`。先頭が `main` と `origin/main` で、ほかが同じなら `BASE_SPELLING`（どちらの向きでも） | 先頭が `origin/main` と `origin/origin/main` なら `DIFFERENT`（どちらの向きでも）。先頭が `origin/main` と `upstream/main`（リモート名が違う）なら `DIFFERENT`。先頭が完全な SHA なら `DIFFERENT`。先頭が `origin/` と空の名前なら `DIFFERENT`。長さが違えば `DIFFERENT` | 先頭が表記の条件に当たっても、範囲のファイルが 1 つ違えば `DIFFERENT`（受け入れ条件 6） |
-| `_fetch_if_spelling` | `BASE_SPELLING` で `fetch_tips` を 1 回打ち、ブランチの先頭を持つ `_Fetched` を返す | 記録の引数が無いか、`SAME`・`DIFFERENT` なら取得しない（偽の取得の呼び出し回数で確かめる） | 取得が `GitError` なら None を返し、コミットとして解決し直さず、偽の GitHub に照会しない（設計書のテスト設計の「ブランチでない表記の切り替え」「追跡参照だけが残ったブランチ」） |
+| `_fetch_if_spelling` | `BASE_SPELLING` で `fetch_tips` を 1 回打ち、ブランチの先頭を持つ `_Fetched` を返す | 記録の引数が無いか、`SAME`・`DIFFERENT` なら取得しない（偽の取得の呼び出し回数で確かめる） | 取得が `GitError` で `remote_head` が None なら None を返し、コミットとして解決し直さず、偽の GitHub に照会しない（設計書のテスト設計の「ブランチでない表記の切り替え」「追跡参照だけが残ったブランチ」）。取得が `GitError` で `remote_head` も `GitError` なら `GitError` を上げる |
 | `_accepted_args` | 取得できた（`fetched` が None でない）なら記録の並びを返す | `_compare_args` が `BASE_SPELLING` でなければ `cfg.args()` を返す | 取得できなかった（`fetched` が None）なら `cfg.args()` を返す |
 | `_reused`・`_reverify` | `args` が完了の記録の引数と同じなら、今と同じく再利用するか確かめ直す | `args` が記録の並びで、`cfg.args()` と `--base` の表記だけが違うときも再利用する | `args` が記録と違えば、今と同じく再利用しない |
 | `_resume_mismatch` | `args` が未完了の記録と同じなら続ける（受け入れ条件 4・5 の版上げの前の記録） | 記録に `args` が無ければ今と同じく比べない | 範囲が違えば `invalid` で止まり、状態ファイルのパスを示す（受け入れ条件 6・範囲まで違う版上げの前の記録） |
-| `_open` | `BASE_SPELLING` で続けるとき、取得を 1 回だけ打ち、`fetch_head` と `_fetch_both` を打たない | 範囲が違う記録の再開と、`--base` が完全な SHA の完了の記録の再利用で、比べる前に取得しない（設計書のテスト設計の「取得の順序」） | `BASE_SPELLING` でブランチを取得できなければ、取得 1 回の後に `invalid` で止まり、GitHub に照会しない |
+| `_open` | `BASE_SPELLING` で続けるとき、取得を 1 回だけ打ち、`fetch_head` と `_fetch_both` を打たない | 範囲が違う記録の再開と、`--base` が完全な SHA の完了の記録の再利用で、比べる前に取得しない（設計書のテスト設計の「取得の順序」） | `BASE_SPELLING` で取得先にブランチが無ければ、取得 1 回と確認 1 回の後に `invalid` で止まり、GitHub に照会しない。ブランチの有無を確認できなければ、状態ファイルを変えずに `precondition` で止まる |

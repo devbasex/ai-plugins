@@ -94,7 +94,7 @@ plugins/ndf/src/ndf/
 - `pick`
   - 事後条件: 番号を返すのは、`open_pulls_of_head(branch, enough=1, base=pr_base)`（`forks` は既定の偽）が 1 本以上返したときで、その先頭の番号である。設計書の前提 1（同じ head とマージ先の組で開いている PR は、GitHub では同時に 1 本しか作れない）により、多くとも 1 本である
   - 事後条件: `Unpicked` の `summary` と `detail` は、どちらも空白だけにならない
-  - 副作用: GitHub の GraphQL API へ照会する（`open_pulls_of_head` のページ送りの回数まで）
+  - 副作用: `open_pulls_of_head` を 1 回呼ぶ。GitHub の GraphQL API へのリクエストは、通常は 1 件（1 ページ 100 件）である。最初のページに同じリポジトリの PR が無く、続きのページがあるときだけ、ページごとに 1 件増える。上限は `github.list-pages` の 50 ページで、超えると `GitHubError`（照会の失敗）になる
 
 ### 異常系の処理
 
@@ -139,7 +139,7 @@ plugins/ndf/src/ndf/
   - 事前条件: `a.pr` と `a.pr_base` のどちらか 1 つだけが None でない（引数の解析が保証する）
   - 事後条件: `Ports` を返したときは `a.pr` が整数である。`--pr` を渡したときは照会せず、受け取った `ports` をそのまま返す
   - 事後条件: `--pr-base` で `Ports` を返したときは、その `Ports.github` が何度呼ばれても、選択に使った部品を返す
-  - 副作用: `--pr-base` のときだけ、GitHub の部品を 1 回作り（認証の取得が 1 回）、GitHub へ 1 回照会する。`drive` の中では部品を作り直さないので、既定の起動 1 回の認証の取得は、`--pr` で起動したときと同じ回数か、それより少ない
+  - 副作用: `--pr-base` のときだけ、GitHub の部品を 1 回作り（認証の取得が 1 回）、`pick` を 1 回呼ぶ。API のリクエストの数は `pick` の副作用のとおり（通常 1 件、上限 50 件）である。`drive` の中では部品を作り直さないので、既定の起動 1 回の認証の取得は、`--pr` で起動したときと同じ回数か、それより少ない
 
 ### 異常系の処理
 
@@ -196,7 +196,7 @@ PR の照会は書き込みの口から行う。口に `pick` の欄を足し、
 - `_picked_pr`
   - 事前条件: `args.pr` と `args.pr_base` のどちらか 1 つだけが None でない。`--pr-base` のときは、`_begin_run` が `args.repo` を入れてある
   - 事後条件: 終了コードが None のときは `args.pr` が整数である。`--pr` を渡したときは照会せず、口も作らない（`(None, None)` を返す）
-  - 副作用: `--pr-base` のときだけ、書き込みの口を 1 つ作り（認証の取得が 1 回）、GitHub へ 1 回照会する
+  - 副作用: `--pr-base` のときだけ、書き込みの口を 1 つ作り（認証の取得が 1 回）、`pick` を 1 回呼ぶ。API のリクエストの数は `pick` の副作用のとおり（通常 1 件、上限 50 件）である
 - `_run_locked`
   - 事後条件: `picked` があれば、1 回の run で `HUB` を呼ばない。無ければ今と同じく `HUB` を多くとも 1 回呼ぶ
 
@@ -287,7 +287,7 @@ grep -rn '"review"' plugins/ndf/contracts/templates/*.json | grep '"id"'
 | `_review_value`・`_default_launch` | 設定 `sprint.doc_prs` が `base` でも `sprint` でも、PR を作るステップの `--base` とレビューの `--pr-base` が同じ値（設計書のテスト設計の受け入れ条件 6 の行の 3 つの組。(1) テンプレート `design` のステップ `pr` とレビュー、(2) 設計の工程の `pr` と `design-review`、(3) 文書の工程の `docs-pr` と `docs-review`） | `impl` の `--base` は `<リモート名>/<base>` で、`--pr-base` は付かない | — |
 | `_fill_review` | 範囲が「まだレビューしていない差分」のステップで、`--base` が `gathered` になり、`--pr-base` は差し込み `base` のまま | 設定の起動なら今と同じく後ろへ `--base <gathered>` を足すだけ | — |
 
-台本を打つ 2 つのテストは、`test_templates.py` の今の `_run_refactor_wrap` を使う 2 つのテスト（`gh` が番号を返す場面と、PR が無い場面）を置き換える。`gh` を外すと今の 2 つの場面は無くなるので、子のプロセスを起動するテストの数は増えない。
+台本を打つ 2 つのテストは、`test_templates.py` の今の `_run_refactor_wrap` を使う 2 つのテスト（`gh` が番号を返す場面と、PR が無い場面）を置き換える。`gh` を外すと今の 2 つの場面は無くなるので、子のプロセスを起動するテストの数は増えない。#4634 の起点の規則が正常系のテストに組み込む条件（`origin/main` という名前のタグと、別のコミットを指すリモート追跡ブランチ `origin/main` があっても、差分の起点がリモート追跡ブランチになる）は、置き換えた正常のテストに引き継ぐ。
 
 ## 前のバージョンの起動の組み直し
 

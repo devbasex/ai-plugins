@@ -49,7 +49,7 @@
   - `plugins/ndf/tests/progress/test_command_base_ref.py`（新設）
   - `plugins/ndf/tests/progress/test_invoke_refactor.py`
   - `plugins/ndf/tests/route/test_templates.py`
-- **変更内容:** `base_ref` を決定 1・2 のとおり変え、詳細設計書の「起点を求める関数」のとおり `BaseRef` の組で返す。`_sprint_range` と `refactor_values._default_launch` は、差分には完全な名前、`--base` には短い表記を使い分ける。`refactor_launch` は 2 つを別の引数で受ける。`test_command.py` は今ちょうど 1,000 行で、期待値の書き直しで上限を超える。そのため、`base_ref` のテスト（今の `test_base_ref_*` の 9 か所の参照を含むテスト）を `test_command_base_ref.py` へ移してから書き直す。足す理由: 上の行数の上限。`test_invoke_refactor.py` に、設計書のテスト設計の受け入れ条件 1・2・3・4・5・7 の行のテストを足す。`test_templates.py` に、`origin/main` という名前のタグとリモート追跡ブランチ `origin/main` が別のコミットを指すとき、差分の起点がリモート追跡ブランチになるテストを足す
+- **変更内容:** `base_ref` を決定 1・2 のとおり変え、詳細設計書の「起点を求める関数」のとおり `BaseRef` の組で返す。`_sprint_range` と `refactor_values._default_launch` は、差分には完全な名前、`--base` には短い表記を使い分ける。`refactor_launch` は 2 つを別の引数で受ける。`test_command.py` は今ちょうど 1,000 行で、期待値の書き直しで上限を超える。そのため、`base_ref` のテスト（今の `test_base_ref_*` の 9 か所の参照を含むテスト）を `test_command_base_ref.py` へ移してから書き直す。足す理由: 上の行数の上限。`test_invoke_refactor.py` に、設計書のテスト設計の受け入れ条件 1・2・3・4・5・7 の行のテストを足す。`test_templates.py` では、新しいテストを足さない。台本を実際に打つ既存の正常系のテスト（`_run_refactor_wrap` を使う、PR の番号を渡す場面）の作業場所に、`origin/main` という名前のタグと、別のコミットを指すリモート追跡ブランチ `origin/main` を置く。そのうえで、差分の起点がリモート追跡ブランチになることを同じテストで確かめる。Bash と `git diff` を起動するテストの数を増やさないためである。#4716 の Task 5 がこのテストを置き換えるときも、この条件を引き継ぐ（#4716 の実装計画の Task 5）
 - **満たす受け入れ条件:** 1・2・3・4・5・7
 - **進め方:**
   1. 条件 1 のテスト（手元の `main` が古いリポジトリで `--scope` にベースブランチの側のファイルが入る）を先に書き、落ちることを確かめる
