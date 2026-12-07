@@ -16,6 +16,7 @@ import sqlalchemy as sa
 
 from ndf import contracts
 from ndf.adapters.git import GitError, main_worktree_of
+from ndf.adapters.secret_lines import holds_secret
 from ndf.core import branch_strategy
 from ndf.core.branch_strategy import PROJECT as PROJECT_FILE
 from ndf.progress import lane, model, store
@@ -59,20 +60,34 @@ def _unusable(reason: str, path: Optional[Path], stamp: Optional[Stamp]) -> Merg
 
 
 def _checked_setting(setting: Any, path: Path, stamp: Optional[Stamp]) -> MergeFilesRead:
-    """`workflow.merge_files` の値を、スキーマと各パターンの作りやすさで確かめる。最初に失敗した所で止める。
+    """`workflow.merge_files` の値を、スキーマ・秘密の形・パターンの作りやすさの順で確かめる。最初に失敗した所で止める。
 
     診断は警告に出し、計画の記録（`merge_files_set`）にも残る。取り違えて貼った認証情報を載せないよう、設定のキー・配列の位置・
-    誤りの種類だけで書き、入力の値（パターンの原文・スキーマの誤りの文）を含めない。
+    誤りの種類だけで書き、入力の値（パターンの原文・スキーマの誤りの文）を含めない。秘密の形（`holds_secret`）の行がある一覧は、
+    gitignore の書式として正しくても保存しない（空の一覧と診断にする）。
     """
     places = contracts.broken_places(setting, MERGE_FILES_SCHEMA)
     if places:
         return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の形が違う: {'; '.join(places)}", path, stamp)
+    secret = "".join(f"[{at}]" for at, line in enumerate(setting) if holds_secret(line))
+    if secret:
+        return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の {secret} が秘密の形に当たる", path, stamp)
+    try:
+        build_merge_files(setting)
+    except ValueError:
+        # 一覧全体で作れないときだけ、1 行ずつ作り直して位置を求める
+        return _unusable(f"{PROJECT_FILE} の workflow.{KEY}{_broken_line(setting)} のパターンを作れない", path, stamp)
+    return MergeFilesRead(tuple(setting), None, path, stamp)
+
+
+def _broken_line(setting: list[str]) -> str:
+    """作れない最初の行の位置（`[<i>]`）と誤りの種類。1 行ずつでは作れる（行の組み合わせで作れない）なら空。"""
     for at, line in enumerate(setting):
         try:
             build_merge_files([line])
         except ValueError as exc:
-            return _unusable(f"{PROJECT_FILE} の workflow.{KEY}[{at}] のパターンを作れない（{type(exc).__name__}）", path, stamp)
-    return MergeFilesRead(tuple(setting), None, path, stamp)
+            return f"[{at}]（{type(exc).__name__}）"
+    return ""
 
 
 def _load_setting(path: Path) -> MergeFilesRead:

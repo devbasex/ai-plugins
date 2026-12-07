@@ -159,6 +159,16 @@ def test_the_diagnosis_names_the_place_but_not_the_value(repo):
     assert got.invalid is not None and "1" in got.invalid and "ghp_leaked" not in got.invalid
 
 
+def test_a_secret_shaped_pattern_is_neither_kept_nor_shown(repo):
+    # gitignore の書式として正しいトークンの形の行も、一覧に入れず（記録へ保存せず）、診断には位置だけを書く
+    token = "ghp_" + "A" * 36
+    path = repo / ".ndf" / "project.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"workflow": {"merge_files": ["a.md", token]}}), encoding="utf-8")
+    got = read_merge_files(repo)
+    assert got.files == () and got.invalid is not None and "[1]" in got.invalid and token not in got.invalid
+
+
 def test_a_directory_without_a_main_worktree_reads_as_empty_with_a_diagnosis(tmp_path, monkeypatch):
     def broken(_cwd):
         raise GitError("求められない")
