@@ -617,12 +617,16 @@ def change_lanes(
     _check_change_request(view, request)
     resolved = _resolved_after(view, rows, changes, quote)
     before = _errors_now(conn, pid)
-    # 件ごとに追記する
-    batch = {"batch": uuid.uuid4().hex} if len(resolved) > 1 else {}
-    drafts = [model.EventDraft("lane_changed", "organizer", name, reason=reason, payload={**body, **batch}) for name, body in resolved]
-    _append(conn, pid, drafts + _close_request(request, reason))
+    _append(conn, pid, _lane_changed_drafts(resolved, reason, request))
     # すべての追記の後に 1 回だけ検査する
     _refuse_if(_new_errors(conn, pid, before))
+
+
+def _lane_changed_drafts(resolved: Sequence[tuple[str, dict[str, Any]]], reason: str, request: Optional[str]) -> list[model.EventDraft]:
+    """`change_lanes` が追記する事象: 件ごとの `lane_changed`（2 件以上なら全件に同じ `batch`）と閉じるリクエスト。"""
+    batch = {"batch": uuid.uuid4().hex} if len(resolved) > 1 else {}
+    drafts = [model.EventDraft("lane_changed", "organizer", name, reason=reason, payload={**body, **batch}) for name, body in resolved]
+    return drafts + _close_request(request, reason)
 
 
 def _check_change_request(view: lane.PlanView, request: Optional[str]) -> None:
