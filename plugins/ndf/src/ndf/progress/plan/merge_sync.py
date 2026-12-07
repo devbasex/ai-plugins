@@ -209,10 +209,10 @@ def sync_against(
     read = source.read
     if (list(read.files), read.invalid) == (list(recorded[0]), recorded[1]):
         return None
-    return store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=_payload(read))])[0]
+    return store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=_set_payload(read))])[0]
 
 
-def _payload(read: MergeFilesRead) -> dict[str, Any]:
+def _set_payload(read: MergeFilesRead) -> dict[str, Any]:
     """`merge_files_set` の中身。診断が無ければ `invalid` を載せない。"""
     return {"files": list(read.files), **({"invalid": read.invalid} if read.invalid is not None else {})}
 
@@ -221,4 +221,4 @@ def synced_view(view: lane.PlanView, read: MergeFilesRead, seq: int) -> lane.Pla
     """`sync_against` が番号 `seq` で追記した一覧と診断を、読み込み済みの計画 `view` へ写した値。
 
     写し方は畳み込みと同じ `lane.apply_merge_files` に任せる。計画とレーンの履歴を読み直さずに、判定へ新しい一覧を使うためである。"""
-    return lane.apply_merge_files(view, _payload(read), seq, build=True)
+    return lane.apply_merge_files(view, _set_payload(read), seq, build=True)
