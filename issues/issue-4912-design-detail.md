@@ -29,6 +29,7 @@ plugins/ndf/
     │   └── units_sync.py              … _check_merged
     ├── domains/crossreview/
     │   ├── cli.py                     … cmd_run（専用の作業場所）
+    │   ├── store.py                   … sweep（作業場所の片付け）
     │   ├── push.py                    … push_fix（fixed）・FixedRange*
     │   └── fixer.py                   … send_fix
     ├── domains/crossrefactor/workspace.py … prepare・release が共通の部品を使う
@@ -204,6 +205,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 そのため、この設計では、レビューするブランチ（`--branch`）がチェックアウト中のブランチと違うとき、cross-review の 1 回の起動を、利用者の作業場所から切り離した専用の作業場所で行う。
 
 - 専用の作業場所は、設計 PR の head から detached で作る。置き場所は cross-review の PR ごとの保存先の下である。cross-refactoring が PR の head から detached の作業場所（`work/`）を作る前例（[crossrefactor/workspace.py](../plugins/ndf/src/ndf/domains/crossrefactor/workspace.py) の `prepare`・`release`）と同じ形にする。作り方と片付けの処理は、2 つの Skill で分けずに共通の部品へ移して使う
+- 専用の作業場所は、同じ PR の起動のあいだ使い回す。最初の起動で 1 回だけ作り（`git worktree add --detach`）、2 回目からは登録を確かめて使う。同期は今の `sync_worktree` が設計 PR の head へ `reset --hard` するので、使い回しても前の起動の中身は残らない。片付けは、cross-review が PR の保存先を消すとき（`store.sweep`。PR が閉じて保持の日数が過ぎたとき）に、保存先を消す前に `git worktree remove` で行う
 - 同期・相手役のレビュー・修正担当の直し・修正の push は、すべて専用の作業場所で行う。利用者の作業場所の HEAD・インデックス・作業ファイルには、起動の間は触れない
 - 専用の作業場所を使うのは cross-review だけで、利用者は使わない。そのため、同期の後の先頭（`synced.after`）から修正担当の直しの後の先頭までのコミットは、修正担当が作ったものだけになる
 - 修正の push は、HEAD という名前ではなく、修正担当の直しの後に読んだ SHA を固定して送る（`<SHA>:refs/heads/<設計 PR のブランチ>`）。送る前に、`synced.after..<SHA>` のコミットの集合を許可した集合として記録する。拒まれて載せ直す経路（`_rebase_onto_origin`）では、載せ直した後のコミットが許可した集合の載せ直し（同じ patch-id）だけであることを確かめ、そうでなければ送らずに止める（`push.OUTSIDE_BOUNDARY`）
@@ -214,10 +216,38 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 
 | 利用者の作業場所の状態 | 扱い |
 | --- | --- |
-| HEAD が設計 PR の今の head の祖先で、追跡ファイルに未コミットの変更が無い | 設計 PR の head へ早送りする（`git merge --ff-only`） |
-| HEAD に設計 PR の head に無いコミットがある（手元にだけあるコミット）か、未コミットの変更がある | 作業場所を動かさない。結果の `warnings` に、早送りできなかったことと、手元にだけあるコミットの SHA を載せる |
+| HEAD が設計 PR の今の head と同じ | 何もしない |
+| HEAD が設計 PR の今の head の祖先で、追跡ファイルに未コミットの変更が無い | 設計 PR の head へ早送りする（`git merge --ff-only --no-overwrite-ignore`） |
+| HEAD に設計 PR の head に無いコミットがあり（手元にだけあるコミット）、追跡ファイルに未コミットの変更が無い | 設計 PR の head を手元へマージする（`git merge --no-edit --no-overwrite-ignore`）。設計 PR の側は公開済みの中身なので、取り込むのに判断は要らない |
+| 未コミットの変更がある・マージが衝突する・無視対象のファイルを上書きすることになる | 作業場所を動かさずに `precondition` で止める。停止の理由に、原因（未コミットの変更・衝突したパス・上書きを避けた無視対象のパス）を載せる。衝突したマージは `git merge --abort` で戻す |
 
-早送りできなかったときは、設計のプランの次の push（`push-design`）が、設計 PR のブランチが先へ進んでいるので拒まれる。拒否を解消する作業が、設計 PR の側（公開済みの中身）を手元へマージしてから 2 つの参照へ送る。手元にだけあるコミットを設計 PR へ送るのは、設計のプランが利用者の作業場所の HEAD を送る、この PR の前からの経路だけである。cross-review の起動は、そのコミットを送らない。
+`--no-overwrite-ignore` を付けるのは、`git merge` が既定で、取り込む追跡ファイルと同じパスにある無視対象のファイル（`.gitignore` で除いた利用者の手元のファイル）を上書きするためである。付けると、そのようなファイルがあればマージは何も変えずに失敗する。
+
+早送りもマージもできないときに `warnings` だけで先へ進まないのは、設計のプランが次に、利用者の作業場所で設計の検査（`design-check`）を打つためである。作業場所がレビューで直した版と違うまま検査すると、直した箇所を検査せずに進むか、解消済みの指摘で止まる。止まった後は、利用者が原因を除いてからプランを打ち直す。
+
+手元にだけあるコミットをマージで残したときは、設計のプランの次の push（`push-design`）がそのコミットを設計 PR へ送る。これは、設計のプランが利用者の作業場所の HEAD を送る、この PR の前からの経路である。cross-review の起動は、そのコミットを送らない。
+
+#### 費用と代わりの案
+
+専用の作業場所を使うと、Git の起動が次のとおり増える。
+
+| 場面 | 増える Git の起動 | 省ける条件 |
+| --- | --- | --- |
+| PR の最初の起動 | `git worktree add` 1 回 | — |
+| 2 回目からの起動 | 登録を確かめる `git worktree list --porcelain` 1 回 | — |
+| 起動の終わり | `git rev-parse HEAD` 1 回。HEAD が設計 PR の head と違うときだけ、`git merge-base --is-ancestor` と `git status --porcelain` と `git merge` が各 1 回 | 修正担当が何も送らず、利用者の HEAD が起動の始めに読んだ設計 PR の head と同じなら、`rev-parse` の後の処理を打たない |
+| PR の保存先の片付け | `git worktree remove` 1 回 | — |
+
+これまでの利用者の作業場所での同期（`git status`・`git fetch`・`git rev-list`・`git reset`）は、同じ回数のまま専用の作業場所へ移る。
+
+採らなかった代わりの案と理由は次のとおりである。
+
+| 代わりの案 | 採らなかった理由 |
+| --- | --- |
+| 起動ごとに専用の作業場所を作って消す | 起動ごとに `git worktree add` と `git worktree remove` が 1 回ずつ増える。使い回せば、PR ごとに 1 回ずつで済む |
+| 前の版の、利用者の作業場所で同期と push に境界の確かめを足す案 | Git の起動は増えないが、同期の後に利用者が積んだコミットを修正担当のものと見分けられず、公開していない内容を設計 PR へ送りうる（MVV の P4） |
+| 修正担当の直しだけを専用の作業場所で行い、同期とレビューは利用者の作業場所で行う | 同期で利用者の作業場所を動かすので、手元にだけあるコミットがあると同期が止まり、レビューを始められない |
+
 
 レビューするブランチがチェックアウト中のブランチと同じとき（`--branch` を足さないモードと単発の起動）は、今の同期と push のままにする。そのブランチにだけあるコミットは、もともとそのブランチの PR へ送る中身だからである。
 
@@ -228,8 +258,9 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | `review_launch` | `core/route/launch_scripts.py` | 変更 | `review_launch(template_name: str, branch: str, base: str, *, review_branch: Optional[str] = None) -> list[str]` | `review_branch` があれば、レビューの起動に `--branch <review_branch>` を足す |
 | `_review_value` | `core/route/__init__.py` | 変更 | 変えない | `design` の PR を探すブランチを `pr_branch` にし、`pr_branch` が `branch` と違えば `review_branch` に渡す |
 | `_fill_review` | `progress/invoke.py` | 変更 | 変えない | `review_launch` を組み直すときも同じく `review_branch` を渡す |
-| `detached_workspace`・`release_workspace` | `core/converge/workspace.py` | 新設（`crossrefactor/workspace.py` の `prepare`・`release` の作り方を移す） | `detached_workspace(repo: git.Git, root: Path, head: str) -> git.Git`・`release_workspace(repo: git.Git, root: Path) -> None` | PR の head から detached の作業場所を作る・片付ける。cross-refactoring と cross-review の両方が使う |
-| `cmd_run` | `domains/crossreview/cli.py` | 変更 | 変えない | `cfg.branch` がチェックアウト中のブランチと違えば、`detached_workspace` で作った作業場所の `git.Git` で起動の全体を進め、終えるときに利用者の作業場所を早送りするか `warnings` を載せる |
+| `detached_workspace`・`release_workspace` | `core/converge/workspace.py` | 新設（`crossrefactor/workspace.py` の `prepare`・`release` の作り方を移す） | `detached_workspace(repo: git.Git, root: Path, head: str) -> git.Git`・`release_workspace(repo: git.Git, root: Path) -> None` | PR の head から detached の作業場所を作る（すでに登録があれば使い回す）・片付ける。cross-refactoring と cross-review の両方が使う |
+| `cmd_run` | `domains/crossreview/cli.py` | 変更 | 変えない | `cfg.branch` がチェックアウト中のブランチと違えば、`detached_workspace` で作るか使い回す作業場所の `git.Git` で起動の全体を進め、終えるときに上の表のとおり利用者の作業場所を設計 PR の head へそろえるか止める |
+| `sweep`（`_sweep_pr_dir`） | `domains/crossreview/store.py` | 変更 | 変えない | PR の保存先を消す前に、中の専用の作業場所を `release_workspace` で片付ける |
 | `push_fix` | `domains/crossreview/push.py` | 変更 | `push_fix(g: git.Git, head_branch: str, fix_commit: Optional[str], *, fixed: Optional[FixedRange] = None) -> PushResult` | `fixed`（許可した集合と送る SHA）があれば、HEAD でなくその SHA を送る。載せ直した後は、許可した集合の載せ直しだけであることを確かめ、外れれば送らずに `OUTSIDE_BOUNDARY` を返す |
 | `FixedRange` | `domains/crossreview/push.py` | 新設（型） | `NamedTuple(sha: str, allowed: frozenset[str])` | 送る SHA と、許可したコミットの patch-id の集合 |
 | `send_fix` | `domains/crossreview/fixer.py` | 変更 | 変えない | 専用の作業場所で動くときは、修正担当の後に読んだ SHA と `synced.after..<SHA>` から `FixedRange` を組んで `push_fix` へ渡す |
@@ -242,7 +273,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | --- | --- | --- | --- | --- | --- | --- |
 | cross-review の同期 | 作業場所に未コミットの変更がある・載せ直せない | 利用者の変更・衝突 | `worktree.refuse_dirty`・`SyncRefused` | 今のまま止まる | cross-review の `precondition` | 今のまま |
 | `push_fix` | 載せ直した後に、許可した集合の外のコミットがある | 載せ直しで混ざった | patch-id の照合 | 送らない。指摘を未解決へ戻す | 注意に `OUTSIDE_BOUNDARY` とコミットの SHA | 打ち直す（専用の作業場所は設計 PR の head から作り直す） |
-| `cmd_run` の終わり | 利用者の作業場所を早送りできない | 手元にだけあるコミット・未コミットの変更 | `merge-base --is-ancestor`・`dirty_tracked` | 作業場所を動かさない | `warnings` に SHA | 設計のプランの push の拒否の解消が取り込む |
+| `cmd_run` の終わり | 利用者の作業場所を設計 PR の head へそろえられない | 未コミットの変更・マージの衝突・無視対象のファイルとの重なり | `dirty_tracked`・`git merge` の終了コード | 作業場所を動かさない（衝突は `git merge --abort` で戻す） | cross-review の `precondition`。理由とパス | 利用者が原因を除いてからプランを打ち直す |
 | `detached_workspace` | 作業場所を作れない | 前の起動の残り・git の失敗 | `git.GitError` | 残りを `release_workspace` で片付けてから作り直す。それでも失敗すれば `precondition` | cross-review の `precondition` | 打ち直してよい |
 
 ### 単体テストの観点
@@ -252,7 +283,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | `review_launch` | `review_branch` を渡すと末尾に `--branch <値>` がある | 省くと変更の前と同じ並び | — |
 | `_review_value` | `standard` の `design` と `design-pr-review` で `--branch design/<branch>` を持つ | `light` の `design` で `--branch` を持たない | — |
 | 工程の入口 | `standard` の `design-pr-review` で、作業場所がスプリントブランチにいて設計 PR の head が `design/<branch>` のとき、`outputs.reviewed` が決まる | — | `--branch` を外すと `reviewed` が `null` になる |
-| `cmd_run`（専用の作業場所） | 修正担当の直しが設計 PR へ届き、利用者の作業場所が設計 PR の head へ早送りされる | `--branch` がチェックアウト中のブランチと同じなら今のまま利用者の作業場所で動く | 起動の間に利用者が作業場所へ積んだコミットと、手元にだけあるコミットが設計 PR へ送られず、利用者のブランチが変わらない |
+| `cmd_run`（専用の作業場所） | 修正担当の直しが設計 PR へ届き、利用者の作業場所が設計 PR の head へ早送りされる。手元にだけあるコミットがあれば設計 PR の head がマージされる。2 回目の起動は `git worktree add` を打たない | 取り込むファイルと同じパスに無視対象のファイルがあると、上書きせずに止まる。修正が無く HEAD が設計 PR の head と同じなら、終わりの処理が `rev-parse` だけ | `--branch` がチェックアウト中のブランチと同じなら今のまま利用者の作業場所で動く | 起動の間に利用者が作業場所へ積んだコミットと、手元にだけあるコミットが設計 PR へ送られず、利用者のブランチが変わらない |
 | `push_fix` | `fixed` の SHA を送り、HEAD を送らない | `fixed` を省くと今のまま | 載せ直しで許可した集合の外のコミットが混ざると送らない |
 
 ## 反映の前の PR の確かめ
