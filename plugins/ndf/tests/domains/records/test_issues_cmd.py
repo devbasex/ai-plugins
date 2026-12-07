@@ -242,3 +242,409 @@ def test_check_does_not_read_a_glossary_settings_link_outside_the_worktree(root:
     (root / ".ndf" / "glossary.json").symlink_to(outside)
     got = issues_cmd.check([root], lambda r: FakeHub("o/r", {}))  # type: ignore[arg-type,return-value]
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
+
+
+# ---- migrate（追跡しているファイルの移行）-------------------------------------------------------------------
+
+
+def _git(root: Path, *args: str) -> str:
+    return git_sandbox.sh(root, *args, strip=True, identity=True)
+
+
+def _status(root: Path) -> list[str]:
+    return git_sandbox.sh(root, "status", "--porcelain").splitlines()
+
+
+def _worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str]) -> tuple[Path, Path]:
+    """メインディレクトリ（`files` を `HEAD` にコミット済み）と、そこから作った worktree。"""
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    main = _repo(tmp_path)
+    _write(main, ".gitignore", ".ndf/\n")
+    for rel, text in files.items():
+        _write(main, rel, text)
+    _git(main, "add", "-A")
+    _git(main, "commit", "-qm", "docs")
+    wt = tmp_path / "wt"
+    _git(main, "worktree", "add", "-q", "-b", "feat", str(wt))
+    return main, wt
+
+
+LEGACY = {
+    "issues/issue-5-design.md": "design 5\n",
+    "issues/issue-5-requirements.md": "req 5\n",
+    "issues/issue-4061-4062-plan.md": "plan\n",
+    "issues/README.md": "readme\n",
+}
+
+
+def _migrate(root: Path, *, dry_run: bool = False) -> dict[str, Any]:
+    got = issues_cmd.migrate(root, dry_run=dry_run)
+    assert result.errors(got, result.code_for(got)) == []
+    return got
+
+
+def _names(root: Path) -> list[str]:
+    return sorted(str(p.relative_to(root)) for p in (root / "issues").rglob("*") if p.is_file())
+
+
+def test_migrate_moves_tracked_files_with_a_rename_only_commit_and_a_clean_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    before = _git(wt, "rev-parse", "HEAD")
+    got = _migrate(wt)
+    assert got["status"] == "ok", got
+    assert _names(wt) == ["issues/4061-4062/plan.md", "issues/5/design.md", "issues/5/requirements.md", "issues/README.md"]
+    assert _git(wt, "status", "--porcelain") == ""
+    assert _git(wt, "rev-list", "--count", f"{before}..HEAD") == "1"
+    diff = _git(wt, "diff", "--name-status", "-M100%", before, "HEAD").splitlines()
+    assert sorted(line.split("\t")[0] for line in diff) == ["R100", "R100", "R100"]
+    assert sorted((i["path"], i["target"]) for i in got["items"] if i["category"] == "moved") == [
+        ("issues/issue-4061-4062-plan.md", "issues/4061-4062/plan.md"),
+        ("issues/issue-5-design.md", "issues/5/design.md"),
+        ("issues/issue-5-requirements.md", "issues/5/requirements.md"),
+    ]
+
+
+def test_migrate_twice_changes_nothing_and_dry_run_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    dry = _migrate(wt, dry_run=True)
+    assert len([i for i in dry["items"] if i["category"] == "moved"]) == 3
+    assert _git(wt, "rev-list", "--count", "HEAD") == "2" and "issues/issue-5-design.md" in _names(wt)
+    assert not (wt / ".ndf").exists()
+    _migrate(wt)
+    head = _git(wt, "rev-parse", "HEAD")
+    again = _migrate(wt)
+    assert (again["status"], again["items"]) == ("ok", [])
+    assert _git(wt, "rev-parse", "HEAD") == head and _git(wt, "status", "--porcelain") == ""
+
+
+def test_migrate_leaves_a_conflicting_target_and_an_undetermined_one_and_moves_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {**LEGACY, "issues/issue-4061-4062-requirements.md": "two numbers\n", "issues/issue-159-telemetry.md": "extra\n"}
+    _, wt = _worktree(tmp_path, monkeypatch, files)
+    _write(wt, "issues/5/design.md", "someone else's\n")  # 移し先に同じ名前のファイル（追跡していない）
+    got = _migrate(wt)
+    left = {i["path"]: i["reason"] for i in got["items"] if i["category"] == "left"}
+    assert left == {"issues/issue-5-design.md": "conflict", "issues/issue-4061-4062-requirements.md": "undetermined"}
+    assert (wt / "issues/5/design.md").read_text(encoding="utf-8") == "someone else's\n"
+    assert (wt / "issues/issue-5-design.md").read_text(encoding="utf-8") == "design 5\n"
+    assert (wt / "issues/159/telemetry.md").read_text(encoding="utf-8") == "extra\n"
+    assert (wt / "issues/4061-4062/plan.md").is_file() and (wt / "issues/5/requirements.md").is_file()
+
+
+def test_migrate_keeps_uncommitted_and_staged_work_out_of_the_commit_and_on_the_new_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    before = _git(wt, "rev-parse", "HEAD")
+    (wt / "issues/issue-5-design.md").write_text("design 5\nunstaged edit\n", encoding="utf-8")
+    (wt / "issues/issue-5-requirements.md").write_text("req 5\nstaged edit\n", encoding="utf-8")
+    _git(wt, "add", "issues/issue-5-requirements.md")
+    _write(wt, "unrelated.txt", "staged elsewhere\n")
+    _git(wt, "add", "unrelated.txt")
+    _migrate(wt)
+    assert _git(wt, "show", "HEAD:issues/5/design.md") == "design 5"  # コミットはコミット済みのバージョン
+    assert (wt / "issues/5/design.md").read_text(encoding="utf-8") == "design 5\nunstaged edit\n"
+    assert _git(wt, "show", ":issues/5/requirements.md") == "req 5\nstaged edit"
+    assert sorted(_status(wt)) == [" M issues/5/design.md", "A  unrelated.txt", "M  issues/5/requirements.md"]
+    assert "unrelated.txt" not in _git(wt, "diff", "--name-only", before, "HEAD")
+
+
+def test_migrate_keeps_a_staged_delete_staged_and_does_not_move_a_staged_add(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    _git(wt, "rm", "-q", "--cached", "issues/issue-5-design.md")  # ステージした削除（worktreeにファイルは残る）
+    _write(wt, "issues/issue-9-design.md", "new\n")
+    _git(wt, "add", "issues/issue-9-design.md")  # ステージした追加（HEAD に無い）
+    got = _migrate(wt)
+    assert "D  issues/5/design.md" in _status(wt)
+    assert (wt / "issues/issue-5-design.md").is_file()  # worktreeのファイルは追跡していないファイルとして残る
+    assert (wt / "issues/issue-9-design.md").is_file() and not (wt / "issues/9").exists()
+    assert {i["path"]: i["reason"] for i in got["items"] if i["category"] == "left"} == {"issues/issue-9-design.md": "awaiting_approval"}
+
+
+def test_migrate_moves_a_file_deleted_from_the_worktree_and_does_not_recreate_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    (wt / "issues/issue-5-design.md").unlink()
+    _migrate(wt)
+    assert not (wt / "issues/5/design.md").exists()
+    assert _git(wt, "show", "HEAD:issues/5/design.md") == "design 5"
+    assert _status(wt) == [" D issues/5/design.md"]
+
+
+def test_migrate_does_not_move_tracked_files_in_the_main_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    main, _ = _worktree(tmp_path, monkeypatch, LEGACY)
+    head = _git(main, "rev-parse", "HEAD")
+    got = _migrate(main)
+    assert got["items"] == [] and _git(main, "rev-parse", "HEAD") == head
+    assert "issues/issue-5-design.md" in _names(main)
+
+
+def test_migrate_commit_pairs_each_file_with_its_own_target_when_contents_are_identical(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {"issues/issue-5-design.md": "same\n", "issues/issue-6-design.md": "same\n"}
+    _, wt = _worktree(tmp_path, monkeypatch, files)
+    before = _git(wt, "rev-parse", "HEAD")
+    _migrate(wt)
+    pairs = sorted(line.split("\t")[1:] for line in _git(wt, "diff", "--name-status", "-M100%", before, "HEAD").splitlines())
+    assert pairs == [["issues/issue-5-design.md", "issues/5/design.md"], ["issues/issue-6-design.md", "issues/6/design.md"]]
+
+
+def test_commit_moves_stops_without_leaving_a_commit_when_a_source_is_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    with pytest.raises(issues_cmd.MigrateError):
+        issues_cmd.commit_moves(issues_cmd.Git(wt), [("issues/issue-404-design.md", "issues/404/design.md")])
+    assert _git(wt, "rev-list", "--count", "HEAD") == "2"
+
+
+class _StopOnce:
+    """呼ばれた最初の 1 回だけ `OSError` で止まる関数の代役。"""
+
+    def __init__(self, real: Any) -> None:
+        self.real, self.calls = real, 0
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        self.calls += 1
+        if self.calls == 1:
+            raise OSError("disk full")
+        return self.real(*args, **kwargs)
+
+
+@pytest.mark.parametrize("step", ["_swap_index", "_move_files"])
+def test_migrate_resumes_after_stopping_midway_without_a_second_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    before = _git(wt, "rev-parse", "HEAD")
+    stopper = _StopOnce(getattr(issues_cmd, step))
+    monkeypatch.setattr(issues_cmd, step, stopper)
+    first = _migrate(wt)
+    assert (first["status"], first["cause"]["kind"]) == ("stopped", "interrupted")
+    built = _git(wt, "rev-parse", "HEAD")
+    assert built != before
+    second = _migrate(wt)
+    assert second["status"] == "ok" and len([i for i in second["items"] if i["category"] == "moved"]) == 3
+    assert _git(wt, "rev-parse", "HEAD") == built and _git(wt, "rev-list", "--count", f"{before}..HEAD") == "1"
+    assert _git(wt, "status", "--porcelain") == "" and not [n for n in _names(wt) if n.startswith("issues/issue-")]
+
+
+def test_migrate_resumes_when_the_record_was_not_written_after_advancing_the_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    real = issues_cmd._mark_stage
+    seen: list[str] = []
+
+    def lose_the_first_record(root: Path, git: Any, record: Any, stage: str) -> Any:
+        seen.append(stage)
+        if len(seen) == 1:
+            raise OSError("killed before the record was written")
+        return real(root, git, record, stage)
+
+    monkeypatch.setattr(issues_cmd, "_mark_stage", lose_the_first_record)
+    assert _migrate(wt)["cause"]["kind"] == "interrupted"
+    assert _git(wt, "rev-list", "--count", "HEAD") == "3"  # ブランチは進んだが、記録は built のまま
+    assert _migrate(wt)["status"] == "ok"
+    assert _git(wt, "status", "--porcelain") == "" and "issues/5/design.md" in _names(wt)
+
+
+def test_migrate_stops_when_the_branch_is_neither_the_recorded_head_nor_the_built_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    monkeypatch.setattr(issues_cmd, "_swap_index", _StopOnce(issues_cmd._swap_index))
+    _migrate(wt)
+    _git(wt, "commit", "-q", "--allow-empty", "-m", "user moved the branch")
+    moved = _git(wt, "rev-parse", "HEAD")
+    got = _migrate(wt)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
+    assert _git(wt, "rev-parse", "HEAD") == moved
+
+
+def test_migrate_stops_with_store_in_use_while_another_migrate_holds_the_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from filelock import FileLock
+
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    folder = wt / ".ndf/tmp/issues-migrate"
+    folder.mkdir(parents=True)
+    with FileLock(str(folder / "lock")):
+        got = _migrate(wt)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "store_in_use")
+    assert "issues/issue-5-design.md" in _names(wt)
+
+
+def test_publish_index_writes_nothing_when_the_index_changed_after_it_was_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    index = wt / _git(wt, "rev-parse", "--git-path", "index")
+    before = index.read_bytes()
+    _git(wt, "update-index", "--add", "--cacheinfo", f"100644,{_git(wt, 'hash-object', '-w', 'README.md', '--no-filters')},extra.md")
+    changed = index.read_bytes()
+    with pytest.raises(issues_cmd.MigrateError) as exc:
+        issues_cmd._publish_index(index, before, b"new index")
+    assert exc.value.kind == "store_in_use" and index.read_bytes() == changed
+    assert not index.with_name("index.lock").exists()
+
+
+def test_migrate_does_not_overwrite_a_stale_index_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    index = wt / _git(wt, "rev-parse", "--git-path", "index")
+    index.with_name("index.lock").write_text("other git", encoding="utf-8")
+    got = _migrate(wt)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "store_in_use")
+    assert index.with_name("index.lock").read_text(encoding="utf-8") == "other git"
+
+
+def test_rename_noreplace_moves_and_never_overwrites(tmp_path: Path) -> None:
+    from ndf.contracts import worker_paths
+
+    (tmp_path / "a").write_text("A", encoding="utf-8")
+    (tmp_path / "b").write_text("B", encoding="utf-8")
+    with worker_paths.open_resolved(tmp_path) as wd:
+        with pytest.raises(FileExistsError):
+            issues_cmd.rename_noreplace(wd, "a", wd, "b")
+        issues_cmd.rename_noreplace(wd, "a", wd, "c")
+    assert (tmp_path / "a").exists() is False and (tmp_path / "b").read_text(encoding="utf-8") == "B"
+    assert (tmp_path / "c").read_text(encoding="utf-8") == "A"
+
+
+@pytest.mark.parametrize("code", ["ENOSYS", "EINVAL"])
+def test_rename_noreplace_does_not_fall_back_to_link_and_unlink(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str) -> None:
+    import errno
+
+    from ndf.contracts import worker_paths
+
+    (tmp_path / "a").write_text("A", encoding="utf-8")
+    monkeypatch.setattr(issues_cmd, "_renameat2", lambda *a: getattr(errno, code))
+    with worker_paths.open_resolved(tmp_path) as wd, pytest.raises(issues_cmd.NoReplaceUnsupported):
+        issues_cmd.rename_noreplace(wd, "a", wd, "c")
+    assert (tmp_path / "a").read_text(encoding="utf-8") == "A" and not (tmp_path / "c").exists()
+
+
+def test_rename_noreplace_leaves_the_source_when_the_filesystems_differ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import errno
+
+    from ndf.contracts import worker_paths
+
+    (tmp_path / "a").write_text("A", encoding="utf-8")
+    monkeypatch.setattr(issues_cmd, "_renameat2", lambda *a: errno.EXDEV)
+    with worker_paths.open_resolved(tmp_path) as wd, pytest.raises(OSError) as exc:
+        issues_cmd.rename_noreplace(wd, "a", wd, "c")
+    assert exc.value.errno == errno.EXDEV and not isinstance(exc.value, issues_cmd.NoReplaceUnsupported)
+    assert (tmp_path / "a").exists()
+
+
+def _renameat2_fails_from(monkeypatch: pytest.MonkeyPatch, call: int) -> list[int]:
+    """`call` 回目の名前の変更から `EINVAL` を返し、その後（`rolling` のとき）は本物へ戻す。呼ばれた回数を返す。"""
+    import errno
+
+    real, calls = issues_cmd._renameat2, [0]
+
+    def fake(*args: Any) -> int:
+        calls[0] += 1
+        return errno.EINVAL if calls[0] == call else real(*args)
+
+    monkeypatch.setattr(issues_cmd, "_renameat2", fake)
+    return calls
+
+
+def test_migrate_without_noreplace_changes_nothing_and_is_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import errno
+
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    before, status = _git(wt, "rev-parse", "HEAD"), _git(wt, "status", "--porcelain")
+    monkeypatch.setattr(issues_cmd, "_renameat2", lambda *a: errno.EINVAL)
+    got = _migrate(wt)
+    assert {i["reason"] for i in got["items"] if i["category"] == "left"} == {"noreplace_unsupported"}
+    assert (_git(wt, "rev-parse", "HEAD"), _git(wt, "status", "--porcelain")) == (before, status)
+    assert "issues/issue-5-design.md" in _names(wt) and not [n for n in _names(wt) if "probe" in n]
+    again = _migrate(wt)  # 同じ環境でもう一度実行しても、同じ移行を続けない
+    assert {i["reason"] for i in again["items"] if i["category"] == "left"} == {"noreplace_unsupported"}
+    assert _git(wt, "rev-parse", "HEAD") == before
+
+
+@pytest.mark.parametrize("fail_at", [2, 3])
+def test_migrate_rolls_back_the_branch_the_index_and_the_moved_files_when_noreplace_stops_working(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_at: int
+) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    before, status = _git(wt, "rev-parse", "HEAD"), _git(wt, "status", "--porcelain")
+    _renameat2_fails_from(monkeypatch, fail_at)  # 1 回目は使えるかの確かめ。2 回目以降の最初が移す 1 つ目
+    got = _migrate(wt)
+    assert got["status"] == "ok" and {i["reason"] for i in got["items"] if i["category"] == "left"} == {"noreplace_unsupported"}
+    assert _git(wt, "rev-parse", "HEAD") == before and _git(wt, "status", "--porcelain") == status
+    assert sorted(_names(wt)) == sorted(LEGACY) and not (wt / "issues/5").exists()
+    record = json.loads((wt / ".ndf/tmp/issues-migrate/record.json").read_text(encoding="utf-8"))
+    assert record["stage"] == "done" and sorted(record["unmovable"]) == sorted(p for p in LEGACY if "README" not in p)
+
+
+def test_migrate_resumes_a_rollback_that_stopped_midway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    before = _git(wt, "rev-parse", "HEAD")
+    _renameat2_fails_from(monkeypatch, 3)
+    # _swap_index の 1 回目は移行のインデックスの付け替え。それは止めずに、戻すときの 2 回目を止める
+    first_swap = issues_cmd._swap_index
+    calls = [0]
+
+    def stop_on_the_rollback(git: Any, pairs: Any) -> None:
+        calls[0] += 1
+        if calls[0] == 2:
+            raise OSError("stopped while rolling back")
+        first_swap(git, pairs)
+
+    monkeypatch.setattr(issues_cmd, "_swap_index", stop_on_the_rollback)
+    stopped = _migrate(wt)
+    assert (stopped["status"], stopped["cause"]["kind"]) == ("stopped", "interrupted")
+    assert json.loads((wt / ".ndf/tmp/issues-migrate/record.json").read_text(encoding="utf-8"))["stage"] == "rolling_back"
+    done = _migrate(wt)
+    assert done["status"] == "ok" and _git(wt, "rev-parse", "HEAD") == before
+    assert sorted(_names(wt)) == sorted(LEGACY) and _git(wt, "status", "--porcelain") == ""
+
+
+def test_migrate_stops_when_the_rollback_finds_both_the_old_and_new_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    _renameat2_fails_from(monkeypatch, 3)
+    real = issues_cmd._finish_rollback
+
+    def clobber_first(root: Path, git: Any, record: Any) -> Any:
+        _write(root, "issues/issue-4061-4062-plan.md", "recreated meanwhile\n")  # 移した 1 つ目の戻し先に別のファイルが現れた
+        return real(root, git, record)
+
+    monkeypatch.setattr(issues_cmd, "_finish_rollback", clobber_first)
+    got = _migrate(wt)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
+    assert json.loads((wt / ".ndf/tmp/issues-migrate/record.json").read_text(encoding="utf-8"))["stage"] == "rolling_back"
+    assert (wt / "issues/issue-4061-4062-plan.md").read_text(encoding="utf-8") == "recreated meanwhile\n"
+    assert (wt / "issues/4061-4062/plan.md").read_text(encoding="utf-8") == "plan\n"
+
+
+def test_migrate_stops_on_a_symlinked_issues_directory_and_moves_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    before = _git(wt, "rev-parse", "HEAD")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (wt / "issues").rename(tmp_path / "moved-issues")
+    (wt / "issues").symlink_to(outside)
+    got = _migrate(wt)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
+    assert _git(wt, "rev-parse", "HEAD") == before and list(outside.iterdir()) == []
+
+
+def test_migrate_stops_on_a_symlinked_issue_directory_and_moves_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    before = _git(wt, "rev-parse", "HEAD")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (wt / "issues/5").symlink_to(outside)
+    got = _migrate(wt)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
+    assert _git(wt, "rev-parse", "HEAD") == before and list(outside.iterdir()) == []
+    assert "issues/issue-5-design.md" in _names(wt)
+
+
+def test_records_issues_migrate_runs_through_the_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, last_result) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    code = cli.main(["records", "--cwd", str(wt), "issues", "migrate", "--dry-run"])
+    got = last_result(capsys.readouterr().out)
+    assert code == 0 and result.errors(got, code) == []
+    assert len([i for i in got["items"] if i["category"] == "moved"]) == 3 and "issues/issue-5-design.md" in _names(wt)
+    code = cli.main(["records", "--cwd", str(wt), "issues", "migrate"])
+    got = last_result(capsys.readouterr().out)
+    assert code == 0 and result.errors(got, code) == [] and "issues/5/design.md" in _names(wt)

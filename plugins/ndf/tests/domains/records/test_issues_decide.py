@@ -123,3 +123,105 @@ def test_verdict_follows_the_table_from_the_top() -> None:
     assert decide.verdict([item], frozenset({3})) == ("stopped", "github")
     assert decide.verdict([item], frozenset()) == ("stopped", "check_failed")
     assert decide.verdict([], frozenset()) == ("ok", None)
+
+
+def _seen(path: str, *, head: bool = True, index: bool = True, worktree: bool = True) -> FileSeen:
+    return FileSeen(path=path, in_head=head, in_index=index, in_worktree=worktree)
+
+
+def _plan(files: list[FileSeen], in_main: bool = False, unmovable: dict[str, str] | None = None) -> decide.MigrationPlan:
+    return decide.migration_plan(files, in_main=in_main, unmovable=unmovable or {})
+
+
+def test_migration_plan_moves_tracked_legacy_files_that_are_in_head() -> None:
+    plan = _plan([_seen("issues/issue-5-design.md"), _seen("issues/issue-4061-4062-plan.md"), _seen("issues/README.md")])
+    assert [(m.source, m.target) for m in plan.ready] == [
+        ("issues/issue-5-design.md", "issues/5/design.md"),
+        ("issues/issue-4061-4062-plan.md", "issues/4061-4062/plan.md"),
+    ]
+    assert plan.awaiting == () and plan.blocked == ()
+
+
+def test_migration_plan_does_not_touch_tracked_files_in_the_main_directory() -> None:
+    plan = _plan([_seen("issues/issue-5-design.md")], in_main=True)
+    assert plan == decide.MigrationPlan((), (), ())
+
+
+def test_migration_plan_leaves_a_staged_delete_in_the_commit_and_does_not_move_its_worktree_file() -> None:
+    staged_delete = _seen("issues/issue-5-design.md", index=False)
+    gone = _seen("issues/issue-6-design.md", index=False, worktree=False)
+    plan = _plan([staged_delete, gone])
+    assert [(m.source, m.index, m.worktree) for m in plan.ready] == [
+        ("issues/issue-5-design.md", False, False),
+        ("issues/issue-6-design.md", False, False),
+    ]
+
+
+def test_migration_plan_moves_the_index_and_the_worktree_of_a_tracked_file_but_not_a_worktree_deletion() -> None:
+    plan = _plan([_seen("issues/issue-5-design.md"), _seen("issues/issue-6-design.md", worktree=False)])
+    assert [(m.source, m.index, m.worktree) for m in plan.ready] == [
+        ("issues/issue-5-design.md", True, True),
+        ("issues/issue-6-design.md", True, False),
+    ]
+
+
+def test_migration_plan_holds_files_outside_head_for_approval() -> None:
+    plan = _plan([_seen("issues/issue-5-design.md", head=False), _seen("issues/issue-6-design.md", head=False, index=False)])
+    assert plan.ready == ()
+    assert [(r["path"], r["reason"]) for r in plan.awaiting] == [
+        ("issues/issue-5-design.md", "awaiting_approval"),
+        ("issues/issue-6-design.md", "awaiting_approval"),
+    ]
+
+
+def test_migration_plan_blocks_an_undetermined_target_and_a_conflict() -> None:
+    files = [
+        _seen("issues/issue-4061-4062-requirements.md"),
+        _seen("issues/issue-5-design.md"),
+        FileSeen(path="issues/5/design.md", in_head=True, in_index=True, in_worktree=True),
+    ]
+    plan = _plan(files)
+    assert [(r["path"], r["reason"]) for r in plan.blocked] == [
+        ("issues/issue-4061-4062-requirements.md", "undetermined"),
+        ("issues/issue-5-design.md", "conflict"),
+    ]
+    assert plan.ready == ()
+
+
+def test_migration_plan_does_not_return_a_file_the_previous_run_could_not_move() -> None:
+    plan = _plan([_seen("issues/issue-5-design.md")], unmovable={"issues/issue-5-design.md": "noreplace_unsupported"})
+    assert plan.ready == () and [r["reason"] for r in plan.blocked] == ["noreplace_unsupported"]
+
+
+def test_migration_plan_names_a_supplement_after_the_number() -> None:
+    plan = _plan([_seen("issues/issue-159-telemetry.md")])
+    assert [m.target for m in plan.ready] == ["issues/159/telemetry.md"]
+
+
+def _record(stage: str) -> decide.MigrateRecord:
+    return decide.MigrateRecord(head="aaa", commit="bbb", stage=stage)
+
+
+@pytest.mark.parametrize(
+    ("branch", "stage", "steps"),
+    [
+        ("aaa", "built", ("build", "branch", "index", "worktree")),
+        ("bbb", "built", ("index", "worktree")),
+        ("bbb", "branched", ("index", "worktree")),
+        ("bbb", "indexed", ("worktree",)),
+        ("bbb", "done", ()),
+        ("aaa", "done", ()),
+        ("bbb", "rolling_back", ("rollback",)),
+        ("aaa", "rolling_back", ("rollback",)),
+        ("ccc", "built", ("moved_branch",)),
+        ("ccc", "branched", ("moved_branch",)),
+        ("aaa", "indexed", ("moved_branch",)),
+        ("ccc", "rolling_back", ("moved_branch",)),
+    ],
+)
+def test_migrate_resume_reads_the_real_branch_before_the_recorded_stage(branch: str, stage: str, steps: tuple[str, ...]) -> None:
+    assert decide.migrate_resume(branch, _record(stage)) == steps
+
+
+def test_migrate_resume_starts_from_scratch_without_a_record() -> None:
+    assert decide.migrate_resume("aaa", None) == ("build", "branch", "index", "worktree")

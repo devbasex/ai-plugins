@@ -13,7 +13,7 @@ from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from re import _constants as sre  # noqa: PLC2701  # 標準の正規表現の構文木を読む（glob と旧い形の規則を同じ定義から組む）
 from re import _parser as sre_parser  # noqa: PLC2701
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ndf.contracts import result
@@ -34,6 +34,36 @@ class FileSeen:
     @property
     def tracked(self) -> bool:
         return self.in_index
+
+
+@dataclass(frozen=True)
+class Move:
+    """追跡している旧い形のファイル 1 つの移動。`index` はインデックスのエントリを付け替える、`worktree` はworktreeのファイルを移す。"""
+
+    source: str
+    target: str
+    index: bool
+    worktree: bool
+
+
+@dataclass(frozen=True)
+class MigrateRecord:
+    """移行の進み具合の記録。`head` は移行の前の `HEAD`、`commit` は作った名前の変更のコミット、`unmovable` は上書きしない名前の変更を使えずに残したファイル。"""
+
+    head: str
+    commit: str
+    stage: str
+    moves: tuple[Move, ...] = ()
+    unmovable: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class MigrationPlan:
+    """旧い形のファイルの分類。`ready` はすぐ移せる、`awaiting` は人の承認待ち、`blocked` は移せない（行は `path`・`target`・`reason`）。"""
+
+    ready: tuple[Move, ...]
+    awaiting: tuple[dict[str, Any], ...]
+    blocked: tuple[dict[str, Any], ...]
 
 
 @dataclass(frozen=True)
@@ -278,3 +308,60 @@ def verdict(items: Sequence[Mapping[str, Any]], unread: frozenset[int]) -> tuple
     if items:
         return result.STOPPED, "check_failed"
     return result.OK, None
+
+
+# 移行の記録の段階。`built`（コミットを作った）→ `branched`（ブランチを進めた）→ `indexed`（インデックスを付け替えた）→ `done`。
+# `rolling_back` は上書きしない名前の変更を使えなくなって戻している途中
+BUILT, BRANCHED, INDEXED, ROLLING_BACK, DONE = "built", "branched", "indexed", "rolling_back", "done"
+_FROM_SCRATCH = ("build", "branch", "index", "worktree")
+
+
+def migration_plan(files: Sequence[FileSeen], *, in_main: bool, unmovable: Mapping[str, str]) -> MigrationPlan:
+    """旧い形のファイルを、すぐ移せる・承認待ち・移せないに分ける。
+
+    `HEAD` にあるファイルだけをコミットで移す。`in_main`（メインディレクトリ）なら、`HEAD` にあるファイルは動かさず行にもしない
+    （移しても未コミットの変更に留まるため）。`HEAD` に無いファイル（ステージした追加・追跡していないファイル）は承認待ち。
+    移し先が決まらないファイルと移し先にファイルがあるものは、移せない（`undetermined`・`conflict`）。`unmovable` にあるファイルは、
+    前の移行が上書きしない名前の変更を使えずに残したので、同じ環境でもう一度移そうとしない。
+    """
+    present = {f.path for f in files if f.in_worktree}
+    ready: list[Move] = []
+    awaiting: list[dict[str, Any]] = []
+    blocked: list[dict[str, Any]] = []
+    for f in files:
+        if issue_docs.legacy_parts(f.path) is None or (f.in_head and in_main):
+            continue
+        target = issue_docs.migrated_path(f.path)
+        row = {"path": f.path, "target": target}
+        if target is None:
+            blocked.append({**row, "reason": "undetermined"})
+        elif target in present:
+            blocked.append({**row, "reason": "conflict"})
+        elif not f.in_head:
+            awaiting.append({**row, "reason": "awaiting_approval"})
+        elif f.path in unmovable:
+            blocked.append({**row, "reason": unmovable[f.path]})
+        else:
+            # worktreeのファイルを動かすのは、インデックスにもworktreeにもあるファイルだけ。ステージした削除のファイルが
+            # worktreeに残っていれば、コミットの後に追跡していないファイルになる
+            ready.append(Move(f.path, target, index=f.in_index, worktree=f.in_index and f.in_worktree))
+    return MigrationPlan(tuple(ready), tuple(awaiting), tuple(blocked))
+
+
+def migrate_resume(branch: str, record: Optional[MigrateRecord]) -> tuple[str, ...]:
+    """もう一度実行して行う手順（`build`・`branch`・`index`・`worktree`・`rollback`）か、止まり（`moved_branch`）。
+
+    `branch` はブランチが今指しているコミット。記録の段階だけを信じず、ブランチが記録の元の `HEAD` と作ったコミットのどちらを
+    指すかで決める（ブランチを進めた直後で記録を書く前に止まることがある）。
+    """
+    if record is None:
+        return _FROM_SCRATCH
+    if record.stage == DONE:
+        return ()
+    if record.stage == ROLLING_BACK:
+        return ("rollback",) if branch in (record.head, record.commit) else ("moved_branch",)
+    if branch == record.head and record.stage == BUILT:
+        return _FROM_SCRATCH
+    if branch == record.commit:
+        return ("worktree",) if record.stage == INDEXED else ("index", "worktree")
+    return ("moved_branch",)
