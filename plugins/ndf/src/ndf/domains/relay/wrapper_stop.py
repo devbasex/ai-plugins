@@ -120,10 +120,10 @@ class StopSteps:
     def _stop_child(self, sec: Section, deadline: Optional[float] = None) -> bool:
         """子を強制終了し、`deadline`（`clock`。既定は今から `relay.child-exit` の秒）までに子の終わりを確かめたら真。
 
-        待つ間はマスター側を読み捨てる（`child_reap.reap`。macOS で出力の排出を待って残る子を終わらせる。#5329）。
+        待つ間はマスター側を読み捨てる（`child_reap.reap_child`。macOS で出力の排出を待って残る子を終わらせる。#5329）。
         """
         deadline = self.clock() + limits.seconds("relay.child-exit") if deadline is None else deadline
-        return child_reap.reap(sec.child, deadline, self.clock, self.s.tick)
+        return child_reap.reap_child(sec.child, deadline, self.clock, self.s.tick)
 
     # ---------------------------------------------------------------- キーの子の停止（決定 12）
 

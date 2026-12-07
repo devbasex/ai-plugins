@@ -17,7 +17,7 @@ from typing import Any, Callable, Optional
 DRAIN_BYTES = 65536  # 1 回の読み捨ての上限
 
 
-def reap(child: Any, deadline: float, clock: Callable[[], float], tick: float) -> bool:
+def reap_child(child: Any, deadline: float, clock: Callable[[], float], tick: float) -> bool:
     """子を `terminate(force=True)` で止め、`deadline`（`clock` の時刻）までに終わりを確かめたら真。
 
     待つ間はマスター側（`child.fd`）を `select` で最大 `tick` 秒待って読み捨てる。EOF・`EIO` の後と `fd` の無い子は、読まずに

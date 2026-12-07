@@ -137,8 +137,8 @@ class ChildLeft(OSError):
 
 
 def _reaped(child: Any) -> bool:
-    """子を強制終了し、`relay.child-exit` の秒のうちに終わりを確かめたら真（待つ間はマスター側を読み捨てる。`child_reap.reap`）。"""
-    return child_reap.reap(child, time.monotonic() + limits.seconds("relay.child-exit"), time.monotonic, 0.05)
+    """子を強制終了し、`relay.child-exit` の秒のうちに終わりを確かめたら真（待つ間はマスター側を読み捨てる。`child_reap.reap_child`）。"""
+    return child_reap.reap_child(child, time.monotonic() + limits.seconds("relay.child-exit"), time.monotonic, 0.05)
 
 
 def spawn(spawn_fn: Callable[..., Any], target: Target, cwd: Path, store: Path) -> Any:
