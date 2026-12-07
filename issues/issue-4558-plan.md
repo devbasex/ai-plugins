@@ -33,7 +33,7 @@
 - **変更内容:** 次の 3 つを縛る
   - 最後の行を正しい ID で `row end` すると、`ok` と `next_row: null` を返す（条件 5）。`test_cli_row_start_resumed_end_by_sprint` を、`r1` を終えた後に最後の行 `r2` を新しいスプリントで始め、`row end` で終えるところまで進める。直した後に、`_row_end` が「次に始める行が無い」を「行が無い」と取り違えて断ると、このテストが落ちる
   - 既に終わった行の ID で `row end` を CLI から打ち直すと、何も書かずに `ok` を返す（条件 6）。`test_cli_row_start_resumed_end_by_sprint` の最後の `row end` の後ろに、打ち直しと事象の数の確かめを足す
-  - 承認の回答の処理（`gate.lane_env` を付けた工程）が、レーンの外のスプリントを完了まで進めても、例外にならず、レーンの事象を書かない（条件 7）。`test_gate_answer.py` に 1 件足す
+  - 承認の回答の処理（`gate.lane_env` を付けた工程）が、レーンの外のスプリントを完了まで進めても、例外にならず、レーンの事象を書かない（条件 7）。`test_gate_answer.py` に `test_the_sprint_completion_outside_a_lane_ends_no_lane_row` を足す（要求仕様書の検証手段がこの名前で選ぶ）
 - **満たす受け入れ条件:** 4558:5・4558:6・4558:7
 - **進め方:** テストを書き、直す前のコードで通ることを確かめてコミットする。`end_row` の中で断る形に一時的に壊すと条件 7 のテストが落ちることも確かめる
 
@@ -41,7 +41,7 @@
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/__init__.py`・`plugins/ndf/src/ndf/progress/plan/cli.py`・`plugins/ndf/tests/progress/test_plan.py`
 - **変更内容:** `end_row` から `end_found_row` を切り出し、`_no_lane_row` を新設する。`_row_end` は `sprint_row` で行を 1 度だけ引いて、無ければ断り、あれば `end_found_row` に渡す。`_row_resumed` は `record_resumed` の返りが `None` なら断る（設計書の決定 1・2）。断りの文は渡した ID と「スプリントのステートマシンの ID（`sprint:<…>`）を渡す」案内を含める
-- **既存のテストの置き換え:** `test_plan.py::test_cli_row_by_sprint_does_not_read_the_plan` は、不明な ID `nothing` の `row end` と `row resumed` に `ok` を期待する、今の振る舞いを固定したテストである。新しい契約と同じ入力で食い違うので、このテストを消し、同じ入力 `nothing` に `stopped` を期待するテストに置き換える。置き換えたテストに、行の名前（例 `r1`）とレーンの子でないスプリントの ID の入力例を加える。テストの名前は新しい契約（行の無い ID を断る）を表すものにする
+- **既存のテストの置き換え:** `test_plan.py::test_cli_row_by_sprint_does_not_read_the_plan` は、不明な ID `nothing` の `row end` と `row resumed` に `ok` を期待する、今の振る舞いを固定したテストである。新しい契約と同じ入力で食い違うので、このテストを消し、同じ入力 `nothing` に `stopped` を期待するテストに置き換える。置き換えたテストに、行の名前（例 `r1`）とレーンの子でないスプリントの ID の入力例を加える。テストの名前は、新しい契約（行の無い ID を断る）を表す `test_cli_row_end_and_resumed_refuse_an_id_without_a_lane_row` にする（要求仕様書の検証手段がこの名前で選ぶ）
 - **満たす受け入れ条件:** 4558:1・4558:2・4558:3・4558:4
 - **進め方:** 失敗するテスト（置き換えたテストで、どのレーンの行にも無い ID・行の名前・レーンの子でないスプリントの ID について、`row end` と `row resumed` が `status: stopped`・終了コード 1・ID と案内を含む `cause.detail` を返し、レーンと計画のステートマシンの事象の数が変わらない）→ 通す最小の実装 → 整理。Task 1 のテストと、条件 5 を確かめる既存のテストがそのまま通ることを確かめる
 

@@ -120,7 +120,7 @@ conductor は `ok` を見て行を終えたと判断し、目標を達成した�
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress/test_plan.py plugins/ndf/tests/progress/gate/test_gate_answer.py -q -n 4`（条件 1〜7。条件 1〜6 は `test_plan.py`、条件 7 は `gate/test_gate_answer.py` が確かめる。2026-12-07 に、条件 5・6 を足す `test_cli_row_start_resumed_end_by_sprint` と条件 7 のテストが `-k "row_end or row_resumed"` で選ばれないため、`-k` をやめて 2 つのファイルを丸ごと選ぶ形に改めた） |
+| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress/test_plan.py::test_cli_row_end_and_resumed_refuse_an_id_without_a_lane_row plugins/ndf/tests/progress/test_plan.py::test_cli_row_start_resumed_end_by_sprint plugins/ndf/tests/progress/gate/test_gate_answer.py::test_the_sprint_completion_outside_a_lane_ends_no_lane_row -q -n 4`（条件 1〜7。条件 1〜4 は `test_cli_row_end_and_resumed_refuse_an_id_without_a_lane_row`、条件 5・6 は `test_cli_row_start_resumed_end_by_sprint`、条件 7 は `test_the_sprint_completion_outside_a_lane_ends_no_lane_row` が確かめる。テストの名前は実装計画の Task 1・2 で決めた。2026-12-07 に、条件 5・6 を足す `test_cli_row_start_resumed_end_by_sprint` と条件 7 のテストが `-k "row_end or row_resumed"` で選ばれないため、`-k` をやめて 2 つのファイルを丸ごと選ぶ形に改めた。同じ日に、丸ごと選ぶと条件と関係の無い既存のテスト関数まで 80 件選ばれるため、条件 1〜7 を確かめる 3 つのテストを `ファイル::テスト名` で指定する形に改めた） |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 
 ## 起票者の推定
