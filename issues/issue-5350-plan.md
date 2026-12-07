@@ -18,13 +18,13 @@
 | `plugins/ndf/src/ndf/progress/lane/launch.py` | `GOAL_END` を、行の終わりの節と `TURN_END` を埋め込んだ節の 2 つから組む。モジュールの説明も同じ 2 つの終わり方に直す |
 | `plugins/ndf/src/ndf/progress/run_view.py` | `phase_report` のフェーズの待ちの要約の末尾の文字列リテラルを `TURN_END` に替える |
 | `plugins/ndf/src/ndf/progress/gate/entry.py` | `present` で、リリースのリクエストを計画へ出したとき（`kind` が `plan`）だけ、結果の `summary` の末尾に `TURN_END` を足す |
-| `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py` | `check` で、`skip:asked` の後・ルールの判定の前に、レーンの conductor の応答が `TURN_END` を含み、利用者への判断の依頼を含まない（`reply_wait.asks_user` が偽）ときだけ `skip:lane_wait` で通す。バックグラウンドの作業の判定は変えない |
-| `plugins/ndf/src/ndf/domains/hooks/reply_wait.py` | 待ちの報告の語尾の定数 `REPORTED_WAIT_ENDINGS` と、応答が利用者への判断の依頼（`heading_wait`、判定を委ねた見出し、待ちの報告の形でない本人への待ちの文）を含むかを返す `asks_user` を新設する |
+| `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py` | `check` で、`skip:asked` の後・ルールの判定の前に、レーンの conductor の応答が `TURN_END` を含み、引用の外の本文に利用者への判断の依頼が無い（`reply_wait.asks_user(ctx.reply_prose_lines)` が偽）ときだけ `skip:lane_wait` で通す。バックグラウンドの作業の判定は変えない |
+| `plugins/ndf/src/ndf/domains/hooks/reply_wait.py` | 本文の全体（Markdown の引用・かぎ括弧の引用の中を除く）に、質問・承認・選択を求める見出しか、別の場所の待ちの報告でない回答・承認を待つ文があるかを返す `asks_user` を新設する。今の `read_prose`・`_waits` は変えない |
 | `plugins/ndf/skills/development-workflow/references/parallel.md` | レーンの conductor の手順に、3 つの待ちの終え方を足す |
 | `plugins/ndf/tests/progress/test_lane_launch.py` | 目標の終わりの条件が `TURN_END` を含み、部品が行の終わりの節と `TURN_END` の 2 つだけであることを縛るテストを足す |
 | `plugins/ndf/tests/progress/test_plan_held_status.py` | フェーズの待ちの要約が `TURN_END` を含むことを縛るテストを足す |
 | `plugins/ndf/tests/progress/gate/test_gate_release.py` | 計画へ出したときだけ要約に `TURN_END` があり、`gate_summary` には無いことを縛るテストを足す |
-| `plugins/ndf/tests/domains/hooks/test_stop_wait.py` | レーンの環境で、合図と待ちの報告だけの応答が `skip:lane_wait` で通り、合図に判断の依頼（問いの文・依頼の文・承認を求める見出し）を並べた応答は変更を要求されること、レーンの外では今の判定のままであることを縛るテストを足す。レーンの環境でバックグラウンドの作業があるとき、手順書の形の完了待ちの報告は `skip:background` で通り、利用者への承認・判断の待ちや依頼（「利用者の承認を待ちます。」「レビュー担当の判断を待ちます。」「どちらの案で進めますか？」、承認を求める見出しと完了待ちの報告を並べた本文）は変更を要求されることも縛る |
+| `plugins/ndf/tests/domains/hooks/test_stop_wait.py` | 設計書のテスト設計の 1・2・6、6 の 2 つの補足、3、3 の補足の入力どおりに縛るテストを足す。実際の承認ゲートの要約と合図を Markdown の引用で載せた応答が `skip:lane_wait` で通り、引用の外に別件の承認待ち・依頼・最後の 3 行より前の質問・判断を求める見出しがある応答と、要約を引用せずに写した応答は変更を要求されること、レーンの外では今の判定のままであることを確かめる。バックグラウンドの作業の完了待ちの入力も設計書のとおり |
 
 見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
 
@@ -56,17 +56,17 @@
 ### Task 4: stop-wait の hook がレーンの待ちの報告を通す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py`・`plugins/ndf/src/ndf/domains/hooks/reply_wait.py`・`plugins/ndf/tests/domains/hooks/test_stop_wait.py`
-- **変更内容:** `check` に、レーンの待ちの報告を通す確かめを足す（決定 3）。レーンの conductor の環境（`actors.relay_plan(os.environ)` が真）で、ルールの判定の前に、応答が `TURN_END` を含み、`reply_wait.asks_user` が偽のときだけ `skip:lane_wait` で通す。判断の依頼は合図より優先する。バックグラウンドの作業の完了待ちには例外を足さず、今の `skip:background` のままにする
+- **変更内容:** `check` に、レーンの待ちの報告を通す確かめを足す（決定 3）。レーンの conductor の環境（`actors.relay_plan(os.environ)` が真）で、ルールの判定の前に、応答が `TURN_END` を含み、`reply_wait.asks_user(ctx.reply_prose_lines)` が偽のときだけ `skip:lane_wait` で通す。`asks_user` は本文の全体（Markdown の引用・かぎ括弧の引用の中を除く）を見て、判断を求める見出しか、別の場所の待ちの報告でない回答・承認を待つ文があれば真を返す。語尾では見分けない。判断の依頼は合図より優先する。バックグラウンドの作業の完了待ちには例外を足さず、今の `skip:background` のままにする
 - **満たす受け入れ条件:** 5350:3・5350:6・5350:10
-- **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・6、6 の 2 つの補足、3、3 の補足の入力どおり。レーンの環境で「承認ゲートの回答を待つ。」と合図だけの応答は `skip:lane_wait` で通る。合図に「別件で、どちらの案で進めますか？」「ご判断ください。」、承認を求める見出しを並べた応答は変更を要求される。レーンの外では合図を含んでも今の判定のまま。レーンの環境でバックグラウンドの作業があるとき、「読み手役 5 件の結果を待つ。届いたら読んで次の工程へ進む。」「サブエージェントの完了を待ちます。」は `skip:background` で通る。「利用者の承認を待ちます。」「レビュー担当の判断を待ちます。」「どちらの案で進めますか？」、承認を求める見出しと「サブエージェントの完了を待ちます。」を並べた本文は変更を要求される）→ 通す最小の実装 → 整理。条件 10（種別の無い質問を質問の検査が断る）は今の振る舞いで、既存の `plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py` を変えずに通すことで確かめる。条件 4（待つための質問が 1 件も出ない）はこの確かめでは満たさない。既存のテストは、種別の付いた質問がレーンで許されることも確かめており、待つための種別付きの質問は質問の検査を通るためである。条件 4 は Task 5 で扱う
+- **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・6、6 の 2 つの補足、3、3 の補足の入力どおり。6 の補足（合図と判断の依頼）は (a)〜(e) の 5 つの入力をすべて置く。(c) は最後の 3 行より前の質問、(d) は判断を求める見出しと本人への待ちの文が同じ応答にある入力、(e) は承認ゲートの要約を引用せずに写した入力で、それぞれ別の実装の誤りを落とす）→ 通す最小の実装 → 整理。条件 10（種別の無い質問を質問の検査が断る）は今の振る舞いで、既存の `plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py` を変えずに通すことで確かめる。条件 4（待つための質問が 1 件も出ない）はこの確かめでは満たさない。既存のテストは、種別の付いた質問がレーンで許されることも確かめており、待つための種別付きの質問は質問の検査を通るためである。条件 4 は Task 5 で扱う
 
 ### Task 5: レーンの conductor の手順に 3 つの待ちの終え方を書く
 
 - **対象ファイル:** `plugins/ndf/skills/development-workflow/references/parallel.md`
 - **変更内容:** 設計書の「構成要素」の表のレーンの conductor の手順の行のとおり、次の 3 つを書く（決定 1・3・5）
-  - フェーズの待ちとリリース承認待ちでは、作業を始めずに合図を引用してターンを終える
+  - フェーズの待ちとリリース承認待ちでは、作業を始めずに、NDF の結果の要約（合図を含む）を Markdown の引用（`>`）でそのまま載せてターンを終える
   - バックグラウンドの作業の完了待ちでは、結果に依存しない作業を進めてから、「<担当>の結果（完了の通知）を待つ」の形で報告してターンを終える（「判断を待ちます」とは書かない）
-  - 合図を引用する報告に、別件の判断の依頼を書かない。判断が必要なら種別の付いた質問で問う
+  - 引用の外に、自分のレーンの待ちの文（「〜の回答を待つ」など）も、別件の判断の依頼も書かない。別件の承認待ちと文の形で区別できず、hook が変更を要求するためである。判断が必要なら種別の付いた質問で問う
 - **満たす受け入れ条件:** 5350:4・5350:5
 - **条件 4 の確かめ:** 手順書に、3 つの待ちでは待つための質問を出さないと明記する。リリース後に、3 つの待ちのそれぞれで、待ちの間にそのレーンから計画のリクエストが作られないことを確かめる（完了の定義のリリース後の確認）
 - **進め方:** 手順書の変更なのでテスト駆動にしない（`.md` の文言を照合するテストは書かない）。書いた後、Task 2〜4 の結果の文と手順書の引用する合図が同じであることを読んで確かめる
