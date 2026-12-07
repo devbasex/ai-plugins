@@ -524,7 +524,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `start_plan` | 同上 | 変更 | 変えない | `suspending`・`suspended` からも始める |
 | `blockers` | `progress/plan/suspend.py` | 新設 | `blockers(probes: Sequence[Probe]) -> list[Blocker]` | 残りのレーンと理由を返す |
 | `step` | 同上 | 新設 | `step(ctx) -> str` | 停止シグナル → 確認点 → サブモジュールの確かめ → push → `final` → `finish_suspend` を進め、`suspended` か `blocked` を返す |
-| `submodule_gaps` | 同上 | 新設 | `submodule_gaps(lane_git: Git, head: str, base: str, lane_url: str) -> list[Gap]` | 作業ブランチの HEAD で変わった gitlink のコミットを、`.gitmodules` から解決した取得先の今のブランチとタグから取得できるかを確かめ、取得できないものを `Gap(path, commit, reason)` で返す。`reason` は `unpublished` か `unverified` |
+| `submodule_gaps` | 同上 | 新設 | `submodule_gaps(lane_git: Git, head: str, remote: str, probe_root: Path) -> list[Gap]` | HEAD の tree のすべての gitlink のコミットを、`.gitmodules` から決めた再開の取得先の今のブランチとタグから取得できるかを、`probe_root` の下に作る一時的なリポジトリで確かめ、取得できないものを `Gap(path, commit, reason, cause)` で返す。`reason` は `unpublished` か `unverified` |
 | `_cmd_suspend` | `progress/plan/cli.py` | 新設 | `_cmd_suspend(a) -> int` | `running` なら `suspend_plan` で指示を書く。`suspending` なら `plan_suspending` を書き直さず、残りの確認から続ける（`suspend_blocked` の後の打ち直し）。どちらも見守りプロセスを確かめる |
 | `_stop_at_boundary` | 同上 | 変更 | 変えない | 耐久ワークフローの無い計画の `--now` は、ロックを取って最後の書き出しと解放まで行う |
 
@@ -535,23 +535,39 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 
 確認点は、ラッパーが終わり、コミットしていない変更が無く、HEAD を 2 回読んで同じことである。ラッパーの停止は `stop_signal.location_stop` を使い、tmux を落とす `launch.stop` は使わない（実行中の操作を切らないため）。保留の理由が `lock_lost` のときも同じ停止シグナルを置く。
 
-`submodule_gaps` は、レーンごとに次の git の呼び出しで確かめる。どれも決まった引数で起動し、出力は機械向けの形（`-z` と `--format`）だけを読む。git のメッセージの文面は読まない。
+`submodule_gaps` は、次の手順で確かめる。どの git の呼び出しも決まった引数で起動し、終了コードと機械向けの出力（`-z` と `--format`）だけを読む。git のメッセージの文面は読まない。一時的なリポジトリの置き場 `probe_root` は `.ndf/parallel/<計画名>/probe/` で、`step` は `store.run_lock`（計画の ID）の中で呼ぶので、同じ計画の確かめが重ならない。
 
-1. `git diff --raw -z <base> <head>` で、モード `160000` の項目（gitlink）を取り出す。知らせのパスとコミットは、この出力の値を使う。`<base>` は、レーンのベースブランチのリモートの先頭と HEAD の merge-base である。変わった gitlink が無ければ、ここで終わる
-2. 変わった gitlink ごとに、`git config --blob <head>:.gitmodules --get submodule.<名前>.url` で取得先を読む。相対の URL は、レーンのリポジトリの確かめた URL を基に解決する
-3. サブモジュールの手元のリポジトリで、`git fetch --no-tags --no-write-fetch-head <取得先> +refs/heads/*:refs/ndf/probe/<番号>/heads/* +refs/tags/*:refs/ndf/probe/<番号>/tags/*` を打つ。終了コードが 0 でなければ `unverified` にする
-4. `git for-each-ref --contains <コミット> --format=%(refname) refs/ndf/probe/<番号>/` が 1 行でも返せば到達できる。0 行なら `unpublished` にする
-5. `git update-ref --stdin` の 1 回で `refs/ndf/probe/<番号>/` の下を消す。3 から 4 の間で落ちても、次の確かめの 3 が同じ参照を上書きする
+1. `probe_root` の下を消す（前の確かめの残り。ファイルの操作で、git を起動しない）
+2. `git ls-tree -r -z --full-tree <head>` で、モードが `160000` の項目だけを取り出す。値は HEAD の側のパスと完全なコミット ID（`ls-tree` は ID を省略しない）である。項目が無ければ、ここで終わる。知らせのパスとコミットは、この出力の値を使う
+3. `git config --blob <head>:.gitmodules -z --get-regexp '^submodule\..*\.(path|url)$'` で、名前ごとの `path` と `url` を読む。gitlink のパスと `path` が一致する名前の `url` を取得先にする。一致する名前か `url` が無ければ `unverified`（`url_missing`）にする
+4. 相対の URL は、`git config --get remote.<名前>.url`（取得の URL。`insteadOf` を当てる前の値）を基に解決する。そのうえで、相対・絶対のどちらの URL も、`Git.rewrites_again` が真と判定すれば `unverified`（`url_rewritten`）にする
+5. 取得先の URL ごとに 1 回、`probe_root/<連番>/` へ `git -c submodule.recurse=false -c fetch.recurseSubmodules=false -c maintenance.auto=false -c gc.auto=0 clone --bare --filter=tree:0 --no-recurse-submodules <URL> <場所>` を打つ。コミットだけを取得し（tree と中身は取得しない）、ブランチとタグは新しいリポジトリの中にだけできる。終了コードが 0 でなければ、その取得先の gitlink を `unverified`（`fetch_failed`）にする
+6. 同じ取得先の gitlink ごとに、一時的なリポジトリで `GIT_NO_LAZY_FETCH=1 git for-each-ref --count=1 --contains <コミット> --format=%(refname)` を打つ。環境変数は、手元に無いコミットを照会したときに取得先から取りに行かせない（Git 2.44 から）。結果は次のとおりである
+   - 終了コード 0 で 1 行 → 到達できる
+   - 終了コード 0 で 0 行 → `unpublished`
+   - 終了コードが 0 でない → 同じ環境変数で `git cat-file -e <コミット>^{commit}` を打つ。無ければ `unpublished`（取得したブランチとタグの履歴にそのコミットが無い）。あれば `unverified`（`query_failed`）
+7. `probe_root` の下を消す（ファイルの操作）。6 までのどこで止まっても、次の確かめの 1 が消す
 
-呼び出しの回数は、変わった gitlink が無いレーンで 1 回、変わった gitlink 1 つにつき 4 回（読み出し・取得・含むかの判定・後始末）を足す。通信は、取得の 1 回だけである。
+Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ進まず、すべての gitlink を `unverified`（`query_failed`）にする。
+
+レーンごとの git の起動の回数は次のとおりである。比較の元を求める `merge-base` は使わない。
+
+| 場合 | git の起動 | 通信 |
+| --- | --- | --- |
+| HEAD に gitlink が無い（多くの計画） | 1（2 の `ls-tree`） | 0 |
+| gitlink があるとき、レーンごとに | 1（2）＋ 1（3）＋ 相対の URL があれば 1（4） | 0 |
+| 取得先ごとに | 1（5 の `clone`） | 1 |
+| gitlink ごとに | 1（6）。照会が失敗したときだけ ＋1 | 0 |
+
+`clone` は 1 つの取得先から 1 回だけ取得し、入れ子のサブモジュールを取得しない。自動の保守（`gc`・`maintenance`）も動かない。
 
 ### サブモジュールの確かめ方の比較
 
 | 方式 | git の起動の回数 | 通信 | 確かめられること | 採否 |
 | --- | --- | --- | --- | --- |
 | `push --recurse-submodules=check` | push の 1 回に加えて、リモート追跡ブランチがあるサブモジュールごとに `rev-list` が 1 回 | 無し | 手元のリモート追跡ブランチのどれかに含まれるか。追跡ブランチが無いサブモジュールは確かめない。追跡ブランチが古いと、消されたブランチで通り、公開済みでも断る。fork の追跡ブランチでも通る | 採らない。再開する PC が取得できるかを表さない |
-| 作業ブランチの HEAD で変わった gitlink だけを、`.gitmodules` の取得先の今の状態で確かめる（この設計） | 1 回に、変わった gitlink 1 つにつき 4 回を足す | 変わった gitlink 1 つにつき取得 1 回 | 別の PC の `git submodule update` が使う取得先の、今のブランチとタグから取得できるか | 採る。変わった gitlink が無いレーン（多くの計画）の増加は 1 回で済む |
-| HEAD のすべての gitlink を確かめる | gitlink 1 つにつき 4 回 | gitlink 1 つにつき取得 1 回 | 上と同じ | 採らない。変わっていない gitlink は、すでにリモートにあるベースブランチが参照する値で、確かめても結果が変わらないのに、通信だけが増える |
+| ベースブランチとの差分で変わった gitlink だけを、利用者のサブモジュールのリポジトリへ取得して確かめる | merge-base と差分で 2 回に、変わった gitlink ごとに 4 回 | 変わった gitlink ごとに 1 回 | 変わった gitlink の取得先の今の状態。`.gitmodules` だけを変えた移転と、取得先で届かなくなった変わっていない gitlink を確かめない。利用者の参照を触り、未初期化のサブモジュールでは確かめられない | 採らない |
+| HEAD のすべての gitlink を、取得先ごとの一時的なリポジトリで確かめる（この設計） | 上の表。gitlink が無いレーンは 1 回 | 取得先ごとに 1 回（コミットだけ） | 別の PC の `git submodule update` が使う取得先の、今のブランチとタグから取得できるか | 採る。gitlink が無いレーンの増加は 1 回で済み、利用者のリポジトリに触れない |
 
 ### 異常系の処理
 
@@ -561,8 +577,8 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `_cmd_suspend` | `running` でも `suspending` でもない | 状態 | 先頭（`suspend_plan` を呼ぶ前） | 止める | `refused` | 何も書かない。`suspending` は断らず、打ち直しとして続ける |
 | `_cmd_suspend` | 登録が無効 | 設定 | 先頭 | 止める | `precondition`（`stop` を案内） | — |
 | `step` | 残りがある・push できない | 止まらないレーン・変更・権限 | 確認点と push の後 | `blocked`、ロックを保つ | `suspend_blocked`（対象と理由） | 変更を捨てない。打ち直せる |
-| `submodule_gaps` | 取得先のどのブランチとタグからも到達できない | サブモジュールのコミットを公開していないか、個人の fork にだけある | 取得は成功し、一時的な参照のうち対象を含むものが 0 件 | `Gap(unpublished)`。`step` は `blocked`、ロックを保つ。サブモジュールを代わりに送らない | `suspend_blocked`（`submodule_unpublished`。レーン・サブモジュールのパス・コミット） | 人が公開した後に打ち直せる |
-| `submodule_gaps` | 確かめられない | 取得先への通信・認証の失敗、サブモジュールの手元のリポジトリが無い、`.gitmodules` に URL が無い | 取得の終了コードが 0 でない・手元のリポジトリが無い | `Gap(unverified)`。`step` は `blocked` | `suspend_blocked`（`submodule_unverified`。レーン・サブモジュールのパス・コミット） | 打ち直すと確かめ直す |
+| `submodule_gaps` | 取得先のどのブランチとタグからも到達できない | サブモジュールのコミットを公開していない・個人の fork にだけある・取得先でブランチを整理した | 6 の照会が 0 行か、照会が失敗し `cat-file` でコミットが無い | `Gap(unpublished)`。`step` は `blocked`、ロックを保つ。サブモジュールを代わりに送らない | `suspend_blocked`（`submodule_unpublished`。レーン・サブモジュールのパス・コミット） | 人が公開した後に打ち直せる |
+| `submodule_gaps` | 確かめられない | `.gitmodules` に一致するパスか URL が無い（`url_missing`）・この PC の `insteadOf` が取得先を読み替える（`url_rewritten`）・取得先への通信か認証の失敗（`fetch_failed`）・照会の失敗か古い Git（`query_failed`） | 3〜6 | `Gap(unverified)`。`step` は `blocked` | `suspend_blocked`（`submodule_unverified`。レーン・パス・コミット・決まった語の原因） | 打ち直すと、新しい一時的なリポジトリで確かめ直す |
 | `step` | 最後の書き出しの失敗 | 通信・`lock_lost` | `final` | `blocked` | `suspend_blocked` | 同上 |
 | `step` | 受け付けの後に落ちた | PC の停止 | 次の実行で、控えの送ろうとした記録と解放のコミットが、今のリモートの 2 つの参照の履歴にそれぞれ含まれるかを見る（最新との等値では見ない。別の PC がその後に再開して参照を進めていても判定できる） | `finish_suspend` だけ行う。同じ PC の `start --resume` では、手元を `suspended` に確定してから通常の再開の比較へ進む | 完了 | 重複のキーで 1 回 |
 | `finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached` | 書き込み元か遷移が合わない・同じ事象がある | 競合 | `append_events` | 重複は何もしない、ほかは `model.Refused` | `refused` | 打ち直せる |
@@ -617,7 +633,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `suspend_plan`・`finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached` | `pause_plan`・`stop_plan`、`store.append_events` | `grep -n '^def ' progress/plan/__init__.py` | `pause_plan` と同じ形で足す。`paused` は別の PC へ渡せない停止なので流用しない |
-| `submodule_gaps` | `push --recurse-submodules=check`、`Git.fetch`・`Git.run_bytes` | git の `submodule.c` の `push_unpushed_submodules` と `submodule_needs_pushing` を読んだ | `check` は手元のリモート追跡ブランチしか見ないので使わない（上の「サブモジュールの確かめ方の比較」）。取得と読み出しは `Git` を使う |
+| `submodule_gaps` | `push --recurse-submodules=check`、`Git.run_bytes`・`Git.rewrites_again` | git の `submodule.c` の `push_unpushed_submodules` と `submodule_needs_pushing` を読んだ | `check` は手元のリモート追跡ブランチしか見ないので使わない（上の「サブモジュールの確かめ方の比較」）。git の起動と、この PC の読み替えの判定は `Git` を使う |
 | `blockers`・`step` | `launch.stop`・`stop_signal.location_stop`・`Git.worktrees`、ラッパーの生存の読み取り | `grep -rn 'def location_stop\|def worktrees' .` | 停止シグナルと git の読み出しを使う。確認点の判定は新設 |
 | `_cmd_suspend` | `_cmd_stop`・`keep.ensure` | `grep -n '_cmd_' progress/plan/cli.py` | 同じ形で足し、見守りは `ensure` を使う |
 
@@ -627,7 +643,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | --- | --- | --- | --- |
 | `suspend_plan`・`finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached`・`start_plan` | 状態の移り方の図どおり。再登録の後に完了すると最後の書き出しとロックの解放を送る | 同じキーの 2 回目 | 実行中でない計画の一時停止 |
 | `blockers` | 残り 0 | 回答待ちのレーン | 変更・止まらない・HEAD が動く |
-| `submodule_gaps` | 取得先（手元の bare リポジトリ）のブランチにあるコミットは空を返す。変わった gitlink が無いと git の呼び出しは 1 回 | 手元のリモート追跡ブランチだけにあり取得先のブランチを消したコミットは `unpublished`。追跡ブランチが古くても、取得先にあるコミットは通る。fork のリモートにだけあるコミットは `unpublished`。手元の `submodule.<名前>.url` の上書きを使わない | 取得先に届かないと `unverified`。結果に取得先の URL と git の出力の原文が入らない。後始末の後に `refs/ndf/probe/` が残らない |
+| `submodule_gaps` | 取得先（手元の bare リポジトリ）のブランチにあるコミットは空を返す。gitlink が無いと git の起動は 1 回。手元でサブモジュールを初期化していなくても確かめられる | 名前とパスが違うサブモジュール。コミット ID はそのままで `.gitmodules` の URL だけを移転先に変えると、移転先で確かめる。ベースブランチだけが参照し取得先から消えたコミットは `unpublished`。相対の URL は取得の URL を基にし、push の URL を使わない。1 回目の途中で止めた後に取得先のブランチを消して打ち直すと `unpublished` になる | 取得先に届かないと `unverified`（`fetch_failed`）。この PC の `insteadOf` が読み替えると `url_rewritten`。`.gitmodules` に一致が無いと `url_missing`。どちらの側にも無いコミットは `unpublished`。利用者のサブモジュールのリポジトリの参照と、`fetch.pruneTags` を有効にした手元のタグが変わらない。結果に URL と git の原文が入らない。終わった後に `probe_root` が空 |
 | `step`・`_cmd_suspend` | `suspended` まで。`suspend_blocked` の後の打ち直しが `plan_suspending` を書き足さずに続く | 受け付けの後で落とす・落とした後に別の PC が再開して参照を進めてから復旧する・マージの途中・同じ PC の取りやめを最後の push の前と後に挟む | 残り 4 種類のそれぞれで push と解放をしない・無効な設定・送り先が別のリポジトリのブランチを push しない。手元にしか無いサブモジュールのコミットを参照する作業ブランチでは、`suspend_blocked`（`submodule_unpublished`）になり、レーンとコミットが載り、作業ブランチもサブモジュールも送られず、`plan_suspended` を書かない。サブモジュールを公開した後の打ち直しで完了する |
 | `_stop_at_boundary` | 耐久ワークフローの無い計画の中止で解放 | 一度も登録していない計画 | 他人の保持 |
 
