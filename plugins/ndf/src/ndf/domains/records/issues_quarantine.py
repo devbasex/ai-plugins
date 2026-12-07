@@ -368,20 +368,9 @@ def category(row: QuarantineRow) -> str:
     return row.state
 
 
-def restore_command(root: str, rel: str, quarantine: str) -> str:
-    """退避先のファイルを元のパスへ戻すコマンド。
-
-    作業場所と、元のパスまでの各ディレクトリがリンクでないことを確かめ、片付けで消えた親のディレクトリは 1 つずつ作り直す。
-    戻すのは `link`（ハードリンクを 1 つ作る。移し先に何か（ディレクトリ・壊れたリンクを含む）があれば失敗し、その中へは入れない）で、
-    作れたときだけ退避先の名前を消す。どこかで失敗すれば、退避先のファイルはそのまま残る。"""
-    origin = Path(root) / rel
-    steps = [shlex.join(["test", "-d", root]), shlex.join(["test", "!", "-L", root])]
-    for depth in range(1, len(PurePosixPath(rel).parts)):
-        folder = str(Path(root).joinpath(*PurePosixPath(rel).parts[:depth]))
-        made = f"{{ {shlex.join(['test', '-d', folder])} || {shlex.join(['mkdir', '--', folder])}; }}"
-        steps += [made, shlex.join(["test", "!", "-L", folder])]
-    steps += [shlex.join(["link", quarantine, str(origin)]), shlex.join(["rm", "--", quarantine])]
-    return " && ".join(steps)
+def restore_command(root: str, list_id: str, index: int) -> str:
+    """退避先の文書を元のパスへ戻すコマンド（`issues restore`）。何度実行しても同じ結果になる。"""
+    return f"ndf records --cwd {shlex.quote(root)} issues restore --list {shlex.quote(list_id)} --row {index}"
 
 
 def current_place(row: QuarantineRow) -> str:
@@ -409,6 +398,6 @@ def item(listed: Listed, row: QuarantineRow, *, moved: bool = False) -> dict[str
         root = listed.data["root"]
         out["restore"] = (
             f"作業場所 {root} が無ければ（worktree を片付けた後なら）先に作り直してから、次のコマンドで元のパスへ戻す。"
-            f"元のパスに別のファイルがあれば何もせずに失敗し、退避先のファイルは残る: {restore_command(root, row.path, current_place(row))}"
+            f"元のパスに別のファイルがあれば何もせずに止まり、退避先の文書は残る: {restore_command(root, listed.list_id, row.index)}"
         )
     return out

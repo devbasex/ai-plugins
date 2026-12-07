@@ -32,6 +32,8 @@ _REFUSED, _TRACKED, _GLOSSARY, _CHANGED, _UNSAFE = "refused", "tracked", "glossa
 _CROSS_DEVICE = "cross_device"
 # 移した後の確認で添える理由
 _ORIGIN_REMAINS, _SAME_FILE, _RESTORE_FAILED = "origin_remains", "same_file", "restore_failed"
+# 利用者が `restore` で元のパスへ戻した行の理由
+_BY_USER = "restored_by_user"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -244,8 +246,9 @@ def _run_cleanup(st: store.Store, main: Path, list_id: str, hub: Callable[[str],
     steps, unsafe = _resume_steps(run, pending)
     movable = [r for r in pending if steps[r.index] == "move"]
     blocked = _blockers(run, movable, unsafe, hub)
-    # 承認と拒否を読み直してから移し終えるまでの間だけ、回答と直列にする（GitHub の照会の間は回答を待たせない）
-    with issues_ask.answer_lock(main):
+    # 移す行と同じ組を拒否する回答とだけ、承認と拒否を読み直してから移し終えるまでの間を直列にする（GitHub の照会の間は待たせない）
+    keys = list(issues_ask.row_refusal_keys(listed.data, issues_ask.refusal_secret(main))) if movable else []
+    with issues_ask.RowLocks(main, [keys[r.index] for r in movable]):
         view = issues_ask.read_standing(st, [listed.machine_id])
         approval = issues_decide.latest_approval(view.answers[listed.machine_id], list_id, listed.sha256)
         if approval is None:
@@ -260,6 +263,76 @@ def _run_cleanup(st: store.Store, main: Path, list_id: str, hub: Callable[[str],
     items = [issues_quarantine.item(listed, r) for r in rows]
     counts = "、".join(f"{c} {n} 件" for c, n in Counter(map(issues_quarantine.category, rows)).items())
     return result.result(TOOL, result.OK, f"一覧 {list_id} の片付け: {counts}", items=items)
+
+
+@contextlib.contextmanager
+def _make_origin(root: Path, rel: str) -> Iterator[tuple[worker_paths.WorkDir, str]]:
+    """元のパスの親のディレクトリを、根から 1 つずつリンクをたどらずに開く。片付けで消えた親は開いた親の記述子から作り直す。
+
+    途中がリンクかディレクトリでなければ `EntryError`（名前を根から解き直さないので、途中を差し替えられても別の場所へ移さない）。"""
+    parts = PurePosixPath(rel).parts
+    with contextlib.ExitStack() as stack:
+        wd = stack.enter_context(worker_paths.open_resolved(root))
+        for name in parts[:-1]:
+            with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 既にあれば開く側でリンクでないことを確かめる
+                os.mkdir(name, dir_fd=wd.fd)
+            wd = stack.enter_context(worker_paths.open_existing_subdir(wd, name))
+        yield wd, parts[-1]
+
+
+def _quarantine_names(row: QuarantineRow) -> list[str]:
+    """行の文書が退避先にありうる名前（退避した名前・消す直前の名前・削除用の名前）。"""
+    return [n for n in (PurePosixPath(row.path).name, row.final_name, row.purge_name) if n]
+
+
+def _return_quarantined(run: _Run, row: QuarantineRow) -> QuarantineRow:
+    """退避先の文書を、上書きしない名前の変更で元のパスへ戻す。前の実行が戻した後に止まっていれば、記録だけを直す。"""
+    with (
+        issues_quarantine.open_record_dir(run.main, run.listed.list_id, row.index) as quarantine,
+        _make_origin(run.root, row.path) as origin,
+    ):
+        held = next((n for n in _quarantine_names(row) if issues_quarantine.file_id(quarantine, n) is not None), None)
+        if held is not None:
+            rename_noreplace(quarantine, held, origin[0], origin[1])
+            return _put(run, row, issues_decide.RESTORED, _BY_USER)
+        digest = issues_quarantine.read_digest(*origin)
+    if digest is not None and digest[0] == row.sha256:
+        return _put(run, row, issues_decide.RESTORED, _BY_USER)
+    raise issues_ask.AskError("precondition", f"行 {row.index} の文書が退避先に無い（{row.state}）。何も動かしていない")
+
+
+def _run_restore(st: store.Store, main: Path, list_id: str, index: int) -> dict[str, Any]:
+    listed = issues_quarantine.load(st, main, list_id)
+    if listed.operation != issues_ask.CLEANUP or index not in listed.rows:
+        raise issues_ask.AskError("precondition", f"一覧 {list_id} の行 {index} を退避した記録が無い")
+    row = listed.rows[index]
+    if row.state == issues_decide.PURGED:
+        raise issues_ask.AskError("precondition", f"一覧 {list_id} の行 {index} は完全に削除済みで、戻せない")
+    if row.state != issues_decide.RESTORED:
+        row = _return_quarantined(_Run(main, listed), row)
+    item = issues_quarantine.item(listed, row)
+    return result.result(TOOL, result.OK, f"一覧 {list_id} の行 {index} は元のパス {row.path} にある", items=[item])
+
+
+def restore_row(list_id: str, index: int, *, st: store.Store, main_dir: Path) -> dict[str, Any]:
+    """退避した 1 行の文書を元のパスへ戻す（結果の `restore` の手順）。元のパスに何かあれば何も動かさずに止まる。
+
+    片付けと完全な削除と同じ一覧の保存先のロックの中で動くので、削除の途中の行と取り合わない。何度実行しても同じ結果になる。"""
+    try:
+        with issues_quarantine.list_lock(main_dir):
+            return _run_restore(st, main_dir, list_id, index)
+    except FileExistsError as exc:
+        return result.stopped(TOOL, "precondition", f"元のパスに別のファイルかディレクトリがある。退避先の文書は残した: {exc}")
+    except NoReplaceUnsupported:
+        return result.stopped(TOOL, "precondition", f"{NOREPLACE_UNSUPPORTED}。退避先の文書は残した")
+    except worker_paths.EntryError as exc:
+        return result.stopped(TOOL, "precondition", f"元のパスの途中がリンクかディレクトリでない。退避先の文書は残した: {exc}")
+    except (issues_ask.AskError, ScanError, places.PlaceError) as exc:
+        return result.stopped(TOOL, exc.kind, exc.detail)
+    except durable_locks.StoreStopped as exc:
+        return exc.stopped(TOOL)
+    except OSError as exc:
+        return result.stopped(TOOL, "interrupted", f"戻す途中で止まった。もう一度実行すると続ける: {exc}")
 
 
 def cleanup_list(list_id: str, *, st: store.Store, main_dir: Path, hub: Callable[[str], GitHub]) -> dict[str, Any]:

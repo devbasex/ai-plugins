@@ -130,7 +130,7 @@ def test_purge_preserves_a_file_that_changed_is_open_or_has_another_link(sandbox
         os.close(fd)
     assert got["status"] == "ok" and _categories(got) == ["preserved"]
     assert path.is_file() and sandbox.list_file(list_id).exists() and "done" not in _kinds(sandbox)
-    assert str(path) in got["items"][0]["restore"]
+    assert got["items"][0]["target"] == str(path) and f"restore --list {list_id} --row 0" in got["items"][0]["restore"]
     assert _categories(_purge(sandbox, sandbox.sprint)) == ["preserved"]  # 以後も消さない
 
 
@@ -373,17 +373,12 @@ def test_purge_reports_a_file_moved_just_before_the_cleanup_stopped(sandbox: San
     [report] = sandbox.reports()
     got = _purge(sandbox)
     held = str(sandbox.quarantined(list_id))
-    origin = str(sandbox.root / rel)
     for item in (report["items"][0], got["items"][0]):
         assert (item["category"], item["target"]) == ("quarantined", held)
-        command = item["restore"].rsplit(": ", 1)[1]
-        steps = command.split(" && ")
-        # 作業場所と元のパスまでの各ディレクトリがリンクでないことを確かめ、移し先そのものへハードリンクを作ってから退避先を消す
-        for folder in (str(sandbox.root), str(sandbox.root / "issues"), str(sandbox.root / "issues" / "7")):
-            assert shlex.join(["test", "!", "-L", folder]) in steps
-        assert [shlex.split(step) for step in steps[-2:]] == [["link", held, origin], ["rm", "--", held]]
-        assert "mv" not in command and "mkdir -p" not in command
+        assert shlex.split(item["restore"].rsplit(": ", 1)[1])[-4:] == ["--list", list_id, "--row", "0"]
     assert sandbox.quarantined(list_id).is_file() and sandbox.list_file(list_id).exists()
+    restored = issues_cleanup.restore_row(list_id, 0, st=sandbox.st, main_dir=sandbox.root)
+    assert restored["items"][0]["category"] == "restored" and (sandbox.root / rel).read_text(encoding="utf-8") == "memo\n"
 
 
 def test_purge_does_not_delete_when_other_users_could_replace_names_in_the_folder(sandbox: Sandbox) -> None:  # noqa: F811
@@ -418,6 +413,33 @@ def test_purge_keeps_the_file_when_the_folder_turns_shared_after_the_last_check(
     assert not [p for p in folder.iterdir() if p.name.startswith(".unlink-")]
 
 
+def test_purge_reports_the_final_name_when_it_cannot_put_the_file_back_after_the_folder_turned_shared(
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """境界が崩れた後に元の名前へ戻せなければ、文書が今ある場所（消す直前の名前）を結果に載せる。"""
+    list_id = _quarantined(sandbox)
+    folder = sandbox.quarantined(list_id).parent
+    real = issues_purge._hide_for_unlink
+
+    def then_shared(*args: Any) -> bool:
+        moved = real(*args)
+        [row] = sandbox.record(list_id)
+        (folder / row["purge_name"]).write_text("another\n", encoding="utf-8")  # 戻す先の名前が埋まった
+        folder.chmod(0o707)
+        return moved
+
+    monkeypatch.setattr(issues_purge, "_hide_for_unlink", then_shared)
+    sandbox.end()
+    got = _purge(sandbox, sandbox.sprint)
+    folder.chmod(0o700)
+    [row] = sandbox.record(list_id)
+    final = folder / row["final_name"]
+    [item] = got["items"]
+    assert (item["category"], item["reason"], item["target"]) == ("preserved", "final_name_kept", str(final))
+    assert final.read_text(encoding="utf-8") == "memo\n" and "done" not in _kinds(sandbox)
+
+
 @pytest.mark.parametrize("blocked", [False, True])
 def test_purge_resumes_a_row_stopped_after_the_last_rename_by_its_recorded_name(
     sandbox: Sandbox,  # noqa: F811
@@ -448,8 +470,12 @@ def test_purge_resumes_a_row_stopped_after_the_last_rename_by_its_recorded_name(
     if blocked:
         [item] = got["items"]
         assert (item["category"], item["reason"], item["target"]) == ("preserved", "final_name_kept", str(final))
-        assert shlex.join(["link", str(final), str(sandbox.root / "issues/7/memo.md")]) in item["restore"]
         assert final.read_text(encoding="utf-8") == "memo\n" and sandbox.list_file(list_id).exists()
+        restored = issues_cleanup.restore_row(
+            list_id, 0, st=sandbox.st, main_dir=sandbox.root
+        )  # 結果の restore の手順で、今ある場所から戻る
+        assert restored["items"][0]["category"] == "restored" and not final.exists()
+        assert (sandbox.root / "issues/7/memo.md").read_text(encoding="utf-8") == "memo\n"
     else:
         assert _categories(got) == ["purged"] and _kinds(sandbox) == ["planned", "done"] and not final.exists()
     assert decoy.read_text(encoding="utf-8") == "decoy\n"
@@ -508,7 +534,9 @@ def test_purge_does_not_delete_a_row_refused_while_github_was_being_asked(sandbo
 
 
 def test_purge_continues_after_a_stop_that_left_a_half_written_record(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    """退避の記録を書く途中でプロセスが止まり、書き込み用の一時ディレクトリが残っても、もう一度実行すると一覧を片付けられる。"""
+    """退避の記録を書く途中でプロセスが止まり、書き込み用の一時ディレクトリが残っても、もう一度実行すると続けられる。
+
+    残った一時ディレクトリは NDF が作ったと確かめられないので消さず、結果に載せて一覧を残す。"""
     list_id = _quarantined(sandbox)
     sandbox.end()
     real = issues_quarantine.save_record
@@ -533,7 +561,8 @@ def test_purge_continues_after_a_stop_that_left_a_half_written_record(sandbox: S
     assert (left / "data").is_file()
     got = _purge(sandbox, sandbox.sprint)
     assert got["status"] == "ok" and _kinds(sandbox) == ["planned", "done"]
-    assert not sandbox.record_dir(list_id).exists() and not sandbox.list_file(list_id).exists()
+    assert _categories(got) == ["purged", "preserved"] and got["items"][1]["target"] == str(left)
+    assert (left / "data").is_file() and sandbox.list_file(list_id).exists()
 
 
 class _ShortWrites:

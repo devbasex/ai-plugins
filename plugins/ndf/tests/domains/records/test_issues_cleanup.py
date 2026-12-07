@@ -73,7 +73,8 @@ def test_cleanup_serializes_answers_only_around_the_move_not_the_github_query(
     sandbox: Sandbox,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """回答は回答のロックの中で書く。退避は GitHub の照会の間はそのロックを持たず、承認を読み直してから移し終えるまでの間だけ持つ。"""
+    """拒否は、その一覧の行のロックの中で書く（承認は待たせない）。退避は GitHub の照会の間はロックを持たず、承認を読み直してから
+    移し終えるまでの間だけ、移す行のロックを持つ。"""
     seen: dict[str, list[bool]] = {"answer": [], "query": [], "move": []}
     write, query, move = issues_ask._write_reply, sandbox.hub.aliased_partial, issues_cleanup._move_row
     monkeypatch.setattr(issues_ask, "_write_reply", lambda *a, **k: seen["answer"].append(sandbox.answer_locked()) or write(*a, **k))
@@ -81,7 +82,8 @@ def test_cleanup_serializes_answers_only_around_the_move_not_the_github_query(
     monkeypatch.setattr(issues_cleanup, "_move_row", lambda *a, **k: seen["move"].append(sandbox.answer_locked()) or move(*a, **k))
     list_id = sandbox.approved(sandbox.memo())
     assert _rows(_run(sandbox, list_id))[0][0] == "quarantined"
-    assert seen == {"answer": [True], "query": [False], "move": [True]} and not sandbox.answer_locked()
+    sandbox.answer(sandbox.propose(sandbox.memo("issues/8/memo.md")), "refused")
+    assert seen == {"answer": [False, True], "query": [False], "move": [True]} and not sandbox.answer_locked()
 
 
 def test_cleanup_moves_nothing_when_the_approval_is_withdrawn_during_the_github_query(sandbox: Sandbox) -> None:  # noqa: F811
@@ -256,6 +258,57 @@ def test_cleanup_restores_a_file_swapped_during_the_move_without_overwriting(
     assert sandbox.quarantined(list_id).exists() == recreate
 
 
+def _restore(box: Sandbox, list_id: str, index: int = 0) -> dict[str, Any]:
+    return valid(issues_cleanup.restore_row(list_id, index, st=box.st, main_dir=box.root))
+
+
+def test_restore_puts_the_file_back_recreating_the_removed_issue_directory_and_can_run_again(sandbox: Sandbox) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    got = _run(sandbox, list_id)
+    assert (
+        got["items"][0]["restore"].endswith(f"ndf records --cwd {sandbox.root} issues restore --list {list_id} --row 0")
+        and not (sandbox.root / "issues" / "7").exists()
+    )
+    for _ in range(2):  # 戻した後にもう一度実行しても同じ結果
+        out = _restore(sandbox, list_id)
+        assert out["status"] == "ok" and _rows(out) == [("restored", rel, "restored_by_user")]
+        assert (sandbox.root / rel).read_text(encoding="utf-8") == "memo\n" and not sandbox.quarantined(list_id).exists()
+
+
+def test_restore_finishes_the_record_when_stopped_after_the_move(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    _run(sandbox, list_id)
+
+    def stop(*_a: Any, **_k: Any) -> Any:
+        raise OSError(errno.EIO, "stop")
+
+    with monkeypatch.context() as m:
+        m.setattr(issues_cleanup, "_put", stop)  # 移した後、記録を書く前に止まった
+        assert _restore(sandbox, list_id)["status"] == "stopped"
+    assert (sandbox.root / rel).is_file() and sandbox.record(list_id)[0]["state"] == "verified"
+    assert _rows(_restore(sandbox, list_id)) == [("restored", rel, "restored_by_user")]
+
+
+def test_restore_moves_nothing_onto_an_existing_file_or_through_a_link(sandbox: Sandbox) -> None:  # noqa: F811
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    _run(sandbox, list_id)
+    sandbox.memo(rel, "newer\n")
+    out = _restore(sandbox, list_id)
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "precondition")
+    assert (sandbox.root / rel).read_text(encoding="utf-8") == "newer\n" and sandbox.quarantined(list_id).is_file()
+    (sandbox.root / rel).unlink()
+    (sandbox.root / "issues" / "7").rmdir()
+    outside = sandbox.root.parent / "outside"
+    outside.mkdir()
+    (sandbox.root / "issues" / "7").symlink_to(outside)
+    out = _restore(sandbox, list_id)
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "precondition")
+    assert not list(outside.iterdir()) and sandbox.quarantined(list_id).is_file()
+
+
 def test_cleanup_command_runs_from_the_command_line(
     sandbox: Sandbox,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -276,3 +329,16 @@ def test_cleanup_command_runs_from_the_command_line(
     sandbox.end()
     assert cli.main(["issues", "cleanup", "--purge", "--due"]) == 0
     assert last_result(capsys.readouterr().out)["items"][0]["category"] == "purged"
+
+
+def test_restore_command_runs_from_the_command_line(
+    sandbox: Sandbox,  # noqa: F811
+    capsys: pytest.CaptureFixture[str],
+    last_result: Any,
+) -> None:
+    from ndf.domains.records import cli
+
+    list_id = sandbox.approved(sandbox.memo())
+    _run(sandbox, list_id)
+    assert cli.main(["issues", "restore", "--list", list_id, "--row", "0"]) == 0
+    assert last_result(capsys.readouterr().out)["items"][0]["category"] == "restored"

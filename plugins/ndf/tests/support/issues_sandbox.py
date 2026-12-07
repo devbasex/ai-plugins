@@ -136,14 +136,15 @@ class Sandbox:
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
 
     def answer_locked(self) -> bool:
-        """回答のロック（`issues_ask.answer_lock`）を、ほかの記述子が持っているか（待たずに確かめる）。"""
-        fd = os.open(self.root / ".ndf" / "var" / "issues-lists" / "answer.lock", os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        finally:
-            os.close(fd)
+        """行ごとの回答のロック（`issues_ask.RowLocks` の `answer-<nn>.lock`）のどれかを、ほかの記述子が持っているか（待たずに確かめる）。"""
+        for path in (self.root / ".ndf" / "var" / "issues-lists").glob("answer-*.lock"):
+            fd = os.open(path, os.O_RDWR)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            finally:
+                os.close(fd)
         return False
 
     def reports(self) -> list[dict[str, Any]]:

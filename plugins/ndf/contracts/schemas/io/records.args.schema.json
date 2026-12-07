@@ -492,6 +492,33 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "issues restore",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--list": {
+          "type": "string",
+          "description": "退避した一覧の識別子（片付けの結果の restore に書いたもの）"
+        },
+        "--row": {
+          "type": "integer",
+          "description": "元のパスへ戻す一覧の行の番号"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--list",
+        "--row"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "mvv answer",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

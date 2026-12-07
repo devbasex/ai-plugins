@@ -14,7 +14,6 @@ import errno
 import fcntl
 import hashlib
 import os
-import re
 import signal
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -35,9 +34,6 @@ PURGED_EVENT = "issues_purged"
 # 行を残すときの理由
 _IN_USE, _CHANGED, _LEASE_BROKEN, _BOTH_NAMES = "lease_unavailable", "changed", "lease_broken", "both_names"
 _SHARED = "shared_directory"
-# 退避の記録のディレクトリの直下で、NDF が作ったと分かる名前のうち、行の退避先と記録のファイルのほかのもの。
-# 記録の書き込み（`worker_paths.write_file`）が途中で止まると残す一時ディレクトリである
-_WRITE_TMP = re.compile(r"\.ndf-[0-9a-f]{16}")
 _REPLACED = issues_decide.J_REPLACED
 # 利用者へ届ける状態（背景の処理はこの状態に決めた行へ「未通知」のフラグを付ける）
 _REPORTED = frozenset({issues_decide.HELD, issues_decide.PRESERVED, issues_decide.MISSING})
@@ -179,8 +175,12 @@ def _unlink_checked(run: _Run, listed: Listed, row: QuarantineRow, wd: worker_pa
         _keep(run, listed, row, issues_decide.PRESERVED, _REPLACED)
         return
     if not _unshared(wd):
-        with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 戻せなければ消す直前の名前のまま残し、次の実行が拾う
+        try:
             rename_noreplace(wd, final, wd, row.purge_name)
+        except OSError:
+            # 戻せなければ、記述子と突き合わせ済みの消す直前の名前に文書が残る。その場所を結果と戻す手順に載せる
+            run.put(listed, row, issues_decide.PRESERVED, issues_quarantine.FINAL_KEPT)
+            return
         _keep(run, listed, row, issues_decide.PRESERVED, _SHARED)
         return
     os.unlink(final, dir_fd=wd.fd)
@@ -478,52 +478,18 @@ def _record_purged(run: _Run, listed: Listed, repo_id: str) -> None:
     store.retrying_transaction(run.st, write)
 
 
-def _record_head(list_id: str) -> bytes:
-    """退避の記録のファイルの書き出し（`save_record` が書く JSON の先頭）。"""
-    return issues_quarantine.record_text(list_id, {})[: -len("]}")].encode("utf-8")
-
-
-def _drop_write_tmp(wd: worker_paths.WorkDir, name: str, list_id: str) -> bool:
-    """記録の書き込みが止まって残した一時ディレクトリを消す。消すのは、NDF の書き込みで生じたと中身から確かめられたときだけで、
-    ほかは残して偽を返す。
-
-    確かめること: 呼んだ利用者だけのディレクトリで、中身が `data` という名前の通常のファイル 1 つだけで、その中身が
-    この一覧の退避の記録の書き出し（`{"list_id": "<一覧>", "rows": [`）で始まるか、その途中で切れたものであること。"""
-    try:
-        with worker_paths.open_subdir(wd, name) as tmp:
-            if not _written_by_record(tmp, list_id):
-                return False
-            with contextlib.suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 中身を書く前に止まった一時ディレクトリは空
-                os.unlink("data", dir_fd=tmp.fd)
-    except worker_paths.EntryError:  # noqa: NDF401 ファイル: リンク・ほかの利用者の持ち物・読めない中身は作ったものと確かめられないので残す
-        return False
-    os.rmdir(name, dir_fd=wd.fd)
-    return True
-
-
-def _written_by_record(tmp: worker_paths.WorkDir, list_id: str) -> bool:
-    """一時ディレクトリの中身が、空か、この一覧の退避の記録の書き出しで始まる（か、その途中で切れた）`data` 1 つだけか。"""
-    inside = os.listdir(tmp.path)
-    if not inside:
-        return True
-    if inside != ["data"]:
-        return False
-    data = worker_paths.read_bytes(tmp, "data", owned=True)
-    head = _record_head(list_id)
-    return data is not None and (data.startswith(head) or head.startswith(data))
-
-
 def _remove_record_dir(run: _Run, listed: Listed) -> bool:
     """退避の記録のディレクトリを消す。行の退避先が空でない・NDF が作ったと分からない名前があれば、記録を残して偽を返す。
 
-    消すのは、空の行の退避先（数字の名前）・記録の書き込みが残した一時ディレクトリ・記録のファイルだけである。分からない名前は
-    結果に載せて知らせる（利用者がそこへ保全した文書を消さない）。"""
+    消すのは、空の行の退避先（数字の名前）と記録のファイルだけである。ほかの名前は、記録の書き込みが途中で止まって残した
+    一時ディレクトリと同じ形でも、NDF が作ったと確かめられないので消さず、結果に載せて知らせる（利用者がそこへ保全した文書を
+    削除の承認なしに消さない）。"""
     folder = issues_ask.quarantine_dir(run.main, listed.list_id)
     if not os.path.lexists(folder):
         return True
     with issues_quarantine.open_record_dir(run.main, listed.list_id) as wd:
         names = os.listdir(folder)
-        unknown = [n for n in names if not (n.isdigit() or n == RECORD or _WRITE_TMP.fullmatch(n))]
+        unknown = [n for n in names if not (n.isdigit() or n == RECORD)]
         for name in unknown:
             run.unknown[str(folder / name)] = issues_quarantine.unknown_item(folder / name)
         if unknown:
@@ -535,10 +501,6 @@ def _remove_record_dir(run: _Run, listed: Listed) -> bool:
             if exc.errno not in (errno.ENOTEMPTY, errno.ENOTDIR):
                 raise
             return False
-        for name in (n for n in names if _WRITE_TMP.fullmatch(n)):
-            if not _drop_write_tmp(wd, name, listed.list_id):
-                run.unknown[str(folder / name)] = issues_quarantine.unknown_item(folder / name)
-                return False
         if RECORD in names:
             os.unlink(RECORD, dir_fd=wd.fd)
     folder.rmdir()
@@ -623,21 +585,41 @@ def _process(run: _Run, lists: Sequence[tuple[Listed, str]], hub: Callable[[str]
     busy = [(listed, repo) for listed, repo in live if wanted[listed.list_id]]
     if not busy:
         return live
-    # 承認と拒否を読み直してから消し終えるまでの間だけ、回答と直列にする（GitHub の照会の間は回答を待たせない）
-    with issues_ask.answer_lock(run.main):
+    done = _apply_locked(run, busy, wanted, verdicts)
+    return [(listed, repo) for listed, repo in live if not wanted[listed.list_id] or listed.list_id in done]
+
+
+def _apply_locked(
+    run: _Run,
+    busy: Sequence[tuple[Listed, str]],
+    wanted: Mapping[str, list[QuarantineRow]],
+    verdicts: Mapping[Any, issues_conditions.Verdict],
+) -> set[str]:
+    """消す候補の行と同じ組を拒否する回答とだけ直列にして、承認と拒否を読み直してから消す。成功した一覧の識別子を返す。
+
+    候補の行の区画のロックを先にすべて取ってから、承認と拒否をスプリントとリポジトリごとに 1 回だけ読み直す（取る前に届いた
+    拒否も読める）。一覧を 1 つ終えるごとに、後の一覧が使わない区画を放す。ほかの行の回答は、この処理を待たない。"""
+    secret = issues_ask.refusal_secret(run.main)
+    keys = {listed.list_id: list(issues_ask.row_refusal_keys(listed.data, secret)) for listed, _ in busy}
+    used = {listed.list_id: [keys[listed.list_id][r.index] for r in wanted[listed.list_id]] for listed, _ in busy}
+    done: set[str] = set()
+    with issues_ask.RowLocks(run.main, [k for ks in used.values() for k in ks]) as locks:
         try:
             view = issues_ask.read_standing(run.st, {listed.machine_id for listed, _ in busy})
         except (*_FAILURES, issues_ask.AskError) as exc:
             run.failed.extend((listed.machine_id, exc) for listed, _ in busy)
-            return [(listed, repo) for listed, repo in live if not wanted[listed.list_id]]
+            return done
 
         def apply(listed: Listed, _repo: str) -> None:
             listed.approval = issues_decide.latest_approval(view.answers[listed.machine_id], listed.list_id, listed.sha256)
             rows = [listed.rows[r.index] for r in wanted[listed.list_id]]
             _apply(run, listed, _drop_refused(run, listed, rows, view), verdicts)
 
-        done = {listed.list_id for listed, _ in _each(run, busy, apply)}
-    return [(listed, repo) for listed, repo in live if not wanted[listed.list_id] or listed.list_id in done]
+        for position, (listed, repo) in enumerate(busy):
+            if _each(run, [(listed, repo)], apply):
+                done.add(listed.list_id)
+            locks.release(used[listed.list_id], keep=[k for other, _ in busy[position + 1 :] for k in used[other.list_id]])
+    return done
 
 
 def _finish(run: _Run, listed: Listed, repo_id: str) -> None:

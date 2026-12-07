@@ -19,7 +19,7 @@ import re
 import secrets
 import stat
 import uuid
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
@@ -36,8 +36,9 @@ CLEANUP, SETTINGS = "cleanup", "settings"
 ANSWERED, REFUSED_EVENT = "issues_answered", "issues_refused"
 # 一覧のファイル（表 ndf-files の行。パスの <id> は一覧の識別子）と、その親の中のロックのファイル。ロックは消さない
 _LIST_ROW, _LIST_ID_PART, LOCK = "issues-list", "<id>", "lock"
-# 回答の記録と、退避・削除のファイル操作だけを直列にするロック（一覧の保存先のロックより内側で、GitHub の照会を含めずに短く持つ）
-ANSWER_LOCK = "answer.lock"
+# 拒否の記録と、退避・削除のファイル操作を直列にするロックの区画の数。区画は行の拒否のキーから決めるので、同じ行（組）を
+# 扱う拒否と退避・削除だけが待ち合い、ほかの行の回答は待たない
+_STRIPES = 64
 # 拒否のキーの秘密の値（表 ndf-files の行）とその長さ（バイト）
 _SECRET_ROW, _SECRET_BYTES = "issues-refusal-key", 32
 # 退避の記録の保存先（表 ndf-files の行。`cleanup` が一覧ごとに作る。ここでは再実行の判定で有無を見る）
@@ -426,12 +427,16 @@ def recorded_answers(st: store.Store, machine_id: str) -> list[Answer]:
 
 def _replies_in(conn: Any, machine_id: str) -> list[Answer]:
     found = store.read_events_of_kind(conn, [machine_id], ANSWERED)
-    events = found[machine_id] if machine_id in found else []
+    return _answers_of(found[machine_id] if machine_id in found else [])
+
+
+def _answers_of(events: Iterable[Any]) -> list[Answer]:
+    """事象のうち `issues_answered` を回答にする（番号の順）。"""
     out = []
     names = [f.name for f in dataclasses.fields(Reply)]
     for ev in events:
         p = ev.draft.payload
-        if p is not None:
+        if ev.draft.kind == ANSWERED and p is not None:
             r = Reply(**{name: p.get(name) for name in names})
             out.append(Answer(r.list_id, r.list_sha256, r.value, r.by, r.via, r.answer_id, ev.seq))
     return out
@@ -593,11 +598,43 @@ def refusal_keys(st: store.Store, repo_id: str) -> set[str]:
     return {e.draft.payload["key"] for e in (found[mid] if mid in found else []) if e.draft.payload is not None}
 
 
-@contextlib.contextmanager
-def answer_lock(main: Path) -> Iterator[None]:
-    """回答の記録と、退避・削除のファイル操作を直列にするロック。抜けるときに閉じる。"""
-    with durable_locks.exclusive_lock(lists_dir(main) / ANSWER_LOCK):
-        yield
+def _stripe(key: str) -> int:
+    return int(key[:8], 16) % _STRIPES
+
+
+class RowLocks:
+    """行の拒否のキーから決めた区画のロック（`answer-<区画>.lock`）。入るときに区画の番号の順にすべて取り、`release` で使い終えた
+    行の区画から先に放す。番号の順に取るので、同時に取る処理どうしは待ち合っても止まらない。抜けるときに残りを放す。"""
+
+    def __init__(self, main: Path, keys: Iterable[str]) -> None:
+        self._folder = lists_dir(main)
+        self._wanted = sorted({_stripe(k) for k in keys})
+        self._held: dict[int, contextlib.ExitStack] = {}
+
+    def __enter__(self) -> RowLocks:
+        try:
+            for stripe in self._wanted:
+                stack = contextlib.ExitStack()
+                stack.enter_context(durable_locks.exclusive_lock(self._folder / f"answer-{stripe:02d}.lock"))
+                self._held[stripe] = stack
+        except BaseException:
+            self.release_all()
+            raise
+        return self
+
+    def release(self, keys: Iterable[str], keep: Iterable[str] = ()) -> None:
+        """`keys` の区画を放す。`keep`（まだ使う行のキー）と同じ区画は持ったままにする。"""
+        for stripe in {_stripe(k) for k in keys} - {_stripe(k) for k in keep}:
+            stack = self._held.pop(stripe, None)
+            if stack is not None:
+                stack.close()
+
+    def release_all(self) -> None:
+        for stripe in list(self._held):
+            self._held.pop(stripe).close()
+
+    def __exit__(self, *_exc: object) -> None:
+        self.release_all()
 
 
 @dataclasses.dataclass
@@ -616,17 +653,19 @@ def read_standing(st: store.Store, machine_ids: Iterable[str]) -> Standing:
     out = Standing({}, {}, {}, {})
     with store.transaction(st) as conn:
         for machine_id in sorted(set(machine_ids)):
-            sp = sprint_facts(conn, machine_id)
-            if sp is None:
+            meta = store.read_machine(conn, machine_id)
+            if meta is None or meta["level"] != "sprint":
                 raise AskError("precondition", f"一覧のスプリント {machine_id} が進捗の保存先に無い")
-            out.answers[machine_id] = _replies_in(conn, machine_id)
-            out.times[machine_id] = {e.seq: e.at for e in store.read_events(conn, machine_id)}
-            out.repos[machine_id] = sp.repo
-            if sp.repo not in out.refusals:
-                mid = model.repo_machine_id(sp.repo)
+            # スプリントの事象は 1 回だけ読み、回答と時刻をそこから取り出す
+            events = store.read_events(conn, machine_id)
+            out.answers[machine_id] = _answers_of(events)
+            out.times[machine_id] = {e.seq: e.at for e in events}
+            repo = out.repos[machine_id] = str(meta["repo"])
+            if repo not in out.refusals:
+                mid = model.repo_machine_id(repo)
                 found = store.read_events_of_kind(conn, [mid], REFUSED_EVENT)
                 events = found[mid] if mid in found else []
-                out.refusals[sp.repo] = [(e.at, e.draft.payload["key"]) for e in events if e.draft.payload is not None]
+                out.refusals[repo] = [(e.at, e.draft.payload["key"]) for e in events if e.draft.payload is not None]
     return out
 
 
@@ -661,10 +700,11 @@ def answer(st: store.Store, reply: Reply, *, machine_env: Optional[str], main_di
 
     同じ回答・同じ経路の再送は、前の事象の番号を返して何も書かない。ファイルには触れない。
 
-    回答は回答のロック（`answer_lock`）の中で書く。`cleanup --list` と `--purge` は、GitHub の照会を終えた後、承認と拒否を
-    読み直してファイルを移す・消す間だけ同じロックを持つので、回答はそのファイル操作だけを待ち、照会やほかの一覧の処理を待たない。"""
+    拒否は、その一覧の行の拒否のキーから決めた区画のロック（`RowLocks`）の中で書く。`cleanup --list` と `--purge` は、GitHub の
+    照会を終えた後、移す・消す行の区画だけを持って承認と拒否を読み直し、ファイルを動かす。拒否は同じ区画の行の処理だけを待ち、
+    照会やほかの行の処理を待たない。承認は、退避・削除の判断を広げないのでロックを取らない（取り消しは拒否として書く）。"""
     try:
-        with answer_lock(main_dir):
+        with _reply_locks(reply, main_dir):
             return _write_reply(st, reply, machine_env, main_dir)
     except AskError as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)
@@ -674,6 +714,14 @@ def answer(st: store.Store, reply: Reply, *, machine_env: Optional[str], main_di
         return result.stopped(TOOL, exc.kind, exc.detail)
     except durable_locks.StoreStopped as exc:
         return exc.stopped(TOOL)
+
+
+def _reply_locks(reply: Reply, main: Path) -> contextlib.AbstractContextManager[Any]:
+    """拒否なら、その一覧の行の区画のロック。承認はロックを取らない。"""
+    if reply.value != issues_decide.REFUSED:
+        return contextlib.nullcontext()
+    listed = _read_asked(main, reply.list_id, reply.list_sha256)
+    return RowLocks(main, row_refusal_keys(listed, refusal_secret(main)))
 
 
 def _read_asked(main: Path, list_id: str, list_sha256: str) -> dict[str, Any]:

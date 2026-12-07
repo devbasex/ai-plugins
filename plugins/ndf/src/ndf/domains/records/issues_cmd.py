@@ -23,6 +23,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.records import issues_ask, issues_conditions, issues_decide
 from ndf.domains.records.issues_cleanup import cleanup_list as cleanup
+from ndf.domains.records.issues_cleanup import restore_row
 from ndf.domains.records.issues_migrate import migrate
 from ndf.domains.records.issues_purge import due_lists, purge
 from ndf.domains.records.issues_scan import TOOL, ScanError, scan
@@ -203,6 +204,11 @@ def _cleanup_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     )
 
 
+def _restore_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    main = places.main_dir(root)
+    return _with_store(main, lambda st: restore_row(args.list, args.row, st=st, main_dir=main))
+
+
 def _add_cleanup_parser(issues: Any) -> None:
     """`issues cleanup` の引数を登録する（#5300 の決定 5）。
 
@@ -239,6 +245,10 @@ def _add_cleanup_parser(issues: Any) -> None:
     for action in (machine, due, report, lock):
         action.ndf_requires = ("--purge",)
     c.set_defaults(handler=_cleanup_cmd)
+    r = issues.add_parser("restore")
+    r.add_argument("--list", required=True, help="退避した一覧の識別子（片付けの結果の restore に書いたもの）")
+    r.add_argument("--row", required=True, type=int, help="元のパスへ戻す一覧の行の番号")
+    r.set_defaults(handler=_restore_cmd)
 
 
 def _add_ask_parsers(issues: Any) -> None:
@@ -278,7 +288,7 @@ __all__ = ["add_parsers", "check", "cleanup", "due_lists", "issue_states", "migr
 
 
 def add_parsers(sub: Any) -> None:
-    """`records issues check`・`migrate`・`propose`・`answer`・`cleanup` の引数を登録する。"""
+    """`records issues check`・`migrate`・`propose`・`answer`・`cleanup`・`restore` の引数を登録する。"""
     issues = sub.add_parser("issues").add_subparsers(dest="action", required=True)
     c = issues.add_parser("check")
     c.add_argument(
