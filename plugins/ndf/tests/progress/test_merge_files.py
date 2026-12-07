@@ -199,6 +199,12 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
         "curl -su admin:leaked-value https://example.com",
         "https://example.com/cb?code=leaked-value&state=xyz",
         "https://example.com/cb#access%5Ftoken=leaked-value",
+        "curl --oauth2-bearer=-leaked-value https://example.com",
+        "curl -sHX-Access-Token:leaked-value https://example.com",
+        "curl -U user:leaked-value https://example.com",
+        "curl --proxy-user user:leaked-value https://example.com",
+        "curl -H 'X-Auth: Basic leaked' https://example.com",
+        "https://example.com/cb?code=leaked-value",
     ],
     ids=[
         "token-shape",
@@ -229,6 +235,12 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
         "curl-user-in-combined-short-options",
         "oauth-callback-code",
         "percent-encoded-fragment-key",
+        "oauth2-bearer-starting-with-dash",
+        "header-in-combined-short-options",
+        "proxy-user-short",
+        "proxy-user-long",
+        "short-basic-credential",
+        "oauth-code-without-state",
     ],
 )
 def test_a_line_holding_a_credential_is_neither_kept_nor_shown(tmp_path, line):

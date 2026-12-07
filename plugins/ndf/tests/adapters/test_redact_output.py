@@ -122,5 +122,31 @@ def test_curl_credentials_and_credentials_in_urls_are_hidden(text):
 
 
 def test_an_option_u_without_a_password_and_a_url_without_credentials_stay():
-    text = "git push -u origin main\nhttps://example.com/p?code=abc&page=2"
+    text = 'git push -u origin main\nhttps://example.com/p?page=2&sort=asc\ncurl -H "Content-Type: application/json"'
     assert redact_output(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"curl --oauth2-bearer=-{PLAIN} https://example.com",
+        f"curl -sHX-Access-Token:{PLAIN} https://example.com",
+        f"curl -U user:{PLAIN} https://example.com",
+        f"curl --proxy-user user:{PLAIN} https://example.com",
+        "curl -H 'X-Auth: Basic YTpi' https://example.com",
+        f'curl "https://example.com/p?api%2Dkey={PLAIN}\'part;more"',
+        f"https://example.com/cb?code={PLAIN}",
+    ],
+    ids=["oauth2-bearer-dash", "combined-short-header", "proxy-user-short", "proxy-user-long", "short-basic", "quoted-url", "code"],
+)
+def test_more_curl_and_url_credential_forms_are_hidden_in_full(text):
+    """PR 5366 の r9-2〜r9-7。値の後半も残さない。"""
+    got = redact_output(text)
+    assert PLAIN not in got and "YTpi" not in got and "part" not in got and "more" not in got
+
+
+def test_an_environment_secret_inside_a_url_parameter_is_hidden_in_full(monkeypatch):
+    """原文の上で範囲をまとめてから置き換えるので、URL の値を伏せた後も環境変数の秘密の残りが出ない（r9-1）。"""
+    monkeypatch.setenv("EXAMPLE_SECRET", "abcdefghijk;restofvalue")
+    got = redact_output("https://example.com/p?sig=abcdefghijk;restofvalue")
+    assert "restofvalue" not in got and "abcdefghijk" not in got
