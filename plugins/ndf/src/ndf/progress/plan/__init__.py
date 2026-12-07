@@ -55,6 +55,7 @@ from ndf.progress.plan.release_answer import ReleaseAnswer as ReleaseAnswer
 from ndf.progress.plan.release_answer import release_answer_errors as release_answer_errors
 from ndf.progress.plan.release_answer import released_where as released_where
 from ndf.progress.plan.run_decide import RELEASE_READY
+from ndf.progress.lane.types import MOVED
 from ndf.progress.plan.status_view import (
     ANSWER_NEXT as ANSWER_NEXT,
     REJECTED as REJECTED,
@@ -601,7 +602,9 @@ def add_lane_with(conn: sa.Connection, pid: str, decl: dict[str, Any], how: Addi
     payload = added.payload if how.idle is None else {**added.payload, "idle": how.idle}
     drafts = [dataclasses.replace(added, actor=how.actor, payload=payload)]
     why = f"行 {replace[0]}/{replace[1]} をレーン {decl['name']} へ移す" if replace is not None else None
-    drafts += [model.EventDraft("lane_changed", "organizer", n, reason=why, payload={"after": a}) for n, a in changed.items()]
+    # 付け替えの変更は移した元の行を載せ、既定の順序が足した組を残す（`fold._default_after`。#5298 の受け入れ条件 7）
+    moved = None if replace is None else f"{replace[0]}/{replace[1]}"
+    drafts += [model.EventDraft("lane_changed", "organizer", n, reason=why, payload={"after": a, MOVED: moved}) for n, a in changed.items()]
     _append(conn, pid, drafts + _close_request(request, f"レーン {decl['name']} を足した"))
     lane.create_lane(conn, (meta["repo"], view.name, decl["name"]), pid, seeds)
     if replace is not None:
@@ -638,6 +641,7 @@ def change_lanes(
     すべての変更を当てた後の計画に検査を 1 回だけかけ、変更前に無い誤りがあれば断る（トランザクションごと戻すので、
     どのレーンも記録されない）。入れ替えの途中の状態は I13・I21 に当たるので、1 本ずつ変えると入れ替えられない。
     after の作業の名前は行のキーへ置き換えて書く（#4550）。2 件以上のとき、全件の `lane_changed` に同じ `batch` を入れる。
+    after を書いたレーンは、既定の順序が足した組の記録を手放す（`fold._changed_spec`。自動では外れない。#5298 の受け入れ条件 7）。
     `how.quote` が偽（`--from` の変更のファイル）なら、計画に無いレーンと after の先を、入力の値でなく変更の位置
     （`changes[<i>].after[<j>]`）と誤りの種類で断る。取り違えて貼った認証情報を拒否の文に載せないためで、計画の検査へは
     計画にある名前だけが届く。リリース承認のリクエストは、レーンの変更では閉じない（承認の経路で回答する）。
