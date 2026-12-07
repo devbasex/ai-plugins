@@ -173,7 +173,8 @@
         "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py",
         "plugins/ndf/src/ndf/domains/crossreview/settings.py",
         "plugins/ndf/src/ndf/adapters/git.py",
-        "plugins/ndf/tests/adapters/test_git.py"
+        "plugins/ndf/tests/adapters/test_git.py",
+        "plugins/ndf/contracts/limits/cross-review.boundary-rename-limit.json"
       ],
       "lines": 600,
       "criteria": [
@@ -194,14 +195,16 @@
         "plugins/ndf/src/ndf/domains/crossreview/journal.py",
         "plugins/ndf/contracts/schemas/io/cross-review.result.schema.json",
         "plugins/ndf/docs/contracts/commands.md",
-        "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py"
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py"
       ],
       "lines": 280,
       "criteria": [
         "5357:10"
       ],
       "after": [
-        "T10"
+        "T10",
+        "T12"
       ]
     },
     {
@@ -414,6 +417,10 @@
         {
           "unit": "駆動と終わり方",
           "reason": "引数と結果の欄が drive_design_return の outputs_of と hold_stop を使い、同じテストファイルを触る"
+        },
+        {
+          "unit": "公開と保留の選び方",
+          "reason": "欠けの欄の本文を絞る _finding_gaps が mvv_decide.restricted を呼ぶ"
         }
       ]
     },
