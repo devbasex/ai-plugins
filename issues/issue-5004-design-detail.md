@@ -1,4 +1,4 @@
-# プランのステップの打ち切り: 上限で打ち切ったら、ステップが起動した worker の claude -p まで止まるの詳細設計（#5004）
+# プランのステップの打ち切り: 上限で打ち切ったら、ステップが起動した worker の claude -p まで止まる: 詳細設計（#5004）
 
 元の設計書: [issue-5004-design.md](./issue-5004-design.md)
 
@@ -22,7 +22,7 @@ plugins/ndf/
 
 依存の向き: `core/plan/steps` → `process_group` → `psutil`・`ndf.contracts.limits`。`core/worker` は `signal` だけを足し、`process_group` を読まない（停止は今の `adapters/claude._read_answer` の経路を使う）。どれも一方向で、輪は無い。
 
-分け方の理由: マーカーで探して止める処理は `process_group` に置く。組の停止と同じ SIGTERM・猶予・SIGKILL の手順と猶予の値（`_grace`・`_wait_or_kill`）を、すでにこのモジュールが持つためである。#4806 の見張りも同じ関数を呼ぶので、止め方を 1 か所にまとめる（決定 1、Value 11）。`psutil` は `plugins/ndf/pyproject.toml` の必須の依存なので、モジュールの先頭で読み込む。
+分け方の理由: マーカーで探して止める処理は `process_group` に置く。組の停止と同じ SIGTERM・猶予・SIGKILL の手順と猶予の値（`_grace`・`_wait_or_kill`）を、すでにこのモジュールが持つためである。#4806 の設計の見張りも、この設計のマーカーを読み、同じ関数を呼ぶ。そのため止め方を 1 か所にまとめる（設計書の決定 1。MVV の Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」）。`psutil` は `plugins/ndf/pyproject.toml` の必須の依存なので、モジュールの先頭で読み込む。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -38,13 +38,13 @@ plugins/ndf/
 
 満たす決定: 決定 1・4、受け入れ条件 1・3・4
 
-分け方の理由: 探す（`_marked`）・1 つのプロセスの環境から値を取り出す（`_marker_of`）・止めて確かめる（`stop_marked`）を分ける。環境を読む場所を `_marker_of` の 1 つに限り、読んだ環境がその関数の外へ出ないことを、1 か所を読めば確かめられるようにするためである（決定 1 の C1 の扱い）。止めた結果は 3 つの状態（止め終えた・止めきれなかった・確かめられなかった）を持つ型 `MarkedStop` で返す。真偽値だけでは、呼ぶ側が説明に残りの数を載せられないためである（決定 4）。
+分け方の理由: 探す（`_marked`）・1 つのプロセスの環境から値を取り出す（`_marker_of`）・止めて確かめる（`stop_marked`）を分ける。環境を読む場所を `_marker_of` の 1 つに限り、読んだ環境がその関数の外へ出ないことを、1 か所を読めば確かめられるようにするためである。環境にはトークンやキーが入りうるので、設計書の決定 1 が、共通原則の C1「秘密（トークン・キー・認証情報）に触れる」として読む対象と値の扱いを限っている。止めた結果は 3 つの状態（止め終えた・止めきれなかった・確かめられなかった）を持つ型 `MarkedStop` で返す。真偽値だけでは、呼ぶ側が説明に残りの数を載せられないためである（決定 4）。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `stop_marked` | `plugins/ndf/src/ndf/process_group.py` | 新設 | `stop_marked(name: str, value: str, since: float, *, grace_key: str = STOP_TREE, skip: Collection[int] = ()) -> MarkedStop` | 環境変数 `name` が `value` のプロセスを探し、SIGTERM・猶予・SIGKILL・探し直し（最大 3 回）で止め、結果を返す |
+| `stop_marked` | `plugins/ndf/src/ndf/process_group.py` | 新設 | `stop_marked(name: str, value: str, since: float, *, grace_key: str = STOP_TREE, skip: Collection[int] = ()) -> MarkedStop` | 環境変数 `name` が `value` のプロセスを探し、SIGTERM・猶予・SIGKILL・探し直しで止め、結果を返す。探し直しは最初の探しの後に最大 3 回で、探しは合わせて 4 回までである |
 | `_marked` | 同上 | 新設 | `_marked(name: str, value: str, since: float, skip: Collection[int], known: Collection[int]) -> tuple[list[psutil.Process], int]` | 同じ uid で `create_time() >= since` のプロセスのうち、マーカーが `value` のものと、環境を読めなかったものの数を返す |
 | `_marker_of` | 同上 | 新設 | `_marker_of(proc: psutil.Process, name: str) -> Optional[str]` | プロセスの環境を読み、`name` の値だけを返して環境を捨てる |
 | `collect_stderr` | 同上 | 新設 | `collect_stderr(proc: subprocess.Popen, *, grace_key: str = STOP_TREE) -> str` | 止めた後の子の出力を猶予の秒を上限に回収し、標準エラーを返す。上限を超えたらパイプを閉じ、それまでの分を返す |
@@ -113,7 +113,7 @@ plugins/ndf/
 
 満たす決定: 決定 1・2・4、受け入れ条件 1・3・4・5
 
-分け方の理由: マーカーの値は `run` が作り、`_launch`（子の環境へ渡す）と `_write_pid`（記録に書く）へ引数で渡す。1 回の起動の値を 1 か所で作り、2 か所が同じ値を使うためである。`_launch` と `_write_pid` は内部の関数で、呼ぶのは `run` だけなので、引数を足しても外の約束は変わらない。子の作成時刻を読む処理は `_created_of` に分ける。読めないときの既定（`started` で代えない）を 1 か所で決めるためである。
+分け方の理由: マーカーの値は `run` が作り、`_launch`（子の環境へ渡す）と `_write_pid`（記録に書く）へ引数で渡す。1 回の起動の値を 1 か所で作り、2 か所が同じ値を使うためである。`_launch` と `_write_pid` は内部の関数で、呼ぶのは `run` だけなので、引数を足しても外の約束は変わらない。子の作成時刻を読む処理は `_created_of` に分ける。読めないときの既定（子の記録の `started` で代えない）を 1 か所で決めるためである。
 
 ### 関数の仕様
 
@@ -134,7 +134,7 @@ plugins/ndf/
   - 事後条件: `None` か止めた pid を返したときは、記録は消えている。`StepRefused` のときは記録が残る
   - 副作用: シグナルを送る。記録を消す
 
-`created` が None の記録（作成時刻を読めなかった起動）は、マーカーでの停止を `since=0` で行う。`started` で代えないのは、子が `started` より前に子孫を起動しうるためである（設計書の「入出力のコントラクト」）。`since=0` は読む環境の数を増やすが、止める対象を広げない（値の一致で選ぶため）。
+`created` が None の記録（作成時刻を読めなかった起動）は、マーカーでの停止を `since=0` で行う。`started` で代えないのは、`started` が `Popen` から戻った後の時刻で、子がそれより前に子孫を起動しうるためである（設計書の「入出力のコントラクト」）。`since=0` は読む環境の数を増やすが、止める対象を広げない（値の一致で選ぶため）。
 
 ### 異常系の処理
 
@@ -208,7 +208,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_sigterm_exits` | 中でハンドラーを直に呼ぶと `SystemExit(143)` が上がり、出た後は元のハンドラー | 例外で出ても元に戻る | 主のスレッドの外では置かない |
-| `_cmd_run` | `claude` の起動を偽物にし、待ちの中でハンドラーを呼ぶと、`_read_answer` の停止の差し替えが呼ばれてから 143 で終わる | — | ハンドラーを外すと停止が呼ばれずに落ちる |
+| `_cmd_run` | `claude` の起動を偽物にし、待ちの中でハンドラーを呼ぶと、`_read_answer` の停止の差し替えが呼ばれてから 143 で終わる | — | ハンドラーを置かないと、`_read_answer` の停止の差し替えが呼ばれずにプロセスが終わる |
 
 ## 環境変数の表（`contracts/domains/env.json`）
 
@@ -229,7 +229,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `NDF_STEP_LAUNCH` の行 | `plugins/ndf/contracts/domains/env.json` | 新設 | — | 中継が起動する対話のセッションへ渡さないことと、値の意味を表に残す |
+| `NDF_STEP_LAUNCH` の行 | `plugins/ndf/contracts/domains/env.json` | 新設 | — | 中継（`ndf relay`）が起動する対話のセッションへ渡さないこと（`child` が `drop`）と、値の意味を表に残す。渡さないのは、中継が起動するセッションがステップの起動とは別の作業だからである |
 
 ### 異常系の処理
 

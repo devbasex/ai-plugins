@@ -70,7 +70,7 @@ plugins/ndf/
 | `renew` | 同上 | 新設 | `renew(path: Path, launch: str, lease: Lease) -> tuple[str, Optional[float]]` | ロックの中で `launch` が同じなら `seen`・`seen_boot` を書き、`("renewed", 書いた起動からの時計の値)` を返す。記録が無いか `launch` が違えば `("taken", None)`、書けなければ `("failed", None)` |
 | `beat_decide` | 同上 | 新設 | `beat_decide(command_alive: bool, marked: Collection[int], own: Collection[int], parent_alive: bool) -> str` | 更新を続けるか（`renew`）、終わるか（`end`）を返す |
 | `patrol_decide` | 同上 | 新設 | `patrol_decide(elapsed: float, taken: bool, lease: Lease) -> str` | 最後に更新できてからの経過と引き継ぎの知らせから、続けるか（`continue`）、止めるか（`expired`・`taken`）を返す |
-| `stop_targets` | 同上 | 新設 | `stop_targets(group: Iterable[int], marked: Iterable[int], own: Collection[int]) -> list[int]` | 組のプロセスとマーカーのプロセスから、自分と祖先を除いた止める pid を返す |
+| `stop_targets` | 同上 | 新設 | `stop_targets(group: Iterable[int], marked: Iterable[int], own: Collection[int]) -> list[int]` | 組のプロセスとマーカーのプロセス（#5004 の設計で、ステップの起動ごとに子孫へ引き継ぐ環境変数 `NDF_STEP_LAUNCH` を持つプロセス）から、自分と祖先を除いた止める pid を返す |
 | `exit_plan` | 同上 | 新設 | `exit_plan(returncode: int) -> tuple[str, int]` | コマンドの終わり方を、`("code", c)` か `("signal", N)` にする |
 | `notify` | 同上 | 新設 | `notify(fd: int, launch: str, reason: str) -> None` | 知らせのパイプへ 1 行の JSON（`launch`・`reason`）を書く |
 | `held` | 同上 | 新設 | `held(lock_path: Path, seconds: float) -> Iterator[bool]`（`@contextmanager`） | `LOCK_NB` の試みを繰り返し、上限の内に取れたかを返す。出るときに放す |
@@ -119,7 +119,9 @@ plugins/ndf/
 | `exit_plan` | `returncode >= 0` | `("code", returncode)` |
 | `exit_plan` | `returncode < 0` | `("signal", -returncode)`（`signal.signal(N, SIG_DFL)` の後に `os.kill(os.getpid(), N)`） |
 
-- 繰り返しの終わる条件: 見回りは 1 秒ごとに行う。`beat_decide` が `end` を返すか、`patrol_decide` が止めると返して止め終えたときに終わる。マーカーのプロセスを探す（環境を読む）のは、次の 2 つの時点だけにする（決定 1）。親が落ちた後にコマンドが終わった場合の、更新の間隔（30 秒）ごと。止めるとき
+- 繰り返しの終わる条件: 見回りは 1 秒ごとに行う。`beat_decide` が `end` を返すか、`patrol_decide` が止めると返して止め終えたときに終わる。マーカーのプロセスを探す（環境を読む）のは、次の 2 つの時点だけにする（決定 1）
+  - 親が落ちた後にコマンドが終わった場合の、更新の間隔（30 秒）ごと
+  - 止めるとき
 - 計算量の注意: 見回りの 1 回は `poll()` と時計の読みだけで、ファイルも `/proc` も読まない
 
 ### 内部のデータと定数
@@ -208,7 +210,7 @@ plugins/ndf/
 | `_parent_alive` | 親のプロセスを読めない（`AccessDenied`） | 別の利用者 | `psutil.Process` | 真（動いているとみなす）を返す | `active` で止まる | 親が終わった後の `retry` |
 | `_drop_if_ours` | ロックを上限の内に取れない | 同上 | `lease.held` | 消さずに戻る | 無し | 次のやり直しが判定で外す |
 
-`_parent_alive` を読めないときに真へ倒すのは、動いている実行を止めない側に倒すためである（決定 35 の約束）。
+`_parent_alive` を読めないときに真へ倒すのは、動いている実行を止めない側に倒すためである（確定仕様 [docs/specifications/ndf-rebuild-libraries.md](../docs/specifications/ndf-rebuild-libraries.md) の決定 35 の約束）。
 
 ### 分岐の条件と結果
 
@@ -292,7 +294,7 @@ plugins/ndf/
 | `_note_created` | 同上 | 新設 | `_note_created(path: Path, launch: str, created: Optional[float], lease: lease.Lease) -> None` | ロックの中で記録の `launch` が同じなら `created`（見張りの作成時刻。#5004 の `_created_of`）を書き足す |
 | `_read_notice` | 同上 | 新設 | `_read_notice(fd: int, launch: str) -> Optional[str]` | 見張りが終わった後に知らせのパイプを読み、`launch` が同じ行の理由を返す。無ければ None |
 
-#5004 の詳細設計では、子の記録の `created` を起動の直後に `_write_pid` が書いた。この設計では、記録を書くのが予約（親）と受け取り（見張り）に分かれる。そのため、見張りを起動した後に `_note_created` が書き足す。記録の書き込みはステップごとに 1 回増える。設計書の決定 1 の見積もり（予約と受け取りの 2 回）に、1 回（約 0.9 ミリ秒）が加わる。作成時刻を親が起動の前に書く案は採らない。`psutil` の作成時刻は、OS の起動の時刻（秒の単位）から計算する。そのため、起動の前に読んだ実時間の時刻が子孫の作成時刻より後になりうり、絞り込みの下限に使えない。#5004 の決定 1 で「以上」で比べる理由と同じである。
+#5004 の詳細設計では、子の記録の `created` を起動の直後に `_write_pid` が書いた。この設計では、記録を書くのが予約（親）と受け取り（見張り）に分かれる。そのため、見張りを起動した後に `_note_created` が書き足す。記録の書き込みはステップごとに 1 回増える。設計書の決定 1 の見積もり（予約と受け取りの 2 回）に、1 回（約 0.9 ミリ秒）が加わる。作成時刻を親が起動の前に書く案は採らない。`psutil` の作成時刻は、OS の起動の時刻（秒の単位）から計算する。そのため、起動の前に読んだ実時間の時刻が、子孫の作成時刻より後になることがある。この値は絞り込みの下限に使えない。#5004 の決定 1 で「以上」で比べる理由と同じである。
 
 - `run`
   - 事後条件: 戻ったとき、記録の `launch` が自分の予約なら記録は消えている（`_drop_if_ours`）
