@@ -129,7 +129,8 @@ NDF のバージョンは記録に無い（その時点の最新の正式なバ�
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/core/plan -q -n 4`（子を止める操作はテストの中の短いコマンドで行い、実際の待ちを入れない） |
+| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/core/plan plugins/ndf/tests/progress/test_plan_wait.py -q -n 4`（子のプロセスは起動せず、本物の時間も待たない。見回りの時計・子の生存の判定・子の起動・耐久ワークフローの取り消しをテストの中で差し替え、正常な終わり・子の消失・取り消しの失敗を 1 つのプロセスの中で確かめる。2026-12-07 の設計のレビューで、短いコマンドで子を止める形から変えた） |
+| 実プロセスでの確認 | 実際のプロセスへのシグナルで子が消えたときの振る舞いは、下の手動確認で確かめる |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 | 手動確認 | リリース後に、使い捨ての状態の保存先でプランを流し、ステップの子を `kill` で止めたときに、`ndf progress wait` が上限より前に失敗の結果を返すことを conductor が見る |
 
