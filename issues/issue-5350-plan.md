@@ -18,17 +18,19 @@
 | `plugins/ndf/src/ndf/progress/lane/launch.py` | `GOAL_END` を、行の終わりの節と `TURN_END` を埋め込んだ節の 2 つから組む。モジュールの説明も同じ 2 つの終わり方に直す |
 | `plugins/ndf/src/ndf/progress/run_view.py` | `phase_report` のフェーズの待ちの要約の末尾の文字列リテラルを `TURN_END` に替える |
 | `plugins/ndf/src/ndf/progress/gate/entry.py` | `present` で、リリースのリクエストを計画へ出したとき（`kind` が `plan`）だけ、結果の `summary` の末尾に `TURN_END` を足す |
-| `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py` | `check` の最初（`skip:empty` と `skip:asked` より前）で、レーンの conductor の `TURN_END` を含む応答を `_lane_signal` で判定する。判断の依頼があれば `rule:lane_ask`、引用の外が報告と確かめられれば `_lane_pass` で通し、どちらでもなければ軽いモデルの判定にかける（モデルが報告と読めば `_lane_pass`、呼べなければ `rule:lane_unsure`）。`_lane_pass` は同じ会話の 2 回目に `halt` を返す。変更要求の上限に当たっていれば、モデルを呼ばずに今の上限の扱い（通して待ちの知らせ）にする。上限で通した判断の依頼を利用者へ届ける経路は #5367 で扱う。詳しくは設計書の「どこを変えるか」の `stop_wait.py` の行のとおり。合図の無い応答の判定は変えない |
+| `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py` | `check` の最初（`skip:empty` と `skip:asked` より前）で、レーンの conductor の最後の Tool の結果が `TURN_END` を返した NDF の結果で、応答の引用がその要約を含むときだけ、その結果の `tool_use_id` を待ちのキーにして `_lane_signal` で判定する。判断の依頼があれば `rule:lane_ask`、引用の外が報告と確かめられれば `_lane_pass` で通し、どちらでもなければ軽いモデルの判定にかける（モデルが報告と読めば `_lane_pass`、呼べなければ `rule:lane_unsure`）。`_lane_pass` は、印が同じ待ちのキーのときに `halt` を返し、そうでなければ notes に待ちのキーを添えて通す（印は書かない）。変更要求の上限に当たっていれば、モデルを呼ばずに今の上限の扱い（通して待ちの知らせ）にする。上限で通した判断の依頼を利用者へ届ける経路は #5367 で扱う。詳しくは設計書の「どこを変えるか」の `stop_wait.py` の行のとおり。合図の無い応答の判定は変えない |
 | `plugins/ndf/src/ndf/domains/hooks/reply_wait.py` | `asks_user` を新設する。返りは真偽である。判定の条件は設計書の「どこを変えるか」の `reply_wait.py` の行のとおりで、本文の全体（Markdown の引用・かぎ括弧の引用の中を除く）に次のどちらかがあれば真を返す。(1) `_heading_kind` が `ASKS`・`REQUESTS`・`UNSURE` のどれかの見出し（質問・承認・選択を求める見出しと、そのどれかを語の形で決められない見出し。`UNSURE` も含める）(2) 別の場所の待ちの報告でない、回答・承認を待つ文。今の `read_prose`・`_waits` は変えない |
-| `plugins/ndf/src/ndf/domains/hooks/verdict.py` | 判定の種類に会話を止める `halt` を足す。強さは `deny` > `halt` > `pushback` > `advise` > `pass` |
-| `plugins/ndf/src/ndf/domains/hooks/dispatch.py` | 変更要求の上限の処理を `pushback` だけに当て、`halt` には当てない |
+| `plugins/ndf/src/ndf/domains/hooks/verdict.py` | 判定の種類に会話を止める `halt` を足す。強さは `deny` > `pushback` > `halt` > `advise` > `pass` |
+| `plugins/ndf/src/ndf/domains/hooks/dispatch.py` | 変更要求の上限の処理を `pushback` だけに当て、`halt` には当てない。上限で `PASS` に替えるとき、判定に `halt` があれば `halt` にする。最終の判定がターンを終える判定（`pass`・`advise`）で、notes に待ちのキーがあるときだけ印を置く |
+| `plugins/ndf/src/ndf/domains/hooks/counter.py` | 待ちのキーを値に持つ印 `lane_waited` の読み書き（`mark_lane_wait`・`lane_waited`）を新設する |
+| `plugins/ndf/src/ndf/domains/hooks/transcript_tail.py`・`plugins/ndf/src/ndf/domains/hooks/context.py` | 会話の記録の末尾から最後の Tool の結果（`tool_use_id` と本文）を読む `last_tool_result` を新設する |
 | `plugins/ndf/contracts/hooks/runtimes.json` | claude の Stop の出力の形に `halt`（`{"continue": false, "stopReason": "{reason}"}`）を足す |
 | `plugins/ndf/skills/development-workflow/references/parallel.md` | レーンの conductor の手順に、3 つの待ちの終え方を足す |
 | `plugins/ndf/tests/progress/test_lane_launch.py` | `/goal` の終わりの条件が `TURN_END` を含み、部品が行の終わりの節と `TURN_END` の 2 つだけであることを縛るテストを足す |
 | `plugins/ndf/tests/progress/test_plan_held_status.py` | フェーズの待ちの要約が `TURN_END` を含むことを縛るテストを足す |
 | `plugins/ndf/tests/progress/gate/test_gate_release.py` | 計画へ出したときだけ要約に `TURN_END` があり、`gate_summary` には無いことを縛るテストを足す |
-| `plugins/ndf/tests/domains/hooks/test_stop_wait.py` | 設計書のテスト設計の 1・2・6、6 の 5 つの補足、7 の打ち切り、3、3 の補足の入力どおりに縛るテストを足す |
-| `plugins/ndf/tests/domains/hooks/test_dispatch.py` | 設計書のテスト設計の 7 の束ね方と出力（`halt` がほかの guard の変更要求に勝ち、上限で替わらず、claude の Stop で `continue: false` の JSON になる）を縛るテストを足す |
+| `plugins/ndf/tests/domains/hooks/test_stop_wait.py` | 設計書のテスト設計の 1・2・6、6 の 5 つの補足、決定 3 の合図の対応付け (a)・(b)、3、3 の補足の入力どおりに縛るテストを足す |
+| `plugins/ndf/tests/domains/hooks/test_dispatch.py` | 設計書のテスト設計の決定 7 の打ち切り（読み落とし）、決定 3 の合図の対応付け (c)、決定 7 の束ね方と出力（同じ Stop でほかの guard が変更を要求すれば変更要求が勝って印を置かず、出し直しを 2 回目と数えない。上限に当たっても `halt` は `PASS` に替わらない。claude の Stop で `continue: false` の JSON になる）を縛るテストを足す |
 
 見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
 
@@ -59,10 +61,10 @@
 
 ### Task 4: stop-wait の hook がレーンの待ちの報告を通す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py`・`plugins/ndf/src/ndf/domains/hooks/reply_wait.py`・`plugins/ndf/src/ndf/domains/hooks/verdict.py`・`plugins/ndf/src/ndf/domains/hooks/dispatch.py`・`plugins/ndf/contracts/hooks/runtimes.json`・`plugins/ndf/tests/domains/hooks/test_stop_wait.py`・`plugins/ndf/tests/domains/hooks/test_dispatch.py`
-- **変更内容:** `check` に、レーンの待ちの報告を通す確かめを足す（設計書の決定 3・7）。判定の順と条件は設計書の「どこを変えるか」の `stop_wait.py`・`reply_wait.py`・`verdict.py`・`dispatch.py`・`runtimes.json`の行のとおりで、要点は次の 4 つである。(1) 合図の確かめは `check` の最初に置き、`skip:empty` と `skip:asked` より前に判定する（要約だけを引用した応答も、同じターンに質問の Tool を使った応答も、ここで判定する）。(2) 判断の依頼は合図より優先して `rule:lane_ask` で変更を要求する。判断の依頼が無く報告とも確かめられない本文は軽いモデルの判定にかけ、呼べなければ `rule:lane_unsure` で変更を要求する。(3) 規則で通すときもモデルが報告と読んで通すときも `_lane_pass` を通し、同じ会話の 2 回目は `halt` を返して会話を止める。`halt` は変更要求の上限に数えず、claude の Stop で `{"continue": false, "stopReason": …}` になる。(4) 数え手が使えて変更要求の上限に当たっていれば、バックグラウンドの作業の有無によらずモデルを呼ばず、今の上限の扱い（`skip:limit` で通して待ちの知らせ）にする。上限で通した判断の依頼を利用者へ届ける経路はこの設計に含めず、別の Issue（ https://github.com/devbasex/ai-plugins/issues/5367 ）で扱う。バックグラウンドの作業の完了待ちには例外を足さず、今の `skip:background` のままにする
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py`・`plugins/ndf/src/ndf/domains/hooks/reply_wait.py`・`plugins/ndf/src/ndf/domains/hooks/verdict.py`・`plugins/ndf/src/ndf/domains/hooks/dispatch.py`・`plugins/ndf/src/ndf/domains/hooks/counter.py`・`plugins/ndf/src/ndf/domains/hooks/transcript_tail.py`・`plugins/ndf/src/ndf/domains/hooks/context.py`・`plugins/ndf/contracts/hooks/runtimes.json`・`plugins/ndf/tests/domains/hooks/test_stop_wait.py`・`plugins/ndf/tests/domains/hooks/test_dispatch.py`
+- **変更内容:** `check` に、レーンの待ちの報告を通す確かめを足す（設計書の決定 3・7）。判定の順と条件は設計書の「どこを変えるか」の `stop_wait.py`・`reply_wait.py`・`verdict.py`・`dispatch.py`・`counter.py`・`transcript_tail.py`・`context.py`・`runtimes.json` の行のとおりで、要点は次の 5 つである。(0) 合図の分岐に入るのは、会話の記録の末尾の最後の Tool の結果が合図を返した NDF の結果で、応答の引用がその要約を含むときだけである。待ちのキーはその結果の `tool_use_id` とする（決定 3 の「合図の対応付け」）。(1) 合図の確かめは `check` の最初に置き、`skip:empty` と `skip:asked` より前に判定する（要約だけを引用した応答も、同じターンに質問の Tool を使った応答も、ここで判定する）。(2) 判断の依頼は合図より優先して `rule:lane_ask` で変更を要求する。判断の依頼が無く報告とも確かめられない本文は軽いモデルの判定にかけ、呼べなければ `rule:lane_unsure` で変更を要求する。(3) 規則で通すときもモデルが報告と読んで通すときも `_lane_pass` を通す。`_lane_pass` は、印が同じ待ちのキーなら `halt` を返し、そうでなければ notes に待ちのキーを添えて通す。印は、束ね役（`dispatch.run`）が全 guard の判定を束ねた最終の判定がターンを終える判定のときだけ置く。`halt` は変更要求より弱く、同じ Stop でほかの検査（区間報告の不足を差し戻す `unattended` など）が変更を要求したら、変更要求が勝つ。`halt` は変更要求の上限に数えず、上限で `PASS` に替えるときも `halt` を残し、claude の Stop で `{"continue": false, "stopReason": …}` になる。(4) 数え手が使えて変更要求の上限に当たっていれば、バックグラウンドの作業の有無によらずモデルを呼ばず、今の上限の扱い（`skip:limit` で通して待ちの知らせ）にする。上限で通した判断の依頼を利用者へ届ける経路はこの設計に含めず、別の Issue（ https://github.com/devbasex/ai-plugins/issues/5367 ）で扱う。バックグラウンドの作業の完了待ちには例外を足さず、今の `skip:background` のままにする
 - **満たす受け入れ条件:** 5350:3・5350:6・5350:10
-- **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・6、6 の 5 つの補足、7 の打ち切り、7 の束ね方と出力、3、3 の補足の入力どおり。6 の補足（合図と判断の依頼）は (a)〜(f) の 6 つの入力をすべて置き、どれもバックグラウンドの作業がある場合と無い場合の両方で、モデルを呼べない状態で `rule:lane_ask` の変更要求になることを確かめる。(c) は最後の 3 行より前の質問で、判断の依頼を今のルールの判定に戻す実装を落とす。(d) は見出しと本人への待ちの文が同じ応答にある場合の回帰の確かめ。(e) は承認ゲートの要約を引用せずに写した入力。(f) は引用の外に判断を求める見出しと待ちでない報告だけがある入力で、見出しの検査を外した実装を落とす）。6 の補足（報告と確かめられない本文・質問の Tool と判断の依頼・上限に当たったとき）、7 の打ち切り（読み落とし）、7 の束ね方と出力の入力も設計書のとおり置く → 通す最小の実装 → 整理。条件 10（種別の無い質問を質問の検査が断る）は今の振る舞いで、既存の `plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py` を変えずに通すことで確かめる。条件 4（待つための質問が 1 件も出ない）はこの確かめでは満たさない。既存のテストは、種別の付いた質問がレーンで許されることも確かめており、待つための種別付きの質問は質問の検査を通るためである。条件 4 は Task 5 で扱う
+- **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・6、6 の 5 つの補足、7 の打ち切り、決定 3 の合図の対応付け (a)〜(c)（コマンドの結果を伴わない合図の引用・合図の後に別のコマンドを打った会話・別の待ちを挟んだ同じ会話）、7 の束ね方と出力（複数の guard を束ね役に並べ、別の guard の変更要求と出し直しを入れる）、3、3 の補足の入力どおり。6 の補足（合図と判断の依頼）は (a)〜(f) の 6 つの入力をすべて置き、どれもバックグラウンドの作業がある場合と無い場合の両方で、モデルを呼べない状態で `rule:lane_ask` の変更要求になることを確かめる。(c) は最後の 3 行より前の質問で、判断の依頼を今のルールの判定に戻す実装を落とす。(d) は見出しと本人への待ちの文が同じ応答にある場合の回帰の確かめ。(e) は承認ゲートの要約を引用せずに写した入力。(f) は引用の外に判断を求める見出しと待ちでない報告だけがある入力で、見出しの検査を外した実装を落とす）。6 の補足（報告と確かめられない本文・質問の Tool と判断の依頼・上限に当たったとき）、7 の打ち切り（読み落とし）、7 の束ね方と出力の入力も設計書のとおり置く → 通す最小の実装 → 整理。条件 10（種別の無い質問を質問の検査が断る）は今の振る舞いで、既存の `plugins/ndf/tests/domains/hooks/test_ask_forward_lane.py` を変えずに通すことで確かめる。条件 4（待つための質問が 1 件も出ない）はこの確かめでは満たさない。既存のテストは、種別の付いた質問がレーンで許されることも確かめており、待つための種別付きの質問は質問の検査を通るためである。条件 4 は Task 5 で扱う
 
 ### Task 5: レーンの conductor の手順に 3 つの待ちの終え方を書く
 
@@ -72,7 +74,7 @@
   - バックグラウンドの作業の完了待ちでは、結果に依存しない作業を進めてから、「<担当>の結果（完了の通知）を待つ」の形で報告してターンを終える（「判断を待ちます」とは書かない）
   - 引用の外に、自分のレーンの待ちの文（「〜の回答を待つ」など）も、別件の判断の依頼も書かない。別件の承認待ちと文の形で区別できず、hook が変更を要求するためである。判断が必要なら種別の付いた質問で問う
   - 引用の外に書く文は「〜ました」「〜でした」で言い切る報告だけにする。ほかの形の文は hook が報告と確かめられず、軽いモデルの判定にかかる
-  - 待ちの中で `/goal` の判定に続けさせられたら、コマンドを打たずに同じ引用で 1 回だけターンを終える。2 回目は hook が会話を止める（設計書の決定 7）
+  - 待ちの中で `/goal` の判定に続けさせられたら、コマンドを打たずに同じ引用で 1 回だけターンを終える。同じ待ちの 2 回目は hook が会話を止める（設計書の決定 7）
 - **満たす受け入れ条件:** 5350:4・5350:5
 - **条件 4 の確かめ:** 手順書に、3 つの待ちでは待つための質問を出さないと明記する。リリース後に、3 つの待ちのそれぞれで、待ちの間にそのレーンから計画のリクエストが作られないことを確かめる（完了の定義のリリース後の確認）
 - **進め方:** 手順書の変更なのでテスト駆動にしない（`.md` の文言を照合するテストは書かない）。書いた後、Task 2〜4 の結果の文と手順書の引用する合図が同じであることを読んで確かめる
@@ -87,7 +89,7 @@
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 待ちの間にターンを終える | Task 1・2・3・4・5 | 5350:1・5350:2・5350:3・5350:4・5350:5・5350:6・5350:7・5350:9・5350:10 | 300 | 2 | 回答の後の起動の /goal コマンド（#4261。待ちが解けた後の起動し直しは回答の後の起動の経路を通り、#4261 の直しが無いと起動し直した conductor に `/goal` コマンドが付いていない。同じ test_lane_launch.py も触る） | 4 |  |
+| 待ちの間にターンを終える | Task 1・2・3・4・5 | 5350:1・5350:2・5350:3・5350:4・5350:5・5350:6・5350:7・5350:9・5350:10 | 345 | 2 | 回答の後の起動の /goal コマンド（#4261。待ちが解けた後の起動し直しは回答の後の起動の経路を通り、#4261 の直しが無いと起動し直した conductor に `/goal` コマンドが付いていない。同じ test_lane_launch.py も触る） | 4 |  |
 
 ## 並列と直列
 
@@ -109,7 +111,7 @@
 
 | リスク | 対処 |
 | --- | --- |
-| `/goal` の判定役は小さいモデルで、合図の引用を読み落とすと今と同じく続けさせる（設計書の「影響と危険」「未確認のまま残ること」）。続けさせられたターンは、同じ会話の 2 回目の合図つきの終わりで hook が会話を止め、1 回までにする（設計書の決定 7。hook の停止が `/goal` の判定の続きより優先することは、2026-12-07 のリリース前の試用で Claude Code 2.1.337 について確かめた） | リリース後の確認（要求仕様書の「リリース後の確認の計画」）で、待ちに入ったレーンの `/goal` の条件が満たされてクリアされることと、待ちでない間は続けさせられることを見る。読み落としがあった待ちでは、2 回目の終わりで会話が止まることを見る |
+| `/goal` の判定役は小さいモデルで、合図の引用を読み落とすと今と同じく続けさせる（設計書の「影響と危険」「未確認のまま残ること」）。続けさせられたターンは、同じ待ちの 2 回目の合図つきの終わりで（ほかの検査が差し戻した出し直しは数えない） hook が会話を止め、1 回までにする（設計書の決定 7。hook の停止が `/goal` の判定の続きより優先することは、2026-12-07 のリリース前の試用で Claude Code 2.1.337 について確かめた） | リリース後の確認（要求仕様書の「リリース後の確認の計画」）で、待ちに入ったレーンの `/goal` の条件が満たされてクリアされることと、待ちでない間は続けさせられることを見る。読み落としがあった待ちでは、2 回目の終わりで会話が止まることを見る |
 
 ## 完了の定義
 

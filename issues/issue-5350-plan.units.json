@@ -58,9 +58,15 @@
       "files": [
         "plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py::check",
         "plugins/ndf/src/ndf/domains/hooks/reply_wait.py::asks_user",
-        "plugins/ndf/tests/domains/hooks/test_stop_wait.py"
+        "plugins/ndf/tests/domains/hooks/test_stop_wait.py",
+        "plugins/ndf/src/ndf/domains/hooks/verdict.py",
+        "plugins/ndf/src/ndf/domains/hooks/dispatch.py::run",
+        "plugins/ndf/src/ndf/domains/hooks/counter.py",
+        "plugins/ndf/src/ndf/domains/hooks/transcript_tail.py",
+        "plugins/ndf/src/ndf/domains/hooks/context.py",
+        "plugins/ndf/tests/domains/hooks/test_dispatch.py"
       ],
-      "lines": 85,
+      "lines": 130,
       "criteria": [
         "5350:3",
         "5350:6",
