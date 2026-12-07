@@ -254,10 +254,14 @@ plugins/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `from_fixer` | `outcome` が `fixed` | `fixed` の 1 項目（`finding` は「変更要求の指摘の全体」） |
-| `from_fixer` | `outcome` が `deferred`、`split` が偽 | `deferred` の 1 項目（`reason` は担当の理由） |
+| `from_fixer` | `outcome` が `fixed`、`withheld` が偽 | `fixed` の 1 項目（`finding` は「変更要求の指摘の全体」） |
+| `from_fixer` | `outcome` が `fixed`、`withheld` が真 | `{"finding": null, "outcome": "fixed", "reason": null, "withheld": true}` の 1 項目 |
+| `from_fixer` | `outcome` が `deferred`、`split` が偽、`withheld` が偽 | `deferred` の 1 項目（`reason` は担当の理由） |
+| `from_fixer` | `outcome` が `deferred`、`split` が偽、`withheld` が真 | `{"finding": null, "outcome": "deferred", "reason": null, "withheld": true}` の 1 項目 |
 | `from_fixer` | `outcome` が `deferred`、`split` が真、`withheld` が偽 | `fixed`（`finding` は `fixed_part`）と `deferred`（`finding` は `deferred_part`、`reason` は担当の理由）の 2 項目 |
 | `from_fixer` | `outcome` が `deferred`、`split` が真、`withheld` が真 | `{"finding": null, "outcome": "fixed", "reason": null, "withheld": true}` と `{"finding": null, "outcome": "deferred", "reason": null, "withheld": true}` の 2 項目。`fixed` を含むので、承認ゲートの待ちは head が `requested_head` と同じなら止める |
+
+どの行でも、`withheld` が真なら `outcome` を保ち、`finding` と `reason` をどちらも null にした `withheld` の項目を返す。理由が null の通常の項目として返すと、承認ゲートの `check_items(guarded=True)` が形の誤りとして止めるためである。
 
 `from_fixer` は、一部を直したかを本文の欄（`fixed_part`・`deferred_part`）の有無で判定しない。照会に失敗すると 2 つの欄がどちらも null になり、全件の見送りと区別できなくなるためである。全件の見送りとして扱うと、直しが push されず head が同じでも質問へ進んでしまう。
 | `from_fixer` | 行が無い・決めていない | None（`outputs.change_request` を載せない） |
@@ -272,7 +276,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `from_fixer` | 分岐の表の 4 つの行 | `split` が真で `fixed_part`・`deferred_part` が null の `withheld` の行から、`fixed` と `deferred` の 2 項目 | 行が無ければ None |
+| `from_fixer` | 分岐の表の 6 つの行 | `split` が真で `fixed_part`・`deferred_part` が null の `withheld` の行から、`fixed` と `deferred` の 2 項目 | 行が無ければ None |
 | `cmd_run` | 同じ PR への 2 回目の変更要求（世代が違う id）が修正担当に渡り、2 回目の行から `outputs.change_request` を組む | 1 回目の行が決定済みでも 2 回目の id は `pending` に入る | 前の世代の id の行しか無ければ `outputs.change_request` を載せない |
 | `_fix_record` | `fixed_part` に入れた秘密の形の値が状態ファイル・PR のコメント・結果の `outputs` のどれにも生で残らない | 変更要求の指摘の無いラウンドは今と同じ | `fixed_part` だけの結果を取り込まない |
 | `_fix_prompt` | 変更要求の指摘があれば見本に 2 つの欄がある | 無ければ変更の前と同じ本文 | — |
@@ -318,14 +322,15 @@ plugins/ndf/
 
 ### 分岐の条件と結果
 
-| 関数 | 条件の組み合わせ | 結果 |
-| --- | --- | --- |
-| `change_request_verdict` | すべて `fixed`、head が `requested_head` と違う | 質問する |
-| `change_request_verdict` | `fixed` と `deferred` が混ざる、head が違う | 質問する |
-| `change_request_verdict` | すべての項目の `outcome` が `deferred`（`withheld` の付いた項目も `outcome` の値で数える） | head によらず質問する |
-| `change_request_verdict` | `fixed` を 1 つ以上含み、head が `requested_head` と同じ | 止める（head の SHA を文に載せる） |
-| `change_request_verdict` | 記録が無い・`check_items` が誤りを返す | 止める |
-| `change_request_verdict` | 記録に `request` があり、`request_id(今の工程の id, 今の世代)` と違う | 止める（前の変更要求の記録を今回の処理として使わない） |
+判定は、記録の形と要求の id の検証を、`outcome` による分岐より先に行う。表の上の行から順に当て、最初に当たった行で決める。形と id を後に回すと、前の変更要求をすべて見送った記録が「すべて `deferred`」の行に当たり、今回の変更要求を処理する前に質問が出るためである。
+
+| 順 | 関数 | 条件の組み合わせ | 結果 |
+| --- | --- | --- | --- |
+| 1 | `change_request_verdict` | 記録が無い・`check_items` が誤りを返す | 止める |
+| 2 | `change_request_verdict` | 記録に `request` があり、`request_id(今の工程の id, 今の世代)` と違う | 止める（前の変更要求の記録を今回の処理として使わない） |
+| 3 | `change_request_verdict` | すべての項目の `outcome` が `deferred`（`withheld` の付いた項目も `outcome` の値で数える） | head によらず質問する |
+| 4 | `change_request_verdict` | `fixed` を 1 つ以上含み、head が `requested_head` と同じ | 止める（head の SHA を文に載せる） |
+| 5 | `change_request_verdict` | `fixed` を 1 つ以上含み、head が `requested_head` と違う（すべて `fixed` か、`fixed` と `deferred` が混ざる） | 質問する |
 
 判定は `check_items(record, guarded=True)` を使い、形の規則を `core/change_request.py` と 2 か所に持たない。判定が読むのは秘匿した後の記録なので、`withheld` の見送り（`reason` が null）を形の誤りとして止めない。
 
@@ -348,7 +353,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `change_request_verdict` | 分岐の表の 5 行 | `withheld` の `deferred` だけで質問する | `requested_head` が None のとき、`fixed` を含めば止める |
+| `change_request_verdict` | 分岐の表の 5 行 | `withheld` の `deferred` だけで質問する | `requested_head` が None のとき、`fixed` を含めば止める。前の世代の `request` を持つ、すべて `deferred` の記録で止まる（質問しない） |
 | `prior_approval` | 変更要求の世代で記録がそろえば質問へ進む | 変更要求の無い世代は今のまま | 前の世代の結果にだけ記録があるときに止まる |
 | `StepProgress` | 止めた後の開始で、起点から承認ゲートまでが未了に戻り、世代が変わらない | 起点の無い失敗は今と同じ | — |
 | `question`・`material` | 直した指摘の一覧と見送りの理由が載る | `withheld` の項目に「伏せた」の文が載る | 伏せる前の値が載らない |
