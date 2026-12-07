@@ -395,15 +395,37 @@ class _Interrupted(Exception):
 
 def _stopped_after_moving_the_branch(w, monkeypatch) -> None:
     """旧い形の反映を、ブランチを進めた直後（索引と worktree をそろえる取り出しの前）で止める。"""
-    real = Git.checkout_paths
+    real = units_sync._put_back
 
-    def stop_once(self, commit, paths):
-        monkeypatch.setattr(Git, "checkout_paths", real)
+    def stop_once(s, old, new):
+        monkeypatch.setattr(units_sync, "_put_back", real)
         raise _Interrupted
 
-    monkeypatch.setattr(Git, "checkout_paths", stop_once)
+    monkeypatch.setattr(units_sync, "_put_back", stop_once)
     with pytest.raises(_Interrupted):
         _sync(w)
+
+
+def test_changes_made_after_the_last_check_are_kept(world, monkeypatch):
+    # 最後の照合の後、取り出しの前に、利用者が文書を保存し、別の文書をステージしてから worktree を元に戻した。
+    # どちらも上書きせずに残して止まる
+    staged = DEST["issues/issue-3-design.md"]
+    real = units_sync._unchanged_since_check
+
+    def then_edit(s, paths, checked):
+        now = real(s, paths, checked)
+        _write(world.work, {NEW_PLAN: "利用者の編集\n", staged: "ステージした内容\n"})
+        _sh(world.work, "add", "--", staged)
+        (world.work / staged).unlink()
+        return now
+
+    monkeypatch.setattr(units_sync, "_unchanged_since_check", then_edit)
+
+    out = _sync(world)
+
+    assert out["status"] == "stopped" and _kind(out) == "precondition", out
+    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == "利用者の編集\n"
+    assert _sh(world.work, "show", f":{staged}") == "ステージした内容"
 
 
 def test_a_sync_stopped_after_moving_the_branch_is_finished_by_the_next_run(world, monkeypatch):
