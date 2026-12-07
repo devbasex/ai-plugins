@@ -28,7 +28,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/process_group.py` | 変更 | プロセスの組と、マーカーを持つプロセスを止める | `psutil`・`ndf.contracts.limits` | モジュール、`MarkedStop` | `stop_marked`（新設）、`collect_stderr`（新設）、`grace_seconds`（新設）、`_marked`（新設）、`_marker_of`（新設）、`MarkedStop`（新設） |
 | `plugins/ndf/src/ndf/core/plan/steps.py` | 変更 | ステップを打ち、結果を読む | `process_group` | モジュール | `run`（変更）、`ensure_previous_stopped`（変更）、`_launch`（変更: 引数 `launch`）、`_write_pid`（変更: 引数 `launch`・`created`）、`_created_of`（新設） |
-| `plugins/ndf/src/ndf/core/worker.py` | 変更 | `ndf worker run` の入口 | `signal` | モジュール | `_cmd_run`（変更）、`_sigterm_exits`（新設） |
+| `plugins/ndf/src/ndf/core/worker.py` | 変更 | `ndf worker run` のエントリポイント | `signal` | モジュール | `_cmd_run`（変更）、`_sigterm_exits`（新設） |
 | `plugins/ndf/contracts/domains/env.json` | 変更 | 環境変数の表 | — | JSON | `NDF_STEP_LAUNCH` の行（新設） |
 | `plugins/ndf/tests/process_group/test_process_group.py` | 変更 | `stop_marked`・`collect_stderr` の単体テスト | `process_group` | テスト | — |
 | `plugins/ndf/tests/core/plan/test_steps.py` | 変更 | 打ち切りとやり直しの前の停止のテスト | `steps` | テスト | — |
@@ -50,7 +50,15 @@ plugins/ndf/
 | `collect_stderr` | 同上 | 新設 | `collect_stderr(proc: subprocess.Popen, *, grace_key: str = STOP_TREE) -> str` | 止めた後の子の出力を猶予の秒を上限に回収し、標準エラーを返す。上限を超えたらパイプを閉じ、それまでの分を返す |
 | `grace_seconds` | 同上 | 新設 | `grace_seconds(grace_key: str = STOP_TREE) -> float` | 猶予の秒を返す（`_grace` の 1 つ目の値。ほかのモジュールが上限の表を直に読まずに済むようにする） |
 
-`MarkedStop` は `@dataclass(frozen=True)` で、`done: bool`（止め終えた）・`left: int`（最後の探しで残ったプロセスの数）・`unreadable: int`（最初の探しで環境を読めなかった同じ利用者のプロセスの数）・`stopped: tuple[int, ...]`（シグナルを送った pid）・`unconfirmed: bool`（一覧を取れずに確かめられなかった）を持つ。
+`MarkedStop` は `@dataclass(frozen=True)` で、次の欄を持つ。
+
+| 欄 | 意味 |
+| --- | --- |
+| `done: bool` | 止め終えた |
+| `left: int` | 最後の探しで残ったプロセスの数 |
+| `unreadable: int` | 最初の探しで環境を読めなかった同じ利用者のプロセスの数 |
+| `stopped: tuple[int, ...]` | シグナルを送った pid |
+| `unconfirmed: bool` | 一覧を取れずに確かめられなかった |
 
 - `stop_marked`
   - 事前条件: `since` は子の記録の `created`（子のプロセスを OS が作った時刻）。`skip` は止めない pid（#4806 の見張りが自分と祖先を渡す。#5004 の呼び出しでは空）
@@ -174,7 +182,7 @@ plugins/ndf/
 
 満たす決定: 決定 3、受け入れ条件 2
 
-分け方の理由: ハンドラーを置く・外すを `_sigterm_exits` の文脈マネージャーに分け、`_cmd_run` の `_deliver` の呼び出しだけを囲む。`ndf worker` のほかのサブコマンドと、テストで `_cmd_run` を呼ぶ側のハンドラーを変えないためである。ハンドラーは `SystemExit(143)` を上げるだけにし、止める処理は今の `adapters/claude._read_answer` の `except BaseException` の枝に任せる（決定 3）。
+分け方の理由: ハンドラーを置く・外すを `_sigterm_exits` の文脈マネージャーに分け、`_cmd_run` の `_deliver` の呼び出しだけを囲む。`ndf worker` のほかのサブコマンドと、テストで `_cmd_run` を呼ぶ側のハンドラーを変えないためである。ハンドラーは `SystemExit(143)` を上げるだけにする。止める処理は、今の `adapters/claude._read_answer` の `except BaseException` の枝に任せる（決定 3）。
 
 ### 関数の仕様
 
@@ -206,7 +214,16 @@ plugins/ndf/
 
 満たす決定: 決定 1、受け入れ条件 4
 
-分け方の理由: 設計書の「入出力のコントラクト」のとおり、`NDF_STEP_ID` と同じ形の行を足す（`area` `records`・`set_by` `ndf`・`type` `string`・`secret` 偽・`child` `drop`・`key` `step-launch`）。関数は持たない。
+分け方の理由: 設計書の「入出力のコントラクト」のとおり、`NDF_STEP_ID` と同じ形の行を足す。関数は持たない。行の欄は次のとおりである。
+
+| 欄 | 値 |
+| --- | --- |
+| `area` | `records` |
+| `set_by` | `ndf` |
+| `type` | `string` |
+| `secret` | 偽 |
+| `child` | `drop` |
+| `key` | `step-launch` |
 
 ### 関数の仕様
 

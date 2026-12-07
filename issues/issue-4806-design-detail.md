@@ -2,7 +2,7 @@
 
 元の設計書: [issue-4806-design.md](./issue-4806-design.md)
 
-この文書は、#5004 の詳細設計を実装した後のコードに足す分を書く（実装の順は #5004 → #4806 → #5164。設計書の「影響と危険」）。
+この文書は、#5004 の詳細設計を実装した後のコードに足す分を書く。実装の順は設計書の「影響と危険」にあり、#5004 → #4806 → #5164 である。
 
 ## モジュールマップ
 
@@ -32,9 +32,9 @@ plugins/ndf/
     └── progress/test_release_child.py *
 ```
 
-依存の向き: `core/plan/steps` → `core/plan/lease`（`lease` は標準ライブラリと `core/plan/files` だけを読み、ほかの `ndf` を先頭で読み込まない）。`lease` が子孫を止めるときだけ、関数の中で `process_group` を読み込む。`runner` → `records`・`steps`。`progress/gate/finishing` → `progress/gate/release_child` → `progress/run`・`progress/run_failed`・`core/plan/lease`。`progress` から `core/plan` への向きは今と同じ一方向で、`core/plan` は `progress` を読まない。輪は無い。
+依存の向き: `core/plan/steps` → `core/plan/lease`。`lease` は標準ライブラリと `core/plan/files` だけを読み、ほかの `ndf` を先頭で読み込まない。`lease` が子孫を止めるときだけ、関数の中で `process_group` を読み込む。`runner` → `records`・`steps`。`progress/gate/finishing` → `progress/gate/release_child` → `progress/run`・`progress/run_failed`・`core/plan/lease`。`progress` から `core/plan` への向きは今と同じ一方向で、`core/plan` は `progress` を読まない。輪は無い。
 
-分け方の理由: 見張りは、ステップごとに起動する別のプロセスなので、起動を速くするために標準ライブラリだけで動くモジュールに置く（設計書の「入出力のコントラクト」の見張りの起動）。子の記録のロック・起動の識別値・起動からの時計の読み方は、見張りとプランの親（`steps`）の両方が使う。そのため、これらも `lease` に置き、`steps` はそれを読む。同じ事実（ロックの取り方・識別値の読み方）を 2 か所に持たないためである。記録を外すやり直しは、`retry` の受け口（`finishing`）が 700 行あり、条件と手順の数が多いので、新しいモジュール `release_child` に分ける。
+分け方の理由: 見張りは、ステップごとに起動する別のプロセスである。そのため起動を速くするよう、標準ライブラリだけで動くモジュールに置く（設計書の「入出力のコントラクト」の見張りの起動）。子の記録のロック・起動の識別値・起動からの時計の読み方は、見張りとプランの親（`steps`）の両方が使う。そのため、これらも `lease` に置き、`steps` はそれを読む。同じ事実（ロックの取り方・識別値の読み方）を 2 か所に持たないためである。記録を外すやり直しは、新しいモジュール `release_child` に分ける。`retry` の受け口（`finishing`）が 700 行あり、条件と手順の数が多いためである。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ plugins/ndf/
 
 満たす決定: 決定 1・2・4、受け入れ条件 1・2
 
-分け方の理由: 決定 1・4。見張りの判断は、時刻と観測を引数に取る純粋な関数（`beat_decide`・`patrol_decide`・`stop_targets`・`exit_plan`）に分け、プロセスを起動しないテストで縛る（設計書の「テスト設計」）。ファイルとロックを触る関数（`claim`・`renew`）と、プロセスとスレッドを持つ入口（`main`）は分ける。ロックの取り方・識別値・時計は `steps` も使うので、公開の関数にする。
+分け方の理由: 決定 1・4。見張りの判断は、時刻と観測を引数に取る純粋な関数（`beat_decide`・`patrol_decide`・`stop_targets`・`exit_plan`）に分ける。これらはプロセスを起動しないテストで縛る（設計書の「テスト設計」）。ファイルとロックを触る関数（`claim`・`renew`）と、プロセスとスレッドを持つエントリポイント（`main`）は分ける。ロックの取り方・識別値・時計は `steps` も使うので、公開の関数にする。
 
 ### 関数の仕様
 
@@ -89,7 +89,7 @@ plugins/ndf/
 - `claim`・`renew`
   - 副作用: ロックのファイル（`steps/.lock`）と記録の書き込み（`files.write_json`。一時ファイルを書いてから置き換える）
 
-親の生死は `os.getppid()` が起動のときの値から変わったかで見る（親が落ちると init などに引き取られて変わる）。標準ライブラリだけで見られ、pid の使い回しに惑わされないためである。
+親の生死は、`os.getppid()` が起動のときの値から変わったかで見る。親が落ちると、init などに引き取られて値が変わる。この見方は標準ライブラリだけで済み、pid の使い回しに惑わされない。
 
 ### 異常系の処理
 
@@ -119,7 +119,7 @@ plugins/ndf/
 | `exit_plan` | `returncode >= 0` | `("code", returncode)` |
 | `exit_plan` | `returncode < 0` | `("signal", -returncode)`（`signal.signal(N, SIG_DFL)` の後に `os.kill(os.getpid(), N)`） |
 
-- 繰り返しの終わる条件: 見回りは 1 秒ごとで、`beat_decide` が `end` を返すか、`patrol_decide` が止めると返して止め終えたときに終わる。マーカーのプロセスを探す（環境を読む）のは、親が落ちた後にコマンドが終わった場合の更新の間隔（30 秒）ごとと、止めるときだけにする（決定 1）
+- 繰り返しの終わる条件: 見回りは 1 秒ごとに行う。`beat_decide` が `end` を返すか、`patrol_decide` が止めると返して止め終えたときに終わる。マーカーのプロセスを探す（環境を読む）のは、次の 2 つの時点だけにする（決定 1）。親が落ちた後にコマンドが終わった場合の、更新の間隔（30 秒）ごと。止めるとき
 - 計算量の注意: 見回りの 1 回は `poll()` と時計の読みだけで、ファイルも `/proc` も読まない
 
 ### 内部のデータと定数
@@ -175,7 +175,7 @@ plugins/ndf/
 
 満たす決定: 決定 1・2・3・4、受け入れ条件 1・2・3・5
 
-分け方の理由: 判定（`judge_record`）は、記録のバイト列・読み込みの誤り・このホストの識別値・起動からの時計・保存先がローカルか・親が動いているかを引数に取る純粋な関数にする。設計書の判定の図の分岐をそのまま表に写し、分岐ごとにテストで縛るためである。ロックの中で読み直して判定し予約するまでを `ensure_previous_stopped` が行い、親の落ちた記録の子の回収（#5004 のマーカーでの停止）はロックを放して行う（設計書の「起動の手順」の 1）。`ensure_previous_stopped` は今の「止めた pid を返す」から「判定して予約を書く」に責務が変わるので、引数に `launch` と `lease` を足す。止まりの結果に `child_record` を載せるため、`StepRefused` に欄を足す。
+分け方の理由: 判定（`judge_record`）は純粋な関数にする。引数は、記録のバイト列・読み込みの誤り・このホストの識別値・起動からの時計・保存先がローカルか・親が動いているかである。設計書の判定の図の分岐をそのまま表にコピーし、分岐ごとにテストで縛るためである。ロックの中で読み直し、判定し、予約するまでを `ensure_previous_stopped` が行う。親の落ちた記録の子の回収（#5004 のマーカーでの停止）は、ロックを放して行う（設計書の「起動の手順」の 1）。`ensure_previous_stopped` の責務は、今の「止めた pid を返す」から「判定して予約を書く」に変わる。そのため引数に `launch` と `lease` を足す。止まりの結果に `child_record` を載せるため、`StepRefused` に欄を足す。
 
 ### 関数の仕様
 
@@ -191,7 +191,7 @@ plugins/ndf/
 | `_drop_if_ours` | 同上 | 新設 | `_drop_if_ours(path: Path, launch: str, lease: lease.Lease) -> None` | ロックの中で記録の `launch` が同じときだけ消す |
 | `child_record_metrics` | 同上 | 新設 | `child_record_metrics(step_id: str, path: Path, raw: Optional[bytes], reason: str, expires: Optional[float] = None) -> dict[str, Any]` | 停止結果に載せる値を作る。記録から読んだ値は整数か数と確かめた `pid`・`started`・`seen` だけを写す |
 
-`Verdict` は `@dataclass(frozen=True)` で、`action`（`go`・`release`・`recover`・`legacy`・`refuse`）・`reason`（`refuse` のときの `lease`・`active`・`no_seen`・`corrupt`・`inaccessible`・`remote_store`。`release` のときの `expired`・`rebooted`）・`expires`（`lease` のとき）を持つ。
+`Verdict` は `@dataclass(frozen=True)` で、`action`・`reason`・`expires` を持つ。`action` は `go`・`release`・`recover`・`legacy`・`refuse` のどれかである。`reason` は、`refuse` のとき `lease`・`active`・`no_seen`・`corrupt`・`inaccessible`・`remote_store`、`release` のとき `expired`・`rebooted` である。`expires` は `lease` のときに持つ。
 
 - `ensure_previous_stopped`
   - 事後条件: 戻ったとき、記録は今の `launch` の予約である。`StepRefused` のとき、記録は変わっていない（回収で止めたプロセスはある）
@@ -230,7 +230,7 @@ plugins/ndf/
 | `ensure_previous_stopped` | `recover` で止め終え、読み直した記録のバイト列が止める前と同じ | 判定し直さずに予約で置き換える |
 | `ensure_previous_stopped` | `recover` の後、記録が変わっている | 読み直した記録で判定をやり直す |
 
-`here` が None のときの扱いは設計書に無く、この詳細設計で決めた。macOS などでは `boot_id` と PID の名前空間を読めない。そのため、同じホストの記録を今と同じく組の生死で扱い、受け入れ条件 5（前の版の同じホストの記録の扱いを変えない）と同じ振る舞いを保つ。別のホストの記録は確かめる材料が無いので、利用者に戻す（E4）。
+`here` が None のときの扱いは設計書に無く、この詳細設計で決めた。macOS などでは `boot_id` と PID の名前空間を読めない。そのため、同じホストの記録を今と同じく組の生死で扱う。受け入れ条件 5（前の版の同じホストの記録の扱いを変えない）と同じ振る舞いを保つためである。別のホストの記録は確かめる材料が無いので、利用者に戻す（E4）。
 
 - 繰り返しの終わる条件: `ensure_previous_stopped` の判定し直しは、回収のたびに記録が別の予約に変わった場合にだけ続く。別の予約は親が動いているので次の判定が `active` で止まり、2 回目で終わる
 
@@ -241,7 +241,7 @@ plugins/ndf/
 | ローカルのファイルシステムの一覧 | 定数 | `steps.py` の `LOCAL_FS` | `ext2`・`ext3`・`ext4`・`xfs`・`btrfs`・`tmpfs`・`overlay`・`zfs`・`apfs`・`hfs` |
 | 期限の方針の名前 | 定数 | `steps.py` の `CHILD_LEASE` | `plan.child-lease` |
 
-ファイルシステムの種類は `psutil.disk_partitions(all=True)` の、保存先の実パスに最も長く一致するマウントポイントの `fstype` で決める。標準ライブラリの `os.statvfs` は種類を返さず、`/proc/self/mountinfo` は Linux にしか無いためである。
+ファイルシステムの種類は `psutil.disk_partitions(all=True)` から決める。保存先の実パスに最も長く一致するマウントポイントの `fstype` を使う。標準ライブラリの `os.statvfs` は種類を返さず、`/proc/self/mountinfo` は Linux にしか無いためである。
 
 ### 並行と排他
 
@@ -292,7 +292,7 @@ plugins/ndf/
 | `_note_created` | 同上 | 新設 | `_note_created(path: Path, launch: str, created: Optional[float], lease: lease.Lease) -> None` | ロックの中で記録の `launch` が同じなら `created`（見張りの作成時刻。#5004 の `_created_of`）を書き足す |
 | `_read_notice` | 同上 | 新設 | `_read_notice(fd: int, launch: str) -> Optional[str]` | 見張りが終わった後に知らせのパイプを読み、`launch` が同じ行の理由を返す。無ければ None |
 
-#5004 の詳細設計では、子の記録の `created` を起動の直後に `_write_pid` が書いた。この設計では記録を書くのが予約（親）と受け取り（見張り）に分かれるので、見張りを起動した後に `_note_created` が書き足す。記録の書き込みはステップごとに 1 回増え、設計書の決定 1 の見積もり（予約と受け取りの 2 回）に 1 回（約 0.9 ミリ秒）が加わる。作成時刻を親が起動の前に書く案は採らない。`psutil` の作成時刻は OS の起動の時刻（秒の単位）から計算するので、起動の前に読んだ実時間の時刻が子孫の作成時刻より後になりうり、絞り込みの下限に使えないためである（#5004 の決定 1 の「以上」で比べる理由と同じ）。
+#5004 の詳細設計では、子の記録の `created` を起動の直後に `_write_pid` が書いた。この設計では、記録を書くのが予約（親）と受け取り（見張り）に分かれる。そのため、見張りを起動した後に `_note_created` が書き足す。記録の書き込みはステップごとに 1 回増える。設計書の決定 1 の見積もり（予約と受け取りの 2 回）に、1 回（約 0.9 ミリ秒）が加わる。作成時刻を親が起動の前に書く案は採らない。`psutil` の作成時刻は、OS の起動の時刻（秒の単位）から計算する。そのため、起動の前に読んだ実時間の時刻が子孫の作成時刻より後になりうり、絞り込みの下限に使えない。#5004 の決定 1 で「以上」で比べる理由と同じである。
 
 - `run`
   - 事後条件: 戻ったとき、記録の `launch` が自分の予約なら記録は消えている（`_drop_if_ours`）
@@ -327,7 +327,7 @@ plugins/ndf/
 
 満たす決定: 決定 3、受け入れ条件 3
 
-分け方の理由: `metrics.child_record` は、ステップの欠け（`gaps`）を回の結果へ運ぶ今の経路と同じ形で運ぶ（`records._keep_step_gaps`・`recorded_step_gaps`）。耐久ワークフローの最後の値（`final`）はステップの細かい欄を持たないので、状態の保存先の記録を介すためである。
+分け方の理由: `metrics.child_record` は、ステップの欠け（`gaps`）を回の結果へ運ぶ今の経路（`records._keep_step_gaps`・`recorded_step_gaps`）と同じ形で運ぶ。耐久ワークフローの最後の値（`final`）はステップの細かい欄を持たない。そのため、状態の保存先の記録を介す。
 
 ### 関数の仕様
 
@@ -369,7 +369,7 @@ plugins/ndf/
 | `child_record_detail` | 同上 | 新設 | `child_record_detail(rec: Mapping[str, Any]) -> str` | 説明に足す文（記録の絶対パス・確かめた数の欄・`reason` ごとの文。決定 3 の「利用者に確かめてもらうこと」の表） |
 | `child_record_routes` | 同上 | 新設 | `child_record_routes(machine_id: str, stage: str, stop: int, rec: Mapping[str, Any]) -> tuple[dict[str, Any], Optional[str]]` | 次の手と、利用者に頼むこと（`metrics.needs_user` の値）を返す |
 
-`needs_user` は結果の最上位の欄にせず、`metrics.needs_user`（利用者に頼むことの文）にする。結果のスキーマ（`contracts/schemas/result.schema.json`）は最上位に知らない欄を許さず、`metrics` は欄を決めていないためである。設計書の「停止理由の種類と結果 JSON のコントラクトの形は保つ」を、スキーマを変えずに満たす。
+`needs_user` は結果の最上位の欄にせず、`metrics.needs_user`（利用者に頼むことの文）にする。理由は、結果のスキーマ（`contracts/schemas/result.schema.json`）が最上位に知らない欄を許さず、`metrics` は欄を決めていないためである。設計書の「停止理由の種類と結果 JSON のコントラクトの形は保つ」を、スキーマを変えずに満たす。
 
 `routes.retry` の `<利用者の回答>` は、今の `ask`（`run_failed.cmd` の `ask=("reason",)`）で空けておく。`--release-child`・`--stop`・`--confirm` の値は事象から埋める。
 
@@ -392,7 +392,7 @@ plugins/ndf/
 
 満たす決定: 決定 3、受け入れ条件 4
 
-分け方の理由: 設計書の「記録を外すやり直しの条件と手順」の 1〜7 を `release` に順に並べ、条件の確かめ（手順 4）を `_check` に、退避（手順 6 の後半）を `_move_aside` に分ける。確定済みの送り直し（手順 2）は作業の排他を取らずに読むので、今の `_replayed_reopen` と同じく別の関数（`replayed_release`）にする。解除の途中かを決める関数（`releasing_of`）は、`release` と、通常の `retry` を断る `finishing._retry_stopped` と、結果の次の手を組む `run._failed_report` の 3 か所が使うので、1 つにする。
+分け方の理由: 設計書の「記録を外すやり直しの条件と手順」の 1〜7 を、`release` に順に並べる。条件の確かめ（手順 4）は `_check` に、退避（手順 6 の後半）は `_move_aside` に分ける。確定済みの送り直し（手順 2）は、作業の排他を取らずに読む。そのため、今の `_replayed_reopen` と同じく別の関数（`replayed_release`）にする。解除の途中かを決める関数（`releasing_of`）は 1 つにする。使うのは `release`、通常の `retry` を断る `finishing._retry_stopped`、結果の次の手を組む `run._failed_report` の 3 か所である。
 
 ### 関数の仕様
 
@@ -417,7 +417,7 @@ plugins/ndf/
 - `_move_aside`
   - 副作用: ディレクトリとファイルの権限を変え、`os.replace` で移す（同じファイルシステムの中なので不可分）
 
-退避先の名前は `<ステップ>-<--stop の番号>-<fingerprint>.pid.json` にする（設計書の「入出力のコントラクト」）。工程の状態の保存先は `run.step_dir`（工程・ステップ・世代から決まる）で求め、`--release-child` のパスと照らす。
+退避先の名前は `<ステップ>-<--stop の番号>-<fingerprint>.pid.json` にする（設計書の「入出力のコントラクト」）。工程の状態の保存先は `run.step_dir`（工程・ステップ・世代から決まる）で求め、`--release-child` のパスと突き合わせる。
 
 ### 異常系の処理
 
@@ -480,7 +480,7 @@ plugins/ndf/
 
 満たす決定: 決定 2
 
-分け方の理由: 値を 1 か所に置き、プランの親（`steps`）だけが読む。見張りへは起動の引数で渡し、見張りが上限の表を読まないようにする（標準ライブラリだけで起動するため）。
+分け方の理由: 値を 1 か所に置き、プランの親（`steps`）だけが読む。見張りへは起動の引数で渡し、見張りが上限の表を読まないようにする。見張りを標準ライブラリだけで起動するためである。
 
 ### 関数の仕様
 
