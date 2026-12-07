@@ -126,18 +126,19 @@ def _source_row(root: Path, git: Git, head: str, moved: Mapping[str, str]) -> li
 
 
 def write_approved_source(
-    root: Path, git: Git, head: str, history: Sequence[tuple[str, str, str]], lists: Sequence[Sequence[Mapping[str, Any]]]
+    root: Path, git: Git, head: str, history: Sequence[tuple[str, str, str]], lists: Callable[[], Sequence[Sequence[Mapping[str, Any]]]]
 ) -> Optional[str]:
     """追跡していない用語集の SSOT を、移し終えて中身が同じと確かめた参照だけ直す。書いたパスを返す（書かなければ None）。
 
-    最も新しい承認の行の書き換える前と後の SHA-256 が、今の中身と今求めた中身の両方に合うときだけ書く。"""
+    最も新しい承認の行の書き換える前と後の SHA-256 が、今の中身と今求めた中身の両方に合うときだけ書く。承認の一覧（`lists`）は、
+    直す参照があるときだけ読む。"""
     existing = _existing(git)
     moved = {m.source: m.target for m in verified_moves(root, git, head, history, existing)}
     got = issues_refs.untracked_source_rewrite(root, git, head, moved)
     if got is None:
         return None
     path, before, after = got
-    row = next((r for rows in reversed(lists) for r in rows if r.get("path") == path), None)
+    row = next((r for rows in reversed(lists()) for r in rows if r.get("path") == path), None)
     if row is None or (row.get("before"), row.get("after")) != (_body_sha(before), _body_sha(after)):
         return None
     issues_refs.write_over(root / path, after)

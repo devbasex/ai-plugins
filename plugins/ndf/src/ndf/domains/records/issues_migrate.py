@@ -836,10 +836,11 @@ def _write_source(root: Path, approvals: Approvals, got: dict[str, Any]) -> dict
 
     移行の記録の履歴（実際に移し終えた組）から求めるので、移せなかった文書を指す参照は書き換えず、途中で止まってももう一度実行すれば続く。"""
     record = _load_record(root)
-    if approvals.rows is None or record is None or record.stage != issues_decide.DONE or got["status"] != "ok":
+    rows = approvals.rows
+    if rows is None or record is None or record.stage != issues_decide.DONE or got["status"] != "ok":
         return got
     git = Git(root)
-    written = issues_untracked.write_approved_source(root, git, head_and_ref(git)[0], record.history, approvals.rows(root))
+    written = issues_untracked.write_approved_source(root, git, head_and_ref(git)[0], record.history, lambda: rows(root))
     if written is None:
         return got
     items = [i for i in got["items"] if not (i["category"] == "left" and i["path"] == written)]
