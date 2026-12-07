@@ -58,7 +58,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `reap_child` | `plugins/ndf/src/ndf/domains/relay/child_reap.py` | 新設 | `reap_child(child: Any, deadline: float, clock: Callable[[], float], tick: float) -> bool` | 子を `terminate(force=True)` で止め、`deadline` までに終わりを確かめたら真。待つ間はマスター側を読み捨てる |
+| `reap_child` | `plugins/ndf/src/ndf/domains/relay/child_reap.py` | 新設 | `reap_child(child: Any, deadline: float, clock: Callable[[], float], tick: float) -> bool` | 子を `terminate(force=True)` で止め、終わりを確かめたら真。`deadline` を過ぎても `2 × tick` 秒の猶予の間は確かめを続け、猶予が尽きても子が生きていれば偽。待つ間はマスター側を読み捨てる |
 | `StopSteps._stop_child` | `plugins/ndf/src/ndf/domains/relay/wrapper_stop.py` | 変更 | 変えない（`(self, sec, deadline=None) -> bool`） | 期限を決めて `reap_child(sec.child, deadline, self.clock, self.s.tick)` を返す |
 | `_reaped` | `plugins/ndf/src/ndf/domains/relay/launch_target.py` | 変更 | 変えない（`(child) -> bool`） | `reap_child(child, time.monotonic() + limits.seconds("relay.child-exit"), time.monotonic, 0.05)` を返す（`relay.child-exit` は子の終わりを待つ秒の設定で、5 秒。今の `_reaped` と同じ読み方） |
 

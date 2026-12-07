@@ -18,7 +18,8 @@ DRAIN_BYTES = 65536  # 1 回の読み捨ての上限
 
 
 def reap_child(child: Any, deadline: float, clock: Callable[[], float], tick: float) -> bool:
-    """子を `terminate(force=True)` で止め、`deadline`（`clock` の時刻）までに終わりを確かめたら真。
+    """子を `terminate(force=True)` で止め、終わりを確かめたら真。`deadline`（`clock` の時刻）を過ぎても `2 × tick` 秒の猶予の間は
+    確かめを続け、猶予が尽きても子が生きていれば偽。
 
     待つ間はマスター側（`child.fd`）を `select` で最大 `tick` 秒待って読み捨てる。EOF・`EIO` の後と `fd` の無い子は、読まずに
     眠って待つ。期限を過ぎたと分かったら、偽を返す前に `2 × tick` 秒の猶予（時刻で区切る）の間、同じ確かめを続ける。
@@ -26,6 +27,8 @@ def reap_child(child: Any, deadline: float, clock: Callable[[], float], tick: fl
     if not child.isalive():
         return True
     if _terminate_within(child, deadline - clock()):
+        return True
+    if not child.isalive():  # terminate の直後に終わっていれば読みを待たない
         return True
     fd: Optional[int] = getattr(child, "fd", None)
     until, graced = deadline, False
