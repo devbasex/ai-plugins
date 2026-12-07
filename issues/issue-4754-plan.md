@@ -17,7 +17,7 @@
 | `plugins/ndf/contracts/limits/cross-review.pr-head-catch-up.json` | 新設。読み直しの回数（`attempts`: 6）・間隔（`interval`: 10 秒）・最初の読み込みからの実経過の上限（`budget`: 120 秒）・読み手 |
 | `plugins/ndf/src/ndf/domains/crossreview/threads.py` | スレッドの一覧に期限と古い head での打ち切り（`Window`・`Expired`・`HeadMoved`）と、1 回の読み込み全体を絶対期限で打ち切る `bounded` を足し、`patient` が期限を超えて待たない |
 | `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.repository` に時間の上限の秒（`timeout`）を渡せるようにし、期限の内でだけ再送する口 `GitHub.within` を足す |
-| `plugins/ndf/src/ndf/adapters/github_limits.py` | `RetryWithin` に、5xx の再送も残り時間で止める `every` を足す |
+| `plugins/ndf/src/ndf/adapters/github_limits.py` | `RetryWithin` に、5xx の再送も残り時間で止める `every` を足す。送る直前に期限を確かめるクライアント `deadline_client`（既存の `_ThenCall` を使う）と、期限切れの例外 `Expired` を足す |
 | `plugins/ndf/src/ndf/domains/crossreview/carry.py` | `read_prior` を消し、`read_threads` と `read_comments` に分ける |
 | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | `must_check`・`behind`・`catch_up` を足し、`why_unread` の確認が必要かの条件を `must_check` に分ける |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | `drive`・`_drive_rounds` の起動の始めを、対象のリポジトリの確かめ → 読み直し → 一致の判定 → PR コメントの順にする |
