@@ -129,9 +129,10 @@ def test_check_reads_the_state_once_for_roots_of_the_same_repository(tmp_path: P
     _write(a, "issues/7/design.md")
     _write(b, "issues/7/design.md")
     _write(b, "issues/8/design.md")
-    hub = FakeHub("o/r", {7: "CLOSED", 8: "OPEN"})
-    got = _check([a, b], {a: hub, b: hub})
-    assert hub.calls == [[7, 8]]
+    # 大文字と小文字だけが違うリポジトリ名は同じリポジトリとして 1 回だけ照会する
+    hub_a, hub_b = FakeHub("O/R", {7: "CLOSED", 8: "OPEN"}), FakeHub("o/r", {7: "CLOSED", 8: "OPEN"})
+    got = _check([a, b], {a: hub_a, b: hub_b})
+    assert (hub_a.calls, hub_b.calls) == ([[7, 8]], [])
     assert [(r["root"], r["path"]) for r in _rows(got, "stale_docs")] == [(str(a), "issues/7"), (str(b), "issues/7")]
 
 
@@ -212,21 +213,15 @@ def test_check_without_credentials_reports_unreadable_like_a_failed_query(root: 
     assert [r["path"] for r in _rows(got, "unreadable")] == ["issues/7"]
 
 
+def _must_not_be_called(root: Path) -> FakeHub:
+    pytest.fail("Issue のディレクトリが無い作業場所で GitHub のクライアントを作った")
+
+
 def test_check_without_issue_directories_does_not_ask_for_credentials(root: Path) -> None:
     _write(root, "issues/issue-5-design.md")
-    got = issues_cmd.check([root], _no_credentials)
+    got = issues_cmd.check([root], _must_not_be_called)
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "check_failed")
     assert [r["category"] for r in got["items"]] == ["legacy_layout"]
-
-
-def test_check_reads_once_when_repository_names_differ_only_in_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    git_sandbox.isolate_git(tmp_path, monkeypatch)
-    a, b = _repo(tmp_path, "r"), _repo(tmp_path, "r2")
-    _write(a, "issues/7/design.md")
-    _write(b, "issues/8/design.md")
-    hub_a, hub_b = FakeHub("Owner/Repo", {7: "CLOSED", 8: "OPEN"}), FakeHub("owner/repo", {7: "CLOSED", 8: "OPEN"})
-    _check([a, b], {a: hub_a, b: hub_b})
-    assert (hub_a.calls, hub_b.calls) == ([[7, 8]], [])
 
 
 @pytest.mark.parametrize("source", ["../outside/g.json", "link/g.json"])

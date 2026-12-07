@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import fnmatch
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -86,31 +85,105 @@ def stale_items(dirs: Sequence[IssueDir], closed: Mapping[int, bool], unread: fr
     return rows
 
 
-# glob の 1 つのワイルドカード（`*`・`?`・`[...]`）
-_WILDCARD = re.compile(r"\*+|\?|\[!?\]?[^\]]*\]")
+_STAR = "*"
+# 旧い形のパスの、番号の並びの後の状態（接頭辞の後の 1 文字目・番号の続き・`-` の直後・残りの名前）
+_FIRST, _DIGITS, _DASH, _NAME_STATE = "first", "digits", "dash", "name"
+_NOT_IN_NAME = "/\r\n"
 
 
-def _filled(m: re.Match[str]) -> str:
-    """ワイルドカードを埋める 1 つの例。`*` は番号の続きと名前の両方になれる `1-x`、`?` は `1`、`[...]` は最初の文字。"""
-    token = m.group(0)
-    if token.startswith("*"):
-        return "1-x"
-    if token == "?" or token.startswith("[!"):
-        return "1"
-    return token[1]
+def _glob_tokens(glob: str) -> list[str]:
+    """glob を `fnmatch` と同じ規則で 1 文字ずつの要素（`*`・`?`・`[...]`・1 文字）に分ける。閉じない `[` は文字として扱う。"""
+    tokens: list[str] = []
+    i = 0
+    while i < len(glob):
+        c = glob[i]
+        if c == "*":
+            while i < len(glob) and glob[i] == "*":
+                i += 1
+            tokens.append(_STAR)
+            continue
+        if c == "[":
+            j = i + 1
+            if j < len(glob) and glob[j] == "!":
+                j += 1
+            if j < len(glob) and glob[j] == "]":
+                j += 1
+            while j < len(glob) and glob[j] != "]":
+                j += 1
+            if j < len(glob):
+                tokens.append(glob[i : j + 1])
+                i = j + 1
+                continue
+        tokens.append(c)
+        i += 1
+    return tokens
+
+
+def _token_matches(token: str, c: str) -> bool:
+    if token == "?":
+        return True
+    if len(token) > 1:
+        return fnmatch.fnmatchcase(c, token)
+    return token == c
+
+
+def _legacy_steps(state: Any, c: str, prefix: str) -> list[Any]:
+    """旧い形のパス `<接頭辞><番号の並び>-<名前>` を読む非決定性の状態遷移。"""
+    if isinstance(state, int):
+        if prefix[state] != c:
+            return []
+        return [state + 1] if state + 1 < len(prefix) else [_FIRST]
+    if state == _FIRST:
+        return [_DIGITS] if c in "123456789" else []
+    if state == _DIGITS:
+        return [_DIGITS] if c.isascii() and c.isdigit() else [_DASH] if c == "-" else []
+    if c in _NOT_IN_NAME:
+        return []
+    return [_DIGITS, _NAME_STATE] if state == _DASH and c in "123456789" else [_NAME_STATE]
+
+
+def _legacy_witness(glob: str) -> Optional[str]:
+    """glob と旧い形のパスの両方に当たるパスの 1 つ。無ければ None。
+
+    glob の位置と旧い形の状態の組をたどって、文字クラス・`?`・`*` が許す文字と旧い形の規則が両立するかを確かめる。
+    文字は、glob と規則が区別する文字と、どちらも区別しない文字 1 つだけを試せば足りる。"""
+    prefix = f"{issue_docs.folder()}/{issue_docs.PREFIX}"
+    tokens = _glob_tokens(glob)
+    known = set(glob) | set(prefix) | set("0123456789-") | set(_NOT_IN_NAME)
+    alphabet = sorted(known) + [next(c for c in "x_~あ" if c not in known)]
+    start: tuple[int, Any] = (0, 0)
+    seen: dict[tuple[int, Any], str] = {start: ""}
+    queue = [start]
+    while queue:
+        i, state = queue.pop(0)
+        path = seen[(i, state)]
+        if i == len(tokens) and state == _NAME_STATE:
+            return path
+        nexts: list[tuple[tuple[int, Any], str]] = []
+        if i < len(tokens):
+            token = tokens[i]
+            if token == _STAR:
+                nexts.append(((i + 1, state), path))
+            for c in alphabet:
+                if token == _STAR or _token_matches(token, c):
+                    nexts += [((i if token == _STAR else i + 1, s), path + c) for s in _legacy_steps(state, c, prefix)]
+        for key, text in nexts:
+            if key not in seen:
+                seen[key] = text
+                queue.append(key)
+    return None
 
 
 def _is_legacy_glob(glob: str) -> bool:
     """用語集の検査の対象パスの glob が、旧い形のファイルに当たり、新しい形のファイルに当たらないか。
 
-    ワイルドカードを埋めた例が旧い形のパスの定義（`issue_docs.legacy_parts`）に当たるか、どの番号・名前でも当たる glob が
-    旧い形の例に当たれば旧い形とみなす（`issues/issue-53*-design.md` や任意の文書名も拾う）。"""
+    旧い形に当たるかは、glob と旧い形のパスの規則の両方に当たるパスがあるかで決め、見つけたパスを旧い形のパスの定義
+    （`issue_docs.legacy_parts`）で確かめ直す（`issues/issue-53*-design.md`・`issues/issue-[0-9][0-9]-design.md` や任意の文書名も拾う）。"""
     names = (*issue_docs.KINDS.values(), "design-decisions.md")
-    current = [f"{issue_docs.folder()}/1/{name}" for name in names]
-    if any(fnmatch.fnmatchcase(p, glob) for p in current):
+    if any(fnmatch.fnmatchcase(f"{issue_docs.folder()}/1/{name}", glob) for name in names):
         return False
-    legacy = [f"{issue_docs.folder()}/{issue_docs.PREFIX}1-{name}" for name in names]
-    return issue_docs.legacy_parts(_WILDCARD.sub(_filled, glob)) is not None or any(fnmatch.fnmatchcase(p, glob) for p in legacy)
+    witness = _legacy_witness(glob)
+    return witness is not None and issue_docs.legacy_parts(witness) is not None
 
 
 def legacy_items(

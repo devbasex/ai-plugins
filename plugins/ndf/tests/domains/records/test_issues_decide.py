@@ -89,10 +89,16 @@ def test_legacy_items_lists_old_form_files_references_and_globs() -> None:
     assert all(r["root"] == "/w" for r in got)
 
 
-@pytest.mark.parametrize("glob", ["issues/issue-53*-design.md", "issues/issue-*-notes.md", "issues/issue-5300*"])
+@pytest.mark.parametrize(
+    "glob", ["issues/issue-53*-design.md", "issues/issue-*-notes.md", "issues/issue-5300*", "issues/issue-[0-9][0-9]-design.md"]
+)
 def test_legacy_items_reports_a_glob_narrowed_by_number_or_with_any_document_name(glob: str) -> None:
     got = decide.legacy_items([], [], None, globs=(glob, "issues/**/*.md"))
     assert [r["path"] for r in got] == [glob]
+
+
+def test_legacy_items_does_not_report_a_glob_whose_character_class_cannot_start_a_number() -> None:
+    assert decide.legacy_items([], [], None, globs=("issues/issue-[!0-9]*-design.md",)) == []
 
 
 def test_verdict_follows_the_table_from_the_top() -> None:
