@@ -159,11 +159,21 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Guard` | `core/change_request.py` | 新設（型） | `Callable[[Sequence[str]], Optional[list[str]]]` | 本文の並びを伏せた並びにする関数。照会に失敗したら None |
-| `check_items` | `core/change_request.py` | 新設 | `check_items(raw: Any) -> tuple[list[dict[str, Any]], list[str]]` | 記録を項目の並びと、形の誤りの文の並びに分ける |
+| `check_items` | `core/change_request.py` | 新設 | `check_items(raw: Any, *, guarded: bool = False) -> tuple[list[dict[str, Any]], list[str]]` | 記録を項目の並びと、形の誤りの文の並びに分ける。`guarded` は、NDF が秘匿した後の記録を確かめるときに真にする（下の表） |
 | `guard_items` | `core/change_request.py` | 新設 | `guard_items(items: Sequence[Mapping[str, Any]], guard: Guard) -> list[dict[str, Any]]` | 形を通った項目の `finding`・`reason` を伏せる。照会に失敗したら `withheld` の項目にする |
 | `publisher_guard` | `core/change_request.py` | 新設 | `publisher_guard(publisher: Publisher) -> Guard` | `run_log.redact` の後に `publisher.guarded(*texts, assume_public=True)` を通す関数を組む。`GitHubError` なら None を返す |
 | `guard_change_request` | `core/worker_outcome.py` | 新設 | `guard_change_request(checked: Checked, guard: Guard) -> Checked` | 確かめた outputs に `change_request` があれば、形の確かめと秘匿を通した値に置き換える。形の誤りは欠け（`gaps`）にする |
 | 結果を返す箇所 | `core/worker.py` | 変更 | 変えない | `require_outputs` の直後に、作業場所のリモートの GitHub クライアントで組んだ `publisher_guard` を渡して `guard_change_request` を呼ぶ |
+
+- `check_items`
+  - 担当が返す未加工の入力（`guarded=False`）と、NDF が秘匿した後の出力（`guarded=True`）で、確かめる条件を分ける。承認ゲートの待ち（`change_request_verdict`）は保存済みの記録を `guarded=True` で確かめ直す
+
+    | 条件 | 未加工の入力（`guarded=False`） | 秘匿した後の出力（`guarded=True`） |
+    | --- | --- | --- |
+    | `items` が無い・空、`outcome` が `fixed`・`deferred` 以外 | 誤り | 誤り |
+    | `withheld` を持つ項目 | 誤り（担当は本文を伏せられないので、`withheld` を見送りの理由の代わりに受け付けない） | `withheld: true` で、`finding`・`reason` が null なら有効 |
+    | 理由（`reason`）が無い・空の `deferred` | 誤り | `withheld: true` の項目なら有効。ほかは誤り |
+    | `finding` が無い・空 | 誤り | `withheld: true` の項目なら有効。ほかは誤り |
 
 - `guard_items`
   - 事後条件: 返す項目の `finding`・`reason` は、2 つの秘匿を通した値か、`withheld` の項目である。`withheld` の項目は `{"finding": null, "outcome": "deferred", "reason": null, "withheld": true}` である。`fixed` の項目に `withheld` が付くときは、`outcome` を `fixed` のまま残す（決定 3）
@@ -198,7 +208,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `check_items` | `fixed` と理由つきの `deferred` が通る | 項目が 1 つ | `items` が空・`outcome` が無い・理由が空の `deferred` が誤りになる |
+| `check_items` | `fixed` と理由つきの `deferred` が通る。`guarded=True` で `withheld` の `deferred`（`reason` が null）が通る | 項目が 1 つ | `items` が空・`outcome` が無い・理由が空の `deferred` が誤りになる。`guarded=False` で `withheld` を持つ項目が誤りになる |
 | `guard_items` | トークンの形の値と非公開のリポジトリへの参照が伏せられる | `fixed` の項目に照会の失敗が当たると `fixed` のまま `withheld` | 伏せる関数が None を返すと本文を残さない |
 | `guard_change_request` | ok の結果の `outputs.change_request` が伏せた値になる | `change_request` の無い起動は何も変えない | 形の誤りが `gaps` に載り、値が工程へ渡らない |
 
@@ -219,7 +229,7 @@ plugins/ndf/
 | `_fix_prompt` | `domains/crossreview/fixer.py` | 変更 | 変えない | 修正担当へ渡す足すべき内容（`--findings` で渡す項目）に `is_request_id` に当たる id があるときだけ、結果の形の見本に `fixed_part`・`deferred_part` を足し、一部だけ直したときに書くよう 1 行足す |
 | `_fix_record` | `domains/crossreview/fixer.py` | 変更 | 変えない | 今回の `--findings` で渡した変更要求の id の項目の形（`fixed_part` があれば `deferred_part` も必須）を確かめ、`run.guard` で伏せてから `apply_fix` へ渡す |
 | `FixRun.guard` | `domains/crossreview/fixer.py` | 新設（属性） | `guard: change_request.Guard` | PR の `Publisher` から組んだ `publisher_guard` |
-| `apply_fix` | `domains/crossreview/journal.py` | 変更 | 変えない | 項目に `fixed_part`・`deferred_part` があれば行に残す（今の `reason` と同じ扱い） |
+| `apply_fix` | `domains/crossreview/journal.py` | 変更 | 変えない | 項目の `split`・`withheld` を行に残し、`fixed_part`・`deferred_part` があれば行に残す（今の `reason` と同じ扱い） |
 | `cmd_run` | `domains/crossreview/cli.py` | 変更 | 変えない | `--findings` に `is_request_id` に当たる id があるときだけ、その id の行を `from_fixer` へ渡し、値を `outputs.change_request` に載せる。ほかの変更要求の id の行は読まない |
 
 指摘の id を変更要求の事象ごとに変えるのは、cross-review の状態が PR の番号で引き継がれるためである。固定の id `change-request` のままだと、同じ PR への 2 回目の変更要求で次のことが起きる。
@@ -230,22 +240,26 @@ plugins/ndf/
 変更要求を受けると工程の世代が変わるので、工程の id と世代の組は変更要求の事象ごとに 1 つに決まる。起動（`write_findings` が書く id）と出力（`cmd_run` が読む行）の両方を同じ id にそろえ、今回の要求に対応する行だけを使う。
 
 - `_fix_record`
-  - 事後条件: 状態ファイルの行に残る `reason`・`fixed_part`・`deferred_part` は、伏せた値か null（`withheld`）だけである
+  - 一部を直したかどうかは、本文を伏せる前に決める。担当の結果に `fixed_part` があれば `split: true`、無ければ `split: false` を項目に付け、そのあとで `reason`・`fixed_part`・`deferred_part` を伏せる。公開範囲を照会できずに 3 つの本文がすべて null になっても、`split` と `outcome` は真偽値と固定の値なので伏せずに残す。こうすると、本文を失っても `from_fixer` が直した部分と見送った部分の 2 つの outcome を復元できる
+  - 事後条件: 状態ファイルの行に残る `reason`・`fixed_part`・`deferred_part` は、伏せた値か null（`withheld`）だけである。行には `outcome`・`split`・`withheld`（照会に失敗したときだけ真）が必ずある
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_fix_record` | `fixed_part` があり `deferred_part` が無い | 直す担当の誤り | 形の確かめ | 項目を「決めていない」として取り込まない（今の、知らない `outcome` と同じ扱い） | 結果の `gaps` の「足すべき内容を扱っていない」 | 承認ゲートの待ちが記録の無いものとして止める |
-| `_fix_record` | 照会に失敗した | GitHub の失敗 | `guard` が None | `withheld` で残す | 承認資料に「伏せた」と載る | — |
+| `_fix_record` | 照会に失敗した | GitHub の失敗 | `guard` が None | 伏せる前に決めた `split` と `outcome` を残し、本文を null にして `withheld` で残す | 承認資料に「伏せた」と載る | — |
 
 ### 分岐の条件と結果
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `from_fixer` | `outcome` が `fixed` | `fixed` の 1 項目（`finding` は「変更要求の指摘の全体」） |
-| `from_fixer` | `outcome` が `deferred`、`fixed_part` が無い | `deferred` の 1 項目（`reason` は担当の理由） |
-| `from_fixer` | `outcome` が `deferred`、`fixed_part` と `deferred_part` がある | `fixed`（`finding` は `fixed_part`）と `deferred`（`finding` は `deferred_part`、`reason` は担当の理由）の 2 項目 |
+| `from_fixer` | `outcome` が `deferred`、`split` が偽 | `deferred` の 1 項目（`reason` は担当の理由） |
+| `from_fixer` | `outcome` が `deferred`、`split` が真、`withheld` が偽 | `fixed`（`finding` は `fixed_part`）と `deferred`（`finding` は `deferred_part`、`reason` は担当の理由）の 2 項目 |
+| `from_fixer` | `outcome` が `deferred`、`split` が真、`withheld` が真 | `{"finding": null, "outcome": "fixed", "reason": null, "withheld": true}` と `{"finding": null, "outcome": "deferred", "reason": null, "withheld": true}` の 2 項目。`fixed` を含むので、承認ゲートの待ちは head が `requested_head` と同じなら止める |
+
+`from_fixer` は、一部を直したかを本文の欄（`fixed_part`・`deferred_part`）の有無で判定しない。照会に失敗すると 2 つの欄がどちらも null になり、全件の見送りと区別できなくなるためである。全件の見送りとして扱うと、直しが push されず head が同じでも質問へ進んでしまう。
 | `from_fixer` | 行が無い・決めていない | None（`outputs.change_request` を載せない） |
 
 ### 既存の部品の再利用
@@ -258,7 +272,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `from_fixer` | 分岐の表の 3 つの行 | `withheld` の行から `withheld` の項目 | 行が無ければ None |
+| `from_fixer` | 分岐の表の 4 つの行 | `split` が真で `fixed_part`・`deferred_part` が null の `withheld` の行から、`fixed` と `deferred` の 2 項目 | 行が無ければ None |
 | `cmd_run` | 同じ PR への 2 回目の変更要求（世代が違う id）が修正担当に渡り、2 回目の行から `outputs.change_request` を組む | 1 回目の行が決定済みでも 2 回目の id は `pending` に入る | 前の世代の id の行しか無ければ `outputs.change_request` を載せない |
 | `_fix_record` | `fixed_part` に入れた秘密の形の値が状態ファイル・PR のコメント・結果の `outputs` のどれにも生で残らない | 変更要求の指摘の無いラウンドは今と同じ | `fixed_part` だけの結果を取り込まない |
 | `_fix_prompt` | 変更要求の指摘があれば見本に 2 つの欄がある | 無ければ変更の前と同じ本文 | — |
@@ -313,7 +327,7 @@ plugins/ndf/
 | `change_request_verdict` | 記録が無い・`check_items` が誤りを返す | 止める |
 | `change_request_verdict` | 記録に `request` があり、`request_id(今の工程の id, 今の世代)` と違う | 止める（前の変更要求の記録を今回の処理として使わない） |
 
-判定は `check_items` を使い、形の規則を `core/change_request.py` と 2 か所に持たない。
+判定は `check_items(record, guarded=True)` を使い、形の規則を `core/change_request.py` と 2 か所に持たない。判定が読むのは秘匿した後の記録なので、`withheld` の見送り（`reason` が null）を形の誤りとして止めない。
 
 ### 並行と排他
 
