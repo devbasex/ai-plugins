@@ -77,8 +77,8 @@ def branch_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument("--branch", action="append", required=True)
 
 
-def guide_clean_args(p: argparse.ArgumentParser) -> None:
-    """`guide-clean` の引数（組み立てのプランの手順 `guide-clean` が、テンプレートの差し込みで渡す）。"""
+def guide_head_args(p: argparse.ArgumentParser) -> None:
+    """`guide-head` の引数（組み立てのプランの手順 `guide-head` が、テンプレートの差し込みで渡す）。"""
     p.add_argument("--remote", required=True, help="版上げのブランチを取得するリモートの名前")
     p.add_argument("--branch", required=True, help="版上げのブランチ")
     p.add_argument("--worktree", required=True, help="書き足しの作業場所")

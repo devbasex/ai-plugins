@@ -42,15 +42,16 @@ def test_4304_the_assembly_plan_puts_the_guide_steps_before_the_material_and_pas
     launch = {"generation": 1, "batch": ["request-1"], "level": None, **VALUES}
     plan = release_ports.assembly_plan(launch, ["docs/release-guide.md"], _repo(tmp_path), "origin")
     ids = [s["id"] for s in plan["steps"]]
-    assert ids == ["guide-worktree", "guide", "guide-head", "guide-clean", "material", "gate", "reading", "present"]
+    assert ids == ["guide-worktree", "guide", "guide-head", "material", "gate", "reading", "present"]
     assert all("on_answer" not in s for s in plan["steps"])
     assert plan[worker_kinds.PLAN_KEY]["values"]["guides"] == ["docs/release-guide.md"]
-    assert plan["steps"][1]["run"][-1] == "release-guide" and plan["steps"][4]["run"][-1] == "release-material"
+    assert plan["steps"][1]["run"][-1] == "release-guide" and plan["steps"][3]["run"][-1] == "release-material"
     # 作業場所は組み立ての時点の HEAD から作り、書き足しの後の HEAD は PR でなく作業場所から読む
     assert plan["steps"][0]["run"][-2] == "c0"
     # 作り直した作業場所を片付けで消さないよう、作った時に git ディレクトリへ目印を書く（PR 5319 の r1-8）
     assert plan["steps"][0]["run"][-1] == release_ports.route.params()[release_local.WORKTREE_MARK].default
-    assert "approval-state" not in plan["steps"][2]["run"] and "rev-parse HEAD" in plan["steps"][2]["run"][2]
+    # 書き足しの後の HEAD の確かめと片付けは、取得の出力で読む NDF のコマンドが 1 回の取得で行う（PR 5319 の r4-3）
+    assert plan["steps"][2]["run"][:3] == ["ndf", "release-steps", "guide-head"]
 
 
 def test_4304_without_a_guide_the_assembly_plan_has_no_guide_steps_and_no_guide_worker(tmp_path):

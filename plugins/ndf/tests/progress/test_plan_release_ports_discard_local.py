@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from ndf.adapters import git_remote
 from ndf.core import route
 from ndf.progress import release_local
 from ndf.progress.plan import release_ports
@@ -50,14 +51,13 @@ def repo(tmp_path):
 
 def _add_worktree(root, marked=True, created=True):
     """NDF の組み立てと同じく作業場所を作る。`marked` なら、テンプレートの手順 `guide-worktree` と同じく git ディレクトリへ目印を書く。
-    `created` なら、目印の 2 行目にブランチを作業場所と一緒に作ったこと（`BRANCH_CREATED`）を書く。"""
+    `created` なら、目印の 2 行目にブランチを作業場所と一緒に作ったこと（`BRANCH_CREATED`）を、3 行目にブランチの作成の記録を書く。"""
     where = root / ".worktrees" / "release" / "v1.0.1"
     _git(root, "worktree", "add", "-q", str(where), BRANCH)
     if marked:
         mark = route.params()[release_local.WORKTREE_MARK].default
-        Path(_git(where, "rev-parse", "--absolute-git-dir"), str(mark)).write_text(
-            f"{BRANCH}\n{release_local.BRANCH_CREATED if created else ''}\n", encoding="utf-8"
-        )
+        made = f"{release_local.BRANCH_CREATED}\n{release_local.creation(root, BRANCH)}" if created else ""
+        Path(_git(where, "rev-parse", "--absolute-git-dir"), str(mark)).write_text(f"{BRANCH}\n{made}\n", encoding="utf-8")
     where.joinpath("bump.txt").write_text("x\n", encoding="utf-8")
     _git(where, "add", "bump.txt")
     _git(where, "commit", "-q", "-m", "bump")
@@ -114,7 +114,7 @@ def test_a_worktree_with_an_uncommitted_change_is_kept(repo):
 
 
 def test_pr_5319_without_a_worktree_a_published_branch_is_kept(repo):
-    """r3-4: 作業場所の目印が無いと NDF が作ったブランチと確かめられない。先端が公開済みでも、利用者が同じ名前で作ったブランチの
+    """r3-4: 作業場所の目印が無いと NDF が作ったブランチと確かめられない。HEAD が公開済みでも、利用者が同じ名前で作ったブランチの
     reflog だけに残る未公開のコミットを失わないよう残す。"""
     head = _git(repo, "rev-parse", BRANCH)
     assert _real(repo).discard_local(BRANCH, [head]) == f"{KEPT}ローカルのブランチ {BRANCH}"
@@ -125,6 +125,18 @@ def test_pr_5319_a_branch_that_existed_before_the_worktree_is_kept(repo):
     """r3-4: 目印が作業場所を NDF が作ったと示しても、ブランチが前からあった（2 行目が無い）なら、作業場所だけを消してブランチは残す。"""
     where = _add_worktree(repo, created=False)
     head = _git(where, "rev-parse", "HEAD")
+    assert _real(repo).discard_local(BRANCH, [head]) == f"{KEPT}ローカルのブランチ {BRANCH}"
+    assert not where.exists() and _has_branch(repo)
+
+
+def test_pr_5319_a_branch_the_user_made_again_under_the_same_name_is_kept(repo):
+    """r4-1・r4-2: 目印の残る作業場所を別のブランチへ切り替え、利用者が同じ名前でブランチを作り直すと、作成の記録が目印と変わる。
+    HEAD が公開済みでも、NDF が作った参照と確かめられないので残す（作業場所は目印が合い、失うものが無いので消す）。"""
+    where = _add_worktree(repo)
+    head = _git(where, "rev-parse", "HEAD")
+    _git(where, "switch", "-q", "-c", "other")
+    _git(repo, "branch", "-D", BRANCH)
+    _git(repo, "branch", BRANCH, head)
     assert _real(repo).discard_local(BRANCH, [head]) == f"{KEPT}ローカルのブランチ {BRANCH}"
     assert not where.exists() and _has_branch(repo)
 
@@ -207,36 +219,43 @@ def _origin(tmp_path, repo):
     return origin
 
 
-def test_pr_5319_the_cleanup_after_the_guide_removes_a_pushed_worktree_and_its_branch(tmp_path, repo):
-    """r2-7・r2-8: 書き足しの後の片付け（手順 `guide-clean`）は、リモートの版上げのブランチを取得し、失敗の後と同じ確かめで消す。"""
+def test_pr_5319_the_check_after_the_guide_returns_the_pushed_head_and_removes_the_worktree_and_its_branch(tmp_path, repo):
+    """r2-7・r2-8・r4-3: 書き足しの後の手順 `guide-head` は、リモートの版上げのブランチを 1 回取得して作業場所の HEAD が push 済みと
+    確かめ、その HEAD を返して、失敗の後と同じ確かめで消す。"""
     where = _add_worktree(repo)
+    head = _git(where, "rev-parse", "HEAD")
     _origin(tmp_path, repo)
-    assert release_local.clean_after_guide(repo, "origin", BRANCH, where) == ""
+    assert release_local.check_after_guide(repo, "origin", BRANCH, where) == (head, "")
     assert not where.exists() and not _has_branch(repo)
 
 
-def test_pr_5319_the_cleanup_after_the_guide_keeps_a_worktree_without_the_mark(tmp_path, repo):
+def test_pr_5319_the_check_after_the_guide_falls_back_on_a_git_without_fetch_porcelain(monkeypatch, tmp_path, repo):
+    """r4-5: `fetch --porcelain` を知らない Git（2.41 未満。終了コード 129）でも、`ls-remote` で読んだ SHA を取得して同じく片付ける。"""
+    where = _add_worktree(repo)
+    head = _git(where, "rev-parse", "HEAD")
+    _origin(tmp_path, repo)
+
+    def old_git(self, remote, *refspecs):
+        return subprocess.CompletedProcess([], git_remote.USAGE_ERROR, "", "error: unknown option `porcelain'")
+
+    monkeypatch.setattr(release_local.git.Git, "fetch_reported", old_git)
+    assert release_local.check_after_guide(repo, "origin", BRANCH, where) == (head, "")
+    assert not where.exists() and not _has_branch(repo)
+
+
+def test_pr_5319_the_check_after_the_guide_keeps_a_worktree_without_the_mark(tmp_path, repo):
     """r2-7: 成功の後でも、NDF が作った目印の無い作業場所（利用者が作り直したもの）は消さない。"""
     where = _add_worktree(repo, marked=False)
+    head = _git(where, "rev-parse", "HEAD")
     _origin(tmp_path, repo)
-    assert release_local.clean_after_guide(repo, "origin", BRANCH, where) == f"{KEPT}作業場所 {where}・ローカルのブランチ {BRANCH}"
+    kept = f"{KEPT}作業場所 {where}・ローカルのブランチ {BRANCH}"
+    assert release_local.check_after_guide(repo, "origin", BRANCH, where) == (head, kept)
     assert where.exists() and _has_branch(repo)
 
 
-def test_pr_5319_the_cleanup_after_the_guide_keeps_a_symbolic_branch_and_its_target(tmp_path, repo):
-    """r2-8: 成功の後でも、シンボリック参照のブランチは参照先を辿らずに残す。"""
-    _origin(tmp_path, repo)
-    _git(repo, "branch", "user-work", BRANCH)
-    _git(repo, "branch", "-D", BRANCH)
-    _git(repo, "symbolic-ref", f"refs/heads/{BRANCH}", "refs/heads/user-work")
-    head = _git(repo, "rev-parse", "refs/heads/user-work")
-    where = repo / ".worktrees" / "release" / "v1.0.1"
-    assert release_local.clean_after_guide(repo, "origin", BRANCH, where) == f"{KEPT}ローカルのブランチ {BRANCH}"
-    assert _git(repo, "rev-parse", "--verify", "-q", "refs/heads/user-work") == head
-
-
-def test_pr_5319_the_cleanup_after_the_guide_reads_the_fetched_tip_from_its_own_fetch(monkeypatch, tmp_path, repo):
-    """r3-5: 取得した先頭は取得の出力から読む。取得の直後にほかの取得が `FETCH_HEAD` を書き換えても、それを公開済みの先頭と取り違えない。"""
+def test_pr_5319_the_check_after_the_guide_stops_on_an_unpushed_head_even_if_fetch_head_is_rewritten(monkeypatch, tmp_path, repo):
+    """r3-5・r4-3: 取得した HEAD は取得の出力から読む。取得の直後にほかの取得が `FETCH_HEAD` を書き換えても、push していない HEAD を
+    公開済みと取り違えて返さず、止まって何も消さない。"""
     where = _add_worktree(repo)
     _origin(tmp_path, repo)
     _git(where, "commit", "-q", "--allow-empty", "-m", "not pushed")
@@ -249,13 +268,13 @@ def test_pr_5319_the_cleanup_after_the_guide_reads_the_fetched_tip_from_its_own_
         return done
 
     monkeypatch.setattr(release_local.git.Git, "fetch_reported", raced)
-    got = release_local.clean_after_guide(repo, "origin", BRANCH, where)
-    assert got == f"{KEPT}作業場所 {where}・ローカルのブランチ {BRANCH}"
+    with pytest.raises(release_local.LocalError, match="push されていない"):
+        release_local.check_after_guide(repo, "origin", BRANCH, where)
     assert where.exists() and _has_branch(repo)
 
 
-def test_pr_5319_the_cleanup_after_the_guide_keeps_everything_when_the_branch_cannot_be_fetched(repo):
+def test_pr_5319_the_check_after_the_guide_stops_when_the_branch_cannot_be_fetched(repo):
     where = _add_worktree(repo)
-    got = release_local.clean_after_guide(repo, "origin", BRANCH, where)
-    assert got.startswith(f"作業場所 {where} とローカルのブランチ {BRANCH} を残した")
+    with pytest.raises(release_local.LocalError, match="取得に失敗した"):
+        release_local.check_after_guide(repo, "origin", BRANCH, where)
     assert where.exists() and _has_branch(repo)

@@ -25,7 +25,7 @@
 | `sync-base` | 会話のセッション | `verify.sync_base`（メインディレクトリのベースブランチをそろえる） |
 | `config-snapshot`・`config-check` | 会話のセッション | `verify.snapshot`（利用者の設定のスナップショットと比べ） |
 | `cleanup` | 会話のセッション | `cleanup.sweep`（マージしたブランチの worktree を外す） |
-| `guide-clean` | 組み立てのプラン | `release_local.clean_after_guide`（書き足しの後に、作業場所とブランチを失敗の後の片付けと同じ確かめで消す。PR 5319 の r2-7・r2-8） |
+| `guide-head` | 組み立てのプラン | `release_local.check_after_guide`（書き足しの後の HEAD が push 済みかを取得の出力で確かめて `outputs.head` に返し、作業場所とブランチを失敗の後の片付けと同じ確かめで消す。PR 5319 の r2-7・r2-8・r4-3） |
 """
 
 from __future__ import annotations
@@ -756,10 +756,13 @@ def cmd_cleanup(args: argparse.Namespace) -> dict:
     )
 
 
-def cmd_guide_clean(args: argparse.Namespace) -> dict:
-    kept = release_local.clean_after_guide(Path(args.root), args.remote, args.branch, Path(args.worktree))
-    done = f"書き足しの作業場所 {args.worktree} とブランチ {args.branch} を片付けた"
-    return result.result(TOOL, result.OK, kept or done, warnings=[kept] if kept else None)
+def cmd_guide_head(args: argparse.Namespace) -> dict:
+    try:
+        head, kept = release_local.check_after_guide(Path(args.root), args.remote, args.branch, Path(args.worktree))
+    except release_local.LocalError as exc:
+        return result.stopped(TOOL, "precondition", str(exc))
+    done = f"書き足しの後の HEAD は {head}。書き足しの作業場所 {args.worktree} とブランチ {args.branch} を片付けた"
+    return result.result(TOOL, result.OK, kept or done, outputs={"head": head}, warnings=[kept] if kept else None)
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -913,7 +916,7 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_config_snapshot: (cli_args.snapshot_out,),
     cmd_config_check: (cli_args.before,),
     cmd_cleanup: (cli_args.branch_arg,),
-    cmd_guide_clean: (cli_args.guide_clean_args,),
+    cmd_guide_head: (cli_args.guide_head_args,),
 }
 
 # サブコマンドの名前 → ハンドラー。名前はハンドラーの名前（`cmd_<名前>` の `_` を `-` にしたもの）から作り、写さない

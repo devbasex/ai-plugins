@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import git as git_mod
+from ndf.adapters import git_remote
 from ndf.adapters.github import GitHub, Pull
 from ndf.adapters.github_pulls import PIN_FIELDS, pin_pull_of
 from ndf.domains.release import gather, included_decide, units
@@ -55,12 +56,6 @@ def _queried(number: int, raw: dict) -> Pull:
     return pin_pull_of(raw)
 
 
-# `git fetch --porcelain` を知らない Git（2.41 未満）が未知のオプションで返す終了コード（parse-options の使い方の誤り）
-_USAGE_ERROR = 129
-# `--porcelain` の取得に必要な Git のバージョン
-_PORCELAIN_GIT = "2.41"
-
-
 class FetchUnsupported(AssembleError):
     """この Git では PR の HEAD を参照を作らずに取得できない（`fetch --porcelain` が無く、代わりの経路でも取得できない）。
     PR の HEAD が動いたことを示すものではないので、`HeadsMoved` にしない（PR 5177 の r7-2）。"""
@@ -69,46 +64,17 @@ class FetchUnsupported(AssembleError):
 def fetch_pull(repo_git: git_mod.Git, remote: str, number: int) -> str:
     """PR `number` の HEAD を取得し、取得した SHA を返す。参照を作らないので、利用者の参照を変えず、片付けも必要ない。
 
-    取得先を持たない refspec（`refs/pull/<番号>/head`）を 1 回取得し（`Git.fetch_reported`）、出力の `FETCH_HEAD` の行から SHA を読む
-    （`FETCH_HEAD` のファイルは読まない。ほかの取得と取り合わない。#3317）。参照を作ると、抜けるときに消す処理が必要になり、取得の後に
+    取得先を持たない refspec（`refs/pull/<番号>/head`）を 1 回取得し、取得の出力から SHA を読む（`git_remote.fetch_ref`。`FETCH_HEAD` の
+    ファイルは読まない。ほかの取得と取り合わない。#3317）。参照を作ると、抜けるときに消す処理が必要になり、取得の後に
     別の処理がシンボリック参照へ置き換えると、Git は種類と値の確かめを削除と同じ処理にまとめられない（PR 5177 の r3-1・r4-1・r5-1）。
     取得したコミットは、組み立てのマージのコミットが参照するまで参照を持たないが、`gc` が消すのは猶予（既定 2 週間）を過ぎたものだけである。
 
-    `--porcelain` を知らない Git（2.41 未満）では、`ls-remote` で読んだ SHA をそのまま取得する（`_fetch_pull_by_sha`。PR 5177 の r7-2）。
+    `--porcelain` を知らない Git（2.41 未満）の代わりの経路も `git_remote.fetch_ref` が持つ（PR 5177 の r7-2）。
     取得できない・SHA を読めなければ `GitError`、代わりの経路でも取得できなければ Git の要件を書いた `FetchUnsupported`。"""
-    done = repo_git.fetch_reported(remote, f"refs/pull/{int(number)}/head")
-    if done.returncode == _USAGE_ERROR and "porcelain" in done.stderr:
-        return _fetch_pull_by_sha(repo_git, remote, number)
-    if done.returncode != 0:
-        raise git_mod.GitError(f"{remote} の #{number} の先頭を取得できない: {git_mod.mask_urls(done.stderr.strip())}")
-    fetched = git_mod.fetched_shas(done.stdout)
-    if not fetched:
-        raise git_mod.GitError(f"{remote} の #{number} の先頭を取得したが、取得した SHA を読めない")
-    return fetched[0]
-
-
-def _pull_head_ref(number: int) -> str:
-    """PR `number` の HEAD の参照名 `refs/pull/<番号>/head`。番号は `int` で正規化する。"""
-    return f"refs/pull/{int(number)}/head"
-
-
-def _fetch_pull_by_sha(repo_git: git_mod.Git, remote: str, number: int) -> str:
-    """`fetch --porcelain` の無い Git での `fetch_pull`。`refs/pull/<番号>/head` の SHA を `ls-remote` で読み、その SHA を取得する
-    （参照を作らない）。PR が無ければ `GitError`。SHA の取得をリモートが受けなければ、Git の要件を書いた `FetchUnsupported`。"""
-    ref = _pull_head_ref(number)
-    listed = repo_git.attempt("ls-remote", git_mod.END_OF_OPTIONS, remote, ref)
-    if listed.returncode != 0:
-        raise git_mod.GitError(f"{remote} の #{number} の先頭を照会できない: {git_mod.mask_urls(listed.stderr.strip())}")
-    sha = next((s for s, _, name in (line.partition("\t") for line in listed.stdout.splitlines()) if name == ref), None)
-    if sha is None:
-        raise git_mod.GitError(f"{remote} に #{number} の先頭（{ref}）が無い")
-    got = repo_git.fetch_commits(remote, [sha])
-    if got.returncode != 0:
-        raise FetchUnsupported(
-            f"この Git は fetch --porcelain を持たず（{_PORCELAIN_GIT} 未満）、{remote} から #{number} の先頭 {sha[:12]} を SHA で取得する"
-            f"代わりの経路も失敗した。Git を {_PORCELAIN_GIT} 以降へ更新して実行し直す: {git_mod.mask_urls(got.stderr.strip())}"
-        )
-    return sha
+    try:
+        return git_remote.fetch_ref(repo_git, remote, f"refs/pull/{int(number)}/head")
+    except git_remote.FetchUnsupported as exc:
+        raise FetchUnsupported(f"#{number} の HEAD: {exc}") from None
 
 
 def _require_mergeable(got: Pull, production: str) -> None:

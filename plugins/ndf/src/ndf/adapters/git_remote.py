@@ -1,13 +1,17 @@
-"""リモートの push の送り先の URL を確かめる（`ndf.adapters.git` の行数の上限のため分けた）。
+"""リモートの push の送り先の URL を確かめ、リモートの参照を参照を作らずに取得する（`ndf.adapters.git` の行数の上限のため分けた）。
 
-ブランチの削除（`release_ports`）と設計文書の反映（`units_sync`）が、同じ確かめを使う。
+push の URL は、ブランチの削除（`release_ports`）と設計文書の反映（`units_sync`）が、同じ確かめを使う。
+
+参照の取得（`fetch_ref`）は `FETCH_HEAD` のファイルを読まない。取得の後に同じリポジトリでほかの取得が `FETCH_HEAD` を書き換えると、
+別の取得先のコミットを取り違えるためである（#3317・PR 5319 の r3-5・r4-3）。PR の HEAD の取得（`pull_pins.fetch_pull`）と、
+書き足しの後の HEAD の確かめと片付け（`release_local.check_after_guide`・`release_ports._Real.pushed_head`）が、同じ取得を使う。
 """
 
 from __future__ import annotations
 
 from typing import Optional
 
-from ndf.adapters.git import Git, github_target
+from ndf.adapters.git import END_OF_OPTIONS, Git, GitError, github_target, mask_urls
 
 
 def push_url(g: Git, repo: str, url: Optional[str] = None) -> tuple[Optional[str], list[str]]:
@@ -32,3 +36,53 @@ def push_url(g: Git, repo: str, url: Optional[str] = None) -> tuple[Optional[str
         detail = "insteadOf・pushInsteadOf の設定か、URL と同じ名前のリモートがある"
         return None, [f"push の URL（{target.repo}）を git がもう一度読み替える（{detail}）"]
     return url, []
+
+
+# `git fetch --porcelain` を知らない Git（2.41 未満）が未知のオプションで返す終了コード（parse-options の使い方の誤り）
+USAGE_ERROR = 129
+# `--porcelain` の取得に必要な Git のバージョン
+PORCELAIN_GIT = "2.41"
+
+
+class FetchUnsupported(GitError):
+    """この Git では参照を作らずに取得できない（`fetch --porcelain` が無く、SHA を指定した取得もリモートが受けない）。"""
+
+
+def fetched_shas(porcelain: str) -> list[str]:
+    """`git fetch --porcelain` の出力から、`FETCH_HEAD` の行の SHA を refspec の順に返す（`Git.fetch_reported` の出力）。"""
+    return [parts[2] for parts in (line.split(" ") for line in porcelain.splitlines()) if len(parts) == 4 and parts[3] == "FETCH_HEAD"]
+
+
+def fetch_ref(g: Git, remote: str, ref: str) -> str:
+    """リモート `remote` の参照 `ref`（`refs/...` の完全な名前）を取得し、取得した SHA を返す。
+
+    取得先を持たない refspec を `--porcelain` で 1 回取得し（`Git.fetch_reported`）、出力の `FETCH_HEAD` の行から SHA を読む。
+    `--porcelain` を知らない Git（2.41 未満）では、`ls-remote` で `ref` と名前が同じ行の SHA を読み、その SHA を取得する（PR 5177 の r7-2・
+    PR 5319 の r4-5）。取得できない・SHA を読めない・`ref` が無ければ `GitError`、代わりの経路の取得をリモートが受けなければ
+    Git の要件を書いた `FetchUnsupported`。"""
+    done = g.fetch_reported(remote, ref)
+    if done.returncode == USAGE_ERROR and "porcelain" in done.stderr:
+        return _fetch_by_sha(g, remote, ref)
+    if done.returncode != 0:
+        raise GitError(f"{remote} の {ref} の取得に失敗した: {mask_urls(done.stderr.strip())}")
+    fetched = fetched_shas(done.stdout)
+    if len(fetched) != 1:
+        raise GitError(f"{remote} の {ref} を取得したが、取得した SHA を読めない")
+    return fetched[0]
+
+
+def _fetch_by_sha(g: Git, remote: str, ref: str) -> str:
+    """`fetch --porcelain` の無い Git での `fetch_ref`。`ls-remote` は末尾の一致で当たるので、名前が `ref` と同じ行だけを読む。"""
+    listed = g.attempt("ls-remote", END_OF_OPTIONS, remote, ref)
+    if listed.returncode != 0:
+        raise GitError(f"{remote} の {ref} を照会できない: {mask_urls(listed.stderr.strip())}")
+    sha = next((s for s, _, name in (line.partition("\t") for line in listed.stdout.splitlines()) if name == ref), None)
+    if sha is None:
+        raise GitError(f"{remote} に {ref} が無い")
+    got = g.fetch_commits(remote, [sha])
+    if got.returncode != 0:
+        raise FetchUnsupported(
+            f"この Git は fetch --porcelain を持たず（{PORCELAIN_GIT} 未満）、{remote} から {ref} の {sha[:12]} を SHA で取得する"
+            f"代わりの経路も失敗した。Git を {PORCELAIN_GIT} 以降へ更新して実行し直す: {mask_urls(got.stderr.strip())}"
+        )
+    return sha

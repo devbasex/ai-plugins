@@ -568,7 +568,7 @@ class _Real:
 
     def discard_local(self, branch: str, published: Sequence[str]) -> str:
         """書き足しの作業場所（`.worktrees/<branch>`）とローカルのブランチのうち、失うものの無いものを消す。残した理由を返す。
-        確かめと消し方は、組み立ての成功の後の手順 `guide-clean` と共有する（`release_local.discard_lossless`。PR 5319 の r2-7・r2-8）。"""
+        確かめと消し方は、組み立ての成功の後の手順 `guide-head` と共有する（`release_local.discard_lossless`。PR 5319 の r2-7・r2-8）。"""
         try:
             return release_local.discard_lossless(self.root, places.resolve("worktrees", self.root) / branch, branch, published)
         except release_local.LocalError as exc:
@@ -583,11 +583,17 @@ class _Real:
             head = git.Git(where).commit_or_none("HEAD")
         except git.GitError as exc:
             raise shared.PortError(f"作業場所 {where} の HEAD を読めない: {exc}") from None
+        if head is None:
+            return None
+        # 取得した HEAD は取得の出力から読む（`FETCH_HEAD` のファイルを読まない）。ほかの取得が書き換えた `FETCH_HEAD` を公開済みと
+        # 取り違えると、push していない HEAD を記録し、組み直しの片付けが作業場所とブランチを消しうる（PR 5319 の r4-3）。
         # ブランチを取得できなければ push 済みと確かめられないので、記録の HEAD を進めない
-        if head is None or _run(["git", "fetch", "--", self.remote, f"refs/heads/{branch}"], where).returncode != 0:
+        try:
+            fetched = git_remote.fetch_ref(git.Git(where), self.remote, f"refs/heads/{branch}")
+        except git.GitError:  # noqa: NDF401 外部コマンド: 取得できなければ push 済みと確かめられず、記録の HEAD を進めない
             return None
         try:
-            return head if release_local.published(where, head, ["FETCH_HEAD"]) else None
+            return head if release_local.published(where, head, [fetched]) else None
         except release_local.LocalError as exc:
             raise shared.PortError(str(exc)) from None
 

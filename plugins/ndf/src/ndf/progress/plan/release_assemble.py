@@ -210,9 +210,9 @@ def next_assembly(seen: Mapping[str, Any]) -> str:
 
 # --- 組み立てを進める（外を呼ぶ） ---------------------------------------------------------------------
 
-# 組み立てのプラン（`TEMPLATE`）のステップのうち、組み立てが出力を読むもの。手引きに沿った書き足しの 4 つ（作業場所・
-# 書き足し・書き足しの後の HEAD・作業場所の片付け）は、手引きを持つ手順が無ければ組む時点で外す（#4304 の決定の記録の前提 6）
-GUIDE_STEPS = ("guide-worktree", "guide", "guide-head", "guide-clean")
+# 組み立てのプラン（`TEMPLATE`）のステップのうち、組み立てが出力を読むもの。手引きに沿った書き足しの 3 つ（作業場所・
+# 書き足し・書き足しの後の HEAD の確かめと作業場所の片付け）は、手引きを持つ手順が無ければ組む時点で外す（#4304 の決定の記録の前提 6）
+GUIDE_STEPS = ("guide-worktree", "guide", "guide-head")
 GUIDE_HEAD = "guide-head"
 GATE_STEP, READING_STEP, PRESENT_STEP = "gate", "reading", "present"
 # ステップ `gate`（`ndf document-rebuild gate`）が承認資料のパスと SHA-256 を置く出力の名前（gate が読むスキーマと同じ語）

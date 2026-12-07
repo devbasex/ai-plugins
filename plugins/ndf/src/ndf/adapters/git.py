@@ -510,11 +510,6 @@ def main_worktree_of(cwd: Path) -> Path:
     return here.main
 
 
-def fetched_shas(porcelain: str) -> list[str]:
-    """`git fetch --porcelain` の出力から、`FETCH_HEAD` の行の SHA を refspec の順に返す（`Git.fetch_reported` の出力）。"""
-    return [parts[2] for parts in (line.split(" ") for line in porcelain.splitlines()) if len(parts) == 4 and parts[3] == "FETCH_HEAD"]
-
-
 @dataclass(frozen=True)
 class Git:
     """1 つの作業場所での git の操作。"""
@@ -980,7 +975,7 @@ class Git:
         """`fetch` と同じ取得を、`-q` の代わりに `--porcelain` で打つ（git 2.41〜）。取得先の無い refspec でも、標準出力に
         `<記号> <旧> <新> FETCH_HEAD` の行が出るので、参照を作らずに取得した SHA を読める（`FETCH_HEAD` のファイルは読まない）。
         `--refmap=` で設定の `remote.<名前>.fetch` の追跡の対応を当てず、利用者の追跡参照も変えない（PR 5177 の r7-1）。
-        2.41 未満の Git は未知のオプションとして終了コード 129 を返すので、呼び手が代わりの経路へ落とす（`pull_pins.fetch_pull`）。"""
+        2.41 未満の Git は未知のオプションとして終了コード 129 を返すので、呼び手が代わりの経路へ落とす（`git_remote.fetch_ref`）。"""
         return self.attempt("fetch", "--porcelain", "--no-tags", "--refmap=", "--", remote, *refspecs)
 
     def fetch_branch(self, remote: str, name: str) -> Completed:
