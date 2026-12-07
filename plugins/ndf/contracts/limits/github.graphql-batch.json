@@ -3,6 +3,7 @@
   "count": 100,
   "read_by": [
     "ndf.adapters.github",
+    "ndf.domains.records.issues_ask",
     "ndf.domains.release.record_unversioned"
   ]
 }

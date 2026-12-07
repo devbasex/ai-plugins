@@ -13,7 +13,8 @@ import git_sandbox
 import pytest
 
 from ndf.adapters.github import GitHubError
-from ndf.adapters.github_pulls import Unread
+from ndf.contracts import limits
+from ndf.adapters import github_pulls
 from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.records import issues_ask, issues_decide
@@ -26,8 +27,9 @@ SPEC = "docs/specifications/x.md"
 
 
 class FakeHub:
-    """`aliased_partial` だけを持つ GitHub。中身を移した先のバージョンの照会（確定仕様の blob・最新のコミットの blob・履歴、Issue・PR の
-    種類と本文）を返し、照会の回数とエイリアスの数を数える。`failing` ならすべて、`unreadable` の番号の Issue・PR は読めない。
+    """`aliased` だけを持つ GitHub。中身を移した先のバージョンの照会（確定仕様の blob・最新のコミットの blob・履歴、Issue・PR の
+    種類と本文）を返し、照会の回数とエイリアスの数を数える。`failing` なら値の無い失敗、`unreadable` の番号の Issue・PR と
+    `no_compare` の確定仕様の履歴の比較は、読めた値と一緒に返る誤り（GraphQL の誤り。後続の照会を妨げない）にする。
     `during` は照会の途中で打つ処理（照会と回答が重なったときを作る）。"""
 
     def __init__(self, repo: str = "o/r") -> None:
@@ -41,16 +43,32 @@ class FakeHub:
         self.aliases = 0
         self.failing = False
         self.unreadable: set[int] = set()
+        self.no_compare = False
         self.during: Any = None
 
-    def aliased_partial(self, selections: dict[str, str]) -> tuple[dict[str, Any], list[Unread]]:
+    def aliased(self, selections: dict[str, str]) -> dict[str, Any]:
         self.calls += 1
         self.aliases += len(selections)
         if self.during is not None:
             self.during()
-        missed = tuple(k for k, v in selections.items() if self.failing or self._unreadable(v))
-        got = {k: None if k in missed else self._one(v) for k, v in selections.items()}
-        return got, [Unread(missed, GitHubError("down"))] if missed else []
+        if self.failing:
+            raise GitHubError("down")
+        got: dict[str, Any] = {}
+        paths: list[tuple[str, ...]] = []
+        for i, (k, v) in enumerate(selections.items()):  # アダプターと同じく、i 番目の選択を別名 a<i> で送ったとする
+            node = None if self._unreadable(v) else self._one(v)
+            if self._unreadable(v):
+                paths.append(("repository", github_pulls.alias(i), "issueOrPullRequest"))
+            elif self.no_compare and "compare(" in v:
+                node["compare"] = None
+                paths.append(("repository", github_pulls.alias(i), "compare"))
+            got[k] = node
+        if paths:
+            exc = GitHubError("一部を読めない")
+            exc.partial = {"repository": {github_pulls.alias(i): got[k] for i, k in enumerate(selections)}}
+            exc.paths = tuple(paths)
+            raise exc
+        return got
 
     def _unreadable(self, sel: str) -> bool:
         m = re.search(r"issueOrPullRequest\(number: (\d+)\)", sel)
@@ -293,6 +311,39 @@ def test_propose_resent_refuses_when_a_read_row_changed_even_if_another_row_was_
     hub.tip[SPEC] = BLOB  # 読めた行が合っていれば、読めなかった行だけを警告にして前の一覧を返す
     again = _propose(st, root, hub, *args, machine=sprint)
     assert again["metrics"] == first["metrics"] and len(again["warnings"]) == 1 and "issues/8/memo.md" in again["warnings"][0]
+
+
+def test_propose_resent_refuses_a_changed_blob_even_if_the_history_comparison_failed(root: Path, st: store.Store, sprint: str) -> None:
+    hub = FakeHub()
+    first = _cleanup(st, root, sprint, hub)
+    assert first["status"] == "ok"
+    hub.no_compare = True  # 履歴の比較だけが読めない
+    unread = _cleanup(st, root, sprint, hub)
+    assert unread["metrics"] == first["metrics"] and unread["warnings"]
+    hub.tip[SPEC] = OTHER_BLOB  # 同じ応答で最新のコミットの blob が違うと分かる
+    changed = _cleanup(st, root, sprint, hub)
+    assert (changed["status"], changed["cause"]["kind"]) == ("stopped", "invalid")
+
+
+def test_propose_stops_asking_github_once_the_result_cannot_change(
+    root: Path, st: store.Store, sprint: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = limits.value
+    monkeypatch.setattr(limits, "value", lambda name, key: 1 if name == "github.graphql-batch" else real(name, key))
+    a, b = _memo(root), _memo(root, "issues/8/memo.md")
+    hub = FakeHub()
+    hub.bodies[9] = "本文"
+    digest = hashlib.sha256("本文".encode()).hexdigest()
+    args = ([a, b], {a: "https://github.com/o/r/issues/9", b: SPEC}, {a: f"body-sha256:{digest}", b: f"commit:{C1},blob:{BLOB}"})
+    first = _propose(st, root, hub, *args, machine=sprint)
+    assert first["status"] == "ok" and hub.calls == 2  # 1 件ずつ 2 回
+    hub.unreadable, hub.calls = {9}, 0
+    resent = _propose(st, root, hub, *args, machine=sprint)  # 再実行は、残りの照会で違いが見つかりうるので続ける
+    assert resent["metrics"] == first["metrics"] and hub.calls == 2
+    _answer(st, root, first)
+    hub.calls = 0
+    fresh = _propose(st, root, hub, *args, machine=sprint)  # 新しい一覧は保存できないと決まった時点で止める
+    assert (fresh["status"], fresh["cause"]["kind"], hub.calls) == ("stopped", "github", 1)
 
 
 def test_propose_does_not_resend_a_list_answered_while_asking_github(root: Path, st: store.Store, sprint: str) -> None:

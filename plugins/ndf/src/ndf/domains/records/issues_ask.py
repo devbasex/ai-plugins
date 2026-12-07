@@ -22,8 +22,9 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
+from ndf.adapters import github_pulls
 from ndf.adapters.github import GitHub, GitHubError
-from ndf.contracts import internal, result
+from ndf.contracts import internal, limits, result
 from ndf.core import durable_locks, places
 from ndf.domains.records import glossary, issues_decide
 from ndf.domains.records.issues_decide import Answer
@@ -56,6 +57,8 @@ _SPEC = (
 _BODY = "issueOrPullRequest(number: {}) {{ kind: __typename ... on Issue {{ body }} ... on PullRequest {{ body }} }}"
 # 既定のブランチの履歴に、渡したコミットが含まれるときの比べた結果（GraphQL の `Ref.compare` の `status`）
 _IN_HISTORY = ("BEHIND", "IDENTICAL")
+# 1 回の照会に入れる選択の上限（contracts/limits/。アダプターの `GitHub.aliased` と同じ値）
+_BATCH = "github.graphql-batch"
 
 
 class AskError(Exception):
@@ -312,49 +315,84 @@ def _known(version: Optional[dict[str, str]]) -> dict[str, str]:
     return version
 
 
-def _stale_rows(rows: Sequence[ListRow], names: Sequence[str], got: Mapping[str, Any], repo: str) -> list[str]:
-    """渡されたバージョンが今のものと合わない行。確定仕様は、渡したコミットが既定のブランチの履歴にあり、そこでの blob と最新の
-    コミットでの blob が渡した blob と同じこと（最新のコミットが進んでいても、そのパスの中身が同じなら受け付ける）。
-    Issue・PR は、URL の種類（`issues`・`pull`）が GitHub の応答の種類と同じで、今の本文の SHA-256 が渡した値と同じこと。"""
-    stale = []
-    for i, row in enumerate(rows):
-        kind, value = _destination_kind(str(row.destination), repo)
-        version = _known(row.destination_version)
-        node = got.get(names[i])
-        if kind == "spec":
-            blob = version["blob"]
-            same = (
-                _dig(node, "at", "object", "oid") == blob
-                and _dig(node, "target", "file", "oid") == blob
-                and _dig(node, "compare", "status") in _IN_HISTORY
-            )
-        else:
-            body = _dig(node, "body")
-            same = _dig(node, "kind") == value[1] and isinstance(body, str) and _digest(body.encode("utf-8")) == version["body_sha256"]
-        if not same:
-            stale.append(row.path)
-    return stale
+def _verdict(row: ListRow, node: Any, repo: str, *, whole: bool) -> Optional[bool]:
+    """行の、渡された移した先のバージョンが今のものと同じなら True、違えば False、決められなければ None。
+
+    確定仕様は、渡したコミットが既定のブランチの履歴にあり、そこでの blob と最新のコミットでの blob が渡した blob と同じこと
+    （最新のコミットが進んでいても、そのパスの中身が同じなら受け付ける）。Issue・PR は、URL の種類（`issues`・`pull`）が GitHub の
+    応答の種類と同じで、今の本文の SHA-256 が渡した値と同じこと。`whole` が偽（誤りと一緒に返った部分的な値）なら、無い値は
+    読めなかったとみなし、ある値だけで違いを決める（例: 履歴の比較が読めなくても、最新のコミットの blob が違えば False）。"""
+    kind, value = _destination_kind(str(row.destination), repo)
+    version = _known(row.destination_version)
+    if kind == "spec":
+        blob = version["blob"]
+        got = [
+            (_dig(node, "at", "object", "oid"), lambda v: v == blob),
+            (_dig(node, "target", "file", "oid"), lambda v: v == blob),
+            (_dig(node, "compare", "status"), lambda v: v in _IN_HISTORY),
+        ]
+    else:
+        digest = version["body_sha256"]
+        got = [
+            (_dig(node, "kind"), lambda v: v == value[1]),
+            (_dig(node, "body"), lambda v: isinstance(v, str) and _digest(v.encode("utf-8")) == digest),
+        ]
+    if any(v is not None and not same(v) for v, same in got):
+        return False
+    if all(v is not None for v, _ in got):
+        return True
+    return False if whole else None
 
 
-def _check_versions(rows: Sequence[ListRow], hub: GitHub, repo: str) -> Optional[str]:
-    """一覧のリポジトリへの 1 回の照会で、中身を移した先のバージョンを裏付ける。
+def _partial(exc: GitHubError, batch: Sequence[str]) -> tuple[dict[str, Any], set[str]]:
+    """失敗した 1 回の照会（名前の並び `batch`）で GitHub が返した値（名前 → 値）と、誤りで読めなかった名前。
 
-    読めた行を先に照らし、合わない行が 1 つでもあれば `invalid`（読めなかった行が混ざっていても止める）。読めなかった行が
-    あれば、そのパスと理由の文を返す。すべて読めて合えば None。"""
+    アダプターは 1 回の照会の i 番目の選択を別名 `github_pulls.alias(i)` で送る。誤りの `path` が別名を指せばその名前を、
+    指さない誤りがあれば値の無い名前をすべて、読めなかったとする（`GitHub.aliased_partial` と同じ数え方）。"""
+    repo = github_pulls.partial_repository(exc)
+    if not repo:
+        return dict.fromkeys(batch), set(batch)
+    aliases = {github_pulls.alias(i): name for i, name in enumerate(batch)}
+    named = github_pulls.named_aliases(exc)
+    loose = bool(exc.paths) and not github_pulls.points_only_at(exc, aliases)
+    got = {name: repo.get(a) for a, name in aliases.items()}
+    return got, {name for a, name in aliases.items() if a in named or (loose and repo.get(a) is None)}
+
+
+def _check_versions(rows: Sequence[ListRow], hub: GitHub, repo: str, *, resending: bool) -> Optional[str]:
+    """一覧のリポジトリへの照会（`github.graphql-batch` 件ごとに 1 回）で、中身を移した先のバージョンを裏付ける。
+
+    照会ごとに、読めた値で決まる違いを先に見て、違う行が 1 つでもあればその時点で `invalid`（残りは照会しない）。誤りで値の
+    欠けた行は、欠けていない値で違いが決まらなければ未確認にする。新しく保存する一覧（`resending` が偽）は未確認の行が
+    1 つでもあれば保存できないので、その照会の値を見た後で残りを照会しない。再実行は、残りの照会で違いが見つかりうるので
+    続ける（残りも読めない失敗 `blocks_rest` なら続けない）。未確認の行があれば、そのパスと理由の文を返す。"""
     names, firsts = _alias_plan(rows)
-    try:
-        got, unread = hub.aliased_partial(_version_selections(firsts, repo))
-    except GitHubError as exc:
-        return f"中身を移した先のバージョンを GitHub から読めない（{', '.join(r.path for r in rows)}）: {exc}"
-    missed = {name for u in unread for name in u.names}
-    read = [i for i in range(len(rows)) if names[i] not in missed]
-    stale = _stale_rows([rows[i] for i in read], [names[i] for i in read], got, repo)
-    if stale:
-        raise AskError("invalid", f"中身を移した先が、確かめた後に変わった。確かめ直す: {', '.join(stale)}")
-    if not missed:
+    selections = _version_selections(firsts, repo)
+    keys = list(selections)
+    size = int(limits.value(_BATCH, "count"))
+    unknown: set[str] = set()
+    errors: list[str] = []
+    for start in range(0, len(keys), size):
+        batch = keys[start : start + size]
+        try:
+            got, missed = hub.aliased({k: selections[k] for k in batch}), set()
+        except GitHubError as exc:
+            (got, missed), stop = _partial(exc, batch), exc.blocks_rest or not resending
+            errors.append(str(exc))
+        else:
+            stop = False
+        verdicts = {n: _verdict(firsts[n], got.get(n), repo, whole=n not in missed) for n in batch}
+        stale = [rows[i].path for i in range(len(rows)) if verdicts.get(names[i]) is False]
+        if stale:
+            raise AskError("invalid", f"中身を移した先が、確かめた後に変わった。確かめ直す: {', '.join(stale)}")
+        unknown |= {n for n, v in verdicts.items() if v is None}
+        if stop:
+            unknown |= set(keys[start + size :])
+            break
+    if not unknown:
         return None
-    paths = ", ".join(rows[i].path for i in range(len(rows)) if names[i] in missed)
-    return f"中身を移した先のバージョンを GitHub から読めない（{paths}）: {'; '.join(str(u.error) for u in unread)}"
+    paths = ", ".join(rows[i].path for i in range(len(rows)) if names[i] in unknown)
+    return f"中身を移した先のバージョンを GitHub から読めない（{paths}）: {'; '.join(errors)}"
 
 
 def _migration_rows(root: Path, req: Proposal) -> list[ListRow]:
@@ -529,7 +567,7 @@ def _verify_destinations(rows: Sequence[ListRow], hub: Callable[[str], GitHub], 
 
     同じリクエストの再実行（`resending`）で GitHub を読めなかったときだけは止めず、読めなかった理由を返す。前の一覧は保存の時点で照らし済みで、
     完全な削除の前にも移した先を確かめ直すので、一時的な障害で保存済みの識別子と SHA-256 を受け取れなくなるのを避ける。"""
-    unread = _check_versions(rows, hub(repo), repo)
+    unread = _check_versions(rows, hub(repo), repo, resending=resending)
     if unread is not None and not resending:
         raise AskError("github", unread)
     return unread
