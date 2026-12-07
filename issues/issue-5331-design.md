@@ -44,7 +44,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  WS["wrapper_stop._stop_child"] --> RP["child_reap.reap（新設）<br/>terminate → 待つ間マスター側を読み捨てる"]
+  WS["wrapper_stop._stop_child"] --> RP["child_reap.reap_child（新設）<br/>terminate → 待つ間マスター側を読み捨てる"]
   LT["launch_target._reaped"] --> RP
   AL["account_login._read_pending_item"] -->|項目が無く予備のファイルがある| LK["account_files.keychain_locked（新設）<br/>security show-keychain-info"]
   LK -->|ロック| KF["keychain_failure（locked の文で解除を案内）"]
@@ -59,11 +59,11 @@ flowchart LR
 
 ## 処理の流れ
 
-A の子を止める手順（`child_reap.reap`）:
+A の子を止める手順（`child_reap.reap_child`）:
 
 ```mermaid
 flowchart TD
-  S["reap(child, deadline, clock, tick)"] --> A0{"isalive()?"}
+  S["reap_child(child, deadline, clock, tick)"] --> A0{"isalive()?"}
   A0 -->|偽| OK["真"]
   A0 -->|真| T["terminate(force=True)<br/>delayafterterminate を残りの 4 等分以下に"]
   T -->|真| OK
@@ -86,15 +86,15 @@ flowchart TD
 - 採らなかった案: SIGKILL の後にマスター側の fd を閉じる（#5329 の再現では 0.21 秒で終わった。ただ、閉じた後も `Section.child.fd` は閉じた fd を指したまま残る。止めた後に同じ fd を `select` に渡す経路が 1 つでもあれば `ValueError` になりうるので、`Section.child.fd` を使う全経路を確かめ直す必要がある。その費用が、読み捨てより大きい）
 - 採らなかった案: `PtyProcess.close(force=True)` を使う（fd を先に閉じてからシグナルを送る ptyprocess の手順で、終わらなければ `PtyProcessError` を投げ、`delayafterclose` の秒を眠る。止める期限を `terminate` の待ちと同じ形で縮められず、例外の経路も足す）
 - 採らなかった案: `ptyprocess` を替える・改造する（擬似端末の子を動かす他の候補 LIB2 も同じ `ptyprocess` の上にあり、止め方は LIB1 と同じである。ライブラリを替えても直らない）
-- 代償: 止めると決めた後の子の出力は捨てる（決定 2）。読み捨ての待ちの間、1 回の `select` は `tick` の秒を超えない。最後の確かめのため、`reap` は、期限を過ぎたと分かった時刻から最大 `2 × tick` 秒（起動の関所では 0.1 秒）後に返る
+- 代償: 止めると決めた後の子の出力は捨てる（決定 2）。読み捨ての待ちの間、1 回の `select` は `tick` の秒を超えない。最後の確かめのため、`reap_child` は、期限を過ぎたと分かった時刻から最大 `2 × tick` 秒（起動の関所では 0.1 秒）後に返る
 - 作り方: 自前で作る・ライブラリやサービスを使う
 - 比べた候補: LIB1 / LIB2
 - 根拠: Value 7「不具合は、現象が出た場所ではなく根本原因の場所で直され、形を変えて戻ってこない」・Value 1「ワークフロー上の課題（再起動・告知・確認）で、利用者に操作を求めない」（MVV バージョン 11）
 
-### 決定 2: 同じ原因を 2 か所で直すため、子を止める手順を `child_reap.reap` の 1 つに寄せる
+### 決定 2: 同じ原因を 2 か所で直すため、子を止める手順を `child_reap.reap_child` の 1 つに寄せる
 
 - 質問: マスター側を読まない待ちは `wrapper_stop._stop_child` と `launch_target._reaped` の 2 か所にある。どこに直すか
-- 選んだ案: 新しいモジュール `domains/relay/child_reap.py` に `reap(child, deadline, clock, tick) -> bool` を置く。`_stop_child` と `_reaped` の両方から呼ぶ。`_stop_child` の `_terminate_by` は `reap` の中へ移して消す。`_reaped` は `time.monotonic` を `clock` に、`0.05` を `tick` に渡す。読み捨てた出力は端末へ写さず、画面の記録（`Section.screen`）にも足さない
+- 選んだ案: 新しいモジュール `domains/relay/child_reap.py` に `reap_child(child, deadline, clock, tick) -> bool` を置く。`_stop_child` と `_reaped` の両方から呼ぶ。`_stop_child` の `_terminate_by` は `reap_child` の中へ移して消す。`_reaped` は `time.monotonic` を `clock` に、`0.05` を `tick` に渡す。読み捨てた出力は端末へ写さず、画面の記録（`Section.screen`）にも足さない
 - 理由: 起動の関所の子が claude になれなかったときも、同じ macOS の振る舞いで `ChildLeft`（「強制終了しても 5 秒のうちに終わらない」）で止まりうる。1 つの手順にすれば、テストも 1 か所で済む。止めると決めた後の子の出力は、今の Linux でも端末へ写らない（止めた後の `Section` は `_pump` で読まれない）ので、捨てても見え方は変わらない
 - 採らなかった案: `wrapper_stop` だけを直す（#5329 の受け入れ条件が名指すのは `_stop_child` だけだが、`_reaped` が同じ形で残り、別の場面で同じ不具合が戻る）
 - 採らなかった案: 読み捨てた出力を端末へ写す（止めると決めた後の画面が流れ、次のセッションの最初の画面と混ざる。今の Linux の見え方とも変わる）
@@ -152,7 +152,7 @@ flowchart TD
 ### 決定 7: macOS で落ちる形を CI でも縛るため、常設は OS に依らない契約のテストだけにし、本物の子の再現は Mac の手元で一度だけ確かめる
 
 - 質問: CI が Linux だけのとき、macOS の振る舞いの直しをどう縛るか
-- 選んだ案: 常設のテストは、子のプロセスを起動せず、本物の時間を待たないものだけにする。A は、読まれるまで生き続ける偽の子（`os.pipe` の読み口を `fd` に持ち、書き口のデータが読み切られるまで `isalive()` が真）で `reap` を縛る契約のテストを置く。これは直す前は Linux でも落ちる。最後まで終わらない子（条件 4）と期限を過ぎた後の最後の確かめは、`reap` に渡す `clock` を差し替えて期限を進め、本物の `relay.child-exit` の秒を待たずに確かめる（`_reaped` を通すと `time.monotonic` で本物の 5 秒を待つので、終わらない子は、ラッパーの `clock` を差し替えた `_stop_child` か、`reap` を直接呼んで確かめる）。B・C は `security` の結果と作業ディレクトリの欠けを差し替えるテストで、どの OS でも直す前に落ちる。本物の擬似端末の子（出力を続ける子を `PtyProcess.spawn` で起動）を止める再現は、テストのファイルに入れない。再現は `_stop_child`（受け入れ条件 1）と `launch_target._reaped`（受け入れ条件 2）の両方で打つ。Mac の手元で直す前（偽になる）と後（真になる）に一度ずつ打ち、コマンドと結果を実装の PR に残す
+- 選んだ案: 常設のテストは、子のプロセスを起動せず、本物の時間を待たないものだけにする。A は、読まれるまで生き続ける偽の子（`os.pipe` の読み口を `fd` に持ち、書き口のデータが読み切られるまで `isalive()` が真）で `reap_child` を縛る契約のテストを置く。これは直す前は Linux でも落ちる。最後まで終わらない子（条件 4）と期限を過ぎた後の最後の確かめは、`reap_child` に渡す `clock` を差し替えて期限を進め、本物の `relay.child-exit` の秒を待たずに確かめる（`_reaped` を通すと `time.monotonic` で本物の 5 秒を待つので、終わらない子は、ラッパーの `clock` を差し替えた `_stop_child` か、`reap_child` を直接呼んで確かめる）。B・C は `security` の結果と作業ディレクトリの欠けを差し替えるテストで、どの OS でも直す前に落ちる。本物の擬似端末の子（出力を続ける子を `PtyProcess.spawn` で起動）を止める再現は、テストのファイルに入れない。再現は `_stop_child`（受け入れ条件 1）と `launch_target._reaped`（受け入れ条件 2）の両方で打つ。Mac の手元で直す前（偽になる）と後（真になる）に一度ずつ打ち、コマンドと結果を実装の PR に残す
 - 理由: 偽の子なら、macOS の「読まれるまで終わらない」形を OS に依らずに作れ、CI で戻りを止められる。本物の子の再現は、偽の子の形が実物と同じであることを Mac で一度確かめるために要る（#5331 の「Mac で直す」）が、Linux の CI では直す前も通るので、常設しても戻りを止められない。子のプロセスを起動して本物の時間を待つテストを置かない（`tdd-cycle` の「テストに書かないもの」）
 - 採らなかった案: 本物の擬似端末の子のテストも常設する（CI の実行ごとに子のプロセスが 1 つ起動し、直しが戻ると Mac では最大で `relay.child-exit` の 5 秒を待つ。しかも Linux の CI では戻りを検出しない）
 - 採らなかった案: macOS でだけ動くテストにする（CI で一度も走らない）
@@ -165,7 +165,7 @@ flowchart TD
 - **プロジェクトごとに違うもの**: 無い。設定と引数を足さない
 - **当たるモード**: どのモードでも同じ（relay とエントリポイントはモードに依らない）
 - **同じ時期に relay を触る別の作業**: 再起動ループの案内（#5265）と中継のテストと周辺（#2588・#5241・#5160・#4006）が `domains/relay/` と `tests/domains/relay/` を触る見込みがある。この設計が触る relay のファイルは `wrapper_stop.py`・`launch_target.py`・`account_login.py`・`account_register.py`・`account_files.py` と新設の `child_reap.py` である。実装の前と PR の前に `main` を取り込み、衝突は後からマージする側で直す
-- **#5138 の記録**: #5138 を進めている担当の進行の記録を、この課題の作業から操作しない。#5138 の条件 10・11・13・15 の確かめ直しはこの課題のリリース後テストで行い、結果を #5138 の PR（#5314）にコメントで残す。#5138 の記録へ反映するのはその担当である
+- **#5138 の記録**: #5138 の進行の記録（#5138 のスプリントのステートマシン（`ndf progress` の記録）と PR #5314 の本文の受け入れ条件の記入）を、この課題の作業から書き換えない。#5138 の条件 10・11・13・15 の確かめ直しはこの課題のリリース後テストで行い、結果を #5138 の PR（#5314）にコメントで残す。#5138 の記録へ反映するのはその担当である
 - **壊れうる箇所**: A の読み捨てが、止める前の子の画面を判断に使う経路から読むことは無い（止めると決めた後だけ読む）。`_stop_if_clear` が質問の hook と共有する排他のロックを持ったまま待つ時間の上限は、`relay.child-exit` に最後の確かめの最大 `2 × tick` 秒（決定 1）を足した長さになる。C の `pwd -P` の確かめは、作業ディレクトリが読めるふだんの起動で `pwd` の組み込みを 1 回打つだけである
 - **公開インタフェース**: C で、作業ディレクトリが消えているときの終了コードが 69（`deps_missing`）か 1（トレースバック）から 3（`precondition`）に変わる。B で `locked` の文が変わる
 
@@ -174,9 +174,9 @@ flowchart TD
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
 | 1 | 読まれるまで生き続ける偽の子を `_stop_child` が期限のうちに止め、真を返す。期限を既に過ぎた `deadline` で `_stop_child` を呼んでも、偽の子を読み捨てて真を返す（`clock` を差し替える）。`delayafterterminate` を持つ偽の子を期限を過ぎて止めると、`terminate` の間の `delayafterterminate` が 0 になる。最後の確かめの猶予の間に読めるデータか EOF が続いても、猶予の期限まで終わりを確かめ続ける（詳細設計書の最後の確かめのテストの表）。本物の擬似端末の子（出力を続ける）での再現は常設せず、Mac の手元で直す前に偽・直した後に真になることを打って PR に残す | 待ちの間にマスター側を読まない（今の形）。期限を過ぎたとき 1 回も読まずに偽を返す。残りが負のとき `select` か `delayafterterminate` に負の秒を渡す。`select` がすぐ返る間に猶予を回数で使い切る |
-| 2 | 同じ偽の子を `launch_target._reaped` が止め、真を返す（`ChildLeft` にならない）。本物の擬似端末の子（出力を続ける）を `_reaped` で止める再現は常設せず、条件 1 と同じ使い捨てのスクリプトで、Mac の手元で直す前に偽・直した後に真になることを打って PR に残す | `_reaped` が `reap` を呼ばずに `isalive()` だけを待つ |
+| 2 | 同じ偽の子を `launch_target._reaped` が止め、真を返す（`ChildLeft` にならない）。本物の擬似端末の子（出力を続ける）を `_reaped` で止める再現は常設せず、条件 1 と同じ使い捨てのスクリプトで、Mac の手元で直す前に偽・直した後に真になることを打って PR に残す | `_reaped` が `reap_child` を呼ばずに `isalive()` だけを待つ |
 | 3 | 手動: Mac の実機で `ndf-next` のブロックの後、手の `/exit` なしに次のセッションが起動する（リリース後テスト） | — |
-| 4 | 偽の子が `terminate` で終わる・最後まで終わらない（読んでも `isalive()` が真のまま）ときの結果が今と同じ（真・偽）。終わらない子は、`clock` を差し替えた `_stop_child` か `reap` を直接呼び、期限を進めて確かめる（本物の秒を待たない。`_reaped` では確かめない）。既存の relay のテストが通る | 終わらない子で真を返す。読み捨てた出力を端末へ写す |
+| 4 | 偽の子が `terminate` で終わる・最後まで終わらない（読んでも `isalive()` が真のまま）ときの結果が今と同じ（真・偽）。終わらない子は、`clock` を差し替えた `_stop_child` か `reap_child` を直接呼び、期限を進めて確かめる（本物の秒を待たない。`_reaped` では確かめない）。既存の relay のテストが通る | 終わらない子で真を返す。読み捨てた出力を端末へ写す |
 | 5 | 項目が無く、予備のファイルがあり、`security show-keychain-info` が 36 のとき、文が `security unlock-keychain <ロックを確かめた Keychain のパス>` を含み「claude を更新して」を含まない | ロックを確かめない。ロックでも更新を案内する。確かめた Keychain と違う Keychain（引数なし）の解除を案内する |
 | 6 | 同じ条件で `show-keychain-info` が 0 のとき、文が今と同じ。項目が無く予備のファイルも無いとき、文が今と同じで、ロックを確かめない（`security` を打たない）。項目の読み取りが直接ロックを返したときは、文が `security unlock-keychain <Keychain のファイル>` と `security list-keychains` を含み、既定の Keychain を解除の対象と断定しない（決定 4） | 0 でもロックの文を出す。予備のファイルが無いのに `security` を打つ。直接ロックを返した経路で引数なしの解除を案内する |
 | 7 | `show-keychain-info` を起動できない・時間切れ・36 でも 0 でもない・既定の Keychain のパスを引けない・パスを引くのに `prompt_seconds()` 秒を使い切ったとき、文が今と同じ。`show-keychain-info` に渡す期限が、パスを引いた後の残りの秒である | 確かめられないときにロックの文を出す。2 つの `security` にそれぞれ `prompt_seconds()` 秒を渡す |
