@@ -19,6 +19,7 @@ plugins/ndf/
 └── src/ndf/
     ├── core/
     │   ├── branch_strategy.py         … design_pr_branch*
+    │   ├── converge/worktree.py       … sync_worktree・sync_fetched（keep_own）
     │   └── route/
     │       ├── __init__.py            … derived_locally・_review_value
     │       └── launch_scripts.py      … review_launch（シグネチャを変える）
@@ -26,6 +27,10 @@ plugins/ndf/
     │   ├── invoke.py                  … _fill_pr_branch*・_fill_review
     │   ├── folding.py                 … reading_run
     │   └── units_sync.py              … _check_merged
+    ├── domains/crossreview/
+    │   ├── reviewed_pr.py             … synced_base
+    │   ├── push.py                    … push_fix（boundary）
+    │   └── fixer.py                   … send_fix
     └── domains/docrebuild/gate.py     … _push_refs*・_push_head
 ```
 
@@ -33,6 +38,7 @@ plugins/ndf/
 
 - `progress/invoke.py`・`progress/units_sync.py`・`domains/docrebuild/gate.py` → `core/branch_strategy.py`
 - `progress/invoke.py` → `core/route` → `core/route/launch_scripts.py`
+- `domains/crossreview/*` → `core/converge/worktree.py`
 
 分け方の理由: 規則は `core/branch_strategy.py` に、規則を使うモードは `invoke` に置く。
 
@@ -56,6 +62,8 @@ plugins/ndf/
 | `plugins/ndf/contracts/templates/close.json`・`plugins/ndf/contracts/templates/fix.json`・`plugins/ndf/contracts/templates/impl.json`・`plugins/ndf/contracts/templates/plan-to-spec.json`・`plugins/ndf/contracts/templates/check.json`・`plugins/ndf/contracts/templates/merge.json`・`plugins/ndf/contracts/templates/design-merge.json` | 変更 | `pr`・`ci`・`conflict-check` を使うプラン | `parts/steps.json` | テンプレート | `params` に `pr_branch` を足すだけ |
 | `plugins/ndf/src/ndf/progress/units_sync.py` | 変更 | 承認した文書のスプリントブランチへの反映 | `branch_strategy` | モジュール `units_sync` | `_check_merged`（変更） |
 | `plugins/ndf/src/ndf/progress/folding.py` | 変更 | 工程の記録から次の手を組む | `invoke` | モジュール `folding` | `reading_run`（変更） |
+| `plugins/ndf/src/ndf/core/converge/worktree.py` | 変更 | 作業場所をリモートの先頭へ合わせる | 無し | モジュール `worktree` | `sync_worktree`・`sync_fetched`（変更） |
+| `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`・`push.py`・`fixer.py` | 変更 | cross-review の同期と修正の push | `core/converge/worktree.py` | モジュール | `synced_base`・`push_fix`・`send_fix`（変更） |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | 承認の前の確認 | `branch_strategy` | モジュール `gate` | `_push_refs`（新設）、`_push_head`（変更） |
 
 ## 設計 PR のブランチ名の規則
@@ -189,6 +197,22 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 
 `--branch` を足すと、同期（`sync_worktree`）はそのブランチの先頭へ作業場所を合わせる。直す担当の push（`push.push_fix`）もそのブランチへ送る。これは設計書の決定 2 の代償（直す担当は設計 PR のブランチへ送る）と同じ振る舞いである。
 
+ただし、今の同期は、作業場所の HEAD にあって合わせる先に無いコミットを、合わせた先頭の上へ cherry-pick する（`worktree.sync_fetched` の `own_commits`）。`push_fix` は修正のコミットだけでなく HEAD 全体を送る。作業場所はスプリントブランチにいるので、このままでは、スプリントブランチにだけあるコミットが同期で設計 PR の先頭に載り、修正の push で設計 PR へ公開される。設計 PR の閲覧者に、公開してよいかを確かめていない内容（未公開の社内情報など）が見える。#4987 の push の拒否のときの確認（[issue-4987-design.md](./issue-4987-design.md) の「2 つの参照への push の拒否を解消する」）より先に公開されてしまう。
+
+そのため、レビューするブランチ（`--branch`）がチェックアウト中のブランチと違うときは、同期と修正の push の両方で、設計 PR の履歴を作業の境界にする。
+
+| 場面 | 規則 | 境界を越えるとき |
+| --- | --- | --- |
+| 同期 | 設計 PR のブランチの先頭（`tip`）にあって HEAD に無いコミットだけを取り込む。HEAD にあって `tip` に無いコミット（スプリントブランチにだけあるコミット）は cherry-pick しない | そのコミットが 1 つでもあれば、作業場所を変えずに `SyncRefused` で止める。詳細には各コミットの SHA と題を載せる |
+| 修正の push | 送ってよいのは、同期の後の先頭（`synced.after`）より後に修正担当が作ったコミットだけである。`push_fix` は送る前に、`git rev-list <リモートの設計 PR の先頭>..HEAD` が `synced.after..HEAD` に含まれるかを確かめる。拒まれて載せ直す経路（`_rebase_onto_origin`）でも同じ確かめをする | 含まれないコミットがあれば送らずに止める（`push.OUTSIDE_BOUNDARY`）。指摘は未解決へ戻す（今の送れなかったときと同じ扱い） |
+
+境界で止まったときは、cross-review の結果が `precondition` になり、プランが止まる。conductor は、一覧のコミットを設計 PR に含めてよいかを利用者に問う。答えの扱いは #4987 の表と同じである。
+
+- 含めてよい: 利用者の承認を得た後に、設計のプランの `push-design` で HEAD を 2 つの参照へ送ってから、レビューを打ち直す
+- 含めない: #4987 の「含めない」と同じ手順でスプリントブランチから外してから、打ち直す
+
+レビューするブランチがチェックアウト中のブランチと同じとき（`--branch` を足さないモードと単発の起動）は、今の同期と push のままにする。そのブランチにだけあるコミットは、もともとそのブランチの PR へ送る中身だからである。
+
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
@@ -196,6 +220,10 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | `review_launch` | `core/route/launch_scripts.py` | 変更 | `review_launch(template_name: str, branch: str, base: str, *, review_branch: Optional[str] = None) -> list[str]` | `review_branch` があれば、レビューの起動に `--branch <review_branch>` を足す |
 | `_review_value` | `core/route/__init__.py` | 変更 | 変えない | `design` の PR を探すブランチを `pr_branch` にし、`pr_branch` が `branch` と違えば `review_branch` に渡す |
 | `_fill_review` | `progress/invoke.py` | 変更 | 変えない | `review_launch` を組み直すときも同じく `review_branch` を渡す |
+| `sync_worktree`・`sync_fetched` | `core/converge/worktree.py` | 変更 | 末尾にキーワード引数 `keep_own: bool = True` を足す（`sync_worktree` はそのまま `sync_fetched` へ渡す） | `keep_own` が偽で、HEAD にあって `tip` に無いコミットがあれば、何も変えずに `SyncRefused`（コミットの SHA と題の一覧を載せる） |
+| `synced_base` | `domains/crossreview/reviewed_pr.py` | 変更 | 変えない | `cfg.branch` がチェックアウト中のブランチと違えば `keep_own=False` で同期する |
+| `push_fix` | `domains/crossreview/push.py` | 変更 | `push_fix(g: git.Git, head_branch: str, fix_commit: Optional[str], *, boundary: Optional[str] = None) -> PushResult` | `boundary`（同期の後の先頭）があれば、リモートの先頭から HEAD までのコミットが `boundary..HEAD` に含まれるときだけ送る。外れれば送らずに `OUTSIDE_BOUNDARY` を返す |
+| `send_fix` | `domains/crossreview/fixer.py` | 変更 | 変えない | `cfg.branch` がチェックアウト中のブランチと違えば、同期の後の先頭を `boundary` に渡す |
 
 `review_launch` に引数を足すのは、PR を探す値とレビューするブランチが別の値になるためである。PR を探す値は、`design` では PR のブランチ、`design-pr-review` では PR の番号である。1 つの引数で兼ねると、`design-pr-review` で PR の番号をブランチとして渡すことになる。
 
@@ -204,6 +232,8 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | cross-review の同期 | 作業場所に未コミットの変更がある・載せ直せない | 利用者の変更・衝突 | `worktree.refuse_dirty`・`SyncRefused` | 今のまま止まる | cross-review の `precondition` | 今のまま |
+| cross-review の同期 | スプリントブランチにだけあるコミットがある | 設計 PR へ送っていないコミットをスプリントブランチに積んだ | `sync_fetched` の `keep_own=False` | 作業場所を変えずに `SyncRefused` | cross-review の `precondition`。詳細にコミットの SHA と題 | 利用者の答えに沿って含めるか外してから打ち直す |
+| `push_fix` | 送る範囲に修正担当の作ったものでないコミットがある | 同期の後に HEAD へ別のコミットが入った・載せ直しで混ざった | `rev-list` の照合 | 送らない。指摘を未解決へ戻す | 注意に `OUTSIDE_BOUNDARY` とコミットの SHA | 原因を除いてから打ち直す |
 
 ### 単体テストの観点
 
@@ -212,6 +242,8 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | `review_launch` | `review_branch` を渡すと末尾に `--branch <値>` がある | 省くと変更の前と同じ並び | — |
 | `_review_value` | `standard` の `design` と `design-pr-review` で `--branch design/<branch>` を持つ | `light` の `design` で `--branch` を持たない | — |
 | 工程の入口 | `standard` の `design-pr-review` で、作業場所がスプリントブランチにいて設計 PR の head が `design/<branch>` のとき、`outputs.reviewed` が決まる | — | `--branch` を外すと `reviewed` が `null` になる |
+| `sync_fetched` | `keep_own=False` で HEAD が `tip` の祖先なら `tip` へ合わせる | `keep_own` を省くと今のまま cherry-pick する | HEAD にだけあるコミットがあれば `SyncRefused` で、HEAD が変わらない |
+| `push_fix` | `boundary` の後に修正担当が足したコミットだけなら送る | `boundary` を省くと今のまま | `boundary` より前の、リモートに無いコミットがあれば送らない |
 
 ## 反映の前の PR の確かめ
 
