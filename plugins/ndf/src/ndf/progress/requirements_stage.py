@@ -553,10 +553,16 @@ def _probe_rename(stash: worker_paths.WorkDir) -> bool:
     （r11-2）。退避先は NDF が作った所有者だけが入れるディレクトリで、同じ退避先を使う移送はロックで 1 つに限る。その中で
     `PROBE` に 32 桁の 16 進を続けた名前は試験の名前の形で、`rmdir` は空のディレクトリしか外さないので、ファイルや中身のある
     ディレクトリは名前が一致しても残る。片付けに失敗しても試験の結果は変えない（次の回がまた片付ける）。"""
-    for entry in os.scandir(stash.fd):
-        if _PROBE_LEFT.fullmatch(entry.name):
+    # 退避先の記述子は一覧を読めない開き方のことがあるので、同じディレクトリを読み取り用に開き直して列挙する（`requirements_docs._entry_names` と同じ）
+    listing = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=stash.fd)
+    try:
+        names = os.listdir(listing)
+    finally:
+        os.close(listing)
+    for name in names:
+        if _PROBE_LEFT.fullmatch(name):
             with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 空でないディレクトリやファイルは試験の残りでないので残す
-                os.rmdir(entry.name, dir_fd=stash.fd)
+                os.rmdir(name, dir_fd=stash.fd)
     made = f"{PROBE}{uuid.uuid4().hex}"
     os.mkdir(made, 0o700, dir_fd=stash.fd)
     try:
