@@ -19,7 +19,7 @@
 | `plugins/ndf/src/ndf/domains/crossreview/scope_decide.py` | `same_conditions` を足し、`reusable_record` の比較をそれに任せる |
 | `plugins/ndf/src/ndf/domains/crossreview/round_tests.py` | `Approved`・`approved_tests` を足し、`approved_suites`・`approved_env_allow` を消す |
 | `plugins/ndf/src/ndf/domains/crossreview/drive_tests.py` | `test_settings` の Git の起動を 1 回にし、`stopped_settings` を足す |
-| `plugins/ndf/src/ndf/domains/crossreview/drive.py` | `_exhausted` を足し、`_drive_rounds`・`_plan`・`_round_record`・`_judged`・`_summary` を変える |
+| `plugins/ndf/src/ndf/domains/crossreview/drive.py` | `_exhausted`・`_reserve_stop` を足し、`_drive_rounds`・`_plan`・`_round_record`・`_judged`・`_summary`・`_no_reserve`・`_keeping` を変える |
 | `plugins/ndf/src/ndf/progress/folding.py` | `StepProgress` に欄 `rejections` を足し、`_answered` が変更要求で 1 つ上げる |
 | `plugins/ndf/src/ndf/progress/plan_runs.py` | `StageRun` に欄 `rejections` と定数 `REJECTIONS_FLAG` を足し、`pool_args` が `--gate-rejections <回数>` を続ける |
 | `plugins/ndf/src/ndf/progress/run.py` | `_prepare`・`_run_step` が `rejections=prog.rejections` を渡す |
