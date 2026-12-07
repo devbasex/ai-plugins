@@ -374,6 +374,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `DispatchSlots.segment` | 同上 | 変更 | 変えない | 送らなかった意図を外す（`used`・待ち・期限に数えない） |
 | `_dispatch_merge` | `progress/plan/release_settle.py` | 変更 | 変えない | `DispatchBlocked` を試行に数えず `release_unsent` を書く |
 | `_observe_run` | `progress/plan/release_settle.py` | 変更 | 変えない | 取り込んだ範囲（`plan_imported`）にある `release_dispatched` では、一覧への反映の待ちの起点を、記録の `at` と取り込んだ時刻の遅い方にする |
+| `_observe_merge` | `progress/plan/release_settle.py` | 変更 | 変えない | 承認済みで PR が開き、`release_dispatched` の無いリクエストが、記録が欠けうる再開（`plan_imported` に、直前のロックの保持者がこの PC でないか、`--adopt local` で捨てた登録にそのリクエストの `release_dispatched` があったことを残す）に当たれば、`unlinked` を返す。人が `--resume-run 0` で閉じた後は今と同じ |
 | `spawn`・`replace` | `progress/lane/launch.py` | 変更 | 引数に `registry: Optional[LaneEnv] = None` を足す | レーンの環境へ計画の保存先と控えの場所を渡す |
 
 - `check`
