@@ -7,7 +7,7 @@
 - `drive_entry`: `next`・`work` のエントリポイント。前に背景で起動した削除の報告を警告に載せ、続きの必要な一覧があれば、一覧の保存先のロックを
   待たずに取れたときだけ削除を背景で 1 つ起動する。報告のファイルは、結果を出し終えた後に `run_main` が消す（`collecting`）
 
-- `migration_pairs`・`relink`・`migration_commits`: 承認した文書の同期（`progress.units_sync`）が、旧い形で承認した文書を移行と同じ変換で
+- `migration_pairs`・`relink`・`link_targets`・`migration_commits`: 承認した文書の同期（`progress.units_sync`）が、旧い形で承認した文書を移行と同じ変換で
   新しい配置に写し、送る前に移行のコミットを確かめるための部品
 
 下の層の `progress` は domains を読めないので、一番上のエントリポイント（`ndf.__main__`）がこのモジュールを
@@ -42,9 +42,10 @@ from ndf.progress.command import MigrationDrive
 hub_of: Callable[[str], GitHub] = issues_cmd.named_hub
 
 
-def spawn_purge(argv: list[str], lock_fd: int) -> None:
+def spawn_purge(argv: list[str], lock_fd: Optional[int]) -> None:
     """背景の削除を起動して待たない。標準入出力は `/dev/null` へ向け（`next` の出力を読む呼び手が子の終わりを待たない）、
-    新しいセッションで起動し、引き継ぐ記述子はロックの 1 つだけにする。テストが差し替える。"""
+    新しいセッションで起動し、引き継ぐ記述子はロックの 1 つだけにする（`lock_fd` が None なら何も引き継がず、子がロックを待って取る）。
+    テストが差し替える。"""
     subprocess.Popen(  # noqa: S603 引数は固定の語と記述子の番号だけ
         argv,
         stdin=subprocess.DEVNULL,
@@ -52,7 +53,7 @@ def spawn_purge(argv: list[str], lock_fd: int) -> None:
         stderr=subprocess.DEVNULL,
         start_new_session=True,
         close_fds=True,
-        pass_fds=(lock_fd,),
+        pass_fds=() if lock_fd is None else (lock_fd,),
     )
 
 
@@ -99,25 +100,40 @@ def with_purge(
 ) -> dict[str, Any]:
     """完了・中止の結果 `out` に、`purge_ended` の警告を `warnings` へ、もう一度実行するコマンドを `next` へ足して返す。
 
-    `launched` は、同じ呼び出しのエントリポイント（`drive_entry`）が背景の削除を起動したこと。そのときは子が一覧の保存先のロックを
-    持つので、同期の削除でロックの解放（子の GitHub の照会）を待たずに、もう一度実行するコマンドを `warnings` にだけ入れて返す
-    （`next` に入れると、打った側が子のロックを待つ）。
-    終わったスプリントの一覧は、次の `next`・`work` のエントリポイントが背景で続ける（決定 5）。"""
+    `launched` は、同じ呼び出しのエントリポイント（`drive_entry`）が背景の削除を起動したこと。その子は完了・中止の事象を書く前に
+    一覧を選んだかもしれないので、今回のスプリントの一覧を対象に含むとは限らない。そこで、今回のスプリントだけを対象にした削除
+    （`cleanup --purge --machine <ID> --report-file`）をもう 1 つ背景で起動する。後の子は一覧の保存先のロックを自分で待って取るので、
+    前の子が終わってから、完了・中止の事象を書いた後の一覧を扱う。今の呼び出しはどちらの子も待たない。結果は次の `next`・`work` の
+    `warnings` に載る。終わったスプリントの一覧の続きも、次の `next`・`work` のエントリポイントが背景で続ける（決定 5）。"""
     if launched:
-        main = _main_of(cwd)
-        if main is None:
-            return out
-        retry = _cleanup_command(main, cli.MACHINE, machine_id)
-        warnings.append(
-            f"スプリント {machine_id} の完全な削除は、この呼び出しで背景に起動した片付けを待たないので、まだ打っていない。"
-            f"次の next か work が背景で続ける。今続けるなら: {text_view.command_line(retry)}"
-        )
+        _launch_after_end(cwd, machine_id, warnings)
         return out
     found, retry = purge_ended(st, cwd, machine_id)
     warnings.extend(found)
     if retry is not None:
         out["next"] = retry
     return out
+
+
+def _launch_after_end(cwd: Path, machine_id: str, warnings: list[str]) -> None:
+    """完了・中止したスプリント `machine_id` の一覧の削除を、一覧の保存先のロックを子が待って取る形で背景に起動する。"""
+    main = _main_of(cwd)
+    if main is None or not issues_ask.has_lists(main):
+        return
+    retry = _cleanup_command(main, cli.MACHINE, machine_id)
+    argv = ndf_command(*retry["argv"][1:], issues_cmd.REPORT_FILE)
+    try:
+        spawn_purge(argv, None)
+    except OSError as exc:
+        warnings.append(
+            f"スプリント {machine_id} の完全な削除を背景で起動できなかった（{exc}）。完了・中止はそのまま。"
+            f"続きは次のコマンドで行う: {text_view.command_line(retry)}"
+        )
+        return
+    warnings.append(
+        f"スプリント {machine_id} の完全な削除を、先に背景で起動した片付けの後に続けるよう背景で起動した。"
+        f"結果は次の next か work の warnings に載る。手で続けるなら: {text_view.command_line(retry)}"
+    )
 
 
 # --- next・work のエントリポイント ---------------------------------------------------------------------------------
@@ -331,6 +347,11 @@ def relink(
     """`migrate` と同じ規則で、移した後のパスの Markdown の相対リンクを直す（変わる文書だけ。`issues_decide.link_rewrites`）。
     `pointed` を渡せば、書き換えたリンクの移動後の指し先を文書ごとに入れる。"""
     return issues_decide.link_rewrites(docs, pairs, frozenset(existing), code_lines=markdown.code_lines, pointed=pointed)
+
+
+def link_targets(base: str, text: str) -> set[str]:
+    """`base` にある Markdown の本文の相対リンクが指す、リポジトリの根からのパス（同期が、ツリーをリンク先に絞って読むために使う）。"""
+    return issues_decide.link_targets(base, text)
 
 
 def raw_blobs(git: Git, bodies: Sequence[bytes]) -> list[str]:

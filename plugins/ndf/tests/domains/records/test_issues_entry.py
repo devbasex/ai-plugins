@@ -9,7 +9,7 @@ import os
 import shlex
 import types
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import git_sandbox
 import pytest
@@ -47,11 +47,12 @@ class Spawned:
         self.held: list[int] = []
         self.failing = failing
 
-    def __call__(self, argv: list[str], lock_fd: int) -> None:
+    def __call__(self, argv: list[str], lock_fd: Optional[int]) -> None:
         if self.failing:
             raise OSError("起動できない")
         self.argv.append(argv)
-        self.held.append(os.dup(lock_fd))
+        if lock_fd is not None:  # 引き継がない起動は、子が自分でロックを待って取る
+            self.held.append(os.dup(lock_fd))
 
     def finish(self) -> None:
         for fd in self.held:
@@ -127,12 +128,30 @@ def test_purge_after_the_end_names_the_earlier_sprint_whose_list_stopped(sandbox
     assert any("sprint:earlier" in w for w in out["warnings"])
 
 
-def test_complete_does_not_wait_for_the_purge_launched_by_the_same_call(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+def test_complete_does_not_wait_for_the_purge_launched_by_the_same_call(
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    spawned: Spawned,
+) -> None:
+    _quarantined(sandbox)
     monkeypatch.setattr(issues_entry, "purge_ended", lambda *_a: pytest.fail("同じ呼び出しで起動した削除のロックを待った"))
     warnings: list[str] = []
-    out = issues_entry.with_purge({"status": "ok"}, sandbox.st, sandbox.root, "m1", warnings, launched=True)
-    # 背景の子と同じロックを待つコマンドを next に入れない。もう一度実行するコマンドは warnings にだけ載せる
-    assert "next" not in out and any("背景" in w and "--purge --machine m1" in w for w in warnings)
+    out = issues_entry.with_purge({"status": "ok"}, sandbox.st, sandbox.root, sandbox.sprint, warnings, launched=True)
+    # 先の子は完了の事象の前に一覧を選んだかもしれないので、今回のスプリントだけの削除を、ロックを子が待つ形で背景に起動する
+    [argv] = spawned.argv
+    assert argv[-4:] == ["--purge", "--machine", sandbox.sprint, "--report-file"] and "--lock-fd" not in argv and "--cwd" in argv
+    assert spawned.held == [] and "next" not in out and any("背景" in w for w in warnings)
+
+
+def test_complete_after_a_failed_background_launch_returns_the_command_in_warnings(
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _quarantined(sandbox)
+    monkeypatch.setattr(issues_entry, "spawn_purge", Spawned(failing=True))
+    warnings: list[str] = []
+    out = issues_entry.with_purge({"status": "ok"}, sandbox.st, sandbox.root, sandbox.sprint, warnings, launched=True)
+    assert "next" not in out and any("起動できなかった" in w and f"--purge --machine {sandbox.sprint}" in w for w in warnings)
 
 
 def test_a_background_purge_that_stops_before_its_rows_still_reports_why(sandbox: Sandbox) -> None:  # noqa: F811

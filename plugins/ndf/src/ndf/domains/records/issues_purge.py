@@ -458,7 +458,7 @@ def _report(run: _Run, lists: Sequence[tuple[Listed, str]], stop: Optional[tuple
     report: dict[str, Any] = {"items": list(items.values()), "status": result.OK}
     if stop is not None:
         kind, detail, machine_id = stop
-        retry = text_view.command_line(_retry(machine_id))
+        retry = text_view.command_line(_retry(run.main, machine_id))
         report.update(status=result.STOPPED, cause=causes.cause(kind, detail), machine_id=machine_id, retry=retry)
     issues_quarantine.write_purge_report(run.main, report)
     run.delivered |= set(items)
@@ -674,10 +674,10 @@ def _left_items(run: _Run, lists: Sequence[tuple[Listed, str]]) -> list[dict[str
     return [items[k] for k in sorted(items)] + [run.unknown[k] for k in sorted(run.unknown)]
 
 
-def _retry(machine_id: Optional[str]) -> dict[str, Any]:
-    """止まった後にもう一度実行するコマンド。"""
+def _retry(main_dir: Path, machine_id: Optional[str]) -> dict[str, Any]:
+    """止まった後にもう一度実行するコマンド。別のディレクトリから打っても同じリポジトリを指すよう、`--cwd` に一覧の保存先のメインディレクトリを入れる。"""
     target = ("--due",) if machine_id is None else (cli.MACHINE, machine_id)
-    return result.command(TOOL, "issues", "cleanup", "--purge", *target)
+    return result.command(TOOL, "--cwd", str(main_dir), "issues", "cleanup", "--purge", *target)
 
 
 def _run_purge(run: _Run, hub: Callable[[str], GitHub], machine_id: Optional[str], include_retries: bool) -> dict[str, Any]:
@@ -699,7 +699,7 @@ def _run_purge(run: _Run, hub: Callable[[str], GitHub], machine_id: Optional[str
     if stop is None:
         return result.result(TOOL, result.OK, f"完全な削除: 一覧 {len(lists)} 件、残した行を含めて {len(items)} 行", items=items)
     kind, detail, failed_machine = stop
-    extra = {} if kind == "precondition" else {"next": _retry(failed_machine)}
+    extra = {} if kind == "precondition" else {"next": _retry(run.main, failed_machine)}
     # 止まった一覧のスプリント。完了・中止の後の削除（`issues_entry.purge_ended`）が、前に終わったスプリントの行で止まったときにそこを指す
     return result.stopped(TOOL, kind, detail, items=items, metrics={"machine_id": failed_machine}, **extra)
 
@@ -708,7 +708,7 @@ def report_stop(main_dir: Path, kind: str, detail: str, machine_id: Optional[str
     """背景の起動（`--report-file`）が行を扱う前に止まったときに、停止理由ともう一度実行するコマンドを報告のファイルに書く。
 
     子の標準出力は捨てるので、書かなければ次の `next`・`work` に理由が届かない。報告も書けないときは、結果の JSON だけが理由を持つ。"""
-    retry = text_view.command_line(_retry(machine_id))
+    retry = text_view.command_line(_retry(main_dir, machine_id))
     report = {"items": [], "status": result.STOPPED, "cause": causes.cause(kind, detail), "machine_id": machine_id, "retry": retry}
     with contextlib.suppress(OSError, places.PlaceError):  # noqa: NDF402 ファイル: 報告も書けないときは、結果の JSON が停止理由を持つ
         issues_quarantine.write_purge_report(main_dir, report)
@@ -748,4 +748,4 @@ def purge(
         if run.background:
             with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 報告も書けないときは、結果の JSON が停止理由を持つ
                 _report(run, [], ("interrupted", detail, machine_id))
-        return result.stopped(TOOL, "interrupted", detail, next=_retry(machine_id))
+        return result.stopped(TOOL, "interrupted", detail, next=_retry(main_dir, machine_id))

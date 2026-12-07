@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -481,15 +482,40 @@ def test_a_sync_stopped_after_moving_the_branch_also_settles_the_removed_legacy_
     assert _sh(world.work, "status", "--porcelain", "--", PLAN, *DEST.values()) == ""
 
 
-def test_a_local_legacy_path_with_other_content_next_to_the_new_path_is_a_conflict(world):
-    # 三者の比べは新しいパスだけを見るので、消す旧いパスの中身が承認とも基点とも違えば衝突にする（承認なしに消さない）
-    _commit(world.work, {PLAN: "手元の旧い形\n", NEW_PLAN: DOCS[PLAN]}, "両方の形")
+def test_an_edit_to_the_removed_legacy_path_after_a_stop_is_moved_out_and_the_sync_goes_on(world, monkeypatch):
+    # 中断の後に旧いパスが編集されたら消さずに止まり、案内どおり作業ツリーの外へ移せば、編集を失わずに同期を続けられる
+    _commit(world.work, {PLAN: DOCS[PLAN]}, "旧い形の実装計画")
+    _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
+    _stopped_after_moving_the_branch(world, monkeypatch)
+    _write(world.work, {DEST[name]: text for name, text in DOCS.items()})
+    _write(world.work, {PLAN: "中断の後の編集\n"})
+
+    stopped = _sync(world)
+
+    assert stopped["status"] == "stopped" and _kind(stopped) == "precondition", stopped
+    detail = stopped["cause"]["detail"]
+    assert "git rm" not in detail and (world.work / PLAN).read_text(encoding="utf-8") == "中断の後の編集\n"
+    shelter = Path(re.search(r"作業ツリーの外の (\S+) へ移して", detail).group(1))
+    shelter.mkdir(parents=True, exist_ok=True)
+    (world.work / PLAN).rename(shelter / Path(PLAN).name)  # 案内の mv と同じ移し方
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    assert (shelter / Path(PLAN).name).read_text(encoding="utf-8") == "中断の後の編集\n"
+    assert _sh(world.work, "status", "--porcelain", "--", PLAN, *DEST.values()) == ""
+
+
+@pytest.mark.parametrize("old", ["手元の旧い形\n", DOCS[PLAN]])
+def test_a_local_legacy_path_next_to_the_new_path_is_a_conflict_whatever_it_holds(world, old):
+    # 三者の比べは新しいパスだけを見るので、旧いパスの中身が承認と同じでも、どちらを移動元とするかを決められず衝突にする（承認なしに消さない）
+    _commit(world.work, {PLAN: old, NEW_PLAN: DOCS[PLAN]}, "両方の形")
     _snapshot(world)
 
     out = _sync(world)
 
     _untouched(world, out, "base_conflict")
-    assert PLAN in out["cause"]["detail"]
+    assert PLAN in out["cause"]["detail"] and NEW_PLAN in out["cause"]["detail"]
 
 
 def test_an_unsent_migration_is_sent_even_when_the_approved_documents_have_arrived(world, tmp_path, monkeypatch):
@@ -865,6 +891,25 @@ def test_a_legacy_document_is_synced_with_its_relative_links_rewritten_as_migrat
     assert (world.work / NEW_PLAN).read_text(encoding="utf-8").endswith("[README](../../README.md)\n")
 
 
+@pytest.mark.parametrize(("text", "outside"), [("# 実装計画\n\n[設計](issue-3-design.md)\n", []), (LINKED, [":(literal)README.md"])])
+def test_the_sync_reads_the_tree_outside_issues_only_at_the_link_targets(world, tmp_path, monkeypatch, text, outside):
+    # ツリーは `issues/` の下だけを読み、`issues/` の外はリンクの指し先に絞って読む（ツリーの全体は読まない）
+    _approve_more(world, tmp_path, {PLAN: text})
+    listed: list[tuple[str, ...]] = []
+    run, run_bytes = Git.run, Git.run_bytes
+    monkeypatch.setattr(Git, "run", lambda self, *a, **kw: (listed.append(a) if a[:1] == ("ls-tree",) else None) or run(self, *a, **kw))
+    monkeypatch.setattr(
+        Git, "run_bytes", lambda self, *a, **kw: (listed.append(a) if a[:1] == ("ls-tree",) else None) or run_bytes(self, *a, **kw)
+    )
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    specs = [a[a.index("--") + 1 :] for a in listed if "--" in a]
+    assert len(specs) == len(listed)  # どの読み出しもパスを絞る
+    assert {p for spec in specs for p in spec} - {"issues/"} == set(outside)
+
+
 def _migrated_sprint(w, tmp_path) -> Path:
     """送り先のスプリントに旧い形の承認した文書を届け、別の worktree でそれを migrate したスプリントの作業場所を返す。"""
     _approve_more(w, tmp_path, {PLAN: LINKED})
@@ -930,10 +975,18 @@ def test_outgoing_errors_allow_only_the_removal_of_the_legacy_path(tmp_path):
     _sh(work, "commit", "-q", "-m", "反映")
     moved = _sh(work, "rev-parse", "HEAD")
     changed = _commit(work, {PLAN: "承認していない中身\n"}, "旧いパスを足す")
+    gone = _commit(work, {NEW_PLAN: "z\n"}, "戻す")
+    _sh(work, "rm", "-q", "--", PLAN)
+    _sh(work, "commit", "-q", "-m", "承認していない中身を消す")
+    erased = _sh(work, "rev-parse", "HEAD")
     git = Git(work)
+    checked = {PLAN: ("100644", _sh(work, "rev-parse", f"{tip}:{PLAN}"))}  # 同期が三者の比べで確かめた、消す前の中身
 
-    assert units_sync.outgoing_errors(git, tip, moved, [NEW_PLAN], removable=[PLAN]) == []
-    assert units_sync.outgoing_errors(git, moved, changed, [NEW_PLAN], removable=[PLAN])  # 旧いパスへの追加は送らない
+    assert units_sync.outgoing_errors(git, tip, moved, [NEW_PLAN], removable=checked) == []
+    assert units_sync.outgoing_errors(git, moved, changed, [NEW_PLAN], removable=checked)  # 旧いパスへの追加は送らない
+    assert units_sync.outgoing_errors(git, tip, moved, [NEW_PLAN])  # 同期が確かめていない削除は送らない
+    # 確かめた中身と違う旧いパスを消すコミットも送らない
+    assert units_sync.outgoing_errors(git, gone, erased, [NEW_PLAN], removable=checked)
 
 
 def test_migration_commits_remade_by_a_rebase_are_checked_and_sent(world, tmp_path):

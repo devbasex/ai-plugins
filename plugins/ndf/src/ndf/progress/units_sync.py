@@ -107,13 +107,19 @@ def _worktree_strategy(git: Git) -> branch_strategy.Strategy:
 
 
 def outgoing_errors(
-    git: Git, tip: str, head: str, allowed: Sequence[str], migration: Sequence[str] = (), removable: Sequence[str] = ()
+    git: Git,
+    tip: str,
+    head: str,
+    allowed: Sequence[str],
+    migration: Sequence[str] = (),
+    removable: Optional[Mapping[str, tuple[str, str]]] = None,
 ) -> list[str]:
     """送り先の HEAD `tip` に無いコミット（`head` まで）のうち、送ってはいけない点。
 
     送ってよいのは、作業場所の完了した移行のコミット `migration`（記録の順。確かめ済み）のうち送り先にまだ無い後ろの部分と、
-    それに続く 0 件か、`allowed` のファイルを変え、`removable` のファイルは消すだけの、マージでない 1 コミットである
-    （`removable` は旧い形で承認した文書の移動元。反映のコミットが消す）。送り先に届いた移行のコミットは
+    それに続く 0 件か、`allowed` のファイルを変え、`removable` のファイルは消すだけの、マージでない 1 コミットである。
+    `removable` は、同期が三者の比べで確かめた旧い形の文書の移動元 → 消す前の（モード, blob の ID）で、消す前の中身がこの値と
+    同じ削除だけを許す（承認していない中身の旧いパスを消すコミットは送らない）。送り先に届いた移行のコミットは
     送り先の HEAD の祖先でなければならない。`tip` は呼び手が読んだ値で、ここでは読み直さない。
     """
     rows = git.run("rev-list", "--reverse", "--parents", f"{tip}..{head}", "--").splitlines()
@@ -133,10 +139,13 @@ def outgoing_errors(
     sha, *parents = commits[0].split()
     if len(parents) > 1:
         return [f"送り先に無いコミット {sha[:12]} はマージのコミットである"]
-    fields = git.run("diff-tree", "-r", "-z", "--root", "--no-commit-id", "--no-renames", "--name-status", sha).split("\0")
-    changed = {fields[i + 1]: fields[i] for i in range(0, len(fields) - 1, 2) if fields[i]}
-    gone = set(removable)
-    others = sorted(p for p, state in changed.items() if p not in allowed and not (p in gone and state == "D"))
+    # `--raw` は消す前のモードと blob の ID も同じ 1 回で出す（`:旧モード 新モード 旧 ID 新 ID 状態`）
+    fields = git.run("diff-tree", "-r", "-z", "--root", "--no-commit-id", "--no-renames", "--raw", sha).split("\0")
+    changed = {fields[i + 1]: fields[i].lstrip(":").split(" ") for i in range(0, len(fields) - 1, 2) if fields[i]}
+    gone = {} if removable is None else removable
+    others = sorted(
+        p for p, (mode, _, oid, _, state) in changed.items() if p not in allowed and not (state == "D" and gone.get(p) == (mode, oid))
+    )
     return [f"送り先に無いコミット {sha[:12]} が対象でないファイルを変える: {', '.join(others)}"] if others else []
 
 
@@ -153,9 +162,10 @@ class _Sync(NamedTuple):
     record: Mapping[str, Any]
     saved: Path
     listings: dict[str, dict[str, tuple[str, str, str]]]  # 読んだ `issues/` の一覧。キーは完全な SHA なので、中身は変わらない
-    trees: dict[str, frozenset[str]]  # 同じ 1 回の読み出しで得た、コミットのツリーのすべてのパス（リンクの書き換えが指し先を確かめる）
     views: dict[str, dict[str, tuple[str, str]]]  # コミット → 新しい配置に写した（モード, blob の ID）（`_layout_view`）
     bodies: dict[str, bytes]  # 写しで変えた本文の blob の ID → 本文（反映のコミットで blob にする）
+    pointed: dict[str, set[str]]  # 承認した HEAD の写しで書き換えたリンクの、移動後の指し先（反映先 → 根からのパス）
+    verified: dict[str, tuple[str, str]]  # 三者の比べで確かめ、反映のコミットが消す旧いパス → 消す前の（モード, blob の ID）
     notes: list[str]  # 結果の warnings に載せる文（書き換えたリンクの先が手元の HEAD に無い）
 
     @property
@@ -189,7 +199,7 @@ def _import_documents(st: store.Store, machine_id: str, cwd: Path, hub: Hub, not
     root = git.toplevel()
     saved = run_view.work_root(st.root, machine_id) / DESIGN_SYNC_FILE
     # パスは根からの相対なので、以後の git は根で打つ
-    s = _Sync(Git(root), root, url, str(record["sprint_branch"]), record, saved, {}, {}, {}, {}, notes)
+    s = _Sync(Git(root), root, url, str(record["sprint_branch"]), record, saved, {}, {}, {}, {}, {}, notes)
     return _sync_documents(s, hub)
 
 
@@ -301,15 +311,13 @@ class _Doc(NamedTuple):
 def _issue_listing(s: _Sync, commit: str) -> dict[str, tuple[str, str, str]]:
     """コミットの `issues/` の下のすべての項目（(モード, 種類, id)）。`commit` は完全な SHA で、同じ SHA は 1 回だけ読む。
 
-    旧い形の直下の文書と、新しい形の Issue のディレクトリの中の文書を同じ 1 回の `git ls-tree -r` で読む。同じ起動でツリーの
-    すべてのパスも `s.trees` に残し、旧い形の文書の相対リンクを直すとき（`_layout_view`）にツリーを読み直さない。
+    旧い形の直下の文書と、新しい形の Issue のディレクトリの中の文書を同じ 1 回の `git ls-tree -r` で読む。`issues/` の外は読まない
+    （旧い形の文書のリンクが `issues/` の外を指すときだけ、`_link_known` がその指し先に絞って読む）。
     """
     if commit not in s.listings:
-        out = s.git.run_bytes("ls-tree", "-r", "-z", END_OF_OPTIONS, commit)
-        prefix = f"{issue_docs.folder()}/"
+        out = s.git.run_bytes("ls-tree", "-r", "-z", END_OF_OPTIONS, commit, "--", f"{issue_docs.folder()}/")
         records = [record.partition("\t") for record in out.decode("utf-8", "replace").split("\0") if record]
-        s.listings[commit] = {path: _ls_tree_fields(meta) for meta, _, path in records if path.startswith(prefix)}
-        s.trees[commit] = frozenset(path for _, _, path in records)
+        s.listings[commit] = {path: _ls_tree_fields(meta) for meta, _, path in records}
     return s.listings[commit]
 
 
@@ -358,8 +366,10 @@ def _layout_view(s: _Sync, commit: str, files: Sequence[_Doc]) -> dict[str, tupl
     変更と、相対リンクの書き換え）を当てる。変換の組は 1 回の反映で 1 つで、作業場所の完了した移行の記録の組に、承認した HEAD で
     選んだ旧い形の文書自身の組を足したもの。リンク先は `commit` 自身のツリーで解決する。変えた本文の blob の ID はプロセスの中で求める。
 
-    git の起動は、旧い形の文書を持つコミットごとに本文を読む 1 回だけである（ツリーのパスは `_issue_listing` の 1 回で得たものを使う）。
-    増える 1 回は、承認した本文のリンクを `migrate` と同じに直さないと、移した手元のツリーと三者で比べられないためである。
+    git の起動は、旧い形の文書を持つコミットごとに、本文を読む 1 回と、リンクが `issues/` の外を指すときだけその指し先に絞った
+    ツリーの読み出しの 1 回である（`issues/` の中の指し先は `_issue_listing` の一覧で確かめる。新しい形の文書だけのコミットと、
+    リンクの無い文書では増えない）。本文を読むのは、承認した本文のリンクを `migrate` と同じに直さないと、移した手元のツリーと
+    三者で比べられないためである。代案のツリーの全体の読み出しは、リンクの有無によらず `issues/` の外のすべての項目を出力に載せる。
     """
     if commit in s.views:
         return s.views[commit]
@@ -381,9 +391,11 @@ def _layout_view(s: _Sync, commit: str, files: Sequence[_Doc]) -> dict[str, tupl
         oids = list(dict.fromkeys(oid for _, _, oid in legacy.values()))
         texts = {oid: body.decode("utf-8", SURROGATE) for oid, body in zip(oids, s.git.blobs(*oids)) if body is not None}
         pointed: dict[str, set[str]] = {}
-        changed = docs.relink({dest: texts[oid] for dest, (_, _, oid) in legacy.items() if oid in texts}, pairs, s.trees[commit], pointed)
+        bodies = {dest: texts[oid] for dest, (_, _, oid) in legacy.items() if oid in texts}
+        known = _link_known(s, commit, [(legacy[dest][0], text) for dest, text in bodies.items()])
+        changed = docs.relink(bodies, pairs, known, pointed)
         if commit == s.head:
-            _note_missing(s, files, pointed)
+            s.pointed.update(pointed)  # 指し先が手元にあるかは、送る直前の HEAD で確かめる（`_note_missing`）
         for dest, text in changed.items():
             body = text.encode("utf-8", SURROGATE)
             new = _blob_id(body, len(legacy[dest][2]))
@@ -393,16 +405,44 @@ def _layout_view(s: _Sync, commit: str, files: Sequence[_Doc]) -> dict[str, tupl
     return view
 
 
-def _note_missing(s: _Sync, files: Sequence[_Doc], pointed: Mapping[str, set[str]]) -> None:
-    """承認した HEAD の写しで書き換えたリンクの先が、手元の HEAD のツリーにも一緒に反映する文書にも無ければ、リンク元とリンク先を
-    `s.notes` に足す（本文は書き換えたまま反映する）。書き換えたリンクが無ければ手元のツリーを読まない。"""
-    wanted = {target for targets in pointed.values() for target in targets} - {doc.dest for doc in files}
+def _link_known(s: _Sync, commit: str, sources: Sequence[tuple[str, str]]) -> set[str]:
+    """`commit` のツリーのうち、旧い形の文書（読み元のパス, 本文）のリンクの指し先の判定に使うパス。
+
+    `issues/` の中は `_issue_listing` の一覧をそのまま使う。`issues/` の外を指すリンクがあるときだけ、その指し先に絞って
+    `git ls-tree` を 1 回打つ（ディレクトリを指すリンクは、その下のファイルから分かる）。"""
+    known = set(_issue_listing(s, commit))
+    docs = command.issue_docs
+    prefix = f"{issue_docs.folder()}/"
+    outside = sorted({t for src, text in sources for t in docs.link_targets(src, text)} - known) if docs is not None else []
+    outside = [t for t in outside if not t.startswith(prefix)]
+    if outside:
+        known |= set(_tree_names(s, commit, outside))
+    return known
+
+
+def _tree_names(s: _Sync, commit: str, paths: Sequence[str]) -> list[str]:
+    """`commit` のツリーの、`paths`（ファイルかディレクトリ）の下のファイルのパス。パスは字のまま照らす（`:(literal)`）。"""
+    specs = [f":(literal){p}" for p in paths]
+    return [n for n in s.git.run("ls-tree", "-r", "-z", "--name-only", END_OF_OPTIONS, commit, "--", *specs).split("\0") if n]
+
+
+def _note_missing(s: _Sync, files: Sequence[_Doc], head: str) -> None:
+    """承認した HEAD の写しで書き換えたリンクの先が、送る直前の手元の HEAD `head` のツリーにも一緒に反映する文書にも無ければ、
+    リンク元とリンク先を `s.notes` に足す（本文は書き換えたまま反映する）。
+
+    `issues/` の中の指し先は、送る直前の照合が読んだ `head` の一覧で確かめる。`issues/` の外の指し先が残るときだけ、その指し先に
+    絞って `git ls-tree` を 1 回打つ。書き換えたリンクが無ければ何も読まない。"""
+    wanted = {target for targets in s.pointed.values() for target in targets} - {doc.dest for doc in files}
     if not wanted:
         return
-    names = [n for n in s.git.run("ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0") if n]
-    present = set(names) | {"/".join(n.split("/")[:i]) for n in names for i in range(1, n.count("/") + 1)}  # ディレクトリも指せる
-    for dest in sorted(pointed):
-        for target in sorted(pointed[dest] & wanted - present):
+    names = set(_issue_listing(s, head))
+    prefix = f"{issue_docs.folder()}/"
+    outside = sorted(t for t in wanted if not t.startswith(prefix))
+    if outside:
+        names |= set(_tree_names(s, head, outside))
+    present = names | {"/".join(n.split("/")[:i]) for n in names for i in range(1, n.count("/") + 1)}  # ディレクトリも指せる
+    for dest in sorted(s.pointed):
+        for target in sorted(s.pointed[dest] & wanted - present):
             s.notes.append(
                 f"承認した文書 {dest} のリンク先 {target} が {s.branch} の手元の HEAD に無い（リンクは移した後の場所から指すように直した）"
             )
@@ -435,29 +475,32 @@ def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tu
     # 旧いパスは、手元の HEAD にあって反映のコミットが消すものか、中断した前の反映が消したものだけを見る（追跡していない旧いパスには触れない）
     mine = _issue_listing(s, local)
     held = _pending_move(s)
-    removing = {p for p in olds if p in mine} | set(_removed_sources(held) if held is not None and held.get("to") == local else ())
+    resumed = _removed_map(held) if held is not None and held.get("to") == local else {}
+    removing = {p for p in olds if p in mine} | set(resumed)
     dirty = [p for p in dirty if p in dests or p in removing]
     checked = {p: v for p, v in checked.items() if p in dests or p in removing}
     if dirty and not _resume_moved(s, files, local, dirty):
         raise _Stop("precondition", f"対象のファイルに未コミットの変更がある: {', '.join(sorted(dirty))}")
+    # 手元に同じ文書の旧いパスと新しいパスが両方あると、どちらを移動元とするかを同期は決められない（三者の比べは新しいパスだけを
+    # 見るので、旧いパスを消すと承認していない中身を消しうる）。中身によらず衝突にし、利用者に片方を消してもらう
+    both = sorted(doc.source for doc in files if doc.source != doc.dest and doc.source in mine and doc.dest in mine)
+    if both:
+        pairs = ", ".join(f"{doc.source} と {doc.dest}" for doc in files if doc.source in both)
+        raise _Stop(
+            "base_conflict",
+            f"{s.branch} の手元に同じ文書の旧い形と新しい形のパスが両方ある（{pairs}）。どちらの中身を残すかを決め、"
+            "もう一方を消すコミットを作ってから、同期をもう一度実行する",
+        )
     # 三者は新しい配置に写して比べる（旧い形の基点にある文書を移した手元の HEAD と、移行で直した相対リンクを独立した編集に数えない）
     approved, ours = _layout_view(s, s.head, files), _layout_view(s, local, files)
-    merge_base = s.git.merge_base(local, s.head)
-    base = _layout_view(s, merge_base, files)
+    base = _layout_view(s, s.git.merge_base(local, s.head), files)
     conflicts = [doc.dest for doc in files if ours.get(doc.dest) not in (approved.get(doc.dest), base.get(doc.dest))]
-    # 手元に旧いパスと新しいパスが両方あれば、三者の比べは新しいパスだけを見る。消す旧いパスが承認した中身とも基点の中身とも
-    # 違えば、承認していない中身を消すことになるので衝突にする
-    raw_approved, raw_base = _issue_listing(s, s.head), _issue_listing(s, merge_base)
-    conflicts += [
-        doc.source
-        for doc in files
-        if doc.source != doc.dest
-        and doc.source in mine
-        and doc.dest in mine
-        and _real(mine, doc.source) not in (_real(raw_approved, doc.source), _real(raw_base, doc.source))
-    ]
     if conflicts:
         raise _Stop("base_conflict", f"{s.branch} の側も変えていて、承認した中身と違う: {', '.join(conflicts)}")
+    # 反映のコミットが消してよい旧いパスは、手元の HEAD で新しいパスが無く、写した中身を今の三者の比べで確かめたものと、
+    # 中断した前の反映が同じ確かめの後に消したものだけである。消す前の中身も覚え、送る直前の照合（`outgoing_errors`）に渡す
+    s.verified.update({doc.source: _real_entry(mine, doc.source) for doc in files if doc.source != doc.dest and doc.source in mine})
+    s.verified.update(resumed)
     tip = tip if tip is not None else _tip(s)
     _check_outgoing(s, files, tip, local)
     return tip, local, checked
@@ -471,10 +514,21 @@ def _pending_move(s: _Sync) -> Optional[dict[str, Any]]:
     return None
 
 
+def _removed_map(held: Mapping[str, Any]) -> dict[str, tuple[str, str]]:
+    """記録（`pending` か反映の記録）の、反映のコミットが消した旧いパス → 消す前の（モード, blob の ID）。"""
+    got = held.get("removed")
+    if not isinstance(got, dict):
+        return {}
+    return {p: (str(v[0]), str(v[1])) for p, v in got.items() if isinstance(p, str) and isinstance(v, list) and len(v) == 2}
+
+
 def _removed_sources(pending: Mapping[str, Any]) -> list[str]:
     """`pending` の、反映のコミットが消した旧いパス。"""
-    got = pending.get("removed")
-    return [p for p in got if isinstance(p, str)] if isinstance(got, list) else []
+    return list(_removed_map(pending))
+
+
+def _real_entry(listing: Mapping[str, tuple[str, str, str]], path: str) -> tuple[str, str]:
+    return listing[path][0], listing[path][2]
 
 
 def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[str]) -> bool:
@@ -514,7 +568,7 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
         return False
     recorded = pending.get("worktree")
     sorted_paths = _sorted_paths(s, dirty, approved, before, recorded if isinstance(recorded, dict) else {}, removed)
-    _stop_on_kept(sorted_paths.kept, removed)
+    _stop_on_kept(sorted_paths.kept, removed, s.saved.parent / f"kept-{local[:12]}", s.root)
     if sorted_paths.same:
         s.git.run("reset", "-q", local, "--", *sorted_paths.same)
     if sorted_paths.checkout:
@@ -536,14 +590,19 @@ def _index_before_move(s: _Sync, dirty: Sequence[str], before: Mapping[str, tupl
     return all(staged.get(path) == ((before[path][0], before[path][2]) if path in before else None) for path in dirty)
 
 
-def _stop_on_kept(kept: Sequence[str], removed: Sequence[str]) -> None:
-    """中断の跡のうち上書きも削除もせずに残したパスがあれば、パスと手順を示して止まる。消した旧いパスと反映先で手順が違う。"""
+def _stop_on_kept(kept: Sequence[str], removed: Sequence[str], shelter: Path, root: Path) -> None:
+    """中断の跡のうち上書きも削除もせずに残したパスがあれば、パスと手順を示して止まる。消した旧いパスと反映先で手順が違う。
+
+    消した旧いパスの編集は、作業ツリーの外の `shelter`（同期の記録と同じステートマシンごとの置き場）へ移す手順を示す。移せば
+    編集は失われず、次の同期が索引から旧いパスを外す。強制の削除（`git rm -f`）は編集を戻せない形で消すので案内しない。"""
     kept_old = [path for path in kept if path in removed]
     if kept_old:
+        move = f"mkdir -p -- {shlex.quote(str(shelter))} && cd -- {shlex.quote(str(root))} && mv -n -- {shlex.join(kept_old)} {shlex.quote(str(shelter))}/"
         raise _Stop(
             "precondition",
-            f"同期が中断した後の旧いパス {', '.join(kept_old)} は、同期の直前の中身と違うので、消さずに残した。手元の内容を残すなら"
-            f"先に別の場所へコピーし、`git rm -q -f -- {shlex.join(kept_old)}` で消してから、同期をもう一度実行する",
+            f"同期が中断した後の旧いパス {', '.join(kept_old)} は、同期の直前の中身と違う（中断の後に編集された）ので、消さずに残した。"
+            f"編集を残したまま続けるには、次のコマンドで作業ツリーの外の {shelter} へ移してから、同期をもう一度実行する: `{move}`。"
+            "移した文書が不要かどうかは人に確かめてから消す",
         )
     if kept:
         raise _Stop(
@@ -686,9 +745,10 @@ def _check_outgoing(s: _Sync, files: Sequence[_Doc], tip: str, head: str) -> Non
     migration, faults = ([], []) if docs is None else docs.migration_commits(s.git, s.root, tip, head)
     if faults:
         raise _Stop("precondition", "作業場所の Issue の文書の移行のコミットを送れない: " + "; ".join(faults))
-    # 旧い形の文書は、反映のコミットが旧いパスを消す。旧いパスに許すのは消すことだけである
-    removable = [doc.source for doc in files if doc.source != doc.dest]
-    found = outgoing_errors(s.git, tip, head, [doc.dest for doc in files], migration, removable)
+    # 旧いパスに許すのは、同期が三者の比べで確かめた中身のまま消すことだけである（今の実行で確かめたものと、反映の記録に残したもの）
+    held = plan_files.read_json(s.saved)
+    recorded = _removed_map(held) if isinstance(held, dict) and held.get("record_head") == s.head else {}
+    found = outgoing_errors(s.git, tip, head, [doc.dest for doc in files], migration, {**recorded, **s.verified})
     if found:
         raise _Stop("refused", "手元のコミットを公開できないので送らない: " + "; ".join(found))
 
@@ -709,7 +769,8 @@ def _commit(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[str, A
             dests = [doc.dest for doc in files]
             s.git.checkout_paths(s.head, dests)
             s.git.run("commit", "-q", "-m", _COMMIT_MESSAGE.format(head=s.head), "--", *dests)
-    plan_files.write_json(s.saved, {"record_head": s.head, "commit": made or s.git.rev_parse("HEAD")})
+    removed = {p: list(v) for p, v in s.verified.items()}  # 送る直前の照合が、記録したコミットから打ち直したときにも使う
+    plan_files.write_json(s.saved, {"record_head": s.head, "commit": made or s.git.rev_parse("HEAD"), "removed": removed})
 
 
 def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[str, Any]) -> str:
@@ -722,7 +783,7 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[
     一時の索引を利用者の索引として扱い、worktree の全体を差分に数える。`git add` の形はパスごとの clean フィルターで本文を変え、
     承認したモードも入らない。HEAD は呼び出し元が解決した `local` を使い、索引と worktree は `_checkout_changed_paths` の 1 回でそろえる。
     """
-    approved, ours = _layout_view(s, s.head, files), _issue_listing(s, local)
+    approved = _layout_view(s, s.head, files)
     entries = []
     removed = []
     for doc in files:
@@ -730,7 +791,7 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[
         if mode not in REGULAR_MODES:
             raise _Stop("refused", f"承認した HEAD の {doc.source} が通常のファイルでない")
         entries.append(f"{mode} {oid}\t{doc.dest}\n")
-        if doc.source != doc.dest and doc.source in ours:  # 手元に残る旧いパスは同じコミットで消す（`_tip_after_checks` が照らした）
+        if doc.source != doc.dest and doc.source in s.verified:  # 手元に残る旧いパスは同じコミットで消す（`_tip_after_checks` が照らした）
             entries.append(f"0 {'0' * len(oid)}\t{doc.source}\n")
             removed.append(doc.source)
     head = local
@@ -746,7 +807,7 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[
     # worktree の中身も記録し、中断の後に変わっていないファイルだけを上書きする根拠にする
     # 消す旧いパスも記録し、中断の後の続き（`_resume_moved`）が、消した旧いパスの索引と worktree を照らしてそろえられるようにする
     worktree = _unchanged_since_check(s, [*(doc.dest for doc in files), *removed], checked)
-    pending = {"from": head, "to": new, "worktree": worktree, "removed": removed}
+    pending = {"from": head, "to": new, "worktree": worktree, "removed": {p: list(s.verified[p]) for p in removed}}
     plan_files.write_json(s.saved, {"record_head": s.head, "pending": pending})
     s.git.run("update-ref", "-m", "承認した文書を反映する", "HEAD", new, head)
     # 利用者の索引とworktreeは、対象のパスだけを新しいコミットの中身にそろえる。ここで中断しても、次の実行の
@@ -792,6 +853,7 @@ def _push_documents(s: _Sync, files: Sequence[_Doc], tip: str) -> str:
     if wrong:
         raise _Stop("refused", f"コミットの中身が承認した HEAD と違うので送らない: {', '.join(wrong)}")
     _check_outgoing(s, files, tip, sha)
+    _note_missing(s, files, sha)
     refspec = f"{sha}:refs/heads/{s.branch}"
     done = s.git.attempt("push", "--no-follow-tags", "--recurse-submodules=no", "--", s.url, refspec)
     if done.returncode != 0:
