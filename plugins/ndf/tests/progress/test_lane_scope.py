@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import datetime
 
 import pytest
 
 from ndf.progress import lane, model
 from ndf.progress.lane import rules
+from ndf.progress.lane.merge_files import build_merge_files
 from plan_decls import REPO
 
 # --- 行の触る場所（#4295） ---------------------------------------------------------------------------
@@ -122,3 +124,142 @@ def test_touches_records_fold_by_row():
     assert got.changed == {"b.py", "c.py"} and got.read == {("o/r", 1, "s", "h")} and got.pulls == {("o/r", 1)}
     assert (view.touches[("a", "r2")].design_seq, view.touches[("a", "r2")].design) == (8, None)
     assert [(c.seq, c.row) for c in view.scope_log] == [(2, None), (3, "r1"), (8, "r2")]
+
+
+# --- マージで解ける重なりの判定と計画の検査 I13（#5298） ----------------------------------------------------
+
+
+def _lit(value):
+    return rules.Touch(value, True)
+
+
+def _pat(value):
+    return rules.Touch(value, False)
+
+
+@pytest.mark.parametrize(
+    "a,b,path",
+    [
+        # 設計書の判定の表の 7 行
+        (_lit("docs/guide.md"), _lit("docs/guide.md"), ("docs/guide.md", True)),
+        (_pat("docs/"), _lit("docs/guide.md"), ("docs/guide.md", True)),
+        (_pat("docs/guide.md"), _pat("docs/guide.md"), ("docs/guide.md", False)),
+        (_pat("docs/"), _pat("docs/"), None),
+        (_pat("docs/"), _pat("docs"), ("docs", False)),
+        (_pat("docs/*.md"), _lit("docs/guide.md"), ("docs/guide.md", True)),
+        (_pat("docs/*.md"), _pat("docs/"), None),
+        # 同じパスで種類が違う組はリテラルの側を採る
+        (_lit("docs"), _pat("docs"), ("docs", True)),
+        # glob の文字を含むリテラルはファイル名。同じ文字を含むパターンは 1 つのパスに決まらない
+        (_lit("docs/guide[ja].md"), _lit("docs/guide[ja].md"), ("docs/guide[ja].md", True)),
+        (_pat("docs/guide[ja].md"), _pat("docs/guide[ja].md"), None),
+        (_pat("docs/*.md"), _pat("docs/guide.md"), ("docs/guide.md", False)),
+        (_pat("docs/*.md"), _pat("docs/*.md"), None),
+        # 設計の記録の `/` で終わる値はディレクトリなので、1 つのパスに決まらない
+        (_lit("docs/"), _lit("docs/"), None),
+        (_lit("docs/"), _pat("docs/"), None),
+        # 重ならない組
+        (_lit("docs/a.md"), _lit("docs/b.md"), None),
+    ],
+)
+def test_overlap_path_is_decided_only_when_one_side_is_a_single_path(a, b, path):
+    assert rules.overlap_path(a, b) == path
+    assert rules.overlap_path(b, a) == path
+
+
+_GUIDE = ("docs/guide.md",)
+_NEGATED = ("docs", "!docs/private.md")
+
+
+@pytest.mark.parametrize(
+    "lines,a,b,expected",
+    [
+        # 判定の表の 7 行（一覧は docs/guide.md）
+        (_GUIDE, _lit("docs/guide.md"), _lit("docs/guide.md"), True),
+        (_GUIDE, _pat("docs/"), _lit("docs/guide.md"), True),
+        (_GUIDE, _pat("docs/guide.md"), _pat("docs/guide.md"), True),
+        (_GUIDE, _pat("docs/"), _pat("docs/"), False),
+        (_GUIDE, _pat("docs/"), _pat("docs"), False),
+        (_GUIDE, _pat("docs/*.md"), _lit("docs/guide.md"), True),
+        (_GUIDE, _pat("docs/*.md"), _pat("docs/"), False),
+        (_GUIDE, _pat("docs/*.md"), _pat("docs/guide.md"), True),
+        # 一覧に無いファイル
+        (_GUIDE, _lit("docs/other.md"), _lit("docs/other.md"), False),
+        # 否定のパターンがある一覧では、計画に書いた接頭辞の重なりを数える
+        (("docs",), _pat("docs"), _pat("docs"), True),
+        (_NEGATED, _pat("docs"), _pat("docs"), False),
+        (_NEGATED, _lit("docs/guide.md"), _lit("docs/guide.md"), True),
+        (_NEGATED, _lit("docs"), _pat("docs"), True),
+        ((r"docs/guide\[ja\].md",), _lit("docs/guide[ja].md"), _lit("docs/guide[ja].md"), True),
+        # 一覧が空
+        ((), _lit("docs/guide.md"), _lit("docs/guide.md"), False),
+    ],
+)
+def test_merge_solvable_follows_the_list(lines, a, b, expected):
+    files = build_merge_files(lines)
+    assert rules.merge_solvable(files, a, b, True) is expected
+    assert rules.merge_solvable(files, b, a, True) is expected
+    # 別のリポジトリのレーンを含む組は、一覧に当たっても解けると数えない
+    assert rules.merge_solvable(files, a, b, False) is False
+
+
+@pytest.mark.parametrize(
+    "lines,literal,same_repo,expected",
+    [
+        (_NEGATED, True, True, True),
+        (_NEGATED, False, True, False),
+        (_NEGATED, True, False, False),
+        ((), True, True, False),
+    ],
+)
+def test_pair_solvable_judges_a_recorded_pair_again(lines, literal, same_repo, expected):
+    view = dataclasses.replace(_scoped_view(), merge_files=build_merge_files(lines))
+    touch = {"value": "docs", "literal": literal}
+    assert rules.pair_solvable(view, {"label": "docs", "a": touch, "b": touch, "same_repo": same_repo}) is expected
+
+
+def _listed_view(lines, *lanes, repos=None, **kwargs):
+    """一覧 `lines` を持つ計画。`repos` はレーンの名前 → レーンのリポジトリ（無いレーンは計画のリポジトリ）。"""
+    view = _scoped_view(*lanes, **kwargs)
+    specs = {n: dataclasses.replace(s, repo=(repos or {}).get(n)) for n, s in view.lanes.items()}
+    return dataclasses.replace(view, lanes=specs, merge_files=build_merge_files(lines))
+
+
+def _rows(*names):
+    return {n: [_pending(issue=i)] for i, n in enumerate(names, 1)}
+
+
+def _i13(lanes, hits):
+    return f"同時に動き得る行 {lanes} の触る場所が重なる（I13）: {hits}"
+
+
+@pytest.mark.parametrize(
+    "lines,a,b,errors",
+    [
+        # 一覧のファイルだけの重なりは数えない
+        (_GUIDE, ["src/a", "docs/guide.md"], ["src/b", "docs/guide.md"], []),
+        # 一覧の外が 1 つでも残れば断る（文には残った組だけを載せる）
+        (_GUIDE, ["src/m.py", "docs/guide.md"], ["src/m.py", "docs/guide.md"], [_i13("a/r1・b/r1", "src/m.py・src/m.py")]),
+        # 一覧が空なら、変える前と同じ
+        ((), ["docs/guide.md"], ["docs/guide.md"], [_i13("a/r1・b/r1", "docs/guide.md・docs/guide.md")]),
+        # どのレーンの触る場所にも当たらない一覧は、検査を失敗させない
+        (("no/such/file.md", "no/such/dir/*"), ["src/a"], ["src/b"], []),
+        (("no/such/file.md",), ["src/a"], ["src/a"], [_i13("a/r1・b/r1", "src/a・src/a")]),
+    ],
+)
+def test_i13_does_not_count_an_overlap_the_merge_solves(lines, a, b, errors):
+    view = _listed_view(lines, ("a", a), ("b", b))
+    assert rules.plan_errors(view, _rows("a", "b")) == errors
+
+
+def test_i13_applies_the_list_to_the_design_records():
+    records = [("a", "r1", 5, ["docs/guide.md"]), ("b", "r1", 6, ["docs/guide.md"])]
+    view = _listed_view(_GUIDE, ("a", ["src"]), ("b", ["src"]), records=records)
+    assert rules.plan_errors(view, _rows("a", "b")) == []
+
+
+def test_i13_uses_the_list_only_for_the_lanes_of_the_plan_repository():
+    # 同じパスを定義した組が、計画のリポジトリ（a・b）と別のリポジトリ（c・d）にある。比較は共有しても除くのは前者だけ
+    lanes = [(n, ["docs/guide.md"]) for n in "abcd"]
+    view = _listed_view(_GUIDE, *lanes, repos={"b": REPO, "c": "x/other", "d": "x/other"})
+    assert rules.plan_errors(view, _rows(*"abcd")) == [_i13("c/r1・d/r1", "docs/guide.md・docs/guide.md")]
