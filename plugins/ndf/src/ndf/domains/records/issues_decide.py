@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import fnmatch
 import sys
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Iterable, Mapping, Sequence
 from re import _constants as sre  # noqa: PLC2701  # 標準の正規表現の構文木を読む（glob と旧い形の規則を同じ定義から組む）
 from re import _parser as sre_parser  # noqa: PLC2701
@@ -48,13 +48,26 @@ class Move:
 
 @dataclass(frozen=True)
 class MigrateRecord:
-    """移行の進み具合の記録。`head` は移行の前の `HEAD`、`commit` は作った名前の変更のコミット、`unmovable` は上書きしない名前の変更を使えずに残したファイル。"""
+    """移行の進み具合の記録。
+
+    `head` は移行の前の `HEAD`、`commit` は作った名前の変更のコミット、`unmovable` は上書きしない名前の変更を使えずに残したファイル。
+    `root` は移す作業場所の根、`ref` は移す対象のブランチの ref（detached HEAD なら `HEAD`）。もう一度実行するときは、両方を今の作業場所と照らす。
+    `inodes` はworktreeで移す元のファイルの（デバイス, i ノード）で、移す前に書く。戻すときは、移し先にこの i ノードのファイルが
+    あるときだけ戻す（利用者が移し先へ置いた別のファイルを戻さない）。`created` はこの移行が作った Issue のディレクトリの名前で、
+    戻すときに消すのはこれだけである（移行の前からあったディレクトリを残す）。`indexed` は利用者のインデックスで実際に新しいパスへ
+    付け替えた組の旧いパスで、worktreeで移すのと、戻すときにインデックスを逆に付け替えるのは、この組だけである。
+    """
 
     head: str
     commit: str
     stage: str
     moves: tuple[Move, ...] = ()
     unmovable: Mapping[str, str] = field(default_factory=dict)
+    root: str = ""
+    ref: str = ""
+    inodes: Mapping[str, tuple[int, int]] = field(default_factory=dict)
+    created: tuple[str, ...] = ()
+    indexed: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -316,48 +329,84 @@ BUILT, BRANCHED, INDEXED, ROLLING_BACK, DONE = "built", "branched", "indexed", "
 _FROM_SCRATCH = ("build", "branch", "index", "worktree")
 
 
-def migration_plan(files: Sequence[FileSeen], *, in_main: bool, unmovable: Mapping[str, str]) -> MigrationPlan:
+def _occupied(target: str, taken: frozenset[str], shared: Mapping[str, int]) -> bool:
+    """移し先 `target` が塞がっているか。同じパス・途中のディレクトリの名前・下にエントリを持つディレクトリのどれかが `taken` にあるか、
+    ほかの旧いパスと同じ移し先になるとき真。"""
+    parts = target.split("/")
+    ancestors = {"/".join(parts[:i]) for i in range(2, len(parts))}
+    prefix = target + "/"
+    return shared[target] > 1 or target in taken or bool(ancestors & taken) or any(p.startswith(prefix) for p in taken)
+
+
+def migration_plan(
+    files: Sequence[FileSeen],
+    *,
+    in_main: bool,
+    unmovable: Mapping[str, str],
+    occupied: frozenset[str] = frozenset(),
+    links: frozenset[str] = frozenset(),
+) -> MigrationPlan:
     """旧い形のファイルを、すぐ移せる・承認待ち・移せないに分ける。
 
     `HEAD` にあるファイルだけをコミットで移す。`in_main`（メインディレクトリ）なら、`HEAD` にあるファイルは動かさず行にもしない
     （移しても未コミットの変更に留まるため）。`HEAD` に無いファイル（ステージした追加・追跡していないファイル）は承認待ち。
-    移し先が決まらないファイルと移し先にファイルがあるものは、移せない（`undetermined`・`conflict`）。`unmovable` にあるファイルは、
-    前の移行が上書きしない名前の変更を使えずに残したので、同じ環境でもう一度移そうとしない。
+    移し先が決まらないファイルは `undetermined`。移し先が塞がっているものは `conflict` で、`occupied`（`HEAD`・インデックス・worktreeの
+    どこかにあるパス）に移し先か途中のディレクトリの名前があるとき、複数の旧いパスが同じ移し先になるときに当たる。
+    `links`（`HEAD`・インデックス・worktreeのどこかでシンボリックリンクのパス）は `symlink` で残す（相対リンクは 1 階層深い場所から
+    別の先を指すため）。`unmovable` にあるファイルは、前の移行が上書きしない名前の変更を使えずに残したので、同じ環境でもう一度移そうとしない。
     """
-    present = {f.path for f in files if f.in_worktree}
+    taken = frozenset({f.path for f in files if f.in_worktree} | occupied)
+    candidates = [f for f in files if issue_docs.legacy_parts(f.path) is not None and not (f.in_head and in_main)]
+    shared = Counter(t for t in (issue_docs.migrated_path(f.path) for f in candidates) if t is not None)
     ready: list[Move] = []
     awaiting: list[dict[str, Any]] = []
     blocked: list[dict[str, Any]] = []
-    for f in files:
-        if issue_docs.legacy_parts(f.path) is None or (f.in_head and in_main):
-            continue
+    for f in candidates:
         target = issue_docs.migrated_path(f.path)
-        row = {"path": f.path, "target": target}
-        if target is None:
-            blocked.append({**row, "reason": "undetermined"})
-        elif target in present:
-            blocked.append({**row, "reason": "conflict"})
-        elif not f.in_head:
-            awaiting.append({**row, "reason": "awaiting_approval"})
-        elif f.path in unmovable:
-            blocked.append({**row, "reason": unmovable[f.path]})
-        else:
+        reason = _held_reason(f, target, taken, shared, links, unmovable)
+        row = {"path": f.path, "target": target, "reason": reason}
+        if reason is None and target is not None:
             # worktreeのファイルを動かすのは、インデックスにもworktreeにもあるファイルだけ。ステージした削除のファイルが
             # worktreeに残っていれば、コミットの後に追跡していないファイルになる
             ready.append(Move(f.path, target, index=f.in_index, worktree=f.in_index and f.in_worktree))
+        else:
+            (awaiting if reason == "awaiting_approval" else blocked).append(row)
     return MigrationPlan(tuple(ready), tuple(awaiting), tuple(blocked))
 
 
-def migrate_resume(branch: str, record: Optional[MigrateRecord]) -> tuple[str, ...]:
+def _held_reason(
+    f: FileSeen,
+    target: Optional[str],
+    taken: frozenset[str],
+    shared: Mapping[str, int],
+    links: frozenset[str],
+    unmovable: Mapping[str, str],
+) -> Optional[str]:
+    """移さずに残す理由（上から先に当たったもの）。すぐ移せれば None。"""
+    if target is None:
+        return "undetermined"
+    if _occupied(target, taken, shared):
+        return "conflict"
+    if f.path in links:
+        return "symlink"
+    if not f.in_head:
+        return "awaiting_approval"
+    return unmovable.get(f.path)
+
+
+def migrate_resume(branch: str, ref: str, record: Optional[MigrateRecord]) -> tuple[str, ...]:
     """もう一度実行して行う手順（`build`・`branch`・`index`・`worktree`・`rollback`）か、止まり（`moved_branch`）。
 
-    `branch` はブランチが今指しているコミット。記録の段階だけを信じず、ブランチが記録の元の `HEAD` と作ったコミットのどちらを
-    指すかで決める（ブランチを進めた直後で記録を書く前に止まることがある）。
+    `branch` はブランチが今指しているコミット、`ref` は今チェックアウトしている ref。記録の段階だけを信じず、ブランチが記録の元の
+    `HEAD` と作ったコミットのどちらを指すかで決める（ブランチを進めた直後で記録を書く前に止まることがある）。同じコミットを指す
+    別のブランチへ切り替えていれば、移す対象に選んだブランチではないので止まる。
     """
     if record is None:
         return _FROM_SCRATCH
     if record.stage == DONE:
         return ()
+    if ref != record.ref:
+        return ("moved_branch",)
     if record.stage == ROLLING_BACK:
         return ("rollback",) if branch in (record.head, record.commit) else ("moved_branch",)
     if branch == record.head and record.stage == BUILT:

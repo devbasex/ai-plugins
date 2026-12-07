@@ -188,6 +188,39 @@ def test_migration_plan_blocks_an_undetermined_target_and_a_conflict() -> None:
     assert plan.ready == ()
 
 
+@pytest.mark.parametrize(
+    "occupied",
+    [
+        frozenset({"issues/5/design.md"}),  # HEAD かインデックスにある（worktreeから消した・ステージした移し先）
+        frozenset({"issues/5"}),  # 途中のディレクトリの名前をファイルが塞ぐ
+        frozenset({"issues/5/design.md/x"}),  # 移し先の名前がディレクトリ
+    ],
+)
+def test_migration_plan_blocks_a_target_taken_in_head_the_index_or_by_a_file_on_the_way(occupied: frozenset[str]) -> None:
+    plan = decide.migration_plan(
+        [_seen("issues/issue-5-design.md"), _seen("issues/issue-6-design.md")], in_main=False, unmovable={}, occupied=occupied
+    )
+    assert [(r["path"], r["reason"]) for r in plan.blocked] == [("issues/issue-5-design.md", "conflict")]
+    assert [m.source for m in plan.ready] == ["issues/issue-6-design.md"]
+
+
+def test_migration_plan_blocks_every_old_path_that_shares_a_target() -> None:
+    plan = _plan([_seen("issues/issue-5-6-plan.md"), _seen("issues/issue-6-5-plan.md"), _seen("issues/issue-6-design.md")])
+    assert sorted(r["path"] for r in plan.blocked if r["reason"] == "conflict") == ["issues/issue-5-6-plan.md", "issues/issue-6-5-plan.md"]
+    assert [m.source for m in plan.ready] == ["issues/issue-6-design.md"]
+
+
+def test_migration_plan_leaves_a_symlink_out_of_the_commit() -> None:
+    plan = decide.migration_plan(
+        [_seen("issues/issue-5-design.md"), _seen("issues/issue-6-design.md")],
+        in_main=False,
+        unmovable={},
+        links=frozenset({"issues/issue-5-design.md"}),
+    )
+    assert [(r["path"], r["reason"]) for r in plan.blocked] == [("issues/issue-5-design.md", "symlink")]
+    assert [m.source for m in plan.ready] == ["issues/issue-6-design.md"]
+
+
 def test_migration_plan_does_not_return_a_file_the_previous_run_could_not_move() -> None:
     plan = _plan([_seen("issues/issue-5-design.md")], unmovable={"issues/issue-5-design.md": "noreplace_unsupported"})
     assert plan.ready == () and [r["reason"] for r in plan.blocked] == ["noreplace_unsupported"]
@@ -199,7 +232,7 @@ def test_migration_plan_names_a_supplement_after_the_number() -> None:
 
 
 def _record(stage: str) -> decide.MigrateRecord:
-    return decide.MigrateRecord(head="aaa", commit="bbb", stage=stage)
+    return decide.MigrateRecord(head="aaa", commit="bbb", stage=stage, ref="refs/heads/feat")
 
 
 @pytest.mark.parametrize(
@@ -220,8 +253,13 @@ def _record(stage: str) -> decide.MigrateRecord:
     ],
 )
 def test_migrate_resume_reads_the_real_branch_before_the_recorded_stage(branch: str, stage: str, steps: tuple[str, ...]) -> None:
-    assert decide.migrate_resume(branch, _record(stage)) == steps
+    assert decide.migrate_resume(branch, "refs/heads/feat", _record(stage)) == steps
 
 
 def test_migrate_resume_starts_from_scratch_without_a_record() -> None:
-    assert decide.migrate_resume("aaa", None) == ("build", "branch", "index", "worktree")
+    assert decide.migrate_resume("aaa", "refs/heads/feat", None) == ("build", "branch", "index", "worktree")
+
+
+@pytest.mark.parametrize("stage", ["built", "branched", "indexed", "rolling_back"])
+def test_migrate_resume_stops_on_another_branch_at_the_same_commit(stage: str) -> None:
+    assert decide.migrate_resume("bbb", "refs/heads/other", _record(stage)) == ("moved_branch",)

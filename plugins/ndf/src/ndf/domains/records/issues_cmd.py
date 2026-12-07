@@ -22,21 +22,22 @@ import os
 import posixpath
 import secrets
 import shutil
-import sys
+import stat
 import tempfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
 from filelock import FileLock, Timeout
 
 from ndf import cli
 from ndf.adapters import github
-from ndf.adapters.git import REGULAR_MODES, Git, GitError, main_worktree_of
+from ndf.adapters.git import FULL_SHA, REGULAR_MODES, Git, GitError, main_worktree_of, repo_roots
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result, worker_paths
 from ndf.core import issue_docs, places
+from ndf.core.plan.units_files import _SYMLINK_MODE as _LINK_MODE  # noqa: PLC2701  # git のシンボリックリンクのモード
 from ndf.domains.records import glossary, issues_decide, jsonfile
 from ndf.domains.records.issues_decide import FileSeen, GlossaryRef, MigrateRecord, Move
 
@@ -53,25 +54,56 @@ class ScanError(Exception):
 
 
 class Scan:
-    """1 つの作業場所の走査の結果。"""
+    """1 つの作業場所の走査の結果。
 
-    def __init__(self, files: Sequence[FileSeen], refs: Sequence[GlossaryRef], globs: Sequence[str]) -> None:
+    `occupied` は `HEAD`・インデックス・worktreeのどこかにある `issues/` の下のパス（worktreeのファイルでない名前を含む）で、
+    移し先が塞がっているかを決める。`links` はどこかでシンボリックリンクのパス、`unmerged` はインデックスで未解決の競合のパス。
+    """
+
+    def __init__(
+        self,
+        files: Sequence[FileSeen],
+        refs: Sequence[GlossaryRef],
+        globs: Sequence[str],
+        *,
+        occupied: frozenset[str] = frozenset(),
+        links: frozenset[str] = frozenset(),
+        unmerged: frozenset[str] = frozenset(),
+    ) -> None:
         self.files = tuple(files)
         self.refs = tuple(refs)
         self.globs = tuple(globs)
+        self.occupied = occupied
+        self.links = links
+        self.unmerged = unmerged
 
 
-def _walk(folder: Path, top: str) -> Iterator[str]:
-    """`folder` の下のファイルの、`top` からのパス。リンクはたどらず、ファイルの実体だけを返す。"""
+class _Tree:
+    """worktreeの `issues/` の走査。`files` は見るファイル、`others` はファイルでもディレクトリでもない名前と
+    Issue の番号の名前のファイル（移し先の途中を塞ぐ）、`links` は旧い形の名前とIssue のディレクトリの中のシンボリックリンク。"""
+
+    def __init__(self) -> None:
+        self.files: list[str] = []
+        self.others: set[str] = set()
+        self.links: set[str] = set()
+
+
+def _walk(folder: Path, top: str, tree: _Tree) -> None:
+    """`folder` の下のファイルの `top` からのパスを `tree.files` へ足す。リンクはたどらず `tree.links` と `tree.others` に入れる。"""
     with os.scandir(folder) as entries:
-        for entry in sorted(entries, key=lambda e: e.name):
-            if entry.is_dir(follow_symlinks=False):
-                yield from _walk(Path(entry.path), f"{top}/{entry.name}")
-            elif entry.is_file(follow_symlinks=False):
-                yield f"{top}/{entry.name}"
+        found = sorted(entries, key=lambda e: e.name)
+    for entry in found:
+        path = f"{top}/{entry.name}"
+        if entry.is_dir(follow_symlinks=False):
+            _walk(Path(entry.path), path, tree)
+        elif entry.is_file(follow_symlinks=False):
+            tree.files.append(path)
+        else:
+            tree.others.add(path)
+            tree.links.update([path] if entry.is_symlink() else [])
 
 
-def _worktree_paths(root: Path) -> list[str]:
+def _worktree_paths(root: Path) -> _Tree:
     """worktree の `issues/` で見るファイル。Issue のディレクトリの中のファイルと、直下の旧い形のファイル。
 
     `issues/` と Issue のディレクトリがリンクなら `ScanError`（リンクの先のファイルを読まない）。"""
@@ -79,26 +111,42 @@ def _worktree_paths(root: Path) -> list[str]:
     folder = root / top
     if folder.is_symlink():
         raise ScanError("precondition", f"{top} がシンボリックリンクなので読まない")
+    tree = _Tree()
     if not folder.is_dir():
-        return []
+        return tree
     with os.scandir(folder) as entries:
-        return [path for entry in sorted(entries, key=lambda e: e.name) for path in _entry_paths(entry, top)]
+        for entry in sorted(entries, key=lambda e: e.name):
+            _entry_paths(entry, top, tree)
+    return tree
 
 
-def _entry_paths(entry: os.DirEntry[str], top: str) -> list[str]:
-    """`issues/` の直下の 1 つの名前の、見るファイルのパス。"""
+def _entry_paths(entry: os.DirEntry[str], top: str, tree: _Tree) -> None:
+    """`issues/` の直下の 1 つの名前を `tree` へ足す。"""
     path = f"{top}/{entry.name}"
     if issue_docs.issue_dir_numbers(entry.name):
         if entry.is_symlink():
             raise ScanError("precondition", f"{path} がシンボリックリンクなので読まない")
-        return list(_walk(Path(entry.path), path)) if entry.is_dir(follow_symlinks=False) else []
-    return [path] if entry.is_file(follow_symlinks=False) and issue_docs.legacy_parts(path) is not None else []
+        if entry.is_dir(follow_symlinks=False):
+            _walk(Path(entry.path), path, tree)
+        else:
+            tree.others.add(path)
+    elif issue_docs.legacy_parts(path) is not None:
+        if entry.is_file(follow_symlinks=False):
+            tree.files.append(path)
+        elif entry.is_symlink():
+            tree.links.add(path)
 
 
-def _git_paths(git: Git, *command: str, tree: Sequence[str] = ()) -> frozenset[str]:
-    """`git ls-files -s -z`・`git ls-tree -r -z <tree>` の出力のパス（`issues/` の下）。"""
+def _git_entries(git: Git, *command: str, tree: Sequence[str] = ()) -> list[tuple[str, str, str]]:
+    """`git ls-files -s -z`・`git ls-tree -r -z <tree>` の出力の（モード, ステージ, パス）（`issues/` の下）。`ls-tree` のステージは `0`。"""
     out = git.run_bytes(*command, "-z", *tree, "--", issue_docs.folder())
-    return frozenset(os.fsdecode(rec.split(b"\t", 1)[1]) for rec in out.split(b"\0") if b"\t" in rec)
+    rows = []
+    for rec in out.split(b"\0"):
+        if b"\t" in rec:
+            meta, path = rec.split(b"\t", 1)
+            fields = meta.decode().split(" ")
+            rows.append((fields[0], fields[2] if command[0] == "ls-files" else "0", os.fsdecode(path)))
+    return rows
 
 
 def _inside(root: Path, path: Path, what: str) -> None:
@@ -128,16 +176,19 @@ def _glossary_settings(root: Path) -> tuple[list[GlossaryRef], list[str]]:
     return refs, [p for p in paths if isinstance(p, str)] if isinstance(paths, list) else []
 
 
-def scan(root: Path, *, digests: bool = False, head: bool = False) -> Scan:
+def scan(root: Path, *, digests: bool = False, head: Optional[str] = None) -> Scan:
     """作業場所の `issues/` のファイルと、用語集の参照と対象パスを読む。
 
-    追跡の有無はインデックスから決める。`head` のときだけ `HEAD` のツリーも読む（移行の分類に使う）。`digests` のとき、旧い形の
-    ファイルだけの SHA-256 を読む。`issues/` か Issue のディレクトリがリンクなら `ScanError`。
+    追跡の有無はインデックスから決める。`head`（コミット）を渡したときだけ、そのツリーも読む（移行の分類に使う。呼び出し元が
+    1 回だけ求めた値を渡す）。`digests` のとき、旧い形のファイルだけの SHA-256 を読む。`issues/` か Issue のディレクトリがリンクなら `ScanError`。
     """
-    paths = _worktree_paths(root)
+    tree = _worktree_paths(root)
+    paths = tree.files
     git = Git(root)
-    indexed = _git_paths(git, "ls-files", "-s")
-    in_head = _git_paths(git, "ls-tree", "-r", tree=("HEAD",)) if head and git.commit_or_none("HEAD") else frozenset()
+    index_rows = _git_entries(git, "ls-files", "-s")
+    head_rows = _git_entries(git, "ls-tree", "-r", tree=(head,)) if head else []
+    indexed = frozenset(p for _, _, p in index_rows)
+    in_head = frozenset(p for _, _, p in head_rows)
     refs, globs = _glossary_settings(root)
     terms: dict[str, list[str]] = {p: [] for p in paths}
     for ref in refs:
@@ -157,7 +208,9 @@ def scan(root: Path, *, digests: bool = False, head: bool = False) -> Scan:
     # `HEAD` にだけある旧い形のファイル（worktreeから消した・ステージした削除）。移行は `HEAD` のコミットで名前を変える
     gone = sorted(p for p in in_head if p not in terms and issue_docs.legacy_parts(p) is not None)
     seen += [FileSeen(path=p, in_head=True, in_index=p in indexed, in_worktree=False) for p in gone]
-    return Scan(seen, refs, globs)
+    links = frozenset(tree.links) | {p for mode, _, p in (*index_rows, *head_rows) if mode == _LINK_MODE}
+    unmerged = frozenset(p for _, stage, p in index_rows if stage != "0")
+    return Scan(seen, refs, globs, occupied=indexed | in_head | tree.others | tree.links, links=links, unmerged=unmerged)
 
 
 def _digest(path: Path) -> str:
@@ -272,8 +325,11 @@ class MigrateError(ScanError):
 
 
 _MIGRATE_DIR = "issues-migrate"
+_RECORD = "record.json"
+_LOCK = "migrate.lock"
 _MIGRATE_MESSAGE = "Refactor: issues/ の文書を Issue ごとのディレクトリへ移す（名前の変更だけ）"
 _NOREPLACE_UNSUPPORTED = "noreplace_unsupported"
+_STAGES = frozenset({issues_decide.BUILT, issues_decide.BRANCHED, issues_decide.INDEXED, issues_decide.ROLLING_BACK, issues_decide.DONE})
 
 
 class NoReplaceUnsupported(OSError):
@@ -281,15 +337,11 @@ class NoReplaceUnsupported(OSError):
 
 
 def _renameat2(src_fd: int, src: str, dst_fd: int, dst: str) -> int:
-    """移し先があれば失敗する名前の変更を 1 回打ち、成功なら 0、失敗なら errno を返す。`renameat2` を持たない環境は `ENOSYS`。"""
-    if sys.platform == "darwin":
-        name, flag = "renameatx_np", 0x4  # RENAME_EXCL
-    else:
-        name, flag = "renameat2", 0x1  # RENAME_NOREPLACE
-    fn = getattr(ctypes.CDLL(None, use_errno=True), name, None)
+    """`renameat2(RENAME_NOREPLACE)` を 1 回打ち、成功なら 0、失敗なら errno を返す。`renameat2` を持たない環境（macOS など）は `ENOSYS`。"""
+    fn = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
     if fn is None:
         return errno.ENOSYS
-    return 0 if fn(src_fd, os.fsencode(src), dst_fd, os.fsencode(dst), flag) == 0 else ctypes.get_errno()
+    return 0 if fn(src_fd, os.fsencode(src), dst_fd, os.fsencode(dst), 0x1) == 0 else ctypes.get_errno()  # 0x1 は RENAME_NOREPLACE
 
 
 def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.WorkDir, new: str) -> None:
@@ -308,33 +360,98 @@ def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.Wor
     raise OSError(code, os.strerror(code), name)
 
 
-def _record_dir(root: Path) -> Path:
-    return root / places.relpath("ndf-tmp") / _MIGRATE_DIR
+def _open_record_dir(stack: contextlib.ExitStack, root: Path, *, create: bool) -> Optional[worker_paths.WorkDir]:
+    """作業場所の `.ndf/tmp/issues-migrate` を、根から 1 要素ずつリンクをたどらずに開く（`create` なら無い要素を作る。作らないときに無ければ None）。
+
+    `issues/` と同じく、リンク・呼んだ利用者の持ち物でないディレクトリ・ほかの利用者が差し替えられる場所は `MigrateError`（`precondition`）。
+    ほかの利用者が用意した記録とロックを、呼んだ利用者の権限で使わないためである。"""
+    names = (*PurePosixPath(places.relpath("ndf-tmp")).parts, _MIGRATE_DIR)
+    try:
+        wd = stack.enter_context(worker_paths.open_resolved(root))
+        for name in names:
+            wd = stack.enter_context(worker_paths.open_subdir(wd, name, create=create))
+        worker_paths.check_unshared(wd)
+    except FileNotFoundError:
+        if create:
+            raise
+        return None
+    except worker_paths.EntryError as exc:
+        raise MigrateError("precondition", f"移行の記録の保存先 {root / PurePosixPath(*names)} を安全に開けない: {exc}") from None
+    return wd
+
+
+def _record_from(raw: Any) -> MigrateRecord:
+    moves = tuple(Move(str(m["source"]), str(m["target"]), bool(m["index"]), bool(m["worktree"])) for m in raw["moves"])
+    return MigrateRecord(
+        str(raw["head"]),
+        str(raw["commit"]),
+        str(raw["stage"]),
+        moves,
+        {str(k): str(v) for k, v in raw["unmovable"].items()},
+        root=str(raw["root"]),
+        ref=str(raw["ref"]),
+        inodes={str(k): (int(v[0]), int(v[1])) for k, v in raw["inodes"].items()},
+        created=tuple(str(c) for c in raw["created"]),
+        indexed=tuple(str(c) for c in raw["indexed"]),
+    )
+
+
+def _record_fault(record: MigrateRecord, root: Path) -> Optional[str]:
+    """記録が、この作業場所の移行の記録として成り立たない理由。成り立てば None。"""
+    if record.root != str(root):
+        return f"別の作業場所（{record.root}）の記録である"
+    if record.stage not in _STAGES or not (FULL_SHA.match(record.head) and FULL_SHA.match(record.commit)):
+        return "段階かコミットの値が正しくない"
+    sources = {m.source for m in record.moves}
+    if any(issue_docs.migrated_path(m.source) != m.target or m.target is None for m in record.moves):
+        return "移し先が旧いパスに対応する Issue のディレクトリのパスでない"
+    if not (set(record.inodes) <= sources and set(record.indexed) <= sources):
+        return "移す組に無いパスがある"
+    if any(not issue_docs.issue_dir_numbers(name) for name in record.created):
+        return "作ったディレクトリの名前が Issue のディレクトリの名前でない"
+    return None
 
 
 def _load_record(root: Path) -> Optional[MigrateRecord]:
-    path = _record_dir(root) / "record.json"
-    if not path.is_file():
-        return None
-    try:
-        raw = jsonfile.read_object(path)
-        moves = tuple(Move(m["source"], m["target"], bool(m["index"]), bool(m["worktree"])) for m in raw["moves"])
-        return MigrateRecord(raw["head"], raw["commit"], raw["stage"], moves, dict(raw["unmovable"]))
-    except (jsonfile.JsonFileError, KeyError, TypeError) as exc:
-        raise MigrateError("precondition", f"移行の記録 {path} を読めない。確かめて消してからもう一度実行する: {exc}") from None
+    """記録を読み、この作業場所の記録として確かめる。読めない・成り立たなければ `MigrateError`（`precondition`）。"""
+    with contextlib.ExitStack() as stack:
+        wd = _open_record_dir(stack, root, create=False)
+        if wd is None:
+            return None
+        where = wd.path / _RECORD
+        try:
+            data = worker_paths.read_bytes(wd, _RECORD, owned=True)
+            if data is None:
+                return None
+            record = _record_from(json.loads(data))
+        except (worker_paths.EntryError, ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            raise MigrateError("precondition", f"移行の記録 {where} を読めない。確かめて消してからもう一度実行する: {exc}") from None
+    fault = _record_fault(record, root)
+    if fault is not None:
+        raise MigrateError("precondition", f"移行の記録 {where} を使えない（{fault}）。確かめて消してからもう一度実行する")
+    return record
 
 
 def _save_record(root: Path, record: MigrateRecord) -> None:
-    folder = _record_dir(root)
-    folder.mkdir(parents=True, exist_ok=True)
-    tmp = folder / f".record.{secrets.token_hex(4)}.tmp"
-    tmp.write_text(json.dumps(dataclasses.asdict(record), ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, folder / "record.json")
+    with contextlib.ExitStack() as stack:
+        wd = _open_record_dir(stack, root, create=True)
+        assert wd is not None
+        worker_paths.write_file(wd, _RECORD, json.dumps(dataclasses.asdict(record), ensure_ascii=False), private=True)
 
 
-def _in_main_directory(root: Path) -> bool:
-    """作業場所がメインディレクトリ（clone したディレクトリ）か。そうでなければ worktree。"""
-    return Path(os.path.realpath(Git(root).toplevel())) == Path(os.path.realpath(main_worktree_of(root)))
+@contextlib.contextmanager
+def _migrate_lock(root: Path) -> Iterator[None]:
+    """作業場所の移行を 1 つずつにする。ほかの migrate が持っていれば `MigrateError`（`store_in_use`）。
+
+    ロックのファイルは、`_open_record_dir` で、ほかの利用者が名前を作る・差し替えることのできない保存先だと確かめた後に、そのパスで開く。"""
+    with contextlib.ExitStack() as stack:
+        wd = _open_record_dir(stack, root, create=True)
+        assert wd is not None
+        try:
+            stack.enter_context(FileLock(str(wd.path / _LOCK), timeout=0, mode=0o600))
+        except Timeout:
+            raise MigrateError("store_in_use", "ほかの migrate が同じ作業場所を移している。終わってからもう一度実行する") from None
+        yield
 
 
 @contextlib.contextmanager
@@ -384,18 +501,26 @@ def _diff_entries(git: Git, old: str, new: str) -> set[tuple[str, str, str]]:
     return out
 
 
-def commit_moves(git: Git, pairs: Sequence[tuple[str, str]]) -> str:
-    """利用者のインデックスを使わずに、`HEAD` の各ファイルの名前を変えただけのコミットを作る。ブランチは進めない。
+def _renames_only(entries: set[tuple[str, str, str]], pairs: Sequence[tuple[str, str]]) -> bool:
+    """差分が、`pairs` の各組の、中身もモードも同じ名前の変更（シンボリックリンクを除く）だけか。"""
+    deleted = {path: blob for status, path, blob in entries if status == "D"}
+    added = {path: blob for status, path, blob in entries if status == "A"}
+    return len(entries) == 2 * len(pairs) and all(
+        src in deleted and added.get(dst) == deleted[src] and deleted[src].split(" ")[0] in REGULAR_MODES for src, dst in pairs
+    )
 
-    一時のインデックスに `HEAD` のツリーを読み、移し元のエントリを消して移し先に同じ blob とモードで入れる。作ったコミットと `HEAD` の差分が、
-    すべて中身の同じ名前の変更でなければ `MigrateError`（何も残さない）。
+
+def commit_moves(git: Git, head: str, pairs: Sequence[tuple[str, str]]) -> str:
+    """利用者のインデックスを使わずに、`head` の各ファイルの名前を変えただけのコミットを作る。ブランチは進めない。
+
+    一時のインデックスに `head` のツリーを読み、移し元のエントリを消して移し先に同じ blob とモードで入れる。移し元が通常のファイル
+    （シンボリックリンクでない）でないか、作ったコミットと `head` の差分がすべて中身の同じ名前の変更でなければ `MigrateError`（何も残さない）。
     """
-    head = git.rev_parse("HEAD")
     sources = [src for src, _ in pairs]
     found = {path: (mode, kind, sha) for mode, kind, sha, path in git.tree_entries(head, *sources)}
     for src in sources:
-        if src not in found or found[src][:2] not in {(m, "blob") for m in (*REGULAR_MODES, "120000")}:
-            raise MigrateError("precondition", f"{src} が HEAD のツリーに通常のファイルとしてない")
+        if src not in found or found[src][:2] not in {(m, "blob") for m in REGULAR_MODES}:
+            raise MigrateError("precondition", f"{src} が {head} のツリーに通常のファイルとしてない")
     with tempfile.TemporaryDirectory() as td:
         scratch = dataclasses.replace(git, env={"GIT_INDEX_FILE": str(Path(td) / "index")})
         scratch.run_bytes("read-tree", head)
@@ -405,24 +530,37 @@ def commit_moves(git: Git, pairs: Sequence[tuple[str, str]]) -> str:
         scratch.run_bytes("update-index", "-z", "--index-info", stdin=info)
         tree = scratch.run_bytes("write-tree").decode().strip()
     commit = git.run_bytes("commit-tree", tree, "-p", head, "-m", _MIGRATE_MESSAGE).decode().strip()
-    expected = {("D", src, f"{found[src][0]} {found[src][2]}") for src in sources}
-    expected |= {("A", dst, f"{found[src][0]} {found[src][2]}") for src, dst in pairs}
-    if _diff_entries(git, head, commit) != expected:
+    if not _renames_only(_diff_entries(git, head, commit), pairs):
         raise MigrateError("precondition", "名前の変更だけのコミットにならなかった。何も変えずに止める")
     return commit
 
 
-def _index_entries(git: Git) -> dict[str, tuple[str, str]]:
-    """利用者のインデックスの `issues/` の下のエントリ（ステージ 0）の パス → （モード, blob）。"""
+def _check_commit(git: Git, record: MigrateRecord) -> None:
+    """記録のコミットが、記録の元の `HEAD` だけを親にし、記録の組の名前の変更だけを載せているか。違えば `MigrateError`（何も変えない）。"""
+    parents = git.run("rev-parse", f"{record.commit}^@").split()
+    if parents != [record.head] or not _renames_only(
+        _diff_entries(git, record.head, record.commit), [(m.source, m.target) for m in record.moves]
+    ):
+        raise MigrateError(
+            "precondition",
+            f"移行の記録のコミット {record.commit} が、記録の組の名前の変更だけのコミットでない。記録を確かめて消してからもう一度実行する",
+        )
+
+
+def _index_entries(git: Git) -> tuple[dict[str, tuple[str, str]], frozenset[str]]:
+    """利用者のインデックスの `issues/` の下の、ステージ 0 のエントリの パス → （モード, blob）と、未解決の競合（ステージ 1〜3）のパス。"""
     out = git.run_bytes("ls-files", "-s", "-z", "--", issue_docs.folder())
     found: dict[str, tuple[str, str]] = {}
+    unmerged: set[str] = set()
     for rec in out.split(b"\0"):
         if b"\t" in rec:
             head, path = rec.split(b"\t", 1)
             mode, sha, stage = head.decode().split(" ")
             if stage == "0":
                 found[os.fsdecode(path)] = (mode, sha)
-    return found
+            else:
+                unmerged.add(os.fsdecode(path))
+    return found, frozenset(unmerged)
 
 
 def _publish_index(index: Path, before: bytes, new: bytes) -> None:
@@ -445,85 +583,123 @@ def _publish_index(index: Path, before: bytes, new: bytes) -> None:
         raise
 
 
-def _swap_index(git: Git, pairs: Sequence[tuple[str, str]]) -> None:
-    """利用者のインデックスで、`pairs` の（元, 先）のエントリを付け替える。元が無く先がある組は付け替え済みとして飛ばす。
+Pair = tuple[str, str]
 
-    ステージした中身（blob とモード）はそのまま先へ移り、ほかのエントリには触れない。
+
+def _index_state(entries: dict[str, tuple[str, str]], pairs: Sequence[Pair]) -> tuple[set[Pair], set[Pair], list[Pair]]:
+    """組を（付け替え済み: 元が無く先がある, 両方ある, これから付け替える: 元があり先が無い）に分ける。どちらも無い組はどれにも入れない。"""
+    done = {(a, b) for a, b in pairs if a not in entries and b in entries}
+    both = {(a, b) for a, b in pairs if a in entries and b in entries}
+    return done, both, [(a, b) for a, b in pairs if a in entries and b not in entries]
+
+
+def _swap_index(git: Git, pairs: Sequence[Pair]) -> tuple[set[Pair], set[Pair]]:
+    """利用者のインデックスで、`pairs` の（元, 先）のエントリを付け替え、（付け替わった組, 両方にエントリがあって付け替えなかった組）を返す。
+
+    元が無く先がある組は付け替え済みとして返す集合に入れる。どちらにも無い組（利用者が追跡から外した）はどちらにも入れない。
+    ステージした中身（blob とモード）はそのまま先へ移り、ほかのエントリには触れない。組のパスに未解決の競合があれば `MigrateError`（何も書かない）。
     """
     index = Path(git.run("rev-parse", "--path-format=absolute", "--git-path", "index").strip())
     before = index.read_bytes()
-    entries = _index_entries(git)
-    todo = [(a, b) for a, b in pairs if a in entries and b not in entries]
-    if not todo:
-        return
-    zero = "0" * len(entries[todo[0][0]][1])
-    info = b"".join(f"0 {zero}\t{a}\0".encode() for a, _ in todo)
-    info += b"".join(f"{entries[a][0]} {entries[a][1]}\t{b}\0".encode() for a, b in todo)
-    scratch_path = index.with_name(f"{index.name}.ndf-migrate.{os.getpid()}")
-    try:
-        shutil.copyfile(index, scratch_path)
-        dataclasses.replace(git, env={"GIT_INDEX_FILE": str(scratch_path)}).run_bytes("update-index", "-z", "--index-info", stdin=info)
-        _publish_index(index, before, scratch_path.read_bytes())
-    finally:
-        _drop_file(str(scratch_path))
+    entries, unmerged = _index_entries(git)
+    if unmerged & {p for pair in pairs for p in pair}:
+        raise MigrateError("precondition", f"インデックスに未解決の競合がある。解消してからもう一度実行する: {', '.join(sorted(unmerged))}")
+    done, both, todo = _index_state(entries, pairs)
+    if todo:
+        zero = "0" * len(entries[todo[0][0]][1])
+        info = b"".join(f"0 {zero}\t{a}\0".encode() for a, _ in todo)
+        info += b"".join(f"{entries[a][0]} {entries[a][1]}\t{b}\0".encode() for a, b in todo)
+        scratch_path = index.with_name(f"{index.name}.ndf-migrate.{os.getpid()}")
+        try:
+            shutil.copyfile(index, scratch_path)
+            dataclasses.replace(git, env={"GIT_INDEX_FILE": str(scratch_path)}).run_bytes("update-index", "-z", "--index-info", stdin=info)
+            _publish_index(index, before, scratch_path.read_bytes())
+        finally:
+            _drop_file(str(scratch_path))
+    return done | set(todo), both
 
 
-def _has_entry(wd: worker_paths.WorkDir, name: str) -> bool:
+def _stat_entry(wd: worker_paths.WorkDir, name: str) -> Optional[os.stat_result]:
     try:
-        os.stat(name, dir_fd=wd.fd, follow_symlinks=False)
+        return os.stat(name, dir_fd=wd.fd, follow_symlinks=False)
     except FileNotFoundError:  # noqa: NDF401 ファイル: 無い名前は無いものとして扱う
-        return False
-    return True
+        return None
 
 
-def _move_files(root: Path, pairs: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
-    """worktreeで `pairs` の（元, 先）のファイルを上書きしない名前の変更で移し、移せなかった（元, 理由）を返す。
+def _file_key(st: Optional[os.stat_result]) -> Optional[tuple[int, int]]:
+    return (st.st_dev, st.st_ino) if st is not None else None
 
-    元が無く先がある組は移動済み、どちらも無い組はworktreeから消されたファイルなので飛ばす。両方ある組と別のファイルシステムの組は元を残す。
-    上書きしない名前の変更を使えなければ `NoReplaceUnsupported`（それまでに移した分は動いたまま）。
+
+def _folder(path: str) -> str:
+    """`issues/<番号の並び>/<名前>` の Issue のディレクトリの名前。"""
+    return posixpath.basename(posixpath.dirname(path))
+
+
+def _open_issue_dir(
+    issues: worker_paths.WorkDir, stack: contextlib.ExitStack, name: str, *, create: bool
+) -> Optional[worker_paths.WorkDir]:
+    """`issues/` の直下の Issue のディレクトリを開く（`create` なら無ければ作る。作らないときに無ければ None）。安全に開けなければ `MigrateError`。"""
+    try:
+        return stack.enter_context(worker_paths.open_subdir(issues, name, create=create))
+    except FileNotFoundError:
+        if create:
+            raise
+        return None
+    except worker_paths.EntryUnsafe as exc:
+        raise MigrateError("precondition", f"{issue_docs.folder()}/{name} を安全に開けない: {exc}") from None
+
+
+def _prepare_moves(root: Path, record: MigrateRecord, moves: Sequence[Move]) -> MigrateRecord:
+    """worktreeで移す前に、移す元のファイルの i ノードと、この移行が作る Issue のディレクトリを記録に書く。
+
+    元が今あるファイルは今の i ノードで書き直す（前の実行の後に利用者がエディタで保存し直していても、移すファイルを戻せる）。
+    元が無い組（移し済み・利用者が消した）は前の記録の値を残す。"""
+    inodes = dict(record.inodes)
+    created = set(record.created)
+    with _issues_dir(root) as issues:
+        for m in moves:
+            st = _stat_entry(issues, posixpath.basename(m.source))
+            if st is not None and stat.S_ISREG(st.st_mode):
+                inodes[m.source] = (st.st_dev, st.st_ino)
+        created |= {_folder(m.target) for m in moves if _stat_entry(issues, _folder(m.target)) is None}
+    record = dataclasses.replace(record, inodes=inodes, created=tuple(sorted(created)))
+    _save_record(root, record)
+    return record
+
+
+def _move_files(root: Path, record: MigrateRecord, moves: Sequence[Move]) -> list[tuple[Move, str]]:
+    """worktreeで `moves` のファイルを上書きしない名前の変更で移し、移せなかった（組, 理由）を返す。
+
+    元が無く先に記録の i ノードのファイルがある組は移し済み、どちらも無い組は利用者が消したファイルなので飛ばす。先が塞がっている組
+    （利用者のファイル）は `conflict`、元がシンボリックリンクなどの通常でないファイルなら `symlink` で残す。上書きしない名前の変更を
+    使えなければ `NoReplaceUnsupported`、別のファイルシステムなら `OSError`（`EXDEV`）で返す（それまでに移した分は動いたまま）。
     """
-    left: list[tuple[str, str]] = []
+    left: list[tuple[Move, str]] = []
     with _issues_dir(root) as issues, contextlib.ExitStack() as stack:
-        open_dir = _issue_dirs(issues, stack)
-        for src, dst in pairs:
-            reason = _move_one(
-                issues, posixpath.basename(src), open_dir(posixpath.basename(posixpath.dirname(dst))), posixpath.basename(dst)
-            )
+        for m in moves:
+            folder = _open_issue_dir(issues, stack, _folder(m.target), create=True)
+            assert folder is not None
+            reason = _move_one(issues, folder, m, record.inodes.get(m.source))
             if reason is not None:
-                left.append((src, reason))
+                left.append((m, reason))
     return left
 
 
-def _move_one(issues: worker_paths.WorkDir, name: str, target: worker_paths.WorkDir, new: str) -> Optional[str]:
-    """`issues` の `name` を `target` の `new` へ移す。移せなかった理由（`conflict`・`cross_device`）か、移した・移すものが無ければ None。"""
-    if not _has_entry(issues, name):
-        return None
-    reason = "conflict" if _has_entry(target, new) else None
-    if reason is None:
-        try:
-            rename_noreplace(issues, name, target, new)
-        except FileExistsError:
-            reason = "conflict"
-        except OSError as exc:
-            if exc.errno != errno.EXDEV:
-                raise
-            reason = "cross_device"
-    return reason
-
-
-def _issue_dirs(issues: worker_paths.WorkDir, stack: contextlib.ExitStack) -> Callable[[str], worker_paths.WorkDir]:
-    """`issues/` の直下の Issue のディレクトリを、無ければ作って開く関数（同じ名前は 1 度だけ開く。`stack` を抜けるときに閉じる）。"""
-    opened: dict[str, worker_paths.WorkDir] = {}
-
-    def open_dir(name: str) -> worker_paths.WorkDir:
-        if name not in opened:
-            try:
-                opened[name] = stack.enter_context(worker_paths.open_subdir(issues, name, create=True))
-            except worker_paths.EntryUnsafe as exc:
-                raise MigrateError("precondition", f"{issue_docs.folder()}/{name} を安全に開けない: {exc}") from None
-        return opened[name]
-
-    return open_dir
+def _move_one(issues: worker_paths.WorkDir, folder: worker_paths.WorkDir, m: Move, mine: Optional[tuple[int, int]]) -> Optional[str]:
+    """`m` の 1 組を移す。移せなかった理由（`conflict`・`symlink`）か、移した・移すものが無ければ None。"""
+    name, new = posixpath.basename(m.source), posixpath.basename(m.target)
+    src, dst = _stat_entry(issues, name), _stat_entry(folder, new)
+    if src is None:
+        return None if dst is None or _file_key(dst) == mine else "conflict"
+    if not stat.S_ISREG(src.st_mode):
+        return "symlink"
+    if dst is not None:
+        return "conflict"
+    try:
+        rename_noreplace(issues, name, folder, new)
+    except FileExistsError:  # noqa: NDF401 ファイル: 確かめた後に移し先が現れたら、移さずに衝突として呼ぶ側へ返す
+        return "conflict"
+    return None
 
 
 def _mark_stage(root: Path, git: Git, record: MigrateRecord, stage: str) -> MigrateRecord:
@@ -535,60 +711,127 @@ def _mark_stage(root: Path, git: Git, record: MigrateRecord, stage: str) -> Migr
 def _roll_back(root: Path, git: Git, record: MigrateRecord) -> MigrateRecord:
     """移し終えたファイル・付け替えたインデックス・ブランチを、記録の元の状態へ戻す。戻した組はもう一度実行して飛ばす。
 
-    旧いパスと新しいパスの両方にファイルがあって戻せない組があれば、どちらも消さずに `MigrateError` で止まり、段階は `rolling_back` のまま残す。
+    worktreeで戻すのは、移し先に記録の i ノードのファイルがある組だけ、消すのはこの移行が作った空のディレクトリだけ、インデックスを
+    逆に付け替えるのは移行で付け替えた組だけである。旧いパスと新しいパスの両方にファイルかエントリがあって戻せない組があれば、どちらも
+    消さずに `MigrateError` で止まり、段階は `rolling_back` のまま残す。
     """
-    pairs = [(m.target, m.source) for m in record.moves if m.worktree]
-    with _issues_dir(root) as issues, contextlib.ExitStack() as stack:
-        open_dir = _issue_dirs(issues, stack)
-        stuck = [origin for back, origin in pairs if not _move_back(issues, open_dir, back, origin)]
-        for folder in {
-            posixpath.basename(posixpath.dirname(back)) for back, _ in pairs
-        }:  # 戻した後に空になった、移す前に作ったディレクトリ
-            _remove_empty_dir(issues, folder)
+    stuck = _move_back(root, record)
     if stuck:
         raise MigrateError(
             "precondition", f"戻せない。旧いパスと新しいパスの両方にファイルがある。片方を片付けてからもう一度実行する: {', '.join(stuck)}"
         )
-    _swap_index(git, [(m.target, m.source) for m in record.moves if m.index])
-    if git.rev_parse("HEAD") == record.commit:
-        git.run("update-ref", "-m", "issues の移行を戻す", "HEAD", record.head, record.commit)
+    _, both = _swap_index(git, [(m.target, m.source) for m in record.moves if m.source in record.indexed])
+    if both:
+        raise MigrateError(
+            "precondition",
+            "戻せない。インデックスで旧いパスと新しいパスの両方にエントリがある。片方を片付けてからもう一度実行する: "
+            + ", ".join(sorted(b for _, b in both)),
+        )
+    if git.rev_parse(record.ref) == record.commit:
+        git.run("update-ref", "-m", "issues の移行を戻す", record.ref, record.head, record.commit)
     unmovable = {**record.unmovable, **{m.source: _NOREPLACE_UNSUPPORTED for m in record.moves}}
-    return MigrateRecord(record.head, record.commit, issues_decide.DONE, (), unmovable)
+    return MigrateRecord(record.head, record.commit, issues_decide.DONE, (), unmovable, root=record.root, ref=record.ref)
+
+
+def _moved_back_state(issues: worker_paths.WorkDir, folder: Optional[worker_paths.WorkDir], m: Move, mine: tuple[int, int]) -> str:
+    """戻すときの 1 組の状態。`move`（戻す）・`stuck`（両方にある）・`skip`（移していない・利用者の別のファイル・戻し済み）。"""
+    dst = _stat_entry(folder, posixpath.basename(m.target)) if folder is not None else None
+    if _file_key(dst) != mine:
+        return "skip"
+    return "stuck" if _stat_entry(issues, posixpath.basename(m.source)) is not None else "move"
+
+
+def _move_back(root: Path, record: MigrateRecord) -> list[str]:
+    """移した組のファイルを旧いパスへ戻し、この移行が作った空のディレクトリを消して、戻せない組の旧いパスを返す。"""
+    with _issues_dir(root) as issues:
+        with contextlib.ExitStack() as stack:
+            stuck = [
+                m.source
+                for m in record.moves
+                if m.source in record.inodes and not _move_back_one(issues, stack, m, record.inodes[m.source])
+            ]
+        for name in record.created:
+            _remove_empty_dir(issues, name)
+    return stuck
+
+
+def _move_back_one(issues: worker_paths.WorkDir, stack: contextlib.ExitStack, m: Move, mine: tuple[int, int]) -> bool:
+    """移した 1 組を旧いパスへ戻す。戻せない（両方にある）なら False、戻した・戻すものが無ければ True。"""
+    folder = _open_issue_dir(issues, stack, _folder(m.target), create=False)
+    state = _moved_back_state(issues, folder, m, mine)
+    if state != "move" or folder is None:
+        return state != "stuck"
+    try:
+        rename_noreplace(folder, posixpath.basename(m.target), issues, posixpath.basename(m.source))
+    except FileExistsError:  # noqa: NDF401 ファイル: 確かめた後に旧いパスへファイルが現れたら、戻せない組として呼ぶ側へ返す
+        return False
+    return True
+
+
+def _rollback_preview(root: Path, record: MigrateRecord) -> dict[str, Any]:
+    """`rolling_back` の記録での `--dry-run`。移す予定ではなく、戻す組（`noreplace_unsupported`）と戻せない組（`conflict`）を返す。"""
+    rows: list[dict[str, Any]] = []
+    with _issues_dir(root) as issues, contextlib.ExitStack() as stack:
+        for m in record.moves:
+            mine = record.inodes.get(m.source)
+            folder = _open_issue_dir(issues, stack, _folder(m.target), create=False) if mine is not None else None
+            stuck = mine is not None and _moved_back_state(issues, folder, m, mine) == "stuck"
+            rows.append({"path": m.source, "target": m.target, "reason": "conflict" if stuck else _NOREPLACE_UNSUPPORTED})
+    return _migrate_report(root, [], rows, dry_run=True)
 
 
 def apply_moves(root: Path, record: MigrateRecord, steps: Sequence[str]) -> list[dict[str, str]]:
     """記録の段階から、ブランチを進める・利用者のインデックスを付け替える・worktreeのファイルを移すを順に行い、段階ごとに記録を書く。
 
-    移せなかったファイルを `{"path", "reason"}` で返す。上書きしない名前の変更を使えなくなったときは、段階 `rolling_back` を記録してから戻す。
+    ブランチは記録の ref だけを進める。worktreeで移すのは、インデックスを実際に新しいパスへ付け替えた組だけである（利用者が旧いパスを
+    追跡から外した組は、追跡していないファイルとして `awaiting_approval` で残す）。移し先が塞がって移せなかった組は、インデックスを
+    旧いパスへ戻して `left` にする。移せなかったファイルを `{"path", "reason"}` で返す。上書きしない名前の変更を使えなくなったとき
+    （別のファイルシステムを含む）は、段階 `rolling_back` を記録してから戻す。
     """
     git = Git(root)
-    left: list[dict[str, str]] = []
     if "rollback" in steps:
         return _finish_rollback(root, git, record)
     if "branch" in steps:
-        git.run("update-ref", "-m", "issues の文書を Issue ごとのディレクトリへ移す", "HEAD", record.commit, record.head)
+        git.run("update-ref", "-m", "issues の文書を Issue ごとのディレクトリへ移す", record.ref, record.commit, record.head)
         record = _mark_stage(root, git, record, issues_decide.BRANCHED)
+    pairs = [(m.source, m.target) for m in record.moves if m.index]
     if "index" in steps:
-        _swap_index(git, [(m.source, m.target) for m in record.moves if m.index])
+        swapped, both = _swap_index(git, pairs)
+        record = dataclasses.replace(record, indexed=tuple(sorted(a for a, _ in swapped)))
         record = _mark_stage(root, git, record, issues_decide.INDEXED)
-    if "worktree" in steps:
-        try:
-            moved = _move_files(root, [(m.source, m.target) for m in record.moves if m.worktree])
-        except NoReplaceUnsupported:
-            record = _mark_stage(root, git, record, issues_decide.ROLLING_BACK)
-            return _finish_rollback(root, git, record)
-        left += [{"path": path, "reason": reason} for path, reason in moved]
-        _save_record(root, dataclasses.replace(record, stage=issues_decide.DONE))
-    return left
+    else:
+        entries, _ = _index_entries(git)
+        swapped, both, _ = _index_state(entries, [p for p in pairs if p[0] in record.indexed])
+    return _worktree_step(root, git, record, swapped, both)
 
 
-def _move_back(issues: worker_paths.WorkDir, open_dir: Callable[[str], worker_paths.WorkDir], back: str, origin: str) -> bool:
-    """移した `back` のファイルを `origin` へ戻す。戻せない（両方にファイルがある）なら False。移していなければ何もせず True。"""
-    folder = open_dir(posixpath.basename(posixpath.dirname(back)))
-    moved, home = _has_entry(folder, posixpath.basename(back)), _has_entry(issues, posixpath.basename(origin))
-    if moved and not home:
-        rename_noreplace(folder, posixpath.basename(back), issues, posixpath.basename(origin))
-    return not (moved and home)
+def _worktree_step(root: Path, git: Git, record: MigrateRecord, swapped: set[Pair], both: set[Pair]) -> list[dict[str, str]]:
+    left: list[tuple[Move, str]] = []
+    movable: list[Move] = []
+    for m in record.moves:
+        pair = (m.source, m.target)
+        if pair in both:
+            left.append((m, "conflict"))
+        elif m.worktree and pair in swapped:
+            movable.append(m)
+        elif m.worktree:
+            left.append((m, "awaiting_approval"))
+    record = _prepare_moves(root, record, movable)
+    try:
+        refused = _move_files(root, record, movable)
+    except OSError as exc:
+        if not isinstance(exc, NoReplaceUnsupported) and exc.errno != errno.EXDEV:
+            raise
+        record = _mark_stage(root, git, record, issues_decide.ROLLING_BACK)
+        return _finish_rollback(root, git, record)
+    if refused:
+        _swap_index(git, [(m.target, m.source) for m, _ in refused])
+    left += refused
+    skipped = {m.source for m, _ in left}
+    _save_record(
+        root, dataclasses.replace(record, stage=issues_decide.DONE, moves=tuple(m for m in record.moves if m.source not in skipped))
+    )
+    return [{"path": m.source, "target": m.target, "reason": reason} for m, reason in left]
 
 
 def _remove_empty_dir(issues: worker_paths.WorkDir, name: str) -> None:
@@ -596,14 +839,14 @@ def _remove_empty_dir(issues: worker_paths.WorkDir, name: str) -> None:
     try:
         os.rmdir(name, dir_fd=issues.fd)
     except OSError as exc:
-        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
+        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT, errno.ENOTDIR):
             raise
 
 
 def _finish_rollback(root: Path, git: Git, record: MigrateRecord) -> list[dict[str, str]]:
     done = _roll_back(root, git, record)
     _save_record(root, done)
-    return [{"path": m.source, "reason": _NOREPLACE_UNSUPPORTED} for m in record.moves]
+    return [{"path": m.source, "target": m.target, "reason": _NOREPLACE_UNSUPPORTED} for m in record.moves]
 
 
 def _legacy_numbers(path: str) -> list[int]:
@@ -629,38 +872,63 @@ def _resume_report(root: Path, record: MigrateRecord, left: Sequence[dict[str, s
     return _migrate_report(root, moved, left)
 
 
-def _run_migrate(root: Path, *, dry_run: bool) -> dict[str, Any]:
+def _head_and_ref(git: Git) -> tuple[str, str]:
+    """今の `HEAD` のコミットと、チェックアウトしている ref（detached HEAD なら `HEAD`）を git の 1 回の起動で読む。"""
+    lines = git.run("rev-parse", "HEAD", "--symbolic-full-name", "HEAD").split()
+    if len(lines) != 2 or not FULL_SHA.match(lines[0]):
+        raise MigrateError("precondition", f"HEAD のコミットと ref を読めない: {lines!r}")
+    return lines[0], lines[1]
+
+
+def _run_migrate(root: Path, *, in_main: bool, dry_run: bool) -> dict[str, Any]:
     git = Git(root)
-    in_main = _in_main_directory(root)
+    head, ref = _head_and_ref(git)
     record = _load_record(root)
-    head = git.rev_parse("HEAD")
-    steps = issues_decide.migrate_resume(head, record)
+    steps = issues_decide.migrate_resume(head, ref, record)
     if steps == ("moved_branch",):
         assert record is not None
         raise MigrateError(
             "precondition",
-            f"ブランチが移行の記録のどのコミットも指していない（記録の元の HEAD {record.head}、作ったコミット {record.commit}、今 {head}）。"
-            f"ブランチを戻すか、記録（{_record_dir(root) / 'record.json'}）を確かめて消してからもう一度実行する",
+            f"ブランチが移行の記録のどのコミットも指していないか、記録と別のブランチをチェックアウトしている（記録のブランチ {record.ref}・"
+            f"元の HEAD {record.head}・作ったコミット {record.commit}、今のブランチ {ref}・{head}）。"
+            f"ブランチを戻すか、記録（{root / places.relpath('ndf-tmp') / _MIGRATE_DIR / _RECORD}）を確かめて消してからもう一度実行する",
         )
     if record is not None and steps and steps[0] != "build":
+        _check_commit(git, record)
         if dry_run:
-            return _migrate_report(root, record.moves, [], dry_run=True)
+            return _rollback_preview(root, record) if steps == ("rollback",) else _migrate_report(root, record.moves, [], dry_run=True)
         left = apply_moves(root, record, steps)
         return _resume_report(root, record, left)
-    plan = issues_decide.migration_plan(scan(root, head=True).files, in_main=in_main, unmovable=record.unmovable if record else {})
+    found = scan(root, head=head)
+    plan = issues_decide.migration_plan(
+        found.files, in_main=in_main, unmovable=record.unmovable if record else {}, occupied=found.occupied, links=found.links
+    )
+    if found.unmerged and plan.ready:
+        raise MigrateError(
+            "precondition", f"インデックスに未解決の競合がある。解消してからもう一度実行する: {', '.join(sorted(found.unmerged))}"
+        )
     left = [*plan.blocked, *plan.awaiting]
     if dry_run or not plan.ready:
         return _migrate_report(root, plan.ready, left, dry_run=dry_run)
     unmovable = dict(record.unmovable) if record else {}
     if any(m.worktree for m in plan.ready) and not _noreplace_usable(root):
         _save_record(
-            root, MigrateRecord(head, head, issues_decide.DONE, (), {**unmovable, **{m.source: _NOREPLACE_UNSUPPORTED for m in plan.ready}})
+            root,
+            MigrateRecord(
+                head,
+                head,
+                issues_decide.DONE,
+                (),
+                {**unmovable, **{m.source: _NOREPLACE_UNSUPPORTED for m in plan.ready}},
+                root=str(root),
+                ref=ref,
+            ),
         )
         return _migrate_report(
             root, [], [*left, *({"path": m.source, "target": m.target, "reason": _NOREPLACE_UNSUPPORTED} for m in plan.ready)]
         )
-    commit = commit_moves(git, [(m.source, m.target) for m in plan.ready])
-    built = MigrateRecord(head, commit, issues_decide.BUILT, plan.ready, unmovable)
+    commit = commit_moves(git, head, [(m.source, m.target) for m in plan.ready])
+    built = MigrateRecord(head, commit, issues_decide.BUILT, plan.ready, unmovable, root=str(root), ref=ref)
     _save_record(root, built)
     left += apply_moves(root, built, ("branch", "index", "worktree"))
     skipped = {row["path"] for row in left}
@@ -675,15 +943,14 @@ def migrate(root: Path, *, dry_run: bool = False) -> dict[str, Any]:
     """
     root = root.resolve()
     try:
-        if Path(os.path.realpath(Git(root).toplevel())) != root:
+        roots = repo_roots(root)
+        if roots.top != root:
             return result.stopped(TOOL, "precondition", f"{root} が作業場所のルートでない")
+        in_main = main_worktree_of(root) == roots.top
         if dry_run:
-            return _run_migrate(root, dry_run=True)
-        _record_dir(root).mkdir(parents=True, exist_ok=True)
-        with FileLock(str(_record_dir(root) / "lock"), timeout=0):
-            return _run_migrate(root, dry_run=False)
-    except Timeout:
-        return result.stopped(TOOL, "store_in_use", "ほかの migrate が同じ作業場所を移している。終わってからもう一度実行する")
+            return _run_migrate(root, in_main=in_main, dry_run=True)
+        with _migrate_lock(root):
+            return _run_migrate(root, in_main=in_main, dry_run=False)
     except ScanError as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)
     except GitError as exc:
