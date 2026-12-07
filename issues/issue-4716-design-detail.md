@@ -2,7 +2,17 @@
 
 元の設計書は [issue-4716-design.md](./issue-4716-design.md) である。この文書は、設計書の決定 1〜5 を、ファイルと関数の粒度へ下ろす。
 
-別ファイルにしたのは、新設する関数が 8 つあり、シグネチャを変える既存の関数が 2 つ（`launch_scripts.review_launch`・`launch_scripts.refactor_launch`）あるためである。
+この文書で使う語は次のとおりである。
+
+- 既定の起動: 設定 `workflow.launch.<key>` で起動を指定しないときに、NDF が組むステップのコマンドの並び
+- 台本: 起動の並びの中で `bash -c`・`sh -c` に渡すシェルの本文
+- 差し込み: プランを組むときにテンプレートの `{{…}}` へ入れる値。`values.json` に保存される
+- 前のバージョンの起動: この変更より前の NDF が組んで `values.json` に保存した既定の起動（設計書の決定 5）
+- 区分: レビューの起動の後ろに付く `--round-pool <区分>` の値。引数の名前は `plan_runs.POOL_FLAG` が持つ
+- conductor: スプリントを受け持ち、工程を順に流す AI
+- #4634: 同じスプリントで、差分の起点の求め方を変える別の設計（[issue-4634-design.md](./issue-4634-design.md) ）
+
+別ファイルにしたのは、関数の数が多いためである。新設する関数が 8 つ、シグネチャを変える既存の関数が 2 つ（`launch_scripts.review_launch`・`launch_scripts.refactor_launch`）ある。
 
 ## モジュールマップ
 
@@ -28,12 +38,20 @@ plugins/ndf/src/ndf/
         └── cli.py                 ndf cross-review run が --pr-base で PR を選ぶ
 ```
 
-依存の向き: `domains/crossrefactor/cli.py` と `domains/crossreview/cli.py` は、新設する `core/converge/sprint_pr.py` を使う。`sprint_pr.py` は `adapters/github.py` だけを使う。`progress/invoke.py` と `progress/recover.py` は、今と同じく `core/route/launch_scripts.py` を使い、`recover.py` は今と同じく `invoke.py` を使う。`launch_scripts.py` は `progress` を使わない（前のバージョンの起動の目印を見分けるのに要る区分の引数の名前は、呼び手から受け取る）。どの向きも一方向で、循環は無い。
+モジュールマップの `*` は新設のファイルを表す。各行の説明は、この設計で足すか変える役割である。
+
+依存の向きは次のとおりである。どの向きも一方向で、循環は無い。
+
+- `domains/crossrefactor/cli.py` と `domains/crossreview/cli.py` は、新設する `core/converge/sprint_pr.py` を使う
+- `sprint_pr.py` は `adapters/github.py` だけを使う
+- `progress/invoke.py` と `progress/recover.py` は、今と同じく `core/route/launch_scripts.py` を使う
+- `recover.py` は今と同じく `invoke.py` を使う
+- `launch_scripts.py` は `progress` を使わない。前のバージョンの起動の目印を見分けるには区分の引数の名前が要るが、その名前は呼び手から受け取る
 
 分け方の理由:
 
 - PR を選ぶ処理は、2 つのコマンドで同じ照会・同じ止まり方・同じ文を使う。そこで、cross 系の 2 つの作業が共通に使う部品の置き場（`core/converge`）に 1 つだけ置く。`domains` の下の兄弟は互いに import しない決まり（`core/converge/__init__.py` の説明）なので、どちらかのコマンドの側には置かない
-- 前のバージョンの起動の目印は、今の起動の並びを組む `launch_scripts.py` に置く。打ち直しの組み直し（`invoke.py`）と見分け（`recover.py`）の両方が使い、`recover.py` は `invoke.py` を import するので、逆向きの依存を作らない場所が `launch_scripts.py` である
+- 前のバージョンの起動の目印は、今の起動の並びを組む `launch_scripts.py` に置く。目印は、打ち直しの組み直し（`invoke.py`）と見分け（`recover.py`）の両方が使う。`recover.py` は `invoke.py` を import する。そのため、逆向きの依存を作らない場所が `launch_scripts.py` である
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -58,7 +76,7 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/tests/domains/crossrefactor/test_refactor_cli.py` | 変更 | `ndf refactor run` の PR の選択（受け入れ条件 1・3〜5） | — | — | — |
 | `plugins/ndf/tests/domains/crossreview/test_crossreview_run.py` | 変更 | `ndf cross-review run` の PR の選択（受け入れ条件 2〜6） | — | — | — |
 
-`sprint_pr.py`・`core/converge/__init__.py`・`test_sprint_pr.py`・`test_recover.py` は、この詳細設計でファイル配置を決めたときに足したので、設計書の「設計の結果」の触るファイルにも足した。
+次の 4 つは、この詳細設計でファイル配置を決めたときに足した。そのため、設計書の「設計の結果」の触るファイルにも足した: `sprint_pr.py`・`core/converge/__init__.py`・`test_sprint_pr.py`・`test_recover.py`
 
 ## PR を選ぶ部品
 
@@ -74,7 +92,7 @@ plugins/ndf/src/ndf/
 | `pick` | 同上 | 新設 | `pick(hub: github.GitHub, branch: str, pr_base: str) -> int \| Unpicked` | `hub` のリポジトリで、head が `branch`・マージ先が `pr_base`・開いている・フォークでない PR の番号を返し、無いか照会に失敗すれば `Unpicked` を返す |
 
 - `pick`
-  - 事後条件: 番号を返すのは、`open_pulls_of_head(branch, enough=1, base=pr_base)`（`forks` は既定の偽）が 1 本以上返したときで、その先頭の番号である。前提 1 により多くとも 1 本である
+  - 事後条件: 番号を返すのは、`open_pulls_of_head(branch, enough=1, base=pr_base)`（`forks` は既定の偽）が 1 本以上返したときで、その先頭の番号である。設計書の前提 1（同じ head とマージ先の組で開いている PR は、GitHub では同時に 1 本しか作れない）により、多くとも 1 本である
   - 事後条件: `Unpicked` の `summary` と `detail` は、どちらも空白だけにならない
   - 副作用: GitHub の GraphQL API へ照会する（`open_pulls_of_head` のページ送りの回数まで）
 
@@ -128,7 +146,7 @@ plugins/ndf/src/ndf/
 | `_picked_pr` | リポジトリを求められない（`GitError`） | 作業場所のリモートを読めない | `Ports.github` の `remote_repo` | 呼び出し元へ返す（`main` の `STOP_KINDS` が `precondition` にする。今と同じ） | `precondition` の結果 JSON、終了コード 3 | 同上 |
 | `_drive_parsers` | `--pr` と `--pr-base` の両方か、どちらも無い | 呼び出しの誤り | `argparse` | 止める（今の解析の誤りと同じ） | 終了コード 2（`invalid`） | 引数を直して打ち直す |
 
-既定の起動の台本は、範囲の差分が空のときに `ndf refactor run` を打たずに止まる。PR も差分も無いときは、これまでの「PR が無い」でなく「差分が空」で止まる。差分が空なら PR があっても走らないので、どちらで止まっても利用者の次の手（差分を作るか PR を作るか）は止まった文から読める。
+既定の起動の台本は、今と同じく、範囲の差分が空のときに `ndf refactor run` を打たずに止まる。PR も差分も無いときは、これまでの「PR が無い」でなく「差分が空」で止まる。差分が空なら PR があっても走らないので、どちらで止まっても利用者の次の手（差分を作るか PR を作るか）は止まった文から読める。
 
 ### 単体テストの観点
 
@@ -142,7 +160,7 @@ plugins/ndf/src/ndf/
 
 分け方の理由: 状態の保存先とロックは PR の番号で決まる（`_ready` の `_open_session(layout, args.pr, ...)`）ので、PR は `_ready` より前に選ぶ。前の起動の出力を片付ける `_begin_run` の後に置くのは、PR を選べずに止まったときにも前の起動の値を残さないためである（`cmd_run` の説明の決まり）。
 
-照会するリポジトリは、書き込みの口（`HUB`）と同じ `repo.resolve_target_repo(args.repo, None, <作業場所>)` で決める。選んだ後、`--repo` が無ければ照会に使ったリポジトリを `args.repo` に入れ、子の `gh` にも `GH_REPO` で渡す（`_begin_run` が `--repo` を受けたときと同じ）。これは詳細設計で決めた扱いで、理由は次のとおりである。`HUB` は `--repo`・状態ファイルの対象・作業場所のリモートの順でリポジトリを決めるので、`args.repo` が無いままだと、状態ファイルの対象が作業場所のリモートと違うときに、照会したのと別のリポジトリへ書く。`args.repo` に入れれば、`_run_locked` の既存の確かめ（`--repo` と状態ファイルの対象が違えば `precondition`）が、その場合を止める。
+照会するリポジトリは、書き込みの口（`HUB`）と同じ `repo.resolve_target_repo(args.repo, None, <作業場所>)` で決める。選んだ後、`--repo` が無ければ照会に使ったリポジトリを `args.repo` に入れ、子の `gh` にも `GH_REPO` で渡す（`_begin_run` が `--repo` を受けたときと同じ）。これは詳細設計で決めた扱いで、理由は次のとおりである。`HUB` は `--repo`・状態ファイルの対象・作業場所のリモートの順でリポジトリを決める。そのため、`args.repo` が無いままだと困る場合がある。状態ファイルの対象が作業場所のリモートと違うとき、照会したのと別のリポジトリへ書く。`args.repo` に入れれば、`_run_locked` の既存の確かめ（`--repo` と状態ファイルの対象が違えば `precondition`）が、その場合を止める。
 
 ### 関数の仕様
 
@@ -174,7 +192,7 @@ grep -rn "exit_cause" plugins/ndf/contracts/templates
 grep -rn '"review"' plugins/ndf/contracts/templates/*.json | grep '"id"'
 ```
 
-`REVIEW_WITH_PR` の台本を使うレビューのステップ（`check`・`cross-review`・`design`・`document-review` のステップ `review`）は、どれも `exit_cause` を持たない。そのため、結果 JSON の無い終了コード 1 は、ステップの結果を作る `steps.outcome_of` で停止理由 `unknown` に読まれていた。終了コード 1 を停止理由に読み替えるステップは、台本の変わらない `impl`・`docs-ci`・`design` の `head-check` などだけである。
+これまで `REVIEW_WITH_PR` の台本を使っていたレビューのステップは、どれも `exit_cause`（終了コードを停止理由へ読み替える、テンプレートの欄）を持っていなかった。該当するのは `check`・`cross-review`・`design`・`document-review` のステップ `review` である。そのため、結果 JSON の無い終了コード 1 は、ステップの結果を作る `steps.outcome_of` で停止理由 `unknown` に読まれていた。終了コード 1 を停止理由に読み替えるステップは、台本の変わらない `impl`・`docs-ci`・`design` の `head-check` などだけである。
 
 ### 単体テストの観点
 
@@ -200,7 +218,7 @@ grep -rn '"review"' plugins/ndf/contracts/templates/*.json | grep '"id"'
 | `_default_launch` | `plugins/ndf/src/ndf/progress/refactor_values.py` | 変更 | 変えない | 求めたマージ先（`pr_target("sprint")`）を、起点（`command.base_ref`）と別に `refactor_launch` の `pr_base` に渡す |
 | `_fill_review` | `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | 変えない | 既定の起動を `gathered` で組み直すとき、`review_pr_base(values)` を `pr_base` に渡す |
 
-`impl` と `design-pr-review` は `pr_base` を使わない。2 つは保存した番号か決まった番号で PR を選ぶ台本（`REVIEW_WITH_SAVED_PR`・`REVIEW_WITH_PR_URL`）のままで、この事象が起きないためである（設計書の今の姿の表）。引数を省ける形にせずに必ず受け取るのは、ほかのテンプレートで渡し忘れたときに、型の検査とテストが落ちるようにするためである。
+`impl` と `design-pr-review` は `pr_base` を使わない。2 つは保存した番号か決まった番号で PR を選ぶ台本（`REVIEW_WITH_SAVED_PR`・`REVIEW_WITH_PR_URL`）のままで、マージ済みの PR を選ぶ事象が起きないためである（設計書の今の姿の表）。引数を省ける形にせずに必ず受け取るのは、ほかのテンプレートで渡し忘れたときに、型の検査とテストが落ちるようにするためである。
 
 `cross-refactoring` のテンプレートは差し込み `base` を持たない。`_default_launch` は今と同じくブランチ戦略の `pr_target("sprint")` からマージ先を求め、これは `default_base` と同じ値である。
 
@@ -219,7 +237,7 @@ grep -rn '"review"' plugins/ndf/contracts/templates/*.json | grep '"id"'
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `review_pr_base` | マージ先を決められない（`RouteError`） | ブランチ戦略の設定が無い・形が違う | `default_base` | 呼び出し元へ返す（今の `_review_value` と同じ） | 今と同じく、プランを組めない理由で止まる | 設定を直して打ち直す |
-| `REFACTOR_WITH_SCOPE` | 差分を読めない・差分が空 | 起点が無い・スプリントの変更が無い | `git diff` の終了コードとファイルの数 | 止める（今のまま） | `precondition` の結果 JSON（受け入れ条件 7 は #4634 の設計） | 取得し直してから打ち直す |
+| `REFACTOR_WITH_SCOPE` | 差分を読めない・差分が空 | 起点が無い・スプリントの変更が無い | `git diff` の終了コードとファイルの数 | 止める（今のまま） | `precondition` の結果 JSON（この止まり方は #4634 の設計の受け入れ条件 7 が縛る。この文書の受け入れ条件 7 とは別） | 取得し直してから打ち直す |
 
 ### 単体テストの観点
 
@@ -228,14 +246,18 @@ grep -rn '"review"' plugins/ndf/contracts/templates/*.json | grep '"id"'
 | `review_launch` | `cross-review`・`check`・`design`・`document-review` で、`--branch` と `--pr-base` を後ろに持つ `ndf cross-review run` の並びを返し、`sh -c` で包まない | `impl`・`design-pr-review` は今と同じ並びを返す | — |
 | `refactor_launch` | 台本の位置引数が起点だけで、並びに `--pr-base` があり `--pr` が無い | 台本の本文に `gh` が無い | — |
 | `review_pr_base` | 差し込み `base` があればその値を返す | `base` が無く `repo` があれば `default_base` を返す | ブランチ戦略の設定が無ければ `RouteError` |
-| `_review_value`・`_default_launch` | 設定 `sprint.doc_prs` が `base` でも `sprint` でも、PR を作るステップの `--base` とレビューの `--pr-base` が同じ値（受け入れ条件 6 の 3 つの組） | `impl` の `--base` は `<リモート名>/<base>` で、`--pr-base` は付かない | — |
+| `_review_value`・`_default_launch` | 設定 `sprint.doc_prs` が `base` でも `sprint` でも、PR を作るステップの `--base` とレビューの `--pr-base` が同じ値（設計書のテスト設計の受け入れ条件 6 の行の 3 つの組。(1) テンプレート `design` のステップ `pr` とレビュー、(2) 設計の工程の `pr` と `design-review`、(3) 文書の工程の `docs-pr` と `docs-review`） | `impl` の `--base` は `<リモート名>/<base>` で、`--pr-base` は付かない | — |
 | `_fill_review` | 範囲が「まだレビューしていない差分」のステップで、`--base` が `gathered` になり、`--pr-base` は差し込み `base` のまま | 設定の起動なら今と同じく後ろへ `--base <gathered>` を足すだけ | — |
 
 ## 前のバージョンの起動の組み直し
 
 満たす決定: 決定 2・決定 5、受け入れ条件 1・2
 
-分け方の理由: 前のバージョンの形を見分ける処理は、打ち直しの組み直し（`invoke._relaunched`）と、止まった工程の回復の案内（`recover.is_default_review`）の 2 か所が使う。どちらも同じ形を見分けるので、見分ける関数は `launch_scripts` に 1 つずつ（レビューとリファクタリング）置く。組み直すのは、最初に組むときと同じ関数（`route.launch_values`・`_fill_review`・`refactor_values.fill`）で、組み直し専用の組み立てを持たない（決定 5 の組み直し方）。設定の条件の判定も、`_relaunched` と `recover.launched_by_default` の 2 か所が使うので、設定の値を読む既存の `_project_value` を通す `launch_configured` を 1 つ置く。
+分け方の理由は次の 3 つである。
+
+- 前のバージョンの形を見分ける処理は、2 か所が使う。打ち直しの組み直し（`invoke._relaunched`）と、止まった工程の回復の案内（`recover.is_default_review`）である。どちらも同じ形を見分けるので、見分ける関数は `launch_scripts` に 1 つずつ（レビューとリファクタリング）置く
+- 組み直しには、最初に組むときと同じ関数（`route.launch_values`・`_fill_review`・`refactor_values.fill`）を使う。組み直し専用の組み立ては持たない（決定 5 の組み直し方）
+- 設定の条件の判定も、`_relaunched` と `recover.launched_by_default` の 2 か所が使う。そこで `launch_configured` を 1 つ置く。設定の値は既存の `_project_value` を通して読む
 
 ### 関数の仕様
 
@@ -245,21 +267,26 @@ grep -rn '"review"' plugins/ndf/contracts/templates/*.json | grep '"id"'
 | `legacy_review` | 同上 | 新設 | `legacy_review(template_name: str, value: Any, pool_flag: str) -> Optional[LegacyLaunch]` | 値が、そのテンプレートの前のバージョンの既定のレビューの起動（後ろに `<pool_flag> <区分>` が付いた形を含む）なら、ブランチと区分を返す |
 | `legacy_refactor` | 同上 | 新設 | `legacy_refactor(value: Any) -> Optional[str]` | 値が、前のバージョンの既定のリファクタリングの起動なら、ブランチを返す |
 | `launch_configured` | `plugins/ndf/src/ndf/progress/invoke.py` | 新設 | `launch_configured(location: Path, key: str) -> bool` | 作業場所の設定に、差し込み `key`（`review`・`refactor`）を差し替える起動（`workflow.launch.<key>`）があるかを返す |
-| `_relaunched` | 同上 | 新設 | `_relaunched(run: StageRun, t: route.Template, held: Mapping[str, Any], work_dir: Path, cwd: Path) -> dict[str, route.Value]` | 保存した差し込みのうち、前のバージョンの既定の起動で、設定の条件を満たす `review`・`refactor` を今の既定の起動に組み直し、変えたときだけ `values.json` を書き直して差し込みを返す |
+| `_relaunched` | 同上 | 新設 | `_relaunched(run: StageRun, t: route.Template, held: Mapping[str, Any], work_dir: Path, cwd: Path) -> dict[str, route.Value]` | 保存した差し込みのうち、前のバージョンの既定の起動で、作業場所の設定に差し替える起動（`workflow.launch.<key>`）が無い `review`・`refactor` を、今の既定の起動に組み直し、変えたときだけ `values.json` を書き直して差し込みを返す |
 | `_prepared` | 同上 | 変更 | 変えない | 同じプランの `values.json` を使うとき、`_relaunched` が返した差し込みを使う |
 | `is_default_review` | `plugins/ndf/src/ndf/progress/recover.py` | 変更 | 変えない | 今の既定の形（目印 `_ARG0`・`_BASE`・`_PR_BASE`）か、`legacy_review` が当たる前のバージョンの形なら、既定の起動とみなす |
 | `launched_by_default` | 同上 | 変更 | 変えない | 保存した差し込みの作業場所の設定に `workflow.launch.review` があれば、形が一致しても既定の起動とみなさない |
 
 - `legacy_review`
-  - 事後条件: 当たるのは、値が `["sh", "-c", LEGACY_REVIEW_WITH_PR, <ブランチ>, <ndf>, "cross-review", "run", "--base", <起点>, "--purpose", <テンプレートの purpose>]` の並びで、後ろが空か `[<pool_flag>, <区分>]` のときだけである。`impl`・`design-pr-review` には当たらない（前のバージョンでもこの台本を使っていない）
+  - 事後条件: 当たるのは、値が次の並びで、後ろが空か `[<pool_flag>, <区分>]` のときだけである
+    - `["sh", "-c", LEGACY_REVIEW_WITH_PR, <ブランチ>, <ndf>, "cross-review", "run", "--base", <起点>, "--purpose", <テンプレートの purpose>]`
+  - 事後条件: `impl`・`design-pr-review` には当たらない（前のバージョンでもこの台本を使っていない）
 - `legacy_refactor`
-  - 事後条件: 当たるのは、値が `["bash", "-c", LEGACY_REFACTOR_WITH_PR, <ブランチ>, <起点>, <ndf>, "refactor", "run", "--branch", <ブランチ>, "--base", <起点>]` で始まり、2 つの `<ブランチ>` と 2 つの `<起点>` がそれぞれ同じで、続きが `--required` か `--local-test` で始まるときだけである
+  - 事後条件: 当たるのは、次の 3 つをすべて満たすときだけである
+    - 値が `["bash", "-c", LEGACY_REFACTOR_WITH_PR, <ブランチ>, <起点>, <ndf>, "refactor", "run", "--branch", <ブランチ>, "--base", <起点>]` で始まる
+    - 2 つの `<ブランチ>` と 2 つの `<起点>` がそれぞれ同じである
+    - 続きが `--required` か `--local-test` で始まる
 - `_relaunched`
   - 事前条件: `held` は `read_values` が返した同じプランの値である
-  - 事後条件: `review` を組み直したときは、`route.launch_values` で組んだ値に `_fill_review(by_default=True)` を通し、`pool` があれば `[plan_runs.POOL_FLAG, pool]` を後ろに付ける。組むときのブランチは `LegacyLaunch.branch`、マージ先と差分の起点は今の規則（差し込み `base`・`gathered`）で求める
+  - 事後条件: `review` を組み直したときは、`route.launch_values` で組んだ値に `_fill_review(by_default=True)` を通す。`pool` があれば `[plan_runs.POOL_FLAG, pool]` を後ろに付ける。組むときのブランチは `LegacyLaunch.branch`、マージ先と差分の起点は今の規則（差し込み `base`・`gathered`）で求める
   - 事後条件: `refactor` を組み直したときは、保存した `refactor` を除き、ブランチを引き継いだ差し込みで `refactor_values.fill` を呼んだ値を使う。起点は `command.base_ref`（#4634 の設計の決定 1）で求め直し、保存した `--base` を引き継がない
   - 事後条件: 組み直した差し込みがあれば、`write_values` で `values.json` を書き直す。プランの名前・工程の入力・描画の条件（`local_tests`・`lint`）・記録済みの値（`released_of(held)`）は保存した値のまま書く
-  - 副作用: `values.json` の書き直し。標準エラーへ 1 行「ℹ 前のバージョンが組んだ既定の起動（`<差し込みの名前>`）を今の既定の起動に組み直した。PR を選び直すので、前の実行と別の PR になれば、その PR の作業の記録は引き継がない」。`refactor_values.fill` が候補のファイルを書き直す
+  - 副作用: `values.json` の書き直し。標準エラーへ 1 行「ℹ 前のバージョンが組んだ既定の起動（`<差し込みの名前>`）を今の既定の起動に組み直した。PR を選び直すので、前の実行と別の PR になれば、前の PR の作業の記録は引き継がない」。`refactor_values.fill` が候補のファイルを書き直す
 
 ### 異常系の処理
 

@@ -15,7 +15,7 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/progress/command.py` | `base_ref` が、リモート追跡ブランチを読めればそれを先に使い、読めないときだけ手元のブランチを使う（決定 1・2） |
-| `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | 再開の判定で `--base` を同じベースブランチかで比べ、取得を比べ方で決まらないときだけ前へ移す。`ArgsMatch`・`_compare_args`・`_fetch_if_spelling`・`_accepted_args` を新設し、`_reused`・`_reverify`・`_resume_mismatch`・`_fetch_both`・`_open`・`_Fetched` を変える（決定 3） |
+| `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | 再開の判定で `--base` を同じベースブランチかで比べる。引数を比べるだけでは判定できないときに限り、取得を比べる前へ移す。`ArgsMatch`・`_compare_args`・`_fetch_if_spelling`・`_accepted_args` を新設し、`_reused`・`_reverify`・`_resume_mismatch`・`_fetch_both`・`_open`・`_Fetched` を変える（決定 3） |
 | `plugins/ndf/tests/progress/test_command.py` | 起点を求める関数のテストを、新しいテストのファイルへ移す（下の準備の理由） |
 | `plugins/ndf/tests/progress/test_invoke_refactor.py` | 既定の起動が `--base` と `--scope` に渡す値を、受け入れ条件 1〜5・7 で確かめる |
 | `plugins/ndf/tests/domains/crossrefactor/test_drive.py` | 再開の判定と取得の順序を、受け入れ条件 4〜6 で確かめる |
@@ -24,28 +24,50 @@
 
 ## タスク分解
 
-分け方と順番の理由: この課題は不具合で、2 つの直し（起点の規則と、再開の判定の比べ方）は別のファイルにあり、互いを呼ばない（詳細設計書の「依存の向き」）。そこで直しごとにタスクを分ける。起点の規則（Task 2）は受け入れ条件 1〜5・7 の再現テストを含み、それだけで範囲がスプリントの変更に戻り、条件 4・5 の主な場面（手元の `main` が進む・`origin/main` をマージする）が続くようになる。再開の判定（Task 3）は、版上げの前に `--base main` で止まった記録を続ける場面だけを受け持つ。`drive.py` は今 987 行で、Task 3 が関数を 3 つ足すと、行数の上限（`ndf check` の規則 `lines`、1,000 行）を超える。そこで、`drive.py` のデータクラスを先に別のファイルへ移す準備のタスク（Task 1）を Task 3 の前に置く。
+分け方と順番の理由: この課題は不具合である。2 つの直し（起点の規則と、再開の判定の比べ方）は別のファイルにあり、互いを呼ばない（詳細設計書の「依存の向き」）。そこで直しごとにタスクを分ける。起点の規則（Task 2）は、受け入れ条件 1〜5・7 の再現テストを含む。このタスクだけで、範囲がスプリントの変更に戻る。条件 4・5 の主な場面（手元の `main` が進む・`origin/main` をマージする）も続くようになる。再開の判定（Task 3）は、版上げの前に `--base main` で止まった記録を続ける場面だけを受け持つ。`drive.py` は今 987 行で、Task 3 が関数を 3 つ足すと、行数の上限（`ndf check` の規則 `lines`、1,000 行）を超える。そこで、`drive.py` のデータクラスを先に別のファイルへ移す準備のタスク（Task 1）を Task 3 の前に置く。
 
 ### Task 1: `drive.py` の実行の設定と状態のデータクラスを別のファイルへ移す（準備のリファクタリング）
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/src/ndf/domains/crossrefactor/drive_types.py`（新設）
-- **変更内容:** `DriveStopped`・`RunConfig`・`Ports`・`Finish`・`_Run`（今の 80〜199 行、約 120 行）を `drive_types.py` へ移す。外から `drive.RunConfig` などで読む 37 か所が変わらないよう、`drive.py` から同じ名前で読めるようにする。設計が名指しした関数（`_open`・`_resume_mismatch`・`_reused`・`_reverify`・`_fetch_both`・`_Fetched`・`_final`）は `drive.py` に残し、詳細設計書のモジュールマップを変えない。`drive_types.py` は `drive.py` を import しない（`ndf check` の規則 `cycle`）。足す理由: 設計書の触るファイルに無いが、Task 3 の後も `drive.py` を 1,000 行以下に保つため
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`
+  - `plugins/ndf/src/ndf/domains/crossrefactor/drive_types.py`（新設）
+- **変更内容:** `DriveStopped`・`RunConfig`・`Ports`・`Finish`・`_Run`（今の 80〜199 行、約 120 行）を `drive_types.py` へ移す。外から `drive.RunConfig` などで読む 37 か所が変わらないよう、`drive.py` から同じ名前で読めるようにする。設計が名指しした関数（`_open`・`_resume_mismatch`・`_reused`・`_reverify`・`_fetch_both`・`_Fetched`・`_final`）は `drive.py` に残す。詳細設計書のモジュールマップは変えない。`drive_types.py` は `drive.py` を import しない（`ndf check` の規則 `cycle`）。足す理由: 設計書の触るファイルに無いが、Task 3 の後も `drive.py` を 1,000 行以下に保つため
 - **満たす受け入れ条件:** 無し（振る舞いを変えない）
 - **進め方:** テストの差分を 0 件のまま移し、`crossrefactor` の下のテストと `ndf check` の規則 `lines`・`cycle` が通ることを確かめる
 
 ### Task 2: 起点をリモート追跡ブランチを先に、無ければ手元のブランチで求める
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/tests/progress/test_command.py`、`plugins/ndf/tests/progress/test_command_base_ref.py`（新設）、`plugins/ndf/tests/progress/test_invoke_refactor.py`
-- **変更内容:** `base_ref` を決定 1・2 のとおり変える。`test_command.py` は今ちょうど 1,000 行で、期待値の書き直しで上限を超えるため、`base_ref` のテスト（今の `test_base_ref_*` の 9 か所の参照を含むテスト）を `test_command_base_ref.py` へ移してから書き直す。足す理由: 上の行数の上限。`test_invoke_refactor.py` に、設計書のテスト設計の受け入れ条件 1・2・3・4・5・7 の行のテストを足す
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/command.py`
+  - `plugins/ndf/tests/progress/test_command.py`
+  - `plugins/ndf/tests/progress/test_command_base_ref.py`（新設）
+  - `plugins/ndf/tests/progress/test_invoke_refactor.py`
+- **変更内容:** `base_ref` を決定 1・2 のとおり変える。`test_command.py` は今ちょうど 1,000 行で、期待値の書き直しで上限を超える。そのため、`base_ref` のテスト（今の `test_base_ref_*` の 9 か所の参照を含むテスト）を `test_command_base_ref.py` へ移してから書き直す。足す理由: 上の行数の上限。`test_invoke_refactor.py` に、設計書のテスト設計の受け入れ条件 1・2・3・4・5・7 の行のテストを足す
 - **満たす受け入れ条件:** 1・2・3・4・5・7
-- **進め方:** 条件 1 のテスト（手元の `main` が古いリポジトリで `--scope` にベースブランチの側のファイルが入る）を先に書いて落ちることを確かめる → `base_ref` を直して通す → 退行の条件 2・3・7 を確かめる → 整理
+- **進め方:**
+  1. 条件 1 のテスト（手元の `main` が古いリポジトリで `--scope` にベースブランチの側のファイルが入る）を先に書き、落ちることを確かめる
+  2. `base_ref` を直して通す
+  3. 退行の条件 2・3・7 を確かめる
+  4. 整理
 
 ### Task 3: 再開の判定で `--base` を同じベースブランチかで比べる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`
-- **変更内容:** 詳細設計書の「再開の判定」のとおり、`ArgsMatch` と 3 つの関数を新設し、`_reused`・`_reverify`・`_resume_mismatch`・`_fetch_both`・`_open`・`_Fetched` を変える。設計書のテスト設計の「4・5（版上げの前の記録）」「4・5（取得の順序）」「4・5（ブランチでない表記の切り替え）」「4・5（追跡参照だけが残ったブランチ）」「4・5（範囲まで違う版上げの前の記録）」と条件 6 の行のテストを足す
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`
+  - `plugins/ndf/tests/domains/crossrefactor/test_drive.py`
+- **変更内容:** 詳細設計書の「再開の判定」のとおり、`ArgsMatch` と 3 つの関数を新設する。`_reused`・`_reverify`・`_resume_mismatch`・`_fetch_both`・`_open`・`_Fetched` を変える。設計書のテスト設計の次の行のテストを足す
+  - 4・5（版上げの前の記録）
+  - 4・5（取得の順序）
+  - 4・5（ブランチでない表記の切り替え）
+  - 4・5（追跡参照だけが残ったブランチ）
+  - 4・5（範囲まで違う版上げの前の記録）
+  - 条件 6 の行
 - **満たす受け入れ条件:** 4・5・6
-- **進め方:** 「版上げの前の記録」のテストを先に書き、今の文字列の比べ方で `invalid` になって落ちることを確かめる → 比べ方を直して通す → 取得の順序とブランチでない表記の確かめを足す → 整理
+- **進め方:**
+  1. 「版上げの前の記録」のテストを先に書き、今の文字列の比べ方で `invalid` になって落ちることを確かめる
+  2. 比べ方を直して通す
+  3. 取得の順序とブランチでない表記の確かめを足す
+  4. 整理
 
 ## レビューの単位
 
@@ -55,7 +77,7 @@
 | 起点の規則 | Task 2 | 4634:1・4634:2・4634:3・4634:4・4634:5・4634:7 | 330 | 1 | 無し | 1 |  |
 | 再開の判定 | Task 3 | 4634:4・4634:5・4634:6 | 420 | 3 | drive の準備（データクラスを移して drive.py を 1,000 行の上限より下げてから関数を足す）、最終ゲートの記録（#5335。test_drive.py を両方が足す） | 8 |  |
 
-分け方の理由: 課題 1 つの見込みは約 1,000 行で上限に届くため、タスクの依存の向きで 3 つの単位に分ける。準備（Task 1）は振る舞いを変えないので、ほかと混ぜずに 1 つの単位にする（`implementation-plan` の `pre-refactoring.md` の「別の Pull Request へ分ける」）。起点の規則（Task 2）と再開の判定（Task 3）は、別のファイルを触り、どちらも単独でテストが通るので別の単位にする。起点の規則の単位は準備を待たずに流れる。同じスプリントの #5335 の単位が `drive.py`（`_final`）と `test_drive.py` を触るので、準備の単位をその後に置き、`drive.py` を移す差分に #5335 の直しを含める。
+分け方の理由: 課題 1 つの見込みは約 1,000 行で上限に届くため、タスクの依存の向きで 3 つの単位に分ける。準備（Task 1）は振る舞いを変えないので、ほかと混ぜずに 1 つの単位にする。根拠は `implementation-plan` の `pre-refactoring.md` の「別の Pull Request へ分ける」である。起点の規則（Task 2）と再開の判定（Task 3）は、別のファイルを触り、どちらも単独でテストが通るので別の単位にする。起点の規則の単位は準備を待たずに流れる。同じスプリントの #5335 の単位は、`drive.py`（`_final`）と `test_drive.py` を触る。そのため、準備の単位をその後に置き、`drive.py` を移す差分に #5335 の直しを含める。
 
 ## 並列と直列
 

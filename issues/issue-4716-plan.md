@@ -33,12 +33,17 @@
 
 ## タスク分解
 
-分け方と順番の理由: 依存の向きの既定（共有の部品を作る → 使う側を切り替える → 旧いものを消す）に合わせる。PR を選ぶ部品（Task 2）を先に作り、それを使う 2 つのコマンド（Task 3・4）が `--pr-base` を受けられるようにしてから、既定の起動を `--pr-base` へ切り替える（Task 5）。起動を先に切り替えると、まだ `--pr-base` を受けないコマンドを打って工程が止まるためである。前のバージョンの起動を組み直す処理（Task 6）は、今の起動の形（Task 5）が決まらないと組み直し先が無いので、その後に置く。最終ゲートの出力（Task 7）はほかのどのタスクにも依存しないので独立させる。`route/__init__.py`（1,000 行）と `invoke.py`（940 行）は、Task 5・6 が関数を足すと行数の上限（`ndf check` の規則 `lines`、1,000 行）を超えるので、先に責務のまとまりを別のファイルへ移す準備のタスク（Task 1）を置く。
+分け方と順番の理由: 依存の向きの既定（共有の部品を作る → 使う側を切り替える → 旧いものを消す）に合わせる。
+
+- PR を選ぶ部品（Task 2）を先に作る。次に、それを使う 2 つのコマンド（Task 3・4）が `--pr-base` を受けられるようにする。その後で、既定の起動を `--pr-base` へ切り替える（Task 5）。起動を先に切り替えると、まだ `--pr-base` を受けないコマンドを打って工程が止まるためである
+- 前のバージョンの起動を組み直す処理（Task 6）は、Task 5 の後に置く。今の起動の形（Task 5）が決まらないと、組み直し先が無いためである
+- 最終ゲートの出力（Task 7）は、ほかのどのタスクにも依存しないので独立させる
+- 準備のタスク（Task 1）を最初に置き、責務のまとまりを別のファイルへ移す。`route/__init__.py`（1,000 行）と `invoke.py`（940 行）は、Task 5・6 が関数を足すと行数の上限（`ndf check` の規則 `lines`、1,000 行）を超えるためである
 
 ### Task 1: `route/__init__.py` と `invoke.py` の責務のまとまりを別のファイルへ移す（準備のリファクタリング）
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/core/route/fill.py`（新設）、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/plan_failures.py`（新設）
-- **変更内容:** `route/__init__.py` の差し込みを埋める関数（`used_names`・`_fill_text`・`_expand_list_item`・`_fill_item`・`_fill`）を、それらが読む `Value`・`RouteError`・`_PARAM` と一緒に `fill.py` へ移す（約 65 行）。`invoke.py` のプランを組むときの例外の分け方（`_github_kind`・`PLAN_FAILURES`・例外の型の表・`plan_failure`、約 63 行）を `plan_failures.py` へ移す。外から `route.RouteError`・`invoke.plan_failure` などで読む箇所が変わらないよう、元のモジュールから同じ名前で読めるようにする。移した先は元のモジュールを import しない（`ndf check` の規則 `cycle`）。設計が名指しした関数（`_review_value`・`_prepared`・`_fill_review` など）は動かさない。足す理由: 設計書の触るファイルに無いが、Task 5・6 の後も 2 つのファイルを 1,000 行以下に保つため
+- **変更内容:** `route/__init__.py` の差し込みを埋める関数を `fill.py` へ移す（約 65 行）。移すのは `used_names`・`_fill_text`・`_expand_list_item`・`_fill_item`・`_fill` と、それらが読む `Value`・`RouteError`・`_PARAM` である。`invoke.py` のプランを組むときの例外の分け方（`_github_kind`・`PLAN_FAILURES`・例外の型の表・`plan_failure`、約 63 行）を `plan_failures.py` へ移す。外から `route.RouteError`・`invoke.plan_failure` などで読む箇所が変わらないよう、元のモジュールから同じ名前で読めるようにする。移した先は元のモジュールを import しない（`ndf check` の規則 `cycle`）。設計が名指しした関数（`_review_value`・`_prepared`・`_fill_review` など）は動かさない。足す理由: 設計書の触るファイルに無いが、Task 5・6 の後も 2 つのファイルを 1,000 行以下に保つため
 - **満たす受け入れ条件:** 無し（振る舞いを変えない）
 - **進め方:** テストの差分を 0 件のまま移し、`route` と `progress` の下のテストと `ndf check` の規則 `lines`・`cycle` が通ることを確かめる
 
@@ -59,23 +64,26 @@
 ### Task 4: `ndf cross-review run` が `--pr-base` を受けて PR を選ぶ
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_pick_pr.py`（新設）
-- **変更内容:** 詳細設計書の「レビューのコマンドの PR の選択」のとおり、`_run_parser` で `--pr` と `--pr-base` のどちらか 1 つを必ず受け、`_picked_pr` を新設し、`cmd_run` を変える。PR を選べなければ相手役を起動せずに `precondition` の結果 JSON と終了コード 3 を返す。テストは、設計書が挙げる `test_crossreview_run.py` が今 968 行で足すと上限を超えるため、新しいファイルに置く
+- **変更内容:** 詳細設計書の「レビューのコマンドの PR の選択」のとおり、`_run_parser` で `--pr` と `--pr-base` のどちらか 1 つを必ず受ける。`_picked_pr` を新設し、`cmd_run` を変える。PR を選べなければ相手役を起動せずに `precondition` の結果 JSON と終了コード 3 を返す。テストは新しいファイルに置く。設計書が挙げる `test_crossreview_run.py` は今 968 行で、足すと上限を超えるためである
 - **満たす受け入れ条件:** 2・3・4・5
 - **進め方:** 条件 2（マージ済みの PR だけで終了コード 3 になる）のテストを先に書く → 実装 → 条件 3・4・5、設計 PR が無いときの案内、照会の失敗を足す → 整理
 
 ### Task 5: 既定の起動を `--pr-base` で打つように切り替える
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/refactor_values.py`、`plugins/ndf/tests/route/test_refactor_gate.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/progress/test_invoke.py`、`plugins/ndf/tests/progress/test_invoke_refactor.py`
-- **変更内容:** 詳細設計書の「既定の起動の組み立て」のとおり、`review_launch`・`refactor_launch` を変え、`REFACTOR_WITH_SCOPE` を足し、`REVIEW_WITH_PR`・`REFACTOR_WITH_PR` を消す。`route` に `review_pr_base` を足して `_review_value` から渡し、`refactor_values._default_launch` がマージ先を渡す。`test_invoke.py` は既定のレビューの起動の並びの期待値を書き換えるだけにし、行を増やさない
+- **変更内容:** 詳細設計書の「既定の起動の組み立て」のとおり、`review_launch`・`refactor_launch` を変える。`REFACTOR_WITH_SCOPE` を足し、`REVIEW_WITH_PR`・`REFACTOR_WITH_PR` を消す。`route` に `review_pr_base` を足して `_review_value` から渡す。`refactor_values._default_launch` がマージ先を渡す。`test_invoke.py` は既定のレビューの起動の並びの期待値を書き換えるだけにし、行を増やさない
 - **満たす受け入れ条件:** 1・2・6
-- **進め方:** 条件 6（PR を作るステップの `--base` とレビューの `--pr-base` が、設定 `sprint.doc_prs` の 2 つの値のどちらでも同じ）のテストを先に書く → 起動の組み立てを変えて通す → 既存の起動の並びのテストを今の形へ直す → 整理
+- **進め方:** 条件 6 のテストを先に書く → 起動の組み立てを変えて通す → 既存の起動の並びのテストを今の形へ直す → 整理。条件 6 は、PR を作るステップの `--base` とレビューの `--pr-base` が、設定 `sprint.doc_prs` の 2 つの値のどちらでも同じになることである
 
 ### Task 6: 前のバージョンで保存した既定の起動を、打ち直しのときに今の形へ組み直す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/recover.py`、`plugins/ndf/tests/progress/test_invoke_relaunch.py`（新設）、`plugins/ndf/tests/progress/test_recover.py`、`plugins/ndf/tests/progress/test_invoke_refactor.py`
-- **変更内容:** 詳細設計書の「前のバージョンの起動の組み直し」のとおり、`launch_scripts` に `LegacyLaunch`・`legacy_review`・`legacy_refactor` を足して旧い台本の定数を `LEGACY_*` へ改名し、`invoke` に `_relaunched`・`launch_configured` を足して `_prepared`・`_fill_review` を変え、`recover` の `is_default_review`・`launched_by_default` を変える。打ち直しの組み直しのテストは、`test_invoke.py` が上限に近いため新しいファイルに置く
+- **変更内容:** 詳細設計書の「前のバージョンの起動の組み直し」のとおり、次の 3 つを変える。打ち直しの組み直しのテストは、`test_invoke.py` が上限に近いため新しいファイルに置く
+  - `launch_scripts` に `LegacyLaunch`・`legacy_review`・`legacy_refactor` を足し、旧い台本の定数を `LEGACY_*` へ改名する
+  - `invoke` に `_relaunched`・`launch_configured` を足し、`_prepared`・`_fill_review` を変える
+  - `recover` の `is_default_review`・`launched_by_default` を変える
 - **満たす受け入れ条件:** 1・2
-- **進め方:** 設計書のテスト設計の「1・2（版上げの前に保存した起動）」のテストを先に書き、保存した起動をそのまま使って落ちることを確かめる → 組み直しを実装して通す → 区分の引き継ぎと、設定に書いた同じ形の起動を組み直さないテストを足す → 整理
+- **進め方:** 設計書のテスト設計の「1・2（版上げの前に保存した起動）」のテストを先に書く。保存した起動をそのまま使って落ちることを確かめる → 組み直しを実装して通す → 区分の引き継ぎと、設定に書いた同じ形の起動を組み直さないテストを足す → 整理
 
 ### Task 7: 最終ゲートが CI を待つ前に PR と HEAD を標準エラーへ出す
 
@@ -95,7 +103,13 @@
 | 前のバージョンの起動の組み直し | Task 6 | 4716:1・4716:2 | 420 | 4 | route と invoke の準備（invoke.py を 1,000 行の上限より下げてから関数を足す）、既定の起動の切り替え（組み直し先の今の既定の起動の形と、launch_scripts.py・test_invoke_refactor.py を両方が触る） | 10 |  |
 | 最終ゲートの出力 | Task 7 | 4716:7 | 50 | 1 | 無し | 4 |  |
 
-分け方の理由: 課題 1 つの見込みは約 1,900 行で上限の 1,000 行を超えるため、タスクの依存の向きで 6 つの単位に分ける。準備（Task 1）は振る舞いを変えないので単独の単位にする。PR を選ぶ部品（Task 2）は、使う側が無いと単独では使われないので、最初に使う `ndf refactor run`（Task 3）と同じ単位に束ね、`ndf cross-review run`（Task 4）は部品の後に並列に流せるよう別の単位にする。既定の起動の切り替え（Task 5）と前のバージョンの起動の組み直し（Task 6）は、合わせると 800 行を超え、Task 6 は Task 5 の今の形を前提にするので、依存の向きで 2 つに分ける。最終ゲートの出力（Task 7）はどこにも依存しないので独立させる。既定の起動の切り替えは、同じスプリントの #4634 の起点の規則の単位の後に置く。`test_invoke_refactor.py` を両方が触り、組み直したリファクタリングの起動の `--base` が #4634 の起点（`origin/<ベースブランチ>`）であることを前提にするためである。
+分け方の理由: 課題 1 つの見込みは約 1,900 行で、上限の 1,000 行を超える。そのため、タスクの依存の向きで 6 つの単位に分ける。
+
+- 準備（Task 1）は振る舞いを変えないので、単独の単位にする
+- PR を選ぶ部品（Task 2）は、使う側が無いと単独では使われない。そこで、最初に使う `ndf refactor run`（Task 3）と同じ単位に束ねる。`ndf cross-review run`（Task 4）は、部品の後に並列に流せるよう別の単位にする
+- 既定の起動の切り替え（Task 5）と前のバージョンの起動の組み直し（Task 6）は、合わせると 800 行を超える。Task 6 は Task 5 の今の形を前提にするので、依存の向きで 2 つに分ける
+- 最終ゲートの出力（Task 7）はどこにも依存しないので独立させる
+- 既定の起動の切り替えは、同じスプリントの #4634 の起点の規則の単位の後に置く。`test_invoke_refactor.py` を両方が触るためである。組み直したリファクタリングの起動の `--base` は、#4634 の起点（`origin/<ベースブランチ>`）を前提にする
 
 ## 並列と直列
 

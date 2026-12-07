@@ -26,14 +26,19 @@
 ### Task 1: 停止の例外が、どの停止理由でも `status` を持つ記録を作る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_local_gate.py`
-- **変更内容:** `GateStopped.__init__` を決定 1 のとおり変える。渡された辞書そのものは書き換えない。CI の経路（`base_conflict`・`push_rejected`・`ci_failed`）と手元の経路（`base_conflict`・`precondition`・`fix_limit`・`test_failed`）で、記録の `status` が結果 JSON の `cause.kind` と同じ値になるテストと、止まった後の実行し直しで提案と実装の担当を起動せずに最終ゲートを回し直すテストを足す
+- **変更内容:** `GateStopped.__init__` を決定 1 のとおり変える。渡された辞書そのものは書き換えない。次の 2 つのテストを足す
+  - 記録の `status` が、結果 JSON の `cause.kind` と同じ値になる。確かめる停止は、CI の経路の `base_conflict`・`push_rejected`・`ci_failed` と、手元の経路の `base_conflict`・`precondition`・`fix_limit`・`test_failed` である
+  - 止まった後の実行し直しで、提案と実装の担当を起動せずに最終ゲートを回し直す
 - **満たす受け入れ条件:** 1・2・3・4
-- **進め方:** 受け入れ条件 1・2・3 の実行し直しのテストを先に書き、今の `KeyError: 'status'` で落ちることを確かめる → `GateStopped` を直して通す → 整理
+- **進め方:** 受け入れ条件 1・2・3 の実行し直しのテストを先に書き、今は `KeyError: 'status'` で落ちることを確かめる → `GateStopped` を直して通す → 整理
 
 ### Task 2: 最終ゲートを飛ばすのを `status` が `passed` の記録だけにする
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/crossrefactor/drive.py`、`plugins/ndf/tests/domains/crossrefactor/test_drive.py`
-- **変更内容:** `_final` の先頭を決定 2 のとおり変える。状態ファイルに `"final": {}` を置いた実行し直しのテスト（条件 5）、`status: passed` の記録で回し直さないテスト（条件 6）、`ci_failed` の後に回し直すテスト（条件 7）を足す
+- **変更内容:** `_final` の先頭を決定 2 のとおり変える。次の 3 つのテストを足す
+  - 条件 5: 状態ファイルに `"final": {}` を置いて実行し直す
+  - 条件 6: `status: passed` の記録では回し直さない
+  - 条件 7: `ci_failed` の後に回し直す
 - **満たす受け入れ条件:** 5・6・7
 - **進め方:** 条件 5 のテストを先に書き、Task 1 の後でも `KeyError` で落ちることを確かめる → `_final` の先頭を直して通す → 整理
 
@@ -43,7 +48,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 最終ゲートの記録 | Task 1・2 | 5335:1・5335:2・5335:3・5335:4・5335:5・5335:6・5335:7 | 250 | 1 | 無し | 5 |  |
 
-分け方の理由: 課題 1 つを 1 つの単位にする。見込みの差分は約 250 行で、目安の 400 行に収まる。2 つのタスクは同じ不具合（記録の形の決まり）の書き手と読み手で、片方だけでは受け入れ条件 1〜3 の再開の振る舞いを確かめ切れないため、分けない。同じスプリントの #4634 の単位が `drive.py` と `test_drive.py` をこの単位の後に触る（#4634 の実装計画が依存を持つ）。
+分け方の理由: 課題 1 つを 1 つの単位にする。見込みの差分は約 250 行で、目安の 400 行に収まる。2 つのタスクは、同じ不具合（記録の形の決まり）の書き手と読み手である。片方だけでは受け入れ条件 1〜3 の再開の振る舞いを確かめ切れないため、分けない。同じスプリントの #4634 の単位が `drive.py` と `test_drive.py` をこの単位の後に触る（#4634 の実装計画が依存を持つ）。
 
 ## 並列と直列
 

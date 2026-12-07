@@ -2,7 +2,10 @@
 
 元の設計書は [issue-4634-design.md](./issue-4634-design.md) である。この文書は、設計書の決定 1〜3 を、ファイルと関数の粒度へ下ろす。
 
-別ファイルにしたのは、新設する関数が 3 つ（`_compare_args`・`_fetch_if_spelling`・`_accepted_args`）あり、シグネチャを変える既存の関数が 3 つ（`_reused`・`_reverify`・`_resume_mismatch`）あるためである。
+別ファイルにしたのは、関数の数が多いためである。
+
+- 新設する関数: 3 つ（`_compare_args`・`_fetch_if_spelling`・`_accepted_args`）
+- シグネチャを変える既存の関数: 3 つ（`_reused`・`_reverify`・`_resume_mismatch`）
 
 ## モジュールマップ
 
@@ -20,14 +23,17 @@ plugins/ndf/tests/
     └── test_drive.py
 ```
 
-依存の向き: `progress/command.py` は `adapters/git.py` だけを使い、`drive.py` を知らない。`drive.py` は今と同じく `core/converge/worktree.py`（`fetch_base`・`fetch_head`）と `adapters/git.py`（完全な SHA の形 `git.FULL_SHA`）を使う。2 つのファイルの間に依存は無く、新しい依存の向きも足さない。
+依存の向き: `progress/command.py` は `adapters/git.py` だけを使い、`drive.py` を知らない。`drive.py` は今と同じく次の 2 つを使う。`core/converge/worktree.py`（`fetch_base`・`fetch_head`）と、`adapters/git.py`（完全な SHA の形 `git.FULL_SHA`）である。2 つのファイルの間に依存は無く、新しい依存の向きも足さない。
 
-分け方の理由: 起点の規則（決定 1・2）は、工程の条件 `code_in_diff` と既定の起動の組み立てがどちらも `command.base_ref` から起点を得ているので、この関数の中だけで変える。再開の判定（決定 3）は、記録の引数と今回の引数を比べる 3 か所（`_reused`・`_reverify`・`_resume_mismatch`）と取得の順序（`_open`）がすべて `drive.py` にあるので、比べ方の関数も同じファイルに置く。
+分け方の理由は次のとおりである。
+
+- 起点の規則（決定 1・2）: 次の 2 つは、どちらも `command.base_ref` から起点を得ている。工程の条件 `code_in_diff`（工程「リファクタリング」を流すかを、差分にコードがあるかで決める）と、既定の起動の組み立て（`refactor_values`。`--base` と `--scope` を渡す起動を組む）である。そのため、この関数の中だけで変える
+- 再開の判定（決定 3）: 記録の引数と今回の引数を比べる 3 か所（`_reused`・`_reverify`・`_resume_mismatch`）と、取得の順序（`_open`）は、すべて `drive.py` にある。そのため、比べ方の関数も同じファイルに置く
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/progress/command.py` | 変更 | 差分の起点を、リモート追跡ブランチを先に、無ければ手元のブランチで求める | `adapters/git.py` | `command` | `base_ref`（変更） |
-| `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | 変更 | 再開の判定で `--base` の表記の違いを同じベースブランチかで比べ、取得を比べ方で決まらないときだけ前へ移す | `core/converge/worktree.py`・`adapters/git.py` | `drive`、`ArgsMatch`（新設）、`_Fetched`（変更） | `_compare_args`・`_fetch_if_spelling`・`_accepted_args`（新設）、`_reused`・`_reverify`・`_resume_mismatch`・`_fetch_both`・`_open`（変更） |
+| `plugins/ndf/src/ndf/domains/crossrefactor/drive.py` | 変更 | 再開の判定で、`--base` の表記だけが違う引数を、同じベースブランチを指すかで比べる。引数を比べるだけでは判定できないときに限り、取得を比べる前へ移す | `core/converge/worktree.py`・`adapters/git.py` | `drive`、`ArgsMatch`（新設）、`_Fetched`（変更） | `_compare_args`・`_fetch_if_spelling`・`_accepted_args`（新設）、`_reused`・`_reverify`・`_resume_mismatch`・`_fetch_both`・`_open`（変更） |
 | `plugins/ndf/tests/progress/test_command.py` | 変更 | 起点を求める関数の期待値を決定 1 に合わせて書き直す | — | — | — |
 | `plugins/ndf/tests/progress/test_invoke_refactor.py` | 変更 | 既定の起動が `--base` と `--scope` に渡す値を、受け入れ条件 1〜5・7 で確かめる | — | — | — |
 | `plugins/ndf/tests/domains/crossrefactor/test_drive.py` | 変更 | 再開の判定と取得の順序を、受け入れ条件 4〜6 で確かめる | — | — | — |
@@ -36,7 +42,7 @@ plugins/ndf/tests/
 
 満たす決定: 決定 1・決定 2、受け入れ条件 1・2・3・7
 
-分け方の理由: 決定 2 のとおり、工程の条件と既定の起動が同じ関数から起点を得る取り決めを保つため、新しい関数を足さずに `base_ref` の中だけを変える。工程の始まりで求めた起点を引き継ぐ仕組み（`base_refs_once` の `_BASE_REFS`）は、キー（作業場所とベースブランチ）も値の形（参照の名前の文字列）も変わらないので、そのまま使う。
+分け方の理由: 決定 2 のとおり、工程の条件と既定の起動が同じ関数から起点を得る取り決めを保つため、新しい関数を足さずに `base_ref` の中だけを変える。工程の始まりで求めた起点を引き継ぐ仕組み（`base_refs_once` の `_BASE_REFS`）は、そのまま使う。キー（作業場所とベースブランチ）も、値の形（参照の名前の文字列）も変わらないためである。
 
 ### 関数の仕様
 
@@ -56,7 +62,7 @@ plugins/ndf/tests/
 | --- | --- | --- | --- | --- | --- | --- |
 | `base_ref` | リモート名を求められない（`GitError`） | メインディレクトリを求められない | `git.remote()` | 既定値で続ける（手元の `<base>` を返す） | 出さない | 後始末は無い。再実行できる |
 | `base_ref` | リモート追跡ブランチが無い（`GitError`） | リモートが無い・まだ取得していない | `git.rev_parse` | 既定値で続ける（手元の `<base>` を返す） | 出さない | 後始末は無い。再実行できる |
-| `base_ref` が返した起点 | 手元のブランチも無く、差分を読めない | リモートもベースブランチも無い | 呼び手（起動の台本の `git diff`、工程の条件の `git merge-base`） | 止める（呼び手の今の扱いのまま） | 既定の起動は `precondition` の結果 JSON（受け入れ条件 7）。工程の条件はこれまでどおり判定できない理由で止まる | 取得し直してから打ち直す |
+| `base_ref` が返した起点 | 手元のブランチも無く、差分を読めない | リモートもベースブランチも無い | 呼び手（起動の台本の `git diff`、工程の条件の `git merge-base`） | 止める（呼び手の今の扱いのまま） | 既定の起動は `precondition` の結果 JSON（受け入れ条件 7）。工程の条件は、これまでどおり「判定できない」という理由で止まる | 取得し直してから打ち直す |
 
 リモート名を求められないときに手元のブランチへ戻すのは、設計書に無い扱いである。これまでは手元のブランチがあればリモート名を読まなかったので、リモート名の設定を読めない作業場所でも手元のブランチで動いていた。この変更でリモート名を先に読むようになっても、その作業場所を止めないためである。
 
@@ -95,7 +101,7 @@ plugins/ndf/tests/
 | `_resume_mismatch` | 同上 | 変更 | `_resume_mismatch(cfg: RunConfig, state: Mapping[str, Any], path: Path, args: Sequence[str]) -> Optional[Finish]` | 未完了の記録の引数を `cfg.args()` でなく `args` と比べる |
 | `_open` | 同上 | 変更 | `_open(cfg: RunConfig, ports: Ports, repo: git.Git, root: Path) -> tuple[Optional[_Run], Optional[Finish]]`（変えない） | 比べた結果が `BASE_SPELLING` のときだけ取得を前へ移し、取得の結果を実行に引き継ぐ |
 
-`_reused`・`_reverify`・`_resume_mismatch` に引数 `args` を足すのは、ブランチの条件が取得の結果で決まり、3 つの関数が今は取得の結果を受け取らないためである。`_Fetched` をそのまま渡さずに並びを渡すのは、3 つの関数が比べるのは引数の並びだけで、取得の中身を知る必要が無いためである。
+`_reused`・`_reverify`・`_resume_mismatch` に引数 `args` を足す。ブランチの条件は取得の結果で決まるが、3 つの関数は今は取得の結果を受け取らないためである。`_Fetched` をそのまま渡さずに並びを渡すのは、3 つの関数が比べるのは引数の並びだけで、取得の中身を知る必要が無いためである。
 
 - `_compare_args`
   - 事前条件: `recorded` と `current` は `RunConfig.args` が作る並びで、先頭が `--base` の値である
@@ -103,10 +109,14 @@ plugins/ndf/tests/
 - `_fetch_if_spelling`
   - 副作用: `BASE_SPELLING` のときだけ `git fetch` を 1 回打つ（`_fetch_both`）。`--base` が完全な SHA なら `BASE_SPELLING` にならないので、GitHub への問い合わせ（`_base_of_pr`）は増えない
 - `_accepted_args`
-  - 事後条件: 記録の引数の並びを返すのは、`recorded` が None でなく、`_compare_args` が `BASE_SPELLING` を返し、`fetched.base_commit` が None で、`fetched.base_branch` が表記の条件の `<名前>` と同じときだけである。ほかはすべて `cfg.args()` を返す
+  - 事後条件: 記録の引数の並びを返すのは、次の 4 つがすべて成り立つときだけである。ほかはすべて `cfg.args()` を返す
+    - `recorded` が None でない
+    - `_compare_args` が `BASE_SPELLING` を返す
+    - `fetched.base_commit` が None である
+    - `fetched.base_branch` が表記の条件の `<名前>` と同じである
 - `_open`
-  - 事後条件: 実行を続けるときの `_Run` は、`_fetch_if_spelling` が取得していればその結果を使い、取得していなければ今と同じく `_fetch_both` を 1 回打った結果を使う。1 回の `_open` で `_fetch_both` を打つのは多くとも 1 回である
-  - 副作用: 完了の記録を使う経路で、`_fetch_if_spelling` が取得したときは、PR の先頭だけの取得（`worktree.fetch_head`）を打たず、`_Fetched.head` を PR の先頭に使う
+  - 事後条件: 実行を続けるときの `_Run` は、`_fetch_if_spelling` が取得していればその結果を使う。取得していなければ、今と同じく `_fetch_both` を 1 回打った結果を使う。1 回の `_open` で `_fetch_both` を打つのは多くとも 1 回である
+  - 副作用: 完了の記録を使う経路で、`_fetch_if_spelling` が取得したときは、PR の先頭だけの取得（`worktree.fetch_head`）を打たない。PR の先頭には `_Fetched.head` を使う
 
 ### 異常系の処理
 
@@ -115,7 +125,7 @@ plugins/ndf/tests/
 | `_fetch_if_spelling` | PR のマージ先を読めない（`DriveStopped`） | `--base` をブランチとして取得できず、コミットとして解決したときに GitHub を読めない | `_base_of_pr`（`_fetch_both` の中） | 止める。`_open` が今と同じく `Finish(exc.kind, exc.detail)` にする | `precondition` の結果 JSON、終了コード 3 | 状態ファイルは変えない。同じコマンドで打ち直せる |
 | `_fetch_if_spelling` | 取得もコミットの解決もできない（`GitError`） | PR のブランチが無い・`--base` が指す先が無い | `worktree.fetch_base` | 呼び出し元へ返す（`cli.py` の `STOP_KINDS` が `precondition` にする） | `precondition` の結果 JSON、終了コード 3 | 状態ファイルは変えない。取得し直してから打ち直せる |
 | `_accepted_args` | ブランチの条件に当たらない | `--base` をタグやコミットとして解決した。追跡参照だけが残り、リモートのブランチが消えている | `fetched.base_commit` が None でない | 既定値で続ける（`cfg.args()` を返し、3 か所が今と同じく違いとして扱う） | 未完了の記録なら `_resume_mismatch` の `invalid`、終了コード 2。完了の記録なら再利用せずに打ち直す | 未完了の記録は状態ファイルのパスを示す。前の引数で打ち直すか、状態ファイルを消して打ち直す |
-| `_resume_mismatch` | 範囲か `--base` 以外の引数が違う | スプリントにファイルを足した・引数を変えた | 並びの比較 | 止める（今のまま） | `invalid` の結果 JSON、終了コード 2。説明に状態ファイルのパスを載せる | 同上 |
+| `_resume_mismatch` | 範囲など、`--base` 以外の引数が違う | スプリントにファイルを足した・引数を変えた | 並びの比較 | 止める（今のまま） | `invalid` の結果 JSON、終了コード 2。説明に状態ファイルのパスを載せる | 同上 |
 
 ### 分岐の条件と結果
 
