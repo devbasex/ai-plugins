@@ -351,6 +351,10 @@
         "--lock-fd": {
           "type": "integer",
           "description": "--purge と一緒にだけ渡せる。呼び出し元が取って引き継いだ一覧の保存先のロックの記述子"
+        },
+        "--with-retries": {
+          "type": "boolean",
+          "description": "--purge --machine と一緒にだけ渡せる。ほかの終わったスプリントの、一時的に確かめられなかった行も確かめ直す（完了・中止の後の削除と同じ対象）"
         }
       },
       "required": [
@@ -368,6 +372,10 @@
         ],
         "--lock-fd": [
           "--purge"
+        ],
+        "--with-retries": [
+          "--purge",
+          "--machine"
         ]
       },
       "allOf": [

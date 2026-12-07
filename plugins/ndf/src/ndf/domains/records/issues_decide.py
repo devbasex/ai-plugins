@@ -574,9 +574,12 @@ def _rewritten_link(
 
 
 def link_targets(base: str, text: str) -> set[str]:
-    """`base` にある Markdown の本文の相対リンクが指す、リポジトリの根からのパスの集合（コードの中のリンクも数える。多めに当てる）。"""
+    """`base` にある Markdown の本文の相対リンクが指す、リポジトリの根からのパスの集合（コードの中のリンクも数える。多めに当てる）。
+
+    行は書き換え（`link_rewrites`）と同じく `\r\n`・`\r`・`\n` で分ける（単独の `\r` の後ろの参照の定義も拾う）。"""
     out: set[str] = set()
-    for m in (*_INLINE_LINK.finditer(text), *_REF_DEF.finditer(text)):
+    lines = _LINE_END.split(text)
+    for m in (*_INLINE_LINK.finditer(text), *(d for line in lines for d in _REF_DEF.finditer(line))):
         dest = m.group(2)
         found = _link_target(base, dest[1:-1] if dest.startswith("<") and dest.endswith(">") else dest)
         if found is not None:

@@ -102,11 +102,11 @@ def with_purge(
 
     `launched` は、同じ呼び出しのエントリポイント（`drive_entry`）が背景の削除を起動したこと。その子は完了・中止の事象を書く前に
     一覧を選んだかもしれないので、今回のスプリントの一覧を対象に含むとは限らない。そこで、今回のスプリントだけを対象にした削除
-    （`cleanup --purge --machine <ID> --report-file`）をもう 1 つ背景で起動する。後の子は一覧の保存先のロックを自分で待って取るので、
+    （`cleanup --purge --machine <ID> --with-retries --report-file`。対象は `purge_ended` と同じ）をもう 1 つ背景で起動する。後の子は一覧の保存先のロックを自分で待って取るので、
     前の子が終わってから、完了・中止の事象を書いた後の一覧を扱う。今の呼び出しはどちらの子も待たない。結果は次の `next`・`work` の
     `warnings` に載る。終わったスプリントの一覧の続きも、次の `next`・`work` のエントリポイントが背景で続ける（決定 5）。"""
     if launched:
-        _launch_after_end(cwd, machine_id, warnings)
+        _launch_after_end(st, cwd, machine_id, warnings)
         return out
     found, retry = purge_ended(st, cwd, machine_id)
     warnings.extend(found)
@@ -115,13 +115,24 @@ def with_purge(
     return out
 
 
-def _launch_after_end(cwd: Path, machine_id: str, warnings: list[str]) -> None:
-    """完了・中止したスプリント `machine_id` の一覧の削除を、一覧の保存先のロックを子が待って取る形で背景に起動する。"""
+def _launch_after_end(st: store.Store, cwd: Path, machine_id: str, warnings: list[str]) -> None:
+    """完了・中止したスプリント `machine_id` の後の削除を、`purge_ended` と同じ対象（今回のスプリントの一覧と、ほかの終わった
+    スプリントの一時的に確かめられなかった行）で、一覧の保存先のロックを子が待って取る形で背景に起動する。
+
+    対象が無ければ起動しない（決めるのは手元のファイルと進捗の記録だけで、GitHub は読まない）。"""
     main = _main_of(cwd)
     if main is None or not issues_ask.has_lists(main):
         return
     retry = _cleanup_command(main, cli.MACHINE, machine_id)
-    argv = ndf_command(*retry["argv"][1:], issues_cmd.REPORT_FILE)
+    try:
+        if not issues_cmd.ended_targets(st, main, machine_id):
+            return
+    except (issues_ask.AskError, OSError, ValueError) as exc:
+        warnings.append(
+            f"スプリント {machine_id} の片付けの一覧を読めず、完全な削除を起動しなかった。続きは: {text_view.command_line(retry)}（{exc}）"
+        )
+        return
+    argv = ndf_command(*retry["argv"][1:], issues_cmd.WITH_RETRIES, issues_cmd.REPORT_FILE)
     try:
         spawn_purge(argv, None)
     except OSError as exc:
@@ -349,9 +360,8 @@ def relink(
     return issues_decide.link_rewrites(docs, pairs, frozenset(existing), code_lines=markdown.code_lines, pointed=pointed)
 
 
-def link_targets(base: str, text: str) -> set[str]:
-    """`base` にある Markdown の本文の相対リンクが指す、リポジトリの根からのパス（同期が、ツリーをリンク先に絞って読むために使う）。"""
-    return issues_decide.link_targets(base, text)
+# 同期が、ツリーをリンクの指し先に絞って読むために使う（書き換えと同じ行の分け方で拾う）
+link_targets = issues_decide.link_targets
 
 
 def raw_blobs(git: Git, bodies: Sequence[bytes]) -> list[str]:

@@ -13,47 +13,39 @@ import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
-import git_sandbox
 import pytest
-import strategy_fixture
 from result_json import last_result
 
 from ndf.adapters import github
 from ndf.adapters.git import Git
-from ndf.domains.records import issues_entry, issues_migrate
-from ndf.progress import command, definition, design_record, gate, run_view, stages, store, units_cli, units_sync
-
-URL, REPO = "git@github.com:o/r.git", "o/r"
-SPRINT, ISSUE, PR = "sprint/s1", 3, 7
-DOCS = {
-    "issues/issue-3-plan.units.json": '{"issues": [3]}\n',
-    "issues/issue-3-plan.md": "# 実装計画\n",
-    "issues/issue-3-requirements.md": "# 要求\n",
-    "issues/issue-3-design.md": "# 設計\n",
-    "issues/issue-3-design-detail.md": "# 詳細設計\n",
-}
-PLAN = "issues/issue-3-plan.md"
-# 旧い形で承認した文書は、新しい形のパスへ反映される（#5300 の決定 3）
-DEST = {name: f"issues/3/{name.removeprefix('issues/issue-3-')}" for name in DOCS}
-NEW_PLAN = DEST[PLAN]
-PROJECT = {"branch_strategy": strategy_fixture.section("plugin")}
-
-
-def _sh(cwd: Path, *args: str) -> str:
-    return git_sandbox.sh(cwd, *args, strip=True, identity=True)
-
-
-def _write(root: Path, files: dict[str, str]) -> None:
-    for name, text in files.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text, encoding="utf-8")
+from ndf.domains.records import issues_entry
+from ndf.progress import command, gate, run_view, units_cli, units_sync
+from units_sync_world import (
+    DEST,
+    DOCS,
+    NEW_PLAN,
+    PLAN,
+    SPRINT,
+    URL,
+    build_template,
+    build_world,
+    sh as _sh,
+    write as _write,
+    commit as _commit,
+    machine_of as _machine,
+    sync as _sync,
+    remote as _remote,
+    kind as _kind,
+    untouched as _untouched,
+    snapshot as _snapshot,
+    delivered as _delivered,
+    approve_more as _approve_more,
+)
 
 
-def _commit(root: Path, files: dict[str, str], message: str) -> str:
-    _write(root, files)
-    _sh(root, "add", "--", *files)
-    _sh(root, "commit", "-q", "-m", message)
-    return _sh(root, "rev-parse", "HEAD")
+@pytest.fixture(scope="module")
+def template(tmp_path_factory) -> Path:
+    return build_template(tmp_path_factory)
 
 
 @pytest.fixture(autouse=True)
@@ -62,97 +54,9 @@ def _issue_docs(monkeypatch):
     monkeypatch.setattr(command, "issue_docs", issues_entry)
 
 
-@pytest.fixture(scope="module")
-def template(tmp_path_factory) -> Path:
-    """送り先の bare リポジトリと作業場所。設計 PR の head は `design` ブランチで、送り先ではスプリントへマージ済みの扱い。"""
-    base = tmp_path_factory.mktemp("sync-template")
-    work, bare = base / "work", base / "bare.git"
-    _sh(base, "init", "-q", "--bare", "-b", "main", str(bare))
-    _sh(base, "init", "-q", "-b", "main", str(work))
-    for key, value in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
-        _sh(work, "config", key, value)
-    _commit(work, {".ndf/project.json": json.dumps(PROJECT), ".gitignore": "ignored\n", "README.md": "x\n"}, "init")
-    _sh(work, "push", "-q", str(bare), "HEAD:refs/heads/main", f"HEAD:refs/heads/{SPRINT}")
-    _sh(work, "switch", "-q", "-c", "design")
-    head = _commit(work, DOCS, "設計")
-    _sh(work, "push", "-q", str(bare), "HEAD:refs/heads/design")
-    _sh(work, "switch", "-q", "-c", SPRINT, "main")
-    _sh(work, "remote", "add", "origin", URL)
-    (base / "head").write_text(head, encoding="utf-8")
-    return base
-
-
 @pytest.fixture
 def world(template, tmp_path, monkeypatch):
-    """作業場所・送り先・偽の ssh・承認の記録・ステートマシン・偽の hub。"""
-    shutil.copytree(template / "work", tmp_path / "work")
-    shutil.copytree(template / "bare.git", tmp_path / "bare.git")
-    work, bare = tmp_path / "work", tmp_path / "bare.git"
-    ssh = tmp_path / "ssh"
-    ssh.write_text(f'#!/bin/sh\nfor last; do :; done\nexec "${{last%% *}}" "{bare}"\n', encoding="utf-8")
-    ssh.chmod(0o755)
-    git_sandbox.isolate_git(tmp_path, monkeypatch)
-    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
-    monkeypatch.setenv("GIT_SSH_VARIANT", "simple")
-    monkeypatch.delenv("NDF_MACHINE_ID", raising=False)
-    monkeypatch.chdir(work)
-    head = (template / "head").read_text(encoding="utf-8")
-    record = {
-        "review": {"repo": REPO, "pr": PR, "head": head, "base": SPRINT},
-        "sprint_branch": SPRINT,
-        "targets": {"issues": [ISSUE]},
-        "units": [{"file": "issues/issue-3-plan.units.json"}],
-    }
-    monkeypatch.setattr(design_record, "approved_of", lambda v: w.record)
-    pull = SimpleNamespace(merged=True, head_sha=head, base_ref=SPRINT, head_ref="design")
-    read: list[int] = []
-
-    def hub(repo: str):
-        return SimpleNamespace(pull=lambda n: read.append(n) or w.pull)
-
-    root = tmp_path / "store"
-    root.mkdir()
-    w = SimpleNamespace(work=work, bare=bare, head=head, record=record, pull=pull, read=read, hub=hub)
-    with store.open_store(f"sqlite:///{root / 'progress.sqlite'}", root) as st:
-        w.st = st
-        w.context = {"issues": [ISSUE], "mode": "standard", "branch": SPRINT, "worktree": str(work)}
-        w.machine = _machine(st, "s1", w.context)
-        yield w
-
-
-def _machine(st, name: str, context: dict, repo: str = URL) -> str:
-    doc = {**stages.snapshot_dict(definition.load_definition("standard")), "context": context, "enablement": {}}
-    with store.transaction(st) as conn:
-        return store.create_machine(conn, ("sprint", repo, name), None, doc, [])
-
-
-def _sync(w, machine: str | None = None) -> dict:
-    return units_sync.sync_approved(w.st, machine or w.machine, w.work, w.hub)
-
-
-def _remote(w, ref: str = SPRINT) -> str:
-    return _sh(w.bare, "rev-parse", f"refs/heads/{ref}")
-
-
-def _kind(out: dict) -> str:
-    return out["cause"]["kind"]
-
-
-def _untouched(w, out: dict, kind: str) -> None:
-    """止まり、コミットも push も起きていない。"""
-    before_head, before_remote = w.before
-    assert out["status"] == "stopped" and _kind(out) == kind, out
-    assert (_sh(w.work, "rev-parse", "HEAD"), _remote(w)) == (before_head, before_remote)
-
-
-def _snapshot(w) -> None:
-    w.before = (_sh(w.work, "rev-parse", "HEAD"), _remote(w))
-
-
-def _delivered(w) -> None:
-    assert _remote(w) == _sh(w.work, "rev-parse", "HEAD")
-    for name, text in DOCS.items():
-        assert _sh(w.bare, "show", f"refs/heads/{SPRINT}:{DEST[name]}") == text.strip()
+    yield from build_world(template, tmp_path, monkeypatch)
 
 
 def test_the_approved_documents_are_committed_and_pushed(world):
@@ -483,7 +387,7 @@ def test_a_sync_stopped_after_moving_the_branch_also_settles_the_removed_legacy_
 
 
 def test_an_edit_to_the_removed_legacy_path_after_a_stop_is_moved_out_and_the_sync_goes_on(world, monkeypatch):
-    # 中断の後に旧いパスが編集されたら消さずに止まり、案内どおり作業ツリーの外へ移せば、編集を失わずに同期を続けられる
+    # 中断の後に旧いパスが編集されたら消さずに止まり、案内どおり worktree の外へ移せば、編集を失わずに同期を続けられる
     _commit(world.work, {PLAN: DOCS[PLAN]}, "旧い形の実装計画")
     _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
     _stopped_after_moving_the_branch(world, monkeypatch)
@@ -495,7 +399,7 @@ def test_an_edit_to_the_removed_legacy_path_after_a_stop_is_moved_out_and_the_sy
     assert stopped["status"] == "stopped" and _kind(stopped) == "precondition", stopped
     detail = stopped["cause"]["detail"]
     assert "git rm" not in detail and (world.work / PLAN).read_text(encoding="utf-8") == "中断の後の編集\n"
-    shelter = Path(re.search(r"作業ツリーの外の (\S+) へ移して", detail).group(1))
+    shelter = Path(re.search(r"worktree の外の (\S+) へ移して", detail).group(1))
     shelter.mkdir(parents=True, exist_ok=True)
     (world.work / PLAN).rename(shelter / Path(PLAN).name)  # 案内の mv と同じ移し方
 
@@ -516,6 +420,39 @@ def test_a_local_legacy_path_next_to_the_new_path_is_a_conflict_whatever_it_hold
 
     _untouched(world, out, "base_conflict")
     assert PLAN in out["cause"]["detail"] and NEW_PLAN in out["cause"]["detail"]
+
+
+def test_both_forms_are_resolved_by_the_users_own_push_and_the_sync_goes_on(world):
+    # 新旧の両方があれば止まる。案内どおり旧い形を消すコミットを利用者が送り先へ push すれば、同期を続けられ、旧い形の中身も履歴に残る
+    _commit(world.work, {PLAN: "手元の旧い形\n", NEW_PLAN: DOCS[PLAN]}, "両方の形")
+    _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
+    stopped = _sync(world)
+    assert _kind(stopped) == "base_conflict" and "git push" in stopped["cause"]["detail"], stopped
+    _sh(world.work, "rm", "-q", "--", PLAN)
+    _sh(world.work, "commit", "-q", "-m", "旧い形を消す")
+    _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    _delivered(world)
+    assert _sh(world.work, "show", f"HEAD~2:{PLAN}") == "手元の旧い形"
+
+
+def test_a_directory_put_at_the_removed_legacy_path_is_left_without_a_move_command(world, monkeypatch):
+    # 中断の後に旧いパスがディレクトリに置き換わったら、下のファイルを移すコマンドを示さずに止まる
+    _commit(world.work, {PLAN: DOCS[PLAN]}, "旧い形の実装計画")
+    _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
+    _stopped_after_moving_the_branch(world, monkeypatch)
+    _write(world.work, {DEST[name]: text for name, text in DOCS.items()})
+    (world.work / PLAN).unlink()
+    _write(world.work, {f"{PLAN}/memo.txt": "利用者のメモ\n"})
+
+    out = _sync(world)
+
+    assert out["status"] == "stopped" and _kind(out) == "precondition", out
+    assert "ディレクトリ" in out["cause"]["detail"] and "mv " not in out["cause"]["detail"]
+    assert (world.work / PLAN / "memo.txt").read_text(encoding="utf-8") == "利用者のメモ\n"
 
 
 def test_an_unsent_migration_is_sent_even_when_the_approved_documents_have_arrived(world, tmp_path, monkeypatch):
@@ -828,15 +765,6 @@ def test_an_approved_head_missing_locally_is_fetched_from_the_push_url(world, tm
     assert _sh(world.bare, "show", f"refs/heads/{SPRINT}:{NEW_PLAN}") == "# 直した実装計画"
 
 
-def _approve_more(w, tmp_path, files: dict[str, str]) -> None:
-    """承認した HEAD を、設計のブランチに `files` を足したコミットへ進める。"""
-    other = tmp_path / "other"
-    _sh(tmp_path, "clone", "-q", "-b", "design", str(w.bare), str(other))
-    head = _commit(other, files, "資料を足す")
-    _sh(other, "push", "-q", "origin", "HEAD:refs/heads/design")
-    w.record["review"]["head"] = w.pull.head_sha = head
-
-
 def test_a_supplementary_document_of_the_legacy_form_is_not_synced(world, tmp_path):
     # `issue-3-telemetry.md` のような補足の資料は、新旧のどちらの形でも同期しない
     _approve_more(world, tmp_path, {"issues/issue-3-telemetry.md": "# 補足\n", "issues/3/telemetry.md": "# 補足\n"})
@@ -873,150 +801,3 @@ def test_a_document_approved_in_the_legacy_form_keeps_the_executable_bit_at_the_
 
     assert out["status"] == "ok", out
     assert _sh(world.work, "ls-tree", "HEAD", "--", NEW_PLAN).split()[0] == "100755"
-
-
-# --- 旧い形で承認した文書の写し（`_layout_view`）と移行のコミット（#5300 の Task 10） ------------------------------------
-
-LINKED = "# 実装計画\n\n[設計](issue-3-design.md)・[README](../README.md)\n"
-
-
-def test_a_legacy_document_is_synced_with_its_relative_links_rewritten_as_migrate_does(world, tmp_path):
-    _approve_more(world, tmp_path, {PLAN: LINKED})
-
-    out = _sync(world)
-
-    assert out["status"] == "ok", out
-    assert _sh(world.bare, "show", f"refs/heads/{SPRINT}:{NEW_PLAN}") == "# 実装計画\n\n[設計](design.md)・[README](../../README.md)"
-    assert _sh(world.work, "ls-tree", "-r", "--name-only", "HEAD", "--", "issues/").split() == sorted(DEST.values())
-    assert (world.work / NEW_PLAN).read_text(encoding="utf-8").endswith("[README](../../README.md)\n")
-
-
-@pytest.mark.parametrize(("text", "outside"), [("# 実装計画\n\n[設計](issue-3-design.md)\n", []), (LINKED, [":(literal)README.md"])])
-def test_the_sync_reads_the_tree_outside_issues_only_at_the_link_targets(world, tmp_path, monkeypatch, text, outside):
-    # ツリーは `issues/` の下だけを読み、`issues/` の外はリンクの指し先に絞って読む（ツリーの全体は読まない）
-    _approve_more(world, tmp_path, {PLAN: text})
-    listed: list[tuple[str, ...]] = []
-    run, run_bytes = Git.run, Git.run_bytes
-    monkeypatch.setattr(Git, "run", lambda self, *a, **kw: (listed.append(a) if a[:1] == ("ls-tree",) else None) or run(self, *a, **kw))
-    monkeypatch.setattr(
-        Git, "run_bytes", lambda self, *a, **kw: (listed.append(a) if a[:1] == ("ls-tree",) else None) or run_bytes(self, *a, **kw)
-    )
-
-    out = _sync(world)
-
-    assert out["status"] == "ok", out
-    specs = [a[a.index("--") + 1 :] for a in listed if "--" in a]
-    assert len(specs) == len(listed)  # どの読み出しもパスを絞る
-    assert {p for spec in specs for p in spec} - {"issues/"} == set(outside)
-
-
-def _migrated_sprint(w, tmp_path) -> Path:
-    """送り先のスプリントに旧い形の承認した文書を届け、別の worktree でそれを migrate したスプリントの作業場所を返す。"""
-    _approve_more(w, tmp_path, {PLAN: LINKED})
-    _sh(w.work, "fetch", "-q", str(w.bare), "design")
-    _sh(w.work, "merge", "-q", "--ff-only", "FETCH_HEAD")
-    _sh(w.work, "push", "-q", str(w.bare), f"HEAD:refs/heads/{SPRINT}")
-    _sh(w.work, "switch", "-q", "-c", "parking")
-    wt = tmp_path / "wt"
-    _sh(w.work, "worktree", "add", "-q", str(wt), SPRINT)
-    got = issues_migrate.migrate(wt)
-    assert got["status"] == "ok", got
-    w.context = {**w.context, "worktree": str(wt)}
-    w.machine = _machine(w.st, "s2", w.context)
-    return wt
-
-
-def test_a_sprint_migrated_after_the_approval_is_not_a_conflict_and_the_migration_commits_are_sent(world, tmp_path):
-    wt = _migrated_sprint(world, tmp_path)
-    local = _sh(wt, "rev-parse", "HEAD")
-
-    out = units_sync.sync_approved(world.st, world.machine, wt, world.hub)
-
-    assert out["status"] == "ok", out
-    # 承認した本文は移行だけでそろうので、文書の反映のコミットは作らず、移行のコミットだけを送る
-    assert _sh(wt, "rev-parse", "HEAD") == local == _remote(world)
-    assert _sh(world.bare, "show", f"refs/heads/{SPRINT}:{NEW_PLAN}") == "# 実装計画\n\n[設計](design.md)・[README](../../README.md)"
-
-
-def test_a_commit_outside_the_migration_record_is_not_sent_with_it(world, tmp_path):
-    wt = _migrated_sprint(world, tmp_path)
-    _commit(wt, {"local.txt": "x\n"}, "手元だけ")
-    before = _remote(world)
-
-    out = units_sync.sync_approved(world.st, world.machine, wt, world.hub)
-
-    assert out["status"] == "stopped" and _kind(out) == "refused", out
-    assert _remote(world) == before
-
-
-def test_outgoing_errors_allow_the_unsent_tail_of_the_migration_then_one_document_commit(tmp_path):
-    work = tmp_path / "w"
-    _sh(tmp_path, "init", "-q", "-b", "main", str(work))
-    tip = _commit(work, {"a.txt": "a\n"}, "tip")
-    first = _commit(work, {"issues/3/plan.md": "x\n"}, "移行 1")
-    second = _commit(work, {"issues/3/design.md": "y\n"}, "移行 2")
-    doc = _commit(work, {"issues/3/plan.md": "z\n"}, "文書")
-    git = Git(work)
-
-    assert units_sync.outgoing_errors(git, tip, doc, ["issues/3/plan.md"], [first, second]) == []
-    assert units_sync.outgoing_errors(git, first, doc, ["issues/3/plan.md"], [first, second]) == []  # 1 つ目は届いている
-    assert units_sync.outgoing_errors(git, tip, second, [], [first, second]) == []  # 文書の反映のコミットは 0 個でもよい
-    assert units_sync.outgoing_errors(git, tip, doc, ["issues/3/plan.md"], [second])  # 記録に無い移行のコミットが混ざる
-    assert units_sync.outgoing_errors(git, tip, doc, ["issues/3/plan.md"])  # 移行の記録が無ければ今までどおり 1 件だけ
-
-
-def test_outgoing_errors_allow_only_the_removal_of_the_legacy_path(tmp_path):
-    work = tmp_path / "w"
-    _sh(tmp_path, "init", "-q", "-b", "main", str(work))
-    tip = _commit(work, {PLAN: "x\n"}, "tip")
-    _sh(work, "rm", "-q", "--", PLAN)
-    _write(work, {NEW_PLAN: "y\n"})
-    _sh(work, "add", "--", NEW_PLAN)
-    _sh(work, "commit", "-q", "-m", "反映")
-    moved = _sh(work, "rev-parse", "HEAD")
-    changed = _commit(work, {PLAN: "承認していない中身\n"}, "旧いパスを足す")
-    gone = _commit(work, {NEW_PLAN: "z\n"}, "戻す")
-    _sh(work, "rm", "-q", "--", PLAN)
-    _sh(work, "commit", "-q", "-m", "承認していない中身を消す")
-    erased = _sh(work, "rev-parse", "HEAD")
-    git = Git(work)
-    checked = {PLAN: ("100644", _sh(work, "rev-parse", f"{tip}:{PLAN}"))}  # 同期が三者の比べで確かめた、消す前の中身
-
-    assert units_sync.outgoing_errors(git, tip, moved, [NEW_PLAN], removable=checked) == []
-    assert units_sync.outgoing_errors(git, moved, changed, [NEW_PLAN], removable=checked)  # 旧いパスへの追加は送らない
-    assert units_sync.outgoing_errors(git, tip, moved, [NEW_PLAN])  # 同期が確かめていない削除は送らない
-    # 確かめた中身と違う旧いパスを消すコミットも送らない
-    assert units_sync.outgoing_errors(git, gone, erased, [NEW_PLAN], removable=checked)
-
-
-def test_migration_commits_remade_by_a_rebase_are_checked_and_sent(world, tmp_path):
-    wt = _migrated_sprint(world, tmp_path)
-    # 送り先が先に進み、push を拒まれた利用者が案内どおり rebase すると、移行のコミットは別の SHA で作り直される
-    other = tmp_path / "other2"
-    _sh(tmp_path, "clone", "-q", "-b", SPRINT, str(world.bare), str(other))
-    _commit(other, {"else.txt": "x\n"}, "ほかの変更")
-    _sh(other, "push", "-q", "origin", f"HEAD:refs/heads/{SPRINT}")
-    _sh(wt, "fetch", "-q", str(world.bare), SPRINT)
-    _sh(wt, "rebase", "-q", "FETCH_HEAD")
-
-    out = units_sync.sync_approved(world.st, world.machine, wt, world.hub)
-
-    assert out["status"] == "ok", out
-    assert _remote(world) == _sh(wt, "rev-parse", "HEAD")
-
-
-def test_a_rewritten_link_whose_target_is_missing_on_the_branch_is_warned(world, tmp_path):
-    # 補足の資料は同期しないので、リンクは移動後の場所からの相対パスに直すが、手元の HEAD に無いことを warnings に載せる
-    _approve_more(
-        world,
-        tmp_path,
-        {PLAN: "# 実装計画\n\n[補足](issue-3-notes.md)・[設計](issue-3-design.md)\n", "issues/issue-3-notes.md": "# 補足\n"},
-    )
-
-    out = _sync(world)
-
-    assert out["status"] == "ok", out
-    assert _sh(world.bare, "show", f"refs/heads/{SPRINT}:{NEW_PLAN}") == "# 実装計画\n\n[補足](../issue-3-notes.md)・[設計](design.md)"
-    [line] = [w for w in out["warnings"] if "issue-3-notes.md" in w]
-    assert NEW_PLAN in line and "issues/issue-3-notes.md" in line
-    assert not any("issues/3/design.md" in w for w in out["warnings"])  # 一緒に反映する文書へのリンクは警告しない

@@ -28,7 +28,7 @@ from ndf.domains.records import issues_ask, issues_conditions, issues_decide, is
 from ndf.domains.records.issues_cleanup import cleanup_list as cleanup
 from ndf.domains.records.issues_cleanup import RestoreOrder, restore_row
 from ndf.domains.records.issues_migrate import migrate
-from ndf.domains.records.issues_purge import due_lists, purge, report_stop
+from ndf.domains.records.issues_purge import due_lists, ended_targets, purge, report_stop
 from ndf.domains.records.issues_migrate_record import load_migrate_record
 from ndf.domains.records.issues_scan import TOOL, ScanError, glossary_settings, scan
 from ndf.progress import model, stages, store
@@ -232,7 +232,7 @@ def approvals(where: Path, machine: Optional[str] = None, opened: Optional[store
 
 
 # 背景の完全な削除に渡す引数（再開のエントリポイント `issues_entry` も同じ名前で起動する）
-REPORT_FILE, LOCK_FD = "--report-file", "--lock-fd"
+REPORT_FILE, LOCK_FD, WITH_RETRIES = "--report-file", "--lock-fd", "--with-retries"
 # `needs_scan` の結果: 何も無い・前の移行の続きがある・走査して計画を作る
 NOTHING, RESUME, SCAN = "nothing", "resume", "scan"
 
@@ -370,9 +370,11 @@ def _cleanup_misuse(args: argparse.Namespace) -> Optional[str]:
     """`cleanup` の引数の組の誤り。`--list`（退避）と `--purge`（完全な削除）は、受ける引数が違う。"""
     targets = (args.machine is not None) + args.due
     if args.purge:
-        return None if targets == 1 else "--purge には --machine か --due のどちらか 1 つを渡す"
-    if targets or args.report_file or args.lock_fd is not None:
-        return "--machine・--due・--report-file・--lock-fd は --purge と一緒に渡す"
+        if targets != 1:
+            return "--purge には --machine か --due のどちらか 1 つを渡す"
+        return "--with-retries は --machine と一緒に渡す" if args.with_retries and args.machine is None else None
+    if targets or args.report_file or args.lock_fd is not None or args.with_retries:
+        return "--machine・--due・--report-file・--lock-fd・--with-retries は --purge と一緒に渡す"
     return None
 
 
@@ -386,7 +388,9 @@ def _cleanup_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     try:
         return _with_store(
             main,
-            lambda st: purge(st, main, named_hub, args.machine, report_file=args.report_file, lock_fd=args.lock_fd),
+            lambda st: purge(
+                st, main, named_hub, args.machine, include_retries=args.with_retries, report_file=args.report_file, lock_fd=args.lock_fd
+            ),
         )
     except Exception as exc:
         # 背景の起動は標準出力を捨てるので、保存先を開けずに止まったときの停止理由も報告のファイルで次の next・work へ届ける
@@ -429,12 +433,19 @@ def _add_cleanup_parser(issues: Any) -> None:
         REPORT_FILE, action="store_true", help="--purge と一緒にだけ渡せる。残した行と停止理由をファイルに書く（背景の起動）"
     )
     lock = c.add_argument(LOCK_FD, type=int, help="--purge と一緒にだけ渡せる。呼び出し元が取って引き継いだ一覧の保存先のロックの記述子")
+    retries = c.add_argument(
+        WITH_RETRIES,
+        action="store_true",
+        help="--purge --machine と一緒にだけ渡せる。ほかの終わったスプリントの、一時的に確かめられなかった行も確かめ直す"
+        "（完了・中止の後の削除と同じ対象）",
+    )
     # 引数のスキーマ: --list か --purge のどちらか 1 つ、かつ --list・--machine・--due のどれか 1 つ（--purge には対象が 1 つ必要）
     purge.ndf_one_of = ("--list", "--purge")
     for action in (listed, machine, due):
         action.ndf_one_of = ("--list", cli.MACHINE, "--due")
     for action in (machine, due, report, lock):
         action.ndf_requires = ("--purge",)
+    retries.ndf_requires = ("--purge", cli.MACHINE)
     c.set_defaults(handler=_cleanup_cmd)
     r = issues.add_parser("restore")
     r.add_argument("--list", required=True, help="退避した一覧の識別子（片付けの結果の restore に書いたもの）")
@@ -483,7 +494,7 @@ def _add_ask_parsers(issues: Any) -> None:
     a.set_defaults(handler=_answer_cmd)
 
 
-__all__ = ["add_parsers", "check", "cleanup", "due_lists", "issue_states", "migrate", "purge"]
+__all__ = ["add_parsers", "check", "cleanup", "due_lists", "ended_targets", "issue_states", "migrate", "purge"]
 
 
 def add_parsers(sub: Any) -> None:

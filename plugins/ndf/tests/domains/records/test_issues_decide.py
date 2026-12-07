@@ -550,5 +550,10 @@ def test_link_rewrites_follows_angle_bracket_and_percent_encoded_destinations() 
     assert got == {"docs/guide.md": "[x](<../issues/5/a b-design.md>) [y](../issues/5/a%20b-design.md#用語)\n"}
 
 
+def test_link_targets_finds_reference_definitions_after_a_lone_cr_as_the_rewrite_does() -> None:
+    text = "# 実装計画\r[設計]: ../docs/design.md\r[x](../README.md)\r"
+    assert decide.link_targets("issues/issue-3-plan.md", text) == {"docs/design.md", "README.md"}
+
+
 def test_link_rewrites_returns_nothing_without_pairs() -> None:
     assert decide.link_rewrites({"docs/guide.md": "[x](../README.md)\n"}, [], _EXISTING, code_lines=markdown.code_lines) == {}

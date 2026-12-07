@@ -15,7 +15,7 @@ import posixpath
 import shlex
 import stat
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Optional, Union
 
@@ -166,6 +166,9 @@ class _Sync(NamedTuple):
     bodies: dict[str, bytes]  # 写しで変えた本文の blob の ID → 本文（反映のコミットで blob にする）
     pointed: dict[str, set[str]]  # 承認した HEAD の写しで書き換えたリンクの、移動後の指し先（反映先 → 根からのパス）
     verified: dict[str, tuple[str, str]]  # 三者の比べで確かめ、反映のコミットが消す旧いパス → 消す前の（モード, blob の ID）
+    outside: set[str]  # 旧い形の文書のリンクが指す `issues/` の外のパス（以後の `_issue_listing` が同じ 1 回で読む）
+    asked: dict[str, set[str]]  # コミット → 読んだ `issues/` の外のパス
+    found: dict[str, set[str]]  # コミット → `asked` の下にあったファイルのパス
     notes: list[str]  # 結果の warnings に載せる文（書き換えたリンクの先が手元の HEAD に無い）
 
     @property
@@ -199,7 +202,7 @@ def _import_documents(st: store.Store, machine_id: str, cwd: Path, hub: Hub, not
     root = git.toplevel()
     saved = run_view.work_root(st.root, machine_id) / DESIGN_SYNC_FILE
     # パスは根からの相対なので、以後の git は根で打つ
-    s = _Sync(Git(root), root, url, str(record["sprint_branch"]), record, saved, {}, {}, {}, {}, {}, notes)
+    s = _Sync(Git(root), root, url, str(record["sprint_branch"]), record, saved, {}, {}, {}, {}, {}, set(), {}, {}, notes)
     return _sync_documents(s, hub)
 
 
@@ -311,14 +314,22 @@ class _Doc(NamedTuple):
 def _issue_listing(s: _Sync, commit: str) -> dict[str, tuple[str, str, str]]:
     """コミットの `issues/` の下のすべての項目（(モード, 種類, id)）。`commit` は完全な SHA で、同じ SHA は 1 回だけ読む。
 
-    旧い形の直下の文書と、新しい形の Issue のディレクトリの中の文書を同じ 1 回の `git ls-tree -r` で読む。`issues/` の外は読まない
-    （旧い形の文書のリンクが `issues/` の外を指すときだけ、`_link_known` がその指し先に絞って読む）。
+    旧い形の直下の文書と、新しい形の Issue のディレクトリの中の文書を同じ 1 回の `git ls-tree -r` で読む。`issues/` の外は、
+    それまでに読んだ旧い形の文書のリンクが指すパス（`s.outside`）だけを同じ 1 回で読み、`s.found` に残す（ツリーの全体は読まない）。
     """
     if commit not in s.listings:
-        out = s.git.run_bytes("ls-tree", "-r", "-z", END_OF_OPTIONS, commit, "--", f"{issue_docs.folder()}/")
+        prefix = f"{issue_docs.folder()}/"
+        asked = set(s.outside)
+        out = s.git.run_bytes("ls-tree", "-r", "-z", END_OF_OPTIONS, commit, "--", prefix, *_literal_specs(asked))
         records = [record.partition("\t") for record in out.decode("utf-8", "replace").split("\0") if record]
-        s.listings[commit] = {path: _ls_tree_fields(meta) for meta, _, path in records}
+        s.listings[commit] = {path: _ls_tree_fields(meta) for meta, _, path in records if path.startswith(prefix)}
+        s.asked[commit], s.found[commit] = asked, {path for _, _, path in records if not path.startswith(prefix)}
     return s.listings[commit]
+
+
+def _literal_specs(paths: Iterable[str]) -> list[str]:
+    """パスを字のまま当てる pathspec（`:(literal)`）にする。"""
+    return [f":(literal){p}" for p in sorted(paths)]
 
 
 def _ls_tree_fields(meta: str) -> tuple[str, str, str]:
@@ -366,10 +377,11 @@ def _layout_view(s: _Sync, commit: str, files: Sequence[_Doc]) -> dict[str, tupl
     変更と、相対リンクの書き換え）を当てる。変換の組は 1 回の反映で 1 つで、作業場所の完了した移行の記録の組に、承認した HEAD で
     選んだ旧い形の文書自身の組を足したもの。リンク先は `commit` 自身のツリーで解決する。変えた本文の blob の ID はプロセスの中で求める。
 
-    git の起動は、旧い形の文書を持つコミットごとに、本文を読む 1 回と、リンクが `issues/` の外を指すときだけその指し先に絞った
-    ツリーの読み出しの 1 回である（`issues/` の中の指し先は `_issue_listing` の一覧で確かめる。新しい形の文書だけのコミットと、
-    リンクの無い文書では増えない）。本文を読むのは、承認した本文のリンクを `migrate` と同じに直さないと、移した手元のツリーと
-    三者で比べられないためである。代案のツリーの全体の読み出しは、リンクの有無によらず `issues/` の外のすべての項目を出力に載せる。
+    git の起動は、旧い形の文書を持つコミットごとに本文を読む 1 回である。本文を読むのは、承認した本文のリンクを `migrate` と
+    同じに直さないと、移した手元のツリーと三者で比べられないためである。`issues/` の外を指すリンクの先は、承認した HEAD の写しを
+    先に求めるので、後のコミットでは `_issue_listing` の 1 回に含まれる。増えるのは、`issues/` の外を指すリンクがあるときの承認した
+    HEAD の 1 回だけである（文書を選ぶために一覧を先に読むので、本文の前には指し先が分からない）。代案のツリーの全体の読み出しは、
+    リンクの有無によらず `issues/` の外のすべての項目を出力に載せる。
     """
     if commit in s.views:
         return s.views[commit]
@@ -408,38 +420,40 @@ def _layout_view(s: _Sync, commit: str, files: Sequence[_Doc]) -> dict[str, tupl
 def _link_known(s: _Sync, commit: str, sources: Sequence[tuple[str, str]]) -> set[str]:
     """`commit` のツリーのうち、旧い形の文書（読み元のパス, 本文）のリンクの指し先の判定に使うパス。
 
-    `issues/` の中は `_issue_listing` の一覧をそのまま使う。`issues/` の外を指すリンクがあるときだけ、その指し先に絞って
-    `git ls-tree` を 1 回打つ（ディレクトリを指すリンクは、その下のファイルから分かる）。"""
+    `issues/` の中は `_issue_listing` の一覧をそのまま使う。`issues/` の外の指し先は、一覧と同じ 1 回で読んでいなければ
+    その指し先に絞って読む（ディレクトリを指すリンクは、その下のファイルから分かる）。"""
     known = set(_issue_listing(s, commit))
     docs = command.issue_docs
     prefix = f"{issue_docs.folder()}/"
-    outside = sorted({t for src, text in sources for t in docs.link_targets(src, text)} - known) if docs is not None else []
-    outside = [t for t in outside if not t.startswith(prefix)]
-    if outside:
-        known |= set(_tree_names(s, commit, outside))
-    return known
+    targets = {t for src, text in sources for t in docs.link_targets(src, text)} if docs is not None else set()
+    outside = {t for t in targets - known if not t.startswith(prefix)}
+    s.outside.update(outside)
+    return known | _tree_names(s, commit, outside)
 
 
-def _tree_names(s: _Sync, commit: str, paths: Sequence[str]) -> list[str]:
-    """`commit` のツリーの、`paths`（ファイルかディレクトリ）の下のファイルのパス。パスは字のまま照らす（`:(literal)`）。"""
-    specs = [f":(literal){p}" for p in paths]
-    return [n for n in s.git.run("ls-tree", "-r", "-z", "--name-only", END_OF_OPTIONS, commit, "--", *specs).split("\0") if n]
+def _tree_names(s: _Sync, commit: str, paths: Iterable[str]) -> set[str]:
+    """`commit` のツリーの、`paths`（`issues/` の外のファイルかディレクトリ）の下のファイルのパス。一覧と同じ 1 回（`_issue_listing`）で
+    読んだパスは読み直さず、残りがあるときだけ、その残りに絞って `git ls-tree` を 1 回打つ。"""
+    _issue_listing(s, commit)
+    rest = set(paths) - s.asked[commit]
+    if rest:
+        out = s.git.run("ls-tree", "-r", "-z", "--name-only", END_OF_OPTIONS, commit, "--", *_literal_specs(rest))
+        s.asked[commit] |= rest
+        s.found[commit] |= {n for n in out.split("\0") if n}
+    return set(s.found[commit])
 
 
 def _note_missing(s: _Sync, files: Sequence[_Doc], head: str) -> None:
     """承認した HEAD の写しで書き換えたリンクの先が、送る直前の手元の HEAD `head` のツリーにも一緒に反映する文書にも無ければ、
     リンク元とリンク先を `s.notes` に足す（本文は書き換えたまま反映する）。
 
-    `issues/` の中の指し先は、送る直前の照合が読んだ `head` の一覧で確かめる。`issues/` の外の指し先が残るときだけ、その指し先に
-    絞って `git ls-tree` を 1 回打つ。書き換えたリンクが無ければ何も読まない。"""
+    指し先は、送る直前の確かめ（`_differing`）が読んだ `head` の一覧で確かめる。`issues/` の外の指し先も、承認した HEAD の写しを
+    求めた後に読んだ一覧に含まれるので、git を起動しない。書き換えたリンクが無ければ何も読まない。"""
     wanted = {target for targets in s.pointed.values() for target in targets} - {doc.dest for doc in files}
     if not wanted:
         return
-    names = set(_issue_listing(s, head))
     prefix = f"{issue_docs.folder()}/"
-    outside = sorted(t for t in wanted if not t.startswith(prefix))
-    if outside:
-        names |= set(_tree_names(s, head, outside))
+    names = set(_issue_listing(s, head)) | _tree_names(s, head, {t for t in wanted if not t.startswith(prefix)})
     present = names | {"/".join(n.split("/")[:i]) for n in names for i in range(1, n.count("/") + 1)}  # ディレクトリも指せる
     for dest in sorted(s.pointed):
         for target in sorted(s.pointed[dest] & wanted - present):
@@ -454,7 +468,8 @@ def _real(listing: Mapping[str, tuple[str, str, str]], path: str) -> Optional[tu
 
 def _differing(s: _Sync, commit: str, files: Sequence[_Doc]) -> list[str]:
     """`commit` の実際のツリーの反映先のパスの中身が、承認した HEAD の写しと違う反映先のパス（写さずに比べる）。"""
-    now, approved = _issue_listing(s, commit), _layout_view(s, s.head, files)
+    approved = _layout_view(s, s.head, files)  # 先に写す（`issues/` の外のリンク先を、`commit` の一覧と同じ 1 回で読む）
+    now = _issue_listing(s, commit)
     return [doc.dest for doc in files if _real(now, doc.dest) != approved.get(doc.dest)]
 
 
@@ -472,6 +487,7 @@ def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tu
     if s.git.commit_or_none("MERGE_HEAD") is not None:
         raise _Stop("precondition", "作業場所がマージの途中である。終えるか中止してから打ち直す")
     local = s.git.rev_parse("HEAD")
+    _layout_view(s, s.head, files)  # 承認した写しを先に求め、手元と基点の一覧が `issues/` の外のリンク先も同じ 1 回で読むようにする
     # 旧いパスは、手元の HEAD にあって反映のコミットが消すものか、中断した前の反映が消したものだけを見る（追跡していない旧いパスには触れない）
     mine = _issue_listing(s, local)
     held = _pending_move(s)
@@ -482,15 +498,10 @@ def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tu
     if dirty and not _resume_moved(s, files, local, dirty):
         raise _Stop("precondition", f"対象のファイルに未コミットの変更がある: {', '.join(sorted(dirty))}")
     # 手元に同じ文書の旧いパスと新しいパスが両方あると、どちらを移動元とするかを同期は決められない（三者の比べは新しいパスだけを
-    # 見るので、旧いパスを消すと承認していない中身を消しうる）。中身によらず衝突にし、利用者に片方を消してもらう
-    both = sorted(doc.source for doc in files if doc.source != doc.dest and doc.source in mine and doc.dest in mine)
+    # 見るので、旧いパスを消すと承認していない中身を消しうる）。中身によらず衝突にし、利用者が片方を選ぶ（`_both_forms`）
+    both = [doc for doc in files if doc.source != doc.dest and doc.source in mine and doc.dest in mine]
     if both:
-        pairs = ", ".join(f"{doc.source} と {doc.dest}" for doc in files if doc.source in both)
-        raise _Stop(
-            "base_conflict",
-            f"{s.branch} の手元に同じ文書の旧い形と新しい形のパスが両方ある（{pairs}）。どちらの中身を残すかを決め、"
-            "もう一方を消すコミットを作ってから、同期をもう一度実行する",
-        )
+        raise _Stop("base_conflict", _both_forms(s.branch, both))
     # 三者は新しい配置に写して比べる（旧い形の基点にある文書を移した手元の HEAD と、移行で直した相対リンクを独立した編集に数えない）
     approved, ours = _layout_view(s, s.head, files), _layout_view(s, local, files)
     base = _layout_view(s, s.git.merge_base(local, s.head), files)
@@ -498,12 +509,29 @@ def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tu
     if conflicts:
         raise _Stop("base_conflict", f"{s.branch} の側も変えていて、承認した中身と違う: {', '.join(conflicts)}")
     # 反映のコミットが消してよい旧いパスは、手元の HEAD で新しいパスが無く、写した中身を今の三者の比べで確かめたものと、
-    # 中断した前の反映が同じ確かめの後に消したものだけである。消す前の中身も覚え、送る直前の照合（`outgoing_errors`）に渡す
+    # 中断した前の反映が同じ確かめの後に消したものだけである。消す前の中身も覚え、送る直前の確かめ（`outgoing_errors`）に渡す
     s.verified.update({doc.source: _real_entry(mine, doc.source) for doc in files if doc.source != doc.dest and doc.source in mine})
     s.verified.update(resumed)
     tip = tip if tip is not None else _tip(s)
     _check_outgoing(s, files, tip, local)
     return tip, local, checked
+
+
+def _both_forms(branch: str, both: Sequence[_Doc]) -> str:
+    """手元に同じ文書の旧い形と新しい形のパスが両方あるときの停止理由と、復旧の手順。
+
+    同期が送るのは、移行のコミットと承認した文書の反映のコミットだけである。利用者が選んだ中身で旧いパスを消すコミットは、
+    同期では確かめようがないので、利用者が自分で送り先へ push してから同期をもう一度実行する。旧いパスの中身は、そのコミットの
+    親に残るので失われない。"""
+    pairs = "、".join(f"{doc.source}（旧い形）と {doc.dest}（新しい形）" for doc in both)
+    olds = shlex.join(doc.source for doc in both)
+    return (
+        f"{branch} の手元に、同じ文書の旧い形のパスと新しい形のパスが両方ある: {pairs}。同期はどちらの中身を残すかを決められないので止めた。"
+        "どちらを残すかを人に確かめ、残す中身を新しい形のパスに置き、旧い形のパスを消すコミットを作る"
+        f"（例: `git rm -q -- {olds}` の後に `git commit`）。同期は利用者が作ったコミットを送らないので、そのコミットを"
+        f"`git push` で送り先の {branch} へ送ってから、同期をもう一度実行する。消した旧い形の中身は、"
+        "`git show <そのコミット>^:<旧い形のパス>` で取り出せる"
+    )
 
 
 def _pending_move(s: _Sync) -> Optional[dict[str, Any]]:
@@ -593,15 +621,25 @@ def _index_before_move(s: _Sync, dirty: Sequence[str], before: Mapping[str, tupl
 def _stop_on_kept(kept: Sequence[str], removed: Sequence[str], shelter: Path, root: Path) -> None:
     """中断の跡のうち上書きも削除もせずに残したパスがあれば、パスと手順を示して止まる。消した旧いパスと反映先で手順が違う。
 
-    消した旧いパスの編集は、作業ツリーの外の `shelter`（同期の記録と同じステートマシンごとの置き場）へ移す手順を示す。移せば
-    編集は失われず、次の同期が索引から旧いパスを外す。強制の削除（`git rm -f`）は編集を戻せない形で消すので案内しない。"""
+    消した旧いパスが通常のファイルなら、worktree の外の `shelter`（同期の記録と同じステートマシンごとの保存先）へ移す手順を示す。
+    移せば編集は失われず、次の同期が索引から旧いパスを外す。強制の削除（`git rm -f`）は編集を戻せない形で消すので案内しない。
+    ディレクトリやシンボリックリンクに置き換わっていれば、下に利用者のファイルがあり得るので移すコマンドを示さず、中身を確かめてもらう。"""
     kept_old = [path for path in kept if path in removed]
-    if kept_old:
-        move = f"mkdir -p -- {shlex.quote(str(shelter))} && cd -- {shlex.quote(str(root))} && mv -n -- {shlex.join(kept_old)} {shlex.quote(str(shelter))}/"
+    files = [path for path in kept_old if _on_disk(root, path)]
+    others = [path for path in kept_old if path not in files]
+    if others:
         raise _Stop(
             "precondition",
-            f"同期が中断した後の旧いパス {', '.join(kept_old)} は、同期の直前の中身と違う（中断の後に編集された）ので、消さずに残した。"
-            f"編集を残したまま続けるには、次のコマンドで作業ツリーの外の {shelter} へ移してから、同期をもう一度実行する: `{move}`。"
+            f"同期が中断した後の旧いパス {', '.join(others)} が、通常のファイルでないもの（ディレクトリかシンボリックリンク）に"
+            "置き換わっているので、消さずに残した。下にあるファイルを確かめ、残すものを別の場所へ移すかを人に確かめてから、"
+            "そのパスを空けて同期をもう一度実行する",
+        )
+    if files:
+        move = f"mkdir -p -- {shlex.quote(str(shelter))} && cd -- {shlex.quote(str(root))} && mv -n -- {shlex.join(files)} {shlex.quote(str(shelter))}/"
+        raise _Stop(
+            "precondition",
+            f"同期が中断した後の旧いパス {', '.join(files)} は、同期の直前の中身と違う（中断の後に編集された）ので、消さずに残した。"
+            f"編集を残したまま続けるには、次のコマンドで worktree の外の {shelter} へ移してから、同期をもう一度実行する: `{move}`。"
             "移した文書が不要かどうかは人に確かめてから消す",
         )
     if kept:
@@ -718,9 +756,9 @@ def _scratch_index(s: _Sync, index: Path) -> Git:
     return dataclasses.replace(s.git, env={**base_env, "GIT_INDEX_FILE": str(index)})
 
 
-def _on_disk(s: _Sync, path: str) -> Union[None, Literal[False], tuple[bytes, bool]]:
-    """worktree の `path` の（中身, 実行ビット）。無ければ None、通常ファイルでなければ False（リンクはたどらない）。"""
-    return _on_disk_at(s.root / path)
+def _on_disk(s: Union[_Sync, Path], path: str) -> Union[None, Literal[False], tuple[bytes, bool]]:
+    """worktree（`_Sync` かその根）の `path` の（中身, 実行ビット）。無ければ None、通常ファイルでなければ False（リンクはたどらない）。"""
+    return _on_disk_at((s if isinstance(s, Path) else s.root) / path)
 
 
 def _on_disk_at(file: Path) -> Union[None, Literal[False], tuple[bytes, bool]]:
@@ -770,7 +808,7 @@ def _commit(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[str, A
             s.git.checkout_paths(s.head, dests)
             s.git.run("commit", "-q", "-m", _COMMIT_MESSAGE.format(head=s.head), "--", *dests)
     saved: dict[str, Any] = {"record_head": s.head, "commit": made or s.git.rev_parse("HEAD")}
-    if s.verified:  # 消した旧いパスがあるときだけ残す。送る直前の照合が、記録したコミットから打ち直したときにも使う
+    if s.verified:  # 消した旧いパスがあるときだけ残す。記録したコミットから同期をもう一度実行したときも、送る直前の確かめに使う
         saved["removed"] = {p: list(v) for p, v in s.verified.items()}
     plan_files.write_json(s.saved, saved)
 

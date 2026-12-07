@@ -139,8 +139,17 @@ def test_complete_does_not_wait_for_the_purge_launched_by_the_same_call(
     out = issues_entry.with_purge({"status": "ok"}, sandbox.st, sandbox.root, sandbox.sprint, warnings, launched=True)
     # 先の子は完了の事象の前に一覧を選んだかもしれないので、今回のスプリントだけの削除を、ロックを子が待つ形で背景に起動する
     [argv] = spawned.argv
-    assert argv[-4:] == ["--purge", "--machine", sandbox.sprint, "--report-file"] and "--lock-fd" not in argv and "--cwd" in argv
+    # 対象は完了時の削除と同じ（ほかの終わったスプリントの一時的に確かめられなかった行も確かめ直す）
+    assert argv[-5:] == ["--purge", "--machine", sandbox.sprint, "--with-retries", "--report-file"]
+    assert "--lock-fd" not in argv and "--cwd" in argv
     assert spawned.held == [] and "next" not in out and any("背景" in w for w in warnings)
+
+
+def test_complete_launches_nothing_more_without_lists_the_first_child_leaves(sandbox: Sandbox, spawned: Spawned) -> None:  # noqa: F811
+    _quarantined(sandbox)  # 一覧はほかのスプリントのもので、再試行の行も無い（先に起動した子が扱う）
+    warnings: list[str] = []
+    issues_entry.with_purge({"status": "ok"}, sandbox.st, sandbox.root, "sprint:other", warnings, launched=True)
+    assert spawned.argv == [] and warnings == [] and sandbox.hub.calls == 0
 
 
 def test_complete_after_a_failed_background_launch_returns_the_command_in_warnings(

@@ -424,6 +424,13 @@ def due_lists(st: store.Store, main_dir: Path) -> list[str]:
     return sorted({listed.machine_id for listed, _ in _select_lists(run, None, include_retries=False)})
 
 
+def ended_targets(st: store.Store, main_dir: Path, machine_id: str) -> bool:
+    """完了・中止の後の削除（`purge(machine_id, include_retries=True)`）が扱う一覧があるか。手元のファイルと進捗の記録だけで決め、
+    GitHub と Git は読まない。背景の削除を足して起動するかを、完了時と同じ選び方で決めるために使う。"""
+    run = _Run(st, main_dir, background=False, journal=_latest(issues_quarantine.read_journal(main_dir)))
+    return bool(_select_lists(run, machine_id, include_retries=True))
+
+
 def _latest(entries: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     return {e["id"]: dict(e) for e in entries}
 
