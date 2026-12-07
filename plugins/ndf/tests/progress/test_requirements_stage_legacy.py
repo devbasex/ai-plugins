@@ -79,14 +79,53 @@ def test_an_old_stash_is_moved_to_the_new_stash_after_settling_the_same_file(tmp
     assert not kept.parent.exists() and not (tmp_path / LEGACY).exists()
 
 
-@pytest.mark.parametrize("other", ["bytes", "original", "unlinking"])
-def test_an_old_stash_with_another_file_is_kept_and_the_place_is_reported(tmp_path, other):
-    """SHA-256 が違う退避ファイル、別のファイルが残る元の名前か `.unlinking` は、移さず消さずに場所を知らせて止まる。"""
-    kept = _old_stash(tmp_path, BODY + "直した\n".encode() if other == "bytes" else BODY)
-    place = {"bytes": kept, "original": tmp_path / LEGACY, "unlinking": kept.with_name(kept.name + requirements_stage.UNLINKING)}[other]
-    if other != "bytes":
-        place.write_bytes("別のファイル\n".encode())
+EDITED = BODY + "直した\n".encode()
+OTHER = "別のファイル\n".encode()
+
+
+def test_another_file_on_the_original_name_is_kept_and_its_place_is_reported(tmp_path):
+    """元の名前に退避ファイルと別のファイルがあれば、どちらも動かさずに元の名前の場所を知らせて止まる。"""
+    kept = _old_stash(tmp_path)
+    (tmp_path / LEGACY).write_bytes(OTHER)
     with pytest.raises(requirements_stage.MoveStopped) as stopped:
         _adopt(tmp_path)
-    assert stopped.value.kept == place and place.exists() and kept.exists()
-    assert not _adopted(tmp_path).exists()
+    assert stopped.value.kept == tmp_path / LEGACY
+    assert ((tmp_path / LEGACY).read_bytes(), kept.read_bytes()) == (OTHER, BODY) and not _adopted(tmp_path).exists()
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["stash-only", "same-as-original"])
+def test_an_old_stash_with_other_bytes_keeps_the_original_name_and_stops(tmp_path, linked):
+    """記録の後に書き足した要求仕様書は、内容を照らしてから名前を整理するので、元の名前で開けるまま止まる（PR 5371 の r3-2）。"""
+    kept = _old_stash(tmp_path, EDITED)
+    if linked:
+        os.link(kept, tmp_path / LEGACY)
+    with pytest.raises(requirements_stage.MoveStopped):
+        _adopt(tmp_path)
+    assert (tmp_path / LEGACY).read_bytes() == EDITED
+    assert not kept.exists() and not _adopted(tmp_path).exists()
+
+
+def test_another_file_left_as_unlinking_goes_back_to_the_free_original_name(tmp_path):
+    """`.unlinking` に退避ファイルと別のファイルが残っていれば、空いた元の名前へ戻して止まる（今の形の移送と同じ処理）。"""
+    kept = _old_stash(tmp_path)
+    kept.with_name(kept.name + requirements_stage.UNLINKING).write_bytes(OTHER)
+    with pytest.raises(requirements_stage.MoveStopped):
+        _adopt(tmp_path)
+    assert (tmp_path / LEGACY).read_bytes() == OTHER and kept.read_bytes() == BODY and not _adopted(tmp_path).exists()
+
+
+def test_an_original_replaced_while_it_is_unlinked_goes_back_to_the_original_name(tmp_path, monkeypatch):
+    """元の名前を `.unlinking` へ移す直前に別のファイルへ保存し直されても、移した後に照らして元の名前へ戻す（PR 5371 の r3-1）。"""
+    kept = _old_stash(tmp_path)
+    os.link(kept, tmp_path / LEGACY)
+    rename = os.rename
+
+    def save_then_rename(src, dst, **kwargs):
+        (tmp_path / LEGACY).unlink()
+        (tmp_path / LEGACY).write_bytes(OTHER)  # エディターの保存が新しいファイルを作る
+        rename(src, dst, **kwargs)
+
+    monkeypatch.setattr(requirements_stage.os, "rename", save_then_rename)
+    with pytest.raises(requirements_stage.MoveStopped):
+        _adopt(tmp_path)
+    assert (tmp_path / LEGACY).read_bytes() == OTHER and kept.read_bytes() == BODY and not _adopted(tmp_path).exists()

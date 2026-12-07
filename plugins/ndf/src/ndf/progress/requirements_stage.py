@@ -34,7 +34,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, NoReturn, Optional
+from typing import Any, NoReturn, Optional, Protocol
 
 from filelock import FileLock, Timeout
 
@@ -320,6 +320,33 @@ class _Place:
         return PurePosixPath(self.where).name
 
 
+class _Names(Protocol):
+    """退避の片付け（`_settle_unlinking`・`_finish_stash`・`_unstash`）が使う場所。今の形の移送（`_Place`）と、移行の前の
+    バージョンが残した退避先の引き継ぎ（`_LegacyNames`）が同じ処理を使う（PR 5371 の r3-3）。"""
+
+    @property
+    def path(self) -> str: ...
+
+    @property
+    def main(self) -> worker_paths.WorkDir: ...
+
+    @property
+    def stash(self) -> worker_paths.WorkDir: ...
+
+    @property
+    def name(self) -> str: ...
+
+
+@dataclass(frozen=True)
+class _LegacyNames:
+    """移行の前のバージョンの退避先。`main` は旧い元の名前の親（`issues/`）、`stash` は旧い退避先、`name` は旧い名前。"""
+
+    path: str
+    main: worker_paths.WorkDir
+    stash: worker_paths.WorkDir
+    name: str
+
+
 def resume_step(last: Optional[MoveStep], stashed: bool) -> int:
     """最後の進捗と退避ファイルの有無から再開する順（0 は何もしない）。元の名前が退避ファイルと同じ inode を指さないときに呼ぶ。"""
     if last is MoveStep.DONE:
@@ -408,7 +435,7 @@ def _record_move(place: _Place, step: MoveStep) -> None:
     store.retrying_transaction(place.st, write)
 
 
-def _settle_unlinking(place: _Place) -> None:
+def _settle_unlinking(place: _Names) -> None:
     """前の回が元の名前を `.unlinking` へ移した直後に中断していれば、確かめて片付ける。
 
     退避ファイルと同じ inode なら消す。違えば元の名前へ上書きせずに戻して止まる（埋まっていれば `.unlinking` を残して止まる）。"""
@@ -429,7 +456,7 @@ def _settle_unlinking(place: _Place) -> None:
     raise MoveStopped(place.path, "退避の途中で元の名前が別のファイルに替わった。元の名前へ戻した")
 
 
-def _finish_stash(place: _Place) -> None:
+def _finish_stash(place: _Names) -> None:
     """元の名前と退避ファイルが同じ inode を指す状態から、元の名前を `.unlinking` 経由で安全に外す。"""
     os.rename(place.name, place.name + UNLINKING, src_dir_fd=place.main.fd, dst_dir_fd=place.stash.fd)
     _settle_unlinking(place)
@@ -447,7 +474,7 @@ def _stash_original(place: _Place) -> None:
     _record_move(place, MoveStep.STASHED)
 
 
-def _unstash(place: _Place, why: str) -> NoReturn:
+def _unstash(place: _Names, why: str) -> NoReturn:
     """退避ファイルを元の名前へ上書きせずに戻して止まる（順 3）。元の名前が埋まっていれば退避先に残す。
 
     元の名前を外す途中（`.unlinking` か元の名前が退避ファイルと同じ inode）で止まった状態からも戻す。"""
@@ -662,41 +689,30 @@ def _adopt_legacy_stash(main_dir: Path, path: str, sha256: str, legacy_stash: st
 
 
 def _adopt_from(main_dir: Path, path: str, sha256: str, stash_name: str, old_main: worker_paths.WorkDir, old: worker_paths.WorkDir) -> None:
-    """開いた旧い退避先 `old` の退避ファイルを確かめ、新しい形の退避先へ移す（`_adopt_legacy_stash`）。"""
-    name = PurePosixPath(path).name
-    kept = old.path / name
-    if not _settle_legacy(path, old_main, old, name):
+    """開いた旧い退避先 `old` の退避ファイルを確かめ、新しい形の退避先へ移す（`_adopt_legacy_stash`）。
+
+    途中の状態の片付けは今の形の移送と同じ処理を使う（PR 5371 の r3-3）。`.unlinking` は `_settle_unlinking` で照らして片付ける。
+    退避ファイルの内容を記録した SHA-256 に照らしてから元の名前を整理し、合わなければ `_unstash` で元の名前を保つ（元の名前が
+    同じ inode なら退避ファイルの名前だけを外す）か、空いた元の名前へ上書きせずに戻して止まる（r3-2）。元の名前が退避ファイルと
+    同じ inode なら `_finish_stash` で外し、移した後に inode を照らし直す（別のファイルに替わっていれば元の名前へ戻して止まる。r3-1）。
+    元の名前が別のファイルなら、上書きも削除もせずにその場所を知らせて止まる。"""
+    names = _LegacyNames(path, old_main, old, PurePosixPath(path).name)
+    _settle_unlinking(names)
+    stashed = _inode_of(old, names.name)
+    if stashed is None:
         return
-    if not _matches(_read_held(old, name), sha256):
-        raise MoveStopped(path, "移行の前のバージョンの退避ファイルが記録した SHA-256 と違う", kept)
+    if not _matches(_read_held(old, names.name), sha256):
+        _unstash(names, "移行の前のバージョンの退避ファイルが記録した SHA-256 と違う")
+    original = _inode_of(old_main, names.name)
+    if _same_inode(original, stashed):
+        _finish_stash(names)
+    elif original is not None:
+        raise MoveStopped(path, "移行の前のバージョンの退避ファイルと別のファイルが元の名前にある", old_main.path / names.name)
     new = PurePosixPath(issue_docs.current_path(path))
     with worker_paths.open_workdir(main_dir / new.parent, create=True) as main:
         worker_paths.check_unshared(main)
         with _stash_dir(main, stash_name) as stash:
-            _relink(path, old, name, stash, new.name)
-
-
-def _settle_legacy(path: str, old_main: worker_paths.WorkDir, old: worker_paths.WorkDir, name: str) -> bool:
-    """旧い退避先 `old` に残った退避の途中の状態を片付け、退避ファイル `name` があるかを返す。
-
-    `.unlinking` と旧い元の名前は、退避ファイルと同じ inode なら外す（旧い元の名前は `_finish_stash` と同じく `.unlinking` を
-    経て外す）。退避ファイルが無いか別のファイルなら、上書きも削除もせずに、残っているファイルの場所を知らせて止まる。"""
-    unlinking = name + UNLINKING
-    stashed = _inode_of(old, name)
-    moved = _inode_of(old, unlinking)
-    if moved is not None:
-        if not _same_inode(moved, stashed):
-            raise MoveStopped(
-                path, "移行の前のバージョンが元の名前を外す途中で止まり、退避ファイルと別のファイルが残っている", old.path / unlinking
-            )
-        os.unlink(unlinking, dir_fd=old.fd)
-    original = _inode_of(old_main, name)
-    if original is not None and stashed is not None:
-        if not _same_inode(original, stashed):
-            raise MoveStopped(path, "移行の前のバージョンの退避ファイルと別のファイルが元の名前にある", old_main.path / name)
-        os.rename(name, unlinking, src_dir_fd=old_main.fd, dst_dir_fd=old.fd)
-        os.unlink(unlinking, dir_fd=old.fd)
-    return stashed is not None
+            _relink(path, old, names.name, stash, new.name)
 
 
 def _relink(path: str, old: worker_paths.WorkDir, name: str, stash: worker_paths.WorkDir, new_name: str) -> None:
