@@ -247,11 +247,13 @@ graph TD
 
 受け入れ条件 5（手順書の記述）は `.md` の文言なので、テストで縛らない（文言を照合するテストは書かない決まり）。設計 PR と実装 PR のレビューで、手順書に `pr-draft` が無く、記述がステップ `pr` の振る舞いと合うことを読んで確かめる。
 
+詳細設計（新設する関数が 2 つ以上あり、`Pull`・`MergeOutcome` の項目を変えるので別ファイル）: [issue-4594-design-detail.md](./issue-4594-design-detail.md)
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4594 | 実装する | — | `plugins/ndf/src/ndf/progress/units_invoke.py::merge_unit`、`plugins/ndf/src/ndf/progress/units_flow.py`、`plugins/ndf/src/ndf/progress/units_queue.py::Board`、`plugins/ndf/src/ndf/ci_cli.py::_add_merge_options`、`plugins/ndf/src/ndf/ci_cli.py::_merge`、`plugins/ndf/src/ndf/adapters/github_pulls.py::Pull`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_merge.py`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/tests/progress/test_units_invoke_draft.py`（新設）、`plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py`（新設）、`plugins/ndf/tests/adapters/test_github_mark_ready.py`（新設） |
+| #4594 | 実装する | — | `plugins/ndf/src/ndf/ci_ready.py`（新設）、`plugins/ndf/contracts/causes/checks_pending.json`（新設）、`plugins/ndf/contracts/schemas/io/ci.args.schema.json`（生成し直す）、`plugins/ndf/src/ndf/progress/units_invoke.py::merge_unit`、`plugins/ndf/src/ndf/progress/units_flow.py`、`plugins/ndf/src/ndf/progress/units_queue.py::Board`、`plugins/ndf/src/ndf/ci_cli.py::_add_merge_options`、`plugins/ndf/src/ndf/ci_cli.py::_merge`、`plugins/ndf/src/ndf/adapters/github_pulls.py::Pull`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_merge.py`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/tests/progress/test_units_invoke_draft.py`（新設）、`plugins/ndf/tests/adapters/test_ci_cli_merge_ready.py`（新設）、`plugins/ndf/tests/adapters/test_github_mark_ready.py`（新設） |
 
 ## 外部の調査
 

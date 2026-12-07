@@ -95,7 +95,7 @@ graph TD
 - **壊れうる箇所**: 次の 2 つの呼び手は、これまで `precondition` を受けていた場面で、`base_conflict` を受けるようになる。`base_conflict` の扱いは、どちらも一覧が空の場面（#5230）で既に持っている
   - リリースの承認の後に版上げの PR をマージする `ndf ci merge --required`（`plugins/ndf/src/ndf/domains/release/cli.py` の `merge_command` が組む）
   - リリースの承認の後に GitHub Actions のワークフローがリリースの PR を入れる処理（`plugins/ndf/src/ndf/domains/release/land.py` の `_watch`）
-- **同じファイルを触る別の変更**: 同じスプリントの #3594（同じ名前のチェックで後の skipped が先の落ちを隠さない）は `ci.py::latest`、#5041（必須のチェックの並びを PR の HEAD の設定から読む）は `ci_cli.py` の `_watch_parser`・`HeadReader`・`_watch` を変える。この設計が変えるのは、`ci.py` の `NoChecks`・`Watch` と、`ci_plan.py` の `no_checks_watch_result`・`no_checks_merge_result` で、関数ごとに見て重ならない。`ci_plan.py` の 2 つの関数は、監視が止めた理由から `ndf ci watch` と `ndf ci merge --required` の結果 JSON を組む。今は一覧が空の場面の説明だけを組むので、衝突を返すときの説明（PR が衝突していることと、現れない必須のチェック。受け入れ条件 3）と、計算中のまま予算が尽きたときの `infra_wait` を組めるように変える
+- **同じファイルを触る別の変更**: 同じスプリントの #3594（同じ名前のチェックで後の skipped が先の落ちを隠さない）は `ci.py::latest`、#5041（必須のチェックの並びを PR の HEAD の設定から読む）は `ci_cli.py` の `_watch_parser`・`HeadReader`・`_watch` を変える。この設計が変えるのは、`ci.py` の `NoChecks`・`Watch`・`stop_when_unlisted` で、関数ごとに見て重ならない。`ci_plan.py` の `no_checks_watch_result`・`no_checks_merge_result` は、監視が止めた種類と説明（`NoChecks.detail`）から `ndf ci watch` と `ndf ci merge --required` の結果 JSON を組む。衝突を返すときの説明（PR が衝突していることと、現れない必須のチェック。受け入れ条件 3）と、計算中のまま予算が尽きたときの `infra_wait` の説明は `NoChecks.detail` が組むので、この 2 つの関数は変えない（詳細設計で確かめた）
 
 ### 代表のリポジトリでの振る舞い
 
@@ -122,11 +122,13 @@ graph TD
 | 6 | 一覧が空で衝突している PR は `base_conflict` を返す（#5230 のテストを保つ） | 一覧が空の場面の確かめを外すと落ちる |
 | 同じ監視の呼び手 | `ndf ci merge --required` でも、条件 1 の場面で `base_conflict` を返す | 監視の外で衝突を確かめる形に戻すと、`merge` の側だけ `precondition` になり落ちる |
 
+詳細設計（`NoChecks` に項目を足してシグネチャが変わるので別ファイル）: [issue-4604-design-detail.md](./issue-4604-design-detail.md)
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4604 | 実装する | — | `plugins/ndf/src/ndf/adapters/ci.py::NoChecks`、`plugins/ndf/src/ndf/adapters/ci.py::Watch`、`plugins/ndf/src/ndf/ci_plan.py::no_checks_watch_result`、`plugins/ndf/src/ndf/ci_plan.py::no_checks_merge_result`、`plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` |
+| #4604 | 実装する | — | `plugins/ndf/src/ndf/adapters/ci.py::NoChecks`、`plugins/ndf/src/ndf/adapters/ci.py::Watch`、`plugins/ndf/src/ndf/adapters/ci.py::stop_when_unlisted`、`plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` |
 
 ## 外部の調査
 

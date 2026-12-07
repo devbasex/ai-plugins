@@ -70,7 +70,7 @@ graph TD
 - 突き合わせる必須のチェックの並びは、CI の待ちが同じコミットの設定から読んだ、待っている並び（`--required-key` のキーの並び）である
 - 決められないとき（テストの suite が無い、ワークフローのファイルがそのコミットに無いか YAML として読めない、一致する必須のチェックが無い、ファイルだけの指定で分類を保留した）は、テストのチェックの無い待ちになり、今と同じ結果を返す
 - 手で `--required` に名前を渡す呼び出しは、`--test` の名前をそのまま使い、設定もワークフローも読まない
-- 名前を決める処理は `testing/declared.py` の 1 つの関数に置き、`ndf ci watch` の `--required-key` の経路が呼ぶ。ドキュメント再構成の `_ci_watch` も #5041 で `--required-key` を使うので、別に足す所は無い
+- 名前を決める処理は、必須のチェックの名前の規則と同じ `adapters/ci.py` の 1 つの関数に置き、設定から suite の `ci_jobs` を読む部分は `testing/declared.py` に置く。`ndf ci watch` の `--required-key` の経路が呼ぶ。ドキュメント再構成の `_ci_watch` も #5041 で `--required-key` を使うので、別に足す所は無い
 
 ## 決定の記録
 
@@ -160,11 +160,13 @@ graph TD
 | 決定 2（一時的な取得の失敗） | ワークフローの照会が失敗した（`aliased_partial` が読めなかったと返した）とき、分類を確定させず、`_github_stopped` と同じ停止理由（`retry_after` があれば `infra_wait`）で返す | 失敗したファイルを飛ばして `check_failed` を返すと落ちる |
 | 決定 2（読む時点と回数） | 必須のチェックがすべて通るコミットではワークフローを読まない。落ちた必須のチェックがあるコミットでは、4 ファイルを 1 回の GraphQL の要求で読み、同じ SHA の落ちを読み直しても再取得しない | パスごとに要求を送るか、読み直しのたびに取得すると、要求の回数で落ちる |
 
+詳細設計（新設する関数が 2 つ以上あり、`HeadReader` の項目を変えるので別ファイル）: [issue-4605-design-detail.md](./issue-4605-design-detail.md)。判定の関数は、`testing/declared.py` が `adapters/ci.py` の名前の規則を import できないため、`adapters/ci.py` に置く（詳細設計の「モジュールマップ」の分け方の理由）
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4605 | 実装する（#5041 の後） | — | `plugins/ndf/src/ndf/testing/declared.py`、`plugins/ndf/src/ndf/ci_cli.py::_watch`、`.ndf/project.json`（ai-plugins のテストの suite の `ci_jobs`）、`plugins/ndf/tests/adapters/test_ci_cli_watch_tests.py`（新設）、`plugins/ndf/tests/testing/test_declared_test_checks.py`（新設） |
+| #4605 | 実装する（#5041 の後） | — | `plugins/ndf/src/ndf/testing/declared.py`、`plugins/ndf/src/ndf/adapters/ci.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/ci_setup.py`、`plugins/ndf/src/ndf/ci_cli.py::_watch`、`plugins/ndf/src/ndf/ci_cli.py::HeadReader`、`plugins/ndf/src/ndf/ci_cli.py::_report`、`.ndf/project.json`（ai-plugins のテストの suite の `ci_jobs`）、`plugins/ndf/tests/adapters/test_ci_cli_watch_tests.py`（新設）、`plugins/ndf/tests/testing/test_declared_test_checks.py`（新設） |
 
 ## 外部の調査
 

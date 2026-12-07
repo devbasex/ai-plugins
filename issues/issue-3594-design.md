@@ -87,6 +87,17 @@ graph TD
 | 4 | failure（先）と success（後）では success が返る | 「1 件でも落ちていれば落ち」に変えると落ちる |
 | 5 | 先の実行が実行中か待ちで、後の実行が skipped のとき、`read` は `pending` を返す | skipped を外さないと `passed` になり落ちる |
 
+## どこを変えるか
+
+詳細設計はこのセクションに畳んだ（新設する関数 0・シグネチャを変える関数 0）。
+
+| ファイル | 変える中身 | 決定 |
+| --- | --- | --- |
+| `plugins/ndf/src/ndf/adapters/ci.py::latest` | 責務だけを変え、シグネチャ（`(runs: Iterable[dict]) -> list[Check]`）と返す並び（名前の順）は変えない。変える前: 同じ名前の実行から、新しさ（`_newness`）が最も大きい 1 件を返す。変えた後: 同じ名前の実行に、結論が skipped でない実行が 1 件でもあれば、skipped の実行を候補から外し、残りから新しさが最も大きい 1 件を返す。skipped の実行しか無い名前は、今と同じく最も新しい skipped を返す。skipped かは、`check_of` と同じく REST の `conclusion` を小文字にした値が `skipped` かで決め、まだ結論の無い実行（実行中・待ち）は skipped でない側に数える。失敗の扱いは変えない（形の違う実行の `KeyError` などは今と同じく上げる） | 決定 1 |
+| `plugins/ndf/tests/adapters/test_ci.py` | テスト設計の 5 行を足す | 決定 1 |
+
+まだ結論の無い実行を skipped でない側に数える理由: 先の実行が実行中で後の実行が skipped のとき、先の実行を残して待つ（テスト設計の 5）。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |

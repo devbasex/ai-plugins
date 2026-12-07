@@ -134,11 +134,13 @@ graph TD
 | 決定 1（テンプレート） | 組んだプランの CI の待ちの引数に `--test` が無い | テンプレートに `--test={{tests}}` を残すと、消した差し込み `tests` を参照してプランを組めず落ちる |
 | ユニットのキー | `workflow.unit_required_checks` を持つ設定で組んだユニットのプランの CI の待ちが、`--required-key=workflow.unit_required_checks` を持つ | `ci.required_checks` のキーで組むと落ちる |
 
+詳細設計（新設する関数が 2 つ以上あり、`HeadReader` の項目を変えるので別ファイル）: [issue-5041-design-detail.md](./issue-5041-design-detail.md)
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5041 | 実装する | — | `plugins/ndf/src/ndf/ci_cli.py::_watch_parser`、`plugins/ndf/src/ndf/ci_cli.py::HeadReader`、`plugins/ndf/src/ndf/ci_cli.py::_watch`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/units_invoke.py::unit_run`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`（新設）、`plugins/ndf/tests/progress/test_invoke_required_key.py`（新設） |
+| #5041 | 実装する | — | `plugins/ndf/src/ndf/ci_cli.py::_watch_parser`、`plugins/ndf/src/ndf/ci_cli.py::HeadReader`、`plugins/ndf/src/ndf/ci_cli.py::_watch`、`plugins/ndf/contracts/templates/release.json`（差し込み `tests` を消すため）、`plugins/ndf/contracts/schemas/io/ci.args.schema.json`（生成し直す）、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/units_invoke.py::unit_run`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`（新設）、`plugins/ndf/tests/progress/test_invoke_required_key.py`（新設） |
 
 ## 外部の調査
 
