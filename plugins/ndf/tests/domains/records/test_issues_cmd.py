@@ -110,7 +110,7 @@ def test_check_stops_with_github_and_never_says_ok_when_the_whole_query_fails(ro
 
 def test_check_reports_legacy_files_and_closed_documents_together(root: Path) -> None:
     _write(root, "issues/issue-5-design.md")
-    _write(root, "issues/README.md")
+    _write(root, "issues/notes.md")
     _write(root, "issues/7/design.md")
     got = _check([root], {root: FakeHub("o/r", {7: "CLOSED"})})
     assert got["cause"]["kind"] == "check_failed"

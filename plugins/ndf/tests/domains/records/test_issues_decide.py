@@ -29,7 +29,7 @@ def test_issue_dirs_groups_files_by_issue_directory() -> None:
 
 def test_issue_dirs_skips_directories_without_a_number_and_files_missing_from_the_worktree() -> None:
     gone = FileSeen(path="issues/7/design.md", in_head=True, in_index=True, in_worktree=False)
-    files = [_file("issues/ai-dev-guideline/x.md"), _file("issues/README.md"), _file("issues/012/a.md"), gone]
+    files = [_file("issues/ai-dev-guideline/x.md"), _file("issues/notes.md"), _file("issues/012/a.md"), gone]
     assert decide.issue_dirs(files) == []
 
 
@@ -75,7 +75,7 @@ def test_stale_items_treats_a_number_without_a_state_as_unread() -> None:
 
 
 def test_legacy_items_lists_old_form_files_references_and_globs() -> None:
-    files = [_file("issues/issue-7-design.md"), _file("issues/README.md"), _file("issues/7/design.md")]
+    files = [_file("issues/issue-7-design.md"), _file("issues/notes.md"), _file("issues/7/design.md")]
     refs = [GlossaryRef("語", "issues/issue-7-design.md"), GlossaryRef("新語", "issues/7/design.md")]
     got = decide.legacy_items(files, refs, "/w", globs=("issues/*-design.md", "issues/*/design.md", "issues/mvv-*.md"))
     assert [(r["category"], r["path"]) for r in got] == [
