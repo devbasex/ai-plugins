@@ -14,7 +14,7 @@ import dataclasses
 import hashlib
 import json
 import os
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
@@ -394,27 +394,26 @@ def move_approved(
 
 
 def _stop_dependents(
-    rest: Sequence[UntrackedMove],
+    stopping: Sequence[UntrackedMove],
     states: Mapping[str, tuple[Optional[str], Optional[str]]],
     move_back: MoveBack,
     renamed: set[str],
-    depends: Callable[[UntrackedMove], bool],
 ) -> tuple[list[UntrackedMove], list[UntrackedMove]]:
-    """移らない組があるとき、まだ移し終えていない組のうち、移らない組を指すリンクがある組（`depends`）を止める。
-    （止めた組, 戻せなかった組）を返す。
+    """移らない組に依存する組（`stopping`）を止める。（止めた組, 戻せなかった組）を返す。
 
-    worktree の版は、移した（この実行で移した `renamed`・前の実行が移してリンクを直す前に止まった）ファイルが承認した版のままの
-    ときだけ旧いパスへ戻す（`move_back`）。まだ移していなければ何もしない。インデックスの版は呼び手が `revert_entries` で戻す
-    （まだ付け替えていなければ何もしない）。worktree の版を戻せない組（リンクを直し終えた・移し先で差し替えられた）は完了扱いに
-    せず、続きで移し直す組として返す。止めた組は、次の実行で移す組を求め直して承認を聞き直す。"""
+    worktree の版は、移した（この実行で移した `renamed`・前の実行が移した）ファイルが承認した書き換える前の版のままのときだけ旧いパスへ
+    戻す（`move_back`）。前の実行が両方の版を移し終えた組（リンクを書き換えない組は、依存先の移動に失敗して戻す前に止まっても、
+    名前と中身だけは移し終えた状態になる）も、書き換える前の版なら戻す。まだ移していなければ何もしない。インデックスの版は呼び手が
+    `revert_entries` で戻す。worktree の版を戻せない組（リンクを直し終えた・移し先で差し替えられた）は完了扱いにせず、続きで
+    移し直す組として返す。止めた組は、次の実行で移す組を求め直して承認を聞き直す。"""
     undone: list[UntrackedMove] = []
     stuck: list[UntrackedMove] = []
-    for m in rest:
-        index_state, tree_state = states[m.source]
-        if (index_state, tree_state) == ("done", "done") or not depends(m):
-            continue  # 前の実行が両方の版を移し終えた組と、移らない組を指さない組は、そのまま移し終える
-        moved_tree = m.before is not None and (tree_state == "rewrite" or (tree_state == "todo" and m.source in renamed))
+    for m in stopping:
+        tree_state = states[m.source][1]
         unmoved_tree = m.before is None or (tree_state == "todo" and m.source not in renamed)
+        moved_tree = m.before is not None and (
+            tree_state == "rewrite" or (tree_state == "todo" and m.source in renamed) or (tree_state == "done" and m.after == m.before)
+        )
         if unmoved_tree or (moved_tree and move_back(m.source, m.target, m.before)):
             undone.append(m)
         else:
@@ -423,14 +422,15 @@ def _stop_dependents(
 
 
 class _Bodies:
-    """組の両方の版の元の本文（承認した書き換える前の版）を読む。インデックスの版の blob は、最初に要るときに 1 回の git の起動で
-    すべての組の分をまとめて読み、同じ実行の中で使い回す。"""
+    """組の両方の版の元の本文（承認した書き換える前の版）が指すリンク先を、組ごとに 1 回だけ読んで取り出す。インデックスの版の
+    blob は、最初に要るときに 1 回の git の起動ですべての組の分をまとめて読み、同じ実行の中で使い回す。"""
 
     def __init__(self, root: Path, git: Git, moves: Sequence[UntrackedMove]) -> None:
         self._root, self._git, self._moves = root, git, moves
         self._index: Optional[dict[str, Optional[bytes]]] = None
+        self._targets: dict[str, Optional[set[str]]] = {}
 
-    def of(self, m: UntrackedMove) -> list[Optional[bytes]]:
+    def _bodies(self, m: UntrackedMove) -> list[Optional[bytes]]:
         """worktree の版は今ある場所（旧いパスか、前の実行が移した新しいパス）から、インデックスの版は記録の blob から読む。"""
         bodies: list[Optional[bytes]] = []
         if m.before is not None:
@@ -443,15 +443,17 @@ class _Bodies:
             bodies.append(self._index.get(m.source))
         return bodies
 
-    def depends(self, gone: Collection[str]) -> Callable[[UntrackedMove], bool]:
-        """組の、どちらかの版の元の本文に、`gone`（移らない組の旧いパス）を指すリンクがあるかを返す関数。リンクは移す前のパスを
-        起点に解決する。本文が変わらない組（同じ Issue のディレクトリへ移る文書どうしのリンク）も数える。読めない版は依存する
-        ものとして扱う（多めに止める）。"""
-
-        def depends(m: UntrackedMove) -> bool:
-            return any(b is None or issues_decide.links_to(m.source, b.decode("utf-8", SURROGATE), gone) for b in self.of(m))
-
-        return depends
+    def targets(self, m: UntrackedMove) -> Optional[set[str]]:
+        """組のどちらかの版の元の本文が指すパス（移す前のパスを起点に解決する）。読めない版があれば None（どれにも依存するものとする）。"""
+        if m.source not in self._targets:
+            found: Optional[set[str]] = set()
+            for body in self._bodies(m):
+                if body is None:
+                    found = None
+                    break
+                found |= issues_decide.link_targets(m.source, body.decode("utf-8", SURROGATE))
+            self._targets[m.source] = found
+        return self._targets[m.source]
 
 
 def _stop_closure(
@@ -462,18 +464,29 @@ def _stop_closure(
     reader: _Bodies,
     blocked: Sequence[UntrackedMove],
 ) -> tuple[list[UntrackedMove], list[UntrackedMove]]:
-    """移らない組を指す組を止め、止めた組を指す組も、止める組が増えなくなるまでたどって止める。（止めた組, 戻せなかった組）を返す。"""
-    undone: list[UntrackedMove] = []
-    stuck: list[UntrackedMove] = []
-    gone = {m.source for m in blocked}
-    while True:
-        rest = [m for m in candidates if m not in undone and m not in stuck]
-        more_undone, more_stuck = _stop_dependents(rest, states, move_back, renamed, reader.depends(gone))
-        if not more_undone and not more_stuck:
-            return undone, stuck
-        undone += more_undone
-        stuck += more_stuck
-        gone |= {m.source for m in (*more_undone, *more_stuck)}
+    """移らない組を指す組と、止めた組を指す組を、移らない組から逆向きにたどって求め、まとめて止める。（止めた組, 戻せなかった組）を返す。
+
+    本文は組ごとに 1 回だけ読んでリンク先を取り出し（`_Bodies.targets`）、リンク先 → 指す組の逆引きを作ってからたどる。本文が
+    変わらない組（同じ Issue のディレクトリへ移る文書どうしのリンク）も数える。読めない版のある組は、移らない組が 1 つでもあれば止める。"""
+    pointed: dict[str, list[UntrackedMove]] = {}
+    unknown: list[UntrackedMove] = []
+    for m in candidates:
+        found = reader.targets(m)
+        if found is None:
+            unknown.append(m)
+        for t in found or ():
+            pointed.setdefault(t, []).append(m)
+    queue = [m.source for m in blocked]
+    stopping: list[UntrackedMove] = list(unknown) if queue else []
+    seen = {m.source for m in stopping}
+    queue += list(seen)
+    while queue:
+        for m in pointed.get(queue.pop(), []):
+            if m.source not in seen:
+                seen.add(m.source)
+                stopping.append(m)
+                queue.append(m.source)
+    return _stop_dependents(stopping, states, move_back, renamed)
 
 
 def _done(root: Path, m: UntrackedMove, entries: Mapping[str, tuple[str, str]]) -> bool:

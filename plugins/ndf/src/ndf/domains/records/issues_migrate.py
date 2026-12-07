@@ -738,18 +738,27 @@ def _unpark(dst: worker_paths.WorkDir, temp: str, src: worker_paths.WorkDir, nam
 def recover_parked(root: Path) -> None:
     """前の実行が一時の名前へ退避した後に止まったファイルを、元の名前へ戻す（`_move_verified` の途中から続ける）。
 
-    退避の記録にある一時の名前のファイルが、記録した（デバイス, i ノード）のときだけ戻す。一時の名前が無い（移し終えた・戻し終えた）
-    記録と、別のファイルに置き換わった記録は、ファイルに触れずに記録から外す。戻した後は、移す処理が今の状態を照らし直して続ける。"""
+    一時の名前は、退避する前に記録へ書いた乱数の名前で、そこにあるファイルはこの移行が退避したものである（名前を変える前に既に
+    あれば、`_move_verified` は記録を消して止まる）。照らした後・名前を変える前に利用者が保存し直した版も同じ名前へ退避されうるので、
+    記録した（デバイス, i ノード）と違っても中身によらず元の名前へ戻す。一時の名前が無い（移し終えた・戻し終えた）記録は外す。
+    元のディレクトリが無い・元のパスが塞がっているなど戻せない間は、記録を残し、退避先と戻す先を添えた `MigrateError` で止まる。
+    戻した後は、移す処理が今の状態を照らし直して続ける。"""
     rows = load_parked(root)
     if not rows:
         return
     with _issues_dir(root) as issues:
         for entry in rows:
-            temp_dir, temp, origin_dir, name, dev, ino = entry
+            temp_dir, temp, origin_dir, name, _, _ = entry
             with contextlib.ExitStack() as stack:
                 there = issues if not temp_dir else _open_issue_dir(issues, stack, temp_dir, create=False)
-                back = issues if not origin_dir else _open_issue_dir(issues, stack, origin_dir, create=False)
-                if there is not None and back is not None and _file_key(_stat_entry(there, temp)) == (dev, ino):
+                if there is not None and _stat_entry(there, temp) is not None:
+                    back = issues if not origin_dir else _open_issue_dir(issues, stack, origin_dir, create=False)
+                    if back is None:
+                        raise MigrateError(
+                            "precondition",
+                            f"一時の名前 {there.path / temp} へ退避した文書を戻す先のディレクトリ {issues.path / origin_dir} が無い。"
+                            f"ディレクトリを作るか、文書を {name} として置き直してからもう一度実行する",
+                        )
                     _unpark(there, temp, back, name)
             _drop_parked(root, entry)
 
