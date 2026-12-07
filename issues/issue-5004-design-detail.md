@@ -2,6 +2,10 @@
 
 元の設計書: [issue-5004-design.md](./issue-5004-design.md)
 
+NDF のプラン（工程の手順）は、手順の 1 つ 1 つ（ステップ）を子のプロセスで実行し、ステップごとに決めた時間の上限を超えたら打ち切る。これまでは、ステップが起動した worker の `claude -p` が別のセッションで動くため、打ち切りの後も残ることがあった。この詳細設計では、それらも止めるために、どのモジュールにどの関数を足すか、変えるかを決める。
+
+#4806 の設計の「見張り」は、ステップのコマンドを自分の下で起動し、そのコマンドが動いている間は子の記録の最後に動いた時刻を 30 秒ごとに更新する NDF のプロセスである。見張りは止めるときにこの設計の `stop_marked` を呼ぶ。引数の `deadline`・`group`・`skip`・`known` は、主に見張りが使う（見張りは期限の内に止め終える必要があり、自分と同じプロセスグループに子孫を持ち、自分と祖先を止める対象から外す）。
+
 ## モジュールマップ
 
 ```text
@@ -20,14 +24,14 @@ plugins/ndf/
     └── core/plan/test_steps.py               … 打ち切りとやり直しのテスト（変更）
 ```
 
-依存の向き: `core/plan/steps` → `process_group` → `psutil`・`ndf.contracts.limits`。`core/worker` は `signal` だけを足し、`process_group` を読まない（停止は今の `adapters/claude._read_answer` の経路を使う）。どれも一方向で、輪は無い。
+依存の向き: `core/plan/steps` → `process_group` → `psutil`・`ndf.contracts.limits`。`core/plan/steps` は子の作成時刻を読むために `psutil` も直接使う（`_created_of`）。`core/worker` は `signal` だけを足し、`process_group` を読まない（停止は今の `adapters/claude._read_answer` の経路を使う）。どれも一方向で、輪は無い。
 
 分け方の理由: マーカーで探して止める処理は `process_group` に置く。組の停止と同じ SIGTERM・猶予・SIGKILL の手順と猶予の値（`_grace`・`_wait_or_kill`）を、すでにこのモジュールが持つためである。#4806 の設計の見張りも、この設計のマーカーを読み、同じ関数を呼ぶ。そのため止め方を 1 か所にまとめる（設計書の決定 1。MVV の Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」）。`psutil` は `plugins/ndf/pyproject.toml` の必須の依存なので、モジュールの先頭で読み込む。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/process_group.py` | 変更 | プロセスの組と、マーカーを持つプロセスを止める | `psutil`・`ndf.contracts.limits` | モジュール、`MarkedStop` | `stop_marked`（新設）、`collect_stderr`（新設）、`grace_seconds`（新設）、`_marked`（新設）、`_marker_of`（新設）、`pick_targets`（新設）、`Marker`（新設）、`MarkedStop`（新設） |
-| `plugins/ndf/src/ndf/core/plan/steps.py` | 変更 | ステップを打ち、結果を読む | `process_group` | モジュール | `run`（変更）、`ensure_previous_stopped`（変更）、`_launch`（変更: 引数 `launch`）、`_write_pid`（変更: 引数 `launch`・`created`）、`_created_of`（新設） |
+| `plugins/ndf/src/ndf/core/plan/steps.py` | 変更 | ステップを打ち、結果を読む | `process_group`・`psutil`（`_created_of`） | モジュール | `run`（変更）、`ensure_previous_stopped`（変更）、`_launch`（変更: 引数 `launch`）、`_write_pid`（変更: 引数 `launch`・`created`）、`_created_of`（新設） |
 | `plugins/ndf/src/ndf/core/worker.py` | 変更 | `ndf worker run` のエントリポイント | `signal` | モジュール | `_cmd_run`（変更）、`_sigterm_exits`（新設） |
 | `plugins/ndf/contracts/domains/env.json` | 変更 | 環境変数の表 | — | JSON | `NDF_STEP_LAUNCH` の行（新設） |
 | `plugins/ndf/tests/process_group/test_process_group.py` | 変更 | `stop_marked`・`collect_stderr` の単体テスト | `process_group` | テスト | — |
@@ -48,7 +52,7 @@ plugins/ndf/
 | `_marked` | 同上 | 新設 | `_marked(name: str, value: str, since: float, skip: Collection[int], known: Collection[Ident], group: Optional[int]) -> tuple[list[psutil.Process], int]` | 同じ uid で `create_time() >= since` のプロセスのうち、マーカーが `value` のもの・組が `group` の成員（環境は読まない）・`known` に一致して残るものと、環境を読めなかったものの数を返す |
 | `_marker_of` | 同上 | 新設 | `_marker_of(proc: psutil.Process, name: str) -> Marker` | プロセスの環境を読み、`name` の値だけを返して環境を捨てる。読めなかった理由も返す |
 | `collect_stderr` | 同上 | 新設 | `collect_stderr(proc: subprocess.Popen, *, grace_key: str = STOP_TREE) -> str` | 止めた後の子の出力を猶予の秒を上限に回収し、標準エラーを返す。上限を超えたらパイプを閉じ、それまでの分を返す |
-| `pick_targets` | 同上 | 新設 | `pick_targets(group_members: Iterable[int], marked: Iterable[int], known_alive: Iterable[int], skip: Collection[int]) -> list[int]` | 組の成員・マーカーのプロセス・`known_alive` の和から `skip` を除き、重なりを 1 回にした止める pid を返す純粋な関数。`stop_marked` は探しのたびにこの関数で対象を選ぶ。`known_alive` には、`_marked` が今のプロセスの pid と作成時刻を `known` の `Ident` と照らし、一致したものの pid だけを渡す。前の呼び出しの `known` の pid をそのまま渡さない。同じ pid が別のプロセスに使い回されていると、無関係なプロセスにシグナルを送るためである |
+| `pick_targets` | 同上 | 新設 | `pick_targets(group_members: Iterable[int], marked: Iterable[int], known_alive: Iterable[int], skip: Collection[int]) -> list[int]` | 組の成員・マーカーのプロセス・`known_alive` の和から `skip` を除き、重なりを 1 回にした止める pid を返す純粋な関数。`stop_marked` は探しのたびにこの関数で対象を選ぶ。`stop_marked` は、`_marked` が照らし合わせた結果を使い、いま存在するプロセスのうち pid と作成時刻が `known` の `Ident` と一致したものの pid だけを `known_alive` に渡す。前の呼び出しの `known` の pid をそのまま渡さない。同じ pid が別のプロセスに使い回されていると、無関係なプロセスにシグナルを送るためである |
 | `grace_seconds` | 同上 | 新設 | `grace_seconds(grace_key: str = STOP_TREE) -> float` | 猶予の秒を返す（`_grace` の 1 つ目の値。ほかのモジュールが上限の表を直に読まずに済むようにする） |
 
 `Marker` は `@dataclass(frozen=True)` で、`kind: str` と `value: Optional[str]` を持つ。`kind` は次の 4 つのどれかで、`value` は `found` のときだけ持つ。
@@ -92,7 +96,7 @@ plugins/ndf/
 - 返すときは、終わったと確かめていない `known` を `MarkedStop.known` に入れる。#4806 の見張りは、30 秒後の呼び直しにこの値を渡す
 - `known` のプロセスは、`NoSuchProcess` を返すか、同じ pid の作成時刻が違う（別のプロセスに使い回された）と分かるまで、残りに数える。環境を読めなくても、組を移っても数える
 
-組の成員は、環境を読まずに組の番号（`os.getpgid(pid)`）で選ぶ。子が環境を初期化してマーカーを失っても、同じ組にいる間は止める対象に入る。`group` を渡すのは #4806 の見張りで、見張り自身の組の番号を渡す。見張り自身と祖先は `skip` で外す。#5004 の呼び出し（組を先に `stop_group` で止める）では None で、今と同じくマーカーだけを探す。
+組の成員は、環境を読まずに組の番号（`os.getpgid(pid)`）で選ぶ。子が環境を初期化してマーカーを失っても、同じ組にいる間は止める対象に入る。`group` を渡すのは #4806 の見張りで、見張り自身の組の番号を渡す。見張り自身と祖先は `skip` で外す。#5004 の呼び出し（組を先に `stop_group` で止める）では `group` を None にし、マーカーだけを探す。
 
 `deadline` は、#4806 の設計の見張りが、止め始めてから `stop`（10 秒）の内に止め終えるために渡す。プロセスの一覧の取得にかかる時間も、この期限に含める。
 
@@ -100,8 +104,8 @@ plugins/ndf/
 - 探し（`_marked`。一覧の取得と環境の読み取り）は、デーモンのスレッドで行い、呼ぶ側は期限の残りだけ待つ（`threading.Event.wait`）。期限までに戻らなければ、その探しの結果を待たずに `done=False`・`unconfirmed=True` で返す。同期の一覧の取得や環境の読み取りが戻らなくても、期限を越えて待たないためである。残ったスレッドは結果を捨てる
 - 探しの前に期限を過ぎていれば、探さずに同じく返す
 - 猶予の待ち（`_wait_or_kill`）は、猶予と期限の残りの短い方で打ち切る。残りが猶予より短くても SIGKILL は送る
-- 探し直しの回数の上限（3 回）は今のまま残す。期限は回数より先に効く
-- `deadline` が None（#5004 の打ち切りとやり直しの前の停止）なら、スレッドを使わずに探し、今の回数の上限だけで終わる
+- 探し直しの回数の上限（3 回）は、`deadline` を渡したときも変えない。期限は回数より先に効く
+- `deadline` が None（#5004 の打ち切りとやり直しの前の停止）なら、スレッドを使わずに探し、回数の上限（3 回）だけで終わる
 
 ### 異常系の処理
 

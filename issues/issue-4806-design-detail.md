@@ -69,7 +69,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `main` | `plugins/ndf/src/ndf/core/plan/lease.py` | 新設 | `main(argv: list[str]) -> NoReturn` | 引数を読み、予約を受け取り、コマンドを起動し、更新と見回りを続け、コマンドと同じ終わり方で終わる |
+| `main` | `plugins/ndf/src/ndf/core/plan/lease.py` | 新設 | `main(argv: list[str]) -> NoReturn` | 引数を読み、予約を受け取り、コマンドを起動し、更新と見回りを続け、コマンドと同じ終わり方で終わる。見張りは 2 本のスレッドで動く（設計書の決定 4）。主のスレッドは 1 秒ごとに経過を測って `patrol_decide` を呼び、止める手順を受け持つ。書き込みのスレッドは更新の間隔ごとに `renew` を呼び、最後に更新できた時刻と、引き継がれたかの知らせを主のスレッドへ渡す |
 | `claim` | 同上 | 新設 | `claim(path: Path, launch: str, lease: Lease) -> bool` | ロックの中で記録を読み直し、`state` が `reserved` で `launch` が同じときだけ `running`・`pid`・`started`・`seen`・`seen_boot` を書く。`boottime()` が None なら `seen_boot` は null にする |
 | `renew` | 同上 | 新設 | `renew(path: Path, launch: str, lease: Lease) -> tuple[str, Optional[float]]` | ロックの中で `launch` が同じなら `seen`・`seen_boot`（`boottime()` が None なら null）を書き、`("renewed", 書く前に読んだ clock() の値)` を返す。記録が無いか `launch` が違えば `("taken", None)`、書けなければ `("failed", None)` |
 | `beat_decide` | 同上 | 新設 | `beat_decide(command_alive: bool, marked: Collection[int], own: Collection[int], parent_alive: bool) -> str` | 更新を続けるか（`renew`）、終わるか（`end`）を返す |
@@ -102,7 +102,7 @@ plugins/ndf/
 - `claim`・`renew`
   - 副作用: ロックのファイル（`steps/.lock`）と記録の書き込み（`files.write_json`。一時ファイルを書いてから置き換える）
 
-止める手順（`expired`・`taken`・SIGUSR1・SIGTERM のどれでも同じ）は、`process_group.stop_marked` を 1 回呼ぶ。止める対象は、設計書の決定 4 のとおり、見張りと同じプロセスの組の成員と、起動のマーカーが一致するプロセスの和である。
+止める手順（`expired`・`taken`・SIGUSR1・SIGTERM のどれでも同じ）は、`process_group.stop_marked` を 1 回呼ぶ。止める対象は、設計書の決定 4 のとおり、次のどちらかに当たるプロセスである。(1) 見張りと同じプロセスグループのプロセス。(2) 環境変数 `NDF_STEP_LAUNCH`（起動のマーカー。#5004 の設計が起動ごとに子の環境へ入れる値）が、この起動の `launch` と同じプロセス。
 
 - 引数 `group` に見張り自身の組の番号を渡す。組に残ったまま環境を初期化した子（マーカーを持たない）も、止める対象と最後の確かめに入る
 - 引数 `skip` に見張り自身と祖先を渡す
@@ -120,7 +120,7 @@ plugins/ndf/
 
 時計と識別値を読めない OS（macOS など。`time.CLOCK_BOOTTIME` と `/proc` が無い）では、次のとおりにする。この扱いは設計書に無く、この詳細設計で決めた。
 
-- 予約（`steps._reserve`）は `boot_id`・`pidns`・`seen_boot` を null にして書く。`seen` は今と同じく書く
+- 予約（`steps._reserve`）は `boot_id`・`pidns`・`seen_boot` を null にして書く。`seen` は Linux のときと同じく書く
 - 見張りの受け取り（`claim`）と更新（`renew`）は `seen_boot` を null にして書き、受け取りも更新も止めない
 - 見張りが自分の経過を測る時計は `clock()` で、`time.monotonic()` に代える。経過は見張りのプロセスの中だけで比べるので、別のプロセスと時計を共有しなくてよい
 - やり直しの前の判定は、このホストの識別値が None なので、`judge_record` の「`here` が None」の行で決める（同じホストの記録は親の生死で決め、別のホストの記録は利用者に戻す）。`seen_boot` が null の記録を Linux のホストが読んだときは、欠けた記録として `no_seen` で止まる
@@ -265,8 +265,8 @@ plugins/ndf/
 | `judge_record` | `state` が無い・ホストが同じ | `legacy`（今の組の生死の扱い。組の頭の作成時刻が `started` より後ならシグナルを送らずに外す） |
 | `judge_record` | `state` が無い・ホストが違う | `refuse`・`no_seen` |
 | `judge_record` | `state` がある・`seen_boot`・`boot_id`・`pidns` のどれかが欠けるか型が違う | `refuse`・`no_seen` |
-| `judge_record` | 識別値が今と同じ・親が動いている | `refuse`・`active` |
-| `judge_record` | 識別値が今と同じ・親が落ちている | `recover`（#5004 の `stop_marked` で回収してから判定し直す） |
+| `judge_record` | 記録の識別値（`boot_id` と `pidns` の組。ホスト名は含めない）が判定するプロセスの値と同じ・親が動いている | `refuse`・`active` |
+| `judge_record` | 記録の識別値が判定するプロセスの値と同じ・親が落ちている | `recover`（#5004 の `stop_marked` で回収してから判定し直す） |
 | `judge_record` | 識別値が違う・保存先がローカルでない | `refuse`・`remote_store` |
 | `judge_record` | 識別値が違う・ローカル・`boot_id` が違う | `release`・`rebooted` |
 | `judge_record` | 識別値が違う・ローカル・`boot_id` が同じ・`now_boot - seen_boot >= seconds` | `release`・`expired` |
@@ -277,7 +277,7 @@ plugins/ndf/
 | `ensure_previous_stopped` | `recover` で止め終え、読み直した記録のバイト列が止める前と同じ | 判定し直さずに予約で置き換える |
 | `ensure_previous_stopped` | `recover` の後、記録が変わっている | 読み直した記録で判定をやり直す |
 
-`here` が None のときの扱いは設計書に無く、この詳細設計で決めた。macOS などでは `boot_id` と PID の名前空間を読めない。そのため、`state` のある同じホストの記録は、識別値が今と同じ記録と同じく、記録を書いたプランの親の生死で決める。予約（`pid` が null で組が無い）も同じ規則で扱えるので、組の生死では決めない。`state` の無い記録は、今と同じく `legacy` の行（組の生死）で扱い、受け入れ条件 5（前の版の同じホストの記録の扱いを変えない）を保つ。別のホストの記録は確かめる材料が無いので、利用者に戻す（E4）。予約・受け取り・更新を null の欄で続ける経路は「見張り」の節の「時計と識別値を読めない OS」にある。
+`here` が None のときの扱いは設計書に無く、この詳細設計で決めた。macOS などでは `boot_id` と PID の名前空間を読めない。そのため、`state` のある同じホストの記録は、識別値が判定するプロセスの値と同じ記録と同じく、記録を書いたプランの親の生死で決める。予約（`pid` が null で組が無い）も同じ規則で扱えるので、組の生死では決めない。`state` の無い記録は、変える前の実装と同じく `legacy` の行（組の生死）で扱い、受け入れ条件 5（前の版の同じホストの記録の扱いを変えない）を保つ。別のホストの記録は確かめる材料が無いので、利用者に戻す（E4）。予約・受け取り・更新を null の欄で続ける経路は「見張り」の節の「時計と識別値を読めない OS」にある。
 
 - 繰り返しの終わる条件: `ensure_previous_stopped` の判定し直しは、回収のたびに記録が別の予約に変わった場合にだけ続く。別の予約は親が動いているので次の判定が `active` で止まり、2 回目で終わる
 
@@ -302,7 +302,7 @@ plugins/ndf/
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `ensure_previous_stopped` | 外した記録のパス・SHA-256・判定の結果（`expired`・`rebooted`・`orphaned`）・判定に使った経過の秒 | プランのログ（info） | 記録から読んだ文字列（`host`・`launch` など。C1） |
+| `ensure_previous_stopped` | 外した記録のパス・SHA-256・判定の結果（`release` の `expired`・`rebooted`、または記録を書いた親が落ちていて `recover` で回収してから外した `orphaned`）・判定に使った経過の秒 | プランのログ（info） | 記録から読んだ文字列（`host`・`launch` など。C1） |
 | `child_record_metrics` | `step`・`path`・`pid`・`started`・`seen`（整数か数と確かめたものだけ）・`fingerprint`・`reason`・`expires` | 停止結果の `metrics.child_record` | 同上 |
 
 ### 既存の部品の再利用
@@ -457,7 +457,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `checked_child_record` | 欄の型が違う・`reason` が知らない値 | 新しい版の結果・壊れた結果 | `checked_child_record` | None を返し、今の失敗の結果（`failed_routes`）にする | 今と同じ | 今の `retry` で判定し直す |
-| `_failed_report` | `no_seen` 系なのに `fingerprint` が無い | 記録のバイト列を読めなかった（`inaccessible` 以外では起きない） | `child_record_routes` | `routes.retry` に解除のコマンドを載せず、今の `retry` と `needs_user` だけを載せる | 説明に「記録を読めない」 | 読めるようにしてから `retry` |
+| `_failed_report` | `reason` が `no_seen`・`corrupt`・`remote_store` のどれかなのに `fingerprint` が無い | 本来は起きない（バイト列を読めない記録は `inaccessible` になる）。壊れた結果を受けたときの守りとして扱う | `child_record_routes` | `routes.retry` に解除のコマンドを載せず、今の `retry` と `needs_user` だけを載せる | 説明に「記録を読めない」 | 読めるようにしてから `retry` |
 
 ### 単体テストの観点
 

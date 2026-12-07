@@ -100,25 +100,25 @@ $ ndf progress wait <ID>
 ## 受け入れ条件
 
 - [ ] 1. 工程のステップが停止理由 `incomplete` と欠け 2 件を返して止まると、`ndf progress wait` は停止理由 `incomplete` の結果 JSON を 1 行返し、その結果は結果 JSON のコントラクトの検査を通り、欠けの一覧にその 2 件が載る
-      前提の確認: `plugins/ndf/tests/progress/test_incomplete_report.py` の `test_incomplete_with_gaps_carries_them` が通る（2026-12-07 に 11.3.5 の main でファイルごと流した）
+      この条件を確かめるテスト（`plugins/ndf/tests/progress/test_incomplete_report.py` の `test_incomplete_with_gaps_carries_them`）は、2026-12-07 に 11.3.5 の main でファイルごと流して通った。この条件のために新しく実装するものは無い
 - [ ] 2. 1 と同じ止まりで `ndf progress next` も同じ結果を返し、次の手にやり直す（`retry`）・終える（`finish`）・取り消す（`cancel`）の 3 つが載る
 - [ ] 3. 欠けを書かずに `incomplete` で止まったステップ（worker が「できなかった」と書いた場合を含む）でも、待ちと次の手の結果はコントラクトの検査を通り、欠けの一覧に止まったステップの名前と理由の欠けが 1 件載る
-      前提の確認: `plugins/ndf/tests/progress/test_incomplete_report.py` の `test_incomplete_without_gaps_gets_one_gap_for_the_stopped_step` が通る（2026-12-07 に 11.3.5 の main でファイルごと流した）
+      この条件を確かめるテスト（`plugins/ndf/tests/progress/test_incomplete_report.py` の `test_incomplete_without_gaps_gets_one_gap_for_the_stopped_step`）は、2026-12-07 に 11.3.5 の main でファイルごと流して通った。この条件のために新しく実装するものは無い
 - [ ] 4. `ndf progress show` の履歴の、工程を失敗にした記録に、ステップが返した欠けが載る
 - [ ] 5. 欠けを持たない古い失敗の記録を読んでも、`ndf progress wait`・`next`・`show` は終了コード 2 で終わらず、3 と同じ 1 件の欠けを補った結果を返す
-      前提の確認: `plugins/ndf/tests/progress/test_incomplete_report.py` の `test_an_old_event_without_gaps_is_filled_the_same_way` が通る（2026-12-07 に 11.3.5 の main でファイルごと流した）
+      この条件を確かめるテスト（`plugins/ndf/tests/progress/test_incomplete_report.py` の `test_an_old_event_without_gaps_is_filled_the_same_way`）は、2026-12-07 に 11.3.5 の main でファイルごと流して通った。この条件のために新しく実装するものは無い
 - [ ] 6. 実装のプランの受け入れ条件の確かめのステップ（`ndf loop acceptance check`）が、確認の記録の無い条件があるために `incomplete` で止まると、プランの停止結果と工程の `ndf progress wait` の結果の両方がコントラクトの検査を通り、欠けの一覧に記録の無い条件が 1 件ずつ載る
 - [ ] 7. 停止理由が `incomplete` でない失敗（例: `mvv_unresolved`）の結果には、欠けの一覧が載らない（退行しない）
-      前提の確認: `plugins/ndf/tests/progress/test_incomplete_report.py` の `test_other_kinds_do_not_get_gaps` が通る（2026-12-07 に 11.3.5 の main でファイルごと流した）
+      この条件を確かめるテスト（`plugins/ndf/tests/progress/test_incomplete_report.py` の `test_other_kinds_do_not_get_gaps`）は、2026-12-07 に 11.3.5 の main でファイルごと流して通った。この条件のために新しく実装するものは無い
 
 ## 影響
 
 | 対象 | 影響 |
 | --- | --- |
 | 公開インタフェース | 変わらない（結果 JSON のコントラクトは今の形のまま。それに合う結果を返す） |
-| 重さ | 11.2.0 までは、`incomplete` で止まるたびに conductor が理由と次の手を読めず、履歴と会話の記録を手で読んでやり直す必要があった。並列開発計画では、レーンが動いているかを見分けられなかった。回避の手段は `ndf progress show` を読んで `ndf progress retry` を打つこと |
+| 深刻度（これまで） | 11.2.0 までは、`incomplete` で止まるたびに conductor が理由と次の手を読めず、履歴と会話の記録を手で読んでやり直す必要があった。並列開発計画では、レーンが動いているかを見分けられなかった。回避の手段は `ndf progress show` を読んで `ndf progress retry` を打つこと |
 | データ | 工程の失敗の記録に欠けの一覧が載る（11.2.1 から。記録の形の変更と移行は無い） |
-| 既存の振る舞い | 停止理由 `incomplete` で止まった工程とプランの結果だけが変わる |
+| 既存の振る舞い | 停止理由 `incomplete` で止まった工程とプランの結果は、11.2.1 で変わった。この要求の作業で新しく変わりうるのは、受け入れ条件 6 の確かめのステップで止まったときの結果だけである（テストが通れば変わらない） |
 
 ## 用語
 
