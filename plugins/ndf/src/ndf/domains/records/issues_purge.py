@@ -331,11 +331,12 @@ def _sprint_answers(run: _Run, machine_id: str) -> list[Answer]:
 
 
 def _held(run: _Run, listed: Listed) -> set[int]:
-    """退避先に文書が残っている行の番号（消す直前の名前のまま残ったものを含む）。"""
+    """退避先に文書が残っている行の番号（消す直前の名前・戻す前の名前のまま残ったものを含む）。"""
     out = set()
     for i, row in listed.rows.items():
-        final = None if row.final_name is None else issues_quarantine.quarantine_id(run.main, listed.list_id, row, row.final_name)
-        if final is not None or any(x is not None for x in _ids(run, listed, row)):
+        extra = [n for n in (row.final_name, row.restore_name) if n is not None]
+        named = [issues_quarantine.quarantine_id(run.main, listed.list_id, row, n) for n in extra]
+        if any(x is not None for x in [*named, *_ids(run, listed, row)]):
             out.add(i)
     return out
 
@@ -527,7 +528,8 @@ def _candidates(run: _Run, listed: Listed, retry_tried: bool) -> list[Quarantine
     if listed.approval is None:
         return []
     wanted = (issues_decide.VERIFIED, issues_decide.PURGING)
-    return [r for r in listed.rows.values() if r.state in wanted and (retry_tried or not r.tried)]
+    # 人が元へ戻すよう指示した行（戻す予定を記録した行）は消さない
+    return [r for r in listed.rows.values() if r.state in wanted and r.restore_id is None and (retry_tried or not r.tried)]
 
 
 def _drop_refused(run: _Run, listed: Listed, rows: Sequence[QuarantineRow], view: issues_ask.Standing) -> list[QuarantineRow]:

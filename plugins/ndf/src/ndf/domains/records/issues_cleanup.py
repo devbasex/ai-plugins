@@ -14,7 +14,7 @@ import os
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any, Optional
+from typing import Any, NoReturn, Optional
 
 from ndf.adapters.git import Git, GitError, main_worktree_of, repo_roots
 from ndf.adapters.github import GitHub
@@ -312,8 +312,8 @@ def _checked_root(run: _Run) -> tuple[int, int]:
 
 
 def _quarantine_names(row: QuarantineRow) -> list[str]:
-    """行の文書が退避先にありうる名前（退避した名前・消す直前の名前・削除用の名前）。"""
-    return [n for n in (PurePosixPath(row.path).name, row.final_name, row.purge_name) if n]
+    """行の文書が退避先にありうる名前（退避した名前・消す直前の名前・削除用の名前・戻す前の名前）。"""
+    return [n for n in (PurePosixPath(row.path).name, row.final_name, row.purge_name, row.restore_name) if n]
 
 
 def _quarantined_id(quarantine: worker_paths.WorkDir, name: str, row: QuarantineRow) -> Optional[tuple[int, int]]:
@@ -363,33 +363,74 @@ def _confirm_returned(run: _Run, row: QuarantineRow) -> QuarantineRow:
 def _return_quarantined(run: _Run, row: QuarantineRow) -> QuarantineRow:
     """退避先で確かめた文書を、上書きしない名前の変更で元のパスへ戻す。
 
-    移す前に、戻すファイルの識別を「戻す予定」として記録する。移した後に止まった場合は、次の実行がその記録で元のパスのファイルを
-    確かめてから、戻した記録を書く。"""
+    移す前に、戻すファイルの識別と、退避先の中で移しておく乱数の名前を「戻す予定」として記録する。確かめた文書をまずその名前へ
+    移し、その名前で同じ文書かを確かめ直してから元のパスへ出す（確かめた名前と移す名前の間で差し替えられても、元のパスは
+    変えずに止まる）。移した後に止まった場合は、次の実行が記録で元のパスのファイルを確かめてから、戻した記録を書く。"""
     root_id = _checked_root(run)
     with issues_quarantine.open_record_dir(run.main, run.listed.list_id, row.index) as quarantine:
         held = _held_document(quarantine, row)
         if held is None:
             return _confirm_returned(run, row)
         name, ident = held
-        row = _put(run, row, row.state, row.reason, restore_id=ident)
-        with _make_origin(run.root, row.path, root_id) as origin:
-            rename_noreplace(quarantine, name, origin[0], origin[1])
-            _check_moved(name, origin, ident, row)
+        staged = name if name == row.restore_name else issues_quarantine.new_restore_name()
+        row = _put(run, row, row.state, row.reason, restore_id=ident, restore_name=staged)
+        if staged != name:
+            rename_noreplace(quarantine, name, quarantine, staged)
+        if _quarantined_id(quarantine, staged, row) != ident:
+            _unstage(quarantine, staged, name, row)
+        _publish(run, quarantine, (staged, name), ident, row, root_id)
     return _put(run, row, issues_decide.RESTORED, _BY_USER)
 
 
-def _check_moved(name: str, origin: tuple[worker_paths.WorkDir, str], ident: tuple[int, int], row: QuarantineRow) -> None:
-    """移した先のファイルが、確かめた文書（`ident`）かを確かめる。違えば何も動かさずに止め、元のパスと退避先の名前を知らせる。
+def _publish(
+    run: _Run,
+    quarantine: worker_paths.WorkDir,
+    names: tuple[str, str],
+    ident: tuple[int, int],
+    row: QuarantineRow,
+    root_id: tuple[int, int],
+) -> None:
+    """戻す前の名前（`names` の 1 つ目）で確かめた文書を元のパスへ出す。出せなければ（元のパスに別のファイルがある・途中が
+    リンクなど）、文書を退避先の元の名前（`names` の 2 つ目）へ戻してから、例外をそのまま上げる。"""
+    staged, name = names
+    try:
+        with _make_origin(run.root, row.path, root_id) as origin:
+            rename_noreplace(quarantine, staged, origin[0], origin[1])
+            _check_moved(staged, origin, ident, row)
+    except (OSError, worker_paths.EntryError):
+        if staged != name:
+            with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 戻せなければ戻す前の名前のまま残り、次の実行が見つける
+                rename_noreplace(quarantine, staged, quarantine, name)
+        raise
 
-    名前で移すので、確かめてから移すまでに退避先の名前を差し替えられると別のファイルが移りうる。一方、正しく移した直後に
-    利用者が元のパスへ保存し直した可能性もあり、どちらかは見分けられない。見分けられないファイルは動かさない。"""
+
+def _unstage(quarantine: worker_paths.WorkDir, staged: str, name: str, row: QuarantineRow) -> NoReturn:
+    """戻す前の名前へ移したファイルが確かめた文書でなければ、退避先の元の名前へ戻して止める（元のパスは変えていない）。"""
+    try:
+        rename_noreplace(quarantine, staged, quarantine, name)
+    except OSError:
+        where = staged
+    else:
+        where = name
+    raise issues_ask.AskError(
+        "precondition",
+        f"行 {row.index}: 確かめた後に退避先の名前が差し替わった。元のパス {row.path} は変えていない。"
+        f"退避先のファイルは {Path(row.quarantine).parent / where} にある",
+    )
+
+
+def _check_moved(name: str, origin: tuple[worker_paths.WorkDir, str], ident: tuple[int, int], row: QuarantineRow) -> None:
+    """元のパスへ移した後のファイルが、確かめた文書（`ident`）かを確かめる。違えば、それ以上は動かさずに止める。
+
+    移す直前に乱数の名前で確かめ直しているので、違うのは、移した直後に利用者が元のパスへ保存し直した場合などである。移した
+    ファイルと見分けられないので、元へは戻さない。"""
     here = issues_quarantine.file_id(*origin)
     if here is not None and (here.dev, here.ino) == ident:
         return
     raise issues_ask.AskError(
         "precondition",
-        f"行 {row.index}: 元のパス {row.path} のファイルが、確かめた文書と違う。どちらも動かしていない。"
-        f"元のパスと退避先 {row.quarantine}（名前 {name}）を確かめる",
+        f"行 {row.index}: 退避先の {name} を元のパス {row.path} へ移した後に確かめると、元のパスのファイルが確かめた文書と違った。"
+        f"移したのはこの 1 回で、その後は何も動かしていない。元のパス {row.path} と退避先 {Path(row.quarantine).parent} を確かめる",
     )
 
 

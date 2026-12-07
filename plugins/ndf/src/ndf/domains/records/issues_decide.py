@@ -567,7 +567,8 @@ class QuarantineRow:
     `root` は退避したときに承認を確かめた一覧の作業場所で、戻す先をその作業場所に結び付ける。`restore_id` は元のパスへ戻す前に
     記録した、戻すファイルのデバイスと i ノードの番号である（戻した後に止まっても、元のパスのファイルがそれかを確かめられる）。
     `held_sha256` は、中身が一覧と違うと確かめたうえで退避先に残したときの、そのファイルの SHA-256 である（戻すときに、
-    i ノードの番号だけでなく中身でも同じファイルかを確かめる）。"""
+    i ノードの番号だけでなく中身でも同じファイルかを確かめる）。`restore_name` は、元へ戻す前に確かめた文書を移しておく
+    退避先の中の名前で、移す前に記録する（移した後に止まっても、次の実行がその名前で文書を見つけられる）。"""
 
     index: int
     path: str
@@ -584,6 +585,7 @@ class QuarantineRow:
     root: str = ""
     restore_id: Optional[tuple[int, int]] = None
     held_sha256: Optional[str] = None
+    restore_name: Optional[str] = None
 
 
 @dataclass(frozen=True)

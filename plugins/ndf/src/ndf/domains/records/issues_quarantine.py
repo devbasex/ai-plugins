@@ -36,6 +36,9 @@ _JOURNAL_ROW, _REPORT_ROW = "issues-purged", "issues-purge-report"
 PURGE_PREFIX, FINAL_PREFIX = ".purge-", ".unlink-"
 _PURGE_NAME = re.compile(r"\.purge-[0-9a-f]{16}")
 FINAL_NAME = re.compile(r"\.unlink-[0-9a-f]{16}")
+# 元へ戻す前に、確かめた文書を移しておく退避先の中の名前（記録に残す）
+RESTORE_PREFIX = ".restore-"
+RESTORE_NAME = re.compile(r"\.restore-[0-9a-f]{16}")
 # 消す直前の名前へ移した後に止まり、削除用の名前にも別のファイルがあって戻せなかった行の理由（文書は消す直前の名前のまま残る）
 FINAL_KEPT = "final_name_kept"
 
@@ -46,6 +49,10 @@ def new_purge_name() -> str:
 
 def new_final_name() -> str:
     return FINAL_PREFIX + secrets.token_hex(8)
+
+
+def new_restore_name() -> str:
+    return RESTORE_PREFIX + secrets.token_hex(8)
 
 
 @dataclasses.dataclass
@@ -141,11 +148,24 @@ def load(
 # --- 退避先と退避の記録 -------------------------------------------------------------------------------
 
 
+def _made_private_dir(wd: worker_paths.WorkDir, name: str) -> bool:
+    """`wd` の直下に `name` を所有者だけの権限で作ったか（既にあれば作らずに偽）。"""
+    try:
+        os.mkdir(name, 0o700, dir_fd=wd.fd)
+    except FileExistsError:  # noqa: NDF401 ファイル: 既にあれば開く側の確かめを通して使う
+        return False
+    return True
+
+
 @contextlib.contextmanager
 def _private_subdir(wd: worker_paths.WorkDir, name: str) -> Iterator[worker_paths.WorkDir]:
-    """`wd` の直下の `name` を所有者だけの権限で作り（あれば作らない）、リンクをたどらずに開く。"""
-    with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 既にあれば開く側の確かめを通して使う
-        os.mkdir(name, 0o700, dir_fd=wd.fd)
+    """`wd` の直下の `name` を所有者だけの権限で作り（あれば作らない）、リンクをたどらずに開く。
+
+    新しく作ったときは、親のディレクトリを fsync して名前を残してから使う（初めての退避の途中で電源が落ちても、記録を置いた
+    ディレクトリが見つからなくならないように）。"""
+    if _made_private_dir(wd, name):
+        with readable_dir(wd) as parent:
+            os.fsync(parent)
     with worker_paths.open_subdir(wd, name) as inner:
         yield inner
 
@@ -205,6 +225,9 @@ def _checked_row(main: Path, list_id: str, raw: Mapping[str, Any], sources: list
     final_name = raw.get("final_name")
     if final_name is not None and not (isinstance(final_name, str) and FINAL_NAME.fullmatch(final_name)):
         raise ValueError(f"行 {index} の消す直前の名前 {final_name!r} が、退避先の直下の 1 つの名前でない")
+    restore_name = raw.get("restore_name")
+    if restore_name is not None and not (isinstance(restore_name, str) and RESTORE_NAME.fullmatch(restore_name)):
+        raise ValueError(f"行 {index} の戻す前の名前 {restore_name!r} が、退避先の直下の 1 つの名前でない")
     return QuarantineRow(**{**raw, "file_id": _id_pair(raw["file_id"]), "restore_id": _id_pair(raw.get("restore_id"))})
 
 
