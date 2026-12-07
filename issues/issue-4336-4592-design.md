@@ -123,11 +123,21 @@ graph TD
 | まとめ Issue の 6 | 受け入れ条件の確かめのコマンドの本物の停止結果（記録の無い条件 2 件）をプランのステップに読ませると、プランの停止結果と工程の `ndf progress wait` の結果の両方がコントラクトの検査を通り、欠けに条件が 1 件ずつ載る | プランの停止結果の欠けの引き継ぎ（`_stop_gaps`）か、工程の欠けのコピー（`_step_draft`）を外すと落ちる |
 | まとめ Issue の 1・3・5・7 | 今のテスト（「今の姿」の表）をそのまま残す | 今のテストの壊し方のまま |
 
+## どこを変えるか
+
+詳細設計は別ファイルにせず、ここに畳んだ（新設する関数 0・シグネチャを変える関数 0。製品のコードを変えず、テストだけを足すため）。
+
+| ファイル | 変える中身 | 決定 |
+| --- | --- | --- |
+| `plugins/ndf/tests/progress/test_incomplete_report.py` | 受け入れ条件 2・4・6 のテストを足す。2 と 4 は、工程のステップが `incomplete` と欠け 2 件で止まった後の `ndf progress next` の結果と `show` の履歴を、コントラクトの検査に通す。6 は、受け入れ条件の確かめのコマンドの停止結果を組む本物の関数（`plugins/ndf/src/ndf/domains/loop/acceptance.py` の `_checked`）で作った結果をプランのステップの出力にし、プランの停止結果（`runner._result_of`）と工程の `ndf progress wait` の結果を検査に通す。Issue の本文の取得だけを差し替える | 決定 1・2 |
+
+この設計では、受け入れ条件 6 のテストも 2・4 と同じ `test_incomplete_report.py` に置く。このファイルは、`incomplete` の工程の失敗が `wait`・`next` から検査を通る結果で返ることを縛る（#4857）ので、同じ契約のテストを 1 か所にまとめる（決定 2 の根拠の Value 11）。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4336 | 実装する | — | `plugins/ndf/tests/progress/test_incomplete_report.py`、`plugins/ndf/tests/progress/test_plan_wait.py` |
+| #4336 | 実装する | — | `plugins/ndf/tests/progress/test_incomplete_report.py` |
 | #4592 | マージする | #4336 | — |
 | #5393 | 閉じる | — | — |
 

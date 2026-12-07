@@ -175,8 +175,6 @@ sequenceDiagram
 
 ## テスト設計
 
-| 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
-| --- | --- | --- |
 テストは 1 つのプロセスの中で動かし、子のプロセスを起動せず、本物の時間を待たない。見回りの判定は、見回りごとの観測（記録の有無・組の生死・終わりを受けた印・時刻）を引数に取る関数へ寄せる。テストでは、時計・子の組の生死の判定・子の起動・耐久ワークフローの取り消しを差し替え、見回りを回数で進める。実プロセスへのシグナルで子が消えることは、要求仕様書の手動確認で確かめる。
 
 | 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
@@ -192,11 +190,13 @@ sequenceDiagram
 | 決定 2 | 取り消しの関数に渡る識別子が `<run_id>-plan` で、結果のファイルの名前の `run_id` と違う。取り消しの関数を失敗に差し替えると、停止結果に取り消せなかったことが載り、取り消せなかった印が残る。その後の `ndf plan next` は、取り消しが失敗し続ける間は `refused` で止まり新しい回を始めず、成功に差し替えると印を消して新しい回を始める | 取り消しの失敗を無視して新しい回を始めるように壊すと落ちる |
 | 決定 4 | ステップのログの保存先が無いとき、ステップの結果はそのまま返る | `_keep_stderr` の例外を戻すと落ちる |
 
+詳細設計: [issue-5164-design-detail.md](./issue-5164-design-detail.md)（新設する関数 2 つ以上）
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5164 | 実装する | — | `plugins/ndf/src/ndf/core/plan/runner.py`、`plugins/ndf/contracts/limits/plan.step-finish.json`、`plugins/ndf/src/ndf/core/plan/steps.py`、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/tests/core/plan/test_runner.py`、`plugins/ndf/tests/core/plan/test_steps.py`、`plugins/ndf/tests/progress/test_plan_wait.py` |
+| #5164 | 実装する | — | `plugins/ndf/src/ndf/core/plan/runner.py`、`plugins/ndf/contracts/limits/plan.step-finish.json`、`plugins/ndf/contracts/schemas/io/plan.result.schema.json`、`plugins/ndf/src/ndf/core/plan/steps.py`、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/tests/core/plan/test_runner.py`、`plugins/ndf/tests/core/plan/test_steps.py` |
 
 ## 未確認のまま残ること
 

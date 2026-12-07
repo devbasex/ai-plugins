@@ -320,11 +320,13 @@ sequenceDiagram
 | 決定 4 | 見張りの見回りの判定に、最後に更新できた時刻からの起動からの時計の経過を渡すと、90 秒未満では「続ける」、90 秒以上では「止める」を返す。書き込みの差し替えが戻らないままでも、主の見回りは経過で「止める」を返す。記録の `launch` が違うか記録が無いときも「止める」を返す。止める対象を選ぶ関数は、組のプロセスとマーカーのプロセスから見張り自身と祖先を除く。止めた後の探し直しにプロセスが残れば `stop_unconfirmed` を返し、更新の試みを続ける | 経過を見ない・書き込みの戻りを待ってから判定する・引き継ぎに気づかない・見張り自身を対象に含める・残りを確かめずに終わるように壊すと落ちる |
 | 決定 4（親の結果） | 知らせのパイプの読み込みを `expired`・`taken`・`stop_unconfirmed` に差し替えると、子の終了コードが 0 で結果 JSON が `ok` でも、親は `interrupted` を返す。`launch` が自分と違う知らせは無視する | 知らせを見ずに子の結果を透過させるように壊すと落ちる |
 
+詳細設計: [issue-4806-design-detail.md](./issue-4806-design-detail.md)（新設する関数 2 つ以上・シグネチャを変える関数あり）
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4806 | 実装する | — | `plugins/ndf/src/ndf/core/plan/steps.py`、`plugins/ndf/src/ndf/core/plan/lease.py`（新設）、`plugins/ndf/src/ndf/core/plan/runner.py`、`plugins/ndf/src/ndf/core/plan/records.py`、`plugins/ndf/contracts/schemas/io/plan.result.schema.json`、`plugins/ndf/contracts/limits/plan.child-lease.json`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/run_failed.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/redo.py`、`plugins/ndf/tests/core/plan/test_steps.py`、`plugins/ndf/tests/core/plan/test_lease.py`（新設）、`plugins/ndf/tests/core/plan/test_runner.py`、`plugins/ndf/tests/progress/test_release_child.py`（新設） |
+| #4806 | 実装する | — | `plugins/ndf/src/ndf/core/plan/steps.py`、`plugins/ndf/src/ndf/core/plan/lease.py`（新設）、`plugins/ndf/src/ndf/core/plan/runner.py`、`plugins/ndf/src/ndf/core/plan/records.py`、`plugins/ndf/contracts/schemas/io/plan.result.schema.json`、`plugins/ndf/contracts/limits/plan.child-lease.json`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/run_failed.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/src/ndf/progress/gate/release_child.py`（新設）、`plugins/ndf/tests/core/plan/test_steps.py`、`plugins/ndf/tests/core/plan/test_lease.py`（新設）、`plugins/ndf/tests/core/plan/test_runner.py`、`plugins/ndf/tests/progress/test_release_child.py`（新設） |
 
 ## 未確認のまま残ること
 
