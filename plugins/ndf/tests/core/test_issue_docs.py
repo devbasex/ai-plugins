@@ -92,3 +92,156 @@ def test_origin_issues_reads_every_line_before_the_first_section() -> None:
 )
 def test_origin_issues_ignores_other_repositories_and_other_forms(line: str) -> None:
     assert issue_docs.origin_issues(f"# 題\n\n{line}\n", "o/r") == frozenset()
+
+
+# 新しい形（`issues/<番号の並び>/<種類>`）のパス（#5300 の詳細設計の「issue_docs」）
+
+
+def test_dir_name_sorts_and_dedupes_the_numbers() -> None:
+    assert issue_docs.dir_name([4062, 4061, 4064]) == "4061-4062-4064"
+    assert issue_docs.dir_name([7, 7]) == "7"
+
+
+@pytest.mark.parametrize("numbers", [[], [0], [5, -1]])
+def test_dir_name_refuses_empty_or_non_positive_numbers(numbers: list[int]) -> None:
+    with pytest.raises(ValueError):
+        issue_docs.dir_name(numbers)
+
+
+@pytest.mark.parametrize(
+    ("numbers", "kind", "path"),
+    [
+        ([5300], "design.md", "issues/5300/design.md"),
+        ([8, 7], "design-cli.md", "issues/7-8/design-cli.md"),
+        ([7], "plan.units.json", "issues/7/plan.units.json"),
+    ],
+)
+def test_doc_path_joins_the_directory_and_the_kind(numbers: list[int], kind: str, path: str) -> None:
+    assert issue_docs.doc_path(numbers, kind) == path
+
+
+@pytest.mark.parametrize(("numbers", "kind"), [([7], "sub/design.md"), ([7], ""), ([], "design.md")])
+def test_doc_path_refuses_a_kind_with_a_slash_or_no_number(numbers: list[int], kind: str) -> None:
+    with pytest.raises(ValueError):
+        issue_docs.doc_path(numbers, kind)
+
+
+@pytest.mark.parametrize(
+    ("name", "numbers"),
+    [
+        ("5300", {5300}),
+        ("4061-4062-4064", {4061, 4062, 4064}),
+        ("ai-dev-guideline", set()),
+        ("old", set()),
+        ("0", set()),
+        ("012", set()),
+        ("1２", set()),
+        ("12\n", set()),
+        ("7-", set()),
+    ],
+)
+def test_issue_dir_numbers_reads_only_a_number_sequence(name: str, numbers: set[int]) -> None:
+    assert issue_docs.issue_dir_numbers(name) == frozenset(numbers)
+
+
+@pytest.mark.parametrize(
+    ("path", "numbers"),
+    [
+        ("issues/7-8/design.md", {7, 8}),
+        ("issues/1234/design.md", {1234}),
+        ("issues/ai-dev-guideline/x.md", set()),
+        ("issues/README.md", set()),
+        ("issues/old/x.md", set()),
+        ("issues/7/sub/x.md", set()),
+        ("docs/7/design.md", set()),
+        ("issues/1２/design.md", set()),
+        ("issues/012/design.md", set()),
+        ("issues/12/design.md\n", set()),
+        ("issues/issue-12-design.md", set()),
+    ],
+)
+def test_dir_numbers_reads_the_issue_directory(path: str, numbers: set[int]) -> None:
+    assert issue_docs.dir_numbers(path) == frozenset(numbers)
+
+
+def test_dir_numbers_compares_numbers_not_prefixes() -> None:
+    assert 123 not in issue_docs.dir_numbers("issues/1234/design.md")
+
+
+@pytest.mark.parametrize(
+    ("path", "parts"),
+    [
+        ("issues/issue-5300-design.md", ({5300}, "design.md")),
+        ("issues/issue-4061-4062-4064-requirements.md", ({4061, 4062, 4064}, "requirements.md")),
+        ("issues/issue-4879-design-detail-2.md", ({4879}, "design-detail-2.md")),
+        ("issues/issue-7-plan.units.json", ({7}, "plan.units.json")),
+        ("issues/5300/design.md", None),
+        ("issues/README.md", None),
+        ("issues/sub/issue-7-plan.md", None),
+        ("issues/issue-007-plan.md", None),
+        ("issues/issue-7-plan.md\n", None),
+    ],
+)
+def test_legacy_parts_splits_the_numbers_and_the_rest(path: str, parts: Optional[tuple[set[int], str]]) -> None:
+    expected = None if parts is None else (frozenset(parts[0]), parts[1])
+    assert issue_docs.legacy_parts(path) == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "new"),
+    [
+        ("issues/issue-5300-design.md", "issues/5300/design.md"),
+        ("issues/issue-5300-design-detail.md", "issues/5300/design-detail.md"),
+        ("issues/issue-5300-requirements.md", "issues/5300/requirements.md"),
+        ("issues/issue-7-8-plan.units.json", "issues/7-8/plan.units.json"),
+        ("issues/issue-159-telemetry.md", "issues/159/telemetry.md"),
+        ("issues/issue-4061-4062-4064-requirements.md", None),
+        ("issues/5300/design.md", None),
+        ("issues/README.md", None),
+    ],
+)
+def test_migrated_path_maps_the_legacy_name_to_the_new_shape(path: str, new: Optional[str]) -> None:
+    assert issue_docs.migrated_path(path) == new
+
+
+def test_migrated_path_keeps_the_numbers_and_the_rest_of_the_name() -> None:
+    path = "issues/issue-4062-4061-design-cli.md"
+    new = issue_docs.migrated_path(path)
+    assert new is not None
+    numbers, rest = issue_docs.legacy_parts(path) or (frozenset(), "")
+    assert issue_docs.dir_numbers(new) == numbers
+    assert new.rsplit("/", 1)[1] == rest
+
+
+@pytest.mark.parametrize(
+    ("path", "current"),
+    [
+        ("issues/issue-5300-requirements.md", "issues/5300/requirements.md"),
+        ("issues/5300/requirements.md", "issues/5300/requirements.md"),
+        ("issues/issue-7-8-requirements.md", "issues/issue-7-8-requirements.md"),
+        ("issues/README.md", "issues/README.md"),
+    ],
+)
+def test_current_path_maps_only_when_the_destination_is_known(path: str, current: str) -> None:
+    assert issue_docs.current_path(path) == current
+
+
+_NEW, _LEGACY = "issues/7/requirements.md", "issues/issue-7-requirements.md"
+
+
+@pytest.mark.parametrize(
+    ("present", "chosen"),
+    [
+        ({_NEW}, _NEW),
+        ({_LEGACY}, _LEGACY),
+        (set(), None),
+    ],
+)
+def test_chosen_path_takes_the_one_present_without_a_warning(present: set[str], chosen: Optional[str]) -> None:
+    assert issue_docs.chosen_path(_NEW, _LEGACY, present) == (chosen, None)
+
+
+def test_chosen_path_takes_the_new_shape_and_warns_when_both_are_present() -> None:
+    chosen, warning = issue_docs.chosen_path(_NEW, _LEGACY, {_NEW, _LEGACY})
+    assert chosen == _NEW
+    assert warning is not None and _LEGACY in warning

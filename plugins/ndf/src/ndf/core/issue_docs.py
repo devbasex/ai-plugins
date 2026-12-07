@@ -8,6 +8,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Container, Iterable
+from functools import cache
+from typing import Optional
 
 from ndf.core.plan.inputs_decide import body_lines, outside_fences
 
@@ -26,6 +29,99 @@ from ndf.core.plan.issue_paths import (  # noqa: F401
     requirements_path,
     units_issues,
 )
+
+# Issue のディレクトリの名前（昇順の番号を `-` でつないだ並び）。ASCII の数字だけで、先頭に 0 を付けない
+_NUMBER_SEQUENCE = r"[1-9][0-9]*(?:-[1-9][0-9]*)*"
+ISSUE_DIR = re.compile(_NUMBER_SEQUENCE)
+# 文書の種類とファイルの名前（#5300 の決定 1。分けた設計書 `design-<主題>.md` は設計書の正規表現で受ける）
+KINDS = {
+    "requirements": "requirements.md",
+    "design": "design.md",
+    "detail": "design-detail.md",
+    "plan": "plan.md",
+    "units": "plan.units.json",
+}
+# ディレクトリを持たない 1 つの名前（改行を含めない。`$` が末尾の改行の前に当たるのと同じ取りこぼしを避ける）
+_NAME = r"[^/\r\n]+"
+
+
+@cache
+def _new_shape() -> re.Pattern[str]:
+    """新しい形 `issues/<Issue のディレクトリ>/<名前>`（第 1 グループがディレクトリの名前）。"""
+    return re.compile(f"{re.escape(folder())}/({_NAME})/{_NAME}")
+
+
+@cache
+def legacy_shape() -> re.Pattern[str]:
+    """旧い形 `issues/issue-<番号の並び>-<残りの名前>`（第 1 グループが番号の並び、第 2 グループが残りの名前）。"""
+    return re.compile(f"{re.escape(folder())}/issue-({_NUMBER_SEQUENCE})-({_NAME})")
+
+
+def _numbers(sequence: str) -> frozenset[int]:
+    return frozenset(int(n) for n in sequence.split("-"))
+
+
+def dir_name(numbers: Iterable[int]) -> str:
+    """番号を重複なく昇順に並べ、`-` でつないだ Issue のディレクトリの名前。番号が空か 0 以下なら ValueError。"""
+    ordered = sorted(set(numbers))
+    if not ordered or ordered[0] <= 0:
+        raise ValueError(f"Issue のディレクトリの番号は 1 以上の整数を 1 つ以上渡す: {ordered}")
+    return "-".join(str(n) for n in ordered)
+
+
+def doc_path(numbers: Iterable[int], kind: str) -> str:
+    """`issues/<dir_name>/<kind>`。`kind` が空か `/` を含めば ValueError（`issues/` の直下に名前の無い文書を書かない）。"""
+    if not kind or "/" in kind:
+        raise ValueError(f"文書の名前は `/` を含まない 1 つの名前にする: {kind!r}")
+    return f"{folder()}/{dir_name(numbers)}/{kind}"
+
+
+def issue_dir_numbers(name: str) -> frozenset[int]:
+    """ディレクトリの名前が番号の並びなら番号の集合、違えば空集合。"""
+    return _numbers(name) if ISSUE_DIR.fullmatch(name) else frozenset()
+
+
+def dir_numbers(path: str) -> frozenset[int]:
+    """パスが `issues/<Issue のディレクトリ>/<名前>` なら番号の集合、違えば空集合。Issue 123 は `issues/1234/` に当たらない。"""
+    m = _new_shape().fullmatch(path)
+    return issue_dir_numbers(m.group(1)) if m else frozenset()
+
+
+def legacy_parts(path: str) -> Optional[tuple[frozenset[int], str]]:
+    """旧い形のパスなら番号の集合と残りの名前、違えば None。"""
+    m = legacy_shape().fullmatch(path)
+    return (_numbers(m.group(1)), m.group(2)) if m else None
+
+
+def migrated_path(path: str) -> Optional[str]:
+    """旧い形のパスを名前だけから新しい形へ対応付ける。
+
+    行き先が決まらないパス（番号が 2 つ以上の要求仕様書。要求仕様書は番号が 1 つのディレクトリにだけ置く）と、
+    旧い形でないパスは None。
+    """
+    parts = legacy_parts(path)
+    if parts is None:
+        return None
+    numbers, rest = parts
+    if rest == KINDS["requirements"] and len(numbers) > 1:
+        return None
+    return doc_path(numbers, rest)
+
+
+def current_path(path: str) -> str:
+    """記録のパスを照らすときの形。旧い形で行き先が決まれば新しい形、そうでなければ渡したパス。"""
+    return migrated_path(path) or path
+
+
+def chosen_path(new: str, legacy: str, present: Container[str]) -> tuple[Optional[str], Optional[str]]:
+    """1 つのコミットにある新旧の候補から採るパスと警告の文（無ければ None）。
+
+    新しい形があれば新しい形を採り、旧い形も残っていれば警告に旧い形のパスを入れる。旧い形だけなら旧い形を採る。
+    """
+    if new in present:
+        warning = f"{legacy} が新しい形の {new} と並んで残っている（{new} を採った）" if legacy in present else None
+        return new, warning
+    return (legacy, None) if legacy in present else (None, None)
 
 
 def origin_issues(text: str, repo: str) -> frozenset[int]:
