@@ -108,7 +108,7 @@ graph TD
 - 利用先によっては、テストのディレクトリにある `test_*.py` の名前でない Python のテストを、実行器の設定で集めている。そうした利用先では、そのファイルが引き継がれなくなる
   - PR の変更から選ぶ経路は、#5081 から既に同じ扱いである。そのようなファイルは最初の選択に入らないので、引き継ぐ並びに入るのは #5081 の前の記録だけである
   - プロジェクトの実行器の設定から集める名前を読み、両方の経路で選べるようにすることは、この設計の外で扱う（ https://github.com/devbasex/ai-plugins/issues/5349 ）
-- このスプリントの #5108（上限で止まった後の開き直し）も、`plugins/ndf/src/ndf/domains/crossreview/round_tests.py` を変える（設定を読む `approved_tests` を足す）。触るファイルが重なるので、2 つの実装は同時に進めず、順に行う。ほかのファイルは重ならない
+- 同じスプリントで進める #5108（上限まで回して止まったレビューを、新しい材料が無いまま開き直しても回し直さない変更）も、`plugins/ndf/src/ndf/domains/crossreview/round_tests.py` を変える（設定を読む `approved_tests` を足す）。触るファイルが重なるので、2 つの実装は同時に進めず、順に行う。この設計（#5121）を先に入れ、#5108 の単位「ラウンドテストの設定を 1 回の Git で読む」はその後に入れる（`issues/issue-5108-plan.units.json` の `after`。小さい #5121 の直しを先に入れるため）。ほかのファイルは重ならない
 
 ### 代表のリポジトリでの振る舞い
 
@@ -140,7 +140,7 @@ graph TD
 | ファイル | 変える中身 | 決定 |
 | --- | --- | --- |
 | `plugins/ndf/src/ndf/domains/crossreview/round_tests.py` | `select(work, g, start, head, carried, suites) -> Selection` の責務を変える。変える前は、引き継いだファイル `carried` のうち Git で追跡されているものをすべて残し（`kept`）、実行するファイルと記録の `carried` に入れる。変えた後は、追跡されていて `related.is_collected(path)` が真のものだけを残す。補助のファイル（`_durable_run.py`・`conftest.py` など）は `kept` に入らないので、`scoped_runs` へ渡すファイルにも、戻り値の `Selection.carried`（`_record` が記録の `carried` に書く値）にも入らない。PR の変更から選ぶファイル（`related.picked_in`）の扱いと、Git の誤りで `DriveStopped("precondition")` を送る扱いは変えない。外したファイルは `scoped_runs` へ渡らないので、「手元で実行する手段が設定に無いテストのファイル」の警告にも現れない。ほかの注意（結果に載せる警告）にも載せない | 決定 1 |
-| `plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py` | テスト設計の 5 行を足す。`select` に `carried` を渡す形と、前の記録を置いて `run_round_tests` を通す形で縛る | 決定 1 |
+| `plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py` | テスト設計の表の 6 行（受け入れ条件 1〜6）を縛るテストをそろえる。今のテストに無い行のテストを足す（5 の行は、既存の `test_select_drops_a_carried_test_that_is_no_longer_tracked` が縛る）。`select` に `carried` を渡す形と、前の記録を置いて `run_round_tests` を通す形で縛る | 決定 1 |
 
 外したファイルを注意に載せないのは、PR の変更から選ぶ経路（#5081）も外したファイルを注意に載せておらず、2 つの経路の出力をそろえるためである。
 

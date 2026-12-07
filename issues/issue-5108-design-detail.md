@@ -243,7 +243,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 | `_reserve_stop` | 同上 | 新設 | `_reserve_stop(run: _Run, plan: rd.RoundPlan, pool: str, rows: Sequence[Mapping[str, Any]]) -> str` | 延長枠不足の停止の状態を `run` に入れ、止まりの文を返す。`run.stop` を `("incomplete", <no_reserve_detail の文>)` に、`run.extension` を `fin.extension_record(rd.required_extension(plan), _unread_fix(rows[-1]))` にする。`_no_reserve` と、(c) の停止を返し直す経路の両方が呼ぶ |
 | `_no_reserve` | 同上 | 変更 | `_no_reserve(run, plan, first, resumed) -> Outcome`（変えない） | 振る舞いは変えない。停止の状態を入れる部分を `_reserve_stop(run, plan, _run_pool(run), _pooled(run))` に任せる |
 | `_keeping` | 同上 | 変更 | `_keeping(run, slot, prep, got, launch) -> Launcher`（変えない） | 判定待ちの記録を書く保存で、`run.data` の `gate_rejections` も写して書く（r6-7 の直し。下の `_plan` の項） |
-| `_drive_rounds` | 同上 | 変更 | `_drive_rounds(run, launch, reader_for, sleep)`（#4754 の形。この設計では変えない） | `_plan` の前に状態の `gate_rejections` を読み、前回の結果を返す判定（`REUSE`）の後に `_exhausted` を呼ぶ。返れば、相手役を起動せずに `max_rounds` の結果を返す |
+| `_drive_rounds` | 同上 | 変更 | `_drive_rounds(run, launch, reader_for, sleep, clock)`（同じスプリントの #4754（push の直後に読んだ PR の head が古いとき、GitHub の反映を待って読み直す変更）が、待ちの関数 `sleep` と時計 `clock` を足した後の形。#4754 を先に実装し、この設計では引数を変えない） | `_plan` の前に状態の `gate_rejections` を読み、前回の結果を返す判定（`REUSE`）の後に `_exhausted` を呼ぶ。返れば、相手役を起動せずに `max_rounds` の結果を返す |
 | `_plan` | 同上 | 変更 | `_plan(run: _Run) -> rd.RoundPlan`（変えない） | 名前のある区分でも、`--gate-rejections` と状態の記録の大きいほうを状態の `gate_rejections` に入れる（決定 2）。名前のある区分では、ここで保存せず、この起動の最初のラウンドを確定させる保存で一緒に書く |
 | `_round_record` | 同上 | 変更 | `_round_record(run, slot, prep) -> dict[str, Any]`（変えない） | 記録に `handed_given` を書く（その時点のまだ決めていない足すべき内容の id と本文） |
 | `_judged` | 同上 | 変更 | `_judged(run, slot, record, prep, launch) -> Optional[str]`（変えない） | `PreFix.STOP` のとき、`drive_tests.stopped_settings(run)` が値を返せば `stopped_test_settings` を書く |
@@ -341,7 +341,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 
 満たす決定: 決定 2、受け入れ条件 3・6、不変条件 I3
 
-分け方の理由: 決定 2。回数は工程の進み（`StepProgress`）が事象から数え、工程の呼び出し（`StageRun`）が区分の引数と一緒に運ぶ。世代と戻し回数を運ぶ今の経路（`run.py` の `replace`）に 1 つ足すだけにし、新しい経路を作らない。
+分け方の理由: 決定 2。回数は工程の進み（`StepProgress`）が事象から数え、工程の呼び出し（`StageRun`）が区分の引数と一緒に運ぶ。今の `run.py` の `replace` は、区分の名前（`<工程の id>.g<世代>.r<戻し回数>`）を組む値を工程の呼び出しへ運んでいる。世代は承認ゲートの変更要求と工程の開き直しのどちらでも 1 つ上がる数、戻し回数は読み手役が文書を直してレビューへ戻した回数である（元の設計書の「今の姿」）。この経路に変更要求の回数を 1 つ足すだけにし、新しい経路を作らない。
 
 ### 関数の仕様
 
