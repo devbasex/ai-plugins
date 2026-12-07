@@ -30,7 +30,7 @@
 | 引継ぎの対象 | — | 引継ぎ文書 1 本が受け持つ仕事のまとまり（並列開発計画・開発ループ・スプリント・マイルストーン・Issue のどれか）。名の頭（parallel- / loop- / sprint- / milestone- / issue-）になる | — | — | `plugins/ndf/skills/development-workflow/references/handoff.md` |
 | 引継ぎの履歴 | — | 引継ぎ文書の本体から終わった項目を移す文書。本体と同じ場所の <名>-history.md | — | — | `plugins/ndf/skills/development-workflow/references/handoff.md` |
 | ndf-next | — | 次のセッションの最初の入力を置く、情報文字列が ndf-next のコードブロック。最後の応答に 1 つだけ置く | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
-| 起動し直し | — | 同じ作業を続けるために claude を起動すること。経路は同じ会話の --resume と新しい会話の 2 つで、新しい会話を選ぶのは文脈の量が判断開始の値以上のときと --resume に失敗したとき | — | — | `issues/issue-5339-design.md` |
+| 起動し直し | — | 同じ作業を続けるために claude を起動すること。経路は同じ会話の --resume と新しい会話の 2 つ。どちらの経路を選ぶかは、基準の SSOT（plugins/ndf/skills/development-workflow/references/context-window.md の「起動し直しの経路」）に従う | — | — | `issues/issue-5339-design.md` |
 | ndf-resume | — | 同じ会話の起動し直しをラッパーへ頼む、情報文字列が ndf-resume のコードブロック。中身が開き直した会話の最初の入力になる | — | — | `issues/issue-5339-design.md` |
 | 引継ぎ文書の登録 | — | 会話の ID と、その会話が ndf records handoff check を通した引継ぎ文書のパスの対応。--resume に失敗したときの戻り先を決める | — | — | `issues/issue-5339-design.md` |
 | ランチャー | `launcher` | uv tool install で入れる ndf のコマンド（パッケージ ndf-cli）。起動のたびに導入済みのプラグインを探し、その bin/ndf を呼ぶだけで、何も書かない | — | — | `docs/specifications/ndf-cli-launcher-and-self-install.md` |

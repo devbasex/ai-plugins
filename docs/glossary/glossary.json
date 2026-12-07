@@ -2255,7 +2255,7 @@
     {
       "term": "起動し直し",
       "context": "ndf-relay",
-      "meaning": "同じ作業を続けるために claude を起動すること。経路は同じ会話の --resume と新しい会話の 2 つで、新しい会話を選ぶのは文脈の量が判断開始の値以上のときと --resume に失敗したとき",
+      "meaning": "同じ作業を続けるために claude を起動すること。経路は同じ会話の --resume と新しい会話の 2 つ。どちらの経路を選ぶかは、基準の SSOT（plugins/ndf/skills/development-workflow/references/context-window.md の「起動し直しの経路」）に従う",
       "source": "issues/issue-5339-design.md"
     },
     {
@@ -5277,7 +5277,7 @@
     {
       "term": "判断開始の値",
       "context": "ndf-context",
-      "meaning": "これ以上になったら hook（guard `context-limit`）が conductor に利用者の入力ごとに 1 度知らせ、conductor が次の切りどころで引継ぎ文書を書いて切る文脈の量（既定 450,000。上限の設定の `context.decide-from`）。起動し直しで新しい会話を選ぶかもこの値で決める。工程の途中の Tool は止めない",
+      "meaning": "これ以上になったら hook（guard `context-limit`）が conductor に利用者の入力ごとに 1 度知らせ、conductor が次の切りどころで引継ぎ文書を書いて切る文脈の量（既定 450,000。上限の設定の `context.decide-from`）。起動し直しの経路を選ぶ基準にも使う（基準の SSOT は plugins/ndf/skills/development-workflow/references/context-window.md の「起動し直しの経路」）。工程の途中の Tool は止めない",
       "source": "docs/specifications/ndf-context-thresholds.md"
     },
     {
