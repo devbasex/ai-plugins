@@ -79,7 +79,8 @@ def _scope_change(view: PlanView, seq: int, lane: str, body: Mapping[str, Any]) 
     files, after = (None if k not in body else tuple(body[k]) for k in ("touches", "after"))
     if files is None and after is None:
         return view
-    return replace(view, scope_log=(*view.scope_log, ScopeChange(seq, lane, files=files, after=after)))
+    change = ScopeChange(seq, lane, files=files, after=after, batch=body.get("batch"))
+    return replace(view, scope_log=(*view.scope_log, change))
 
 
 def _fold_touches(view: PlanView, ev: model.Event) -> PlanView:

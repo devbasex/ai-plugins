@@ -675,7 +675,11 @@ def overlap_pairs(own: PlanSide, others: Sequence[PlanSide], dirty: Collection[R
 
 
 def ordered_since(view: PlanView, lanes: Lanes, a: RowRef, b: RowRef, seq: int) -> bool:
-    """事象 `seq` より後の `after` の変更を順に当て、途中で 2 つの行の間に前後の鎖があったか。別の計画の組は偽。"""
+    """事象 `seq` より後の `after` の変更を順に当て、途中で 2 つの行の間に前後の鎖があったか。別の計画の組は偽。
+
+    同じ `batch` を持つ連続した変更（1 回で複数のレーンを変えた操作）はまとめて当て、まとめの後でだけ鎖を調べる。
+    操作の中の並びで現れる途中の状態は、利用者の意図に無いため（#5299）。
+    """
     if a.plan != view.machine_id or b.plan != view.machine_id:
         return False
     changes = [c for c in view.scope_log if c.row is None and c.after is not None and c.lane in view.lanes]
@@ -686,9 +690,11 @@ def ordered_since(view: PlanView, lanes: Lanes, a: RowRef, b: RowRef, seq: int) 
         edges = _order_graph(dataclasses.replace(view, lanes=specs), lanes)
         return not _concurrent(edges, (a.lane, a.row), (b.lane, b.row))
 
-    for change in changes:
-        if change.seq > seq:
-            after[change.lane] = change.after
-            if ordered():
-                return True
+    later = [c for c in changes if c.seq > seq]
+    for change, following in zip(later, [*later[1:], None]):
+        after[change.lane] = change.after
+        if change.batch is not None and following is not None and following.batch == change.batch:
+            continue
+        if ordered():
+            return True
     return False

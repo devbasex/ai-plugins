@@ -20,6 +20,8 @@ from ndf.progress import model
 # 並列開発計画とレーンの設定の形（レーンは同じファイルの $defs）と、スプリント実行計画の形
 PLAN_SCHEMA = "workflow/parallel-plan.schema.json"
 LANE_SCHEMA = PLAN_SCHEMA + "#/$defs/lane"
+# 複数のレーンの変更（`ndf lanes set --from` のファイル。#5299）
+LANE_CHANGES_SCHEMA = PLAN_SCHEMA + "#/$defs/lane_changes"
 SPRINT_PLAN_SCHEMA = "workflow/sprint-plan.schema.json"
 # 計画のファイルの種類 → 種類を決める最上位の欄とスキーマ（種類の語は created の source.kind に書く値と同じ）
 PARALLEL_PLAN, SPRINT_PLAN = "parallel_plan", "sprint_plan"

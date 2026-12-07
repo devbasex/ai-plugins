@@ -29,6 +29,7 @@ from ndf.core import actors, durable, merge_approval, places
 from ndf.progress import command, lane, model, store
 from ndf.progress.plan import (
     BY_HUMAN,
+    LANE_CHANGES_SCHEMA,
     LANE_SCHEMA,
     RELEASED,
     RETURNED,
@@ -43,7 +44,7 @@ from ndf.progress.plan import (
     answerable_request,
     answered_row,
     ask_request,
-    change_lane,
+    change_lanes,
     close_request,
     create_plan,
     gate_question,
@@ -198,9 +199,19 @@ def _cmd_lane_add(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict
 
 
 def _cmd_set(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
-    changes = {k: v for k, v in (("touches", a.touches), ("after", a.after)) if v is not None}
-    change_lane(conn, _pid(conn, repo, a.plan), a.lane, changes, a.reason, a.request)
-    return _ok(f"計画 {a.plan} のレーン {a.lane} を変えた", changes=changes)
+    """1 本のレーン（位置引数）か、複数のレーンの変更のファイル（`--from`。#5299）のどちらか一方を受ける。"""
+    if (a.lane is None) == (a.from_file is None):
+        raise PlanInputError("set にはレーンか --from <変更のファイル> のどちらか一方を渡す")
+    if a.from_file is None:
+        changes = {k: v for k, v in (("touches", a.touches), ("after", a.after)) if v is not None}
+        change_lanes(conn, _pid(conn, repo, a.plan), [(a.lane, changes)], a.reason, a.request)
+        return _ok(f"計画 {a.plan} のレーン {a.lane} を変えた", changes=changes)
+    if a.touches is not None or a.after is not None:
+        raise PlanInputError("set --from に --touches・--after を一緒に渡さない（変更のファイルに書く）")
+    doc = read_doc(Path(a.from_file), LANE_CHANGES_SCHEMA, "レーンの変更")
+    items = [(c["lane"], {k: c[k] for k in ("touches", "after") if k in c}) for c in doc["changes"]]
+    change_lanes(conn, _pid(conn, repo, a.plan), items, a.reason, a.request)
+    return _ok(f"計画 {a.plan} のレーン {'・'.join(n for n, _ in items)} を変えた", changes=dict(items))
 
 
 def _cmd_move(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:

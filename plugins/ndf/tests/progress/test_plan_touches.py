@@ -670,6 +670,24 @@ def test_an_after_added_and_removed_between_comparisons_is_seen():
     assert not lane.ordered_since(view, rows, a, lane.RowRef("q", "b", "r1"), 3)
 
 
+@pytest.mark.parametrize("batch", ["x", None])
+def test_a_batched_change_is_replayed_as_one_whatever_its_order(batch):
+    # #5299 の受け入れ条件 2: b が a を待つ設定を外し c を b の後へ置く一括の変更は、JSON の中の順番で結果を変えない
+    def since(*batched):
+        log = (
+            lane.ScopeChange(1, "b", after=("a",)),
+            *(lane.ScopeChange(5 + i, n, after=after, batch=batch) for i, (n, after) in enumerate(batched)),
+        )
+        view = _lane_view("a", "b", "c", scope_log=log)
+        rows = {n: [_row("pending")] for n in ("a", "b", "c")}
+        return lane.ordered_since(view, rows, lane.RowRef("p", "a", "r1"), lane.RowRef("p", "c", "r1"), 3)
+
+    drop, put = ("b", ()), ("c", ("b",))
+    assert since(drop, put) is False
+    # batch の無い変更は今と同じく 1 件ごとに調べ、途中の a → b → c を拾う
+    assert since(put, drop) is (batch is None)
+
+
 def test_a_marked_row_waits_for_its_design_record_its_comparison_and_an_open_notice():
     rows = {"a": [_row("pending")], "b": [_row("pending")]}
     waits = lambda view, name="a": lane.implementation_wait(view, rows, name, "r1")  # noqa: E731

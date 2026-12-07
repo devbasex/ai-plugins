@@ -102,13 +102,17 @@ class RowTouches:
 
 @dataclass(frozen=True)
 class ScopeChange:
-    """触る場所か `after` を変えた事象 1 件。`row` が None ならレーンの設定の変更。変えていない項目は None。"""
+    """触る場所か `after` を変えた事象 1 件。`row` が None ならレーンの設定の変更。変えていない項目は None。
+
+    `batch` は、複数のレーンを 1 回で変えた操作（`plan.change_lanes`）の事象どうしが同じ値を持つ識別子（#5299）。
+    """
 
     seq: int
     lane: str
     row: Optional[str] = None
     files: Optional[tuple[str, ...]] = None
     after: Optional[tuple[str, ...]] = None
+    batch: Optional[str] = None
 
 
 @dataclass(frozen=True)

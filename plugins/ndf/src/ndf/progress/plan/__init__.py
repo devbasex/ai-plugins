@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import graphlib
+import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ from ndf.progress.lane import launch, liveness
 from ndf.progress.plan import idle as idle_list
 from ndf.progress.plan.run_decide import not_skipped
 from ndf.progress.plan.files import (
+    LANE_CHANGES_SCHEMA as LANE_CHANGES_SCHEMA,
     LANE_SCHEMA as LANE_SCHEMA,
     PARALLEL_PLAN as PARALLEL_PLAN,
     PLAN_KINDS as PLAN_KINDS,
@@ -577,22 +579,64 @@ def _add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], how: _Adding)
 
 
 def change_lane(conn: sa.Connection, pid: str, name: str, changes: dict[str, Any], reason: str, request: Optional[str] = None) -> None:
-    """レーンの触る場所・after を変える。after の作業の名前は行のキーへ置き換えて書く（#4550）。決まりで新しく当たれば断る。"""
+    """レーンの触る場所・after を変える。1 件の `change_lanes` で、引数・結果・断り方は複数のときと同じ手順で決まる。"""
+    change_lanes(conn, pid, [(name, changes)], reason, request)
+
+
+def change_lanes(
+    conn: sa.Connection, pid: str, changes: Sequence[tuple[str, dict[str, Any]]], reason: str, request: Optional[str] = None
+) -> None:
+    """複数のレーンの触る場所・after を 1 回で変える（#5299）。`changes` はレーンの名前と変える値（`after` は入力した値）の組。
+
+    すべての変更を当てた後の計画に検査を 1 回だけかけ、変更前に無い誤りがあれば断る（トランザクションごと戻すので、
+    どのレーンも記録されない）。入れ替えの途中の状態は I13・I21 に当たるので、1 本ずつ変えると入れ替えられない。
+    after の作業の名前は行のキーへ置き換えて書く（#4550）。2 件以上のとき、全件の `lane_changed` に同じ `batch` を入れる。
+    """
+    # ロックを取り、読み直す
     lane.lock_plan(conn, pid)
     view, rows = lane.read_view(conn, pid)
-    if name not in view.lanes:
-        raise model.Refused(f"計画 {view.name} にレーン {name} は無い")
-    if not changes:
-        raise model.Refused("変える値が無い")
+    # レーン・重複・変える値・リクエストを確かめ、after を置き換える
+    _check_lanes(view, changes)
     _check_request(view, request)
-    if "after" in changes:
-        after, errs = resolve_after(changes["after"], _works_by_lane(view, rows), _gone_works(view, rows))
-        _refuse_if(errs)
-        changes = {**changes, "after": after}
+    resolved = _resolved_after(view, rows, changes)
     before = _errors_now(conn, pid)
-    drafts = [model.EventDraft("lane_changed", "organizer", name, reason=reason, payload=changes)]
+    # 件ごとに追記する
+    batch = {"batch": uuid.uuid4().hex} if len(resolved) > 1 else {}
+    drafts = [model.EventDraft("lane_changed", "organizer", name, reason=reason, payload={**body, **batch}) for name, body in resolved]
     _append(conn, pid, drafts + _close_request(request, reason))
+    # すべての追記の後に 1 回だけ検査する
     _refuse_if(_new_errors(conn, pid, before))
+
+
+def _check_lanes(view: lane.PlanView, changes: Sequence[tuple[str, dict[str, Any]]]) -> None:
+    """渡したレーンが計画にあり、重ならず、それぞれ変える値を持つか。当たれば `Refused`。"""
+    if not changes:
+        raise model.Refused("変えるレーンが無い")
+    seen: set[str] = set()
+    for name, body in changes:
+        if name not in view.lanes:
+            raise model.Refused(f"計画 {view.name} にレーン {name} は無い")
+        if name in seen:
+            raise model.Refused(f"レーン {name} を 2 回渡した")
+        seen.add(name)
+        if not body:
+            raise model.Refused("変える値が無い")
+
+
+def _resolved_after(
+    view: lane.PlanView, rows: lane.Lanes, changes: Sequence[tuple[str, dict[str, Any]]]
+) -> list[tuple[str, dict[str, Any]]]:
+    """after の作業の名前を行のキーへ置き換えた組を返す。置き換えられない値があれば、すべての誤りを載せて `Refused`。"""
+    works, gone = _works_by_lane(view, rows), _gone_works(view, rows)
+    out, errs = [], []
+    for name, body in changes:
+        if "after" in body:
+            after, found = resolve_after(body["after"], works, gone)
+            errs += found
+            body = {**body, "after": after}
+        out.append((name, body))
+    _refuse_if(errs)
+    return out
 
 
 def move_row(conn: sa.Connection, pid: str, src: tuple[str, str], dest: str, reason: str) -> str:

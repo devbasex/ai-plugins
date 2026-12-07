@@ -146,6 +146,14 @@ _SPRINT_PLAN_FILES_HELP = (
 )
 
 
+# `ndf lanes set --from` の説明（引数のスキーマと commands.md の生成元。#5299）
+_SET_FROM_HELP = (
+    "複数のレーンの変更を持つ JSON ファイル（形は parallel-plan.schema.json の $defs/lane_changes）。"
+    '{"changes": [{"lane": "<レーン>", "after": [...], "touches": [...]}, ...]} の形で、各件は after か touches の少なくとも 1 つを持つ。'
+    "すべてを当てた後の計画に検査を 1 回だけかけ、新しく当たればどのレーンも記録しない。レーンの位置引数・--touches・--after とは一緒に渡さない"
+)
+
+
 def _start_args(begin: argparse.ArgumentParser) -> None:
     """start の引数。"""
     # 計画のファイルを渡して始めるか、--resume で保存済みの計画を選ぶ。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`）
@@ -201,6 +209,19 @@ def _lane_add_parser(sub: Any) -> None:
     add.add_argument("--request")
 
 
+def _set_parser(sub: Any) -> None:
+    """`set` の引数。1 本のレーンか、複数のレーンの変更のファイルのどちらか一方。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`）。"""
+    st = sub.add_parser("set")
+    st.add_argument("plan")
+    one = st.add_argument("lane", nargs="?", help="変えるレーン（1 本）。--from とは一緒に渡さない")
+    st.add_argument("--touches", nargs="+")
+    st.add_argument("--after", nargs="*")
+    many = st.add_argument("--from", dest="from_file", help=_SET_FROM_HELP)
+    one.ndf_one_of = many.ndf_one_of = ("lane", "--from")
+    st.add_argument("--request")
+    st.add_argument("--reason", required=True)
+
+
 def _lanes_run_args(rn: argparse.ArgumentParser) -> None:
     """`run` の引数。`--instructed` は `start` が再開の指示を書いてから切り離して打つときに付ける（#4575）。"""
     rn.add_argument("plan")
@@ -231,13 +252,7 @@ def parser(row_commands: Mapping[str, RowCommand]) -> argparse.ArgumentParser:
         "--keeper-down-known", action="store_true", help="見守りプロセスが居ないことを通知済みとする（前の wait の next が渡す）"
     )
     _lane_add_parser(sub)
-    st = sub.add_parser("set")
-    st.add_argument("plan")
-    st.add_argument("lane")
-    st.add_argument("--touches", nargs="+")
-    st.add_argument("--after", nargs="*")
-    st.add_argument("--request")
-    st.add_argument("--reason", required=True)
+    _set_parser(sub)
     mv = sub.add_parser("move")
     for arg in ("plan", "from_lane", "row", "to_lane"):
         mv.add_argument(arg)
