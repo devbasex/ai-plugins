@@ -31,7 +31,7 @@ plugins/ndf/
 分け方の理由:
 
 - 設定のキーから並びを取り出す処理は、`ci_cli.py` の最上位の関数 `required_of` 1 つにする。プランの側（`invoke.py`）と `ndf ci watch` の側は、同じ規則で読む。規則は、キーを `.` で区切ったパスと、空でない文字列の並びである。プランの側は今の `_strings`・`definition.dig` を使い、`ndf ci watch` の側は `required_of` を使う。両者は「空でない並びか」の同じ判定を持つ。`ci_cli` から `progress` を import すると層の向きが逆になるので、`required_of` の docstring に `invoke._strings` と同じ判定であることを書く
-- コミットごとの並びは `HeadReader` が読んで覚える。HEAD が動いたことを知っているのが `HeadReader`（`pull` を読み直し、`local` への追いつきを待つ所）だからである（決定 1）
+- この設計では、コミットごとの並びを `HeadReader` が読んで覚える。`HeadReader` に置くのは、HEAD が動いたことを知っている所だからである（決定 1）。これまでも `HeadReader` は、`pull` を読み直し、PR の HEAD が `local` に追いつくのを待っている
 - `--test={{tests}}` を消すのは `steps.json` と `docs-ci.json` だけでなく、`release.json` も含める。差し込み `tests` を消すと、`release.json` の `ndf ci merge` の `--test={{tests}}` が埋まらずにプランを組めなくなる。`release.json` の `--test` は今も空の並びしか入らないので、消しても振る舞いは変わらない（設計書の「設計の結果」に足した）
 - `ndf ci watch` の引数が変わるので、生成物の `contracts/schemas/io/ci.args.schema.json` を作り直す。作り直しは `plugins/ndf/bin/ndf check --write-spec` で行う（手で直さない。設計書の「設計の結果」に足した）
 
@@ -87,7 +87,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `HeadReader` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 項目 `required_key: Optional[str] = None` と、SHA → 並びを覚える `_required_at: dict[str, list[str]]`、SHA → 読んだ設定の値を覚える `_project_at: dict[str, object]`（どちらも `field(default_factory=dict, init=False)`）を足す。`_project_at` は #4605 がテストのチェックを決めるときに使い、設定を 2 度読まない | 並びを、引数の名前か、待つコミットの設定のキーのどちらかから決める |
+| `HeadReader` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 項目 `required_key: Optional[str] = None` と、SHA → 並びを覚える `_required_at: dict[str, list[str]]`、SHA → 読んだ設定の値を覚える `_project_at: dict[str, object]`（どちらも `field(default_factory=dict, init=False)`）を足す。`_project_at` に値を入れるのは `_required_for` である。この設計の中では `_project_at` を読む所は無い。#4605 は、テストを走らせるチェックの名前を、待つコミットの設定とワークフローから決める変更である。#4605 はテストのチェックを決めるときに `_project_at` を読み、同じコミットの設定を 2 度読まない | 並びを、引数の名前か、待つコミットの設定のキーのどちらかから決める |
 | `HeadReader.__call__` | 同上 | 変更 | 変えない | 読む SHA（`pinned` か `pull.head_sha`）を決めた後、`required_key` があれば `_required_for(sha)` で `self.required` を決めてから `read` する。追いつきの待ち（`BEHIND`）を返す周は設定を読まない |
 | `HeadReader._required_for` | 同上 | 新設 | `(self, sha: str) -> list[str]` | SHA の `.ndf/project.json` を `GitHub.file_at(sha, PROJECT_FILE)` で読み、`required_of` でキーの並びを返す。同じ SHA は覚えた値を返す |
 | `GitHub.file_at` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(self, commit: str, path: str) -> Optional[str]` | 1 つのコミットのファイルの本文を読む（無ければ None）。照会が失敗したら、`aliased_partial` が返す `Unread.error`（元の `GitHubError`。`retry_after`・`status`・`unreached` を持つ）をそのまま上げる |
@@ -95,7 +95,7 @@ plugins/ndf/
 | `RequiredUnset` | 同上 | 新設 | `class RequiredUnset(Exception)`（項目 `key: str`・`sha: str`） | 待つコミットの設定にキーの並びが無いことを `_watch` へ知らせる |
 
 - `HeadReader._required_for`
-  - 事後条件: 返した並びは空でない。`self._required_at[sha]` に同じ並びがある
+  - 事後条件: 返した並びは空でない。`self._required_at[sha]` に同じ並びがある。`self._project_at[sha]` に、その SHA から読んだ設定の値がある
   - 副作用: GitHub の GraphQL の読み取り（SHA ごとに 1 回）
 - `required_of`
   - 事後条件: 本文が無い・JSON として読めない・キーのパスの途中が辞書でない・値が空の並びや文字列でない要素を含む並びなら None

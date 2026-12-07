@@ -4,7 +4,11 @@
 
 ## 何が起きたか
 
-2026-11-26、スプリント（ https://github.com/devbasex/ai-plugins/issues/1959 ）の実装の工程で、ユニット A1 の PR #4587 の cross-review が収束した後、ユニットの PR をスプリントブランチへマージする `ndf ci merge` が GitHub に断られた（HTTP 405）。PR が Draft（下書きの PR）のままだったためである。GitHub は Draft の PR のマージを受け付けない。supervisor が手で `gh pr ready` を実行して Draft を外し、マージを進めた（PR #4587 の記録では、2026-11-26 22:55 UTC に Draft が外されている）。
+2026-11-26、スプリント（ https://github.com/devbasex/ai-plugins/issues/1959 ）の実装の工程で、ユニット A1 の PR #4587 の cross-review が収束した後、ユニットの PR をスプリントブランチへマージする `ndf ci merge` が GitHub に断られた（HTTP 405）。PR が Draft（下書きの PR）のままだったためである。GitHub は Draft の PR のマージを受け付けない。工程はここで止まった。
+
+止まりを解いたのは、人ではなく supervisor（実装などの工程のまとまりを進める AI の実行主体）である。supervisor が、工程の仕組みの外の操作として手で `gh pr ready` を実行して Draft を外し、マージを進めた（PR #4587 の記録では、2026-11-26 22:55 UTC に Draft が外されている）。仕組みが自分で進めたのではない。
+
+この文書の「人の手当て」は、人か AI が工程の仕組みの外で行う操作を指す。元の Issue も、supervisor が手で `gh pr ready` を打った回避を「人手」と呼んでいる（「リクエスト（原文）」の「起きた例」と受け入れ条件）。
 
 ## 種類
 
@@ -52,7 +56,7 @@ PR #4587 で、cross-review が収束した後に `ndf ci merge --branch <ユニ
 
 ## なぜ困るか
 
-- Draft のユニットの PR があると、実装の工程が最後のマージで止まり、supervisor か conductor が手で Draft を外して実行し直す必要がある
+- Draft のユニットの PR があると、実装の工程が最後のマージで止まる。続けるには、supervisor か conductor（人間と対話してスプリント全体を進める AI のセッション）が、工程の仕組みの外で手で Draft を外し、工程を実行し直す必要がある
 - 手順書がありもしないステップ（`pr-draft`）を書いているので、手順書を読んだ AI が Draft の PR を作り、同じ形で止まりうる
 - 停止理由が `not_ci` なので、受けた側は Draft が原因だと結果から読み取れない
 

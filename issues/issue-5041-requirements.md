@@ -14,11 +14,11 @@ Issue の起票者は、前のジョブが終わってから作られるチェ�
 
 ## 今の姿
 
-`ndf progress` は、工程に入ったときに 1 度だけプランを組み、差し込みの値を `values.json` に保存する（`plugins/ndf/src/ndf/progress/invoke.py` の `prepare_plan`）。必須のチェックの並び（差し込み `required`）は、そのときの工程の worktree の `.ndf/project.json` の `ci.required_checks` から読む（同じファイルの `FILL_SOURCES`・`PROJECT_KEYS`）。
+`ndf progress` は、設計や実装などの工程ごとに、実行するステップの並び（プラン）をテンプレートから組み立てて実行する。プランは、工程に入ったときに 1 度だけ組む。テンプレートには `{{名前}}` の形で値を埋める所があり、プランを組むときに設定などから読んだ値をそこへ埋める。この値を差し込みの値と呼ぶ。`ndf progress` は、埋めた差し込みの値を `values.json` に保存する（`plugins/ndf/src/ndf/progress/invoke.py` の `prepare_plan`）。必須のチェックの並び（差し込み `required`）は、そのときの工程の worktree の `.ndf/project.json` の `ci.required_checks` から読む（同じファイルの `FILL_SOURCES`・`PROJECT_KEYS`）。
 
 設計と実装のプランは、PR を作る前にマージ先を作業ブランチへマージする（ステップ `base-merge`。`plugins/ndf/contracts/templates/design.json`・`impl.json`）。そのため PR の HEAD には、プランを組んだ時点の worktree に無かったマージ先の変更が入ることがある。必須のチェックの並びは組んだときの値のまま変わらない。
 
-CI の待ち（`ndf ci watch`）は、一覧にあるチェックがすべて終わった後も必須のチェックが現れなければ `missing`（停止理由 `precondition`）と判定する（`plugins/ndf/src/ndf/adapters/ci.py` の `read`）。後から作られるチェックは、ほかのチェックが動いている間は待つ（ https://github.com/devbasex/ai-plugins/issues/2317 ）。
+CI の待ち（`ndf ci watch`）は、PR の HEAD に付いているチェックがすべて終わった後も必須のチェックが現れなければ `missing`（停止理由 `precondition`）と判定する（`plugins/ndf/src/ndf/adapters/ci.py` の `read`）。後から作られるチェックは、ほかのチェックが動いている間は待つ（ https://github.com/devbasex/ai-plugins/issues/2317 ）。
 
 **根本原因**: プランを組んだ時点の必須のチェックの並びと、PR の HEAD の CI が作るチェックが食い違った。2026-12-01 の場面では次の順で起きた。
 
@@ -89,7 +89,10 @@ CI の待ちは、PR の HEAD の CI が作る必須のチェックを待つ。�
 
 含む:
 - プランを組んだ後、CI の待ちより前に、マージ先のマージで必須のチェックの設定が変わったときに、CI の待ちが待つ必須のチェック
-- 設計と実装の工程の CI の待ち（`ci-before-review`・`ci`）と、ほかの工程のプランの CI の待ち（同じ `ndf ci watch` を使うもの）
+- 設計と実装の工程の CI の待ち（`ci-before-review`・`ci`）と、同じ `ndf ci watch` を使うほかの CI の待ち。ほかの CI の待ちは、次の 3 種類である
+  - 工程「検査」「閉じ」「即時修正」「マージ」「確定仕様化」のプランの CI の待ち（テンプレートの `check.json`・`close.json`・`fix.json`・`merge.json`・`plan-to-spec.json`）
+  - 設計 PR の CI の待ち（ドキュメントレビュー。テンプレートの `docs-ci.json`）
+  - ドキュメント再構成の CI の待ち
 
 含まない:
 - 衝突した PR で `missing` と判定する形（ https://github.com/devbasex/ai-plugins/issues/4604 の要求仕様書で扱う）
@@ -112,7 +115,7 @@ CI の待ちは、PR の HEAD の CI が作る必須のチェックを待つ。�
 
 | 対象 | 影響 |
 | --- | --- |
-| 公開インタフェース | 変わらない（`ndf ci watch` と `ndf progress` の引数と結果 JSON の形は同じ） |
+| 公開インタフェース | ~~変わらない（`ndf ci watch` と `ndf progress` の引数と結果 JSON の形は同じ）~~ → 結果 JSON の形と `ndf progress` の引数は変わらない。`ndf ci watch` には、必須のチェックの並びを持つ設定のキーを受ける `--required-key` が増え、`--required` とどちらか一方を渡す形になる。`--required-key` と `--test` を一緒に渡すと、引数の誤り（`invalid`）になる。`--required` と `--test` を渡すこれまでの打ち方はそのまま使える（2026-12-07、設計の決定 1。設計書の「影響と危険」の「公開インターフェース」） |
 | 重さ | これまで、必須のチェックの設定が変わった直後に始まっていた工程が、CI の待ちで止まっていた。修正までの回避の手段は `ndf progress retry` で工程を実行し直すことである（差し込みの値が組み直される） |
 | データ | 変わらない |
 | 既存の振る舞い | この Issue の修正により、プランを組んだ後に必須のチェックの設定が変わったときに、CI の待ちが待つチェックが変わる。設定が変わらないときの振る舞いは同じ |

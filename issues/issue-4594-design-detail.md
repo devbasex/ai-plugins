@@ -2,6 +2,12 @@
 
 元の設計書: [issue-4594-design.md](./issue-4594-design.md)
 
+この文書で使う語:
+
+- **回**: ユニットの作業の 1 区切り。同じ HEAD についての実装のプランとマージの試みを束ねる。ユニットを始め直すと新しい回になり、HEAD が変われば `resume_of` が新しい回を始める。そのため、回の中では HEAD が変わらない
+- **回の保存先**: 回ごとに別のディレクトリ（コードの `round_dir`）。その回の実装のプランの結果・レビューした HEAD（`reviewed-head`）・マージの結果の記録（`merge.json`）・解除の記録（`ready.json`）を置く。`--ready` の値はこのディレクトリである
+- **呼び出し**: `ndf ci merge` を 1 回起動すること。1 つの回の中で、打ち直しのたびに新しい呼び出しになる。「Draft を外した呼び出し」は Draft を外す mutation を送った呼び出し、「打ち直しの呼び出し」は解除の記録がある状態で始まった呼び出しを指す
+
 ## モジュールマップ
 
 ```text
@@ -47,12 +53,18 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` に `--ready` を足し、Draft の解除と読み分けを流れへ入れる | `ci_ready` | モジュール | `_add_merge_options`（変更）、`_invalid_args`（変更）、`_merge`（変更）、`_merge_checked`（新設）、`_after_refusal`（新設） |
 | `plugins/ndf/contracts/causes/checks_pending.json` | 新設 | 停止理由 `checks_pending` の意味と打ち直しの扱い | 無し | 契約のファイル | 無し |
 | `plugins/ndf/contracts/schemas/io/ci.args.schema.json` | 変更 | 生成し直す | — | 生成物 | — |
-| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | `merge_unit` が `--ready` と `--ready-budget` を渡し、`checks_pending` を待ちとして上げる | `units_flow` | モジュール | `merge_unit`（変更）、`_ci_budget`（新設）、`_watching`（変更）、`_start_unit` の中の `merge`（変更） |
-| `plugins/ndf/src/ndf/progress/units_flow.py` | 変更 | チェックの待ちの例外を受け、時刻が来たら打ち直す | `units_queue` | `MergeRetry`（新設）、`_Flow` | `WAIT_KINDS`（変更）、`_Flow.settle`（変更）、`_Flow.poll`（変更）、`_Flow.result`（変更） |
+| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | `merge_unit` が `--ready` と `--ready-budget` を渡し、`checks_pending` を待ちとして上げる | `units_flow` | モジュール | `merge_unit`（変更）、`_ci_budget`（新設）、`_watching`（変更）、`_start_unit` の中の `merge`（変更）、`_start_unit` の中の `land`（変更） |
+| `plugins/ndf/src/ndf/progress/units_flow.py` | 変更 | チェックの待ちの例外を受け、時刻が来たら打ち直す。起動し直した後も打ち直しの時刻を守る | `units_queue` | `MergeRetry`（新設）、`RetryNote`（新設）、`_Flow` | `WAIT_KINDS`（変更）、`remerge`（変更）、`_Flow.settle`（変更）、`_Flow.poll`（変更）、`_Flow.result`（変更） |
 | `plugins/ndf/src/ndf/progress/units_queue.py` | 変更 | 待ちの一覧に、打ち直しの時刻を持つ「チェックの待ち」を足す | 無し | `Board` | `add_pending`（新設）、`due_pending`（新設）、`waiting`（変更）、`_target`（変更） |
 | `plugins/ndf/skills/development-workflow/SKILL.md` | 変更 | 「テストを CI に寄せる」の 4 から `pr-draft` を消し、ステップ `pr` の振る舞いを書く | 無し | 手順書 | 無し |
 
-クラス図は描き直さない。設計書には「構造」のセクションが無く、変える型は表のとおり 4 つ（`Pull`・`MergeOutcome`・`Board`・新設の型）である。
+クラス図は描き直さない。設計書には「構造」のセクションが無く、変える型は表の範囲に収まる。
+
+| 種類 | 数 | 型 |
+| --- | --- | --- |
+| 項目を足す既存の型 | 2 | `Pull`・`MergeOutcome` |
+| メソッドを足すか変える既存のクラス | 3 | `GitHub`・`_Flow`・`Board` |
+| 新設の型 | 8 | `ReadyMark`・`RollupRun`・`Rollup`（`github_merge.py`）、`ReadyRecord`・`ReadyHeld`・`Sorted`（`ci_ready.py`）、`MergeRetry`・`RetryNote`（`units_flow.py`） |
 
 ## PR を読む型（Draft と node ID）
 
@@ -213,7 +225,7 @@ plugins/ndf/
 
 | 引数 | 出所 |
 | --- | --- |
-| `merge_state` | Draft を外した回は、断られた後の `MergeOutcome.merge_state`。打ち直しの回は、`ndf ci merge` が最初に読んだ PR の `merge_state` |
+| `merge_state` | Draft を外した呼び出しでは、断られた後の `MergeOutcome.merge_state`。打ち直しの呼び出しでは、`ndf ci merge` が最初に読んだ PR の `merge_state` |
 | `rollup` | `GitHub.required_rollup`。PR の HEAD・マージ先と、そのコミットのチェックを同じ応答から読んだもの |
 | `budget` | `ndf ci merge` の引数 `--ready-budget`（秒）。無ければテンプレートの値の表（`contracts/templates/params.json`）の `ci_budget` の既定の秒 |
 | `grace` | `adapters/ci.py` の `no_checks_limit`（作業場所の設定の `ci.no_checks_seconds`、無ければ上限の設定 `ci.no-checks`） |
@@ -344,10 +356,10 @@ GitHub が示した秒を切り詰めない理由: 期限の時刻に起動し�
 | `_merge` | 同上 | 変更 | 変えない | まず `_invalid_args` を通す。誤りがあれば、`finish` を呼ばずにその結果を返す。`--ready` があれば `_merge_checked` に記録の入れ物を渡し、終わった後に `ci_ready.finish(回の保存先, 読んだか書いた記録, 結果)` を返す。無ければ `_merge_checked(args)` を返す |
 | `_merge_checked` | 同上 | 新設 | `(args: argparse.Namespace, held: Optional[ReadyHeld] = None) -> dict` | 今の `_merge` の本体。`--ready` があれば、PR を読む前に `ci_ready.round_evidence` を通す。承認の証跡と方式の確かめ（`_approval_of`・`ci_plan.method_check`）の後、`_send_merge` の直前に、Draft の PR は `ci_ready.mark`、記録のある Draft でない PR は `ci_ready.recover` と `sort_after_ready` を通し、送るときだけ今の流れへ進む。読んだか書いた記録は `held` に入れる |
 | `ReadyHeld` | `plugins/ndf/src/ndf/ci_ready.py` | 新設 | `dataclass(round_dir: Path, budget: float, record: Optional[ReadyRecord] = None)` | 1 回の `ndf ci merge` で使う回の保存先・期限の秒と、読んだか書いた記録を、`_merge` と `_merge_checked` の間で受け渡す |
-| `_after_refusal` | 同上 | 新設 | `(args: argparse.Namespace, hub: GitHub, got: _Reading, outcome: MergeOutcome, record: ReadyRecord, resend: Callable[[], MergeOutcome]) -> dict` | Draft を外した回で直接のマージを断られたとき、必須のチェックを読み分け、送るなら 1 回だけ送り直し、待つなら `checks_pending` を返す |
+| `_after_refusal` | 同上 | 新設 | `(args: argparse.Namespace, hub: GitHub, got: _Reading, outcome: MergeOutcome, record: ReadyRecord, resend: Callable[[], MergeOutcome]) -> dict` | Draft を外した呼び出しで直接のマージを断られたとき、必須のチェックを読み分け、送るなら 1 回だけ送り直し、待つなら `checks_pending` を返す |
 
 - `_merge_checked`
-  - 事後条件: Draft を外した回で送ったマージは最大 2 回、打ち直しの回は最大 1 回である。`--ready` が無い呼び出しと、記録の無い Draft でない PR では、今と同じ読み取りと送り方になる
+  - 事後条件: 送るマージは、Draft を外した呼び出しで最大 2 回、打ち直しの呼び出しで最大 1 回である。`--ready` が無い呼び出しと、記録の無い Draft でない PR では、今と同じ読み取りと送り方になる
   - 副作用: `ci_ready.mark`・`recover` を通じて記録のファイルと GitHub
 
 `_merge_checked` で PR の状態を変える前に確かめる証跡と順序は、次のとおりである。どれかで止まれば、mutation は送らない。
@@ -383,7 +395,7 @@ GitHub が示した秒を切り詰めない理由: 期限の時刻に起動し�
 
 承認と方式の確かめ（7・8）の後に置くのは、NDF が承認の不足や方式の誤りでマージを断る PR の Draft を外さないためである。7・8 の読み取りは突き合わせと mutation の間に入るが、その間の push とマージ先の変更は、mutation の応答の HEAD とマージ先の突き合わせ（`mark`）で見つける。手で呼んだときも同じ順で確かめる。`--reviewed` の値だけでは、ユニットのレビューや CI を経た証拠にならないので、2 で回の保存先の記録を確かめる。
 
-断られた後に `_after_refusal` へ入るのは、Draft を外した回で、`MergeOutcome` がマージされていないときだけである。ただし、`MergeOutcome` の種類が次のどれかなら入らない。キューの待ち（`MERGE_QUEUE_PENDING`）・`TARGET_MOVED`・方式の断り（`METHOD_REFUSED`）・承認の取り直しである。キューの待ちは今と同じ結果を返す（設計書のテスト設計の「キュー」の行）。
+断られた後に `_after_refusal` へ入るのは、Draft を外した呼び出しで、`MergeOutcome` がマージされていないときだけである。ただし、`MergeOutcome` の種類が次のどれかなら入らない。キューの待ち（`MERGE_QUEUE_PENDING`）・`TARGET_MOVED`・方式の断り（`METHOD_REFUSED`）・承認の取り直し（`merge_approval.STALE_KIND`。停止理由 `approval_stale`）である。キューの待ちは今と同じ結果を返す（設計書のテスト設計の「キュー」の行）。
 
 ### 異常系の処理
 
@@ -422,7 +434,17 @@ GitHub が示した秒を切り詰めない理由: 期限の時刻に起動し�
 
 再試行の上限: `retry_at` が `retry_since`＋スプリントで有効な `ci_budget`（`_ci_budget`）以降になるなら、`merge_unit` は `MergeRetry` を上げずに、今と同じ `UnitsStopped`（停止理由は `ndf ci merge` が返したもの）で止める。打ち直しは予約しない。解除の記録が無い段階の `infra_wait`（初めの PR の照会から利用上限が続く場合など）は `ndf ci merge` の期限の判定を通らないので、工程の側でこの上限をかける。解除の記録がある場合は、`ndf ci merge` の期限とこの上限の早いほうで止まる。
 
-起動し直したときの順序: `land` は回の保存先を持っているので、`merge.json` から `kind`・`detail`・`retry_at`・`retry_since` を読み、`RetryNote` にして `remerge` に渡す（`Ticket.record` はユニットの下の `queue.json` を指し、回の `merge.json` を指さないため、`remerge` 自身には探させない）。`remerge` は PR を読む（`read([number])`）より前に `RetryNote.retry_at` を見る。まだ来ていなければ、PR も読まず `ndf ci merge` も打たずに、`MergeRetry` を上げる。その `MergeRetry` には、保存した `kind`・`detail` と、残りの秒（`RetryNote.retry_at`−今の時刻）を `retry_after` に入れた `Ticket`（元の `Ticket` を `_replace(retry_after=残りの秒)` で写したもの）を付ける。GitHub が示した時刻より早く照会を送らないためである。
+起動し直したときの順序: `land` は、`_start_unit` の中でプランの呼び出しの結果を受け取り、マージへ進める関数である（起動し直したときは結果が無い `land(None)` で呼ばれる）。起動し直したときは、次の順に進む。
+
+1. `land` が、回の保存先の `merge.json` から `kind`・`detail`・`retry_at`・`retry_since` を読む
+2. `land` が、読んだ値を `RetryNote` にして `remerge` に渡す
+3. `remerge` が、PR を読む（`read([number])`）より前に `RetryNote.retry_at` を見る
+4. `retry_at` がまだ来ていなければ、`remerge` は PR も読まず `ndf ci merge` も打たずに、`MergeRetry` を上げる。その `MergeRetry` には、保存した `kind`・`detail` と `Ticket` を付ける。`Ticket` は、元の `Ticket` を `_replace(retry_after=残りの秒)` で写したもので、残りの秒は `RetryNote.retry_at`−今の時刻である
+5. `retry_at` を過ぎていれば、`remerge` は今と同じく PR を読み、`ticket.resend()` を打つ
+
+`merge.json` を `land` が読む理由: `land` は回の保存先を持っている。`remerge` が受ける `Ticket.record` はユニットの下の `queue.json` を指し、回の `merge.json` を指さない。そのため、`remerge` 自身には探させない。
+
+`remerge` が PR を読む前に時刻を見る理由: GitHub が示した時刻より早く照会を送らないためである。
 
 秒を `Ticket` に入れる理由: 待ちの一覧へ載せる `Board.add_pending` は `ticket.retry_after` だけを読み、`MergeRetry`（`UnitsStopped`）自身の `retry_after` は読まない。元の `Ticket` をそのまま付けると残りの秒が捨てられ、方針 `test-triage.check-wait` の最初の間隔の後に `_Flow.poll` が `ticket.resend()` を打ってしまう。`merge_unit` が上げた `MergeRetry` も同じで、`_start_unit` の中の `merge` が付ける `Ticket` の `retry_after` に、`ndf ci merge` が返した `retry_after` を入れる。
 
@@ -433,8 +455,8 @@ GitHub が示した秒を切り詰めない理由: 期限の時刻に起動し�
 | `merge_unit` | `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 変えない | `ndf ci merge` に `--ready <round_dir>` と `--ready-budget <秒>` を足す。結果が `checks_pending` か、`retry_after` 付きの `infra_wait` なら、再試行の上限の内のときだけ、`merge.json` に `kind`・`detail`・`retry_at`・`retry_since` を書いて `units_flow.MergeRetry` を上げる。上限を超えるなら今と同じ `UnitsStopped` |
 | `land`（`_start_unit` の中） | 同上 | 変更 | 変えない | 打ち直しのとき、回の保存先の `merge.json` から `RetryNote` を作り、`remerge` に渡す |
 | `RetryNote` | `plugins/ndf/src/ndf/progress/units_flow.py` | 新設 | `NamedTuple(kind: str, detail: str, retry_at: float, since: float)` | 起動し直した後の打ち直しに渡す、保存済みの停止理由・打ち直しの時刻・再試行を始めた時刻 |
-| `_ci_budget` | 同上 | 新設 | `(ctx: Context) -> float` | スプリントで有効な `ci_budget` の秒（`ctx.run.overrides` にあればその値、無ければ `params.json` の既定）。`_watching` と `merge_unit` が使う |
-| `_start_unit` の中の `merge` | 同上 | 変更 | 変えない | `Queued` と同じく、`MergeRetry` にも打ち直しの `Ticket` を付けて上げ直す。`Ticket.retry_after` には `MergeRetry` の `retry_after`（`ndf ci merge` が返した秒）を入れる |
+| `_ci_budget` | `plugins/ndf/src/ndf/progress/units_invoke.py` | 新設 | `(ctx: Context) -> float` | スプリントで有効な `ci_budget` の秒（`ctx.run.overrides` にあればその値、無ければ `params.json` の既定）。`_watching` と `merge_unit` が使う |
+| `_start_unit` の中の `merge` | `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 変えない | `Queued` と同じく、`MergeRetry` にも打ち直しの `Ticket` を付けて上げ直す。`Ticket.retry_after` には `MergeRetry` の `retry_after`（`ndf ci merge` が返した秒）を入れる |
 | `MergeRetry` | `plugins/ndf/src/ndf/progress/units_flow.py` | 新設 | `class MergeRetry(UnitsStopped)`（項目 `ticket: units_queue.Ticket`。`kind` は `checks_pending` か `infra_wait`） | 時刻を置いてマージだけを打ち直すユニット（Draft を外した後のチェックの待ちと、Draft の解除・解除の後の読み取りの一時的な失敗） |
 | `remerge` | 同上 | 変更 | 引数 `retry: Optional[RetryNote] = None` を足す | PR を読む前に `retry.retry_at` を見る。まだ来ていなければ、PR を読まず `ndf ci merge` も打たずに、`retry.kind`・`retry.detail` と、残りの秒を `retry_after` に入れた `Ticket`（元の `Ticket` の `_replace`）を付けた `MergeRetry` を上げる。`ticket.resend()` が上げた `MergeRetry` は `Unconfirmed` に包まずにそのまま上げる |
 | `WAIT_KINDS` | 同上 | 変更 | `("infra_wait", MERGE_QUEUE_PENDING, CHECKS_PENDING)` | 打ち直しで続く停止理由に `checks_pending` を足す |

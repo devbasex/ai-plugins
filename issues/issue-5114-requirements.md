@@ -4,13 +4,15 @@
 
 ## 何が起きたか
 
-2026-12-02、Issue #5042（ https://github.com/devbasex/ai-plugins/issues/5042 ）のユニットの PR #5102 の実装の工程で、ユニットのレビュー（cross-review）が手元で走らせる関連テストが落ち、`test_failed` で止まった。落ちたのは `plugins/ndf/tests/checks/test_run.py` の 7 件で、どれも「ruff の結果を読めない」（停止理由 `config_broken`）だった。#5042 の変更を含まない worktree でも同じ 7 件が落ち、PR の CI の `pytest` は通っていた。
+ユニットは、実装の工程がスプリントの作業を分けた単位である。ユニットごとに PR を作り、レビューを通してからスプリントブランチへマージする。ユニットの PR には、AI が PR ごとにレビュー（cross-review）を行う。
 
-レビューが走らせたコマンドは `uv run --frozen --project . --all-extras pytest <ファイル…>` で、リポジトリの根の Python の環境を使う。根の環境には ruff が入っていない。conductor が worktree へ `uv sync --frozen --all-extras --group lint` を実行して ruff を入れると、20 件通った。止まった後、conductor が環境の不足に気づくまで数十分から 1 時間かかった。
+2026-12-02、Issue #5042（ https://github.com/devbasex/ai-plugins/issues/5042 ）のユニットの PR #5102 の実装の工程で、このレビューが手元で走らせる関連テストが落ち、`test_failed` で止まった。落ちたのは `plugins/ndf/tests/checks/test_run.py` の 7 件で、どれも「ruff の結果を読めない」（停止理由 `config_broken`）だった。#5042 の変更を含まない worktree でも同じ 7 件が落ち、PR の CI の `pytest` は通っていた。
+
+レビューが走らせたコマンドは `uv run --frozen --project . --all-extras pytest <ファイル…>` で、リポジトリの根の Python の環境を使う。当時、このコマンドで作られる根の環境には ruff が入っていなかった。ruff は開発用の依存のまとまり `lint` にだけあり、このコマンドでは入らないためである（2026-12-07 の時点でも同じ。「今の姿」の表）。スプリントの進行を受け持つ AI（conductor）が worktree へ `uv sync --frozen --all-extras --group lint` を実行して ruff を入れると、20 件通った。止まった後、conductor が環境の不足に気づくまで数十分から 1 時間かかった。
 
 ## 種類
 
-不具合（ユニットのレビューは、差分に関連するテストを CI と同じように手元で走らせて合否を決めると定めているのに、テストのファイルによっては CI と違う環境で走り、コードに問題が無くても落ちるため）
+不具合。cross-review の手順は、ユニットのレビューで差分に関連するテストを手元で走らせ、その結果で合否を決めると定めている。2026-12-01 の設定の直し（#5081）を含まないスプリントでは、`plugins/ndf/tests/` のテストのファイルが CI と違う環境で走り、コードに問題が無くても落ちた。今の main の設定ではこの失敗は起きない（「今の姿」）。
 
 ## 今の姿
 
@@ -35,7 +37,7 @@ cross-review が各ラウンドで走らせるテストは、`test.ci.only` が�
 | 新しい worktree で、上のコマンドで `test_run.py` を走らせる | 20 件通った |
 | 新しい worktree で、Issue の再現手順のコマンド（根の環境）で同じファイルを走らせる | 7 件落ちた（「ruff が無い」） |
 
-今の設定では、報告の形はマージ先が 6de2137cc を含むスプリントでは起きない。根の環境のテストで ruff を使うものは `scripts/tests/test_check_lint.py` だけで、これは ruff を `scripts/check-lint.sh` 経由で呼び、そのスクリプトが自分で `lint` のまとまりを入れて起動する。
+今の設定では、マージ先が 6de2137cc を含むスプリントで、報告された失敗（`plugins/ndf` のテストが根の環境で走って落ちること）は起きない。根の環境のテストで ruff を使うものは `scripts/tests/test_check_lint.py` だけで、これは ruff を `scripts/check-lint.sh` 経由で呼び、そのスクリプトが自分で `lint` のまとまりを入れて起動する。
 
 ## 事象
 
@@ -84,7 +86,9 @@ uv run --frozen --project . --all-extras pytest plugins/ndf/tests/checks/test_ru
 
 含まない:
 - 根の環境の suite のコマンドへ `lint` のまとまりを足すこと（今の設定では、根の環境で走るテストに ruff を直接使うものが無いため）
-- cross-review が各ラウンドで走らせるテストの選び方が、補助のファイルや `conftest.py` を引数に入れる件と、`RUNNER_TEMP` を前提にする件（#5081 で扱った）
+- #5081 で扱った次の 2 つの問題。どちらも cross-review が各ラウンドで手元で走らせるテストで起きる
+  - 関連テストの選び方が、テストでない補助のファイル（子プロセス用の `plugins/ndf/tests/core/_durable_run.py` など）や `conftest.py` を pytest の引数に入れ、それらの取り込みで ERROR になる問題
+  - `scripts/tests/test_plugin_deps.py` のテストが環境変数 `RUNNER_TEMP` を設定せずに使い、GitHub Actions の外では書き込み先が `/changed` になって落ちる問題
 - 設定をマージ先のコミットから読む仕組みそのもの（マージ先の設定と合わせて走らせるための決まりで、この不具合の原因ではないため）
 
 ## 受け入れ条件

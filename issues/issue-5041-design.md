@@ -62,12 +62,15 @@ graph TD
 
 この設計では、次のように変える。
 
-- `ndf ci watch` は、必須のチェックを `--required`（名前の並び）か `--required-key`（設定のキー）のどちらか一方で受ける。`--required-key` を受けたら、チェックを読むコミットの `.ndf/project.json` を GitHub から読み、そのキーの並びを待つ
-- 待つ間に PR の HEAD が動いたら、新しいコミットの設定を読み直す。push の直後は、GitHub の PR がまだ前のコミットを指していることがある。そのため、PR の HEAD が手元で push したコミットに追いついた時点も、HEAD が動いたときに数える（今の `HeadReader` が追いつきを待つ所）
-- キーに並びが無いコミットでは、待たずに停止理由 `precondition` で止まり、説明にキーと読んだコミットを書く
-- `--required-key` で待つときは、テストを走らせるチェックの名前も、同じコミットの設定とワークフローから決める。決める処理は #4605 の設計（ https://github.com/devbasex/ai-plugins/issues/4605 ）が足す。必須のチェックの並びとテストのチェックの名前に、別のコミットの値を混ぜないためである
-- 手で名前を渡す呼び出しは、`--required` と `--test` の名前をそのまま使い、設定を読まない。`--required-key` と `--test` を一緒に渡すと、PR を読む前に引数の誤り（`invalid`）で止まる
-- プランの差し込み `required`（並び）は使われなくなるので消し、差し込み `required_key`（キー）に置き換える。テンプレートの `--test={{tests}}` と差し込み `tests` も、`--required-key` と組めないので消す
+- この設計では、`ndf ci watch` は、必須のチェックを `--required`（名前の並び）か `--required-key`（設定のキー）のどちらか一方で受ける。`--required-key` を受けたら、チェックを読むコミットの `.ndf/project.json` を GitHub から読み、そのキーの並びを待つ
+- この設計では、待つ間に PR の HEAD が動いたら、新しいコミットの設定を読み直す。push の直後は、GitHub の PR がまだ前のコミットを指していることがある。これまでも `HeadReader` は、PR の HEAD が手元で push したコミットに追いつくのを待っていた。この設計では、追いついた時点も HEAD が動いたときに数え、そのコミットの設定を読む
+- この設計では、キーに並びが無いコミットを読んだら、待たずに停止理由 `precondition` で止まる。説明には、キーと読んだコミットを書く
+- 手で名前を渡す呼び出しは、これまでと同じく `--required` と `--test` の名前をそのまま使い、設定を読まない
+- この設計では、`--required-key` と `--test` を一緒に渡すと、PR を読む前に引数の誤り（`invalid`）で止まる
+- この設計では、プランの差し込み `required`（並び）は使われなくなるので消し、差し込み `required_key`（キー）に置き換える。テンプレートの `--test={{tests}}` と差し込み `tests` も、`--required-key` と組めないので消す
+- `--required-key` で待つときに、テストを走らせるチェックの名前を、必須のチェックの並びと同じコミットの設定とワークフローから決める。必須のチェックの並びとテストのチェックの名前に、別のコミットの値を混ぜないためである。決める処理は、この設計では足さない。#4605 の設計（ https://github.com/devbasex/ai-plugins/issues/4605 ）が足す
+
+この設計だけが入り、#4605 がまだ入っていない間も、テストの落ちの読み方はこれまでと変わらない。これまでも差し込み `tests` を埋める所が無く、プランの CI の待ちには `--test` が 1 つも渡っていなかった（#4605 の設計書の「今の姿」）。そのため、テストのチェックの落ちは、これまでと同じくテスト以外の落ち（`check_failed`）と読まれる。#4605 の単位は、同じスプリントの中で、この設計の単位の後にマージする（実装計画の「レビューの単位」）。
 
 ## 決定の記録
 
@@ -140,8 +143,8 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5041 | 実装する | — | `plugins/ndf/src/ndf/ci_cli.py::_watch_parser`、`plugins/ndf/src/ndf/ci_cli.py::HeadReader`、`plugins/ndf/src/ndf/ci_cli.py::_watch`、`plugins/ndf/contracts/templates/release.json`（差し込み `tests` を消すため）、`plugins/ndf/contracts/schemas/io/ci.args.schema.json`（生成し直す）、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/units_invoke.py::unit_run`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/contracts/templates/` の `design.json`・`impl.json`・`check.json`・`close.json`・`fix.json`・`merge.json`・`plan-to-spec.json`（`params` の宣言）、`plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`（新設）、`plugins/ndf/tests/progress/test_invoke_required_key.py`（新設） |
+| #5041 | 実装する | — | `plugins/ndf/src/ndf/ci_cli.py::_watch_parser`、`plugins/ndf/src/ndf/ci_cli.py::HeadReader`、`plugins/ndf/src/ndf/ci_cli.py::_watch`、`plugins/ndf/src/ndf/adapters/github.py::GitHub.file_at`（新設）、`plugins/ndf/contracts/templates/release.json`（差し込み `tests` を消すため）、`plugins/ndf/contracts/schemas/io/ci.args.schema.json`（生成し直す）、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/units_invoke.py::unit_run`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/contracts/templates/` の `design.json`・`impl.json`・`check.json`・`close.json`・`fix.json`・`merge.json`・`plan-to-spec.json`（`params` の宣言）、`plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`（新設）、`plugins/ndf/tests/progress/test_invoke_required_key.py`（新設） |
 
 ## 外部の調査
 
-省く: 外部の判断が必要ない変更である。必須のチェックの並びをどのコミットの設定から読むかは、NDF の設定 `.ndf/project.json` の取り決めだけで決まる。設定のファイルは、既存の `GitHub.files_at` と同じ選択でコミットを指定して読む（照会の誤りを保つ `GitHub.file_at` を足す）。
+省く: 外部の判断が必要ない変更である。必須のチェックの並びをどのコミットの設定から読むかは、NDF の設定 `.ndf/project.json` の取り決めだけで決まる。設定のファイルは、既存の `GitHub.files_at` と同じ選択でコミットを指定して読む。そのために、`plugins/ndf/src/ndf/adapters/github.py` に `GitHub.file_at` を足す。`file_at` は、照会に失敗したら、`GitHub.aliased_partial` が返した元の `GitHubError` をそのまま上げる。`files_at` は失敗したコミットを SHA の集合で返し、元の誤りを捨てる。元の誤りを上げれば、GitHub が回復時刻を返した利用上限で、`ndf ci watch` が回復時刻（`retry_after`）付きの `infra_wait` を返せる（詳細設計書の「待つコミットの設定から並びを読む」）。
