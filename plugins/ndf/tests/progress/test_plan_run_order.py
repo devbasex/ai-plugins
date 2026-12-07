@@ -234,7 +234,7 @@ def _side(seen, merge_seq):
 def test_5298_every_row_is_compared_again_once_after_the_list_changes():
     every = {lane.RowRef("p", n, "r1") for n in ("a", "b")}
     assert touches._compared_pairs(_side({"p": 5}, 7), touches_peers._Peers())[1] == every
-    # 同じ一覧の版では、次の観測で比べ直さない
+    # 一覧が変わっていなければ、次の観測では比べ直さない
     assert touches._compared_pairs(_side({"p": 8}, 7), touches_peers._Peers())[1] == set()
 
 

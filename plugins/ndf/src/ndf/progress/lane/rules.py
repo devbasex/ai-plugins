@@ -309,12 +309,10 @@ def design_listed(view: PlanView, body: Mapping[str, Any]) -> bool:
     表示値ごとに、判定の材料（`design_pairs` の同じ `label` の要素）が 1 つ以上あり、すべて `pair_solvable` が真のときだけ真。
     材料の無い表示値と、材料を持たない前の形の知らせは、マージで解けないとして数える。
     """
-    labels = body.get("design_files") or []
-    pairs = body.get("design_pairs") or []
-    if not labels:
+    if "design_pairs" not in body or "design_files" not in body or not body["design_files"]:
         return False
-    for label in labels:
-        found = [p for p in pairs if p["label"] == label]
+    for label in body["design_files"]:
+        found = [p for p in body["design_pairs"] if p["label"] == label]
         if not found or not all(pair_solvable(view, p) for p in found):
             return False
     return True

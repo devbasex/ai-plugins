@@ -48,5 +48,6 @@ def write_order(conn: Any, plan_id: str, request: str) -> dict[str, Any] | None:
         table._append(conn, plan_id, [draft])
         out = {**out, "lane": later, "after": ref}
     reason = ORDER_REASONS[word].format(lane=later, after=ref)
-    table.close_request(conn, plan_id, request, reason, model.WORKFLOW_ACTOR, rule=word)
+    # 閉じるイベントに結果の語 `rule` を載せる。知らせが開いていることは、ロックの下の読み直しで確かめた
+    table._append(conn, plan_id, table._close_request(request, reason, model.WORKFLOW_ACTOR, {"rule": word}))
     return out

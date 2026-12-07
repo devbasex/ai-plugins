@@ -183,13 +183,19 @@ def _pair_key(pair: Mapping[str, Any]) -> tuple[Any, ...]:
     return pair["label"], a["value"], a["literal"], b["value"], b["literal"], pair["same_repo"]
 
 
+def _saved_pairs(request: Optional[lane.Request]) -> list[dict[str, Any]]:
+    """知らせに保存した `design_pairs`。知らせが無いか、`design_pairs` を持たない前の形なら空。"""
+    if request is None or "design_pairs" not in request.body:
+        return []
+    return list(request.body["design_pairs"])
+
+
 def _kept_pairs(current: Optional[lane.Request], overlap: Overlap, design: set[str]) -> list[dict[str, Any]]:
     """知らせに保存する `design_pairs`（#5298）。`design` の表示値ごとに、今回の観測にあれば今回の組で置き換え、
     無ければ開いている知らせ `current` の組を引き継ぐ。`design` に無い表示値の組は含めない。"""
     observed = {p["label"] for p in overlap.design_pairs}
-    before = current.body["design_pairs"] if current is not None and "design_pairs" in current.body else []
     kept = [dict(p) for p in overlap.design_pairs if p["label"] in design]
-    kept += [dict(p) for p in before if p["label"] in design and p["label"] not in observed]
+    kept += [dict(p) for p in _saved_pairs(current) if p["label"] in design and p["label"] not in observed]
     return sorted(kept, key=_pair_key)
 
 
@@ -222,7 +228,7 @@ def _overlap_notice(
         design = {p["label"] for p in overlap.design_pairs} | newly
     elif fresh or newly - (waiting if held else set()):
         design = waiting | newly
-    elif current is not None and _kept_pairs(current, overlap, waiting) != list(current.body.get("design_pairs", [])):
+    elif current is not None and _kept_pairs(current, overlap, waiting) != _saved_pairs(current):
         design = waiting
     else:
         return None, None

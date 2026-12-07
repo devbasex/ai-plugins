@@ -142,7 +142,7 @@ def test_5298_the_list_is_read_only_after_the_checks_that_already_close_with_bas
 
 
 def test_5298_same_label_from_another_pair_is_judged_by_its_own_pair():
-    # レーン a が `docs/` と `docs`、b が `docs/` を宣言した組。（docs/, docs/）はパスに決まらないので解けない
+    # レーン a が `docs/` と `docs`、b が `docs/` を触る場所に書いた組。（docs/, docs/）はパスに決まらないので解けない
     pairs = [_pair("docs", "docs", "docs/", literal=False), _pair("docs", "docs/", "docs/", literal=False)]
     assert not rules.design_listed(_listed_view(("docs",)), _listed_notice(["docs"], pairs))
     # 一覧に否定があれば、接頭辞どうしは解けず、リテラルどうしは解ける
@@ -174,7 +174,7 @@ def test_5298_the_overlap_carries_the_pairs_that_made_the_design_overlap():
     got = {(o.own.lane, o.other.lane): o.design_pairs for o in lane.overlap_pairs(side, (), every)}
     item = {"label": md, "a": {"value": md, "literal": False}, "b": {"value": md, "literal": False}}
     assert got[("a", "b")] == ({**item, "same_repo": True},)
-    # 計画のリポジトリの外を宣言したレーンを含む組は、一覧に当たってもマージで解けると数えない
+    # 計画のリポジトリの外で動くレーンを含む組は、一覧に当たってもマージで解けると数えない
     assert got[("a", "c")] == ({**item, "same_repo": False},)
 
 

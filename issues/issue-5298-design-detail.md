@@ -17,7 +17,7 @@ progress/
 │   └── __init__.py        read_view（判定の入力の印）・公開する名前
 └── plan/
     ├── merge_sync.py *    設定ファイルを読む・計画の記録へ同期する
-    ├── __init__.py        change_lanes ほかの書き込みに同期を入れる・close_request
+    ├── __init__.py        change_lanes ほかの書き込みに同期を入れる
     ├── cli.py             前処理・結果の warnings
     ├── cli_parser.py      引数の定義の help=（#5299 が cli.py から移した先）
     ├── touches.py         観測の同期・比べ直しの条件
@@ -47,7 +47,7 @@ progress/
 | `plugins/ndf/src/ndf/progress/lane/rules.py` | 変更 | マージで解ける重なりを判定し、I13・知らせの材料・既定の順序に使う | `lane/types`、`lane/merge_files` | `rules` | `overlap_path`、`merge_solvable`、`pair_solvable`、`design_listed`、`_touch_pairs`、`_touch_hits`、`_id_pair_errors`、`_hits`、`overlap_pairs`、`default_order` |
 | `plugins/ndf/src/ndf/progress/lane/__init__.py` | 変更 | 計画の読み込みで判定の入力の印を作る | `lane/fold` | `lane` | `read_view`（中身だけ。名前の再公開を足す） |
 | `plugins/ndf/src/ndf/progress/plan/merge_sync.py` | 新設 | 設定ファイルの一覧を読み、計画の記録の最後の値と違えば追記する | `adapters/git`、`contracts`、`lane` | `merge_sync` | `read_merge_files`、`sync_merge_files` |
-| `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | レーンの変更・追加・計画の作成と始め直しで、ロックの直後に同期する | `plan/merge_sync` | `plan` | `change_lanes`、`change_lane`、`create_plan`、`start_plan`、`add_lane`、`close_request`。ほかに、引数 `merge` を受け渡すために引数と呼び出しだけを変える関数: `_add_lane`・`_init`・`start_from`・`resume_plan` |
+| `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | レーンの変更・追加・計画の作成と始め直しで、ロックの直後に同期する | `plan/merge_sync` | `plan` | `change_lanes`、`change_lane`、`create_plan`、`start_plan`、`add_lane`。ほかに、引数 `merge` を受け渡すために引数と呼び出しだけを変える関数: `_add_lane`・`_init`・`start_from`・`resume_plan` |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | 設定ファイルを前処理で読み、診断を結果の `warnings` へ載せる | `plan/merge_sync` | `cli` | `_read_merge_files`、`_warn_merge_files`。ほかに、引数 `merge` を受け渡すために呼び出しだけを変える関数: `_cmd_set`・`_cmd_lane_add`・`_cmd_create` |
 | `plugins/ndf/src/ndf/progress/plan/cli_parser.py` | 変更 | `ndf lanes set` の `--touches` の説明に、一覧のファイルの重なりを数えないことを足す | なし | `cli_parser` | `parser`（`help=` だけ） |
 | `plugins/ndf/src/ndf/progress/plan/touches.py` | 変更 | 観測で一覧を同期し、一覧が変わったら全行を比べ直す | `plan/merge_sync` | `touches` | `_one_round`、`_compare_body`、`compare_overlaps`、`_compared_pairs`、`Cycle.merge_source`（欄） |
@@ -237,8 +237,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `_overlap_notice` | `plan/touches_decide.py` | 変更 | `(view, key, overlap, newly, held, context) -> tuple[Optional[str], Optional[dict]]` | 変える前は、新しいファイルか新しい待ちが無ければ知らせを出さなかった。変えた後は、保存する組が変わったとき、または `listed` で閉じた組に今の一覧で解けない組があるときも出す。知らせの中身に `design_pairs` を足す |
 | `overlap_notices` | `plan/touches_decide.py` | 変更 | `(view, overlaps, dirty, context)`（同じ） | `view` を `_overlap_notice` へ渡す |
 | `_compared_pairs` | `plan/touches.py` | 変更 | `(own, peers) -> tuple[list[Overlap], set[RowRef]]`（同じ） | 変える前は、前回の比較より後に `after` の変更があれば全行を比べ直した。変えた後は、前回の比較より後に `merge_files_set` があるときも全行を比べ直す |
-| `write_order` | `plan/run_order.py` | 変更 | `(conn, plan_id, request) -> Optional[dict]`（同じ） | 変える前は `after` を足すか、理由を書いて閉じた。変えた後は、`listed` なら足さずに閉じ、足すときは足した組を記録する条件（下）に従う。閉じるイベントに結果の語を載せる |
-| `close_request` | `plan/__init__.py` | 変更 | `(conn, pid, key, reason, actor="organizer", level=None, rule=None) -> None` | 引数 `rule` を足し、あれば閉じるイベントの中身へ載せる |
+| `write_order` | `plan/run_order.py` | 変更 | `(conn, plan_id, request) -> Optional[dict]`（同じ） | 変える前は `after` を足すか、理由を書いて閉じた。変えた後は、`listed` なら足さずに閉じ、足すときは足した組を記録する条件（下）に従う。閉じるイベント（中身の `rule` に結果の語）は `plan._close_request` で作って書く。`close_request` は引数が上限（6 個）に達しているので変えない |
 
 - `design_listed`
   - 事後条件: `design_files` が空でなく、`design_files` の各表示値に `design_pairs` の要素が 1 つ以上あり、すべての要素で `pair_solvable` が真のときだけ真。この変更の前に開いた、`design_pairs` の無い知らせでは偽。材料の無い表示値があれば偽
