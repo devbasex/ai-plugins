@@ -533,3 +533,24 @@ def test_settings_approved_is_overturned_by_a_later_refusal(root: Path, st: stor
     _answer(st, root, got)
     _answer(st, root, got, "refused")
     assert not issues_ask.settings_approved(st, root, root, sha)
+
+
+def test_cli_migrate_moves_an_untracked_document_after_the_answer_and_not_before(
+    root: Path, sprint: str, capsys: pytest.CaptureFixture[str], last_result: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ndf.domains.records import cli as records_cli
+
+    _memo(root, "issues/issue-7-design.md", "設計\n")
+    monkeypatch.setenv("NDF_MACHINE_ID", sprint)
+    records_cli.main(["issues", "propose", "--operation", "migrate"])
+    asked = last_result(capsys.readouterr().out)
+    records_cli.main(["issues", "migrate"])
+    before = last_result(capsys.readouterr().out)
+    assert [i["reason"] for i in before["items"] if i["category"] == "left"] == ["awaiting_approval"]
+    answer = ["issues", "answer", "--list", asked["metrics"]["list"], "--sha256", asked["metrics"]["sha256"]]
+    records_cli.main([*answer, "--value", "approved", "--by", "u", "--via", "chat"])
+    capsys.readouterr()
+    records_cli.main(["issues", "migrate"])
+    got = last_result(capsys.readouterr().out)
+    assert [i["path"] for i in got["items"] if i["category"] == "moved"] == ["issues/issue-7-design.md"], got
+    assert (root / "issues/7/design.md").read_text(encoding="utf-8") == "設計\n"

@@ -1,0 +1,285 @@
+"""追跡していない旧い形の文書とステージした追加の移行（#5300 の決定 3。詳細設計の issues_cmd の migrate。Task 9）。
+
+`HEAD` に無い文書は利用者のまだコミットしていないデータなので、人の承認を得てから移す。`propose` の一覧の行には、worktreeのバージョンと
+インデックスのバージョンのそれぞれについて、元の SHA-256 と、移動の組で相対リンクを直した後の SHA-256（`before`・`after`・`index_before`・
+`index_after`）を載せる（`proposal_rows`）。`migrate` は、承認済みの一覧の行を実際の移動の組で求め直した値と照らし、すべて合う
+行だけを移す（`approved_moves`）。合わない行は `rewrite_changed` で残し、次の計画で聞き直す。移すときはバージョンごとに今の中身を照らし、
+インデックスはリンクを直した blob を新しいパスへ入れ、worktreeは上書きしない名前の変更で移してからリンクを直す（`move_approved`）。
+もう一度実行しても、バージョンごとに「移し終えた」「未着手」を中身から見分けて残りだけを行う。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any, Optional
+
+from ndf.adapters.git import SURROGATE, Git, main_worktree_of, repo_roots
+from ndf.domains.records import issues_decide, issues_refs
+from ndf.domains.records.issues_decide import UntrackedMove
+from ndf.domains.records.issues_files import file_bytes
+from ndf.domains.records.issues_migrate_record import load_migrate_record
+from ndf.domains.records.issues_scan import scan
+
+Pair = tuple[str, str]
+REWRITE_CHANGED = "rewrite_changed"
+# worktreeの 1 ファイルを上書きしない名前の変更で移す関数（移し元, 移し先 → 移せなかった理由。移せば None）
+MoveFile = Callable[[str, str], Optional[str]]
+# 利用者のインデックスを、読んだときのままなら置き換える関数（インデックスのパス, 読んだ中身, 新しい中身）
+Publish = Callable[[Path, bytes, bytes], None]
+
+
+def _body_sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _staged_entries(git: Git, paths: Sequence[str]) -> dict[str, tuple[str, str]]:
+    """利用者のインデックスの `paths` のステージ 0 のエントリの パス → （モード, blob）。"""
+    if not paths:
+        return {}
+    raw = git.run_bytes("ls-files", "-s", "-z", "--", *(f":(literal){p}" for p in paths))
+    out: dict[str, tuple[str, str]] = {}
+    for rec in raw.split(b"\0"):
+        if b"\t" in rec:
+            meta, path = rec.split(b"\t", 1)
+            mode, sha, stage = meta.decode().split(" ")
+            if stage == "0":
+                out[os.fsdecode(path)] = (mode, sha)
+    return out
+
+
+def _existing(git: Git) -> frozenset[str]:
+    """リンクの指し先として解決できる、作業場所のファイル（インデックスと、無視しない追跡していないファイル）。"""
+    raw = git.run_bytes("ls-files", "-z", "--cached", "-o", "--exclude-standard")
+    return frozenset(os.fsdecode(p) for p in raw.split(b"\0") if p)
+
+
+def _linked_bodies(bodies: Mapping[Pair, bytes], pairs: Sequence[Pair], known: frozenset[str]) -> dict[str, bytes]:
+    """移す文書の 移し元 → リンクを直した後の本文。Markdown でない文書と、直すリンクの無い文書は元の本文のまま。"""
+    docs = {t: body.decode("utf-8", SURROGATE) for (s, t), body in bodies.items() if s.endswith(".md")}
+    changed = issues_decide.link_rewrites(docs, pairs, known)
+    return {s: changed[t].encode("utf-8", SURROGATE) if t in changed else body for (s, t), body in bodies.items()}
+
+
+def versions(
+    root: Path, git: Git, moving: Sequence[Pair], others: Sequence[Pair], history: Sequence[tuple[str, str, str]]
+) -> dict[str, dict[str, Any]]:
+    """`moving` の各組の、バージョンごとの元とリンクを直した後の SHA-256 と、直した後の本文（`body`・`index_body`）と、インデックスの元の
+    エントリ（`index_mode`・`index_blob`）。
+
+    リンクを直す移動の組は、前の移行で移したファイル（移し元のパスに今ファイルが無いもの）・`others`（同じ実行でコミットで移す組）・
+    `moving` である。`propose` と `migrate` が同じ組から同じ値を求めるので、承認の後に組が変われば値が変わって照らして合わなくなる。"""
+    existing = _existing(git)
+    gone = [(s, t) for s, t, _ in history if s not in existing]
+    pairs = [*gone, *others, *moving]
+    known = existing | {s for s, _ in gone}
+    index = _staged_entries(git, [s for s, _ in moving])
+    staged = [s for s, _ in moving if s in index]
+    got = git.blobs(*(index[s][1] for s in staged)) if staged else []
+    index_bodies = {s: b for s, b in zip(staged, got) if b is not None}
+    tree_bodies = {s: b for s, _ in moving if (b := file_bytes(root, s)) is not None}
+    tree_after = _linked_bodies({(s, t): tree_bodies[s] for s, t in moving if s in tree_bodies}, pairs, known)
+    index_after = _linked_bodies({(s, t): index_bodies[s] for s, t in moving if s in index_bodies}, pairs, known)
+    out: dict[str, dict[str, Any]] = {}
+    for s, t in moving:
+        body, staged_body = tree_after.get(s), index_after.get(s)
+        out[s] = {
+            "path": s,
+            "target": t,
+            "before": _body_sha(tree_bodies[s]) if s in tree_bodies else None,
+            "after": _body_sha(body) if body is not None else None,
+            "index_before": _body_sha(index_bodies[s]) if s in index_bodies else None,
+            "index_after": _body_sha(staged_body) if staged_body is not None else None,
+            "body": body,
+            "index_body": staged_body,
+            "index_mode": index[s][0] if s in index_bodies else None,
+            "index_blob": index[s][1] if s in index_bodies else None,
+        }
+    return out
+
+
+def proposal_rows(
+    root: Path, git: Git, awaiting: Sequence[Pair], ready: Sequence[Pair], history: Sequence[tuple[str, str, str]]
+) -> list[dict[str, Any]]:
+    """`propose` の移行の一覧の行（`path`・`target` とバージョンごとの SHA-256）。承認待ちの文書がすべて移るものとしてリンクを直す。"""
+    got = versions(root, git, awaiting, ready, history)
+    return [{k: got[s][k] for k in ("path", "target", *issues_decide.ROW_VERSIONS)} for s, _ in awaiting]
+
+
+def _move_of(git: Git, v: Mapping[str, Any]) -> UntrackedMove:
+    bodies = [b for b in (v["body"], v["index_body"]) if b is not None]
+    blobs = iter(issues_refs.write_blobs(git, bodies))
+    after_blob = next(blobs) if v["body"] is not None else None
+    index_after_blob = next(blobs) if v["index_body"] is not None else None
+    return UntrackedMove(
+        v["path"],
+        v["target"],
+        before=v["before"],
+        after=v["after"],
+        after_blob=after_blob,
+        index_before=v["index_before"],
+        index_after=v["index_after"],
+        index_blob=v["index_blob"],
+        index_after_blob=index_after_blob,
+        index_mode=v["index_mode"],
+    )
+
+
+def approved_moves(
+    root: Path,
+    git: Git,
+    lists: Sequence[Sequence[Mapping[str, Any]]],
+    awaiting: Mapping[str, str],
+    ready: Sequence[Pair],
+    history: Sequence[tuple[str, str, str]],
+) -> tuple[list[UntrackedMove], list[dict[str, Any]]]:
+    """承認済みの一覧（承認の順）の行のうち、今も承認待ちの文書で、バージョンごとの値が実際の移動の組で求め直した値と同じものを移す組にする。
+
+    新しい承認の一覧から見る（同じ文書は最も新しい承認の行で決める）。1 つの一覧の中で照らして合わなかった行は移さないので、その行を
+    除いた組で残りの行を求め直し、すべて合うまで繰り返す（移さない文書へのリンクを直した本文を承認と取り違えない）。落ちた行は
+    `rewrite_changed` で返す。"""
+    moves: list[UntrackedMove] = []
+    left: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for rows in reversed(lists):
+        wanted = {
+            r["path"]: r for r in rows if r.get("path") in awaiting and r["path"] not in seen and r.get("target") == awaiting[r["path"]]
+        }
+        seen |= set(wanted)
+        keep, got = set(wanted), {}
+        while keep:
+            got = versions(root, git, [(p, awaiting[p]) for p in sorted(keep)], ready, history)
+            bad = {p for p in keep if not issues_decide.untracked_row_holds(wanted[p], got[p])}
+            if not bad:
+                break
+            keep -= bad
+            left += [{"path": p, "target": awaiting[p], "reason": REWRITE_CHANGED} for p in sorted(bad)]
+        moves += [_move_of(git, got[p]) for p in sorted(keep)]
+    return moves, left
+
+
+# --- 移す（`apply_moves` のworktreeの段階から呼ぶ） ----------------------------------------------------
+
+
+def _index_progress(m: UntrackedMove, entries: Mapping[str, tuple[str, str]]) -> Optional[str]:
+    """インデックスのバージョンの進み具合（`todo`・`done`）。承認と違う状態なら None。"""
+    src, dst = entries.get(m.source), entries.get(m.target)
+    if m.index_before is None:
+        return "done" if src is None and dst is None else None
+    if src is not None and src[1] == m.index_blob and dst is None:
+        return "todo"
+    if src is None and dst is not None and dst[1] == m.index_after_blob:
+        return "done"
+    return None
+
+
+def _tree_progress(root: Path, m: UntrackedMove) -> Optional[str]:
+    """worktreeのバージョンの進み具合（`todo`・`rewrite`・`done`）。承認と違う状態なら None。"""
+    src_there, dst_there = os.path.lexists(root / m.source), os.path.lexists(root / m.target)
+    if m.before is None:
+        return "done" if not src_there and not dst_there else None
+    src, dst = file_bytes(root, m.source), file_bytes(root, m.target)
+    if src is not None and _body_sha(src) == m.before and not dst_there:
+        return "todo"
+    if src_there or dst is None:
+        return None
+    if _body_sha(dst) == m.after:
+        return "done"
+    return "rewrite" if _body_sha(dst) == m.before else None
+
+
+def _publish_entries(git: Git, todo: Sequence[UntrackedMove], publish: Publish) -> None:
+    """利用者のインデックスで、移し元のエントリを消し、移し先にリンクを直した blob を同じモードで入れる。"""
+    if not todo:
+        return
+    zero = "0" * len(str(todo[0].index_blob))
+    info = b"".join(f"0 {zero}\t{m.source}\0".encode() for m in todo)
+    info += b"".join(f"{m.index_mode} {m.index_after_blob}\t{m.target}\0".encode() for m in todo)
+    issues_refs.update_user_index(git, info, publish)
+
+
+def _write_after(root: Path, git: Git, m: UntrackedMove, write_over: Callable[[Path, bytes], None]) -> None:
+    if m.after == m.before:
+        return
+    [body] = git.blobs(str(m.after_blob))
+    if body is None:
+        raise OSError(f"リンクを直した後の {m.target} の本文（{m.after_blob}）を読めない")
+    write_over(root / m.target, body)
+
+
+def move_approved(
+    root: Path,
+    git: Git,
+    moves: Sequence[UntrackedMove],
+    *,
+    publish: Publish,
+    move_file: MoveFile,
+    write_over: Callable[[Path, bytes], None],
+) -> tuple[list[UntrackedMove], list[dict[str, Any]]]:
+    """承認済みの組を、インデックス、worktreeの順に移す。（移した組, 移さなかった行）を返す。
+
+    どちらかのバージョンを変える前に、両方のバージョンの今の状態を照らし、承認と違うバージョンが 1 つでもある組はどちらも動かさずに `rewrite_changed` で返す。
+    worktreeから消したステージした追加は、worktreeにファイルを作らない。"""
+    entries = _staged_entries(git, [p for m in moves for p in (m.source, m.target)])
+    states = {m.source: (_index_progress(m, entries), _tree_progress(root, m)) for m in moves}
+    left = [{"path": m.source, "target": m.target, "reason": REWRITE_CHANGED} for m in moves if None in states[m.source]]
+    ok = [m for m in moves if None not in states[m.source]]
+    _publish_entries(git, [m for m in ok if states[m.source][0] == "todo"], publish)
+    moved: list[UntrackedMove] = []
+    for m in ok:
+        tree = states[m.source][1]
+        if tree == "todo":
+            reason = move_file(m.source, m.target)
+            if reason is not None:
+                left.append({"path": m.source, "target": m.target, "reason": reason})
+                continue
+        if tree in ("todo", "rewrite"):
+            _write_after(root, git, m, write_over)
+        moved.append(m)
+    return moved, left
+
+
+# --- `propose` の行 ------------------------------------------------------------------------------------
+
+
+def _head_commit(git: Git) -> str:
+    return git.run("rev-parse", "HEAD").strip()
+
+
+def untracked_rows(root: Path) -> list[dict[str, Any]]:
+    """`propose --operation migrate` の行。承認待ちの文書（追跡していないファイルとステージした追加）の、バージョンごとの元とリンクを
+    直した後の SHA-256。リンクは、同じ実行でコミットで移す組と前の移行の記録の組と、承認待ちの文書がすべて移るものとして直す。"""
+    root = root.resolve()
+    git = Git(root)
+    head = _head_commit(git)
+    record = load_migrate_record(root)
+    in_main = main_worktree_of(root) == repo_roots(root).top
+    found = scan(root, head=head)
+    plan = issues_decide.migration_plan(
+        found.files,
+        in_main=in_main,
+        unmovable=record.unmovable if record else {},
+        occupied=found.occupied,
+        links=found.links,
+        irregular=found.irregular,
+    )
+    awaiting = [(r["path"], r["target"]) for r in plan.awaiting]
+    ready = [(m.source, m.target) for m in plan.ready]
+    return proposal_rows(root, git, awaiting, ready, record.history if record else ())
+
+
+def settings_row(root: Path) -> Optional[dict[str, str]]:
+    """`propose --operation settings` の行。書き換えるバージョン（`HEAD` にあれば `HEAD` のバージョン、無ければworktreeのファイル）の、書き換える前と
+    後の SHA-256。旧い形の glob が無ければ None。"""
+    root = root.resolve()
+    git = Git(root)
+    head = _head_commit(git)
+    rel = issues_refs.settings_rel_of(root)
+    at_head = git.blobs(f"{head}:{rel}")[0]
+    data = at_head if at_head is not None else file_bytes(root, rel)
+    after = issues_refs.renewed(data) if data is not None else None
+    if data is None or after is None:
+        return None
+    return {"path": rel, "before": hashlib.sha256(data).hexdigest(), "after": hashlib.sha256(after).hexdigest()}

@@ -920,7 +920,7 @@ def test_migrate_does_not_use_a_record_behind_a_symlink_or_from_another_worktree
     before = _git(wt, "rev-parse", "HEAD")
     record = {"head": before, "commit": before, "stage": "built", "moves": [], "unmovable": {}, "root": str(tmp_path / "elsewhere")}
     record |= {"ref": "refs/heads/feat", "inodes": {}, "created": {}, "indexed": [], "staging": {}}
-    record |= {"renamed": before, "rewritten": {}, "settings": False}
+    record |= {"renamed": before, "rewritten": {}, "settings": False, "untracked": [], "extra": [], "linked": [], "history": []}
     _write(wt, ".ndf/tmp/issues-migrate/record.json", json.dumps(record))
     (wt / ".ndf/tmp/issues-migrate/record.json").chmod(0o600)
     got = _migrate(wt)

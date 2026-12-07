@@ -184,6 +184,10 @@ def scan(root: Path, *, digests: bool = False, head: Optional[str] = None) -> Sc
     # `HEAD` にだけある旧い形のファイル（worktreeから消した・ステージした削除）。移行は `HEAD` のコミットで名前を変える
     gone = sorted(p for p in in_head if p not in terms and issue_docs.legacy_parts(p) is not None)
     seen += [FileSeen(path=p, in_head=True, in_index=p in indexed, in_worktree=False) for p in gone]
+    # `HEAD` に無く、インデックスにだけある旧い形のファイル（`git add` の後に worktree から消したステージした追加）。
+    # `HEAD` を読まない走査（`check`）では、`HEAD` にあるかを決められないので拾わない
+    staged_only = sorted(p for p in indexed if head and p not in terms and p not in in_head and issue_docs.legacy_parts(p) is not None)
+    seen += [FileSeen(path=p, in_head=False, in_index=True, in_worktree=False) for p in staged_only]
     links = frozenset(tree.links) | {p for mode, _, p in (*index_rows, *head_rows) if mode == _LINK_MODE}
     unmerged = frozenset(p for _, stage, p in index_rows if stage != "0")
     return Scan(

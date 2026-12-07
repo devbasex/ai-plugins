@@ -18,7 +18,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from re import _constants as sre  # noqa: PLC2701  # 標準の正規表現の構文木を読む（glob と旧い形の規則を同じ定義から組む）
 from re import _parser as sre_parser  # noqa: PLC2701
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from enum import StrEnum, auto
 from typing import Any, Optional
 
@@ -67,6 +67,10 @@ class MigrateRecord:
     `renamed` は名前の変更だけの 1 つ目のコミットで、`commit` が参照の書き換えの 2 つ目のコミットのとき親になる（書き換えが無ければ
     `commit` と同じ。移す文書が無く設定だけを書き換えるときは `head` と同じ）。`rewritten` は 2 つ目のコミットで書き換えたファイルの
     パス → （モード, 1 つ目のコミットの blob, 書き換えた後の blob）、`settings` は 2 つ目のコミットに設定の対象パスの書き換えを載せたか。
+    `untracked` は承認済みの一覧から移す `HEAD` に無い文書で、移す前に書く。`extra` は 2 つ目のコミットで用語集の参照を直す、
+    `moves` のほかの移したファイル（移し元, 移し先, 移し先の中身の SHA-256）で、`untracked` と、前の移行で移して中身が同じと確かめた
+    ものである。`linked` は相対リンクの指し先を直す `moves` のほかの組（`untracked` の組）。`history` はこの作業場所で移し終えた
+    ファイルの（移し元, 移し先, 移し終えたときの移し先の中身の SHA-256）で、次の移行へ引き継ぐ（参照の書き換えだけが残ったときの直しに使う）。
     """
 
     head: str
@@ -83,6 +87,35 @@ class MigrateRecord:
     renamed: str = ""
     rewritten: Mapping[str, tuple[str, str, str]] = field(default_factory=dict)
     settings: bool = False
+    untracked: tuple["UntrackedMove", ...] = ()
+    extra: tuple[tuple[str, str, str], ...] = ()
+    linked: tuple[tuple[str, str], ...] = ()
+    history: tuple[tuple[str, str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class UntrackedMove:
+    """承認済みの一覧から移す、`HEAD` に無い旧い形の文書 1 つ（追跡していないファイルかステージした追加）。
+
+    `before`・`after` はworktreeのバージョンの元とリンクを直した後の SHA-256（worktreeに無ければ None）、`after_blob` は直した後の
+    本文の blob。`index_*` はインデックスのバージョン（ステージしていなければ None）で、`index_blob` は元の blob、`index_after_blob` は
+    直した後の blob、`index_mode` はエントリのモード。移す前に記録へ書き、もう一度実行するときはバージョンごとに今の中身と照らして続ける。"""
+
+    source: str
+    target: str
+    before: Optional[str] = None
+    after: Optional[str] = None
+    after_blob: Optional[str] = None
+    index_before: Optional[str] = None
+    index_after: Optional[str] = None
+    index_blob: Optional[str] = None
+    index_after_blob: Optional[str] = None
+    index_mode: Optional[str] = None
+
+    @property
+    def digest(self) -> Optional[str]:
+        """移した後の移し先の中身の SHA-256（worktreeのバージョンがあればそれ、無ければインデックスのバージョン）。用語集の参照を同じ文書と確かめる値。"""
+        return self.after if self.before is not None else self.index_after
 
 
 @dataclass(frozen=True)
@@ -377,6 +410,76 @@ def ref_rewrites(refs: Sequence[GlossaryRef], pairs: Sequence[MovedFile], presen
         if moved is not None and present.get(moved.target) == moved.sha256:
             out[ref.term] = moved.target
     return out
+
+
+def verified_history(history: Sequence[tuple[str, str, str]], present: Mapping[str, str], existing: Collection[str]) -> list[MovedFile]:
+    """前の移行で移したファイルのうち、移し先の今の中身の SHA-256（`present`）が移し終えたときと同じで、移し元のパスに別のファイルが
+    無いもの。参照の書き換えだけが残ったときに、同じ文書だと確かめられた組だけを直すために使う。"""
+    return [MovedFile(s, t, d) for s, t, d in history if present.get(t) == d and s not in existing]
+
+
+def merged_history(old: Sequence[tuple[str, str, str]], new: Sequence[tuple[str, str, str]]) -> tuple[tuple[str, str, str], ...]:
+    """移し終えたファイルの履歴に、今回移したものを足す（同じ移し元は今回の値にする。並びは移し元の昇順）。"""
+    merged = {s: (s, t, d) for s, t, d in old}
+    merged.update({s: (s, t, d) for s, t, d in new})
+    return tuple(merged[k] for k in sorted(merged))
+
+
+def reference_rows(
+    refs: Sequence[GlossaryRef], rewritable: Mapping[str, str], present: Collection[str], *, writer: str, committed: bool
+) -> list[dict[str, Any]]:
+    """用語集の旧い形の参照のうち、移行が直さずに残す行（決定 3 の移行の計画の参照と書き先の分類）。
+
+    `rewritable` は同じ文書だと確かめた 旧いパス → 新しいパス（今回移す組と、前の移行の記録の組で中身が同じもの）。直せる参照は、
+    書き先（用語集の SSOT `writer`）を 2 つ目のコミットで書ける（`committed`: 追跡していて worktree）ときは行にせず、書けなければ
+    書き先の承認待ち（`awaiting_approval`）にする。直せない参照のうち、旧いパスにファイルが無い（`present` に無い）ものは、
+    同じ文書だと確かめられないので `unrecorded` にする。旧いパスにファイルがあるものは、そのファイルの行が扱う。"""
+    rows: list[dict[str, Any]] = []
+    for ref in refs:
+        if issue_docs.legacy_parts(ref.path) is None:
+            continue
+        new = rewritable.get(ref.path)
+        if new is not None and not committed:
+            rows.append({"path": writer, "term": ref.term, "target": new, "reason": "awaiting_approval"})
+        elif new is None and ref.path not in present:
+            rows.append({"path": ref.path, "term": ref.term, "reason": "unrecorded"})
+    return rows
+
+
+@dataclass(frozen=True)
+class RowVersions:
+    """移行の一覧の行が持つ、バージョンごとの SHA-256（worktree の元と直した後、インデックスの元と直した後）。無いバージョンは None。"""
+
+    before: Optional[str] = None
+    after: Optional[str] = None
+    index_before: Optional[str] = None
+    index_after: Optional[str] = None
+
+
+ROW_VERSIONS = tuple(f.name for f in fields(RowVersions))
+
+
+def untracked_row_holds(row: Mapping[str, Any], now: Mapping[str, Optional[str]]) -> bool:
+    """承認した一覧の行のバージョンごとの SHA-256（元とリンクを直した後、worktreeとインデックス）が、今求めた値とすべて同じか。"""
+    return all(row.get(k) == now.get(k) for k in ROW_VERSIONS)
+
+
+def settings_gate_holds(
+    *,
+    own_diff: bool,
+    sprint_target: str,
+    production: str,
+    gate_stages: bool,
+    pr_known: bool,
+    same_place: bool,
+) -> bool:
+    """移行の 2 つ目のコミットの設定の差分を、スプリントの PR の承認ゲートで人が見ると確かめられるか（決定 3。C7）。
+
+    承認ゲートが見る差分がスプリントの PR 自身の差分である（`own_diff`: 版上げの PR を作らずスプリントの PR が本番の PR を兼ね、
+    承認の経路が承認ゲート）、スプリントの PR の
+    マージ先が承認ゲートの対象の本番ブランチと同じ、スプリントの工程に承認ゲート `release` を持つ工程がある、PR が記録済みか
+    PR を作る工程がある（`pr_known`）、作業場所とブランチがスプリントのもの、のすべてが真のときだけ真。1 つでも欠ければ偽（個別の承認を求める）。"""
+    return own_diff and sprint_target == production and gate_stages and pr_known and same_place
 
 
 # Markdown のリンク。インラインのリンク・画像 `[..](先 "題")` と、行頭の参照の定義 `[名前]: 先`

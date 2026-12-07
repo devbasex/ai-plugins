@@ -101,7 +101,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "語を決められない理由（spec）か、記録・判定の理由（cleanup-stage・close-check・close-release）か、旧い形の glob を拾った理由（issues check）か、移さずに残した理由（issues migrate。conflict・undetermined・awaiting_approval・symlink・noreplace_unsupported。別のファイルシステムで移せないときも、移行を戻して noreplace_unsupported にする。参照を書き換えたファイルに利用者の変更があって手元へ反映しなかったときは user_changed、設定の書き換えに今の承認が無いときは settings_unapproved）か、退避せずに残した・退避先に残した理由（issues cleanup）"
+            "description": "語を決められない理由（spec）か、記録・判定の理由（cleanup-stage・close-check・close-release）か、旧い形の glob を拾った理由（issues check）か、移さずに残した理由（issues migrate。conflict・undetermined・awaiting_approval・symlink・noreplace_unsupported。別のファイルシステムで移せないときも、移行を戻して noreplace_unsupported にする。参照を書き換えたファイルに利用者の変更があって手元へ反映しなかったときは user_changed、設定の書き換えに今の承認が無いときは settings_unapproved、承認があるのに --with-settings が無いときは with_settings、承認した後にバージョンごとの本文かリンクを直した後の本文が変わったときは rewrite_changed、用語集の参照の旧いパスを同じ文書だと確かめられないときは unrecorded）か、退避せずに残した・退避先に残した理由（issues cleanup）"
           },
           "source": {
             "type": "string",
@@ -342,6 +342,22 @@
           "sha256": {
             "type": "string",
             "description": "一覧を作った時点のファイルの本文の SHA-256（issues propose）"
+          },
+          "before": {
+            "type": "string",
+            "description": "一覧の行のworktreeのバージョン（設定は書き換えるバージョン）の、書き換える前の本文の SHA-256（issues propose。worktreeに無いバージョンは省く）"
+          },
+          "after": {
+            "type": "string",
+            "description": "一覧の行のworktreeのバージョン（設定は書き換えるバージョン）の、相対リンク・対象パスを直した後の本文の SHA-256（issues propose）"
+          },
+          "index_before": {
+            "type": "string",
+            "description": "ステージした追加のインデックスのバージョンの、元の本文の SHA-256（issues propose。ステージしていなければ省く）"
+          },
+          "index_after": {
+            "type": "string",
+            "description": "ステージした追加のインデックスのバージョンの、相対リンクを直した後の本文の SHA-256（issues propose）"
           },
           "condition": {
             "type": "string",

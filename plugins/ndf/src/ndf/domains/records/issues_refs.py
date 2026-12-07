@@ -12,7 +12,6 @@ import dataclasses
 import hashlib
 import json
 import os
-import shutil
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -21,12 +20,12 @@ from typing import Any, Optional
 from ndf.adapters.git import FULL_TREE, REGULAR_MODES, SURROGATE, Git
 from ndf.domains.records import glossary, issues_decide
 from ndf.domains.records import glossary_decide as gd
-from ndf.domains.records.issues_ask import relative_inside
+from ndf.domains.records.issues_files import file_bytes, relative_inside
 from ndf.domains.records.issues_decide import GlossaryRef, MovedFile
 from ndf.domains.records.issues_scan import ScanError
 
 _REWRITE_MESSAGE = "Refactor: issues/ の文書を移した後の参照（用語集の保存元・対象パス・相対リンク）を新しいパスへ直す"
-USER_CHANGED, SETTINGS_UNAPPROVED = "user_changed", "settings_unapproved"
+USER_CHANGED, SETTINGS_UNAPPROVED, WITH_SETTINGS = "user_changed", "settings_unapproved", "with_settings"
 _NEW_FILE_MODE = REGULAR_MODES[0]
 
 Pair = tuple[str, str]
@@ -43,12 +42,17 @@ class Rewrite:
 
 @dataclasses.dataclass(frozen=True)
 class Migration:
-    """書き換えを求める元。`head` は移行の前のコミット、`renamed` は名前の変更だけの 1 つ目のコミット、`pairs` は移動の組。"""
+    """書き換えを求める元。`head` は移行の前のコミット、`renamed` は名前の変更だけの 1 つ目のコミット、`pairs` は移動の組。
+
+    `extra` は `pairs` のほかに用語集の参照を直す移したファイル（移し先の中身を同じと確かめ済み。移行の記録に残るので、
+    求め直しても同じ値になる）。`linked` は `pairs` のほかに、追跡している文書の相対リンクの指し先を直す組（追跡していない文書の移動）。"""
 
     git: Git
     head: str
     renamed: str
     pairs: tuple[Pair, ...]
+    extra: tuple[MovedFile, ...] = ()
+    linked: tuple[Pair, ...] = ()
 
 
 def scratch_index(git: Git, index: Path) -> Git:
@@ -138,10 +142,10 @@ def _glossary_rewrites(m: Migration, tree: Mapping[str, tuple[str, str]], settin
     refs = [
         GlossaryRef(str(t["term"]), t["pending_source"]) for t in terms if isinstance(t, dict) and isinstance(t.get("pending_source"), str)
     ]
-    moved = [MovedFile(s, t, _sha(blobs[f"h:{s}"])) for s, t in m.pairs if f"h:{s}" in blobs]
-    present = {t: _sha(blobs[f"r:{t}"]) for _, t in m.pairs if f"r:{t}" in blobs}
+    moved = [MovedFile(s, t, _sha(blobs[f"h:{s}"])) for s, t in m.pairs if f"h:{s}" in blobs] + list(m.extra)
+    present = {t: _sha(blobs[f"r:{t}"]) for _, t in m.pairs if f"r:{t}" in blobs} | {e.target: e.sha256 for e in m.extra}
     new_paths = issues_decide.ref_rewrites(refs, moved, present)
-    new_terms = [_moved_term(t, new_paths, dict(m.pairs)) for t in terms]
+    new_terms = [_moved_term(t, new_paths, {**{e.source: e.target for e in m.extra}, **dict(m.pairs)}) for t in terms]
     if new_terms == terms:
         return out
     new_g = {**g, "terms": new_terms}
@@ -173,7 +177,8 @@ def expected_rewrites(m: Migration, *, settings: bool, settings_rel: str) -> dic
     docs = _blob_map(m.git, {p: f"{m.renamed}:{p}" for p, (mode, _) in tree.items() if p.endswith(".md") and mode in REGULAR_MODES})
     # UTF-8 でないバイトも、リンクの外はそのまま往復させる
     texts = {p: body.decode("utf-8", SURROGATE) for p, body in docs.items()}
-    for path, text in issues_decide.link_rewrites(texts, m.pairs, _commit_files(m.git, m.head)).items():
+    existing = set(_commit_files(m.git, m.head)) | {s for s, _ in m.linked}
+    for path, text in issues_decide.link_rewrites(texts, (*m.pairs, *m.linked), existing).items():
         out.setdefault(path, text.encode("utf-8", SURROGATE))
     odd = sorted(p for p in out if p in tree and tree[p][0] not in REGULAR_MODES)
     if odd:
@@ -263,17 +268,40 @@ def reflect_index(git: Git, rewrites: Mapping[str, Rewrite], publish: Callable[[
     lines = {p: _index_line(p, rw, entries.get(p)) for p, rw in sorted(rewrites.items())}
     info = b"".join(line for line in lines.values() if line)
     if info:
-        index = Path(git.run("rev-parse", "--path-format=absolute", "--git-path", "index").strip())
-        before = index.read_bytes()
-        scratch_path = index.with_name(f"{index.name}.ndf-refs.{os.getpid()}")
-        try:
-            shutil.copyfile(index, scratch_path)
-            scratch = scratch_index(git, scratch_path)
-            scratch.run_bytes("update-index", "-z", "--add", "--index-info", stdin=info)
-            publish(index, before, scratch_path.read_bytes())
-        finally:
-            scratch_path.unlink(missing_ok=True)
+        update_user_index(git, info, publish)
     return [{"path": p, "reason": USER_CHANGED} for p, line in lines.items() if line is None]
+
+
+def write_blobs(git: Git, bodies: Sequence[bytes]) -> list[str]:
+    """本文をオブジェクトとして書き、blob の ID を返す（もう一度実行しても同じ本文を書けるように、移す前に書く）。"""
+    if not bodies:
+        return []
+    with tempfile.TemporaryDirectory() as td:
+        names = []
+        for i, body in enumerate(bodies):
+            path = Path(td) / f"body-{i}"
+            path.write_bytes(body)
+            names.append(str(path))
+        return git.run_bytes("hash-object", "-w", "--stdin-paths", stdin="\n".join(names).encode()).decode().split()
+
+
+def user_index(git: Git) -> Path:
+    """利用者のインデックスのファイルの絶対パス。"""
+    return Path(git.run("rev-parse", "--path-format=absolute", "--git-path", "index").strip())
+
+
+def update_user_index(git: Git, info: bytes, publish: Callable[[Path, bytes, bytes], None], before: Optional[bytes] = None) -> None:
+    """利用者のインデックスに `update-index --index-info` の行 `info` を当てる。読んだ中身（`before`。無ければここで読む）の写しへ当て、
+    `publish` が `index.lock` を取って読んだときのままのときだけ置く（利用者のインデックスを直接書き換えない）。"""
+    index = user_index(git)
+    held = index.read_bytes() if before is None else before
+    scratch_path = index.with_name(f"{index.name}.ndf-migrate.{os.getpid()}")
+    try:
+        scratch_path.write_bytes(held)
+        scratch_index(git, scratch_path).run_bytes("update-index", "-z", "--add", "--index-info", stdin=info)
+        publish(index, held, scratch_path.read_bytes())
+    finally:
+        scratch_path.unlink(missing_ok=True)
 
 
 def reverted(rewrites: Mapping[str, Rewrite]) -> dict[str, Rewrite]:
@@ -281,7 +309,7 @@ def reverted(rewrites: Mapping[str, Rewrite]) -> dict[str, Rewrite]:
     return {p: Rewrite(rw.mode, rw.new, rw.old) for p, rw in rewrites.items()}
 
 
-def _write_over(path: Path, body: bytes) -> None:
+def write_over(path: Path, body: bytes) -> None:
     """同じディレクトリの一時のファイルに書いてから名前を変えて置き換える（モードは元のファイルのまま）。"""
     mode = path.stat().st_mode & 0o7777
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.ndf-refs.")
@@ -311,7 +339,7 @@ def _reflect_file(target: Path, rw: Rewrite, old: Optional[bytes], new: bytes) -
         return True
     if old is None or here != old:
         return False
-    _write_over(target, new)
+    write_over(target, new)
     return True
 
 
@@ -350,4 +378,80 @@ def settings_sha(git: Git, head: str, settings_rel: str) -> Optional[str]:
 def legacy_globs_in(git: Git, head: str, settings_rel: str) -> bool:
     """`head` のバージョンの設定の対象パスに、移行が新しい形へ置き換える旧い形の glob があるか。設定が無ければ偽。"""
     got = _settings_at(git, head, settings_rel)
-    return got is not None and _renewed_settings(_loaded_json(got, "用語集の設定")) is not None
+    return got is not None and renewed(got) is not None
+
+
+def renewed(data: bytes) -> Optional[bytes]:
+    """設定の中身の対象パスの旧い形の glob を新しい形にした中身（2 つ目のコミットと同じ書き方）。書き換えるものが無ければ None。"""
+    return _renewed_settings(_loaded_json(data, "用語集の設定"))
+
+
+@dataclasses.dataclass(frozen=True)
+class SettingsPlan:
+    """設定の対象パスの書き換えの決め方。`commit` は 2 つ目のコミットに載せる（追跡している設定）、`write` はworktreeの
+    追跡していない設定を書き換える中身（書き換える前の SHA-256, 後の中身）、`rows` は書き換えずに残す行。"""
+
+    commit: bool = False
+    write: Optional[tuple[str, bytes]] = None
+    rows: tuple[dict[str, str], ...] = ()
+
+
+def settings_plan(
+    root: Path, head: str, *, in_main: bool, with_settings: bool, gate: bool, approved: Optional[Callable[[Path, str], bool]]
+) -> SettingsPlan:
+    """設定 `.ndf/glossary.json` の対象パスの旧い形の glob を、どう書き換えるかを決める（決定 3。分類と書く直前の確かめで同じ条件）。
+
+    `HEAD` にある設定は 2 つ目のコミットで書き換える。`gate`（スプリントの PR の承認ゲートで人が差分を見ると確かめられた）なら
+    個別の承認なしで、そうでなければ操作 `settings` の一覧への今の承認と `HEAD` のバージョンの SHA-256 が合うときだけ。メインディレクトリでは
+    コミットを作らないので扱わない。`HEAD` に無い設定（追跡していない設定）は、承認とworktreeのバージョンの SHA-256 が合うときだけ書き換える
+    （`gate` は使わない）。書き換えてよいのに `with_settings` が無ければ `with_settings`、承認が無ければ `settings_unapproved` の行で残す。"""
+    rel = settings_rel_of(root)
+    at_head = _settings_at(Git(root), head, rel)
+    tracked = at_head is not None
+    data = at_head if tracked else _plain_file(root, rel)
+    if data is None or renewed(data) is None or (tracked and in_main):
+        return SettingsPlan()
+    ready = (tracked and gate) or (approved is not None and approved(root, _sha(data)))
+    if not ready:
+        return SettingsPlan(rows=({"path": rel, "reason": SETTINGS_UNAPPROVED},))
+    if not with_settings:
+        return SettingsPlan(rows=({"path": rel, "reason": WITH_SETTINGS},))
+    return SettingsPlan(commit=True) if tracked else SettingsPlan(write=(_sha(data), _renewed_or_fail(data)))
+
+
+def _renewed_or_fail(data: bytes) -> bytes:
+    got = renewed(data)
+    if got is None:
+        raise ScanError("precondition", "用語集の設定に書き換える旧い形の glob が無い")
+    return got
+
+
+def settings_rel_of(root: Path) -> str:
+    return glossary.settings_file(root).relative_to(root).as_posix()
+
+
+def _plain_file(root: Path, rel: str) -> Optional[bytes]:
+    return file_bytes(root, rel)
+
+
+def write_settings(root: Path, git: Git, plan: SettingsPlan) -> list[dict[str, str]]:
+    """追跡していない設定を、書く直前に今の中身の SHA-256 が承認した「書き換える前」と同じと確かめてから書き換える。
+
+    違えば書かずに `settings_unapproved` で残す。インデックスにステージしたバージョン（`HEAD` に無い追加）は、承認したバージョンと同じ中身のとき
+    だけ書き換えた後の blob にし、違えば触らずに `user_changed` で残す。"""
+    assert plan.write is not None
+    rel = settings_rel_of(root)
+    before, after = plan.write
+    data = _plain_file(root, rel)
+    if data is None or _sha(data) != before:
+        return [{"path": rel, "reason": SETTINGS_UNAPPROVED}]
+    entries = _index_blobs(git, [rel])
+    staged = entries.get(rel)
+    write_over(root / rel, after)
+    if staged is None:
+        return []
+    old_blob, blob = write_blobs(git, [data, after])
+    if staged[1] != old_blob or staged[2] != "0":
+        return [{"path": rel, "reason": USER_CHANGED}]
+    git.run("update-index", "--cacheinfo", f"{staged[0]},{blob},{rel}")
+    return []

@@ -17,7 +17,6 @@ import json
 import os
 import re
 import secrets
-import stat
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -26,9 +25,10 @@ from typing import Any, Optional
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import internal, result
 from ndf.core import durable_locks, places
-from ndf.domains.records import glossary, issues_decide
+from ndf.domains.records import issues_decide, issues_untracked
 from ndf.domains.records.issues_decide import Answer
-from ndf.domains.records.issues_scan import TOOL, ScanError, scan
+from ndf.domains.records.issues_files import file_bytes, relative_inside
+from ndf.domains.records.issues_scan import TOOL, ScanError
 from ndf.progress import model, stages, store
 
 OPERATIONS = ("migrate", "settings", "cleanup")
@@ -108,6 +108,10 @@ class ListRow:
     condition: Optional[str] = None
     destination: Optional[str] = None
     destination_version: Optional[dict[str, str]] = None
+    before: Optional[str] = None
+    after: Optional[str] = None
+    index_before: Optional[str] = None
+    index_after: Optional[str] = None
 
 
 def listed_rows(listed: Mapping[str, Any]) -> list[ListRow]:
@@ -214,33 +218,9 @@ def _check_sprint(sp: Optional[SprintFacts], machine_id: str, root: Path, main: 
 
 
 def _file_sha(root: Path, rel: str) -> Optional[str]:
-    """作業場所の中の通常のファイルの SHA-256。無い・途中か末尾がリンク・通常のファイルでなければ None。
-
-    作業場所を起点に 1 つずつリンクをたどらずに開くので、親のディレクトリのリンクを介した作業場所の外のファイルを読まない。"""
-    parts = PurePosixPath(rel).parts
-    fd: Optional[int] = None
-    try:
-        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-        for name in parts[:-1]:
-            inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            os.close(fd)
-            fd = inner
-        leaf = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
-    except OSError:  # noqa: NDF401 利用者の入力: 無い・リンク・ディレクトリでないパスは、呼び手が invalid で断る
-        return None
-    finally:
-        if fd is not None:
-            os.close(fd)
-    with os.fdopen(leaf, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            return None
-        return _digest(f.read())
-
-
-def relative_inside(rel: str) -> bool:
-    """作業場所の中を指す、正規化した形（`./`・連続する `/`・末尾の `/` が無い）の相対パスか。"""
-    p = PurePosixPath(rel)
-    return bool(p.parts) and p.as_posix() == rel and not p.is_absolute() and ".." not in p.parts and "\\" not in rel
+    """作業場所の中の通常のファイルの SHA-256。無い・途中か末尾がリンク・通常のファイルでなければ None。"""
+    data = file_bytes(root, rel)
+    return _digest(data) if data is not None else None
 
 
 def _destination_kind(dest: str, repo: str) -> tuple[str, Any]:
@@ -390,24 +370,28 @@ def _check_versions(rows: Sequence[ListRow], hub: GitHub, repo: str) -> None:
 
 
 def _migration_rows(root: Path, req: Proposal) -> list[ListRow]:
-    """移行と設定の一覧の行。`paths` を省くと、その操作で承認が必要な行をすべて載せる。"""
-    found = scan(root)
+    """移行と設定の一覧の行。`paths` を省くと、その操作で承認が必要な行をすべて載せる。
+
+    移行の行は、追跡していない文書とステージした追加の、worktreeとインデックスのバージョンごとの元とリンクを直した後の SHA-256 を持つ。
+    設定の行は、書き換えるバージョン（`HEAD` にあれば `HEAD` のバージョン、無ければworktreeのファイル）の書き換える前と後の SHA-256 を持つ。"""
     if req.operation == SETTINGS:
-        globs = [r for r in issues_decide.legacy_items((), (), None, found.globs) if "reason" in r]
-        settings = glossary.settings_file(root).relative_to(root).as_posix()
-        sha = _file_sha(root, settings)
-        rows = [ListRow(settings, sha)] if globs and sha is not None else []
+        row = issues_untracked.settings_row(root)
+        rows = [ListRow(row["path"], row["before"], before=row["before"], after=row["after"])] if row is not None else []
     else:
-        plan = issues_decide.migration_plan(
-            found.files, in_main=False, unmovable={}, occupied=found.occupied, links=found.links, irregular=found.irregular
-        )
-        rows = [ListRow(r["path"], _file_sha(root, r["path"]), target=r["target"]) for r in plan.awaiting]
+        rows = [
+            ListRow(r["path"], r["before"] or r["index_before"], target=r["target"], **_row_versions(r))
+            for r in issues_untracked.untracked_rows(root)
+        ]
     if req.paths:
         unknown = sorted(set(req.paths) - {r.path for r in rows})
         if unknown:
             raise AskError("invalid", f"承認が必要な行に無いパス: {', '.join(unknown)}")
         rows = [r for r in rows if r.path in set(req.paths)]
     return rows
+
+
+def _row_versions(row: Mapping[str, Any]) -> dict[str, Optional[str]]:
+    return {k: row[k] for k in issues_decide.ROW_VERSIONS}
 
 
 # --- 一覧の保存 ---------------------------------------------------------------------------------------
@@ -461,24 +445,30 @@ def _resendable(main: Path, folder: Path, request: tuple[Any, ...], answered: se
     return None
 
 
-def settings_approved(st: store.Store, main: Path, root: Path, sha256: str) -> bool:
-    """作業場所 `root` の設定の書き換え（操作 `settings`）に、今の承認があり、承認した「書き換える前」の SHA-256 が `sha256` と同じか。
+def approved_rows(st: store.Store, main: Path, root: Path, operation: str) -> list[list[dict[str, Any]]]:
+    """作業場所 `root` の操作 `operation` の一覧のうち、今の承認がある一覧ごとの、承認の後に拒否されていない行（承認の順）。
 
-    今の承認は、人の経路を持つ最新の回答が承認で、回答の SHA-256 が一覧のファイルから求め直した値と同じで、承認の後に同じ行の
-    拒否が無いことである（`migrate --with-settings` が書く直前に確かめる。`with_settings` は書き換えてよい理由にしない）。"""
+    今の承認は、人の経路を持つ最新の回答が承認で、回答の SHA-256 が一覧のファイルから求め直した値と同じことである
+    （`migrate` が書く直前に確かめる。`with_settings` などの指示は書き換えてよい理由にしない）。読めない一覧があれば `AskError`。"""
     folder = places.file_path(_LIST_ROW, main).parent
     if not folder.is_dir():
-        return False
+        return []
+    found: list[tuple[int, list[dict[str, Any]]]] = []
     for path in sorted(folder.glob("*.json")):
-        listed, data = read_listed(path)  # 読めない一覧があれば `AskError`（呼び手が承認なしとして扱う）
-        if listed["operation"] != SETTINGS or listed["root"] != str(root):
-            continue
-        if not any(row["sha256"] == sha256 for row in listed["rows"]):
+        listed, data = read_listed(path)
+        if listed["operation"] != operation or listed["root"] != str(root):
             continue
         approval = issues_decide.latest_approval(recorded_answers(st, listed["machine_id"]), path.stem, _digest(data))
-        if approval is not None and not refused_after(st, listed, approval.seq, main):
-            return True
-    return False
+        if approval is None:
+            continue
+        refused = refused_after(st, listed, approval.seq, main)
+        found.append((approval.seq, [row for i, row in enumerate(listed["rows"]) if i not in refused]))
+    return [rows for _, rows in sorted(found, key=lambda f: f[0])]
+
+
+def settings_approved(st: store.Store, main: Path, root: Path, sha256: str) -> bool:
+    """作業場所 `root` の設定の書き換え（操作 `settings`）に今の承認があり、承認した「書き換える前」の SHA-256 が `sha256` と同じか。"""
+    return any(row["before"] == sha256 for rows in approved_rows(st, main, root, SETTINGS) for row in rows)
 
 
 def _write_list(main: Path, listed: Mapping[str, Any]) -> str:

@@ -20,14 +20,16 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
-from ndf.core import places
-from ndf.domains.records import issues_ask, issues_conditions, issues_decide
+from ndf.contracts import internal
+from ndf.core import branch_strategy, places
+from ndf.domains.release import route_decide
+from ndf.domains.records import issues_ask, issues_conditions, issues_decide, issues_migrate
 from ndf.domains.records.issues_cleanup import cleanup_list as cleanup
 from ndf.domains.records.issues_cleanup import RestoreOrder, restore_row
 from ndf.domains.records.issues_migrate import migrate
 from ndf.domains.records.issues_purge import due_lists, purge
 from ndf.domains.records.issues_scan import TOOL, ScanError, scan
-from ndf.progress import store
+from ndf.progress import model, stages, store
 
 
 def issue_states(hub: GitHub, numbers: Iterable[int]) -> tuple[dict[int, bool], frozenset[int]]:
@@ -138,25 +140,69 @@ def check(roots: Sequence[Path], hub: Callable[[Path], GitHub] = repo_hub) -> di
     return _report(items, frozenset(unread))
 
 
-def _settings_approval(where: Path) -> Callable[[Path, str], bool]:
-    """`migrate --with-settings` が書く直前に、設定の書き換え（操作 `settings`）への今の承認を、メインディレクトリの一覧と進捗の記録で確かめる関数。
+def settings_gate(root: Path, st: Optional[store.Store], machine: Optional[str]) -> bool:
+    """移行の 2 つ目のコミットの追跡している設定の差分を、マージの前にスプリントの PR の承認ゲートで人が見ると確かめられるか（決定 3）。
 
-    進捗の保存先がまだ無ければ承認は無いものとする（設定を書かずに `settings_unapproved` で残す）。"""
+    `machine`（`NDF_MACHINE_ID`）のスプリントが進捗の保存先にあり完了でも中止でもない、文脈の worktree が `root` で今のブランチが
+    スプリントのブランチ、PR の記録があるか PR を作る工程がある、工程に承認ゲート `release` がある、ブランチ運用の設定で承認の対象が
+    スプリントの PR 自身（本番の PR を兼ねる）でマージ先が本番ブランチ、のすべてを既存の記録だけで確かめたときだけ真。GitHub は読まない。
+    スプリントの外の直接の実行と、どれかを読めないときは偽（設定の差分は操作 `settings` の一覧で人の承認を求める。C7）。"""
+    if st is None or not machine:
+        return False
+    try:
+        strategy = branch_strategy.load(root)
+        with store.transaction(st) as conn:
+            sp = issues_ask.sprint_facts(conn, machine)
+            if sp is None:
+                return False
+            _, saved = store.read_definition(conn, machine)
+        snap = stages.snapshot_from(internal.read_record(internal.STAGE_SNAPSHOT, saved))
+        _, branch = issues_migrate.head_and_ref(Git(root))
+    except (branch_strategy.StrategyError, GitError, model.Refused, internal.InternalError, KeyError, ValueError, OSError):  # noqa: NDF401 ファイル: 確かめられないときは個別の承認を求める側へ倒す
+        return False
+    ctx = sp.context
+    same_place = not issues_ask.ended(sp) and ctx.get("worktree") == str(root) and f"refs/heads/{ctx.get('branch')}" == branch
+    return issues_decide.settings_gate_holds(
+        own_diff=not route_decide.route_of(strategy).release_pr
+        and strategy.approval_via != route_decide.Merger.REVIEW,  # 経路は gate か review
+        sprint_target=strategy.pr_target("sprint"),
+        production=strategy.production,
+        gate_stages=any(_RELEASE_GATE in s.gates for s in snap.stages),
+        pr_known=isinstance(ctx.get(_PR_KEY), int) or any(_PR_KEY in (*s.outputs, *s.optional_outputs) for s in snap.stages),
+        same_place=same_place,
+    )
+
+
+# 本番系へ届く操作の承認ゲートと、スプリントの PR の番号の文脈のキー（`contracts/workflow/progress.json`・`context.schema.json`）
+_RELEASE_GATE, _PR_KEY = "release", "pr"
+
+
+def _read_store(main: Path, read: Callable[[store.Store], Any], default: Any) -> Any:
+    """進捗の保存先から読む。保存先がまだ無い・一覧を読めないときは `default`（承認は無いものとする）。"""
+    try:
+        return _with_store(main, lambda st: {"v": read(st)})["v"]
+    except (store.StoreNotReady, issues_ask.AskError):
+        return default
+
+
+def _approvals(where: Path) -> issues_migrate.Approvals:
+    """`migrate` が書く直前に確かめる人の承認を、メインディレクトリの一覧と進捗の記録から読む関数と、設定のゲートの判定。"""
     main = places.main_dir(where)
+    machine = os.environ.get("NDF_MACHINE_ID")
 
-    def approved(root: Path, sha256: str) -> bool:
-        try:
-            return _with_store(main, lambda st: {"ok": issues_ask.settings_approved(st, main, root, sha256)})["ok"]
-        except (store.StoreNotReady, issues_ask.AskError):  # noqa: NDF401 ファイル: 進捗の保存先か一覧を読めなければ承認は確かめられない。設定を書かずに残す
-            return False
+    def settings(root: Path, sha256: str) -> bool:
+        return bool(_read_store(main, lambda st: issues_ask.settings_approved(st, main, root, sha256), False))
 
-    return approved
+    def rows(root: Path) -> list[list[dict[str, Any]]]:
+        return list(_read_store(main, lambda st: issues_ask.approved_rows(st, main, root, "migrate"), []))
+
+    gate = bool(_read_store(main, lambda st: settings_gate(where, st, machine), False))
+    return issues_migrate.Approvals(settings=settings, rows=rows, gate=gate)
 
 
 def _migrate_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     where = (args.root or root).resolve()
-    approval = _settings_approval(where) if args.with_settings else None
-    return migrate(where, dry_run=args.dry_run, with_settings=args.with_settings, settings_approved=approval)
+    return migrate(where, dry_run=args.dry_run, with_settings=args.with_settings, approvals=_approvals(where))
 
 
 def _check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -332,7 +378,7 @@ def add_parsers(sub: Any) -> None:
         "--with-settings",
         dest="with_settings",
         action="store_true",
-        help="用語集の設定の対象パスの旧い形の glob も新しい形にする。操作 settings の一覧に今の承認があるときだけ書く",
+        help="用語集の設定の対象パスの旧い形の glob も新しい形にする。操作 settings の一覧に今の承認があるときと、追跡している設定の差分をスプリントの PR の承認ゲートで人が見ると確かめられたときだけ書く",
     )
     m.set_defaults(handler=_migrate_cmd)
     _add_ask_parsers(issues)
