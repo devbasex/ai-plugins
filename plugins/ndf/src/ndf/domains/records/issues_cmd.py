@@ -100,7 +100,7 @@ def _glossary_settings(root: Path) -> tuple[list[GlossaryRef], list[str]]:
     _inside(root, settings, "用語集の設定")
     try:
         raw = jsonfile.read_object(settings)
-        lay = glossary.layout_of(raw)
+        lay = glossary.layout_from_settings(raw)
         _inside(root, root / lay.source, "用語集の source")
         source = glossary.load(root, lay)
     except (jsonfile.JsonFileError, glossary.GlossaryError) as exc:
@@ -181,7 +181,7 @@ def _hubs(dirs: dict[Path, list[issues_decide.IssueDir]], hub: Callable[[Path], 
             continue
         try:
             hubs[root] = hub(root)
-        except GitHubError:
+        except GitHubError:  # noqa: S112 ネットワーク: 認証情報を取れない作業場所は含めず、その番号は読めなかったことになる
             continue
     return hubs
 

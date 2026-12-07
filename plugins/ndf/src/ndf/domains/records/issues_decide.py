@@ -199,7 +199,7 @@ class _Nfa:
         return self.closure(t for s in states for chars, t in self.edges[s] if any(lo <= c <= hi for lo, hi in chars))
 
 
-def _steps(nfa: _Nfa, states: frozenset[int], text: str) -> frozenset[int]:
+def _feed_text(nfa: _Nfa, states: frozenset[int], text: str) -> frozenset[int]:
     for ch in text:
         states = nfa.step(states, ord(ch))
     return states
@@ -210,7 +210,7 @@ def _stranded_legacy_path(glob: str) -> Optional[str]:
 
     旧い形 `issues/issue-<番号の並び>-<名前>` と移し先 `issues/<番号の並び>/<名前>` に、glob を同時に当てて調べる。番号の並びと
     名前の規則は、パスを解析する側と同じ正規表現（`issue_docs.ISSUE_DIR`・`issue_docs.NAME`）から組む。文字は、どれかの範囲の
-    端で区切った区間ごとに 1 つ（区間の先頭）を試せば足りる（区間の中の文字はどの遷移でも同じに扱われる）。"""
+    端で区切ったセグメントごとに 1 つ（セグメントの先頭）を試せば足りる（セグメントの中の文字はどの遷移でも同じに扱われる）。"""
     g, numbers, name = _Nfa(fnmatch.translate(glob)), _Nfa(issue_docs.ISSUE_DIR.pattern), _Nfa(issue_docs.NAME)
     bounds = {0}
     for nfa in (g, numbers, name):
@@ -221,8 +221,8 @@ def _stranded_legacy_path(glob: str) -> Optional[str]:
     first = (
         0,
         numbers.closure([numbers.start]),
-        _steps(g, top, f"{issue_docs.folder()}/{issue_docs.PREFIX}"),
-        _steps(g, top, f"{issue_docs.folder()}/"),
+        _feed_text(g, top, f"{issue_docs.folder()}/{issue_docs.PREFIX}"),
+        _feed_text(g, top, f"{issue_docs.folder()}/"),
     )
     seen = {first: ""}
     queue = deque([first])
@@ -232,7 +232,7 @@ def _stranded_legacy_path(glob: str) -> Optional[str]:
         text = seen[key]
         nexts = []
         if phase == 0 and numbers.final in part:
-            nexts.append(((1, name.closure([name.start]), _steps(g, old, "-"), _steps(g, new, "/")), text + "-"))
+            nexts.append(((1, name.closure([name.start]), _feed_text(g, old, "-"), _feed_text(g, new, "/")), text + "-"))
         if phase == 1 and name.final in part and g.final in old and g.final not in new:
             return f"{issue_docs.folder()}/{issue_docs.PREFIX}{text}"
         rule = numbers if phase == 0 else name

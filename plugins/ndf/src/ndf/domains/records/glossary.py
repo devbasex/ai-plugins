@@ -35,10 +35,10 @@ def settings_file(root: Path) -> Path:
 
 def layout(root: Path) -> gd.Layout:
     """設定から保存先を求める。設定が無い・source か document が無ければ `GlossaryError`。"""
-    return layout_of(_read_json(settings_file(root)))
+    return layout_from_settings(_read_json(settings_file(root)))
 
 
-def layout_of(raw: Any) -> gd.Layout:
+def layout_from_settings(raw: Any) -> gd.Layout:
     """解析済みの設定から保存先を求める。source か document が無ければ `GlossaryError`。"""
     if not isinstance(raw, dict) or not isinstance(raw.get("source"), str) or not isinstance(raw.get("document"), str):
         raise GlossaryError("用語集の設定に source と document が無い")
