@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import NamedTuple, Optional
 
 from ndf.progress.lane import rules
-from ndf.progress.lane.types import Lanes, LaneRow, PlanView
+from ndf.progress.lane.types import Lanes, PlanView
 
 
 class LiftCandidate(NamedTuple):
@@ -49,10 +49,6 @@ class LiftDecision(NamedTuple):
 KEPT_REASON = "既定の順序で足した after {ref} は、外すと計画の検査に新しく当たるので残した: {error}"
 
 
-def _row(lanes: Lanes, name: str, key: str) -> Optional[LaneRow]:
-    return rules.row_of(lanes, name, key)
-
-
 def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optional[str]:
     """組の 2 つの行を今比べて、外してよい根拠。比較から外した行（`view.released`）を含めば `RELEASED`、重なりが無ければ
     `GONE`、すべてマージで解ければ `LISTED`。比較から外した行を含む組は、設計の記録を待たずに `RELEASED`。
@@ -61,7 +57,7 @@ def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optio
     実装に入った後で設計を開き直した行を含む）とき。
     """
     other, key = rules.target(candidate.ref)
-    mine, theirs = _row(lanes, candidate.lane, candidate.row), None if key is None else _row(lanes, other, key)
+    mine, theirs = rules.row_of(lanes, candidate.lane, candidate.row), None if key is None else rules.row_of(lanes, other, key)
     if mine is None or theirs is None:
         return None
     sides = ((candidate.lane, mine), (other, theirs))
