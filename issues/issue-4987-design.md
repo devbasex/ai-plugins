@@ -31,7 +31,7 @@ graph TD
 
 ## 解き方の全体像
 
-この設計では、設計の検査の直しをコミットした後、まず設計の検査を通す。通ったら PR へ push し、push したバージョンを再レビューする。再レビューは PR の head と手元の先頭が同じ状態で起動する。そのため、直したコミットを head に持つレビューした対象を返す。再レビューの後は設計の検査へ戻り、通れば最後の push（送るものが無ければ何もしない）で終わる。再レビューが `null` を返したときは、今と同じく `require_reviewed` が `approval_stale` で止める。この設計では、その停止の理由に、再レビューの起動が返した理由を載せる。
+この設計では、設計の検査の直しをコミットした後、まず設計の検査を通す。通ったら PR へ push し、push したバージョンを再レビューする。再レビューは PR の head と手元の先頭が同じ状態で起動する。そのため、直したコミットを head に持つレビューした対象を返す。再レビューの後は設計の検査へ戻り、通れば最後の push で終わる。最後の push は、リモートの参照がすでに手元の先頭と同じなら `git push` を打たない（共通の `push` のステップの `probe`）。最後の push が拒まれ、その解消でコミットが変わったときは、検査と push を通して新しい head を再レビューしてから終える。再レビューが `null` を返したときは、今と同じく `require_reviewed` が `approval_stale` で止める。この設計では、再レビューのステップが `null` の理由を自分の結果に必ず書き、工程はその理由を停止の理由に載せる。
 
 ```mermaid
 graph TD
@@ -49,16 +49,20 @@ graph TD
 
 テンプレート `design-pr-review` のステップを、次の並びにする。`{"use": ...}` は共通のステップの定義（[parts/steps.json](../plugins/ndf/contracts/templates/parts/steps.json)）を使うことを表す。
 
-| 順 | ステップ | 次へ |
-| --- | --- | --- |
-| 1 | `review`（今のまま） | 2。`incomplete` でも 2 |
-| 2 | `design-check` | 通れば 8、落ちれば 3 |
-| 3 | `design-check-repeat` | 4 |
-| 4 | `design-check-fix` | 5 |
-| 5 | `design-check-fixed`（設計の検査。`design-check` と同じ起動） | 通れば 6、落ちれば 3 |
-| 6 | `push-fixed`（共通の `push`） | 成功なら 7、拒まれたら `fix-push-fixed` → 5 |
-| 7 | `review-fixed`（`--follow-base`） | 2 |
-| 8 | `push`（今のまま） | 終わり。拒まれたら `fix-push` → 2 |
+| 順 | ステップ | 何をするか | 次へ |
+| --- | --- | --- | --- |
+| 1 | `review`（今のまま） | 設計 PR を cross-review でレビューする | 2。`incomplete` でも 2 |
+| 2 | `design-check`（今のまま） | 設計の検査 | 通れば 8、落ちれば 3 |
+| 3 | `design-check-repeat`（今のまま） | 同じ原因で落ちた回数を数える | 4 |
+| 4 | `design-check-fix`（今のまま。次を 5 に変える） | worker が検査の指摘を直し、手元でコミットする | 5 |
+| 5 | `design-check-fixed`（新設。`{"use": "design-check"}` に別の id を付ける） | push の前の設計の検査 | 通れば 6、落ちれば 3 |
+| 6 | `push-fixed`（新設。`{"use": "push"}` に別の id を付ける） | 直したコミットを PR へ送る | 成功なら 7、拒まれたら 6a |
+| 6a | `fix-push-fixed`（新設。`{"use": "fix-push"}` に別の id を付ける。起動する作業は既存の `fix-push`） | worker が push の拒否の原因（リモートが先へ進んだなど）を解消し、手元でコミットする | 5 |
+| 7 | `review-fixed`（`--follow-base`。次は今のまま） | push した head を再レビューする | 2 |
+| 8 | `push`（今のまま） | 最後の push。リモートの参照が手元の先頭と同じなら `git push` を打たずに済む | 成功なら終わり、拒まれたら 9 |
+| 9 | `fix-push`（今のまま。次を 2 から 5 に変える） | worker が push の拒否の原因を解消し、手元でコミットする | 5 |
+
+`fix-push` の次を 5 に変えるのは、最後の push の拒否を解消してコミットが変わったとき、その head を再レビューしてから終えるためである。今のように 2 へ戻すと、2 の検査が通ればそのまま 8 で終わり、レビューした対象は前の head のままになる。#4912（[issue-4912-design.md](./issue-4912-design.md)）で push が 2 つの参照を送るようになると、設計 PR の参照が進んでいなくても、スプリントブランチ側の更新の拒否でこの分岐に入る。そのため、この経路も再レビューを通す。
 
 ## 決定の記録
 
@@ -69,16 +73,22 @@ graph TD
 - 理由: `--follow-base` が PR の head と手元の先頭の一致を求めるのは、相手役が読んだ head を承認の対象として返すためである。push の後に起動すれば、この確かめを緩めずに一致が成り立つ。push の前に設計の検査を通すのは、テンプレートの決まりを保つためである。決まりは「push へ向かう分岐はすべて手前の検査を通る」である
 - 採らなかった案: 再レビューの起動から `--follow-base` を外し、手元の先頭を読ませる（レビューした対象を返さなくなり、承認の対象が決まらない）
 - 採らなかった案: 再レビューの起動の中で、手元の先頭を PR へ push してからレビューさせる（cross-review の起動の責務に push が増える。設計の検査を通さない push の経路もできる）
-- 代償: 設計の検査の直しのたびに push と CI の起動が 1 回増える
-- 根拠: Value 7「不具合は、現象が出た場所ではなく根本原因の場所で直され、形を変えて戻ってこない」（MVV バージョン 11）
+- 代償: 直しが n 回あると、`git push` と CI の実行が n 回になる。今は直しの回数によらず 1 回である（n が 1 なら増えない）。回数は次のとおりである。
+  - 送る回数: 直しの回ごとに `push-fixed` が `git push` を 1 回打ち、送ったコミットで CI が 1 回動く。今は最後の `push` だけが 1 回送る
+  - 最後の `push`: 再レビューの後に手元の先頭が変わらない通常の成功経路では、`probe`（`git ls-remote`）がリモートの参照と手元の先頭の一致を確かめ、`git push` を打たない。参照に何も送らないので、CI も動かない
+  - CLI の起動: 上の `git push` に加え、直しの回ごとに `push-fixed` の `probe` の `git ls-remote` が 1 回増える。最後の `push` の `probe` は今も打っているので、増えない
+- 根拠: Value 7「不具合は、現象が出た場所ではなく根本原因の場所で直され、形を変えて戻ってこない」（MVV バージョン 11。MVV はこのリポジトリの判断の基準を書いたプロジェクト MVV（[.ndf/mvv.md](../.ndf/mvv.md)）で、Value <番号> はその「Value」の節の <番号> 番目の項目）
 
 ### 決定 2: 承認の対象を取り違えないよう、再レビューが返せなかった理由を停止の理由に載せ、前の値で補わない
 
 - 質問: 再レビューがレビューした対象を返せなかったとき（push の後に別の push が入ったなど）、どう止めるか
-- 選んだ案: 今と同じく `require_reviewed` が `approval_stale` で止める。停止の理由には、再レビューの起動の理由を添える（例: PR の head が手元の先頭と違う）。理由はプランの結果の `warnings` か `cause` にある。最初の `review` の値で補わない
-- 理由: 最初の `review` の値は直す前の head を指す。補うと、承認する人が直す前の設計を承認することになる（目的の 2 つ目に反する）。止め方は今の仕組みのままで、足すのは理由の文だけである
+- 選んだ案: 今と同じく `require_reviewed` が `approval_stale` で止める。そのうえで、次の 2 つを足す。
+  - cross-review を `--follow-base` で起動したときは、結果の `outputs` に `reviewed` と並べて `reviewed_reason` を必ず書く。`reviewed` を決められたときは `null`、決められなかったときは理由の文（例: PR の head が手元の先頭と違う）である。書く場所は、`reviewed` を全結果の `outputs` に載せている [crossreview/cli.py](../plugins/ndf/src/ndf/domains/crossreview/cli.py) の `_ALWAYS_OUTPUTS` である
+  - `require_reviewed` は、プランの結果の `outputs.reviewed_reason` を、`approval_stale` の停止の詳細に載せる。`reviewed_reason` が無いか `null` のまま `reviewed` が `null` のときは、「再レビューが理由を返さなかった」と載せる
+- 理由: 最初の `review` の値は直す前の head を指す。補うと、承認する人が直す前の設計を承認することになる（目的の 2 つ目に反する）。理由を再レビューのステップ自身に必ず書かせるのは、別の場所から拾うと別のステップの理由を取り違えるためである。プランの結果の `outputs` は後のステップの値が勝つ形で重なる。`reviewed_reason` を書くのは 2 つのレビューのステップだけで、どちらも毎回書く。そのため、重なった結果には最後に動いたレビューのステップの値が残り、最初の `review` の理由や、後に続く設計の検査の `warnings` が代わりに載ることは無い
 - 採らなかった案: 再レビューが `null` を返したら、最初の `review` の値を使って進める（直す前の head を承認の対象にしてしまう）
-- 代償: 再レビューの起動が理由を出さない形で `null` を返したときは、今と同じ文だけが載る
+- 採らなかった案: プランの結果の `warnings` か `cause` から理由を拾う（cross-review がそこへ理由を出しているかを確かめていない。出していても、後に続くステップの警告と見分けられない）
+- 代償: cross-review の結果の `outputs` に、キーが 1 つ増える。理由の無い `null` は受け入れ条件 3 を満たさない実装の誤りとして扱い、テスト設計の受け入れ条件 3 の行で縛る
 - 根拠: Value 13「確かめたことだけが済んだとされる」（MVV バージョン 11）
 
 ## 影響と危険
@@ -89,7 +99,7 @@ graph TD
 
 壊れうる箇所と扱い:
 
-- push が増えるので、承認ゲートの前の CI（ステップ `docs-ci`）が待つ head は、最後に push した head になる。`docs-ci` はレビューした head とマージ先を突き合わせる。そのため、`docs-ci` が待つ head は再レビューした head と一致する
+- 承認ゲートの前の CI（ステップ `docs-ci`）は、PR の head とマージ先がレビューの結果と同じかを確かめ、違えば `approval_stale` で止まる。この確かめは一致を作らない。再レビューの後にコミットが変わらない成功経路では、最後の push は設計 PR の参照を更新しない。そのため、`docs-ci` はその head がレビューの結果と一致することを確認できる。最後の push の拒否を解消して head が変わった場合は、上の「処理の流れ」の 9 → 5 の経路で、新しい head の再レビューが済むまで終わらない
 - 同じスプリントの #4912（[issue-4912-design.md](./issue-4912-design.md)）は、共通の `push` のステップが送る参照を 2 つにする。増やす `push-fixed` も共通の `push` を使うので、そのまま当たる。2 つの課題は同じテンプレートのファイルを触るので、実装は 1 本ずつ流れる
 - 同じスプリントの #4431（[issue-4431-design.md](./issue-4431-design.md)）は、`findings.json` で変更要求の指摘を cross-review へ渡す。再レビューのステップも今と同じく `{{findings}}` を受ける。そのため、並べ替えで指摘が渡らなくなることは無い
 
@@ -99,21 +109,23 @@ graph TD
 | --- | --- | --- |
 | 1 | 設計の検査が落ちて直した後、再レビューのステップより前に push のステップが流れ、再レビューの結果の `outputs.reviewed.head` が直したコミットを指す | push を再レビューの後ろへ戻すと落ちる |
 | 2 | 受け入れ条件 1 の流れのプランの結果で、工程「ドキュメントレビュー」が `approval_stale` にならずに次のステップへ進む | 再レビューが `null` を返す形に戻すと落ちる |
-| 3 | 再レビューが `null` と理由を返したとき、工程が `approval_stale` で止まり、停止の理由に再レビューの理由が載る。最初の `review` の値は承認の対象にならない | 最初の値で補う・理由を載せないと落ちる |
+| 3 | 再レビューが `reviewed` を `null`、`reviewed_reason` を理由の文で返したとき、工程が `approval_stale` で止まり、停止の理由にその文が載る。最初の `review` が別の `reviewed_reason` を返し、後の設計の検査が `warnings` を返していても、載るのは再レビューの理由だけである。最初の `review` の値は承認の対象にならない。cross-review を `--follow-base` で起動し、`reviewed` を決められない場合に `reviewed_reason` が空でない | 最初の値で補う・理由を載せない・最初の `review` の理由か後のステップの警告を載せる・cross-review が理由を書かないと落ちる |
+| 処理の流れの 9 | 最後の `push` が拒まれ、`fix-push` がコミットを変えたとき、push の前の検査・`push-fixed`・`review-fixed` を通ってから終わり、`outputs.reviewed.head` が新しいコミットを指す | `fix-push` の次を 2 に戻すと落ちる |
+| 決定 1 の代償 | 再レビューの後に手元の先頭が変わらないとき、最後の `push` が `git push` を打たない（`probe` で済む） | 最後の `push` から `probe` を外すと落ちる |
 | 4 | 設計の検査が指摘を出さないとき、最初の `review` の `outputs.reviewed` が承認の対象になる（既存のテスト 8 件。`test_a_design_pr_review_without_the_reviewed_target_stops_as_approval_stale` を含む） | 検査が通る経路にも再レビューを足すと落ちる |
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4987 | 実装する | — | `plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/tests/progress/test_sprint_templates.py` |
+| #4987 | 実装する | — | `plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/domains/crossreview/` の `--follow-base` の結果のテスト |
 
 ## 未確認のまま残ること
 
 | 項目 | 内容 |
 | --- | --- |
 | 2026-11-30 の `null` を選んだ箇所 | 再レビューの起動の中で、何が `null` を選んだか（PR の head の不一致か、ラウンドを回さずに終えたか）を記録から確かめていない（要求仕様の「今の姿」）。決定 1 は不一致の経路を無くし、決定 2 はほかの経路でも理由を載せて止めるので、受け入れ条件 1〜3 は原因によらず確かめられる |
-| `null` の理由の出所 | cross-review が `reviewed` を `null` にするとき、理由を結果のどの欄（`warnings`・`cause`）に出すかを確かめていない。詳細設計で cross-review の結果を読み、出していなければ出す箇所を決める |
+| `null` を決める箇所 | cross-review の中で、`reviewed` を `null` に決める箇所が何か所あるかを確かめていない。決定 2 で、どの箇所も `reviewed_reason` に理由を書く。詳細設計で箇所を数え、それぞれの理由の文を決める |
 
 ## この文書で使う語
 
@@ -125,6 +137,11 @@ graph TD
 | 設計の検査 | `ndf records design check`。設計書の「人へ残す判断」の行に番号があるかなどを確かめる |
 | 再レビュー | テンプレート `design-pr-review` のステップ `review-fixed`。設計の検査の直しの後に、直したバージョンを cross-review でレビューし直す |
 | 承認の対象 | 工程「ドキュメントレビュー」が、ステップ `design-pr-review` の結果の `outputs.reviewed` から決める、承認ゲートで承認する PR と head |
+| cross-review・相手役 | 複数の AI にレビューさせ、指摘を修正担当の AI に直させる仕組み（`ndf cross-review run`）。レビューする AI を相手役と呼ぶ |
+| プラン | 工程のステップが流す手順の並び。[contracts/templates](../plugins/ndf/contracts/templates) のテンプレートに値を差し込んで組む |
+| `probe` | 外部への操作のステップが、操作の前に相手の状態を読んで済んでいるかを確かめるコマンド。済んでいれば操作を打たない（[core/plan/steps.py](../plugins/ndf/src/ndf/core/plan/steps.py)） |
+| モード | スプリントの進め方の種類（`standard`・`legacy-refactor`・`light`・`operation`・`documentation`）。どの工程とステップを通るかがモードで決まる |
+| MVV・Value <番号> | このリポジトリのプロジェクト MVV（[.ndf/mvv.md](../.ndf/mvv.md)。Mission・Vision・Value をまとめた判断の基準）の「Value」の節の <番号> 番目の項目。1 つの項目は複数の箇条を持ち、根拠にはその中の該当する箇条を引く |
 
 ## 外部の調査
 

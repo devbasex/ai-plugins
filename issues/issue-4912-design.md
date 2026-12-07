@@ -27,7 +27,9 @@ graph TD
 
 共通のステップの定義は [parts/steps.json](../plugins/ndf/contracts/templates/parts/steps.json) にある。
 
-承認した文書の反映は、設計 PR の head がスプリントブランチと違う場合をすでに扱う。`units_sync.py` は、PR の head のブランチがスプリントブランチでなければ、PR の種類 `doc` のマージ先を使う。ただし、送り先のスプリントブランチの先頭から手元の HEAD までに、送ってよいのは文書だけを変えた 1 コミットまでである（`outgoing_errors`）。
+設計 PR のマージ先（base）は、PR を作るときにテンプレートの差し込み `{{base}}` で決まる。値はブランチ戦略の PR の種類 `sprint` のマージ先（ベースブランチ）である（[route/\_\_init\_\_.py](../plugins/ndf/src/ndf/core/route/__init__.py) の `pr_target("sprint")`）。
+
+承認した文書の反映（[units_sync.py](../plugins/ndf/src/ndf/progress/units_sync.py)）は、反映の前に、承認の記録の PR がマージ済みで、その base が設定どおりかを確かめる（`_check_merged`）。比べる base は PR の head のブランチで決まる。head がスプリントブランチなら PR の種類 `sprint` のマージ先、それ以外なら PR の種類 `doc` のマージ先である。`doc` のマージ先は、ブランチ戦略の `sprint.doc_prs` が `base` ならベースブランチ、`sprint` ならスプリントブランチになる（[branch_strategy.py](../plugins/ndf/src/ndf/core/branch_strategy.py) の `pr_target`）。また反映は、送り先のスプリントブランチの先頭から手元の HEAD までに、文書だけを変えた 1 コミットまでしか送らない（`outgoing_errors`）。
 
 ## 文脈と制約
 
@@ -60,7 +62,7 @@ graph TD
 - 採らなかった案: `design/<課題の番号の並び>` にする（同じ課題を別のスプリントで設計し直すと名前がぶつかり、スプリントブランチとの対応も名前から読めない）
 - 採らなかった案: スプリントブランチ名の接頭辞（`sprint/`）を `design/` に置き換える（接頭辞の無いブランチ名や別の接頭辞のブランチ名で規則が決まらない）
 - 代償: ブランチ名が長くなる。`design` という名前のブランチがリモートにあると、`design/...` を作れない（git の参照の名前の制約）。そのときは push が拒まれ、既存の `fix-push` の経路で止まる
-- 根拠: Value 3「判断の要らない手順（待ち・集計・検査・記録・整形・起動の組み立て）は仕組みが進めるので、結果が実行ごとにばらつかない」（MVV バージョン 11）
+- 根拠: Value 3「判断の要らない手順（待ち・集計・検査・記録・整形・起動の組み立て）は仕組みが進めるので、結果が実行ごとにばらつかない」（MVV バージョン 11。MVV はこのリポジトリの判断の基準を書いたプロジェクト MVV（[.ndf/mvv.md](../.ndf/mvv.md)）で、Value <番号> はその「Value」の節の <番号> 番目の項目）
 
 ### 決定 2: 反映の送り先を残すため、push は同じコミットをスプリントブランチと設計 PR のブランチの 2 つへ送る
 
@@ -85,10 +87,22 @@ graph TD
 
 - 質問: スプリントブランチを head にした設計 PR が承認待ちのまま、この変更が届いたときにどうするか（要求仕様の「未決」）
 - 選んだ案: 移行の処理を足さない。すでに開いている設計 PR は、そのまま今の回避（マージコミットからスプリントブランチを作り直して `ndf progress retry`）で進める。新しい設計 PR から `design/` のブランチで作る
-- 理由: 設計のプランは、PR が既にあれば作り直さない（`pr` のステップの確かめ）。開いている PR は `{{pr_branch}}` では見つからず、プランは新しい PR を作ろうとする。そのため、移行の処理を足すと PR が二重になる危険がある。対象は変更の時点で承認待ちのスプリントだけで、回避の手順も分かっている
+- 理由: 対象は、変更が届いた時点で承認待ちのスプリントだけである。回避の手順も分かっている。移行のための処理は、その一時的な状態のためだけに残り続ける
+- 二重の PR について: 設計のプランの `pr` のステップは、`gh pr list --head <ブランチ>` で開いた PR を探し、あれば作らない。この設計では探すブランチが `{{pr_branch}}`（`design/...`）になるので、head がスプリントブランチの古い PR は見つからない。そのため、古い PR が開いたまま `pr` のステップが流れると、新しい PR がもう 1 つ作られる。`standard`・`legacy-refactor` では、`pr` のステップは工程「設計」にだけあり、承認ゲートは後の工程「ドキュメントレビュー」にある。承認待ちのスプリントで `pr` のステップが流れるのは、conductor が工程「設計」をやり直したときだけである。そのときは、conductor が先に古い PR を閉じる。古い PR を読むステップ（`{{pr_branch}}` で PR を引くステップ）が PR を見つけられずに止まったときも、同じく古い PR を閉じて工程「設計」から流し直す
 - 採らなかった案: 開いている設計 PR を閉じて `design/` のブランチで作り直すコマンドを足す（一時的な状態のためだけの処理で、使い終わると残る）
-- 代償: 変更が届いた時点で承認待ちのスプリントでは、conductor が今の回避を 1 回行う
+- 採らなかった案: `pr` のステップが、`{{pr_branch}}` に加えてスプリントブランチの PR も探す（二重は防げるが、古い形の PR を扱う互換の分岐が残り続ける）
+- 代償: 変更が届いた時点で承認待ちのスプリントでは、conductor が今の回避を 1 回行う。工程「設計」をやり直すときは、古い PR を閉じる手順も 1 回行う
 - 根拠: Value 4「普及のフェーズに入るまで、後方互換は求めない」（MVV バージョン 11）
+
+### 決定 5: 作成・レビュー・反映で同じマージ先を使うよう、分けた設計 PR の base はスプリントの PR のマージ先のまま照合する
+
+- 質問: 設計 PR の head を `design/<スプリントブランチ名>` に分けたとき、PR を作るとき・レビューするとき・反映の前に確かめるときに、どのマージ先を使うか。ブランチ戦略の `sprint.doc_prs` が `sprint` の利用先では、PR の種類 `doc` と `sprint` のマージ先が違う
+- 選んだ案: 分けた設計 PR の base は、今と同じく PR の種類 `sprint` のマージ先（`{{base}}`）にする。レビューは PR の今の base を読む（`--follow-base`）ので、作成時の base がそのまま使われる。反映の確かめ（`units_sync._check_merged`）は、PR の head が `design/<スプリントブランチ名>` のときも、head がスプリントブランチのときと同じく PR の種類 `sprint` のマージ先と照合する。`design/` で始まる名前は、決定 1 の規則で 1 か所から求める
+- 理由: 今の `_check_merged` は、head がスプリントブランチでない設計 PR を PR の種類 `doc` のマージ先と照合する。head だけを変えて作成時の base を今のままにすると、`doc_prs` が `sprint` の利用先では、作成時の base（ベースブランチ）と照合の値（スプリントブランチ）が食い違い、反映が断られる。逆に作成時の base を `doc` のマージ先（スプリントブランチ）にすると、決定 2 の push で head と base が同じコミットを指し、差分の無い PR になって作れない。この PR は、スプリントブランチの代わりに head を分けただけの「スプリントの設計 PR」なので、スプリントの PR と同じマージ先で作り、照合するのが一貫する
+- 採らなかった案: 作成時の base を PR の種類 `doc` のマージ先にする（`doc_prs` が `sprint` の利用先で、head と base が同じコミットになり PR を作れない）
+- 採らなかった案: `_check_merged` を変えず、head だけを変える（`doc_prs` が `sprint` の利用先で反映が断られる）
+- 代償: `doc_prs` が `sprint` の利用先でも、スプリントの設計 PR はベースブランチへ向く。これは今の振る舞いと同じである
+- 根拠: Value 4「テストのコマンド・起点のブランチ・配布の手段・言語・ランタイム・課題の置き場が違っても、設定か引数を渡せば同じ工程が使える」（MVV バージョン 11）
 
 ## 影響と危険
 
@@ -109,7 +123,8 @@ graph TD
 | 1 | `standard` の工程から組んだ設計のプランで、`pr` のステップの `--head` と PR を読むステップの値が `design/<スプリントブランチ名>` になり、スプリントブランチ名と違う | `{{pr_branch}}` をスプリントブランチ名のままにすると落ちる |
 | 2 | `standard` の設計のプランの push のステップが、同じコミットをスプリントブランチと設計 PR のブランチの両方へ送る（2 つの参照の push の引数） | スプリントブランチへの参照を外すと落ちる |
 | 3 | リモートのスプリントブランチが承認した head を指し、設計 PR のブランチが消えた状態で、承認した文書の反映が成功する | 反映が設計 PR のブランチを読むように壊すと落ちる |
-| 4 | 受け入れ条件 3 の行を、設計 PR のブランチが消えた（自動削除の後の）状態で確かめる | — |
+| 4 | 受け入れ条件 2 と 3 の行のテストが兼ねる。受け入れ条件 4 は「自動削除が有効なリポジトリでも、2 と 3 が成り立つ」ことである。2 の行は、スプリントブランチを設計 PR のブランチと別の参照として送ることを確かめる。自動削除が消すのは PR の head のブランチだけなので、これでスプリントブランチが残る。3 の行は、自動削除の後の状態（設計 PR のブランチが無く、スプリントブランチが残る）から反映を流す。別のテストを足すと、同じ契約を 2 か所で確かめることになる | — |
+| 決定 5 | `sprint.doc_prs` が `base` と `sprint` の 2 つの設定で、分けた設計 PR を作るステップの `--base` が PR の種類 `sprint` のマージ先になり、head が `design/<スプリントブランチ名>` でマージ済みの PR の反映の確かめが、その base で通る | `_check_merged` が分けた設計 PR を `doc` のマージ先と照合するように戻すと、`doc_prs` が `sprint` の場合で落ちる |
 | 5 | 承認の後に設計 PR のブランチへ push すると、承認待ちへ戻る（既存のテスト `test_a_push_after_the_approval_sends_the_gate_back_to_waiting`） | 承認の結び付きをブランチ名に変えると落ちる |
 | 範囲の外のモード | `light` の工程から組んだ設計のプランの push と `pr` のステップの値が、変更の前と同じ | `light` でも `design/` を付けると落ちる |
 
@@ -117,7 +132,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4912 | 実装する | — | `plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/design.json`、`plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/progress/test_design_pr_branch.py` |
+| #4912 | 実装する | — | `plugins/ndf/src/ndf/progress/units_sync.py`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/design.json`、`plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/progress/test_design_pr_branch.py` |
 
 ## 未確認のまま残ること
 
@@ -136,6 +151,13 @@ graph TD
 | 設計 PR のブランチ | 設計 PR の head のブランチ。この設計では `standard`・`legacy-refactor` で `design/<スプリントブランチ名>` にする |
 | 自動削除 | リポジトリの設定「Automatically delete head branches」（API の `delete_branch_on_merge`）。マージした PR の head のブランチを GitHub が消す |
 | 承認した文書の反映 | 工程「ドキュメントレビュー」のステップ `design-sync`（`ndf progress units sync`）。承認した head の文書を、スプリントブランチへ 1 つのコミットとして送る（[units_sync.py](../plugins/ndf/src/ndf/progress/units_sync.py)） |
+| PR の種類とマージ先 | ブランチ戦略（`.ndf/project.json` の設定）が PR の種類ごとに決めるマージ先。`sprint` はスプリントの PR、`doc` は設計 PR と確定仕様化の PR、`release` は版上げの PR（[branch_strategy.py](../plugins/ndf/src/ndf/core/branch_strategy.py) の `pr_target`） |
+| conductor | スプリントの工程を `ndf progress next` などで進める、進行役の AI |
+| プラン | 工程のステップが流す手順の並び。[contracts/templates](../plugins/ndf/contracts/templates) のテンプレートに値を差し込んで組む |
+| 差し込み | テンプレートの `{{名前}}` の箇所。プランを組むときに、工程の入力や作業場所から決めた値で置き換える |
+| cross-review・直す担当 | 複数の AI にレビューさせ、指摘を修正担当の AI（直す担当）に直させる仕組み（`ndf cross-review run`） |
+| モード | スプリントの進め方の種類（`standard`・`legacy-refactor`・`light`・`operation`・`documentation`）。どの工程とステップを通るかがモードで決まる |
+| MVV・Value <番号> | このリポジトリのプロジェクト MVV（[.ndf/mvv.md](../.ndf/mvv.md)。Mission・Vision・Value をまとめた判断の基準）の「Value」の節の <番号> 番目の項目。1 つの項目は複数の箇条を持ち、根拠にはその中の該当する箇条を引く。決定 3 と決定 4 が引く Value 4 の 2 つの文は、同じ項目の別の箇条で、どちらも正しい |
 
 ## 外部の調査
 
