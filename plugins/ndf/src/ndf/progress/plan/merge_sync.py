@@ -191,10 +191,7 @@ def sync_merge_files(conn: sa.Connection, pid: str, source: MergeSource, actor: 
     計画をロックの下で読み込んだ後に同期する呼び出し元は、読み込んだ値と比べる `sync_against` を使う。
     """
     last = store.read_last_of_kind(conn, pid, lane.MERGE_FILES_SET)
-    recorded: tuple[list[str], Optional[str]] = ([], None)
-    if last is not None and last.draft.payload is not None:
-        recorded = (list(last.draft.payload["files"]), last.draft.payload.get("invalid"))
-    sync_against(conn, pid, source, actor, recorded)
+    sync_against(conn, pid, source, actor, _recorded_of(last.draft.payload if last is not None else None))
 
 
 def sync_against(
@@ -228,6 +225,13 @@ def sync_view(conn: sa.Connection, pid: str, source: MergeSource, actor: str, vi
 def _set_payload(read: MergeFilesRead) -> dict[str, Any]:
     """`merge_files_set` の中身。診断が無ければ `invalid` を載せない。"""
     return {"files": list(read.files), **({"invalid": read.invalid} if read.invalid is not None else {})}
+
+
+def _recorded_of(payload: Optional[dict[str, Any]]) -> tuple[list[str], Optional[str]]:
+    """`merge_files_set` の中身（`_set_payload` が書いた値）から読む（一覧, 診断）。中身が無ければ（空の一覧, 診断なし）。"""
+    if payload is None:
+        return ([], None)
+    return (list(payload["files"]), payload.get("invalid"))
 
 
 def synced_view(view: lane.PlanView, read: MergeFilesRead, seq: int) -> lane.PlanView:
