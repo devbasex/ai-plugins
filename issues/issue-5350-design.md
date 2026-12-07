@@ -81,7 +81,7 @@ sequenceDiagram
 - NDF のコマンドは、フェーズの待ちと、計画へリリースのリクエストを出したリリース承認ゲートの結果の要約に、ターンを終える合図を入れる
 - 目標の終わりの条件は、「行が `ndf lanes row end` で終わったとき」に加えて「NDF の結果がターンを終える合図を返し、その文を引いた報告でターンを終えたとき」を含む。判定役は会話に出た NDF の結果と報告から満たしたと判定し、目標はクリアされる
 - stop-wait の hook は、並列開発計画のレーンの conductor の応答がターンを終える合図を含むとき、変更を要求せずに通す
-- バックグラウンドの作業の完了待ちでは、Claude Code の判定の先送りは今のまま使う。stop-wait の hook は、並列開発計画のレーンの conductor の応答で、バックグラウンドの作業が動いているときは、本文の書き方によらずルールの判定より前に通す（`skip:background`）
+- バックグラウンドの作業の完了待ちでは、Claude Code の判定の先送りは今のまま使う。stop-wait の hook は、並列開発計画のレーンの conductor の応答で、バックグラウンドの作業が動いているときに限り、担当の完了待ちの報告を通す（`skip:background`）。完了待ちの報告とは、本人への待ちの文（`prose_wait`）として当たった文がどれも「〜を待ちます」「〜を待っています」で終わる平叙の文であるものを指す。利用者へ判断を求める文（「どちらの案で進めますか？」「ご判断ください。」や、見出しで承認・選択を求める `heading_wait`）は、今と同じく変更を要求する
 - 手順書（[parallel.md](../plugins/ndf/skills/development-workflow/references/parallel.md)）に、3 つの待ちでは質問も待ちのコマンドも打たずにターンを終えることを書く。終え方は待ちによって次のように違う
   - フェーズの待ち: conductor は別の作業を始めず、すぐに `next` の結果の合図を引用してターンを終える。並べられる工程は `next` 自身が先に始めているからである。`next`（`run_view.choose_phase`）は始められる工程を前から順に見て、待たない工程があればそれを始め、すべての候補が待つときだけ待ちを返す。確定仕様化が登録の重なりで待つ間に順序の許す検証を先に流す今の手順（parallel.md の「フェーズ」）も、この選び方で行われる。そのため、待ちが返った時点で、その行に進められる工程は残っていない
   - 計画へリリースのリクエストを出したリリース承認待ち: conductor は別の工程を始めず、すぐに承認ゲートの結果の合図を引用してターンを終える。今の手順も「承認ゲートの回答を待つ間は別の工程を始めない」と定めている（parallel.md の「フェーズ」）
@@ -96,7 +96,7 @@ sequenceDiagram
 | フェーズの待ちの結果（`phase_report`） | 要約の末尾にターンを終える合図を置く（今の文面と同じ文を定数から読む） |
 | リリース承認ゲートの結果（`present`） | 計画へリリースのリクエストを出したとき（`release_request.kind` が `plan`）、要約の末尾にターンを終える合図を足す。質問の文（`gate_summary`）は変えない |
 | 目標の終わりの条件（`GOAL_END`） | 行の終わりに加え、ターンを終える合図を引用してターンを終えたときを終わりに含める |
-| stop-wait の hook（`stop_wait.check`） | 並列開発計画のレーンの conductor の応答が、ターンを終える合図を含めば通す（`skip:lane_wait`）。バックグラウンドの作業が動いていれば、本文の書き方によらず通す（`skip:background`） |
+| stop-wait の hook（`stop_wait.check`） | 並列開発計画のレーンの conductor の応答が、ターンを終える合図を含めば通す（`skip:lane_wait`）。バックグラウンドの作業が動いていて、本文の待ちの文がどれも担当の完了待ちの報告（「〜を待ちます」「〜を待っています」で終わる平叙の文）なら通す（`skip:background`）。利用者へ判断を求める文があれば今と同じく変更を要求する |
 | レーンの conductor の手順（`parallel.md`） | 3 つの待ちでは、質問も待ちのコマンドも打たずにターンを終えると書く。フェーズの待ちは、並べられる工程を `next` が先に始めているので、別の作業を始めず、すぐに `next` の結果の合図を引用して終える。計画に出したリリース承認待ちは、今の手順どおり別の工程を始めず、すぐに承認ゲートの結果の合図を引用して終える。どちらの待ちも、解けるとラッパーが置き換えられるので、待ちの間に作業を始めない。バックグラウンドの作業の完了待ちでは、起動した後も、結果に依存しない作業は進める。進められる作業がなくなったらターンを終え、完了の通知で始まる次のターンで結果を読む。合図の引用は求めない |
 
 ```mermaid
@@ -158,16 +158,17 @@ graph TD
 - 代償: `ndf.contracts` にモジュールが 1 つ増える
 - 根拠: Value 11（MVV バージョン 11）。Value 11「重複と冗長が無い」の「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」に当たる。4 か所が使う合図の文を 1 つの定数に置き、4 か所はそこを参照する
 
-### 決定 3: 自分のレーンの待ちの報告を通すため、stop-wait の hook はレーンの conductor の応答がターンを終える合図を含むときと、バックグラウンドの作業が動いているときに通す
+### 決定 3: 自分のレーンの待ちの報告を通すため、stop-wait の hook はレーンの conductor の応答がターンを終える合図を含むときと、バックグラウンドの作業が動いている間の担当の完了待ちの報告を通す
 
 - 質問: 本文の待ちの検査が、自分のレーンのリリースやフェーズの待ちの報告と、バックグラウンドの担当の完了待ちの報告に変更を要求しないようにするには、何で見分けるか
-- 選んだ案: 並列開発計画のレーンの conductor（`actors.relay_plan` が真）の Stop では、ルールの判定より前に次の 2 つを見る。最後の応答がターンを終える合図を含むときは通す（notes の `judge` は `skip:lane_wait`）。バックグラウンドの作業（`ctx.background_tasks`）が 1 件以上あるときは、本文の書き方によらず通す（`skip:background`）
-- 理由: 合図は NDF の結果が返す文で、目標の判定と同じ材料で見分けられる。バックグラウンドの作業の有無は、hook が今も読んでいる値である。レーンの conductor は人へ本文で問わず、種別の付いた質問で問うので（質問の検査が種別の無い質問を断る）、本文の待ちの文が人への問いである場面が無い。バックグラウンドの作業が動いていれば完了の通知で次のターンが始まるので、変更を要求してターンを続けさせても、同じ待ちの報告がくり返されるだけである。どちらも DB を読まないので、hook の締め切りと計画の DB の混雑に影響しない
+- 選んだ案: 並列開発計画のレーンの conductor（`actors.relay_plan` が真）の Stop では、ルールの判定より前に次の 2 つを見る。最後の応答がターンを終える合図を含むときは通す（notes の `judge` は `skip:lane_wait`）。バックグラウンドの作業（`ctx.background_tasks`）が 1 件以上あり、本文の種類が `prose_wait` で、当たった待ちの文（`reply_reading.matched`）がどれも担当の完了待ちの報告のときは通す（`skip:background`）。担当の完了待ちの報告は、疑問の形で終わらず、「待ちます」「待っています」（`reply_wait.BACKGROUND_WAIT_ENDINGS`）で終わる文とする。この形かを見る関数は `reply_wait` に置く。疑問の形・「ください」などで利用者へ判断を求める文が 1 つでもあれば通さず、今のルールの判定（変更の要求）に任せる。`heading_wait` と、それ以外の本文の種類も今の判定のままである
+- 理由: 合図は NDF の結果が返す文で、目標の判定と同じ材料で見分けられる。バックグラウンドの作業の有無は、hook が今も読んでいる値である。バックグラウンドの作業が動いていれば完了の通知で次のターンが始まるので、担当の完了待ちの報告に変更を要求してターンを続けさせても、同じ報告がくり返されるだけである。一方、並行作業の途中で利用者の判断が必要になったレーンが本文で問うと、計画に質問が登録されず、オーガナイザーから利用者へ判断が求められない。種別の無い質問を断る検査は質問の Tool の呼び出しに対するもので、本文には効かない。そのため、通すのは担当への待ちの報告の形に限り、利用者へ判断を求める本文は今と同じく変更を要求して、質問の Tool で問い直させる。どちらも DB を読まないので、hook の締め切りと計画の DB の混雑に影響しない
+- 採らなかった案: レーンの conductor でバックグラウンドの作業があれば、本文の書き方によらず通す（並行作業の途中で利用者へ本文で判断を求めた応答も通り、計画に質問が登録されないままターンが終わる）
 - 採らなかった案: バックグラウンドの判定（`skip:background`）を、すべての会話でルールの判定より前に移す（レーンの外の会話では、バックグラウンドの作業を動かしたまま本文で人の承認を待つ応答も通ってしまい、本文の待ちの検査が弱まる）
 - 採らなかった案: 手順書で、バックグラウンドの担当の完了待ちを `prose_wait` に当たらない書き方（「サブエージェントの完了を待ちます」など）で報告させる（言い回しの揺れで漏れ、ルールの語を変えるたびに手順書を合わせることになる）
 - 採らなかった案: hook が計画の DB を読み、レーンの行が `held`・`waiting_answer` かを確かめる（Stop のたびに DB を開き、#5341 の混雑の元を hook に増やす）
 - 採らなかった案: 自分のレーンの待ちを語の一覧（「リリースの回答を待つ」など）で見分ける（語の一覧が増え続け、言い回しの揺れで漏れる）
-- 代償: conductor が合図を書けば、待ちでなくても通る。レーンの conductor がバックグラウンドの作業を動かしたまま本文で人の判断を待っても通るが、レーンでは人への問いは種別の付いた質問に限られ、本文の問いは誰にも届かない。待ちでないのに止まったレーンは、今と同じく生死の判定が、フェーズの待ちでも回答待ちでもない止まったレーン（`idle_conductor`）と判定し、オーガナイザーへ知らせる
+- 代償: conductor が合図を書けば、待ちでなくても通る。「worker の返事を待ちます。」のように、担当への待ちと利用者への待ちを語尾だけでは分けられない平叙の文は、バックグラウンドの作業がある間は通る。利用者へ判断を求めるときは疑問の形か依頼の形で書くので、その文は今と同じく止まる。待ちでないのに止まったレーンは、今と同じく生死の判定が、フェーズの待ちでも回答待ちでもない止まったレーン（`idle_conductor`）と判定し、オーガナイザーへ知らせる
 - 根拠: Value 3・Value 2（MVV バージョン 11）。Value 3「同じ手順は毎回同じ結果になる」の「判断の要らない手順（待ち・集計・検査・…）は仕組みが進めるので、結果が実行ごとにばらつかない」に当たる。自分のレーンの待ちの報告かを、語の一覧や AI の判断ではなく、NDF の結果が返す合図の有無で決める。Value 2「安く使える」に当たる。Stop のたびに計画の DB を開かない
 
 ### 決定 4: リリース承認ゲートでは計画へリクエストを出したときだけ合図を足し、質問の文は変えない
@@ -231,7 +232,8 @@ graph TD
 | 1・2・6 | レーンの conductor の環境で、ターンを終える合図を含む応答を stop-wait の hook が通し、`judge` が `skip:lane_wait` になる | 合図の確かめを外す・ルールの判定の後に置く |
 | 6 の補足 | レーンの外の会話では、合図を含んでも今の判定のまま（本文の待ちなら変更を要求する） | レーンの判定を外す |
 | 3 | レーンの conductor の環境で、バックグラウンドの作業があり、手順書が促す終え方で担当の完了待ちを報告した応答を、stop-wait の hook が `skip:background` で通す。入力の本文は、今のルールで `prose_wait` に当たる「レビュー担当の判断を待ちます。」と、`report` に当たる「読み手役 5 件の結果を待つ。届いたら読んで次の工程へ進む。」の 2 つ | バックグラウンドの確かめをルールの判定の後に戻す・レーンの判定を外す |
-| 3 の補足 | レーンの外の会話では、バックグラウンドの作業があっても、`prose_wait` に当たる本文は今と同じく変更を要求される | バックグラウンドの確かめをレーンの外にも広げる |
+| 3 の補足（利用者への判断の要求） | 同じレーンの環境で、バックグラウンドの作業があっても、利用者へ判断を求める本文は今と同じく変更を要求される。入力は「どちらの案で進めますか？」「ご判断ください。」、担当待ちと問いを並べた「レビュー担当の判断を待ちます。どちらの案で進めますか？」、見出しで承認・選択を求める本文（`heading_wait`）の 4 つ | 本文の書き方によらず通す・当たった待ちの文の一部だけを見る |
+| 3 の補足（レーンの外） | レーンの外の会話では、バックグラウンドの作業があっても、`prose_wait` に当たる本文は今と同じく変更を要求される | バックグラウンドの確かめをレーンの外にも広げる |
 | 10 | レーンの種別の無い質問を、質問の検査が断る（今の振る舞い）。既存の質問の検査のテスト（`test_ask_forward_lane.py`）を変えずに通すことで確かめる | 断りを外す |
 | 4 | 種別の付いた質問はレーンでも許されるので、質問の検査では確かめられない。手順書（`parallel.md`）に、3 つの待ちでは待つための質問を出さないと書く。リリース後に、3 つの待ちのそれぞれで、待ちの間に計画のリクエストが作られないことを確かめる（下の実地の行） | （手順書から待つための質問を出さない指示を落とす。自動のテストでは確かめない） |
 | 7 | 回答の後とフェーズの待ちが解けた後の起動し直しの入力が、目標の行と新しい終わりの条件を持つ。`first_input` の回答の後の入力と、`deliver` がまとめたリリースの結果を返して起動し直す入力の両方で確かめる（#4261 のテストと同じ入力） | 回答の後の起動の入力か、まとめたリリースの結果の起動し直しの入力から目標の行を外す |
@@ -248,12 +250,13 @@ graph TD
 | `plugins/ndf/src/ndf/progress/lane/launch.py` | `GOAL_END` を、行の終わりの節と `TURN_END` を埋め込んだ節の 2 つから組む。文は決定 1 の「選んだ案」のとおり。モジュールの説明（冒頭の docstring）の「終わりの条件は行が `ndf lanes row end` で終わったとき」も同じ 2 つの終わり方に直す | 1 |
 | `plugins/ndf/src/ndf/progress/run_view.py` | `phase_report`: これまでは、フェーズの待ちの要約の末尾に「応答を終える（耐久ワークフローが起動し直す）」を文字列リテラルで持っていた。この設計では、同じ位置に `TURN_END` を埋め込む。要約の文面・`metrics.held`・`next` を持たないことは変わらない | 2 |
 | `plugins/ndf/src/ndf/progress/gate/entry.py` | `present`: これまでは、リリースのリクエストを出しても要約は `gate_summary` のままだった。この設計では、`request_release` の返りの `kind` が `plan` のときだけ、`gate_result` が組んだ結果の `summary` の末尾に「。」と `TURN_END` を足す。`kind` が `file`（外のオーガナイザー）・返りが `None`・リクエストを出せずに警告にしたときは足さない。`gate_summary`・`question`・`routes` は変えない | 4 |
-| `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py` | `check`: これまでは、レーンの conductor の待ちの報告も、ほかの会話と同じルールの判定（`prose_wait` なら変更を要求）を通っていた。この設計では、`skip:asked` の確かめの後・ルールの判定の前に、`actors.relay_plan(os.environ)` が真のときだけ次の 2 つを見る。`ctx.last_reply` が `TURN_END` を含むときは `_result(None, "skip:lane_wait", False)` で通す。`ctx.background_tasks` が 1 件以上あるときは `_result(ctx.last_reply_kind, "skip:background", False)` で通す。それ以外の入力と、レーンの外の会話の振る舞いは変えない。環境を読むだけで、DB もファイルも開かない | 3 |
+| `plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py` | `check`: これまでは、レーンの conductor の待ちの報告も、ほかの会話と同じルールの判定（`prose_wait` なら変更を要求）を通っていた。この設計では、`skip:asked` の確かめの後・ルールの判定の前に、`actors.relay_plan(os.environ)` が真のときだけ次の 2 つを見る。`ctx.last_reply` が `TURN_END` を含むときは `_result(None, "skip:lane_wait", False)` で通す。`ctx.background_tasks` が 1 件以上あり、`ctx.last_reply_kind` が `prose_wait` で、`reply_wait.only_background_waits(ctx.reply_reading.matched)` が真のときは `_result(ctx.last_reply_kind, "skip:background", False)` で通す。偽なら今のルールの判定へ進む。それ以外の入力と、レーンの外の会話の振る舞いは変えない。環境を読むだけで、DB もファイルも開かない | 3 |
 | `plugins/ndf/skills/development-workflow/references/parallel.md` | レーンの conductor の手順に、3 つの待ちの終え方を足す。内容は「構成要素」の表のレーンの conductor の手順の行のとおり | 1、5 |
 | `plugins/ndf/tests/progress/test_lane_launch.py` | テスト設計の 1（目標の終わりの条件が `TURN_END` を含む）・9（終わりの条件の部品が行の終わりの節と `TURN_END` の 2 つだけ） | — |
 | `plugins/ndf/tests/progress/test_plan_held_status.py` | テスト設計の 1（フェーズの待ちの要約が `TURN_END` を含む） | — |
 | `plugins/ndf/tests/progress/gate/test_gate_release.py` | テスト設計の 2 と 2 の補足（計画へ出したときだけ要約に `TURN_END` があり、`gate_summary` には無い。ファイルへ出したとき・出し先が無いときは無い） | — |
-| `plugins/ndf/tests/domains/hooks/test_stop_wait.py` | テスト設計の 1・2・6 と 6 の補足・3 と 3 の補足（レーンの環境で `TURN_END` を含む応答が `skip:lane_wait` で通ること、レーンの外では今の判定のままであること、レーンの環境でバックグラウンドの作業があれば `prose_wait` に当たる本文でも `skip:background` で通ること、レーンの外では変更を要求されること） | — |
+| `plugins/ndf/src/ndf/domains/hooks/reply_wait.py` | `only_background_waits(sentences: tuple[str, ...]) -> bool` を新設する。入力は `read_prose` が `prose_wait` で返した当たった文。どれも疑問の形（`_ends_as_question`）でなく、`_core` が `BACKGROUND_WAIT_ENDINGS` で終わるときだけ真。空なら偽 | 3 |
+| `plugins/ndf/tests/domains/hooks/test_stop_wait.py` | テスト設計の 1・2・6 と 6 の補足・3 と 3 の 2 つの補足（利用者へ判断を求める本文は、レーンの環境でバックグラウンドの作業があっても変更を要求されること。レーンの環境で `TURN_END` を含む応答が `skip:lane_wait` で通ること、レーンの外では今の判定のままであること、レーンの環境でバックグラウンドの作業があれば、担当の完了待ちの報告は `prose_wait` に当たっても `skip:background` で通ること、レーンの外では変更を要求されること） | — |
 
 `stop_wait.check` で合図とバックグラウンドの確かめを `skip:asked` の後に置くのは、その回に質問の Tool を呼んだ応答の扱い（`skip:asked`）を今のまま残すためである。ルールの判定より前に置くのは決定 3 のとおりで、合図を含む待ちの報告と、バックグラウンドの担当の完了待ちの報告が `prose_wait` に当たっても変更を要求しないためである。`stop_wait.py` は `ndf.core.actors`（質問の検査 `ask.py` が既に読んでいる）と `ndf.contracts.lane_wait` を新しく読み込む。どちらも `progress` を読まないので、hook がコマンドの側を読まない制約（文脈と制約）は保たれる。
 
@@ -261,7 +264,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5350 | 実装する | — | `plugins/ndf/src/ndf/contracts/lane_wait.py`（新設）、`plugins/ndf/src/ndf/progress/lane/launch.py::GOAL_END`、`plugins/ndf/src/ndf/progress/run_view.py::phase_report`、`plugins/ndf/src/ndf/progress/gate/entry.py::present`、`plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/progress/test_plan_held_status.py`、`plugins/ndf/tests/progress/gate/test_gate_release.py`、`plugins/ndf/tests/domains/hooks/test_stop_wait.py` |
+| #5350 | 実装する | — | `plugins/ndf/src/ndf/contracts/lane_wait.py`（新設）、`plugins/ndf/src/ndf/progress/lane/launch.py::GOAL_END`、`plugins/ndf/src/ndf/progress/run_view.py::phase_report`、`plugins/ndf/src/ndf/progress/gate/entry.py::present`、`plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py`、`plugins/ndf/src/ndf/domains/hooks/reply_wait.py::only_background_waits`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/progress/test_plan_held_status.py`、`plugins/ndf/tests/progress/gate/test_gate_release.py`、`plugins/ndf/tests/domains/hooks/test_stop_wait.py` |
 
 ## 未確認のまま残ること
 

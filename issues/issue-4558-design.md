@@ -118,7 +118,7 @@ graph TD
 | 3 | 条件 1 の前後で、レーンと計画のステートマシンの事象の数が変わらない | 確かめより先に書く |
 | 4 | どのレーンの行にも無い ID の `row resumed` が、条件 1〜3 と同じ返りと事象 0 件になる | `row resumed` の受け口にだけ確かめを付けない |
 | 4 の前提 | ステートマシンはあるがレーンの子でないスプリントの ID も、条件 1 と同じく断る（要求仕様の前提 1） | ステートマシンの有無だけで判定する |
-| 5 | 実行中の行のスプリントの ID の `row end` が `ok` と次の行（無ければ `null`）を返し、行が終わる。既存の `test_plan.py::test_cli_row_start_resumed_end_by_sprint`（CLI の成功と次の行）と `test_lane.py::test_sprint_end_completes_the_row_and_returns_the_next_row_of_the_same_lane`（行の終わりと次の行）がそのまま確かめる。テストは足さない | `end_row` の返りの `None` で断る・`end_found_row` が次の行を返さない |
+| 5 | 実行中の行のスプリントの ID の `row end` が `ok` と次の行（無ければ `null`）を返し、行が終わる。既存の `test_plan.py::test_cli_row_start_resumed_end_by_sprint`（CLI の成功と次の行）と `test_lane.py::test_sprint_end_completes_the_row_and_returns_the_next_row_of_the_same_lane`（行の終わりと次の行）が、後続の行（`r2`）がある行（`r1`）を終えたときの `ok` と次の行を確かめている。最後の行を終えたときの `ok` と `next_row: null` は、どちらの既存テストも確かめていない。そのため、既存の `test_cli_row_start_resumed_end_by_sprint` を、最後の行 `r2` を始めて `row end` で終えるところまで進め、`ok` と `next_row: null` を確かめる | `end_row` の返りの `None` で断る・`_row_end` が「次に始める行が無い」を「行が無い」と扱って断る・`end_found_row` が次の行を返さない |
 | 6 | 既に終わった行のスプリントの ID の `row end` を CLI から打ち直すと、何も書かずに `ok` を返す。内部での打ち直しは既存の `test_sprint_end_completes_the_row_and_returns_the_next_row_of_the_same_lane` が確かめている。CLI からの打ち直しを、既存の `test_cli_row_start_resumed_end_by_sprint` の後ろに足して確かめる | 終わった行を見つからないと扱う |
 | 7 | 承認の回答の処理（`gate.lane_env` を付けた工程）が、レーンの外のスプリントを完了まで進めても、例外にならず、レーンの事象を書かない。`end_row` を直接呼ぶ既存の `test_lane.py::test_sprint_outside_a_lane_has_no_row_to_end` では、承認の回答の処理を通した振る舞いを確かめられないため足す | `end_row` の中で断る・`end_found_row` を経路に挟んで断る |
 
@@ -132,10 +132,10 @@ graph TD
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | `_no_lane_row(sprint_id: str) -> model.Refused` を新設する。入力は渡されたスプリントの ID。返りは投げる例外で、文は「スプリント <渡した ID> を持つレーンの行が無い。スプリントのステートマシンの ID（`sprint:<…>`。`ndf lanes status` の行の `sprint_id`）を渡す」 | 1、2 |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | `_row_end`: これまでは、どの ID でも `lane.end_row` を呼んで `ok` を返していた。この設計では、`lane.sprint_row(conn, a.sprint_id)` で行を 1 度だけ引き、`None`（ステートマシンが無い ID・行の名前・レーンの子でないスプリントの ID）なら何も書かずに `raise _no_lane_row(a.sprint_id)` で断る。行があれば `lane.end_found_row` に渡し、今と同じく `ok` と `next_row`（無ければ `null`）を返す。既に終わった行も `sprint_row` が見つけるので、今と同じく何も書かずに `ok` を返す。`Refused` は `command.stopped_refused` が `status: stopped`・`cause.kind: refused`・終了コード 1 にする。DB を読めない失敗は捕まえずに上げ、今と同じ既存の変換に任せる | 1 |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | `_row_resumed`: これまでは、行が無くても `seq` を `null` にして `ok` を返していた。この設計では、`lane.record_resumed` の返りが `None`（行が無く、何も書いていない）なら `raise _no_lane_row(a.sprint_id)` で断る。行があるときの返り（`ok`・`seq`）は今と同じ | 1 |
-| `plugins/ndf/tests/progress/test_plan.py` | テスト設計の 1〜4 と 4 の前提。既存の `test_cli_row_by_sprint_does_not_read_the_plan`（不明な ID に `ok` を期待する、今の振る舞いを固定したテスト）を、新しい断りの確かめに置き換える。テスト設計の 6 の CLI からの打ち直しは、既存の `test_cli_row_start_resumed_end_by_sprint` の後ろに足す | — |
+| `plugins/ndf/tests/progress/test_plan.py` | テスト設計の 1〜4 と 4 の前提。既存の `test_cli_row_by_sprint_does_not_read_the_plan`（不明な ID に `ok` を期待する、今の振る舞いを固定したテスト）を、新しい断りの確かめに置き換える。テスト設計の 5 の最後の行の終わり（`r2` を始めて終え、`ok` と `next_row: null`）と、6 の CLI からの打ち直しは、既存の `test_cli_row_start_resumed_end_by_sprint` の後ろに足す | — |
 | `plugins/ndf/tests/progress/gate/test_gate_answer.py` | テスト設計の 7（`gate.lane_env` を付けた工程が、レーンの外のスプリントを完了まで進めても、例外にならずレーンの事象を書かない） | — |
 
-テスト設計の 5 は既存のテストが確かめているので、`test_lane.py` は変えない。
+テスト設計の 5 のうち、後続の行がある行の終わりは既存のテストが確かめているので、`test_lane.py` は変えない。
 
 ## 設計の結果
 
