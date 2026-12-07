@@ -15,6 +15,7 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/adapters/github_merge.py` | 保護の判定の純粋な関数（`Guard`・`Pin`・`RequiredCheck`・`Required`・`CheckResult`・`guarded_verify_query`・`pin_of`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`・`review_verdict`・`state_verdict`・`protection_stop`）を足し、`MergeExpect`・`MergeRoute`・`MergeOutcome` に欄を足す |
+| `plugins/ndf/src/ndf/adapters/github_rules.py` | `MethodFacts` に規則の種類の欄 `kinds` を足し、`method_facts_of` で埋める |
 | `plugins/ndf/src/ndf/domains/release/merge_rejudge.py` | `Rejudge.reading` を足す |
 | `plugins/ndf/src/ndf/adapters/github.py` | `GitHub._merge_with`・`GitHub.merge` を変え、`_guarded_read`・`_guarded_check`・`_rejected_merged`・`_queue_refusal` を足す |
 | `plugins/ndf/src/ndf/adapters/github_queue.py` | `MergedBasis`・`merged_basis` を足し、`pre_merge_commit` の中身を `merged_basis` へ移す。`send_guarded` が確かめの関数を受け取れるようにする |
@@ -40,10 +41,10 @@
 
 ### Task 2: 規則の読み直しと必須チェックの判定を足す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/github_merge.py`（`Guard`・`RequiredCheck`・`Required`・`CheckResult`・`guarded_verify_query`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`）、`plugins/ndf/tests/adapters/test_github_merge.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/adapters/github_merge.py`（`Guard`・`RequiredCheck`・`Required`・`CheckResult`・`guarded_verify_query`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`・`omitted_rules`）、`plugins/ndf/tests/adapters/test_github_merge.py`
 - **変更内容:** 詳細設計書の「マージの送信」の関数の仕様のうち、次の 3 つを、GraphQL の応答の dict を受ける純粋な関数で足す。1 つ目は規則の種類による扱い（決定 6 の「規則の種類による扱い」の表）である。2 つ目は、評価する結果の選び方・送り手・同じ名前の結果・7 日の有効期間・テストマージコミットの判定である。3 つ目は、決定 6 の条件 1 の判定対象である。規則に載る必須チェックに加えて、GitHub が当該 PR で必須と返すチェックも判定対象にする。そのため、照会の文で各結果に `isRequired(pullRequestNumber:)` を並べ、`CheckResult.required` に持たせる。`flagged_required` が結果の選び方で残す前に必須の名前を集め、`required_targets` が規則の必須チェックへ足す
 - **満たす受け入れ条件:** 11
-- **進め方:** 設計書のテスト設計の「I1・11（決定 6）」「評価する結果の選び方」「送り手と同じ名前の結果」「規則の種類」の行を、代役なしの単体テストで先に書き、通る最小の実装を足して整える。規則に無く、`isRequired` だけで必須と分かるチェックが失敗している応答で、判定対象に入り `not_ci` になるテストも先に書く。`isRequired` が古い check suite の結果にだけある応答で、名前が判定対象に残るテストも書く
+- **進め方:** 設計書のテスト設計の「I1・11（決定 6）」「評価する結果の選び方」「送り手と同じ名前の結果」「規則の種類」の行を、代役なしの単体テストで先に書き、通る最小の実装を足して整える。規則に無く、`isRequired` だけで必須と分かるチェックが失敗している応答で、判定対象に入り `not_ci` になるテストも先に書く。`isRequired` が古い check suite の結果にだけある応答で、名前が判定対象に残るテストも書く。規則が省かれた応答（`branchProtectionRule` が値なしでブランチの `protection.enabled` が真・`Ref.rules` が空で REST の一覧に規則がある）が、従来の保護とルールセットのそれぞれで `unknown` になり、規則が本当に無い応答では止まらないテストも先に書く
 
 ### Task 3: 必須レビュー・下書き・マージの状態の判定と、止める順を足す
 
@@ -76,7 +77,7 @@
 ### Task 7: 承認の後の `direct` と保護のある `strict` を断らずに送る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_plan.py`（`Plan`・`method_check`・`plain_merge`・`UNENFORCEABLE`）、`plugins/ndf/src/ndf/ci_cli.py`（`_send_merge`・`_approval_of`・`_Reading`・`_Reading.expect`）、`plugins/ndf/tests/adapters/test_ci_cli_target.py`
-- **変更内容:** `method_check` は、`--presentation`・`--approval`・`--approved-config` の 3 つがそろった `direct` と規則のある `strict` で、`rule_refusal` を通した後に `Plan(bound=True, ...)` を返す。`--approved-config` だけの呼び出しと、設定の方式と違う必須の `--method` は `refused` で止める。`_send_merge` はそれを `plain_merge` へ渡す。`plain_merge` は、`_approval_of` が読んだコメントの一覧（`_Reading.seen`）から送信の記録を探し、`record_send` で渡して `plan.commit` の方式で送る。成功したらコメントを読み直して突き合わせ、記録を書く。Task 1 の xfail を外す
+- **変更内容:** `method_check` は、`--presentation`・`--approval`・`--approved-config` の 3 つがそろった `direct` と規則のある `strict` で、`rule_refusal` を通した後に `Plan(bound=True, ...)` を返す。`Plan.listed_kinds` には `MethodFacts.kinds` を入れ、`plain_merge` が `Guard.listed_kinds` へ渡す。`--approved-config` だけの呼び出しと、設定の方式と違う必須の `--method` は `refused` で止める。`_send_merge` はそれを `plain_merge` へ渡す。`plain_merge` は、`_approval_of` が読んだコメントの一覧（`_Reading.seen`）から送信の記録を探し、`record_send` で渡して `plan.commit` の方式で送る。成功したらコメントを読み直して突き合わせ、記録を書く。Task 1 の xfail を外す
 - **満たす受け入れ条件:** 1、2、3、4、6、9
 - **進め方:** テスト設計の「1」「2」「3」「4・I1」「6」「2・11（決定 6）」「9」の行を `ndf ci merge` から通すテストで先に書き、実装する。次のテストも先に書く。`--approved-config` だけの `direct` で `refused` になり、記録もマージの要求も無い。コメントの読み取りは、初回の承認検査で 1 回、送る直前の再検査で試行ごとに 1 回、マージの後に 1 回、突き合わせの記録を書いた後に 1 回で、送信の記録の検索のために読み直さない。後から順番を取った同時実行が `already` を受けたら、突き合わせの記録を書かずに打ち直しと同じ結果を返す。先発が突き合わせの記録を書く前に後発がコメントを読む順序では、後発が送信の記録だけから判定し直した値と、確定記録が見つからなかった旨の `summary` を返すテストも書く。`plain_merge` は `MergeOutcome.already` の値で書く記録を決める。`ndf ci merge` から通すテストで、書く突き合わせの記録の件数を確かめる。`ALREADY_IN_TURN` では 0 件。`ALREADY_SETTLED` で突き合わせの記録が無く経路の証拠の送信の記録があれば 1 件（主体を確定しない記録）。`ALREADY_SETTLED` で同じ承認とマージのコミットの記録が既にあるか、マージより後の送信の記録しか無ければ 0 件。主体を確定しない記録を書いた後は、却下のコメントを削除してから打ち直しても同じ値が返るテストを書く。後から確定記録が届いても、打ち直しは最初の記録の値を返すテストも書く。別の実行が主体を確定しない記録を先に書いた場合（マージの後の読み取りの前と、読み取りと書き込みの間の 2 通り）に、マージした実行が返す `outputs` が打ち直しの値と同じになるテストも書く。最後の照会の後・マージの時刻より前に書かれた却下で `approval_revoked: true` になる。同じ承認の 2 実行を重ねると、送信の記録は 2 件、マージの要求は 1 回になる。承認の値の無い呼び出し・`merge-queue`・規則の無い `strict` の既存のテストが通ることを確かめる
 

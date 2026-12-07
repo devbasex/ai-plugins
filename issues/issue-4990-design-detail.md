@@ -21,7 +21,7 @@
 
 ## モジュールマップ
 
-この設計では、新しいファイルを作らず、既存の 6 つのモジュールに関数を足す。触るファイルと依存の向きは次のとおりである（`*` は関数を新設するファイル）。
+この設計では、新しいファイルを作らず、既存の 8 つのモジュールに関数を足すか、型の欄を足す。触るファイルと依存の向きは次のとおりである（`*` は関数を新設するファイル）。
 
 ```text
 plugins/ndf/src/ndf/
@@ -33,6 +33,7 @@ plugins/ndf/src/ndf/
 └── adapters/
     ├── github.py *           # _merge_with を変え、保護つきの照会の読み取りを足す
     ├── github_merge.py *     # 保護の判定（純粋な関数）と照会の文を足す
+    ├── github_rules.py       # MethodFacts に規則の種類の欄を足す
     └── github_queue.py *     # 適用前のコミットと PR の事実を 1 回で読む関数を足す
 ```
 
@@ -52,7 +53,8 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` の結果を組み立てる | `ci_plan` | `ci_cli`、`_Reading` | `_send_merge`（変更）、`_approval_of`（変更）、`_Reading`（欄 `seen` を足す）、`_Reading.expect`（変更） |
 | `plugins/ndf/src/ndf/ci_queue_merged.py` | 変更 | マージの後の突き合わせと、通常のマージの記録を持つ | `adapters.github_queue`・`core.merge_approval`・`core.release_approval` | `ci_queue_merged` | `PlainBinding`・`PlainSend`・`PlainCheck`・`PlainRecords`（新設）、`render_send`・`render_check`・`plain_records`・`reusable_send`・`pick_check`・`pick_send`・`attributed_check`・`config_drift_at`・`stale_base_of`・`rejection_ids`・`plain_warnings`・`plain_result`・`plain_reconcile`・`plain_unreconciled`（新設）、`config_drift`（変更） |
 | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 送る直前の照会とマージの要求を打つ | `adapters.github_merge`・`adapters.github_queue` | `GitHub` | `_merge_with`（変更）、`_guarded_read`・`_guarded_check`・`_rejected_merged`・`_queue_refusal`（新設） |
-| `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 送る直前の照会の文と、承認・保護の判定を持つ | 無し | `github_merge`、`MergeExpect`、`MergeRoute` | `Guard`・`Pin`・`RequiredCheck`・`Required`・`CheckResult`（新設）、`guarded_verify_query`・`pin_of`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`・`review_verdict`・`state_verdict`・`protection_stop`（新設）、`MergeExpect`・`MergeRoute`・`MergeOutcome`（変更） |
+| `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 送る直前の照会の文と、承認・保護の判定を持つ | 無し | `github_merge`、`MergeExpect`、`MergeRoute` | `Guard`・`Pin`・`RequiredCheck`・`Required`・`CheckResult`（新設）、`guarded_verify_query`・`pin_of`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`・`review_verdict`・`state_verdict`・`omitted_rules`・`protection_stop`（新設）、`MergeExpect`・`MergeRoute`・`MergeOutcome`（変更） |
+| `plugins/ndf/src/ndf/adapters/github_rules.py` | 変更 | 規則の一覧から送り方の確かめの事実を組む | 無し（今と同じ） | `MethodFacts` | `MethodFacts`（欄 `kinds: frozenset[str]` を足す。一覧にある規則の `type` の集合）、`method_facts_of`（変更。`kinds` を埋める） |
 | `plugins/ndf/src/ndf/domains/release/merge_rejudge.py` | 変更 | 送る直前の承認の再検査 | `adapters.github` | `Rejudge` | `Rejudge.reading`（新設） |
 | `plugins/ndf/src/ndf/adapters/github_queue.py` | 変更 | 適用前のコミットを求め、送る直前の確かめを書き込みの順番の中で打つ | `adapters.github`（Protocol） | `github_queue` | `MergedBasis`（新設）、`merged_basis`（新設）、`pre_merge_commit`（変更。中身を `merged_basis` へ移す）、`send_guarded`（変更。確かめの関数を受け取れるようにする） |
 | `plugins/ndf/tests/adapters/test_ci_cli_target.py` | 変更 | 承認に結び付いた `direct`・保護のある `strict` の送り方と止まり方を縛る | — | — | — |
@@ -71,7 +73,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Plan` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 欄を足す: `bound: bool = False`、`method: str = ""`、`base_tip: str = ""` | `bound` が真なら「キューへ切り替えない」「マージの後に突き合わせる」の 2 つのフラグを同時に表す。`method` は設定の `merge.method`（`direct`・`strict`）、`base_tip` は `strict` で最新化を確かめた本番ブランチの先頭 |
+| `Plan` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 欄を足す: `bound: bool = False`、`method: str = ""`、`base_tip: str = ""`、`listed_kinds: frozenset[str] = frozenset()` | `bound` が真なら「キューへ切り替えない」「マージの後に突き合わせる」の 2 つのフラグを同時に表す。`method` は設定の `merge.method`（`direct`・`strict`）、`base_tip` は `strict` で最新化を確かめた本番ブランチの先頭。`listed_kinds` は `method_check` が `rules/branches/<branch>` の一覧（`GitHub.method_rules`）で読んだ規則の種類で、`MethodFacts` に足す同名の欄から取る。送る直前の照会で規則が省かれていないかを確かめるのに使う（設計書の決定 6 の「規則が省かれた応答で送らない」） |
 | `method_check` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 変えない: `(args, hub, pull, pair) -> tuple[Plan, Optional[dict]]` | 承認の値つきの `direct` と規則のある `strict` を断らず、`rule_refusal` を通した後に `Plan(bound=True, ...)` を返す。`--approved-config` だけの呼び出しと、設定の方式と違う必須の `--method` は止める |
 | `UNENFORCEABLE` | `plugins/ndf/src/ndf/ci_plan.py` | 削除 | — | 使う箇所が無くなるので消す |
 
@@ -126,7 +128,8 @@ plugins/ndf/src/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Guard` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(commit: str, strict: bool, base_tip: str)` | 保護の判定に使う承認側の値（承認した方式・`strict` か・最新化を確かめた本番の先頭）。`commit` は実際に送る方式でもある |
+| `Guard` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(commit: str, strict: bool, base_tip: str, listed_kinds: frozenset[str])` | 保護の判定に使う承認側の値（承認した方式・`strict` か・最新化を確かめた本番の先頭・`method_check` が REST の一覧で読んだ規則の種類）。`commit` は実際に送る方式でもある |
+| `omitted_rules` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(repo: dict, guard: Guard, branch: Optional[dict]) -> Optional[str]` | 照会の応答で規則が省かれたと見なす理由の文を返す（無ければ None）。`guard.listed_kinds` にある種類が `Ref.rules` に無い。または `branchProtectionRule` が値なしで、ブランチの REST の応答 `branch` の `protection.enabled` が真か、`protected` が真なのに `guard.listed_kinds` と `Ref.rules` がどちらも空 |
 | `MergeExpect` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 欄を足す: `guard: Optional[Guard] = None`、`record_send: Optional[Callable[[], Optional[MergeOutcome]]] = None` | `guard` があれば保護つきの照会で照らし、405 でキューへ切り替えない。`record_send` は送る直前の照会の前に 1 回呼ぶ |
 | `MergeRoute` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 欄を足す: `no_queue: bool = False` | 真なら 405 を受けてもキューへ入れない |
 | `MergeOutcome` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 欄を足す: `already: str = ""` | 空でなければ、この実行の要求がマージしたと決められないマージ済みで、値はマージ済みを見つけた経路を表す（`ALREADY_IN_TURN`・`ALREADY_SETTLED`・`ALREADY_REJECTED`） |
@@ -144,9 +147,9 @@ plugins/ndf/src/ndf/
 | `check_verdict` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(req: RequiredCheck, merge: Sequence[CheckResult], head: Sequence[CheckResult], now: float) -> Optional[tuple[str, str]]` | 必須チェック 1 つの合否。合格なら None、不合格なら `(拒否の分類, 理由の文)` |
 | `review_verdict` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(req: Required, reviews: Sequence[dict], decision: Optional[str]) -> Optional[tuple[str, str]]` | 決定 6 の条件 3 の判定 |
 | `state_verdict` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(is_draft: Optional[bool], merge_state: Optional[str]) -> Optional[tuple[str, str]]` | 決定 6 の条件 4 の判定 |
-| `protection_stop` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(number: int, repo: dict, guard: Guard, now: float) -> Optional[MergeOutcome]` | 決定 5 の本番の先頭と、決定 6 の条件 5 → 1 → 3 → 4 の順に照らし、最初に止まった条件の結果を返す。すべて通れば None。条件 1 は `required_targets` が返す判定対象のすべてを `check_verdict` で照らす |
+| `protection_stop` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(number: int, repo: dict, guard: Guard, now: float) -> Optional[MergeOutcome]` | 決定 5 の本番の先頭、規則が省かれた応答（`omitted_rules`）、決定 6 の条件 5 → 1 → 3 → 4 の順に照らし、最初に止まった条件の結果を返す。すべて通れば None。条件 1 は `required_targets` が返す判定対象のすべてを `check_verdict` で照らす |
 | `GitHub._merge_with` | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 変えない | `expect.guard` があれば、方式を `guard.commit` に決め、`record_send` を 1 回呼んでから、`github_queue.send_guarded` で送る。書き込みの順番を取った後の確かめ（`_guarded_check`）が `_guarded_read` → `verify` → `protection_stop` を照らし、通ったときだけ同じ順番の中でマージの要求を 1 回打つ。要求が断られたら（405・409）、まず `_rejected_merged` で PR を読み、承認したマージ先と head でマージ済みなら `ALREADY_REJECTED` の成功を返す。マージされていなければ、405 では `_queue_refusal` を返し、キューへ入れない |
-| `GitHub._guarded_read` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(reader: GitHub, number: int, variables: dict[str, Any], expect: MergeExpect) -> tuple[dict[str, Any], int] \| MergeOutcome` | 送り直さない接続 `reader` で保護つきの照会を打つ。最初の応答で PR がマージ済みなら、`Pin` を作らずページも読まずに、マージ済みの判定の結果（下の表）を返す。マージされていなければ、後続のページを先頭の `Pin` に固定して読み、最後のページで `Pin` を照らす。応答をまとめた dict と並べたバージョンの件数を返し、ページの間で動いたら `TARGET_MOVED` の結果を返す |
+| `GitHub._guarded_read` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(reader: GitHub, number: int, variables: dict[str, Any], expect: MergeExpect) -> tuple[dict[str, Any], int] \| MergeOutcome` | 送り直さない接続 `reader` で保護つきの照会を打つ。最初の応答で PR がマージ済みなら、`Pin` を作らずページも読まずに、マージ済みの判定の結果（下の表）を返す。マージされていなければ、後続のページを先頭の `Pin` に固定して読み、最後のページで `Pin` を照らす。応答をまとめた dict と並べたバージョンの件数を返し、ページの間で動いたら `TARGET_MOVED` の結果を返す。`branchProtectionRule` が値なしのときだけ、ブランチの REST の GET（`branches/<branch>`）を 1 回読んで dict に添える（`omitted_rules` に渡す）。読めなければ `unknown` |
 | `GitHub._guarded_check` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(number: int, variables: dict[str, Any], expect: MergeExpect) -> Callable[[GitHub], Callable[[], None]]` | `send_guarded` が試行ごとに呼ぶ確かめを作る。手順は下の「確かめの順序」のとおり。止める結果かマージ済みの結果なら `github_merge.NotSent`、読めなければ `github_queue.GuardUnread` を投げる |
 | `GitHub._rejected_merged` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(number: int, expect: MergeExpect, expect_head: str) -> Optional[MergeOutcome]` | 要求が断られた（405・409）フラグのある送り方で、順番の外で `github_queue.merged_onto` を 1 回呼ぶ。承認したマージ先と head でマージ済みなら `MergeOutcome(merged=True, already=ALREADY_REJECTED, merge_sha=<マージのコミット>)`、別のマージ先か別の head でマージ済みなら `refused`（`preflight` の文）、マージされていなければ None を返す。None のときだけ今の拒否の扱い（405 は `_queue_refusal`）へ進む |
 | `GitHub._queue_refusal` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(pull: Pull, exc: GitHubError) -> MergeOutcome` | 405 を受けたフラグのある送り方で、キューの状態を 1 回読み、キューが有効なら案内つきの `refused`、それ以外は今の拒否の分類を返す |
@@ -257,6 +260,7 @@ plugins/ndf/src/ndf/
 | `GitHub._merge_with` | マージの要求の結果が分からない | 5xx・届かない | `unsure_failure` | 順番の外で PR を読み、マージ済みならその結果を返す。マージされていなければ確かめから送り直す | マージ済みなら成功、送り直しで止まればその分類 | `SEND_TRIES` 回を超えたら投げ直す。打ち直せる |
 | `GitHub._guarded_read` | 照会が誤りを返す | 通信・権限 | `GitHubError` | 規則か PR の値が無いときは `unknown` で止める。キューにある PR を外さない。届かない・5xx は `GuardUnread` で順番を放してから取り直し、上限は投げ直す | `unknown` | 打ち直せる |
 | `protection_stop` | `strict` で本番の先頭が `guard.base_tip` と違う | 必須チェックを待つ間に本番が進んだ | `Pin.base_tip` | 止める | `TARGET_MOVED`（決定 5） | 最新化してから打ち直す |
+| `protection_stop` | 規則が省かれた応答 | 照会したアカウントの権限で GitHub が規則を省いた・`method_check` の後に規則が外された | `omitted_rules` | 止める | `unknown` | 打ち直せる（`method_check` から読み直す）。食い違いが続くなら、保護を読める token で打つ |
 | `protection_stop` | NDF が照らせない規則がある | `Required.unverifiable` が空でない・直線の履歴で `merge`・`methods` に承認した方式が無い・細かいレビューの条件 | `required_of`・`review_verdict` | 止める | `refused`。理由の文は規則の名前と `QUEUE_GUIDE` | 設定を変えるまで進まない |
 | `check_verdict` | 必須チェックが失敗・実行中・未報告・期限切れ | CI の結果 | 選んだ結果の値と時刻 | 止める | `not_ci` | 待って打ち直せる |
 | `check_verdict` | 指定の App の結果がコミットステータスだけ | 利用先の設定 | 決定 6 の「送り手と同じ名前の結果」の表の最後の行 | 止める | `refused`（`QUEUE_GUIDE` つき） | 設定を変えるまで進まない |
@@ -276,6 +280,7 @@ plugins/ndf/src/ndf/
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `protection_stop` | `required_of` が None | `unknown` |
+| `protection_stop` | `omitted_rules` が理由を返す（規則が省かれた応答） | `unknown`。理由の文に、照会と REST の読み取りが食い違った規則の種類か保護の名前を書く |
 | `protection_stop` | `guard.strict` で `Pin.base_tip != guard.base_tip` | `TARGET_MOVED` |
 | `protection_stop` | 条件 5 が未達 | `refused` |
 | `protection_stop` | 必須チェックのどれかで `check_verdict` が値を返す | その値（`refused` があれば `not_ci` より先に返す） |
@@ -335,6 +340,7 @@ plugins/ndf/src/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `required_of` | ルールセットだけ・従来の保護だけ・両方で、必須チェック（送り手あり・なし）と承認の数を読む | `branchProtectionRule` が値なしで誤り無し → 従来の条件なし。`CREATION` などだけ → 照らす規則なし | `WORKFLOWS`・`REQUIRED_DEPLOYMENTS`・`UNKNOWN`・表に無い種類・従来の `requiresDeployments` などが真 → `unverifiable` に入る。読めない → None |
+| `omitted_rules` | 規則が本当に無い（一覧も `Ref.rules` も空、`branchProtectionRule` が値なし、ブランチの `protected` が偽）→ None で送る | 従来の保護が見えている → ブランチの GET を打たない | `branchProtectionRule` が誤りなしの値なしで `protection.enabled` が真 → `unknown`。`Ref.rules` が空で、`method_check` の一覧に `PULL_REQUEST` がある → `unknown`。`protected` が真で一覧も `Ref.rules` も空 → `unknown`。ブランチの GET が 5xx → `unknown` |
 | `chosen_results` | ワークフローごとに最新の check suite だけを残す | 作成の時刻が同じなら `databaseId` が最大の check suite。同じ check suite の同じ名前は `databaseId` が最大 | 古い成功と新しい失敗・実行中 → 新しい方が残る |
 | `check_verdict` | `SUCCESS`・`NEUTRAL`・`SKIPPED` で 7 日以内 → 合格。送り手の表の合格の行 | ちょうど 7 日前・時刻なし → 数えない。テストマージコミットにだけ結果がある・head にだけある | 送り手の表の `not_ci` と `refused` の各行。head は合格でテストマージコミットが失敗 → `not_ci` |
 | `flagged_required`・`required_targets` | `isRequired` が真の名前を集め、規則の必須チェックに足す | 規則と同じ名前は重ねない。`isRequired` が古い check suite の結果にだけある → 名前は残る | 規則に無く、`isRequired` だけで必須と分かるチェックが失敗 → `protection_stop` が `not_ci` |
