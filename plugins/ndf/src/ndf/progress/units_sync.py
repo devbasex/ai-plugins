@@ -8,17 +8,19 @@
 
 from __future__ import annotations
 
+import dataclasses
+import posixpath
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.adapters import github
-from ndf.adapters.git import REGULAR_MODES, Git, github_target, mask_urls, parse_status_z
+from ndf.adapters.git import END_OF_OPTIONS, REGULAR_MODES, Git, github_target, mask_urls, parse_status_z
 from ndf.contracts import result
 from ndf.core import branch_strategy, issue_docs
 from ndf.core.plan import files as plan_files
-from ndf.core.plan import units_files
 from ndf.progress import command, design_record, run_view, settings_roots, store
 from ndf.progress.units_invoke import DESIGN_SYNC_FILE, released_branches
 
@@ -248,43 +250,88 @@ def _check_merged(s: _Sync, hub: Hub) -> None:
         raise _Stop("refused", f"PR #{number} が承認の記録と違う: {' / '.join(wrong)}")
 
 
+class _Doc(NamedTuple):
+    """反映する文書 1 つ。`source` は承認した HEAD にあるパス（旧い形のこともある）、`dest` は手元の作業場所へ書く新しい形のパス。"""
+
+    source: str
+    dest: str
+
+
 def _issue_listing(s: _Sync, commit: str) -> dict[str, tuple[str, str, str]]:
-    """コミットの `issues/` の直下の項目（(モード, 種類, id)）。`commit` は完全な SHA で、同じ SHA は 1 回だけ読む。"""
+    """コミットの `issues/` の下のすべての項目（(モード, 種類, id)）。`commit` は完全な SHA で、同じ SHA は 1 回だけ読む。
+
+    旧い形の直下の文書と、新しい形の Issue のディレクトリの中の文書を同じ 1 回の `git ls-tree -r` で読む。
+    """
     if commit not in s.listings:
-        found = units_files.Tree(s.root, commit).listing()
-        s.listings[commit] = {path: entry for path, entry in found.items() if entry is not None}
+        out = s.git.run_bytes("ls-tree", "-r", "-z", END_OF_OPTIONS, commit, "--", f"{issue_docs.folder()}/")
+        found: dict[str, tuple[str, str, str]] = {}
+        for record in out.decode("utf-8", "replace").split("\0"):
+            if record:
+                meta, _, path = record.partition("\t")
+                mode, kind, oid = meta.split(" ", 2)
+                found[path] = (mode, kind, oid)
+        s.listings[commit] = found
     return s.listings[commit]
 
 
-def _documents(s: _Sync) -> list[str]:
-    """承認した HEAD にある、記録の課題の単位のファイル・実装計画・要求と設計の文書。"""
+def _kind_of(path: str) -> Optional[str]:
+    """文書の名前（`KINDS` の名前の 1 つ）か None。`issue-159-telemetry.md` のような補足の資料は文書に数えない。"""
+    name = posixpath.basename(path)
+    return name if name in issue_docs.KINDS.values() else None
+
+
+def _documents(s: _Sync) -> list[_Doc]:
+    """承認した HEAD にある、記録の課題の単位のファイル・実装計画・要求と設計の文書の（読み元, 反映先）。
+
+    新しい形（`issues/<番号の並び>/<名前>`）はそのまま、旧い形（`issues/issue-<番号の並び>-<名前>`）は `migrated_path` で
+    新しい形へ対応付けた反映先を持つ。番号と種類ごとに `chosen_path` で 1 つを選ぶので、両方の形があれば新しい形を採る。
+    """
     issues = {int(n) for n in s.record["targets"]["issues"]}
+    listing = _issue_listing(s, s.head)
+    dests: dict[str, None] = {}
+    for path in sorted(listing):
+        parts = issue_docs.legacy_parts(path)
+        dest = issue_docs.migrated_path(path) if parts is not None else path
+        numbers = parts[0] if parts is not None else issue_docs.dir_numbers(path)
+        if dest is not None and numbers & issues and _kind_of(dest) is not None and issue_docs.dir_numbers(dest) == numbers:
+            dests[dest] = None
     found = []
-    for path, (mode, _, _) in sorted(_issue_listing(s, s.head).items()):
-        if not issues & issue_docs.document_issues(path):
-            continue
-        if mode not in REGULAR_MODES:
-            raise _Stop("refused", f"承認した HEAD の {path} が通常のファイルでない")
-        found.append(path)
+    for dest in dests:
+        legacy = issue_docs.legacy_doc_path(issue_docs.dir_numbers(dest), posixpath.basename(dest))
+        source, _ = issue_docs.chosen_path(dest, legacy, listing)
+        assert source is not None  # dest は旧い形か新しい形のどちらかから作った
+        if listing[source][0] not in REGULAR_MODES:
+            raise _Stop("refused", f"承認した HEAD の {source} が通常のファイルでない")
+        found.append(_Doc(source, dest))
     return found
 
 
-def _differing(s: _Sync, commit: str, files: Sequence[str]) -> list[str]:
-    """`commit` の中身が承認した HEAD と違うファイル。"""
+def _entry_at(listing: Mapping[str, tuple[str, str, str]], dest: str) -> Optional[tuple[str, str, str]]:
+    """反映先のパスの項目。無ければ、同じ文書の旧い形のパスの項目（移行の前のコミットを新しい形のパスで照らすため）。"""
+    if dest in listing:
+        return listing[dest]
+    legacy = issue_docs.legacy_doc_path(issue_docs.dir_numbers(dest), posixpath.basename(dest))
+    return listing[legacy] if legacy in listing else None
+
+
+def _differing(s: _Sync, commit: str, files: Sequence[_Doc]) -> list[str]:
+    """`commit` の中身が承認した HEAD と違う反映先のパス。"""
     now, approved = _issue_listing(s, commit), _issue_listing(s, s.head)
-    return [path for path in files if now.get(path) != approved.get(path)]
+    return [doc.dest for doc in files if now.get(doc.dest) != approved.get(doc.source)]
 
 
-def _tip_after_checks(s: _Sync, files: Sequence[str], tip: Optional[str]) -> tuple[str, str]:
+def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tuple[str, str]:
     """ファイルを書き換える前に作業場所を確かめ、送り先の HEAD と手元の HEAD の SHA を返す。"""
-    dirty = parse_status_z(s.git.run("status", "--porcelain", "-z", "--untracked-files=all", "--ignored", "--", *files))
+    dests = [doc.dest for doc in files]
+    dirty = parse_status_z(s.git.run("status", "--porcelain", "-z", "--untracked-files=all", "--ignored", "--", *dests))
     if dirty:
         raise _Stop("precondition", f"対象のファイルに未コミットの変更がある: {', '.join(sorted(dirty))}")
     if s.git.commit_or_none("MERGE_HEAD") is not None:
         raise _Stop("precondition", "作業場所がマージの途中である。終えるか中止してから打ち直す")
     local = s.git.rev_parse("HEAD")
     base, ours = _issue_listing(s, s.git.merge_base(local, s.head)), _issue_listing(s, local)
-    conflicts = [path for path in _differing(s, local, files) if ours.get(path) != base.get(path)]
+    # 基点と手元の HEAD は、反映先のパスか同じ文書の旧い形のパスで照らす（旧い形の基点にある文書を移した手元の HEAD を独立した編集に数えない）
+    conflicts = [path for path in _differing(s, local, files) if _entry_at(ours, path) != _entry_at(base, path)]
     if conflicts:
         raise _Stop("base_conflict", f"{s.branch} の側も変えていて、承認した中身と違う: {', '.join(conflicts)}")
     tip = tip if tip is not None else _tip(s)
@@ -292,21 +339,57 @@ def _tip_after_checks(s: _Sync, files: Sequence[str], tip: Optional[str]) -> tup
     return tip, local
 
 
-def _check_outgoing(s: _Sync, files: Sequence[str], tip: str, head: str) -> None:
-    found = outgoing_errors(s.git, tip, head, files)
+def _check_outgoing(s: _Sync, files: Sequence[_Doc], tip: str, head: str) -> None:
+    found = outgoing_errors(s.git, tip, head, [doc.dest for doc in files])
     if found:
         raise _Stop("refused", "手元のコミットを公開できないので送らない: " + "; ".join(found))
 
 
-def _commit(s: _Sync, files: Sequence[str], local: str) -> None:
-    """承認した HEAD の中身を、対象のファイルだけのコミットにする。コミットの直後に中断した打ち直しは、コミットしない。"""
+def _commit(s: _Sync, files: Sequence[_Doc], local: str) -> None:
+    """承認した HEAD の中身を、対象のファイルだけのコミットにする。コミットの直後に中断した打ち直しは、コミットしない。
+
+    読み元と反映先が同じパスなら、これまでと同じく `checkout` と `commit` の 2 回で反映する。旧い形で承認した文書
+    （読み元と反映先が違う）が 1 つでもあれば、読み元の blob とモードをそのまま反映先のパスへ置いたコミットを、一時の索引で作る
+    （作業ツリーへ書いて `git add` すると、パスごとの clean フィルターで本文が変わり、承認したモードも入らないため）。
+    """
     if _differing(s, local, files):
-        s.git.checkout_paths(s.head, files)
-        s.git.run("commit", "-q", "-m", _COMMIT_MESSAGE.format(head=s.head), "--", *files)
+        if any(doc.source != doc.dest for doc in files):
+            _commit_moved(s, files)
+        else:
+            dests = [doc.dest for doc in files]
+            s.git.checkout_paths(s.head, dests)
+            s.git.run("commit", "-q", "-m", _COMMIT_MESSAGE.format(head=s.head), "--", *dests)
     plan_files.write_json(s.saved, {"record_head": s.head, "commit": s.git.rev_parse("HEAD")})
 
 
-def _push_documents(s: _Sync, files: Sequence[str], tip: str) -> str:
+def _commit_moved(s: _Sync, files: Sequence[_Doc]) -> None:
+    """読み元の blob とモードを反映先のパスへ置いたコミットを、一時の索引で作り、手元のブランチを進める。
+
+    違う文書だけを置き、利用者の索引と作業ツリーは対象のパス以外へ触れない。旧いパスが手元にあれば同じコミットで消す。
+    """
+    approved = _issue_listing(s, s.head)
+    entries = []
+    for doc in files:
+        mode, _, oid = approved[doc.source]
+        if mode not in REGULAR_MODES:
+            raise _Stop("refused", f"承認した HEAD の {doc.source} が通常のファイルでない")
+        entries.append(f"{mode} {oid}\t{doc.dest}\n")
+    head = s.git.rev_parse("HEAD")
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = dataclasses.replace(s.git, env={**(s.git.env or {}), "GIT_INDEX_FILE": str(Path(tmp) / "index")})
+        # 環境変数を渡せるのは `run_bytes` の起動だけ（`run` は渡さず、利用者の索引を読み書きしてしまう）
+        scratch.run_bytes("read-tree", head)
+        scratch.run_bytes("update-index", "--add", "--index-info", stdin="".join(entries).encode("utf-8"))
+        tree = scratch.run_bytes("write-tree").decode().strip()
+    new = s.git.run("commit-tree", tree, "-p", head, "-m", _COMMIT_MESSAGE.format(head=s.head)).strip()
+    s.git.run("update-ref", "-m", "承認した文書を反映する", "HEAD", new, head)
+    # 利用者の索引と作業ツリーは、対象のパスだけを新しいコミットの中身にそろえる
+    dests = [doc.dest for doc in files]
+    s.git.run_bytes("update-index", "--add", "--index-info", stdin="".join(entries).encode("utf-8"))
+    s.git.run("checkout-index", "-q", "-f", "--", *dests)
+
+
+def _push_documents(s: _Sync, files: Sequence[_Doc], tip: str) -> str:
     """HEAD の中身と送るコミットを照らし、照らした SHA を送って、届いたことを確かめる。"""
     sha = s.git.rev_parse("HEAD")
     wrong = _differing(s, sha, files)

@@ -4,6 +4,8 @@ squash マージと確定仕様化で要求仕様書はツリーから消える�
 1 対 1 なので（決定 11）、番号ごとに読むのは番号のパスの削除だけである。見つけた順では決めず、調べる履歴をすべて読んでから
 1 つに決める。決められなければ `RequirementsError("precondition")` で止まる。
 祖先の判定は読み出した親の表をメモリ上でたどるので、削除の候補が増えても git の起動は増えない。
+履歴は書き換えないので、番号ごとに新しい形（`issues/<番号>/requirements.md`）と旧い形（`issues/issue-<番号>-requirements.md`）の
+両方を候補にする（#5300 の決定 3「履歴を読む経路」）。旧い形を消したコミットが同じ番号の新しい形を残すなら、配置の変更であって削除でない。
 履歴と本文は利用者の設定と置換参照を読まない同じ環境（`Git.isolated`）で読み、手元に無いオブジェクトは取得せずに止まる。
 """
 
@@ -11,7 +13,6 @@ from __future__ import annotations
 
 import contextlib
 import functools
-import posixpath
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any, NamedTuple, Optional, TypeVar
 
@@ -26,6 +27,8 @@ SOURCES: tuple[str, ...] = tuple(
 )
 RELEASE = SOURCES[-1]
 
+# `git ls-tree` の、ディレクトリのエントリのモード
+_TREE_MODE = "040000"
 _Read = Callable[[Sequence[str]], list[Optional[tuple[str, Any]]]]
 _T = TypeVar("_T")
 
@@ -95,30 +98,61 @@ class _History:
         if tip is not None:
             for path in [p for p in self.deletions if self.entry(tip, p) is not None]:
                 del self.deletions[path]
+        self._without_moves()
 
     def _specs(self, tip: Optional[str]) -> Iterable[str]:
-        """通常ファイルの削除直前の内容と、比べるコミットの要求仕様書のディレクトリのツリー。
+        """通常ファイルの削除直前の内容と、比べるコミットの `issues/` のツリーと番号ごとの Issue のディレクトリのツリー。
 
-        比べるのは、削除したコミットと親が 3 つ以上のマージとそれぞれの親、`tip`。
+        比べるのは、削除したコミットと親が 3 つ以上のマージとそれぞれの親、`tip`。ツリーはどれも同じ読み出しに入れる
+        （コミットごとに `ls-tree` を起動しない）。
         """
         yield from (self.deletions[path][commit] for (path, commit), mode in self.modes.items() if mode in REGULAR_MODES)
         deleted = [commit for commits in self.deletions.values() for commit in commits]
         commits = [at for commit in (*deleted, *self.octopus) for at in (commit, *self.parents_of(commit))]
         if commits and tip is not None:
             commits.append(tip)
-        yield from (f"{at}:{issue_docs.folder()}" for at in dict.fromkeys(commits))
+        for at in dict.fromkeys(commits):
+            yield f"{at}:{issue_docs.folder()}"
+            yield from (f"{at}:{issue_docs.folder()}/{n}" for n in sorted(self.numbers))
 
     def tree(self, commit: str) -> Mapping[str, tuple[str, str]]:
         got = self.found.get(f"{commit}:{issue_docs.folder()}")
         return got[1] if got is not None and got[0] == "tree" else {}
 
     def entry(self, commit: str, path: str) -> Optional[tuple[str, str]]:
-        """`commit` のツリーの `path` の（モード・id）。無ければ None。"""
-        return self.tree(commit).get(posixpath.basename(path))
+        """`commit` のツリーの `path` の（モード・id）。無ければ None。`path` は `issues/<名前>` か `issues/<番号>/<名前>`。
+
+        Issue のディレクトリのツリーが、一覧にエントリがあるのに読めないとき（部分クローンで欠けた）は止まる。
+        """
+        head, sep, tail = path.removeprefix(issue_docs.folder() + "/").partition("/")
+        top = self.tree(commit).get(head)
+        if not sep or top is None:
+            return top if not sep else None
+        sub = self.found.get(f"{commit}:{issue_docs.folder()}/{head}")
+        if sub is None and top[0] == _TREE_MODE:
+            raise RequirementsError(
+                "precondition", f"コミット {commit} の {issue_docs.folder()}/{head} を読めない。`git fetch` の後で打ち直す"
+            )
+        return sub[1].get(tail) if sub is not None and sub[0] == "tree" else None
 
     def held(self, commit: str) -> set[str]:
-        """`commit` のツリーにある、調べる番号の要求仕様書のパスの集合。有無を見るだけで、モードは問わない。順序は呼び出し元が決める。"""
-        return {path for path in map(issue_docs.requirements_path, self.numbers) if self.entry(commit, path) is not None}
+        """`commit` のツリーにある、調べる番号の要求仕様書のパス（新旧の形）の集合。有無を見るだけで、モードは問わない。順序は呼び出し元が決める。"""
+        return {path for path in _paths(self.numbers) if self.entry(commit, path) is not None}
+
+    def _without_moves(self) -> None:
+        """旧い形を消したコミットのうち、結果のツリーに同じ番号の新しい形があるもの（配置の変更）を、削除から外す。
+
+        新しい形を同じコミットで足したか、前のコミットから置いてあったかは問わない。
+        """
+        for number in self.numbers:
+            new, legacy = issue_docs.requirements_pair(number)
+            if legacy not in self.deletions:
+                continue
+            kept = {c: blob for c, blob in self.deletions[legacy].items() if self.entry(c, new) is None}
+            if kept:
+                self.deletions[legacy] = kept
+            else:
+                del self.deletions[legacy]
 
     def _octopus_adds(self) -> list[Touch]:
         """親が 3 つ以上のマージで足された要求仕様書（全部の親に無く、マージにある）。再マージの差分が出ないのでツリーから拾う。"""
@@ -134,13 +168,17 @@ class _History:
 
     def check_octopus(self, number: int, starts: Starts) -> None:
         """親が 3 つ以上のマージが `number` の要求仕様書を消し、消した内容を特定できなければ止まる。"""
-        path = issue_docs.requirements_path(number)
+        new, legacy = issue_docs.requirements_pair(number)
         for merge in self.octopus:
-            if self.entry(merge, path) is not None:
+            # 新しい形を持つマージが旧い形を消したのは、配置の変更で捨てたのではない
+            if self.entry(merge, new) is not None:
                 continue
-            if any(self.entry(parent, path) is not None for parent in self.parents_of(merge)):
-                if self._undecided(merge, path, starts):
-                    raise _undecidable("3 親以上のマージは再マージの差分が出ず、消した内容を特定できない", {path: {merge: ""}})
+            for path in (new, legacy):
+                if self.entry(merge, path) is not None:
+                    continue
+                if any(self.entry(parent, path) is not None for parent in self.parents_of(merge)):
+                    if self._undecided(merge, path, starts):
+                        raise _undecidable("3 親以上のマージは再マージの差分が出ず、消した内容を特定できない", {path: {merge: ""}})
 
     def _undecided(self, merge: str, path: str, starts: Starts) -> bool:
         """`merge` で消えた `path` が、照会を止める理由になるか。履歴の優先順位は `on_history` と同じ。"""
@@ -209,6 +247,21 @@ class _History:
                 return commits
         return []
 
+    def last_deletion(self, number: int, starts: Starts) -> Optional[tuple[str, list[str]]]:
+        """番号の要求仕様書を消したパスと、`on_history` の削除のコミット。新旧の両方で削除があれば、履歴の上で後の形を採る。無ければ None。"""
+        found = {
+            path: commits
+            for path in reversed(issue_docs.requirements_pair(number))
+            if path in self.deletions and (commits := self.on_history(path, starts.heads, starts.fallback))
+        }
+        if len(found) < 2:
+            return next(iter(found.items()), None)
+        (first, before), (second, after) = found.items()
+        for later, earlier, commits, olds in ((second, first, after, before), (first, second, before, after)):
+            if all(any(old in self.ancestors(c) for c in commits) for old in olds):
+                return later, list(commits)
+        raise _undecidable("新旧の形の削除の前後が分からない", {path: self.deletions[path] for path in found})
+
     def last_content(self, path: str, commits: Sequence[str]) -> Deleted:
         """`commits`（`path` を削除したコミット）の削除直前の内容。"""
         deleted = self.deletions[path]
@@ -246,11 +299,12 @@ def _walk(starts: Iterable[str], step: Callable[[str], Iterable[str]]) -> frozen
 
 
 def _paths(numbers: Iterable[int]) -> dict[str, int]:
-    """番号の要求仕様書のパスから番号への表。履歴のパスはこの表と一致するものだけを読み、パスから番号を判定しない。
+    """番号の要求仕様書のパス（新しい形と旧い形の両方）から番号への表。履歴のパスはこの表と一致するものだけを読み、パスから番号を判定しない。
 
-    一致だけを見るので、末尾に改行を持つ名前（`cat-file` の指定の行を崩す）も読まない。
+    一致だけを見るので、末尾に改行を持つ名前（`cat-file` の指定の行を崩す）も読まない。同じ名前（`requirements.md`）を
+    2 つの番号が持つコミットでも、パス全体で見るので番号を取り違えない。
     """
-    return {issue_docs.requirements_path(n): n for n in numbers}
+    return {path: n for n in numbers for path in issue_docs.requirements_pair(n)}
 
 
 def _relevant(touches: Iterable[Touch], numbers: Iterable[int]) -> tuple[list[Touch], dict[str, int]]:
@@ -293,10 +347,9 @@ def _choose(history: _History, numbers: frozenset[int], starts: Starts) -> dict[
     out: dict[int, Deleted] = {}
     for number in sorted(numbers):
         history.check_octopus(number, starts)
-        path = issue_docs.requirements_path(number)
-        commits = history.on_history(path, starts.heads, starts.fallback) if path in history.deletions else []
-        if commits:
-            out[number] = history.last_content(path, commits)
+        picked = history.last_deletion(number, starts)
+        if picked is not None:
+            out[number] = history.last_content(*picked)
     return out
 
 
@@ -354,8 +407,8 @@ def _read_history(
         wanted = _paths(numbers)
         files = _within(((commit, f) for commit, _, changed in log for f in changed), wanted, lambda item: item[1][1])
         touches = [Touch(commit, path, status, old, mode) for commit, (status, path, old, mode) in files]
-        removed = {t.path for t in touches if t.status == "D"}
-        rest = frozenset(n for path, n in wanted.items() if path not in removed)
+        removed = {wanted[t.path] for t in touches if t.status == "D"}
+        rest = numbers - removed
         extra = list(dict.fromkeys(also(local, rest))) if rest else []
         parents = {commit: above for commit, above, _ in log}
         read: dict[str, Optional[tuple[str, Any]]] = {}
@@ -427,7 +480,7 @@ def release_docs(git: Git, remote: str, mapping: Mapping[str, Any], numbers: fro
     if not numbers:
         return []
     shas = _shas(mapping, oldest)
-    paths = [issue_docs.requirements_path(n) for n in sorted(numbers)]
+    paths = [path for n in sorted(numbers) for path in issue_docs.requirements_pair(n)]
     with _git_stops():
         shallow, objects, _ = git.history_start()
         if shallow:
@@ -436,7 +489,8 @@ def release_docs(git: Git, remote: str, mapping: Mapping[str, Any], numbers: fro
             _fetch_lacking(git, local, remote, shas.starts)
             listed = {path: (mode, object_id) for mode, _, object_id, path in local.tree_entries(shas.commit, *paths)}
             log = local.name_status_log(shas.starts, [shas.oldest] if shas.oldest else [])
-            in_tree = [object_id for mode, object_id in listed.values() if mode in REGULAR_MODES]
+            chosen = {path for n in numbers if (path := issue_docs.chosen_path(*issue_docs.requirements_pair(n), listed)[0]) is not None}
+            in_tree = [object_id for path, (mode, object_id) in listed.items() if path in chosen and mode in REGULAR_MODES]
             starts = Starts(shas.heads, (shas.commit,), shas.commit)
             deleted, read = _read_history(local, log, numbers, starts, lambda _l, _r: in_tree, lambda _l, _r: in_tree)
     return _release_found(shas.commit, numbers, listed, deleted, read, repo)
@@ -464,8 +518,8 @@ def _release_found(
     """`release_docs` の番号ごとの `Doc`。ツリーにあればツリーの内容、無ければ消えた最終版。"""
     out = []
     for number in sorted(numbers):
-        path = issue_docs.requirements_path(number)
-        if path in listed:
+        path = issue_docs.chosen_path(*issue_docs.requirements_pair(number), listed)[0]
+        if path is not None:
             mode, object_id = listed[path]
             if mode not in REGULAR_MODES:
                 raise _not_regular(path, commit)

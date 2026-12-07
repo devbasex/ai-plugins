@@ -30,6 +30,9 @@ DOCS = {
     "issues/issue-3-design-detail.md": "# 詳細設計\n",
 }
 PLAN = "issues/issue-3-plan.md"
+# 旧い形で承認した文書は、新しい形のパスへ反映される（#5300 の決定 3）
+DEST = {name: f"issues/3/{name.removeprefix('issues/issue-3-')}" for name in DOCS}
+NEW_PLAN = DEST[PLAN]
 PROJECT = {"branch_strategy": strategy_fixture.section("plugin")}
 
 
@@ -140,7 +143,7 @@ def _snapshot(w) -> None:
 def _delivered(w) -> None:
     assert _remote(w) == _sh(w.work, "rev-parse", "HEAD")
     for name, text in DOCS.items():
-        assert _sh(w.bare, "show", f"refs/heads/{SPRINT}:{name}") == text.strip()
+        assert _sh(w.bare, "show", f"refs/heads/{SPRINT}:{DEST[name]}") == text.strip()
 
 
 def test_the_approved_documents_are_committed_and_pushed(world):
@@ -152,7 +155,7 @@ def test_the_approved_documents_are_committed_and_pushed(world):
     assert out["status"] == "ok", out
     _delivered(world)
     # 反映と関係ないステージ済みの変更は、コミットに入らない
-    assert _sh(world.work, "diff-tree", "-r", "--no-commit-id", "--name-only", "HEAD").split() == sorted(DOCS)
+    assert _sh(world.work, "diff-tree", "-r", "--no-commit-id", "--name-only", "HEAD").split() == sorted(DEST.values())
     saved = json.loads((run_view.work_root(world.st.root, world.machine) / "design-sync.json").read_text(encoding="utf-8"))
     assert saved == {"record_head": world.head, "commit": _sh(world.work, "rev-parse", "HEAD")}
     # 打ち直しは PR を読まず、コミットも足さない
@@ -299,23 +302,23 @@ def test_a_github_failure_stops(world):
 
 
 def test_an_uncommitted_edit_is_kept(world):
-    _write(world.work, {PLAN: "手元の編集\n"})
+    _write(world.work, {NEW_PLAN: "手元の編集\n"})
     _snapshot(world)
 
     out = _sync(world)
 
     _untouched(world, out, "precondition")
-    assert PLAN in out["summary"] and (world.work / PLAN).read_text(encoding="utf-8") == "手元の編集\n"
+    assert NEW_PLAN in out["summary"] and (world.work / NEW_PLAN).read_text(encoding="utf-8") == "手元の編集\n"
 
 
 def test_an_ignored_file_at_a_target_path_is_kept(world):
-    _write(world.work, {".git/info/exclude": f"{PLAN}\n", PLAN: "手元だけのファイル\n"})
+    _write(world.work, {".git/info/exclude": f"{NEW_PLAN}\n", NEW_PLAN: "手元だけのファイル\n"})
     _snapshot(world)
 
     out = _sync(world)
 
     _untouched(world, out, "precondition")
-    assert (world.work / PLAN).read_text(encoding="utf-8") == "手元だけのファイル\n"
+    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == "手元だけのファイル\n"
 
 
 def test_a_merge_in_progress_stops(world):
@@ -326,14 +329,14 @@ def test_a_merge_in_progress_stops(world):
 
 
 def test_a_document_changed_on_the_sprint_branch_is_a_conflict(world):
-    _commit(world.work, {PLAN: "別の内容\n"}, "手元")
+    _commit(world.work, {NEW_PLAN: "別の内容\n"}, "手元")
     _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
     _snapshot(world)
 
     out = _sync(world)
 
     _untouched(world, out, "base_conflict")
-    assert PLAN in out["summary"]
+    assert NEW_PLAN in out["summary"]
 
 
 def test_a_local_commit_the_destination_lacks_is_not_published(world):
@@ -346,9 +349,15 @@ def test_a_local_commit_the_destination_lacks_is_not_published(world):
     assert "local.txt" in out["summary"]
 
 
-def test_a_commit_that_differs_from_the_approved_documents_is_not_pushed(world):
+def test_a_commit_that_differs_from_the_approved_documents_is_not_pushed(world, tmp_path):
+    # 新しい形で承認した文書は `git commit` で反映するので、コミットの hook が中身を変えても送らない
+    other = tmp_path / "other"
+    _sh(tmp_path, "clone", "-q", "-b", "design", str(world.bare), str(other))
+    head = _commit(other, {DEST[name]: text for name, text in DOCS.items()}, "新しい形の文書")
+    _sh(other, "push", "-q", "origin", "HEAD:refs/heads/design")
+    world.record["review"]["head"] = world.pull.head_sha = head
     hook = world.work / ".git" / "hooks" / "pre-commit"
-    hook.write_text(f"#!/bin/sh\necho rewritten > {PLAN}\ngit add {PLAN}\n", encoding="utf-8")
+    hook.write_text(f"#!/bin/sh\necho rewritten > {NEW_PLAN}\ngit add {NEW_PLAN}\n", encoding="utf-8")
     hook.chmod(0o755)
     _snapshot(world)
 
@@ -433,4 +442,51 @@ def test_an_approved_head_missing_locally_is_fetched_from_the_push_url(world, tm
     out = _sync(world)
 
     assert out["status"] == "ok", out
-    assert _sh(world.bare, "show", f"refs/heads/{SPRINT}:{PLAN}") == "# 直した実装計画"
+    assert _sh(world.bare, "show", f"refs/heads/{SPRINT}:{NEW_PLAN}") == "# 直した実装計画"
+
+
+def _approve_more(w, tmp_path, files: dict[str, str]) -> None:
+    """承認した HEAD を、設計のブランチに `files` を足したコミットへ進める。"""
+    other = tmp_path / "other"
+    _sh(tmp_path, "clone", "-q", "-b", "design", str(w.bare), str(other))
+    head = _commit(other, files, "資料を足す")
+    _sh(other, "push", "-q", "origin", "HEAD:refs/heads/design")
+    w.record["review"]["head"] = w.pull.head_sha = head
+
+
+def test_a_supplementary_document_of_the_legacy_form_is_not_synced(world, tmp_path):
+    # `issue-3-telemetry.md` のような補足の資料は、新旧のどちらの形でも同期しない
+    _approve_more(world, tmp_path, {"issues/issue-3-telemetry.md": "# 補足\n", "issues/3/telemetry.md": "# 補足\n"})
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    _delivered(world)
+    assert _sh(world.work, "ls-tree", "-r", "--name-only", "HEAD", "--", "issues/").split() == sorted(DEST.values())
+
+
+def test_documents_approved_in_the_new_form_are_synced_as_they_are(world, tmp_path):
+    _approve_more(world, tmp_path, {DEST[name]: f"{text.strip()}\n新しい形\n" for name, text in DOCS.items()})
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    assert _sh(world.bare, "show", f"refs/heads/{SPRINT}:{NEW_PLAN}") == "# 実装計画\n新しい形"
+    # 両方の形を承認した HEAD は新しい形を採り、旧い形のパスは足さない
+    assert _sh(world.work, "ls-tree", "-r", "--name-only", "HEAD", "--", "issues/").split() == sorted(DEST.values())
+
+
+def test_a_document_approved_in_the_legacy_form_keeps_the_executable_bit_at_the_new_path(world, tmp_path):
+    # 読み元の blob とモードをそのまま反映先のパスへ置く（作業ツリーへ書き直さない）
+    other = tmp_path / "other"
+    _sh(tmp_path, "clone", "-q", "-b", "design", str(world.bare), str(other))
+    (other / PLAN).chmod(0o755)
+    _sh(other, "add", PLAN)
+    _sh(other, "commit", "-q", "-m", "実行ビット")
+    _sh(other, "push", "-q", "origin", "HEAD:refs/heads/design")
+    world.record["review"]["head"] = world.pull.head_sha = _sh(other, "rev-parse", "HEAD")
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    assert _sh(world.work, "ls-tree", "HEAD", "--", NEW_PLAN).split()[0] == "100755"

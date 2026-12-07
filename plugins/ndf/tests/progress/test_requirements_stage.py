@@ -970,3 +970,25 @@ def test_the_input_context_gives_the_run_also_to_an_old_machine(held: dict, expe
     view = View("m-1", 1, None, {"context": {"issues": [7], **held}}, [])  # type: ignore[arg-type]
     want = requirements_stage.run_mark("m-1") if expected == "derived" else expected
     assert view.input_context()["run"] == want and view.input_context()["issues"] == [7]
+
+
+# --- 旧い形のパスで記録した後に移行する（#5300 の決定 3「履歴を読む経路」） ------------------------------------------
+
+
+def test_a_move_recorded_with_the_legacy_path_is_found_by_the_migrated_path(repo, tmp_path, capsys, last_result):
+    # 旧い形のパスで要求の工程の出力と移送の完了を記録した後に `migrate` を打つと、問い合わせのパスは新しい形になる。
+    # 記録のパスと問い合わせのパスをどちらも新しい形へ対応付けて照らすので、移送済みとして見つかる
+    tid, wt = _machine(repo, tmp_path, capsys, last_result)
+    assert _move(capsys, last_result, tid, wt)[0] == 0
+    sha = hashlib.sha256(BODY).hexdigest()
+    asked = issue_docs.current_path(issue_docs.legacy_doc_path([ISSUE], "requirements.md"))
+    assert asked == issue_docs.doc_path([ISSUE], "requirements.md")
+    root = command.store_root_of(Path.cwd())
+    with store.open_store(store.default_url(root), root) as st:
+        last, moved_to = requirements_stage._last_step(st, tid, asked, sha)
+        assert last is MoveStep.DONE and moved_to is not None
+        # ほかの内容の記録は、パスが対応付いても別の移送として扱う
+        assert requirements_stage._last_step(st, tid, asked, "0" * 64) == (None, None)
+    # 打ち直しは移送済みとして終わり、結果は 1 回目と変わらない
+    code, again = _move(capsys, last_result, tid, wt)
+    assert code == 0 and again["items"][0]["moved"] is False

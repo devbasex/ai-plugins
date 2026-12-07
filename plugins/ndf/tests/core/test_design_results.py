@@ -188,3 +188,62 @@ def test_git_with_a_deadline_does_not_start_without_time_left(tmp_path):
     for call in (lambda: g.attempt("status"), lambda: g.run("status"), lambda: g.run_bytes("status")):
         with pytest.raises(GitError, match="時間"):
             call()
+
+
+# --- 新旧の形の設計の文書（#5300 の決定 3「履歴を読む経路」） ------------------------------------------------------
+
+
+def _tree_of(tmp_path, files: dict[str, str]) -> units_files.Tree:
+    """`files`（リポジトリの根からのパス → 本文）を持つコミット。"""
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    for path, text in files.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text, encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "docs")
+    return units_files.Tree(repo, _git(repo, "rev-parse", "HEAD"))
+
+
+def test_a_design_pr_in_the_new_form_gives_the_scope(tmp_path):
+    tree = _tree_of(
+        tmp_path,
+        {
+            "issues/7-8/design.md": _design("| #7 | 実装する | — | `src/a.py` |", "| #8 | 実装する | — | `src/b.py` |"),
+            "issues/7-8/design-detail.md": _detail("src/a.py", "src/map_only.py"),
+        },
+    )
+    got = design_results.scope_of([7, 8], tree)
+    assert got.files == ("src/a.py", "src/b.py", "src/map_only.py")
+    assert [(s["path"], s["role"]) for s in got.sources] == [("issues/7-8/design.md", "design"), ("issues/7-8/design-detail.md", "detail")]
+
+
+def test_a_design_pr_in_the_legacy_form_gives_the_same_scope_as_the_new_form(tmp_path):
+    legacy = _tree_of(
+        tmp_path / "a",
+        {
+            "issues/issue-7-design.md": _design("| #7 | 実装する | — | `src/a.py` |"),
+            "issues/issue-7-design-detail.md": _detail("src/a.py", "src/map_only.py"),
+        },
+    )
+    new = _tree_of(
+        tmp_path / "b",
+        {
+            "issues/7/design.md": _design("| #7 | 実装する | — | `src/a.py` |"),
+            "issues/7/design-detail.md": _detail("src/a.py", "src/map_only.py"),
+        },
+    )
+    assert design_results.scope_of([7], legacy).files == design_results.scope_of([7], new).files == ("src/a.py", "src/map_only.py")
+
+
+def test_both_forms_in_one_commit_take_the_new_form(tmp_path):
+    tree = _tree_of(
+        tmp_path,
+        {
+            "issues/issue-7-design.md": _design("| #7 | 実装する | — | `src/old.py` |"),
+            "issues/7/design.md": _design("| #7 | 実装する | — | `src/new.py` |"),
+        },
+    )
+    got = design_results.scope_of([7], tree)
+    assert got.files == ("src/new.py",) and [s["path"] for s in got.sources] == ["issues/7/design.md"]

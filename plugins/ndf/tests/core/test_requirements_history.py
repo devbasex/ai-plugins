@@ -36,14 +36,19 @@ class _Objects:
     def _get(self, spec: str):
         if spec in self.table:
             return ("blob", self.table[spec])
-        if not spec.endswith(":issues"):
+        commit, _, path = spec.partition(":")
+        if path != "issues" and not path.startswith("issues/"):
             return None
         ids = {value: key for key, value in self.table.items() if ":" not in key}
-        prefix = spec + "/"
-        return (
-            "tree",
-            {k[len(prefix) :]: (self.modes.get(k, "100644"), ids.get(v, "other")) for k, v in self.table.items() if k.startswith(prefix)},
-        )
+        prefix = f"{commit}:{path}/"
+        entries = {}
+        for key, value in self.table.items():
+            if not key.startswith(prefix):
+                continue
+            head, sep, _ = key[len(prefix) :].partition("/")
+            # Issue のディレクトリは、1 つ下のツリーとして読む（`<commit>:issues/<番号>`）
+            entries[head] = ("040000", f"tree-{head}") if sep else (self.modes.get(key, "100644"), ids.get(value, "other"))
+        return ("tree", entries) if entries else (("tree", {}) if path == "issues" else None)
 
 
 def _pick(touches, parents, read, *, heads=("h",), fallback=(), numbers=(7,), tip=None):
@@ -467,3 +472,55 @@ def test_release_docs_starts_git_once_per_step_regardless_of_counts(tmp_path: Pa
             ("cat-file", "--batch"),
         ]
     )
+
+
+# --- 新旧の両方の形を候補にする（#5300 の決定 3「履歴を読む経路」） ----------------------------------------------
+
+NEW7 = "issues/7/requirements.md"
+NEW8 = "issues/8/requirements.md"
+
+
+def test_the_last_body_before_the_confirmation_is_returned_after_a_migration() -> None:
+    # 旧い形で書き、移行（m）で新しい形へ移し、新しい形で直し（e）、確定仕様化（d）で消した履歴。移行の前の本文は返さない
+    touches = [
+        history.Touch("m", SINGLE, "D", "v1"),
+        history.Touch("m", NEW7, "A", "0" * 40),
+        history.Touch("e", NEW7, "M", "v1"),
+        history.Touch("d", NEW7, "D", "v2"),
+    ]
+    parents = {"m": ("b",), "e": ("m",), "d": ("e",)}
+    blobs = _Objects({"v1": b"V1", "v2": b"V2", f"b:{SINGLE}": b"V1", f"m:{NEW7}": b"V1", f"e:{NEW7}": b"V2"})
+    assert _pick(touches, parents, blobs, heads=("d",)) == {7: history.Deleted(NEW7, "e", b"V2")}
+
+
+def test_a_migration_is_not_a_deletion_even_when_the_new_form_was_there_before() -> None:
+    # 前のコミット（p）から新しい形があり、後のコミット（m）で旧い形だけを消した。結果のツリーに新しい形があるので削除に数えない
+    touches = [history.Touch("m", SINGLE, "D", "v1")]
+    parents = {"m": ("p",)}
+    blobs = _Objects({"v1": b"V1", f"p:{SINGLE}": b"V1", f"p:{NEW7}": b"V1", f"m:{NEW7}": b"V1"})
+    assert _pick(touches, parents, blobs, heads=("m",)) == {}
+
+
+def test_deleting_the_legacy_form_without_a_new_form_is_a_deletion() -> None:
+    touches = [history.Touch("d", SINGLE, "D", "v1")]
+    blobs = _Objects({"v1": b"V1", f"p:{SINGLE}": b"V1"})
+    assert _pick(touches, {"d": ("p",)}, blobs, heads=("d",)) == {7: history.Deleted(SINGLE, "p", b"V1")}
+
+
+def test_two_numbers_with_the_same_file_name_are_not_mixed_up() -> None:
+    # 同じ名前（requirements.md）を 2 つの番号が持つコミットで、消した 8 の本文を 7 のものと取り違えない
+    touches = [history.Touch("d", NEW8, "D", "v8")]
+    blobs = _Objects({"v7": b"V7", "v8": b"V8", f"p:{NEW7}": b"V7", f"p:{NEW8}": b"V8", f"d:{NEW7}": b"V7"})
+    got = _pick(touches, {"d": ("p",)}, blobs, heads=("d",), numbers=(7, 8))
+    assert got == {8: history.Deleted(NEW8, "p", b"V8")}
+
+
+def test_the_trees_of_every_candidate_commit_are_read_in_one_call() -> None:
+    # 候補のコミットの数によらず、`issues/` と番号ごとの Issue のディレクトリのツリーは 1 回の読み出しにまとめる
+    commits = [f"c{n}" for n in range(6)]
+    touches = [history.Touch(c, SINGLE, "D", "v1") for c in commits]
+    parents = {c: (f"p{c}",) for c in commits}
+    table = {"v1": b"V1", **{f"p{c}:{SINGLE}": b"V1" for c in commits}}
+    blobs = _Objects(table)
+    _pick(touches, parents, blobs, heads=tuple(commits), numbers=(7, 8))
+    assert len(blobs.calls) == 1

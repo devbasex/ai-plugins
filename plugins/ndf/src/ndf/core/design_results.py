@@ -6,20 +6,23 @@
 
 from __future__ import annotations
 
+import posixpath
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
+from ndf.core import issue_docs
 from ndf.core.plan import inputs_decide, queue_decide, units_files
 
 # 先頭が新しい見出し。後ろは見出しを変える前（11.x の途中まで）の設計 PR にある旧い見出しで、進行中のスプリントの設計も読めるように残す
 MAP_HEADINGS = ("## モジュールマップ", "## 地図")
 PATH_COLUMN = "パス"
-DETAIL_SUFFIX = "-design-detail.md"
-DESIGN_SUFFIX = "-design.md"
+# Issue のディレクトリの中の文書の名前（旧い形はこの名前に `issue-<番号の並び>-` を付けたもの）
+DESIGN_FILE = issue_docs.KINDS[issue_docs.DESIGN_SUFFIX]
+DETAIL_FILE = issue_docs.KINDS[issue_docs.DETAIL_SUFFIX]
 CLOSE_HANDLING = "閉じる"
 
 
@@ -133,13 +136,54 @@ def map_paths(text: str) -> Optional[list[str]]:
     return out
 
 
+def _numbers_of(path: str) -> frozenset[int]:
+    """設計の文書のパス（新旧どちらの形でも）の名前の番号の集合。"""
+    parts = issue_docs.legacy_parts(path)
+    return parts[0] if parts else issue_docs.dir_numbers(path)
+
+
+def _chosen(tree: units_files.Tree, groups: Iterable[frozenset[int]], kind: str) -> dict[frozenset[int], str]:
+    """番号の並びごとに、新しい形と旧い形の候補をまとめて読み、`chosen_path` で採る文書のパスを返す。どちらも無い並びは含めない。
+
+    過去のコミットの設計の文書は書き換えないので、移行の前のコミットは旧い形だけ、後は新しい形、衝突で旧い形を残した
+    コミットは両方を持つ。1 回の読み出しで候補をそろえ、どのコミットでも同じ規則（新しい形が先）で採る。
+    """
+    pairs = {numbers: (issue_docs.doc_path(numbers, kind), issue_docs.legacy_doc_path(numbers, kind)) for numbers in groups}
+    texts = tree.read_all([path for pair in pairs.values() for path in pair])
+    present = {path for path, text in texts.items() if text is not None}
+    picked = {numbers: issue_docs.chosen_path(*pair, present)[0] for numbers, pair in pairs.items()}
+    return {numbers: path for numbers, path in picked.items() if path is not None}
+
+
+def _groups(names: Sequence[str], issues: Iterable[int], kind: str) -> set[frozenset[int]]:
+    """`names`（`issues/` の項目）のうち、課題のどれかを名前の番号に持つ、`kind` の文書の番号の並び。
+
+    旧い形は名前（`issue-<並び>-<kind>`）、新しい形は Issue のディレクトリ（`issues/<並び>/`）と、その中の文書の名前から読む。
+    """
+    wanted = set(issues)
+    found: set[frozenset[int]] = set()
+    for name in names:
+        parts = issue_docs.legacy_parts(name)
+        if parts is not None:
+            numbers = parts[0] if parts[1] == kind else frozenset()
+        else:
+            nested = issue_docs.dir_numbers(name) if posixpath.basename(name) == kind else frozenset()
+            numbers = nested or (
+                issue_docs.issue_dir_numbers(posixpath.basename(name)) if posixpath.dirname(name) == issue_docs.folder() else frozenset()
+            )
+        if numbers & wanted:
+            found.add(numbers)
+    return found
+
+
 def _results_documents(tree: units_files.Tree, issues: Sequence[int], names: Sequence[str]) -> dict[int, tuple[str, str]]:
     """課題ごとの、「設計の結果」の表にその課題の記載がある設計書の（パス, 本文）。当たる文書が 1 つでなければ `_Missing`。"""
-    texts = tree.read_all(units_files.design_paths(names, issues))
+    chosen = _chosen(tree, _groups(names, issues, DESIGN_FILE), DESIGN_FILE)
+    texts = tree.read_all(sorted(chosen.values()))
     tables = {path: inputs_decide.design_handlings(text) for path, text in texts.items() if text is not None}
     out: dict[int, tuple[str, str]] = {}
     for issue in issues:
-        found = [p for p in units_files.design_paths(names, [issue]) if p in tables and issue in tables[p]]
+        found = sorted(path for numbers, path in chosen.items() if issue in numbers and path in tables and issue in tables[path])
         if len(found) != 1:
             raise _Missing(f"#{issue} の記載がある設計書が{'無い' if not found else '2 つ以上ある'}: {'・'.join(found)}")
         out[issue] = (found[0], str(texts[found[0]]))
@@ -157,8 +201,10 @@ def _detail_files(
         for cell in cells
         for v in _files_in_cell(cell)
     }
-    wanted = {path.removesuffix(DESIGN_SUFFIX) + DETAIL_SUFFIX: issues for path, (_, issues) in documents.items()}
-    found = {path: issues for path, issues in wanted.items() if path in names}
+    # 詳細設計は設計書と同じ番号の並びの文書（設計書のパスの形は問わない）
+    by_numbers = {_numbers_of(path): issues for path, (_, issues) in documents.items()}
+    chosen = _chosen(tree, by_numbers, DETAIL_FILE)
+    found = {path: by_numbers[numbers] for numbers, path in chosen.items()}
     extra: list[str] = []
     for path, text in tree.read_all(list(found)).items():
         paths = None if text is None else map_paths(text)
