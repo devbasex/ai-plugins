@@ -14,7 +14,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`（新設） | 確認の記録（`CheckRecord`・`Hold`・`write_record`・`read_record`・`records_for`）、詳細のファイル（`write_outside`・`outside_ref`）、消す処理（`drop`）、公開前の検査（`public_check`・`new_identifiers`）、作業場所を動かさないコミットと bundle（`commit_blobs`・`write_bundle`・`advance`）、取り込み（`fetch_bundle`・`own_fix`・`fix_index`・`merge_detached`） |
+| `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`（新設） | 確認の記録（`CheckRecord`・`Hold`・`write_record`・`read_record`・`records_for`）、詳細のファイル（`write_outside`・`outside_ref`）、消す処理（`drop`）、公開前の検査（`public_check`・`new_identifiers`）、作業場所を動かさないコミットと bundle（`commit_blobs`・`write_bundle`・`replace_bundle`・`advance`）、取り込み（`fetch_bundle`・`own_fix`・`fix_index`・`merge_detached`） |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | `hold_fixes`・`_resume_fix`・`_send_row`・`_align_local` を新設する。`drive_gate`・`open_review_again`・`same_tree`・`_outside_fixable`・`push_fixed`・`_push_head` を変える（設計書の決定 1〜4） |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | `pending_review` が、リポジトリ・ブランチ・PR の番号・ゲートで再レビュー待ちの行を選ぶ |
 | `plugins/ndf/contracts/schemas/internal/reading-docs.schema.json` | 再レビュー待ちの行に `state_dir` の欄を足し、`review_pending` の必須に `gate`・`pr`・`state_dir` を足す |
@@ -61,14 +61,14 @@
 ### Task 5: やり直しで、再レビュー待ちの行を選び、足りない行を補う
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/reading.py`・`plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`・`plugins/ndf/src/ndf/domains/docrebuild/gate.py`・`plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`・`plugins/ndf/tests/progress/test_reading_hold_retry.py`
-- **変更内容:** 詳細設計の「やり直しでの取り込み」のうち、決定 3 の手順 1〜3a を置く。`pending_review` が PR の番号とゲートで行を選ぶ。`_resume_fix` が、コミットの前・インデックスの前に止まった回を続ける。行が無ければ bundle から取り込み（`fetch_bundle`）、4 点を確かめて（`own_fix`）行を書き足す。作業場所に範囲の外の変更か積まれたコミットがあれば、作業場所を動かす前に `precondition` で止まる
+- **変更内容:** 詳細設計の「やり直しでの取り込み」のうち、決定 3 の手順 1〜3a を置く。`pending_review` が PR の番号とゲートで行を選ぶ。`_resume_fix` が、コミットの前・インデックスの前に止まった回を続ける。行が無ければ bundle から取り込み（`fetch_bundle`）、4 点を確かめて（`own_fix`）行を書き足す。行があっても行のコミットが手元に無ければ、bundle から取り込んでから使う。作業場所に範囲の外の変更か積まれたコミットがあれば、作業場所を動かす前に `precondition` で止まる
 - **満たす受け入れ条件:** 5392:3
 - **進め方:** 失敗するテスト（設計書のテスト設計の 3、決定 3（作業場所の確かめが先）、決定 3（対象の PR）、決定 3（積まれたコミット）、決定 3（作り直し）、決定 3（自分のコミットかの確かめ））→ 通す最小の実装 → 整理
 
 ### Task 6: やり直しで、宛先へ行のコミットを送り、手元をそろえる
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`・`plugins/ndf/src/ndf/domains/docrebuild/gate.py`・`plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`
-- **変更内容:** 詳細設計の「やり直しでの取り込み」のうち、決定 3 の手順 4・5 を置く。`_send_row` が宛先ごとにリモートの先頭を取り直して宛先の表のとおりに送り、分岐したときは一時の作業場所でマージする（`merge_detached`）。`_align_local` が手元の HEAD を PR の head まで早送りする
+- **変更内容:** 詳細設計の「やり直しでの取り込み」のうち、決定 3 の手順 4・5 を置く。`_send_row` が宛先ごとにリモートの先頭を取り直して宛先の表のとおりに送り、分岐したときは一時の作業場所でマージし（`merge_detached`）、bundle を先に置き換えてから（`replace_bundle`）マージのコミットの行を書き足す。`_align_local` が手元の HEAD を PR の head まで早送りする
 - **満たす受け入れ条件:** 5392:3
 - **進め方:** 失敗するテスト（設計書のテスト設計の決定 3（宛先）、決定 3（手元をそろえる））→ 通す最小の実装 → 整理
 
