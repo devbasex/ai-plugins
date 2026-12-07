@@ -12,7 +12,7 @@ from typing import NamedTuple
 from ndf.contracts import facts
 
 # 結論の区分の表（結論の id → 区分 outcome）
-OUTCOMES = "ci-outcomes"
+OUTCOMES = facts.CI_OUTCOMES
 
 
 class Tally(NamedTuple):

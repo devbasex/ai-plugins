@@ -27,6 +27,11 @@ from ndf.domains.release import version_decide
 DEFAULT_BRANCH = branch_strategy.RELEASE_BRANCH_DEFAULT
 # 置き換えの語
 VERSION, PLUGIN = branch_strategy.VERSION_SLOT, branch_strategy.PLUGIN_SLOT
+# まとめの PR のブランチ名の書式は `core.branch_strategy` が持つ（`progress` も読む）
+BUNDLE_BRANCH = branch_strategy.BUNDLE_BRANCH
+bundle_branch = branch_strategy.bundle_branch
+bundle_numbers = branch_strategy.bundle_numbers
+is_bundle_branch = branch_strategy.is_bundle_branch
 # 置き換えの語 → 読み戻す形（`{plugin}` は単位の名前をエスケープして入れるのでここに持たない）
 _VERSION_FORM = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 # 書式に形だけ合うかの判定（バージョンの妥当性を見ない。工程の PR の見分けが使う）で `{version}` に当てる形
@@ -136,6 +141,10 @@ class NameFormats:
     def is_release_branch(self, name: str) -> bool:
         """名前がリリースブランチの書式に合うか。"""
         return self.branch_version(name) is not None
+
+    def is_assembled_branch(self, name: str) -> bool:
+        """名前が組み立てが作るブランチ（リリースブランチの書式か、まとめの PR の書式）に合うか。"""
+        return self.is_release_branch(name) or is_bundle_branch(name)
 
 
 def formats_of(release: Mapping[str, Any]) -> NameFormats:

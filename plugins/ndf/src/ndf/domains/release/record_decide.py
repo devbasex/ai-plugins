@@ -59,6 +59,9 @@ INCLUDED_TRAILER = "Ndf-Included-Pulls"
 _INCLUDED_LINE = re.compile(rf"^{INCLUDED_TRAILER}: (?P<value>.*)$", re.MULTILINE)
 # 単位が 2 つ以上のとき、同じコミットへ単位ごとに書く行（`<単位> <バージョン> #<番号>…` か `<単位> <バージョン> none`）
 UNIT_TRAILER = "Ndf-Unit-Pulls"
+# `--prs` で PR を入れて組んだリリースのコミットへ書く、リリースの設定（変更の分類と手順）を読んだ本番ブランチのコミットの行（#5119）
+SETTINGS_TRAILER = "Ndf-Settings-From"
+_SETTINGS_LINE = re.compile(rf"^{SETTINGS_TRAILER}: (?P<sha>[0-9a-f]{{40}}|[0-9a-f]{{64}})$", re.MULTILINE)
 _UNIT_LINE = re.compile(rf"^{UNIT_TRAILER}: (?P<unit>\S+) (?P<version>\S+) (?P<value>none|#\d+(?: #\d+)*)$", re.MULTILINE)
 
 
@@ -309,6 +312,17 @@ def included_from_message(message: str) -> list[int] | None:
     return sorted({int(w[1:]) for w in words})
 
 
+def settings_trailer(sha: str) -> str:
+    """リリースの設定を読んだコミット `sha` の行（`materials --pr` が同じ設定で資料を組み直すため。PR 5177 の r7-6）。"""
+    return f"{SETTINGS_TRAILER}: {sha}"
+
+
+def settings_from_message(message: str) -> str | None:
+    """リリースのコミットのメッセージから、リリースの設定を読んだコミットの SHA。行が無ければ None。"""
+    m = _SETTINGS_LINE.search(message)
+    return m.group("sha") if m is not None else None
+
+
 def unit_trailer(unit: str, version: str, numbers: Iterable[int]) -> str:
     """単位 1 つの行（承認資料が確定した、その単位のバージョンとその単位の範囲の PR の番号。小さい順）。"""
     got = sorted(set(numbers))
@@ -323,6 +337,11 @@ def units_from_message(message: str) -> list[tuple[str, str, tuple[int, ...]]]:
         numbers = () if value == "none" else tuple(sorted({int(w[1:]) for w in value.split()}))
         out.append((m.group("unit"), m.group("version"), numbers))
     return out
+
+
+def bump_message(messages: Iterable[str]) -> str | None:
+    """新しい順のコミットのメッセージ `messages` のうち、「含む PR」の行を持つ最初のもの（版上げのコミットのメッセージ）。無ければ None。"""
+    return next((m for m in messages if included_from_message(m.strip()) is not None), None)
 
 
 def _approved_message(commits: Sequence[Mapping[str, Any]], head: str) -> str | None:

@@ -215,11 +215,11 @@ class FakeHub:
         got = self.rest("GET", f"/repos/{self.repo}/rules/branches/{branch}")
         return got if isinstance(got, list) else []
 
-    def rule_facts(self, branch: str) -> RuleFacts | None:
-        """`GitHub.rule_facts` の代わり。規則（`branch_rules`）だけから組み、従来の保護は無いとみなす。"""
+    def rule_facts(self, branch: str, listed: list[dict] | None = None) -> RuleFacts | None:
+        """`GitHub.rule_facts` の代わり。規則（`branch_rules`。`listed` を渡されればそれ）だけから組み、従来の保護は無いとみなす。"""
         if self.rules_unreadable:
             return None
-        rules = self.branch_rules(branch)
+        rules = listed if listed is not None else self.branch_rules(branch)
         return rule_facts_of(rules, [self.bypass] if rules else [])
 
     def _git(self, *args: str) -> subprocess.CompletedProcess[str]:

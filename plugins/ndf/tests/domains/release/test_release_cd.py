@@ -12,7 +12,9 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import pytest
+from ruamel.yaml import YAML
 
+from ndf import identity
 from ndf.adapters import ci
 from ndf.adapters.github import Authored
 from ndf.core import branch_strategy, merge_approval, release_approval
@@ -312,6 +314,50 @@ def test_merge_on_is_declared_in_the_schema() -> None:
     assert branch_strategy.of_project({"version": 1, "branch_strategy": sec}).section["release"]["cd"]["merge_on"] == "dispatch"
     with pytest.raises(branch_strategy.StrategyError):
         branch_strategy.of_project({"version": 1, "branch_strategy": _section({"workflow": "x.yml", "merge_on": "push"})})
+
+
+# --- workflow の入力 `prs`・`dispatch`（#5119 の Task 3） ---
+
+_CD_WORKFLOW = identity.ROOT.parents[1] / ".github" / "workflows" / "release-cd.yml"
+_REUSABLE_WORKFLOW = identity.ROOT.parents[1] / ".github" / "workflows" / "ndf-release-reusable.yml"
+_TEMPLATE_WORKFLOW = identity.ROOT / "skills" / "release" / "assets" / "workflows" / "ndf-release.yml"
+
+
+def _doc(path: Path) -> dict:
+    return YAML(typ="safe").load(path.read_text(encoding="utf-8"))
+
+
+def _on(doc: dict) -> dict:
+    return doc[True] if True in doc else doc["on"]
+
+
+def _assemble_run(doc: dict, job: str = "assemble") -> str:
+    return "\n".join(str(s.get("run", "")) for s in doc["jobs"][job]["steps"] if "release-steps assemble" in str(s.get("run", "")))
+
+
+def test_the_cd_workflow_takes_prs_and_dispatch_and_names_the_merge_run_by_them() -> None:
+    """`release-cd.yml` は `prs`・`dispatch` を受け、`step` が merge のとき実行の名前に PR・承認の空欄・起動の識別子を `format(` で持つ。"""
+    doc = _doc(_CD_WORKFLOW)
+    inputs = _on(doc)["workflow_dispatch"]["inputs"]
+    assert {"prs", "dispatch"} <= set(inputs)
+    name = doc["run-name"]
+    assert "inputs.step == 'merge'" in name and "format('ndf merge pr={0} approval= dispatch={1}'" in name
+    assert "inputs.pr" in name and "inputs.dispatch" in name
+
+
+def test_assemble_passes_prs_to_release_steps_in_the_three_workflows() -> None:
+    """3 つの workflow が `prs` を env 経由で読み、`release-steps assemble --prs` へ渡す（`run:` へ式で展開しない）。"""
+    for path, job in ((_CD_WORKFLOW, "assemble"), (_REUSABLE_WORKFLOW, "assemble")):
+        doc = _doc(path)
+        run = _assemble_run(doc, job)
+        assert '--prs "${prs[@]}"' in run and "inputs.prs" not in run
+        env = {k: v for s in doc["jobs"][job]["steps"] for k, v in (s.get("env") or {}).items()}
+        assert env["PRS"] == "${{ inputs.prs }}"
+    called = _on(_doc(_REUSABLE_WORKFLOW))["workflow_call"]["inputs"]
+    assert called["prs"]["default"] == ""
+    template = _doc(_TEMPLATE_WORKFLOW)
+    assert "prs" in _on(template)["workflow_dispatch"]["inputs"]
+    assert template["jobs"]["release"]["with"]["prs"] == "${{ inputs.prs || '' }}"
 
 
 def _github_error(status: int, retry_after: Optional[float] = None, types: tuple[str, ...] = ()) -> land.GitHubError:

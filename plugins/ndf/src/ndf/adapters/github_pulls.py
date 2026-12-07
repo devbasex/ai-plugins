@@ -5,6 +5,7 @@ gh が PR を作るリポジトリ（`default_repo`）もここで読む。
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -266,6 +267,20 @@ class Pull(NamedTuple):
         )  # fmt: skip
 
 
+# まとめたリリースの組み立てが PR を固定するときに読む項目（状態・HEAD・マージ先・マージコミット・フォークか。`pin_pull_of` が読む。#5119）
+PIN_FIELDS = "number state merged headRefOid headRefName baseRefName isCrossRepository mergeCommit { oid }"
+
+
+def pin_pull_of(raw: dict) -> Pull:
+    """`PIN_FIELDS` の応答の PR。読まない項目（本文・書き手・マージの状態）は空にする。"""
+    return Pull(
+        number=int(raw["number"]), state="open" if text_of(raw.get("state")).lower() == "open" else "closed",
+        merged=raw.get("merged") is True, head_sha=text_of(raw.get("headRefOid")), head_ref=text_of(raw.get("headRefName")),
+        base_ref=text_of(raw.get("baseRefName")), body="", merge_state="", author="", association="",
+        merge_sha=_oid_of(raw.get("mergeCommit")), cross_repository=raw.get("isCrossRepository") is True,
+    )  # fmt: skip
+
+
 class _Reader(Protocol):
     """`merged_pulls` が使う読み取り（`ndf.adapters.github.GitHub` が満たす。import の輪を作らないための形）。"""
 
@@ -366,6 +381,21 @@ def files_at_selections(commits: Sequence[str], path: str) -> dict[str, str]:
     """コミットごとの `path` の本文を読む `repository` の下の選択（コミット → 選択。`GitHub.files_at`）。ファイルが無いコミットは `file` が null。"""
     fields = f"... on Commit {{ file(path: {graphql_string(path)}) {{ object {{ ... on Blob {{ text }} }} }} }}"
     return {sha: f"object(oid: {graphql_string(sha)}) {{ {fields} }}" for sha in commits}
+
+
+# 1 つのファイルの本文を切り詰めの有無と合わせて読む選択（`object(expression:)` の後ろに置く。`whole_text` で取り出す）
+WHOLE_BLOB = "{ ... on Blob { oid text isTruncated } }"
+
+
+def whole_blob_at(rev: str, path: str) -> str:
+    """コミット `rev` のファイル `path` の本文を、切り詰めの有無と合わせて読む `repository` の下の選択（`WHOLE_BLOB`）。"""
+    return f"object(expression: {json.dumps(f'{rev}:{path}')}) {WHOLE_BLOB}"
+
+
+def whole_text(node: Any) -> Optional[str]:
+    """`whole_blob_at` で読んだ応答の節点の本文。Blob でない・応答に無い・切り詰められた（`isTruncated`）本文は None。"""
+    text = node.get("text") if isinstance(node, dict) and node.get("isTruncated") is False else None
+    return text if isinstance(text, str) else None
 
 
 def blob_text(node: Any) -> Optional[str]:

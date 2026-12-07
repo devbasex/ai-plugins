@@ -21,13 +21,16 @@ from collections.abc import Callable, Collection, Iterable
 
 # リリースの単位のマージの件名の形の SSOT（件名を組む `units.merge_subject` がここを読む。`units` は git を読むので判断のモジュールから読まない）
 UNIT_MERGE_SUBJECT = "Merge {unit} into {branch}"
+# GitHub が PR を本番ブランチへ入れるマージコミットの件名の形の SSOT（まとめたスプリントの PR を入れる件名も同じ形にする。`_MERGE` が読む）
+PULL_MERGE_SUBJECT = "Merge pull request #{number} from {owner}/{branch}"
 # 早送りで本番へ入れたコミットの件名の形の SSOT（`land` が組む。ブランチは PR の head）
 LAND_SUBJECT = "Land #{number} from {branch}"
 # リリースの PR の題の形の SSOT（`assemble` が組む）と、本番からベースへ戻す PR の題の形の SSOT（`land` が組む）
 RELEASE_TITLE = "Release: {unit} v{version}"
 SYNC_TITLE = "Sync: {production} を {base} へ戻す"
+# まとめの PR（上げるユニットの無いまとめたリリースの承認の対象。`assemble` が組む）の題。`numbers` は `#12, #34` の形。squash で入っても番号を数えない
+BUNDLE_TITLE = "Bundle: {numbers}"
 
-_MERGE = re.compile(r"^Merge pull request #(?P<number>\d+) from [^/\s]+/(?P<branch>\S+)")
 _SQUASH = re.compile(r"\(#(?P<number>\d+)\)\s*$")
 
 
@@ -39,10 +42,13 @@ def _pattern(form: str, groups: dict[str, str]) -> re.Pattern[str]:
     return re.compile("^" + out)
 
 
+_MERGE = _pattern(PULL_MERGE_SUBJECT, {"number": r"(?P<number>\d+)", "owner": r"[^/\s]+", "branch": r"(?P<branch>\S+)"})
 _LAND = _pattern(LAND_SUBJECT, {"number": r"(?P<number>\d+)", "branch": r"(?P<branch>\S+)"})
 _NOT_INCLUDED_TITLES = (
     _pattern(RELEASE_TITLE, {"unit": r"\S+", "version": r"\S+"}),
     _pattern(SYNC_TITLE, {"production": r"\S+", "base": r"\S+"}),
+    # まとめの PR の題は組み立てが作る番号の並びだけに当てる（`Bundle: Update deps (#5)` のような通常の PR を落とさない。PR 5197 の r1-18）
+    re.compile(_pattern(BUNDLE_TITLE, {"numbers": r"#\d+(?:, #\d+)*"}).pattern + r" \(#\d+\)\s*$"),
 )
 
 
@@ -85,3 +91,9 @@ def is_unit_merge(subject: str, is_release: Callable[[str], bool]) -> bool:
     """件名がリリースの単位のマージ（`Merge <スプリント> into <リリースブランチ>`）か。リリースブランチの部分が書式に合うときだけ真。"""
     m = _UNIT_MERGE.match(subject)
     return m is not None and is_release(m.group("branch"))
+
+
+def is_assembled_merge(subject: str, is_assembled: Callable[[str], bool]) -> bool:
+    """件名が、版上げの PR かまとめの PR（`is_assembled` が合う head のブランチ）を本番ブランチへ入れたマージか。"""
+    branch = merged_branch(subject)
+    return branch is not None and is_assembled(branch)

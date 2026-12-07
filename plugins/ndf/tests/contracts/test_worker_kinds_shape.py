@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -147,6 +148,61 @@ def test_write_released_changes_only_the_recorded_keys(tmp_path):
 def test_write_released_without_values_raises(tmp_path):
     with pytest.raises(OSError):
         wk.write_released(tmp_path, wk.Recorded("x", None, None))
+
+
+def _on_disk(state_dir) -> dict[str, Any]:
+    return json.loads((state_dir / wk.VALUES_FILE).read_text(encoding="utf-8"))
+
+
+FULL = wk.Recorded("main abc1234", ROW, "versioned", 42)
+FULL_ON_DISK = {"released_version": "main abc1234", "released_delivery": ROW, "released_store": "versioned", "released_bundle": 42}
+
+
+def test_write_values_writes_the_recorded_value_under_the_four_keys(tmp_path):
+    # 直す前の NDF が書いた values.json も読むので、ファイル上のキー名と値の形を変えない
+    wk.write_values(tmp_path, "release", {"repo": "/r"}, {}, (False, False), released=FULL)
+    held = _on_disk(tmp_path)
+    assert {k: v for k, v in held.items() if k.startswith("released_")} == FULL_ON_DISK
+    assert wk.released_of(held) == FULL
+
+
+def test_write_values_writes_only_the_given_parts_of_the_recorded_value(tmp_path):
+    wk.write_values(tmp_path, "release", {}, {}, (False, False), released=wk.Recorded("v", None, None))
+    assert {k: v for k, v in _on_disk(tmp_path).items() if k.startswith("released_")} == {"released_version": "v"}
+    wk.write_values(tmp_path, "release", {}, {}, (False, False))
+    assert not [k for k in _on_disk(tmp_path) if k.startswith("released_")]
+
+
+def test_write_released_writes_and_removes_the_bundle(tmp_path):
+    wk.write_values(tmp_path, "release", {}, {}, (False, False))
+    wk.write_released(tmp_path, FULL)
+    held = _on_disk(tmp_path)
+    assert {k: v for k, v in held.items() if k.startswith("released_")} == FULL_ON_DISK
+    assert wk.released_of(held) == FULL
+    wk.write_released(tmp_path, wk.Recorded("x", ROW, "none"))
+    assert "released_bundle" not in _on_disk(tmp_path)
+    wk.write_released(tmp_path, None)
+    assert not [k for k in _on_disk(tmp_path) if k.startswith("released_")]
+
+
+def test_write_released_keeps_other_keys_starting_with_released(tmp_path):
+    # 消すのは 4 つの記録済みのキーだけで、似た名前のほかのキーは残す
+    wk.write_values(tmp_path, "release", {}, {}, (False, False))
+    path = tmp_path / wk.VALUES_FILE
+    held = _on_disk(tmp_path)
+    path.write_text(json.dumps({**held, "released_note": "keep"}), encoding="utf-8")
+    wk.write_released(tmp_path, None)
+    assert _on_disk(tmp_path)["released_note"] == "keep"
+
+
+@pytest.mark.parametrize(("bundle", "number"), [(7, 7), ("12", 12), (0, None), ("07", None), (-1, None), ("x", None), (None, None)])
+def test_released_of_reads_the_bundle_only_as_a_positive_number(bundle, number):
+    held = {**_held(), "released_version": "v", "released_bundle": bundle}
+    assert wk.released_of(held) == wk.Recorded("v", None, None, number)
+
+
+def test_released_keys_are_the_four_on_disk_names():
+    assert set(wk.RELEASED_KEYS) == set(FULL_ON_DISK)
 
 
 UNIT_KINDS = ("impl", "fix", "ci-fix", "lint-fix", "fix-push", "fix-base")

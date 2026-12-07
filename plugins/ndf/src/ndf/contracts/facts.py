@@ -140,6 +140,16 @@ def row(name: str, id: str) -> dict[str, Any]:
     raise FactsError(f"事実の表 {name} に行 {id!r} が無い")
 
 
+# CI の結論の区分の表の名前（`contracts/domains/ci-outcomes.json`）
+CI_OUTCOMES = "ci-outcomes"
+
+
+def ci_cancelled() -> str:
+    """CI の結論の表（`ci-outcomes`）で、区分が通過・失敗・待ちのどれでもない 1 行の結論（取り消し）。`adapters.ci` と
+    `release-steps dispatch-merge` の判定が、この 1 つの定義を読む。"""
+    return next(r["id"] for r in rows(CI_OUTCOMES) if r["outcome"] not in ("passed", "failed", "pending"))
+
+
 def value(name: str, id: str, col: str) -> Any:
     """`id` の行の列 `col` の値。行が無い・列が設定に無い・行がその列を持たなければ `FactsError`。"""
     found = row(name, id)

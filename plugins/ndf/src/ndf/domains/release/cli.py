@@ -25,6 +25,7 @@
 | `sync-base` | 会話のセッション | `verify.sync_base`（メインディレクトリのベースブランチをそろえる） |
 | `config-snapshot`・`config-check` | 会話のセッション | `verify.snapshot`（利用者の設定のスナップショットと比べ） |
 | `cleanup` | 会話のセッション | `cleanup.sweep`（マージしたブランチの worktree を外す） |
+| `guide-head` | 組み立てのプラン | `release_local.check_after_guide`（書き足しの後の HEAD が push 済みかを取得の出力で確かめて `outputs.head` に返し、作業場所とブランチを失敗の後の片付けと同じ確かめで消す。PR 5319 の r2-7・r2-8・r4-3） |
 """
 
 from __future__ import annotations
@@ -54,7 +55,10 @@ from ndf.domains.release import (
     acceptance_record_decide,
     approval_decide,
     assemble,
+    assemble_notice,
+    bundle_landed,
     cleanup,
+    cli_args,
     dispatch,
     forms_decide,
     gather,
@@ -64,6 +68,7 @@ from ndf.domains.release import (
     notes,
     notes_decide,
     notes_report,
+    pull_pins,
     record,
     record_decide,
     record_read,
@@ -78,6 +83,7 @@ from ndf.domains.release import (
     version_decide,
 )
 from ndf.domains.release import dispatch_decide as dd
+from ndf.progress import release_local
 from ndf.domains.release import ndf_settings as decl_mod
 from ndf.domains.release import plugins as plugins_mod
 from ndf.domains.release import version_store as store_mod
@@ -148,16 +154,24 @@ def cmd_assemble(args: argparse.Namespace) -> dict:
     remote = _committed_remote(args)
     hub = _hub(args, remote)
     # 送る前に push の送り先が PR を作るリポジトリかを確かめる（PR 4854 の t4731591604）
-    target = dataclasses.replace(_target(args, remote), push_repo=hub.repo)
+    target = dataclasses.replace(_target(args, remote), push_repo=hub.repo, prs=tuple(args.prs))
     try:
-        return assembled(assemble.assemble(Path(args.root), hub, target, strategy))
+        built = assemble.assemble(Path(args.root), hub, target, strategy)
+    except (
+        pull_pins.HeadsMoved
+    ) as exc:  # スプリントの PR の HEAD が動いた。PR は作っていない。耐久ワークフローが `returned` を書く（#5119 の I2）
+        return result.stopped(TOOL, "precondition", str(exc), outputs={"moved": exc.moved})
     except assemble.BodyUnwritten as exc:  # PR は作った。番号を返し、materials --pr で資料を作り直す（#4795）
         return result.stopped(TOOL, "refused" if exc.refused else "unknown", str(exc), outputs={"pr": exc.pr})
+    assemble_notice.notice_made(built)
+    return assembled(built)
 
 
 def assembled(built: assemble.Built) -> dict:
     """組み立ての結果。URL は要約に載せる（`outputs` はコントラクトの閉じた語彙で、`url` を持たない）。"""
-    outputs = {"pr": built.pr, "branch": built.branch, "product_version": built.version}
+    outputs: dict[str, Any] = {"pr": built.pr, "branch": built.branch, "bumped": built.bumped, "bundled": list(built.bundled)}
+    if built.version is not None:  # バージョンを上げないまとめの PR（上げるユニットが無い）は載せない
+        outputs["product_version"] = built.version
     return result.result(
         TOOL, result.OK, f"{built.branch} の PR #{built.pr} を作った: {built.url}", materials_decide.items(built.facts), outputs=outputs
     )
@@ -282,13 +296,15 @@ def merge_next(
     （workflow が承認のコメントで起動する・`merge_on` を書かない従来のテンプレート・人やレビュー）は None。"""
     if merger == route_decide.Merger.NDF_CI_MERGE:
         return merge_command(repo, pr, Approved(*target))
-    cd = strategy.section["release"].get("cd")
-    dispatching = (
-        merger == route_decide.Merger.WORKFLOW_DISPATCH and isinstance(cd, dict) and cd.get("merge_on") == route_decide.MERGE_ON_DISPATCH
-    )
-    if not dispatching or trail_ is None or trail_.comment_id <= 0:
+    if not _dispatching(merger, strategy) or trail_ is None or trail_.comment_id <= 0:
         return None
     return result.command(TOOL, "dispatch-merge", "--repo", repo, "--pr", str(pr), "--approval", str(trail_.comment_id))
+
+
+def _dispatching(merger: Optional[route_decide.Merger], strategy: branch_strategy.Strategy) -> bool:
+    """承認の後に、承認の SSOT の ID を渡して CD の workflow を起動する設定（`merge_on: dispatch` の `workflow_dispatch`）か。"""
+    cd = strategy.section["release"].get("cd")
+    return merger == route_decide.Merger.WORKFLOW_DISPATCH and isinstance(cd, dict) and cd.get("merge_on") == route_decide.MERGE_ON_DISPATCH
 
 
 def _after_arg(value: Optional[str]) -> Optional[int]:
@@ -348,6 +364,9 @@ def cmd_answer(args: argparse.Namespace) -> dict:
     upcoming = None
     if got.approved and answered:
         upcoming = merge_next(hub.repo, args.pr, Approved(answered.sha, got.base, got.terms), got.merger, strategy, answered)
+        if _dispatching(got.merger, strategy) and answered.comment_id > 0:
+            # `merge_on: dispatch` の CD は承認の ID を必須にする。耐久ワークフローが回答の記録へ写し、起動と再試行へ渡す（PR 5319 の r1-2）
+            outputs["approval"] = answered.comment_id
     summary = f"#{args.pr} の回答が証跡に届いた: {got.judgment.detail}（マージの承認の証跡の写し: {got.merge_approval}）"
     if got.merger is not None and got.merger != route_decide.Merger.NDF_CI_MERGE:
         # この設定では ndf ci merge がマージしないので、写しを書かずに断る（条件 8。届いたと返してマージが止まらない）
@@ -453,7 +472,10 @@ def cmd_merge(args: argparse.Namespace) -> dict:
     route = route_decide.route_of(strategy)
     # 版上げの PR を作る設定だけが、本番へ入った後にリリース記録（record）を書く。workflow は `production_sha` があり
     # `records` が真のときだけ record を打つ（戻す PR で止まっても、本番へ入っていれば記録を書く）
-    outputs: dict[str, Any] = {"records": route.release_pr and route.bump}
+    # まとめの PR（#5119）は版数を上げないので書かない。入れた後の実行し直しでは入れた時点の設定が今と違いうるので、ブランチ名で
+    # 決める（まとめの書式の名前からは版数を読めず、記録はどの設定でも書けない。PR 5197 の r1-20）
+    bundle = names_decide.is_bundle_branch(pull.head_ref)
+    outputs: dict[str, Any] = {"records": route.release_pr and route.bump and not bundle}
     if done.sync_pr is not None:
         outputs["sync_pr"] = done.sync_pr
     if done.production_sha is not None:
@@ -637,33 +659,37 @@ def _release_names(args: argparse.Namespace) -> tuple[str | None, names_decide.N
 
 
 def _records_landed(args: argparse.Namespace) -> dict:
-    """本番へマージした版上げの PR の、バージョン・含めた PR・記録を持つ PR（#4304）。"""
+    """本番へマージした版上げの PR の、バージョン・含めた PR・記録を持つ PR（#4304）。まとめの PR（#5119）はバージョンだけ（`bundle`）。"""
     strategy = _strategy(args)
+    pull = (hub := _hub(args)).pull(args.pr)
+    if branch_strategy.is_bundle_branch(pull.head_ref):
+        return bundle_landed.result_of(TOOL, Path(args.root), strategy, hub, pull)
     formats = names_decide.formats_of(strategy.section["release"])
-    version, included, holders = record.release_holders(_hub(args), args.pr, strategy.production, formats)
-    outputs = {"version": version, "included": list(included), "holders": list(holders)}
+    # 種別の判定で読んだ PR を渡し、同じ PR を読み直さない
+    version, included, holders = record.release_holders(hub, args.pr, strategy.production, formats, pull)
     detail = f"#{args.pr} の含めた PR {len(included)} 本のうち {len(holders)} 本が v{version} のリリース記録を持つ"
-    return result.result(TOOL, result.OK, detail, outputs=outputs)
+    return result.result(TOOL, result.OK, detail, outputs={"version": version, "included": list(included), "holders": list(holders)})
 
 
 def cmd_records(args: argparse.Namespace) -> dict:
     select = record_read.Selection(args.version, args.release, args.unit)
     reads_release = select != record_read.Selection(None, None, None) or args.bodies or args.issues is not None
     if args.landed:
-        if reads_release or args.pr_body_only:
-            raise record.RecordError("--landed は --version・--release・--unit・--bodies・--issues・--pr-body-only と一緒に渡さない")
+        if reads_release or args.pr_body_only or args.merged_commit:
+            raise record.RecordError("--landed はほかの読み取りのオプション（--version・--bodies・--pr-body-only など）と一緒に渡さない")
         return _records_landed(args)
     if args.pr_body_only:
         if reads_release:
             raise record.RecordError("--pr-body-only は --version・--release・--unit・--bodies・--issues と一緒に渡さない")
-        outputs = record_read.pr_body_only(_hub(args), args.pr)
+        outputs = record_read.pr_body_only(_hub(args), args.pr, args.merged_commit)
         return result.result(TOOL, result.OK, f"#{args.pr} の本文を読んだ（リリース記録は選ばない）", outputs=outputs)
+    if args.merged_commit:
+        raise record.RecordError("--merged-commit は --pr-body-only と一緒に渡す")
     if reads_release:
         outputs = record_read.read_release(_hub(args), args.pr, select, args.bodies, args.issues)
         version = outputs["release"]["version"] if outputs["release"] else "無し"
-        detail = (
-            f"#{args.pr} の今回のリリースのリリース記録（値 {version}）とリリース後テストの記録 {len(outputs['verifications'])} 件を読んだ"
-        )
+        checks = len(outputs["verifications"])
+        detail = f"#{args.pr} の今回のリリースのリリース記録（値 {version}）とリリース後テストの記録 {checks} 件を読んだ"
         return result.result(TOOL, result.OK, detail, outputs=outputs)
     got = record.read(_hub(args), args.pr)
     outputs = {"release": got.release.as_json() if got.release else None, "verifications": list(got.verifications)}
@@ -674,7 +700,7 @@ def cmd_records(args: argparse.Namespace) -> dict:
 
 def cmd_publish(args: argparse.Namespace) -> dict:
     strategy = _strategy(args)
-    if not tagging.makes_tags(strategy):
+    if not tagging.makes_tags(strategy) and not args.since:  # 前のコミットはそのコミットの設定で決める（PR 5197 の r2-6）
         return result.stopped(TOOL, "not_applicable", "設定の release.tag が null で、タグと GitHub Release を作らない")
     try:
         made = tagging.publish(Path(args.root), _hub(args), args.revision, strategy, args.since)
@@ -730,28 +756,18 @@ def cmd_cleanup(args: argparse.Namespace) -> dict:
     )
 
 
+def cmd_guide_head(args: argparse.Namespace) -> dict:
+    try:
+        head, kept = release_local.check_after_guide(Path(args.root), args.remote, args.branch, Path(args.worktree))
+    except release_local.LocalError as exc:
+        return result.stopped(TOOL, "precondition", str(exc))
+    done = f"書き足しの後の HEAD は {head}。書き足しの作業場所 {args.worktree} とブランチ {args.branch} を片付けた"
+    return result.result(TOOL, result.OK, kept or done, outputs={"head": head}, warnings=[kept] if kept else None)
+
+
 def _common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--root", default=".", help="リポジトリの根")
     p.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば origin")
-
-
-def _branches(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--base", required=True, help="ベースブランチ（設定 project.json の branch_strategy.branches.base）")
-    p.add_argument("--production", required=True, help="本番ブランチ（設定 project.json の branch_strategy.branches.production）")
-
-
-def _target_args(p: argparse.ArgumentParser) -> None:
-    _branches(p)
-    p.add_argument("--channel", choices=version_decide.CHANNELS, required=True)
-    p.add_argument("--level", choices=version_decide.LEVELS, default="patch")
-    p.add_argument("--plugin", help="ブランチの名前にバージョンを使う単位（省けば単位の順の先頭）")
-    p.add_argument("--units", nargs="+", default=(), help="集めるスプリントブランチ（release_branch の設定で必須）")
-    p.add_argument(
-        "--pr",
-        dest="target_pr",
-        type=int,
-        help="既にある PR の番号（承認の対象が production_pr の設定で必須。materials では、版上げの PR の今の HEAD とマージ先で資料を作り直す）",
-    )
 
 
 def _pr(p: argparse.ArgumentParser) -> None:
@@ -870,6 +886,7 @@ def _records_selection(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--pr-body-only", action="store_true", help="リリース記録を選ばず、--pr の PR の本文だけを返す（デプロイを飛ばした経路）"
     )
+    p.add_argument("--merged-commit", action="store_true", help="--pr-body-only で本文を PR として読み、マージのコミットも返す")
     p.add_argument(
         "--landed",
         action="store_true",
@@ -877,34 +894,10 @@ def _records_selection(p: argparse.ArgumentParser) -> None:
     )
 
 
-def _main_dir_arg(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--main-dir", required=True)
-
-
-def _base_arg(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--base", required=True)
-
-
-def _notes_file(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--file", required=True, help="調べる文のファイル")
-
-
-def _snapshot_out(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--out", required=True)
-
-
-def _before(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--before", required=True)
-
-
-def _branch_arg(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--branch", action="append", required=True)
-
-
 # サブコマンドのハンドラー → 引数を足す関数（並びは足す順。どのサブコマンドにも先に `_common` を足す）
 ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.ArgumentParser], None], ...]] = {
-    cmd_assemble: (_target_args,),
-    cmd_materials: (_target_args, _materials_out),
+    cmd_assemble: (cli_args.target_args, cli_args.prs_arg),
+    cmd_materials: (cli_args.target_args, _materials_out),
     cmd_present: (_pr, _material, _reask),
     cmd_answer: (_pr, _answer_args),
     cmd_approval_check: (_pr, _production),
@@ -918,11 +911,12 @@ ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.Argume
     cmd_verification_record: (_pr, _verification),
     cmd_records: (_pr, _records_selection),
     cmd_publish: (_revision,),
-    cmd_notes_check: (_notes_file,),
-    cmd_sync_base: (_main_dir_arg, _base_arg),
-    cmd_config_snapshot: (_snapshot_out,),
-    cmd_config_check: (_before,),
-    cmd_cleanup: (_branch_arg,),
+    cmd_notes_check: (cli_args.notes_file,),
+    cmd_sync_base: (cli_args.main_dir_arg, cli_args.base_arg),
+    cmd_config_snapshot: (cli_args.snapshot_out,),
+    cmd_config_check: (cli_args.before,),
+    cmd_cleanup: (cli_args.branch_arg,),
+    cmd_guide_head: (cli_args.guide_head_args,),
 }
 
 # サブコマンドの名前 → ハンドラー。名前はハンドラーの名前（`cmd_<名前>` の `_` を `-` にしたもの）から作り、写さない

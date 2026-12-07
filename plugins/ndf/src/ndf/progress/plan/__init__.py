@@ -443,8 +443,8 @@ def resume_plan(conn: sa.Connection, repo: str, name: str) -> tuple[str, str]:
     return pid, start_plan(conn, pid)
 
 
-def _close_request(request: Optional[str], reason: str) -> list[model.EventDraft]:
-    return [model.EventDraft("request_closed", "organizer", request, reason=reason)] if request else []
+def _close_request(request: Optional[str], reason: str, actor: str = "organizer") -> list[model.EventDraft]:
+    return [model.EventDraft("request_closed", actor, request, reason=reason)] if request else []
 
 
 def _check_request(view: lane.PlanView, request: Optional[str]) -> None:
@@ -735,6 +735,18 @@ def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: s
     _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason, payload=payload)])
 
 
+def resume_cancelled(conn: sa.Connection, pid: str, key: str, reason: str, run: int) -> None:
+    """取り消された CD の実行 `run` で止まった `release_stuck`（`key`）を閉じ、その実行の再開を指示する（`ndf lanes request close
+    --resume-run`）。止まりの `cancelled_run` が `run` のときだけ受け、閉じる事象に `resume_run` を載せる（#5119 の r3-5）。"""
+    view, _ = lane.read_plan(conn, pid)
+    _check_request(view, key)
+    if view.requests[key].body.get("cancelled_run") != run:
+        raise model.Refused(
+            f"--resume-run は、取り消された実行で止まった {key} の実行の id（cancelled_run）と同じ値にする（渡された値: {run}）"
+        )
+    _append(conn, pid, [model.EventDraft("request_closed", "organizer", key, reason=reason, payload={"resume_run": run})])
+
+
 # --- リクエストへの回答（`ndf lanes answer`。#4304） ----------------------------------------------------------
 
 # 利用者に問わずにレーンへ戻す回答の語と、回答した者の語
@@ -749,6 +761,8 @@ class RequestAnswer:
     result: str
     reason: str
     by: str
+    # まとめたリリースの承認で、`merge_on: dispatch` の CD の起動に渡す承認の SSOT のコメントの ID（PR 5319 の r1-2。ほかは None）
+    approval: Optional[int] = None
 
 
 def gate_question(request: lane.Request) -> bool:
@@ -817,6 +831,8 @@ def answer_request(conn: sa.Connection, pid: str, key: str, answer: RequestAnswe
     found = answered_row(conn, pid, rows, request)
     row, sprint_id = found if found is not None else (None, None)
     payload = {"result": answer.result, "reason": answer.reason, "by": answer.by, "row": row, "sprint_id": sprint_id}
+    if answer.approval is not None:
+        payload["approval"] = answer.approval
     _append(conn, pid, [model.EventDraft("request_answered", BY_ORGANIZER, key, reason=answer.reason, payload=payload)])
     if sprint_id is not None:
         lane.record_answer(conn, sprint_id, {"answer": answer.result, "request": key, "reason": answer.reason})

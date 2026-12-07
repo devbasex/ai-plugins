@@ -312,8 +312,7 @@ ndf lanes report <計画の名前>
 
 ### 手順
 
-**`approval.target` が `production_pr` でバージョンの保存先がある設定でデプロイした実行は、この手順の代わりに下の
-「[機械が読むリリース記録を書けない設定](#機械が読むリリース記録を書けない設定)」に従う。**
+**`approval.target` が `production_pr` でバージョンの保存先がある設定でデプロイした実行と、まとめの PR で入った実行は、この手順の代わりに下の「[機械が読むリリース記録を書けない設定](#機械が読むリリース記録を書けない設定)」に従う。** まとめの PR で入った実行の読み替えは [references/bundle-close.md](references/bundle-close.md) にある。
 
 **それ以外で、デプロイを飛ばした実行でなければ、先に `records` を打たずに `ndf records close-release` を打つ。** 対応の記録
 （リリース記録の PR の、本番へ入れた要求仕様書と確認の表の記録）があるリリースでは、このコマンドが閉じる判定・`gh issue close`・

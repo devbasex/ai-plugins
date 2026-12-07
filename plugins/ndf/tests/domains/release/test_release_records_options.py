@@ -6,8 +6,11 @@ from pathlib import Path
 
 import pytest
 
+from ndf.adapters.github import Authored
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import record, record_read
+
+from ._fakes import FakeHub, pull
 
 PR = 42
 
@@ -26,8 +29,8 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
         seen.append(("read_release", pr, select, bodies, issues))
         return {"release": None, "verifications": []}
 
-    def pr_body_only(hub, pr):
-        seen.append(("pr_body_only", pr))
+    def pr_body_only(hub, pr, merged_commit):
+        seen.append(("pr_body_only", pr, merged_commit))
         return {"body": ""}
 
     monkeypatch.setattr(record, "read", read)
@@ -77,8 +80,16 @@ def test_any_read_option_reads_the_release(
 def test_pr_body_only_alone_reads_only_the_body(tmp_path: Path, calls: list[tuple]) -> None:
     out = _run(tmp_path, "--pr-body-only")
     assert out["status"] == "ok"
-    assert calls == [("pr_body_only", PR)]
+    assert calls == [("pr_body_only", PR, False)]
     assert out["outputs"] == {"body": ""}
+    _run(tmp_path, "--pr-body-only", "--merged-commit")
+    assert calls[-1] == ("pr_body_only", PR, True)
+
+
+def test_merged_commit_without_pr_body_only_is_refused(tmp_path: Path, calls: list[tuple]) -> None:
+    with pytest.raises(record.RecordError, match="--merged-commit"):
+        _run(tmp_path, "--merged-commit")
+    assert calls == []
 
 
 @pytest.mark.parametrize(
@@ -89,3 +100,19 @@ def test_pr_body_only_with_any_read_option_is_refused(tmp_path: Path, calls: lis
     with pytest.raises(record.RecordError, match="--pr-body-only"):
         _run(tmp_path, "--pr-body-only", *extra)
     assert calls == []
+
+
+def test_pr_body_only_returns_that_pull_body_alone() -> None:
+    hub = FakeHub(trusted={"octocat"})
+    # 既定は --bodies と同じ Issue の API で読み、PR の API の権限を求めない（PR 5212 の r8-1）
+    hub.bodies_of[7] = Authored("octocat", "OWNER", "Closes #9")
+    got = record_read.pr_body_only(hub, 7)
+    assert got["bodies"] == [{"number": 7, "author": "octocat", "trusted": True, "body": "Closes #9"}]
+    assert got["release"] is None and got["releases"] == []
+    # マージのコミットを求めたときだけ PR として 1 回読み、同じ照会のマージのコミットを足す（PR 5212 の r7-12）
+    hub.pulls[7] = pull(7, body="Closes #9")
+    assert record_read.pr_body_only(hub, 7, merged_commit=True)["bodies"] == [
+        {"number": 7, "author": "octocat", "trusted": True, "body": "Closes #9", "merged_commit": None}
+    ]
+    hub.pulls[7] = pull(7, merged=True)._replace(merge_sha="m" * 40)
+    assert record_read.pr_body_only(hub, 7, merged_commit=True)["bodies"][0]["merged_commit"] == "m" * 40
