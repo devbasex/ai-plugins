@@ -15,7 +15,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/adapters/ci.py` | `Watch._round` が判定 `missing` のときも監視に聞く。`NoChecks` に `until`・`unlisted` を足し、`__call__` は判定で振り分け、`missing` の処理を新設の `_unlisted` に置く。`detail` が衝突の説明に現れない必須のチェックの名前を添え、`infra_wait` の説明を足す。`stop_when_unlisted` が `stall.until` に `watch.until` を入れる |
+| `plugins/ndf/src/ndf/adapters/ci.py` | `Watch._round` が判定 `missing` のときも監視に聞く。`NoChecks` に `until`・`unlisted`・`fresh_for` を足し、`__call__` は判定で振り分け、`missing` の処理を新設の `_unlisted` に置く。`detail` が衝突の説明に現れない必須のチェックの名前を添え、`infra_wait` の説明を足す。`stop_when_unlisted` が `stall.until` に `watch.until` を入れる |
 | `plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` | 設計書のテスト設計の行を足す |
 
 見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない。数え方は `git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'` である。

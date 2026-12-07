@@ -15,13 +15,15 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/ci_cli.py` | `_watch_parser` に `--required-key` を足し、`--required` を必須でなくする。`_watch_invalid`（引数の組み合わせの確かめ）・`required_of`（設定の本文からキーの並び）・`RequiredUnset` を新設する。`HeadReader` に `required_key`・`_required_at`・`_project_at` と `_required_for` を足し、読む SHA の設定から並びを決める。`_watch` は `RequiredUnset` を `precondition` にする。定数 `PROJECT_FILE` を置く |
+| `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.file_at`（1 つのコミットのファイルを読み、照会の失敗では元の `GitHubError` を上げる）を新設する |
 | `plugins/ndf/contracts/schemas/io/ci.args.schema.json` | `plugins/ndf/bin/ndf check --write-spec` で作り直す（手で直さない） |
 | `plugins/ndf/src/ndf/progress/invoke.py` | `FILL_SOURCES`・`PROJECT_KEYS` の `required` を `required_key` に替え、`_project_value` がキーに空でない並びがあるときだけキーの文字列を返す |
 | `plugins/ndf/src/ndf/progress/units_invoke.py` | `unit_run` が上書き `required_key` に `unit_ci` のキーを入れる |
 | `plugins/ndf/src/ndf/domains/docrebuild/cli.py` | `_ci_watch` が `--required-key=<キー>` を渡す |
 | `plugins/ndf/contracts/templates/params.json` | 差し込み `required`・`tests` を消し、`required_key` を足す |
-| `plugins/ndf/contracts/templates/parts/steps.json`・`plugins/ndf/contracts/templates/docs-ci.json` | CI の待ちの引数を `--required-key={{required_key}}` にし、`--test={{tests}}` を消す |
-| `plugins/ndf/contracts/templates/release.json` | `release-merge` の `--test={{tests}}` を消す |
+| `plugins/ndf/contracts/templates/parts/steps.json`・`plugins/ndf/contracts/templates/docs-ci.json` | CI の待ちの引数を `--required-key={{required_key}}` にし、`--test={{tests}}` を消す。`docs-ci.json` は `params` の `required`・`tests` も `required_key` に替える |
+| `plugins/ndf/contracts/templates/release.json` | `release-merge` の `--test={{tests}}` を消し、`params` から `tests` を消す |
+| `plugins/ndf/contracts/templates/` の `design.json`・`impl.json`・`check.json`・`close.json`・`fix.json`・`merge.json`・`plan-to-spec.json` | 共有のステップ（`parts/steps.json` の `ci`）を使うテンプレートの `params` の `required`・`tests` を `required_key` に替える |
 | `plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`（新設） | `ndf ci watch --required-key` のテスト |
 | `plugins/ndf/tests/progress/test_invoke_required_key.py`（新設） | 差し込み `required_key` とテンプレートのテスト |
 
@@ -49,8 +51,8 @@
 
 ### Task 2: `ndf ci watch --required-key` が待つコミットの設定から必須のチェックの並びを読む
 
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_cli.py`・`plugins/ndf/contracts/schemas/io/ci.args.schema.json`・`plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`
-- **変更内容:** 詳細設計の「`ndf ci watch` の引数」と「待つコミットの設定から並びを読む」のとおりに変える（設計書の決定 1）。同じ SHA の設定は 1 度だけ読み、HEAD が動けば新しいコミットの設定を読む。照会の失敗は `GitHubError`、並びの無さは `RequiredUnset` に分ける
+- **対象ファイル:** `plugins/ndf/src/ndf/ci_cli.py`・`plugins/ndf/src/ndf/adapters/github.py`・`plugins/ndf/contracts/schemas/io/ci.args.schema.json`・`plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`
+- **変更内容:** 詳細設計の「`ndf ci watch` の引数」と「待つコミットの設定から並びを読む」のとおりに変える（設計書の決定 1）。同じ SHA の設定は 1 度だけ読み、HEAD が動けば新しいコミットの設定を読む。照会の失敗は元の `GitHubError`（`GitHub.file_at` が `retry_after` を保って上げる）、並びの無さは `RequiredUnset` に分ける。回復時刻付きの上限が `infra_wait` で返ることをテストで確かめる
 - **満たす受け入れ条件:** 5041:1・5041:2・5041:3・5041:4
 - **進め方:** 失敗するテスト → 通す最小の実装（Task 1 のテストも通る）→ 整理。失敗するテストは次の 2 つから作る
   - 設計書のテスト設計の 1〜4 と、決定 1（HEAD が動いたとき・キーに並びが無い・`--test` との組み合わせ）の行
@@ -58,8 +60,8 @@
 
 ### Task 3: プランの CI の待ちに必須のチェックの並びの代わりに設定のキーを渡す
 
-- **対象ファイル:** `plugins/ndf/contracts/templates/params.json`・`plugins/ndf/contracts/templates/parts/steps.json`・`plugins/ndf/contracts/templates/docs-ci.json`・`plugins/ndf/contracts/templates/release.json`・`plugins/ndf/src/ndf/progress/invoke.py`・`plugins/ndf/src/ndf/progress/units_invoke.py`・`plugins/ndf/src/ndf/domains/docrebuild/cli.py`・`plugins/ndf/tests/progress/test_invoke_required_key.py`・既存のテスト 4 つ（「修正対象」の表の後の段落）
-- **変更内容:** 詳細設計の「プランの差し込み `required_key`」のとおり、差し込みを `required_key` に替え、テンプレートの `--test={{tests}}` を消す（設計書の決定 1・2）
+- **対象ファイル:** `plugins/ndf/contracts/templates/params.json`・`plugins/ndf/contracts/templates/parts/steps.json`・`plugins/ndf/contracts/templates/docs-ci.json`・`plugins/ndf/contracts/templates/release.json`・共有のステップを使うテンプレート 7 つ（`design.json`・`impl.json`・`check.json`・`close.json`・`fix.json`・`merge.json`・`plan-to-spec.json`）・`plugins/ndf/src/ndf/progress/invoke.py`・`plugins/ndf/src/ndf/progress/units_invoke.py`・`plugins/ndf/src/ndf/domains/docrebuild/cli.py`・`plugins/ndf/tests/progress/test_invoke_required_key.py`・既存のテスト 4 つ（「修正対象」の表の後の段落）
+- **変更内容:** 詳細設計の「プランの差し込み `required_key`」のとおり、差し込みを `required_key` に替え、テンプレートの `--test={{tests}}` を消す（設計書の決定 1・2）。テンプレートの `params` の宣言も実際の差し込みに合わせる。`core/route._one_template_errors` は、定義の無い名前と、使わない名前を持つ `params` をエラーにするためである。`ndf check` のテンプレートの検査が通ることを確かめる
 - **満たす受け入れ条件:** 5041:1・5041:2
 - **進め方:** 失敗するテスト（設計書のテスト設計の決定 2・決定 1（テンプレート）・ユニットのキーの行）→ 通す最小の実装 → 既存のテストの差し込みの名前を直す → 整理
 

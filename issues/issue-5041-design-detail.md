@@ -12,9 +12,11 @@ plugins/ndf/
 │       ├── params.json                  差し込みの定義
 │       ├── parts/steps.json             プランの CI の待ち
 │       ├── docs-ci.json                 設計 PR の CI の待ち
+│       ├── design.json ほか 6 つ          共有の CI の待ちを使うテンプレート（params の宣言）
 │       └── release.json                 デプロイのマージ（--test={{tests}} を消す）
 ├── src/ndf/
 │   ├── ci_cli.py                        ndf ci watch の引数と HeadReader
+│   ├── adapters/github.py               1 つのコミットのファイルを、照会の誤りを保って読む
 │   ├── domains/docrebuild/cli.py        ドキュメント再構成の CI の待ち
 │   └── progress/
 │       ├── invoke.py                    差し込み required_key を設定から埋める
@@ -36,13 +38,15 @@ plugins/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `--required-key` を受け、待つコミットの設定から並びを読む | `adapters/github`・`adapters/ci` | `HeadReader`、`RequiredUnset`（新設） | `_watch_parser`（変更）、`_watch`（変更）、`_watch_invalid`（新設）、`required_of`（新設）、`HeadReader.__call__`（変更）、`HeadReader._required_for`（新設） |
+| `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 1 つのコミットのファイルを読み、照会の失敗では元の誤りを上げる | `adapters/github_pulls` | `GitHub` | `file_at`（新設） |
 | `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | 差し込み `required_key` を、作業場所の設定に並びがあるときだけ埋める | `progress/definition` | モジュール | `FILL_SOURCES`（変更）、`PROJECT_KEYS`（変更）、`_project_value`（変更） |
 | `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | ユニットのプランの `required_key` を `unit_ci` のキーで上書きする | `units_read` | モジュール | `unit_run`（変更） |
 | `plugins/ndf/src/ndf/domains/docrebuild/cli.py` | 変更 | ドキュメント再構成の CI の待ちに `--required-key` を渡す | `progress/invoke` | モジュール | `_ci_watch`（変更） |
 | `plugins/ndf/contracts/templates/params.json` | 変更 | 差し込み `required`・`tests` を消し、`required_key` を足す | — | 契約 | — |
 | `plugins/ndf/contracts/templates/parts/steps.json` | 変更 | `ci` の引数を `--required-key={{required_key}}` にし、`--test={{tests}}` を消す | — | 契約 | — |
-| `plugins/ndf/contracts/templates/docs-ci.json` | 変更 | 同上 | — | 契約 | — |
-| `plugins/ndf/contracts/templates/release.json` | 変更 | `release-merge` の `--test={{tests}}` を消す | — | 契約 | — |
+| `plugins/ndf/contracts/templates/docs-ci.json` | 変更 | 同上。`params` の `required`・`tests` を `required_key` に替える | — | 契約 | — |
+| `plugins/ndf/contracts/templates/` の `design.json`・`impl.json`・`check.json`・`close.json`・`fix.json`・`merge.json`・`plan-to-spec.json` | 変更 | 共有のステップ `ci` を使うので、`params` の `required`・`tests` を `required_key` に替える | — | 契約 | — |
+| `plugins/ndf/contracts/templates/release.json` | 変更 | `release-merge` の `--test={{tests}}` を消し、`params` から `tests` を消す | — | 契約 | — |
 | `plugins/ndf/contracts/schemas/io/ci.args.schema.json` | 変更 | 生成し直す | — | 生成物 | — |
 
 ## `ndf ci watch` の引数
@@ -71,7 +75,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_watch_invalid` | `--required` だけ、`--required-key` だけ、`--required` と `--test` で None | — | 両方・どちらも無い・`--required-key` と `--test` で `invalid`。PR を読む呼び出しが 0 回 |
-| `_watch` | `--required` と `--test` の呼び出しは設定を読まない（`files_at` の呼び出しが 0 回） | — | `RequiredUnset` で `precondition`、説明にキー |
+| `_watch` | `--required` と `--test` の呼び出しは設定を読まない（`file_at` の呼び出しが 0 回） | — | `RequiredUnset` で `precondition`、説明にキー |
 
 ## 待つコミットの設定から並びを読む（`HeadReader`）
 
@@ -85,7 +89,8 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `HeadReader` | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | 項目 `required_key: Optional[str] = None` と、SHA → 並びを覚える `_required_at: dict[str, list[str]]`、SHA → 読んだ設定の値を覚える `_project_at: dict[str, object]`（どちらも `field(default_factory=dict, init=False)`）を足す。`_project_at` は #4605 がテストのチェックを決めるときに使い、設定を 2 度読まない | 並びを、引数の名前か、待つコミットの設定のキーのどちらかから決める |
 | `HeadReader.__call__` | 同上 | 変更 | 変えない | 読む SHA（`pinned` か `pull.head_sha`）を決めた後、`required_key` があれば `_required_for(sha)` で `self.required` を決めてから `read` する。追いつきの待ち（`BEHIND`）を返す周は設定を読まない |
-| `HeadReader._required_for` | 同上 | 新設 | `(self, sha: str) -> list[str]` | SHA の `.ndf/project.json` を `GitHub.files_at([sha], PROJECT_FILE)` で読み、`required_of` でキーの並びを返す。同じ SHA は覚えた値を返す |
+| `HeadReader._required_for` | 同上 | 新設 | `(self, sha: str) -> list[str]` | SHA の `.ndf/project.json` を `GitHub.file_at(sha, PROJECT_FILE)` で読み、`required_of` でキーの並びを返す。同じ SHA は覚えた値を返す |
+| `GitHub.file_at` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(self, commit: str, path: str) -> Optional[str]` | 1 つのコミットのファイルの本文を読む（無ければ None）。照会が失敗したら、`aliased_partial` が返す `Unread.error`（元の `GitHubError`。`retry_after`・`status`・`unreached` を持つ）をそのまま上げる |
 | `required_of` | 同上 | 新設 | `(text: Optional[str], key: str) -> Optional[list[str]]` | 設定の本文のキー（`.` で区切ったパス）の値が空でない文字列の並びならその並び、ほかは None |
 | `RequiredUnset` | 同上 | 新設 | `class RequiredUnset(Exception)`（項目 `key: str`・`sha: str`） | 待つコミットの設定にキーの並びが無いことを `_watch` へ知らせる |
 
@@ -101,11 +106,13 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `HeadReader._required_for` | 設定のファイルの照会が失敗した | 通信・上限（`files_at` の 2 つ目の値に SHA が入る） | `files_at` の戻り値 | 呼び出し元へ返す（`GitHubError` を上げる） | `main` の `_github_stopped`（`retry_after` があれば `infra_wait`） | 覚えない。打ち直せる |
+| `HeadReader._required_for` | 設定のファイルの照会が失敗した | 通信・上限 | `GitHub.file_at` が上げる元の `GitHubError` | 呼び出し元へ返す（捕まえずに上げる） | `main` の `_github_stopped`。GitHub が回復時刻を返した上限なら、`retry_after` 付きの `infra_wait` | 覚えない。打ち直せる |
 | `HeadReader._required_for` | 設定が無い・読めない・キーの並びが無い | そのコミットの設定 | `required_of` が None | 止める（`RequiredUnset` を上げる） | `_watch` が `precondition` | 打ち直しても同じ結果。設定を直す |
 | `HeadReader.__call__` | チェックを読めない | 通信・上限 | `check_runs` の `GitHubError` | 今と同じ | 今と同じ | 今と同じ |
 
-照会の失敗を `precondition` にしない理由: 一時的な失敗で並びが無いと読むと、同じコミットの待ちが、取得の成否で `precondition` にも通過にもなるためである。`GitHub.files_at` は照会の失敗とファイルの無さを分けて返すので、前者だけを `GitHubError` にする。
+照会の失敗を `precondition` にしない理由: 一時的な失敗で並びが無いと読むと、同じコミットの待ちが、取得の成否で `precondition` にも通過にもなるためである。照会の失敗とファイルの無さを分け、前者だけを `GitHubError` にする。
+
+`GitHub.files_at` を使わずに `GitHub.file_at` を足す理由: `files_at` の 2 つ目の戻り値は読めなかったコミットの SHA の集合で、元の `GitHubError` を持たない。そこから新しい例外を組むと `retry_after` が失われ、GitHub が回復時刻付きで利用上限を返しても、`_github_stopped` は打ち直せる `infra_wait` でなく `unknown` を返す。`file_at` は `files_at` と同じ選択（`github_pulls.files_at_selections`）を `aliased_partial` で送り、`Unread.error` をそのまま上げる。
 
 ### 分岐の条件と結果
 
@@ -129,7 +136,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `HeadReader._required_for` | `GitHub.files_at`、`GitHub.branch_file` | `grep -n "def files_at\|def branch_file" plugins/ndf/src/ndf/adapters/github.py` | `files_at` を使う（コミットを指定して読み、照会の失敗とファイルの無さを分けて返す）。`branch_file` はブランチの先端を読むので使えない |
+| `HeadReader._required_for`・`GitHub.file_at` | `GitHub.files_at`、`GitHub.aliased_partial`、`GitHub.branch_file` | `grep -n "def files_at\|def aliased_partial\|def branch_file" plugins/ndf/src/ndf/adapters/github.py` | `files_at` の選択の組み方（`files_at_selections`）と `aliased_partial` を使う。`files_at` そのものは、失敗を SHA の集合で返して元の誤りを捨てるので使えない。`branch_file` はブランチの先端を読むので使えない |
 | `required_of` | `progress/invoke._strings`・`progress/definition.dig` | `grep -n "def _strings\|def dig" plugins/ndf/src/ndf/progress/*.py` | 判定の条件を合わせる。`ci_cli` から `progress` を import すると層の向きが逆になるので、呼ばずに同じ条件で書く |
 | `RequiredUnset` | `ci_cli` の止まりの結果を作る関数（`ci_plan.pr_stopped`） | `grep -n "def pr_stopped" plugins/ndf/src/ndf/ci_plan.py` | 結果は `_watch` が `ci_plan.pr_stopped` で組む。例外は、`Watch.reader` の中から待ちを抜けるためだけに使う |
 
@@ -138,6 +145,8 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `HeadReader` | 読むコミットの設定に X が無ければ、X が現れなくても通る（受け入れ条件 1）。Y が加わっていれば Y を待ち、Y が落ちれば落ちる（受け入れ条件 2） | 待つ間に HEAD が新しいコミットへ動くと、新しいコミットの並びで読む（決定 1 の HEAD が動いたとき）。同じ SHA の読み直しで設定の取得が 1 回のまま | 照会の失敗で `GitHubError`。並びが無いと `RequiredUnset` |
+| `GitHub.file_at` | コミットのファイルの本文を返す。無いファイルで None | — | 照会の失敗で、`aliased_partial` が返した元の `GitHubError` を上げる（`retry_after`・`status` が保たれる） |
+| `_watch`（照会の上限） | — | — | 設定を初めて読むときに GitHub が回復時刻付きで利用上限を返すと、`ndf ci watch` は `retry_after` 付きの `infra_wait` を返す（`unknown` にならない） |
 | `required_of` | `ci.required_checks` と `workflow.unit_required_checks` の並びを返す | 空の並びで None | 本文が None・壊れた JSON・パスの途中が並び・文字列でない要素で None |
 | `_watch`（受け入れ条件 3・4） | 一覧のほかのチェックが動いている間に必須のチェックが作られていなければ待つ | — | 一覧が終わっても現れなければ `missing`（`precondition`）で、結果の項目に無いチェックの名前 |
 
@@ -157,6 +166,14 @@ plugins/ndf/
 | `_ci_watch` | `plugins/ndf/src/ndf/domains/docrebuild/cli.py` | 変更 | 変えない | `invoke._project_value("required_key", project)` があれば `--required-key=<キー>` を渡す |
 
 `params.json` では、`required`（並び）と `tests`（並び・既定は空）を消し、`required_key`（並びでない値。既定なし。説明は「CI の待ちが待つ必須のチェックの並びを持つ設定のキー（`ndf ci watch --required-key`）」）を足す。`release_required` は `ndf ci merge --required` の並びで、この設計の対象外なので変えない。
+
+各テンプレートの `params` の宣言も、実際の差し込みに合わせる。`core/route._one_template_errors` は、定義の無い名前を `params` に持つテンプレートと、`params` と使う差し込みが食い違うテンプレート（`_param_name_errors`）をエラーにするためである。宣言を直さないと、テンプレートの検査とプランの組み立てが止まる。
+
+| テンプレート | `params` の変更 |
+| --- | --- |
+| `design.json`・`impl.json`・`check.json`・`close.json`・`fix.json`・`merge.json`・`plan-to-spec.json` | `required`・`tests` を `required_key` に替える（共有のステップ `ci` を使う） |
+| `docs-ci.json` | `required`・`tests` を `required_key` に替える |
+| `release.json` | `tests` を消す（`release_required` は残す） |
 
 ### 異常系の処理
 

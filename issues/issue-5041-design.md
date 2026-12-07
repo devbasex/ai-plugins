@@ -140,8 +140,8 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5041 | 実装する | — | `plugins/ndf/src/ndf/ci_cli.py::_watch_parser`、`plugins/ndf/src/ndf/ci_cli.py::HeadReader`、`plugins/ndf/src/ndf/ci_cli.py::_watch`、`plugins/ndf/contracts/templates/release.json`（差し込み `tests` を消すため）、`plugins/ndf/contracts/schemas/io/ci.args.schema.json`（生成し直す）、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/units_invoke.py::unit_run`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`（新設）、`plugins/ndf/tests/progress/test_invoke_required_key.py`（新設） |
+| #5041 | 実装する | — | `plugins/ndf/src/ndf/ci_cli.py::_watch_parser`、`plugins/ndf/src/ndf/ci_cli.py::HeadReader`、`plugins/ndf/src/ndf/ci_cli.py::_watch`、`plugins/ndf/contracts/templates/release.json`（差し込み `tests` を消すため）、`plugins/ndf/contracts/schemas/io/ci.args.schema.json`（生成し直す）、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/units_invoke.py::unit_run`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/contracts/templates/` の `design.json`・`impl.json`・`check.json`・`close.json`・`fix.json`・`merge.json`・`plan-to-spec.json`（`params` の宣言）、`plugins/ndf/tests/adapters/test_ci_cli_watch_required_key.py`（新設）、`plugins/ndf/tests/progress/test_invoke_required_key.py`（新設） |
 
 ## 外部の調査
 
-省く: 外部の判断が必要ない変更である。必須のチェックの並びをどのコミットの設定から読むかは、NDF の設定 `.ndf/project.json` の取り決めだけで決まる。設定のファイルは既存の `GitHub.files_at` でコミットを指定して読む。
+省く: 外部の判断が必要ない変更である。必須のチェックの並びをどのコミットの設定から読むかは、NDF の設定 `.ndf/project.json` の取り決めだけで決まる。設定のファイルは、既存の `GitHub.files_at` と同じ選択でコミットを指定して読む（照会の誤りを保つ `GitHub.file_at` を足す）。
