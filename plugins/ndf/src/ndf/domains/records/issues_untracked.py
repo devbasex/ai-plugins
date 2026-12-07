@@ -563,28 +563,40 @@ def _fully_moved(root: Path, m: UntrackedMove, entries: Mapping[str, tuple[str, 
     return (_index_progress(m, entries), _tree_progress(root, m)) == ("done", "done")
 
 
-def settle_denied(root: Path, git: Git, denied: Sequence[UntrackedMove], publish: Publish) -> list[UntrackedMove]:
-    """承認を確かめられない組のうち、両方のバージョンを移し終えた組を返し、ほかの組でインデックスだけを付け替えていれば元のパスへ戻す。
+def settle_denied(
+    root: Path, git: Git, denied: Sequence[UntrackedMove], writers: Writers
+) -> tuple[list[UntrackedMove], list[UntrackedMove]]:
+    """承認を確かめられない組を片付け、（両方のバージョンを移し終えた組, 戻せずに途中のまま残す組）を返す。
 
-    前の承認で移し終えた組は、承認が後で取り消されても片方のバージョンだけを戻さない。完了の判定と戻しは、1 回だけ読んだインデックスの
-    写しで行う。"""
+    前の承認で移し終えた組は、承認が後で取り消されても片方のバージョンだけを戻さない。移し終えていない組は、両方のバージョンを
+    そろえて旧いパスへ戻す。worktree のバージョンを移していれば（名前だけ変えた・リンクも直した）、先に旧いパスへ戻し（`_Back`）、
+    戻せた組と worktree のバージョンを移していない組だけ、インデックスを元のパスへ戻す。worktree のバージョンを戻せない組（旧いパスが
+    塞がった・移し先で編集された）は、インデックスも動かさずに返し、呼び手が移行の記録に残して次の実行で続ける（ステージしたバージョン
+    だけが旧いパスへ戻り、手元のバージョンが新しいパスに残ることを防ぐ）。完了の判定と戻しは、1 回だけ読んだインデックスの写しで行う。"""
     if not denied:
-        return []
+        return [], []
     with issues_refs.index_snapshot(git) as snap:
         raw = snap.entries([p for m in denied for p in (m.source, m.target)])
         entries = {p: (mode, sha) for p, (mode, sha, stage) in raw.items() if stage == "0"}
         settled = [m for m in denied if _fully_moved(root, m, entries)]
+        rest = [m for m in denied if m not in settled]
+        trees = {m.source: _tree_progress(root, m) for m in rest}
+        moved_tree = [m for m in rest if m.before is not None and trees[m.source] in ("rewrite", "done")]
+        returned = (
+            _Back(git, {m.source: (None, trees[m.source]) for m in moved_tree}, writers.move_back)(moved_tree) if moved_tree else set()
+        )
+        stuck = [m for m in moved_tree if m.source not in returned]
         back = [
             m
-            for m in denied
-            if m not in settled
+            for m in rest
+            if m not in stuck
             and m.index_before is not None
             and m.source not in raw
             and raw.get(m.target) == (m.index_mode, m.index_after_blob, "0")
         ]
         if back:
-            snap.apply(_entry_lines(back, back=True), publish)
-    return settled
+            snap.apply(_entry_lines(back, back=True), writers.publish)
+    return settled, stuck
 
 
 def still_moved(

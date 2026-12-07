@@ -75,8 +75,9 @@ def replace_verified(root: Path, rel: str, expected_sha256: Optional[str], body:
     """作業場所の中のファイル `rel` を、今の中身の SHA-256 が `expected_sha256` のときだけ `body` に置き換える。置き換えれば真。
 
     `expected_sha256` が None なら、ファイルが無いときだけ作る（上書きしない）。途中か末尾がリンク・通常のファイルでない・中身が違う
-    ときは何も書かずに偽を返す。親は作業場所から 1 つずつリンクをたどらずに開き、同じ親の中の一時のファイルへ書いてから、名前を
-    変える直前にもう一度、確かめたファイル（同じ i ノードと中身）のままかを見る。モードは元のファイルのままにする。"""
+    ときは何も書かずに偽を返す。親は作業場所から 1 つずつリンクをたどらずに開き、同じ親の中の一時のファイルへ書いてから、元の
+    ファイルを退避して照らし直し、確かめたファイル（同じ i ノードと中身）のときだけ置き換える（`_swap_in`。照らしてから置き換える
+    までに利用者が保存したファイルを上書きしない）。モードは元のファイルのままにする。"""
     parts = PurePosixPath(rel).parts
     try:
         parent = _open_parent(root, parts, create=expected_sha256 is None)
@@ -95,8 +96,8 @@ def replace_verified(root: Path, rel: str, expected_sha256: Optional[str], body:
 
 
 def _write_over(parent: int, name: str, seen: Optional[tuple[os.stat_result, bytes]], body: bytes) -> bool:
-    """`body` をこの呼び出しだけが使う一時のファイルへ書き、`seen` が None なら `name` が無いときだけ作る。`seen` があれば、名前を
-    変える直前にもう一度、確かめたファイル（同じ i ノードと中身）のままかを見てから置き換える。書けば真。"""
+    """`body` をこの呼び出しだけが使う一時のファイルへ書き、`seen` が None なら `name` が無いときだけ作る。`seen` があれば
+    `_swap_in` で、確かめたファイル（同じ i ノードと中身）のままのときだけ置き換える。書けば真。"""
     # 新しいファイルは umask に従うモード、置き換えるファイルは元のモード
     tmp, fd = _own_temp(parent, name, 0o600 if seen is not None else 0o666)
     try:
@@ -107,21 +108,70 @@ def _write_over(parent: int, name: str, seen: Optional[tuple[os.stat_result, byt
             if seen is not None:
                 os.fchmod(out.fileno(), stat.S_IMODE(seen[0].st_mode))
         if seen is None:
-            try:
-                os.link(tmp, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
-            except FileExistsError:  # noqa: NDF401 ファイル: 確かめた後に現れたファイルは上書きせず、利用者の変更として返す
-                return False
-            return True
-        again = _checked_leaf(parent, name)
-        if not again or (again[0].st_dev, again[0].st_ino) != (seen[0].st_dev, seen[0].st_ino) or again[1] != seen[1]:
-            return False
-        os.rename(tmp, name, src_dir_fd=parent, dst_dir_fd=parent)
-        return True
+            return _link_new(parent, tmp, name)
+        return _swap_in(parent, name, seen, tmp)
     finally:  # この呼び出しが作った一時のファイルだけを片付ける（作れなかった名前は、ほかのファイルなので消さない）
+        _drop(parent, tmp)
+
+
+def _link_new(parent: int, tmp: str, name: str) -> bool:
+    """`tmp` を `name` として置く（上書きしない）。`name` が既にあれば偽。"""
+    try:
+        os.link(tmp, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+    except FileExistsError:  # noqa: NDF401 ファイル: 確かめた後に現れたファイルは上書きせず、利用者の変更として返す
+        return False
+    return True
+
+
+def _swap_in(parent: int, name: str, seen: tuple[os.stat_result, bytes], tmp: str) -> bool:
+    """`name` を、確かめたファイル（`seen` と同じ i ノードと中身）のままのときだけ `tmp` の本文に置き換える。置き換えれば真。
+
+    照らしてから名前で上書きすると、間に利用者が保存したファイルを消しうる。そこで、先に `name` をこの呼び出しだけが使う名前へ
+    移し（退避）、移したファイルを照らす。合えば `tmp` を上書きしない形で `name` に置き、もう一度退避したファイルを照らしてから
+    消す。退避した後に利用者が `name` へ保存したときは、そのファイルを残す（上書きしない）。退避したファイルが確かめた中身と
+    違えば（照らす前後に、開いたままのファイルへ書かれた）、`name` へ戻し、利用者の変更として偽を返す。"""
+    aside, fd = _own_temp(parent, name, 0o600)
+    os.close(fd)
+    try:
         try:
-            os.unlink(tmp, dir_fd=parent)
-        except FileNotFoundError:  # noqa: S110 ファイル: 名前を変えた後は一時のファイルが無い
-            pass
+            os.rename(name, aside, src_dir_fd=parent, dst_dir_fd=parent)  # 退避先は、この呼び出しが作った空のファイル
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError):  # noqa: NDF401 ファイル: 消えた・ディレクトリになった名前は書き換えない
+            return False
+        if not _same_file(parent, aside, seen):
+            _restore(parent, aside, name)
+            return False
+        if not _link_new(parent, tmp, name):
+            return False  # 退避の後に利用者が保存した。そのファイルを残し、退避した確かめた版は片付ける
+        if not _same_file(parent, aside, seen):
+            # 置いた後に、退避したファイルへ書き込まれた。置いた本文（この呼び出しのもの）を退避したファイルで置き換えて戻す
+            os.rename(aside, name, src_dir_fd=parent, dst_dir_fd=parent)
+            return False
+        return True
+    finally:
+        _drop(parent, aside)
+
+
+def _same_file(parent: int, name: str, seen: tuple[os.stat_result, bytes]) -> bool:
+    """`name` が、確かめたファイル（同じ i ノードと中身）のままか。"""
+    again = _checked_leaf(parent, name)
+    if not again:
+        return False
+    return (again[0].st_dev, again[0].st_ino) == (seen[0].st_dev, seen[0].st_ino) and again[1] == seen[1]
+
+
+def _restore(parent: int, aside: str, name: str) -> None:
+    """退避したファイルを `name` へ戻す。退避の後に利用者が `name` へ保存していれば、その新しいファイルを残す（退避したものは片付ける）。"""
+    try:
+        os.link(aside, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+    except FileExistsError:  # noqa: S110 ファイル: 退避の後に利用者が保存したファイルを優先して残す
+        pass
+
+
+def _drop(parent: int, tmp: str) -> None:
+    try:
+        os.unlink(tmp, dir_fd=parent)
+    except FileNotFoundError:  # noqa: S110 ファイル: 名前を変えた後は一時のファイルが無い
+        pass
 
 
 def _own_temp(parent: int, name: str, mode: int) -> tuple[str, int]:

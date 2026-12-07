@@ -349,7 +349,8 @@ def _move_untracked(root: Path, git: Git, moves: Sequence[UntrackedMove], step: 
     """追跡していない文書を、書く直前に今の承認を確かめてから移し、移し終えた行を記録する。
 
     承認は、行の拒否の記録と排他した中で読み直す（`approvals.hold`。呼び手が既に排他していれば `confirmed`）。承認が取り消された・
-    拒否された組は動かさずに `awaiting_approval` で残し、前の実行がインデックスだけを付け替えていれば元のパスへ戻す。前の承認で
+    拒否された組は `awaiting_approval` で残し、前の実行が移し始めていれば両方のバージョンをそろえて元のパスへ戻す（戻せない組は
+    記録に残して次の実行で続ける。`settle_denied`）。前の承認で
     両方のバージョンを移し終えた組は、承認が後で取り消されても片方のバージョンだけを戻さず、移し終えた組として扱う。"""
     if not moves:
         return issues_untracked.Outcome([], [], [])
@@ -359,17 +360,19 @@ def _move_untracked(root: Path, git: Git, moves: Sequence[UntrackedMove], step: 
     with holding as ok:
         allowed = [m for m in moves if m.approval is not None and m.approval in ok]
         denied = [m for m in moves if m.approval is None or m.approval not in ok]
-        settled = issues_untracked.settle_denied(root, git, denied, _publish_index)
-        denied = [m for m in denied if m not in settled]
         writers = issues_untracked.Writers(
             _publish_index,
             lambda a, b, sha: issues_migrate_park.move_untracked_file(root, a, b, sha),
             lambda a, b, sha, body: issues_migrate_park.move_untracked_back(root, a, b, sha, body),
         )
+        settled, stuck = issues_untracked.settle_denied(root, git, denied, writers)
+        denied = [m for m in denied if m not in settled]
         got = issues_untracked.move_approved(root, git, allowed, writers, held=denied)
         step.approvals.consume(root, [m.approval for m in got.moved if m.approval is not None])
     rows = [{"path": m.source, "target": m.target, "reason": "awaiting_approval"} for m in denied]
-    return issues_untracked.Outcome([*settled, *got.moved], got.left + rows, got.pending)
+    # 旧いパスへ戻せなかった組は、移行の記録に残して次の実行で戻し直す（両方のバージョンの状態を記録から確かめられるようにする）
+    pending = [*got.pending, *(m for m in stuck if m not in got.pending)]
+    return issues_untracked.Outcome([*settled, *got.moved], got.left + rows, pending)
 
 
 def _history_after(git: Git, record: MigrateRecord, moved: Sequence[UntrackedMove]) -> tuple[tuple[str, str, str], ...]:

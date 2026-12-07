@@ -166,12 +166,15 @@ def save_migrate_record(root: Path, record: MigrateRecord) -> None:
 PARKED = "parked.json"
 # 退避先のディレクトリ（`issues/` の直下。移行だけが使い、ほかの利用者が名前を作る・差し替えることはできない）
 PARK_DIR = ".ndf-migrate-park"
-# 退避するファイル 1 つ（退避先の名前, 元のディレクトリ, 元の名前, 置き換え先のディレクトリ, 置き換え先の名前, 置き換える本文の SHA-256）。
-# ディレクトリは `issues/` なら空、Issue のディレクトリならその名前。置き換え先は、退避したファイルの代わりに別の本文を置く先
-# （リンクを直し終えた文書を、承認した移行前のバージョンにして旧いパスへ戻すとき）で、置き換えないときは 3 つとも空
-Parked = tuple[str, str, str, str, str, str]
+# 退避するファイル 1 つ（退避先の名前, 元のディレクトリ, 元の名前, 置き換え先のディレクトリ, 置き換え先の名前, 置き換える本文の SHA-256,
+# 置き換え先へ置くファイルの「デバイス:i ノード」）。ディレクトリは `issues/` なら空、Issue のディレクトリならその名前。置き換え先は、
+# 退避したファイルの代わりに別の本文を置く先（リンクを直し終えた文書を、承認した移行前のバージョンにして旧いパスへ戻すとき）で、
+# 置き換えないときは 4 つとも空。「デバイス:i ノード」は、本文のファイルを作ってから置き換え先へ移す直前に書く（それまでは空）。
+# 次の実行は、置き換え先のファイルがこの値と本文の SHA-256 の両方に合うときだけ、移行が置いたと判断する
+Parked = tuple[str, str, str, str, str, str, str]
 PARK_NAME = re.compile(r"\.ndf-migrate-park-[0-9a-f]{16}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_FILE_ID = re.compile(r"[0-9]+:[0-9]+")
 # 置き換える本文を、置き換え先へ移すまで置く退避先の名前（退避先の名前に足す）
 BODY_SUFFIX = ".body"
 
@@ -217,8 +220,8 @@ def load_parked(root: Path) -> list[Parked]:
         try:
             data = worker_paths.read_bytes(wd, PARKED, owned=True)
             rows = json.loads(data) if data is not None else []
-            got: list[Parked] = [(str(a), str(b), str(c), str(d), str(e), str(f)) for a, b, c, d, e, f in rows]
-        except (worker_paths.EntryError, ValueError, TypeError) as exc:  # 6 つでない行は ValueError
+            got: list[Parked] = [(str(a), str(b), str(c), str(d), str(e), str(f), str(g)) for a, b, c, d, e, f, g in rows]
+        except (worker_paths.EntryError, ValueError, TypeError) as exc:  # 7 つでない行は ValueError
             raise MigrateError(
                 "precondition", f"退避の記録 {wd.path / PARKED} を読めない。確かめて消してからもう一度実行する: {exc}"
             ) from None
@@ -232,13 +235,14 @@ def load_parked(root: Path) -> list[Parked]:
 
 def _parked_holds(row: Parked) -> bool:
     """退避の記録の行が移行の書く形か。退避先の名前は移行が付ける乱数の名前、元のパスと置き換え先のパスは移行の対象と同じパスの
-    規則に合うもの（`origin_holds`）。置き換えない行は、置き換え先の 3 つが空。"""
-    temp, origin_dir, name, swap_dir, swap_name, swap_sha = row
+    規則に合うもの（`origin_holds`）。置き換えない行は、置き換え先の 4 つが空。置き換える行の「デバイス:i ノード」は、空か数の組。"""
+    temp, origin_dir, name, swap_dir, swap_name, swap_sha, swap_id = row
     if not (PARK_NAME.fullmatch(temp) and origin_holds(origin_dir, name)):
         return False
-    if not (swap_dir or swap_name or swap_sha):
+    if not (swap_dir or swap_name or swap_sha or swap_id):
         return True
-    return origin_holds(swap_dir, swap_name) and bool(_SHA256.fullmatch(swap_sha))
+    placed_ok = not swap_id or bool(_FILE_ID.fullmatch(swap_id))
+    return origin_holds(swap_dir, swap_name) and bool(_SHA256.fullmatch(swap_sha)) and placed_ok
 
 
 def origin_holds(origin_dir: str, name: str) -> bool:
