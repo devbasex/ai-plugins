@@ -106,7 +106,9 @@ class UntrackedMove:
     本文の blob。`index_*` はインデックスのバージョン（ステージしていなければ None）で、`index_blob` は元の blob、`index_after_blob` は
     直した後の blob、`index_mode` はエントリのモード。移す前に記録へ書き、もう一度実行するときはバージョンごとに今の中身と照らして続ける。
     `list_id`・`list_sha256`・`row` は、移す根拠にした承認済みの一覧の識別子・一覧のファイルの SHA-256・行の番号である。もう一度実行する
-    ときも、書く直前にこの行の今の承認と拒否を確かめる（記録にある組だからといって承認済みとしない）。"""
+    ときも、書く直前にこの行の今の承認と拒否を確かめる（記録にある組だからといって承認済みとしない）。`before_blob` は、リンクを直す
+    worktree のバージョンの、直す前の本文の blob（直さなければ None）。依存先が移らずに止めるとき、直し終えた版を承認した移行前の版へ
+    戻すために使う。"""
 
     source: str
     target: str
@@ -121,6 +123,7 @@ class UntrackedMove:
     list_id: Optional[str] = None
     list_sha256: Optional[str] = None
     row: Optional[int] = None
+    before_blob: Optional[str] = None
 
     @property
     def approval(self) -> Optional[tuple[str, str, int]]:
