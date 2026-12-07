@@ -141,7 +141,10 @@ def test_cleanup_does_not_look_at_issue_state_for_a_file_without_an_issue_number
 
 @pytest.mark.parametrize(("code", "reason"), [(errno.EINVAL, "noreplace_unsupported"), (errno.EXDEV, "cross_device")])
 def test_cleanup_keeps_the_original_when_it_cannot_rename_without_overwriting(
-    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, code: int, reason: str  # noqa: F811
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    code: int,
+    reason: str,
 ) -> None:
     rel = sandbox.memo()
     list_id = sandbox.approved(rel)
@@ -201,7 +204,10 @@ def test_cleanup_reports_a_file_missing_from_both_places(sandbox: Sandbox) -> No
 
 @pytest.mark.parametrize(("recreate", "category"), [(False, "restored"), (True, "preserved")])
 def test_cleanup_restores_a_file_swapped_during_the_move_without_overwriting(
-    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, recreate: bool, category: str  # noqa: F811
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    recreate: bool,
+    category: str,
 ) -> None:
     rel = sandbox.memo()
     list_id = sandbox.approved(rel)
@@ -221,7 +227,10 @@ def test_cleanup_restores_a_file_swapped_during_the_move_without_overwriting(
 
 
 def test_cleanup_command_runs_from_the_command_line(
-    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], last_result: Any  # noqa: F811
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    last_result: Any,
 ) -> None:
     from ndf.domains.records import cli
 

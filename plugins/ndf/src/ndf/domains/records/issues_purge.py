@@ -13,7 +13,6 @@ import dataclasses
 import errno
 import fcntl
 import hashlib
-import json
 import os
 import secrets
 import signal
@@ -434,9 +433,7 @@ def _apply(run: _Run, listed: Listed, rows: Sequence[QuarantineRow], verdicts: M
         _delete_row(run, listed, row)
 
 
-def _each(
-    run: _Run, lists: Sequence[tuple[Listed, str]], step: Callable[[Listed, str], None]
-) -> list[tuple[Listed, str]]:
+def _each(run: _Run, lists: Sequence[tuple[Listed, str]], step: Callable[[Listed, str], None]) -> list[tuple[Listed, str]]:
     """一覧ごとに `step` を行い、成功した一覧を返す。失敗した一覧は残し、ほかの一覧を続ける。"""
     done = []
     for listed, repo_id in lists:

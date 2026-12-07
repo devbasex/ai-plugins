@@ -287,7 +287,11 @@ def _stop_at(monkeypatch: pytest.MonkeyPatch, point: str) -> None:
     ],
 )
 def test_purge_run_again_after_a_stop_does_not_duplicate_records(
-    sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch, point: str, kinds: list[str], category: str  # noqa: F811
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    point: str,
+    kinds: list[str],
+    category: str,
 ) -> None:
     list_id = _quarantined(sandbox)
     sandbox.end()
