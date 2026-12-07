@@ -25,9 +25,13 @@
       "files": [
         "plugins/ndf/src/ndf/progress/lane/launch.py::with_goal",
         "plugins/ndf/src/ndf/progress/lane/launch.py::start_prompt",
-        "plugins/ndf/src/ndf/progress/plan/run.py::first_input",
+        "plugins/ndf/src/ndf/progress/lane/launch.py::_goal_line",
+        "plugins/ndf/src/ndf/progress/plan/run.py::launch_lane",
+        "plugins/ndf/src/ndf/progress/plan/run.py::_relaunch",
         "plugins/ndf/src/ndf/progress/plan/run.py::deliver",
-        "plugins/ndf/tests/progress/test_lane_launch.py"
+        "plugins/ndf/tests/progress/test_lane_launch.py",
+        "plugins/ndf/tests/progress/test_plan_run_relaunch.py",
+        "plugins/ndf/tests/progress/test_plan_run_deliver.py"
       ],
       "lines": 90,
       "criteria": [

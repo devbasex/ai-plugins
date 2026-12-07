@@ -14,11 +14,11 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/progress/lane/launch.py` | `with_goal(lane, row, body)` を新設する。先頭に `_goal_line(_workflow_args(lane, row))` と `GOAL_END` を置き、続けて `body` をつなぐ。`start_prompt` をこれで組み直す（返す文字列は変えない） |
-| `plugins/ndf/src/ndf/progress/plan/run.py` | `first_input` の回答の後の分岐（`act.resume is not None`）を `launch.with_goal(…, launch.prompt(…resume_commands…))` に替える。`deliver` が `_relaunch` へ渡す 1 行を `launch.with_goal(lane_name, work, relaunch_line)` に替える。`ndf relay answer` へ渡す 1 行は変えない |
+| `plugins/ndf/src/ndf/progress/lane/launch.py` | `with_goal(lane, row, body, entry=None)` を新設する。先頭に `/goal` コマンドの行（`_goal_line`）と `GOAL_END` を置き、続けて `body` をつなぐ。`entry`（起動に使う `bin/ndf`）を渡されたら、前置きをその導入先の `plugin.json` から読み、読めなければ `Unsupported` を投げる。渡されなければ今と同じく自分の版の定義（`identity.load()`）から読む。`_goal_line` は前置きを引数で受け取る形に変える。`start_prompt` は `entry` を渡さずにこれで組み直す（返す文字列は変えない） |
+| `plugins/ndf/src/ndf/progress/plan/run.py` | `first_input` は変えない。`launch_lane` は判定の順を変えず、実際に起動すると決めた後に今の位置で `installed_entry` が選んだ起動先 `chosen` を使い、回答の後の起動（`act.resume is not None`）では `launch.with_goal(lane_name, ran, first, chosen)` を起動の入力にする。`deliver` は `_relaunch` に返送の対象の行 `work` を足して渡し、`_relaunch` は起動先を選んだ後に `launch.with_goal(lane_name, work, relaunch_line, chosen)` を最初の入力にする。どちらも `Unsupported` なら起動せずに `ok` が偽の結果を返す。`ndf relay answer` へ渡す 1 行は変えない |
 | `plugins/ndf/tests/progress/test_lane_launch.py` | スプリントの行と開発ループの行の `/goal` コマンドの行、`/goal` コマンドの行の後に本文がそのまま続くこと、`start_prompt` の文字列が変わらないことを縛るテストを足す |
-| `plugins/ndf/tests/progress/test_plan_run_relaunch.py` | `first_input` が回答の後の起動で `/goal` コマンドの行を先頭に持ち、中止の後の起動では持たないことを縛るテストを足す |
-| `plugins/ndf/tests/progress/test_plan_run_deliver.py` | 経路 2 の退行テスト。質問が開いていないレーンへの回答と、まとめたリリースの結果の起動し直しの入力が `/goal` コマンドの行を先頭に持ち、画面へ渡す 1 行は持たないことを縛る |
+| `plugins/ndf/tests/progress/test_plan_run_relaunch.py` | `launch_lane` が回答の後の起動で起動に渡す入力が `/goal` コマンドの行を先頭に持ち、中止の後の起動では持たないことを縛るテストを足す。自分の版の `plugin.json` が無い状態でも、選んだ起動先（現行版）の名前で前置きを組んで起動すること、起動しない続きの起動要求（別のリポジトリの行・動いているラッパーを見つけた再開の指示）で起動先を選ばないことも縛る |
+| `plugins/ndf/tests/progress/test_plan_run_deliver.py` | 経路 2 の退行テスト。質問が開いていないレーンへの回答と、まとめたリリースの結果の起動し直しの入力が `/goal` コマンドの行を先頭に持ち、画面へ渡す 1 行は持たないことを縛る。自分の版の `plugin.json` が無い状態でも、選んだ起動先（現行版）の名前で前置きを組んで起動すること、起動先の名前も読めなければ起動せずに `ok` が偽になることも縛る |
 
 見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
 
@@ -29,16 +29,16 @@
 ### Task 1: 回答の後の起動の入力に `/goal` コマンドの行が無い不具合の再現テスト
 
 - **対象ファイル:** `plugins/ndf/tests/progress/test_plan_run_relaunch.py`・`plugins/ndf/tests/progress/test_plan_run_deliver.py`
-- **変更内容:** 回答の後の起動（`act.resume` を持つ）で `first_input` が返す入力の先頭が、行を始める入力と同じ `/goal` コマンドの行（スプリントの行なら `#<Issue の番号>`。複数の Issue なら記録の順に空白で区切る）であることを縛るテストを足す。中止の後の起動の入力が `/goal` コマンドの行を持たないことも縛る。経路 2 では、既存の `test_4304_a_lane_without_the_question_open_is_relaunched_with_the_answer` に、`_relaunch` へ渡す入力の先頭が `/goal` コマンドの行であることの確かめを足す。既存の `test_4304_a_wrapper_with_the_question_open_gets_the_answer_on_the_screen_and_is_not_relaunched` に、画面へ渡す 1 行が `/goal` コマンドの行を持たないことの確かめを足す。まとめたリリースの結果を返して起動し直す入力が `/goal` コマンドの行を先頭に持つテストを 1 件足す
+- **変更内容:** 回答の後の起動（`act.resume` を持つ）で `launch_lane` が起動に渡す入力の先頭が、行を始める入力と同じ `/goal` コマンドの行（スプリントの行なら `#<Issue の番号>`。複数の Issue なら記録の順に空白で区切る）であることを縛るテストを足す。中止の後の起動の入力が `/goal` コマンドの行を持たないことも縛る。経路 2 では、既存の `test_4304_a_lane_without_the_question_open_is_relaunched_with_the_answer` に、`_relaunch` へ渡す入力の先頭が `/goal` コマンドの行であることの確かめを足す。既存の `test_4304_a_wrapper_with_the_question_open_gets_the_answer_on_the_screen_and_is_not_relaunched` に、画面へ渡す 1 行が `/goal` コマンドの行を持たないことの確かめを足す。まとめたリリースの結果を返して起動し直す入力が `/goal` コマンドの行を先頭に持つテストを 1 件足す
 - **満たす受け入れ条件:** 4261:1・4261:3・4261:4
 - **進め方:** 失敗するテストを書き、直す前のコードで回答の後の起動と返送からの起動し直しのテストが落ち、中止の後の起動と画面へ渡す 1 行のテストが通ることを確かめてコミットする
 
 ### Task 2: `/goal` コマンドの行を付ける関数を足し、回答の後の 2 つの経路を切り替える
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/launch.py`・`plugins/ndf/src/ndf/progress/plan/run.py`・`plugins/ndf/tests/progress/test_lane_launch.py`
-- **変更内容:** `with_goal` を新設し（設計書の決定 1）、`start_prompt`・`first_input` の回答の後の分岐・`deliver` の起動し直しをその呼び出しに替える。認証の失敗の後の入力（`goal_prompt`）は変えない（決定 2）
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/launch.py`・`plugins/ndf/src/ndf/progress/plan/run.py`・`plugins/ndf/tests/progress/test_lane_launch.py`・`plugins/ndf/tests/progress/test_plan_run_relaunch.py`・`plugins/ndf/tests/progress/test_plan_run_deliver.py`
+- **変更内容:** `with_goal(lane, row, body, entry=None)` を新設し（設計書の決定 1）、`start_prompt`・`launch_lane` の回答の後の起動・`_relaunch`（`deliver` の起動し直し）をその呼び出しに替える。回答の後の 2 つの経路は、起動先を選ぶ処理（`installed_entry`）を今の位置のまま、実際に起動する場合に 1 回だけ呼び、選んだ起動先を `entry` に渡して入力を組む。前置きはその導入先の `plugin.json` から読む。認証の失敗の後の入力（`goal_prompt`）は変えない（決定 2）。テストを 3 つ足す。(1) 旧版の保存先の `plugin.json` が消えた状態（自分の版の定義が読めず、起動先が現行版の導入先を指す）でも、`launch_lane` と `_relaunch` の両方が現行版の定義から前置きを組んで起動する。(2) 起動先の名前も読めなければ、両方とも起動せずに `ok` が偽の結果を返す。(3) 起動しない続きの起動要求（別のリポジトリの行・動いているラッパーを見つけた再開の指示）では、`installed_entry` が 1 回も呼ばれない
 - **満たす受け入れ条件:** 4261:1・4261:2・4261:3
-- **進め方:** 失敗するテスト（スプリントの行と開発ループの行の `/goal` コマンドの行、`/goal` コマンドの行の後に本文がそのまま続くこと）→ 通す最小の実装（Task 1 のテストも通る）→ 整理
+- **進め方:** 失敗するテスト（スプリントの行と開発ループの行の `/goal` コマンドの行、`/goal` コマンドの行の後に本文がそのまま続くこと、旧版の `plugin.json` が消えた状態の 2 つの経路、起動しない続きの起動要求で起動先を選ばないこと）→ 通す最小の実装（Task 1 のテストも通る）→ 整理
 
 ## レビューの単位
 
