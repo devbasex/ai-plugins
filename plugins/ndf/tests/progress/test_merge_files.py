@@ -247,7 +247,7 @@ def test_an_unchanged_file_is_not_read_again_under_the_lock(repo, opened, monkey
     pid = _plan(opened)
     _project(repo, {"merge_files": ["a.md"]})
     fresh = read_merge_files(repo)
-    monkeypatch.setattr(merge_sync, "_load_setting", lambda _path: pytest.fail("変わっていないファイルを読み直した"))
+    monkeypatch.setattr(merge_sync, "load_setting", lambda _path: pytest.fail("変わっていないファイルを読み直した"))
     source = _sync(opened, pid, fresh)
     assert _view(opened, pid).merge_files.lines == ("a.md",) and source.read is fresh
 
