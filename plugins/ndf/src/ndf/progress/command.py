@@ -491,7 +491,7 @@ def note_checkout(st: store.Store, machine_id: str, cwd: Path) -> None:
     try:  # 保存先が `cwd` のチェックアウトのものでなければ（別の clone・Git の外）、`cwd` の識別はこのスプリントの根拠にならない
         if places.resolve(places.STATE, cwd) != st.root:
             return
-    except places.PlaceError:
+    except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外は保存先を求められず、書き足さない
         return
 
     def write(conn: Any) -> list[int]:
