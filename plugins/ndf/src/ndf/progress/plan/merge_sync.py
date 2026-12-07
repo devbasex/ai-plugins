@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -197,8 +197,10 @@ def sync_merge_files(conn: sa.Connection, pid: str, source: MergeSource, actor: 
     sync_against(conn, pid, source, actor, recorded)
 
 
-def sync_against(conn: sa.Connection, pid: str, source: MergeSource, actor: str, recorded: tuple[list[str], Optional[str]]) -> bool:
-    """`sync_merge_files` の比較と追記を、記録の最後の（一覧, 診断）`recorded` を渡して行う。追記したら真。
+def sync_against(
+    conn: sa.Connection, pid: str, source: MergeSource, actor: str, recorded: tuple[list[str], Optional[str]]
+) -> Optional[int]:
+    """`sync_merge_files` の比較と追記を、記録の最後の（一覧, 診断）`recorded` を渡して行う。追記した事象の番号を返す（書かなければ None）。
 
     ロックの下で計画を読み込んだ呼び出し元（観測の比べ直し）が、読み込んだ計画の値（`PlanView.merge_files` の行と
     `merge_files_invalid`）を渡す。最後の `merge_files_set` を別に問い合わせないので、比べ直しのたびの SQL が増えない。
@@ -206,7 +208,14 @@ def sync_against(conn: sa.Connection, pid: str, source: MergeSource, actor: str,
     _reread_if_changed(source)
     read = source.read
     if (list(read.files), read.invalid) == (list(recorded[0]), recorded[1]):
-        return False
+        return None
     new: dict[str, Any] = {"files": list(read.files), **({"invalid": read.invalid} if read.invalid is not None else {})}
-    store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=new)])
-    return True
+    return store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=new)])[0]
+
+
+def synced_view(view: lane.PlanView, read: MergeFilesRead, seq: int) -> lane.PlanView:
+    """`sync_against` が番号 `seq` で追記した一覧と診断を、読み込み済みの計画 `view` へ写した値。
+
+    畳み込み（`fold` の `merge_files_set`）と同じ 3 つの欄だけを置き換える。計画とレーンの履歴を読み直さずに、判定へ
+    新しい一覧を使うためである。"""
+    return replace(view, merge_files=build_merge_files(read.files), merge_files_invalid=read.invalid, merge_files_seq=seq)

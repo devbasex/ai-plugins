@@ -752,11 +752,12 @@ def _compare_body(ctx: Cycle, conn: Any, peers: _Peers, fresh: bool) -> None:
     lane.lock_plan(conn, ctx.pid)
     view, rows = lane.read_view(conn, ctx.pid)
     if ctx.merge_source is not None:
-        # ロックの下で読み込んだ計画の一覧と比べて同期する（最後の `merge_files_set` を別に問い合わせない）。追記したときだけ
-        # 計画を読み直し、判定に新しい一覧を使う。設定を読み直したら `ctx.merge_source.read` が置き換わる
+        # ロックの下で読み込んだ計画の一覧と比べて同期する（最後の `merge_files_set` を別に問い合わせない）。追記したときは
+        # 計画を読み直さず、追記した一覧・診断・事象の番号を読み込んだ計画へ写す。設定を読み直したら `ctx.merge_source.read` が置き換わる
         recorded = (list(view.merge_files.lines), view.merge_files_invalid)
-        if merge_sync.sync_against(conn, ctx.pid, ctx.merge_source, ACTOR, recorded):
-            view, rows = lane.read_view(conn, ctx.pid)
+        seq = merge_sync.sync_against(conn, ctx.pid, ctx.merge_source, ACTOR, recorded)
+        if seq is not None:
+            view = merge_sync.synced_view(view, ctx.merge_source.read, seq)
     if view.state not in run_decide.WATCHED_STATES:
         return
     repos = {name: _repository_of(ctx, _clone_of(ctx, view, name, ctx.spec["cwd"]))[0] for name in view.lanes}

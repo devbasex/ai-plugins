@@ -286,18 +286,24 @@ def test_sync_writes_the_list_once_and_not_again_while_it_is_the_same(opened):
     assert view.merge_files_invalid is None and view.merge_files_seq > 0
 
 
-def test_sync_against_the_loaded_plan_does_not_ask_for_the_last_list(opened, monkeypatch):
-    # 観測の比べ直しは、ロックの下で読み込んだ計画の一覧と比べ、最後の `merge_files_set` を別に問い合わせない
-    pid = _plan(opened)
-    _sync(opened, pid, _read(THE_SIX))
+def test_sync_against_the_loaded_plan_appends_only_a_change_without_asking_for_the_last_list(monkeypatch):
+    # 観測の比べ直しは、ロックの下で読み込んだ計画の一覧と比べ、最後の `merge_files_set` を別に問い合わせない。
+    # 比較と追記だけを確かめるので、ストアの読み書きを差し替えて DB を作らない
+    written = []
     monkeypatch.setattr(merge_sync.store, "read_last_of_kind", lambda *a: pytest.fail("最後の一覧を問い合わせた"))
-    with store.transaction(opened) as conn:
-        lane.lock_plan(conn, pid)
-        view = lane.read_view(conn, pid)[0]
-        recorded = (list(view.merge_files.lines), view.merge_files_invalid)
-        assert not merge_sync.sync_against(conn, pid, MergeSource(_read(THE_SIX)), "workflow", recorded)
-        assert merge_sync.sync_against(conn, pid, MergeSource(_read(THE_SIX[:1])), "workflow", recorded)
-    assert _kinds(opened, pid).count(lane.MERGE_FILES_SET) == 2 and _view(opened, pid).merge_files.lines == THE_SIX[:1]
+    monkeypatch.setattr(merge_sync.store, "append_latest", lambda conn, pid, drafts: written.extend(drafts) or [7])
+    recorded = (list(THE_SIX), None)
+    assert merge_sync.sync_against(None, "p", MergeSource(_read(THE_SIX)), "workflow", recorded) is None and written == []
+    assert merge_sync.sync_against(None, "p", MergeSource(_read((), "形が違う")), "workflow", recorded) == 7
+    [draft] = written
+    assert (draft.kind, draft.actor, draft.payload) == (lane.MERGE_FILES_SET, "workflow", {"files": [], "invalid": "形が違う"})
+
+
+def test_the_synced_view_carries_the_appended_list_without_reading_the_plan_again():
+    view = lane.PlanView("p", "p", "running", (), {}, None)
+    got = merge_sync.synced_view(view, _read(THE_SIX[:1]), 7)
+    assert got.merge_files.lines == THE_SIX[:1] and got.merge_files.matches(THE_SIX[0])
+    assert (got.merge_files_invalid, got.merge_files_seq) == (None, 7)
 
 
 def test_sync_records_a_diagnosis_even_when_the_list_stays_empty_and_clears_it_when_fixed(opened):
