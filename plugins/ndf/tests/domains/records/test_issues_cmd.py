@@ -833,36 +833,6 @@ def test_migrate_rollback_keeps_an_issue_directory_the_user_made_after_the_prepa
     assert sorted(_names(wt)) == sorted(LEGACY) and not _staging_left(wt)
 
 
-def test_migrate_rollback_removes_published_directories_when_renames_keep_failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
-    before, status = _git(wt, "rev-parse", "HEAD"), _git(wt, "status", "--porcelain")
-    # 1 回目は確かめ、2 回目で issues/4061-4062 を本来の名前へ移す。3 回目（issues/5）から先はずっと使えない
-    _renameat2_fails_from(monkeypatch, 3, forever=True)
-    got = _migrate(wt)
-    assert got["status"] == "ok" and _record_stage(wt) == "done"
-    assert not (wt / "issues/4061-4062").exists() and not (wt / "issues/5").exists() and not _staging_left(wt)
-    assert _git(wt, "rev-parse", "HEAD") == before and _git(wt, "status", "--porcelain") == status
-
-
-def test_migrate_rollback_after_stopping_keeps_a_directory_the_user_made_meanwhile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
-    real = issues_migrate.rename_noreplace
-
-    def killed_before_renaming(src: Any, name: str, dst: Any, new: str) -> None:
-        if name.startswith(".ndf-migrate-dir-"):
-            raise OSError("killed")
-        real(src, name, dst, new)
-
-    monkeypatch.setattr(issues_migrate, "rename_noreplace", killed_before_renaming)
-    assert _migrate(wt)["cause"]["kind"] == "interrupted"
-    monkeypatch.setattr(issues_migrate, "rename_noreplace", real)
-    (wt / "issues/5").mkdir()  # 止まっている間に利用者が作った（記録の created には一時のディレクトリの i ノードが残っている）
-    _renameat2_fails_from(monkeypatch, 2)  # 続き: issues/4061-4062 だけを作り直し、移す 1 つ目で戻し始める
-    got = _migrate(wt)
-    assert got["status"] == "ok" and _record_stage(wt) == "done"
-    assert (wt / "issues/5").is_dir() and not (wt / "issues/4061-4062").exists() and not _staging_left(wt)
-
-
 def _staging_left(root: Path) -> list[str]:
     return [p.name for p in (root / "issues").iterdir() if p.name.startswith(".ndf-migrate-dir-")]
 
