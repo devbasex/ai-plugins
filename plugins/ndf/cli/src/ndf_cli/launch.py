@@ -115,6 +115,22 @@ def cwd_label(environ: Mapping[str, str]) -> str:
     return pwd if pwd.startswith("/") else "（不明）"
 
 
+def _report_not_found(found: report.Survey, environ: Mapping[str, str]) -> None:
+    """導入が選べなかったときの案内を標準エラーへ出す。起動できる外した導入があればその案内だけ、無ければ探した場所を 1 行。"""
+    # 外した導入のうち、このコンテナから起動できるパスを持つものだけを案内する（設定は読み直さない）
+    notes = [note for paths, note in found.notes if pick(paths()) is not None]
+    for note in notes:
+        print(note, file=sys.stderr)
+    if notes:
+        return
+    searched = f"{places.claude_dir(environ) / 'plugins' / 'installed_plugins.json'}・{places.codex_dir(environ) / 'plugins' / 'cache'}"
+    print(
+        f"ndf: 導入済みの NDF のプラグインが見つからない（{searched}）。"
+        "Claude Code か Codex で NDF を入れ、/ndf:install-wrapper の手順で入れ直す",
+        file=sys.stderr,
+    )
+
+
 def main(argv: list[str] | None = None, environ: Mapping[str, str] = os.environ) -> int:
     """候補から `bin/ndf` を選び、引数のまま `os.execve` する。見つからなければ 1 行を出して 3 を返す。"""
     args = sys.argv[1:] if argv is None else argv
@@ -127,18 +143,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] = os.environ)
     found = survey(environ, cwd)
     chosen = pick(found.roots, prefer=lambda: origin(Path(os.path.abspath(__file__))))
     if chosen is None:
-        # 外した導入のうち、このコンテナから起動できるパスを持つものだけを案内する（設定は読み直さない）
-        notes = [note for paths, note in found.notes if pick(paths()) is not None]
-        for note in notes:
-            print(note, file=sys.stderr)
-        if notes:
-            return PRECONDITION
-        searched = f"{places.claude_dir(environ) / 'plugins' / 'installed_plugins.json'}・{places.codex_dir(environ) / 'plugins' / 'cache'}"
-        print(
-            f"ndf: 導入済みの NDF のプラグインが見つからない（{searched}）。"
-            "Claude Code か Codex で NDF を入れ、/ndf:install-wrapper の手順で入れ直す",
-            file=sys.stderr,
-        )
+        _report_not_found(found, environ)
         return PRECONDITION
     target = chosen / "bin" / "ndf"
     env = {**environ, DIGEST_ENV: package_digest(Path(os.path.abspath(__file__)).parent)}
