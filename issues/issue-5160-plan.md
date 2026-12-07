@@ -49,8 +49,8 @@
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは次のとおりである
   - `write_origin` が既にあれば書かずに偽を返す
   - `write_origin` が名前の無い一時ファイルで書き、`os.link` が例外を投げても `ndf-origin.json` もほかの名前も残らない
-  - 代わりの経路の一時ファイルが残った形を直接作って呼び直すと記録を置け、その一時ファイルと、一時ファイルの名前の形をした利用者のファイルは消えない
-  - `ndf-origin.json` だけがある形から移し替えをやり直すと、移行が終わる
+  - `O_TMPFILE` を使えない形でも記録を置け、来歴の記録の権限が `0o600` で、ほかの名前が増えない
+  - 移し先に移し元と同じデータと、今回の移し元を指す `ndf-origin.json` があり、ほかの名前が無い形（名前を付けた後に止まった）から移し替えをやり直すと、移行が終わる
   - 移し元に `ndf-origin.json` があれば、`migrate` が何もコピーせず移し元を消さずに止まり、そのファイルを移して打ち直すと移行が終わる
   - `read_origin` がリンクと決まった形でない記録を返さない
   - `holds_data` が一時ファイルの名前のリンクをデータとみなす
@@ -62,8 +62,8 @@
 
 ### Task 3: 保存先の表の位置の用意が来歴の記録を書く
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/places.py`・`plugins/ndf/src/ndf/core/durable.py::_align_store`・`plugins/ndf/tests/core/test_durable_store.py`
-- **変更内容:** 詳細設計の「保存先の表の位置の用意」の関数の仕様と分岐の条件のとおり。`_mark_state`・`_only_loop_records` を新設し、`prepare` から呼ぶ。`_make` は自分で作ったフォルダの番号を返す形に変え、`_mark_state` は開いたフォルダの番号と照合する。あわせて、今の `_align_store` に `placed` の分岐を足す。形の番号が 0 で、`format.json` が無く、来歴の記録が `placed` で、`dbos/` が無ければ、退避せずに `_write_format` で書く。今の `_read_format` は読めない `format.json` にも 0 を返すので、`format.json` が無いことを条件に入れる。`placed` の記録があり `format.json` が在るのに 0 と読めたときは、書き込みも退避もせずに `StoreNotNdf` で止まる（今の退避へ進めない）。`StoreNotNdf` は Task 4 で足すので、このタスクは Task 4 の後に進める（詳細設計の「保存先の用意の流れ」の `_align_store`）。この分岐が無いと、`places.prepare` が来歴の記録を書いた新しい保存先を、今の `_read_format` が古い保存先（0）と読んで退避する
+- **対象ファイル:** `plugins/ndf/src/ndf/core/places.py`・`plugins/ndf/src/ndf/core/durable.py::_format_is_ndf`・`plugins/ndf/src/ndf/core/durable.py::_hold_if_current`・`plugins/ndf/src/ndf/core/durable.py::_align_store`・`plugins/ndf/tests/core/test_durable_store.py`
+- **変更内容:** 詳細設計の「保存先の表の位置の用意」の関数の仕様と分岐の条件のとおり。`_mark_state`・`_only_loop_records` を新設し、`prepare` から呼ぶ。`placed` を書くかは、フォルダを自分で作ったかでなく、開いたフォルダの中身だけで決める（今の `_make` は変えない）。あわせて、`durable.py` に `_format_is_ndf` を足し、今の `_hold_if_current` と `_align_store` で使う。`format.json` があり NDF の形でなければ（形の番号が今のものでも `dbos` のキーが無いなど）、`_record_dbos` での書き直しも書き込みも退避もせずに `StoreNotNdf` で止まる。さらに、今の `_align_store` に `placed` の分岐を足す。形の番号が 0 で、`format.json` が無く、来歴の記録が `placed` で、`dbos/` が無ければ、退避せずに `_write_format` で書く。今の `_read_format` は読めない `format.json` にも 0 を返すので、`format.json` が無いことを条件に入れる。`StoreNotNdf` は Task 4 で足すので、このタスクは Task 4 の後に進める（詳細設計の「保存先の用意の流れ」の `_align_store`）。この分岐が無いと、`places.prepare` が来歴の記録を書いた新しい保存先を、今の `_read_format` が古い保存先（0）と読んで退避する
 - **満たす受け入れ条件:** 無し（条件 5 と決定 1 の材料を作る）
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは次のとおりである
   - 新しく作ったフォルダと、`loops/<名前>/record.jsonl` だけを持つフォルダには `placed` の記録が書かれる
@@ -73,8 +73,9 @@
   - `placed` の記録と `loops/<名前>/record.jsonl` だけを持つ保存先で `durable.session` を呼ぶと、退避されず、`loops/` が元の場所に残ったまま `format.json` が書かれる
   - `ndf-state` を空のディレクトリへのシンボリックリンクにすると、リンク先に来歴の記録が作られない
   - `placed` の記録と読めない `format.json` を持つ保存先で `StoreNotNdf` で止まり、`format.json` と `loops/` が元のパスに残る
+  - 形の番号が今のもので `dbos` のキーの無い `format.json` を持つ保存先で、共有で使う経路も `StoreNotNdf` で止まり、`format.json` が書き換えられない
   - `ndf-state` と同じパスに通常のファイルがあると、`places.prepare` が今と同じく `PlaceError` で止まる
-  - `loops/` と、代わりの経路（`O_TMPFILE` が使えない環境）で止まって残った来歴の一時ファイルを置いた保存先で、`places.prepare` と `durable.session` が止まらない
+  - フォルダを作った後、開く前に中身を持つ別のディレクトリへ差し替えると、来歴の記録を書かない
 
   この時点の保存先の用意は、`_align_store` の `placed` の分岐のほかは記録を読まない
 
@@ -91,7 +92,7 @@
 ### Task 5: 保存先の用意の最初に、NDF の保存先と見分けられるかを確かめる
 
 - **対象ファイル:** `plugins/ndf/contracts/domains/ndf-files.json`・`plugins/ndf/src/ndf/core/durable.py`・`plugins/ndf/tests/core/test_durable_store.py`
-- **変更内容:** 表に `ndf-state` の行と列 `legacy`・`match` を足す（設計書の決定 2）。`Seen`・`_ndf_names`・`_format_is_ndf`・`_judge_store`・`_seen_store` を新設する。`prepare_store` の繰り返しの各回の最初に `_seen_store` を呼ぶ（決定 1・決定 3 の最初の確かめ）
+- **変更内容:** 表に `ndf-state` の行と列 `legacy`・`match` を足す（設計書の決定 2）。`Seen`・`_ndf_names`・`_judge_store`・`_seen_store` を新設する（`_format_is_ndf` は Task 3 で足したものを使う）。`prepare_store` の繰り返しの各回の最初に `_seen_store` を呼ぶ（決定 1・決定 3 の最初の確かめ）
 - **満たす受け入れ条件:** 5160:1・5160:2・5160:3・5160:4
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは、設計書のテスト設計の次の行である
   - 1・I1、2・I2、2・I2・決定 3、3、4
@@ -130,7 +131,7 @@
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 来歴の記録とロックのファイル | Task 1・2・3・4 | 5160:4・5160:6・5160:7・5160:8 | 610 | 1 | 無し | 3 |  |
+| 来歴の記録とロックのファイル | Task 1・2・4・3 | 5160:4・5160:6・5160:7・5160:8 | 610 | 1 | 無し | 3 |  |
 | 保存先の見分けと用意 | Task 5・6 | 5160:1・5160:2・5160:3・5160:4・5160:5・5160:7 | 540 | 2 | 来歴の記録とロックのファイル（保存先の見分けが来歴の記録（identity.read_origin）と StoreNotNdf・ロックのファイルの確かめ（durable_locks）を使う。来歴の記録を書く移し替えと保存先の表の位置の用意が先に無いと、10 系の保存先が止まる。同じ test_durable_store.py も触る） | 6 |  |
 
 ## 並列と直列

@@ -35,6 +35,8 @@
       "title": "保存先の表の位置の用意が来歴の記録を書く",
       "files": [
         "plugins/ndf/src/ndf/core/places.py",
+        "plugins/ndf/src/ndf/core/durable.py::_format_is_ndf",
+        "plugins/ndf/src/ndf/core/durable.py::_hold_if_current",
         "plugins/ndf/src/ndf/core/durable.py::_align_store",
         "plugins/ndf/tests/core/test_durable_store.py"
       ],
@@ -57,9 +59,7 @@
       "criteria": [
         "5160:4"
       ],
-      "after": [
-        "T3"
-      ]
+      "after": []
     },
     {
       "id": "T5",
@@ -106,8 +106,8 @@
       "tasks": [
         "T1",
         "T2",
-        "T3",
-        "T4"
+        "T4",
+        "T3"
       ],
       "after": []
     },
