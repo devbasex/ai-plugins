@@ -12,62 +12,98 @@ from ndf.core import issue_docs
 @pytest.mark.parametrize(
     ("path", "numbers"),
     [
-        ("issues/issue-75-design.md", {75}),
-        ("issues/issue-7-8-design-detail.md", {7, 8}),
-        ("issues/sub/issue-1-design.md", set()),
-        ("issues/issue-1-requirements.md", set()),
-        ("docs/issue-1-design.md", set()),
+        ("issues/75/design.md", {75}),
+        ("issues/7-8/design-detail.md", {7, 8}),
+        ("issues/7/design-runtime.md", {7}),
+        ("issues/7/sub/design.md", set()),
+        ("issues/75/requirements.md", set()),
+        ("issues/issue-75-design.md", set()),
+        ("issues/07/design.md", set()),
+        ("issues/1\uff12/design.md", set()),
+        ("issues/ai-dev-guideline/design.md", set()),
+        ("docs/75/design.md", set()),
     ],
 )
-def test_design_issues_reads_the_numbers_in_the_name(path: str, numbers: set[int]) -> None:
+def test_design_issues_reads_the_numbers_in_the_directory(path: str, numbers: set[int]) -> None:
     assert issue_docs.design_issues(path) == frozenset(numbers)
 
 
 def test_design_issues_compares_numbers_not_prefixes() -> None:
-    assert 7 not in issue_docs.design_issues("issues/issue-75-design.md")
+    assert 7 not in issue_docs.design_issues("issues/75/design.md")
 
 
 def test_plan_file_formats_the_issue_number() -> None:
-    assert issue_docs.plan_doc_path(12) == "issues/issue-12-plan.md"
+    assert issue_docs.plan_doc_path(12) == "issues/12/plan.md"
 
 
 @pytest.mark.parametrize(
     ("path", "numbers"),
     [
-        ("issues/issue-7-8-plan.md", {7, 8}),
-        ("issues/issue-78-plan.md", {78}),
-        ("issues/issue-7-design.md", set()),
-        ("issues/sub/issue-7-plan.md", set()),
-        ("issues/issue-7-plan-detail.md", set()),
+        ("issues/7-8/plan.md", {7, 8}),
+        ("issues/78/plan.md", {78}),
+        ("issues/7/design.md", set()),
+        ("issues/7/sub/plan.md", set()),
+        ("issues/7/plan-detail.md", set()),
+        ("issues/issue-7-plan.md", set()),
+        ("issues/7-8/plan.md\n", set()),
     ],
 )
-def test_plan_issues_reads_the_numbers_in_the_name(path: str, numbers: set[int]) -> None:
+def test_plan_issues_reads_the_numbers_in_the_directory(path: str, numbers: set[int]) -> None:
     assert issue_docs.plan_issues(path) == frozenset(numbers)
 
 
 @pytest.mark.parametrize(
     ("path", "number"),
     [
-        ("issues/issue-75-requirements.md", 75),
-        ("issues/issue-78-requirements.md", 78),
-        ("issues/issue-7-8-requirements.md", None),
-        ("issues/issue-007-requirements.md", None),
-        ("issues/issue-0-requirements.md", None),
-        ("issues/issue-7-design.md", None),
-        ("issues/issue-7-plan.md", None),
-        ("issues/sub/issue-7-requirements.md", None),
-        ("docs/issue-7-requirements.md", None),
-        ("issues/issue-1\uff12-requirements.md", None),
-        ("issues/issue-12-requirements.md\n", None),
+        ("issues/75/requirements.md", 75),
+        ("issues/78/requirements.md", 78),
+        ("issues/7-8/requirements.md", None),
+        ("issues/007/requirements.md", None),
+        ("issues/0/requirements.md", None),
+        ("issues/7/design.md", None),
+        ("issues/7/plan.md", None),
+        ("issues/7/sub/requirements.md", None),
+        ("docs/7/requirements.md", None),
+        ("issues/1\uff12/requirements.md", None),
+        ("issues/12/requirements.md\n", None),
+        ("issues/issue-12-requirements.md", None),
     ],
 )
-def test_requirements_issue_reads_the_single_number_in_the_name(path: str, number: Optional[int]) -> None:
+def test_requirements_issue_reads_the_single_number_in_the_directory(path: str, number: Optional[int]) -> None:
     assert issue_docs.requirements_issue(path) == number
 
 
 def test_requirements_path_is_read_back_as_the_same_number() -> None:
-    assert issue_docs.requirements_path(12) == "issues/issue-12-requirements.md"
+    assert issue_docs.requirements_path(12) == "issues/12/requirements.md"
     assert issue_docs.requirements_issue(issue_docs.requirements_path(12)) == 12
+
+
+@pytest.mark.parametrize(
+    ("path", "numbers"),
+    [
+        ("issues/7-8/plan.units.json", {7, 8}),
+        ("issues/7-8/plan.md", {7, 8}),
+        ("issues/7-8/design-detail.md", {7, 8}),
+        ("issues/7/requirements.md", {7}),
+        ("issues/7/telemetry.md", set()),
+        ("issues/issue-7-plan.md", set()),
+    ],
+)
+def test_document_issues_reads_the_numbers_of_a_known_document_in_the_directory(path: str, numbers: set[int]) -> None:
+    assert issue_docs.document_issues(path) == frozenset(numbers)
+
+
+def test_units_issues_and_design_only_issues_read_the_directory() -> None:
+    assert issue_docs.units_issues("issues/7-8/plan.units.json") == frozenset({7, 8})
+    assert issue_docs.units_issues("issues/issue-7-8-plan.units.json") == frozenset()
+    assert issue_docs.design_only_issues("issues/7/design.md") == frozenset({7})
+    assert issue_docs.design_only_issues("issues/7/design-detail.md") == frozenset()
+
+
+def test_is_design_or_detail_reads_the_directory() -> None:
+    assert issue_docs.is_design_or_detail("issues/7/design.md")
+    assert issue_docs.is_design_or_detail("issues/7/design-detail.md")
+    assert not issue_docs.is_design_or_detail("issues/issue-7-design.md")
 
 
 def _origin(number: int, repo: str = "o/r") -> str:

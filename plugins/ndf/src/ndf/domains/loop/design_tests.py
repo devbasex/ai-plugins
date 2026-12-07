@@ -2,7 +2,7 @@
 
     ndf loop design-tests (--issue <N>... | --design <パス>...)
 
-- `--issue` は HEAD の `issues/issue-<N>-design*.md` を、`--design` は作業場所のファイルを読む
+- `--issue` は HEAD の `issues/<N>/design*.md` を、`--design` は作業場所のファイルを読む
 - すべてある（改名の後の名前で見つけたものを含む）なら ok。HEAD に無い名前があれば check_failed、確かめられない
   名前だけが残れば incomplete で止まる。設計文書が無ければ not_applicable
 - 停止理由は名前ごとに items（`result` が missing など）と要約に全文で載せ、切り詰めない（#2118）
@@ -125,7 +125,7 @@ def _designs(g: git.Git, root: Path, a: argparse.Namespace) -> list[tuple[str, s
     rels = [
         r
         for r in g.run("ls-tree", "-r", "--name-only", "HEAD", "--", issue_docs.folder()).splitlines()
-        if want & issue_docs.design_issues(r)
+        if want & (issue_docs.design_issues(r) | issue_docs.design_issues(issue_docs.current_path(r)))
     ]
     return [(rel, g.run("show", f"HEAD:{rel}")) for rel in rels]
 
@@ -186,6 +186,11 @@ def add_parser(sub: Any) -> None:
     """`ndf loop` のサブコマンドの並びへ `design-tests` を足す。"""
     p = sub.add_parser("design-tests", help="設計に名前の出るテストが HEAD にあるかを判定する")
     where = p.add_mutually_exclusive_group(required=True)
-    where.add_argument("--issue", type=int, nargs="+", help="HEAD の issues/issue-<N>-design*.md を読む")
+    where.add_argument(
+        "--issue",
+        type=int,
+        nargs="+",
+        help="HEAD の設計書（issues/<番号の並び>/design*.md と、移行の前の issues/issue-<番号の並び>-design*.md）を、指定した Issue 番号で探して読む。issues/7-8/design.md は 7 と 8 のどちらを指定しても対象になる",
+    )
     where.add_argument("--design", nargs="+", help="作業場所の設計文書のパス")
     p.set_defaults(handler=run)

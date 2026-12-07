@@ -37,12 +37,13 @@ def base_commit(git: Git, remote: str, base: str) -> str:
 
 
 def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]:
-    """作業場所の `issues/` から、番号の要求仕様書をパスごとのバイト列で返す（追跡していないファイルを含む）。
+    """作業場所の `issues/<番号>/` から、番号の要求仕様書をパスごとのバイト列で返す（追跡していないファイルを含む）。
 
     ほかの利用者が用意・差し替え・書き換えできる名前は、内容を読まずに `RequirementsError("precondition")` で止まる。
     作業場所の根は祖先のリンクを検査しながら開き（`open_resolved`）、`issues/` はその記述子からリンクをたどらずに開く。
     `issues/` は所有者を問わずに開き（root の持ち物の読み取り専用のチェックアウトも読む）、`issues/` と祖先をほかの利用者が
     差し替えられないことを、候補を読む前に確かめる（候補を外されて、履歴や起点の古い要求仕様書へ進まないため）。
+    要求仕様書は `issues/<番号>/` の中にあるので、`issues/` から番号のディレクトリへ同じくリンクをたどらずに下りる。
     `issues/` が無いときも、根を同じく確かめてから無いとみなす。根そのものを開けなければ止まる
     （移された作業場所を「要求仕様書が無い」と読まない）。
     """
@@ -69,17 +70,31 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
                 worker_paths.check_unshared(top)
                 return {}
             worker_paths.check_unshared(wd)
-            paths = [
-                path for path in map(issue_docs.requirements_path, sorted(numbers)) if _recorded(wd.fd, posixpath.basename(path), names)
-            ]
-            # 書き込み権限と ACL は、本文を読むのと同じ記述子で確かめる（種類とオーナーは開く前にも確かめる）。`check_owned` を
-            # 重ねると、同じファイルの所属の判定（アカウントとグループの全件の列挙）が 2 回になる
-            found = {path: worker_paths.read_bytes(wd, posixpath.basename(path), trusted=True) for path in paths}
+            found: dict[str, Optional[bytes]] = {}
+            for number in sorted(numbers):
+                path = issue_docs.requirements_path(number)
+                found[path] = _read_requirements(stack, wd, path, names)
     except worker_paths.EntryUnsafe as exc:
         raise _unsafe(str(folder), f"{exc.name}（{exc.kind}）") from None
     except (worker_paths.EntryError, OSError) as exc:
         raise _unsafe(str(folder), str(exc)) from None
     return {path: raw for path, raw in found.items() if raw is not None}
+
+
+def _read_requirements(
+    stack: contextlib.ExitStack, wd: worker_paths.WorkDir, path: str, names: Callable[[int], set[str]]
+) -> Optional[bytes]:
+    """`issues/` の記述子 `wd` から、番号の Issue のディレクトリへ 1 階層下りて、その中の要求仕様書を読む。無ければ None。"""
+    directory, name = posixpath.split(posixpath.relpath(path, issue_docs.folder()))
+    if not _recorded(wd.fd, directory, names):
+        return None
+    issue_wd = stack.enter_context(worker_paths.open_existing_subdir(wd, directory))
+    worker_paths.check_unshared(issue_wd)
+    if not _recorded(issue_wd.fd, name, names):
+        return None
+    # 書き込み権限と ACL は、本文を読むのと同じ記述子で確かめる（種類とオーナーは開く前にも確かめる）。`check_owned` を
+    # 重ねると、同じファイルの所属の判定（アカウントとグループの全件の列挙）が 2 回になる
+    return worker_paths.read_bytes(issue_wd, name, trusted=True)
 
 
 def _recorded(dir_fd: int, name: str, names: Callable[[int], set[str]]) -> bool:
@@ -98,7 +113,12 @@ def _recorded(dir_fd: int, name: str, names: Callable[[int], set[str]]) -> bool:
 
 
 def _folds_case(dir_fd: int, name: str, here: os.stat_result) -> bool:
-    """大文字と小文字を入れ替えた `name` が、`here` と同じエントリを指すか。"""
+    """大文字と小文字を入れ替えた `name` が、`here` と同じエントリを指すか。
+
+    番号のディレクトリ名（`7`）のように大文字と小文字の違いが無い名前は、別の名前の綴りで同じエントリを指すことが無いので、偽とする。
+    """
+    if name.swapcase() == name:
+        return False
     other = _entry_stat(dir_fd, name.swapcase())
     return other is not None and os.path.samestat(here, other)
 

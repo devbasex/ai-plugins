@@ -253,13 +253,13 @@ def _milestones(gh: github.GitHub, planned: Iterable[int], extra: Sequence[int])
 
 
 def _design_numbers(source: Source) -> set[int]:
-    """設計のある課題: 基のブランチの `issues/` の設計文書の番号と、開いた設計ブランチの PR の番号の和。"""
+    """設計のある課題: 基のブランチの `issues/<番号の並び>/` の設計文書の番号と、開いた設計ブランチの PR の番号の和。"""
     gh, git, base = source.gh, source.git, source.base
     done = git.fetch_branch(base.remote, base.branch)
     if done.returncode != 0:
         raise Stop("work_stopped", f"基のブランチ {base.ref} の取得に失敗した（{mask_urls(done.stderr.strip())}）")
-    paths = git.run("ls-tree", "--name-only", base.ref, f"{issue_docs.folder()}/").splitlines()
-    docs = {n for p in paths for n in issue_docs.design_issues(p.strip())}
+    paths = git.run("ls-tree", "-r", "--name-only", base.ref, f"{issue_docs.folder()}/").splitlines()
+    docs = {n for p in paths for n in issue_docs.design_issues(issue_docs.current_path(p.strip()))}
     heads = [str(p["head"]["ref"]) for p in gh.pages(f"/repos/{gh.repo}/pulls", {"state": "open"})]
     return docs | {n for h in heads if h.startswith(model.branch_prefix("design")) for n in model.design_branch_issues(h)}
 

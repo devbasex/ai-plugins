@@ -18,6 +18,9 @@ from ndf.core.plan.inputs_decide import body_lines, outside_fences
 from ndf.core.plan.issue_paths import (  # noqa: F401
     DESIGN_SUFFIX,
     DETAIL_SUFFIX,
+    ISSUE_DIR,
+    NAME,
+    NUMBER_SEQUENCE,
     PLAN_SUFFIX,
     PREFIX,
     REQUIREMENTS_SUFFIX,
@@ -35,15 +38,9 @@ from ndf.core.plan.issue_paths import (  # noqa: F401
     units_issues,
 )
 
-# Issue のディレクトリの名前（昇順の番号を `-` でつないだ並び）。ASCII の数字だけで、先頭に 0 を付けない
-_NUMBER_SEQUENCE = r"[1-9][0-9]*(?:-[1-9][0-9]*)*"
-# 番号の並びだけの名前（第 1 グループが並び。`\Z` で末尾の改行を受けない）
-ISSUE_DIR = re.compile(rf"({_NUMBER_SEQUENCE})\Z")
 # 文書の種類（旧い名前の接尾辞）と新しいファイルの名前。新しい名前は旧い接尾辞から先頭の `-` を除いたもの
 # （#5300 の決定 1。分けた設計書 `design-<主題>.md` は設計書の正規表現で受ける）
 KINDS = {suffix: suffix.removeprefix("-") for suffix in (REQUIREMENTS_SUFFIX, DESIGN_SUFFIX, DETAIL_SUFFIX, PLAN_SUFFIX, UNITS_SUFFIX)}
-# ディレクトリを持たない 1 つの名前（改行を含めない。`$` が末尾の改行の前に当たるのと同じ取りこぼしを避ける）
-NAME = r"[^/\r\n]+"
 
 
 @cache
@@ -55,7 +52,7 @@ def _new_shape() -> re.Pattern[str]:
 @cache
 def legacy_shape() -> re.Pattern[str]:
     """旧い形 `issues/issue-<番号の並び>-<残りの名前>`（第 1 グループが番号の並び、第 2 グループが残りの名前）。"""
-    return re.compile(f"{re.escape(folder())}/{re.escape(PREFIX)}({_NUMBER_SEQUENCE})-({NAME})")
+    return re.compile(f"{re.escape(folder())}/{re.escape(PREFIX)}({NUMBER_SEQUENCE})-({NAME})")
 
 
 def dir_name(numbers: Iterable[int]) -> str:

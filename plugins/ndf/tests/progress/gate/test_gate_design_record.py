@@ -46,7 +46,7 @@ def _unit_doc(*issues: int) -> dict:
 def _unit_item(name: str, issue: int, order: int) -> dict:
     return {
         "kind": "unit",
-        "file": f"issues/issue-{issue}-plan.units.json",
+        "file": f"issues/{issue}/plan.units.json",
         "name": name,
         "order": order,
         "merge": order,
@@ -62,9 +62,9 @@ def _unit_item(name: str, issue: int, order: int) -> dict:
 @pytest.fixture
 def work(repo):
     """単位のファイル（課題 7・8）をコミットしたスプリントの作業場所。HEAD の SHA を持つ。"""
-    (repo / "issues").mkdir()
     for n in (7, 8):
-        (repo / "issues" / f"issue-{n}-plan.units.json").write_text(json.dumps(_unit_doc(n)), encoding="utf-8")
+        (repo / "issues" / str(n)).mkdir(parents=True)
+        (repo / "issues" / str(n) / "plan.units.json").write_text(json.dumps(_unit_doc(n)), encoding="utf-8")
     git_sandbox.sh(repo, "add", "-A", identity=True)
     git_sandbox.sh(repo, "commit", "-q", "-m", "c", identity=True)
     return Git(repo).run("rev-parse", "HEAD").strip()
