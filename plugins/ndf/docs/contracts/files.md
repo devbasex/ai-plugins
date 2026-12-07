@@ -33,7 +33,10 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `instructions` | `ndf` repo:.ndf | `instructions.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `issue-items` | `ndf` repo:.ndf | `issue-items.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `issue-request` | `issue-request` env:.（NDF_ISSUE_REQUEST_FILE で差し替え） | `.` | exchange | — | 起票（M7） | kept | 公開 |
+| `issues-cleanup` | `ndf-var` main:.ndf/var | `issues-cleanup/<id>/` | record | — | ndf records issues cleanup（退避した文書と退避の記録。<id> は一覧の識別子。所有者だけの権限。役目を終えたら cleanup --purge が消す。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
 | `issues-list` | `ndf-var` main:.ndf/var | `issues-lists/<id>.json` | record | — | ndf records issues propose（人に聞く一覧。<id> は一覧の識別子。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
+| `issues-purge-report` | `ndf-var` main:.ndf/var | `issues-purge-reports/<id>.json` | exchange | — | ndf records issues cleanup --purge（利用者へ届ける、退避先に残した行と停止理由。<id> は実行ごとの識別子。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
+| `issues-purged` | `ndf-var` main:.ndf/var | `issues-purged.jsonl` | record | — | ndf records issues cleanup --purge（完全な削除の記録の SSOT。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
 | `issues-refusal-key` | `ndf-var` main:.ndf/var | `issues-refusal.key` | record | — | ndf records issues answer（拒否のキーの秘密の値。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
 | `launch` | `ndf` repo:.ndf | `launch.json` | ndf_settings | 追跡 | 人（Skill launch-config の承認の後の反映か、手の編集。#1959） | kept | 内部（予告なく変えてよい） |
 | `launch-answers` | `state-root` state:. | `launch-answers.jsonl` | record | — | 承認の質問への回答（hook launch-answer。#1959。追記だけ・所有者だけが読める） | kept | 公開 |

@@ -95,7 +95,8 @@
     {"level": "plan", "kind": "plan_completed", "actors": ["durable"], "scope": "table", "state": "completed"},
     {"level": "plan", "kind": "plan_cancelled", "actors": ["organizer"], "scope": "table", "state": "cancelled"},
     {"level": "repo", "kind": "issues_refused", "actors": ["conductor"], "scope": "table"},
-    {"level": "repo", "kind": "issues_purged", "actors": ["conductor"], "scope": "table"}
+    {"level": "repo", "kind": "issues_purged", "actors": ["conductor"], "scope": "table"},
+    {"level": "repo", "kind": "issues_restore_ordered", "actors": ["conductor"], "scope": "table"}
   ],
   "reason_required": ["disabled", "enabled", "retry", "reopened", "finish_held", "manual_finished", "scope_changed", "mode_raised", "cancelled", "request_closed", "idle_adjusted"],
   "gates": {

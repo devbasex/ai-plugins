@@ -321,6 +321,96 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "issues cleanup",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--list": {
+          "type": "string",
+          "description": "退避するときに渡す、承認した一覧の識別子（cleanup --list <ID>）。追跡していないファイルを退避して中身を確かめる。--purge・--machine・--due とは一緒に渡さない"
+        },
+        "--purge": {
+          "type": "boolean",
+          "description": "完全に削除するときに渡す（cleanup --purge --machine <ID> か cleanup --purge --due）。完了か中止になったスプリントの、退避した文書を完全に削除する。--list とは一緒に渡さない"
+        },
+        "--machine": {
+          "type": "string",
+          "description": "--purge と一緒に渡す（--due とどちらか一方）。このスプリントの一覧だけを扱う"
+        },
+        "--due": {
+          "type": "boolean",
+          "description": "--purge と一緒に渡す（--machine とどちらか一方）。続きの必要な一覧をすべて扱う"
+        },
+        "--report-file": {
+          "type": "boolean",
+          "description": "--purge と一緒にだけ渡せる。残した行と停止理由をファイルに書く（背景の起動）"
+        },
+        "--lock-fd": {
+          "type": "integer",
+          "description": "--purge と一緒にだけ渡せる。呼び出し元が取って引き継いだ一覧の保存先のロックの記述子"
+        }
+      },
+      "required": [
+        "subcommand"
+      ],
+      "dependentRequired": {
+        "--machine": [
+          "--purge"
+        ],
+        "--due": [
+          "--purge"
+        ],
+        "--report-file": [
+          "--purge"
+        ],
+        "--lock-fd": [
+          "--purge"
+        ]
+      },
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "--list"
+              ]
+            },
+            {
+              "required": [
+                "--machine"
+              ]
+            },
+            {
+              "required": [
+                "--due"
+              ]
+            }
+          ]
+        },
+        {
+          "oneOf": [
+            {
+              "required": [
+                "--list"
+              ]
+            },
+            {
+              "required": [
+                "--purge"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "issues migrate",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -395,6 +485,51 @@
       "required": [
         "subcommand",
         "--operation"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "issues restore",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--list": {
+          "type": "string",
+          "description": "退避した一覧の識別子（片付けの結果の restore に書いたもの）"
+        },
+        "--row": {
+          "type": "integer",
+          "description": "元のパスへ戻す一覧の行の番号"
+        },
+        "--by": {
+          "type": "string",
+          "description": "元のパスへ戻すと回答した人の名前（記録に残す）"
+        },
+        "--via": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "lane"
+          ],
+          "description": "戻す指示を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）。answer の --via と同じ"
+        },
+        "--answer-id": {
+          "type": "string",
+          "description": "レーンに届いた質問のリクエストの ID。--via lane の場合は必須で、省くと何も動かさない"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--list",
+        "--row",
+        "--by",
+        "--via"
       ]
     },
     {

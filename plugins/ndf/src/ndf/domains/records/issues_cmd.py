@@ -2,7 +2,8 @@
 
 `check` は、作業場所の `issues/` の走査（`issues_scan`）と GitHub の Issue の開閉を読み、`issues_decide` へ渡して、閉じた Issue の
 文書と旧い形のファイルを知らせる。何も書き換えない。開閉を読めなかったときは読めなかったことを知らせ、文書が残っていないとは言わない。
-`migrate` は `issues_migrate` に、人に聞く一覧の `propose` と回答の `answer` は `issues_ask` にある。
+`migrate` は `issues_migrate` に、人に聞く一覧の `propose` と回答の `answer` は `issues_ask` に、追跡していないファイルの退避は
+`issues_cleanup` に、退避した文書の完全な削除は `issues_purge` にある（`cleanup`・`purge`・`due_lists` はここから呼ぶ）。
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from ndf import cli
 from ndf.adapters import github
@@ -20,8 +21,11 @@ from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.records import issues_ask, issues_decide
+from ndf.domains.records import issues_ask, issues_conditions, issues_decide
+from ndf.domains.records.issues_cleanup import cleanup_list as cleanup
+from ndf.domains.records.issues_cleanup import RestoreOrder, restore_row
 from ndf.domains.records.issues_migrate import migrate
+from ndf.domains.records.issues_purge import due_lists, purge
 from ndf.domains.records.issues_scan import TOOL, ScanError, scan
 from ndf.progress import store
 
@@ -31,21 +35,26 @@ def issue_states(hub: GitHub, numbers: Iterable[int]) -> tuple[dict[int, bool], 
     wanted = sorted(set(numbers))
     if not wanted:
         return {}, frozenset()
-    got, unread = hub.aliased_partial({str(n): f"issue(number: {n}) {{ state }}" for n in wanted})
+    got, unread = hub.aliased_partial({str(n): issues_conditions.issue_selection(n) for n in wanted})
     missed = {int(name) for u in unread for name in u.names}
     closed: dict[int, bool] = {}
     for n in wanted:
-        node = got[str(n)]
-        if n in missed or not isinstance(node, dict) or not isinstance(node.get("state"), str):
+        state = None if n in missed else issues_conditions.closed_of(got[str(n)])
+        if state is None:
             missed.add(n)
         else:
-            closed[n] = node["state"].upper() == "CLOSED"
+            closed[n] = state
     return closed, frozenset(missed)
 
 
 def repo_hub(root: Path) -> GitHub:
     """`root` のリモートの GitHub。テストが差し替える。"""
     return GitHub(Git(root).remote_repo(), github.client())
+
+
+def named_hub(repo: str) -> GitHub:
+    """`<所有者>/<リポジトリ>` の GitHub。テストが差し替える。"""
+    return GitHub(repo, github.client())
 
 
 def _repo_key(hub: GitHub) -> str:
@@ -162,7 +171,7 @@ def _propose_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     except issues_ask.AskError as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)
     req = issues_ask.Proposal(args.operation, args.path, dest, ver, args.machine, os.environ.get("NDF_MACHINE_ID"))
-    return _with_store(where, lambda st: issues_ask.propose_list(st, where, req, hub=lambda repo: GitHub(repo, github.client())))
+    return _with_store(where, lambda st: issues_ask.propose_list(st, where, req, hub=named_hub))
 
 
 def _answer_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -170,6 +179,85 @@ def _answer_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     reply = issues_ask.Reply(args.list, args.sha256, args.value, args.by, args.via, args.answer_id)
     env = os.environ.get("NDF_MACHINE_ID")
     return _with_store(main, lambda st: issues_ask.answer(st, reply, machine_env=env, main_dir=main))
+
+
+def _cleanup_misuse(args: argparse.Namespace) -> Optional[str]:
+    """`cleanup` の引数の組の誤り。`--list`（退避）と `--purge`（完全な削除）は、受ける引数が違う。"""
+    targets = (args.machine is not None) + args.due
+    if args.purge:
+        return None if targets == 1 else "--purge には --machine か --due のどちらか 1 つを渡す"
+    if targets or args.report_file or args.lock_fd is not None:
+        return "--machine・--due・--report-file・--lock-fd は --purge と一緒に渡す"
+    return None
+
+
+def _cleanup_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    wrong = _cleanup_misuse(args)
+    if wrong is not None:
+        return result.stopped(TOOL, "invalid", wrong)
+    main = places.main_dir(root)
+    if not args.purge:
+        return _with_store(main, lambda st: cleanup(args.list, st=st, main_dir=main, hub=named_hub))
+    return _with_store(
+        main,
+        lambda st: purge(st, main, named_hub, args.machine, report_file=args.report_file, lock_fd=args.lock_fd),
+    )
+
+
+def _restore_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    main = places.main_dir(root)
+    order = RestoreOrder(args.by, args.via, args.answer_id)
+    return _with_store(main, lambda st: restore_row(args.list, args.row, order, st=st, main_dir=main))
+
+
+def _add_cleanup_parser(issues: Any) -> None:
+    """`issues cleanup` の引数を登録する（#5300 の決定 5）。
+
+    退避は `cleanup --list <ID>`、完全な削除は `cleanup --purge --machine <ID>` か `cleanup --purge --due` で、`--report-file` と
+    `--lock-fd` は完全な削除にだけ足せる。引数のスキーマにも同じ組を表す（`ndf_one_of` の 2 つの組と `ndf_requires`）。"""
+    c = issues.add_parser("cleanup")
+    what = c.add_mutually_exclusive_group(required=True)
+    listed = what.add_argument(
+        "--list",
+        help="退避するときに渡す、承認した一覧の識別子（cleanup --list <ID>）。追跡していないファイルを退避して中身を確かめる。"
+        "--purge・--machine・--due とは一緒に渡さない",
+    )
+    purge = what.add_argument(
+        "--purge",
+        action="store_true",
+        help="完全に削除するときに渡す（cleanup --purge --machine <ID> か cleanup --purge --due）。完了か中止になったスプリントの、"
+        "退避した文書を完全に削除する。--list とは一緒に渡さない",
+    )
+    target = c.add_mutually_exclusive_group()
+    machine = target.add_argument(cli.MACHINE, help="--purge と一緒に渡す（--due とどちらか一方）。このスプリントの一覧だけを扱う")
+    due = target.add_argument(
+        "--due", action="store_true", help="--purge と一緒に渡す（--machine とどちらか一方）。続きの必要な一覧をすべて扱う"
+    )
+    report = c.add_argument(
+        "--report-file", action="store_true", help="--purge と一緒にだけ渡せる。残した行と停止理由をファイルに書く（背景の起動）"
+    )
+    lock = c.add_argument(
+        "--lock-fd", type=int, help="--purge と一緒にだけ渡せる。呼び出し元が取って引き継いだ一覧の保存先のロックの記述子"
+    )
+    # 引数のスキーマ: --list か --purge のどちらか 1 つ、かつ --list・--machine・--due のどれか 1 つ（--purge には対象が 1 つ必要）
+    purge.ndf_one_of = ("--list", "--purge")
+    for action in (listed, machine, due):
+        action.ndf_one_of = ("--list", cli.MACHINE, "--due")
+    for action in (machine, due, report, lock):
+        action.ndf_requires = ("--purge",)
+    c.set_defaults(handler=_cleanup_cmd)
+    r = issues.add_parser("restore")
+    r.add_argument("--list", required=True, help="退避した一覧の識別子（片付けの結果の restore に書いたもの）")
+    r.add_argument("--row", required=True, type=int, help="元のパスへ戻す一覧の行の番号")
+    r.add_argument("--by", required=True, help="元のパスへ戻すと回答した人の名前（記録に残す）")
+    r.add_argument(
+        "--via",
+        required=True,
+        choices=issues_decide.VIAS,
+        help="戻す指示を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）。answer の --via と同じ",
+    )
+    r.add_argument("--answer-id", help="レーンに届いた質問のリクエストの ID。--via lane の場合は必須で、省くと何も動かさない")
+    r.set_defaults(handler=_restore_cmd)
 
 
 def _add_ask_parsers(issues: Any) -> None:
@@ -205,8 +293,11 @@ def _add_ask_parsers(issues: Any) -> None:
     a.set_defaults(handler=_answer_cmd)
 
 
+__all__ = ["add_parsers", "check", "cleanup", "due_lists", "issue_states", "migrate", "purge"]
+
+
 def add_parsers(sub: Any) -> None:
-    """`records issues check`・`migrate`・`propose`・`answer` の引数を登録する。"""
+    """`records issues check`・`migrate`・`propose`・`answer`・`cleanup`・`restore` の引数を登録する。"""
     issues = sub.add_parser("issues").add_subparsers(dest="action", required=True)
     c = issues.add_parser("check")
     c.add_argument(
@@ -222,3 +313,4 @@ def add_parsers(sub: Any) -> None:
     m.add_argument(cli.DRY_RUN, action="store_true", help="何も書かずに、移すファイルと残すファイルだけを返す")
     m.set_defaults(handler=_migrate_cmd)
     _add_ask_parsers(issues)
+    _add_cleanup_parser(issues)

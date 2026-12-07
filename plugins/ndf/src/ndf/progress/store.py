@@ -676,9 +676,9 @@ def read_sprint_definitions(conn: sa.Connection, repo: str) -> dict[str, tuple[i
     return {r.machine_id: (r.rev, r.definition) for r in rows}
 
 
-def read_events_of_kind(conn: sa.Connection, machine_ids: Collection[str], kind: str) -> dict[str, list[model.Event]]:
-    """ステートマシンの ID → 種類 `kind` の事象（番号の順）。SQL は 1 回で、当たる事象の無い ID は持たない。"""
-    q = sa.select(EVENTS).where(EVENTS.c.machine_id.in_(list(machine_ids)), EVENTS.c.kind == kind)
+def read_events_of_kind(conn: sa.Connection, machine_ids: Collection[str], kind: str, after: int = 0) -> dict[str, list[model.Event]]:
+    """ステートマシンの ID → 種類 `kind` の事象（番号の順、`seq > after`）。SQL は 1 回で、当たる事象の無い ID は持たない。"""
+    q = sa.select(EVENTS).where(EVENTS.c.machine_id.in_(list(machine_ids)), EVENTS.c.kind == kind, EVENTS.c.seq > after)
     found: dict[str, list[model.Event]] = {}
     for row in conn.execute(q.order_by(EVENTS.c.machine_id, EVENTS.c.seq)):
         found.setdefault(row.machine_id, []).append(_event(row))

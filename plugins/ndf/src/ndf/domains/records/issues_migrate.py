@@ -38,10 +38,10 @@ class MigrateError(ScanError):
 
 
 _MIGRATE_DIR = "issues-migrate"
-_RECORD = "record.json"
+RECORD = "record.json"
 _LOCK = "migrate.lock"
 _MIGRATE_MESSAGE = "Refactor: issues/ の文書を Issue ごとのディレクトリへ移す（名前の変更だけ）"
-_NOREPLACE_UNSUPPORTED = "noreplace_unsupported"
+NOREPLACE_UNSUPPORTED = "noreplace_unsupported"
 _STAGING_PREFIX = ".ndf-migrate-dir-"
 _STAGING_NAME = re.compile(re.escape(_STAGING_PREFIX) + r"[0-9a-f]{16}")
 _STAGES = frozenset({issues_decide.BUILT, issues_decide.BRANCHED, issues_decide.INDEXED, issues_decide.ROLLING_BACK, issues_decide.DONE})
@@ -146,9 +146,9 @@ def _load_record(root: Path) -> Optional[MigrateRecord]:
         wd = _open_record_dir(stack, root, create=False)
         if wd is None:
             return None
-        where = wd.path / _RECORD
+        where = wd.path / RECORD
         try:
-            data = worker_paths.read_bytes(wd, _RECORD, owned=True)
+            data = worker_paths.read_bytes(wd, RECORD, owned=True)
             if data is None:
                 return None
             record = _record_from(json.loads(data))
@@ -164,7 +164,7 @@ def _save_record(root: Path, record: MigrateRecord) -> None:
     with contextlib.ExitStack() as stack:
         wd = _open_record_dir(stack, root, create=True)
         assert wd is not None
-        worker_paths.write_file(wd, _RECORD, json.dumps(dataclasses.asdict(record), ensure_ascii=False), private=True)
+        worker_paths.write_file(wd, RECORD, json.dumps(dataclasses.asdict(record), ensure_ascii=False), private=True)
 
 
 @contextlib.contextmanager
@@ -541,7 +541,7 @@ def _roll_back(root: Path, git: Git, record: MigrateRecord) -> MigrateRecord:
             + ", ".join(sorted(b for _, b in both)),
         )
     _move_checked_out_branch(git, record, record.head, record.commit, "issues の移行を戻す")
-    unmovable = {**record.unmovable, **{m.source: _NOREPLACE_UNSUPPORTED for m in record.moves}}
+    unmovable = {**record.unmovable, **{m.source: NOREPLACE_UNSUPPORTED for m in record.moves}}
     return MigrateRecord(record.head, record.commit, issues_decide.DONE, (), unmovable, root=record.root, ref=record.ref)
 
 
@@ -602,7 +602,7 @@ def _rollback_preview(root: Path, record: MigrateRecord) -> dict[str, Any]:
     """`rolling_back` の記録での `--dry-run`。移す予定ではなく、戻す組（`noreplace_unsupported`）と戻せない組（`conflict`）を返す。"""
     stuck = _stuck_sources(root, record)
     rows = [
-        {"path": m.source, "target": m.target, "reason": "conflict" if m.source in stuck else _NOREPLACE_UNSUPPORTED} for m in record.moves
+        {"path": m.source, "target": m.target, "reason": "conflict" if m.source in stuck else NOREPLACE_UNSUPPORTED} for m in record.moves
     ]
     return _migrate_report(root, [], rows, dry_run=True)
 
@@ -690,7 +690,7 @@ def _remove_created_dir(issues: worker_paths.WorkDir, name: str, made: Optional[
 def _finish_rollback(root: Path, git: Git, record: MigrateRecord) -> list[dict[str, str]]:
     done = _roll_back(root, git, record)
     _save_record(root, done)
-    return [{"path": m.source, "target": m.target, "reason": _NOREPLACE_UNSUPPORTED} for m in record.moves]
+    return [{"path": m.source, "target": m.target, "reason": NOREPLACE_UNSUPPORTED} for m in record.moves]
 
 
 def _legacy_numbers(path: str) -> list[int]:
@@ -735,7 +735,7 @@ def _run_migrate(root: Path, *, in_main: bool, dry_run: bool) -> dict[str, Any]:
             "precondition",
             f"ブランチが移行の記録のどのコミットも指していないか、記録と別のブランチをチェックアウトしている（記録のブランチ {record.ref}・"
             f"元の HEAD {record.head}・作ったコミット {record.commit}、今のブランチ {ref}・{head}）。"
-            f"ブランチを戻すか、記録（{root / places.relpath('ndf-tmp') / _MIGRATE_DIR / _RECORD}）を確かめて消してからもう一度実行する",
+            f"ブランチを戻すか、記録（{root / places.relpath('ndf-tmp') / _MIGRATE_DIR / RECORD}）を確かめて消してからもう一度実行する",
         )
     if record is not None and steps and steps[0] != "build":
         _check_commit(git, record)
@@ -768,13 +768,13 @@ def _run_migrate(root: Path, *, in_main: bool, dry_run: bool) -> dict[str, Any]:
                 head,
                 issues_decide.DONE,
                 (),
-                {**unmovable, **{m.source: _NOREPLACE_UNSUPPORTED for m in plan.ready}},
+                {**unmovable, **{m.source: NOREPLACE_UNSUPPORTED for m in plan.ready}},
                 root=str(root),
                 ref=ref,
             ),
         )
         return _migrate_report(
-            root, [], [*left, *({"path": m.source, "target": m.target, "reason": _NOREPLACE_UNSUPPORTED} for m in plan.ready)]
+            root, [], [*left, *({"path": m.source, "target": m.target, "reason": NOREPLACE_UNSUPPORTED} for m in plan.ready)]
         )
     commit = commit_moves(git, head, [(m.source, m.target) for m in plan.ready])
     built = MigrateRecord(head, commit, issues_decide.BUILT, plan.ready, unmovable, root=str(root), ref=ref)

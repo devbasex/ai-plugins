@@ -281,6 +281,7 @@ def test_propose_refuses_a_spec_destination_that_was_deleted(root: Path, st: sto
 
 
 def test_propose_does_not_resend_a_list_answered_while_asking_github(root: Path, st: store.Store, sprint: str) -> None:
+    """回答は一覧の保存先のロックを待たないので、propose が GitHub に照会している間にも記録でき、その一覧は返し直さない。"""
     hub = FakeHub()
     first = _cleanup(st, root, sprint, hub)
     hub.during = lambda: _answer(st, root, first)  # 照会の間に回答が記録された

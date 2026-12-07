@@ -131,7 +131,7 @@ def _inside(root: Path, path: Path, what: str) -> None:
         raise ScanError("precondition", f"{what} が作業場所の外を指すので読まない")
 
 
-def _glossary_settings(root: Path) -> tuple[list[GlossaryRef], list[str]]:
+def glossary_settings(root: Path) -> tuple[list[GlossaryRef], list[str]]:
     """用語集の `pending_source` に残った参照と、検査の対象パス（`check.paths`）。設定が無ければどちらも空。
 
     設定と `source` は作業場所の中にあるときだけ読む。設定は 1 回だけ解析し、保存先と対象パスの両方をそこから求める。"""
@@ -165,7 +165,7 @@ def scan(root: Path, *, digests: bool = False, head: Optional[str] = None) -> Sc
     head_rows = _git_entries(git, "ls-tree", "-r", tree=(head,)) if head else []
     indexed = frozenset(p for _, _, p in index_rows)
     in_head = frozenset(p for _, _, p in head_rows)
-    refs, globs = _glossary_settings(root)
+    refs, globs = glossary_settings(root)
     terms: dict[str, list[str]] = {p: [] for p in paths}
     for ref in refs:
         if ref.path in terms:
