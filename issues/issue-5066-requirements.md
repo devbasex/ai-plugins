@@ -47,7 +47,7 @@
 
 ## 再現手順
 
-1. メインディレクトリで、リリースの PR に `ndf document-rebuild gate --gate release --pr <番号>` を打つ
+1. メインディレクトリで、リリースの PR に `ndf document-rebuild gate --gate release --pr <番号> --material <承認資料> --state-dir <保存先> --out <結果ファイル>` を打つ（`<承認資料>` は、その PR の承認資料のファイル。`<保存先>` と `<結果ファイル>` は、確認の作業用のディレクトリと結果 JSON の書き先で、空のディレクトリと新しいファイル名を指定する）
 2. 確認の担当が動いている間に、別のプロセスがメインディレクトリへ Git が無視しないファイルを書く（例: `issues/issue-<番号>-requirements.md` を新しく作る）
 3. コマンドは、2 で書いたファイルを「直してよいファイルの外を変えた」として終了コード 6 で止まる
 
@@ -112,7 +112,7 @@
 | --- | --- |
 | テスト | `cd plugins/ndf && uv run --frozen --project . --all-extras pytest tests/domains/docrebuild -q` |
 | 静的解析・型検査 | `uv sync --frozen --all-extras --group lint` の後に `bash scripts/check-lint.sh` |
-| 手動確認 | リリース後に、並列開発計画でほかのレーンが動いている間にリリースの承認資料を確かめ、ほかのレーンのファイルで止まらないことを見る |
+| 手動確認 | リリース後に、並列開発計画でほかのレーンが動いている間に、メインディレクトリで `ndf document-rebuild gate --gate release --pr <番号> --material <承認資料> --state-dir <保存先> --out <結果ファイル>` を打ち、結果ファイルの欠けにほかのレーンのファイルが挙がらないことを見る |
 
 ## 未決
 
