@@ -128,7 +128,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| （文書） | レビューで 6 つの文書がリンクし本文をコピーしていないことを読む | — | — |
+| （文書） | 受け入れ条件 1 が挙げる 6 つの文書（`restart` の SKILL.md・`relay.md`・`relay-accounts.md`・`context-window.md`・`handoff.md`・`parallel.md`）について、基準の本文が `context-window.md` の 1 つのセクションだけにあり、ほかの 5 つが本文をコピーせずにリンクしていることを、レビューで読む | — | — |
 
 ## `ndf relay context resolve`
 
@@ -241,7 +241,7 @@ plugins/ndf/
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `decide` | 質問の止まりの保持・API キーの子の停止・拒否の上限 | これまでどおり（`_overriding`） |
-| `decide` | 回答待ちの質問がある | これまでどおり（`_question`）。`reopen`・`fallback` より先なので I3 を守る |
+| `decide` | 回答待ちの質問がある | これまでどおり（`_question`）。`reopen`・`fallback` より先なので I3（回答待ちの質問がある間は、どの経路でも起動しない）を守る |
 | `decide` | 利用上限・認証の失敗 | これまでどおり（`account`、`why="account"`） |
 | `decide` | **`confirm` がある** | **`confirm_pick` か `confirm_wait`** |
 | `decide` | `next_block` がある | `switch`（`why="over_limit"`）。静かな時間を待つのはこれまでどおり |
@@ -251,7 +251,7 @@ plugins/ndf/
 | `decide` | 運用上限を超えた | `handover`（1 回だけ。I6 の `handover_asked`） |
 | `decide` | 無応答 | `restart`（`why="stalled"`） |
 
-- `confirm` を `next_block` より先に置くのは、確認の画面が出ている子は応答を書けず、ブロックも出ないためである。質問より後に置くのは、確認の画面の間は質問を出せないので、順を入れ替えても結果が同じで、I3 の守りを先頭に保てるためである
+- `confirm` を `next_block` より先に置くのは、確認の画面が出ている子は応答を書けず、ブロックも出ないためである。質問より後に置くのは、確認の画面の間は質問を出せないので、順を入れ替えても結果が同じで、I3 の守り（回答待ちの質問がある間は起動しない）を判定の先頭に保てるためである
 - 停止シグナルファイル（I3・受け入れ条件 14）は、手を打つ側（`_before_start`）がこれまでどおり読むので、判定の順には足さない
 
 ### 異常系の処理
@@ -294,7 +294,7 @@ plugins/ndf/
 | `_launch_choice` | `wrapper.py` | 変更（`_cut_choice` を改名） | `(self, sec: Optional[Section]) -> Choice` | 子を起動する直前のアカウントの判定。見回りと同じ `account_decide.choose("running", …)` を、見回りが保存した使用率で呼ぶ。呼ぶのは `_start` の中の 1 か所だけにする（下の箇条） |
 | `_on_switch` | `wrapper.py` | 変更 | シグネチャは変えない | 新しい会話の起動の前に、渡していない入力を新しい会話へ移す（`_carry_to`）。中止の指示があれば起動せずに止まる |
 | `_on_resume`・`_on_handover` | `wrapper.py` | 変更 | シグネチャは変えない | 子を止めた後に `_write_handoff_line` を呼ぶ。アカウントの判定は自分では呼ばず、`_start` に任せる |
-| `_relaunch` | `wrapper.py` | 変更 | `(self, step, sec, choice, reason, handover_asked) -> Optional[Ended]`（変えない） | `_before_start(update=True, deadline=…)` で更新する（I2）。復旧の手は `recover_seconds` の期限を渡す |
+| `_relaunch` | `wrapper.py` | 変更 | `(self, step, sec, choice, reason, handover_asked) -> Optional[Ended]`（変えない） | `_before_start(update=True, deadline=…)` で更新する（I2）。復旧の手（異常終了・無応答・アカウントの切り替えで起動し直す手。設計書の決定 8 の表の「作業が止まっている復旧」の行）は `recover_seconds` の期限を渡し、ほかの手は期限を渡さない |
 | `_before_start` | `wrapper.py` | 変更 | `(self, update: bool, at: str, deadline: Optional[float] = None) -> Optional[Ended]` | 期限を `_update_plugin` へ渡す。期限を過ぎたら前のセグメントの起動先のまま続ける |
 | `_start` | `wrapper.py` | 変更 | シグネチャは変えない | 回答の受け渡しを除くすべての起動で、子を起動する直前に `_launch_choice` を呼び、選んだアカウントで起動する。起動の行に `route`・`why`・`fallback`・`launch_id`・`context_tokens`・`plugin`・`update`・`handoff_write` を書く。`set_launch(…, reopen=True)` を書く。`req.deliver` なら受理の環境変数を渡す。`_version_notice` で最初の入力に知らせを足すか、知らせの保存を書く |
 | `_first_start` | `wrapper.py` | 変更 | シグネチャは変えない | ハブが渡した起動の要求（`signals.take_reopen`）があれば、`_first_route` で開く会話を決める。このときは復旧の経路として、`wrapper.json` の前のセグメントの起動先を読み、`recover_seconds` の期限を `_before_start` へ渡す（下の箇条）。端末で `--resume <ID>` なら、その ID の保存を引く |
@@ -378,7 +378,7 @@ plugins/ndf/
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `_first_route` | 対象の作業の保存か新しく渡された入力に中止の指示があり、対象の会話がある | 対象の会話を `--resume` し、中止の指示だけを送る。超過でも引継ぎを頼まない。この `--resume` に失敗したら、`_on_fallback` が新しい会話を起動せず、`precondition` で止まる（下の異常系の表）。保存は残す |
-| `_first_route` | 中止の指示があり、対象の会話が無い | これまでどおり新しい会話を起動し、渡された入力を送る。開き直す会話が無いので、中止で止める作業の文脈も無い |
+| `_first_route` | 中止の指示があり、対象の会話が無い | これまでどおり新しい会話を起動し、新しく渡された入力をそのまま送る（新しく渡された入力に中止の指示があれば、それも含めて送る）。開き直す会話が無いので、中止で止める作業の文脈も無い |
 | `_first_route` | 要求の `why` が `confirm` | 記録した会話を `--resume`。文脈の量を読まない。最初の入力はその会話の保存（無ければ送らない）。失敗しても戻らない |
 | `_first_route` | 要求の `why` が `restart` で内側 | 直前の会話を `--resume`。最初の入力は保存した入力か、無ければ決定 13 の続きの文 |
 | `_first_route` | 要求の `why` が `restart` で超過 | 直前の会話を `--resume`。最初の入力は引継ぎのリクエスト。保存した入力は送らない（`ndf-next` の切り替えで移す） |
@@ -510,7 +510,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `Updater.__call__` | 新しい結果があればコマンドを打たず `shared`。ロックを待つ間に別の結果が書かれたら取った後に `shared` | `fresh_seconds` ちょうど | 鍵が 1 つでも違う結果は使わない |
 | `Updater._update` | 期限の内なら更新 | — | 期限を過ぎると `timeout` で一覧を読み直さない。差し替えたコマンドを止めたまま `timeout` を返した後も、同じ鍵の 2 本目の `Updater` はロックを取れず、コマンドを終わらせると取れる（時計とコマンドは差し替え、本物の時間は待たない） |
-| `_relaunch` | `account`・`restart`・`handover`・`reopen`・レーンの起動で更新の手が呼ばれる。回答では呼ばない | 復旧の手だけ `recover_seconds` を渡す | 失敗しても起動する |
+| `_relaunch` | `account`・`restart`・`handover`・`reopen`・レーンの起動で更新の手が呼ばれる。回答では呼ばない | 復旧の手（異常終了・無応答・アカウントの切り替え）だけ `recover_seconds` を渡す | 失敗しても起動する |
 | `_first_start` | ハブ経由の最初の起動でも `recover_seconds` を渡す（決定 8） | — | 上の「ラッパーの起動（開き直し・失敗からの戻り・ログ）」の `_first_start` の行 |
 
 ## UserPromptSubmit の hook
@@ -617,7 +617,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | 回答の保存の `sent` の起動の子とラッパーが両方終わっている | `pending_input.sent_status` で分ける。受理済みなら `entered` を書いて返し、受理が不明なら上の手順で `unknown_at`・知らせ・`unknown`・`notified_at` を書いて返す。未送達なら `not_entered` を返し、保存は次の起動のために残す |
 | 上限に達した | これまでどおり `not_entered` |
 
-**利用者とオーガナイザーが解決する操作**: 知らせの 1 行は次の手順を案内する。どのコマンドも、`pending show` で見た `sent` の起動の ID を `--sent` で渡す。どのコマンドも、まず会話の ID と、消すことになる `from` の元の会話の ID を、すべて `valid_session_id` で確かめる。解決したパスが保存先の直下の通常のファイルでなければ、たどらず、変えず、消さない（`pending show` と同じ）。そのうえで、`notify_unknown` と同じ会話のロックの中で次の 4 つを確かめ、1 つでも外れれば保存を変えずに理由を返す。
+**利用者とオーガナイザーが解決する操作**: 知らせの 1 行は次の手順を案内する。どのコマンドも、`pending show` で見た `sent` の起動の ID を `--sent` で渡す。どのコマンドも、まず会話の ID と、消すことになる `from` の元（保存の項目 `from` に並ぶ、入力を移してきた元の会話の保存のファイル。以下も同じ）の会話の ID を、すべて `valid_session_id` で確かめる。解決したパスが保存先の直下の通常のファイルでなければ、たどらず、変えず、消さない（`pending show` と同じ）。そのうえで、`notify_unknown` と同じ会話のロックの中で次の 4 つを確かめ、1 つでも外れれば保存を変えずに理由を返す。
 
 - 保存の `sent` がまだその起動を指している（外れれば `sent_changed`）
 - `sent` に `unknown_at` がある（外れれば `not_unknown`。受理が不明と決まっていない保存は、ラッパーの通常の照合に任せる）
