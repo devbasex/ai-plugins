@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 from typing import NamedTuple, Optional
 
 from ndf.progress.lane import rules
@@ -92,9 +91,8 @@ def lift_candidates(view: PlanView, lanes: Lanes) -> list[LiftCandidate]:
 
 def _view_without(view: PlanView, candidate: LiftCandidate) -> PlanView:
     """候補の `ref` を `after` から除いた計画。前後の鎖は検査が作り直すので、別の参照が支える辺は残る。"""
-    spec = view.lanes[candidate.lane]
-    after = tuple(a for a in spec.after if a != candidate.ref)
-    return dataclasses.replace(view, lanes={**view.lanes, candidate.lane: dataclasses.replace(spec, after=after)})
+    after = tuple(a for a in view.lanes[candidate.lane].after if a != candidate.ref)
+    return view.with_after(candidate.lane, after)
 
 
 def lift_decide(view: PlanView, lanes: Lanes) -> LiftDecision:

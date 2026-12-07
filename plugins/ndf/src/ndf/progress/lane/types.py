@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Optional
 
@@ -250,6 +250,10 @@ class PlanView:
         """
         declared = self.lanes[name].repo
         return declared if declared is not None else self.repo
+
+    def with_after(self, name: str, after: tuple[str, ...]) -> PlanView:
+        """レーン `name` の `after` を `after` に置き換えた計画。元の計画は変えない。"""
+        return replace(self, lanes={**self.lanes, name: replace(self.lanes[name], after=after)})
 
 
 @dataclass(frozen=True)
