@@ -44,8 +44,8 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `stop_marked` | `plugins/ndf/src/ndf/process_group.py` | 新設 | `stop_marked(name: str, value: str, since: float, *, grace_key: str = STOP_TREE, skip: Collection[int] = (), deadline: Optional[float] = None) -> MarkedStop` | 環境変数 `name` が `value` のプロセスを探し、SIGTERM・猶予・SIGKILL・探し直しで止め、結果を返す。探し直しは最初の探しの後に最大 3 回で、探しは合わせて 4 回までである。`deadline`（`time.monotonic()` の絶対の値）を渡されたら、探しと猶予の待ちをその時刻で打ち切る |
-| `_marked` | 同上 | 新設 | `_marked(name: str, value: str, since: float, skip: Collection[int], known: Collection[int]) -> tuple[list[psutil.Process], int]` | 同じ uid で `create_time() >= since` のプロセスのうち、マーカーが `value` のものと、環境を読めなかったものの数を返す |
+| `stop_marked` | `plugins/ndf/src/ndf/process_group.py` | 新設 | `stop_marked(name: str, value: str, since: float, *, grace_key: str = STOP_TREE, skip: Collection[int] = (), deadline: Optional[float] = None, group: Optional[int] = None, known: Collection[Ident] = ()) -> MarkedStop` | 環境変数 `name` が `value` のプロセスと、`group` を渡されたときはそのプロセスの組（pgid）の成員を探し、SIGTERM・猶予・SIGKILL・探し直しで止め、結果を返す。探し直しは最初の探しの後に最大 3 回で、探しは合わせて 4 回までである。`deadline`（`time.monotonic()` の絶対の値）を渡されたら、探し（一覧の取得と環境の読み取りを含む）と猶予の待ちをその時刻で打ち切る。`known` は前の呼び出しで止める対象と確かめたプロセスで、この呼び出しでも初めから対象に数える |
+| `_marked` | 同上 | 新設 | `_marked(name: str, value: str, since: float, skip: Collection[int], known: Collection[Ident], group: Optional[int]) -> tuple[list[psutil.Process], int]` | 同じ uid で `create_time() >= since` のプロセスのうち、マーカーが `value` のもの・組が `group` の成員（環境は読まない）・`known` に一致して残るものと、環境を読めなかったものの数を返す |
 | `_marker_of` | 同上 | 新設 | `_marker_of(proc: psutil.Process, name: str) -> Marker` | プロセスの環境を読み、`name` の値だけを返して環境を捨てる。読めなかった理由も返す |
 | `collect_stderr` | 同上 | 新設 | `collect_stderr(proc: subprocess.Popen, *, grace_key: str = STOP_TREE) -> str` | 止めた後の子の出力を猶予の秒を上限に回収し、標準エラーを返す。上限を超えたらパイプを閉じ、それまでの分を返す |
 | `grace_seconds` | 同上 | 新設 | `grace_seconds(grace_key: str = STOP_TREE) -> float` | 猶予の秒を返す（`_grace` の 1 つ目の値。ほかのモジュールが上限の表を直に読まずに済むようにする） |
@@ -61,6 +61,8 @@ plugins/ndf/
 
 `None` 1 つで返さず種類を分けるのは、`denied` と `gone` で呼ぶ側の数え方が逆になるためである。止める対象と分かっている子孫が読めなくなったとき（`known` かつ `denied`）を止まったと数えると、子孫が残っていても止め終えたと判断し、記録を消して次の実行を始めてしまう。
 
+`Ident` は `tuple[int, float]` で、プロセスの pid と作成時刻（`create_time()`）の組である。pid が使い回されても、作成時刻が違えば別のプロセスと分かる。
+
 `MarkedStop` は `@dataclass(frozen=True)` で、次の欄を持つ。
 
 | 欄 | 意味 |
@@ -70,24 +72,34 @@ plugins/ndf/
 | `unreadable: int` | 最初の探しで環境を読めなかった同じ利用者のプロセスの数 |
 | `stopped: tuple[int, ...]` | シグナルを送った pid |
 | `unconfirmed: bool` | 一覧を取れずに確かめられなかった。または、`deadline` までに止め終えたと確かめられなかった |
+| `known: tuple[Ident, ...]` | 止める対象と確かめ、まだ終わったと確かめていないプロセス。呼ぶ側は次の呼び出しの `known` に渡す |
 
 - `stop_marked`
   - 事前条件: `since` は子の記録の `created`（子のプロセスを OS が作った時刻）。`skip` は止めない pid（#4806 の見張りが自分と祖先を渡す。#5004 の呼び出しでは空）
-  - 事後条件: `done` が真なら、最後の探しで、マーカーを持つプロセスが 0 で、一覧の取得も失敗していない。`done` が偽なら `left` か `unconfirmed` のどちらかが立つ
+  - 事後条件: `done` が真なら、最後の探しで、マーカーを持つプロセス・`group` の成員（`skip` を除く）・`known` のプロセスがどれも 0 で、一覧の取得も失敗していない。`done` が偽なら `left` か `unconfirmed` のどちらかが立つ
   - 副作用: 同じ uid で `since` 以後に作られたプロセスの環境を読む（値は判定の後に捨てる）。シグナルを送る。ログへ `stopped` の pid と数を出す
 - `collect_stderr`
   - 事前条件: `proc` は止める手順を済ませた子
   - 事後条件: `proc` の標準出力と標準エラーのパイプは閉じている
   - 副作用: パイプを閉じる
 
-止めた結果を 3 つに分ける規則は設計書の決定 4 にある。2 回目以降の探しで `AccessDenied` を返したプロセスは、前の探しでマーカーを持つと分かったもの（`known`）なら残りに数え、初めて見るものなら `unreadable` に数えて止めない（上の `Marker` の表）。
+止めた結果を 3 つに分ける規則は設計書の決定 4 にある。`AccessDenied` を返したプロセスは、止める対象と確かめたもの（`known`）なら残りに数え、初めて見るものなら `unreadable` に数えて止めない（上の `Marker` の表）。
+
+`known` は、1 つの呼び出しの中の探し直しと、呼び出しをまたいだ呼び直しの両方で引き継ぐ。
+
+- 呼び出しの中では、マーカーを確かめたプロセスと組の成員を `Ident` で `known` に足していく
+- 返すときは、終わったと確かめていない `known` を `MarkedStop.known` に入れる。#4806 の見張りは、30 秒後の呼び直しにこの値を渡す
+- `known` のプロセスは、`NoSuchProcess` を返すか、同じ pid の作成時刻が違う（別のプロセスに使い回された）と分かるまで、残りに数える。環境を読めなくても、組を移っても数える
+
+組の成員は、環境を読まずに組の番号（`os.getpgid(pid)`）で選ぶ。子が環境を初期化してマーカーを失っても、同じ組にいる間は止める対象に入る。`group` を渡すのは #4806 の見張りで、見張り自身の組の番号を渡す。見張り自身と祖先は `skip` で外す。#5004 の呼び出し（組を先に `stop_group` で止める）では None で、今と同じくマーカーだけを探す。
 
 `deadline` は、#4806 の設計の見張りが、止め始めてから `stop`（10 秒）の内に止め終えるために渡す。プロセスの一覧の取得にかかる時間も、この期限に含める。
 
-- 探しの前に期限を過ぎていれば、探さずに `done=False`・`unconfirmed=True` で返す
+- 探し（`_marked`。一覧の取得と環境の読み取り）は、デーモンのスレッドで行い、呼ぶ側は期限の残りだけ待つ（`threading.Event.wait`）。期限までに戻らなければ、その探しの結果を待たずに `done=False`・`unconfirmed=True` で返す。同期の一覧の取得や環境の読み取りが戻らなくても、期限を越えて待たないためである。残ったスレッドは結果を捨てる
+- 探しの前に期限を過ぎていれば、探さずに同じく返す
 - 猶予の待ち（`_wait_or_kill`）は、猶予と期限の残りの短い方で打ち切る。残りが猶予より短くても SIGKILL は送る
 - 探し直しの回数の上限（3 回）は今のまま残す。期限は回数より先に効く
-- `deadline` が None（#5004 の打ち切りとやり直しの前の停止）なら、今の回数の上限だけで終わる
+- `deadline` が None（#5004 の打ち切りとやり直しの前の停止）なら、スレッドを使わずに探し、今の回数の上限だけで終わる
 
 ### 異常系の処理
 
@@ -122,7 +134,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `stop_marked` | 一覧の差し替えに同じマーカーのプロセスが 2 つあると、両方に SIGTERM が届き、`done` が真 | 1 回目の停止の後に新しいマーカーのプロセスが現れると、それにも送る。4 回目の探しでも残れば `done` が偽で `left` が数を持つ。時計と一覧を差し替え、一覧の取得ごとに 4 秒進めて `deadline` を 10 秒後にすると、3 回目の探しの前に `unconfirmed` で返り、猶予の待ちは期限の残りで打ち切られる | 2 回目の探しで `known` のプロセスが `AccessDenied` なら残りに数え、`done` が偽。`known` のプロセスが `NoSuchProcess` なら止まったと数える。一覧の取得が例外なら `unconfirmed` |
+| `stop_marked` | 一覧の差し替えに同じマーカーのプロセスが 2 つあると、両方に SIGTERM が届き、`done` が真 | 1 回目の停止の後に新しいマーカーのプロセスが現れると、それにも送る。4 回目の探しでも残れば `done` が偽で `left` が数を持つ。時計と一覧を差し替え、一覧の取得ごとに 4 秒進めて `deadline` を 10 秒後にすると、3 回目の探しの前に `unconfirmed` で返り、猶予の待ちは期限の残りで打ち切られる。一覧の取得の差し替えが戻らないまま（止めた `Event` を待つ）、待ちの関数の差し替えが期限切れを返すと、`unconfirmed` で返る（本物の時間は待たない）。`group` を渡すと、マーカーの無い同じ組の成員にも SIGTERM が届き、成員が残れば `done` が偽 | 2 回目の探しで `known` のプロセスが `AccessDenied` なら残りに数え、`done` が偽。`known` のプロセスが `NoSuchProcess` なら止まったと数える。前の呼び出しの `MarkedStop.known` を渡した新しい呼び出しの最初の探しで、そのプロセスが `AccessDenied` なら `unreadable` でなく残りに数え、`done` が偽。同じ pid で作成時刻が違えば数えない。一覧の取得が例外なら `unconfirmed` |
 | `_marked` | 同じマーカーだけを返す | `create_time == since` のプロセスは対象に入り、`since` より前のものは環境も読まれない（`environ` の差し替えが呼ばれない） | 別の uid は読まない。マーカーの無いプロセス・別の値は返さない |
 | `_marker_of` | 値を `found` で返す | 名前が無ければ `absent` | `AccessDenied` で `denied`、`NoSuchProcess` で `gone`。秘密に見える値を環境に入れても、ログ・例外の文に出ない |
 | `collect_stderr` | 上限の内に終われば標準エラーを返す | — | `communicate` の差し替えが `TimeoutExpired` を上げると、パイプを閉じて途中の分を返す |

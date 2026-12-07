@@ -99,16 +99,23 @@ plugins/ndf/
   - 事前条件: `module_command` の形で、新しいセッションで起動され、知らせのパイプの fd を `pass_fds` で受け取っている。環境に `NDF_STEP_LAUNCH` がある
   - 事後条件: コマンドが終わり、親が生きていたか、マーカーを持つプロセスがほかに残っていない。終了コードかシグナルはコマンドと同じ
   - 副作用: コマンドの起動（知らせのパイプは渡さない）・記録の書き込み・シグナル・知らせのパイプへの書き込み・標準エラーへの 1 行
-  - SIGTERM を受けたら（親がステップの上限で打ち切るとき・利用者が見張りを止めたとき）、ハンドラーは印を立てるだけにする。主の見回りは印を見て、決定 4 と同じ手順でコマンドを止める。止め終えたら `die_like` でコマンドと同じ終わり方で終わる。止め終えたと確かめられなければ、下の「止め終えたと確かめられないとき」に進む
+  - SIGTERM を受けたら（親がステップの上限で打ち切るとき・利用者が見張りを止めたとき）、ハンドラーは印を立てるだけにする。主の見回りは印を見て、決定 4 と同じ手順でコマンドを止める。止め終えたら、知らせのパイプへ `stopped` を書いてから `die_like` でコマンドと同じ終わり方で終わる。止め終えたと確かめられなければ、下の「止め終えたと確かめられないとき」に進む
 - `claim`・`renew`
   - 副作用: ロックのファイル（`steps/.lock`）と記録の書き込み（`files.write_json`。一時ファイルを書いてから置き換える）
 
-止める手順（`expired`・`taken`・SIGTERM のどれでも同じ）は、止め始めた時点の `time.monotonic() + stop` を絶対の期限にし、`process_group.stop_marked` の引数 `deadline` に渡す。`stop_marked` は、プロセスの一覧の取得・猶予の待ち・探し直しのすべてをこの期限で打ち切る（#5004 の詳細設計）。そのため、一覧の取得に時間がかかっても、止める手順は `stop`（10 秒）を超えない。
+止める手順（`expired`・`taken`・SIGTERM のどれでも同じ）は、`process_group.stop_marked` を 1 回呼ぶ。止める対象は、設計書の決定 4 のとおり、見張りと同じプロセスの組の成員と、起動のマーカーが一致するプロセスの和である。
+
+- 引数 `group` に見張り自身の組の番号を渡す。組に残ったまま環境を初期化した子（マーカーを持たない）も、止める対象と最後の確かめに入る
+- 引数 `skip` に見張り自身と祖先を渡す
+- 引数 `deadline` に、止め始めた時点の `time.monotonic() + stop` を渡す。`stop_marked` は、一覧の取得・環境の読み取り・猶予の待ち・探し直しのすべてをこの期限で打ち切る（#5004 の詳細設計）。そのため、一覧の取得が戻らなくても、止める手順は `stop`（10 秒）を超えない
+- 引数 `known` に、前の呼び出しの `MarkedStop.known` を渡す（最初は空）。止める対象と確かめた子が、次の呼び出しで環境を読めなくなっても、残りに数え続けるためである
+
+`stop_targets` は、`stop_marked` が対象を選ぶときの規則（組とマーカーの和から自分と祖先を除く）を純粋な関数として切り出したもので、`stop_marked` の中の選び方と同じ規則をテストで縛る。
 
 止め終えたと確かめられないとき（`stop_marked` が `done` でない）は、次のとおりにする。
 
 - 知らせのパイプへ `stop_unconfirmed` を書き、標準エラーへ残りの数を 1 行書く
-- 終わらずに、記録の `launch` が自分と同じ間は `seen` の更新を続ける（設計書の決定 4）。あわせて、更新の間隔（30 秒）ごとに新しい期限で `stop_marked` を呼び直す
+- 終わらずに、記録の `launch` が自分と同じ間は `seen` の更新を続ける（設計書の決定 4）。あわせて、更新の間隔（30 秒）ごとに新しい期限で `stop_marked` を呼び直す。呼び直しには、前の呼び出しの `MarkedStop.known` を渡す
 - 呼び直しで止め終えたと確かめられたら、ロックの中で記録の `launch` が自分と同じときだけ記録を消し、`die_like` で終わる。親はこの時点で戻っていることがある（下の「ステップの起動と知らせ」）ので、記録を消すのは見張りの役目にする
 - 記録の `launch` が自分と違うと分かったら（外された・引き継がれた）、更新をやめ、止める試みだけを続ける
 
@@ -130,7 +137,7 @@ plugins/ndf/
 | `renew` | ロックの上限・`OSError` | 保存先の遅れ・障害 | `held`・`write_json` | 例外を外へ出さずに `("failed", None)` を返す。書き込みのスレッドは最後に更新できた時刻を変えない | 無し | 次の間隔で再び試す |
 | `main` | 経過が「期限 − 更新の間隔」に達した | 保存先の障害・一時停止 | `patrol_decide` | 止める（`stop_targets`→ SIGTERM・猶予・SIGKILL・探し直し）。止め終えたら `expired` を知らせる | 親が `interrupted`「ステップ <ステップ> は見張りが止めた（expired）」 | やり直しで流し直す |
 | `main` | `renew` が `taken`（引き継がれた・外された） | 別のやり直しが予約した | `renew` の返り | 同上で、理由は `taken` | 同上（taken） | 同上 |
-| `main` | SIGTERM を受けた | 親のステップの上限・利用者の停止 | ハンドラーの印 | 決定 4 と同じ手順で止め、止め終えたら `die_like` で終わる。知らせは書かない | 親の今の打ち切りの結果（`interrupted`「N 秒で打ち切った」） | やり直しで流し直す |
+| `main` | SIGTERM を受けた | 親のステップの上限・利用者の停止 | ハンドラーの印 | 決定 4 と同じ手順で止め、止め終えたら `stopped` を知らせてから `die_like` で終わる | 親の今の打ち切りの結果（`interrupted`「N 秒で打ち切った」） | やり直しで流し直す |
 | `main` | `stop` の内に止め終えたと確かめられない | 止まらないプロセス | `stop_marked` の返り | `stop_unconfirmed` を知らせ、標準エラーへ 1 行。終わらずに、更新と止める試みを 30 秒ごとに続ける。止め終えたら自分の記録を消して終わる | 親が待ちの途中で `interrupted`（stop_unconfirmed）を返す | 記録は見張りが動く間残り、次のやり直しは `active`・`lease` で止まる |
 | `notify` | `OSError`（`EPIPE`） | 親が先に落ちた | `os.write` | 無視して続ける | 無し | 無し |
 
@@ -165,7 +172,7 @@ plugins/ndf/
 | 期限の値 | 設定値 | `plugins/ndf/contracts/limits/plan.child-lease.json`（親が読み、見張りへ引数で渡す） | `seconds` 120・`interval` 30・`stop` 10・`lock` 10 |
 | 見回りの間隔 | 定数 | `lease.py` の `PATROL_SECONDS` | 1 |
 | ロックのファイル | 定数 | `lease.py` の `LOCK_NAME` | `.lock`（`steps/` の下） |
-| 知らせの理由 | 定数 | `lease.py` の `LOST`・`EXPIRED`・`TAKEN`・`STOP_UNCONFIRMED` | `lost`・`expired`・`taken`・`stop_unconfirmed` |
+| 知らせの理由 | 定数 | `lease.py` の `LOST`・`EXPIRED`・`TAKEN`・`STOP_UNCONFIRMED`・`STOPPED` | `lost`・`expired`・`taken`・`stop_unconfirmed`・`stopped` |
 
 見回りの間隔を設定にしないのは、期限との余り（20 秒）の内訳として決定 2 が決めた値だからである。
 
@@ -192,7 +199,7 @@ plugins/ndf/
 | `held` | `core/durable_locks.py` の `try_flock`・`wait_lock` | `grep -rn 'LOCK_NB' plugins/ndf/src` | 使えない。`durable_locks` は上限の表と `durable` の例外を読み込み、見張りの起動を重くする。取り方は同じ形（`LOCK_NB` を繰り返す）にする |
 | `machine_marks` | `core/route/lint.py` の `machine_identity` | `grep -rn 'boot_id' plugins/ndf/src` | 使えない。`psutil` を読み込み、名前空間を `readlink` の文字列で返す。設計書は inode の番号で比べる |
 | `claim`・`renew` | `core/plan/files.py` の `write_json` | `files.py` を読んだ | 使う（標準ライブラリだけを読む） |
-| `stop_targets` に続く停止 | `process_group.stop_marked`（#5004 の詳細設計） | #5004 の詳細設計 | 使う。止めるときだけ関数の中で読み込み、引数 `skip` に自分と祖先を、引数 `deadline` に止め始めた時点の `time.monotonic() + stop` を渡す。#5004 の設計の段階の `stop_marked` には期限の引数が無く、3 秒の猶予を伴う停止を探し直しのたびに繰り返せるので、この設計で `deadline` を足す |
+| `stop_targets` に続く停止 | `process_group.stop_marked`（#5004 の詳細設計） | #5004 の詳細設計 | 使う。止めるときだけ関数の中で読み込み、引数 `group` に自分の組の番号を、`skip` に自分と祖先を、`deadline` に止め始めた時点の `time.monotonic() + stop` を、`known` に前の呼び出しの `MarkedStop.known` を渡す。#5004 の設計の段階の `stop_marked` には期限の引数が無く、3 秒の猶予を伴う停止を探し直しのたびに繰り返せるので、この設計で `deadline` を足す |
 | `die_like` | `domains/relay/cli_account.py` の `signal.raise_signal` | `grep -rn 'raise_signal' plugins/ndf/src` | 同じ形を使う（既定の扱いに戻してから自分へ送る）。SIGKILL・SIGSTOP は扱いを戻さずに送る |
 
 ### 単体テストの観点
@@ -208,7 +215,7 @@ plugins/ndf/
 | `die_like` | `os.kill`・`signal.signal`・`os._exit` を差し替え、`("signal", 15)` で扱いを既定に戻してから自分へ 15 を送る | `("signal", 9)` では `signal.signal` を呼ばずに自分へ 9 を送る（監視が猶予の後に SIGKILL で子を止めた場合） | `("signal", 9)` で `signal.signal` を呼ぶように壊すと落ちる |
 | `boottime`・`clock` | `CLOCK_BOOTTIME` があれば `boottime` はその値 | `time` から `CLOCK_BOOTTIME` を消すと `boottime` は None、`clock` は `time.monotonic` の値 | — |
 | `claim`・`renew`（時計と識別値の無い OS） | `boottime` と `machine_marks` を両方 None に差し替えても、受け取りと更新が通り、`seen_boot` が null で `seen` が書かれる | — | どちらかが None で例外が出るように壊すと落ちる |
-| `main`（止める手順） | SIGTERM の印を立てると、`stop_marked` の差し替えが期限つきで呼ばれ、`done` なら `die_like` へ進む | `stop_marked` が `done` でなければ `stop_unconfirmed` を知らせ、更新を続け、次の呼び直しで `done` になると記録を消して終わる | 記録の `launch` が違えば、止め終えても記録を消さない |
+| `main`（止める手順） | SIGTERM の印を立てると、`stop_marked` の差し替えが期限・自分の組の番号つきで呼ばれ、`done` なら `stopped` を知らせてから `die_like` へ進む | `stop_marked` が `done` でなければ `stop_unconfirmed` を知らせ、更新を続ける。次の呼び直しには前の返りの `known` が渡り、`done` になると記録を消して終わる | 記録の `launch` が違えば、止め終えても記録を消さない |
 | `held` | 上限の内に取れれば真 | — | 取る関数を「取れない」に差し替えると、上限で偽を返し待ち続けない |
 
 ## やり直しの前の判定と予約（`core/plan/steps.py`）
@@ -345,7 +352,8 @@ plugins/ndf/
 - 見張りが終わったら、もう一度 `_read_notice` を呼び、知らせで結果を決める。知らせが無ければ今の読み方（`outcome_of`）で決める。どちらでも `_drop_if_ours` で記録を消す
 - 待ちの途中で `stop_unconfirmed` を読んだら、見張りの終わりを待たずに `interrupted`「ステップ <ステップ> は見張りが止めた（stop_unconfirmed）」を返す。見張りには触らず、記録も消さない。見張りは止める試みと更新を続け、止め終えたら自分で記録を消す（「見張り」の節）。親は自分の側のパイプを閉じてから返る
 - ステップの上限（`timeout`）を過ぎたら、見張りの組へまとめて送らず、見張りの pid にだけ SIGTERM を送る。見張りは SIGTERM を「止めて」の頼みとして受け、子孫を止め終えてから終わる（「見張り」の節）。組へ送ると見張りとコマンドが同時に止まり、見張りが止め終えたかを確かめられないためである
-- SIGTERM の後は、`stop` と見回りの間隔 2 回分（12 秒）を上限に、見張りの終わりか知らせを待つ。見張りが終わればこれまでの打ち切りの結果（`interrupted`「N 秒で打ち切った」）を返し、記録を消す。`stop_unconfirmed` を読んだら、上と同じく記録を残して返す
+- SIGTERM の後は、`stop` と見回りの間隔 2 回分（12 秒）を上限に、見張りの終わりか知らせを待つ。見張りが `stopped` を知らせてから終わったときだけ、これまでの打ち切りの結果（`interrupted`「N 秒で打ち切った」）を返し、記録を消す。`stop_unconfirmed` を読んだら、上と同じく記録を残して返す
+- 見張りが `stopped` を知らせずに終わったとき（外から強制的に止められたなど）は、子孫を止めたと確かめられないので、記録を消さずに次の代わりの手順へ進む
 - 上限の内に見張りが終わらず知らせも無ければ（見張りが応答しない）、#5004 の詳細設計の打ち切り（`stop_group` → `stop_marked` → `collect_stderr`）に進む。`stop_marked` には `time.monotonic() + stop` を `deadline` に渡す。`done` のときだけ記録を消し、でなければ記録を残して「（子孫 N 個を止められなかった）」を説明に足す。残った記録は、次のやり直しの判定（親が動いていれば `active`、落ちていれば回収）が扱う
 
 #5004 の詳細設計の `run` の「上限を超えた」の行（`stop_group` → `stop_marked` → `collect_stderr`）は、この設計で、見張りへの SIGTERM の後の代わりの手順になる。
@@ -384,7 +392,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `run` | 見張りの起動の差し替えが 1 回だけ呼ばれ、終わると自分の記録を消す | `probe` が済んでいれば予約が消え、見張りは起動しない | 見張りの起動が失敗すれば予約が消える。親の後始末は `launch` が違えば消さない |
 | `_read_notice` | `expired` の知らせで、子の終了コード 0・結果 `ok` でも `interrupted` | 知らせが無ければ今の読み方 | `launch` が違う知らせは無視する |
-| `_wait_watcher` | 見張りが終わる前に `stop_unconfirmed` を読むと、見張りの終わりを待たずに返し、記録を消さない | 上限を過ぎると見張りの pid にだけ SIGTERM が届き（組への送信の差し替えは呼ばれない）、見張りが終われば記録を消す | 12 秒の内に見張りが終わらないと、`stop_marked` の差し替えが `deadline` 付きで呼ばれ、`done` でなければ記録が残る |
+| `_wait_watcher` | 見張りが終わる前に `stop_unconfirmed` を読むと、見張りの終わりを待たずに返し、記録を消さない | 上限を過ぎると見張りの pid にだけ SIGTERM が届き（組への送信の差し替えは呼ばれない）、見張りが `stopped` を知らせて終われば記録を消す。`stopped` を知らせずに終わると、組の停止と `stop_marked` の差し替えが呼ばれ、`done` でなければ記録が残る | 12 秒の内に見張りが終わらないと、`stop_marked` の差し替えが `deadline` 付きで呼ばれ、`done` でなければ記録が残る |
 | `_after_lost` | 読み直した記録が別の予約なら `active` の `refused` | 記録が消えていれば（判定が `go`）、見張りの起動の差し替えを呼ばずに `interrupted`（lost）。見張りの終了コード 0 でも `ok` にならない | ロックの上限なら `locked`。記録が自分の予約のままなら消してから `interrupted` |
 | `_note_created` | `launch` が同じなら `created` を足し、ほかの欄を保つ | — | `launch` が違えば書かない |
 
@@ -539,7 +547,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `release` | `routes.retry` のコマンドに回答を入れて打つと、記録が退避先（0600）へ移り、解除の事象に `fingerprint` と回答が残り、中身は事象に無く、続く `ndf progress next` でステップが打たれる | 解除の事象の後に止まった状態から打ち直すと、事象を重ねずに retry まで進む。確定後に同じコマンドを打つと、工程が進んでいても成功を返し何も変えない。retry の事象の payload が解除の事象の番号を持つ。手順 2 の確かめを「未確定」に差し替え、排他を取るまでの間に別の打ち込みを確定させても、2 つ目は成功を返す | 設計書のテスト設計の決定 3 の行（パス・別の工程・`--confirm`・`reason`・バイト列・作業の排他・前の失敗の `--stop`）。`reason` が `active` の失敗を渡すと `invalid` で、事象も記録も変わらない |
+| `release` | `routes.retry` のコマンドに回答を入れて打つと、記録が退避先（0600）へ移り、解除の事象に `fingerprint` と回答が残り、中身は事象に無く、続く `ndf progress next` でステップが打たれる | 解除の事象の後に止まった状態から打ち直すと、事象を重ねずに retry まで進む。確定後に同じコマンドを打つと、工程が進んでいても成功を返し何も変えない。同じ記録で失敗が再発した後に前の解除と同じコマンドを打ち直すと、前の成功を返し、新しい失敗の記録は元の場所に残り、事象も増えない（この 2 つは別のテストで確かめる）。retry の事象の payload が解除の事象の番号を持つ。手順 2 の確かめを「未確定」に差し替え、排他を取るまでの間に別の打ち込みを確定させても、2 つ目は成功を返す | 設計書のテスト設計の決定 3 の行（パス・別の工程・`--confirm`・`reason`・バイト列・作業の排他・前の失敗の `--stop`）。`reason` が `active` の失敗を渡すと `invalid` で、事象も記録も変わらない |
 | `_retry_stopped` | 解除の途中でなければ今と同じ | `finish`・`cancel` は解除の途中でも受ける | 解除の途中の通常の `retry` と `--carry` は `invalid` |
 | `_add_stage_writes` | 3 つをそろえれば受ける | — | `--reason` が空白だけなら何も消さずに止まる |
 | `_move_aside` | 退避先が 0700、ファイルが 0600 | 同じ内容で失敗が再発しても、`--stop` の番号で名前が分かれる | — |
