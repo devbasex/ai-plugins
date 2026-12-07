@@ -26,7 +26,7 @@
 | --- | --- |
 | `提示したコミット:` | 承認するリリースの PR の HEAD の SHA |
 | `マージ先:` | PR のマージ先のブランチ |
-| `設定のバージョン:` | マージ先の NDF の設定のバージョン（コミットの SHA） |
+| `設定のバージョン:` | マージ先の NDF の設定ファイル `.ndf/project.json` の内容を識別する値（Git の blob ID。コミットの SHA ではない） |
 
 この 3 行を比べるのは、承認資料を読み手役に読ませるコマンド（`ndf document-rebuild gate --gate release`）と、承認資料を PR に示すコマンド（`release-steps present`）である。資料を作るコマンド（`release-steps materials`）は、3 行を「行頭から見出しで始め、値を `` ` `` で囲む」書き方で書く。
 
@@ -110,7 +110,7 @@
 | --- | --- |
 | テスト | `cd plugins/ndf && uv run --frozen --project . --all-extras pytest tests/domains/release tests/domains/docrebuild -q` |
 | 静的解析・型検査 | `uv sync --frozen --all-extras --group lint` の後に `bash scripts/check-lint.sh` |
-| 手動確認 | リリース後の次の版上げで、承認資料の 1 行を箇条書きに変えて `ndf document-rebuild gate --gate release` を打ち、表示が書き方の違いと例を示すことを見る（見た後は資料を元に戻す） |
+| 手動確認 | リリース後の次の版上げで、承認資料のファイルをコピーし、コピーの `提示したコミット:` の行を箇条書き（`` - 提示したコミット: `<SHA>` ``）に変える。`ndf document-rebuild gate --gate release --pr <版上げの PR の番号> --material <コピーした資料> --state-dir <空のディレクトリ> --out <結果ファイル>` を打ち、結果ファイルの `summary` が書き方の違いと例を示すことを見る（元の承認資料は変えない。見た後はコピーと保存先を消す） |
 
 ## 未決
 
