@@ -8,7 +8,11 @@
 from __future__ import annotations
 
 import fnmatch
-from collections.abc import Mapping, Sequence
+import sys
+from collections import deque
+from collections.abc import Iterable, Mapping, Sequence
+from re import _constants as sre  # noqa: PLC2701  # 標準の正規表現の構文木を読む（glob と旧い形の規則を同じ定義から組む）
+from re import _parser as sre_parser  # noqa: PLC2701
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -85,105 +89,150 @@ def stale_items(dirs: Sequence[IssueDir], closed: Mapping[int, bool], unread: fr
     return rows
 
 
-_STAR = "*"
-# 旧い形のパスの、番号の並びの後の状態（接頭辞の後の 1 文字目・番号の続き・`-` の直後・残りの名前）
-_FIRST, _DIGITS, _DASH, _NAME_STATE = "first", "digits", "dash", "name"
-_NOT_IN_NAME = "/\r\n"
+# 文字の範囲（両端を含むコードポイントの組）の並び
+_Chars = tuple[tuple[int, int], ...]
+_MAX_CHAR = sys.maxunicode
 
 
-def _glob_tokens(glob: str) -> list[str]:
-    """glob を `fnmatch` と同じ規則で 1 文字ずつの要素（`*`・`?`・`[...]`・1 文字）に分ける。閉じない `[` は文字として扱う。"""
-    tokens: list[str] = []
-    i = 0
-    while i < len(glob):
-        c = glob[i]
-        if c == "*":
-            while i < len(glob) and glob[i] == "*":
-                i += 1
-            tokens.append(_STAR)
-            continue
-        if c == "[":
-            j = i + 1
-            if j < len(glob) and glob[j] == "!":
-                j += 1
-            if j < len(glob) and glob[j] == "]":
-                j += 1
-            while j < len(glob) and glob[j] != "]":
-                j += 1
-            if j < len(glob):
-                tokens.append(glob[i : j + 1])
-                i = j + 1
-                continue
-        tokens.append(c)
-        i += 1
-    return tokens
+def _complement(chars: _Chars) -> _Chars:
+    out: list[tuple[int, int]] = []
+    low = 0
+    for lo, hi in sorted(chars):
+        if lo > low:
+            out.append((low, lo - 1))
+        low = max(low, hi + 1)
+    return (*out, (low, _MAX_CHAR)) if low <= _MAX_CHAR else tuple(out)
 
 
-def _token_matches(token: str, c: str) -> bool:
-    if token == "?":
-        return True
-    if len(token) > 1:
-        return fnmatch.fnmatchcase(c, token)
-    return token == c
+def _chars(op: Any, av: Any) -> Optional[_Chars]:
+    """1 文字に当たる要素の文字の範囲。1 文字の要素でなければ None。"""
+    if op is sre.LITERAL:
+        return ((av, av),)
+    if op is sre.NOT_LITERAL:
+        return _complement(((av, av),))
+    if op is sre.ANY:
+        return ((0, _MAX_CHAR),)
+    if op is not sre.IN:
+        return None
+    ranges: list[tuple[int, int]] = []
+    negate = False
+    for item_op, item_av in av:
+        if item_op is sre.NEGATE:
+            negate = True
+        elif item_op is sre.LITERAL:
+            ranges.append((item_av, item_av))
+        elif item_op is sre.RANGE:
+            ranges.append(item_av)
+        else:
+            raise ValueError(f"文字クラスの要素 {item_op} を扱えない")
+    return _complement(tuple(ranges)) if negate else tuple(ranges)
 
 
-def _legacy_steps(state: Any, c: str, prefix: str) -> list[Any]:
-    """旧い形のパス `<接頭辞><番号の並び>-<名前>` を読む非決定性の状態遷移。"""
-    if isinstance(state, int):
-        if prefix[state] != c:
-            return []
-        return [state + 1] if state + 1 < len(prefix) else [_FIRST]
-    if state == _FIRST:
-        return [_DIGITS] if c in "123456789" else []
-    if state == _DIGITS:
-        return [_DIGITS] if c.isascii() and c.isdigit() else [_DASH] if c == "-" else []
-    if c in _NOT_IN_NAME:
-        return []
-    return [_DIGITS, _NAME_STATE] if state == _DASH and c in "123456789" else [_NAME_STATE]
+class _Nfa:
+    """正規表現の構文木から組んだ非決定性の状態遷移（Thompson の構成）。"""
+
+    def __init__(self, pattern: str) -> None:
+        self.eps: list[list[int]] = []
+        self.edges: list[list[tuple[_Chars, int]]] = []
+        self.start = self._state()
+        self.final = self._build(sre_parser.parse(pattern), self.start)
+
+    def _state(self) -> int:
+        self.eps.append([])
+        self.edges.append([])
+        return len(self.eps) - 1
+
+    def _build(self, items: Any, start: int) -> int:
+        cur = start
+        for op, av in items:
+            cur = self._node(op, av, cur)
+        return cur
+
+    def _node(self, op: Any, av: Any, start: int) -> int:
+        chars = _chars(op, av)
+        if chars is not None:
+            end = self._state()
+            self.edges[start].append((chars, end))
+            return end
+        if op is sre.SUBPATTERN:
+            return self._build(av[3], start)
+        if op is sre.ATOMIC_GROUP:  # fnmatch.translate が速さのために使う。当たる文字列の集合は変えない
+            return self._build(av, start)
+        if op is sre.AT and av in (sre.AT_END_STRING, sre.AT_END):
+            return start
+        if op is sre.BRANCH:
+            end = self._state()
+            for alt in av[1]:
+                self.eps[self._build(alt, start)].append(end)
+            return end
+        if op in (sre.MAX_REPEAT, sre.MIN_REPEAT, sre.POSSESSIVE_REPEAT):
+            return self._repeat(*av, start)
+        raise ValueError(f"正規表現の要素 {op} を扱えない")
+
+    def _repeat(self, low: int, high: Any, body: Any, start: int) -> int:
+        cur = start
+        for _ in range(low):
+            cur = self._build(body, cur)
+        if high is sre.MAXREPEAT:
+            loop = self._state()
+            self.eps[cur].append(loop)
+            self.eps[self._build(body, loop)].append(loop)
+            return loop
+        end = self._state()
+        self.eps[cur].append(end)
+        for _ in range(high - low):
+            cur = self._build(body, cur)
+            self.eps[cur].append(end)
+        return end
+
+    def closure(self, states: Iterable[int]) -> frozenset[int]:
+        seen = set(states)
+        stack = list(seen)
+        while stack:
+            for t in self.eps[stack.pop()]:
+                if t not in seen:
+                    seen.add(t)
+                    stack.append(t)
+        return frozenset(seen)
+
+    def step(self, states: frozenset[int], c: int) -> frozenset[int]:
+        return self.closure(t for s in states for chars, t in self.edges[s] if any(lo <= c <= hi for lo, hi in chars))
 
 
-def _legacy_witness(glob: str) -> Optional[str]:
-    """glob と旧い形のパスの両方に当たるパスの 1 つ。無ければ None。
+def _overlap(left: str, right: str) -> Optional[str]:
+    """2 つの正規表現の両方に全体が当たる文字列の 1 つ。無ければ None。
 
-    glob の位置と旧い形の状態の組をたどって、文字クラス・`?`・`*` が許す文字と旧い形の規則が両立するかを確かめる。
-    文字は、glob と規則が区別する文字と、どちらも区別しない文字 1 つだけを試せば足りる。"""
-    prefix = f"{issue_docs.folder()}/{issue_docs.PREFIX}"
-    tokens = _glob_tokens(glob)
-    known = set(glob) | set(prefix) | set("0123456789-") | set(_NOT_IN_NAME)
-    alphabet = sorted(known) + [next(c for c in "x_~あ" if c not in known)]
-    start: tuple[int, Any] = (0, 0)
-    seen: dict[tuple[int, Any], str] = {start: ""}
-    queue = [start]
+    文字は、どちらかの範囲の端で区切った区間ごとに 1 つ（区間の先頭）を試せば足りる（区間の中の文字はどの遷移でも同じに扱われる）。"""
+    a, b = _Nfa(left), _Nfa(right)
+    bounds = {0}
+    for nfa in (a, b):
+        bounds |= {x for edges in nfa.edges for chars, _ in edges for lo, hi in chars for x in (lo, hi + 1) if x <= _MAX_CHAR}
+    alphabet = sorted(bounds)
+    first = (a.closure([a.start]), b.closure([b.start]))
+    seen = {first: ""}
+    queue = deque([first])
     while queue:
-        i, state = queue.pop(0)
-        path = seen[(i, state)]
-        if i == len(tokens) and state == _NAME_STATE:
-            return path
-        nexts: list[tuple[tuple[int, Any], str]] = []
-        if i < len(tokens):
-            token = tokens[i]
-            if token == _STAR:
-                nexts.append(((i + 1, state), path))
-            for c in alphabet:
-                if token == _STAR or _token_matches(token, c):
-                    nexts += [((i if token == _STAR else i + 1, s), path + c) for s in _legacy_steps(state, c, prefix)]
-        for key, text in nexts:
-            if key not in seen:
-                seen[key] = text
-                queue.append(key)
+        pair = queue.popleft()
+        if a.final in pair[0] and b.final in pair[1]:
+            return seen[pair]
+        for c in alphabet:
+            nxt = (a.step(pair[0], c), b.step(pair[1], c))
+            if nxt[0] and nxt[1] and nxt not in seen:
+                seen[nxt] = seen[pair] + chr(c)
+                queue.append(nxt)
     return None
 
 
 def _is_legacy_glob(glob: str) -> bool:
-    """用語集の検査の対象パスの glob が、旧い形のファイルに当たり、新しい形のファイルに当たらないか。
+    """用語集の検査の対象パスの glob が、旧い形のファイルに当たり、新しい形の文書に当たらないか。
 
-    旧い形に当たるかは、glob と旧い形のパスの規則の両方に当たるパスがあるかで決め、見つけたパスを旧い形のパスの定義
-    （`issue_docs.legacy_parts`）で確かめ直す（`issues/issue-53*-design.md`・`issues/issue-[0-9][0-9]-design.md` や任意の文書名も拾う）。"""
-    names = (*issue_docs.KINDS.values(), "design-decisions.md")
-    if any(fnmatch.fnmatchcase(f"{issue_docs.folder()}/1/{name}", glob) for name in names):
+    旧い形と新しい形は、パスを解析する側と同じ正規表現（`issue_docs.legacy_shape`・`issue_docs.current_shape`）で判定する。
+    glob は `fnmatch.translate` で正規表現にし、両方に当たるパスがあるかを確かめる。"""
+    pattern = fnmatch.translate(glob)
+    witness = _overlap(pattern, issue_docs.legacy_shape().pattern)
+    if witness is None or issue_docs.legacy_parts(witness) is None:
         return False
-    witness = _legacy_witness(glob)
-    return witness is not None and issue_docs.legacy_parts(witness) is not None
+    return _overlap(pattern, issue_docs.current_shape().pattern) is None
 
 
 def legacy_items(

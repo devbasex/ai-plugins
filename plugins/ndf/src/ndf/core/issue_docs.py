@@ -53,6 +53,12 @@ def _new_shape() -> re.Pattern[str]:
 
 
 @cache
+def current_shape() -> re.Pattern[str]:
+    """新しい形の文書 `issues/<番号の並び>/<名前>`（第 1 グループが番号の並び）。"""
+    return re.compile(f"{re.escape(folder())}/({_NUMBER_SEQUENCE})/{_NAME}")
+
+
+@cache
 def legacy_shape() -> re.Pattern[str]:
     """旧い形 `issues/issue-<番号の並び>-<残りの名前>`（第 1 グループが番号の並び、第 2 グループが残りの名前）。"""
     return re.compile(f"{re.escape(folder())}/{re.escape(PREFIX)}({_NUMBER_SEQUENCE})-({_NAME})")

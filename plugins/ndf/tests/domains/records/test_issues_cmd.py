@@ -152,13 +152,13 @@ def test_check_reports_legacy_glossary_references_and_globs(root: Path) -> None:
     _write(
         root,
         ".ndf/glossary.json",
-        json.dumps({"source": "g.json", "document": "g.md", "check": {"paths": ["issues/*-design.md", "issues/*/design.md"]}}),
+        json.dumps({"source": "g.json", "document": "g.md", "check": {"paths": ["issues/issue-*-design.md", "issues/*/design.md"]}}),
     )
     terms = [{"context": "c", "term": "語", "meaning": "m", "pending_source": "issues/issue-5-design.md"}]
     _write(root, "g.json", json.dumps({"contexts": [{"id": "c", "name": "c"}], "terms": terms}))
     got = _check([root], {root: FakeHub("o/r", {})})
     refs = _rows(got, "legacy_reference")
-    assert [(r["path"], r.get("term")) for r in refs] == [("issues/issue-5-design.md", "語"), ("issues/*-design.md", None)]
+    assert [(r["path"], r.get("term")) for r in refs] == [("issues/issue-5-design.md", "語"), ("issues/issue-*-design.md", None)]
 
 
 def test_check_stops_on_a_symlinked_issues_directory(root: Path, tmp_path: Path) -> None:
