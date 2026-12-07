@@ -92,10 +92,10 @@ def test_a_pattern_that_cannot_be_built_raises_value_error():
         build_merge_files(["!"])
 
 
-def test_this_repository_lists_the_six_paths():
-    # 受け入れ条件 10。設定のスキーマの検査も通る（受け入れ条件 1）
+def test_the_six_paths_pass_the_settings_schema_of_this_repository():
+    # 受け入れ条件 1。この設定へ一覧を書く受け入れ条件 10 は、導入済みの NDF が新しいキーを読めるようになるリリースの後に行う
     project = json.loads((REPO_ROOT / ".ndf" / "project.json").read_text(encoding="utf-8"))
-    assert tuple(project["workflow"]["merge_files"]) == THE_SIX
+    project["workflow"] = {**project["workflow"], "merge_files": list(THE_SIX)}
     assert contracts.schema_errors(project, "schemas/ndf-settings/project.schema.json") == []
 
 
@@ -179,6 +179,10 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
         "https://leaked1234567890@example.com/repo",
         'curl -H "Authorization: Bearer abcdefgh12345678" https://example.com',
         "x-access-token:leaked-value",
+        'curl -H "X-Access-Token: leaked-value" https://example.com',
+        'curl -H "x-access-token:   leaked-value" https://example.com',
+        "gh api --token=leaked-value repos/o/r",
+        "https://example.com/p?token=leaked-value",
     ],
     ids=[
         "token-shape",
@@ -189,6 +193,10 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
         "url-userinfo",
         "header-in-command",
         "x-access-token",
+        "x-access-token-header-in-command",
+        "x-access-token-with-spaces",
+        "option-in-command",
+        "url-query",
     ],
 )
 def test_a_line_holding_a_credential_is_neither_kept_nor_shown(tmp_path, line):
@@ -211,15 +219,36 @@ def test_a_root_file_that_looks_like_an_assignment_is_refused_with_a_hint(tmp_pa
     assert "expired" not in got.invalid
 
 
+def test_a_root_file_with_a_colon_is_refused_with_the_hint_that_actually_works(tmp_path):
+    # 案内どおり先頭に / を付けた `/authorization:example.json` は通る（上のパスの名前のテスト）
+    got = _loaded(tmp_path, ["authorization:example.json"])
+    assert got.files == () and got.invalid is not None and "[0] がルートのファイルを指すなら" in got.invalid
+
+
+def test_no_slash_hint_when_a_slash_would_not_help(tmp_path):
+    # トークンの形は / を付けても断るので、案内を出さない
+    got = _loaded(tmp_path, ["ghp_" + "A" * 36])
+    assert got.files == () and got.invalid is not None and "/<ファイル名>" not in got.invalid
+
+
 def test_a_root_file_written_with_a_leading_slash_is_kept(tmp_path):
     got = _loaded(tmp_path, ["/token=expired.json", "docs/a.md"])
     assert (got.files, got.invalid) == (("/token=expired.json", "docs/a.md"), None)
     assert build_merge_files(got.files).matches("token=expired.json")
 
 
-@pytest.mark.parametrize("name", ["fixtures/token=expired.json", "fixtures/authorization=example.json"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "fixtures/token=expired.json",
+        "fixtures/authorization=example.json",
+        "fixtures/http-authorization=example.json",
+        "fixtures/*authorization=example.json",
+        "/authorization:example.json",
+    ],
+)
 def test_an_assignment_like_name_inside_a_path_is_not_a_secret(tmp_path, name):
-    # 資格情報の名前もパスの途中に現れるので、行の先頭から書いた代入・認証ヘッダーだけを秘密とみなす
+    # 資格情報の名前はファイル名の一部にも現れるので、パスとして書いた語の `=`・`:` は代入やヘッダーとみなさない
     got = _loaded(tmp_path, [name, "docs/a.md"])
     assert (got.files, got.invalid) == ((name, "docs/a.md"), None)
 
