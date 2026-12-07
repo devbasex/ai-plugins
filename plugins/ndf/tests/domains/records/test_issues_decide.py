@@ -79,11 +79,11 @@ def test_stale_items_treats_a_number_without_a_state_as_unread() -> None:
 def test_legacy_items_lists_old_form_files_references_and_globs() -> None:
     files = [_file("issues/issue-7-design.md"), _file("issues/notes.md"), _file("issues/7/design.md")]
     refs = [GlossaryRef("語", "issues/issue-7-design.md"), GlossaryRef("新語", "issues/7/design.md")]
-    got = decide.legacy_items(files, refs, "/w", globs=("issues/issue-*-design.md", "issues/*/design.md", "issues/mvv-*.md"))
+    got = decide.legacy_items(files, refs, "/w", globs=("issues/*-design.md", "issues/*/design.md", "issues/mvv-*.md"))
     assert [(r["category"], r["path"]) for r in got] == [
         ("legacy_layout", "issues/issue-7-design.md"),
         ("legacy_reference", "issues/issue-7-design.md"),
-        ("legacy_reference", "issues/issue-*-design.md"),
+        ("legacy_reference", "issues/*-design.md"),
     ]
     assert got[1]["term"] == "語"
     assert all(r["root"] == "/w" for r in got)
@@ -103,6 +103,13 @@ def test_legacy_items_lists_old_form_files_references_and_globs() -> None:
 def test_legacy_items_reports_a_glob_narrowed_by_number_or_with_any_document_name(glob: str) -> None:
     got = decide.legacy_items([], [], None, globs=(glob, "issues/**/*.md"))
     assert [r["path"] for r in got] == [glob]
+
+
+def test_legacy_items_reports_every_current_setting_in_the_migration_table() -> None:
+    old = ("issues/*-requirements.md", "issues/*-design.md", "issues/*-design-decisions.md", "issues/*-design-detail.md")
+    new = ("issues/*/requirements.md", "issues/*/design.md", "issues/*/design-decisions.md", "issues/*/design-detail.md")
+    got = decide.legacy_items([], [], None, globs=(*old, *new))
+    assert [r["path"] for r in got] == list(old)
 
 
 @pytest.mark.parametrize("glob", ["issues/issue-[!0-9]*-design.md", "issues/*[0-9][0-9]*design.md"])

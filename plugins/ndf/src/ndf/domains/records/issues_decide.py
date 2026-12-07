@@ -199,40 +199,58 @@ class _Nfa:
         return self.closure(t for s in states for chars, t in self.edges[s] if any(lo <= c <= hi for lo, hi in chars))
 
 
-def _overlap(left: str, right: str) -> Optional[str]:
-    """2 つの正規表現の両方に全体が当たる文字列の 1 つ。無ければ None。
+def _steps(nfa: _Nfa, states: frozenset[int], text: str) -> frozenset[int]:
+    for ch in text:
+        states = nfa.step(states, ord(ch))
+    return states
 
-    文字は、どちらかの範囲の端で区切った区間ごとに 1 つ（区間の先頭）を試せば足りる（区間の中の文字はどの遷移でも同じに扱われる）。"""
-    a, b = _Nfa(left), _Nfa(right)
+
+def _stranded_legacy_path(glob: str) -> Optional[str]:
+    """glob が当たる旧い形のパスのうち、移し先には glob が当たらないものの 1 つ。無ければ None。
+
+    旧い形 `issues/issue-<番号の並び>-<名前>` と移し先 `issues/<番号の並び>/<名前>` に、glob を同時に当てて調べる。番号の並びと
+    名前の規則は、パスを解析する側と同じ正規表現（`issue_docs.ISSUE_DIR`・`issue_docs.NAME`）から組む。文字は、どれかの範囲の
+    端で区切った区間ごとに 1 つ（区間の先頭）を試せば足りる（区間の中の文字はどの遷移でも同じに扱われる）。"""
+    g, numbers, name = _Nfa(fnmatch.translate(glob)), _Nfa(issue_docs.ISSUE_DIR.pattern), _Nfa(issue_docs.NAME)
     bounds = {0}
-    for nfa in (a, b):
+    for nfa in (g, numbers, name):
         bounds |= {x for edges in nfa.edges for chars, _ in edges for lo, hi in chars for x in (lo, hi + 1) if x <= _MAX_CHAR}
     alphabet = sorted(bounds)
-    first = (a.closure([a.start]), b.closure([b.start]))
+    top = g.closure([g.start])
+    # 状態は（段階、番号の並びか名前の状態、旧い形のパスでの glob の状態、移し先での glob の状態）
+    first = (
+        0,
+        numbers.closure([numbers.start]),
+        _steps(g, top, f"{issue_docs.folder()}/{issue_docs.PREFIX}"),
+        _steps(g, top, f"{issue_docs.folder()}/"),
+    )
     seen = {first: ""}
     queue = deque([first])
     while queue:
-        pair = queue.popleft()
-        if a.final in pair[0] and b.final in pair[1]:
-            return seen[pair]
+        key = queue.popleft()
+        phase, part, old, new = key
+        text = seen[key]
+        nexts = []
+        if phase == 0 and numbers.final in part:
+            nexts.append(((1, name.closure([name.start]), _steps(g, old, "-"), _steps(g, new, "/")), text + "-"))
+        if phase == 1 and name.final in part and g.final in old and g.final not in new:
+            return f"{issue_docs.folder()}/{issue_docs.PREFIX}{text}"
+        rule = numbers if phase == 0 else name
         for c in alphabet:
-            nxt = (a.step(pair[0], c), b.step(pair[1], c))
-            if nxt[0] and nxt[1] and nxt not in seen:
-                seen[nxt] = seen[pair] + chr(c)
+            nexts.append(((phase, rule.step(part, c), g.step(old, c), g.step(new, c)), text + chr(c)))
+        for nxt, nxt_text in nexts:
+            if nxt[1] and nxt[2] and nxt not in seen:
+                seen[nxt] = nxt_text
                 queue.append(nxt)
     return None
 
 
 def _is_legacy_glob(glob: str) -> bool:
-    """用語集の検査の対象パスの glob が、旧い形のファイルに当たり、新しい形の文書に当たらないか。
+    """用語集の検査の対象パスの glob が、旧い形のファイルに当たり、その移し先に当たらないか。
 
-    旧い形と新しい形は、パスを解析する側と同じ正規表現（`issue_docs.legacy_shape`・`issue_docs.current_shape`）で判定する。
-    glob は `fnmatch.translate` で正規表現にし、両方に当たるパスがあるかを確かめる。"""
-    pattern = fnmatch.translate(glob)
-    witness = _overlap(pattern, issue_docs.legacy_shape().pattern)
-    if witness is None or issue_docs.legacy_parts(witness) is None:
-        return False
-    return _overlap(pattern, issue_docs.current_shape().pattern) is None
+    `issues/*-design.md` のように、`*` が `/` をまたいで新しい形の別のパスに当たる glob も、移した文書を拾えないので旧い形とみなす。"""
+    witness = _stranded_legacy_path(glob)
+    return witness is not None and issue_docs.legacy_parts(witness) is not None
 
 
 def legacy_items(
