@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "issues": [5108],
+  "tasks": [
+    {"id": "T1", "title": "上限で止まった後の今の開き直しを縛る退行テストを書く", "files": ["plugins/ndf/tests/domains/crossreview/test_crossreview_exhausted_reuse.py"], "lines": 160, "criteria": ["5108:7"], "after": []},
+    {"id": "T2", "title": "上限で止まった区分を記録から判定する部品を足す", "files": ["plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py", "plugins/ndf/src/ndf/domains/crossreview/scope_decide.py", "plugins/ndf/tests/domains/crossreview/test_crossreview_exhausted_reuse.py"], "lines": 330, "criteria": [], "after": ["T1"]},
+    {"id": "T3", "title": "ラウンドテストの設定を 1 回の Git の起動で読む", "files": ["plugins/ndf/src/ndf/domains/crossreview/round_tests.py::Approved", "plugins/ndf/src/ndf/domains/crossreview/round_tests.py::approved_tests", "plugins/ndf/src/ndf/domains/crossreview/round_tests.py::approved_suites", "plugins/ndf/src/ndf/domains/crossreview/round_tests.py::approved_env_allow", "plugins/ndf/src/ndf/domains/crossreview/drive_tests.py", "plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py"], "lines": 190, "criteria": [], "after": []},
+    {"id": "T4", "title": "工程が変更要求の回数を既定のレビューの起動へ渡す", "files": ["plugins/ndf/src/ndf/progress/folding.py", "plugins/ndf/src/ndf/progress/plan_runs.py", "plugins/ndf/src/ndf/progress/run.py", "plugins/ndf/src/ndf/progress/recover.py", "plugins/ndf/tests/progress/test_invoke.py", "plugins/ndf/tests/progress/test_recover.py"], "lines": 110, "criteria": ["5108:3"], "after": []},
+    {"id": "T5", "title": "上限で止まった後、新しい材料の無い開き直しで前回の止まった結果を返す", "files": ["plugins/ndf/src/ndf/domains/crossreview/drive.py::_exhausted", "plugins/ndf/src/ndf/domains/crossreview/drive.py::_drive_rounds", "plugins/ndf/src/ndf/domains/crossreview/drive.py::_plan", "plugins/ndf/src/ndf/domains/crossreview/drive.py::_round_record", "plugins/ndf/src/ndf/domains/crossreview/drive.py::_judged", "plugins/ndf/src/ndf/domains/crossreview/drive.py::_summary", "plugins/ndf/tests/domains/crossreview/test_crossreview_exhausted_reuse.py"], "lines": 500, "criteria": ["5108:1", "5108:2", "5108:3", "5108:4", "5108:5", "5108:6", "5108:7"], "after": ["T2", "T3"]}
+  ],
+  "units": [
+    {"name": "退行テストと判定の部品", "tasks": ["T1", "T2"], "after": []},
+    {"name": "ラウンドテストの設定を 1 回の Git で読む", "tasks": ["T3"], "after": [{"unit": "引き継いだ補助のファイルを外す", "issue": 5121, "reason": "同じテストのファイル test_crossreview_round_tests.py を変える。小さい #5121 の直しを先に入れる"}]},
+    {"name": "変更要求の回数を渡す", "tasks": ["T4"], "after": []},
+    {"name": "上限で止まった結果を返す", "tasks": ["T5"], "after": [
+      {"unit": "退行テストと判定の部品", "reason": "rounds_decide・scope_decide に足す判定の関数を呼び、同じテストのファイルに行を足す"},
+      {"unit": "ラウンドテストの設定を 1 回の Git で読む", "reason": "drive_tests.stopped_settings と 1 回で読む test_settings を呼ぶ"},
+      {"unit": "PR の head の反映を待つ", "issue": 4754, "reason": "同じ drive._drive_rounds を変え、#4754 が組み替えた後の形を前提にする"}
+    ]}
+  ]
+}
