@@ -108,7 +108,7 @@
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Draft の読み取りと解除の部品 | Task 1・2 | 無し | 310 | 1 | 無し | 2 |  |
-| ndf ci merge の Draft の解除と待ち | Task 3・4・5 | 4594:1・4594:2・4594:3・4594:4 | 770 | 2 | Draft の読み取りと解除の部品（ndf ci merge が、Pull の draft・node_id と GitHub.mark_ready・required_rollup・ready_event_at を使う）、必須のチェックの並びを待つコミットの設定から読む（#5041。どちらも ndf ci の引数を変え、生成物 ci.args.schema.json を作り直す。同じ ci_cli.py も触る） | 6 |  |
+| ndf ci merge の Draft の解除と待ち | Task 3・4・5 | 4594:1・4594:2・4594:3・4594:4 | 770 | 2 | Draft の読み取りと解除の部品（ndf ci merge が、Pull の draft・node_id と GitHub.mark_ready・required_rollup・ready_event_at を使う）、必須のチェックの並びを待つコミットの設定から読む（#5041。どちらも ndf ci の引数を変え、生成物 ci.args.schema.json を作り直す。同じ ci_cli.py も触る）、後の skipped が先の落ちを隠さない（#3594。必須のチェックを名前ごとに畳む規則に、#3594 で直した後の adapters/ci.py の latest を使い、同じ関数を分けて変える） | 6 |  |
 | 工程のチェックの待ちと手順書 | Task 6・7 | 4594:1・4594:2・4594:5 | 290 | 3 | ndf ci merge の Draft の解除と待ち（merge_unit が渡す --ready と、受け取る停止理由 checks_pending は ndf ci merge の側が作る。先にマージしないと、ユニットのマージが引数の誤りで止まる） | 8 |  |
 
 ## 並列と直列
@@ -116,8 +116,8 @@
 | 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
 | 1 | Draft の読み取りと解除の部品 | Draft の読み取りと解除の部品: 後の skipped が先の落ちを隠さない（#3594）、必須のチェックが現れないときに衝突を読む（#4604）、テストのチェックを待つコミットから決める（#4605）、必須のチェックの並びを待つコミットの設定から読む（#5041）、関連テストの suite の選び方を縛る（#5114） | 無し |
-| 2 | ndf ci merge の Draft の解除と待ち | ndf ci merge の Draft の解除と待ち: 後の skipped が先の落ちを隠さない（#3594）、必須のチェックが現れないときに衝突を読む（#4604）、テストのチェックを待つコミットから決める（#4605）、関連テストの suite の選び方を縛る（#5114） | Draft の読み取りと解除の部品 → ndf ci merge の Draft の解除と待ち: ndf ci merge が、Pull の draft・node_id と GitHub.mark_ready・required_rollup・ready_event_at を使う<br>必須のチェックの並びを待つコミットの設定から読む（#5041） → ndf ci merge の Draft の解除と待ち: どちらも ndf ci の引数を変え、生成物 ci.args.schema.json を作り直す。同じ ci_cli.py も触る |
-| 3 | 工程のチェックの待ちと手順書 | 工程のチェックの待ちと手順書: 後の skipped が先の落ちを隠さない（#3594）、必須のチェックが現れないときに衝突を読む（#4604）、テストのチェックを待つコミットから決める（#4605）、関連テストの suite の選び方を縛る（#5114） | ndf ci merge の Draft の解除と待ち → 工程のチェックの待ちと手順書: merge_unit が渡す --ready と、受け取る停止理由 checks_pending は ndf ci merge の側が作る。先にマージしないと、ユニットのマージが引数の誤りで止まる |
+| 2 | ndf ci merge の Draft の解除と待ち | ndf ci merge の Draft の解除と待ち: 必須のチェックが現れないときに衝突を読む（#4604）、テストのチェックを待つコミットから決める（#4605）、関連テストの suite の選び方を縛る（#5114） | Draft の読み取りと解除の部品 → ndf ci merge の Draft の解除と待ち: ndf ci merge が、Pull の draft・node_id と GitHub.mark_ready・required_rollup・ready_event_at を使う<br>必須のチェックの並びを待つコミットの設定から読む（#5041） → ndf ci merge の Draft の解除と待ち: どちらも ndf ci の引数を変え、生成物 ci.args.schema.json を作り直す。同じ ci_cli.py も触る<br>後の skipped が先の落ちを隠さない（#3594） → ndf ci merge の Draft の解除と待ち: 必須のチェックを名前ごとに畳む規則に、#3594 で直した後の adapters/ci.py の latest を使い、同じ関数を分けて変える |
+| 3 | 工程のチェックの待ちと手順書 | 工程のチェックの待ちと手順書: 必須のチェックが現れないときに衝突を読む（#4604）、テストのチェックを待つコミットから決める（#4605）、関連テストの suite の選び方を縛る（#5114） | ndf ci merge の Draft の解除と待ち → 工程のチェックの待ちと手順書: merge_unit が渡す --ready と、受け取る停止理由 checks_pending は ndf ci merge の側が作る。先にマージしないと、ユニットのマージが引数の誤りで止まる |
 
 ## リファクタリングの時機
 
