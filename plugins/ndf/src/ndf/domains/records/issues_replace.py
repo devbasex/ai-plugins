@@ -167,7 +167,7 @@ def _stop_with_both(target: _Replacing, aside: str) -> bool:
     raise MigrateError(
         "precondition",
         f"{target.rel} を置き換える間に利用者の編集が入ったため、元のパス {target.root / target.rel} と、退避したファイル "
-        f"{target.path_of(aside)} の両方を残した。どちらを残すかを確かめ、要らないほうを消してからもう一度実行する",
+        f"{target.path_of(aside)} の両方を残した。どちらを残すかを確かめ、不要なほうを消してからもう一度実行する",
     )
 
 

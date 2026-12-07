@@ -74,7 +74,7 @@ def _move_verified(
     ままの元のファイルへ書き込まれていれば、消さずに元のパスへ戻し、両方のパスを添えた `MigrateError` で止まる。
     記録はこの呼び出しの始めに 1 回だけ読み、移行のロックの中で書くのはこの呼び出しだけなので、外すときは読み直さずに書く。"""
     mine = approved_leaf(src.dir.wd, src.name, expected)
-    if mine is None:
+    if mine is None or expected is None:  # `expected` が無ければ照らすバージョンが無く、`mine` も None になる
         return issues_untracked.REWRITE_CHANGED
     temp = f".ndf-migrate-park-{secrets.token_hex(8)}"
     swap_dir, swap_name, swap_sha = (dst.dir.name, dst.name, hashlib.sha256(body).hexdigest()) if body is not None else ("", "", "")
@@ -82,7 +82,7 @@ def _move_verified(
         with open_park_dir(issues, create=True) as park:
             assert park is not None
             rows = load_parked(root)
-            row: Parked = (temp, src.dir.name, src.name, swap_dir, swap_name, swap_sha, "", expected or "")
+            row: Parked = (temp, src.dir.name, src.name, swap_dir, swap_name, swap_sha, "", expected)
             save_parked(root, [*rows, row])
             parking = _Parking(root, park, temp, rows, row)
             if not _park_leaf(parking, src):
@@ -272,7 +272,7 @@ def _stop_edited(origin: Path, placed: Path) -> None:
     raise MigrateError(
         "precondition",
         f"{origin} を移す間に、そのファイルへ書き込まれた。書き込まれたバージョンを {origin} に戻し、{placed} には移行が置いた"
-        "バージョンを残した。どちらを残すかを確かめ、要らないほうを消してからもう一度実行する",
+        "バージョンを残した。どちらを残すかを確かめ、不要なほうを消してからもう一度実行する",
     )
 
 
