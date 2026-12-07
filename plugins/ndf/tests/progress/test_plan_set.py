@@ -234,7 +234,8 @@ def test_cli_set_does_not_quote_a_wrong_file(no_git, capsys, tmp_path):
 )
 def test_cli_set_refuses_a_file_passing_the_schema_by_position_without_quoting(no_git, capsys, tmp_path, change, at):
     # 形を通ったファイルでも、計画に無いレーンと after の先は入力の値でなく位置と種類で断り、どのレーンも記録しない
-    _cli(capsys, "start", _plan_file(tmp_path / "p.json", _doc(_decl("a", [[1]]), _decl("b", [[2]]))))
+    lanes = _doc(_decl("a", [[1]]), _decl("b", [[2]], touches=("src/b",)))
+    assert _cli(capsys, "start", _plan_file(tmp_path / "p.json", lanes))[0] == 0
     code, out = _cli(capsys, "set", "p6", "--from", _set_from(tmp_path, {"changes": [change]}), "--reason", "x")
     text = json.dumps(out, ensure_ascii=False)
     assert code != 0 and at in text and "s3cr3t" not in text
