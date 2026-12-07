@@ -70,7 +70,7 @@ flowchart TD
 - 送る直前の照会の前に送信の記録を PR へ書き、照会を通ったときだけマージの要求を送る。マージの後には突き合わせの結果も記録する。打ち直したときは記録から初回の結果を返す（決定 4）
 - マージの要求が 405 で断られ、マージ先に merge queue があると確かめられたら、`refused` で止まる。承認に結び付かないままキューへ入れない。キューが無ければ、必須チェックの未達や競合として今の拒否の分類で止まる（決定 3）
 - マージが済んだら、実際のマージ先・マージ直前の設定・マージの時点の承認・（`strict` では）PR の head がマージの時点の本番ブランチの最新を含んでいたかを承認と突き合わせる。違いか「確かめられない」を `outputs` の値で返す
-- こうして、事前に防げる違いは送る前に止め、事前に防げない違い（前提 1）をマージの後に知らせる。`merge-queue`（#5099）と同じ守り方にそろう。ただし、保護を迂回できるアカウントで GitHub が未達を読める値に表すかは確かめておらず、その場合に残る危険は「人へ残す判断」で承認者に示す
+- こうして、事前に防げる違いは送る前に止め、事前に防げない違い（前提 1）をマージの後に知らせる。`merge-queue`（#5099）と同じ守り方にそろう。保護の判定は、GitHub がまとめた値（`reviewDecision`・`mergeStateStatus`）だけに頼らず、規則・チェックの結果・レビューの一覧という、保護を迂回できるかによらず読める値で NDF が自分で照らす。照会から確定までの短い間に残る危険は「人へ残す判断」で承認者に示す
 
 ## ドメインモデル
 
@@ -113,7 +113,7 @@ flowchart TD
 | 要素 | 責務 |
 | --- | --- |
 | 送り方の決定（`ci_plan.method_check`） | 承認に結び付いた `direct` と保護のある `strict` を断らず、規則の照らし合わせ（`merge_method.rule_refusal`）を通して通常のマージの送り方を返す。その送り方に「キューへ切り替えない」「マージの後に突き合わせる」の 2 つの印を持たせる（決定 1・決定 3） |
-| マージの送信（`GitHub.merge` と `github_merge.MergeRoute`） | 「キューへ切り替えない」印のある送り方では、送る直前の照会（`github_merge.verify_query`。今と同じ GraphQL 1 回）の前に送信の記録を書く（決定 4）。照会には、本番ブランチの規則（ルールセットと従来の保護）、必須チェックの結果、必須レビューの判定、PR のマージの状態、本番ブランチの先頭のコミットを並べて読む。読み直した規則の必須チェックと必須レビューを満たしたと確かめられ、`strict` では本番ブランチが動いていないときだけ送る（決定 5・決定 6）。足す項目は印のある送り方の照会にだけ並べ、印の無い送り方の照会は変えない。405 で断られたら、マージ先に merge queue があると確かめられたときだけキューの案内つきの `refused` を返し、それ以外は今の拒否の分類を返す。どちらの場合もキューへは入れない（決定 3） |
+| マージの送信（`GitHub.merge` と `github_merge.MergeRoute`） | 「キューへ切り替えない」印のある送り方では、送る直前の照会（`github_merge.verify_query`。今と同じ GraphQL 1 回）の前に送信の記録を書く（決定 4）。照会には、本番ブランチの規則（ルールセットと従来の保護）、必須チェックの結果、レビューの一覧と判定、PR の下書きとマージの状態、本番ブランチの先頭のコミットを並べて読む。読み直した規則の必須チェックと必須レビューを満たしたと確かめられ、NDF が照らせない種類の規則が無く、`strict` では本番ブランチが動いていないときだけ送る。照会が複数ページになれば、後続のページを先頭のページの値に固定し、最後のページで一致を確かめる（決定 5・決定 6）。足す項目は印のある送り方の照会にだけ並べ、印の無い送り方の照会は変えない。405 で断られたら、マージ先に merge queue があると確かめられたときだけキューの案内つきの `refused` を返し、それ以外は今の拒否の分類を返す。どちらの場合もキューへは入れない（決定 3） |
 | マージの後の突き合わせ（`ci_queue_merged`） | 印のある通常のマージの後に、マージ先・マージ直前の設定・マージの時点の承認・（`strict` では）PR の head がマージの時点の本番ブランチの最新を含んでいたかを承認と突き合わせ、違いの値を返す。マージ直前の本番ブランチのコミット（適用前のコミット）は、承認した設定の `merge.commit` を方式として `github_queue.pre_merge_commit` で 1 回だけ求め、設定と最新化の判定で共有する。設定の判定は、適用前のコミットを受け取って設定を照らす関数（`config_drift` から切り出す）を、キューの突き合わせと共有する。承認の判定は `revoked_before` を共有する（決定 2・決定 5） |
 | 打ち直しの突き合わせ（`ci_plan.reconcile_merged`） | マージ済みの PR へ同じコマンドを打ち直したとき、承認に結び付いた送信の記録があれば、突き合わせの記録の値を返す。突き合わせの記録が無ければ判定し直す。記録を読めなければ突き合わせできなかった `ok` を返す（決定 4）。承認したマージ先は `--approved-base`、承認した先頭は `--approved-head` から取り、PR の今の値（`pull.base_ref`・`pull.head_sha`）から取らない（決定 4） |
 | 結果の組み立て（`ci_cli._send_merge`・`_Reading.merged`） | 印のある送り方のマージが成功したら、突き合わせの結果を `outputs` に載せた `ok` を返す |
@@ -154,10 +154,11 @@ graph LR
 | 規則のある `strict` で、最新化を求め、head が本番の最新を含む | `refused` | 同上 |
 | 規則のある `strict` で、最新化を求めない・head が最新を含まない | `refused`（入れ方の断り） | `refused`（食い違いの断り。承認の値の無い呼び出しと同じ理由の文） |
 | `direct` なのに merge queue がある・規則を読めない | `refused`（入れ方の断り） | `refused`（食い違いの断り） |
-| 送る直前の照会で、PR が保護を満たしていない（必須チェックの未達・必須レビューの未達・マージの状態が `blocked`・`behind`・`draft`・`dirty`） | （到達しない） | マージの要求を送らず、今の拒否の分類（`not_ci`・`base_conflict`）で止まる（決定 6） |
-| 送る直前の照会で読んだ規則に、承認の数より細かいレビューの条件（コードオーナーのレビュー・最後の push の後の承認など）がある | （到達しない。これまでは `refused`） | マージの要求を送らず `refused` で止まる。理由の文は、NDF がこの条件を満たしたと確かめられないことと、`merge-queue` か `merge.actor: human` にする案内（決定 6） |
+| 送る直前の照会で、PR が保護を満たしていない（必須チェックの未達・必須レビューの未達・未解消の変更の要求・下書き（`isDraft`）・マージの状態が `blocked`・`behind`・`dirty`） | （到達しない） | マージの要求を送らず、今の拒否の分類（`not_ci`・`base_conflict`）で止まる（決定 6） |
+| 送る直前の照会で読んだ規則に、NDF が満たしたと確かめられない条件がある（承認の数より細かいレビューの条件、組織が指定したワークフローの成功、デプロイの成功など。決定 6 の「規則の種類による扱い」）。または、送り手の App を指定した必須チェックが、その App のチェックの実行（`CheckRun`）でなくコミットステータスだけで報告されている | （到達しない。これまでは `refused`） | マージの要求を送らず `refused` で止まる。理由の文は、NDF が満たしたと確かめられない規則か設定の名前と、`merge-queue` か `merge.actor: human` にする案内（決定 6）。未報告の `not_ci` とは分ける |
 | 送る直前の照会で、保護を満たしたと確かめられない（値が無い・表に無い値・マージの状態が `unknown`） | （到達しない） | マージの要求を送らず、拒否の分類 `unknown` で止まる。打ち直すと、GitHub が計算を終えた値で判定し直す（決定 6） |
 | `strict` で、最新化を確かめた後に本番ブランチが進んだ | （到達しない） | マージの要求を送らず、`TARGET_MOVED` で止まる。打ち直すと最新化から判定し直す（決定 5） |
+| 送る直前の照会が複数ページになり、ページを読む間に PR の先頭・マージ先・本番ブランチの先頭・テストマージコミット・PR の更新時刻のどれかが変わった | （到達しない） | マージの要求を送らず、`TARGET_MOVED` で止まる。打ち直すと先頭のページから読み直す（決定 6） |
 | 送信の記録を書けない | （到達しない） | マージの要求を送らずに止まる（決定 4） |
 | マージの要求が 405 で断られ、マージ先に merge queue があると確かめられた | （到達しない） | `refused`。理由の文はキューへ入れなかったことと、`merge.method` を `merge-queue` に直す案内 |
 | マージの要求が 405 で断られ、merge queue は無い・確かめられない（必須チェックの未達・競合など） | （到達しない） | 今の拒否の分類（`not_ci`・`base_conflict` など）で止まる。キューの案内は出さない |
@@ -218,7 +219,7 @@ sequenceDiagram
 
 | 大項目 | 実現方式 |
 | --- | --- |
-| セキュリティ | 承認の記録が無い・無効になった PR は、送る直前の確かめ（I1）で止める。NDF は管理者の迂回（`merge_as_admin`）を使わず、保護やルールセットを外さない。ただし、マージを打つ token のアカウントが保護を迂回できる場合（管理者で保護が管理者に適用されない・ルールセットの迂回を許された。STD3・STD4）は、GitHub が保護を強制せず、通常のマージの要求でも必須チェックや必須レビューを満たさない PR がマージされうる。そのため NDF は GitHub の強制に頼らず、送る直前の照会で必須チェックの結果・必須レビューの判定・PR のマージの状態を読み、保護を満たしたと確かめられるときだけ送る（決定 6）。確かめから確定までの短い間に保護が満たされなくなる場合と、GitHub がこれらの値に未達を表さない場合（未確認）は残り、人へ残す判断に含める。キューへ切り替える送り方は使わない（I2） |
+| セキュリティ | 承認の記録が無い・無効になった PR は、送る直前の確かめ（I1）で止める。NDF は管理者の迂回（`merge_as_admin`）を使わず、保護やルールセットを外さない。ただし、マージを打つ token のアカウントが保護を迂回できる場合（管理者で保護が管理者に適用されない・ルールセットの迂回を許された。STD3・STD4）は、GitHub が保護を強制せず、通常のマージの要求でも必須チェックや必須レビューを満たさない PR がマージされうる。そのため NDF は GitHub の強制に頼らず、送る直前の照会で規則・必須チェックの結果・レビューの一覧・PR のマージの状態を読み、保護を満たしたと確かめられるときだけ送る。NDF が照らせない種類の規則があれば送らない（決定 6）。確かめから確定までの短い間に保護が満たされなくなる場合は残り、人へ残す判断に含める。キューへ切り替える送り方は使わない（I2） |
 | 運用・保守性 | 違いは `outputs` のキー（上の表）で返す。`summary` の文は補足であり、手順書は値で読ませる |
 | 移行性 | 引数・設定・承認の記録の形を変えない。決定 4 の 2 つの記録は、承認の記録と別に新しく足すだけである。利用先は NDF の更新だけで受け入れ条件 1〜3 を満たす |
 | システム環境 | 利用先に merge queue も、NDF 専用の GitHub Actions の workflow も追加させない。マージのコマンドに指定された既存の必須チェック（`--required`。利用先が既に動かしている検査）の完了を待つ今の処理と、GitHub による保護の判定はそのまま残す。つまり NDF は検査を新しく足さず、利用先の検査の結果を読むだけである。NDF が足すのは、REST のマージの要求、PR への記録のコメント 2 件（決定 4）、今ある種類の読み取り（PR・コメント・設定のファイル・コミットの履歴と比較）だけである。`issue_comment` で起動する workflow を持つ利用先では、記録のコメントから workflow の実行がマージ 1 回につき 2 件増える（決定 4）。読み取りの回数は「マージの後の読み取りの回数」（決定 2）に書く |
@@ -351,47 +352,83 @@ sequenceDiagram
 ### 決定 6: 保護を迂回できる主体でも必須チェックや必須レビューの未達の PR を送らないよう、送る直前に規則を読み直し、PR の値と突き合わせてから送る
 
 - 質問: マージを打つ token のアカウントが保護を迂回できるとき（STD3・STD4）、GitHub は必須チェック・必須レビュー・最新化を強制せず、通常のマージの要求でも未達の PR をマージする。NDF は何を根拠に「保護を満たした」とみなして送るか
-- 選んだ案: 本番ブランチに適用される規則を送る直前の照会で読み直し、同じ照会で読む PR の値と突き合わせる。次の 4 つの条件を、それぞれ満たしたと確かめられたときだけ送る。1 つでも未達か、確かめられなければ送らない。この判定は「キューへ切り替えない」印のある送り方（承認に結び付いた `direct` と保護のある `strict`）だけで行う
+- 選んだ案: 本番ブランチに適用される規則を送る直前の照会で読み直し、同じ照会で読む PR の値と突き合わせる。次の 5 つの条件を、それぞれ満たしたと確かめられたときだけ送る。1 つでも未達か、確かめられなければ送らない。この判定は「キューへ切り替えない」印のある送り方（承認に結び付いた `direct` と保護のある `strict`）だけで行う
 - 規則の読み方と読む時点: 規則は、送る直前の照会（GraphQL 1 回）で、マージ先の `ref` に並べて読み直す。ルールセットの規則は `Ref.rules`、従来の保護は `Ref.branchProtectionRule` から読む（STD8）。`method_check` が先に読んだ規則（`GitHub.method_rules`。ルールセットの一覧 `rules/branches/<branch>` と、設定の照会が読んだ従来の保護の有無と最新化の値だけ）は、この判定には使わない。最後の照会で読み直すので、`--required` のチェックを待つ間に必須チェックや必須レビューが足されても、送る前に見つける。読み取りは次のとおりで、ルールセットごとの GET（`rulesets/<id>`）・ブランチの GET・従来の保護の REST の GET（`branches/<branch>/protection`）は打たない。迂回の権限の詳細（`current_user_can_bypass`・`isAdminEnforced`）も読まない
 
   | 読む規則 | 項目 |
   | --- | --- |
+  | ルールセットのすべての規則 | 種類（`RepositoryRule.type`）。下の「規則の種類による扱い」で使う |
   | ルールセットの必須チェック（`RequiredStatusChecksParameters`） | `requiredStatusChecks` の `context`（名前）と `integrationId`（送り手の GitHub App の ID。無ければ送り手を問わない） |
-  | ルールセットの必須レビュー（`PullRequestParameters`） | `requiredApprovingReviewCount`・`requireCodeOwnerReview`・`requireLastPushApproval`・`requiredReviewers`・`requireExtraApprovalForUnattributedChanges` |
-  | 従来の保護の必須チェック | `requiredStatusChecks` の `context` と `app { databaseId }`（無ければ送り手を問わない） |
+  | ルールセットの必須レビュー（`PullRequestParameters`） | `requiredApprovingReviewCount`・`requireCodeOwnerReview`・`requireLastPushApproval`・`requiredReviewers`・`requireExtraApprovalForUnattributedChanges`・`requiredReviewThreadResolution`・`allowedMergeMethods` |
+  | 従来の保護の必須チェック | `requiresStatusChecks` と、`requiredStatusChecks` の `context` と `app { databaseId }`（無ければ送り手を問わない） |
   | 従来の保護の必須レビュー | `requiresApprovingReviews`・`requiredApprovingReviewCount`・`requiresCodeOwnerReviews`・`requireLastPushApproval` |
+  | 従来の保護のほかの項目 | `requiresLinearHistory`・`requiresDeployments`・`requiresCommitSignatures`・`requiresConversationResolution`・`restrictsPushes`・`lockBranch` |
 
   規則の照会が誤りを返した・権限が足りず読めないときは、送らずに拒否の分類 `unknown` で止まる。従来の保護が無いとき（`branchProtectionRule` が値なしで誤りも無い）は、従来の保護の条件が無いものとして扱う。今の設定の照会も同じ token で `branchProtectionRule` を読んでいるので、読める権限は今と変わらない。規則が 100 件を超えると、超えるごとに 1 ページ読む
+- 規則の種類による扱い: GitHub のルールセットには、必須チェックと必須レビューのほかにも、マージを止める規則がある。たとえば、組織が指定したワークフローの成功を求める規則（`WORKFLOWS`。STD9）は、必須チェックの規則と別の規則で、まだ一度も動いていないワークフローは報告済みのチェックの `isRequired` にも表れない。迂回できる主体では GitHub がこれらも強制しないので、NDF は読んだ規則を次の 3 つに分け、照らせない規則が 1 つでもあれば送らない（条件 5）。表に無い種類と、今後 GitHub が足す種類は、3 つ目の「確かめられない」に入れる
+
+  | 区分 | ルールセットの規則の種類（`RepositoryRule.type`） | 従来の保護の項目 | 扱い |
+  | --- | --- | --- | --- |
+  | NDF が照らす | `REQUIRED_STATUS_CHECKS`・`PULL_REQUEST`・`REQUIRED_LINEAR_HISTORY` | `requiresStatusChecks`・`requiresApprovingReviews` とその細目・`requiresLinearHistory` | 必須チェックは条件 1、必須レビューは条件 3 で照らす。`REQUIRED_LINEAR_HISTORY`（`requiresLinearHistory`）は、承認した方式（`merge.commit`）が `squash` か `rebase` なら満たし、`merge` なら条件 5 で送らない。`PULL_REQUEST` の `allowedMergeMethods` に承認した方式が無ければ、条件 5 で送らない |
+  | PR のマージに関わらない | `CREATION`・`DELETION`・`NON_FAST_FORWARD`・`BRANCH_NAME_PATTERN`・`TAG_NAME_PATTERN` | 作成・削除・強制 push の項目（`blocksCreations`・`allowsDeletions`・`allowsForcePushes`） | 読み飛ばす |
+  | NDF が満たしたと確かめられない | 上の 2 つ以外のすべて。組織が指定したワークフローの成功（`WORKFLOWS`）、デプロイの成功（`REQUIRED_DEPLOYMENTS`）、コードスキャンの結果（`CODE_SCANNING`）、署名（`REQUIRED_SIGNATURES`）、更新の制限（`UPDATE`）、`UNKNOWN` など | `requiresDeployments`・`requiresCommitSignatures`・`requiresConversationResolution`・`restrictsPushes`・`lockBranch` のどれかが真 | 条件 5 で送らない |
+
 - 結果を読むコミット: GitHub と同じく、テストマージコミット（PR の `potentialMergeCommit`）に結果があればその結果を使い、無ければ head のコミットの結果を使う（STD7）。必須チェックごとに、この順で探す
-- 合格とする結果（STD7）: 必須チェックごとに、次の 4 つをすべて満たしたときだけ合格とする
+- 評価する結果の選び方: 同じコミットに、同じ名前の古い結果と新しい結果が並ぶことがある（ワークフローの再実行など）。GitHub は、ワークフローごとに最新の check suite だけを評価する（STD7「required status checks only evaluate the latest check suite for each workflow」）。古い結果の成功を合格に使わないよう、合否を決める前に、評価する結果を次の順で選ぶ。古い成功と、新しい失敗か未完了が並ぶときは、新しい方で判定する
+  1. check suite を選ぶ: GitHub Actions の check suite（`checkSuite.workflowRun` があるもの）は、ワークフロー（`workflowRun.workflow.databaseId`）ごとに、作成の時刻（`createdAt`）が最も新しいもの 1 つだけを評価する。時刻が同じなら `databaseId` が最大のものにする。GitHub Actions 以外の App の check suite は、App（`checkSuite.app.databaseId`）ごとに同じ規則で 1 つ選ぶ。選ばなかった check suite の `CheckRun` は、成功でも数えない
+  2. `CheckRun` を選ぶ: 選んだ check suite の中に同じ名前の `CheckRun` が複数あれば、`databaseId` が最大のもの（最後に作られたもの）だけを評価する
+  3. `StatusContext` を選ぶ: コミットの状態（`Commit.status.contexts`）は、名前ごとに最新の状態だけを返すので、その値を使う
+  4. 読み取り: `CheckRun` は `checkRuns(filterBy: {checkType: ALL})` ですべて読み、NDF が上の規則で選ぶ。`LATEST` が何の中の最新かは、文書だけでは決まらないためである
+- 合格とする結果（STD7）: 選んだ結果について、必須チェックごとに、次の 3 つをすべて満たしたときだけ合格とする
   1. 結果の値: `CheckRun` は完了（`COMPLETED`）していて結論が `SUCCESS`・`NEUTRAL`・`SKIPPED` のどれか。`StatusContext` は状態が `SUCCESS`。完了して結論がほかの値（`FAILURE`・`CANCELLED`・`TIMED_OUT` など）は失敗、未完了（`QUEUED`・`IN_PROGRESS`・`PENDING`・`EXPECTED` など）は実行中、見つからないのは未報告とする
-  2. 同じ名前の結果がすべて合格: 同じ名前の `CheckRun` と `StatusContext` が両方あれば、両方が合格でなければならない（GitHub の「If a check and a commit status have the same name, both must pass」）。片方だけの合格は失敗とする
-  3. 送り手: 規則が送り手の GitHub App を指定していれば、その App の `CheckRun`（`checkSuite.app.databaseId` が指定の ID と同じもの）だけを数える。ほかの App が同じ名前で報告した結果と、送り手の App を読めない `StatusContext` は数えない。指定の App の結果が無ければ未報告とする。送り手を指定していなければ、送り手を問わず 2 のとおりにする
-  4. 有効期間: 結果の時刻（`CheckRun` は `completedAt`、`StatusContext` は `createdAt`）が、照会の時点から 7 日以内である（GitHub の「A required status check must have completed successfully … during the past seven days」）。7 日より前の結果は期限切れとして合格に数えず、未報告と同じに扱う。時刻を読めない結果も数えない
+  2. 同じ名前の結果と送り手: 規則が送り手の App を指定しているかで、次の「送り手と同じ名前の結果」の表のとおりに決める
+  3. 有効期間: 結果の時刻（`CheckRun` は `completedAt`、`StatusContext` は `createdAt`）が、照会の時点から 7 日以内である（GitHub の「A required status check must have completed successfully … during the past seven days」）。7 日より前の結果は期限切れとして合格に数えず、未報告と同じに扱う。時刻を読めない結果も数えない
+- 送り手と同じ名前の結果: GitHub は、同じ名前のチェックの実行（`CheckRun`）とコミットステータス（`StatusContext`）があれば両方の合格を求める（GitHub の「If a check and a commit status have the same name, both must pass」）。一方、規則が送り手の App を指定していれば、その App が送った結果だけを数える（STD3）。コミットステータスも App が送れるので、送り手の指定はコミットステータスにも効く。ところが NDF は、コミットステータスの送り手の App を確かめられない。GraphQL の `StatusContext.creator` は Bot か利用者で、App の ID を持たず、規則の `integrationId` と照らせない。REST のコミットステータスの一覧も、送り手を利用者で返す。そこで、送り手を確かめずに済む組み合わせだけで合否を決め、ほかは送らない
+
+  | 規則の送り手の指定 | その App の `CheckRun` | 同じ名前の `StatusContext` | 判定 |
+  | --- | --- | --- | --- |
+  | 無い | 問わない | 問わない | 同じ名前の選んだ結果（送り手ごとの `CheckRun` と `StatusContext`）がすべて合格なら合格。1 つでも失敗か実行中なら、その分類 |
+  | ある | 合格 | 無い・合格 | 合格。同じ名前の `StatusContext` が指定の App のものでもほかの送り手のものでも、GitHub は通すので、送り手を確かめなくてよい。ほかの App の `CheckRun` は数えない |
+  | ある | 合格 | 失敗・実行中 | 送らない（`not_ci`）。その `StatusContext` が指定の App のものなら GitHub は通さず、NDF は送り手を確かめられないためである。理由の文に、そのコミットステータスの送り手を NDF が確かめられないことを書く |
+  | ある | 失敗・実行中 | 問わない | 送らない（`not_ci`） |
+  | ある | 無い | 無い | 未報告として送らない（`not_ci`）。ほかの App が同じ名前で合格を報告していても数えない |
+  | ある | 無い | ある（値を問わない） | 送らない（`refused`）。指定の App がコミットステータスで報告する設定は、NDF が送り手を確かめられないので対応しない。未報告の `not_ci` と分けるのは、打ち直しても進まないためである。理由の文は、この設定に対応しないことと、`merge.method` を `merge-queue` にするか `merge.actor: human` にする案内にする |
 
   | 条件 | 送る条件 | 送らないとき |
   | --- | --- | --- |
-  | 1. 保護の必須チェック: 最後の照会で読んだ規則の必須チェックと、読んだチェックのうち `isRequired(pullRequestNumber:)` が真のもの（STD6） | 必須チェックごとに、上の 4 つを満たす合格の結果がある。規則も保護も無ければ、この条件は無い | 失敗・実行中・未報告（一度も報告されていない・指定の App の結果が無い・期限切れを含む）: 拒否の分類 `not_ci`。チェックの値を読めない: `unknown` |
+  | 1. 保護の必須チェック: 最後の照会で読んだ規則の必須チェックと、読んだチェックのうち `isRequired(pullRequestNumber:)` が真のもの（STD6） | 必須チェックごとに、上の選び方で選んだ結果が合格である。規則も保護も無ければ、この条件は無い | 失敗・実行中・未報告（一度も報告されていない・指定の App の結果が無い・期限切れを含む）・送り手を確かめられない失敗か実行中: 拒否の分類 `not_ci`。指定の App の結果がコミットステータスだけ: `refused`。チェックの値を読めない: `unknown` |
   | 2. NDF に待たせるチェック: マージのコマンドの `--required`（利用先の `.ndf/project.json` の `ci.required_checks` から `merge_command` が渡す名前） | 今の待ちの処理の判定をそのまま使う（変えない）。GitHub が必須にしているかは問わない | 今の待ちの処理のとおり |
-  | 3. 必須レビュー: 最後の照会で読んだ規則と、PR の `reviewDecision`（STD6） | 承認の数より細かい条件（コードオーナーのレビュー・最後の push の後の承認・指定のレビュアー・帰属しない変更への追加の承認）が規則に無いこと。そのうえで、承認の数が 1 以上なら `APPROVED`、承認の数が 0 なら `REVIEW_REQUIRED` 以外 | 細かい条件が規則にある: `refused`。理由の文は、NDF がこのレビューの条件を満たしたと確かめられないことと、`merge.method` を `merge-queue` にするか `merge.actor: human` にする案内にする。承認の数が 1 以上で `REVIEW_REQUIRED`・`CHANGES_REQUESTED`、承認の数が 0 で `REVIEW_REQUIRED`: `not_ci`。承認の数が 1 以上で値が無い・表に無い値: `unknown` |
-  | 4. マージの状態: PR の `mergeStateStatus`（STD5） | `clean`・`has_hooks`・`unstable` | `blocked`・`behind`・`draft`: `not_ci`。`dirty`: `base_conflict`。`unknown`・表に無い値・値が無い: `unknown`。打ち直すと計算を終えた値で判定し直す |
+  | 3. 必須レビュー: 最後の照会で読んだ規則、書き込みの権限を持つ人ごとの最新のレビュー（`latestOpinionatedReviews(writersOnly: true)`）、PR の `reviewDecision`（STD6） | レビューの規則（ルールセットの `PULL_REQUEST`、従来の保護の `requiresApprovingReviews`）が無ければ、この条件は無い。規則があれば、承認の数より細かい条件（コードオーナーのレビュー・最後の push の後の承認・指定のレビュアー・帰属しない変更への追加の承認・会話の解決）が規則に無いこと。そのうえで、次の 3 つをすべて満たす。(a) 最新のレビューのうち `APPROVED` の数が、規則の承認の数以上。(b) 最新のレビューに `CHANGES_REQUESTED` が無い。承認の数が 0 でも求める。(c) `reviewDecision` が `REVIEW_REQUIRED`・`CHANGES_REQUESTED` でない | 細かい条件が規則にある: `refused`。理由の文は、NDF がこのレビューの条件を満たしたと確かめられないことと、`merge.method` を `merge-queue` にするか `merge.actor: human` にする案内にする。(a)・(b)・(c) のどれかが未達: `not_ci`。レビューの一覧を読めない・`reviewDecision` が表に無い値: `unknown`。`reviewDecision` が値なしなのは、(a) と (b) で判定できるので止める理由にしない |
+  | 4. 下書きとマージの状態: PR の `isDraft` と `mergeStateStatus`（STD5） | `isDraft` が偽で、`mergeStateStatus` が `CLEAN`・`HAS_HOOKS`・`UNSTABLE` | `isDraft` が真: `not_ci`（`mergeStateStatus` の値を問わない。`MergeStateStatus` には下書きを表す値が無い）。`BLOCKED`・`BEHIND`: `not_ci`。`DIRTY`: `base_conflict`。`UNKNOWN`・表に無い値・値が無い・`isDraft` が値なし: `unknown`。打ち直すと計算を終えた値で判定し直す |
+  | 5. NDF が照らせる規則だけ: 最後の照会で読んだ規則の種類（上の「規則の種類による扱い」） | 「NDF が満たしたと確かめられない」区分の規則が無い。直線の履歴を求める規則があれば承認した方式が `squash` か `rebase`。`allowedMergeMethods` があれば承認した方式を含む | `refused`。理由の文は、NDF が満たしたと確かめられない規則の名前と、`merge.method` を `merge-queue` にするか `merge.actor: human` にする案内にする |
 
-  条件 1 と条件 2 は別の条件である。保護の無い `direct` で `ci.required_checks` だけを使う利用先では、条件 1 が無く、条件 2 だけで送る。保護の必須チェックが `--required` より少なくても、多くても、止まる理由にならない。拒否の分類は、今の `github_merge.refusal_kind` の表（`_REFUSAL_KINDS`）と同じ分類と、今の `refused` を使い、新しい分類を作らない。条件 1 と条件 3 は、マージの状態とは別に NDF が自分で照らす。そのため、迂回できる主体にマージの状態が `clean` か `unstable` で返っても、必須の検査の未達では送らない。`unstable`（必須でないチェックの失敗を含みうる）を送ってよいのも、必須チェックを別に照らすからである
-- 細かいレビューの条件で止める理由: コードオーナーのレビューや最後の push の後の承認が `reviewDecision` に表れるかは、迂回できる主体について確かめていない。個々の条件を NDF が自分で照らすには、CODEOWNERS の解釈や push とレビューの順序の判定が必要になる。そのため、GitHub の集約値がこれらの条件を表すと確かめられるまで、この設定の利用先では送らない。これらの利用先は、これまでも承認の後のマージが断られていた（`direct` と保護のある `strict` の断り）ので、この設計で扱える範囲が狭まるわけではない
-- 照会の範囲と回数: 規則と、条件 1・3・4 に使う PR の値（チェックの結果と送り手・時刻、`reviewDecision`、`mergeStateStatus`、テストマージコミット）は、「キューへ切り替えない」印のある送り方の、送る直前の照会にだけ並べる。印の無い送り方（承認の値の無い呼び出し・キューへの切り替え）の照会は今のまま変えず、足した項目の読み取りの失敗やページ送りを持ち込まない。印のある送り方でも要求は 1 回のままで、チェックか規則が 100 件を超えると、超えるごとに 1 ページ読む
-- 確かめられないまま残る場合: 次の 2 つは、この判定でも防げない。どちらも人へ残す（「人へ残す判断」）
-  - 承認の数の条件（細かい条件の無い必須レビュー）が、迂回できる主体の `reviewDecision` に表れない場合。表れるかは実機で確かめていない（「未確認のまま残ること」）
-  - 照会の後・マージの確定の前に、必須レビューが取り消される・必須チェックがやり直しで落ちる・規則が足される場合。迂回できる主体では GitHub がそのままマージする。マージの後に読める PR の状態は確定の時点の状態ではないので、マージの後にも判定しない
+  条件 1 と条件 2 は別の条件である。保護の無い `direct` で `ci.required_checks` だけを使う利用先では、条件 1 が無く、条件 2 だけで送る。保護の必須チェックが `--required` より少なくても、多くても、止まる理由にならない。拒否の分類は、今の `github_merge.refusal_kind` の表（`_REFUSAL_KINDS`）と同じ分類と、今の `refused` を使い、新しい分類を作らない。条件 1・条件 3・条件 5 は、マージの状態とは別に NDF が自分で照らす。そのため、迂回できる主体にマージの状態が `CLEAN` か `UNSTABLE` で返っても、必須の検査の未達では送らない。`UNSTABLE`（必須でないチェックの失敗を含みうる）を送ってよいのも、必須チェックを別に照らすからである
+- 必須レビューを NDF が数える理由: 迂回できる主体について、GitHub が承認の数の未達を `reviewDecision` に表すかは、文書から決まらず、実機でも確かめていない。表さない場合、`reviewDecision` だけに頼ると、照会の前から承認の足りない PR を送ってしまう。そこで、書き込みの権限を持つ人ごとの最新のレビューを読み、承認の数と変更の要求を NDF が自分で数える。レビューの一覧は保護の強制ではなく PR のデータなので、迂回できるかによらず同じ値が返る。`reviewDecision` は、GitHub が未達を示したときに止める追加の根拠として使い、値なしでは止めない。これで条件 3 の判定は、リリースの前に GitHub の代役のテストで確かめられる。リリースの後の確認（受け入れ条件 11）は、実物の GitHub が同じ値を返すことの確かめになる
+- 細かいレビューの条件で止める理由: コードオーナーのレビューや最後の push の後の承認は、レビューの一覧を数えるだけでは判定できない。個々の条件を NDF が自分で照らすには、CODEOWNERS の解釈や push とレビューの順序の判定が必要になる。そのため、この設定の利用先では送らない。これらの利用先は、これまでも承認の後のマージが断られていた（`direct` と保護のある `strict` の断り）ので、この設計で扱える範囲が狭まるわけではない。条件 5 で送らない規則（組織が指定したワークフロー・デプロイの成功など）を持つ利用先も同じである
+- 照会の範囲と回数: 規則と、条件 1・3・4・5 に使う PR の値（チェックの結果と送り手・時刻・check suite、レビューの一覧、`reviewDecision`、`isDraft`、`mergeStateStatus`、テストマージコミット）は、「キューへ切り替えない」印のある送り方の、送る直前の照会にだけ並べる。印の無い送り方（承認の値の無い呼び出し・キューへの切り替え）の照会は今のまま変えず、足した項目の読み取りの失敗やページ送りを持ち込まない。印のある送り方でも要求は 1 回のままで、チェック・規則・レビューのどれかが 100 件を超えると、超えるごとに 1 ページ読む
+- ページを足すときの結び付け: ページを読む間に PR や本番ブランチが更新されると、ある時点の承認と別の時点のチェックの結果を組み合わせてしまう。そこで、先頭のページで読んだ値に後続のページを固定し、最後に読み直して一致を確かめる
+  1. 先頭のページで、PR の先頭のコミット（`headRefOid`）・マージ先（`baseRefName`）・本番ブランチの先頭（`baseRef.target.oid`）・テストマージコミット（`potentialMergeCommit.oid`）・PR の更新時刻（`updatedAt`）を読む。承認の照らし直し（決定 5 の本番ブランチの先頭を含む）は、先頭のページの値で行う
+  2. チェックの結果の後続のページは、PR からたどらず、先頭のページで読んだコミットの SHA を指定して（`repository.object(oid:)`）読む。規則の後続のページは、先頭のページで読んだマージ先の名前の `ref` から読む。レビューの後続のページは PR から読む
+  3. 最後のページには、1 の 5 つの値を並べて読み直す。1 つでも先頭のページと違えば、送らずに `TARGET_MOVED` で止まる。打ち直すと先頭のページから読み直す。PR へのコメント（承認の取り消し）とレビューは `updatedAt` を変えるので、ページの間の取り消しもここで見つかる
+  4. 最後のページを読んでからマージの要求までに、GitHub への書き込みを挟まない（決定 4）。ページが 1 つで済むときは、先頭のページがそのまま最後のページで、要求は増えない
+  5. ページの間に規則が変わった場合は、1 の値に表れない。この場合は、照会から確定までの短い間の危険（下の「確かめられないまま残る場合」）と同じに扱う
+- 確かめられないまま残る場合: 次の場合は、この判定でも防げない。人へ残す（「人へ残す判断」）
+  - 照会の後・マージの確定の前に、必須レビューが取り消される・必須チェックがやり直しで落ちる・規則が足される場合。複数ページの照会では、ページの間に規則が変わる場合も含む。迂回できる主体では GitHub がそのままマージする。マージの後に読める PR の状態は確定の時点の状態ではないので、マージの後にも判定しない
 - 決定 5 との関係: 決定 5 の「token が管理者かどうか・迂回できるかどうかは読まない」は、この決定でも同じである。この決定は token の権限でなく、規則と PR の値を読むので、権限を読めない token でも動く。迂回できない主体では GitHub の強制と重なるだけで、結果は変わらない
-- 理由: 迂回できる主体では、GitHub の強制に頼ると保護が効かない。PR の値だけでは、一度も報告されていない必須チェックを見つけられない。規則を最後の照会で読み直せば、待つ間の規則の変更も拾え、要求も増えない。GitHub の判定（同じ名前の両方の合格・送り手・7 日の期間・テストマージコミット）にそろえないと、GitHub が通さない結果を NDF が合格に数える。値が欠ける・計算中のときに送ると確かめずに送ることになるので、止めて打ち直させる
-- 採らなかった案: マージの状態だけで判定する。迂回できる主体に `clean` が返ると、照会の前から未達の PR も送る
+- 理由: 迂回できる主体では、GitHub の強制に頼ると保護が効かない。PR の値だけでは、一度も報告されていない必須チェックや、まだ動いていない組織のワークフローを見つけられない。規則を最後の照会で読み直せば、待つ間の規則の変更も拾え、要求も増えない。GitHub の判定（評価する check suite・同じ名前の両方の合格・送り手・7 日の期間・テストマージコミット）にそろえないと、GitHub が通さない結果を NDF が合格に数える。GitHub のまとめた値（`reviewDecision`・`mergeStateStatus`）は、迂回できる主体に未達を表すか確かめていないので、それだけには頼らない。値が欠ける・計算中のときに送ると確かめずに送ることになるので、止めて打ち直させる
+- 採らなかった案: マージの状態だけで判定する。迂回できる主体に `CLEAN` が返ると、照会の前から未達の PR も送る
 - 採らなかった案: 報告済みのチェックの `isRequired` だけで必須チェックを照らす。一度も報告されていない必須チェックが見つからない
+- 採らなかった案: 必須チェックとレビューの規則だけを読み、ほかの種類の規則は読まない。組織が指定したワークフローやデプロイの成功を求める規則が未達でも送ってしまう
+- 採らなかった案: 組織が指定したワークフローの成功を、ワークフローのファイルのパスと check suite のワークフローを照らして NDF が判定する。規則の参照（`WorkflowFileReference` のリポジトリ・パス・ref・SHA）と、実行されたワークフローの対応を GitHub と同じに決める根拠が文書に無く、GitHub の判定と食い違いうる
+- 採らなかった案: 同じ名前の結果は最も新しい成功を探す。古い check suite の成功を GitHub は数えないので、再実行で落ちた PR を送ってしまう
+- 採らなかった案: コミットステータスの送り手を、Bot の login から App を引いて照らす（REST の `apps/<slug>`）。login と App の slug が一致する保証が文書に無く、要求も増える
+- 採らなかった案: 必須レビューを `reviewDecision` だけで照らす。迂回できる主体に未達が表れるかを確かめておらず、表れなければ承認の足りない PR を送る
 - 採らなかった案: `method_check` で読んだ規則を使う。待つ間に足された必須チェックを見つけられない。また `method_check` が読むのは規則の一覧と従来の保護の有無だけで、従来の保護の必須チェックを読むには `GitHub.rule_facts` の REST の GET（ルールセットごと・ブランチ・保護の詳細）が増え、保護の詳細を読めない主体も止まる
 - 採らなかった案: `--required` の名前を、GitHub が必須にしたチェックの中に探す。保護の無い `direct` や、保護の必須チェックが `--required` と違う利用先で毎回止まり、打ち直しても解消しない
 - 採らなかった案: 細かいレビューの条件を NDF が自分で照らす。CODEOWNERS の解釈とレビューの順序の判定を作ることになり、GitHub の判定と食い違いうる
-- 代償: GitHub が計算中のとき、必須チェックが報告前か期限切れのときは止まり、打ち直しが必要になる。細かいレビューの条件を持つ利用先は、この設計でも NDF がマージしない。承認の値の無い呼び出しとは、止まる条件が違う
+- 代償: GitHub が計算中のとき、必須チェックが報告前か期限切れのとき、ページの間に PR が更新されたときは止まり、打ち直しが必要になる。細かいレビューの条件・組織が指定したワークフロー・デプロイの成功などの規則を持つ利用先と、送り手を指定した必須チェックをコミットステータスで報告する利用先は、この設計でも NDF がマージしない。承認の値の無い呼び出しとは、止まる条件が違う
 - 作り方: 自前で作る（今の送る直前の照会と、拒否の分類の表を使い回す）
-- 比べた候補: STD3 / STD4 / STD5 / STD6 / STD7 / STD8
+- 比べた候補: STD3 / STD4 / STD5 / STD6 / STD7 / STD8 / STD9
 - 根拠: Value 7・Value 13（MVV バージョン 11）
 - 根拠の項目の中身: Value 7「人を害する・秘密・利用者のデータ・戻せない操作に関わる指摘は、効率に寄与しなくても直される」: 保護を迂回できる token でも、承認の後のマージで必須の検査を飛ばさない。Value 13「確かめたことだけが済んだとされる」: 確かめられない値では送らず、確かめていない GitHub の振る舞いは未確認として人に示す
 
@@ -435,8 +472,13 @@ sequenceDiagram
 | 4・I1 | 承認の記録が無い／却下に変わった／提示を出し直した／先頭のコミットかマージ先が変わった／設定が変わった／主体が変わった、をそれぞれ送る直前の照会で起こすと、マージの要求を送らずに承認待ちか `approval_stale` で止まる。`ndf ci merge` が `--required` の必須チェックの完了を待つ間に起こしても同じ | 承認に結び付いた通常のマージで送る直前の照らし直しを省く（`github_merge.MergeExpect.always` を偽にする。`always` は、設定のバージョンが同じでも送る直前に承認を照らし直す印） |
 | 5 | 送る直前の確かめの後に先頭のコミットが変わると、GitHub の代役が 409 で断り、マージされない | マージの要求に先頭の SHA を添えない |
 | 6 | 承認の値つきでも、`direct` なのに merge queue がある／`strict` なのに最新化を求めない／head が最新を含まない／規則か設定を読めない、で要求を送らずに `refused` になり、理由の文が食い違いを示す | 承認の値つきのときに `rule_refusal` を飛ばす |
-| I1・11（決定 6） | 承認に結び付いた `direct` と保護のある `strict` で、送る直前の照会（規則と PR の値）を代役で返す。読み直した規則の必須チェックがすべて合格（`SUCCESS`・`NEUTRAL`・`SKIPPED`、7 日以内）で、必須レビューを満たし、マージの状態が `clean`・`has_hooks`・`unstable` のときだけ送る。マージの状態が `clean` か `unstable` でも、次のときは送らずに `not_ci` で止まる（迂回できる主体の代わり）: 規則の必須チェックが失敗・実行中・一度も報告されていない／head は合格だがテストマージコミットの必須チェックが失敗／同じ名前の `CheckRun` と `StatusContext` の片方だけが合格／規則が指定した App と別の App が同じ名前で合格を報告し、指定の App の結果が無い／合格の結果が 7 日より前。必須チェックが `NEUTRAL`・`SKIPPED` のときは送る。マージの状態が `blocked`・`behind`・`draft` なら `not_ci`、`dirty` なら `base_conflict`、`unknown`・表に無い値・値の欠落なら `unknown` で止まる。規則を読めないときも `unknown` で止まる | 停止の一覧に無い値を送る / マージの状態だけで送る / 報告済みのチェックだけで必須を判定する / head の結果だけを読む / `SUCCESS` だけを合格にする / 同じ名前の結果を 1 つ合格なら通す / 送り手を照らさない / 期限切れの結果を数える |
-| I1・11（決定 6。必須レビュー） | 承認の数が 1 以上で `reviewDecision` が `REVIEW_REQUIRED`・`CHANGES_REQUESTED`、承認の数が 0 で `REVIEW_REQUIRED` なら、未達として `not_ci` で止まる。承認の数が 1 以上で `reviewDecision` が値なし・表に無い値なら、判定できないとして `unknown` で止まる（`not_ci` にしない）。規則にコードオーナーのレビュー・最後の push の後の承認・指定のレビュアー・帰属しない変更への追加の承認のどれかがあれば、`reviewDecision` が `APPROVED` でも送らずに `refused` で止まる（ルールセットと従来の保護のそれぞれ） | 明示の未達と判定不能を同じ分類にする / 細かいレビューの条件があるのに `reviewDecision` だけで送る |
+| I1・11（決定 6） | 承認に結び付いた `direct` と保護のある `strict` で、送る直前の照会（規則と PR の値）を代役で返す。読み直した規則の必須チェックがすべて合格（`SUCCESS`・`NEUTRAL`・`SKIPPED`、7 日以内）で、必須レビューを満たし、下書きでなく、マージの状態が `CLEAN`・`HAS_HOOKS`・`UNSTABLE` のときだけ送る。マージの状態が `CLEAN` か `UNSTABLE` でも、次のときは送らずに `not_ci` で止まる（迂回できる主体の代わり）: 規則の必須チェックが失敗・実行中・一度も報告されていない／head は合格だがテストマージコミットの必須チェックが失敗／送り手を指定しない規則で、同じ名前の `CheckRun` と `StatusContext` の片方だけが合格／規則が指定した App と別の App が同じ名前で合格を報告し、指定の App の結果が無い／合格の結果が 7 日より前。必須チェックが `NEUTRAL`・`SKIPPED` のときは送る。マージの状態が `BLOCKED`・`BEHIND` なら `not_ci`、`DIRTY` なら `base_conflict`、`UNKNOWN`・表に無い値・値の欠落なら `unknown` で止まる。規則を読めないときも `unknown` で止まる | 停止の一覧に無い値を送る / マージの状態だけで送る / 報告済みのチェックだけで必須を判定する / head の結果だけを読む / `SUCCESS` だけを合格にする / 同じ名前の結果を 1 つ合格なら通す / 送り手を照らさない / 期限切れの結果を数える |
+| I1・11（決定 6。評価する結果の選び方） | 同じコミットで同じワークフローが 2 回動き、古い check suite の必須チェックが 7 日以内の `SUCCESS`、新しい check suite の同じ名前が (1) `FAILURE`、(2) `IN_PROGRESS` のとき、どちらも送らずに `not_ci` で止まる。同じ check suite の中で同じ名前の `CheckRun` が古い `SUCCESS` と新しい `FAILURE` のときも同じ。逆に古い失敗と新しい成功なら送る | 同じ名前の結果のうち成功を 1 つ探す / check suite を選ばずに全部の `CheckRun` を並べる / 古い check suite の結果を数える |
+| I1・11（決定 6。送り手と同じ名前の結果） | 規則が App を指定し、(1) その App の `CheckRun` が `SUCCESS` で、同じ名前の `StatusContext` が `FAILURE` なら、送らずに `not_ci` で止まる。(2) その App の `CheckRun` が `SUCCESS` で、同じ名前の `StatusContext` が `SUCCESS` か無いなら送る。(3) その App の `CheckRun` が無く、同じ名前の `StatusContext` が `SUCCESS` だけなら、送らずに `refused` で止まり、理由の文が非対応の設定と `merge-queue`・`merge.actor: human` の案内を示す。(4) その App の `CheckRun` も `StatusContext` も無いなら、`not_ci`（未報告）で止まる。(3) と (4) の分類が違う。従来の保護（`app`）とルールセット（`integrationId`）のそれぞれで確かめる | 送り手の絞り込みで `StatusContext` を先に外す / 指定の App のコミットステータスを未報告と同じ分類にする / 送り手を確かめられない `StatusContext` を指定の App の合格に数える |
+| I1・11（決定 6。規則の種類） | ルールセットに組織が指定したワークフローの規則（`WORKFLOWS`）があり、そのワークフローがまだ一度も動いていない（チェックの結果に表れない）とき、ほかの必須チェックとレビューがすべて満たされていても、送らずに `refused` で止まる。`REQUIRED_DEPLOYMENTS` と、表に無い種類（`UNKNOWN` など）も同じ。従来の保護の `requiresDeployments`・`requiresConversationResolution` も同じ。直線の履歴を求める規則では、方式が `merge` なら `refused`、`squash` か `rebase` なら送る。`allowedMergeMethods` に承認した方式が無ければ `refused`。`CREATION`・`DELETION`・`NON_FAST_FORWARD` だけなら送る | 必須チェックとレビューの規則だけを読む / 表に無い種類の規則を読み飛ばす / マージに関わらない規則でも止める |
+| I1・11（決定 6。必須レビュー） | ルールセットと従来の保護のそれぞれで、次を確かめる。承認の数が 1 で、書き込みの権限を持つ人の最新のレビューに `APPROVED` が無いとき、`reviewDecision` が `APPROVED` か値なしでも、未達として `not_ci` で止まる（迂回できる主体の代わり）。承認の数が 0 で、最新のレビューに `CHANGES_REQUESTED` があるとき、`reviewDecision` が値なしでも `not_ci` で止まる。承認の数が 0 で、`reviewDecision` が `CHANGES_REQUESTED` のときも `not_ci`。承認の数を満たし、変更の要求が無く、`reviewDecision` が値なしなら送る。レビューの一覧を読めない・`reviewDecision` が表に無い値なら、判定できないとして `unknown` で止まる（`not_ci` にしない）。規則にコードオーナーのレビュー・最後の push の後の承認・指定のレビュアー・帰属しない変更への追加の承認・会話の解決のどれかがあれば、承認の数を満たしても送らずに `refused` で止まる | `reviewDecision` だけで判定する / 承認の数が 0 のときに変更の要求を通す / 明示の未達と判定不能を同じ分類にする / 細かいレビューの条件があるのに承認の数だけで送る |
+| I1・11（決定 6。下書き） | GitHub の実際の応答の形（`mergeStateStatus` は `MergeStateStatus` の 7 つの値のどれか。`DRAFT` を返さない）で、`isDraft` が真・`mergeStateStatus` が `CLEAN` の PR を代役で返すと、送らずに `not_ci` で止まる。`isDraft` が偽なら送る | 下書きを `mergeStateStatus` の値で判定する / `isDraft` を読まない |
+| I1・11（決定 6。ページの結び付け） | チェックの結果を 2 ページにし、先頭のページと最後のページの間に代役で (1) PR の先頭のコミット、(2) 本番ブランチの先頭、(3) テストマージコミット、(4) PR の更新時刻（承認の取り消しのコメント）を変えると、どれも送らずに `TARGET_MOVED` で止まる。後続のページのチェックの結果は、先頭のページで読んだコミットの SHA を指定した照会で読み、新しい先頭のコミットの結果を混ぜない。ページが 1 つなら照会は 1 回で送る | 後続のページを PR からたどって読む / 最後のページで先頭のページの値と照らさない / ページの間に書き込みを挟む |
 | I1・11（決定 6。規則の読み直し） | `method_check` の後・`--required` のチェックを待つ間に、代役で規則へ必須チェックを足し、そのチェックをまだ報告させない。送る直前の照会で読み直した規則で見つかり、送らずに `not_ci` で止まる | `method_check` で読んだ規則で判定する |
 | 2・11（決定 6） | 保護の無い `direct` で、`--required`（`ci.required_checks` から渡る名前）のチェックが成功していると、規則に必須チェックが無くても送る。保護の必須チェックが `--required` と違う利用先でも、`--required` の名前が GitHub の必須チェックに無いことを理由に止まらない | `--required` の名前を GitHub の必須チェックの中に探す |
 | 9（決定 6） | 承認の値の無い呼び出しでは、送る直前の照会に足した項目を読まず、チェックが 100 件を超えてもページを読まない。マージの状態が `blocked` でも今までどおり送る | 足した項目を全経路の照会に並べる / 印の無い送り方でも状態で止める |
@@ -466,16 +508,16 @@ sequenceDiagram
 | --- | --- | --- | --- | --- |
 | 前提 1 の短い間に起きたマージ先の付け替え・設定の変更・承認の取り消しが、止められずにマージされる危険を引き受けるか（決定 1・決定 2） | C2 | 承認した人が認めていない内容が本番ブランチへ入りうるため、誰の承認で何が本番へ入るかが変わる。自動のデプロイが動けば取り消せない | 送る直前の照会からマージの確定までの間に、誰かがそれらを変える | `base_drift`・`config_drift`・`approval_revoked` |
 | 最新化が強制されない主体（管理者で保護が管理者に適用されない・ルールセットの迂回を許された）で、本番の最新を含まない `strict` の PR がマージされる危険を引き受けるか（決定 5） | C2 | 保護が求める最新化を満たさない変更が、迂回できる主体の権限で本番ブランチへ入りうるため、誰が何を本番へ入れられるかが変わる。自動のデプロイが動けば取り消せない | 送る直前の照会からマージの確定までの間に本番ブランチが進む | `stale_base` |
-| 保護を迂回できる主体で、必須チェックや必須レビューを満たさない PR がマージされる危険を引き受けるか（決定 6） | C2 | 保護が求める検査を通らない変更が、迂回できる主体の権限で本番ブランチへ入りうるため、誰が何を本番へ入れられるかが変わる。自動のデプロイが動けば取り消せない | (a) 送る直前の照会からマージの確定までの間に、必須レビューが取り消される・必須チェックがやり直しで落ちる・規則が足される。(b) 照会の前から必須レビュー（承認の数の条件）が未達だが、迂回できる主体の `reviewDecision` に表れない。(b) が起きるかは実機で確かめていない | 無し（マージの後には確定の時点の状態を読めない） |
+| 保護を迂回できる主体で、照会の後に必須チェックや必須レビューを満たさなくなった PR がマージされる危険を引き受けるか（決定 6） | C2 | 保護が求める検査を通らない変更が、迂回できる主体の権限で本番ブランチへ入りうるため、誰が何を本番へ入れられるかが変わる。自動のデプロイが動けば取り消せない | 送る直前の照会からマージの確定までの間に、必須レビューが取り消される・必須チェックがやり直しで落ちる・規則が足される。照会が複数ページのときは、ページの間に規則が変わる場合も含む | 無し（マージの後には確定の時点の状態を読めない） |
 
-設計者の推奨は、3 つとも引き受ける案である。1 行目・2 行目と、3 行目の (a) は、送る直前の照会で防げる範囲を防いだ後に残る、照会から確定までの短い間の危険である。3 行目の (b) は、短い間に限らない。必須チェックは、送る直前に読み直した規則と突き合わせ、送り手・同じ名前の結果・有効期間・テストマージコミットも GitHub の判定にそろえるので、照会の前から未達なら止まる。必須レビューの細かい条件（コードオーナーのレビュー・最後の push の後の承認など）は、規則にあれば送らない。残るのは、承認の数の条件が迂回できる主体の `reviewDecision` に表れない場合だけである。表れるかは確かめていない（「未確認のまま残ること」の 2 行目）。受け入れ条件 11 をリリースの後に確かめるまで、この点を未確認の判断材料として承認者に示す。引き受けない場合の代わりは、その利用先で `merge.method` を `merge-queue` にするか、`merge.actor: human` にして人がマージすることである。
+設計者の推奨は、3 つとも引き受ける案である。3 つとも、送る直前の照会で防げる範囲を防いだ後に残る、照会から確定までの短い間の危険である。必須チェックは、送る直前に読み直した規則と突き合わせ、評価する check suite・送り手・同じ名前の結果・有効期間・テストマージコミットも GitHub の判定にそろえるので、照会の前から未達なら止まる。必須レビューは、書き込みの権限を持つ人ごとの最新のレビューを NDF が数え、承認の数の不足と残った変更の要求を、迂回できるかによらず照会の前から見つける。組織が指定したワークフローなど、NDF が照らせない規則や、細かいレビューの条件があれば送らない。引き受けない場合の代わりは、その利用先で `merge.method` を `merge-queue` にするか、`merge.actor: human` にして人がマージすることである。
 
 ## 未確認のまま残ること
 
 | 項目 | 内容 |
 | --- | --- |
 | 保護が管理者に適用されない `strict` で、管理者の token の REST のマージが最新化を強制しないこと | 公式の文書（STD3）では既定で管理者に保護が効かないが、REST のマージで最新でない PR が実際に通るかは実機で確かめていない。決定 5 はどちらでも成り立つ。リリースの後の確認の受け入れ条件 3 で確かめるのは、保護の下で最新化済みの PR が通ることである。管理者への強制の有無を確かめるには、迂回できる主体と最新化していない PR を使う検証が必要で、今の計画では確かめないまま残る |
-| 保護を迂回できる主体に、GitHub が必須レビューの未達を `reviewDecision` で表すこと | 決定 6 は、必須チェックを送る直前に読み直した規則と結果の突き合わせで照らし、必須レビューを規則の承認の数と `reviewDecision` で照らす。承認の数より細かいレビューの条件が規則にあれば送らない。迂回できる主体にも `reviewDecision` が `REVIEW_REQUIRED` を返すかは、実機で確かめていない。返さない場合、照会の前から承認の数が足りない PR を止められず、「人へ残す判断」の 3 行目 (b) の危険が残る。確かめるには、迂回できる主体の token と、必須チェックが未達の PR・必須レビューが未達の PR をそれぞれ用意する検証が必要である。リリースの後の確認で受け入れ条件 11 として確かめる |
+| 保護を迂回できる主体に、GitHub が必須レビューの未達を `reviewDecision` で表すこと | 実機で確かめていない。ただし決定 6 は、承認の数と変更の要求を、書き込みの権限を持つ人ごとの最新のレビュー（`latestOpinionatedReviews(writersOnly: true)`）から NDF が数えるので、`reviewDecision` が未達を表さなくても、承認の足りない PR は送らない。`reviewDecision` は、未達を示したときに止める追加の根拠にだけ使う。そのため、この項目が確かめられないことは送ってよいかの判断に影響しない。NDF の数え方は、リリースの前に GitHub の代役のテストで確かめる。リリースの後の確認（受け入れ条件 11）では、実物の GitHub で、迂回できる主体にもレビューの一覧が同じ値で返り、未達の PR が止まることを確かめる |
 | 必須チェックの 7 日の有効期間の意味 | GitHub の文書（STD7）は「A required status check must have completed successfully in the chosen repository during the past seven days」と書くが、マージの判定に効く期間か、必須チェックとして選べる条件かは、文書だけでは決まらない。決定 6 は安全側に倒し、7 日より前の結果を合格に数えない。マージの判定に効かない場合でも、NDF が止まってチェックを動かし直す必要があるだけで、未達の PR を送ることはない |
 | 保護のある本番ブランチで、承認の後のマージが実際に通ること | GitHub の代役のテストでは確かめるが、実物のリポジトリでの確認はリリースの後になる（要求仕様書の「リリース後の確認の計画」） |
 
@@ -493,12 +535,13 @@ sequenceDiagram
 | --- | --- | --- | --- | --- |
 | STD1 | GitHub REST API「Merge a pull request」（`PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge`） | 入力は `commit_title`・`commit_message`・`sha`・`merge_method` だけで、`sha` は「SHA that pull request head must match to allow merge」。違えば 409、マージできなければ 405 | 先頭のコミットだけが固定でき、マージ先は固定できない（前提 1）。405 の扱いを決定 3 で決める | https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json （2026-12-07） |
 | STD2 | GitHub GraphQL `MergePullRequestInput` | 入力は `pullRequestId`・`commitHeadline`・`commitBody`・`expectedHeadOid`・`mergeMethod`・`authorEmail`・`clientMutationId` で、マージ先を固定する入力が無い | GraphQL でも固定できるのは先頭のコミットだけで、送り方を変えても前提 1 は変わらない | `gh api graphql -f query='{__type(name:"MergePullRequestInput"){inputFields{name}}}'`（2026-12-07） |
-| STD3 | GitHub Docs「About protected branches」 | 保護の制限は既定で管理者と「bypass branch protections」の権限を持つ役割に効かず、「Do not allow bypassing the above settings」で適用できる。「Require branches to be up to date before merging」が最新化の必須 | 管理者の token では最新化が強制されない場合がある（決定 5）。保護のあるブランチは PR を経ない更新を断る（決定 1 の早送りを採らない理由） | `gh api repos/github/docs/contents/content/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches.md`（2026-12-07） |
+| STD3 | GitHub Docs「About protected branches」 | 保護の制限は既定で管理者と「bypass branch protections」の権限を持つ役割に効かず、「Do not allow bypassing the above settings」で適用できる。「Require branches to be up to date before merging」が最新化の必須。必須チェックはチェックでもコミットステータスでもよく、送り手の App を指定すると「If the status is set by any other person or integration, merging won't be allowed」 | 管理者の token では最新化が強制されない場合がある（決定 5）。保護のあるブランチは PR を経ない更新を断る（決定 1 の早送りを採らない理由）。送り手の指定はコミットステータスにも効く（決定 6 の「送り手と同じ名前の結果」） | `gh api repos/github/docs/contents/content/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches.md`（2026-12-07） |
 | STD4 | GitHub Docs「About rulesets」 | ルールセットでは迂回を許す利用者（役割・チーム・GitHub App）を指定できる | ルールセットでも迂回を許された token では規則が強制されない場合があり、決定 5 と同じくマージの後に知らせる | `gh api repos/github/docs/contents/content/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets.md`（2026-12-07） |
-| STD5 | GitHub GraphQL `MergeStateStatus` | PR のマージの状態の値は `CLEAN`・`HAS_HOOKS`・`UNSTABLE`・`BLOCKED`・`BEHIND`・`DIRTY`・`UNKNOWN` の 7 つ（`DRAFT` は今の定義に無い） | 送る直前に送ってよい値と止める値を決定 6 で決める | `gh api graphql -f query='{__type(name:"MergeStateStatus"){enumValues{name description}}}'`（2026-12-07） |
-| STD6 | GitHub GraphQL `CheckRun.isRequired`・`StatusContext.isRequired`・`PullRequest.reviewDecision` | `isRequired(pullRequestNumber:)` は「Whether this is required to pass before merging for a specific pull request」。`reviewDecision` は「The current status of this pull request with respect to code review」で、値は `APPROVED`・`CHANGES_REQUESTED`・`REVIEW_REQUIRED` | 必須チェックと必須レビューを、マージの状態と別に PR 単位で照らす（決定 6） | `gh api graphql -f query='{__type(name:"CheckRun"){fields{name description}}}'`、同じ形で `StatusContext`・`PullRequest`・`PullRequestReviewDecision`（2026-12-07） |
-| STD7 | GitHub Docs「Troubleshooting required status checks」 | 合格とするチェックの状態は `success`・`skipped`・`neutral`。テストマージコミットに状態があればテストマージコミットの結果を、無ければ head のコミットの結果を使う。同じ名前のチェックとコミットの状態は両方が合格でなければならない。必須チェックは過去 7 日以内に成功している必要がある | 決定 6 の結果を読むコミット・合格の値・同じ名前の扱い・有効期間を、GitHub の判定にそろえる | https://docs.github.com/ja/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks （原文は `gh api repos/github/docs/contents/content/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks.md`、2026-12-07） |
-| STD8 | GitHub GraphQL `Ref.rules`・`Ref.branchProtectionRule` | `Ref.rules` は「A list of rules from active Repository and Organization rulesets that apply to this ref」。必須チェックの規則は `context` と `integrationId`、PR の規則は `requiredApprovingReviewCount`・`requireCodeOwnerReview`・`requireLastPushApproval`・`requiredReviewers` などを持つ。`BranchProtectionRule` は `requiredStatusChecks`（`context`・`app`）・`requiredApprovingReviewCount`・`requiresCodeOwnerReviews`・`requireLastPushApproval` を持つ | 決定 6 の規則を、送る直前の照会（GraphQL 1 回）で読み直す | `gh api graphql -f query='{__type(name:"Ref"){fields{name description}}}'`、同じ形で `RepositoryRule`・`RequiredStatusChecksParameters`・`StatusCheckConfiguration`・`PullRequestParameters`・`BranchProtectionRule`・`CheckSuite`（2026-12-07） |
+| STD5 | GitHub GraphQL `MergeStateStatus` | PR のマージの状態の値は `CLEAN`・`HAS_HOOKS`・`UNSTABLE`・`BLOCKED`・`BEHIND`・`DIRTY`・`UNKNOWN` の 7 つ（`DRAFT` は今の定義に無い） | 送る直前に送ってよい値と止める値を決定 6 で決める。下書きは `PullRequest.isDraft` で判定する | `gh api graphql -f query='{__type(name:"MergeStateStatus"){enumValues{name description}}}'`（2026-12-07） |
+| STD6 | GitHub GraphQL `CheckRun.isRequired`・`StatusContext.isRequired`・`PullRequest.reviewDecision`・`PullRequest.latestOpinionatedReviews`・`PullRequest.isDraft` | `isRequired(pullRequestNumber:)` は「Whether this is required to pass before merging for a specific pull request」。`reviewDecision` は「The current status of this pull request with respect to code review」で、値は `APPROVED`・`CHANGES_REQUESTED`・`REVIEW_REQUIRED`。`latestOpinionatedReviews` は「A list of latest reviews per user associated with the pull request」で、引数 `writersOnly` を持つ。`isDraft` は「Identifies if the pull request is a draft」。`StatusContext.creator` は「The actor who created this status context」で、App の ID を持たない | 必須チェックと必須レビューを、マージの状態と別に PR 単位で照らす。承認の数と変更の要求は NDF がレビューの一覧から数える。下書きを `isDraft` で判定する。コミットステータスの送り手は App と照らせない（決定 6） | `gh api graphql -f query='{__type(name:"CheckRun"){fields{name description}}}'`、同じ形で `StatusContext`・`PullRequest`・`PullRequestReviewDecision`・`PullRequestReviewState`・`Bot`（2026-12-07） |
+| STD7 | GitHub Docs「Troubleshooting required status checks」 | 合格とするチェックの状態は `success`・`skipped`・`neutral`。テストマージコミットに状態があればテストマージコミットの結果を、無ければ head のコミットの結果を使う。同じ名前のチェックとコミットの状態は両方が合格でなければならない。必須チェックは過去 7 日以内に成功している必要がある。「required status checks only evaluate the latest check suite for each workflow」で、古い check suite の成功は数えない | 決定 6 の結果を読むコミット・評価する結果の選び方・合格の値・同じ名前の扱い・有効期間を、GitHub の判定にそろえる | https://docs.github.com/ja/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks （原文は `gh api repos/github/docs/contents/content/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks.md`、2026-12-07） |
+| STD8 | GitHub GraphQL `Ref.rules`・`Ref.branchProtectionRule` | `Ref.rules` は「A list of rules from active Repository and Organization rulesets that apply to this ref」。必須チェックの規則は `context` と `integrationId`、PR の規則は `requiredApprovingReviewCount`・`requireCodeOwnerReview`・`requireLastPushApproval`・`requiredReviewers` などを持つ。`BranchProtectionRule` は `requiredStatusChecks`（`context`・`app`）・`requiredApprovingReviewCount`・`requiresCodeOwnerReviews`・`requireLastPushApproval` を持つ | 決定 6 の規則を、送る直前の照会（GraphQL 1 回）で読み直す。`RepositoryRule.type` で規則の種類を分ける。`CheckSuite` の `app`・`workflowRun`・`createdAt` で評価する check suite を選ぶ | `gh api graphql -f query='{__type(name:"Ref"){fields{name description}}}'`、同じ形で `RepositoryRule`・`RepositoryRuleType`・`RequiredStatusChecksParameters`・`StatusCheckConfiguration`・`PullRequestParameters`・`WorkflowsParameters`・`BranchProtectionRule`・`CheckSuite`・`CheckRunFilter`・`CheckRunType`（2026-12-07） |
+| STD9 | GitHub Docs「Available rules for rulesets」 | ルールセットには、必須チェック（Require status checks to pass before merging）と PR の規則のほかに、組織が指定したワークフローの成功（Require workflows to pass before merging）・デプロイの成功・署名・直線の履歴・コードスキャンの結果などの規則がある | 決定 6 の「規則の種類による扱い」で、NDF が照らす規則・マージに関わらない規則・照らせない規則に分け、照らせない規則があれば送らない | https://docs.github.com/ja/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets （原文は `gh api repos/github/docs/contents/content/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets.md`、2026-12-07） |
 
 ### 主要な製品
 
@@ -506,4 +549,4 @@ sequenceDiagram
 | --- | --- | --- | --- | --- |
 | PRD1 | GitLab「Merge a merge request」API（`PUT /projects/:id/merge_requests/:merge_request_iid/merge`） | `sha` を渡すと、ソースブランチの HEAD と一致するときだけマージする（「Use to ensure that only reviewed commits are merged」）。マージ先を固定する入力は無い | 主要な製品でも、承認した変更の固定は先頭のコミットで行い、マージ先は固定しない。先頭の SHA を添える今の送り方と同じ形 | https://gitlab.com/gitlab-org/gitlab/-/raw/master/doc/api/merge_requests.md （2026-12-07） |
 
-調べた量: 候補 9 件・取得の試み 24 回。
+調べた量: 候補 10 件・取得の試み 39 回。
