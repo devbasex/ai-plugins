@@ -1,0 +1,461 @@
+{
+  "version": 1,
+  "issues": [
+    5357
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "今の振る舞いを退行テストで縛る",
+      "files": [
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py",
+        "plugins/ndf/tests/domains/records/test_design_check.py"
+      ],
+      "lines": 120,
+      "criteria": [
+        "5357:9",
+        "5357:15",
+        "5357:16"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "形の正本・設定・パスの照合を置く",
+      "files": [
+        "plugins/ndf/contracts/data/trust-boundary.json",
+        "plugins/ndf/src/ndf/domains/records/boundary_match.py",
+        "plugins/ndf/contracts/schemas/ndf-settings/design-settings.schema.json",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/contracts/domains/entrypoints.json",
+        "plugins/ndf/docs/contracts/ndf-settings.md",
+        ".ndf/design.json",
+        "plugins/ndf/tests/domains/records/test_boundary_match.py"
+      ],
+      "lines": 280,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "セクションと欄を判定する",
+      "files": [
+        "plugins/ndf/src/ndf/core/design_results.py",
+        "plugins/ndf/src/ndf/domains/records/design_check_rules.py",
+        "plugins/ndf/src/ndf/domains/records/design_boundary_rules.py",
+        "plugins/ndf/tests/core/test_design_results.py",
+        "plugins/ndf/tests/domains/records/test_design_boundary_rules.py"
+      ],
+      "lines": 420,
+      "criteria": [],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "設計の検査に境界の規則をつなぐ",
+      "files": [
+        "plugins/ndf/src/ndf/domains/records/design_check.py",
+        "plugins/ndf/src/ndf/domains/records/cli.py",
+        "plugins/ndf/contracts/schemas/io/records.result.schema.json",
+        "plugins/ndf/contracts/worker/kinds.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/records/test_design_check.py"
+      ],
+      "lines": 350,
+      "criteria": [
+        "5357:3",
+        "5357:5",
+        "5357:6"
+      ],
+      "after": [
+        "T1",
+        "T2",
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "設計書のテンプレートと書き方を足す",
+      "files": [
+        "plugins/ndf/skills/design/references/design-template.md",
+        "plugins/ndf/skills/design/references/trust-boundary.md",
+        "plugins/ndf/skills/design/references/deliverables.md",
+        "plugins/ndf/skills/design/references/design-writing.md",
+        "plugins/ndf/skills/design/SKILL.md"
+      ],
+      "lines": 250,
+      "criteria": [
+        "5357:1",
+        "5357:2",
+        "5357:4"
+      ],
+      "after": [
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "設計の PR にだけ抜けの基準を出す",
+      "files": [
+        "plugins/ndf/contracts/data/review-criteria.json",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py",
+        "plugins/ndf/src/ndf/domains/crossreview/verify.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py"
+      ],
+      "lines": 260,
+      "criteria": [
+        "5357:7",
+        "5357:8"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "設計へ戻るかを判定する",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/design_return_decide.py",
+        "plugins/ndf/contracts/causes/design_return.json",
+        "plugins/ndf/contracts/limits/cross-review.design-return-rounds.json",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py"
+      ],
+      "lines": 400,
+      "criteria": [],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "GitHub の読み出しと承認の回答を足す",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/github_queue.py",
+        "plugins/ndf/src/ndf/adapters/github_pulls.py",
+        "plugins/ndf/src/ndf/progress/gate/answering.py",
+        "plugins/ndf/tests/adapters/test_github.py",
+        "plugins/ndf/tests/progress/test_gate_answering.py"
+      ],
+      "lines": 260,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T9",
+      "title": "再開の受け取りの条件を確かめる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/design_return_accept.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py"
+      ],
+      "lines": 320,
+      "criteria": [
+        "5357:13"
+      ],
+      "after": [
+        "T7",
+        "T8"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "cross-review が設計へ戻る終わり方で止まる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/drive_design_return.py",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py",
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py"
+      ],
+      "lines": 600,
+      "criteria": [
+        "5357:10"
+      ],
+      "after": [
+        "T4",
+        "T7",
+        "T9"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "結果の欄と、停止の指摘の保留を足す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/cli_args.py",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py",
+        "plugins/ndf/contracts/schemas/io/cross-review.result.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py"
+      ],
+      "lines": 280,
+      "criteria": [
+        "5357:10"
+      ],
+      "after": [
+        "T10"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "公開の範囲と保留の選び方を出所の集合にする",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/report_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/threads.py",
+        "plugins/ndf/src/ndf/domains/crossreview/leftover.py",
+        "plugins/ndf/src/ndf/domains/records/mvv_decide.py",
+        "plugins/ndf/src/ndf/domains/records/mvv_gate.py",
+        "plugins/ndf/src/ndf/progress/gate/checks.py",
+        "plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_report.py",
+        "plugins/ndf/tests/domains/records/test_mvv_gate_inputs.py"
+      ],
+      "lines": 350,
+      "criteria": [
+        "5357:12"
+      ],
+      "after": [
+        "T7"
+      ]
+    },
+    {
+      "id": "T13",
+      "title": "ユニットの起動と工程の再開に停止を運ぶ",
+      "files": [
+        "plugins/ndf/src/ndf/progress/units_design_return.py",
+        "plugins/ndf/src/ndf/progress/units_invoke.py",
+        "plugins/ndf/src/ndf/progress/units_flow.py",
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/src/ndf/progress/carry.py",
+        "plugins/ndf/contracts/workflow/context.schema.json",
+        "plugins/ndf/contracts/workflow/stages/implement.json",
+        "plugins/ndf/contracts/domains/env.json",
+        "plugins/ndf/tests/progress/test_units_invoke.py"
+      ],
+      "lines": 400,
+      "criteria": [
+        "5357:10"
+      ],
+      "after": [
+        "T9",
+        "T11"
+      ]
+    },
+    {
+      "id": "T14",
+      "title": "手順書と用語集をそろえる",
+      "files": [
+        "plugins/ndf/skills/cross-review/SKILL.md",
+        "plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
+        "plugins/ndf/skills/development-workflow/references/parallel.md",
+        "plugins/ndf/skills/development-workflow/references/agent-layers.md",
+        "plugins/ndf/skills/implementation-plan/references/pre-refactoring.md",
+        "plugins/ndf/skills/implementation-plan/SKILL.md",
+        "docs/glossary/glossary.json",
+        "docs/glossary.md",
+        "docs/glossary/ndf-design.md",
+        "docs/glossary/ndf-cross-review.md"
+      ],
+      "lines": 260,
+      "criteria": [
+        "5357:11",
+        "5357:14"
+      ],
+      "after": [
+        "T11",
+        "T12",
+        "T13"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "退行テスト",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "正本と照合",
+      "tasks": [
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "セクションと欄の判定",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "正本と照合",
+          "reason": "判定が正本 trust-boundary.json の表の形を読む"
+        }
+      ]
+    },
+    {
+      "name": "設計の検査",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "退行テスト",
+          "reason": "検査の入口を変える前に、当たらない設計書と設計文書でない名前の退行テストを置き、同じテストファイル test_design_check.py を触る"
+        },
+        {
+          "unit": "正本と照合",
+          "reason": "検査の入口が boundary_match の照合と .ndf/design.json の設定を読む"
+        },
+        {
+          "unit": "セクションと欄の判定",
+          "reason": "検査の入口が design_boundary_rules の判定と design_results の触るファイルの読み方を呼ぶ"
+        }
+      ]
+    },
+    {
+      "name": "設計の手順書",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "設計の検査",
+          "reason": "手順書が設計の検査の項目が出す雛形の出し方を書く"
+        }
+      ]
+    },
+    {
+      "name": "設計の PR の基準",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "退行テスト",
+          "reason": "コードの PR の基準の退行テストを先に置き、同じテストファイル test_crossreview_criteria.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "戻る判定",
+      "tasks": [
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "正本と照合",
+          "reason": "止める条件 boundary の PathHit が boundary_match の照合の結果を受ける"
+        }
+      ]
+    },
+    {
+      "name": "GitHub の読み出し",
+      "tasks": [
+        "T8"
+      ],
+      "after": []
+    },
+    {
+      "name": "再開の受け取り",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "戻る判定",
+          "reason": "受け取りの条件が停止の key と指摘の safety を読み、同じテストファイル test_crossreview_design_return.py を触る"
+        },
+        {
+          "unit": "GitHub の読み出し",
+          "reason": "受け取りの確かめが pull_body・merged_files・issue_marks・answered_holds_on を AcceptPort から呼ぶ"
+        }
+      ]
+    },
+    {
+      "name": "駆動と終わり方",
+      "tasks": [
+        "T10"
+      ],
+      "after": [
+        {
+          "unit": "設計の検査",
+          "reason": "時点 C・D の止める条件 boundary が設計の検査の触るファイルの読み方を呼ぶ"
+        },
+        {
+          "unit": "戻る判定",
+          "reason": "駆動が judge と safety_of で止めるかを決める"
+        },
+        {
+          "unit": "再開の受け取り",
+          "reason": "駆動が受け取りの前にラウンドを始めないために design_return_accept を呼び、同じテストファイルを触る"
+        }
+      ]
+    },
+    {
+      "name": "結果の欄と保留",
+      "tasks": [
+        "T11"
+      ],
+      "after": [
+        {
+          "unit": "駆動と終わり方",
+          "reason": "引数と結果の欄が drive_design_return の outputs_of と hold_stop を使い、同じテストファイルを触る"
+        }
+      ]
+    },
+    {
+      "name": "公開と保留の選び方",
+      "tasks": [
+        "T12"
+      ],
+      "after": [
+        {
+          "unit": "戻る判定",
+          "reason": "公開を絞る指摘と保留を選ぶ出所が design_return_decide の safety_of と停止の指摘の形を使う"
+        }
+      ]
+    },
+    {
+      "name": "ユニットの起動と再開",
+      "tasks": [
+        "T13"
+      ],
+      "after": [
+        {
+          "unit": "再開の受け取り",
+          "reason": "再開の引数を design_return_accept の Action の形で組む"
+        },
+        {
+          "unit": "結果の欄と保留",
+          "reason": "ユニットの停止の参照が cross-review の結果の outputs.design_return と design_return_ref を読む"
+        }
+      ]
+    },
+    {
+      "name": "手順書と用語集",
+      "tasks": [
+        "T14"
+      ],
+      "after": [
+        {
+          "unit": "結果の欄と保留",
+          "reason": "手順書が hold と retry --accept-design-return の打ち方を書く"
+        },
+        {
+          "unit": "公開と保留の選び方",
+          "reason": "手順書が出所 design_return の保留が承認ゲートで選ばれることを書く"
+        },
+        {
+          "unit": "ユニットの起動と再開",
+          "reason": "手順書が工程の再開の入力 accept_design_return を書く"
+        }
+      ]
+    }
+  ]
+}
