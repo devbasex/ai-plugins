@@ -120,19 +120,20 @@ E8 はこの設計で足す。要求仕様の E2 は耐久ワークフローの�
 | バージョンの環境（`plugins/ndf/src/ndf/version_env.py`。新設） | 環境変数の写しと NDF の根を受け、そろえた写しを返す。規則は決定 2 のとおりで、値を残す変数を先に除き、残りの変数から、ほかのバージョンの導入先と NDF の仮想環境を指す要素を外し、`PATH` の先頭に根の `bin` を置く。中継の `with_launched_ndf` の規則をここへ移し、中継と進行の両方が読む。純粋な関数（ファイルの実体のパスと `plugin.json` を読むだけ） |
 | 見守りプロセス（`keep.py`） | 入口で自分の環境をそろえる。子を起動する前に、決定 3 の照合で残った耐久ワークフローと子孫を止める。旧版の子を止めるときも同じ手順（`stop_tree`）を使う。移行は、見回りで確かめた入口へ、今と同じ `--lock-fd` の形で `execv` する。移った後の確かめの期間に子を起動できなければ、`handoff.json` の N の `bin/ndf` で子を起動して続け、`hold.json` に保留を書く。入口の初期化で失敗したら `handoff.json` の N の見守りプロセスへ戻る（決定 6）。移行の試み・入口への到達・N での継続・残りの停止の行を書く（決定 8） |
 | 見守りプロセスの判断（`keep_decide.py`） | 子の起動の前に残った耐久ワークフローを止める手（`stop_leftover`）と、止められなかったときの試し直しを判断に加える。導入済みのメジャーバージョンが自分と違えば、記録の形の番号が同じでも移らず、導入済みのバージョンごとに 1 回だけ知らせる（決定 4） |
-| 実行のロックの持ち主（`core/durable_locks.py`） | 実行のロックを取る側（`durable.run_lock`）と同じ分岐で、ロックを今持っているプロセスの記録を返す関数を足す（決定 3）。持ち主の記録に、書いたプロセスの NDF のバージョン（`version`）を足す（決定 8） |
+| 実行のロックの持ち主（`core/durable_locks.py`） | 実行のロックを取る側（`durable.run_lock`）と同じ分岐で、ロックを今持っているプロセスの記録を返す関数を足す（決定 3） |
 | 計画の状態（`progress/plan/cli.py` の `lanes status`） | 祖先の見守りプロセスのメジャーが違うとき・保留中の M のときは、形の番号に `major`・`hold` の項目を足して返す。移ってよい結果を返すときは `handoff.json` を書く（決定 4・決定 6） |
-| 耐久ワークフロー（`run.py`・`run_decide.py`） | 入口で自分の環境をそろえる。既存の観測の耐久ステップ（`observe`）の中で、ラッパーの一覧を読んだ後に、選んだ宛先へ 1 回の呼び出しでまとめて合図を送る。どのレーンへ送るかは `run_decide` の純粋な関数が決める（決定 4）。新しい耐久ステップは足さない。入口への到達と、ロックを取って進行を再開したことを別の行に書く（決定 8） |
+| 耐久ワークフロー（`run.py`・`run_decide.py`） | 入口で自分の環境をそろえる。既存の観測の耐久ステップ（`observe`）の中で、ラッパーの一覧を読んだ後に、選んだ宛先へ 1 回の呼び出しでまとめて合図を送る。どのレーンへ送るかは `run_decide` の純粋な関数が決める（決定 4）。新しい耐久ステップは足さない。入口への到達と、記録に無い最初の耐久ステップを実行し始めた時点の再開を、別の行に書く。再開の前の失敗も行に書く（決定 8） |
 | レーンの起動の口（`progress/lane/launch.py`） | 合図を送る口（`ndf relay upgrade --to <バージョン> <名前>=<起動の ID> …` を 1 回打ち、宛先ごとの結果を返す）を足す |
 | 中継のコマンド（`domains/relay/cli.py`） | `ndf relay upgrade` を足す。複数の宛先を受け、宛先ごとに確かめて書く。`--to` が自分のバージョンでない・計画の記録の形の番号が自分と違う・計画の実行のロックの今の持ち主が `--to` のバージョンで動いていない宛先には書かない。通れば名前つきのラッパーの保存先の `upgrade.json` を書く（残っている合図は置き換える）。宛先ごとの結果を `metrics.results` に入れて返す |
 | シグナルファイル（`domains/relay/signals.py`） | `upgrade.json`（書き手は `ndf relay upgrade` とラッパー。中身は `to`・`launch`・`run`（送った耐久ワークフローのホスト・pid・起動時刻）・`at`・`refused`・`failures`・`retry_at`）の書きと読みを足す |
 | ラッパーの起動し直し（`domains/relay/wrapper_upgrade.py`。新設、`Wrapper` の基底クラス） | 合図を読み、決定 6 の順で受理するかを決め、起動し直す。`SectionState` に更新用の停止可否（`upgrade_safe`）を渡す。`upgrade_safe` は、アカウントの切り替え候補の有無とは独立に `_safe_point` で判定する。起動し直しの試みと結果を `log.jsonl` の `version_restart` の行に書く |
 | 切り替えの判断（`switch_decide.py`） | `upgrade_safe` が真で合図があり、作業が 0 件なら `upgrade` の手を返す。この手は、既存の手（`_overriding`・質問・上限と認証・次のセグメントのマーカー（`switch`）・見回りのアカウントの切り替え・文脈の上限の引継ぎ（`handover`）・出力の止まりの再起動（`restart`））のどれにも当たらないときだけ返す |
 | 同じ会話を続ける手（`wrapper.py` の `_relaunch`・`_before_start`） | 起動先を引数で受け取れるようにする。受け取ったら導入の一覧を読み直さず、その起動先で、`--plugin-dir` でプラグインも固定して起動する。子が読み込んだバージョンを `loaded.json` で確かめる（決定 6） |
-| 読み込んだバージョンの記録（`plugins/ndf/hooks/claude.json` に登録した NDF の SessionStart の hook） | 自分の `CLAUDE_PLUGIN_ROOT` の `plugin.json` のバージョンを、ラッパーの保存先の `loaded.json` に書く（決定 6） |
+| 読み込んだバージョンの記録（`plugins/ndf/hooks/claude.json` に登録した NDF の SessionStart の hook） | 環境変数 `NDF_RELAY_LAUNCH` の起動の ID と、自分の `CLAUDE_PLUGIN_ROOT` の `plugin.json` のバージョンを、ラッパーの保存先の `loaded.json` に書く（決定 6） |
+| エントリポイント（`bin/ndf`） | 引数が `lanes keep` か `lanes run` のとき、依存の用意の失敗を、uv の出力を載せずに分類と終了コードだけで返す（決定 8） |
 | 子を止める直前の照合（`wrapper_stop.py` の `_stop_if_clear`） | 既存の `allow` で、停止シグナルファイルと合図の起動の ID も同じロックの中で読み直す（決定 6） |
 | ラッパーの状態と一覧（`wrapper.py`・`hub.py`） | `wrapper.json` と `ndf relay ls` の項目に、子を起動したバージョン（`launched`）・今の起動の ID（`launch`）・残っている合図（`upgrade`）を載せる |
-| 合図の上限の設定（`contracts/limits/parallel-run.upgrade.json`。新設） | 合図の送信・レーンの起動し直し・見守りプロセスの M への試し直しに失敗したときの、試し直しの間隔と上限の回数 |
+| 合図の上限の設定（`contracts/limits/parallel-run.upgrade.json`。新設） | 合図の送信・レーンの起動し直し・見守りプロセスの M への試し直しに失敗したときの、試し直しの間隔と上限の回数。子が読み込んだバージョンの記録を待つ上限の秒（`loaded_seconds`） |
 | 手順書（`development-workflow` の `references/parallel.md`・`references/relay.md`） | `parallel.md` の見出し「この設計のバージョンへの入れ替え」と、`relay.md` の見出し「プラグインの更新とラッパーのバージョン」を、手で起動し直さなくてもそろう振る舞いに合わせる |
 
 ## 入出力のコントラクト
@@ -140,7 +141,7 @@ E8 はこの設計で足す。要求仕様の E2 は耐久ワークフローの�
 | 項目 | 内容 |
 | --- | --- |
 | 置く場所 | コマンドの約束は `plugins/ndf/src/ndf/domains/relay/cli.py` の引数の定義と、`signals.py` の冒頭のファイルの表。結果は今の結果 JSON の形（`contracts/schemas` の統一レポート）のまま |
-| 変わる約束 | `ndf relay upgrade --to <バージョン> <名前>=<起動の ID> …` を足す。宛先ごとの結果（`written`・`precondition`・`failed`）を `metrics.results` に入れる。ラッパーが居ない・`--to` が自分のバージョンでない・計画の記録の形の番号が違う・計画の実行のロックの持ち主が `--to` のバージョンで動いていない宛先は `precondition` になる。すべての宛先が `written` なら `ok`、そうでなければ `stopped`。`wrapper.json` と `ndf relay ls` の項目に `launched`（子を起動したバージョン。確かめられなければ null）・`launch`・`upgrade`（残っている合図の `to`・`launch`・`run`・`refused`。無ければ null）を足す。`log.jsonl` に `version_restart` の行（`lane`・`from`・`to`・`at`・`result`・`reason`）を足す。`result` は `started`・`fallback`・`refused`・`failed` のどれか。`run.log` に、見守りプロセスの移行の試み・入口への到達・N での継続、耐久ワークフローの入口への到達と再開、残りの停止の行を足す（決定 8）。計画の記録の下に `handoff.json`・`hold.json`・`stopping.json` を足す。実行のロックの持ち主の記録に `version` を足す。ラッパーの保存先に `loaded.json` を足す |
+| 変わる約束 | `ndf relay upgrade --to <バージョン> <名前>=<起動の ID> …` を足す。宛先ごとの結果（`written`・`precondition`・`failed`）を `metrics.results` に入れる。ラッパーが居ない・`--to` が自分のバージョンでない・計画の記録の形の番号が違う・計画の実行のロックの持ち主が `--to` のバージョンで動いていない宛先は `precondition` になる。すべての宛先が `written` なら `ok`、そうでなければ `stopped`。`wrapper.json` と `ndf relay ls` の項目に `launched`（子を起動したバージョン。確かめられなければ null）・`launch`・`upgrade`（残っている合図の `to`・`launch`・`run`・`refused`。無ければ null）を足す。`log.jsonl` に `version_restart` の行（`lane`・`launch`・`run`・`from`・`tried`・`loaded`・`at`・`result`・`reason`・`exit_code`）を足す。`tried` は起動を試したバージョン、`loaded` は子が読み込んだと確かめたバージョン（確かめていなければ null）、`exit_code` は取れたときだけ載る。`result` は `started`・`fallback`・`refused`・`failed` のどれか。`run.log` に、決定 8 の 2 つの表の行（成功と経過・失敗）を足し、各行に `plan`・`attempt`・`workflow_id` のうち決定 8 で決めたものを載せる。計画の記録の下に `handoff.json`・`hold.json`・`stopping.json` を足す。ラッパーの保存先に `loaded.json`（起動の ID とバージョン）を足す。環境変数の宣言に `NDF_UPGRADE_FROM`・`NDF_UPGRADE_ATTEMPT`・`NDF_RELAY_LAUNCH` を足す。`bin/ndf` は `lanes keep`・`lanes run` の依存の用意の失敗の理由に uv の出力を載せない |
 | 互換性の扱い | 足すだけで、既存の項目と行は変えない。古いラッパーは `launched` を持たないので、耐久ワークフローは null の項目へは合図を送らない。古いラッパーの下のレーンは、ラッパーが次に子を起動するとき（次のセグメント・アカウントの切り替え・引継ぎ）に、その時点の導入の一覧で M になる |
 | 検査の手段 | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay plugins/ndf/tests/progress -q -n 4` と `bash scripts/check-lint.sh` |
 
@@ -162,7 +163,7 @@ sequenceDiagram
     alt 確かめの期間に子が動き続けない
         K2->>K2: handoff.json の N の bin/ndf で子を起動し、hold.json に保留と次に試す時刻を書く（決定 6）
     end
-    R->>R: 入口で環境を M にそろえる。ロックを取って再開した後に、解決した ndf のパスとバージョン・移行元のバージョンを書く
+    R->>R: 入口で環境を M にそろえる。記録に無い最初の耐久ステップを実行し始めたら、再開の行（移行元・attempt・workflow_id・解決した ndf）を書く
     loop 既存の観測の耐久ステップのたび（既定 60 秒）
         R->>W: launched が M でなく、起動の ID・M・自分の組の合図が残っていないレーンを、1 回の ndf relay upgrade --to M <名前>=<起動の ID> … にまとめて送る
     end
@@ -300,10 +301,15 @@ sequenceDiagram
 - 質問: M で起動できない場合（導入の一覧が読めない・依存を用意できない・M の起動が失敗する）に、どこで気づき、どう続けるか。合図をラッパーがどう受理するか
 - 選んだ案（見守りプロセスと耐久ワークフロー）: どの旧版も受け付ける今の起動の形（`lanes keep <計画> --lock-fd <fd>` と `lanes run <計画> --instructed`）だけを使い、旧版に新しい引数を渡さない。戻り先などの引き継ぎは、計画の記録の下のファイルで渡す
   1. **確かめた入口を移行まで持つ**: N は見回りで導入済みの入口（根とバージョン）を読み、その入口で `ndf lanes status` を打つ。成功し、記録の形の番号とメジャーが同じときだけ、その入口を「確かめた入口」として移行の手（`_hand_migrate`）へ渡す。移行の手は、子を止める前に導入済みの入口を読み直す。確かめた入口と違えば今回は移らず、次の見回りで新しい入口を確かめ直す。子を止めた後は導入の一覧を読み直さず、確かめた入口へ `execv` する。打てなかった理由は `run.log` に、理由が変わったときだけ 1 行書く
-  2. **戻り先の引き継ぎ（`handoff.json`）**: M の `lanes status` は、決定 4 の 2 で祖先の見守りプロセスを見つけ、移ってよい結果を返すときに、計画の記録の下の `handoff.json` へ次を書く。見守りプロセスの pid と起動時刻、その導入先の `bin/ndf` のパス、そのバージョン、計画の実行の ID である。`execv` しても pid は変わらないので、M の見守りプロセスは、自分の pid と同じ pid の `handoff.json` を、移ってきた元の記録として読む。N のコードを変えずに戻り先と移行元のバージョンが分かるので、この変更を含まない N からの移行でも使える
+  2. **戻り先の引き継ぎ（`handoff.json`）**: M の `lanes status` は、決定 4 の 2 で祖先の見守りプロセスを見つけ、移ってよい結果を返すときに、計画の記録の下の `handoff.json` へ次を書く。見守りプロセスの pid と起動時刻、その導入先の `bin/ndf` のパス、そのバージョン、新しく作った移行の試みの ID（`attempt`）である。M の見守りプロセスは、次の 3 つがすべて合うときだけ、`handoff.json` を自分の移行元の記録として読む
+     - 親のプロセスの pid と起動時刻が、`handoff.json` の pid と起動時刻と同じである。N の見守りプロセス（Python）が M の `bin/ndf` へ `execv` すると、`bin/ndf` は依存を用意した後に `exec uv run … python … start.py` で uv に置き換わる。そのため、N の pid と起動時刻を引き継ぐのは uv で、M の `start.py` の Python はその子として起動する（[uv の `run` のシグナルの扱い](https://docs.astral.sh/uv/concepts/projects/run/#signal-handling)）。`execv` では起動時刻も変わらない
+     - `--lock-fd` で引き継いだディスクリプタが、この計画の見守りプロセスの排他のファイルを指す（今の `_is_lock_fd` の確かめ）
+     - `handoff.json` を書いてから `parallel-run.keep` の `stable_seconds` が経っていない
+
+     引数は、この変更を含まない N が渡す今の形（`lanes keep <計画> --lock-fd <fd>`）のままで、N のコードを変えずに戻り先と移行元のバージョンが分かる
   3. `execv` が `OSError` で失敗したら、子を起動し直して N のまま続け、理由を書く
-  4. **M の見守りプロセスの入口の失敗**: M の `lanes keep` は、コマンドの処理の全体（引数の解析・排他の引き継ぎ・入口の初期化を含む）を 1 つの例外の受け口で包む。見守りのループに入る前に失敗し、自分の pid の `handoff.json` があれば、保留（6）を書いてから、その `bin/ndf` へ `lanes keep <計画> --lock-fd <fd>` で `execv` して戻る。この形は、この変更を含まない N も受け付ける。戻った N は M の `lanes status` を打つが、M の `lanes status` は保留中の M について、決定 4 の 2 の `major` と同じように形の番号に `hold` の項目を足して返すので、N は移らない。`handoff.json` が無い・戻れないときは、理由を `run.log` に書いて終わる。この場合と、Python に届く前（`bin/ndf` の依存の用意）の失敗では、監督するプロセスがいなくなる。計画のサブコマンドが見守りプロセスの不在を見つけて起動し直す今の仕組み（`keep.restart_env`）で戻る。依存の用意は、1 の `lanes status` が同じ `bin/ndf` で成功した直後なので、ここで失敗することはまれである
-  5. **確かめの期間と N での継続**: M の見守りプロセスは、移った直後の子が `parallel-run.keep` の `stable_seconds` の間動き続けるまでを確かめの期間とする。その間に子の起動が `attempts` 回続けて失敗したら、見守りプロセスは M のまま、子だけを `handoff.json` の N の `bin/ndf` から `lanes run <計画> --instructed` で起動する。子の環境は、決定 2 の関数に N の根を渡してそろえる。見守りプロセス自身は N へ戻らないので、N が新しい引数を受け付ける必要は無い。M の見守りプロセスが N の子を見守る間は、見守りプロセスと耐久ワークフローのバージョンが違う。記録の形の番号が同じことは 1 で確かめてある
+  4. **M の見守りプロセスの入口の失敗**: M の `lanes keep` は、コマンドの処理の全体（引数の解析・排他の引き継ぎ・入口の初期化を含む）を 1 つの例外の受け口で包む。見守りのループに入る前に失敗し、2 の照合が合う `handoff.json` があれば、保留（6）を書いてから、その `bin/ndf` へ `lanes keep <計画> --lock-fd <fd>` で `execv` して戻る。この形は、この変更を含まない N も受け付ける。戻った N は M の `lanes status` を打つが、M の `lanes status` は保留中の M について、決定 4 の 2 の `major` と同じように形の番号に `hold` の項目を足して返すので、N は移らない。`handoff.json` が無い・戻れないときは、理由を `run.log` に書いて終わる。この場合と、Python に届く前（`bin/ndf` の依存の用意）の失敗では、監督するプロセスがいなくなる。計画のサブコマンドが見守りプロセスの不在を見つけて起動し直す今の仕組み（`keep.restart_env`）で戻る。`bin/ndf` の依存の用意の失敗は、決定 8 のとおり分類と終了コードだけを出す
+  5. **確かめの期間と N での継続**: M の見守りプロセスは、移った直後の子が `parallel-run.keep` の `stable_seconds` の間動き続けるまでを確かめの期間とする。その間に子の起動が `attempts` 回続けて失敗したら、見守りプロセスは M のまま、子だけを `handoff.json` の N の `bin/ndf` から `lanes run <計画> --instructed` で起動する。子の環境は、決定 2 の関数に N の根を渡してそろえ、移行元のバージョンと `attempt` を渡す（決定 8）。N の子の起動の前に、別の `lanes status` などで確かめることはしない。成否は、実際に起動した子の終わりで決める。見守りプロセス自身は N へ戻らないので、N が新しい引数を受け付ける必要は無い。M の見守りプロセスが N の子を見守る間は、見守りプロセスと耐久ワークフローのバージョンが違う。記録の形の番号が同じことは 1 で確かめてある
   6. **保留と試し直し（`hold.json`）**: N で続けるとき、M の見守りプロセスは保留を計画の記録の下の `hold.json` に書く。中身は、保留したバージョン（M）・失敗の種類・続けて失敗した回数・次に試す時刻である。次に試す時刻は失敗の種類で決める。子の起動の失敗・依存の用意の失敗・`lanes status` の失敗は一時的な失敗として扱い、`parallel-run.upgrade` の `seconds` から倍々に広げて `max_seconds` で頭打ちにした間隔の後とする。見守りプロセスは、その時刻の後の見回りで、M の子の起動を確かめの期間からやり直す。同じ M への試しが `attempts` 回続けて失敗したら、それ以上は試さず、計画のリクエストで 1 回知らせる。導入済みのバージョンが変われば保留を外し、回数を 0 に戻す。保留は計画の記録のファイルなので、見守りプロセスが起動し直しても回数と時刻は続く
   7. **N へ移す失敗の区分**: N の子を起動してよいのは、M の子の起動に失敗し、先に起動した M の子がすべて終わったこと（決定 3 の `stopping.json` の確かめを含む）を確かめた場合だけである。利用者が `lanes stop` で止めた場合と、M の子が終わったことを確かめられない場合は、N の子を起動せず、今の起動し直しと同じ扱い（試し直すか、上限で `give_up`）にする
   8. `lanes status` は耐久ワークフローの起動を通らないので、1 だけでは M の耐久ワークフローが動くことを保証しない。5 が、それを移った後に確かめて N で続ける経路である
@@ -316,7 +322,7 @@ sequenceDiagram
   6. 子を止める直前に、質問の hook と同じロックの中で、質問のファイル・バックグラウンドの作業・停止シグナルファイル・合図の起動の ID を読み直す（`_stop_if_clear` の `allow`）。5 の間に質問や作業が入っていれば止めない
   7. 5 で確かめた M の起動先を `_relaunch` へ渡し、導入の一覧を読み直さずにその起動先で起動する。子の `PATH` だけでなく、claude が読み込むプラグインもその起動先に固定する（9）。起動して、子が読み込んだ NDF のバージョンが合図の `to` と同じと確かめたときだけ、`launched` を更新して合図を消す
   8. M で起動できなければ、5 で控えた N の起動先とアカウントで、同じ会話の ID のまま `--resume` で起動し直す。N で起動してよいのは、`_spawn_target` が起動先によらない起動の失敗（`GateFailed`・`NotFound`・`OSError`）を返し、M の子が残っていない場合だけである。準備中に届いた利用者の停止の要求で `Halt` になった場合と、先に起動した子が終わったことを確かめられない `Halt`（`ChildLeft`）の場合は、N を起動せず、今のとおり止まる。N の最初の入力は「NDF を M へ上げられなかったので N のまま続ける」の文と `MONITOR_RESUME` にする。N で起動し直すと起動の ID が変わるので、ラッパーは合図の `launch` を新しい起動の ID に書き換え、失敗の回数を 1 つ足し、次に試す時刻（`retry_at`）を `parallel-run.upgrade` の間隔で決める。失敗の回数と時刻は書き換えの前の値を引き継ぐ。耐久ワークフローは、組が同じ合図が残っているので送り直さない（決定 4 の 5）。上限の回数に達したら合図に `refused` を立てる。N でも起動できなければ、今の起動の失敗と同じく止まって理由を知らせる
-  9. **読み込むプラグインの固定**: 今の `launched_root` は子の `PATH` を選ぶだけで、claude が読み込むプラグインは、claude が起動時に導入の情報と設定から選ぶ。そのため、N の起動先へ戻しても、導入済みの M の Skill と hook が読み込まれる。ラッパーは、起動先を指定した起動し直しでは、claude へ `--plugin-dir <起動先の根>` を渡し、利用者の導入の設定は書き換えない。同じ名前の導入済みのプラグインより `--plugin-dir` が優先されるかは、実装の工程で Claude Code の文書と実機で確かめる（[Claude Code のプラグイン読み込み](https://code.claude.com/docs/en/plugins/loading.md)）。優先されないと分かったら、N での継続は行わず、M の起動の失敗として止まって理由を知らせる形に設計を直す。どちらの場合も、子が読み込んだバージョンを確かめてから成功とする。NDF の SessionStart の hook が、自分の `CLAUDE_PLUGIN_ROOT` の `plugin.json` のバージョンを、ラッパーの保存先の `loaded.json` に書く。ラッパーはそれが起動先のバージョンと同じときだけ、`started`（M）または `fallback`（N）を記録する。違えば `failed` を記録し、今の起動の失敗と同じく止まる
+  9. **読み込むプラグインの固定**: 今の `launched_root` は子の `PATH` を選ぶだけで、claude が読み込むプラグインは、claude が起動時に導入の情報と設定から選ぶ。そのため、N の起動先へ戻しても、導入済みの M の Skill と hook が読み込まれる。ラッパーは、起動先を指定した起動し直しでは、claude へ `--plugin-dir <起動先の根>` を渡し、利用者の導入の設定は書き換えない。同じ名前の導入済みのプラグインより `--plugin-dir` が優先されるかは、実装の工程で Claude Code の文書と実機で確かめる（[Claude Code のプラグイン読み込み](https://code.claude.com/docs/en/plugins/loading.md)）。優先されないと分かったら、N での継続は行わず、M の起動の失敗として止まって理由を知らせる形に設計を直す。どちらの場合も、子が読み込んだバージョンを確かめてから成功とする。ラッパーは、子を起動するときに今の起動の ID を環境変数 `NDF_RELAY_LAUNCH`（環境変数の宣言に足す）で渡す。NDF の SessionStart の hook は、その起動の ID と、自分の `CLAUDE_PLUGIN_ROOT` の `plugin.json` のバージョンを、ラッパーの保存先の `loaded.json` に書く。ラッパーは、今回の起動の ID と同じ記録を、起動から `parallel-run.upgrade` の `loaded_seconds` の内に読めたときだけ、そのバージョンを `loaded` とする。`loaded` が起動先のバージョンと同じときだけ `started`（M）または `fallback`（N）を記録する。前の起動の記録は起動の ID が違うので使わない。期限の内に読めない・バージョンが違うときは `failed`（`load_unconfirmed`）を記録し、今の起動の失敗と同じく止まる
 - 理由: `execv` の後や子を止めた後に失敗に気づくと、これまでは N に戻る手段が無かった。止める前に確かめ、止めた後の失敗でも N の起動先を控えておけば、N で続けられる（受け入れ条件 14）。旧版が受け付ける起動の形だけを使い、戻り先を計画の記録で引き継ぐので、この変更を含まない N からの最初の移行でも戻れる。保留を失敗の種類と時刻で持つので、一時的な失敗が直れば利用者の操作なしに M へ移り、失敗が続けば上限でやめる（Value 1・Value 2）。確かめた入口と起動先をそのまま使えば、二度目の一覧の読み取りで別のバージョンが選ばれ、互換性を確かめていないバージョンへ移ることが無い。止める直前の照合を既存の `_stop_if_clear` と同じロックの中で行うので、確かめの間に始まった質問や作業を失わない。ラッパーが合図のメジャーを自分で比べるので、`ndf relay upgrade` を直接打たれても、互換性を確かめていない合図で会話を止めない
 - 記録の形の番号の扱い: 記録の形の番号は計画の記録の読み書きに関わる。ラッパーは計画の記録を読まないので比べない。`ndf relay upgrade` が、宛先のラッパーが計画のレーン（`hub` の項目に `plan` がある）なら、`--to` が自分のバージョンであることと、計画の記録の形の番号が自分と同じであること（`lanes status` と同じ比べ）を確かめてから書く。直接打たれた合図もこの確かめを通る
 - 採らなかった案: 見守りプロセスを M で起動し直してから、失敗したら N で起動し直す前提で確かめを省く（N の導入先は古いバージョンの印 `.orphaned_at` が付いてから 14 日後に消えうる（[中継のプラグインの更新の確定仕様](../docs/specifications/ndf-relay-plugin-update.md)）。戻れる保証が無いので、移る前の確かめを残し、戻る経路は確かめを通った後の失敗に限る）
@@ -338,33 +344,61 @@ sequenceDiagram
 ### 決定 8: 起動し直したかどうかを記録だけで判断できるよう、試み・入口への到達・再開・失敗を分けて書き、理由は分類した値だけを書く
 
 - 質問: 受け入れ条件 15 の「起動し直したことと新旧のバージョン」を、どの時点の行で残すか。失敗の理由に何を書くか
-- 選んだ案: 次の行を書く。どの行も時刻と、計画の実行の ID（耐久ワークフローの実行の ID。計画の名前と `LANES_REVISION` から決まり、移行の前後で同じ）を持つ。同じ実行の ID の行を時刻の順に読めば、移行の試みから再開の結果までをたどれる
+- 選んだ案: 起動し直しの経過を、失敗も含めて次の 2 つの表のとおりに書く。理由は分類した値と、取れた場合の終了コードだけにする。外部の出力は記録の手前で止める
+
+  **行を対応付ける値**: `run.log` の行と `log.jsonl` の `version_restart` の行は、次の値で対応付ける。1 つの値に、計画・移行の試み・DBOS の実行の 3 つを兼ねさせない
+
+  | 値 | 何を識別するか | 決まり方 | 載る行 |
+  | --- | --- | --- | --- |
+  | 計画の名前（`plan`） | 計画 | 計画の記録の保存先と同じ | `run.log` のすべての行 |
+  | 移行の試みの ID（`attempt`） | 1 回の移行の試み。確かめの期間の再試行と N での継続の間も同じ値 | M の `lanes status` が `handoff.json` を書くときに新しく作る（決定 6 の 2）。移行でない起動（`start`・自動の起動し直し）では空 | `run.log` の移行に関わる行 |
+  | 耐久ワークフローの実行の ID（`workflow_id`） | DBOS の実行 1 本 | 今の `run.workflow_id`（計画の名前・`LANES_REVISION`・2 本目以降の通し番号）。実際に使った値を書く | 耐久ワークフローの行と、残りの停止の行（止めた相手の起動引数から読めないときは空） |
+  | 起動の ID（`launch`）と合図の `run` | ラッパーの子の起動 1 回と、合図を送った耐久ワークフローのプロセス | 決定 4 の 4・決定 6 のラッパーの 7 | `version_restart` の行。`run` の pid は `run.log` の耐久ワークフローの行の pid と同じなので、どの耐久ワークフローの合図で起動し直したかをたどれる |
+
+  **成功と経過の行**:
 
   | 書く時点 | 書き手と記録 | 載せる値 |
   | --- | --- | --- |
-  | 移行の `execv` の直前 | N の見守りプロセス・`run.log` | 試み。古いバージョン・新しいバージョン |
-  | 入口で環境をそろえた後 | 見守りプロセス・`run.log` | 入口への到達。自分のバージョン・移行元のバージョン |
-  | 確かめの期間に M の子が続けて失敗し、N の子で続けるとき | M の見守りプロセス・`run.log` | N での継続。M・N・理由・次に試す時刻 |
-  | 入口で環境をそろえた後 | 耐久ワークフロー・`run.log` | 入口への到達。自分のバージョン・pid |
-  | 実行のロックを取り、DBOS の再開を始めた後 | 耐久ワークフロー・`run.log` | 再開。自分のバージョン・移行元のバージョン・子へ渡す環境で解決した `ndf` のパス（`shutil.which("ndf", path=…)`）とそのバージョン・pid |
-  | 残りを止めた後 | 見守りプロセス・`run.log` | 停止。pid・起動引数から読んだバージョン・止めた子孫の数 |
-  | 起動し直しの結果 | ラッパー・`log.jsonl` の `version_restart` | `lane`・`from`・`to`・`at`・`result`（`started`・`fallback`・`refused`・`failed`）・`reason` |
+  | 移行の `execv` の直前 | 見守りプロセス（N）・`run.log` | 試み。古いバージョン・新しいバージョン。この変更を含まない N は今の「移る」の行だけを書く |
+  | 入口で環境をそろえた後 | 見守りプロセス・`run.log` | 入口への到達。自分のバージョン・移行元のバージョン・`attempt` |
+  | 確かめの期間に M の子が続けて失敗し、N の子で続けるとき | 見守りプロセス（M）・`run.log` | N での継続。M・N・`attempt`・理由・次に試す時刻 |
+  | 入口で環境をそろえた後 | 耐久ワークフロー・`run.log` | 入口への到達。自分のバージョン・pid・`attempt` |
+  | 耐久ワークフローが、記録済みの耐久ステップの再生を終えて、記録に無い最初の耐久ステップを実行し始めたとき | 耐久ワークフロー・`run.log` | 再開。自分のバージョン・移行元のバージョン・`attempt`・`workflow_id`・pid・子へ渡す環境で解決した `ndf` のパス（`shutil.which("ndf", path=…)`）とそのバージョン |
+  | 残りを止めた後 | 見守りプロセス・`run.log` | 停止。pid・起動引数から読んだバージョン・止めた子孫の数・`workflow_id` |
+  | 起動し直しの結果 | ラッパー・`log.jsonl` の `version_restart` | `lane`・`launch`・`run`・`from`（止める前の子のバージョン）・`tried`（起動を試したバージョン）・`loaded`（子が読み込んだと確かめたバージョン。確かめていなければ null）・`at`・`result`（`started`・`fallback`・`refused`・`failed`）・`reason`・`exit_code`（取れたときだけ） |
 
-  耐久ワークフローが新しいバージョンで動き始めたかは、入口への到達ではなく、再開の行で判断する。入口に着いても、実行のロックを取れない・DBOS の再開に失敗した子は、再開の行を書かない
+  再開の行は、耐久ワークフローの中で、耐久ステップを実行する口が「記録から返したのではなく、実際に実行する最初の耐久ステップ」を迎えたときに 1 回だけ書く。実行のロックを取った時点・DBOS を起動した時点・`durable.session` の `before`（DBOS の起動の前に呼ばれる）では書かない。そこまで着いても、続きの処理に入れたとは確かめていないからである。耐久ワークフローが新しいバージョンで動き始めたかは、この再開の行で判断する
 
-  移行元のバージョンは、次の順で得る
-  - 見守りプロセス: 自分の pid と同じ pid の `handoff.json`（決定 6）のバージョン
-  - 耐久ワークフロー: ロックを取った直後、持ち主の記録を書き換える前に読んだ、前の持ち主の記録の `version`。この設計で、持ち主の記録（`durable_locks._owner_text`）に、書いたプロセスの NDF のバージョンを足す
+  `version_restart` の `fallback` では、`tried` は M、`loaded` は N（N を読み込んだと確かめたとき）になる。`refused` では `tried` は合図の `to`、`loaded` は null になる。`failed` では `tried` は最後に試したバージョン、`loaded` は確かめられたときだけ値を持つ
 
-  次のときは移行元を「不明」と書く。`handoff.json` が無い・pid が自分と違う（移行でない起動）。前の持ち主の記録が無い・`version` を持たない（この変更を含まない版が書いた）。その場合も、同じ実行の ID の停止の行が、起動引数から読んだ旧版のバージョンを持つ
+  **失敗の行**: 次の表の失敗は、成功の行の代わりに書く。どの行も `plan`・`attempt`（あれば）・時刻を持ち、理由は分類した値と、取れた場合の終了コードだけである
 
-  失敗の理由（`lanes status` の失敗・導入の一覧の読み取りの失敗・合図の送信の失敗・起動し直しの失敗など）は、分類した値（例: `status_failed`・`list_unreadable`・`signal_failed`・`resume_failed`）と終了コードだけを書く。外部コマンドの標準エラー・標準出力・例外の文は、伏せ字の処理を通した後でも書かない
+  | 失敗した処理 | 書く時点 | 書き手と記録 | 分類した理由 |
+  | --- | --- | --- | --- |
+  | 導入済みの `lanes status` | 結果を読んだ後（理由が変わったときだけ） | 見守りプロセス（N）・`run.log` | `status_failed`・`deps_missing` |
+  | 移行の `execv` | `OSError` を受けた後。N のまま子を起動し直す前 | 見守りプロセス（N）・`run.log` | `exec_failed` |
+  | M の見守りプロセスの初期化 | 例外を受け、N の見守りプロセスへ戻る `execv` の直前 | 見守りプロセス（M）・`run.log` | `keep_init_failed`。戻れないときは `keep_init_failed` に `no_handoff` か `back_exec_failed` を添えて終わる |
+  | M の `bin/ndf` の依存の用意（Python に届く前） | `bin/ndf` が止まるとき | M の `bin/ndf`・結果 JSON（`run.log` へ出る） | `deps_missing` と uv の終了コード（下の「外部の出力を記録の手前で止める」） |
+  | 耐久ワークフローの入口の後、再開の前 | 例外か終了を受けた後 | 耐久ワークフロー・`run.log` | `lock_busy`・`dbos_init_failed`・`recover_failed` |
+  | 耐久ワークフローの子の終わり | 子が終わった後 | 見守りプロセス・`run.log` | 子の結果 JSON の分類の項目（`metrics.outcome` か `status`）と終了コード |
+  | 合図の送信 | `ndf relay upgrade` の結果を読んだ後 | 耐久ワークフロー・`run.log` | `signal_failed` |
+  | 導入の一覧の読み取り・`--resume` の起動 | 失敗を受けた後 | ラッパー・`log.jsonl` の `version_restart`（`failed`） | `list_unreadable`・`gate_failed`・`exe_missing`・`spawn_failed`・`child_left`・`load_unconfirmed` |
 
-  記録の前に外部の出力を捕まえる: この設計で足す失敗の経路では、外部コマンドを、出力を捕まえる形（`capture_output`）で打つ。対象は、見守りプロセスの `lanes status`、耐久ワークフローの `ndf relay upgrade`、ラッパーの導入の一覧の読み取り、`--resume` の起動である。捕まえた出力は分類の判定にだけ使い、記録へは書かない。見守りプロセスが子の出力を `run.log` へつなぐ今の経路（`_popen_run`）はそのまま使う。子の `bin/ndf` の依存の用意は、直前に同じ `bin/ndf` で打った `lanes status`（決定 6 の 1）で済んでいるので、依存の用意の失敗の出力はこの経路に出ない。N の子で続けるとき（決定 6 の 5）も、N の `bin/ndf` の `lanes status` を捕まえる形で先に打ち、成功してから子を起動する
-- 理由: これまで移行の行は `execv` の前に書かれ、移った後に新しいバージョンで動き始めたかは読めなかった。試み・入口への到達・再開を分ければ、古い子を止めただけか、新しいバージョンの子が入口に着いただけか、ロックを取って進行を再開したかを区別できる（受け入れ条件 15・Value 13）。古い子が残っていなかった通常の移行でも、再開の行が移行元のバージョンを持つので、同じ耐久ワークフローが何版から再開したかを記録だけで読める。外部コマンドの出力は接続先の URL やトークンを含みうる。伏せ字の処理（`adapters/run_log.redact_output`）は既知の環境変数の値と決まった形だけを伏せ、署名付き URL などをすべては除けない。そのため、出力を記録の前に捕まえ、分類した値と終了コードだけを書けば、計画やラッパーのログを読める人へ秘密が漏れない（受け入れ条件 6）
+  移行元のバージョンは、見守りプロセスが `handoff.json`（決定 6 の 2）から決め、移行の試みに結び付けて持つ。見守りプロセスは、その試みの間に起動するどの子へも、移行元のバージョンと `attempt` を環境変数（`NDF_UPGRADE_FROM`・`NDF_UPGRADE_ATTEMPT`。環境変数の宣言に `set_by: ndf` で足す）で渡す。確かめの期間の再試行でも、N での継続でも、`hold.json` に残した試みを再び試すときも、同じ値を渡す。そのため、最初の M の子がロックを取ってから失敗しても、次の子の再開の行は N を移行元として書く。`handoff.json` が無い起動（移行でない起動）では、移行元を「不明」と書く
+
+  **外部の出力を記録の手前で止める**: 外部の出力は、記録に入る前に止め、分類した値と終了コードだけを残す。経路ごとに次のようにする
+
+  - 出力を捕まえて打つコマンド: 見守りプロセスの `lanes status`、耐久ワークフローの `ndf relay upgrade`、ラッパーの導入の一覧の読み取りは、出力を捕まえる形（`capture_output`）で打つ。捕まえた出力は分類の判定にだけ使い、記録へは書かない
+  - `bin/ndf` の依存の用意: これまで `bin/ndf` は、依存を用意できないと uv の `error:` の行を結果 JSON の理由に載せていた。この設計では、`bin/ndf` は、引数が `lanes keep` か `lanes run` のとき（出力が `run.log` へつながる、見守りプロセスと耐久ワークフローの起動）は、uv の出力を載せず、分類（`deps_missing`）と uv の終了コードだけを結果 JSON に書く。判定は移行先の `bin/ndf` 自身が行うので、この変更を含まない N の見守りプロセスが `execv` した場合も、見守りプロセスが子を起動した場合も、Python に届く前の失敗の出力が `run.log` に残らない
+  - 見守りプロセスの子の出力: 子の出力を `run.log` へつなぐ今の経路（`_popen_run`）は残す。見守りプロセスは子の結果 JSON から分類の項目と終了コードだけを読み、`summary` などの文は `run.log` の見守りプロセスの行にも計画のリクエストにも写さない（`_read_outcome` を直す）
+  - N での継続: N の子の起動の前に、別に `lanes status` を打たない。実際に起動した子の終わり（終了コードと結果 JSON の分類）で成否を決める。状態の照会が失敗しても、N で続けるのを止めない
+  - `claude --resume` の起動: 既存の擬似端末（`PtyProcess.spawn`）で起動し、出力を捕まえる形にしない。レーンの claude は利用者が端末で操作するからである。起動の失敗は、`_spawn_target` が返す例外の種類（`GateFailed`・`NotFound`・`ChildLeft`・`OSError`）と、取れた場合の終了コードから分類する。擬似端末の出力と例外の文は `version_restart` に写さない
+- 理由: これまで移行の行は `execv` の前に書かれ、移った後に新しいバージョンで動き始めたかは読めなかった。試み・入口への到達・再開を分ければ、古い子を止めただけか、新しいバージョンの子が入口に着いただけか、記録の続きの処理に入ったかを区別できる（受け入れ条件 15・Value 13）。失敗の経路ごとに行を決めるので、移行が進行中か、失敗したか、N で続けているかも記録で分かる。移行元のバージョンを見守りプロセスが試みに結び付けて渡すので、古い子が残っていなかった通常の移行でも、子の起動を試し直した移行でも、同じ耐久ワークフローが何版から再開したかを記録だけで読める。外部コマンドの出力は接続先の URL やトークンを含みうる。伏せ字の処理（`adapters/run_log.redact_output`）は既知の環境変数の値と決まった形だけを伏せ、署名付き URL などをすべては除けない。そのため、出力を記録の前に捕まえ、分類した値と終了コードだけを書けば、計画やラッパーのログを読める人へ秘密が漏れない（受け入れ条件 6）
 - 採らなかった案: 外部コマンドの標準エラーをそのまま理由に書く（認証や接続の値がログに残りうる）
 - 採らなかった案: 外部コマンドの出力を伏せ字の処理に通して 1 行だけ書く（伏せ字の処理は任意のクエリの名前で返る署名付き URL などを除けない）
-- 採らなかった案: 入口に着いた時点の行を、耐久ワークフローの開始とする（ロックを取れずに終わった子も開始済みに見える）
+- 採らなかった案: 入口に着いた時点・ロックを取った時点の行を、耐久ワークフローの開始とする（ロックを取れずに終わった子や、DBOS の再開に失敗した子も開始済みに見える）
+- 採らなかった案: 移行元を、実行のロックの前の持ち主の記録から読む（前の持ち主は直前のロックの取得者なので、M の子が 1 度失敗すると M になる。この変更を含まない N の記録はバージョンを持たない）
+- 採らなかった案: N の子を起動する前に `lanes status` を打って依存の用意を確かめる（CLI の起動と依存の同期が 1 回ずつ増え、状態の照会の失敗で N での継続が止まる。照会の成否は `lanes run` の成否と一致しない）
 - 代償: 分類に無い失敗は `other` と終了コードになり、詳しい原因は手元で打ち直して調べる
 - 根拠: Value 3（MVV バージョン 11）
 
@@ -394,7 +428,8 @@ sequenceDiagram
 | 5 | NDF の導入先でない `PATH` の要素が、順序を変えずに残る | 要素を並べ替える・NDF でない要素を外す |
 | 6 | 認証・アカウント・接続先・モデル・設定の保存先の値と、区切り文字を含む値が、移る前と同じ。値を残す変数の値が N の導入先の下のパス（`CLAUDE_CONFIG_DIR` か `CLAUDE_SECURESTORAGE_CONFIG_DIR` が N の導入先の下を指すなど）でも変わらない。値を残す変数は宣言の `upgrade` の列から読み、`start.json` へ残す変数の集合とは独立している。`start.json` に秘密の値が書かれない（既存のテストと、移行の前後で値を比べる新しいテスト） | 値を残す変数にも外す規則を当てる・URL の値を区切りで組み直す |
 | 6・決定 2 | `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` が N の導入先の下を指す登録済みアカウントの環境をそろえた後、そこから従量の接続の子と API キーの子の環境を組むと、どちらの `CLAUDE_SECURESTORAGE_CONFIG_DIR` も移る前の値になる | `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` に `upgrade: keep` を付けない |
-| 6・決定 8 | `lanes status`・導入の一覧の読み取り・合図の送信・`--resume` の起動が、トークンの形の値・接続先の URL・任意のクエリの名前を持つ署名付き URL を含む出力で失敗したとき、`run.log` と `log.jsonl` の全体にそれらの値が無く、分類した理由と終了コードだけが載る（外部コマンドは偽の口で与え、子のプロセスは起動しない） | 出力をそのまま理由に書く・伏せ字の処理だけを通して書く |
+| 6・決定 8 | `lanes status`・導入の一覧の読み取り・合図の送信が、トークンの形の値・接続先の URL・任意のクエリの名前を持つ署名付き URL を含む出力で失敗したとき、`run.log` と `log.jsonl` の全体にそれらの値が無く、分類した理由と終了コードだけが載る。子の耐久ワークフローの結果 JSON の `summary` にそれらの値があっても、見守りプロセスの行と計画のリクエストには写らない。`claude --resume` の起動の失敗は、`_spawn_target` の例外の種類から分類し、例外の文を写さない（外部コマンドと子は偽の口で与え、子のプロセスは起動しない） | 出力をそのまま理由に書く・伏せ字の処理だけを通して書く・`summary` を写す・`--resume` の起動を出力を捕まえる形にする |
+| 6・決定 8 | `bin/ndf` は、引数が `lanes keep` か `lanes run` で依存の用意に失敗すると、uv の出力を結果 JSON に載せず、`deps_missing` と終了コードだけを返す。ほかの引数では今の理由のまま（`bin/ndf` の判定の関数に引数を与えて確かめ、uv は起動しない） | `lanes keep` でも uv の `error:` の行を載せる |
 | 7・I2 | ロックが今持たれ、持ち主が同じホストで、起動時刻が記録より後でなく、ロックのファイルを開き、起動引数が `python -P <導入先>/bin/start.py lanes run <計画> --instructed` の形で、制御端末を持たず、計画の記録の `run.log` を開いているなら止める手が選ばれ、子孫も止めた後に子を起動する。起動したのと同じ秒にロックを取った持ち主（起動時刻が記録の秒より小数の分だけ後）も止める。次のときは止めない: ロックを待たずに取れた（解放済みのロックに古い pid が残っている）・別のホスト・起動時刻が記録の秒より後・ロックのファイルを開いていない（別のチェックアウトの同じ名前の計画）・起動引数が違う・`--instructed` が無い（利用者が前景で打った `ndf lanes run`）・制御端末を持つ・`run.log` を開いていない | 起動引数だけで照合するように壊す・ロックが持たれているかを確かめないように壊す・止める前に子を起動する・時刻を切り捨てずに比べる・`--instructed`・制御端末・出力の先のどれかを確かめない |
 | 7・決定 3 | 止める手は、本体を一時停止してから子孫を集め、集めた pid と起動時刻を `stopping.json` に書いてから SIGTERM を送る。本体が止まってロックが空いた後も、`stopping.json` のプロセスが 1 つでも残っていれば子を起動せず、見守りプロセスが入れ替わった後も同じ。この変更を含む N の移行の手も同じ関数で止める | 一時停止せずに子孫を集める・`stopping.json` を書かずに止める・ロックが空いたら `stopping.json` を読まずに子を起動する |
 | 7・決定 3 | 持ち主の読み先は、ロックを取る側と同じ関数が決める。進行の DB の URL が PostgreSQL でも、`advance` がファイルのロックを取る今の形ではファイルを読む | 進行の DB の種類で読み先を分けるように壊す |
@@ -419,14 +454,16 @@ sequenceDiagram
 | 14・決定 6 | `hold.json` の次に試す時刻の後の見回りで、M の子の起動を確かめの期間からやり直す。一時的な失敗が直れば M で続く。同じ M への試しが `attempts` 回続けて失敗したら試さず 1 回知らせる。見守りプロセスが起動し直しても回数と時刻は続く。導入済みのバージョンが変われば保留を外す（時刻は偽の口で与え、本物の時間を待たない） | 導入済みのバージョンが変わるまで試し直さない・上限なく試し直す・起動し直しで回数を 0 に戻す |
 | 14・決定 6 | ラッパーは導入の一覧で M を確かめられなければ子を止めない。子を止めた後に M で起動先によらない起動の失敗になり、M の子が残っていなければ、控えた N の起動先とアカウントで同じ会話の ID で `--resume` し、合図の `launch` を新しい起動の ID に書き換え、失敗の回数と次に試す時刻を引き継ぐ。利用者の停止の `Halt` と、子の終わりを確かめられない `Halt` では N を起動しない | 確かめる前に子を止める・M の失敗で止まる・停止の要求の後に N を起動する |
 | 14・決定 6 | M と N を往復するレーンで、N での継続のたびに失敗の回数が増え、上限の回数で `refused` になり、それ以上は起動し直さない。耐久ワークフローは、組が同じ合図が残っているので送り直さない | 起動の ID の書き換えで回数を 0 に戻す |
-| 14・決定 6 | 起動先を指定した起動し直しでは、claude の引数に `--plugin-dir <起動先の根>` が入る。`loaded.json` のバージョンが起動先と同じときだけ `started` か `fallback` を記録し、違えば `failed` を記録して止まる | `--plugin-dir` を渡さない・読み込んだバージョンを確かめずに成功とする |
-| 15・決定 8 | 移行の試み・見守りプロセスの入口への到達（`handoff.json` の無い起動では移行元が「不明」）・N での継続・耐久ワークフローの入口への到達・再開（移行元のバージョン、解決した `ndf` のパスとバージョン）・残りの停止・ラッパーの `version_restart` の各行が、対象・古いバージョン・新しいバージョン・時刻を持ち、見守りプロセスと耐久ワークフローの行は同じ計画の実行の ID を持つ。古い子が残らなかった通常の移行でも、再開の行が前の持ち主の記録の `version` から移行元を持つ。ロックを取れなかった子は入口への到達だけを書き、再開の行を書かない | 行の項目を 1 つ欠く・再開の行を入口で書く・移行元を読まない |
+| 14・決定 6 | 起動先を指定した起動し直しでは、claude の引数に `--plugin-dir <起動先の根>` が入り、環境に今の起動の ID の `NDF_RELAY_LAUNCH` が入る。今回の起動の ID を持つ `loaded.json` を期限の内に読め、そのバージョンが起動先と同じときだけ `started` か `fallback` を記録する。前の起動の ID の `loaded.json` しか無い・期限の内に読めない・バージョンが違うときは `failed`（`load_unconfirmed`）を記録して止まる（時刻は偽の口で与える） | `--plugin-dir` を渡さない・読み込んだバージョンを確かめずに成功とする・起動の ID を比べずにバージョンだけで成功とする |
+| 14・決定 6 | M の見守りプロセスは、親のプロセスの pid と起動時刻が `handoff.json` と同じで、`--lock-fd` がこの計画の排他のファイルを指すときだけ、`handoff.json` を移行元として読む。自分の pid だけが同じ・親が違う・期限を過ぎた `handoff.json` は読まない（プロセスの情報は偽の口で与える） | 自分の pid で照合する・`--lock-fd` を確かめない |
+| 14・決定 6 | N での継続では、N の子の起動の前に `lanes status` などの別の CLI を打たず、起動した子の終わりで成否を決める | N の子の前に状態を照会する・照会の失敗で N での継続を止める |
+| 15・決定 8 | 決定 8 の成功と経過の表の各行と失敗の表の各行が、表の値（`plan`・`attempt`・`workflow_id`・バージョン・分類した理由・取れた場合の終了コード・時刻）を持つ。`execv` の失敗・M の見守りプロセスの初期化の失敗と N への戻り・耐久ワークフローの再開の前の失敗も、それぞれの行が書かれる。再開の行は、記録に無い最初の耐久ステップを実行し始めたときに 1 回だけ書かれ、ロックを取っただけ・DBOS を起動しただけの子は書かない。最初の M の子がロックを取ってから失敗し、次の子が再開したときも、再開の行の移行元は N である。`version_restart` の `fallback` は `tried` が M、`loaded` が N で、読み込みを確かめていない行の `loaded` は null である | 行の項目を 1 つ欠く・再開の行をロックの取得や DBOS の起動で書く・移行元を前のロックの持ち主から読む・`fallback` の版を 1 つの項目にまとめる |
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5383 | 実装する | — | `plugins/ndf/src/ndf/version_env.py`、`plugins/ndf/src/ndf/core/durable_locks.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/src/ndf/domains/relay/launch_inputs.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_stop.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_upgrade.py`、`plugins/ndf/src/ndf/domains/relay/switch_decide.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/progress/plan/keep.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/keep_decide.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/contracts/limits/parallel-run.upgrade.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/hooks/claude.json`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/tests/identity/test_version_env.py`、`plugins/ndf/tests/domains/relay/test_relay_parts.py`、`plugins/ndf/tests/domains/relay/test_relay_decide.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_upgrade.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/progress/test_plan_keep.py`、`plugins/ndf/tests/progress/test_plan_run_upgrade.py`、`plugins/ndf/tests/core/test_durable_locks.py` |
+| #5383 | 実装する | — | `plugins/ndf/src/ndf/version_env.py`、`plugins/ndf/src/ndf/core/durable_locks.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/src/ndf/domains/relay/launch_inputs.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_stop.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_upgrade.py`、`plugins/ndf/src/ndf/domains/relay/switch_decide.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/progress/plan/keep.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/keep_decide.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/contracts/limits/parallel-run.upgrade.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/bin/ndf`、`plugins/ndf/hooks/claude.json`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/tests/identity/test_version_env.py`、`plugins/ndf/tests/domains/relay/test_relay_parts.py`、`plugins/ndf/tests/domains/relay/test_relay_decide.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_upgrade.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/progress/test_plan_keep.py`、`plugins/ndf/tests/progress/test_plan_run_upgrade.py`、`plugins/ndf/tests/core/test_durable_locks.py` |
 
 ## 未確認のまま残ること
 
