@@ -42,7 +42,7 @@ graph TD
 
 ## 解き方の全体像
 
-この設計では、設計 PR を作るプランが、作業場所のブランチ（スプリントブランチ）とは別に、PR の head のブランチ名を差し込み `{{pr_branch}}` として受け取る。値は `standard`・`legacy-refactor` では `design/<スプリントブランチ名>`、ほかのモードではスプリントブランチ名そのものである。PR を作る・読むステップは `{{pr_branch}}` を使う。承認の前の確認には、工程が持つ設計 PR の番号を渡す。push のステップは、同じコミットを `{{branch}}` と `{{pr_branch}}` の 2 つへ 1 回の push で送る。承認のマージで消えるのは `design/` のブランチだけである。スプリントブランチは承認した head と同じコミットを指したまま残り、反映が成り立つ。
+この設計では、設計 PR を作るプランが、作業場所のブランチ（スプリントブランチ）とは別に、PR の head のブランチ名を差し込み `{{pr_branch}}` として受け取る。値は `standard`・`legacy-refactor` では `design/<スプリントブランチ名>`、ほかのモードではスプリントブランチ名そのものである。PR を作る・読むステップは `{{pr_branch}}` を使う。承認の前の確認には、工程が持つ設計 PR の番号を渡す。承認の前の確認が直しを送るときも、同じ 2 つの参照へ送る。push のステップは、同じコミットを `{{branch}}` と `{{pr_branch}}` の 2 つへ 1 回の push で送る。承認のマージで消えるのは `design/` のブランチだけである。スプリントブランチは承認した head と同じコミットを指したまま残り、反映が成り立つ。
 
 ```mermaid
 graph TD
@@ -113,6 +113,15 @@ graph TD
 - 代償: `design_pr` の無い工程（`light` などの設計 PR を持たないとき）では、今と同じくチェックアウト中のブランチから探す
 - 根拠: Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 11）
 
+### 決定 7: 承認の前の確認が直しを送るときも、同じコミットをスプリントブランチと設計 PR のブランチの 2 つへ送る
+
+- 質問: 承認の前の確認が読み手役の指摘で文書を直して push するとき（`push_fixed` と #5392 の欠けの経路）、どの参照を進めるか
+- 選んだ案: 確認の push（[gate.py](../plugins/ndf/src/ndf/domains/docrebuild/gate.py) の `_push_head`）は、PR の head のブランチ（`run.pr.head_ref`）が作業場所のチェックアウト中のブランチと違うとき、同じコミットを両方へ 1 回で送る。形は `git push --atomic -- <remote> <コミット>:refs/heads/<チェックアウト中のブランチ> <コミット>:refs/heads/<PR の head のブランチ>` で、決定 2 の設計のプランの push と同じである。2 つが同じブランチのとき（設計 PR を分けないモード）は、今と同じ 1 つの参照だけを送る。拒まれたときは今と同じく `precondition` で止まる
+- 理由: 今の `_push_head` は PR の head のブランチだけを進める。決定 6 で確認が分けた設計 PR を読むと、確認の直しは設計 PR のブランチだけに届き、スプリントブランチが 1 コミット遅れる。この遅れは、後に続く設計のプランの最後の push がそろえることになる。#4987 の設計は「再レビューの後に手元の先頭が変わらなければ、最後の push は `git push` を打たない」としているが、この遅れがあると最後の push が毎回打たれ、CLI の起動が 1 回増える。確認の push で 2 つをそろえれば、遅れが生まれず、#4987 の前提が成り立つ
+- 採らなかった案: 遅れを残し、後の設計のプランの push にそろえさせる（読み手役が直すたびに `git push` が 1 回増え、#4987 の「最後の push を打たない」が成り立たない）
+- 代償: 確認の push が、スプリントブランチの側の拒否でも止まる。そのときの扱いは今の push の拒否と同じである
+- 根拠: Value 2「利用者が払う費用（LLM の token・API の利用料・CI の時間・マシンの資源）が小さい」（MVV バージョン 11）
+
 ## 影響と危険
 
 - **働く範囲**: 利用先のリポジトリでも働く（NDF の工程の動き）
@@ -135,6 +144,7 @@ graph TD
 | 4 | 受け入れ条件 2 と 3 の行のテストが兼ねる。受け入れ条件 4 は「自動削除が有効なリポジトリでも、2 と 3 が成り立つ」ことである。2 の行は、スプリントブランチを設計 PR のブランチと別の参照として送ることを確かめる。自動削除が消すのは PR の head のブランチだけなので、これでスプリントブランチが残る。3 の行は、自動削除の後の状態（設計 PR のブランチが無く、スプリントブランチが残る）から反映を流す。別のテストを足すと、同じ契約を 2 か所で確かめることになる | — |
 | 決定 5 | `sprint.doc_prs` が `base` と `sprint` の 2 つの設定で、分けた設計 PR を作るステップの `--base` が PR の種類 `sprint` のマージ先になり、head が `design/<スプリントブランチ名>` でマージ済みの PR の反映の確かめが、その base で通る | `_check_merged` が分けた設計 PR を `doc` のマージ先と照合するように戻すと、`doc_prs` が `sprint` の場合で落ちる |
 | 決定 6 | `standard` の工程「ドキュメントレビュー」で、作業場所がスプリントブランチにいて設計 PR の head が `design/<スプリントブランチ名>` のとき、承認の前の確認の最初の起動と `ndf progress retry` の起動の両方が `--pr <design_pr>` を持ち、その設計 PR を読む。スプリントブランチを head にする別の PR が開いていても、そちらを読まない | `reading_run` が `--pr` を足さない・retry の経路で足さないと落ちる |
+| 決定 7 | 作業場所がスプリントブランチにいて設計 PR の head が `design/<スプリントブランチ名>` のとき、承認の前の確認が直しを push すると、2 つのリモートの参照が同じコミットを指す。その後の設計のプランの最後の push は、`probe` で済んで `git push` を打たない。2 つが同じブランチのモードでは、push の引数が今と同じ 1 つの参照である | `_push_head` が PR の head のブランチだけを送ると落ちる |
 | 5 | 承認の後に設計 PR のブランチへ push すると、承認待ちへ戻る（既存のテスト `test_a_push_after_the_approval_sends_the_gate_back_to_waiting`） | 承認の結び付きをブランチ名に変えると落ちる |
 | 範囲の外のモード | `light` の工程から組んだ設計のプランの push と `pr` のステップの値が、変更の前と同じ | `light` でも `design/` を付けると落ちる |
 
@@ -142,7 +152,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4912 | 実装する | — | `plugins/ndf/src/ndf/progress/units_sync.py`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/design.json`、`plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/folding.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/progress/test_design_pr_branch.py` |
+| #4912 | 実装する | — | `plugins/ndf/src/ndf/progress/units_sync.py`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/design.json`、`plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/folding.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/progress/test_design_pr_branch.py` |
 
 ## 未確認のまま残ること
 
