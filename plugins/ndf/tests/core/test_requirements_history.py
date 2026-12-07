@@ -524,3 +524,21 @@ def test_the_trees_of_every_candidate_commit_are_read_in_one_call() -> None:
     blobs = _Objects(table)
     _pick(touches, parents, blobs, heads=tuple(commits), numbers=(7, 8))
     assert len(blobs.calls) == 1
+
+
+def test_deleting_both_forms_in_one_commit_takes_the_new_form() -> None:
+    # 移行の衝突で新旧が並んで残り（p）、確定仕様化（d）で両方を一度に消した。削除の前のツリーで新しい形を採る
+    touches = [history.Touch("d", SINGLE, "D", "old"), history.Touch("d", NEW7, "D", "new")]
+    blobs = _Objects({"old": b"OLD", "new": b"NEW", f"p:{SINGLE}": b"OLD", f"p:{NEW7}": b"NEW"})
+    assert _pick(touches, {"d": ("p",)}, blobs, heads=("d",)) == {7: history.Deleted(NEW7, "p", b"NEW")}
+
+
+def test_the_heads_are_searched_for_either_form_before_the_fallback() -> None:
+    # 承認した PR の head（h）が旧い形を消し、リリースの側（s）が移行後の新しい形を消した。head の本文を採る
+    touches = [history.Touch("h", SINGLE, "D", "approved"), history.Touch("s", NEW7, "D", "other")]
+    parents = {"h": ("w",), "w": ("b",), "s": ("m",), "m": ("b",)}
+    blobs = _Objects(
+        {"approved": b"APPROVED", "other": b"OTHER", f"w:{SINGLE}": b"APPROVED", f"b:{SINGLE}": b"BASE", f"m:{NEW7}": b"OTHER"}
+    )
+    got = _pick(touches, parents, blobs, heads=("h",), fallback=("s",))
+    assert got == {7: history.Deleted(SINGLE, "w", b"APPROVED")}

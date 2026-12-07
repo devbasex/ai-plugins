@@ -282,7 +282,11 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
 
 def find(numbers: Sequence[int], **kw: Any) -> list[Doc]:
     """`lookup` の結果を番号の指定の順に返す（同じ番号は 1 回）。見つからない番号があれば `incomplete` で止まる。"""
-    got = lookup(numbers, **kw)
+    return found_docs(numbers, lookup(numbers, **kw))
+
+
+def found_docs(numbers: Sequence[int], got: Lookup) -> list[Doc]:
+    """`lookup` の結果 `got` を番号の指定の順に返す（`find` と同じ）。警告（`got.warnings`）を結果へ載せる呼び出し元が使う。"""
     if got.missing:
         reason = "要求仕様書が無い"
         gaps = missing_gaps(got.missing, reason)

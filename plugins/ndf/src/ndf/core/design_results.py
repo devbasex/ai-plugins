@@ -36,6 +36,8 @@ class Scope(NamedTuple):
     files: Optional[tuple[str, ...]]
     sources: tuple[dict[str, Any], ...] = ()
     reason: str = ""
+    # 文書を選ぶときの注意（移行の衝突で旧い形が新しい形と並んで残り、新しい形を採った、など）
+    warnings: tuple[str, ...] = ()
 
 
 class _Missing(Exception):
@@ -142,17 +144,29 @@ def _numbers_of(path: str) -> frozenset[int]:
     return parts[0] if parts else issue_docs.dir_numbers(path)
 
 
-def _chosen_docs(tree: units_files.Tree, groups: Iterable[frozenset[int]], kind: str) -> dict[frozenset[int], str]:
-    """番号の並びごとに、新しい形と旧い形の候補をまとめて読み、`chosen_path` で採る文書のパスを返す。どちらも無い並びは含めない。
+def _chosen_docs(
+    tree: units_files.Tree, groups: Iterable[frozenset[int]], kind: str, warnings: list[str]
+) -> dict[frozenset[int], tuple[str, str]]:
+    """番号の並びごとに、新しい形と旧い形の候補をまとめて読み、`chosen_path` で採る文書の（パス, 本文）を返す。どちらも無い並びは含めない。
 
     過去のコミットの設計の文書は書き換えないので、移行の前のコミットは旧い形だけ、後は新しい形、衝突で旧い形を残した
-    コミットは両方を持つ。1 回の読み出しで候補をそろえ、どのコミットでも同じ規則（新しい形が先）で採る。
+    コミットは両方を持つ。1 回の読み出しで候補をそろえ、どのコミットでも同じ規則（新しい形が先）で採る。採った本文は
+    この読み出しのものを返し、呼び出し元は読み直さない（`ls-tree` と本文の取得を種類ごとに 1 回にするため）。旧い形も
+    並んで残っていれば、`chosen_path` の警告を `warnings` へ足す。
     """
     pairs = {numbers: (issue_docs.doc_path(numbers, kind), issue_docs.legacy_doc_path(numbers, kind)) for numbers in groups}
+    if not pairs:
+        return {}
     texts = tree.read_all([path for pair in pairs.values() for path in pair])
     present = {path for path, text in texts.items() if text is not None}
-    picked = {numbers: issue_docs.chosen_path(*pair, present)[0] for numbers, pair in pairs.items()}
-    return {numbers: path for numbers, path in picked.items() if path is not None}
+    out: dict[frozenset[int], tuple[str, str]] = {}
+    for numbers, pair in pairs.items():
+        path, warning = issue_docs.chosen_path(*pair, present)
+        if warning is not None:
+            warnings.append(warning)
+        if path is not None:
+            out[numbers] = (path, str(texts[path]))
+    return out
 
 
 def _groups(names: Sequence[str], issues: Iterable[int], kind: str) -> set[frozenset[int]]:
@@ -176,14 +190,16 @@ def _groups(names: Sequence[str], issues: Iterable[int], kind: str) -> set[froze
     return found
 
 
-def _results_documents(tree: units_files.Tree, issues: Sequence[int], names: Sequence[str]) -> dict[int, tuple[str, str]]:
+def _results_documents(
+    tree: units_files.Tree, issues: Sequence[int], names: Sequence[str], warnings: list[str]
+) -> dict[int, tuple[str, str]]:
     """課題ごとの、「設計の結果」の表にその課題の記載がある設計書の（パス, 本文）。当たる文書が 1 つでなければ `_Missing`。"""
-    chosen = _chosen_docs(tree, _groups(names, issues, DESIGN_FILE), DESIGN_FILE)
-    texts = tree.read_all(sorted(chosen.values()))
-    tables = {path: inputs_decide.design_handlings(text) for path, text in texts.items() if text is not None}
+    chosen = _chosen_docs(tree, _groups(names, issues, DESIGN_FILE), DESIGN_FILE, warnings)
+    texts = dict(chosen.values())
+    tables = {path: inputs_decide.design_handlings(text) for path, text in texts.items()}
     out: dict[int, tuple[str, str]] = {}
     for issue in issues:
-        found = sorted(path for numbers, path in chosen.items() if issue in numbers and path in tables and issue in tables[path])
+        found = sorted(path for numbers, (path, _) in chosen.items() if issue in numbers and issue in tables[path])
         if len(found) != 1:
             raise _Missing(f"#{issue} の記載がある設計書が{'無い' if not found else '2 つ以上ある'}: {'・'.join(found)}")
         out[issue] = (found[0], str(texts[found[0]]))
@@ -191,7 +207,7 @@ def _results_documents(tree: units_files.Tree, issues: Sequence[int], names: Seq
 
 
 def _detail_files(
-    tree: units_files.Tree, documents: Mapping[str, tuple[str, list[int]]], names: Sequence[str]
+    tree: units_files.Tree, documents: Mapping[str, tuple[str, list[int]]], warnings: list[str]
 ) -> tuple[list[str], list[tuple[str, list[int]]]]:
     """詳細設計のモジュールマップのパスのうち、どの「設計の結果」の記載にも無いものと、読んだ詳細設計（手順 4・5）。"""
     listed = {
@@ -203,11 +219,11 @@ def _detail_files(
     }
     # 詳細設計は設計書と同じ番号の並びの文書（設計書のパスの形は問わない）
     by_numbers = {_numbers_of(path): issues for path, (_, issues) in documents.items()}
-    chosen = _chosen_docs(tree, by_numbers, DETAIL_FILE)
-    found = {path: by_numbers[numbers] for numbers, path in chosen.items()}
+    chosen = _chosen_docs(tree, by_numbers, DETAIL_FILE, warnings)
+    found = {path: by_numbers[numbers] for numbers, (path, _) in chosen.items()}
     extra: list[str] = []
-    for path, text in tree.read_all(list(found)).items():
-        paths = None if text is None else map_paths(text)
+    for path, text in chosen.values():
+        paths = map_paths(text)
         if paths is None:
             raise _Missing(f"{path} のモジュールマップの表か「{PATH_COLUMN}」の列を読めない")
         extra += [p for p in paths if _compared_path(p) not in listed]
@@ -223,16 +239,17 @@ def _read(issues: Sequence[int], tree: units_files.Tree) -> Scope:
     files: list[str] = []
     documents: dict[str, tuple[str, list[int]]] = {}
     read: dict[str, list[int]] = {}
-    for issue, (path, text) in _results_documents(tree, issues, names).items():
+    warnings: list[str] = []
+    for issue, (path, text) in _results_documents(tree, issues, names, warnings).items():
         added = _issue_files(text, issue)
         files += added
         read.setdefault(path, []).append(issue)
         if added:
             documents.setdefault(path, (text, []))[1].append(issue)
-    extra, details = _detail_files(tree, documents, names)
+    extra, details = _detail_files(tree, documents, warnings)
     sources = [_source(tree, path, "design", held) for path, held in read.items()]
     sources += [_source(tree, path, "detail", held) for path, held in details]
-    return Scope(tuple(dict.fromkeys(_plain(v) for v in (*files, *extra))), tuple(sources))
+    return Scope(tuple(dict.fromkeys(_plain(v) for v in (*files, *extra))), tuple(sources), warnings=tuple(dict.fromkeys(warnings)))
 
 
 def scope_of(issues: Sequence[int], tree: units_files.Tree) -> Scope:

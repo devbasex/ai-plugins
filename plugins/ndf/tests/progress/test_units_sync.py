@@ -388,6 +388,49 @@ def test_a_rejected_push_is_sent_again_on_the_next_run(world):
     assert _remote(world) == committed == _sh(world.work, "rev-parse", "HEAD")
 
 
+class _Interrupted(Exception):
+    pass
+
+
+def test_a_sync_stopped_after_moving_the_branch_is_finished_by_the_next_run(world, monkeypatch):
+    # 旧い形の反映がブランチを進めた直後（索引と worktree をそろえる前）に止まっても、次の実行がそろえて送る
+    real = Git.checkout_paths
+
+    def stop_once(self, commit, paths):
+        monkeypatch.setattr(Git, "checkout_paths", real)
+        raise _Interrupted
+
+    monkeypatch.setattr(Git, "checkout_paths", stop_once)
+    with pytest.raises(_Interrupted):
+        _sync(world)
+    assert not (world.work / NEW_PLAN).exists()
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    _delivered(world)
+    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == DOCS[PLAN]
+    assert _sh(world.work, "status", "--porcelain", "--", *DEST.values()) == ""
+
+
+def test_an_edit_left_after_the_branch_moved_still_stops_the_sync(world, monkeypatch):
+    real = Git.checkout_paths
+
+    def stop_once(self, commit, paths):
+        monkeypatch.setattr(Git, "checkout_paths", real)
+        raise _Interrupted
+
+    monkeypatch.setattr(Git, "checkout_paths", stop_once)
+    with pytest.raises(_Interrupted):
+        _sync(world)
+    _write(world.work, {NEW_PLAN: "利用者の編集\n"})
+
+    out = _sync(world)
+
+    assert out["status"] == "stopped" and _kind(out) == "precondition", out
+    assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == "利用者の編集\n"
+
+
 def test_a_recorded_commit_that_was_dropped_is_made_again(world):
     hook = _reject_pushes(world)
     assert _sync(world)["status"] == "stopped"

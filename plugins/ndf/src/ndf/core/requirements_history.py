@@ -251,19 +251,37 @@ class _History:
         return []
 
     def last_deletion(self, number: int, starts: Starts) -> Optional[tuple[str, list[str]]]:
-        """番号の要求仕様書を消したパスと、`on_history` の削除のコミット。新旧の両方で削除があれば、履歴の上で後の形を採る。無ければ None。"""
-        found = {
-            path: commits
-            for path in reversed(issue_docs.requirements_pair(number))
-            if path in self.deletions and (commits := self.on_history(path, starts.heads, starts.fallback))
-        }
+        """番号の要求仕様書を消したパスと、その削除のコミット。無ければ None。
+
+        新旧の形の削除を番号でまとめ、`heads` の履歴を先に探し、どちらの形の削除も無いときだけ `fallback` の履歴を探す（パスごとに
+        履歴を選ぶと、新旧で優先する履歴が混ざり、承認済みのコミットの本文より別のバージョンを採るため）。同じ履歴に新旧の両方の削除があれば、
+        履歴の上で後の形を採る。同じコミットで両方を消したなら、削除の前のツリーに `chosen_path` を当てて決める。
+        """
+        found: dict[str, list[str]] = {}
+        for history in (starts.heads, starts.fallback):
+            on = self.reachable(tuple(history))
+            found = {
+                path: commits
+                for path in reversed(issue_docs.requirements_pair(number))
+                if path in self.deletions and (commits := [c for c in self.deletions[path] if c in on])
+            }
+            if found:
+                break
         if len(found) < 2:
             return next(iter(found.items()), None)
         (first, before), (second, after) = found.items()
-        for later, earlier, commits, olds in ((second, first, after, before), (first, second, before, after)):
-            if all(any(old in self.ancestors(c) for c in commits) for old in olds):
+        for later, commits, olds in ((second, after, before), (first, before, after)):
+            if all(any(self._deleted_after(old, c, number, later) for c in commits) for old in olds):
                 return later, list(commits)
         raise _undecidable("新旧の形の削除の前後が分からない", {path: self.deletions[path] for path in found})
+
+    def _deleted_after(self, old: str, commit: str, number: int, later: str) -> bool:
+        """`commit` の削除が `old` の削除より後か。同じコミットなら、削除の前のツリーで `chosen_path` が `later` を採るとき後とみなす。"""
+        if old != commit:
+            return old in self.ancestors(commit)
+        pair = issue_docs.requirements_pair(number)
+        before = {path for path in pair if any(self.entry(parent, path) is not None for parent in self.parents_of(commit))}
+        return issue_docs.chosen_path(*pair, before)[0] == later
 
     def last_content(self, path: str, commits: Sequence[str]) -> Deleted:
         """`commits`（`path` を削除したコミット）の削除直前の内容。"""
@@ -470,7 +488,13 @@ def _shas(mapping: Mapping[str, Any], oldest: Optional[str]) -> _Shas:
     return _Shas(mapping["commit"], heads, starts, oldest)
 
 
-def release_docs(git: Git, remote: str, mapping: Mapping[str, Any], numbers: frozenset[int], repo: str, oldest: Optional[str]) -> list[Doc]:
+class Released(list[Doc]):
+    """`release_docs` の結果。並びは番号の順の `Doc`。`warnings` は、本番へ入れたコミットに新旧の形が並んで残り、新しい形を採った注意。"""
+
+    warnings: tuple[str, ...] = ()
+
+
+def release_docs(git: Git, remote: str, mapping: Mapping[str, Any], numbers: frozenset[int], repo: str, oldest: Optional[str]) -> Released:
     """対応の記録 `mapping`（`acceptance` の JSON）の本番へ入れたコミットと PR の head から、本番へ入れた要求仕様書を番号の順に返す。
 
     履歴は、最も古くマージされた PR の `base`（`oldest`。呼び出し元が記録から選ぶ。無ければ None）より後を読む。
@@ -479,9 +503,10 @@ def release_docs(git: Git, remote: str, mapping: Mapping[str, Any], numbers: fro
     履歴）の削除直前の内容を返す。どちらにも無い番号は返さない（呼び出し元が番号の差で扱う）。手元に無い SHA だけを、SHA を
     指定した `git fetch` 1 回で取得し、取得できなければ `precondition`。git の起動は、有無の確かめ・取得・`git log`・ツリーの
     一覧・内容の読み出しの各 1 回以下で、PR と Issue の数によらない。手元のブランチとベースブランチは読まない。
+    本番へ入れたコミットに新旧の形が並んで残っていれば、`chosen_path` の警告を結果の `warnings` に入れる。
     """
     if not numbers:
-        return []
+        return Released()
     shas = _shas(mapping, oldest)
     paths = [path for n in sorted(numbers) for path in issue_docs.requirements_pair(n)]
     with _git_stops():
@@ -492,11 +517,14 @@ def release_docs(git: Git, remote: str, mapping: Mapping[str, Any], numbers: fro
             _fetch_lacking(git, local, remote, shas.starts)
             listed = {path: (mode, object_id) for mode, _, object_id, path in local.tree_entries(shas.commit, *paths)}
             log = local.name_status_log(shas.starts, [shas.oldest] if shas.oldest else [])
-            chosen = {path for n in numbers if (path := issue_docs.chosen_path(*issue_docs.requirements_pair(n), listed)[0]) is not None}
+            picks = {n: issue_docs.chosen_path(*issue_docs.requirements_pair(n), listed) for n in sorted(numbers)}
+            chosen = {path for path, _ in picks.values() if path is not None}
             in_tree = [object_id for path, (mode, object_id) in listed.items() if path in chosen and mode in REGULAR_MODES]
             starts = Starts(shas.heads, (shas.commit,), shas.commit)
             deleted, read = _read_history(local, log, numbers, starts, lambda _l, _r: in_tree, lambda _l, _r: in_tree)
-    return _release_found(shas.commit, numbers, listed, deleted, read, repo)
+    out = Released(_release_found(shas.commit, numbers, listed, deleted, read, repo))
+    out.warnings = tuple(warning for _, warning in picks.values() if warning is not None)
+    return out
 
 
 def _fetch_lacking(git: Git, local: Git, remote: str, shas: Sequence[str]) -> None:

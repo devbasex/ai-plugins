@@ -247,3 +247,21 @@ def test_both_forms_in_one_commit_take_the_new_form(tmp_path):
     )
     got = design_results.scope_of([7], tree)
     assert got.files == ("src/new.py",) and [s["path"] for s in got.sources] == ["issues/7/design.md"]
+    # 旧い形を無視したことを、結果の警告で示す
+    assert any("issues/issue-7-design.md" in warning for warning in got.warnings)
+
+
+def test_each_document_kind_is_read_once(tmp_path, monkeypatch):
+    # 候補の選択と本文の取得で同じ文書を読み直さない（設計書と詳細設計書で、ツリーの一覧と本文の取得が各 1 回）
+    tree = _tree_of(
+        tmp_path,
+        {
+            "issues/7/design.md": _design("| #7 | 実装する | — | `src/a.py` |"),
+            "issues/7/design-detail.md": _detail("src/a.py", "src/map_only.py"),
+        },
+    )
+    calls: list[tuple[str, ...]] = []
+    real = units_files.Tree.read_all
+    monkeypatch.setattr(units_files.Tree, "read_all", lambda self, paths, *a: calls.append(tuple(paths)) or real(self, paths, *a))
+    design_results.scope_of([7], tree)
+    assert len(calls) == 2

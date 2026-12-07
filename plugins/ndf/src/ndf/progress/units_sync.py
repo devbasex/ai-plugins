@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import posixpath
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -324,11 +325,11 @@ def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tu
     """ファイルを書き換える前に作業場所を確かめ、送り先の HEAD と手元の HEAD の SHA を返す。"""
     dests = [doc.dest for doc in files]
     dirty = parse_status_z(s.git.run("status", "--porcelain", "-z", "--untracked-files=all", "--ignored", "--", *dests))
-    if dirty:
+    local = s.git.rev_parse("HEAD")
+    if dirty and not _resume_moved(s, files, local, dirty):
         raise _Stop("precondition", f"対象のファイルに未コミットの変更がある: {', '.join(sorted(dirty))}")
     if s.git.commit_or_none("MERGE_HEAD") is not None:
         raise _Stop("precondition", "作業場所がマージの途中である。終えるか中止してから打ち直す")
-    local = s.git.rev_parse("HEAD")
     base, ours = _issue_listing(s, s.git.merge_base(local, s.head)), _issue_listing(s, local)
     # 基点と手元の HEAD は、反映先のパスか同じ文書の旧い形のパスで照らす（旧い形の基点にある文書を移した手元の HEAD を独立した編集に数えない）
     conflicts = [path for path in _differing(s, local, files) if _entry_at(ours, path) != _entry_at(base, path)]
@@ -337,6 +338,41 @@ def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tu
     tip = tip if tip is not None else _tip(s)
     _check_outgoing(s, files, tip, local)
     return tip, local
+
+
+def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[str]) -> bool:
+    """`_commit_moved` が手元の HEAD を進めた後、索引と worktree をそろえる前に中断した跡なら、そろえて True を返す。
+
+    手元の HEAD がすべての反映先で承認した中身を持ち、未コミットに見えるパスの索引と worktree が、どれも「無い」か
+    「承認した中身」のときだけ跡とみなす。そろえても失うものが無いためである。利用者の編集が 1 つでも混ざれば False
+    （呼び出し元がこれまでどおり止まる）。git の起動は、索引の読み出しとそろえる取り出しの 2 回で、中断の跡があるときだけ打つ。
+    """
+    approved = {doc.dest: _issue_listing(s, s.head)[doc.source] for doc in files}
+    if any(path not in approved for path in dirty) or _differing(s, local, files):
+        return False
+    staged: dict[str, tuple[str, str]] = {}
+    for record in s.git.run_bytes("ls-files", "-s", "-z", "--", *dirty).decode("utf-8", "replace").split("\0"):
+        if record:
+            meta, _, path = record.partition("\t")
+            mode, oid, _stage = meta.split(" ", 2)
+            staged[path] = (mode, oid)
+    for path in dirty:
+        mode, _, oid = approved[path]
+        if path in staged and staged[path] != (mode, oid):
+            return False
+        held = s.root / path
+        if held.is_symlink() or held.is_dir():
+            return False
+        if held.exists() and _blob_id(held.read_bytes(), len(oid)) != oid:
+            return False
+    s.git.checkout_paths(local, list(dirty))
+    return True
+
+
+def _blob_id(data: bytes, length: int) -> str:
+    """`data` の blob の id（SHA-1 か SHA-256。`length` は比べる id の長さ）。Git を起動せずに求める。"""
+    digest = hashlib.sha1 if length == 40 else hashlib.sha256
+    return digest(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 def _check_outgoing(s: _Sync, files: Sequence[_Doc], tip: str, head: str) -> None:
@@ -352,20 +388,26 @@ def _commit(s: _Sync, files: Sequence[_Doc], local: str) -> None:
     （読み元と反映先が違う）が 1 つでもあれば、読み元の blob とモードをそのまま反映先のパスへ置いたコミットを、一時の索引で作る
     （worktreeへ書いて `git add` すると、パスごとの clean フィルターで本文が変わり、承認したモードも入らないため）。
     """
+    made: Optional[str] = None
     if _differing(s, local, files):
         if any(doc.source != doc.dest for doc in files):
-            _commit_moved(s, files)
+            made = _commit_moved(s, files, local)
         else:
             dests = [doc.dest for doc in files]
             s.git.checkout_paths(s.head, dests)
             s.git.run("commit", "-q", "-m", _COMMIT_MESSAGE.format(head=s.head), "--", *dests)
-    plan_files.write_json(s.saved, {"record_head": s.head, "commit": s.git.rev_parse("HEAD")})
+    plan_files.write_json(s.saved, {"record_head": s.head, "commit": made or s.git.rev_parse("HEAD")})
 
 
-def _commit_moved(s: _Sync, files: Sequence[_Doc]) -> None:
-    """読み元の blob とモードを反映先のパスへ置いたコミットを、一時の索引で作り、手元のブランチを進める。
+def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str) -> str:
+    """読み元の blob とモードを反映先のパスへ置いたコミットを、一時の索引で作り、手元のブランチ（`local` から）を進めて、その SHA を返す。
 
     違う文書だけを置き、利用者の索引とworktreeは対象のパス以外へ触れない。旧いパスが手元にあれば同じコミットで消す。
+    Git の起動は文書の数によらず 6 回（新しい形のままの反映は `checkout` と `commit` の 2 回）。増える 4 回は、利用者の索引に
+    触れずに名前を変えたコミットを作るため（`read-tree`・`update-index`・`write-tree`・`commit-tree`）と、手元の HEAD と同じとき
+    だけブランチを進めるため（`update-ref`）である。代案の `git commit` に一時の索引を渡す形は 3 回を 1 回にできるが、フックが
+    一時の索引を利用者の索引として扱い、worktree の全体を差分に数える。`git add` の形はパスごとの clean フィルターで本文を変え、
+    承認したモードも入らない。HEAD は呼び出し元が解決した `local` を使い、索引と worktree は `checkout` の 1 回でそろえる。
     """
     approved = _issue_listing(s, s.head)
     entries = []
@@ -374,7 +416,7 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc]) -> None:
         if mode not in REGULAR_MODES:
             raise _Stop("refused", f"承認した HEAD の {doc.source} が通常のファイルでない")
         entries.append(f"{mode} {oid}\t{doc.dest}\n")
-    head = s.git.rev_parse("HEAD")
+    head = local
     with tempfile.TemporaryDirectory() as tmp:
         base_env = {} if s.git.env is None else s.git.env
         scratch = dataclasses.replace(s.git, env={**base_env, "GIT_INDEX_FILE": str(Path(tmp) / "index")})
@@ -384,10 +426,10 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc]) -> None:
         tree = scratch.run_bytes("write-tree").decode().strip()
     new = s.git.run("commit-tree", tree, "-p", head, "-m", _COMMIT_MESSAGE.format(head=s.head)).strip()
     s.git.run("update-ref", "-m", "承認した文書を反映する", "HEAD", new, head)
-    # 利用者の索引とworktreeは、対象のパスだけを新しいコミットの中身にそろえる
-    dests = [doc.dest for doc in files]
-    s.git.run_bytes("update-index", "--add", "--index-info", stdin="".join(entries).encode("utf-8"))
-    s.git.run("checkout-index", "-q", "-f", "--", *dests)
+    # 利用者の索引とworktreeは、対象のパスだけを新しいコミットの中身にそろえる。ここで中断しても、次の実行の
+    # `_resume_moved` が跡を見分けてそろえ直す
+    s.git.checkout_paths(new, [doc.dest for doc in files])
+    return new
 
 
 def _push_documents(s: _Sync, files: Sequence[_Doc], tip: str) -> str:
