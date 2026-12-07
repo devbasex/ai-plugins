@@ -42,8 +42,8 @@
 | `progress/plan/importing.py`（新設） | 登録から手元を作る `resume` ほか |
 | `progress/plan/reconcile.py`（新設） | GitHub と照合する `reconcile`・`approval_holds`・`passed_gates`・`lost_work` |
 | `progress/plan/listing.py`（新設） | 登録された計画を並べる `entries` |
-| `progress/plan/__init__.py` | `suspend_plan`・`finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached` を足し、`start_plan` が一時停止からも始める |
-| `progress/plan/cli.py`・`cli_parser.py` | `_cmd_suspend`・`_cmd_list` を足し、`_check_start`・`_cmd_create`・`_stop_at_boundary` を変える |
+| `progress/plan/__init__.py` | `suspend_plan`・`finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached` を足し、`start_plan` が一時停止からも始める |
+| `progress/plan/cli.py`・`cli_parser.py` | `_cmd_suspend`・`_cmd_list` を足し、`_check_start`・`_cmd_create`・`_cmd_request_answer`・`_stop_at_boundary` を変える |
 | `progress/plan/{run,run_decide,run_state,run_acts}.py` | 書き出しの時機と一時停止の act |
 | `progress/plan/{deliver_decide,keep,keep_decide,wait,wait_decide,status_view}.py` | 足した計画の状態の扱い |
 | `progress/plan/{release_ports,release_settle,release_shared}.py` | 送らなかった CD の起動を `DispatchBlocked` で扱う |
@@ -167,7 +167,7 @@
 ### Task 11: ロックを失ったときと登録を外す移行の間、計画を保留にする
 
 - **対象ファイル:**
-  - `plugins/ndf/src/ndf/progress/plan/__init__.py`（`hold_plan`・`lift_hold`・`mark_detached`）、`run_decide.py`、`run_acts.py`
+  - `plugins/ndf/src/ndf/progress/plan/__init__.py`（`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached`）、`run_decide.py`、`run_acts.py`
   - `plugins/ndf/contracts/workflow/progress.json`
   - `plugins/ndf/src/ndf/progress/lane/{__init__,types,fold,waits,launch}.py`
   - `plugins/ndf/src/ndf/domains/relay/{cli,hub}.py`
@@ -177,7 +177,7 @@
 - **変更内容:**
   - 保留の事象と、登録を外したことを示す事象を足して畳み込む
   - 保留の間は新しい作業単位・レーンを始めず、ラッパーが次のセッションを起動しない
-  - 登録を外す移行（`detach`）を周回から呼ぶ
+  - 登録を外す移行（`detach`）を周回から呼ぶ。登録を有効に戻した計画の再登録が受け付けられたら `plan_reattached` を書き、ロックの確認と更新を再び有効にする
   - レーンの環境へ登録の保存先と控えの場所を渡す
 - **満たす受け入れ条件:** 5391:21・5391:23
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
@@ -244,19 +244,19 @@
 ### Task 17: 別の PC の再開で、登録から手元の記録と作業場所を作る
 
 - **対象ファイル:**
-  - `plugins/ndf/src/ndf/progress/plan/importing.py`、`cli.py`（`_check_start`）、`cli_parser.py`
+  - `plugins/ndf/src/ndf/progress/plan/importing.py`、`cli.py`（`_check_start`・`_cmd_request_answer`）、`cli_parser.py`
   - `plugins/ndf/contracts/schemas/io/lanes.args.schema.json`
   - `plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`（`check`）
   - `plugins/ndf/contracts/hooks/guards.json`
   - テスト `test_plan_registry_resume.py`
-- **変更内容:** 詳細設計書の「取り込み」の段階 1〜3 と、`--force`・`--adopt`・`--approved` の引数を入れる。テストは 2 つの clone（それぞれ別の状態の保存先）で確かめる
+- **変更内容:** 詳細設計書の「取り込み」の段階 1〜3 と、`--force`・`--adopt`・`--approved` の引数を入れる。種類 `resume_inputs` の回答は、`ndf lanes answer` でも hook が残した人の回答の記録とダイジェストで確かめる（`_cmd_request_answer`）。テストは 2 つの clone（それぞれ別の状態の保存先）で確かめる
 - **満たす受け入れ条件:** 5391:13・5391:15・5391:16・5391:17・5391:20・5391:21
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 18: 再開のたびに GitHub と照合し、承認の引継ぎと済んだマージ・リリースを決める
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/reconcile.py`、`importing.py`（`resume`）、テスト `test_plan_reconcile.py`
-- **変更内容:** 詳細設計書の「再開の照合」の 4 つの関数を置き、`resume` の段階 4 として呼ぶ
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/reconcile.py`、`importing.py`（`resume`・`relaunch_lane`）、`run_decide.py`、`run_acts.py`、テスト `test_plan_reconcile.py`
+- **変更内容:** 詳細設計書の「再開の照合」の 4 つの関数を置き、`resume` の段階 4 として呼ぶ。1 本のレーンの起動の入力を人の承認で待つ間は、そのレーンと後に続くレーンだけを止めてほかのレーンを起動する。回答の後に耐久ワークフローが `relaunch_lane` で記録・ダイジェスト・組を照合し直し、そのレーンの照合を済ませてから起動する。テストは、承認待ちの間に依存の無いレーンが起動することと、回答の後にそのレーンだけが起動することを確かめる
 - **満たす受け入れ条件:** 5391:14・5391:16・5391:18
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
@@ -311,7 +311,7 @@
 | 一時停止の進行 | Task 15 | 5391:10・5391:11・5391:12・5391:21 | 650 | 7 | 工程の区切りでの停止（一時停止が、レーンを工程の区切りで止める判定を使う。同じ suspend.py と退行テストのファイルを触る） | 15 |  |
 | 再開の比較 | Task 16 | 5391:13・5391:14 | 300 | 2 | 登録の基礎（再開の分岐の判定が、登録の控えを読む） | 7 |  |
 | 取り込み | Task 17 | 5391:13・5391:15・5391:16・5391:17・5391:20・5391:21 | 700 | 8 | 書き出し（取り込みのテストが、書き出した登録を読む）、一時停止の進行（一時停止した計画を再開する。同じ cli_parser.py と ndf lanes の引数のスキーマも触る）、再開の比較（取り込みが、手元と登録の比較と承認の対象を使う） | 16 |  |
-| 再開の照合 | Task 18 | 5391:14・5391:16・5391:18 | 450 | 9 | 取り込み（照合を、取り込みの最後の段階として resume から呼ぶ） | 17 |  |
+| 再開の照合 | Task 18 | 5391:14・5391:16・5391:18 | 550 | 9 | 取り込み（照合を、取り込みの最後の段階として resume から呼ぶ） | 17 |  |
 | 一覧 | Task 19 | 5391:1・5391:3・5391:24・5391:25 | 250 | 9 | 参照とロック（一覧が、登録された計画名とロックを参照から読む）、取り込み（同じ cli_parser.py と ndf lanes の引数のスキーマを触る） | 18 |  |
 | 手順書 | Task 20 | 無し | 150 | 10 | 一時停止の進行（手順書が、一時停止のコマンドと結果の形を書く）、再開の照合（手順書が、再開で止まる場面と問われる承認を書く）、一覧（手順書が、一覧のコマンドを書く） | 19 |  |
 
