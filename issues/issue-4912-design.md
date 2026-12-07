@@ -1,0 +1,150 @@
+# 設計 PR: スプリントブランチと別のブランチから出し、承認のマージでスプリントブランチが消えないようにする（#4912）
+
+これまで、`standard` のスプリントの設計 PR はスプリントブランチを head にしていたため、承認のマージでリポジトリの自動削除がスプリントブランチを消し、承認した文書の反映が止まっていた（[要求仕様](./issue-4912-requirements.md)）。この設計では、`standard`・`legacy-refactor` の設計 PR の head を `design/<スプリントブランチ名>` にし、設計のプランの push はいつも同じコミットをスプリントブランチと設計 PR のブランチの 2 つへ送る。マージで消えるのは設計 PR のブランチだけになり、スプリントブランチは残る。採らなかった形は決定の記録に、外部の調査は末尾にある。
+
+この文書では、次の語をこの意味で使う。
+
+| 語 | 意味 |
+| --- | --- |
+| スプリントブランチ | スプリントの作業場所（worktree）が今いるブランチ。テンプレートの差し込み `{{branch}}` の値 |
+| 設計 PR のブランチ | 設計 PR の head のブランチ。この設計では `standard`・`legacy-refactor` で `design/<スプリントブランチ名>` にする |
+| 自動削除 | リポジトリの設定「Automatically delete head branches」（API の `delete_branch_on_merge`）。マージした PR の head のブランチを GitHub が消す |
+| 承認した文書の反映 | 工程「ドキュメントレビュー」のステップ `design-sync`（`ndf progress units sync`）。承認した head の文書を、スプリントブランチへ 1 つのコミットとして送る（[units_sync.py](../plugins/ndf/src/ndf/progress/units_sync.py)） |
+
+## 今の姿
+
+要求仕様書（[issue-4912-requirements.md](./issue-4912-requirements.md)。要求の正本）が、10 回の事象と、根本原因（設計 PR を作るときに `design/` のブランチを使わず、スプリントブランチを head にしていること）を示している。
+
+```mermaid
+graph TD
+    A[設計のプランの push<br/>HEAD を sprint/x へ] --> B[PR を作る<br/>head は sprint/x]
+    B --> C[承認のマージ]
+    C --> D[自動削除が<br/>sprint/x を消す]
+    D --> E[design-sync が<br/>sprint/x を読めずに止まる]
+```
+
+設計 PR のブランチを決めているのは、テンプレートの差し込み `{{branch}}` である。次のテンプレートとステップが、この値を「PR の head のブランチ」として使う。
+
+| テンプレート | ステップ | 使い方 |
+| --- | --- | --- |
+| `design`（[design.json](../plugins/ndf/contracts/templates/design.json)） | `push`・`push-reviewed` | `git push -- <remote> HEAD:refs/heads/{{branch}}` |
+| `design` | `pr` | `gh pr create --head {{branch}}`。PR があるかは `gh pr list --head {{branch}}` で見る |
+| `design` | `head-check`・`conflict-check` | `gh pr view {{branch}}` で PR の head と衝突の状態を読む |
+| `design` | `review`・`review-fixed` | 既定のレビューの起動が `{{branch}}` の PR を引く（[launch_scripts.py](../plugins/ndf/src/ndf/core/route/launch_scripts.py) の `review_launch`） |
+| `design-pr-review`（[design-pr-review.json](../plugins/ndf/contracts/templates/design-pr-review.json)） | `push` | 上の `push` と同じ |
+| `docs-ci`（[docs-ci.json](../plugins/ndf/contracts/templates/docs-ci.json)） | `push` | 上の `push` と同じ |
+
+共通のステップの定義は [parts/steps.json](../plugins/ndf/contracts/templates/parts/steps.json) にある。承認した文書の反映は、設計 PR の head がスプリントブランチと違う場合をすでに扱う（`units_sync.py` が、PR の head のブランチがスプリントブランチでなければ PR の種類 `doc` のマージ先を使う）。ただし、送り先のスプリントブランチの先頭から手元の HEAD までに、送ってよいのは文書だけを変えた 1 コミットまでである（`outgoing_errors`）。
+
+## 文脈と制約
+
+- リポジトリの自動削除の設定は変えない。NDF はどちらの設定でも動く（要求仕様の「対象範囲」）
+- `light`・`operation`・`documentation` の設計 PR は変えない（要求仕様の「対象範囲」）
+- スプリントの PR（実装の PR）のブランチの決め方は変えない
+- 承認は承認したときの設計 PR の head に結び付き、承認の後に設計 PR へ push すると承認待ちへ戻る（受け入れ条件 5。今の振る舞いを保つ）
+- コマンドの引数と返りは変えない（要求仕様の「影響」）
+- 開発の手順書は、設計 PR の head のブランチ名を `design/` で始めると決めている（[development-workflow の SKILL.md](../plugins/ndf/skills/development-workflow/SKILL.md) の工程表の「ドキュメントレビュー」の行）
+
+## 解き方の全体像
+
+この設計では、設計 PR を作るプランが、作業場所のブランチ（スプリントブランチ）とは別に、PR の head のブランチ名を差し込み `{{pr_branch}}` として受け取る。`standard`・`legacy-refactor` では `design/<スプリントブランチ名>`、ほかのモードではスプリントブランチ名そのものである。PR を作る・読むステップは `{{pr_branch}}` を使い、push のステップは同じコミットを `{{branch}}` と `{{pr_branch}}` の 2 つへ 1 回の push で送る。承認のマージで消えるのは `design/` のブランチだけで、スプリントブランチは承認した head と同じコミットを指したまま残り、反映が成り立つ。
+
+```mermaid
+graph TD
+    A[push<br/>同じコミットを sprint/x と<br/>design/sprint/x へ] --> B[PR を作る<br/>head は design/sprint/x]
+    B --> C[承認のマージ]
+    C --> D[自動削除が<br/>design/sprint/x だけを消す]
+    D --> E[design-sync が<br/>sprint/x へ反映する]
+```
+
+## 決定の記録
+
+### 決定 1: 手順書の決まりと見分けを一致させるため、設計 PR のブランチ名を `design/<スプリントブランチ名>` にする
+
+- 質問: 設計 PR のブランチ名をどう決めるか
+- 選んだ案: `design/` の後ろにスプリントブランチ名をそのまま付ける（例: `sprint/p9-lgatefix1-r2` なら `design/sprint/p9-lgatefix1-r2`）
+- 理由: 手順書が決めた接頭辞 `design/` を守り、名前からどのスプリントの設計 PR かが読める。スプリントブランチ名は作業場所から決まるので、新しい設定も記録も必要ない
+- 採らなかった案: `design/<課題の番号の並び>` にする（同じ課題を別のスプリントで設計し直すと名前がぶつかり、スプリントブランチとの対応も名前から読めない）
+- 採らなかった案: スプリントブランチ名の接頭辞（`sprint/`）を `design/` に置き換える（接頭辞の無いブランチ名や別の接頭辞のブランチ名で規則が決まらない）
+- 代償: ブランチ名が長くなる。`design` という名前のブランチがリモートにあると、`design/...` を作れない（git の参照の名前の制約）。そのときは push が拒まれ、既存の `fix-push` の経路で止まる
+- 根拠: Value 3「判断の要らない手順（待ち・集計・検査・記録・整形・起動の組み立て）は仕組みが進めるので、結果が実行ごとにばらつかない」（MVV バージョン 11）
+
+### 決定 2: 反映の送り先を残すため、push は同じコミットをスプリントブランチと設計 PR のブランチの 2 つへ送る
+
+- 質問: 設計 PR のブランチを分けたとき、リモートのスプリントブランチをどう保つか
+- 選んだ案: 設計のプラン（`design`・`design-pr-review`・`docs-ci`）の push のステップは、`git push --atomic -- <remote> HEAD:refs/heads/{{branch}} HEAD:refs/heads/{{pr_branch}}` の形で、同じコミットを 2 つの参照へ 1 回で送る。push が届いたかの確かめ（`probe`）は 2 つの参照の両方を見る。`{{pr_branch}}` が `{{branch}}` と同じモードでは、今と同じ 1 つの参照だけを送る
+- 理由: 承認した文書の反映は、リモートのスプリントブランチの先頭から手元の HEAD までに 1 コミットまでしか送らない（`outgoing_errors`）。スプリントブランチを設計 PR と同じコミットに保てば、反映は今の規則のまま成り立ち、反映の側を変えずに済む。`--atomic` にすると、片方だけが進んだ状態が残らない
+- 採らなかった案: スプリントブランチは push せず、反映の側でリモートに無いスプリントブランチを作る（反映が送るコミットの数の制約を緩める必要があり、承認した文書だけを送るという反映の安全の決まりを変えることになる）
+- 採らなかった案: 承認のマージの前に自動削除を一時的に外す（リポジトリの設定を変えることになり、要求仕様の「対象範囲」の外である）
+- 代償: cross-review の直す担当が設計 PR のブランチへ直接 push した直後は、リモートのスプリントブランチが 1 つ以上遅れる。各テンプレートの最後の push のステップが 2 つの参照をそろえるので、承認ゲートへ着く時点では同じコミットになる
+- 根拠: Value 7「不具合は、現象が出た場所ではなく根本原因の場所で直され、形を変えて戻ってこない」（MVV バージョン 11）
+
+### 決定 3: 範囲の外のモードの振る舞いを変えないよう、PR のブランチ名をモードから決める
+
+- 質問: `design/` のブランチをどのモードで使うか
+- 選んだ案: 工程の入力のモードが `standard`・`legacy-refactor` のときだけ `{{pr_branch}}` を `design/<スプリントブランチ名>` にする。ほかのモードでは `{{branch}}` と同じ値にし、プランの動きは今と変わらない
+- 理由: 要求仕様は `light`・`operation`・`documentation` の設計 PR を範囲の外にしている（承認した文書の反映を持たず、事象も起きていない）。値を 1 つの差し込みに集め、モードで値だけを変えれば、ステップの定義はモードで分かれない
+- 採らなかった案: すべてのモードで `design/` のブランチを使う（手順書の決まりにはより近いが、範囲の外のモードの PR の head とマージの後の動きが変わる）
+- 代償: `light` などでは、設計 PR の head が手順書の決まり（`design/` で始める）と違うまま残る。そのモードの扱いは別の課題で決める
+- 根拠: Value 4「テストのコマンド・起点のブランチ・配布の手段・言語・ランタイム・課題の置き場が違っても、設定か引数を渡せば同じ工程が使える」（MVV バージョン 11）
+
+### 決定 4: 承認待ちのスプリントを作り直させないよう、移行の処理を足さない
+
+- 質問: スプリントブランチを head にした設計 PR が承認待ちのまま、この変更が届いたときにどうするか（要求仕様の「未決」）
+- 選んだ案: 移行の処理を足さない。すでに開いている設計 PR は、そのまま今の回避（マージコミットからスプリントブランチを作り直して `ndf progress retry`）で進める。新しい設計 PR から `design/` のブランチで作る
+- 理由: 設計のプランは、PR が既にあれば作り直さない（`pr` のステップの確かめ）。開いている PR は `{{pr_branch}}` では見つからず、新しい PR を作ろうとするので、移行の処理を足すと PR が二重になる危険がある。対象は変更の時点で承認待ちのスプリントだけで、回避の手順も分かっている
+- 採らなかった案: 開いている設計 PR を閉じて `design/` のブランチで作り直すコマンドを足す（一時的な状態のためだけの処理で、使い終わると残る）
+- 代償: 変更が届いた時点で承認待ちのスプリントでは、conductor が今の回避を 1 回行う
+- 根拠: Value 4「普及のフェーズに入るまで、後方互換は求めない」（MVV バージョン 11）
+
+## 影響と危険
+
+- **働く範囲**: 利用先のリポジトリでも働く（NDF の工程の動き）
+- **プロジェクトごとに違うもの**: 無し。自動削除の設定がどちらでも同じに動く
+- **当たるモード**: `standard`・`legacy-refactor`
+
+壊れうる箇所と扱い:
+
+- レビューの起動の `--follow-base` は、起動時に対象 PR の head が「レビューするブランチの先頭」と同じかを確かめる。設計 PR のブランチとスプリントブランチが同じコミットを指す限り成り立つが、どちらのブランチを比べているかは未確認である（下の「未確認のまま残ること」）
+- 同じスプリントの #4987（[issue-4987-design.md](./issue-4987-design.md)）はテンプレート `design-pr-review` のステップの順を変え、push のステップを増やす。増えた push のステップも共通の `push` を使うので、この設計の 2 つの参照への push がそのまま当たる。2 つの課題は同じテンプレートのファイルを触るので、実装は 1 本ずつ流れる
+- 承認ゲートの承認は PR の番号と head の SHA に結び付く（[gate/asking.py](../plugins/ndf/src/ndf/progress/gate/asking.py) の `Target`）。ブランチ名は結び付きに使わないので、受け入れ条件 5 の振る舞いは変わらない
+
+## テスト設計
+
+| 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
+| --- | --- | --- |
+| 1 | `standard` の工程から組んだ設計のプランで、`pr` のステップの `--head` と PR を読むステップの値が `design/<スプリントブランチ名>` になり、スプリントブランチ名と違う | `{{pr_branch}}` をスプリントブランチ名のままにすると落ちる |
+| 2 | `standard` の設計のプランの push のステップが、同じコミットをスプリントブランチと設計 PR のブランチの両方へ送る（2 つの参照の push の引数） | スプリントブランチへの参照を外すと落ちる |
+| 3 | リモートのスプリントブランチが承認した head を指し、設計 PR のブランチが消えた状態で、承認した文書の反映が成功する | 反映が設計 PR のブランチを読むように壊すと落ちる |
+| 4 | 受け入れ条件 3 の行を、設計 PR のブランチが消えた（自動削除の後の）状態で確かめる | — |
+| 5 | 承認の後に設計 PR のブランチへ push すると、承認待ちへ戻る（既存のテスト `test_a_push_after_the_approval_sends_the_gate_back_to_waiting`） | 承認の結び付きをブランチ名に変えると落ちる |
+| 範囲の外のモード | `light` の工程から組んだ設計のプランの push と `pr` のステップの値が、変更の前と同じ | `light` でも `design/` を付けると落ちる |
+
+## 設計の結果
+
+| 課題 | 扱い | 統合先 | 触るファイル |
+| --- | --- | --- | --- |
+| #4912 | 実装する | — | `plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/design.json`、`plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/templates/docs-ci.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/core/route/launch_scripts.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/progress/test_design_pr_branch.py` |
+
+## 未確認のまま残ること
+
+| 項目 | 内容 |
+| --- | --- |
+| `--follow-base` の比べるブランチ | cross-review の `--follow-base` が「レビューするブランチの先頭」として手元の HEAD とリモートのどのブランチを比べるかを、コードで確かめていない。詳細設計で cross-review の起動の確かめを読み、設計 PR のブランチを比べる形になっているかを決める |
+| 共通の `push` のステップの利用先 | 共通の `push` は `design`・`design-pr-review`・`docs-ci` のほかに実装のプランも使う。差し込み `{{pr_branch}}` を持たないテンプレートで 2 つ目の参照を送らないことを、詳細設計で共通のステップの定義の分け方として決める |
+
+## 外部の調査
+
+| 種類 | 調べるか | 理由 |
+| --- | --- | --- |
+| 標準・仕様 | 調べない | ブランチ名の付け方は NDF の手順書の取り決めで、外部の標準が形を決めない |
+| 主要な製品 | 調べる | マージした PR の head のブランチを消す GitHub の設定の振る舞いが、この不具合の引き金である |
+| ライブラリとサービス | 調べない | 既存のテンプレートの差し込みを 1 つ足す変更で、使えるライブラリが入る余地が無い |
+
+### 主要な製品
+
+| # | 製品 | どう解いているか | 設計への反映 | 出典 |
+| --- | --- | --- | --- | --- |
+| PRD1 | GitHub の「Automatically delete head branches」 | リポジトリの設定で有効にすると、マージした PR の head のブランチを自動で消す。フォークからの PR はフォーク側の設定を見る。保護ルールはブランチの削除を止められる | 消えるのは PR の head のブランチだけなので、head をスプリントブランチと分ければスプリントブランチは残る（決定 2）。保護ルールに頼る案は、利用者のリポジトリの設定を変えるので採らない | https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-the-automatic-deletion-of-branches （2026-12-07、Web 検索の要約で確かめた） |
+
+調べた量: 候補 1 件・取得の試み 1 回。
