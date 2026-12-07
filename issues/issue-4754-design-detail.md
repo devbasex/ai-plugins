@@ -16,9 +16,9 @@ plugins/ndf/
     └── test_crossreview_pr_head_catch_up.py *  # 受け入れ条件 1〜5 と働く範囲
 ```
 
-依存の向き: `drive.py` が `carry.py` と `reviewed_pr.py` を読み、`reviewed_pr.py` が `carry.py`（読んだ結果の型 `Prior`）と `contracts.limits` を読む。`carry.py` は `reviewed_pr.py` を読まないので循環しない。どれも cross-review の子 M5 の中で、依存の向きの表（`plugins/ndf/src/ndf/checks/children.json`）の子をまたがない。
+依存の向き（変更後）: `drive.py` が `carry.py` と `reviewed_pr.py` を読む。`reviewed_pr.py` は `carry.py`（読んだ結果の型 `Prior`）と `contracts.limits` を読む。`carry.py` は `reviewed_pr.py` を読まないので循環しない。どれも cross-review の子 M5 の中で、依存の向きの表（`plugins/ndf/src/ndf/checks/children.json`）の子をまたがない。
 
-分け方の理由: 決定 3 で、スレッドと head を読む前半と PR コメントを読む後半を `carry.py` の別の関数にする。一致の判定（`seen`・`why_unread`）は既に `reviewed_pr.py` にあるので、読み直すかの判定と繰り返しも同じモジュールに置き、`drive.py` は順序を組むだけにする。
+分け方の理由: 決定 3 で、スレッドと head を読む前半と PR コメントを読む後半を `carry.py` の別の関数にする。一致の判定（`seen`・`why_unread`）は既に `reviewed_pr.py` にある。そこで、読み直すかの判定と繰り返しも同じモジュールに置き、`drive.py` は順序を組むだけにする。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -26,15 +26,15 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/crossreview/carry.py` | 変更 | 引き継ぎの材料を、スレッドと head・PR コメントの 2 回に分けて読む | `threads`、`prior_decide` | モジュール `carry` | `read_threads`（新設）、`read_comments`（新設）、`read_prior`（削除） |
 | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | 読んだ head が手元の先頭の祖先なら、上限まで間隔を空けて読み直す | `carry`、`store`、`contracts.limits`、`tenacity` | モジュール `reviewed_pr` | `must_check`（新設）、`behind`（新設）、`catch_up`（新設）、`why_unread`（確認が必要かの条件を `must_check` に分けるだけ） |
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | 起動の始めに、対象のリポジトリの確かめ → 読み直し → 一致の判定 → PR コメントの順で進める | `carry`、`reviewed_pr` | モジュール `drive` | `drive`（変更）、`_drive_rounds`（変更） |
-| `plugins/ndf/tests/domains/crossreview/test_crossreview_pr_head_catch_up.py` | 新設 | テスト設計の 7 行を縛る | `drive`、`reviewed_pr`、`carry` | — | — |
+| `plugins/ndf/tests/domains/crossreview/test_crossreview_pr_head_catch_up.py` | 新設 | 元の設計書のテスト設計の表の 7 行を確かめる | `drive`、`reviewed_pr`、`carry` | — | — |
 
-設計の結果に無いファイルを 1 つ直す。`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py` が `carry.read_prior` を差し替えて呼んでいるので、差し替える先を `carry.read_threads` と `carry.read_comments` に変える。
+設計の結果に無いファイルを 1 つ直す。`plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py` は `carry.read_prior` を差し替えて呼んでいる。差し替える先を `carry.read_threads` と `carry.read_comments` に変える。
 
 ## 引き継ぎの材料の読み込み（carry）
 
 満たす決定: 決定 3、受け入れ条件 1
 
-分け方の理由: 決定 3。読み直しで回すのはスレッドと head だけで、PR コメントは一致の後に 1 回だけ読む。2 つを 1 つの関数の引数で切り替える形にすると、呼ぶ側の順序（読み直し → 一致の判定 → コメント）が関数の中に隠れるので、関数を分ける。`read_prior` は呼び手が `drive._drive_rounds` だけなので消し、2 つの関数を残す。
+分け方の理由: 決定 3。読み直しで回すのはスレッドと head だけで、PR コメントは一致の後に 1 回だけ読む。2 つを 1 つの関数の引数で切り替える形にすると、呼ぶ側の順序（読み直し → 一致の判定 → コメント）が関数の中に隠れる。そのため関数を分ける。`read_prior` は呼び手が `drive._drive_rounds` だけなので消し、2 つの関数を残す。
 
 ### 関数の仕様
 
@@ -74,14 +74,14 @@ plugins/ndf/
 
 満たす決定: 決定 1、決定 2、決定 4、受け入れ条件 1・2・3・4・5、不変条件 I1・I2
 
-分け方の理由: 読み直すかの条件は 2 つに分かれる。読んだ PR の確認が必要な起動か（`must_check`）と、読んだ head が手元の先頭の祖先か（`behind`）である。前者は今の `why_unread` の条件をそのまま切り出したもので、`why_unread` と `catch_up` の両方が呼ぶ（同じ条件を 2 か所に書かない）。後者は Git を起動するので、前者が偽の起動では呼ばない。繰り返しは決定 4 のとおり tenacity の `Retrying` で `catch_up` に書く。
+分け方の理由: 読み直すかの条件は 2 つに分かれる。読んだ PR の確認が必要な起動か（`must_check`）と、読んだ head が手元の先頭の祖先か（`behind`）である。前者は今の `why_unread` の条件をそのまま切り出したものである。`why_unread` と `catch_up` の両方が呼ぶ（同じ条件を 2 か所に書かない）。後者は Git を起動するので、前者が偽の起動では呼ばない。繰り返しは決定 4 のとおり tenacity の `Retrying` で `catch_up` に書く。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `must_check` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `must_check(run: Run) -> bool` | 読んだ PR の確認が必要な起動か（`run.cfg.check_pr` が真か、状態に対象のリポジトリの記録が無い）を返す |
-| `behind` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `behind(run: Run, pr: Optional[threads.ReadPr]) -> bool` | 読んだ PR の head ブランチがレビューするブランチで、head が手元の先頭（`run.synced_head` か `run.sent`）と違い、そのどちらかの祖先なら真を返す |
+| `behind` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `behind(run: Run, pr: Optional[threads.ReadPr]) -> bool` | 次の 3 つがすべて成り立つときに真を返す。(1) 読んだ PR の head ブランチがレビューするブランチである。(2) head が手元の先頭（`run.synced_head` か `run.sent`）と違う。(3) head がそのどちらかの祖先である |
 | `catch_up` | `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `catch_up(run: Run, read: Callable[[list[str]], carry.Prior], sleep: Callable[[float], None]) -> carry.Prior` | `read` を 1 回呼び、確認が必要な起動で `seen` が None かつ `behind` が真の間だけ、方針 `cross-review.pr-head-catch-up` の間隔を空けて読み直し、最後に読んだ結果を返す |
 | `drive` | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | `drive(cfg, launch=agents.run_agent, reader_for=None, clean=run_log.redact, ci_for=None, sleep: Callable[[float], None] = time.sleep) -> Outcome` | 待ちの関数 `sleep` を受け、`_drive_rounds` へ渡す（ほかは変えない） |
 | `_drive_rounds` | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | `_drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.ReaderFor], sleep: Callable[[float], None]) -> Outcome` | 起動の始めの読み込みを、対象のリポジトリの確かめ → `catch_up` → `seen`・`why_unread` → `read_comments` の順にする |
@@ -89,13 +89,16 @@ plugins/ndf/
 - `catch_up`
   - 事前条件: `run.synced_head` と `run.sent` は同期の後の値である（`drive._start` の後に呼ぶ）
   - 事後条件: 返す `Prior` は最後の読み込みの結果である。2 回目からの読み込みでスレッドを読めなかったときは、その回の `pr` を None にして返す。`read` が足した注意は、最後の読み込みの分だけを `run.warnings` に足す。上限まで読み直しても `behind` が真のままなら、上限まで待ったことを示す注意を 1 件足す
-  - 副作用: `read` の呼び出しを最大 `attempts + 1` 回（GitHub の GraphQL）、`behind` の Git の起動を読み込みごとに 1 か 2 回、`sleep(interval)` を最大 `attempts` 回
+  - 副作用: 次の 3 つ
+    - `read` の呼び出しを最大 `attempts + 1` 回（GitHub の GraphQL）
+    - `behind` の Git の起動を読み込みごとに 1 か 2 回
+    - `sleep(interval)` を最大 `attempts` 回
 - `behind`
   - 副作用: Git の起動（`merge-base --is-ancestor` を、`run.synced_head` と `run.sent` が同じなら 1 回、違えば最大 2 回）
 - `_drive_rounds`
   - 事後条件: 確認が必要な起動で、最後に読んだ PR が一致しなければ、今と同じ理由の文で `DriveStopped("precondition")` を送る。一致したか確認が不要なら、PR コメントを 1 回読んで今と同じく進む
 
-`catch_up` の読み込みの関数が注意の並びを引数で受けるのは、読み直しのたびに同じ注意（スレッドを読めない）が重ならないよう、回ごとに新しい並びへ書かせ、最後の回の分だけを残すためである。
+`catch_up` の読み込みの関数は、注意の並びを引数で受ける。読み直しのたびに同じ注意（スレッドを読めない）が重ならないよう、回ごとに新しい並びへ書かせ、最後の回の分だけを残すためである。
 
 2 回目からの読み込みでスレッドを読めなかったときに `pr` を None にするのは、`threads.GitHubPort` が前の回に読んだ head を持ち続けるためである。そのままだと、読めなかった回でも前の回の古い head で読み直しを続ける。None にすれば `why_unread` が「PR のスレッドと head を読めない」で止め、設計書の「影響と危険」の扱いになる。1 回目は今の `read_prior` と同じく、一覧の続きを読めなくても最初の応答の PR を使う（#3780）。
 

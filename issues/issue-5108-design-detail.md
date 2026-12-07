@@ -2,6 +2,15 @@
 
 元の設計書: [issue-5108-design.md](./issue-5108-design.md)
 
+この文書は元の設計書と並べて読む。次の語と番号は、元の設計書で説明している。
+
+| 語・番号 | 説明のある場所 |
+| --- | --- |
+| 区分（`--round-pool`）・止まる 3 つの経路 (a)〜(c)・延長枠・開き直し | 「今の姿」 |
+| 足すべき内容・相手役 | 「今の姿」と「文脈と制約」 |
+| 決定 1 の条件 (0)〜(5)・決定 2・決定 3 の表 | 「決定の記録」 |
+| 受け入れ条件・不変条件 I1〜I3 | 「テスト設計」と「ドメインモデル」 |
+
 ## モジュールマップ
 
 ```text
@@ -22,9 +31,19 @@ plugins/ndf/tests/
 └── progress/test_invoke.py, test_recover.py
 ```
 
-依存の向き: cross-review の側は `drive.py` → `drive_tests.py` → `round_tests.py` と、`drive.py` → `rounds_decide.py`・`scope_decide.py` の一方向である。`rounds_decide.py` と `scope_decide.py` は互いを読まない。工程の側は `run.py` → `folding.py`・`plan_runs.py`、`recover.py` → `plan_runs.py` の一方向である。工程の側と cross-review の側は互いを読まず、値は起動の引数 `--gate-rejections` だけで渡る（決定 2）。
+依存の向きはどれも一方向である。
 
-分け方の理由: 判定のうち記録と数だけで決まる部分（止まった区分か・上限を使い切ったか・止まったときの head・足すべき内容）は、今の計画の関数と同じく `rounds_decide.py` に純粋な関数で置き、Git・GitHub・状態ファイルを読む部分は `drive.py` に置く。テストが記録の組み合わせを、起動の差し替え無しで縛れるためである。レビューの条件の比較は、収束の結果を返す判定（`reusable_record`）と共通なので `scope_decide.py` に置く（決定 1 の (3)）。
+| 側 | 依存の向き |
+| --- | --- |
+| cross-review | `drive.py` → `drive_tests.py` → `round_tests.py`。`drive.py` → `rounds_decide.py`・`scope_decide.py`。`rounds_decide.py` と `scope_decide.py` は互いを読まない |
+| 工程 | `run.py` → `folding.py`・`plan_runs.py`。`recover.py` → `plan_runs.py` |
+| 両者の間 | 互いを読まない。値は起動の引数 `--gate-rejections` だけで渡る（決定 2） |
+
+分け方の理由は次の 3 つである。
+
+- 判定のうち記録と数だけで決まる部分は、今の計画の関数と同じく `rounds_decide.py` に純粋な関数で置く。止まった区分か・上限を使い切ったか・止まったときの head・足すべき内容が当たる
+- Git・GitHub・状態ファイルを読む部分は `drive.py` に置く。テストが記録の組み合わせを、起動の差し替え無しで縛れるためである
+- レビューの条件の比較は、収束の結果を返す判定（`reusable_record`）と共通なので `scope_decide.py` に置く（決定 1 の (3)）
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -41,13 +60,22 @@ plugins/ndf/tests/
 | `plugins/ndf/tests/progress/test_invoke.py` | 変更 | 既定のレビューの起動に `--gate-rejections` が付くことを縛る | `progress` | — | — |
 | `plugins/ndf/tests/progress/test_recover.py` | 変更 | 再実行の検査が新しい起動の並びを既定と見分けることを縛る | `progress.recover` | — | — |
 
-設計の結果に無いファイルを 1 つ直す。`plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py` が `approved_suites` と `approved_env_allow` を呼んでいるので、呼ぶ先を `approved_tests` に変える（このファイルは同じスプリントの #5121 も変える）。
+元の設計書の「設計の結果」の表に無いファイルを 1 つ直す。対象は `plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py` である。このファイルは `approved_suites` と `approved_env_allow` を呼んでいるので、呼ぶ先を `approved_tests` に変える。このファイルは、同じスプリントの #5121（前のラウンドから引き継いだ補助のファイルをラウンドテストから外す変更）も変える。
 
 ## 上限で止まった区分の判定（rounds_decide）
 
 満たす決定: 決定 1、決定 3、受け入れ条件 1・2・5、不変条件 I1・I2
 
-分け方の理由: 決定 1 の条件のうち、記録と今の数だけで決まるもの（対象に当たるか・(1)・(1')・(2) の止まったときの head・(5)）を、条件ごとに 1 つの関数にする。`drive._exhausted` が安い条件から順に呼び、外れたところで止めるためである。Git の起動が必要な (3) は最後に回す。決定 3 の表で「比べられない欠け」とした値は、関数ごとに戻り値で表さず、例外 `Unjudgeable` で送る。欠けの判定がどの関数でも同じ扱い（注意に載せて回し直す）で、呼び手が 1 か所で受けられるためである。
+分け方の理由: 決定 1 の条件のうち、記録と今の数だけで決まるものを、条件ごとに 1 つの関数にする。`drive._exhausted` が安い条件から順に呼び、外れたところで止めるためである。関数と条件の対応は次のとおりである。
+
+| 関数 | 確かめる条件 |
+| --- | --- |
+| `stopped_rows` | 判定の対象に当たるか |
+| `spent` | 決定 1 の (1) と (1') |
+| `stopped_head` | 決定 1 の (2) で比べる、止まったときの head |
+| `handed_known` | 決定 1 の (5) |
+
+Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数が受け持ち、最後に回す。決定 3 の表で「比べられない欠け」とした値は、関数ごとに戻り値で表さず、例外 `Unjudgeable` で送る。欠けの判定がどの関数でも同じ扱い（注意に載せて回し直す）で、呼び手が 1 か所で受けられるためである。
 
 ### 関数の仕様
 
@@ -61,7 +89,12 @@ plugins/ndf/tests/
 | `exhausted_detail` | 同上 | 新設 | `exhausted_detail(plan_: RoundPlan, pool: str, ignored: bool) -> str` | 前回の止まった結果を返したことと回し直す手段の文に、止まった区分の `no_reserve_detail` を続けた文を返す（受け入れ条件 2） |
 
 - `stopped_rows`
-  - 事後条件: 次のすべてに当たるときだけ、`in_pool(rounds, <最後の記録の pool>)` を返す。今の区分 `pool` が空でない・`pending` が None（決定 1 の (0)）・`rounds` が空でない・最後の記録が `pool` キーを持ち、その値が `pool` と違う・最後の記録の判定が `changes_required` か `max_rounds`
+  - 事後条件: 次のすべてに当たるときだけ、`in_pool(rounds, <最後の記録の pool>)` を返す
+    - 今の区分 `pool` が空でない
+    - `pending` が None（決定 1 の (0)）
+    - `rounds` が空でない
+    - 最後の記録が `pool` キーを持ち、その値が `pool` と違う
+    - 最後の記録の判定が `changes_required` か `max_rounds`
 - `spent`
   - 事後条件: `plan(rows, None, counts, False, pool)` で計画を作る。`reserve_short` が真なら次のラウンドは無いとする。偽なら `next_slot(plan, rows, len(rows) + 1, first_extend(plan, rows[-1]))` が None かで決める。そのうえで `counts.max_rounds <= plan.normal_used` のときだけ計画を返す
 - `stopped_head`
@@ -123,7 +156,7 @@ plugins/ndf/tests/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `same_conditions` | `plugins/ndf/src/ndf/domains/crossreview/scope_decide.py` | 新設 | `same_conditions(record: Mapping[str, Any], basis: Basis, digest: str, checked: bool = False) -> Optional[bool]` | 記録が `basis` に合い（`_matches(record, basis, checked)`）、記録のラウンドテストの設定のハッシュが `digest` と同じかを返す。ハッシュが記録に無ければ None |
-| `reusable_record` | 同上 | 変更 | `reusable_record(record, basis, head, digest) -> bool`（変えない） | 振る舞いは変えない。条件とハッシュの比較を `same_conditions(record, basis, digest, checked=True)` に任せ、読んだ head・テストの記録の head と状態の確かめを残す |
+| `reusable_record` | 同上 | 変更 | `reusable_record(record, basis, head, digest) -> bool`（変えない） | 振る舞いは変えない。条件とハッシュの比較は `same_conditions(record, basis, digest, checked=True)` に任せる。それ以外の確かめ（読んだ head、テストの記録の head と状態）は `reusable_record` に残す |
 
 - `same_conditions`
   - 事後条件: 記録のハッシュは `tests.settings` を先に、無ければ `stopped_test_settings` を読む（1 つの記録はどちらか一方だけを持つ）。どちらも無ければ None
@@ -153,7 +186,7 @@ plugins/ndf/tests/
 
 満たす決定: 決定 1 の (3)、受け入れ条件 5
 
-分け方の理由: 決定 1 の (3)。マージ先と HEAD の `.ndf/project.json` を 1 回の `g.blobs` で読み、採る設定（マージ先の `test.suites` と `test.env_allow`）と、HEAD の `test.suites` が違うかを 1 つの値で返す。(b) の停止で書く値の読み込みは、読めないときの扱いが `test_settings` と違うので、別の関数にする。
+分け方の理由: 決定 1 の (3)。マージ先と HEAD の `.ndf/project.json` を 1 回の `g.blobs` で読む。採る設定と、HEAD の `test.suites` がそれと違うかを 1 つの値で返す。採る設定はマージ先の `test.suites` と `test.env_allow` である。(b) の停止で書く値の読み込みは、読めないときの扱いが `test_settings` と違うので、別の関数にする。
 
 ### 関数の仕様
 
@@ -198,7 +231,7 @@ plugins/ndf/tests/
 
 満たす決定: 決定 1、決定 2、決定 3、受け入れ条件 1・2・3・4・5・7、不変条件 I1・I2
 
-分け方の理由: 判定の順序を `_exhausted` の 1 つに集め、`_drive_rounds` は前回の結果を返す 2 つの経路（収束か責了・上限で止まった）を並べるだけにする。記録へ書く 2 つのキーは、記録を作る `_round_record` と、(b) の停止を書く `_judged` に置き、ラウンドと同じ保存で確定させる（設計書の「文脈と制約」）。
+分け方の理由: 判定の順序を `_exhausted` の 1 つに集める。`_drive_rounds` は、前回の結果を返す 2 つの経路（収束か責了・上限で止まった）を並べるだけにする。記録へ書く 2 つのキーは、記録を作る `_round_record` と、(b) の停止を書く `_judged` に置く。どちらもラウンドと同じ保存で確定させる（設計書の「文脈と制約」）。
 
 ### 関数の仕様
 
@@ -212,20 +245,30 @@ plugins/ndf/tests/
 | `_summary` | 同上 | 変更 | `_summary(run: _Run, final: str, ran: Sequence[Mapping[str, Any]], reused: bool = False, recheck: bool = False) -> Outcome` | `recheck` が真なら、前回の結果を返すときも最後の head の MVV の根拠を確かめ直す（効果指標の記録は書かない） |
 
 - `_exhausted`
-  - 事後条件: 次の順に確かめ、外れたところで None を返す。`stopped_rows` → `spent` → `stopped_head` と今の HEAD の比較 → `run.cfg.gate_rejections <= recorded`（決定 1 の (4)）→ `handed_known(rows[-1], run.journal.pending(run.cfg.handed)[1])` → `same_conditions(rows[-1], _basis(run, head, run.cfg.may_fill), drive_tests.test_settings(run))`。すべて当たれば `(exhausted_detail(plan, <止まった区分>, run.cfg.settings.limits_ignored), rows)` を返す。`Unjudgeable` を受けたか、`same_conditions` が None なら、注意に載せて None を返す
-  - 副作用: Git の起動（`rev-parse HEAD` を 1 回。(3) まで進めば設定の読み込みを 0 か 1 回）
+  - 事後条件: 次の順に確かめ、外れたところで None を返す
+    1. `stopped_rows`（判定の対象か）
+    2. `spent`（決定 1 の (1)・(1')）
+    3. `stopped_head` と今の HEAD の比較（決定 1 の (2)）
+    4. `run.cfg.gate_rejections <= recorded`（決定 1 の (4)）
+    5. `handed_known(rows[-1], run.journal.pending(run.cfg.handed)[1])`
+    6. `same_conditions(rows[-1], _basis(run, head, run.cfg.may_fill), drive_tests.test_settings(run))`（決定 1 の (3)）
+  - 事後条件: すべて当たれば `(exhausted_detail(plan, <止まった区分>, run.cfg.settings.limits_ignored), rows)` を返す
+  - 事後条件: `Unjudgeable` を受けたか、`same_conditions` が None なら、注意に載せて None を返す
+  - 副作用: Git の起動（`rev-parse HEAD` を 1 回。手順 6 まで進めば設定の読み込みを 0 か 1 回）
 - `_drive_rounds`
-  - 事後条件: `_exhausted` が返したとき、`run.warnings` に止まりの文を、`run.process` に「head・条件が変わらず新しい材料も無いので、区分 <名前> の止まった結果を返した」を足し、`_summary(run, fin.MAX_ROUNDS, rows, reused=True, recheck=True)` を返す
+  - 事後条件: `_exhausted` が返したとき、次の 2 つを足し、`_summary(run, fin.MAX_ROUNDS, rows, reused=True, recheck=True)` を返す
+    - `run.warnings` に止まりの文
+    - `run.process` に「head・条件が変わらず新しい材料も無いので、区分 <名前> の止まった結果を返した」
 - `_plan`
   - 副作用: 状態ファイルの書き込み（`gate_rejections` が変わったときだけ）
 - `_round_record`
   - 事後条件: `handed_given` は、まだ決めていない足すべき内容が無ければ空の並びで書く
 
-`_exhausted` が Git を起動する (3) を最後にするのは、安い比較で外れる起動（head が変わった・変更要求があった）に設定の読み込みを増やさないためである。`recorded` を `_plan` の前に読むのは、`_plan` が名前のある区分でも状態の `gate_rejections` を書き換えるようになり、書き換えた後の値と比べると変更要求の増加が見えなくなるためである（決定 2 の「判定は更新の前の記録と比べ」）。
+`_exhausted` が、Git を起動する決定 1 の (3)（手順 6）を最後にするのは、安い比較で外れる起動（head が変わった・変更要求があった）に設定の読み込みを増やさないためである。`recorded` を `_plan` の前に読むのは、`_plan` が名前のある区分でも状態の `gate_rejections` を書き換えるようになるためである。書き換えた後の値と比べると、変更要求の増加が見えなくなる（決定 2 の「判定は更新の前の記録と比べ」）。
 
 止まりの文を、結果の停止の理由（`run.stop`）でなく注意に載せるのは、前回の止まった結果と同じ判定（指摘の欠けの有無で `incomplete` か `ok`）を返すためである。`run.stop` に入れると、未解決の指摘が 0 件で `ok` だった上限の停止まで、開き直しで `incomplete` の停止に変わる。止まりの文は結果の `warnings` と `process` に載るので、受け入れ条件 2 の「結果から分かる」を満たす。
 
-`_summary` に `recheck` を足すのは、収束の結果を返す経路（`reused=True`）が「根拠の記述を確かめ終えた head だけを返す」前提で MVV を確かめ直さないためである。上限で止まった記録はその前提を満たさないことが多い（決定 1 の (3) で外す条件）。確かめ直しは NDF の検査で、相手役を起動しない。効果指標（`experiment.record`）は、相手役を起動しない起動には書かない（今の `reused` と同じ）。
+`_summary` に `recheck` を足す理由は次のとおりである。収束の結果を返す経路（`reused=True`）は、「根拠の記述を確かめ終えた head だけを返す」前提で MVV を確かめ直さない。上限で止まった記録はその前提を満たさないことが多い（決定 1 の (3) で外す条件）。確かめ直しは NDF の検査で、相手役を起動しない。効果指標（`experiment.record`）は、相手役を起動しない起動には書かない（今の `reused` と同じ）。
 
 ### 異常系の処理
 
