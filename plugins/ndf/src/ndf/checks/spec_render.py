@@ -165,6 +165,9 @@ def args_schema(command: CommandSpec) -> dict[str, Any]:
         dependent = {a.name: list(a.requires) for a in args if a.requires}
         if dependent:
             branch["dependentRequired"] = dependent
+        excluded = {a.name: {"not": {"anyOf": [{"required": [n]} for n in a.excludes]}} for a in args if a.excludes}
+        if excluded:
+            branch["dependentSchemas"] = excluded
         groups = list(dict.fromkeys(a.one_of for a in args if a.one_of))
         if groups:
             exactly = [{"oneOf": [{"required": [n]} for n in g]} for g in groups]

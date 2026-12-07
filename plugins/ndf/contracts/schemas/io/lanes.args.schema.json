@@ -772,6 +772,24 @@
         "plan",
         "--reason"
       ],
+      "dependentSchemas": {
+        "--from": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "--touches"
+                ]
+              },
+              {
+                "required": [
+                  "--after"
+                ]
+              }
+            ]
+          }
+        }
+      },
       "oneOf": [
         {
           "required": [

@@ -210,7 +210,8 @@ def _lane_add_parser(sub: Any) -> None:
 
 
 def _set_parser(sub: Any) -> None:
-    """`set` の引数。1 本のレーンか、複数のレーンの変更のファイルのどちらか一方。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`）。"""
+    """`set` の引数。1 本のレーンか、複数のレーンの変更のファイルのどちらか一方。引数のスキーマでもどちらか一方だけを通し、
+    `--from` と `--touches`・`--after` の併用も断る（`checks.spec_args`）。"""
     st = sub.add_parser("set")
     st.add_argument("plan")
     one = st.add_argument("lane", nargs="?", help="変えるレーン（1 本）。--from とは一緒に渡さない")
@@ -218,6 +219,7 @@ def _set_parser(sub: Any) -> None:
     st.add_argument("--after", nargs="*")
     many = st.add_argument("--from", dest="from_file", help=_SET_FROM_HELP)
     one.ndf_one_of = many.ndf_one_of = ("lane", "--from")
+    many.ndf_excludes = ("--touches", "--after")
     st.add_argument("--request")
     st.add_argument("--reason", required=True)
 

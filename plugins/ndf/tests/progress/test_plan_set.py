@@ -169,7 +169,7 @@ def _set_from(tmp_path, body):
     return str(path)
 
 
-def test_cli_set_from_a_file_swaps_lanes_and_returns_the_input(repo, capsys, tmp_path):
+def test_cli_set_from_a_file_swaps_lanes_and_returns_the_input(repo, detached, capsys, tmp_path):
     # 結果の値: metrics.changes はレーンごとに入力した値（作業の名前のまま）、記録は行のキー
     _cli(capsys, "start", _plan_file(tmp_path / "p.json", _WORKS_PLAN), _plan_file(tmp_path / "s.json", _S1))
     body = {"changes": [{"lane": "ldoc", "after": ["lfac/w2"]}, {"lane": "lroot", "touches": ["src/root"]}]}
@@ -193,7 +193,7 @@ def test_cli_set_from_a_file_swaps_lanes_and_returns_the_input(repo, capsys, tmp
     ],
     ids=["both", "neither", "from-and-after", "from-and-touches"],
 )
-def test_cli_set_takes_either_a_lane_or_a_file(repo, capsys, tmp_path, argv):
+def test_cli_set_takes_either_a_lane_or_a_file(repo, detached, capsys, tmp_path, argv):
     _cli(capsys, "start", _plan_file(tmp_path / "p.json", _doc(_decl("a", [[1]]))))
     path = _set_from(tmp_path, {"changes": [{"lane": "a", "after": []}]})
     code, out = _cli(capsys, *[path if v == "{file}" else v for v in argv])
@@ -210,10 +210,18 @@ def test_cli_set_takes_either_a_lane_or_a_file(repo, capsys, tmp_path, argv):
     ],
     ids=["version", "no-values", "empty", "unknown-field"],
 )
-def test_cli_set_refuses_a_bad_change_file_before_writing(repo, capsys, tmp_path, body, kind):
+def test_cli_set_refuses_a_bad_change_file_before_writing(repo, detached, capsys, tmp_path, body, kind):
     _cli(capsys, "start", _plan_file(tmp_path / "p.json", _doc(_decl("a", [[1]]))))
     code, out = _cli(capsys, "set", "p6", "--from", _set_from(tmp_path, body), "--reason", "x")
     assert out["cause"]["kind"] == kind and code == causes.exit_code(kind)
+
+
+def test_cli_set_does_not_quote_a_wrong_file(repo, detached, capsys, tmp_path):
+    # 取り違えたファイル（認証情報を含む JSON など）の値は、形の誤りの文に載せない
+    _cli(capsys, "start", _plan_file(tmp_path / "p.json", _doc(_decl("a", [[1]]))))
+    body = {"token": "s3cr3t-value", "changes": [{"lane": "a", "after": ["s3cr3t-after"], "password": "s3cr3t-pw"}]}
+    code, out = _cli(capsys, "set", "p6", "--from", _set_from(tmp_path, body), "--reason", "x")
+    assert out["cause"]["kind"] == "invalid" and "s3cr3t" not in json.dumps(out, ensure_ascii=False)
 
 
 def test_the_change_file_example_of_the_design_is_read(tmp_path):

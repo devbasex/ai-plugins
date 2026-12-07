@@ -626,7 +626,11 @@ def _check_lanes(view: lane.PlanView, changes: Sequence[tuple[str, dict[str, Any
 def _resolved_after(
     view: lane.PlanView, rows: lane.Lanes, changes: Sequence[tuple[str, dict[str, Any]]]
 ) -> list[tuple[str, dict[str, Any]]]:
-    """after の作業の名前を行のキーへ置き換えた組を返す。置き換えられない値があれば、すべての誤りを載せて `Refused`。"""
+    """after の作業の名前を行のキーへ置き換えた組を返す。置き換えられない値があれば、すべての誤りを載せて `Refused`。
+
+    索引（レーンごとの作業と中止した作業）は、after を変える件があるときだけ作る（触る場所だけの変更に走査を足さない）。"""
+    if not any("after" in body for _, body in changes):
+        return list(changes)
     works, gone = _works_by_lane(view, rows), _gone_works(view, rows)
     out, errs = [], []
     for name, body in changes:

@@ -46,21 +46,25 @@ def _json_of(path: Path, label: str) -> Any:
         raise PlanInputError(f"{label} {path} を JSON として読めない: {exc}") from exc
 
 
-def _checked(doc: Any, path: Path, schema: str, label: str) -> dict[str, Any]:
-    """形のバージョンを先に比べ（読めるバージョンより新しければ `InternalError` の precondition）、次にスキーマで形を確かめる。"""
+def _checked(doc: Any, path: Path, schema: str, label: str, quote: bool = True) -> dict[str, Any]:
+    """形のバージョンを先に比べ（読めるバージョンより新しければ `InternalError` の precondition）、次にスキーマで形を確かめる。
+
+    `quote` が偽なら、形の誤りに入力の値を引用しない（違反した場所と規則の名前だけ。`contracts.broken_places`）。"""
     found = doc.get("version") if isinstance(doc, dict) else None
     readable = contracts.load_schema(schema.partition("#")[0])["properties"]["version"]["const"]
     if type(found) is int and found > readable:
         raise internal.InternalError("precondition", f"新しいバージョンの{label} {path} を古い NDF が読んだ。プラグインを更新する")
-    errs = contracts.schema_errors(doc, schema)
+    errs = contracts.schema_errors(doc, schema) if quote else contracts.broken_places(doc, schema)
     if errs:
         raise PlanInputError(f"{label} {path} の形が違う: {'; '.join(errs)}")
     return doc
 
 
-def read_doc(path: Path, schema: str, label: str) -> dict[str, Any]:
-    """設定の JSON を読み、形を確かめて返す。形のバージョンが読めるバージョンより新しければ `InternalError`（precondition）。"""
-    return _checked(_json_of(path, label), path, schema, label)
+def read_doc(path: Path, schema: str, label: str, quote: bool = True) -> dict[str, Any]:
+    """設定の JSON を読み、形を確かめて返す。形のバージョンが読めるバージョンより新しければ `InternalError`（precondition）。
+
+    取り違えたファイル（認証情報を含む JSON など）を渡しうる入力は `quote=False` で読み、誤りの文に値を載せない。"""
+    return _checked(_json_of(path, label), path, schema, label, quote)
 
 
 @dataclass(frozen=True)
