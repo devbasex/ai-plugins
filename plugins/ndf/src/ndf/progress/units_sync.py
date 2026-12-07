@@ -769,8 +769,10 @@ def _commit(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[str, A
             dests = [doc.dest for doc in files]
             s.git.checkout_paths(s.head, dests)
             s.git.run("commit", "-q", "-m", _COMMIT_MESSAGE.format(head=s.head), "--", *dests)
-    removed = {p: list(v) for p, v in s.verified.items()}  # 送る直前の照合が、記録したコミットから打ち直したときにも使う
-    plan_files.write_json(s.saved, {"record_head": s.head, "commit": made or s.git.rev_parse("HEAD"), "removed": removed})
+    saved: dict[str, Any] = {"record_head": s.head, "commit": made or s.git.rev_parse("HEAD")}
+    if s.verified:  # 消した旧いパスがあるときだけ残す。送る直前の照合が、記録したコミットから打ち直したときにも使う
+        saved["removed"] = {p: list(v) for p, v in s.verified.items()}
+    plan_files.write_json(s.saved, saved)
 
 
 def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[str, Any]) -> str:
