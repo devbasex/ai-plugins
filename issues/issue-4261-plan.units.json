@@ -6,7 +6,7 @@
   "tasks": [
     {
       "id": "T1",
-      "title": "回答の後の起動の入力に目標の行が無い不具合の再現テスト",
+      "title": "回答の後の起動の入力に `/goal` コマンドの行が無い不具合の再現テスト",
       "files": [
         "plugins/ndf/tests/progress/test_plan_run_relaunch.py",
         "plugins/ndf/tests/progress/test_plan_run_deliver.py"
@@ -21,7 +21,7 @@
     },
     {
       "id": "T2",
-      "title": "目標の行を付ける関数を足し、回答の後の 2 つの経路を切り替える",
+      "title": "`/goal` コマンドの行を付ける関数を足し、回答の後の 2 つの経路を切り替える",
       "files": [
         "plugins/ndf/src/ndf/progress/lane/launch.py::with_goal",
         "plugins/ndf/src/ndf/progress/lane/launch.py::start_prompt",
@@ -42,7 +42,7 @@
   ],
   "units": [
     {
-      "name": "回答の後の起動の目標",
+      "name": "回答の後の起動の /goal コマンド",
       "tasks": [
         "T1",
         "T2"

@@ -6,7 +6,7 @@
   "tasks": [
     {
       "id": "T1",
-      "title": "目標の終わりの条件がフェーズの待ちの終え方を認めていない不具合の再現テスト",
+      "title": "`/goal` の終わりの条件がフェーズの待ちの終え方を認めていない不具合の再現テスト",
       "files": [
         "plugins/ndf/tests/progress/test_lane_launch.py"
       ],
@@ -18,7 +18,7 @@
     },
     {
       "id": "T2",
-      "title": "合図の定数を置き、目標の終わりの条件とフェーズの待ちの要約を同じ合図にする",
+      "title": "合図の定数を置き、`/goal` の終わりの条件とフェーズの待ちの要約を同じ合図にする",
       "files": [
         "plugins/ndf/src/ndf/contracts/lane_wait.py",
         "plugins/ndf/src/ndf/progress/lane/launch.py::GOAL_END",
@@ -98,9 +98,9 @@
       ],
       "after": [
         {
-          "unit": "回答の後の起動の目標",
+          "unit": "回答の後の起動の /goal コマンド",
           "issue": 4261,
-          "reason": "待ちが解けた後の起動し直しは回答の後の起動の経路を通り、#4261 の直しが無いと起動し直した conductor が目標を持たない。同じ test_lane_launch.py も触る"
+          "reason": "待ちが解けた後の起動し直しは回答の後の起動の経路を通り、#4261 の直しが無いと起動し直した conductor に `/goal` コマンドが付いていない。同じ test_lane_launch.py も触る"
         }
       ]
     }
