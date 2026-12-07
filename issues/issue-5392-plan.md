@@ -10,7 +10,7 @@
 
 ## 修正対象
 
-詳細設計書の「モジュールマップ」と、構成要素ごとの関数の仕様から引き写す。
+詳細設計書の「モジュールマップ」と、構成要素ごとの関数の仕様から転記する。
 
 | ファイル | 変える中身 |
 | --- | --- |
@@ -33,7 +33,7 @@
 ### Task 1: 欠けで止まった後に worker の直しが未コミットで残る不具合の再現テスト
 
 - **対象ファイル:** `plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`
-- **変更内容:** worker が直してよいファイルを直し、記録に欠けを残して終えたとき、`--gate design` の確認が `incomplete` で止まった後の作業場所に、コミットの候補の未コミットの変更が無いことを縛るテストを書く（設計書のテスト設計の 1）
+- **変更内容:** worker が直してよいファイルを直し、記録に欠けを残して終えた場合を作る。このとき、`--gate design` の確認が `incomplete` で止まった後の作業場所に、コミットの候補の未コミットの変更が無いことを縛るテストを書く（設計書のテスト設計の 1）
 - **満たす受け入れ条件:** 5392:1
 - **進め方:** 失敗するテストを書き、直す前のコードで落ちることを確かめてコミットする
 
@@ -54,14 +54,14 @@
 ### Task 4: 欠けで止まる前に、直しをコミットして設計 PR へ送る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`・`plugins/ndf/src/ndf/domains/docrebuild/gate.py`・`plugins/ndf/contracts/schemas/internal/reading-docs.schema.json`・`plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`
-- **変更内容:** 詳細設計の「欠けで止まる前の直しの保存」のとおり、`hold_fixes` が決定 1 の手順 1〜6 を順に行う。一時のインデックスでコミットを作り（`commit_blobs`）、bundle を書いてから HEAD を進め（`write_bundle`・`advance`）、`gate`・`pr`・`state_dir` つきの再レビュー待ちの行を書いて、`_push_head` でそのコミットを送る。CI を待たずに `incomplete` で止まる。`--gate release` は今のまま。`_push_head` は #4912 の `_push_refs` が返すブランチすべてへ送る
+- **変更内容:** 詳細設計の「欠けで止まる前の直しの保存」のとおり、`hold_fixes` が決定 1 の手順 1〜6 を順に行う。一時のインデックスでコミットを作り（`commit_blobs`）、bundle を書いてから HEAD を進める（`write_bundle`・`advance`）。続けて `gate`・`pr`・`state_dir` つきの再レビュー待ちの行を書き、`_push_head` でそのコミットを送る。CI を待たずに `incomplete` で止まる。`--gate release` は今のまま。`_push_head` は #4912 の `_push_refs` が返すブランチすべてへ送る
 - **満たす受け入れ条件:** 5392:1・5392:2・5392:6
 - **進め方:** 失敗するテスト（設計書のテスト設計の 2、3（変更が無い）、3（承認資料だけ）、決定 1（公開前の検査）、決定 1（中断）、リリース、6）→ 通す最小の実装（Task 1 のテストも通る）→ 整理
 
 ### Task 5: やり直しで、再レビュー待ちの行を選び、足りない行を補う
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/records/reading.py`・`plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`・`plugins/ndf/src/ndf/domains/docrebuild/gate.py`・`plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`・`plugins/ndf/tests/progress/test_reading_hold_retry.py`
-- **変更内容:** 詳細設計の「やり直しでの取り込み」のうち、決定 3 の手順 1〜3a を置く。`pending_review` が PR の番号とゲートで行を選び、`_resume_fix` がコミットの前・インデックスの前に止まった回を続け、行が無ければ bundle から取り込み（`fetch_bundle`）、4 点を確かめて（`own_fix`）行を書き足す。作業場所に範囲の外の変更か積まれたコミットがあれば、作業場所を動かす前に `precondition` で止まる
+- **変更内容:** 詳細設計の「やり直しでの取り込み」のうち、決定 3 の手順 1〜3a を置く。`pending_review` が PR の番号とゲートで行を選ぶ。`_resume_fix` が、コミットの前・インデックスの前に止まった回を続ける。行が無ければ bundle から取り込み（`fetch_bundle`）、4 点を確かめて（`own_fix`）行を書き足す。作業場所に範囲の外の変更か積まれたコミットがあれば、作業場所を動かす前に `precondition` で止まる
 - **満たす受け入れ条件:** 5392:3
 - **進め方:** 失敗するテスト（設計書のテスト設計の 3、決定 3（作業場所の確かめが先）、決定 3（対象の PR）、決定 3（積まれたコミット）、決定 3（作り直し）、決定 3（自分のコミットかの確かめ））→ 通す最小の実装 → 整理
 
@@ -121,4 +121,4 @@
 ## 完了の定義
 
 - [ ] 受け入れ条件 5392:1〜6 をすべて満たし、条件ごとに確かめ方と結果が対応している
-- [ ] 単位ごとに `cross-review` が収束し、スプリントの完了判定がすべての受け入れ条件を照らして通る（詳しくは `quality-gates`）
+- [ ] 単位ごとに `cross-review` が収束し、スプリントの完了判定がすべての受け入れ条件と突き合わせて通る（詳しくは `quality-gates`）

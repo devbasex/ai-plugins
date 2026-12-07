@@ -37,12 +37,12 @@
 
 ## タスク分解
 
-分け方と順番の理由: 種類は不具合なので、最初に、変更要求の後の設計の worker の起動指示に指摘が入らないことを再現するテストを置く。続くタスクは詳細設計の 4 つの構成要素に合わせ、依存の向き（指摘を渡す入口 → 処理の記録の形と秘匿の共有部品 → それを使う cross-review → 記録を読む承認ゲートの待ち）の順に並べる。承認ゲートの待ちは、渡す入口（`when_input` が指摘を受ける担当を決める）と共有部品（`check_items`）の両方を使うので最後に置く。cross-review の経路と承認ゲートの待ちは互いに依存しないが、どちらも共有部品の後に来る。
+分け方と順番の理由: 種類は不具合なので、最初に、変更要求の後の設計の worker の起動指示に指摘が入らないことを再現するテストを置く。続くタスクは詳細設計の 4 つの構成要素に合わせ、依存の向きの順に並べる。順は、指摘を渡す入口 → 処理の記録の形と秘匿の共有部品 → それを使う cross-review → 記録を読む承認ゲートの待ちである。承認ゲートの待ちは、渡す入口（`when_input` が指摘を受ける担当を決める）と共有部品（`check_items`）の両方を使うので最後に置く。cross-review の経路と承認ゲートの待ちは互いに依存しないが、どちらも共有部品の後に来る。
 
 ### Task 1: 変更要求の後の設計の worker の起動指示に指摘が入らない不具合の再現テスト
 
 - **対象ファイル:** `plugins/ndf/tests/progress/test_change_request_notes.py`
-- **変更内容:** `documentation` の工程「設計」の承認ゲートで変更要求を記録したステートマシンから設計の worker の起動指示を組み、入力の欄に `change_request` と指摘ファイルのパスがあることを縛るテストを書く（設計書のテスト設計の 1）
+- **変更内容:** `documentation` の工程「設計」の承認ゲートで変更要求を記録したステートマシンから、設計の worker の起動指示を組む。入力の欄に `change_request` と指摘ファイルのパスがあることを縛るテストを書く（設計書のテスト設計の 1）
 - **満たす受け入れ条件:** 4431:1・4431:5
 - **進め方:** 失敗するテストを書き、直す前のコードで落ちることを確かめてコミットする
 
@@ -56,7 +56,7 @@
 ### Task 3: 処理の記録の形の確かめと秘匿を共有の部品にし、`ndf worker run` で通す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/change_request.py`・`plugins/ndf/src/ndf/core/worker_outcome.py`・`plugins/ndf/src/ndf/core/worker.py`・`plugins/ndf/tests/core/test_change_request.py`・`plugins/ndf/tests/core/test_worker_outcome.py`
-- **変更内容:** 詳細設計の「処理の記録の形の確かめと秘匿」のとおりにする。形の確かめ → `run_log.redact` → `Publisher.guarded` の順で通し、照会に失敗したら本文を保存せず `withheld` の項目にする。形の誤りは欠け（`gaps`）にする。単体テストは設計書の表に無い 2 つのファイルへ置く。`core/change_request.py` の単体テストは同じ層の `tests/core/` に置くのが既存の並びで、`test_change_request_notes.py` に置くと Task 2 の単位と同じファイルを触って並列に流れなくなるためである。`guard_change_request` のテストは、`worker_outcome` の既存のテストのファイルに足す
+- **変更内容:** 詳細設計の「処理の記録の形の確かめと秘匿」のとおりにする。形の確かめ → `run_log.redact` → `Publisher.guarded` の順で通し、照会に失敗したら本文を保存せず `withheld` の項目にする。形の誤りは欠け（`gaps`）にする。単体テストは設計書の表に無い 2 つのファイルへ置く。理由は 2 つある。`core/change_request.py` の単体テストは同じ層の `tests/core/` に置くのが既存の並びである。`test_change_request_notes.py` に置くと、Task 2 の単位と同じファイルを触って並列に流れなくなる。`guard_change_request` のテストは、`worker_outcome` の既存のテストのファイルに足す
 - **満たす受け入れ条件:** 4431:3
 - **進め方:** 失敗するテスト（詳細設計の単体テストの観点。`finding`・`reason` に秘密の形の値と非公開のリポジトリへの参照を入れたときに生の値が残らない、照会の失敗で `withheld`、理由の無い `deferred` は形の確かめで止まる）→ 通す最小の実装 → 整理
 

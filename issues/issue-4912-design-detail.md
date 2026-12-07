@@ -1,6 +1,6 @@
 # 設計 PR: スプリントブランチと別のブランチから出し、承認のマージでスプリントブランチが残るようにする詳細設計（#4912）
 
-元の設計書は [issue-4912-design.md](./issue-4912-design.md) である。新設する関数が 3 つ（`design_pr_branch`・`_fill_pr_branch`・`_push_refs`）あり、`launch_scripts.review_launch` のシグネチャを変えるので、別ファイルにした。
+元の設計書は [issue-4912-design.md](./issue-4912-design.md) である。新設する関数が 3 つ（`design_pr_branch`・`_fill_pr_branch`・`_push_refs`）ある。`launch_scripts.review_launch` のシグネチャも変えるので、別ファイルにした。
 
 ## モジュールマップ
 
@@ -29,9 +29,17 @@ plugins/ndf/
     └── domains/docrebuild/gate.py     … _push_refs*・_push_head
 ```
 
-依存の向き: `progress/invoke.py`・`progress/units_sync.py`・`domains/docrebuild/gate.py` → `core/branch_strategy.py`、`progress/invoke.py` → `core/route` → `core/route/launch_scripts.py` の一方向である。`core` は `progress` と `domains` を import しないので、循環は生まれない。
+依存の向きは次の一方向である。`core` は `progress` と `domains` を import しないので、循環は生まれない。
 
-分け方の理由: 設計 PR のブランチ名の規則（決定 1）は、プランを組む側（`invoke`）・反映の確かめ（`units_sync`）・確認の push（`gate`）の 3 か所が使う。3 か所がそろって依存できるのは `core` だけで、ブランチの決まり（PR の種類ごとのマージ先）を持つ `core/branch_strategy.py` に置く（決定 6 の根拠の「同じ規則は 1 か所」）。どのモードで規則を使うか（決定 3）は、工程の入力のモードを読む `invoke` だけが決めるので、`invoke` に置く。
+- `progress/invoke.py`・`progress/units_sync.py`・`domains/docrebuild/gate.py` → `core/branch_strategy.py`
+- `progress/invoke.py` → `core/route` → `core/route/launch_scripts.py`
+
+分け方の理由: 規則は `core/branch_strategy.py` に、規則を使うモードは `invoke` に置く。
+
+| 置くもの | 置き場 | 理由 |
+| --- | --- | --- |
+| 設計 PR のブランチ名の規則（決定 1） | `core/branch_strategy.py` | プランを組む側（`invoke`）・反映の確かめ（`units_sync`）・確認の push（`gate`）の 3 か所が使う。3 か所がそろって依存できるのは `core` だけである。ブランチの決まり（PR の種類ごとのマージ先）を持つこのモジュールに置く（決定 6 の根拠の「同じ規則は 1 か所」） |
+| どのモードで規則を使うか（決定 3） | `invoke` | 工程の入力のモードを読む `invoke` だけが決める |
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -67,7 +75,12 @@ plugins/ndf/
 | `derived_locally` | `core/route/__init__.py` | 変更 | 変えない | 単発の経路で `pr_branch` を省いたら `branch` と同じ値に、`push_branches` を省いたら `[branch]` にする |
 
 - `_fill_pr_branch`
-  - 事後条件: モードが `standard`・`legacy-refactor` なら `pr_branch` は `design_pr_branch(branch)`、`push_branches` は `[branch, pr_branch]`。ほかのモードとモードの無い入力では `pr_branch` は `branch`、`push_branches` は `[branch]`。`branch` が決まらなければ何も返さない（欠けは今の `_missing` が `branch` の欠けとして挙げる）
+  - 事後条件: 下の表の値を返す。`branch` が決まらなければ何も返さない（欠けは今の `_missing` が `branch` の欠けとして挙げる）
+
+    | モード | `pr_branch` | `push_branches` |
+    | --- | --- | --- |
+    | `standard`・`legacy-refactor` | `design_pr_branch(branch)` | `[branch, pr_branch]` |
+    | ほかのモードとモードの無い入力 | `branch` | `[branch]` |
 
 ### 異常系の処理
 
@@ -102,9 +115,23 @@ plugins/ndf/
 
 満たす決定: 決定 2、受け入れ条件 2・4、設計書の「未確認のまま残ること」の「共通の `push` のステップの利用先」
 
-分け方の理由: 共通の `push` は 19 のテンプレートが使い、そのほとんどは設計 PR と関係が無い。そこで、2 つの参照へ送る push は別の共通のステップ `push-design` にし、設計 PR へ書き足すプランだけが使う。一方、PR を番号でなくブランチで読む共通のステップ（`pr`・`ci`・`conflict-check`）は、ブランチを `{{pr_branch}}` から読むように 1 つの定義のまま変える。PR を作るスクリプトは長く、設計のプラン用に写すと同じ処理が 2 か所になるためである。単発の経路と設計の外のプランでは `pr_branch` が `branch` と同じ値になる（`derived_locally`・`_fill_pr_branch`）ので、振る舞いは変わらない。
+分け方の理由: push は新しい共通のステップに分け、PR を読むステップは 1 つの定義のまま変える。
 
-`push-design` を使うのは、設計書の表の 3 つ（`design`・`design-pr-review`・`docs-ci`）に、設計 PR へ書き足す工程の 3 つ（`design-detail`・`implementation-plan`・`document-rebuild`）を足した 6 つのテンプレートである。足した 3 つは、`standard` の工程「詳細設計」「計画」「ドキュメント再構成」が流すプランで、設計書の表には無い（[contracts/workflow/stages](../plugins/ndf/contracts/workflow/stages) の `design-detail.json`・`plan.json`・`document-rebuild.json`）。これらがスプリントブランチだけへ送ると、設計 PR の head が遅れたまま工程「ドキュメントレビュー」に入る。そのため、`review` の `--follow-base` がスプリントブランチの先頭ではなく遅れた head を読み、承認の対象が手元の先頭と食い違う。決定 2 の「設計のプランの push は 2 つの参照へ送る」を満たすには、この 3 つも含める必要がある。
+| ステップ | 扱い | 理由 |
+| --- | --- | --- |
+| 2 つの参照へ送る push | 別の共通のステップ `push-design` にし、設計 PR へ書き足すプランだけが使う | 共通の `push` は 19 のテンプレートが使い、そのほとんどは設計 PR と関係が無い |
+| PR を番号でなくブランチで読む共通のステップ（`pr`・`ci`・`conflict-check`） | ブランチを `{{pr_branch}}` から読むように、1 つの定義のまま変える | PR を作るスクリプトは長い。設計のプラン用に写すと、同じ処理が 2 か所になる |
+
+単発の経路と設計の外のプランでは、`pr_branch` が `branch` と同じ値になる（`derived_locally`・`_fill_pr_branch`）。そのため振る舞いは変わらない。
+
+`push-design` を使うのは、次の 6 つのテンプレートである。
+
+| テンプレート | 出所 |
+| --- | --- |
+| `design`・`design-pr-review`・`docs-ci` | 設計書の表の 3 つ |
+| `design-detail`・`implementation-plan`・`document-rebuild` | 設計 PR へ書き足す工程の 3 つ。`standard` の工程「詳細設計」「計画」「ドキュメント再構成」が流すプランで、設計書の表には無い（[contracts/workflow/stages](../plugins/ndf/contracts/workflow/stages) の `design-detail.json`・`plan.json`・`document-rebuild.json`） |
+
+決定 2 の「設計のプランの push は 2 つの参照へ送る」を満たすには、後の 3 つも含める必要がある。これらがスプリントブランチだけへ送ると、設計 PR の head が遅れたまま工程「ドキュメントレビュー」に入る。そのため、`review` の `--follow-base` がスプリントブランチの先頭ではなく遅れた head を読む。承認の対象が手元の先頭と食い違う。
 
 ### 関数の仕様
 
@@ -124,7 +151,12 @@ plugins/ndf/
 1. `run`: `$0` をリモートとし、残りの引数のブランチごとに `HEAD:refs/heads/<ブランチ>` を組み、`git push --atomic -- <リモート> <組んだ並び>` を打つ。git の終了コードをそのまま返す（1 は `push_rejected`）
 2. `probe`: 残りの引数のブランチごとに、`git ls-remote -- <リモート> refs/heads/<ブランチ>` の SHA が `git rev-parse HEAD` と同じかを見る。1 つでも違えば終了コード 1（まだ）、全部同じなら 0 で終える
 
-`push_branches` の要素を重複させないのは、同じ参照を 2 回並べた `git push --atomic` が失敗するためである。2026-12-07 に一時のリポジトリで確かめた。`git push --atomic -- <bare> HEAD:refs/heads/x HEAD:refs/heads/x` は、受け側の `multiple updates for ref 'refs/heads/x' not allowed` で終了コード 1 になった。同じ参照を `--atomic` なしで 2 回並べたときも、`dst ref refs/heads/x receives from more than one src` で終了コード 1 になった。そのため、`_fill_pr_branch` は 2 つが同じなら 1 要素の並びにする。
+`_fill_pr_branch` は、2 つが同じなら 1 要素の並びにする。同じ参照を 2 回並べた `git push --atomic` が失敗するためである。2026-12-07 に一時のリポジトリで確かめた結果は次のとおりである。
+
+| 打ったコマンド | 結果 |
+| --- | --- |
+| `git push --atomic -- <bare> HEAD:refs/heads/x HEAD:refs/heads/x` | 受け側の `multiple updates for ref 'refs/heads/x' not allowed` で終了コード 1 |
+| 同じ参照を `--atomic` なしで 2 回並べる | `dst ref refs/heads/x receives from more than one src` で終了コード 1 |
 
 PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は変えない。push の後は 2 つのブランチが同じコミットを指すので、どちらを読んでも同じ要求仕様書になる。
 
@@ -146,7 +178,13 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 
 満たす決定: 決定 1、設計書の「未確認のまま残ること」の「`--follow-base` の比べるブランチ」
 
-分け方の理由: cross-review は、PR を読んだときに PR の head のブランチが「レビューするブランチ」（起動の `--branch`、無ければ作業場所のブランチ）と同じかを確かめる（[reviewed_pr.py](../plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py) の `seen`）。作業場所はスプリントブランチにいるので、設計 PR を `design/` のブランチに分けると、この確かめが外れる。外れると `--follow-base` のレビューした対象が `null` になる。そこで、設計 PR をレビューする既定の起動に、`pr_branch` が `branch` と違うときだけ `--branch <pr_branch>` を足す。同期（`sync_worktree`）はそのブランチの先頭へ作業場所を合わせ、直す担当の push（`push.push_fix`）もそのブランチへ送る。これは設計書の決定 2 の代償（直す担当は設計 PR のブランチへ送る）と同じ振る舞いである。
+分け方の理由: 設計 PR をレビューする既定の起動に、`pr_branch` が `branch` と違うときだけ `--branch <pr_branch>` を足す。足さないと、cross-review の確かめで 2 つのブランチが一致しない。
+
+- cross-review は、PR を読んだときに、PR の head のブランチが「レビューするブランチ」と同じかを確かめる（[reviewed_pr.py](../plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py) の `seen` ）。レビューするブランチは起動の `--branch` で、無ければ作業場所のブランチである
+- 作業場所はスプリントブランチにいる。設計 PR を `design/` のブランチに分けると、この確かめで PR の head のブランチとレビューするブランチが一致しなくなる
+- 一致しないと、`--follow-base` のレビューした対象が `null` になる
+
+`--branch` を足すと、同期（`sync_worktree`）はそのブランチの先頭へ作業場所を合わせる。直す担当の push（`push.push_fix`）もそのブランチへ送る。これは設計書の決定 2 の代償（直す担当は設計 PR のブランチへ送る）と同じ振る舞いである。
 
 ### 関数の仕様
 
@@ -156,7 +194,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | `_review_value` | `core/route/__init__.py` | 変更 | 変えない | `design` の PR を探すブランチを `pr_branch` にし、`pr_branch` が `branch` と違えば `review_branch` に渡す |
 | `_fill_review` | `progress/invoke.py` | 変更 | 変えない | `review_launch` を組み直すときも同じく `review_branch` を渡す |
 
-`review_launch` に引数を足すのは、PR を探す値（`design` では PR のブランチ、`design-pr-review` では PR の番号）と、レビューするブランチが別の値になるためである。1 つの引数で兼ねると、`design-pr-review` で PR の番号をブランチとして渡すことになる。
+`review_launch` に引数を足すのは、PR を探す値とレビューするブランチが別の値になるためである。PR を探す値は、`design` では PR のブランチ、`design-pr-review` では PR の番号である。1 つの引数で兼ねると、`design-pr-review` で PR の番号をブランチとして渡すことになる。
 
 ### 異常系の処理
 
@@ -226,13 +264,13 @@ argv に `--pr` が既にあるときに足さないのは、設定で起動を�
 
 満たす決定: 決定 7
 
-分け方の理由: 送る参照の決め方（3 つの条件）を `_push_refs` に分け、`_push_head` は送るだけにする。条件の判定は git の push を打たずに確かめられるので、単体テストで条件の組み合わせを縛れる。#5392 の詳細設計は、`_push_head` が送るコミットを HEAD から行のコミットへ変えるが、送る参照は `_push_refs` を共有する。
+分け方の理由: 送る参照の決め方（決定 7 の 3 つの条件）を `_push_refs` に分け、`_push_head` は送るだけにする。条件の判定は git の push を打たずに確かめられるので、単体テストで条件の組み合わせを縛れる。この設計では、`_push_head` は HEAD を送る。同じスプリントの #5392 の詳細設計が、`_push_head` が送るコミットを HEAD から再レビュー待ちの行に記録したコミットへ変える。その変更でも、送る参照は `_push_refs` で決める。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_push_refs` | `domains/docrebuild/gate.py` | 新設 | `_push_refs(run: Run) -> list[str]` | 決定 7 の 3 つの条件がすべて当たれば `[<PR の head のブランチ>, <スプリントブランチ>]`、ほかは `[<PR の head のブランチ>]` を返す |
+| `_push_refs` | `domains/docrebuild/gate.py` | 新設 | `_push_refs(run: Run) -> list[str]` | 決定 7 の 3 つの条件がすべて当たれば（条件 2 は PR の番号とチェックアウト中のブランチの 2 つを見るので、下の分岐の表と単体テストでは 4 つに分けて数える） `[<PR の head のブランチ>, <スプリントブランチ>]`、ほかは `[<PR の head のブランチ>]` を返す |
 | `_push_head` | `domains/docrebuild/gate.py` | 変更 | 変えない | `_push_refs` のブランチごとに `HEAD:refs/heads/<ブランチ>` を組み、2 つなら `--atomic` を付けて 1 回で送る |
 
 - `_push_refs`
@@ -264,4 +302,4 @@ argv に `--pr` が既にあるときに足さないのは、設定で起動を�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_push_refs` | 4 つの条件がそろえば 2 つ | 条件を 1 つずつ外した 4 通りで 1 つ | detached HEAD で 1 つ |
-| `_push_head` | 2 つのとき、`--atomic` 付きで 2 つのリモートの参照が同じコミットを指す。その後の設計のプランの `push-design` の `probe` が 0 | 1 つのとき、引数が変更の前と同じ | 拒まれると `precondition` |
+| `_push_head` | 2 つのとき、`--atomic` 付きで送った後、リモートの 2 つのブランチが同じコミットを指す。その後の設計のプランの `push-design` の `probe` が 0 | 1 つのとき、引数が変更の前と同じ | 拒まれると `precondition` |

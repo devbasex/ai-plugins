@@ -1,6 +1,6 @@
 # 設計承認ゲート: 結果と承認資料が設計 PR を持ち、MVV 判定をその PR と head で照らす（#4557）
 
-NDF 11.0.39 では、設計承認ゲートの結果に設計 PR の番号が入らず、承認資料の MVV 判定の欄が「#None」になり、工程「設計」も自動で終われなかった（[要求仕様](./issue-4557-requirements.md)）。この設計では、原因が NDF 11.0.44 の PR #4595（ https://github.com/devbasex/ai-plugins/pull/4595 ）で取り除かれたことを今のコードとテストで確かめ、コードを変えずにスプリントの PR でこの課題を閉じる。受け入れ条件 2 のテストのうち 2 件はまだ打っておらず、通ったことを確かめるまでは確認待ちとして扱う。テストを足す案と、直す仕組みを作り直す案を採らなかった理由は、決定 1 にある。
+NDF 11.0.39 では、設計承認ゲートの結果に設計 PR の番号が入らず、承認資料の MVV 判定の欄が「#None」になり、工程「設計」も自動で終われなかった（[要求仕様](./issue-4557-requirements.md)）。この設計では、原因が NDF 11.0.44 の [PR #4595](https://github.com/devbasex/ai-plugins/pull/4595) で取り除かれたことを今のコードとテストで確かめ、コードを変えずにスプリントの PR でこの課題を閉じる。受け入れ条件 2 のテストのうち 2 件はまだ打っておらず、通ったことを確かめるまでは確認待ちとして扱う。テストを足す案と、直す仕組みを作り直す案を採らなかった理由は、決定 1 にある。
 
 ## 今の姿
 
@@ -25,10 +25,10 @@ graph TD
 | 振る舞い | 確かめるテスト |
 | --- | --- |
 | 承認ゲートの質問が、設計 PR の番号と URL を持つ | `test_gate_design_pr.py` の `test_the_design_gate_question_carries_the_pr_of_the_plan_items` |
-| `mvv_lines` が、判定の PR・head と質問の PR・head を照らし、違えば判定を載せずに「判定はまだ無い」と書く（別の head・別の PR・PR か head が読めない場合） | `test_gate_mvv_lines.py` の `test_the_mvv_lines_match_the_verdict_to_the_question_and_carry_no_citation`（`older-head`・`other-pr`・`other-pr-other-head`・`no-pr`・`no-head-read` の場合） |
+| `mvv_lines` が、判定の PR・head と質問の PR・head を突き合わせ、違えば判定を載せずに「判定はまだ無い」と書く（別の head・別の PR・PR か head が読めない場合） | `test_gate_mvv_lines.py` の `test_the_mvv_lines_match_the_verdict_to_the_question_and_carry_no_citation`（`older-head`・`other-pr`・`other-pr-other-head`・`no-pr`・`no-head-read` の場合） |
 | `material` が質問の PR と head を `mvv_lines` へ渡し、判定の後に push されて head が変わると、新しい head の資料に前の head の判定を載せない | `test_gate_present.py` の `test_the_plan_material_carries_the_verdict_of_the_head_it_was_made_for` |
 
-2026-12-07 に次のコマンドを打ち、`test_gate_design_pr.py` の 12 件が通った（`12 passed, 1 warning in 38.94s`）。`test_gate_mvv_lines.py` と `test_gate_present.py` の上の 2 件は、この日に打っていない。
+2026-12-07 に次のコマンドを打ち、`test_gate_design_pr.py` の 12 件が通った。結果は `12 passed, 1 warning in 38.94s` である。`test_gate_mvv_lines.py` と `test_gate_present.py` の上の 2 件は、この日に打っていない。
 
 ```bash
 uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress/gate/test_gate_design_pr.py -q
@@ -42,11 +42,13 @@ uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress/gate/
 
 ## 解き方の全体像
 
-この設計では、コードもテストも変えない。受け入れ条件 1 と 3 は、上の表のとおり今のコードが満たし、2026-12-07 に打った既存のテストが縛っている。受け入れ条件 2 は、`test_gate_design_pr.py` に加え、`test_gate_mvv_lines.py` と `test_gate_present.py` のテストが縛る。この 2 件は 2026-12-07 には打っていないので、受け入れ条件 2 は確認待ちである。
+この設計では、コードもテストも変えない。受け入れ条件 1 と 3 は、上の表のとおり今のコードが満たし、2026-12-07 に打った既存のテストが縛っている。受け入れ条件 2 は、`test_gate_design_pr.py` に加え、今ある `test_gate_mvv_lines.py` と `test_gate_present.py` のテストが縛っている。この 2 件は 2026-12-07 には打っていないので、受け入れ条件 2 は今は確認待ちである。
 
-この課題が済んだと扱うのは、2 件が通ったことを確かめた後である。この課題は実装の工程を持たないので、確かめはスプリントの PR の CI で行う。CI は全体のテストを流し、2 件の結果は CI の記録に残る。通らなければマージキューがスプリントの PR をマージしない。課題はスプリントの PR のマージで閉じるので、2 件が落ちたまま閉じることは無い。
+この設計では、この課題が済んだと扱うのを、2 件が通ったことを確かめた後にする。この課題は実装の工程を持たないので、確かめはスプリントの PR の CI で行う。今の CI は全体のテストを流し、2 件の結果は CI の記録に残る。今の CI が通らなければ、マージキューはスプリントの PR をマージしない。課題はスプリントの PR のマージで閉じるので、2 件が落ちたまま閉じることは無い。
 
-2 件のどちらかが落ちたときは、設計の結果の扱いを「閉じる」から「実装する」へ改め、落ちた振る舞いを直す設計を足す。設計の結果の表の扱いは、閉じ方（実装の PR を持たずにスプリントの PR で閉じる）を表す。リリースの後は、次に設計承認ゲートを通るスプリントで conductor が手動で確かめる（要求仕様の「検証手段」）。見るのは次の 2 つである。
+この設計では、2 件のどちらかが落ちたときは、設計の結果の扱いを「閉じる」から「実装する」へ改め、落ちた振る舞いを直す設計を足す。末尾の「設計の結果」の表の「扱い」の列は、課題の閉じ方を表す。`閉じる` は、実装の PR を持たずにスプリントの PR で閉じることである。
+
+この設計では、リリースの後に、次に設計承認ゲートを通るスプリントで conductor が手動で確かめる（要求仕様の「検証手段」）。見るのは、次の 2 つが成り立つかである。
 
 - 承認ゲートの結果の `pr`・`pr_url` と、承認資料の MVV 判定の欄に、設計 PR の番号が入る
 - 承認資料の MVV 判定の欄の「判定した PR・head」が、質問の PR と head と同じである。判定の後に push されたときは、前の head の判定を載せず「判定はまだ無い」と書く
@@ -85,7 +87,7 @@ graph TD
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
 | 1 | 作業のステップの結果の `items` に PR が 1 つあれば、承認ゲートの質問がその PR を持つ（既存のテスト。上の表） | `step_outputs` の補いを外すと落ちる |
-| 2 | 質問の PR と head が承認資料の MVV 判定の欄に渡り、判定の PR・head と照らされる（既存の 3 つのテスト。上の「今の姿」の 2 つ目の表） | 質問が PR を持たないように壊すと `test_gate_design_pr.py` が落ちる。`mvv_lines` の照合を外すと `test_gate_mvv_lines.py` が、`material` が別の head を渡すと `test_gate_present.py` が落ちる |
+| 2 | 質問の PR と head が承認資料の MVV 判定の欄に渡り、判定の PR・head と突き合わされる（既存の 3 つのテスト。上の「今の姿」の 2 つ目の表） | 質問が PR を持たないように壊すと `test_gate_design_pr.py` が落ちる。`mvv_lines` の照合を外すと `test_gate_mvv_lines.py` が、`material` が別の head を渡すと `test_gate_present.py` が落ちる |
 | 3 | 工程「設計」が補った `design_pr` を出力に持って終わる（既存のテスト。上の表） | 補った PR を工程の出力に入れないと落ちる |
 
 ## どこを変えるか

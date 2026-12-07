@@ -4,6 +4,8 @@
 
 ## モジュールマップ
 
+名前の後ろの `*` は新設を表す。
+
 ```text
 plugins/ndf/
 ├── contracts/worker/kinds.json             … design・design-check-fix に change_request
@@ -11,7 +13,7 @@ plugins/ndf/
     ├── core/
     │   ├── change_request.py*              … 処理の記録の形の確かめ・秘匿・項目の組み立て
     │   ├── worker_outcome.py               … guard_change_request*
-    │   └── worker.py                       … 秘匿の口を組んで渡す
+    │   └── worker.py                       … 伏せる関数を組んで渡す
     ├── contracts/worker_kinds.py           … when_input の読み取り
     ├── domains/crossreview/
     │   ├── fixer.py                        … 指摘 change-request の結果の形と秘匿
@@ -29,7 +31,12 @@ plugins/ndf/
 
 依存の向き: `core/change_request.py` は `adapters`（`run_log`・`publish`）だけに依存し、`progress` と `domains` を import しない。`core/worker_outcome.py`・`core/worker.py`・`domains/crossreview/*`・`progress/*` がそれを使う一方向である。`progress/gate/entry.py` → `contracts/worker_kinds.py` の向きは今のままである。
 
-分け方の理由: 処理の記録の形（決定 3 の JSON）と秘匿の順序（形の確かめ → `run_log.redact` → `Publisher.guarded`、照会に失敗したら `withheld`）は、文書を直す worker の経路と cross-review の経路と承認ゲートの待ちの 3 か所が同じ規則で扱う。1 か所に置かないと、片方だけが古い規則のまま残る。3 か所すべてが依存できる層は `core` だけなので、`core/change_request.py` を新設する。`Publisher` は GitHub の口を受け取るので、`core/change_request.py` は口を受け取る関数（`Guard`）だけを引数にとり、口を作るのは呼び手（`core/worker.py` と cross-review）にする。
+分け方の理由: 次の 2 つは、3 か所が同じ規則で扱う。3 か所は、文書を直す worker の経路・cross-review の経路・承認ゲートの待ちである。
+
+- 処理の記録の形（決定 3 の JSON）
+- 秘匿の順序（形の確かめ → `run_log.redact` → `Publisher.guarded`。照会に失敗したら `withheld`）
+
+1 か所に置かないと、片方だけが古い規則のまま残る。3 か所すべてが依存できる層は `core` だけなので、`core/change_request.py` を新設する。`Publisher` は GitHub クライアントを受け取って作る。`core/change_request.py` が GitHub に依存しないよう、伏せる処理は関数（型 `Guard`。本文の並びを受けて伏せた並びを返す）として引数で受け取る。`Publisher` と `Guard` を組むのは呼び出し元（`core/worker.py` と cross-review）にする。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -39,11 +46,11 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/contracts/worker_kinds.py` | 変更 | 作業の定義の読み取り | 無し | モジュール `worker_kinds` | `input_notes`（新設） |
 | `plugins/ndf/contracts/worker/kinds.json` | 変更 | 作業の定義 | 無し | 作業 `design`・`design-check-fix` | `optional_inputs`・`when_input`（変更・新設） |
 | `plugins/ndf/src/ndf/progress/gate/entry.py` | 変更 | worker の起動指示と `ndf worker run` の引数 | `worker_kinds` | モジュール `entry` | `_inputs_of`・`_outputs_of`・`work_prompt`・`work_argv`・`_work_handoff`・`_cmd_work`、`WorkHandoff`（変更） |
-| `plugins/ndf/src/ndf/progress/plan_runs.py` | 変更 | 工程のプランの実行の補い | `worker_paths` | `StageRun`・モジュール `plan_runs` | `change_request_inputs`・`write_change_request`（新設）、`StageRun.env`（変更）、`NOTES_ENV`（削除） |
+| `plugins/ndf/src/ndf/progress/plan_runs.py` | 変更 | 工程のプランを実行するための補助 | `worker_paths` | `StageRun`・モジュール `plan_runs` | `change_request_inputs`・`write_change_request`（新設）、`StageRun.env`（変更）、`NOTES_ENV`（削除） |
 | `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | プランを組む | `plan_runs` | モジュール `invoke` | `prepare_plan`・`_written_plan`（変更） |
 | `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | 変更 | 修正担当の起動と結果の取り込み | `change_request` | モジュール `fixer`・`FixRun` | `_fix_prompt`・`_fix_record`（変更）、`FixRun.guard`（新設の属性） |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | 変更 | 指摘の記録 | 無し | `FindingJournal` | `apply_fix`（変更） |
-| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | `ndf cross-review` の入口 | `change_request` | モジュール `cli` | `cmd_run`（変更） |
+| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | `ndf cross-review` のエントリポイント | `change_request` | モジュール `cli` | `cmd_run`（変更） |
 | `plugins/ndf/src/ndf/progress/folding.py` | 変更 | 工程の記録の畳み込み | `invoke` | `StepProgress` | `_answered`・`_failed`・`_started`（変更）、`_handler_steps`（新設） |
 | `plugins/ndf/src/ndf/progress/run.py` | 変更 | 工程の 1 手 | `folding` | モジュール `run`・`Driver` | `_failed_with`（変更）、`Driver.hold_change_request`（新設） |
 | `plugins/ndf/src/ndf/progress/run_approval.py` | 変更 | 承認ゲートの待ち | `change_request`・`stages` | モジュール `run_approval`・`Hands` | `prior_approval`（変更）、`change_request_verdict`（新設）、`Hands.hold_change_request`（新設） |
@@ -53,7 +60,14 @@ plugins/ndf/
 
 満たす決定: 決定 1・2・5、受け入れ条件 1・2・4・5
 
-分け方の理由: 入力の値（パス）を組む処理と、ファイルを書く処理を分ける。入力は `values.json` を書く `prepare_plan` が 1 回だけ組み、ファイルはプランを書く `_written_plan` が試行のたびに書き直す（`findings.json` の `write_findings` と同じ扱い）。`values.json` は同じ世代の打ち直しで読み直されるが、保存先のパス（`<作業の保存先>/<工程の id>/<ステップの id>-g<世代>`）は世代ごとに変わるので、同じ世代では同じパスを指す。
+分け方の理由: 入力の値（パス）を組む処理と、ファイルを書く処理を分ける。
+
+| 処理 | だれが | いつ |
+| --- | --- | --- |
+| 入力を組む | `values.json` を書く `prepare_plan` | 1 回だけ |
+| ファイルを書く | プランを書く `_written_plan` | 試行のたびに書き直す（`findings.json` の `write_findings` と同じ扱い） |
+
+`values.json` は同じ世代の打ち直しで読み直される。保存先のパス（`<作業の保存先>/<工程の id>/<ステップの id>-g<世代>`）は世代の番号を含む。そのため、世代が変わればパスも変わり、同じ世代の打ち直しでは同じパスを指す。
 
 ### 関数の仕様
 
@@ -96,7 +110,7 @@ plugins/ndf/
 
 満たす決定: 決定 1、受け入れ条件 1・4
 
-分け方の理由: `when_input` の読み取りは作業の定義を持つ `worker_kinds` に置き、起動指示と引数を組む `gate/entry` はその戻り値を使うだけにする。起動指示の本文（`work_prompt`）と `ndf worker run` の引数（`work_argv`）は別のプロセスの時点で組まれるので、足す出力の名前は `_work_handoff` で 1 回だけ求めて `WorkHandoff` に載せ、両方へ同じ値を渡す。2 か所で別々に求めると、本文と引数の契約が食い違いうる。
+分け方の理由: `when_input` の読み取りは作業の定義を持つ `worker_kinds` に置き、起動指示と引数を組む `gate/entry` はその戻り値を使うだけにする。起動指示の本文（`work_prompt`）と `ndf worker run` の引数（`work_argv`）は、別のプロセスの時点で組まれる。そのため、足す出力の名前は `_work_handoff` で 1 回だけ求めて `WorkHandoff` に載せ、両方へ同じ値を渡す。2 か所で別々に求めると、本文と引数の契約が食い違いうる。
 
 ### 関数の仕様
 
@@ -113,7 +127,7 @@ plugins/ndf/
 | `_cmd_work` | `progress/gate/entry.py` | 変更 | 変えない | `work_argv` へ `handoff.extra_outputs` を渡す |
 | 作業 `design`・`design-check-fix` | `contracts/worker/kinds.json` | 変更 | `optional_inputs` に `change_request`、`when_input` に `{"change_request": {"note": "<決定 1 の文>", "outputs": ["change_request"]}}` | 指摘があるときだけ読む指示と記録の契約を足す |
 
-`note` の文は、決定 1 の引用の文をそのまま使う。`_inputs_of` が `note` を値の行の直後に別の行として置くのは、入力の値は `_shown` で JSON の字面にするが、`note` は作業の定義に書いた指示の文であり、字面にすると指示として読まれないためである。
+`note` の文は、決定 1 の引用の文をそのまま使う。`_inputs_of` は `note` を値の行の直後に別の行として置く。入力の値は、これまでどおり `_shown` で JSON の文字列リテラルにする。この設計では、`note` をこの変換に通さず、別の行に置く。`note` は作業の定義に書いた指示の文で、文字列リテラルにすると指示として読まれないためである。
 
 ### 異常系の処理
 
@@ -138,23 +152,23 @@ plugins/ndf/
 
 満たす決定: 決定 3、受け入れ条件 3
 
-分け方の理由: 形の確かめ（`check_items`）と秘匿（`guard_items`）を分け、秘匿は形の確かめを通った項目だけに当てる（決定 3 の順序）。秘匿の口（`Guard`）は「本文の並びを受けて、伏せた並びを返すか、照会できなければ None を返す」関数にし、`run_log.redact` と `Publisher.guarded(assume_public=True)` の 2 つを通す口を `publisher_guard` が組む。`ndf worker run` は GitHub の口を作業場所のリモートから作り、cross-review は自分の PR の口を使う。口を引数にするので、テストでは照会の失敗を差し替えて確かめられる。
+分け方の理由: 形の確かめ（`check_items`）と秘匿（`guard_items`）を分け、秘匿は形の確かめを通った項目だけに当てる（決定 3 の順序）。伏せる関数（`Guard`）は、本文の並びを受けて伏せた並びを返す関数にする。照会できなければ None を返す。`run_log.redact` と `Publisher.guarded(assume_public=True)` の 2 つを通す関数は、`publisher_guard` が組む。この設計では、`ndf worker run` が作業場所のリモートから GitHub クライアントを新しく作る。cross-review は、今も持っている PR の `Publisher` を使う。伏せる関数を引数にするので、テストでは照会の失敗を差し替えて確かめられる。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Guard` | `core/change_request.py` | 新設（型） | `Callable[[Sequence[str]], Optional[list[str]]]` | 本文の並びを伏せた並びにする口。照会に失敗したら None |
+| `Guard` | `core/change_request.py` | 新設（型） | `Callable[[Sequence[str]], Optional[list[str]]]` | 本文の並びを伏せた並びにする関数。照会に失敗したら None |
 | `check_items` | `core/change_request.py` | 新設 | `check_items(raw: Any) -> tuple[list[dict[str, Any]], list[str]]` | 記録を項目の並びと、形の誤りの文の並びに分ける |
 | `guard_items` | `core/change_request.py` | 新設 | `guard_items(items: Sequence[Mapping[str, Any]], guard: Guard) -> list[dict[str, Any]]` | 形を通った項目の `finding`・`reason` を伏せる。照会に失敗したら `withheld` の項目にする |
-| `publisher_guard` | `core/change_request.py` | 新設 | `publisher_guard(publisher: Publisher) -> Guard` | `run_log.redact` の後に `publisher.guarded(*texts, assume_public=True)` を通す口を組む。`GitHubError` なら None を返す |
+| `publisher_guard` | `core/change_request.py` | 新設 | `publisher_guard(publisher: Publisher) -> Guard` | `run_log.redact` の後に `publisher.guarded(*texts, assume_public=True)` を通す関数を組む。`GitHubError` なら None を返す |
 | `guard_change_request` | `core/worker_outcome.py` | 新設 | `guard_change_request(checked: Checked, guard: Guard) -> Checked` | 確かめた outputs に `change_request` があれば、形の確かめと秘匿を通した値に置き換える。形の誤りは欠け（`gaps`）にする |
-| 結果を返す箇所 | `core/worker.py` | 変更 | 変えない | `require_outputs` の直後に、作業場所のリモートの口で組んだ `publisher_guard` を渡して `guard_change_request` を呼ぶ |
+| 結果を返す箇所 | `core/worker.py` | 変更 | 変えない | `require_outputs` の直後に、作業場所のリモートの GitHub クライアントで組んだ `publisher_guard` を渡して `guard_change_request` を呼ぶ |
 
 - `guard_items`
-  - 事後条件: 返す項目の `finding`・`reason` は、2 つの秘匿を通した値か、`withheld` の項目（`{"finding": null, "outcome": "deferred", "reason": null, "withheld": true}`）である。`fixed` の項目に `withheld` が付くときは、`outcome` を `fixed` のまま残す（決定 3）
+  - 事後条件: 返す項目の `finding`・`reason` は、2 つの秘匿を通した値か、`withheld` の項目である。`withheld` の項目は `{"finding": null, "outcome": "deferred", "reason": null, "withheld": true}` である。`fixed` の項目に `withheld` が付くときは、`outcome` を `fixed` のまま残す（決定 3）
 - `guard_change_request`
-  - 副作用: GitHub の公開範囲の照会（`Publisher` の口。1 回の起動で同じリポジトリは 1 回）
+  - 副作用: GitHub の公開範囲の照会（`Publisher` による。1 回の起動で同じリポジトリは 1 回）
 
 ### 異常系の処理
 
@@ -163,7 +177,7 @@ plugins/ndf/
 | `check_items` | `items` が無い・空・`outcome` の無い項目・理由の無い `deferred` | worker の書き忘れ | 項目ごとの確かめ | 誤りの文を返す（伏せる前の値を外へ出さない） | — | — |
 | `guard_change_request` | 形の誤り | 同上 | `check_items` | 値を outputs から外し、欠け（`change_request`）を `gaps` に足す（今の `require_outputs` の欠けと同じ形。`outcome_of` が `incomplete` にする） | worker の結果の `incomplete` | 承認ゲートの待ちが「記録が無い」として止める |
 | `publisher_guard` | 公開範囲を照会できない | GitHub の失敗 | `GitHubError` | None を返し、`guard_items` が `withheld` にする（決定 3） | 承認資料に「伏せた」と載る | — |
-| `core/worker.py` | 作業場所のリモートから口を作れない | リモートが無い | `git.GitError` | 照会の失敗と同じく None を返す口を使う | 同上 | — |
+| `core/worker.py` | 作業場所のリモートから GitHub クライアントを作れない | リモートが無い | `git.GitError` | 照会の失敗と同じく None を返す関数を使う | 同上 | — |
 
 ### 内部のデータと定数
 
@@ -185,23 +199,23 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `check_items` | `fixed` と理由つきの `deferred` が通る | 項目が 1 つ | `items` が空・`outcome` が無い・理由が空の `deferred` が誤りになる |
-| `guard_items` | トークンの形の値と非公開のリポジトリへの参照が伏せられる | `fixed` の項目に照会の失敗が当たると `fixed` のまま `withheld` | 口が None を返すと本文を残さない |
+| `guard_items` | トークンの形の値と非公開のリポジトリへの参照が伏せられる | `fixed` の項目に照会の失敗が当たると `fixed` のまま `withheld` | 伏せる関数が None を返すと本文を残さない |
 | `guard_change_request` | ok の結果の `outputs.change_request` が伏せた値になる | `change_request` の無い起動は何も変えない | 形の誤りが `gaps` に載り、値が工程へ渡らない |
 
 ## cross-review の処理の記録
 
 満たす決定: 決定 3、受け入れ条件 2・3、設計書の「未確認のまま残ること」の「cross-review の処理結果の出所」
 
-分け方の理由: 直す担当の結果は、`fixer._fix_record` が結果ファイルを読み、`journal.apply_fix` が状態ファイルの指摘の行へ写す。ここが NDF の記録に初めて保存される箇所なので、指摘 `change-request` の `reason`・`fixed_part`・`deferred_part` は `_fix_record` で形を確かめてから秘匿し、伏せた値だけを `apply_fix` へ渡す。PR のコメントと結果の `outputs` は、状態ファイルの行から組まれるので、伏せた値だけを読む。結果の `outputs.change_request` は、ジャーナルの行から `change_request.from_fixer` が決定 3 の表のとおりに項目を組む。
+分け方の理由: 今は、直す担当の結果を `fixer._fix_record` が結果ファイルから読み、`journal.apply_fix` が状態ファイルの指摘の行へ写している。ここが NDF の記録に初めて保存される箇所である。そのため、この設計では、指摘 `change-request` の `reason`・`fixed_part`・`deferred_part` を `_fix_record` で形を確かめてから秘匿し、伏せた値だけを `apply_fix` へ渡す。PR のコメントと結果の `outputs` は今も状態ファイルの行から組まれるので、これで伏せた値だけを読むようになる。結果の `outputs.change_request` は、ジャーナルの行から `change_request.from_fixer` が決定 3 の表のとおりに項目を組む。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `from_fixer` | `core/change_request.py` | 新設 | `from_fixer(row: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]` | 指摘 `change-request` のジャーナルの行から、決定 3 の表の 1 項目か 2 項目の記録を組む。行が無いか決めていなければ None |
-| `_fix_prompt` | `domains/crossreview/fixer.py` | 変更 | 変えない | 足すべき内容に id `change-request` があるときだけ、結果の形の見本に `fixed_part`・`deferred_part` を足し、一部だけ直したときに書くよう 1 行足す |
+| `_fix_prompt` | `domains/crossreview/fixer.py` | 変更 | 変えない | 修正担当へ渡す足すべき内容（`--findings` で渡す項目）に id `change-request` があるときだけ、結果の形の見本に `fixed_part`・`deferred_part` を足し、一部だけ直したときに書くよう 1 行足す |
 | `_fix_record` | `domains/crossreview/fixer.py` | 変更 | 変えない | id `change-request` の項目の形（`fixed_part` があれば `deferred_part` も必須）を確かめ、`run.guard` で伏せてから `apply_fix` へ渡す |
-| `FixRun.guard` | `domains/crossreview/fixer.py` | 新設（属性） | `guard: change_request.Guard` | PR の口から組んだ `publisher_guard` |
+| `FixRun.guard` | `domains/crossreview/fixer.py` | 新設（属性） | `guard: change_request.Guard` | PR の `Publisher` から組んだ `publisher_guard` |
 | `apply_fix` | `domains/crossreview/journal.py` | 変更 | 変えない | 項目に `fixed_part`・`deferred_part` があれば行に残す（今の `reason` と同じ扱い） |
 | `cmd_run` | `domains/crossreview/cli.py` | 変更 | 変えない | `--findings` に `change-request` があるときだけ、`from_fixer` の値を `outputs.change_request` に載せる |
 
@@ -242,7 +256,15 @@ plugins/ndf/
 
 満たす決定: 決定 3・5、受け入れ条件 3
 
-分け方の理由: 判定（決定 3 の表）は、事象を読まない純粋な関数 `change_request_verdict` にし、表の 5 行を単体で縛れるようにする。判定に使う値は 3 つで、どれも今の工程の記録から読む。(1) 今の世代の済んだステップの outputs の `change_request`（`stages.step_outputs`。変更要求で `done` が空になるので、前の世代は入らない）。(2) 変更要求の事象の `seen.head`（`StepProgress` に `requested_head` として持たせる）。(3) PR の今の head（承認ゲートの対象を読む今の口）である。止めたときの流し直しの起点は、失敗の事象に載せ、`folding` が次の開始で未了に戻す。今の打ち直しは、失敗したステップ（承認ゲート）だけを流し直し、済んだステップを残す（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_started`）。そのため、起点を載せないと、指摘を受ける担当が流れずに同じ判定で止まり続ける（設計書の「未確認のまま残ること」の「止まった後の打ち直し」をこう確かめた）。
+分け方の理由: 判定（決定 3 の表）は、事象を読まない純粋な関数 `change_request_verdict` にし、表の 5 行を単体テストで確かめられるようにする。判定に使う値は次の 3 つで、どれも今の工程の記録から読む。
+
+| # | 値 | 読む場所 |
+| --- | --- | --- |
+| 1 | 今の世代の済んだステップの outputs の `change_request` | `stages.step_outputs`。変更要求を受けると済んだステップの記録（`done`）が空になるので、前の世代の outputs は入らない |
+| 2 | 変更要求の事象の `seen.head` | `StepProgress` に `requested_head` として持たせる |
+| 3 | PR の今の head | 承認ゲートの対象を読む既存の関数 |
+
+止めたときの流し直しの起点は、失敗の事象に載せ、`folding` が次の開始で未了に戻す。今の打ち直しは、失敗したステップ（承認ゲート）だけを流し直し、済んだステップを残す。処理は [folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_started` にある。そのため、起点を載せないと、指摘を受ける担当が流れずに同じ判定で止まり続ける（設計書の「未確認のまま残ること」の「止まった後の打ち直し」をこう確かめた）。
 
 ### 関数の仕様
 
@@ -259,14 +281,14 @@ plugins/ndf/
 | `change_request_lines` | `progress/gate/asking.py` | 新設 | `change_request_lines(record: Any) -> list[str]` | 伏せた記録から、直した指摘の一覧と見送った指摘ごとの理由（`withheld` は「伏せた」の文）の行を組む |
 | `question`・`material` | `progress/gate/asking.py` | 変更 | 変えない | 今の世代の outputs に `change_request` があれば、`change_request_lines` を質問の文と承認資料に載せる |
 
-`_handler_steps` は、プランのテンプレートの作業に `when_input` の `change_request` を持つ作業があるか、テンプレートが差し込み `findings` を持つステップを選ぶ。`hold_change_request` が載せる起点は、この並びの最初のステップである。起点を工程の定義に書かず、テンプレートから求めるのは、指摘を受ける担当の範囲が作業の定義（決定 4）とテンプレートだけで決まり、工程の定義に同じ事実を 2 か所目として持たないためである。
+`_handler_steps` は、プランのテンプレートから次のどちらかに当たるステップを選ぶ。(1) 起動する作業の定義が `when_input` に `change_request` を持つ。(2) ステップの引数がテンプレートの差し込み `{{findings}}` を持つ。`hold_change_request` が載せる起点は、この並びの最初のステップである。起点を工程の定義に書かず、テンプレートから求めるのは、指摘を受ける担当の範囲が作業の定義（決定 4）とテンプレートだけで決まり、工程の定義に同じ事実を 2 か所目として持たないためである。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `prior_approval` | 記録が無い・形が違う・直したのに head が同じ | 担当の書き忘れ・push が届かない | `change_request_verdict` | 質問を出さずに工程を `incomplete` で失敗にする（決定 3） | `ndf progress next` の結果の `cause.detail` に決定 3 の文と head の SHA | `ndf progress retry` で起点のステップから同じ世代で流し直す |
-| `prior_approval` | PR の今の head を読めない | GitHub の失敗 | 対象を読む口 | 今の承認ゲートの待ちと同じく `transient` で返す | 今のまま | 打ち直してよい |
+| `prior_approval` | PR の今の head を読めない | GitHub の失敗 | 対象を読む既存の関数 | 今の承認ゲートの待ちと同じく `transient` で返す | 今のまま | 打ち直してよい |
 | `_handler_steps` | 起点が見つからない | 工程の定義が担当のプランを持たない | 戻り値が空 | 起点を載せずに失敗にする（今の打ち直しと同じ振る舞い） | 同上 | 手で流し直す |
 
 ### 分岐の条件と結果
@@ -275,7 +297,7 @@ plugins/ndf/
 | --- | --- | --- |
 | `change_request_verdict` | すべて `fixed`、head が `requested_head` と違う | 質問する |
 | `change_request_verdict` | `fixed` と `deferred` が混ざる、head が違う | 質問する |
-| `change_request_verdict` | すべて `deferred`（`withheld` を含む） | head によらず質問する |
+| `change_request_verdict` | すべての項目の `outcome` が `deferred`（`withheld` の付いた項目も `outcome` の値で数える） | head によらず質問する |
 | `change_request_verdict` | `fixed` を 1 つ以上含み、head が `requested_head` と同じ | 止める（head の SHA を文に載せる） |
 | `change_request_verdict` | 記録が無い・`check_items` が誤りを返す | 止める |
 
@@ -291,10 +313,10 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `change_request_verdict` | `approval_decide` の対象の照合 | `grep -n "def stage_revocations\|class Standing" progress/approval_decide.py` | 承認と対象の照合で、変更要求の記録を見ないので使わない。PR の今の head は同じ口から読む |
+| `change_request_verdict` | `approval_decide` の対象の照合 | `grep -n "def stage_revocations\|class Standing" progress/approval_decide.py` | 承認と対象の照合で、変更要求の記録を見ないので使わない。PR の今の head は同じ関数で読む |
 | `_handler_steps` | `folding._reopened_steps`（`approval_stale` の後に戻すステップ） | `grep -n "def _reopened_steps" progress/folding.py` | 戻す仕組み（`resets` を数えて `done` から外す）を同じにし、選ぶステップだけを変える |
 | `change_request_lines` | `asking.mvv_lines` | `grep -n "def mvv_lines" progress/gate/asking.py` | 承認資料の欄の行を組む形（行の並びを返す）を同じにする |
-| `Hands.hold_change_request` | `Hands.refuse`・`run._failed` | `grep -n "def refuse\|def _failed" progress/run.py` | `refuse` は種類が `refused` に決まっているので、`_failed_with` を使う別の口にする |
+| `Hands.hold_change_request` | `Hands.refuse`・`run._failed` | `grep -n "def refuse\|def _failed" progress/run.py` | `refuse` は種類が `refused` に決まっているので、`_failed_with` を使う別のメソッドにする |
 
 ### 単体テストの観点
 
