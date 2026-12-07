@@ -81,6 +81,7 @@
       "files": [
         "plugins/ndf/src/ndf/domains/relay/handoff_index.py",
         "plugins/ndf/src/ndf/domains/records/cli.py",
+        "plugins/ndf/src/ndf/domains/records/handoff.py",
         "plugins/ndf/tests/domains/relay/test_handoff_index.py",
         "plugins/ndf/tests/domains/records/test_cli.py"
       ],

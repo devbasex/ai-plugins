@@ -20,7 +20,7 @@
 | `plugins/ndf/src/ndf/domains/relay/signals.py` | `resume.json`（T4）、受理の環境変数（T9）、起動の記録の `reopen`（T10）、`launch_env`（T11）、`reopen.json`（T14） | T4・T9・T10・T11・T14 |
 | `plugins/ndf/src/ndf/domains/relay/switch_decide.py` | 手 `reopen`・`fallback`・`confirm_pick`・`confirm_wait` と `Step.why` | T5 |
 | `plugins/ndf/src/ndf/domains/relay/pending_input.py`（新設）・`cli.py` | 渡していない入力の保存と `pending show / drop` | T6 |
-| `plugins/ndf/src/ndf/domains/relay/handoff_index.py`（新設）・`plugins/ndf/src/ndf/domains/records/cli.py` | 引継ぎ文書の登録 | T7 |
+| `plugins/ndf/src/ndf/domains/relay/handoff_index.py`（新設）・`plugins/ndf/src/ndf/domains/records/cli.py`・`plugins/ndf/src/ndf/domains/records/handoff.py` | 引継ぎ文書の登録 | T7 |
 | `plugins/ndf/src/ndf/domains/relay/plugin_update.py`・`wrapper_update.py` | 共有の結果と期限 | T8 |
 | `plugins/ndf/src/ndf/domains/hooks/guards/turn.py`・`plugins/ndf/src/ndf/domains/relay/notice.py` | 受理の記録とバージョンの知らせ（T9）、`notice` の `reopen`（T10） | T9・T10 |
 | `plugins/ndf/src/ndf/domains/relay/wrapper.py`・`wrapper_resume.py`（新設） | 開き直し（T10）、受け渡し（T11）、戻りと現在地の 1 行（T12）、確認の画面（T13）、最初の起動の経路（T14） | T10〜T14 |
@@ -77,7 +77,7 @@
 
 ### Task 7: `handoff check` を通した引継ぎ文書を会話ごとに登録する
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/handoff_index.py`（新設）、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/tests/domains/relay/test_handoff_index.py`（新設）、`plugins/ndf/tests/domains/records/test_cli.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/handoff_index.py`（新設）、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/handoff.py`、`plugins/ndf/tests/domains/relay/test_handoff_index.py`（新設）、`plugins/ndf/tests/domains/records/test_cli.py`
 - **変更内容:** 詳細設計書の「引継ぎ文書の登録」のとおり
 - **満たす受け入れ条件:** 無し（T12 が使う部品。8・9・10 を支える）
 - **進め方:** 登録・照合・ラッパーの 1 行・片付けの順に失敗するテスト → 実装 → 整理
@@ -205,12 +205,12 @@
 
 | リスク | 対処 |
 | --- | --- |
-| 再開の確認の画面の印が実測で決まらない | T13 の着手の前に擬似端末で確かめる。決まらなければ印を空のまま出し、確認の画面の扱いを入れない（詳細設計書「再開の確認の画面」） |
+| 再開の確認の画面の印が実測で決まらない | T13 の着手の前に擬似端末で確かめる。決まらなければ印を空のまま出し、確認の画面の扱いを入れない（詳細設計書「再開の確認の画面」）。空で出すと、確認の画面が出る環境（実測で画面が出た条件。時間を置いた長い会話の `--resume` など）では、止まったレーンの再開がこれまでの無応答として扱われる。同じ画面で起動し直しを繰り返し、再起動ループの検出で止まる（作業は失われない）。この環境では受け入れ条件 7 を満たしたとはしない。下の「完了の定義」の扱いに従う |
 | 子の UserPromptSubmit の hook が、引数で渡した最初の入力か端末へ送った入力のどちらかで動かない | T9 の着手の前に同じ擬似端末で確かめる。動かない経路があれば受理を確かめられないので、実装の前に設計へ戻す（設計書「未確認のまま残ること」） |
 | ラッパーの単位が直列に 5 つ並び、後ろの単位ほど待つ | 部品の単位（判定・保存・登録・更新・受理）を先に並列で流し、ラッパーの単位の待ちの間に終える |
 
 ## 完了の定義
 
-- [ ] 受け入れ条件 1〜14 をすべて満たし、条件ごとに確かめ方と結果が対応している
+- [ ] 受け入れ条件 1〜14 をすべて満たし、条件ごとに確かめ方と結果が対応している。ただし、確認の画面の印を空で出した場合、受け入れ条件 7 は「確認の画面が出ない環境で満たした」と書き、満たしたとは扱わない。あわせて、画面が出る環境の条件と、その環境で残る動作（再起動ループの検出で止まる）を実装の PR に書く。この条件を残したままマージしてよいかは、本番へ出す承認（承認ゲート 2）で人が判断する
 - [ ] 単位ごとに範囲のテストが通り、`standard` の確かめの段階（`quality-gates`）を通している
 - [ ] 実装の後、単位のファイルの `units[].actual_lines` に実際の行数を書き足している
