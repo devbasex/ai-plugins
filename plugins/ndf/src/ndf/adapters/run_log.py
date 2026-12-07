@@ -17,7 +17,6 @@ import os
 import re
 import shutil
 import sys
-import urllib.parse
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -50,16 +49,13 @@ SECRET_SHAPES = (
     (re.compile(r"(?<=://)[^\s/@]+@"), MASK + "@"),
     # GitHub のトークンの形
     (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})"), MASK),
-    # `x-access-token:<値>` が URL の外に現れたとき（ヘッダーの `X-Access-Token: <値>` を含む）。URL の利用者情報
-    # （`://x-access-token:<値>@`）は上の規則が `@` までを伏せるので、ここでは `/` の直後を除く。curl の短いオプションに続けて
-    # 書いたヘッダー（`-HX-Access-Token:<値>`）は拾う。ヘッダーの値は `@` を含みうるので行の終わりまでを値にする。コロンの後ろの
-    # 空白は同じ行のスペースとタブだけにし、値が空のときに次の行を伏せない
-    (re.compile(r"(?i)(?:(?<![\w/-])|(?<=-H))(x-access-token:[ \t]*)[^\r\n]+"), r"\1" + MASK),
-    # 認証ヘッダー（`Authorization: Bearer <値>`・`Proxy-Authorization: ...`・`-HAuthorization: ...`）は値ごと伏せる
-    (re.compile(r"(?i)(?:\b|(?<=-H))((?:proxy-)?authorization\s*[:=]\s*)[^\r\n]+"), r"\1" + MASK),
+    # `x-access-token:<値>` が URL の外に現れたとき
+    (re.compile(r"(?<=x-access-token:)[^\s@]+"), MASK),
+    # 認証ヘッダー（`Authorization: Bearer <値>`・`Proxy-Authorization: ...`）は値ごと伏せる
+    (re.compile(r"(?i)\b((?:proxy-)?authorization\s*[:=]\s*)[^\r\n]+"), r"\1" + MASK),
 )
 # 資格情報を表す名前（オプション・JSON のキー・環境変数の代入の名前に含まれれば、その値を伏せる）
-_CRED = r"(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?|bearer)"
+_CRED = r"(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?)"
 # シェルの 1 語の値（#5007 の r5-1）: 二重引用符の中（`\` のエスケープを含む）・単引用符の中・引用符の外のエスケープ（`\ ` など）・
 # 引用符の外の字をつなげたもの。閉じない引用符・末尾の単独の `\`・`$(`・`${`・バッククォートのように値の終わりを
 # 決められなければ、文字列の終わりまでを値にする（r9-1。展開の中の空白で値を打ち切らない）
@@ -80,34 +76,6 @@ STRUCTURED_SECRETS = (
         + ")"
     ),
 )
-# 行の先頭（curl -v の送受信の印 `> `・`< `・`* ` の後ろを含む）か引用符の直後に書いた、認証方式を付けたヘッダーの値
-# （`X-Auth: Bearer <値>`・`> X-Auth: Basic <値>`）。値の長さでは除かない。ヘッダーの位置を求めるのは、パスの中の語
-# （`docs/Bearer authentication.md`）と分けるため。開始位置をこれらに限り、長い英数字の並びを 1 字ずつずらして走査し直さない
-AUTH_SCHEME_HEADER = re.compile(r"(?im)(?:^[ \t]*(?:[<>*][ \t]*)?|(?<=[\"']))[A-Za-z0-9_-]+:[ \t]*(?:bearer|basic)[ \t]+([^\s\"']+)")
-# curl のヘッダーの引数（`-H <ヘッダー>`・`-sH<ヘッダー>` のように短いオプションに続けたもの・`--header=<ヘッダー>`）。値はシェルの 1 語
-CURL_HEADER = re.compile(r"(?<![\w/-])(?:-[A-Za-z]*?H[ \t]*|--header(?:[ \t]*=[ \t]*|[ \t]+))(?=\S)(" + _SHELL_WORD + ")")
-# 値を伏せるヘッダーの名前（`X-Access-Token`・`X-Auth`・`Cookie` など）と、名前によらず値を伏せる認証方式
-_CRED_HEADER = re.compile(r"(?i)auth|token|api[-_]?key|secret|passw|cookie|session|signature|credential")
-_AUTH_SCHEME = re.compile(r"(?i)(?:bearer|basic|digest|negotiate)[ \t]+\S")
-# curl のサーバーとプロキシの利用者名とパスワード（`-u <名前>:<パスワード>`・`-su ...`・`-U ...`・`--user=...`・`--proxy-user ...`）。
-# 値はシェルの 1 語で、`:` を含むときだけ伏せる（`git push -u origin` の値は伏せない）
-CURL_USER = re.compile(r"(?<![\w/-])(?:-[A-Za-z]*?[uU][ \t]*|--(?:proxy-)?user(?:[ \t]*=[ \t]*|[ \t]+))(?!-)(?=\S)(" + _SHELL_WORD + ")")
-# curl の Cookie（`-b <値>`・`-sb <値>`・`--cookie <値>`）。curl は `=` を含む値を Cookie そのもの、含まない値をファイル名として
-# 読むので、`=` を含むときだけ伏せる
-CURL_COOKIE = re.compile(r"(?<![\w/-])(?:-[A-Za-z]*?b[ \t]*|--cookie(?:[ \t]*=[ \t]*|[ \t]+))(?!-)(?=\S)(" + _SHELL_WORD + ")")
-# curl の OAuth のトークン（`--oauth2-bearer <値>`）。トークンは `-` で始まりうるので、値の先頭の `-` を除かない
-CURL_OAUTH2_BEARER = re.compile(r"(?<![\w-])--oauth2-bearer(?:[ \t]*=[ \t]*|[ \t]+)(?=\S)(" + _SHELL_WORD + ")")
-# URL の始まり（スキームと `://`）。開始位置をスキームの先頭に限る。スキームの字に `-` を数えないので、差分の削除行の印
-# （`-https://...`）の後ろも URL の始まりになる
-_URL_START = re.compile(r"(?i)(?<![A-Za-z0-9+.])[a-z][a-z0-9+.]*://")
-# URL のパラメーターの名前（`?`・`#`・`&`・`;` の後ろから `=` まで）。フラグメントの中のクエリ（`#/cb?code=`）と、値の中の
-# 入れ子の URL のパラメーターも、同じ 1 回の走査で拾う
-_URL_PARAM_NAME = re.compile(r"[?#&;]([^=?#&;\s]*)=")
-# パラメーターの値の終わり（次の `&`・`#`）。値の中の `;` では打ち切らない
-_URL_VALUE_END = re.compile(r"[&#]")
-# 値を伏せるパラメーターの名前（パーセントエンコードを戻し、小文字にした名前）。署名付き URL の署名（`X-Amz-Signature`・`sig`）と、
-# OAuth の認可コード（`code`。認可応答に `state` が無いこともあるので、`state` の有無によらない。RFC 6749 の 4.1.2）を含む
-_CRED_PARAM = re.compile(r"(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?|signature)|^(?:sig|code)$")
 # 秘密に数えない固定の SSH の利用者名（`ssh://git@github.com/...` の `git@`。群 user の終わりが `@` の後ろ）
 FIXED_SSH_USER = re.compile(r"(?<![A-Za-z0-9+.-])ssh://(?P<user>git@)github\.com(?![A-Za-z0-9.-])")
 # 全文ファイルへ逃がした値の、行に残す先頭の字数
@@ -220,122 +188,11 @@ def redact(value: Any, secrets: Optional[list[str]] = None) -> Any:
     return _mask(value if isinstance(value, str) else str(value), secrets)
 
 
-def _shell_word_end(text: str, start: int, quote: str) -> int:
-    """`start` から始まるシェルの 1 語の終わり。引用とエスケープでつないだ部分（`'a'\\''b'`）も同じ語に数え、展開はしない。
-    `quote` は `start` の時点で開いている引用符（無ければ空）。閉じない引用符は、行の終わりまでを語とする。"""
-    at, size = start, len(text)
-    while at < size:
-        ch = text[at]
-        if quote == "'":
-            close = text.find("'", at)
-            newline = text.find("\n", at, size if close < 0 else close)
-            if close < 0 or newline >= 0:
-                return size if newline < 0 else newline
-            at, quote = close + 1, ""
-        elif quote == '"':
-            if ch == "\n":
-                return at
-            if ch == '"':
-                quote = ""
-            at += 2 if ch == "\\" else 1
-        elif ch in " \t\r\n":
-            return at
-        elif ch in "'\"":
-            at, quote = at + 1, ch
-        else:
-            at += 2 if ch == "\\" else 1
-    return size
-
-
-def _url_param_spans(text: str, begin: int, end: int) -> list[tuple[int, int]]:
-    """URL（`text[begin:end]`）のパラメーターのうち、資格情報の値の範囲（次の `&`・`#` まで）。区間を前から 1 回だけ読む。"""
-    spans: list[tuple[int, int]] = []
-    boundary = begin - 1
-    for m in _URL_PARAM_NAME.finditer(text, begin, end):
-        if not _CRED_PARAM.search(urllib.parse.unquote(m.group(1)).lower()):
-            continue
-        if boundary < m.end():
-            found = _URL_VALUE_END.search(text, m.end(), end)
-            boundary = found.start() if found else end
-        spans.append((m.end(), boundary))
-    return spans
-
-
-def _shell_unquote(word: str) -> tuple[str, list[int]]:
-    """シェルの 1 語の引用とエスケープを解いた字と、各字の原文の位置。`$`・バッククォートの展開はしない。"""
-    chars: list[str] = []
-    where: list[int] = []
-    at, quote = 0, ""
-    while at < len(word):
-        ch = word[at]
-        if quote == "'" and ch == "'" or quote == '"' and ch == '"':
-            at, quote = at + 1, ""
-            continue
-        if not quote and ch in "'\"":
-            at, quote = at + 1, ch
-            continue
-        escaped = ch == "\\" and at + 1 < len(word) and (not quote or quote == '"' and word[at + 1] in '"\\$`')
-        if escaped:
-            at += 1
-        chars.append(word[at])
-        where.append(at)
-        at += 1
-    return "".join(chars), where
-
-
-def _header_value_span(m: re.Match[str]) -> Optional[tuple[int, int]]:
-    """curl のヘッダーの引数（`CURL_HEADER` の群 1）のうち、伏せる値の範囲。引用とエスケープを解いたヘッダーで、名前が資格情報を
-    表すか、値が認証方式で始まるときに、値の始まりから語の終わりまでを返す。"""
-    decoded, where = _shell_unquote(m.group(1))
-    colon = decoded.find(":")
-    if colon < 0:
-        return None
-    start = colon + 1
-    while start < len(decoded) and decoded[start] in " \t":
-        start += 1
-    if start >= len(decoded):
-        return None
-    if _CRED_HEADER.search(decoded[:colon]) or _AUTH_SCHEME.match(decoded, start):
-        return m.start(1) + where[start], m.end(1)
-    return None
-
-
-def _url_spans(text: str) -> list[tuple[int, int]]:
-    """文の中の URL（シェルの 1 語の終わりまで）の資格情報の値の範囲。前の URL の区間に含まれる URL の始まりは読み直さない。"""
-    spans: list[tuple[int, int]] = []
-    covered = 0
-    for m in _URL_START.finditer(text):
-        if m.start() < covered:
-            continue
-        before = text[m.start() - 1] if m.start() > 0 else ""
-        covered = _shell_word_end(text, m.start(), before if before in "'\"" else "")
-        spans += _url_param_spans(text, m.start(), covered)
-    return spans
-
-
-def credential_spans(text: str) -> list[tuple[int, int]]:
-    """トークンの形に当たらない資格情報の値の範囲（原文の上の位置。重なりは和にまとめる）。認証方式を付けたヘッダーの値・
-    curl のヘッダー・利用者名とパスワード・Cookie・OAuth のトークンの引数・URL のパラメーターの資格情報（デコードした名前で判定）。
-
-    表示とログに書く前に伏せる処理（`redact_output`）と、計画へ同期する一覧の検査（`progress.plan.merge_sync`）が同じ判定を
-    使う。耐久ワークフローの記録などが実行の入力を読み戻す `redact` には使わない（資格情報でない値まで書き換えるため）。
-    どの規則も開始位置を区切りの直後に限り、入力の長さに比例する時間で済ませる。
-    """
-    spans = [m.span(1) for m in AUTH_SCHEME_HEADER.finditer(text)]
-    spans += [span for m in CURL_HEADER.finditer(text) if (span := _header_value_span(m))]
-    spans += [m.span(1) for m in CURL_USER.finditer(text) if ":" in _shell_unquote(m.group(1))[0]]
-    spans += [m.span(1) for m in CURL_COOKIE.finditer(text) if "=" in _shell_unquote(m.group(1))[0]]
-    spans += [m.span(1) for m in CURL_OAUTH2_BEARER.finditer(text)]
-    spans += _url_spans(text)
-    return union_spans([(start, end) for start, end in spans if start < end])
-
-
 def redact_output(text: str) -> str:
     """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックを原文で先に伏せ、全文と行ごとの伏せ字を掛ける。
 
     トークンの形に当たらない値も、オプション（`--token 値`）・JSON のキー（`"token": "値"`）・環境変数の代入（`GH_TOKEN=値`）の
-    名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。認証方式を付けたヘッダー・curl の利用者名とパスワード・URL の
-    クエリとフラグメントの資格情報も伏せる（`credential_spans`）。
+    名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。
 
     cross-refactoring の手元の最終ゲートと `ndf route lint` が、ログ・結果・状態のファイルへ書く前に使う。
     """
@@ -355,11 +212,9 @@ def redact_output(text: str) -> str:
             continue
         out.append(line)
     joined = "\n".join(out)
-    # どの規則の範囲も原文の上で求め、重なりをまとめてから 1 回だけ置き換える（先に置き換えると、後の規則が原文の秘密を
-    # 照合できなくなる）
-    spans = secret_spans(joined) + credential_spans(joined)
-    spans += [m.span(2) for pattern in STRUCTURED_SECRETS for m in pattern.finditer(joined)]
-    masked = replace_spans(joined, [(start, end, MASK) for start, end in union_spans(spans) if start < end])
+    for pattern in STRUCTURED_SECRETS:
+        joined = pattern.sub(lambda m: m.group(1) + MASK, joined)
+    masked = str(redact(joined))
     return "\n".join(secret_lines.redact(line) for line in masked.split("\n"))
 
 

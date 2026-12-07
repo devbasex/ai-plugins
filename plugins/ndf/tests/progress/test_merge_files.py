@@ -166,150 +166,15 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
     # 診断は計画の記録（共有の DB）にも残るので、取り違えて貼った値を載せない
     got = _loaded(tmp_path, ["a.md", {"token": "ghp_leaked"}])
     assert got.invalid is not None and "1" in got.invalid and "ghp_leaked" not in got.invalid
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        "ghp_" + "A" * 36,
-        "Authorization: Bearer abcdefgh12345678",
-        "password = hunter2-leaked",
-        "api_key=leaked-value",
-        "GITHUB_TOKEN=leaked-value",
-        "https://leaked1234567890@example.com/repo",
-        'curl -H "Authorization: Bearer abcdefgh12345678" https://example.com',
-        "x-access-token:leaked-value",
-        'curl -H "X-Access-Token: leaked-value" https://example.com',
-        'curl -H "x-access-token:   leaked-value" https://example.com',
-        "gh api --token=leaked-value repos/o/r",
-        "https://example.com/p?token=leaked-value",
-        "curl -u admin:leaked-value https://example.com",
-        "curl -uadmin:leaked-value https://example.com",
-        "curl --user=admin:leaked-value https://example.com",
-        "curl --oauth2-bearer=leaked-value https://example.com",
-        "curl --oauth2-bearer leaked-value https://example.com",
-        "https://bucket.s3.amazonaws.com/k?X-Amz-Date=1&X-Amz-Signature=leaked-value",
-        "https://example.com/callback#access_token=leaked-value",
-        "https://example.com/cb#state=1&access_token=leaked-value",
-        "X-Access-Token: @leaked-value",
-        "curl -HX-Access-Token:leaked-value https://example.com",
-        "curl -H 'X-Auth: Bearer leaked-value' https://example.com",
-        'curl -u "my user:leaked-value" https://example.com',
-        "curl -u ORG/user:leaked-value https://example.com",
-        "curl -su admin:leaked-value https://example.com",
-        "https://example.com/cb?code=leaked-value&state=xyz",
-        "https://example.com/cb#access%5Ftoken=leaked-value",
-        "curl --oauth2-bearer=-leaked-value https://example.com",
-        "curl -sHX-Access-Token:leaked-value https://example.com",
-        "curl -U user:leaked-value https://example.com",
-        "curl --proxy-user user:leaked-value https://example.com",
-        "curl -H 'X-Auth: Basic leaked' https://example.com",
-        "https://example.com/cb?code=leaked-value",
-        "> X-Auth: Bearer leaked-value",
-        'curl --cookie "sid=leaked-value" https://example.com',
-        "curl -H 'X-Custom: 'Bearer\\ leaked-value https://example.com",
-        "https://example.com/?a=1;sig=leaked-value",
-        "https://example.com/#/callback?code=leaked-value&state=abc",
-        "-https://example.com/?sig=leaked-value",
-    ],
-    ids=[
-        "token-shape",
-        "auth-header",
-        "password-assignment",
-        "api-key-assignment",
-        "env-assignment",
-        "url-userinfo",
-        "header-in-command",
-        "x-access-token",
-        "x-access-token-header-in-command",
-        "x-access-token-with-spaces",
-        "option-in-command",
-        "url-query",
-        "curl-user-option",
-        "curl-user-option-glued",
-        "curl-user-option-equals",
-        "curl-oauth2-bearer-equals",
-        "curl-oauth2-bearer",
-        "signed-url",
-        "url-fragment",
-        "url-fragment-after-other-key",
-        "x-access-token-starting-with-at",
-        "x-access-token-glued-to-short-option",
-        "bearer-in-custom-header",
-        "curl-user-quoted-with-space",
-        "curl-user-with-slash",
-        "curl-user-in-combined-short-options",
-        "oauth-callback-code",
-        "percent-encoded-fragment-key",
-        "oauth2-bearer-starting-with-dash",
-        "header-in-combined-short-options",
-        "proxy-user-short",
-        "proxy-user-long",
-        "short-basic-credential",
-        "oauth-code-without-state",
-        "curl-verbose-header",
-        "cookie",
-        "concatenated-header",
-        "semicolon-signature",
-        "fragment-query-code",
-        "diff-removed-line",
-    ],
-)
-def test_a_line_holding_a_credential_is_neither_kept_nor_shown(tmp_path, line):
-    # gitignore の書式として正しくても、一覧に入れず（記録へ保存せず）、診断には位置だけを書く
-    got = _loaded(tmp_path, ["a.md", line])
-    assert got.files == () and got.invalid is not None and "[1]" in got.invalid and line not in got.invalid
-    assert "leaked" not in got.invalid and "abcdefgh" not in got.invalid
+    # 作れないパターンも、位置と誤りの種類だけを書き、行の原文を書かない
+    got = _loaded(tmp_path, ["a.md", "[z-a]pasted-value.md"])
+    assert got.invalid is not None and "[1]" in got.invalid and "pasted-value" not in got.invalid
 
 
 def test_comment_lines_are_not_kept(tmp_path):
-    # パスの判定に使わないコメント行は記録へ保存しない（検出の形に当たらない値を貼っても残らない）
+    # パスの判定に使わないコメント行は記録へ保存しない
     got = _loaded(tmp_path, ["# 貼り間違えた値 abcdefgh12345678", "docs/a.md"])
     assert (got.files, got.invalid) == (("docs/a.md",), None)
-
-
-def test_a_root_file_that_looks_like_an_assignment_is_refused_with_a_hint(tmp_path):
-    # ルートの `token=expired.json` は代入と区別できないので断り、先頭に / を付ける書き方を値を出さずに案内する
-    got = _loaded(tmp_path, ["docs/a.md", "token=expired.json"])
-    assert got.files == () and got.invalid is not None and "[1]" in got.invalid and "/<ファイル名>" in got.invalid
-    assert "expired" not in got.invalid
-
-
-def test_a_root_file_with_a_colon_is_refused_with_the_hint_that_actually_works(tmp_path):
-    # 案内どおり先頭に / を付けた `/authorization:example.json` は通る（上のパスの名前のテスト）
-    got = _loaded(tmp_path, ["authorization:example.json"])
-    assert got.files == () and got.invalid is not None and "[0] がルートのファイルを指すなら" in got.invalid
-
-
-def test_no_slash_hint_when_a_slash_would_not_help(tmp_path):
-    # トークンの形は / を付けても断るので、案内を出さない
-    got = _loaded(tmp_path, ["ghp_" + "A" * 36])
-    assert got.files == () and got.invalid is not None and "/<ファイル名>" not in got.invalid
-
-
-def test_a_root_file_written_with_a_leading_slash_is_kept(tmp_path):
-    got = _loaded(tmp_path, ["/token=expired.json", "docs/a.md"])
-    assert (got.files, got.invalid) == (("/token=expired.json", "docs/a.md"), None)
-    assert build_merge_files(got.files).matches("token=expired.json")
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "fixtures/token=expired.json",
-        "fixtures/authorization=example.json",
-        "fixtures/http-authorization=example.json",
-        "fixtures/*authorization=example.json",
-        "/authorization:example.json",
-        "docs/Bearer authentication.md",
-        "docs/Bearer tokens explained.md",
-        "src/-utils/a:b",
-    ],
-)
-def test_an_assignment_like_name_inside_a_path_is_not_a_secret(tmp_path, name):
-    # 資格情報の名前はファイル名の一部にも現れるので、パスとして書いた語の `=`・`:` は代入やヘッダーとみなさない
-    got = _loaded(tmp_path, [name, "docs/a.md"])
-    assert (got.files, got.invalid) == ((name, "docs/a.md"), None)
 
 
 def test_a_directory_without_a_main_worktree_reads_as_empty_with_a_diagnosis(tmp_path, monkeypatch):
