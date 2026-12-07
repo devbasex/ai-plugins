@@ -437,31 +437,44 @@ def _checked_units(a: argparse.Namespace, targets: _Targets, reviewed: Optional[
     return result.result(TOOL, OK, summary, units + splits, metrics, warnings=warnings, outputs=outputs)
 
 
-def _refuse_changed(root: Path, texts: Mapping[str, units_files.Rewrite]) -> None:
-    """表を作るときに読んだ本文と今の中身が違う実装計画があれば止まる。"""
+def _refuse_changed(opened: Mapping[str, worker_paths.WorkDir], texts: Mapping[str, units_files.Rewrite]) -> None:
+    """表を作るときに読んだ本文と今の中身が違う実装計画があれば止まる。
+
+    一時ファイルを用意したのと同じ Issue のディレクトリの記述子から、リンクをたどらずに読む（PR 5371 の r1-2）。
+    """
     for plan, text in texts.items():
+        where, name = posixpath.split(plan)
         # 本文は改行を変えずに UTF-8 で読んでいるので、符号化し直すと読んだバイト列に戻る
-        if (root / plan).read_bytes() != text.before.encode("utf-8"):
+        if worker_paths.read_bytes(opened[where], name) != text.before.encode("utf-8"):
             raise _UnitsStopped("precondition", f"{plan} が読んだ後に変わったので、実装計画を書き換えない（打ち直す）")
 
 
-def _stage_plans(stack: contextlib.ExitStack, root: Path, texts: Mapping[str, units_files.Rewrite]) -> None:
-    """実装計画ごとの一時ファイルを用意する。置き換えは `stack` を抜けるときに行われる。
+def _stage_plans(
+    stack: contextlib.ExitStack, root: Path, texts: Mapping[str, units_files.Rewrite]
+) -> dict[str, worker_paths.WorkDir]:
+    """実装計画ごとの一時ファイルを用意し、Issue のディレクトリの記述子をパスごとに返す。置き換えは `stack` を抜けるときに行われる。
 
-    Issue のディレクトリは先に 1 回だけ開く。スタックに積むので、公開の後に閉じる。
+    `issues/` は祖先のリンクを解いて 1 回だけ開き、Issue のディレクトリはその記述子からリンクをたどらずに開く。読んだ後に
+    Issue のディレクトリをリンクへ差し替えられても、作業場所の外の実装計画を書き換えない（PR 5371 の r1-2）。
+    記述子はスタックに積むので、公開の後に閉じる。
     """
+    parents: dict[str, worker_paths.WorkDir] = {}
     opened: dict[str, worker_paths.WorkDir] = {}
     for plan, text in texts.items():
         where, name = posixpath.split(plan)
+        parent, child = posixpath.split(where)
         try:
             if where not in opened:
-                opened[where] = stack.enter_context(worker_paths.open_resolved(root / where))
+                if parent not in parents:
+                    parents[parent] = stack.enter_context(worker_paths.open_resolved(root / parent))
+                opened[where] = stack.enter_context(worker_paths.open_existing_subdir(parents[parent], child))
             stack.enter_context(worker_paths.staged_write(opened[where], name, text.after))
         except worker_paths.EntryUnsafe as exc:
             raise _UnitsStopped(
                 "precondition",
                 f"{plan} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）",
             ) from None
+    return opened
 
 
 def _render(targets: _Targets) -> None:
@@ -474,9 +487,9 @@ def _render(targets: _Targets) -> None:
     # 実装計画は Issue のディレクトリごとにある。全部の準備（権限・ACL・所有者の確かめと一時ファイルへの書き込み）が済むまで
     # どれも置き換えない。置き換えは `ExitStack` を抜けるときに行われる
     with contextlib.ExitStack() as staged:
-        _stage_plans(staged, targets.root, texts)
+        opened = _stage_plans(staged, targets.root, texts)
         # `ExitStack` の中で上げると、どの実装計画も置き換わらない
-        _refuse_changed(targets.root, texts)
+        _refuse_changed(opened, texts)
 
 
 def _units(a: argparse.Namespace) -> dict[str, Any]:
