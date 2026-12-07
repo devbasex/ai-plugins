@@ -140,7 +140,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5241 | 実装する | — | `plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py::Fetcher`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py`、`plugins/ndf/tests/domains/relay/test_wrapper_fetch.py`、`plugins/ndf/tests/support/relay_children.py::run_wrapper` |
+| #5241 | 実装する | — | `pyproject.toml`、`uv.lock`（開発用の依存に pytest-repeat を足す。要求の検証手段の繰り返し）、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py::Fetcher`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py`、`plugins/ndf/tests/domains/relay/test_wrapper_fetch.py`、`plugins/ndf/tests/support/relay_children.py::run_wrapper` |
 
 ## 外部の調査
 

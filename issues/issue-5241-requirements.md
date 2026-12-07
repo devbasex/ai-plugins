@@ -70,6 +70,7 @@ PR 5235 の作業の報告による（2026-12-05）。
   - 取得が終わらなくても次の起動へ進むテスト（ `test_d4_a_fetch_that_waits_does_not_stop_the_patrol_or_the_relay` ）
   - 取り直しで 100% の間は従量課金の接続から元のアカウントに戻らないテスト（ `test_d8_d11_a_fetch_that_returns_100_keeps_the_patrol_on_metered` ）
 - テストから取得の順序と時計を差し替えるために、ラッパーの取得の部品に差し替えの口を足すこと（必要なときだけ）
+- 繰り返しの検証に使う pytest-repeat を、開発用の依存（根の `pyproject.toml` と `uv.lock`）に足すこと（検証手段の「テスト（繰り返し）」のため）
 
 含まない:
 - 中継のラッパーの取り直しと切り替えの振る舞いを変えること（この Issue はテストの揺れだけを扱うため）
@@ -116,7 +117,7 @@ PR 5235 の作業の報告による（2026-12-05）。
 | 項目 | 手段 |
 | --- | --- |
 | テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay -q -n 4`（条件 1・2・5・6） |
-| テスト（繰り返し） | 条件 1・2 のテストを 100 回打つ（条件 4）。コマンド: `bash -c 'set -e; for i in $(seq 100); do uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py -q -k test_4404_a_limit_line > /tmp/r5241.txt; grep -q "^2 passed" /tmp/r5241.txt; done; echo "100 回すべて通った"'`。pytest が失敗した回と、通ったテストが 2 つでない回（対象が選ばれなかった回を含む）で、コマンドは非ゼロで終わる。終了コードが 0 で最後の行が出たときだけ、対象の 2 つのテストが毎回選ばれて 100 回とも通ったと判定する |
+| テスト（繰り返し） | 条件 1・2 のテストを、1 回の pytest の起動の中で 100 回ずつ実行する（条件 4）。繰り返しには pytest のプラグイン pytest-repeat の `--count` を使う。このプラグインは 1 回ごとに別のテストとして実行し、fixture と一時ディレクトリを作り直す。コマンド: `uv run --frozen --project . --all-extras pytest -q --count 100 plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py::test_4404_a_limit_line_confirmed_by_the_refetch_switches plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py::test_4404_a_limit_line_refuted_by_the_refetch_keeps_the_account`。対象はテストの名前で直に指定するので、どちらかが見つからなければ pytest は収集の誤りで非ゼロの終了コードを返す。途中の 1 回でも落ちれば非ゼロで終わる。出力はファイルへ書かず、画面に出す。終了コード 0 で、最後の行が `200 passed` のときだけ、2 つのテストが 100 回とも通ったと判定する |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 | 手動確認（マージ前） | レビューする人が、条件 1・2 のテストと「含む」のテストに `threading.Thread`・`threading.Event` の待ち・本物の時計の待ちが残っていないことを読んで確かめる（条件 3・5） |
 
