@@ -1,0 +1,130 @@
+"""重なってもマージで解くファイルの一覧を、設定から読んで計画の記録へ同期する（#5298）。
+
+設定（計画のリポジトリの主の作業ディレクトリの `.ndf/project.json` の `workflow.merge_files`）を読む処理（`read_merge_files`）と、
+計画の記録（イベント `merge_files_set`）へ書く処理（`sync_merge_files`）を分ける。読む処理は DB のトランザクションの外で済ませ、
+書く処理だけを計画のロックの下に置く。どちらも例外で計画の操作を止めない（読めない設定は空の一覧と診断にする）。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, NamedTuple, Optional
+
+import sqlalchemy as sa
+
+from ndf import contracts
+from ndf.adapters.git import GitError, main_worktree_of
+from ndf.core import branch_strategy
+from ndf.core.branch_strategy import PROJECT as PROJECT_FILE
+from ndf.progress import lane, model, store
+from ndf.progress.lane.merge_files import build_merge_files
+
+KEY = "merge_files"
+# 一覧の形（設定のスキーマの `$defs/MergeFiles`。`core/plan/units_files.py` の `LIMITS_SCHEMA` と同じ、断片つきの読み方）
+MERGE_FILES_SCHEMA = f"{branch_strategy.SCHEMA}#/$defs/MergeFiles"
+# 読む直前の設定ファイルのスタンプ: （`st_ino`, `st_mtime_ns`, `st_size`）
+Stamp = tuple[int, int, int]
+
+
+class MergeFilesRead(NamedTuple):
+    """設定から読んだ一覧と診断。`path` は読んだ設定ファイル（主の作業ディレクトリを求められなければ None）、`stamp` は読む直前の
+    そのファイルのスタンプ（ファイルが無ければ None）。"""
+
+    files: tuple[str, ...]
+    invalid: Optional[str]
+    path: Optional[Path]
+    stamp: Optional[Stamp]
+
+
+@dataclass
+class MergeSource:
+    """読んだ結果 `read` を入れて渡す、書き換えられる入れ物。同期がロックの下で読み直したとき、`read` を置き換える。
+    これで、同期が実際に使った値をコマンドの結果（`warnings`）が同じ方法で受け取る。"""
+
+    read: MergeFilesRead
+
+
+def _file_stamp(path: Path) -> Optional[Stamp]:
+    try:
+        st = path.stat()
+    except OSError:  # noqa: NDF401 ファイル: 設定ファイルが無い（読む間に消えた場合を含む）は、スタンプの無い空の一覧として扱う
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _unusable(reason: str, path: Optional[Path], stamp: Optional[Stamp]) -> MergeFilesRead:
+    return MergeFilesRead((), reason, path, stamp)
+
+
+def _checked_setting(setting: Any, path: Path, stamp: Optional[Stamp]) -> MergeFilesRead:
+    """`workflow.merge_files` の値を、スキーマと各パターンの作りやすさで確かめる。最初に失敗した所で止める。"""
+    errors = contracts.schema_errors(setting, MERGE_FILES_SCHEMA)
+    if errors:
+        return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の形が違う: {'; '.join(errors)}", path, stamp)
+    try:
+        build_merge_files(setting)
+    except ValueError as exc:
+        return _unusable(f"{PROJECT_FILE} の workflow.{KEY} のパターンを作れない: {exc}", path, stamp)
+    return MergeFilesRead(tuple(setting), None, path, stamp)
+
+
+def _load_setting(path: Path) -> MergeFilesRead:
+    """設定ファイル `path` から一覧を求める。ファイルかキーが無ければ空（診断なし）。"""
+    stamp = _file_stamp(path)
+    if stamp is None:
+        return MergeFilesRead((), None, path, None)
+    try:
+        project = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:  # ValueError は JSON の誤りと UTF-8 として読めない場合
+        return _unusable(f"{PROJECT_FILE} を JSON として読めない: {exc}", path, stamp)
+    workflow = project.get("workflow") if isinstance(project, dict) else None
+    if not isinstance(workflow, dict) or KEY not in workflow:
+        return MergeFilesRead((), None, path, stamp)
+    return _checked_setting(workflow[KEY], path, stamp)
+
+
+def read_merge_files(cwd: Path) -> MergeFilesRead:
+    """計画のリポジトリの主の作業ディレクトリの設定から、一覧と診断を求める。例外を出さない。
+
+    主の作業ディレクトリを求められなければ、空の一覧とその誤りの文で返す（空は検査を厳しくする向きで、待ちが増えるだけである）。
+    """
+    try:
+        root = main_worktree_of(cwd)
+    except GitError as exc:
+        return _unusable(f"設定のある主の作業ディレクトリを求められない: {exc}", None, None)
+    return _load_setting(root / PROJECT_FILE)
+
+
+def _reread_if_changed(source: MergeSource) -> None:
+    """読んだ後に設定ファイルのスタンプが変わっていれば、読み直して `source.read` を置き換える（変わっていなければ読まない）。"""
+    read = source.read
+    if read.path is not None and _file_stamp(read.path) != read.stamp:
+        source.read = _load_setting(read.path)
+
+
+def sync_merge_files(conn: sa.Connection, pid: str, source: MergeSource, actor: str) -> None:
+    """設定ファイルが `source.read` の後に変わっていれば読み直し、記録の最後の（一覧, 診断）と違うときだけ `merge_files_set` を追記する。
+
+    計画のロック（`lane.lock_plan`）を取った後で、同じトランザクションの中で呼ぶ。ロックの下でスタンプを見るので、読む順とロックを取る順が
+    逆になっても、後からロックを取った側がその時点の設定を書き、古い一覧で記録を巻き戻さない。書き込み元 `actor` は
+    オーガナイザーのコマンドなら `organizer`、観測なら `workflow`。
+    """
+    _reread_if_changed(source)
+    view, _ = lane.read_plan(conn, pid)
+    read = source.read
+    if (read.files, read.invalid) == (view.merge_files.lines, view.merge_files_invalid):
+        return
+    body: dict[str, Any] = {"files": list(read.files), **({"invalid": read.invalid} if read.invalid is not None else {})}
+    store.append_latest(conn, pid, [model.EventDraft(lane.MERGE_FILES_SET, actor, payload=body)])
+
+
+def lock_and_sync(conn: sa.Connection, pid: str, source: MergeSource, actor: str = "organizer") -> None:
+    """計画のロックを取り、直後に一覧を同期する。オーガナイザーのコマンドが、計画を読む前（変更前の検査を取る前）に打つ。
+
+    ロックは同じトランザクションの中で取り直せる（`lane.lock_plan` は再び取っても待たない）ので、続けて打つ `plan.change_lanes`
+    と `plan.add_lane` は、同期の後の一覧で変更前の検査を取る。
+    """
+    lane.lock_plan(conn, pid)
+    sync_merge_files(conn, pid, source, actor)

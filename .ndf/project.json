@@ -507,6 +507,14 @@
     }
   },
   "workflow": {
+    "merge_files": [
+      "plugins/ndf/docs/contracts/commands.md",
+      "plugins/ndf/skills/development-workflow/references/parallel.md",
+      "docs/glossary.md",
+      "docs/glossary/*",
+      "plugins/ndf/src/ndf/checks/children.json",
+      "plugins/ndf/src/ndf/checks/ratchet.json"
+    ],
     "launch": {
       "rebuild": [
         "scripts/launch-document-rebuild.sh"

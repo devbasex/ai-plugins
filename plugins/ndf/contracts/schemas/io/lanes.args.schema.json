@@ -748,7 +748,8 @@
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "レーンが触る場所。前後の順序の無い 2 本のレーンの触る場所が重なると、計画の検査が断る。重なりがすべて設定 workflow.merge_files（重なってもマージで解くファイルの一覧）のファイルなら断らない"
         },
         "--after": {
           "type": "array",

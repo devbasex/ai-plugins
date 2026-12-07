@@ -145,6 +145,10 @@
           },
           "description": "リリースの回答 → リクエストの数（status）"
         },
+        "merge_files_invalid": {
+          "type": "string",
+          "description": "重なってもマージで解くファイルの一覧の設定が使えない理由。使えない間は空の一覧として扱う（status。#5298）"
+        },
         "formats": {
           "type": "object",
           "additionalProperties": {
