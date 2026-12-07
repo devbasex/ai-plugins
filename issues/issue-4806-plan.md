@@ -22,7 +22,7 @@
 | `plugins/ndf/src/ndf/progress/command.py` | プレリファクタリング: 引き継ぎの確かめ（`Carry`・`_read_carry`・`_check_carry`・`_carried`）を `carry.py` へ移す。本体: `_add_stage_writes` が `retry` に `--release-child`・`--stop`・`--confirm` を足す |
 | `plugins/ndf/src/ndf/progress/carry.py` | プレリファクタリング: `command.py` から移した引き継ぎの確かめを受け取る |
 | `plugins/ndf/contracts/limits/plan.child-lease.json` | 新設。期限・更新の間隔・止める上限・ロックの待ち |
-| `plugins/ndf/src/ndf/core/plan/lease.py` | 新設。見張りのプロセス（`main`・`claim`・`renew`・`beat_decide`・`patrol_decide`・`stop_targets`・`exit_plan`・`notify`）と、記録のロック・起動の識別値・時計（`held`・`machine_marks`・`boottime`・`Lease.from_arg`） |
+| `plugins/ndf/src/ndf/core/plan/lease.py` | 新設。見張りのプロセス（`main`・`claim`・`renew`・`beat_decide`・`patrol_decide`・`exit_plan`・`notify`）と、記録のロック・起動の識別値・時計（`held`・`machine_marks`・`boottime`・`Lease.from_arg`） |
 | `plugins/ndf/src/ndf/core/plan/steps.py` | `run`・`ensure_previous_stopped`・`StepRefused` を変え、`judge_record`・`_read_bytes`・`_store_is_local`・`_parent_alive`・`_reserve`・`_drop_if_ours`・`_note_created`・`_spawn_watcher`・`_read_notice`・`child_record_metrics` を新設し、`_write_pid` を削除する |
 | `plugins/ndf/src/ndf/core/plan/records.py` | `_keep_step_child`・`recorded_step_child` を新設 |
 | `plugins/ndf/contracts/schemas/io/plan.result.schema.json` | `metrics.child_record` を足す |
@@ -90,7 +90,7 @@
 ### Task 6: 見張りのプロセスと、記録のロック・識別値・時計を作る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/plan/lease.py`（新設）、`plugins/ndf/tests/core/plan/test_lease.py`（新設）
-- **変更内容:** 詳細設計の「見張り（`core/plan/lease.py`）」の関数を新設する。判断は純粋な関数（`beat_decide`・`patrol_decide`・`stop_targets`・`exit_plan`）に分ける。ファイルとロックを触る関数（`claim`・`renew`・`held`）と、エントリポイント（`main`）も分ける。子孫を止めるときは #5004 の `process_group.stop_marked` を関数の中で読み込む
+- **変更内容:** 詳細設計の「見張り（`core/plan/lease.py`）」の関数を新設する。判断は純粋な関数（`beat_decide`・`patrol_decide`・`exit_plan`）に分ける。ファイルとロックを触る関数（`claim`・`renew`・`held`）と、エントリポイント（`main`）も分ける。子孫を止めるときは #5004 の `process_group.stop_marked` を関数の中で読み込む
 - **満たす受け入れ条件:** 無し（Task 7・8 が使う部品。設計書の決定 1・4 の行をここで縛る）
 - **進め方:** 設計書の「テスト設計」の「決定 1」「決定 1（終わり方）」「決定 4」の行を失敗するテストとして先に書き、通す最小の実装を足す。時計・プロセスの一覧・ロックは差し替え、子のプロセスを起動しない
 

@@ -33,7 +33,7 @@ plugins/ndf/
 | `plugins/ndf/contracts/schemas/io/plan.result.schema.json` | 変更 | プランの結果の形 | — | JSON | `metrics.step_outcome`（新設。任意の欄） |
 | `plugins/ndf/src/ndf/core/durable.py` | 変更 | 耐久ワークフローの殻 | `dbos` | モジュール | `cancel`（新設。応答の期限つき）、`within`（新設） |
 | `plugins/ndf/src/ndf/core/plan/steps.py` | 変更 | ステップを打ち、結果を読む | `process_group`・`files` | モジュール、`FinishMark` | `run`（変更）、`_keep_stderr`（変更）、`finish_mark`（新設）、`_mark_finished`（新設）、`clear_mark`（新設）、`own_children`（新設）、`_read_record`（新設。`_live_start` と共有）、`keep_outcome`（新設）、`_kept_outcome`（新設）、`drop_used_outcomes`（新設）、`_signal_outcome`（新設）、`FinishMark`（新設） |
-| `plugins/ndf/src/ndf/core/plan/runner.py` | 変更 | プランの回を進める | `steps`・`durable`・`process_group` | モジュール、`ChildSight`・`Vanish`・`Streak` | `_watch`（変更）、`assemble`（変更）、`_resume_same`（新設）、`advance`（変更: 引数名 `on_gate` → `exit_with`）、`_finish`（変更）、`_perform`（変更: 耐久ステップの後に印を消す）、`judge_children`（新設）、`_observe`（新設）、`_settle_vanished`（新設）、`_vanished_result`（新設）、`_cancel_leftover`（新設）、`ChildSight`・`Vanish`・`Streak`（新設） |
+| `plugins/ndf/src/ndf/core/plan/runner.py` | 変更 | プランの回を進める | `steps`・`durable`・`process_group` | モジュール、`ChildSight`・`Vanish`・`Streak` | `_watch`（変更）、`assemble`（変更）、`_has_result`（新設）、`_resume_same`（新設）、`advance`（変更: 引数名 `on_gate` → `exit_with`）、`_finish`（変更）、`_perform`（変更: 耐久ステップの後に印を消す）、`judge_children`（新設）、`_observe`（新設）、`_settle_vanished`（新設）、`_vanished_result`（新設）、`_cancel_leftover`（新設）、`ChildSight`・`Vanish`・`Streak`（新設） |
 | `plugins/ndf/tests/core/plan/test_steps.py` | 変更 | 印・読み終えた結果・シグナル・ログの失敗のテスト | `steps` | テスト | — |
 | `plugins/ndf/tests/core/plan/test_runner.py` | 変更 | 見回り・取り消し・取り消せなかった印のテスト | `runner` | テスト | — |
 
@@ -59,7 +59,8 @@ plugins/ndf/
 | `_cancel_leftover` | 同上 | 新設 | `_cancel_leftover(root: Path, state_dir: Path, url: Optional[str]) -> None` | 取り消せなかった印があれば取り消しを試み、取り消せたら印を消す。取り消せなければ `LeftoverRunning` を上げる |
 | `advance` | 同上 | 変更 | `advance(root: Path, inv: Invocation, reply: Optional[Reply], exit_with: Callable[[dict[str, Any]], None], url: Optional[str] = None) -> dict[str, Any]` | `durable.session` の `before` に `_cancel_leftover` を渡し、`LeftoverRunning` を `refused` の結果にする。`_watch` が `vanished` を返したら `_settle_vanished` の結果で `exit_with` を呼ぶ |
 | `_finish` | 同上 | 変更 | 変えない（`(inv: Invocation) -> dict[str, Any]`） | 回の結果を書いた後に `steps.drop_used_outcomes` を呼ぶ |
-| `assemble` | 同上 | 変更 | 変えない | `--after` が前の回を指しても、その回が終わっていなければ同じキーを選ぶ（`restart` の条件に `_finished` を足す）。前の回の記録と違うキーを選んだら、前の回の識別子を `prev` として回の記録へ書く |
+| `assemble` | 同上 | 変更 | 変えない | `--after` が前の回を指しても、その回の結果のファイル（`results/<run_id>.json`）が無ければ同じキーを選ぶ（`restart` の条件に `_has_result` を足す）。前の回の記録と違うキーを選んだら、前の回の識別子を `prev` として回の記録へ書く |
+| `_has_result` | 同上 | 新設 | `_has_result(state_dir: Path, run_id: str) -> bool` | 回の結果のファイル（`result_path(state_dir, run_id)`）があるか。データベースの種類によらない終わりの記録として `assemble` が読む |
 | `_resume_same` | 同上 | 新設 | `_resume_same(inv: Invocation) -> dict[str, Any]` | 今回と同じ開始点で `--after` を付けない `next` のコマンドを返す（取り消しも印も確かめられず、回を終えなかったときの再試行） |
 | `_perform` | 同上 | 変更 | 変えない | `run_step`（耐久ステップ）から戻った後、`finally` で `steps.clear_mark` を呼ぶ。DBOS は耐久ステップの関数が戻ってから結果を保存し、保存を終えてから `_perform` へ戻るので、印は結果の保存が終わるまで残る |
 
@@ -93,10 +94,10 @@ plugins/ndf/
 終わっていない回の続け方は、DBOS を起動する前の回の選び方（`runner.assemble`）で次のとおり決める。
 
 - 同じプランで同じ開始点の `next` は、前の回の記録（`run.json`）のキーの回が終わっていなければ、今と同じく同じキーを選ぶ（`choose_run`）。`_resume_same` の返すコマンドはこれに当たる
-- `--after <run_id>` が前の回を指していても、その回が終わっていなければ（`_finished` が偽）、新しい回を始めず同じキーを選ぶ。この設計で `assemble` の `restart` の条件に「前の回が終わっている」を足す。`--after` は止まって終わった回を打ち直すための引数（`_restart_of`）で、終わっていない回に新しい回を重ねる用途は無いためである
+- `--after <run_id>` が前の回を指していても、その回の結果のファイル（`results/<run_id>.json`）が無ければ、新しい回を始めず同じキーを選ぶ。この設計で `assemble` の `restart` の条件に「前の回の結果のファイルがある」（`_has_result`）を足す。終わりの判定に今の `_finished` を使わないのは、`_finished` が SQLite の `retired/` だけを見るためである。PostgreSQL（`NDF_PROGRESS_DB`）では終わった回も終わっていないと読み、`--after` で新しい回を始められなくなる。結果のファイルは状態の保存先にあり、データベースの種類によらず、停止結果を書いた回にだけある。取り消しも印の保存も確かめられなかった回（手順 6）だけが結果のファイルを持たず、同じキーで続く。`--after` は止まって終わった回を打ち直すための引数（`_restart_of`）で、終わっていない回に新しい回を重ねる用途は無いためである
 - 開始点を変えた `next` は、今と同じく次の番号のキーを選ぶ。DBOS の起動の回復はキーごとで（`durable.launch` は自分のキーの途中の耐久ワークフローだけを回復し、`application_version` もキーごとに分かれる）、新しいキーを起動しても古い回の流れは動かない。その後の回の記録は新しいキーを指すので、古いキーが選ばれて回復することも無い。古いキーの記録は `durable.sweep` が片付ける
 
-テストでは、手順 6 の停止結果の再試行のコマンドに `--after` が無く開始点が今回と同じこと、そのコマンドと `--after <この回>` の両方で `assemble` が同じキーを選ぶこと、開始点を変えた `next` の起動で回復の対象に古いキーの流れが入らないこと（起動の差し替えに渡るキー）を確かめる。
+テストでは、PostgreSQL の URL を設定して停止結果を書いた回を `--after` で再試行すると新しいキーを選ぶこと、手順 6 の停止結果の再試行のコマンドに `--after` が無く開始点が今回と同じこと、そのコマンドと `--after <この回>` の両方で `assemble` が同じキーを選ぶこと、開始点を変えた `next` の起動で回復の対象に古いキーの流れが入らないこと（起動の差し替えに渡るキー）を確かめる。
 
 印のファイル（`steps/cancel-pending.json`）は、設計書の識別子（`workflow_id`）に加えて回のキー（`key`）を持つ。SQLite の保存先はキーごとにファイルが分かれ（`durable.run_url`）、取り消す先のデータベースを決めるのにキーが必要なためである。`NDF_PROGRESS_DB` の URL は秘密を含みうるので書かず、取り消すときに `_url()` から読み直す。
 
