@@ -461,7 +461,8 @@ def _render(targets: _Targets) -> None:
             _refuse_changed(targets.root, texts)
     except worker_paths.EntryUnsafe as exc:
         raise _UnitsStopped(
-            "precondition", f"{issue_docs.FOLDER}/{exc.name} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）"
+            "precondition",
+            f"{issue_docs.FOLDER}/{exc.name} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）",
         ) from None
 
 
