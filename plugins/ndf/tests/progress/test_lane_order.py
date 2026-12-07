@@ -92,7 +92,7 @@ def test_4304_default_order_puts_the_lane_not_yet_implementing_after_the_other(r
 # --- 一覧のファイルだけの重なり（#5298 の受け入れ条件 4・5・8） ------------------------------------------------
 
 
-LISTED_FILES = ("plugins/ndf/docs/contracts/commands.md", "docs/glossary/*")
+LISTED_FILES = ("docs/a/x.md", "docs/glossary/*")
 
 
 def _listed_view(lines=LISTED_FILES, *specs):
@@ -113,27 +113,27 @@ PENDING_TWO = {"a": _lane_rows("pending"), "b": _lane_rows("pending")}
 
 
 def test_5298_4_an_overlap_only_of_listed_files_closes_without_after():
-    md = "plugins/ndf/docs/contracts/commands.md"
+    md = "docs/a/x.md"
     notice = _listed_notice([md], [_pair(md, md)])
     assert rules.default_order(_listed_view(), PENDING_TWO, notice) == ("listed", None, None)
 
 
 def test_5298_5_an_overlap_with_a_file_out_of_the_list_still_orders():
-    md, py = "plugins/ndf/docs/contracts/commands.md", "src/a/x.py"
+    md, py = "docs/a/x.md", "src/a/x.py"
     notice = _listed_notice([md, py], [_pair(md, md), _pair(py, py)])
     assert rules.default_order(_listed_view(), PENDING_TWO, notice) == ("ordered", "b", "a/r1")
 
 
 @pytest.mark.parametrize("lines", [(), None])
 def test_5298_8_without_a_list_the_order_is_the_same_as_before(lines):
-    md = "plugins/ndf/docs/contracts/commands.md"
+    md = "docs/a/x.md"
     notice = _listed_notice([md], [_pair(md, md)])
     view = _view(_spec("a"), _spec("b")) if lines is None else _listed_view(lines)
     assert rules.default_order(view, PENDING_TWO, notice) == ("ordered", "b", "a/r1")
 
 
 def test_5298_the_list_is_read_only_after_the_checks_that_already_close_with_base_sync():
-    md = "plugins/ndf/docs/contracts/commands.md"
+    md = "docs/a/x.md"
     assert rules.default_order(_listed_view(), PENDING_TWO, _listed_notice([md], [_pair(md, md)], reorderable=())) == (
         "base_sync",
         None,
@@ -152,19 +152,19 @@ def test_5298_same_label_from_another_pair_is_judged_by_its_own_pair():
 
 
 def test_5298_a_label_without_material_or_a_notice_of_the_former_shape_is_not_listed():
-    md = "plugins/ndf/docs/contracts/commands.md"
+    md = "docs/a/x.md"
     assert not rules.design_listed(_listed_view(), _listed_notice([md, "src/x.py"], [_pair(md, md)]))
     assert not rules.design_listed(_listed_view(), _overlap(["a", "b"], design=[md]))
     assert not rules.design_listed(_listed_view(), _listed_notice([], []))
 
 
 def test_5298_a_pair_of_another_repository_is_not_listed():
-    md = "plugins/ndf/docs/contracts/commands.md"
+    md = "docs/a/x.md"
     assert not rules.design_listed(_listed_view(), _listed_notice([md], [_pair(md, md, same_repo=False)]))
 
 
 def test_5298_the_overlap_carries_the_pairs_that_made_the_design_overlap():
-    md = "plugins/ndf/docs/contracts/commands.md"
+    md = "docs/a/x.md"
     specs = {n: lane.LaneSpec(n, f"m-{n}", "sprint", (md,)) for n in ("a", "b")}
     other = {"c": lane.LaneSpec("c", "m-c", "sprint", (md,), repo="https://example.invalid/o/other")}
     view = lane.PlanView("p", "p", "running", (), {}, None, {**specs, **other}, repo="https://example.invalid/o/r")
@@ -198,7 +198,7 @@ def _held(body, closed=None, rule=None, key="q1"):
 
 
 def test_5298_a_notice_carries_the_pairs_of_its_design_files():
-    md = "plugins/ndf/docs/contracts/commands.md"
+    md = "docs/a/x.md"
     [body] = touches_decide.overlap_notices(_notice_view(), [_ov(_pair(md, md))], {lane.RowRef("p", "a", "r1")}).open
     assert body["design_files"] == [md] and body["design_pairs"] == [_pair(md, md)]
 
@@ -226,13 +226,13 @@ def test_5298_pairs_of_labels_not_observed_again_are_kept_without_making_the_not
 
 
 def test_5298_pairs_out_of_the_design_files_are_not_kept():
-    md, py = "plugins/ndf/docs/contracts/commands.md", "src/a/x.py"
+    md, py = "docs/a/x.md", "src/a/x.py"
     current = lane.Request("q1", "a", {"design_files": [md], "design_pairs": [_pair(md, md)]}, None)
     assert touches_decide._kept_pairs(current, _ov(_pair(md, md), _pair(py, py)), {md}) == [_pair(md, md)]
 
 
 def test_5298_a_notice_closed_as_listed_opens_again_when_the_file_leaves_the_list():
-    md = "plugins/ndf/docs/contracts/commands.md"
+    md = "docs/a/x.md"
     own = {lane.RowRef("p", "a", "r1")}
     first = touches_decide.overlap_notices(_notice_view(), [_ov(_pair(md, md))], own)
     [body] = first.open

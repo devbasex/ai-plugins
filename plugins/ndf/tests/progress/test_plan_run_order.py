@@ -157,7 +157,7 @@ def test_4304_the_snapshot_carries_the_open_overlap_notices(opened):
 
 # --- 一覧のファイルだけの重なり（#5298 の受け入れ条件 4・5・8） ------------------------------------------------
 
-MD = "plugins/ndf/docs/contracts/commands.md"
+MD = "docs/a/x.md"
 
 
 def _pair(path):
