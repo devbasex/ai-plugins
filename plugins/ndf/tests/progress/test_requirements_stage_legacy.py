@@ -95,7 +95,7 @@ def test_another_file_on_the_original_name_is_kept_and_its_place_is_reported(tmp
 
 @pytest.mark.parametrize("linked", [False, True], ids=["stash-only", "same-as-original"])
 def test_an_old_stash_with_other_bytes_keeps_the_original_name_and_stops(tmp_path, linked):
-    """記録の後に書き足した要求仕様書は、内容を照らしてから名前を整理するので、元の名前で開けるまま止まる（PR 5371 の r3-2）。"""
+    """記録の後に書き足した要求仕様書は、SHA-256 が合わないので空いた元の名前へ戻し、元の名前で開ける状態で止まる（PR 5371 の r3-2）。"""
     kept = _old_stash(tmp_path, EDITED)
     if linked:
         os.link(kept, tmp_path / LEGACY)

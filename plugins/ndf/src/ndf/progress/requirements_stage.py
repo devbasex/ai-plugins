@@ -691,23 +691,24 @@ def _adopt_legacy_stash(main_dir: Path, path: str, sha256: str, legacy_stash: st
 def _adopt_from(main_dir: Path, path: str, sha256: str, stash_name: str, old_main: worker_paths.WorkDir, old: worker_paths.WorkDir) -> None:
     """開いた旧い退避先 `old` の退避ファイルを確かめ、新しい形の退避先へ移す（`_adopt_legacy_stash`）。
 
-    途中の状態の片付けは今の形の移送と同じ処理を使う（PR 5371 の r3-3）。`.unlinking` は `_settle_unlinking` で照らして片付ける。
-    退避ファイルの内容を記録した SHA-256 に照らしてから元の名前を整理し、合わなければ `_unstash` で元の名前を保つ（元の名前が
-    同じ inode なら退避ファイルの名前だけを外す）か、空いた元の名前へ上書きせずに戻して止まる（r3-2）。元の名前が退避ファイルと
-    同じ inode なら `_finish_stash` で外し、移した後に inode を照らし直す（別のファイルに替わっていれば元の名前へ戻して止まる。r3-1）。
-    元の名前が別のファイルなら、上書きも削除もせずにその場所を知らせて止まる。"""
+    途中の状態の片付けは今の形の移送（`_continue_move`）と同じ処理を同じ順で使う（PR 5371 の r3-3）。`.unlinking` は
+    `_settle_unlinking` で照らして片付ける。元の名前が退避ファイルと同じ inode なら `_finish_stash` で外し、移した後に inode を
+    照らし直す（別のファイルに替わっていれば元の名前へ上書きせずに戻して止まる。r3-1）。元の名前が別のファイルなら、上書きも
+    削除もせずにその場所を知らせて止まる。退避ファイルはリンク数が 1 になってから記録した SHA-256 に照らし（リンク数が 2 の
+    ファイルは `trusted` で読まない）、合わなければ `_unstash` で空いた元の名前へ上書きせずに戻して止まる。元の名前で開ける
+    状態に戻してから止まるので、記録の後に書き足した要求仕様書を退避先に置いたままにしない（r3-2）。"""
     names = _LegacyNames(path, old_main, old, PurePosixPath(path).name)
     _settle_unlinking(names)
     stashed = _inode_of(old, names.name)
     if stashed is None:
         return
-    if not _matches(_read_held(old, names.name), sha256):
-        _unstash(names, "移行の前のバージョンの退避ファイルが記録した SHA-256 と違う")
     original = _inode_of(old_main, names.name)
     if _same_inode(original, stashed):
         _finish_stash(names)
     elif original is not None:
         raise MoveStopped(path, "移行の前のバージョンの退避ファイルと別のファイルが元の名前にある", old_main.path / names.name)
+    if not _matches(_read_held(old, names.name), sha256):
+        _unstash(names, "移行の前のバージョンの退避ファイルが記録した SHA-256 と違う")
     new = PurePosixPath(issue_docs.current_path(path))
     with worker_paths.open_workdir(main_dir / new.parent, create=True) as main:
         worker_paths.check_unshared(main)
