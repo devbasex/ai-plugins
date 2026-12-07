@@ -105,6 +105,7 @@ def record_from(raw: Any) -> MigrateRecord:
         linked=tuple((str(a), str(b)) for a, b in _or(raw, "linked", [])),
         history=tuple((str(a), str(b), str(c)) for a, b, c in _or(raw, "history", [])),
         legacy=bool(_or(raw, "legacy", "renamed" not in raw)),
+        carried=tuple(_untracked_from(u) for u in _or(raw, "carried", [])),
     )
 
 
@@ -117,7 +118,11 @@ def record_fault(record: MigrateRecord, root: Path) -> Optional[str]:
     if not all(issues_files.relative_inside(p) for p in record.rewritten):
         return "書き換えたファイルのパスが作業場所の中の相対パスでない"
     sources = {m.source for m in record.moves}
-    moved = [*((m.source, m.target) for m in record.moves), *((u.source, u.target) for u in record.untracked), *record.linked]
+    moved = [
+        *((m.source, m.target) for m in record.moves),
+        *((u.source, u.target) for u in (*record.untracked, *record.carried)),
+        *record.linked,
+    ]
     moved += [(a, b) for a, b, _ in (*record.extra, *record.history)]
     if any(issue_docs.migrated_path(a) != b or b is None for a, b in moved):
         return "移し先が旧いパスに対応する Issue のディレクトリのパスでない"

@@ -71,6 +71,8 @@ class MigrateRecord:
     `moves` のほかの移したファイル（移し元, 移し先, 移し先の中身の SHA-256）で、`untracked` と、前の移行で移して中身が同じと確かめた
     ものである。`linked` は相対リンクの指し先を直す `moves` のほかの組（`untracked` の組）。`history` はこの作業場所で移し終えた
     ファイルの（移し元, 移し先, 移し終えたときの移し先の中身の SHA-256）で、次の移行へ引き継ぐ（参照の書き換えだけが残ったときの直しに使う）。
+    `carried` は前の実行が先に移し終え、参照を直すコミットへまだ引き渡していない文書で、新しい組を移し始める前の記録に書く
+    （移す処理には渡さない。引き渡す前に、移し終えたままかを確かめ直す）。
     `legacy` は参照の書き換えより前のバージョンの NDF が書いた記録で、そのコミットは名前の変更だけである（もう一度実行するときに参照の書き換えを求めない）。
     """
 
@@ -93,6 +95,7 @@ class MigrateRecord:
     linked: tuple[tuple[str, str], ...] = ()
     history: tuple[tuple[str, str, str], ...] = ()
     legacy: bool = False
+    carried: tuple["UntrackedMove", ...] = ()
 
 
 @dataclass(frozen=True)
