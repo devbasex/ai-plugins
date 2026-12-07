@@ -768,12 +768,25 @@ def request_id(q: Question) -> str:
     return f"{RELEASE_KIND}-{presented_id(q)}"
 
 
+def closed_as_returned(r: lane.Request) -> bool:
+    """耐久ワークフローの出し直しの回答（`returned`）を受け、レーンが閉じたリクエスト（終わった試行）。"""
+    return r.closed is not None and r.release is not None and r.release.get("result") == plan.RETURNED
+
+
 def plan_request(view: lane.PlanView, ident: str) -> Optional[lane.Request]:
-    return next((r for r in view.requests.values() if r.body.get("kind") == RELEASE_KIND and r.body.get("id") == ident), None)
+    """ID が `ident` のリリースのリクエストのうち、今の試行（記録の順で最後のもの。閉じた `returned` は飛ばす。#5119）。
+
+    `returned` で同じ ID のリクエストを出し直すので、発行・回答の読み・中継の確かめ・変更要求で閉じる対象はどれもここで選ぶ。
+    閉じた `released`・`rejected` は飛ばさない（回答を読む対象のまま）。"""
+    live = [
+        r for r in view.requests.values() if r.body.get("kind") == RELEASE_KIND and r.body.get("id") == ident and not closed_as_returned(r)
+    ]
+    return live[-1] if live else None
 
 
 def release_request_of(conn: Any, q: Question) -> Optional[tuple[str, str, Optional[lane.Request]]]:
-    """スプリントを持つレーンの行の（計画の ID, レーン）と、質問のリリースのリクエスト（無ければ None）。レーンの外なら None。"""
+    """スプリントを持つレーンの行の（計画の ID, レーン）と、質問のリリースのリクエストの今の試行（`plan_request`。無ければ None）。
+    レーンの外なら None。"""
     found = lane.sprint_row(conn, q.machine_id)
     if found is None:
         return None

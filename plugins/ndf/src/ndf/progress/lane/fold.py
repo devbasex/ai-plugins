@@ -28,6 +28,8 @@ from ndf.progress.lane.types import (
     PLAN_INPUT_KINDS,
     PLAN_ROW,
     RELEASE_STUCK,
+    RESUMED,
+    RESUMED_RUN,
     ROW_ADDED,
     ROW_MOVED,
     ROW_DRIFT_REVIEWED,
@@ -172,7 +174,9 @@ def _with_request(view: PlanView, key: str, **changes: Any) -> PlanView:
 def _fold_closed(view: PlanView, d: model.EventDraft) -> PlanView:
     """`request_closed` を畳み込む。中身に `release` の無い閉じ方は、記録済みのリリースの結果を残す。
 
-    まとめたリリースの止まりを閉じたら、`ready` が指すリクエストの起動の記録を空に戻す（マージを起動し直せる）。
+    まとめたリリースの止まりを閉じたら、`ready` が指すリクエストの起動の記録の打った回数を 0 に戻し、再開の項目（`resumed`）を立てる（上限まで
+    実行し直せる）。記録そのものは残し、結び付けた実行と後処理の結果を判定に使い続ける（後処理の成功を見ないまま記録へ進まない）。
+    閉じる事象が再開する実行の id（`resume_run`）を持つときだけ、その実行の取り消しを再開したものとして `RESUMED_RUN` に置く。
     """
     request = view.requests[d.row_key]
     changes: dict[str, Any] = {"closed": d.reason}
@@ -182,7 +186,13 @@ def _fold_closed(view: PlanView, d: model.EventDraft) -> PlanView:
             changes["closed_rule"] = d.payload["rule"]
     view = _with_request(view, d.row_key, **changes)
     ready = request.body.get("ready") if request.body.get("kind") == RELEASE_STUCK else None
-    return _with_request(view, ready, dispatched=None) if ready in view.requests else view
+    held = view.requests[ready].dispatched if ready in view.requests else None
+    if held is None:
+        return view
+    resumed: dict[str, Any] = {**held, "attempt": 0, RESUMED: True}
+    if d.payload is not None and d.payload.get("resume_run") is not None:
+        resumed[RESUMED_RUN] = int(d.payload["resume_run"])
+    return _with_request(view, ready, dispatched=resumed)
 
 
 def _fold_request_event(view: PlanView, d: model.EventDraft) -> PlanView:

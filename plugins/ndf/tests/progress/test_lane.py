@@ -959,14 +959,24 @@ def test_decisions_of_lanes_and_assemblies_are_kept_in_order():
     assert view.assemblies == (first, second)
 
 
-def test_closing_a_stuck_release_forgets_the_dispatch_of_its_ready_request():
-    dispatch = {"pr": 900, "head": "abc", "at": "2026-11-01T00:00:00+00:00"}
+def test_closing_a_stuck_release_resets_the_attempts_but_keeps_the_dispatch_of_its_ready_request():
+    """止まりを閉じても起動の記録（結び付ける実行と後処理の結果の手がかり）は残し、打った回数だけを 0 に戻して再開の項目（`resumed`）を立てる（#5119 の r1-2）。"""
+    dispatch = {"step": "merge", "after": 20, "at": "2026-11-01T00:00:00+00:00", "attempt": 3, "dispatch": "d3"}
     drafts = [
         _opened("request-1", kind="release_ready"),
         model.EventDraft("release_dispatched", "workflow", "request-1", payload=dispatch),
         _opened("request-2", kind="release_stuck", ready="request-1"),
     ]
     assert _fold_plan(*drafts).requests["request-1"].dispatched == dispatch
+    resumed = {**dispatch, "attempt": 0, "resumed": True}
+    assert _fold_plan(*drafts, _closed("request-2")).requests["request-1"].dispatched == resumed
+    # 取り消された実行の再開は、閉じる事象がその実行の id を持つときだけ置く（知らせを閉じるだけでは置かない。r3-5）
+    again = _fold_plan(*drafts, _closed("request-2", resume_run=31)).requests["request-1"].dispatched
+    assert again == {**resumed, "resumed_run": 31}
+
+
+def test_closing_a_stuck_release_without_a_dispatch_keeps_none():
+    drafts = [_opened("request-1", kind="release_ready"), _opened("request-2", kind="release_stuck", ready="request-1")]
     assert _fold_plan(*drafts, _closed("request-2")).requests["request-1"].dispatched is None
 
 

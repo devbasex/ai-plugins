@@ -609,6 +609,7 @@ def test_context_schema_holds_the_closed_vocabulary():
         "version",
         "product_version",
         "release_pr",
+        "release_bundle",
         "gathered",
         "run",
         "requirements_docs",

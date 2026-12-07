@@ -36,6 +36,7 @@ from ndf.progress import command, lane, plan, store
 from ndf.progress.plan import RELEASE_KIND, RELEASE_READY
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import release_assemble as ra
+from ndf.progress.plan import release_shared as shared
 from ndf.progress.plan import release_ports
 from ndf.progress.plan import run, run_assemble, run_decide
 from ndf.progress.plan.run_decide import Done, Launch, Observe, Sleep
@@ -128,7 +129,10 @@ def test_phase_is_assembling_with_the_started_batch_only():
 def test_phase_is_ready_while_the_ready_request_has_no_answer():
     ready = _req("request-2", RELEASE_READY, body={"generation": 1, "batch": ["request-1"]})
     view = _view(_rel("request-1"), ready, assemblies=[_started(1, "request-1")])
-    assert ra.phase(view) == {"phase": "ready", "batch": ["request-1"], "ready": "request-2"}
+    assert ra.phase(view) == {"phase": "ready", "batch": ["request-1"], "ready": "request-2", "watched": False}
+    # 照らすスプリントの PR（開始の記録の `prs`）がある世代だけ、質問の間に HEAD を照らす（#5119 の r1-7）
+    view = _view(_rel("request-1"), ready, assemblies=[{**_started(1, "request-1"), "prs": ["10@h10"]}])
+    assert ra.phase(view)["watched"] is True
 
 
 @pytest.mark.parametrize(("recorded", "expected"), [(None, "answered"), (RECORDED, "settling")])
@@ -146,7 +150,7 @@ def test_phase_is_stuck_while_a_stuck_request_is_open():
 
 def test_phase_is_leftover_while_a_leftover_request_is_open():
     ready = _req("request-2", RELEASE_READY, closed="片付けた", body={"generation": 1, "batch": ["request-1"]})
-    leftover = _req("request-3", ra.RELEASE_LEFTOVER, body={"ready": "request-2", "batch": ["request-1"]})
+    leftover = _req("request-3", shared.RELEASE_LEFTOVER, body={"ready": "request-2", "batch": ["request-1"]})
     view = _view(_rel("request-1", release={**RECORDED, "result": "rejected"}), ready, leftover, assemblies=[_started(1, "request-1")])
     assert ra.phase(view)["phase"] == "leftover"
 
@@ -159,7 +163,7 @@ def test_a_closed_ready_or_stuck_of_the_generation_ends_assembling():
 
 def test_phases_are_the_declared_words():
     assert ra.PHASES == ("none", "assembling", "ready", "answered", "settling", "stuck", "leftover")
-    assert ra.TEMPLATE == "lanes-release"
+    assert shared.TEMPLATE == "lanes-release"
 
 
 # --- level_of ----------------------------------------------------------------------------------------
@@ -234,32 +238,6 @@ def test_next_assembly_follows_the_table(changes, expected):
     assert ra.next_assembly({**SEEN, **changes}) == expected
 
 
-# --- next_settle --------------------------------------------------------------------------------------
-
-BASE = {"open": True, "answer": "approved", "dispatched": False, "landed": False, "runs_done": False, "to_record": True}
-
-
-@pytest.mark.parametrize(
-    ("changes", "expected"),
-    [
-        ({}, "merge"),
-        ({"dispatched": True}, "wait"),
-        ({"dispatched": True, "runs_done": True}, "stuck"),
-        ({"dispatched": True, "landed": True}, "record"),
-        ({"landed": True}, "record"),
-        ({"answer": "rejected"}, "record"),
-        ({"dispatched": True, "landed": True, "to_record": False}, "close"),
-        ({"answer": "rejected", "to_record": False}, "cleanup"),
-        ({"open": False}, "done"),
-        ({"open": False, "answer": "rejected"}, "done"),
-        ({"answer": None}, "wait"),
-        ({"answer": None, "landed": True}, "wait"),
-    ],
-)
-def test_next_settle_follows_the_table(changes, expected):
-    assert ra.next_settle({**BASE, **changes}) == expected
-
-
 # --- 組み直しの桁（close_request の level と ndf lanes request close --level） ------------------------------
 
 
@@ -300,15 +278,17 @@ def test_cli_request_close_passes_the_level_and_refuses_other_words(no_git, caps
     assert _cli(capsys, "init", _file(tmp_path / "p0.json", body))[0] == 0
     calls = []
     monkeypatch.setattr(plan_cli, "close_request", lambda conn, pid, key, reason, level=None: calls.append((key, level)))
+    monkeypatch.setattr(plan_cli, "resume_cancelled", lambda conn, pid, key, reason, run: calls.append((key, run)))
     assert _cli(capsys, "request", "close", "p0", "request-1", "--reason", "組み直す", "--level", "major")[0] == 0
     assert _cli(capsys, "request", "close", "p0", "request-2", "--reason", "閉じる")[0] == 0
-    assert calls == [("request-1", "major"), ("request-2", None)]
+    assert _cli(capsys, "request", "close", "p0", "request-4", "--reason", "再開する", "--resume-run", "31")[0] == 0
+    assert calls == [("request-1", "major"), ("request-2", None), ("request-4", 31)]
     assert plan_cli.main(["request", "close", "p0", "request-3", "--reason", "閉じる", "--level", "huge"]) == causes.exit_code("invalid")
-    errs = contracts.schema_errors(
-        {"subcommand": "request close", "plan": "p0", "request": "r", "--reason": "x", "--level": "minor"},
-        "schemas/io/lanes.args.schema.json",
-    )
-    assert errs == []
+    # 実行時に断る --level と --resume-run の同時指定は、引数のスキーマも通さない（r5-5）
+    closing = {"subcommand": "request close", "plan": "p0", "request": "r", "--reason": "x"}
+    schema = "schemas/io/lanes.args.schema.json"
+    assert contracts.schema_errors({**closing, "--resume-run": 31}, schema) == []
+    assert contracts.schema_errors({**closing, "--level": "minor", "--resume-run": 31}, schema) != []
 
 
 # --- 手 Assemble（判断。純粋） -------------------------------------------------------------------------
@@ -333,7 +313,6 @@ def test_4304_assemble_follows_the_order_and_comes_before_the_launch(now):
     [
         None,
         {"phase": "none", "batch": [], "ready": None},
-        {"phase": "ready", "batch": ["request-1"], "ready": "request-2"},
         {"phase": "stuck", "batch": ["request-1"], "ready": None},
         {"phase": "leftover", "batch": ["request-1"], "ready": "request-2"},
     ],
@@ -392,13 +371,13 @@ def test_4304_a_snapshot_recorded_before_the_release_existed_has_none():
 
 def test_4304_cleanup_bump_closes_the_open_bump_pr_then_deletes_the_branch_on_the_recorded_head():
     hub = FakeReleasePorts(pulls={900: {"state": "open", "head": "c1"}}, branches={"release/v1.0.1": "c1"})
-    assert ra.cleanup_bump(RECORD, hub.ports())[0] is True
+    assert shared.cleanup_bump(RECORD, hub.ports())[0] is True
     assert hub.calls == [("close", 900), ("delete", "release/v1.0.1", "c1")]
 
 
 def test_4304_cleanup_bump_does_not_delete_a_branch_someone_stacked_commits_on():
     hub = FakeReleasePorts(pulls={900: {"state": "closed", "head": "c2"}}, branches={"release/v1.0.1": "c2"})
-    done, reason = ra.cleanup_bump(RECORD, hub.ports())
+    done, reason = shared.cleanup_bump(RECORD, hub.ports())
     assert (done, hub.calls) == (False, [])
     assert "c2" in reason and "c1" in reason
 
@@ -406,7 +385,7 @@ def test_4304_cleanup_bump_does_not_delete_a_branch_someone_stacked_commits_on()
 def test_4304_cleanup_bump_stops_when_the_conditional_delete_is_refused():
     """先頭を比べた後に push されても、期待するコミットを条件にした削除が断る（その断りを片付けの失敗にする）。"""
     hub = FakeReleasePorts(pulls={900: {"state": "closed", "head": "c1"}}, branches={"release/v1.0.1": "c1"}, refuse_delete=True)
-    assert ra.cleanup_bump(RECORD, hub.ports())[0] is False
+    assert shared.cleanup_bump(RECORD, hub.ports())[0] is False
     assert hub.calls == [("delete", "release/v1.0.1", "c1")]
 
 
@@ -416,24 +395,96 @@ def test_4304_cleanup_bump_stops_when_the_conditional_delete_is_refused():
 )
 def test_4304_cleanup_bump_of_a_merged_pr_or_a_missing_branch_is_settled_without_deleting(pulls, branches):
     hub = FakeReleasePorts(pulls=pulls, branches=branches)
-    assert ra.cleanup_bump(RECORD, hub.ports())[0] is True
+    assert shared.cleanup_bump(RECORD, hub.ports())[0] is True
     assert hub.calls == []
 
 
 def test_4304_cleanup_bump_discards_the_local_work_the_remote_holds_and_tells_what_it_kept():
     hub = FakeReleasePorts(pulls={900: {"state": "closed", "head": "c2"}}, branches={"release/v1.0.1": "c2"})
     hub.left = "残した: 作業場所"
-    done, reason = ra.cleanup_bump(RECORD, hub.ports())
+    done, reason = shared.cleanup_bump(RECORD, hub.ports())
     assert (done, hub.discarded) == (False, [("release/v1.0.1", ("c1", "c2"))])
     assert "残した: 作業場所" in reason
     merged = FakeReleasePorts(pulls={900: {"state": "merged", "head": "c1"}})
-    assert ra.cleanup_bump(RECORD, merged.ports())[0] is True
+    assert shared.cleanup_bump(RECORD, merged.ports())[0] is True
     assert merged.discarded == [("release/v1.0.1", ("c1", "c1"))]
 
 
 @pytest.fixture
 def where(progress_url, root, opened):
     return place(progress_url, root, opened)
+
+
+def test_pr_5319_the_assembly_dispatch_is_recorded_before_it_is_sent_and_a_refused_one_is_sent_again(opened, where):
+    """r1-4: 組み立ての起動は、送る前に記録を書く（受理の直後に落ちて再開しても、記録を見て実行を待ち、同じ世代を 2 回起動しない）。
+    GitHub が断った起動は、断ったことを示す記録を足し、次の観測で起動し直す。"""
+    pid = where["plan_id"]
+    first = release_request(opened, pid)
+    hub = FakeReleasePorts()
+    ports = hub.ports()
+    seen = []
+
+    def refused(inputs):
+        seen.append(read_plan(opened, pid).assemblies[-1].get("dispatched"))
+        raise shared.PortError("workflow を起動できない")
+
+    got = ra.advance_assembly(where, [first], ports._replace(dispatch=refused))
+    assert got["ok"] is False and seen == [{"step": "assemble", "generation": 1, "at": "n1"}]
+    assert read_plan(opened, pid).assemblies[-1]["dispatched"]["refused"] is True
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "dispatch"
+    assert hub.calls == [("dispatch", "assemble", None)]
+    # 受理された起動の記録があれば、実行が一覧に現れる前に再開しても起動し直さない
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    assert hub.calls == [("dispatch", "assemble", None)]
+
+
+def test_pr_5319_an_assembly_dispatch_with_an_unknown_outcome_is_sent_again_only_after_the_runs_show_nothing(opened, where):
+    """r2-3: 応答が無い・5xx の起動は GitHub が受けたかもしれない。断られたものとして扱わず、一覧の待ちの上限を過ぎても実行も
+    版上げの PR も無いと確かめてから起動し直す。"""
+    pid = where["plan_id"]
+    first = release_request(opened, pid)
+
+    def unsure(inputs):
+        raise shared.DispatchUnsure("workflow を起動できない: 502")
+
+    got = ra.advance_assembly(where, [first], FakeReleasePorts().ports()._replace(dispatch=unsure))
+    assert got["ok"] is False
+    assert read_plan(opened, pid).assemblies[-1]["dispatched"]["unsure"] is True
+    # 上限の前は、実行が現れるのを待ち、起動し直さない
+    hub = FakeReleasePorts()
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    # 上限を過ぎても、受けた起動の実行が一覧にあれば起動し直さない
+    hub.late, hub.runs = True, [{**OWN_RUN, "status": "in_progress", "conclusion": None}]
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    assert hub.calls == []
+    # 上限を過ぎて実行も版上げの PR も無ければ、起動していないものとして起動し直す
+    hub.runs = []
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "dispatch"
+    assert hub.calls == [("dispatch", "assemble", None)]
+
+
+class _Crash(Exception):
+    """起動の要求の途中でプロセスが落ちたことの代わり（`PortError` でないので、結果の記録を書かずに抜ける）。"""
+
+
+def test_pr_5319_a_dispatch_record_left_without_its_outcome_is_checked_like_an_unknown_one(opened, where):
+    """r3-3: 送る前の記録の後に落ちて結果の項目の無い起動は、受けた起動とみなさない。一覧の待ちの上限を過ぎても実行も版上げの PR も
+    無ければ、起動し直す（`unlisted` で待ち続けない）。"""
+    pid = where["plan_id"]
+    first = release_request(opened, pid)
+
+    def crash(inputs):
+        raise _Crash
+
+    with pytest.raises(_Crash):
+        ra.advance_assembly(where, [first], FakeReleasePorts().ports()._replace(dispatch=crash))
+    assert set(read_plan(opened, pid).assemblies[-1]["dispatched"]) == {"step", "generation", "at"}
+    hub = FakeReleasePorts()
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "wait"
+    hub.late = True
+    assert ra.advance_assembly(where, [first], hub.ports())["step"] == "dispatch"
+    assert hub.calls == [("dispatch", "assemble", None)]
+    assert read_plan(opened, pid).assemblies[-1]["dispatched"]["accepted"] is True
 
 
 def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr_then_launches_the_plan(opened, where):
@@ -443,8 +494,8 @@ def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "start"
     later = release_request(opened, pid)
     started = read_plan(opened, pid).assemblies
-    dispatched = {"step": "assemble", "generation": 1, "at": "t1"}
-    assert started == ({"generation": 1, "batch": [first], "level": "", "after": 7, "dispatched": dispatched},)
+    dispatched = {"step": "assemble", "generation": 1, "at": "n1", "accepted": True}
+    assert started == ({"generation": 1, "batch": [first], "level": "", "after": 7, "prs": [], "dispatched": dispatched},)
     assert hub.calls == [("dispatch", "assemble", None)]
     # 版上げの PR が無く、実行が残っている間は待つ。起動の記録があるので、観測のたびに起動し直さない
     running = {**OWN_RUN, "status": "in_progress", "conclusion": None}
@@ -483,22 +534,22 @@ def test_4304_assembly_starts_with_the_record_and_dispatch_then_waits_for_the_pr
         "presentation": 11,
         "after": 0,
     }
-    assert ra.phase(view) == {"phase": "ready", "batch": [first], "ready": got["request"]}
+    assert ra.phase(view) == {"phase": "ready", "batch": [first], "ready": got["request"], "watched": False}
     assert later in ra.targets(view)
     assert [c[0] for c in hub.calls] == ["dispatch", "start"]
 
 
 def test_4304_a_pr_found_without_the_dispatch_record_launches_the_plan_without_dispatching_again(opened, where):
-    """起動した後、記録を書く前に落ちた: 開始の記録はあるのに起動の記録が無い。PR が見つかれば起動し直さない。"""
+    """起動の要求が失敗に見えた（断られた起動の記録だけがある）のに、版上げの PR が見つかれば起動し直さない。"""
     pid = where["plan_id"]
     first = release_request(opened, pid)
 
     def down(inputs):
-        raise ra.PortError("workflow を起動できない")
+        raise shared.PortError("workflow を起動できない")
 
     got = ra.advance_assembly(where, [first], FakeReleasePorts().ports()._replace(dispatch=down))
     assert got == {"ok": False, "step": "start", "detail": "workflow を起動できない"}
-    assert "dispatched" not in read_plan(opened, pid).assemblies[-1]
+    assert read_plan(opened, pid).assemblies[-1]["dispatched"]["refused"] is True
     hub = FakeReleasePorts(bump=dict(BUMP))
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "launch"
     assert [c[0] for c in hub.calls] == ["start"]
@@ -509,7 +560,7 @@ def test_4304_without_the_dispatch_record_or_a_pr_the_same_generation_is_dispatc
     first = release_request(opened, pid)
 
     def down(inputs):
-        raise ra.PortError("workflow を起動できない")
+        raise shared.PortError("workflow を起動できない")
 
     ra.advance_assembly(where, [first], FakeReleasePorts().ports()._replace(dispatch=down))
     hub = FakeReleasePorts()
@@ -606,7 +657,7 @@ def test_4304_a_dispatched_run_that_stays_unlisted_is_told_once_and_the_generati
     told = ra.advance_assembly(where, [first], hub.ports())["request"]
     assert ra.advance_assembly(where, [first], hub.ports())["request"] == told
     view = read_plan(opened, pid)
-    assert view.requests[told].body["kind"] == ra.RELEASE_WAITING and ra.phase(view)["phase"] == "assembling"
+    assert view.requests[told].body["kind"] == shared.RELEASE_WAITING and ra.phase(view)["phase"] == "assembling"
     # 実行と版上げの PR が現れれば、同じ世代で進む
     hub.bump = dict(BUMP)
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "launch"
@@ -695,7 +746,7 @@ def test_4304_an_unreachable_port_while_waiting_is_returned_as_a_failure_without
     ra.advance_assembly(where, [first], hub.ports())
 
     def down():
-        raise ra.PortError("GitHub を読めない")
+        raise shared.PortError("GitHub を読めない")
 
     got = ra.advance_assembly(where, [first], hub.ports()._replace(open_bump=down))
     assert got == {"ok": False, "step": "assemble", "detail": "GitHub を読めない"}
@@ -711,7 +762,7 @@ def test_4304_reads_failing_after_the_dispatch_tell_once_and_keep_the_generation
     told = ra.give_up(where, [first], failed)["request"]
     assert ra.give_up(where, [first], failed)["request"] == told
     view = read_plan(opened, pid)
-    assert view.requests[told].body["kind"] == ra.RELEASE_WAITING and ra.phase(view)["phase"] == "assembling"
+    assert view.requests[told].body["kind"] == shared.RELEASE_WAITING and ra.phase(view)["phase"] == "assembling"
     # 読めるようになれば同じ世代の版上げの PR でプランを起動し、提示まで進んだら知らせを閉じる
     hub.bump = dict(BUMP)
     assert ra.advance_assembly(where, [first], hub.ports())["step"] == "launch"
@@ -739,7 +790,7 @@ def test_4304_giving_up_a_failing_launch_opens_release_stuck_with_the_bump_to_cl
     hub.bump = dict(BUMP)
 
     def down(launch):
-        raise ra.PortError("プランを組めない")
+        raise shared.PortError("プランを組めない")
 
     failed = ra.advance_assembly(where, [first], hub.ports()._replace(start_plan=down))
     got = ra.give_up(where, [first], failed)
@@ -792,7 +843,7 @@ def test_4304_perform_hands_the_assemble_act_to_the_durable_step(monkeypatch, tm
 
 def test_4304_an_assemble_whose_ports_cannot_be_made_fails_without_writing(monkeypatch, tmp_path):
     def broken(spec, base):
-        raise ra.PortError("リモートの名前を読めない")
+        raise shared.PortError("リモートの名前を読めない")
 
     monkeypatch.setattr(release_ports, "real_ports", broken)
     got = run_assemble.assemble_release({"cwd": str(tmp_path), "plan": "p"}, ["request-1"], str(tmp_path / "p"))

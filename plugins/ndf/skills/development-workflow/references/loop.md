@@ -33,8 +33,10 @@
 周のスプリントは `--pace auto` で作り、承認ゲートは MVV 判定（[pace.md](pace.md) の「MVV 判定」）で省ければ止まらない。
 スプリントの閉じの並び（`spec` 確定仕様化 → `pr` →（リリース記録があれば）`release-verification` → `deep-due` 棚卸しの深さの判定 →
 （`--retrospective-due` なら）`retrospective` → `backlog` → `merge` → `close-issues`）は
-`ndf loop close-plan --pace auto --route <経路>... [--mvv] [--record-pr <番号>] [--retrospective-due]` が返す。`metrics` には
-リリース記録の番号（`record_pr`）と導入の確認の要否（`verify`）が載る。
+`ndf loop close-plan --pace auto --route <経路>... --machine <スプリントのステートマシンの ID> [--mvv] [--record-pr <番号>] [--retrospective-due]` が返す。
+`metrics` にはリリース記録の番号（`record_pr`）と導入の確認の要否（`verify`）が載る。文脈がまとめの PR で入ったリリース（`release_bundle`
+があり `release_pr` が無い）なら、`--record-pr` を省くと記録なし（`0`）になり、まとめの PR の番号が `metrics.bundle` に載る。このとき
+`release-verification` は並びに残り、テストと閉じはまとめの PR で行う（`progress-tracking` の「機械が読むリリース記録を書けない設定」）。
 
 ### 候補のファイル
 

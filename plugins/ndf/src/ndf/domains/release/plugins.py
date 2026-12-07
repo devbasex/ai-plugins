@@ -138,10 +138,16 @@ def version_at(repo_git: git_mod.Git, ref: str, plugin: Plugin) -> str | None:
     path = manifest_path(plugin)
     if not repo_git.run("ls-tree", "--name-only", git_mod.END_OF_OPTIONS, ref, path).strip():
         return None
+    return manifest_version(repo_git.run("show", git_mod.END_OF_OPTIONS, f"{ref}:{path}"), f"{ref} の {path}")
+
+
+def manifest_version(text: str, where: str) -> str | None:
+    """プラグインの定義の本文 `text` のバージョン（`version` が文字列でなければ None）。JSON として読めなければ `PluginsError`
+    （`where` は読んだ場所。理由の文に使う）。`version_at` と、読み済みの本文から読む `version_store.version_in` が共有する。"""
     try:
-        value = json.loads(repo_git.run("show", git_mod.END_OF_OPTIONS, f"{ref}:{path}")).get("version")
+        value = json.loads(text).get("version")
     except (json.JSONDecodeError, AttributeError) as exc:
-        raise PluginsError(f"{ref} の {path} を読めない: {exc}") from None
+        raise PluginsError(f"{where} を読めない: {exc}") from None
     return value if isinstance(value, str) else None
 
 

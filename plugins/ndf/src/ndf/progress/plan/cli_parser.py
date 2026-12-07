@@ -22,8 +22,9 @@ ndf lanes lane add <計画> <lane.json> [<スプリント実行計画のファ�
 ndf lanes set <計画> <レーン> [--touches <場所>...] [--after <先>...] --reason <理由> [--request <リクエスト>]
 ndf lanes move <計画> <元のレーン> <行> <先のレーン> --reason <理由>
 ndf lanes stop <計画> [--now] --reason <理由>       区切りで止める（--now はすぐ中止する）。再開は start --resume <計画> を打つ
-ndf lanes request close <計画> <リクエスト> --reason <理由> [--level patch|minor|major]
-                                                 回答していないリクエストを閉じる。--level は release_ready を閉じて組み直すときの桁
+ndf lanes request close <計画> <リクエスト> --reason <理由> [--level patch|minor|major] [--resume-run <実行の ID>]
+                                                 回答していないリクエストを閉じる。--level は release_ready を閉じて組み直すときの桁、
+                                                 --resume-run は取り消された CD の実行で止まった release_stuck を閉じて再開する指定
 ndf lanes question <計画> --wrapper <ラッパーの名前> --question <question.json>
                                                  レーンの質問（AskUserQuestion）をリクエストとして載せる（中継のラッパーが打つ）
 ndf lanes release <計画> <リクエスト>... --result released|rejected --reason <理由> [--version <バージョン>] [--release <PR>]
@@ -158,6 +159,16 @@ _SET_FROM_HELP = (
 )
 
 
+def _request_close_args(req: argparse.ArgumentParser) -> None:
+    """request close の引数。`cli._cmd_request_close` が断る同時指定を、引数のスキーマと引数表にも載せる（r5-5）。"""
+    for arg in ("plan", "request"):
+        req.add_argument(arg)
+    req.add_argument("--reason", required=True)
+    level = req.add_argument("--level", choices=RELEASE_LEVELS, help="release_ready を閉じて組み直すときに上げる桁（省けば直前の桁を保つ）")
+    resume = req.add_argument("--resume-run", type=int, help="取り消された CD の実行で止まった release_stuck を閉じて再開する実行の id")
+    level.ndf_excludes, resume.ndf_excludes = ("--resume-run",), ("--level",)
+
+
 def _start_args(begin: argparse.ArgumentParser) -> None:
     """start の引数。"""
     # 計画のファイルを渡して始めるか、--resume で保存済みの計画を選ぶ。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`）
@@ -267,11 +278,7 @@ def parser(row_commands: Mapping[str, RowCommand]) -> argparse.ArgumentParser:
     stop.add_argument("plan")
     stop.add_argument("--now", action="store_true", help="区切りを待たずに中止する（未着手の行を中止にし、実行中のスプリントを中止させる）")
     stop.add_argument("--reason", required=True)
-    req = sub.add_parser("request").add_subparsers(dest="request_action", required=True).add_parser("close")
-    for arg in ("plan", "request"):
-        req.add_argument(arg)
-    req.add_argument("--reason", required=True)
-    req.add_argument("--level", choices=RELEASE_LEVELS, help="release_ready を閉じて組み直すときに上げる桁（省けば直前に指定した桁を保つ）")
+    _request_close_args(sub.add_parser("request").add_subparsers(dest="request_action", required=True).add_parser("close"))
     qn = sub.add_parser("question")
     qn.add_argument("plan")
     qn.add_argument("--wrapper", required=True, help="質問を出したレーンのラッパーの名前（NDF_RELAY_NAME）")

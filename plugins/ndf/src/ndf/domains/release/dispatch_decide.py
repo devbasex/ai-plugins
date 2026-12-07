@@ -17,24 +17,31 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import NamedTuple, Optional
 
 from ndf.contracts import facts
 from ndf.core.merge_approval import STALE_KIND
-from ndf.core.release_approval import SLOT_MERGE, SLOT_POST, DispatchIntent, DoneRecord
+from ndf.core.release_approval import (  # noqa: F401 取り消した主体の語と判定は dispatch とテストが dd から読む
+    HUMAN,
+    OPERATIONAL,
+    SLOT_MERGE,
+    SLOT_POST,
+    UNKNOWN,
+    DispatchIntent,
+    DoneRecord,
+    cancel_cause_of,
+)
 from ndf.core.release_config import PullState
 from ndf.domains.release.approval_decide import DispatchSlots, RunFacts, dispatch_of
-from ndf.domains.release.checks_decide import OUTCOMES
 
 # 待ちのフラグ（互いに排他。`PLAIN` はフラグの無い `dispatch-merge`）
 PLAIN, WAIT_RUN, WAIT_LISTED, WAIT_QUEUE = "", "wait_run", "wait_listed", "wait_queue"
 RECHECK, REDISPATCH, REOPEN, AFTER_CANCEL = "recheck", "redispatch", "reopen", "after_cancel"
 # `outputs.dispatch`
-# 実行の結論の取り消し（結論の区分の表で、区分が通過・失敗・待ちのどれでもない 1 行。`outputs.dispatch` の取り消しも同じ値）
-CANCELLED_CONCLUSION = next(r["id"] for r in facts.rows(OUTCOMES) if r["outcome"] not in ("passed", "failed", "pending"))
+# 実行の結論の取り消し（事実の表の区分から読む定義は `facts.ci_cancelled` の 1 つ。`outputs.dispatch` の取り消しも同じ値）
+CANCELLED_CONCLUSION = facts.ci_cancelled()
 DISPATCHED, RUNNING, DONE, QUEUED, CANCELLED = "dispatched", "running", "done", "queued", CANCELLED_CONCLUSION
 # `Action.kind`（`OK`・`STOPPED` は結果、ほかは `dispatch` が続ける行動）
 OK, STOPPED, SEND, WRITE_REOPEN = "ok", "stopped", "send", "write_reopen"
@@ -42,12 +49,9 @@ NEED_CAUSE, NEED_STATUS, KEEP_RUN, KEEP_LISTED = "need_cause", "need_status", "k
 # 停止の種別。`PENDING` は待ちの期限で、`dispatch` が `ci_pending` へ写す。上限の停止は `refused` にし、待ちの期限と見分ける
 STALE, PENDING, FAILED, REFUSED = STALE_KIND, "pending", "deploy_failed", "refused"
 LIMIT = REFUSED
-# 起動の応答の分け方（`response_kind`）と取り消した主体（`cancel_cause_of`）
+# 起動の応答の分け方（`response_kind`）。取り消した主体（`cancel_cause_of`）は耐久ワークフローと共有する `release_approval` が持つ
 REJECTED_RESPONSE, UNCERTAIN, RUN, ACCEPTED = "rejected", "uncertain", "run", "accepted"
-HUMAN, OPERATIONAL, UNKNOWN = "human", "operational", "unknown"
 COMPLETED = "completed"
-_HUMAN_NOTE = re.compile(r"^The run was canceled by @[^ ]+\.$")
-_OPERATIONAL_NOTES = ("has exceeded the maximum execution time of", "The runner has received a shutdown signal")
 
 
 class Flags(NamedTuple):
@@ -131,16 +135,6 @@ def pick_running(runs: Sequence[RunFacts], waiting: frozenset[str]) -> Optional[
         return None
     going = [r for r in pending if r.status not in waiting]
     return max(going if going else pending, key=lambda r: (r.created_at, r.run_id))
-
-
-def cancel_cause_of(annotations: Optional[Sequence[str]]) -> str:
-    """取り消されたジョブの注記から取り消した主体を決める。人の形が 1 つでもあれば人、時間の上限かランナーの停止の形だけなら
-    運用上の原因、読めない・無い・どの形にも合わなければ `unknown`（人が止めた場合と同じに扱う）。"""
-    if not annotations:
-        return UNKNOWN
-    if any(_HUMAN_NOTE.match(a) for a in annotations):
-        return HUMAN
-    return OPERATIONAL if any(n in a for a in annotations for n in _OPERATIONAL_NOTES) else UNKNOWN
 
 
 def _dl(deadline: Optional[str]) -> tuple[str, ...]:

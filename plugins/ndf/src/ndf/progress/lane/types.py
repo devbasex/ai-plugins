@@ -18,8 +18,13 @@ PAUSED = "paused"
 DONE_STATES = (COMPLETED, CANCELLED)
 # レーンの状態の語のうち、行の状態に無いもの（after 待ち）
 WAITING_AFTER = "waiting_after"
-# まとめたリリースが止まったことを知らせるリクエストの種類。閉じると `ready` が指すリクエストの起動の記録が空に戻る
+# まとめたリリースが止まったことを知らせるリクエストの種類。閉じると `ready` が指すリクエストの起動の記録は、打った回数を 0 に戻し、
+# 再開の項目（`RESUMED`）を付けて残る（結び付けた実行と後処理の結果を捨てずに、止まった所から実行し直す。#5119）
 RELEASE_STUCK = "release_stuck"
+RESUMED = "resumed"
+# 止まりを閉じるときに再開を指定した、取り消された実行の id（`ndf lanes request close --resume-run`）。この項目の実行の取り消しでは止めない。
+# 知らせを閉じるだけでは立たず、人が取り消した CD を再開の指示なしに起動し直さない（#5119 の r3-5）
+RESUMED_RUN = "resumed_run"
 # 起動の記録（`release_dispatched`）の `step` のうち、組み立ての起動の語。この記録は組み立ての開始の記録へ畳み、リクエストへは畳まない
 DISPATCH_ASSEMBLE = "assemble"
 # フェーズへの出入りの事象（#4050）。行がフェーズに入った・候補の全部が待った（レーン）と、待ちの知らせ（計画）

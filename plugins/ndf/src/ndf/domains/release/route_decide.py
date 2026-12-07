@@ -25,19 +25,16 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import NamedTuple, Optional
 
+from ndf.core import branch_strategy
 from ndf.core.branch_strategy import Strategy
+from ndf.core.merge_method import QUEUE
 from ndf.domains.release import names_decide
 
 
-class Route(NamedTuple):
-    """版上げの経路。`release_pr` が偽なら版上げの PR を作らない。`bump` が偽なら版数・タグ・Release を作らない。"""
-
-    release_pr: bool
-    bump: bool
-    source: str | None
-    target: str
-    sync: bool
-    collects_units: bool = False
+# 版上げの経路と、設定がまとめたリリースの対象かの理由は `core.branch_strategy` が持つ（`progress` も読む）
+Route = branch_strategy.Route
+route_of = branch_strategy.route_of
+bundle_unsupported = branch_strategy.bundle_unsupported
 
 
 class Landing(NamedTuple):
@@ -49,21 +46,6 @@ class Landing(NamedTuple):
     admin: bool
 
 
-def route_of(strategy: Strategy) -> Route:
-    """設定から版上げの経路を決める。"""
-    sec = strategy.section
-    rs = sec["release_strategy"]
-    prod, base = strategy.production, strategy.base
-    versioned = sec["release"]["version_store"]["kind"] != "none"
-    if sec["approval"]["target"] == "production_pr":
-        return Route(False, False, None, prod, False)
-    if rs == "merge_base_branch":
-        return Route(True, versioned, base, prod, True)
-    if rs == "release_branch":
-        return Route(True, True, prod, prod, True, collects_units=True)
-    return Route(True, True, prod, prod, False)
-
-
 def landing_of(strategy: Strategy) -> Landing:
     """本番の PR のマージの主体と方式。迂回は `method: direct` で `admin: true` のときだけ（#3672 の I6）。"""
     return Landing(
@@ -72,6 +54,43 @@ def landing_of(strategy: Strategy) -> Landing:
         strategy.merge_commit,
         strategy.merge_admin is True and strategy.merge_method == "direct",
     )
+
+
+def bundle_pull_unsupported(strategy: Strategy) -> Optional[str]:
+    """設定がまとめの PR（上げるユニットが無いまとめ。#5119）を作って入れる対象でなければ理由の文、対象なら None。
+
+    `bundle_unsupported` の対象のうち、`merge.method` が `merge-queue` の設定だけである。まとめの PR が版数を変えないことは、
+    本番へそのまま進むコミットとその第 1 親で確かめないと、確かめの後に本番ブランチが進んだときに外れる。両方を固定できるのは
+    キューの検査（`ndf ci queue-check` がグループのコミットで確かめる）だけで、`strict`・`direct` のマージの API は本番ブランチの
+    先頭を固定できず、早送りは PR の HEAD を固定できない（PR 5197 の r1-4・r1-6・r1-7・r1-21）。"""
+    why = bundle_unsupported(strategy)
+    if why is not None:
+        return why
+    if strategy.merge_method != QUEUE:
+        return (
+            f"merge.method が {strategy.merge_method} で、{QUEUE} でない（まとめの PR が版数を変えないことを、本番へ入るコミットで"
+            "確かめられるのはマージキューの検査だけ）。スプリントの PR を先にマージしてからまとめる"
+        )
+    return None
+
+
+def queue_commit_mismatch(strategy: Strategy, queue_method: Optional[str]) -> Optional[str]:
+    """`merge-queue` の設定で、キューのマージ方式 `queue_method`（規則の `merge_method`。`MERGE` など）が `merge.commit` と違えば、
+    キューの方式（小文字）。同じ・読めない・`merge-queue` でなければ None。
+
+    キューは自分のマージ方式でマージするので、設定の履歴の作り方と違えば投入の前に止める。投入（`land.ruleset_mismatch`）と
+    組み立て（`assembled_pulls.require_queue_takes_bundle`）が同じ規則で照らし、組み立ての時に通った PR が投入で拒まれないようにする
+    （PR 5197 の r6-7）。"""
+    if strategy.merge_method != QUEUE or not queue_method:
+        return None
+    got = queue_method.lower()
+    return got if got != strategy.merge_commit else None
+
+
+def is_bundle_pull(strategy: Strategy, head_ref: str) -> bool:
+    """PR をまとめの PR として扱うか。ブランチ名がまとめの書式で、設定がまとめの PR の対象（`bundle_pull_unsupported`）のときだけ真。
+    ブランチ名だけでは決めない（対象外の設定でリリース記録を省く例外を効かせない）。"""
+    return names_decide.is_bundle_branch(head_ref) and bundle_pull_unsupported(strategy) is None
 
 
 # `release.cd.merge_on` の値のうち、承認の後に CD の workflow を `dispatch-merge` で起動するもの
@@ -92,12 +111,14 @@ def unhandled_reason(strategy: Strategy, production: str, base_ref: str, head_re
     """CD の workflow が PR（マージ先 `base_ref`・head `head_ref`）を扱わない理由（`release-steps approval-check` と同じ規則）。
     扱うなら None。`production` は本番ブランチ（`approval-check` は workflow が渡す値、`cd_handles` は設定の値）。
 
-    `trunk` ではスプリントの PR も本番宛てになる。承認を取るのは版上げの PR（head がリリースブランチの書式）だけである（#3672）。"""
+    `trunk` ではスプリントの PR も本番宛てになる。承認を取るのは版上げの PR（head がリリースブランチの書式）と、まとめの PR
+    （`is_bundle_pull`。#5119）だけである（#3672）。まとめの PR も承認の対象なので、`approval-check` と主体の決定（`merger_of`）が
+    同じ規則で扱い、承認のコメントで CD が起動する設定ではまとめの PR も CD が入れる。"""
     if base_ref != production:
         return f"本番ブランチ {production} 宛てでない（{base_ref}）"
     formats = names_decide.formats_of(strategy.section["release"])
-    if strategy.release_strategy == "trunk" and not formats.is_release_branch(head_ref):
-        return f"版上げの PR でない（head {head_ref}。リリースブランチの書式 {formats.branch} に合わない）"
+    if strategy.release_strategy == "trunk" and not formats.is_release_branch(head_ref) and not is_bundle_pull(strategy, head_ref):
+        return f"版上げの PR でもまとめの PR でもない（head {head_ref}。リリースブランチの書式 {formats.branch} に合わない）"
     return None
 
 

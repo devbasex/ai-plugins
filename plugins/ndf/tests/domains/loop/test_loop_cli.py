@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 import pytest
 
+from ndf import contracts
 from ndf.contracts import result
 from ndf.domains.loop import cli as loop_cli
 from ndf.domains.loop import control_decide as ctl
@@ -158,6 +159,103 @@ def test_close_plan_accepts_every_pace_of_the_context_schema(
 ) -> None:
     loop_cli.main(["--cwd", str(tmp_path), "close-plan", "--pace", pace, "--route", "none"])  # git のリポジトリは要らない
     assert last_result(capsys.readouterr().out)["status"] == "ok"
+
+
+@pytest.mark.parametrize(
+    ("context", "bundle"),
+    [
+        ({"pr": 30, "release_bundle": "900"}, 900),  # まとめの PR で入った
+        ({"pr": 30, "release_bundle": "900", "release_pr": "41"}, None),  # リリース記録の PR があればまとめとして扱わない
+        ({"pr": 30}, None),  # まとめでない
+    ],
+)
+def test_5119_close_plan_reads_the_bundle_from_the_context(
+    loop: Callable[..., dict], monkeypatch: pytest.MonkeyPatch, context: dict, bundle: Any
+) -> None:
+    """--machine の文脈から、まとめの PR の番号を読んで metrics の bundle に渡す（閉じる順と記録番号の判定は test_loop_sprint_decide）。"""
+    seen: list[str] = []
+    monkeypatch.setattr(loop_cli.command, "read_own_current", lambda cwd, machine_id: seen.append(machine_id) or machine_id)
+    monkeypatch.setattr(loop_cli.command, "machine_context", lambda current: context)
+    got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "m1")
+    assert seen == ["m1"] and got["metrics"].get("bundle") == bundle
+
+
+@pytest.mark.parametrize("raw", ["0", "abc", "-3", "1.5"])
+def test_5119_close_plan_stops_on_a_bundle_that_is_not_a_positive_pr_number(
+    loop: Callable[..., dict], monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    """文脈の release_bundle が正の PR 番号でなければ、番号に変えずに停止の結果を返す（r1-13）。"""
+    monkeypatch.setattr(loop_cli.command, "read_own_current", lambda cwd, machine_id: machine_id)
+    monkeypatch.setattr(loop_cli.command, "machine_context", lambda current: {"pr": 30, "release_bundle": raw})
+    got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "m1")
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "precondition"
+
+
+@pytest.mark.parametrize(("raw", "ok"), [("5212", True), ("5212\n", False), ("0", False)])
+def test_5119_the_context_schema_takes_the_same_bundle_numbers_as_close_plan(raw: str, ok: bool) -> None:
+    """文脈のスキーマが受け取る release_bundle は、close-plan が PR 番号として読める値と同じ（末尾の改行も断る。r3-14）。"""
+    from ndf.contracts import internal
+
+    assert (not contracts.schema_errors({"release_bundle": raw}, internal.CONTEXT)) is ok
+
+
+def _bundle_of(monkeypatch: pytest.MonkeyPatch, context: dict) -> Any:
+    monkeypatch.setattr(loop_cli.command, "read_own_current", lambda cwd, machine_id: machine_id)
+    monkeypatch.setattr(loop_cli.command, "machine_context", lambda current: context)
+    return loop_cli.machine_bundle(Path("."), "m1")
+
+
+@pytest.mark.parametrize(("raw", "number"), [("1", 1), ("900", 900), ("5212", 5212), ("123456789012", 123456789012), (900, 900)])
+def test_i012_machine_bundle_reads_positive_decimal_numbers(monkeypatch: pytest.MonkeyPatch, raw: Any, number: int) -> None:
+    """正の整数の 10 進の文字列は int で返す。整数の値も 10 進の文字列として読む（今の振る舞い）。"""
+    assert _bundle_of(monkeypatch, {"pr": 30, "release_bundle": raw}) == number
+
+
+@pytest.mark.parametrize("raw", ["900\n", "900\r", "\n900", " 900", "900 ", "0900", "+900", "１２", "9e2", "0x10", -3])
+def test_i012_machine_bundle_refuses_what_the_context_schema_refuses(monkeypatch: pytest.MonkeyPatch, raw: Any) -> None:
+    """改行・空白・先頭の 0・符号・全角数字・指数・16 進などは番号に変えず model.Refused で断る（文脈のスキーマと同じ形だけ読む）。"""
+    with pytest.raises(loop_cli.model.Refused, match="release_bundle"):
+        _bundle_of(monkeypatch, {"pr": 30, "release_bundle": raw})
+
+
+@pytest.mark.parametrize("raw", ["900\n", " 900", "0900", "１２"])
+def test_i012_the_context_schema_refuses_the_same_bundle_strings(raw: str) -> None:
+    """machine_bundle が断る文字列は、文脈のスキーマも断る（置き換えの前後で受ける値の集合が同じ）。"""
+    from ndf.contracts import internal
+
+    assert contracts.schema_errors({"release_bundle": raw}, internal.CONTEXT)
+
+
+def test_i012_machine_bundle_without_an_id_does_not_read_the_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ID が無ければ文脈を読まずに None。"""
+
+    def boom(*_: Any) -> Any:
+        raise AssertionError("文脈を読んだ")
+
+    monkeypatch.setattr(loop_cli.command, "read_own_current", boom)
+    monkeypatch.setattr(loop_cli.command, "machine_context", boom)
+    assert loop_cli.machine_bundle(Path("."), None) is None
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        {"pr": 30},
+        {"pr": 30, "release_bundle": "abc", "release_pr": "41"},
+        {"pr": 30, "release_bundle": ""},
+        {"pr": 30, "release_bundle": 0},
+        {"pr": 30, "release_bundle": None},
+    ],
+)
+def test_i012_machine_bundle_does_not_check_the_bundle_unless_unrecorded(monkeypatch: pytest.MonkeyPatch, context: dict) -> None:
+    """まとめで入ったリリースでなければ（release_pr がある・release_bundle が無いか偽の値）、番号の形を確かめずに None。"""
+    assert _bundle_of(monkeypatch, context) is None
+
+
+def test_5119_close_plan_stops_when_the_machine_is_unreadable(loop: Callable[..., dict]) -> None:
+    """読めないステートマシンの ID は、まとめかを決めずに止まる（記録を探す並びで黙って進めない）。"""
+    got = loop("close-plan", "--pace", "auto", "--route", "promote", "--machine", "missing")
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "precondition"
 
 
 def test_step_loop_tool_is_the_cli_name() -> None:

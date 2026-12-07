@@ -13,9 +13,12 @@ def tracked_files(g: Git, commit: str) -> list[str]:
     return nul_paths(g.run("ls-tree", "-r", "--name-only", "-z", commit))
 
 
-def untracked_paths(g: Git, *paths: str) -> list[str]:
-    """未追跡のパス（無視するものも含む）。`paths` を渡すと、その下だけ。入れ子のリポジトリは末尾が `/` になる。"""
-    return nul_paths(g.run("ls-files", "--others", "-z", "--", *paths))
+def untracked_paths(g: Git, *paths: str, directories: bool = False) -> list[str]:
+    """未追跡のパス（無視するものも含む）。`paths` を渡すと、その下だけ。入れ子のリポジトリは末尾が `/` になる。
+
+    `directories` が真なら、未追跡のディレクトリは中を並べずディレクトリ 1 件（末尾が `/`。空のディレクトリも含む）で返す。
+    """
+    return nul_paths(g.run("ls-files", "--others", *(["--directory"] if directories else []), "-z", "--", *paths))
 
 
 def untracked_in_the_way(g: Git, commit: str, since: Optional[str] = None) -> list[str]:

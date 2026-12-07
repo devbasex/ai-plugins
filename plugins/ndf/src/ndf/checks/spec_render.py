@@ -365,6 +365,8 @@ def _arg_text(arg: Arg) -> str:
     elif others:
         need = f"{'・'.join(others)} と合わせてどれか 1 つが必須"
     parts = [kind, need] + (["位置"] if arg.positional else [])
+    if arg.excludes:
+        parts.append(f"{'・'.join(code(n) for n in arg.excludes)} と一緒に指定しない")
     if arg.default is not None:
         parts.append(f"既定 {_value(arg.default)}")
     if arg.choices:
