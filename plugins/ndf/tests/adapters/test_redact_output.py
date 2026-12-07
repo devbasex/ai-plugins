@@ -150,3 +150,55 @@ def test_an_environment_secret_inside_a_url_parameter_is_hidden_in_full(monkeypa
     monkeypatch.setenv("EXAMPLE_SECRET", "abcdefghijk;restofvalue")
     got = redact_output("https://example.com/p?sig=abcdefghijk;restofvalue")
     assert "restofvalue" not in got and "abcdefghijk" not in got
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"> X-Auth: Bearer {PLAIN}",
+        f'{{"bearer": "{PLAIN}"}}',
+        f"tool --bearer {PLAIN}",
+        f'curl --cookie "sid={PLAIN}" https://example.test',
+        f"curl -sb sid={PLAIN} https://example.test",
+        f"curl -H 'X-Custom: 'Bearer\\ {PLAIN} https://example.test",
+        f"https://example.test/?a=1;sig={PLAIN}",
+        f"https://example.test/#/callback?code={PLAIN}&state=abc",
+        f"curl 'https://example.test/?sig=abc'\\''{PLAIN}'",
+        f"-https://example.test/?sig={PLAIN}",
+        f"https://example.test/?r=https://x.test/cb?code={PLAIN}",
+    ],
+    ids=[
+        "curl-verbose-header",
+        "json-bearer",
+        "bearer-option",
+        "cookie-long",
+        "cookie-short",
+        "concatenated-header",
+        "semicolon-signature",
+        "fragment-query-code",
+        "escaped-apostrophe-in-url",
+        "diff-removed-line",
+        "nested-url",
+    ],
+)
+def test_round_ten_credential_forms_are_hidden(text):
+    """PR 5366 の r10-1〜r10-7。"""
+    assert PLAIN not in redact_output(text)
+
+
+def test_a_cookie_file_and_a_plain_header_stay():
+    text = 'curl -b cookies.txt -H "Accept: application/json" https://example.test'
+    assert redact_output(text) == text
+
+
+def test_redact_keeps_non_secret_inputs_that_are_read_back():
+    """耐久ワークフローの記録などが読み戻す `redact` は、資格情報でない入力を書き換えない（r10-8）。"""
+    from ndf.adapters.run_log import redact
+
+    assert redact("https://example.test/inventory?code=ABC123", []) == "https://example.test/inventory?code=ABC123"
+
+
+def test_many_nested_urls_are_read_once():
+    """URL の候補が続いても、区間を読み直さない（r10-9・r10-10）。時間ではなく結果で確かめる。"""
+    text = "https://a.test/?" + "&".join(f"u{i}=https://b.test/p?sig={PLAIN}{i}" for i in range(800))
+    assert PLAIN not in redact_output(text)

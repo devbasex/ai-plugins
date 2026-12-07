@@ -205,6 +205,12 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
         "curl --proxy-user user:leaked-value https://example.com",
         "curl -H 'X-Auth: Basic leaked' https://example.com",
         "https://example.com/cb?code=leaked-value",
+        "> X-Auth: Bearer leaked-value",
+        'curl --cookie "sid=leaked-value" https://example.com',
+        "curl -H 'X-Custom: 'Bearer\\ leaked-value https://example.com",
+        "https://example.com/?a=1;sig=leaked-value",
+        "https://example.com/#/callback?code=leaked-value&state=abc",
+        "-https://example.com/?sig=leaked-value",
     ],
     ids=[
         "token-shape",
@@ -241,6 +247,12 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
         "proxy-user-long",
         "short-basic-credential",
         "oauth-code-without-state",
+        "curl-verbose-header",
+        "cookie",
+        "concatenated-header",
+        "semicolon-signature",
+        "fragment-query-code",
+        "diff-removed-line",
     ],
 )
 def test_a_line_holding_a_credential_is_neither_kept_nor_shown(tmp_path, line):

@@ -59,7 +59,7 @@ SECRET_SHAPES = (
     (re.compile(r"(?i)(?:\b|(?<=-H))((?:proxy-)?authorization\s*[:=]\s*)[^\r\n]+"), r"\1" + MASK),
 )
 # 資格情報を表す名前（オプション・JSON のキー・環境変数の代入の名前に含まれれば、その値を伏せる）
-_CRED = r"(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?)"
+_CRED = r"(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?|bearer)"
 # シェルの 1 語の値（#5007 の r5-1）: 二重引用符の中（`\` のエスケープを含む）・単引用符の中・引用符の外のエスケープ（`\ ` など）・
 # 引用符の外の字をつなげたもの。閉じない引用符・末尾の単独の `\`・`$(`・`${`・バッククォートのように値の終わりを
 # 決められなければ、文字列の終わりまでを値にする（r9-1。展開の中の空白で値を打ち切らない）
@@ -80,10 +80,10 @@ STRUCTURED_SECRETS = (
         + ")"
     ),
 )
-# 行の先頭か引用符の直後に書いた、認証方式を付けたヘッダーの値（`X-Auth: Bearer <値>`・`'X-Auth: Basic <値>'`）。値の長さでは
-# 除かない。ヘッダーの位置を求めるのは、パスの中の語（`docs/Bearer authentication.md`）と分けるため。開始位置を行の先頭と
-# 引用符の直後に限り、長い英数字の並びを 1 字ずつずらして走査し直さない
-AUTH_SCHEME_HEADER = re.compile(r"(?im)(?:^[ \t]*|(?<=[\"']))[A-Za-z0-9_-]+:[ \t]*(?:bearer|basic)[ \t]+([^\s\"']+)")
+# 行の先頭（curl -v の送受信の印 `> `・`< `・`* ` の後ろを含む）か引用符の直後に書いた、認証方式を付けたヘッダーの値
+# （`X-Auth: Bearer <値>`・`> X-Auth: Basic <値>`）。値の長さでは除かない。ヘッダーの位置を求めるのは、パスの中の語
+# （`docs/Bearer authentication.md`）と分けるため。開始位置をこれらに限り、長い英数字の並びを 1 字ずつずらして走査し直さない
+AUTH_SCHEME_HEADER = re.compile(r"(?im)(?:^[ \t]*(?:[<>*][ \t]*)?|(?<=[\"']))[A-Za-z0-9_-]+:[ \t]*(?:bearer|basic)[ \t]+([^\s\"']+)")
 # curl のヘッダーの引数（`-H <ヘッダー>`・`-sH<ヘッダー>` のように短いオプションに続けたもの・`--header=<ヘッダー>`）。値はシェルの 1 語
 CURL_HEADER = re.compile(r"(?<![\w/-])(?:-[A-Za-z]*?H[ \t]*|--header(?:[ \t]*=[ \t]*|[ \t]+))(?=\S)(" + _SHELL_WORD + ")")
 # 値を伏せるヘッダーの名前（`X-Access-Token`・`X-Auth`・`Cookie` など）と、名前によらず値を伏せる認証方式
@@ -92,12 +92,19 @@ _AUTH_SCHEME = re.compile(r"(?i)(?:bearer|basic|digest|negotiate)[ \t]+\S")
 # curl のサーバーとプロキシの利用者名とパスワード（`-u <名前>:<パスワード>`・`-su ...`・`-U ...`・`--user=...`・`--proxy-user ...`）。
 # 値はシェルの 1 語で、`:` を含むときだけ伏せる（`git push -u origin` の値は伏せない）
 CURL_USER = re.compile(r"(?<![\w/-])(?:-[A-Za-z]*?[uU][ \t]*|--(?:proxy-)?user(?:[ \t]*=[ \t]*|[ \t]+))(?!-)(?=\S)(" + _SHELL_WORD + ")")
+# curl の Cookie（`-b <値>`・`-sb <値>`・`--cookie <値>`）。curl は `=` を含む値を Cookie そのもの、含まない値をファイル名として
+# 読むので、`=` を含むときだけ伏せる
+CURL_COOKIE = re.compile(r"(?<![\w/-])(?:-[A-Za-z]*?b[ \t]*|--cookie(?:[ \t]*=[ \t]*|[ \t]+))(?!-)(?=\S)(" + _SHELL_WORD + ")")
 # curl の OAuth のトークン（`--oauth2-bearer <値>`）。トークンは `-` で始まりうるので、値の先頭の `-` を除かない
 CURL_OAUTH2_BEARER = re.compile(r"(?<![\w-])--oauth2-bearer(?:[ \t]*=[ \t]*|[ \t]+)(?=\S)(" + _SHELL_WORD + ")")
-# URL の始まり（スキームと `://`）。開始位置をスキームの先頭に限る
-_URL_START = re.compile(r"(?i)(?<![A-Za-z0-9+.-])[a-z][a-z0-9+.-]*://")
-# 引用符で囲まない URL の続き（空白・引用符・山かっこ・バッククォートの前まで）
-_URL_REST = re.compile(r"[^\s\"'<>`]*")
+# URL の始まり（スキームと `://`）。開始位置をスキームの先頭に限る。スキームの字に `-` を数えないので、差分の削除行の印
+# （`-https://...`）の後ろも URL の始まりになる
+_URL_START = re.compile(r"(?i)(?<![A-Za-z0-9+.])[a-z][a-z0-9+.]*://")
+# URL のパラメーターの名前（`?`・`#`・`&`・`;` の後ろから `=` まで）。フラグメントの中のクエリ（`#/cb?code=`）と、値の中の
+# 入れ子の URL のパラメーターも、同じ 1 回の走査で拾う
+_URL_PARAM_NAME = re.compile(r"[?#&;]([^=?#&;\s]*)=")
+# パラメーターの値の終わり（次の `&`・`#`）。値の中の `;` では打ち切らない
+_URL_VALUE_END = re.compile(r"[&#]")
 # 値を伏せるパラメーターの名前（パーセントエンコードを戻し、小文字にした名前）。署名付き URL の署名（`X-Amz-Signature`・`sig`）と、
 # OAuth の認可コード（`code`。認可応答に `state` が無いこともあるので、`state` の有無によらない。RFC 6749 の 4.1.2）を含む
 _CRED_PARAM = re.compile(r"(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?|signature)|^(?:sig|code)$")
@@ -191,8 +198,7 @@ def replace_spans(text: str, spans: list[tuple[int, int, str]]) -> str:
 
 
 def _mask(text: str, secrets: list[str]) -> str:
-    spans = union_spans(secret_spans(text, secrets) + credential_spans(text))
-    return replace_spans(text, [(start, end, MASK) for start, end in spans])
+    return replace_spans(text, [(start, end, MASK) for start, end in secret_spans(text, secrets)])
 
 
 def redact(value: Any, secrets: Optional[list[str]] = None) -> Any:
@@ -214,66 +220,113 @@ def redact(value: Any, secrets: Optional[list[str]] = None) -> Any:
     return _mask(value if isinstance(value, str) else str(value), secrets)
 
 
-def _url_end(text: str, start: int) -> int:
-    """`start` から始まる URL の終わり。引用符の直後に始まる URL は、同じ引用符か行の終わりまでを URL とする（URL の中の別の
-    引用符・`;` で打ち切らない）。"""
-    quote = text[start - 1] if start > 0 and text[start - 1] in "\"'" else ""
-    if not quote:
-        match = _URL_REST.match(text, start)
-        return match.end() if match else start
-    ends = [at for at in (text.find(quote, start), text.find("\n", start)) if at >= 0]
-    return min(ends, default=len(text))
+def _shell_word_end(text: str, start: int, quote: str) -> int:
+    """`start` から始まるシェルの 1 語の終わり。引用とエスケープでつないだ部分（`'a'\\''b'`）も同じ語に数え、展開はしない。
+    `quote` は `start` の時点で開いている引用符（無ければ空）。閉じない引用符は、行の終わりまでを語とする。"""
+    at, size = start, len(text)
+    while at < size:
+        ch = text[at]
+        if quote == "'":
+            close = text.find("'", at)
+            newline = text.find("\n", at, size if close < 0 else close)
+            if close < 0 or newline >= 0:
+                return size if newline < 0 else newline
+            at, quote = close + 1, ""
+        elif quote == '"':
+            if ch == "\n":
+                return at
+            if ch == '"':
+                quote = ""
+            at += 2 if ch == "\\" else 1
+        elif ch in " \t\r\n":
+            return at
+        elif ch in "'\"":
+            at, quote = at + 1, ch
+        else:
+            at += 2 if ch == "\\" else 1
+    return size
 
 
 def _url_param_spans(text: str, begin: int, end: int) -> list[tuple[int, int]]:
-    """URL（`text[begin:end]`）のクエリとフラグメントのうち、資格情報の値の範囲。パラメーターを `&` で 1 回ずつ分けて読む。"""
-    url = text[begin:end]
-    query, fragment = url.find("?"), url.find("#")
-    parts = [(fragment + 1, len(url))] if fragment >= 0 else []
-    if query >= 0 and (fragment < 0 or query < fragment):
-        parts.append((query + 1, fragment if fragment >= 0 else len(url)))
-    spans = []
-    for first, last in parts:
-        at = first
-        for param in url[first:last].split("&"):
-            eq = param.find("=")
-            if 0 < eq < len(param) - 1 and _CRED_PARAM.search(urllib.parse.unquote(param[:eq]).lower()):
-                spans.append((begin + at + eq + 1, begin + at + len(param)))
-            at += len(param) + 1
+    """URL（`text[begin:end]`）のパラメーターのうち、資格情報の値の範囲（次の `&`・`#` まで）。区間を前から 1 回だけ読む。"""
+    spans: list[tuple[int, int]] = []
+    boundary = begin - 1
+    for m in _URL_PARAM_NAME.finditer(text, begin, end):
+        if not _CRED_PARAM.search(urllib.parse.unquote(m.group(1)).lower()):
+            continue
+        if boundary < m.end():
+            found = _URL_VALUE_END.search(text, m.end(), end)
+            boundary = found.start() if found else end
+        spans.append((m.end(), boundary))
     return spans
 
 
+def _shell_unquote(word: str) -> tuple[str, list[int]]:
+    """シェルの 1 語の引用とエスケープを解いた字と、各字の原文の位置。`$`・バッククォートの展開はしない。"""
+    chars: list[str] = []
+    where: list[int] = []
+    at, quote = 0, ""
+    while at < len(word):
+        ch = word[at]
+        if quote == "'" and ch == "'" or quote == '"' and ch == '"':
+            at, quote = at + 1, ""
+            continue
+        if not quote and ch in "'\"":
+            at, quote = at + 1, ch
+            continue
+        escaped = ch == "\\" and at + 1 < len(word) and (not quote or quote == '"' and word[at + 1] in '"\\$`')
+        if escaped:
+            at += 1
+        chars.append(word[at])
+        where.append(at)
+        at += 1
+    return "".join(chars), where
+
+
 def _header_value_span(m: re.Match[str]) -> Optional[tuple[int, int]]:
-    """curl のヘッダーの引数（`CURL_HEADER` の群 1）のうち、伏せる値の範囲。名前が資格情報を表すか、値が認証方式で始まるとき。"""
-    word, base = m.group(1), m.start(1)
-    colon = word.find(":")
+    """curl のヘッダーの引数（`CURL_HEADER` の群 1）のうち、伏せる値の範囲。引用とエスケープを解いたヘッダーで、名前が資格情報を
+    表すか、値が認証方式で始まるときに、値の始まりから語の終わりまでを返す。"""
+    decoded, where = _shell_unquote(m.group(1))
+    colon = decoded.find(":")
     if colon < 0:
         return None
     start = colon + 1
-    while start < len(word) and word[start] in " \t":
+    while start < len(decoded) and decoded[start] in " \t":
         start += 1
-    end = len(word) - 1 if len(word) > 1 and word[0] in "\"'" and word[-1] == word[0] else len(word)
-    if start >= end:
+    if start >= len(decoded):
         return None
-    if _CRED_HEADER.search(word[:colon]) or _AUTH_SCHEME.match(word, start):
-        return base + start, base + end
+    if _CRED_HEADER.search(decoded[:colon]) or _AUTH_SCHEME.match(decoded, start):
+        return m.start(1) + where[start], m.end(1)
     return None
+
+
+def _url_spans(text: str) -> list[tuple[int, int]]:
+    """文の中の URL（シェルの 1 語の終わりまで）の資格情報の値の範囲。前の URL の区間に含まれる URL の始まりは読み直さない。"""
+    spans: list[tuple[int, int]] = []
+    covered = 0
+    for m in _URL_START.finditer(text):
+        if m.start() < covered:
+            continue
+        before = text[m.start() - 1] if m.start() > 0 else ""
+        covered = _shell_word_end(text, m.start(), before if before in "'\"" else "")
+        spans += _url_param_spans(text, m.start(), covered)
+    return spans
 
 
 def credential_spans(text: str) -> list[tuple[int, int]]:
     """トークンの形に当たらない資格情報の値の範囲（原文の上の位置。重なりは和にまとめる）。認証方式を付けたヘッダーの値・
-    curl のヘッダーの引数・curl のサーバーとプロキシの利用者名とパスワード・curl の OAuth のトークン・URL のクエリと
-    フラグメントの資格情報（デコードした名前で判定）。
+    curl のヘッダー・利用者名とパスワード・Cookie・OAuth のトークンの引数・URL のパラメーターの資格情報（デコードした名前で判定）。
 
-    ログへ書く前に伏せる処理（`redact`・`redact_output`）と、計画へ同期する一覧の検査（`progress.plan.merge_sync`）が
-    同じ判定を使う。どの規則も開始位置を区切りの直後に限り、入力の長さに比例する時間で済ませる。
+    表示とログに書く前に伏せる処理（`redact_output`）と、計画へ同期する一覧の検査（`progress.plan.merge_sync`）が同じ判定を
+    使う。耐久ワークフローの記録などが実行の入力を読み戻す `redact` には使わない（資格情報でない値まで書き換えるため）。
+    どの規則も開始位置を区切りの直後に限り、入力の長さに比例する時間で済ませる。
     """
     spans = [m.span(1) for m in AUTH_SCHEME_HEADER.finditer(text)]
     spans += [span for m in CURL_HEADER.finditer(text) if (span := _header_value_span(m))]
-    spans += [m.span(1) for m in CURL_USER.finditer(text) if ":" in m.group(1)]
+    spans += [m.span(1) for m in CURL_USER.finditer(text) if ":" in _shell_unquote(m.group(1))[0]]
+    spans += [m.span(1) for m in CURL_COOKIE.finditer(text) if "=" in _shell_unquote(m.group(1))[0]]
     spans += [m.span(1) for m in CURL_OAUTH2_BEARER.finditer(text)]
-    for m in _URL_START.finditer(text):
-        spans += _url_param_spans(text, m.start(), _url_end(text, m.start()))
+    spans += _url_spans(text)
     return union_spans([(start, end) for start, end in spans if start < end])
 
 
