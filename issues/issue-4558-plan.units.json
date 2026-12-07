@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "issues": [
+    4558
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "変えてはいけない行の終わりの振る舞いを縛る退行テスト",
+      "files": [
+        "plugins/ndf/tests/progress/test_lane.py"
+      ],
+      "lines": 70,
+      "criteria": [
+        "4558:5",
+        "4558:6",
+        "4558:7"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "レーンの行に無い ID を受け口で断る",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_lane_row_of",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_row_end",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_row_resumed",
+        "plugins/ndf/tests/progress/test_plan.py"
+      ],
+      "lines": 110,
+      "criteria": [
+        "4558:1",
+        "4558:2",
+        "4558:3",
+        "4558:4"
+      ],
+      "after": [
+        "T1"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "行に無い ID の断り",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    }
+  ]
+}
