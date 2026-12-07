@@ -101,7 +101,8 @@ plugins/ndf/
 | `new_identifiers` | `held_fix.py` | 新設 | `new_identifiers(added: Sequence[str], known: Sequence[str]) -> list[str]` | 足した行の識別子（URL・ホスト名・IP アドレス・メールアドレス・絶対パス・`owner/name`）のうち、`known` の本文に無いものを返す |
 | `commit_blobs` | `held_fix.py` | 新設 | `commit_blobs(g: git.Git, scratch: Path, head: str, blobs: Mapping[str, str], message: str) -> str` | 一時のインデックスに `head` の tree を読み、候補のパスだけを blob に差し替えてコミットを作る |
 | `write_bundle` | `held_fix.py` | 新設 | `write_bundle(g: git.Git, scratch: Path, path: Path, commit: str, base_tip: str) -> None` | 作業場所のオブジェクトを共有する一時の bare リポジトリ（`scratch` の下）の HEAD を `commit` にし、`git bundle create <path> HEAD --not <base_tip>` で bundle を書く |
-| `advance` | `held_fix.py` | 新設 | `advance(g: git.Git, commit: str, old_head: str, paths: Sequence[str], old_index: Sequence[str]) -> None` | 候補のパスのインデックスが `old_index` と同じかを確かめてから `git update-ref HEAD <commit> <old_head>` を打ち、その後もう一度確かめてから、候補のパスのインデックスだけを新しい HEAD にそろえる |
+| `advance` | `held_fix.py` | 新設 | `advance(g: git.Git, scratch: Path, commit: str, old_head: str, paths: Sequence[str], old_index: Sequence[str]) -> None` | インデックスのロック（`index_locked`）を取り、その下で、候補のパスのインデックスが `old_index` と同じかの照合、`git update-ref HEAD <commit> <old_head>`、候補のパスのインデックスの更新を順に行う |
+| `index_locked` | `held_fix.py` | 新設（コンテキストマネージャ） | `index_locked(g: git.Git, scratch: Path) -> ContextManager[Path]` | 作業場所のインデックスのロックファイル（`<git-dir>/index.lock`）を排他で作り、インデックスの写しのパスを渡す。正常に抜けたら写しをロックファイルへ書いてインデックスへ置き換え、例外で抜けたらロックファイルを消す |
 | `push_fixed` | `gate.py` | 変更 | 変えない | 再レビュー待ちの行に `gate`・`pr`・`state_dir` を足す（成功の経路の行も、新しい `pending_review` で選ばれるようにする） |
 | `_push_head` | `gate.py` | 変更 | `_push_head(run: Run, commit: str = "HEAD") -> None` | `commit` を、`_push_refs`（同じスプリントの #4912 の実装で新設する関数）が返すブランチすべてへ送る |
 
@@ -129,7 +130,12 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 - `advance`
   - 事後条件: 候補の外のインデックスと作業ファイルは呼ぶ前と同じである
   - インデックスの旧値も確かめるのは、HEAD の旧値つきの更新では、候補のパスのインデックスへの並行の更新を見分けられないためである。確認の途中で利用者が候補の文書を `git add` し、その後に作業ファイルをさらに直すと、HEAD は同じままである。このとき候補のパスのインデックスを新しい HEAD にそろえると、利用者がステージした版が消える
-  - 候補のパスのインデックスが `old_index` と違えば、インデックスを上書きせずに `IndexMoved`（違ったパスを持つ）を上げる。HEAD を進める前に違えば HEAD も動かさない。HEAD を進めた後に違えば HEAD は進めたままにし、インデックスだけを残す（次の `retry` の `fix_index` が同じ確かめをする）
+  - 照合と更新は、同じインデックスのロックの下で行う。照合してからロックを取らずに書き換えると、照合と書き換えの間に終わった `git add` を見落とし、ステージした版を上書きするためである。手順は次のとおりである
+    1. `<git-dir>/index.lock` を排他（`O_CREAT|O_EXCL`）で作る。git の `add`・`update-index` も同じファイルを排他で作るので、ロックを持つ間は利用者のステージが入らない。すでにあれば、ほかの git の操作の途中なので、何も変えずに `precondition` で止める
+    2. インデックスを `scratch` の下の写しへコピーし、`GIT_INDEX_FILE=<写し>` で `git ls-files -s -- <候補>` を読み、`old_index` と照合する
+    3. 照合が合えば `git update-ref HEAD <commit> <old_head>` を打ち、`GIT_INDEX_FILE=<写し>` で候補のパスの行だけを新しい HEAD の blob にそろえる（`git update-index --index-info`）
+    4. 写しをロックファイルへ書き、ロックファイルをインデックスへ置き換える（`os.replace`。git がインデックスを書くときと同じ手順）
+  - 候補のパスのインデックスが `old_index` と違えば、ロックファイルを消し、インデックスを上書きせずに `IndexMoved`（違ったパスを持つ）を上げる。HEAD を進める前に違えば HEAD も動かさない。HEAD を進めた後に違えば HEAD は進めたままにし、インデックスだけを残す（次の `retry` の `fix_index` が同じ確かめをする）
 
 ### 異常系の処理
 
@@ -140,6 +146,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `commit_blobs` | コミットを作れない | git の失敗 | `git.GitError` | 呼び手へ上げる（`precondition`） | `precondition` | 作業場所は動いていないので `retry` で手順 2 から |
 | `write_bundle` | bundle を書けない | 保存先の権限・git の失敗 | 終了コード | 呼び手へ上げる（`precondition`）。一時の bare リポジトリは消す | `precondition` | HEAD を進める前なので作業場所は動いていない。`retry` で決定 1 の手順 2 から |
 | `advance` | `update-ref` が断る | HEAD が手順 1 の後に動いた | git の終了コード | `precondition` で止める。bundle は残す | `precondition` | `retry` で決定 3 の手順 2 が見分ける |
+| `advance`・`fix_index` | インデックスのロックファイルがすでにある | 利用者かほかの処理が git の操作の途中 | `index_locked` の排他の作成の失敗 | 何も変えずに `precondition` で止める。bundle は残す | `precondition`。停止の理由に、git の操作を終えてから `retry` する手順 | 操作を終えてから `retry` |
 | `advance`・`fix_index` | 候補のパスのインデックスが記録と違う | 利用者が確認の途中か中断の後に候補の文書をステージした | `IndexMoved` | インデックスを上書きせずに `precondition` で止める。bundle は残す | `precondition`。停止の理由に、ステージした版を確かめるか退避してから `retry` する手順と、文書の相対パス | 利用者がステージした版を確かめるか退避してから `retry` |
 | `_push_head` | 拒まれる | 宛先が先へ進んだ | git の終了コード | 行と bundle を残して `incomplete` で止める（決定 1 の手順 6） | `incomplete`。停止の理由にコミットの SHA | `retry` で決定 3 の手順 4 が取り込む |
 
@@ -184,6 +191,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `new_identifiers` | PR にも要求仕様書にも無いホスト名を返す | 同じ識別子が `known` にあれば返さない | — |
 | `commit_blobs`・`advance` | 作ったコミットの親が元の HEAD で、候補だけが変わる | 候補の外のインデックスと作業ファイルが呼ぶ前と同じ | 手順 1 の後に HEAD が動くと `advance` が断る。手順 1 の後に候補の文書を `git add` すると、`advance` がインデックスを上書きせずに `IndexMoved` を上げ、ステージした版が残る |
 | `fix_index` | 記録と同じインデックスなら HEAD にそろえる | — | 中断の後に候補の文書をステージしていれば、インデックスを上書きせずに `IndexMoved` |
+| `index_locked` | 抜けた後にインデックスの候補の行だけが変わり、ロックファイルが残らない | ロックを持つ間に別の `git add` を打つと、その `git add` がロックで断られる | 例外で抜けるとロックファイルが消え、インデックスが変わらない。ロックファイルがすでにあれば何も変えない |
 | 中断 | 手順 3 か、手順 4 で HEAD を進める前に止めると、作業場所が動いていない | HEAD を進めた後、インデックスをそろえる前に止めると、候補のインデックスだけが古い | — |
 
 ## やり直しでの取り込み
@@ -202,7 +210,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `_send_row` | `gate.py` | 新設 | `_send_row(run: Run, row: Mapping[str, Any]) -> Mapping[str, Any]` | 手順 4。宛先ごとにリモートの先頭を取り直し、宛先の表のとおりに送る。マージで行のコミットが変われば、書き換えた行を返す |
 | `_align_local` | `gate.py` | 新設 | `_align_local(run: Run) -> None` | 手順 5。手元の HEAD が PR の今の head の祖先なら早送りする |
 | `own_fix` | `held_fix.py` | 新設 | `own_fix(g: git.Git, commit: str, rec: CheckRecord) -> bool` | 決定 3 の 4 点（確認の id の行・ゲート・親・変えたパス）がすべて当たるか |
-| `fix_index` | `held_fix.py` | 新設 | `fix_index(g: git.Git, paths: Sequence[str], old_index: Sequence[str]) -> bool` | 候補のパスの作業ファイルが HEAD と同じで、インデックスが `old_index`（記録の `index`）と同じなら、そのパスのインデックスだけを HEAD にそろえて真を返す。インデックスが違えば、利用者がステージした版として `IndexMoved` を上げる |
+| `fix_index` | `held_fix.py` | 新設 | `fix_index(g: git.Git, scratch: Path, paths: Sequence[str], old_index: Sequence[str]) -> bool` | `index_locked` の下で、候補のパスの作業ファイルが HEAD と同じで、インデックスが `old_index`（記録の `index`）と同じなら、そのパスのインデックスだけを HEAD にそろえて真を返す。インデックスが違えば、利用者がステージした版として `IndexMoved` を上げる（照合と更新の手順は `advance` と同じ） |
 | `fetch_bundle` | `held_fix.py` | 新設 | `fetch_bundle(g: git.Git, path: Path, remote: str, base: str) -> Optional[str]` | マージ先を取得し、`git bundle verify` で前提がそろえば `git fetch <path> HEAD` で取り込み、`FETCH_HEAD` のコミットを返す |
 | `replace_bundle` | `held_fix.py` | 新設 | `replace_bundle(g: git.Git, scratch: Path, path: Path, commit: str, base_tip: str) -> None` | `commit` の bundle を同じディレクトリの一時の名前（`<bundle の名前>.new`）へ書き、`git bundle verify` が通ってから元の名前へ置き換える（`os.replace`） |
 | `merge_detached` | `held_fix.py` | 新設 | `merge_detached(g: git.Git, scratch: Path, commit: str, other: str) -> Optional[str]` | 一時の作業場所（`git worktree add --detach`）で `commit` に `other` をマージし、マージのコミットを返す。衝突なら None。どちらでも一時の作業場所を消す |
