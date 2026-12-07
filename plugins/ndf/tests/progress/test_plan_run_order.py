@@ -7,13 +7,17 @@
 
 from __future__ import annotations
 
+import dataclasses
+from datetime import UTC, datetime
+
 import pytest
 
 from ndf.progress import lane, model, plan, store
-from ndf.progress.lane import fold, rules
-from ndf.progress.lane.types import DefaultAfter
+from ndf.progress.lane import fold, lift, rules
+from ndf.progress.lane.merge_files import build_merge_files
+from ndf.progress.lane.types import Checked, DefaultAfter
 from ndf.progress.plan import merge_sync, run, run_decide, run_order, touches, touches_peers
-from ndf.progress.plan.run_decide import Done, Launch, Observe, Order, Policy, Release, RunState, Sleep
+from ndf.progress.plan.run_decide import Done, Launch, Lift, Observe, Order, Policy, Release, RunState, Sleep
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
@@ -374,3 +378,364 @@ def test_5298_one_round_reads_the_setting_once_for_both_comparisons(monkeypatch,
     touches._one_round(ctx)
     # 差分で新しいファイルを見つけて 2 回比べ直す周でも、設定ファイルを読むのは 1 回で、同じ入れ物を使う
     assert reads == [tmp_path] and len(seen) == 2 and seen[0] is seen[1] and seen[0].read is got
+
+
+# --- 足した after を外す手 Lift（#5298 の受け入れ条件 6・7・E6） ---------------------------------------------
+
+
+def _view(lanes, *, touches=None, merge=(), checked=None, seqs=None, released=frozenset(), repo="o/r"):
+    """`lanes` は名前 → (触る場所, 足した組の ref の並び, それ以外の after)。行はどれも r1 の 1 つ（実行前）。"""
+    specs = {}
+    for name, (files, refs, rest) in lanes.items():
+        pairs = tuple(DefaultAfter("r1", r) for r in refs)
+        specs[name] = lane.LaneSpec(name, f"p-{name}", "sprint", tuple(files), after=(*rest, *refs), default_after=pairs)
+    return lane.PlanView(
+        "p",
+        "p",
+        "running",
+        (),
+        {},
+        None,
+        specs,
+        repo=repo,
+        touches=touches or {},
+        merge_files=build_merge_files(merge),
+        checked=checked,
+        input_seqs=seqs or {},
+        released=released,
+    )
+
+
+def _rows(view, **states):
+    return {n: [lane.LaneRow("r1", {"kind": "sprint", "issues": []}, states.get(n, "pending"))] for n in view.lanes}
+
+
+def _counted(monkeypatch):
+    calls = []
+    real = rules.plan_errors
+    monkeypatch.setattr(lift.rules, "plan_errors", lambda v, r: calls.append(v) or real(v, r))
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("b_files", "merge", "released", "why"),
+    [
+        (["src/b"], (), frozenset(), lift.GONE),
+        ([MD], (MD,), frozenset(), lift.LISTED),
+        ([MD], (), frozenset({("a", "r1")}), lift.RELEASED),
+    ],
+    ids=["overlap-gone", "overlap-listed", "row-released"],
+)
+def test_5298_6_a_pair_whose_overlap_is_gone_or_listed_is_lifted(b_files, merge, released, why):
+    view = _view({"a": ([MD], (), ()), "b": (b_files, ("a/r1",), ())}, merge=merge, released=released)
+    rows = _rows(view)
+    assert lift.lift_candidates(view, rows) == [lift.LiftCandidate("b", "r1", "a/r1")]
+    got = lift.lift_decide(view, rows)
+    assert got.lifted == (lift.Lifted(lift.LiftCandidate("b", "r1", "a/r1"), (), why),) and got.kept == ()
+
+
+def test_5298_6_a_pair_still_overlapping_out_of_the_list_is_not_a_candidate(monkeypatch):
+    view = _view({"a": ([MD, "src/x.py"], (), ()), "b": ([MD, "src/x.py"], ("a/r1",), ())}, merge=(MD,))
+    calls = _counted(monkeypatch)
+    assert lift.lift_decide(view, _rows(view)) == lift.LiftDecision((), ())
+    # 候補が無ければ計画の検査を呼ばない
+    assert calls == []
+
+
+@pytest.mark.parametrize("state", ["completed", "cancelled"])
+def test_5298_a_pair_whose_ref_ended_is_not_a_candidate(state):
+    view = _view({"a": (["src/a"], (), ()), "b": (["src/b"], ("a/r1",), ())})
+    assert lift.lift_candidates(view, _rows(view, a=state)) == []
+
+
+def test_5298_a_row_waiting_for_its_design_holds_the_pair():
+    view = _view({"a": (["src/a"], (), ()), "b": (["src/b"], ("a/r1",), ())})
+    held = dataclasses.replace(view.lanes["a"], touches_from_design=True)
+    view = dataclasses.replace(view, lanes={**view.lanes, "a": held}, design_modes=frozenset({"standard"}))
+    assert lift.lift_candidates(view, _rows(view)) == []
+
+
+def test_5298_a_design_record_that_dropped_the_file_makes_the_pair_a_candidate():
+    recorded = {("a", "r1"): lane.RowTouches(design_seq=3, design=("src/a/only.py",))}
+    view = _view({"a": ([MD], (), ()), "b": ([MD], ("a/r1",), ())})
+    assert lift.lift_candidates(view, _rows(view)) == []
+    assert lift.lift_candidates(dataclasses.replace(view, touches=recorded), _rows(view))
+
+
+@pytest.mark.parametrize(
+    ("current", "lifted"),
+    [({("a", "r1"): 11}, False), ({("a", "r1"): None}, False), ({("a", "r1"): 10}, True), ({}, True)],
+    ids=["remade", "reopened", "same", "unknown"],
+)
+def test_5298_a_design_record_of_an_older_design_pr_holds_the_pair(current, lifted):
+    # 実装に入った後で設計を開き直した行も、touches_from_design の無いレーンの行も、比べる記録の PR を今の設計 PR と突き合わせる。
+    # 項目が None（開き直しで PR 番号が消えた）は保留し、項目が無いだけなら保留しない
+    recorded = {("a", "r1"): lane.RowTouches(design_seq=3, design_pr=10, design=("src/a/only.py",))}
+    view = _view({"a": ([MD], (), ()), "b": ([MD], ("a/r1",), ())}, touches=recorded)
+    view = dataclasses.replace(view, current_design_prs=current)
+    assert bool(lift.lift_candidates(view, _rows(view, a="running"))) is lifted
+
+
+def test_5298_a_released_row_lifts_the_pair_without_waiting_for_the_other_design():
+    # 先の行がマージ済みで比較から外れていれば、後の行が設計を開き直していても待たずに外す
+    recorded = {("b", "r1"): lane.RowTouches(design_seq=3, design_pr=10, design=(MD,))}
+    view = _view({"a": ([MD], (), ()), "b": ([MD], ("a/r1",), ())}, touches=recorded, released=frozenset({("a", "r1")}))
+    view = dataclasses.replace(view, current_design_prs={("b", "r1"): 11})
+    got = lift.lift_decide(view, _rows(view, a="running", b="running"))
+    assert [x.why for x in got.lifted] == [lift.RELEASED]
+
+
+def test_5298_only_rows_whose_design_record_lift_compares_read_the_current_design_pr():
+    recorded = {key: lane.RowTouches(design_seq=3, design_pr=10, design=(MD,)) for key in [("a", "r1"), ("b", "r1")]}
+    view = _view({"a": ([MD], (), ()), "b": ([MD], ("a/r1",), ()), "c": (["src/c"], (), ())}, touches=recorded)
+    rows = _rows(view, a="running", b="running")
+    assert rules.lift_rows(view, rows) == {("a", "r1"), ("b", "r1")}
+    # 参照先が終わった組と、比較から外れた行を含む組は、設計 PR を見ずに決まるので読まない
+    assert rules.lift_rows(view, _rows(view, a="completed", b="running")) == frozenset()
+    assert rules.lift_rows(dataclasses.replace(view, released=frozenset({("a", "r1")})), rows) == frozenset()
+    # 同じ入力で断った組は Lift が候補にしないので読まない。入力が変われば読む
+    refused = Checked({"p": 5}, (("b", "r1", "a/r1"),))
+    assert rules.lift_rows(dataclasses.replace(view, checked=refused, input_seqs={"p": 5}), rows) == frozenset()
+    assert rules.lift_rows(dataclasses.replace(view, checked=refused, input_seqs={"p": 6}), rows) == {("a", "r1"), ("b", "r1")}
+    # 設計の記録を使わない行は読まない
+    assert rules.lift_rows(dataclasses.replace(view, touches={("b", "r1"): recorded[("b", "r1")]}), rows) == {("b", "r1")}
+
+
+def test_5298_a_lane_of_another_repository_is_lifted_only_when_the_overlap_is_gone():
+    view = _view({"a": ([MD], (), ()), "b": ([MD], ("a/r1",), ())}, merge=(MD,))
+    other = dataclasses.replace(view.lanes["b"], repo="o/other")
+    foreign = dataclasses.replace(view, lanes={**view.lanes, "b": other})
+    assert lift.lift_candidates(view, _rows(view)) and lift.lift_candidates(foreign, _rows(foreign)) == []
+
+
+def _diamond(**kwargs):
+    """S → X → T と S → Y → T の 2 つの経路。S と T は触る場所が重なり、T の X・Y への待ちが足した組。"""
+    return _view(
+        {
+            "s": (["src/z"], (), ()),
+            "x": (["src/x"], (), ("s/r1",)),
+            "y": (["src/y"], (), ("s/r1",)),
+            "t": (["src/z"], ("y/r1", "x/r1"), ()),
+        },
+        **kwargs,
+    )
+
+
+def test_5298_6_of_two_waits_that_hold_one_chain_only_the_first_in_order_is_lifted(monkeypatch):
+    view = _diamond()
+    calls = _counted(monkeypatch)
+    got = lift.lift_decide(view, _rows(view))
+    assert [(x.candidate.ref, x.after) for x in got.lifted] == [("x/r1", ("y/r1",))]
+    [kept] = got.kept
+    assert kept.candidate.ref == "y/r1" and "I13" in kept.reason and "y/r1" in kept.reason
+    # 変更前の 1 回と候補ごとの 1 回
+    assert len(calls) == 3
+
+
+def test_5298_6_a_wait_whose_edge_another_ref_also_makes_can_be_lifted():
+    view = _view({"a": (["src/z"], (), ()), "b": (["src/z"], ("a/r1",), ("a",))})
+    # 重なりが残る組は候補にならないので、b の側の触る場所を外して候補にする
+    gone = dataclasses.replace(view, released=frozenset({("a", "r1")}))
+    got = lift.lift_decide(gone, _rows(gone))
+    assert [x.after for x in got.lifted] == [("a",)]
+
+
+def test_5298_6_a_wait_is_lifted_when_the_same_error_is_already_there_without_it():
+    # s と t は前後の鎖が無く、外す前から I13 に当たっている
+    view = _view({"s": (["src/z"], (), ()), "x": (["src/x"], (), ()), "t": (["src/z"], ("x/r1",), ())})
+    got = lift.lift_decide(view, _rows(view))
+    assert [x.candidate.ref for x in got.lifted] == ["x/r1"] and got.kept == ()
+
+
+def test_5298_a_refused_pair_is_skipped_until_an_input_changes():
+    seqs = {"p": 4}
+    checked = Checked({"p": 4}, (("t", "r1", "y/r1"),))
+    view = _view({"y": (["src/y"], (), ()), "t": (["src/t"], ("y/r1",), ())}, checked=checked, seqs=seqs)
+    assert lift.lift_candidates(view, _rows(view)) == []
+    moved = dataclasses.replace(view, input_seqs={"p": 4, "p-y": 2})
+    assert [c.ref for c in lift.lift_candidates(moved, _rows(moved))] == ["y/r1"]
+
+
+def test_5298_the_fold_records_the_last_reason_and_the_last_check():
+    spec = lane.LaneSpec("b", "p-b", "sprint", ("src/b",), after=("a/r1",), default_after=(DefaultAfter("r1", "a/r1"),))
+    view = lane.PlanView("p", "p", "running", (), {}, None, {"b": spec})
+    kept = model.EventDraft("default_order_kept", "workflow", "b", reason="理由", payload={"ref": "a/r1"})
+    view = fold._fold_order_record(view, kept, 5)
+    assert view.lanes["b"].default_after == (DefaultAfter("r1", "a/r1", "理由"),)
+    for seq in (6, 7):
+        body = {"basis": {"p": seq}, "refused": [["b", "r1", "a/r1"]]}
+        view = fold._fold_order_record(view, model.EventDraft("default_order_checked", "workflow", payload=body), seq)
+    assert view.checked == Checked({"p": 7}, (("b", "r1", "a/r1"),))
+
+
+def _event(seq, kind, row_key="r1", payload=None):
+    return model.Event(seq, datetime(2026, 1, 1), model.EventDraft(kind, "workflow", row_key, payload=payload))
+
+
+def test_5298_only_the_events_that_change_the_judgement_move_the_input_seq():
+    assert fold.input_seq([_event(1, "row_added"), _event(2, "row_started"), _event(3, "row_answered")]) == 2
+    view = lane.PlanView("p", "p", "running", (), {}, None)
+    view = fold._note_input(view, _event(3, "touches_released", "a"))
+    assert view.input_seqs == {"p": 3}
+    view = fold._note_input(view, _event(4, "touches_found", "a", {"source": "diff"}))
+    view = fold._note_input(view, _event(5, "default_order_checked", None))
+    assert view.input_seqs == {"p": 3}
+    assert fold._note_input(view, _event(6, "touches_found", "a", {"source": "design"})).input_seqs == {"p": 6}
+
+
+# --- Lift の書き込み ------------------------------------------------------------------------------
+
+
+def _kinds(drafts, *kinds):
+    return [d for d in drafts if d.kind in kinds]
+
+
+def _lift(st, pid):
+    with store.transaction(st) as conn:
+        return run_order.write_lift(conn, pid)
+
+
+def _record_design(st, pid, name, files):
+    payload = {"row": "r1", "source": "design", "files": list(files)}
+    with store.transaction(st) as conn:
+        store.append_latest(conn, pid, [model.EventDraft(lane.TOUCHES_FOUND, "workflow", name, payload=payload)])
+
+
+def test_5298_6_write_lift_removes_the_after_and_records_the_reason(lite):
+    pid = _ordered(lite)
+    # a の設計の触るファイルから、重なったファイルが消えた
+    _record_design(lite, pid, "a", ["src/a/other.py"])
+    _record_design(lite, pid, "b", ["src/a/x.py"])
+    with store.transaction(lite) as conn:
+        assert run.read_snapshot(conn, pid)["lifts"] is True
+    assert _lift(lite, pid) == {"lifted": 1, "kept": 0}
+    view, drafts = _read(lite, pid)
+    assert view.lanes["b"].after == () and view.lanes["b"].default_after == ()
+    last = _kinds(drafts, "lane_changed")[-1]
+    assert (last.row_key, last.actor, last.payload) == ("b", "workflow", {"after": [], "rule": "default_order_lifted", "ref": "a/r1"})
+    assert "a/r1" in last.reason and "重なりが消えた" in last.reason
+    assert not _kinds(drafts, "default_order_kept", "default_order_checked")
+    with store.transaction(lite) as conn:
+        assert run.read_snapshot(conn, pid)["lifts"] is False
+
+
+def _refusable(st):
+    """外すと I13 に当たる組を持つ計画。s → x → t の x への待ちが足した組で、s と t は触る場所が重なる。"""
+    doc = _doc(
+        _decl("s", [[1]], touches=("src/z",)),
+        _decl("x", [[2]], touches=("src/x",), after=("s",)),
+        _decl("t", [[3]], touches=("src/z",), after=("x",)),
+        _decl("u", [[4]], touches=("src/u",)),
+    )
+    pid = _create(st, doc)
+    added = model.EventDraft("lane_changed", "workflow", "t", payload=_order_body("x/r1", ["x/r1"]))
+    with store.transaction(st) as conn:
+        store.append_latest(conn, pid, [added])
+    return pid
+
+
+def test_5298_6_e6_a_wait_that_cannot_be_lifted_is_kept_with_the_reason_once(lite, monkeypatch):
+    pid = _refusable(lite)
+    assert _lift(lite, pid) == {"lifted": 0, "kept": 1}
+    view, drafts = _read(lite, pid)
+    assert view.lanes["t"].after == ("x/r1",)
+    [kept], [checked] = _kinds(drafts, "default_order_kept"), _kinds(drafts, "default_order_checked")
+    assert kept.row_key == "t" and kept.payload == {"ref": "x/r1"} and "I13" in kept.reason
+    assert checked.payload["refused"] == [["t", "r1", "x/r1"]]
+    # 判定の入力が変わらない次の観測では、検査もイベントも増えない
+    calls = _counted(monkeypatch)
+    with store.transaction(lite) as conn:
+        assert run.read_snapshot(conn, pid)["lifts"] is False
+    calls.clear()
+    assert _lift(lite, pid) == {"lifted": 0, "kept": 0}
+    assert calls == [] and len(_read(lite, pid)[1]) == len(drafts)
+    # `ndf lanes status` が、組ごとの外さなかった理由を載せる
+    with store.transaction(lite) as conn:
+        items = {i["lane"]: i for i in plan.status(conn, pid, datetime.now(UTC))["items"]}
+    assert items["t"]["kept_after"] == [{"ref": "x/r1", "row": "r1", "reason": kept.reason}]
+    assert "kept_after" not in items["x"]
+
+
+@pytest.mark.parametrize("change", ["released", "row"])
+def test_5298_a_change_of_an_input_judges_the_refused_wait_again(lite, change):
+    pid = _refusable(lite)
+    _lift(lite, pid)
+    first = _kinds(_read(lite, pid)[1], "default_order_checked")[0]
+    with store.transaction(lite) as conn:
+        if change == "released":
+            store.append_latest(conn, pid, [model.EventDraft("touches_released", "workflow", "u", payload={"row": "r1"})])
+        else:
+            view, _ = lane.read_view(conn, pid)
+            added = model.EventDraft("row_added", "organizer", "r2", payload={"input": {"kind": "sprint", "issues": [9]}, "index": None})
+            store.append_latest(conn, view.lanes["u"].machine_id, [added])
+        assert run.read_snapshot(conn, pid)["lifts"] is True
+    assert _lift(lite, pid) == {"lifted": 0, "kept": 1}
+    drafts = _read(lite, pid)[1]
+    checks = _kinds(drafts, "default_order_checked")
+    # 判定し直した記録は追記し、前の記録は変えない。理由が同じなら書き直さない
+    assert len(checks) == 2 and checks[0] == first and len(_kinds(drafts, "default_order_kept")) == 1
+
+
+def test_5298_releasing_the_overlapping_row_lifts_a_refused_wait(lite):
+    pid = _refusable(lite)
+    _lift(lite, pid)
+    with store.transaction(lite) as conn:
+        store.append_latest(conn, pid, [model.EventDraft("touches_released", "workflow", "s", payload={"row": "r1"})])
+    assert _lift(lite, pid) == {"lifted": 1, "kept": 0}
+    assert _read(lite, pid)[0].lanes["t"].after == ()
+
+
+def test_5298_7_write_lift_leaves_an_after_the_organizer_wrote_after_the_observation(lite):
+    pid = _ordered(lite)
+    _record_design(lite, pid, "a", ["src/a/other.py"])
+    _record_design(lite, pid, "b", ["src/a/x.py"])
+    with store.transaction(lite) as conn:
+        assert run.read_snapshot(conn, pid)["lifts"] is True
+    _set(lite, pid, "b", {"after": ["a/r1"]})
+    assert _lift(lite, pid) == {"lifted": 0, "kept": 0}
+    assert _read(lite, pid)[0].lanes["b"].after == ("a/r1",)
+
+
+def test_5298_write_lift_is_not_written_once_the_plan_is_stopped(lite):
+    pid = _ordered(lite)
+    with store.transaction(lite) as conn:
+        plan.stop_plan(conn, pid, "止める")
+    assert _lift(lite, pid) is None
+
+
+# --- Lift の判断（純粋） ----------------------------------------------------------------------------
+
+
+def _lifting(*overlaps, lifts=True, **kwargs):
+    return run_decide.with_lifts(_snap(*overlaps, **kwargs), lifts)
+
+
+def test_5298_one_lift_follows_each_observation():
+    act, state = _step(RunState(), Done(Observe(), _lifting("q1", wakeable=[["c", "r1"]])))
+    assert act == Order("q1")
+    act, state = _step(state, Done(act, {"closed": True}))
+    assert act == Lift()
+    act, state = _step(state, Done(act, {"lifted": 0, "kept": 1}))
+    assert act == Launch("c", "r1")
+    # 観測を打つと、もう一度出る
+    act, _ = _step(state, Done(Observe(), _lifting()))
+    assert act == Lift()
+
+
+@pytest.mark.parametrize("value", [None, {"lifted": 1, "kept": 0}])
+def test_5298_a_lift_that_changed_or_missed_the_plan_leads_to_reading_again(value):
+    act, state = _step(RunState(), Done(Observe(), _lifting()))
+    act, _ = _step(state, Done(act, value))
+    assert isinstance(act, Observe)
+
+
+@pytest.mark.parametrize("snap", [_lifting(lifts=False), _lifting(state="paused")])
+def test_5298_no_lift_without_candidates_or_in_a_plan_that_is_not_running(snap):
+    act, _ = _step(RunState(), Done(Observe(), snap))
+    assert not isinstance(act, Lift)
+
+
+def test_5298_a_snapshot_recorded_before_the_lifts_existed_has_none():
+    snap = run_decide.snapshot("running", False, [], [])
+    snap.pop("lifts")
+    assert run_decide.Snapshot.of(snap).lifts is False

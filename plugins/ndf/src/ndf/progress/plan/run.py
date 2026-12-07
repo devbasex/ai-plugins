@@ -70,7 +70,7 @@ from ndf.contracts import facts, limits, result
 from ndf.core import durable, loop, places
 from ndf.progress import command, lane, model, store
 from ndf.progress import plan as table
-from ndf.progress.lane import launch, liveness, machine, rules
+from ndf.progress.lane import launch, lift, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
 from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_order, touches
@@ -82,6 +82,7 @@ from ndf.progress.plan.run_decide import (
     Deliver,
     Done,
     Launch,
+    Lift,
     Observe,
     Order,
     Policy,
@@ -333,6 +334,7 @@ def snapshot_of(
     snap = run_decide.with_stall_requests(snap, stall_requests)
     overlaps = [r.key for r in view.open_requests() if r.body.get("kind") == rules.TOUCHES_OVERLAP]
     snap = run_decide.with_progress(snap, deliveries, overlaps)
+    snap = run_decide.with_lifts(snap, view.state == lane.RUNNING and bool(lift.lift_candidates(view, rows)))
     return run_decide.with_halts(snap, _halts(view, rows, found))
 
 
@@ -687,6 +689,13 @@ def order_overlap(spec: dict[str, Any], request: str) -> dict[str, Any] | None:
         return run_order.write_order(conn, spec["plan_id"], request)
 
 
+@durable.step
+def lift_order(spec: dict[str, Any]) -> dict[str, Any] | None:
+    """既定の順序が足した `after` を外す耐久ステップ（`run_order.write_lift`）。"""
+    with _conn(spec) as conn:
+        return run_order.write_lift(conn, spec["plan_id"])
+
+
 def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dict[str, Any]:
     """動いているレーンの続きの起動（`launch_lane` の続きの分岐と同じ形）を、最初の入力 `first` で打つ。行を始めた起動の席を使い、
     登録簿に席が無ければ起動の許可を通して席の指定を外して打ち直す。"""
@@ -823,6 +832,7 @@ _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
     Deliver: lambda spec, act: deliver(spec, act.request, act.lane, act.row, act.close),
     Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
     Order: lambda spec, act: order_overlap(spec, act.request),
+    Lift: lambda spec, act: lift_order(spec),
     Touches: lambda spec, act: observe_touches(spec),
     Assemble: lambda spec, act: run_assemble.perform(spec, act, record_dir(Path(spec["cwd"]), spec["plan"])),
     run_decide.Settle: lambda spec, act: run_assemble.perform(spec, act, record_dir(Path(spec["cwd"]), spec["plan"])),

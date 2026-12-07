@@ -22,6 +22,8 @@
   作業は比較へ戻す（#4304 の I6）。動いている計画（区切りで止めた計画を含む）で、返送の後・起動の前に 1 件ずつ出す
 - `Order`: 開いている触る場所の重なりの知らせ（`touches_overlap`）に既定の順序を付ける（#4304 の決定 10）。動いている計画で、
   触る場所の手の後・起動の前に 1 件ずつ出す。輪になって開いたまま残った知らせ（`{"left": True}`）には出し直さない（`noticed`）
+- `Lift`: 既定の順序が足した `after` のうち、元の重なりが無くなったかマージで解けるものを外す（#5298）。動いている計画で、
+  写しの `lifts` が真のときに、順序の手の後・起動の前に 1 回の観測で 1 回だけ出す。外したら読み直す
 - `Assemble`: まとめたリリースの組み立てを 1 つ進める（#4304 の決定 11）。動いている計画で、写しの `release` の進みが組み立ての前
   （対象がある）か組み立て中のときに、順序の手の後・起動の前に 1 回の観測で 1 回だけ出す。承認待ち・止まり・残ったブランチの
   知らせの間は出さない（I10）
@@ -131,6 +133,7 @@ from ndf.progress.plan.run_acts import (
     RELIST_PENDING as RELIST_PENDING,
     RELIST_PREFIX as RELIST_PREFIX,
     Order as Order,
+    Lift as Lift,
     Release as Release,
     Report as Report,
     Sleep as Sleep,
@@ -145,6 +148,7 @@ from ndf.progress.plan.run_snapshot import (
     with_stalls as with_stalls,
     with_stall_requests as with_stall_requests,
     with_halts as with_halts,
+    with_lifts as with_lifts,
     with_progress as with_progress,
     with_release as with_release,
     with_merged as with_merged,
@@ -400,8 +404,8 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
     notices = _reportable(state, snap)
     if notices:
         return loop.Next.step(notices[0], state)
-    # 返送・触る場所・既定の順序・まとめたリリースの手（#4304）を、起動の前にこの順で 1 件ずつ出す
-    pending = [*_deliveries(state, snap, policy), *_touch_moves(snap), *_orders(state, snap), *_release_act(snap)]
+    # 返送・触る場所・既定の順序・順序を外す・まとめたリリースの手（#4304・#5298）を、起動の前にこの順で 1 件ずつ出す
+    pending = [*_deliveries(state, snap, policy), *_touch_moves(snap), *_orders(state, snap), *_lifts(state, snap), *_release_act(snap)]
     if pending:
         return loop.Next.step(pending[0], state)
     if found:
@@ -718,6 +722,19 @@ def _after_order(state: RunState, act: Order, value: Optional[dict[str, Any]], p
     return _after_observe(after, policy)
 
 
+def _lifts(state: RunState, snap: Snapshot) -> list[Lift]:
+    """足した `after` を外す手。動いている計画で、写しに外す候補があり、この観測の後にまだ打っていないときだけ出す（#5298）。"""
+    if snap.state != RUNNING or not snap.lifts or state.lifted:
+        return []
+    return [Lift()]
+
+
+def _after_lift(state: RunState, act: Lift, value: Optional[dict[str, Any]], policy: Policy) -> loop.Next[Act, RunState]:
+    """外す手の結果を受けて次の手を返す。外したか、計画が動いていなかった（値が None）なら写しが古いので読み直す。"""
+    after = replace(state, lifted=True)
+    return _reobserve_or_continue(after, value is None or value["lifted"] > 0, policy)
+
+
 def _release_act(snap: Snapshot) -> list[Assemble | Settle]:
     """写しの `release` から出すまとめたリリースの手（#4304 の決定 11）。回答の記録の後（`answered`・`settling`）は、区切りで
     止めた計画を含む動いている計画で `Settle`。組み立ての前（対象がある）か組み立て中は、動いている計画で `Assemble`。
@@ -766,6 +783,7 @@ _AFTER: dict[type, Callable[[RunState, Any, Any, Policy], loop.Next[Act, RunStat
     Deliver: _after_delivered,
     Release: _after_release,
     Order: _after_order,
+    Lift: _after_lift,
     Assemble: _after_release_step,
     Settle: _after_release_step,
     Report: _after_report,
@@ -782,7 +800,7 @@ def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[A
     if isinstance(done.act, Observe):
         snap = Snapshot.of(done.value)
         continued = _continued(state)
-        reread = replace(_reopen_closed(state, snap), snapshot=snap, tried=(), observed=state.observed + 1)
+        reread = replace(_reopen_closed(state, snap), snapshot=snap, tried=(), observed=state.observed + 1, lifted=False)
         fresh = _expire_launched(_settle(reread), policy)
         return _after_observe(_notice_stalls(_tick_deliveries(fresh, policy), policy, continued), policy)
     if isinstance(done.act, Launch):

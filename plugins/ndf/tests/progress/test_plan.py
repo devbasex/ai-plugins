@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import subprocess
 from datetime import UTC, datetime
@@ -117,7 +118,8 @@ def test_recorded_limits_of_older_versions_are_read_as_no_change(opened):
         ]
         plan._append(conn, pid, old)
     view, rows = _view(opened, pid)
-    assert (view, rows) == before
+    # 判定の入力の番号（#5298）は事象の番号なので、レーンの変更の事象が増えれば進む
+    assert (dataclasses.replace(view, input_seqs=before[0].input_seqs), rows) == before
     legacy = {**created, "max_lanes": 6, "max_plans": 6}
     assert fold._plan_base(pid, legacy, "running").name == view.name
     spec = fold._spec("c", {"machine_id": "t-c", "kind": "sprint", "plans": 2, "touches": ["src/c"], "after": []})

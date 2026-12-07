@@ -373,14 +373,14 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `_after_lift` | `plan/run_decide.py` | 新設 | `(state, act, value, policy) -> loop.Next[Act, RunState]` | 結果を受け、1 件以上外したなら読み直し、そうでなければ次の判断へ進む |
 
 - `LiftCandidate`: `(lane: str, row: str, ref: str)` の `NamedTuple`（`lift.py`）
-- `LiftDecision`: `(lifted: tuple[Lifted, ...], kept: tuple[Kept, ...])`。`Lifted` は（候補, 外したあとの `after`, 外した理由の別）の 3 つ組である。3 つ目の別は 2 値で、組の重なりが 1 つ以上残り、すべて一覧に当たる（マージで解ける）か、2 つの行の触る場所の重なりが無くなったかを表す（`reason` に添える文は「ログと記録の出力」）。`Kept` は（候補, 理由の文）
+- `LiftDecision`: `(lifted: tuple[Lifted, ...], kept: tuple[Kept, ...])`。`Lifted` は（候補, 外したあとの `after`, 外した理由の別）の 3 つ組である。3 つ目の別は 3 値（`lift.LISTED`・`lift.GONE`・`lift.RELEASED`）で、組の重なりが 1 つ以上残り、すべて一覧に当たる（マージで解ける）か、2 つの行の触る場所の重なりが無くなったか、どちらかの行が比較から外した行（`view.released`）かを表す（`reason` に添える文は「ログと記録の出力」）。`Kept` は（候補, 理由の文）
 - `lift_candidates`: 副作用は無い。計画全体の検査を呼ばない（設計書の手順 2 の注意）
 - `lift_decide`
   - 事前条件: `view`・`lanes` は同じロックの下で読んだ値
   - 事後条件: 候補が無ければ `plan_errors` を呼ばない。あれば `plan_errors` を、変更前の 1 回と候補ごとの 1 回、合わせて最大 N + 1 回（N は候補の数）だけ呼ぶ。候補を並べた順に検査する。各候補の検査には、それまでに外すと決めた待ちすべてと、その候補の `ref` を `after` から除いた `PlanView` を使う
 - `write_lift`
   - 事前条件: なし（ロックの取得は関数の中）
-  - 事後条件: `view.state` が動いている状態でなければ、何も書かずに `None`。外したものごとに `lane_changed`（`rule: default_order_lifted`・`after`・`ref`）を順に追記する。外さなかった組が 1 件以上あれば、`default_order_kept`（理由が組の最後の理由と違うものだけ）と `default_order_checked` を追記する。`default_order_checked` の `basis` は、外した `lane_changed` を書いた後に計画を読み直して取る。外した事象で印が進んだ後の値にして、同じ組を次の観測で無駄に判定し直さないためである
+  - 事後条件: `view.state` が動いている状態でなければ、何も書かずに `None`。外したものごとに `lane_changed`（`rule: default_order_lifted`・`after`・`ref`）を順に追記する。外さなかった組が 1 件以上あれば、`default_order_kept`（理由が組の最後の理由と違うものだけ）と `default_order_checked` を追記する。`default_order_checked` の `basis` は、外した `lane_changed` を書いたときに追記が返す最後の番号で、読んだ `view.input_seqs` の計画の番号を置き換えて取る。外した事象で印が進んだ後の値にして、同じ組を次の観測で無駄に判定し直さないためである。`lane_changed` が進めるのは計画の番号だけなので、ロックの中で計画とレーンを読み直さない
   - 副作用: 計画のロック（`lane.lock_plan`）・事象の追記
 
 ### 異常系の処理
@@ -401,7 +401,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `after_met(ref, lanes)` が偽（参照先の行が完了か中止になっていない） | 候補にしない |
 | 組の 2 つの行（後にした側の行・`ref` の行）の `row_scope` を `_touch_pairs` で比べ、重なる組が無いか、重なる組がすべて `merge_solvable` で真になる。`merge_solvable` に渡す `same_repo` は、2 本のレーンの `view.lane_repo` がどちらも `view.repo` と等しいときだけ真にする（追加の条件ではなく、引数 `same_repo` の求め方である）。比較から外した行（`view.released`）は重なりが無いものとして扱う | 候補にしない |
 | `checked` の `refused` に含まれないか、含まれても `checked.basis != view.input_seqs` である | 候補にしない（同じ状態で断った組） |
-| 2 つの行のどちらも `touches_unsettled` が偽 | 候補にしない（保留） |
+| 2 つの行のどちらも、比べる設計の記録を待っていない。設計の記録が必要な行は、記録がまだ無い場合（`touches_unsettled` が真）に保留する。`row_scope` が設計の記録を使う行は、現在の設計 PR の項目（`view.current_design_prs`）があり、記録した PR と異なる場合（`rules.recorded_design_stale` が真）に保留する。項目の値が `None`（設計の開き直しで PR 番号が消えた）も、記録した PR と異なるので保留する。現在の設計 PR の項目が無いことだけでは保留しない。どちらかの行が比較から外した行（`view.released`）なら、この条件を見ずに候補にする | 候補にしない（保留） |
 
 比較から外した行（`view.released`）を重なり無しとして扱うのは、I13 が同じ行を比べる対象から外す（`_origins`）のと合わせるためである。設計書はこの扱いを書いていないので、ここで決める。外せるかどうかの検査は、手順 4 の検査が最終の判断をするので、この扱いで外しすぎても I13 に新しく当たれば外さない。
 
@@ -436,14 +436,14 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 | `write_lift` | 外した組ごとの `lane_changed`（`rule: default_order_lifted`・`reason`）・`default_order_kept`（理由が変わった組だけ）・`default_order_checked`（外さなかった組があるとき 1 件） | 計画のステートマシン（進捗記録） | 計画の検査の全文。理由には当たった規則と組だけを載せる |
 | `write_order` | `lane_changed`（`rule: default_order`・`ref`・`row`）・閉じるイベントの `rule` | 計画のステートマシン | ― |
 
-外した `lane_changed` の `reason` は、「重なりの元が無くなったので、既定の順序で足した after {ref} を外した」に、`Lifted` の 3 つ目の別を添える。重なりが 1 つ以上残り、すべて一覧に当たる（マージで解ける）ときは「重なりがすべて一覧に当たる」、2 つの行の触る場所の重なりが無くなったときは「相手の触る場所から重なりが消えた」と添える。外さなかった `default_order_kept` の `reason` は、設計書のとおり、当たった規則と組を添える。当たった規則と組は、新しく出た誤りの文（`plan_errors` が返す文）を、辞書順の先頭 1 件だけ載せる。複数あっても読み手に必要なのは「何が当たったか」の例なので、長くしない。
+外した `lane_changed` の `reason` は、「重なりの元が無くなったので、既定の順序で足した after {ref} を外した」に、`Lifted` の 3 つ目の別を添える。重なりが 1 つ以上残り、すべて一覧に当たる（マージで解ける）ときは「重なりがすべてマージで解くファイルの一覧に当たる」、2 つの行の触る場所の重なりが無くなったときは「触る場所の範囲が変わり、重なりが消えた」、どちらかの行が比較から外した行のときは「どちらかの行の作業がマージ済みで、重なりの比較から外れた」と添える。比較から外れた行の判定を先にする。外さなかった `default_order_kept` の `reason` は、設計書のとおり、当たった規則と組を添える。当たった規則と組は、新しく出た誤りの文（`plan_errors` が返す文）を、辞書順の先頭 1 件だけ載せる。複数あっても読み手に必要なのは「何が当たったか」の例なので、長くしない。
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `lift_decide` | `run_order._adds_errors`（`after` を差し替えて検査する） | `run_order.py` を読んだ | 検査の仕方（`after` の並びから `ref` を 1 件除いた `PlanView` を作って `plan_errors` に前後の鎖を作り直させる）は同じ。`_adds_errors` は 1 件の追加を、変更前の検査を毎回取り直して調べるので、変更前の検査を 1 回だけ取る `lift_decide` には使わず、同じ作り方で別に書く |
-| `lift_candidates` | `rules.after_met`・`rules.row_scope`・`rules.touches_unsettled`・`rules.touches_meet` | `grep -n "def " rules.py` | 使う。新しく書く比べ方は無い |
+| `lift_candidates` | `rules.after_met`・`rules.row_scope`・`rules.touches_unsettled`・`rules.recorded_design_stale`（新設。`row_scope` が使う設計の記録を、現在の設計 PR と突き合わせる）・`rules.touches_meet` | `grep -n "def " rules.py` | 使う。新しく書く比べ方は無い |
 | `write_lift` | `write_order` の「ロック・読み直し・追記」の形 | `run_order.py` | 同じ形で書く（共通にできる部分は 3 行で、関数にするほどではない） |
 | `lift_order`・`_lifts`・`_after_lift` | `order_overlap`・`_orders`・`_after_order` | `run.py`・`run_decide.py` | 同じ形で足す |
 
@@ -451,7 +451,7 @@ I13 の `_touch_errors` は、変える前は 1 組ずつ文字列にして `_id
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `lift_candidates` | 元の重なりが一覧に入る・相手の触るファイルから消えた組が候補になる。辞書順に並ぶ | 参照先の行が完了か中止なら、同じレーンに別の行が残っていても候補にならない。`touches_unsettled` の行を含む組は保留。設計の値を使わない行は計画に書いた値で候補になる。別のリポジトリのレーンの組は、重なりが消えたときだけ候補になる | `default_after` が無い計画は空 |
+| `lift_candidates` | 元の重なりが一覧に入る・相手の触るファイルから消えた組が候補になる。辞書順に並ぶ | 参照先の行が完了か中止なら、同じレーンに別の行が残っていても候補にならない。設計の記録を待つ行（設計 PR を作り直した直後の行を含む）を含む組は保留。設計の値を使わない行は計画に書いた値で候補になる。別のリポジトリのレーンの組は、重なりが消えたときだけ候補になる | `default_after` が無い計画は空 |
 | `lift_decide` | 外しても新しい誤りが出なければ外す | 同じ鎖を支える 2 つの待ちを両方外すと I13 に当たるとき、辞書順で先の組だけが外れる。同じ辺を作る別の参照が残る組は外せる。入力の変更で別の経路が消え、外す前から同じ I13 の誤りが出るようになった組も、新しい誤りが無ければ外す | 新しい誤りが出る組は外さず理由つきで返す。候補が無いときは `plan_errors` を呼ばない |
 | `write_lift` | 外すと `lane_changed`（`default_order_lifted`）が書かれ、組が消える | 断った組だけが残り、`basis` が同じ観測では何も増えない。`touches_released` だけを書くと判定し直す。観測の後で `set` が同じレーンの `after` を書いた計画では外さない | 計画が動いていなければ `None` |
 | `_lifts`・`_after_lift` | 観測の後に 1 回だけ `Lift` が出る | 外したときは読み直す。観測を打つと再び出る | 値が `None` なら読み直す |

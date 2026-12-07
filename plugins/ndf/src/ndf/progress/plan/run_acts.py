@@ -221,6 +221,11 @@ class Order:
     request: str
 
 
+@dataclass(frozen=True)
+class Lift:
+    """既定の順序が足した `after` のうち、外せるものを外す手（#5298）。何を外すかは書き込みの側がロックの下で決める。"""
+
+
 # まとめたリリースの進み（`release_assemble.PHASES`）のうち、組み立てを進める語（組み立ての前で対象がある・組み立て中）
 PHASE_NONE, PHASE_ASSEMBLING = "none", "assembling"
 ASSEMBLE_PHASES = (PHASE_NONE, PHASE_ASSEMBLING)
@@ -254,4 +259,4 @@ class Touches:
     """レーンの触る場所の観測を 1 周打つ手（#4295）。"""
 
 
-Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Assemble, Settle, Touches, Sleep]
+Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Lift, Assemble, Settle, Touches, Sleep]

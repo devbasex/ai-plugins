@@ -20,6 +20,7 @@ from ndf.progress.lane.rules import (
     _target,
     _uses_design_touches,
     after_met,
+    design_record_pending,
     final_seq,
     seq_of,
     touch_hit,
@@ -214,14 +215,10 @@ def touches_wait(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]
     waits: list[str] = []
     got = view.touches.get((lane, key))
     if _uses_design_touches(view, lane, row):
-        if got is None or got.design_seq == 0:
+        if design_record_pending(view, lane, row):
             waits.append("touches_design")
-        else:
-            current = view.current_design_prs
-            if (lane, key) in current and current[(lane, key)] != got.design_pr:
-                waits.append("touches_design")
-            if seq_of(view.seen, view.machine_id) < got.design_seq:
-                waits.append("touches_compare")
+        if got is not None and got.design_seq != 0 and seq_of(view.seen, view.machine_id) < got.design_seq:
+            waits.append("touches_compare")
     return waits + _notice_waits(view, lane, key)
 
 
