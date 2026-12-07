@@ -492,14 +492,14 @@ plugins/ndf/src/ndf/
 | `reconcile_merged` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 変えない | キューの追加の記録が無ければ、同じコメントの一覧から通常のマージの記録を探し、`plain_reconcile` へ渡す。どちらも無ければ None（今と同じ `ok`） |
 | `_unreconciled` | `plugins/ndf/src/ndf/ci_plan.py` | 変えない | `(pull: Pull) -> dict` | 経路を決められないときの `ok`（`config_drift`・`approval_revoked` が `unknown`）。今のまま |
 | `plain_reconcile` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(w: Any, records: PlainRecords, b: PlainBinding, seen: Sequence[Authored], merge_sha: str) -> Optional[dict]` | 下の順で記録を選び、突き合わせの記録があればその値を `outputs` に載せた `ok`（`metrics.merge: already`）を返す。送信の記録だけなら、判定し直した値を主体を確定しない突き合わせの記録に保存し、保存された記録のうち最初のものの値を返す（保存できなければ `pending`）。通常のマージの経路と決まらなければ None |
-| `plain_unreconciled` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(number: int, merge_sha: str, strict: Optional[bool]) -> dict` | 通常のマージの経路と決まった後に読めなかったときの `ok`。`base_drift`・`config_drift`・`approval_revoked` に `unknown` を載せ、`strict` が真か None なら `stale_base` にも載せる |
+| `plain_unreconciled` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(number: int, merge_sha: str, strict: Optional[bool]) -> dict` | 通常のマージの経路と決まった後に読めなかったときの `ok`。監査のキー（`base_drift`・`config_drift`・`approval_revoked`、`strict` が真か None なら `stale_base` も）を `pending` にし、同じキーの `unknown` を `provisional` に入れる。記録は書かない（読めない間の `unknown` を保存しないため） |
 
 打ち直しで読めなかったときの結果を、経路を決められたかで分ける。コメントか実行アカウントを読めない時点では、記録を探せないので、キューの経路か通常のマージかを区別できない。共有の `_unreconciled` を 4 項目へ変えると、キューの経路を打ち直した利用者にも、今は返らない `base_drift` と `stale_base` が返る。受け入れ条件 9（`merge-queue` の動きは変わらない）に反するので、次のように分ける。
 
 | 読めなかった時点 | 返すもの | 理由 |
 | --- | --- | --- |
 | コメントか実行アカウントを読めない（経路を決める前） | 今の `_unreconciled(pull)` のまま（`config_drift`・`approval_revoked` が `unknown`）。`summary` は今と同じく、記録を読めず突き合わせられなかったことを示す | 経路が分からず、キューの経路の結果を変えない（受け入れ条件 9）。通常のマージの利用者も、`unknown` と `summary` で突き合わせられなかったことを知り、打ち直せる |
-| 通常のマージの記録が見つかった後に、承認した設定を読めない | `plain_unreconciled(..., strict=None)`（4 項目が `unknown`） | 経路が通常のマージと決まっているので、決定 4 の表の 4 項目を返す |
+| 通常のマージの記録が見つかった後に、承認した設定を読めない | `plain_unreconciled(..., strict=None)`（4 項目が `pending`、`provisional` に 4 項目の `unknown`） | 経路が通常のマージと決まっているので、決定 4 の表の 4 項目を未確定として返す |
 | 通常のマージの記録が見つかった後に、マージの後の事実（`merged_basis`）か設定（`config_oid_at`）か比較を読めない | `plain_warnings` が、読めなかった項目だけを `unknown` にする | 決定 2 と同じ |
 
 方式の照合: 打ち直しでは、記録の方式を `--method` と比べない。初回は `--require-method` の無い `--method` を無視し、設定の `merge.commit` を送って記録する。そのため、`--method` を省いた呼び出しや、設定と違う値を渡した呼び出しを打ち直すと、引数の方式が記録と食い違う。食い違いで記録を見落とすと、初回に保存した `approval_revoked` や `base_drift` を利用者が受け取れない。方式は承認した設定（`--approved-config` の版）の `merge.commit` で一意に決まるので、承認した設定が同じ記録なら方式も同じである。そこで、照合は承認・提示・承認した設定・マージ先・先頭の 5 つで行い、方式は選んだ記録から取る。履歴の照会（`merged_basis`）の方式と、送信の記録がマージより前かの判定は、別の必要として扱う。履歴の照会には方式が必要だが、方式は送信の記録に写してある（実行アカウントが書き、編集されていない記録だけを数える）。そこで、履歴の照会には候補の送信の記録の方式を使い、設定は読まない。送信の記録がマージより前かは、その照会で得たマージの時刻で決める。設定は、経路の証拠に使う送信の記録が決まった後に 1 回だけ読み、`strict` かを決める。そのとき、設定の `merge.commit` が記録の方式と違えば、その記録を数えない（人が書き換えた記録を経路の証拠にしない）。この順なら、マージより後の送信の記録しか無い PR では設定を読まず、設定を読めないときでも、時刻で対象外と決まった PR に 4 項目の `unknown` を返さない。
@@ -511,9 +511,9 @@ plugins/ndf/src/ndf/
 3. 候補の送信の記録のうち、コメントの ID が最大のものの方式を、履歴の照会の方式にする。方式がこれと違う候補は除く（同じ承認した設定の記録なら方式は同じなので、違うのは書き換えられた記録だけである）
 4. 3 の方式で `merged_basis` を 1 回読む。マージの時刻（`merged_at`）は、この応答の PR の項目から得る
 5. `pick_send(records, b, basis.merged_at)` で、経路の証拠に使う送信の記録と `anchor` を決める。マージより後の記録しか無ければ None を返す（決定 4 の「打ち直しの判定」の 4）。ここまで設定を読まない
-6. 承認した設定のファイル（`--approved-config` の版）を 1 回読み、`strict` かを決める。読めなければ `plain_unreconciled(..., strict=None)` を返す。設定の `merge.commit` が 5 で選んだ記録の方式と違えば、その記録を数えず None を返す
+6. 承認した設定のファイル（`--approved-config` の版）を 1 回読み、`strict` かを決める。読めなければ、記録を書かずに `plain_unreconciled(..., strict=None)` を返し、ここで終える。返す `ok`（`metrics.merge: already`）は、監査の 4 項目が `pending` で、`provisional` に 4 項目の `unknown` が入る。設定の `merge.commit` が 5 で選んだ記録の方式と違えば、その記録を数えず None を返す
 7. 4 で読んだ `basis` をそのまま `plain_warnings` へ渡す。適用前のコミットとマージの時刻のために履歴を読み直さない。コメントは記録を探した一覧（`seen`）を使う
-8. 7 の判定を、主体を確定しない突き合わせの記録（`PlainCheck.attributed = False`）に書く。書いた後は、`plain_merge` と同じ「返す値と主体の確認の記録の選び方」の手順 2（基準の時刻・`comments_since`・ID で重ねる）で新しく増えたコメントを読み、`pick_check` が選ぶ記録の値を返す。書けない・書いた後に読めないときは、監査のキーを `pending` にし、7 の判定を `provisional` に載せる。6 で設定を読めないときは書かずに `pending` を返す（`plain_unreconciled` の値を `provisional` に載せる）
+8. 7 の判定を、主体を確定しない突き合わせの記録（`PlainCheck.attributed = False`）に書く。書いた後は、`plain_merge` と同じ「返す値と主体の確認の記録の選び方」の手順 2（基準の時刻・`comments_since`・ID で重ねる）で新しく増えたコメントを読み、`pick_check` が選ぶ記録の値を返す。書けない・書いた後に読めないときは、監査のキーを `pending` にし、7 の判定を `provisional` に載せる。6 で設定を読めないときは 6 で返しているので、ここへは来ない
 
 - `reconcile_merged`
   - 事後条件: 承認側の値は `--approved-base`・`--approved-head`・`--approved-config` から取る。`pull.base_ref`・`pull.head_sha` から組まない。今のキューの経路の `BoundNow` の組み立ては変えない
@@ -524,7 +524,7 @@ plugins/ndf/src/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `reconcile_merged` | コメントか実行アカウントを読めない | 通信 | `GitHubError` | 既定値で続ける。経路を決めない | 今の `_unreconciled(pull)` の `ok`（`config_drift`・`approval_revoked` が `unknown`。キューの経路と同じ） | 打ち直せる |
-| `plain_reconcile` | 承認した設定を読めない | 通信・blob が無い | `GitHubError`・値なし | 既定値で続ける。記録は書かない | `ok` で、監査のキーが `pending`。`provisional` に `plain_unreconciled(..., strict=None)` の値（4 つとも `unknown`） | 打ち直せる。読めるようになれば判定し直して保存する |
+| `plain_reconcile` | 承認した設定を読めない | 通信・blob が無い | `GitHubError`・値なし | 既定値で続ける。記録は書かない | `plain_unreconciled(..., strict=None)` の `ok`（監査の 4 項目が `pending`、`provisional` に 4 項目の `unknown`） | 打ち直せる。読めるようになれば判定し直して保存する |
 | `plain_reconcile` | 判定し直した値を記録に書けない・書いた後に読めない | 通信・権限 | `GitHubError` | 既定値で続ける | `ok` で、監査のキーが `pending`、判定した値が `provisional` | 打ち直せる。書けていれば次の打ち直しはその記録の値を返す |
 | `plain_reconcile` | 判定し直しで取り消しが見つからない | 却下のコメントが削除されたかもしれない | `revoked_before` が `no` | `unknown` にする（決定 4 の表） | `approval_revoked: unknown` | — |
 
@@ -533,7 +533,7 @@ plugins/ndf/src/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `reconcile_merged` | 突き合わせの記録がある PR で初回と同じ `outputs` を返し、マージの要求を送らない | 1 回目が 405、2 回目でマージした PR で 2 回目の記録を選ぶ。承認したマージ先と実際が違う PR で `base_drift` | 記録が無い PR（規則の無い `strict` の早送り・画面のマージ）では今の `ok`。コメントか実行アカウントを読めない → キューの経路の PR でも通常のマージの PR でも、今の `_unreconciled` と同じ 2 項目の `unknown`（`base_drift`・`stale_base` は載らない） |
-| `plain_unreconciled` | `strict` が偽なら `stale_base` を載せない | `strict` が None → `stale_base: unknown` | — |
+| `plain_unreconciled` | 監査のキーが `pending` で、`provisional` に `unknown` が入る。`strict` が偽なら `stale_base` を載せない | `strict` が None → `stale_base` も `pending` で、`provisional` に `stale_base: unknown` | — |
 | `plain_reconcile` | 記録の値をそのまま載せる。却下を後で編集・削除しても変わらない。突き合わせの記録があれば `merged_basis` を読まない。初回に `--require-method` の無い `--method` を設定と違う値で渡した（または省いた）呼び出しを打ち直すと、初回の `outputs` が返る | 送信の記録だけ → `merged_basis` を 1 回読み、その `merged_at` で記録を選び、同じ `basis` で判定し直す（履歴の照会は 1 回）。取り消しが無ければ `approval_revoked: unknown`。判定した値を主体を確定しない記録に 1 件書き、書いた後の読み取りで選んだ記録の値を返す。その後に却下のコメントを削除・編集して打ち直しても、記録の値が返り、記録は書き足さない。書けない・書いた後に読めない代役 → `pending` と `provisional` | マージと同じ秒の送信の記録しか無い → `anchor` 0 で経路の証拠に使い、承認した設定を 1 回読んで `strict` かと方式を確かめ、判定し直す。マージより後に書かれた送信の記録しか無い → None（突き合わせない）で、設定を読まない。マージより後の送信の記録しか無く、設定の読み取りが失敗する代役 → 設定を読みに行かず None。マージより前の記録があり、承認した設定を読めない → 監査のキーが `pending` で、`provisional` に 4 項目の `unknown`。記録は書かない。設定の `merge.commit` が記録の方式と違う → None |
 
 ## 結果の組み立て（`ci_cli._send_merge`・`_Reading`）
