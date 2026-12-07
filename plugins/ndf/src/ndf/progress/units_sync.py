@@ -14,7 +14,7 @@ import os
 import posixpath
 import stat
 import tempfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Optional, Union
 
@@ -350,16 +350,16 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
     手元の HEAD がすべての反映先で承認した中身を持ち、未コミットに見えるパスの索引が進める前のまま（進める前に無ければ
     索引にも無い。未解決の競合のステージも無い）のときだけである。それ以外は False を返す（呼び出し元が止まる）。
 
-    worktree のファイルは、Git がそのパスへ取り出す中身（改行の変換・smudge フィルターを当てたもの）と実行ビットが、
-    すべてのバイトまで一致すると確かめられたときだけ自動で扱う（`_sorted_paths`）。一致すれば、上書きしても同じ中身を
-    Git からいつでも取り出せるので、利用者のデータを失わない。確かめられないファイルは上書きせずに残し、パスと手順を
-    示して止まる。
+    worktree のファイルを上書きするのは、HEAD を進める直前に記録した worktree の中身（`pending` の `worktree`）と、
+    すべてのバイトと実行ビットが一致するときだけである（`_sorted_paths`）。一致すれば中断の後に誰も変えていないので、
+    中断しなかった同期が上書きしたのと同じになり、利用者が中断の後に加えた変更を失わない。今の `.gitattributes` で
+    変換した中身との一致は、属性が中断の後に変わり得るので、上書きしてよい根拠にしない。承認した中身を既に持つファイルは
+    書き直さず索引だけを合わせる。どれにも当たらないファイルは上書きせずに残し、パスと手順を示して止まる。
 
     git の起動は、中断の跡があるときだけ、進める前のツリーの一覧・索引の読み出しの 2 回と、次の 3 つである。どれも
     文書の数によらない。
-    - 取り出す中身の読み出し（`_sort_converted`）: 生のバイト列で一致しない文書があるときだけ、一時の索引を作る 1 回と
-      承認した中身を書き出す 1 回。承認した中身とも一致しない文書が進める前にもあったときだけ、進める前の中身を書き出す
-      1 回を足す（最大 3 回）
+    - 承認した中身を取り出したものとの比較（`_sort_converted`）: 承認した blob とも記録した中身とも生のバイト列で一致しない
+      文書があるときだけ、一時の索引を作る 1 回と書き出す 1 回
     - 索引だけを合わせる `reset`: 承認した中身を既に持つファイルがあるときだけ 1 回
     - 取り出す `checkout`: 無いファイルか、同期の前のまま残ったファイルがあるときだけ 1 回
     `reset` と `checkout` が両方あるとき（一部の文書だけを取り出した所で中断したとき）は、取り出しの 1 回で済んだ以前より
@@ -387,12 +387,13 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
     # 索引は進める前のまま（進める前に無ければ索引にも無い）でなければならない
     if any(staged.get(path) != ((before[path][0], before[path][2]) if path in before else None) for path in dirty):
         return False
-    sorted_paths = _sorted_paths(s, dirty, approved, {path: before[path] for path in dirty if path in before})
+    recorded = pending.get("worktree")
+    sorted_paths = _sorted_paths(s, dirty, approved, before, recorded if isinstance(recorded, dict) else {})
     if sorted_paths.kept:
         listed = " ".join(sorted_paths.kept)
         raise _Stop(
             "precondition",
-            f"同期が中断した後の {', '.join(sorted_paths.kept)} は、同期の前の中身とも承認した中身とも違うので、上書きせずに残した。"
+            f"同期が中断した後の {', '.join(sorted_paths.kept)} は、同期の直前の中身とも承認した中身とも違うので、上書きせずに残した。"
             f"手元の内容を残すなら、先に別の場所へコピーする（次のコマンドは手元の内容を上書きし、その編集は Git から取り戻せない）。"
             f"そのうえで `git checkout HEAD -- {listed}` で承認した中身を取り出し、同期をもう一度実行する",
         )
@@ -416,12 +417,14 @@ def _sorted_paths(
     dirty: Sequence[str],
     approved: Mapping[str, tuple[str, str, str]],
     before: Mapping[str, tuple[str, str, str]],
+    recorded: Mapping[str, Any],
 ) -> _Sorted:
-    """`dirty` を、worktree の状態から 3 つに分ける。`approved` は進めた後、`before` は進める前の一覧の項目。
+    """`dirty` を、worktree の状態から 3 つに分ける。`approved` は進めた後、`before` は進める前の一覧の項目、
+    `recorded` は HEAD を進める直前の worktree の中身（`_worktree_digests`）。
 
     - ファイルが無く、進める前にも無かった: 取り出す
     - 承認した blob と生のバイト列と実行ビットが同じか、Git が承認した中身を取り出したものと同じ: 索引だけを合わせる
-    - Git が進める前の中身を取り出したものと同じ（同期の前から変わっていない）: 取り出す
+    - HEAD を進める直前に記録した中身と同じ（中断の後に変わっていない）: 取り出す
     - それ以外（ファイルが無いが進める前にはあった・通常ファイルでない・どれとも違う）: 残して止まる
     """
     out = _Sorted([], [], [])
@@ -436,41 +439,46 @@ def _sorted_paths(
             out.kept.append(path)
         elif held[1] == (mode == "100755") and _blob_id(held[0], len(oid)) == oid:
             out.same.append(path)
+        elif recorded.get(path) == _digest(held):
+            out.checkout.append(path)
         else:
             found[path] = held
     if found:
-        _sort_converted(s, out, found, approved, before)
+        _sort_converted(s, out, found, approved)
     return out
 
 
-def _sort_converted(
-    s: _Sync,
-    out: _Sorted,
-    found: Mapping[str, tuple[bytes, bool]],
-    approved: Mapping[str, tuple[str, str, str]],
-    before: Mapping[str, tuple[str, str, str]],
-) -> None:
-    """生のバイト列で一致しなかったファイルを、Git が取り出す中身と比べて `out` へ分ける。
+def _sort_converted(s: _Sync, out: _Sorted, found: Mapping[str, tuple[bytes, bool]], approved: Mapping[str, tuple[str, str, str]]) -> None:
+    """承認した blob とも記録した中身とも一致しなかったファイルを、Git が承認した中身を取り出したものと比べて `out` へ分ける。
 
-    比べる中身は、承認した blob（ステージ 2）と進める前の blob（ステージ 1）だけを置いた一時の索引から、`checkout-index` で
-    一時のディレクトリへ書き出す。一時の索引には `.gitattributes` が無いので、属性は作業場所の `.gitattributes` から読まれ、
-    この後の `checkout` と同じ変換になる。そのため、一致したファイルは上書きしても同じ中身を Git から取り出し直せる。
-    `git archive` は比べるコミットの属性で変換し、`export-ignore` の付いた文書を出力しないので使わない。
-    進める前の中身は、承認した中身と一致しないファイルが進める前にもあったときだけ書き出す。
+    一致すれば索引だけを合わせ、一致しなければ残して止まる。どちらもファイルを書き直さないので、比べる変換が実際の
+    `checkout` と違っても（属性が中断の後に変わったときなど）、利用者の変更は失われない。比べる中身は、承認した blob だけを
+    置いた一時の索引から `checkout-index` で一時のディレクトリへ書き出す（`git archive` は `export-ignore` の付いた文書を
+    出力しない）。一時の索引には `found` のパスしか無いので、書き出すのも比べるファイルだけである。
     """
-    prior = {path: before[path] for path in found if path in before and before[path][0] in REGULAR_MODES}
-    entries = [f"{approved[path][0]} {approved[path][2]} 2\t{path}\n" for path in found]
-    entries += [f"{mode} {oid} 1\t{path}\n" for path, (mode, _, oid) in prior.items()]
+    entries = "".join(f"{approved[path][0]} {approved[path][2]}\t{path}\n" for path in found)
     with tempfile.TemporaryDirectory() as tmp:
         scratch = _scratch_index(s, Path(tmp) / "index")
-        scratch.run_bytes("update-index", "--add", "--index-info", stdin="".join(entries).encode("utf-8"))
-        after = _checked_out(scratch, Path(tmp) / "after", "2", found)
-        left = [path for path, held in found.items() if after.get(path) != held]
-        out.same.extend(path for path in found if path not in left)
-        rest = [path for path in left if path in prior]
-        old = _checked_out(scratch, Path(tmp) / "before", "1", rest) if rest else {}
-    for path in left:
-        (out.checkout if old.get(path) == found[path] else out.kept).append(path)
+        scratch.run_bytes("update-index", "--add", "--index-info", stdin=entries.encode("utf-8"))
+        dest = Path(tmp) / "out"
+        scratch.run_bytes("checkout-index", "-a", f"--prefix={dest}{os.sep}")
+        for path, held in found.items():
+            (out.same if _on_disk_at(dest / path) == held else out.kept).append(path)
+
+
+def _worktree_digests(s: _Sync, paths: Sequence[str]) -> dict[str, list[Any]]:
+    """worktree の `paths` のうち通常ファイルの（中身の SHA-256, 実行ビット）。`_sorted_paths` が中断の後に変わっていないかを照らす。"""
+    digests = {}
+    for path in paths:
+        held = _on_disk(s, path)
+        if held:
+            digests[path] = _digest(held)
+    return digests
+
+
+def _digest(held: tuple[bytes, bool]) -> list[Any]:
+    """ファイルの（中身, 実行ビット）を、記録に書ける形（JSON の配列）にする。"""
+    return [hashlib.sha256(held[0]).hexdigest(), held[1]]
 
 
 def _scratch_index(s: _Sync, index: Path) -> Git:
@@ -479,29 +487,20 @@ def _scratch_index(s: _Sync, index: Path) -> Git:
     return dataclasses.replace(s.git, env={**base_env, "GIT_INDEX_FILE": str(index)})
 
 
-def _checked_out(scratch: Git, dest: Path, stage: str, paths: Iterable[str]) -> dict[str, tuple[bytes, bool]]:
-    """一時の索引の `stage` の中身を `dest` の下へ Git が worktree へ取り出すのと同じ変換で書き出し、`paths` の（中身, 実行ビット）を返す。"""
-    scratch.run_bytes("checkout-index", "-a", f"--stage={stage}", f"--prefix={dest}{os.sep}")
-    got = {}
-    for path in paths:
-        try:
-            st = os.lstat(dest / path)
-        except FileNotFoundError:  # noqa: NDF401 ファイル: 書き出されなかった中身は「一致しない」として呼び出し元が残す
-            continue
-        if stat.S_ISREG(st.st_mode):
-            got[path] = ((dest / path).read_bytes(), bool(st.st_mode & 0o111))
-    return got
-
-
 def _on_disk(s: _Sync, path: str) -> Union[None, Literal[False], tuple[bytes, bool]]:
     """worktree の `path` の（中身, 実行ビット）。無ければ None、通常ファイルでなければ False（リンクはたどらない）。"""
+    return _on_disk_at(s.root / path)
+
+
+def _on_disk_at(file: Path) -> Union[None, Literal[False], tuple[bytes, bool]]:
+    """`file` の（中身, 実行ビット）。無ければ None、通常ファイルでなければ False（リンクはたどらない）。"""
     try:
-        st = os.lstat(s.root / path)
+        st = os.lstat(file)
     except FileNotFoundError:  # noqa: NDF401 ファイル: 無いことは「無い」として呼び出し元が扱い方を決める（取り出すか、残して止まる）
         return None
     if not stat.S_ISREG(st.st_mode):
         return False
-    return (s.root / path).read_bytes(), bool(st.st_mode & 0o111)
+    return file.read_bytes(), bool(st.st_mode & 0o111)
 
 
 def _blob_id(data: bytes, length: int) -> str:
@@ -560,7 +559,9 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str) -> str:
         tree = scratch.run_bytes("write-tree").decode().strip()
     new = s.git.run("commit-tree", tree, "-p", head, "-m", _COMMIT_MESSAGE.format(head=s.head)).strip()
     # HEAD を進める前に記録する。中断した次の実行は、この記録があるときだけ索引と worktree をそろえ直す（`_resume_moved`）
-    plan_files.write_json(s.saved, {"record_head": s.head, "pending": {"from": head, "to": new}})
+    # worktree の中身も記録し、中断の後に変わっていないファイルだけを上書きする根拠にする
+    worktree = _worktree_digests(s, [doc.dest for doc in files])
+    plan_files.write_json(s.saved, {"record_head": s.head, "pending": {"from": head, "to": new, "worktree": worktree}})
     s.git.run("update-ref", "-m", "承認した文書を反映する", "HEAD", new, head)
     # 利用者の索引とworktreeは、対象のパスだけを新しいコミットの中身にそろえる。ここで中断しても、次の実行の
     # `_resume_moved` が跡を見分けてそろえ直す

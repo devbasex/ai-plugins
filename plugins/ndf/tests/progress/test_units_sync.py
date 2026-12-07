@@ -452,9 +452,16 @@ def test_a_deletion_after_the_paths_were_put_back_is_not_undone(world, monkeypat
     assert not (world.work / NEW_PLAN).exists()
 
 
-def _stopped_while_updating(w, tmp_path, monkeypatch) -> None:
-    """新しい形の実装計画が既にあり、旧い形で承認した計画で書き換える同期を、ブランチを進めた直後で止める。"""
+def _stopped_while_updating(w, tmp_path, monkeypatch, crlf: bool = False) -> None:
+    """新しい形の実装計画が既にあり、旧い形で承認した計画で書き換える同期を、ブランチを進めた直後で止める。
+
+    `crlf` なら、改行を CRLF へ変換する作業場所で前の計画を取り出し直してから同期する。
+    """
     _commit(w.work, {NEW_PLAN: "# 前の実装計画\n"}, "前の計画")
+    if crlf:
+        _sh(w.work, "config", "core.autocrlf", "true")
+        (w.work / NEW_PLAN).unlink()
+        _sh(w.work, "checkout", "--", NEW_PLAN)
     _sh(w.work, "push", "-q", str(w.bare), f"HEAD:refs/heads/{SPRINT}")
     other = tmp_path / "other"
     _sh(tmp_path, "clone", "-q", "-b", SPRINT, str(w.bare), str(other))
@@ -466,14 +473,19 @@ def _stopped_while_updating(w, tmp_path, monkeypatch) -> None:
 
 
 def test_a_document_left_as_before_the_sync_is_finished_by_the_next_run(world, tmp_path, monkeypatch):
-    # 索引と worktree には前の計画が、同期の前のまま残る。Git が取り出す中身と同じなので、上書きしても失うものは無い
+    # 索引と worktree には前の計画が、同期の直前のまま残る。中断しなかった同期と同じく上書きしても、失うものは無い。
+    # 直前に記録した中身と比べるので、Git の取り出しで比べる中身を作らない
     _stopped_while_updating(world, tmp_path, monkeypatch)
+    calls: list[tuple[str, ...]] = []
+    real = Git.run_bytes
+    monkeypatch.setattr(Git, "run_bytes", lambda self, *a, **kw: calls.append(a) or real(self, *a, **kw))
 
     out = _sync(world)
 
     assert out["status"] == "ok", out
     _delivered(world)
     assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == DOCS[PLAN]
+    assert not any(args[:1] in (("update-index",), ("checkout-index",)) for args in calls)
 
 
 def test_an_edited_document_is_kept_and_the_steps_shown_lead_to_the_sync(world, tmp_path, monkeypatch):
@@ -495,7 +507,7 @@ def test_an_edited_document_is_kept_and_the_steps_shown_lead_to_the_sync(world, 
 
 def test_an_approved_document_checked_out_with_crlf_needs_only_the_index(world, tmp_path, monkeypatch):
     # 取り出しの途中で、承認した計画を CRLF で書き出した所で止まった。ファイルはそのままにし、索引だけを合わせて送る。
-    # 承認した中身と一致したので、進める前の中身は書き出さない
+    # 比べる中身の書き出しは 1 回だけである
     _stopped_while_updating(world, tmp_path, monkeypatch)
     _sh(world.work, "config", "core.autocrlf", "true")
     crlf = DOCS[PLAN].replace("\n", "\r\n").encode("utf-8")
@@ -507,16 +519,14 @@ def test_an_approved_document_checked_out_with_crlf_needs_only_the_index(world, 
     assert _sync(world)["status"] == "ok"
     _delivered(world)
     assert (world.work / NEW_PLAN).read_bytes() == crlf
-    assert [args[2] for args in calls if args[:1] == ("checkout-index",)] == ["--stage=2"]
+    assert [args[:1] for args in calls].count(("checkout-index",)) == 1
 
 
 def test_a_document_marked_export_ignore_is_compared_too(world, tmp_path, monkeypatch):
-    # 配布物から外す属性（export-ignore）が付いた文書も、Git が取り出す中身と比べて同期の前のままと分かれば取り出す
-    _stopped_while_updating(world, tmp_path, monkeypatch)
-    _sh(world.work, "config", "core.autocrlf", "true")
+    # 配布物から外す属性（export-ignore）が付いた文書も、同期の直前の（CRLF で取り出した）ままと分かれば取り出す
     (world.work / ".git" / "info").mkdir(exist_ok=True)
     (world.work / ".git" / "info" / "attributes").write_text("issues/** export-ignore\n", encoding="utf-8")
-    (world.work / NEW_PLAN).write_bytes("# 前の実装計画\r\n".encode("utf-8"))
+    _stopped_while_updating(world, tmp_path, monkeypatch, crlf=True)
 
     out = _sync(world)
 
@@ -527,7 +537,7 @@ def test_a_document_marked_export_ignore_is_compared_too(world, tmp_path, monkey
 
 def test_a_match_only_under_the_old_commit_attributes_is_not_overwritten(world, tmp_path, monkeypatch):
     # 進める前のコミットは CRLF で取り出す属性で、作業場所の属性は LF に変わった。中断後に利用者が改行を CRLF に変えた文書は、
-    # 今の属性で取り出し直せないので上書きしない
+    # 同期の直前の中身と違うので上書きしない
     _commit(world.work, {".gitattributes": "issues/** text eol=crlf\n"}, "改行の属性")
     _stopped_while_updating(world, tmp_path, monkeypatch)
     (world.work / ".gitattributes").write_text("issues/** text eol=lf\n", encoding="utf-8")
@@ -542,8 +552,20 @@ def test_a_match_only_under_the_old_commit_attributes_is_not_overwritten(world, 
 
 def test_a_line_ending_change_after_the_stop_is_not_overwritten(world, tmp_path, monkeypatch):
     # 改行を変換する作業場所で、中断後に利用者が CRLF を LF に変えた。前の blob とバイト列が同じでも上書きしない
-    _stopped_while_updating(world, tmp_path, monkeypatch)
-    _sh(world.work, "config", "core.autocrlf", "true")
+    _stopped_while_updating(world, tmp_path, monkeypatch, crlf=True)
+    (world.work / NEW_PLAN).write_bytes("# 前の実装計画\n".encode("utf-8"))
+
+    out = _sync(world)
+
+    assert out["status"] == "stopped" and _kind(out) == "precondition", out
+    assert (world.work / NEW_PLAN).read_bytes() == "# 前の実装計画\n".encode("utf-8")
+
+
+def test_a_line_ending_change_with_the_attributes_changed_after_the_stop_is_not_overwritten(world, tmp_path, monkeypatch):
+    # 同期の直前は CRLF で取り出していた。中断後に利用者が改行の変換をやめて LF で保存した文書は、今の設定で取り出す
+    # 前の中身と一致しても、同期の直前の中身と違うので上書きしない
+    _stopped_while_updating(world, tmp_path, monkeypatch, crlf=True)
+    _sh(world.work, "config", "core.autocrlf", "false")
     (world.work / NEW_PLAN).write_bytes("# 前の実装計画\n".encode("utf-8"))
 
     out = _sync(world)
