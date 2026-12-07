@@ -19,6 +19,7 @@ from ndf.core.plan.issue_paths import (  # noqa: F401
     DESIGN_SUFFIX,
     DETAIL_SUFFIX,
     PLAN_SUFFIX,
+    PREFIX,
     REQUIREMENTS_SUFFIX,
     UNITS_SUFFIX,
     design_issues,
@@ -54,7 +55,7 @@ def _new_shape() -> re.Pattern[str]:
 @cache
 def legacy_shape() -> re.Pattern[str]:
     """旧い形 `issues/issue-<番号の並び>-<残りの名前>`（第 1 グループが番号の並び、第 2 グループが残りの名前）。"""
-    return re.compile(f"{re.escape(folder())}/issue-({_NUMBER_SEQUENCE})-({_NAME})")
+    return re.compile(f"{re.escape(folder())}/{re.escape(PREFIX)}({_NUMBER_SEQUENCE})-({_NAME})")
 
 
 def dir_name(numbers: Iterable[int]) -> str:
