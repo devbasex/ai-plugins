@@ -1,6 +1,6 @@
 # ndf lanes row end・row resumed: レーンの行が見つからない ID を渡したら、何も書かずに失敗で返す（#4558）
 
-これまで、`ndf lanes row end` と `ndf lanes row resumed` は、どのレーンの行にも無い ID を渡されても何も書かずに `ok` を返し、引数を取り違えた conductor が行を終えたと思い込んでいた（[要求仕様](./issue-4558-requirements.md)）。この設計では、行の操作が「行が無い」を返りで区別できるようにし、コマンドの受け口はその返りを見て、何も書かずに `status: stopped`（`cause.kind: refused`、終了コード 1）で返す。行はコマンド 1 回につき 1 度だけ引く。工程の内部から行の終わりを書く `end_row` の返りと振る舞いは変えない。採らなかった形は決定の記録に、調べなかった理由は末尾の外部の調査にある。
+これまで、`ndf lanes row end` と `ndf lanes row resumed` は、どのレーンの行にも無い ID を渡されても何も書かずに `ok` を返し、引数を取り違えた conductor が行を終えたと思い込んでいた（[要求仕様](./issue-4558-requirements.md)）。この設計では、`row end` の受け口が行を探す関数（`sprint_row`）で行を 1 度だけ探し、見つからなければ断る。`row resumed` の受け口は、`record_resumed` が行の無いときだけ返す `None` を見て断る。どちらも何も書かずに `status: stopped`（`cause.kind: refused`、終了コード 1）で返す。行を探すのはコマンド 1 回につき 1 度だけである。工程の内部から行の終わりを書く `end_row` の返りと振る舞いは変えない。採らなかった形は決定の記録に、調べなかった理由は末尾の外部の調査にある。
 
 この文書では、次の語をこの意味で使う。
 
@@ -128,7 +128,7 @@ graph TD
 
 | ファイル | 変える中身 | 決定 |
 | --- | --- | --- |
-| `plugins/ndf/src/ndf/progress/lane/__init__.py` | `end_found_row(conn: sa.Connection, found: tuple[str, str, LaneRow], sprint_id: str, outcome: str, actor: str) -> Optional[dict[str, Any]]` を新設する。入力は `sprint_row` が返した（計画の ID, レーン, 行）と、今の `end_row` と同じ引数。中身は今の `end_row` の `found` の後ろの部分をそのまま移したもので、実行中の行なら終わりと計画への知らせを書き、次に始める行（無ければ `None`）を返す。既に終わった行なら書かずに同じ結果を返す。`end_row` は `sprint_row` が `None` なら `None`、あれば `end_found_row` の返りを返す。`end_row` のシグネチャ・返り・説明の「唯一の関数」（書くのは `end_found_row` だけ）は保つ | 1 |
+| `plugins/ndf/src/ndf/progress/lane/__init__.py` | `end_found_row(conn: sa.Connection, found: tuple[str, str, LaneRow], sprint_id: str, outcome: str, actor: str) -> Optional[dict[str, Any]]` を新設する。入力は `sprint_row` が返した（計画の ID, レーン, 行）と、今の `end_row` と同じ引数。中身は今の `end_row` の `found` の後ろの部分をそのまま移したもので、実行中の行なら終わりと計画への知らせを書き、次に始める行（無ければ `None`）を返す。既に終わった行なら書かずに同じ結果を返す。`end_row` は `sprint_row` が `None` なら `None`、あれば `end_found_row` の返りを返す。`end_row` のシグネチャと返りは変えない。`end_row` の説明（docstring）は、今「スプリントの終わりをレーンのステートマシンの行へ写す唯一の関数」と書いている。行へ写す処理を持つ関数が 1 つだけである性質は保ち、その関数が `end_found_row` になったと分かるように説明を直す | 1 |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | `_no_lane_row(sprint_id: str) -> model.Refused` を新設する。入力は渡されたスプリントの ID。返りは投げる例外で、文は「スプリント <渡した ID> を持つレーンの行が無い。スプリントのステートマシンの ID（`sprint:<…>`。`ndf lanes status` の行の `sprint_id`）を渡す」 | 1、2 |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | `_row_end`: これまでは、どの ID でも `lane.end_row` を呼んで `ok` を返していた。この設計では、`lane.sprint_row(conn, a.sprint_id)` で行を 1 度だけ引き、`None`（ステートマシンが無い ID・行の名前・レーンの子でないスプリントの ID）なら何も書かずに `raise _no_lane_row(a.sprint_id)` で断る。行があれば `lane.end_found_row` に渡し、今と同じく `ok` と `next_row`（無ければ `null`）を返す。既に終わった行も `sprint_row` が見つけるので、今と同じく何も書かずに `ok` を返す。`Refused` は `command.stopped_refused` が `status: stopped`・`cause.kind: refused`・終了コード 1 にする。DB を読めない失敗は捕まえずに上げ、今と同じ既存の変換に任せる | 1 |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | `_row_resumed`: これまでは、行が無くても `seq` を `null` にして `ok` を返していた。この設計では、`lane.record_resumed` の返りが `None`（行が無く、何も書いていない）なら `raise _no_lane_row(a.sprint_id)` で断る。行があるときの返り（`ok`・`seq`）は今と同じ | 1 |

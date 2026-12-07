@@ -36,7 +36,7 @@ graph TD
 - 目標の行は `_goal_line`（Skill の引数）と `GOAL_END`（終わりの条件）から組む（[lane/launch.py](../plugins/ndf/src/ndf/progress/lane/launch.py)）。行を始める入力（`start_prompt`）は、Skill の引数をスプリントの行なら `#<Issue の番号>`、開発ループの行なら `--loop <レーン>` にする（`_workflow_args`）
 - **根本原因**: 目標の行を付ける関数は、行を始める入力の `start_prompt` と、認証の失敗の後の入力の `goal_prompt` の 2 つだけである。新しい会話を起動する入力のうち、回答の後の 2 つの経路だけが、目標の行を付けずに入力を組んでいる
 - 同じ形の箇所が 2 つある。どちらも直さない
-  - 動いている会話へ回答の 1 行を入力する経路（`deliver` が `ndf relay answer` で渡す `answer_line`）も、同じ `resume_commands` を使う。会話の目標は付いたまま残るため直さない（要求仕様の「含まない」）。経路 2 が新しい会話へ渡す 1 行とは、同じ `answer_line` から組むが、目標の行の有無だけが違う
+  - 動いている会話へ回答の 1 行を入力する経路（`deliver` が `ndf relay answer` で渡す `answer_line`）も、同じ `resume_commands` を使う。会話の目標は付いたまま残るため直さない（要求仕様の「含まない」）。今は、経路 2 が新しい会話へ渡す 1 行も同じ `answer_line` から組み、どちらも目標の行を持たない。この設計の後は、経路 2 の 1 行にだけ目標の行が付く
   - 認証の失敗の後の入力（`goal_prompt`）は、スプリントの行の Skill の引数を空にしており、`#<Issue の番号>` を持たない。この設計では変えない（決定 2）
 
 ## 文脈と制約
@@ -50,7 +50,7 @@ graph TD
 
 この設計では、入力の本文の前に、行を始める入力と同じ目標の行を付ける関数 `with_goal` を、レーンの起動のモジュールに足す。`with_goal` を使うのは、行を始める入力と、回答の後に新しい会話を起動する 2 つの経路（`first_input` と `deliver`）だけである。中止の後の入力と、認証の失敗・再開の指示の後の入力（`goal_prompt`）は `with_goal` を通さず、今の組み方のまま残す。
 
-回答の後の 2 つの経路では、目標の行の Skill の前置き（`ndf:` など）を、起動に使う導入先のプラグインの定義から読む。これまで回答の後の起動は、耐久ワークフロー自身の版の `plugin.json` を読まずに、起動先を選ぶ処理（`installed_entry`）が選んだ導入先で起動していた。そのため、プラグインの更新で旧版の保存先が片付けられても、現行版で起動できた。この設計でも、前置きを選んだ導入先から読むことで、その経路を保つ。
+回答の後の 2 つの経路では、目標の行の Skill の前置き（`ndf:` など）を、起動に使う導入先のプラグインの定義から読む。耐久ワークフローは長く動き続けるため、プラグインを更新した後も、更新前の版の保存先のコードで動いていることがある。その保存先は、プラグインの更新で片付けられることがある。これまで回答の後の起動は、耐久ワークフロー自身の版の `plugin.json` を読まなかった。起動先を選ぶ処理（`installed_entry`）が今導入されている版（導入先）の `bin/ndf` を選んで起動していたので、旧版の保存先が片付けられても、現行版で起動できた。この設計でも、前置きを `installed_entry` が選んだ導入先の `plugin.json` から読み、旧版の保存先が片付けられても起動できるようにする。
 
 ```mermaid
 graph TD
@@ -123,7 +123,7 @@ graph TD
 | ファイル | 変える中身 | 決定 |
 | --- | --- | --- |
 | `plugins/ndf/src/ndf/progress/lane/launch.py` | `with_goal(lane: str, row: LaneRow, body: str, entry: Optional[Path] = None) -> str` を新設する。入力はレーン・目標の Skill の引数を決める行・目標の行の後に置く本文・起動に使う `bin/ndf`。返りは `f"{_goal_line(_workflow_args(lane, row), prefix)} {GOAL_END}。{body}"`。前置き `prefix` は、`entry` があれば `identity.name_of(_root_of(entry))` に `:` を付けたもの、無ければ `identity.load().prefix`。`entry` の導入先の名前を読めなければ `Unsupported` を投げる。`_goal_line` は前置きを引数で受け取る形に変え、`goal_prompt` は今と同じく `identity.load().prefix` を渡す。`start_prompt` は `entry` を渡さずにこれで組み直し、返す文字列は変えない | 1 |
-| `plugins/ndf/src/ndf/progress/plan/run.py` | `launch_lane` は、続きの起動（`act.continues`）では `launch.installed_entry` を `first_input` より先に呼び、選んだ `chosen` を `first_input(conn, plan_id, act, entry=chosen)` と起動の両方に使う（起動先を選ぶのは今と同じく 1 回）。`first_input` の回答の後の分岐（`act.resume is not None`）だけを、`launch.with_goal(act.lane, row, launch.prompt(…resume_commands…), entry)` に替える。`deliver` は、`_relaunch(spec, lane_name, row, relaunch_line, work)` を呼ぶ。`_relaunch` は `installed_entry` で選んだ `chosen` を渡した `launch.with_goal(lane_name, work, relaunch_line, chosen)` を最初の入力にする。`Unsupported` を受けたら `{"ok": False, "detail": …}` を返して起動しない（`_relaunch` を呼ぶ時点で `work` と `work.sprint_id` があることは今の分岐が確かめている）。`ndf relay answer` へ渡す `line` は変えない。ほかの分岐は変えない | 1、2 |
+| `plugins/ndf/src/ndf/progress/plan/run.py` | `launch_lane` は、続きの起動（`act.continues`）では `launch.installed_entry` を `first_input` より先に呼び、選んだ `chosen` を `first_input(conn, plan_id, act, entry=chosen)` と起動の両方に使う（起動先を選ぶのは今と同じく 1 回）。`first_input` の回答の後の分岐（`act.resume is not None`）だけを、`launch.with_goal(act.lane, row, launch.prompt(…resume_commands…), entry)` に替える。`deliver` は、`_relaunch(spec, lane_name, row, relaunch_line, work)` を呼ぶ。`relaunch_line` は、今も `deliver` が `answer_line` で組んで `_relaunch` へ渡している起動し直しの 1 行である。今の引数 `row` は行のキー（文字列）のまま残し、足す引数 `work` は `deliver` が既に読んでいる返送の対象の行（`LaneRow`）である。`_relaunch` は `installed_entry` で選んだ `chosen` を渡した `launch.with_goal(lane_name, work, relaunch_line, chosen)` を最初の入力にする。`Unsupported` を受けたら `{"ok": False, "detail": …}` を返して起動しない（`_relaunch` を呼ぶ時点で `work` と `work.sprint_id` があることは今の分岐が確かめている）。`ndf relay answer` へ渡す `line` は変えない。ほかの分岐は変えない | 1、2 |
 | `plugins/ndf/tests/progress/test_lane_launch.py` | テスト設計の 1〜3（スプリントの行と開発ループの行の目標の行、目標の行の後の本文がそのまま続くこと、`start_prompt` の文字列が変わらないこと）と、`entry` を渡すと自分の版の `plugin.json` が無くてもその導入先の名前で前置きを組むこと | — |
 | `plugins/ndf/tests/progress/test_plan_run_relaunch.py` | テスト設計の 1・4（`first_input` が回答の後の起動で目標の行を先頭に持ち、中止の後の起動では持たない）と、旧版が消えた後の経路 1（渡した起動先の名前で前置きを組む） | — |
 | `plugins/ndf/tests/progress/test_plan_run_deliver.py` | テスト設計の 1〜3 の経路 2。既存の `test_4304_a_lane_without_the_question_open_is_relaunched_with_the_answer` に目標の行が先頭にあることの確かめを足し、既存の `test_4304_a_wrapper_with_the_question_open_gets_the_answer_on_the_screen_and_is_not_relaunched` に画面へ渡す 1 行が目標の行を持たないことの確かめを足す。まとめたリリースの結果を返して起動し直す入力が目標の行を先頭に持つテストを 1 件足す。旧版が消えた後の経路 2（起動先の名前で前置きを組む・名前を読めなければ起動せずに `ok` が偽）のテストを足す | — |
