@@ -39,8 +39,7 @@ def works_by_lane(view: lane.PlanView, rows: lane.Lanes) -> dict[str, dict[str, 
     中止した行は after を満たしたとみなされるので、名前で指せる先から外す（`--replace` で移した作業を元のレーンの名前で
     指すと、移した先の作業を待たずに起動するため。#4550）。
     """
-    pointing = [name for name, spec in view.lanes.items() if spec.sprint_plan is not None]
-    return {name: {r.work: r.key for r in rows[name] if r.work is not None and r.state != lane.CANCELLED} for name in pointing}
+    return {name: {r.work: r.key for r in rows[name] if r.work is not None and r.state != lane.CANCELLED} for name in _pointing_lanes(view)}
 
 
 def gone_works(view: lane.PlanView, rows: lane.Lanes) -> dict[str, dict[str, str]]:
