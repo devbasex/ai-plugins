@@ -1,6 +1,6 @@
 {
   "name": "ndf",
-  "version": "11.3.4",
+  "version": "11.3.5",
   "description": "Codex plugin (v11.3.4): 46 focused NDF skills for PR/review workflows, cross-review, implementation planning, plan-to-spec, Docker container access, external AI delegation (Codex/agy), and optional Slack completion notifications.",
   "skills": [
     "./skills/backlog-refinement",
