@@ -241,11 +241,13 @@ graph TD
 | 5 | 直してよいファイルに入らない文書は、引用つきの 1 回の不合格で終えてよい（既存の #4599 のテスト） | 1 回の不合格を欠けにすると落ちる |
 | 6 | 欠けが無く worker が文書を直したとき、直した文書をコミットして push し、直したバージョンのレビューへ戻す（既存のテスト） | `push_fixed` を通らないように壊すと落ちる |
 
+詳細設計: [issue-5392-design-detail.md](./issue-5392-design-detail.md)（新設する関数が 2 つ以上あり、`pending_review`・`reading_flags`・`_push_head` のシグネチャを変えるので別ファイルにした）
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5392 | 実装する | — | `plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/records/reading.py`、スプリントの後片付けの工程の処理（下の「未確認のまま残ること」）、`plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`、`plugins/ndf/tests/progress/` の工程の入口から `retry` を確かめるテスト |
+| #5392 | 実装する | — | `plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`、`plugins/ndf/src/ndf/domains/records/reading.py`、`plugins/ndf/contracts/schemas/internal/reading-docs.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/src/ndf/progress/stages.py`、`plugins/ndf/src/ndf/progress/folding.py`、`plugins/ndf/src/ndf/domains/worktree/merged.py`（スプリントの後片付け。詳細設計の「再レビューの解消と消す時点」）、`plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`、`plugins/ndf/tests/progress/` の工程の入口から `retry` を確かめるテスト |
 
 ## 未確認のまま残ること
 

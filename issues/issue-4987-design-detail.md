@@ -1,0 +1,216 @@
+# 設計 PR のレビュー: 直したバージョンを再レビューして「レビューした対象」を返すようにする詳細設計（#4987）
+
+元の設計書は [issue-4987-design.md](./issue-4987-design.md) である。新設する関数が 2 つ（`reviewed_pr.why_unreviewed`・`design_check.checked_at`）あるので、別ファイルにした。
+
+## モジュールマップ
+
+```text
+plugins/ndf/
+├── contracts/
+│   ├── templates/
+│   │   ├── design-pr-review.json      … ステップの並びを変える
+│   │   ├── params.json                … 差し込み design_branch を足す
+│   │   └── parts/steps.json           … design-check に probe を足す
+│   └── worker/kinds.json              … fix-push の optional_inputs と説明
+└── src/ndf/
+    ├── domains/
+    │   ├── crossreview/
+    │   │   ├── cli.py                 … outputs.reviewed_reason を出す
+    │   │   ├── drive.py               … Outcome に reviewed_reason を持たせる
+    │   │   └── reviewed_pr.py         … why_unreviewed*（新設）
+    │   └── records/
+    │       ├── cli.py                 … 設計の検査の結果に outputs.checked を載せる
+    │       └── design_check.py        … checked_at*（新設）
+    └── progress/
+        ├── invoke.py                  … 差し込み design_branch を組む
+        └── plan_runs.py               … require_reviewed が理由を載せる
+```
+
+依存の向き: `crossreview/cli.py` → `crossreview/drive.py` → `crossreview/reviewed_pr.py` の一方向で、今の向きを変えない。`records/cli.py` → `records/design_check.py` も今のままである。`progress/plan_runs.py` は cross-review の結果 JSON をキーの名前で読むだけで、cross-review のモジュールを import しない。テンプレート（JSON）からコードへの依存は無い。
+
+分け方の理由: 理由の文は、`reviewed` を決める値（`read_by_all_this_run`・`confirmed` の結果）と同じ場所で組まないと、どの確かめで外れたかを取り違える。そのため、`reviewed` を決める関数と同じ `reviewed_pr.py` に置く（決定 2）。設計の検査の head と比較元は、検査の対象を集める `design_check.py` が起点の解き方（`start_point.resolve`）を持つので、同じモジュールに置く。
+
+| パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
+| --- | --- | --- | --- | --- | --- |
+| `plugins/ndf/contracts/templates/design-pr-review.json` | 変更 | 設計 PR のレビューのステップの並び | `parts/steps.json` | テンプレート `design-pr-review` | ステップ `design-check-fixed`・`push-fixed`・`fix-push-fixed`（新設）、`design-check-fix`・`fix-push`（次を変更） |
+| `plugins/ndf/contracts/templates/parts/steps.json` | 変更 | 共通のステップの定義 | 無し | ステップ `design-check` | `probe`（新設） |
+| `plugins/ndf/contracts/templates/params.json` | 変更 | 差し込みの定義 | 無し | 差し込み | `design_branch`（新設） |
+| `plugins/ndf/contracts/worker/kinds.json` | 変更 | 作業の定義 | 無し | 作業 `fix-push` | `optional_inputs`・`summary`（変更） |
+| `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | 工程の入力からプランの差し込みを組む | `core/branch_strategy.py` | モジュール `invoke` | `_fill_pr_branch`（#4912 で新設。`design_branch` を足す） |
+| `plugins/ndf/src/ndf/progress/plan_runs.py` | 変更 | プランの結果を工程の結果へ直す | 無し（結果 JSON のキーだけ） | モジュール `plan_runs` | `require_reviewed`（変更） |
+| `plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | レビューした HEAD と読んだ PR の確かめ | `crossreview/store.py`・`threads.py` | モジュール `reviewed_pr` | `why_unreviewed`（新設） |
+| `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | ラウンドを回して結果を返す | `reviewed_pr.py` | `Outcome`・`_summary` | `Outcome.reviewed_reason`（新設の欄）、`_summary`（変更） |
+| `plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | `ndf cross-review` の入口 | `drive.py`・`run_log` | モジュール `cli` | `main`・`cmd_run`（変更） |
+| `plugins/ndf/src/ndf/domains/records/design_check.py` | 変更 | 設計の検査の対象を集めて検査する | `core/start_point.py` | モジュール `design_check` | `checked_at`（新設） |
+| `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | `ndf records` の入口 | `design_check.py` | モジュール `cli` | `_design_check`（変更） |
+
+## テンプレート `design-pr-review` のステップの並び
+
+満たす決定: 決定 1、受け入れ条件 1・2・4
+
+分け方の理由: 並びは設計書の「処理の流れ」の表のとおりにする。新設の 3 つのステップは共通の定義を `{"use": ...}` で使い、別の id を付けるだけにする。定義を写すと、共通のステップを直したときに片方だけが古いまま残るためである。push のステップは、#4912 の詳細設計が設計のプラン用に分けた共通のステップ `push-design`（2 つの参照へ送る）を使う。設計書が「共通の `push`」と書いているのは、#4912 の詳細設計で共通のステップを分ける前の名前である。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| ステップ `design-check-fix` | `design-pr-review.json` | 変更 | `{"use": "design-check-fix", "next": "design-check-fixed"}` | 直しのコミットの後、push の前の検査へ進む |
+| ステップ `design-check-fixed` | `design-pr-review.json` | 新設 | `{"use": "design-check", "id": "design-check-fixed", "on_cause": {"check_failed": "design-check-repeat"}, "next": "push-fixed"}` | push の前に設計の検査を通す |
+| ステップ `push-fixed` | `design-pr-review.json` | 新設 | `{"use": "push-design", "id": "push-fixed", "on_fail": "fix-push-fixed", "next": "review-fixed"}` | 直したコミットを PR へ送る |
+| ステップ `fix-push-fixed` | `design-pr-review.json` | 新設 | `{"use": "fix-push", "id": "fix-push-fixed", "next": "design-check-fixed"}` | `push-fixed` の拒否を worker が解消する |
+| ステップ `review-fixed` | `design-pr-review.json` | 変更なし | 今のまま（`--follow-base`、次は `design-check`） | 送った head を再レビューする |
+| ステップ `push` | `design-pr-review.json` | 変更 | `{"use": "push-design", "on_fail": "fix-push", "next": "end"}` | 最後の push |
+| ステップ `fix-push` | `design-pr-review.json` | 変更 | `{"use": "fix-push", "next": "design-check-fixed"}` | 最後の push の拒否を解消し、再レビューを通してから終える |
+
+`design-check-fixed` の `on_cause` は、同じ原因の数え方を最初の検査と共有するため、`design-check-repeat` へ戻す。数える記録（`design-check-causes.jsonl`）が 1 つなので、手順 2 と手順 5 のどちらで落ちても、同じ原因の繰り返しとして数えられる。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `design-check-fixed` | 検査が落ちる | 直しが足りない | `ndf records design check` の `check_failed` | `design-check-repeat` へ戻る（止める回数は今の `ndf route repeat` が決める） | プランの結果の `cause` | 打ち直してよい |
+| `push-fixed` | push が拒まれる | リモートが先へ進んだ・スプリントブランチ側の拒否 | `git push` の終了コード 1（`push_rejected`） | 1 回だけ再試行し、だめなら `fix-push-fixed` | 無し（worker へ渡る） | worker の解消の後、`design-check-fixed` から流れ直す |
+| `fix-push-fixed`・`fix-push` | worker が取り込みを断る | スプリントブランチにだけコミットがある（設計書の「処理の流れ」） | worker の結果が `stopped` | プランを止める | プランの結果の `cause.detail` にコミットの SHA と題の一覧 | conductor が利用者に問うてから打ち直す（設計書の「処理の流れ」） |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| テンプレートの並び | 検査が落ちて直したとき、`push-fixed` が `review-fixed` より前に流れ、`outputs.reviewed.head` が直したコミット | 直しが 2 回続くとき、`push-fixed` が 2 回流れる | `push-fixed` が拒まれたとき `fix-push-fixed` → `design-check-fixed` の順に流れる。最後の `push` が拒まれたとき `fix-push` の次が `design-check-fixed` |
+| 検査が通る経路 | 最初の検査が通れば、`review` の `outputs.reviewed` が承認の対象のまま（既存の 8 件） | — | 検査が通る経路に再レビューが入らない |
+
+## 設計の検査の使い回し（`design-check` の `probe`）
+
+満たす決定: 決定 1（代償の「設計の検査」の行）
+
+分け方の理由: 前回の検査が通った head と比較元を、検査の結果の JSON（`design-check.json`）の `outputs.checked` に残す。結果のファイルを 1 つのままにするのは、`design-check-repeat` と worker（`design-check-fix`）が同じファイルを読むためである。head と比較元を求める処理は、`from_base` の戻り値を変えずに別の関数 `checked_at` にする。`from_base` を呼ぶ側（`_design_check`）が 1 か所だけで、戻り値を変えると、対象の一覧と起点という別の役割の値を 1 つの戻り値に混ぜることになるためである。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `checked_at` | `domains/records/design_check.py` | 新設 | `checked_at(root: Path, base: str, remote: str, git_of: Callable[[Path], git.Git] = git.Git) -> dict[str, str]` | 作業場所の HEAD と、起点（`start_point.resolve`）の SHA を `{"head": ..., "base": ...}` で返す |
+| `_design_check` | `domains/records/cli.py` | 変更 | 変えない | `--base` で検査して ok のときだけ、結果の `outputs.checked` に `checked_at` の値を載せる |
+| ステップ `design-check` の `probe` | `contracts/templates/parts/steps.json` | 新設 | `["sh", "-c", "<下のスクリプト>", "{state_dir}/design-check.json", "{{remote}}", "{{base}}"]` | 前回の結果が今の HEAD・比較元と同じで、作業場所に変更が無いときだけ成功する |
+
+`probe` のスクリプトは、次の順に確かめ、どれかが外れたら終了コード 1（まだ。検査を打つ）で終える。終了コード 2 以上を返さないのは、`probe` の 2 以上は「確かめられない」として止まるためである（[core/plan/steps.py](../plugins/ndf/src/ndf/core/plan/steps.py) の `probe` の回答）。
+
+1. 結果のファイルがある
+2. `git rev-parse HEAD` で今の HEAD を読める
+3. 起点の SHA を `refs/remotes/<remote>/<base>`、無ければ `refs/heads/<base>` から読める（`start_point.resolve` と同じ順）
+4. `git status --porcelain` が空である
+5. 結果のファイルに、`"checked": {"head": "<HEAD>", "base": "<起点>"}` の字面がそのまま含まれる
+
+4 を足すのは、設計の検査が追跡していないファイルと未コミットの中身も読むためである（`design_check.from_base` の `ls-files --others` と `_tree_text`）。HEAD と起点が同じでも、作業場所の中身が違えば検査の入力は違う。5 を字面の一致にするのは、`probe` が NDF の CLI も `jq` も起動しない約束を守るためである。結果の JSON は `json.dumps` の既定の区切り（`", "` と `": "`）で書かれ、`checked` のキーは `head`・`base` の順に固定するので、字面が一意に決まる。
+
+- `checked_at`
+  - 副作用: `git rev-parse`（起点の解き方は `start_point.resolve` を呼ぶ。取得はしない）
+- `_design_check`
+  - 事後条件: `outputs.checked` は、状態が ok で、`--base` で対象を集めたときだけある。`checked_at` は対象を集める前に呼ぶ（呼んだ後に HEAD が動いても、記録した head が古い側になるので、`probe` は外れて検査し直す）
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `checked_at` | 起点を解けない | リモートの設定の誤り | `start_point.StartPointError` | `DesignCheckError` に包んで呼び手へ返す（`from_base` と同じ扱い） | `precondition` の結果 | 設定を直して打ち直す |
+| `checked_at` | HEAD を読めない | 作業場所が壊れている | `git.GitError` | `DesignCheckError` に包んで呼び手へ返す | `precondition` の結果 | 打ち直してよい |
+| `probe` | 結果のファイルが無い・字面が無い・変更がある | 初回・前回が落ちた・コミットが変わった | スクリプトの各確かめ | 終了コード 1 で検査を打たせる | 無し | — |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `checked_at` | HEAD と起点の SHA を返す | リモート追跡ブランチが無く手元の参照だけがあるとき、手元の SHA | 起点を解けないと `DesignCheckError` |
+| `_design_check` | ok の結果に `outputs.checked` がある | ファイルを渡した検査（`--base` なし）には `checked` が無い | `check_failed` の結果に `checked` が無い |
+| `probe` | 前回 ok・HEAD と起点が同じ・変更なしで終了コード 0 | 未追跡のファイルが 1 つあるだけで終了コード 1 | 結果のファイルが無い・前回 `check_failed`・HEAD が進んだ・起点が進んだときに終了コード 1（2 にならない） |
+
+## 作業 `fix-push` への設計 PR のブランチの受け渡し
+
+満たす決定: 決定 1（処理の流れの 6a と 9）、設計書の「処理の流れ」の `fix-push` の 2 つの足し分
+
+分け方の理由: 設計書は、作業の入力の名前を `pr_branch` とし、`{{pr_branch}}` が `{{branch}}` と違うときだけ渡すとしている。一方で #4912 の詳細設計では、差し込み `pr_branch` はどのモードでも値を持つ（PR の head を読むステップが使うため）。作業の入力の値は、同じ名前の差し込みから取られる（`worker_kinds.kind_values`）。そのため、入力の名前を `pr_branch` にすると、違わないときも渡ってしまう。そこで、違うときだけ値を持つ差し込みを `design_branch` として別に置き、作業の入力もこの名前にする。設計書の「違うときだけ渡す」を、この名前で満たす。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| 差し込み `design_branch` | `contracts/templates/params.json` | 新設 | 文字列。既定は空 | 設計 PR のブランチがスプリントブランチと違うときだけ、その名前を持つ |
+| `_fill_pr_branch` | `progress/invoke.py` | 変更（#4912 で新設） | 変えない | `pr_branch` が `branch` と違うときだけ、`design_branch` にも同じ値を入れる |
+| 作業 `fix-push` | `contracts/worker/kinds.json` | 変更 | `optional_inputs` に `design_branch` を足す | 入力 `design_branch` があれば、設計書の「処理の流れ」の指示（2 つのリモートの先頭の取得・取り込みの条件・取り込まないときの失敗の終え方）に従う |
+
+`fix-push` の説明（`summary`）に足す文は、設計書の「処理の流れ」の引用の文を、入力の名前を `design_branch` に置き換えて使う。`design_branch` の無い起動の説明の読み方は変わらない（「入力 `design_branch` があれば」で始めるため）。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_fill_pr_branch` | 無し（文字列の比較だけ） | — | — | — | — | — |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `_fill_pr_branch` | `standard` で `design_branch` が `design/<branch>` | `light` で `design_branch` が無く、`fix-push` の起動指示に `design_branch` の行が無い | — |
+| `fix-push` の起動指示 | `standard` の `design-pr-review` の 2 つのステップで、入力の欄に `design_branch` の行がある | — | — |
+
+## 再レビューが返せなかった理由（`reviewed_reason`）
+
+満たす決定: 決定 2、受け入れ条件 3
+
+分け方の理由: `reviewed` が `null` になる箇所は 4 つある（下の分岐の表）。そのうち 3 つは、ラウンドを回した後に `reviewed_pr` の値で決まり、1 つはラウンドを回す前に止まる場合である。前の 3 つは `why_unreviewed` が 1 か所で理由を選ぶ。止まる場合は、`main` が置く既定の値を固定の文にし、`cmd_run` がラウンドの後に上書きする。`_ALWAYS_OUTPUTS` は止まる結果にも載るので、どの止まり方でも `reviewed_reason` が欠けない（設計書の「未確認のまま残ること」の「`null` を決める箇所」を、この 4 つと数えた）。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `why_unreviewed` | `domains/crossreview/reviewed_pr.py` | 新設 | `why_unreviewed(run: Run, read: Optional[str], pr: Optional[str], base: Optional[str]) -> Optional[str]` | `reviewed` が決まらない理由の文を、固定の文に PR の番号と SHA だけを差し込んで返す。決まれば None |
+| `Outcome` | `domains/crossreview/drive.py` | 変更 | 欄 `reviewed_reason: Optional[str] = None` を足す | 駆動の結果に理由を持たせる |
+| `_summary`（`Outcome` を組む箇所） | `domains/crossreview/drive.py` | 変更 | 変えない | `follow_base` の起動のときだけ `why_unreviewed` を呼んで `reviewed_reason` を埋める |
+| `main` | `domains/crossreview/cli.py` | 変更 | 変えない | `run --follow-base` の既定の outputs に `reviewed_reason` を固定の文（下の「止まった」）で置く |
+| `cmd_run` | `domains/crossreview/cli.py` | 変更 | 変えない | `reviewed` と並べて `reviewed_reason` を `_ALWAYS_OUTPUTS` に置く。値は `run_log.redact` を通す |
+| `require_reviewed` | `progress/plan_runs.py` | 変更 | 変えない | `approval_stale` の停止の詳細に、プランの結果の `outputs.reviewed_reason` を写す。無ければ「再レビューが理由を返さなかった」を写す |
+
+- `why_unreviewed`
+  - 事後条件: 返す文は下の分岐の表の 4 つの文のどれかで、差し込むのは PR の番号（`<所有者>/<リポジトリ>#<番号>` の番号の部分）と 9 桁の SHA だけである
+- `cmd_run`
+  - 事後条件: `reviewed` が dict のとき `reviewed_reason` は None、`reviewed` が None のとき `reviewed_reason` は空でない文字列
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `why_unreviewed` | 4 つのどれにも当たらないのに `reviewed` が決まらない | 実装の誤り | `cmd_run` の事後条件 | 「レビューした対象を決められなかった」を返す（理由の無い `null` を出さない） | 結果の `outputs.reviewed_reason` | 原因を直して打ち直す |
+| `require_reviewed` | `reviewed_reason` が文字列でない | 古い NDF の cross-review が書いた結果 | `isinstance` の確かめ | 「再レビューが理由を返さなかった」で止める | `approval_stale` の `cause.detail` | 打ち直してよい |
+
+### 分岐の条件と結果
+
+| 関数 | 条件の組み合わせ | 結果 |
+| --- | --- | --- |
+| `main` の既定 | ラウンドを回す前に止まった（状態を開けない・PR を読めないなど） | 「レビューした対象を決める前に cross-review が止まった（停止の理由は同じ結果の cause にある）」 |
+| `why_unreviewed` | `read` が None | 「今回の起動で、相手役の全員が読んだラウンドが無い」 |
+| `why_unreviewed` | `read` があり、`run.read_pr` が None | 「PR の head が、レビューするブランチの取得した先頭 <synced_head の 9 桁> と違うか、PR を読めなかった」 |
+| `why_unreviewed` | `read` と `run.read_pr` があり、`pr` が None | 「レビューした head <read の 9 桁> が、PR #<番号> の head <head の 9 桁> でも、この起動が送ったコミットでもない」 |
+| `why_unreviewed` | `read` と `pr` があり、`base` が None | 「PR #<番号> の比較元のブランチを決められなかった」 |
+| `why_unreviewed` | 3 つがそろう | None |
+
+### ログと記録の出力
+
+| 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
+| --- | --- | --- | --- |
+| `cmd_run` | `outputs.reviewed_reason` | 結果 JSON | 外部コマンドの出力・例外の文（固定の文だけを使い、さらに `run_log.redact` を通す） |
+| `require_reviewed` | 理由の文 | 工程の結果の `cause.detail` | 伏せる前の文（cross-review が伏せた後の文をそのまま写す） |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `why_unreviewed` | `reviewed_pr.why_unread` | `grep -n "def why_unread" domains/crossreview/reviewed_pr.py` | 使えない。ラウンドの前に「読んだ PR を確かめられるか」を決める関数で、ラウンドの後の `read`・`pr`・`base` を見ない。文に読んだブランチ名も載せるので、固定の文に番号と SHA だけを差し込む約束（決定 2）にも合わない |
+| `checked_at` | `start_point.resolve`・`design_check.from_base` | `grep -n "def resolve" core/start_point.py` | `resolve` を中で使う。`from_base` は戻り値が対象の一覧なので使わない（上の「分け方の理由」） |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `why_unreviewed` | 3 つがそろえば None | 分岐の表の 4 つの行ごとに、その文が返る | 文に PR の番号と SHA 以外の値（ブランチ名・コマンドの出力）が入らない |
+| `cmd_run` | `--follow-base` で決まれば `reviewed_reason` が None | ラウンドの前に止まったとき、`reviewed` が None で `reviewed_reason` が「止まった」の文 | 原因の元の文にトークンの形の値と認証情報の付いた URL を入れても、`reviewed_reason` に生の値が無い |
+| `require_reviewed` | 再レビューの `reviewed_reason` が停止の詳細に載る | 最初の `review` が別の理由を返し、後の検査が `warnings` を返していても、載るのは再レビューの理由だけ | `reviewed_reason` が無いと「再レビューが理由を返さなかった」が載る |

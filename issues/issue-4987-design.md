@@ -131,11 +131,13 @@ graph TD
 | 決定 1 の代償 | 再レビューの後に手元の先頭が変わらないとき、最後の `push` が `git push` を打たない（`probe` で済む） | 最後の `push` から `probe` を外すと落ちる |
 | 4 | 設計の検査が指摘を出さないとき、最初の `review` の `outputs.reviewed` が承認の対象になる（既存のテスト 8 件。`test_a_design_pr_review_without_the_reviewed_target_stops_as_approval_stale` を含む） | 検査が通る経路にも再レビューを足すと落ちる |
 
+詳細設計: [issue-4987-design-detail.md](./issue-4987-design-detail.md)（新設する関数が 2 つあるので別ファイルにした）
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4987 | 実装する | — | `plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/domains/crossreview/` の `--follow-base` の結果のテスト |
+| #4987 | 実装する | — | `plugins/ndf/contracts/templates/design-pr-review.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/design_check.py`、`plugins/ndf/tests/progress/test_sprint_templates.py`、`plugins/ndf/tests/domains/crossreview/` の `--follow-base` の結果のテスト |
 
 ## 未確認のまま残ること
 

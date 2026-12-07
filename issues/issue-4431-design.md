@@ -184,11 +184,13 @@ graph TD
 | 4 | 指摘の無い初回の起動と `ndf progress retry` の起動で、設計の worker と設計の検査の直しの起動指示と `ndf worker run` の引数が、変更の前と同じ文字列になる | 指摘が無いときも `change_request` を空で載せる・`note` の文か `--require-output change_request` を足す・`summary` に指示を足すと落ちる |
 | 5 | 受け入れ条件 1 と 2 の行が、変更要求を記録したステートマシンから工程の作業を組む形で確かめている | — |
 
+詳細設計: [issue-4431-design-detail.md](./issue-4431-design-detail.md)（新設する関数が 2 つ以上あり、`work_argv`・`_outputs_of` のシグネチャを変えるので別ファイルにした）
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4431 | 実装する | — | `plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/run_approval.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/progress/gate/entry.py`、`plugins/ndf/src/ndf/core/worker_outcome.py`、`plugins/ndf/src/ndf/contracts/worker_kinds.py`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/tests/progress/test_change_request_notes.py` |
+| #4431 | 実装する | — | `plugins/ndf/src/ndf/progress/plan_runs.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/run_approval.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/folding.py`、`plugins/ndf/src/ndf/progress/gate/asking.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/progress/gate/entry.py`、`plugins/ndf/src/ndf/core/change_request.py`、`plugins/ndf/src/ndf/core/worker_outcome.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/src/ndf/contracts/worker_kinds.py`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/tests/progress/test_change_request_notes.py` |
 
 触るファイルごとの目的は次のとおりである。
 
@@ -202,6 +204,11 @@ graph TD
 | `worker_outcome.py` | 結果ファイルの `outputs.change_request` を工程の結果へ渡す前に、`finding` と `reason` に 2 つの秘匿処理を通す。照会に失敗したら本文を保存しない（決定 3） |
 | `worker_kinds.py` | 作業の定義の新しい項目 `when_input` を読んで確かめる（決定 1） |
 | `kinds.json` | `design`・`design-check-fix` の `optional_inputs` に `change_request` を、`when_input` に指摘を読む指示と記録の契約を足す（決定 1・3） |
+| `run.py`・`folding.py` | 止めた工程を `retry` で打ち直したとき、指摘を受ける担当のステップから同じ世代で流し直す。変更要求の `seen.head` を残す（決定 3。詳細設計の「承認ゲートの待ちの判定と停止」） |
+| `gate/asking.py` | 質問の文と承認資料に、直した指摘の一覧と見送った指摘ごとの理由を載せる（決定 3） |
+| `crossreview/fixer.py`・`crossreview/journal.py` | 直す担当の結果の形に `fixed_part`・`deferred_part` を足し、初めて保存する箇所で秘匿処理を通す（決定 3） |
+| `core/change_request.py`（新設） | 処理の記録の形の確かめと秘匿の順序を、worker・cross-review・承認ゲートの 3 か所で共有する（決定 3） |
+| `core/worker.py` | `ndf worker run` が作業場所のリポジトリの口で秘匿処理を組み、`worker_outcome` へ渡す（決定 3） |
 
 ## 未確認のまま残ること
 
