@@ -91,9 +91,10 @@ def _default_after(pairs: tuple[DefaultAfter, ...], body: Mapping[str, Any], aft
 
 def _changed_spec(spec: LaneSpec, body: Mapping[str, Any]) -> LaneSpec:
     """`lane_changed` を当てたレーン。組の記録は `after` を書いた変更でだけ求め直し、触る場所だけの変更ではそのまま持つ。"""
-    changes: dict[str, Any] = {k: tuple(body[k]) for k in ("touches", "after") if k in body}
-    if "after" in changes:
-        changes["default_after"] = _default_after(spec.default_after, body, changes["after"])
+    changes: dict[str, Any] = {"touches": tuple(body["touches"])} if "touches" in body else {}
+    if "after" in body:
+        after = tuple(body["after"])
+        changes.update(after=after, default_after=_default_after(spec.default_after, body, after))
     return replace(spec, **changes)
 
 
