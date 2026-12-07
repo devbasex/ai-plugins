@@ -505,7 +505,14 @@ def _replace_checked(place: _Place, wd: worker_paths.WorkDir, current: bytes, da
         except FileExistsError:
             _return_stash(place, f"{why}。書き換えた版を {wd.path / aside} に残した")
         _return_stash(place, why)
-    if not worker_paths.create_file(wd, place.name, data, owner_only=True):
+    try:
+        created = worker_paths.create_file(wd, place.name, data, owner_only=True)
+    except BaseException:
+        # 作れなければ、退けた版を空いた元の名前へ上書きせずに戻してから上げ直す（移送先のファイルを退けた名前のまま残さない）
+        with contextlib.suppress(OSError, stashing.NoAtomicRename):  # noqa: NDF402 ファイル: 元の名前が埋まっていれば退けた版を残し、元の失敗を上げる
+            stashing.rename_without_overwrite(wd, aside, wd, place.name)
+        raise
+    if not created:
         worker_paths.remove_file(wd, aside)
         _return_stash(place, f"作業場所 {worktree} の同じパスに、書く間に別のファイルができた")
     with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 書き終えた後の退けた版（コミット済みと同じ内容）を消せなくても移送は進める

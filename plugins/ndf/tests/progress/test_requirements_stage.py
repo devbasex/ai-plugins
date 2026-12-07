@@ -674,7 +674,7 @@ def test_a_failed_write_puts_the_document_back_and_removes_the_empty_stash(repo,
     def refused(*args, **kwargs):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(requirements_stage.worker_paths, "write_file", refused)
+    monkeypatch.setattr(requirements_stage.worker_paths, "create_file", refused)
     code, out = _move(capsys, last_result, tid, wt)
     assert code != 0 and out["cause"]["kind"] == "precondition", out
     assert (repo / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists()
@@ -774,7 +774,7 @@ def test_a_failed_put_back_reports_where_the_document_is_kept(repo, tmp_path, ca
     def refused(*args, **kwargs):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(requirements_stage.worker_paths, "write_file", refused)
+    monkeypatch.setattr(requirements_stage.worker_paths, "create_file", refused)
     monkeypatch.setattr(requirements_stash, "unstash", refused)
     code, out = _move(capsys, last_result, tid, wt)
     assert code != 0 and out["cause"]["kind"] == "precondition", out
@@ -801,9 +801,12 @@ def test_a_document_put_back_by_a_failed_rewrite_elsewhere_is_moved_again_to_the
         entry.progress_main(["move-requirements", tid, "--to", str(wt)])
     capsys.readouterr()
     with monkeypatch.context() as m:
-        m.setattr(requirements_stage.worker_paths, "write_file", _refused)
+        m.setattr(requirements_stage.worker_paths, "create_file", _refused)
         code, out = _move(capsys, last_result, tid, other)
     assert code != 0 and (repo / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists(), out
+    # 置き換えの途中で作れなくても、移送先のコミット済みの版は元の名前に戻り、退けた名前を残さない（PR 5371 の r12-1）
+    assert [p.name for p in (other / MOVED).parent.iterdir()] == ([Path(MOVED).name] if tracked else [])
+    assert (other / MOVED).read_bytes() == OLD if tracked else not (other / MOVED).exists()
     code, out = _move(capsys, last_result, tid, wt)
     assert code == 0, out
     assert (wt / MOVED).read_bytes() == BODY and _steps(tid)[-1] == "done"
