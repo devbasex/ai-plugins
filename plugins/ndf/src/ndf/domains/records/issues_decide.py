@@ -74,6 +74,8 @@ class MigrateRecord:
     `carried` は前の実行が先に移し終え、参照を直すコミットへまだ引き渡していない文書で、新しい組を移し始める前の記録に書く
     （移す処理には渡さない。引き渡す前に、移し終えたままかを確かめ直す）。
     `legacy` は参照の書き換えより前のバージョンの NDF が書いた記録で、そのコミットは名前の変更だけである（もう一度実行するときに参照の書き換えを求めない）。
+    `rewrite_base` は、1 つ目のコミットが送り先に届いた後で、2 つ目のコミットだけが rebase で作り直されたときの、その親である。
+    空でなければ 2 つ目のコミットは `renamed` ではなくこの親の上の参照の書き換えとして照らす（同期が作り直しを確かめて書く）。
     """
 
     head: str
@@ -96,6 +98,7 @@ class MigrateRecord:
     history: tuple[tuple[str, str, str], ...] = ()
     legacy: bool = False
     carried: tuple["UntrackedMove", ...] = ()
+    rewrite_base: str = ""
 
 
 @dataclass(frozen=True)

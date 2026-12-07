@@ -32,7 +32,7 @@ from ndf.child_command import ndf_command
 from ndf.contracts import result, text_view
 from ndf.core import durable_locks, issue_docs, places
 from ndf.domains.records import issues_ask, issues_cmd, issues_decide, issues_quarantine, issues_refs
-from ndf.domains.records.issues_migrate import check_rebased_rewrite, check_recorded_commits
+from ndf.domains.records.issues_migrate import check_recorded_commits
 from ndf.domains.records.issues_migrate_record import MigrateError, load_migrate_record, save_migrate_record
 from ndf.domains.records.issues_scan import ScanError
 from ndf.progress import store
@@ -398,10 +398,10 @@ def unsent_migration(git: Git, root: Path, tip: str) -> bool:
     """完了した移行の記録のコミットのうち、手元の HEAD の履歴にあって送り先の HEAD `tip` に無いものがあるか（同期の早い終わりの前に見る）。
 
     記録のコミットが手元の HEAD の履歴に無ければ（送り先が進み、rebase で作り直された）、送る側の確かめ（`migration_commits`）と
-    同じ照らし方で、送り先に無いコミットが作り直された移行のコミットかを見る。送り先に無いコミットがあるのに移行のコミットと確かめ
-    られないとき（移行の状態を確定できない）と、記録を読めないときは真にする（同期済みとせず、送る側の確かめが理由を示して止まる）。
-    記録が無ければ git を起動しない。あれば、手元にあるかの確かめを手元と送り先で共用し、起動は 3 回（rebase の後は送り先に無い
-    コミットとその親の一覧の 1 回と、照らす分が増える）。"""
+    同じ照らし方で、送り先に無いコミットが作り直された移行のコミットかを見る。移行の状態を確定できないとき（送り先に無いコミットを
+    移行のコミットと確かめられない・記録のコミットが送り先にも手元の HEAD にもそろわない）と、記録を読めないときは真にする（同期済み
+    とせず、送る側の確かめが理由を示して止まる）。記録が無ければ git を起動しない。あれば、手元にあるかの確かめを手元と送り先で共用し、
+    起動は 3 回（rebase の後は送り先に無いコミットとその親の一覧の 1 回と、照らす分が増える）。"""
     try:
         record = _done_record(root)
     except ScanError:  # noqa: NDF401 ファイル: 記録を読めなければ送る側へ進め、送る前の確かめ（migration_commits）が停止理由を示す
@@ -412,65 +412,53 @@ def unsent_migration(git: Git, root: Path, tip: str) -> bool:
     held = git.contained_in(commits, ("HEAD", tip))
     if held["HEAD"] == frozenset(commits):
         return bool(held["HEAD"] - held[tip])
-    remade = _remade_by_rebase(git, root, record, commits, tip, "HEAD", held[tip])
+    remade = _remade_by_rebase(git, root, record, (tip, "HEAD"), held)
     return remade is None or bool(remade)
 
 
 def _remade_by_rebase(
-    git: Git,
-    root: Path,
-    record: issues_decide.MigrateRecord,
-    commits: Sequence[str],
-    tip: str,
-    head: str,
-    arrived: Optional[frozenset[str]] = None,
+    git: Git, root: Path, record: issues_decide.MigrateRecord, span: tuple[str, str], held: Mapping[str, frozenset[str]]
 ) -> Optional[list[str]]:
-    """rebase で作り直された移行のコミットのうち、送り先 `tip` に無いもの（記録の順）。送り先に無いコミットが無ければ []、
-    あるのに移行のコミットと確かめられなければ None。
+    """rebase で作り直された移行のコミットのうち、送り先 `span[0]` に無いもの（記録の順）。移行の全体が送り先に届いていれば []、
+    移行の状態を確定できなければ None。`held` は、記録のコミットのうち手元の HEAD（`span[1]`）の履歴に含まれるものと、調べてあれば
+    送り先の履歴に含まれるもの（参照 → コミット）である。送り先の分が無ければ、手元の HEAD にあって範囲に無いものを送り先にあるとする
+    （範囲を読む 1 回で足り、手元にあるかの確かめを繰り返さない）。
 
-    送り先に無いコミットとその親は、1 回の `rev-list --parents` で読む。名前の変更のコミットが送り先に届いていれば（`arrived` は
-    送り先に含まれる記録のコミット。None なら必要なときだけ調べる）、送り先に無いコミットの先頭を、その親の上に作り直した参照の
-    書き換えとして照らす（`check_rebased_rewrite`。記録は書き換えない）。届いていなければ、先頭の 1〜2 個をその実際の親と記録の移動の
-    組で照らし、通れば記録のコミットと元の HEAD をその値に書き換える。"""
+    送り先に無いコミット（`span` の範囲）とその親は、1 回の `rev-list --parents` で読む。範囲が空なら、記録のコミットがすべて送り先に
+    あるときだけ届いたとみなす（空の範囲だけでは、参照の書き換えが届いたとは言えない）。名前の変更のコミットだけが送り先に届いて
+    いれば、範囲の先頭を、その親の上に作り直した参照の書き換えとして照らし（`rewrite_base`）、届いていなければ、先頭の 1〜2 個を
+    その実際の親と記録の移動の組で照らす。通れば記録をその値に書き換え（送った後も、手元の HEAD の履歴にある記録のコミットとして
+    確かめられる）、作り直されたコミットを返す。"""
+    tip, head = span
+    commits = _record_commits(record)
     rows = [line.split() for line in git.run("rev-list", "--reverse", "--parents", f"{tip}..{head}", "--").splitlines()]
+    arrived = held[tip] if tip in held else held[head] - {row[0] for row in rows}
     if not rows:
-        return []
+        return [] if arrived == frozenset(commits) else None
     if len(rows[0]) != 2:  # 親の無いコミットかマージのコミットは、移行のコミットではない
         return None
     first, parent = rows[0]
-    if len(commits) == 2:
-        reached = arrived if arrived is not None else git.contained([record.renamed], tip)
-        if record.renamed in reached:
-            return [first] if _verified_rewrite(git, root, record, parent, first) is None else None
-    outgoing = [row[0] for row in rows[: len(commits)]]
-    if len(outgoing) < len(commits):
-        return None
-    renamed = parent if record.renamed == record.head else first  # 設定だけの移行は 1 つ目のコミットを持たない
-    moved = dataclasses.replace(record, head=parent, renamed=renamed, commit=outgoing[-1])
+    if len(commits) == 2 and record.renamed in arrived:
+        moved = dataclasses.replace(record, commit=first, rewrite_base=parent)
+        outgoing = [first]
+    else:
+        outgoing = [row[0] for row in rows[: len(commits)]]
+        if len(outgoing) < len(commits):
+            return None
+        renamed = parent if record.renamed == record.head else first  # 設定だけの移行は 1 つ目のコミットを持たない
+        moved = dataclasses.replace(record, head=parent, renamed=renamed, commit=outgoing[-1], rewrite_base="")
     if _verified(git, root, moved) is not None:
         return None
     save_migrate_record(root, moved)
     return outgoing
 
 
-def _verified_rewrite(git: Git, root: Path, record: issues_decide.MigrateRecord, parent: str, commit: str) -> Optional[str]:
-    """名前の変更が送り先に届いた後で作り直された参照の書き換えを照らす。外れていれば理由、合えば None。"""
-    key = (parent, record.renamed, commit)
-    if key in _VERIFIED:
-        return None
-    try:
-        check_rebased_rewrite(git, record, parent, commit, issues_refs.settings_rel_of(root))
-    except MigrateError as exc:
-        return exc.detail
-    _VERIFIED.add(key)
-    return None
-
-
 def migration_commits(git: Git, root: Path, tip: str, head: str) -> tuple[list[str], list[str]]:
     """完了した移行の記録のコミット（記録の順）と、送ってはいけない理由。記録が無ければ（[], []）。
 
     記録のコミットが手元の HEAD の履歴にあれば、移行の全体を確かめる。無ければ（送り先が進み、rebase で作り直された）、送り先に無い
-    コミットを、送り先に届いたコミットも含めた移行の全体で照らす（`_remade_by_rebase`）。確かめられなければ送らない理由を返す。"""
+    コミットを、送り先に届いたコミットも含めた移行の全体で照らす（`_remade_by_rebase`）。確かめられなければ送らない理由を返す。
+    送り先の包含は、手元の HEAD の包含と送り先に無いコミットの範囲から求め、手元にあるかの確かめを繰り返さない。"""
     try:
         record = _done_record(root)
     except ScanError as exc:
@@ -478,10 +466,11 @@ def migration_commits(git: Git, root: Path, tip: str, head: str) -> tuple[list[s
     commits = _record_commits(record)
     if record is None or not commits:
         return [], []
-    if git.contained(commits, head) == frozenset(commits):
+    mine = git.contained(commits, head)
+    if mine == frozenset(commits):
         fault = _verified(git, root, record)
         return (commits, []) if fault is None else ([], [f"移行のコミットが記録の移動と合わない: {fault}"])
-    outgoing = _remade_by_rebase(git, root, record, commits, tip, head)
+    outgoing = _remade_by_rebase(git, root, record, (tip, head), {head: mine})
     if outgoing is not None:
         return outgoing, []
     return [], [

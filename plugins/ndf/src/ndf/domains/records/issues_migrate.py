@@ -80,13 +80,16 @@ def commit_moves(git: Git, head: str, pairs: Sequence[tuple[str, str]]) -> str:
 
 
 def check_recorded_commits(git: Git, record: MigrateRecord, settings_rel: str) -> None:
-    """記録のコミットが、記録の元の `HEAD` を親にした名前の変更だけのコミットと、その上の参照の書き換えだけのコミットか。
+    """記録のコミットが、記録の元の `HEAD` を親にした名前の変更だけのコミットと、その上の参照の書き換えだけのコミットか
+    （`rewrite_base` があれば、2 つ目はその親の上の参照の書き換えだけのコミットか）。
 
     書き換えは、1 つ目のコミットのツリーと移動の組から求め直した期待する書き換えと一致を見る（`check_migration_commits`）。
     違えば `MigrateError`（何も変えない）。"""
     renamed = record.renamed
     first_ok = renamed == record.head or _renamed_ok(git, record)
     migration = _migration_of(git, record)
+    if record.rewrite_base:  # 1 つ目が送り先に届いた後で作り直した 2 つ目は、その親のツリーから求め直した書き換えと照らす
+        migration = dataclasses.replace(migration, renamed=record.rewrite_base)
     faults = (
         issues_refs.check_migration_commits(migration, record.commit, settings=record.settings, settings_rel=settings_rel)
         if first_ok and not record.legacy
@@ -108,27 +111,6 @@ def _renamed_ok(git: Git, record: MigrateRecord) -> bool:
     return git.run("rev-parse", f"{record.renamed}^@").split() == [record.head] and _renames_only(
         _diff_entries(git, record.head, record.renamed), pairs
     )
-
-
-def check_rebased_rewrite(git: Git, record: MigrateRecord, parent: str, commit: str, settings_rel: str) -> None:
-    """1 つ目のコミット（名前の変更）が送り先に届いた後で、2 つ目のコミット（参照の書き換え）だけが rebase で `parent` の上に
-    作り直されたときの照らし方。違えば `MigrateError`（何も変えない）。
-
-    1 つ目は記録どおりに照らす。2 つ目は、`parent` のツリーから求め直した書き換えと一致するかを見る（移し元の中身とリンクの指し先は、
-    記録の元の `HEAD` で求める。`check_recorded_commits` と同じ `check_migration_commits` を使う）。"""
-    faults = (
-        issues_refs.check_migration_commits(
-            dataclasses.replace(_migration_of(git, record), renamed=parent), commit, settings=record.settings, settings_rel=settings_rel
-        )
-        if record.renamed != record.head and not record.legacy and _renamed_ok(git, record)
-        else ["名前の変更のコミットが違う"]
-    )
-    if faults:
-        raise MigrateError(
-            "precondition",
-            f"rebase で作り直した参照の書き換えのコミット {commit} が、記録の組の書き換えだけのコミットでない（{'; '.join(faults)}）。"
-            "記録を確かめて消してからもう一度実行する",
-        )
 
 
 def _migration_of(git: Git, record: MigrateRecord) -> issues_refs.Migration:

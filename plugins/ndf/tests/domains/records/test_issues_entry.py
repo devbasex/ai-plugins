@@ -544,6 +544,7 @@ class _Record:
     head: str
     renamed: str
     commit: str
+    rewrite_base: str = ""
 
 
 class _Counting(Git):
@@ -585,13 +586,19 @@ def _history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, dic
     return root, shas
 
 
+def _kept_record(monkeypatch: pytest.MonkeyPatch, first: Any) -> list[Any]:
+    """`_done_record` が、最後に保存した記録（無ければ `first`）を返すようにする。保存した記録の一覧を返す。"""
+    saved: list[Any] = []
+    monkeypatch.setattr(issues_entry, "_done_record", lambda _root: saved[-1] if saved else first)
+    monkeypatch.setattr(issues_entry, "save_migrate_record", lambda _root, record: saved.append(record))
+    return saved
+
+
 def test_unsent_migration_sees_migration_commits_remade_by_a_rebase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root, shas = _history(tmp_path, monkeypatch)
-    monkeypatch.setattr(issues_entry, "_done_record", lambda _root: _Record(shas["base"], shas["old"], shas["old"]))
+    saved = _kept_record(monkeypatch, _Record(shas["base"], shas["old"], shas["old"]))
     checked: list[Any] = []
     monkeypatch.setattr(issues_entry, "_verified", lambda _git, _root, record: checked.append(record))  # 照らすと通る
-    saved: list[Any] = []
-    monkeypatch.setattr(issues_entry, "save_migrate_record", lambda _root, record: saved.append(record))
     # 文書が先に届いていても、rebase で作り直した移行のコミットが送り先に無ければ未送信
     assert issues_entry.unsent_migration(Git(root), root, shas["tip"]) is True
     assert checked == [_Record(shas["tip"], shas["new"], shas["new"])] and saved == checked
@@ -618,24 +625,46 @@ class _TwoCommits(_Record):
     settings: bool = False
 
 
-def test_a_rewrite_remade_after_the_rename_arrived_is_unsent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # 名前の変更だけが先に送り先へ届き、参照の書き換えだけが rebase で作り直されても、移行の全体で照らして未送信と判定する
+def test_a_rewrite_remade_after_the_rename_arrived_is_recorded_and_unsent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 名前の変更だけが先に送り先へ届き、参照の書き換えだけが rebase で作り直されても、移行の全体で照らして未送信と判定し、
+    # 作り直した書き換えとその親を記録に残す（送った後の同期も、手元の HEAD の履歴にある記録のコミットとして確かめられる）
     root, shas = _history(tmp_path, monkeypatch)
-    record = _TwoCommits(shas["base"], shas["tip"], shas["old"])  # 名前の変更（tip）は送り先に届き、書き換え（old）は作り直された
-    monkeypatch.setattr(issues_entry, "_done_record", lambda _root: record)
-    checked: list[tuple[str, str]] = []
-    monkeypatch.setattr(issues_entry, "_verified_rewrite", lambda _git, _root, _rec, parent, commit: checked.append((parent, commit)))
-    monkeypatch.setattr(issues_entry, "save_migrate_record", lambda *_a: pytest.fail("記録の形で表せない組を書いた"))
+    saved = _kept_record(monkeypatch, _TwoCommits(shas["base"], shas["tip"], shas["old"]))  # 名前の変更（tip）だけが届いた
+    checked: list[Any] = []
+    monkeypatch.setattr(issues_entry, "_verified", lambda _git, _root, record: checked.append(record))  # 照らすと通る
     git = _Counting(root)
     git.launches = []
 
     assert issues_entry.unsent_migration(git, root, shas["tip"]) is True
-    assert checked == [(shas["tip"], shas["new"])]
-    # 送り先に無いコミットとその親は 1 回で読む（照らす分を除き、記録が手元に無いときの起動は 4 回）
+    remade = _TwoCommits(shas["base"], shas["tip"], shas["new"], rewrite_base=shas["tip"])
+    assert checked == [remade] and saved == [remade]
+    # 送り先に無いコミットとその親は 1 回で読む（照らす分を除き、起動は 4 回）
     assert git.launches == ["cat-file", "rev-list", "rev-list", "rev-list"]
-    assert issues_entry.migration_commits(Git(root), root, shas["tip"], "HEAD") == ([shas["new"]], [])
-    # 作り直した書き換えも送り先に届いていれば、未送信は無い
+    assert issues_entry.migration_commits(Git(root), root, shas["tip"], "HEAD") == ([shas["tip"], shas["new"]], [])
+    # 作り直した書き換えが送り先に届いた後は、未送信は無い
     assert issues_entry.unsent_migration(Git(root), root, shas["new"]) is False
+
+
+def test_an_empty_range_is_not_synced_until_the_rewrite_arrives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 名前の変更だけが届いた送り先と同じ HEAD から再開しても（送り先に無いコミットが無い）、参照の書き換えが送り先に無ければ同期済みとしない
+    root, shas = _history(tmp_path, monkeypatch)
+    _git(root, "reset", "-q", "--hard", shas["tip"])
+    monkeypatch.setattr(issues_entry, "_done_record", lambda _root: _TwoCommits(shas["base"], shas["tip"], shas["old"]))
+    monkeypatch.setattr(issues_entry, "save_migrate_record", lambda *_a: pytest.fail("確かめていない記録を書いた"))
+    assert issues_entry.unsent_migration(Git(root), root, shas["tip"]) is True
+    commits, faults = issues_entry.migration_commits(Git(root), root, shas["tip"], "HEAD")
+    assert commits == [] and faults
+
+
+def test_migration_commits_shares_the_presence_check_after_a_rebase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 記録のコミットが手元の HEAD にそろわないとき、送り先の包含は送り先に無いコミットの範囲から求め、手元にあるかの確かめを繰り返さない
+    root, shas = _history(tmp_path, monkeypatch)
+    monkeypatch.setattr(issues_entry, "_done_record", lambda _root: _Record(shas["base"], shas["old"], shas["old"]))
+    monkeypatch.setattr(issues_entry, "_verified", lambda *_a: "移動の組と合わない")
+    git = _Counting(root)
+    git.launches = []
+    issues_entry.migration_commits(git, root, shas["tip"], "HEAD")
+    assert git.launches == ["cat-file", "rev-list", "rev-list"]  # 手元にあるか・手元の HEAD の包含・送り先に無いコミットとその親
 
 
 def test_unsent_migration_shares_the_presence_check_between_both_sides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

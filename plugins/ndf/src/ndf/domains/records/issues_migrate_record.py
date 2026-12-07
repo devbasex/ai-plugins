@@ -107,6 +107,7 @@ def record_from(raw: Any) -> MigrateRecord:
         history=tuple((str(a), str(b), str(c)) for a, b, c in _or(raw, "history", [])),
         legacy=bool(_or(raw, "legacy", "renamed" not in raw)),
         carried=tuple(_untracked_from(u) for u in _or(raw, "carried", [])),
+        rewrite_base=str(_or(raw, "rewrite_base", "")),
     )
 
 
@@ -114,7 +115,8 @@ def record_fault(record: MigrateRecord, root: Path) -> Optional[str]:
     """記録が、この作業場所の移行の記録として成り立たない理由。成り立てば None。"""
     if record.root != str(root):
         return f"別の作業場所（{record.root}）の記録である"
-    if record.stage not in STAGES or not all(FULL_SHA.match(c) for c in (record.head, record.commit, record.renamed)):
+    shas = (record.head, record.commit, record.renamed, *((record.rewrite_base,) if record.rewrite_base else ()))
+    if record.stage not in STAGES or not all(FULL_SHA.match(c) for c in shas):
         return "段階かコミットの値が正しくない"
     if not all(issues_files.relative_inside(p) for p in record.rewritten):
         return "書き換えたファイルのパスが作業場所の中の相対パスでない"
