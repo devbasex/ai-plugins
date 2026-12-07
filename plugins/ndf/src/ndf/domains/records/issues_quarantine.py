@@ -377,8 +377,9 @@ def restore_command(root: str, rel: str, quarantine: str) -> str:
     origin = Path(root) / rel
     steps = [shlex.join(["test", "-d", root]), shlex.join(["test", "!", "-L", root])]
     for depth in range(1, len(PurePosixPath(rel).parts)):
-        folder = shlex.quote(str(Path(root).joinpath(*PurePosixPath(rel).parts[:depth])))
-        steps += [f"{{ test -d {folder} || mkdir -- {folder}; }}", f"test ! -L {folder}"]
+        folder = str(Path(root).joinpath(*PurePosixPath(rel).parts[:depth]))
+        made = f"{{ {shlex.join(['test', '-d', folder])} || {shlex.join(['mkdir', '--', folder])}; }}"
+        steps += [made, shlex.join(["test", "!", "-L", folder])]
     steps += [shlex.join(["link", quarantine, str(origin)]), shlex.join(["rm", "--", quarantine])]
     return " && ".join(steps)
 
