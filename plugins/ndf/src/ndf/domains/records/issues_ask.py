@@ -336,16 +336,25 @@ def _stale_rows(rows: Sequence[ListRow], names: Sequence[str], got: Mapping[str,
     return stale
 
 
-def _check_versions(rows: Sequence[ListRow], hub: GitHub, repo: str) -> None:
-    """一覧のリポジトリへの 1 回の照会で、中身を移した先のバージョンを裏付ける。合わない行が 1 つでもあれば `invalid`。"""
+def _check_versions(rows: Sequence[ListRow], hub: GitHub, repo: str) -> Optional[str]:
+    """一覧のリポジトリへの 1 回の照会で、中身を移した先のバージョンを裏付ける。
+
+    読めた行を先に照らし、合わない行が 1 つでもあれば `invalid`（読めなかった行が混ざっていても止める）。読めなかった行が
+    あれば、そのパスと理由の文を返す。すべて読めて合えば None。"""
     names, firsts = _alias_plan(rows)
     try:
-        got = hub.aliased(_version_selections(firsts, repo))
+        got, unread = hub.aliased_partial(_version_selections(firsts, repo))
     except GitHubError as exc:
-        raise AskError("github", f"中身を移した先のバージョンを GitHub から読めない: {exc}") from None
-    stale = _stale_rows(rows, names, got, repo)
+        return f"中身を移した先のバージョンを GitHub から読めない（{', '.join(r.path for r in rows)}）: {exc}"
+    missed = {name for u in unread for name in u.names}
+    read = [i for i in range(len(rows)) if names[i] not in missed]
+    stale = _stale_rows([rows[i] for i in read], [names[i] for i in read], got, repo)
     if stale:
         raise AskError("invalid", f"中身を移した先が、確かめた後に変わった。確かめ直す: {', '.join(stale)}")
+    if not missed:
+        return None
+    paths = ", ".join(rows[i].path for i in range(len(rows)) if names[i] in missed)
+    return f"中身を移した先のバージョンを GitHub から読めない（{paths}）: {'; '.join(str(u.error) for u in unread)}"
 
 
 def _migration_rows(root: Path, req: Proposal) -> list[ListRow]:
@@ -471,15 +480,9 @@ def _save_list(st: store.Store, root: Path, req: Proposal, hub: Callable[[str], 
     }
     folder = _lists_dir(main)
     with durable_locks.exclusive_lock(folder / _LOCK):
-        with store.transaction(st) as conn:
-            answered = {a.list_id for a in _replies_in(conn, machine_id)}
-        again = _resendable(main, folder, _request_of(listed), answered)
-        if req.operation == CLEANUP:
-            unread = _verify_destinations(rows, hub, repo, resending=again is not None)
-            if again is not None:
-                return _proposed(*again, resent=True, unread=unread)
-        elif again is not None:
-            return _proposed(*again, resent=True)
+        resent = _saved_result(st, main, folder, listed, rows, lambda resending: _verify_destinations(rows, hub, repo, resending=resending))
+        if resent is not None:
+            return resent
         list_id = uuid.uuid4().hex
         listed.update(list_id=list_id, repo=repo, repo_id=sp.repo, purge_trigger=_purge_trigger(req.operation, machine_id, root, main))
         if req.operation == CLEANUP:
@@ -490,18 +493,46 @@ def _save_list(st: store.Store, root: Path, req: Proposal, hub: Callable[[str], 
     return _proposed(list_id, sha, rows, resent=False)
 
 
+def _saved_result(
+    st: store.Store,
+    main: Path,
+    folder: Path,
+    listed: Mapping[str, Any],
+    rows: Sequence[ListRow],
+    verify: Callable[[bool], Optional[str]],
+) -> Optional[dict[str, Any]]:
+    """同じリクエストの再実行なら、前に保存した一覧の結果。新しく保存するなら None。
+
+    片付けは `verify`（引数は再実行か）で移した先を照らしてから返す。照会の間に回答か退避の記録ができた一覧は返さず、
+    新しく保存する側へ回す（そのとき GitHub を読めなかった行があれば `github` で止める）。"""
+    machine_id, cleanup = listed["machine_id"], listed["operation"] == CLEANUP
+
+    def again() -> Optional[tuple[str, str, list[ListRow]]]:
+        with store.transaction(st) as conn:
+            answered = {a.list_id for a in _replies_in(conn, machine_id)}
+        return _resendable(main, folder, _request_of(listed), answered)
+
+    found = again()
+    if not cleanup:
+        return None if found is None else _proposed(*found, resent=True)
+    unread = verify(found is not None)
+    found = again() if found is not None else None
+    if found is not None:
+        return _proposed(*found, resent=True, unread=unread)
+    if unread is not None:
+        raise AskError("github", unread)
+    return None
+
+
 def _verify_destinations(rows: Sequence[ListRow], hub: Callable[[str], GitHub], repo: str, *, resending: bool) -> Optional[str]:
     """片付けの行の、移した先のバージョンを今のものと照らす。変わったと確かめられたら `invalid`（同じリクエストの再実行でも前の一覧を返さない）。
 
     同じリクエストの再実行（`resending`）で GitHub を読めなかったときだけは止めず、読めなかった理由を返す。前の一覧は保存の時点で照らし済みで、
     完全な削除の前にも移した先を確かめ直すので、一時的な障害で保存済みの識別子と SHA-256 を受け取れなくなるのを避ける。"""
-    try:
-        _check_versions(rows, hub(repo), repo)
-    except AskError as exc:
-        if exc.kind != "github" or not resending:
-            raise
-        return exc.detail
-    return None
+    unread = _check_versions(rows, hub(repo), repo)
+    if unread is not None and not resending:
+        raise AskError("github", unread)
+    return unread
 
 
 def _purge_trigger(operation: str, machine_id: str, root: Path, main: Path) -> Optional[dict[str, Any]]:

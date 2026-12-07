@@ -146,8 +146,8 @@ def test_propose_passes_the_precondition_after_next_wrote_the_checkout_id(repo, 
     req = issues_ask.Proposal("cleanup", [rel], {rel: SPEC}, {rel: f"commit:{'1' * 40},blob:{'b' * 40}"}, tid, None)
 
     class Hub:
-        def aliased(self, selections: dict[str, str]) -> dict[str, Any]:
-            return {k: _answer(v) for k, v in selections.items()}
+        def aliased_partial(self, selections: dict[str, str]) -> tuple[dict[str, Any], list[Any]]:
+            return {k: _answer(v) for k, v in selections.items()}, []
 
     def _answer(_sel: str) -> Any:  # 確定仕様の 1 行 1 つのエイリアス（最新の blob・履歴・渡したコミットの blob）
         blob = {"oid": "b" * 40}
