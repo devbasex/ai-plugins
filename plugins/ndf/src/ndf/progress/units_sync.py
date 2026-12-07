@@ -149,6 +149,7 @@ class _Sync(NamedTuple):
     listings: dict[str, dict[str, tuple[str, str, str]]]  # 読んだ一覧。キーは完全な SHA なので、中身は変わらない
     views: dict[str, dict[str, tuple[str, str]]]  # コミット → 新しい配置に写した（モード, blob の ID）（`_layout_view`）
     bodies: dict[str, bytes]  # 写しで変えた本文の blob の ID → 本文（反映のコミットで blob にする）
+    notes: list[str]  # 結果の warnings に載せる文（書き換えたリンクの先が手元の HEAD に無い）
 
     @property
     def head(self) -> str:
@@ -157,14 +158,15 @@ class _Sync(NamedTuple):
 
 def sync_approved(st: store.Store, machine_id: str, cwd: Path, hub: Hub) -> dict[str, Any]:
     """承認した文書をスプリントブランチへ反映して送る。反映は文脈の `worktree` で行う。"""
+    notes: list[str] = []
     try:
-        done = _import_documents(st, machine_id, cwd, hub)
+        done = _import_documents(st, machine_id, cwd, hub, notes)
     except _Stop as exc:
         return result.stopped(command.TOOL, exc.kind, exc.detail, retry_after=exc.retry_after, metrics={"machine_id": machine_id})
-    return result.result(command.TOOL, result.OK, done, metrics={"machine_id": machine_id})
+    return command.with_warnings(result.result(command.TOOL, result.OK, done, metrics={"machine_id": machine_id}), after=notes)
 
 
-def _import_documents(st: store.Store, machine_id: str, cwd: Path, hub: Hub) -> str:
+def _import_documents(st: store.Store, machine_id: str, cwd: Path, hub: Hub, notes: list[str]) -> str:
     view, machine_repo = _read_machine(st, machine_id)
     record = design_record.approved_of(view)
     if record is None:
@@ -180,7 +182,7 @@ def _import_documents(st: store.Store, machine_id: str, cwd: Path, hub: Hub) -> 
     root = git.toplevel()
     saved = run_view.work_root(st.root, machine_id) / DESIGN_SYNC_FILE
     # パスは根からの相対なので、以後の git は根で打つ
-    s = _Sync(Git(root), root, url, str(record["sprint_branch"]), record, saved, {}, {}, {})
+    s = _Sync(Git(root), root, url, str(record["sprint_branch"]), record, saved, {}, {}, {}, notes)
 
     tip: Optional[str] = None
     commit = _recorded_commit(s)
@@ -348,7 +350,12 @@ def _layout_view(s: _Sync, commit: str, files: Sequence[_Doc]) -> dict[str, tupl
         oids = list(dict.fromkeys(oid for _, _, oid in legacy.values()))
         texts = {oid: body.decode("utf-8", SURROGATE) for oid, body in zip(oids, s.git.blobs(*oids)) if body is not None}
         existing = s.git.run("ls-tree", "-r", "-z", "--name-only", commit).split("\0")
-        changed = docs.relink({dest: texts[oid] for dest, (_, _, oid) in legacy.items() if oid in texts}, pairs, filter(None, existing))
+        pointed: dict[str, set[str]] = {}
+        changed = docs.relink(
+            {dest: texts[oid] for dest, (_, _, oid) in legacy.items() if oid in texts}, pairs, filter(None, existing), pointed
+        )
+        if commit == s.head:
+            _note_missing(s, files, pointed)
         for dest, text in changed.items():
             body = text.encode("utf-8", SURROGATE)
             new = _blob_id(body, len(legacy[dest][2]))
@@ -356,6 +363,21 @@ def _layout_view(s: _Sync, commit: str, files: Sequence[_Doc]) -> dict[str, tupl
             view[dest] = (legacy[dest][1], new)
     s.views[commit] = view
     return view
+
+
+def _note_missing(s: _Sync, files: Sequence[_Doc], pointed: Mapping[str, set[str]]) -> None:
+    """承認した HEAD の写しで書き換えたリンクの先が、手元の HEAD のツリーにも一緒に反映する文書にも無ければ、リンク元とリンク先を
+    `s.notes` に足す（本文は書き換えたまま反映する）。書き換えたリンクが無ければ手元のツリーを読まない。"""
+    wanted = {target for targets in pointed.values() for target in targets} - {doc.dest for doc in files}
+    if not wanted:
+        return
+    names = [n for n in s.git.run("ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0") if n]
+    present = set(names) | {"/".join(n.split("/")[:i]) for n in names for i in range(1, n.count("/") + 1)}  # ディレクトリも指せる
+    for dest in sorted(pointed):
+        for target in sorted(pointed[dest] & wanted - present):
+            s.notes.append(
+                f"承認した文書 {dest} のリンク先 {target} が {s.branch} の手元の HEAD に無い（リンクは移した後の場所から指すように直した）"
+            )
 
 
 def _real(listing: Mapping[str, tuple[str, str, str]], path: str) -> Optional[tuple[str, str]]:
@@ -654,6 +676,9 @@ def _write_bodies(s: _Sync, oids: Sequence[str]) -> None:
 
 def _checkout_changed_paths(s: _Sync, old: str, new: str) -> None:
     """HEAD を `old` から `new` へ進めた後に、変わったパスの索引と worktree を `new` の中身にそろえる。
+
+    旧い形で承認した文書を変換して反映するときも、`update-index` と `checkout-index -f` ではなくこの 1 回でそろえる（#5300）。
+    利用者のほかのステージを保ち、中断の跡の続き（`_resume_moved`）がこの形を前提にしているためである。
 
     `git checkout <commit> -- <paths>` は worktree と索引を確かめずに上書きするので使わない。2 つのツリーのマージ
     （`read-tree -m -u`）は、そろえるパスの索引が `old` とも `new` とも違うとき（ステージした変更）と、worktree が索引と

@@ -287,9 +287,12 @@ def migration_pairs(root: Path) -> tuple[tuple[str, str], ...]:
     return tuple(dict(found).items())
 
 
-def relink(docs: Mapping[str, str], pairs: Sequence[tuple[str, str]], existing: Iterable[str]) -> dict[str, str]:
-    """`migrate` と同じ規則で、移した後のパスの Markdown の相対リンクを直す（変わる文書だけ。`issues_decide.link_rewrites`）。"""
-    return issues_decide.link_rewrites(docs, pairs, frozenset(existing), code_lines=markdown.code_lines)
+def relink(
+    docs: Mapping[str, str], pairs: Sequence[tuple[str, str]], existing: Iterable[str], pointed: Optional[dict[str, set[str]]] = None
+) -> dict[str, str]:
+    """`migrate` と同じ規則で、移した後のパスの Markdown の相対リンクを直す（変わる文書だけ。`issues_decide.link_rewrites`）。
+    `pointed` を渡せば、書き換えたリンクの移動後の指し先を文書ごとに入れる。"""
+    return issues_decide.link_rewrites(docs, pairs, frozenset(existing), code_lines=markdown.code_lines, pointed=pointed)
 
 
 def raw_blobs(git: Git, bodies: Sequence[bytes]) -> list[str]:

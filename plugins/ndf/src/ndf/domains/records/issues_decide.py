@@ -546,12 +546,14 @@ def _link_target(base: str, link: str) -> Optional[tuple[str, str]]:
     return joined, suffix
 
 
-def _rewritten_link(link: str, origin: str, here: str, moved: Mapping[str, str], known: Collection[str]) -> str:
+def _rewritten_link(
+    link: str, origin: str, here: str, moved: Mapping[str, str], known: Collection[str], seen: Optional[set[str]] = None
+) -> str:
     """文書 `here`（移す前は `origin`）の中の 1 つのリンク先の、移した後の書き方。変えないときは元のまま。
 
     パスだけを照らして書き換え、元のクエリとアンカーはそのまま後ろへ付け直す（`?plain=1#背景` など）。山括弧で囲んだリンク先は
     囲んだまま、パーセントエンコーディングで書いたリンク先はエンコードして書く。囲まない形で空白を含むパスになるときは山括弧で
-    囲む（囲まないと Markdown のリンクにならない）。"""
+    囲む（囲まないと Markdown のリンクにならない）。`seen` を渡せば、書き換えたリンクの移動後の指し先（根からのパス）を足す。"""
     angled = len(link) >= 2 and link.startswith("<") and link.endswith(">")
     raw = link[1:-1] if angled else link
     found = _link_target(origin, raw)
@@ -560,7 +562,10 @@ def _rewritten_link(link: str, origin: str, here: str, moved: Mapping[str, str],
     target, suffix = found
     if origin == here and target not in moved:
         return link  # 文書も指し先も動かない（`./x.md` などの書き方も保つ）
-    new = posixpath.relpath(moved[target] if target in moved else target, posixpath.dirname(here) or ".")
+    pointed = moved[target] if target in moved else target
+    if seen is not None:
+        seen.add(pointed)
+    new = posixpath.relpath(pointed, posixpath.dirname(here) or ".")
     path = _link_parts(raw)[0]
     if "%" in path:
         new = _percent_encoded(new)
@@ -613,13 +618,15 @@ def link_rewrites(
     existing: Collection[str],
     *,
     code_lines: Callable[[str], Sequence[bool]],
+    pointed: Optional[dict[str, set[str]]] = None,
 ) -> dict[str, str]:
     """移動の組から、指し先の変わる Markdown の相対リンクを直した文書を パス → 後の本文 で返す（変わる文書だけ）。
 
     `docs` は移した後のパスの Markdown。移した文書の中のリンクは移す前のパスを起点に解決し、移した後のパスからの相対パスに直す。
     ほかの文書から移す前のパスを指すリンクは、移した後のパスへ向ける。指し先が `existing`（移す前のツリーのファイル）にも、
     そのファイルを持つディレクトリにも無いリンク・URL・アンカーだけのリンク・コードの中のリンクは書き換えない。
-    コードブロック（囲み・インデント）の行は `code_lines`（Markdown の解析器が行ごとにコードかを返す関数）で決める。"""
+    コードブロック（囲み・インデント）の行は `code_lines`（Markdown の解析器が行ごとにコードかを返す関数）で決める。
+    `pointed` を渡せば、変わる文書ごとに、書き換えたリンクの移動後の指し先（根からのパス）を パス → 集合 で入れる。"""
     if not pairs:
         return {}
     moved = dict(pairs)
@@ -629,8 +636,10 @@ def link_rewrites(
     for here, text in docs.items():
         origin = back[here] if here in back else here
 
-        def rewrite(link: str, origin: str = origin, here: str = here) -> str:
-            return _rewritten_link(link, origin, here, moved, known)
+        seen: set[str] = set()
+
+        def rewrite(link: str, origin: str = origin, here: str = here, seen: set[str] = seen) -> str:
+            return _rewritten_link(link, origin, here, moved, known, seen)
 
         parts = [p for p in _LINE_END.split(text) if p]
         rewritten = [_rewrite_line(line, rewrite) for line in parts]
@@ -640,6 +649,8 @@ def link_rewrites(
         new = "".join(line if i < len(code) and code[i] else got for i, (line, got) in enumerate(zip(parts, rewritten)))
         if new != text:
             out[here] = new
+            if pointed is not None:
+                pointed[here] = seen
     return out
 
 

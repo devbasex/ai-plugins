@@ -889,3 +889,20 @@ def test_migration_commits_remade_by_a_rebase_are_checked_and_sent(world, tmp_pa
 
     assert out["status"] == "ok", out
     assert _remote(world) == _sh(wt, "rev-parse", "HEAD")
+
+
+def test_a_rewritten_link_whose_target_is_missing_on_the_branch_is_warned(world, tmp_path):
+    # 補足の資料は同期しないので、リンクは移動後の場所からの相対パスに直すが、手元の HEAD に無いことを warnings に載せる
+    _approve_more(
+        world,
+        tmp_path,
+        {PLAN: "# 実装計画\n\n[補足](issue-3-notes.md)・[設計](issue-3-design.md)\n", "issues/issue-3-notes.md": "# 補足\n"},
+    )
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    assert _sh(world.bare, "show", f"refs/heads/{SPRINT}:{NEW_PLAN}") == "# 実装計画\n\n[補足](../issue-3-notes.md)・[設計](design.md)"
+    [line] = [w for w in out["warnings"] if "issue-3-notes.md" in w]
+    assert NEW_PLAN in line and "issues/issue-3-notes.md" in line
+    assert not any("issues/3/design.md" in w for w in out["warnings"])  # 一緒に反映する文書へのリンクは警告しない
