@@ -117,7 +117,7 @@ def _record_from(raw: Any) -> MigrateRecord:
         ref=str(raw["ref"]),
         inodes={str(k): (int(v[0]), int(v[1])) for k, v in raw["inodes"].items()},
         created={str(k): (int(v[0]), int(v[1])) for k, v in raw["created"].items()},
-        staging=tuple(str(n) for n in raw["staging"]),
+        staging={str(k): str(v) for k, v in raw["staging"].items()},
         indexed=tuple(str(c) for c in raw["indexed"]),
     )
 
@@ -135,7 +135,7 @@ def _record_fault(record: MigrateRecord, root: Path) -> Optional[str]:
         return "移す組に無いパスがある"
     if any(not issue_docs.issue_dir_numbers(name) for name in record.created):
         return "作ったディレクトリの名前が Issue のディレクトリの名前でない"
-    if any(not _STAGING_NAME.fullmatch(name) for name in record.staging):
+    if any(not issue_docs.issue_dir_numbers(k) or not _STAGING_NAME.fullmatch(v) for k, v in record.staging.items()):
         return "一時のディレクトリの名前が移行の作る形でない"
     return None
 
@@ -403,76 +403,63 @@ def _prepare_moves(root: Path, record: MigrateRecord, moves: Sequence[Move]) -> 
     """worktreeで移す前に、移す元のファイルの i ノードを記録し、無い Issue のディレクトリを作って記録に書く。
 
     元が今あるファイルは今の i ノードで書き直す（前の実行の後に利用者がエディタで保存し直していても、移すファイルを戻せる）。
-    元が無い組（移し済み・利用者が消した）は前の記録の値を残す。ディレクトリは `mkdir` が成功したものだけを、作ったディレクトリの
-    （デバイス, i ノード）と一緒に記録する（名前が空いていたことは作った証拠にしない。間に利用者が作ったディレクトリを戻しで消さない）。"""
+    元が無い組（移し済み・利用者が消した）は前の記録の値を残す。前の実行が作る途中で止まった一時のディレクトリは先に片付ける
+    （`_settle_staging`）。移す元の i ノードと、これから作る一時の名前は 1 回の保存で書く。"""
     inodes = dict(record.inodes)
     with _issues_dir(root) as issues:
-        record = _clear_staging(root, issues, record)
+        record = _settle_staging(issues, record)
         for m in moves:
             st = _stat_entry(issues, posixpath.basename(m.source))
             if st is not None and stat.S_ISREG(st.st_mode):
                 inodes[m.source] = (st.st_dev, st.st_ino)
-        record = dataclasses.replace(record, inodes=inodes)
+        names = [n for n in _by_folder(moves) if _stat_entry(issues, n) is None]
+        staging = {n: f"{_STAGING_PREFIX}{secrets.token_hex(8)}" for n in names}
+        record = dataclasses.replace(record, inodes=inodes, staging=staging)
         _save_record(root, record)
-        return _make_issue_dirs(root, issues, record, [n for n in _by_folder(moves) if _stat_entry(issues, n) is None])
+        return _make_issue_dirs(root, issues, record)
 
 
-def _make_issue_dirs(root: Path, issues: worker_paths.WorkDir, record: MigrateRecord, names: Sequence[str]) -> MigrateRecord:
-    """無い Issue のディレクトリ `names` を作り、作れたものを（デバイス, i ノード）と一緒に記録に書いた記録を返す。
+def _make_issue_dirs(root: Path, issues: worker_paths.WorkDir, record: MigrateRecord) -> MigrateRecord:
+    """記録の `staging`（本来の名前 → 一時の名前。作る前に記録に書いてある）の Issue のディレクトリを作り、作れたものを
+    （デバイス, i ノード）と一緒に `created` に書いた記録を返す。返す記録の `staging` は空で、呼ぶ側の次の保存で消える。
 
-    名前で作ってから名前で調べると、間に利用者が置いたディレクトリを作ったものと取り違える。そこで、(1) 一時の名前を記録に書き、
-    (2) 一時の名前で作り（グループとほかの利用者に書き込みを許さない 0o755）、その（デバイス, i ノード）を記録に書き、(3) 上書きしない
-    名前の変更で本来の名前へ移す。本来の名前が間に現れていれば、一時のディレクトリを消して記録から外す（利用者のものを作ったものと
-    しない）。どこで止まっても、次の実行は (1) の名前だけを片付ける（`_clear_staging`）。記録を書くのは名前の数によらず 3 回である。"""
-    if not names:
+    名前で作ってから名前で調べると、間に利用者が置いたディレクトリを作ったものと取り違える。そこで、一時の名前で作り（グループと
+    ほかの利用者に書き込みを許さない 0o755）、その（デバイス, i ノード）を記録に書いてから、上書きしない名前の変更で本来の名前へ移す。
+    本来の名前が間に現れていれば、一時のディレクトリを消して記録から外す（利用者のものを作ったものとしない）。どこで止まっても、
+    次の実行（続き・戻し）は `_settle_staging` で一時のディレクトリと記録をそろえる。"""
+    if not record.staging:
         return record
-    staging = {name: f"{_STAGING_PREFIX}{secrets.token_hex(8)}" for name in names}
-    record = dataclasses.replace(record, staging=(*record.staging, *staging.values()))
-    _save_record(root, record)
     made: dict[str, tuple[int, int]] = {}
-    for name, temp in staging.items():
+    for name, temp in record.staging.items():
         os.mkdir(temp, 0o755, dir_fd=issues.fd)
         key = _file_key(_stat_entry(issues, temp))
         if key is not None:
             made[name] = key
     record = dataclasses.replace(record, created={**record.created, **made})
     _save_record(root, record)
-    for name, temp in staging.items():
+    for name, temp in record.staging.items():
         try:
             rename_noreplace(issues, temp, issues, name)
         except FileExistsError:
-            made.pop(name, None)  # 間に現れた本来の名前は利用者のもの。一時のディレクトリは後で消し、作ったものとして記録しない
-    record = dataclasses.replace(record, created={**{k: v for k, v in record.created.items() if k not in staging}, **made})
-    return _clear_staging(root, issues, record)
+            # 間に現れた本来の名前は利用者のもの。作ったものとして記録せず、作った一時のディレクトリを消す
+            _remove_created_dir(issues, temp, made.pop(name, None))
+    return dataclasses.replace(record, created={**{k: v for k, v in record.created.items() if k not in record.staging}, **made}, staging={})
 
 
-def _drop_staging_dirs(issues: worker_paths.WorkDir, names: Sequence[str]) -> set[tuple[int, int]]:
-    """一時の名前のディレクトリのうち、空で残っているものを消し、消したものの（デバイス, i ノード）を返す。無い・空でない（中に何かが
-    置かれた）ものは残す。"""
-    dropped: set[tuple[int, int]] = set()
-    for temp in names:
-        key = _file_key(_stat_entry(issues, temp))
-        try:
-            os.rmdir(temp, dir_fd=issues.fd)
-        except OSError as exc:
-            if exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ENOTEMPTY, errno.EEXIST):
-                raise
-            continue
-        dropped |= {key} if key is not None else set()
-    return dropped
+def _settle_staging(issues: worker_paths.WorkDir, record: MigrateRecord) -> MigrateRecord:
+    """前の実行が Issue のディレクトリを作る途中で止まったときの、一時のディレクトリと記録をそろえた記録を返す（保存は呼ぶ側）。
 
-
-def _clear_staging(root: Path, issues: worker_paths.WorkDir, record: MigrateRecord) -> MigrateRecord:
-    """記録の一時の名前のうち、まだあるもの（前の実行が作って本来の名前へ移す前に止まった・移せずに残った）を消し、記録から外す。
-
-    消した一時のディレクトリを作ったものとして書いた `created` の項目も外す（消した後に i ノードの番号が利用者の新しいディレクトリに
-    再び付いても、作ったものと取り違えないため）。"""
+    一時の名前に残ったディレクトリは、記録した（デバイス, i ノード）と同じときだけ消す（作ったと確かめられないものは残す）。
+    `created` の項目は、本来の名前が今もその（デバイス, i ノード）のときだけ残す。一時のディレクトリを消した後や、本来の名前へ移す前に
+    止まっていても、消えた i ノードの番号が利用者の新しいディレクトリに再び付いたときに、作ったものと取り違えないためである。"""
     if not record.staging:
         return record
-    dropped = _drop_staging_dirs(issues, record.staging)
-    record = dataclasses.replace(record, staging=(), created={k: v for k, v in record.created.items() if v not in dropped})
-    _save_record(root, record)
-    return record
+    created = dict(record.created)
+    for name, temp in record.staging.items():
+        _remove_created_dir(issues, temp, created.get(name))
+        if _file_key(_stat_entry(issues, name)) != created.get(name):
+            created.pop(name, None)
+    return dataclasses.replace(record, created=created, staging={})
 
 
 def _move_files(root: Path, record: MigrateRecord, moves: Sequence[Move]) -> list[tuple[Move, str]]:
@@ -569,7 +556,7 @@ def _moved_back_state(issues: worker_paths.WorkDir, folder: Optional[worker_path
 def _move_back(root: Path, record: MigrateRecord) -> list[str]:
     """移した組のファイルを旧いパスへ戻し、この移行が作った空のディレクトリを消して、戻せない組の旧いパスを返す。
 
-    作る途中で止まって残った一時のディレクトリ（`staging`）も消す。worktreeで移す前に戻す（i ノードも作ったディレクトリも
+    作る途中で止まって残った一時のディレクトリ（`staging`）も、作ったと確かめられれば消す。worktreeで移す前に戻す（i ノードも作ったディレクトリも
     一時の名前も記録に無い）なら、`issues/` を開かない（無くても戻せる）。"""
     if not record.inodes and not record.created and not record.staging:
         return []
@@ -579,9 +566,8 @@ def _move_back(root: Path, record: MigrateRecord) -> list[str]:
             with contextlib.ExitStack() as stack:  # 戻し終えたディレクトリから閉じる
                 folder = _open_issue_dir(issues, stack, name, create=False)
                 stuck += [m.source for m in group if not _move_back_one(issues, folder, m, record.inodes[m.source])]
-        for name, made in record.created.items():
+        for name, made in _settle_staging(issues, record).created.items():
             _remove_created_dir(issues, name, made)
-        _drop_staging_dirs(issues, record.staging)
     return stuck
 
 
@@ -686,33 +672,19 @@ def _drop_pairs(record: MigrateRecord, skipped: set[str], stage: str) -> Migrate
     )
 
 
-def _remove_created_dir(issues: worker_paths.WorkDir, name: str, made: tuple[int, int]) -> None:
-    """この移行が作った `issues/` の直下の空のディレクトリを消す。名前が今は別のディレクトリ（作った後に利用者が置き換えた）か、
-    空でなければ残す。
+def _remove_created_dir(issues: worker_paths.WorkDir, name: str, made: Optional[tuple[int, int]]) -> None:
+    """この移行が作った `issues/` の直下の空のディレクトリ `name` を消す。今の（デバイス, i ノード）が記録の `made` と違う
+    （作った後に利用者が置き換えた・作ったと確かめられない）か、空でなければ残す。
 
-    名前で調べてから名前で消すと、間に置き換えられたディレクトリを消しうる。そこで、上書きしない名前の変更で一時の名前へ移し、
-    移した先が作ったディレクトリだと確かめてから消す。違えば元の名前へ戻す。上書きしない名前の変更を使えないなど、消す対象を
-    確かめられなければ消さずに残す。"""
-    if _file_key(_stat_entry(issues, name)) != made:
+    消すのは `rmdir` だけで、名前を変えて退避しない。`rmdir` は空のディレクトリしか消さないので、利用者がファイルを足した
+    ディレクトリは中身ごと残り、移されもしない。上書きしない名前の変更を使えなくなった戻しでも、作った空のディレクトリを片付けられる。"""
+    if made is None or _file_key(_stat_entry(issues, name)) != made:
         return
-    hold = f"{_STAGING_PREFIX}{secrets.token_hex(8)}"
     try:
-        rename_noreplace(issues, name, issues, hold)
-    except OSError:  # noqa: NDF401 ファイル: 移せなければ消す対象を確かめられないので残す
-        return
-    if _file_key(_stat_entry(issues, hold)) == made:
-        try:
-            os.rmdir(hold, dir_fd=issues.fd)
-            return
-        except OSError as exc:
-            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
-                raise
-    try:
-        rename_noreplace(issues, hold, issues, name)
+        os.rmdir(name, dir_fd=issues.fd)
     except OSError as exc:
-        raise MigrateError(
-            "precondition", f"{issue_docs.folder()}/{name} を確かめるために {issue_docs.folder()}/{hold} へ移したが、戻せない: {exc}"
-        ) from None
+        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT, errno.ENOTDIR):
+            raise
 
 
 def _finish_rollback(root: Path, git: Git, record: MigrateRecord) -> list[dict[str, str]]:

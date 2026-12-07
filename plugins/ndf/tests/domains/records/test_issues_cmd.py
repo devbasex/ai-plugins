@@ -534,15 +534,15 @@ def test_rename_noreplace_leaves_the_source_when_the_filesystems_differ(tmp_path
     assert (tmp_path / "a").exists()
 
 
-def _renameat2_fails_from(monkeypatch: pytest.MonkeyPatch, call: int) -> list[int]:
-    """`call` 回目の名前の変更から `EINVAL` を返し、その後（`rolling` のとき）は本物へ戻す。呼ばれた回数を返す。"""
+def _renameat2_fails_from(monkeypatch: pytest.MonkeyPatch, call: int, *, forever: bool = False) -> list[int]:
+    """`call` 回目の名前の変更で `EINVAL` を返し、その後は本物へ戻す（`forever` なら以後もずっと `EINVAL`）。呼ばれた回数を返す。"""
     import errno
 
     real, calls = issues_migrate._renameat2, [0]
 
     def fake(*args: Any) -> int:
         calls[0] += 1
-        return errno.EINVAL if calls[0] == call else real(*args)
+        return errno.EINVAL if calls[0] == call or (forever and calls[0] > call) else real(*args)
 
     monkeypatch.setattr(issues_migrate, "_renameat2", fake)
     return calls
@@ -822,15 +822,45 @@ def test_migrate_rollback_keeps_an_issue_directory_the_user_made_after_the_prepa
     _renameat2_fails_from(monkeypatch, 5)  # 移した 1 つ目（issues/4061-4062/plan.md）の後に戻し始める
     real = issues_migrate._make_issue_dirs
 
-    def user_makes_it_first(root: Path, issues: Any, record: Any, names: Any) -> Any:
+    def user_makes_it_first(root: Path, issues: Any, record: Any) -> Any:
         (wt / "issues/5").mkdir()  # 名前が空いていたのを見た後、作る前に利用者が作った
-        return real(root, issues, record, names)
+        return real(root, issues, record)
 
     monkeypatch.setattr(issues_migrate, "_make_issue_dirs", user_makes_it_first)
     got = _migrate(wt)
     assert got["status"] == "ok" and _record_stage(wt) == "done"
     assert (wt / "issues/5").is_dir() and not (wt / "issues/4061-4062").exists()
     assert sorted(_names(wt)) == sorted(LEGACY) and not _staging_left(wt)
+
+
+def test_migrate_rollback_removes_published_directories_when_renames_keep_failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    before, status = _git(wt, "rev-parse", "HEAD"), _git(wt, "status", "--porcelain")
+    # 1 回目は確かめ、2 回目で issues/4061-4062 を本来の名前へ移す。3 回目（issues/5）から先はずっと使えない
+    _renameat2_fails_from(monkeypatch, 3, forever=True)
+    got = _migrate(wt)
+    assert got["status"] == "ok" and _record_stage(wt) == "done"
+    assert not (wt / "issues/4061-4062").exists() and not (wt / "issues/5").exists() and not _staging_left(wt)
+    assert _git(wt, "rev-parse", "HEAD") == before and _git(wt, "status", "--porcelain") == status
+
+
+def test_migrate_rollback_after_stopping_keeps_a_directory_the_user_made_meanwhile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    real = issues_migrate.rename_noreplace
+
+    def killed_before_renaming(src: Any, name: str, dst: Any, new: str) -> None:
+        if name.startswith(".ndf-migrate-dir-"):
+            raise OSError("killed")
+        real(src, name, dst, new)
+
+    monkeypatch.setattr(issues_migrate, "rename_noreplace", killed_before_renaming)
+    assert _migrate(wt)["cause"]["kind"] == "interrupted"
+    monkeypatch.setattr(issues_migrate, "rename_noreplace", real)
+    (wt / "issues/5").mkdir()  # 止まっている間に利用者が作った（記録の created には一時のディレクトリの i ノードが残っている）
+    _renameat2_fails_from(monkeypatch, 2)  # 続き: issues/4061-4062 だけを作り直し、移す 1 つ目で戻し始める
+    got = _migrate(wt)
+    assert got["status"] == "ok" and _record_stage(wt) == "done"
+    assert (wt / "issues/5").is_dir() and not (wt / "issues/4061-4062").exists() and not _staging_left(wt)
 
 
 def _staging_left(root: Path) -> list[str]:
@@ -919,7 +949,7 @@ def test_migrate_does_not_use_a_record_behind_a_symlink_or_from_another_worktree
     _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
     before = _git(wt, "rev-parse", "HEAD")
     record = {"head": before, "commit": before, "stage": "built", "moves": [], "unmovable": {}, "root": str(tmp_path / "elsewhere")}
-    record |= {"ref": "refs/heads/feat", "inodes": {}, "created": {}, "indexed": [], "staging": []}
+    record |= {"ref": "refs/heads/feat", "inodes": {}, "created": {}, "indexed": [], "staging": {}}
     _write(wt, ".ndf/tmp/issues-migrate/record.json", json.dumps(record))
     (wt / ".ndf/tmp/issues-migrate/record.json").chmod(0o600)
     got = _migrate(wt)
