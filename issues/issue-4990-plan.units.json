@@ -99,6 +99,7 @@
         "plugins/ndf/src/ndf/ci_queue_merged.py::reusable_send",
         "plugins/ndf/src/ndf/ci_queue_merged.py::pick_check",
         "plugins/ndf/src/ndf/ci_queue_merged.py::pick_send",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::attributed_check",
         "plugins/ndf/tests/adapters/test_ci_cli_queue_merged.py"
       ],
       "lines": 380,
