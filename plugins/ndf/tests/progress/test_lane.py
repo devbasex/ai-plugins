@@ -478,7 +478,7 @@ def _counted(monkeypatch, name):
 
 @pytest.mark.parametrize(("touches", "concurrent"), [(("src/a",), 9), (("src/b",), 0)], ids=["overlap", "apart"])
 def test_old_rows_compare_touches_once_per_lane_pair(monkeypatch, touches, concurrent):
-    hits, pairs = _counted(monkeypatch, "_touch_hits"), _counted(monkeypatch, "_concurrent")
+    hits, pairs = _counted(monkeypatch, "_touch_pairs"), _counted(monkeypatch, "_concurrent")
     rows = {"a": _lane_rows("pending", "pending", "pending"), "b": _lane_rows("pending", "pending", "pending")}
     lane.plan_errors(_view(_spec("a"), _spec("b", touches)), rows)
     assert (len(hits), len(pairs)) == (1, concurrent)
@@ -515,7 +515,7 @@ def test_a_row_added_to_a_lane_of_works_compares_the_touches_of_the_lane():
 
 def test_rows_of_works_compare_touches_once_per_pair_of_works(monkeypatch):
     # 比較は出どころ（作業か、レーンの touches）の組ごとに 1 回。終わった作業の行は数えない
-    hits = _counted(monkeypatch, "_touch_hits")
+    hits = _counted(monkeypatch, "_touch_pairs")
     rows = {"a": [_work_row("r1", "a1", ("docs/",), "completed"), _work_row("r2", "a2", ("src/",))], "b": _lane_rows("pending", "pending")}
     lane.plan_errors(_view(_spec("a", ("docs/", "src/")), _spec("b", ("lib/",))), rows)
     assert len(hits) == 1
@@ -524,7 +524,7 @@ def test_rows_of_works_compare_touches_once_per_pair_of_works(monkeypatch):
 def test_touches_check_groups_each_lane_once_and_reuses_the_same_comparison_across_lane_pairs(monkeypatch):
     # 同じリポジトリの 3 レーンでも行のまとめはレーンごとに 1 回。作業が違っても触る場所が同じなら比較は 1 回にまとまり、
     # a・c と b・c の同じ触る場所の組は 1 回だけ比べて使い回す（a・b、a・c の 2 回）
-    groups, hits = _counted(monkeypatch, "_origins"), _counted(monkeypatch, "_touch_hits")
+    groups, hits = _counted(monkeypatch, "_origins"), _counted(monkeypatch, "_touch_pairs")
     works = {n: [_work_row(f"r{i}", f"{n}{i}", ("src/x/",)) for i in (1, 2, 3)] for n in ("a", "b")}
     view = _view(_spec("a", ("src/x/",)), _spec("b", ("src/x/",), after=("a",)), _spec("c", ("lib/",), after=("b",)))
     lane.plan_errors(view, {**works, "c": _lane_rows("pending")})
