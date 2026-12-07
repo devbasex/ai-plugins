@@ -1,6 +1,6 @@
 # 中継の起動し直し: 新しい会話へ切り替えるのは文脈の量が上限以上のときだけにするの詳細設計（#5339）
 
-元の設計書: [issue-5339-design.md](./issue-5339-design.md)。決定・不変条件（I）・入出力のコントラクトの番号と語は設計書のものを使う。
+元の設計書: [issue-5339-design.md](./issue-5339-design.md)。決定・不変条件（I）・入出力のコントラクトの番号と語は設計書のものを使う。「内側」「超過」は設計書の「文脈と制約」、「名前つきのラッパー」「耐久ワークフロー」などの語は設計書の「この文書で使う語」で定めている。
 
 この詳細設計は、設計書の構成要素をファイルと関数の粒度へ下ろす。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、設計書の「どこを変えるか」に畳まずに別ファイルにした。関数の中の細かい作り（文の文字列、引数の並びの細部）は書かず、テストで決める。
 
@@ -94,7 +94,7 @@ plugins/ndf/
 | `plugins/ndf/contracts/limits/relay.handoff-index.json` | 新設 | `sweep_count` | — | — | — |
 | `plugins/ndf/contracts/schemas/limits.schema.json` | 変更 | 上の 3 つの設定の形 | — | — | — |
 
-設計の結果に挙がるが関数を変えないファイルは次の 2 つである。`claude_args.py` は、利用者が `--resume` に渡した値をこれまでの `Parsed.resume` から読むので変えない。`progress/plan/keep.py` は、本数の判定と起動の打ち方を `run.py` が持つので変えない。
+設計書の「設計の結果」に挙がるが、関数を変えないファイルは次の 2 つである。`claude_args.py` は、利用者が `--resume` に渡した値をこれまでの `Parsed.resume` から読むので変えない。`progress/plan/keep.py` は、本数の判定と起動の打ち方を `run.py` が持つので変えない。
 
 ## 基準の文書と restart の Skill
 
@@ -108,9 +108,9 @@ plugins/ndf/
 
 | 文書 | 変える中身 |
 | --- | --- |
-| `plugins/ndf/skills/development-workflow/references/context-window.md` | 「起動し直しの経路」を新設し、設計書の「場面ごとの経路」の 2 つの表を置く。カットポイントで切る理由は 2 つの値のセクションへ移す。カットポイントの手順を「`ndf relay context resolve` の `metrics.over` が真なら `ndf-next`、偽なら引継ぎ文書を更新して `check` を通し、次の工程へ進む。ランタイムが Claude Code でなければ読まずに切る」にする |
+| `plugins/ndf/skills/development-workflow/references/context-window.md` | 「起動し直しの経路」を新設し、設計書の「場面ごとの経路」の 2 つの表を置く。カットポイントで切る理由は、2 つの値（判断開始の値と運用上限）を定めるセクションへ移す。カットポイントの手順を「`ndf relay context resolve` の `metrics.over` が真なら `ndf-next`、偽なら引継ぎ文書を更新して `check` を通し、次の工程へ進む。ランタイムが Claude Code でなければ読まずに切る」にする |
 | `plugins/ndf/skills/restart/SKILL.md` | `ndf relay notice` の `metrics.reopen` と `ndf relay context resolve` の `metrics.over` を読んで、`ndf-resume` か `ndf-next` を出す。どちらでも先に引継ぎ文書を更新して `check` を通す（文書を持てない会話は除く）。内側で文脈を捨てる手段は足さない（決定 15） |
-| `relay.md`・`relay-accounts.md`・`relay-background.md`・`handoff.md`・`parallel.md`・`waiting.md`・`asking.md`・`development-workflow/SKILL.md` | 基準の本文を消してリンクにする。`relay.md` に `ndf-resume`・`resume.json`・戻りの 1 行・確認待ち・`pending show / drop` を足す。`handoff.md` の「書く・消すのは conductor だけ」に、ラッパーの印の付いた 1 行の例外を足す（決定 12）。`parallel.md` は 500 行のまま直す |
+| `relay.md`・`relay-accounts.md`・`relay-background.md`・`handoff.md`・`parallel.md`・`waiting.md`・`asking.md`・`development-workflow/SKILL.md` | 基準の本文を消してリンクにする。`relay.md` に `ndf-resume`・`resume.json`・戻りの 1 行・確認待ち・`pending show / drop` を足す。`handoff.md` の「書く・消すのは conductor だけ」に、ラッパーの印の付いた 1 行の例外を足す（決定 12）。`parallel.md` は行を増やさず、500 行のまま直す |
 | `glossary.md`（Skill の側と `docs/`）・`docs/glossary/glossary.json`・`ndf-relay.md`・`ndf-context.md` | 設計書の「用語」の表のとおり足すか、意味を変える |
 
 ### 異常系の処理
@@ -419,7 +419,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `InstallKey` | `plugin_update.py` | 新設 | `NamedTuple(market: str, url: str, scope: str, config_dir: str)` | 「同じ導入」の 3 つ（導入元・スコープ・設定ディレクトリ）を持つ |
+| `InstallKey` | `plugin_update.py` | 新設 | `NamedTuple(market: str, url: str, scope: str, config_dir: str)` | 「同じ導入」の 3 つを持つ。導入元（`market` と `url`）・スコープ・設定ディレクトリである |
 | `read_shared` | `plugin_update.py` | 新設 | `(path: Path, key: InstallKey, now: float, fresh: float) -> Optional[Updated]` | 鍵が一致し `fresh` 秒以内の `updated` か `up_to_date` の結果を返す |
 | `write_shared` | `plugin_update.py` | 新設 | `(path: Path, key: InstallKey, got: Updated, now: float) -> None` | ロックを持ったまま結果を書く |
 | `Updater.__call__` | `plugin_update.py` | 変更 | `(self, deadline: Optional[float] = None) -> Updated` | ロックの前と後に `read_shared` を確かめ、あれば結果 `shared` で一覧から起動先を決める。期限を過ぎたら結果 `timeout` |
@@ -494,7 +494,7 @@ plugins/ndf/
 | `_accept` | hook の時間切れ | マシンの過負荷 | Claude Code（`turn` は `fail_closed: false`） | 入力は記録なしで通る | 無し | 残る危険として扱う。次の起動が同じ入力を渡し直しうる |
 | `_version_context` | 読めない・消せない | 権限 | `OSError` | 既定値で続ける（何も添えない）。hook のログに残す | 無し | — |
 
-`_accept` が書けないときに入力を止めるのは、受理の記録が無いのに子が入力を実行すると、次の起動が同じ入力を渡し直して 2 回実行されるためである（設計書「保存する項目と保存先」）。`guards.json` の `turn` は `deny_key: none` なので、この拒否は数え手で案内へ下げられない（`dispatch._counted`）。
+`_accept` が書けないときに入力を止めるのは、受理の記録が無いのに子が入力を実行すると、次の起動が同じ入力を渡し直して 2 回実行されるためである（設計書「保存する項目と保存先」）。hook の拒否は、ふつうは回数を数えられ、決まった回数を超えると案内へ弱められる。`guards.json` の `turn` は `deny_key: none` なので数えられず、この拒否は案内へ弱められない（`dispatch._counted`）。
 
 ### 既存の部品の再利用
 
