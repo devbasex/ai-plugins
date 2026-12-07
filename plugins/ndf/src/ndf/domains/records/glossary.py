@@ -28,9 +28,14 @@ def _read_json(path: Path) -> Any:
         raise GlossaryError(str(exc)) from exc
 
 
+def settings_file(root: Path) -> Path:
+    """用語集の設定のファイル（`.ndf/glossary.json`。無いこともある）。"""
+    return files.path(root, "glossary")
+
+
 def layout(root: Path) -> gd.Layout:
     """設定から保存先を求める。設定が無い・source か document が無ければ `GlossaryError`。"""
-    raw = _read_json(files.path(root, "glossary"))
+    raw = _read_json(settings_file(root))
     if not isinstance(raw, dict) or not isinstance(raw.get("source"), str) or not isinstance(raw.get("document"), str):
         raise GlossaryError("用語集の設定に source と document が無い")
     document = raw["document"]
