@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 
@@ -235,3 +236,13 @@ def test_finalize_stops_on_a_link_below_the_issue_dir(tmp_path: Path) -> None:
     with pytest.raises(spec.SpecError):
         spec.finalize(root, ["docs/a.md"], ["issues/5300/sub/x.md"], {})
     assert (real / "x.md").exists()
+
+
+def test_remove_empty_dirs_counts_a_dir_removed_by_a_parallel_finalize_as_done(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    d = _issue_dir(root)
+    with contextlib.ExitStack() as stack:
+        dirs = spec._open_dirs(stack, root, ["issues/5300/design.md"])
+        (d / "design.md").unlink()
+        d.rmdir()
+        assert spec._remove_empty_dirs(dirs, ["issues/5300/design.md"]) == []

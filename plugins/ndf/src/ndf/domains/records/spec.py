@@ -15,7 +15,6 @@ from pathlib import Path
 
 from ndf.adapters.git import Git
 from ndf.contracts import worker_paths
-from ndf.contracts.worker_paths_open import others_write
 from ndf.core import issue_docs
 from ndf.domains.records import files, glossary
 from ndf.domains.records import glossary_decide as gd
@@ -79,9 +78,10 @@ def finalize(root: Path, specs: Sequence[str], removed: Sequence[str], overrides
 def _open_dirs(stack: contextlib.ExitStack, root: Path, removed: Sequence[str]) -> dict[tuple[str, ...], worker_paths.WorkDir]:
     """消す設計が通るディレクトリを根から 1 つずつ記述子で開いて確かめ、根からの要素の組ごとに返す。違えば `SpecError`。
 
-    どのディレクトリもリンクでなく、呼んだ利用者（か root）の持ち物で、ほかの利用者が書き込めないことを、開いた記述子で
-    確かめる（`issues/` そのものも含む）。確かめたディレクトリの中の名前はほかの利用者に差し替えられないので、消す設計も
-    同じ確かめ（`check_owned`）を通してから、閉じるまでこの記述子に対する相対で消す。
+    どのディレクトリもリンクをたどらずに開く。消す設計ごとに `check_unshared` で、その親から根までの各ディレクトリ
+    （`issues/` とリポジトリの根とその祖先を含む）の項目をほかの利用者が差し替えられないこと（オーナー・モード・macOS の
+    拡張 ACL）と、根から開き直したパスが開いた記述子と同じディレクトリであることを確かめる。名前が固定されているので、
+    消す設計を `check_owned` で確かめてから、閉じるまでこの記述子に対する相対で消す。
     """
     try:
         dirs = {(): stack.enter_context(worker_paths.open_resolved(root))}
@@ -89,6 +89,7 @@ def _open_dirs(stack: contextlib.ExitStack, root: Path, removed: Sequence[str]) 
             parts = Path(p).parts
             for i in range(1, len(parts)):
                 _open_once(stack, dirs, parts[:i])
+            worker_paths.check_unshared(dirs[parts[:-1]], parts[-1])
             worker_paths.check_owned(dirs[parts[:-1]], [parts[-1]])
     except (worker_paths.EntryError, OSError) as exc:
         raise SpecError(f"消す設計の境界を確かめられない: {exc}") from exc
@@ -96,32 +97,24 @@ def _open_dirs(stack: contextlib.ExitStack, root: Path, removed: Sequence[str]) 
 
 
 def _open_once(stack: contextlib.ExitStack, dirs: dict[tuple[str, ...], worker_paths.WorkDir], parts: tuple[str, ...]) -> None:
-    """根からの要素の組 `parts` のディレクトリをまだ開いていなければ、開いた親から開いて確かめ、`dirs` に足す。"""
+    """根からの要素の組 `parts` のディレクトリをまだ開いていなければ、開いた親からリンクをたどらずに開き、`dirs` に足す。"""
     if parts not in dirs:
-        dirs[parts] = _open_owned(stack, dirs[parts[:-1]], parts[-1])
-
-
-def _open_owned(stack: contextlib.ExitStack, parent: worker_paths.WorkDir, name: str) -> worker_paths.WorkDir:
-    """`parent` の直下のディレクトリ `name` をリンクをたどらずに開き、開いた記述子のオーナーと書き込みの権限を確かめる。"""
-    wd = stack.enter_context(worker_paths.open_existing_subdir(parent, name))
-    st = os.fstat(wd.fd)
-    if st.st_uid not in (0, os.geteuid()) or others_write(st):
-        raise worker_paths.EntryUnsafe(str(wd.path), "foreign")
-    return wd
+        dirs[parts] = stack.enter_context(worker_paths.open_existing_subdir(dirs[parts[:-1]], parts[-1]))
 
 
 def _remove_empty_dirs(dirs: Mapping[tuple[str, ...], worker_paths.WorkDir], removed: Sequence[str]) -> list[str]:
     """消した設計の親が Issue のディレクトリなら、確かめた記述子に対する `rmdir` で消し、消したディレクトリを返す。
 
     空かどうかは `rmdir` に判定させ、空でなければ（`ENOTEMPTY`・`EEXIST`）残す。追跡していないファイルが残るディレクトリは
-    次の `check` が知らせる。`issues/` は消さない。
+    次の `check` が知らせる。同じ Issue の別の文書を並行して確定仕様化した側が先に消していれば（`ENOENT`）、片付け済みとして
+    続ける。`issues/` は消さない。
     """
     gone: list[str] = []
     for parent in sorted({Path(p).parts[:-1] for p in removed if issue_docs.dir_numbers(p)}):
         try:
             os.rmdir(parent[-1], dir_fd=dirs[parent[:-1]].fd)
         except OSError as exc:
-            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
                 raise
             continue
         gone.append("/".join(parent))
