@@ -21,12 +21,12 @@
 | `plugins/ndf/tests/support/relay_children.py` | `FakeWall`・`no_start`・`FetchingChild` を新設し、`run_wrapper` に `manual_fetch` を足す |
 | `plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py` | `_refetched` と対象の 4 つのテストを、スレッドと `threading.Event` を使わない形にする。読む順のテストを新設する |
 | `plugins/ndf/tests/domains/relay/test_wrapper_fetch.py` | `_Host` を `start` の差し替えで書き直し、`put` のテストを新設する |
-| `pyproject.toml`・`uv.lock` | 開発用の依存に pytest-repeat を足す（要求の検証手段の 100 回の繰り返し） |
+| `plugins/ndf/pyproject.toml`・`plugins/ndf/uv.lock` | NDF の開発用の依存（`[dependency-groups]` の `dev`）に pytest-repeat を足す（要求の検証手段の 100 回の繰り返し）。NDF のテストは `plugins/ndf` の環境で流れ、根の `pyproject.toml` はその環境に入らない |
 
-見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` と、再生成で作るロックファイル `uv.lock` は数えない。数えるコマンドは次のとおりである。
+見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` と、再生成で作るロックファイル `plugins/ndf/uv.lock` は数えない。数えるコマンドは次のとおりである。
 
 ```bash
-git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclude)uv.lock'
+git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclude)plugins/ndf/uv.lock'
 ```
 
 ## タスク分解
@@ -35,10 +35,10 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclu
 
 ### Task 1: 100 回の繰り返しを打てるようにし、今の落ち方を再現する
 
-- **対象ファイル:** `pyproject.toml`・`uv.lock`
-- **変更内容:** 開発用の依存に pytest-repeat を足す
+- **対象ファイル:** `plugins/ndf/pyproject.toml`・`plugins/ndf/uv.lock`
+- **変更内容:** NDF の開発用の依存（`[dependency-groups]` の `dev`）に pytest-repeat を足し、`plugins/ndf/uv.lock` を作り直す
 - **満たす受け入れ条件:** 無し（条件 4 の確かめの手段を用意する）
-- **進め方:** テスト駆動にしない（依存の追加だけで、振る舞いを持たない）。足した後、対象の 4 つのテストを `pytest --count 100` で 1 回の起動で打ち、今の形で落ちうるかを記録する。落ちなかったときも、その回数と結果を記録して次へ進む
+- **進め方:** テスト駆動にしない（依存の追加だけで、振る舞いを持たない）。足した後、対象の 4 つのテストを `pytest --count 100` で 1 回の起動で打ち（`plugins/ndf` で `uv run --frozen --project . pytest --count 100 <対象>` を打つ（要求仕様書の検証手段のコマンド））、今の形で落ちうるかを記録する。落ちなかったときも、その回数と結果を記録して次へ進む
 
 ### Task 2: 取得の部品に走らせ方の口と溜まった仕事を流すメソッドを足す
 
@@ -66,11 +66,11 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclu
 - **対象ファイル:** `plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py`
 - **変更内容:** 詳細設計の「対象のテスト」の関数の仕様のとおり。`_refetched`・2 つの `test_4404_…`・`test_d8_d11_…`・`test_d4_…` を書き換える。読む順のテスト `test_4404_the_limit_check_reads_the_refetch_in_either_order` を新設する
 - **満たす受け入れ条件:** 5241:1・5241:2・5241:3・5241:4・5241:5・5241:6
-- **進め方:** 読む順のテストを先に書く。`_limit_by_api` の中の 2 つの読み取りの順を逆にした実装で落ちることを確かめてから戻す → 4 つのテストを書き換える → 整理。最後に条件 1・2 のテストを `pytest --count 100` で打ち、100 回とも通ることを確かめる。条件 3 は、レビューする人がテストと補助を読んで確かめる。確かめるのは、スレッド・`threading.Event` の待ち・sleep・`time.time()` が無いことである
+- **進め方:** 読む順のテストを先に書く。`_limit_by_api` の中の 2 つの読み取りの順を逆にした実装で落ちることを確かめてから戻す → 4 つのテストを書き換える → 整理。最後に条件 1・2 のテストを `pytest --count 100` で打ち（`plugins/ndf` で `uv run --frozen --project . pytest --count 100 <対象>` を打つ（要求仕様書の検証手段のコマンド））、100 回とも通ることを確かめる。条件 3 は、レビューする人がテストと補助を読んで確かめる。確かめるのは、スレッド・`threading.Event` の待ち・sleep・`time.time()` が無いことである
 
 ## レビューの単位
 
-分け方の理由: 課題 1 つを 1 つの単位にする。見込みの差分は `uv.lock` を除いて 330 行で、目安の 400 行に収まる。`relay_children.py` は #2588 の単位も触る。こちらが触るのは `run_wrapper` と新しい補助で、#2588 は `make_settings` である。名前が交わらないので依存を置かず並列に流す。
+分け方の理由: 課題 1 つを 1 つの単位にする。見込みの差分は `plugins/ndf/uv.lock` を除いて 330 行で、目安の 400 行に収まる。`relay_children.py` は #2588 の単位も触る。こちらが触るのは `run_wrapper` と新しい補助で、#2588 は `make_settings` である。名前が交わらないので依存を置かず並列に流す。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |

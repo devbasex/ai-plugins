@@ -8,8 +8,8 @@
       "id": "T1",
       "title": "100 回の繰り返しを打てるようにし、今の落ち方を再現する",
       "files": [
-        "pyproject.toml",
-        "uv.lock"
+        "plugins/ndf/pyproject.toml",
+        "plugins/ndf/uv.lock"
       ],
       "lines": 2,
       "criteria": [],

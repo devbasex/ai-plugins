@@ -105,7 +105,7 @@ NDF を開発する人は、導入済みの NDF と worktree の NDF を同時�
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/bin plugins/ndf/tests/domains/hooks/test_env.py -q -n 4`（条件 1・2・4〜6）。`tests/bin` は、環境の名前を決める部分を `uv.lock` の中身を変えた 2 つの根で呼んで比べるテスト（条件 1・2）、`uv.lock` が読めないときの返り（条件 5）、片付けを起動する条件のテストを持つ。`tests/domains/hooks/test_env.py` は、使用中のロックを持たれた環境と、NDF が作ったと確かめられない環境を片付けが消さないテスト（条件 6）を持つ |
+| テスト | `cd plugins/ndf && uv run --frozen --project . pytest tests/bin tests/domains/hooks/test_env.py -q -n 4`（条件 1・2・4〜6）。`tests/bin` は、環境の名前を決める部分を `uv.lock` の中身を変えた 2 つの根で呼んで比べるテスト（条件 1・2）、`uv.lock` が読めないときの返り（条件 5）、片付けを起動する条件のテストを持つ。`tests/domains/hooks/test_env.py` は、使用中のロックを持たれた環境と、NDF が作ったと確かめられない環境を片付けが消さないテスト（条件 6）を持つ |
 | 手動確認（マージ前） | 開発する人が、`bin/ndf` が入れる版の uv で、キャッシュに環境の無い状態から `ndf` を起動し、新しい環境が作られてコマンドが動くことを確かめる（条件 5） |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 | 手動確認（マージ前） | 開発する人が、`uv.lock` の違う 2 つの worktree を用意し、片方で時間の掛かる `ndf` のコマンドを走らせている間にもう片方から `ndf` を起動して、1 つ目のプロセスが落ちず、`~/.cache/ndf/venv/` に別々の環境ができることを確かめる（条件 3） |

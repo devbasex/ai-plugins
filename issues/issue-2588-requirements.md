@@ -120,7 +120,7 @@
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay -q -n 4`（条件 1〜5・8。判断の関数に使用率の値を渡して、切り替えるかと選ぶ先を見る） |
+| テスト | `cd plugins/ndf && uv run --frozen --project . pytest tests/domains/relay -q -n 4`（条件 1〜5・8。判断の関数に使用率の値を渡して、切り替えるかと選ぶ先を見る） |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 | 手動確認（マージ前） | レビューする人が、手順書と確定仕様の閾値の記述を読み、80% と 80% の 2 つだけが載っていることを確かめる（条件 6・7） |
 | 手動確認 | リリースの後、中継を使う利用者が、使用率が 80% を超えたアカウントから切り替わったことを `ndf relay account list` と中継の記録で確かめる |

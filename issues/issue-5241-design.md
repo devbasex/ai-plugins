@@ -12,7 +12,7 @@
 | --- | --- |
 | 中継のラッパー | Claude Code の会話（子）を起動して包み続け、使用率を見て登録済みのアカウントを切り替える常駐のプロセス（`ndf relay`。`Wrapper`） |
 | 見回り | ラッパーが一定の間隔で子の画面と取得の記録を読み、切り替えるかを決める 1 回ごとの処理（`Wrapper._state` と、その後の判断） |
-| 偽の子 | テストが本物の Claude Code の代わりに渡す、同じプロセスの中のオブジェクト（ `tests/support/relay_children.py` の `FakeChild` ）。ラッパーは見回りのたびに偽の子の `isalive()` を 1 回呼ぶ。偽の子はそのときに画面の行を 1 つ出す |
+| 偽の子 | テストが本物の Claude Code の代わりに渡す、同じプロセスの中のオブジェクト（ `tests/support/relay_children.py` の `FakeChild` ）。ラッパーは見回り（`Wrapper._state`）のたびに偽の子の `isalive()` を呼ぶ。ループの中の停止の処理と `_on_spin` も呼ぶので、`isalive()` の呼び出し回数は見回りの回数と一致しない。偽の子は呼ばれるたびに画面の行を 1 つ出す |
 | 従量の接続 | 登録済みのアカウントが上限に当たったときに退避する、使った分だけ課金される接続（Amazon Bedrock など。コードでは `metered`） |
 | MVV | このプロジェクトの判断の基準（Mission・Vision・Value）。根拠の欄の Value の番号には、その文を添える |
 
@@ -145,7 +145,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5241 | 実装する | — | `pyproject.toml`、`uv.lock`（開発用の依存に pytest-repeat を足す。要求の検証手段の繰り返し）、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py::Fetcher`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py`、`plugins/ndf/tests/domains/relay/test_wrapper_fetch.py`、`plugins/ndf/tests/support/relay_children.py::run_wrapper` |
+| #5241 | 実装する | — | `plugins/ndf/pyproject.toml`、`plugins/ndf/uv.lock`（NDF の開発用の依存に pytest-repeat を足す。要求の検証手段の繰り返し）、`plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py::Fetcher`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py`、`plugins/ndf/tests/domains/relay/test_wrapper_fetch.py`、`plugins/ndf/tests/support/relay_children.py::run_wrapper` |
 
 ## 外部の調査
 

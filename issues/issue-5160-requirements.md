@@ -111,7 +111,7 @@
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/core -q -n 4`（条件 1〜8。保存先の用意のテストは `test_durable_store.py`・`test_legacy_store.py` などにある。一時ディレクトリに `.git` を持つリポジトリの形や古い保存先の形を作り、保存先の用意を呼んで、名前・作られたファイル・返りを見る） |
+| テスト | `cd plugins/ndf && uv run --frozen --project . pytest tests/core -q -n 4`（条件 1〜8。保存先の用意のテストは `test_durable_store.py`・`test_legacy_store.py` などにある。一時ディレクトリに `.git` を持つリポジトリの形や古い保存先の形を作り、保存先の用意を呼んで、名前・作られたファイル・返りを見る） |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 
 ## 未決

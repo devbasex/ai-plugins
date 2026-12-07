@@ -14,7 +14,7 @@ plugins/ndf/
     └── domains/relay/
         ├── test_relay_wrapper_guard.py   対象の 4 つのテスト
         └── test_wrapper_fetch.py         Fetcher の単体のテスト
-pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
+plugins/ndf/pyproject.toml・plugins/ndf/uv.lock   NDF の開発用の依存に pytest-repeat を足す
 ```
 
 依存の向き: テストのファイル → `tests/support/relay_children.py` → `ndf.domains.relay.wrapper_fetch` の一方向である。本番のコード（`wrapper_fetch.py`）はテストの補助を読まない。循環は無い。
@@ -27,8 +27,8 @@ pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
 | `plugins/ndf/tests/support/relay_children.py` | 変更 | ラッパーのテストが共有する偽の子・偽の時計・1 回の実行を持つ | `ndf.domains.relay.wrapper`・`wrapper_fetch` | `FakeWall`（新設）・`FetchingChild`（新設）・モジュール | `no_start`（新設）、`run_wrapper`（変更） |
 | `plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py` | 変更 | 上限の行と取り直しの 4 つのテストを、スレッドを使わない形にする | `tests/support/relay_children.py` | モジュール | `_refetched`（変更）、対象の 4 つのテスト（変更）、読む順のテスト（新設） |
 | `plugins/ndf/tests/domains/relay/test_wrapper_fetch.py` | 変更 | `Fetcher` の単体のテストを、`start` の差し替えで書く | `ndf.domains.relay.wrapper_fetch` | `_Host`（変更） | `_Host.__init__`・`_Host.run_jobs`（変更）、`put` のテスト（新設） |
-| `pyproject.toml` | 変更 | 開発用の依存に pytest-repeat を足す（要求の検証手段の繰り返し） | — | — | — |
-| `uv.lock` | 変更 | `pyproject.toml` に足した pytest-repeat を固定する | — | — | — |
+| `plugins/ndf/pyproject.toml` | 変更 | `[dependency-groups]` の `dev` に pytest-repeat を足す（要求の検証手段の繰り返し）。NDF のテストはこの環境で流れる。根の `pyproject.toml` は根のテストと `scripts/` 専用で、NDF のテストの環境に入らないので変えない | — | — | — |
+| `plugins/ndf/uv.lock` | 変更 | `plugins/ndf/pyproject.toml` に足した pytest-repeat を固定する | — | — | — |
 
 ## 取得の部品（`wrapper_fetch.Fetcher`）
 
@@ -94,7 +94,7 @@ pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
 
 満たす決定: 決定 2、受け入れ条件 1〜5
 
-分け方の理由: 差し替えは `run_wrapper` の 1 つの引数で選ぶ。本番の `Wrapper` の引数は増やさない（決定 2）。取り直しを流す時点は偽の子の見回りの回で決める。ラッパーは見回りのたびに偽の子の `isalive()` を 1 回呼ぶ。その中で流せば、見回りとの前後が毎回同じになる。
+分け方の理由: 差し替えは `run_wrapper` の 1 つの引数で選ぶ。本番の `Wrapper` の引数は増やさない（決定 2）。取り直しを流す時点は、偽の子の `isalive()` が呼ばれた回数（`run_at`）で決める。`run_at` は `isalive()` の呼び出し回数であり、見回りの回数とは一致しない。ラッパーは見回り（`Wrapper._state`）のほかに、ループの中の停止の処理と `_on_spin` でも `isalive()` を呼ぶためである。テストでは、強制取得がキューへ投入された後の呼び出しの回を選ぶ。呼び出しの順は同じ入力なら毎回同じなので、その中で流せば、見回りとの前後が毎回同じになる。
 
 ### 関数の仕様
 
@@ -169,4 +169,4 @@ pyproject.toml・uv.lock           開発用の依存に pytest-repeat を足す
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| 対象の 4 つのテストと読む順のテスト | 設計書のテスト設計の条件 1・2・5 | 条件 4（100 回の繰り返しで 100 回通る。`pytest --count 100` を 1 回の pytest の起動で打つ） | 設計書のテスト設計の「どう壊したら落ちるべきか」の列 |
+| 対象の 4 つのテストと読む順のテスト | 設計書のテスト設計の条件 1・2・5 | 条件 4（100 回の繰り返しで 100 回通る。`plugins/ndf` で `uv run --frozen --project . pytest --count 100` を 1 回の pytest の起動で打つ） | 設計書のテスト設計の「どう壊したら落ちるべきか」の列 |
