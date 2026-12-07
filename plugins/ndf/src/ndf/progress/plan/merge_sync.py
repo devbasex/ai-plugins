@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -15,7 +16,9 @@ from typing import Any, NamedTuple, Optional
 import sqlalchemy as sa
 
 from ndf import contracts
+from ndf.adapters import run_log
 from ndf.adapters.git import GitError, main_worktree_of
+from ndf.adapters.secret_lines import SECRET_VALUE
 from ndf.core import branch_strategy
 from ndf.core.branch_strategy import PROJECT as PROJECT_FILE
 from ndf.progress import lane, model, store
@@ -24,6 +27,24 @@ from ndf.progress.lane.merge_files import build_merge_files
 KEY = "merge_files"
 # 一覧の形（設定のスキーマの `$defs/MergeFiles`。`core/plan/units_files.py` の `LIMITS_SCHEMA` と同じ、断片つきの読み方）
 MERGE_FILES_SCHEMA = f"{branch_strategy.SCHEMA}#/$defs/MergeFiles"
+# 行の先頭から書いた資格情報の代入（`password = <値>`・`GITHUB_TOKEN=<値>`）と認証ヘッダー（`Authorization: Bearer <値>`）。
+# 代入を行の先頭に限るのは、パスの途中の同じ名前（`fixtures/token=expired.json`）と分けるため
+CREDENTIAL_LINE = re.compile(
+    r"(?i)^\s*(?:export\s+)?[\"']?(?:[a-z0-9]+[_-])*"
+    r"(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|credentials?|(?:proxy-)?authorization)"
+    r"(?:[_-][a-z0-9]+)*[\"']?\s*[=:]\s*\S"
+    # 単独の `Bearer <値>` は行の先頭に限る。パスの途中の語（`docs/Bearer authentication.md`）を資格情報とみなさないため
+    r"|^\s*bearer\s+[a-z0-9._~+/=-]{8,}"
+)
+# 行の途中に書いた資格情報: 認証ヘッダーの `X-Access-Token: <値>`（コマンドの引用符の中を含む。`run_log.SECRET_SHAPES` は小文字の
+# `x-access-token:` だけを拾う）と、URL のクエリとフラグメントの資格情報のパラメーター（`?token=<値>`・`#access_token=<値>`）
+CREDENTIAL_IN_TEXT = re.compile(
+    r"(?i)(?<![\w/-])x-access-token\s*:\s*\S"
+    r"|://\S*?[?#&;][^=\s?#&;]*(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?|signature)[^=\s?#&;]*="
+)
+# パスとして書いた語（空白で区切った語のうち、`/` を含み `://` を含まない語）の最初の `/` より後ろ。ここに現れる `=`・`:` は
+# ファイル名の一部（`fixtures/http-authorization=example.json`）なので、ログ向けの規則を当てる前に `_` へ置き換える
+PATH_TAIL = re.compile(r"(?<!\S)(?![^\s]*://)([^\s/]*/)(\S*)")
 # 読む直前の設定ファイルのスタンプ: （`st_ino`, `st_mtime_ns`, `st_size`）
 Stamp = tuple[int, int, int]
 
@@ -58,17 +79,54 @@ def _unusable(reason: str, path: Optional[Path], stamp: Optional[Stamp]) -> Merg
     return MergeFilesRead((), reason, path, stamp)
 
 
-def _checked_setting(setting: Any, path: Path, stamp: Optional[Stamp]) -> MergeFilesRead:
-    """`workflow.merge_files` の値を、スキーマ・パターンの作りやすさの順で確かめる。最初に失敗した所で止める。
+def _paths_neutralized(line: str) -> str:
+    """パスとして書いた語の最初の `/` より後ろの `=`・`:` を `_` に置き換えた行（検査にだけ使い、保存しない）。"""
+    return PATH_TAIL.sub(lambda m: m.group(1) + re.sub(r"[=:]", "_", m.group(2)), line)
 
-    gitignore のコメント行（`#` で始まる行）はパスの判定に使わないので、一覧から除いて保存しない。診断は警告に出し、計画の記録
-    （`merge_files_set`）にも残る。診断は設定のキー・配列の位置・誤りの種類だけで書き、一覧の値（パターンの原文・スキーマの
-    誤りの文）を含めない。位置は設定の配列の位置で書く。
+
+def _secret_shaped(line: str) -> bool:
+    """資格情報を含む行か。次のどれかに当たれば真。
+
+    - トークンに固有の形（`SECRET_VALUE`）。行の原文に当てる
+    - ログに書く前に伏せる形: URL の資格情報・`Authorization:`・`X-Access-Token:`（`run_log.secret_spans`）と、コマンド引数の
+      `--token=<値>`・JSON の `"token": "<値>"`・環境変数の代入 `GH_TOKEN=<値>`（`run_log.STRUCTURED_SECRETS`）
+    - 行の先頭から書いた資格情報の代入・行の先頭の `Bearer <値>`（`CREDENTIAL_LINE`）と、行の途中の `X-Access-Token:` ヘッダー・
+      URL のクエリとフラグメントの資格情報のパラメーター（`CREDENTIAL_IN_TEXT`）
+
+    後ろの 2 つは、パスとして書いた語の `=`・`:` を除いた行（`_paths_neutralized`）に当てる。ファイル名の一部の `token=`・
+    `authorization=`・`authorization:` を代入やヘッダーとみなさないためである。
+    """
+    if SECRET_VALUE.search(line):
+        return True
+    neutral = _paths_neutralized(line)
+    if run_log.secret_spans(neutral, []) or CREDENTIAL_LINE.search(neutral) or CREDENTIAL_IN_TEXT.search(neutral):
+        return True
+    return any(pattern.search(neutral) for pattern in run_log.STRUCTURED_SECRETS)
+
+
+def _root_fixable(line: str) -> bool:
+    """先頭に `/` を付ければ（ルートのファイルを指す書き方にすれば）資格情報の形に当たらなくなる行か。"""
+    return not line.startswith("/") and not _secret_shaped("/" + line)
+
+
+def _checked_setting(setting: Any, path: Path, stamp: Optional[Stamp]) -> MergeFilesRead:
+    """`workflow.merge_files` の値を、スキーマ・資格情報の形・パターンの作りやすさの順で確かめる。最初に失敗した所で止める。
+
+    gitignore のコメント行（`#` で始まる行）はパスの判定に使わないので、一覧から除いて保存しない。資格情報の形
+    （`_secret_shaped`）の行がある一覧は、gitignore の書式として正しくても計画の記録（共有の DB）へ保存せず、空の一覧と診断にする。
+    診断は警告に出し、計画の記録（`merge_files_set`）にも残る。取り違えて貼った値を載せないよう、診断は設定のキー・配列の位置・
+    誤りの種類だけで書き、一覧の値（パターンの原文・スキーマの誤りの文）を含めない。位置は設定の配列の位置で書く。
     """
     places = contracts.broken_places(setting, MERGE_FILES_SCHEMA)
     if places:
         return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の形が違う: {'; '.join(places)}", path, stamp)
     lines = [(at, line) for at, line in enumerate(setting) if not line.startswith("#")]
+    found = [(at, line) for at, line in lines if _secret_shaped(line)]
+    if found:
+        secret = "".join(f"[{at}]" for at, _ in found)
+        fixable = "".join(f"[{at}]" for at, line in found if _root_fixable(line))
+        hint = f"。{fixable} がルートのファイルを指すなら、先頭に / を付けて書く（/<ファイル名>）" if fixable else ""
+        return _unusable(f"{PROJECT_FILE} の workflow.{KEY} の {secret} が資格情報の形に当たる{hint}", path, stamp)
     patterns = [line for _, line in lines]
     try:
         build_merge_files(patterns)

@@ -171,6 +171,92 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
     assert got.invalid is not None and "[1]" in got.invalid and "pasted-value" not in got.invalid
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ghp_" + "A" * 36,
+        "Authorization: Bearer abcdefgh12345678",
+        "Bearer abcdefgh12345678",
+        "password = hunter2-leaked",
+        "api_key=leaked-value",
+        "GITHUB_TOKEN=leaked-value",
+        "https://leaked1234567890@example.com/repo",
+        'curl -H "Authorization: Bearer abcdefgh12345678" https://example.com',
+        "x-access-token:leaked-value",
+        'curl -H "X-Access-Token: leaked-value" https://example.com',
+        "gh api --token=leaked-value repos/o/r",
+        "https://example.com/p?token=leaked-value",
+        "https://example.com/cb#access_token=leaked-value",
+        "https://bucket.s3.amazonaws.com/k?X-Amz-Date=1&X-Amz-Signature=leaked-value",
+    ],
+    ids=[
+        "token-shape",
+        "auth-header",
+        "bearer-at-line-start",
+        "password-assignment",
+        "api-key-assignment",
+        "env-assignment",
+        "url-userinfo",
+        "header-in-command",
+        "x-access-token",
+        "x-access-token-header-in-command",
+        "option-in-command",
+        "url-query",
+        "url-fragment",
+        "signed-url",
+    ],
+)
+def test_a_line_holding_a_credential_is_neither_kept_nor_shown(tmp_path, line):
+    # gitignore の書式として正しくても一覧全体を使わず、診断には位置だけを書く
+    got = _loaded(tmp_path, ["a.md", line])
+    assert got.files == () and got.invalid is not None and "[1]" in got.invalid and line not in got.invalid
+    assert "leaked" not in got.invalid and "abcdefgh" not in got.invalid and "A" * 36 not in got.invalid
+
+
+def test_a_list_holding_a_credential_is_not_written_to_the_plan_record(repo, opened):
+    # 共有の DB（計画の記録）へは、資格情報を含む一覧の原文を追記しない
+    pid = _plan(opened)
+    _project(repo, {"merge_files": ["docs/a.md", "GITHUB_TOKEN=leaked-value"]})
+    _sync(opened, pid, read_merge_files(repo))
+    with store.transaction(opened) as conn:
+        payloads = [e.draft.payload for e in store.read_events(conn, pid) if e.draft.kind == lane.MERGE_FILES_SET]
+    assert payloads and payloads[-1]["files"] == [] and "[1]" in payloads[-1]["invalid"]
+    assert "leaked" not in json.dumps(payloads, ensure_ascii=False)
+
+
+def test_a_root_file_that_looks_like_an_assignment_is_refused_with_a_hint(tmp_path):
+    # ルートの `token=expired.json` は代入と区別できないので断り、先頭に / を付ける書き方を値を出さずに案内する
+    got = _loaded(tmp_path, ["docs/a.md", "token=expired.json"])
+    assert got.files == () and got.invalid is not None and "[1]" in got.invalid and "/<ファイル名>" in got.invalid
+    assert "expired" not in got.invalid
+
+
+def test_no_slash_hint_when_a_slash_would_not_help(tmp_path):
+    # トークンの形は / を付けても断るので、案内を出さない
+    got = _loaded(tmp_path, ["ghp_" + "A" * 36])
+    assert got.files == () and got.invalid is not None and "/<ファイル名>" not in got.invalid
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "/token=expired.json",
+        "/authorization:example.json",
+        "fixtures/token=expired.json",
+        "fixtures/authorization=example.json",
+        "fixtures/http-authorization=example.json",
+        "fixtures/*authorization=example.json",
+        "fixtures/x-access-token:a.json",
+        "docs/Bearer authentication.md",
+        "src/-utils/a:b",
+    ],
+)
+def test_an_assignment_like_name_inside_a_path_is_not_a_credential(tmp_path, name):
+    # 資格情報の名前はファイル名の一部にも現れるので、/ を含むパスの中の `=`・`:` は代入やヘッダーとみなさない
+    got = _loaded(tmp_path, [name, "docs/a.md"])
+    assert (got.files, got.invalid) == ((name, "docs/a.md"), None)
+
+
 def test_comment_lines_are_not_kept(tmp_path):
     # パスの判定に使わないコメント行は記録へ保存しない
     got = _loaded(tmp_path, ["# 貼り間違えた値 abcdefgh12345678", "docs/a.md"])
