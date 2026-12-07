@@ -358,6 +358,32 @@ def test_5298_every_row_is_compared_again_once_after_the_list_changes():
     assert touches._compared_pairs(_side({"p": 8}, 7), touches_peers._Peers())[1] == set()
 
 
+def _peer(plan_id, touched):
+    """ほかの計画。レーン c は `touched` を触り、行は r1 の 1 つ。"""
+    specs = {"c": lane.LaneSpec("c", f"{plan_id}-c", "sprint", (touched,))}
+    view = lane.PlanView(plan_id, plan_id, "running", (), {}, None, specs, repo="o/r")
+    row = lane.LaneRow("r1", {"kind": "sprint", "issues": []}, "running")
+    return lane.PlanSide(view, {"c": [row]})
+
+
+def _pairs(overlaps):
+    return sorted((o.own.plan, o.own.lane, o.other.plan, o.other.lane) for o in overlaps)
+
+
+def test_5298_after_the_list_changes_every_own_row_is_compared_with_each_peer():
+    every = {lane.RowRef("p", n, "r1") for n in ("a", "b")}
+    peers = touches_peers._Peers(sides=[_peer("q", "src/a"), _peer("s", "src/b")])
+    found, dirty = touches._compared_pairs(_side({"p": 5}, 7), peers)
+    # 一覧が変わった周は、どの相手との組でも自計画のすべての行を比べ直す
+    assert dirty == every
+    assert _pairs(found) == [("p", "a", "q", "c"), ("p", "b", "s", "c")]
+
+
+def test_5298_without_a_list_change_peers_are_not_compared_again():
+    peers = touches_peers._Peers(sides=[_peer("q", "src/a"), _peer("s", "src/b")])
+    assert touches._compared_pairs(_side({"p": 8, "q": 1, "s": 1}, 7), peers) == ([], set())
+
+
 def test_5298_one_round_reads_the_setting_once_for_both_comparisons(monkeypatch, tmp_path):
     reads, seen = [], []
     got = merge_sync.MergeFilesRead((MD,), None, None, None)
