@@ -1552,7 +1552,7 @@
     {
       "term": "カットポイント",
       "context": "ndf-context",
-      "meaning": "context window を切ってよい 4 点。文脈の量が判断開始の値以上なら切り、少なければ同じ会話で次の工程へ進む。3 層ではフェーズの境になる",
+      "meaning": "context window を切ってよい 4 点。Claude Code では、文脈の量が判断開始の値以上なら新しい会話へ切り替え、少なければ同じ会話で次の工程へ進む。Codex など中継の無いランタイムでは、これまでどおりこの点で会話を切り替える。3 層ではフェーズの境になる",
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
