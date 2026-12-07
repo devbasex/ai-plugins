@@ -52,7 +52,7 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` の結果を組み立てる | `ci_plan` | `ci_cli`、`_Reading` | `_send_merge`（変更）、`_approval_of`（変更）、`_Reading`（欄 `seen` を足す）、`_Reading.expect`（変更） |
 | `plugins/ndf/src/ndf/ci_queue_merged.py` | 変更 | マージの後の突き合わせと、通常のマージの記録を持つ | `adapters.github_queue`・`core.merge_approval`・`core.release_approval` | `ci_queue_merged` | `PlainBinding`・`PlainSend`・`PlainCheck`・`PlainRecords`（新設）、`render_send`・`render_check`・`plain_records`・`reusable_send`・`pick_check`・`pick_send`・`later_confirmed`・`attributed_check`・`config_drift_at`・`stale_base_of`・`rejection_ids`・`plain_warnings`・`plain_result`・`plain_reconcile`・`plain_unreconciled`（新設）、`config_drift`（変更） |
 | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 送る直前の照会とマージの要求を打つ | `adapters.github_merge`・`adapters.github_queue` | `GitHub` | `_merge_with`（変更）、`_rule_view`・`_guarded_read`・`_guarded_check`・`_guarded_refusal`・`_queue_refusal`（新設） |
-| `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 送る直前の照会の文と、承認・保護の判定を持つ | 無し | `github_merge`、`MergeExpect`、`MergeRoute` | `Guard`・`Pin`・`RequiredCheck`・`Required`・`CheckResult`（新設）、`guarded_verify_query`・`pin_of`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`・`review_verdict`・`state_verdict`・`RuleView`（新設）、`classic_hidden`・`requires_up_to_date`・`protection_stop`（新設）、`MergeExpect`・`MergeRoute`・`MergeOutcome`（変更） |
+| `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 送る直前の照会の文と、承認・保護の判定を持つ | 無し | `github_merge`、`MergeExpect`、`MergeRoute` | `Guard`・`Pin`・`RequiredCheck`・`Required`・`CheckResult`（新設）、`guarded_verify_query`・`pin_of`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`・`review_verdict`・`state_verdict`・`RuleView`（新設）、`classic_hidden`・`requires_up_to_date`・`protection_stop`・`STRICT_GUIDE`（新設）、`MergeExpect`・`MergeRoute`・`MergeOutcome`（変更） |
 | `plugins/ndf/src/ndf/domains/release/merge_rejudge.py` | 変更 | 送る直前の承認の再検査 | `adapters.github` | `Rejudge` | `Rejudge.reading`（新設） |
 | `plugins/ndf/src/ndf/adapters/github_queue.py` | 変更 | 適用前のコミットを求め、送る直前の確かめを書き込みの順番の中で打つ | `adapters.github`（Protocol） | `github_queue` | `MergedBasis`（新設）、`merged_basis`（新設）、`pre_merge_commit`（変更。中身を `merged_basis` へ移す）、`send_guarded`（変更。確かめの関数を受け取れるようにする） |
 | `plugins/ndf/tests/adapters/test_ci_cli_target.py` | 変更 | 承認に結び付いた `direct`・保護のある `strict` の送り方と止まり方を縛る | — | — | — |
@@ -88,7 +88,8 @@ plugins/ndf/src/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `method_check` | 規則と設定が食い違う | `direct` なのに merge queue がある、`strict` なのに最新化を求めない、head が最新を含まない、承認の値つきの `direct` なのに最新化を求める | `merge_method.rule_refusal` | 止める | `refused`（食い違いの理由の文。承認の値の無い呼び出しと同じ文）、終了コードは今の `refused` と同じ | 後始末は無い。設定か PR を直して打ち直せる |
+| `method_check` | 承認の値つきの `direct` なのに規則が最新化を求める | `MethodFacts.up_to_date` が真 | 専用の分岐（`rule_refusal` の後に照らす） | 止める | `refused`。理由の文は `STRICT_GUIDE`（送る直前の `protection_stop` と同じ文） | 後始末は無い。`merge.method` を `strict` に直して打ち直せる |
+| `method_check` | 規則と設定が食い違う | `direct` なのに merge queue がある、`strict` なのに最新化を求めない、head が最新を含まない | `merge_method.rule_refusal` | 止める | `refused`（食い違いの理由の文。承認の値の無い呼び出しと同じ文）、終了コードは今の `refused` と同じ | 後始末は無い。設定か PR を直して打ち直せる |
 | `method_check` | 規則か設定を読めない | 権限・通信 | `hub.method_rules` が None、`_strategy_of` が None | 止める（今と同じ） | `refused` | 打ち直せる |
 | `method_check` | `--approved-config` だけを受けた | `--presentation` か `--approval` が無い | 3 つの値の有無 | 止める。新しい経路へ進めない | `refused`。理由の文は `_queue_plan` と同じ「承認に結び付けるには `--presentation` と `--approval` も要る」 | 後始末は無い。3 つの値をそろえて打ち直せる |
 | `method_check` | 必須の方式が設定と違う | `--require-method` の `--method` が `merge.commit` と違う | `args.method` と `strategy.merge_commit` の比較 | 止める。送信の記録も書かない | `refused`（指定した方式と設定の方式） | 設定の方式で打ち直せる |
@@ -102,7 +103,7 @@ plugins/ndf/src/ndf/
 | `method_check` | `--approved-config` だけ・`strict`・規則なし | `_fast_forward_plan`（変えない） |
 | `method_check` | `--approved-config` だけ・`direct` か規則のある `strict` | `refused`（3 つの値が要る。今も `refused` なので、止まることは変わらず理由の文だけが変わる） |
 | `method_check` | 承認の値つき・`merge-queue` | `_queue_plan`（変えない） |
-| `method_check` | 承認の値つき・`direct`・`MethodFacts.up_to_date` が真 | `refused`（最新化を求める規則があるので `merge.method` を `strict` に直す案内） |
+| `method_check` | 承認の値つき・`direct`・`MethodFacts.up_to_date` が真 | `refused`（理由の文は `STRICT_GUIDE`） |
 | `method_check` | 承認の値つき・`direct`・`rule_refusal` が None・最新化を求めない・必須の方式が設定と同じか指定なし | `Plan(bound=True, method="direct")` |
 | `method_check` | 承認の値つき・`strict`・規則なし | `_fast_forward_plan`（変えない） |
 | `method_check` | 承認の値つき・`strict`・規則あり・`rule_refusal` が None・必須の方式が設定と同じか指定なし | `Plan(bound=True, method="strict", base_tip=tip)` |
@@ -147,7 +148,7 @@ plugins/ndf/src/ndf/
 | `check_verdict` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(req: RequiredCheck, merge: Sequence[CheckResult], head: Sequence[CheckResult], now: float) -> Optional[tuple[str, str]]` | 必須チェック 1 つの合否。合格なら None、不合格なら `(拒否の分類, 理由の文)` |
 | `review_verdict` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(req: Required, reviews: Sequence[dict], decision: Optional[str]) -> Optional[tuple[str, str]]` | 決定 6 の条件 3 の判定 |
 | `state_verdict` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(is_draft: Optional[bool], merge_state: Optional[str]) -> Optional[tuple[str, str]]` | 決定 6 の条件 4 の判定 |
-| `requires_up_to_date` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(view: RuleView, repo: dict) -> bool` | 読み直した規則が最新化を求めるか。ルールセットの `required_status_checks` の `parameters.strict_required_status_checks_policy`、ブランチの GET の `protection.required_status_checks.strict`、照会の `branchProtectionRule.requiresStrictStatusChecks` のどれかが真なら真。`protection_stop` が条件 5 で、`guard.strict` が偽（`direct`）なのに真なら `refused` で止める |
+| `requires_up_to_date` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(view: RuleView, repo: dict) -> bool` | 読み直した規則が最新化を求めるか。ルールセットの `required_status_checks` の `parameters.strict_required_status_checks_policy`、ブランチの GET の `protection.required_status_checks.strict`、照会の `branchProtectionRule.requiresStrictStatusChecks` のどれかが真なら真。`protection_stop` が条件 5 で、`guard.strict` が偽（`direct`）なのに真なら、`STRICT_GUIDE` を理由の文にした `refused` で止める |
 | `protection_stop` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(number: int, repo: dict, view: RuleView, guard: Guard, now: float) -> Optional[MergeOutcome]` | 決定 5 の本番の先頭、従来の保護の読み漏れ（`classic_hidden`）、決定 6 の条件 5 → 1 → 3 → 4 の順に照らし、最初に止まった条件の結果を返す。すべて通れば None。条件 1 は `required_targets` が返す判定対象のすべてを `check_verdict` で照らす |
 | `GitHub._merge_with` | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 変えない | `expect.guard` があれば、方式を `guard.commit` に決め、`record_send` を 1 回呼んでから、`github_queue.send_guarded` で送る。書き込みの順番を取った後の確かめ（`_guarded_check`）が `_guarded_read` → `verify` → `protection_stop` を照らし、通ったときだけ同じ順番の中でマージの要求を 1 回打つ。要求が断られたら（405・409）、`_guarded_refusal` の結果を返す。キューへは入れない |
 | `GitHub._guarded_read` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(reader: GitHub, number: int, variables: dict[str, Any], expect: MergeExpect) -> tuple[dict[str, Any], int] \| MergeOutcome` | 送り直さない接続 `reader` で保護つきの照会を打つ。最初の応答で PR がマージ済みなら、`Pin` を作らずページも読まずに、マージ済みの判定の結果（下の表）を返す。マージされていなければ、後続のページを先頭の `Pin` に固定して読み、最後のページで `Pin` を照らす。応答をまとめた dict と並べたバージョンの件数を返し、ページの間で動いたら `TARGET_MOVED` の結果を返す。規則（`Ref.rules`）は読まない |
@@ -281,7 +282,8 @@ plugins/ndf/src/ndf/
 | `protection_stop` | `strict` で本番の先頭が `guard.base_tip` と違う | 必須チェックを待つ間に本番が進んだ | `Pin.base_tip` | 止める | `TARGET_MOVED`（決定 5） | 最新化してから打ち直す |
 | `protection_stop` | 従来の保護を照会で読めていない | 照会したアカウントの権限で GitHub が `branchProtectionRule` か必須チェックを省いた | `classic_hidden` | 止める | `unknown`。理由の文に、ブランチの GET と照会が食い違った項目を書く | 打ち直せる。食い違いが続くなら、保護を読める token で打つ |
 | `GitHub._rule_view` | 規則の一覧かブランチの GET を読めない | 通信・権限・上限のページ | `GitHubError` | 届かない・5xx は順番を放してから取り直す。ほかは止める | `unknown` | 打ち直せる |
-| `protection_stop` | NDF が照らせない規則がある | `Required.unverifiable` が空でない・直線の履歴で `merge`・`methods` に承認した方式が無い・細かいレビューの条件・`direct` なのに規則が最新化を求める（`requires_up_to_date`） | `required_of`・`review_verdict` | 止める | `refused`。理由の文は規則の名前と `QUEUE_GUIDE` | 設定を変えるまで進まない |
+| `protection_stop` | NDF が照らせない規則がある | `Required.unverifiable` が空でない・直線の履歴で `merge`・`methods` に承認した方式が無い・細かいレビューの条件 | `required_of`・`review_verdict` | 止める | `refused`。理由の文は規則の名前と `QUEUE_GUIDE` | 設定を変えるまで進まない |
+| `protection_stop` | `direct` なのに規則が最新化を求める（`method_check` の後に規則が足された） | `requires_up_to_date` が真 | 専用の分岐（条件 5 の中で、`QUEUE_GUIDE` の判定より先に照らす） | 止める | `refused`。理由の文は `STRICT_GUIDE`（`method_check` と同じ文） | `merge.method` を `strict` に直して打ち直せる |
 | `check_verdict` | 必須チェックが失敗・実行中・未報告・期限切れ | CI の結果 | 選んだ結果の値と時刻 | 止める | `not_ci` | 待って打ち直せる |
 | `check_verdict` | 指定の App の結果がコミットステータスだけ | 利用先の設定 | 決定 6 の「送り手と同じ名前の結果」の表の最後の行 | 止める | `refused`（`QUEUE_GUIDE` つき） | 設定を変えるまで進まない |
 | `review_verdict` | 承認の数の不足・変更の要求・`reviewDecision` の未達 | レビュー | 最新のレビューの数え上げ | 止める | `not_ci` | レビューの後に打ち直せる |
@@ -324,6 +326,7 @@ plugins/ndf/src/ndf/
 | `PASSING_CONCLUSIONS` | 定数（集合） | `plugins/ndf/src/ndf/adapters/github_merge.py` | `SUCCESS`・`NEUTRAL`・`SKIPPED` |
 | `MERGEABLE_STATES` | 定数（集合） | `plugins/ndf/src/ndf/adapters/github_merge.py` | `CLEAN`・`HAS_HOOKS`・`UNSTABLE` |
 | `QUEUE_GUIDE` | 定数（文） | `plugins/ndf/src/ndf/adapters/github_merge.py` | 「`merge.method` を `merge-queue` にするか `merge.actor: human` にする」の案内 |
+| `STRICT_GUIDE` | 定数（文） | `plugins/ndf/src/ndf/adapters/github_merge.py` | 「マージ先の規則が最新化を求めるので、`merge.method` を `strict` に直す」の案内。`method_check` と `protection_stop` の両方がこの 1 つを使う。最新化は `strict` にすれば NDF が確かめられるので、`QUEUE_GUIDE`（キューか人の手のマージ）へは案内しない |
 
 規則の種類は、照らす・読み飛ばすの 2 つの集合だけを持ち、どちらにも無い種類を「確かめられない」とする。今後 GitHub が足す種類を、表を直さずに安全側へ倒すためである（決定 6）。
 
@@ -367,7 +370,7 @@ plugins/ndf/src/ndf/
 | `flagged_required`・`required_targets` | `isRequired` が真の名前を集め、規則の必須チェックに足す | 規則と同じ名前は重ねない。`isRequired` が古い check suite の結果にだけある → 名前は残る | 規則に無く、`isRequired` だけで必須と分かるチェックが失敗 → `protection_stop` が `not_ci` |
 | `review_verdict` | 規則なし → None。承認の数を満たし変更の要求なし・`reviewDecision` 値なし → None | 承認の数 0 で `CHANGES_REQUESTED` あり → `not_ci` | 承認の不足（`reviewDecision` が `APPROVED` でも）→ `not_ci`。一覧なし・表に無い値 → `unknown`。細かい条件 → `refused` |
 | `state_verdict` | `isDraft` 偽で `CLEAN`・`HAS_HOOKS`・`UNSTABLE` → None | `isDraft` 真で `CLEAN` → `not_ci` | `BLOCKED`・`BEHIND` → `not_ci`、`DIRTY` → `base_conflict`、`UNKNOWN`・表に無い値・値なし・`isDraft` 値なし → `unknown` |
-| `protection_stop` | すべて通れば None | `direct` で規則なし → 条件 1・3 なしで送る | `strict` で本番の先頭が違う → `TARGET_MOVED`。条件 5 と条件 1 が両方未達 → `refused` |
+| `protection_stop` | すべて通れば None | `direct` で規則なし → 条件 1・3 なしで送る | `strict` で本番の先頭が違う → `TARGET_MOVED`。条件 5 と条件 1 が両方未達 → `refused`。`direct` で `requires_up_to_date` が真 → `STRICT_GUIDE` の `refused`（`method_check` の同じ場合の文と一致する。`QUEUE_GUIDE` を含まない） |
 | `GitHub._guarded_read` | ページ 1 つで照会 1 回 | チェック 101 件で 2 ページ。後続のページは先頭のページの SHA で読む | ページの間に `Pin` の 5 つのどれかが変わる → `TARGET_MOVED`。足した保護の項目だけが誤りを返し、部分応答で PR がキューにある → `unknown` で止まり、キューから外す要求を送らない |
 | `GitHub._merge_with` | フラグのある送り方で、記録 → 順番を取る → 照会 → 要求の順に打つ。要求の方式が `guard.commit` | フラグの無い送り方は `verify_query` のまま、100 件を超えてもページを読まない（受け入れ条件 9） | 記録を書けない → 照会も要求も送らない。別のマシンの実行が照会と要求の間にマージし、この実行の要求が 405 で断られる（代役は PR をマージ済みにしてから 405 を返す）→ `merge_sha` 付きの `ALREADY_REJECTED` の成功を返し、キューの状態を読まず、拒否として返さない。断られた後に別のマージ先か別の head でマージされている → `refused`。405 でキューあり → `refused`、キューなし → 今の分類。必須の `--method` が `guard.commit` と違う → 記録も要求も無い。要求が 5xx で、その後に承認が取り消される → 送り直しの前の確かめが止め、要求は 1 回だけ。要求が 5xx でも実はマージ済み → 送り直さずに成功。要求が 5xx の後、別のマージ先か別の head でマージされている → `refused` で、成功として返さない。初回の承認検査の後・順番の中の再検査の前に承認が取り消される → `approval_stale` で要求を送らない。順番の中の再検査のコメント取得が 5xx → 順番を放して取り直す。順番の中の照会で、承認したマージ先と head でマージ済み（代役は `potentialMergeCommit: null` を返す）→ `Pin` を作らず、`verify` も呼ばず、要求を送らず `already` の成功、保護の条件で止めない。要求が 5xx の後、承認したマージ先と head でマージ済み → `already`（`ALREADY_SETTLED`）と `merge_sha` を返す。`_merge_with` 自身は突き合わせの記録を書かない（書くのは呼び手の `plain_merge`。下の `plain_merge` の行） |
 
