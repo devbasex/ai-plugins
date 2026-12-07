@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,6 @@ from ndf.progress.requirements_stage import MoveStep
 from requirements_move import BODY, ISSUE, MOVED
 from requirements_move import machine as _machine
 from requirements_move import move as _move
-from requirements_move import stash as _stash
 
 
 # --- 旧い形のパスで記録した後に移行する（#5300 の決定 3「履歴を読む経路」） ------------------------------------------
@@ -44,28 +44,49 @@ def test_the_first_move_of_a_legacy_recorded_path_uses_the_migrated_path(repo, t
     assert not (repo / MOVED).exists() and not (wt / legacy).exists()
 
 
-def _move_legacy(repo: Path, tid: str, wt: Path, legacy: str) -> dict:
-    entry = {"path": legacy, "sha256": hashlib.sha256(BODY).hexdigest()}
-    root = command.store_root_of(Path.cwd())
-    with store.open_store(store.default_url(root), root) as st:
-        return requirements_stage.move_one(st, tid, requirements_stage.move_target(repo, wt, [legacy, MOVED]), entry)
+LEGACY = issue_docs.legacy_doc_path([ISSUE], "requirements.md")
+SHA = hashlib.sha256(BODY).hexdigest()
+TID = "m-legacy"
 
 
-def test_a_move_stashed_by_the_old_version_continues_from_the_old_stash_after_checking_its_sha256(repo, tmp_path, capsys, last_result):
-    """移行の前のバージョンが `issues/` の直下の退避先へ退避を終えて止まった移送を、バージョンを上げた後に続ける（PR 5371 の r1-3）。"""
-    tid, wt = _machine(repo, tmp_path, capsys, last_result)
-    legacy = issue_docs.legacy_doc_path([ISSUE], "requirements.md")
-    old = repo / Path(legacy).parent / f"{requirements_stage.STASH_PREFIX}{requirements_stage.run_mark(tid)}-{Path(legacy).name}"
-    old.mkdir(mode=0o700)
-    kept = old / Path(legacy).name
-    kept.write_bytes(BODY + "直した\n".encode())
-    (repo / MOVED).unlink()
-    # 記録した SHA-256 と違う退避ファイルは移さずに止まり、場所を知らせる
+def _old_stash(main: Path, body: bytes = BODY) -> Path:
+    """移行の前のバージョンが `issues/` の直下の退避先へ退避を終えた状態。退避ファイルのパスを返す。"""
+    old = main / Path(LEGACY).parent / requirements_stage._stash_name(TID, LEGACY)
+    old.mkdir(parents=True, mode=0o700)
+    (old / Path(LEGACY).name).write_bytes(body)
+    return old / Path(LEGACY).name
+
+
+def _adopt(main: Path) -> None:
+    new_stash = requirements_stage._stash_name(TID, MOVED)
+    requirements_stage._adopt_legacy_stash(main, LEGACY, SHA, requirements_stage._stash_name(TID, LEGACY), new_stash)
+
+
+def _adopted(main: Path) -> Path:
+    return main / Path(MOVED).parent / requirements_stage._stash_name(TID, MOVED) / Path(MOVED).name
+
+
+@pytest.mark.parametrize("left", ["none", "original", "unlinking"])
+def test_an_old_stash_is_moved_to_the_new_stash_after_settling_the_same_file(tmp_path, left):
+    """旧い退避ファイルを新しい形の退避先へ移す。元の名前か `.unlinking` が同じ inode なら外して続ける（PR 5371 の r1-3・r2-2・r2-3）。"""
+    kept = _old_stash(tmp_path)
+    if left == "original":
+        os.link(kept, tmp_path / LEGACY)
+    elif left == "unlinking":
+        os.link(kept, kept.with_name(kept.name + requirements_stage.UNLINKING))
+    _adopt(tmp_path)
+    assert _adopted(tmp_path).read_bytes() == BODY
+    assert not kept.parent.exists() and not (tmp_path / LEGACY).exists()
+
+
+@pytest.mark.parametrize("other", ["bytes", "original", "unlinking"])
+def test_an_old_stash_with_another_file_is_kept_and_the_place_is_reported(tmp_path, other):
+    """SHA-256 が違う退避ファイル、別のファイルが残る元の名前か `.unlinking` は、移さず消さずに場所を知らせて止まる。"""
+    kept = _old_stash(tmp_path, BODY + "直した\n".encode() if other == "bytes" else BODY)
+    place = {"bytes": kept, "original": tmp_path / LEGACY, "unlinking": kept.with_name(kept.name + requirements_stage.UNLINKING)}[other]
+    if other != "bytes":
+        place.write_bytes("別のファイル\n".encode())
     with pytest.raises(requirements_stage.MoveStopped) as stopped:
-        _move_legacy(repo, tid, wt, legacy)
-    assert stopped.value.kept == kept and kept.read_bytes() == BODY + "直した\n".encode() and not (wt / MOVED).exists()
-    # 記録した内容なら、新しい形の退避先へ移して移送を続ける
-    kept.write_bytes(BODY)
-    item = _move_legacy(repo, tid, wt, legacy)
-    assert item["moved"] is True and (wt / MOVED).read_bytes() == BODY
-    assert not old.exists() and not _stash(repo, tid).exists() and not (repo / MOVED).exists()
+        _adopt(tmp_path)
+    assert stopped.value.kept == place and place.exists() and kept.exists()
+    assert not _adopted(tmp_path).exists()
