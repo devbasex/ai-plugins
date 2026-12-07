@@ -26,10 +26,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
+import errno
 import enum
 import functools
 import hashlib
 import os
+import sys
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -456,16 +459,49 @@ def _settle_unlinking(place: _Names) -> None:
 
 
 def _link_back(place: _Names, kept: str) -> None:
-    """退避先の `kept` を元の名前へ上書きせずにリンクし、元の名前が同じ inode のままと照らしてから `kept` を消す。
+    """退避先の `kept` を元の名前へ上書きせずに移す。元の名前が埋まっていれば `FileExistsError`（`kept` は残る）。
 
-    リンクした後に元の名前が別のファイルへ保存し直されていれば、`kept` が戻す内容の最後のリンクなので消さずに、その場所を
-    知らせて止まる（PR 5371 の r4-1）。元の名前が埋まっていれば `FileExistsError`。"""
-    os.link(kept, place.name, src_dir_fd=place.stash.fd, dst_dir_fd=place.main.fd, follow_symlinks=False)
-    if not _same_inode(_inode_of(place.main, place.name), _inode_of(place.stash, kept)):
-        raise MoveStopped(
-            place.path, "元の名前へ戻した直後に、元の名前が別のファイルに替わった。戻す内容を退避先に残した", place.stash.path / kept
-        )
-    os.unlink(kept, dir_fd=place.stash.fd)
+    原子的な移動（`_rename_noreplace`）なので、移す途中で元の名前を保存し直されても、戻す内容は元の名前か退避先のどちらかに
+    必ず残る。点検してから消す手順を使わない（PR 5371 の r4-1・r5-1）。"""
+    _rename_noreplace(place.stash, kept, place.main, place.name)
+
+
+_RENAME_NOREPLACE = {"linux": ("renameat2", 1), "darwin": ("renameatx_np", 0x4)}  # RENAME_NOREPLACE・RENAME_EXCL
+_RENAME_UNSUPPORTED = (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP)
+
+
+@functools.cache
+def _rename_call() -> Optional[Callable[..., int]]:
+    """上書きしない名前の変更の libc の関数（Linux の `renameat2`、macOS の `renameatx_np`）。無ければ None。"""
+    known = _RENAME_NOREPLACE.get(sys.platform)
+    if known is None:
+        return None
+    try:
+        call = getattr(ctypes.CDLL(None, use_errno=True), known[0])
+    except (OSError, AttributeError):  # noqa: NDF401 ファイル: 古い libc は関数を持たないので、リンクと削除へ落とす
+        return None
+    call.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    call.restype = ctypes.c_int
+    return call
+
+
+def _rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.WorkDir, new_name: str) -> None:
+    """`src/name` を `dst/new_name` へ、既にある名前を上書きせずに原子的に移す。`new_name` があれば `FileExistsError`。
+
+    OS かファイルシステムが上書きしない名前の変更を持たないときだけ、リンクしてから元の名前を消す（その間に
+    `dst/new_name` を差し替えられると、`src/name` の内容を失いうる）。"""
+    call = _rename_call()
+    if call is not None:
+        flag = _RENAME_NOREPLACE[sys.platform][1]
+        if call(src.fd, os.fsencode(name), dst.fd, os.fsencode(new_name), flag) == 0:
+            return
+        code = ctypes.get_errno()
+        if code == errno.EEXIST:
+            raise FileExistsError(code, os.strerror(code), new_name)
+        if code not in _RENAME_UNSUPPORTED:
+            raise OSError(code, os.strerror(code), new_name)
+    os.link(name, new_name, src_dir_fd=src.fd, dst_dir_fd=dst.fd, follow_symlinks=False)
+    os.unlink(name, dir_fd=src.fd)
 
 
 def _finish_stash(place: _Names) -> None:
@@ -494,8 +530,8 @@ def _unstash(place: _Names, why: str) -> NoReturn:
     if _same_inode(_inode_of(place.stash, unlinking), _inode_of(place.stash, place.name)):
         os.unlink(unlinking, dir_fd=place.stash.fd)
     if _same_inode(_inode_of(place.main, place.name), _inode_of(place.stash, place.name)):
-        os.unlink(place.name, dir_fd=place.stash.fd)
-        raise MoveStopped(place.path, f"{why}。元の名前に残した")
+        # 元の名前を利用者が差し替えられる間は退避側の名前を消さない。元の名前を私有の退避先へ外してから原子的に戻す（PR 5371 の r5-1）
+        _finish_stash(place)
     try:
         _link_back(place, place.name)
     except FileExistsError:
@@ -718,43 +754,26 @@ def _adopt_from(main_dir: Path, path: str, sha256: str, stash_name: str, old_mai
         _finish_stash(names)
     elif original is not None:
         raise MoveStopped(path, "移行の前のバージョンの退避ファイルと別のファイルが元の名前にある", old_main.path / names.name)
-    new = PurePosixPath(issue_docs.current_path(path))
-    if _relinked(main_dir / new.parent, stash_name, new.name, old, names.name):
-        # 前の回が SHA-256 を照らしてから新しい退避先へリンクした直後に止まった。旧い名前を外して続ける（PR 5371 の r4-2）
-        os.unlink(names.name, dir_fd=old.fd)
-        return
     if not _matches(_read_held(old, names.name), sha256):
         _unstash(names, "移行の前のバージョンの退避ファイルが記録した SHA-256 と違う")
+    new = PurePosixPath(issue_docs.current_path(path))
     with worker_paths.open_workdir(main_dir / new.parent, create=True) as main:
         worker_paths.check_unshared(main)
         with _stash_dir(main, stash_name) as stash:
             _relink(path, old, names.name, stash, new.name)
 
 
-def _relinked(parent: Path, stash_name: str, new_name: str, old: worker_paths.WorkDir, name: str) -> bool:
-    """新しい退避先 `parent/stash_name/new_name` が、旧い退避ファイル `old/name` と同じ inode か。無ければ偽（何も作らない）。"""
-    try:
-        with worker_paths.open_workdir(parent) as main:
-            if _inode_of(main, stash_name) is None:
-                return False
-            with _stash_dir(main, stash_name) as stash:
-                return _same_inode(_inode_of(stash, new_name), _inode_of(old, name))
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 新しい形の Issue のディレクトリがまだ無ければ、リンクしていない
-        return False
-
-
 def _relink(path: str, old: worker_paths.WorkDir, name: str, stash: worker_paths.WorkDir, new_name: str) -> None:
-    """旧い退避先 `old` の `name` を新しい退避先 `stash` の `new_name` へ移す。
+    """旧い退避先 `old` の `name` を新しい退避先 `stash` の `new_name` へ、上書きせずに原子的に移す。
 
-    新しい退避先に同じファイル（同じ inode）があれば旧い名前を消すだけにし、別のファイルがあれば上書きせずに止まる。"""
+    旧い名前と新しい名前が同じファイルを指す途中の状態を作らないので、再開で片方の名前を観測して消す手順を必要としない
+    （PR 5371 の r5-2・r5-3）。新しい退避先に別のファイルがあれば、移さずに止まる。"""
     try:
-        os.link(name, new_name, src_dir_fd=old.fd, dst_dir_fd=stash.fd, follow_symlinks=False)
+        _rename_noreplace(old, name, stash, new_name)
     except FileExistsError:
-        if not _same_inode(_inode_of(stash, new_name), _inode_of(old, name)):
-            raise MoveStopped(
-                path, "新しい退避先に別のファイルがあるので、移行の前のバージョンの退避ファイルを移さない", old.path / name
-            ) from None
-    os.unlink(name, dir_fd=old.fd)
+        raise MoveStopped(
+            path, "新しい退避先に別のファイルがあるので、移行の前のバージョンの退避ファイルを移さない", old.path / name
+        ) from None
 
 
 def move_one(st: store.Store, machine_id: str, target: MoveTarget, entry: Mapping[str, str]) -> dict[str, Any]:

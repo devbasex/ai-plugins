@@ -131,27 +131,37 @@ def test_an_original_replaced_while_it_is_unlinked_goes_back_to_the_original_nam
     assert (tmp_path / LEGACY).read_bytes() == OTHER and kept.read_bytes() == BODY and not _adopted(tmp_path).exists()
 
 
-def test_a_restored_name_saved_again_keeps_the_stashed_file(tmp_path, monkeypatch):
-    """元の名前へ戻した直後に別のファイルへ保存し直されても、戻す内容を退避先に残して止まる（PR 5371 の r4-1）。"""
+def test_a_name_saved_right_before_the_restore_keeps_the_stashed_file(tmp_path, monkeypatch):
+    """元の名前の点検の後、戻す直前に元の名前へ保存されても、戻す内容を退避先に残して止まる（PR 5371 の r4-1・r5-1）。"""
     kept = _old_stash(tmp_path, EDITED)
-    link = os.link
+    rename = requirements_stage._rename_noreplace
 
-    def link_then_save(src, dst, **kwargs):
-        link(src, dst, **kwargs)
-        (tmp_path / LEGACY).unlink()
-        (tmp_path / LEGACY).write_bytes(OTHER)  # エディターの保存が新しいファイルを作る
+    def save_then_rename(src, name, dst, new_name):
+        if new_name == Path(LEGACY).name:
+            (tmp_path / LEGACY).write_bytes(OTHER)  # エディターの保存が新しいファイルを作る
+        rename(src, name, dst, new_name)
 
-    monkeypatch.setattr(requirements_stage.os, "link", link_then_save)
+    monkeypatch.setattr(requirements_stage, "_rename_noreplace", save_then_rename)
     with pytest.raises(requirements_stage.MoveStopped) as stopped:
         _adopt(tmp_path)
     assert stopped.value.kept == kept and kept.read_bytes() == EDITED and (tmp_path / LEGACY).read_bytes() == OTHER
 
 
-def test_a_move_stopped_right_after_linking_to_the_new_stash_continues(tmp_path):
-    """新しい退避先へリンクした直後に止まった状態（リンク数 2）から、旧い名前を外して続ける（PR 5371 の r4-2）。"""
+@pytest.mark.parametrize("atomic", [True, False], ids=["atomic", "link-and-unlink"])
+def test_an_old_stash_moves_without_leaving_two_names_for_one_file(tmp_path, monkeypatch, atomic):
+    """旧い退避ファイルは新しい退避先へ 1 回の名前の変更で移り、同じファイルを 2 つの名前が指す途中の状態を残さない（r5-2・r5-3）。
+    上書きしない名前の変更を持たない環境では、リンクと削除へ落とす。"""
+    if not atomic:
+        monkeypatch.setattr(requirements_stage, "_rename_call", lambda: None)
+    kept = _old_stash(tmp_path)
+    _adopt(tmp_path)
+    assert _adopted(tmp_path).read_bytes() == BODY and os.stat(_adopted(tmp_path)).st_nlink == 1 and not kept.parent.exists()
+
+
+def test_another_file_in_the_new_stash_is_not_overwritten(tmp_path):
     kept = _old_stash(tmp_path)
     _adopted(tmp_path).parent.mkdir(parents=True, mode=0o700)
-    os.link(kept, _adopted(tmp_path))
-    _adopt(tmp_path)
-    assert _adopted(tmp_path).read_bytes() == BODY and os.stat(_adopted(tmp_path)).st_nlink == 1
-    assert not kept.parent.exists()
+    _adopted(tmp_path).write_bytes(OTHER)
+    with pytest.raises(requirements_stage.MoveStopped) as stopped:
+        _adopt(tmp_path)
+    assert stopped.value.kept == kept and kept.read_bytes() == BODY and _adopted(tmp_path).read_bytes() == OTHER
