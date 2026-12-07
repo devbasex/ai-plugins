@@ -34,6 +34,8 @@ from ndf.progress import model, stages, store
 OPERATIONS = ("migrate", "settings", "cleanup")
 CLEANUP, SETTINGS = "cleanup", "settings"
 ANSWERED, REFUSED_EVENT = "issues_answered", "issues_refused"
+# 退避した文書を元のパスへ戻す人の指示（リポジトリの記録。スプリントを終えた後にも書ける）
+RESTORE_EVENT = "issues_restore_ordered"
 # 一覧のファイル（表 ndf-files の行。パスの <id> は一覧の識別子）と、その親の中のロックのファイル。ロックは消さない
 _LIST_ROW, _LIST_ID_PART, LOCK = "issues-list", "<id>", "lock"
 # 拒否の記録と、退避・削除のファイル操作を直列にするロックの区画の数。区画は行の拒否のキーから決めるので、同じ行（組）を
@@ -603,8 +605,8 @@ def _stripe(key: str) -> int:
 
 
 class RowLocks:
-    """行の拒否のキーから決めた区画のロック（`answer-<区画>.lock`）。入るときに区画の番号の順にすべて取り、`release` で使い終えた
-    行の区画から先に放す。番号の順に取るので、同時に取る処理どうしは待ち合っても止まらない。抜けるときに残りを放す。"""
+    """行の拒否のキーから決めた区画のロック（`answer-<区画>.lock`）。入るときに区画の番号の順にすべて取り、抜けるときに放す。
+    番号の順に取るので、同時に取る処理どうしは待ち合っても止まらない。"""
 
     def __init__(self, main: Path, keys: Iterable[str]) -> None:
         self._folder = lists_dir(main)
@@ -621,13 +623,6 @@ class RowLocks:
             self.release_all()
             raise
         return self
-
-    def release(self, keys: Iterable[str], keep: Iterable[str] = ()) -> None:
-        """`keys` の区画を放す。`keep`（まだ使う行のキー）と同じ区画は持ったままにする。"""
-        for stripe in {_stripe(k) for k in keys} - {_stripe(k) for k in keep}:
-            stack = self._held.pop(stripe, None)
-            if stack is not None:
-                stack.close()
 
     def release_all(self) -> None:
         for stripe in list(self._held):
@@ -686,7 +681,7 @@ def refused_after(st: store.Store, listed: Mapping[str, Any], approval_seq: int,
     return refused_rows(read_standing(st, [listed["machine_id"]]), listed, approval_seq, main)
 
 
-def _check_route(via: Optional[str], answer_id: Optional[str]) -> None:
+def check_route(via: Optional[str], answer_id: Optional[str]) -> None:
     if via not in issues_decide.VIAS:
         raise AskError(
             "precondition", f"回答の経路（--via）が {', '.join(issues_decide.VIAS)} のどれでもない。経路の無い回答は承認に数えない"
@@ -738,7 +733,7 @@ def _read_asked(main: Path, list_id: str, list_sha256: str) -> dict[str, Any]:
 def _write_reply(st: store.Store, reply: Reply, machine_env: Optional[str], main: Path) -> dict[str, Any]:
     if reply.value not in (issues_decide.APPROVED, issues_decide.REFUSED):
         raise AskError("invalid", f"回答 {reply.value} は {issues_decide.APPROVED} か {issues_decide.REFUSED} でない")
-    _check_route(reply.via, reply.answer_id)
+    check_route(reply.via, reply.answer_id)
     listed = _read_asked(main, reply.list_id, reply.list_sha256)
     machine_id = listed["machine_id"]
     if machine_env and machine_env != machine_id:
@@ -785,6 +780,22 @@ def append_to_repo(conn: Any, repo_id: str, drafts: list[model.EventDraft]) -> N
             # 別の処理が先に同じ記録を作った。トランザクションごと読み直し、作られた記録へ追記する
             raise store.Conflict(f"リポジトリの記録 {mid} を同時に作った") from None
     store.append_latest(conn, mid, drafts)
+
+
+def record_restore_order(st: store.Store, repo_id: str, order: Mapping[str, Any]) -> None:
+    """元のパスへ戻す人の指示（一覧・行・回答者・経路）を、リポジトリの記録へ追記する。同じ指示が既にあれば足さない。
+
+    パスと作業場所は書かない（一覧の識別子と行の番号から、手元の一覧で引ける）。"""
+
+    def write(conn: Any) -> list[int]:
+        mid = model.repo_machine_id(repo_id)
+        found = store.read_events_of_kind(conn, [mid], RESTORE_EVENT)
+        if any(e.draft.payload == dict(order) for e in (found[mid] if mid in found else [])):
+            return []
+        append_to_repo(conn, repo_id, [model.EventDraft(RESTORE_EVENT, store.ACTOR, None, payload=dict(order))])
+        return []
+
+    store.retrying_transaction(st, write)
 
 
 def _append_refusals(conn: Any, repo_id: str, listed: Mapping[str, Any], secret: bytes) -> None:

@@ -25,7 +25,7 @@ from ndf.domains.records.issues_decide import FileId, QuarantineRow
 from ndf.domains.records.issues_migrate import NOREPLACE_UNSUPPORTED, NoReplaceUnsupported, rename_noreplace
 from ndf.domains.records.issues_quarantine import Listed
 from ndf.domains.records.issues_scan import TOOL, ScanError, glossary_settings
-from ndf.progress import store
+from ndf.progress import model, store
 
 # 退避せずに残す理由
 _REFUSED, _TRACKED, _GLOSSARY, _CHANGED, _UNSAFE = "refused", "tracked", "glossary_ref", "changed", "unsafe"
@@ -125,15 +125,17 @@ def _put(run: _Run, row: QuarantineRow, state: str, reason: Optional[str] = None
     return issues_quarantine.put_row(run.main, run.listed, dataclasses.replace(row, state=state, reason=reason, **changes))
 
 
-def _restore(run: _Run, row: QuarantineRow, quarantine: worker_paths.WorkDir) -> QuarantineRow:
-    """中身が一覧と一致しないファイルを元のパスへ戻す。戻せなければ退避先に残して保全する。"""
+def _restore(run: _Run, row: QuarantineRow, quarantine: worker_paths.WorkDir, seen: Optional[os.stat_result]) -> QuarantineRow:
+    """中身が一覧と一致しないファイルを元のパスへ戻す。戻せなければ退避先に残して保全し、そのファイルの識別（`seen`。通常の
+    ファイルでなければ None）を記録する（後で `restore` がこのファイルだと確かめて戻せるように）。"""
+    kept = None if seen is None else (seen.st_dev, seen.st_ino)
     try:
         with _open_origin(run.root, row.path) as found:
             if found is None:
-                return _put(run, row, issues_decide.PRESERVED, _RESTORE_FAILED)
+                return _put(run, row, issues_decide.PRESERVED, _RESTORE_FAILED, file_id=kept)
             rename_noreplace(quarantine, found[1], found[0], found[1])
     except (OSError, worker_paths.EntryError):
-        return _put(run, row, issues_decide.PRESERVED, _RESTORE_FAILED)
+        return _put(run, row, issues_decide.PRESERVED, _RESTORE_FAILED, file_id=kept)
     return _put(run, row, issues_decide.RESTORED, _CHANGED)
 
 
@@ -143,7 +145,7 @@ def _verify(run: _Run, row: QuarantineRow, reason: Optional[str] = None) -> Quar
     with issues_quarantine.open_record_dir(run.main, run.listed.list_id, row.index) as quarantine:
         digest = issues_quarantine.read_digest(quarantine, name)
         if digest is None or digest[0] != row.sha256:
-            return _restore(run, row, quarantine)
+            return _restore(run, row, quarantine, None if digest is None else digest[1])
         return _put(run, row, issues_decide.VERIFIED, reason, file_id=(digest[1].st_dev, digest[1].st_ino))
 
 
@@ -229,7 +231,7 @@ def _rows_of(run: _Run) -> list[QuarantineRow]:
         if not issues_ask.relative_inside(source.path):
             raise issues_ask.AskError("precondition", f"一覧の行のパス {source.path!r} が作業場所の中の相対パスでない")
         quarantine = issues_ask.quarantine_dir(run.main, run.listed.list_id) / str(index) / PurePosixPath(source.path).name
-        fresh = QuarantineRow(index, source.path, str(source.sha256), issues_decide.PENDING, str(quarantine))
+        fresh = QuarantineRow(index, source.path, str(source.sha256), issues_decide.PENDING, str(quarantine), root=str(run.root))
         out.append(run.listed.rows[index] if index in run.listed.rows else fresh)
     return out
 
@@ -265,14 +267,25 @@ def _run_cleanup(st: store.Store, main: Path, list_id: str, hub: Callable[[str],
     return result.result(TOOL, result.OK, f"一覧 {list_id} の片付け: {counts}", items=items)
 
 
+@dataclasses.dataclass(frozen=True)
+class RestoreOrder:
+    """退避した文書を元のパスへ戻す、人の指示。`via`・`answer_id` は回答（`issues answer`）と同じ経路の決まりで確かめる。"""
+
+    by: str
+    via: Optional[str]
+    answer_id: Optional[str] = None
+
+
 @contextlib.contextmanager
-def _make_origin(root: Path, rel: str) -> Iterator[tuple[worker_paths.WorkDir, str]]:
+def _make_origin(root: Path, rel: str, root_id: tuple[int, int]) -> Iterator[tuple[worker_paths.WorkDir, str]]:
     """元のパスの親のディレクトリを、根から 1 つずつリンクをたどらずに開く。片付けで消えた親は開いた親の記述子から作り直す。
 
-    途中がリンクかディレクトリでなければ `EntryError`（名前を根から解き直さないので、途中を差し替えられても別の場所へ移さない）。"""
+    開いた根が `root_id`（確かめた作業場所）でなければ `EntryError`。途中がリンクかディレクトリでなくても `EntryError`
+    （名前を根から解き直さないので、途中を差し替えられても別の場所へ移さない）。"""
     parts = PurePosixPath(rel).parts
     with contextlib.ExitStack() as stack:
         wd = stack.enter_context(worker_paths.open_resolved(root))
+        worker_paths.check_dir_id(wd, root_id)
         for name in parts[:-1]:
             with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 既にあれば開く側でリンクでないことを確かめる
                 os.mkdir(name, dir_fd=wd.fd)
@@ -280,58 +293,127 @@ def _make_origin(root: Path, rel: str) -> Iterator[tuple[worker_paths.WorkDir, s
         yield wd, parts[-1]
 
 
+def _checked_root(run: _Run) -> tuple[int, int]:
+    """戻す先の作業場所が、退避の記録のあるメインディレクトリと同じリポジトリのチェックアウトかを確かめ、その識別を返す。"""
+    try:
+        same = places.main_dir(run.root).resolve() == run.main.resolve()
+    except places.PlaceError:
+        same = False
+    if not same:
+        raise issues_ask.AskError("precondition", f"作業場所 {run.root} が、退避したリポジトリのチェックアウトでない。何も動かしていない")
+    st = os.stat(run.root)
+    return st.st_dev, st.st_ino
+
+
 def _quarantine_names(row: QuarantineRow) -> list[str]:
     """行の文書が退避先にありうる名前（退避した名前・消す直前の名前・削除用の名前）。"""
     return [n for n in (PurePosixPath(row.path).name, row.final_name, row.purge_name) if n]
 
 
-def _return_quarantined(run: _Run, row: QuarantineRow) -> QuarantineRow:
-    """退避先の文書を、上書きしない名前の変更で元のパスへ戻す。前の実行が戻した後に止まっていれば、記録だけを直す。"""
-    with (
-        issues_quarantine.open_record_dir(run.main, run.listed.list_id, row.index) as quarantine,
-        _make_origin(run.root, row.path) as origin,
-    ):
-        held = next((n for n in _quarantine_names(row) if issues_quarantine.file_id(quarantine, n) is not None), None)
-        if held is not None:
-            rename_noreplace(quarantine, held, origin[0], origin[1])
+def _quarantined_id(quarantine: worker_paths.WorkDir, name: str, row: QuarantineRow) -> Optional[tuple[int, int]]:
+    """退避先の `name` が、この行で退避した文書と確かめられれば、その識別。
+
+    呼んだ利用者の持ち物の、リンクの数が 1 の通常のファイルに限る。識別を記録した行はデバイスと i ノードの番号で、記録の無い行
+    （移した直後に止まった行）は一覧の SHA-256 で確かめる。"""
+    digest = issues_quarantine.read_digest(quarantine, name)
+    if digest is None or digest[1].st_uid != os.geteuid() or digest[1].st_nlink != 1:
+        return None
+    here = (digest[1].st_dev, digest[1].st_ino)
+    if row.file_id is not None:
+        return here if here == row.file_id else None
+    return here if digest[0] == row.sha256 else None
+
+
+def _held_document(quarantine: worker_paths.WorkDir, row: QuarantineRow) -> Optional[tuple[str, tuple[int, int]]]:
+    """退避先で、この行の文書と確かめた名前とその識別。退避先のどの名前にも何も無ければ None。
+
+    何かあるのに文書と確かめられない・2 つ以上の名前が文書に見える場合は、どれも動かさずに `precondition`。"""
+    present = [n for n in _quarantine_names(row) if issues_quarantine.file_id(quarantine, n) is not None]
+    found = [(n, ident) for n in present if (ident := _quarantined_id(quarantine, n, row)) is not None]
+    if len(found) == 1:
+        return found[0]
+    if found or present:
+        raise issues_ask.AskError(
+            "precondition",
+            f"行 {row.index} の退避先 {', '.join(present)} に、退避した文書と確かめられるファイルが 1 つに決まらない。何も動かしていない",
+        )
+    return None
+
+
+def _confirm_returned(run: _Run, row: QuarantineRow) -> QuarantineRow:
+    """退避先に文書が無いとき、前の実行が記録した戻す予定のファイルが元のパスにあれば、戻した記録だけを直す。
+
+    予定の記録が無い・元のパスのファイルが予定のファイルでなければ、戻したとは数えずに `precondition`（同じ内容のファイルを
+    利用者が別に置いても、戻したことにしない）。"""
+    if row.restore_id is not None:
+        with _open_origin(run.root, row.path) as found:
+            here = None if found is None else issues_quarantine.read_digest(*found)
+        if here is not None and (here[1].st_dev, here[1].st_ino) == row.restore_id:
             return _put(run, row, issues_decide.RESTORED, _BY_USER)
-        digest = issues_quarantine.read_digest(*origin)
-    if digest is not None and digest[0] == row.sha256:
-        return _put(run, row, issues_decide.RESTORED, _BY_USER)
     raise issues_ask.AskError("precondition", f"行 {row.index} の文書が退避先に無い（{row.state}）。何も動かしていない")
 
 
-def _run_restore(st: store.Store, main: Path, list_id: str, index: int) -> dict[str, Any]:
-    listed = issues_quarantine.load(st, main, list_id)
+def _return_quarantined(run: _Run, row: QuarantineRow) -> QuarantineRow:
+    """退避先で確かめた文書を、上書きしない名前の変更で元のパスへ戻す。
+
+    移す前に、戻すファイルの識別を「戻す予定」として記録する。移した後に止まった場合は、次の実行がその記録で元のパスのファイルを
+    確かめてから、戻した記録を書く。"""
+    root_id = _checked_root(run)
+    with issues_quarantine.open_record_dir(run.main, run.listed.list_id, row.index) as quarantine:
+        held = _held_document(quarantine, row)
+        if held is None:
+            return _confirm_returned(run, row)
+        name, ident = held
+        row = _put(run, row, row.state, row.reason, restore_id=ident)
+        with _make_origin(run.root, row.path, root_id) as origin:
+            rename_noreplace(quarantine, name, origin[0], origin[1])
+    return _put(run, row, issues_decide.RESTORED, _BY_USER)
+
+
+def _run_restore(st: store.Store, main: Path, list_id: str, index: int, order: RestoreOrder) -> dict[str, Any]:
+    issues_ask.check_route(order.via, order.answer_id)
+    if not order.by:
+        raise issues_ask.AskError("precondition", "戻す指示をした人の名前（--by）が無い。何も動かしていない")
+    read = issues_quarantine.read_list(main, list_id)
+    answers = issues_ask.recorded_answers(st, issues_quarantine.list_sprint(read[0]))
+    listed = issues_quarantine.load(st, main, list_id, read=read, answers=answers)
     if listed.operation != issues_ask.CLEANUP or index not in listed.rows:
         raise issues_ask.AskError("precondition", f"一覧 {list_id} の行 {index} を退避した記録が無い")
+    if not issues_decide.ever_approved(answers, list_id, listed.sha256):
+        raise issues_ask.AskError("precondition", f"一覧 {list_id} のファイルが、人が承認した一覧と違う。何も動かしていない")
     row = listed.rows[index]
     if row.state == issues_decide.PURGED:
         raise issues_ask.AskError("precondition", f"一覧 {list_id} の行 {index} は完全に削除済みで、戻せない")
     if row.state != issues_decide.RESTORED:
+        payload = {"list_id": list_id, "row": index, "by": order.by, "via": order.via, "answer_id": order.answer_id}
+        issues_ask.record_restore_order(st, str(listed.data["repo_id"]), payload)
         row = _return_quarantined(_Run(main, listed), row)
     item = issues_quarantine.item(listed, row)
     return result.result(TOOL, result.OK, f"一覧 {list_id} の行 {index} は元のパス {row.path} にある", items=[item])
 
 
-def restore_row(list_id: str, index: int, *, st: store.Store, main_dir: Path) -> dict[str, Any]:
-    """退避した 1 行の文書を元のパスへ戻す（結果の `restore` の手順）。元のパスに何かあれば何も動かさずに止まる。
+def restore_row(list_id: str, index: int, order: RestoreOrder, *, st: store.Store, main_dir: Path) -> dict[str, Any]:
+    """人の指示（`order`）を受けて、退避した 1 行の文書を元のパスへ戻す（結果の `restore` の手順）。
 
-    片付けと完全な削除と同じ一覧の保存先のロックの中で動くので、削除の途中の行と取り合わない。何度実行しても同じ結果になる。"""
+    指示の経路を回答と同じ決まりで確かめ、リポジトリの記録に残してから動かす。退避先で文書と確かめられるファイルが 1 つに
+    決まらないとき、元のパスに何かあるときは、何も動かさずに止まる。片付けと完全な削除と同じ一覧の保存先のロックの中で動くので、
+    削除の途中の行と取り合わない。何度実行しても同じ結果になる。"""
     try:
         with issues_quarantine.list_lock(main_dir):
-            return _run_restore(st, main_dir, list_id, index)
+            return _run_restore(st, main_dir, list_id, index, order)
     except FileExistsError as exc:
         return result.stopped(TOOL, "precondition", f"元のパスに別のファイルかディレクトリがある。退避先の文書は残した: {exc}")
     except NoReplaceUnsupported:
         return result.stopped(TOOL, "precondition", f"{NOREPLACE_UNSUPPORTED}。退避先の文書は残した")
     except worker_paths.EntryError as exc:
-        return result.stopped(TOOL, "precondition", f"元のパスの途中がリンクかディレクトリでない。退避先の文書は残した: {exc}")
+        return result.stopped(
+            TOOL, "precondition", f"作業場所が差し替わったか、元のパスの途中がリンクかディレクトリでない。退避先の文書は残した: {exc}"
+        )
     except (issues_ask.AskError, ScanError, places.PlaceError) as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)
     except durable_locks.StoreStopped as exc:
         return exc.stopped(TOOL)
-    except OSError as exc:
+    except (OSError, store.Conflict, model.Refused) as exc:
         return result.stopped(TOOL, "interrupted", f"戻す途中で止まった。もう一度実行すると続ける: {exc}")
 
 

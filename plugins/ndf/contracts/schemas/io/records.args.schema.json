@@ -506,12 +506,30 @@
         "--row": {
           "type": "integer",
           "description": "元のパスへ戻す一覧の行の番号"
+        },
+        "--by": {
+          "type": "string",
+          "description": "元のパスへ戻すと回答した人の名前（記録に残す）"
+        },
+        "--via": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "lane"
+          ],
+          "description": "戻す指示を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）。answer の --via と同じ"
+        },
+        "--answer-id": {
+          "type": "string",
+          "description": "レーンに届いた質問のリクエストの ID。--via lane の場合は必須で、省くと何も動かさない"
         }
       },
       "required": [
         "subcommand",
         "--list",
-        "--row"
+        "--row",
+        "--by",
+        "--via"
       ]
     },
     {

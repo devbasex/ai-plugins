@@ -481,19 +481,22 @@ def _record_purged(run: _Run, listed: Listed, repo_id: str) -> None:
 def _remove_record_dir(run: _Run, listed: Listed) -> bool:
     """退避の記録のディレクトリを消す。行の退避先が空でない・NDF が作ったと分からない名前があれば、記録を残して偽を返す。
 
-    消すのは、空の行の退避先（数字の名前）と記録のファイルだけである。ほかの名前は、記録の書き込みが途中で止まって残した
-    一時ディレクトリと同じ形でも、NDF が作ったと確かめられないので消さず、結果に載せて知らせる（利用者がそこへ保全した文書を
-    削除の承認なしに消さない）。"""
+    消すのは、空の行の退避先（数字の名前）と記録のファイルと、記録の書き込みが途中で止まって残した一時ファイル（名前・所有者・
+    中身の先頭で NDF が書いたと確かめたもの）だけである。ほかの名前は NDF が作ったと確かめられないので消さず、結果に載せて
+    知らせる（利用者がそこへ保全した文書を削除の承認なしに消さない）。"""
     folder = issues_ask.quarantine_dir(run.main, listed.list_id)
     if not os.path.lexists(folder):
         return True
     with issues_quarantine.open_record_dir(run.main, listed.list_id) as wd:
-        names = os.listdir(folder)
-        unknown = [n for n in names if not (n.isdigit() or n == RECORD)]
+        names = os.listdir(wd.fd)
+        stale = [n for n in names if issues_quarantine.stale_record_tmp(wd, n, listed.list_id)]
+        unknown = [n for n in names if not (n.isdigit() or n == RECORD or n in stale)]
         for name in unknown:
             run.unknown[str(folder / name)] = issues_quarantine.unknown_item(folder / name)
         if unknown:
             return False
+        for name in stale:
+            os.unlink(name, dir_fd=wd.fd)
         try:
             for name in (n for n in names if n.isdigit()):
                 os.rmdir(name, dir_fd=wd.fd)
@@ -597,28 +600,23 @@ def _apply_locked(
 ) -> set[str]:
     """消す候補の行と同じ組を拒否する回答とだけ直列にして、承認と拒否を読み直してから消す。成功した一覧の識別子を返す。
 
-    候補の行の区画のロックを先にすべて取ってから、承認と拒否をスプリントとリポジトリごとに 1 回だけ読み直す（取る前に届いた
-    拒否も読める）。一覧を 1 つ終えるごとに、後の一覧が使わない区画を放す。ほかの行の回答は、この処理を待たない。"""
+    ロックは一覧ごとに、その一覧の候補の行の区画だけを、その一覧を消し終えるまで持つ（後の一覧の区画を先に取らない）。
+    区画を取ってから、その一覧のスプリントの承認と拒否を読み直す（取る前に届いた拒否も読める）。ほかの一覧の行の回答は、
+    この一覧の処理を待たない。"""
     secret = issues_ask.refusal_secret(run.main)
-    keys = {listed.list_id: list(issues_ask.row_refusal_keys(listed.data, secret)) for listed, _ in busy}
-    used = {listed.list_id: [keys[listed.list_id][r.index] for r in wanted[listed.list_id]] for listed, _ in busy}
     done: set[str] = set()
-    with issues_ask.RowLocks(run.main, [k for ks in used.values() for k in ks]) as locks:
-        try:
-            view = issues_ask.read_standing(run.st, {listed.machine_id for listed, _ in busy})
-        except (*_FAILURES, issues_ask.AskError) as exc:
-            run.failed.extend((listed.machine_id, exc) for listed, _ in busy)
-            return done
 
-        def apply(listed: Listed, _repo: str) -> None:
+    def apply(listed: Listed, _repo: str) -> None:
+        keys = list(issues_ask.row_refusal_keys(listed.data, secret))
+        with issues_ask.RowLocks(run.main, [keys[r.index] for r in wanted[listed.list_id]]):
+            view = issues_ask.read_standing(run.st, [listed.machine_id])
             listed.approval = issues_decide.latest_approval(view.answers[listed.machine_id], listed.list_id, listed.sha256)
             rows = [listed.rows[r.index] for r in wanted[listed.list_id]]
             _apply(run, listed, _drop_refused(run, listed, rows, view), verdicts)
 
-        for position, (listed, repo) in enumerate(busy):
-            if _each(run, [(listed, repo)], apply):
-                done.add(listed.list_id)
-            locks.release(used[listed.list_id], keep=[k for other, _ in busy[position + 1 :] for k in used[other.list_id]])
+    for listed, repo in busy:
+        if _each(run, [(listed, repo)], apply):
+            done.add(listed.list_id)
     return done
 
 

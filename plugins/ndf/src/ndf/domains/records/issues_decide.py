@@ -503,6 +503,13 @@ def latest_approval(answers: Sequence[Answer], list_id: str, list_sha256: str) -
     return latest if latest.value == APPROVED else None
 
 
+def ever_approved(answers: Sequence[Answer], list_id: str, list_sha256: str) -> bool:
+    """一覧のファイルの今の SHA-256 に、経路を持つ承認が一度でもあったか（後の拒否は問わない）。
+
+    退避した文書を元へ戻すときに、戻す先を人が承認した一覧の値に結び付けるのに使う。退避の後に拒否しても戻せる。"""
+    return any(a.list_id == list_id and a.list_sha256 == list_sha256 and a.value == APPROVED and _has_route(a) for a in answers)
+
+
 def resent(answers: Sequence[Answer], new: Answer) -> Optional[Answer]:
     """同じ一覧に同じ回答と同じ経路（`via`・`answer_id`）の事象が既にあれば、それ（最初のもの）。再送なら記録を足さない。
 
@@ -556,7 +563,9 @@ class QuarantineRow:
     `file_id` は一致を確かめたときのデバイスと i ノードの番号、`purge_name` は「削除中」にするときに決めた削除用の名前（「削除中」まで
     進んだ行の目印として残す）。`approval_seq` はそのときの承認の事象の番号、`tried` は条件を一時的に確かめられなかったこと、
     `unnotified` は利用者への報告をまだ置いていないことである。`final_name` は消す直前に移す名前で、移す前に記録する
-    （移した後に止まっても、再開のときにその行のファイルを名前で突き合わせられる）。"""
+    （移した後に止まっても、再開のときにその行のファイルを名前で突き合わせられる）。
+    `root` は退避したときに承認を確かめた一覧の作業場所で、戻す先をその作業場所に結び付ける。`restore_id` は元のパスへ戻す前に
+    記録した、戻すファイルのデバイスと i ノードの番号である（戻した後に止まっても、元のパスのファイルがそれかを確かめられる）。"""
 
     index: int
     path: str
@@ -570,6 +579,8 @@ class QuarantineRow:
     tried: bool = False
     unnotified: bool = False
     final_name: Optional[str] = None
+    root: str = ""
+    restore_id: Optional[tuple[int, int]] = None
 
 
 @dataclass(frozen=True)

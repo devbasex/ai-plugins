@@ -23,7 +23,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.records import issues_ask, issues_conditions, issues_decide
 from ndf.domains.records.issues_cleanup import cleanup_list as cleanup
-from ndf.domains.records.issues_cleanup import restore_row
+from ndf.domains.records.issues_cleanup import RestoreOrder, restore_row
 from ndf.domains.records.issues_migrate import migrate
 from ndf.domains.records.issues_purge import due_lists, purge
 from ndf.domains.records.issues_scan import TOOL, ScanError, scan
@@ -206,7 +206,8 @@ def _cleanup_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
 def _restore_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     main = places.main_dir(root)
-    return _with_store(main, lambda st: restore_row(args.list, args.row, st=st, main_dir=main))
+    order = RestoreOrder(args.by, args.via, args.answer_id)
+    return _with_store(main, lambda st: restore_row(args.list, args.row, order, st=st, main_dir=main))
 
 
 def _add_cleanup_parser(issues: Any) -> None:
@@ -248,6 +249,14 @@ def _add_cleanup_parser(issues: Any) -> None:
     r = issues.add_parser("restore")
     r.add_argument("--list", required=True, help="退避した一覧の識別子（片付けの結果の restore に書いたもの）")
     r.add_argument("--row", required=True, type=int, help="元のパスへ戻す一覧の行の番号")
+    r.add_argument("--by", required=True, help="元のパスへ戻すと回答した人の名前（記録に残す）")
+    r.add_argument(
+        "--via",
+        required=True,
+        choices=issues_decide.VIAS,
+        help="戻す指示を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）。answer の --via と同じ",
+    )
+    r.add_argument("--answer-id", help="レーンに届いた質問のリクエストの ID。--via lane の場合は必須で、省くと何も動かさない")
     r.set_defaults(handler=_restore_cmd)
 
 

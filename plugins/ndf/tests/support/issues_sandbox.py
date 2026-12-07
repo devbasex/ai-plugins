@@ -19,7 +19,7 @@ from ndf.checks import spec_model
 from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.records import issues_ask
-from ndf.progress import store
+from ndf.progress import model, store
 from ndf.progress.gate import finishing
 
 COMMIT, BLOB, OTHER_BLOB = "1" * 40, "b" * 40, "c" * 40
@@ -137,15 +137,27 @@ class Sandbox:
 
     def answer_locked(self) -> bool:
         """行ごとの回答のロック（`issues_ask.RowLocks` の `answer-<nn>.lock`）のどれかを、ほかの記述子が持っているか（待たずに確かめる）。"""
+        return self.answer_locks_held() > 0
+
+    def answer_locks_held(self) -> int:
+        """行ごとの回答のロックのうち、ほかの記述子が持っている区画の数（待たずに確かめる）。"""
+        held = 0
         for path in (self.root / ".ndf" / "var" / "issues-lists").glob("answer-*.lock"):
             fd = os.open(path, os.O_RDWR)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                return True
+                held += 1
             finally:
                 os.close(fd)
-        return False
+        return held
+
+    def restore_orders(self) -> list[dict[str, Any]]:
+        """リポジトリの記録にある、元のパスへ戻す人の指示（`issues_restore_ordered`）。"""
+        mid = model.repo_machine_id("https://github.com/o/r.git")
+        with store.transaction(self.st) as conn:
+            found = store.read_events_of_kind(conn, [mid], issues_ask.RESTORE_EVENT)
+        return [e.draft.payload for e in (found[mid] if mid in found else []) if e.draft.payload is not None]
 
     def reports(self) -> list[dict[str, Any]]:
         folder = self.root / ".ndf" / "var" / "issues-purge-reports"

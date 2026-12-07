@@ -258,8 +258,15 @@ def test_cleanup_restores_a_file_swapped_during_the_move_without_overwriting(
     assert sandbox.quarantined(list_id).exists() == recreate
 
 
-def _restore(box: Sandbox, list_id: str, index: int = 0) -> dict[str, Any]:
-    return valid(issues_cleanup.restore_row(list_id, index, st=box.st, main_dir=box.root))
+_ORDER = issues_cleanup.RestoreOrder("利用者", "chat")
+
+
+def _restore(box: Sandbox, list_id: str, index: int = 0, order: issues_cleanup.RestoreOrder = _ORDER) -> dict[str, Any]:
+    return valid(issues_cleanup.restore_row(list_id, index, order, st=box.st, main_dir=box.root))
+
+
+def _stopped(out: dict[str, Any]) -> bool:
+    return (out["status"], out["cause"]["kind"]) == ("stopped", "precondition")
 
 
 def test_restore_puts_the_file_back_recreating_the_removed_issue_directory_and_can_run_again(sandbox: Sandbox) -> None:  # noqa: F811
@@ -267,7 +274,7 @@ def test_restore_puts_the_file_back_recreating_the_removed_issue_directory_and_c
     list_id = sandbox.approved(rel)
     got = _run(sandbox, list_id)
     assert (
-        got["items"][0]["restore"].endswith(f"ndf records --cwd {sandbox.root} issues restore --list {list_id} --row 0")
+        f"ndf records --cwd {sandbox.root} issues restore --list {list_id} --row 0 --via chat --by " in got["items"][0]["restore"]
         and not (sandbox.root / "issues" / "7").exists()
     )
     for _ in range(2):  # 戻した後にもう一度実行しても同じ結果
@@ -284,11 +291,59 @@ def test_restore_finishes_the_record_when_stopped_after_the_move(sandbox: Sandbo
     def stop(*_a: Any, **_k: Any) -> Any:
         raise OSError(errno.EIO, "stop")
 
+    real = issues_cleanup._put
+
+    def stop_when_restored(run: Any, row: Any, state: str, *args: Any, **kw: Any) -> Any:
+        return stop() if state == "restored" else real(run, row, state, *args, **kw)
+
     with monkeypatch.context() as m:
-        m.setattr(issues_cleanup, "_put", stop)  # 移した後、記録を書く前に止まった
+        m.setattr(issues_cleanup, "_put", stop_when_restored)  # 戻す予定を書いて移した後、戻した記録を書く前に止まった
         assert _restore(sandbox, list_id)["status"] == "stopped"
-    assert (sandbox.root / rel).is_file() and sandbox.record(list_id)[0]["state"] == "verified"
+    [row] = sandbox.record(list_id)
+    assert (sandbox.root / rel).is_file() and row["state"] == "verified" and row["restore_id"] is not None
     assert _rows(_restore(sandbox, list_id)) == [("restored", rel, "restored_by_user")]
+
+
+def test_restore_does_not_count_a_copy_the_user_placed_at_the_original_path(sandbox: Sandbox) -> None:  # noqa: F811
+    """退避先に文書が無く、戻す予定の記録も無ければ、元のパスに同じ内容のファイルがあっても戻したことにしない。"""
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    _run(sandbox, list_id)
+    sandbox.quarantined(list_id).unlink()
+    sandbox.memo(rel)  # 利用者が同じ内容のコピーを置いた
+    assert _stopped(_restore(sandbox, list_id)) and sandbox.record(list_id)[0]["state"] == "verified"
+
+
+def test_restore_moves_only_the_file_identified_as_the_quarantined_document(sandbox: Sandbox) -> None:  # noqa: F811
+    """退避した名前に別のファイルやリンクがあれば、文書と確かめられないので何も動かさない。"""
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    _run(sandbox, list_id)
+    held = sandbox.quarantined(list_id)
+    held.unlink()
+    held.write_text("memo\n", encoding="utf-8")  # 同じ内容でも、退避したときのファイルではない
+    assert _stopped(_restore(sandbox, list_id)) and held.is_file() and not (sandbox.root / rel).exists()
+    held.unlink()
+    held.symlink_to(sandbox.root / "elsewhere")
+    assert _stopped(_restore(sandbox, list_id)) and held.is_symlink() and not (sandbox.root / rel).exists()
+
+
+def test_restore_needs_the_approved_list_and_a_routed_order(sandbox: Sandbox) -> None:  # noqa: F811
+    """戻す先は人が承認した一覧の作業場所に限り、戻す指示は回答と同じ経路の決まりで確かめてから記録する。"""
+    rel = sandbox.memo()
+    list_id = sandbox.approved(rel)
+    _run(sandbox, list_id)
+    assert _stopped(_restore(sandbox, list_id, order=issues_cleanup.RestoreOrder("利用者", None)))
+    assert _stopped(_restore(sandbox, list_id, order=issues_cleanup.RestoreOrder("利用者", "lane")))
+    path = sandbox.list_file(list_id)
+    text = path.read_text(encoding="utf-8")
+    other = sandbox.root.parent / "other"
+    other.mkdir()
+    path.write_text(text.replace(json.dumps(str(sandbox.root)), json.dumps(str(other))), encoding="utf-8")
+    assert _stopped(_restore(sandbox, list_id)) and not list(other.iterdir()) and sandbox.quarantined(list_id).is_file()
+    path.write_text(text, encoding="utf-8")
+    assert _rows(_restore(sandbox, list_id)) == [("restored", rel, "restored_by_user")]
+    assert sandbox.restore_orders() == [{"list_id": list_id, "row": 0, "by": "利用者", "via": "chat", "answer_id": None}]
 
 
 def test_restore_moves_nothing_onto_an_existing_file_or_through_a_link(sandbox: Sandbox) -> None:  # noqa: F811
@@ -340,5 +395,5 @@ def test_restore_command_runs_from_the_command_line(
 
     list_id = sandbox.approved(sandbox.memo())
     _run(sandbox, list_id)
-    assert cli.main(["issues", "restore", "--list", list_id, "--row", "0"]) == 0
+    assert cli.main(["issues", "restore", "--list", list_id, "--row", "0", "--by", "利用者", "--via", "chat"]) == 0
     assert last_result(capsys.readouterr().out)["items"][0]["category"] == "restored"

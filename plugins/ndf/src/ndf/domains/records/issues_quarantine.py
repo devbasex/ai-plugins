@@ -36,6 +36,9 @@ _JOURNAL_ROW, _REPORT_ROW = "issues-purged", "issues-purge-report"
 PURGE_PREFIX, FINAL_PREFIX = ".purge-", ".unlink-"
 _PURGE_NAME = re.compile(r"\.purge-[0-9a-f]{16}")
 FINAL_NAME = re.compile(r"\.unlink-[0-9a-f]{16}")
+# 退避の記録を書き直すときの一時ファイルの名前。中身の先頭は `record_text` の決まった形で、書きかけで止まって残っても、
+# 名前と所有者と中身の先頭で NDF が書いたものと確かめて片付ける（`stale_record_tmp`）
+_RECORD_TMP = re.compile(r"\.record-[0-9a-f]{16}\.tmp")
 # 消す直前の名前へ移した後に止まり、削除用の名前にも別のファイルがあって戻せなかった行の理由（文書は消す直前の名前のまま残る）
 FINAL_KEPT = "final_name_kept"
 
@@ -135,7 +138,7 @@ def load(
     digest = hashlib.sha256(raw).hexdigest()
     approval = issues_decide.latest_approval(found, list_id, digest)
     sources = issues_ask.listed_rows(data)
-    return Listed(list_id, data, approval, load_record(main, list_id, sources), sources, digest)
+    return Listed(list_id, data, approval, load_record(main, list_id, sources, str(data["root"])), sources, digest)
 
 
 # --- 退避先と退避の記録 -------------------------------------------------------------------------------
@@ -181,9 +184,14 @@ def _expected_quarantine(main: Path, list_id: str, index: int, source: issues_as
     return str(issues_ask.quarantine_dir(main, list_id) / str(index) / PurePosixPath(source.path).name)
 
 
-def _checked_row(main: Path, list_id: str, raw: Mapping[str, Any], sources: list[issues_ask.ListRow]) -> QuarantineRow:
-    """退避の記録の 1 行を、承認の対象の一覧の同じ行と突き合わせる。行の番号・パス・SHA-256・退避先・削除用の名前の
-    どれかが一覧と合わなければ `precondition`（記録を差し替えられても、一覧に無いファイルを消さない）。"""
+def _id_pair(value: Any) -> Optional[tuple[int, int]]:
+    return None if value is None else (int(value[0]), int(value[1]))
+
+
+def _checked_row(main: Path, list_id: str, raw: Mapping[str, Any], sources: list[issues_ask.ListRow], root: str) -> QuarantineRow:
+    """退避の記録の 1 行を、承認の対象の一覧の同じ行と突き合わせる。行の番号・パス・SHA-256・退避先・削除用の名前・作業場所の
+    どれかが一覧と合わなければ `precondition`（記録を差し替えられても、一覧に無いファイルを消さない。一覧の作業場所だけを
+    書き換えられても、退避したときの作業場所と違えば戻さない）。"""
     index = raw["index"]
     if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(sources):
         raise ValueError(f"行の番号 {index!r} が一覧に無い")
@@ -192,18 +200,19 @@ def _checked_row(main: Path, list_id: str, raw: Mapping[str, Any], sources: list
         raise ValueError(f"行 {index} のパスか SHA-256 が一覧と違う")
     if raw["quarantine"] != _expected_quarantine(main, list_id, index, source):
         raise ValueError(f"行 {index} の退避先が一覧の退避先と違う")
+    if raw["root"] != root or not issues_ask.relative_inside(source.path):
+        raise ValueError(f"行 {index} の作業場所かパスが、退避したときの一覧と違う")
     purge_name = raw["purge_name"]
     if purge_name is not None and not (isinstance(purge_name, str) and _PURGE_NAME.fullmatch(purge_name)):
         raise ValueError(f"行 {index} の削除用の名前 {purge_name!r} が、退避先の直下の 1 つの名前でない")
     final_name = raw.get("final_name")
     if final_name is not None and not (isinstance(final_name, str) and FINAL_NAME.fullmatch(final_name)):
         raise ValueError(f"行 {index} の消す直前の名前 {final_name!r} が、退避先の直下の 1 つの名前でない")
-    file_id = None if raw["file_id"] is None else (int(raw["file_id"][0]), int(raw["file_id"][1]))
-    return QuarantineRow(**{**raw, "file_id": file_id})
+    return QuarantineRow(**{**raw, "file_id": _id_pair(raw["file_id"]), "restore_id": _id_pair(raw.get("restore_id"))})
 
 
-def load_record(main: Path, list_id: str, sources: list[issues_ask.ListRow]) -> dict[int, QuarantineRow]:
-    """退避の記録の行。記録が無ければ空。記録が一覧（`sources`）と合わなければ `precondition`。"""
+def load_record(main: Path, list_id: str, sources: list[issues_ask.ListRow], root: str) -> dict[int, QuarantineRow]:
+    """退避の記録の行。記録が無ければ空。記録が一覧（`sources` と作業場所 `root`）と合わなければ `precondition`。"""
     data = _read_record(main, list_id)
     if data is None:
         return {}
@@ -213,7 +222,7 @@ def load_record(main: Path, list_id: str, sources: list[issues_ask.ListRow]) -> 
             raise ValueError(f"記録の一覧の識別子 {raw['list_id']!r} が違う")
         rows: dict[int, QuarantineRow] = {}
         for entry in raw["rows"]:
-            row = _checked_row(main, list_id, entry, sources)
+            row = _checked_row(main, list_id, entry, sources, root)
             if row.index in rows:
                 raise ValueError(f"行 {row.index} が 2 回ある")
             rows[row.index] = row
@@ -227,10 +236,47 @@ def record_text(list_id: str, rows: Mapping[int, QuarantineRow]) -> str:
     return json.dumps({"list_id": list_id, "rows": [dataclasses.asdict(rows[i]) for i in sorted(rows)]}, ensure_ascii=False)
 
 
+def _record_head(list_id: str) -> bytes:
+    """退避の記録の中身の、決まった先頭。"""
+    return record_text(list_id, {}).encode("utf-8")[: -len("]}")]
+
+
 def save_record(main: Path, list_id: str, rows: Mapping[int, QuarantineRow]) -> None:
-    """退避の記録を `0600` で書き直す（新しいファイルに書いてから置き換える）。"""
+    """退避の記録を `0600` で書き直す（同じディレクトリの一時ファイルに書き切ってから名前を置き換える）。
+
+    一時ファイルは `.record-<乱数>.tmp` の名前で新しく作り、中身は決まった先頭から 1 回で書く。書きかけで止まって残った一時
+    ファイルは、名前・所有者・中身の先頭で NDF が書いたものと確かめられるので、一覧を片付けるときに消せる（`stale_record_tmp`）。"""
+    data = record_text(list_id, rows).encode("utf-8")
     with open_record_dir(main, list_id) as wd:
-        worker_paths.write_file(wd, RECORD, record_text(list_id, rows), owner_only=True)
+        tmp = f".record-{secrets.token_hex(8)}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=wd.fd)
+        try:
+            _write_synced(fd, data, "退避の記録")
+        finally:
+            os.close(fd)
+        os.replace(tmp, RECORD, src_dir_fd=wd.fd, dst_dir_fd=wd.fd)
+        os.fsync(wd.fd)
+
+
+def stale_record_tmp(wd: worker_paths.WorkDir, name: str, list_id: str) -> bool:
+    """`wd`（一覧の退避の記録のディレクトリ）の直下の `name` が、`save_record` が書きかけで残した一時ファイルか。
+
+    名前の形・呼んだ利用者の持ち物の通常のファイルでリンクの数が 1・中身の先頭がこの一覧の記録の形、のすべてがそろうときだけ真。
+    そろわないもの（利用者が置いたものかもしれない）は消さずに知らせる側へ回す。"""
+    if not _RECORD_TMP.fullmatch(name):
+        return False
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=wd.fd)
+    except OSError:  # noqa: NDF401 ファイル: 開けない名前は NDF が書いたものと確かめられない
+        return False
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1:
+            return False
+        head = _record_head(list_id)
+        return os.pread(fd, len(head), 0) == head
+    finally:
+        os.close(fd)
 
 
 def put_row(main: Path, listed: Listed, row: QuarantineRow) -> QuarantineRow:
@@ -301,16 +347,21 @@ def append_journal(main: Path, entry: dict[str, Any]) -> None:
     try:
         size = os.fstat(fd).st_size
         lead = "\n" if size and os.pread(fd, 1, size - 1) != b"\n" else ""
-        rest = memoryview((lead + json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8"))
-        # 書けたバイト数が足りなければ残りを足す。書けなければ例外で止め、呼び出し元は削除へ進まない
-        while rest:
-            wrote = os.write(fd, rest)
-            if wrote <= 0:
-                raise OSError(errno.EIO, "完全な削除の手元の記録に 1 行を書き切れない")
-            rest = rest[wrote:]
-        os.fsync(fd)
+        # 書けなければ例外で止め、呼び出し元は削除へ進まない
+        _write_synced(fd, (lead + json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8"), "完全な削除の手元の記録")
     finally:
         os.close(fd)
+
+
+def _write_synced(fd: int, data: bytes, what: str) -> None:
+    """`data` を書き切ってから fsync する。書けたバイト数が足りなければ残りを足し、1 バイトも書けなければ `OSError`。"""
+    rest = memoryview(data)
+    while rest:
+        wrote = os.write(fd, rest)
+        if wrote <= 0:
+            raise OSError(errno.EIO, f"{what}を書き切れない")
+        rest = rest[wrote:]
+    os.fsync(fd)
 
 
 def record_id(list_id: str, index: int) -> str:
@@ -369,8 +420,11 @@ def category(row: QuarantineRow) -> str:
 
 
 def restore_command(root: str, list_id: str, index: int) -> str:
-    """退避先の文書を元のパスへ戻すコマンド（`issues restore`）。何度実行しても同じ結果になる。"""
-    return f"ndf records --cwd {shlex.quote(root)} issues restore --list {shlex.quote(list_id)} --row {index}"
+    """退避先の文書を元のパスへ戻すコマンド（`issues restore`）。何度実行しても同じ結果になる。
+
+    `--by` は、利用者が戻すと回答したときに、その人の名前で埋める。"""
+    where = f"ndf records --cwd {shlex.quote(root)} issues restore --list {shlex.quote(list_id)} --row {index}"
+    return f"{where} --via chat --by <戻すと回答した人の名前>"
 
 
 def current_place(row: QuarantineRow) -> str:
@@ -397,7 +451,8 @@ def item(listed: Listed, row: QuarantineRow, *, moved: bool = False) -> dict[str
     if moved or row.state in (issues_decide.VERIFIED, issues_decide.PURGING, issues_decide.PRESERVED, issues_decide.HELD):
         root = listed.data["root"]
         out["restore"] = (
-            f"作業場所 {root} が無ければ（worktree を片付けた後なら）先に作り直してから、次のコマンドで元のパスへ戻す。"
-            f"元のパスに別のファイルがあれば何もせずに止まり、退避先の文書は残る: {restore_command(root, listed.list_id, row.index)}"
+            f"利用者が元のパスへ戻すと回答したら、作業場所 {root} が無ければ（worktree を片付けた後なら）先に作り直してから、"
+            "次のコマンドで戻す。元のパスに別のファイルがあれば何もせずに止まり、退避先の文書は残る: "
+            f"{restore_command(root, listed.list_id, row.index)}"
         )
     return out
