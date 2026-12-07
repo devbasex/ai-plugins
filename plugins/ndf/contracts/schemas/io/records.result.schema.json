@@ -101,7 +101,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "語を決められない理由（spec）か、記録・判定の理由（cleanup-stage・close-check・close-release）か、旧い形の glob を拾った理由（issues check）か、移さずに残した理由（issues migrate。conflict・undetermined・awaiting_approval・symlink・noreplace_unsupported。別のファイルシステムで移せないときも、移行を戻して noreplace_unsupported にする）か、退避せずに残した・退避先に残した理由（issues cleanup）"
+            "description": "語を決められない理由（spec）か、記録・判定の理由（cleanup-stage・close-check・close-release）か、旧い形の glob を拾った理由（issues check）か、移さずに残した理由（issues migrate。conflict・undetermined・awaiting_approval・symlink・noreplace_unsupported。別のファイルシステムで移せないときも、移行を戻して noreplace_unsupported にする。参照を書き換えたファイルに利用者の変更があって手元へ反映しなかったときは user_changed、設定の書き換えに今の承認が無いときは settings_unapproved）か、退避せずに残した・退避先に残した理由（issues cleanup）"
           },
           "source": {
             "type": "string",

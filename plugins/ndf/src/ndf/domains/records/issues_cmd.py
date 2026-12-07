@@ -138,8 +138,25 @@ def check(roots: Sequence[Path], hub: Callable[[Path], GitHub] = repo_hub) -> di
     return _report(items, frozenset(unread))
 
 
+def _settings_approval(where: Path) -> Callable[[Path, str], bool]:
+    """`migrate --with-settings` が書く直前に、設定の書き換え（操作 `settings`）への今の承認を、メインディレクトリの一覧と進捗の記録で確かめる関数。
+
+    進捗の保存先がまだ無ければ承認は無いものとする（設定を書かずに `settings_unapproved` で残す）。"""
+    main = places.main_dir(where)
+
+    def approved(root: Path, sha256: str) -> bool:
+        try:
+            return _with_store(main, lambda st: {"ok": issues_ask.settings_approved(st, main, root, sha256)})["ok"]
+        except (store.StoreNotReady, issues_ask.AskError):  # noqa: NDF401 ファイル: 進捗の保存先か一覧を読めなければ承認は確かめられない。設定を書かずに残す
+            return False
+
+    return approved
+
+
 def _migrate_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    return migrate((args.root or root).resolve(), dry_run=args.dry_run)
+    where = (args.root or root).resolve()
+    approval = _settings_approval(where) if args.with_settings else None
+    return migrate(where, dry_run=args.dry_run, with_settings=args.with_settings, settings_approved=approval)
 
 
 def _check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -311,6 +328,12 @@ def add_parsers(sub: Any) -> None:
     m = issues.add_parser("migrate")
     m.add_argument("--root", type=Path, help="移す作業場所（既定は --cwd のリポジトリのルート）")
     m.add_argument(cli.DRY_RUN, action="store_true", help="何も書かずに、移すファイルと残すファイルだけを返す")
+    m.add_argument(
+        "--with-settings",
+        dest="with_settings",
+        action="store_true",
+        help="用語集の設定の対象パスの旧い形の glob も新しい形にする。操作 settings の一覧に今の承認があるときだけ書く",
+    )
     m.set_defaults(handler=_migrate_cmd)
     _add_ask_parsers(issues)
     _add_cleanup_parser(issues)

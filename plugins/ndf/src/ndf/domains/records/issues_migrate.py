@@ -19,7 +19,7 @@ import secrets
 import shutil
 import stat
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
@@ -28,7 +28,7 @@ from filelock import FileLock, Timeout
 from ndf.adapters.git import FULL_SHA, REGULAR_MODES, Git, GitError, main_worktree_of, repo_roots
 from ndf.contracts import result, worker_paths
 from ndf.core import issue_docs, places
-from ndf.domains.records import issues_decide
+from ndf.domains.records import glossary, issues_ask, issues_decide, issues_refs
 from ndf.domains.records.issues_decide import MigrateRecord, Move
 from ndf.domains.records.issues_scan import TOOL, ScanError, scan
 
@@ -119,6 +119,9 @@ def _record_from(raw: Any) -> MigrateRecord:
         created={str(k): (int(v[0]), int(v[1])) for k, v in raw["created"].items()},
         staging={str(k): str(v) for k, v in raw["staging"].items()},
         indexed=tuple(str(c) for c in raw["indexed"]),
+        renamed=str(raw["renamed"]),
+        rewritten={str(k): (str(v[0]), str(v[1]), str(v[2])) for k, v in raw["rewritten"].items()},
+        settings=bool(raw["settings"]),
     )
 
 
@@ -126,8 +129,10 @@ def _record_fault(record: MigrateRecord, root: Path) -> Optional[str]:
     """記録が、この作業場所の移行の記録として成り立たない理由。成り立てば None。"""
     if record.root != str(root):
         return f"別の作業場所（{record.root}）の記録である"
-    if record.stage not in _STAGES or not (FULL_SHA.match(record.head) and FULL_SHA.match(record.commit)):
+    if record.stage not in _STAGES or not all(FULL_SHA.match(c) for c in (record.head, record.commit, record.renamed)):
         return "段階かコミットの値が正しくない"
+    if not all(issues_ask.relative_inside(p) for p in record.rewritten):
+        return "書き換えたファイルのパスが作業場所の中の相対パスでない"
     sources = {m.source for m in record.moves}
     if any(issue_docs.migrated_path(m.source) != m.target or m.target is None for m in record.moves):
         return "移し先が旧いパスに対応する Issue のディレクトリのパスでない"
@@ -255,7 +260,7 @@ def commit_moves(git: Git, head: str, pairs: Sequence[tuple[str, str]]) -> str:
         if src not in found or found[src][:2] not in {(m, "blob") for m in REGULAR_MODES}:
             raise MigrateError("precondition", f"{src} が {head} のツリーに通常のファイルとしてない")
     with tempfile.TemporaryDirectory() as td:
-        scratch = dataclasses.replace(git, env={"GIT_INDEX_FILE": str(Path(td) / "index")})
+        scratch = issues_refs.scratch_index(git, Path(td) / "index")
         scratch.run_bytes("read-tree", head)
         zero = "0" * len(head)
         info = b"".join(f"0 {zero}\t{src}\0".encode() for src in sources)
@@ -268,15 +273,27 @@ def commit_moves(git: Git, head: str, pairs: Sequence[tuple[str, str]]) -> str:
     return commit
 
 
-def _check_commit(git: Git, record: MigrateRecord) -> None:
-    """記録のコミットが、記録の元の `HEAD` だけを親にし、記録の組の名前の変更だけを載せているか。違えば `MigrateError`（何も変えない）。"""
-    parents = git.run("rev-parse", f"{record.commit}^@").split()
-    if parents != [record.head] or not _renames_only(
-        _diff_entries(git, record.head, record.commit), [(m.source, m.target) for m in record.moves]
-    ):
+def _check_commit(git: Git, record: MigrateRecord, settings_rel: str) -> None:
+    """記録のコミットが、記録の元の `HEAD` を親にした名前の変更だけのコミットと、その上の参照の書き換えだけのコミットか。
+
+    書き換えは、1 つ目のコミットのツリーと移動の組から求め直した期待する書き換えと一致を見る（`check_migration_commits`）。
+    違えば `MigrateError`（何も変えない）。"""
+    pairs = [(m.source, m.target) for m in record.moves]
+    renamed = record.renamed
+    first_ok = renamed == record.head or (
+        git.run("rev-parse", f"{renamed}^@").split() == [record.head] and _renames_only(_diff_entries(git, record.head, renamed), pairs)
+    )
+    migration = issues_refs.Migration(git, record.head, renamed, tuple(pairs))
+    faults = (
+        issues_refs.check_migration_commits(migration, record.commit, settings=record.settings, settings_rel=settings_rel)
+        if first_ok
+        else []
+    )
+    if not first_ok or faults:
         raise MigrateError(
             "precondition",
-            f"移行の記録のコミット {record.commit} が、記録の組の名前の変更だけのコミットでない。記録を確かめて消してからもう一度実行する",
+            f"移行の記録のコミット {record.commit} が、記録の組の名前の変更と参照の書き換えだけのコミットでない"
+            f"（{'; '.join(faults) or '名前の変更のコミットが違う'}）。記録を確かめて消してからもう一度実行する",
         )
 
 
@@ -317,6 +334,8 @@ def _publish_index(index: Path, before: bytes, new: bytes) -> None:
 
 
 Pair = tuple[str, str]
+# 設定の書き換えの承認を確かめる関数（作業場所, `HEAD` のバージョンの設定の SHA-256 → 今の承認があるか）
+SettingsApproval = Callable[[Path, str], bool]
 
 
 def _index_state(entries: dict[str, tuple[str, str]], pairs: Sequence[Pair]) -> tuple[set[Pair], set[Pair], list[Pair]]:
@@ -345,7 +364,7 @@ def _swap_index(git: Git, pairs: Sequence[Pair]) -> tuple[set[Pair], set[Pair]]:
         scratch_path = index.with_name(f"{index.name}.ndf-migrate.{os.getpid()}")
         try:
             shutil.copyfile(index, scratch_path)
-            dataclasses.replace(git, env={"GIT_INDEX_FILE": str(scratch_path)}).run_bytes("update-index", "-z", "--index-info", stdin=info)
+            issues_refs.scratch_index(git, scratch_path).run_bytes("update-index", "-z", "--index-info", stdin=info)
             _publish_index(index, before, scratch_path.read_bytes())
         finally:
             _drop_file(str(scratch_path))
@@ -533,6 +552,7 @@ def _roll_back(root: Path, git: Git, record: MigrateRecord) -> MigrateRecord:
         raise MigrateError(
             "precondition", f"戻せない。旧いパスと新しいパスの両方にファイルがある。片方を片付けてからもう一度実行する: {', '.join(stuck)}"
         )
+    issues_refs.reflect_index(git, issues_refs.reverted(_rewrites(record)), _publish_index)
     _, both = _swap_index(git, [(m.target, m.source) for m in record.moves if m.source in record.indexed])
     if both:
         raise MigrateError(
@@ -542,7 +562,9 @@ def _roll_back(root: Path, git: Git, record: MigrateRecord) -> MigrateRecord:
         )
     _move_checked_out_branch(git, record, record.head, record.commit, "issues の移行を戻す")
     unmovable = {**record.unmovable, **{m.source: NOREPLACE_UNSUPPORTED for m in record.moves}}
-    return MigrateRecord(record.head, record.commit, issues_decide.DONE, (), unmovable, root=record.root, ref=record.ref)
+    return MigrateRecord(
+        record.head, record.commit, issues_decide.DONE, (), unmovable, root=record.root, ref=record.ref, renamed=record.commit
+    )
 
 
 def _moved_back_state(issues: worker_paths.WorkDir, folder: Optional[worker_paths.WorkDir], m: Move, mine: tuple[int, int]) -> str:
@@ -623,14 +645,22 @@ def apply_moves(root: Path, record: MigrateRecord, steps: Sequence[str]) -> list
             raise MigrateError("precondition", f"ブランチ {record.ref} が元の HEAD {record.head} を指していない。何も変えずに止める")
         record = _mark_stage(root, git, record, issues_decide.BRANCHED)
     pairs = [(m.source, m.target) for m in record.moves if m.index]
+    kept: list[dict[str, str]] = []
     if "index" in steps:
         swapped, both = _swap_index(git, pairs)
         record = dataclasses.replace(record, indexed=tuple(sorted(a for a, _ in swapped)))
+        kept = issues_refs.reflect_index(git, _rewrites(record), _publish_index)
         record = _mark_stage(root, git, record, issues_decide.INDEXED)
     else:
         entries, _ = _index_entries(git)
         swapped, both, _ = _index_state(entries, [p for p in pairs if p[0] in record.indexed])
-    return _worktree_step(root, git, record, swapped, both)
+    left = _worktree_step(root, git, record, swapped, both)
+    shown = {row["path"] for row in left}
+    return left + [row for row in kept if row["path"] not in shown]
+
+
+def _rewrites(record: MigrateRecord) -> dict[str, issues_refs.Rewrite]:
+    return {p: issues_refs.Rewrite(*v) for p, v in record.rewritten.items()}
 
 
 def _worktree_step(root: Path, git: Git, record: MigrateRecord, swapped: set[Pair], both: set[Pair]) -> list[dict[str, str]]:
@@ -657,8 +687,9 @@ def _worktree_step(root: Path, git: Git, record: MigrateRecord, swapped: set[Pai
     if refused:
         _swap_index(git, [(m.target, m.source) for m, _ in refused])
     left += refused
+    kept = issues_refs.reflect_worktree(root, git, (record.renamed, record.commit), _rewrites(record))
     _save_record(root, _drop_pairs(record, {m.source for m, _ in left}, issues_decide.DONE))
-    return [{"path": m.source, "target": m.target, "reason": reason} for m, reason in left]
+    return [{"path": m.source, "target": m.target, "reason": reason} for m, reason in left] + kept
 
 
 def _drop_pairs(record: MigrateRecord, skipped: set[str], stage: str) -> MigrateRecord:
@@ -724,7 +755,27 @@ def _head_and_ref(git: Git) -> tuple[str, str]:
     return lines[0], lines[1]
 
 
-def _run_migrate(root: Path, *, in_main: bool, dry_run: bool) -> dict[str, Any]:
+def _settings_rel(root: Path) -> str:
+    return glossary.settings_file(root).relative_to(root).as_posix()
+
+
+def _settings_choice(git: Git, root: Path, head: str, approved: Optional[SettingsApproval]) -> tuple[bool, list[dict[str, str]]]:
+    """2 つ目のコミットに設定の対象パスの書き換えを載せるか（`--with-settings` のとき）と、載せないときの残した行。
+
+    `HEAD` のバージョンの設定に旧い形の glob があり、操作 `settings` の一覧への今の承認があって、承認した「書き換える前」の
+    SHA-256 が `HEAD` のバージョンと同じときだけ載せる。インデックスと worktree の設定は、`HEAD` と同じ中身のときだけ反映で書き換わる。"""
+    rel = _settings_rel(root)
+    if not issues_refs.legacy_globs_in(git, head, rel):
+        return False, []
+    sha = issues_refs.settings_sha(git, head, rel)
+    if approved is not None and sha is not None and approved(root, sha):
+        return True, []
+    return False, [{"path": rel, "reason": issues_refs.SETTINGS_UNAPPROVED}]
+
+
+def _run_migrate(
+    root: Path, *, in_main: bool, dry_run: bool, with_settings: bool = False, approved: Optional[SettingsApproval] = None
+) -> dict[str, Any]:
     git = Git(root)
     head, ref = _head_and_ref(git)
     record = _load_record(root)
@@ -738,7 +789,7 @@ def _run_migrate(root: Path, *, in_main: bool, dry_run: bool) -> dict[str, Any]:
             f"ブランチを戻すか、記録（{root / places.relpath('ndf-tmp') / _MIGRATE_DIR / RECORD}）を確かめて消してからもう一度実行する",
         )
     if record is not None and steps and steps[0] != "build":
-        _check_commit(git, record)
+        _check_commit(git, record, _settings_rel(root))
         if dry_run:
             return _rollback_preview(root, record) if steps == ("rollback",) else _migrate_report(root, record.moves, [], dry_run=True)
         left = apply_moves(root, record, steps)
@@ -757,35 +808,54 @@ def _run_migrate(root: Path, *, in_main: bool, dry_run: bool) -> dict[str, Any]:
             "precondition", f"インデックスに未解決の競合がある。解消してからもう一度実行する: {', '.join(sorted(found.unmerged))}"
         )
     left = [*plan.blocked, *plan.awaiting]
-    if dry_run or not plan.ready:
+    settings, unapproved = _settings_choice(git, root, head, approved) if with_settings and not in_main else (False, [])
+    left += unapproved
+    if dry_run or not (plan.ready or settings):
         return _migrate_report(root, plan.ready, left, dry_run=dry_run)
-    unmovable = dict(record.unmovable) if record else {}
-    if any(m.worktree for m in plan.ready) and not _noreplace_usable(root, plan.ready):
-        _save_record(
-            root,
-            MigrateRecord(
-                head,
-                head,
-                issues_decide.DONE,
-                (),
-                {**unmovable, **{m.source: NOREPLACE_UNSUPPORTED for m in plan.ready}},
-                root=str(root),
-                ref=ref,
-            ),
-        )
-        return _migrate_report(
-            root, [], [*left, *({"path": m.source, "target": m.target, "reason": NOREPLACE_UNSUPPORTED} for m in plan.ready)]
-        )
-    commit = commit_moves(git, head, [(m.source, m.target) for m in plan.ready])
-    built = MigrateRecord(head, commit, issues_decide.BUILT, plan.ready, unmovable, root=str(root), ref=ref)
+    return _build_and_apply(root, (head, ref), plan.ready, dict(record.unmovable) if record else {}, settings, left)
+
+
+def _build_and_apply(
+    root: Path, at: tuple[str, str], ready: Sequence[Move], unmovable: dict[str, str], settings: bool, left: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """名前の変更と参照の書き換えのコミットを作って記録し、ブランチ・インデックス・worktree へ当てる。`at` は（`HEAD`, ref）。"""
+    git, (head, ref) = Git(root), at
+    if any(m.worktree for m in ready) and not _noreplace_usable(root, ready):
+        unmovable = {**unmovable, **{m.source: NOREPLACE_UNSUPPORTED for m in ready}}
+        _save_record(root, MigrateRecord(head, head, issues_decide.DONE, (), unmovable, root=str(root), ref=ref, renamed=head))
+        return _migrate_report(root, [], [*left, *({"path": m.source, "target": m.target, "reason": NOREPLACE_UNSUPPORTED} for m in ready)])
+    pairs = [(m.source, m.target) for m in ready]
+    renamed = commit_moves(git, head, pairs) if pairs else head
+    migration = issues_refs.Migration(git, head, renamed, tuple(pairs))
+    commit, rewrites = issues_refs.commit_rewrites(migration, settings=settings, settings_rel=_settings_rel(root))
+    if commit == head:
+        return _migrate_report(root, [], left)
+    built = MigrateRecord(
+        head,
+        commit,
+        issues_decide.BUILT,
+        tuple(ready),
+        unmovable,
+        root=str(root),
+        ref=ref,
+        renamed=renamed,
+        rewritten={p: (rw.mode, rw.old, rw.new) for p, rw in rewrites.items()},
+        settings=settings,
+    )
     _save_record(root, built)
     left += apply_moves(root, built, ("branch", "index", "worktree"))
     skipped = {row["path"] for row in left}
-    return _migrate_report(root, [m for m in plan.ready if m.source not in skipped], left)
+    return _migrate_report(root, [m for m in ready if m.source not in skipped], left)
 
 
-def migrate(root: Path, *, dry_run: bool = False) -> dict[str, Any]:
-    """作業場所の `HEAD` にある旧い形のファイルを Issue ごとのディレクトリへ移す。`dry_run` は何も書かない。
+def migrate(
+    root: Path, *, dry_run: bool = False, with_settings: bool = False, settings_approved: Optional[SettingsApproval] = None
+) -> dict[str, Any]:
+    """作業場所の `HEAD` にある旧い形のファイルを Issue ごとのディレクトリへ移し、移した文書を指す参照を直す。`dry_run` は何も書かない。
+
+    参照（用語集の `pending_source`・相対リンク）は、名前の変更だけのコミットの上の 2 つ目のコミットで直し、利用者のインデックスと
+    worktree にも反映する。`with_settings` は設定の対象パスの書き換えを試みる指示で、`settings_approved`（作業場所, `HEAD` のバージョンの
+    設定の SHA-256 → 今の承認があるか）が真のときだけ書き換える。無ければ設定を `settings_unapproved` で残し、ほかの移行は続ける。
 
     メインディレクトリでは追跡しているファイルを動かさない（移しても未コミットの変更に留まるため）。作業場所の移行は 1 つずつ（ロックを取れなければ
     `store_in_use`）。途中で止まったら、記録の段階と実際のブランチから続ける。
@@ -796,10 +866,11 @@ def migrate(root: Path, *, dry_run: bool = False) -> dict[str, Any]:
         if roots.top != root:
             return result.stopped(TOOL, "precondition", f"{root} が作業場所のルートでない")
         in_main = main_worktree_of(root) == roots.top
+        options = {"with_settings": with_settings, "approved": settings_approved}
         if dry_run:
-            return _run_migrate(root, in_main=in_main, dry_run=True)
+            return _run_migrate(root, in_main=in_main, dry_run=True, **options)
         with _migrate_lock(root):
-            return _run_migrate(root, in_main=in_main, dry_run=False)
+            return _run_migrate(root, in_main=in_main, dry_run=False, **options)
     except ScanError as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)
     except GitError as exc:

@@ -461,6 +461,26 @@ def _resendable(main: Path, folder: Path, request: tuple[Any, ...], answered: se
     return None
 
 
+def settings_approved(st: store.Store, main: Path, root: Path, sha256: str) -> bool:
+    """作業場所 `root` の設定の書き換え（操作 `settings`）に、今の承認があり、承認した「書き換える前」の SHA-256 が `sha256` と同じか。
+
+    今の承認は、人の経路を持つ最新の回答が承認で、回答の SHA-256 が一覧のファイルから求め直した値と同じで、承認の後に同じ行の
+    拒否が無いことである（`migrate --with-settings` が書く直前に確かめる。`with_settings` は書き換えてよい理由にしない）。"""
+    folder = places.file_path(_LIST_ROW, main).parent
+    if not folder.is_dir():
+        return False
+    for path in sorted(folder.glob("*.json")):
+        listed, data = read_listed(path)  # 読めない一覧があれば `AskError`（呼び手が承認なしとして扱う）
+        if listed["operation"] != SETTINGS or listed["root"] != str(root):
+            continue
+        if not any(row["sha256"] == sha256 for row in listed["rows"]):
+            continue
+        approval = issues_decide.latest_approval(recorded_answers(st, listed["machine_id"]), path.stem, _digest(data))
+        if approval is not None and not refused_after(st, listed, approval.seq, main):
+            return True
+    return False
+
+
 def _write_list(main: Path, listed: Mapping[str, Any]) -> str:
     """一覧のファイルを `0600` で書く（一時のファイルに書いてから名前を変える）。保存した後に書き換えない。"""
     data = (json.dumps(listed, ensure_ascii=False, sort_keys=True, indent=1) + "\n").encode("utf-8")

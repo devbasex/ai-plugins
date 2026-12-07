@@ -11,9 +11,11 @@ import fnmatch
 import hashlib
 import hmac
 import json
+import posixpath
+import re
 import sys
 from collections import Counter, deque
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from re import _constants as sre  # noqa: PLC2701  # 標準の正規表現の構文木を読む（glob と旧い形の規則を同じ定義から組む）
 from re import _parser as sre_parser  # noqa: PLC2701
 from dataclasses import dataclass, field
@@ -62,6 +64,9 @@ class MigrateRecord:
     利用者が間に作ったディレクトリを残す）。`staging` は、これから作る Issue のディレクトリの名前 → `issues/` の直下に作る一時の名前で、
     作る前に書く（作った後・本来の名前へ移す前に止まっても、次の実行が一時のディレクトリと `created` をそろえられるようにする）。`indexed` は利用者のインデックスで実際に新しいパスへ
     付け替えた組の旧いパスで、worktreeで移すのと、戻すときにインデックスを逆に付け替えるのは、この組だけである。
+    `renamed` は名前の変更だけの 1 つ目のコミットで、`commit` が参照の書き換えの 2 つ目のコミットのとき親になる（書き換えが無ければ
+    `commit` と同じ。移す文書が無く設定だけを書き換えるときは `head` と同じ）。`rewritten` は 2 つ目のコミットで書き換えたファイルの
+    パス → （モード, 1 つ目のコミットの blob, 書き換えた後の blob）、`settings` は 2 つ目のコミットに設定の対象パスの書き換えを載せたか。
     """
 
     head: str
@@ -75,6 +80,9 @@ class MigrateRecord:
     created: Mapping[str, tuple[int, int]] = field(default_factory=dict)
     staging: Mapping[str, str] = field(default_factory=dict)
     indexed: tuple[str, ...] = ()
+    renamed: str = ""
+    rewritten: Mapping[str, tuple[str, str, str]] = field(default_factory=dict)
+    settings: bool = False
 
 
 @dataclass(frozen=True)
@@ -328,6 +336,128 @@ def verdict(items: Sequence[Mapping[str, Any]], unread: frozenset[int]) -> tuple
     if items:
         return result.STOPPED, "check_failed"
     return result.OK, None
+
+
+# --- 用語集の参照・設定の対象パス・相対リンクの書き換え（#5300 の決定 3「移し先との衝突・途中の失敗・参照の書き換え」） ----
+
+# 用語集の検査の対象パスで、移行が新しい形へ置き換える glob の、旧い名前の接尾辞（設定の書き換えの表）。
+# 利用者が独自に書いた glob は推測で書き換えない（C7）
+_CHECKED_SUFFIXES = (issue_docs.REQUIREMENTS_SUFFIX, issue_docs.DESIGN_SUFFIX, "-design-decisions.md", issue_docs.DETAIL_SUFFIX)
+
+
+def _legacy_globs() -> dict[str, str]:
+    top = issue_docs.folder()
+    return {f"{top}/*{suffix}": f"{top}/*/{suffix.removeprefix('-')}" for suffix in _CHECKED_SUFFIXES}
+
+
+def new_globs(paths: Sequence[Any]) -> list[Any]:
+    """用語集の検査の対象パスのうち、旧い形の glob と文字どおり一致するものだけを新しい形にした並び（順序と文字列でない値は保つ）。"""
+    table = _legacy_globs()
+    return [table[p] if isinstance(p, str) and p in table else p for p in paths]
+
+
+@dataclass(frozen=True)
+class MovedFile:
+    """移行で移した 1 つのファイル。`sha256` は移し元の中身の SHA-256（移行の記録の組）。"""
+
+    source: str
+    target: str
+    sha256: str
+
+
+def ref_rewrites(refs: Sequence[GlossaryRef], pairs: Sequence[MovedFile], present: Mapping[str, str]) -> dict[str, str]:
+    """用語集の参照のうち、同じ文書だと確かめられたものを 語 → 新しいパス で返す。
+
+    参照の旧いパスを移し元に持つ組があり、判定する時点の移し先の SHA-256（`present`）が組の SHA-256 と同じときだけ書き換える。
+    旧いパスが無く新しいパスがあるだけでは同じ文書だと決めない（組の無い参照は返さない）。"""
+    by_source = {p.source: p for p in pairs}
+    out: dict[str, str] = {}
+    for ref in refs:
+        moved = by_source.get(ref.path)
+        if moved is not None and present.get(moved.target) == moved.sha256:
+            out[ref.term] = moved.target
+    return out
+
+
+# Markdown のリンク。インラインのリンク・画像 `[..](先 "題")` と、行頭の参照の定義 `[名前]: 先`
+_INLINE_LINK = re.compile(r"(\]\()([^)\s<>]+)((?:\s+\"[^\"]*\")?\))")
+_REF_DEF = re.compile(r"^( {0,3}\[[^\]]+\]:[ \t]*)(\S+)", re.MULTILINE)
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_CODE_SPAN = re.compile(r"(`+)(?:.+?)\1")
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def _link_target(base: str, link: str) -> Optional[tuple[str, str]]:
+    """リンクの先を（リポジトリの根からのパス, アンカー）にする。URL・アンカーだけ・絶対パス・根の外・`%` を含むものは None。"""
+    path, _, anchor = link.partition("#")
+    if not path or _SCHEME.match(path) or path.startswith("/") or "%" in path:
+        return None
+    joined = posixpath.normpath(posixpath.join(posixpath.dirname(base), path))
+    if joined == ".." or joined.startswith("../"):
+        return None
+    return joined, f"#{anchor}" if anchor or link.endswith("#") else ""
+
+
+def _rewritten_link(link: str, origin: str, here: str, moved: Mapping[str, str], known: Collection[str]) -> str:
+    """文書 `here`（移す前は `origin`）の中の 1 つのリンクの、移した後の書き方。変えないときは元のまま。"""
+    found = _link_target(origin, link)
+    if found is None or found[0] not in known:
+        return link
+    target, anchor = found
+    if origin == here and target not in moved:
+        return link  # 文書も指し先も動かない（`./x.md` などの書き方も保つ）
+    new = posixpath.relpath(moved[target] if target in moved else target, posixpath.dirname(here) or ".")
+    return new + ("/" if link.split("#", 1)[0].endswith("/") else "") + anchor
+
+
+def _rewrite_line(line: str, rewrite: Callable[[str], str]) -> str:
+    """コードの部分（インラインのコード）を除いた 1 行の、リンクの先を書き換えた行。"""
+    spans = [m.span() for m in _CODE_SPAN.finditer(line)]
+
+    def outside(pos: int) -> bool:
+        return not any(a <= pos < b for a, b in spans)
+
+    def inline(m: re.Match[str]) -> str:
+        return m.group(1) + rewrite(m.group(2)) + m.group(3) if outside(m.start()) else m.group(0)
+
+    def ref_def(m: re.Match[str]) -> str:
+        return m.group(1) + rewrite(m.group(2)) if outside(m.start()) else m.group(0)
+
+    return _REF_DEF.sub(ref_def, _INLINE_LINK.sub(inline, line))
+
+
+def link_rewrites(docs: Mapping[str, str], pairs: Sequence[tuple[str, str]], existing: Collection[str]) -> dict[str, str]:
+    """移動の組から、指し先の変わる Markdown の相対リンクを直した文書を パス → 後の本文 で返す（変わる文書だけ）。
+
+    `docs` は移した後のパスの Markdown。移した文書の中のリンクは移す前のパスを起点に解決し、移した後のパスからの相対パスに直す。
+    ほかの文書から移す前のパスを指すリンクは、移した後のパスへ向ける。指し先が `existing`（移す前のツリーのファイル）にも、
+    そのファイルを持つディレクトリにも無いリンク・URL・アンカーだけのリンク・コードの中のリンクは書き換えない。"""
+    if not pairs:
+        return {}
+    moved = dict(pairs)
+    back = {new: old for old, new in pairs}
+    known = frozenset(existing) | _parent_dirs(existing)
+    out: dict[str, str] = {}
+    for here, text in docs.items():
+        origin = back[here] if here in back else here
+
+        def rewrite(link: str, origin: str = origin, here: str = here) -> str:
+            return _rewritten_link(link, origin, here, moved, known)
+
+        lines, fence = [], None
+        for line in text.splitlines(keepends=True):
+            opened = _FENCE.match(line)
+            if fence is None and opened:
+                fence = opened.group(1)[0]
+            elif fence is not None and opened and opened.group(1)[0] == fence:
+                fence = None
+            elif fence is None:
+                line = _rewrite_line(line, rewrite)
+            lines.append(line)
+        new = "".join(lines)
+        if new != text:
+            out[here] = new
+    return out
 
 
 # 移行の記録の段階。`built`（コミットを作った）→ `branched`（ブランチを進めた）→ `indexed`（インデックスを付け替えた）→ `done`。
