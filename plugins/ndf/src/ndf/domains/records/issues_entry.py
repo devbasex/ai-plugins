@@ -292,6 +292,11 @@ def relink(docs: Mapping[str, str], pairs: Sequence[tuple[str, str]], existing: 
     return issues_decide.link_rewrites(docs, pairs, frozenset(existing), code_lines=markdown.code_lines)
 
 
+def raw_blobs(git: Git, bodies: Sequence[bytes]) -> list[str]:
+    """本文を、フィルターを当てずにそのまま blob として書き、ID を並びのとおりに返す（移行と同じ部品。git の起動は 1 回）。"""
+    return issues_refs.blob_ids(git, bodies, write=True, filters=False)
+
+
 # 1 回のプロセスの中で確かめ終えた移行（元の HEAD, 1 つ目のコミット, 2 つ目のコミット）。同じ組は組み立て直さない
 _VERIFIED: set[tuple[str, str, str]] = set()
 

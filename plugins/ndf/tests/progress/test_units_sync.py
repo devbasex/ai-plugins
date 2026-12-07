@@ -19,6 +19,7 @@ from result_json import last_result
 
 from ndf.adapters import github
 from ndf.adapters.git import Git
+from ndf.domains.records import issues_entry, issues_migrate
 from ndf.progress import command, definition, design_record, gate, run_view, stages, store, units_cli, units_sync
 
 URL, REPO = "git@github.com:o/r.git", "o/r"
@@ -52,6 +53,12 @@ def _commit(root: Path, files: dict[str, str], message: str) -> str:
     _sh(root, "add", "--", *files)
     _sh(root, "commit", "-q", "-m", message)
     return _sh(root, "rev-parse", "HEAD")
+
+
+@pytest.fixture(autouse=True)
+def _issue_docs(monkeypatch):
+    """一番上のエントリポイント（`ndf.__main__`）と同じく、移行の部品を差し込む。"""
+    monkeypatch.setattr(command, "issue_docs", issues_entry)
 
 
 @pytest.fixture(scope="module")
@@ -165,13 +172,27 @@ def test_the_approved_documents_are_committed_and_pushed(world):
     assert _sh(world.work, "rev-parse", "HEAD") == committed and world.read == []
 
 
-def test_a_branch_that_already_has_the_approved_head_needs_no_pull_request(world):
-    _sh(world.work, "merge", "-q", "--ff-only", "design")
+def test_a_branch_that_already_has_the_approved_head_needs_no_pull_request(world, tmp_path):
+    _approve_more(world, tmp_path, {DEST[name]: text for name, text in DOCS.items()})
+    _sh(world.work, "fetch", "-q", str(world.bare), "design")
+    _sh(world.work, "merge", "-q", "--ff-only", "FETCH_HEAD")
     _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
     _snapshot(world)
 
     assert _sync(world)["status"] == "ok"
     assert world.read == [] and (_sh(world.work, "rev-parse", "HEAD"), _remote(world)) == world.before
+
+
+def test_a_branch_with_the_approved_head_only_in_the_legacy_form_still_gets_the_new_paths(world):
+    # 承認した HEAD が届いていても、送り先の HEAD の実際のツリーに新しいパスが無ければ「反映するものは無い」と返さない（#5300）
+    _sh(world.work, "merge", "-q", "--ff-only", "design")
+    _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    _delivered(world)
+    assert _sh(world.work, "ls-tree", "-r", "--name-only", "HEAD", "--", "issues/").split() == sorted(DEST.values())
 
 
 def test_an_approved_head_only_in_the_local_branch_is_not_taken_as_delivered(world):
@@ -628,7 +649,9 @@ def test_a_file_with_the_approved_bytes_is_kept_as_it_is(world, tmp_path, monkey
     assert _sync(world)["status"] == "ok"
     _delivered(world)
     assert (world.work / NEW_PLAN).read_bytes() == DOCS[PLAN].encode("utf-8")
-    assert not any(args[:1] in (("cat-file",), ("hash-object",), ("update-index",), ("checkout-index",)) for args in calls)
+    # 旧い形で承認した文書の本文を写しのために読む 1 回（`cat-file --batch`）のほかは打たない
+    compared = [args for args in calls if args[:2] != ("cat-file", "--batch")]
+    assert not any(args[:1] in (("cat-file",), ("hash-object",), ("update-index",), ("checkout-index",)) for args in compared)
 
 
 def test_an_edit_that_a_clean_filter_drops_is_not_put_back(world, tmp_path, monkeypatch):
@@ -779,3 +802,90 @@ def test_a_document_approved_in_the_legacy_form_keeps_the_executable_bit_at_the_
 
     assert out["status"] == "ok", out
     assert _sh(world.work, "ls-tree", "HEAD", "--", NEW_PLAN).split()[0] == "100755"
+
+
+# --- 旧い形で承認した文書の写し（`_layout_view`）と移行のコミット（#5300 の Task 10） ------------------------------------
+
+LINKED = "# 実装計画\n\n[設計](issue-3-design.md)・[README](../README.md)\n"
+
+
+def test_a_legacy_document_is_synced_with_its_relative_links_rewritten_as_migrate_does(world, tmp_path):
+    _approve_more(world, tmp_path, {PLAN: LINKED})
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    assert _sh(world.bare, "show", f"refs/heads/{SPRINT}:{NEW_PLAN}") == "# 実装計画\n\n[設計](design.md)・[README](../../README.md)"
+    assert _sh(world.work, "ls-tree", "-r", "--name-only", "HEAD", "--", "issues/").split() == sorted(DEST.values())
+    assert (world.work / NEW_PLAN).read_text(encoding="utf-8").endswith("[README](../../README.md)\n")
+
+
+def _migrated_sprint(w, tmp_path) -> Path:
+    """送り先のスプリントに旧い形の承認した文書を届け、別の worktree でそれを migrate したスプリントの作業場所を返す。"""
+    _approve_more(w, tmp_path, {PLAN: LINKED})
+    _sh(w.work, "fetch", "-q", str(w.bare), "design")
+    _sh(w.work, "merge", "-q", "--ff-only", "FETCH_HEAD")
+    _sh(w.work, "push", "-q", str(w.bare), f"HEAD:refs/heads/{SPRINT}")
+    _sh(w.work, "switch", "-q", "-c", "parking")
+    wt = tmp_path / "wt"
+    _sh(w.work, "worktree", "add", "-q", str(wt), SPRINT)
+    got = issues_migrate.migrate(wt)
+    assert got["status"] == "ok", got
+    w.context = {**w.context, "worktree": str(wt)}
+    w.machine = _machine(w.st, "s2", w.context)
+    return wt
+
+
+def test_a_sprint_migrated_after_the_approval_is_not_a_conflict_and_the_migration_commits_are_sent(world, tmp_path):
+    wt = _migrated_sprint(world, tmp_path)
+    local = _sh(wt, "rev-parse", "HEAD")
+
+    out = units_sync.sync_approved(world.st, world.machine, wt, world.hub)
+
+    assert out["status"] == "ok", out
+    # 承認した本文は移行だけでそろうので、文書の反映のコミットは作らず、移行のコミットだけを送る
+    assert _sh(wt, "rev-parse", "HEAD") == local == _remote(world)
+    assert _sh(world.bare, "show", f"refs/heads/{SPRINT}:{NEW_PLAN}") == "# 実装計画\n\n[設計](design.md)・[README](../../README.md)"
+
+
+def test_a_commit_outside_the_migration_record_is_not_sent_with_it(world, tmp_path):
+    wt = _migrated_sprint(world, tmp_path)
+    _commit(wt, {"local.txt": "x\n"}, "手元だけ")
+    before = _remote(world)
+
+    out = units_sync.sync_approved(world.st, world.machine, wt, world.hub)
+
+    assert out["status"] == "stopped" and _kind(out) == "refused", out
+    assert _remote(world) == before
+
+
+def test_outgoing_errors_allow_the_unsent_tail_of_the_migration_then_one_document_commit(tmp_path):
+    work = tmp_path / "w"
+    _sh(tmp_path, "init", "-q", "-b", "main", str(work))
+    tip = _commit(work, {"a.txt": "a\n"}, "tip")
+    first = _commit(work, {"issues/3/plan.md": "x\n"}, "移行 1")
+    second = _commit(work, {"issues/3/design.md": "y\n"}, "移行 2")
+    doc = _commit(work, {"issues/3/plan.md": "z\n"}, "文書")
+    git = Git(work)
+
+    assert units_sync.outgoing_errors(git, tip, doc, ["issues/3/plan.md"], [first, second]) == []
+    assert units_sync.outgoing_errors(git, first, doc, ["issues/3/plan.md"], [first, second]) == []  # 1 つ目は届いている
+    assert units_sync.outgoing_errors(git, tip, second, [], [first, second]) == []  # 文書の反映のコミットは 0 個でもよい
+    assert units_sync.outgoing_errors(git, tip, doc, ["issues/3/plan.md"], [second])  # 記録に無い移行のコミットが混ざる
+    assert units_sync.outgoing_errors(git, tip, doc, ["issues/3/plan.md"])  # 移行の記録が無ければ今までどおり 1 件だけ
+
+
+def test_migration_commits_remade_by_a_rebase_are_checked_and_sent(world, tmp_path):
+    wt = _migrated_sprint(world, tmp_path)
+    # 送り先が先に進み、push を拒まれた利用者が案内どおり rebase すると、移行のコミットは別の SHA で作り直される
+    other = tmp_path / "other2"
+    _sh(tmp_path, "clone", "-q", "-b", SPRINT, str(world.bare), str(other))
+    _commit(other, {"else.txt": "x\n"}, "ほかの変更")
+    _sh(other, "push", "-q", "origin", f"HEAD:refs/heads/{SPRINT}")
+    _sh(wt, "fetch", "-q", str(world.bare), SPRINT)
+    _sh(wt, "rebase", "-q", "FETCH_HEAD")
+
+    out = units_sync.sync_approved(world.st, world.machine, wt, world.hub)
+
+    assert out["status"] == "ok", out
+    assert _remote(world) == _sh(wt, "rev-parse", "HEAD")

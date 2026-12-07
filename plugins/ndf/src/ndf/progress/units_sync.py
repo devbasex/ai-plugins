@@ -20,7 +20,7 @@ from typing import Any, Literal, NamedTuple, Optional, Union
 
 from ndf import contracts
 from ndf.adapters import github
-from ndf.adapters.git import END_OF_OPTIONS, REGULAR_MODES, Git, github_target, mask_urls, parse_status_z
+from ndf.adapters.git import END_OF_OPTIONS, REGULAR_MODES, SURROGATE, Git, github_target, mask_urls, parse_status_z
 from ndf.contracts import result
 from ndf.core import branch_strategy, issue_docs
 from ndf.core.plan import files as plan_files
@@ -105,13 +105,22 @@ def _worktree_strategy(git: Git) -> branch_strategy.Strategy:
     return branch_strategy.of_project(settings_roots.ndf_settings_in(root, command.PROJECT_FILE))
 
 
-def outgoing_errors(git: Git, tip: str, head: str, allowed: Sequence[str]) -> list[str]:
+def outgoing_errors(git: Git, tip: str, head: str, allowed: Sequence[str], migration: Sequence[str] = ()) -> list[str]:
     """送り先の HEAD `tip` に無いコミット（`head` まで）のうち、送ってはいけない点。
 
-    送ってよいのは 0 件か、`allowed` のファイルだけを変えた、マージでない 1 コミットである。`tip` は呼び手が読んだ値で、
-    ここでは読み直さない。
+    送ってよいのは、作業場所の完了した移行のコミット `migration`（記録の順。確かめ済み）のうち送り先にまだ無い後ろの部分と、
+    それに続く 0 件か、`allowed` のファイルだけを変えた、マージでない 1 コミットである。送り先に届いた移行のコミットは
+    送り先の HEAD の祖先でなければならない。`tip` は呼び手が読んだ値で、ここでは読み直さない。
     """
-    commits = git.run("rev-list", "--parents", f"{tip}..{head}", "--").splitlines()
+    rows = git.run("rev-list", "--reverse", "--parents", f"{tip}..{head}", "--").splitlines()
+    shas = [line.split()[0] for line in rows]
+    waiting = [c for c in migration if c in shas]
+    delivered = [c for c in migration if c not in shas]
+    if waiting != list(migration[len(delivered) :]) or shas[: len(waiting)] != waiting:
+        return [f"送り先に無いコミット（{', '.join(c[:12] for c in shas)}）が、移行の記録のコミットの後ろの部分から始まっていない"]
+    if delivered and git.contained(delivered, tip) != frozenset(delivered):
+        return [f"移行のコミット（{', '.join(c[:12] for c in delivered)}）が送り先の HEAD の祖先でない"]
+    commits = rows[len(waiting) :]
     if len(commits) > 1:
         shas = ", ".join(line.split()[0][:12] for line in commits)
         return [f"送り先に無いコミットが {len(commits)} 件ある（{shas}）"]
@@ -138,6 +147,8 @@ class _Sync(NamedTuple):
     record: Mapping[str, Any]
     saved: Path
     listings: dict[str, dict[str, tuple[str, str, str]]]  # 読んだ一覧。キーは完全な SHA なので、中身は変わらない
+    views: dict[str, dict[str, tuple[str, str]]]  # コミット → 新しい配置に写した（モード, blob の ID）（`_layout_view`）
+    bodies: dict[str, bytes]  # 写しで変えた本文の blob の ID → 本文（反映のコミットで blob にする）
 
     @property
     def head(self) -> str:
@@ -169,21 +180,22 @@ def _import_documents(st: store.Store, machine_id: str, cwd: Path, hub: Hub) -> 
     root = git.toplevel()
     saved = run_view.work_root(st.root, machine_id) / DESIGN_SYNC_FILE
     # パスは根からの相対なので、以後の git は根で打つ
-    s = _Sync(Git(root), root, url, str(record["sprint_branch"]), record, saved, {})
+    s = _Sync(Git(root), root, url, str(record["sprint_branch"]), record, saved, {}, {}, {})
 
     tip: Optional[str] = None
     commit = _recorded_commit(s)
     if commit is not None:
         tip = _tip(s)
-        if s.git.is_ancestor(commit, tip):
+        _ensure_head(s)
+        # 届いたかは、送り先の HEAD の実際のツリーで新しいパスがすべて承認した HEAD の写しと同じかで決める
+        if s.git.is_ancestor(commit, tip) and not _differing(s, tip, _documents(s)):
             return f"承認した文書は {s.branch} に届いている"
         if s.git.is_ancestor(commit, "HEAD"):
-            _ensure_head(s)
             return _push_documents(s, _documents(s), tip)
     if s.git.commit_or_none(s.head) is not None and s.git.is_ancestor(s.head, "HEAD"):
         # 手元は古いことがあるので、届いたかは送り先の HEAD で決める
         tip = tip if tip is not None else _tip(s)
-        if s.git.is_ancestor(s.head, tip):
+        if s.git.is_ancestor(s.head, tip) and not _differing(s, tip, _documents(s)):
             return f"{s.branch} は承認した HEAD を含むので、反映するものは無い"
     _check_merged(s, hub)
     _ensure_head(s)
@@ -309,18 +321,51 @@ def _documents(s: _Sync) -> list[_Doc]:
     return found
 
 
-def _entry_at(listing: Mapping[str, tuple[str, str, str]], dest: str) -> Optional[tuple[str, str, str]]:
-    """反映先のパスの項目。無ければ、同じ文書の旧い形のパスの項目（移行の前のコミットを新しい形のパスで照らすため）。"""
-    if dest in listing:
-        return listing[dest]
-    legacy = issue_docs.legacy_doc_path(issue_docs.dir_numbers(dest), posixpath.basename(dest))
-    return listing[legacy] if legacy in listing else None
+def _layout_view(s: _Sync, commit: str, files: Sequence[_Doc]) -> dict[str, tuple[str, str]]:
+    """`commit` の同期の対象の文書を、新しい配置に写した 反映先のパス → （モード, blob の ID）。三者の比べと反映する中身に使う。
+
+    新しい形の文書は一覧の値をそのまま使い、本文を読まない。旧い形の文書だけ、`migrate` と同じ変換（`migrated_path` による名前の
+    変更と、相対リンクの書き換え）を当てる。変換の組は 1 回の反映で 1 つで、作業場所の完了した移行の記録の組に、承認した HEAD で
+    選んだ旧い形の文書自身の組を足したもの。リンク先は `commit` 自身のツリーで解決する。変えた本文の blob の ID はプロセスの中で求める。
+    """
+    if commit in s.views:
+        return s.views[commit]
+    listing = _issue_listing(s, commit)
+    view: dict[str, tuple[str, str]] = {}
+    legacy: dict[str, tuple[str, str, str]] = {}  # 反映先 → （旧いパス, モード, blob の ID）
+    for doc in files:
+        source = (
+            doc.dest if doc.dest in listing else issue_docs.legacy_doc_path(issue_docs.dir_numbers(doc.dest), posixpath.basename(doc.dest))
+        )
+        if source in listing:
+            mode, _, oid = listing[source]
+            view[doc.dest] = (mode, oid)
+            if source != doc.dest and doc.dest.endswith(".md"):
+                legacy[doc.dest] = (source, mode, oid)
+    docs = command.issue_docs
+    if legacy and docs is not None:
+        pairs = (*docs.migration_pairs(s.root), *((d.source, d.dest) for d in files if d.source != d.dest))
+        oids = list(dict.fromkeys(oid for _, _, oid in legacy.values()))
+        texts = {oid: body.decode("utf-8", SURROGATE) for oid, body in zip(oids, s.git.blobs(*oids)) if body is not None}
+        existing = s.git.run("ls-tree", "-r", "-z", "--name-only", commit).split("\0")
+        changed = docs.relink({dest: texts[oid] for dest, (_, _, oid) in legacy.items() if oid in texts}, pairs, filter(None, existing))
+        for dest, text in changed.items():
+            body = text.encode("utf-8", SURROGATE)
+            new = _blob_id(body, len(legacy[dest][2]))
+            s.bodies[new] = body
+            view[dest] = (legacy[dest][1], new)
+    s.views[commit] = view
+    return view
+
+
+def _real(listing: Mapping[str, tuple[str, str, str]], path: str) -> Optional[tuple[str, str]]:
+    return (listing[path][0], listing[path][2]) if path in listing else None
 
 
 def _differing(s: _Sync, commit: str, files: Sequence[_Doc]) -> list[str]:
-    """`commit` の中身が承認した HEAD と違う反映先のパス。"""
-    now, approved = _issue_listing(s, commit), _issue_listing(s, s.head)
-    return [doc.dest for doc in files if now.get(doc.dest) != approved.get(doc.source)]
+    """`commit` の実際のツリーの反映先のパスの中身が、承認した HEAD の写しと違う反映先のパス（写さずに比べる）。"""
+    now, approved = _issue_listing(s, commit), _layout_view(s, s.head, files)
+    return [doc.dest for doc in files if _real(now, doc.dest) != approved.get(doc.dest)]
 
 
 def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tuple[str, str, dict[str, list[Any]]]:
@@ -338,9 +383,10 @@ def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tu
     local = s.git.rev_parse("HEAD")
     if dirty and not _resume_moved(s, files, local, dirty):
         raise _Stop("precondition", f"対象のファイルに未コミットの変更がある: {', '.join(sorted(dirty))}")
-    base, ours = _issue_listing(s, s.git.merge_base(local, s.head)), _issue_listing(s, local)
-    # 基点と手元の HEAD は、反映先のパスか同じ文書の旧い形のパスで照らす（旧い形の基点にある文書を移した手元の HEAD を独立した編集に数えない）
-    conflicts = [path for path in _differing(s, local, files) if _entry_at(ours, path) != _entry_at(base, path)]
+    # 三者は新しい配置に写して比べる（旧い形の基点にある文書を移した手元の HEAD と、移行で直した相対リンクを独立した編集に数えない）
+    approved, ours = _layout_view(s, s.head, files), _layout_view(s, local, files)
+    base = _layout_view(s, s.git.merge_base(local, s.head), files)
+    conflicts = [doc.dest for doc in files if ours.get(doc.dest) not in (approved.get(doc.dest), base.get(doc.dest))]
     if conflicts:
         raise _Stop("base_conflict", f"{s.branch} の側も変えていて、承認した中身と違う: {', '.join(conflicts)}")
     tip = tip if tip is not None else _tip(s)
@@ -377,7 +423,7 @@ def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[s
     )
     if pending is None or pending.get("to") != local or not isinstance(pending.get("from"), str):
         return False
-    approved = {doc.dest: _issue_listing(s, s.head)[doc.source] for doc in files}
+    approved = {dest: (mode, "blob", oid) for dest, (mode, oid) in _layout_view(s, s.head, files).items()}
     if any(path not in approved for path in dirty) or _differing(s, local, files):
         return False
     before = _issue_listing(s, pending["from"])
@@ -529,7 +575,12 @@ def _blob_id(data: bytes, length: int) -> str:
 
 
 def _check_outgoing(s: _Sync, files: Sequence[_Doc], tip: str, head: str) -> None:
-    found = outgoing_errors(s.git, tip, head, [doc.dest for doc in files])
+    docs = command.issue_docs
+    migration, faults = ([], []) if docs is None else docs.migration_commits(s.git, s.root, tip, head)
+    if faults:
+        raise _Stop("precondition", "作業場所の Issue の文書の移行のコミットを送れない: " + "; ".join(faults))
+    allowed = [path for doc in files for path in {doc.dest, doc.source}]  # 旧い形の文書は、反映のコミットが旧いパスを消す
+    found = outgoing_errors(s.git, tip, head, allowed, migration)
     if found:
         raise _Stop("refused", "手元のコミットを公開できないので送らない: " + "; ".join(found))
 
@@ -543,7 +594,8 @@ def _commit(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[str, A
     """
     made: Optional[str] = None
     if _differing(s, local, files):
-        if any(doc.source != doc.dest for doc in files):
+        approved = _issue_listing(s, s.head)
+        if any(doc.source != doc.dest or _real(approved, doc.source) != _layout_view(s, s.head, files)[doc.dest] for doc in files):
             made = _commit_moved(s, files, local, checked)
         else:
             dests = [doc.dest for doc in files]
@@ -562,15 +614,18 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[
     一時の索引を利用者の索引として扱い、worktree の全体を差分に数える。`git add` の形はパスごとの clean フィルターで本文を変え、
     承認したモードも入らない。HEAD は呼び出し元が解決した `local` を使い、索引と worktree は `_checkout_changed_paths` の 1 回でそろえる。
     """
-    approved = _issue_listing(s, s.head)
+    approved, ours = _layout_view(s, s.head, files), _issue_listing(s, local)
     entries = []
     for doc in files:
-        mode, _, oid = approved[doc.source]
+        mode, oid = approved[doc.dest]
         if mode not in REGULAR_MODES:
             raise _Stop("refused", f"承認した HEAD の {doc.source} が通常のファイルでない")
         entries.append(f"{mode} {oid}\t{doc.dest}\n")
+        if doc.source != doc.dest and doc.source in ours:  # 手元に残る旧いパスは同じコミットで消す
+            entries.append(f"0 {'0' * len(oid)}\t{doc.source}\n")
     head = local
     with tempfile.TemporaryDirectory() as tmp:
+        _write_bodies(s, [oid for oid in s.bodies if oid in {o for _, o in approved.values()}])
         scratch = _scratch_index(s, Path(tmp) / "index")
         # 環境変数を渡せるのは `run_bytes` の起動だけ（`run` は渡さず、利用者の索引を読み書きしてしまう）
         scratch.run_bytes("read-tree", head)
@@ -586,6 +641,15 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[
     # `_resume_moved` が跡を見分けてそろえ直す
     _checkout_changed_paths(s, head, new)
     return new
+
+
+def _write_bodies(s: _Sync, oids: Sequence[str]) -> None:
+    """写しで変えた本文を、パスごとのフィルターを当てずに blob にする（移行と同じ部品。git の起動は 1 回）。"""
+    docs = command.issue_docs
+    if not oids or docs is None:
+        return
+    if docs.raw_blobs(s.git, [s.bodies[oid] for oid in oids]) != list(oids):
+        raise _Stop("precondition", "変えた本文の blob の ID がプロセスの中で求めた値と違う")
 
 
 def _checkout_changed_paths(s: _Sync, old: str, new: str) -> None:

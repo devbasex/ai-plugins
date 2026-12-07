@@ -406,8 +406,9 @@ def write_blobs(git: Git, bodies: Sequence[bytes]) -> list[str]:
     return blob_ids(git, bodies, write=True)
 
 
-def blob_ids(git: Git, bodies: Sequence[bytes], *, write: bool) -> list[str]:
-    """本文の blob の ID を、git の 1 回の起動でまとめて求める。`write` のときだけオブジェクトとして書く（`--dry-run` では書かない）。"""
+def blob_ids(git: Git, bodies: Sequence[bytes], *, write: bool, filters: bool = True) -> list[str]:
+    """本文の blob の ID を、git の 1 回の起動でまとめて求める。`write` のときだけオブジェクトとして書く（`--dry-run` では書かない）。
+    `filters` が偽ならパスごとのフィルターも改行の変換も当てず、本文のバイト列をそのまま blob にする。"""
     if not bodies:
         return []
     with tempfile.TemporaryDirectory() as td:
@@ -416,7 +417,7 @@ def blob_ids(git: Git, bodies: Sequence[bytes], *, write: bool) -> list[str]:
             path = Path(td) / f"body-{i}"
             path.write_bytes(body)
             names.append(str(path))
-        flags = ("-w",) if write else ()
+        flags = (*(("-w",) if write else ()), *(() if filters else ("--no-filters",)))
         return git.run_bytes("hash-object", *flags, "--stdin-paths", stdin="\n".join(names).encode()).decode().split()
 
 
