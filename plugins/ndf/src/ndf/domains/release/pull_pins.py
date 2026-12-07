@@ -70,11 +70,14 @@ def fetch_pull(repo_git: git_mod.Git, remote: str, number: int) -> str:
     取得したコミットは、組み立てのマージのコミットが参照するまで参照を持たないが、`gc` が消すのは猶予（既定 2 週間）を過ぎたものだけである。
 
     `--porcelain` を知らない Git（2.41 未満）の代わりの経路も `git_remote.fetch_ref` が持つ（PR 5177 の r7-2）。
-    取得できない・SHA を読めなければ `GitError`、代わりの経路でも取得できなければ Git の要件を書いた `FetchUnsupported`。"""
+    取得できない・SHA を読めなければ `GitError`、代わりの経路でも取得できなければ Git の要件を書いた `FetchUnsupported`。
+    どちらの理由にも PR の番号（`#<番号>`）を載せる。止まりの理由から、どの PR を取得できなかったかを読めるようにするためである。"""
     try:
         return git_remote.fetch_ref(repo_git, remote, f"refs/pull/{int(number)}/head")
     except git_remote.FetchUnsupported as exc:
         raise FetchUnsupported(f"#{number} の HEAD: {exc}") from None
+    except git_mod.GitError as exc:
+        raise git_mod.GitError(f"#{number} の HEAD: {exc}") from None
 
 
 def _require_mergeable(got: Pull, production: str) -> None:
