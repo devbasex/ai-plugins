@@ -184,8 +184,7 @@ def _private_subdir(wd: worker_paths.WorkDir, name: str) -> Iterator[worker_path
     parent_id = os.fstat(wd.fd)
     key = (parent_id.st_dev, parent_id.st_ino, name)
     if made or _SYNCED is None or key not in _SYNCED:
-        with readable_dir(wd) as parent:
-            os.fsync(parent)
+        sync_dir(wd)
         if _SYNCED is not None:
             _SYNCED.add(key)
     with worker_paths.open_subdir(wd, name) as inner:
@@ -294,8 +293,7 @@ def save_record(main: Path, list_id: str, rows: Mapping[int, QuarantineRow]) -> 
             os.fsync(fd)
         finally:
             os.close(fd)
-        with readable_dir(wd) as folder:
-            os.fsync(folder)
+        sync_dir(wd)
 
 
 @contextlib.contextmanager
@@ -306,6 +304,12 @@ def readable_dir(wd: worker_paths.WorkDir) -> Iterator[int]:
         yield fd
     finally:
         os.close(fd)
+
+
+def sync_dir(wd: worker_paths.WorkDir) -> None:
+    """`wd` を fsync して、その中の名前の作成・変更・削除を残す（失敗は `OSError` のまま上げる）。"""
+    with readable_dir(wd) as fd:
+        os.fsync(fd)
 
 
 def put_row(main: Path, listed: Listed, row: QuarantineRow) -> QuarantineRow:

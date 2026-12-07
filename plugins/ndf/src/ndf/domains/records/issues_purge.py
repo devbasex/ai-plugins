@@ -160,7 +160,8 @@ def _keep(run: _Run, listed: Listed, row: QuarantineRow, state: str, reason: str
 
 
 def _unlink_checked(run: _Run, listed: Listed, row: QuarantineRow, wd: worker_paths.WorkDir, fd: int, broken: Callable[[], bool]) -> None:
-    """リースを持ったまま確かめて消す（確かめ → 「消す予定」の記録 → 通知と名前の確かめ → 削除 → リンクの数の確かめ）。"""
+    """リースを持ったまま確かめて消す（確かめ → 「消す予定」の記録 → 通知と名前の確かめ → 削除 → リンクの数の確かめ
+    → ディレクトリの同期 → 「消した」の記録）。"""
     assert row.purge_name is not None
     same, body = _verified_body(fd, row)
     if not same:
@@ -193,6 +194,9 @@ def _unlink_checked(run: _Run, listed: Listed, row: QuarantineRow, wd: worker_pa
         run.log(listed, row, issues_decide.J_REPLACED)
         run.put(listed, row, issues_decide.PRESERVED, _REPLACED)
         raise _Replaced(f"一覧 {listed.list_id} の行 {row.index}: 消す直前に削除用の名前が差し替わった。退避の記録を確かめる")
+    # 名前の削除をディスクへ残してから「消した」と記録する（電源断で退避先のファイルが再び現れても、削除済みと記録しない）。
+    # 同期に失敗したら `OSError` のまま止まり、行は「削除中」と「消す予定」の記録のまま残って、次の実行が現物で決め直す
+    issues_quarantine.sync_dir(wd)
     run.log(listed, row, issues_decide.J_DONE)
     run.put(listed, row, issues_decide.PURGED)
 
@@ -375,8 +379,8 @@ def _is_due(run: _Run, listed: Listed, repo_id: str) -> bool:
         waiting = row.state == issues_decide.VERIFIED and not row.tried and listed.approval is not None
         if waiting or row.state == issues_decide.PURGING or row.unnotified:
             return True
-        if row.state == issues_decide.PENDING and _ids(run, listed, row)[0] is not None:
-            return True  # 退避で移した直後に止まった行。退避先と戻す手順を届ける
+        if _unfinished(run, listed, row):
+            return True  # 退避で移した直後か、元へ戻す途中で止まった行。文書の場所と続きのコマンドを届ける
     return bool(_unrecorded_ids(run, listed, repo_id)) or _disposal(run, listed, repo_id) == issues_decide.REMOVE
 
 
@@ -443,7 +447,7 @@ def _report(run: _Run, lists: Sequence[tuple[Listed, str]], stop: Optional[tuple
     items: dict[Any, dict[str, Any]] = {(listed.list_id, row.index): issues_quarantine.item(listed, row) for listed, row in unnotified}
     if run.background:
         unread = {k: v for k, v in run.items.items() if v.get("reason") == issues_conditions.UNREADABLE}
-        unread.update(_moved_pending(run, lists))
+        unread.update(_unfinished_items(run, lists))
         unread.update(run.unknown)
         items.update({k: v for k, v in unread.items() if k not in run.delivered})
     else:
@@ -639,19 +643,29 @@ def _finish(run: _Run, listed: Listed, repo_id: str) -> None:
     _dispose(run, listed, repo_id)
 
 
-def _moved_pending(run: _Run, lists: Sequence[tuple[Listed, str]]) -> dict[tuple[str, int], dict[str, Any]]:
-    """記録が「退避前」のまま、退避先に文書がある行（退避で移した直後に止まった行）。退避先と元へ戻す手順を載せる。"""
+def _unfinished(run: _Run, listed: Listed, row: QuarantineRow) -> bool:
+    """途中で止まった操作の続きを利用者が打つ必要のある行か。
+
+    元へ戻す途中で止まった行（`restoring`。文書は退避先か、既に元のパスにある）と、記録が「退避前」のまま退避先に文書がある行
+    （退避で移した直後に止まった行）である。"""
+    if issues_decide.restoring(row):
+        return True
+    return row.state == issues_decide.PENDING and _ids(run, listed, row)[0] is not None
+
+
+def _unfinished_items(run: _Run, lists: Sequence[tuple[Listed, str]]) -> dict[tuple[str, int], dict[str, Any]]:
+    """`_unfinished` の行の結果。戻す途中の行には続きから戻すコマンドを、退避で移した直後の行には退避先と戻す手順を載せる。"""
     out = {}
     for listed, _ in lists:
         for row in listed.rows.values():
-            if row.state == issues_decide.PENDING and _ids(run, listed, row)[0] is not None:
+            if _unfinished(run, listed, row):
                 out[(listed.list_id, row.index)] = issues_quarantine.item(listed, row, moved=True)
     return out
 
 
 def _left_items(run: _Run, lists: Sequence[tuple[Listed, str]]) -> list[dict[str, Any]]:
-    """この実行で進めた行と、退避先に残した行・見つからなかった行・NDF が作ったと分からず残した名前。"""
-    items = {**_moved_pending(run, lists), **run.items}
+    """この実行で進めた行と、退避先に残した行・見つからなかった行・途中で止まった操作の行・NDF が作ったと分からず残した名前。"""
+    items = {**_unfinished_items(run, lists), **run.items}
     for listed, _ in lists:
         for row in listed.rows.values():
             if row.state in _REPORTED or row.state == issues_decide.VERIFIED:

@@ -614,6 +614,11 @@ def test_purge_of_one_sprint_reads_only_its_lists_and_its_answers_once(sandbox: 
     assert asked == [sandbox.sprint] and len(loaded) == 2 and len(built) == 2
 
 
+def _empty(wd: worker_paths.WorkDir) -> bool:
+    with issues_quarantine.readable_dir(wd) as fd:
+        return not os.listdir(fd)
+
+
 def _stop_at(monkeypatch: pytest.MonkeyPatch, point: str) -> None:
     """削除の途中の 1 点で 1 回だけ止める。"""
     stopped: list[bool] = []
@@ -632,6 +637,9 @@ def _stop_at(monkeypatch: pytest.MonkeyPatch, point: str) -> None:
         monkeypatch.setattr(issues_quarantine, "append_journal", once(journal, lambda a, k: a[1]["kind"] == "planned"))
     elif point == "done":
         monkeypatch.setattr(issues_quarantine, "append_journal", once(journal, lambda a, k: a[1]["kind"] == "done"))
+    elif point == "sync":
+        # 消した直後の、空になった退避先のディレクトリの同期で止める（「消した」は記録しない）
+        monkeypatch.setattr(issues_quarantine, "sync_dir", once(issues_quarantine.sync_dir, lambda a, k: _empty(a[0])))
     elif point == "purged":
         save = issues_quarantine.save_record
         monkeypatch.setattr(issues_quarantine, "save_record", once(save, lambda a, k: any(r.state == "purged" for r in a[2].values())))
@@ -646,6 +654,7 @@ def _stop_at(monkeypatch: pytest.MonkeyPatch, point: str) -> None:
     [
         ("planned", ["planned", "done"], "purged"),
         ("done", ["planned", "unconfirmed"], "missing"),
+        ("sync", ["planned", "unconfirmed"], "missing"),
         ("purged", ["planned", "done"], "purged"),
         ("event", ["planned", "done"], "purged"),
         ("dispose", ["planned", "done"], "purged"),
@@ -726,3 +735,37 @@ def test_purge_uses_the_inherited_lock_descriptor_only_for_the_list_lock(sandbox
     assert _categories(_purge(sandbox, lock_fd=held)) == ["purged"]
     with pytest.raises(OSError):
         os.fstat(held)  # 終えるときに閉じる
+
+
+def test_restore_stopped_before_syncing_the_move_reports_the_row_and_finishes_on_the_next_restore(
+    sandbox: Sandbox,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """元のパスへ移した後、ディレクトリの同期の前に止まった行は「戻した」と記録せず、削除の結果と背景の報告に続きのコマンドを載せる。"""
+    rel = sandbox.memo()
+    list_id = _quarantined(sandbox, rel)
+    origin = sandbox.root / rel
+    real = issues_quarantine.sync_dir
+
+    def fail_at_origin(wd: worker_paths.WorkDir) -> None:
+        if origin.exists() and os.fstat(wd.fd).st_ino == os.stat(origin.parent).st_ino:
+            raise OSError(errno.EIO, "stop")
+        real(wd)
+
+    with monkeypatch.context() as m:
+        m.setattr(issues_quarantine, "sync_dir", fail_at_origin)
+        stopped = issues_cleanup.restore_row(list_id, 0, _ORDER, st=sandbox.st, main_dir=sandbox.root)
+    assert stopped["status"] == "stopped" and origin.read_text(encoding="utf-8") == "memo\n"
+    [row] = sandbox.record(list_id)
+    assert row["state"] != "restored" and row.get("restore_id") is not None
+    sandbox.end()
+    assert issues_purge.due_lists(sandbox.st, sandbox.root) == [sandbox.sprint]
+    _purge(sandbox, report_file=True)
+    [report] = sandbox.reports()
+    got = _purge(sandbox, sandbox.sprint)
+    for item in (report["items"][0], got["items"][0]):
+        assert (item["category"], item["reason"]) == ("restoring", "restore_unfinished")
+        assert shlex.split(item["restore"].rsplit(": ", 1)[1])[-8:-4] == ["--list", list_id, "--row", "0"]
+    assert sandbox.list_file(list_id).exists()
+    restored = issues_cleanup.restore_row(list_id, 0, _ORDER, st=sandbox.st, main_dir=sandbox.root)
+    assert restored["items"][0]["category"] == "restored" and sandbox.record(list_id)[0]["state"] == "restored"

@@ -282,14 +282,19 @@ def _make_origin(root: Path, rel: str, root_id: tuple[int, int]) -> Iterator[tup
     """元のパスの親のディレクトリを、根から 1 つずつリンクをたどらずに開く。片付けで消えた親は開いた親の記述子から作り直す。
 
     開いた根が `root_id`（確かめた作業場所）でなければ `EntryError`。途中がリンクかディレクトリでなくても `EntryError`
-    （名前を根から解き直さないので、途中を差し替えられても別の場所へ移さない）。"""
+    （名前を根から解き直さないので、途中を差し替えられても別の場所へ移さない）。作ったディレクトリは、作るたびに親を fsync する。"""
     parts = PurePosixPath(rel).parts
     with contextlib.ExitStack() as stack:
         wd = stack.enter_context(worker_paths.open_resolved(root))
         worker_paths.check_dir_id(wd, root_id)
         for name in parts[:-1]:
-            with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 既にあれば開く側でリンクでないことを確かめる
+            try:
                 os.mkdir(name, dir_fd=wd.fd)
+            except FileExistsError:  # noqa: NDF401 ファイル: 既にあれば開く側でリンクでないことを確かめる
+                pass
+            else:
+                # 作ったディレクトリの名前を、文書を移す前に親へ残す（電源断で戻した文書ごと見えなくならないように）
+                issues_quarantine.sync_dir(wd)
             wd = stack.enter_context(worker_paths.open_existing_subdir(wd, name))
         yield wd, parts[-1]
 
@@ -347,7 +352,7 @@ def _held_document(quarantine: worker_paths.WorkDir, row: QuarantineRow) -> Opti
     return None
 
 
-def _confirm_returned(run: _Run, row: QuarantineRow) -> QuarantineRow:
+def _confirm_returned(run: _Run, row: QuarantineRow, quarantine: worker_paths.WorkDir) -> QuarantineRow:
     """退避先に文書が無いとき、前の実行が記録した戻す予定のファイルが元のパスにあれば、戻した記録だけを直す。
 
     予定の記録が無い・元のパスのファイルの識別か中身が予定と違えば、戻したとは数えずに `precondition`（同じ内容のファイルを
@@ -357,6 +362,8 @@ def _confirm_returned(run: _Run, row: QuarantineRow) -> QuarantineRow:
             here = None if found is None else issues_quarantine.read_digest(*found)
         same_body = here is not None and here[0] == (row.held_sha256 or row.sha256)
         if same_body and here is not None and (here[1].st_dev, here[1].st_ino) == row.restore_id:
+            # 前の実行が移した後、同期の前に止まったかもしれない。移動元と移動先を同期してから戻した記録を書く
+            _sync_moved(run, row, quarantine)
             return _put(run, row, issues_decide.RESTORED, _BY_USER)
     raise issues_ask.AskError("precondition", f"行 {row.index} の文書が退避先に無い（{row.state}）。何も動かしていない")
 
@@ -371,7 +378,7 @@ def _return_quarantined(run: _Run, row: QuarantineRow) -> QuarantineRow:
     with issues_quarantine.open_record_dir(run.main, run.listed.list_id, row.index) as quarantine:
         held = _held_document(quarantine, row)
         if held is None:
-            return _confirm_returned(run, row)
+            return _confirm_returned(run, row, quarantine)
         name, ident = held
         staged = name if name == row.restore_name else issues_quarantine.new_restore_name()
         row = _put(run, row, row.state, row.reason, restore_id=ident, restore_name=staged)
@@ -394,15 +401,30 @@ def _publish(
     """戻す前の名前（`names` の 1 つ目）で確かめた文書を元のパスへ出す。出せなければ（元のパスに別のファイルがある・途中が
     リンクなど）、文書を退避先の元の名前（`names` の 2 つ目）へ戻してから、例外をそのまま上げる。"""
     staged, name = names
+    moved = False
     try:
         with _make_origin(run.root, row.path, root_id) as origin:
             rename_noreplace(quarantine, staged, origin[0], origin[1])
+            moved = True
             _check_moved(staged, origin, ident, row)
+            # 戻した記録を書く前に、移動先と移動元のディレクトリを同期する。失敗したら記録は戻す途中のまま残り、
+            # 打ち直した `restore` が元のパスのファイルを確かめ、同期し直してから戻した記録を書く（`_confirm_returned`）
+            issues_quarantine.sync_dir(origin[0])
+            issues_quarantine.sync_dir(quarantine)
     except (OSError, worker_paths.EntryError):
-        if staged != name:
+        if staged != name and not moved:
             with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 戻せなければ戻す前の名前のまま残り、次の実行が見つける
                 rename_noreplace(quarantine, staged, quarantine, name)
         raise
+
+
+def _sync_moved(run: _Run, row: QuarantineRow, quarantine: worker_paths.WorkDir) -> None:
+    """元のパスへ移した文書の、移動先（元のパスの親）と移動元（退避先）のディレクトリを同期する。失敗は `OSError` のまま上げる。"""
+    with _open_origin(run.root, row.path) as found:
+        if found is None:
+            raise FileNotFoundError(f"元のパス {row.path} の親のディレクトリが無い")
+        issues_quarantine.sync_dir(found[0])
+    issues_quarantine.sync_dir(quarantine)
 
 
 def _unstage(quarantine: worker_paths.WorkDir, staged: str, name: str, row: QuarantineRow) -> NoReturn:
