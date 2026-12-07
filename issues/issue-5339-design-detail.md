@@ -78,7 +78,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/relay/wrapper_update.py` | 変更 | 更新の手と記録 | `plugin_update` | `UpdateSteps` | `_update_plugin`・`_log_update`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/plugin_update.py` | 変更 | 更新のコマンドと共有の結果 | — | `Updater`・`InstallKey`（新設）・モジュール | `Updater.__call__`・`Updater._update`（変更）、`read_shared`・`write_shared`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/handoff_index.py` | 新設 | 引継ぎ文書の登録と、ラッパーの 1 行の書き込み | `signals`・`blocks`・`records/handoff_decide` | `Entry`・モジュール | `register`・`lookup`・`verify`・`resume_command`・`write_wrapper_line`・`transfer`・`drop`・`sweep`・`doc_lock` |
-| `plugins/ndf/src/ndf/domains/relay/pending_input.py` | 新設 | 渡していない入力の保存・移し・受理の記録 | `signals` | `Pending`・`Item`・`PendingError`・モジュール | `valid_session_id`・`locked`・`save`・`open_for`・`merge`・`move`・`mark_sent`・`write_accepted`・`accepted`・`settle`・`drop`・`drop_work`・`sweep_expired`・`show` |
+| `plugins/ndf/src/ndf/domains/relay/pending_input.py` | 新設 | 渡していない入力の保存・移し・受理の記録 | `signals` | `Pending`・`Item`・`PendingError`・モジュール | `valid_session_id`・`locked`・`save`・`open_for`・`merge`・`move`・`mark_sent`・`mark_unknown`・`write_accepted`・`accepted`・`settle`・`drop`・`retry`・`drop_work`・`sweep_expired`・`show` |
 | `plugins/ndf/src/ndf/domains/relay/notice.py` | 変更 | カットポイントの知らせと、バージョンの知らせの保存 | `signals` | `Notice`・モジュール | `lines`（変更）、`save_version`・`take_version`（新設） |
 | `plugins/ndf/src/ndf/domains/hooks/guards/turn.py` | 変更 | 利用者の入力で数え手を数え直す。受理の記録とバージョンの知らせ | `pending_input`・`notice` | モジュール | `check`（変更）、`_accept`・`_version_context`（新設） |
 | `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | `handoff check` が通った文書を登録する | `relay/handoff_index` | モジュール | `_handoff`（変更） |
@@ -112,7 +112,7 @@ plugins/ndf/
 | --- | --- |
 | `plugins/ndf/skills/development-workflow/references/context-window.md` | 「起動し直しの経路」を新設し、設計書の「場面ごとの経路」の 2 つの表を置く。カットポイントで切る理由は、2 つの値（判断開始の値と運用上限）を定めるセクションへ移す。カットポイントの手順を「`ndf relay context resolve` の `metrics.over` が真なら `ndf-next`、偽なら引継ぎ文書を更新して `check` を通し、次の工程へ進む。ランタイムが Claude Code でなければ読まずに切る」にする |
 | `plugins/ndf/skills/restart/SKILL.md` | `ndf relay notice` の `metrics.reopen` と `ndf relay context resolve` の `metrics.over` を読んで、`ndf-resume` か `ndf-next` を出す。どちらでも先に引継ぎ文書を更新して `check` を通す（文書を持てない会話は除く）。内側で文脈を捨てる手段は足さない（決定 15） |
-| `relay.md`・`relay-accounts.md`・`relay-background.md`・`handoff.md`・`parallel.md`・`waiting.md`・`asking.md`・`development-workflow/SKILL.md` | 基準の本文を消してリンクにする。`relay.md` に `ndf-resume`・`resume.json`・戻りの 1 行・確認待ち・`pending show / drop` を足す。`handoff.md` の「書く・消すのは conductor だけ」に、ラッパーの印の付いた 1 行の例外を足す（決定 12）。`parallel.md` は行を増やさず、500 行のまま直す |
+| `relay.md`・`relay-accounts.md`・`relay-background.md`・`handoff.md`・`parallel.md`・`waiting.md`・`asking.md`・`development-workflow/SKILL.md` | 基準の本文を消してリンクにする。`relay.md` に `ndf-resume`・`resume.json`・戻りの 1 行・確認待ち・`pending show / drop / retry` を足す。`handoff.md` の「書く・消すのは conductor だけ」に、ラッパーの印の付いた 1 行の例外を足す（決定 12）。`parallel.md` は行を増やさず、500 行のまま直す |
 | `glossary.md`（Skill の側と `docs/`）・`docs/glossary/glossary.json`・`ndf-relay.md`・`ndf-context.md` | 設計書の「用語」の表のとおり足すか、意味を変える |
 
 ### 異常系の処理
@@ -529,7 +529,7 @@ plugins/ndf/
 
 - `_accept`
   - 事前条件: 受理の環境変数（`signals.launch_env` が入力を渡す起動でだけ渡す）がある。値は起動の ID と、渡す予定の入力の SHA-256 の組である
-  - 予定の SHA-256 は、ラッパーが子を起動する前に決める。対象は実際に渡す本文（バージョンの知らせの 1 行と、中継が送った入力の印を足した後）である。同じ値を保存の `sent` にも書く。API キーの子へ後から端末で送る入力も、起動の前に本文が決まっているので、同じく起動の前に決める
+  - 予定の SHA-256 は、ラッパーが子を起動する前に決める。対象は実際に渡す本文（バージョンの知らせの 1 行と、起動の ID の 1 行（下の「受理の記録が無いときの扱い」）を足した後）である。同じ値を保存の `sent` にも書く。API キーの子へ後から端末で送る入力も、起動の前に本文が決まっているので、同じく起動の前に決める
   - 事後条件: 予定と一致しない入力（API キーの子で、保留した入力より先に利用者が打った入力など）は、記録を書かずに通す。受理の記録を確定させるのは、予定と一致した最初の入力だけで、確定した後は書き換えない
   - 副作用: `pending_input.write_accepted`
 - `_version_context`
@@ -556,15 +556,57 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 
 #### 受理の記録が無いときの扱い
 
-次の起動が `sent` のある保存を読み、`sent` の起動の受理の記録が無く、その起動の子もラッパーも終わっているときは、ラッパーの `_sent_status`（`wrapper_resume.py`、新設。`(self, p: Pending) -> str`）で次のように分ける。`_carry_to`・`_first_route`・`_on_fallback` は、保存した入力を送る前にこれを呼ぶ。
+受理の記録が無い入力は、会話の記録で照合し、送った起動を特定でき、記録がそろっているときだけ、受理済みか未送達かを決める。どちらとも決められなければ「受理が不明」とし、自動では再送も削除もしない。
+
+**照合を始める条件**: 保存の `sent` の起動に受理の記録が無く、次のどちらかに当たるとき、ラッパーの `_sent_status`（`wrapper_resume.py`、新設。`(self, p: Pending) -> str`）で照合する。どちらにも当たらなければ、送達の途中として送らない（設計書の「送達の途中」）。
+
+| 場合 | 条件 | 理由 |
+| --- | --- | --- |
+| 自分の子を復旧する | `sent` の起動が、このラッパーが起動したセグメントで、その子の終了をこのラッパーが見た | `_on_fallback` は子が終わった直後に同じラッパーで動く。ラッパー自身が動いていることを理由に、送達の途中としない |
+| 別のラッパーの起動 | `sent` の起動の子と、それを起動したラッパーの両方が終わっている | 別のラッパーが動いている間は、そのラッパーが送達を引き受けている |
+
+`_carry_to`・`_first_route`・`_on_fallback` は、保存した入力を送る前にこれを呼ぶ。
+
+**送った起動を特定する印**: 時刻と SHA-256 だけでは、同じ会話を開いた別の起動が後から送った同じ文と見分けられない。そこで、ラッパーは入力を渡す起動で、最初の入力の末尾に起動の ID の 1 行（`ndf-relay-launch: <起動の ID>`）を足す。予定の SHA-256 と `sent` の SHA-256 は、この 1 行を含めた本文から求める。別の起動が送った同じ文は起動の ID が違うので、SHA-256 も一致しない。
+
+**記録がそろっているかの確かめ**: 送る前に、`sent` へ会話の記録の大きさ（`transcript_offset`。バイト数）を書く。照合では、その位置から末尾までを読む。次の 3 つがすべて成り立つときだけ「記録がそろっている」とする。
+
+- ファイルの大きさが `transcript_offset` 以上である（記録が差し替えられていない）
+- その位置から末尾までのすべての行を JSON として読め、ファイルが改行で終わっている（末尾が欠けていない）
+- `sent` の起動の子の終了が、ラッパーのログ（`log.jsonl` の終了の行）に残っている（終了までの記録である）
 
 | 会話の記録の様子 | 区分 | 扱い |
 | --- | --- | --- |
-| `sent` の起動の時刻より後に、`sent` の SHA-256 と同じ利用者の発言が載っている | 受理済み | 再送しない。回答なら `entered` を書き、それから保存を消す |
-| 会話の記録を読め、`sent` の起動の時刻より後に同じ発言が無い | 未送達 | 送っていないものとして渡し直す |
-| 会話の記録が無い・読めない・`sent` に時刻が無い | 受理が不明 | 自動で再送も削除もしない。保存を残し、ログと `ndf-relay:` の 1 行で、`ndf relay pending show` で中身を見て `pending drop` するか、入力を手で送り直すかを決めるよう伝える。レーンではオーガナイザーへ知らせる |
+| `transcript_offset` より後に、`sent` の起動の ID の 1 行を含み、`sent` の SHA-256 と同じ利用者の発言がある | 受理済み | 再送しない。回答なら `entered` を書き、それから保存を消す |
+| 記録がそろっていて、上の発言が無い | 未送達 | 送っていないものとして渡し直す |
+| 上のどちらでもない（記録が無い・途中までしか読めない・解析できない行がある・終了の行が無い・`sent` に `transcript_offset` が無い） | 受理が不明 | 下の「受理が不明のときの起動」に従う |
 
-受理が不明な入力を自動で送らないのは、1 回打った指示が 2 回実行される方が、利用者が送り直す手間より戻しにくいためである。
+受理が不明な入力を自動で送らないのは、1 回打った指示を 2 回実行する方が、利用者が送り直す手間より戻しにくいためである。
+
+**受理が不明のときの起動**: 受理が不明になった保存は、入力を除いて起動を続け、レーンを止めない。保存は残り、渡すはずだった入力は利用者かオーガナイザーが解決するまで送らない。
+
+- 最初に受理が不明と決めたときに、保存の `sent` に `unknown_at` を書く。ログと `ndf-relay:` の 1 行で知らせ、レーンではオーガナイザーへ知らせる。知らせは `unknown_at` を書いたときの 1 回だけにする
+- `unknown_at` のある保存は、次の起動からは照合せず、知らせも出さず、送らない。そのため、同じ保存で照合と知らせを繰り返さない
+- 回答が待っているときは、質問の ID ごとの `answer-result.json` に結果 `unknown` を書く。`ndf relay answer` は 30 秒を待たずに、受理が不明であることを返す
+- 保存に中止の指示があるときは、起動しない。中止が実行されたかが分からないまま作業を進めないためである。`ndf-relay:` の 1 行を出して `precondition` で止まり、保存を残す
+
+入力を除いて起動するときの最初の入力は、次の表で決める。
+
+| 呼び出し元と経路 | 最初の入力 |
+| --- | --- |
+| `_first_route` の `restart` で内側 | 決定 13 の続きの文 |
+| `_first_route` の `restart` で超過 | 引継ぎのリクエスト（通常と同じ） |
+| `_first_route` の `continue` | 渡された入力だけ（会話の選び方は通常と同じ） |
+| `_first_route` の `confirm` | 送らない（確認の画面で選ぶだけ） |
+| `_on_fallback` | 再開コマンドと、条件を満たせば現在地を確かめる 1 文だけ |
+| `_carry_to`（`ndf-next` の切り替え） | `ndf-next` の中身だけ。保存は移さず、切り替え元の会話に残す |
+
+**利用者とオーガナイザーが解決する操作**: 知らせの 1 行は次の手順を案内する。どちらのコマンドも、`pending show` で見た `sent` の起動の ID を `--sent` で渡し、保存の `sent` がまだその起動を指しているときだけ実行する。確かめた後に保存が変わっていれば、何もせずに `sent_changed` を返す。
+
+| 判断 | 操作 | 結果 |
+| --- | --- | --- |
+| 受理済みと判断した | `ndf relay pending drop <会話の ID> --sent <起動の ID>` | 保存と受理の記録を消す |
+| 再送すると判断した | `ndf relay pending retry <会話の ID> --sent <起動の ID>` | 保存の `sent` を消し、送っていない状態に戻す。次の起動が通常の経路で送り、受理を確かめてから保存を消す。利用者が入力を手で打ち直す必要は無い |
 
 ### 単体テストの観点
 
@@ -573,7 +615,8 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_accept` | 予定と一致した入力で記録が書かれる | 予定と違う入力が先に届いても記録を確定させず、後から届いた予定の入力で記録が書かれる。記録の確定の後は書き換えない。環境変数が無ければ何もしない | 予定の入力で書けないと `deny`。予定と違う入力は書けなくても通す |
-| `_sent_status` | 会話の記録に同じ発言があれば受理済みで再送しない | 記録を読めて発言が無ければ未送達で渡し直す | 記録が無い・読めないと受理が不明で、再送も削除もしない |
+| `_sent_status` | 起動の ID の 1 行と SHA-256 が一致する発言があれば受理済みで再送しない。記録がそろっていて発言が無ければ未送達で渡し直す | 自分の子の終了を見た同じラッパーは、自分が動いていても照合する。別のラッパーが動いている起動は照合せず送らない | 同じ会話を開いた別の起動が同じ文を送っていても受理済みにせず、`entered` も書かない。途中まで読める記録（末尾が改行で終わらない・解析できない行がある・終了の行が無い・大きさが `transcript_offset` より小さい）は受理が不明で、再送も削除もしない |
+| 受理が不明のときの起動 | 上の表の経路ごとの最初の入力で起動し、保存を残す。`unknown_at` を書いて 1 回だけ知らせる。回答は `unknown` を書く | 2 回目の起動では照合も知らせもしない | 中止の指示を含む保存では起動せず `precondition` で止まる |
 | `_version_context` | 一致する保存で 1 行を添えて消す | 2 回目の入力では添えない | 別の会話の保存では添えない。読めなくても入力を止めない |
 
 ## 引継ぎ文書の登録
@@ -670,15 +713,17 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | `open_for` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, work: Optional[str]) -> Optional[Pending]` | 開く会話のファイルだけを引き、`moving`・`forwarded` なら移しの続きを終えて、入力を持つ本体を返す |
 | `merge` | `pending_input.py` | 新設 | `(saved: Sequence[Item], fresh: Sequence[Item]) -> tuple[list[Item], list[Item]]` | 重なりの表で送る入力と捨てる入力を決める（純粋な関数） |
 | `move` | `pending_input.py` | 新設 | `(state_dir: Path, src: str, dst: str, work: Optional[str]) -> Optional[Pending]` | 手順 1〜4 で切り替え先へ移す |
-| `mark_sent` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, launch: str, digest: str, now: float) -> bool` | ロックの中で `sent` を書く。ほかの動いている起動が引き受けていれば偽 |
+| `mark_sent` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, launch: str, digest: str, transcript_offset: Optional[int], now: float) -> bool` | ロックの中で `sent`（起動の ID・時刻・SHA-256・送る前の会話の記録の大きさ）を書く。ほかの動いている起動が引き受けていれば偽 |
+| `mark_unknown` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, launch: str, now: float) -> bool` | ロックの中で、`sent` がまだ `launch` を指していれば `unknown_at` を書く。既にあれば書き換えずに偽（知らせを 1 回にする） |
+| `retry` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, sent: str) -> str` | ロックの中で `sent` がまだ `sent` の起動を指していれば、`sent` を消して送っていない状態に戻す。違えば `sent_changed` |
 | `write_accepted` | `pending_input.py` | 新設 | `(state_dir: Path, launch: str, digest: str, expected: str, now: float) -> bool` | `digest` が予定の `expected` と一致するときだけ受理の記録を書く（一致しないか、既にあれば書き換えずに偽） |
 | `accepted` | `pending_input.py` | 新設 | `(state_dir: Path, launch: str, digest: str) -> bool` | 起動の ID と SHA-256 が一致する受理の記録があるか |
 | `settle` | `pending_input.py` | 新設 | `(state_dir: Path, p: Pending) -> None` | 受理の後に、本体と `from` の元と受理の記録を消す |
-| `drop` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, alive: Callable[[str], bool], work: Optional[str] = None) -> str` | 指定の会話の保存を消す。動いている起動が引き受けていれば `in_use`。`work` を渡したら、会話のロックの中で保存の `work` と照合し、違えば消さずに `work_mismatch` を返す |
+| `drop` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, alive: Callable[[str], bool], work: Optional[str] = None, sent: Optional[str] = None) -> str` | 指定の会話の保存を消す。動いている起動が引き受けていれば `in_use`。`work` を渡したら、会話のロックの中で保存の `work` と照合し、違えば消さずに `work_mismatch` を返す。`sent` を渡したら、保存の `sent` がまだその起動を指しているときだけ消し、違えば `sent_changed` を返す |
 | `drop_work` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, work: str) -> bool` | 作業の完了で、その作業のファイルを消す。`drop(…, work=work)` と同じく、ロックの中で作業を照合してから消す |
 | `sweep_expired` | `pending_input.py` | 新設 | `(state_dir: Path, now: float, days: float) -> int` | 期限を過ぎた保存と受理の記録を消す |
 | `show` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str) -> Optional[Pending]` | 本文を含めて返す（`pending show` 用） |
-| `_pending` | `relay/cli.py` | 新設 | `(args: argparse.Namespace) -> int` | `pending show / drop` の結果 JSON を出す |
+| `_pending` | `relay/cli.py` | 新設 | `(args: argparse.Namespace) -> int` | `pending show / drop / retry` の結果 JSON を出す |
 | `_on_answer`・`_note_answer` | `wrapper_answer.py` | 変更 | シグネチャは変えない | `entered` を書くのを、会話の開始の記録ではなく `_delivered`（保留の解除と受理）で決める。受理の前に子が終わったら `failed` を書かずに保存へ残す |
 | `_delivered` | `wrapper_resume.py` | 新設 | `(self, sec: Section) -> bool` | `sec.held is None` かつ `accepted(sec.launch, sec.sent_digest)` |
 | `_settle_delivered` | `wrapper_resume.py` | 新設 | `(self, sec: Section) -> None` | 回答なら `entered` を書き、その後に `settle` を呼ぶ |
@@ -701,7 +746,8 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | `mark_sent` | 別の起動が引き受け中 | 同じ会話を 2 つ開いた | `sent` の起動の子かラッパーが動いている | 保存した入力を送らず、新しい入力だけで続ける | 無し | 引き受けた起動が受理を確かめる |
 | `drop` | 使用中 | 動いている起動が引き受けた | 同上 | 消さずに `in_use` | 結果 JSON | 終わってから打ち直す |
 | `drop` | 作業が違う | 耐久ワークフローが一覧を読んだ後に、同じ会話へ別の作業の保存が書かれた | ロックの中での `work` の比較 | 消さずに `work_mismatch` | 結果 JSON | 別の作業の保存は、その作業の完了か期限で消える |
-| `_note_answer` | 受理の前に子が終わった | 確認の画面・起動の失敗 | 子の生き死に | 結果を書かずに保存へ残す（次の起動で渡し直す） | `ndf relay answer` は 30 秒の待ちで結果が無いと返す | 次の起動が渡し直す |
+| `_note_answer` | 受理の前に子が終わった | 確認の画面・起動の失敗 | 子の生き死に | 結果を書かずに保存へ残す（次の起動で渡し直す） | `ndf relay answer` は 30 秒の待ちで結果が無いと返す | 次の起動が `_sent_status` で照合してから渡し直す |
+| `_note_answer` | 受理が不明 | hook の時間切れの後、会話の記録で照合できない | `_sent_status`（上の「受理の記録が無いときの扱い」） | `answer-result.json` に `unknown` を書き、保存を残す | `ndf relay answer` は受理が不明であることを返す | 利用者かオーガナイザーが `pending drop` か `pending retry` で解決する |
 
 ### 分岐の条件と結果
 
@@ -765,6 +811,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | `merge` | ほかは保存が先 | 中止が保存と新しい入力のどちらにあっても中止だけ | 同じ質問への回答で両方を送らない |
 | `move` | 手順 1〜4 で入力が 1 か所 | 各手順の後で終わらせても次の起動が続ける | 端末で `work` が `null` のまま |
 | `mark_sent`・`accepted` | 受理の記録で再送しない | 別の起動の同じ文で受理にしない | 送達の途中の起動の入力を再送しない |
+| `retry`・`drop`（`--sent`） | `retry` で `sent` が消え、次の起動が通常の経路で送る。`drop` で保存が消える | 見た後に `sent` が別の起動へ変わっていれば `sent_changed` で何もしない | `unknown_at` は `mark_unknown` で 1 回だけ書かれる |
 | `drop`・`sweep_expired` | 消える | `pending_days` ちょうど | 使用中は消さない。`work` を渡した `drop` は、保存の作業が違えば消さない。会話を開く起動は全体を読まない |
 | `_note_answer` | 受理の記録の後に `entered` | SessionStart → 確認の画面 → 受理の順でも受理の後 | 開始の記録・確認待ちの解除だけで書かない。API キーの子は保留を送り終えるまで書かない |
 
@@ -837,7 +884,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | `restart` | `hub.py` | 変更 | シグネチャは変えない | 直前の会話の ID があれば、要求の ID を振って `reopen.json`（`why: restart`）を書き、その ID をラッパーの引数に渡して起動する。`confirm_choice` があれば、`reopen.lock` の中で `_confirm_matches` を確かめ、一致したときだけ `why: confirm` で書く。要求の ID は、呼び出し元が `--request` で渡せばそれを使う（確認の予約の ID。下の「レーンの起動」） |
 | `spawn` | `hub.py` | 変更 | シグネチャは変えない | 要求の `continue_conversation` と `work` を、要求の ID ごとの `reopen.json`（`why: continue`）に書く。作業ごとの保存の会話から前の作業の会話の ID を `carried` に入れる |
 | `write_reopen`・`take_reopen` | `signals.py` | 新設 | `(directory: Path, request: str, payload: Mapping[str, Any]) -> None` / `(directory: Path, request: str) -> Optional[dict[str, Any]]` | 要求の ID のファイルだけを書く・読んで消す。ID の形は `signals.LAUNCH_ID_RE` と同じ形で確かめる |
-| `_parser`・`_spawn_flags_error` | `relay/cli.py` | 変更 | シグネチャは変えない | `spawn --continue-conversation --work`、`restart --confirm-choice --choices --session --work --request`、`pending show`、`pending drop <会話の ID> [--work <作業>]` を足す。`--continue-conversation` に `--work` が無ければ断る |
+| `_parser`・`_spawn_flags_error` | `relay/cli.py` | 変更 | シグネチャは変えない | `spawn --continue-conversation --work`、`restart --confirm-choice --choices --session --work --request`、`pending show`、`pending drop <会話の ID> [--work <作業>] [--sent <起動の ID>]`、`pending retry <会話の ID> --sent <起動の ID>` を足す。`--continue-conversation` に `--work` が無ければ断る |
 | `_notice` | `relay/cli.py` | 変更 | シグネチャは変えない | `metrics.reopen` を足す |
 | `lines` | `notice.py` | 変更 | シグネチャは変えない | 位置の起動の記録（`launch.json`）の `reopen` を `Notice.reopen` に入れる |
 | `save_version`・`take_version` | `notice.py` | 新設 | `(state_dir: Path, session_id: str, before: str, after: str) -> None` / `(state_dir: Path, session_id: str) -> Optional[tuple[str, str]]` | バージョンの知らせの保存を書く・読んで消す |
