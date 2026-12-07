@@ -54,11 +54,11 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/adapters/github_authors.py` | 新設 | 番号の一覧について、Issue か・本文・作成者・編集した人を 1 回の照会で読む | `adapters/github`（`GitHub.aliased`） | `IssueAuthors`（NamedTuple）、モジュール | `read_authors`、`_selection`、`_parsed` |
 | `plugins/ndf/src/ndf/progress/requirements_group.py` | 新設 | スプリントの番号と出力のパスから、受ける番号・まとめの対応・誤りを決める | `core/issue_docs`、`adapters/github_authors`、`adapters/github`、`adapters/git`（`repo_of_url`） | `Resolved`・`Lookup`（NamedTuple）、`LookupStopped`（例外）、モジュール | `resolve`、`github_lookup`、`replaced_issues`、`_extra_numbers`、`_checked_group`、`_overlaps`、`_trusted`、`_stopped_of` |
 | `plugins/ndf/src/ndf/progress/requirements_wait.py` | 新設 | 照会の待ちの記録を作り、読んで、再開してよいかを決める | `contracts/causes`、`contracts/result`、`progress/model`、`progress/store`（`run_lock`）、`progress/requirements_group` | `WaitRecord`（NamedTuple）、モジュール | `current_wait`、`wait_drafts`、`waiting_result`、`changed_paths`、`due`、`claimed_resume`、`retry_used` |
-| `plugins/ndf/src/ndf/progress/repo_guard.py` | 新設 | 保存済みのスプリントの所属と、作業場所のリポジトリが同じかを確かめる | `adapters/git`、`core/places`、`progress/store`、`progress/model` | `Affiliation`（NamedTuple）、モジュール | `repo_id`（移設）、`_without_userinfo`（移設）、`machine_repo`（移設）、`ensure_same_repo`、`GUARDED` |
+| `plugins/ndf/src/ndf/progress/repo_guard.py` | 新設 | 保存済みのスプリントの所属と、作業場所のリポジトリが同じかを確かめる | `adapters/git`、`core/places`、`progress/store`、`progress/model` | `Affiliation`（NamedTuple）、モジュール | `repo_id`（移設）、`_without_userinfo`（移設）、`machine_repo`（移設）、`ensure_same_repo`、`same_repo`、`GUARDED` |
 | `plugins/ndf/src/ndf/progress/requirements_stage.py` | 変更 | 要求の工程の出力の検査、記録の事象、移送 | `progress/requirements_group`、`progress/requirements_wait`、`progress/repo_guard` | モジュール | `stage_epoch`（新設）、`checked_output`（変更）、`converted`（変更）、`recorded_docs`（変更）、`creation_finish`（変更）、`finish_requirements`（変更）、`guarded_write`（新設）、`replayed_finish`（新設）、`end_of_stage`（新設）、`effective_completion`（新設）、`move_requirements`・`move_one`・`_last_step`・`_record_move`・`_continue_move`（変更）、`add_parser`（変更） |
 | `plugins/ndf/src/ndf/progress/reopening.py` | 変更 | 開き直しの事象と、開き直しで戻す値。要求の工程の完了に共通の比較と確定 | `progress/requirements_stage`、`progress/requirements_wait`、`progress/run_view`、`progress/store`、`adapters/github` | `RevokeStopped`（例外）、モジュール | `restored_issues`（新設）、`restore_draft`（新設）、`replayed_enable`（新設）、`approved_target`（新設）、`keep_reopen`（新設）、`complete_requirements`（新設）、`revoker`（移設）、`plan_reopen`（変更）、`committed_reopen`（変更）、`work_stopped`（変更） |
 | `plugins/ndf/src/ndf/progress/recover.py` | 変更 | `machine_repo` を `repo_guard` から読み直す | `progress/repo_guard` | モジュール | `machine_repo`（移設先を読む） |
-| `plugins/ndf/src/ndf/progress/command.py` | 変更 | `new`・`enable` と、DB を開く共通の入口 | `progress/repo_guard`、`progress/reopening`、`progress/requirements_stage` | モジュール | `with_store`（変更）、`_new_drafts`（変更）、`_prepare_new`（変更）、`_cmd_new`（変更）、`_cmd_toggle`（変更） |
+| `plugins/ndf/src/ndf/progress/command.py` | 変更 | `new`・`enable` と、DB を開く共通の入口 | `progress/repo_guard`、`progress/reopening`、`progress/requirements_stage` | モジュール | `with_store`（変更）、`_new_drafts`（変更）、`_prepare_new`（変更）、`_check_carry`（変更）、`_cmd_new`（変更）、`_cmd_toggle`（変更） |
 | `plugins/ndf/src/ndf/progress/run.py` | 変更 | 工程の終わりの書き込みと、`next`・`work`・`wait` の待ちの判定 | `progress/requirements_stage`、`progress/requirements_wait`、`progress/reopening` | モジュール | `_finish_stage`（変更）、`_resume`（変更）、`_drive`（変更）、`advance`（変更）、`work`（変更）、`wait`（変更） |
 | `plugins/ndf/src/ndf/progress/gate/finishing.py` | 変更 | `finish`・`check` | `progress/requirements_stage`、`progress/requirements_wait`、`progress/reopening` | モジュール | `_finish_refusal`（変更）、`_cmd_finish`（変更）、`_cmd_check`（変更）、`_append_reopen`（変更）、`revoker`（移設先を読む） |
 | `plugins/ndf/src/ndf/progress/plan/touches.py` | 変更 | 設計書から行の触るファイルを決める | — | モジュール | `_design_from_merge`（変更） |
@@ -204,7 +204,7 @@ issueOrPullRequest(number: 5335) {
 | --- | --- | --- | --- | --- | --- | --- |
 | `resolve` | 照会の一時的な失敗 | 通信の失敗・5xx・利用上限 | `read_authors` か `permission` の `GitHubError`（`passing` が真） | `LookupStopped`（`transient`）を投げる | 呼び出し元が停止理由 `transient`、番号、残りの秒を出す | 何も書かない。待ちの記録から照会だけをやり直せる |
 | `resolve` | 照会する側の不足 | 401・`repository` が null・`PermissionUnknown` | `GitHubError`（`passing` が偽）、`PermissionUnknown` | `LookupStopped`（`precondition`）を投げる | 停止理由 `precondition`、番号か書き手と理由 | 照会する側を直した後、同じ出力でやり直せる |
-| `resolve` | 所属を確定できない | ステートマシンの記録に `repo` が無い（下の「所属の照合」） | `lookup` が None で余分な番号がある | 照会せずに `LookupStopped`（`precondition`）を投げる | 停止理由 `precondition`、所属を確定できないのでまとめによる対象の置き換えをしないこと、`ndf progress new --carry` で作り直す案内 | 何も書かない。スプリントの Issue のパスだけの出力なら今と同じく完了できる |
+| `resolve` | 所属を確定できない | ステートマシンの記録に `repo` が無く、ID のキーも一致しない（下の「所属の照合」） | `lookup` が None で余分な番号がある | 照会せずに `LookupStopped`（`precondition`）を投げる | 停止理由 `precondition`、所属を確かめられないのでまとめによる対象の置き換えをしないこと、作成した作業場所で打ち直すか、今の作業場所で `ndf progress new --requirements` で作り直す案内（下の「所属の照合」） | 何も書かない。スプリントの Issue のパスだけの出力なら今と同じく完了できる |
 | `_checked_group` | 確定した誤り | Issue が無い・PR・1 行目が形でない・スプリントの Issue を挙げない・スプリントの外の番号・書き手（作成者か編集した人）を特定できない・権限が write 未満 | `IssueAuthors` の値と `permission` の戻り | 誤りの文を返す | 呼び出し元が工程を完了にせず、誤りを並べる | 何も書かない。出力か本文を直して再実行できる |
 | `_overlaps` | 重なり | C と A を並べた・2 つの C が同じ A を挙げた | 対応と出力の番号の突き合わせ | 誤りの文を返す | 同上 | 同上 |
 
@@ -548,12 +548,13 @@ GitHub が回復までの秒を示したときは、表の間隔とその秒の�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `ensure_same_repo` | `plugins/ndf/src/ndf/progress/repo_guard.py` | 新設 | `(st: store.Store, machine_id: str, cwd: Path) -> Affiliation` | ステートマシンの記録の `repo` と、作業場所のリポジトリの識別が違えば断る。同じなら、照合に使ったリモートの URL を返す |
+| `ensure_same_repo` | `plugins/ndf/src/ndf/progress/repo_guard.py` | 新設 | `(st: store.Store, machine_id: str, cwd: Path) -> Affiliation` | ステートマシンの記録の `repo` と、作業場所のリポジトリの識別が違えば断る。同じなら、照合に使ったリモートの URL を返す。記録の `repo` が空なら `same_repo` で ID のキーと比べる |
+| `same_repo` | 同上 | 新設 | `(recorded: str, machine_id: str, repo: str) -> Optional[bool]` | 記録の `repo` があればそれと `repo` を比べる。空なら、ID の短いキーと、`repo` から `model.machine_id` と同じ求め方で出したキーを比べる。一致すれば真、記録の `repo` があって違えば偽、空でキーが違えば None（確かめられない）を返す。`ensure_same_repo` と `command._check_carry` が使う |
 | `repo_id` | 同上 | 移設 | 変えない | `command.py` から移す |
 | `machine_repo` | 同上 | 移設 | 変えない | `recover.py` から移す |
 | `with_store` | `plugins/ndf/src/ndf/progress/command.py` | 変更 | 変えない | `a.action` が `GUARDED` にあれば、`handler` を呼ぶ前に `ensure_same_repo` を呼び、返った `Affiliation` を `a.affiliation` に置く。入口は `a.affiliation.remote_url` から `requirements_group.github_lookup` を作り、検査へ渡す |
 
-`Affiliation` は `known: bool`（記録に `repo` があり、照合を通ったか）と `remote_url: Optional[str]`（照合に使った、userinfo を外したリモートの URL。リモートの無いリポジトリと `known` が偽のときは None）を持つ。結果 JSON・警告・ログには載せない。
+`Affiliation` は `known: bool`（記録の `repo` か ID のキーで、作業場所と同じリポジトリだと確かめられたか）と `remote_url: Optional[str]`（照合に使った、userinfo を外したリモートの URL。リモートの無いリポジトリと `known` が偽のときは None）を持つ。結果 JSON・警告・ログには載せない。
 
 - `ensure_same_repo`
   - 事後条件: 本文もファイルも読む前に呼ばれる
@@ -565,10 +566,16 @@ GitHub が回復までの秒を示したときは、表の間隔とその秒の�
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ensure_same_repo` | リポジトリが違う | 共有の DB で別のリポジトリのスプリントを指した | 識別の比較 | `model.Refused`（所属を伏せた文） | `refused`、`ステートマシン <ID> はこのリポジトリのものでない`。どちらのリポジトリも示さない | 何も書かない。正しい作業場所で打ち直せる |
-| `ensure_same_repo` | 記録に `repo` が無い | 古いステートマシン（今の保存の形では `repo` は必須で、空の文字列の記録だけが当たる） | `machine_repo` が None | 照合を通し、`known` が偽の `Affiliation` を返す。所属を確定できるまでは、下の「所属を確定できない記録の扱い」のとおり一部の操作を止める | 通常の読み取りは今と同じ | — |
+| `ensure_same_repo` | 記録に `repo` が無く、ID のキーも一致しない | 古いステートマシン（今の保存の形では `repo` は必須で、空の文字列の記録だけが当たる）のうち、ID のキーが今の識別から求めたキーと違うもの | `same_repo` が None | 照合を通し、`known` が偽の `Affiliation` を返す。下の「所属を確定できない記録の扱い」のとおり一部の操作を止める | 通常の読み取りは今と同じ | — |
 | `ensure_same_repo` | 識別を求められない | git の外 | `places.PlaceError` | そのまま上げる（今の `repo_id` と同じ） | `precondition` | 作業場所を直して打ち直せる |
 
-**所属を確定できない記録の扱い**: 記録に `repo` が無いステートマシンを断ると、更新の前に作ったステートマシンが流せなくなる（設計書の「文脈と制約」の「NDF の更新より前に作ったステートマシンも、同じ経路で働く」）。一方で、無条件に通すと、別のリポジトリの作業場所を使う担当者が、そのリポジトリでの権限を根拠にスプリントの対象を置き換えられる。この設計では、次の 2 つを分ける。
+**所属が空の記録の確かめ方**: 記録の `repo` が空でも、ステートマシンの ID から作成の時点のリポジトリを確かめられる。ID は `<階層>:<リポジトリの短いキー>:<名前>` の形で、短いキーは作成の時点のリポジトリの識別の SHA-256 の先頭 12 桁である（`model.machine_id`。作成の書き込みの `_prepare_new` が同じ関数で ID を作る）。`same_repo` は、今の作業場所の `repo_id` から同じ求め方でキーを出し、ID のキーと比べる。一致すれば、記録の `repo` を比べたときと同じく所属を確かめたとし、`known` を真にする。このため、所属が空の既存スプリントの多くは、まとめによる置き換えも移送も、止まらずに続けられる。
+
+- 照合を緩めない理由: 記録の `repo` を比べる場合と同じく、作業場所のリポジトリの識別から求めた値で確かめる。違うリポジトリの作業場所では、キーが一致しないので通らない。48 ビットのキーが偶然に一致する確率は無視できる
+- Git の起動は増えない。`repo_id` は所属の照合で既に求めている
+- 記録の `repo` を書き足さない。照合のたびに ID から求められるので、書く値の読み手が無い
+
+**所属を確定できない記録の扱い**: 記録の `repo` が空で、ID のキーも一致しないステートマシン（`known` が偽）は、作成の時点のリポジトリが今の作業場所と同じかを確かめられない。断ると、更新の前に作ったステートマシンが流せなくなる（設計書の「文脈と制約」の「NDF の更新より前に作ったステートマシンも、同じ経路で働く」）。一方で、無条件に通すと、別のリポジトリの作業場所を使う担当者が、そのリポジトリでの権限を根拠にスプリントの対象を置き換えられる。この設計では、次のように分ける。
 
 | 操作 | 所属を確定できないとき |
 | --- | --- |
@@ -576,7 +583,14 @@ GitHub が回復までの秒を示したときは、表の間隔とその秒の�
 | まとめによる対象の置き換え（出力にスプリントの Issue でない番号がある） | 照会せずに停止理由 `precondition` で止める（`resolve` が `lookup` が None で止まる） |
 | 要求仕様書の移送（`move-requirements`） | 移さずに停止理由 `precondition` で止める |
 
-どちらの停止も、所属を確定できないことと、`ndf progress new --carry <ID>` で今の作業場所から作り直す（新しいステートマシンには作成の時点の `repo` が記録される）案内を示す。
+どちらの停止も、所属を確かめられないことと、次の続け方を示す。`ndf progress new --carry` は案内しない。写し元の所属を確かめられないので、`_check_carry` も同じ理由で断るためである。
+
+1. スプリントを作った作業場所で、同じコマンドを打ち直す
+2. 今の作業場所で続けるなら、`ndf progress new <新しい名前> --mode <モード> --issues <番号> --requirements <出力>` で新しいスプリントを作る。作成の時点で今の作業場所の `repo` が記録され、要求仕様書の検査とまとめの確かめも作成の時点で行う（設計書の「`ndf progress new --requirements`」）。要求仕様書はメインディレクトリにあるので、要求の工程を書き直さずに済む
+
+**`--carry` の所属の照合**: これまでの `command._check_carry` は、写し元の記録の `repo` と作成先の識別を文字列で比べていた。所属が空の写し元は、作成先と同じリポジトリでも断られていた。この設計では、`_check_carry` も `same_repo` で比べ、所属が空でも ID のキーが一致する写し元を引き継げるようにする。真のときだけ通し、偽と None は断る。
+
+断る文には、どちらのリポジトリの識別も載せない。これまでの文（`--carry のステートマシンのリポジトリ <写し元> が作る先 <作成先> と違う`）は、両方の識別を載せていた。`repo_id` が外すのは URL の userinfo だけなので、クエリやフラグメントに入れたトークンがコマンドの結果に出ていた。この設計では、`ensure_same_repo` と同じく所属を伏せた文（`--carry のステートマシンはこのリポジトリのものでない`）にする。
 
 ### 内部のデータと定数
 
@@ -588,7 +602,9 @@ GitHub が回復までの秒を示したときは、表の間隔とその秒の�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `ensure_same_repo` | 同じリポジトリ → 通り、照合に使った URL を返す | 記録に `repo` が無い → 通り、`known` が偽。その状態で、A・B だけの出力は完了し、C の出力と `move-requirements` は `precondition` で止まる | 違うリポジトリ → `Refused`。5 つの入口のどれでも、本文とファイルを読む前に断る。記録の `repo` と作業場所のリモートの URL に、userinfo（`https://user:tok@…`）・クエリ（`?token=…`）・フラグメント（`#…`）を入れても、断る文・結果 JSON・警告・ログのどこにも、どちらの識別も URL の一部も出ない（既存の `test_a_machine_of_another_repo_is_refused_before_reading_it` と同じ確かめ方） |
+| `ensure_same_repo` | 同じリポジトリ → 通り、照合に使った URL を返す。記録に `repo` が無く ID のキーが一致する → `known` が真で、C の出力が完了し `move-requirements` が移す | 記録に `repo` が無く ID のキーも違う → 通り、`known` が偽。その状態で、A・B だけの出力は完了し、C の出力と `move-requirements` は `precondition` で止まる。止まった結果の案内に `--carry` が無く、案内どおり今の作業場所で `new --requirements` を打つと、新しいスプリントの記録に `repo` が入り、C の出力で要求の工程が完了する | 違うリポジトリ → `Refused`。5 つの入口のどれでも、本文とファイルを読む前に断る。記録の `repo` と作業場所のリモートの URL に、userinfo（`https://user:tok@…`）・クエリ（`?token=…`）・フラグメント（`#…`）を入れても、断る文・結果 JSON・警告・ログのどこにも、どちらの識別も URL の一部も出ない（既存の `test_a_machine_of_another_repo_is_refused_before_reading_it` と同じ確かめ方） |
+| `same_repo` | 記録の `repo` が同じ → 真 | 記録が空で ID のキーが一致 → 真。記録が空でキーが違う → None | 記録の `repo` が違う → 偽 |
+| `command._check_carry` | 所属が空で ID のキーが一致する写し元 → 引き継げる | — | ID のキーが違う写し元 → 断る。記録の `repo` と作成先のリモートの URL に、userinfo・クエリ（`?token=…`）・フラグメント（`#…`）を入れても、断る文・結果 JSON のどこにも、どちらの識別も URL の一部も出ない |
 
 ## 入口の呼び出し
 
