@@ -714,6 +714,24 @@ def test_check_unshared_refuses_a_private_group_directory_whose_acl_lets_a_named
             worker_paths.check_unshared(wd)
 
 
+@pytest.mark.skipif(not hasattr(os, "setxattr"), reason="POSIX ACL は Linux の xattr で付ける")
+def test_check_unshared_lets_a_sticky_bit_protect_an_own_entry_of_an_acl_shared_directory(tmp_path, monkeypatch):
+    # PR 5368 の r4-2: 名前付きの ACL で書き込める親も、モードで書き込める親と同じく sticky bit で自分の項目を守れる
+    work = tmp_path / "w"
+    work.mkdir()
+    (work / "f").write_text("本文", encoding="utf-8")
+    try:
+        os.setxattr(work, worker_paths_open.ACL_ACCESS, _posix_acl(7))
+    except OSError:
+        pytest.skip("このファイルシステムは POSIX ACL を付けられない")
+    work.chmod(work.stat().st_mode | 0o1000)
+    monkeypatch.setattr(worker_paths_open, "_private_group", lambda gid: True)
+    with worker_paths.open_workdir(work) as wd:
+        worker_paths.check_unshared(wd, "f")
+        with pytest.raises(worker_paths.EntryUnsafe, match="shared"):
+            worker_paths.check_unshared(wd)
+
+
 @pytest.mark.parametrize("remade", [False, True])
 def test_check_unshared_refuses_a_directory_moved_after_it_was_opened(tmp_path, remade):
     # PR 4325 の r1-3: 確かめた連鎖（今ある場所）と、渡すパス（開いた時点の場所）が違えば渡さない

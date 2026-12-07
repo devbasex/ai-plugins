@@ -321,7 +321,8 @@ def _entry_fixed(parent: int, child: Optional[os.stat_result]) -> bool:
     項目の作成・削除と ACL・所有者の変更を許せるので、それを許す項目が親にあるか、確かめられなければ偽にする
     （`acl_lets_change_darwin`）。Linux の POSIX ACL は名前付きの項目の書き込みをマスク（モードのグループのビット）で
     抑える。マスクが書き込みを許さなければモードのビットで足りるが、個人グループとして数えなかったグループの書き込みのビットが
-    立っていて、親の POSIX ACL の名前付きの項目が書き込みを許していれば、別の利用者かグループが書き込めるので偽にする。`child` が None なら、まだ無い名前を含むどの項目もとみなし、sticky bit では真にしない。
+    立っていて、親の POSIX ACL の名前付きの項目が書き込みを許していれば、モードで書き込める親と同じく扱う（sticky bit の判定へ進む）。
+    `child` が None なら、まだ無い名前を含むどの項目もとみなし、sticky bit では真にしない。
     """
     me = os.geteuid()
     up = os.fstat(parent)
@@ -329,8 +330,9 @@ def _entry_fixed(parent: int, child: Optional[os.stat_result]) -> bool:
         return False
     if sys.platform == "darwin" and acl_lets_change_darwin(parent):
         return False
-    if not others_write(up):
-        return not (up.st_mode & 0o020 and _posix_acl_checked() and _named_acl_writes(parent))
+    acl_writes = bool(up.st_mode & 0o020) and _posix_acl_checked() and _named_acl_writes(parent)
+    if not (others_write(up) or acl_writes):
+        return True
     return child is not None and bool(up.st_mode & stat.S_ISVTX) and child.st_uid in (0, me)
 
 

@@ -802,8 +802,7 @@ def test_migrate_makes_issue_directories_others_cannot_write_under_a_group_writa
 ) -> None:
     from ndf.contracts import worker_paths_open
 
-    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
-    (wt / ".ndf/tmp/issues-migrate").mkdir(parents=True, mode=0o700)
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)  # 新しい worktree（記録の保存先の .ndf/ もまだ無い）
     monkeypatch.setattr(worker_paths_open, "_private_group", lambda gid: False)  # 共有のグループの環境
     old = os.umask(0o002)
     try:
@@ -812,6 +811,26 @@ def test_migrate_makes_issue_directories_others_cannot_write_under_a_group_writa
         os.umask(old)
     assert got["status"] == "ok" and _record_stage(wt) == "done"
     assert (wt / "issues/5").stat().st_mode & 0o022 == 0 and "issues/5/design.md" in _names(wt)
+    assert all((wt / d).stat().st_mode & 0o022 == 0 for d in (".ndf", ".ndf/tmp", ".ndf/tmp/issues-migrate"))
+
+
+def test_migrate_rollback_keeps_an_issue_directory_the_user_made_after_the_preparation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
+    _renameat2_fails_from(monkeypatch, 3)  # 移した 1 つ目（issues/4061-4062/plan.md）の後に戻し始める
+    real = issues_migrate._make_issue_dir
+
+    def user_makes_it_first(issues: Any, name: str) -> Any:
+        if name == "5":
+            (wt / "issues/5").mkdir()  # 名前が空いていたのを見た後、作る前に利用者が作った
+        return real(issues, name)
+
+    monkeypatch.setattr(issues_migrate, "_make_issue_dir", user_makes_it_first)
+    got = _migrate(wt)
+    assert got["status"] == "ok" and _record_stage(wt) == "done"
+    assert (wt / "issues/5").is_dir() and not (wt / "issues/4061-4062").exists()
+    assert sorted(_names(wt)) == sorted(LEGACY)
 
 
 def test_migrate_keeps_one_issue_directory_open_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -875,7 +894,7 @@ def test_migrate_does_not_use_a_record_behind_a_symlink_or_from_another_worktree
     _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
     before = _git(wt, "rev-parse", "HEAD")
     record = {"head": before, "commit": before, "stage": "built", "moves": [], "unmovable": {}, "root": str(tmp_path / "elsewhere")}
-    record |= {"ref": "refs/heads/feat", "inodes": {}, "created": [], "indexed": []}
+    record |= {"ref": "refs/heads/feat", "inodes": {}, "created": {}, "indexed": []}
     _write(wt, ".ndf/tmp/issues-migrate/record.json", json.dumps(record))
     (wt / ".ndf/tmp/issues-migrate/record.json").chmod(0o600)
     got = _migrate(wt)

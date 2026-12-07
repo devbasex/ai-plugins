@@ -53,8 +53,9 @@ class MigrateRecord:
     `head` は移行の前の `HEAD`、`commit` は作った名前の変更のコミット、`unmovable` は上書きしない名前の変更を使えずに残したファイル。
     `root` は移す作業場所の根、`ref` は移す対象のブランチの ref（detached HEAD なら `HEAD`）。もう一度実行するときは、両方を今の作業場所と照らす。
     `inodes` はworktreeで移す元のファイルの（デバイス, i ノード）で、移す前に書く。戻すときは、移し先にこの i ノードのファイルが
-    あるときだけ戻す（利用者が移し先へ置いた別のファイルを戻さない）。`created` はこの移行が作った Issue のディレクトリの名前で、
-    戻すときに消すのはこれだけである（移行の前からあったディレクトリを残す）。`indexed` は利用者のインデックスで実際に新しいパスへ
+    あるときだけ戻す（利用者が移し先へ置いた別のファイルを戻さない）。`created` はこの移行が `mkdir` で作った Issue のディレクトリの
+    名前と（デバイス, i ノード）で、戻すときに消すのは、その名前が今も同じディレクトリのときだけである（移行の前からあった・
+    利用者が間に作ったディレクトリを残す）。`indexed` は利用者のインデックスで実際に新しいパスへ
     付け替えた組の旧いパスで、worktreeで移すのと、戻すときにインデックスを逆に付け替えるのは、この組だけである。
     """
 
@@ -66,7 +67,7 @@ class MigrateRecord:
     root: str = ""
     ref: str = ""
     inodes: Mapping[str, tuple[int, int]] = field(default_factory=dict)
-    created: tuple[str, ...] = ()
+    created: Mapping[str, tuple[int, int]] = field(default_factory=dict)
     indexed: tuple[str, ...] = ()
 
 

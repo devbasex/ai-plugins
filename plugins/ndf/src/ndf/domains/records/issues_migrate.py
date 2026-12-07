@@ -72,16 +72,26 @@ def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.Wor
     raise OSError(code, os.strerror(code), name)
 
 
+def _make_dir(wd: worker_paths.WorkDir, name: str, mode: int) -> None:
+    """`wd` の直下に `name` のディレクトリを `mode` で作る。既にあれば何もしない（開く側が確かめる）。"""
+    with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 既にあれば開く側の確かめを通して使う
+        os.mkdir(name, mode, dir_fd=wd.fd)
+
+
 def _open_record_dir(stack: contextlib.ExitStack, root: Path, *, create: bool) -> Optional[worker_paths.WorkDir]:
     """作業場所の `.ndf/tmp/issues-migrate` を、根から 1 要素ずつリンクをたどらずに開く（`create` なら無い要素を作る。作らないときに無ければ None）。
 
     `issues/` と同じく、リンク・呼んだ利用者の持ち物でないディレクトリ・ほかの利用者が差し替えられる場所は `MigrateError`（`precondition`）。
-    ほかの利用者が用意した記録とロックを、呼んだ利用者の権限で使わないためである。"""
+    ほかの利用者が用意した記録とロックを、呼んだ利用者の権限で使わないためである。無い要素を作るときは、グループとほかの利用者に
+    書き込みを許さないモードで作る（途中は 0o755、記録の保存先は 0o700）。umask 002 の共有グループの環境でも、自分で作った保存先を
+    この確かめで拒まないためである。"""
     names = (*PurePosixPath(places.relpath("ndf-tmp")).parts, _MIGRATE_DIR)
     try:
         wd = stack.enter_context(worker_paths.open_resolved(root))
-        for name in names:
-            wd = stack.enter_context(worker_paths.open_subdir(wd, name, create=create))
+        for i, name in enumerate(names):
+            if create:
+                _make_dir(wd, name, 0o700 if i == len(names) - 1 else 0o755)
+            wd = stack.enter_context(worker_paths.open_subdir(wd, name))
         worker_paths.check_unshared(wd)
     except FileNotFoundError:
         if create:
@@ -103,7 +113,7 @@ def _record_from(raw: Any) -> MigrateRecord:
         root=str(raw["root"]),
         ref=str(raw["ref"]),
         inodes={str(k): (int(v[0]), int(v[1])) for k, v in raw["inodes"].items()},
-        created=tuple(str(c) for c in raw["created"]),
+        created={str(k): (int(v[0]), int(v[1])) for k, v in raw["created"].items()},
         indexed=tuple(str(c) for c in raw["indexed"]),
     )
 
@@ -371,8 +381,7 @@ def _open_issue_dir(
     この確かめで拒まないため）。"""
     try:
         if create:
-            with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 既にあれば下の確かめを通して使う
-                os.mkdir(name, 0o755, dir_fd=issues.fd)
+            _make_dir(issues, name, 0o755)
         folder = stack.enter_context(worker_paths.open_subdir(issues, name))
         worker_paths.check_unshared(folder)
     except FileNotFoundError:
@@ -385,21 +394,36 @@ def _open_issue_dir(
 
 
 def _prepare_moves(root: Path, record: MigrateRecord, moves: Sequence[Move]) -> MigrateRecord:
-    """worktreeで移す前に、移す元のファイルの i ノードと、この移行が作る Issue のディレクトリを記録に書く。
+    """worktreeで移す前に、移す元のファイルの i ノードを記録し、無い Issue のディレクトリを作って記録に書く。
 
     元が今あるファイルは今の i ノードで書き直す（前の実行の後に利用者がエディタで保存し直していても、移すファイルを戻せる）。
-    元が無い組（移し済み・利用者が消した）は前の記録の値を残す。"""
+    元が無い組（移し済み・利用者が消した）は前の記録の値を残す。ディレクトリは `mkdir` が成功したものだけを、作ったディレクトリの
+    （デバイス, i ノード）と一緒に記録する（名前が空いていたことは作った証拠にしない。間に利用者が作ったディレクトリを戻しで消さない）。"""
     inodes = dict(record.inodes)
-    created = set(record.created)
+    created = dict(record.created)
     with _issues_dir(root) as issues:
         for m in moves:
             st = _stat_entry(issues, posixpath.basename(m.source))
             if st is not None and stat.S_ISREG(st.st_mode):
                 inodes[m.source] = (st.st_dev, st.st_ino)
-        created |= {_folder(m.target) for m in moves if _stat_entry(issues, _folder(m.target)) is None}
-    record = dataclasses.replace(record, inodes=inodes, created=tuple(sorted(created)))
+        for name in _by_folder(moves):
+            made = _make_issue_dir(issues, name)
+            if made is not None:
+                created[name] = made
+    record = dataclasses.replace(record, inodes=inodes, created=created)
     _save_record(root, record)
     return record
+
+
+def _make_issue_dir(issues: worker_paths.WorkDir, name: str) -> Optional[tuple[int, int]]:
+    """`issues/` の直下に Issue のディレクトリ `name` をグループとほかの利用者に書き込みを許さないモード（0o755）で作り、作ったら
+    その（デバイス, i ノード）を返す。既にあれば作らずに None（利用者か前の実行が作ったものなので、この移行が作ったものとしない）。"""
+    try:
+        os.mkdir(name, 0o755, dir_fd=issues.fd)
+    except FileExistsError:  # noqa: NDF401 ファイル: 既にある名前は作っていないので記録しない
+        return None
+    st = _stat_entry(issues, name)
+    return (st.st_dev, st.st_ino) if st is not None and stat.S_ISDIR(st.st_mode) else None
 
 
 def _move_files(root: Path, record: MigrateRecord, moves: Sequence[Move]) -> list[tuple[Move, str]]:
@@ -505,8 +529,8 @@ def _move_back(root: Path, record: MigrateRecord) -> list[str]:
             with contextlib.ExitStack() as stack:  # 戻し終えたディレクトリから閉じる
                 folder = _open_issue_dir(issues, stack, name, create=False)
                 stuck += [m.source for m in group if not _move_back_one(issues, folder, m, record.inodes[m.source])]
-        for name in record.created:
-            _remove_empty_dir(issues, name)
+        for name, made in record.created.items():
+            _remove_created_dir(issues, name, made)
     return stuck
 
 
@@ -610,8 +634,11 @@ def _drop_pairs(record: MigrateRecord, skipped: set[str], stage: str) -> Migrate
     )
 
 
-def _remove_empty_dir(issues: worker_paths.WorkDir, name: str) -> None:
-    """`issues/` の直下の空のディレクトリを消す。空でなければ残す。"""
+def _remove_created_dir(issues: worker_paths.WorkDir, name: str, made: tuple[int, int]) -> None:
+    """この移行が作った `issues/` の直下の空のディレクトリを消す。名前が今は別のディレクトリ（作った後に利用者が置き換えた）か、
+    空でなければ残す。"""
+    if _file_key(_stat_entry(issues, name)) != made:
+        return
     try:
         os.rmdir(name, dir_fd=issues.fd)
     except OSError as exc:
