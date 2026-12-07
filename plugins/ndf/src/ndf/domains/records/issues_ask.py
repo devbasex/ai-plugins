@@ -15,7 +15,6 @@ import dataclasses
 import hashlib
 import json
 import os
-import re
 import secrets
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -25,7 +24,8 @@ from typing import Any, Optional
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import internal, result
 from ndf.core import durable_locks, places
-from ndf.domains.records import issues_decide, issues_untracked
+from ndf.domains.records import issues_decide, issues_destination, issues_untracked
+from ndf.domains.records.issues_destination import AskError
 from ndf.domains.records.issues_decide import Answer
 from ndf.domains.records.issues_files import file_bytes, relative_inside
 from ndf.domains.records.issues_scan import TOOL, ScanError
@@ -48,31 +48,6 @@ _SECRET_ROW, _SECRET_BYTES = "issues-refusal-key", 32
 # 退避の記録の保存先（表 ndf-files の行。`cleanup` が一覧ごとに作る。ここでは再実行の判定で有無を見る）
 _QUARANTINE_ROW = "issues-cleanup"
 _LIST_ID = places.UUID_HEX  # 一覧の識別子は uuid4 の 16 進（チェックアウトの識別と同じ形）
-_SHA = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
-_SPEC_VERSION = re.compile(rf"commit:({_SHA}),blob:({_SHA})")
-_BODY_VERSION = re.compile(r"body-sha256:([0-9a-f]{64})")
-_GITHUB_URL = re.compile(r"https://github\.com/([^/\s]+)/([^/\s]+)/(issues|pull)/([1-9][0-9]*)")
-# URL の種類 → GitHub の応答の `__typename`
-_URL_TYPES = {"issues": "Issue", "pull": "PullRequest"}
-# 中身を移した先のバージョンを読む GraphQL の選択。1 行に 1 つのエイリアスで読む（照会の件数を行の数に抑える）。
-# 確定仕様は、既定のブランチの最新のコミットでの blob・渡したコミットとの比べた結果・渡したコミットでの blob
-_SPEC = (
-    "defaultBranchRef {{ target {{ ... on Commit {{ file(path: {path}) {{ oid }} }} }} compare(headRef: {commit}) {{ status }} "
-    "at: repository {{ object(expression: {expr}) {{ ... on Blob {{ oid }} }} }} }}"
-)
-# Issue・PR は種類（別名 kind）と本文
-_BODY = "issueOrPullRequest(number: {}) {{ kind: __typename ... on Issue {{ body }} ... on PullRequest {{ body }} }}"
-# 既定のブランチの履歴に、渡したコミットが含まれるときの比べた結果（GraphQL の `Ref.compare` の `status`）
-_IN_HISTORY = ("BEHIND", "IDENTICAL")
-
-
-class AskError(Exception):
-    """一覧を保存しない・回答を書かない理由。`kind` は停止理由の表の語。"""
-
-    def __init__(self, kind: str, detail: str) -> None:
-        super().__init__(detail)
-        self.kind = kind
-        self.detail = detail
 
 
 @dataclasses.dataclass(frozen=True)
@@ -229,29 +204,6 @@ def _file_sha(root: Path, rel: str) -> Optional[str]:
     return _digest(data) if data is not None else None
 
 
-def _destination_kind(dest: str, repo: str) -> tuple[str, Any]:
-    """中身を移した先を（種類, 値）にする。Issue・PR は一覧のリポジトリの中のものに限る。確定仕様はリポジトリの根からのパス。"""
-    m = _GITHUB_URL.fullmatch(dest)
-    if m:
-        if f"{m.group(1)}/{m.group(2)}".casefold() != repo.casefold():
-            raise AskError("invalid", f"中身を移した先 {dest} が一覧のリポジトリ {repo} の外にある")
-        return "url", (int(m.group(4)), _URL_TYPES[m.group(3)])
-    if "://" in dest or not relative_inside(dest):
-        raise AskError("invalid", f"中身を移した先 {dest!r} が確定仕様のパスでも GitHub の Issue・PR の URL でもない")
-    return "spec", dest
-
-
-def _version_given(rel: str, kind: str, given: Optional[str]) -> dict[str, str]:
-    """`--destination-version` の値を、中身を移した先の種類に合う書式で読む。"""
-    if given is None:
-        raise AskError("invalid", f"{rel} の中身を移した先のバージョン（--destination-version）が無い")
-    pattern, form = (_SPEC_VERSION, "commit:<SHA>,blob:<SHA>") if kind == "spec" else (_BODY_VERSION, "body-sha256:<SHA-256>")
-    m = pattern.fullmatch(given)
-    if m is None:
-        raise AskError("invalid", f"{rel} の中身を移した先のバージョンの書式が違う（{form}）: {given}")
-    return {"commit": m.group(1), "blob": m.group(2)} if kind == "spec" else {"body_sha256": m.group(1)}
-
-
 def _cleanup_rows(root: Path, req: Proposal, repo: str) -> list[ListRow]:
     if not req.paths:
         raise AskError("invalid", "片付けの一覧は --path を省けない（中身を移した先を確かめたファイルだけを載せる）")
@@ -264,11 +216,11 @@ def _cleanup_rows(root: Path, req: Proposal, repo: str) -> list[ListRow]:
         dest = req.destinations.get(rel)
         if not dest:
             raise AskError("invalid", f"{rel} の中身を移した先（--destination）が無い")
-        kind, _ = _destination_kind(dest, repo)
+        kind, _ = issues_destination.destination_kind(dest, repo)
         sha = _file_sha(root, rel)
         if sha is None:
             raise AskError("invalid", f"{rel} が作業場所に通常のファイルとして無い")
-        version = _version_given(rel, kind, req.versions.get(rel))
+        version = issues_destination.version_given(rel, kind, req.versions.get(rel))
         rows.append(ListRow(rel, sha, condition=issues_decide.candidate_condition(rel), destination=dest, destination_version=version))
     return rows
 
@@ -286,27 +238,12 @@ def _alias_plan(rows: Sequence[ListRow]) -> tuple[list[str], dict[str, ListRow]]
     return names, firsts
 
 
-def destination_selection(destination: str, version: Mapping[str, str], repo: str) -> str:
-    """中身を移した先の今の状態を読む選択。確定仕様は渡されたコミットでの blob・既定のブランチの最新のコミットでの blob・履歴、
-    Issue・PR は種類と本文。中身を移した先が一覧のリポジトリの形でなければ `AskError`。"""
-    kind, value = _destination_kind(destination, repo)
-    if kind == "spec":
-        commit = version["commit"]
-        return _SPEC.format(path=json.dumps(value), commit=json.dumps(commit), expr=json.dumps(commit + ":" + value))
-    return _BODY.format(value[0])
-
-
 def _version_selections(firsts: Mapping[str, ListRow], repo: str) -> dict[str, str]:
     """中身を移した先のバージョンを 1 回で読む選択（移した先とバージョンの組に 1 つのエイリアス）。"""
-    return {name: destination_selection(str(row.destination), _known(row.destination_version), repo) for name, row in firsts.items()}
-
-
-def _dig(node: Any, *keys: str) -> Any:
-    for key in keys:
-        if not isinstance(node, dict):
-            return None
-        node = node.get(key)
-    return node
+    return {
+        name: issues_destination.destination_selection(str(row.destination), _known(row.destination_version), repo)
+        for name, row in firsts.items()
+    }
 
 
 def _known(version: Optional[dict[str, str]]) -> dict[str, str]:
@@ -316,47 +253,18 @@ def _known(version: Optional[dict[str, str]]) -> dict[str, str]:
 
 
 def _same_version(row: ListRow, node: Any, repo: str) -> bool:
-    """行の、渡された移した先のバージョンが今のもの（照会の値 `node`）と同じか。
-
-    確定仕様は、渡したコミットが既定のブランチの履歴にあり、そこでの blob と最新のコミットでの blob が渡した blob と同じこと
-    （最新のコミットが進んでいても、そのパスの中身が同じなら受け付ける。ファイルが消えていれば違う）。Issue・PR は、URL の種類
-    （`issues`・`pull`）が GitHub の応答の種類と同じで、今の本文の SHA-256 が渡した値と同じこと。"""
-    kind, value = _destination_kind(str(row.destination), repo)
-    version = _known(row.destination_version)
-    if kind == "spec":
-        blob = version["blob"]
-        return (
-            _dig(node, "at", "object", "oid") == blob
-            and _dig(node, "target", "file", "oid") == blob
-            and _dig(node, "compare", "status") in _IN_HISTORY
-        )
-    return _same_body(node, value[1], version["body_sha256"])
+    """行の、渡された移した先のバージョンが今のもの（照会の値 `node`）と同じか（`issues_destination.destination_current`）。"""
+    return issues_destination.destination_current(node, str(row.destination), _known(row.destination_version), repo)
 
 
 def row_selection(row: ListRow, repo: str) -> str:
     """片付けの行の、中身を移した先の今の状態を読む選択。"""
-    return destination_selection(str(row.destination), _known(row.destination_version), repo)
+    return issues_destination.destination_selection(str(row.destination), _known(row.destination_version), repo)
 
 
 def row_kept(node: Any, row: ListRow, repo: str) -> bool:
     """片付けの行の承認のときに確かめた中身を、今も中身を移した先から取り出せるか。"""
-    return destination_kept(node, str(row.destination), _known(row.destination_version), repo)
-
-
-def destination_kept(node: Any, destination: str, version: Mapping[str, str], repo: str) -> bool:
-    """承認のときに確かめた中身を、今も中身を移した先から取り出せるか（`node` は `destination_selection` の照会の値）。
-
-    確定仕様は、既定のブランチの最新のコミットでの blob が同じか、記録したコミットが履歴に含まれること。Issue・PR は、本文の
-    SHA-256 が同じこと。"""
-    kind, value = _destination_kind(destination, repo)
-    if kind == "spec":
-        return _dig(node, "target", "file", "oid") == version["blob"] or _dig(node, "compare", "status") in _IN_HISTORY
-    return _same_body(node, value[1], version["body_sha256"])
-
-
-def _same_body(node: Any, type_name: str, digest: str) -> bool:
-    body = _dig(node, "body")
-    return _dig(node, "kind") == type_name and isinstance(body, str) and _digest(body.encode("utf-8")) == digest
+    return issues_destination.destination_kept(node, str(row.destination), _known(row.destination_version), repo)
 
 
 def _check_versions(rows: Sequence[ListRow], hub: GitHub, repo: str) -> None:

@@ -14,6 +14,7 @@ import dataclasses
 import hashlib
 import json
 import os
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
@@ -28,14 +29,23 @@ from ndf.domains.records.issues_scan import scan
 
 Pair = tuple[str, str]
 REWRITE_CHANGED = "rewrite_changed"
-# worktreeの 1 ファイルを上書きしない名前の変更で移す関数（移し元, 移し先, 承認した版の SHA-256 → 移せなかった理由。移せば None）。
-# 移す直前と移した後に、ファイルが承認した版のままかを照らす
+# worktreeの 1 ファイルを上書きしない名前の変更で移す関数（移し元, 移し先, 承認したバージョンの SHA-256 → 移せなかった理由。移せば None）。
+# 移す直前と移した後に、ファイルが承認したバージョンのままかを照らす
 MoveFile = Callable[[str, str, Optional[str]], Optional[str]]
-# 移したファイルを旧いパスへ戻す関数（移し元, 移し先, 移し先の今の版の SHA-256, 旧いパスに置く本文 → 戻せば真）。移し先がその版の
+# 移したファイルを旧いパスへ戻す関数（移し元, 移し先, 移し先の今のバージョンの SHA-256, 旧いパスに置く本文 → 戻せば真）。移し先がそのバージョンの
 # ままのときだけ戻す。本文が None なら移し先のファイルをそのまま戻し、本文があれば移し先のファイルの代わりにその本文を旧いパスに置く
 MoveBack = Callable[[str, str, Optional[str], Optional[bytes]], bool]
 # 利用者のインデックスを、読んだときのままなら置き換える関数（インデックスのパス, 読んだ中身, 新しい中身）
 Publish = Callable[[Path, bytes, bytes], None]
+
+
+@dataclasses.dataclass(frozen=True)
+class Writers:
+    """移す処理が書き込みに使う関数。インデックスを置く `publish` と、worktree のファイルを移す `move_file`・戻す `move_back`。"""
+
+    publish: Publish
+    move_file: MoveFile
+    move_back: MoveBack
 
 
 def _body_sha(data: bytes) -> str:
@@ -187,7 +197,7 @@ _CHANGES = ("changes", "index_changes")
 def _moves_of(git: Git, found: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]], *, write: bool) -> list[UntrackedMove]:
     """求め直した値（`versions` の 1 件）と承認の行の組から移す組を作る。直した後の本文の blob は、git の 1 回の起動でまとめて求める。
 
-    リンクを直す worktree のバージョンは、直す前の本文も同じ起動で書く（依存先が移らずに止めるとき、直し終えた版を移行前の版へ戻すため）。
+    リンクを直す worktree のバージョンは、直す前の本文も同じ起動で書く（依存先が移らずに止めるとき、直し終えたバージョンを移行前のバージョンへ戻すため）。
     `write` のときだけ本文をオブジェクトとして書く（もう一度実行しても同じ本文を書けるように、移す前に書く。`--dry-run` では書かない）。"""
     keys = ("body", "index_body", "before_body")
     bodies = [v[k] for v, _ in found for k in keys if v[k] is not None]
@@ -323,16 +333,7 @@ class Outcome:
     pending: list[UntrackedMove]
 
 
-def move_approved(
-    root: Path,
-    git: Git,
-    moves: Sequence[UntrackedMove],
-    *,
-    publish: Publish,
-    move_file: MoveFile,
-    move_back: MoveBack,
-    held: Sequence[UntrackedMove] = (),
-) -> Outcome:
+def move_approved(root: Path, git: Git, moves: Sequence[UntrackedMove], writers: Writers, *, held: Sequence[UntrackedMove] = ()) -> Outcome:
     """承認済みの組を、インデックス、worktreeの順に移す。`held` は同じ記録の組のうち、承認を確かめられず移さない組。
 
     どちらかのバージョンを変える前に、両方のバージョンの今の状態を照らし、承認と違うバージョンが 1 つでもある組はどちらも動かさずに
@@ -341,9 +342,9 @@ def move_approved(
     （ステージしたバージョンだけが新しいパスへ移り、手元のバージョンが旧いパスに残ることを防ぐ）。
 
     承認したリンクの書き換えは、組がすべて移る前提で求めた。そこで、移らない組（承認と違う状態・承認を確かめられない `held`・
-    移せなかった組）があれば、どちらかの版の本文（前の実行がリンクを直し終えた版も含む）に移らない組を指すリンクがある組だけを
-    移さず、前の実行が移していれば版ごとに旧いパスへ戻す（`_stop_dependents`）。前の実行がリンクを直し終えた組は、承認した移行前の
-    版を旧いパスに置いて戻す（`_Back`）。移し先で編集されたなどで戻せない組は、移し終えたとせず続きで移し直す組（`pending`）に残す。移す前に分かる組は、何も動かす前に止める。移らない組を指さない組は、そのまま移す。
+    移せなかった組）があれば、どちらかのバージョンの本文（前の実行がリンクを直し終えたバージョンも含む）に移らない組を指すリンクがある組だけを
+    移さず、前の実行が移していればバージョンごとに旧いパスへ戻す（`_stop_dependents`）。前の実行がリンクを直し終えた組は、承認した移行前の
+    バージョンを旧いパスに置いて戻す（`_Back`）。移し先で編集されたなどで戻せない組は、移し終えたとせず続きで移し直す組（`pending`）に残す。移す前に分かる組は、何も動かす前に止める。移らない組を指さない組は、そのまま移す。
     worktreeから消したステージした追加は、worktreeにファイルを作らない。"""
     with issues_refs.index_snapshot(git) as snap:
         raw = snap.entries([p for m in moves for p in (m.source, m.target)])
@@ -353,24 +354,13 @@ def move_approved(
         ok = [m for m in moves if None not in states[m.source]]
         blocked = [*held, *(m for m in moves if None in states[m.source])]
         reader = _Bodies(root, git, moves, held)
-        back = _Back(git, states, move_back)
+        back = _Back(git, states, writers.move_back)
         undone, stuck = _stop_closure(ok, states, back, set(), reader, blocked) if blocked else ([], [])
         ok = [m for m in ok if m not in undone and m not in stuck]
         info = _entry_lines([m for m in ok if states[m.source][0] == "todo"], back=False)
         if info:
-            snap.apply(info, publish)
-    failed: list[UntrackedMove] = []
-    renamed: set[str] = set()
-    for m in ok:
-        if states[m.source][1] != "todo":
-            continue
-        # 移す直前に承認した版のままかを照らし、移した後の版も照らす（`move_file`）
-        reason = move_file(m.source, m.target, m.before)
-        if reason is None:
-            renamed.add(m.source)
-            continue
-        left.append({"path": m.source, "target": m.target, "reason": reason})
-        failed.append(m)
+            snap.apply(info, writers.publish)
+    failed, renamed = _move_worktree_files([m for m in ok if states[m.source][1] == "todo"], writers.move_file, left)
     if failed:
         rest = [m for m in ok if m not in failed]
         blocked += failed
@@ -383,6 +373,32 @@ def move_approved(
     # 移っていないと分かるようにする
     pending = [*stuck, *blocked, *undone] if stuck else []
     rewriting = [m for m in ok if states[m.source][1] in ("todo", "rewrite") and m.after != m.before]
+    moved = _rewrite_links(root, git, ok, rewriting, left)
+    revert_entries(git, [*failed, *undone], writers.publish)
+    return Outcome(moved, left, pending)
+
+
+def _move_worktree_files(
+    todo: Sequence[UntrackedMove], move_file: MoveFile, left: list[dict[str, Any]]
+) -> tuple[list[UntrackedMove], set[str]]:
+    """worktree のファイルを移し、（移せなかった組, 移した組の移し元）を返す。移せなかった行は `left` へ足す。"""
+    failed: list[UntrackedMove] = []
+    renamed: set[str] = set()
+    for m in todo:
+        # 移す直前に承認した中身のままかを照らし、移した後の中身も照らす（`move_file`）
+        reason = move_file(m.source, m.target, m.before)
+        if reason is None:
+            renamed.add(m.source)
+            continue
+        left.append({"path": m.source, "target": m.target, "reason": reason})
+        failed.append(m)
+    return failed, renamed
+
+
+def _rewrite_links(
+    root: Path, git: Git, ok: Sequence[UntrackedMove], rewriting: Sequence[UntrackedMove], left: list[dict[str, Any]]
+) -> list[UntrackedMove]:
+    """移した組のうち `rewriting` の移し先をリンクを直した後の本文へ置き換え、移し終えた組を返す。照らして違う組は `left` へ足す。"""
     got = git.blobs(*(str(m.after_blob) for m in rewriting)) if rewriting else []
     bodies = dict(zip((m.source for m in rewriting), got))
     moved: list[UntrackedMove] = []
@@ -395,16 +411,15 @@ def move_approved(
                 left.append({"path": m.source, "target": m.target, "reason": REWRITE_CHANGED})
                 continue
         moved.append(m)
-    revert_entries(git, [*failed, *undone], publish)
-    return Outcome(moved, left, pending)
+    return moved
 
 
 class _Back:
-    """止める組の worktree の版を旧いパスへ戻す。前の実行がリンクを直し終えた版（`done` で直す前と後が違う）は、移し先が直した後の
-    版のままのときだけ、記録の直す前の本文（`before_blob`）を旧いパスに置き、移し先の版を消す（`move_back` に本文を渡す）。
+    """止める組の worktree のバージョンを旧いパスへ戻す。前の実行がリンクを直し終えたバージョン（`done` で直す前と後が違う）は、移し先が直した後の
+    バージョンのままのときだけ、記録の直す前の本文（`before_blob`）を旧いパスに置き、移し先のバージョンを消す（`move_back` に本文を渡す）。
 
-    書き戻しと名前の復元は、移し先の版を退避してから照らし、旧いパスへ直す前の本文を置く 1 つの手順で行う（途中で止まっても、
-    次の実行が退避の記録から続ける）。旧いパスが塞がって戻せなければ、移し先には直した後の版（新しいパスを基準にした本文）が
+    書き戻しと名前の復元は、移し先のバージョンを退避してから照らし、旧いパスへ直す前の本文を置く 1 つの手順で行う（途中で止まっても、
+    次の実行が退避の記録から続ける）。旧いパスが塞がって戻せなければ、移し先には直した後のバージョン（新しいパスを基準にした本文）が
     そのまま残る。直す前の本文は、戻す組が決まった時点で、戻す組の分を git の 1 回の起動でまとめて読む。"""
 
     def __init__(self, git: Git, states: Mapping[str, tuple[Optional[str], Optional[str]]], move_back: MoveBack) -> None:
@@ -438,10 +453,10 @@ def _stop_dependents(
 ) -> tuple[list[UntrackedMove], list[UntrackedMove]]:
     """移らない組に依存する組（`stopping`）を止める。（止めた組, 戻せなかった組）を返す。
 
-    worktree の版は、移した（この実行で移した `renamed`・前の実行が移した）ファイルを旧いパスへ戻す（`move_back`。`_Back`）。前の実行が
-    両方の版を移し終えた組（リンクを書き換えない組は、依存先の移動に失敗して戻す前に止まっても、名前と中身だけは移し終えた状態に
-    なる）も戻し、リンクを直し終えた組は承認した移行前の版を旧いパスに置いて戻す。戻す組はまとめて `move_back` へ渡す。まだ移して
-    いなければ何もしない。インデックスの版は呼び手が `revert_entries` で戻す。worktree の版を戻せない組（移し先で編集された・
+    worktree のバージョンは、移した（この実行で移した `renamed`・前の実行が移した）ファイルを旧いパスへ戻す（`move_back`。`_Back`）。前の実行が
+    両方のバージョンを移し終えた組（リンクを書き換えない組は、依存先の移動に失敗して戻す前に止まっても、名前と中身だけは移し終えた状態に
+    なる）も戻し、リンクを直し終えた組は承認した移行前のバージョンを旧いパスに置いて戻す。戻す組はまとめて `move_back` へ渡す。まだ移して
+    いなければ何もしない。インデックスのバージョンは呼び手が `revert_entries` で戻す。worktree のバージョンを戻せない組（移し先で編集された・
     差し替えられた・旧いパスが塞がった）は完了扱いにせず、続きで移し直す組として返す。止めた組は、次の実行で移す組を求め直して
     承認を聞き直す。"""
 
@@ -460,12 +475,12 @@ def _stop_dependents(
 
 
 class _Bodies:
-    """組の両方の版の本文が指すリンク先を、組ごとに 1 回だけ読んで取り出す。インデックスの版の blob は、最初に要るときに 1 回の
+    """組の両方のバージョンの本文が指すリンク先を、組ごとに 1 回だけ読んで取り出す。インデックスのバージョンの blob は、最初に必要なときに 1 回の
     git の起動ですべての組の分をまとめて読み、同じ実行の中で使い回す。
 
-    リンク先は、版ごとに、その本文を置いた場所を起点に解決し、移行が書き換えた先（組の新しいパス）は組の旧いパスへ戻して返す。
-    worktree の版は、承認した書き換える前の版（SHA-256 が `before`）なら旧いパスを、リンクを直した後の版（`after`）なら新しいパスを
-    起点にする（直した後の版は、移らない組も移る前提で新しいパスを指す）。どちらでもない版は読めない版として扱う。`also` は同じ記録の
+    リンク先は、バージョンごとに、その本文を置いた場所を起点に解決し、移行が書き換えた先（組の新しいパス）は組の旧いパスへ戻して返す。
+    worktree のバージョンは、承認した書き換える前のバージョン（SHA-256 が `before`）なら旧いパスを、リンクを直した後のバージョン（`after`）なら新しいパスを
+    起点にする（直した後のバージョンは、移らない組も移る前提で新しいパスを指す）。どちらでもないバージョンは読めないバージョンとして扱う。`also` は同じ記録の
     移さない組で、指す先を旧いパスへ戻すためだけに使う。"""
 
     def __init__(self, root: Path, git: Git, moves: Sequence[UntrackedMove], also: Sequence[UntrackedMove] = ()) -> None:
@@ -475,8 +490,8 @@ class _Bodies:
         self._old = {m.target: m.source for m in (*moves, *also)}
 
     def _bodies(self, m: UntrackedMove) -> list[tuple[str, Optional[bytes]]]:
-        """（起点のパス, 本文）の並び。worktree の版は今ある場所（旧いパスか、前の実行が移した新しいパス）から読み、中身で起点を
-        決める。インデックスの版は記録の元の blob から読み、旧いパスを起点にする。"""
+        """（起点のパス, 本文）の並び。worktree のバージョンは今ある場所（旧いパスか、前の実行が移した新しいパス）から読み、中身で起点を
+        決める。インデックスのバージョンは記録の元の blob から読み、旧いパスを起点にする。"""
         bodies: list[tuple[str, Optional[bytes]]] = []
         if m.before is not None:
             tree = file_bytes(self._root, m.source)
@@ -497,14 +512,14 @@ class _Bodies:
         return bodies
 
     def targets(self, m: UntrackedMove) -> Optional[set[str]]:
-        """組のどちらかの版の本文が指すパス（組の新しいパスは旧いパスへ戻す）。読めない版があれば None（どれにも依存するものとする）。"""
+        """組のどちらかのバージョンの本文が指すパス（組の新しいパスは旧いパスへ戻す）。読めないバージョンがあれば None（どれにも依存するものとする）。"""
         if m.source not in self._targets:
             found: Optional[set[str]] = set()
             for base, body in self._bodies(m):
                 if body is None:
                     found = None
                     break
-                found |= {self._old.get(t, t) for t in issues_decide.link_targets(base, body.decode("utf-8", SURROGATE))}
+                found |= {self._old[t] if t in self._old else t for t in issues_decide.link_targets(base, body.decode("utf-8", SURROGATE))}
             self._targets[m.source] = found
         return self._targets[m.source]
 
@@ -520,21 +535,22 @@ def _stop_closure(
     """移らない組を指す組と、止めた組を指す組を、移らない組から逆向きにたどって求め、まとめて止める。（止めた組, 戻せなかった組）を返す。
 
     本文は組ごとに 1 回だけ読んでリンク先を取り出し（`_Bodies.targets`）、リンク先 → 指す組の逆引きを作ってからたどる。本文が
-    変わらない組（同じ Issue のディレクトリへ移る文書どうしのリンク）も数える。読めない版のある組は、移らない組が 1 つでもあれば止める。"""
-    pointed: dict[str, list[UntrackedMove]] = {}
+    変わらない組（同じ Issue のディレクトリへ移る文書どうしのリンク）も数える。読めないバージョンのある組は、移らない組が 1 つでもあれば止める。"""
+    pointed: defaultdict[str, list[UntrackedMove]] = defaultdict(list)
     unknown: list[UntrackedMove] = []
     for m in candidates:
         found = reader.targets(m)
         if found is None:
             unknown.append(m)
-        for t in found or ():
-            pointed.setdefault(t, []).append(m)
+            continue
+        for t in found:
+            pointed[t].append(m)
     queue = [m.source for m in blocked]
     stopping: list[UntrackedMove] = list(unknown) if queue else []
     seen = {m.source for m in stopping}
     queue += list(seen)
     while queue:
-        for m in pointed.get(queue.pop(), []):
+        for m in pointed[queue.pop()]:
             if m.source not in seen:
                 seen.add(m.source)
                 stopping.append(m)
@@ -542,22 +558,22 @@ def _stop_closure(
     return _stop_dependents(stopping, states, move_back, renamed)
 
 
-def _done(root: Path, m: UntrackedMove, entries: Mapping[str, tuple[str, str]]) -> bool:
-    """両方の版を移し終えた組か（インデックスの版と worktree の版を同じ判定で確かめる。移し先に別のファイルを作られていれば偽）。"""
+def _fully_moved(root: Path, m: UntrackedMove, entries: Mapping[str, tuple[str, str]]) -> bool:
+    """両方のバージョンを移し終えた組か（インデックスのバージョンと worktree のバージョンを同じ判定で確かめる。移し先に別のファイルを作られていれば偽）。"""
     return (_index_progress(m, entries), _tree_progress(root, m)) == ("done", "done")
 
 
 def settle_denied(root: Path, git: Git, denied: Sequence[UntrackedMove], publish: Publish) -> list[UntrackedMove]:
-    """承認を確かめられない組のうち、両方の版を移し終えた組を返し、ほかの組でインデックスだけを付け替えていれば元のパスへ戻す。
+    """承認を確かめられない組のうち、両方のバージョンを移し終えた組を返し、ほかの組でインデックスだけを付け替えていれば元のパスへ戻す。
 
-    前の承認で移し終えた組は、承認が後で取り消されても片方の版だけを戻さない。完了の判定と戻しは、1 回だけ読んだインデックスの
+    前の承認で移し終えた組は、承認が後で取り消されても片方のバージョンだけを戻さない。完了の判定と戻しは、1 回だけ読んだインデックスの
     写しで行う。"""
     if not denied:
         return []
     with issues_refs.index_snapshot(git) as snap:
         raw = snap.entries([p for m in denied for p in (m.source, m.target)])
         entries = {p: (mode, sha) for p, (mode, sha, stage) in raw.items() if stage == "0"}
-        settled = [m for m in denied if _done(root, m, entries)]
+        settled = [m for m in denied if _fully_moved(root, m, entries)]
         back = [
             m
             for m in denied
@@ -576,10 +592,10 @@ def still_moved(
 ) -> list[UntrackedMove]:
     """前の実行が移した組のうち、今も移し終えたままの組。
 
-    移し元が作業場所（`HEAD`・インデックス・worktree の `present`）に無く、両方の版が移し終えた状態（`_done`。移す処理と同じ判定）の
+    移し元が作業場所（`HEAD`・インデックス・worktree の `present`）に無く、両方のバージョンが移し終えた状態（`_fully_moved`。移す処理と同じ判定）の
     組だけを、参照を直すコミットの段階へ引き渡す（中断の間に移し元を作り直した・移し先を消した・編集した・移し先に別の文書を作った
     組のリンクを書き換えない）。インデックスは走査の結果（`staged`）を使い、git を起動し直さない。"""
-    return [m for m in moves if m.source not in present and _done(root, m, staged)]
+    return [m for m in moves if m.source not in present and _fully_moved(root, m, staged)]
 
 
 # --- `propose` の行 ------------------------------------------------------------------------------------

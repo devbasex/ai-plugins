@@ -16,7 +16,7 @@ import git_sandbox
 import pytest
 
 from ndf.contracts import result
-from ndf.domains.records import issues_cmd, issues_decide, issues_migrate, issues_untracked
+from ndf.domains.records import issues_cmd, issues_decide, issues_migrate, issues_migrate_park, issues_untracked
 
 _SETTINGS = ".ndf/glossary.json"
 _OLD_GLOBS = ["issues/*-requirements.md", "issues/*-design.md"]
@@ -207,7 +207,7 @@ def test_migrate_resumes_the_worktree_version_after_stopping_once_the_index_move
         calls.append(source)
         raise OSError("disk full")
 
-    monkeypatch.setattr(issues_migrate, "_move_untracked_file", stop_once)
+    monkeypatch.setattr(issues_migrate_park, "move_untracked_file", stop_once)
     first = issues_migrate.migrate(wt, approvals=_rows_approved(rows))
     assert first["status"] == "stopped" and calls
     assert _index(wt, "issues/6/design.md") == "[r](../5/design.md)\n"  # インデックスは付け替え済み

@@ -21,7 +21,7 @@ from ndf.adapters.github import GitHubError
 from ndf.adapters.github_pulls import Unread
 from ndf.contracts import result
 from ndf.core import issue_docs
-from ndf.domains.records import issues_cmd, issues_migrate, issues_refs
+from ndf.domains.records import issues_cmd, issues_migrate, issues_migrate_moves, issues_refs
 
 LEGACY = {
     "issues/issue-5-design.md": "design 5\n",
@@ -217,8 +217,8 @@ def test_migrate_with_approved_settings_makes_new_form_documents_visible_to_the_
 def test_migrate_resumes_the_rewrites_after_stopping_before_the_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _, wt = _glossary_worktree(tmp_path, monkeypatch)
     before = _git(wt, "rev-parse", "HEAD")
-    stopper = _StopOnce(issues_migrate._move_files)
-    monkeypatch.setattr(issues_migrate, "_move_files", stopper)
+    stopper = _StopOnce(issues_migrate_moves.move_files)
+    monkeypatch.setattr(issues_migrate_moves, "move_files", stopper)
     first = _migrate(wt)
     assert first["status"] == "stopped"
     second = _migrate(wt)

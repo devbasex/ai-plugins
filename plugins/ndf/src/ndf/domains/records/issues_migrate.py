@@ -8,24 +8,19 @@ worktree の `HEAD` にある旧い形のファイルを Issue ごとのディ�
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import dataclasses
 import errno
 import hashlib
 import os
-import posixpath
-import secrets
-import stat
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-
 from ndf.adapters.git import FULL_SHA, REGULAR_MODES, Git, GitError, main_worktree_of, repo_roots
-from ndf.contracts import result, worker_paths
+from ndf.contracts import result
 from ndf.core import issue_docs, places
-from ndf.domains.records import issues_decide, issues_refs, issues_untracked
+from ndf.domains.records import issues_decide, issues_migrate_moves, issues_migrate_park, issues_refs, issues_untracked
 from ndf.domains.records.issues_files import replace_verified
 from ndf.domains.records.issues_migrate_plan import Approvals, Batch, RowRef, Target, migration_batch, resume_hold, row_ref
 from ndf.domains.records.issues_decide import MigrateRecord, Move, MovedFile, UntrackedMove
@@ -33,93 +28,14 @@ from ndf.domains.records.issues_scan import TOOL, ScanError
 from ndf.domains.records.issues_migrate_record import (
     MIGRATE_DIR,
     RECORD,
-    STAGING_PREFIX as _STAGING_PREFIX,
     MigrateError,
     load_migrate_record as _load_record,
-    make_dir as _make_dir,
     migrate_lock as _migrate_lock,
-    BODY_SUFFIX,
-    Parked,
-    drop_park_dir,
-    load_parked,
-    open_park_dir,
-    save_parked,
     save_migrate_record as _save_record,
 )
 
 
 _MIGRATE_MESSAGE = "Refactor: issues/ の文書を Issue ごとのディレクトリへ移す（名前の変更だけ）"
-NOREPLACE_UNSUPPORTED = "noreplace_unsupported"
-
-
-class NoReplaceUnsupported(OSError):
-    """OS かファイルシステムが、上書きしない名前の変更（`RENAME_NOREPLACE`）を使えない。元は動いていない。"""
-
-
-def _renameat2(src_fd: int, src: str, dst_fd: int, dst: str) -> int:
-    """`renameat2(RENAME_NOREPLACE)` を 1 回打ち、成功なら 0、失敗なら errno を返す。`renameat2` を持たない環境（macOS など）は `ENOSYS`。"""
-    fn = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
-    if fn is None:
-        return errno.ENOSYS
-    return 0 if fn(src_fd, os.fsencode(src), dst_fd, os.fsencode(dst), 0x1) == 0 else ctypes.get_errno()  # 0x1 は RENAME_NOREPLACE
-
-
-def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.WorkDir, new: str) -> None:
-    """`src` の `name` を `dst` の `new` へ移す。移し先があれば `FileExistsError`、上書きしない名前の変更を使えなければ `NoReplaceUnsupported`。
-
-    使えない環境でも `link` と `unlink` に切り替えない（`link` の後に元のパスへ保存し直された新しいファイルを `unlink` が消すため）。
-    別のファイルシステムでも、コピーに切り替えずに `OSError`（`EXDEV`）で返す。どの失敗でも元は動いていない。
-    """
-    code = _renameat2(src.fd, name, dst.fd, new)
-    if code == 0:
-        return
-    if code == errno.EEXIST:
-        raise FileExistsError(code, os.strerror(code), new)
-    if code in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
-        raise NoReplaceUnsupported(code, os.strerror(code), name)
-    raise OSError(code, os.strerror(code), name)
-
-
-@contextlib.contextmanager
-def _issues_dir(root: Path) -> Iterator[worker_paths.WorkDir]:
-    """作業場所の `issues/` を、リンクをたどらずに開く。リンク・ほかの利用者が書き込める場所は `MigrateError`（`precondition`）。"""
-    with contextlib.ExitStack() as stack:
-        try:
-            top = stack.enter_context(worker_paths.open_resolved(root))
-            issues = stack.enter_context(worker_paths.open_existing_subdir(top, issue_docs.folder()))
-            worker_paths.check_unshared(issues)
-        except (worker_paths.EntryUnsafe, FileNotFoundError) as exc:
-            raise MigrateError("precondition", f"{issue_docs.folder()} を安全に開けない: {exc}") from None
-        yield issues
-
-
-def _drop_file(name: str, *, dir_fd: Optional[int] = None) -> None:
-    """ファイルを消す。無ければ何もしない（後始末で、消す前に消えていてよい）。"""
-    try:
-        os.unlink(name, dir_fd=dir_fd)
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 消す対象が既に無ければ目的は済んでいる
-        return
-
-
-def _noreplace_usable(root: Path, moves: Sequence[Move]) -> bool:
-    """`issues/` の中で、一時のファイルを上書きしない名前の変更で移せるか。移せなければ、ブランチを進める前に分かる。
-
-    既にある移し先の Issue のディレクトリを安全に開けるかも、ここで確かめる（開けなければ `MigrateError`。ブランチを進めない）。"""
-    with _issues_dir(root) as issues:
-        for name in _by_folder([m for m in moves if m.worktree]):
-            with contextlib.ExitStack() as stack:  # 確かめたディレクトリから閉じる（記述子を移す件数に比例して持たない）
-                _open_issue_dir(issues, stack, name, create=False)
-        a, b = (f".probe-{secrets.token_hex(4)}-{n}" for n in "ab")
-        os.close(os.open(a, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=issues.fd))
-        usable = True
-        try:
-            rename_noreplace(issues, a, issues, b)
-        except NoReplaceUnsupported:
-            usable = False
-        finally:
-            _drop_file(a, dir_fd=issues.fd)
-            _drop_file(b, dir_fd=issues.fd)
-    return usable
 
 
 def _diff_entries(git: Git, old: str, new: str) -> set[tuple[str, str, str]]:
@@ -233,7 +149,7 @@ def _publish_index(index: Path, before: bytes, new: bytes) -> None:
             os.fsync(out.fileno())
         os.rename(lock, index)
     except BaseException:
-        _drop_file(str(lock))
+        issues_migrate_moves.drop_file(str(lock))
         raise
 
 
@@ -271,150 +187,6 @@ def _swap_index(git: Git, pairs: Sequence[Pair]) -> tuple[set[Pair], set[Pair]]:
     return done | set(todo), both
 
 
-def _stat_entry(wd: worker_paths.WorkDir, name: str) -> Optional[os.stat_result]:
-    try:
-        return os.stat(name, dir_fd=wd.fd, follow_symlinks=False)
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 無い名前は無いものとして扱う
-        return None
-
-
-def _file_key(st: Optional[os.stat_result]) -> Optional[tuple[int, int]]:
-    return (st.st_dev, st.st_ino) if st is not None else None
-
-
-def _folder(path: str) -> str:
-    """`issues/<番号の並び>/<名前>` の Issue のディレクトリの名前。"""
-    return posixpath.basename(posixpath.dirname(path))
-
-
-def _by_folder(moves: Sequence[Move]) -> dict[str, list[Move]]:
-    """組を移し先の Issue のディレクトリの名前ごとにまとめる（最初に現れた順）。ディレクトリを 1 つずつ開いて閉じるため。"""
-    grouped: dict[str, list[Move]] = {}
-    for m in moves:
-        grouped.setdefault(_folder(m.target), []).append(m)
-    return grouped
-
-
-def _open_issue_dir(
-    issues: worker_paths.WorkDir, stack: contextlib.ExitStack, name: str, *, create: bool
-) -> Optional[worker_paths.WorkDir]:
-    """`issues/` の直下の Issue のディレクトリを開く（`create` なら無ければ作る。作らないときに無ければ None）。安全に開けなければ `MigrateError`。
-
-    呼んだ利用者の持ち物であること（`open_subdir`）に加え、中の名前をほかの利用者が作る・差し替えることができないことも確かめる
-    （グループに書き込みを許したディレクトリで、移した・戻すファイルを別の利用者のファイルと取り替えられないため）。作るときは
-    グループとほかの利用者に書き込みを許さないモード（0o755）で作る（umask 002 の共有グループの環境でも、自分で作ったディレクトリを
-    この確かめで拒まないため）。"""
-    try:
-        if create:
-            _make_dir(issues, name, 0o755)
-        folder = stack.enter_context(worker_paths.open_subdir(issues, name))
-        worker_paths.check_unshared(folder)
-    except FileNotFoundError:
-        if create:
-            raise
-        return None
-    except worker_paths.EntryUnsafe as exc:
-        raise MigrateError("precondition", f"{issue_docs.folder()}/{name} を安全に開けない: {exc}") from None
-    return folder
-
-
-def _prepare_moves(root: Path, record: MigrateRecord, moves: Sequence[Move]) -> MigrateRecord:
-    """worktreeで移す前に、移す元のファイルの i ノードを記録し、無い Issue のディレクトリを作って記録に書く。
-
-    元が今あるファイルは今の i ノードで書き直す（前の実行の後に利用者がエディタで保存し直していても、移すファイルを戻せる）。
-    元が無い組（移し済み・利用者が消した）は前の記録の値を残す。前の実行が作る途中で止まった一時のディレクトリは先に片付ける
-    （`_settle_staging`）。移す元の i ノードと、これから作る一時の名前は 1 回の保存で書く。"""
-    inodes = dict(record.inodes)
-    with _issues_dir(root) as issues:
-        record = _settle_staging(issues, record)
-        for m in moves:
-            st = _stat_entry(issues, posixpath.basename(m.source))
-            if st is not None and stat.S_ISREG(st.st_mode):
-                inodes[m.source] = (st.st_dev, st.st_ino)
-        names = [n for n in _by_folder(moves) if _stat_entry(issues, n) is None]
-        staging = {n: f"{_STAGING_PREFIX}{secrets.token_hex(8)}" for n in names}
-        record = dataclasses.replace(record, inodes=inodes, staging=staging)
-        _save_record(root, record)
-        return _make_issue_dirs(root, issues, record)
-
-
-def _make_issue_dirs(root: Path, issues: worker_paths.WorkDir, record: MigrateRecord) -> MigrateRecord:
-    """記録の `staging`（本来の名前 → 一時の名前。作る前に記録に書いてある）の Issue のディレクトリを作り、作れたものを
-    （デバイス, i ノード）と一緒に `created` に書いた記録を返す。返す記録の `staging` は空で、呼ぶ側の次の保存で消える。
-
-    名前で作ってから名前で調べると、間に利用者が置いたディレクトリを作ったものと取り違える。そこで、一時の名前で作り（グループと
-    ほかの利用者に書き込みを許さない 0o755）、その（デバイス, i ノード）を記録に書いてから、上書きしない名前の変更で本来の名前へ移す。
-    本来の名前が間に現れていれば、一時のディレクトリを消して記録から外す（利用者のものを作ったものとしない）。どこで止まっても、
-    次の実行（続き・戻し）は `_settle_staging` で一時のディレクトリと記録をそろえる。"""
-    if not record.staging:
-        return record
-    made: dict[str, tuple[int, int]] = {}
-    for name, temp in record.staging.items():
-        os.mkdir(temp, 0o755, dir_fd=issues.fd)
-        key = _file_key(_stat_entry(issues, temp))
-        if key is not None:
-            made[name] = key
-    record = dataclasses.replace(record, created={**record.created, **made})
-    _save_record(root, record)
-    for name, temp in record.staging.items():
-        try:
-            rename_noreplace(issues, temp, issues, name)
-        except FileExistsError:
-            # 間に現れた本来の名前は利用者のもの。作ったものとして記録せず、作った一時のディレクトリを消す
-            _remove_created_dir(issues, temp, made.pop(name, None))
-    return dataclasses.replace(record, created={**{k: v for k, v in record.created.items() if k not in record.staging}, **made}, staging={})
-
-
-def _settle_staging(issues: worker_paths.WorkDir, record: MigrateRecord) -> MigrateRecord:
-    """前の実行が Issue のディレクトリを作る途中で止まったときの、一時のディレクトリと記録をそろえた記録を返す（保存は呼ぶ側）。
-
-    一時の名前に残ったディレクトリは、記録した（デバイス, i ノード）と同じときだけ消す（作ったと確かめられないものは残す）。
-    `created` の項目は、本来の名前が今もその（デバイス, i ノード）のときだけ残す。一時のディレクトリを消した後や、本来の名前へ移す前に
-    止まっていても、消えた i ノードの番号が利用者の新しいディレクトリに再び付いたときに、作ったものと取り違えないためである。"""
-    if not record.staging:
-        return record
-    created = dict(record.created)
-    for name, temp in record.staging.items():
-        _remove_created_dir(issues, temp, created.get(name))
-        if _file_key(_stat_entry(issues, name)) != created.get(name):
-            created.pop(name, None)
-    return dataclasses.replace(record, created=created, staging={})
-
-
-def _move_files(root: Path, record: MigrateRecord, moves: Sequence[Move]) -> list[tuple[Move, str]]:
-    """worktreeで `moves` のファイルを上書きしない名前の変更で移し、移せなかった（組, 理由）を返す。
-
-    元が無く先に記録の i ノードのファイルがある組は移し済み、どちらも無い組は利用者が消したファイルなので飛ばす。先が塞がっている組
-    （利用者のファイル）は `conflict`、元がシンボリックリンクなどの通常でないファイルなら `symlink` で残す。上書きしない名前の変更を
-    使えなければ `NoReplaceUnsupported`、別のファイルシステムなら `OSError`（`EXDEV`）で返す（それまでに移した分は動いたまま）。
-    """
-    left: list[tuple[Move, str]] = []
-    with _issues_dir(root) as issues:
-        for name, group in _by_folder(moves).items():
-            with contextlib.ExitStack() as stack:  # 移し終えたディレクトリから閉じる
-                folder = _open_issue_dir(issues, stack, name, create=True)
-                assert folder is not None
-                left += [(m, reason) for m in group if (reason := _move_one(issues, folder, m, record.inodes.get(m.source))) is not None]
-    return left
-
-
-def _move_one(issues: worker_paths.WorkDir, folder: worker_paths.WorkDir, m: Move, mine: Optional[tuple[int, int]]) -> Optional[str]:
-    """`m` の 1 組を移す。移せなかった理由（`conflict`・`symlink`）か、移した・移すものが無ければ None。"""
-    name, new = posixpath.basename(m.source), posixpath.basename(m.target)
-    src, dst = _stat_entry(issues, name), _stat_entry(folder, new)
-    if src is None:
-        return None if dst is None or _file_key(dst) == mine else "conflict"
-    if not stat.S_ISREG(src.st_mode):
-        return "symlink" if stat.S_ISLNK(src.st_mode) else "conflict"
-    if dst is not None:
-        return "conflict"
-    try:
-        rename_noreplace(issues, name, folder, new)
-    except FileExistsError:  # noqa: NDF401 ファイル: 確かめた後に移し先が現れたら、移さずに衝突として呼ぶ側へ返す
-        return "conflict"
-    return None
-
-
 def _move_checked_out_branch(git: Git, record: MigrateRecord, new: str, old: str, message: str) -> bool:
     """記録の ref を今もチェックアウトしていて、そのコミットが `old` のときだけ、`HEAD` を通して `new` へ動かす。動かせば真。
 
@@ -447,7 +219,7 @@ def _roll_back(root: Path, git: Git, record: MigrateRecord) -> MigrateRecord:
     逆に付け替えるのは移行で付け替えた組だけである。旧いパスと新しいパスの両方にファイルかエントリがあって戻せない組があれば、どちらも
     消さずに `MigrateError` で止まり、段階は `rolling_back` のまま残す。
     """
-    stuck = _move_back(root, record)
+    stuck = issues_migrate_moves.move_back(root, record)
     if stuck:
         raise MigrateError(
             "precondition", f"戻せない。旧いパスと新しいパスの両方にファイルがある。片方を片付けてからもう一度実行する: {', '.join(stuck)}"
@@ -461,70 +233,18 @@ def _roll_back(root: Path, git: Git, record: MigrateRecord) -> MigrateRecord:
             + ", ".join(sorted(b for _, b in both)),
         )
     _move_checked_out_branch(git, record, record.head, record.commit, "issues の移行を戻す")
-    unmovable = {**record.unmovable, **{m.source: NOREPLACE_UNSUPPORTED for m in record.moves}}
+    unmovable = {**record.unmovable, **{m.source: issues_migrate_moves.NOREPLACE_UNSUPPORTED for m in record.moves}}
     return MigrateRecord(
         record.head, record.commit, issues_decide.DONE, (), unmovable, root=record.root, ref=record.ref, renamed=record.commit
     )
 
 
-def _moved_back_state(issues: worker_paths.WorkDir, folder: Optional[worker_paths.WorkDir], m: Move, mine: tuple[int, int]) -> str:
-    """戻すときの 1 組の状態。`move`（戻す）・`stuck`（両方にある）・`skip`（移していない・利用者の別のファイル・戻し済み）。"""
-    dst = _stat_entry(folder, posixpath.basename(m.target)) if folder is not None else None
-    if _file_key(dst) != mine:
-        return "skip"
-    return "stuck" if _stat_entry(issues, posixpath.basename(m.source)) is not None else "move"
-
-
-def _move_back(root: Path, record: MigrateRecord) -> list[str]:
-    """移した組のファイルを旧いパスへ戻し、この移行が作った空のディレクトリを消して、戻せない組の旧いパスを返す。
-
-    作る途中で止まって残った一時のディレクトリ（`staging`）も、作ったと確かめられれば消す。worktreeで移す前に戻す（i ノードも作ったディレクトリも
-    一時の名前も記録に無い）なら、`issues/` を開かない（無くても戻せる）。"""
-    if not record.inodes and not record.created and not record.staging:
-        return []
-    with _issues_dir(root) as issues:
-        stuck: list[str] = []
-        for name, group in _by_folder([m for m in record.moves if m.source in record.inodes]).items():
-            with contextlib.ExitStack() as stack:  # 戻し終えたディレクトリから閉じる
-                folder = _open_issue_dir(issues, stack, name, create=False)
-                stuck += [m.source for m in group if not _move_back_one(issues, folder, m, record.inodes[m.source])]
-        for name, made in _settle_staging(issues, record).created.items():
-            _remove_created_dir(issues, name, made)
-    return stuck
-
-
-def _move_back_one(issues: worker_paths.WorkDir, folder: Optional[worker_paths.WorkDir], m: Move, mine: tuple[int, int]) -> bool:
-    """移した 1 組を旧いパスへ戻す。戻せない（両方にある）なら False、戻した・戻すものが無ければ True。"""
-    state = _moved_back_state(issues, folder, m, mine)
-    if state != "move" or folder is None:
-        return state != "stuck"
-    try:
-        rename_noreplace(folder, posixpath.basename(m.target), issues, posixpath.basename(m.source))
-    except FileExistsError:  # noqa: NDF401 ファイル: 確かめた後に旧いパスへファイルが現れたら、戻せない組として呼ぶ側へ返す
-        return False
-    return True
-
-
-def _stuck_sources(root: Path, record: MigrateRecord) -> set[str]:
-    """戻すときに旧いパスと新しいパスの両方にファイルがあって戻せない組の旧いパス。何も変えない。
-
-    worktreeで移す前に戻す（i ノードの記録が無い）なら `issues/` を開かない。"""
-    if not record.inodes:
-        return set()
-    stuck: set[str] = set()
-    with _issues_dir(root) as issues:
-        for name, group in _by_folder([m for m in record.moves if m.source in record.inodes]).items():
-            with contextlib.ExitStack() as stack:  # 確かめたディレクトリから閉じる
-                folder = _open_issue_dir(issues, stack, name, create=False)
-                stuck |= {m.source for m in group if _moved_back_state(issues, folder, m, record.inodes[m.source]) == "stuck"}
-    return stuck
-
-
 def _rollback_preview(root: Path, record: MigrateRecord) -> dict[str, Any]:
     """`rolling_back` の記録での `--dry-run`。移す予定ではなく、戻す組（`noreplace_unsupported`）と戻せない組（`conflict`）を返す。"""
-    stuck = _stuck_sources(root, record)
+    stuck = issues_migrate_moves.stuck_sources(root, record)
     rows = [
-        {"path": m.source, "target": m.target, "reason": "conflict" if m.source in stuck else NOREPLACE_UNSUPPORTED} for m in record.moves
+        {"path": m.source, "target": m.target, "reason": "conflict" if m.source in stuck else issues_migrate_moves.NOREPLACE_UNSUPPORTED}
+        for m in record.moves
     ]
     return _migrate_report(root, [], rows, dry_run=True)
 
@@ -600,10 +320,10 @@ def _worktree_step(root: Path, git: Git, record: MigrateRecord, index: tuple[set
             left.append((m, "awaiting_approval"))
     try:
         # worktreeで移す組が無ければ `issues/` を開かない（利用者が `issues/` ごと消していても完了できる）
-        record = _prepare_moves(root, record, movable) if movable else record
-        refused = _move_files(root, record, movable) if movable else []
+        record = issues_migrate_moves.prepare_moves(root, record, movable) if movable else record
+        refused = issues_migrate_moves.move_files(root, record, movable) if movable else []
     except OSError as exc:
-        if not isinstance(exc, NoReplaceUnsupported) and exc.errno != errno.EXDEV:
+        if not isinstance(exc, issues_migrate_moves.NoReplaceUnsupported) and exc.errno != errno.EXDEV:
             raise
         # ディレクトリを作る途中で止まったときも、作ったものと一時の名前を書いた記録から戻す
         record = _mark_stage(root, git, _load_record(root) or record, issues_decide.ROLLING_BACK)
@@ -630,10 +350,10 @@ def _move_untracked(root: Path, git: Git, moves: Sequence[UntrackedMove], step: 
 
     承認は、行の拒否の記録と排他した中で読み直す（`approvals.hold`。呼び手が既に排他していれば `confirmed`）。承認が取り消された・
     拒否された組は動かさずに `awaiting_approval` で残し、前の実行がインデックスだけを付け替えていれば元のパスへ戻す。前の承認で
-    両方の版を移し終えた組は、承認が後で取り消されても片方の版だけを戻さず、移し終えた組として扱う。"""
+    両方のバージョンを移し終えた組は、承認が後で取り消されても片方のバージョンだけを戻さず、移し終えた組として扱う。"""
     if not moves:
         return issues_untracked.Outcome([], [], [])
-    recover_parked(root)  # 前の実行が一時の名前へ移した後に止まっていれば、元へ戻してから照らし直す
+    issues_migrate_park.recover_parked(root)  # 前の実行が一時の名前へ移した後に止まっていれば、元へ戻してから照らし直す
     refs = [m.approval for m in moves if m.approval is not None]
     holding = contextlib.nullcontext(step.confirmed) if step.confirmed is not None else step.approvals.hold(root, refs)
     with holding as ok:
@@ -641,15 +361,12 @@ def _move_untracked(root: Path, git: Git, moves: Sequence[UntrackedMove], step: 
         denied = [m for m in moves if m.approval is None or m.approval not in ok]
         settled = issues_untracked.settle_denied(root, git, denied, _publish_index)
         denied = [m for m in denied if m not in settled]
-        got = issues_untracked.move_approved(
-            root,
-            git,
-            allowed,
-            publish=_publish_index,
-            move_file=lambda a, b, sha: _move_untracked_file(root, a, b, sha),
-            move_back=lambda a, b, sha, body: _move_untracked_back(root, a, b, sha, body),
-            held=denied,
+        writers = issues_untracked.Writers(
+            _publish_index,
+            lambda a, b, sha: issues_migrate_park.move_untracked_file(root, a, b, sha),
+            lambda a, b, sha, body: issues_migrate_park.move_untracked_back(root, a, b, sha, body),
         )
+        got = issues_untracked.move_approved(root, git, allowed, writers, held=denied)
         step.approvals.consume(root, [m.approval for m in got.moved if m.approval is not None])
     rows = [{"path": m.source, "target": m.target, "reason": "awaiting_approval"} for m in denied]
     return issues_untracked.Outcome([*settled, *got.moved], got.left + rows, got.pending)
@@ -660,218 +377,6 @@ def _history_after(git: Git, record: MigrateRecord, moved: Sequence[UntrackedMov
     blobs = git.blobs(*(f"{record.commit}:{m.target}" for m in record.moves)) if record.moves else []
     head = [(m.source, m.target, hashlib.sha256(b).hexdigest()) for m, b in zip(record.moves, blobs) if b is not None]
     return issues_decide.merged_history(record.history, [*head, *((u.source, u.target, str(u.digest)) for u in moved)])
-
-
-def _approved_leaf(wd: worker_paths.WorkDir, name: str, expected: Optional[str]) -> Optional[tuple[int, int]]:
-    """ディレクトリの記述子の中の `name` が、リンクでない通常のファイルで中身の SHA-256 が `expected` のときの（デバイス, i ノード）。
-    無い・違う・リンクなら None。"""
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=wd.fd)
-    except OSError:  # noqa: NDF401 ファイル: 無い・リンクの名前は承認した版でないとして呼び手が残す
-        return None
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode) or hashlib.sha256(f.read()).hexdigest() != expected:
-            return None
-        return st.st_dev, st.st_ino
-
-
-def _move_verified(
-    root: Path,
-    issues: worker_paths.WorkDir,
-    src: _Dir,
-    name: str,
-    dst: _Dir,
-    new: str,
-    expected: Optional[str],
-    body: Optional[bytes] = None,
-) -> Optional[str]:
-    """`src` の `name` が承認した版（SHA-256 が `expected`）のときだけ、`dst` の `new` へ上書きしない名前の変更で移す。移せば None。
-    `body` があれば、`name` のファイルの代わりに `body` を本文とするファイル（モードは `name` のまま）を `new` に置き、`name` のファイルは消す。
-
-    動かす前に、記述子から開いた `name` が承認した版かを照らし、違えば動かさずに `rewrite_changed` を返す。名前で照らしてから名前で
-    移すと、間に差し替えられたファイルを移しうる。そこで、移行だけが使う退避先（`open_park_dir`）のこの呼び出しだけが使う名前へ
-    移してから、そのファイルが照らしたファイル（同じ（デバイス, i ノード）と中身）かを照らし、合えば `new` へ移す。照らして違えば
-    `rewrite_changed`、`new` が塞がっていれば `conflict` で、どちらも退避先から `name` へ戻す（`body` があるときも、退避したファイルを
-    そのまま戻すので、`name` の本文は変わらない）。戻す先が塞がって戻せなければ、実際に残したパスを添えた `MigrateError` で止まる。
-
-    退避先へ移す前に、退避先の名前・元のパス・置き換え先（`body` があるときの `new` と `body` の SHA-256）を退避の記録に書く。
-    退避先には移行のほかに誰も名前を作れないので、退避先の名前にあるファイルは、元の名前から移したファイルである。途中で止まった
-    ときは、次の実行が、置き換え先に `body` が置かれていれば退避したファイルを消し、そうでなければ元へ戻す（`recover_parked`）。
-    記録はこの呼び出しの始めに 1 回だけ読み、移行のロックの中で書くのはこの呼び出しだけなので、外すときは読み直さずに書く。"""
-    mine = _approved_leaf(src.wd, name, expected)
-    if mine is None:
-        return issues_untracked.REWRITE_CHANGED
-    temp = f".ndf-migrate-park-{secrets.token_hex(8)}"
-    swap = (dst.name, new, hashlib.sha256(body).hexdigest()) if body is not None else ("", "", "")
-    try:
-        with open_park_dir(issues, create=True) as park:
-            assert park is not None
-            rows = load_parked(root)
-            save_parked(root, [*rows, (temp, src.name, name, *swap)])
-            try:
-                rename_noreplace(src.wd, name, park, temp)
-            except OSError as exc:
-                save_parked(root, rows)
-                if isinstance(exc, FileExistsError):
-                    raise MigrateError("precondition", f"一時の名前 {park.path / temp} が既にある。もう一度実行する") from None
-                if isinstance(exc, FileNotFoundError):
-                    return issues_untracked.REWRITE_CHANGED  # 照らした後に元が消えた組は、承認した版でないとして残す
-                raise
-            reason = None if _approved_leaf(park, temp, expected) == mine else issues_untracked.REWRITE_CHANGED
-            if reason is None:
-                try:
-                    if body is None:
-                        rename_noreplace(park, temp, dst.wd, new)
-                    else:
-                        _put_body(park, temp, body, dst.wd, new)
-                except FileExistsError:  # noqa: NDF401 ファイル: 照らした後に移し先が現れたら、移さずに元へ戻して衝突として返す
-                    reason = "conflict"
-                except OSError:
-                    _unpark(park, temp, src.wd, name)  # 移し先へ移せない（別のファイルシステムなど）ときも、元へ戻してから返す
-                    save_parked(root, rows)
-                    raise
-            if reason is not None:
-                _unpark(park, temp, src.wd, name)
-            elif body is not None:
-                _drop_file(temp, dir_fd=park.fd)  # 置き換え先に置き終えたので、退避した元の版は要らない
-        save_parked(root, rows)
-    finally:
-        drop_park_dir(issues)
-    return reason
-
-
-def _put_body(park: worker_paths.WorkDir, temp: str, body: bytes, dst: worker_paths.WorkDir, new: str) -> None:
-    """退避先の `temp` と同じモードで `body` を本文とするファイルを退避先に作り、`dst` の `new` へ上書きしない名前の変更で移す。
-    移し先が塞がっていれば `FileExistsError`（作ったファイルは消す）。"""
-    side = temp + BODY_SUFFIX
-    _drop_file(side, dir_fd=park.fd)  # 前の実行が途中で残した同じ名前のファイルは、退避先にしか無いこの移行のファイル
-    mode = stat.S_IMODE(os.stat(temp, dir_fd=park.fd, follow_symlinks=False).st_mode)
-    fd = os.open(side, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=park.fd)
-    try:
-        with os.fdopen(fd, "wb") as out:
-            out.write(body)
-            out.flush()
-            os.fchmod(out.fileno(), mode)
-            os.fsync(out.fileno())
-        rename_noreplace(park, side, dst, new)
-    finally:
-        _drop_file(side, dir_fd=park.fd)
-
-
-@dataclasses.dataclass(frozen=True)
-class _Dir:
-    """開いたディレクトリと、退避の記録に書く名前（`issues/` なら空、Issue のディレクトリならその名前）。"""
-
-    wd: worker_paths.WorkDir
-    name: str
-
-
-def _unpark(dst: worker_paths.WorkDir, temp: str, src: worker_paths.WorkDir, name: str) -> None:
-    """一時の名前 `temp` のファイルを元の `name` へ戻す。元のパスが塞がって戻せなければ、残したパスを添えて `MigrateError` で止まる
-    （退避の記録は残し、片付けた後の次の実行がもう一度戻す）。"""
-    try:
-        rename_noreplace(dst, temp, src, name)
-    except FileExistsError:
-        raise MigrateError(
-            "precondition",
-            f"{name} を照らすために一時の名前 {dst.path / temp} へ移した後、元のパス {src.path / name} に別のファイルが現れて戻せない。"
-            "どちらを残すかを確かめ、元のパスを空けてからもう一度実行する",
-        ) from None
-
-
-def recover_parked(root: Path) -> None:
-    """前の実行が退避先へ移した後に止まったファイルを、元の名前へ戻す（`_move_verified` の途中から続ける）。
-
-    退避先（`open_park_dir`）には移行のほかに誰も名前を作れないので、記録の退避先の名前にあるファイルは、元の名前から移したファイル
-    である。置き換え先のある記録で、置き換え先に置き換える本文（記録の SHA-256 の通常のファイル）が既にあれば、置き換えは済んで
-    いるので、退避したファイルを消す。そうでなければ元の名前へ戻す（置き換え先へ本文を移す前に止まった文書は、元のパスの版のまま
-    残る）。退避先の名前が無い記録は、名前を変える前に止まったか、移し終えた・戻し終えたものとして外す。戻す先のディレクトリが
-    無い・元の名前が塞がっている間は、ファイルにも記録にも触れず、退避先と戻す先を添えた `MigrateError` で止まる。記録の名前は、
-    読むときに移行の対象と同じパスの規則に限る（`load_parked`）。戻した後は、移す処理が今の状態を照らし直して続ける。"""
-    rows = load_parked(root)
-    if not rows:
-        return
-    with _issues_dir(root) as issues:
-        try:
-            with open_park_dir(issues, create=False) as park:
-                for at, row in enumerate(rows):
-                    if park is not None:
-                        _recover_one(issues, park, row)
-                    save_parked(root, rows[at + 1 :])
-        finally:
-            drop_park_dir(issues)
-
-
-def _recover_one(issues: worker_paths.WorkDir, park: worker_paths.WorkDir, row: Parked) -> None:
-    """退避の記録の 1 行を片付ける（`recover_parked`）。"""
-    temp, origin_dir, name, swap_dir, swap_name, swap_sha = row
-    _drop_file(temp + BODY_SUFFIX, dir_fd=park.fd)  # 置き換え先へ移す前に止まった本文は、退避先にしか無いこの移行のファイル
-    if _stat_entry(park, temp) is None:
-        return
-    with contextlib.ExitStack() as stack:
-        if swap_name:
-            there = issues if not swap_dir else _open_issue_dir(issues, stack, swap_dir, create=False)
-            if there is not None and _approved_leaf(there, swap_name, swap_sha) is not None:
-                _drop_file(temp, dir_fd=park.fd)
-                return
-        back = issues if not origin_dir else _open_issue_dir(issues, stack, origin_dir, create=False)
-        if back is None:
-            raise MigrateError(
-                "precondition",
-                f"一時の名前 {park.path / temp} の文書を {issues.path / origin_dir / name} へ戻せない（戻す先のディレクトリが無い）。"
-                "ディレクトリを作ってからもう一度実行する",
-            )
-        _unpark(park, temp, back, name)
-
-
-def _move_untracked_file(root: Path, source: str, target: str, expected: Optional[str]) -> Optional[str]:
-    """追跡していない文書 1 つを、承認した版（SHA-256 が `expected`）のときだけ、worktreeで上書きしない名前の変更で Issue の
-    ディレクトリへ移す（`_move_verified`）。移せなかった理由か None。"""
-    name, new = posixpath.basename(source), posixpath.basename(target)
-    try:
-        with _issues_dir(root) as issues, contextlib.ExitStack() as stack:
-            folder = _open_issue_dir(issues, stack, _folder(target), create=True)
-            assert folder is not None
-            if _stat_entry(folder, new) is not None:
-                return "conflict"
-            return _move_verified(root, issues, _Dir(issues, ""), name, _Dir(folder, _folder(target)), new, expected)
-    except NoReplaceUnsupported:
-        return NOREPLACE_UNSUPPORTED
-    except OSError as exc:
-        if exc.errno == errno.EXDEV:
-            return NOREPLACE_UNSUPPORTED
-        raise
-
-
-def _move_untracked_back(root: Path, source: str, target: str, expected: Optional[str], body: Optional[bytes]) -> bool:
-    """移した追跡していない文書を、移し先が `expected`（SHA-256）の版のときだけ、上書きしない名前の変更で旧いパスへ戻す
-    （`_move_verified`）。戻せば真。`body` があれば、移し先の版の代わりに `body`（リンクを直す前の本文）を旧いパスに置く。
-
-    移し先で利用者が差し替えた・編集したファイルは戻さない。旧いパスが塞がっていれば偽で、移し先の版はそのまま残す（リンクを
-    直し終えた版は、新しいパスを基準にした本文のまま残る）。"""
-    try:
-        with _issues_dir(root) as issues, contextlib.ExitStack() as stack:
-            folder = _open_issue_dir(issues, stack, _folder(target), create=False)
-            if folder is None or _stat_entry(issues, posixpath.basename(source)) is not None:
-                return False
-            back = _move_verified(
-                root,
-                issues,
-                _Dir(folder, _folder(target)),
-                posixpath.basename(target),
-                _Dir(issues, ""),
-                posixpath.basename(source),
-                expected,
-                body,
-            )
-            return back is None
-    except NoReplaceUnsupported:  # noqa: NDF401 ファイル: 戻せない組は移した先に残し、呼び手が続ける組にする
-        return False
-    except OSError as exc:
-        if exc.errno == errno.EXDEV:  # 戻せない組は、移した先に残して続ける組にする
-            return False
-        raise
 
 
 def _drop_pairs(record: MigrateRecord, skipped: set[str], stage: str) -> MigrateRecord:
@@ -885,25 +390,10 @@ def _drop_pairs(record: MigrateRecord, skipped: set[str], stage: str) -> Migrate
     )
 
 
-def _remove_created_dir(issues: worker_paths.WorkDir, name: str, made: Optional[tuple[int, int]]) -> None:
-    """この移行が作った `issues/` の直下の空のディレクトリ `name` を消す。今の（デバイス, i ノード）が記録の `made` と違う
-    （作った後に利用者が置き換えた・作ったと確かめられない）か、空でなければ残す。
-
-    消すのは `rmdir` だけで、名前を変えて退避しない。`rmdir` は空のディレクトリしか消さないので、利用者がファイルを足した
-    ディレクトリは中身ごと残り、移されもしない。上書きしない名前の変更を使えなくなった戻しでも、作った空のディレクトリを片付けられる。"""
-    if made is None or _file_key(_stat_entry(issues, name)) != made:
-        return
-    try:
-        os.rmdir(name, dir_fd=issues.fd)
-    except OSError as exc:
-        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT, errno.ENOTDIR):
-            raise
-
-
 def _finish_rollback(root: Path, git: Git, record: MigrateRecord) -> list[dict[str, str]]:
     done = _roll_back(root, git, record)
     _save_record(root, done)
-    return [{"path": m.source, "target": m.target, "reason": NOREPLACE_UNSUPPORTED} for m in record.moves]
+    return [{"path": m.source, "target": m.target, "reason": issues_migrate_moves.NOREPLACE_UNSUPPORTED} for m in record.moves]
 
 
 def _legacy_numbers(path: str) -> list[int]:
@@ -955,7 +445,7 @@ def _finish_carry(root: Path, record: Optional[MigrateRecord]) -> None:
         _save_record(root, dataclasses.replace(record, stage=issues_decide.DONE, untracked=(), carried=()))
 
 
-def _check_checkout(git: Git, run: "_Run") -> None:
+def _check_scanned_checkout(git: Git, run: "_Run") -> None:
     """走査した `HEAD` とブランチを今もチェックアウトしているか。違えば最初の書き込みの前に `MigrateError` で止まる。"""
     head, ref = head_and_ref(git)
     if (head, ref) != (run.head, run.ref):
@@ -996,35 +486,56 @@ def _run_migrate(
     if steps == ("moved_branch",):
         assert record is not None
         raise _stop_on_moved_branch(root, record, head, ref)
-    carried: tuple[UntrackedMove, ...] = ()
-    resumed_left: list[dict[str, Any]] = []
+    resumed = _Resumed(None, record, (), [])
     if record is not None and not steps and _untracked_only(record) and ref == record.ref:
         # 先に移した文書の参照を直すコミットを保存する前に止まっていた。移し終えた文書をコミットの段階へ引き渡す
-        carried = (*record.carried, *record.untracked)
+        resumed = _Resumed(None, record, (*record.carried, *record.untracked), [])
     if record is not None and steps and steps[0] != "build":
-        _check_commit(git, record, issues_refs.settings_rel_of(root))
-        if dry_run:
-            if steps == ("rollback",):
-                return _rollback_preview(root, record)
-            return _migrate_report(root, [*record.moves, *map(_as_move, record.untracked)], [], dry_run=True)
-        with resume_hold(root, git, record, approvals) as (skip, confirmed):
-            resumed_left = apply_moves(root, record, steps, approvals, skip=skip, confirmed=confirmed)
-        if not _untracked_only(record):
-            return _resume_report(root, record, resumed_left)
-        # 追跡していない文書を先に移す段階で止まっていた。移し終えた文書を指す参照を直すコミットの段階へ続ける
-        record = _load_record(root)
-        if record is not None and record.stage != issues_decide.DONE:
-            return _migrate_report(root, [], resumed_left)  # 移せなかった組に依存する書き換えが残った。次の実行で続ける
-        carried = (*record.carried, *record.untracked) if record is not None else ()
-    run = _Run(root, head, ref, in_main, approvals)
+        resumed = _resume_recorded(root, git, record, steps, dry_run=dry_run, approvals=approvals)
+        if resumed.report is not None:
+            return resumed.report
+    return _migrate_batch(_Run(root, head, ref, in_main, approvals), resumed, dry_run=dry_run, with_settings=with_settings)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Resumed:
+    """前の移行を続けた結果。`report` があれば、それを結果として終える。`carried` はコミットの段階へ引き渡す、移し終えた文書。"""
+
+    report: Optional[dict[str, Any]]
+    record: Optional[MigrateRecord]
+    carried: tuple[UntrackedMove, ...]
+    left: list[dict[str, Any]]
+
+
+def _resume_recorded(root: Path, git: Git, record: MigrateRecord, steps: Sequence[str], *, dry_run: bool, approvals: Approvals) -> _Resumed:
+    """記録の段階から前の移行を続ける。追跡していない文書を先に移す段階で止まっていたら、移し終えた文書をコミットの段階へ引き渡す。"""
+    _check_commit(git, record, issues_refs.settings_rel_of(root))
+    if dry_run:
+        if steps == ("rollback",):
+            return _Resumed(_rollback_preview(root, record), record, (), [])
+        return _Resumed(_migrate_report(root, [*record.moves, *map(_as_move, record.untracked)], [], dry_run=True), record, (), [])
+    with resume_hold(root, git, record, approvals) as (skip, confirmed):
+        left = apply_moves(root, record, steps, approvals, skip=skip, confirmed=confirmed)
+    if not _untracked_only(record):
+        return _Resumed(_resume_report(root, record, left), record, (), left)
+    # 追跡していない文書を先に移す段階で止まっていた。移し終えた文書を指す参照を直すコミットの段階へ続ける
+    after = _load_record(root)
+    if after is not None and after.stage != issues_decide.DONE:
+        return _Resumed(_migrate_report(root, [], left), after, (), left)  # 移せなかった組に依存する書き換えが残った。次の実行で続ける
+    return _Resumed(None, after, (*after.carried, *after.untracked) if after is not None else (), left)
+
+
+def _migrate_batch(run: _Run, resumed: _Resumed, *, dry_run: bool, with_settings: bool) -> dict[str, Any]:
+    """走査して移す組を求め、追跡していない文書を移してから名前の変更と参照の書き換えのコミットを作って当てる。"""
+    root, git = run.root, Git(run.root)
     with contextlib.ExitStack() as stack:
-        target = Target(root, head, in_main, with_settings)
-        batch, left, found = migration_batch(target, record, approvals, None if dry_run else stack)
-        left = [*resumed_left, *left]
+        target = Target(root, run.head, run.in_main, with_settings)
+        batch, left, found = migration_batch(target, resumed.record, run.approvals, None if dry_run else stack)
+        left = [*resumed.left, *left]
         # 引き渡すのは、今も移し終えたままの組だけ（中断の間に移し元を作り直した・移し先を消した・編集した・移し先に別の文書を
         # 作った組のリンクを書き換えない）。走査の結果で確かめ、git を起動し直さない
         present = found.occupied | {f.path for f in found.files}
-        carried = tuple(issues_untracked.still_moved(root, carried, found.staged, present))
+        carried = tuple(issues_untracked.still_moved(root, resumed.carried, found.staged, present))
         if found.unmerged and (batch.ready or batch.untracked):
             raise MigrateError(
                 "precondition", f"インデックスに未解決の競合がある。解消してからもう一度実行する: {', '.join(sorted(found.unmerged))}"
@@ -1032,7 +543,7 @@ def _run_migrate(
         acting = batch.ready or batch.untracked or batch.extra or carried or batch.settings.commit or batch.settings.write
         if dry_run or not acting:
             return _migrate_report(root, [*map(_as_move, carried), *batch.ready, *map(_as_move, batch.untracked)], left, dry_run=dry_run)
-        _check_checkout(git, run)  # 走査の間にブランチを切り替えていれば、切り替えた先の文書とインデックスを動かさない
+        _check_scanned_checkout(git, run)  # 走査の間にブランチを切り替えていれば、切り替えた先の文書とインデックスを動かさない
         if batch.settings.write is not None:
             left += issues_refs.write_settings(root, git, batch.settings, _publish_index)
         moved, left = _build_and_apply(run, batch, left, carried)
@@ -1072,6 +583,28 @@ def _move_untracked_first(
     return [*done.carried, *done.untracked], done.history
 
 
+def _stop_unsupported(run: _Run, batch: Batch, left: list[dict[str, Any]], carried: Sequence[UntrackedMove]) -> list[dict[str, Any]]:
+    """上書きしない名前の変更を使えない。何も移さずに記録を `done` で保存し、移す予定の組を残した行として足した `left` を返す。
+
+    先に移した文書（`carried`）は残し、次の実行で参照を直すコミットの段階へ引き渡す。"""
+    ready, unsupported = batch.ready, issues_migrate_moves.NOREPLACE_UNSUPPORTED
+    unmovable = {**batch.unmovable, **{m.source: unsupported for m in ready}}
+    stopped = MigrateRecord(
+        run.head,
+        run.head,
+        issues_decide.DONE,
+        (),
+        unmovable,
+        root=str(run.root),
+        ref=run.ref,
+        renamed=run.head,
+        history=batch.history,
+        carried=tuple(carried),
+    )
+    _save_record(run.root, stopped)
+    return [*left, *({"path": m.source, "target": m.target, "reason": unsupported} for m in (*ready, *batch.untracked))]
+
+
 def _build_and_apply(
     run: _Run, batch: Batch, left: list[dict[str, Any]], carried: Sequence[UntrackedMove]
 ) -> tuple[list[Move], list[dict[str, Any]]]:
@@ -1082,23 +615,8 @@ def _build_and_apply(
     コミットへ載せるためである（移せなかった文書を指す参照をコミットに残さない）。`carried` は前の実行が先に移し終えた文書。
     メインディレクトリではコミットを作らず、追跡していない文書だけを移す。"""
     git, root, head, ready = Git(run.root), run.root, run.head, batch.ready
-    if any(m.worktree for m in ready) and not _noreplace_usable(root, ready):
-        unmovable = {**batch.unmovable, **{m.source: NOREPLACE_UNSUPPORTED for m in ready}}
-        # 先に移した文書（`carried`）は残し、次の実行で参照を直すコミットの段階へ引き渡す
-        stopped = MigrateRecord(
-            head,
-            head,
-            issues_decide.DONE,
-            (),
-            unmovable,
-            root=str(root),
-            ref=run.ref,
-            renamed=head,
-            history=batch.history,
-            carried=tuple(carried),
-        )
-        _save_record(root, stopped)
-        return [], [*left, *({"path": m.source, "target": m.target, "reason": NOREPLACE_UNSUPPORTED} for m in (*ready, *batch.untracked))]
+    if any(m.worktree for m in ready) and not issues_migrate_moves.noreplace_usable(root, ready):
+        return [], _stop_unsupported(run, batch, left, carried)
     first = _move_untracked_first(run, batch, left, carried) if batch.untracked else (list(carried), batch.history)
     if first is None:
         return [], left

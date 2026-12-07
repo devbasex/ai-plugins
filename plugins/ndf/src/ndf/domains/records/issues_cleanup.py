@@ -22,7 +22,7 @@ from ndf.contracts import result, worker_paths
 from ndf.core import durable_locks, issue_docs, places
 from ndf.domains.records import issues_files, issues_ask, issues_conditions, issues_decide, issues_quarantine
 from ndf.domains.records.issues_decide import FileId, QuarantineRow
-from ndf.domains.records.issues_migrate import NOREPLACE_UNSUPPORTED, NoReplaceUnsupported, rename_noreplace
+from ndf.domains.records.issues_migrate_moves import NOREPLACE_UNSUPPORTED, NoReplaceUnsupported, rename_noreplace
 from ndf.domains.records.issues_quarantine import Listed
 from ndf.domains.records.issues_scan import TOOL, ScanError, glossary_settings
 from ndf.progress import model, store

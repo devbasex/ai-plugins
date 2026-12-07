@@ -82,15 +82,24 @@ def replace_verified(root: Path, rel: str, expected_sha256: Optional[str], body:
         parent = _open_parent(root, parts, create=expected_sha256 is None)
     except OSError:  # noqa: NDF401 ファイル: 親がリンク・ディレクトリでない・無いときは書かずに、利用者の変更として呼び手へ返す
         return False
-    name, tmp = parts[-1], ""
+    name = parts[-1]
     try:
         seen = _checked_leaf(parent, name)
         if seen is False or (seen is None) != (expected_sha256 is None):
             return False
         if seen is not None and hashlib.sha256(seen[1]).hexdigest() != expected_sha256:
             return False
-        # 新しいファイルは umask に従うモード、置き換えるファイルは元のモード
-        tmp, fd = _own_temp(parent, name, 0o600 if seen is not None else 0o666)
+        return _write_over(parent, name, seen, body)
+    finally:
+        os.close(parent)
+
+
+def _write_over(parent: int, name: str, seen: Optional[tuple[os.stat_result, bytes]], body: bytes) -> bool:
+    """`body` をこの呼び出しだけが使う一時のファイルへ書き、`seen` が None なら `name` が無いときだけ作る。`seen` があれば、名前を
+    変える直前にもう一度、確かめたファイル（同じ i ノードと中身）のままかを見てから置き換える。書けば真。"""
+    # 新しいファイルは umask に従うモード、置き換えるファイルは元のモード
+    tmp, fd = _own_temp(parent, name, 0o600 if seen is not None else 0o666)
+    try:
         with os.fdopen(fd, "wb") as out:
             out.write(body)
             out.flush()
@@ -108,13 +117,11 @@ def replace_verified(root: Path, rel: str, expected_sha256: Optional[str], body:
             return False
         os.rename(tmp, name, src_dir_fd=parent, dst_dir_fd=parent)
         return True
-    finally:
-        if tmp:  # この呼び出しが作った一時のファイルだけを片付ける（作れなかった名前は、ほかのファイルなので消さない）
-            try:
-                os.unlink(tmp, dir_fd=parent)
-            except FileNotFoundError:  # noqa: S110 ファイル: 名前を変えた後は一時のファイルが無い
-                pass
-        os.close(parent)
+    finally:  # この呼び出しが作った一時のファイルだけを片付ける（作れなかった名前は、ほかのファイルなので消さない）
+        try:
+            os.unlink(tmp, dir_fd=parent)
+        except FileNotFoundError:  # noqa: S110 ファイル: 名前を変えた後は一時のファイルが無い
+            pass
 
 
 def _own_temp(parent: int, name: str, mode: int) -> tuple[str, int]:
