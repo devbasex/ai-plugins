@@ -121,7 +121,7 @@ def with_release(snap: dict[str, Any], release: Optional[dict[str, Any]]) -> dic
 
 
 def with_merged(snap: dict[str, Any], merged: Sequence[Sequence[Any]]) -> dict[str, Any]:
-    """写しへ、触る場所を外す・比較へ戻す作業（`run.merged_rows` の並び。#4304 の I6）を載せる。"""
+    """写しへ、触る場所を外す・比較へ戻す作業（`run_merged.merged_rows` の並び。#4304 の I6）を載せる。"""
     return replace(Snapshot.of(snap), merged=[list(m) for m in merged]).as_dict()
 
 

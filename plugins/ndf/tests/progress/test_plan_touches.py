@@ -16,7 +16,7 @@ import sqlalchemy as sa
 
 from ndf.core import durable
 from ndf.progress import command, lane, model, plan, store, store_deadline
-from ndf.progress.plan import run_decide, run_order, touches
+from ndf.progress.plan import run_decide, run_order, touches, touches_peers
 from ndf.progress.plan import touches_decide as decide
 from plan_decls import REPO
 from plan_decls import decl as _decl
@@ -412,7 +412,7 @@ def github(monkeypatch):
         return touches._design_payload(target.key[1], number, fake.designs[target.key[0]], [], "読めない")
 
     monkeypatch.setattr(touches, "_design_from_merge", read_design)
-    monkeypatch.setattr(touches.launch, "wrappers", lambda *a, **k: {})
+    monkeypatch.setattr(touches_peers.launch, "wrappers", lambda *a, **k: {})
     monkeypatch.setattr(touches.machine, "indexed", lambda: [])
     return fake
 

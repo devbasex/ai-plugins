@@ -1,7 +1,7 @@
 """外のオーガナイザーの下のレーンが、スプリントの PR の作成とマージの時点で、今の値と重なりの知らせを書く（#4304 の決定 12）。
 
 スプリントの PR を作った時点のオーナーは、工程「Pull Request」のステップ `pr`（種類 work）の終わりである。マージした時点は、
-PR のマージの記録として数える結果（`plan.run.merge_recorded`。工程「Pull Request」の `pr-merge` かデプロイの `release` の
+PR のマージの記録として数える結果（`plan.run_merged.merge_recorded`。工程「Pull Request」の `pr-merge` かデプロイの `release` の
 `metrics.merge` が `merged`・`already`）で、マージを先送りした結果では今の値を変えない。`progress.run` はステップが終わった
 あとにここを呼び、書けなかった理由は結果の警告にする（工程は止めない）。保存先とレーンの名前が環境に無い（計画のステートマシンか人が流す）ときは何もしない。
 """
@@ -16,7 +16,7 @@ from typing import Any
 from ndf.adapters.git import GitError
 from ndf.progress import lane, run, stages
 from ndf.progress.plan import external
-from ndf.progress.plan import run as plan_run
+from ndf.progress.plan import run_merged
 
 PR_STAGE = "pull-request"
 
@@ -32,7 +32,7 @@ def write_lane_values(
     """`step` が結果 `report` で終わった時点のレーンの今の値と、重なりの知らせを書く。書けなかった理由を警告の並びで返す。"""
     root, name = external.organizer_dir(environ), external.organizer_lane(environ)
     created = stage.id == PR_STAGE and step.kind == "work"
-    if root is None or not name or not (created or plan_run.merge_recorded({"step": step.id, "report": report})):
+    if root is None or not name or not (created or run_merged.merge_recorded({"step": step.id, "report": report})):
         return []
     version = environ.get("NDF_VERSION") or lane.ndf_version()
     if version is None:

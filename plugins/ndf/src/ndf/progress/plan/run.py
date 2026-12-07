@@ -68,13 +68,13 @@ from typing import Any
 
 from ndf.contracts import facts, limits, result
 from ndf.core import durable, loop, places
-from ndf.core.plan import steps as plan_steps
-from ndf.progress import command, lane, model, stages, store
+from ndf.progress import command, lane, model, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
 from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_order, touches
+from ndf.progress.plan.run_merged import _live, last_moved, merged_rows
 from ndf.progress.plan.run_decide import (
     Assemble,
     Assign,
@@ -128,12 +128,6 @@ REPORT_ACTOR = model.WORKFLOW_ACTOR
 RUN_LOG = "run.log"
 # 返送の打ち直しの回数と、渡してから受け取った記録を待つ秒の上限（#4304）
 DELIVER_LIMITS = "parallel-run.deliver"
-# PR のマージの記録として数えるステップ（工程「Pull Request」の `pr-merge`、デプロイの `release`）とマージの語（#4304 の I6）
-MERGE_STEPS = ("pr-merge", "release")
-MERGE_COUNTED = (plan_steps.MERGED, plan_steps.ALREADY)
-# スプリントのステートマシンのステップの記録と、工程の開き直しの事象の種類
-STEP_EVENT = model.rules()[("sprint", "step_recorded")].kind
-REOPENED = stages.REOPENED_EVENT
 
 
 @dataclass(frozen=True)
@@ -257,60 +251,6 @@ def _moved(verdict: liveness.Liveness, recorded: str | None) -> str | float | No
     return verdict.moved_at if verdict.kind == liveness.IDLE_CONDUCTOR else recorded
 
 
-def last_moved(conn: Any, view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> dict[str, str]:
-    """実行中の行を持つレーンの、最後に動いた時刻（その行の事象とスプリントのステートマシンの事象の最後の時刻。#2585）。"""
-    out = {}
-    for name in view.lanes:
-        row = liveness.running_row(rows[name])
-        if row is None or row.sprint_id is None:
-            continue
-        lane_at = [e.at for e in store.read_events(conn, view.lanes[name].machine_id) if e.draft.row_key == row.key]
-        times = lane_at + [e.at for e in store.read_events(conn, row.sprint_id)]
-        if times:
-            out[name] = max(times).isoformat()
-    return out
-
-
-def merge_recorded(payload: Mapping[str, Any]) -> bool:
-    """ステップの記録 1 件が PR のマージの記録か: 数えるステップの結果が ok で、`metrics.merge` がマージ済みの語。
-
-    回答の待ちの記録は結果を持たず、止まったステップの結果は ok でないので数えない。"""
-    report = payload.get("report")
-    if payload.get("step") not in MERGE_STEPS or not isinstance(report, dict):
-        return False
-    metrics = report.get("metrics")
-    return report.get("status") == result.OK and isinstance(metrics, dict) and metrics.get("merge") in MERGE_COUNTED
-
-
-def merge_counted(events: Sequence[model.Event]) -> bool:
-    """スプリントの事象に、数える PR のマージの記録があるか。直近の工程の開き直し（どの工程のものでも）より前の記録は数えない。
-
-    開き直しは過去の事象を消さないので、事象を番号の順に読み、開き直しで数え直す。マージを先送りした記録（`deferred`）と
-    値の無い記録は数えない（外すのが遅れるだけで、重なる触る場所を見落とす側には倒れない）。"""
-    counted = False
-    for ev in events:
-        if ev.draft.kind == REOPENED:
-            counted = False
-        elif ev.draft.kind == STEP_EVENT and ev.draft.payload is not None and merge_recorded(ev.draft.payload):
-            counted = True
-    return counted
-
-
-def merged_rows(conn: Any, view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> list[tuple[str, str, str, bool]]:
-    """触る場所を外す・比較へ戻す実行中の作業の（レーン, 作業, スプリントの ID, 戻すか）。開発ループの作業は返さない（#4304 の I6）。
-
-    外すのは、数えるマージの記録があり、まだ外していない作業。戻すのは、外してあるのに数えるマージの記録が無い（工程が
-    開き直された）作業。"""
-    out = []
-    for name, row in _live(view, rows):
-        if row.sprint_id is None or launch.loop_of(name, row) is not None:
-            continue
-        counted, held = merge_counted(store.read_events(conn, row.sprint_id)), (name, row.key) in view.released
-        if counted != held:
-            out.append((name, row.key, row.sprint_id, held))
-    return out
-
-
 def _halts(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], found: liveness.Probes | None) -> list[tuple[str, str]]:
     """最後の行が終わった（未着手と実行中の行が無い）のに、ラッパーが動いているレーンの（レーン, 最後の行）（#3173）。
 
@@ -399,11 +339,6 @@ def snapshot_of(
 def _delivering(deliveries: Sequence[delivery.Delivery]) -> set[tuple[str, str]]:
     """返送の対象のリクエストを持つ（レーン, 作業のキー）。作業を特定できなかったリクエストは数えない。"""
     return {(d.lane, d.row) for d in deliveries if d.row}
-
-
-def _live(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> list[tuple[str, lane.LaneRow]]:
-    """実行中の作業を、計画のレーンの順・レーンの中の順に `(レーン名, 作業)` で並べる。"""
-    return [(name, r) for name in view.lanes for r in rows[name] if r.active]
 
 
 def _answered_item(name: str, row: lane.LaneRow, sid: Any) -> tuple[Any, ...] | None:
