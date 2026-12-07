@@ -25,7 +25,7 @@ plugins/ndf/
     │       ├── cli_context.py                  （context resolve が tokens・over を返す）
     │       ├── signals.py                      （resume.json・reopen.json・受理の環境変数）
     │       ├── switch_decide.py                （reopen・fallback・確認の画面の手）
-    │       ├── wrapper.py                      （手の振り分け・起動の行・アカウントの判定の入口）
+    │       ├── wrapper.py                      （手の振り分け・起動の行・アカウントの判定のエントリポイント）
     │       ├── wrapper_launch.py               （受理の環境変数・入力の保留）
     │       ├── wrapper_answer.py               （渡し済みを受理で決める）
     │       ├── wrapper_resume.py *             （開き直し・失敗からの戻り・確認の画面・引継ぎ文書の 1 行）
@@ -45,12 +45,21 @@ plugins/ndf/
             └── cli_parser.py                   （ndf lanes confirm の引数）
 ```
 
-依存の向き: `progress/` → `ndf relay` のコマンド（サブプロセス）→ `domains/relay/`。`domains/relay/` の中は、`wrapper*.py` → `switch_decide.py`・`pending_input.py`・`handoff_index.py`・`notice.py`・`context_thresholds.py`・`plugin_update.py` → `signals.py` の一方向で、下の層は上の層を読み込まない。hook（`domains/hooks/guards/`）は `signals.py`・`pending_input.py`・`notice.py` だけを読み込み、`wrapper*.py` を読み込まない。`records/cli.py` は `relay/handoff_index.py` を呼び、`handoff_index.py` は `records/handoff_decide.py`（セクションの分け方）だけを読み込む。`handoff_decide.py` は `relay` を読み込まないので、循環は無い。
+依存の向きは次のとおりで、下の層は上の層を読み込まない。
+
+| 範囲 | 向き |
+| --- | --- |
+| 全体 | `progress/` → `ndf relay` のコマンド（サブプロセス）→ `domains/relay/` |
+| `domains/relay/` の中 | `wrapper*.py` → `switch_decide.py`・`pending_input.py`・`handoff_index.py`・`notice.py`・`context_thresholds.py`・`plugin_update.py` → `signals.py` の一方向 |
+| hook（`domains/hooks/guards/`） | `signals.py`・`pending_input.py`・`notice.py` だけを読み込み、`wrapper*.py` を読み込まない |
+| 引継ぎ文書の登録 | `records/cli.py` は `relay/handoff_index.py` を呼ぶ。`handoff_index.py` は `records/handoff_decide.py`（セクションの分け方）だけを読み込む |
+
+`handoff_decide.py` は `relay` を読み込まないので、循環は無い。
 
 分け方の理由:
 
 - 開き直し・失敗からの戻り・確認の画面・引継ぎ文書の 1 行は `wrapper_resume.py`（`Wrapper` の基底クラス `ResumeSteps`）に置く。`wrapper.py` は 926 行で、これまでも手ごとに `wrapper_answer.py` などへ分けてきたためである（設計書の「構成要素」の最後の段落）
-- 引継ぎ文書の登録（`handoff_index.py`）と渡していない入力の保存（`pending_input.py`）は、ラッパーのほかに `ndf records handoff check`・hook・CLI から呼ぶ。`Wrapper` の状態を持たない関数のモジュールにし、hook がラッパーの重いモジュールを読み込まずに済むようにした（詳細設計で決めた）
+- 引継ぎ文書の登録（`handoff_index.py`）と渡していない入力の保存（`pending_input.py`）は、ラッパーのほかからも呼ぶ。`ndf records handoff check`・hook・CLI である。`Wrapper` の状態を持たない関数のモジュールにし、hook がラッパーの重いモジュールを読み込まずに済むようにした（詳細設計で決めた）
 - バージョンの知らせの保存は、カットポイントの知らせを持つ `notice.py` に置く。会話ごとの小さなファイルで、hook からも読むためである（詳細設計で決めた）
 - ハブ（`hub.py`）は、開く会話の ID と作業の識別子をラッパーへ渡すだけにし、文脈の量で経路を選ぶのも、渡していない入力を読むのもラッパーが行う。経路の判定と入力の排他をラッパーの 1 か所に集めるためである（詳細設計で決めた）
 
@@ -297,10 +306,17 @@ plugins/ndf/
 
 - `_resume_failed`
   - 事前条件: 子が終わっている
-  - 事後条件: 真になるのは、`sec.resumed`（会話の ID を指定して `--resume` した）・`signals.read_busy` が `None`（会話の開始の記録が無い）・`not sec.stopped`・終了コードが 0 以外、がすべて成り立ち、`relay-busy` を止めていないときだけ
+  - 事後条件: 真になるのは、次の 4 つがすべて成り立ち、`relay-busy` を止めていないときだけ
+    - `sec.resumed`（会話の ID を指定して `--resume` した）
+    - `signals.read_busy` が `None`（会話の開始の記録が無い）
+    - `not sec.stopped`
+    - 終了コードが 0 以外
 - `_on_fallback`
   - 副作用: `handoff_index.lookup`・`verify` で文書を読む。`pending_input.move` で入力を移す。起動できたら `handoff_index.transfer` で登録を新しい会話の ID へ移す
-  - 事後条件: 起動した子の最初の入力は「再開コマンド →（`wrapper_at` が `checked_at` より新しいか `handoff_write` が `failed` なら）現在地を確かめる 1 文 → 渡すはずだった入力」の順（I4）
+  - 事後条件: 起動した子の最初の入力は次の順に並ぶ（I4）
+    1. 再開コマンド
+    2. 現在地を確かめる 1 文（`wrapper_at` が `checked_at` より新しいか `handoff_write` が `failed` のときだけ）
+    3. 渡すはずだった入力
 - `_write_handoff_line`
   - 事前条件: 子が終わっているか、ラッパーが止めた後である（決定 12 の書き込みの排他）
   - 副作用: 引継ぎ文書と登録を書き換える（`handoff_index.write_wrapper_line`）
@@ -478,7 +494,7 @@ plugins/ndf/
 | `_accept` | hook の時間切れ | マシンの過負荷 | Claude Code（`turn` は `fail_closed: false`） | 入力は記録なしで通る | 無し | 残る危険として扱う。次の起動が同じ入力を渡し直しうる |
 | `_version_context` | 読めない・消せない | 権限 | `OSError` | 既定値で続ける（何も添えない）。hook のログに残す | 無し | — |
 
-`_accept` が書けないときに入力を止めるのは、受理の記録が無いのに子が入力を実行すると、次の起動が同じ入力を渡し直して 2 回実行されるためである（設計書「保存する項目と置き場」）。`guards.json` の `turn` は `deny_key: none` なので、この拒否は数え手で案内へ下げられない（`dispatch._counted`）。
+`_accept` が書けないときに入力を止めるのは、受理の記録が無いのに子が入力を実行すると、次の起動が同じ入力を渡し直して 2 回実行されるためである（設計書「保存する項目と保存先」）。`guards.json` の `turn` は `deny_key: none` なので、この拒否は数え手で案内へ下げられない（`dispatch._counted`）。
 
 ### 既存の部品の再利用
 
@@ -502,7 +518,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 
 満たす決定: 決定 11・12、受け入れ条件 8・9・10、I5・I7
 
-分け方の理由: 登録・照合・ラッパーの 1 行・引き継ぎ・片付けを 1 つのモジュールに置き、ロックの取り方を `doc_lock` の 1 か所に決める。再開コマンドの取り出しは、`handoff check` が使うセクションの分け方（`handoff_decide.sections`）と、`ndf-next` を拾う `blocks.last_block` を使い、別の読み方を作らない。
+分け方の理由: 登録・照合・ラッパーの 1 行・引き継ぎ・片付けを 1 つのモジュールに置き、ロックの取り方を `doc_lock` の 1 か所に決める。再開コマンドの取り出しには、別の読み方を作らない。`handoff check` が使うセクションの分け方（`handoff_decide.sections`）と、`ndf-next` を拾う `blocks.last_block` を使う。
 
 ### 関数の仕様
 
@@ -573,7 +589,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Pending`・`Item` | `pending_input.py` | 新設 | dataclass。項目は設計書の「保存する項目と置き場」 | 保存 1 件と入力 1 つ |
+| `Pending`・`Item` | `pending_input.py` | 新設 | dataclass。項目は設計書の「保存する項目と保存先」 | 保存 1 件と入力 1 つ |
 | `PendingError` | `pending_input.py` | 新設 | `ValueError` の派生 | 会話の ID の形とパスの違い |
 | `valid_session_id` | `pending_input.py` | 新設 | `(value: str) -> str` | UUID の正規の表記でなければ `PendingError` |
 | `locked` | `pending_input.py` | 新設 | `(state_dir: Path, ids: Iterable[str], wait: float) -> ContextManager[bool]` | 会話ごとのロックを ID の文字の順に取る |
@@ -788,7 +804,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 
 満たす決定: 決定 2・14、受け入れ条件 7、I8（確認の予約は設計書「確認待ち」）
 
-分け方の理由: 続きの起動かどうかは、これまでの `Launch.continues`（中止・回答の後の next・`/goal` の入れ直し）と、再開の指示による起動し直し（`act.recovery`）で決まるので、`run.py` がそこから `--continue-conversation --work` を付ける。確認の予約は計画のステートマシンへ事象として書き、空いた枠で起動するのは `run.py` の 1 か所に置く。
+分け方の理由: 続きの起動かどうかは、2 つで決まる。これまでの `Launch.continues`（中止・回答の後の next・`/goal` の入れ直し）と、再開の指示による起動し直し（`act.recovery`）である。そこで `run.py` が、この 2 つから `--continue-conversation --work` を付ける。確認の予約は計画のステートマシンへ事象として書き、空いた枠で起動するのは `run.py` の 1 か所に置く。
 
 ### 関数の仕様
 
