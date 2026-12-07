@@ -86,14 +86,14 @@ SHA = hashlib.sha256(BODY).hexdigest()
 def direct_target(tmp_path: Path, *, original: Optional[bytes] = BODY, committed: Optional[bytes] = None) -> requirements_stage.MoveTarget:
     """作成済みの移送元（`original` を置いたメインディレクトリ）と移送先の、Git を読まない `MoveTarget`。
 
-    コミット済みの内容（`committed`）と移送先の未コミットの変更の有無（なし）は、Git を打つ代わりに先に入れておく。"""
+    コミット済みの内容（`committed`）と、移送先の HEAD をチェックアウトしたバイト列（`OLD`）は、Git を打つ代わりに先に入れておく。"""
     main, wt = tmp_path / "main", tmp_path / "wt"
     (main / MOVED).parent.mkdir(parents=True)
     wt.mkdir()
     if original is not None:
         (main / MOVED).write_bytes(original)
     target = requirements_stage.MoveTarget(main, tmp_path / "common", wt, f"{wt}#direct", (MOVED,))
-    target.__dict__.update(committed={MOVED: committed}, changed=lambda path: False)
+    target.__dict__.update(committed={MOVED: committed}, checked_out=lambda path: OLD)
     return target
 
 
@@ -110,9 +110,9 @@ def recorded_steps(monkeypatch) -> list:
 
 def move_directly(
     target: requirements_stage.MoveTarget, last: Optional[requirements_stage.MoveStep] = None, moved_to: Optional[str] = None
-) -> None:
-    """`move_one` のうちロックと進捗の読み出しを除いた移送処理（`_move_from`）を直接呼ぶ。"""
+) -> Optional[Path]:
+    """`move_one` のうちロックと進捗の読み出しを除いた移送処理（`_move_from`）を直接呼ぶ。移送先に残した旧いファイルの場所を返す。"""
     where = PurePosixPath(MOVED)
     with worker_paths.open_workdir(target.main_dir / where.parent) as main:
         place_at = functools.partial(requirements_stage._Place, None, DIRECT, MOVED, SHA, target, main)
-        requirements_stage._move_from(main, requirements_stage._stash_name(DIRECT, MOVED), place_at, last, moved_to)
+        return requirements_stage._move_from(main, requirements_stage._stash_name(DIRECT, MOVED), place_at, last, moved_to)

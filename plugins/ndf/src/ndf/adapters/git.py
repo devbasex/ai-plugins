@@ -640,6 +640,19 @@ class Git:
         """blob の元のバイト列を、何件でも git を 1 回だけ起動して `names` の順に返す。無い・blob でないものは None。"""
         return [got[1] if got is not None and got[0] == "blob" else None for got in self.objects(*names)]
 
+    def checkout_bytes(self, name: str) -> Optional[bytes]:
+        """`name`（`<コミット>:<パス>`）をチェックアウトしたときに作業場所へ書かれるバイト列（`git cat-file --filters`。git の起動は 1 回）。
+
+        パスごとの属性（改行の変換・smudge フィルター）を当てる。インデックスや追跡のフラグ（`assume-unchanged` など）は読まない。
+        無いか読めなければ None（git の終了コード 128）。ほかの終了コードは `GitError`。"""
+        args = ("cat-file", "--filters", name)
+        done = _start(list(args), self.cwd, text=False, stdin=None, env=self.env, deadline=self.deadline)
+        if done.returncode == 128:
+            return None
+        if done.returncode != 0:
+            raise _failed(args, done.returncode, done.stderr.decode("utf-8", "replace"))
+        return done.stdout
+
     def tree_entries(self, commit: str, *paths: str) -> list[tuple[str, str, str, str]]:
         """`commit` のツリーで `paths`（リポジトリの根からのパス）に当たるエントリの（モード・種類・id・パス）。git の起動は 1 回。
 
@@ -955,12 +968,6 @@ class Git:
     def status_paths(self) -> list[str]:
         """未コミットの変更のパス（追跡していないファイルは中まで含める）。改名と複製は変更前のパスも含める。"""
         return parse_status_z(self.run("status", "--porcelain", "-z", "--untracked-files=all"))
-
-    def changed_among(self, *paths: str) -> list[str]:
-        """`paths` のうち HEAD と違うもの（未コミットの変更・追跡していない・無視している）。git の起動は 1 回。
-
-        比べるのは git なので、Git 属性の改行の変換などチェックアウトの規則を通す（変えていない旧版は含まない）。"""
-        return parse_status_z(self.run("status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all", "--", *paths))
 
     def worktrees(self) -> list[WorktreeEntry]:
         """このリポジトリの worktree の一覧（先頭はメインディレクトリ）。"""

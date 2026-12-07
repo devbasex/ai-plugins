@@ -1,7 +1,8 @@
-"""要求仕様書の移送の退避先で、上書きしない名前の変更を試すこと（`requirements_stash`。PR 5371 の r9〜r11）。"""
+"""要求仕様書の移送の退避先で、上書きしない名前の変更を試すことと、移送先の既存のファイルの置き換え（PR 5371 の r9〜r13）。"""
 
 from __future__ import annotations
 
+import fcntl
 import os
 from pathlib import Path
 
@@ -80,28 +81,20 @@ def test_a_resume_without_an_atomic_rename_reports_the_stashed_file(tmp_path, mo
     assert steps == [] and not (target.worktree / MOVED).exists() and not (target.main_dir / MOVED).exists()
 
 
-@pytest.mark.parametrize("user", [False, True], ids=["probes-only", "with-user-entries"])
-def test_empty_probe_directories_a_killed_check_left_are_cleared_next_time(tmp_path, monkeypatch, user):
-    """名前の変更の検査の途中で強制終了して残った空のディレクトリ（検査の名前の形）を次の回に片付け、退避先も残さない。
-    名前の形が同じでも、ファイルと中身のあるディレクトリは利用者のものとして残す（PR 5371 の r11-2）。"""
+def test_directories_named_like_a_probe_are_left_as_they_are(tmp_path, monkeypatch):
+    """退避先にある、名前の変更の試験と同じ名前の形のディレクトリとファイルは、空でも消さない。名前だけでは NDF が作った
+    ことを確かめられない（バックアップから戻した空のディレクトリを消さない。PR 5371 の r13-3）。"""
     target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
     stash = _direct_stash(target)
     stash.mkdir(mode=0o700)
-    here = os.stat(stash)
-    (stash / requirements_stash.probe_name(here, "a" * 32)).mkdir()
-    (stash / (requirements_stash.probe_name(here, "b" * 32) + requirements_stash.RENAMED)).mkdir()
-    kept = [stash / requirements_stash.probe_name(here, "c" * 32), stash / requirements_stash.probe_name(here, "d" * 32)]
-    if user:
-        kept[0].write_bytes(OLD)
-        kept[1].mkdir()
-        (kept[1] / "note").write_bytes(OLD)
+    probe = requirements_stash.PROBE
+    kept = [stash / f"{probe}{'a' * 32}", stash / f"{probe}{'b' * 32}{requirements_stash.RENAMED}", stash / f"{probe}{'c' * 32}"]
+    kept[0].mkdir()
+    kept[1].mkdir()
+    kept[2].write_bytes(OLD)
     _move_directly(target)
     assert steps == [MoveStep.STASHED, MoveStep.WRITTEN, MoveStep.DONE]
-    if user:
-        assert sorted(p.name for p in stash.iterdir()) == sorted(p.name for p in kept)
-        assert kept[0].read_bytes() == OLD and (kept[1] / "note").read_bytes() == OLD
-    else:
-        assert not stash.exists()
+    assert sorted(p.name for p in stash.iterdir()) == sorted(p.name for p in kept) and kept[2].read_bytes() == OLD
 
 
 @pytest.mark.parametrize("failing", ["mkdir", "rmdir"])
@@ -126,20 +119,6 @@ def test_a_failed_rename_check_still_reports_the_stashed_file(tmp_path, monkeypa
     assert steps == [] and not (target.worktree / MOVED).exists()
 
 
-def test_an_empty_directory_that_only_looks_like_a_probe_is_kept(tmp_path, monkeypatch):
-    """名前の形が試験と同じでも、この退避先で NDF の試験が作ったマーカーを持たない空のディレクトリは片付けない（PR 5371 の r12-2）。"""
-    target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
-    stash = _direct_stash(target)
-    stash.mkdir(mode=0o700)
-    probe = requirements_stash.PROBE
-    kept = [stash / f"{probe}{'e' * 32}-{'f' * 32}", stash / f"{probe}{'e' * 32}-{'f' * 32}{requirements_stash.RENAMED}"]
-    for path in kept:
-        path.mkdir()
-    _move_directly(target)
-    assert steps == [MoveStep.STASHED, MoveStep.WRITTEN, MoveStep.DONE]
-    assert sorted(p.name for p in stash.iterdir()) == sorted(p.name for p in kept)
-
-
 def test_a_written_move_with_a_matching_stash_finishes_without_an_atomic_rename(tmp_path, monkeypatch):
     """「書いた」まで進み、移送先と退避ファイルがどちらも記録と同じなら、名前の変更を使わずに順 5・6 を終える（PR 5371 の r12-3）。"""
     target = _direct_target(tmp_path, original=None, committed=OLD)
@@ -155,12 +134,13 @@ def test_a_written_move_with_a_matching_stash_finishes_without_an_atomic_rename(
     assert (target.main_dir / MOVED).read_bytes() == OLD and (target.worktree / MOVED).read_bytes() == BODY
 
 
+@pytest.mark.skipif(not hasattr(fcntl, "F_SETLEASE"), reason="書き込みリースが無い OS では、退けたファイルを常に残す")
 def test_a_committed_file_in_the_worktree_is_replaced_without_leaving_the_set_aside_copy(tmp_path, monkeypatch):
     """移送先の同じパスのコミット済みのファイルは、退けてから新しい本文を所有者だけの権限で置き、退けたファイルを残さない（PR 5371 の r12-1）。"""
     target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
     (target.worktree / MOVED).parent.mkdir(parents=True)
     (target.worktree / MOVED).write_bytes(OLD)
-    _move_directly(target)
+    assert _move_directly(target) is None
     assert steps == [MoveStep.STASHED, MoveStep.WRITTEN, MoveStep.DONE]
     assert (target.worktree / MOVED).read_bytes() == BODY and (target.worktree / MOVED).stat().st_mode & 0o777 == 0o600
     assert [p.name for p in (target.worktree / MOVED).parent.iterdir()] == [Path(MOVED).name]
@@ -175,11 +155,41 @@ def test_an_edit_saved_after_the_check_is_kept_and_the_move_stops(tmp_path, monk
 
     def saved_after_the_check(path):
         edited.write_bytes("確かめた後に保存した編集\n".encode())
-        return False
+        return OLD
 
-    target.__dict__["changed"] = saved_after_the_check
+    target.__dict__["checked_out"] = saved_after_the_check
     with pytest.raises(requirements_stash.MoveStopped, match="書き換えられた"):
         _move_directly(target)
     assert steps == [MoveStep.STASHED]
     assert edited.read_bytes() == "確かめた後に保存した編集\n".encode() and (target.main_dir / MOVED).read_bytes() == BODY
+    assert [p.name for p in edited.parent.iterdir()] == [Path(MOVED).name]
+
+
+def test_a_set_aside_file_still_open_elsewhere_is_kept_and_reported(tmp_path, monkeypatch):
+    """置き換える前から開いている記述子があれば、退けたファイルを消さずに残して場所を返し、その記述子から保存した編集を
+    失わない（PR 5371 の r13-1）。"""
+    target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
+    edited = target.worktree / MOVED
+    edited.parent.mkdir(parents=True)
+    edited.write_bytes(OLD)
+    with edited.open("r+b") as editor:
+        kept = _move_directly(target)
+        editor.seek(0)
+        editor.write("開いたまま保存した編集\n".encode())
+    assert steps == [MoveStep.STASHED, MoveStep.WRITTEN, MoveStep.DONE] and edited.read_bytes() == BODY
+    assert kept is not None and kept.parent == edited.parent and kept.name.startswith(requirements_stage.REPLACED_PREFIX)
+    assert kept.read_bytes().startswith("開いたまま保存した編集\n".encode())
+
+
+def test_a_file_that_differs_from_the_committed_checkout_is_not_replaced(tmp_path, monkeypatch):
+    """移送先の既存のファイルがコミットをチェックアウトしたバイト列と違えば、Git の表示（`assume-unchanged` など）によらず
+    置き換えずに止まる（PR 5371 の r13-2）。"""
+    target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
+    edited = target.worktree / MOVED
+    edited.parent.mkdir(parents=True)
+    edited.write_bytes("Git に表示されない編集\n".encode())
+    with pytest.raises(requirements_stash.MoveStopped, match="コミット済みの内容と違う"):
+        _move_directly(target)
+    assert steps == [MoveStep.STASHED]
+    assert edited.read_bytes() == "Git に表示されない編集\n".encode() and (target.main_dir / MOVED).read_bytes() == BODY
     assert [p.name for p in edited.parent.iterdir()] == [Path(MOVED).name]
