@@ -657,12 +657,13 @@ def test_a_sprint_a_worktree_and_a_work_place_create_nothing_under_git(tmp_path,
     sprint = last_result(capsys.readouterr().out)["metrics"]["machine_id"]
     output = tmp_path / "plan.json"
     # 要求と受け入れ条件の工程の出力は、メインディレクトリの要求仕様書のパスを持つ（#4735）
-    doc = "issues/issue-9999-requirements.md"
-    (main / "issues").mkdir()
+    doc = "issues/9999/requirements.md"
+    (main / doc).parent.mkdir(parents=True)
     (main / doc).write_text("# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/9999\n", encoding="utf-8")
     output.write_text(json.dumps({"steps": [], "summary": "手で行った", "outputs": {"requirements_docs": [doc]}}), encoding="utf-8")
     assert finishing.main(["finish", sprint, "要求と受け入れ条件", "--output", str(output), "--reason", "通し"]) == 0
     (main / doc).unlink()  # テストが置いた入力。後の「未追跡のファイルが無い」の確かめに数えない
+    (main / doc).parent.rmdir()
     (main / "issues").rmdir()
     worktree_create.create(main, "topic", start="main", git=git.Git(cwd))
     head = git.Git(cwd).rev_parse("HEAD")

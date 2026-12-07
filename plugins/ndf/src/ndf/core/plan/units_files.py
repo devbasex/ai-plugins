@@ -1,6 +1,6 @@
 """単位のファイル・実装計画・上限の読み手と、実装計画の表の書き手（docs/specifications/ndf-review-units-file-and-design-gate.md の「単位のファイル」と「コマンド `ndf plan units`」、#3702 の決定 3・7・11）。
 
-単位のファイルは `issues/issue-<番号の並び>-plan.units.json` で、組の実装計画は同じ番号の並びの `-plan.md` である。読み元は
+単位のファイルは `issues/<番号の並び>/plan.units.json` で、組の実装計画は同じディレクトリの `plan.md` である。読み元は
 worktree かコミット（`Tree`）で、判定は `units_decide.judge` に渡す。ファイルは書き換えない（表は全文を返し、書くのは呼び手）。
 読めないもの・形の違うものは `UnitsFileError`（停止理由の種類は `invalid`）にする。
 """
@@ -73,11 +73,23 @@ class Tree(NamedTuple):
         return Git(self.root, deadline=self.deadline)
 
     def listing(self) -> dict[str, Optional[tuple[str, str, str]]]:
-        """`issues/` の直下の項目（ファイルのほか、ディレクトリとリンクも含む）。値はコミットなら (モード, 種類, id)、worktree なら None。"""
+        """`issues/` の直下の項目（ファイルのほか、ディレクトリとリンクも含む）と、Issue のディレクトリの中の項目（`issues/<ディレクトリ>/<名前>`）。
+
+        値はコミットなら (モード, 種類, id)、worktree なら None。Issue のディレクトリは 1 階層だけ下り、その下のディレクトリは数えない
+        （コミットは 1 回の `ls-tree -r -t` で読む）。Issue のディレクトリがリンクなら、中を読まない。
+        """
+        top = issue_paths.folder()
         if self.commit is not None:
-            return dict(self._entries(f"{issue_paths.folder()}/"))
-        found = self.root / issue_paths.folder()
-        return {f"{issue_paths.folder()}/{p.name}": None for p in found.iterdir()} if found.is_dir() else {}
+            return {path: entry for path, entry in self._entries(f"{top}/", recursive=True).items() if _listed_path(top, path)}
+        found = self.root / top
+        if not found.is_dir():
+            return {}
+        out: dict[str, Optional[tuple[str, str, str]]] = {}
+        for p in found.iterdir():
+            out[f"{top}/{p.name}"] = None
+            if issue_paths.ISSUE_DIR.match(p.name) and p.is_dir() and not p.is_symlink():
+                out.update({f"{top}/{p.name}/{q.name}": None for q in p.iterdir()})
+        return out
 
     def names(self) -> list[str]:
         """`listing` のパスの並び。"""
@@ -132,9 +144,10 @@ class Tree(NamedTuple):
         blobs = dict(zip(ids, self._git().blobs(*ids.values()))) if ids else {}
         return {path: blobs[path] if path in blobs else None for path in paths}
 
-    def _entries(self, *specs: str) -> dict[str, tuple[str, str, str]]:
-        """コミットの `git ls-tree` の {パス: (モード, 種類, id)}。"""
-        out = self._git().run_bytes("ls-tree", "-z", END_OF_OPTIONS, str(self.commit), "--", *specs)
+    def _entries(self, *specs: str, recursive: bool = False) -> dict[str, tuple[str, str, str]]:
+        """コミットの `git ls-tree` の {パス: (モード, 種類, id)}。`recursive` なら下のディレクトリも（ディレクトリ自身を含めて）たどる。"""
+        options = ["-r", "-t"] if recursive else []
+        out = self._git().run_bytes("ls-tree", "-z", *options, END_OF_OPTIONS, str(self.commit), "--", *specs)
         found: dict[str, tuple[str, str, str]] = {}
         for record in out.decode("utf-8", "replace").split("\0"):
             if record:
@@ -142,6 +155,12 @@ class Tree(NamedTuple):
                 mode, kind, oid = meta.split(" ", 2)
                 found[path] = (mode, kind, oid)
         return found
+
+
+def _listed_path(top: str, path: str) -> bool:
+    """`listing` に入れるパスか。`issues/` の直下の項目と、Issue のディレクトリの直下の項目（その下の階層は数えない）。"""
+    parts = PurePosixPath(path).relative_to(top).parts
+    return len(parts) == 1 or (len(parts) == 2 and issue_paths.ISSUE_DIR.match(parts[0]) is not None)
 
 
 def _decode(path: str, data: Optional[bytes]) -> Optional[str]:
@@ -307,7 +326,7 @@ def _collect(
 
 
 def design_paths(names: Sequence[str], issues: Sequence[int]) -> list[str]:
-    """名前の番号の並びに課題のどれかを持つ設計書（`issues/issue-<番号の並び>-design.md`）のパス。"""
+    """ディレクトリの番号の並びに課題のどれかを持つ設計書（`issues/<番号の並び>/design.md`）のパス。"""
     return [path for path in names if issue_paths.design_only_issues(path) & set(issues)]
 
 

@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import enum
+import fcntl
 import functools
 import hashlib
 import os
@@ -43,7 +44,9 @@ from ndf.contracts import internal, result, worker_paths
 from ndf.adapters import git_layout
 from ndf.core import durable, issue_docs, places, requirements_docs
 from ndf.core.requirements_decide import DIGEST_CHARS, RequirementsError
-from ndf.progress import definition, model, stages, store
+from ndf.progress import definition, model, requirements_stage_legacy, stages, store
+from ndf.progress import requirements_stash as stashing
+from ndf.progress.requirements_stash import NO_RENAME, UNLINKING, MoveStopped
 from ndf.progress.settings_roots import settings_root
 
 STAGE = "要求と受け入れ条件"  # 出力に要求仕様書のパスを持つ工程（工程表の行名）
@@ -187,7 +190,8 @@ def finish_requirements(
 ACTION = "move-requirements"
 MOVE_EVENT = "requirements_move"  # 移送の進捗の事象（contracts/workflow/progress.json）
 STASH_PREFIX = ".ndf-move-"  # 退避先のディレクトリの名前の頭（後ろにステートマシンの ID の SHA-256 の先頭 12 桁とファイル名）
-UNLINKING = ".unlinking"  # 元の名前を外すときに一度移す名前の接尾辞（退避先と同じディレクトリ）
+# 移送先の既存のファイルを置き換える間だけ退ける名前の頭（後ろに呼び出しごとの乱数とファイル名。`_replace_checked`）
+REPLACED_PREFIX = ".ndf-replaced-"
 # linked worktree の管理領域に置く、登録ごとの識別子のファイル。`git worktree remove`・`prune` が管理領域ごと消すので、
 # 同じパスに作り直した worktree は別の値を持つ（パスや inode は作り直しの後も同じ値になりうる）
 REGISTRATION = "ndf-registration"
@@ -204,15 +208,6 @@ class MoveStep(enum.Enum):
     DONE = "done"
 
 
-class MoveStopped(Exception):
-    """移さずに止まった（`precondition`）。`kept` は利用者が見る場所（退避先に残したファイルなど）。"""
-
-    def __init__(self, path: str, reason: str, kept: Optional[Path] = None) -> None:
-        super().__init__(f"{path}: {reason}" + (f"（{kept} に残した）" if kept is not None else ""))
-        self.path = path
-        self.kept = kept
-
-
 class _Halt(Exception):
     """書いた後（順 5・6）に、記録と照らして止まるときの停止理由。`_run_from` が本文の場所を照らして `MoveStopped` にする。"""
 
@@ -227,7 +222,8 @@ class MoveTarget:
 
     `worktree_id` は移送先の識別子（パスと、管理領域に置いた登録ごとの値 `REGISTRATION`）で、進捗に記録し、再開と完了の判定を
     移送した worktree に結び付ける（同じパスに作り直した worktree を、移送を終えた場所と取り違えない）。git はここでは、メインディレクトリの
-    コミット済みの内容をまとめて読む `cat-file` と、移送先に記録と違う同名のファイルがあるときの `status` を、要ったときに 1 回ずつだけ打つ。
+    コミット済みの内容をまとめて読む `cat-file` を 1 回と、移送先に記録と違う同名のファイルがあるときの `cat-file --filters` を、
+    そのパスを置き換える直前に 1 回ずつ打つ（`checked_out`）。
     """
 
     main_dir: Path
@@ -241,10 +237,14 @@ class MoveTarget:
         """メインディレクトリの HEAD の各パスの blob（コミットが無いか追跡していなければ None）。"""
         return dict(zip(self.paths, Git(self.main_dir).blobs(*(f"HEAD:{p}" for p in self.paths))))
 
-    @functools.cached_property
-    def dirty(self) -> frozenset[str]:
-        """移送先で HEAD と違うパス（`Git.changed_among`。チェックアウトの規則を通すので、変えていない旧版は含まない）。"""
-        return frozenset(Git(self.worktree).changed_among(*self.paths))
+    def checked_out(self, path: str) -> Optional[bytes]:
+        """移送先の HEAD の `path` をチェックアウトしたときのバイト列（`Git.checkout_bytes`）。HEAD に無ければ None。
+
+        既存のファイルをこのバイト列と比べ、同じときだけ置き換える。`git status` は `assume-unchanged` などの追跡のフラグが付いた
+        ファイルの編集を表示しないので使わない。バイト列はコミットから作り直せるので、置き換えても本文は失われない（PR 5371 の r13-2）。
+        改行の変換を当てるので、変えていない旧版は同じと見る。結果を持ち越さない。前のパスを移す間に利用者が後のパスへ保存した
+        編集を、古い結果で「変更なし」と見ないため（PR 5371 の r12-1）。"""
+        return Git(self.worktree).checkout_bytes(f"HEAD:{path}")
 
 
 def move_target(main_dir: Path, to: Path, paths: Sequence[str]) -> MoveTarget:
@@ -311,8 +311,13 @@ class _Place:
     stash: worker_paths.WorkDir
 
     @property
+    def where(self) -> str:
+        """ファイルのある場所（メインディレクトリと移送先の相対パス）。記録のパス（`path`）を新しい形へ対応付けたもの。"""
+        return issue_docs.current_path(self.path)
+
+    @property
     def name(self) -> str:
-        return PurePosixPath(self.path).name
+        return PurePosixPath(self.where).name
 
 
 def resume_step(last: Optional[MoveStep], stashed: bool) -> int:
@@ -332,29 +337,6 @@ def lock_path(main_dir: Path, machine_id: str, path: str) -> Path:
     return places.prepare_locks(main_dir) / f"move-{mark}.lock"
 
 
-def _inode_of(wd: worker_paths.WorkDir, name: str) -> Optional[os.stat_result]:
-    try:
-        return os.stat(name, dir_fd=wd.fd, follow_symlinks=False)
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 名前が無いことを None で返す
-        return None
-
-
-def _same_inode(a: Optional[os.stat_result], b: Optional[os.stat_result]) -> bool:
-    return a is not None and b is not None and (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
-
-
-@contextlib.contextmanager
-def _stash_dir(main: worker_paths.WorkDir, name: str) -> Iterator[worker_paths.WorkDir]:
-    """退避先のディレクトリ（所有者だけが入れる）を、無ければ作って開く。ほかの利用者に権限があれば `EntryUnsafe`。"""
-    with contextlib.suppress(FileExistsError):  # noqa: NDF402 ファイル: 前の回が作った退避先を開いて下で確かめる
-        os.mkdir(name, 0o700, dir_fd=main.fd)
-    with worker_paths.open_subdir(main, name) as stash:
-        if os.fstat(stash.fd).st_mode & 0o077:
-            raise worker_paths.EntryUnsafe(str(stash.path), "foreign")
-        worker_paths.check_unshared(stash)  # 退避ファイルを `trusted` で読む前提
-        yield stash
-
-
 @contextlib.contextmanager
 def _worktree_dir(worktree: Path, path: str, *, create: bool) -> Iterator[Optional[worker_paths.WorkDir]]:
     """移送先の根を開き、`path` の親の各要素をその記述子からリンクをたどらずに開く（`create` なら無ければ作る）。
@@ -364,7 +346,7 @@ def _worktree_dir(worktree: Path, path: str, *, create: bool) -> Iterator[Option
         wd: Optional[worker_paths.WorkDir] = stack.enter_context(worker_paths.open_workdir(worktree))
         for part in PurePosixPath(path).parent.parts:
             assert wd is not None
-            if not create and _inode_of(wd, part) is None:
+            if not create and stashing.inode_of(wd, part) is None:
                 wd = None
                 break
             wd = stack.enter_context(worker_paths.open_subdir(wd, part, create=create))
@@ -403,89 +385,37 @@ def _record_move(place: _Place, step: MoveStep) -> None:
     store.retrying_transaction(place.st, write)
 
 
-def _settle_unlinking(place: _Place) -> None:
-    """前の回が元の名前を `.unlinking` へ移した直後に中断していれば、確かめて片付ける。
-
-    退避ファイルと同じ inode なら消す。違えば元の名前へ上書きせずに戻して止まる（埋まっていれば `.unlinking` を残して止まる）。"""
-    unlinking = place.name + UNLINKING
-    moved = _inode_of(place.stash, unlinking)
-    if moved is None:
-        return
-    if _same_inode(moved, _inode_of(place.stash, place.name)):
-        os.unlink(unlinking, dir_fd=place.stash.fd)
-        return
-    try:
-        os.link(unlinking, place.name, src_dir_fd=place.stash.fd, dst_dir_fd=place.main.fd, follow_symlinks=False)
-    except FileExistsError:
-        raise MoveStopped(
-            place.path, "外した元の名前が別のファイルで、元の名前も埋まっていて戻せない", place.stash.path / unlinking
-        ) from None
-    os.unlink(unlinking, dir_fd=place.stash.fd)
-    raise MoveStopped(place.path, "退避の途中で元の名前が別のファイルに替わった。元の名前へ戻した")
-
-
-def _finish_stash(place: _Place) -> None:
-    """元の名前と退避ファイルが同じ inode を指す状態から、元の名前を `.unlinking` 経由で安全に外す。"""
-    os.rename(place.name, place.name + UNLINKING, src_dir_fd=place.main.fd, dst_dir_fd=place.stash.fd)
-    _settle_unlinking(place)
-
-
 def _stash_original(place: _Place) -> None:
-    """順 1: 元のファイルを、記録のときと同じ検査（`trusted`）に通してから退避先へ名前ごと移す（既に退避ファイルがあれば失敗する方法で）。"""
+    """順 1: 元のファイルを、記録のときと同じ検査（`trusted`）に通してから、退避先へ 1 回の名前の変更で移す（既に退避ファイルが
+    あれば `FileExistsError`）。
+
+    元の名前と退避ファイルを同じファイルが指す状態を作らない。読んだ後に元の名前が別のファイルへ替わっていれば、移したのはその
+    ファイルであり、順 2 で SHA-256 が記録と合わずに元の名前へ戻す（PR 5371 の r9-5）。"""
     if worker_paths.read_bytes(place.main, place.name, trusted=True) is None:
         raise MoveStopped(place.path, "メインディレクトリに元のファイルが無い")
     try:
-        os.link(place.name, place.name, src_dir_fd=place.main.fd, dst_dir_fd=place.stash.fd, follow_symlinks=False)
+        stashing.rename_without_overwrite(place.main, place.name, place.stash, place.name)
     except FileNotFoundError:
         raise MoveStopped(place.path, "メインディレクトリに元のファイルが無い") from None
-    _finish_stash(place)
+    except stashing.NoAtomicRename:
+        raise MoveStopped(place.path, NO_RENAME) from None
     _record_move(place, MoveStep.STASHED)
-
-
-def _unstash(place: _Place, why: str) -> NoReturn:
-    """退避ファイルを元の名前へ上書きせずに戻して止まる（順 3）。元の名前が埋まっていれば退避先に残す。
-
-    元の名前を外す途中（`.unlinking` か元の名前が退避ファイルと同じ inode）で止まった状態からも戻す。"""
-    unlinking = place.name + UNLINKING
-    if _same_inode(_inode_of(place.stash, unlinking), _inode_of(place.stash, place.name)):
-        os.unlink(unlinking, dir_fd=place.stash.fd)
-    if _same_inode(_inode_of(place.main, place.name), _inode_of(place.stash, place.name)):
-        os.unlink(place.name, dir_fd=place.stash.fd)
-        raise MoveStopped(place.path, f"{why}。元の名前に残した")
-    try:
-        os.link(place.name, place.name, src_dir_fd=place.stash.fd, dst_dir_fd=place.main.fd, follow_symlinks=False)
-    except FileExistsError:
-        raise MoveStopped(place.path, f"{why}。元の名前に別のファイルがあるので戻さない", place.stash.path / place.name) from None
-    os.unlink(place.name, dir_fd=place.stash.fd)
-    raise MoveStopped(place.path, f"{why}。元の名前へ戻した")
 
 
 def _read_checked(wd: worker_paths.WorkDir, name: str) -> Optional[bytes]:
     """`wd` の `name` を、記録のときと同じ検査で読む。無ければ None。
 
-    `wd` から根までをほかの利用者が差し替えられないことを確かめ（`check_unshared`）、`_read_held` で読む。祖先をたどり直すのは、
+    `wd` から根までをほかの利用者が差し替えられないことを確かめ（`check_unshared`）、`read_held` で読む。祖先をたどり直すのは、
     まだ確かめていない記述子（新しく開いた移送先）を読むときと、復旧の案内にパスを返す場所を照らすとき（`_holds_record`）だけである。
     案内したパスは利用者が開き直すので、案内する時点の連鎖を確かめ直す。"""
     worker_paths.check_unshared(wd)
-    return _read_held(wd, name)
-
-
-def _read_held(wd: worker_paths.WorkDir, name: str) -> Optional[bytes]:
-    """`check_unshared` で確かめて開いたまま持っている `wd`（`_stash_dir` の退避先・`move_one` の移送元・`_write_worktree` の移送先）の
-    `name` を、種類とオーナーを開く前にも確かめて読む（`trusted`。デバイスファイルは開くだけで副作用があり得る）。無ければ None。
-
-    同じ記述子から読むので、確かめた後に祖先の名前を差し替えられても読むのは確かめたディレクトリの中である（祖先をたどり直さない）。"""
-    return worker_paths.read_bytes(wd, name, trusted=True)
-
-
-def _matches(data: Optional[bytes], sha256: str) -> bool:
-    return data is not None and hashlib.sha256(data).hexdigest() == sha256
+    return stashing.read_held(wd, name)
 
 
 def _holds_record(wd: worker_paths.WorkDir, name: str, sha256: str) -> bool:
     """`wd` の `name` に記録した内容（SHA-256 が同じバイト列）があるか。読めなければ偽。"""
     try:
-        return _matches(_read_checked(wd, name), sha256)
+        return stashing.sha256_matches(_read_checked(wd, name), sha256)
     except _FAILURES:  # noqa: NDF401 ファイル: 読めない場所は本文を保持していると確かめられないので候補から外す
         return False
 
@@ -503,15 +433,15 @@ def _held_at(place: _Place) -> Optional[Path]:
 def _written_at(place: _Place) -> Optional[Path]:
     """移送先の同じパスに記録した内容があると確かめられれば、そのパス。無いか読めなければ None。"""
     try:
-        return place.target.worktree / place.path if _written_here(place) else None
+        return place.target.worktree / place.where if _written_here(place) else None
     except _FAILURES:  # noqa: NDF401 ファイル: 読めない場所は本文を保持していると確かめられないので案内しない
         return None
 
 
 def _return_stash(place: _Place, why: str) -> NoReturn:
-    """`_unstash` で元の名前へ戻して止まる。戻す途中で失敗すれば、本文が残っている場所を `kept` に書いて止まる。"""
+    """`unstash` で元の名前へ戻して止まる。戻す途中で失敗すれば、本文が残っている場所を `kept` に書いて止まる。"""
     try:
-        _unstash(place, why)
+        stashing.unstash(place, why)
     except _FAILURES as exc:
         kept = _held_at(place) or place.stash.path / place.name
         raise MoveStopped(place.path, f"{why}。元の名前へ戻せない: {exc}", kept) from exc
@@ -519,32 +449,124 @@ def _return_stash(place: _Place, why: str) -> NoReturn:
 
 def _stash_verified(place: _Place) -> Optional[bytes]:
     """退避ファイルを記録のときと同じ検査（`trusted`）を通して読み、記録の SHA-256 と同じならそのバイト列。違えば None。"""
-    data = _read_held(place.stash, place.name)
-    return data if _matches(data, place.sha256) else None
+    data = stashing.read_held(place.stash, place.name)
+    return data if stashing.sha256_matches(data, place.sha256) else None
 
 
 def _written_here(place: _Place) -> bool:
     """移送先の同じパスに、記録した内容があるか。親は `_worktree_dir` で開き、`_read_checked` で読む（復旧先の探索でも同じ）。"""
-    with _worktree_dir(place.target.worktree, place.path, create=False) as wd:
-        return wd is not None and _matches(_read_checked(wd, place.name), place.sha256)
+    with _worktree_dir(place.target.worktree, place.where, create=False) as wd:
+        return wd is not None and stashing.sha256_matches(_read_checked(wd, place.name), place.sha256)
 
 
-def _write_worktree(place: _Place, data: bytes) -> None:
+def _write_worktree(place: _Place, data: bytes) -> Optional[Path]:
     """順 4: 記録と照らしたバイト列を worktree へ書く。未コミットの別の内容があれば書かずに戻して止まる。
 
     親は worktree の根の記述子からリンクをたどらずに開く。開いたら、既存のファイルを読む前に 1 回、親から根までをほかの利用者が
     差し替えられないことを確かめ（`check_unshared`。外れれば書かずに戻して止まる）、書き込みにも同じ記述子を使う。
     既存のファイルは種類とオーナーを開く前に確かめる。
-    新しい本文は所有者だけが読める権限で書き、置き換える旧版のアクセス権を引き継がない（移送元より読める人を広げない）。"""
-    with _worktree_dir(place.target.worktree, place.path, create=True) as wd:
+    新しい本文は所有者だけが読める権限で書き、置き換える旧ファイルのアクセス権を引き継がない（移送元より読める人を広げない）。
+
+    同じパスが空いていれば排他的に作る（確かめた後に利用者が作ったファイルを上書きしない）。既存のファイルは `_replace_checked` で、
+    検査したファイルを退けてから置き換える（PR 5371 の r12-1）。退けたファイルを残したときは、その場所を返す（r13-1）。"""
+    kept = None
+    with _worktree_dir(place.target.worktree, place.where, create=True) as wd:
         assert wd is not None
         worker_paths.check_unshared(wd)
-        current = _read_held(wd, place.name)
-        if current is not None and current != data and place.path in place.target.dirty:
-            _return_stash(place, f"作業場所 {place.target.worktree} の同じパスに未コミットの別の内容がある")
-        if current != data:
-            worker_paths.write_file(wd, place.name, data.decode("utf-8"), owner_only=True)
+        current = stashing.read_held(wd, place.name)
+        if current is None:
+            if not worker_paths.create_file(wd, place.name, data, owner_only=True):
+                _return_stash(place, f"作業場所 {place.target.worktree} の同じパスに、書く間に別のファイルができた")
+        elif current != data:
+            kept = _replace_checked(place, wd, current, data)
     _record_move(place, MoveStep.WRITTEN)
+    return kept
+
+
+def _replace_checked(place: _Place, wd: worker_paths.WorkDir, current: bytes, data: bytes) -> Optional[Path]:
+    """移送先の既存のファイル（読んだ内容 `current`）を、コミットから作り直せると確かめたファイルに限って `data` へ置き換える。
+
+    置き換える直前に、`current` が移送先の HEAD をチェックアウトしたバイト列と同じことを確かめる（`MoveTarget.checked_out`）。
+    次に、既存のファイルを同じディレクトリの退避用の名前へ上書きしない名前の変更で退け、退けたファイルが確かめた `current` と
+    同じことを確かめてから、空いた名前へ新しい本文を排他的に作る。確かめた後に利用者が保存していれば、退けたファイルを元の名前へ
+    戻して止まり、元の名前も埋まっていれば退けた場所を知らせる。置く前に名前が埋まったときは、退けたファイルを残して
+    その場所を知らせて止まる（PR 5371 の r14-2）。
+    新しい本文を置いた後は `_drop_set_aside` で片付け、残したときはその場所を返す（PR 5371 の r13-1）。"""
+    worktree = place.target.worktree
+    if place.target.checked_out(place.where) != current:
+        _return_stash(
+            place, f"作業場所 {worktree} の同じパスに、コミット済みの内容と違うファイル（未コミットの変更か追跡していないファイル）がある"
+        )
+    aside = f"{REPLACED_PREFIX}{uuid.uuid4().hex}-{place.name}"
+    try:
+        stashing.rename_without_overwrite(wd, place.name, wd, aside)
+    except FileNotFoundError:
+        _return_stash(place, f"作業場所 {worktree} の同じパスのファイルが、確かめる間に消えた")
+    except stashing.NoAtomicRename:
+        _return_stash(place, f"作業場所 {worktree} では上書きしない名前の変更を使えないので、既存のファイルを置き換えない")
+    try:
+        same = stashing.read_held(wd, aside) == current
+    except _FAILURES:  # 退けたファイルを確かめられなければ、書き換えられたときと同じく元の名前へ戻す
+        same = False
+    if not same:
+        why = f"作業場所 {worktree} の同じパスのファイルが確かめる間に書き換えられた"
+        try:
+            stashing.rename_without_overwrite(wd, aside, wd, place.name)
+        except FileExistsError:
+            _return_stash(place, f"{why}。書き換えたファイルを {wd.path / aside} に残した")
+        _return_stash(place, why)
+    try:
+        created = worker_paths.create_file(wd, place.name, data, owner_only=True)
+    except BaseException:
+        # 作れなければ、退けたファイルを空いた元の名前へ上書きせずに戻してから上げ直す（移送先のファイルを退けた名前のまま残さない）
+        with contextlib.suppress(OSError, stashing.NoAtomicRename):  # noqa: NDF402 ファイル: 元の名前が埋まっていれば退けたファイルを残し、元の失敗を上げる
+            stashing.rename_without_overwrite(wd, aside, wd, place.name)
+        raise
+    if not created:
+        # 退けたファイルには、開いていたエディタが保存した編集が入っているかもしれないので消さずに残す（PR 5371 の r14-2）
+        _return_stash(
+            place, f"作業場所 {worktree} の同じパスに、書く間に別のファイルができた。置き換える前のファイルを {wd.path / aside} に残した"
+        )
+    return _drop_set_aside(wd, aside, current)
+
+
+def _drop_set_aside(wd: worker_paths.WorkDir, aside: str, current: bytes) -> Optional[Path]:
+    """新しい本文を置いた後に、退けたファイル `aside` を消す。消すのは、ほかに開いている記述子が無く、本文が置き換える前に
+    確かめた `current` のままだと確かめられたときだけである。
+
+    利用者のエディタが置き換える前から開いていた記述子で保存すると、その内容は退けたファイルへ書かれる。そこで Linux の書き込み
+    リース（`F_SETLEASE`）を取り、取れたとき（ほかのプロセスもこのプロセスも、ほかに開いていない）にリースを持ったまま本文を
+    読み直し、`current` と同じときだけ消す（保存して閉じた後でもリースは取れるので、本文も照らす。PR 5371 の r14-1）。
+    リースを使えない OS・ファイルシステム、開いている記述子があるとき、本文が変わっていたときは消さずに残し、その場所を返す
+    （呼び手が利用者へ知らせる。PR 5371 の r13-1）。"""
+    kept = wd.path / aside
+    setlease = getattr(fcntl, "F_SETLEASE", None)
+    if setlease is None:
+        return kept
+    try:
+        fd = os.open(aside, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=wd.fd)
+    except OSError:  # 開けなければ、ほかに開いている記述子が無いと確かめられないので残す
+        return kept
+    try:
+        fcntl.fcntl(fd, setlease, fcntl.F_WRLCK)
+        if not stashing.same_inode(os.fstat(fd), stashing.inode_of(wd, aside)) or _pread_all(fd) != current:
+            return kept
+        os.unlink(aside, dir_fd=wd.fd)
+    except OSError:  # リースを取れない（開いている記述子がある・未対応）か消せなければ残す
+        return kept
+    finally:
+        os.close(fd)  # 閉じるとリースも外れる
+    return None
+
+
+def _pread_all(fd: int) -> bytes:
+    """開いた記述子 `fd` の本文を先頭から終わりまで読む。"""
+    chunks = []
+    offset = 0
+    while chunk := os.pread(fd, 1 << 16, offset):
+        chunks.append(chunk)
+        offset += len(chunk)
+    return b"".join(chunks)
 
 
 def _drop_stash(place: _Place) -> None:
@@ -560,22 +582,23 @@ def _restore_main(place: _Place) -> None:
     """順 6: 元が追跡ファイルなら、空いた元の名前にコミット済みの内容を作る。同じ内容があれば戻し終えたものとする。
 
     元が未追跡なら、元の名前に記録した内容が残っていない（退避を終えた）ことを確かめてから完了を記録する。"""
-    blob = place.target.committed[place.path]
+    blob = place.target.committed[place.where]
     if blob is None:
         if _main_holds_record(place):
             raise _Halt("元の名前に移す前の要求仕様書が残っている。完了にしない")
     elif not worker_paths.create_file(place.main, place.name, blob):
-        if _read_held(place.main, place.name) != blob:
+        if stashing.read_held(place.main, place.name) != blob:
             raise _Halt("元の名前に別の内容のファイルができている。戻さない")
     _record_move(place, MoveStep.DONE)
 
 
-def _run_from(place: _Place, step: int) -> None:
+def _run_from(place: _Place, step: int) -> Optional[Path]:
     """設計の順 `step` から順 6 までを進める。
 
     書き終える前（順 1〜4）の失敗は、退避ファイルを元の名前へ上書きせずに戻して止まる。書いた後（順 5・6）の失敗と停止（`_Halt`）は、
     どちらも記録した内容があると確かめた場所（退避ファイル・元の名前・移送先のファイル）を知らせて止まる。どこにも確かめられなければ、
-    所在を確かめられなかったと知らせる（どちらも `MoveStopped`）。"""
+    所在を確かめられなかったと知らせる（どちらも `MoveStopped`）。移送先で置き換えた旧いファイルを残したときは、その場所を返す。"""
+    set_aside = None
     if step <= 4:
         try:
             if step <= 1:
@@ -583,9 +606,9 @@ def _run_from(place: _Place, step: int) -> None:
             data = _stash_verified(place)
             if data is None:
                 _return_stash(place, "記録した SHA-256 と内容が違う（要求の工程の完了の後に書き直された）")
-            _write_worktree(place, data)
+            set_aside = _write_worktree(place, data)
         except _FAILURES as exc:
-            if _inode_of(place.stash, place.name) is None and _inode_of(place.stash, place.name + UNLINKING) is None:
+            if stashing.inode_of(place.stash, place.name) is None and stashing.inode_of(place.stash, place.name + UNLINKING) is None:
                 raise MoveStopped(place.path, f"移す前に止まった: {exc}") from exc
             _return_stash(place, f"作業場所へ書き終える前に止まった: {exc}")
     try:
@@ -597,17 +620,31 @@ def _run_from(place: _Place, step: int) -> None:
         lost = "" if kept is not None else "。記録した内容の所在を確かめられなかった"
         why = str(exc) if isinstance(exc, _Halt) else f"作業場所へ書いた後に止まった: {exc}"
         raise MoveStopped(place.path, f"{why}{lost}", kept) from exc
+    return set_aside
 
 
-def _continue_move(place: _Place, last: Optional[MoveStep], moved_to: Optional[str]) -> None:
-    """退避の途中の状態を片付け、`resume_step` の順から進める。「書いた」からの再開は `_written_resume` で決め直す。"""
-    _settle_unlinking(place)
-    if _same_inode(_inode_of(place.main, place.name), _inode_of(place.stash, place.name)):
-        _finish_stash(place)
-    stashed = _inode_of(place.stash, place.name) is not None
+def _continue_move(place: _Place, last: Optional[MoveStep], moved_to: Optional[str]) -> Optional[Path]:
+    """退避の途中の状態を片付け、`resume_step` の順から進める。「書いた」からの再開は `_written_resume` で決め直す。
+
+    上書きしない名前の変更を試すのは、残っている処理が名前の変更を使うときだけである（PR 5371 の r10-2・r12-3）。片付けが要る状態
+    （`.unlinking` が残っているか、元の名前が退避ファイルと同じ inode）なら片付けの前に試し、ほかは順 1〜4 から進めるときだけ試す。
+    順 5・6 だけが残っていれば（移送先に記録した内容があり、退避ファイルが記録と同じか消し終えている）、名前の変更を使わずに
+    退避ファイルを消し、元の追跡ファイルを戻して完了を記録する。順 5 で退避ファイルが記録と違えば `_return_stash` が名前の変更を
+    使うが、使えなければ何も変えずに退避ファイルの場所を知らせて止まる。"""
+    held = stashing.inode_of(place.stash, place.name)
+    if stashing.inode_of(place.stash, place.name + UNLINKING) is not None or (
+        held is not None and stashing.same_inode(stashing.inode_of(place.main, place.name), held)
+    ):
+        stashing.require_atomic_rename(place)
+        stashing.settle_unlinking(place)
+        stashing.detach_original(place)
+    stashed = stashing.inode_of(place.stash, place.name) is not None
     if last is MoveStep.WRITTEN:
         last = _written_resume(place, moved_to, stashed)
-    _run_from(place, resume_step(last, stashed))
+    step = resume_step(last, stashed)
+    if 0 < step <= 4:
+        stashing.require_atomic_rename(place)
+    return _run_from(place, step)
 
 
 def _written_resume(place: _Place, moved_to: Optional[str], stashed: bool) -> Optional[MoveStep]:
@@ -629,7 +666,12 @@ def _written_resume(place: _Place, moved_to: Optional[str], stashed: bool) -> Op
 
 def _main_holds_record(place: _Place) -> bool:
     """メインディレクトリの元の名前に、記録した内容があるか。"""
-    return _matches(_read_held(place.main, place.name), place.sha256)
+    return stashing.sha256_matches(stashing.read_held(place.main, place.name), place.sha256)
+
+
+def _stash_name(machine_id: str, path: str) -> str:
+    """パス `path` のファイルの退避先のディレクトリの名前（`path` の親に置く）。"""
+    return f"{STASH_PREFIX}{run_mark(machine_id)}-{PurePosixPath(path).name}"
 
 
 def move_one(st: store.Store, machine_id: str, target: MoveTarget, entry: Mapping[str, str]) -> dict[str, Any]:
@@ -645,12 +687,16 @@ def move_one(st: store.Store, machine_id: str, target: MoveTarget, entry: Mappin
             if moved_to != target.worktree_id:
                 raise MoveStopped(path, f"別の作業場所（{moved_to}）へ移し終えている。{target.worktree} へは移していない")
             return item
-        with worker_paths.open_workdir(target.main_dir / PurePosixPath(path).parent) as main:
+        # 読む元と書く先は、記録のパスを新しい形へ対応付けたパス（記録のパスと SHA-256 は、完了の判定と事象の値としてそのまま残す）
+        where = PurePosixPath(issue_docs.current_path(path))
+        stash_name = f"{STASH_PREFIX}{run_mark(machine_id)}-{where.name}"
+        if where != PurePosixPath(path):
+            requirements_stage_legacy.adopt_legacy_stash(target.main_dir, path, sha256, _stash_name(machine_id, path), stash_name)
+        with worker_paths.open_workdir(target.main_dir / where.parent) as main:
             worker_paths.check_unshared(main)  # 記録のときと同じく、ほかの利用者が差し替えられる名前を退避しない
-            stash_name = f"{STASH_PREFIX}{run_mark(machine_id)}-{PurePosixPath(path).name}"
             place_at = functools.partial(_Place, st, machine_id, path, sha256, target, main)
-            _move_from(main, stash_name, place_at, last, moved_to)
-    return {**item, "moved": True}
+            set_aside = _move_from(main, stash_name, place_at, last, moved_to)
+    return {**item, "moved": True, **({"set_aside": str(set_aside)} if set_aside is not None else {})}
 
 
 def _move_from(
@@ -659,19 +705,20 @@ def _move_from(
     place_at: Callable[[worker_paths.WorkDir], _Place],
     last: Optional[MoveStep],
     moved_to: Optional[str],
-) -> None:
+) -> Optional[Path]:
     """退避先を開いて移送を続け、抜けるときに退避先が空なら消す（止まった場合も、退避ファイルを残していなければ消す）。
 
-    `place_at` は開いた退避先から 1 つのパスの移送の場所を作る。"""
-    opened = False
+    `place_at` は開いた退避先から 1 つのパスの移送の場所を作る。移送先で置き換えた旧いファイルを残したときは、その場所を返す。"""
+    opened, kept = False, None
     try:
-        with _stash_dir(main, stash_name) as stash:
+        with stashing.stash_dir(main, stash_name) as stash:
             opened = True
-            _continue_move(place_at(stash), last, moved_to)
+            kept = _continue_move(place_at(stash), last, moved_to)
     finally:
         if opened:
             with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 空でない退避先（残したファイル）は消さない
                 os.rmdir(stash_name, dir_fd=main.fd)
+    return kept
 
 
 def _machine_context(st: store.Store, machine_id: str) -> dict[str, Any]:
@@ -698,8 +745,8 @@ def move_requirements(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict
     if not docs:
         return result.result(TOOL, result.OK, "移す要求仕様書の記録が無い", items=[], metrics={**metrics, "moved": 0})
     try:
-        # MVV 判定は新しい形へ対応付けたパスで行い、メインディレクトリの読み出しと移送先の確かめは、記録のパスのままのものも含める
-        # （ファイルを読み書きする側は記録のパスのままなので、旧い形のパスが `committed` と `dirty` の対象から外れない）
+        # 読み書きは記録のパスを新しい形へ対応付けたパスで行う（`move_one`）。`committed` の対象には、対応付けたパスに加えて
+        # 記録のパスのままのものも含める
         recorded = [d["path"] for d in docs]
         target = move_target(requirements_root(cwd), a.to, list(dict.fromkeys([*recorded, *map(issue_docs.current_path, recorded)])))
     except MoveInvalid as exc:
@@ -718,7 +765,10 @@ def move_requirements(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict
     except (worker_paths.EntryError, GitError, UnicodeDecodeError, OSError) as exc:
         return result.stopped(TOOL, "precondition", f"要求仕様書を移せない: {exc}", items=items, metrics=metrics)
     moved = sum(1 for i in items if i["moved"])
-    return result.result(TOOL, result.OK, f"要求仕様書を {moved} 件移した", items=items, metrics={**metrics, "moved": moved})
+    left = [i["set_aside"] for i in items if "set_aside" in i]
+    # 置き換えた旧いファイルを、開いている記述子があるかリースを使えないために残したときは、利用者が確かめて消せるよう場所を知らせる
+    note = f"。置き換えた旧いファイルを、開いている記述子から保存された編集を失わないよう残した: {', '.join(left)}" if left else ""
+    return result.result(TOOL, result.OK, f"要求仕様書を {moved} 件移した{note}", items=items, metrics={**metrics, "moved": moved})
 
 
 def add_parser(ap: argparse.ArgumentParser) -> argparse.ArgumentParser:

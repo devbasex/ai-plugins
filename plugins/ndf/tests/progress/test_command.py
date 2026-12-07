@@ -32,9 +32,9 @@ def _new(capsys, last_result, *extra: str) -> tuple[int, dict]:
 
 
 def _requirements_output(repo: Path, out_file: Path, number: int = 3369) -> Path:
-    """要求仕様書をリポジトリの issues/ に置き、そのパスを持つ要求と受け入れ条件の工程の出力を書く（#4735）。"""
-    path = f"issues/issue-{number}-requirements.md"
-    (repo / "issues").mkdir(exist_ok=True)
+    """要求仕様書をリポジトリの issues/<番号>/ に置き、そのパスを持つ要求と受け入れ条件の工程の出力を書く（#4735）。"""
+    path = f"issues/{number}/requirements.md"
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
     (repo / path).write_text(f"# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/{number}\n", encoding="utf-8")
     out_file.write_text(json.dumps({"steps": [], "summary": "要求を書いた", "outputs": {"requirements_docs": [path]}}))
     return out_file

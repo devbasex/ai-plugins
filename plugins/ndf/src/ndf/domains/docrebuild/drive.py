@@ -150,8 +150,8 @@ def inspect(cwd: Path, found: Sequence[Target]) -> Inspection:
 def requirements_of(cwd: Path, targets: Sequence[Target]) -> dict[str, list[str]]:
     """設計書ごとの、組になる要求仕様書（作業場所の通常ファイルのもの）。
 
-    組になるのは、設計書の名前に含まれる番号ごとの `issue-<番号>-requirements.md` だけである（`issue-7-8-design.md` なら
-    課題 7 と 8 の要求仕様書。`issue-7-8-requirements.md` は要求仕様書でないので組にしない）。工程の `--issue` が課題 7 だけでも、
+    組になるのは、設計書のディレクトリの名前に含まれる番号ごとの `issues/<番号>/requirements.md` だけである（`issues/7-8/design.md` なら
+    課題 7 と 8 の要求仕様書。`issues/7-8/requirements.md` は要求仕様書でないので組にしない）。工程の `--issue` が課題 7 だけでも、
     課題 8 の要求仕様書を落とさない。設計書でない対象と、要求仕様書が 1 つも無い設計書は含めない。
 
     作業場所の外を読み手役に渡さないため、`issues/` か要求仕様書がシンボリックリンクなら組にしない。

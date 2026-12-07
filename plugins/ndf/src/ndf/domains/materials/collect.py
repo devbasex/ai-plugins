@@ -360,13 +360,13 @@ def design_folder() -> str:
 
 
 def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> dict[int, list[tuple[str, list[str]]]]:
-    """課題ごとの、設計文書（`issues/issue-<番号の並び>-design*.md`。名前の番号のどれかが当たれば読む）と、その文書にある課題の触るファイル。読めない文書は飛ばす。
+    """課題ごとの、設計文書（`issues/<番号の並び>/design*.md`。ディレクトリの番号のどれかが当たれば読む）と、その文書にある課題の触るファイル。読めない文書は飛ばす。
 
     要求仕様書の読み出し（`requirements_docs.worktree_candidates`）と同じく、worktree の根を祖先のリンクを検査しながら開き
     （`worker_paths.open_resolved`）、その記述子から `issues/` をリンクをたどらずに開く。`issues/` から根までの項目をほかの
     利用者が差し替えられないこと（`check_unshared`）を確かめてから、その記述子を起点に文書を読む（`read_bytes`）。
     根か祖先を差し替えられると、worktree の外の文書の表が材料と下書きに載るためである。`issues/` を開いて確かめるのは、課題の
-    数によらず 1 回だけで、すべての課題の文書をその記述子から読む。ディレクトリは検索権限だけで開くので、一覧を読めない
+    数によらず 1 回だけで、すべての課題の文書をその記述子から読む（設計書のある Issue のディレクトリは、その記述子から 1 つずつ開いて確かめる）。ディレクトリは検索権限だけで開くので、一覧を読めない
     ディレクトリの下の文書も読む。差し替えられうる `issues/` の下の文書は読まず、リンク・通常ファイルでない文書は飛ばす。
     """
     folder = design_folder()
@@ -379,26 +379,38 @@ def design_files(root: Path, numbers: Iterable[int], files: Iterable[str]) -> di
     try:
         with worker_paths.open_resolved(Path(root)) as top, worker_paths.open_existing_subdir(top, folder) as wd:
             worker_paths.check_unshared(wd)
-            for n, rels in wanted.items():
-                out[n] = _designs_in(wd, n, rels)
+            texts = _designs_read(wd, sorted({rel for rels in wanted.values() for rel in rels}))
     except (worker_paths.EntryError, OSError):
         return {n: [] for n in wanted}
+    for n, rels in wanted.items():
+        out[n] = [(rel, paths) for rel in rels if (text := texts.get(rel)) is not None and (paths := design_rows(text, n))]
     return out
 
 
-def _designs_in(wd: worker_paths.WorkDir, number: int, rels: list[str]) -> list[tuple[str, list[str]]]:
-    """`issues/` の記述子から課題の設計文書を読み、触るファイルを持つ文書ごとの (パス, 触るファイル)。"""
-    out: list[tuple[str, list[str]]] = []
+def _designs_read(wd: worker_paths.WorkDir, rels: list[str]) -> dict[str, Optional[str]]:
+    """`issues/` の記述子から、設計文書の本文をパスごとに読む。
+
+    Issue のディレクトリは 1 つにつき 1 回だけ開いて確かめ、その中の文書をすべて同じ記述子から読む。同じ設計書を N 件の Issue で
+    共有しても、開き直しと祖先の検査を Issue の数だけ繰り返さない（PR 5371 の r1-5）。ディレクトリが無い・リンクなら、その中の
+    文書は None。ほかの利用者が差し替えられるディレクトリは、読まずに `EntryError` を上げる（`design_files` が材料にしない）。"""
+    by_dir: dict[str, list[str]] = {}
     for rel in rels:
-        text = _read_design(wd, posixpath.basename(rel))
-        paths = design_rows(text, number) if text is not None else []
-        if paths:
-            out.append((rel, paths))
-    return out
+        by_dir.setdefault(posixpath.dirname(rel).rpartition("/")[2], []).append(rel)
+    texts: dict[str, Optional[str]] = {}
+    for issue_dir, names in by_dir.items():
+        try:
+            with worker_paths.open_existing_subdir(wd, issue_dir) as sub:
+                worker_paths.check_unshared(sub)
+                texts.update((rel, _read_design(sub, posixpath.basename(rel))) for rel in names)
+        except (FileNotFoundError, worker_paths.EntryUnsafe) as exc:
+            if isinstance(exc, worker_paths.EntryUnsafe) and exc.kind not in ("symlink", "other"):
+                raise
+            texts.update((rel, None) for rel in names)
+    return texts
 
 
 def _read_design(wd: worker_paths.WorkDir, name: str) -> Optional[str]:
-    """`issues/` の記述子から設計文書を UTF-8 で読む。無い・リンク・通常ファイルでない・読めない・UTF-8 でなければ None。"""
+    """Issue のディレクトリの記述子から設計文書を UTF-8 で読む。無い・リンク・通常ファイルでない・読めない・UTF-8 でなければ None。"""
     try:
         raw = worker_paths.read_bytes(wd, name)
     except worker_paths.EntryError:  # noqa: NDF401 ファイル: 読めない設計文書は材料にしない（旧い design_files と同じ）
