@@ -53,9 +53,10 @@ graph TD
 | 名前つきのラッパー | リレーハブに名前で登録され、tmux の 1 つの window で動くラッパー。レーンはこれで動く |
 | 端末のラッパー | 利用者が端末で `claude` を打って起動したラッパー。名前を持たない |
 | リレーハブ | 同じマシンで最初に起動したラッパーが兼ねる、名前つきのラッパーの登録と起動だけをするプロセス。登録の表（登録簿。`registry.json`）を持つ |
-| 回答の受け渡し | `ndf relay answer` で、レーンの会話が出した質問への回答（利用者かオーガナイザーが書いた 1 行）を、そのレーンの会話へ渡すこと。ラッパーが子を止めて `claude --resume <会話の ID> <1 行>` で起動する。`ndf relay answer` は渡せたかの結果を最長 30 秒（上限の設定 `relay.lanes-ask` の `answer_seconds`）待つ |
-| 状態の保存先 | ラッパーが状態を置くディレクトリ（`${XDG_STATE_HOME:-~/.local/state}/ndf/`）。リポジトリの外にある |
-| 会話の開始の記録 | 子の claude の SessionStart の hook（`relay-busy`。バックグラウンドの作業の記録を書く hook）が、起動の ID ごとに書くファイル。これがあれば、その起動で会話が始まったとみなす |
+| 回答の受け渡し | `ndf relay answer` で、レーンの会話が出した質問への回答（利用者かオーガナイザーが書いた 1 行）を、そのレーンの会話へ渡すこと。ラッパーは子を止め、同じ会話を再開して回答を渡す。登録済みアカウントの子では `claude --resume <会話の ID> <1 行>` のように起動の引数に載せる。API キーで動く子では、これまでの `wrapper_answer.py` のとおり、1 行を引数に載せずに保留し、最初の払い出しを確かめてから端末へ送る。`ndf relay answer` は渡せたかの結果を最長 30 秒（上限の設定 `relay.lanes-ask` の `answer_seconds`）待つ |
+| 状態の保存先 | ラッパーと NDF のコマンドが状態を置く、リポジトリの外のディレクトリ。これまでの解決の処理（`ndf.identity` の `PluginIdentity.state_dir`）が決め、根を `NDF_STATE_HOME`・`XDG_STATE_HOME`・`~/.local/state` の順に選んで、その下の `ndf/` を使う。`ndf records handoff check` とラッパーは、パスを自分で組み立てずにこの処理を使う |
+| 会話の開始の記録 | 子の claude の SessionStart の hook（`relay-busy`。バックグラウンドの作業の記録を書く hook）が、起動の ID ごとに書くファイル。これがあれば、その起動で会話が始まったとみなす（決定 10 の失敗の判定に使う）。入力を渡し終えたことの印には、これだけでは足りない（下の「入力を渡し終えた」） |
+| 入力を渡し終えた | 起動で渡す入力（回答の 1 行・中止の指示・続きの入力・再開コマンド）が子に届いたとみなし、渡し済み（回答なら `answer-result.json` の `entered`）を書ける状態。次の 3 つをすべて満たすときである。(1) 会話の開始の記録がある。(2) 入力を保留していない（API キーの子では、払い出しを確かめて端末へ送り終えている）。(3) 再開の確認の画面の待ち（「再開の確認の画面で入力を待つとき」）に入っていないか、入った後に会話の記録が進んだ。満たす前に子が終わったら渡し済みにせず、入力を持ったまま次の起動で渡し直す。通常の `--resume` の起動と、失敗の後の新しい会話の起動のどちらにも当てる |
 | 再開コマンド | 引継ぎ文書の「次に実行するコマンド」のセクションにある `ndf-next` のブロックの中身。新しい会話の最初に入力すると、その工程から再開できる |
 
 ## 解き方の全体像
@@ -107,9 +108,9 @@ ndf-relay は ndf-context の判断開始の値を読むだけで、値を持た
 | # | 集約 | 条件 | 破れたときの扱い |
 | --- | --- | --- | --- |
 | I1 | セグメント | 起動し直しで新しい会話を選ぶのは、切れる時点で文脈の量が判断開始の値以上のときと、`--resume` に失敗したときだけである。同じ会話を開けない起動（I6 のラッパー・直前の会話の ID が無い・作業の識別子が違う（I8））は除く | テストで落とす |
-| I2 | セグメント | ラッパーが同じ会話を開き直す前に、プラグインの更新を試す（回答の受け渡しを除く）。経路ごとの期限（決定 8）を過ぎるか失敗したら、今のバージョンで起動する | 更新の失敗と期限切れはログに残して起動を続ける |
+| I2 | セグメント | ラッパーが同じ会話を開き直す前に、プラグインの更新を試す（回答の受け渡しを除く）。復旧の経路で期限（決定 8）を過ぎるか、どの経路でも失敗したら、今のバージョンで起動する | 更新の失敗と期限切れはログに残して起動を続ける |
 | I3 | セグメント | 回答待ちの質問がある間と停止シグナルファイルがある間は、どの経路でも起動しない | これまでの判定の順と守りで止める |
-| I4 | セグメント | `--resume` に失敗した後の新しい会話の最初の入力は、登録した引継ぎ文書の再開コマンドに、失敗した起動で渡すはずだった入力（回答の 1 行・中止の指示・続きの入力）を続けたものである。渡すはずだった入力は、新しい会話の開始の記録を確かめるまで渡し済みにしない | 文書か再開コマンドが無ければ起動せずに止まる。渡すはずだった入力は渡し済みにせず、停止の 1 行に残っていることを書く |
+| I4 | セグメント | `--resume` に失敗した後の新しい会話の最初の入力は、登録した引継ぎ文書の再開コマンドに、失敗した起動で渡すはずだった入力（回答の 1 行・中止の指示・続きの入力）を続けたものである。渡すはずだった入力は、入力を渡し終えた（「この文書で使う語」）と確かめるまで渡し済みにしない | 文書か再開コマンドが無ければ起動せずに止まる。渡すはずだった入力は渡し済みにせず、停止の 1 行に残っていることを書く |
 | I5 | 引継ぎ文書の登録 | 登録するのは、その会話が `check` を通した文書だけである | `check` が失敗したら登録を変えない |
 | I6 | セグメント | 同じ会話の起動し直しを受けられないラッパーの下では、claude は `ndf-resume` を出さない | これまでどおり `ndf-next` を出す |
 | I7 | 引継ぎ文書の登録 | ラッパーが文書を読む前（戻りで再開コマンドを読む前）と書く前（自分の 1 行）に、文書が登録した引継ぎ文書の保存先（メインディレクトリの `.ndf/handoff/`）の中にあり、引継ぎの対象の名が登録と同じで、今の内容の識別子が登録と一致することを確かめる | 一致しなければ、その文書を読まず書かない。戻りでは「文書が無い」として扱う |
@@ -252,7 +253,7 @@ sequenceDiagram
         I-->>W: 文書のパス
         W->>C: 再開コマンド + 渡すはずだった入力で新しい会話を起動
         C-->>W: 会話の開始の記録
-        W->>W: 渡すはずだった入力を渡し済みにする
+        W->>W: 入力を渡し終えたと確かめてから渡し済みにする
         W->>I: 新しい会話の ID へ登録を引き継ぐ
     else 無いか一致しない
         W->>W: ndf-relay: の 1 行を出して止まる（入力は渡し済みにしない）
@@ -269,11 +270,31 @@ sequenceDiagram
 
 ### 再開の確認の画面で入力を待つとき
 
-Claude Code は、長い会話を時間を置いて再開すると確認の画面を出すことがある（PRD1）。出ると子は生きたまま入力を待つ。これまでの無応答の起動し直しは、これを無応答と取り違えて `--resume` を繰り返し、再起動ループの検出で止まる。この設計では次のように区別する。
+この設計では、確認の画面が出ていると画面から確かめられたときだけ、子を止めずに利用者の選択を待つ。確かめられない無応答は、これまでどおり無応答として起動し直す。
 
-- `--resume` で起動した子が、起動してから会話の記録に 1 行も足さないまま無応答の時間に達したら、確認の画面の待ちとみなす。無応答の起動し直しは、起動の後に会話の記録が進んだ子にだけ掛ける
-- 確認の画面の待ちとみなした子は止めない。同じ会話を保ったまま、`ndf-relay: 会話 <会話の ID> が再開の確認で入力を待っている。<続け方>` の 1 行を端末に出し、名前つきのラッパーならオーガナイザーへ質問の止まりと同じ形で知らせる。`<続け方>` は、端末のラッパーでは画面で選ぶこと、名前つきのラッパーでは tmux の window へ端末を結び付けて選ぶことである
-- 実装の前に、時間を置いた長い会話を擬似端末で `--resume` し、確認の画面が出るか、出るなら会話の記録と SessionStart の hook がその前に動くかを記録する（PRD4 と同じ方法）。結果が上の判定の前提と違えば、実装の前に設計を直す
+Claude Code は、長い会話を時間を置いて再開すると確認の画面を出すことがある（PRD1）。出ると子は生きたまま入力を待つ。これまでの無応答の起動し直しは、これを無応答と取り違えて `--resume` を繰り返し、再起動ループの検出で止まる。一方で、再開の直後に Claude Code が本当に応答しなくなることもあり、その子はこれまでどおり自動で起動し直す必要がある。そこで、`--resume` で起動した子を次のように分ける。
+
+| 子の様子 | 扱い |
+| --- | --- |
+| 確認の画面の印（下で決める）が画面に出ている。最初の入力の有無によらない | 確認待ち。子を止めず、下の知らせを出して利用者の選択を待つ |
+| 最初の入力を渡した起動で、印は出ておらず、会話の記録も進まないまま無応答の時間に達した | これまでの無応答。同じ会話の `--resume` で起動し直す。起動の直後に固まる子が続けば、これまでの再起動ループの検出が止める |
+| 最初の入力が無い起動で、印は出ていない | 通常の入力待ち。これまでどおり何もしない（無応答として扱わず、知らせも出さない） |
+
+確認の画面の印は、次のように決める。
+
+- 実装の前に、時間を置いた長い会話を擬似端末で `--resume` し、確認の画面に出る文字と、その前に会話の記録と SessionStart の hook が動くかを記録する（PRD4 と同じ方法）
+- 確認の画面だけに出る文字を、上限の設定と同じ保存先（`plugins/ndf/contracts/limits/`）の `relay.resume-confirm` に置く。ラッパーは、これまでも利用上限と認証の失敗を画面の文字で見分けている（`relay.md` の判定の表の 2）ので、同じ読み方を使う
+- Claude Code の文言が変わって印が当たらなくなると、確認の画面はこれまでの無応答として扱われる。再起動ループで止まるだけで、作業は失われない
+- 実測で、確認の画面をほかの画面と見分けられる印が得られなければ、確認待ちの判定は入れない。すべてこれまでの無応答として扱い、確認の画面が出たときの続け方は `relay.md` の再起動ループの手順に従う
+
+確認待ちの間は、次のように動く。
+
+- 端末に `ndf-relay: 会話 <会話の ID> が再開の確認で入力を待っている。<続け方>` の 1 行を出す。`<続け方>` は、端末のラッパーでは「画面で選ぶ」、名前つきのラッパーでは「tmux のセッション `<名前>` の window に attach して選ぶ」である
+- ラッパーの状態を `waiting`、理由を `resume_confirm` にする（`ndf relay ls` の止まりの原因 `stall` に `resume_confirm` が出る）
+- レーンの生死の判定（`progress/lane/liveness.py`）に、新しい区分 `resume_confirm` を足してオーガナイザーへ知らせる。これまでの `ask_stalled` は、計画へ載せられない質問のためにラッパーが子を止めた状態で、保存した質問がある。確認待ちは子が生きていて保存した質問も無いので、別の区分にする
+- オーガナイザーは、`resume_confirm` のレーンを起動し直さず、`ndf relay answer` も打たない。利用者に、上の `<続け方>` で確認の画面を選ぶよう示す
+- 会話の記録が進んだら（利用者が選んだら）確認待ちを解き、状態と知らせを外す。渡す入力があれば、そこで「入力を渡し終えた」かを確かめる
+- 確認待ちが `relay.resume-confirm` の `seconds`（初期値 1,800 秒。実測していない）を過ぎても解けなければ、ラッパーは子を止め、状態を `stalled`（理由 `resume_confirm_timeout`）にして終わる。子は確認の画面で止まっていて会話を進めていないので、止めても作業は失われない。渡す入力は渡し済みにせず残し、会話と引継ぎ文書の登録も残す。ラッパーが終わるとレーンの実行枠が空き、待っているほかの作業をその枠で始められる。オーガナイザーはこの理由で止まったレーンを自動で起動し直さず（起動し直すと同じ確認の画面が出うる）、利用者へ `ndf relay restart <名前>` で同じ会話を開いて選ぶよう知らせる
 
 ## 非機能の実現方式
 
@@ -362,12 +383,12 @@ Claude Code は、長い会話を時間を置いて再開すると確認の画�
 - 選んだ案: ラッパーが自分で開き直すすべての起動（引継ぎのリクエストを含む）と、最初のセグメント（利用者の `--resume` を含む）で更新する。回答の受け渡しは除く
 - 更新の打ち方: 更新が再開の時間と CLI の起動の回数を増やしすぎないよう、次の 2 つを決める
     - **ほかの結果を使う**: 同じ導入について、どれかのラッパーが更新を確かめた結果（`updated` か `up_to_date`）が `relay.plugin-update` の `fresh_seconds`（初期値 600 秒）以内にあれば、更新のコマンド（マーケットプレイスと NDF の 2 回）を打たず、導入の一覧だけを読んで起動先を決める。結果の時刻は、これまでもある更新のロックの横に置く。並んで動くレーンが続けて起動し直しても、更新のコマンドは 10 分に 1 組で済む
-    - **経路ごとの期限**: 更新の全体（ロックの待ちと 2 つのコマンド）に、経路ごとの期限を置く。期限を過ぎたら、ロックを待っている間なら待つのをやめ、コマンドの実行中ならそのコマンドを止めずに背景で終わらせ、子は更新の前に確かめた起動先（今のバージョン）で起動する。更新の結果は次の起動で読む
+    - **復旧の期限**: 作業が止まっている復旧の経路だけ、更新の全体（ロックの待ちと 2 つのコマンド）に 1 つの期限を置く。ほかの経路はこれまでの上限のままにする（下の表）。期限を過ぎたら、ロックを待っている間なら待つのをやめ、コマンドの実行中ならそのコマンドを止めずに背景で終わらせ、子は更新の前に確かめた起動先（今のバージョン）で起動する。更新の結果は次の起動で読む
 
 | 経路 | 期限 | 理由 |
 | --- | --- | --- |
 | 異常終了・無応答・アカウントの切り替え（作業が止まっている復旧） | `relay.plugin-update` の `recover_seconds`（初期値 30 秒） | 作業が止まっている時間をできるだけ短くする。間に合わなければ今のバージョンで続け、次の起動し直しで反映する |
-| `/ndf:restart`・`ndf relay restart`・レーンの続きの起動・最初のセグメント | これまでの上限（コマンド 1 回ずつ 120 秒） | 利用者か AI が起動し直しを頼んだ時点で、更新の反映が目的に含まれる |
+| `/ndf:restart`・`ndf relay restart`・レーンの続きの起動・最初のセグメント | 全体の期限は置かない。これまでの上限（`relay.plugin-update` の 120 秒）がロックの待ちと 2 つのコマンドのそれぞれに掛かり、導入の一覧の読み取り（1 回 30 秒。更新の前と後）を合わせて最長 420 秒待つ | 利用者か AI が起動し直しを頼んだ時点で、更新の反映が目的に含まれる |
 | 回答の受け渡し | 更新しない | 下の理由 |
 
 - 理由: 回答の受け渡しでは、`ndf relay answer` が渡せたかの結果を 30 秒（`relay.lanes-ask` の `answer_seconds`）しか待たず、更新の上限（120 秒）を待てない。ほかの起動は子が止まっていて、上の期限の内で待てば更新を反映できる
@@ -472,7 +493,7 @@ Claude Code は、長い会話を時間を置いて再開すると確認の画�
 | 再起動ループの検出に、リクエストによる起動し直しが数えられる | 短い間隔で `/ndf:restart` を繰り返すと止まる。ほかの起動と同じ扱いにする |
 | ラッパーが引継ぎ文書へ書く 1 行で、行数かバイト数の上限を超える | 1 行を書き換えるだけにし、超えても起動し直しは続ける |
 | ラッパーが、conductor の作る引継ぎ文書を書き換える | 書くのは、登録と一致すると I7 で確かめた文書の「現在地」の印の付いた 1 行だけで、ほかの行は変えない（決定 12）。対象と範囲は設計承認ゲートで利用者が確かめる |
-| 確認の画面で入力を待つ子を、無応答として起動し直し続ける | 会話の記録が進んでいない `--resume` の子は起動し直さず、1 行で知らせて待つ（「再開の確認の画面で入力を待つとき」） |
+| 確認の画面で入力を待つ子を、無応答として起動し直し続ける | 確認の画面の印が画面に出ている子だけ起動し直さず、1 行で知らせて期限まで待つ。印の無い無応答はこれまでどおり起動し直す（「再開の確認の画面で入力を待つとき」） |
 | 同じファイル（`wrapper.py`・`hub.py`・`relay.md`）を触る別の Issue（ https://github.com/devbasex/ai-plugins/issues/5249 ・ https://github.com/devbasex/ai-plugins/issues/5273 ） | 起動し直した子のアカウントと接続先の選び方（#5249）と、新しい会話への切り替えで止まったときに `ndf-next` のブロックをラッパーが預かって後で送る仕組み（#5273）は変えない |
 | `/ndf:restart` を内側で打っても会話が残るので、文脈を捨てる前提の使い方が変わる | Skill の説明を直す（決定 15） |
 
@@ -514,14 +535,14 @@ Claude Code は、長い会話を時間を置いて再開すると確認の画�
 | 6 | 新しい会話の起動でアカウントが変わらず、見回りの切り替えは同じ会話の ID を使う | 新しい会話の起動で閾値から選び直す |
 | 7・I8 | `restart` と `--continue-conversation` が直前の会話の ID で起動し、超過では決定 13・14 の入力になる。作業の識別子が違えば新しい会話を起動する | 登録の引数の最初の入力を送る。名前の一致だけで前の会話を開く |
 | 8・I7 | ラッパーの起動し直しの前に、登録した文書の「現在地」のラッパーの行が 1 つだけになり、その行が起動し直した時刻と `checked_at` を持ち、登録の内容の識別子と `wrapper_at` が書き換わる。内容が登録と一致しない文書には書かない | 追記を積む。起動の後に書く。`checked_at` を書かない。一致しない文書に書く |
-| 9・I4・I7 | 会話の開始の記録が無い非 0 の終了で、文書の再開コマンドに渡すはずだった入力を続けて新しい会話を起動し、開始の記録を確かめてから渡し済みにする。`wrapper_at` が `checked_at` より新しいか書けなかった文書では「現在地を確かめる」の 1 文が入る。内容が登録と一致しなければ戻りに入らない | 開始の記録がある異常終了でも戻りに入る。回答の 1 行を落とす。起動の前に渡し済みにする。一致しない文書の再開コマンドを使う |
+| 9・I4・I7 | 会話の開始の記録が無い非 0 の終了で、文書の再開コマンドに渡すはずだった入力を続けて新しい会話を起動し、入力を渡し終えた（開始の記録・保留の解除・確認待ちでない）と確かめてから渡し済みにする。API キーの子では払い出しの前に開始の記録があっても渡し済みにしない。通常の `--resume` の起動でも同じ。`wrapper_at` が `checked_at` より新しいか書けなかった文書では「現在地を確かめる」の 1 文が入る。内容が登録と一致しなければ戻りに入らない | 開始の記録がある異常終了でも戻りに入る。回答の 1 行を落とす。起動の前か、開始の記録だけで渡し済みにする。一致しない文書の再開コマンドを使う |
 | 10・I4・I5 | 登録か再開コマンドが無ければ 1 行を出して起動しない。`check` の失敗は登録を変えない。登録は「入出力のコントラクト」の表の時点で消える | 空の入力で新しい会話を起動する。消えた文書の登録を残す |
 | 11 | 各経路の起動の行が `route`・`why`・`fallback` を持ち、古い行を読むサブコマンドが落ちない | 項目を 1 つ落とす。項目を必須にして読む |
 | 12・I3 | 質問があるとリクエストでも起動し直さない | リクエストの判定を質問より先に置く |
 | 13 | 運用上限の引継ぎのリクエストは 1 回だけで、`ndf-next` で切り替わる | リクエストを毎回出す |
 | 14・I3 | 停止シグナルファイルがあると、リクエストと戻りの経路でも起動しない | 戻りの経路で停止を読まない |
 | 決定 9 | バージョンが替わった起動で、最初の入力がある起動だけに知らせの 1 行が付き、入力の無い起動には何も送らず端末に 1 行を出す | 入力の無い起動へ続きの指示を送る |
-| 確認の画面 | `--resume` の子が会話の記録を進めないまま無応答の時間に達しても起動し直さず、1 行を出す（子と時計は差し替える） | 無応答の起動し直しを掛ける |
+| 確認の画面 | (1) 確認の画面の印が出ている `--resume` の子は、無応答の時間に達しても起動し直さず、1 行を出して状態を `resume_confirm` にし、会話の記録が進めば解く。期限を過ぎたら子を止めて `resume_confirm_timeout` で終わる。(2) 最初の入力を渡した `--resume` の子で、印が無く会話の記録も進まないまま無応答の時間に達したら、これまでどおり同じ会話で起動し直す。(3) 最初の入力の無い起動で印が無ければ何もしない。(4) レーンの生死の判定が `resume_confirm` を `ask_stalled` と分けて返す（子・画面・時計は差し替える） | (1) 印が出ているのに起動し直す。期限を過ぎても待ち続ける。(2) 印が無いのに確認待ちにする。(3) 入力の無い起動を確認待ちか無応答にする。(4) `ask_stalled` として返す |
 
 ## 設計の結果
 
@@ -529,14 +550,14 @@ Claude Code は、長い会話を時間を置いて再開すると確認の画�
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5339 | 実装する | — | `plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/context-window.md`、`plugins/ndf/skills/development-workflow/references/handoff.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/waiting.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`docs/glossary.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-relay.md`、`docs/glossary/ndf-context.md`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/limits/relay.plugin-update.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_update.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_resume.py`、`plugins/ndf/src/ndf/domains/relay/handoff_index.py`、`plugins/ndf/src/ndf/domains/relay/switch_decide.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/cli_context.py`、`plugins/ndf/src/ndf/domains/relay/context_thresholds.py`、`plugins/ndf/src/ndf/domains/relay/claude_args.py`、`plugins/ndf/src/ndf/domains/relay/notice.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/tests/domains/relay/test_relay_decide.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_resume.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_version.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/domains/relay/test_context_thresholds.py`、`plugins/ndf/tests/domains/relay/test_notice.py`、`plugins/ndf/tests/domains/hooks/test_guards.py`、`plugins/ndf/tests/domains/records/test_cli.py`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_run_relaunch.py` |
+| #5339 | 実装する | — | `plugins/ndf/skills/restart/SKILL.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/context-window.md`、`plugins/ndf/skills/development-workflow/references/handoff.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-accounts.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/waiting.md`、`plugins/ndf/skills/development-workflow/references/asking.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`docs/glossary.md`、`docs/glossary/glossary.json`、`docs/glossary/ndf-relay.md`、`docs/glossary/ndf-context.md`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/limits/relay.plugin-update.json`、`plugins/ndf/contracts/limits/relay.resume-confirm.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_update.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_resume.py`、`plugins/ndf/src/ndf/domains/relay/handoff_index.py`、`plugins/ndf/src/ndf/domains/relay/switch_decide.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/cli_context.py`、`plugins/ndf/src/ndf/domains/relay/context_thresholds.py`、`plugins/ndf/src/ndf/domains/relay/claude_args.py`、`plugins/ndf/src/ndf/domains/relay/notice.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/tests/domains/relay/test_relay_decide.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_resume.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_version.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/domains/relay/test_context_thresholds.py`、`plugins/ndf/tests/domains/relay/test_notice.py`、`plugins/ndf/tests/domains/hooks/test_guards.py`、`plugins/ndf/tests/domains/records/test_cli.py`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/progress/test_lane_liveness.py`、`plugins/ndf/tests/progress/test_plan_run.py`、`plugins/ndf/tests/progress/test_plan_run_relaunch.py` |
 
 ## 未確認のまま残ること
 
 | 項目 | 内容 |
 | --- | --- |
-| 再開の確認の画面 | 長い会話を時間を置くか別のモデルで再開すると、確認の画面が出ることがある（PRD1）。中継の下で出るか、無効にできるかは分からない。この設計では、出ても起動し直しを繰り返さず、同じ会話を保って利用者に続け方を知らせる（「再開の確認の画面で入力を待つとき」）。出るか・その前に会話の記録が動くかは、実装の前に擬似端末で確かめる |
-| 開始の記録の時点 | 確認の画面の前に SessionStart の hook が動くかは分からない。上と同じ確認で見る。動く場合も、確認の画面の判定は会話の記録の進みで行うので変わらない |
+| 再開の確認の画面 | 長い会話を時間を置くか別のモデルで再開すると、確認の画面が出ることがある（PRD1）。中継の下で出るか、無効にできるか、ほかの画面と見分けられる文字が出るかは分からない。実装の前に擬似端末で確かめ、見分けられなければ確認待ちの判定は入れない（「再開の確認の画面で入力を待つとき」） |
+| 開始の記録の時点 | 確認の画面の前に SessionStart の hook が動くかは分からない。上と同じ確認で見る。動く場合も、確認の画面の判定は画面の印で行い、入力を渡し終えたかは確認待ちが解けて会話の記録が進んだかで見るので、この設計は変わらない |
 | 対話の端末で壊れた記録を開いたとき | 実測は存在しない ID が対話と `-p` の両方、壊れた記録は `-p` だけである。実装の確認で対話の端末でも見る |
 
 ## 外部の調査
