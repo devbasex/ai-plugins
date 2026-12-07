@@ -60,7 +60,7 @@ def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optio
     設計の値を待つ（`touches_unsettled`）か、比べる設計の記録が今の設計 PR と違う PR の記録（`recorded_design_stale`。
     実装に入った後で設計を開き直した行を含む）とき。
     """
-    other, key = rules._target(candidate.ref)
+    other, key = rules.target(candidate.ref)
     mine, theirs = _row(lanes, candidate.lane, candidate.row), None if key is None else _row(lanes, other, key)
     if mine is None or theirs is None:
         return None
@@ -70,7 +70,7 @@ def _lift_basis(view: PlanView, lanes: Lanes, candidate: LiftCandidate) -> Optio
         return RELEASED
     if any(rules.touches_unsettled(view, name, row) or rules.recorded_design_stale(view, name, row) for name, row in sides):
         return None
-    pairs = rules._touch_pairs(*(rules.row_scope(view, name, row) for name, row in sides))
+    pairs = rules.touch_pairs(*(rules.row_scope(view, name, row) for name, row in sides))
     # 一覧は計画のリポジトリのものなので、2 本のレーンがどちらも計画のリポジトリのときだけ当てる
     same_repo = all(view.lane_repo(name) == view.repo for name, _ in sides)
     if not all(rules.merge_solvable(view.merge_files, a, b, same_repo) for a, b in pairs):

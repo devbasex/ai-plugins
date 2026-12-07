@@ -49,7 +49,7 @@ def _next_of(edges: Mapping[tuple[str, str], set[tuple[str, str]]], node: tuple[
     return edges[node] if node in edges else set()
 
 
-def _target(ref: str) -> tuple[str, Optional[str]]:
+def target(ref: str) -> tuple[str, Optional[str]]:
     lane, _, row = ref.partition("/")
     return lane, (row if row else None)  # noqa: NDF501 ファイル: 計画の参照に行の名前が無ければレーン全体を指す
 
@@ -61,7 +61,7 @@ def _rows_matching(rows: list[LaneRow], row: Optional[str]) -> list[LaneRow]:
 
 def after_met(ref: str, lanes: Lanes) -> bool:
     """`after` の 1 つが満たされたか。行なら完了か中止、レーンなら全行が完了か中止。"""
-    lane, row = _target(ref)
+    lane, row = target(ref)
     rows = _rows_matching(_rows_of(lanes, lane), row)
     return bool(rows) and all(r.state in DONE_STATES for r in rows)
 
@@ -69,12 +69,12 @@ def after_met(ref: str, lanes: Lanes) -> bool:
 def _after_errors(view: PlanView, lanes: Lanes) -> list[str]:
     errs = []
     for spec in view.lanes.values():
-        for lane, row in map(_target, spec.after):
+        for lane, row in map(target, spec.after):
             if lane not in view.lanes or lane == spec.name:
                 errs.append(f"レーン {spec.name} の after の先 {lane} が計画に無い")
             elif row is not None and row not in {r.key for r in _rows_of(lanes, lane)}:
                 errs.append(f"レーン {spec.name} の after の先 {lane}/{row} がレーンの順番表に無い")
-    graph = {s.name: {_target(a)[0] for a in s.after} for s in view.lanes.values()}
+    graph = {s.name: {target(a)[0] for a in s.after} for s in view.lanes.values()}
     try:
         graphlib.TopologicalSorter(graph).prepare()
     except graphlib.CycleError as exc:
@@ -133,7 +133,7 @@ def _after_sources(ref: str, lanes: Lanes, ended: bool) -> list[tuple[str, str]]
     `ended` が真なら、起点のうち終わった（完了か中止の）行だけを採る。設計中でない（実装を始めた・終わった）行の前に
     あるのは、その時点で終わっていた起点の行だけだからである（決定 14）。
     """
-    lane, row = _target(ref)
+    lane, row = target(ref)
     return [(lane, key) for key in _after_source_keys(_rows_of(lanes, lane), row, ended)]
 
 
@@ -323,7 +323,7 @@ def design_listed(view: PlanView, body: Mapping[str, Any]) -> bool:
     return True
 
 
-def _touch_pairs(xs: Sequence[Touch], ys: Sequence[Touch]) -> list[tuple[Touch, Touch]]:
+def touch_pairs(xs: Sequence[Touch], ys: Sequence[Touch]) -> list[tuple[Touch, Touch]]:
     """2 つの触る場所の並びの重なる組。"""
     return [(x, y) for x, y in itertools.product(xs, ys) if touches_meet(x, y)]
 
@@ -423,7 +423,7 @@ def lift_rows(view: PlanView, lanes: Lanes) -> frozenset[tuple[str, str]]:
 
 def _lift_ends(view: PlanView, lanes: Lanes, name: str, row_key: str, ref: str) -> list[tuple[str, str]]:
     """組 1 つの、`lift_rows` に入る行。参照先が終わっていないこと（`after_met` が偽）は `lift_pairs` が済ませている。"""
-    other, key = _target(ref)
+    other, key = target(ref)
     if key is None:
         return []
     ends = [(name, row_key), (other, key)]
@@ -570,7 +570,7 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     found: list[tuple[tuple[int, int, int, int], str]] = []
     for x in index.holders:
         for y in _later_ids(index, x):
-            pairs = _touch_pairs(index.keys[x], index.keys[y])
+            pairs = touch_pairs(index.keys[x], index.keys[y])
             if pairs:
                 found.extend(_id_pair_errors(index, x, y, pairs, view))
     return [err for _, err in sorted(found)]
@@ -584,7 +584,7 @@ def plan_errors(view: PlanView, lanes: Lanes) -> list[str]:
 
 def _referenced(view: PlanView, lane: str) -> set[str]:
     """別のレーンの after が指す、このレーンの行のキー。"""
-    refs = (_target(a) for s in view.lanes.values() if s.name != lane for a in s.after)
+    refs = (target(a) for s in view.lanes.values() if s.name != lane for a in s.after)
     return {row for name, row in refs if name == lane and row is not None}
 
 

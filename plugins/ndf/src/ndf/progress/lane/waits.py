@@ -17,7 +17,7 @@ from ndf.progress.lane.rules import (
     _rows_matching,
     _rows_of,
     _same_repo,
-    _target,
+    target,
     _uses_design_touches,
     after_met,
     design_record_pending,
@@ -67,7 +67,7 @@ def _after_depth(view: PlanView) -> dict[str, int]:
             return depth[name]
         if name in seen or name not in view.lanes:
             return -1
-        got = 1 + max((walk(_target(a)[0], seen | {name}) for a in view.lanes[name].after), default=-1)
+        got = 1 + max((walk(target(a)[0], seen | {name}) for a in view.lanes[name].after), default=-1)
         depth[name] = got
         return got
 
@@ -78,7 +78,7 @@ def _after_depth(view: PlanView) -> dict[str, int]:
 
 def _source_pending(ref: str, lanes: Lanes) -> bool:
     """`after` の 1 つが指す起点に、まだ始めていない行が残るか。"""
-    lane, row = _target(ref)
+    lane, row = target(ref)
     return any(r.state == PENDING for r in _rows_matching(_rows_of(lanes, lane), row))
 
 
