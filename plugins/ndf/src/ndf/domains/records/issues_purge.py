@@ -488,7 +488,8 @@ def _remove_record_dir(run: _Run, listed: Listed) -> bool:
     if not os.path.lexists(folder):
         return True
     with issues_quarantine.open_record_dir(run.main, listed.list_id) as wd:
-        names = os.listdir(wd.fd)
+        with issues_quarantine.readable_dir(wd) as fd:
+            names = os.listdir(fd)
         stale = [n for n in names if issues_quarantine.stale_record_tmp(wd, n, listed.list_id)]
         unknown = [n for n in names if not (n.isdigit() or n == RECORD or n in stale)]
         for name in unknown:

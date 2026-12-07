@@ -255,7 +255,18 @@ def save_record(main: Path, list_id: str, rows: Mapping[int, QuarantineRow]) -> 
         finally:
             os.close(fd)
         os.replace(tmp, RECORD, src_dir_fd=wd.fd, dst_dir_fd=wd.fd)
-        os.fsync(wd.fd)
+        with readable_dir(wd) as fd:
+            os.fsync(fd)
+
+
+@contextlib.contextmanager
+def readable_dir(wd: worker_paths.WorkDir) -> Iterator[int]:
+    """`wd` 自身を読み取りで開き直した記述子（`wd.fd` は `O_PATH` で開いていて、一覧の読み出しと fsync に使えない）。"""
+    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=wd.fd)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
 
 
 def stale_record_tmp(wd: worker_paths.WorkDir, name: str, list_id: str) -> bool:
