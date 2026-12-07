@@ -99,7 +99,7 @@ def _stat(key: str) -> Optional[tuple]:
 
 def _recheck_due(old: LaunchCache) -> bool:
     """macOS で、判定を作ってから `relay.keychain-recheck` を過ぎたか（成功も `keychain_unavailable` も同じ。Linux は常に偽）。"""
-    return account_files.keeps_in_keychain() and time.monotonic() - old.at >= limits.seconds(account_dir.RECHECK_LIMIT)
+    return account_files.keeps_in_keychain() and time.monotonic() - old.at >= limits.seconds(account_files.RECHECK_LIMIT)
 
 
 def _to_probe(store: Path, accs: Mapping[str, reg.Account], held: Mapping[str, float]) -> dict[str, reg.Account]:

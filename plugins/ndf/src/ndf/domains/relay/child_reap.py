@@ -70,6 +70,6 @@ def _drain(fd: Optional[int], wait: float) -> Optional[int]:
         if not select.select([fd], [], [], wait)[0]:
             return fd
         data = os.read(fd, DRAIN_BYTES)
-    except (ValueError, OSError):  # fd が -1 か閉じている・EIO（子の側の端末が閉じた）: 以後は眠って待つ
+    except (ValueError, OSError):  # noqa: NDF401 ファイル: fd が -1 か閉じている・EIO（子の側の端末が閉じた）。None を返して以後は眠って待つ
         return None
     return fd if data else None
