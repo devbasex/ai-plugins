@@ -18,7 +18,7 @@
 
 中継のラッパーは、使用率の取得を別のスレッドで行う（ `plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py` の `Fetcher` が `threading.Thread` を起動する）。テストファイル `plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py` の補助関数 `_refetched` は、このスレッドを本物のまま動かす。偽の子の claude は、取り直しの記録が書かれたことを `threading.Event` で知り、その後の 20 回の見回りで終わる。
 
-根本原因: テストの結果が、取得のスレッドが記録を書く時点と、ラッパーの見回りがその記録を読む時点の前後に左右される。スレッドの切り替えは OS が決めるため、テストの側から順序を決められない。同じ補助関数を使う `test_4404_a_limit_line_refuted_by_the_refetch_keeps_the_account` も同じ形である。同じファイルには、ほかにも本物のスレッドと `threading.Event` の待ちを使うテスト（決定 4 の取得のスレッドのテスト、決定 8・11 の従量の接続のテスト）がある。
+根本原因: テストの結果が、取得のスレッドが記録を書く時点と、ラッパーの見回りがその記録を読む時点の前後に左右される。スレッドの切り替えは OS が決めるため、テストの側から順序を決められない。同じ補助関数を使う `test_4404_a_limit_line_refuted_by_the_refetch_keeps_the_account` も同じ形である。同じファイルには、ほかにも本物のスレッドと `threading.Event` の待ちを使うテストが 2 つある。取得が終わらなくても次の起動へ進むことを確かめるテスト（ `test_d4_a_fetch_that_waits_does_not_stop_the_patrol_or_the_relay` ）と、取り直した使用率が 100% の間は従量課金の接続から元のアカウントに戻らないことを確かめるテスト（ `test_d8_d11_a_fetch_that_returns_100_keeps_the_patrol_on_metered` ）である。
 
 ## 事象
 
@@ -66,7 +66,9 @@ PR 5235 の作業の報告による（2026-12-05）。
 
 含む:
 - 補助関数 `_refetched` と、それを使う 2 つのテスト（上限として切り替える・上限でないので切り替えない）
-- 同じファイルで本物のスレッドと `threading.Event` の待ちに結果が左右されるテスト（決定 4 の取得のスレッドのテスト、決定 8・11 の従量の接続のテストなど）。取り直しのテストと同じ原因で揺れうるため
+- 同じファイルで本物のスレッドと `threading.Event` の待ちに結果が左右される次の 2 つのテスト。取り直しのテストと同じ原因で揺れうるため
+  - 取得が終わらなくても次の起動へ進むテスト（ `test_d4_a_fetch_that_waits_does_not_stop_the_patrol_or_the_relay` ）
+  - 取り直しで 100% の間は従量課金の接続から元のアカウントに戻らないテスト（ `test_d8_d11_a_fetch_that_returns_100_keeps_the_patrol_on_metered` ）
 - テストから取得の順序と時計を差し替えるために、ラッパーの取得の部品に差し替えの口を足すこと（必要なときだけ）
 
 含まない:
@@ -88,7 +90,7 @@ PR 5235 の作業の報告による（2026-12-05）。
 | 対象 | 影響 |
 | --- | --- |
 | 公開インタフェース | 変わらない（テストと、テストから差し替えるための内部の引数だけ） |
-| 重さ | 誰の作業も止まらない。CI と範囲テストが、まれに関係の無い変更で落ちる。実行し直せば通る |
+| 重さ | 従来は、変更と関係なくこのテストが失敗し、開発者は原因の確認と再実行を求められた。今回の変更では、取得結果を読む順序をテストが固定して、この原因による失敗を解消する |
 | データ | 変わらない |
 | 既存の振る舞い | 変わらない |
 
@@ -107,14 +109,14 @@ PR 5235 の作業の報告による（2026-12-05）。
 | E1 | 子の claude の画面に上限の行が出た | 子の出力 | — | — |
 | E2 | ラッパーが使用率の取り直しを頼んだ | E1 | 取得の排他を取れなければ保留し、間隔を置いて試す（今の作り） | E1 |
 | E3 | 取り直した使用率が記録に書かれた | E2 | 書けなければ上限の行だけでは切り替えない（今の作り） | E2 |
-| E4 | ラッパーの見回りが記録を読み、切り替えるかを決めた | 見回り | — | E3（テストはこの順序を固定する） |
+| E4 | ラッパーの見回りが記録を読み、切り替えるかを決めた | 見回り | — | 変更後のテストでは、取得が終わった記録を確かめる回の前に E3 を実行する。本番の見回りは、これまでどおり取得の完了を待たずに続ける |
 
 ## 検証手段
 
 | 項目 | 手段 |
 | --- | --- |
 | テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay -q -n 4`（条件 1・2・5・6） |
-| テスト（繰り返し） | 条件 1・2 のテストを 100 回打つ（例: `for i in $(seq 100); do uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py -q -k test_4404_a_limit_line || break; done`）（条件 4） |
+| テスト（繰り返し） | 条件 1・2 のテストを 100 回打つ（条件 4）。コマンド: `bash -c 'set -e; for i in $(seq 100); do uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py -q -k test_4404_a_limit_line > /tmp/r5241.txt; grep -q "^2 passed" /tmp/r5241.txt; done; echo "100 回すべて通った"'`。pytest が失敗した回と、通ったテストが 2 つでない回（対象が選ばれなかった回を含む）で、コマンドは非ゼロで終わる。終了コードが 0 で最後の行が出たときだけ、対象の 2 つのテストが毎回選ばれて 100 回とも通ったと判定する |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 | 手動確認（マージ前） | レビューする人が、条件 1・2 のテストと「含む」のテストに `threading.Thread`・`threading.Event` の待ち・本物の時計の待ちが残っていないことを読んで確かめる（条件 3・5） |
 
