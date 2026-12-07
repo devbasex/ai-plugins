@@ -163,9 +163,13 @@ def save_migrate_record(root: Path, record: MigrateRecord) -> None:
 
 
 PARKED = "parked.json"
-# 一時の名前へ退避したファイル 1 つ（退避先のディレクトリ, 退避先の名前, 元のディレクトリ, 元の名前, デバイス, i ノード）。
-# ディレクトリは `issues/` なら空、Issue のディレクトリならその名前
-Parked = tuple[str, str, str, str, int, int]
+# 一時の名前へ退避するファイル 1 つ（退避先のディレクトリ, 退避先の名前, 元のディレクトリ, 元の名前, デバイス, i ノード, 段階）。
+# ディレクトリは `issues/` なら空、Issue のディレクトリならその名前。段階は、名前を変える前に照らしたファイルを書いた `PARK_INTENT`
+# か、名前を変えた後に一時の名前にある実際のファイルで書き直した `PARK_DONE`
+Parked = tuple[str, str, str, str, int, int, str]
+PARK_INTENT = "intent"
+PARK_DONE = "parked"
+PARK_NAME = re.compile(r"\.ndf-migrate-park-[0-9a-f]{16}")
 
 
 def load_parked(root: Path) -> list[Parked]:
@@ -177,11 +181,27 @@ def load_parked(root: Path) -> list[Parked]:
         try:
             data = worker_paths.read_bytes(wd, PARKED, owned=True)
             rows = json.loads(data) if data is not None else []
-            return [(str(a), str(b), str(c), str(d), int(e), int(f)) for a, b, c, d, e, f in rows]
+            got: list[Parked] = [(str(a), str(b), str(c), str(d), int(e), int(f), str(g)) for a, b, c, d, e, f, g in rows]
         except (worker_paths.EntryError, ValueError, TypeError) as exc:
             raise MigrateError(
                 "precondition", f"退避の記録 {wd.path / PARKED} を読めない。確かめて消してからもう一度実行する: {exc}"
             ) from None
+        bad = [r for r in got if not _parked_holds(r)]
+        if bad:
+            raise MigrateError(
+                "precondition", f"退避の記録 {wd.path / PARKED} に移行の書く形でない行がある。確かめて消してからもう一度実行する: {bad}"
+            )
+        return got
+
+
+def _parked_holds(row: Parked) -> bool:
+    """退避の記録の行が移行の書く形か。一時の名前は移行が付ける乱数の名前、ディレクトリは `issues/` か Issue のディレクトリ、
+    元の名前は、`issues/` へ戻すなら旧い形の文書の名前、Issue のディレクトリへ戻すなら区切りを含まず `.` で始まらない名前。"""
+    temp_dir, temp, origin_dir, name, _, _, stage = row
+    dirs_ok = all(not d or bool(issue_docs.issue_dir_numbers(d)) for d in (temp_dir, origin_dir))
+    plain = bool(name) and "/" not in name and not name.startswith(".")
+    name_ok = plain and (bool(origin_dir) or issue_docs.legacy_parts(f"{issue_docs.folder()}/{name}") is not None)
+    return bool(PARK_NAME.fullmatch(temp)) and dirs_ok and name_ok and stage in (PARK_INTENT, PARK_DONE)
 
 
 def save_parked(root: Path, rows: list[Parked]) -> None:

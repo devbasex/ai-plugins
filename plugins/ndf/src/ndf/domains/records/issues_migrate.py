@@ -38,6 +38,8 @@ from ndf.domains.records.issues_migrate_record import (
     load_migrate_record as _load_record,
     make_dir as _make_dir,
     migrate_lock as _migrate_lock,
+    PARK_DONE,
+    PARK_INTENT,
     Parked,
     load_parked,
     save_parked,
@@ -673,10 +675,12 @@ def _approved_leaf(wd: worker_paths.WorkDir, name: str, expected: Optional[str])
         return st.st_dev, st.st_ino
 
 
-def _drop_parked(root: Path, entry: Parked) -> None:
+def _drop_parked(root: Path, entry: Parked, instead: Optional[Parked] = None) -> None:
+    """退避の記録から `entry` を外す（`instead` があれば同じ位置で置き換える）。"""
     rows = load_parked(root)
     if entry in rows:
-        rows.remove(entry)
+        at = rows.index(entry)
+        rows[at : at + 1] = [instead] if instead is not None else []
         save_parked(root, rows)
 
 
@@ -687,13 +691,14 @@ def _move_verified(root: Path, src: _Dir, name: str, dst: _Dir, new: str, expect
     移すと、間に差し替えられたファイルを移しうる。そこで、この呼び出しだけが使う一時の名前へ移してから、そのファイルが照らした
     ファイル（同じ（デバイス, i ノード）と中身）かを照らし、合えば `new` へ移す。照らして違えば `rewrite_changed`、`new` が塞がって
     いれば `conflict` で、どちらも一時の名前から `name` へ戻す。戻す先が塞がって戻せなければ、実際に残したパスを添えた `MigrateError`
-    で止まる。一時の名前へ移す前に、退避先・元の名前・（デバイス, i ノード）を退避の記録に書く。途中で止まったときは、次の実行が
-    記録と同じファイルだけを元へ戻す（`recover_parked`。記録に無いファイル・別のファイルには触れない）。"""
+    で止まる。一時の名前へ移す前に、退避先・元の名前・照らしたファイルの（デバイス, i ノード）を `PARK_INTENT` として退避の記録に
+    書き、移した直後に、一時の名前に実際にあるファイルの（デバイス, i ノード）で `PARK_DONE` へ書き直す（退避した証拠）。途中で
+    止まったときは、次の実行が記録と同じファイルだけを元へ戻す（`recover_parked`）。"""
     mine = _approved_leaf(src.wd, name, expected)
     if mine is None:
         return issues_untracked.REWRITE_CHANGED
     temp = f".ndf-migrate-park-{secrets.token_hex(8)}"
-    entry: Parked = (dst.name, temp, src.name, name, *mine)
+    entry: Parked = (dst.name, temp, src.name, name, *mine, PARK_INTENT)
     save_parked(root, [*load_parked(root), entry])
     try:
         rename_noreplace(src.wd, name, dst.wd, temp)
@@ -702,6 +707,11 @@ def _move_verified(root: Path, src: _Dir, name: str, dst: _Dir, new: str, expect
         if isinstance(exc, FileExistsError):
             raise MigrateError("precondition", f"一時の名前 {dst.wd.path / temp} が既にある。もう一度実行する") from None
         return issues_untracked.REWRITE_CHANGED  # 照らした後に元が消えた組は、承認した版でないとして残す
+    actual = _file_key(_stat_entry(dst.wd, temp))
+    if actual is not None:  # 名前を変えた直後に一時の名前にあるのは、元の名前から移したファイルである
+        done: Parked = (dst.name, temp, src.name, name, *actual, PARK_DONE)
+        _drop_parked(root, entry, done)
+        entry = done
     reason = None if _approved_leaf(dst.wd, temp, expected) == mine else issues_untracked.REWRITE_CHANGED
     if reason is None:
         try:
@@ -738,27 +748,38 @@ def _unpark(dst: worker_paths.WorkDir, temp: str, src: worker_paths.WorkDir, nam
 def recover_parked(root: Path) -> None:
     """前の実行が一時の名前へ退避した後に止まったファイルを、元の名前へ戻す（`_move_verified` の途中から続ける）。
 
-    一時の名前は、退避する前に記録へ書いた乱数の名前で、そこにあるファイルはこの移行が退避したものである（名前を変える前に既に
-    あれば、`_move_verified` は記録を消して止まる）。照らした後・名前を変える前に利用者が保存し直した版も同じ名前へ退避されうるので、
-    記録した（デバイス, i ノード）と違っても中身によらず元の名前へ戻す。一時の名前が無い（移し終えた・戻し終えた）記録は外す。
-    元のディレクトリが無い・元のパスが塞がっているなど戻せない間は、記録を残し、退避先と戻す先を添えた `MigrateError` で止まる。
-    戻した後は、移す処理が今の状態を照らし直して続ける。"""
+    戻すのは、退避した証拠と一時の名前のファイルが合うときだけである。`PARK_DONE`（名前を変えた直後に書き直した記録）なら、一時の
+    名前のファイルが記録の（デバイス, i ノード）のとき。`PARK_INTENT`（名前を変える前の意図だけの記録）なら、一時の名前のファイルが
+    照らしたファイルと同じ（デバイス, i ノード）で、元の名前が空いているとき（名前を変えた後・書き直す前に止まった場合に当たる）。
+    一時の名前が無い記録は、名前を変える前に止まったか移し終えた・戻し終えたものとして外す。一時の名前に証拠と合わないファイルが
+    ある・戻す先のディレクトリが無い・元の名前が塞がっている間は、ファイルにも記録にも触れず、退避先と戻す先を添えた `MigrateError`
+    で止まる。記録の名前は、読むときに移行の書く形に限る（`load_parked`）。戻した後は、移す処理が今の状態を照らし直して続ける。"""
     rows = load_parked(root)
     if not rows:
         return
     with _issues_dir(root) as issues:
         for entry in rows:
-            temp_dir, temp, origin_dir, name, _, _ = entry
+            temp_dir, temp, origin_dir, name, dev, ino, stage = entry
             with contextlib.ExitStack() as stack:
                 there = issues if not temp_dir else _open_issue_dir(issues, stack, temp_dir, create=False)
-                if there is not None and _stat_entry(there, temp) is not None:
+                found = _file_key(_stat_entry(there, temp)) if there is not None else None
+                if there is not None and found is not None:
                     back = issues if not origin_dir else _open_issue_dir(issues, stack, origin_dir, create=False)
-                    if back is None:
+                    origin = issues.path / origin_dir / name
+                    why = None
+                    if found != (dev, ino):
+                        why = "記録した文書と別のファイルがある"
+                    elif back is None:
+                        why = "戻す先のディレクトリが無い"
+                    elif stage == PARK_INTENT and _stat_entry(back, name) is not None:
+                        why = "退避したかを確かめられない（元の名前にもファイルがある）"
+                    if why is not None:
                         raise MigrateError(
                             "precondition",
-                            f"一時の名前 {there.path / temp} へ退避した文書を戻す先のディレクトリ {issues.path / origin_dir} が無い。"
-                            f"ディレクトリを作るか、文書を {name} として置き直してからもう一度実行する",
+                            f"一時の名前 {there.path / temp} の文書を {origin} へ戻せない（{why}）。"
+                            "どちらを残すかを確かめて片付けてからもう一度実行する",
                         )
+                    assert back is not None
                     _unpark(there, temp, back, name)
             _drop_parked(root, entry)
 

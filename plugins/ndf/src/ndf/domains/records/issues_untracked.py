@@ -337,9 +337,10 @@ def move_approved(
     （ステージしたバージョンだけが新しいパスへ移り、手元のバージョンが旧いパスに残ることを防ぐ）。
 
     承認したリンクの書き換えは、組がすべて移る前提で求めた。そこで、移らない組（承認と違う状態・承認を確かめられない `held`・
-    移せなかった組）があれば、まだ移し終えていない組のうち、どちらかの版の元の本文に移らない組を指すリンクがある組だけを移さず、
-    前の実行が移していれば版ごとに旧いパスへ戻す（`_stop_dependents`）。移す前に分かる組は、何も動かす前に止める。移らない組を
-    指さない組は、そのまま移す。worktreeから消したステージした追加は、worktreeにファイルを作らない。"""
+    移せなかった組）があれば、どちらかの版の本文（前の実行がリンクを直し終えた版も含む）に移らない組を指すリンクがある組だけを
+    移さず、前の実行が移していれば版ごとに旧いパスへ戻す（`_stop_dependents`）。リンクを直し終えて戻せない組は、移し終えたとせず
+    続きで移し直す組（`pending`）に残す。移す前に分かる組は、何も動かす前に止める。移らない組を指さない組は、そのまま移す。
+    worktreeから消したステージした追加は、worktreeにファイルを作らない。"""
     with issues_refs.index_snapshot(git) as snap:
         raw = snap.entries([p for m in moves for p in (m.source, m.target)])
         entries = {p: (mode, sha) for p, (mode, sha, stage) in raw.items() if stage == "0"}
@@ -347,7 +348,7 @@ def move_approved(
         left = [{"path": m.source, "target": m.target, "reason": REWRITE_CHANGED} for m in moves if None in states[m.source]]
         ok = [m for m in moves if None not in states[m.source]]
         blocked = [*held, *(m for m in moves if None in states[m.source])]
-        reader = _Bodies(root, git, moves)
+        reader = _Bodies(root, git, moves, held)
         undone, stuck = _stop_closure(ok, states, move_back, set(), reader, blocked) if blocked else ([], [])
         ok = [m for m in ok if m not in undone and m not in stuck]
         info = _entry_lines([m for m in ok if states[m.source][0] == "todo"], back=False)
@@ -422,36 +423,51 @@ def _stop_dependents(
 
 
 class _Bodies:
-    """組の両方の版の元の本文（承認した書き換える前の版）が指すリンク先を、組ごとに 1 回だけ読んで取り出す。インデックスの版の
-    blob は、最初に要るときに 1 回の git の起動ですべての組の分をまとめて読み、同じ実行の中で使い回す。"""
+    """組の両方の版の本文が指すリンク先を、組ごとに 1 回だけ読んで取り出す。インデックスの版の blob は、最初に要るときに 1 回の
+    git の起動ですべての組の分をまとめて読み、同じ実行の中で使い回す。
 
-    def __init__(self, root: Path, git: Git, moves: Sequence[UntrackedMove]) -> None:
+    リンク先は、版ごとに、その本文を置いた場所を起点に解決し、移行が書き換えた先（組の新しいパス）は組の旧いパスへ戻して返す。
+    worktree の版は、承認した書き換える前の版（SHA-256 が `before`）なら旧いパスを、リンクを直した後の版（`after`）なら新しいパスを
+    起点にする（直した後の版は、移らない組も移る前提で新しいパスを指す）。どちらでもない版は読めない版として扱う。`also` は同じ記録の
+    移さない組で、指す先を旧いパスへ戻すためだけに使う。"""
+
+    def __init__(self, root: Path, git: Git, moves: Sequence[UntrackedMove], also: Sequence[UntrackedMove] = ()) -> None:
         self._root, self._git, self._moves = root, git, moves
         self._index: Optional[dict[str, Optional[bytes]]] = None
         self._targets: dict[str, Optional[set[str]]] = {}
+        self._old = {m.target: m.source for m in (*moves, *also)}
 
-    def _bodies(self, m: UntrackedMove) -> list[Optional[bytes]]:
-        """worktree の版は今ある場所（旧いパスか、前の実行が移した新しいパス）から、インデックスの版は記録の blob から読む。"""
-        bodies: list[Optional[bytes]] = []
+    def _bodies(self, m: UntrackedMove) -> list[tuple[str, Optional[bytes]]]:
+        """（起点のパス, 本文）の並び。worktree の版は今ある場所（旧いパスか、前の実行が移した新しいパス）から読み、中身で起点を
+        決める。インデックスの版は記録の元の blob から読み、旧いパスを起点にする。"""
+        bodies: list[tuple[str, Optional[bytes]]] = []
         if m.before is not None:
             tree = file_bytes(self._root, m.source)
-            bodies.append(tree if tree is not None else file_bytes(self._root, m.target))
+            if tree is None:
+                tree = file_bytes(self._root, m.target)
+            sha = _body_sha(tree) if tree is not None else None
+            if sha == m.before:
+                bodies.append((m.source, tree))
+            elif sha is not None and sha == m.after:
+                bodies.append((m.target, tree))
+            else:
+                bodies.append((m.source, None))
         if m.index_blob is not None:
             if self._index is None:
                 staged = [u for u in self._moves if u.index_blob is not None]
                 self._index = dict(zip((u.source for u in staged), self._git.blobs(*(str(u.index_blob) for u in staged))))
-            bodies.append(self._index.get(m.source))
+            bodies.append((m.source, self._index.get(m.source)))
         return bodies
 
     def targets(self, m: UntrackedMove) -> Optional[set[str]]:
-        """組のどちらかの版の元の本文が指すパス（移す前のパスを起点に解決する）。読めない版があれば None（どれにも依存するものとする）。"""
+        """組のどちらかの版の本文が指すパス（組の新しいパスは旧いパスへ戻す）。読めない版があれば None（どれにも依存するものとする）。"""
         if m.source not in self._targets:
             found: Optional[set[str]] = set()
-            for body in self._bodies(m):
+            for base, body in self._bodies(m):
                 if body is None:
                     found = None
                     break
-                found |= issues_decide.link_targets(m.source, body.decode("utf-8", SURROGATE))
+                found |= {self._old.get(t, t) for t in issues_decide.link_targets(base, body.decode("utf-8", SURROGATE))}
             self._targets[m.source] = found
         return self._targets[m.source]
 
