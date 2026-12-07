@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "issues": [5392],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "欠けで止まった後に worker の直しが未コミットで残る不具合の再現テスト",
+      "files": ["plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py"],
+      "lines": 60,
+      "criteria": ["5392:1"],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "確認の記録と詳細のファイルを、作業場所の外に置く",
+      "files": [
+        "plugins/ndf/src/ndf/domains/docrebuild/held_fix.py",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_outside_fixable",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::same_tree",
+        "plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py"
+      ],
+      "lines": 280,
+      "criteria": ["5392:4", "5392:5"],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "公開前の検査で、伏せる値と新しい識別子のある直しを保留にする部品を置く",
+      "files": [
+        "plugins/ndf/src/ndf/domains/docrebuild/held_fix.py",
+        "plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py"
+      ],
+      "lines": 200,
+      "criteria": [],
+      "after": ["T2"]
+    },
+    {
+      "id": "T4",
+      "title": "欠けで止まる前に、直しをコミットして設計 PR へ送る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/docrebuild/held_fix.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::hold_fixes",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::drive_gate",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::push_fixed",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_push_head",
+        "plugins/ndf/contracts/schemas/internal/reading-docs.schema.json",
+        "plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py"
+      ],
+      "lines": 420,
+      "criteria": ["5392:1", "5392:2", "5392:6"],
+      "after": ["T1", "T3"]
+    },
+    {
+      "id": "T5",
+      "title": "やり直しで、再レビュー待ちの行を選び、足りない行を補う",
+      "files": [
+        "plugins/ndf/src/ndf/domains/records/reading.py::pending_review",
+        "plugins/ndf/src/ndf/domains/docrebuild/held_fix.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::open_review_again",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_resume_fix",
+        "plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py",
+        "plugins/ndf/tests/progress/test_reading_hold_retry.py"
+      ],
+      "lines": 300,
+      "criteria": ["5392:3"],
+      "after": ["T4"]
+    },
+    {
+      "id": "T6",
+      "title": "やり直しで、宛先へ行のコミットを送り、手元をそろえる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/docrebuild/held_fix.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::open_review_again",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_send_row",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_align_local",
+        "plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py"
+      ],
+      "lines": 280,
+      "criteria": ["5392:3"],
+      "after": ["T5"]
+    },
+    {
+      "id": "T7",
+      "title": "再レビューの解消を --reviewed で受け、役目を終えた記録と bundle を消す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/stages.py::reading_flags",
+        "plugins/ndf/src/ndf/progress/folding.py::reading_args",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::open_review_again",
+        "plugins/ndf/src/ndf/domains/worktree/merged.py::_held_bundles",
+        "plugins/ndf/src/ndf/domains/worktree/merged.py::_drop_delivered",
+        "plugins/ndf/src/ndf/domains/worktree/merged.py::after_merge",
+        "plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py",
+        "plugins/ndf/tests/progress/test_reading_hold_retry.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_merged.py"
+      ],
+      "lines": 280,
+      "criteria": ["5392:3"],
+      "after": ["T6"]
+    }
+  ],
+  "units": [
+    {"name": "確認の記録と詳細のファイル", "tasks": ["T2"], "after": []},
+    {
+      "name": "公開前の検査の部品",
+      "tasks": ["T3"],
+      "after": [
+        {"unit": "確認の記録と詳細のファイル", "reason": "保留の種類を確認の記録の型（Hold）で返し、同じ新設の held_fix.py と test_gate_incomplete_fixes.py に足す"}
+      ]
+    },
+    {
+      "name": "欠けの前に直しを残す",
+      "tasks": ["T1", "T4"],
+      "after": [
+        {"unit": "公開前の検査の部品", "reason": "止まる時点の保存が、コミットの前に公開前の検査を呼ぶ"},
+        {"unit": "反映と承認の前の確認が設計 PR のブランチを読む", "issue": 4912, "reason": "_push_head が送るコミットを変える。送る参照は #4912 が新設する _push_refs が決め、同じ _push_head を #4912 も変える"}
+      ]
+    },
+    {
+      "name": "やり直しで直しを補う",
+      "tasks": ["T5"],
+      "after": [
+        {"unit": "欠けの前に直しを残す", "reason": "止まる時点が書いた確認の記録・bundle・再レビュー待ちの行（gate・pr・state_dir つき）を読む"}
+      ]
+    },
+    {
+      "name": "やり直しで宛先へ送る",
+      "tasks": ["T6"],
+      "after": [
+        {"unit": "やり直しで直しを補う", "reason": "補った行を宛先へ送る。同じ open_review_again の手順の続きを足す"}
+      ]
+    },
+    {
+      "name": "再レビューの解消と消す時点",
+      "tasks": ["T7"],
+      "after": [
+        {"unit": "やり直しで宛先へ送る", "reason": "送った行を --reviewed で解消し、前の単位が作る確認の記録と bundle を消す。同じ open_review_again を変える"}
+      ]
+    }
+  ]
+}

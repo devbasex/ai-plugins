@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "issues": [4431],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "変更要求の後の設計の worker の起動指示に指摘が入らない不具合の再現テスト",
+      "files": ["plugins/ndf/tests/progress/test_change_request_notes.py"],
+      "lines": 60,
+      "criteria": ["4431:1", "4431:5"],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "指摘ファイルを書き、文書を直す worker の起動指示と結果の契約に載せる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan_runs.py::change_request_inputs",
+        "plugins/ndf/src/ndf/progress/plan_runs.py::write_change_request",
+        "plugins/ndf/src/ndf/progress/plan_runs.py::StageRun.env",
+        "plugins/ndf/src/ndf/progress/plan_runs.py::NOTES_ENV",
+        "plugins/ndf/src/ndf/progress/invoke.py::prepare_plan",
+        "plugins/ndf/src/ndf/progress/invoke.py::_written_plan",
+        "plugins/ndf/src/ndf/contracts/worker_kinds.py::input_notes",
+        "plugins/ndf/src/ndf/contracts/worker_kinds.py::InputNote",
+        "plugins/ndf/contracts/worker/kinds.json::design",
+        "plugins/ndf/contracts/worker/kinds.json::design-check-fix",
+        "plugins/ndf/src/ndf/progress/gate/entry.py::_inputs_of",
+        "plugins/ndf/src/ndf/progress/gate/entry.py::_outputs_of",
+        "plugins/ndf/src/ndf/progress/gate/entry.py::work_prompt",
+        "plugins/ndf/src/ndf/progress/gate/entry.py::work_argv",
+        "plugins/ndf/src/ndf/progress/gate/entry.py::WorkHandoff",
+        "plugins/ndf/src/ndf/progress/gate/entry.py::_work_handoff",
+        "plugins/ndf/src/ndf/progress/gate/entry.py::_cmd_work",
+        "plugins/ndf/tests/progress/test_change_request_notes.py"
+      ],
+      "lines": 290,
+      "criteria": ["4431:1", "4431:2", "4431:4", "4431:5"],
+      "after": ["T1"]
+    },
+    {
+      "id": "T3",
+      "title": "処理の記録の形の確かめと秘匿を共有の部品にし、ndf worker run で通す",
+      "files": [
+        "plugins/ndf/src/ndf/core/change_request.py",
+        "plugins/ndf/src/ndf/core/worker_outcome.py::guard_change_request",
+        "plugins/ndf/src/ndf/core/worker.py::_cmd_run",
+        "plugins/ndf/tests/core/test_change_request.py",
+        "plugins/ndf/tests/core/test_worker_outcome.py"
+      ],
+      "lines": 280,
+      "criteria": ["4431:3"],
+      "after": []
+    },
+    {
+      "id": "T4",
+      "title": "cross-review の直す担当の処理の記録を結果に出す",
+      "files": [
+        "plugins/ndf/src/ndf/core/change_request.py::from_fixer",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py::_fix_prompt",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py::_fix_record",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py::FixRun",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::FindingJournal.apply_fix",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::cmd_run",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_fixer_sessions.py"
+      ],
+      "lines": 220,
+      "criteria": ["4431:2", "4431:3"],
+      "after": ["T3"]
+    },
+    {
+      "id": "T5",
+      "title": "変更要求の後の承認ゲートの待ちで、記録と head を確かめて止める",
+      "files": [
+        "plugins/ndf/src/ndf/progress/run_approval.py::change_request_verdict",
+        "plugins/ndf/src/ndf/progress/run_approval.py::Verdict",
+        "plugins/ndf/src/ndf/progress/run_approval.py::prior_approval",
+        "plugins/ndf/src/ndf/progress/run_approval.py::Hands",
+        "plugins/ndf/src/ndf/progress/run.py::_failed_with",
+        "plugins/ndf/src/ndf/progress/run.py::Driver.hold_change_request",
+        "plugins/ndf/src/ndf/progress/folding.py::StepProgress._answered",
+        "plugins/ndf/src/ndf/progress/folding.py::StepProgress._failed",
+        "plugins/ndf/src/ndf/progress/folding.py::StepProgress._started",
+        "plugins/ndf/src/ndf/progress/folding.py::_handler_steps",
+        "plugins/ndf/src/ndf/progress/gate/asking.py::change_request_lines",
+        "plugins/ndf/src/ndf/progress/gate/asking.py::question",
+        "plugins/ndf/src/ndf/progress/gate/asking.py::material",
+        "plugins/ndf/tests/progress/test_change_request_notes.py"
+      ],
+      "lines": 360,
+      "criteria": ["4431:3"],
+      "after": ["T2", "T3"]
+    }
+  ],
+  "units": [
+    {"name": "指摘を担当へ渡す", "tasks": ["T1", "T2"], "after": []},
+    {"name": "処理の記録の形と秘匿", "tasks": ["T3"], "after": []},
+    {
+      "name": "cross-review の処理の記録",
+      "tasks": ["T4"],
+      "after": [
+        {"unit": "処理の記録の形と秘匿", "reason": "cross-review の直す担当の結果を、共有の部品の形の確かめと秘匿の口（Guard・check_items）で取り込む。同じ core/change_request.py に from_fixer を足す"},
+        {"unit": "再レビューが返せなかった理由", "issue": 4987, "reason": "同じ crossreview/cli.py の cmd_run に、結果の outputs の項目を足す"}
+      ]
+    },
+    {
+      "name": "承認ゲートの前で止める",
+      "tasks": ["T5"],
+      "after": [
+        {"unit": "指摘を担当へ渡す", "reason": "流し直しの起点（_handler_steps）を作業の定義の when_input から選ぶ。同じ test_change_request_notes.py に工程の入口からのテストを足す"},
+        {"unit": "処理の記録の形と秘匿", "reason": "承認ゲートの待ちの判定が、記録の形を共有の部品の check_items で確かめ、worker の結果を秘匿した値で読む"}
+      ]
+    }
+  ]
+}

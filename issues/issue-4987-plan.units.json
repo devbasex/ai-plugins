@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "issues": [4987],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "設計の検査の直しの後の再レビューがレビューした対象を返さない不具合の再現テスト",
+      "files": ["plugins/ndf/tests/progress/test_sprint_templates.py"],
+      "lines": 60,
+      "criteria": ["4987:1"],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "再レビューが返せなかった理由を、cross-review の結果と工程の停止の理由に載せる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py::why_unreviewed",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::Outcome",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_summary",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::main",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::cmd_run",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::_ALWAYS_OUTPUTS",
+        "plugins/ndf/src/ndf/progress/plan_runs.py::require_reviewed",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_follow_base.py",
+        "plugins/ndf/tests/progress/test_sprint_templates.py"
+      ],
+      "lines": 230,
+      "criteria": ["4987:3"],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "設計の検査の直しの後、push してから再レビューする順に並べ替える",
+      "files": [
+        "plugins/ndf/contracts/templates/design-pr-review.json",
+        "plugins/ndf/contracts/templates/parts/steps.json",
+        "plugins/ndf/contracts/templates/params.json",
+        "plugins/ndf/contracts/worker/kinds.json::fix-push",
+        "plugins/ndf/src/ndf/progress/invoke.py::_fill_pr_branch",
+        "plugins/ndf/src/ndf/domains/records/design_check.py::checked_at",
+        "plugins/ndf/src/ndf/domains/records/cli.py::_design_check",
+        "plugins/ndf/tests/progress/test_sprint_templates.py",
+        "plugins/ndf/tests/domains/records/test_design_check.py"
+      ],
+      "lines": 300,
+      "criteria": ["4987:1", "4987:2", "4987:4"],
+      "after": ["T1"]
+    }
+  ],
+  "units": [
+    {
+      "name": "再レビューが返せなかった理由",
+      "tasks": ["T2"],
+      "after": [
+        {"unit": "設計 PR を別のブランチから出す", "issue": 4912, "reason": "同じ test_sprint_templates.py に、工程「ドキュメントレビュー」のテストを足す"}
+      ]
+    },
+    {
+      "name": "直した head を再レビューする",
+      "tasks": ["T1", "T3"],
+      "after": [
+        {"unit": "設計 PR を別のブランチから出す", "issue": 4912, "reason": "増やす push-fixed が #4912 の共通のステップ push-design を使い、design_branch を #4912 が新設する _fill_pr_branch で組む。同じテンプレートのファイルも触る"},
+        {"unit": "再レビューが返せなかった理由", "reason": "同じ test_sprint_templates.py にテストを足す。並べ替えた後に再レビューが対象を返せないときの停止の理由を、先に入れておく"}
+      ]
+    }
+  ]
+}
