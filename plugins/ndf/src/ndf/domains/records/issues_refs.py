@@ -22,7 +22,8 @@ from ndf.adapters import markdown
 from ndf.adapters.git import FULL_TREE, REGULAR_MODES, SURROGATE, Git
 from ndf.domains.records import glossary, issues_decide
 from ndf.domains.records import glossary_decide as gd
-from ndf.domains.records.issues_files import file_bytes, relative_inside, replace_verified
+from ndf.domains.records.issues_files import file_bytes, relative_inside
+from ndf.domains.records.issues_replace import replace_verified
 from ndf.domains.records.issues_decide import GlossaryRef, MovedFile
 from ndf.domains.records.issues_scan import ScanError
 

@@ -21,7 +21,7 @@ from ndf.adapters.git import FULL_SHA, REGULAR_MODES, Git, GitError, main_worktr
 from ndf.contracts import result
 from ndf.core import issue_docs, places
 from ndf.domains.records import issues_decide, issues_migrate_moves, issues_migrate_park, issues_refs, issues_untracked
-from ndf.domains.records.issues_files import replace_verified
+from ndf.domains.records.issues_replace import recover_asides, replace_verified
 from ndf.domains.records.issues_migrate_plan import Approvals, Batch, RowRef, Target, migration_batch, resume_hold, row_ref
 from ndf.domains.records.issues_decide import MigrateRecord, Move, MovedFile, UntrackedMove
 from ndf.domains.records.issues_scan import TOOL, ScanError
@@ -703,6 +703,7 @@ def migrate(root: Path, *, dry_run: bool = False, with_settings: bool = False, a
         if dry_run:
             return _run_migrate(root, in_main=in_main, dry_run=True, with_settings=with_settings, approvals=approvals)
         with _migrate_lock(root):
+            recover_asides(root)  # 前の実行が置き換えのために退避した後に止まっていれば、元へ戻してから照らし直す
             got = _run_migrate(root, in_main=in_main, dry_run=False, with_settings=with_settings, approvals=approvals)
             return _write_source(root, approvals, got)
     except ScanError as exc:

@@ -23,8 +23,9 @@ from ndf.adapters import markdown
 from ndf.adapters.git import SURROGATE, Git, main_worktree_of, repo_roots
 from ndf.domains.records import issues_decide, issues_refs
 from ndf.domains.records.issues_decide import MovedFile, UntrackedMove
-from ndf.domains.records.issues_files import file_bytes, replace_verified
+from ndf.domains.records.issues_files import file_bytes
 from ndf.domains.records.issues_migrate_record import load_migrate_record
+from ndf.domains.records.issues_replace import replace_verified
 from ndf.domains.records.issues_scan import scan
 
 Pair = tuple[str, str]

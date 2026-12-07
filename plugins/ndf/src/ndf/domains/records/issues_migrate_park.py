@@ -70,7 +70,8 @@ def _move_verified(
     `body` のファイルを置き換え先へ移す直前には、そのファイルの（デバイス, i ノード）も書く。退避先には移行のほかに誰も名前を
     作れないので、退避先の名前にあるファイルは、元の名前から移したファイルである。途中で止まったときは、次の実行が、置き換え先に
     この移行が置いたファイル（記録の（デバイス, i ノード）と SHA-256 の両方が合う）があれば退避したファイルを消し、そうでなければ
-    元へ戻す（`recover_parked`）。
+    元へ戻す（`recover_parked`）。退避したファイルを消す前には、記録の元の中身の SHA-256 と照らす。置き換え先に置いた後に、開いた
+    ままの元のファイルへ書き込まれていれば、消さずに元のパスへ戻し、両方のパスを添えた `MigrateError` で止まる。
     記録はこの呼び出しの始めに 1 回だけ読み、移行のロックの中で書くのはこの呼び出しだけなので、外すときは読み直さずに書く。"""
     mine = approved_leaf(src.dir.wd, src.name, expected)
     if mine is None:
@@ -81,7 +82,7 @@ def _move_verified(
         with open_park_dir(issues, create=True) as park:
             assert park is not None
             rows = load_parked(root)
-            row: Parked = (temp, src.dir.name, src.name, swap_dir, swap_name, swap_sha, "")
+            row: Parked = (temp, src.dir.name, src.name, swap_dir, swap_name, swap_sha, "", expected or "")
             save_parked(root, [*rows, row])
             parking = _Parking(root, park, temp, rows, row)
             if not _park_leaf(parking, src):
@@ -91,7 +92,7 @@ def _move_verified(
             if reason is not None:
                 _unpark(park, temp, src.dir.wd, src.name)
             elif body is not None:
-                drop_file(temp, dir_fd=park.fd)  # 置き換え先に置き終えたので、退避した元の中身は必要ない
+                _drop_original(parking, src, dst, mine)
         save_parked(root, rows)
     finally:
         drop_park_dir(issues)
@@ -158,8 +159,8 @@ def _put_body(parking: _Parking, body: bytes, dst: worker_paths.WorkDir, new: st
             os.fchmod(out.fileno(), mode)
             os.fsync(out.fileno())
             st = os.fstat(out.fileno())
-        temp_name, origin_dir, name, swap_dir, swap_name, swap_sha, _ = parking.row
-        placed: Parked = (temp_name, origin_dir, name, swap_dir, swap_name, swap_sha, f"{st.st_dev}:{st.st_ino}")
+        temp_name, origin_dir, name, swap_dir, swap_name, swap_sha, _, origin_sha = parking.row
+        placed: Parked = (temp_name, origin_dir, name, swap_dir, swap_name, swap_sha, f"{st.st_dev}:{st.st_ino}", origin_sha)
         save_parked(parking.root, [*parking.rows, placed])
         rename_noreplace(park, side, dst, new)
     finally:
@@ -200,7 +201,8 @@ def recover_parked(root: Path) -> None:
 
     退避先（`open_park_dir`）には移行のほかに誰も名前を作れないので、記録の退避先の名前にあるファイルは、元の名前から移したファイル
     である。置き換え先のある記録で、置き換え先にこの移行が置いた本文のファイル（記録の（デバイス, i ノード）と SHA-256 の両方が合う
-    通常のファイル）があれば、置き換えは済んでいるので、退避したファイルを消す。本文が同じでも、この移行が置いたと確かめられない
+    通常のファイル）があり、退避したファイルが記録の元の中身のままなら、置き換えは済んでいるので、退避したファイルを消す。元の中身と
+    違えば、元のパスへ戻して止まる。本文が同じでも、この移行が置いたと確かめられない
     ファイル（利用者が置いたファイルなど）では消さない。そうでなければ元の名前へ戻す（置き換え先へ本文を移す前に止まった文書は、元のパスのバージョンのまま
     残る）。退避先の名前が無い記録は、名前を変える前に止まったか、移し終えた・戻し終えたものとして外す。戻す先のディレクトリが
     無い・元の名前が塞がっている間は、ファイルにも記録にも触れず、退避先と戻す先を添えた `MigrateError` で止まる。記録の名前は、
@@ -226,18 +228,21 @@ def _recover_rows(root: Path, issues: worker_paths.WorkDir, rows: list[Parked]) 
 
 def _recover_one(issues: worker_paths.WorkDir, park: worker_paths.WorkDir, row: Parked) -> None:
     """退避の記録の 1 行を片付ける（`recover_parked`）。"""
-    temp, origin_dir, name, swap_dir, swap_name, swap_sha, swap_id = row
+    temp, origin_dir, name, swap_dir, swap_name, swap_sha, swap_id, origin_sha = row
     # 本文のファイルが退避先に残っていれば、置き換え先へ移す前に止まった（置き換えていない）。退避先にしか無いこの移行のファイルなので消す
     unplaced = stat_entry(park, temp + BODY_SUFFIX) is not None
     drop_file(temp + BODY_SUFFIX, dir_fd=park.fd)
     if stat_entry(park, temp) is None:
         return
+    edited = False
     with contextlib.ExitStack() as stack:
         if swap_name and swap_id and not unplaced:
             there = issues if not swap_dir else open_issue_dir(issues, stack, swap_dir, create=False)
-            if there is not None and _dev_ino_text(approved_leaf(there, swap_name, swap_sha)) == swap_id:
-                drop_file(temp, dir_fd=park.fd)
+            placed = there is not None and _dev_ino_text(approved_leaf(there, swap_name, swap_sha)) == swap_id
+            if placed and approved_leaf(park, temp, origin_sha) is not None:
+                drop_file(temp, dir_fd=park.fd)  # 置き換え終えていて、退避した元のファイルは承認したバージョンのまま
                 return
+            edited = placed  # 置き換え終えた後に、退避した元のファイルへ書き込まれた。消さずに元のパスへ戻す
         back = issues if not origin_dir else open_issue_dir(issues, stack, origin_dir, create=False)
         if back is None:
             raise MigrateError(
@@ -246,6 +251,29 @@ def _recover_one(issues: worker_paths.WorkDir, park: worker_paths.WorkDir, row: 
                 "ディレクトリを作ってからもう一度実行する",
             )
         _unpark(park, temp, back, name)
+        if edited:
+            _stop_edited(issues.path / origin_dir / name, issues.path / swap_dir / swap_name)
+
+
+def _drop_original(parking: _Parking, src: _Leaf, dst: _Leaf, mine: tuple[int, int]) -> None:
+    """置き換え先に本文を置き終えた後に、退避した元のファイルを消す。消す前に承認したバージョン（記録の元の中身の SHA-256 と、照らした
+    （デバイス, i ノード））のままかを照らし、違えば（開いたままの元のファイルへ書き込まれた）消さずに元のパスへ戻して止まる。"""
+    origin_sha = parking.row[7]
+    if approved_leaf(parking.park, parking.temp, origin_sha) == mine:
+        drop_file(parking.temp, dir_fd=parking.park.fd)  # 置き換え先に置き終えたので、退避した元の中身は必要ない
+        return
+    _unpark(parking.park, parking.temp, src.dir.wd, src.name)
+    save_parked(parking.root, parking.rows)
+    _stop_edited(src.dir.wd.path / src.name, dst.dir.wd.path / dst.name)
+
+
+def _stop_edited(origin: Path, placed: Path) -> None:
+    """移す間に元のファイルへ書き込まれたため、書き込まれたバージョンを元のパスへ戻し、置き換え先にも本文を置いたことを知らせて止まる。"""
+    raise MigrateError(
+        "precondition",
+        f"{origin} を移す間に、そのファイルへ書き込まれた。書き込まれたバージョンを {origin} に戻し、{placed} には移行が置いた"
+        "バージョンを残した。どちらを残すかを確かめ、要らないほうを消してからもう一度実行する",
+    )
 
 
 def _dev_ino_text(key: Optional[tuple[int, int]]) -> Optional[str]:

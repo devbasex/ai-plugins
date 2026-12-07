@@ -170,8 +170,9 @@ PARK_DIR = ".ndf-migrate-park"
 # 置き換え先へ置くファイルの「デバイス:i ノード」）。ディレクトリは `issues/` なら空、Issue のディレクトリならその名前。置き換え先は、
 # 退避したファイルの代わりに別の本文を置く先（リンクを直し終えた文書を、承認した移行前のバージョンにして旧いパスへ戻すとき）で、
 # 置き換えないときは 4 つとも空。「デバイス:i ノード」は、本文のファイルを作ってから置き換え先へ移す直前に書く（それまでは空）。
-# 次の実行は、置き換え先のファイルがこの値と本文の SHA-256 の両方に合うときだけ、移行が置いたと判断する
-Parked = tuple[str, str, str, str, str, str, str]
+# 次の実行は、置き換え先のファイルがこの値と本文の SHA-256 の両方に合うときだけ、移行が置いたと判断する。最後の欄は、退避する元の
+# ファイルの承認した中身の SHA-256 で、置き換えた後に退避したファイルを消す前に照らす（退避した後に書き込まれた編集を消さない）
+Parked = tuple[str, str, str, str, str, str, str, str]
 PARK_NAME = re.compile(r"\.ndf-migrate-park-[0-9a-f]{16}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _FILE_ID = re.compile(r"[0-9]+:[0-9]+")
@@ -220,8 +221,8 @@ def load_parked(root: Path) -> list[Parked]:
         try:
             data = worker_paths.read_bytes(wd, PARKED, owned=True)
             rows = json.loads(data) if data is not None else []
-            got: list[Parked] = [(str(a), str(b), str(c), str(d), str(e), str(f), str(g)) for a, b, c, d, e, f, g in rows]
-        except (worker_paths.EntryError, ValueError, TypeError) as exc:  # 7 つでない行は ValueError
+            got: list[Parked] = [(str(a), str(b), str(c), str(d), str(e), str(f), str(g), str(h)) for a, b, c, d, e, f, g, h in rows]
+        except (worker_paths.EntryError, ValueError, TypeError) as exc:  # 8 つでない行は ValueError
             raise MigrateError(
                 "precondition", f"退避の記録 {wd.path / PARKED} を読めない。確かめて消してからもう一度実行する: {exc}"
             ) from None
@@ -235,14 +236,17 @@ def load_parked(root: Path) -> list[Parked]:
 
 def _parked_holds(row: Parked) -> bool:
     """退避の記録の行が移行の書く形か。退避先の名前は移行が付ける乱数の名前、元のパスと置き換え先のパスは移行の対象と同じパスの
-    規則に合うもの（`origin_holds`）。置き換えない行は、置き換え先の 4 つが空。置き換える行の「デバイス:i ノード」は、空か数の組。"""
-    temp, origin_dir, name, swap_dir, swap_name, swap_sha, swap_id = row
+    規則に合うもの（`origin_holds`）。置き換えない行は、置き換え先の 4 つが空。置き換える行の「デバイス:i ノード」は、空か数の組で、
+    元の中身の SHA-256 は必ずある。"""
+    temp, origin_dir, name, swap_dir, swap_name, swap_sha, swap_id, origin_sha = row
     if not (PARK_NAME.fullmatch(temp) and origin_holds(origin_dir, name)):
+        return False
+    if not (origin_sha == "" or _SHA256.fullmatch(origin_sha)):
         return False
     if not (swap_dir or swap_name or swap_sha or swap_id):
         return True
     placed_ok = not swap_id or bool(_FILE_ID.fullmatch(swap_id))
-    return origin_holds(swap_dir, swap_name) and bool(_SHA256.fullmatch(swap_sha)) and placed_ok
+    return origin_holds(swap_dir, swap_name) and bool(_SHA256.fullmatch(swap_sha)) and placed_ok and bool(origin_sha)
 
 
 def origin_holds(origin_dir: str, name: str) -> bool:
@@ -272,6 +276,56 @@ def save_parked(root: Path, rows: list[Parked]) -> None:
             worker_paths.write_file(wd, PARKED, json.dumps(rows), private=True)
         else:
             worker_paths.remove_file(wd, PARKED)
+
+
+ASIDES = "asides.json"
+# 中身を置き換えるために、同じディレクトリの一時の名前へ退避したファイル 1 つ（作業場所からの元のパス, 退避先の名前, 照らした元の
+# 中身の SHA-256）。退避する前に書き、元へ戻すか置き換え終えたら外す。途中で止まったら、次の実行が `issues_replace.recover_asides` で片付ける
+Aside = tuple[str, str, str]
+# 退避先の名前（`.<元の名前>.ndf-refs.<16 桁の 16 進数>`）の、元の名前と乱数の間の部分
+ASIDE_INFIX = ".ndf-refs."
+
+
+def aside_holds(row: Aside) -> bool:
+    """退避の対応の行が、移行の書く形か。元のパスは作業場所の中を指す正規化した形、退避先は元の名前から移行が付ける名前。"""
+    rel, aside, sha = row
+    if not issues_files.relative_inside(rel) or not _SHA256.fullmatch(sha):
+        return False
+    pattern = re.escape(f".{PurePosixPath(rel).name}{ASIDE_INFIX}") + r"[0-9a-f]{16}"
+    return re.fullmatch(pattern, aside) is not None
+
+
+def load_asides(root: Path) -> list[Aside]:
+    """置き換えのための退避の対応（`Aside`）。無ければ空。読めない・移行の書く形でない行があれば `MigrateError`。"""
+    with contextlib.ExitStack() as stack:
+        wd = open_migrate_dir(stack, root, create=False)
+        if wd is None:
+            return []
+        try:
+            data = worker_paths.read_bytes(wd, ASIDES, owned=True)
+            got: list[Aside] = [(str(a), str(b), str(c)) for a, b, c in (json.loads(data) if data is not None else [])]
+        except (worker_paths.EntryError, ValueError, TypeError) as exc:  # 3 つでない行は ValueError
+            raise MigrateError(
+                "precondition", f"退避の対応の記録 {wd.path / ASIDES} を読めない。確かめて消してからもう一度実行する: {exc}"
+            ) from None
+        bad = [r for r in got if not aside_holds(r)]
+        if bad:
+            raise MigrateError(
+                "precondition",
+                f"退避の対応の記録 {wd.path / ASIDES} に移行の書く形でない行がある。確かめて消してからもう一度実行する: {bad}",
+            )
+        return got
+
+
+def save_asides(root: Path, rows: list[Aside]) -> None:
+    """置き換えのための退避の対応を書く（空なら消す）。"""
+    with contextlib.ExitStack() as stack:
+        wd = open_migrate_dir(stack, root, create=True)
+        assert wd is not None
+        if rows:
+            worker_paths.write_file(wd, ASIDES, json.dumps(rows), private=True)
+        else:
+            worker_paths.remove_file(wd, ASIDES)
 
 
 @contextlib.contextmanager
