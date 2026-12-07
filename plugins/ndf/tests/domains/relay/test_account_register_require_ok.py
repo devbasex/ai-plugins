@@ -130,14 +130,9 @@ def test_read_pending_item_raises_with_the_fallback_hint(tmp_path, monkeypatch, 
     """account_login の同じ判定: 失敗は `fallback`（予備のファイルの有無）を添えた文になる（ロックは確かめられない）。"""
     monkeypatch.setattr(account_files, "item_read", lambda target: got)
     monkeypatch.setattr(account_files, "keychain_locked", lambda: None)
-    config_dir = tmp_path / "cfg"
-    config_dir.mkdir()
-    if has_file:
-        (config_dir / reg.CRED_FILE).write_text("{}")
     expected = account_register.keychain_failure(got, "work1", fallback=has_file)
-    with pytest.raises(account_register.LoginError) as e:
-        account_login._read_pending_item(tmp_path, "work1", config_dir, {})
-    assert (e.value.kind, str(e.value)) == (expected.kind, str(expected))
+    err = _read_error(tmp_path, _config_with_fallback(tmp_path, has_file))
+    assert (err.kind, str(err)) == (expected.kind, str(expected))
 
 
 def test_read_pending_item_returns_the_body_on_ok(tmp_path, monkeypatch):
