@@ -77,6 +77,17 @@ def test_a_numbered_table_row_keeps_the_gate_even_when_the_verdict_skips(repo: P
     assert merge_approval.merge_rows(hub_rows, 5, github.Viewer("octocat", 1)) == []  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("legacy", ["issues/issue-7-design.md", "issues/issue-7-design-detail.md"])
+def test_a_legacy_design_document_is_read_by_its_own_path(repo: Path, legacy: str) -> None:
+    """旧い形で開いた設計 PR も、元のパスで本文を読み、表に番号を持つ行があれば省かない。本文が無ければ省かない。"""
+    out, hub = _gate_with(repo, _design_case({legacy: TABLE_C7}, (legacy, "modified")))
+    ((selection,),) = [list(s.values()) for s in hub.selections]
+    assert f'"{HEAD}:{legacy}"' in selection
+    assert (out["skip"], out["why"]) == (False, [mvv_gate.TABLE_KEPT + f"{legacy}（C7）"])
+    out, _ = _gate_with(repo, _design_case({legacy: None}, (legacy, "modified")))
+    assert (out["skip"], out["why"]) == (False, [mvv_gate.TABLE_UNREADABLE + f"{legacy}（本文が無い）"])
+
+
 @pytest.mark.parametrize("text", [NO_TABLE, TABLE_C7.replace("`C7`", "")], ids=["no-table", "no-number"])
 def test_designs_without_numbered_rows_still_skip(repo: Path, text: str) -> None:
     out, hub = _gate_with(repo, _design_case({DESIGN_DOC: text}))
