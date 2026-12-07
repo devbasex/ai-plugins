@@ -696,12 +696,14 @@ def _compared_pairs(own: lane.PlanSide, peers: _Peers) -> tuple[list[lane.Overla
     relisted = view.merge_files_seq > since
     if relisted or any(c.after is not None and c.row is None and c.seq > since for c in view.scope_log):
         mine = _all_rows(own)
+    # 一覧が変わったときの mine は自計画の全行なので、ほかの計画との組でも使い回す
+    relisted_rows = mine if relisted else set()
     dirty = set(mine)
     found = [o for o in lane.overlap_pairs(own, (), mine) if o.other.plan == view.machine_id]
     for side in peers.sides:
         other = side.view.machine_id
         base = view.owed[other]["since"] if other in view.owed else view.seen
-        rows = _dirty(own, base) | _dirty(side, base) | (_all_rows(own) if relisted else set())
+        rows = _dirty(own, base) | _dirty(side, base) | relisted_rows
         dirty |= rows
         found += [o for o in lane.overlap_pairs(own, [side], rows) if o.other.plan == other]
     return found, dirty
