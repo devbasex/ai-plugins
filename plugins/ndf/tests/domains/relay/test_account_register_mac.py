@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from ndf.domains.relay import account_files
 from ndf.domains.relay import account_login
 from ndf.domains.relay import account_register
 from ndf.domains.relay import account_registry as reg
@@ -93,8 +92,7 @@ def test_5138_mac_register_stops_with_the_reason_when_the_item_cannot_be_read(ma
     assert reg.names(mac.store) == [] and not reg.pending_dir(mac.store, "work1").exists()
 
 
-def test_5138_mac_register_mentions_the_fallback_file_when_the_item_is_missing(mac, monkeypatch):
-    monkeypatch.setattr(account_files, "keychain_locked", lambda: None)  # ロックでない（実の security を打たない）
+def test_5138_mac_register_mentions_the_fallback_file_when_the_item_is_missing(mac):
     _mac_start(mac)
     (reg.pending_dir(mac.store, "work1") / "config" / reg.CRED_FILE).write_text("{}")
     with pytest.raises(account_login.LoginError, match="Keychain に書けなかった"):
