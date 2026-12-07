@@ -216,12 +216,40 @@ def test_cli_set_refuses_a_bad_change_file_before_writing(repo, detached, capsys
     assert out["cause"]["kind"] == kind and code == causes.exit_code(kind)
 
 
-def test_cli_set_does_not_quote_a_wrong_file(repo, detached, capsys, tmp_path):
-    # 取り違えたファイル（認証情報を含む JSON など）の値は、形の誤りの文に載せない
-    _cli(capsys, "start", _plan_file(tmp_path / "p.json", _doc(_decl("a", [[1]]))))
+def test_cli_set_does_not_quote_a_wrong_file(no_git, capsys, tmp_path):
+    # 取り違えたファイル（認証情報を含む JSON など）の値は、形の誤りの文に載せない。形は計画を読む前に断るので計画を作らない
     body = {"token": "s3cr3t-value", "changes": [{"lane": "a", "after": ["s3cr3t-after"], "password": "s3cr3t-pw"}]}
     code, out = _cli(capsys, "set", "p6", "--from", _set_from(tmp_path, body), "--reason", "x")
     assert out["cause"]["kind"] == "invalid" and "s3cr3t" not in json.dumps(out, ensure_ascii=False)
+
+
+@pytest.mark.parametrize(
+    ("change", "at"),
+    [
+        ({"lane": "s3cr3t-lane", "after": []}, "changes[0].lane"),
+        ({"lane": "b", "after": ["a", "s3cr3t-after"]}, "changes[0].after[1]"),
+        ({"lane": "b", "after": ["a/s3cr3t-row"]}, "changes[0].after[0]"),
+    ],
+    ids=["lane", "after-lane", "after-row"],
+)
+def test_cli_set_refuses_a_file_passing_the_schema_by_position_without_quoting(no_git, capsys, tmp_path, change, at):
+    # 形を通ったファイルでも、計画に無いレーンと after の先は入力の値でなく位置と種類で断り、どのレーンも記録しない
+    _cli(capsys, "start", _plan_file(tmp_path / "p.json", _doc(_decl("a", [[1]]), _decl("b", [[2]]))))
+    code, out = _cli(capsys, "set", "p6", "--from", _set_from(tmp_path, {"changes": [change]}), "--reason", "x")
+    text = json.dumps(out, ensure_ascii=False)
+    assert code != 0 and at in text and "s3cr3t" not in text
+
+
+@pytest.mark.parametrize("kind", [plan.RELEASE_KIND, plan.RELEASE_READY])
+def test_a_release_request_is_not_closed_by_a_lane_change(opened, refused, kind):
+    # リリース承認のリクエストは、回答を記録せずにレーンの変更で閉じない（一括のリリースの対象から外さない）
+    pid = _p9(opened)
+    with store.transaction(opened) as conn:
+        key = plan.open_request(conn, pid, {"kind": kind}, "リリースの承認", "workflow")
+    reason = refused(opened, lambda conn: plan.change_lanes(conn, pid, _SWAP, "入れ替え", request=key))
+    assert "リリース承認" in reason
+    view, _ = _view(opened, pid)
+    assert view.requests[key].closed is None and _lane_changes(opened, pid) == []
 
 
 def test_the_change_file_example_of_the_design_is_read(tmp_path):

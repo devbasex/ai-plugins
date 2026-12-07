@@ -584,21 +584,29 @@ def change_lane(conn: sa.Connection, pid: str, name: str, changes: dict[str, Any
 
 
 def change_lanes(
-    conn: sa.Connection, pid: str, changes: Sequence[tuple[str, dict[str, Any]]], reason: str, request: Optional[str] = None
+    conn: sa.Connection,
+    pid: str,
+    changes: Sequence[tuple[str, dict[str, Any]]],
+    reason: str,
+    request: Optional[str] = None,
+    quote: bool = True,
 ) -> None:
     """複数のレーンの触る場所・after を 1 回で変える（#5299）。`changes` はレーンの名前と変える値（`after` は入力した値）の組。
 
     すべての変更を当てた後の計画に検査を 1 回だけかけ、変更前に無い誤りがあれば断る（トランザクションごと戻すので、
     どのレーンも記録されない）。入れ替えの途中の状態は I13・I21 に当たるので、1 本ずつ変えると入れ替えられない。
     after の作業の名前は行のキーへ置き換えて書く（#4550）。2 件以上のとき、全件の `lane_changed` に同じ `batch` を入れる。
+    `quote=False`（`--from` の変更のファイル）では、計画に無いレーンと after の先を、入力の値でなく変更の位置
+    （`changes[<i>].after[<j>]`）と誤りの種類で断る。取り違えて貼った認証情報を拒否の文に載せないためで、計画の検査へは
+    計画にある名前だけが届く。リリース承認のリクエストは、レーンの変更では閉じない（承認の経路で回答する）。
     """
     # ロックを取り、読み直す
     lane.lock_plan(conn, pid)
     view, rows = lane.read_view(conn, pid)
     # レーン・重複・変える値・リクエストを確かめ、after を置き換える
-    _check_lanes(view, changes)
-    _check_request(view, request)
-    resolved = _resolved_after(view, rows, changes)
+    _check_lanes(view, changes, quote)
+    _check_change_request(view, request)
+    resolved = _resolved_after(view, rows, changes, quote)
     before = _errors_now(conn, pid)
     # 件ごとに追記する
     batch = {"batch": uuid.uuid4().hex} if len(resolved) > 1 else {}
@@ -608,14 +616,22 @@ def change_lanes(
     _refuse_if(_new_errors(conn, pid, before))
 
 
-def _check_lanes(view: lane.PlanView, changes: Sequence[tuple[str, dict[str, Any]]]) -> None:
+def _check_change_request(view: lane.PlanView, request: Optional[str]) -> None:
+    """レーンの変更と一緒に閉じるリクエストが開いていて、リリース承認のもの（回答を記録する種類）でないか。当たれば `Refused`。"""
+    _check_request(view, request)
+    kind = None if request is None else view.requests[request].body.get("kind")
+    if kind in (RELEASE_KIND, RELEASE_READY):
+        raise model.Refused(f"リクエスト {request} はリリース承認のリクエストで、レーンの変更では閉じない。ndf lanes answer で回答する")
+
+
+def _check_lanes(view: lane.PlanView, changes: Sequence[tuple[str, dict[str, Any]]], quote: bool = True) -> None:
     """渡したレーンが計画にあり、重ならず、それぞれ変える値を持つか。当たれば `Refused`。"""
     if not changes:
         raise model.Refused("変えるレーンが無い")
     seen: set[str] = set()
-    for name, body in changes:
+    for i, (name, body) in enumerate(changes):
         if name not in view.lanes:
-            raise model.Refused(f"計画 {view.name} にレーン {name} は無い")
+            raise model.Refused(f"計画 {view.name} にレーン {name} は無い" if quote else f"changes[{i}].lane のレーンが計画に無い")
         if name in seen:
             raise model.Refused(f"レーン {name} を 2 回渡した")
         seen.add(name)
@@ -624,23 +640,40 @@ def _check_lanes(view: lane.PlanView, changes: Sequence[tuple[str, dict[str, Any
 
 
 def _resolved_after(
-    view: lane.PlanView, rows: lane.Lanes, changes: Sequence[tuple[str, dict[str, Any]]]
+    view: lane.PlanView, rows: lane.Lanes, changes: Sequence[tuple[str, dict[str, Any]]], quote: bool = True
 ) -> list[tuple[str, dict[str, Any]]]:
     """after の作業の名前を行のキーへ置き換えた組を返す。置き換えられない値があれば、すべての誤りを載せて `Refused`。
 
-    索引（レーンごとの作業と中止した作業）は、after を変える件があるときだけ作る（触る場所だけの変更に走査を足さない）。"""
+    索引（レーンごとの作業と中止した作業）は、after を変える件があるときだけ作る（触る場所だけの変更に走査を足さない）。
+    `quote=False` では、置き換えた後に計画のレーンと行を指さない値も、入力の値でなく位置で断る（`change_lanes`）。"""
     if not any("after" in body for _, body in changes):
         return list(changes)
     works, gone = _works_by_lane(view, rows), _gone_works(view, rows)
     out, errs = [], []
-    for name, body in changes:
+    for i, (name, body) in enumerate(changes):
         if "after" in body:
-            after, found = resolve_after(body["after"], works, gone)
-            errs += found
+            after = []
+            for j, ref in enumerate(body["after"]):
+                (got,), found = resolve_after([ref], works, gone)
+                errs += found if quote else _after_errors_at(f"changes[{i}].after[{j}]", got, bool(found), gone, view, rows)
+                after.append(got)
             body = {**body, "after": after}
         out.append((name, body))
     _refuse_if(errs)
     return out
+
+
+def _after_errors_at(
+    at: str, ref: str, bad: bool, gone: Mapping[str, Mapping[str, str]], view: lane.PlanView, rows: lane.Lanes
+) -> list[str]:
+    """after の 1 つの誤りを、入力の値でなく位置（`at`）と種類で書く。`bad` は `resolve_after` が断ったか。断っていなければ、
+    置き換えた値（`ref`）が計画のレーン（か、そのレーンの行）を指すかを見る。"""
+    name, _, row = ref.partition("/")
+    if bad:
+        return [f"{at}: {'中止した行を指す' if row in gone.get(name, {}) else 'レーンの作業に無い'}（I21）"]
+    if name in view.lanes and (not row or row in {r.key for r in rows.get(name, [])}):
+        return []
+    return [f"{at}: 計画のレーンか行を指さない"]
 
 
 def move_row(conn: sa.Connection, pid: str, src: tuple[str, str], dest: str, reason: str) -> str:
