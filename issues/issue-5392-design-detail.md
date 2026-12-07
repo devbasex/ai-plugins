@@ -337,7 +337,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `open_review_again` | `gate.py` | 変更 | 変えない | `--reviewed` の head が PR の今の head と同じで、行のコミットを含むときに `review_resolved` を書き、詳細のファイルが無ければ、行が持つ保存先の確認の記録を消す。詳細のファイルがあるときに記録を消す時点は、設計書の決定 4 の表のとおりである |
 | `_held_bundles` | `worktree/merged.py` | 新設 | `_held_bundles(main_dir: Path, repo: str) -> dict[int, list[Path]]` | 作業の保存先の下の確認の記録を表の名前の形で探し、PR の番号ごとに bundle と記録のパスを返す |
 | `_drop_delivered` | `worktree/merged.py` | 新設 | `_drop_delivered(main: Git, held: Mapping[int, list[Path]], pulls: Mapping[int, Optional[Pull]], rec: Record) -> None` | マージ済みの PR だけについて、今のマージ先をその場で取得し、取得した SHA が bundle のコミットを含めば消す。開いている・マージせずに閉じた PR、含まない、確かめられないときは消さず、片付けの結果（`rec`）の `kept` に PR の番号と確認の id を載せる |
-| `after_merge` | `worktree/merged.py` | 変更 | 変えない | 承認資料のコピーの片付けの隣で `_held_bundles`・`_drop_delivered` を呼ぶ |
+| `after_merge` | `worktree/merged.py` | 変更 | 変えない | `_material_copies` の隣で `_held_bundles` を呼び、承認資料のコピーの PR の番号と bundle の PR の番号をまとめて、既存の 1 回の `hub.pulls(numbers, spare=...)` の `spare` に渡す。その結果を `_drop_closed_copies` と `_drop_delivered` の両方に渡す |
 
 `_drop_delivered` は、公開済みのコピーが残ると言える参照だけを、bundle を消す根拠にする。根拠にするのは、マージ済みの PR の今のマージ先のブランチだけである。マージ先（`main` など）は履歴を書き換えない（設計書の決定 1 の手順 4 で bundle の前提に選んだ理由と同じ）。PR の head のブランチは、force push や削除で書き換えられる。確かめた後に設計 PR のブランチから直しが外れると、古い先頭を根拠に最後の復旧用のコピーを消すことになる。そのため、開いている PR とマージせずに閉じた PR の bundle は、head のブランチが含んでいても消さない。
 
@@ -348,6 +348,8 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 3. bundle のコミットが、そのマージ先の取得した SHA の祖先か（`git merge-base --is-ancestor`）を確かめる
 
 取得に失敗したときは、確かめられないとして消さない。取得を 1 回にまとめるのは、片付けの対象の PR が増えても Git の起動の回数を増やさないためである。
+
+bundle の PR の番号を `spare` に足すのは、今の `after_merge` が、引数で明示した PR と承認資料のコピーのある PR だけを照会するためである。足さないと、明示されず承認資料のコピーも無い PR の bundle は、マージ済みでも状態を読めず、以後の片付けで回収されない。照会は今と同じ 1 回のままで、番号が増えるだけである。
 
 後片付けの場所は、マージの後の片付け（`ndf merged`。[merged.py](../plugins/ndf/src/ndf/domains/worktree/merged.py) の `after_merge`）にした。スプリントの作業場所を消す処理はここにある。承認資料のコピーを PR ごとに消す前例（`_material_copies`・`_drop_closed_copies`）も、同じ関数の中にある。設計書の「未確認のまま残ること」の「後片付けの工程の処理の場所」は、この場所に決めた。
 
@@ -386,4 +388,4 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `reading_flags` | 行のコミットにマージを重ねた head を設計のレビューが読んだとき、`--reviewed` がその head | 戻した記録が無ければ今と同じく空 | レビューの結果が古い形なら行のコミット |
 | `open_review_again` の解消 | `review_resolved` の後に確認の記録が消える。巻き戻しで `--state-dir` が変わっても、行が持つ保存先の記録が消える | `open_review_again` が `outputs.review_again`（直したバージョンのレビューへ戻す結果）を返した時点では、まだ消えない | `--reviewed` が行のコミットを含まなければ解消しない |
 | `drop` の時点 | bundle は、すべての宛先が行のコミットを含むと確かめた時点で消える（止まる時点の push と `retry` の両方） | 決定 1 の手順 4 と 5 の間で止まった回は記録を消さずに補完へ進む | PR の番号の違う 3 種のファイルを消さない |
-| `_drop_delivered` | マージ済みで、取得した今のマージ先が含む bundle と記録を消す。`git fetch` は 1 回 | 開いている PR の head のブランチが bundle のコミットを含んでいても消さない | 届いていない bundle を消さず、結果に PR の番号と確認の id を載せる。手元のリモート追跡の参照だけが bundle のコミットを含み、取得したマージ先が含まないときは消さない |
+| `_drop_delivered` | マージ済みで、取得した今のマージ先が含む bundle と記録を消す。`git fetch` は 1 回。明示した PR にも承認資料のコピーにも無い PR の bundle も、`spare` で照会されて消える | 開いている PR の head のブランチが bundle のコミットを含んでいても消さない | 届いていない bundle を消さず、結果に PR の番号と確認の id を載せる。手元のリモート追跡の参照だけが bundle のコミットを含み、取得したマージ先が含まないときは消さない |
