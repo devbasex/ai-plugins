@@ -26,7 +26,7 @@ plugins/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/process_group.py` | 変更 | プロセスの組と、マーカーを持つプロセスを止める | `psutil`・`ndf.contracts.limits` | モジュール、`MarkedStop` | `stop_marked`（新設）、`collect_stderr`（新設）、`grace_seconds`（新設）、`_marked`（新設）、`_marker_of`（新設）、`MarkedStop`（新設） |
+| `plugins/ndf/src/ndf/process_group.py` | 変更 | プロセスの組と、マーカーを持つプロセスを止める | `psutil`・`ndf.contracts.limits` | モジュール、`MarkedStop` | `stop_marked`（新設）、`collect_stderr`（新設）、`grace_seconds`（新設）、`_marked`（新設）、`_marker_of`（新設）、`Marker`（新設）、`MarkedStop`（新設） |
 | `plugins/ndf/src/ndf/core/plan/steps.py` | 変更 | ステップを打ち、結果を読む | `process_group` | モジュール | `run`（変更）、`ensure_previous_stopped`（変更）、`_launch`（変更: 引数 `launch`）、`_write_pid`（変更: 引数 `launch`・`created`）、`_created_of`（新設） |
 | `plugins/ndf/src/ndf/core/worker.py` | 変更 | `ndf worker run` のエントリポイント | `signal` | モジュール | `_cmd_run`（変更）、`_sigterm_exits`（新設） |
 | `plugins/ndf/contracts/domains/env.json` | 変更 | 環境変数の表 | — | JSON | `NDF_STEP_LAUNCH` の行（新設） |
@@ -44,11 +44,22 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `stop_marked` | `plugins/ndf/src/ndf/process_group.py` | 新設 | `stop_marked(name: str, value: str, since: float, *, grace_key: str = STOP_TREE, skip: Collection[int] = ()) -> MarkedStop` | 環境変数 `name` が `value` のプロセスを探し、SIGTERM・猶予・SIGKILL・探し直しで止め、結果を返す。探し直しは最初の探しの後に最大 3 回で、探しは合わせて 4 回までである |
+| `stop_marked` | `plugins/ndf/src/ndf/process_group.py` | 新設 | `stop_marked(name: str, value: str, since: float, *, grace_key: str = STOP_TREE, skip: Collection[int] = (), deadline: Optional[float] = None) -> MarkedStop` | 環境変数 `name` が `value` のプロセスを探し、SIGTERM・猶予・SIGKILL・探し直しで止め、結果を返す。探し直しは最初の探しの後に最大 3 回で、探しは合わせて 4 回までである。`deadline`（`time.monotonic()` の絶対の値）を渡されたら、探しと猶予の待ちをその時刻で打ち切る |
 | `_marked` | 同上 | 新設 | `_marked(name: str, value: str, since: float, skip: Collection[int], known: Collection[int]) -> tuple[list[psutil.Process], int]` | 同じ uid で `create_time() >= since` のプロセスのうち、マーカーが `value` のものと、環境を読めなかったものの数を返す |
-| `_marker_of` | 同上 | 新設 | `_marker_of(proc: psutil.Process, name: str) -> Optional[str]` | プロセスの環境を読み、`name` の値だけを返して環境を捨てる |
+| `_marker_of` | 同上 | 新設 | `_marker_of(proc: psutil.Process, name: str) -> Marker` | プロセスの環境を読み、`name` の値だけを返して環境を捨てる。読めなかった理由も返す |
 | `collect_stderr` | 同上 | 新設 | `collect_stderr(proc: subprocess.Popen, *, grace_key: str = STOP_TREE) -> str` | 止めた後の子の出力を猶予の秒を上限に回収し、標準エラーを返す。上限を超えたらパイプを閉じ、それまでの分を返す |
 | `grace_seconds` | 同上 | 新設 | `grace_seconds(grace_key: str = STOP_TREE) -> float` | 猶予の秒を返す（`_grace` の 1 つ目の値。ほかのモジュールが上限の表を直に読まずに済むようにする） |
+
+`Marker` は `@dataclass(frozen=True)` で、`kind: str` と `value: Optional[str]` を持つ。`kind` は次の 4 つのどれかで、`value` は `found` のときだけ持つ。
+
+| `kind` | 意味 | `_marked` での数え方 |
+| --- | --- | --- |
+| `found` | 環境を読め、マーカーがある | 値が一致すれば止める対象 |
+| `absent` | 環境を読め、マーカーが無い | 数えない |
+| `denied` | 環境を読めない（`AccessDenied`） | 前の探しでマーカーを確かめたプロセス（`known`）なら残りに数える。初めて見るプロセスなら `unreadable` に数え、止めない |
+| `gone` | プロセスが終わった（`NoSuchProcess`・`ZombieProcess`） | 数えない。`known` のプロセスなら止まったとみなす |
+
+`None` 1 つで返さず種類を分けるのは、`denied` と `gone` で呼ぶ側の数え方が逆になるためである。止める対象と分かっている子孫が読めなくなったとき（`known` かつ `denied`）を止まったと数えると、子孫が残っていても止め終えたと判断し、記録を消して次の実行を始めてしまう。
 
 `MarkedStop` は `@dataclass(frozen=True)` で、次の欄を持つ。
 
@@ -58,7 +69,7 @@ plugins/ndf/
 | `left: int` | 最後の探しで残ったプロセスの数 |
 | `unreadable: int` | 最初の探しで環境を読めなかった同じ利用者のプロセスの数 |
 | `stopped: tuple[int, ...]` | シグナルを送った pid |
-| `unconfirmed: bool` | 一覧を取れずに確かめられなかった |
+| `unconfirmed: bool` | 一覧を取れずに確かめられなかった。または、`deadline` までに止め終えたと確かめられなかった |
 
 - `stop_marked`
   - 事前条件: `since` は子の記録の `created`（子のプロセスを OS が作った時刻）。`skip` は止めない pid（#4806 の見張りが自分と祖先を渡す。#5004 の呼び出しでは空）
@@ -69,14 +80,22 @@ plugins/ndf/
   - 事後条件: `proc` の標準出力と標準エラーのパイプは閉じている
   - 副作用: パイプを閉じる
 
-止めた結果を 3 つに分ける規則は設計書の決定 4 にある。2 回目以降の探しで `AccessDenied` を返したプロセスは、前の探しでマーカーを持つと分かったもの（`known`）なら残りに数え、初めて見るものなら `unreadable` に数えて止めない。
+止めた結果を 3 つに分ける規則は設計書の決定 4 にある。2 回目以降の探しで `AccessDenied` を返したプロセスは、前の探しでマーカーを持つと分かったもの（`known`）なら残りに数え、初めて見るものなら `unreadable` に数えて止めない（上の `Marker` の表）。
+
+`deadline` は、#4806 の設計の見張りが、止め始めてから `stop`（10 秒）の内に止め終えるために渡す。プロセスの一覧の取得にかかる時間も、この期限に含める。
+
+- 探しの前に期限を過ぎていれば、探さずに `done=False`・`unconfirmed=True` で返す
+- 猶予の待ち（`_wait_or_kill`）は、猶予と期限の残りの短い方で打ち切る。残りが猶予より短くても SIGKILL は送る
+- 探し直しの回数の上限（3 回）は今のまま残す。期限は回数より先に効く
+- `deadline` が None（#5004 の打ち切りとやり直しの前の停止）なら、今の回数の上限だけで終わる
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_marker_of` | `psutil.AccessDenied` | ほかの利用者のプロセス・読めない環境 | `proc.environ()` | None を返し、呼ぶ側が読めなかった数に入れる | 無し | 無し |
-| `_marker_of` | `psutil.NoSuchProcess`・`ZombieProcess` | 探す間に終わった | `proc.environ()` | None を返し、数えない | 無し | 無し |
+| `_marker_of` | `psutil.AccessDenied` | ほかの利用者のプロセス・読めない環境 | `proc.environ()` | `denied` を返す。呼ぶ側が、`known` なら残りに、初めてなら読めなかった数に入れる | 無し | 無し |
+| `_marker_of` | `psutil.NoSuchProcess`・`ZombieProcess` | 探す間に終わった | `proc.environ()` | `gone` を返し、数えない | 無し | 無し |
+| `stop_marked` | `deadline` までに止め終えたと確かめられない | 一覧の取得が遅い・止まらないプロセス | 探しと猶予の前の期限の確かめ | `done=False`・`unconfirmed=True` で返す。残りが分かっていれば `left` も持つ | 呼ぶ側（見張り）が `stop_unconfirmed` を知らせる | 見張りが新しい期限で呼び直す |
 | `_marked` | 一覧の取得の例外（`psutil.Error`・`OSError`） | `/proc` を読めない | `psutil.process_iter` | 呼び出し元へ返す（例外をそのまま上げる） | 無し | `stop_marked` が `unconfirmed` にする |
 | `stop_marked` | 3 回の探し直しの後も残る | 権限の無いプロセスへ変わった・止まらないプロセス | 最後の `_marked` | `done=False`・`left=<数>` で返す | 呼ぶ側（`steps`）が説明に数を載せる | 記録を残し、次のやり直しで再び止めにいける |
 | `stop_marked` | 一覧を取れない | `_marked` の例外 | `stop_marked` | `done=False`・`unconfirmed=True` で返す | 同上 | 同上 |
@@ -103,9 +122,9 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `stop_marked` | 一覧の差し替えに同じマーカーのプロセスが 2 つあると、両方に SIGTERM が届き、`done` が真 | 1 回目の停止の後に新しいマーカーのプロセスが現れると、それにも送る。4 回目の探しでも残れば `done` が偽で `left` が数を持つ | 2 回目の探しで `known` のプロセスが `AccessDenied` なら残りに数える。一覧の取得が例外なら `unconfirmed` |
+| `stop_marked` | 一覧の差し替えに同じマーカーのプロセスが 2 つあると、両方に SIGTERM が届き、`done` が真 | 1 回目の停止の後に新しいマーカーのプロセスが現れると、それにも送る。4 回目の探しでも残れば `done` が偽で `left` が数を持つ。時計と一覧を差し替え、一覧の取得ごとに 4 秒進めて `deadline` を 10 秒後にすると、3 回目の探しの前に `unconfirmed` で返り、猶予の待ちは期限の残りで打ち切られる | 2 回目の探しで `known` のプロセスが `AccessDenied` なら残りに数え、`done` が偽。`known` のプロセスが `NoSuchProcess` なら止まったと数える。一覧の取得が例外なら `unconfirmed` |
 | `_marked` | 同じマーカーだけを返す | `create_time == since` のプロセスは対象に入り、`since` より前のものは環境も読まれない（`environ` の差し替えが呼ばれない） | 別の uid は読まない。マーカーの無いプロセス・別の値は返さない |
-| `_marker_of` | 値を返す | 名前が無ければ None | `AccessDenied` で None。秘密に見える値を環境に入れても、ログ・例外の文に出ない |
+| `_marker_of` | 値を `found` で返す | 名前が無ければ `absent` | `AccessDenied` で `denied`、`NoSuchProcess` で `gone`。秘密に見える値を環境に入れても、ログ・例外の文に出ない |
 | `collect_stderr` | 上限の内に終われば標準エラーを返す | — | `communicate` の差し替えが `TimeoutExpired` を上げると、パイプを閉じて途中の分を返す |
 | `grace_seconds` | 上限の表の `seconds` を返す | — | — |
 
