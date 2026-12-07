@@ -127,7 +127,7 @@ plugins/ndf/src/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Guard` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(commit: str, strict: bool, base_tip: str)` | 保護の判定に使う承認側の値（承認した方式・`strict` か・最新化を確かめた本番の先頭）。`commit` は実際に送る方式でもある |
-| `RuleView` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(rules: tuple[dict, ...], branch: dict)` | 試行ごとに書き込みの順番を取る前に REST で読んだ、ブランチに適用される規則の一覧（`rules/branches/<branch>`。規則ごとの `type`・`parameters`・適用元をそのまま持つ）と、ブランチの GET の応答（`branches/<branch>`）。照会したアカウントによって返す値を変えないと GitHub の文書が定める読み取りである（設計書の STD10） |
+| `RuleView` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(rules: tuple[dict, ...], branch: dict)` | 試行ごとに書き込みの順番を取った後に REST で読んだ、ブランチに適用される規則の一覧（`rules/branches/<branch>`。規則ごとの `type`・`parameters`・適用元をそのまま持つ）と、ブランチの GET の応答（`branches/<branch>`）。照会したアカウントによって返す値を変えないと GitHub の文書が定める読み取りである（設計書の STD10） |
 | `classic_hidden` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(view: RuleView, repo: dict) -> Optional[str]` | 従来の保護を照会で読めていないと見なす理由の文を返す（無ければ None）。`view.branch` の `protection.enabled` が真なのに照会の `branchProtectionRule` が値なし。`protection.required_status_checks` の必須チェック（`contexts` と `checks` の `context`）のどれかが `branchProtectionRule` の必須チェックに無い。`protected` が真なのに、`protection.enabled` が真でなく `view.rules` も空。ルールセットの規則は `view.rules` を正本にするので、ここでは照らさない |
 | `MergeExpect` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 欄を足す: `guard: Optional[Guard] = None`、`record_send: Optional[Callable[[], Optional[MergeOutcome]]] = None` | `guard` があれば保護つきの照会で照らし、405 でキューへ切り替えない。`record_send` は送る直前の照会の前に 1 回呼ぶ |
 | `MergeRoute` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 変更 | 欄を足す: `no_queue: bool = False` | 真なら 405 を受けてもキューへ入れない |
@@ -149,10 +149,10 @@ plugins/ndf/src/ndf/
 | `protection_stop` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(number: int, repo: dict, view: RuleView, guard: Guard, now: float) -> Optional[MergeOutcome]` | 決定 5 の本番の先頭、従来の保護の読み漏れ（`classic_hidden`）、決定 6 の条件 5 → 1 → 3 → 4 の順に照らし、最初に止まった条件の結果を返す。すべて通れば None。条件 1 は `required_targets` が返す判定対象のすべてを `check_verdict` で照らす |
 | `GitHub._merge_with` | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 変えない | `expect.guard` があれば、方式を `guard.commit` に決め、`record_send` を 1 回呼んでから、`github_queue.send_guarded` で送る。書き込みの順番を取った後の確かめ（`_guarded_check`）が `_guarded_read` → `verify` → `protection_stop` を照らし、通ったときだけ同じ順番の中でマージの要求を 1 回打つ。要求が断られたら（405・409）、`_guarded_refusal` の結果を返す。キューへは入れない |
 | `GitHub._guarded_read` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(reader: GitHub, number: int, variables: dict[str, Any], expect: MergeExpect) -> tuple[dict[str, Any], int] \| MergeOutcome` | 送り直さない接続 `reader` で保護つきの照会を打つ。最初の応答で PR がマージ済みなら、`Pin` を作らずページも読まずに、マージ済みの判定の結果（下の表）を返す。マージされていなければ、後続のページを先頭の `Pin` に固定して読み、最後のページで `Pin` を照らす。応答をまとめた dict と並べたバージョンの件数を返し、ページの間で動いたら `TARGET_MOVED` の結果を返す。規則（`Ref.rules`）は読まない |
-| `GitHub._guarded_check` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(number: int, variables: dict[str, Any], expect: MergeExpect) -> Callable[[GitHub], Callable[[], None]]` | `send_guarded` が試行ごとに呼ぶ確かめを作る。返す関数 `check(reader)` は、`send_guarded` が書き込みの順番を取る前に呼ぶので、そこで `_rule_view` を読む。`check(reader)` が返す関数は順番を取った後に呼ばれ、手順は下の「確かめの順序」のとおり。止める結果かマージ済みの結果なら `github_merge.NotSent`、読めなければ `github_queue.GuardUnread` を投げる |
+| `GitHub._guarded_check` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(number: int, variables: dict[str, Any], expect: MergeExpect) -> Callable[[GitHub], Callable[[], None]]` | `send_guarded` が試行ごとに呼ぶ確かめを作る。`check(reader)` が返す関数は順番を取った後に呼ばれ、手順は下の「確かめの順序」のとおり（`_rule_view` もこの中で読む）。止める結果かマージ済みの結果なら `github_merge.NotSent`、読めなければ `github_queue.GuardUnread` を投げる |
 | `GitHub._guarded_refusal` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(number: int, pull: Pull, exc: GitHubError, expect: MergeExpect, expect_head: str) -> MergeOutcome` | 要求が断られた（405・409）フラグのある送り方で、順番の外で PR を 1 回だけ読み（`self.pull(number)`）、その応答 `after` で次の順に決める。承認したマージ先と head でマージ済みなら `MergeOutcome(merged=True, already=ALREADY_REJECTED, merge_sha=after.merge_sha)`。別のマージ先か別の head でマージ済みなら `refused`（`github_merge.preflight` の文）。マージされていない 405 は `_queue_refusal(pull, after, exc)`。マージされていない 409 などは、今の拒否の分類と同じく `refusal_kind(after, pull.head_sha)` と `behind` を返す。拒否 1 件で PR を読むのは 1 回で、今の拒否の分類（`self.pull(number)` を 1 回）と同じ回数である |
 | `GitHub._queue_refusal` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(pull: Pull, after: Pull, exc: GitHubError) -> MergeOutcome` | 405 を受けたフラグのある送り方で、キューの状態を 1 回読み、キューが有効なら案内つきの `refused`、それ以外は `_guarded_refusal` が読んだ `after` で今の拒否の分類を返す。PR を読み直さない |
-| `GitHub._rule_view` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(reader: GitHub, branch: str) -> RuleView` | 書き込みの順番を取る前に、送り直さない接続で、ブランチに適用される規則の一覧（既存の `branch_rules` と同じ読み方。100 件ごとに 1 ページ）とブランチの GET を 1 回ずつ読む。届かない・5xx は `GuardUnread`（順番を取らずに取り直す）、上限のページを超えた・権限で読めないは `NotSent` の `unknown` |
+| `GitHub._rule_view` | `plugins/ndf/src/ndf/adapters/github.py` | 新設 | `(reader: GitHub, branch: str) -> RuleView` | 書き込みの順番を取った後、照会の最初の応答で PR がマージされていないと確かめてから、送り直さない接続で、ブランチに適用される規則の一覧（既存の `branch_rules` と同じ読み方。100 件ごとに 1 ページ）とブランチの GET を 1 回ずつ読む。順番の待ちの間に足された規則を見るためである。届かない・5xx は `GuardUnread`（順番を放してから取り直す）、上限のページを超えた・権限で読めないは `NotSent` の `unknown` |
 | `GitHub.merge` | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | 変えない | `expect.guard` があれば `MergeRoute(no_queue=True)` で組む |
 | `github_queue.send_guarded` | `plugins/ndf/src/ndf/adapters/github_queue.py` | 変更 | 引数を足す: `check: Optional[Callable[[GitHub], Callable[[], None]]] = None` | `check` があれば、試行ごとに今の `send_guard` の代わりに `check(reader)` を `sending_once` の `before_send` に渡す。無ければ今と同じ |
 
@@ -181,17 +181,17 @@ plugins/ndf/src/ndf/
 - マージ先と head が同じでマージ済みでも、この要求がマージしたとは決めない。`merged_onto` はマージした主体を照らさないので、同じ間に別の実行か画面の操作が同じ head をマージした場合と区別できない。そこで、この場合は `MergeOutcome(merged=True, already=ALREADY_SETTLED, merge_sha=<merged_onto が返したマージのコミット>)` を返す。順番の中でマージ済みを見つけたときと同じく `merge_sha` を必ず入れる。省くと `pick_check` がマージのコミットで既存の突き合わせの記録を選べない。その後の扱いは、下の「`already` になった経路」の表のとおり
 - 順番の中の承認の再検査も、送り直さない接続で読む。`verify` は `Rejudge` を通り、承認のコメント一覧を読み直す（`Rejudge._stale_stop`）。この読み取りを省くと、初回の承認検査の後に取り消された承認でマージしてしまうので、試行ごとに必ず読む。`_guarded_check` は `rejudge.reading(reader)`（読み取りに使う接続だけを `reader` に差し替えた写し。新設）で照らす。読めない不達・5xx は `GuardUnread` にし、順番を放してから取り直す
 - 確かめの照会が読めない不達・5xx は、順番を放してから取り直す（`GuardUnread`）。上限とほかの失敗は送り直さずに返す
-- 代償: 確かめの照会（GraphQL 1 回＋ページ）と承認の再検査の間、同じマシンのほかの書き込みが待つ。規則の一覧とブランチの GET（REST 2 回）は順番を取る前に読むので、この待ちには入らない。今の `send_guard` は PR を 1 回読むだけなので、待つ時間が延びる
+- 代償: 確かめの照会（GraphQL 1 回＋ページ）と承認の再検査の間、同じマシンのほかの書き込みが待つ。規則の一覧とブランチの GET（REST 2 回）も順番の中で読むので、この待ちに入る。順番の待ちの間に足された規則を見るためで、理由は設計書の決定 6 の「規則の読み方と読む時点」にある。今の `send_guard` は PR を 1 回読むだけなので、待つ時間が延びる
 
 `_guarded_check` は、今の `send_guard` が照らしていたマージ済みの判定を引き継ぎ、マージ済みかを最初に確かめる。同じマシンで同じ承認を並行して打った実行のうち、後から順番を取った実行は、ここでマージ済みを見て送らない。書き込みの順番は別のマシンの書き込みを止めないので、別のマシンの実行どうしはここで防げず、後に届いた要求を GitHub が断った後に `_guarded_refusal` がマージ済みを見つける。並行実行の契約（「並行と排他」）はこの 2 つの判定に頼る。確かめの順序は次のとおりである。
 
-0. （書き込みの順番を取る前）`_rule_view` で、ブランチに適用される規則の一覧とブランチの GET を読む
 1. 保護つきの照会の最初の応答を読む
-2. 最初の応答でマージ済み（`merged` が真）なら、`merged`・`mergeCommit`・`baseRefName`・`headRefOid` を `github_merge.preflight(..., expect_head, expect.base)` で照らし、下の表の結果を返す。`Pin` は作らず、後続のページも読まず、`verify` と `protection_stop` も呼ばない。マージ済みの PR では GitHub がテストマージコミット（`potentialMergeCommit`）を返さないことがあり、`Pin` を作れないためである（[GitHub GraphQL の PullRequest リファレンス](https://docs.github.com/en/graphql/reference/pulls#pullrequest)）。承認の再検査で止めると、`already` を返すべき呼び出しを止めてしまうためでもある
-3. マージされていなければ、`Pin` を作り、保護の判定に必要な後続のページを読む
-4. `verify`（承認の再検査。`reader` で読む）を照らす
-5. `protection_stop` を照らす
-6. どれも止めなければ、同じ順番の中でマージの要求を 1 回打つ
+2. 最初の応答でマージ済み（`merged` が真）なら、`merged`・`mergeCommit`・`baseRefName`・`headRefOid` を `github_merge.preflight(..., expect_head, expect.base)` で照らし、下の表の結果を返す。`Pin` は作らず、後続のページも規則（`_rule_view`）も読まず、`verify` と `protection_stop` も呼ばない。マージ済みの PR では GitHub がテストマージコミット（`potentialMergeCommit`）を返さないことがあり、`Pin` を作れないためである（[GitHub GraphQL の PullRequest リファレンス](https://docs.github.com/en/graphql/reference/pulls#pullrequest)）。承認の再検査で止めると、`already` を返すべき呼び出しを止めてしまうためでもある
+3. マージされていなければ、`_rule_view` で、ブランチに適用される規則の一覧とブランチの GET を読む。マージ済みの PR では読まない
+4. `Pin` を作り、保護の判定に必要な後続のページを読む
+5. `verify`（承認の再検査。`reader` で読む）を照らす
+6. `protection_stop` を照らす
+7. どれも止めなければ、同じ順番の中でマージの要求を 1 回打つ
 
 | 照会で読んだ PR | 返すもの | 突き合わせの記録 |
 | --- | --- | --- |
@@ -261,7 +261,7 @@ plugins/ndf/src/ndf/
 - `GitHub._merge_with`
   - 事前条件: `expect.guard` があるときは `expect.always` が真（承認に結び付いたマージだけが `guard` を持つ）。`method` は `guard.commit` と同じ
   - 事後条件: `guard` があるとき、`record_send` が止める結果を返した・確かめが止めた場合は、マージの要求を送っていない。どの試行でも、確かめとマージの要求の間に GitHub への書き込みが無く、マージの要求は直前の確かめを通った後にだけ送る
-  - 副作用: `record_send` が PR へのコメント 1 件を書く（同じ承認の記録が既にあれば書かない）。試行ごとに、書き込みの順番を取る前に REST を 2 回（規則の一覧 1 回。規則が 100 件を超えるごとに 1 ページ。ブランチの GET 1 回）、順番の中で照会を GraphQL 1 回＋100 件を超えるページごとに 1 回。承認の再検査のコメント一覧を試行ごとに 1 回（100 件を超えるごとに 1 ページ）。結果の分からない失敗の後だけ PR の読み取り 1 回。405 のときだけキューの状態の照会 1 回
+  - 副作用: `record_send` が PR へのコメント 1 件を書く（同じ承認の記録が既にあれば書かない）。試行ごとに、順番の中で REST を 2 回（規則の一覧 1 回。規則が 100 件を超えるごとに 1 ページ。ブランチの GET 1 回）と、照会を GraphQL 1 回＋100 件を超えるページごとに 1 回。承認の再検査のコメント一覧を試行ごとに 1 回（100 件を超えるごとに 1 ページ）。結果の分からない失敗の後だけ PR の読み取り 1 回。405 のときだけキューの状態の照会 1 回
 - `GitHub._guarded_read`
   - 副作用: GraphQL の照会。後続のページのチェックの結果は、`repository.object(oid:)` に先頭のページの `test_merge`・`head` を指定して読む。従来の保護の細目は先頭のページの `base` の `ref` から、レビューは PR から読む。ルールセットの規則は読まない（`_rule_view` が REST で読む）。最後のページに `Pin` の 5 つの値を並べる
   - 照会の誤りの扱い: 部分応答の解釈とキューの取り消しを分ける。部分応答は、誤りが設定のバージョンの本文（照会に並べた `.ndf/project.json` の各バージョン）だけを指し、確認に要る項目がそろっているときだけ読む（`github_merge.partial_repo`）。`github_queue.verified_or_leave` と `leave_unverified` は呼ばず、PR がキューにあってもキューから外さない。フラグのある送り方はキューへ入れないので、キューにある項目は別の実行が入れたものである。この経路はその項目の承認と追加時刻を持たないので、外せば別の実行の有効な承認を消してしまう
@@ -277,7 +277,7 @@ plugins/ndf/src/ndf/
 | `GitHub._guarded_read` | 照会が誤りを返す | 通信・権限 | `GitHubError` | 規則か PR の値が無いときは `unknown` で止める。キューにある PR を外さない。届かない・5xx は `GuardUnread` で順番を放してから取り直し、上限は投げ直す | `unknown` | 打ち直せる |
 | `protection_stop` | `strict` で本番の先頭が `guard.base_tip` と違う | 必須チェックを待つ間に本番が進んだ | `Pin.base_tip` | 止める | `TARGET_MOVED`（決定 5） | 最新化してから打ち直す |
 | `protection_stop` | 従来の保護を照会で読めていない | 照会したアカウントの権限で GitHub が `branchProtectionRule` か必須チェックを省いた | `classic_hidden` | 止める | `unknown`。理由の文に、ブランチの GET と照会が食い違った項目を書く | 打ち直せる。食い違いが続くなら、保護を読める token で打つ |
-| `GitHub._rule_view` | 規則の一覧かブランチの GET を読めない | 通信・権限・上限のページ | `GitHubError` | 届かない・5xx は順番を取らずに取り直す。ほかは止める | `unknown` | 打ち直せる |
+| `GitHub._rule_view` | 規則の一覧かブランチの GET を読めない | 通信・権限・上限のページ | `GitHubError` | 届かない・5xx は順番を放してから取り直す。ほかは止める | `unknown` | 打ち直せる |
 | `protection_stop` | NDF が照らせない規則がある | `Required.unverifiable` が空でない・直線の履歴で `merge`・`methods` に承認した方式が無い・細かいレビューの条件 | `required_of`・`review_verdict` | 止める | `refused`。理由の文は規則の名前と `QUEUE_GUIDE` | 設定を変えるまで進まない |
 | `check_verdict` | 必須チェックが失敗・実行中・未報告・期限切れ | CI の結果 | 選んだ結果の値と時刻 | 止める | `not_ci` | 待って打ち直せる |
 | `check_verdict` | 指定の App の結果がコミットステータスだけ | 利用先の設定 | 決定 6 の「送り手と同じ名前の結果」の表の最後の行 | 止める | `refused`（`QUEUE_GUIDE` つき） | 設定を変えるまで進まない |
@@ -358,7 +358,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- |
 | `required_of` | ルールセットだけ・従来の保護だけ・両方で、必須チェック（送り手あり・なし）と承認の数を読む。REST の実際の表記（`required_status_checks`・`pull_request`）の一覧で判定する | `branchProtectionRule` が値なしで誤り無し → 従来の条件なし。`creation` などだけ → 照らす規則なし。組織とリポジトリの `required_status_checks` が別の名前を求める → 両方の名前が判定対象に入る。`pull_request` が 2 つで承認の数が 2 と 1 → 2 | `workflows`・`required_deployments`・`merge_queue`・表に無い種類・従来の `requiresDeployments` などが真 → `unverifiable` に入る。`pull_request` の `parameters` に表に無い項目が真 → 細かいレビューの条件。読めない → None |
 | `classic_hidden` | 保護が本当に無い（規則の一覧が空、`protection.enabled` が偽、`protected` が偽、`branchProtectionRule` が値なし）→ None で送る。従来の保護が照会とブランチの GET の両方に同じ必須チェックで見える → None | ルールセットだけで保護されたブランチ（`protected` が真、`protection.enabled` が偽、規則の一覧に規則がある）→ None | `branchProtectionRule` が誤りなしの値なしで `protection.enabled` が真 → 理由を返す。ブランチの GET の必須チェックの一部が照会に無い → 理由を返す。`protected` が真で `protection.enabled` が真でなく規則の一覧も空 → 理由を返す |
-| `GitHub._rule_view` | 試行ごとに、書き込みの順番を取る前に、規則の一覧を 1 回（100 件ごとに 1 ページ）とブランチの GET を 1 回読む。保護の無い `direct` でも同じ回数 | 送り直す試行でも、試行ごとに読み直す。順番の中では REST を打たない | 規則の一覧かブランチの GET が 5xx → 順番を取らずに取り直す。権限で読めない → `unknown` で、要求を送らない |
+| `GitHub._rule_view` | 試行ごとに、書き込みの順番を取った後（照会の最初の応答で未マージと確かめた後）に、規則の一覧を 1 回（100 件ごとに 1 ページ）とブランチの GET を 1 回読む。保護の無い `direct` でも同じ回数 | 送り直す試行でも、試行ごとに読み直す。順番の待ちの間に足された規則を見つける | 規則の一覧かブランチの GET が 5xx → 順番を放してから取り直す。権限で読めない → `unknown` で、要求を送らない |
 | `chosen_results` | ワークフローごとに最新の check suite だけを残す | 作成の時刻が同じなら `databaseId` が最大の check suite。同じ check suite の同じ名前は `databaseId` が最大 | 古い成功と新しい失敗・実行中 → 新しい方が残る |
 | `check_verdict` | `SUCCESS`・`NEUTRAL`・`SKIPPED` で 7 日以内 → 合格。送り手の表の合格の行 | ちょうど 7 日前・時刻なし → 数えない。テストマージコミットにだけ結果がある・head にだけある | 送り手の表の `not_ci` と `refused` の各行。head は合格でテストマージコミットが失敗 → `not_ci` |
 | `flagged_required`・`required_targets` | `isRequired` が真の名前を集め、規則の必須チェックに足す | 規則と同じ名前は重ねない。`isRequired` が古い check suite の結果にだけある → 名前は残る | 規則に無く、`isRequired` だけで必須と分かるチェックが失敗 → `protection_stop` が `not_ci` |
