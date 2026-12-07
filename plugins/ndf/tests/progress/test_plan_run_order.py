@@ -501,6 +501,50 @@ def test_5298_only_rows_whose_design_record_lift_compares_read_the_current_desig
     assert rules.lift_rows(dataclasses.replace(view, touches={("b", "r1"): recorded[("b", "r1")]}), rows) == {("b", "r1")}
 
 
+def _three():
+    """c が b と a を、b が a を待つ 3 本。どの行も別の場所を触る設計の記録を持つ（宣言の順は c・a・b）。"""
+    recorded = {(n, "r1"): lane.RowTouches(design_seq=3, design=(f"src/{n}/only.py",)) for n in "abc"}
+    lanes = {"c": (["src/c"], ("b/r1", "a/r1"), ()), "a": (["src/a"], (), ()), "b": (["src/b"], ("a/r1",), ())}
+    return _view(lanes, touches=recorded)
+
+
+def test_i002_lift_and_lift_rows_walk_every_recorded_pair_in_the_same_way():
+    view = _three()
+    rows = _rows(view, a="running", b="running", c="running")
+    # 候補は宣言の順でなく（レーン・行のキー・ref）の辞書順
+    assert lift.lift_candidates(view, rows) == [
+        lift.LiftCandidate("b", "r1", "a/r1"),
+        lift.LiftCandidate("c", "r1", "a/r1"),
+        lift.LiftCandidate("c", "r1", "b/r1"),
+    ]
+    assert rules.lift_rows(view, rows) == {("a", "r1"), ("b", "r1"), ("c", "r1")}
+
+
+def test_i002_a_refused_pair_is_skipped_by_both_while_the_other_pairs_stay():
+    refused = Checked({"p": 5}, (("c", "r1", "a/r1"), ("c", "r1", "b/r1")))
+    view = dataclasses.replace(_three(), checked=refused, input_seqs={"p": 5})
+    rows = _rows(view, a="running", b="running", c="running")
+    assert lift.lift_candidates(view, rows) == [lift.LiftCandidate("b", "r1", "a/r1")]
+    assert rules.lift_rows(view, rows) == {("a", "r1"), ("b", "r1")}
+
+
+@pytest.mark.parametrize("state", ["completed", "cancelled"])
+def test_i002_a_pair_whose_ref_ended_is_skipped_by_both_while_the_other_pairs_stay(state):
+    view = _three()
+    rows = _rows(view, a="running", b=state, c="running")
+    # b/r1 を指す組だけが落ち、a/r1 を指す組は残る
+    assert lift.lift_candidates(view, rows) == [lift.LiftCandidate("b", "r1", "a/r1"), lift.LiftCandidate("c", "r1", "a/r1")]
+    assert rules.lift_rows(view, rows) == {("a", "r1"), ("b", "r1"), ("c", "r1")}
+
+
+def test_i002_a_pair_whose_ref_names_a_whole_lane_is_left_to_the_plan():
+    recorded = {(n, "r1"): lane.RowTouches(design_seq=3, design=(f"src/{n}/only.py",)) for n in "ab"}
+    view = _view({"a": (["src/a"], (), ()), "b": (["src/b"], ("a",), ())}, touches=recorded)
+    rows = _rows(view, a="running", b="running")
+    assert lift.lift_candidates(view, rows) == []
+    assert rules.lift_rows(view, rows) == frozenset()
+
+
 def test_5298_a_lane_of_another_repository_is_lifted_only_when_the_overlap_is_gone():
     view = _view({"a": ([MD], (), ()), "b": ([MD], ("a/r1",), ())}, merge=(MD,))
     other = dataclasses.replace(view.lanes["b"], repo="o/other")
