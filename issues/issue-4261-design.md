@@ -17,7 +17,9 @@ graph TD
 - 耐久ワークフローがレーンを起動するとき、最初の入力は `first_input`（[plan/run.py](../plugins/ndf/src/ndf/progress/plan/run.py)）が起動の理由ごとに選ぶ。回答の後の起動（`act.resume`）は、続け方のコマンドの並び（`resume_commands`）を目標の行を付けない `prompt` へ渡している
 - 目標の行は `_goal_line`（Skill の引数）と `GOAL_END`（終わりの条件）から組む（[lane/launch.py](../plugins/ndf/src/ndf/progress/lane/launch.py)）。行を始める入力（`start_prompt`）は、Skill の引数をスプリントの行なら `#<Issue の番号>`、開発ループの行なら `--loop <レーン>` にする（`_workflow_args`）
 - **根本原因**: 目標の行を付ける関数が、行を始める入力と認証の失敗の後の入力の 2 つにしか無く、回答の後の起動の分岐だけが目標の行を付けない `prompt` を直接呼んでいる
-- 同じ形の箇所: 動いている会話へ回答の 1 行を入力する経路（[plan/deliver.py](../plugins/ndf/src/ndf/progress/plan/deliver.py) の `answer_line`）も同じ `resume_commands` を使うが、会話の目標は付いたまま残るため直さない（要求仕様の「含まない」）。認証の失敗の後の入力（`goal_prompt`）は、スプリントの行の Skill の引数を空にしており、`#<Issue の番号>` を持たない。この設計では変えない（決定 2）
+- 同じ形の箇所が 2 つある。どちらも直さない
+  - 動いている会話へ回答の 1 行を入力する経路（[plan/deliver.py](../plugins/ndf/src/ndf/progress/plan/deliver.py) の `answer_line`）も、同じ `resume_commands` を使う。会話の目標は付いたまま残るため直さない（要求仕様の「含まない」）
+  - 認証の失敗の後の入力（`goal_prompt`）は、スプリントの行の Skill の引数を空にしており、`#<Issue の番号>` を持たない。この設計では変えない（決定 2）
 
 ## 文脈と制約
 
@@ -38,7 +40,7 @@ graph TD
     FI -->|行を始める| SP[start_prompt<br/>目標あり]
 ```
 
-- `resume_prompt` は、行を始める入力と同じ `_goal_line(_workflow_args(lane, row))` と `GOAL_END` を先頭に置き、続けて `resume_commands` の並びを `prompt` で渡す
+- `resume_prompt` は、行を始める入力と同じ `_goal_line(_workflow_args(lane, row))` と `GOAL_END` を先頭に置く。続けて `resume_commands` の並びを `prompt` で渡す
 - 目標の行を組む部品（Skill の引数と終わりの条件）は、行を始める入力と同じ関数を使う。#5350 で終わりの条件を変えると、回答の後の起動にも同じ条件が付く
 - 中止の入力と、動いている会話へ回答を入力する経路は変わらない
 
@@ -47,10 +49,10 @@ graph TD
 ### 決定 1: 目標の行の組み方を 1 か所に保つため、回答の後の入力を組む関数をレーンの起動のモジュールに足す
 
 - 質問: 回答の後の起動に目標の行を付ける処理を、どこに置くか
-- 選んだ案: レーンの起動のモジュール（[lane/launch.py](../plugins/ndf/src/ndf/progress/lane/launch.py)）に `resume_prompt(plan, lane, row, sprint_id, loop, takeover)` を足し、`start_prompt` と同じ `_goal_line(_workflow_args(lane, row))` と `GOAL_END` で先頭を組む。`first_input` は回答の後の分岐でこれを呼ぶ
+- 選んだ案: レーンの起動のモジュール（[lane/launch.py](../plugins/ndf/src/ndf/progress/lane/launch.py)）に `resume_prompt(plan, lane, row, sprint_id, loop, takeover)` を足す。先頭は `start_prompt` と同じ `_goal_line(_workflow_args(lane, row))` と `GOAL_END` で組む。`first_input` は回答の後の分岐でこれを呼ぶ
 - 理由: 目標の行を組む部品が同じモジュールにそろい、行を始める入力・認証の失敗の後の入力・回答の後の入力が同じ部品から作られる。`first_input` は起動の理由を選ぶだけになり、目標の行の形を知らない
 - 採らなかった案: `first_input` の中で `_goal_line` と `GOAL_END` を連結する（目標の行の形を計画の側のモジュールにも持つことになり、終わりの条件を変えたときに 2 か所を見ることになる）
-- 採らなかった案: `goal_prompt` に回答の後のコマンドの並びを渡す引数を足す（`goal_prompt` は止まった所から `progress next` で続ける関数で、`row resumed` を打つ並びと役割が違い、引数で分岐を持つことになる）
+- 採らなかった案: `goal_prompt` に回答の後のコマンドの並びを渡す引数を足す（`goal_prompt` は止まった所から `progress next` で続ける関数である。`row resumed` を打つ並びと役割が違い、引数で分岐を持つことになる）
 - 代償: レーンの起動のモジュールの公開の関数が 1 つ増える
 - 根拠: Value 6「同じ役割の定数・関数を Skill ごとに分けない」（MVV バージョン 11）
 

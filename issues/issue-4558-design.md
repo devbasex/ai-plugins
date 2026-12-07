@@ -18,11 +18,11 @@ graph TD
     N2 --> OK
 ```
 
-- コマンドの受け口 `_row_end`・`_row_resumed`（[plan/cli.py](../plugins/ndf/src/ndf/progress/plan/cli.py)）は、行の操作の関数（[lane/__init__.py](../plugins/ndf/src/ndf/progress/lane/__init__.py) の `end_row`・`record_resumed`）を呼び、返りが何であっても `ok` を返す
+- コマンドの受け口 `_row_end`・`_row_resumed`（[plan/cli.py](../plugins/ndf/src/ndf/progress/plan/cli.py)）は、行の操作の関数（[lane/__init__.py](../plugins/ndf/src/ndf/progress/lane/__init__.py) の `end_row`・`record_resumed`）を呼ぶ。返りが何であっても `ok` を返す
 - `end_row` は、レーンの行が見つからないときも、行を終えて次に始める行が無いときも `None` を返す。受け口は 2 つを区別できない
 - `record_resumed` は、行が見つからないときだけ `None` を返し、書いたときは事象の番号を返す
 - **根本原因**: 受け口が「行が見つからない」を失敗として扱っていない。`end_row` は工程の内部（承認の回答の処理。[gate/answering.py](../plugins/ndf/src/ndf/progress/gate/answering.py)）からも呼ばれ、レーンの外のスプリントでは何も書かずに続けるのが正しい（受け入れ条件 7）。そのため、行の操作の関数ではなく利用者が打つ受け口で断る
-- 同じ形の手本: 回答を記録する `ndf lanes answered`（`_cmd_answered`）は、`record_answer` が `None` を返したら「スプリント … を持つレーンの行が無い」で断っている。行を探す関数 `lane.sprint_row` は、スプリントの ID からレーンの行を引き、見つからなければ `None` を返す
+- 同じ形の手本: 回答を記録する `ndf lanes answered`（`_cmd_answered`）がある。`record_answer` が `None` を返したら「スプリント … を持つレーンの行が無い」で断っている。行を探す関数 `lane.sprint_row` は、スプリントの ID からレーンの行を引き、見つからなければ `None` を返す
 
 ## 文脈と制約
 
