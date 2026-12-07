@@ -2,7 +2,7 @@
 
 元の設計書: [issue-4806-design.md](./issue-4806-design.md)
 
-この文書は、#5004 の詳細設計を実装した後のコードに足す分を書く。実装の順は設計書の「影響と危険」にあり、#5004 → #4806 → #5164 である。
+この文書は、#5004 の詳細設計を実装した後のコードに足す分を書く。前提にする #5004 の部品は、起動のマーカー（子の環境変数 `NDF_STEP_LAUNCH` と子の記録の欄 `launch`）・マーカーを持つプロセスを止める `process_group.stop_marked`（引数 `deadline`・`group`・`skip`・`known` と返りの `MarkedStop`）・出力を上限つきで回収する `collect_stderr`・同じホストの記録をマーカーで止める `ensure_previous_stopped` の 4 つである。実装の順は設計書の「影響と危険」にあり、#5004 → #4806 → #5164 である。
 
 ## モジュールマップ
 
@@ -14,7 +14,7 @@ plugins/ndf/
 │   └── workflow/progress.json                … 事象 child_released の行を足す（変更）
 ├── src/ndf/
 │   ├── child_command.py                      … 見張りの起動の argv を組む module_command（変更）
-│   ├── process_group.py                      … stop_marked に共通の期限 deadline を足す（#5004 の変更に足す）
+│   ├── process_group.py                      … stop_marked の期限 deadline を使う（引数は #5004 の詳細設計で足す）
 │   ├── core/plan/
 │   │   ├── lease.py *                        … 見張りのプロセスと、子の記録のロック・起動の識別値（新設）
 │   │   ├── steps.py                          … やり直しの前の判定・予約・見張りの起動・知らせの読み取り（変更）
@@ -44,7 +44,7 @@ plugins/ndf/
 | `plugins/ndf/contracts/schemas/io/plan.result.schema.json` | 変更 | プランの結果の形 | — | JSON | `metrics.child_record`（新設。任意の欄） |
 | `plugins/ndf/contracts/workflow/progress.json` | 変更 | 進行の事象の種類 | — | JSON | `child_released` の行（新設） |
 | `plugins/ndf/src/ndf/child_command.py` | 変更 | このプラグインのモジュールを子のプロセスで打つ argv | 標準ライブラリ | モジュール | `module_command`（新設）、`_boot`（変更: 引数 `module`） |
-| `plugins/ndf/src/ndf/process_group.py` | 変更 | プロセスの組と、マーカーを持つプロセスを止める | `psutil` | モジュール | `stop_marked`（変更: 引数 `deadline`。#5004 の詳細設計に書いた） |
+| `plugins/ndf/src/ndf/process_group.py` | 変更 | プロセスの組と、マーカーを持つプロセスを止める | `psutil` | モジュール | `stop_marked`（引数 `deadline` を使う。引数は #5004 の詳細設計で定め、#5004 の実装で入る。この設計がこのファイルを変えるのは、#5004 の実装に `deadline` が無かったときだけである） |
 | `plugins/ndf/src/ndf/core/plan/lease.py` | 新設 | 見張りのプロセスと、記録のロック・識別値・時計 | 標準ライブラリ・`core/plan/files`（`process_group` は関数の中で） | モジュール、`Lease`・`Marks` | `main`・`claim`・`renew`・`beat_decide`・`patrol_decide`・`exit_plan`・`die_like`・`notify`・`held`・`machine_marks`・`boottime`・`clock`・`Lease.from_arg`（いずれも新設） |
 | `plugins/ndf/src/ndf/core/plan/steps.py` | 変更 | ステップを打ち、結果を読む | `lease`・`process_group`・`psutil` | モジュール、`StepRefused`・`Verdict`・`Notice`・`Waited` | `run`（変更）、`ensure_previous_stopped`（変更: 返りと引数）、`StepRefused`（変更）、`judge_record`（新設）、`_read_bytes`（新設）、`_store_is_local`（新設）、`_parent_alive`（新設）、`_reserve`（新設）、`_drop_if_ours`（新設）、`_note_created`（新設）、`_spawn_watcher`（新設）、`_wait_watcher`（新設）、`_read_notice`（新設）、`_after_lost`（新設）、`child_record_metrics`（新設）、`_write_pid`（削除。予約と見張りの受け取りが代わる） |
 | `plugins/ndf/src/ndf/core/plan/records.py` | 変更 | 状態の保存先の記録 | `files` | モジュール | `_keep_step_child`（新設）、`recorded_step_child`（新設） |
@@ -198,7 +198,7 @@ plugins/ndf/
 | `held` | `core/durable_locks.py` の `try_flock`・`wait_lock` | `grep -rn 'LOCK_NB' plugins/ndf/src` | 使えない。`durable_locks` は上限の表と `durable` の例外を読み込み、見張りの起動を重くする。取り方は同じ形（`LOCK_NB` を繰り返す）にする |
 | `machine_marks` | `core/route/lint.py` の `machine_identity` | `grep -rn 'boot_id' plugins/ndf/src` | 使えない。`psutil` を読み込み、名前空間を `readlink` の文字列で返す。設計書は inode の番号で比べる |
 | `claim`・`renew` | `core/plan/files.py` の `write_json` | `files.py` を読んだ | 使う（標準ライブラリだけを読む） |
-| 止める手順 | `process_group.stop_marked`（#5004 の詳細設計） | #5004 の詳細設計 | 使う。止めるときだけ関数の中で読み込み、引数 `group` に自分の組の番号を、`skip` に自分と祖先を、`deadline` に止め始めた時点の `time.monotonic() + stop` を、`known` に前の呼び出しの `MarkedStop.known` を渡す。#5004 の設計の段階の `stop_marked` には期限の引数が無く、3 秒の猶予を伴う停止を探し直しのたびに繰り返せるので、この設計で `deadline` を足す |
+| 止める手順 | `process_group.stop_marked`（#5004 の詳細設計） | #5004 の詳細設計 | 使う。止めるときだけ関数の中で読み込み、引数 `group` に自分の組の番号を、`skip` に自分と祖先を、`deadline` に止め始めた時点の `time.monotonic() + stop` を、`known` に前の呼び出しの `MarkedStop.known` を渡す。#5004 の設計書の段階の `stop_marked` には期限の引数が無く、3 秒の猶予を伴う停止を探し直しのたびに繰り返せた。そのため、この設計の求めで #5004 の詳細設計に `deadline` を足した（実装は #5004 で入る） |
 | `die_like` | `domains/relay/cli_account.py` の `signal.raise_signal` | `grep -rn 'raise_signal' plugins/ndf/src` | 同じ形を使う（既定の扱いに戻してから自分へ送る）。SIGKILL・SIGSTOP は扱いを戻さずに送る |
 
 ### 単体テストの観点

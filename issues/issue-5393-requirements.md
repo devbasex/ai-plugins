@@ -31,7 +31,7 @@ conductor は、停止理由と次の手（やり直す・終える・取り消�
 
 - 工程を失敗にする記録に、ステップが返した欠けを載せる（`plugins/ndf/src/ndf/progress/run.py` の `_failed_with` と `_step_draft`）。この記録は `ndf progress show` の履歴にも出る
 - 待ちの結果を作るとき、欠けがあればそれを返し、無ければ止まったステップの名前と理由から欠けを 1 件補う（`plugins/ndf/src/ndf/progress/run_failed.py` の `failed_gaps`）。欠けを持たない古い記録も同じ規則で補う
-- プランの停止結果も、最後のステップの欠けを引き継ぎ、無ければ 1 件補う（`plugins/ndf/src/ndf/core/plan/runner.py` の `_stop_gaps`。2026-11-23 から）
+- プランの停止結果も、最後のステップの欠けを引き継ぎ、無ければ 1 件補う（`plugins/ndf/src/ndf/core/plan/runner.py` の `_stop_gaps`）。これは今の振る舞いの説明で、2026-11-23 のコミットから入っている（11.2.1 の直しより前から）
 - 2026-12-07 に `pytest plugins/ndf/tests/progress/test_incomplete_report.py plugins/ndf/tests/core/plan/test_steps.py` を流し、29 件が通った
 
 **実装のプランの受け入れ条件の確かめのステップで止まったときの形の誤り（#4592 のコメント）が、今のバージョンで起きないかは確かめていない。**（未確認: 手元の使い捨てのリポジトリで再現しようとしたが、確かめのコマンド `ndf loop acceptance check` は取得元のリポジトリと Issue を読むため、ブランチ戦略と取得元の無いリポジトリでは precondition で止まり、`incomplete` の経路まで届かなかった。）確かめのコマンドを単独で打つと欠けを正しく返すことは、コメントの書き手が確かめている。
@@ -64,7 +64,7 @@ $ ndf progress wait <ID>
 #4336 に書かれた手順（11.0.26 で必ず再現した）。
 
 1. 使い捨てのリポジトリと状態の保存先で `ndf progress new <名前> --mode standard --issues 3877 3908 4036` を打つ
-2. 作業の結果ファイルに `ndf contracts emit --tool worker --status stopped --cause work_stopped "<理由>"` を書く worker で、`ndf progress next` を打つ
+2. 作業の結果ファイルに `ndf contracts emit --tool worker --status stopped --cause work_stopped "<理由>"` を書く worker で、`ndf progress next` を打つ。ここで worker は、工程のステップとして `ndf progress next` が起動する、作業を 1 つ行って作業の結果ファイルを書く AI である（プランのステップではない）
 3. `ndf progress wait <ID>` を打つ。終了コード 2 で、標準出力は空、標準エラーに形の誤りの 1 行が出る。もう一度 `ndf progress next <ID>` を打っても同じになる
 
 ## 環境
@@ -102,12 +102,15 @@ $ ndf progress wait <ID>
 - [ ] 1. 工程のステップが停止理由 `incomplete` と欠け 2 件を返して止まると、`ndf progress wait` は停止理由 `incomplete` の結果 JSON を 1 行返し、その結果は結果 JSON のコントラクトの検査を通り、欠けの一覧にその 2 件が載る
       この条件を確かめるテスト（`plugins/ndf/tests/progress/test_incomplete_report.py` の `test_incomplete_with_gaps_carries_them`）は、2026-12-07 に 11.3.5 の main でファイルごと流して通った。この条件のために新しく実装するものは無い
 - [ ] 2. 1 と同じ止まりで `ndf progress next` も同じ結果を返し、次の手にやり直す（`retry`）・終える（`finish`）・取り消す（`cancel`）の 3 つが載る
+      この条件はまだ確かめていない。コードを読む限り 11.2.1 の直しで満たしているが、`next` のコマンドを通して縛るテストが無い。この要求の作業でテストを足して確かめる
 - [ ] 3. 欠けを書かずに `incomplete` で止まったステップ（worker が「できなかった」と書いた場合を含む）でも、待ちと次の手の結果はコントラクトの検査を通り、欠けの一覧に止まったステップの名前と理由の欠けが 1 件載る
       この条件を確かめるテスト（`plugins/ndf/tests/progress/test_incomplete_report.py` の `test_incomplete_without_gaps_gets_one_gap_for_the_stopped_step`）は、2026-12-07 に 11.3.5 の main でファイルごと流して通った。この条件のために新しく実装するものは無い
 - [ ] 4. `ndf progress show` の履歴の、工程を失敗にした記録に、ステップが返した欠けが載る
+      この条件はまだ確かめていない。コードを読む限り 11.2.1 の直しで満たしているが、`show` の履歴を縛るテストが無い。この要求の作業でテストを足して確かめる
 - [ ] 5. 欠けを持たない古い失敗の記録を読んでも、`ndf progress wait`・`next`・`show` は終了コード 2 で終わらず、3 と同じ 1 件の欠けを補った結果を返す
       この条件を確かめるテスト（`plugins/ndf/tests/progress/test_incomplete_report.py` の `test_an_old_event_without_gaps_is_filled_the_same_way`）は、2026-12-07 に 11.3.5 の main でファイルごと流して通った。この条件のために新しく実装するものは無い
 - [ ] 6. 実装のプランの受け入れ条件の確かめのステップ（`ndf loop acceptance check`）が、確認の記録の無い条件があるために `incomplete` で止まると、プランの停止結果と工程の `ndf progress wait` の結果の両方がコントラクトの検査を通り、欠けの一覧に記録の無い条件が 1 件ずつ載る
+      この条件はまだ確かめていない（「今の姿」の未確認）。この要求の作業でテストを足して確かめる
 - [ ] 7. 停止理由が `incomplete` でない失敗（例: `mvv_unresolved`）の結果には、欠けの一覧が載らない（退行しない）
       この条件を確かめるテスト（`plugins/ndf/tests/progress/test_incomplete_report.py` の `test_other_kinds_do_not_get_gaps`）は、2026-12-07 に 11.3.5 の main でファイルごと流して通った。この条件のために新しく実装するものは無い
 
@@ -118,7 +121,7 @@ $ ndf progress wait <ID>
 | 公開インタフェース | 変わらない（結果 JSON のコントラクトは今の形のまま。それに合う結果を返す） |
 | 深刻度（これまで） | 11.2.0 までは、`incomplete` で止まるたびに conductor が理由と次の手を読めず、履歴と会話の記録を手で読んでやり直す必要があった。並列開発計画では、レーンが動いているかを見分けられなかった。回避の手段は `ndf progress show` を読んで `ndf progress retry` を打つこと |
 | データ | 工程の失敗の記録に欠けの一覧が載る（11.2.1 から。記録の形の変更と移行は無い） |
-| 既存の振る舞い | 停止理由 `incomplete` で止まった工程とプランの結果は、11.2.1 で変わった。この要求の作業で新しく変わりうるのは、受け入れ条件 6 の確かめのステップで止まったときの結果だけである（テストが通れば変わらない） |
+| 既存の振る舞い | 停止理由 `incomplete` で止まった工程とプランの結果は、11.2.1 で変わった。この要求の作業で新しく変わりうるのは、受け入れ条件 6 の確かめのステップで止まったときの結果だけである。テストが通れば何も変わらない。テストが落ちたときは、欠けが途中で失われている経路を直すので、その経路で止まったときの結果に欠けが載るようになる（今はその結果が形の誤りになる） |
 
 ## 用語
 
@@ -131,6 +134,8 @@ $ ndf progress wait <ID>
 | 欠け | 結果 JSON の `gaps` の 1 件。出すはずだったのに出せなかった材料・記録を、種類・名前・理由で書く |
 | 停止理由 | 結果 JSON の `cause`。止まった原因の種類と説明 |
 | 結果 JSON | NDF のコマンドが返す 1 行の JSON。`status` と終了コードで読む |
+| 工程 | `ndf progress` が順に進める開発の段階（設計・実装・Pull Request・コードレビューなど） |
+| 工程のステップ | プランを持たない工程（ステップの列を持つプランの JSON を流さず、スクリプト・Skill・worker を直に流す工程。工程「Pull Request」など）の、その工程そのものの処理。受け入れ条件 1・2 の「工程のステップ」はこの意味で、プランのステップとは別である |
 | プラン | 工程の手順をステップの列として持つ JSON |
 | ステップ | プランの `steps` の 1 要素 |
 

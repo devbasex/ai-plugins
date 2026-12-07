@@ -56,7 +56,7 @@ plugins/ndf/
 | `_watch` | `plugins/ndf/src/ndf/core/plan/runner.py` | 変更 | `_watch(inv: Invocation, baseline: Optional[dict[str, Any]]) -> tuple[str, Any]` | 耐久ワークフローの終わり・待ちの目印に加え、見回りごとに `_observe` と `judge_children` を呼び、消えた子を見つけたら `("vanished", Vanish)` を返す |
 | `judge_children` | 同上 | 新設 | `judge_children(seen: Sequence[ChildSight], memo: Mapping[str, Streak], now: float, grace: float, finish_limit: float) -> tuple[Optional[Vanish], dict[str, Streak]]` | 観測と前の見回りまでの続き具合から、消えた子か保存の止まりを決め、次の見回りへ渡す続き具合を返す |
 | `_observe` | 同上 | 新設 | `_observe(inv: Invocation, cache: RecordCache) -> list[ChildSight]` | 自分が書いたこのホストの子の記録と、このプロセスの終わりを受けた印から観測を作る。記録は `steps/` の列挙と stat で変化を見て、変わった記録だけを読み直す。記録の無い印も観測に入れる |
-| `_settle_vanished` | 同上 | 新設 | `_settle_vanished(inv: Invocation, found: Vanish) -> dict[str, Any]` | 読み終えた結果を残し、取り消せなかった印を先に書き、応答の期限つきで耐久ワークフローを取り消し、結果に応じて印を消すか残し、停止結果を返す。回の結果として書くのは、印か取り消しのどちらかで次の回を守れるときだけ |
+| `_settle_vanished` | 同上 | 新設 | `_settle_vanished(inv: Invocation, found: Vanish) -> dict[str, Any]` | 終わりを受けた印（`FinishMark`）にある読み終えた結果を残し、取り消せなかった印（`steps/cancel-pending.json`）を先に書き、応答の期限つきで耐久ワークフローを取り消し、結果に応じて取り消せなかった印を消すか残し、停止結果を返す。回の結果として書くのは、取り消せなかった印か取り消しのどちらかで次の回を守れるときだけ |
 | `_vanished_result` | 同上 | 新設 | `_vanished_result(inv: Invocation, found: Vanish, cancelled: bool, kept: Optional[bool]) -> dict[str, Any]` | 消えた子・保存の止まりの `interrupted` の停止結果を組む（状態の保存先を読まない） |
 | `_cancel_leftover` | 同上 | 新設 | `_cancel_leftover(root: Path, state_dir: Path, url: Optional[str]) -> None` | 取り消せなかった印があれば取り消しを試み、取り消せたら印を消す。取り消せなければ `LeftoverRunning` を上げる |
 | `advance` | 同上 | 変更 | `advance(root: Path, inv: Invocation, reply: Optional[Reply], exit_with: Callable[[dict[str, Any]], None], url: Optional[str] = None) -> dict[str, Any]` | `durable.session` の `before` に `_cancel_leftover` を渡し、`LeftoverRunning` を `refused` の結果にする。`_watch` が `vanished` を返したら `_settle_vanished` の結果で `exit_with` を呼ぶ |
@@ -79,14 +79,14 @@ plugins/ndf/
   - 事後条件: 取り消しを確かめられたか、取り消せなかった印（`steps/cancel-pending.json`）を書けたときは、回の結果のファイル（`results/<run_id>.json`）に停止結果があり、回の記録が更新されている。印を書けず、取り消しも確かめられなかったときは、回の結果を書かない（下の順序）
   - 副作用: DBOS の取り消し・ファイルの書き込み（読み終えた結果・取り消せなかった印・回の結果・回の記録）
 
-`_settle_vanished` は、次の順に進める。取り消しを試す前に印を書くのは、取り消しの途中でプロセスが止まっても、次の `ndf plan next` が残った耐久ワークフローを照合できるようにするためである。
+`_settle_vanished` は、次の順に進める。ここで「印」は 2 つある。1 つは耐久ワークフローの流れが子の終わりを受けたときに残す「終わりを受けた印」（`FinishMark`。プロセスの中だけにある）で、もう 1 つは取り消しを確かめていない耐久ワークフローを指す「取り消せなかった印」（`steps/cancel-pending.json`）である。手順 2・4・5・6 で書く・消す・残すのは、取り消せなかった印だけである。取り消しを試す前に取り消せなかった印を書くのは、取り消しの途中でプロセスが止まっても、次の `ndf plan next` が残った耐久ワークフローを照合できるようにするためである。
 
-1. 印に読み終えた結果があれば、`steps.keep_outcome` で残す
+1. 終わりを受けた印に読み終えた結果があれば、`steps.keep_outcome` で残す
 2. 取り消せなかった印（`workflow_id`・`key`）を書く。この時点では「取り消しを確かめていない」の意味である
 3. `durable.cancel` を、応答の期限（`plan.step-finish` の `cancel`。10 秒）つきで呼ぶ
-4. 取り消しを確かめられたら、印を消す。消せなくても続ける（次の `next` の `_cancel_leftover` が、取り消し済みの流れに取り消しを打ち直して印を消す）
-5. 取り消しを確かめられなければ（偽・期限切れ）、印を残す
-6. 手順 2 で印を書けず、手順 3 でも取り消しを確かめられなかったときは、回を終えず（回の結果を書かず、回の記録も終わりにしない）、`exit_with` で抜ける。停止結果の説明に「耐久ワークフロー <識別子> の取り消しを確かめられず、記録も残せなかった。次の `next` はこの回を DBOS の回復で続ける」を足す。停止結果の `routes` の再試行のコマンドは、`_restart_of` でなく `_resume_same` で組む。今回と同じ開始点で、`--after` を付けない `next` である。下の「終わっていない回の続け方」のとおり、このコマンドは同じキーを選び、DBOS の起動の回復がこの回の流れを 1 つだけ続ける
+4. 取り消しを確かめられたら、取り消せなかった印を消す。消せなくても続ける（次の `next` の `_cancel_leftover` が、取り消し済みの流れに取り消しを打ち直して印を消す）
+5. 取り消しを確かめられなければ（偽・期限切れ）、取り消せなかった印を残す
+6. 手順 2 で取り消せなかった印を書けず、手順 3 でも取り消しを確かめられなかったときは、回を終えず（回の結果を書かず、回の記録も終わりにしない）、`exit_with` で抜ける。停止結果の説明に「耐久ワークフロー <識別子> の取り消しを確かめられず、記録も残せなかった。次の `next` はこの回を DBOS の回復で続ける」を足す。停止結果の `routes` の再試行のコマンドは、`_restart_of` でなく `_resume_same` で組む。今回と同じ開始点で、`--after` を付けない `next` である。下の「終わっていない回の続け方」のとおり、このコマンドは同じキーを選び、DBOS の起動の回復がこの回の流れを 1 つだけ続ける
 7. それ以外は、停止結果を回の結果として書き、`exit_with` で抜ける
 - `_cancel_leftover`
   - 事前条件: `durable.session` の `before`（キーのロックを取った後、DBOS の起動の前）から呼ぶ
@@ -182,7 +182,7 @@ plugins/ndf/
 | `judge_children` | `core/plan/wait_decide.py` の待ちの判定 | `grep -rn 'def ' plugins/ndf/src/ndf/core/plan/wait_decide.py` | 使えない。工程の待ちの判定で、子の記録を見ない |
 | `_observe` | `steps.running_steps` | `steps.py` を読んだ | 記録の読み方（`_read_record`）を共有する。`running_steps` は親で絞らず、別のホストの記録も数えるので、そのままは使えない |
 | `_settle_vanished` | `cli._exit_with`・`runner._finish` | `cli.py`・`runner.py` を読んだ | 抜け方は `exit_with` を使う。`_finish` は耐久ワークフローの結果を待つので使えない |
-| `_vanished_result` | `runner._restart_of`・`_run_item`・`_pr_items` | `runner.py` を読んだ | 使う（やり直しの `next` と items の先頭を今の停止結果と同じにする） |
+| `_vanished_result` | `runner._restart_of`・`_run_item`・`_pr_items` | `runner.py` を読んだ | 使う（やり直しの `next` と items の先頭を今の停止結果と同じにする）。ただし、`_settle_vanished` の手順 6（回の結果を書かずに抜ける回）だけは、やり直しの `next` を `_restart_of` でなく `_resume_same` で組む |
 | `_cancel_leftover` | `durable.cancel_before_launch`・`durable.session` の `before` | `durable.py` を読んだ | 使う。DBOS を起動せずに取り消す関数と、起動の前に打つ口がすでにある（#4575） |
 
 ### 単体テストの観点
@@ -222,7 +222,7 @@ plugins/ndf/
 
 `FinishMark` は `@dataclass(frozen=True)` で、`at: float`（`time.monotonic()`）・`pid: int`（終わった子の pid）・`outcome: Optional[dict[str, Any]]` を持つ。印は `(str(state_dir), step_id)` をキーにした辞書に置く。
 
-`prev` は、この回の 1 つ前の回の識別子である。`assemble` が前の回の記録（`run.json`）と違うキーを選んだときに、前の回の記録のキーから `durable.run_name` で求める。`--after` の有無にはよらない。`_restart_of` は、止まったステップが今回の開始点と違うと `--after` を付けずに途中のステップから始めるので、`--after` だけで前の回を決めると、その経路で保存した結果を使えないためである。`runner` は回の始めに回の記録へ `prev` を書き、耐久ステップへ渡す引数（`spec`）にも入れ、`StepContext.prev` として `steps.run` へ渡す。回復で流れ直しても回の記録から同じ値を読む。読み終えた結果は、保存の止まりで打ち切った回の直後の回（`prev` がその回）だけが使う。その後のやり直しは `prev` が違うので使わず、コマンドを打つ。ファイルを消せなかった場合も、同じ結果を返し続けない。
+`prev` は、この回の 1 つ前の回の識別子である。`assemble` が前の回の記録（`run.json`）と違うキーを選んだときに、前の回の記録のキーから `durable.run_name` で求める。`--after` の有無にはよらない。今の `_restart_of` は、止まったステップが今回の開始点と違うと `--after` を付けずに途中のステップから始める（この振る舞いは、この設計では変えない）。`--after` だけで前の回を決めると、その経路で保存した結果を使えないので、`--after` の有無によらずに決める。`runner` は回の始めに回の記録へ `prev` を書き、耐久ステップへ渡す引数（`spec`）にも入れ、`StepContext.prev` として `steps.run` へ渡す。回復で流れ直しても回の記録から同じ値を読む。読み終えた結果は、保存の止まりで打ち切った回の直後の回（`prev` がその回）だけが使う。その後のやり直しは `prev` が違うので使わず、コマンドを打つ。ファイルを消せなかった場合も、同じ結果を返し続けない。
 
 - `run`
   - 事後条件: 子の終わりを受けた後に戻ったときは、そのステップの印が残る（消すのは `runner._perform`）。子を起動する前に戻ったとき・例外で抜けたときは、印を付けていない
