@@ -14,7 +14,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/progress/repo_guard.py`（新設） | `repo_id`・`_without_userinfo`・`machine_repo` を移し、所属の照合 `ensure_same_repo` と、それを必要になった時点で 1 回だけ行う `lazy_affiliation`、所属が空の記録を ID のキーで確かめる `same_repo`、定数 `GUARDED` を置く |
+| `plugins/ndf/src/ndf/progress/repo_guard.py`（新設） | `repo_id`・`_without_userinfo`・`machine_repo` を移し、所属の照合 `ensure_same_repo` と、それを必要になった時点で 1 回だけ行う `lazy_affiliation`、所属が空の記録を親のステートマシンの記録の `repo` と ID のキーで確かめる `same_repo`、定数 `GUARDED` を置く |
 | `plugins/ndf/src/ndf/progress/command.py` | `repo_id` を `repo_guard` から読み直す。`with_store` が照合を呼ぶ。`_check_carry` が `same_repo` で写し元を照合し、断る文から識別を外す。`_prepare_new`・`_cmd_new`・`_cmd_toggle` が置き換え・照会の停止・有効に戻すときの値を扱う。`_cmd_new` は `--lookup-attempt` を受け、照会の一時的な失敗で待つ秒と次に打つコマンドを結果に載せる |
 | `plugins/ndf/src/ndf/progress/recover.py` | `machine_repo` を `repo_guard` から読み直す |
 | `plugins/ndf/src/ndf/core/issue_docs.py` | 本文の 1 行目からまとめた番号を読む `merged_issues` を足す |
@@ -61,9 +61,9 @@
 ### Task 3: 所属の照合を DB を開く共通の入口に置く
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/repo_guard.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/tests/progress/test_repo_guard.py`（新設）
-- **変更内容:** `ensure_same_repo`・`same_repo`・`lazy_affiliation`・`GUARDED` を置き、`with_store` が `next`・`work`・`finish`・`check`・`move-requirements` に、照合を最初に必要になった時点で 1 回だけ行う関数を渡す。照合を呼ぶのは要求の工程の出力を読む処理と移送だけで、ほかの工程の `next`・`work` では Git を起動しない（設計書の「GitHub を読む回数の上限」）。記録に `repo` が無いステートマシンは、ID のキーが一致すれば所属を確かめたとし、違えば `known` を偽にして通す。`_check_carry` も `same_repo` で照合し、断る文から両方の識別を外す
+- **変更内容:** `ensure_same_repo`・`same_repo`・`lazy_affiliation`・`GUARDED` を置き、`with_store` が `next`・`work`・`finish`・`check`・`move-requirements` に、照合を最初に必要になった時点で 1 回だけ行う関数を渡す。照合を呼ぶのは要求の工程の出力を読む処理と移送だけで、ほかの工程の `next`・`work` では Git を起動しない（設計書の「GitHub を読む回数の上限」）。記録に `repo` が無いステートマシンは、親のステートマシンの記録の `repo` が作業場所と一致し ID のキーも一致するときだけ所属を確かめたとし、ほか（キーの一致だけの場合を含む）は `known` を偽にして通す。`_check_carry` も `same_repo` で照合し、断る文から両方の識別を外す
 - **満たす受け入れ条件:** 無し（設計書の「処理の流れ」の所属の照合）
-- **進め方:** 違うリポジトリで 5 つの入口が本文とファイルを読む前に断るテストと、所属が空で ID のキーが一致する記録を通し `--carry` で引き継げるテスト、`--carry` の断る文に識別が出ないテストを書いて落とす → 照合を足して通す → 整理
+- **進め方:** 違うリポジトリで 5 つの入口が本文とファイルを読む前に断るテストと、所属が空で親の記録で確かめられる記録を通し `--carry` で引き継げるテスト、ID のキーだけが一致する記録を確かめたとしないテスト、`--carry` の断る文に識別が出ないテストを書いて落とす → 照合を足して通す → 整理
 
 ### Task 4: まとめの 1 行目の形と、Issue の書き手の照会
 
