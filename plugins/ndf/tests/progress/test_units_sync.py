@@ -561,17 +561,37 @@ def test_a_line_ending_change_after_the_stop_is_not_overwritten(world, tmp_path,
     assert (world.work / NEW_PLAN).read_bytes() == "# 前の実装計画\n".encode("utf-8")
 
 
-def test_a_line_ending_change_with_the_attributes_changed_after_the_stop_is_not_overwritten(world, tmp_path, monkeypatch):
-    # 同期の直前は CRLF で取り出していた。中断後に利用者が改行の変換をやめて LF で保存した文書は、今の設定で取り出す
-    # 前の中身と一致しても、同期の直前の中身と違うので上書きしない
-    _stopped_while_updating(world, tmp_path, monkeypatch, crlf=True)
-    _sh(world.work, "config", "core.autocrlf", "false")
-    (world.work / NEW_PLAN).write_bytes("# 前の実装計画\n".encode("utf-8"))
+def test_a_file_differing_from_the_record_is_not_overwritten_even_if_it_matches_the_old_blob(tmp_path, monkeypatch):
+    # 同期の直前は CRLF だった文書を、中断後に利用者が LF（前の blob と同じバイト列）で保存した。今の属性で取り出す前の中身と
+    # 一致し得ても、記録と違うので上書きしない（Git の取り出しとの比較は差し替え、一致しなかったことにする）
+    path = "issues/3/plan.md"
+    (tmp_path / "issues" / "3").mkdir(parents=True)
+    old = b"# old\n"
+    (tmp_path / path).write_bytes(old)
+    approved = {path: ("100644", "blob", units_sync._blob_id(b"# new\n", 40))}
+    before = {path: ("100644", "blob", units_sync._blob_id(old, 40))}
+    recorded = {path: units_sync._digest((b"# old\r\n", False))}
+    monkeypatch.setattr(units_sync, "_sort_converted", lambda s, out, found, approved: out.kept.extend(found))
 
-    out = _sync(world)
+    out = units_sync._sorted_paths(SimpleNamespace(root=tmp_path), [path], approved, before, recorded)
 
-    assert out["status"] == "stopped" and _kind(out) == "precondition", out
-    assert (world.work / NEW_PLAN).read_bytes() == "# 前の実装計画\n".encode("utf-8")
+    assert out.kept == [path] and not out.checkout
+
+
+def test_an_edit_saved_after_the_check_stops_before_moving_the_branch(tmp_path):
+    # 未コミットの変更が無いと確かめた後に利用者が保存した編集は、HEAD を進める前に見つけて止まり、上書きの根拠に記録しない
+    path = "issues/3/plan.md"
+    (tmp_path / "issues" / "3").mkdir(parents=True)
+    (tmp_path / path).write_bytes(b"# old\n")
+    s = SimpleNamespace(root=tmp_path)
+    checked = units_sync._worktree_digests(s, [path])
+    (tmp_path / path).write_bytes(b"# saved after the check\n")
+
+    with pytest.raises(units_sync._Stop) as stopped:
+        units_sync._unchanged_since_check(s, [path], checked)
+
+    assert stopped.value.kind == "precondition" and path in stopped.value.detail
+    assert units_sync._unchanged_since_check(s, [path], units_sync._worktree_digests(s, [path])) == units_sync._worktree_digests(s, [path])
 
 
 def test_a_file_with_the_approved_bytes_is_kept_as_it_is(world, tmp_path, monkeypatch):

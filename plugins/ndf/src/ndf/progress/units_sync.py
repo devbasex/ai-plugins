@@ -190,8 +190,8 @@ def _import_documents(st: store.Store, machine_id: str, cwd: Path, hub: Hub) -> 
     files = _documents(s)
     if not files:
         return "承認した HEAD に反映する文書が無い"
-    tip, local = _tip_after_checks(s, files, tip)
-    _commit(s, files, local)
+    tip, local, checked = _tip_after_checks(s, files, tip)
+    _commit(s, files, local, checked)
     return _push_documents(s, files, tip)
 
 
@@ -323,9 +323,14 @@ def _differing(s: _Sync, commit: str, files: Sequence[_Doc]) -> list[str]:
     return [doc.dest for doc in files if now.get(doc.dest) != approved.get(doc.source)]
 
 
-def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tuple[str, str]:
-    """ファイルを書き換える前に作業場所を確かめ、送り先の HEAD と手元の HEAD の SHA を返す。"""
+def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tuple[str, str, dict[str, list[Any]]]:
+    """ファイルを書き換える前に作業場所を確かめ、送り先の HEAD と手元の HEAD の SHA と、確かめる前の worktree の中身を返す。
+
+    worktree の中身は `git status` の前に読む。`_commit_moved` が HEAD を進める直前に読み直して同じなら、未コミットの変更が
+    無いと確かめた時点から変わっていない（確かめる前から後までの間の編集は、`git status` か読み直しのどちらかに現れる）。
+    """
     dests = [doc.dest for doc in files]
+    checked = _worktree_digests(s, dests)
     dirty = parse_status_z(s.git.run("status", "--porcelain", "-z", "--untracked-files=all", "--ignored", "--", *dests))
     # マージの途中かは、索引と worktree をそろえ直す（`_resume_moved`）前に確かめる（競合の解消を取り消さないため）
     if s.git.commit_or_none("MERGE_HEAD") is not None:
@@ -340,7 +345,7 @@ def _tip_after_checks(s: _Sync, files: Sequence[_Doc], tip: Optional[str]) -> tu
         raise _Stop("base_conflict", f"{s.branch} の側も変えていて、承認した中身と違う: {', '.join(conflicts)}")
     tip = tip if tip is not None else _tip(s)
     _check_outgoing(s, files, tip, local)
-    return tip, local
+    return tip, local, checked
 
 
 def _resume_moved(s: _Sync, files: Sequence[_Doc], local: str, dirty: Sequence[str]) -> bool:
@@ -476,6 +481,20 @@ def _worktree_digests(s: _Sync, paths: Sequence[str]) -> dict[str, list[Any]]:
     return digests
 
 
+def _unchanged_since_check(s: _Sync, paths: Sequence[str], checked: Mapping[str, Any]) -> dict[str, list[Any]]:
+    """worktree の `paths` を読み直し、未コミットの変更が無いと確かめる前に読んだ中身（`checked`）と同じならその中身を返す。
+
+    違えば、確かめた後に利用者が保存した編集なので、HEAD を進めずに止まる（上書きの根拠に記録しない）。
+    """
+    now = _worktree_digests(s, paths)
+    changed = sorted(path for path in set(now) | set(checked) if now.get(path) != checked.get(path))
+    if changed:
+        raise _Stop(
+            "precondition", f"同期を始めた後に {', '.join(changed)} が変わったので、反映しなかった。編集を終えてから同期をもう一度実行する"
+        )
+    return now
+
+
 def _digest(held: tuple[bytes, bool]) -> list[Any]:
     """ファイルの（中身, 実行ビット）を、記録に書ける形（JSON の配列）にする。"""
     return [hashlib.sha256(held[0]).hexdigest(), held[1]]
@@ -515,7 +534,7 @@ def _check_outgoing(s: _Sync, files: Sequence[_Doc], tip: str, head: str) -> Non
         raise _Stop("refused", "手元のコミットを公開できないので送らない: " + "; ".join(found))
 
 
-def _commit(s: _Sync, files: Sequence[_Doc], local: str) -> None:
+def _commit(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[str, Any]) -> None:
     """承認した HEAD の中身を、対象のファイルだけのコミットにする。コミットの直後に中断した再実行は、コミットしない。
 
     読み元と反映先が同じパスなら、これまでと同じく `checkout` と `commit` の 2 回で反映する。旧い形で承認した文書
@@ -525,7 +544,7 @@ def _commit(s: _Sync, files: Sequence[_Doc], local: str) -> None:
     made: Optional[str] = None
     if _differing(s, local, files):
         if any(doc.source != doc.dest for doc in files):
-            made = _commit_moved(s, files, local)
+            made = _commit_moved(s, files, local, checked)
         else:
             dests = [doc.dest for doc in files]
             s.git.checkout_paths(s.head, dests)
@@ -533,7 +552,7 @@ def _commit(s: _Sync, files: Sequence[_Doc], local: str) -> None:
     plan_files.write_json(s.saved, {"record_head": s.head, "commit": made or s.git.rev_parse("HEAD")})
 
 
-def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str) -> str:
+def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[str, Any]) -> str:
     """読み元の blob とモードを反映先のパスへ置いたコミットを、一時の索引で作り、手元のブランチ（`local` から）を進めて、その SHA を返す。
 
     違う文書だけを置き、利用者の索引とworktreeは対象のパス以外へ触れない。旧いパスが手元にあれば同じコミットで消す。
@@ -560,7 +579,7 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str) -> str:
     new = s.git.run("commit-tree", tree, "-p", head, "-m", _COMMIT_MESSAGE.format(head=s.head)).strip()
     # HEAD を進める前に記録する。中断した次の実行は、この記録があるときだけ索引と worktree をそろえ直す（`_resume_moved`）
     # worktree の中身も記録し、中断の後に変わっていないファイルだけを上書きする根拠にする
-    worktree = _worktree_digests(s, [doc.dest for doc in files])
+    worktree = _unchanged_since_check(s, [doc.dest for doc in files], checked)
     plan_files.write_json(s.saved, {"record_head": s.head, "pending": {"from": head, "to": new, "worktree": worktree}})
     s.git.run("update-ref", "-m", "承認した文書を反映する", "HEAD", new, head)
     # 利用者の索引とworktreeは、対象のパスだけを新しいコミットの中身にそろえる。ここで中断しても、次の実行の
