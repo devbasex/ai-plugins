@@ -91,7 +91,7 @@ conductor は `ok` を見て行を終えたと判断し、目標を達成した�
 | 対象 | 影響 |
 | --- | --- |
 | 公開インタフェース | 変わる。`ndf lanes row end`・`ndf lanes row resumed` が、行の見つからない ID で `ok` の代わりに `stopped` を返す。正しい ID での返りは変わらない |
-| 重さ | 引数を取り違えた conductor が行を終えたと思い込み、行が実行中のまま残る。同時実行数のスロットが空かず、起動待ちのレーンが「レーンが止まった」の知らせまで始まらない。回避は、オーガナイザーが知らせを受けて正しい ID で実行し直すこと |
+| 重さ | これまで、引数を取り違えた conductor が行を終えたと思い込み、行が実行中のまま残った。同時実行数のスロットが空かず、起動待ちのレーンが「レーンが止まった」の知らせまで始まらなかった。これまでの回避は、オーガナイザーが知らせを受けて正しい ID で実行し直すことだった。この変更の後は、取り違えた ID をコマンドが `stopped` で断るので、conductor がその場で正しい ID で打ち直せる |
 | データ | 変わらない |
 | 既存の振る舞い | 正しい ID での行の終わり・冪等な再実行・工程の内部からの呼び出しは変わらない |
 
@@ -120,7 +120,7 @@ conductor は `ok` を見て行を終えたと判断し、目標を達成した�
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress -q -n 4 -k "row_end or row_resumed"`（条件 1〜7） |
+| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress/test_plan.py plugins/ndf/tests/progress/gate/test_gate_answer.py -q -n 4`（条件 1〜7。条件 1〜6 は `test_plan.py`、条件 7 は `gate/test_gate_answer.py` が確かめる。2026-12-07 に、条件 5・6 を足す `test_cli_row_start_resumed_end_by_sprint` と条件 7 のテストが `-k "row_end or row_resumed"` で選ばれないため、`-k` をやめて 2 つのファイルを丸ごと選ぶ形に改めた） |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 
 ## 起票者の推定
