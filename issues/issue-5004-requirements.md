@@ -118,7 +118,8 @@ NDF 11.0.61、Claude Code、Linux 7.0。今のコード（11.3.5 の main）も�
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/core/plan plugins/ndf/tests/process_group plugins/ndf/tests/core/test_worker_outcome.py -q -n 4`（`claude` の代わりに、別のセッションで子を持つ短いコマンドを起動する。上限は短い値にして実際の待ちを入れない） |
+| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/core/plan plugins/ndf/tests/process_group plugins/ndf/tests/core/test_worker_launch.py -q -n 4`（子のプロセスは起動せず、本物の時間も待たない。子の起動・時計・プロセスの一覧・シグナルの送信をテストの中で差し替え、止める判定と止める順序を確かめる。2026-12-07 の設計のレビューで、短いコマンドを起動する形から変えた） |
+| 実プロセスでの確認 | 別のセッションの孫まで OS のシグナルで止まることは、下の手動確認で確かめる |
 | 静的解析・型検査 | `bash scripts/check-lint.sh` |
 | 手動確認 | リリース後に、上限を短くしたプランで worker のステップを打ち切り、`ps -o pid,ppid,sid,args` にその worker の `claude -p` が残らないことを conductor が見る |
 
