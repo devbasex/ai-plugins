@@ -18,6 +18,7 @@ from ndf.progress.lane.types import (
     LANE_ROW_ENDED,
     LIFT_RULE,
     MERGE_FILES_SET,
+    MOVED,
     ORDER_RULE,
     PENDING,
     PLAN_ROW,
@@ -62,14 +63,14 @@ def _spec(name: str, body: Mapping[str, Any]) -> LaneSpec:
 
 
 def _default_after(pairs: tuple[DefaultAfter, ...], body: Mapping[str, Any], after: tuple[str, ...]) -> tuple[DefaultAfter, ...]:
-    """`lane_changed`（中身 `body`）の後に持つ、既定の順序が足した組（#5298 の受け入れ条件 7）。`after` は変えた後の値。
+    """`after` を書いた `lane_changed`（中身 `body`）の後に持つ、既定の順序が足した組（#5298 の受け入れ条件 7）。`after` は変えた後の値。
 
-    オーガナイザー（`rule` なし）が `after` を書いたら、そのレーンの組をすべて手放す。触る場所だけの変更では変えない。
-    既定の順序は `ref` の組を足し（`ref` と `row` を持たない前の形は追わない）、外した変更は `ref` の組を消す。
-    `after` に無い `ref` の組は持たない（不変条件 I38）。
+    オーガナイザー（`rule` も `MOVED` もなし）が `after` を書いたら、そのレーンの組をすべて手放す。`lane add --replace` の
+    付け替え（`MOVED` あり）は組を残す。既定の順序は `ref` の組を足し（`ref` と `row` を持たない前の形は追わない）、
+    外した変更は `ref` の組を消す。`after` に無い `ref` の組は持たない（不変条件 I38）。
     """
     rule = body.get("rule")
-    if rule is None and "after" in body:
+    if rule is None and MOVED not in body:
         return ()
     if rule == ORDER_RULE and "ref" in body and "row" in body:
         pairs = (*pairs, DefaultAfter(body["row"], body["ref"]))
@@ -79,9 +80,11 @@ def _default_after(pairs: tuple[DefaultAfter, ...], body: Mapping[str, Any], aft
 
 
 def _changed_spec(spec: LaneSpec, body: Mapping[str, Any]) -> LaneSpec:
-    changes = {k: (tuple(v) if isinstance(v, list) else v) for k, v in body.items() if k in ("touches", "after")}
-    changed = replace(spec, **changes)
-    return replace(changed, default_after=_default_after(spec.default_after, body, changed.after))
+    """`lane_changed` を当てたレーン。組の記録は `after` を書いた変更でだけ求め直し、触る場所だけの変更ではそのまま持つ。"""
+    changes: dict[str, Any] = {k: tuple(body[k]) for k in ("touches", "after") if k in body}
+    if "after" in changes:
+        changes["default_after"] = _default_after(spec.default_after, body, changes["after"])
+    return replace(spec, **changes)
 
 
 def _plan_base(machine_id: str, body: Mapping[str, Any], state: str, repo: Optional[str] = None) -> PlanView:

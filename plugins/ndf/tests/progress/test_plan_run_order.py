@@ -1,6 +1,7 @@
 """触る場所の重なりの知らせに既定の順序を付ける（#4304 の決定 10）。
 
-判断（`run_decide`）は DB を使わずに確かめる。`run_order.write_order` は `opened`（SQLite と PostgreSQL）で確かめる。
+判断（`run_decide`）は DB を使わずに確かめる。`run_order.write_order` は `opened`（SQLite と PostgreSQL）で確かめ、足した `after` の
+組の記録（#5298）の分岐は `lite`（SQLite だけ）と畳み込みの単体で確かめる。
 重なりの知らせ（`touches_overlap`）を開く実装は #4295 が持つので、知らせの中身（`lanes`・`rows`・`reorderable`）を直接与える。
 """
 
@@ -228,6 +229,14 @@ def test_5298_a_request_closed_by_the_organizer_has_no_rule(opened):
 # --- 足した after の組の記録（#5298 の受け入れ条件 7・不変条件 I38） -------------------------------------------
 
 
+@pytest.fixture
+def lite(root):
+    """SQLite だけのステートマシンの DB。組の記録はイベントの中身と畳み込みの分岐で、両 DB に共通する書き込みと読み直しは
+    `test_4304_write_order_adds_the_after_with_the_rule_and_closes_the_notice` が確かめる（PostgreSQL の DB を作らない）。"""
+    with store.open_store(store.default_url(root), root) as st:
+        yield st
+
+
 def _ordered(st):
     """既定の順序が、レーン b に `a/r1` の待ちを足した計画。"""
     pid = _create(st, _two())
@@ -248,35 +257,35 @@ def _set(st, pid, name, changes):
     [{"after": ["a/r1"]}, {"after": []}, {"after": ["a/r1"], "touches": ["src/b/y"]}],
     ids=["same-after", "empty-after", "after-and-touches"],
 )
-def test_5298_7_a_set_that_writes_the_after_drops_the_recorded_pairs(opened, changes):
-    pid = _ordered(opened)
-    spec = _set(opened, pid, "b", changes)
+def test_5298_7_a_set_that_writes_the_after_drops_the_recorded_pairs(lite, changes):
+    pid = _ordered(lite)
+    spec = _set(lite, pid, "b", changes)
     # オーガナイザーが書いた after は、自動で外す対象の組に残らない
     assert spec.after == tuple(changes["after"]) and spec.default_after == ()
 
 
-def test_5298_7_a_set_of_touches_only_keeps_the_recorded_pairs(opened):
-    pid = _ordered(opened)
-    spec = _set(opened, pid, "b", {"touches": ["src/b/y"]})
+def test_5298_7_a_set_of_touches_only_keeps_the_recorded_pairs(lite):
+    pid = _ordered(lite)
+    spec = _set(lite, pid, "b", {"touches": ["src/b/y"]})
     assert spec.after == ("a/r1",) and spec.default_after == (DefaultAfter("r1", "a/r1"),)
 
 
-def test_5298_7_an_after_the_organizer_wrote_first_is_not_recorded_as_a_default_order(opened):
-    pid = _create(opened, _two())
-    key = _notice(opened, pid, ["a", "b"])
+def test_5298_7_an_after_the_organizer_wrote_first_is_not_recorded_as_a_default_order(lite):
+    pid = _create(lite, _two())
+    key = _notice(lite, pid, ["a", "b"])
     # 知らせが開いてから順序を付けるまでの間に、オーガナイザーが同じ待ちを書いた
-    _set(opened, pid, "b", {"after": ["a/r1"]})
-    with store.transaction(opened) as conn:
+    _set(lite, pid, "b", {"after": ["a/r1"]})
+    with store.transaction(lite) as conn:
         assert run_order.write_order(conn, pid, key) == {"closed": True, "rule": "ordered", "lane": "b", "after": "a/r1"}
-    view, drafts = _read(opened, pid)
+    view, drafts = _read(lite, pid)
     assert view.requests[key].closed is not None and view.requests[key].closed_rule == "ordered"
     assert view.lanes["b"].after == ("a/r1",) and view.lanes["b"].default_after == ()
     assert [d.actor for d in drafts if d.kind == "lane_changed"] == ["organizer"]
 
 
 @pytest.mark.parametrize("lanes", [["a", "b"], ["b", "a"]])
-def test_5298_the_recorded_pair_has_the_row_of_the_lane_put_later(opened, lanes):
-    pid = _create(opened, _doc(_decl("a", [[1]]), _decl("b", [[2], [3]], touches=("src/b",))))
+def test_5298_the_recorded_pair_has_the_row_of_the_lane_put_later(lite, lanes):
+    pid = _create(lite, _doc(_decl("a", [[1]]), _decl("b", [[2], [3]], touches=("src/b",))))
     rows = {"a": "r1", "b": "r2"}
     body = {
         "kind": rules.TOUCHES_OVERLAP,
@@ -285,11 +294,11 @@ def test_5298_the_recorded_pair_has_the_row_of_the_lane_put_later(opened, lanes)
         "design_files": ["src/a/x.py"],
         "reorderable": ["b"],
     }
-    with store.transaction(opened) as conn:
+    with store.transaction(lite) as conn:
         key = plan.open_request(conn, pid, body, "触る場所が重なった", "workflow")
-    with store.transaction(opened) as conn:
+    with store.transaction(lite) as conn:
         run_order.write_order(conn, pid, key)
-    view, _ = _read(opened, pid)
+    view, _ = _read(lite, pid)
     assert view.lanes["b"].default_after == (DefaultAfter("r2", "a/r1"),)
 
 
@@ -312,6 +321,14 @@ def test_5298_i38_the_fold_keeps_only_the_pairs_that_are_still_in_the_after():
     assert lifted.after == ("b/r1",) and lifted.default_after == (DefaultAfter("r2", "b/r1"),)
     # after から外れた組は、どの変更の後でも持たない
     assert _changed(both, _order_body("d/r1", ["b/r1", "d/r1"])).default_after == (DefaultAfter("r2", "b/r1"), DefaultAfter("r1", "d/r1"))
+
+
+def test_5298_7_moving_a_row_keeps_the_pairs_the_move_does_not_touch():
+    spec = lane.LaneSpec("b", "p-b", "sprint", ("src/b",))
+    ordered = _changed(spec, _order_body("x/r1", ["x/r1"]), _order_body("a/r1", ["x/r1", "a/r1"], row="r2"))
+    # `lane add --replace` が x/r1 を y/r1 へ付け替えても、付け替えに関係しない a/r1 の組は残る
+    moved = _changed(ordered, {"after": ["y/r1", "a/r1"], "moved": "x/r1"})
+    assert moved.after == ("y/r1", "a/r1") and moved.default_after == (DefaultAfter("r2", "a/r1"),)
 
 
 def test_5298_i38_a_default_order_recorded_without_ref_and_row_is_not_tracked():
