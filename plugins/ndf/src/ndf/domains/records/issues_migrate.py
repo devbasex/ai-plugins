@@ -606,36 +606,46 @@ def _worktree_step(root: Path, git: Git, record: MigrateRecord, index: tuple[set
         _swap_index(git, [(m.target, m.source) for m, _ in refused])
     left += refused
     kept = issues_refs.reflect_worktree(root, git, (record.renamed, record.commit), _rewrites(record, step.skip), step.relink)
-    moved, stayed = _move_untracked(root, git, record.untracked, step)
+    got = _move_untracked(root, git, record.untracked, step)
+    moved, stayed = got.moved, got.left
     done = _drop_pairs(record, {m.source for m, _ in left}, issues_decide.DONE)
-    done = dataclasses.replace(done, untracked=tuple(moved), history=_history_after(git, done, moved))
+    if got.pending:
+        # 移せなかった組に依存する書き換えを戻せずに止めた。段階を `branched` のまま残し、次の実行で同じ組を続ける
+        done = dataclasses.replace(done, stage=issues_decide.BRANCHED, untracked=(*moved, *got.pending))
+    else:
+        done = dataclasses.replace(done, untracked=tuple(moved))
+    done = dataclasses.replace(done, history=_history_after(git, done, moved))
     _save_record(root, done)
     return [{"path": m.source, "target": m.target, "reason": reason} for m, reason in left] + kept + stayed
 
 
-def _move_untracked(root: Path, git: Git, moves: Sequence[UntrackedMove], step: _Step) -> tuple[list[UntrackedMove], list[dict[str, Any]]]:
-    """追跡していない文書を、書く直前に今の承認を確かめてから移し、移し終えた行を記録する。（移した組, 残した行）を返す。
+def _move_untracked(root: Path, git: Git, moves: Sequence[UntrackedMove], step: _Step) -> issues_untracked.Outcome:
+    """追跡していない文書を、書く直前に今の承認を確かめてから移し、移し終えた行を記録する。
 
     承認は、行の拒否の記録と排他した中で読み直す（`approvals.hold`。呼び手が既に排他していれば `confirmed`）。承認が取り消された・
-    拒否された組は動かさずに `awaiting_approval` で残し、前の実行がインデックスだけを付け替えていれば元のパスへ戻す。"""
+    拒否された組は動かさずに `awaiting_approval` で残し、前の実行がインデックスだけを付け替えていれば元のパスへ戻す。前の承認で
+    両方の版を移し終えた組は、承認が後で取り消されても片方の版だけを戻さず、移し終えた組として扱う。"""
     if not moves:
-        return [], []
+        return issues_untracked.Outcome([], [], [])
     refs = [m.approval for m in moves if m.approval is not None]
     holding = contextlib.nullcontext(step.confirmed) if step.confirmed is not None else step.approvals.hold(root, refs)
     with holding as ok:
         allowed = [m for m in moves if m.approval is not None and m.approval in ok]
         denied = [m for m in moves if m.approval is None or m.approval not in ok]
+        settled = issues_untracked.finished(root, git, denied) if denied else []
+        denied = [m for m in denied if m not in settled]
         issues_untracked.revert_entries(git, denied, _publish_index)
-        moved, stayed = issues_untracked.move_approved(
+        got = issues_untracked.move_approved(
             root,
             git,
             allowed,
             publish=_publish_index,
             move_file=lambda a, b, sha: _move_untracked_file(root, a, b, sha),
-            move_back=lambda a, b: _move_untracked_back(root, a, b),
+            move_back=lambda a, b, sha: _move_untracked_back(root, a, b, sha),
         )
-        step.approvals.consume(root, [m.approval for m in moved if m.approval is not None])
-    return moved, stayed + [{"path": m.source, "target": m.target, "reason": "awaiting_approval"} for m in denied]
+        step.approvals.consume(root, [m.approval for m in got.moved if m.approval is not None])
+    rows = [{"path": m.source, "target": m.target, "reason": "awaiting_approval"} for m in denied]
+    return issues_untracked.Outcome([*settled, *got.moved], got.left + rows, got.pending)
 
 
 def _history_after(git: Git, record: MigrateRecord, moved: Sequence[UntrackedMove]) -> tuple[tuple[str, str, str], ...]:
@@ -691,15 +701,27 @@ def _move_untracked_file(root: Path, source: str, target: str, expected: Optiona
         raise
 
 
-def _move_untracked_back(root: Path, source: str, target: str) -> bool:
-    """同じ実行で移した追跡していない文書を、上書きしない名前の変更で旧いパスへ戻す。戻せば真（旧いパスが塞がっていれば偽）。"""
+def _move_untracked_back(root: Path, source: str, target: str, expected: Optional[str]) -> bool:
+    """移した追跡していない文書を、上書きしない名前の変更で旧いパスへ戻す。戻せば真。
+
+    戻す直前に、ディレクトリの記述子から開いた移し先が承認した版（SHA-256 が `expected`）の通常のファイルかを照らし、その
+    （デバイス, i ノード）のファイルが旧いパスへ移ったかを戻した後に照らす。移し先で利用者が差し替えた・編集したファイルは戻さない
+    （偽）。戻した後に違えば、移し先へ移し直して偽を返す。旧いパスが塞がっていれば偽。"""
+    name, new = posixpath.basename(source), posixpath.basename(target)
     try:
         with _issues_dir(root) as issues, contextlib.ExitStack() as stack:
             folder = _open_issue_dir(issues, stack, _folder(target), create=False)
             if folder is None:
                 return False
-            rename_noreplace(folder, posixpath.basename(target), issues, posixpath.basename(source))
-            return True
+            mine = _approved_leaf(folder, new, expected)
+            if mine is None:
+                return False
+            rename_noreplace(folder, new, issues, name)
+            if _approved_leaf(issues, name, expected) == mine:
+                return True
+            with contextlib.suppress(FileExistsError):  # 戻した後に違う（照らした後に差し替えられた）ものは移し先へ返す
+                rename_noreplace(issues, name, folder, new)
+            return False
     except (FileExistsError, FileNotFoundError, NoReplaceUnsupported):  # noqa: NDF401 ファイル: 戻せない組は移した先に残し、呼び手が残す行にする
         return False
 
@@ -843,7 +865,11 @@ def _run_migrate(
             return _resume_report(root, record, resumed_left)
         # 追跡していない文書を先に移す段階で止まっていた。移し終えた文書を指す参照を直すコミットの段階へ続ける
         record = _load_record(root)
+        if record is not None and record.stage != issues_decide.DONE:
+            return _migrate_report(root, [], resumed_left)  # 移せなかった組に依存する書き換えが残った。次の実行で続ける
         carried = record.untracked if record is not None else ()
+    # 引き渡すのは、今も移し終えたままの組だけ（中断の間に移し元を作り直した・移し先を消した・編集した組のリンクを書き換えない）
+    carried = tuple(issues_untracked.still_moved(root, git, carried))
     run = _Run(root, head, ref, in_main, approvals)
     with contextlib.ExitStack() as stack:
         target = Target(root, head, in_main, with_settings)
@@ -860,17 +886,18 @@ def _run_migrate(
         if batch.settings.write is not None:
             left += issues_refs.write_settings(root, git, batch.settings, _publish_index)
         moved, left = _build_and_apply(run, batch, left, carried)
-        return _migrate_report(root, [*map(_as_move, carried), *moved], left)
+        return _migrate_report(root, moved, left)
 
 
 def _move_untracked_first(
     run: _Run, batch: Batch, left: list[dict[str, Any]], carried: Sequence[UntrackedMove]
-) -> tuple[list[UntrackedMove], tuple[tuple[str, str, str], ...]]:
+) -> Optional[tuple[list[UntrackedMove], tuple[tuple[str, str, str], ...]]]:
     """承認済みの追跡していない文書を、コミットを作る前に移す（記録の段階は `branched`、コミットは元の `HEAD` のまま）。
     （移し終えた組, 移し終えた後の履歴）を返し、移せなかった行を `left` へ足す。承認は呼び手が排他して確かめ済みである。
+    移せなかった組に依存する書き換えが残り、次の実行で続けるときは None（参照を直すコミットを作らない）。
 
-    移し終えた記録には、前の実行が先に移した文書（`carried`）も残す（参照を直すコミットを作り終える前に止まっても、次の実行が
-    引き渡せるように）。"""
+    前の実行が先に移した文書（`carried`）は、新しい組を移し始める前の記録に一緒に書く（新しい組の途中で止まっても、次の実行が
+    引き渡せるように）。`carried` は両方の版を移し終えているので、移す処理では移し終えた組としてそのまま残る。"""
     first = MigrateRecord(
         run.head,
         run.head,
@@ -880,17 +907,17 @@ def _move_untracked_first(
         root=str(run.root),
         ref=run.ref,
         renamed=run.head,
-        untracked=batch.untracked,
+        untracked=(*carried, *batch.untracked),
         history=batch.history,
     )
     _save_record(run.root, first)
-    confirmed = frozenset(u.approval for u in batch.untracked if u.approval is not None)
+    confirmed = frozenset(u.approval for u in (*carried, *batch.untracked) if u.approval is not None)
     left += apply_moves(run.root, first, ("worktree",), run.approvals, confirmed=confirmed)
     done = _load_record(run.root)
     if done is None:
         return [], batch.history
-    if carried:
-        _save_record(run.root, dataclasses.replace(done, untracked=(*carried, *done.untracked)))
+    if done.stage != issues_decide.DONE:
+        return None
     return list(done.untracked), done.history
 
 
@@ -921,9 +948,12 @@ def _build_and_apply(
         )
         _save_record(root, stopped)
         return [], [*left, *({"path": m.source, "target": m.target, "reason": NOREPLACE_UNSUPPORTED} for m in (*ready, *batch.untracked))]
-    moved, history = _move_untracked_first(run, batch, left, carried) if batch.untracked else ([], batch.history)
-    extra = batch.extra + tuple(MovedFile(u.source, u.target, str(u.digest)) for u in (*carried, *moved))
-    linked = tuple((u.source, u.target) for u in (*carried, *moved))
+    first = _move_untracked_first(run, batch, left, carried) if batch.untracked else (list(carried), batch.history)
+    if first is None:
+        return [], left
+    moved, history = first  # 前の実行が先に移した文書を含む
+    extra = batch.extra + tuple(MovedFile(u.source, u.target, str(u.digest)) for u in moved)
+    linked = tuple((u.source, u.target) for u in moved)
     pairs = [(m.source, m.target) for m in ready]
     renamed, commit, rewrites = head, head, {}
     if not run.in_main:
