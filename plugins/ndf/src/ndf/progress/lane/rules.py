@@ -453,15 +453,21 @@ def _id_pair_errors(
     結果を当てるのは同じリポジトリのレーンの組だけで、別のリポジトリの組は走査しない。
     マージで解ける重なりを除くのは、リポジトリが決まるここである（共有の比較の結果から先に落とすと、同じパスを定義した
     別のリポジトリの組でも重なりが消える。#5298）。除いた後に重なりが残らなければ誤りにしない。
+    一覧が空か計画の外のリポジトリでは何も除かないので、判定を打たず、除かない表示を組 (x, y) につき 1 回だけ作って共有する。
     """
     found = []
+    whole: Optional[list[str]] = None
     for repo, firsts in index.holders[x].items():
         if repo not in index.holders[y]:
             continue
-        left = [(a, b) for a, b in pairs if not merge_solvable(view.merge_files, a, b, repo == view.repo)]
-        if not left:
-            continue
-        hits = _touch_hits(left)
+        if view.merge_files.spec is None or repo != view.repo:
+            whole = _touch_hits(pairs) if whole is None else whole
+            hits = whole
+        else:
+            left = [(a, b) for a, b in pairs if not merge_solvable(view.merge_files, a, b, True)]
+            if not left:
+                continue
+            hits = _touch_hits(left)
         for first, second in itertools.product(firsts, index.holders[y][repo]):
             if first[0] < second[0]:
                 found.extend(_lane_pair_errors(index, first, second, hits))
