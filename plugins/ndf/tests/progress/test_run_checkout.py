@@ -124,6 +124,20 @@ def test_next_does_not_write_the_checkout_id_on_a_shared_store(repo, env, capsys
         assert _checkout_of(st, tid) is None
 
 
+@pytest.mark.parametrize("outside", [False, True])
+def test_next_does_not_write_the_checkout_id_from_a_place_that_is_not_the_store_checkout(repo, env, tid, default_store, tmp_path, outside):
+    """保存先が動かしている場所のチェックアウトのものでなければ書き足さない（別の clone と、Git の外）。"""
+    other = tmp_path / "other"
+    other.mkdir()
+    if not outside:
+        git_sandbox.sh(other, "init", "-q", "-b", "main")
+    _drop_checkout(default_store, tid)
+
+    run.advance(default_store, tid, other, env.env)
+
+    assert _checkout_of(default_store, tid) is None
+
+
 def test_propose_passes_the_precondition_after_next_wrote_the_checkout_id(repo, env, tid, default_store):
     _drop_checkout(default_store, tid)
     rel = "issues/7/memo.md"

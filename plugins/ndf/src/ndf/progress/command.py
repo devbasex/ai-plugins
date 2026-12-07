@@ -488,6 +488,11 @@ def note_checkout(st: store.Store, machine_id: str, cwd: Path) -> None:
     根拠にしない。記録の形は作成（`_prepare_new`）と同じ文脈のキーで、どの工程にも属さない出力として書く。"""
     if not st.url == store.default_url(st.root) == f"{durable.SQLITE_PREFIX}{st.root / store.DB_NAME}":
         return
+    try:  # 保存先が `cwd` のチェックアウトのものでなければ（別の clone・Git の外）、`cwd` の識別はこのスプリントの根拠にならない
+        if places.resolve(places.STATE, cwd) != st.root:
+            return
+    except places.PlaceError:
+        return
 
     def write(conn: Any) -> list[int]:
         current = read_current(conn, machine_id)
