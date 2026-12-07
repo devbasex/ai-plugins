@@ -69,7 +69,7 @@ graph LR
 この設計の後は、次のようになる。
 
 - 既定のレビューの起動は、台本（`REVIEW_WITH_PR`）を使わず、`ndf cross-review run ... --branch <ブランチ> --pr-base <マージ先>` を直接打つ。既定のリファクタリングの起動の台本（`REFACTOR_WITH_PR`）は、範囲を `git diff` で求める役目だけを残し、`gh` を打たずに `--pr-base <マージ先>` を渡す
-- マージ先は、起動を組む側が、そのレビューを呼び出した工程のステップから PR の種類を決め、ブランチ戦略から求めて渡す（決定 2）。設計の工程のレビューは設計 PR（`doc`）、それ以外はスプリントの PR（`sprint`）のマージ先を使う
+- マージ先は、起動を組む側が、そのプランの差し込み `base` を `--pr-base` に渡す（決定 2）。`base` は、同じ工程で PR を作る共通ステップ `pr` が `gh pr create --base` に渡す値と同じなので、PR を作る先と探す先が 1 つの値から決まる
 - PR が無いときの案内は、PR を選ぶのに使ったのと同じブランチとマージ先を示し、「<ブランチ> から <マージ先> への PR を作ってから打ち直す」と書く。案内と選択が同じ値から決まるので、選べなかった PR と違う種類の PR を作るよう案内することが無い
 - 2 つのコマンドの止まり方を、どちらも `precondition` の結果 JSON と終了コード 3 にそろえる
 - 前のバージョンで組んで保存した既定の起動も、打ち直しのときに今の既定の起動に組み直す（決定 5）
@@ -118,18 +118,20 @@ graph LR
 - 比べた候補: LIB1 / LIB2（外部の調査）と、既存の部品
 - 根拠: Value 3「同じ手順は毎回同じ結果になる」・Value 7「不具合が根本原因から直される」・Value 11「重複と冗長が無い」（MVV バージョン 11）
 
-### 決定 2: 同じテンプレートを使う設計のレビューと文書のレビューがそれぞれ正しい PR を選ぶよう、PR の種類は呼び出した工程のステップから決める
+### 決定 2: PR を作る先と探す先がずれないよう、`--pr-base` は PR を作るステップと同じ差し込み `base` から決める
 
 - 質問: 絞り込むマージ先を、どの値から決めるか
-- 選んだ案: 起動を組む側が、レビューを呼び出した工程のステップの定義（[stages.py の `StepDef.subject`](../plugins/ndf/src/ndf/progress/stages.py)）から PR の種類を決め、ブランチ戦略の `pr_target` でマージ先のブランチ名を求めて `--pr-base` に渡す。起動を組む側は、`review_launch` を呼ぶ側と `refactor_launch` を呼ぶ側である。PR の種類は次のとおりにする
-  - 設計 PR（`doc`）: 設計の工程のレビュー（[design.json](../plugins/ndf/contracts/workflow/stages/design.json) の `design-review`。`subject: design`）と、テンプレート `design` のプランの中のレビュー
-  - スプリントの PR（`sprint`）: それ以外のすべて。文書だけを変える `documentation` モードの文書の工程のレビュー（[document-review.json](../plugins/ndf/contracts/workflow/stages/document-review.json) の `docs-review`。`subject: docs`）、`cross-review`・`check`・`cross-refactoring`
-- テンプレート名で決めない理由: テンプレート `document-review` は、設計の工程の `design-review` と、文書の工程の `docs-review` の両方から呼ばれる。文書の工程では、直前のステップ `docs-pr` が `pr` プランでスプリントの PR（マージ先は `sprint`）を作り、その PR をレビューする。テンプレート名で一律に `doc` にすると、設定 `sprint.doc_prs` が `sprint` のプロジェクトでは設計 PR のマージ先がスプリントブランチになり、文書の工程が作ったばかりのスプリントの PR を見つけられずに `precondition` で止まる
+- 選んだ案: 既定のレビューとリファクタリングの起動を組む側（[route/\_\_init\_\_.py の `_review_value`](../plugins/ndf/src/ndf/core/route/__init__.py) と `refactor_launch` を呼ぶ側）が、そのプランの差し込み `base` を、リモート名を付けないブランチ名のまま `--pr-base` に渡す。`base` が差し込みに無いテンプレートでは、今の `_review_value` と同じく `default_base`（ブランチ戦略のスプリントの PR のマージ先）で補う。PR の種類をテンプレート名や工程のステップから別に求めることはしない
+- 理由: レビューする PR は、どれも共通ステップ `pr`（[pr.json](../plugins/ndf/contracts/templates/pr.json) と [steps.json](../plugins/ndf/contracts/templates/parts/steps.json)）が `gh pr create --base {{base}}` で作る。その `base` は、プランを組むときに `route.derived_locally` が補う。差し込みが無ければ `default_base`、つまり `pr_target("sprint")` になる。レビューの `--pr-base` も同じ差し込みから決めれば、作る先と探す先は必ず同じ値になる。次の 3 つの組み合わせのどれでも成り立つ
+  - テンプレート `design`: 同じプランの中で、ステップ `pr` が `{{base}}` に設計 PR を作り、同じプランのレビューが同じ `{{base}}` で探す
+  - 設計の工程（[design.json](../plugins/ndf/contracts/workflow/stages/design.json)）の `design-review`: 直前の設計のプランと同じ規則で補った `base` で、設計 PR を探す
+  - 文書の工程（[document-review.json](../plugins/ndf/contracts/workflow/stages/document-review.json)）の `docs-review`: 直前のステップ `docs-pr` が `pr` プランで作ったスプリントの PR を、同じ規則で補った `base` で探す
+- 設定 `sprint.doc_prs` について: ブランチ戦略の `pr_target("doc")` は、`sprint.doc_prs` が `sprint` のときに設計 PR のマージ先をスプリントブランチにする。しかし、今のプランの組み立ては `pr_target("doc")` を呼ばず、設計 PR も `base`（既定は `pr_target("sprint")`）に作っている。この設計でレビューの側だけを `pr_target("doc")` にすると、`sprint.doc_prs` が `sprint` のプロジェクトで、作る先（ベースブランチ）と探す先（スプリントブランチ）が分かれ、プランが直前に作った PR を見つけられずに止まる。そのため、レビューの側でも `pr_target("doc")` を使わない。設計 PR のマージ先に `sprint.doc_prs` を効かせる変更は、この不具合の範囲の外である。行うときは、プランの差し込み `base` を 1 か所で変えれば、作る先と探す先が一緒に変わる
 - `--purpose` との関係: `ndf cross-review run` の `--purpose`（`design` か `code`）は、レビューの観点を決める既存の値で、この設計では変えない。テンプレート `document-review` には今も `--purpose code` が渡る（[launch_scripts.py の `review_command`](../plugins/ndf/src/ndf/core/route/launch_scripts.py)）ので、`--purpose` は PR の種類を表さない。PR を選ぶ条件と、PR が無いときの案内は、どちらも `--branch` と `--pr-base` だけから決め、`--purpose` を使わない
-- 理由: 設計 PR のマージ先は設定 `sprint.doc_prs` でスプリントブランチになることがあり、スプリントの PR と同じマージ先とは限らない。呼び出した工程のステップから PR の種類を決めれば、受け入れ条件 6 の設計 PR のレビューも、文書の工程のレビューも、受け入れ条件 3 のマージ先の違う PR の除外も、同じ規則で満たせる。`ndf refactor run`・`ndf cross-review run` の起動に渡す `--base` の値は、差分を比べる起点である。`<リモート名>/main` やコミットの SHA になることがあるため、PR を選ぶマージ先のブランチ名には使えない
+- 差分の起点との違い: `ndf refactor run`・`ndf cross-review run` の起動に渡す `--base` の値は、差分を比べる起点である。`<リモート名>/main` やコミットの SHA になることがあるため、PR を選ぶマージ先のブランチ名には使えない。`--pr-base` には、起点にする前のブランチ名（差し込み `base`）を渡す
 - 採らなかった案: レビューの `--base` の値からリモート名を外してマージ先にする（範囲が「まだレビューしていない差分」（`unreviewed_diff`）のステップでは、`--base` が前回のレビューが見終えた位置のコミットの SHA になり、ブランチ名を得られない）
 - 採らなかった案: マージ先で絞らず、開いているかだけで選ぶ（受け入れ条件 3 のとおり、ベースブランチと違うマージ先の PR を選んでしまう）
-- 採らなかった案: テンプレート名から PR の種類を決める（上の「テンプレート名で決めない理由」のとおり、文書の工程のレビューが止まる）
+- 採らなかった案: テンプレート名か工程のステップから PR の種類（`sprint`・`doc`）を決め、`pr_target` でマージ先を求める（PR を作るステップは種類を使わず `base` に作るので、`sprint.doc_prs` が `sprint` のプロジェクトで作る先と探す先が分かれる。テンプレート `document-review` は設計の工程と文書の工程の両方から呼ばれるので、テンプレート名では種類も決まらない）
 - 採らなかった案: PR が無いときの案内を `--purpose` から決める（`document-review` は `--purpose code` なので、設計 PR を探す起動でもスプリントの PR を作るよう案内してしまう）
 - 代償: 既定のレビューの起動の並びが、台本で包んだ形から、`--branch` と `--pr-base` を足したコマンドそのものに変わる。組み立てた並びの形で既定の起動を見分ける箇所（[recover.py](../plugins/ndf/src/ndf/progress/recover.py) の既定の起動の目印）も、同じ形に合わせて変える必要がある。前のバージョンの形の扱いは決定 5 にある
 - 根拠: Value 4「どのプロジェクトでもそのまま使える」・Value 9「責務の分かれた設計で作られる」（MVV バージョン 11）
@@ -215,14 +217,14 @@ PR を選ぶ判断は 2 つのコマンドの中にあるので、テストは G
 | 1・2（照会先のリポジトリ） | 2 つのコマンドが、PR を選ぶ照会と PR への書き込みに同じ `GitHub` の部品（同じリポジトリ）を使う | 照会だけ別のリポジトリの部品で行うように壊すと、偽の GitHub が受けたリポジトリの確かめで落ちる |
 | 1・3（同名のフォークの PR だけ） | 偽の GitHub の 1 ページ目がフォークの同名ブランチの開いている PR だけを返すとき、2 つのコマンドが走らずに `precondition` で止まる | `open_pulls_of_head` を `forks=True` で呼ぶように壊すと、フォークの PR で走って落ちる |
 | 2 | 1 と同じ状態で、`--pr-base` を受けた `ndf cross-review run` が相手役を起動せずに `precondition` の結果を返し、終了コードが 3 になる | 結果を出さずに終了コード 1 で終えるように戻すと落ちる |
-| 2・6（設計 PR が無い） | 設計の工程のレビューで開いている設計 PR が無いとき、`summary` が設計 PR のマージ先（`doc`）への PR を作るよう書く。`--purpose` には依らない | 案内を `--purpose` から決めるように壊すと、`--purpose code` の `document-review` でスプリントの PR のマージ先を案内して落ちる |
-| 6（`sprint.doc_prs` が `sprint` の 2 つのレビュー） | 設定 `sprint.doc_prs` が `sprint` のプロジェクトで、設計の工程の `design-review` は設計 PR のマージ先（スプリントブランチ）を、文書の工程の `docs-review` はスプリントの PR のマージ先（ベースブランチ）を `--pr-base` に渡し、それぞれ開いている正しい PR を選ぶ | PR の種類をテンプレート名から決めるように壊すと、`docs-review` が設計 PR のマージ先を渡し、スプリントの PR を見つけられずに落ちる |
+| 2・6（設計 PR が無い） | 設計の工程のレビューで開いている設計 PR が無いとき、`summary` が `--branch` から `--pr-base` への PR を作るよう書く。`--purpose` には依らない | 案内を `--purpose` から決めるように壊すと、`--purpose code` の `document-review` でスプリントの PR を作るよう案内して落ちる |
+| 6（作る先と探す先が同じ値） | 設定 `sprint.doc_prs` を `base` にしたプロジェクトと `sprint` にしたプロジェクトの両方で、次の 3 つの組の、PR を作るステップの `--base` とレビューの `--pr-base` が同じ値になる。(1) テンプレート `design` の同じプランのステップ `pr` とレビュー、(2) 設計の工程の設計のプランの `pr` と `design-review`、(3) 文書の工程の `docs-pr` と `docs-review`。組み立てたプランと起動の並びを比べて確かめる | レビューの側だけ `pr_target("doc")` から求めるように壊すと、`sprint.doc_prs` が `sprint` の設定で (1) と (2) の値が分かれて落ちる。テンプレート名から種類を決めるように壊すと (3) で落ちる |
 | 2（`--purpose` の振る舞い） | テンプレートごとの `--purpose` がこれまでと同じ（`design`・`design-pr-review` は `design`、`document-review` などは `code`）で、レビューの観点が変わらない | PR の種類に合わせて `--purpose` を変えるように壊すと落ちる |
 | 3 | 開いている PR がベースブランチと違うマージ先のものしか無いとき（偽の GitHub は `base` の値で応答を切り替える）、2 つのコマンドが走らずに `precondition` で止まる | `open_pulls_of_head` に `base` を渡さないように壊すと、その PR で走って落ちる |
 | 4 | マージ済みの PR と、ベースブランチへの開いている PR の両方があるとき、2 つのコマンドが開いている PR で走る | 1 と同じく `pulls_by_head` に置き換えると、新しい順の先頭のマージ済みの PR で走って落ちる。偽の GitHub は、呼ばれた関数で応答を切り替える（`open_pulls_of_head` は開いている PR だけ、`pulls_by_head` はマージ済みを先頭にした両方） |
 | 4（同名のフォークの PR と併存） | 同じリポジトリの開いている PR と、フォークの同名ブランチの開いている PR があり、フォークの PR が先頭に来るとき、2 つのコマンドが同じリポジトリの PR で走る | `forks=True` で呼んで先頭を取るように壊すと、フォークの PR で走って落ちる |
 | 5 | 開いているスプリントの PR だけがあるとき、2 つのコマンドがその PR で走る。`--pr` を渡したときは、これまでどおりその番号で走り、PR を選ぶ照会をしない | 選ぶ条件を誤って結果が空になるように壊すと落ちる |
-| 6 | テンプレート `design` の既定のレビューの起動が、`doc` のマージ先（設定 `sprint.doc_prs` が `base` ならベースブランチ、`sprint` ならスプリントブランチ）を `--pr-base` に渡す | 設計 PR を見るテンプレートにも `sprint` のマージ先を渡すように壊すと、`doc_prs` が `sprint` の設定で落ちる |
+| 6 | テンプレート `design` のプランの中のレビューが、同じプランのステップ `pr` が作った開いている設計 PR を選んで走る（偽の GitHub は、`--pr-base` と同じマージ先の開いている PR を返す） | `--pr-base` を差し込み `base` 以外から決めるように壊すと、PR を選べずに落ちる |
 | 1・2（版上げの前に保存した起動） | 保存先の `values.json` に、この変更の前の既定の起動を置いた止まった工程を打ち直すと、今の既定の起動に組み直す。リファクタリングでは `--base` が #4634 の規則の起点（`origin/<ベースブランチ>`）になり、保存した `--base main` を使わない。recover.py はその起動を既定の起動とみなす | 保存した起動をそのまま使うか、保存した `--base` を引き継ぐように壊すと落ちる。recover.py が今の形とだけ比べるように戻すと落ちる |
 | 1・2（区分の引き継ぎ） | 保存した前のバージョンのレビューの起動の後ろに `--round-pool <区分>` があるとき、組み直した起動の後ろにも同じ区分が付く | 区分を落として組み直すように壊すと落ちる |
 | 1・2（設定に書いた同じ形の起動） | 設定 `workflow.launch.review` に前のバージョンの既定の起動と同じコマンドを書いたプロジェクトで打ち直すと、保存した起動を組み直さずにそのまま使う | 設定の条件を外し、形の一致だけで組み直すように壊すと落ちる |
