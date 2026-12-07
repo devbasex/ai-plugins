@@ -178,18 +178,55 @@ def _listed(body: Mapping[str, Any], key: str) -> set[str]:
     return set(body[key]) if key in body else set()
 
 
+def _pair_key(pair: Mapping[str, Any]) -> tuple[Any, ...]:
+    a, b = pair["a"], pair["b"]
+    return pair["label"], a["value"], a["literal"], b["value"], b["literal"], pair["same_repo"]
+
+
+def _kept_pairs(current: Optional[lane.Request], overlap: Overlap, design: set[str]) -> list[dict[str, Any]]:
+    """知らせに保存する `design_pairs`（#5298）。`design` の表示値ごとに、今回の観測にあれば今回の組で置き換え、
+    無ければ開いている知らせ `current` の組を引き継ぐ。`design` に無い表示値の組は含めない。"""
+    observed = {p["label"] for p in overlap.design_pairs}
+    before = current.body["design_pairs"] if current is not None and "design_pairs" in current.body else []
+    kept = [dict(p) for p in overlap.design_pairs if p["label"] in design]
+    kept += [dict(p) for p in before if p["label"] in design and p["label"] not in observed]
+    return sorted(kept, key=_pair_key)
+
+
+def _reopens(view: PlanView, overlap: Overlap, held: Sequence[lane.Request], current: Optional[lane.Request]) -> bool:
+    """`listed` で閉じた組を開き直すか（#5298 の「一覧が変わったときの見直し」）。開いている知らせが無く、最後の知らせが
+    `listed` で閉じ、今回の設計の重なりの材料に今の一覧で解けない組があれば真。新しいファイルや新しい待ちの有無は見ない。"""
+    if current is not None or not held or held[-1].closed_rule != rules.LISTED:
+        return False
+    return any(not rules.pair_solvable(view, p) for p in overlap.design_pairs)
+
+
 def _overlap_notice(
-    key: tuple[str, str, str, str, str], overlap: Overlap, newly: set[str], held: Sequence[lane.Request], context: Context
+    view: PlanView,
+    key: tuple[str, str, str, str, str],
+    overlap: Overlap,
+    newly: set[str],
+    held: Sequence[lane.Request],
+    context: Context,
 ) -> tuple[Optional[str], Optional[dict[str, Any]]]:
-    """組 1 つの（閉じるリクエストのキー, 開く知らせの中身）。増えたファイルも新しい待ちも無ければ書かない（I4）。"""
+    """組 1 つの（閉じるリクエストのキー, 開く知らせの中身）。増えたファイルも新しい待ちも無ければ書かない（I4）。
+
+    ただし、`listed` で閉じた組の材料が今の一覧で解けなくなったときは、ほかの分岐より先に、設計の全表示値で開き直す。
+    開いている知らせの保存する組（`_kept_pairs`）が変わったときは、表示値が増えなくても作り直す（#5298）。
+    """
     last = _listed(held[-1].body, "files") if held else set()
     fresh = set(overlap.files) - last
     current = next((r for r in held if r.closed is None), None)
     waiting = _listed(current.body, "design_files") if current is not None else set()
-    if not fresh and not newly - (waiting if held else set()):
+    if _reopens(view, overlap, held, current):
+        design = {p["label"] for p in overlap.design_pairs} | newly
+    elif fresh or newly - (waiting if held else set()):
+        design = waiting | newly
+    elif current is not None and _kept_pairs(current, overlap, waiting) != list(current.body.get("design_pairs", [])):
+        design = waiting
+    else:
         return None, None
     before = _listed(current.body, "files") if current is not None else {f for r in held for f in _listed(r.body, "files")}
-    design = waiting | newly
     refs = (overlap.own, overlap.other) if overlap.own.plan == overlap.other.plan else ()
     body = {
         "kind": lane.TOUCHES_OVERLAP,
@@ -202,6 +239,7 @@ def _overlap_notice(
         "files": sorted(before | set(overlap.files)),
         "added": sorted(fresh | newly),
         "design_files": sorted(design),
+        "design_pairs": _kept_pairs(current, overlap, design),
         "with": {"plan": key[2], "lane": key[3], "row": key[4]},
         "reorderable": sorted({r.lane for r in refs if r in context.reorderable and context.reorderable[r]}),
     }
@@ -224,7 +262,7 @@ def overlap_notices(view: PlanView, overlaps: Sequence[Overlap], dirty: Collecti
         if overlap.scope_files:
             with_ = {"plan": key[2], "lane": key[3], "row": key[4]}
             designs[key] = {"lane": key[0], "row": key[1], "with": with_, "files": list(overlap.scope_files)}
-        closing, body = _overlap_notice(key, overlap, newly, [r for r in requests if _body_key(r.body) == key], context)
+        closing, body = _overlap_notice(view, key, overlap, newly, [r for r in requests if _body_key(r.body) == key], context)
         if closing is not None:
             close.append(closing)
         if body is not None:

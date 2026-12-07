@@ -182,8 +182,9 @@ def _reach(edges: Mapping[tuple[str, str], set[tuple[str, str]]], start: tuple[s
     return seen
 
 
-# 触る場所の重なりの知らせ（`TOUCHES_OVERLAP`。開くのは `touches_decide`）の、既定の順序の結果の語（#4304 の決定 10）
-ORDERED, BASE_SYNC, CYCLE = "ordered", "base_sync", "cycle"
+# 触る場所の重なりの知らせ（`TOUCHES_OVERLAP`。開くのは `touches_decide`）の、既定の順序の結果の語（#4304 の決定 10）。
+# `LISTED` は、設計の重なりがすべてマージで解ける（一覧のファイルだけ）ので `after` を足さずに閉じた結果（#5298 の決定 4）
+ORDERED, BASE_SYNC, CYCLE, LISTED = "ordered", "base_sync", "cycle", "listed"
 
 
 def _in_implementation(lanes: Lanes, name: str, row: str) -> bool:
@@ -205,6 +206,7 @@ def default_order(view: PlanView, lanes: Lanes, notice: Mapping[str, Any]) -> tu
     どちらかの行が比較から外した作業（`view.released`。#4304 の I6）なら、`after` を足さず `base_sync` にする。
     片方だけが実装のフェーズに入っていれば入っていない側を、そうでなければレーンの名前の辞書順で後の側を後にする。
     後にする側が `reorderable` に無ければ先と後を入れ替える。足せなければ `base_sync`、足すと輪になれば `cycle`。
+    `reorderable` を確かめた後で、設計の重なりがすべてマージで解ける（`design_listed`）なら `after` を足さず `listed` にする（#5298）。
     """
     reorderable = set(notice["reorderable"]) if "reorderable" in notice else set()
     pair = sorted(zip(notice["lanes"], notice["rows"]))
@@ -212,6 +214,8 @@ def default_order(view: PlanView, lanes: Lanes, notice: Mapping[str, Any]) -> tu
         return BASE_SYNC, None, None
     if not reorderable or len(pair) != 2:
         return BASE_SYNC, None, None
+    if design_listed(view, notice):
+        return LISTED, None, None
     first, later = pair
     if _in_implementation(lanes, *later) and not _in_implementation(lanes, *first):
         first, later = later, first
@@ -297,6 +301,23 @@ def pair_solvable(view: PlanView, pair: Mapping[str, Any]) -> bool:
     """重なりの知らせの材料 1 件（`design_pairs` の要素）を、今の一覧で判定し直す。"""
     a, b = (Touch(pair[side]["value"], pair[side]["literal"]) for side in ("a", "b"))
     return merge_solvable(view.merge_files, a, b, pair["same_repo"])
+
+
+def design_listed(view: PlanView, body: Mapping[str, Any]) -> bool:
+    """知らせの設計の重なり（`design_files`）がすべてマージで解けるか（#5298）。
+
+    表示値ごとに、判定の材料（`design_pairs` の同じ `label` の要素）が 1 つ以上あり、すべて `pair_solvable` が真のときだけ真。
+    材料の無い表示値と、材料を持たない前の形の知らせは、マージで解けないとして数える。
+    """
+    labels = body.get("design_files") or []
+    pairs = body.get("design_pairs") or []
+    if not labels:
+        return False
+    for label in labels:
+        found = [p for p in pairs if p["label"] == label]
+        if not found or not all(pair_solvable(view, p) for p in found):
+            return False
+    return True
 
 
 def _touch_pairs(xs: Sequence[Touch], ys: Sequence[Touch]) -> list[tuple[Touch, Touch]]:
@@ -599,12 +620,16 @@ class PlanSide:
 
 class Overlap(NamedTuple):
     """重なった組。`files` は重なったファイルの表示の値、`scope_files` はそのうち触る場所どうしで当たった分
-    （`{"label", "own", "other"}`。own は `own` の行の値、other は相手の行の値）。"""
+    （`{"label", "own", "other"}`。own は `own` の行の値、other は相手の行の値）。
+
+    `design_pairs` は触る場所どうしの重なりを作った値の組ごとの判定の材料（`{"label", "a", "b", "same_repo"}`。`a`・`b` は
+    `{"value", "literal"}`）。表示値が同じでもまとめない（同じ表示値でも組によってマージで解けるかが違う。#5298）。"""
 
     own: RowRef
     other: RowRef
     files: tuple[str, ...]
     scope_files: tuple[dict[str, str], ...] = ()
+    design_pairs: tuple[dict[str, Any], ...] = ()
 
 
 def _trimmed(value: str) -> str:
@@ -685,19 +710,25 @@ def _comparable(own: PlanView, x: _Side, y: _Side) -> bool:
     return True
 
 
-def _hits(x: _Side, y: _Side) -> tuple[list[str], list[dict[str, str]]]:
-    """2 つの行の重なったファイルと、触る場所どうしで当たった分。"""
+def _touch_item(t: Touch) -> dict[str, Any]:
+    return {"value": t.value, "literal": t.literal}
+
+
+def _hits(x: _Side, y: _Side) -> tuple[list[str], list[dict[str, str]], list[dict[str, Any]]]:
+    """2 つの行の重なったファイルと、触る場所どうしで当たった分と、その分を作った値の組（`label`・`a`・`b`）。"""
     files: set[str] = set()
     for changed, against in ((x.changed, (*y.scope, *y.changed)), (y.changed, x.scope)):
         files.update(_shown_value(c, t) for c, t in itertools.product(changed, against) if touches_meet(t, c))
     scoped: dict[tuple[str, str, str], dict[str, str]] = {}
+    pairs: dict[tuple[str, Touch, Touch], dict[str, Any]] = {}
     if not x.unsettled and not y.unsettled:
         for s, t in itertools.product(x.scope, y.scope):
             if touches_meet(s, t):
                 label = _shown_value(s, t)
                 scoped[(label, s.value, t.value)] = {"label": label, "own": s.value, "other": t.value}
+                pairs[(label, s, t)] = {"label": label, "a": _touch_item(s), "b": _touch_item(t)}
     files.update(label for label, _, _ in scoped)
-    return sorted(files), [scoped[k] for k in sorted(scoped)]
+    return sorted(files), [scoped[k] for k in sorted(scoped)], [pairs[k] for k in sorted(pairs)]
 
 
 def still_retained(own: PlanSide, peer: PlanSide) -> bool:
@@ -710,24 +741,29 @@ def overlap_pairs(own: PlanSide, others: Sequence[PlanSide], dirty: Collection[R
     """比べ直す行（`dirty`）を含む組の重なり（設計の「重なりの知らせの組の規則」）。重なりの無い組は返さない。
 
     同じ計画の組は、前後の鎖の無い別のレーンの行どうしで、レーンの名前の辞書順で先の行を自分の行にする。
+    組の判定の材料の `same_repo` は、2 本のレーンがどちらも計画のリポジトリで動くか（それぞれの計画の `lane_repo` が、
+    自分の計画の `repo` と等しいか）で、I13 と同じ比べ方にする（#5298 の決定 6）。
     """
     mine = _sides(own)
     found: list[Overlap] = []
+    home = own.view.repo
 
-    def add(x: _Side, y: _Side) -> None:
+    def add(x: _Side, y: _Side, peer: PlanView) -> None:
         if x.repo != y.repo or (x.ref not in dirty and y.ref not in dirty) or not _comparable(own.view, x, y):
             return
-        files, scoped = _hits(x, y)
+        files, scoped, pairs = _hits(x, y)
         if files:
-            found.append(Overlap(x.ref, y.ref, tuple(files), tuple(scoped)))
+            same = own.view.lane_repo(x.ref.lane) == home and peer.lane_repo(y.ref.lane) == home
+            design = tuple({**p, "same_repo": same} for p in pairs)
+            found.append(Overlap(x.ref, y.ref, tuple(files), tuple(scoped), design))
 
     edges = _order_graph(own.view, own.lanes)
     for x, y in itertools.combinations(sorted(mine, key=lambda s: (s.ref.lane, s.ref.row)), 2):
         if x.ref.lane != y.ref.lane and _concurrent(edges, (x.ref.lane, x.ref.row), (y.ref.lane, y.ref.row)):
-            add(x, y)
+            add(x, y, own.view)
     for peer in others:
         for x, y in itertools.product(mine, _sides(peer)):
-            add(x, y)
+            add(x, y, peer.view)
     return found
 
 

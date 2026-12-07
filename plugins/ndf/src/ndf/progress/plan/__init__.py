@@ -840,10 +840,19 @@ NOT_A_LANE_SPRINT = (
 )
 
 
-def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: str = "organizer", level: Optional[str] = None) -> None:
+def close_request(
+    conn: sa.Connection,
+    pid: str,
+    key: str,
+    reason: str,
+    actor: str = "organizer",
+    level: Optional[str] = None,
+    rule: Optional[str] = None,
+) -> None:
     """回答していないリクエストを採らずに閉じる（オーガナイザー。止まりの知らせはレーンが動き出したら耐久ワークフローが閉じる）。
 
     `level` は `release_ready` を閉じて組み直すときの上げる桁で、閉じる事象に載せる（省けば直前の桁を保つ。`release_assemble.level_of`）。
+    `rule` は既定の順序が閉じたときの結果の語で、閉じる事象に載せる（畳み込みが `Request.closed_rule` に写す。#5298）。
     """
     view, _ = lane.read_plan(conn, pid)
     _check_request(view, key)
@@ -856,7 +865,8 @@ def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: s
             raise model.Refused(f"--level を付けて閉じられるのは {RELEASE_READY} のリクエストだけで、{key} はそうでない")
         if level not in RELEASE_LEVELS:
             raise model.Refused(f"--level は {' / '.join(RELEASE_LEVELS)} のどれか（渡された値: {level}）")
-    payload = {"level": level} if level is not None else None
+    found = {"level": level, "rule": rule}
+    payload = {k: v for k, v in found.items() if v is not None} or None
     _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason, payload=payload)])
 
 

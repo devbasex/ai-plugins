@@ -14,6 +14,7 @@ ORDER_RULE = "default_order"
 ORDER_REASONS = {
     rules.ORDERED: "既定の順序で、レーン {lane} を {after} の後にした",
     rules.BASE_SYNC: "after は足さない（変えたファイルだけの重なり・マージ済みの作業・順序を付け直せるレーンが無い、のどれか）。後にマージする側がベースブランチをマージして直す",
+    rules.LISTED: "after は足さない（重なったファイルがすべて、マージで解くファイルの一覧にある）。後にマージする側がベースブランチをマージして直す",
 }
 
 
@@ -26,7 +27,8 @@ def _adds_errors(view: lane.PlanView, rows: lane.Lanes, later: str, after: list[
 
 def write_order(conn: Any, plan_id: str, request: str) -> dict[str, Any] | None:
     """重なりの知らせに既定の順序（`rules.default_order`）を付ける。`after` を足して（`lane_changed`。中身に `rule`）閉じるか、
-    理由を書いて閉じる。輪になる・計画の検査に新しく当たる組は書かずに `{"left": True}`。
+    理由を書いて閉じる。輪になる・計画の検査に新しく当たる組は書かずに `{"left": True}`。一覧のファイルだけの重なり（`listed`）は
+    `after` を足さずに閉じる。閉じるイベントに結果の語を載せる（`Request.closed_rule`。#5298）。
 
     同じトランザクションで計画を読み直し、動いていない計画か、知らせが既に閉じていれば書かずに None。"""
     lane.lock_plan(conn, plan_id)
@@ -45,5 +47,6 @@ def write_order(conn: Any, plan_id: str, request: str) -> dict[str, Any] | None:
         draft = model.EventDraft("lane_changed", model.WORKFLOW_ACTOR, later, payload={"after": after, "rule": ORDER_RULE})
         table._append(conn, plan_id, [draft])
         out = {**out, "lane": later, "after": ref}
-    table.close_request(conn, plan_id, request, ORDER_REASONS[word].format(lane=later, after=ref), model.WORKFLOW_ACTOR)
+    reason = ORDER_REASONS[word].format(lane=later, after=ref)
+    table.close_request(conn, plan_id, request, reason, model.WORKFLOW_ACTOR, rule=word)
     return out

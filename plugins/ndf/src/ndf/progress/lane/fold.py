@@ -146,6 +146,8 @@ def _fold_closed(view: PlanView, d: model.EventDraft) -> PlanView:
     changes: dict[str, Any] = {"closed": d.reason}
     if d.payload is not None:
         changes.update({k: v for k, v in d.payload.items() if k in ("release", "level")})
+        if "rule" in d.payload:
+            changes["closed_rule"] = d.payload["rule"]
     view = _with_request(view, d.row_key, **changes)
     ready = request.body.get("ready") if request.body.get("kind") == RELEASE_STUCK else None
     return _with_request(view, ready, dispatched=None) if ready in view.requests else view
