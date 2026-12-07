@@ -133,6 +133,7 @@
 | フェーズの排他 | — | ほかのレーンの行との間で、同じフェーズに入ってよいかを決める規則。`none`・`after_touches`・`registered_paths`・`organizer_batch` の 4 種類 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | フェーズの順序 | — | 同じ行の中で、どのフェーズが終わった後に始めてよいか。フェーズの表の `requires` が持ち、排他とは別に判定する | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | フェーズの待ち | — | 行がフェーズの最初の工程の手前で、そのフェーズの排他が許すまで止まっている状態。レーンのステートマシンの `row_held` で表す。実装の待ちはその 1 つ | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
+| ターンを終える合図 | `TURN_END` | 並列開発計画のレーンで、NDF のコマンドが、自分では進められない待ち（フェーズの待ち・計画へ出したリリース承認ゲートの回答待ち）に入り応答を終えてよいことを示す 1 文。待ちの結果・レーンの目標の終わりの条件・本文の待ちの検査が同じ定数から読む | — | — | — |
 | 担い手 | — | フェーズの工程を流す主体。フェーズの表の `carrier` に、レーンの conductor（`lane`）かオーガナイザー（`organizer`）の値で持つ | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 設計のフェーズ | — | 工程の定義の `metadata.ndf.phase` が `design` の工程の並び。設計承認ゲートと設計 Pull Request のマージを含む | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 実装のフェーズ | — | 工程の定義の `metadata.ndf.phase` が `implement` の工程の並び（`standard` では実装〜Pull Request） | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
