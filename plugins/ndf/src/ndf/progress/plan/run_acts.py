@@ -75,6 +75,22 @@ def _continue_key(
     return None
 
 
+def instruction_token(sid: Any, seq: Any) -> str:
+    """再開の指示の文字列 `<子の ID>:<番号>` を組み立てる。"""
+    return f"{sid}:{seq}"
+
+
+def instruction_sprint(token: str) -> str:
+    """再開の指示の文字列 `<子の ID>:<番号>` から子の ID を取り出す。"""
+    return token.rsplit(":", 1)[0]
+
+
+def _of_work(key: str, sid: str) -> bool:
+    """起動のキーが、スプリント `sid` の続きの起動（回答の後・中止・目標の再設定・起動し直し）のものか。"""
+    exact = (_continue_key(cancel=sid), _continue_key(goal=sid), _continue_key(goal=sid, recovery=True))
+    return key.startswith(_next_stem(sid)) or key in exact
+
+
 @dataclass(frozen=True)
 class Launch:
     """レーン `lane` の conductor を、行 `row` を始める入力で起動する手。`cancel` があればそのスプリントを中止する入力、
