@@ -243,6 +243,30 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "issues check",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--root": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "調べる作業場所（繰り返せる。既定は --cwd のリポジトリのルート）。何も書き換えない"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "mvv answer",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

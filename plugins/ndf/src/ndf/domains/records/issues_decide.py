@@ -1,0 +1,280 @@
+"""閉じた Issue の文書の判定（#5300 の決定 4。詳細設計の issues_decide）。
+
+走査したファイルを Issue のディレクトリにまとめ、各 Issue の開閉から、名前のすべての番号が閉じたディレクトリ（`stale_docs`）と、
+開閉を読めなかった番号を持つディレクトリ（`unreadable`）、旧い形のファイルと参照（`legacy_layout`・`legacy_reference`）の行にする。
+ファイルと GitHub には触れない。`items` の `category` の値の SSOT は `records.result.schema.json`。
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import sys
+from collections import deque
+from collections.abc import Iterable, Mapping, Sequence
+from re import _constants as sre  # noqa: PLC2701  # 標準の正規表現の構文木を読む（glob と旧い形の規則を同じ定義から組む）
+from re import _parser as sre_parser  # noqa: PLC2701
+from dataclasses import dataclass
+from typing import Any, Optional
+
+from ndf.contracts import result
+from ndf.core import issue_docs
+
+
+@dataclass(frozen=True)
+class FileSeen:
+    """走査した 1 ファイル。`tracked` は Git のインデックスにあるか。"""
+
+    path: str
+    in_head: bool
+    in_index: bool
+    in_worktree: bool
+    sha256: Optional[str] = None
+    glossary_terms: tuple[str, ...] = ()
+
+    @property
+    def tracked(self) -> bool:
+        return self.in_index
+
+
+@dataclass(frozen=True)
+class GlossaryRef:
+    """用語集の語が `pending_source` に持つ文書のパス。"""
+
+    term: str
+    path: str
+
+
+@dataclass(frozen=True)
+class IssueDir:
+    """Issue のディレクトリ（`issues/<番号の並び>`）とその中のファイル（パスの昇順）。"""
+
+    path: str
+    numbers: frozenset[int]
+    entries: tuple[FileSeen, ...]
+
+
+def issue_dirs(files: Sequence[FileSeen]) -> list[IssueDir]:
+    """worktree にあるファイルを Issue のディレクトリごとにまとめる。ファイルを持たないディレクトリと、番号を持たない名前は含めない。"""
+    prefix = issue_docs.folder() + "/"
+    grouped: dict[str, list[FileSeen]] = {}
+    for f in files:
+        if not f.in_worktree or not f.path.startswith(prefix):
+            continue
+        parts = f.path.split("/")
+        if len(parts) >= 3 and issue_docs.issue_dir_numbers(parts[1]):
+            grouped.setdefault(parts[1], []).append(f)
+    return [
+        IssueDir(f"{prefix}{name}", issue_docs.issue_dir_numbers(name), tuple(sorted(found, key=lambda e: e.path)))
+        for name, found in grouped.items()
+    ]
+
+
+def _row(root: Optional[str], **fields: Any) -> dict[str, Any]:
+    return {**fields, "root": root} if root is not None else fields
+
+
+def stale_items(dirs: Sequence[IssueDir], closed: Mapping[int, bool], unread: frozenset[int], root: Optional[str]) -> list[dict[str, Any]]:
+    """名前のすべての番号が閉じたディレクトリを `stale_docs`、読めなかった番号を持つディレクトリを `unreadable` の行にする。
+
+    番号が 1 つでも開いていれば行にしない（開いた Issue と共有する文書は作業中の文書）。開閉が分からない番号は読めなかった番号として扱う。
+    """
+    rows: list[dict[str, Any]] = []
+    for d in dirs:
+        numbers = sorted(d.numbers)
+        if any(n in unread or n not in closed for n in numbers):
+            rows.append(_row(root, category="unreadable", numbers=numbers, path=d.path))
+        elif all(closed[n] for n in numbers):
+            entries = [{"path": e.path, "tracked": e.tracked, "glossary_terms": list(e.glossary_terms)} for e in d.entries]
+            rows.append(_row(root, category="stale_docs", numbers=numbers, path=d.path, entries=entries))
+    return rows
+
+
+# 文字の範囲（両端を含むコードポイントの組）の並び
+_Chars = tuple[tuple[int, int], ...]
+_MAX_CHAR = sys.maxunicode
+
+
+def _complement(chars: _Chars) -> _Chars:
+    out: list[tuple[int, int]] = []
+    low = 0
+    for lo, hi in sorted(chars):
+        if lo > low:
+            out.append((low, lo - 1))
+        low = max(low, hi + 1)
+    return (*out, (low, _MAX_CHAR)) if low <= _MAX_CHAR else tuple(out)
+
+
+def _chars(op: Any, av: Any) -> Optional[_Chars]:
+    """1 文字に当たる要素の文字の範囲。1 文字の要素でなければ None。"""
+    if op is sre.LITERAL:
+        return ((av, av),)
+    if op is sre.NOT_LITERAL:
+        return _complement(((av, av),))
+    if op is sre.ANY:
+        return ((0, _MAX_CHAR),)
+    if op is not sre.IN:
+        return None
+    ranges: list[tuple[int, int]] = []
+    negate = False
+    for item_op, item_av in av:
+        if item_op is sre.NEGATE:
+            negate = True
+        elif item_op is sre.LITERAL:
+            ranges.append((item_av, item_av))
+        elif item_op is sre.RANGE:
+            ranges.append(item_av)
+        else:
+            raise ValueError(f"文字クラスの要素 {item_op} を扱えない")
+    return _complement(tuple(ranges)) if negate else tuple(ranges)
+
+
+class _Nfa:
+    """正規表現の構文木から組んだ非決定性の状態遷移（Thompson の構成）。"""
+
+    def __init__(self, pattern: str) -> None:
+        self.eps: list[list[int]] = []
+        self.edges: list[list[tuple[_Chars, int]]] = []
+        self.start = self._state()
+        self.final = self._build(sre_parser.parse(pattern), self.start)
+
+    def _state(self) -> int:
+        self.eps.append([])
+        self.edges.append([])
+        return len(self.eps) - 1
+
+    def _build(self, items: Any, start: int) -> int:
+        cur = start
+        for op, av in items:
+            cur = self._node(op, av, cur)
+        return cur
+
+    def _node(self, op: Any, av: Any, start: int) -> int:
+        chars = _chars(op, av)
+        if chars is not None:
+            end = self._state()
+            self.edges[start].append((chars, end))
+            return end
+        if op is sre.SUBPATTERN:
+            return self._build(av[3], start)
+        if op is sre.ATOMIC_GROUP:  # fnmatch.translate が速さのために使う。当たる文字列の集合は変えない
+            return self._build(av, start)
+        if op is sre.AT and av in (sre.AT_END_STRING, sre.AT_END):
+            return start
+        if op is sre.BRANCH:
+            end = self._state()
+            for alt in av[1]:
+                self.eps[self._build(alt, start)].append(end)
+            return end
+        if op in (sre.MAX_REPEAT, sre.MIN_REPEAT, sre.POSSESSIVE_REPEAT):
+            return self._repeat(*av, start)
+        raise ValueError(f"正規表現の要素 {op} を扱えない")
+
+    def _repeat(self, low: int, high: Any, body: Any, start: int) -> int:
+        cur = start
+        for _ in range(low):
+            cur = self._build(body, cur)
+        if high is sre.MAXREPEAT:
+            loop = self._state()
+            self.eps[cur].append(loop)
+            self.eps[self._build(body, loop)].append(loop)
+            return loop
+        end = self._state()
+        self.eps[cur].append(end)
+        for _ in range(high - low):
+            cur = self._build(body, cur)
+            self.eps[cur].append(end)
+        return end
+
+    def closure(self, states: Iterable[int]) -> frozenset[int]:
+        seen = set(states)
+        stack = list(seen)
+        while stack:
+            for t in self.eps[stack.pop()]:
+                if t not in seen:
+                    seen.add(t)
+                    stack.append(t)
+        return frozenset(seen)
+
+    def step(self, states: frozenset[int], c: int) -> frozenset[int]:
+        return self.closure(t for s in states for chars, t in self.edges[s] if any(lo <= c <= hi for lo, hi in chars))
+
+
+def _feed_text(nfa: _Nfa, states: frozenset[int], text: str) -> frozenset[int]:
+    for ch in text:
+        states = nfa.step(states, ord(ch))
+    return states
+
+
+def _stranded_legacy_path(glob: str) -> Optional[str]:
+    """glob が当たる旧い形のパスのうち、移し先には glob が当たらないものの 1 つ。無ければ None。
+
+    旧い形 `issues/issue-<番号の並び>-<名前>` と移し先 `issues/<番号の並び>/<名前>` に、glob を同時に当てて調べる。番号の並びと
+    名前の規則は、パスを解析する側と同じ正規表現（`issue_docs.ISSUE_DIR`・`issue_docs.NAME`）から組む。文字は、どれかの範囲の
+    端で区切ったセグメントごとに 1 つ（セグメントの先頭）を試せば足りる（セグメントの中の文字はどの遷移でも同じに扱われる）。"""
+    g, numbers, name = _Nfa(fnmatch.translate(glob)), _Nfa(issue_docs.ISSUE_DIR.pattern), _Nfa(issue_docs.NAME)
+    bounds = {0}
+    for nfa in (g, numbers, name):
+        bounds |= {x for edges in nfa.edges for chars, _ in edges for lo, hi in chars for x in (lo, hi + 1) if x <= _MAX_CHAR}
+    alphabet = sorted(bounds)
+    top = g.closure([g.start])
+    # 状態は（段階、番号の並びか名前の状態、旧い形のパスでの glob の状態、移し先での glob の状態）
+    first = (
+        0,
+        numbers.closure([numbers.start]),
+        _feed_text(g, top, f"{issue_docs.folder()}/{issue_docs.PREFIX}"),
+        _feed_text(g, top, f"{issue_docs.folder()}/"),
+    )
+    seen = {first: ""}
+    queue = deque([first])
+    while queue:
+        key = queue.popleft()
+        phase, part, old, new = key
+        text = seen[key]
+        nexts = []
+        if phase == 0 and numbers.final in part:
+            nexts.append(((1, name.closure([name.start]), _feed_text(g, old, "-"), _feed_text(g, new, "/")), text + "-"))
+        if phase == 1 and name.final in part and g.final in old and g.final not in new:
+            return f"{issue_docs.folder()}/{issue_docs.PREFIX}{text}"
+        rule = numbers if phase == 0 else name
+        for c in alphabet:
+            nexts.append(((phase, rule.step(part, c), g.step(old, c), g.step(new, c)), text + chr(c)))
+        for nxt, nxt_text in nexts:
+            if nxt[1] and nxt[2] and nxt not in seen:
+                seen[nxt] = nxt_text
+                queue.append(nxt)
+    return None
+
+
+def _is_legacy_glob(glob: str) -> bool:
+    """用語集の検査の対象パスの glob が、旧い形のファイルに当たり、その移し先に当たらないか。
+
+    `issues/*-design.md` のように、`*` が `/` をまたいで新しい形の別のパスに当たる glob も、移した文書を拾えないので旧い形とみなす。"""
+    witness = _stranded_legacy_path(glob)
+    return witness is not None and issue_docs.legacy_parts(witness) is not None
+
+
+def legacy_items(
+    files: Sequence[FileSeen], refs: Sequence[GlossaryRef], root: Optional[str], globs: Sequence[str] = ()
+) -> list[dict[str, Any]]:
+    """旧い形のファイルを `legacy_layout`、用語集の旧い形の参照と対象パスの旧い形の glob を `legacy_reference` の行にする。"""
+    rows: list[dict[str, Any]] = []
+    for f in files:
+        parts = issue_docs.legacy_parts(f.path)
+        if f.in_worktree and parts is not None:
+            rows.append(_row(root, category="legacy_layout", numbers=sorted(parts[0]), path=f.path))
+    rows += [_row(root, category="legacy_reference", path=r.path, term=r.term) for r in refs if issue_docs.legacy_parts(r.path) is not None]
+    rows += [
+        _row(root, category="legacy_reference", path=g, reason="対象パスの glob が旧い形のファイルに当たる")
+        for g in globs
+        if _is_legacy_glob(g)
+    ]
+    return rows
+
+
+def verdict(items: Sequence[Mapping[str, Any]], unread: frozenset[int]) -> tuple[str, Optional[str]]:
+    """（状態, 停止理由）。開閉を 1 つでも読めなければ `github`、行が 1 つ以上あれば `check_failed`、それ以外は `ok`。"""
+    if unread:
+        return result.STOPPED, "github"
+    if items:
+        return result.STOPPED, "check_failed"
+    return result.OK, None
