@@ -192,6 +192,13 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
         "https://example.com/callback#access_token=leaked-value",
         "https://example.com/cb#state=1&access_token=leaked-value",
         "X-Access-Token: @leaked-value",
+        "curl -HX-Access-Token:leaked-value https://example.com",
+        "curl -H 'X-Auth: Bearer leaked-value' https://example.com",
+        'curl -u "my user:leaked-value" https://example.com',
+        "curl -u ORG/user:leaked-value https://example.com",
+        "curl -su admin:leaked-value https://example.com",
+        "https://example.com/cb?code=leaked-value&state=xyz",
+        "https://example.com/cb#access%5Ftoken=leaked-value",
     ],
     ids=[
         "token-shape",
@@ -215,6 +222,13 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
         "url-fragment",
         "url-fragment-after-other-key",
         "x-access-token-starting-with-at",
+        "x-access-token-glued-to-short-option",
+        "bearer-in-custom-header",
+        "curl-user-quoted-with-space",
+        "curl-user-with-slash",
+        "curl-user-in-combined-short-options",
+        "oauth-callback-code",
+        "percent-encoded-fragment-key",
     ],
 )
 def test_a_line_holding_a_credential_is_neither_kept_nor_shown(tmp_path, line):
@@ -265,6 +279,7 @@ def test_a_root_file_written_with_a_leading_slash_is_kept(tmp_path):
         "/authorization:example.json",
         "docs/Bearer authentication.md",
         "docs/Bearer tokens explained.md",
+        "src/-utils/a:b",
     ],
 )
 def test_an_assignment_like_name_inside_a_path_is_not_a_secret(tmp_path, name):

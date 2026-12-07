@@ -99,3 +99,28 @@ def test_an_empty_x_access_token_header_does_not_hide_the_next_line():
     result_line = '{"ok": false, "reason": "lint failed"}'
     assert redact_output(f"X-Access-Token:\n{result_line}").split("\n")[1] == result_line
     assert redact_output(f"X-Access-Token: \t\n{result_line}").split("\n")[1] == result_line
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"curl -HX-Access-Token:{PLAIN} https://example.com",
+        f"curl -HAuthorization:{PLAIN} https://example.com",
+        f"curl -H 'X-Auth: Bearer {PLAIN}' https://example.com",
+        f'curl -u "my user:{PLAIN}" https://example.com',
+        f"curl -u ORG/user:{PLAIN} https://example.com",
+        f"curl -su admin:{PLAIN} https://example.com",
+        f"curl --oauth2-bearer={PLAIN} https://example.com",
+        f"https://example.com/cb?code={PLAIN}&state=xyz",
+        f"https://example.com/cb#access%5Ftoken={PLAIN}",
+        f"https://bucket.s3.amazonaws.com/k?X-Amz-Date=1&X-Amz-Signature={PLAIN}",
+    ],
+)
+def test_curl_credentials_and_credentials_in_urls_are_hidden(text):
+    """設定の一覧の検査と同じ判定（`credential_spans`）で、ログでも値を伏せる（PR 5366 の r8-1〜r8-5）。"""
+    assert PLAIN not in redact_output(text)
+
+
+def test_an_option_u_without_a_password_and_a_url_without_credentials_stay():
+    text = "git push -u origin main\nhttps://example.com/p?code=abc&page=2"
+    assert redact_output(text) == text

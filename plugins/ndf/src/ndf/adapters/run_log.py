@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import sys
+import urllib.parse
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -50,14 +51,16 @@ SECRET_SHAPES = (
     # GitHub のトークンの形
     (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})"), MASK),
     # `x-access-token:<値>` が URL の外に現れたとき（ヘッダーの `X-Access-Token: <値>` を含む）。URL の利用者情報
-    # （`://x-access-token:<値>@`）は上の規則が `@` までを伏せるので、ここでは `/` の直後を除く。ヘッダーの値は `@` を含みうるので
-    # 行の終わりまでを値にする。コロンの後ろの空白は同じ行のスペースとタブだけにし、値が空のときに次の行を伏せない
-    (re.compile(r"(?i)(?<![\w/-])(x-access-token:[ \t]*)[^\r\n]+"), r"\1" + MASK),
-    # 認証ヘッダー（`Authorization: Bearer <値>`・`Proxy-Authorization: ...`）は値ごと伏せる
-    (re.compile(r"(?i)\b((?:proxy-)?authorization\s*[:=]\s*)[^\r\n]+"), r"\1" + MASK),
+    # （`://x-access-token:<値>@`）は上の規則が `@` までを伏せるので、ここでは `/` の直後を除く。curl の短いオプションに続けて
+    # 書いたヘッダー（`-HX-Access-Token:<値>`）は拾う。ヘッダーの値は `@` を含みうるので行の終わりまでを値にする。コロンの後ろの
+    # 空白は同じ行のスペースとタブだけにし、値が空のときに次の行を伏せない
+    (re.compile(r"(?i)(?:(?<![\w/-])|(?<=-H))(x-access-token:[ \t]*)[^\r\n]+"), r"\1" + MASK),
+    # 認証ヘッダー（`Authorization: Bearer <値>`・`Proxy-Authorization: ...`・`-HAuthorization: ...`）は値ごと伏せる
+    (re.compile(r"(?i)(?:\b|(?<=-H))((?:proxy-)?authorization\s*[:=]\s*)[^\r\n]+"), r"\1" + MASK),
 )
-# 資格情報を表す名前（オプション・JSON のキー・環境変数の代入の名前に含まれれば、その値を伏せる）
-_CRED = r"(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?)"
+# 資格情報を表す名前（オプション・JSON のキー・環境変数の代入の名前に含まれれば、その値を伏せる。`bearer` は curl の
+# `--oauth2-bearer <値>`）
+_CRED = r"(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?|bearer)"
 # シェルの 1 語の値（#5007 の r5-1）: 二重引用符の中（`\` のエスケープを含む）・単引用符の中・引用符の外のエスケープ（`\ ` など）・
 # 引用符の外の字をつなげたもの。閉じない引用符・末尾の単独の `\`・`$(`・`${`・バッククォートのように値の終わりを
 # 決められなければ、文字列の終わりまでを値にする（r9-1。展開の中の空白で値を打ち切らない）
@@ -78,6 +81,19 @@ STRUCTURED_SECRETS = (
         + ")"
     ),
 )
+# 認証方式を付けたヘッダーの値（`X-Auth: Bearer <値>`・`-HX-Auth: Basic <値>`）。ヘッダー名とコロンを求めるのは、パスの中の語
+# （`docs/Bearer authentication.md`）と分けるため。群 1 は残し、群 2 を伏せる
+AUTH_SCHEME_HEADER = re.compile(r"(?i)([A-Za-z0-9_-]+:[ \t]*(?:bearer|basic)[ \t]+)([A-Za-z0-9._~+/=-]{8,})")
+# curl の利用者名とパスワード（`-u <名前>:<パスワード>`・`-su ...`・`-u<名前>:<パスワード>`・`--user=...`）。値はシェルの 1 語で、
+# `:` を含むときだけ伏せる（`git push -u origin` の値は伏せない）
+CURL_USER = re.compile(r"(?<![\w/-])(-[A-Za-z]*?u[ \t]*|--user(?:[ \t]*=[ \t]*|[ \t]+))(?!-)(?=\S)(" + _SHELL_WORD + ")")
+# URL（スキームから空白・引用符の前まで）と、その中のクエリ・フラグメントのパラメーター（名前と値）
+_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s\"'<>`]+")
+_URL_PARAM = re.compile(r"([^=&#;?]+)=([^&#;]*)")
+# 値を伏せるパラメーターの名前（パーセントエンコードを戻し、小文字にした名前）。署名付き URL の署名（`X-Amz-Signature`・`sig`）を含む
+_CRED_PARAM = re.compile(r"(?:token|password|passwd|secret|api[-_]?key|access[-_]?key|credentials?|signature)|^sig$")
+# OAuth の認可コード（`code`）は、コールバックの形（同じ URL に `state` がある）のときだけ伏せる
+_OAUTH_CODE, _OAUTH_STATE = "code", "state"
 # 秘密に数えない固定の SSH の利用者名（`ssh://git@github.com/...` の `git@`。群 user の終わりが `@` の後ろ）
 FIXED_SSH_USER = re.compile(r"(?<![A-Za-z0-9+.-])ssh://(?P<user>git@)github\.com(?![A-Za-z0-9.-])")
 # 全文ファイルへ逃がした値の、行に残す先頭の字数
@@ -190,11 +206,39 @@ def redact(value: Any, secrets: Optional[list[str]] = None) -> Any:
     return _mask(value if isinstance(value, str) else str(value), secrets)
 
 
+def _url_param_spans(url: str, offset: int) -> list[tuple[int, int]]:
+    """URL のクエリとフラグメントのうち、資格情報の値の範囲（`offset` は URL の原文の上の位置）。"""
+    start = min((at for at in (url.find("?"), url.find("#")) if at >= 0), default=-1)
+    if start < 0:
+        return []
+    params = [(urllib.parse.unquote(m.group(1)).lower(), m.span(2)) for m in _URL_PARAM.finditer(url, start + 1)]
+    names = {name for name, _ in params}
+    spans = []
+    for name, (begin, end) in params:
+        if begin < end and (_CRED_PARAM.search(name) or (name == _OAUTH_CODE and _OAUTH_STATE in names)):
+            spans.append((offset + begin, offset + end))
+    return spans
+
+
+def credential_spans(text: str) -> list[tuple[int, int]]:
+    """トークンの形に当たらない資格情報の値の範囲。認証方式を付けたヘッダーの値・curl の利用者名とパスワード・URL のクエリと
+    フラグメントの資格情報（デコードした名前と OAuth のコールバックの形で判定）。
+
+    ログへ書く前に伏せる処理（`redact_output`）と、計画へ同期する一覧の検査（`progress.plan.merge_sync`）が同じ判定を使う。
+    """
+    spans = [m.span(2) for m in AUTH_SCHEME_HEADER.finditer(text)]
+    spans += [m.span(2) for m in CURL_USER.finditer(text) if ":" in m.group(2)]
+    for m in _URL.finditer(text):
+        spans += _url_param_spans(m.group(0), m.start())
+    return union_spans(spans)
+
+
 def redact_output(text: str) -> str:
     """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックを原文で先に伏せ、全文と行ごとの伏せ字を掛ける。
 
     トークンの形に当たらない値も、オプション（`--token 値`）・JSON のキー（`"token": "値"`）・環境変数の代入（`GH_TOKEN=値`）の
-    名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。
+    名前が資格情報を表せば値を伏せる（`STRUCTURED_SECRETS`）。認証方式を付けたヘッダー・curl の利用者名とパスワード・URL の
+    クエリとフラグメントの資格情報も伏せる（`credential_spans`）。
 
     cross-refactoring の手元の最終ゲートと `ndf route lint` が、ログ・結果・状態のファイルへ書く前に使う。
     """
@@ -214,6 +258,7 @@ def redact_output(text: str) -> str:
             continue
         out.append(line)
     joined = "\n".join(out)
+    joined = replace_spans(joined, [(start, end, MASK) for start, end in credential_spans(joined)])
     for pattern in STRUCTURED_SECRETS:
         joined = pattern.sub(lambda m: m.group(1) + MASK, joined)
     masked = str(redact(joined))
