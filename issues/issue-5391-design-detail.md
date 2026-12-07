@@ -299,7 +299,7 @@ clone の無いリポジトリのハッシュを持つステートマシンは�
 | `RegistryRefs.heads` | `progress/registry/refs.py` | 新設 | `heads(plan: str) -> tuple[Optional[str], Optional[str]]` | 記録とロックの参照の最新を読む |
 | `RegistryRefs.files` | 同上 | 新設 | `files(commit: str) -> dict[str, tuple[str, bytes]]` | 取得して、パス → モードと中身を返す |
 | `RegistryRefs.commit` | 同上 | 新設 | `commit(files, parent: Optional[str], message: str) -> str` | 公開用の値でコミットし、読み直して確かめる |
-| `push_target` | 同上 | 新設 | `push_target(git: Git, repo: str) -> tuple[Optional[str], list[str]]` | `git_remote.push_url` を呼び、確かめの途中の `GitError` も理由の付いた不一致（None, 理由）に変える。登録の push と一時停止の作業ブランチの push の両方が使う唯一の確かめ |
+| `push_target` | 同上 | 新設 | `push_target(git: Git, repo: str) -> tuple[Optional[str], list[str]]` | `git_remote.push_url` を呼び、確かめの途中の `GitError` も理由の付いた不一致（None, 理由）に変える。理由はリモートの名前・直す設定のキー・決まった文だけで作り、設定の値（URL）と例外の原文を入れない。登録の push と一時停止の作業ブランチの push の両方が使う唯一の確かめ |
 | `RegistryRefs.push` | 同上 | 新設 | `push(updates: Mapping[str, str]) -> Pushed` | 送り先を `push_target` で計画の保存先だと確かめ、その URL へ `--no-follow-tags --recurse-submodules=no` で直接送る。2 件なら `--atomic` で早送りし、受け付け・拒否・不明・送り先の不一致を返す |
 | `RegistryRefs.names` | 同上 | 新設 | `names() -> list[tuple[str, Optional[str], Optional[str]]]` | 登録された計画名と 2 つの最新を返す |
 | `RegistryRefs.read_paths` | 同上 | 新設 | `read_paths(commits: Sequence[str], paths: Sequence[str]) -> dict[tuple[str, str], Optional[bytes]]` | 渡したコミットをまとめて 1 回の `git fetch` で取得し、指定したパスのファイルだけを 1 回の `git cat-file --batch` で読む。コミットの全ファイルを展開しない |
@@ -325,7 +325,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `heads`・`files`・`names`・`read_paths`・`commit`・`push` | `adapters/git.Git`（`run`・`run_bytes`・`attempt`・`fetch`・`remote`、`env`）、`git_isolated.isolated_env` | `grep -n 'def ' adapters/git*.py` | `Git` を使い、author・committer は `env` で渡す。ブランチの外の参照を組んで送る操作は無いので新設 |
-| `push` の送り先の確かめ | `adapters/git_remote.push_url`（`release_ports.delete_branch` が使う） | `adapters/git_remote.py` と `progress/plan/release_ports.py` を読んだ | `push_target` で包んで使う。一時停止の作業ブランチの push（`suspend.step`）も、レーンのリポジトリを対象に `push_target` で確かめ、同じ `--no-follow-tags --recurse-submodules=no` で送る。送る引数は `units_sync` の push と同じ形にする |
+| `push` の送り先の確かめ | `adapters/git_remote.push_url`（`release_ports.delete_branch` が使う） | `adapters/git_remote.py` と `progress/plan/release_ports.py` を読んだ | `push_target` で包んで使う。一時停止の作業ブランチの push（`suspend.step`）も、レーンのリポジトリを対象に `push_target` で確かめ、`--no-follow-tags --recurse-submodules=check` で送る（サブモジュールは送らず、参照するコミットがサブモジュールのリモートに無ければ断る）。登録の push は `units_sync` の push と同じ `--recurse-submodules=no` にする |
 
 ### 単体テストの観点
 
@@ -335,7 +335,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `files` | 作った内容と一致 | シンボリックリンクのモードを返す | 無いコミット |
 | `commit` | 利用者の設定のメールアドレスと署名が入らない | 親の無いコミット | 検証に合わないと失敗 |
 | `push` | bare リポジトリで 2 つが進む。手元のタグとサブモジュールのコミットが送られない（`push.followTags`・`push.recurseSubmodules=on-demand` を設定しても） | 同じ名前の新規作成は拒否 | 片方が古いと両方拒否 |
-| `push_target` | `Git` の応答を差し替え、GitHub の URL 1 件なら URL を返す | — | `pushurl` が別のリポジトリ・URL が複数・`git remote get-url` の `GitError` で不一致と理由を返す |
+| `push_target` | `Git` の応答を差し替え、GitHub の URL 1 件なら URL を返す | — | `pushurl` が別のリポジトリ・URL が複数・`git remote get-url` の `GitError` で不一致と理由を返す。`https://<トークン>@github.com/...` の `pushurl` では、理由と `registry_failed`・`suspend_blocked` の結果 JSON のどこにもトークンと URL が現れず、設定のキー `remote.<名前>.pushurl` が現れる |
 
 ## 計画のロック
 
@@ -542,6 +542,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `_cmd_suspend` | `running` でも `suspending` でもない | 状態 | 先頭（`suspend_plan` を呼ぶ前） | 止める | `refused` | 何も書かない。`suspending` は断らず、打ち直しとして続ける |
 | `_cmd_suspend` | 登録が無効 | 設定 | 先頭 | 止める | `precondition`（`stop` を案内） | — |
 | `step` | 残りがある・push できない | 止まらないレーン・変更・権限 | 確認点と push の後 | `blocked`、ロックを保つ | `suspend_blocked`（対象と理由） | 変更を捨てない。打ち直せる |
+| `step` | 作業ブランチが参照するサブモジュールのコミットがリモートに無い | サブモジュールを push していない | 作業ブランチの push（`--recurse-submodules=check` が断る） | `blocked`、ロックを保つ。サブモジュールを代わりに送らない | `suspend_blocked`（`submodule_unpublished`。レーン・サブモジュールのパス・コミット） | 人がサブモジュールを push した後に打ち直せる |
 | `step` | 最後の書き出しの失敗 | 通信・`lock_lost` | `final` | `blocked` | `suspend_blocked` | 同上 |
 | `step` | 受け付けの後に落ちた | PC の停止 | 次の実行で、控えの送ろうとした記録と解放のコミットが、今のリモートの 2 つの参照の履歴にそれぞれ含まれるかを見る（最新との等値では見ない。別の PC がその後に再開して参照を進めていても判定できる） | `finish_suspend` だけ行う。同じ PC の `start --resume` では、手元を `suspended` に確定してから通常の再開の比較へ進む | 完了 | 重複のキーで 1 回 |
 | `finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached` | 書き込み元か遷移が合わない・同じ事象がある | 競合 | `append_events` | 重複は何もしない、ほかは `model.Refused` | `refused` | 打ち直せる |
@@ -605,7 +606,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | --- | --- | --- | --- |
 | `suspend_plan`・`finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached`・`start_plan` | 状態の移り方の図どおり。再登録の後に完了すると最後の書き出しとロックの解放を送る | 同じキーの 2 回目 | 実行中でない計画の一時停止 |
 | `blockers` | 残り 0 | 回答待ちのレーン | 変更・止まらない・HEAD が動く |
-| `step`・`_cmd_suspend` | `suspended` まで。`suspend_blocked` の後の打ち直しが `plan_suspending` を書き足さずに続く | 受け付けの後で落とす・落とした後に別の PC が再開して参照を進めてから復旧する・マージの途中・同じ PC の取りやめを最後の push の前と後に挟む | 残り 4 種類のそれぞれで push と解放をしない・無効な設定・送り先が別のリポジトリのブランチを push しない |
+| `step`・`_cmd_suspend` | `suspended` まで。`suspend_blocked` の後の打ち直しが `plan_suspending` を書き足さずに続く | 受け付けの後で落とす・落とした後に別の PC が再開して参照を進めてから復旧する・マージの途中・同じ PC の取りやめを最後の push の前と後に挟む | 残り 4 種類のそれぞれで push と解放をしない・無効な設定・送り先が別のリポジトリのブランチを push しない。手元にしか無いサブモジュールのコミットを参照する作業ブランチ（手元の bare リポジトリをサブモジュールのリモートにする）では、`suspend_blocked`（`submodule_unpublished`）になり、レーンとコミットが載り、作業ブランチもサブモジュールも送られず、`plan_suspended` を書かない。サブモジュールを push した後の打ち直しで完了する |
 | `_stop_at_boundary` | 耐久ワークフローの無い計画の中止で解放 | 一度も登録していない計画 | 他人の保持 |
 
 ## 工程の区切りでの停止

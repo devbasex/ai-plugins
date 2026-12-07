@@ -176,9 +176,18 @@ push の前に、作ったコミットのオブジェクト全体（author・com
 
 1. 既存の `git_remote.push_url`（`release_ports.delete_branch` が使う確かめ）で、push の URL が 1 件だけで、承認の対象のリポジトリを指し、認証情報を含まず、Git がもう一度読み替えないことを確かめる
 2. 確かめた URL へ、リモート名を介さずに直接送る
-3. `--no-follow-tags` と `--recurse-submodules=no` を付ける（既存の `units_sync` の push と同じ）。手元のタグと、送り先を確かめていないサブモジュールのコミットを一緒に送らないためである。`push.followTags` や `push.recurseSubmodules=on-demand` の設定があっても、送るのは承認した参照だけになる
+3. `--no-follow-tags` と、下の表のサブモジュールの指定を付ける。手元のタグと、送り先を確かめていないサブモジュールのコミットを一緒に送らないためである。`push.followTags` や `push.recurseSubmodules=on-demand` の設定があっても、送るのは承認した参照だけになる
 
-確かめられなければ送らない。確かめられない場合には、`push_url` が理由を返したときのほかに、確かめの途中で `GitError` が起きたとき（リモートが無く `git remote get-url` が失敗したときなど）も含める。どちらも、1 の確かめを包む 1 つの関数（詳細設計の `refs.push_target`）が理由の付いた不一致に変える。登録の push は `registry_failed`、ブランチの push は `suspend_blocked` で知らせ、どちらも理由を `push_target_mismatch` にして、直す対象（リモートの名前と設定の内容）を載せる。
+| push | サブモジュールの指定 | 理由 |
+| --- | --- | --- |
+| 登録の push | `--recurse-submodules=no`（既存の `units_sync` の push と同じ） | 記録とロックのコミットはサブモジュールを持たない |
+| 作業ブランチの push | `--recurse-submodules=check` | サブモジュールは送らない。ただし、送るコミットが参照するサブモジュールのコミットが、そのサブモジュールのリモート追跡ブランチに無ければ、Git が push 全体を断る。手元にしか無いサブモジュールのコミットを参照したまま一時停止を完了すると、別の PC で作業ツリーを作れず、止まった所から続けられないためである |
+
+作業ブランチの push が `check` で断られたら、そのレーンの一時停止は完了しない。対象のレーン・サブモジュールのパス・リモートに無いコミットを載せて `suspend_blocked`（理由 `submodule_unpublished`）で知らせ、計画を一時停止の途中に留める。サブモジュールのコミットを公開するかは、そのサブモジュールの送り先ごとに人が決めることなので、NDF は代わりに送らない。人がサブモジュールを push した後に `ndf lanes suspend` を打ち直すと、残りの確認から続く
+
+確かめられなければ送らない。確かめられない場合には、`push_url` が理由を返したときのほかに、確かめの途中で `GitError` が起きたとき（リモートが無く `git remote get-url` が失敗したときなど）も含める。どちらも、1 の確かめを包む 1 つの関数（詳細設計の `refs.push_target`）が理由の付いた不一致に変える。登録の push は `registry_failed`、ブランチの push は `suspend_blocked` で知らせ、どちらも理由を `push_target_mismatch` にする。
+
+知らせに載せるのは、リモートの名前・直す設定のキー（`remote.<名前>.pushurl`・`url.<置き換え先>.insteadOf` など）・決まった文の理由だけである。設定の値（URL）と、`GitError` の原文は載せない。push の URL には認証情報（トークン）が埋め込まれていることがあり、知らせは結果の JSON としてオーガナイザーや人が読むためである。リポジトリは、確かめで得た `<所有者>/<リポジトリ>` の形でだけ示す。
 
 ### CRUD
 
@@ -460,7 +469,7 @@ sequenceDiagram
         RUN-->>ORG: suspend_blocked（対象と理由の一覧）。最後の書き出しとロックの解放へ進まない
     else 確認点を満たした
         RUN->>GH: 各レーンの作業ブランチを、そのレーンのリポジトリだと確かめた URL へ push し、記録の HEAD がリモートにあるかを読み直す
-        alt push できないブランチがある
+        alt push できないブランチがある（サブモジュールのコミットがリモートに無い場合を含む）
             RUN-->>ORG: suspend_blocked。最後の書き出しとロックの解放へ進まない
         else すべてリモートにある
             RUN->>GH: 最後の書き出し（状態 suspended と plan_suspended の事象を含む）とロックの解放を同じ不可分な push で
@@ -478,7 +487,7 @@ sequenceDiagram
     end
 ```
 
-一時停止を完了とするのは、確認点を満たし、作業ブランチがリモートにあり、最後の書き出しとロックの解放が受け付けられ、手元に `plan_suspended` を書いたときだけである（I6）。最後の書き出しの内容には、次の 2 つを含めて組む。
+一時停止を完了とするのは、確認点を満たし、作業ブランチがリモートにあり、作業ブランチが参照するサブモジュールのコミットもそれぞれのリモートにあり（上の「送り先の確かめ」の `--recurse-submodules=check`）、最後の書き出しとロックの解放が受け付けられ、手元に `plan_suspended` を書いたときだけである（I6）。最後の書き出しの内容には、次の 2 つを含めて組む。
 
 - 状態を `suspended` にした目録
 - 手元にまだ書いていない `plan_suspended` の事象（重複のキーは `suspend:<plan_suspending の事象の番号>`）
