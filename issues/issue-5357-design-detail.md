@@ -1,6 +1,6 @@
 # 設計の工程: 危険と失敗の形を設計で洗い出し、実装中の設計の抜けを設計へ戻す仕組みの詳細設計（#5357）
 
-元の設計書は [issue-5357-design.md](./issue-5357-design.md)（以下「設計書」）である。この文書の「決定 N」は設計書の決定を、「#5304」は先に実装される変更の詳細設計（[issue-5304-design-detail.md](./issue-5304-design-detail.md)）を指す。#5304 の関数は、その詳細設計の名前で書く。
+元の設計書は [issue-5357-design.md](./issue-5357-design.md)（以下「設計書」）である。この文書の「決定 N」「不変条件 IN」は設計書の決定と不変条件を、「受け入れ条件 N」は要求仕様の受け入れ条件を、「#5304」は先に実装される変更の詳細設計（[issue-5304-design-detail.md](./issue-5304-design-detail.md)）を指す。#5304 の関数は、その詳細設計の名前で書く。
 
 ## モジュールマップ
 
@@ -22,7 +22,7 @@ plugins/ndf/src/ndf/
 
 （`*` は新設）
 
-依存の向き: `drive_design_return` が `design_return_decide`・`design_return_accept`・`design_check`・`fix_brief`（#5304）を呼ぶ。`design_check` は `design_boundary_rules`・`boundary_match`・`core/design_results` を呼ぶ。`progress` は `domains/crossreview` の値の読み方を呼ぶ。`domains` から `progress` への依存は足さず、承認の回答を読む関数は `drive_design_return` が引数で受ける。循環は無い。
+依存の向き: `drive_design_return` が `design_return_decide`・`design_return_accept`・`design_check`・`fix_brief`（#5304）を呼ぶ。`design_check` は `design_boundary_rules`・`boundary_match`・`core/design_results` を呼ぶ。`progress` は `domains/crossreview` の受け取りの値の読み方（`design_return_accept`）を呼ぶ。`domains` から `progress` への依存は足さず、承認の回答を読む関数は `drive_design_return` が引数で受ける。循環は無い。
 
 分け方の理由: `drive.py`（988 行）・`units_invoke.py`（990 行）・`cli.py`（949 行）は 1,000 行に近いので、本体は新しいモジュールに置き、既存のファイルには呼び出しだけを足す。判定（`*_decide`）と読み出しを分けるのは、今の規則 `decide-pure` に合わせ、止める条件を作り物の値だけで確かめるためである。
 
@@ -77,7 +77,7 @@ plugins/ndf/src/ndf/
 | `skeleton` | 同上 | 新設 | `skeleton(kinds: frozenset[str], shape: Shape) -> str` | 貼れる形の雛形 |
 | `section_ranges`・`normal_cell` | `domains/records/design_check_rules.py` | 変更 | 今の `_ranges`・`_normal` のまま公開名にする | 2 つの規則のモジュールで同じ読み方を使う |
 
-- `findings` の `required` は、パスで当たった種類である。セクションがあれば、呼び出し側でなくこの関数が全種類を求める（I6）。
+- `findings` の `required` は、パスで当たった種類である。本文にセクションがあれば、`required` に無い種類も含めて 2 つの種類すべてに表か `該当なし` を求める。この切り替えは呼び出し側でなくこの関数が行う（I6）。
 - `BoundaryFinding` は `rule`・`path`・`line`・`text` を持つ。`boundary_missing` の `text` の後ろに `skeleton` を添える。
 
 ### 内部のデータと定数
@@ -132,7 +132,7 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 1、受け入れ条件 3・15、不変条件 I3
 
-分け方の理由: 照合は設計の検査と止める条件 `boundary` の両方が呼ぶので、git を読まない 1 つの関数にする。時点ごとの設定は呼び出し側が層の並びで渡し、結合しない（決定 1）。
+分け方の理由: 照合は設計の検査と止める条件 `boundary` の両方が呼ぶので、git を読まない 1 つの関数にする。分岐点と HEAD の設定は、呼び出し側がコミットごとの層の並びで渡し、1 つのパターンの列に結合しない（決定 1）。
 
 ### 関数の仕様
 
@@ -145,7 +145,7 @@ plugins/ndf/src/ndf/
 
 `ImplementedFiles.unreadable` に入れるのは、「設計の結果」の表が無いことと、「実装する」行のセルが空か読めないことである。扱いが「実装する」以外の行は読まない。
 
-`design-settings.schema.json` は、今ある `.ndf/design.json` の `version`・`representative_repos`（テンプレートが参照する）をそのまま許し、`boundary_paths`（`trust`・`external_input` の文字列の配列。どちらも省ける）を足す。ファイル名を `design.schema.json` にしないのは、設定の行の id とスキーマの名前を一致させる必要があり（`checks/spec_model.ndf_settings`）、id `design` は保存先の表で設計書の行が使っていて、同じ id を 2 つ置けないためである。
+`design-settings.schema.json` は、今ある `.ndf/design.json` の `version`・`representative_repos`（テンプレートが参照する）をそのまま許す。足すのは `boundary_paths`（`trust`・`external_input` の文字列の配列。どちらも省ける）である。ファイル名を `design.schema.json` にしない理由は次のとおりである。設定の行の id とスキーマの名前は一致させる必要がある（`checks/spec_model.ndf_settings`）。id `design` は保存先の表で設計書の行が使っていて、同じ id を 2 つ置けない。
 
 ### 異常系の処理
 
@@ -243,7 +243,7 @@ plugins/ndf/src/ndf/
 | `reviewer_block` | 同上 | 変更 | `reviewer_block(focus, mvv=None, design_pr: bool = False) -> list[str]` | 基準の一覧の前に確かめる順、書かないものの行の後に境界の時点の注記 |
 | `fixer_block` | 同上 | 変更 | `fixer_block(focus, mvv=None, design_pr: bool = False) -> list[str]` | 直す順の 1 文と注記 |
 
-表のキー `design_pr` は `number`（`7`）・`criterion`・`not_written_note`・`reviewer_order`・`fixer_order`・`verify_result` を持つ。判定役の指示は書かないものの行を持たないので、`verify._prepare` が基準の行の末尾へ `verify_result` と `not_written_note` を 1 回ずつ足し、`verify_decide.instruction` は変えない。
+表のキー `design_pr` は `number`（`7`）・`criterion`・`not_written_note`・`reviewer_order`・`fixer_order`・`verify_result` を持つ。判定役の指示は書かないものの行を持たない。そのため、`verify._prepare` が基準の行の末尾へ `verify_result` と `not_written_note` を 1 回ずつ足す。`verify_decide.instruction` は変えない。
 
 ### 異常系の処理
 
@@ -297,7 +297,7 @@ plugins/ndf/src/ndf/
 | `reason_of` | 実在する C・P の番号がある | `redline`（同上） |
 | `reason_of` | 保護の種類だけで critical・major | `protect` |
 | `judge` | `accepted_through` 以下の番号 | 読まない |
-| `judge` | 空でない記録が `limit` 個続き、(1)・(2) を含む／`redline` を含む／保護だけで 2 回目 | `design_gap`／`redline`／`second` |
+| `judge` | 空でない記録が `limit` 個続き、設計書の決定 6 の (1)・(2) を含む／`redline` を含む／保護だけで 2 回目 | `design_gap`／`redline`／`second` |
 | `judge` | 保護だけで 1 回目 | 続いた数を 0 に戻して読み進める |
 | `judge` | 空の記録 | 続いた数を 0 に戻す |
 | `uncovered` | `listed` が `None` | `design_unavailable` |
@@ -319,7 +319,7 @@ plugins/ndf/src/ndf/
 | 上限のラウンドの数 | 設定値 | `contracts/limits/cross-review.design-return-rounds.json`（`count`） | 2 |
 | 状態ファイルの `design_return` | 型 | PR の状態ファイル（読み書きは `drive_design_return` だけ） | `counted_rounds`（番号 → 記録）・`stops`（`key` → 停止）・`accepted`（`key` → 処置） |
 
-保護の種類の 5 つは `criteria_decide.protect_kinds()`、重い重要度は `severities.json`、C・P の番号は `mvv_material_decide.redlines` を使い、定数を足さない。保護だけで止める「2 回目」は決定 6 の条件の一部で、このモジュールの定数にする。
+保護の種類の 5 つは `criteria_decide.protect_kinds()`、重い重要度は `severities.json`、C・P の番号は `mvv_material_decide.redlines` を使い、これらの値の定数は足さない。保護だけで止める「2 回目」は決定 6 の条件の一部なので、このモジュールの定数にする。
 
 ### 既存の部品の再利用
 
@@ -365,7 +365,8 @@ plugins/ndf/src/ndf/
   - 事後条件: 失敗したら `accepted` を変えない。同じ `key` と処置が記録にあれば `port` を呼ばない。
   - 副作用: GitHub の読み出し、`git fetch`、状態ファイル。
 - `check_boundary`
-  - 副作用: git の読み出し、状態ファイル。差分のファイルは比較元との `changed_files`、層は `design_check.boundary_layers(分岐点, head)`、承認済みの設計書は #5304 の `find_docs` が返す blob だけを読む。
+  - 副作用: git の読み出し、状態ファイル。
+  - 読むもの: 差分のファイルは比較元との `changed_files`、層は `design_check.boundary_layers(分岐点, head)` である。承認済みの設計書は #5304 の `find_docs` が返す blob だけを読む。
 - `outputs_of`
   - 事後条件: 指摘の本文は `run_log.redact` を通す。結果ファイルは状態の保存先の `design-return-pr<番号>.json` で、`core/worker_paths.write_file(private=True)`（0600）で書く。`outputs.py`（`--reviewed-out` の出力先の持ち主の確かめ）は使わない。
 - `withhold`
@@ -400,7 +401,7 @@ plugins/ndf/src/ndf/
 | `at_a`・`at_b` | MVV の記録を読めない | 記録の壊れ | 記録の読み出し | 指摘の行の `origin` だけで数え、`warnings` に出す | 結果の `warnings` | — |
 | `hold_stop` | `key` が無いか `boundary` でない | 渡し間違い | 関数の中 | `invalid` | 終了コード 2 | 何も書かない |
 
-`hold_stop` から後（保留の行の書き込み・途中で止まったときの続き・版上げの PR の承認の取り消し）は、#5304 の `cmd_hold` の手順をそのまま使う。指摘の行の代わりに停止の記録へ `stop_hold_uid` を結ぶ。打ち直しは同じ `hold_uid` を返す。
+`hold_stop` から後（保留の行の書き込み・途中で止まったときの続き・版上げの PR の承認の取り消し）は、#5304 の `cmd_hold` の手順をそのまま使う。指摘の行の代わりに、停止の記録の欄 `stop_hold_uid` へ保留の `hold_uid` を結ぶ。打ち直しは同じ `hold_uid` を返す。
 
 ### 並行と排他
 
@@ -408,7 +409,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- |
 | 同じ PR の `run` と `hold` | 状態ファイル | 今の状態のロック（`run` は起動の間持つ） | 数えた記録は番号ごとに 1 回。停止は `key` ごとに 1 回で、打ち直しは同じ結果 |
 | ユニットごとの `run` | 無し（状態は PR ごと） | — | — |
-| 中断の後の打ち直し | `counted_rounds`・`stops` | 同上 | 時点 A の仮の判定は何も書かないので、やり直すと同じ結果 |
+| 中断の後の打ち直し | `counted_rounds`・`stops` | 同上 | 時点 A の仮の判定は、止める条件に当たらなければ何も書かないので、やり直すと同じ結果 |
 
 ### ログと記録の出力
 
@@ -469,7 +470,7 @@ plugins/ndf/src/ndf/
 | `verify` | `pr`: 未マージ | `invalid`（ファイルは読まない） |
 | `verify` | `pr`: `base.ref` がユニットのマージ先でない、または `merge_commit_sha` が HEAD の祖先でない | `invalid` |
 | `verify` | `pr`: 課題の設計書を変えていない | `invalid` |
-| `verify` | `pr`: 対象（`safety` が真で `resolved` が偽の指摘。`boundary` は `safety` のパスがあれば停止）の `hold_uid` が無い・印に無い・回答に無い | `invalid` |
+| `verify` | `pr`: 対象の `hold_uid` が無い・印に無い・回答に無い。対象は、`safety` が真で `resolved` が偽の指摘と、`boundary` で `safety` が真のパスがあるときの停止である | `invalid` |
 | `verify` | `pr`・`boundary`: `uncovered_now` が空でない | `invalid` |
 | `verify` | `filed`: 停止が `design_gap` でない、`safety` の指摘がある、番号が無い Issue、ラベル `design-gap` が無い、印の無い `finding_key` がある | `invalid` |
 
@@ -545,7 +546,7 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 7、受け入れ条件 10
 
-分け方の理由: `units_invoke.py` は 990 行なので、値の組み立てを新しいモジュールに置く。実装のプラン（`impl.json`）は変えない。引数はレビューの起動の値（`review`）の末尾に足せ、停止理由 `design_return` の行き先を置かないことでプランが止まるためである。
+分け方の理由: `units_invoke.py` は 990 行なので、値の組み立てを新しいモジュールに置く。実装のプラン（`impl.json`）は変えない。理由は 2 つある。引数は、今のプランのままレビューの起動の値（`review`）の末尾に足せる。プランには停止理由 `design_return` の行き先を置かないので、この停止でプランが止まる。
 
 受け取りの値は `ndf progress retry <ステートマシンの ID> <工程> --reason <理由> --accept-design-return <key>=<処置>`（繰り返し可）で渡す。止まった工程を再開する操作は今も `retry` で、文脈へ値を書く別のコマンドを持たないためである。値は `retry` の事象と同じトランザクションで文脈のキー `accept_design_return`（文字列の配列。毎回置き換える）に書く。受け取り済みの値が残っても、`cross-review` は同じ値を何度受けても状態を変えない。
 
