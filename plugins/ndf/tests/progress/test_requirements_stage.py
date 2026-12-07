@@ -624,6 +624,52 @@ def test_a_resume_without_an_atomic_rename_reports_the_stashed_file(tmp_path, mo
     assert steps == [] and not (target.worktree / MOVED).exists() and not (target.main_dir / MOVED).exists()
 
 
+@pytest.mark.parametrize("user", [False, True], ids=["probes-only", "with-user-entries"])
+def test_empty_probe_directories_a_killed_check_left_are_cleared_next_time(tmp_path, monkeypatch, user):
+    """名前の変更の検査の途中で強制終了して残った空のディレクトリ（検査の名前の形）を次の回に片付け、退避先も残さない。
+    名前の形が同じでも、ファイルと中身のあるディレクトリは利用者のものとして残す（PR 5371 の r11-2）。"""
+    target, steps = _direct_target(tmp_path), _recorded_steps(monkeypatch)
+    stash = _direct_stash(target)
+    stash.mkdir(mode=0o700)
+    probe = requirements_stage.PROBE
+    (stash / f"{probe}{'a' * 32}").mkdir()
+    (stash / f"{probe}{'b' * 32}.renamed").mkdir()
+    kept = [stash / f"{probe}{'c' * 32}", stash / f"{probe}{'d' * 32}"]
+    if user:
+        kept[0].write_bytes(OLD)
+        kept[1].mkdir()
+        (kept[1] / "note").write_bytes(OLD)
+    _move_directly(target)
+    assert steps == [MoveStep.STASHED, MoveStep.WRITTEN, MoveStep.DONE]
+    if user:
+        assert sorted(p.name for p in stash.iterdir()) == sorted(p.name for p in kept)
+        assert kept[0].read_bytes() == OLD and (kept[1] / "note").read_bytes() == OLD
+    else:
+        assert not stash.exists()
+
+
+@pytest.mark.parametrize("failing", ["mkdir", "rmdir"])
+def test_a_failed_rename_check_still_reports_the_stashed_file(tmp_path, monkeypatch, failing):
+    """名前の変更の検査で、試験用のディレクトリを作れないか外せなくても、退避ファイルの場所を知らせて止まる（PR 5371 の r11-4）。"""
+    target, steps = _direct_target(tmp_path, original=None), _recorded_steps(monkeypatch)
+    stash = _direct_stash(target)
+    stash.mkdir(mode=0o700)
+    (stash / Path(MOVED).name).write_bytes(BODY)
+    _no_atomic_rename(monkeypatch)
+    real = getattr(os, failing)
+
+    def full(name, *args, **kwargs):
+        if str(name).startswith(requirements_stage.PROBE):
+            raise OSError(28, "No space left on device")
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(requirements_stage.os, failing, full)
+    with pytest.raises(requirements_stage.MoveStopped, match="上書きしない名前の変更") as stopped:
+        _move_directly(target, MoveStep.STASHED, target.worktree_id)
+    assert stopped.value.kept == stash / Path(MOVED).name and stopped.value.kept.read_bytes() == BODY
+    assert steps == [] and not (target.worktree / MOVED).exists()
+
+
 class _Interrupted(Exception):
     pass
 

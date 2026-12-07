@@ -217,3 +217,36 @@ def test_a_move_stopped_right_after_linking_to_the_new_stash_continues_from_the_
     with pytest.raises(requirements_stage.MoveStopped):
         _adopt(tmp_path)
     assert (tmp_path / LEGACY).read_bytes() == EDITED and not _adopted(tmp_path).exists()
+
+
+@pytest.mark.parametrize("body", [BODY, EDITED], ids=["recorded", "edited"])
+def test_a_relinked_old_stash_is_finished_without_an_atomic_rename(tmp_path, monkeypatch, body):
+    """名前の変更を使えない環境で、前の実装が新しい退避先へリンクした直後に止まっていれば、残りの手順（旧い名前の削除）だけで
+    引き継ぎを終える。記録の後に書き直した本文は、元の名前へ戻すのに名前の変更が必要なので、新しい退避先の場所を知らせて止まる（PR 5371 の r11-1）。"""
+    _no_atomic_rename(monkeypatch)
+    kept = _old_stash(tmp_path, body)
+    _adopted(tmp_path).parent.mkdir(parents=True, mode=0o700)
+    os.link(kept, _adopted(tmp_path))
+    if body == BODY:
+        _adopt(tmp_path)
+        assert _adopted(tmp_path).read_bytes() == BODY and os.stat(_adopted(tmp_path)).st_nlink == 1 and not kept.parent.exists()
+        return
+    with pytest.raises(requirements_stage.MoveStopped, match="上書きしない名前の変更を使えない") as stopped:
+        _adopt(tmp_path)
+    assert stopped.value.kept == _adopted(tmp_path) and _adopted(tmp_path).read_bytes() == EDITED
+    assert os.stat(_adopted(tmp_path)).st_nlink == 1 and not kept.exists() and not (tmp_path / LEGACY).exists()
+
+
+def test_an_edited_old_stash_goes_back_even_if_the_new_issue_directory_is_unusable(tmp_path):
+    """リンク数が 1 の旧い退避ファイルは新しい退避先を開く前に照らすので、新しい形の Issue のディレクトリを使えなくても、
+    書き直した本文を空いた旧い元の名前へ戻す（PR 5371 の r11-3）。"""
+    kept = _old_stash(tmp_path, EDITED)
+    issue_dir = _adopted(tmp_path).parent.parent
+    issue_dir.mkdir(parents=True)
+    issue_dir.chmod(0o777)
+    try:
+        with pytest.raises(requirements_stage.MoveStopped, match="元の名前へ戻した"):
+            _adopt(tmp_path)
+    finally:
+        issue_dir.chmod(0o755)
+    assert (tmp_path / LEGACY).read_bytes() == EDITED and not kept.exists() and not _adopted(tmp_path).exists()
