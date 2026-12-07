@@ -286,7 +286,9 @@ def _fold_plan_event(view: PlanView, ev: model.Event) -> PlanView:
         req = Request(key, body.get("lane"), dict(body["body"]), d.reason)
         return replace(view, requests={**view.requests, key: req})
     if d.kind in ("touches_released", "touches_restored"):
-        view = replace(view, release_seqs={**view.release_seqs, (key, body["row"]): ev.seq})
+        pair = (key, body["row"])
+        released = view.released | {pair} if d.kind == "touches_released" else view.released - {pair}
+        return replace(view, released=released, release_seqs={**view.release_seqs, pair: ev.seq})
     return _fold_progress_event(view, ev)
 
 
