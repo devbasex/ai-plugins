@@ -320,9 +320,7 @@ def _entry_fixed(parent: int, child: Optional[os.stat_result]) -> bool:
     （`/tmp` など）、項目が root か呼んだ利用者の持ち物なら真（ほかの利用者は消せない）。macOS の拡張 ACL はモードと別に
     項目の作成・削除と ACL・所有者の変更を許せるので、それを許す項目が親にあるか、確かめられなければ偽にする
     （`acl_lets_change_darwin`）。Linux の POSIX ACL は名前付きの項目の書き込みをマスク（モードのグループのビット）で
-    抑える。マスクが書き込みを許さなければモードのビットで足りるが、個人グループとして数えなかったグループの書き込みのビットが
-    立っていて、親の POSIX ACL の名前付きの項目が書き込みを許していれば、モードで書き込める親と同じく扱う（sticky bit の判定へ進む）。
-    `child` が None なら、まだ無い名前を含むどの項目もとみなし、sticky bit では真にしない。
+    抑えるので、モードのビットで足りる。`child` が None なら、まだ無い名前を含むどの項目もとみなし、sticky bit では真にしない。
     """
     me = os.geteuid()
     up = os.fstat(parent)
@@ -330,47 +328,9 @@ def _entry_fixed(parent: int, child: Optional[os.stat_result]) -> bool:
         return False
     if sys.platform == "darwin" and acl_lets_change_darwin(parent):
         return False
-    acl_writes = bool(up.st_mode & 0o020) and _posix_acl_checked() and _named_acl_writes(parent)
-    if not (others_write(up) or acl_writes):
+    if not others_write(up):
         return True
     return child is not None and bool(up.st_mode & stat.S_ISVTX) and child.st_uid in (0, me)
-
-
-ACL_ACCESS = "system.posix_acl_access"
-
-
-def _posix_acl_checked() -> bool:
-    """POSIX ACL を `getxattr` で確かめる OS か（macOS は `acl_lets_change_darwin` で別に確かめる）。"""
-    return sys.platform != "darwin" and hasattr(os, "getxattr")
-
-
-def posix_acl_present(fd: int) -> bool:
-    """`O_PATH` で開いた記述子（`/proc/self/fd` 経由）に拡張 ACL があるか。確かめられなければ真（置き換えない側へ倒す）。"""
-    try:
-        os.getxattr(f"/proc/self/fd/{fd}", ACL_ACCESS)
-    except OSError as e:
-        return e.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP)
-    return True
-
-
-# POSIX ACL の xattr の形（Linux の `posix_acl_xattr_header` と `posix_acl_xattr_entry`）。名前付きの利用者・グループの項目と書き込みの許可
-_ACL_HEADER, _ACL_ENTRY = 4, 8
-_ACL_NAMED_TAGS = frozenset({0x02, 0x08})  # ACL_USER・ACL_GROUP
-_ACL_WRITE = 0x02
-
-
-def _named_acl_writes(fd: int) -> bool:
-    """`O_PATH` で開いたディレクトリ `fd` の POSIX ACL に、書き込みを許す名前付きの利用者かグループの項目があるか。
-
-    ACL が無ければ偽、読めない・形が違えば真（差し替えられうる側へ倒す）。"""
-    try:
-        raw = os.getxattr(f"/proc/self/fd/{fd}", ACL_ACCESS)
-    except OSError as e:
-        return e.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP)
-    if len(raw) < _ACL_HEADER or (len(raw) - _ACL_HEADER) % _ACL_ENTRY:
-        return True
-    entries = (raw[i : i + _ACL_ENTRY] for i in range(_ACL_HEADER, len(raw), _ACL_ENTRY))
-    return any(int.from_bytes(e[0:2], "little") in _ACL_NAMED_TAGS and int.from_bytes(e[2:4], "little") & _ACL_WRITE for e in entries)
 
 
 def others_write(st: os.stat_result) -> bool:
