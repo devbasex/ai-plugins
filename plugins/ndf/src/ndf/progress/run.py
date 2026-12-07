@@ -388,6 +388,7 @@ class Drive:
     spec_paths: Optional[list[str]] = None  # 確定仕様化に入る登録（`next --spec-paths`。空は重なりを見ない none）
     drift: Optional[list[str]] = None  # 実装の待ちが解けて始めた行の変わったファイル（待たなかった行は None。結果の metrics.drift）
     scans: dict[Path, Any] = field(default_factory=dict)  # 作業場所 → 移行の計画（1 回の駆動で 1 回だけ読む。#5300）
+    launched: bool = False  # この駆動のエントリポイントが背景の完全な削除を起動した（完了がそのロックを待たない。#5300）
 
     def write(self, *drafts: model.EventDraft) -> None:
         _write(self.st, self.machine_id, *drafts)
@@ -542,8 +543,8 @@ def _complete(d: Drive, v: View) -> dict[str, Any]:
     out = result.result(TOOL, result.OK, f"ステートマシン {d.machine_id} を完了にした", metrics=_metrics(done, Move(Action.DONE)))
     docs = command.issue_docs
     return (
-        out if docs is None else docs.with_purge(out, d.st, d.cwd, d.machine_id, d.warnings)
-    )  # 退避した文書の完全な削除（#5300 の決定 5）
+        out if docs is None else docs.with_purge(out, d.st, d.cwd, d.machine_id, d.warnings, launched=d.launched)
+    )  # 退避した文書の完全な削除（#5300 の決定 5）。同じ駆動で背景に起動した削除は待たない
 
 
 def _resume(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
@@ -618,12 +619,12 @@ def _drive(d: Drive) -> dict[str, Any]:
         command.note_checkout(d.st, d.machine_id, d.cwd)
     docs = command.issue_docs
     if docs is not None:  # 前の背景の削除の報告を載せ、続きの必要な片付けを背景で起動する（#5300 の決定 5）
-        docs.drive_entry(d.st, d.cwd, d.warnings)
+        d.launched = docs.drive_entry(d.st, d.cwd, d.warnings)
     # 1 手ごとに行かステップが 1 つ進む（行ごとに始めと終わり、ステップごとに流すと回答の読み取り）に、最後の完了の 1 手を
     # 足す。手の数はこの数を超えない。工程の無いステートマシン（開発ループの行。#3558）も完了の 1 手で終わる
     for n in range(3 * (len(first.snap.stages) + len(first.snap.steps())) + 1):
         v, m = _compared_move(d, n == 0)
-        moved = None if docs is None else docs.migration_move(TOOL, v.context(), d.cwd, m.action, d.scans, d.warnings)
+        moved = None if docs is None else docs.migration_move(TOOL, v.context(), m.action, d)
         out = moved or play_move(d, v, m)
         if out is not None:
             return command.with_warnings(run_view.with_drift(out, d.drift), before=d.warnings)

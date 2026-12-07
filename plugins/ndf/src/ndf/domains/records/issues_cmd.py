@@ -28,7 +28,7 @@ from ndf.domains.records import issues_ask, issues_conditions, issues_decide, is
 from ndf.domains.records.issues_cleanup import cleanup_list as cleanup
 from ndf.domains.records.issues_cleanup import RestoreOrder, restore_row
 from ndf.domains.records.issues_migrate import migrate
-from ndf.domains.records.issues_purge import due_lists, purge
+from ndf.domains.records.issues_purge import due_lists, purge, report_stop
 from ndf.domains.records.issues_migrate_record import load_migrate_record
 from ndf.domains.records.issues_scan import TOOL, ScanError, glossary_settings, scan
 from ndf.progress import model, stages, store
@@ -189,19 +189,29 @@ def _read_store(main: Path, read: Callable[[store.Store], Any], default: Any) ->
         return default
 
 
-def _approvals(where: Path) -> issues_migrate.Approvals:
+def approvals(where: Path, machine: Optional[str] = None, opened: Optional[store.Store] = None) -> issues_migrate.Approvals:
     """`migrate` が書く直前に確かめる人の承認を、メインディレクトリの一覧と進捗の記録から読む関数と、設定のゲートの判定。
 
+    `machine` は設定のゲートを確かめるスプリント（省けば `NDF_MACHINE_ID`）。`opened` を渡せば、承認の読み出しにその保存先を使う
+    （再開のエントリポイントの計画が、実行の `migrate` と同じ承認を読む。決定 3）。
     `hold` は書く間だけ、行の拒否の記録と排他して今の承認を確かめ直す（片付けと同じ区画のロック）。`consume` は移し終えた行を
     リポジトリの記録へ書く（次の移行で同じ承認を使い回さない）。"""
     main = places.main_dir(where)
-    machine = os.environ.get("NDF_MACHINE_ID")
+    machine = machine or os.environ.get("NDF_MACHINE_ID")
+
+    def read(work: Callable[[store.Store], Any], default: Any) -> Any:
+        if opened is None:
+            return _read_store(main, work, default)
+        try:
+            return work(opened)
+        except issues_ask.AskError:
+            return default
 
     def settings(root: Path, sha256: str) -> Optional[issues_ask.RowRef]:
-        return _read_store(main, lambda st: issues_ask.settings_approval(st, main, root, sha256), None)
+        return read(lambda st: issues_ask.settings_approval(st, main, root, sha256), None)
 
     def rows(root: Path) -> list[list[dict[str, Any]]]:
-        return list(_read_store(main, lambda st: issues_ask.approved_rows(st, main, root, "migrate"), []))
+        return list(read(lambda st: issues_ask.approved_rows(st, main, root, "migrate"), []))
 
     @contextlib.contextmanager
     def hold(_root: Path, refs: Sequence[issues_ask.RowRef]) -> Iterator[frozenset[issues_ask.RowRef]]:
@@ -217,7 +227,7 @@ def _approvals(where: Path) -> issues_migrate.Approvals:
         if refs:
             _with_store(main, lambda st: {"v": issues_ask.record_migrated(st, main, refs)})
 
-    gate = bool(_read_store(main, lambda st: settings_gate(where, st, machine), False))
+    gate = bool(read(lambda st: settings_gate(where, st, machine), False))
     return issues_migrate.Approvals(settings=settings, rows=rows, gate=gate, hold=hold, consume=consume)
 
 
@@ -251,24 +261,30 @@ def needs_scan(root: Path) -> tuple[str, Optional[issues_decide.MigrateRecord]]:
 
 class MigrationRows(NamedTuple):
     """`migrate --dry-run` の結果の行の分類。`ready` はすぐ移せる、`awaiting` は人の承認待ち、`blocked` は移せない。
-    `with_settings` は `--with-settings` を付ければ設定も書ける。"""
+    `with_settings` は `--with-settings` を付ければ設定も書ける。`settings_awaiting` は設定の書き換えが操作 `settings` の承認待ちの行。"""
 
     ready: list[dict[str, Any]]
     awaiting: list[dict[str, Any]]
     blocked: list[dict[str, Any]]
     with_settings: bool
+    settings_awaiting: list[dict[str, Any]]
+
+
+def _left_reason(item: dict[str, Any]) -> Optional[str]:
+    return str(item["reason"]) if "reason" in item else None
 
 
 def migration_rows(got: dict[str, Any]) -> MigrationRows:
     """`migrate --dry-run` の結果を、再開のエントリポイントが次の手を決める分類にする。"""
     items = got["items"] if "items" in got else []
     left = [i for i in items if i["category"] == "left"]
-    held = {issues_refs.WITH_SETTINGS, _AWAITING}
+    held = {issues_refs.WITH_SETTINGS, _AWAITING, issues_refs.SETTINGS_UNAPPROVED}
     return MigrationRows(
         [i for i in items if i["category"] == "moved"],
-        [i for i in left if "reason" in i and i["reason"] == _AWAITING],
-        [i for i in left if "reason" not in i or i["reason"] not in held],
-        any("reason" in i and i["reason"] == issues_refs.WITH_SETTINGS for i in left),
+        [i for i in left if _left_reason(i) == _AWAITING],
+        [i for i in left if _left_reason(i) not in held],
+        any(_left_reason(i) == issues_refs.WITH_SETTINGS for i in left),
+        [i for i in left if _left_reason(i) == issues_refs.SETTINGS_UNAPPROVED],
     )
 
 
@@ -281,20 +297,30 @@ def left_items(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 _AWAITING = "awaiting_approval"
 
 
-def migrate_command(root: Path, *, with_settings: bool) -> dict[str, Any]:
-    """作業場所 `root` を移す `migrate` のコマンド（`next` に入れる値）。"""
-    return result.command(TOOL, "issues", "migrate", "--root", str(root), *(("--with-settings",) if with_settings else ()))
+def _machine_args(machine: Optional[str]) -> tuple[str, ...]:
+    return (cli.MACHINE, machine) if machine else ()
 
 
-def propose_command(root: Path, paths: Sequence[str]) -> dict[str, Any]:
-    """移行の承認待ちの文書を人に聞く一覧へ保存する `propose` のコマンド（`next` に入れる値）。"""
+def migrate_command(root: Path, *, with_settings: bool, machine: Optional[str] = None) -> dict[str, Any]:
+    """作業場所 `root` を移す `migrate` のコマンド（`next` に入れる値）。`machine` は計画で承認と設定のゲートを読んだスプリント。"""
+    flags = ("--with-settings",) if with_settings else ()
+    return result.command(TOOL, "issues", "migrate", "--root", str(root), *flags, *_machine_args(machine))
+
+
+def propose_command(root: Path, paths: Sequence[str], machine: Optional[str] = None, operation: str = "migrate") -> dict[str, Any]:
+    """移行か設定の書き換えの承認待ちを人に聞く一覧へ保存する `propose` のコマンド（`next` に入れる値）。
+
+    `propose` はスプリントを `--machine` か `NDF_MACHINE_ID` で受けるので、駆動しているスプリントを `--machine` で渡す。"""
     listed = [arg for p in paths for arg in ("--path", p)]
-    return result.command(TOOL, "issues", "propose", "--operation", "migrate", "--root", str(root), *listed)
+    return result.command(TOOL, "issues", "propose", "--operation", operation, "--root", str(root), *_machine_args(machine), *listed)
 
 
 def _migrate_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     where = (args.root or root).resolve()
-    return migrate(where, dry_run=args.dry_run, with_settings=args.with_settings, approvals=_approvals(where))
+    env = os.environ.get("NDF_MACHINE_ID")
+    if args.machine and env and args.machine != env:
+        return result.stopped(TOOL, "precondition", f"{cli.MACHINE} {args.machine} と NDF_MACHINE_ID {env} が違うスプリントを指す")
+    return migrate(where, dry_run=args.dry_run, with_settings=args.with_settings, approvals=approvals(where, args.machine))
 
 
 def _check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -357,10 +383,17 @@ def _cleanup_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     main = places.main_dir(root)
     if not args.purge:
         return _with_store(main, lambda st: cleanup(args.list, st=st, main_dir=main, hub=named_hub))
-    return _with_store(
-        main,
-        lambda st: purge(st, main, named_hub, args.machine, report_file=args.report_file, lock_fd=args.lock_fd),
-    )
+    try:
+        return _with_store(
+            main,
+            lambda st: purge(st, main, named_hub, args.machine, report_file=args.report_file, lock_fd=args.lock_fd),
+        )
+    except Exception as exc:
+        # 背景の起動は標準出力を捨てるので、保存先を開けずに止まったときの停止理由も報告のファイルで次の next・work へ届ける
+        if args.report_file:
+            detail = exc.detail if isinstance(getattr(exc, "detail", None), str) else type(exc).__name__
+            report_stop(main, "precondition", f"完全な削除を始められなかった: {detail}", args.machine)
+        raise
 
 
 def _restore_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -473,6 +506,10 @@ def add_parsers(sub: Any) -> None:
         dest="with_settings",
         action="store_true",
         help="用語集の設定の対象パスの旧い形の glob も新しい形にする。操作 settings の一覧に今の承認があるときと、追跡している設定の差分をスプリントの PR の承認ゲートで人が見ると確かめられたときだけ書く",
+    )
+    m.add_argument(
+        cli.MACHINE,
+        help="設定の差分をスプリントの PR の承認ゲートで人が見るかを確かめるスプリント（無ければ環境変数 NDF_MACHINE_ID。両方あれば同じであること）",
     )
     m.set_defaults(handler=_migrate_cmd)
     _add_ask_parsers(issues)

@@ -99,7 +99,7 @@ def test_next_and_work_return_migrate_before_running_a_stage(repo, st, env, caps
     """#5300 の決定 3: 工程を動かす手の前に作業場所の移行の計画を見て、すぐ移せるなら migrate を返す（next と work の両方）。"""
     moves: list[str] = []
 
-    def migration(tool, _context, _cwd, action, _cache, _warnings):
+    def migration(tool, _context, action, _drive):
         moves.append(action)
         return result.result(tool, result.OK, "移す", next=result.command("records", "issues", "migrate"))
 

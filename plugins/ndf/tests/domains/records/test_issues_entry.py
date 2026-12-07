@@ -6,6 +6,8 @@ import argparse
 import fcntl
 import io
 import os
+import shlex
+import types
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +15,8 @@ import git_sandbox
 import pytest
 from issues_sandbox import Sandbox, sandbox  # noqa: F401
 
-from ndf.contracts import result
+from ndf import contracts
+from ndf.contracts import result, text_view
 from ndf.domains.records import issues_ask, issues_cleanup, issues_cmd, issues_entry, issues_purge, issues_quarantine, issues_scan
 from ndf.progress import command, store
 
@@ -115,6 +118,32 @@ def test_complete_purges_after_writing_completed(monkeypatch: pytest.MonkeyPatch
     assert calls == ["m1"] and warnings == ["残した"] and out["next"] == {"argv": ["ndf", "x"]}
 
 
+def test_purge_after_the_end_names_the_earlier_sprint_whose_list_stopped(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    _quarantined(sandbox)
+    stopped = result.stopped("records", "interrupted", "止まった", metrics={"machine_id": "sprint:earlier"})
+    monkeypatch.setattr(issues_cmd, "purge", lambda *_a, **_k: stopped)
+    out = sandbox.end(purge=True)
+    assert out["next"]["argv"][-3:] == ["--purge", "--machine", "sprint:earlier"]
+    assert any("sprint:earlier" in w for w in out["warnings"])
+
+
+def test_complete_does_not_wait_for_the_purge_launched_by_the_same_call(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setattr(issues_entry, "purge_ended", lambda *_a: pytest.fail("同じ呼び出しで起動した削除のロックを待った"))
+    warnings: list[str] = []
+    out = issues_entry.with_purge({"status": "ok"}, sandbox.st, sandbox.root, "m1", warnings, launched=True)
+    # 背景の子と同じロックを待つコマンドを next に入れない。もう一度実行するコマンドは warnings にだけ載せる
+    assert "next" not in out and any("背景" in w and "--purge --machine m1" in w for w in warnings)
+
+
+def test_a_background_purge_that_stops_before_its_rows_still_reports_why(sandbox: Sandbox) -> None:  # noqa: F811
+    # 子の標準出力は捨てるので、行を扱う前の前提で止まっても報告のファイルで次の next・work へ届ける
+    out = issues_purge.purge(sandbox.st, sandbox.root, sandbox.hub_of, sandbox.sprint, report_file=True)
+    assert out["status"] == "stopped"
+    [report] = sandbox.reports()
+    assert report["status"] == "stopped" and report["retry"].endswith(f"--machine {sandbox.sprint}")
+    assert any(report["retry"] in w for w in issues_quarantine.report_warnings(report))
+
+
 # --- エントリポイントの報告と背景の起動 ---------------------------------------------------------------------------
 
 
@@ -159,6 +188,25 @@ def test_entry_keeps_the_report_when_the_result_is_malformed(sandbox: Sandbox) -
     assert path.exists()
 
 
+def test_entry_keeps_the_report_when_the_stage_stops_with_an_exception(sandbox: Sandbox) -> None:  # noqa: F811
+    path = _report(sandbox, _STOPPED)
+
+    def dispatch(_a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
+        issues_entry.drive_entry(sandbox.st, cwd, [])
+        raise contracts.ContractError("工程の前提が違う")  # 停止の結果は、読んだ報告の警告を持たない
+
+    command.run_main(argparse.ArgumentParser(), dispatch, [])
+    sandbox._capsys.readouterr()
+    assert path.exists()
+
+
+def test_stored_reports_skip_a_report_another_entry_already_removed(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    path = _report(sandbox, _STOPPED)
+    real = Path.glob
+    monkeypatch.setattr(Path, "glob", lambda self, pattern: [self / "gone.json", *real(self, pattern)])  # 列挙の後に消えた報告
+    assert [p for p, _ in issues_quarantine.stored_purge_reports(sandbox.root)] == [path]
+
+
 def test_entry_keeps_the_report_when_stdout_is_cut(sandbox: Sandbox, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     path = _report(sandbox, _STOPPED)
 
@@ -177,8 +225,8 @@ def test_entry_launches_one_background_purge_after_the_sprint_ended_without_wait
     list_id = _quarantined(sandbox)
     sandbox.end()  # 中止の事象を書いた直後に止まった（完全な削除はまだ）
     warnings: list[str] = []
-    issues_entry.drive_entry(sandbox.st, sandbox.root, warnings)
-    issues_entry.drive_entry(sandbox.st, sandbox.root, warnings)  # 続けて通った 2 つ目のエントリポイント
+    assert issues_entry.drive_entry(sandbox.st, sandbox.root, warnings) is True
+    assert issues_entry.drive_entry(sandbox.st, sandbox.root, warnings) is False  # 続けて通った 2 つ目のエントリポイント
     [argv] = spawned.argv
     assert argv[-5:-1] == ["--purge", "--due", "--report-file", "--lock-fd"] and argv[-1].isdigit() and "--cwd" in argv
     assert sum("背景で起動した" in w for w in warnings) == 1 and sandbox.hub.calls == 0
@@ -264,15 +312,13 @@ def _worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, 
     return wt
 
 
-def _move(wt: Path, action: str = "start", warnings: list[str] | None = None, cache: dict[Path, Any] | None = None) -> Any:
-    out = issues_entry.migration_move(
-        "progress",
-        {"worktree": str(wt), "issues": [5]},
-        wt,
-        action,
-        {} if cache is None else cache,
-        warnings if warnings is not None else [],
+def _move(
+    wt: Path, action: str = "start", warnings: list[str] | None = None, cache: dict[Path, Any] | None = None, machine: str | None = None
+) -> Any:
+    drive = types.SimpleNamespace(
+        st=None, machine_id=machine, cwd=wt, scans={} if cache is None else cache, warnings=warnings if warnings is not None else []
     )
+    out = issues_entry.migration_move("progress", {"worktree": str(wt), "issues": [5]}, action, drive)
     if out is not None:
         assert result.errors(out, result.code_for(out)) == [], out
     return out
@@ -308,6 +354,42 @@ def test_migration_move_asks_a_human_when_the_sprint_document_awaits_approval(tm
     assert out["items"][0]["path"] == "issues/issue-5-design.md" and "propose" in out["next"]["argv"]
 
 
+def test_migration_move_names_the_sprint_in_the_question_it_returns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wt = _worktree(tmp_path, monkeypatch, {})
+    (wt / "issues").mkdir()
+    (wt / "issues" / "issue-5-design.md").write_text("draft\n", encoding="utf-8")
+    argv = _move(wt, machine="sprint:m")["next"]["argv"]
+    assert argv[argv.index("--machine") + 1] == "sprint:m"  # propose は --machine か NDF_MACHINE_ID でスプリントを受ける
+
+
+def test_migration_move_plans_with_the_same_approvals_as_migrate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wt = _worktree(tmp_path, monkeypatch, {"issues/issue-5-plan.md": "plan\n"})
+    seen: list[tuple[Path, Any]] = []
+    real = issues_cmd.approvals
+    monkeypatch.setattr(
+        issues_cmd, "approvals", lambda root, machine=None, opened=None: seen.append((root, machine)) or real(root, machine, opened)
+    )
+    out = _move(wt, machine="sprint:m")
+    assert seen == [(wt, "sprint:m")] and out["next"]["argv"][-2:] == ["--machine", "sprint:m"]
+
+
+def _planned(reason: str) -> Any:
+    return lambda *_a, **_k: {"status": "ok", "items": [{"category": "left", "path": ".ndf/glossary.json", "reason": reason}]}
+
+
+def test_migration_move_moves_the_settings_alone_and_asks_about_unapproved_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wt = _worktree(tmp_path, monkeypatch, {"issues/issue-5-plan.md": "plan\n"})
+    monkeypatch.setattr(issues_cmd, "migrate", _planned("with_settings"))  # 文書は移し終え、設定だけを書ける
+    argv = _move(wt, machine="sprint:m")["next"]["argv"]
+    assert "--with-settings" in argv and argv[-2:] == ["--machine", "sprint:m"]
+    monkeypatch.setattr(issues_cmd, "migrate", _planned("settings_unapproved"))
+    warnings: list[str] = []
+    assert _move(wt, warnings=warnings) is None
+    assert any("--operation settings" in w and ".ndf/glossary.json" in w for w in warnings)
+
+
 def test_migration_move_warns_and_continues_for_other_issues_awaiting_approval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     wt = _worktree(tmp_path, monkeypatch, {})
     (wt / "issues").mkdir()
@@ -317,6 +399,22 @@ def test_migration_move_warns_and_continues_for_other_issues_awaiting_approval(t
     assert _move(wt, warnings=warnings) is None
     [line] = warnings
     assert "issues/issue-9-design.md" in line and "issues/issue-5-telemetry.md" in line and "propose" in line
+
+
+def test_migration_move_quotes_the_command_in_warnings_like_next(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """警告のコマンドも next の表示と同じ整形にし、空白を含むパスをそのまま貼り付けて打てる（PR 5403 の r1-15）。"""
+    wt = _worktree(tmp_path, monkeypatch, {"issues/issue-5-plan.md": "plan\n"})
+    path = "issues/issue-9-a b-design.md"
+    monkeypatch.setattr(
+        issues_cmd,
+        "migrate",
+        lambda *_a, **_k: {"status": "ok", "items": [{"category": "left", "path": path, "reason": "awaiting_approval"}]},
+    )
+    warnings: list[str] = []
+    assert _move(wt, warnings=warnings, machine="sprint:m") is None
+    [line] = warnings
+    command = issues_cmd.propose_command(wt, [path], "sprint:m")
+    assert line.endswith(text_view.command_line(command)) and shlex.split(line.rsplit(": ", 1)[1]) == command["argv"]
 
 
 def test_migration_move_warns_but_continues_when_the_workplace_is_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

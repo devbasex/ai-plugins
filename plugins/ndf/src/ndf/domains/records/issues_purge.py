@@ -21,7 +21,7 @@ from typing import Any, Optional, TypedDict, Unpack
 
 from ndf import cli
 from ndf.adapters.github import GitHub
-from ndf.contracts import causes, result, worker_paths
+from ndf.contracts import causes, result, text_view, worker_paths
 from ndf.core import durable_locks, places
 from ndf.domains.records import issues_ask, issues_conditions, issues_decide, issues_quarantine
 from ndf.domains.records.issues_decide import Answer, QuarantineRow
@@ -458,7 +458,7 @@ def _report(run: _Run, lists: Sequence[tuple[Listed, str]], stop: Optional[tuple
     report: dict[str, Any] = {"items": list(items.values()), "status": result.OK}
     if stop is not None:
         kind, detail, machine_id = stop
-        retry = " ".join(_retry(machine_id)["argv"])
+        retry = text_view.command_line(_retry(machine_id))
         report.update(status=result.STOPPED, cause=causes.cause(kind, detail), machine_id=machine_id, retry=retry)
     issues_quarantine.write_purge_report(run.main, report)
     run.delivered |= set(items)
@@ -700,7 +700,18 @@ def _run_purge(run: _Run, hub: Callable[[str], GitHub], machine_id: Optional[str
         return result.result(TOOL, result.OK, f"完全な削除: 一覧 {len(lists)} 件、残した行を含めて {len(items)} 行", items=items)
     kind, detail, failed_machine = stop
     extra = {} if kind == "precondition" else {"next": _retry(failed_machine)}
-    return result.stopped(TOOL, kind, detail, items=items, **extra)
+    # 止まった一覧のスプリント。完了・中止の後の削除（`issues_entry.purge_ended`）が、前に終わったスプリントの行で止まったときにそこを指す
+    return result.stopped(TOOL, kind, detail, items=items, metrics={"machine_id": failed_machine}, **extra)
+
+
+def report_stop(main_dir: Path, kind: str, detail: str, machine_id: Optional[str]) -> None:
+    """背景の起動（`--report-file`）が行を扱う前に止まったときに、停止理由ともう一度実行するコマンドを報告のファイルに書く。
+
+    子の標準出力は捨てるので、書かなければ次の `next`・`work` に理由が届かない。報告も書けないときは、結果の JSON だけが理由を持つ。"""
+    retry = text_view.command_line(_retry(machine_id))
+    report = {"items": [], "status": result.STOPPED, "cause": causes.cause(kind, detail), "machine_id": machine_id, "retry": retry}
+    with contextlib.suppress(OSError, places.PlaceError):  # noqa: NDF402 ファイル: 報告も書けないときは、結果の JSON が停止理由を持つ
+        issues_quarantine.write_purge_report(main_dir, report)
 
 
 class PurgeFlags(TypedDict, total=False):
@@ -724,9 +735,14 @@ def purge(
         with issues_quarantine.list_lock(main_dir, flags.get("lock_fd")):
             return _run_purge(run, hub, machine_id, flags.get("include_retries") is True)
     except (issues_ask.AskError, places.PlaceError) as exc:
+        if run.background:  # 一覧のロックや保存先の前提で止まっても、背景の起動の利用者へ停止理由ともう一度実行するコマンドを届ける
+            report_stop(main_dir, exc.kind, exc.detail, machine_id)
         return result.stopped(TOOL, exc.kind, exc.detail)
     except durable_locks.StoreStopped as exc:
-        return exc.stopped(TOOL)
+        out = exc.stopped(TOOL)
+        if run.background:
+            report_stop(main_dir, str(out["cause"]["kind"]), str(out["cause"]["detail"]), machine_id)
+        return out
     except _FAILURES as exc:
         detail = f"完全な削除の途中で止まった: {exc}"
         if run.background:

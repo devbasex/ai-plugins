@@ -429,6 +429,10 @@
         "--with-settings": {
           "type": "boolean",
           "description": "用語集の設定の対象パスの旧い形の glob も新しい形にする。操作 settings の一覧に今の承認があるときと、追跡している設定の差分をスプリントの PR の承認ゲートで人が見ると確かめられたときだけ書く"
+        },
+        "--machine": {
+          "type": "string",
+          "description": "設定の差分をスプリントの PR の承認ゲートで人が見るかを確かめるスプリント（無ければ環境変数 NDF_MACHINE_ID。両方あれば同じであること）"
         }
       },
       "required": [

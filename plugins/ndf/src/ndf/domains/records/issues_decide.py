@@ -635,22 +635,22 @@ def link_rewrites(
     out: dict[str, str] = {}
     for here, text in docs.items():
         origin = back[here] if here in back else here
-
-        seen: set[str] = set()
-
-        def rewrite(link: str, origin: str = origin, here: str = here, seen: set[str] = seen) -> str:
-            return _rewritten_link(link, origin, here, moved, known, seen)
-
         parts = [p for p in _LINE_END.split(text) if p]
-        rewritten = [_rewrite_line(line, rewrite) for line in parts]
+        # 指し先は行ごとに集め、コードブロックの外で採った書き換えの分だけを `pointed` に入れる
+        seen: list[set[str]] = [set() for _ in parts]
+        rewritten = [
+            _rewrite_line(line, lambda link, origin=origin, here=here, got=got: _rewritten_link(link, origin, here, moved, known, got))
+            for line, got in zip(parts, seen)
+        ]
         if rewritten == parts:
             continue  # コードブロックの中も含めて直すリンクが無ければ、文書を構文解析しない
         code = code_lines(text)
-        new = "".join(line if i < len(code) and code[i] else got for i, (line, got) in enumerate(zip(parts, rewritten)))
+        kept = [i < len(code) and code[i] for i in range(len(parts))]
+        new = "".join(line if keep else got for line, got, keep in zip(parts, rewritten, kept))
         if new != text:
             out[here] = new
             if pointed is not None:
-                pointed[here] = seen
+                pointed[here] = {p for found, keep in zip(seen, kept) if not keep for p in found}
     return out
 
 

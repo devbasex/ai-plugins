@@ -22,20 +22,21 @@ import fcntl
 import subprocess
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf import cli
 from ndf.adapters import markdown
 from ndf.adapters.git import Git
 from ndf.adapters.github import GitHub
 from ndf.child_command import ndf_command
-from ndf.contracts import result
+from ndf.contracts import result, text_view
 from ndf.core import durable_locks, issue_docs, places
 from ndf.domains.records import issues_ask, issues_cmd, issues_decide, issues_quarantine, issues_refs
 from ndf.domains.records.issues_migrate import check_recorded_commits
 from ndf.domains.records.issues_migrate_record import MigrateError, load_migrate_record, save_migrate_record
 from ndf.domains.records.issues_scan import ScanError
 from ndf.progress import store
+from ndf.progress.command import MigrationDrive
 
 # 完全な削除が条件を確かめ直す GitHub（`<所有者>/<リポジトリ>` → GitHub）。テストが差し替える
 hub_of: Callable[[str], GitHub] = issues_cmd.named_hub
@@ -73,7 +74,8 @@ def purge_ended(st: store.Store, cwd: Path, machine_id: str) -> tuple[list[str],
     """完了か中止の事象を書いた後に、そのスプリントの一覧と、ほかの終わったスプリントの一時的に確かめられなかった行の完全な削除を打つ。
 
     （結果の `warnings` に足す文, 止まったときにもう一度実行するコマンド）を返す。退避先に残した行は警告に載せる。一覧が 1 つも無ければ、
-    保存先を作らずに一覧のディレクトリを 1 回読むだけで終わる。"""
+    保存先を作らずに一覧のディレクトリを 1 回読むだけで終わる。前に終わったスプリントの一覧で止まったら、もう一度実行するコマンドは
+    そのスプリントを指す（`purge` の結果の `metrics.machine_id`）。"""
     main = _main_of(cwd)
     if main is None or not issues_ask.has_lists(main):
         return [], None
@@ -81,17 +83,36 @@ def purge_ended(st: store.Store, cwd: Path, machine_id: str) -> tuple[list[str],
     warnings = issues_quarantine.report_warnings({"items": out["items"] if "items" in out else []})
     if out["status"] != result.STOPPED:
         return warnings, None
-    retry = _cleanup_command(main, cli.MACHINE, machine_id)
+    metrics = out["metrics"] if isinstance(out.get("metrics"), dict) else {}
+    stopped_at = str(metrics["machine_id"]) if isinstance(metrics.get("machine_id"), str) else machine_id
+    retry = _cleanup_command(main, cli.MACHINE, stopped_at)
     cause = out["cause"]
     warnings.append(
-        f"スプリント {machine_id} の完全な削除が止まった（{cause['kind']}: {cause['detail']}）。完了・中止はそのまま。"
-        f"続きは次のコマンドで行う: {' '.join(retry['argv'])}"
+        f"スプリント {stopped_at} の完全な削除が止まった（{cause['kind']}: {cause['detail']}）。完了・中止はそのまま。"
+        f"続きは次のコマンドで行う: {text_view.command_line(retry)}"
     )
     return warnings, retry
 
 
-def with_purge(out: dict[str, Any], st: store.Store, cwd: Path, machine_id: str, warnings: list[str]) -> dict[str, Any]:
-    """完了・中止の結果 `out` に、`purge_ended` の警告を `warnings` へ、もう一度実行するコマンドを `next` へ足して返す。"""
+def with_purge(
+    out: dict[str, Any], st: store.Store, cwd: Path, machine_id: str, warnings: list[str], *, launched: bool = False
+) -> dict[str, Any]:
+    """完了・中止の結果 `out` に、`purge_ended` の警告を `warnings` へ、もう一度実行するコマンドを `next` へ足して返す。
+
+    `launched` は、同じ呼び出しのエントリポイント（`drive_entry`）が背景の削除を起動したこと。そのときは子が一覧の保存先のロックを
+    持つので、同期の削除でロックの解放（子の GitHub の照会）を待たずに、もう一度実行するコマンドを `warnings` にだけ入れて返す
+    （`next` に入れると、打った側が子のロックを待つ）。
+    終わったスプリントの一覧は、次の `next`・`work` のエントリポイントが背景で続ける（決定 5）。"""
+    if launched:
+        main = _main_of(cwd)
+        if main is None:
+            return out
+        retry = _cleanup_command(main, cli.MACHINE, machine_id)
+        warnings.append(
+            f"スプリント {machine_id} の完全な削除は、この呼び出しで背景に起動した片付けを待たないので、まだ打っていない。"
+            f"次の next か work が背景で続ける。今続けるなら: {text_view.command_line(retry)}"
+        )
+        return out
     found, retry = purge_ended(st, cwd, machine_id)
     warnings.extend(found)
     if retry is not None:
@@ -116,30 +137,29 @@ def collecting() -> Iterator[Callable[[], None]]:
         _TAKEN = outer
 
 
-def drive_entry(st: store.Store, cwd: Path, warnings: list[str]) -> None:
+def drive_entry(st: store.Store, cwd: Path, warnings: list[str]) -> bool:
     """`next`・`work` のエントリポイント。前の背景の削除の報告を `warnings` に載せ、続きの必要な一覧があれば背景の削除を 1 つだけ起動する。
 
     一覧の選び分けは手元のファイルと工程の記録だけで行い、GitHub を読まない。起動したことともう一度実行するコマンドは `warnings` にだけ
-    載せ、今のスプリントの `next` は変えない。"""
+    載せ、今のスプリントの `next` は変えない。背景の削除を起動したら真（同じ呼び出しの完了が、子のロックの解放を待たないため）。"""
     main = _main_of(cwd)
     if main is None:
-        return
+        return False
     for path, report in issues_quarantine.stored_purge_reports(main):
         warnings.extend(issues_quarantine.report_warnings(report))
         if _TAKEN is not None:
             _TAKEN.append(path)
     if not issues_ask.has_lists(main):
-        return
+        return False
     try:
         due = issues_cmd.due_lists(st, main)
     except (issues_ask.AskError, OSError, ValueError) as exc:
         warnings.append(f"片付けの一覧を読めず、完全な削除を起動しなかった。次の next か work で読み直す: {exc}")
-        return
-    if due:
-        _launch_purge(main, due, warnings)
+        return False
+    return bool(due) and _launch_purge(main, due, warnings)
 
 
-def _launch_purge(main: Path, due: Sequence[str], warnings: list[str]) -> None:
+def _launch_purge(main: Path, due: Sequence[str], warnings: list[str]) -> bool:
     """一覧の保存先のロックを待たずに取り、取れたときだけ記述子を引き継いで背景の削除を起動する。親の記述子は起動の後に閉じる。
 
     取れなければ、前の削除が動いているか、別のエントリポイントが起動の途中なので起動しない。起動に失敗したら記述子を閉じてロックを放す。"""
@@ -147,22 +167,23 @@ def _launch_purge(main: Path, due: Sequence[str], warnings: list[str]) -> None:
         handle = durable_locks.open_lock_file(issues_ask.lists_dir(main) / issues_ask.LOCK)
     except durable_locks.StoreConfigBroken as exc:
         warnings.append(f"一覧の保存先のロックを開けず、完全な削除を起動しなかった。次の next か work で試し直す: {exc}")
-        return
+        return False
     with handle:  # 閉じればロックを放す（起動した子は引き継いだ記述子でロックを持ち続ける）
         if not durable_locks.try_flock(handle, fcntl.LOCK_EX):
-            return
+            return False
         fd = handle.fileno()
         retry = _cleanup_command(main, "--due")
         argv = ndf_command(*retry["argv"][1:], issues_cmd.REPORT_FILE, issues_cmd.LOCK_FD, str(fd))
         try:
             spawn_purge(argv, fd)
         except OSError as exc:
-            warnings.append(f"完全な削除を背景で起動できなかった（{exc}）。手で続けるなら: {' '.join(retry['argv'])}")
-            return
+            warnings.append(f"完全な削除を背景で起動できなかった（{exc}）。手で続けるなら: {text_view.command_line(retry)}")
+            return False
         warnings.append(
             f"終わったスプリント（{', '.join(due)}）の片付けの続きを背景で起動した。結果は次の next か work の warnings に載る。"
-            f"手で続けるなら: {' '.join(retry['argv'])}"
+            f"手で続けるなら: {text_view.command_line(retry)}"
         )
+        return True
 
 
 # --- 再開のエントリポイントの移行 ------------------------------------------------------------------------------------
@@ -183,9 +204,10 @@ def _sprint_doc(path: str, numbers: frozenset[int]) -> bool:
     return parts[1] in issue_docs.KINDS.values() or (target is not None and issue_docs.is_design_or_detail(target))
 
 
-def _workplace_plan(root: Path, cache: dict[Path, Any]) -> Any:
+def _workplace_plan(root: Path, cache: dict[Path, Any], st: Optional[store.Store], machine_id: Optional[str]) -> Any:
     """作業場所の計画（`None` は何も無い、`(RESUME, 記録)` は前の移行の続き、`(SCAN, 分類)` は走査した計画、文字列は読めなかった理由）。
-    1 回の駆動で 1 回だけ読む。"""
+    1 回の駆動で 1 回だけ読む。計画は、実行の `migrate` と同じ人の承認と設定のゲートを、駆動しているスプリント `machine_id` で読む
+    （承認した行を承認待ちに数えない。決定 3）。"""
     if root in cache:
         return cache[root]
     try:
@@ -193,11 +215,11 @@ def _workplace_plan(root: Path, cache: dict[Path, Any]) -> Any:
         if need == issues_cmd.RESUME:
             got: Any = (issues_cmd.RESUME, record)
         elif need == issues_cmd.SCAN:
-            dry = issues_cmd.migrate(root, dry_run=True)
+            dry = issues_cmd.migrate(root, dry_run=True, approvals=issues_cmd.approvals(root, machine_id, st))
             got = (issues_cmd.SCAN, issues_cmd.migration_rows(dry)) if dry["status"] == result.OK else str(dry["cause"]["detail"])
         else:
             got = None
-    except (ScanError, OSError) as exc:
+    except (ScanError, OSError, places.PlaceError) as exc:
         got = str(exc)
     cache[root] = got
     return got
@@ -207,19 +229,26 @@ def _row_text(rows: Sequence[Mapping[str, Any]]) -> str:
     return "、".join(f"{r['path']}（{r['reason'] if 'reason' in r else '移せない'}）" for r in rows)
 
 
-def migration_move(
-    tool: str, context: Mapping[str, Any], cwd: Path, action: str, cache: dict[Path, Any], warnings: list[str]
-) -> Optional[dict[str, Any]]:
-    """工程を動かす手（開始・続き）の前に、作業場所の移行の計画を見る。返す物が無ければ警告を足して None。
+class _Where(NamedTuple):
+    """計画を見る作業場所と、計画とコマンドに渡す駆動しているスプリント。"""
 
-    `action` は次の手の種類（`folding.Action` の値）、`context` はスプリントの文脈、`cache` は 1 回の駆動の中で作業場所ごとの計画を持つ。結果を返したら駆動を抜けるので、移行の後の
-    作業場所は次の起動で読み直す。"""
+    root: Path
+    machine_id: Optional[str]
+
+
+def migration_move(tool: str, context: Mapping[str, Any], action: str, drive: MigrationDrive) -> Optional[dict[str, Any]]:
+    """工程を動かす手（開始・続き）の前に、作業場所の移行の計画を見る。返す物が無ければ警告を `drive.warnings` に足して None。
+
+    `action` は次の手の種類（`folding.Action` の値）、`context` はスプリントの文脈、`drive` は 1 回の駆動（`drive.scans` が作業場所ごとの
+    計画を持つ）。結果を返したら駆動を抜けるので、移行の後の作業場所は次の起動で読み直す。`drive.st` と `drive.machine_id` は、
+    計画の承認の読み出しと、返すコマンドの `--machine` に使う。"""
     if action not in ("start", "resume"):  # 工程を動かす手（開始と続き）のときだけ調べる
         return None
-    root = _workplace(context, cwd)
+    root = _workplace(context, drive.cwd)
     if root is None:
         return None
-    got = _workplace_plan(root, cache)
+    machine_id, warnings = drive.machine_id, drive.warnings
+    got = _workplace_plan(root, drive.scans, drive.st, machine_id)
     if got is None:
         return None
     if isinstance(got, str):
@@ -227,39 +256,48 @@ def migration_move(
         return None
     if got[0] == issues_cmd.RESUME:
         record = got[1]
-        command = issues_cmd.migrate_command(root, with_settings=bool(record.settings))
+        command = issues_cmd.migrate_command(root, with_settings=bool(record.settings), machine=machine_id)
         return result.result(tool, result.OK, f"作業場所 {root} の Issue の文書の移行が途中で止まっている。続きを打つ", next=command)
-    return _from_plan(tool, root, got[1], frozenset(int(n) for n in context["issues"]) if "issues" in context else frozenset(), warnings)
+    numbers = frozenset(int(n) for n in context["issues"]) if "issues" in context else frozenset()
+    return _from_plan(tool, _Where(root, machine_id), got[1], numbers, warnings)
 
 
 def _from_plan(
-    tool: str, root: Path, plan: issues_cmd.MigrationRows, numbers: frozenset[int], warnings: list[str]
+    tool: str, where: _Where, plan: issues_cmd.MigrationRows, numbers: frozenset[int], warnings: list[str]
 ) -> Optional[dict[str, Any]]:
+    root, machine = where
     own_awaiting = [r for r in plan.awaiting if _sprint_doc(r["path"], numbers)]
     own_blocked = [r for r in plan.blocked if _sprint_doc(r["path"], numbers)]
     if own_awaiting or own_blocked:
-        return _needs_human(tool, root, own_awaiting, own_blocked)
+        return _needs_human(tool, where, own_awaiting, own_blocked)
     others = [r for r in plan.awaiting if r not in own_awaiting]
     if others:
-        command = issues_cmd.propose_command(root, [r["path"] for r in others])
+        command = issues_cmd.propose_command(root, [r["path"] for r in others], machine)
         warnings.append(
             f"作業場所 {root} の Issue の文書の移行が人の承認を待っている: {_row_text(others)}。"
-            f"移してよいか人に聞くなら、一覧を保存してから質問する: {' '.join(command['argv'])}"
+            f"移してよいか人に聞くなら、一覧を保存してから質問する: {text_view.command_line(command)}"
+        )
+    if plan.settings_awaiting:
+        command = issues_cmd.propose_command(root, [r["path"] for r in plan.settings_awaiting], machine, issues_ask.SETTINGS)
+        warnings.append(
+            f"作業場所 {root} の用語集の設定の対象パスの書き換えが人の承認を待っている: {_row_text(plan.settings_awaiting)}。"
+            f"書き換えてよいか人に聞くなら、一覧を保存してから質問する: {text_view.command_line(command)}"
         )
     if plan.blocked:
         warnings.append(f"作業場所 {root} の Issue の文書のうち移せないもの: {_row_text(plan.blocked)}")
-    if plan.ready:
-        command = issues_cmd.migrate_command(root, with_settings=plan.with_settings)
-        summary = f"作業場所 {root} に新しい配置へ移せる Issue の文書が {len(plan.ready)} 件ある。移してから next をもう一度実行する"
+    if plan.ready or plan.with_settings:  # 設定だけを書ける（文書は移し終えた）ときも、--with-settings の migrate で書く
+        command = issues_cmd.migrate_command(root, with_settings=plan.with_settings, machine=machine)
+        what = f"新しい配置へ移せる Issue の文書が {len(plan.ready)} 件" if plan.ready else "新しい形へ書き換えられる用語集の設定"
+        summary = f"作業場所 {root} に{what}ある。移してから next をもう一度実行する"
         return result.result(tool, result.OK, summary, next=command)
     return None
 
 
-def _needs_human(tool: str, root: Path, awaiting: Sequence[Mapping[str, Any]], blocked: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _needs_human(tool: str, where: _Where, awaiting: Sequence[Mapping[str, Any]], blocked: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """スプリントの工程が読む文書が、承認待ちか移せない。人の判断が必要な止まりにする。"""
     items = issues_cmd.left_items([*awaiting, *blocked])
     if awaiting:
-        command = issues_cmd.propose_command(root, [r["path"] for r in awaiting])
+        command = issues_cmd.propose_command(where.root, [r["path"] for r in awaiting], where.machine_id)
         detail = (
             f"スプリントの工程が読む文書の移行に人の承認が必要: {_row_text(awaiting)}。一覧を保存して人に聞き、"
             "回答を ndf records issues answer で記録してから next をもう一度実行する"
@@ -317,6 +355,23 @@ def _verified(git: Git, root: Path, record: issues_decide.MigrateRecord) -> Opti
     return None
 
 
+def _record_commits(record: Optional[issues_decide.MigrateRecord]) -> list[str]:
+    return [] if record is None else list(dict.fromkeys(c for c in (record.renamed, record.commit) if c and c != record.head))
+
+
+def unsent_migration(git: Git, root: Path, tip: str) -> bool:
+    """完了した移行の記録のコミットのうち、手元の HEAD の履歴にあって送り先の HEAD `tip` に無いものがあるか（同期の早い終わりの前に見る）。
+
+    記録を読めなければ真にする（送る側の確かめ `migration_commits` が理由を示して止まる）。記録が無ければ git を起動しない。"""
+    try:
+        commits = _record_commits(_done_record(root))
+    except ScanError:  # noqa: NDF401 ファイル: 記録を読めなければ送る側へ進め、送る前の確かめ（migration_commits）が停止理由を示す
+        return True
+    if not commits:
+        return False
+    return bool(git.contained(commits, "HEAD") - git.contained(commits, tip))
+
+
 def migration_commits(git: Git, root: Path, tip: str, head: str) -> tuple[list[str], list[str]]:
     """完了した移行の記録のコミット（記録の順）と、送ってはいけない理由。記録が無ければ（[], []）。
 
@@ -326,7 +381,7 @@ def migration_commits(git: Git, root: Path, tip: str, head: str) -> tuple[list[s
         record = _done_record(root)
     except ScanError as exc:
         return [], [f"移行の記録を読めない: {exc.detail}"]
-    commits = [] if record is None else list(dict.fromkeys(c for c in (record.renamed, record.commit) if c and c != record.head))
+    commits = _record_commits(record)
     if record is None or not commits:
         return [], []
     if git.contained(commits, head) == frozenset(commits):

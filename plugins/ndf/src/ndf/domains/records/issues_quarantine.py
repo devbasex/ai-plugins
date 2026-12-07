@@ -448,15 +448,13 @@ def stored_purge_reports(main: Path) -> list[tuple[Path, dict[str, Any]]]:
     folder = places.file_path(_REPORT_ROW, main).parent
     if not folder.is_dir():
         return []
-    out = []
-    for path in sorted(folder.glob("*.json"), key=lambda p: (p.stat().st_mtime_ns, p.name)):
-        try:
-            report = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):  # noqa: S112 ファイル: 書き手が壊した報告は残し、ほかの報告を届ける
+    found = []
+    for path in folder.glob("*.json"):
+        try:  # 並行する別の next・work が届けて消した報告は、更新時刻を読む前に無くなることがある
+            found.append((path.stat().st_mtime_ns, path.name, path, json.loads(path.read_text(encoding="utf-8"))))
+        except (OSError, ValueError):  # noqa: S112 ファイル: 消えた報告と書き手が壊した報告は飛ばし、ほかの報告を届ける
             continue
-        if isinstance(report, dict):
-            out.append((path, report))
-    return out
+    return [(path, report) for _, _, path, report in sorted(found, key=lambda f: f[:2]) if isinstance(report, dict)]
 
 
 def drop_purge_reports(paths: Sequence[Path]) -> None:
@@ -477,9 +475,9 @@ def report_warnings(report: Mapping[str, Any]) -> list[str]:
         out.append(f"{line}。{row['restore']}" if "restore" in row else line)
     cause = report.get("cause")
     if report.get("status") == "stopped" and isinstance(cause, dict):
+        where = f"がスプリント {report['machine_id']} で" if report.get("machine_id") else "が"
         out.append(
-            f"背景で起動した完全な削除がスプリント {report.get('machine_id')} で止まった（{cause.get('kind')}: {cause.get('detail')}）。"
-            f"続きは次のコマンドで行う: {report.get('retry')}"
+            f"背景で起動した完全な削除{where}止まった（{cause.get('kind')}: {cause.get('detail')}）。続きは次のコマンドで行う: {report.get('retry')}"
         )
     return out
 

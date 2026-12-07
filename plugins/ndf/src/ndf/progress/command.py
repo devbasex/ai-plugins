@@ -838,15 +838,27 @@ def parser(driving: Optional[AddSubcommands] = None, extra: Iterable[AddSubcomma
     return ap
 
 
+class MigrationDrive(Protocol):
+    """移行の計画を見る 1 回の駆動（`run.Drive` が満たす）。`st` と `machine_id` は計画の承認の読み出しと返すコマンドの `--machine` に、
+    `scans` は作業場所ごとに読んだ計画（1 回の駆動で 1 回だけ読む）に、`warnings` は結果に載せる警告に使う。"""
+
+    st: store.Store
+    machine_id: str
+    cwd: Path
+    scans: dict[Path, Any]
+    warnings: list[str]
+
+
 class IssueDocs(Protocol):
     """Issue の文書の移行と片付け（`ndf.domains.records.issues_entry` が満たす。#5300 の決定 3・5）。progress は上の層の domains を
     読めないので、一番上のエントリポイントが `set_issue_docs` で差し込む。差し込まれていなければ移行も片付けもしない。"""
 
-    def drive_entry(self, st: store.Store, cwd: Path, warnings: list[str]) -> None: ...
-    def migration_move(
-        self, tool: str, context: Mapping[str, Any], cwd: Path, action: str, cache: dict[Path, Any], warnings: list[str]
-    ) -> Optional[dict[str, Any]]: ...
-    def with_purge(self, out: dict[str, Any], st: store.Store, cwd: Path, machine_id: str, warnings: list[str]) -> dict[str, Any]: ...
+    def drive_entry(self, st: store.Store, cwd: Path, warnings: list[str]) -> bool: ...
+    def migration_move(self, tool: str, context: Mapping[str, Any], action: str, drive: MigrationDrive) -> Optional[dict[str, Any]]: ...
+    def with_purge(
+        self, out: dict[str, Any], st: store.Store, cwd: Path, machine_id: str, warnings: list[str], *, launched: bool = False
+    ) -> dict[str, Any]: ...
+    def unsent_migration(self, git: Git, root: Path, tip: str) -> bool: ...
     def collecting(self) -> contextlib.AbstractContextManager[Callable[[], None]]: ...
     def migration_pairs(self, root: Path) -> tuple[tuple[str, str], ...]: ...
     def relink(
@@ -971,12 +983,14 @@ def run_main(ap: argparse.ArgumentParser, dispatch: Callable[[argparse.Namespace
     with contextlib.nullcontext(lambda: None) if issue_docs is None else issue_docs.collecting() as drop_reports:
         try:
             out = dispatch(a, _target_cwd(a))
+            carried = True
         except STOPPABLE as exc:
-            out = stopped_from(exc)
+            # 工程が例外で止まった結果は、エントリポイントが読んだ報告の警告を持たないので、報告を消さずに次の next・work へ残す
+            out, carried = stopped_from(exc), False
         if getattr(a, "cwd", None) is not None:
             result.carry_cwd(out, _target_cwd(a), (TOOL, "answer"))
         code, delivered = result.emit_delivered(out)
-        if delivered:  # 背景の削除の報告は、結果に載せて出し終えた分だけ消す（#5300 の決定 5）
+        if delivered and carried:  # 背景の削除の報告は、結果に載せて出し終えた分だけ消す（#5300 の決定 5）
             drop_reports()
         return code
 

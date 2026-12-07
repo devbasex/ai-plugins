@@ -188,11 +188,14 @@ def test_a_branch_with_the_approved_head_only_in_the_legacy_form_still_gets_the_
     _sh(world.work, "merge", "-q", "--ff-only", "design")
     _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
 
+    world.pull.merged = False  # 承認した HEAD が送り先にあれば、PR の有無もマージも問わない
+
     out = _sync(world)
 
     assert out["status"] == "ok", out
     _delivered(world)
     assert _sh(world.work, "ls-tree", "-r", "--name-only", "HEAD", "--", "issues/").split() == sorted(DEST.values())
+    assert world.read == []
 
 
 def test_an_approved_head_only_in_the_local_branch_is_not_taken_as_delivered(world):
@@ -460,6 +463,48 @@ def test_a_sync_stopped_after_moving_the_branch_is_finished_by_the_next_run(worl
     _delivered(world)
     assert (world.work / NEW_PLAN).read_text(encoding="utf-8") == DOCS[PLAN]
     assert _sh(world.work, "status", "--porcelain", "--", *DEST.values()) == ""
+
+
+def test_a_sync_stopped_after_moving_the_branch_also_settles_the_removed_legacy_path(world, monkeypatch):
+    # 手元に旧い形の文書があり、反映のコミットがそれを消す。ブランチを進めた直後に止まり、新しいパスの中身が既にそろっていても、
+    # 次の実行は消した旧いパスの索引と worktree もそろえる
+    _commit(world.work, {PLAN: DOCS[PLAN]}, "旧い形の実装計画")
+    _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
+    _stopped_after_moving_the_branch(world, monkeypatch)
+    _write(world.work, {DEST[name]: text for name, text in DOCS.items()})
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    _delivered(world)
+    assert not (world.work / PLAN).exists()
+    assert _sh(world.work, "status", "--porcelain", "--", PLAN, *DEST.values()) == ""
+
+
+def test_a_local_legacy_path_with_other_content_next_to_the_new_path_is_a_conflict(world):
+    # 三者の比べは新しいパスだけを見るので、消す旧いパスの中身が承認とも基点とも違えば衝突にする（承認なしに消さない）
+    _commit(world.work, {PLAN: "手元の旧い形\n", NEW_PLAN: DOCS[PLAN]}, "両方の形")
+    _snapshot(world)
+
+    out = _sync(world)
+
+    _untouched(world, out, "base_conflict")
+    assert PLAN in out["cause"]["detail"]
+
+
+def test_an_unsent_migration_is_sent_even_when_the_approved_documents_have_arrived(world, tmp_path, monkeypatch):
+    _approve_more(world, tmp_path, {DEST[name]: text for name, text in DOCS.items()})
+    _sh(world.work, "fetch", "-q", str(world.bare), "design")
+    _sh(world.work, "merge", "-q", "--ff-only", "FETCH_HEAD")
+    _sh(world.work, "push", "-q", str(world.bare), f"HEAD:refs/heads/{SPRINT}")
+    moved = _commit(world.work, {"issues/9/plan.md": "# 別の Issue\n"}, "移行")  # 記録した移行のコミットの代わり
+    monkeypatch.setattr(issues_entry, "unsent_migration", lambda git, _root, tip: not git.is_ancestor(moved, tip))
+    monkeypatch.setattr(issues_entry, "migration_commits", lambda _git, _root, _tip, _head: ([moved], []))
+
+    out = _sync(world)
+
+    assert out["status"] == "ok", out
+    assert _remote(world) == moved and world.read == []
 
 
 def test_an_edit_left_after_the_branch_moved_still_stops_the_sync(world, monkeypatch):
@@ -873,6 +918,22 @@ def test_outgoing_errors_allow_the_unsent_tail_of_the_migration_then_one_documen
     assert units_sync.outgoing_errors(git, tip, second, [], [first, second]) == []  # 文書の反映のコミットは 0 個でもよい
     assert units_sync.outgoing_errors(git, tip, doc, ["issues/3/plan.md"], [second])  # 記録に無い移行のコミットが混ざる
     assert units_sync.outgoing_errors(git, tip, doc, ["issues/3/plan.md"])  # 移行の記録が無ければ今までどおり 1 件だけ
+
+
+def test_outgoing_errors_allow_only_the_removal_of_the_legacy_path(tmp_path):
+    work = tmp_path / "w"
+    _sh(tmp_path, "init", "-q", "-b", "main", str(work))
+    tip = _commit(work, {PLAN: "x\n"}, "tip")
+    _sh(work, "rm", "-q", "--", PLAN)
+    _write(work, {NEW_PLAN: "y\n"})
+    _sh(work, "add", "--", NEW_PLAN)
+    _sh(work, "commit", "-q", "-m", "反映")
+    moved = _sh(work, "rev-parse", "HEAD")
+    changed = _commit(work, {PLAN: "承認していない中身\n"}, "旧いパスを足す")
+    git = Git(work)
+
+    assert units_sync.outgoing_errors(git, tip, moved, [NEW_PLAN], removable=[PLAN]) == []
+    assert units_sync.outgoing_errors(git, moved, changed, [NEW_PLAN], removable=[PLAN])  # 旧いパスへの追加は送らない
 
 
 def test_migration_commits_remade_by_a_rebase_are_checked_and_sent(world, tmp_path):
