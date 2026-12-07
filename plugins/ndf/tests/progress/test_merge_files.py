@@ -183,6 +183,15 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
         'curl -H "x-access-token:   leaked-value" https://example.com',
         "gh api --token=leaked-value repos/o/r",
         "https://example.com/p?token=leaked-value",
+        "curl -u admin:leaked-value https://example.com",
+        "curl -uadmin:leaked-value https://example.com",
+        "curl --user=admin:leaked-value https://example.com",
+        "curl --oauth2-bearer=leaked-value https://example.com",
+        "curl --oauth2-bearer leaked-value https://example.com",
+        "https://bucket.s3.amazonaws.com/k?X-Amz-Date=1&X-Amz-Signature=leaked-value",
+        "https://example.com/callback#access_token=leaked-value",
+        "https://example.com/cb#state=1&access_token=leaked-value",
+        "X-Access-Token: @leaked-value",
     ],
     ids=[
         "token-shape",
@@ -197,6 +206,15 @@ def test_the_diagnosis_names_the_place_but_not_the_value(tmp_path):
         "x-access-token-with-spaces",
         "option-in-command",
         "url-query",
+        "curl-user-option",
+        "curl-user-option-glued",
+        "curl-user-option-equals",
+        "curl-oauth2-bearer-equals",
+        "curl-oauth2-bearer",
+        "signed-url",
+        "url-fragment",
+        "url-fragment-after-other-key",
+        "x-access-token-starting-with-at",
     ],
 )
 def test_a_line_holding_a_credential_is_neither_kept_nor_shown(tmp_path, line):
@@ -245,6 +263,8 @@ def test_a_root_file_written_with_a_leading_slash_is_kept(tmp_path):
         "fixtures/http-authorization=example.json",
         "fixtures/*authorization=example.json",
         "/authorization:example.json",
+        "docs/Bearer authentication.md",
+        "docs/Bearer tokens explained.md",
     ],
 )
 def test_an_assignment_like_name_inside_a_path_is_not_a_secret(tmp_path, name):

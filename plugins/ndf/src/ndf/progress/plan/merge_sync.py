@@ -33,9 +33,17 @@ CREDENTIAL_LINE = re.compile(
     r"(?i)^\s*(?:export\s+)?[\"']?(?:[a-z0-9]+[_-])*"
     r"(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|credentials?|(?:proxy-)?authorization)"
     r"(?:[_-][a-z0-9]+)*[\"']?\s*[=:]\s*\S"
-    r"|\bbearer\s+[a-z0-9._~+/=-]{8,}"
-    # URL のクエリの資格情報（`https://host/p?token=<値>`）。URL の語はパスとして扱わないので、ここで拾う
-    r"|://\S*[?&][a-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|credentials?)[a-z0-9_-]*=[^&\s]"
+    # 単独の `Bearer <値>` は行の先頭に限る。パスの途中の語（`docs/Bearer authentication.md`）を資格情報とみなさないため。
+    # コマンドの中の値は、ヘッダー（`run_log.SECRET_SHAPES` の `Authorization:`）と下の引数の書式で拾う
+    r"|^\s*bearer\s+[a-z0-9._~+/=-]{8,}"
+    # curl の利用者名とパスワード（`-u <名前>:<パスワード>`・`-u<名前>:<パスワード>`・`--user=<名前>:<パスワード>`）と
+    # OAuth のトークン（`--oauth2-bearer <値>`・`--oauth2-bearer=<値>`）
+    r"|(?<![\w-])(?:-u\s*|--user(?:\s*=\s*|\s+))[\"']?[^\s:\"']*:[^\s\"']"
+    r"|(?<![\w-])--oauth2-bearer(?:\s*=\s*|\s+)[\"']?[^\s\"']"
+    # URL のクエリとフラグメントの資格情報（`https://host/p?token=<値>`・`https://host/cb#access_token=<値>`）と署名
+    # （`X-Amz-Signature=<値>`・`X-Goog-Signature=<値>`・`sig=<値>`）。URL の語はパスとして扱わないので、ここで拾う
+    r"|://\S*[?&#](?:[a-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|credentials?|signature)"
+    r"[a-z0-9_-]*|sig)=[^&#\s]"
 )
 # パスとして書いた語（空白で区切った語のうち、`/` を含み `://` を含まない語）の最初の `/` より後ろ。ここに現れる `=`・`:` は
 # ファイル名の一部（`fixtures/http-authorization=example.json`）なので、ログ向けの規則を当てる前に `_` へ置き換える
@@ -85,7 +93,8 @@ def _secret_shaped(line: str) -> bool:
     - トークンに固有の形（`SECRET_VALUE`。行の原文に当てる）
     - ログに書く前に伏せる形: URL の資格情報・`Authorization:`・`X-Access-Token:`（`run_log.secret_spans`）と、コマンド引数の
       `--token=<値>`・JSON の `"token": "<値>"`・環境変数の代入 `GH_TOKEN=<値>`（`run_log.STRUCTURED_SECRETS`）
-    - 行の先頭から書いた資格情報の代入・`Bearer <値>`・URL のクエリの資格情報（`CREDENTIAL_LINE`）
+    - 行の先頭から書いた資格情報の代入・行の先頭の `Bearer <値>`・curl の `-u`・`--user`・`--oauth2-bearer` の値・URL のクエリと
+      フラグメントの資格情報と署名（`CREDENTIAL_LINE`）
 
     後ろの 2 つは、パスとして書いた語の `=`・`:` を除いた行（`_paths_neutralized`）に当てる。ファイル名の一部の `token=`・
     `authorization=`・`authorization:` を代入やヘッダーとみなさないためである。

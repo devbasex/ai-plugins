@@ -73,3 +73,29 @@ def test_a_value_whose_end_cannot_be_found_hides_everything_after_the_option(tex
     """引用符が閉じないか、末尾が単独の `\\` か、展開の途中に空白があり値の終わりを決められないときは、オプションの後ろをすべて伏せる（r5-1・r9-1）。"""
     got = redact_output(text)
     assert PLAIN not in got and "--strict" not in got and "next line" not in got
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"X-Access-Token: ab@{PLAIN}",
+        f"X-Access-Token: @{PLAIN}",
+        f'curl -H "x-access-token:@ab{PLAIN}" https://example.com',
+    ],
+    ids=["at-inside", "at-first", "in-command"],
+)
+def test_the_whole_value_of_an_x_access_token_header_is_hidden_even_with_at(text):
+    """ヘッダーの値は `@` で打ち切らない（PR 5366 の r7-2）。"""
+    assert PLAIN not in redact_output(text)
+
+
+def test_an_x_access_token_in_a_url_hides_only_the_user_info():
+    got = redact_output(f"fatal: https://x-access-token:{PLAIN}@github.com/o/r.git")
+    assert PLAIN not in got and got.endswith("@github.com/o/r.git")
+
+
+def test_an_empty_x_access_token_header_does_not_hide_the_next_line():
+    """コロンの後ろの空白は同じ行だけにする（PR 5366 の r7-6）。次の行の失敗結果を残す。"""
+    result_line = '{"ok": false, "reason": "lint failed"}'
+    assert redact_output(f"X-Access-Token:\n{result_line}").split("\n")[1] == result_line
+    assert redact_output(f"X-Access-Token: \t\n{result_line}").split("\n")[1] == result_line

@@ -49,8 +49,10 @@ SECRET_SHAPES = (
     (re.compile(r"(?<=://)[^\s/@]+@"), MASK + "@"),
     # GitHub のトークンの形
     (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})"), MASK),
-    # `x-access-token:<値>` が URL の外に現れたとき（ヘッダーの `X-Access-Token: <値>` の大文字とコロンの後ろの空白を含む）
-    (re.compile(r"(?i)(x-access-token:\s*)[^\s@]+"), r"\1" + MASK),
+    # `x-access-token:<値>` が URL の外に現れたとき（ヘッダーの `X-Access-Token: <値>` を含む）。URL の利用者情報
+    # （`://x-access-token:<値>@`）は上の規則が `@` までを伏せるので、ここでは `/` の直後を除く。ヘッダーの値は `@` を含みうるので
+    # 行の終わりまでを値にする。コロンの後ろの空白は同じ行のスペースとタブだけにし、値が空のときに次の行を伏せない
+    (re.compile(r"(?i)(?<![\w/-])(x-access-token:[ \t]*)[^\r\n]+"), r"\1" + MASK),
     # 認証ヘッダー（`Authorization: Bearer <値>`・`Proxy-Authorization: ...`）は値ごと伏せる
     (re.compile(r"(?i)\b((?:proxy-)?authorization\s*[:=]\s*)[^\r\n]+"), r"\1" + MASK),
 )
