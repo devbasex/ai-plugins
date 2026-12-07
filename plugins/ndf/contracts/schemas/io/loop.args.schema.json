@@ -391,7 +391,7 @@
           "items": {
             "type": "integer"
           },
-          "description": "HEAD の issues/<N>/design*.md を読む"
+          "description": "HEAD の設計書（issues/<番号の並び>/design*.md と、移行の前の issues/issue-<番号の並び>-design*.md）を、指定した Issue 番号で探して読む。issues/7-8/design.md は 7 と 8 のどちらを指定しても対象になる"
         },
         "--design": {
           "type": "array",

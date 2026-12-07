@@ -213,7 +213,7 @@
 | `ndf loop check-trigger` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--base`（string・必須）: 範囲の始め（前回の検査の位置）<br>`--head`（string・任意・既定 `"HEAD"`）: 範囲の終わり<br>`--exclude`（array of string・任意）: 数えない PR（検査・リリース）のマージのコミット<br>`--threshold`（integer・任意）: 行数の閾値（既定は .ndf/pace.json の triggers.lines） |
 | `ndf loop close-plan` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--pace`（string・必須）<br>`--route`（array of string・必須・値 `promote`・`merged-by-check`・`manual`・`none`）<br>`--mvv`（boolean・任意）: MVV の判定がある<br>`--record-pr`（integer・任意）: リリース記録の PR の番号（0 は記録なし）<br>`--retrospective-due`（boolean・任意） |
 | `ndf loop created` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`name`（string・必須・位置）<br>`issues`（array of integer・必須・位置） |
-| `ndf loop design-tests` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--issue`（array of integer・任意）: HEAD の issues/<N>/design*.md を読む<br>`--design`（array of string・任意）: 作業場所の設計文書のパス |
+| `ndf loop design-tests` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--issue`（array of integer・任意）: HEAD の設計書（issues/<番号の並び>/design*.md と、移行の前の issues/issue-<番号の並び>-design*.md）を、指定した Issue 番号で探して読む。issues/7-8/design.md は 7 と 8 のどちらを指定しても対象になる<br>`--design`（array of string・任意）: 作業場所の設計文書のパス |
 | `ndf loop exclude` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`name`（string・必須・位置）<br>`--session`（string・必須）: 打ったセッションの識別子<br>`--issue`（integer・必須）<br>`--reason`（string・必須） |
 | `ndf loop gate` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`name`（string・必須・位置）<br>`--pr`（integer・必須） |
 | `ndf loop get` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`name`（string・必須・位置）<br>`--field`（string・任意・値 `status`・`stop`・`holder`・`row`・`laps`・`current`・`rejections`・`created`） |

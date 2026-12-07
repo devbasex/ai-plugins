@@ -186,6 +186,11 @@ def add_parser(sub: Any) -> None:
     """`ndf loop` のサブコマンドの並びへ `design-tests` を足す。"""
     p = sub.add_parser("design-tests", help="設計に名前の出るテストが HEAD にあるかを判定する")
     where = p.add_mutually_exclusive_group(required=True)
-    where.add_argument("--issue", type=int, nargs="+", help="HEAD の issues/<N>/design*.md を読む")
+    where.add_argument(
+        "--issue",
+        type=int,
+        nargs="+",
+        help="HEAD の設計書（issues/<番号の並び>/design*.md と、移行の前の issues/issue-<番号の並び>-design*.md）を、指定した Issue 番号で探して読む。issues/7-8/design.md は 7 と 8 のどちらを指定しても対象になる",
+    )
     where.add_argument("--design", nargs="+", help="作業場所の設計文書のパス")
     p.set_defaults(handler=run)
