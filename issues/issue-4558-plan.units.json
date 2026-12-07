@@ -6,11 +6,12 @@
   "tasks": [
     {
       "id": "T1",
-      "title": "変えてはいけない行の終わりの振る舞いを縛る退行テスト",
+      "title": "既存のテストが確かめていない、変えてはいけない振る舞いを縛る退行テスト",
       "files": [
-        "plugins/ndf/tests/progress/test_lane.py"
+        "plugins/ndf/tests/progress/test_plan.py",
+        "plugins/ndf/tests/progress/gate/test_gate_answer.py"
       ],
-      "lines": 70,
+      "lines": 50,
       "criteria": [
         "4558:5",
         "4558:6",
@@ -22,12 +23,14 @@
       "id": "T2",
       "title": "レーンの行に無い ID を受け口で断る",
       "files": [
-        "plugins/ndf/src/ndf/progress/plan/cli.py::_lane_row_of",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::end_row",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::end_found_row",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_no_lane_row",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_row_end",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_row_resumed",
         "plugins/ndf/tests/progress/test_plan.py"
       ],
-      "lines": 110,
+      "lines": 120,
       "criteria": [
         "4558:1",
         "4558:2",

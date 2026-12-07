@@ -5,7 +5,7 @@
 ## 関連リンク
 
 - 要求仕様: [issue-4558-requirements.md](./issue-4558-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4558 ）。受け入れ条件は `4558:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4558-design.md](./issue-4558-design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 1・シグネチャを変える関数 0）
+- 設計書: [issue-4558-design.md](./issue-4558-design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 2・シグネチャを変える関数 0）
 - モード: `standard`（コマンドの返り（公開インタフェース）が変わり、スプリントの課題が 4 件あるため）
 
 ## 修正対象
@@ -14,43 +14,45 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/progress/plan/cli.py` | `_lane_row_of` を新設する。`lane.sprint_row` が `None` なら、何も書かずに `model.Refused` を投げる |
-| `plugins/ndf/src/ndf/progress/plan/cli.py` | `_row_end`・`_row_resumed` の先頭で `_lane_row_of` を呼び、行が無ければ書く前に断る。行があるときの返りは変えない |
-| `plugins/ndf/tests/progress/test_lane.py` | 正しい ID の行の終わり、終わった行への `row end`、承認の回答の処理がレーンの外のスプリントで例外にならないことを縛るテストを足す |
-| `plugins/ndf/tests/progress/test_plan.py` | 見つからない ID・行の名前・レーンの子でないスプリントの ID で、`row end` と `row resumed` が `refused` を返し、事象の数が変わらないことを縛るテストを足す |
+| `plugins/ndf/src/ndf/progress/lane/__init__.py` | `end_row` の「引いた行を終える」部分を `end_found_row` に切り出す。`end_row` の返りと振る舞いは変えない |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | `_no_lane_row` を新設し、断りの例外 `model.Refused` を作る |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | `_row_end` は `sprint_row` で行を 1 度だけ引き、無ければ断り、あれば `end_found_row` に渡す。`_row_resumed` は `record_resumed` の返りが `None` なら断る。行があるときの返りは変えない |
+| `plugins/ndf/tests/progress/test_plan.py` | 既存の `test_cli_row_by_sprint_does_not_read_the_plan`（不明な ID に `ok` を期待する）を、見つからない ID・行の名前・レーンの子でないスプリントの ID で `row end` と `row resumed` が `refused` を返し、事象の数が変わらないことを縛るテストに置き換える。既存の `test_cli_row_start_resumed_end_by_sprint` の後ろに、終わった行への `row end` の打ち直しを足す |
+| `plugins/ndf/tests/progress/gate/test_gate_answer.py` | `gate.lane_env` を付けた工程が、レーンの外のスプリントを完了まで進めても例外にならず、レーンの事象を書かないことを縛るテストを足す |
 
 見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
 
 ## タスク分解
 
-分け方と順番の理由: 種類は不具合だが、直すと今の `ok` の返りが変わる。そのため、最初に変えてはいけない振る舞い（正しい ID の行の終わり・終わった行への冪等な `row end`・レーンの外のスプリントでの承認の回答）を縛る退行テストを置く。直す前のコードで、そのテストが通ることを確かめる。次に、見つからない ID を断るテストと受け口の確かめを足す。`row end` と `row resumed` は同じ関数で確かめるので 1 つのタスクにまとめる。
+分け方と順番の理由: 種類は不具合だが、直すと今の `ok` の返りが変わる。そのため、最初に変えてはいけない振る舞いのうち、既存のテストが確かめていないものだけを縛る退行テストを置く。直す前のコードで、そのテストが通ることを確かめる。次に、見つからない ID を断るテストと受け口の直しを足す。`row end` と `row resumed` は断りの例外を同じ関数で作るので 1 つのタスクにまとめる。
 
-### Task 1: 変えてはいけない行の終わりの振る舞いを縛る退行テスト
+### Task 1: 既存のテストが確かめていない、変えてはいけない振る舞いを縛る退行テスト
 
-- **対象ファイル:** `plugins/ndf/tests/progress/test_lane.py`
-- **変更内容:** 次の 3 つを縛る
-  - 実行中の行のスプリントの ID の `row end` が、行を終えて次の行（無ければ `null`）を返す
-  - 既に終わった行の ID では、何も書かずに `ok` を返す
-  - 承認の回答の処理がレーンの外のスプリントで行の終わりを書こうとしても、例外にならず何も書かない
+- **対象ファイル:** `plugins/ndf/tests/progress/test_plan.py`・`plugins/ndf/tests/progress/gate/test_gate_answer.py`
+- **既存のテストを使う所:** 正しい ID の `row end` が `ok` と次の行を返すこと（条件 5）は、`test_plan.py::test_cli_row_start_resumed_end_by_sprint` が CLI の成功と次の行まで確かめている。行の終わりと内部での打ち直し（条件 5・6 の内部の側）は、`test_lane.py::test_sprint_end_completes_the_row_and_returns_the_next_row_of_the_same_lane` が確かめている。この 2 つと同じことを確かめるテストは足さない
+- **変更内容:** 次の 2 つを縛る
+  - 既に終わった行の ID で `row end` を CLI から打ち直すと、何も書かずに `ok` を返す（条件 6）。`test_cli_row_start_resumed_end_by_sprint` の最後の `row end` の後ろに、打ち直しと事象の数の確かめを足す
+  - 承認の回答の処理（`gate.lane_env` を付けた工程）が、レーンの外のスプリントを完了まで進めても、例外にならず、レーンの事象を書かない（条件 7）。`test_gate_answer.py` に 1 件足す
 - **満たす受け入れ条件:** 4558:5・4558:6・4558:7
 - **進め方:** テストを書き、直す前のコードで通ることを確かめてコミットする。`end_row` の中で断る形に一時的に壊すと条件 7 のテストが落ちることも確かめる
 
 ### Task 2: レーンの行に無い ID を受け口で断る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/cli.py`・`plugins/ndf/tests/progress/test_plan.py`
-- **変更内容:** `_lane_row_of` を新設し、`_row_end` と `_row_resumed` の先頭で呼ぶ（設計書の決定 1・2）。断りの文は渡した ID と「スプリントのステートマシンの ID（`sprint:<…>`）を渡す」案内を含める
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/lane/__init__.py`・`plugins/ndf/src/ndf/progress/plan/cli.py`・`plugins/ndf/tests/progress/test_plan.py`
+- **変更内容:** `end_row` から `end_found_row` を切り出し、`_no_lane_row` を新設する。`_row_end` は `sprint_row` で行を 1 度だけ引いて、無ければ断り、あれば `end_found_row` に渡す。`_row_resumed` は `record_resumed` の返りが `None` なら断る（設計書の決定 1・2）。断りの文は渡した ID と「スプリントのステートマシンの ID（`sprint:<…>`）を渡す」案内を含める
+- **既存のテストの置き換え:** `test_plan.py::test_cli_row_by_sprint_does_not_read_the_plan` は、不明な ID `nothing` の `row end` と `row resumed` に `ok` を期待する、今の振る舞いを固定したテストである。新しい契約と同じ入力で食い違うので、このテストを消し、同じ入力 `nothing` に `stopped` を期待するテストに置き換える。置き換えたテストに、行の名前（例 `r1`）とレーンの子でないスプリントの ID の入力例を加える。テストの名前は新しい契約（行の無い ID を断る）を表すものにする
 - **満たす受け入れ条件:** 4558:1・4558:2・4558:3・4558:4
-- **進め方:** 失敗するテスト（どのレーンの行にも無い ID・行の名前・レーンの子でないスプリントの ID で、`row end` と `row resumed` が `status: stopped`・終了コード 1・ID と案内を含む `cause.detail` を返し、レーンと計画のステートマシンの事象の数が変わらない）→ 通す最小の実装 → 整理。Task 1 のテストがそのまま通ることを確かめる
+- **進め方:** 失敗するテスト（置き換えたテストで、どのレーンの行にも無い ID・行の名前・レーンの子でないスプリントの ID について、`row end` と `row resumed` が `status: stopped`・終了コード 1・ID と案内を含む `cause.detail` を返し、レーンと計画のステートマシンの事象の数が変わらない）→ 通す最小の実装 → 整理。Task 1 のテストと、条件 5 を確かめる既存のテストがそのまま通ることを確かめる
 
 ## レビューの単位
 
 （`ndf plan units render` が単位のファイルから表を作る。手で書かない）
 
-分け方の理由: 見込みの差分は 1,000 行を大きく下回るので、課題 1 つを 1 つの単位にする。同じ `cli.py` を #5055 の単位も触るが、変える関数（`_row_end`・`_row_resumed`・`_lane_row_of` と `_arg_args`）が重ならないので、依存を書かず並列に流す。
+分け方の理由: 見込みの差分は 1,000 行を大きく下回るので、課題 1 つを 1 つの単位にする。同じ `cli.py` を #5055 の単位も触るが、変える関数（`_row_end`・`_row_resumed`・`_no_lane_row` と `_arg_args`）が重ならないので、依存を書かず並列に流す。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 行に無い ID の断り | Task 1・2 | 4558:1・4558:2・4558:3・4558:4・4558:5・4558:6・4558:7 | 180 | 1 | 無し | 2 |  |
+| 行に無い ID の断り | Task 1・2 | 4558:1・4558:2・4558:3・4558:4・4558:5・4558:6・4558:7 | 170 | 1 | 無し | 2 |  |
 
 ## 並列と直列
 
@@ -64,9 +66,9 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | しない | 触るコードは `cli.py`（990 行）の 1 ファイルで、変えるのは 2 つの受け口の先頭と新設の関数 1 つ。2 タスクのうち `cli.py` を触るのは Task 2 の 1 つ（50%）。覆うテストは `test_plan.py`（61 件）と `test_lane.py`（63 件）にある |
+| 実装の前（プレリファクタリング） | しない | 触るコードは `cli.py`（990 行）と `lane/__init__.py` で、変えるのは 2 つの受け口と、`end_row` からの関数 1 つの切り出しと、新設の関数 1 つ。2 タスクのうちコードを触るのは Task 2 の 1 つ（50%）。覆うテストは `test_plan.py`（61 件）と `test_lane.py`（63 件）にある |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
-| スプリントの終わり（cross-refactoring） | `cli.py` の行の操作の受け口（`_row_end`・`_row_resumed`・`_cmd_answered`） | 回答を記録する `ndf lanes answered` が行の見つからない ID を断る形と、この単位が足す `_lane_row_of` が同じ形の確かめになる。#5055 の単位も同じファイルを触るので、単位をまたいでまとめられるかを見る候補にする |
+| スプリントの終わり（cross-refactoring） | `cli.py` の行の操作の受け口（`_row_end`・`_row_resumed`・`_cmd_answered`） | 回答を記録する `ndf lanes answered` が行の見つからない ID を断る形と、この単位が足す `_no_lane_row` が同じ形の断りになる。#5055 の単位も同じファイルを触るので、単位をまたいでまとめられるかを見る候補にする |
 
 ## 完了の定義
 
