@@ -643,15 +643,12 @@ class Git:
     def checkout_bytes(self, name: str) -> Optional[bytes]:
         """`name`（`<コミット>:<パス>`）をチェックアウトしたときに作業場所へ書かれるバイト列（`git cat-file --filters`。git の起動は 1 回）。
 
-        パスごとの属性（改行の変換・smudge フィルター）を当てる。インデックスや追跡のフラグ（`assume-unchanged` など）は読まない。
-        無いか読めなければ None（git の終了コード 128）。ほかの終了コードは `GitError`。"""
+        パスごとの属性（改行の変換・smudge）を当て、インデックスや追跡のフラグは読まない。無い・読めなければ None（終了コード 128）。ほかは `GitError`。"""
         args = ("cat-file", "--filters", name)
         done = _start(list(args), self.cwd, text=False, stdin=None, env=self.env, deadline=self.deadline)
-        if done.returncode == 128:
-            return None
-        if done.returncode != 0:
+        if done.returncode not in (0, 128):
             raise _failed(args, done.returncode, done.stderr.decode("utf-8", "replace"))
-        return done.stdout
+        return done.stdout if done.returncode == 0 else None
 
     def tree_entries(self, commit: str, *paths: str) -> list[tuple[str, str, str, str]]:
         """`commit` のツリーで `paths`（リポジトリの根からのパス）に当たるエントリの（モード・種類・id・パス）。git の起動は 1 回。

@@ -539,14 +539,14 @@ def _drop_set_aside(wd: worker_paths.WorkDir, aside: str) -> Optional[Path]:
         return kept
     try:
         fd = os.open(aside, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=wd.fd)
-    except OSError:  # noqa: NDF401 ファイル: 開けなければ、ほかに開いている記述子が無いと確かめられないので残す
+    except OSError:  # 開けなければ、ほかに開いている記述子が無いと確かめられないので残す
         return kept
     try:
         fcntl.fcntl(fd, setlease, fcntl.F_WRLCK)
         if not stashing.same_inode(os.fstat(fd), stashing.inode_of(wd, aside)):
             return kept
         os.unlink(aside, dir_fd=wd.fd)
-    except OSError:  # noqa: NDF401 ファイル: リースを取れない（開いている記述子がある・未対応）か消せなければ残す
+    except OSError:  # リースを取れない（開いている記述子がある・未対応）か消せなければ残す
         return kept
     finally:
         os.close(fd)  # 閉じるとリースも外れる
@@ -751,7 +751,7 @@ def move_requirements(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict
     moved = sum(1 for i in items if i["moved"])
     left = [i["set_aside"] for i in items if "set_aside" in i]
     # 置き換えた旧いファイルを、開いている記述子があるかリースを使えないために残したときは、利用者が確かめて消せるよう場所を知らせる
-    note = f"。置き換えた旧い版を、開いている記述子から保存された編集を失わないよう残した: {', '.join(left)}" if left else ""
+    note = f"。置き換えた旧いファイルを、開いている記述子から保存された編集を失わないよう残した: {', '.join(left)}" if left else ""
     return result.result(TOOL, result.OK, f"要求仕様書を {moved} 件移した{note}", items=items, metrics={**metrics, "moved": moved})
 
 
