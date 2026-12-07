@@ -43,13 +43,14 @@
 
 - **対象ファイル:** `plugins/ndf/src/ndf/identity.py`・`plugins/ndf/src/ndf/core/legacy_store.py`・`plugins/ndf/tests/core/test_legacy_store.py`
 - **変更内容:** 詳細設計の「来歴の記録」と「前のバージョンの記録の移し替え」の関数の仕様のとおり。対象は次の関数である
-  - `identity.py` の `ORIGIN_FILE`・`write_origin`・`reclaim_origin_tmp`・`read_origin`・`holds_data`
+  - `identity.py` の `ORIGIN_FILE`・`write_origin`・`read_origin`・`holds_data`
   - `legacy_store.py` の `moved_to`・`_migrate_target`・`_difference`
 - **満たす受け入れ条件:** 無し（条件 5 の材料を作る。条件 5 は Task 6 で満たす）
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは次のとおりである
   - `write_origin` が既にあれば書かずに偽を返す
-  - `write_origin` が一時ファイルを書いた後、置く前に止まった形から、呼び直すと記録を置ける
-  - `reclaim_origin_tmp` が `ndf-origin.json` と同じファイルを指す一時ファイルの名前だけを消し、利用者の同じ形の名前のファイルを消さない
+  - `write_origin` が名前の無い一時ファイルで書き、`os.link` が例外を投げても `ndf-origin.json` もほかの名前も残らない
+  - 代わりの経路の一時ファイルが残った形を直接作って呼び直すと記録を置け、その一時ファイルと、一時ファイルの名前の形をした利用者のファイルは消えない
+  - `ndf-origin.json` だけがある形から移し替えをやり直すと、移行が終わる
   - 移し元に `ndf-origin.json` があれば、`migrate` が何もコピーせず移し元を消さずに止まり、そのファイルを移して打ち直すと移行が終わる
   - `read_origin` がリンクと決まった形でない記録を返さない
   - `holds_data` が一時ファイルの名前のリンクをデータとみなす
@@ -62,7 +63,7 @@
 ### Task 3: 保存先の表の位置の用意が来歴の記録を書く
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/places.py`・`plugins/ndf/src/ndf/core/durable.py::_align_store`・`plugins/ndf/tests/core/test_durable_store.py`
-- **変更内容:** 詳細設計の「保存先の表の位置の用意」の関数の仕様と分岐の条件のとおり。`_mark_state`・`_only_loop_records` を新設し、`prepare` から呼ぶ。`_make` は末尾のフォルダを自分で作れたかを返す形に変える。あわせて、今の `_align_store` に `placed` の分岐を足す。形の番号が 0 で、`format.json` が無く、来歴の記録が `placed` で、`dbos/` が無ければ、退避せずに `_write_format` で書く。今の `_read_format` は読めない `format.json` にも 0 を返すので、`format.json` が無いことを条件に入れ、既にある `format.json` を置き換えない（詳細設計の「保存先の用意の流れ」の `_align_store`）。この分岐が無いと、`places.prepare` が来歴の記録を書いた新しい保存先を、今の `_read_format` が古い保存先（0）と読んで退避する
+- **変更内容:** 詳細設計の「保存先の表の位置の用意」の関数の仕様と分岐の条件のとおり。`_mark_state`・`_only_loop_records` を新設し、`prepare` から呼ぶ。`_make` は自分で作ったフォルダの番号を返す形に変え、`_mark_state` は開いたフォルダの番号と照合する。あわせて、今の `_align_store` に `placed` の分岐を足す。形の番号が 0 で、`format.json` が無く、来歴の記録が `placed` で、`dbos/` が無ければ、退避せずに `_write_format` で書く。今の `_read_format` は読めない `format.json` にも 0 を返すので、`format.json` が無いことを条件に入れる。`placed` の記録があり `format.json` が在るのに 0 と読めたときは、書き込みも退避もせずに `StoreNotNdf` で止まる（今の退避へ進めない）。`StoreNotNdf` は Task 4 で足すので、このタスクは Task 4 の後に進める（詳細設計の「保存先の用意の流れ」の `_align_store`）。この分岐が無いと、`places.prepare` が来歴の記録を書いた新しい保存先を、今の `_read_format` が古い保存先（0）と読んで退避する
 - **満たす受け入れ条件:** 無し（条件 5 と決定 1 の材料を作る）
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは次のとおりである
   - 新しく作ったフォルダと、`loops/<名前>/record.jsonl` だけを持つフォルダには `placed` の記録が書かれる
@@ -71,8 +72,9 @@
 
   - `placed` の記録と `loops/<名前>/record.jsonl` だけを持つ保存先で `durable.session` を呼ぶと、退避されず、`loops/` が元の場所に残ったまま `format.json` が書かれる
   - `ndf-state` を空のディレクトリへのシンボリックリンクにすると、リンク先に来歴の記録が作られない
-  - `placed` の記録と読めない `format.json` を持つ保存先で、`format.json` が書き換えられない
-  - `loops/` と、`os.link` の前に止まって残った来歴の一時ファイルを置いた保存先で、`places.prepare` と `durable.session` が止まらない
+  - `placed` の記録と読めない `format.json` を持つ保存先で `StoreNotNdf` で止まり、`format.json` と `loops/` が元のパスに残る
+  - `ndf-state` と同じパスに通常のファイルがあると、`places.prepare` が今と同じく `PlaceError` で止まる
+  - `loops/` と、代わりの経路（`O_TMPFILE` が使えない環境）で止まって残った来歴の一時ファイルを置いた保存先で、`places.prepare` と `durable.session` が止まらない
 
   この時点の保存先の用意は、`_align_store` の `placed` の分岐のほかは記録を読まない
 
