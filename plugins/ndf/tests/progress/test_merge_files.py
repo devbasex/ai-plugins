@@ -123,7 +123,10 @@ def test_a_written_list_is_read_in_order_with_the_file_it_came_from(repo):
 def test_the_list_is_read_from_the_main_worktree_of_a_linked_worktree(repo, tmp_path):
     import subprocess
 
-    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-qm", "i"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-qm", "i"],
+        check=True,
+    )
     linked = tmp_path / "linked"
     subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", str(linked)], check=True)
     _project(repo, {"merge_files": ["a.md"]})
