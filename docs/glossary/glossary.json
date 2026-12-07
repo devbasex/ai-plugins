@@ -9111,6 +9111,43 @@
       "source": "docs/specifications/ndf-glossary-deprecated-meaning.md"
     },
     {
+      "term": "設計の不足",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review の修正担当が、承認済みの設計どおりでは直せない指摘をコードを変えずに返すときの見送りの区分。当たる設計の決定と足りない点を添える。レビューを止めない。conductor は、同じバージョンで直す不足を今の Issue の設計書に記録し、次のバージョンへ回す不足を別の Issue として起票して、設計をやり直す",
+      "source": "",
+      "pending_source": "issues/issue-5304-design.md",
+      "code": "design_gap"
+    },
+    {
+      "term": "脅威の範囲",
+      "context": "ndf-cross-review",
+      "meaning": "プロジェクトがレビューで防ぐと決めた相手の範囲。.ndf/review.json の threat_scope に書き、相手役と修正担当へ渡す",
+      "source": "",
+      "pending_source": "issues/issue-5304-design.md",
+      "code": "threat_scope"
+    },
+    {
+      "term": "PR の範囲",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review を起動する者が --scope-file で渡す、その PR が担当する変更の範囲の文。相手役と修正担当へ渡す",
+      "source": "",
+      "pending_source": "issues/issue-5304-design.md"
+    },
+    {
+      "term": "修正の入力",
+      "context": "ndf-cross-review",
+      "meaning": "修正担当と、指摘の直しを頼まれた worker へ渡す、設計文書のパス・PR の範囲・脅威の範囲・直してよい範囲の一式。ndf cross-review brief が書く",
+      "source": "",
+      "pending_source": "issues/issue-5304-design.md"
+    },
+    {
+      "term": "ラウンドの静的解析",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review がラウンドの修正の後に、設定の静的解析の suite を実行し、違反を同じラウンドで修正担当に直させること",
+      "source": "",
+      "pending_source": "issues/issue-5304-design.md"
+    },
+    {
       "term": "Issue のディレクトリ",
       "context": "ndf-workflow",
       "meaning": "issues/ の直下にある、名前が Issue の番号か番号の並びのディレクトリ。単独の Issue の文書、または複数の Issue が共有する設計・計画などを置く",
