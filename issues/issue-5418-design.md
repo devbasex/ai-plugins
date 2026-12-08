@@ -26,7 +26,7 @@ graph TB
 | 本文の読み書きを差し替えるインターフェース（`BodyStore`）はあるが、実装は GitHub の 1 つ | `core/issue_body.py` |
 | 起票先のインターフェースはあるが、実装は GitHub の 1 つ | `domains/crossreview/leftover.py` |
 | 棚卸しの読み書きは GitHub 向けの 1 モジュールに集まる | `domains/backlog/issues_gh.py` |
-| 利用者の回答を hook が記録し、その記録だけを承認とする仕組みがある（起動の設定 `.ndf/launch.json` の承認） | `adapters/launch_records.py`・`domains/hooks/guards/launch_answer.py` |
+| 起動の設定（`.ndf/launch.json`）の承認（以下「起動の承認」）では、利用者の回答を hook が記録し、その記録だけを承認とする仕組みがある | `adapters/launch_records.py`・`domains/hooks/guards/launch_answer.py` |
 | HTTP は 1 つのアダプターが持つ。`request_json` はリダイレクトを追わず、時間の上限を持つ | `adapters/http.py` |
 
 ## 文脈と制約
@@ -86,7 +86,7 @@ Redmine との関係は腐敗防止層（Anticorruption Layer）にする。Redm
 | I1 | 送信待ち | NDF が出す Redmine への POST・PUT・PATCH・DELETE は送る処理だけが出し、接続の承認と、承認の取り方（都度承認・設定で許可）に応じた承認を確かめた書き込みだけを送る。会話の AI が NDF を通さずに出すリクエストは、この条件の外である（「承認とキーで防げる範囲」） | 送らずに送信待ちに残す |
 | I2 | 接続の承認 | API キーは、承認した設定の URL にだけ送る | 送らずに止まる |
 | I3 | 送信待ち | 読み直して反映を確かめるまで、反映済みにしない | 失敗の状態にして理由を残す |
-| I4 | 送信待ち | 同じ識別子の起票と注記は、Redmine に 2 件にならない | 結果の分からない 1 件は送る前に識別子を探し、あれば送らない。探し切れなければ保留にする |
+| I4 | 送信待ち | 同じ識別子の起票と注記は、Redmine に 2 件にならない | 結果の分からない 1 件は送る前に識別子を探し、あれば送らない。見つからないときも探し切れないときも、送り直さずに保留にする |
 | I5 | 管理先の設定 | `redmine` のリポジトリでは、NDF は GitHub の Issue を作らず・書き換えず・クローズしない | テストで落とす |
 | I6 | 送信待ち | NDF はチケットの題と本文を送らない。進捗記録などの記録は注記で追記し、人が書いた本文と注記を置き換えない | 送る処理は `subject`・`description` を含む更新のリクエストを作らない。テストで落とす |
 | I7 | 管理先の設定 | `redmine` 以外の値と未設定では、GitHub への呼び出しも出力も変わらない | 今あるテストがそのまま通る |
@@ -722,7 +722,7 @@ API キーを持つのは、利用者が `REDMINE_API_KEY` を入れて始めた
 | すべて反映済み | `sent` |
 | 1 件でも見送りか取り下げがある | `not_sent`（1 件ずつの結果と理由を添える） |
 
-回答は承認ではなく「送信が終わった」ことの記録なので、回答者はオーガナイザー（`organizer`）として記録する。今の `progress/plan/__init__.py` の `answerable_request` は、オーガナイザーの回答に `returned` しか許さない。この設計では、種類が `tickets_pending` のリクエストに限り、`sent` と `not_sent` を許すように広げる。記録の前に、一覧の状態がその値に合うかを確かめる。利用者に問うていない回答を `human` として記録しない。
+回答は承認ではなく「送信が終わった」ことの記録なので、回答者の区分は `organizer` として記録する。今の `progress/plan/__init__.py` の `answerable_request` は、オーガナイザーの回答に `returned` しか許さない。この設計では、種類が `tickets_pending` のリクエストに限り、`sent` と `not_sent` を許すように広げる。記録の前に、一覧の状態がその値に合うかを確かめる。利用者に問うていない回答を `human` として記録しない。
 
 リクエストを工程ごとに 1 つにするのは、今の返送の仕組みが、回答の付いたリクエストを 1 件ずつ返すためである。画面の質問を持たないリクエストでは、返すたびにレーンの会話を起動し直す（`progress/plan/deliver_decide.py` の `_deliveries` と `run.py` の `deliver`）。書き込み 1 件ごとに開くと、棚卸しで 20 件を待てば起動し直しが最大 20 回になる。token と時間は件数に比例して増える。工程ごとに 1 つなら、待つ件数によらず返送は 1 回である。
 

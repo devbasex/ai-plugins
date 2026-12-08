@@ -221,7 +221,7 @@ ndf/
 | `Client.*` | `RedmineError("no_key")` | `held_key()` が `None` | リクエストの前 | 呼び出し元へ返す | `REDMINE_API_KEY` と、キーを持つ会話で打つコマンド | 送らない。キーを入れた会話で打ち直す |
 | `Client.*` | `RedmineError("auth" / "forbidden" / "not_found", status)` | 401・403・404 | 状態の番号 | 呼び出し元へ返す | HTTP の状態とチケット番号 | 読み取りではそのチケットのコピーを消す（呼び出し側） |
 | `Client.create`・`update` | `RedmineError("rejected", 422, errors)` | 入力の拒否 | 状態の番号と `errors` | 呼び出し元へ返す | Redmine が返した `errors` の文 | 内容は送信待ちに残る。`edit --field` で値を足して送り直せる |
-| `Client.*` | `RedmineError("timeout" / "connect")` | `request_json` が `(0, None)` を返した | 返り値 | 呼び出し元へ返す。`on_send` が呼ばれたかで送る処理が分ける | 時間の上限の秒と、送信待ちの識別子 | 次の `sync` で扱う |
+| `Client.*` | `RedmineError("timeout" / "connect")` | `request_json` が `(0, None)` を返した | 返り値 | 呼び出し元へ返す。送る処理は、`on_send` が呼ばれたかどうかで扱いを分ける | 時間の上限の秒と、送信待ちの識別子 | 次の `sync` で扱う |
 | `Client.*` | `RedmineError("refused", reason)` | `on_start` が理由を返した（`(-1, None)`） | 返り値 | 呼び出し元へ返す | 取り消されたこと | 送っていないことが確か。送信待ちへ戻る |
 | `Client.*` | `RedmineError("redirect")` | 3xx | 状態の番号 | 呼び出し元へ返す | 状態と、`url` を確かめる案内 | 転送先へキーを送らない |
 | `Client.tickets` | `RedmineError("too_many")` | `max_pages` を超えた | ページの数 | 呼び出し元へ返す | 読んだ範囲 | 起票の探索では保留にする（送る処理） |
@@ -312,7 +312,7 @@ ndf/
 | `confirm_terminal` | `domains/tickets/approval.py` | 新設 | `(text: str) -> Optional[str]` | 標準入力と標準エラーが tty のときだけ全文を示し、承認者の名前とハッシュの先頭 8 文字を打たせる |
 | `in_scope` | `domains/tickets/approval.py` | 新設 | `(op: str, content: Mapping[str, Any], ticket_project: Optional[int], cfg_project: Optional[int]) -> bool` | 設定で許可で質問なしに送れる書き込みかを返す |
 
-`connect_request` が設定を `main` から自分で読むのは、呼び出し側が先に読んだ写しを渡すと、読んだ時点と承認の行を書く時点の間に設定が変わりうるためである（設計書の手順 1）。`confirm_terminal` は `domains/settings/launch_config_cli.py` の `_confirm_terminal` と同じ確かめ方である。ただし、起動の設定の `Target` を受ける形なので共通化せず、tty の判定だけを共有する（下の「既存の部品の再利用」）。
+`connect_request` が設定を `main` から自分で読むのは、呼び出し側が先に読んだ写しを渡すと、読んだ時点と承認の行を書く時点の間に設定が変わりうるためである（設計書の「接続の承認の質問への回答」の手順 1）。`confirm_terminal` は `domains/settings/launch_config_cli.py` の `_confirm_terminal` と同じ確かめ方である。ただし、起動の設定の `Target` を受ける形なので共通化せず、tty の判定だけを共有する（下の「既存の部品の再利用」）。
 
 - `revoke`・`observe`
   - 事後条件: `approvals.jsonl` の最後の行が取り消しの行で、`copies/` が空
@@ -329,7 +329,7 @@ ndf/
 | --- | --- | --- | --- | --- |
 | `sync` | `domains/tickets/send.py` | 新設 | `(ctx: TicketsContext, numbers: Sequence[int], request: Optional[str], interactive: bool) -> SyncResult` | 照合・送れる 1 件の決定・送らない宛先のコピーの読み直し・送信・質問の作成を設計書の順に行う |
 | `send_inner` | `domains/tickets/send.py` | 新設 | `(ctx: TicketsContext) -> SyncResult` | 前景の工程のコマンドから呼ぶ。質問を返さず、承認の要らない書き込みだけを送る |
-| `send_one` | `domains/tickets/send.py` | 新設 | `(ctx: TicketsContext, row: Row, proof: Proof) -> str` | 宛先のロックを持って 1 件を手順 1〜5 で送り、足した状態を返す |
+| `send_one` | `domains/tickets/send.py` | 新設 | `(ctx: TicketsContext, row: Row, proof: Proof) -> str` | 宛先のロックを持って 1 件を設計書の「送信待ちの排他」の手順 1〜5 で送り、足した状態を返す |
 | `prepare` | `domains/tickets/send.py` | 新設 | `(cfg: RedmineConfig, row: Row, content: Mapping[str, Any]) -> Prepared` | 内容から送るリクエスト（メソッド・URL・バイト列・ハッシュ）を組み立てる |
 | `precondition` | `domains/tickets/send.py` | 新設 | `(row: Row, content: Mapping[str, Any], ticket: Mapping[str, Any]) -> Optional[str]` | 送る直前に読んだ値が積んだ時点の前提に立つかを確かめ、変わった前提を返す |
 | `verify` | `domains/tickets/send.py` | 新設 | `(row: Row, content: Mapping[str, Any], reread: Mapping[str, Any]) -> Optional[str]` | 読み直した値に送った内容が反映されたかを確かめ、反映されていない項目を返す |
