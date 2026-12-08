@@ -171,11 +171,19 @@
       "files": [
         "plugins/ndf/src/ndf/domains/relay/wrapper_resume.py",
         "plugins/ndf/src/ndf/domains/relay/wrapper.py",
+        "plugins/ndf/src/ndf/domains/relay/screen_view.py",
+        "plugins/ndf/src/ndf/domains/relay/account_share.py",
+        "plugins/ndf/src/ndf/domains/relay/cli_account.py",
         "plugins/ndf/contracts/limits/relay.resume-confirm.json",
         "plugins/ndf/contracts/schemas/limits.schema.json",
-        "plugins/ndf/tests/domains/relay/test_relay_wrapper_resume.py"
+        "plugins/ndf/pyproject.toml",
+        "plugins/ndf/uv.lock",
+        "uv.lock",
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper_resume.py",
+        "plugins/ndf/tests/domains/relay/test_screen_view.py",
+        "plugins/ndf/tests/domains/relay/test_account_share.py"
       ],
-      "lines": 550,
+      "lines": 850,
       "criteria": [],
       "after": ["T2", "T12"]
     },
