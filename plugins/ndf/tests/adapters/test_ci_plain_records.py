@@ -23,7 +23,9 @@ _BEFORE, _SAME_SECOND, _AFTER = "2026-11-30T00:00:09Z", _MERGED_AT, "2026-11-30T
 
 
 def _comment(comment_id: int, body: str, *, author_id: int = _ME.account_id, edited: bool = False, created_at: str = _BEFORE) -> Authored:
-    return Authored("ndf", "OWNER", body, edited=edited, author_id=author_id, comment_id=comment_id, created_at=created_at)
+    return Authored(
+        "ndf", "OWNER", body, edited=edited, author_id=author_id, comment_id=comment_id, created_at=created_at, node_id=f"IC_{comment_id}"
+    )
 
 
 def _sent(comment_id: int, binding: object = _BINDING, **kw: object) -> Authored:
@@ -44,10 +46,10 @@ def _checked(
     return _comment(comment_id, ci_queue_merged.render_check(binding, sha, found, None, attributed), **kw)
 
 
-def _read(*comments: Authored, unedited: object = None) -> object:
-    """`unedited` を渡さなければ、REST で編集の印が無いコメントを GraphQL でも編集されていないと読めたものとする。"""
-    ids = unedited if unedited is not None else {c.comment_id for c in comments if not c.edited}
-    return ci_queue_merged.plain_records(comments, _ME, ids)
+def _read(*comments: Authored, edited: object = None) -> object:
+    """`edited` を渡さなければ、REST で編集されていないコメントを、GraphQL でも編集されていないと読めたものとする。"""
+    flags = edited if edited is not None else {c.comment_id: False for c in comments if not c.edited}
+    return ci_queue_merged.plain_records(comments, _ME, flags)
 
 
 def test_4990_a_written_record_reads_back_as_the_same_values() -> None:
@@ -84,22 +86,38 @@ def test_4990_only_unedited_records_of_the_running_account_are_values() -> None:
         ),
     )
     assert got == ci_queue_merged.PlainRecords((), (), 1)
-    assert ci_queue_merged.plain_records([_sent(1, author_id=0)], Viewer("", 0), {1}) == ci_queue_merged.PlainRecords((), (), 0)
+    assert ci_queue_merged.plain_records([_sent(1, author_id=0)], Viewer("", 0), {1: False}) == ci_queue_merged.PlainRecords((), (), 0)
 
 
 def test_4990_a_record_edited_in_the_second_it_was_written_is_not_a_value() -> None:
-    """REST の時刻では編集を見分けられない（作成と同じ秒の編集）記録も、GraphQL の編集の情報で編集されたと分かれば値に使わない。
-    編集の情報を読めなかった記録も同じに扱う。"""
+    """REST の時刻では見分けられない作成と同じ秒の編集も、GraphQL の編集の情報で編集されたと分かれば値に使わず `edited_checks` に数える。
+    編集の情報が返らなかった記録は、編集されたとは言えないので `unconfirmed_checks` に分けて数え、値には使わない。"""
     edits = [
         {"comment_id": 1, "last_edited_at": None, "includes_created_edit": False},
         {"comment_id": 2, "last_edited_at": _BEFORE, "includes_created_edit": False},
         {"comment_id": 3, "last_edited_at": None, "includes_created_edit": True},
     ]
-    unedited = ci_queue_merged.unedited_ids(edits)
-    assert unedited == {1}
-    got = _read(_sent(1), _checked(2, {"approval_revoked": True}), _checked(3), _checked(4), unedited=unedited)
-    assert got == ci_queue_merged.PlainRecords((ci_queue_merged.PlainSend(1, _BEFORE, _BINDING),), (), 3)
+    flags = ci_queue_merged.edit_flags(edits)
+    assert flags == {1: False, 2: True, 3: True}
+    got = _read(_sent(1), _checked(2, {"approval_revoked": True}), _checked(3), _checked(4), _sent(5), edited=flags)
+    assert got == ci_queue_merged.PlainRecords((ci_queue_merged.PlainSend(1, _BEFORE, _BINDING),), (), 2, 1)
     assert ci_queue_merged.pick_check(got, _BINDING, merge_hub.MERGE_SHA) is None
+
+
+def test_4990_only_record_candidates_are_sent_to_the_edit_lookup() -> None:
+    """編集の情報を読むのは、実行アカウントが書き、REST で編集されていない記録のコメントだけ。記録が無ければ照会しない。"""
+    trail = ci_queue_merged.render_send(_BINDING) + f"{release_approval.TRAIL_MARK}\n"
+    comments = [
+        _sent(1),
+        _checked(2),
+        _sent(3, author_id=12),
+        _checked(4, edited=True),
+        _comment(5, trail),
+        _comment(6, "ただのコメント"),
+        _sent(7)._replace(node_id=""),
+    ]
+    assert ci_queue_merged.edit_targets(comments, _ME) == [{"node_id": "IC_1"}, {"node_id": "IC_2"}]
+    assert ci_queue_merged.edit_targets([_comment(6, "ただのコメント")], _ME) == []
 
 
 def test_4990_the_records_are_not_read_as_queue_records_or_approvals() -> None:
@@ -182,7 +200,7 @@ def test_4990_a_rejection_after_the_merge_is_not_taken_in_by_a_late_send_record(
     rejected = _revoke(hub, section, bound)
     hub.pulls_of[7] = hub.pulls_of[7]._replace(merged=True, state="closed")
     late = _comment(rejected + 1, ci_queue_merged.render_send(binding), author_id=w.viewer.account_id, created_at=merge_hub.iso(hub.now))
-    records = ci_queue_merged.plain_records([before, late], w.viewer, {before.comment_id, late.comment_id})
+    records = ci_queue_merged.plain_records([before, late], w.viewer, {before.comment_id: False, late.comment_id: False})
     _, anchor = ci_queue_merged.pick_send(records, binding, hub.merged_at[7])
     assert anchor == before.comment_id
     assert ci_queue_merged.revoked_before(w, hub.merged_at[7], hub.comments(7), anchor) != "yes"
@@ -218,8 +236,8 @@ def test_4990_later_records_without_a_difference_or_of_another_merge_add_nothing
 
 
 def test_4990_a_stored_judgment_is_restored_for_the_same_command() -> None:
-    """受け入れ条件 8: 保存した突き合わせの判定は、同じ承認で打ち直す（方式を渡さない）と、記録を読み直して同じ値に戻る。
-    CLI で保存値を返すことは、打ち直しをつなぐ単位（Task 8）で確かめる。"""
+    """受け入れ条件 8: 保存した突き合わせの判定は、同じ承認でもう一度実行する（方式を渡さない）と、記録を読み直して同じ値に戻る。
+    CLI で保存値を返すことは、マージ済みの PR への再実行をつなぐ Task 8 で確かめる。"""
     stored = {"base_drift": "drift", "config_drift": "unknown", "approval_revoked": True, "stale_base": True}
     found = ci_queue_merged.PlainFound(stored, [], (7,))
     body = ci_queue_merged.render_check(_BINDING, merge_hub.MERGE_SHA, found, 1, False)

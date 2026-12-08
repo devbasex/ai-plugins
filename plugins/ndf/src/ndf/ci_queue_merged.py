@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli
@@ -341,11 +341,13 @@ class PlainCheck(NamedTuple):
 
 
 class PlainRecords(NamedTuple):
-    """PR の通常のマージの記録。`edited_checks` は、実行アカウントが書いた突き合わせの記録のうち、編集されて値に使わないものの数。"""
+    """PR の通常のマージの記録。`edited_checks` は、実行アカウントが書いた突き合わせの記録のうち、編集されたと分かり値に使わないものの数。
+    `unconfirmed_checks` は、編集の有無を確かめられず値に使わないものの数（編集されたとは言えないので `edited_checks` に混ぜない）。"""
 
     sends: tuple[PlainSend, ...]
     checks: tuple[PlainCheck, ...]
     edited_checks: int
+    unconfirmed_checks: int = 0
 
 
 def _binding_lines(b: PlainBinding) -> str:
@@ -429,38 +431,61 @@ def _plain_check_of(c: Authored) -> Optional[PlainCheck]:
     return PlainCheck(c.comment_id, binding, merge_sha, outputs, revoked, _number(fields.get(_SEND_LINE)), attributed)
 
 
-def unedited_ids(edits: Iterable[dict]) -> frozenset[int]:
-    """`github_rules.comment_edits_of` が返した編集の情報のうち、編集されていない（`lastEditedAt` が無く `includesCreatedEdit` が偽）コメントの ID。"""
-    return frozenset(
-        e["comment_id"]
-        for e in edits
-        if isinstance(e.get("comment_id"), int) and e.get("last_edited_at") is None and e.get("includes_created_edit") is False
-    )
+def _by_viewer(c: Authored, viewer: Viewer) -> bool:
+    return viewer.account_id > 0 and c.author_id == viewer.account_id and c.comment_id > 0
 
 
-def plain_records(comments: Sequence[Authored], viewer: Viewer, unedited: Collection[int]) -> PlainRecords:
-    """コメントの一覧から、実行アカウント `viewer` が書き、編集されていない記録を読む（アカウント ID が 0 なら何も数えない）。
+def _record_candidate(c: Authored, viewer: Viewer) -> bool:
+    """値に使うかを編集の情報で確かめる必要があるコメント（実行アカウントが書き、REST で編集されておらず、記録のマーカーを含む）。"""
+    marked = merge_approval.PLAIN_SEND_MARK in c.body or merge_approval.PLAIN_CHECK_MARK in c.body
+    return _by_viewer(c, viewer) and not c.edited and marked and release_approval.TRAIL_MARK not in c.body
 
-    編集されていないと数えるのは、`unedited`（`unedited_ids` で GraphQL の編集の情報から得た ID）に含まれ、REST でも編集の印が無い
-    コメントだけ。REST の `updated_at` は秒単位なので、作成と同じ秒の編集を見落とす（#4990）。編集の情報を読めなかったコメントも編集された
-    ものと同じに扱う。編集された突き合わせの記録は、本文が書き換えられているかもしれないので、承認とマージのコミットを確かめずに数だけを持つ。"""
+
+def edit_targets(comments: Sequence[Authored], viewer: Viewer) -> list[dict]:
+    """`github_rules.comment_edits_of` へ渡す、記録の候補のコメント（`node_id` だけの dict）。候補が無ければ空で、呼び手は照会しない。
+
+    照会を記録の候補に絞るので、普通は PR 1 件の読み取りにつき GraphQL が 1 回（候補 100 件ごとに 1 回）、記録が無ければ 0 回で済む。
+    `node_id` を持たない候補は渡さず、`plain_records` では編集の有無が分からない記録として数える。"""
+    return [{"node_id": c.node_id} for c in comments if _record_candidate(c, viewer) and c.node_id]
+
+
+def edit_flags(edits: Iterable[dict]) -> dict[int, bool]:
+    """`github_rules.comment_edits_of` が返した編集の情報を、コメントの ID から「編集されたか」への対応にする。
+    `lastEditedAt` があるか `includesCreatedEdit` が真なら編集された。"""
+    out: dict[int, bool] = {}
+    for e in edits:
+        cid = e.get("comment_id")
+        if isinstance(cid, int) and not isinstance(cid, bool):
+            out[cid] = e.get("last_edited_at") is not None or e.get("includes_created_edit") is not False
+    return out
+
+
+def plain_records(comments: Sequence[Authored], viewer: Viewer, edited: Mapping[int, bool]) -> PlainRecords:
+    """コメントの一覧から、実行アカウント `viewer` が書き、編集されていないと確かめた記録を読む（アカウント ID が 0 なら何も数えない）。
+
+    `edited` は `edit_targets` の候補を `comment_edits_of` で読み、`edit_flags` で直した対応。REST の時刻は秒までなので、作成と同じ
+    秒の編集は GraphQL の編集の情報でしか分からない（#4990）。REST か GraphQL で編集されたと分かった突き合わせの記録は `edited_checks`
+    に、編集の情報が無い（照会で返らなかった・`node_id` が無い）突き合わせの記録は `unconfirmed_checks` に数え、どちらも値に使わない。
+    編集された記録は本文が書き換えられているかもしれないので、承認とマージのコミットを確かめずに数だけを持つ。"""
     sends: list[PlainSend] = []
     checks: list[PlainCheck] = []
-    edited_checks = 0
+    edited_checks = unconfirmed_checks = 0
     for c in comments:
-        if viewer.account_id <= 0 or c.author_id != viewer.account_id or c.comment_id <= 0:
+        if not _by_viewer(c, viewer):
             continue
-        if c.edited or c.comment_id not in unedited:
-            edited_checks += merge_approval.PLAIN_CHECK_MARK in c.body
-        elif release_approval.TRAIL_MARK in c.body:
+        is_check = merge_approval.PLAIN_CHECK_MARK in c.body
+        if c.edited or edited.get(c.comment_id) is True:
+            edited_checks += is_check
             continue
-        elif merge_approval.PLAIN_SEND_MARK in c.body:
-            sent = _plain_send_of(c)
-            sends += [sent] if sent is not None else []
-        elif merge_approval.PLAIN_CHECK_MARK in c.body:
-            checked = _plain_check_of(c)
-            checks += [checked] if checked is not None else []
-    return PlainRecords(tuple(sends), tuple(checks), edited_checks)
+        if release_approval.TRAIL_MARK in c.body:
+            continue
+        if c.comment_id not in edited:
+            unconfirmed_checks += is_check
+            continue
+        value = _plain_send_of(c) if merge_approval.PLAIN_SEND_MARK in c.body else _plain_check_of(c) if is_check else None
+        sends += [value] if isinstance(value, PlainSend) else []
+        checks += [value] if isinstance(value, PlainCheck) else []
+    return PlainRecords(tuple(sends), tuple(checks), edited_checks, unconfirmed_checks)
 
 
 def _same_approval(recorded: PlainBinding, b: PlainBinding) -> bool:

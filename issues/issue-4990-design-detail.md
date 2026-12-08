@@ -254,7 +254,7 @@ plugins/ndf/src/ndf/
 2. 既に無ければ、自分の判定を記録に書き、書いた後に新しく増えたコメントを読む。手順は次のとおりで、境界の扱いの理由は設計書の決定 2 の「マージの後の読み取りの回数」の比較の表にある。読んだ一覧から `pick_check` が選ぶ記録の値を確定値として返す。
    1. 基準の時刻: マージの後に読んだ一覧（`list[Authored]`）の `created_at` の最大値から 1 秒引いた時刻を、`plain_merge` がマージの後の読み取りの直後に求めて持っておく。`Authored` は更新の時刻を持たないので、型は変えずに作成の時刻を使う
    2. 読む: `github_rules.comments_since(hub, number, since)` で REST の dict の一覧を読み、`Authored.from_rest` で `Authored` に直す
-   3. 重ねる: マージの後の一覧と 2 の一覧を `comment_id` で重ね、同じ ID は 2 の方（新しい内容）を使う。`comment_id` が 0 のコメントは重ねずに残す。古い順（`comment_id` の昇順）に並べ直して `plain_records` に渡す。編集されたコメントは `edited` が真になり、今の規則のとおり記録に数えない
+   3. 重ねる: マージの後の一覧と 2 の一覧を `comment_id` で重ね、同じ ID は 2 の方（新しい内容）を使う。`comment_id` が 0 のコメントは重ねずに残す。古い順（`comment_id` の昇順）に並べ直して `plain_records` に渡す。渡す前に、重ねた一覧について下の「記録の編集の確かめ」の照会を 1 回打つ。REST で編集されたコメントは `edited` が真になり、今の規則のとおり記録に数えない
 
    書いた後に読むのは、マージの後の読み取りから書き込みまでの間に、別の実行が先に記録を書くことがあるためである。マージの後のコメントを読めなかった実行は基準の時刻を持たないので、全ページを 1 回読む。結果は次のとおりである
    - 読めた: `pick_check` が選ぶ記録の値を確定値として返す。自分の記録が選ばれれば自分の判定、先に書かれた記録があればその値になる
@@ -262,6 +262,21 @@ plugins/ndf/src/ndf/
    - 自分の記録を書けない: 監査は未確定（`pending`）として返し、自分の判定を `provisional` に載せる。書いていない判定は打ち直しで返らないためである
 
 既存の記録を確かめられた実行は、その後の打ち直しと同じ値を返す。確かめられなかった実行は、手順 2 のとおり監査を未確定として返し、確定値を返さない。たとえば、5xx を受けた実行が主体を確定しない記録に `approval_revoked: unknown` を書いた後でマージした実行が突き合わせを終えると、マージした実行も `unknown` を返す。2 つの実行は同じ承認の同じ操作なので、記録に残った最初の判定を、その操作の結果として扱う。後から保存された記録が違いを確かめた項目は、`later_confirmed` で別に知らせる（上の表）。この例では、マージした実行が取り消しを確かめて `true` を保存していれば、マージした実行もその後の打ち直しも、`approval_revoked: unknown` に加えて `later_confirmed` に `approval_revoked: true` を返す。代償は、最初の記録を書いた実行ごとの、新しく増えたコメントの読み取り 1 回（普通は 1 ページ）である。
+
+記録の編集の確かめ: `plain_records` は、REST の `created_at` と `updated_at` の比較（`Authored.edited`）に加えて、GraphQL の編集の情報（`lastEditedAt`・`includesCreatedEdit`）で編集されていないと確かめた記録だけを値に使う。REST の時刻は秒までなので、作成と同じ秒に編集された記録は `edited` が偽のまま残る。その記録を値に使うと、編集された判定（たとえば `approval_revoked`）が最初の記録の値として返り、同じ操作を打った結果が初回と変わる（Value 3）。承認のルールセットの記録（`core/ruleset_permission.py` の `trusted_record`）も同じ理由で `github_rules.comment_edits_of` を使っており、その照会と判定を使い回す。
+
+| 案 | GraphQL の照会 | 採否と理由 |
+| --- | --- | --- |
+| REST の `edited` だけで判定する（今の規則） | 0 回 | 採らない。作成と同じ秒の編集を見落とし、編集された記録の値を確定値として返す |
+| 読んだコメントをすべて `comment_edits_of` で照会する | コメント 100 件ごとに 1 回 | 採らない。記録でない人のコメントまで照会し、コメントが多い PR ほど回数が増える |
+| GraphQL でコメントの一覧を本文ごと読み、REST の読み取りを置き換える | REST の 1 回を GraphQL の 1 回に置き換え（増えない） | 採らない。承認の照合（`_approval_of`）・キューの記録（`queue_records`）・取り消しの判定（`revoked_before`）が同じ `Authored` の一覧を REST の形で読むので、記録のためだけに読み方を分けると同じ PR の一覧を 2 回読むか、承認の経路の読み取りまで作り直すことになる。この Issue の範囲を超える |
+| 記録の候補だけを照会する（採る） | 候補が無ければ 0 回。候補があれば 1 回（候補 100 件ごとに 1 回。普通は送信と突き合わせの記録の数件） | 採る。照会は実行アカウントが書いた記録のマーカー付きのコメントに絞られ、記録の無い PR とキューの経路の PR では増えない |
+
+採る案の照会の回数: `plain_merge` は、マージの後の読み取りの後に 1 回、最初の記録を書いた後の読み取りの後に 1 回（打つときだけ）。`plain_reconcile` は、記録を探した一覧に候補があるときに 1 回と、主体を確定しない記録を書いた後の読み取りの後に 1 回（打つときだけ）。送る前の `reusable_send` の検索も、`got.seen` の候補について 1 回照会する（候補が無ければ 0 回）。
+
+呼び出し側の契約（Task 7・8）: `Authored` は REST の `node_id` を持つ（`Authored.from_rest` が写す）。呼び手は、`plain_records` に渡すのと同じ一覧（`got.seen`・マージの後の一覧・重ねた後の一覧・`queue_records` が読んだ一覧）から `ci_queue_merged.edit_targets(comments, viewer)` で候補を取り、空でなければ `github_rules.comment_edits_of(hub, targets)` を打ち、`ci_queue_merged.edit_flags(...)` で直した対応を `plain_records(comments, viewer, edited)` へ渡す。候補が空なら照会せず、空の対応を渡す。コメントの一覧を読み直さない。
+
+編集の情報が返らない記録（照会の応答に節点が無い・欄が欠ける・`node_id` が無い）は、編集されたとも編集されていないとも確かめていないので、値に使わず `PlainRecords.unconfirmed_checks` に数える。`edited_checks` には混ぜない（編集の情報が欠けただけで `record_edited: true` を返さない。Value 13）。`unconfirmed_checks` が 0 でなければ、`plain_merge`・`plain_reconcile` は選んだ記録の値を確定値として返さず、監査のキーを `pending` にし、選んだ記録の値（無ければこの実行の判定）を `provisional` に載せる。記録は書き足さない。最初の記録の編集の有無が分からないまま後の記録の値を返すと、初回と違う値を確定値として返しうるためである。照会そのものが失敗したとき（`GitHubError`）は、その一覧のコメントを読めなかったときと同じに扱う。
 
 - `GitHub._merge_with`
   - 事前条件: `expect.guard` があるときは `expect.always` が真（承認に結び付いたマージだけが `guard` を持つ）。`method` は `guard.commit` と同じ
@@ -443,10 +458,12 @@ plugins/ndf/src/ndf/
 | `PlainBinding` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `NamedTuple(approval: int, presentation: int, config: str, method: str, base: str, head: str)` | 記録と引数を照合する 6 つの値。`method` は実際に送る方式（`plan.commit`＝`Guard.commit`）。打ち直しで引数から組むときは `method` を空にし、照合では方式を比べない（下の「方式の照合」） |
 | `PlainSend` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `NamedTuple(comment_id: int, created_at: Optional[str], binding: PlainBinding)` | 送信の記録 1 件 |
 | `PlainCheck` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `NamedTuple(comment_id: int, binding: PlainBinding, merge_sha: str, outputs: dict[str, Any], revoked_by: tuple[int, ...], send_id: Optional[int], attributed: bool)` | 突き合わせの記録 1 件。`attributed` が偽なら、5xx・不達の後にマージ済みを見つけ、主体を確定せずに書いた記録 |
-| `PlainRecords` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `NamedTuple(sends: tuple[PlainSend, ...], checks: tuple[PlainCheck, ...], edited_checks: int)` | PR の記録の一覧。`edited_checks` は、実行アカウントが書いた `ndf:merge-check` の記録のうち編集されたものの数（本文の承認とマージのコミットは照合しない）。0 でなければ、`plain_merge`・`plain_reconcile` は返す値に `record_edited: true` を添える（設計書の決定 4 の「打ち直しの結果を保証する範囲」） |
+| `PlainRecords` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `NamedTuple(sends: tuple[PlainSend, ...], checks: tuple[PlainCheck, ...], edited_checks: int, unconfirmed_checks: int = 0)` | PR の記録の一覧。`edited_checks` は、実行アカウントが書いた `ndf:merge-check` の記録のうち、REST か GraphQL の編集の情報で編集されたと分かったものの数（本文の承認とマージのコミットは照合しない）。`unconfirmed_checks` は、編集の情報が返らず編集の有無を確かめられないものの数で、0 でなければ監査のキーを `pending` にする（「記録の編集の確かめ」）。0 でなければ、`plain_merge`・`plain_reconcile` は返す値に `record_edited: true` を添える（設計書の決定 4 の「打ち直しの結果を保証する範囲」） |
 | `render_send` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(b: PlainBinding) -> str` | 送信の記録（マーカー `ndf:merge-send`）の本文 |
 | `render_check` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(b: PlainBinding, merge_sha: str, found: PlainFound, send_id: Optional[int], attributed: bool = True) -> str` | 突き合わせの記録（マーカー `ndf:merge-check`）の本文。違いが無ければ「違い無し」の行を書く。`attributed` が偽なら「主体を確定していない」行を書く |
-| `plain_records` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(comments: Sequence[Authored], viewer: Viewer) -> PlainRecords` | 実行アカウントが書き、編集されていない記録だけを値として読む（前提 3）。編集された突き合わせの記録は値に使わず、数だけを `edited_checks` に数える |
+| `edit_targets` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(comments: Sequence[Authored], viewer: Viewer) -> list[dict]` | 編集の情報を読む記録の候補（実行アカウントが書き、REST で編集されておらず、記録のマーカーを含み、承認の証跡のマーカーを含まないコメント）を、`github_rules.comment_edits_of` へ渡す `{"node_id": ...}` の形で返す。候補が無ければ空で、呼び手は照会しない |
+| `edit_flags` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(edits: Iterable[dict]) -> dict[int, bool]` | `comment_edits_of` の応答を、コメントの ID から「編集されたか」（`lastEditedAt` があるか `includesCreatedEdit` が真）への対応にする |
+| `plain_records` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(comments: Sequence[Authored], viewer: Viewer, edited: Mapping[int, bool]) -> PlainRecords` | 実行アカウントが書き、REST と GraphQL の編集の情報の両方で編集されていないと確かめた記録だけを値として読む（前提 3）。編集されたと分かった突き合わせの記録は数だけを `edited_checks` に、`edited` に無い記録は数だけを `unconfirmed_checks` に数え、どちらも値に使わない（「記録の編集の確かめ」） |
 | `reusable_send` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(records: PlainRecords, b: PlainBinding) -> Optional[PlainSend]` | 同じ 6 つの値の送信の記録があれば返す（決定 4 の「送信の記録の使い回し」） |
 | `pick_check` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(records: PlainRecords, b: PlainBinding, merge_sha: str) -> Optional[PlainCheck]` | 決定 4 の「打ち直しの判定」の 1。`b.method` が空なら方式を除く 5 つの値、空でなければ 6 つの値と、マージのコミットが一致する突き合わせの記録を選ぶ。複数あれば、主体を確定したかを問わず、コメントの ID が最小の記録（最初に書かれた記録）を選ぶ（「返す値と主体の確認の記録の選び方」）。マージの時刻を使わない |
 | `later_confirmed` | `plugins/ndf/src/ndf/ci_queue_merged.py` | 新設 | `(records: PlainRecords, b: PlainBinding, merge_sha: str, chosen: PlainCheck) -> dict[str, Any]` | `chosen`（`pick_check` が選んだ記録）より後に保存された、同じ承認とマージのコミットの突き合わせの記録を古い順に照合し、`chosen` で `unknown` か違い無しの項目のうち、後の記録が違い（`approval_revoked`・`stale_base` は真偽値の `True`、`base_drift`・`config_drift` は文字列の `"drift"`）を持つものを集める。値は後の記録の `PlainCheck.outputs` の値をそのまま写し、文字列へ直さない。`outputs` の同じキーと同じ型にして、読み手が 1 つの比べ方で両方を読めるようにするためである（JSON では `true` と `"drift"`）。無ければ空。`plain_merge`・`plain_reconcile` が `outputs.later_confirmed` に載せ、`summary` に「最初の記録の後に、次の違いが確かめられました」と添える |
@@ -462,7 +479,7 @@ plugins/ndf/src/ndf/
   - 送る前のコメント: 送信の記録の使い回し（`reusable_send`）は、`got.seen` から探す。読み直さない。承認の照合と記録の検索で同じ PR の一覧を 2 回読まないためである
   - マージの後のコメント: マージが成功したら、コメントを読み直して `plain_warnings` へ渡す。送る前の一覧（`got.seen`）は使わない。最後の照会からマージの確定までに書かれた却下を拾うためである（決定 2 の読み取りの回数の表）。マージより後の却下は、`revoked_before` がマージの時刻で除く。読み直せなければ、`seen` を None で渡し、この実行の判定の `approval_revoked` を `unknown` にする。このときは既存の記録の有無を確かめていないので、記録を書いた後に全ページを 1 回読んで返す値を決める
   - `anchor`: マージの後に `merged_basis` で読んだ `merged_at` で `pick_send` を照合し、得た値を使う。この実行が書いた送信の記録か使い回した記録が選ばれる
-  - 副作用: 送る前に実行アカウントを 1 回読む（記録の書き手を照合するため）。送信の記録 1 件（使い回せば 0 件）、マージの要求、突き合わせの記録 1 件を書く。書いた後のコメントの読み取りは、マージの後に読んだコメントに同じ承認とマージのコミットの突き合わせの記録が無かったときだけ打つ（新しく増えたコメントを 1 回。マージの後に読めなかったときは全ページを 1 回）。既に記録があったときは、返す値が書く前に決まっているので打たない
+  - 副作用: 送る前に実行アカウントを 1 回読む（記録の書き手を照合するため）。コメントの一覧を `plain_records` に渡すたびに、記録の候補があれば GraphQL の編集の情報を 1 回読む（「記録の編集の確かめ」）。送信の記録 1 件（使い回せば 0 件）、マージの要求、突き合わせの記録 1 件を書く。書いた後のコメントの読み取りは、マージの後に読んだコメントに同じ承認とマージのコミットの突き合わせの記録が無かったときだけ打つ（新しく増えたコメントを 1 回。マージの後に読めなかったときは全ページを 1 回）。既に記録があったときは、返す値が書く前に決まっているので打たない
   - コメントの読み取りの回数: 初回の承認検査（`_approval_of`）で 1 回、送る直前の承認の再検査で試行ごとに 1 回、マージの後に 1 回（それぞれ 100 件を超えるごとに 1 ページ）。マージの後に読んだ一覧に同じ承認の突き合わせの記録が無く、この実行が最初の記録を書いたときだけ、書いた後に新しく増えたコメントを 1 回読む（普通は 1 ページ）。送信の記録の検索には初回の一覧を使い、`plain_merge` は検索のために読み直さない。送る直前の再検査には毎回新しい一覧を使う。初回の一覧を再検査に使い回すと、その後に取り消された承認を見落とすためである
 
 `plain_merge` が送信の記録を `MergeExpect.record_send` のコールバックで渡す理由: 決定 4 は「送信の記録を書く → 送る直前の照会 → 通ったときだけマージの要求」の順序を求める。照会とマージの要求は `GitHub._merge_with` の中で続けて打つ。記録を書く時点もその中に置かないと、`_merge_with` が照会より前に行う確認（`preflight`・方式の選択）の前に書くことになる。その場合、その確認で止まると記録だけが残る。
@@ -477,13 +494,15 @@ plugins/ndf/src/ndf/
 | `plain_merge` | 送信の記録を書けない | 通信・権限 | `record_send` の中の `GitHubError` | 止める（照会も要求も送らない） | `unknown` | 打ち直せる |
 | `plain_merge` | 突き合わせの記録を書けない | 通信・権限 | `GitHubError` | 既定値で続ける | `ok` で、監査のキーが `pending`、この実行の判定が `provisional`。`summary` に記録を書けなかったことを添える | 打ち直しは「送信の記録だけ」の行で判定し直す |
 | `plain_merge` | 先の突き合わせの記録があり、主体を確定した自分の記録を追記できない | 通信・権限 | `GitHubError` | 既定値で続ける。返す値は先の記録の値のまま | `ok`。自分の判定で確かめた違いを `later_confirmed` に載せ、`check_unsaved: true` を載せる。`summary` に保存できなかったことを添える | 打ち直しは先の記録の値を返し、この実行が確かめた違いは返らないことがある |
-| `plain_records` | 記録の本文が壊れている・編集されている | 人の編集 | 書式の読み取り・`edited` | 数えない | 無し | — |
+| `plain_records` | 記録の本文が壊れている・編集されている | 人の編集 | 書式の読み取り・`edited`・`edit_flags` | 数えない | 編集された突き合わせの記録があれば `record_edited: true` | — |
+| `plain_records` | 記録の編集の情報が返らない | 照会の応答の欠け | `edited` に ID が無い | 値に使わず `unconfirmed_checks` に数える | 監査のキーが `pending`、`provisional` に選んだ記録の値。`record_edited` は付けない | 編集の情報を読めれば確定値を返す |
+| `plain_merge`・`plain_reconcile` | 編集の情報の照会が失敗する | 通信・権限 | `comment_edits_of` の `GitHubError` | その一覧のコメントを読めなかったときと同じ | 同じ | 同じ |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `render_send`・`render_check`・`plain_records` | 書いた本文を読み直すと同じ値になる | 違いが無い `render_check` は「違い無し」を書き、読み直すと空の `outputs` | 別のアカウント・編集された記録・`ndf:release-approval` を含む本文は数えない。実行アカウントの突き合わせの記録が編集されている → `edited_checks` が 1 で、`plain_reconcile` の返す値に `record_edited: true` が載る。最初の記録が編集され、後の記録が残る → 後の記録の値に `record_edited: true` を添えて返し、初回の確定値としては返さない |
+| `render_send`・`render_check`・`plain_records` | 書いた本文を読み直すと同じ値になる | 違いが無い `render_check` は「違い無し」を書き、読み直すと空の `outputs` | 別のアカウント・編集された記録・`ndf:release-approval` を含む本文は数えない。REST の時刻では編集が見えず（作成と同じ秒）、GraphQL の編集の情報で編集されている → 値に使わず `edited_checks` に数える。編集の情報が返らない突き合わせの記録 → 値に使わず `unconfirmed_checks` に数え、`edited_checks` には数えない。`edit_targets` は記録の候補だけを返し、候補が無ければ空。実行アカウントの突き合わせの記録が編集されている → `edited_checks` が 1 で、`plain_reconcile` の返す値に `record_edited: true` が載る。最初の記録が編集され、後の記録が残る → 後の記録の値に `record_edited: true` を添えて返し、初回の確定値としては返さない |
 | `reusable_send` | 同じ 6 つの値の記録を返す | 6 つのうち 1 つでも違えば None | — |
 | `later_confirmed` | 主体を確定しない記録（`approval_revoked: unknown`）の後に、主体を確定した記録（`approval_revoked: true`）が保存された → `{"approval_revoked": True}`（JSON では `{"approval_revoked": true}`。文字列の `"true"` ではない）。後の記録が `config_drift: drift` → `{"config_drift": "drift"}`。返す `outputs.approval_revoked` は `unknown` のまま | 後の記録が違い無しか `unknown` → 載せない。後の記録が無い → 空 | 後の記録の承認・マージのコミットが違う → 数えない。編集された記録 → 数えない |
 | `pick_check` | マージのコミットが一致する突き合わせの記録を選ぶ（時刻なしで照合できる） | 主体を確定しない記録の後に主体を確定した記録が書かれた → 最初の主体を確定しない記録（たとえば `approval_revoked: unknown`）を返し続け、`attributed_check` は真 | マージのコミットが違う突き合わせの記録は選ばない |
@@ -517,7 +536,7 @@ plugins/ndf/src/ndf/
 
 `plain_reconcile` の手順（記録の選び方とマージの時刻の出どころ）:
 
-1. `pick_check(records, b, pull.merge_sha)` で突き合わせの記録を探す。`b.method` は空で、方式を除く 5 つの値で照合する。時刻は使わない。見つかれば、その値を返す。ほかの読み取りはしない
+1. `records` は、`queue_records` が読んだ一覧（`seen`）を、`plain_merge` と同じ「記録の編集の確かめ」の手順で `plain_records` に通したもの（候補があれば GraphQL の照会が 1 回）。`pick_check(records, b, pull.merge_sha)` で突き合わせの記録を探す。`b.method` は空で、方式を除く 5 つの値で照合する。時刻は使わない。見つかれば、その値を返す。ほかの読み取りはしない
 2. 見つからず、方式を除く 5 つの値が一致する送信の記録が 1 件も無ければ None を返す（今と同じ `ok`）
 3. 候補の送信の記録のうち、コメントの ID が最大のものの方式を、履歴の照会の方式にする。方式がこれと違う候補は除く（同じ承認した設定の記録なら方式は同じなので、違うのは書き換えられた記録だけである）
 4. 3 の方式で `merged_basis` を 1 回読む。マージの時刻（`merged_at`）は、この応答の PR の項目から得る
