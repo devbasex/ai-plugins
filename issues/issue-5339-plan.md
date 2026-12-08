@@ -120,8 +120,8 @@
 
 ### Task 13: 再開の確認の画面を見分け、起動の目的で自動で選ぶか確認待ちにする
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/wrapper_resume.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/screen_view.py`（新設）、`plugins/ndf/src/ndf/domains/relay/account_share.py`（新設）、`plugins/ndf/src/ndf/domains/relay/cli_account.py`、`plugins/ndf/contracts/limits/relay.resume-confirm.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/pyproject.toml`・`plugins/ndf/uv.lock`・`uv.lock`（端末のエミュレーターにライブラリを採るときだけ）、`plugins/ndf/tests/domains/relay/test_relay_wrapper_resume.py`、`plugins/ndf/tests/domains/relay/test_screen_view.py`（新設）、`plugins/ndf/tests/domains/relay/test_account_share.py`（新設）
-- **変更内容:** `_launch_purpose`・`_confirm_seen`・`_on_confirm_pick`・`_on_confirm_wait`・`_confirm_stuck`、`relay.resume-confirm` の画面ごとの設定（段の見出しの印・選択中の行の印・選択肢ごとの段のキー列と確かめる文字・自動で選ぶ目的と選択肢・`step_seconds`・`prompt_marks`）と、その形の schema。PTY の出力から今の画面を復元する `ScreenView`（`screen_view.py`）と、入力欄の判定 `_prompt_ready` の本体（詳細設計書「入力欄の判定」）。T11 が置いた呼び出しの口をこの本体に替え、保留した入力はすべて通常の入力欄と判定してから送る。端末のエミュレーターは、着手の前に `pyte` と自作の最小の解釈を比べて決め、ライブラリを採れば `plugins/ndf/pyproject.toml` の `dependencies` に版を固定して足し、`plugins/ndf/uv.lock` と `uv.lock` を更新する。利用者のキーを受けたら自動の選択をやめる `_pump` の変更。履歴の共有の同意の記録（`account_share.py`。本人識別子での照合・対話式と非対話式の承認・承認の要求と組ごとの版の照合・打ち直しで同じ結果を返すこと・承認した人と経路の記録・ロックの順・確定の Enter との直列化）と会話の持ち主の記録と `ndf relay account share`（`cli_account.py`）。新しい会話の持ち主を記録する `_start` の変更。別アカウントの確認の設定は実測済み（設計書の PRD7）の値を入れる。長い会話の確認は、着手の前に擬似端末で実測し、印が決まれば設定に入れ、決まらなければ空のまま出す（設計書「未確認のまま残ること」）。着手の前に、同じ擬似端末で「Copy to … and continue」の後に会話の ID が替わるかと、記録した出力を `ScreenView` に流して見出し・選択肢・選択中の行（`❯`）を読めるかを確かめ、替わるか読めなければ実装の前に設計へ戻す。直前のセグメントのアカウントをハブから受け取る部分（`_last_segment`）は T14
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/wrapper_resume.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/screen_view.py`（新設）、`plugins/ndf/src/ndf/domains/relay/account_share.py`（新設）、`plugins/ndf/src/ndf/domains/relay/cli_account.py`、`plugins/ndf/src/ndf/domains/hooks/guards/approval_record.py`（新設）、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/limits/relay.resume-confirm.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/pyproject.toml`・`plugins/ndf/uv.lock`・`uv.lock`（端末のエミュレーターにライブラリを採るときだけ）、`plugins/ndf/tests/domains/relay/test_relay_wrapper_resume.py`、`plugins/ndf/tests/domains/relay/test_screen_view.py`（新設）、`plugins/ndf/tests/domains/relay/test_account_share.py`（新設）、`plugins/ndf/tests/domains/hooks/test_approval_record.py`（新設）
+- **変更内容:** `_launch_purpose`・`_confirm_seen`・`_on_confirm_pick`・`_on_confirm_wait`・`_confirm_stuck`、`relay.resume-confirm` の画面ごとの設定（段の見出しの印・選択中の行の印・選択肢ごとの段のキー列と確かめる文字・自動で選ぶ目的と選択肢・`step_seconds`・`prompt_marks`）と、その形の schema。PTY の出力から今の画面を復元する `ScreenView`（`screen_view.py`）と、入力欄の判定 `_prompt_ready` の本体（詳細設計書「入力欄の判定」）。T11 が置いた呼び出しの口をこの本体に替え、保留した入力はすべて通常の入力欄と判定してから送る。端末のエミュレーターは、着手の前に `pyte` と自作の最小の解釈を比べて決め、ライブラリを採れば `plugins/ndf/pyproject.toml` の `dependencies` に版を固定して足し、`plugins/ndf/uv.lock` と `uv.lock` を更新する。利用者のキーを受けたら自動の選択をやめる `_pump` の変更。履歴の共有の同意の記録（`account_share.py`。本人識別子での照合・対話式と非対話式の承認・承認の要求と組ごとの版の照合・打ち直しで同じ結果を返すこと・履歴を正本にした版と有効な同意の導出・要求の片付け・ロックの順と中の処理の分け方・確定の Enter との直列化）、会話の持ち主と移しの途中の記録、人の回答を承認の記録に残す hook（`approval_record.py`。`ndf lanes confirm` の 2 回目も使う）と `ndf relay account share`（`cli_account.py`）。新しい会話の持ち主を記録する `_start` の変更。別アカウントの確認の設定は実測済み（設計書の PRD7）の値を入れる。長い会話の確認は、着手の前に擬似端末で実測し、印が決まれば設定に入れ、決まらなければ空のまま出す（設計書「未確認のまま残ること」）。着手の前に、同じ擬似端末で「Copy to … and continue」の後に会話の ID が替わるかと、記録した出力を `ScreenView` に流して見出し・選択肢・選択中の行（`❯`）を読めるかを確かめ、替わるか読めなければ実装の前に設計へ戻す。直前のセグメントのアカウントをハブから受け取る部分（`_last_segment`）は T14
 - **満たす受け入れ条件:** 無し（6・7 を支える。確認待ちの後の起動は T14・T15）
 - **進め方:** `ScreenView` の復元、`_prompt_ready` の判定（詳細設計書の単体テストの観点の「入力欄の判定」と「`_prompt_ready`」）、`account_share` の同意、設計書のテスト設計の「別アカウントの確認」の (1)〜(7)、「確認の画面」の (1)〜(5)、「確認の選択と予約」のうちラッパーの側の順に失敗するテスト → 実装 → 整理。子・画面・時計・登録簿は差し替える
 
@@ -148,7 +148,7 @@
 
 ## レビューの単位
 
-分け方の理由: 見込みの差分が合わせて約 6,400 行で上限の 1,000 行を超えるので、詳細設計書の構成要素ごとに分け、依存の向き（設定と部品 → ラッパーへのつなぎ込み → ハブとレーン → 手順書）に並べた。部品の単位（判定の手・入力の保存・文書の登録・プラグインの更新・受理の記録）はラッパーに触れずに単独でテストできる。触るファイルが重ならないものは並列に流し、ほかの部品の関数を使うもの（文書の登録・受理の記録）だけをその後に置いた。ラッパーの単位（開き直し・受け渡し・戻り・確認の画面・ハブ）は同じ `wrapper_resume.py` と `wrapper.py` を触るので直列にした。
+分け方の理由: 見込みの差分が合わせて約 6,500 行で上限の 1,000 行を超えるので、詳細設計書の構成要素ごとに分け、依存の向き（設定と部品 → ラッパーへのつなぎ込み → ハブとレーン → 手順書）に並べた。部品の単位（判定の手・入力の保存・文書の登録・プラグインの更新・受理の記録）はラッパーに触れずに単独でテストできる。触るファイルが重ならないものは並列に流し、ほかの部品の関数を使うもの（文書の登録・受理の記録）だけをその後に置いた。ラッパーの単位（開き直し・受け渡し・戻り・確認の画面・ハブ）は同じ `wrapper_resume.py` と `wrapper.py` を触るので直列にした。
 
 次の 8 つの単位は、見込みが目安の 400 行を超える（`render` の警告 W1）。どれも上限の 1,000 行の内にあり、分けると単独で読めなくなるので 1 つの単位のままにした。
 
@@ -158,7 +158,7 @@
 | レーンの起動 | 650 行 | 続きの起動と確認の予約が同じ `run.py` の 1 回の判定の中で順を持つ |
 | 入力の受け渡し | 600 行 | 受理の記録・渡し済みの判定・移しがそろって初めて「2 回送らない」を確かめられる |
 | 同じ会話の開き直し | 550 行 | 更新とアカウントの判定を、開き直しの経路と一緒に確かめる |
-| 再開の確認の画面 | 850 行 | 起動の目的・履歴の共有の同意・2 段の確認の段の進め方・復元した画面での確かめ・入力欄の判定・抜けられないときの終わり方が同じ見回りの中で順を持ち、どれか 1 つだけでは選んでよいか・送ってよいかを確かめられない |
+| 再開の確認の画面 | 950 行 | 起動の目的・履歴の共有の同意と承認の記録・2 段の確認の段の進め方・復元した画面での確かめ・入力欄の判定・抜けられないときの終わり方が同じ見回りの中で順を持ち、どれか 1 つだけでは選んでよいか・送ってよいかを確かめられない |
 | 失敗からの戻り | 500 行 | 戻りの入力の順（再開コマンド → 現在地の 1 文 → 渡すはずだった入力）に、現在地の 1 行の書き込みが含まれる |
 | 引継ぎ文書の登録 | 450 行 | 登録・照合・ラッパーの 1 行が同じ文書ごとのロックを使う |
 | 直前の会話を開くハブ | 450 行 | ハブが書く `reopen.json` と、ラッパーがそれを読む `_first_route` を一緒に確かめる |
@@ -175,7 +175,7 @@
 | 同じ会話の開き直し | Task 10 | 5339:2・5339:5・5339:6・5339:11・5339:12・5339:14 | 550 | 4 | 超過の判定と再開のブロック（ラッパーが resume.json と超過の判定 over を読む）、判定の手（ラッパーが手 reopen と Step.why を使う）、プラグインの更新（起動し直す前の更新に期限を渡す）、受理の記録とバージョンの知らせ（同じ signals.py と notice.py を触る）、退行テストと設定（同じ test_relay_wrapper_guard.py を触り、退行テストを先に置く） | 8 |  |
 | 入力の受け渡し | Task 11 | 無し | 600 | 5 | 同じ会話の開き直し（wrapper_resume.py の ResumeSteps と起動の行の上に受理の確かめを足す） | 9 |  |
 | 失敗からの戻り | Task 12 | 5339:8・5339:9・5339:10 | 500 | 6 | 入力の受け渡し（戻りで _carry_to と受理の確かめを使い、同じ wrapper_resume.py を触る）、引継ぎ文書の登録（戻りと現在地の 1 行で handoff_index の lookup・verify・write_wrapper_line を使う） | 10 |  |
-| 再開の確認の画面 | Task 13 | 無し | 850 | 7 | 失敗からの戻り（同じ wrapper_resume.py と wrapper.py を触る） | 11 |  |
+| 再開の確認の画面 | Task 13 | 無し | 950 | 7 | 失敗からの戻り（同じ wrapper_resume.py と wrapper.py を触る） | 11 |  |
 | 直前の会話を開くハブ | Task 14 | 5339:7 | 450 | 8 | 再開の確認の画面（_first_route が確認待ちの記録を開き、同じ wrapper_resume.py を触る） | 12 |  |
 | レーンの起動 | Task 15 | 5339:7 | 650 | 9 | 直前の会話を開くハブ（レーンが ndf relay spawn --continue-conversation と restart --confirm-choice を打つ） | 13 |  |
 | 基準の文書 | Task 16 | 5339:1・5339:2・5339:3・5339:4 | 350 | 10 | レーンの起動（手順書が ndf lanes confirm と pending show / drop を含む出来上がった振る舞いを書く） | 14 |  |
