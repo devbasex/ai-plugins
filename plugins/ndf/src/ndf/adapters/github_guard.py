@@ -1,0 +1,489 @@
+"""承認に結び付いた通常のマージの、送る直前の保護の判定（#4990 の決定 6。通信をしない部品）。
+
+マージを打つアカウントが保護を迂回できても、必須チェックや必須レビューの未達の PR を送らないよう、送る直前に読み直した規則と
+PR の値を突き合わせる。ここは GraphQL・REST の応答の dict を受けて判定するだけの純粋な関数で、照会と REST の読み取りは
+`ndf.adapters.github.GitHub` が打つ。判定は「キューへ切り替えない」送り方（承認に結び付いた `direct` と保護のある `strict`）だけが使う。
+
+- 照会の文（`guarded_verify_query`）。フラグの無い送り方の `github_merge.verify_query` は変えない
+- 規則の種類による扱いと、ルールセット・従来の保護の重ね方（`required_rules`）、従来の保護の読み漏れ（`classic_hidden`）
+- 評価する結果の選び方（`chosen_results`）・結果を読むコミット（`evaluated_results`）・必須チェック 1 つの合否（`check_verdict`）
+- 条件 1 の判定対象（`flagged_required`・`required_targets`。規則の必須チェックと、GitHub が PR ごとに必須と返すチェックの和）
+
+`github_merge.py` は行数の上限に近いので、詳細設計書がそこへ置くとした保護の判定を、このファイルへ分けた。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from typing import Any, NamedTuple, Optional
+
+from ndf.adapters.github_merge import _verify_fields, ruleset_merge_methods
+from ndf.adapters.github_pulls import CREATED_AT, DATABASE_ID, _time_of, graphql_string, text_of
+from ndf.adapters.github_rules import INTEGRATION_ID, PROTECTION, PULL_REQUEST_RULE, REQUIRED_RULE, REVIEW_COUNT, _review_count
+
+# 必須チェックの結果の有効期間（秒）。GitHub は 7 日より前に完了した結果を必須チェックの合格に数えない
+CHECK_TTL = 7 * 24 * 3600
+# NDF が確かめる規則の種類と、PR のマージに関わらない種類（REST の `type` の表記）。どちらにも無い種類は確かめられない
+LINEAR_RULE = "required_linear_history"
+CHECKED_KINDS = frozenset({REQUIRED_RULE, PULL_REQUEST_RULE, LINEAR_RULE})
+IGNORED_KINDS = frozenset({"creation", "deletion", "non_fast_forward", "branch_name_pattern", "tag_name_pattern"})
+# 合格とする CheckRun の結論と、実行中とみなす状態（CheckRun の `status`・StatusContext の `state`）
+PASSING_CONCLUSIONS = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
+_RUNNING = frozenset({"QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "PENDING", "EXPECTED"})
+# GitHub が必須チェックに数える、ワークフローの実行を起動したイベント。イベントの `pull_request` は規則の種類と綴りが同じなので、
+# 文字列を 1 か所（`PULL_REQUEST_RULE`）に持つ
+ELIGIBLE_EVENTS = frozenset({"push", PULL_REQUEST_RULE, "pull_request_review", "pull_request_target", "deployment", "deployment_status"})
+# NDF が満たしたと確かめられない規則で止めるときの案内
+QUEUE_GUIDE = "merge.method を merge-queue にするか、merge.actor: human にしてください"
+CHECK_RUN, STATUS = "check_run", "status"
+
+# ルールセットの `pull_request` の項目のうち、承認の数より細かいレビューの条件にしない項目。表に無い項目が真か空でない値なら細かい条件
+_PLAIN_REVIEW_KEYS = frozenset({REVIEW_COUNT, "allowed_merge_methods"})
+# 従来の保護の、NDF が満たしたと確かめられない項目（照会の名前 → ブランチの GET の名前）
+_CLASSIC_UNVERIFIABLE = {
+    "requiresDeployments": "required_deployments",
+    "requiresCommitSignatures": "required_signatures",
+    "requiresConversationResolution": "required_conversation_resolution",
+    "restrictsPushes": "restrictions",
+    "lockBranch": "lock_branch",
+}
+# 従来の保護の細かいレビューの条件（照会の名前 → ブランチの GET の `required_pull_request_reviews` の名前）
+_CLASSIC_FINE = {"requiresCodeOwnerReviews": "require_code_owner_reviews", "requireLastPushApproval": "require_last_push_approval"}
+
+
+class Guard(NamedTuple):
+    """保護の判定に使う承認側の値。`commit` は承認した方式（実際に送る方式でもある）、`strict` は入れ方が `strict` か、
+    `base_tip` は最新化を確かめた本番ブランチの先頭。"""
+
+    commit: str
+    strict: bool
+    base_tip: str
+
+
+class RuleView(NamedTuple):
+    """書き込みの順番を取った後に REST で読んだ、ブランチに適用される規則の一覧（`rules/branches/<branch>`。規則ごとの `type`・
+    `parameters`・適用元をそのまま持つ）と、ブランチの GET の応答（`branches/<branch>`）。"""
+
+    rules: tuple[dict, ...]
+    branch: dict
+
+
+class RequiredCheck(NamedTuple):
+    """必須チェック 1 つ。`app_id` は送り手の GitHub App（None なら送り手を問わない）。"""
+
+    context: str
+    app_id: Optional[int]
+
+
+class Required(NamedTuple):
+    """読み直した規則を、NDF が確かめる形へまとめたもの。`checks` は規則に載る必須チェックだけ（PR ごとに GitHub が必須と返す
+    チェックは `required_targets` で足す）。`approvals` は必須の承認の数（レビューの規則が無ければ None）、`fine` は承認の数より
+    細かいレビューの条件の名前、`linear` は直線の履歴を求めるか、`methods` はどの規則も許すマージの方式（指定が無ければ None）、
+    `unverifiable` は NDF が満たしたと確かめられない規則の名前。"""
+
+    checks: tuple[RequiredCheck, ...]
+    approvals: Optional[int]
+    fine: tuple[str, ...]
+    linear: bool
+    methods: Optional[tuple[str, ...]]
+    unverifiable: tuple[str, ...]
+
+
+NOTHING_REQUIRED = Required((), None, (), False, None, ())
+
+
+class CheckResult(NamedTuple):
+    """評価に使う結果 1 つ。`kind` は `check_run` か `status`、`state` は CheckRun なら完了した結論か未完了の状態、StatusContext
+    なら状態（読めなければ空）。`at` は結果の時刻（epoch 秒。読めなければ None）、`required` は GitHub が返した `isRequired` の値。"""
+
+    name: str
+    kind: str
+    app_id: Optional[int]
+    state: str
+    at: Optional[float]
+    required: bool
+
+
+class PageCursors(NamedTuple):
+    """保護つきの照会の後続のページのカーソル（無ければ先頭から読む）。"""
+
+    merge_suites: Optional[str] = None
+    head_suites: Optional[str] = None
+    reviews: Optional[str] = None
+
+
+_PROTECTION_FIELDS = (
+    "requiresStatusChecks requiresStrictStatusChecks requiredStatusChecks { context app { databaseId } }"
+    " requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews requireLastPushApproval"
+    " requiresLinearHistory requiresDeployments requiresCommitSignatures requiresConversationResolution restrictsPushes lockBranch"
+)
+
+
+def _cursor_arg(cursor: Optional[str]) -> str:
+    return f", after: {graphql_string(cursor)}" if cursor else ""
+
+
+def _commit_checks(cursor: Optional[str]) -> str:
+    """1 つのコミットのチェックの結果（check suite ごとの CheckRun と、コミットステータス）を読む選択。"""
+    run = "databaseId name status conclusion completedAt isRequired(pullRequestNumber: $number)"
+    suite = (
+        "databaseId createdAt app { databaseId } workflowRun { event workflow { databaseId } }"
+        f" checkRuns(first: 100, filterBy: {{checkType: ALL}}) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {run} }} }}"
+    )
+    return (
+        f"oid checkSuites(first: 100{_cursor_arg(cursor)}) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {suite} }} }}"
+        " status { contexts { context state createdAt isRequired(pullRequestNumber: $number) } }"
+    )
+
+
+def guarded_verify_query(body: str = "", after: PageCursors = PageCursors()) -> str:
+    """承認に結び付いた通常のマージの、送る直前の確かめの照会。`verify_query` の項目に、従来の保護の細目（別名 `protection`）・
+    テストマージコミットと head のチェックの結果（`isRequired` と check suite の起動イベントを含む）・レビュー・下書き・マージの
+    状態・更新時刻・マージ済みかを並べる。フラグの無い送り方の照会（`verify_query`）は変えない。"""
+    reviews = f"latestOpinionatedReviews(first: 100, writersOnly: true{_cursor_arg(after.reviews)})"
+    pull = (
+        "pullRequest(number: $number) { isDraft mergeStateStatus reviewDecision updatedAt merged mergeCommit { oid }"
+        f" potentialMergeCommit {{ {_commit_checks(after.merge_suites)} }}"
+        f" commits(last: 1) {{ nodes {{ commit {{ {_commit_checks(after.head_suites)} }} }} }}"
+        f" {reviews} {{ pageInfo {{ hasNextPage endCursor }} nodes {{ state author {{ login }} }} }} }}"
+    )
+    protection = f"protection: ref(qualifiedName: $ref) {{ target {{ oid }} branchProtectionRule {{ {_PROTECTION_FIELDS} }} }}"
+    return (
+        "query($owner: String!, $name: String!, $number: Int!, $ref: String!, $path: String!) { repository(owner: $owner, name: $name) { "
+        + _verify_fields(body)
+        + f" {pull} {protection} }} }}"
+    )
+
+
+def _whole(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _id_order(node: dict) -> int:
+    """並べ替えに使う `databaseId`（読めなければ -1。読めた ID より前に並ぶ）。"""
+    got = _whole(node.get(DATABASE_ID))
+    return got if got is not None else -1
+
+
+def _sender(value: Any) -> Optional[int]:
+    """送り手の App の ID。値なし・0 以下（REST の「どの送り手でもよい」）は送り手を問わない（None）。"""
+    got = _whole(value)
+    return got if got is not None and got > 0 else None
+
+
+def _app_id(node: dict) -> Optional[int]:
+    app = node.get("app")
+    return _sender(app.get(DATABASE_ID)) if isinstance(app, dict) else None
+
+
+def _seconds_of(value: Any) -> Optional[float]:
+    got = _time_of(value)
+    return got.timestamp() if got is not None else None
+
+
+def _dicts(value: Any) -> list[dict]:
+    """辞書の並び（並びでなければ空。辞書でない要素は除く）。"""
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def _node_list(conn: Any) -> list[dict]:
+    return _dicts(conn.get("nodes")) if isinstance(conn, dict) else []
+
+
+def _protection_of(repo: dict) -> tuple[bool, Optional[dict]]:
+    """照会の応答の従来の保護の細目。読めたか（別名 `protection` が辞書か）と、`branchProtectionRule`（無ければ None）。"""
+    ref = repo.get(PROTECTION)
+    if not isinstance(ref, dict):
+        return False, None
+    rule = ref.get("branchProtectionRule")
+    return True, rule if isinstance(rule, dict) else None
+
+
+def _classic_get(view: RuleView) -> dict:
+    """ブランチの GET の、有効な従来の保護（`protection.enabled` が真のときだけ。ほかは空）。"""
+    protection = view.branch.get(PROTECTION) if isinstance(view.branch, dict) else None
+    return protection if isinstance(protection, dict) and protection.get("enabled") is True else {}
+
+
+def _get_checks(protection: dict) -> list[RequiredCheck]:
+    """ブランチの GET の `required_status_checks` の必須チェック（`checks` の送り手つきを先にし、`contexts` だけの名前を足す）。"""
+    rsc = protection.get(REQUIRED_RULE)
+    if not isinstance(rsc, dict):
+        return []
+    found = [RequiredCheck(c["context"], _sender(c.get("app_id"))) for c in _dicts(rsc.get("checks")) if isinstance(c.get("context"), str)]
+    named = {c.context for c in found}
+    contexts = rsc.get("contexts")
+    return found + [
+        RequiredCheck(n, None) for n in (contexts if isinstance(contexts, list) else []) if isinstance(n, str) and n not in named
+    ]
+
+
+def _query_checks(rule: dict) -> list[RequiredCheck]:
+    """照会の `branchProtectionRule` の必須チェック（`requiresStatusChecks` が真のときだけ）。"""
+    if not rule.get("requiresStatusChecks"):
+        return []
+    return [RequiredCheck(r["context"], _app_id(r)) for r in _dicts(rule.get("requiredStatusChecks")) if isinstance(r.get("context"), str)]
+
+
+def _enabled(value: Any) -> bool:
+    """ブランチの GET の項目が有効か（`{"enabled": 真偽}` の形はその値、ほかの辞書（`restrictions` など）と真の値は有効）。"""
+    if isinstance(value, dict):
+        return "enabled" not in value or value["enabled"] is True
+    return bool(value)
+
+
+def _ruleset_part(rules: Sequence[dict]) -> Optional[Required]:
+    """ルールセットの規則を、決定 6 の「規則の種類による扱い」で分ける。必須チェックを読めなければ None。"""
+    checks: list[RequiredCheck] = []
+    counts: list[int] = []
+    fine: list[str] = []
+    other: list[str] = []
+    for rule in rules:
+        kind, params = rule.get("type"), rule.get("parameters")
+        params = params if isinstance(params, dict) else {}
+        if kind == REQUIRED_RULE:
+            rows = params.get(REQUIRED_RULE)
+            if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("context"), str) for r in rows):
+                return None
+            checks += [RequiredCheck(r["context"], _sender(r.get(INTEGRATION_ID))) for r in rows]
+        elif kind == PULL_REQUEST_RULE:
+            counts.append(_review_count(params))
+            fine += [k for k, v in params.items() if k not in _PLAIN_REVIEW_KEYS and v not in (False, None, 0, "", [], {})]
+        elif kind != LINEAR_RULE:
+            other.append(str(kind))
+    unverifiable = tuple(k for k in other if k not in IGNORED_KINDS)
+    linear = any(r.get("type") == LINEAR_RULE for r in rules)
+    methods = ruleset_merge_methods(r for r in rules if isinstance(r.get("parameters"), dict))
+    return Required(tuple(checks), max(counts) if counts else None, tuple(fine), linear, _tuple_or_none(methods), unverifiable)
+
+
+def _tuple_or_none(methods: Optional[list[str]]) -> Optional[tuple[str, ...]]:
+    return tuple(methods) if methods is not None else None
+
+
+def _query_part(rule: dict) -> Required:
+    """照会の `branchProtectionRule` の条件。"""
+    count = _whole(rule.get("requiredApprovingReviewCount"))
+    approvals = (count if count is not None else 0) if rule.get("requiresApprovingReviews") else None
+    fine = tuple(name for name in _CLASSIC_FINE if rule.get(name))
+    unverifiable = tuple(name for name in _CLASSIC_UNVERIFIABLE if rule.get(name))
+    return Required(tuple(_query_checks(rule)), approvals, fine, bool(rule.get("requiresLinearHistory")), None, unverifiable)
+
+
+def _get_part(protection: dict) -> Required:
+    """ブランチの GET の有効な従来の保護の条件。GET が返さない項目（権限で省かれた項目）は条件にしない（照会の値だけを使う）。"""
+    reviews = protection.get("required_pull_request_reviews")
+    reviews = reviews if isinstance(reviews, dict) else None
+    approvals = _review_count(reviews) if reviews is not None else None
+    fine = tuple(name for name, key in _CLASSIC_FINE.items() if reviews is not None and reviews.get(key))
+    unverifiable = tuple(name for name, key in _CLASSIC_UNVERIFIABLE.items() if _enabled(protection.get(key)))
+    return Required(tuple(_get_checks(protection)), approvals, fine, _enabled(protection.get(LINEAR_RULE)), None, unverifiable)
+
+
+def _stricter(parts: Iterable[Required], methods: Optional[tuple[str, ...]]) -> Required:
+    """条件を項目ごとに厳しい方へ重ねる。必須チェック・細かい条件・確かめられない規則は合わせ、承認の数は最大、直線の履歴はどれかが真なら真。"""
+    parts = list(parts)
+    counts = [p.approvals for p in parts if p.approvals is not None]
+    return Required(
+        tuple(dict.fromkeys(c for p in parts for c in p.checks)),
+        max(counts) if counts else None,
+        tuple(dict.fromkeys(f for p in parts for f in p.fine)),
+        any(p.linear for p in parts),
+        methods,
+        tuple(dict.fromkeys(u for p in parts for u in p.unverifiable)),
+    )
+
+
+def required_rules(view: RuleView, repo: dict) -> Optional[Required]:
+    """ルールセットの規則（`view.rules`。REST の表記のまま）と従来の保護（照会の `branchProtectionRule` とブランチの GET の
+    `protection` を項目ごとに厳しい方へ重ねたもの）を、決定 6 の「規則の種類による扱い」で分ける。同じ種類の規則が適用元ごとに
+    複数あれば、必須チェックはすべて足し、承認の数は最大、細かい条件はどれかが真なら真、方式はどの規則も許すものだけにする。
+    読めなければ None。詳細設計書の `required_of`（同じ名前の関数が `contracts.review_gaps` にあるので名前を変えた）。"""
+    readable, rule = _protection_of(repo)
+    if not readable or not isinstance(view.branch, dict) or not all(isinstance(r, dict) for r in view.rules):
+        return None
+    ruleset = _ruleset_part(view.rules)
+    if ruleset is None:
+        return None
+    parts = [ruleset]
+    if rule is not None:
+        parts.append(_query_part(rule))
+    get = _classic_get(view)
+    if get:
+        parts.append(_get_part(get))
+    return _stricter(parts, ruleset.methods)
+
+
+def classic_hidden(view: RuleView, repo: dict) -> Optional[str]:
+    """従来の保護を照会で読めていないと見なす理由の文（無ければ None）。ブランチの GET が有効な保護を返すのに照会の
+    `branchProtectionRule` が値なし・GET の必須チェックが照会に無い・GET が送り手を指定した必須チェックの照会の `app` が値なしか
+    違う・`protected` が真なのに従来の保護もルールセットの規則も無い、のどれか。ルールセットは `view.rules` を基準にし、ここでは見ない。"""
+    get = _classic_get(view)
+    _, rule = _protection_of(repo)
+    if get and rule is None:
+        return "ブランチの GET は従来の保護を返すが、照会の branchProtectionRule が値なし"
+    if get and rule is not None:
+        apps = {c.context: c.app_id for c in _query_checks(rule)}
+        for check in _get_checks(get):
+            if check.context not in apps:
+                return f"ブランチの GET の必須チェック {check.context} が照会の branchProtectionRule に無い"
+            if check.app_id is not None and apps[check.context] != check.app_id:
+                return f"ブランチの GET の必須チェック {check.context} の送り手 {check.app_id} が照会では {apps[check.context]}"
+    if isinstance(view.branch, dict) and view.branch.get("protected") is True and not get and not view.rules:
+        return "ブランチは保護されているが、従来の保護もルールセットの規則も読めない"
+    return None
+
+
+def _run_state(run: dict) -> str:
+    status = run.get("status")
+    value = run.get("conclusion") if status == "COMPLETED" else status
+    return value if isinstance(value, str) else ""
+
+
+def _runs_of(suite: dict) -> list[dict]:
+    return _node_list(suite.get("checkRuns"))
+
+
+def _suites_of(commit: dict) -> list[dict]:
+    return _node_list(commit.get("checkSuites"))
+
+
+def _contexts_of(commit: dict) -> list[dict]:
+    status = commit.get("status")
+    return _dicts(status.get("contexts")) if isinstance(status, dict) else []
+
+
+def _run_result(run: dict, app: Optional[int]) -> CheckResult:
+    return CheckResult(
+        text_of(run.get("name")), CHECK_RUN, app, _run_state(run), _seconds_of(run.get("completedAt")), run.get("isRequired") is True
+    )
+
+
+def _context_result(ctx: dict) -> CheckResult:
+    state = ctx.get("state")
+    state = state if isinstance(state, str) else ""
+    return CheckResult(text_of(ctx.get("context")), STATUS, None, state, _seconds_of(ctx.get(CREATED_AT)), ctx.get("isRequired") is True)
+
+
+def _latest_by_name(runs: Iterable[dict]) -> list[dict]:
+    """同じ名前の CheckRun のうち `databaseId` が最大のもの（最後に作られたもの）だけを残す。"""
+    latest: dict[str, dict] = {}
+    for run in runs:
+        name = text_of(run.get("name"))
+        if name not in latest or _id_order(run) > _id_order(latest[name]):
+            latest[name] = run
+    return list(latest.values())
+
+
+def _suite_order(suite: dict) -> tuple[float, int]:
+    at = _seconds_of(suite.get(CREATED_AT))
+    return (at if at is not None else 0.0, _id_order(suite))
+
+
+def _workflow_id(suite: dict) -> Optional[int]:
+    workflow = suite["workflowRun"].get("workflow")
+    return _whole(workflow.get(DATABASE_ID)) if isinstance(workflow, dict) else None
+
+
+def _external_results(suites: Iterable[dict]) -> list[CheckResult]:
+    """GitHub Actions 以外の App の CheckRun を、check suite をまたいで App と名前の組ごとに最新（`databaseId` が最大）だけ残す。"""
+    latest: dict[tuple[Optional[int], str], tuple[dict, dict]] = {}
+    for suite, run in ((s, r) for s in suites for r in _runs_of(s)):
+        key = (_app_id(suite), text_of(run.get("name")))
+        if key not in latest or _id_order(run) > _id_order(latest[key][1]):
+            latest[key] = (suite, run)
+    return [_run_result(run, app) for (app, _), (_, run) in latest.items()]
+
+
+def chosen_results(commit: dict) -> list[CheckResult]:
+    """1 つのコミットの結果から、決定 6 の「評価する結果の選び方」で評価する結果だけを残す。GitHub Actions の check suite は
+    ワークフローごとに最新の 1 つ（作成の時刻、同じなら `databaseId` が最大）だけを選び、起動イベントが適格なときだけその
+    CheckRun を名前ごとに最新の 1 つ残す。外部の App の CheckRun は check suite で絞らず、App と名前の組ごとに最新を残す。
+    コミットステータスは GitHub が名前ごとに最新を返すのでそのまま使う。ワークフローを読めない Actions の check suite の結果は、
+    状態を読めない結果（`state` が空）として残す（合格に数えず、読めないとして止める）。"""
+    workflows: dict[int, dict] = {}
+    unreadable: list[CheckResult] = []
+    suites = _suites_of(commit)
+    for suite in suites:
+        if not isinstance(suite.get("workflowRun"), dict):
+            continue
+        wid = _workflow_id(suite)
+        if wid is None:
+            unreadable += [_run_result(r, _app_id(suite))._replace(state="") for r in _runs_of(suite)]
+        elif wid not in workflows or _suite_order(suite) > _suite_order(workflows[wid]):
+            workflows[wid] = suite
+    chosen = [
+        _run_result(run, _app_id(suite))
+        for suite in workflows.values()
+        if suite["workflowRun"].get("event") in ELIGIBLE_EVENTS
+        for run in _latest_by_name(_runs_of(suite))
+    ]
+    chosen += _external_results(s for s in suites if not isinstance(s.get("workflowRun"), dict))
+    return chosen + unreadable + [_context_result(c) for c in _contexts_of(commit)]
+
+
+def any_results(commit: dict) -> bool:
+    """コミットに結果（CheckRun かコミットステータス）が 1 つでもあるか（選び方で残す前のすべての結果で数える）。"""
+    return any(_runs_of(s) for s in _suites_of(commit)) or bool(_contexts_of(commit))
+
+
+def flagged_required(commit: dict) -> frozenset[str]:
+    """1 つのコミットのすべての結果（選び方で残す前）から、`isRequired` が真の結果の名前を集める。"""
+    runs = {text_of(r.get("name")) for s in _suites_of(commit) for r in _runs_of(s) if r.get("isRequired") is True}
+    contexts = {text_of(c.get("context")) for c in _contexts_of(commit) if c.get("isRequired") is True}
+    return frozenset((runs | contexts) - {""})
+
+
+def required_targets(req: Required, flagged: frozenset[str]) -> tuple[RequiredCheck, ...]:
+    """決定 6 の条件 1 の判定対象。規則の必須チェックに、`flagged` のうち規則に同じ名前が無いものを送り手を問わずに足す。"""
+    named = {c.context for c in req.checks}
+    return req.checks + tuple(RequiredCheck(name, None) for name in sorted(flagged - named))
+
+
+def evaluated_results(merge: Sequence[CheckResult], merge_has_any: bool, head: Sequence[CheckResult]) -> Sequence[CheckResult]:
+    """結果を読むコミットを PR につき 1 つ選ぶ。テストマージコミットに結果が 1 つでもあればその結果、無ければ head の結果。"""
+    return merge if merge_has_any else head
+
+
+def _grade(result: CheckResult, now: float) -> str:
+    """結果 1 つの区分（`pass`・`fail`・`running`・`stale`（期限切れか時刻なし）・`unread`（値を読めない））。"""
+    if not result.state:
+        return "unread"
+    passing = result.state in PASSING_CONCLUSIONS if result.kind == CHECK_RUN else result.state == "SUCCESS"
+    if not passing:
+        return "running" if result.state in _RUNNING else "fail"
+    return "pass" if result.at is not None and now - result.at < CHECK_TTL else "stale"
+
+
+_GRADE_TEXT = {"fail": "失敗している", "running": "実行中", "stale": "7 日以内に合格していない"}
+
+
+def _graded(req: RequiredCheck, results: Sequence[CheckResult], now: float, note: str = "") -> Optional[tuple[str, str]]:
+    """結果がすべて合格なら None。失敗・実行中・読めない・期限切れの順に、最初に当たった区分の（拒否の分類, 理由の文）。"""
+    grades = {_grade(r, now) for r in results}
+    if "unread" in grades and not grades & {"fail", "running"}:
+        return "unknown", f"必須チェック {req.context} の結果を読めない"
+    for grade in ("fail", "running", "stale"):
+        if grade in grades:
+            return "not_ci", f"必須チェック {req.context} が{_GRADE_TEXT[grade]}{note}"
+    return None
+
+
+def check_verdict(req: RequiredCheck, results: Sequence[CheckResult], now: float) -> Optional[tuple[str, str]]:
+    """必須チェック 1 つの合否（決定 6 の「合格とする結果」と「送り手と同じ名前の結果」の表）。`results` は `evaluated_results` が
+    返した 1 つのコミットの結果。合格なら None、不合格なら（拒否の分類, 理由の文）。"""
+    same = [r for r in results if r.name == req.context]
+    if req.app_id is None:
+        return _graded(req, same, now) if same else ("not_ci", f"必須チェック {req.context} が報告されていない")
+    runs = [r for r in same if r.kind == CHECK_RUN and r.app_id == req.app_id]
+    statuses = [r for r in same if r.kind == STATUS]
+    if runs:
+        note = "（同じ名前のコミットステータス。NDF はその送り手を確かめられない）"
+        return _graded(req, runs, now) or _graded(req, statuses, now, note)
+    if statuses:
+        detail = (
+            f"必須チェック {req.context} は送り手の App {req.app_id} を指定しているが、コミットステータスだけで報告されている。"
+            f"NDF はコミットステータスの送り手を確かめられないので、この設定に対応しない。{QUEUE_GUIDE}"
+        )
+        return "refused", detail
+    return "not_ci", f"必須チェック {req.context} が送り手の App {req.app_id} から報告されていない"
