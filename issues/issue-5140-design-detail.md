@@ -504,7 +504,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | --- | --- | --- | --- | --- | --- | --- |
 | `end_of_stage` | 照会が止まった | `LookupStopped` | `checked_output` | `waiting` に入れて返す。`run` が待ちの記録を書き、工程は失敗にしない | `wait` と `next` が `transient` か `precondition`、残りの秒、`next` | 待ちの記録から照会だけをやり直せる |
 | `end_of_stage` | 確定した誤り | `resolve` の `errors`・パスの欠け | `checked_output` の誤り | `failure` に `bad_report` を入れる（今と同じ） | 工程の失敗 | 今と同じく `retry` か `finish` |
-| `end_of_stage` | C の 1 行目の編集が先に必要 | 作業の結果の出力に `merge_edits`（C の番号・変える前と後の 1 行目）がある（設計書の「一部の番号だけを外す回の流れ」） | `checked_output` の前に `out` の `outputs.merge_edits` を見る | 検査も照会もせずに、`failure` に `precondition` を入れる | 工程の失敗。理由に変更案 | conductor が利用者の権限を確かめて編集を頼み、`merge_edits` を外した出力を `finish` で渡す |
+| `end_of_stage` | C の 1 行目の編集が先に必要 | 作業の結果の出力に `merge_edits`（C の番号・変える前と後の 1 行目）がある（設計書の「一部の番号だけを外す回の流れ」） | `checked_output` の前に、未選別の `merged`（ステップが出した出力のすべて）の `merge_edits` を見る。`out.outputs` は見ない。`folding.stage_output` が工程で宣言したキーだけを `out.outputs` に残すので、`merge_edits` は `out` に届かないためである | 検査も照会もせずに、`failure` に `precondition` を入れる | 工程の失敗。理由に変更案 | conductor が利用者の権限を確かめて編集を頼み、`ndf progress finish <ID> 要求と受け入れ条件 --reason '<理由>' --from-work` を打つ。CLI が記録済みの作業の結果から `folding.stage_output` で出力を組み立てる（`merge_edits` は宣言の外なので入らない） |
 | `finish_requirements`・`guarded_write` | 回か `issues` が変わった | 検査の後に開き直し・ほかの `finish`・設計承認ゲートで外す回答 | `stage_epoch` と文脈の `issues` の読み直し | `EpochMoved` を投げる。呼び出し元が検査からやり直す（2 回続けば、`finish` は断り、自動の完了と待ちからの再開は何も書かずに最新の状態から決め直す） | `finish` の 2 回目は `refused`、打ち直しを求める | 何も書かない。打ち直せる |
 | `move_one` | 元のファイルが無い | 更新の前から動いていた旧版の移送が、前回の作業場所へ動かした | 退避の前の存在の確かめ | `MoveStopped`（`precondition`） | 読まなかった番号の無い記録の移送先と、ファイルを戻して打ち直す案内 | ファイルを戻せば今の回で打ち直せる |
 | `finish_requirements` | 完了済みにパスの違う出力 | 開き直さずに対象を変えようとした | 記録の `requirements_docs` のパスの集まりとの比較 | `model.Refused` | `refused`、`ndf progress retry <ID> 要求と受け入れ条件 --reason '<理由>' --later reopen` の案内 | 何も書かない |
@@ -553,7 +553,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | --- | --- | --- | --- |
 | `stage_epoch` | 完了の後 → 完了の番号 | 待ちの記録の後でも変わらない。番号が同じ並びのまま開き直す → 変わる | — |
 | `converted` | `outputs.issues`・`outputs.merged` を外し警告を出す | 置き換えの無い経路でも外す | 形の誤り → 今と同じ誤り |
-| `end_of_stage` | C の 1 本 → 出力・置き換え・終了の 3 つの事象 | A・B だけ → 照会せず今と同じ事象。C・B の出力に `merge_edits` がある → `lookup` を呼ばずに `precondition` の失敗 | 初回の照会の停止 → `waiting` の `outputs` に照会の前に読んだパスと SHA-256。誤り → `bad_report` |
+| `end_of_stage` | C の 1 本 → 出力・置き換え・終了の 3 つの事象 | A・B だけ → 照会せず今と同じ事象。C・B の出力に `merge_edits` がある → `lookup` を呼ばずに `precondition` の失敗。作業の結果を記録してから工程を終える経路（`run._finish_stage` が `folding.stage_output` で `out` と `merged` を作る）で、工程の出力に `merge_edits` を宣言していなくても、`lookup` を呼ばずに `precondition` で止まる | 初回の照会の停止 → `waiting` の `outputs` に照会の前に読んだパスと SHA-256。誤り → `bad_report` |
 | `creation_finish` | C の 1 本 → 置き換えの事象 | 置き換えが無い → None | 照会の停止 → `LookupStopped` が上がる |
 | `finish_requirements` | 未完了 → 終了と出力 | 回が変わる → `EpochMoved`。要求の工程の行の事象は変わらず、設計の行の外す回答で `issues` だけが変わる → `EpochMoved` | 完了済みにパスの違う出力 → `Refused` |
 | `guarded_write` | 回と `issues` が同じ → 下書きを返す | 要求の工程の行の事象は変わらず、別の行の設計承認の回答で `issues` が変わる → `EpochMoved`（自動の完了と待ちからの再開の両方で、外された Issue を戻さない） | 回が変わる → `EpochMoved` |
@@ -718,6 +718,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | `_cmd_toggle` | 同上 | 変更 | 変えない | `enable` で要求の工程を有効に戻すとき、`replayed_enable` が真なら何も書かずに成功し、偽なら `restore_draft` を同じ書き込みに足す |
 | `_finish_refusal` | `plugins/ndf/src/ndf/progress/gate/finishing.py` | 変更 | 変えない | 要求の工程に要求仕様書を記録した有効な完了がある（`effective_completion` が完了の事象・`carried_requirements` を持つ引き継ぎの事象・旧版の引き継ぎの `disabled` のどれかを返す。行が `disabled` のままでもよい）ときの `finish` は、パスが同じなら通し（`replayed_finish` が扱う）、違えば開き直し（無効の行なら `enable`）を案内して断る。実行中の要求の工程への `finish` は、今の回の待ちの記録（`current_wait`）があるときだけ通し、無ければ今と同じく断る |
 | `_cmd_finish` | 同上 | 変更 | 変えない | 待ちの記録の判定、`claimed_resume`、`replayed_finish`、`EpochMoved` のやり直し、`complete_requirements` を呼ぶ |
+| `_cmd_finish`（`--from-work`） | 同上 | 変更 | `--output` と排他の `--from-work` を受ける（`command._add_stage_writes`） | `--from-work` なら、要求の工程の最後の回の作業の結果（`step_progress`）から `folding.stage_output` で工程の出力を組み立て、`--output` で渡されたときと同じ検査に渡す。済んでいないステップがあれば `precondition` で断り、何も書かない。要求の工程のほかの工程では受けない |
 | `_cmd_check` | 同上 | 変更 | 変えない | 今の回の待ちの記録があれば GitHub を呼ばずに `waiting_result` を返す |
 | `_append_reopen` | 同上 | 変更 | 変えない | 要求の工程を開き直す下書きには、`restore_draft` の事象も入る。再送の判定では、`committed_reopen` と同じ規則でこの事象を数えない |
 | `_design_from_merge` | `plugins/ndf/src/ndf/progress/plan/touches.py` | 変更 | 変えない | 設計書を探す番号を `target.row.issues()` から `target.context["issues"]` に変える（文脈に無ければ行の番号） |
