@@ -111,6 +111,7 @@ conductor が問う手順（下の問い方・回答ごとに打つコマンド�
 | 対象の git ref | スプリントブランチの完全な git ref 名（`refs/heads/<branch>`） | worker が載せる |
 | 設計 PR の git ref | 設計 PR のブランチの完全な git ref 名（`refs/heads/<design_branch>`） | worker が載せる |
 | 対象のコミット | スプリントブランチのリモートにだけあるコミットの SHA の一覧。題は載せない | worker が載せる |
+| 公開されるコミット | `include` で設計 PR のブランチへ新たに届くコミットの SHA の一覧。対象のコミットに加え、停止の作業場所の HEAD にだけあり、まだどのリモートにも無いコミット（手元だけのコミット）も含む。求め方は `git rev-list <停止の作業場所の HEAD> <更新前の SHA> ^<更新後の SHA>` である。題は載せない | worker が載せる |
 | 更新前の SHA | 止まった時点の対象の git ref の先頭 | worker が載せる |
 | 更新後の SHA | 止まった時点の設計 PR の git ref の先頭。スプリントブランチの戻し先として、この SHA に固定する | worker が載せる |
 | 退避先 | 対象のコミットを残す git ref の完全な名前（`refs/heads/<branch>-held-<更新前の SHA の短縮>-<停止の番号>`。例: `refs/heads/sprint/p9-x-held-1a2b3c4-1`） | `next`・`wait` |
@@ -124,7 +125,7 @@ conductor が問う手順（下の問い方・回答ごとに打つコマンド�
 
 | 質問 | 区分 | 質問に載せる値 | 選択肢 |
 | --- | --- | --- | --- |
-| 1. このコミットを公開の設計 PR に載せてよいか | `ndf-ask:redline:P4` | 公開先・宛先・対象のコミットの SHA・中身を確かめるコマンド | 載せてよい（`include`）・載せない（`keep_private`） |
+| 1. このコミットを公開の設計 PR に載せてよいか | `ndf-ask:redline:P4` | 公開先・宛先・公開されるコミットの SHA（スプリントブランチにだけあるものと、手元だけのものを分けて並べる）・中身を確かめるコマンド | 載せてよい（`include`）・載せない（`keep_private`） |
 | 2. リモートのスプリントブランチの履歴を書き換え、対象のコミットを退避先へ移してよいか | `ndf-ask:redline:C4` | 宛先・対象の git ref・退避先・更新前の SHA・戻し先（更新後の SHA）・対象のコミットの SHA | 書き換えてよい（`exclude`）・書き換えない（`hold`） |
 
 質問の本文と選択肢は、`metrics.recovery` の「質問」に、`AskUserQuestion` に渡す `questions` の形でそろえて返す。conductor は、この `questions` を変えずに、`development-workflow` の `references/asking.md` のレッドラインの手順で出す。質問を変えないのは、下の「承認の確かめ」で、`recover` が同じ質問を組み直して照合するためである。
@@ -135,8 +136,20 @@ conductor が問う手順（下の問い方・回答ごとに打つコマンド�
 | --- | --- | --- |
 | 無し | 質問 1 | `include`・`keep_private` |
 | `keep_private` | 質問 2 | `exclude`・`hold`（質問 1 の次の答え） |
-| `hold` | 無し（問い直さない） | `include`・`exclude`（利用者が後で答えを変えたとき） |
+| `hold` | 無し（自分からは問い直さない） | 無し。利用者が答えを変えると伝えたときは、下の「`hold` の後に答えを変える」の手順で質問を出し直す |
+| `hold` の後に出し直した質問 1 | 質問 1 | `include`・`keep_private` |
+| `hold` の後に出し直した質問 2 | 質問 2 | `exclude`・`hold` |
 | `include`・`exclude` | 無し | 同じ選択肢だけ（操作を続けるとき） |
+
+##### `hold` の後に答えを変える
+
+この設計では、`hold` の後に利用者が方針を変えたとき、選んだ操作に対応する質問を出し直し、その回答だけで操作する。`hold` の後は今答えを待つ質問が無いので、そのまま `include`・`exclude` を受け付けると、下の「承認の確かめ」が照合する質問を組み直せない。並列開発のレーンでは、回答の記録（`--answer-id`）を新たに受け取る経路も無くなる。手順は次のとおりである。
+
+1. conductor が `ndf progress recover --stop <停止> --reask include` か `--reask exclude` を打つ。`include` を選ぶなら質問 1、`exclude` を選ぶなら質問 2 である。`recover` は出し直しを工程の記録（`recovery_reasked`。選んだ質問の番号）に残し、`metrics.recovery` の「質問」をその質問にする。操作も回答の記録もしない
+2. conductor は、返った質問を最初の質問と同じ手順（`asking.md` のレッドラインの手順。レーンでは `ask-forward` を通る質問のリクエスト）で出す
+3. 回答を受けたら、最初の質問と同じく `recover` を打つ。`recover` は、出し直しの記録から同じ質問を組み直し、「承認の確かめ」で照合する
+
+出し直した質問の値（SHA・宛先・退避先）は、停止の値から組むので、最初の質問と同じである。最初の質問と同じ `question_key` の古い記録が、出し直した質問への回答として通ってはならない。そのため、出し直した質問には出し直しの番号を含め、`question_key` が最初の質問と違うようにする。
 
 #### 承認の確かめ
 
@@ -150,7 +163,7 @@ conductor が問う手順（下の問い方・回答ごとに打つコマンド�
 
 | 回答 | `recover` が行うこと | 工程 |
 | --- | --- | --- |
-| `include`（公開を承認） | 下の「操作の前の確かめ」の後、一時的な作業場所で 2 つの先頭をマージしたコミットを作り、強制せずに 2 つの git ref へ送る（下の「公開する push」） | 打ち直す |
+| `include`（公開を承認） | 下の「操作の前の確かめ」の後、一時的な作業場所で 2 つの先頭をマージしたコミットを作り、承認した 2 つの SHA を期待値にして 2 つの git ref へ fast-forward で送る（下の「公開する push」） | 打ち直す |
 | `keep_private`（公開を断る） | 回答を記録するだけで、何も操作しない | 止まったまま。次は質問 2 を問う |
 | `exclude`（書き換えを承認） | 下の「スプリントブランチを戻す操作」 | 打ち直す |
 | `hold`（どちらの同意も無い） | 回答を記録するだけで、マージも push もしない | 止まったまま |
@@ -158,9 +171,9 @@ conductor が問う手順（下の問い方・回答ごとに打つコマンド�
 公開への同意も履歴の書き換えの承認も得られなかったとき（`hold`）は、設計 PR を進められない。conductor は、止まった工程・対象のコミットの SHA・利用者が取れる手段を報告に書いて待つ。手段は次の 2 つである。
 
 - 利用者が自分で対象のコミットをスプリントブランチから外し、`ndf progress retry` で工程を打ち直す
-- 後で答えを変え、conductor が同じ停止に `include` か `exclude` を打つ
+- 後で答えを変える。conductor は上の「`hold` の後に答えを変える」の手順で、選んだ操作の質問を出し直し、その回答で `include` か `exclude` を打つ
 
-`hold` を記録した停止について、conductor は同じ質問を出し直さない。回答が届くまでの間は、`progress-tracking` の延長ラウンドの続け方と同じく、この工程の復旧だけを保留し、この工程に依らない作業を進める。
+`hold` を記録した停止について、conductor は利用者が答えを変えると伝えるまで、自分から質問を出し直さない。回答が届くまでの間は、`progress-tracking` の延長ラウンドの続け方と同じく、この工程の復旧だけを保留し、この工程に依らない作業を進める。
 
 並列開発のレーンと人のいない実行では、`asking.md` の該当する扱いに従う。
 
@@ -173,9 +186,20 @@ conductor が問う手順（下の問い方・回答ごとに打つコマンド�
 
 1. 宛先を解く: 利用者のリポジトリで、`git remote get-url --push --all <リモート>` を一度だけ打つ。URL が 1 つだけで、認証情報を除くと停止の宛先と同じであることを確かめる。違うか、複数あれば断る（停止の後にリモートの設定が変わったか、通常の push が複数の宛先へ送る設定である）
 2. 認証情報の無い URL だけを使う: 解いた URL にパスワードかトークン（`https://<user>:<token>@...` の `<token>`）が含まれていれば、通信の前に断る。理由として、認証情報を git の credential helper へ移すよう利用者に伝える。git は HTTPS の通信を子のプロセス（`git-remote-https`）に任せ、URL をその引数に渡す。`GIT_TRACE` の出力にも URL が出る。URL に認証情報があると、それらを読める人に漏れるためである。ユーザー名だけの URL（`git@github.com:...` など）は受け付ける
-3. 隔離したリポジトリを作る: 停止ごとに、`.ndf/` の下の追跡しないディレクトリに空の bare リポジトリを作る。`objects/info/alternates` で利用者のリポジトリのオブジェクトを読めるようにし、設定には一時的なリモート `ndf-held`（URL は 2 の URL）だけを書く。認証と通信、コミットの作成に必要な設定だけを、利用者の実効の設定から写す。写すのは `credential.*`・`core.sshCommand`・`http.*`・`user.name`・`user.email` に限る（`user.*` は `include` のマージのコミットの作者に使う）。`url.*`・`remote.*` は写さない
+3. 隔離したリポジトリを作る: 停止ごとに、`.ndf/` の下の追跡しないディレクトリに空の bare リポジトリを作る。`objects/info/alternates` で利用者のリポジトリのオブジェクトを読めるようにし、設定ファイルには一時的なリモート `ndf-held`（URL は 2 の URL）と、`include` のマージのコミットの作者に使う `user.name`・`user.email` だけを書く。認証と通信の設定は、設定ファイルへ書かない（下の 4）
 4. 共有の設定を読ませない: 通信する git は、`GIT_DIR` を隔離したリポジトリにし、`GIT_CONFIG_GLOBAL` を空のファイル、`GIT_CONFIG_NOSYSTEM=1` にして打つ。環境変数で設定を差し込む `GIT_CONFIG_COUNT`・`GIT_CONFIG_KEY_<n>`・`GIT_CONFIG_VALUE_<n>`・`GIT_CONFIG_PARAMETERS` は、呼び手の環境から取り除く。差し込まれた設定にも書き換え規則が入りうるためである
-5. 宛先を確かめ直す: 通信の前に、隔離したリポジトリで `git ls-remote --get-url ndf-held` と `git remote get-url --push --all ndf-held` を打ち、どちらも 2 の URL と同じであることを確かめる。違えば断る
+5. 認証と通信の設定は、打つたびに環境変数で渡す: `recover` は、通信する git を打つたびに、利用者の実効の設定から次の表のキーだけを読み、その git の子のプロセスの環境変数（`GIT_CONFIG_COUNT`・`GIT_CONFIG_KEY_<n>`・`GIT_CONFIG_VALUE_<n>`）で渡す。表に無いキーは渡さない。`url.*`・`remote.*`・`http.followRedirects` も渡さない。環境変数はその git の実行の間だけあり、停止ごとの設定ファイルにも工程の記録にも残らない。そのため、`http.extraHeader` などで渡された Authorization ヘッダーやトークンが、復旧用のディレクトリを読める人に漏れることは無い
+
+   | 渡すキー | 理由 |
+   | --- | --- |
+   | `credential.helper`・`credential.<URL>.helper`・`credential.username`・`credential.<URL>.username`・`credential.useHttpPath` | HTTPS の認証を、利用者と同じ credential helper に任せる |
+   | `core.sshCommand` | SSH の鍵の指定を、利用者と同じにする |
+   | `http.extraHeader`・`http.<URL>.extraHeader` | CI などで認証をヘッダーで渡す環境でも通信できるようにする。値は環境変数でだけ渡す |
+   | `http.proxy`・`http.<URL>.proxy`・`http.sslCAInfo`・`http.sslCAPath` | 社内のプロキシと証明書の経路を、利用者と同じにする |
+
+   `<URL>` の付くキーは、2 の URL に当たるものだけを渡す。最後に、NDF が `http.followRedirects=false` を渡す（下の 6）
+6. HTTP のリダイレクトを拒む: 通信する git には、5 の最後に `http.followRedirects=false` を渡す。git はリダイレクトの応答を受けると、転送先へ進まずに失敗する。宛先を照合する `git ls-remote --get-url` と `git remote get-url` は設定の上の URL を返すだけで、実際の通信の転送先を見ない。そのため、転送を許すと、承認した URL への照会が一致していても、利用者のコミットを別のリポジトリへ送りうる。リダイレクトで失敗したときは、`recover` は何も送らずに止め、リモートの URL を転送先の URL へ直してから `ndf progress retry` で工程を打ち直すよう利用者に伝える。打ち直した工程が止まれば、新しい宛先で改めて問う。SSH の通信にはリダイレクトが無い
+7. 宛先を確かめ直す: 通信の前に、隔離したリポジトリで `git ls-remote --get-url ndf-held` と `git remote get-url --push --all ndf-held` を打ち、どちらも 2 の URL と同じであることを確かめる。違えば断る
 
 `recover` の中の `git ls-remote`・`git fetch`・`git push` は、すべて隔離したリポジトリで `ndf-held` に対して打つ。照会と取得も push と同じ URL に対して打つので、取得元の URL（`url`）が push の URL（`pushurl`）と違う設定でも、push する場所の git ref を照会し、その場所からコミットを取得する。取得したオブジェクト、退避用のコミット、マージのコミットは、隔離したリポジトリに置く。隔離したリポジトリは、操作が済む（`recovery_applied`）まで残し、済んだ後に消す。中断の後の再開も、同じ隔離したリポジトリで続ける。
 
@@ -183,7 +207,7 @@ conductor が問う手順（下の問い方・回答ごとに打つコマンド�
 
 `recover` は、`include` と `exclude` の操作の前に、毎回次の順で確かめる。回答を初めて受けるときも、記録済みの回答の操作を中断の後に続けるときも同じ順である。済んだかを先に確かめるのは、push が済んだ直後に中断すると、git ref がもう操作の後の SHA になっており、後の先頭の確かめが外れるためである。どれかで断ったときは操作しない。回答がまだ記録されていなければ記録もしない。
 
-1. 宛先: 上の「宛先の固定」の 1・2・5
+1. 宛先: 上の「宛先の固定」の 1・2・7
 2. 済んだか: `recovery_applying` が記録済みで、宛先の git ref が操作の後の状態になっていれば、済んだとして `recovery_applied` を記録し、工程を打ち直す。`exclude` の後の状態は、対象の git ref が戻し先の SHA で、退避先が退避用のコミットを指すことである。`include` の後の状態は、2 つの git ref がどちらも記録したマージのコミットを指すことである
 3. 退避先（`exclude` だけ）: 退避先の名前の git ref が宛先にあれば、何を指していても push しない。前の push が作った退避先が残ったまま、誰かがスプリントブランチを戻した場合も、前の承認では push し直さない。理由は「スプリントブランチを戻す操作」にある
 4. 先頭: 宛先の対象の git ref の先頭が、更新前の SHA のままである。`include` では、設計 PR の git ref の先頭も更新後の SHA のままである。変わっていれば、承認は前の値に対するもので、今の状態には使えない。`exclude` は設計 PR の git ref の先頭を確かめない。戻し先は承認した更新後の SHA に固定してあり、設計 PR が後で進んでも、打ち直した工程の push が fast-forward で追いつくためである
@@ -193,12 +217,24 @@ conductor が問う手順（下の問い方・回答ごとに打つコマンド�
 
 #### 公開する push（`include`）
 
-`include` では、`recover` が、利用者の作業場所を変えずに、承認したコミットと既存の 2 つの先頭をすべて含むコミットを作り、fast-forward だけで 2 つの git ref へ送る。手順は次のとおりである。
+`include` では、`recover` が、利用者の作業場所を変えずに、承認したコミットと既存の 2 つの先頭をすべて含むコミットを作り、承認した 2 つの SHA を期待値にして、fast-forward だけで 2 つの git ref へ送る。手順は次のとおりである。
 
 1. マージのコミットを作る: 隔離したリポジトリの一時的な作業場所（`git worktree add --detach <一時ディレクトリ> <停止の作業場所の HEAD>`）で、更新前の SHA と更新後の SHA を順にマージし、マージのコミット（以下 M）を作る。利用者の作業場所のブランチと未コミットの変更には触れない。マージが衝突したら、一時的な作業場所を消して止まり、衝突したファイルを示す
-2. M を確かめる: 更新前の SHA と更新後の SHA が、どちらも M の祖先であることを `git merge-base --is-ancestor` で確かめる
+2. M を確かめる: 次の 2 つを確かめる。どちらかが外れれば、何も送らずに断る
+   - 更新前の SHA と更新後の SHA が、どちらも M の祖先である（`git merge-base --is-ancestor`）
+   - M で設計 PR のブランチへ新たに届くコミット（`git rev-list <M> ^<更新後の SHA>` から M 自身を除いたもの）が、質問 1 で承認した「公開されるコミット」と一致する。停止の後に手元へ足されたコミットや、承認の資料に無いコミットが M に入っていれば、承認の外のコミットを公開することになるためである
 3. M を残す: 隔離したリポジトリの git ref `refs/ndf/held/<ステートマシンの ID>/<停止の番号>` に M を置き、M の SHA を `recovery_applying` に記録してから、一時的な作業場所を消す。中断の後も、記録した M を送るところから続けるためである
-4. 送る: `git push --atomic ndf-held <M>:refs/heads/<branch> <M>:refs/heads/<design_branch>` を、強制の指定（`--force`・`--force-with-lease`・`+`）を付けずに打つ。強制しない push は fast-forward のときだけ git ref を進めるので、どちらの git ref のコミットも外れない。2 の確かめと合わせ、公開の承認だけで履歴を書き換えることは無い
+4. 送る: 次のコマンドで、承認した 2 つの SHA を期待値にして 1 回の atomic push で送る
+
+   ```text
+   git push --atomic \
+     --force-with-lease=refs/heads/<branch>:<更新前の SHA> \
+     --force-with-lease=refs/heads/<design_branch>:<更新後の SHA> \
+     -- ndf-held <M>:refs/heads/<branch> <M>:refs/heads/<design_branch>
+   ```
+
+   - 期待値を付けるのは、照会と push の間に誰かが一方の先頭を古い祖先へ戻した場合に、push を断るためである。強制の指定を付けない push は、fast-forward なら先頭が照会した SHA と違っていても通る。そのため、利用者が照会の後にブランチから外したコミットを、前の承認で戻しうる。git は期待値を更新の命令に含めて送り、サーバーは今の先頭が期待値と違えばその更新を拒む。`--atomic` なので、片方が拒まれればどちらの git ref も変わらない
+   - `--force-with-lease` は先頭が期待値と一致するときだけ更新する条件で、この push では履歴を書き換えない。2 の確かめで M は両方の期待値を祖先に持つので、どちらの git ref への更新も fast-forward である。公開の承認だけで履歴を書き換えることは無い
 5. 利用者の作業場所を進める: 利用者の作業場所が停止の作業場所と同じブランチ・HEAD で変更が無ければ、隔離したリポジトリのパスから M を取得し（ネットワークを使わない）、`git merge --ff-only <M>` で進める。それ以外は触れない。触れなかった場合も、打ち直した工程の worker が、設計 PR の git ref（M）を手元へマージする。M は対象のコミットを含むので、再び止まることは無い
 
 再開のときは、記録した M が隔離したリポジトリの git ref にあることを確かめ、2 つの git ref がどちらも M なら済んだとする。2 つの git ref が更新前と更新後の SHA のままなら、4 から続ける。どちらでもなければ、承認した状態から変わったので断り、工程を打ち直す。
@@ -277,7 +313,7 @@ push が拒まれたら、`recover` は強制の push を打ち直さず、上�
 ### 決定 3: 回答と操作を記録して続けられるよう、操作は `ndf progress recover` に持たせ、利用者に問う手順は `progress-tracking` の参照文書に置く
 
 - 質問: 作業 `fix-push` がスプリントブランチにだけあるコミットで失敗し、工程が止まったときに conductor が利用者に問う手順（「処理の流れ」の「2 つの git ref への push の拒否を解消する」の表・結び付ける値・強制の push・拒まれたときの扱い）を、どのファイルに置き、強制の push などの操作を誰が打つか
-- 選んだ案: 操作は既存のコマンド `ndf progress recover` に選択肢 `include`・`keep_private`・`exclude`・`hold` として足し、回答・承認した値・操作の進みを工程の記録に残す（「処理の流れ」の「止まった工程を続ける入口」）。問う手順は、新しい参照文書 `plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md` に手順の全体を置く。`plugins/ndf/skills/progress-tracking/SKILL.md` の「conductor の操作」の表には、「工程「ドキュメントレビュー」が作業 `fix-push` の失敗（スプリントブランチにだけあるコミット）で止まった工程を続ける」の 1 行だけを足し、参照文書へリンクする。公開の承認と強制の push の承認の求め方は、参照文書から `development-workflow` の `references/asking.md` のレッドラインの手順（区分 `ndf-ask:redline:P4` と `ndf-ask:redline:C4`）と、並列開発のレーン・人のいない実行の扱いを指し、写さない
+- 選んだ案: 操作は既存のコマンド `ndf progress recover` に選択肢 `include`・`keep_private`・`exclude`・`hold` と、`hold` の後に質問を出し直す `--reask` として足し、回答・承認した値・操作の進みを工程の記録に残す（「処理の流れ」の「止まった工程を続ける入口」）。問う手順は、新しい参照文書 `plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md` に手順の全体を置く。`plugins/ndf/skills/progress-tracking/SKILL.md` の「conductor の操作」の表には、「工程「ドキュメントレビュー」が作業 `fix-push` の失敗（スプリントブランチにだけあるコミット）で止まった工程を続ける」の 1 行だけを足し、参照文書へリンクする。公開の承認と強制の push の承認の求め方は、参照文書から `development-workflow` の `references/asking.md` のレッドラインの手順（区分 `ndf-ask:redline:P4` と `ndf-ask:redline:C4`）と、並列開発のレーン・人のいない実行の扱いを指し、写さない
 - 理由: 止まった工程を conductor がどう続けるかは、`progress-tracking` の「conductor の操作」が持つ。延長ラウンドを使い切って止まった工程の続け方（利用者に問う手順）も同じ節にあり、conductor は止まった工程の扱いをここで引く。worker と supervisor は人に問えないので、作業の定義（`kinds.json`）の説明には置けない。手順は 40 行ほどになり、SKILL.md（2026-12-07 の時点で 499 行）へ本文を足すと、`document-style` の分割の目安の 500 行を超える。そのため、まとめの PR で入った実行の読み替え（`references/bundle-close.md`）と同じく、参照文書へ分ける
 - 採らなかった案: `development-workflow` の `references/approval-answer.md` に置く（承認ゲートの回答の手順を持つ文書で、この停止は承認ゲートではない）
 - 採らなかった案: `progress-tracking` の SKILL.md の本文に置く（上の行数の理由）
@@ -314,8 +350,8 @@ push が拒まれたら、`recover` は強制の push を打ち直さず、上�
 | 決定 2 の秘匿処理 | `reviewed` を決められない原因の元の文に、秘密の形の値（トークンの形の文字列）と認証情報の付いた URL を含めたとき、cross-review の結果の `outputs.reviewed_reason` と `approval_stale` の停止の詳細のどちらにも生の値が載らない | 理由の文に外部の文をそのまま入れる・秘匿処理を通さないと落ちる |
 | 2 つの git ref への push の拒否 | `{{pr_branch}}` が `{{branch}}` と違うプランで、リモートの設計 PR のブランチだけが手元より進んで push が拒まれたとき、`fix-push` と `fix-push-fixed` の起動指示が `pr_branch` を持つ。worker の作業の後の push が 2 つの git ref へ通り、リモートの履歴が書き換わっていない（強制の push が無い） | `pr_branch` を渡さない・スプリントブランチ側だけを見る指示に戻すと落ちる |
 | スプリントブランチにだけあるコミットでの停止（値の受け渡し） | `fix-push` の worker の結果の JSON（原因 `held_commits`・`outputs.held`）を共通の結果のスキーマで検証し、プランの結果・工程の失敗のイベントを通した `metrics.recovery` に、停止の値と今の質問が載る。セッションを入れ替えて取り直しても同じ値である。コミットの題とメッセージはどこにも無い。push の URL が 2 つある設定では `held_commits` で止まらない | `outputs.held` をスキーマに足さない・プランの結果かイベントが値を落とす・題を載せると落ちる |
-| スプリントブランチにだけあるコミットでの停止（承認） | 組み直した質問のハッシュと同じ `question_key` の記録が無いと、`include` も `exclude` も操作せず回答も記録しない。レーンの中では `--via chat` を断り、回答の記録の選択肢とハッシュが合うときだけ通す。`keep_private` の後に `exclude`・`hold` を受け付け、`hold` の後に `include`・`exclude` を受け付ける | 質問の記録を確かめない・経路を引数で決める・`keep_private` の後に記録と同じ選択肢を求めると落ちる |
-| スプリントブランチにだけあるコミットでの停止（操作） | `include` は、一時的な作業場所で 2 つの先頭をマージした M を作り、強制せずに 2 つの git ref へ送る。設計 PR 側だけが手元より進んでいても、設計 PR の git ref のコミットは外れない。利用者の作業場所のブランチと未コミットの変更は変わらない。衝突すると何も送らない。M を送る前に中断して打ち直すと、記録した M を送る。確かめで断った後に工程を打ち直すと、worker が再び止まる。`exclude` は、2 つの SHA を取得してから、退避先が退避用のコミットを指す形で atomic push を打ち、設計 PR の git ref は条件に入れない。退避先の名前の git ref が先にあれば（更新前の SHA・退避用のコミットを指していても）push しない。push の URL が宛先と違うか複数あれば断る。取得元と push 先が違う設定でも、照会・取得・push が push の URL に向く。利用者のリポジトリか環境に `url.*.pushInsteadOf`・`remote.ndf-held.pushurl`・`GIT_CONFIG_COUNT` の設定があっても、git が送る先は承認した宛先のままである。URL にトークンがあれば通信の前に断る。push の後に中断して打ち直すと、push を打たずに済んだと記録する | 利用者の作業場所でマージする・強制の指定で送る・M の祖先を確かめない・コミットを取得しない・退避先の有無を push の前に確かめない・中断の後に先頭の確かめを先にする・利用者のリポジトリで通信する・`url.*` の書き換え規則か差し込まれた設定が効く・認証情報を含む URL で通信すると落ちる |
+| スプリントブランチにだけあるコミットでの停止（承認） | 組み直した質問のハッシュと同じ `question_key` の記録が無いと、`include` も `exclude` も操作せず回答も記録しない。レーンの中では `--via chat` を断り、回答の記録の選択肢とハッシュが合うときだけ通す。`keep_private` の後に `exclude`・`hold` を受け付ける。`hold` の後は、`--reask` で出し直した質問の記録があるときだけ、その質問の選択肢を受け付ける。最初の質問の記録だけでは通らない | 質問の記録を確かめない・経路を引数で決める・`keep_private` の後に記録と同じ選択肢を求める・`hold` の後に出し直しの無い `include`・`exclude` を通すと落ちる |
+| スプリントブランチにだけあるコミットでの停止（操作） | `include` は、一時的な作業場所で 2 つの先頭をマージした M を作り、承認した 2 つの SHA を期待値にした atomic push で 2 つの git ref へ送る。照会の後に一方の先頭が古い祖先へ戻されていれば、push は拒まれ、どちらの git ref も変わらない。停止の後に手元へ足したコミットが M に入れば、何も送らずに断る。設計 PR 側だけが手元より進んでいても、設計 PR の git ref のコミットは外れない。利用者の作業場所のブランチと未コミットの変更は変わらない。衝突すると何も送らない。M を送る前に中断して打ち直すと、記録した M を送る。確かめで断った後に工程を打ち直すと、worker が再び止まる。`exclude` は、2 つの SHA を取得してから、退避先が退避用のコミットを指す形で atomic push を打ち、設計 PR の git ref は条件に入れない。退避先の名前の git ref が先にあれば（更新前の SHA・退避用のコミットを指していても）push しない。push の URL が宛先と違うか複数あれば断る。取得元と push 先が違う設定でも、照会・取得・push が push の URL に向く。利用者のリポジトリか環境に `url.*.pushInsteadOf`・`remote.ndf-held.pushurl`・`GIT_CONFIG_COUNT` の設定があっても、git が送る先は承認した宛先のままである。URL にトークンがあれば通信の前に断る。隔離したリポジトリの設定ファイルに `credential.*`・`http.*` が無く、利用者の設定の `http.extraHeader` は通信する git の環境変数でだけ渡る。リモートがリダイレクトを返すと、転送先へ送らずに止まる。push の後に中断して打ち直すと、push を打たずに済んだと記録する | 利用者の作業場所でマージする・期待値を付けずに送る・M の祖先を確かめない・M が承認の外のコミットを含んでも送る・認証の設定を設定ファイルへ書く・リダイレクトを許す・コミットを取得しない・退避先の有無を push の前に確かめない・中断の後に先頭の確かめを先にする・利用者のリポジトリで通信する・`url.*` の書き換え規則か差し込まれた設定が効く・認証情報を含む URL で通信すると落ちる |
 | 設計の検査の使い回し | 手順 5 で通った後、再レビューがコミットを変えないとき、手順 2 は検査の CLI を起動せずに通る。再レビューがコミットを足したときと、比較元が進んだときは検査し直す | `probe` を外す・`probe` が head か比較元を比べないと落ちる |
 | 処理の流れの 9 | 最後の `push` が拒まれ、`fix-push` がコミットを変えたとき、push の前の検査・`push-fixed`・`review-fixed` を通ってから終わり、`outputs.reviewed.head` が新しいコミットを指す | `fix-push` の次を 2 に戻すと落ちる |
 | 決定 1 の代償 | 再レビューの後に手元の先頭が変わらないとき、最後の `push` が `git push` を打たない（`probe` で済む） | 最後の `push` から `probe` を外すと落ちる |
