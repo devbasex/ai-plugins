@@ -409,23 +409,30 @@ def render_send(b: PlainBinding) -> str:
     return f"{merge_approval.PLAIN_SEND_MARK}\n## 通常のマージの送信の記録\n\n{_binding_lines(b)}"
 
 
+def _merged_head(mark: str, title: str, b: PlainBinding, merge_sha: str) -> str:
+    """マージした記録（突き合わせ・判定の保留）に共通する先頭。マーカー・見出し・承認の値・マージのコミットを書く。"""
+    return f"{mark}\n## {title}\n\n{_binding_lines(b)}{_COMMIT_LINE} {merge_sha}\n"
+
+
+def _send_line(send_id: Optional[int]) -> str:
+    """送信の記録の行。送信の記録が無ければ空。"""
+    return f"{_SEND_LINE} {int(send_id)}\n" if send_id is not None else ""
+
+
 def render_check(b: PlainBinding, merge_sha: str, found: PlainFound, send_id: Optional[int], attributed: bool = True) -> str:
     """突き合わせの記録の本文。もう一度実行したときに記録を選ぶ値をすべて写すので、送信の記録が失われても読める。"""
     outputs = json.dumps(found.outputs, ensure_ascii=False) if found.outputs else _NO_DIFFERENCE
     revoked = f"{_REVOKED_LINE} {', '.join(str(i) for i in found.revoked_by)}\n" if found.revoked_by else ""
-    sent = f"{_SEND_LINE} {int(send_id)}\n" if send_id is not None else ""
     actor = "" if attributed else f"{_ACTOR_LINE} {_UNATTRIBUTED}\n"
-    return (
-        f"{merge_approval.PLAIN_CHECK_MARK}\n## 通常のマージの突き合わせの記録\n\n{_binding_lines(b)}{_COMMIT_LINE} {merge_sha}\n"
-        f"{_OUTPUTS_LINE} {outputs}\n{revoked}{sent}{actor}"
-    )
+    head = _merged_head(merge_approval.PLAIN_CHECK_MARK, "通常のマージの突き合わせの記録", b, merge_sha)
+    return f"{head}{_OUTPUTS_LINE} {outputs}\n{revoked}{_send_line(send_id)}{actor}"
 
 
 def render_held(b: PlainBinding, merge_sha: str, send_id: Optional[int]) -> str:
     """判定を保留したマージの記録の本文。この実行の要求がマージした事実（承認の値・マージのコミット・送信の記録）だけを書き、
     判定の値（「違い:」）は書かない。"""
-    sent = f"{_SEND_LINE} {int(send_id)}\n" if send_id is not None else ""
-    return f"{merge_approval.PLAIN_HELD_MARK}\n## 通常のマージの記録（判定は保留）\n\n{_binding_lines(b)}{_COMMIT_LINE} {merge_sha}\n{sent}"
+    head = _merged_head(merge_approval.PLAIN_HELD_MARK, "通常のマージの記録（判定は保留）", b, merge_sha)
+    return f"{head}{_send_line(send_id)}"
 
 
 # 記録の値の欄の見出し。値は承認・GitHub から写した構造化した値（コメントの ID・設定のバージョン・方式・ブランチ名・コミット・
