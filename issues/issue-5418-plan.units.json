@@ -64,9 +64,13 @@
         "plugins/ndf/src/ndf/domains/tickets/read.py",
         "plugins/ndf/src/ndf/domains/tickets/write.py",
         "plugins/ndf/tests/domains/tickets/test_write.py",
-        "plugins/ndf/contracts/domains/ndf-files.json"
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/src/ndf/adapters/git.py",
+        "plugins/ndf/src/ndf/ci_cli.py",
+        "plugins/ndf/src/ndf/progress/gate/asking.py",
+        "plugins/ndf/src/ndf/progress/gate/answering.py"
       ],
-      "lines": 760,
+      "lines": 880,
       "criteria": [
         "5418:3",
         "5418:11",
