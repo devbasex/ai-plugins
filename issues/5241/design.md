@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-要求仕様書は [issue-5241-requirements.md](./issue-5241-requirements.md) にある（要求の正）。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+要求仕様書は [issue-5241-requirements.md](requirements.md) にある（要求の正）。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 この文書で使う語は次のとおりである。
 
@@ -47,7 +47,7 @@ sequenceDiagram
 
 - 本番のラッパーは、見回りと端末の中継を止めないために、取得を別のスレッドで行う。この作りは変えない（要求の「含まない」）
 - 中継のラッパーの取り直しと切り替えの振る舞いは変えない（受け入れ条件 6）
-- テストは Small テストにする。Small テストは 1 つのプロセス・1 つのスレッドで動き、sleep とブロックする呼び出しを持たない。決まりは [tdd-cycle の test-quality.md](../plugins/ndf/skills/tdd-cycle/references/test-quality.md) の例 5・9 にある
+- テストは Small テストにする。Small テストは 1 つのプロセス・1 つのスレッドで動き、sleep とブロックする呼び出しを持たない。決まりは [tdd-cycle の test-quality.md](../../plugins/ndf/skills/tdd-cycle/references/test-quality.md) の例 5・9 にある
 - 中継のほかのテストファイル（ `test_relay_wrapper_winsize.py` など）の本物のスレッドは扱わない（要求の「含まない」）
 
 ## 解き方の全体像
@@ -111,8 +111,8 @@ graph TD
 
 壊れうる箇所とその扱い:
 
-- `_work` の中身を仕事 1 つの処理へ切り出すとき、例外を返りのキューへ渡す扱い（`accounts.Busy` と例外の包み方）を変えると、本番の取得の返りが変わる。切り出しの前後で、2 つの扱いをそれぞれ別のテストで確かめる。どのテストがどちらの扱いを確かめるかは、[詳細設計書の「単体テストの観点」](./issue-5241-design-detail.md#単体テストの観点)の `Fetcher._run_one` の行にまとめてある。既存のテストだけでは、取得の関数が投げた例外を返りのキューへ渡す扱いを確かめられないので、その行のテストを切り出しの前に足す
-- Issue 2588 の設計も、`relay_children.py` の `make_settings` を変える。その設計は [issue-2588-design.md](./issue-2588-design.md) にある。この設計は、`relay_children.py` の `run_wrapper` を変え、偽の壁時計（`FakeWall`）・取得を流す偽の子（`FetchingChild`）・何も起動しない `start`（`no_start`）を足す。`make_settings` は変えないので、変える関数は重ならない
+- `_work` の中身を仕事 1 つの処理へ切り出すとき、例外を返りのキューへ渡す扱い（`accounts.Busy` と例外の包み方）を変えると、本番の取得の返りが変わる。切り出しの前後で、2 つの扱いをそれぞれ別のテストで確かめる。どのテストがどちらの扱いを確かめるかは、[詳細設計書の「単体テストの観点」](design-detail.md#単体テストの観点)の `Fetcher._run_one` の行にまとめてある。既存のテストだけでは、取得の関数が投げた例外を返りのキューへ渡す扱いを確かめられないので、その行のテストを切り出しの前に足す
+- Issue 2588 の設計も、`relay_children.py` の `make_settings` を変える。その設計は [issue-2588-design.md](../2588/design.md) にある。この設計は、`relay_children.py` の `run_wrapper` を変え、偽の壁時計（`FakeWall`）・取得を流す偽の子（`FetchingChild`）・何も起動しない `start`（`no_start`）を足す。`make_settings` は変えないので、変える関数は重ならない
 - `run_pending` を呼ぶ時点をテストが誤ると、取り直しが流れないまま偽の子が終わる。テストは「替えなかった」として落ちる。揺れではなく毎回同じ結果で落ちるので、原因はすぐに分かる
 
 ### 代表のリポジトリでの振る舞い
@@ -137,9 +137,9 @@ graph TD
 | 3 | 条件 1・2 のテストと補助関数が `threading.Thread`・`threading.Event` の待ち・sleep を持たず、取得の記録の時刻とラッパーの壁時計に `time.time()` を使わない（レビューで読んで確かめる） | — |
 | 4 | 条件 1・2 のテストを 100 回打って 100 回とも通る（要求の検証手段の繰り返しのコマンド） | 順序をスレッドに任せる形へ戻すと、繰り返しのどこかで落ちうる |
 | 5 | `test_d8_d11_…` は、次の子を起動する前に取り直しの仕事を流し（`run_pending`）、従量の接続から元のアカウントへ戻らないことを確かめる。`test_d4_a_fetch_that_waits…` は、次の子の起動の時点で、取得の仕事が投入済みで未完了であり、偽の取得の関数がまだ呼ばれていないことを確かめる（決定 3）。`test_wrapper_fetch.py` は `put` が取得を呼ばずに `start` へ本体を渡して返ることを確かめる | `put` の中で取得を呼ぶように壊すと、`test_wrapper_fetch.py` の新しいテストが落ちる。ラッパーが取得を投入しなくなるように壊すと、`test_d4_…` が (a) で落ちる。ラッパーが取得の返りを待つように壊すと、`test_d4_…` が (b)・(c) で落ちる |
-| 6 | 中継のテスト（ `plugins/ndf/tests/domains/relay` ）がすべて通る | `_work` の例外の包み方を変えると落ちる。`LOCK_BUSY` の変換を壊したときと、取得の関数が投げた例外を握りつぶすか後続の仕事を流さなくしたときで、落ちるテストが違う。どちらのテストが落ちるかは、[詳細設計書の「単体テストの観点」](./issue-5241-design-detail.md#単体テストの観点)の `Fetcher._run_one` の行にある。例外の引き渡しと後続の仕事を確かめるテストは、既存のテストに無いので、`_work` を切り出す前に足す |
+| 6 | 中継のテスト（ `plugins/ndf/tests/domains/relay` ）がすべて通る | `_work` の例外の包み方を変えると落ちる。`LOCK_BUSY` の変換を壊したときと、取得の関数が投げた例外を握りつぶすか後続の仕事を流さなくしたときで、落ちるテストが違う。どちらのテストが落ちるかは、[詳細設計書の「単体テストの観点」](design-detail.md#単体テストの観点)の `Fetcher._run_one` の行にある。例外の引き渡しと後続の仕事を確かめるテストは、既存のテストに無いので、`_work` を切り出す前に足す |
 
-詳細設計は [issue-5241-design-detail.md](./issue-5241-design-detail.md) にある。
+詳細設計は [issue-5241-design-detail.md](design-detail.md) にある。
 
 ## 設計の結果
 

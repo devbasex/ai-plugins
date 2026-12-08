@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4990-requirements.md](./issue-4990-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4990-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 承認に結び付いたマージ（`--approved-config`・`--presentation`・`--approval` を付けた `ndf ci merge`）は、次の順に進む。断りは、送り方を決める箇所（`ci_plan.method_check`）にある。
 
@@ -546,7 +546,7 @@ sequenceDiagram
 | 9 | `merge-queue`・規則の無い `strict`・承認の値を付けない呼び出しの既存のテスト（`test_ci_cli_target.py`・`test_ci_cli_queue_merged.py` ほか）が通る。加えて、送信の記録が無い次の PR へ打ち直すと、突き合わせの `outputs` を載せず、今までと同じ `ok`（`metrics.merge: already`）を返す: 規則の無い `strict` の fast-forward で `merge`・`squash`・`rebase` のそれぞれで入れた PR、実行と同じアカウントが GitHub の画面でマージした PR、別のアカウントがマージした PR | 規則の無い `strict` や承認の値の無い呼び出しの分岐を変える / 打ち直しの対象を承認した設定の `merge.method`・マージした主体・マージのコミットの形で決める |
 | 10 | 手順書と確定仕様の該当する記述を、レビューする人が読んで確かめる（文言を固定するテストは書かない） | — |
 
-詳細設計: [issue-4990-design-detail.md](./issue-4990-design-detail.md)（新設する関数が 2 つ以上で、既存の関数のシグネチャも変えるため、別ファイルにした）
+詳細設計: [issue-4990-design-detail.md](design-detail.md)（新設する関数が 2 つ以上で、既存の関数のシグネチャも変えるため、別ファイルにした）
 
 ## 設計の結果
 

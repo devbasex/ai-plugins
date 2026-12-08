@@ -37,7 +37,7 @@
 | 起動のたびに全アカウントの使用率を確かめる | 使用率の API で全アカウントから取る（ https://github.com/devbasex/ai-plugins/issues/3864 ） | 済み |
 | 5 時間の制限の無いプランを優先する | 5 時間の窓が返らないアカウントは閾値 A に掛からず、余裕の計算で有利になる | 済み |
 
-手順書（ [relay-accounts.md](../plugins/ndf/skills/development-workflow/references/relay-accounts.md) ）は閾値を 85% と 90% と書いている。確定仕様（ [ndf-relay-account-switching.md](../docs/specifications/ndf-relay-account-switching.md) ）は、11 系に無い 3 つ目の閾値（7 日の使用率の好みの閾値 `relay.weekly-prefer`、70）を今も載せている。
+手順書（ [relay-accounts.md](../../plugins/ndf/skills/development-workflow/references/relay-accounts.md) ）は閾値を 85% と 90% と書いている。確定仕様（ [ndf-relay-account-switching.md](../../docs/specifications/ndf-relay-account-switching.md) ）は、11 系に無い 3 つ目の閾値（7 日の使用率の好みの閾値 `relay.weekly-prefer`、70）を今も載せている。
 
 ## 何を足すか・変えるか
 

@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-要求仕様書は [issue-5160-requirements.md](./issue-5160-requirements.md) にある（要求の正）。この文書は「どう解くか」と「なぜその解き方か」だけを書く。根拠の欄の MVV は、このプロジェクトの判断の基準（Mission・Vision・Value）で、Value の番号にはその文を添える。
+要求仕様書は [issue-5160-requirements.md](requirements.md) にある（要求の正）。この文書は「どう解くか」と「なぜその解き方か」だけを書く。根拠の欄の MVV は、このプロジェクトの判断の基準（Mission・Vision・Value）で、Value の番号にはその文を添える。
 
 保存先の用意（ `plugins/ndf/src/ndf/core/durable.py` の `prepare_store` ）は次の順に動く。太字のステップで、確かめる前にファイルを作るか名前を変える。
 
@@ -316,7 +316,7 @@ classDiagram
 | 決定 3 | 今の形の保存先で、`_hold_if_current` の中の `_read_format` が今の形を返した直後に中身へ `README.md` を足し、`format.json` を `dbos` のキーの無い形へ書き換えると、`StoreNotNdf` で止まり、`_held_stores` に登録されず、共有のロックが放されている（別の記述子で排他を待たずに取れる） | 登録を確かめの前に置くか、止まるときにロックを閉じないように壊すと落ちる |
 | 決定 3・I2 | ロックの下の確かめで止まったとき、親の `state.lock` は残り、渡したディレクトリの中には何も作られない | 止まるときに `state.lock` を消すか、中へ書くように壊すと落ちる |
 
-詳細設計は [issue-5160-design-detail.md](./issue-5160-design-detail.md) にある。
+詳細設計は [issue-5160-design-detail.md](design-detail.md) にある。
 
 ## 設計の結果
 

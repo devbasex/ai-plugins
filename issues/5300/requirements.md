@@ -41,11 +41,11 @@
 
 ## 今の姿
 
-`issues/` は、着手した Issue の要求仕様書・設計書・実装計画などを、確定仕様化まで置いておく場所である（[issues/README.md](README.md)）。
+`issues/` は、着手した Issue の要求仕様書・設計書・実装計画などを、確定仕様化まで置いておく場所である（[issues/README.md](../README.md)）。
 
 - 工程の文書のパスは、`issues/issue-<番号>-<種類>.md` の形で決まっている。要求仕様書は `requirements-design` の手順 7、実装計画とユニットのファイルは `implementation-plan`、設計書と詳細設計書は `design` が決めている
 - このパスの形は、手順書のほかにコードとテストにも書かれている。2026-12-06 の `origin/main` では、`plugins/ndf/` の下の 92 ファイル（手順書 26・コード 14・コントラクト 7・テスト 44・コマンドの説明 1）と、`scripts/` の下の 5 ファイルが `issues/issue-` か `issue-<番号>` を含む
-  - 例: 作業場所の用意（`ndf progress move-requirements`。[requirements_stage.py](../plugins/ndf/src/ndf/progress/requirements_stage.py)）は、メインディレクトリの `issues/` に書いた要求仕様書を worktree の同じパスへ移す
+  - 例: 作業場所の用意（`ndf progress move-requirements`。[requirements_stage.py](../../plugins/ndf/src/ndf/progress/requirements_stage.py)）は、メインディレクトリの `issues/` に書いた要求仕様書を worktree の同じパスへ移す
   - 例: 用語集の検査は、`.ndf/glossary.json` の `check.paths` の `issues/*-requirements.md` などの形で、照らすファイルを決める
 - `issues/README.md` は「1 つの issue につき 1 ファイル」「完了したものは確定仕様へ移してから消す」と定めている。2026-12-06 の状態は、1 つの Issue に 4 ファイル以上が並び、閉じた Issue の文書が 11 件分残っていて、どちらの決まりにも合っていない
 

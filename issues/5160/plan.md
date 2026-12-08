@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5160-requirements.md](./issue-5160-requirements.md) 。課題は https://github.com/devbasex/ai-plugins/issues/5160 である。受け入れ条件は `5160:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5160-design.md](./issue-5160-design.md) 。詳細設計書: [issue-5160-design-detail.md](./issue-5160-design-detail.md)
+- 要求仕様: [issue-5160-requirements.md](requirements.md) 。課題は https://github.com/devbasex/ai-plugins/issues/5160 である。受け入れ条件は `5160:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5160-design.md](design.md) 。詳細設計書: [issue-5160-design-detail.md](design-detail.md)
 - モード: `standard`。スプリントの課題が 4 件あり、保存先の用意が投げる例外 `StoreNotNdf` を新設し、NDF の書くファイルの表に行を足すため
 
 ## 修正対象

@@ -8701,7 +8701,7 @@
         "マシンのプランの本数"
       ],
       "source": "docs/specifications/ndf-parallel-machine-plan-limit.md",
-      "pending_source": "issues/issue-5151-design.md"
+      "pending_source": "issues/5151/design.md"
     },
     {
       "term": "待機レーン",
@@ -8709,7 +8709,7 @@
       "meaning": "並列開発計画のスプリントの行を実行中に持ち、フェーズの待ちか、設計承認ゲート・リリース承認ゲートの回答待ちを 1 つ以上持つレーン。待ちごとに、その待ちを覆う待機を出た記録（standby_left）が書かれるまでは、回答や待ちの解消が記録された後も待機レーンとして数える。同じレーンで次の待ちが起きれば、その待ちで再び待機レーンになる。マシン全体の稼働中の数に入れない。claude は止めずに残す",
       "code": "standby",
       "source": "",
-      "pending_source": "issues/issue-5151-design.md"
+      "pending_source": "issues/5151/design.md"
     },
     {
       "term": "起動の許可",
@@ -8884,7 +8884,7 @@
       "context": "ndf-parallel",
       "meaning": "並列開発計画が排他と順序を決める区切りで、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語。計画がレーンに流す最小のまとまりで、待機レーンが待機を出て次のフェーズを始めるときに、マシン全体の上限の判定を通る",
       "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md",
-      "pending_source": "issues/issue-5151-design.md"
+      "pending_source": "issues/5151/design.md"
     },
     {
       "term": "フェーズの排他",
@@ -8910,7 +8910,7 @@
       "meaning": "並列開発計画のレーンで、NDF のコマンドが、自分では進められない待ち（フェーズの待ち・計画へ出したリリース承認ゲートの回答待ち）に入り応答を終えてよいことを示す 1 文。待ちの結果・レーンの `/goal` の終わりの条件・本文の待ちの検査が同じ定数から読む",
       "code": "TURN_END",
       "source": "",
-      "pending_source": "issues/issue-5350-design.md"
+      "pending_source": "issues/5350/design.md"
     },
     {
       "term": "担い手",
@@ -9150,7 +9150,7 @@
       "context": "ndf-cross-review",
       "meaning": "cross-review の修正担当が、承認済みの設計どおりでは直せない指摘をコードを変えずに返すときの見送りの区分。当たる設計の決定と足りない点を添える。レビューを止めない。conductor は、同じバージョンで直す不足を今の Issue の設計書に記録し、次のバージョンへ回す不足を別の Issue として起票して、設計をやり直す",
       "source": "",
-      "pending_source": "issues/issue-5304-design.md",
+      "pending_source": "issues/5304/design.md",
       "code": "design_gap"
     },
     {
@@ -9158,7 +9158,7 @@
       "context": "ndf-cross-review",
       "meaning": "プロジェクトがレビューで防ぐと決めた相手の範囲。.ndf/review.json の threat_scope に書き、相手役と修正担当へ渡す",
       "source": "",
-      "pending_source": "issues/issue-5304-design.md",
+      "pending_source": "issues/5304/design.md",
       "code": "threat_scope"
     },
     {
@@ -9166,35 +9166,35 @@
       "context": "ndf-cross-review",
       "meaning": "cross-review を起動する者が --scope-file で渡す、その PR が担当する変更の範囲の文。相手役と修正担当へ渡す",
       "source": "",
-      "pending_source": "issues/issue-5304-design.md"
+      "pending_source": "issues/5304/design.md"
     },
     {
       "term": "修正の入力",
       "context": "ndf-cross-review",
       "meaning": "修正担当と、指摘の直しを頼まれた worker へ渡す、設計文書のパス・PR の範囲・脅威の範囲・直してよい範囲の一式。ndf cross-review brief が書く",
       "source": "",
-      "pending_source": "issues/issue-5304-design.md"
+      "pending_source": "issues/5304/design.md"
     },
     {
       "term": "ラウンドの静的解析",
       "context": "ndf-cross-review",
       "meaning": "cross-review がラウンドの修正の後に、設定の静的解析の suite を実行し、違反を同じラウンドで修正担当に直させること",
       "source": "",
-      "pending_source": "issues/issue-5304-design.md"
+      "pending_source": "issues/5304/design.md"
     },
     {
       "term": "Issue のディレクトリ",
       "context": "ndf-workflow",
       "meaning": "issues/ の直下にある、名前が Issue の番号か番号の並びのディレクトリ。単独の Issue の文書、または複数の Issue が共有する設計・計画などを置く",
       "source": "",
-      "pending_source": "issues/issue-5300-design.md"
+      "pending_source": "issues/5300/design.md"
     },
     {
       "term": "閉じた Issue の文書",
       "context": "ndf-workflow",
       "meaning": "Issue のディレクトリのうち、名前のすべての番号の Issue が GitHub で閉じているものの中の文書",
       "source": "",
-      "pending_source": "issues/issue-5300-design.md"
+      "pending_source": "issues/5300/design.md"
     }
   ]
 }

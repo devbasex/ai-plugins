@@ -32,12 +32,12 @@
 
 | 場面 | これまでの経路 | 決めている文書 |
 | --- | --- | --- |
-| `/ndf:restart` を打たれた | 文脈の量にかかわらず、引継ぎ文書を更新して新しい会話へ切り替えていた。Skill の説明は「プラグインの更新を反映するとき、または文脈を切るとき」に使うと書いていた | [restart の SKILL.md](../plugins/ndf/skills/restart/SKILL.md) |
-| 工程の区切り（カットポイント。4 点） | 文脈の量にかかわらず、`ndf-next` を出して新しい会話へ切り替えていた。判断開始の値（既定 450,000 トークン）と運用上限（既定 600,000 トークン）は、カットポイントの外で切るための値として扱っていた | [context-window.md の「切ってよい点は 4 つある」](../plugins/ndf/skills/development-workflow/references/context-window.md) |
-| プラグインの更新 | 新しい会話へ切り替えるときだけ更新していた。`--resume` で始めた起動では、同じ会話の途中でバージョンを替えないよう更新していなかった | [relay.md の「プラグインの更新とラッパーのバージョン」](../plugins/ndf/skills/development-workflow/references/relay.md) |
-| アカウントの切り替え | 2 つの経路を持っていた。見回りでは同じ会話を `--resume` で開き直す一方、カットポイントでも閾値の外ならアカウントを替えて新しい会話にしていた | [relay-accounts.md の「いつ替えるか」](../plugins/ndf/skills/development-workflow/references/relay-accounts.md) |
-| 止まったレーンを起動し直す | オーガナイザーは `ndf relay restart <名前>` を使っていた。このコマンドは、起動したときの最初の入力から新しい会話を始め直す | [relay.md の「複数のループを並べる（リレーハブ）」](../plugins/ndf/skills/development-workflow/references/relay.md)・[parallel.md](../plugins/ndf/skills/development-workflow/references/parallel.md) |
-| 子の異常終了・利用上限・長い無応答 | 同じ会話を `--resume` で起動し直していた | [relay.md の「承認ゲートを越えない守り」](../plugins/ndf/skills/development-workflow/references/relay.md) の判定の表 |
+| `/ndf:restart` を打たれた | 文脈の量にかかわらず、引継ぎ文書を更新して新しい会話へ切り替えていた。Skill の説明は「プラグインの更新を反映するとき、または文脈を切るとき」に使うと書いていた | [restart の SKILL.md](../../plugins/ndf/skills/restart/SKILL.md) |
+| 工程の区切り（カットポイント。4 点） | 文脈の量にかかわらず、`ndf-next` を出して新しい会話へ切り替えていた。判断開始の値（既定 450,000 トークン）と運用上限（既定 600,000 トークン）は、カットポイントの外で切るための値として扱っていた | [context-window.md の「切ってよい点は 4 つある」](../../plugins/ndf/skills/development-workflow/references/context-window.md) |
+| プラグインの更新 | 新しい会話へ切り替えるときだけ更新していた。`--resume` で始めた起動では、同じ会話の途中でバージョンを替えないよう更新していなかった | [relay.md の「プラグインの更新とラッパーのバージョン」](../../plugins/ndf/skills/development-workflow/references/relay.md) |
+| アカウントの切り替え | 2 つの経路を持っていた。見回りでは同じ会話を `--resume` で開き直す一方、カットポイントでも閾値の外ならアカウントを替えて新しい会話にしていた | [relay-accounts.md の「いつ替えるか」](../../plugins/ndf/skills/development-workflow/references/relay-accounts.md) |
+| 止まったレーンを起動し直す | オーガナイザーは `ndf relay restart <名前>` を使っていた。このコマンドは、起動したときの最初の入力から新しい会話を始め直す | [relay.md の「複数のループを並べる（リレーハブ）」](../../plugins/ndf/skills/development-workflow/references/relay.md)・[parallel.md](../../plugins/ndf/skills/development-workflow/references/parallel.md) |
+| 子の異常終了・利用上限・長い無応答 | 同じ会話を `--resume` で起動し直していた | [relay.md の「承認ゲートを越えない守り」](../../plugins/ndf/skills/development-workflow/references/relay.md) の判定の表 |
 | 文脈の量が運用上限以上 | ラッパーが同じ会話に引継ぎを頼み、claude が引継ぎ文書を書いて `ndf-next` を出し、新しい会話へ切り替えていた | 同上の判定の表の 6 |
 
 新しい会話へ切り替えるか、同じ会話を開き直すかの基準を 1 か所で決めた文書は無かった。
@@ -187,8 +187,8 @@
 
 | 項目 | 参照先 / 決めたこと |
 | --- | --- |
-| プロジェクト構造 | Skill と参照文書は `plugins/ndf/skills/`、中継のコードは `plugins/ndf/src/ndf/domains/relay/`、上限の値は `plugins/ndf/contracts/limits/` の 1 か所に置く（[AGENTS.md](../AGENTS.md)） |
-| コーディング規約 | Skill の frontmatter は `plugins/ndf/skills/AUTHORING.md` に従う。`.md` の文言と突き合わせるテストは書かない（[AGENTS.md](../AGENTS.md) の「DON'T」） |
+| プロジェクト構造 | Skill と参照文書は `plugins/ndf/skills/`、中継のコードは `plugins/ndf/src/ndf/domains/relay/`、上限の値は `plugins/ndf/contracts/limits/` の 1 か所に置く（[AGENTS.md](../../AGENTS.md)） |
+| コーディング規約 | Skill の frontmatter は `plugins/ndf/skills/AUTHORING.md` に従う。`.md` の文言と突き合わせるテストは書かない（[AGENTS.md](../../AGENTS.md) の「DON'T」） |
 | テスト戦略 | 経路の判定は判定の関数の単体テスト、起動の引数とログの行はラッパーのテストで確かめる。実際の claude を起動するテストは書かない |
 
 ## 未決
@@ -205,7 +205,7 @@
 | # | 条件 | 推した出所 | この要求での扱い |
 | --- | --- | --- | --- |
 | S1 | 「設定された上限」を判断開始の値（既定 450,000）とする。運用上限（既定 600,000）では hook が Tool を止めた後になり、カットポイントで余裕を持って切れないため | 要求を書いた AI の判断（利用者の原文は値を名指ししていない） | 前提 1 |
-| S2 | 再起動の理由のうち「独立性」（独立した視点のレビューを新しい文脈で始める）と「待ち」（オーガナイザーが長い待ちの前に切る）でも、上限の内側なら新しい会話へ切り替えない | 利用者の原文の「それ以外すべて」と、[context-window.md の「判定と再起動を記録する」](../plugins/ndf/skills/development-workflow/references/context-window.md) の理由の一覧 | 受け入れ条件 4 と 7 の対象に含める |
+| S2 | 再起動の理由のうち「独立性」（独立した視点のレビューを新しい文脈で始める）と「待ち」（オーガナイザーが長い待ちの前に切る）でも、上限の内側なら新しい会話へ切り替えない | 利用者の原文の「それ以外すべて」と、[context-window.md の「判定と再起動を記録する」](../../plugins/ndf/skills/development-workflow/references/context-window.md) の理由の一覧 | 受け入れ条件 4 と 7 の対象に含める |
 | S3 | 利用者が「新しい会話で」と明示したときは、上限の内側でも新しい会話へ切り替える手段を残す | 要求を書いた AI の判断（理由「手動」の扱い） | 未決 |
 | S4 | ラッパーの外で `/ndf:restart` を打ったときも、上限の内側なら、新しい会話へ貼る再開コマンドではなく同じ会話を開き直す手順（`/exit` の後に `claude --resume <会話の ID>`）を示す | 要求を書いた AI の判断（ラッパーの外は「含まない」とし、示す手順だけを基準に合わせる） | 採らない（ラッパーの外の `/ndf:restart` と手で起動し直す手順は対象範囲の外。カットポイントで切るかの判断は受け入れ条件 4 のとおりラッパーの外でも基準に合わせる。設計で扱うなら設計承認ゲートで確かめる） |
 | S5 | 基準を書く場所を `relay.md` か `context-window.md` のどちらかにする | Issue の本文の「この Issue で直すこと（案）」 | 受け入れ条件 1（どちらに置くかは設計で決める） |

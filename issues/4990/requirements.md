@@ -25,7 +25,7 @@ NDF を使う利用先で、利用者がリリースを承認した後、AI の�
 | `strict`（ブランチ保護かルールセットがある） | 本番ブランチの最新を含む変更だけを入れる | **断られる** |
 | `direct` | そのままマージする | **保護の有無によらず断られる** |
 
-下の 2 行は、不具合として入り込んだ動きではなく、確定仕様に書かれた動きである（ [ndf-release-approval-from-settings.md](../docs/specifications/ndf-release-approval-from-settings.md) のマージの送り方の表）。
+下の 2 行は、不具合として入り込んだ動きではなく、確定仕様に書かれた動きである（ [ndf-release-approval-from-settings.md](../../docs/specifications/ndf-release-approval-from-settings.md) のマージの送り方の表）。
 
 **根本原因**は、2 つの決まりが両立していないことである。
 
@@ -36,7 +36,7 @@ NDF を使う利用先で、利用者がリリースを承認した後、AI の�
 
 同じ設定でも、経路によって結果が違う。開発の工程の自動の流れから打つマージと、利用者の回答でない承認（AI がプロジェクトの判断基準と突き合わせて確定した承認）の後のマージは、`direct` でも保護のある `strict` でもマージする。断られるのは、利用者が会話で承認した場合だけである。
 
-なお、`merge-queue` では、同じ種類の断りを https://github.com/devbasex/ai-plugins/issues/5099 で直した。キューの中で確かめる構成が無くても、NDF が承認した内容を自分で確かめてキューに入れ、防ぎきれない違いはマージの後に知らせる（ [ndf-ci-merge-queue-self-check.md](../docs/specifications/ndf-ci-merge-queue-self-check.md) ）。`direct` と保護のある `strict` は、このとき変えていない。
+なお、`merge-queue` では、同じ種類の断りを https://github.com/devbasex/ai-plugins/issues/5099 で直した。キューの中で確かめる構成が無くても、NDF が承認した内容を自分で確かめてキューに入れ、防ぎきれない違いはマージの後に知らせる（ [ndf-ci-merge-queue-self-check.md](../../docs/specifications/ndf-ci-merge-queue-self-check.md) ）。`direct` と保護のある `strict` は、このとき変えていない。
 
 ### エンジニア向けの補足
 
@@ -151,7 +151,7 @@ NDF 11.0.61・11.2.2・11.3.4 で報告された。`main`（11.3.5）のコー�
 | 公開インタフェース | 変わる。承認に結び付けた `ndf ci merge` は、`direct` と保護のある `strict` で、断る代わりにマージする。引数は変わらない。結果に、マージの後の突き合わせの値が加わりうる。この断りに頼っていた利用先は、`approval.via: review` か `merge.actor: human` を選べる |
 | 重さ | （この変更の前の重さ）これまで、該当する設定の利用先は、会話の承認の後に AI がマージできなかった。回避は人の手のマージで、承認した後に増えた内容が入りえた |
 | データ | 承認の記録の形の移行は無い見込み（形は設計が決める） |
-| 既存の振る舞い | `direct` と、保護かルールセットのある `strict` で、会話の承認の後に打つマージ。確定仕様 [ndf-release-approval-from-settings.md](../docs/specifications/ndf-release-approval-from-settings.md) と [ndf-ci-merge-queue-self-check.md](../docs/specifications/ndf-ci-merge-queue-self-check.md) の該当する記述 |
+| 既存の振る舞い | `direct` と、保護かルールセットのある `strict` で、会話の承認の後に打つマージ。確定仕様 [ndf-release-approval-from-settings.md](../../docs/specifications/ndf-release-approval-from-settings.md) と [ndf-ci-merge-queue-self-check.md](../../docs/specifications/ndf-ci-merge-queue-self-check.md) の該当する記述 |
 
 ## ドメインイベント
 

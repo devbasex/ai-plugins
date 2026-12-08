@@ -16,7 +16,7 @@ helper は記録を書く前に落ちるため、中継は helper の失敗と�
 
 ## 今の姿
 
-NDF の依存の環境は 2 つの経路で用意する。決まりは確定仕様の決定 89（ [ndf-rebuild.md](../docs/specifications/ndf-rebuild.md) の「CLI の起動形は別で、hook の経路に合わせない」の表）にある。
+NDF の依存の環境は 2 つの経路で用意する。決まりは確定仕様の決定 89（ [ndf-rebuild.md](../../docs/specifications/ndf-rebuild.md) の「CLI の起動形は別で、hook の経路に合わせない」の表）にある。
 
 | 経路 | 依存の環境の場所 | 同期のしかた |
 | --- | --- | --- |

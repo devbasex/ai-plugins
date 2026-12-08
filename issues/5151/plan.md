@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5151-requirements.md](./issue-5151-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5151 ）。受け入れ条件は `5151:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5151-design.md](./issue-5151-design.md)。詳細設計書: [issue-5151-design-detail.md](./issue-5151-design-detail.md)
+- 要求仕様: [issue-5151-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5151 ）。受け入れ条件は `5151:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5151-design.md](design.md)。詳細設計書: [issue-5151-design-detail.md](design-detail.md)
 - モード: `standard`（起動の許可・リレーハブ・耐久ワークフローの振る舞いと `ndf lanes status`・`ndf relay` の出力を変え、公開インタフェースに触れるため）
 
 ## 修正対象
