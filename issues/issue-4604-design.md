@@ -59,7 +59,7 @@ graph TD
 
 同じ HEAD のチェックを読み直して必須のチェックが現れたら、今の読み取りの判定（待つ・通った・落ちた）へ戻す。まだ欠けていれば、PR を 1 回読み直す。
 
-この設計では、衝突なしと決まった後にチェックを読み直す時間が予算に残っていなければ、`missing` を返さずに `infra_wait` で返す。手元の一覧は衝突が解ける前か計算を待つ前に読んだものなので、その後に登録された必須のチェックが載っていないことがある。その一覧で `missing` を返すと、チェックの登録を待つべき PR を設定の誤りとして止めてしまう。`infra_wait` は再試行できる停止理由で、設定の誤り（`precondition`）と区別できる。予算を超えてチェックの一覧や PR を読み直すことはしない。利用者が渡した待ちの上限を守るためである（Value 2）。
+この設計では、衝突なしと決まった後にチェックを読み直す時間が予算に残っていなければ、`missing` を返さずに `infra_wait` で返す。手元の一覧は衝突が解ける前か計算を待つ前に読んだものなので、その後に登録された必須のチェックが載っていないことがある。その一覧で `missing` を返すと、チェックの登録を待つべき PR を設定の誤りとして止めてしまう。`infra_wait` は再試行できる停止理由で、設定の誤り（`precondition`）と区別できる。予算を超えてチェックの一覧や PR を読み直すことはしない。利用者が渡した待ちの上限を守るためである（Value 2）。上限の時刻に読むチェックの一覧は、これまでどおり読む。その一覧で必須のチェックが欠けていても、予算が尽きていれば PR の衝突は読まずに `infra_wait` で返す。
 
 ```mermaid
 graph TD
@@ -131,10 +131,12 @@ graph TD
 | #5041（必須のチェックの並びを PR の HEAD の設定から読む） | `ci_cli.py` の `_watch_parser`・`HeadReader`・`_watch` |
 | この設計 | `ci.py` の `NoChecks`・`Watch`・`stop_when_unlisted` |
 
-`ci_plan.py` の `no_checks_watch_result`・`no_checks_merge_result` は変えない（詳細設計で確かめた）。この 2 つの関数は、監視が止めた種類と説明（`NoChecks.detail`）から結果 JSON を組む。組むのは `ndf ci watch` と `ndf ci merge --required` の結果 JSON である。この設計で増える説明は、次の 2 つである。どちらも `NoChecks.detail` が組む。
+`ci_plan.py` の `no_checks_watch_result`・`no_checks_merge_result` は変えない（詳細設計で確かめた）。この 2 つの関数は、監視が止めた種類と説明（`NoChecks.detail`）から結果 JSON を組む。組むのは `ndf ci watch` と `ndf ci merge --required` の結果 JSON である。この設計で増える説明は、次の 4 つである。どれも `NoChecks.detail` が組む。`infra_wait` の 3 つの説明は、再試行してよい停止であることと、現れていない必須のチェックの名前を示す。`CI: missing`（設定の不備）の文とは混ざらない。
 
 - 衝突を返すときの説明（PR が衝突していることと、現れない必須のチェック。受け入れ条件 3）
 - 計算中のまま予算が尽きたときの `infra_wait` の説明
+- PR の衝突を読む前に予算が尽きたときの `infra_wait` の説明
+- 衝突なしと決まった後に、チェックの一覧を読み直す前に予算が尽きたときの `infra_wait` の説明
 
 ### 代表のリポジトリでの振る舞い
 
@@ -157,6 +159,8 @@ graph TD
 | 3 | 条件 1 の結果の説明（`cause.detail`）に、PR がマージ先と衝突していることが書かれる | 説明を `missing` の文のまま返すと落ちる |
 | 4 | `mergeable` が null の間は `missing` を返さずに PR を読み直し、false になれば `base_conflict`、true になれば `missing` を返す。予算の終わりまで null なら `infra_wait` | 計算中を衝突なしとみなすと、null → false の並びで `precondition` になり落ちる |
 | 4（待つ間に現れたチェック） | `mergeable` が null → true と変わる間に必須のチェックが一覧に現れたとき、`missing` を返さず、読み直した一覧の判定（実行中なら待つ）を返す | 待ち始めの一覧のまま `missing` を返すと落ちる |
+| 4（予算の末尾の照会） | 上限の時刻に読んだ一覧で必須のチェックが欠け、予算が尽きているとき、PR を読まずに `infra_wait` を返す | 予算の後に PR を読みにいくと落ちる |
+| 4（予算の末尾の説明） | 予算の末尾の `infra_wait` で、結果 JSON の説明が再試行できる理由と現れない必須のチェックを示し、`CI: missing` を含まない | 停止理由だけを変えて説明を `missing` の文のまま返すと落ちる |
 | 4（予算の末尾） | 予算の末尾の照会で `mergeable` が null から true に変わり、チェックを読み直す時間が残っていないとき、予算の後に GitHub を読まずに `infra_wait` を返し、`missing` を返さない | 計算を待つ前の一覧のまま `missing` を返すと落ちる。予算の後にチェックの一覧か PR を読みにいっても落ちる |
 | 5 | 衝突していない PR（`mergeable` が true）で必須のチェックが現れないときは `missing`（`precondition`）を返す | 現れないときに常に `base_conflict` を返すと落ちる |
 | 1（待つ間に解けた衝突） | 待ち始めに `mergeable` が false だった PR で、一覧が終わった後に PR を 1 回読み直して true なら、`base_conflict` を返さず同じ HEAD のチェックを読み直す | 待ち始めの `mergeable` で `base_conflict` を返すと落ちる |
