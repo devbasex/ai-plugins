@@ -662,6 +662,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | `machine_repo` | 同上 | 移設 | 変えない | `recover.py` から移す |
 | `with_store` | `plugins/ndf/src/ndf/progress/command.py` | 変更 | 変えない | `a.action` が `GUARDED` にあれば、`handler` を呼ぶ前に `repo_guard.lazy_affiliation` を `a.affiliation` に置く。照合はまだ行わない |
 | `lazy_affiliation` | `plugins/ndf/src/ndf/progress/repo_guard.py` | 新設 | `(st: store.Store, machine_id: str, cwd: Path) -> Callable[[], Affiliation]` | 最初に呼ばれたときだけ `ensure_same_repo` を呼び、結果をプロセスの中で保存して返す関数を作る。呼ぶのは、`end_of_stage`（要求の工程のときだけ）・待ちからの再開（`claimed_resume` の前）・要求の工程への `_cmd_finish`・`_cmd_check`・`move_requirements` で、どれもファイルか本文を読む前に呼ぶ。照会先の `github_lookup` は、返った `remote_url` から作る |
+| `guard_new_data` | 同上 | 新設 | `(affiliation: Callable[[], Affiliation], payloads: Iterable[Mapping[str, Any]]) -> None` | `show`（`run._cmd_show`）と `wait`（`run._cmd_wait`）が返す前に呼ぶ。返す事象か結果に、この設計で足すデータ（要求の工程の待ちの記録、出力の事象の `merged`・`split_notes`）があるときだけ `affiliation()` を呼び、違えば所属を伏せて `Refused` を投げる。無ければ照合しない（Git を起動しない） |
 
 `Affiliation` は `remote_url: Optional[str]`（照合に使った、userinfo を外したリモートの URL。リモートの無いリポジトリでは None）を持つ。結果 JSON・警告・ログには載せない。
 
@@ -696,6 +697,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | --- | --- | --- | --- |
 | `ensure_same_repo` | 同じリポジトリ → 通り、照合に使った URL を返す | リモートの無いリポジトリ → 通り、`remote_url` が None | 違うリポジトリ → `Refused`。記録に `repo` が無い → ID の短いキーが作業場所のキーと同じでも、親の記録の `repo` が作業場所と同じでも `Refused`（`finish` で進捗も SHA-256 も書かず、照会もしない）。5 つの入口のどれでも、要求の工程の出力のファイルと本文を読む前（`move-requirements` ではファイルを動かす前）に断る。記録の `repo` と作業場所のリモートの URL に、userinfo（`https://user:tok@…`）・クエリ（`?token=…`）・フラグメント（`#…`）を入れても、断る文・結果 JSON・警告・ログのどこにも、どちらの識別も URL の一部も出ない（既存の `test_a_machine_of_another_repo_is_refused_before_reading_it` と同じ確かめ方） |
 | `lazy_affiliation` | 要求の工程の終わりで 1 回だけ照合する（Git の起動を数える） | 同じプロセスで 2 回呼んでも Git は 1〜2 回だけ。設計の工程の `next`・`work` と、設計の工程への `finish` では Git を起動しない（`Git` を差し替えて数える） | 違うリポジトリ → 要求の工程の出力のファイルと本文を読む前に `Refused` |
+| `guard_new_data` | 同じリポジトリで待ちの記録のあるスプリントの `show` → 記録を返す | 待ちの記録も `merged`・`split_notes` も無いスプリントの `show`・`wait` → Git を起動しない | 違うリポジトリから、マージ済みの PR を持つ待ちの記録のあるスプリントを `show`・`wait` → PR の番号もマージのコミットも返さずに `Refused` |
 | `same_repo` | 記録の `repo` が同じ → 真 | 記録が空で、`repo` も空 → 偽 | 記録の `repo` が違う → 偽。記録が空 → 偽 |
 | `command._check_carry` | 記録の `repo` が同じ写し元 → 引き継げる | 所属が空の写し元（ID のキーが一致していても）→ 断る | 記録の `repo` が違う写し元 → 断る。記録の `repo` と作成先のリモートの URL に、userinfo・クエリ（`?token=…`）・フラグメント（`#…`）を入れても、断る文・結果 JSON のどこにも、どちらの識別も URL の一部も出ない |
 

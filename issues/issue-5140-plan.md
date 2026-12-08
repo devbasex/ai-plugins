@@ -90,8 +90,8 @@
 
 ### Task 7: 照会の待ちと再開
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/requirements_wait.py`（新設）、`plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/tests/progress/test_requirements_wait.py`（新設）
-- **変更内容:** GitHub に届かないとき工程を失敗にせず、待ちの記録を書く。`_finish_stage` は待ちを書いたら停止の結果を返し、`_resume`・`_drive` はそれを返して `work` の駆動のループを抜ける。`next` と `work` は照会の前に待ちを判定し、時刻の後は `claimed_resume` で再開する呼び出しを 1 つに決めてから照会だけをやり直す。`wait`・`check`・`finish`・`new` の待ちの扱い（`new` は `--lookup-attempt` で回数を受け、待つ秒と次に打つコマンドを `creation_retry` で求めて返す）、待ちのある実行中の要求の工程への `finish`（`_finish_refusal` と `progress.json` の `manual_finished`）、やり直しの上限（再実行済みの回数で数え、上限で待ちを閉じる）・待つ間の直しの検出を足す
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/requirements_wait.py`（新設）、`plugins/ndf/src/ndf/progress/requirements_stage.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/repo_guard.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/tests/progress/test_requirements_wait.py`（新設）
+- **変更内容:** GitHub に届かないとき工程を失敗にせず、待ちの記録を書く。`_finish_stage` は待ちを書いたら停止の結果を返し、`_resume`・`_drive` はそれを返して `work` の駆動のループを抜ける。`next` と `work` は照会の前に待ちを判定し、時刻の後は `claimed_resume` で再開する呼び出しを 1 つに決めてから照会だけをやり直す。`wait`・`check`・`finish`・`new` の待ちの扱い（`new` は `--lookup-attempt` で回数を受け、待つ秒と次に打つコマンドを `creation_retry` で求めて返す）、待ちのある実行中の要求の工程への `finish`（`_finish_refusal` と `progress.json` の `manual_finished`）、やり直しの上限（再実行済みの回数で数え、上限で待ちを閉じる）・待つ間の直しの検出を足す。`show`・`wait` は、この設計で足すデータ（待ちの記録、出力の事象の `merged`・`split_notes`）を返すときだけ所属を照合する（`repo_guard.guard_new_data`）。照会の停止理由は、対象の番号か書き手と、状態コード・誤りの種類だけから組み立て、応答の本文を載せない
 - **満たす受け入れ条件:** 6、10
 - **進め方:** 設計書のテスト設計の「やり直しの上限」「`finish`・`check` の待ち」「最初の停止を伝える」「待つ間の直し」「待ちの書き直しの競合」の行からテストを書いて落とす → 実装 → 整理
 
