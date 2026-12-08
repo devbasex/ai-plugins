@@ -19,7 +19,7 @@
 | `plugins/ndf/contracts/templates/params.json` | 差し込み `design_branch` を新設する |
 | `plugins/ndf/contracts/worker/kinds.json` | 作業 `fix-push` の `optional_inputs` に `design_branch` を足し、説明（`summary`）に 2 つの参照の取り込みの指示を足す |
 | `plugins/ndf/skills/progress-tracking/SKILL.md`・`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`（新設） | 作業 `fix-push` がスプリントブランチにだけあるコミットで失敗して止まった工程を、conductor が利用者に問うて続ける手順を参照文書に置き、SKILL.md の「conductor の操作」の表から指す（設計書の決定 3） |
-| `plugins/ndf/src/ndf/progress/recover.py`・`plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/contracts/schemas/io/progress.args.schema.json`・`plugins/ndf/contracts/schemas/io/progress.result.schema.json` | `ndf progress recover` に、スプリントブランチにだけあるコミットでの停止（原因 `held_commits`）と選択肢 `include`・`exclude`・`hold` を足す。回答・承認した値・操作の進みを記録し、退避用のコミットと 1 回の atomic push でスプリントブランチを戻す（設計書の「処理の流れ」の「止まった工程を続ける入口」と決定 3） |
+| `plugins/ndf/src/ndf/progress/recover.py`・`plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/contracts/schemas/io/progress.args.schema.json`・`plugins/ndf/contracts/schemas/io/progress.result.schema.json`・`plugins/ndf/contracts/schemas/result.schema.json`・`plugins/ndf/contracts/causes/held_commits.json`（新設） | `ndf progress recover` に、スプリントブランチにだけあるコミットでの停止（原因 `held_commits`）と選択肢 `include`・`keep_private`・`exclude`・`hold` を足す。停止の値を `outputs.held` で構造化したまま渡し、原因 `held_commits` を宣言する。回答・承認した値・操作の進みを記録し、退避用のコミットと 1 回の atomic push でスプリントブランチを戻す（設計書の「処理の流れ」の「止まった工程を続ける入口」と決定 3） |
 | `plugins/ndf/src/ndf/progress/invoke.py` | #4912 が新設する `_fill_pr_branch` が、`pr_branch` が `branch` と違うときだけ `design_branch` にも値を入れる |
 | `plugins/ndf/src/ndf/domains/records/design_check.py` | `checked_at` を新設し、検査した head と比較元を返す |
 | `plugins/ndf/src/ndf/domains/records/cli.py` | `_design_check` が検査の結果に `outputs.checked` を載せる |
@@ -59,20 +59,20 @@
 ### Task 3: 設計の検査の直しの後、push してから再レビューする順に並べ替える
 
 - **対象ファイル:** `plugins/ndf/contracts/templates/design-pr-review.json`・`plugins/ndf/contracts/templates/parts/steps.json`・`plugins/ndf/contracts/templates/params.json`・`plugins/ndf/contracts/worker/kinds.json`・`plugins/ndf/skills/progress-tracking/SKILL.md`・`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`・`plugins/ndf/src/ndf/progress/invoke.py`・`plugins/ndf/src/ndf/domains/records/design_check.py`・`plugins/ndf/src/ndf/domains/records/cli.py`・`plugins/ndf/tests/progress/test_sprint_templates.py`・`plugins/ndf/tests/domains/records/test_design_check.py`
-- **変更内容:** 詳細設計の「テンプレート `design-pr-review` のステップの並び」「設計の検査の使い回し（`design-check` の `probe`）」「作業 `fix-push` への設計 PR のブランチの受け渡し」のとおりにする。`checked_at` の単体テストは、設計の検査の既存のテストのファイル `test_design_check.py` に足す（検査の対象を集める処理のテストが同じファイルにあるため）
+- **変更内容:** 詳細設計の「テンプレート `design-pr-review` のステップの並び」「設計の検査の使い回し（`design-check` の `probe`）」「作業 `fix-push` への設計 PR のブランチの受け渡し」のとおりにする。作業 `fix-push` の説明には、取り込まずに終えるとき、原因を `held_commits` にし、設計書の「停止の結果に載せる値」のうち worker が載せる値を `outputs.held` に載せる指示を足す（宣言とスキーマは Task 4）。`checked_at` の単体テストは、設計の検査の既存のテストのファイル `test_design_check.py` に足す（検査の対象を集める処理のテストが同じファイルにあるため）
 - **満たす受け入れ条件:** 4987:1・4987:2・4987:4
 - **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・4、「二参照の push の拒否」「設計の検査の使い回し」「処理の流れの 9」「決定 1 の代償」）→ 通す最小の実装（Task 1 のテストも通る）→ 整理。受け入れ条件 4 は、既存の `design_pr_review` の 8 件のテストを変えずに通すことでも確かめる
 
 ### Task 4: スプリントブランチにだけあるコミットで止まった工程を、利用者の回答で続ける
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/recover.py`・`plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/contracts/schemas/io/progress.args.schema.json`・`plugins/ndf/contracts/schemas/io/progress.result.schema.json`・`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`・`plugins/ndf/tests/progress/test_recover.py`
-- **変更内容:** 設計書の「処理の流れ」の「止まった工程を続ける入口」から「スプリントブランチを戻す操作」までのとおりにする。停止の値は止まった工程の失敗の事象から読み、`recover` は記録した値だけで操作する。`exclude` は退避用のコミットを退避先へ送る。参照文書は、2 つの質問（区分 `ndf-ask:redline:P4` と `ndf-ask:redline:C4`）と回答ごとのコマンド、断られたときの扱いを書く
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/recover.py`・`plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/contracts/schemas/io/progress.args.schema.json`・`plugins/ndf/contracts/schemas/io/progress.result.schema.json`・`plugins/ndf/contracts/schemas/result.schema.json`・`plugins/ndf/contracts/causes/held_commits.json`・`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`・`plugins/ndf/tests/progress/test_recover.py`
+- **変更内容:** 設計書の「処理の流れ」の「止まった工程を続ける入口」から「スプリントブランチを戻す操作」までのとおりにする。原因 `held_commits` を宣言し、共通の結果のスキーマに `outputs.held` を足す。worker の結果からプランの結果・工程の失敗の事象・`metrics.recovery` まで値を構造化したまま渡し、`recover` は記録した値だけで操作する。`include`・`exclude` は質問の記録（レーンでは回答の記録）を確かめてから記録し、操作の前の確かめを初回も再開も同じ順に行う。`exclude` は退避用のコミットを宛先の URL へ送る。参照文書は、2 つの質問（区分 `ndf-ask:redline:P4` と `ndf-ask:redline:C4`）と回答ごとのコマンド、人のいない実行での続け方、断られたときの扱いを書く
 - **満たす受け入れ条件:** 無し（決定 1 の並べ替えで生じる停止を、利用者の承認を経て続けるための作業）
-- **進め方:** 失敗するテスト（設計書のテスト設計の「スプリントブランチにだけあるコミットでの停止」）→ 通す最小の実装 → 整理。テストは一時ディレクトリの bare リポジトリをリモートにし、ネットワークに出ない
+- **進め方:** 失敗するテスト（設計書のテスト設計の「スプリントブランチにだけあるコミットでの停止」の 2 行。値の受け渡しは、実際の worker の結果の JSON をスキーマの検証からプランの結果・事象・`metrics.recovery` まで通す）→ 通す最小の実装 → 整理。テストは一時ディレクトリの bare リポジトリをリモートにし、ネットワークに出ない
 
 ## レビューの単位
 
-分け方の理由: 見込みの差分は合わせて約 840 行で、1,000 行を下回る。ただし 1 単位の目安の 400 行を超えるので、互いに依存しない 2 つの決定で分ける。Task 1 の再現テストは、それを通す並べ替え（Task 3）と同じ単位にする。Task 4 も同じ単位に入れる。Task 4 が読む失敗の原因 `held_commits` と参照文書の置き場所は Task 3 が作り、分けると、Task 3 だけが入った間は、止まった工程を続ける入口が無いまま止まりうるためである。そのため、この単位は 1 単位の目安の 400 行を超える。
+分け方の理由: 見込みの差分は合わせて約 920 行で、1,000 行を下回る。ただし 1 単位の目安の 400 行を超えるので、互いに依存しない 2 つの決定で分ける。Task 1 の再現テストは、それを通す並べ替え（Task 3）と同じ単位にする。Task 4 も同じ単位に入れる。Task 3 の worker が出す失敗の原因 `held_commits` と `outputs.held` を、Task 4 が宣言して受ける。分けると、Task 3 だけが入った間は、worker の結果がスキーマの検証で拒まれるか、止まった工程を続ける入口が無いまま止まるためである。そのため、この単位は 1 単位の目安の 400 行を超える。
 
 順番は次のとおりである。
 
@@ -83,7 +83,7 @@
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 再レビューが返せなかった理由 | Task 2 | 4987:3 | 230 | 2 | 設計 PR を別のブランチから出す（#4912。同じ test_sprint_templates.py に、工程「ドキュメントレビュー」のテストを足す） | 7 |  |
-| 直した head を再レビューする | Task 1・3・4 | 4987:1・4987:2・4987:4 | 610 | 3 | 設計 PR を別のブランチから出す（#4912。増やす push-fixed が #4912 の共通のステップ push-design を使い、design_branch を #4912 が新設する _fill_pr_branch で組む。同じテンプレートのファイルも触る）、再レビューが返せなかった理由（同じ test_sprint_templates.py にテストを足す。並べ替えた後に再レビューが対象を返せないときの停止の理由を、先に入れておく） | 10 |  |
+| 直した head を再レビューする | Task 1・3・4 | 4987:1・4987:2・4987:4 | 690 | 3 | 設計 PR を別のブランチから出す（#4912。増やす push-fixed が #4912 の共通のステップ push-design を使い、design_branch を #4912 が新設する _fill_pr_branch で組む。同じテンプレートのファイルも触る）、再レビューが返せなかった理由（同じ test_sprint_templates.py にテストを足す。並べ替えた後に再レビューが対象を返せないときの停止の理由を、先に入れておく） | 10 |  |
 
 ## 並列と直列
 

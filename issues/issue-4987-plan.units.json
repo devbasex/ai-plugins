@@ -56,10 +56,12 @@
         "plugins/ndf/src/ndf/progress/run_failed.py",
         "plugins/ndf/contracts/schemas/io/progress.args.schema.json",
         "plugins/ndf/contracts/schemas/io/progress.result.schema.json",
+        "plugins/ndf/contracts/schemas/result.schema.json",
+        "plugins/ndf/contracts/causes/held_commits.json",
         "plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md",
         "plugins/ndf/tests/progress/test_recover.py"
       ],
-      "lines": 250,
+      "lines": 330,
       "criteria": [],
       "after": ["T3"]
     }
