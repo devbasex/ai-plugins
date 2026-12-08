@@ -334,7 +334,9 @@ def _design_rows(
     tree: Tree, listing: Mapping[str, Optional[tuple[str, str, str]]], issues: Sequence[int]
 ) -> dict[int, list[tuple[str, Optional[int]]]]:
     """課題ごとの、名前の番号にその課題を持つ設計書の「設計の結果」の（扱い, 統合先）。設計書のパスの順に並ぶ。"""
-    named = {path: issue_paths.design_only_issues(path) & set(issues) for path in design_paths(sorted(listing), issues)}
+    wanted = set(issues)
+    found = {path: issue_paths.design_only_issues(path) & wanted for path in sorted(listing)}
+    named = {path: hits for path, hits in found.items() if hits}
     texts = tree.read_all(list(named), listing)
     rows: dict[int, list[tuple[str, Optional[int]]]] = {}
     for path, text in texts.items():
