@@ -45,8 +45,8 @@ KINDS = {suffix: suffix.removeprefix("-") for suffix in (REQUIREMENTS_SUFFIX, DE
 
 @cache
 def _new_shape() -> re.Pattern[str]:
-    """新しい形 `issues/<Issue のディレクトリ>/<名前>`（第 1 グループがディレクトリの名前）。"""
-    return re.compile(f"{re.escape(folder())}/({NAME})/{NAME}")
+    """新しい形 `issues/<Issue のディレクトリ>/<名前>`（第 1 グループがディレクトリの番号の並び）。"""
+    return re.compile(f"{re.escape(folder())}/({NUMBER_SEQUENCE})/{NAME}")
 
 
 @cache
@@ -90,8 +90,7 @@ def issue_dir_numbers(name: str) -> frozenset[int]:
 
 def dir_numbers(path: str) -> frozenset[int]:
     """パスが `issues/<Issue のディレクトリ>/<名前>` なら番号の集合、違えば空集合。Issue 123 は `issues/1234/` に当たらない。"""
-    m = _new_shape().fullmatch(path)
-    return issue_dir_numbers(m.group(1)) if m else frozenset()
+    return name_numbers(_new_shape(), path)
 
 
 def holding_numbers(path: str) -> frozenset[int]:
