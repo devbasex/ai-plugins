@@ -276,16 +276,24 @@ def _left_reason(item: dict[str, Any]) -> Optional[str]:
 
 def migration_rows(got: dict[str, Any]) -> MigrationRows:
     """`migrate --dry-run` の結果を、再開のエントリポイントが次の手を決める分類にする。"""
-    items = got["items"] if "items" in got else []
-    left = [i for i in items if i["category"] == "left"]
-    held = {issues_refs.WITH_SETTINGS, _AWAITING, issues_refs.SETTINGS_UNAPPROVED}
-    return MigrationRows(
-        [i for i in items if i["category"] == "moved"],
-        [i for i in left if _left_reason(i) == _AWAITING],
-        [i for i in left if _left_reason(i) not in held],
-        any(_left_reason(i) == issues_refs.WITH_SETTINGS for i in left),
-        [i for i in left if _left_reason(i) == issues_refs.SETTINGS_UNAPPROVED],
-    )
+    rows = MigrationRows([], [], [], False, [])
+    with_settings = False
+    for item in got["items"] if "items" in got else []:
+        if item["category"] == "moved":
+            rows.ready.append(item)
+            continue
+        if item["category"] != "left":
+            continue
+        reason = _left_reason(item)
+        if reason == issues_refs.WITH_SETTINGS:
+            with_settings = True
+        elif reason == _AWAITING:
+            rows.awaiting.append(item)
+        elif reason == issues_refs.SETTINGS_UNAPPROVED:
+            rows.settings_awaiting.append(item)
+        else:
+            rows.blocked.append(item)
+    return rows._replace(with_settings=with_settings)
 
 
 def left_items(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
