@@ -45,7 +45,7 @@
 | `progress/records.py` | `sync_records`・`_targets`・`pr_section`・`pr_tables`・`failure_summary` で Issue の分をチケット記録へ書き分ける | 工程の記録 |
 | `progress/issue_values.py`・`progress/invoke.py`・`progress/run.py`・`progress/command.py`・`progress/units_invoke.py`・`contracts/workflow/context.schema.json` | 差し込みに Redmine の題と参照・URL の行を渡す。`representative`・`work_branch_error` を新設する | 工程の差し込みとコピー |
 | `core/plan/cli.py`・`progress/units_criteria.py`・`domains/loop/acceptance.py`・`domains/loop/acceptance_release.py`・`domains/release/acceptance_prune.py`・`domains/materials/cli.py` | 確認の表をチケット記録で読み書きし、`redmine` では確認の表を GitHub の Issue のコメントへ退避しない | 受け入れ条件の確認 |
-| `domains/records/cli.py`・`domains/records/close_release.py`・`domains/records/cleanup_stage.py`・`domains/release/record_read.py` | 完了の判定の入力の取り方を替え、クローズの代わりに反映の文面で `gate` にする | 完了の判定 |
+| `domains/records/cli.py`・`domains/records/close_release.py`・`domains/records/cleanup_stage.py`・`domains/release/record_read.py`・`core/release_record.py`・`domains/release/record.py`・`domains/release/record_unversioned.py` | 完了の判定の入力の取り方を替え、クローズの代わりに反映の文面で `gate` にする。リリース記録に管理先の識別を書き、`close-release` が番号を読む前に照合する | 完了の判定 |
 | `core/issue_docs.py`・`core/requirements_decide.py`・`core/requirements_docs.py`・`core/requirements_history.py`・`domains/records/requirements_cmd.py` | 「元の Issue」の行の URL を管理先の URL と突き合わせる | 要求仕様書の読み取り |
 | `core/run_trailer_decide.py`・`core/worker.py`・`contracts/worker/kinds.json`・`contracts/templates/pr.json`・`domains/release/acceptance_record.py` | 参照を `redmine#<番号>` で書き、読み戻す | Pull Request とコミットの参照 |
 | `progress/units_guard.py`・`progress/units_cli.py`・`domains/worktree/merged_decide.py`・`domains/worktree/cleanup.py`・`domains/release/process_pulls.py`・`progress/gate/finishing.py` | `feature/<番号>-<要約>` を工程のブランチと見分ける | 作業ブランチの判定と作業場所の用意の検査 |
@@ -176,7 +176,7 @@
 
 ### Task 15: 完了の判定を反映の文面にする
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/close_ticket.py`・`plugins/ndf/src/ndf/domains/records/cli.py`・`plugins/ndf/src/ndf/domains/records/close_release.py`・`plugins/ndf/src/ndf/domains/records/cleanup_stage.py`・`plugins/ndf/src/ndf/domains/release/record_read.py`・`plugins/ndf/src/ndf/domains/backlog/tickets_cli.py`・`plugins/ndf/tests/domains/records/test_close_redmine.py`・`plugins/ndf/tests/domains/backlog/test_issues_redmine.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/close_ticket.py`・`plugins/ndf/src/ndf/domains/records/cli.py`・`plugins/ndf/src/ndf/domains/records/close_release.py`・`plugins/ndf/src/ndf/domains/records/cleanup_stage.py`・`plugins/ndf/src/ndf/domains/release/record_read.py`・`plugins/ndf/src/ndf/core/release_record.py`・`plugins/ndf/src/ndf/domains/release/record.py`・`plugins/ndf/src/ndf/domains/release/record_unversioned.py`・`plugins/ndf/src/ndf/domains/backlog/tickets_cli.py`・`plugins/ndf/tests/domains/records/test_close_redmine.py`・`plugins/ndf/tests/domains/backlog/test_issues_redmine.py`
 - **変更内容:** 詳細設計書の「完了の判定」と、「`ndf issues`」の `cmd_merge`・`cmd_done` のとおり
 - **満たす受け入れ条件:** 5418:2・5418:4
 - **進め方:** 失敗するテスト（設計書のテスト設計の「2・I1」「4」「決定 6（まとめ用のチケット）」「決定 5（保持）」「対応の記録が無いリリース」）→ 最小の実装 → 整理

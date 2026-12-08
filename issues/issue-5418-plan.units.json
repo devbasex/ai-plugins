@@ -322,7 +322,10 @@
         "plugins/ndf/src/ndf/domains/release/record_read.py",
         "plugins/ndf/src/ndf/domains/backlog/tickets_cli.py",
         "plugins/ndf/tests/domains/records/test_close_redmine.py",
-        "plugins/ndf/tests/domains/backlog/test_issues_redmine.py"
+        "plugins/ndf/tests/domains/backlog/test_issues_redmine.py",
+        "plugins/ndf/src/ndf/core/release_record.py",
+        "plugins/ndf/src/ndf/domains/release/record.py",
+        "plugins/ndf/src/ndf/domains/release/record_unversioned.py"
       ],
       "lines": 750,
       "criteria": [

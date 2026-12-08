@@ -62,7 +62,7 @@ skills/           development-workflow/references/redmine.md*
 | 工程の記録 | `progress/records.py`（`sync_records`・`_targets`・`pr_section`・`pr_tables`・`failure_summary`） |
 | 工程の差し込みとコピー | `progress/issue_values.py`（`issue_values`・`requirements_refs`・`representative` 新・`work_branch_error` 新）、`progress/invoke.py`（`_prepared`・`plan_failure`）、`progress/run.py`（`_prepare` の移動・`_resume`・`launch_worker`・出力の検査）、`progress/command.py`（`_cmd_new`・`_prepare_new`）、`progress/units_invoke.py`（単位の値の組み立て）、`contracts/workflow/context.schema.json` |
 | 受け入れ条件の確認 | `core/plan/cli.py`（`_criteria_counts`）、`progress/units_criteria.py`、`domains/loop/acceptance.py`、`domains/loop/acceptance_release.py`（`prune`）、`domains/release/acceptance_prune.py`（`prune_one`）、`domains/materials/cli.py`（`_body_reader`） |
-| 完了の判定 | `domains/records/cli.py`（`_close_check`）、`domains/records/close_release.py`、`domains/records/cleanup_stage.py`、`domains/release/record_read.py` |
+| 完了の判定 | `domains/records/cli.py`（`_close_check`）、`domains/records/close_release.py`、`domains/records/cleanup_stage.py`、`domains/release/record_read.py`、`core/release_record.py`（`Record`・`as_json`・`parse_record_json`）、`domains/release/record.py`、`domains/release/record_unversioned.py` |
 | 要求仕様書の読み取り | `core/issue_docs.py`（`origin_issues`）、`core/requirements_decide.py`（`parse_doc`）、`core/requirements_docs.py`、`core/requirements_history.py`、`domains/records/requirements_cmd.py` |
 | Pull Request とコミットの参照 | `core/run_trailer_decide.py`、`core/worker.py`、`contracts/worker/kinds.json`、`contracts/templates/pr.json`、`domains/release/acceptance_record.py`（`referenced_issues`） |
 | 作業ブランチの判定 | `progress/units_guard.py`、`progress/units_cli.py`、`domains/worktree/merged_decide.py`、`domains/worktree/cleanup.py`、`domains/release/process_pulls.py`、`progress/gate/finishing.py`（`_read_stage_output`） |
@@ -562,6 +562,16 @@ skills/           development-workflow/references/redmine.md*
 | `record_cleanup_stage` | `domains/records/cleanup_stage.py` | 変更 | `(hub, prs, cwd) -> list[dict]` | `redmine` は PR の本文の `Refs` の行から対象を取る |
 | `item_name` | 同上 | 変更 | `(item, kind: str) -> str` | 番号を管理先の形で書く |
 | 本文から対象を集める関数 | `domains/release/record_read.py` | 変更 | `closing_keyword_issues` の代わりに管理先で読み方を選ぶ | `redmine` は `refs_in` を使う |
+| `Record`・`as_json`・`parse_record_json` | `core/release_record.py` | 変更 | `Record` の末尾に `tracker: Optional[str] = None` を足す | リリース記録に管理先の識別を書き、読み戻す |
+| リリース記録の組み立て | `domains/release/record.py`（`made`・`by_unit`）・`domains/release/record_unversioned.py`（2 か所の `Record(…)`） | 変更 | 今と同じ | `tracker.load(main)` の `identity` を `tracker` に入れる |
+| `close_release`（記録の照合） | `domains/records/close_release.py` | 変更 | 今と同じ | 記録を選んだ後、番号を読む前に `require_same` を呼ぶ |
+
+リリース記録の管理先の識別は次のように扱う。設計書の「管理先の切り替え」の表を、リリース記録にも当てるためである。
+
+- 永続化の形: `as_json` は `tracker` が `None` でなければキー `tracker` を書く。`parse_record_json` は、キーが無ければ `tracker=None` で読む。キーがあって空でない文字列でなければ、形が違う記録として `None` を返す。`tracker` があることだけを理由に、記録を古い形として拒まない
+- 書き手: リリース記録を作る 2 つのモジュールが、記録を作る時点の `identity(kind, url)` を書く。GitHub のリポジトリでも `github` を書く
+- 照合の箇所: `close-release` は、`--release`・`--version`・`--unit` で記録を 1 件選んだ後、`included` と対応の記録の Issue の番号を読む前に `require_same(tracker, record.tracker, numbers)` を呼ぶ。食い違えば、状態ファイルも質問も作らずに `refused` で止まる。`tracker` の無い記録は、今の設定が `redmine` のときだけ止まる（設計書の表のとおり）
+- `redmine` 以外の経路も同じ照合を通る。`github` の設定で `tracker: github` の記録と `tracker` の無い記録は、今と同じに判定する
 
 - `close_one`・`close_many`
   - 事前条件: `--machine` がある。設計書の「`close-check` は今と同じ」に対して、質問を残す実行を指す引数を `redmine` でだけ足す
@@ -604,6 +614,8 @@ SHA-256 は、管理先の行・`まとめ:`・`反映済み:` の行を除い�
 | `close_many` | 2 件を 1 つの質問にする | 0 件・まとめ用の 3 分岐 | 状態ファイルと GitHub の書き込みが無い |
 | `record_cleanup_stage` | `Refs redmine#12` の記録に時刻 | 行が無い PR | 同じ番号の Issue を読まない |
 | 本文から対象を集める関数 | 信用する本文の `Refs` | 信用しない本文は数えない | closing keywords は読まない |
+| `as_json`・`parse_record_json` | `tracker` を書いて読み戻す | `tracker` の無い記録は `None` で読める | `tracker` が空の文字列・文字列でない |
+| `close_release`（記録の照合） | 同じ識別の記録で判定する | `tracker` の無い記録 × `github` は今と同じ | Redmine の URL だけが違う記録・`tracker` の無い記録 × `redmine` は番号を読む前に止まる |
 
 ## 要求仕様書の読み取り
 
