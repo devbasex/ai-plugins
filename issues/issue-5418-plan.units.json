@@ -152,7 +152,7 @@
         "plugins/ndf/contracts/schemas/io/progress.args.schema.json",
         "plugins/ndf/tests/progress/test_run.py"
       ],
-      "lines": 420,
+      "lines": 460,
       "criteria": [
         "5418:1",
         "5418:4",
@@ -160,7 +160,8 @@
         "5418:17"
       ],
       "after": [
-        "T5"
+        "T5",
+        "T13"
       ]
     },
     {
@@ -185,7 +186,8 @@
         "5418:9"
       ],
       "after": [
-        "T5"
+        "T5",
+        "T13"
       ]
     },
     {
@@ -257,9 +259,15 @@
         "plugins/ndf/src/ndf/core/requirements_decide.py",
         "plugins/ndf/src/ndf/core/run_trailer_decide.py",
         "plugins/ndf/src/ndf/core/worker.py",
-        "plugins/ndf/tests/core/test_issue_docs.py"
+        "plugins/ndf/tests/core/test_issue_docs.py",
+        "plugins/ndf/src/ndf/progress/issue_values.py",
+        "plugins/ndf/src/ndf/domains/records/requirements_cmd.py",
+        "plugins/ndf/src/ndf/domains/release/acceptance_record.py",
+        "plugins/ndf/contracts/templates/pr.json",
+        "plugins/ndf/contracts/templates/params.json",
+        "plugins/ndf/contracts/schemas/io/worker.args.schema.json"
       ],
-      "lines": 200,
+      "lines": 340,
       "criteria": [
         "5418:21"
       ],
@@ -282,9 +290,11 @@
         "plugins/ndf/contracts/data/ndf-common-principles.md",
         "docs/glossary/glossary.json",
         "docs/glossary.md",
-        "docs/glossary/ndf-workflow.md"
+        "docs/glossary/ndf-workflow.md",
+        "plugins/ndf/skills/pr/SKILL.md",
+        "plugins/ndf/skills/merged/SKILL.md"
       ],
-      "lines": 340,
+      "lines": 360,
       "criteria": [
         "5418:15",
         "5418:18"
@@ -408,6 +418,10 @@
         {
           "unit": "本文の NDF のセクション",
           "reason": "進捗記録を body_store で本文の NDF のセクションに書く"
+        },
+        {
+          "unit": "GitHub への参照",
+          "reason": "requirements_refs と ticket_ref_hits を使い、同じ issue_values.py を後から触る"
         }
       ]
     },
@@ -420,6 +434,10 @@
         {
           "unit": "本文の NDF のセクション",
           "reason": "確認の表とクリーンアップの記録を body_store で書き、クローズを write.set_status で送る"
+        },
+        {
+          "unit": "GitHub への参照",
+          "reason": "referenced_issues の prefix を使い、同じ acceptance_record.py を後から触る"
         }
       ]
     },
