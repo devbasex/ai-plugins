@@ -95,6 +95,11 @@
           "unit": "必須のチェックの並びを待つコミットの設定から読む",
           "issue": 5041,
           "reason": "テストのチェックを決める処理は、#5041 が足す --required-key の経路と、HeadReader が SHA ごとに覚えた設定（_project_at）の上に載る。同じ ci_cli.py の HeadReader・_watch も触る"
+        },
+        {
+          "unit": "必須のチェックが現れないときに衝突を読む",
+          "issue": 4604,
+          "reason": "どちらも adapters/ci.py の Classifier.cause を変える。#4604 が missing の読み分けを足した後に、#4605 がテストのチェックの分類を足す"
         }
       ]
     }
