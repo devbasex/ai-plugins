@@ -232,7 +232,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `pending_review` | `records/reading.py` | 変更 | `pending_review(rows: Iterable[Mapping[str, Any]], repo: str, branch: str, pr: int, gate: str) -> Optional[Mapping[str, Any]]` | リポジトリ・ブランチ・PR の番号・ゲートが同じ、解消していない再レビュー待ちの行を返す |
 | `open_review_again` | `gate.py` | 変更 | 変えない | 決定 3 の手順 1〜6 を順に行う。`--gate design` のときだけ手順 2・3・3a・3b・4・5 を通る |
 | `_resume_fix` | `gate.py` | 新設 | `_resume_fix(run: Run) -> Optional[Mapping[str, Any]]` | 手順 2 の例外の 2 つ（コミットの前・インデックスの前に止まった回）と手順 3 の行の補完を行い、使う行を返す。行があっても、行のコミットが手元に無ければ bundle から取り込んでから返す |
-| `_send_row` | `gate.py` | 新設 | `_send_row(run: Run, row: Mapping[str, Any]) -> Mapping[str, Any]` | 手順 3b と 4。最初に宛先ごとのリモートの先頭を 1 回だけ取得し、記録の `head` が PR の head のブランチの取得した先頭の祖先か同じかを確かめる。以後の判定・マージ・push の期待値（`--force-with-lease=<git ref>:<取得した SHA>`）は、すべて取得した SHA を使い、先頭を取り直さない。スプリントブランチだけへ送るときは、push の直前に PR のブランチの先頭を照会し、取得した SHA と違えば送らずに止める。外れていれば、何も送らずに記録へ `withdrawn` を書き、行を取り消して `precondition` で止める。宛先ごとにリモートの先頭を取り直し、宛先の表のとおりに送る。マージで行のコミットが変われば、書き換えた行を返す |
+| `_send_row` | `gate.py` | 新設 | `_send_row(run: Run, row: Mapping[str, Any]) -> Mapping[str, Any]` | 手順 3b と 4 を、次の順に行う。(1) 宛先ごとのリモートの先頭を 1 回だけ取得する。(2) 記録の `head` が、取得した PR の head のブランチの先頭の祖先か同じかを確かめる。含まれなければ、何も送らずに記録へ `withdrawn` を書き、行を取り消して `precondition` で止める。(3) 手順 3b で取得した先頭で、宛先の表のとおりに送る。判定・マージの起点・push の期待値（`--force-with-lease=<git ref>:<取得した SHA>`）は、すべて (1) の SHA を使い、先頭を取り直さない。(4) スプリントブランチだけへ送るときは、push の直前に PR のブランチの先頭を照会する。(1) の SHA と違えば、送らずに、行と bundle を残して `precondition` で止める。行は取り消さず、`withdrawn` も書かない。次の `retry` が (1) から取り直す。マージで行のコミットが変われば、書き換えた行を返す |
 | `_align_local` | `gate.py` | 新設 | `_align_local(run: Run) -> None` | 手順 5。手元の HEAD が PR の今の head の祖先なら、`git merge --ff-only --no-overwrite-ignore` で fast-forward する。無視対象のファイルとぶつかれば、ファイルを残して `precondition` で止める |
 | `own_fix` | `held_fix.py` | 新設 | `own_fix(g: git.Git, commit: str, rec: CheckRecord) -> bool` | 設計書の決定 3 の 4 点がすべて当たるかを返す。4 点は、(1) コミットメッセージの `NDF-Reading-Check: <確認の id>` の行の id が `rec` の確認の id と同じ、(2) `rec` のゲートが `design`、(3) コミットの親が `rec` の PR の head、(4) コミットが変えたパスがすべて `rec` の直してよいファイルの一覧の中にある、である |
 | `fix_index` | `held_fix.py` | 新設 | `fix_index(g: git.Git, scratch: Path, paths: Sequence[str], old_index: Sequence[str]) -> bool` | `index_locked` の下で、候補のパスのインデックスを 1 つずつ HEAD と `old_index`（記録の `index`）に照合する。`old_index` と同じパスがあれば、そのパスのインデックスだけを HEAD にそろえて真を返す。すべてのパスのインデックスがすでに HEAD と同じなら、何も変えずに偽を返す。どちらとも違うパスがあれば、利用者がステージした版として何も変えずに `IndexMoved` を上げる（照合と更新の手順は `advance` と同じ） |
@@ -247,10 +247,10 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | --- | --- | --- | --- | --- | --- | --- |
 | `open_review_again` | 手順 2 の 2 つの例外に当たらない変更がある | 利用者の変更・範囲の外の変更 | `dirty_files` | 決定 2 の参照を載せて `precondition` | `precondition` | 片付けて `retry` |
 | `open_review_again` | 手順 3a の積まれたコミット | 利用者のコミット | `git rev-list <行のコミット>..HEAD` と PR の head の比較 | 作業場所を動かさずに `precondition`（決定 3 の停止の手順の文を載せる） | `precondition` | 利用者が送るか外してから `retry` |
-| `_send_row` | 行の元の PR の head が、PR の今の先頭の祖先でない | 利用者が PR の履歴を差し替えた | `git merge-base --is-ancestor <記録の head> <取り直した先頭>` | 何も送らず、記録に `withdrawn` を書いて行を取り消す。bundle と記録は消さない | `precondition`（PR の履歴が差し替えられたので直しを送らなかったこと、次の `retry` は今の head を読み直すこと） | `retry` で行の無い確認として続ける。bundle は後片付けで扱う |
+| `_send_row` | 行の元の PR の head が、PR の今の先頭の祖先でない | 利用者が PR の履歴を差し替えた | `git merge-base --is-ancestor <記録の head> <手順 3b で取得した先頭>` | 何も送らず、記録に `withdrawn` を書いて行を取り消す。bundle と記録は消さない | `precondition`（PR の履歴が差し替えられたので直しを送らなかったこと、次の `retry` は今の head を読み直すこと） | `retry` で行の無い確認として続ける。bundle は後片付けで扱う |
 | `_align_local` | fast-forward が無視対象のファイルを上書きする | 作業場所の無視対象のファイルと同じパスを PR の head が追跡している | `git merge --ff-only --no-overwrite-ignore` の終了コード | ファイルを残し、作業場所を動かさずに止める | `precondition`（ぶつかったパス） | 利用者がファイルを移してから `retry` |
 | `_send_row` | マージが衝突する | PR のブランチの側が進んだ | `merge_detached` が None | 一時の作業場所を消し、行と bundle を残して `precondition`（決定 3 の停止の手順の文を載せる） | `precondition` | 利用者が解いて送ってから `retry` |
-| `_send_row` | 送れない | 取得した後に宛先が進んだか差し替えられた（期待値の不一致）・スプリントブランチだけへ送る前の照会で PR の先頭が変わっていた | git の終了コード・直前の照会 | 行と bundle を残して `precondition` | `precondition` | `retry` で取り直す |
+| `_send_row` | 送れない | 取得した後に宛先が進んだか差し替えられた（期待値の不一致）・スプリントブランチだけへ送る前の照会で PR の先頭が変わっていた | git の終了コード・直前の照会 | 行と bundle を残して `precondition`。行は取り消さず、`withdrawn` も書かない | `precondition` | `retry` で手順 3b から取り直す |
 | `fetch_bundle` | 一時的に確かめられない（`unavailable`） | マージ先の取得の失敗（通信・認証）・git の起動の失敗 | `git fetch` の終了コード | 行も bundle も消さず、補完もしない | `_resume_fix` が `transient` で止める。停止の理由に、打ち直せば続けられること | 原因が除かれた後に `retry` |
 | `fetch_bundle` | 前提のコミットが手元にそろわない（`unavailable`） | 浅い clone・前提のコミットの取得の失敗 | ヘッダの前提と `git cat-file -e` | 行も bundle も消さない | `_resume_fix` が `transient` で止める | 履歴を取得できるようになってから `retry` |
 | `fetch_bundle` | 失われた（`lost`） | bundle のファイルが無い・ヘッダを読めない・前提がすべて手元にそろった後も `git bundle verify` が通らない（bundle が壊れた） | ファイルの有無・ヘッダの形・`git bundle verify` の終了コード | 取り込まない | 下の分岐の表の扱い | — |
@@ -259,7 +259,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 
 ### 分岐の条件と結果
 
-`_send_row` は宛先ごとに、設計書の決定 3 の宛先の表を上の行から当てる。判定に使う値は、宛先のリモートの先頭（取り直した値）・行のコミット・PR の今の head の 3 つである。どの行に当たるかは、`git merge-base --is-ancestor` の 2 回の問いで決まる。問いは、先頭が行のコミットを含むかと、先頭が行のコミットの祖先かである。
+`_send_row` は宛先ごとに、設計書の決定 3 の宛先の表を上の行から当てる。判定に使う値は、宛先のリモートの先頭（手順 3b で 1 回だけ取得した値）・行のコミット・PR の head（同じく手順 3b で取得した値）の 3 つである。どの行に当たるかは、`git merge-base --is-ancestor` の 2 回の問いで決まる。問いは、先頭が行のコミットを含むかと、先頭が行のコミットの祖先かである。
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
@@ -299,13 +299,13 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 
 1 の置き換えの前に止まって一時の名前のファイルが残ったときは、次の `replace_bundle` が書き直す。行を先に書いて bundle を後にする順にすると、行がマージのコミットを指すのに bundle が元のコミットのままの状態が生まれる。作業場所を作り直すと、行のコミットをどこからも取り込めなくなる。
 
-- 繰り返しの終わる条件: 宛先は多くて 2 つ（PR のブランチとスプリントブランチ）で、宛先ごとに 1 回だけ取り直す。取り直した後にまた進んでいれば止める（上の異常系の表）
+- 繰り返しの終わる条件: 宛先は多くて 2 つ（PR のブランチとスプリントブランチ）で、先頭は手順 3b で 1 回だけ取得する。取得した後に進んだか差し替えられていれば、期待値か直前の照会で止める（上の異常系の表）
 
 ### 並行と排他
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| `retry` の取り込みと、直す担当・利用者の push | リモートの 2 つの git ref | 宛先ごとに先頭を取り直してから送り、拒まれたら止める（取り直しを繰り返さない） | 送った後に止まっても、次の `retry` が表の 1 行目（すべての宛先が含む）で送らずに進む |
+| `retry` の取り込みと、直す担当・利用者の push | リモートの 2 つの git ref | 手順 3b で 1 回だけ取得した先頭を期待値にして送り、拒まれたら止める（同じ起動の中で取り直さない） | 送った後に止まっても、次の `retry` が表の 1 行目（すべての宛先が含む）で送らずに進む |
 | 一時の作業場所 | `.git/worktrees` | 保存先の下の確認の id ごとの名前にする | 消す前に止まったら、次の `merge_detached` が同じ名前の残りを `git worktree remove` してから作る |
 
 ### 既存の部品の再利用

@@ -68,14 +68,14 @@
 ### Task 6: やり直しで、宛先へ行のコミットを送り、手元をそろえる
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`・`plugins/ndf/src/ndf/domains/docrebuild/gate.py`・`plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`
-- **変更内容:** 詳細設計の「やり直しでの取り込み」のうち、決定 3 の手順 3b・4・5 を置く。`_send_row` は、行の元の PR の head が PR の今の先頭の祖先でなければ、何も送らずに行を取り下げて止まる。続けて宛先ごとにリモートの先頭を取り直して宛先の表のとおりに送り、分岐したときは一時の作業場所でマージし（`merge_detached`）、bundle を先に置き換えてから（`replace_bundle`）マージのコミットの行を書き足す。`_align_local` が手元の HEAD を PR の head まで `--no-overwrite-ignore` を付けて fast-forward する
+- **変更内容:** 詳細設計の「やり直しでの取り込み」のうち、決定 3 の手順 3b・4・5 を置く。`_send_row` は、宛先ごとのリモートの先頭を 1 回だけ取得し、その SHA を判定・マージの起点・push の期待値（`--force-with-lease`）に共用する。先頭を取り直さない。取得した PR の先頭に行の元の PR の head（記録の `head`）が含まれなければ、何も送らずに行を取り下げて（`withdrawn`）止まる。含まれれば、宛先の表のとおりに送る。スプリントブランチだけへ送る直前の照会で PR の先頭が変わっていたときと、期待値で push が拒まれたときは、行と bundle を残して止まり、`retry` で取り直す（取り下げない）。分岐したときは一時の作業場所でマージし（`merge_detached`）、bundle を先に置き換えてから（`replace_bundle`）マージのコミットの行を書き足す。`_align_local` が手元の HEAD を PR の head まで `--no-overwrite-ignore` を付けて fast-forward する
 - **満たす受け入れ条件:** 5392:3
 - **進め方:** 失敗するテスト（設計書のテスト設計の決定 3（宛先）、決定 3（手元をそろえる））→ 通す最小の実装 → 整理
 
 ### Task 7: 再レビューの解消を `--reviewed` で受け、役目を終えた記録と bundle を消す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/stages.py`・`plugins/ndf/src/ndf/progress/folding.py`・`plugins/ndf/src/ndf/domains/docrebuild/gate.py`・`plugins/ndf/src/ndf/domains/worktree/merged.py`・`plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`・`plugins/ndf/tests/progress/test_reading_hold_retry.py`・`plugins/ndf/tests/domains/worktree/test_worktree_merged.py`
-- **変更内容:** 詳細設計の「再レビューの解消と消す時点」のとおりにする。次の `design-reading` の起動が、設計のレビューが読んだ head を `--reviewed` に持ち、行を `review_resolved` にする。確認の記録は、bundle も詳細のファイルも無いときだけ消し、どちらかがあれば残す（push の後の bundle は PR のマージまで残るので、ふつうは後片付けまで残る）。スプリントの後片付けが、PR のリモートに届いた bundle を消し、届いていない bundle は消さずに結果へ載せる。作業場所を消した後に、作業場所の無い詳細のファイルと bundle の無い確認の記録を消す（決定 4）。後片付けのテストは、`after_merge` の既存のテストのファイル `test_worktree_merged.py` に足す（承認資料のコピーの片付けのテストが同じファイルにあるため）
+- **変更内容:** 詳細設計の「再レビューの解消と消す時点」のとおりにする。次の `design-reading` の起動が、設計のレビューが読んだ head を `--reviewed` に持ち、行を `review_resolved` にする。確認の記録は、bundle も詳細のファイルも無いときだけ消し、どちらかがあれば残す（push の後の bundle は PR のマージまで残るので、ふつうは後片付けまで残る）。スプリントの後片付けが、bundle を消す。消すのは、記録の PR がマージ済みで、後片付けの時点で取得したマージ先のブランチが bundle のコミットを含むときだけである。PR の head のブランチに届いただけでは消さない（PR のブランチは書き換えや削除ができ、未マージの直しを復元する唯一のコピーを失うため）。届いていない bundle は消さずに結果へ載せる。作業場所を消した後に、作業場所の無い詳細のファイルと bundle の無い確認の記録を消す（決定 4）。後片付けのテストは、`after_merge` の既存のテストのファイル `test_worktree_merged.py` に足す（承認資料のコピーの片付けのテストが同じファイルにあるため）
 - **満たす受け入れ条件:** 5392:3
 - **進め方:** 失敗するテスト（設計書のテスト設計の 3 の次の起動が `--reviewed <コミット>` を持ち、欠けていた確かめの記録が埋まること、決定 4 の各時点）→ 通す最小の実装 → 整理
 
