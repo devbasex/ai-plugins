@@ -69,7 +69,7 @@ ndf/
 | `progress/model.py`・`progress/units_guard.py`・`domains/worktree/merged_decide.py`・`domains/worktree/cleanup.py` | 変更 | `sprint/` の直接の比較をやめ、`is_work_branch` に聞く | `core/tracker.py` | モジュール | 名前だけ（`startswith(sprint)` の箇所を置き換える） |
 | `domains/release/process_pulls.py` | 変更 | 各版の設定から `branch_prefix` も読み、工程の PR を判定する | — | モジュール | `classify_with_history`・`judge`（変更） |
 | `progress/command.py`・`progress/run.py`・`progress/records.py`・`progress/issue_values.py`・`progress/invoke.py`・`progress/units_criteria.py` | 変更 | チケットを指す書き方を受け、管理先の部品を通して読み書きする。子を起動する前にコピーを置く | `core/tracker.py`・`core/issue_body.py`・`domains/tickets/` | モジュール | `issue_values`・`issue_text`・`requirements_refs`（変更）、ほかは名前だけ |
-| `core/issue_docs.py`・`core/requirements_decide.py`・`core/run_trailer_decide.py`・`core/worker.py` | 変更 | `redmine#<番号>` を書いて読み、`#<番号>` だけの参照を止める | `core/tracker.py` | モジュール | `origin_issues`・`closing_commits`・`_cmd_closing`・`_closing_detail`・`run_lines`（変更）、`ticket_ref_hits`（新設） |
+| `core/issue_docs.py`・`core/requirements_decide.py`・`core/run_trailer_decide.py`・`core/worker.py` | 変更 | `redmine#<番号>` を書いて読み、`#<番号>` だけの参照を止める | `core/tracker.py` | モジュール | `origin_issues`・`closing_commits`・`_cmd_closing`・`_closing_detail`・`run_lines`・`parse_trailer`（変更）、`ticket_ref_hits`（新設） |
 | `domains/loop/acceptance.py`・`acceptance_release.py`・`domains/records/cli.py`・`close_release.py`・`cleanup_stage.py`・`domains/release/acceptance_prune.py`・`acceptance_record.py`・`record_read.py`・`domains/materials/cli.py` | 変更 | 判定の規則は変えず、入力の読み取りと書き込みを管理先の部品に替える | `core/tracker.py`・`domains/tickets/` | モジュール | `cleanup_stage.cleanup_tickets`（新設）、`acceptance_record.referenced_issues`（変更）、ほかは名前だけ |
 | `domains/crossreview/leftover.py`・`cli.py`・`cli_report.py` | 変更 | 起票先のインターフェースの Redmine の実装を使う。PR のコメントへは `redmine#<番号>` と公開できる理由だけを書き戻す | `core/tracker.py`・`domains/tickets/read.py`・`write.py` | `RedmineFiling` | `RedmineFiling.search`・`recent`・`issues`・`create`（新設）、`primary_of`（変更） |
 | `domains/backlog/issues_redmine.py` | 新設 | 棚卸しの読み書きを Redmine の語で行う | `domains/tickets/` | モジュール | `open_issues`・`closed_since`・`versions`・`issue`・`set_version`・`create_issue`・`parent_of`・`set_parent`・`close_with_comment`・`edit_body`・`resolve_version`・`UNSUPPORTED`（新設） |
@@ -707,7 +707,8 @@ ndf/
 | `ticket_ref_hits` | `core/worker.py` | 新設 | `(title: str, body: str, numbers: Collection[int]) -> tuple[str, ...]` | PR の題と本文の `#<番号>` だけの形と closing keywords を返す（題だけでも止める）。呼ぶのは `_cmd_closing`（`--title`・`--body-file` があるとき）と `progress/issue_values.issue_values`（`--pr-title`） |
 | `_cmd_closing` | `core/worker.py` | 変更 | 引数 `--ticket <番号>`（繰り返し可）・`--title <題>`・`--body-file <本文>` を足す | `redmine` で `--ticket` が無ければ `invalid` で止まる。`--ticket` の番号を `closing_commits` に渡し、`--title` か `--body-file` があれば `ticket_ref_hits` も当てる。`redmine` 以外では、足した引数が無ければ今のとおり |
 | `_closing_detail` | `core/worker.py` | 変更 | `(hits, prefix: str = "") -> str` | `prefix` が `redmine` なら `（redmine#番号）` の形へ直すよう案内する。空なら今のとおり `（#番号）` |
-| `run_lines` | `core/run_trailer_decide.py` | 変更 | 引数 `prefix: str = ""` を足す | 参照の行を `Refs {prefix}#<番号>` で書く。呼ぶ `progress/records.py` は `redmine` のとき `redmine` を渡す |
+| `run_lines` | `core/run_trailer_decide.py` | 変更 | 引数 `prefix: str = ""` を足す | PR の本文の「通した工程」の「対象の Issue」と「確認の表」の行で、番号を `{prefix}#<番号>` で書く（`redmine` では `対象の Issue: redmine#7 redmine#9`・`確認の表: redmine#7 <パス>`）。`Refs` の行は書かない。呼ぶ `progress/records.py` は `redmine` のとき `redmine` を渡す |
+| `parse_trailer` | `core/run_trailer_decide.py` | 変更 | `(body: str, prefix: str = "") -> Optional[Trailer]` | 「対象の Issue」と「確認の表」の番号を `prefix` から組んだ形（`_NUMBER`・`_TABLE` を `^{prefix}#([1-9][0-9]*)$`・`^{prefix}#([1-9][0-9]*) (\S+)$` にする）で読む。`prefix` が空なら今のとおり。呼ぶ `acceptance_record.py` は、`referenced_issues` と同じ `prefix` を渡す |
 | `referenced_issues` | `domains/release/acceptance_record.py` | 変更 | 引数 `prefix: str = ""` を足す | `_REFS` を `prefix` から組み、`redmine` では `Refs redmine#<番号>` の行だけを拾う（GitHub の closing keywords の番号は拾わない）。呼ぶ側は記録を作るリポジトリの `kind_of` で渡す |
 
 `worker.args.schema.json` の `closing-check` に、`--ticket`・`--title`・`--body-file` を足す。
@@ -739,7 +740,8 @@ ndf/
 | `ticket_ref_hits` | `redmine#123` だけなら空 | 本文とコミットが正しく題だけに `#123` | 題の `#123` で止まる |
 | `closing_commits` | `numbers` が空なら今のとおり | `redmine#123` のコミットは当たらない | `numbers=(123,)` で `（#123）` のコミットが当たる |
 | `_cmd_closing` | `redmine` で `--ticket 123 --title 題` を受ける | `github` で足した引数が無くても今のとおり | `redmine` で `--ticket` が無いと `invalid`。`--title` の `#123` で止まる |
-| `referenced_issues`・`run_lines` | `prefix="redmine"` で `Refs redmine#123` を書いて、読んで 123 を返す | `prefix` が空で今のとおり | `redmine` で `Refs #123` を拾わない |
+| `referenced_issues` | `prefix="redmine"` で `Refs redmine#123` を読んで 123 を返す | `prefix` が空で今のとおり | `redmine` で `Refs #123` を拾わない |
+| `run_lines`・`parse_trailer` | `prefix="redmine"` で書いた「対象の Issue」と「確認の表」の行を、同じ `prefix` で読むと番号とパスが戻る | `prefix` が空で今のとおり `#7` の形 | `prefix="redmine"` で書いた行に `#<番号>` だけの形が無い。`prefix="redmine"` で `対象の Issue: #7` の行を読むと None |
 | `pr.json` | `ref_prefix=redmine` で本文に `Refs redmine#123`、既存の PR の確かめも同じ形 | `ref_prefix` が空で今のとおり | 件名に `（#123）` を持つコミットから PR を作らない |
 | 参照の行（`requirements_decide`） | `url` を設定に置いたリポジトリで `redmine#123` と URL を書く | 設定に `url` を置かないリポジトリでは URL を書かない | — |
 

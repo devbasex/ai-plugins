@@ -335,8 +335,9 @@ URL は、スキーム・ホスト・ポート・ベースパス（接続先の�
 | --- | --- |
 | `pr.json` | 差し込みの値 `ref_prefix` を足す（`contracts/templates/params.json`。既定は空）。`ndf progress` は `redmine` のリポジトリで `redmine` を入れる。`Refs ${ref_prefix}#<番号>` を書き、同じ形で確かめる |
 | `requirements_refs` | 引数 `cfg: Optional[RedmineConfig] = None` を足す。呼ぶ `ndf records requirements pr-body` が `kind_of` を見て渡す |
-| `run_trailer_decide.run_lines` | 引数 `prefix: str = ""` を足す。呼ぶ `progress/records.py` が渡す |
 | `referenced_issues` | 引数 `prefix: str = ""` を足す。`redmine` では `Refs redmine#<番号>` だけを拾い、GitHub の closing keywords の番号は拾わない |
+
+**PR の本文の「通した工程」の番号の行も、書く所と読む所を同じ形に切り替える。** この行は `Refs` の行ではない。工程が PR の本文に書く「対象の Issue: #7 #9」と「確認の表: #7 <パス>」の行で、書くのは `core/run_trailer_decide.run_lines`、読むのはリリースの対応の記録が呼ぶ `parse_trailer` である。`redmine` では、どちらも番号を `redmine#<番号>` の形にする（`対象の Issue: redmine#7 redmine#9`）。書く側だけを変えるとリリースの対応の記録が実行の行を読めず、変えなければ PR の本文に `#<番号>` が残る（受け入れ条件 21）。どちらも引数 `prefix` で管理先を受ける（詳細設計の「GitHub に書く参照」）。
 
 対象のチケット番号を `#123` だけの形や closing keywords の形で書いたコミット、PR の題、PR の本文は、push と PR の作成・更新の前に止める。PR の題は、本文やコミットが正しくても、それだけで止める。今ある検査は、コミットだけを見る `ndf worker closing-check --base` で、PR はテンプレートと Skill が `gh pr create`・`gh pr edit` を直接打つ。この設計では、止める場所を次のとおり決める。どれも `redmine` のリポジトリでだけ働き、ほかのリポジトリでは起動の回数を変えない。
 
@@ -593,6 +594,7 @@ Redmine の応答は差し替える。
 | AC25 | テストが実際のサーバーへ接続しない | 差し替えを外すと接続の拒否で落ちる |
 | GitHub に載せる内容 | cross-review の起票の結果を書き戻す PR のコメントに、Redmine の `errors` の文と題が出ない。設定に `url` を置かないリポジトリでは、PR の本文・コメント・要求仕様書の参照の行に Redmine の URL が出ない。工程が作る PR の題と本文に、チケットの題と本文の原文が出ない（`legacy-refactor` と、`refs` の無いプランを含む）。`--pr-title` が無ければ工程に入らない | 書き戻しに URL か `errors` の文を入れる。`issue_values` がチケットの題と本文を `title`・`body_file` に写す |
 | `Refs` の行 | `redmine` のリポジトリで、`pr.json` と `requirements_refs` が `Refs redmine#<番号>` を書き、`pr.json` の既存の PR の確かめと `referenced_issues` がその行から番号を読む。`github` のリポジトリでは今のとおり `Refs #<番号>` | 書く所か読む所の片方だけを切り替える |
+| 「通した工程」の番号の行 | `redmine` のリポジトリで、`run_lines` が「対象の Issue」と「確認の表」を `redmine#<番号>` で書き、`parse_trailer` がその行から番号とパスを読む。`github` では今のとおり `#<番号>` | `run_lines` か `parse_trailer` の片方だけを切り替える |
 | チケットを指す URL | 同じホストで別のベースパスの URL、ポートの違う URL を止め、大文字のホストと末尾の `/` は受ける | ホストだけで比べる |
 | コピーの使い回し | 401・403・404 の後にそのチケットのコピーが消える。接続先を変えると、旧接続先のコピーを読まない。同じ工程で子を何度起動しても GET は 1 回 | コピーを番号だけで置く。子の起動ごとに読む |
 | 起票と検索のプロジェクト | 起票の `project_id` を `--field`・内容のファイル・下書きのどれでも変えられない。検索は設定のプロジェクトの中だけを探す | `project_id` を許可の表に入れる。検索をサーバー全体にする |
