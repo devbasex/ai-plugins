@@ -351,7 +351,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `_drop_delivered` | `worktree/merged.py` | 新設 | `_drop_delivered(main: Git, held: Mapping[int, list[Path]], pulls: Mapping[int, Optional[Pull]], rec: Record) -> None` | マージ済みの PR だけについて、今のマージ先をその場で取得し、取得した SHA が bundle のコミットを含めば消す。開いている・マージせずに閉じた PR、含まない、確かめられないときは消さず、片付けの結果（`rec`）の `items`（`kind` が `held_fix`・`result` が `kept`） に PR の番号と確認の id を載せる |
 | `_drop_stale_records` | `worktree/merged.py` | 新設 | `_drop_stale_records(held: Mapping[int, list[Path]], rec: Record) -> None` | 作業場所を消した後に呼ぶ。記録の `worktree` が無い確認の記録について、同じ保存先の詳細のファイルを消し、同じ確認の id の bundle が無ければ記録も消す。bundle があれば、記録は `_drop_delivered` に任せる |
 | `discard_held` | `worktree/merged.py` | 新設 | `discard_held(main_dir: Path, repo: str, pr: int, check: str) -> Record` | 利用者が捨ててよいと答えた、届いていない直しを 1 件だけ消す。PR の番号と確認の id で `_held_bundles` から bundle と確認の記録を引き、記録の PR の番号と確認の id が引数と一致するものだけを消す。見つからない・一致しないときは何も消さずに理由を返す。消す前に `_drop_delivered` と同じ確かめをし直さない（届いていないものを、承認を得て捨てる操作のため） |
-| `ndf worktree merged --discard-held` | `worktree/cli.py` | 変更 | 引数 `--discard-held <PR 番号>:<確認の id>` を足す（繰り返し可）。PR 番号の位置引数と同時には使わない | conductor が利用者の承認を得た後に打つ入口。`discard_held` を呼び、消したものと消さなかったものを結果の `items`（`kind` は `held_fix`）に載せる |
+| `ndf worktree merged --discard-held` | `worktree/cli.py` | 変更 | 引数 `--discard-held <PR 番号>:<確認の id>` を足す（繰り返し可）。この引数を付けたときは PR 番号の位置引数を省け、付けたときは位置引数と同時に使わない | conductor が利用者の承認を得た後に打つ入口。`discard_held` を呼び、消したものと消さなかったものを結果の `items`（`kind` は `held_fix`）に載せる |
 | `after_merge` | `worktree/merged.py` | 変更 | 変えない | 作業場所を消した後に `_drop_stale_records` を呼ぶ。`_material_copies` の隣で `_held_bundles` を呼び、承認資料のコピーの PR の番号と bundle の PR の番号をまとめて、既存の 1 回の `hub.pulls(numbers, spare=...)` の `spare` に渡す。その結果を `_drop_closed_copies` と `_drop_delivered` の両方に渡す |
 
 `_drop_delivered` は、公開済みのコピーが残ると言える git ref だけを、bundle を消す根拠にする。根拠にするのは、マージ済みの PR の今のマージ先のブランチだけである。マージ先（`main` など）は履歴を書き換えない（設計書の決定 1 の手順 4 で bundle の前提に選んだ理由と同じ）。PR の head のブランチは、force push や削除で書き換えられる。確かめた後に設計 PR のブランチから直しが外れると、古い先頭を根拠に最後の復旧用のコピーを消すことになる。そのため、開いている PR とマージせずに閉じた PR の bundle は、head のブランチが含んでいても消さない。
@@ -384,7 +384,7 @@ bundle の PR の番号を `spare` に足すのは、今の `after_merge` が、
 | `_drop_delivered` | PR を読めない | GitHub の失敗 | `pulls` に無い | 消さずに残す | 片付けの結果（`rec`）の `items`（`kind` が `held_fix`・`result` が `kept`） | 次の片付けで再び確かめる |
 | `_drop_delivered` | マージ先を取得できない | 通信の失敗 | `git fetch` の終了コード | 消さずに残す | 片付けの結果（`rec`）の `items`（`kind` が `held_fix`・`result` が `kept`） | 次の片付けで再び確かめる |
 | `_drop_delivered` | PR がマージされていない | 開いている・マージせずに閉じた | `pulls` の状態 | 書き換えられる git ref しか根拠が無いので消さずに残す | 片付けの結果（`rec`）の `items`（`kind` が `held_fix`・`result` が `kept`） | マージの後の片付けで確かめる。閉じた PR は、下の「届いていない bundle」と同じく利用者に問う |
-| `_drop_delivered` | 届いていない bundle | 直しがまだ PR に無い | `git merge-base --is-ancestor` | 消さずに残し、記録に PR の番号と確認の id を載せる（データの削除は人の承認が必要である。共通原則の C4） | 片付けの結果 | conductor が利用者に問い、利用者が捨ててよいと答えたときだけ、`ndf worktree merged --discard-held <PR 番号>:<確認の id>` で消す。問い方と入口は下の「届いていない直しを捨てる手順」 |
+| `_drop_delivered` | 届いていない bundle | 直しがまだ PR に無い | `git merge-base --is-ancestor` | 消さずに残し、記録に PR の番号と確認の id を載せる（データの削除は人の承認が必要である。共通原則の C4） | 片付けの結果 | conductor が利用者に問い、利用者が捨ててよいと答えたときだけ、`ndf worktree merged --discard-held <PR 番号>:<確認の id>` で消す。問い方と入口は上の「届いていない直しを捨てる手順」 |
 
 ### 内部のデータと定数
 
