@@ -563,6 +563,21 @@ def send_unsettled(records: PlainRecords, merged_at: Optional[str]) -> bool:
     return False
 
 
+def anchor_unsettled(records: PlainRecords, merged_at: Optional[str], anchor: int) -> bool:
+    """`pick_send` が経路の証拠を返した後に、編集の有無が分からない送信の記録が `anchor` を変えうるか。マージより前と確かめられ、
+    今の `anchor`（0 ならマージより前の確かめた記録が無い）より新しい記録があるとき真。その記録を確かめられれば `pick_send` は
+    それを `anchor` に選ぶので、`revoked_before` の取り消しの判定が変わりうる。真なら呼び手は取り消しの判定を確定値として返さず、
+    確定した突き合わせの記録を書かない。"""
+    merged = epoch_of(merged_at)
+    if merged is None:
+        return False
+    for u in records.unconfirmed_sends:
+        at = epoch_of(u.created_at)
+        if at is not None and at < merged and u.comment_id > anchor:
+            return True
+    return False
+
+
 def later_confirmed(records: PlainRecords, b: PlainBinding, merge_sha: str, chosen: PlainCheck) -> dict[str, Any]:
     """`chosen` で `unknown` か違い無しの項目のうち、後の突き合わせの記録が確かめた違い（値の型は `outputs` と同じ）。"""
     out: dict[str, Any] = {}

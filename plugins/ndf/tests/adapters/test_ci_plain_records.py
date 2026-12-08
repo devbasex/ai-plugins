@@ -263,6 +263,21 @@ def test_4990_a_rejection_after_the_merge_is_not_taken_in_by_a_late_send_record(
     assert ci_queue_merged.revoked_before(w, hub.merged_at[7], hub.comments(7), anchor) != "yes"
 
 
+def test_4990_an_unconfirmed_send_record_that_can_change_the_anchor_holds_back_the_revocation() -> None:
+    """確かめた送信の記録がマージと同じ秒（`anchor` 0）で、未確認の記録がマージより前なら、確かめられたときに `anchor` が変わるので保留する。
+    未確認の記録が今の `anchor` より古いか、マージと同じ秒・後なら、`anchor` は変わらないので保留しない。"""
+    records = _read(_sent(3, created_at=_SAME_SECOND), _sent(4, created_at=_BEFORE), edited={3: False})
+    chosen, anchor = ci_queue_merged.pick_send(records, _BINDING, _MERGED_AT)
+    assert (chosen.comment_id, anchor) == (3, 0)
+    assert ci_queue_merged.anchor_unsettled(records, _MERGED_AT, anchor)
+    older = _read(_sent(1), _sent(2), edited={2: False})
+    assert ci_queue_merged.pick_send(older, _BINDING, _MERGED_AT)[1] == 2
+    assert not ci_queue_merged.anchor_unsettled(older, _MERGED_AT, 2)
+    for created_at in (_SAME_SECOND, _AFTER, ""):
+        assert not ci_queue_merged.anchor_unsettled(_read(_sent(5, created_at=created_at), edited={}), _MERGED_AT, 0), created_at
+    assert not ci_queue_merged.anchor_unsettled(_read(_sent(5), edited={}), None, 0)
+
+
 def test_4990_differences_confirmed_by_later_records_are_collected_with_their_types() -> None:
     """返す記録で `unknown` か違い無しの項目のうち、後の記録が確かめた違いを、同じ型で古い順に集める。"""
     records = _read(
