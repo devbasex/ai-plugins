@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -58,35 +59,47 @@ def test_other_errors_propagate_and_the_probe_files_are_dropped(tmp_path: Path, 
 
 def test_an_existing_name_at_the_probe_target_is_not_treated_as_unsupported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _root(tmp_path)
-    placed: list[str] = []
-
-    def collide(_src_fd: int, _name: str, _dst_fd: int, new: str) -> int:
-        # 試験の移し先と同じ名前の利用者のファイルが先にある
-        (root / "issues" / new).write_text("user's file\n", encoding="utf-8")
-        placed.append(new)
-        return errno.EEXIST
-
-    monkeypatch.setattr(noreplace, "renameat", collide)
+    monkeypatch.setattr(noreplace, "renameat", lambda *_a: errno.EEXIST)
     with pytest.raises(FileExistsError):
         issues_migrate_moves.noreplace_usable(root, [])
-    # 作った試験のファイルだけを消し、元からあった移し先は中身ごと残す
-    assert _names(root) == sorted(["keep.md", *placed])
-    assert (root / "issues" / placed[0]).read_text(encoding="utf-8") == "user's file\n"
+    assert _names(root) == ["keep.md"]
 
 
-def test_the_probe_is_a_regular_file_created_in_issues(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_files_placed_in_issues_under_the_probe_names_are_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _root(tmp_path)
-    seen: list[tuple[bool, int]] = []
+    placed: list[str] = []
 
-    def check(src_fd: int, name: str, _dst_fd: int, _new: str) -> int:
+    def race(_src_fd: int, name: str, _dst_fd: int, new: str) -> int:
+        # 試験の最中に、ほかの書き手が試験と同じ名前のファイルを issues/ の直下へ置く
+        for n in (name, new):
+            (root / "issues" / n).write_text("user's file\n", encoding="utf-8")
+            placed.append(n)
+        return errno.EEXIST
+
+    monkeypatch.setattr(noreplace, "renameat", race)
+    with pytest.raises(FileExistsError):
+        issues_migrate_moves.noreplace_usable(root, [])
+    # 消すのは試験専用のディレクトリの中だけで、issues/ の直下に置かれたファイルは中身ごと残る
+    assert _names(root) == sorted(["keep.md", *placed])
+    assert all((root / "issues" / n).read_text(encoding="utf-8") == "user's file\n" for n in placed)
+
+
+def test_the_probe_is_a_regular_file_in_a_private_directory_under_issues(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _root(tmp_path)
+    seen: list[tuple[bool, int, int, bool]] = []
+
+    def check(src_fd: int, name: str, dst_fd: int, _new: str) -> int:
         st = os.stat(name, dir_fd=src_fd, follow_symlinks=False)
-        seen.append((os.path.samestat(os.fstat(src_fd), os.stat(root / "issues")), st.st_mode & 0o777))
-        assert st.st_size == 0 and os.path.isfile(root / "issues" / name)
+        box = os.fstat(src_fd)
+        under_issues = os.path.samestat(os.stat("..", dir_fd=src_fd), os.stat(root / "issues"))
+        seen.append((under_issues, box.st_mode & 0o777, st.st_mode & 0o777, src_fd == dst_fd))
+        assert st.st_size == 0 and stat.S_ISREG(st.st_mode)
         return errno.EINVAL
 
     monkeypatch.setattr(noreplace, "renameat", check)
     assert issues_migrate_moves.noreplace_usable(root, []) is False
-    assert seen == [(True, 0o600 & ~_umask())]
+    assert seen == [(True, 0o700 & ~_umask(), 0o600 & ~_umask(), True)]
+    assert _names(root) == ["keep.md"]
 
 
 def _umask() -> int:

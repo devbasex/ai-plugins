@@ -67,19 +67,35 @@ def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.Wor
 
 
 def probe_file_rename(wd: worker_paths.WorkDir, prefix: str) -> bool:
-    """`wd` の中に空のファイル（`<prefix>-<乱数>-a`）を排他的に作り、上書きしない名前の変更（`-b` へ）を試して使えるかを返す。
+    """`wd` の直下に試験専用のディレクトリ（`<prefix>-<乱数>`、所有者だけが書けるモード 0o700）を作り、その中で上書きしない
+    名前の変更を試して使えるかを返す。
 
-    使えなければ偽。移し先があれば `FileExistsError`、ほかの errno はその `OSError` で返す。消すのはこの呼び出しが作った名前だけ
-    （移せたら `-b`、移せなければ `-a`）。移し先に元からあったファイルは、名前が重なっても消さない。"""
-    a, b = (f"{prefix}-{secrets.token_hex(4)}-{n}" for n in "ab")
-    os.close(os.open(a, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=wd.fd))
-    ours = a
+    使えなければ偽。移し先があれば `FileExistsError`、ほかの errno はその `OSError` で返す。消すのは試験専用のディレクトリの中の
+    名前と、そのディレクトリ自身（作ったときと同じ inode のときだけ）に限る。ほかの書き手は試験のファイルを置けないので、
+    `wd` に利用者が置いたファイルは、名前が重なっても消さない。作った後に所有者だけのディレクトリだと確かめられなければ、
+    消さずに `worker_paths.EntryUnsafe` を上げる。"""
+    box = f"{prefix}-{secrets.token_hex(8)}"
+    os.mkdir(box, 0o700, dir_fd=wd.fd)
+    fd = os.open(box, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=wd.fd)
     try:
-        rename_noreplace(wd, a, wd, b)
-        ours = b
+        owned = worker_paths._tmp_owned(box, fd)
+        try:
+            return _probe_inside(worker_paths.WorkDir(wd.path / box, fd))
+        finally:
+            worker_paths._remove_opened_dir(wd, fd, box, owned)
+    finally:
+        os.close(fd)
+
+
+def _probe_inside(box: worker_paths.WorkDir) -> bool:
+    """試験専用のディレクトリの中で、空のファイル `a` を `b` へ上書きせずに移せるかを試す。終えたら中の 2 つの名前を消す。"""
+    os.close(os.open("a", os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=box.fd))
+    try:
+        rename_noreplace(box, "a", box, "b")
     except NoReplaceUnsupported:  # noqa: NDF401 ファイル: 使えないことを偽で返し、呼び手が移す前に止まる
         return False
     finally:
-        with contextlib.suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 消す対象が既に無ければ目的は済んでいる
-            os.unlink(ours, dir_fd=wd.fd)
+        for name in ("a", "b"):
+            with contextlib.suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 消す対象が既に無ければ目的は済んでいる
+                os.unlink(name, dir_fd=box.fd)
     return True
