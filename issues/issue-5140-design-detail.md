@@ -226,7 +226,7 @@ issueOrPullRequest(number: 5335) {
 | --- | --- | --- | --- | --- | --- | --- |
 | `resolve` | 照会の一時的な失敗 | 通信の失敗・5xx・利用上限 | `read_authors` か `permission` の `GitHubError`（`passing` が真） | `LookupStopped`（`transient`）を投げる | 呼び出し元が停止理由 `transient`、番号、残りの秒を出す | 何も書かない。待ちの記録から照会だけをやり直せる |
 | `resolve` | 照会する側の不足 | 401・`repository` が null・`PermissionUnknown` | `GitHubError`（`passing` が偽）、`PermissionUnknown` | `LookupStopped`（`precondition`）を投げる | 停止理由 `precondition`、番号か書き手と理由。認証か権限の不足なら、GitHub の token とリポジトリの権限を管理する人に確認と修正を頼む案内（conductor は token も権限も変えない） | 権限を管理する人が直した後、同じ出力でやり直せる |
-| `resolve` | 照会先が無い | 作業場所のリポジトリにリモートが無い（`Affiliation.remote_url` が None） | `lookup` が None で余分な番号がある | 照会せずに `LookupStopped`（`precondition`）を投げる | 停止理由 `precondition`、照会先のリポジトリを求められないのでまとめによる対象の置き換えをしないこと | 何も書かない。リモートを設定してから同じ出力でやり直せる。スプリントの Issue のパスだけの出力なら今と同じく完了できる |
+| `resolve` | 照会先が無い | 作業場所のリポジトリにリモートが無い（`Affiliation.remote_url` が None） | `lookup` が None で余分な番号がある | 照会せずに `LookupStopped`（`precondition`）を投げる | 停止理由 `precondition`、照会先のリポジトリを求められないのでまとめによる対象の置き換えをしないこと | 何も書かない。続け方は、スプリントを作る前（`new`）か作った後（`finish`・`next`・`work`）かで違う。作る前なら、GitHub のリモートを設定してから同じ `new` を打ち直せる。作った後は、リモートを設定しても同じ出力ではやり直せない。リモートの無い作業場所で作ったスプリントは、記録の `repo` がローカルのパスで、リモートを設定した後の識別（`repo_id`）は URL になるので、`ensure_same_repo` が `resolve` より先に所属の違いとして断るためである。このため、案内は次の 2 つを示す。(1) 元の Issue（スプリントの Issue）のパスだけの出力で `finish` する。まとめずに今と同じく完了できる。(2) まとめが必要なら、GitHub のリモートを設定してから、`new` でスプリントを作り直す |
 | `_checked_group` | 確定した誤り | Issue が無い・PR・1 行目が形でない・スプリントの Issue を挙げない・スプリントの外の番号・書き手（作成者か編集した人）を特定できない・権限が write 未満 | `IssueAuthors` の値と `permission` の戻り | 誤りの文を返す | 呼び出し元が工程を完了にせず、誤りを並べる | 何も書かない。出力か本文を直して再実行できる |
 | `_overlaps` | 重なり | C と A を並べた・2 つの C が同じ A を挙げた | 対応と出力の番号の突き合わせ | 誤りの文を返す | 同上 | 同上 |
 
