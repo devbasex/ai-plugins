@@ -266,15 +266,6 @@ def test_4990_an_app_of_the_get_not_matched_by_the_query_is_hidden(app: Optional
     assert gm.classic_hidden(_view(branch=branch), repo)
 
 
-@pytest.mark.parametrize("rows", [None, "x", [{"app": None}]])
-def test_4990_classic_status_checks_required_but_unreadable_is_unknown(rows: Any) -> None:
-    """従来の保護が必須チェックを求めるのに一覧を読めない → 空の一覧として送らず、読めないとして止める。"""
-    repo = _repo(_bpr(requiresStatusChecks=True, requiredStatusChecks=rows))
-    branch = _branch(True, True)
-    assert gm.required_rules(_view(branch=branch), repo) is None
-    assert gm.classic_hidden(_view(branch=branch), repo)
-
-
 _BAD_ROWS = [
     None,
     "x",
@@ -291,10 +282,12 @@ _BAD_ROWS = [
 
 @pytest.mark.parametrize("rows", _BAD_ROWS)
 def test_4990_classic_required_check_rows_of_a_wrong_shape_are_unreadable(rows: Any) -> None:
-    """照会の必須チェックの一覧は、一覧であり各行が context が文字列の辞書であるときだけ読める。1 行でも外れれば全体を読めない。"""
+    """照会の必須チェックの一覧は、一覧であり各行が context が文字列の辞書であるときだけ読める。1 行でも外れれば全体を読めない。
+    従来の保護が必須チェックを求めるのに一覧を読めなければ、空の一覧として送らず、読めないとして止める。"""
     repo = _repo(_bpr(requiresStatusChecks=True, requiredStatusChecks=rows))
-    assert gm.required_rules(_view(), repo) is None
-    assert gm.classic_hidden(_view(), repo) == "照会の branchProtectionRule は必須チェックを求めるが、その一覧を読めない"
+    view = _view(branch=_branch(True, True))
+    assert gm.required_rules(view, repo) is None
+    assert gm.classic_hidden(view, repo) == "照会の branchProtectionRule は必須チェックを求めるが、その一覧を読めない"
 
 
 @pytest.mark.parametrize("rows", _BAD_ROWS)
