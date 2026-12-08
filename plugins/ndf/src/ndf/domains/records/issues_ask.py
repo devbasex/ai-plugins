@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import hashlib
 import json
 import os
 import secrets
@@ -27,7 +26,7 @@ from ndf.core import durable_locks, places
 from ndf.domains.records import issues_decide, issues_destination, issues_untracked
 from ndf.domains.records.issues_destination import AskError
 from ndf.domains.records.issues_decide import Answer
-from ndf.domains.records.issues_files import file_bytes, relative_inside
+from ndf.domains.records.issues_files import body_sha256, file_bytes, relative_inside
 from ndf.domains.records.issues_scan import TOOL, ScanError
 from ndf.progress import model, stages, store
 
@@ -113,10 +112,6 @@ class SprintFacts:
     state: Optional[str]
     context: Mapping[str, Any]
     last_seq: int = 0
-
-
-def _digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def _var(main: Path) -> Path:
@@ -207,7 +202,7 @@ def _check_sprint(sp: Optional[SprintFacts], machine_id: str, root: Path, main: 
 def _file_sha(root: Path, rel: str) -> Optional[str]:
     """作業場所の中の通常のファイルの SHA-256。無い・途中か末尾がリンク・通常のファイルでなければ None。"""
     data = file_bytes(root, rel)
-    return _digest(data) if data is not None else None
+    return body_sha256(data) if data is not None else None
 
 
 def _cleanup_rows(root: Path, req: Proposal, repo: str) -> list[ListRow]:
@@ -372,7 +367,7 @@ def _resendable(main: Path, folder: Path, request: tuple[Any, ...], answered: se
     for path in sorted(folder.glob("*.json")):
         listed, data = read_listed(path)
         if _request_of(listed) == request and path.stem not in answered and not os.path.lexists(quarantine_dir(main, path.stem)):
-            return path.stem, _digest(data), listed_rows(listed)
+            return path.stem, body_sha256(data), listed_rows(listed)
     return None
 
 
@@ -393,7 +388,7 @@ def approved_rows(st: store.Store, main: Path, root: Path, operation: str) -> li
     for path in sorted(folder.glob("*.json")):
         listed, data = read_listed(path)
         if listed["operation"] == operation and listed["root"] == str(root):
-            mine.append((path.stem, _digest(data), listed))
+            mine.append((path.stem, body_sha256(data), listed))
     view = _standing_of(st, {listed["machine_id"] for _, _, listed in mine})
     used = migrated_rows(st, set(view.repos.values())) if mine else {}
     moved_at = _moved_times(mine, used)
@@ -550,7 +545,7 @@ def _write_list(main: Path, listed: Mapping[str, Any]) -> str:
     finally:
         os.close(fd)
     os.rename(tmp, final)
-    return _digest(data)
+    return body_sha256(data)
 
 
 def propose_list(st: store.Store, root: Path, req: Proposal, *, hub: Callable[[str], GitHub]) -> dict[str, Any]:
@@ -828,7 +823,7 @@ def _read_asked(main: Path, list_id: str, list_sha256: str) -> dict[str, Any]:
     if not path.is_file():
         raise AskError("precondition", f"一覧 {list_id} が無い")
     listed, data = read_listed(path)
-    if _digest(data) != list_sha256:
+    if body_sha256(data) != list_sha256:
         raise AskError("precondition", f"一覧 {list_id} のファイルが、質問に添えた SHA-256 と合わない（質問の後に変わった）。聞き直す")
     return listed
 

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 import stat
 from pathlib import Path, PurePosixPath
@@ -33,6 +34,11 @@ def file_bytes(root: Path, rel: str) -> Optional[bytes]:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             return None
         return f.read()
+
+
+def body_sha256(data: bytes) -> str:
+    """中身の SHA-256（16 進）。人に聞く一覧・移行・片付けが中身の一致を確かめる値。"""
+    return hashlib.sha256(data).hexdigest()
 
 
 NOT_EMPTY = (errno.ENOTEMPTY, errno.EEXIST)  # `rmdir` が空でないディレクトリに返す errno（OS で違う）

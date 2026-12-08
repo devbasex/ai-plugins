@@ -23,7 +23,7 @@ from ndf.adapters import markdown
 from ndf.adapters.git import SURROGATE, Git, main_worktree_of, repo_roots
 from ndf.domains.records import issues_decide, issues_refs
 from ndf.domains.records.issues_decide import MovedFile, UntrackedMove
-from ndf.domains.records.issues_files import file_bytes
+from ndf.domains.records.issues_files import body_sha256, file_bytes
 from ndf.domains.records.issues_migrate_record import load_migrate_record
 from ndf.domains.records.issues_replace import replace_verified
 from ndf.domains.records.issues_scan import scan
@@ -47,10 +47,6 @@ class Writers:
     publish: Publish
     move_file: MoveFile
     move_back: MoveBack
-
-
-def _body_sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def _staged_entries(git: Git, paths: Sequence[str]) -> dict[str, tuple[str, str]]:
@@ -117,10 +113,10 @@ def versions(
         out[s] = {
             "path": s,
             "target": t,
-            "before": _body_sha(tree_bodies[s]) if s in tree_bodies else None,
-            "after": _body_sha(body) if body is not None else None,
-            "index_before": _body_sha(index_bodies[s]) if s in index_bodies else None,
-            "index_after": _body_sha(staged_body) if staged_body is not None else None,
+            "before": body_sha256(tree_bodies[s]) if s in tree_bodies else None,
+            "after": body_sha256(body) if body is not None else None,
+            "index_before": body_sha256(index_bodies[s]) if s in index_bodies else None,
+            "index_after": body_sha256(staged_body) if staged_body is not None else None,
             "changes": line_changes(tree_bodies.get(s), body),
             "index_changes": line_changes(index_bodies.get(s), staged_body),
             "body": body,
@@ -143,7 +139,7 @@ def verified_moves(
     for (_, t, _), body in zip(history, got):
         body = body if body is not None else file_bytes(root, t)
         if body is not None:
-            present[t] = _body_sha(body)
+            present[t] = body_sha256(body)
     return issues_decide.verified_history(history, present, present_paths)
 
 
@@ -153,7 +149,7 @@ def _source_row(root: Path, git: Git, head: str, moved: Mapping[str, str]) -> li
     if got is None:
         return []
     path, before, after = got
-    row = {"path": path, "target": None, "before": _body_sha(before), "after": _body_sha(after)}
+    row = {"path": path, "target": None, "before": body_sha256(before), "after": body_sha256(after)}
     return [{**row, "index_before": None, "index_after": None, "changes": issues_refs.source_changes(before, after), "index_changes": None}]
 
 
@@ -171,9 +167,9 @@ def approved_source(
         return None
     path, before, after = got
     row = next((r for rows in reversed(lists()) for r in rows if r.get("path") == path), None)
-    if row is None or (row.get("before"), row.get("after")) != (_body_sha(before), _body_sha(after)):
+    if row is None or (row.get("before"), row.get("after")) != (body_sha256(before), body_sha256(after)):
         return None
-    return path, _body_sha(before), after, row
+    return path, body_sha256(before), after, row
 
 
 def proposal_rows(
@@ -281,13 +277,13 @@ def _tree_progress(root: Path, m: UntrackedMove) -> Optional[str]:
     if m.before is None:
         return "done" if not src_there and not dst_there else None
     src, dst = file_bytes(root, m.source), file_bytes(root, m.target)
-    if src is not None and _body_sha(src) == m.before and not dst_there:
+    if src is not None and body_sha256(src) == m.before and not dst_there:
         return "todo"
     if src_there or dst is None:
         return None
-    if _body_sha(dst) == m.after:
+    if body_sha256(dst) == m.after:
         return "done"
-    return "rewrite" if _body_sha(dst) == m.before else None
+    return "rewrite" if body_sha256(dst) == m.before else None
 
 
 def _entry_lines(todo: Sequence[UntrackedMove], *, back: bool) -> bytes:
@@ -431,7 +427,7 @@ class _Back:
         for m in ms:
             if self._rewritten(m):
                 body = bodies.get(m.source)
-                if body is None or _body_sha(body) != m.before or not self._move_back(m.source, m.target, m.after, body):
+                if body is None or body_sha256(body) != m.before or not self._move_back(m.source, m.target, m.after, body):
                     continue
             elif not self._move_back(m.source, m.target, m.before, None):
                 continue
@@ -491,7 +487,7 @@ class _Bodies:
             tree = file_bytes(self._root, m.source)
             if tree is None:
                 tree = file_bytes(self._root, m.target)
-            sha = _body_sha(tree) if tree is not None else None
+            sha = body_sha256(tree) if tree is not None else None
             if sha == m.before:
                 bodies.append((m.source, tree))
             elif sha is not None and sha == m.after:

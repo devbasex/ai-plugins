@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import hashlib
 import json
 import os
 import tempfile
@@ -22,7 +21,7 @@ from ndf.adapters import markdown
 from ndf.adapters.git import FULL_TREE, REGULAR_MODES, SURROGATE, Git
 from ndf.domains.records import glossary, issues_decide
 from ndf.domains.records import glossary_decide as gd
-from ndf.domains.records.issues_files import file_bytes, relative_inside
+from ndf.domains.records.issues_files import body_sha256, file_bytes, relative_inside
 from ndf.domains.records.issues_replace import replace_verified
 from ndf.domains.records.issues_decide import GlossaryRef, MovedFile
 from ndf.domains.records.issues_scan import ScanError
@@ -86,10 +85,6 @@ def _blob_map(git: Git, names: Mapping[str, str]) -> dict[str, bytes]:
     return {k: v for k, v in zip(keys, got) if v is not None}
 
 
-def _sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _checked_rel(rel: str, what: str) -> str:
     if not relative_inside(rel):
         raise ScanError("precondition", f"{what} {rel!r} がリポジトリの中の相対パスでない。何も書かずに止める")
@@ -145,8 +140,8 @@ def _glossary_rewrites(m: Migration, tree: Mapping[str, tuple[str, str]], settin
     refs = [
         GlossaryRef(str(t["term"]), t["pending_source"]) for t in terms if isinstance(t, dict) and isinstance(t.get("pending_source"), str)
     ]
-    moved = [MovedFile(s, t, _sha(blobs[f"h:{s}"])) for s, t in m.pairs if f"h:{s}" in blobs] + list(m.extra)
-    present = {t: _sha(blobs[f"r:{t}"]) for _, t in m.pairs if f"r:{t}" in blobs} | {e.target: e.sha256 for e in m.extra}
+    moved = [MovedFile(s, t, body_sha256(blobs[f"h:{s}"])) for s, t in m.pairs if f"h:{s}" in blobs] + list(m.extra)
+    present = {t: body_sha256(blobs[f"r:{t}"]) for _, t in m.pairs if f"r:{t}" in blobs} | {e.target: e.sha256 for e in m.extra}
     new_paths = issues_decide.ref_rewrites(refs, moved, present)
     new_terms = [_moved_term(t, new_paths, {**{e.source: e.target for e in m.extra}, **dict(m.pairs)}) for t in terms]
     if new_terms == terms:
@@ -510,10 +505,10 @@ def _reflect_file(root: Path, path: str, rw: Rewrite, old: Optional[bytes], new:
     if here == new:
         return True
     if old is not None and here == old:
-        return replace_verified(root, path, _sha(old), new)
+        return replace_verified(root, path, body_sha256(old), new)
     cand = relink(path, old, new, here) if relink is not None and old is not None else None
     # 旧い値が残っていない（直す箇所が無い）利用者のバージョンは触らずに `user_changed` で返す（詳細設計の「参照のファイルの反映」）
-    return cand is not None and cand != here and replace_verified(root, path, _sha(here), cand)
+    return cand is not None and cand != here and replace_verified(root, path, body_sha256(here), cand)
 
 
 def reflect_worktree(
@@ -544,7 +539,7 @@ def _settings_at(git: Git, head: str, settings_rel: str) -> Optional[bytes]:
 def settings_sha(git: Git, head: str, settings_rel: str) -> Optional[str]:
     """`head` のバージョンの設定の SHA-256（承認した「書き換える前」と照らす値）。無ければ None。"""
     got = _settings_at(git, head, settings_rel)
-    return _sha(got) if got is not None else None
+    return body_sha256(got) if got is not None else None
 
 
 def legacy_globs_in(git: Git, head: str, settings_rel: str) -> bool:
@@ -599,14 +594,14 @@ def settings_plan(
     if data is None or renewed(data) is None or (tracked and in_main):
         return SettingsPlan()
     by_gate = tracked and gate
-    approval = approved(root, _sha(data)) if not by_gate and approved is not None else None
+    approval = approved(root, body_sha256(data)) if not by_gate and approved is not None else None
     if not by_gate and approval is None:
         return unapproved_plan(rel)
     if not with_settings:
         return SettingsPlan(rows=({"path": rel, "reason": WITH_SETTINGS},))
     if tracked:
         return SettingsPlan(commit=True, approval=approval)
-    return SettingsPlan(write=(_sha(data), _renewed_or_fail(data)), approval=approval)
+    return SettingsPlan(write=(body_sha256(data), _renewed_or_fail(data)), approval=approval)
 
 
 def _renewed_or_fail(data: bytes) -> bytes:
@@ -634,7 +629,7 @@ def write_settings(root: Path, git: Git, plan: SettingsPlan, publish: Publish) -
     rel = settings_rel_of(root)
     before, after = plan.write
     data = _plain_file(root, rel)
-    if data is None or _sha(data) != before or not replace_verified(root, rel, before, after):
+    if data is None or body_sha256(data) != before or not replace_verified(root, rel, before, after):
         return [{"path": rel, "reason": SETTINGS_UNAPPROVED}]
     with index_snapshot(git) as snap:
         staged = snap.entries([rel]).get(rel)
