@@ -258,7 +258,7 @@ sequenceDiagram
 - リリース承認ゲートの省略を再開するのは #4105 で、表に `release` を足すだけでは再開しない。表を変える前に、今回のリリースに含まれる
   PR の保留を確かめた印（保留を読んだ PR の範囲など）を省く条件に加え、`mvv_skip` が読む判定と `mvv_answer_void` が読む既存の回答の
   両方で、印の無いものを数えないようにする。表だけを変えると、印の無い前の版の判定と未消費の回答が再び有効になる
-  （[issue-4105-requirements.md](../../issues/issue-4105-requirements.md) の「#3959 から引き継ぐ条件」）
+  （[issue-4105-requirements.md](../../issues/4105/requirements.md) の「#3959 から引き継ぐ条件」）
 - `mvv_answer_void(payload, gate)` は、回答した者が `service:mvv` で `mvv_counted(payload.get("mvv_gate"), gate)` が偽なら真を返す。`gate` は
   呼び手がステップの区分で渡し、payload の `gate` は読まない。判定のコピー `mvv_gate` を持たない回答も数えない（`mvv_counted` が偽になる）。
   更新前の NDF が書いた回答は判定のコピーに `holds` を持たないので、ここに当たる
