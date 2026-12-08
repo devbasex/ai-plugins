@@ -318,7 +318,9 @@ def test_4990_a_base_that_moved_after_the_up_to_date_check_stops_a_strict_merge(
 
 def test_4990_a_direct_merge_stops_when_a_rule_requires_up_to_date() -> None:
     server = Server()
-    server.rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [], "strict_required_status_checks_policy": True}}]
+    server.rules = [
+        {"type": "required_status_checks", "parameters": {"required_status_checks": [], "strict_required_status_checks_policy": True}}
+    ]
     out = _merge(server)
     _assert_not_sent(server, out, "refused")
     assert "strict" in out.detail

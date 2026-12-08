@@ -43,9 +43,7 @@ def _stop(bound: _Bound, kind: str, reason: str) -> NotSent:
     return NotSent(MergeOutcome(False, kind, f"#{bound.pull.number} を送らない: {reason}", bound.head))
 
 
-def send(
-    hub: Any, pull: Pull, method: Optional[str], allowed: Sequence[str], route: MergeRoute, expect: MergeExpect
-) -> MergeOutcome:
+def send(hub: Any, pull: Pull, method: Optional[str], allowed: Sequence[str], route: MergeRoute, expect: MergeExpect) -> MergeOutcome:
     """`expect.guard` のある送り方でマージする。`method` が承認した方式 `guard.commit` と違うか、その方式がマージ先で許されて
     いなければ、記録を書く前に断る。"""
     assert expect.guard is not None
@@ -238,7 +236,9 @@ def _first_connections(repo: dict[str, Any], pin: github_guard.Pin, paged: Paged
         found += _suite_connections(suites.get("nodes"), paged)
     reviews = pull.get("latestOpinionatedReviews")
     if isinstance(reviews, dict):
-        found.append(_Pages(reviews, lambda cursor: paged(github_guard.reviews_query(cursor))[1]["pullRequest"].get("latestOpinionatedReviews")))
+        found.append(
+            _Pages(reviews, lambda cursor: paged(github_guard.reviews_query(cursor))[1]["pullRequest"].get("latestOpinionatedReviews"))
+        )
     return found
 
 
