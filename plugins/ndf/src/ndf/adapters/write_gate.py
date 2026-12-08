@@ -387,6 +387,34 @@ def _give_back(gate: WriteGate, turn: Turn) -> None:
             turn.send.release()
 
 
+class _Sending:
+    """取った順番で送る文脈。入口で送信のロックの値を設定し、`Unsent` を受け止め、出口で値を戻す（例外は出し直す）。
+
+    出口の後始末は呼び手が `settle` の処理で進める（`hold` はその場で、`async_hold` は専用のスレッドで）。
+    """
+
+    def __init__(self, gate: WriteGate, turn: Turn) -> None:
+        self.gate = gate
+        self.turn = turn
+        self.unsent = False
+        self._held: Optional[contextvars.Token[Optional[SendLock]]] = None
+
+    def __enter__(self) -> None:
+        self._held = _SEND_HELD.set(self.turn.lock)
+
+    def __exit__(self, kind: Any, exc: Any, tb: Any) -> None:
+        if isinstance(exc, Unsent):
+            self.unsent = True
+        if self._held is not None:
+            _SEND_HELD.reset(self._held)
+
+    def settle(self) -> Callable[[], None]:
+        """送らなかったなら予約を取り消して送信のロックを放す処理、送ったなら送り終えた時刻を記録してロックを放す処理。"""
+        if self.unsent:
+            return functools.partial(_give_back, self.gate, self.turn)
+        return functools.partial(self.gate._finish, self.turn.reservation, self.turn.send)
+
+
 def _abandon(gate: WriteGate, steps: Generator[Pause, None, Turn], loop: asyncio.AbstractEventLoop, step: asyncio.Future) -> None:
     """取り消された非同期の手順の後始末。スレッドが終えてから、送らなかった予約を取り消し、持っている送信のロックを放す。
 
@@ -517,20 +545,14 @@ class WriteGate(BaseThrottler):
     @asynccontextmanager
     async def async_hold(self, kind: str, count: int = 1, remaining: Optional[Callable[[], float]] = None) -> AsyncGenerator[None, Any]:
         """`hold` の非同期の口。"""
-        turn = await self._turn(kind, count, remaining)
-        unsent = False
-        held = _SEND_HELD.set(turn.lock)
+        sending = _Sending(self, await self._turn(kind, count, remaining))
         try:
-            yield
-        except Unsent:
-            unsent = True
-            raise
+            with sending:
+                yield
         finally:
-            _SEND_HELD.reset(held)
             # 既定のスレッドプールは送信のロックを待つ手順で埋まりうるので、放す処理は専用のスレッドで進める。
             # 呼び出し元が取り消されても、投入済みの放す処理は取り消さない（shield）
-            finish = functools.partial(_give_back, self, turn) if unsent else functools.partial(self._finish, turn.reservation, turn.send)
-            await asyncio.shield(asyncio.get_running_loop().run_in_executor(_FINISHER, finish))
+            await asyncio.shield(asyncio.get_running_loop().run_in_executor(_FINISHER, sending.settle()))
 
     async def _turn(self, kind: str, count: int, remaining: Optional[Callable[[], float]] = None) -> Turn:
         """`_steps` の各手順（ロックの取得を含む）をイベントループの外で進め、眠りだけをループの上で待つ。
@@ -581,19 +603,12 @@ class WriteGate(BaseThrottler):
                     self.sleep(next(steps).seconds)
             except StopIteration as done:
                 turn: Turn = done.value
-        unsent = False
-        held = _SEND_HELD.set(turn.lock)
+        sending = _Sending(self, turn)
         try:
-            yield
-        except Unsent:
-            unsent = True
-            raise
+            with sending:
+                yield
         finally:
-            _SEND_HELD.reset(held)
-            if unsent:
-                _give_back(self, turn)
-            else:
-                self._finish(turn.reservation, turn.send)
+            sending.settle()()
 
     def reserve(
         self,
