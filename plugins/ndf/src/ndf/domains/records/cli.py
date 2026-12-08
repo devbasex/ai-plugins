@@ -57,6 +57,7 @@ from ndf.domains.records import (
     glossary,
     gws,
     handoff,
+    issues_cmd,
     mvv,
     mvv_gate,
     preflight,
@@ -809,6 +810,7 @@ def _parser() -> argparse.ArgumentParser:
     _add_close_check(sub)
     close_release.add_close_release(sub)
     requirements_cmd.add_parsers(sub)
+    issues_cmd.add_parsers(sub)
     _add_reading(sub)
     sub.add_parser("preflight").set_defaults(handler=_preflight)
     sub.add_parser("gws-check").set_defaults(handler=_gws_check)

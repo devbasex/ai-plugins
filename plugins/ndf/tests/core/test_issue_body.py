@@ -270,7 +270,7 @@ def test_the_three_writers_take_the_same_lock_and_keep_each_others_sections(
         rows={}, snap=SimpleNamespace(mode="standard", stages=stages), context=lambda: {"issues": [1]}, last_pr=lambda: None
     )
     assert records.sync_records(view, cwd, lambda _: store)[1] == []
-    doc = parse_doc("issues/issue-1-requirements.md", REQUIREMENTS, source="worktree", commit=None, repo="o/r")
+    doc = parse_doc("issues/1/requirements.md", REQUIREMENTS, source="worktree", commit=None, repo="o/r")
     monkeypatch.setattr(acceptance, "find_docs", lambda _cwd, ns, base: {1: doc})
     record = SimpleNamespace(
         cwd=cwd, issue=1, run=RUN, criteria_digest=doc.criteria_digest, base=None, pre_merge=["1=pytest"], post_release=[]
@@ -314,7 +314,7 @@ def test_an_unavailable_lock_is_reported_per_target_without_touching_the_body(
 
 
 def test_the_pr_section_puts_the_run_lines_before_the_stage_lines(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    tables = [(1, "issues/issue-1-requirements.md"), (2, "issues/issue-2-requirements.md")]
+    tables = [(1, "issues/1/requirements.md"), (2, "issues/2/requirements.md")]
     monkeypatch.setattr(records, "pr_tables", lambda v, cwd: tables)
     finished = records.model.RowState(records.FINISHED, 1, datetime(2026, 11, 29, 1, 0, tzinfo=timezone.utc))
     view = _view([1, 2], pr=3, stages=[SimpleNamespace(name="要求")])
@@ -347,7 +347,7 @@ def test_tables_that_cannot_be_read_stop_only_the_pr_target(cwd: Path, monkeypat
 
 
 def test_pr_tables_read_the_requirements_once_for_the_issues(cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    doc = parse_doc("issues/issue-1-requirements.md", REQUIREMENTS, source="worktree", commit=None, repo="o/r")
+    doc = parse_doc("issues/1/requirements.md", REQUIREMENTS, source="worktree", commit=None, repo="o/r")
     calls: list[tuple[list[int], dict[str, Any]]] = []
 
     def lookup(numbers: Any, **place: Any) -> Lookup:
@@ -357,7 +357,7 @@ def test_pr_tables_read_the_requirements_once_for_the_issues(cwd: Path, monkeypa
     monkeypatch.setattr(requirements_docs, "lookup", lookup)
     monkeypatch.setattr(records, "_place", lambda cwd: {"root": cwd, "repo": "o/r", "base": "main", "remote": "origin"})
     # 要求仕様書の無い Issue は確認の表を持たない
-    assert PR_TABLES(_view([2, 1], pr=3), cwd) == [(1, "issues/issue-1-requirements.md")]
+    assert PR_TABLES(_view([2, 1], pr=3), cwd) == [(1, "issues/1/requirements.md")]
     assert [numbers for numbers, _ in calls] == [[1, 2]]
 
 

@@ -9,9 +9,9 @@ import pytest
 from ndf.domains.docrebuild import select_decide as sd
 from ndf.domains.docrebuild.select_decide import Inspection, Target
 
-DESIGN = "issues/issue-75-design.md"
-REQ = "issues/issue-75-requirements.md"
-PLAN = "issues/issue-75-plan.md"
+DESIGN = "issues/75/design.md"
+REQ = "issues/75/requirements.md"
+PLAN = "issues/75/plan.md"
 OMITTED_PLAN = "# 計画\n\n省いた文書: 設計書（課題 1・公開インタフェース 変わらない）\n\n## 修正対象\n"
 
 
@@ -19,11 +19,11 @@ OMITTED_PLAN = "# 計画\n\n省いた文書: 設計書（課題 1・公開イン
     ("path", "issues", "kinds", "kind"),
     [
         (DESIGN, {75}, sd.KINDS, "design"),
-        ("issues/issue-7-8-design.md", {8}, sd.KINDS, "design"),
+        ("issues/7-8/design.md", {8}, sd.KINDS, "design"),
         ("docs/guide.md", {75}, sd.KINDS, "manuscript"),
         ("README.md", {75}, ("manuscript",), "manuscript"),
         (DESIGN, {7}, sd.KINDS, None),
-        ("issues/issue-1-design.md", {75}, sd.KINDS, None),
+        ("issues/1/design.md", {75}, sd.KINDS, None),
         (REQ, {75}, sd.KINDS, None),
         (PLAN, {75}, sd.KINDS, None),
         ("docs/guide.md", {75}, ("design", "plan"), None),
@@ -54,7 +54,7 @@ def test_omits_design(text: str, omits: bool) -> None:
 
 
 def test_plan_paths_follow_issue_order_without_duplicates() -> None:
-    assert sd.plan_paths([2, 1, 2]) == ("issues/issue-2-plan.md", "issues/issue-1-plan.md")
+    assert sd.plan_paths([2, 1, 2]) == ("issues/2/plan.md", "issues/1/plan.md")
 
 
 def test_candidates_for_design_stage_are_the_design_only() -> None:

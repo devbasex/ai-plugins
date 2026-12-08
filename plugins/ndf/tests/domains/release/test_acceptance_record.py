@@ -36,8 +36,8 @@ COMMITS = [
 TRAILER = f"""## 通した工程
 
 対象の Issue: #7 #9
-確認の表: #7 issues/issue-7-requirements.md
-確認の表: #9 issues/issue-9-requirements.md
+確認の表: #7 issues/7/requirements.md
+確認の表: #9 issues/9/requirements.md
 実行: {RUN}
 モード: standard
 """
@@ -49,9 +49,9 @@ def _table(path: str, *rows: str) -> str:
 
 
 ISSUE_7 = "報告\n\n## 受け入れ条件の確認\n\n" + _table(
-    "issues/issue-7-requirements.md", f"| 2 | マージ前 | test_b | `{C2}` |", f"| 1 | マージ前 | test_a | `{C1}` |"
+    "issues/7/requirements.md", f"| 2 | マージ前 | test_b | `{C2}` |", f"| 1 | マージ前 | test_a | `{C1}` |"
 )
-ISSUE_9 = "報告\n\n## 受け入れ条件の確認\n\n" + _table("issues/issue-9-requirements.md", f"| 1 | リリース後 | — | `{C3}` |")
+ISSUE_9 = "報告\n\n## 受け入れ条件の確認\n\n" + _table("issues/9/requirements.md", f"| 1 | リリース後 | — | `{C3}` |")
 
 
 def _hub(**more: Any) -> FakeHub:
@@ -82,7 +82,7 @@ def test_record_pull_carries_both_tables_and_pulls_without_lines_carry_their_ref
     assert (got.commit, got.release_pr, got.release_head) == (MERGE, RELEASE, "r" * 40)
     first, second = got.runs
     assert (first.pr, first.issues, first.run, first.mode, first.base) == (11, (7, 9), RUN, "standard", "base-of-11")
-    assert [t["requirements"] for t in first.tables] == ["issues/issue-7-requirements.md", "issues/issue-9-requirements.md"]
+    assert [t["requirements"] for t in first.tables] == ["issues/7/requirements.md", "issues/9/requirements.md"]
     assert {r["criterion"]: (r["kind"], r["means"]) for r in first.tables[0]["rows"]} == {
         C1: ("マージ前", "test_a"),
         C2: ("マージ前", "test_b"),
@@ -299,7 +299,7 @@ def test_records_without_acceptance_has_no_issues_key() -> None:
 def _doc(issue: int, body: str):
     from ndf.core.requirements_decide import Doc
 
-    return Doc(f"issues/issue-{issue}-requirements.md", "release", MERGE, issue, body, (), "0" * 12)
+    return Doc(f"issues/{issue}/requirements.md", "release", MERGE, issue, body, (), "0" * 12)
 
 
 def _correct(hub: FakeHub, docs: dict, included: tuple[int, ...] = (11, 12)) -> AcceptanceMap:

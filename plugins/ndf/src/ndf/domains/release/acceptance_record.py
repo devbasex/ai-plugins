@@ -189,10 +189,17 @@ def with_requirements(m: AcceptanceMap) -> frozenset[int]:
     return frozenset(n for n in map_issues(m) if any(needs_requirements(r.mode) for r in m.runs if n in r.issues))
 
 
-def released_docs(git: Git, remote: str, m: AcceptanceMap, numbers: Sequence[int], repo: str) -> list[Doc]:
-    """対応の記録 `m` の本番へ入れた要求仕様書を、`numbers` の順に返す（同じ番号は 1 回）。無い番号があれば `incomplete` で止まる。"""
+def released_docs(
+    git: Git, remote: str, m: AcceptanceMap, numbers: Sequence[int], repo: str, warnings: Optional[list[str]] = None
+) -> list[Doc]:
+    """対応の記録 `m` の本番へ入れた要求仕様書を、`numbers` の順に返す（同じ番号は 1 回）。無い番号があれば `incomplete` で止まる。
+
+    新旧の形が並んで残っていて新しい形を採ったなどの注意は、`warnings` を渡せばそこへ足す。"""
     wanted = list(dict.fromkeys(numbers))
-    found = {d.issue: d for d in requirements_history.release_docs(git, remote, m.as_json(), frozenset(wanted), repo, oldest_base(m))}
+    docs = requirements_history.release_docs(git, remote, m.as_json(), frozenset(wanted), repo, oldest_base(m))
+    if warnings is not None:
+        warnings.extend(docs.warnings)
+    found = {d.issue: d for d in docs}
     missing = [n for n in wanted if n not in found]
     if missing:
         reason = "本番へ入れたコミットにも PR の履歴にも要求仕様書が無い"

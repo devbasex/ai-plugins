@@ -254,6 +254,16 @@
       },
       {
         "paths": [
+          "issues/README.md",
+          "issues/issue-159-telemetry.md"
+        ],
+        "tests": [
+          "plugins/ndf/tests/domains/records/test_issues_cmd.py",
+          "plugins/ndf/tests/domains/records/test_issues_decide.py"
+        ]
+      },
+      {
+        "paths": [
           ".ndf/mvv.md"
         ],
         "tests": [
@@ -494,7 +504,7 @@
     ]
   },
   "budget": {
-    "ci_jobs": 40,
+    "ci_jobs": 41,
     "unused_deps": 4,
     "replaceable": 25,
     "dep_modules": {

@@ -12,7 +12,7 @@ from ndf.contracts import result
 from ndf.domains.loop import cli as loop_cli
 from ndf.domains.loop import design_tests_decide as dt
 
-# #2118 の再現の形（issue-2086-design.md）: 構成要素で改名を定義し、採らなかった案とテスト設計に改名の前の名前を書く
+# #2118 の再現の形（2086/design.md）: 構成要素で改名を定義し、採らなかった案とテスト設計に改名の前の名前を書く
 DESIGN = """# 設計
 
 ## 構成要素
@@ -61,8 +61,10 @@ def repo(tmp_path: Path) -> Path:
     (where / "tests").mkdir()
     (where / "tests" / "test_kept.py").write_text("def test_kept_rule():\n    pass\n", encoding="utf-8")
     (where / "tests" / "test_document_rebuild_stage.py").write_text("def test_stage():\n    pass\n", encoding="utf-8")
-    (where / "issues").mkdir()
-    (where / "issues" / "issue-2086-design.md").write_text(DESIGN, encoding="utf-8")
+    (where / "issues" / "2086").mkdir(parents=True)
+    (where / "issues" / "2086" / "design.md").write_text(DESIGN, encoding="utf-8")
+    # 移行の前の旧い形の設計書（`--issue 6` だけが読む）。ケースごとにコミットを足さないよう、最初のコミットに含める
+    (where / "issues" / "issue-6-design.md").write_text("## テスト設計\n\n`tests/test_kept.py::test_gone`\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(where), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "c"], check=True)
     return where
@@ -103,8 +105,9 @@ def test_no_design_document_is_not_applicable(design_tests):
 
 
 def test_a_design_over_several_issues_is_read_for_each_issue(design_tests, repo: Path):
-    # `issue-7-8-design.md` は 7 でも 8 でも読み、78 のような番号の一部とは合わせない
-    (repo / "issues" / "issue-7-8-design.md").write_text("## テスト設計\n\n`tests/test_kept.py::test_gone`\n", encoding="utf-8")
+    # `7-8/design.md` は 7 でも 8 でも読み、78 のような番号の一部とは合わせない
+    (repo / "issues" / "7-8").mkdir()
+    (repo / "issues" / "7-8" / "design.md").write_text("## テスト設計\n\n`tests/test_kept.py::test_gone`\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "c3"], check=True)
     for n in ("7", "8"):
@@ -113,16 +116,23 @@ def test_a_design_over_several_issues_is_read_for_each_issue(design_tests, repo:
     assert design_tests("--issue", "78")["cause"]["kind"] == "not_applicable"
 
 
+def test_a_design_still_in_the_legacy_form_at_head_is_read_too(design_tests):
+    # 移行の前の作業場所でも、HEAD の旧い形の設計書（fixture の `issues/issue-6-design.md`）を読む（`--issue` は HEAD を読む）
+    got = design_tests("--issue", "6")
+    assert got["status"] == "stopped" and got["cause"]["kind"] == "check_failed"
+
+
 # --- 現状固定（I-001: design_tests.run の分割の前に、結果の形をそのまま記録する） ---
 
 
 @pytest.fixture
 def two_designs(repo: Path) -> Path:
     """同じ issue の設計文書 2 件。同じ名前が両方に出て、形だけの名前（`<`）を 1 件含む。"""
-    (repo / "issues" / "issue-5-design.md").write_text(
+    (repo / "issues" / "5").mkdir()
+    (repo / "issues" / "5" / "design.md").write_text(
         "## テスト設計\n\n`tests/test_kept.py::test_kept_rule` と `test_<名前>.py`\n", encoding="utf-8"
     )
-    (repo / "issues" / "issue-5-design-b.md").write_text(
+    (repo / "issues" / "5" / "design-b.md").write_text(
         "## テスト設計\n\n`tests/test_kept.py::test_kept_rule` と `tests`\n", encoding="utf-8"
     )
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
@@ -133,14 +143,12 @@ def two_designs(repo: Path) -> Path:
 def test_current_ok_over_two_designs_counts_skipped_and_dedups(design_tests, two_designs: Path):
     got = design_tests("--issue", "5")
     assert got["status"] == "ok"
-    assert got["summary"] == (
-        "設計文書 2 件（issues/issue-5-design-b.md, issues/issue-5-design.md）。設計に名前の出るテスト 1 件がすべて HEAD にある"
-    )
+    assert got["summary"] == ("設計文書 2 件（issues/5/design-b.md, issues/5/design.md）。設計に名前の出るテスト 1 件がすべて HEAD にある")
     assert got["items"] == [
         {
             "kind": "test_function",
             "name": "tests/test_kept.py::test_kept_rule",
-            "doc": "issues/issue-5-design-b.md",
+            "doc": "issues/5/design-b.md",
             "line": 3,
             "section": "テスト設計",
             "result": "present",
