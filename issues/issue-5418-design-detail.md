@@ -292,7 +292,7 @@ skills/           development-workflow/references/redmine.md*
   - 事後条件: 予約が「済み」で、実行の対象が新しい番号の 1 つ
   - 副作用: 実行の記録への追記、チケット記録の書き込み、GET を 1 回
 - `cmd_done`: 副作用はチケット記録の削除と、`まとめ:`・`反映済み:` の行の書き換え
-- `cmd_publish`: `--machine` を省いたときは `ticket_gate.machine_for_branch` で決める
+- `cmd_publish`: `--machine` を省いたときは `ticket_gate.machine_for_branch` で決める。照合するかは hook のガード（`guards/publish.check`）と同じ `publish.enforced` で決め、管理先の種類だけでは決めない。台帳があれば、管理先を `github` へ切り替えた後も照合して送る
 
 ### 異常系の処理
 
@@ -304,7 +304,7 @@ skills/           development-workflow/references/redmine.md*
 | `cmd_merge` | 予約の後の中断 | プロセスの停止 | 次の `merge` | 同じ組なら足りない方だけ行う | `ok` | 違う組は `refused` |
 | `cmd_done` | 人の回答が無い | 回答の前の呼び出し | `ticket_gate.answered` | 何も消さず止める | `precondition` | 回答の後に打てる |
 | `cmd_done` | 書き足しで SHA-256 が違う | 並行の書き込み | `remove_if` | その番号を残す | `ok` と `kept`（`number`・`reason`） | 次の判定で扱う |
-| `cmd_publish` | 照合の対象外 | `enforced` が偽 | `cmd_publish` | 送らない | `not_applicable` | — |
+| `cmd_publish` | 照合の対象外 | `enforced` が偽（台帳が無く `redmine` でない） | `cmd_publish` | 送らない | `not_applicable` | — |
 
 ### 分岐の条件と結果
 
@@ -330,6 +330,7 @@ skills/           development-workflow/references/redmine.md*
 | `cmd_merge` | 対象の入れ替えと `まとめ:` の行 | 同じ組の打ち直し | 元の番号と同じ・別のプロジェクト・同時の 2 回 |
 | `cmd_done` | `partial` の番号だけ消す | `kept` が空 | 回答なし・書き足し |
 | `run` | — | `due` | `candidates` が GitHub を呼ばない |
+| `cmd_publish` | 台帳のある `github` で照合して送る | 台帳が無い `github` は `not_applicable` | ガードが止めるリポジトリで `not_applicable` を返さない |
 
 ## 質問と回答
 
