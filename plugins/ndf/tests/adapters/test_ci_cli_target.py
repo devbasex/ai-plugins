@@ -548,6 +548,17 @@ def test_4795_a_bound_command_refuses_a_method_that_cannot_hold_the_approved_bas
     assert hub.merged == [] and "merge" not in hub.calls
 
 
+@pytest.mark.xfail(strict=True, reason="#4990: 承認に結び付いた direct は今は refused で止まる（Task 7 で外す）")
+def test_4990_a_bound_direct_with_classic_protection_merges_with_the_declared_method(monkeypatch) -> None:
+    """#4990 の再現: 従来のブランチ保護がある `direct` の本番宛ての PR は、会話で承認した後の `ndf ci merge`
+    （承認の値つき）で、設定の `merge.commit` の方式でマージされ、終了コード 0 になる。"""
+    section = _section(method="direct", commit="squash")
+    hub = _bound_hub(monkeypatch, section, classic={"requiresStatusChecks": True, "requiresStrictStatusChecks": False})
+    bound = _bound(hub, section)
+    assert ci_cli.main(_merge_cmd(*bound, method="squash")) == 0
+    assert hub.merged == [7] and hub.methods == ["squash"]
+
+
 def test_4795_direct_without_a_bound_command_keeps_merging(monkeypatch) -> None:
     """`--approved-config` を受けない `ndf ci merge` の `direct` は、これまでどおりマージする。"""
     section = _section(method="direct")
