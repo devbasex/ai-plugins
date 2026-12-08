@@ -28,7 +28,7 @@
         "plugins/ndf/skills/development-workflow/schemas/project.schema.json",
         "plugins/ndf/contracts/domains/env.json"
       ],
-      "lines": 520,
+      "lines": 480,
       "criteria": [
         "5418:3",
         "5418:24"
@@ -46,7 +46,7 @@
         "plugins/ndf/tests/adapters/test_redmine.py",
         "plugins/ndf/contracts/limits/redmine.request.json"
       ],
-      "lines": 650,
+      "lines": 600,
       "criteria": [
         "5418:1",
         "5418:3",
@@ -58,19 +58,23 @@
     },
     {
       "id": "T4",
-      "title": "送信待ちと記録の注記を作る",
+      "title": "チケットの読み取りと書き込みを作る",
       "files": [
         "plugins/ndf/src/ndf/domains/tickets/__init__.py",
-        "plugins/ndf/src/ndf/domains/tickets/outbox.py",
-        "plugins/ndf/src/ndf/core/issue_body.py",
-        "plugins/ndf/tests/domains/tickets/test_outbox.py",
-        "plugins/ndf/tests/core/test_issue_body.py",
+        "plugins/ndf/src/ndf/domains/tickets/read.py",
+        "plugins/ndf/src/ndf/domains/tickets/write.py",
+        "plugins/ndf/tests/domains/tickets/test_write.py",
         "plugins/ndf/contracts/domains/ndf-files.json"
       ],
-      "lines": 820,
+      "lines": 650,
       "criteria": [
-        "5418:4",
-        "5418:12"
+        "5418:3",
+        "5418:11",
+        "5418:12",
+        "5418:13",
+        "5418:16",
+        "5418:17",
+        "5418:22"
       ],
       "after": [
         "T3"
@@ -78,20 +82,15 @@
     },
     {
       "id": "T5",
-      "title": "承認と設定の変更の観測を作る",
+      "title": "本文の NDF のセクションを作る",
       "files": [
-        "plugins/ndf/src/ndf/domains/tickets/approval.py",
-        "plugins/ndf/src/ndf/adapters/launch_records.py",
-        "plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py",
-        "plugins/ndf/src/ndf/domains/hooks/guards/tickets_config.py",
-        "plugins/ndf/contracts/hooks/guards.json",
-        "plugins/ndf/tests/domains/tickets/test_approval.py"
+        "plugins/ndf/src/ndf/core/issue_body.py",
+        "plugins/ndf/src/ndf/domains/tickets/__init__.py",
+        "plugins/ndf/tests/core/test_issue_body.py"
       ],
-      "lines": 880,
+      "lines": 380,
       "criteria": [
-        "5418:14",
-        "5418:16",
-        "5418:17"
+        "5418:4"
       ],
       "after": [
         "T4"
@@ -99,28 +98,6 @@
     },
     {
       "id": "T6",
-      "title": "送る処理とレーンへの知らせを作る",
-      "files": [
-        "plugins/ndf/src/ndf/domains/tickets/send.py",
-        "plugins/ndf/src/ndf/domains/tickets/read.py",
-        "plugins/ndf/src/ndf/progress/plan/__init__.py",
-        "plugins/ndf/src/ndf/progress/plan/cli.py",
-        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
-        "plugins/ndf/tests/domains/tickets/test_send.py"
-      ],
-      "lines": 960,
-      "criteria": [
-        "5418:11",
-        "5418:12",
-        "5418:13",
-        "5418:15"
-      ],
-      "after": [
-        "T5"
-      ]
-    },
-    {
-      "id": "T7",
       "title": "`ndf tickets` のコマンドを作る",
       "files": [
         "plugins/ndf/src/ndf/domains/tickets/cli.py",
@@ -130,37 +107,37 @@
         "plugins/ndf/docs/contracts/commands.md",
         "plugins/ndf/tests/domains/tickets/test_cli.py"
       ],
-      "lines": 560,
+      "lines": 380,
       "criteria": [
-        "5418:14",
-        "5418:15"
+        "5418:7",
+        "5418:13",
+        "5418:14"
       ],
       "after": [
-        "T6"
+        "T4"
       ]
     },
     {
-      "id": "T8",
+      "id": "T7",
       "title": "API キーを保持し、子のプロセスへ渡さない",
       "files": [
         "plugins/ndf/src/ndf/cli.py",
         "plugins/ndf/src/ndf/adapters/run_log.py",
         "plugins/ndf/src/ndf/domains/relay/session_env.py",
         "plugins/ndf/src/ndf/domains/relay/hub.py",
-        "plugins/ndf/src/ndf/domains/relay/wrapper_launch.py",
         "plugins/ndf/tests/domains/relay/test_relay_env_key.py"
       ],
-      "lines": 300,
+      "lines": 220,
       "criteria": [
+        "5418:16",
         "5418:22"
       ],
       "after": [
-        "T3",
-        "T5"
+        "T3"
       ]
     },
     {
-      "id": "T9",
+      "id": "T8",
       "title": "工程の読み書きを管理先の部品に替える",
       "files": [
         "plugins/ndf/src/ndf/progress/command.py",
@@ -178,14 +155,16 @@
       "lines": 480,
       "criteria": [
         "5418:1",
-        "5418:4"
+        "5418:4",
+        "5418:14",
+        "5418:17"
       ],
       "after": [
-        "T7"
+        "T5"
       ]
     },
     {
-      "id": "T10",
+      "id": "T9",
       "title": "受け入れ条件の確認・完了・クローズを管理先の部品に替える",
       "files": [
         "plugins/ndf/src/ndf/domains/loop/acceptance.py",
@@ -199,18 +178,18 @@
         "plugins/ndf/src/ndf/domains/materials/cli.py",
         "plugins/ndf/tests/domains/records/test_close_release.py"
       ],
-      "lines": 420,
+      "lines": 400,
       "criteria": [
         "5418:5",
         "5418:6",
         "5418:9"
       ],
       "after": [
-        "T7"
+        "T5"
       ]
     },
     {
-      "id": "T11",
+      "id": "T10",
       "title": "cross-review と範囲外の起票を Redmine にする",
       "files": [
         "plugins/ndf/src/ndf/domains/crossreview/leftover.py",
@@ -218,18 +197,18 @@
         "plugins/ndf/src/ndf/domains/crossreview/cli_report.py",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py"
       ],
-      "lines": 420,
+      "lines": 380,
       "criteria": [
         "5418:7",
         "5418:8"
       ],
       "after": [
-        "T6",
+        "T4",
         "T14"
       ]
     },
     {
-      "id": "T12",
+      "id": "T11",
       "title": "棚卸しを Redmine にする",
       "files": [
         "plugins/ndf/src/ndf/domains/backlog/issues_redmine.py",
@@ -240,16 +219,16 @@
         "plugins/ndf/src/ndf/domains/backlog/tables.py",
         "plugins/ndf/tests/domains/backlog/test_issues_redmine.py"
       ],
-      "lines": 640,
+      "lines": 600,
       "criteria": [
         "5418:10"
       ],
       "after": [
-        "T6"
+        "T5"
       ]
     },
     {
-      "id": "T13",
+      "id": "T12",
       "title": "作業の全体のブランチを設定の接頭辞で作り、`sprint/` と同じに扱う",
       "files": [
         "plugins/ndf/src/ndf/domains/worktree/create.py",
@@ -272,8 +251,25 @@
       ]
     },
     {
+      "id": "T13",
+      "title": "公開の承認の質問と回答の記録を作る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/tickets/answers.py",
+        "plugins/ndf/src/ndf/adapters/launch_records.py",
+        "plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py",
+        "plugins/ndf/tests/domains/tickets/test_answers.py"
+      ],
+      "lines": 320,
+      "criteria": [
+        "5418:21"
+      ],
+      "after": [
+        "T4"
+      ]
+    },
+    {
       "id": "T14",
-      "title": "GitHub に書く参照を `redmine#<番号>` にする",
+      "title": "GitHub に書く参照を `redmine#<番号>` にし、公開の前に確かめる",
       "files": [
         "plugins/ndf/src/ndf/core/issue_docs.py",
         "plugins/ndf/src/ndf/core/requirements_decide.py",
@@ -297,7 +293,8 @@
         "5418:21"
       ],
       "after": [
-        "T7"
+        "T6",
+        "T13"
       ]
     },
     {
@@ -317,13 +314,14 @@
         "docs/glossary.md",
         "docs/glossary/ndf-workflow.md"
       ],
-      "lines": 450,
+      "lines": 420,
       "criteria": [
+        "5418:15",
         "5418:18"
       ],
       "after": [
-        "T7",
-        "T13",
+        "T6",
+        "T12",
         "T14"
       ]
     },
@@ -333,18 +331,19 @@
       "files": [
         "plugins/ndf/tests/domains/tickets/test_workflow.py"
       ],
-      "lines": 260,
+      "lines": 240,
       "criteria": [
         "5418:2",
+        "5418:14",
         "5418:23"
       ],
       "after": [
+        "T7",
         "T8",
         "T9",
         "T10",
         "T11",
         "T12",
-        "T13",
         "T14"
       ]
     }
@@ -371,102 +370,86 @@
       ]
     },
     {
-      "name": "送信待ち",
+      "name": "チケットの読み書き",
       "tasks": [
         "T4"
       ],
       "after": [
         {
           "unit": "Redmine のアダプター",
-          "reason": "記録の注記の読み取りがアダプターの応答の変換を使う"
+          "reason": "読み取りと書き込みがアダプターの Client と応答の変換を使う"
         }
       ]
     },
     {
-      "name": "承認",
+      "name": "本文の NDF のセクション",
       "tasks": [
         "T5"
       ],
       "after": [
         {
-          "unit": "送信待ち",
-          "reason": "承認の照合が送信待ちの行と識別子を読む"
-        }
-      ]
-    },
-    {
-      "name": "送る処理",
-      "tasks": [
-        "T6"
-      ],
-      "after": [
-        {
-          "unit": "承認",
-          "reason": "承認を確かめた書き込みだけを送る"
+          "unit": "チケットの読み書き",
+          "reason": "RedmineBodies が read.ticket と write.update_body を TicketIO として使う"
         }
       ]
     },
     {
       "name": "tickets のコマンド",
       "tasks": [
-        "T7"
+        "T6"
       ],
       "after": [
         {
-          "unit": "送る処理",
-          "reason": "sync と pending が送る処理を呼ぶ"
+          "unit": "チケットの読み書き",
+          "reason": "サブコマンドが read.py と write.py を呼ぶ"
         }
       ]
     },
     {
       "name": "API キーの保持",
       "tasks": [
-        "T8"
+        "T7"
       ],
       "after": [
         {
           "unit": "Redmine のアダプター",
           "reason": "起動の直後にアダプターの take_key でキーを取り出す"
-        },
-        {
-          "unit": "承認",
-          "reason": "起動のたびに承認の observe で設定の変更を観測する"
         }
       ]
     },
     {
       "name": "工程の読み書き",
       "tasks": [
-        "T9"
+        "T8"
       ],
       "after": [
         {
-          "unit": "tickets のコマンド",
-          "reason": "progress next が ndf tickets sync を次の手にする"
+          "unit": "本文の NDF のセクション",
+          "reason": "進捗記録を body_store で本文の NDF のセクションに書く"
         }
       ]
     },
     {
       "name": "完了とクローズ",
       "tasks": [
-        "T10"
+        "T9"
       ],
       "after": [
         {
-          "unit": "tickets のコマンド",
-          "reason": "完了とクローズの書き込みを送信待ちに積み、コマンドで送る"
+          "unit": "本文の NDF のセクション",
+          "reason": "確認の表とクリーンアップの記録を body_store で書き、クローズを write.set_status で送る"
         }
       ]
     },
     {
       "name": "起票",
       "tasks": [
-        "T11"
+        "T10"
       ],
       "after": [
         {
-          "unit": "送る処理",
-          "reason": "起票を積んで send_inner で送り、重複の探索に read.search_all を使う"
+          "unit": "チケットの読み書き",
+          "reason": "起票を write.create で送り、重複の探索に read.search_all を使う"
         },
         {
           "unit": "GitHub への参照",
@@ -477,24 +460,36 @@
     {
       "name": "棚卸し",
       "tasks": [
-        "T12"
+        "T11"
       ],
       "after": [
         {
-          "unit": "送る処理",
-          "reason": "一覧と対象バージョンを read.py で読み、書き込みを積んで send_inner で送る"
+          "unit": "本文の NDF のセクション",
+          "reason": "本文の訂正を BodyLocks と split_body を使って書き、一覧を read.py で読む"
         }
       ]
     },
     {
       "name": "ブランチ",
       "tasks": [
-        "T13"
+        "T12"
       ],
       "after": [
         {
           "unit": "退行テストと管理先の判定",
           "reason": "is_work_branch と work_branch_name を使う"
+        }
+      ]
+    },
+    {
+      "name": "公開の承認の回答",
+      "tasks": [
+        "T13"
+      ],
+      "after": [
+        {
+          "unit": "チケットの読み書き",
+          "reason": "質問と回答の保存先に TicketsContext を使う"
         }
       ]
     },
@@ -505,8 +500,12 @@
       ],
       "after": [
         {
+          "unit": "公開の承認の回答",
+          "reason": "C5 の承認の質問と回答の照合に answers.py を使う"
+        },
+        {
           "unit": "tickets のコマンド",
-          "reason": "C5 の承認を ndf tickets publish のサブコマンドで取り、承認の質問と回答の照合の部品を使う"
+          "reason": "ndf tickets publish を同じ cli.py に足す"
         }
       ]
     },

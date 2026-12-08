@@ -9205,23 +9205,16 @@
       "pending_source": "issues/issue-5418-design.md"
     },
     {
-      "term": "記録ブロック",
+      "term": "本文の NDF のセクション",
       "context": "ndf-workflow",
-      "meaning": "Redmine のチケットの本文の末尾に NDF が持つ 1 区画。進捗記録と受け入れ条件の確認の表を置く",
+      "meaning": "Redmine のチケットの本文の末尾に NDF が置く <pre> のまとまり。GitHub の Issue の本文の ## 進行 などに当たる進捗記録と確認の表を置く",
       "source": "",
       "pending_source": "issues/issue-5418-design.md"
     },
     {
-      "term": "送信待ち",
+      "term": "書き込みの記録",
       "context": "ndf-workflow",
-      "meaning": "外部のチケット管理へまだ送っていない書き込みの記録。承認を確かめる処理だけが送る",
-      "source": "",
-      "pending_source": "issues/issue-5418-design.md"
-    },
-    {
-      "term": "接続の承認",
-      "context": "ndf-workflow",
-      "meaning": "利用者がそのマシンで、Redmine の接続先と書き込みの許可の設定を認めた記録。設定のハッシュで持つ",
+      "meaning": "Redmine への起票と注記ごとに、送ったかと結果を手元に残す記録。応答を受け取れなかった書き込みを打ち直すときに使う",
       "source": "",
       "pending_source": "issues/issue-5418-design.md"
     },
