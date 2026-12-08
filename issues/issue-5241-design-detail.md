@@ -155,7 +155,7 @@ plugins/ndf/pyproject.toml・plugins/ndf/uv.lock   NDF の開発用の依存に 
 | `_refetched` | `test_relay_wrapper_guard.py` | 変更 | 変えない（`(tmp_path, five)`） | `FakeWall` を作り、偽の取得の記録の時刻とリセットの時刻をその壁時計から取り、`FetchingChild` と `manual_fetch=True` で走らせる。`threading.Event` と `time.time()` を使わない |
 | `test_4404_a_limit_line_refuted_by_the_refetch_keeps_the_account` | 同上 | 変更 | 変えない | `_refetched` の形の変更に合わせる |
 | `test_4404_a_limit_line_confirmed_by_the_refetch_switches` | 同上 | 変更 | 変えない | 同上 |
-| `test_4404_the_limit_check_reads_the_refetch_in_either_order` | 同上 | 新設 | `(tmp_path, monkeypatch)` | `accounts.fetched_at` と `Wrapper._inputs` を、本物を呼んで返す関数へ差し替え、取り直しを頼んだ後に上限の判断（`_limit_by_api`）が 2 つの読み取りを呼ぶ見回りで、最初に呼ばれた方の直後に `run_pending` を呼ぶ。どちらが先でも切り替え先のアカウント `work2` へ替え、取り直しで上限が否定されたという記録（`limit_refuted`）を残さないことを確かめる |
+| `test_4404_the_limit_check_reads_the_refetch_in_either_order` | 同上 | 新設 | `(tmp_path, monkeypatch)` | `accounts.fetched_at` と `Wrapper._inputs` を、本物を呼んで返す関数へ差し替え、取り直しを頼んだ後に上限の判断（`_limit_by_api`）が 2 つの読み取りを呼ぶ見回りで、実際に先に呼ばれた読み取りの直後に `run_pending` を呼ぶ。現行の読み取り順（取り直したかを先に、上限かを後に読む）では、切り替え先のアカウント `work2` へ替わり、取り直しで上限が否定されたという記録（`limit_refuted`）は残らない。これを確かめる。読み取り順を逆にした実装では、古い記録で上限でないと読むので `limit_refuted` が残り、このテストは失敗する。失敗は検出すべき退行で、期待結果を変えて通さない |
 | `test_d8_d11_a_fetch_that_returns_100_keeps_the_patrol_on_metered` | 同上 | 変更 | 変えない | 次の子を起動する前に `run_pending` で取り直しを流し、`threading.Event.wait` と `time.time()` を外す |
 | `test_d4_a_fetch_that_waits_does_not_stop_the_patrol_or_the_relay` | 同上 | 変更 | 変えない | `run_pending` を呼ばずに走らせ、次の子の起動の時点で (a) 仕事が投入済み、(b) 返りが空、(c) 偽の取得が未呼び出し、の 3 つを記録して最後に確かめる（決定 3） |
 | `_Host.__init__`・`_Host.run_jobs` | `test_wrapper_fetch.py` | 変更 | 変えない | `Fetcher(fetch, start=…)` で起動を止め、`run_jobs` は `run_pending` を呼ぶ。`thread` の属性へ偽の値を入れない |
