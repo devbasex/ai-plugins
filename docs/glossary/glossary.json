@@ -8697,11 +8697,20 @@
     {
       "term": "稼働中のレーン",
       "context": "ndf-parallel",
-      "meaning": "実行中の行を持つか、ラッパーが動いているレーン。承認ゲート・質問の回答を待つ行を持つレーンを含む。マシン全体の同時実行の上限はこの数とほかの名前つきのラッパーを 1 本ずつ数える",
+      "meaning": "実行中の行を持つか、ラッパーが動いているレーンのうち、待機レーンでないもの。承認ゲートでない質問・CI・背景の作業を待つ行を持つレーンを含む。マシン全体の同時実行の上限はこの数とほかの名前つきのラッパーを 1 本ずつ数える",
       "deprecated": [
         "マシンのプランの本数"
       ],
-      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md",
+      "pending_source": "issues/issue-5151-design.md"
+    },
+    {
+      "term": "待機レーン",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画のスプリントの行を実行中に持ち、フェーズの待ちか、設計承認ゲート・リリース承認ゲートの回答待ちを 1 つ以上持つレーン。待ちごとに、その待ちを覆う待機を出た記録（standby_left）が書かれるまでは、回答や待ちの解消が記録された後も待機レーンとして数える。同じレーンで次の待ちが起きれば、その待ちで再び待機レーンになる。マシン全体の稼働中の数に入れない。claude は止めずに残す",
+      "code": "standby",
+      "source": "",
+      "pending_source": "issues/issue-5151-design.md"
     },
     {
       "term": "起動の許可",
@@ -8874,8 +8883,9 @@
     {
       "term": "フェーズ",
       "context": "ndf-parallel",
-      "meaning": "並列開発計画が排他と順序を決める区切りで、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語",
-      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
+      "meaning": "並列開発計画が排他と順序を決める区切りで、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語。計画がレーンに流す最小のまとまりで、待機レーンが待機を出て次のフェーズを始めるときに、マシン全体の上限の判定を通る",
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md",
+      "pending_source": "issues/issue-5151-design.md"
     },
     {
       "term": "フェーズの排他",
