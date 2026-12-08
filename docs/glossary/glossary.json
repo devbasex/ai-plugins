@@ -9115,14 +9115,14 @@
       "context": "ndf-workflow",
       "meaning": "issues/ の直下にある、名前が Issue の番号か番号の並びのディレクトリ。単独の Issue の文書、または複数の Issue が共有する設計・計画などを置く",
       "source": "",
-      "pending_source": "issues/5300/design.md"
+      "pending_source": "issues/issue-5300-design.md"
     },
     {
       "term": "閉じた Issue の文書",
       "context": "ndf-workflow",
       "meaning": "Issue のディレクトリのうち、名前のすべての番号の Issue が GitHub で閉じているものの中の文書",
       "source": "",
-      "pending_source": "issues/5300/design.md"
+      "pending_source": "issues/issue-5300-design.md"
     }
   ]
 }
