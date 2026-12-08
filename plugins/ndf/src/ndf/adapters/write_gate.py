@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import contextvars
 import functools
 import stat
 import json
@@ -137,6 +138,16 @@ class Turn(NamedTuple):
 
     reservation: Reservation
     send: Optional[FileLock]
+
+
+# 今の文脈で取っている順番が送信のロックを持つか（`hold` の文脈の中だけ値を持つ。順番の外は None）
+_SEND_HELD: contextvars.ContextVar[Optional[bool]] = contextvars.ContextVar("ndf_write_send_held", default=None)
+
+
+def send_lock_held() -> Optional[bool]:
+    """今の文脈で取っている書き込みの順番が送信のロックを持つか。順番の外（書き込みの順番を取らない接続を含む）は None。
+    ロックを取れずに進んだ順番（I5）は偽で、排他が要る送信（承認に結び付いた通常のマージ）はこれで送るかを決める。"""
+    return _SEND_HELD.get()
 
 
 class Busy(Exception):
@@ -494,12 +505,14 @@ class WriteGate(BaseThrottler):
         """`hold` の非同期の口。"""
         turn = await self._turn(kind, count, remaining)
         unsent = False
+        held = _SEND_HELD.set(turn.send is not None)
         try:
             yield
         except Unsent:
             unsent = True
             raise
         finally:
+            _SEND_HELD.reset(held)
             # 既定のスレッドプールは送信のロックを待つ手順で埋まりうるので、放す処理は専用のスレッドで進める。
             # 呼び出し元が取り消されても、投入済みの放す処理は取り消さない（shield）
             finish = functools.partial(_give_back, self, turn) if unsent else functools.partial(self._finish, *turn)
@@ -555,12 +568,14 @@ class WriteGate(BaseThrottler):
             except StopIteration as done:
                 turn: Turn = done.value
         unsent = False
+        held = _SEND_HELD.set(turn.send is not None)
         try:
             yield
         except Unsent:
             unsent = True
             raise
         finally:
+            _SEND_HELD.reset(held)
             if unsent:
                 _give_back(self, turn)
             else:

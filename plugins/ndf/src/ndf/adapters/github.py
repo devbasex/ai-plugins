@@ -910,16 +910,17 @@ class GitHub:
         """`merge`・`merge_as_admin` の共通の手順。先の確認と方式の選択を通り、`route.send` で要求を打つ。`route.refused` が
         真とみなした誤りは PR を読み直して種類を返し、ほかは投げ直す（`route` の各項目は `github_merge.MergeRoute`）。
         `expect` か `route.held`（`merge_onto` の呼び手が読んだ PR）があれば最初の読み直しをやめる。"""
-        # PR を照らすだけで終わる経路（マージ済み・HEAD かマージ先の食い違い）では方式を読まない
         expect_base = route.base
         dest = github_queue.Destination(expect_base, route.recheck) if expect_base is not None else None
         pull = expect.pull if expect is not None else route.held if route.held is not None else self.pull(number)
-        early = github_merge.preflight(pull, number, expect_head, expect_base)
+        # 照らすだけで終わる経路では方式を読まない。承認に結び付いた送り方は承認したマージ先と HEAD で照らす（方式は送る直前に確かめる）
+        guarded = expect if route.no_queue else None
+        early = github_merge.preflight(pull, number, *((guarded.head, guarded.base) if guarded else (expect_head, expect_base)))
         if early is not None:
             return early
+        if guarded is not None:
+            return github_guarded_merge.send(self, pull, method, route, guarded)
         allowed = self.allowed_merge_methods(pull.base_ref)
-        if route.no_queue and expect is not None:
-            return github_guarded_merge.send(self, pull, method, allowed, route, expect)
         chosen = github_merge.pick_merge_method(method, allowed)
         if chosen is None:
             return github_merge.method_refusal(pull, number, method, allowed)

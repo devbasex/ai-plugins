@@ -17,7 +17,7 @@ import pytest
 from githubkit import GitHub as Client
 from githubkit.throttling import BaseThrottler
 
-from ndf.adapters import github, github_guarded_merge, github_merge, github_queue
+from ndf.adapters import github, github_guard, github_guarded_merge, github_merge, github_queue, write_gate
 from ndf.adapters.github_guard import Guard
 from ndf.adapters.github_merge import MergeExpect, MergeOutcome
 from ndf.adapters.github_pulls import Pull
@@ -270,6 +270,75 @@ def test_4990_a_guarded_merge_records_then_checks_then_sends_the_approved_method
     assert sorted(turn[1:]) == ["branch", "rules"]
 
 
+def test_4990_the_rules_are_read_once_per_attempt_and_only_in_the_turn() -> None:
+    server = Server()
+    assert _merge(server).merged
+    assert server.count("rules") == 1 and server.log.index("rules") > server.log.index("guarded")
+
+
+def test_4990_a_method_that_a_rule_does_not_allow_is_stopped_in_the_turn() -> None:
+    server = Server()
+    server.rules = [{"type": "pull_request", "parameters": {"allowed_merge_methods": ["squash"]}}]
+    _assert_not_sent(server, _merge(server), github_merge.METHOD_REFUSED)
+
+
+def test_4990_a_guard_without_a_send_record_stops_before_the_query() -> None:
+    server = Server()
+    out = _merge(server, _expect(server)._replace(record_send=None))
+    _assert_not_sent(server, out, "unknown")
+    assert "guarded" not in server.log and "rules" not in server.log
+
+
+@pytest.mark.parametrize(("base", "head"), [("develop", HEAD), ("main", OTHER)], ids=["other-base", "other-head"])
+def test_4990_a_pull_read_as_merged_elsewhere_before_the_record_is_refused(base, head) -> None:
+    server = Server()
+    merged = _pull()._replace(merged=True, base_ref=base, head_sha=head, merge_sha=MERGE_SHA)
+    out = _merge(server, _expect(server)._replace(pull=merged))
+    _assert_not_sent(server, out, "refused")
+    assert "record" not in server.log
+
+
+class _Unlocked(BaseThrottler):
+    """送信のロックを取れずに進んだ順番（I5）を作る throttler。最初の `unlocked` 回だけロックの無い順番を渡す。"""
+
+    def __init__(self, unlocked: int) -> None:
+        self.unlocked = unlocked
+
+    @contextmanager
+    def acquire(self, request: httpx.Request) -> Iterator[None]:
+        if request.method != "PUT":
+            yield
+            return
+        held = write_gate._SEND_HELD.set(self.unlocked <= 0)
+        self.unlocked -= 1
+        try:
+            yield
+        finally:
+            write_gate._SEND_HELD.reset(held)
+
+    async def async_acquire(self, request: httpx.Request):  # pragma: no cover - 同期のクライアントだけを使う
+        raise NotImplementedError
+
+
+def test_4990_a_turn_without_the_send_lock_is_not_checked_nor_sent_and_is_taken_again() -> None:
+    server = Server()
+    out = _merge(server, throttler=_Unlocked(1))
+    assert out.merged and len(server.sent) == 1
+    assert server.count("guarded") == 1 and server.count("record") == 1
+
+
+def test_4990_a_send_lock_that_is_never_held_does_not_send() -> None:
+    server = Server()
+    with pytest.raises(github.GitHubError):
+        _merge(server, throttler=_Unlocked(github_queue.SEND_TRIES))
+    assert server.sent == [] and "guarded" not in server.log
+
+
+def test_4990_a_later_page_of_check_suites_does_not_ask_for_the_statuses_again() -> None:
+    query = github_guard.commit_suites_query(TEST_MERGE, "c1")
+    assert "checkSuites" in query and "contexts" not in query and "isRequired(pullRequestNumber" in query.split("checkRuns")[1]
+
+
 def test_4990_a_method_other_than_the_approved_one_stops_before_the_record() -> None:
     server = Server()
     out = _merge(server, method="squash")
@@ -341,8 +410,8 @@ def test_4990_a_rule_list_that_does_not_end_within_the_page_limit_is_unknown(mon
     server.rules = [{"type": "deletion"} for _ in range(rows)]
     out = _merge(server)
     _assert_not_sent(server, out, "unknown")
-    # 方式の選択の 1 回と、順番の中の上限の 2 ページ。3 ページ目は読まない
-    assert server.count("rules") == 3
+    # 順番の中の上限の 2 ページだけ。3 ページ目も、事前の方式の確かめの読み取りも無い
+    assert server.count("rules") == 2
 
 
 @pytest.mark.parametrize("failing", ["rule_status", "branch_status"])

@@ -172,8 +172,9 @@ def suite_runs_query(after: str) -> str:
 
 def commit_suites_query(oid: str, after: str) -> str:
     """コミット `oid` の check suite の後続のページを読む照会（応答の `repository.object`）。先頭のページで読んだコミットを指定し、
-    後で動いた head やテストマージコミットの結果を混ぜない。"""
-    commit = f" object(oid: {graphql_string(oid)}) {{ ... on Commit {{ {_commit_checks(after)} }} }}"
+    後で動いた head やテストマージコミットの結果を混ぜない。コミットステータスは先頭のページで全件を読んだ値を使うので、ここでは
+    check suite だけを選ぶ（ページごとにステータスと `isRequired` を読み直さない）。"""
+    commit = f" object(oid: {graphql_string(oid)}) {{ ... on Commit {{ oid {_suites_conn(after)} }} }}"
     return _page_query(_PAGE_VARIABLES, repository=commit)
 
 
@@ -182,13 +183,15 @@ def reviews_query(after: str) -> str:
     return _page_query(_PAGE_VARIABLES, pull=f" {_reviews_conn(after)}")
 
 
+def _suites_conn(cursor: Optional[str]) -> str:
+    """1 つのコミットの check suite（suite ごとの CheckRun の先頭のページを含む）の 1 ページを読む選択。"""
+    suite = f"id databaseId createdAt app {{ databaseId }} workflowRun {{ event workflow {{ databaseId }} }} {_runs_conn(None)}"
+    return f"checkSuites(first: 100{_cursor_arg(cursor)}) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {suite} }} }}"
+
+
 def _commit_checks(cursor: Optional[str]) -> str:
     """1 つのコミットのチェックの結果（check suite ごとの CheckRun と、コミットステータス）を読む選択。"""
-    suite = f"id databaseId createdAt app {{ databaseId }} workflowRun {{ event workflow {{ databaseId }} }} {_runs_conn(None)}"
-    return (
-        f"oid checkSuites(first: 100{_cursor_arg(cursor)}) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ {suite} }} }}"
-        " status { contexts { context state createdAt isRequired(pullRequestNumber: $number) } }"
-    )
+    return f"oid {_suites_conn(cursor)} status {{ contexts {{ context state createdAt isRequired(pullRequestNumber: $number) }} }}"
 
 
 def _reviews_conn(cursor: Optional[str]) -> str:
