@@ -15,6 +15,7 @@ import stat
 from pathlib import Path, PurePosixPath
 from typing import Literal, Optional, Union
 
+from ndf.domains.records.issues_files import open_parent as _open_parent
 from ndf.domains.records.issues_migrate_record import ASIDE_INFIX, Aside, MigrateError, load_asides, save_asides
 
 
@@ -54,30 +55,6 @@ def replace_verified(root: Path, rel: str, expected_sha256: Optional[str], body:
         return _write_over(target, seen, body)
     finally:
         os.close(parent)
-
-
-def _open_parent(root: Path, parts: tuple[str, ...], *, create: bool) -> int:
-    """`root` から `parts` の親までを 1 つずつリンクをたどらずに開き、親のディレクトリの記述子を返す。`create` なら無い要素を作る。"""
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        for name in parts[:-1]:
-            if create:
-                _make_dir(fd, name)
-            inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            os.close(fd)
-            fd = inner
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
-
-
-def _make_dir(fd: int, name: str) -> None:
-    """親の記述子の中に `name` のディレクトリを作る。既にあれば何もしない（次に O_NOFOLLOW で開けるディレクトリかを確かめる）。"""
-    try:
-        os.mkdir(name, 0o777, dir_fd=fd)
-    except FileExistsError:  # noqa: S110 ファイル: 既にある名前は、開く側がリンクでないディレクトリかを確かめる
-        pass
 
 
 def _leaf_state(parent: int, name: str) -> Optional[tuple[os.stat_result, bytes]]:

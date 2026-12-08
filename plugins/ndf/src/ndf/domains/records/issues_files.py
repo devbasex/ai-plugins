@@ -17,23 +17,44 @@ def file_bytes(root: Path, rel: str) -> Optional[bytes]:
 
     作業場所を起点に 1 つずつリンクをたどらずに開くので、親のディレクトリのリンクを介した作業場所の外のファイルを読まない。"""
     parts = PurePosixPath(rel).parts
-    fd: Optional[int] = None
     try:
-        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-        for name in parts[:-1]:
-            inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            os.close(fd)
-            fd = inner
-        leaf = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        parent = open_parent(root, parts, create=False)
+    except OSError:  # noqa: NDF401 利用者の入力: 無い・リンク・ディレクトリでないパスは、呼び手が invalid で断る
+        return None
+    try:
+        leaf = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
     except OSError:  # noqa: NDF401 利用者の入力: 無い・リンク・ディレクトリでないパスは、呼び手が invalid で断る
         return None
     finally:
-        if fd is not None:
-            os.close(fd)
+        os.close(parent)
     with os.fdopen(leaf, "rb") as f:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             return None
         return f.read()
+
+
+def open_parent(root: Path, parts: tuple[str, ...], *, create: bool) -> int:
+    """`root` から `parts` の親までを 1 つずつリンクをたどらずに開き、親のディレクトリの記述子を返す。`create` なら無い要素を作る。"""
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for name in parts[:-1]:
+            if create:
+                _make_dir(fd, name)
+            inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = inner
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _make_dir(fd: int, name: str) -> None:
+    """親の記述子の中に `name` のディレクトリを作る。既にあれば何もしない（次に O_NOFOLLOW で開けるディレクトリかを確かめる）。"""
+    try:
+        os.mkdir(name, 0o777, dir_fd=fd)
+    except FileExistsError:  # noqa: S110 ファイル: 既にある名前は、開く側がリンクでないディレクトリかを確かめる
+        pass
 
 
 def content_sha256(data: bytes) -> str:
