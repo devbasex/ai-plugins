@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import contextvars
 import functools
 import stat
 import json
@@ -132,11 +133,35 @@ class Reservation(NamedTuple):
     spaced: bool = True
 
 
+class SendLock(NamedTuple):
+    """送信のロックを取った結果。`held` は取れたか。取れなかったとき、`contended` はほかの書き込みが持っていて待ちの上限
+    （`github.write-send-lock`）に達したか（偽ならロックのファイルを開けない・書けないなど、待っても直らない失敗）、
+    `reason` は取れなかった理由（ロックのファイルのパスを含む）。"""
+
+    held: bool
+    contended: bool = False
+    reason: str = ""
+
+
+HELD = SendLock(True)
+
+
 class Turn(NamedTuple):
-    """送ってよくなった予約と送信のロック（取れなければ None。I5）。"""
+    """送ってよくなった予約と送信のロック（取れなければ None。I5）。`lock` は送信のロックを取った結果。"""
 
     reservation: Reservation
     send: Optional[FileLock]
+    lock: SendLock = HELD
+
+
+# 今の文脈で取っている順番の、送信のロックを取った結果（`hold` の文脈の中だけ値を持つ。順番の外は None）
+_SEND_HELD: contextvars.ContextVar[Optional[SendLock]] = contextvars.ContextVar("ndf_write_send_held", default=None)
+
+
+def send_lock() -> Optional[SendLock]:
+    """今の文脈で取っている書き込みの順番の、送信のロックを取った結果。順番の外（書き込みの順番を取らない接続を含む）は None。
+    ロックを取れずに進んだ順番（I5）は `held` が偽で、排他が要る送信（承認に結び付いた通常のマージ）はこれで送るかを決める。"""
+    return _SEND_HELD.get()
 
 
 class Busy(Exception):
@@ -494,15 +519,17 @@ class WriteGate(BaseThrottler):
         """`hold` の非同期の口。"""
         turn = await self._turn(kind, count, remaining)
         unsent = False
+        held = _SEND_HELD.set(turn.lock)
         try:
             yield
         except Unsent:
             unsent = True
             raise
         finally:
+            _SEND_HELD.reset(held)
             # 既定のスレッドプールは送信のロックを待つ手順で埋まりうるので、放す処理は専用のスレッドで進める。
             # 呼び出し元が取り消されても、投入済みの放す処理は取り消さない（shield）
-            finish = functools.partial(_give_back, self, turn) if unsent else functools.partial(self._finish, *turn)
+            finish = functools.partial(_give_back, self, turn) if unsent else functools.partial(self._finish, turn.reservation, turn.send)
             await asyncio.shield(asyncio.get_running_loop().run_in_executor(_FINISHER, finish))
 
     async def _turn(self, kind: str, count: int, remaining: Optional[Callable[[], float]] = None) -> Turn:
@@ -555,16 +582,18 @@ class WriteGate(BaseThrottler):
             except StopIteration as done:
                 turn: Turn = done.value
         unsent = False
+        held = _SEND_HELD.set(turn.lock)
         try:
             yield
         except Unsent:
             unsent = True
             raise
         finally:
+            _SEND_HELD.reset(held)
             if unsent:
                 _give_back(self, turn)
             else:
-                self._finish(*turn)
+                self._finish(turn.reservation, turn.send)
 
     def reserve(
         self,
@@ -674,8 +703,8 @@ class WriteGate(BaseThrottler):
             yield Pause(wait, until=reservation.at)
         if not reservation.spaced:
             return None
-        again, send = yield from self._sendable(reservation, remaining)
-        return None if again else Turn(reservation, send)
+        again, send, lock = yield from self._sendable(reservation, remaining)
+        return None if again else Turn(reservation, send, lock)
 
     def _left(self, reservation: Reservation, remaining: Optional[Callable[[], float]]) -> float:
         """眠る直前の、予約の時刻までの秒。予算があれば、予約を書いた後に過ぎた時間（記録の保存・非同期の再開）を引いて
@@ -699,12 +728,12 @@ class WriteGate(BaseThrottler):
 
     def _sendable(
         self, reservation: Reservation, remaining: Optional[Callable[[], float]]
-    ) -> Generator[Pause, None, tuple[bool, Optional[FileLock]]]:
-        """送信のロックを取り、最短の送信時刻まで眠る秒を出す。(取り直すか, 送信のロック)。
+    ) -> Generator[Pause, None, tuple[bool, Optional[FileLock], SendLock]]:
+        """送信のロックを取り、最短の送信時刻まで眠る秒を出す。(取り直すか, 送信のロック, ロックを取った結果)。
 
         待ちの終わりが延びた・ウィンドウが空いていなければ、ロックを放して取り直しを返す（ウィンドウの待ちをロックの中でしない）。
         """
-        send = self._send_lock(remaining)
+        send, lock = self._send_lock(remaining)
         try:
             blocked = yield from self._settle(reservation, send is not None, remaining)
             if not blocked and remaining is not None and remaining() <= 0:
@@ -715,7 +744,7 @@ class WriteGate(BaseThrottler):
             raise
         if blocked and send is not None:
             send.release()
-        return blocked, (None if blocked else send)
+        return blocked, (None if blocked else send), lock
 
     def _settle(
         self, reservation: Reservation, holding: bool, remaining: Optional[Callable[[], float]] = None
@@ -830,8 +859,9 @@ class WriteGate(BaseThrottler):
             return None
         return held
 
-    def _send_lock(self, remaining: Optional[Callable[[], float]] = None) -> Optional[FileLock]:
-        """送信のロック。`github.write-send-lock` の時間切れは None（I5）、予算で縛った待ちの時間切れは `Busy`。"""
+    def _send_lock(self, remaining: Optional[Callable[[], float]] = None) -> tuple[Optional[FileLock], SendLock]:
+        """送信のロックと、取った結果。`github.write-send-lock` の時間切れとほかの取得の失敗はロックが None（I5）で、結果に
+        競合による時間切れかと理由を添える。予算で縛った待ちの時間切れは `Busy`。"""
         wait, budgeted = _bounded(remaining, limits.value(SEND_LOCK, "lock"))
         path = self.path.with_name(SEND_LOCK_FILE)
         held = slot_pool.lock(path)
@@ -841,8 +871,10 @@ class WriteGate(BaseThrottler):
             if budgeted and isinstance(exc, Timeout):
                 raise Busy(wait) from None
             diag(f"書き込みの送信のロックを取れない: {path}", kind="write_gate")
-            return None
-        return held
+            contended = isinstance(exc, Timeout)
+            reason = f"{path} を {wait:.0f} 秒待っても取れない" if contended else f"{path} を取れない（{exc}）"
+            return None, SendLock(False, contended, reason)
+        return held, HELD
 
     def _load(self) -> Optional[Record]:
         """記録を読む（時刻はそろえない。`_with_unsaved` がそろえる）。無ければ空、壊れていれば 1 行を出して空。読めない（OSError）なら 1 行を出して None。"""

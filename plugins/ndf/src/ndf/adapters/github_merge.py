@@ -268,6 +268,13 @@ class MergeOutcome(NamedTuple):
     keep_queue: Optional[Callable[[Optional[str]], bool]] = None
     # `entry_at` の項目が、この要求の前からキューにあったか（偽ならこの要求が入れた項目。外すときの根拠が違う）
     queued_before: bool = False
+    # 空でなければ、この実行の要求がマージしたと決められないマージ済みで、値はマージ済みを見つけた経路（`ALREADY_*`。#4990）
+    already: str = ""
+
+
+# `MergeOutcome.already` の値（#4990）。書き込みの順番の中の照会で見つけた（送っていない）・結果の分からない要求の後に見つけた
+# （送ったが結果が分からない）・GitHub が要求を断った後に見つけた（この要求はマージしていない）
+ALREADY_IN_TURN, ALREADY_SETTLED, ALREADY_REJECTED = "in_turn", "settled", "rejected"
 
 
 class FileAt(NamedTuple):
@@ -480,6 +487,11 @@ class MergeExpect(NamedTuple):
     # 送る直前の確かめで止まり、PR がキューにあるときに、停止を決めた照会で読んだ項目の追加時刻（読めなければ None）を渡して呼ぶ
     # （その項目だけを承認と追加時刻で確かめて外す。NDF だけで照らす経路。#5099）。無ければ PR の ID で外す（キューの検査の経路）
     release: Optional[Callable[[Optional[str]], Any]] = None
+    # 承認に結び付いた通常のマージの、保護の判定に使う値（`github_guard.Guard`。#4990）。あれば保護つきの照会で確かめてから送り、
+    # キューへ切り替えない
+    guard: Optional[Any] = None
+    # `guard` がある送り方で、送る直前の照会の前に 1 回呼ぶ（送信の記録を書く。止める結果を返せば照会も要求も送らない）
+    record_send: Optional[Callable[[], Optional["MergeOutcome"]]] = None
 
 
 def landed(pull: Pull, method: str, base_ref: str, repo: git.Git) -> bool:
@@ -499,6 +511,13 @@ def refusal_kind(after: Pull, sent_sha: str) -> str:
     if after.head_sha != sent_sha:
         return "refused"
     return _REFUSAL_KINDS.get(after.merge_state, "unknown")  # noqa: NDF502 ネットワーク: 表に無い mergeStateStatus（clean・unstable・unknown）は種類を決められない
+
+
+def refused_outcome(pull: Pull, after: Pull, detail: str) -> MergeOutcome:
+    """`pull` で送ったマージを断られた後に読み直した `after` から、断りの結果（種類と `behind`）を組む。"""
+    kind = refusal_kind(after, pull.head_sha)
+    behind = kind == "not_ci" and after.base_ref == pull.base_ref and after.merge_state == "behind"
+    return MergeOutcome(False, kind, detail, after.head_sha, behind=behind)
 
 
 class Failure(Protocol):
@@ -535,6 +554,8 @@ class MergeRoute:
     held: Optional["Pull"] = None
     # 書き込みを送り直す前に、今の設定と承認を照らす（`Onto.recheck`）
     recheck: Optional[Callable[[Any], Optional["MergeOutcome"]]] = None
+    # 真なら断り（405）を受けてもキューへ入れない（承認に結び付いた通常のマージ。#4990）
+    no_queue: bool = False
 
 
 class Onto(NamedTuple):
