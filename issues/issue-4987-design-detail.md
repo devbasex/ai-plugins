@@ -276,13 +276,13 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 | `held_questions` | `progress/run_failed.py` | 新設 | `held_questions(held: Mapping[str, Any], stop: int, answered: Optional[str]) -> Optional[list[dict[str, Any]]]` | 停止の値と記録済みの回答から、今答えを待つ質問の `questions` を組む。答えを待たなければ None。`recovery_of` と `recover` の両方がこれを呼ぶので、質問の本文は 1 か所で決まる |
 | `recovery_of` | `progress/run_failed.py` | 変更 | 変えない | `held_commits` の停止では、事象の `outputs.held` に停止の番号・公開先・退避先と、`held_questions` の質問・受け付ける選択肢（設計書の「問い方」の表）を足す |
 | `recover` の承認の確かめ | `progress/recover.py` | 変更 | 変えない | `held_questions` の `questions` から `reading` と同じ計算で `question_key` を求め、記録の行にあるかを確かめる。経路は `NDF_RELAY_NAME` と計画から決め、レーンの中では `--answer-id` の回答の記録の選択肢と `question_key` を照合する |
-| `recover` の操作の前の確かめ | `progress/recover.py` | 変更 | 変えない | 設計書の「操作の前の確かめ」の 1〜6 を、初回も再開も同じ順に行う |
-| `recover` の操作 | `progress/recover.py` | 変更 | 変えない | `include` はマージと 2 つの参照への atomic push、`exclude` は退避用のコミットと atomic push を、どちらもリモートの名前で打ち、打ち直す。`keep_private`・`hold` は記録だけ |
+| `recover` の操作の前の確かめ | `progress/recover.py` | 変更 | 変えない | 設計書の「宛先の固定」で push の URL を一度だけ解いて一時的なリモート `ndf-held` に固定し、「操作の前の確かめ」の 1〜5 を、初回も再開も同じ順に行う |
+| `recover` の操作 | `progress/recover.py` | 変更 | 変えない | `include` は一時的な作業場所でマージのコミット M を作り、強制せずに 2 つの git ref へ atomic push する。`exclude` は退避用のコミットと atomic push を打つ。どちらも `ndf-held` へ打ち、済んだら工程を打ち直す。`keep_private`・`hold` は記録だけ |
 
 - `recover`（`held_commits`）
   - 事前条件: 回答は `--answer`・`--by` を持つ。レーンの中では `--answer-id` も持つ。`include`・`exclude` は、承認の確かめを通る
-  - 事後条件: `recovery_answered` に、選択肢・回答・`question_key` を残す。`include` はマージのコミットの SHA を `recovery_applying` に残す。済んだ後に `recovery_applied` を残す
-  - 副作用: `git remote get-url --push --all`・`git ls-remote`・`git fetch`、`git merge`（`include`）、`git commit-tree`（`exclude`）、`git push --atomic`
+  - 事後条件: `recovery_answered` に、選択肢・回答・`question_key` を残す。`include` はマージのコミット M の SHA を、送る前に `recovery_applying` に残す。済んだ後に `recovery_applied` を残す
+  - 副作用: `git remote get-url --push --all`、`ndf-held` への `git ls-remote`・`git fetch`・`git push --atomic`、`git worktree add`・`git merge`・手元の git ref `refs/ndf/held/...`（`include`）、`git commit-tree`（`exclude`）
 
 ### 異常系の処理
 
@@ -291,7 +291,7 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 | `recover` の承認の確かめ | 質問の記録が無い・レーンで会話の回答・レーンの回答と食い違う | 質問を出し忘れた・値が変わった後の古い質問への回答 | 質問の記録とレーンの回答の記録 | 回答を記録せずに断る | 理由 | 今の `metrics.recovery` の質問で問い直す |
 | `recover` の操作の前の確かめ | push の URL が宛先と違う・複数ある・退避先がある・先頭が停止の値と違う | 停止の後のリモートの設定の変更・前の push の後の戻し・承認の後の push | `git remote get-url`・`git ls-remote` | 操作せずに断る（回答が未記録なら記録もしない） | 理由と `ndf progress retry` の route | 工程を打ち直し、新しい停止で問い直す |
 | `recover` の操作の前の確かめ | コミットが取れない・作業場所が停止と違うか変更がある | 別の clone での再開・承認を待つ間の利用者の作業 | `git fetch`・`git cat-file`・`git status` | 何も変えずに断る | 理由 | 原因を除いた後、同じ `recover` を打ち直す |
-| `recover`（`include`） | マージが衝突する | 手元とスプリントブランチの同じ箇所の変更 | `git merge` の終了コード | `git merge --abort` で戻して止める | 衝突したファイルの一覧 | 利用者が衝突を解いた後、同じ `recover` を打ち直す |
+| `recover`（`include`） | マージが衝突する | 手元とスプリントブランチの同じ箇所の変更 | 一時的な作業場所の `git merge` の終了コード | 一時的な作業場所を消し、何も送らずに止める。利用者の作業場所は変わらない | 衝突したファイルの一覧 | 利用者が手元で更新前の SHA をマージして衝突を解き、コミットした後、`ndf progress retry` で工程を打ち直す（設計書の「公開する push」） |
 | `recover`（`include`・`exclude`） | push が拒まれる | 先頭の変化・退避先の名前の重なり・保護や権限 | `git push` の終了コード | 確かめをやり直し、当たらなければ git の標準エラー（認証情報は伏せる）を示して止める | 理由 | 原因を除いた後、同じ `recover` を打ち直す |
 
 ### 単体テストの観点
@@ -301,7 +301,7 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 | 値の受け渡し | `fix-push` の worker の結果の JSON を共通の結果のスキーマで検証し、プランの結果と工程の失敗の事象を通した `metrics.recovery` に同じ値が載る | 同じ停止を 2 回読んでも、退避先と質問が同じ | 題とメッセージがどこにも無い |
 | `held_questions` | 回答が無ければ質問 1、`keep_private` の後は質問 2 | `hold`・`include`・`exclude` の後は None | — |
 | `recover`（承認の確かめ） | 組み直した質問の `question_key` の記録があれば記録して操作する | `keep_private` の後の `exclude`・`hold`、`hold` の後の `include`・`exclude` を受け付ける | 記録が無い・レーンの中の `--via chat` は、操作も記録もしない |
-| `recover`（`include`） | マージして 2 つの参照へ atomic push し、打ち直した工程の push が `probe` で済む | 作業場所に未追跡のファイルが 1 つあるだけで断り、何も変えない | 衝突すると `merge --abort` で元の HEAD に戻る |
+| `recover`（`include`） | 2 つの先頭を祖先に持つ M を強制せずに 2 つの git ref へ送り、利用者の作業場所が停止のときのままなら fast-forward で進める | 設計 PR 側だけが手元より進んでいても、設計 PR の git ref のコミットが外れない。M の記録の後に中断すると、記録した M を送るところから続ける | 衝突すると何も送らず、利用者の作業場所のブランチと未コミットの変更が変わらない |
 | `recover`（`exclude`） | 2 つの SHA を取得し、退避先が退避用のコミットを指し、スプリントブランチが戻し先になる | push の後に中断して打ち直すと、push を打たずに済んだと記録する | 退避先の名前の参照が先にあれば push しない。push の URL が 2 つあれば断る。git の引数に URL が無い |
 
 テストのリモートは一時ディレクトリの bare リポジトリにし、ネットワークに出ない。
