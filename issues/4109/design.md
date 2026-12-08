@@ -8,7 +8,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4109-requirements.md](requirements.md)、正は #4109 の本文）にある。直す対象は #4084 の設計文書 [issue-4084-design.md](../4084/design.md) と詳細設計 [issue-4084-design-detail.md](../4084/design-detail.md) で、#4084 はそれ自体が #4045 の設計（[issue-4045-design.md](../4045/design.md)）の直しである。どれも #4045 の実装の PR で実装する。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4109-requirements.md](requirements.md)、正は #4109 の本文）にある。直す対象は #4084 の設計文書 [issue-4084-design.md](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4084-design.md) と詳細設計 [issue-4084-design-detail.md](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4084-design-detail.md) で、#4084 はそれ自体が #4045 の設計（[issue-4045-design.md](../4045/design.md)）の直しである。どれも #4045 の実装の PR で実装する。
 
 ```mermaid
 graph TD
