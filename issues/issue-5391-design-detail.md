@@ -763,7 +763,7 @@ gitlink が無いレーンでも `ls-tree` を 1 回打つのは、停止の確�
   - 副作用: git ref の push・DB（段階 1 は 1 回のトランザクション）・引継ぎ文書・worktree
 - `resume` の CD の引き継ぎの保留
   - 引き継ぎの疑いは、手元のファイルに書かず、`acquire` が取得のコミットの `handover_from` に書く。取得が受け付けられた直後に落ちても、打ち直しは自分の保持のコミットから `handover_from` を読み直すので、疑いを失わない。計画の全体の承認で `gate` を返すときは、`release(..., released_by="resume_gate", handover_from=...)` で疑いを解放のコミットに写す
-  - 段階 1 では、`handover_from` が空でないか `--adopt local` を選んだとき、`handover_targets` の結果を `release_handover_held` として書く。取り込むときは `plan_imported` と同じトランザクションで、取り込まないときはそれだけを 1 回のトランザクションで書く。重複のキーは PR・元の保持者・固定した記録のコミットである
+  - 段階 1 では、`handover_from` が空でないか `--adopt local` を選んだとき、`handover_targets` の結果を `release_handover_held` として書く。取り込むときは `plan_imported` と同じトランザクションで、取り込まないときはそれだけを 1 回のトランザクションで書く。保留の対象が組み立ての世代だけでも書く。重複のキーは、対象の種類（`pr` か `generation`）・対象を指す値（PR ならリポジトリと番号、組み立ての世代なら世代の ID）・元の保持者・固定した記録のコミットの組である。PR の番号がまだ無い世代どうしを、世代の ID で区別するためである
   - 耐久ワークフローの起動は、段階 1 の後である。耐久ワークフローのロックの更新は `handover_from` を空にする
 - `place_handoffs`
   - 事前条件: 段階 1 が済んでいる
@@ -811,7 +811,7 @@ gitlink が無いレーンでも `ls-tree` を 1 回打つのは、停止の確�
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 同じ PC の 2 回の再開・動いている耐久ワークフロー | DB と控え | `store.run_lock`（計画の ID） | `plan_imported` が無く、保留にする PR の `release_handover_held` も無ければ段階 1 は未実行 |
+| 同じ PC の 2 回の再開・動いている耐久ワークフロー | DB と控え | `store.run_lock`（計画の ID） | `plan_imported` が無く、`handover_targets` が返した保留の対象（PR と組み立ての世代）のどれかについて、重複のキーが同じ `release_handover_held` が無ければ段階 1 は未実行。対象が組み立ての世代だけのときも、世代の ID で同じように判定する |
 | 別の PC の書き出し | 記録の git ref | ロックを取ってから固定する | 打ち直すと固定し直す |
 
 ### 既存の部品の再利用
