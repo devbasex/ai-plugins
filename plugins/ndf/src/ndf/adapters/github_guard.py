@@ -220,17 +220,25 @@ def _classic_get(view: RuleView) -> dict:
     return protection if isinstance(protection, dict) and protection.get("enabled") is True else {}
 
 
-def _get_checks(protection: dict) -> list[RequiredCheck]:
-    """ブランチの GET の `required_status_checks` の必須チェック（`checks` の送り手つきを先にし、`contexts` だけの名前を足す）。"""
+class GetChecks(NamedTuple):
+    """ブランチの GET の `required_status_checks` を 1 回読んだ結果。`checks` は必須チェック（`checks` の行を先にし、`contexts`
+    だけの名前を送り手を問わずに足す）。`any_sender` は `checks` の行で送り手を問わないと明示した名前（`app_id` が -1 などの
+    0 以下か値なし）。`contexts` だけに載る名前は、送り手の指定を返していないだけなので含めない。"""
+
+    checks: tuple[RequiredCheck, ...]
+    any_sender: frozenset[str]
+
+
+def _get_checks(protection: dict) -> GetChecks:
+    """ブランチの GET の `required_status_checks` の必須チェックと、送り手を問わないと明示した名前を一緒に読む。"""
     rsc = protection.get(REQUIRED_RULE)
     if not isinstance(rsc, dict):
-        return []
+        return GetChecks((), frozenset())
     found = [RequiredCheck(c["context"], _sender(c.get("app_id"))) for c in _dicts(rsc.get("checks")) if isinstance(c.get("context"), str)]
     named = {c.context for c in found}
     contexts = rsc.get("contexts")
-    return found + [
-        RequiredCheck(n, None) for n in (contexts if isinstance(contexts, list) else []) if isinstance(n, str) and n not in named
-    ]
+    added = [RequiredCheck(n, None) for n in (contexts if isinstance(contexts, list) else []) if isinstance(n, str) and n not in named]
+    return GetChecks(tuple(found + added), frozenset(c.context for c in found if c.app_id is None))
 
 
 def _query_checks(rule: dict) -> Optional[list[RequiredCheck]]:
@@ -241,14 +249,6 @@ def _query_checks(rule: dict) -> Optional[list[RequiredCheck]]:
     if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("context"), str) for r in rows):
         return None
     return [RequiredCheck(r["context"], _app_id(r)) for r in rows]
-
-
-def _get_any_sender(protection: dict) -> frozenset[str]:
-    """ブランチの GET の `checks` で、送り手を問わないと明示した必須チェックの名前（`app_id` が -1 などの 0 以下か値なし）。
-    `contexts` だけに載る名前は、送り手の指定を返していないだけなので含めない。"""
-    rsc = protection.get(REQUIRED_RULE)
-    rows = _dicts(rsc.get("checks")) if isinstance(rsc, dict) else []
-    return frozenset(c["context"] for c in rows if isinstance(c.get("context"), str) and _sender(c.get("app_id")) is None)
 
 
 def _classic_checks(checks: Iterable[RequiredCheck], any_sender: frozenset[str]) -> tuple[RequiredCheck, ...]:
@@ -308,14 +308,14 @@ def _query_part(rule: dict) -> Optional[Required]:
     return Required(tuple(checks), approvals, fine, bool(rule.get("requiresLinearHistory")), None, unverifiable)
 
 
-def _get_part(protection: dict) -> Required:
+def _get_part(protection: dict, checks: tuple[RequiredCheck, ...]) -> Required:
     """ブランチの GET の有効な従来の保護の条件。GET が返さない項目（権限で省かれた項目）は条件にしない（照会の値だけを使う）。"""
     reviews = protection.get("required_pull_request_reviews")
     reviews = reviews if isinstance(reviews, dict) else None
     approvals = _review_count(reviews) if reviews is not None else None
     fine = tuple(name for name, key in _CLASSIC_FINE.items() if reviews is not None and reviews.get(key))
     unverifiable = tuple(name for name, key in _CLASSIC_UNVERIFIABLE.items() if _enabled(protection.get(key)))
-    return Required(tuple(_get_checks(protection)), approvals, fine, _enabled(protection.get(LINEAR_RULE)), None, unverifiable)
+    return Required(checks, approvals, fine, _enabled(protection.get(LINEAR_RULE)), None, unverifiable)
 
 
 def _stricter(parts: Iterable[Required], methods: Optional[tuple[str, ...]]) -> Required:
@@ -347,8 +347,9 @@ def required_rules(view: RuleView, repo: dict) -> Optional[Required]:
     if query is None:
         return None
     get = _classic_get(view)
-    got = _get_part(get) if get else NOTHING_REQUIRED
-    classic = query._replace(checks=_classic_checks(query.checks + got.checks, _get_any_sender(get) if get else frozenset()))
+    rows = _get_checks(get) if get else GetChecks((), frozenset())
+    got = _get_part(get, rows.checks) if get else NOTHING_REQUIRED
+    classic = query._replace(checks=_classic_checks(query.checks + got.checks, rows.any_sender))
     return _stricter((ruleset, classic, got._replace(checks=())), ruleset.methods)
 
 
@@ -367,12 +368,13 @@ def classic_hidden(view: RuleView, repo: dict) -> Optional[str]:
         return "照会の branchProtectionRule は必須チェックを求めるが、その一覧を読めない"
     if get and rule is not None:
         apps = {c.context: c.app_id for c in queried}
-        for check in _get_checks(get):
+        got = _get_checks(get)
+        for check in got.checks:
             if check.context not in apps:
                 return f"ブランチの GET の必須チェック {check.context} が照会の branchProtectionRule に無い"
             if check.app_id is not None and apps[check.context] != check.app_id:
                 return f"ブランチの GET の必須チェック {check.context} の送り手 {check.app_id} が照会では {apps[check.context]}"
-        for name in sorted(_get_any_sender(get)):
+        for name in sorted(got.any_sender):
             if apps.get(name) is not None:
                 return f"ブランチの GET は必須チェック {name} の送り手を問わないと返すが、照会では App {apps[name]} を指定している"
     if isinstance(view.branch, dict) and view.branch.get("protected") is True and not get and not view.rules:
