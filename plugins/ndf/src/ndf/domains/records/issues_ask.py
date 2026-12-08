@@ -241,10 +241,7 @@ def _alias_plan(rows: Sequence[ListRow]) -> tuple[list[str], dict[str, ListRow]]
 
 def _version_selections(firsts: Mapping[str, ListRow], repo: str) -> dict[str, str]:
     """中身を移した先のバージョンを 1 回で読む選択（移した先とバージョンの組に 1 つのエイリアス）。"""
-    return {
-        name: issues_destination.destination_selection(str(row.destination), _known(row.destination_version), repo)
-        for name, row in firsts.items()
-    }
+    return {name: row_selection(row, repo) for name, row in firsts.items()}
 
 
 def _known(version: Optional[dict[str, str]]) -> dict[str, str]:
