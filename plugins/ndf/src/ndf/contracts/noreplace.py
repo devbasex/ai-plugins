@@ -6,10 +6,12 @@ Issue の記録の移行（`issues_migrate_moves` が名前のまま使う）と
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import errno
 import functools
 import os
+import secrets
 import sys
 from collections.abc import Callable
 from typing import Optional
@@ -62,3 +64,21 @@ def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.Wor
     if code in _UNSUPPORTED:
         raise NoReplaceUnsupported(code, os.strerror(code), name if named is None else named)
     raise OSError(code, os.strerror(code), name if named is None else named)
+
+
+def probe_file_rename(wd: worker_paths.WorkDir, prefix: str) -> bool:
+    """`wd` の中に空のファイル（`<prefix>-<乱数>-a`）を排他的に作り、上書きしない名前の変更（`-b` へ）を試して使えるかを返す。
+
+    使えなければ偽。移し先があれば `FileExistsError`、ほかの errno はその `OSError` で返す。どの場合も試験の 2 つの名前を
+    消してから返す（無ければ何もしない）。"""
+    a, b = (f"{prefix}-{secrets.token_hex(4)}-{n}" for n in "ab")
+    os.close(os.open(a, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=wd.fd))
+    try:
+        rename_noreplace(wd, a, wd, b)
+    except NoReplaceUnsupported:  # noqa: NDF401 ファイル: 使えないことを偽で返し、呼び手が移す前に止まる
+        return False
+    finally:
+        for name in (a, b):
+            with contextlib.suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 消す対象が既に無ければ目的は済んでいる
+                os.unlink(name, dir_fd=wd.fd)
+    return True

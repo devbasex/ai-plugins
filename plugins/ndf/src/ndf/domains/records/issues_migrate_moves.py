@@ -60,17 +60,7 @@ def noreplace_usable(root: Path, moves: Sequence[Move]) -> bool:
         for name in by_folder([m for m in moves if m.worktree]):
             with contextlib.ExitStack() as stack:  # 確かめたディレクトリから閉じる（記述子を移す件数に比例して持たない）
                 open_issue_dir(issues, stack, name, create=False)
-        a, b = (f".probe-{secrets.token_hex(4)}-{n}" for n in "ab")
-        os.close(os.open(a, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=issues.fd))
-        usable = True
-        try:
-            rename_noreplace(issues, a, issues, b)
-        except NoReplaceUnsupported:
-            usable = False
-        finally:
-            drop_file(a, dir_fd=issues.fd)
-            drop_file(b, dir_fd=issues.fd)
-    return usable
+        return noreplace.probe_file_rename(issues, ".probe")
 
 
 stat_entry = requirements_stash.inode_of  # リンクをたどらない stat。無い名前は None
