@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- | --- |
 | モデルレビュー | — | 設計 PR のレビューの 1 ラウンド目。ドメインモデルのセクションだけを見る | モデルの段 | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | 詳細レビュー | — | 設計 PR のレビューの 2 ラウンド目以降。確定したモデルを前提に残りを見る | 詳細の段 | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
-| 要求仕様書 | — | Issue の報告をもとに現状と根本原因を調べ、解決の要求と受け入れ条件を書く、要求の正のファイル（`issues/issue-<番号>-requirements.md`）。Issue と 1 対 1 で、Issue の本文へは写さない | — | — | `docs/specifications/ndf-requirements-doc-as-source.md` |
+| 要求仕様書 | — | Issue の報告をもとに現状と根本原因を調べ、解決の要求と受け入れ条件を書く、要求の正のファイル（`issues/<番号>/requirements.md`）。Issue と 1 対 1 で、Issue の本文へは写さない | — | — | `docs/specifications/ndf-requirements-doc-as-source.md` |
 | まとめ用の Issue | — | 同じ要求仕様書で扱う Issue が複数あるときに、それらをまとめるために起票する Issue。本文の 1 行目の `まとめ: #<番号> …` が元の Issue の一覧を持ち、要求仕様書はこの Issue にだけ作る | — | — | `docs/specifications/ndf-requirements-doc-as-source.md` |
 | 人へ残す判断 | — | 設計文書のうち、レッドラインに当たるため設計者（AI）が決めずに承認ゲートで人が決める判断。判断ごとに当たるレッドラインの番号となぜ当たるかを書く。番号を挙げられない判断は人へ残さず、設計者が決める | — | — | `docs/specifications/ndf-design-ai-decisions-and-mvv-gate.md` |
 | 系統（決定番号の） | — | 決定番号が一意に決まる設計文書の集まり。#1142 では `decisions`・`dbos`・`smells`・`data`・`scripted-flow`・`fixes`・`next` の 7 つ。重なる番号は `決定 73（fixes）` のように系統を添えて書く | — | — | `docs/specifications/ndf-rebuild.md` |
@@ -18,7 +18,7 @@
 | 統合した Issue | — | 受け入れ内容を別の Issue の実装へ含めると決めた Issue。設計の結果の表か `new sprint --absorb` で決める。実装のプランは `実行の条件` で飛ばして実行しない。`--absorb` で決めたときは自分の設計のプランを持たない | 統合した課題 | — | `docs/specifications/ndf-supervise-queue-resume-and-gate-evidence.md` |
 | 設計の結果 | — | 設計文書の「設計の結果」のセクションの表。Issue ごとに扱い（実装する / マージする / 閉じる）・統合先・触るファイルを書き、実装のステージの前に機械が読む | — | — | `docs/specifications/ndf-design-results-docs-and-cell-format.md` |
 | 決定の見出し | — | 設計文書の囲みの外にある、決定 1 件を表す見出しの行。`## 決定の記録` で始まる H2 のセクションの `### ` の行か、H1 に「決定の記録」を含み `## 決定の記録` のセクションを持たない文書の `## 決定 <数字>…` / `### 決定 <数字>…` の行。pr-body-decisions.sh が設計 PR の本文の「決めたこと」へ写す | — | — | `docs/specifications/ndf-workflow-unit-and-gates.md` |
-| 決定を分けたファイル | — | 設計文書から決定の記録のセクションだけを別に置いたファイル。名前は `issue-<番号>-design-decisions.md` | — | — | `docs/specifications/ndf-workflow-unit-and-gates.md` |
+| 決定を分けたファイル | — | 設計文書から決定の記録のセクションだけを別に置いたファイル。名前は `design-decisions.md` | — | — | `docs/specifications/ndf-workflow-unit-and-gates.md` |
 | 決定を読めない文書 | — | 設計 PR で変更した .md のうち、`## 決定の記録` で始まる H2 を持つか決定を分けたファイルであるのに、決定の見出しが 0 件のもの。文書自身の名前が `-design-decisions.md` で終わらないときに限り、決定を分けたファイルの名前だけを示すセクションは除く。pr-body-decisions.sh の check / sync が 1 で止まる | — | — | `docs/specifications/ndf-workflow-unit-and-gates.md` |
 | 適用範囲 | — | 設計した変更が働く範囲。このリポジトリだけで働くのか利用先のリポジトリでも働くのか、プロジェクトごとに違うものを設定か引数のどちらで受けるのか。設計文書のセクションと承認資料の行に書く | — | — | `docs/specifications/ndf-design-phase.md` |
 | 目指す姿 | — | 設計に沿った実装を終えた後に成り立つ姿（設計 PR のマージだけで成り立つ姿ではない）。設計文書の「目指す姿の根拠」の直前のセクションに 3〜5 行で書き、要求のコピーへのリンクを添える。承認資料にもそのまま載せる（#3680） | — | — | `docs/specifications/ndf-design-phase.md` |
@@ -36,7 +36,7 @@
 | 統合先 | — | 設計の結果の列。扱いが `マージする` の Issue を、どの Issue の実装へ含めるかを Issue の番号で書く | — | — | `docs/specifications/ndf-design-results-docs-and-cell-format.md` |
 | 触るファイル | — | 設計の結果の列。扱いが `実装する` の Issue が変えるファイルの一覧。実装のプランの触る範囲になる | — | — | `docs/specifications/ndf-design-results-docs-and-cell-format.md` |
 | 食い違い | — | 同じ Issue について、2 本の設計文書が違う設計の結果（扱い・統合先・触るファイルのどれか）を書いていること。設計の結果のステージは食い違いを見つけると止まり、人へ戻す | — | — | `docs/specifications/ndf-design-results-docs-and-cell-format.md` |
-| 分割した文書 | — | 1 つの Issue の設計を複数ファイルに分けたときの、先頭以外の設計文書（`issue-<番号>-design-<名前>.md`） | — | — | `docs/specifications/ndf-design-results-docs-and-cell-format.md` |
+| 分割した文書 | — | 1 つの Issue の設計を複数ファイルに分けたときの、先頭以外の設計文書（`design-<名前>.md`） | — | — | `docs/specifications/ndf-design-results-docs-and-cell-format.md` |
 | セルの形の誤り | — | 設計の結果の「実装する」の行の触るファイルのセルが、定めた書式から外れていること。設計の結果のステージが止まる | — | — | `docs/specifications/ndf-design-results-docs-and-cell-format.md` |
 | 詳細設計 | — | 設計の後に置く工程と、その成果物。ファイル配置・クラスと関数の構造・関数ごとの責務と異常系の処理を、実装の前に決める | — | — | `plugins/ndf/skills/design/references/detailed-design.md` |
 | 異常系の処理 | — | 関数ごとに起こりうる失敗と、その検出の場所・扱い・利用者に見える出力・後始末。詳細設計が決める | — | — | `plugins/ndf/skills/design/references/detailed-design.md` |

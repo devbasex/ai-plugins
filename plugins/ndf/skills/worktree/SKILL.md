@@ -175,7 +175,7 @@ Claude Code の worktree 作成ツールは新規作成先が固定されてい�
 
 ## 2-4. 要求仕様書を移す
 
-**要求の工程が書いた要求仕様書（メインディレクトリの `issues/issue-<番号>-requirements.md`）は、作業場所の用意が移す。**
+**要求の工程が書いた要求仕様書（メインディレクトリの `issues/<番号>/requirements.md`）は、作業場所の用意が worktree の同じパスへ移す。**
 要求の工程は作業場所より前に走るのでメインディレクトリに書き、工程の記録にパスと内容の SHA-256 を残している。
 ステートマシンで回す作業では、worktree を作った後に次を 1 回打つ（工程を流すプランは自分で打つ）。
 
@@ -187,6 +187,34 @@ ndf progress move-requirements <ステートマシンの ID> --to "$main_dir/.wo
 止まったら内容を読み、よければ `ndf progress finish` で記録し直し、よくなければ要求仕様書を直してから記録し直して打ち直す。
 打ち直しは止まった所から続く。移すのは対象の番号の要求仕様書だけで、ステートマシンを使わない作業は突き合わせる記録が無いので、
 下の手順 3 で移す。
+
+このスプリントの要求仕様書がメインディレクトリに旧い形（`issues/issue-<番号>-requirements.md`）で残っていれば、移送の前に
+[旧い形の文書の移行](../restart/SKILL.md#旧い形の文書の移行)で移す。移せないか、承認されなければ、要求仕様書を移送できないので
+工程を止め、ファイルと理由を示して人へ戻す。ほかの Issue の旧い形のファイルが残っていても、工程は止めない。
+
+## 2-5. Issue の文書を確かめる
+
+要求仕様書を移した後に、次の順で打つ。
+
+```bash
+wt="$main_dir/.worktrees/<ブランチ名>"
+ndf records issues migrate --root "$wt" --dry-run                    # 移すファイルと残すファイルを見る（何も書かない）
+ndf records issues migrate --root "$wt"                              # `moved` の行があるときだけ打つ（移行はコミットになる）
+ndf records issues check --root "$main_dir" --root "$wt"             # 閉じた Issue の文書と旧い形の残りを調べる（何も書かない）
+```
+
+**`check` の `stopped` は検査の結果で、工程の失敗ではない。** 作業場所の用意が止まるのは、このスプリント自身の要求仕様書を
+移せないときだけである。`items` の `category` ごとに次のように扱う。
+
+| `category`（`cause.kind`） | 作業場所の用意 | すること |
+| --- | --- | --- |
+| `legacy_layout`・`legacy_reference`（`migrate` の後も残ったもの。`check_failed`） | 続ける | 人の承認を待つものは [旧い形の文書の移行](../restart/SKILL.md#旧い形の文書の移行)で聞く。移せないものは知らせるだけにする |
+| `stale_docs`（名前の番号の Issue がすべて閉じた。`check_failed`） | 続ける | [閉じた Issue の文書の片付け](references/issue-docs.md)の確かめをして片付ける |
+| `unreadable`（`github`） | 続ける | だれも片付けない。読めなかった番号を報告する。文書が残っていないとは読まない |
+
+工程の結果（`report`・`warnings`）は進捗の保存先に残る。追跡していないファイルのパスと中身の移し先は載せず、種類ごとの件数・
+Issue の番号・追跡しているファイルのパスと、一覧を出し直すコマンド（`ndf records issues check --root <作業場所>...`）だけを
+載せる。パスと移し先は、利用者への質問にだけ書く。
 
 ## 3. メインディレクトリに残った変更を移す
 

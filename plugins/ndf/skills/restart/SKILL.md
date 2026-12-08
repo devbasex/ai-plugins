@@ -98,6 +98,35 @@ Pull Request から次のセッションが読み直す。
 説明のためにブロックの例を引くときは、4 つのバッククォートのフェンスで囲む（外側のフェンスの中は
 ラッパーが数えない）。
 
+## 旧い形の文書の移行
+
+再開した作業場所に旧い形の Issue の文書（`issues/issue-<番号>-…`）があれば、工程を進める前に移す。工程は旧い形を読まない。
+ステートマシンで回す作業では、`ndf progress next`・`work` が移行の計画を見て、打つコマンドを `next` に返す。それを打ってから
+`next` をもう一度打つ。手で再開するときは次を打つ。追跡しているファイルは worktree で移る（メインディレクトリでは動かさない）。
+
+```bash
+ndf records issues migrate --root <作業場所> --dry-run   # 移すファイル（moved）と残すファイル（left と reason）を見る
+ndf records issues migrate --root <作業場所>             # 移す。もう一度打っても結果は同じ
+```
+
+| `left` の `reason` | すること |
+| --- | --- |
+| `awaiting_approval`（追跡していないファイルなど） | 下の「人に聞いて移す」 |
+| `with_settings` | `--with-settings` を付けて打つ（用語集の検査の対象パスも書き換える） |
+| `settings_unapproved` | `--operation settings` で下の「人に聞いて移す」をしてから、`--with-settings` を付けて打つ |
+| ほか（`undetermined`・`conflict` など） | 移せないので残して報告する。番号が複数ある要求仕様書は [in-progress-work.md](../requirements-design/references/in-progress-work.md) で書き直す |
+
+**人に聞いて移す。** `propose` で一覧を保存し、結果の `items` の行と、識別子（`metrics.list`）・SHA-256（`metrics.sha256`）を
+添えて利用者に聞く。**利用者の回答を受けてから** `answer` で記録し、承認されたら `migrate` を打つ。回答が無いまま `answer` を打たない。
+
+```bash
+ndf records issues propose --operation migrate --root <作業場所> --machine <ステートマシンの ID> --path <パス>
+ndf records issues answer --list <識別子> --sha256 <SHA-256> --value approved|refused --by <回答者> --via chat
+```
+
+`propose` は回答を記録するスプリントを受けるので、ステートマシンを使わない作業では打てない。その場合は、利用者が
+自分でファイルを移す。レーンの質問のリクエストで回答を受けたときは `--via lane --answer-id <ID>` にする。
+
 ## 切り替わらないとき
 
 ラッパーは見回りごとに、判定の順（`switch_decide.decide`）で最初に当たった条件の手を打つ。回答待ちの質問は
