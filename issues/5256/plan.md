@@ -4,10 +4,10 @@
 
 ## 関連リンク
 - 課題: #5256
-- 要求仕様書: [issue-5256-requirements.md](./issue-5256-requirements.md)（受け入れ条件 1〜5）
-- 設計書: [issue-5256-design.md](./issue-5256-design.md)（詳細設計を畳んである）
+- 要求仕様書: [issue-5256-requirements.md](requirements.md)（受け入れ条件 1〜5）
+- 設計書: [issue-5256-design.md](design.md)（詳細設計を畳んである）
 - 親の設計: [issue-5214-design.md](./issue-5214-design.md) の `ndf self install` の排他とシェルの設定の行
-- 単位: [issue-5256-plan.units.json](./issue-5256-plan.units.json) の単位「導入の記録の保存先」（タスク T1）。#5214 の単位「案内と検査」（[issue-5214-plan.units.json](./issue-5214-plan.units.json)）の後に流す
+- 単位: [issue-5256-plan.units.json](plan.units.json) の単位「導入の記録の保存先」（タスク T1）。#5214 の単位「案内と検査」（[issue-5214-plan.units.json](./issue-5214-plan.units.json)）の後に流す
 
 ## タスク分解
 

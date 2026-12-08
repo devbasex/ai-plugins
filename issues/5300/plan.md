@@ -4,13 +4,13 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5300-requirements.md](./issue-5300-requirements.md)
-- 設計書: [issue-5300-design.md](./issue-5300-design.md)、詳細設計書: [issue-5300-design-detail.md](./issue-5300-design-detail.md)
+- 要求仕様: [issue-5300-requirements.md](requirements.md)
+- 設計書: [issue-5300-design.md](design.md)、詳細設計書: [issue-5300-design-detail.md](design-detail.md)
 - モード: `standard`（公開インタフェースが変わり、触るファイルが 128 あるため。要求仕様書の「影響」の表）
 
 ## 修正対象
 
-触るファイルは、詳細設計書の[モジュールマップ](./issue-5300-design-detail.md#モジュールマップ)と、設計書の[設計の結果](./issue-5300-design.md#設計の結果)の表から引き写した。関数ごとの仕様は詳細設計書の各セクションにある。
+触るファイルは、詳細設計書の[モジュールマップ](design-detail.md#モジュールマップ)と、設計書の[設計の結果](design.md#設計の結果)の表から引き写した。関数ごとの仕様は詳細設計書の各セクションにある。
 
 | ファイル | 変える中身 |
 | --- | --- |

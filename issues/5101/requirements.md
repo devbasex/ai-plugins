@@ -22,13 +22,13 @@ after が輪になる（I21）: la → lb → la
 
 ## 今の姿
 
-並列開発計画は、同時に進めるレーンの一覧と、レーンどうしの順序（`after`）を持つ。スプリント実行計画を指すレーンは、その作業を順に並べた行として持つ。作業から作った行を別のレーンへ移すときは、その作業 1 つだけのスプリント実行計画を作り、それを指すレーンを `ndf lanes lane add <計画> <lane.json> <スプリント実行計画> --replace <元のレーン>/<行のキー>` で足す（[parallel-plan.md の「作業を別のレーンへ移す」](../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md)）。
+並列開発計画は、同時に進めるレーンの一覧と、レーンどうしの順序（`after`）を持つ。スプリント実行計画を指すレーンは、その作業を順に並べた行として持つ。作業から作った行を別のレーンへ移すときは、その作業 1 つだけのスプリント実行計画を作り、それを指すレーンを `ndf lanes lane add <計画> <lane.json> <スプリント実行計画> --replace <元のレーン>/<行のキー>` で足す（[parallel-plan.md の「作業を別のレーンへ移す」](../../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md)）。
 
 `--replace` は、元の行の中止・`after` の付け替え・レーンの追加を 1 つのトランザクションで書き、決まりに当たれば何も書かずに断る。今の手順書は「元の行の前と後ろの両方に終わっていない行があると、レーンの `after` が輪になるので断る」と定めている。
 
-断る理由は、`after` がレーンの単位の順序として検査されることにある。`after` の値は `<レーン>/<行>` の形で行を指せるが、輪の検査（[rules.py の `_after_errors`](../plugins/ndf/src/ndf/progress/lane/rules.py)）は値をレーンの名前だけに縮めて、レーンからレーンへの辺として数える。矢印は「先に終わるレーン → 待つレーン」の向きに描く。例では、移した `a3` が前の `a2` を待つので `la → lb` の辺が、残った `a4` が `a3` を待つので `lb → la` の辺ができ、行の単位では輪でない順序（`a2 → a3 → a4`）が、レーンの単位では輪になる。
+断る理由は、`after` がレーンの単位の順序として検査されることにある。`after` の値は `<レーン>/<行>` の形で行を指せるが、輪の検査（[rules.py の `_after_errors`](../../plugins/ndf/src/ndf/progress/lane/rules.py)）は値をレーンの名前だけに縮めて、レーンからレーンへの辺として数える。矢印は「先に終わるレーン → 待つレーン」の向きに描く。例では、移した `a3` が前の `a2` を待つので `la → lb` の辺が、残った `a4` が `a3` を待つので `lb → la` の辺ができ、行の単位では輪でない順序（`a2 → a3 → a4`）が、レーンの単位では輪になる。
 
-断りの文は輪になったレーンの名前の並び（`la → lb → la`）だけを示し、辺を作った `after` の値（どのレーンのどの値か）を示さない。`after` に `<スプリント実行計画を指すレーン>/<行のキー>` を書くと「after の先 … がレーンの作業に無い（I21）」と断られるが、作業の名前で書くことは示されない（[parallel-plan.md の「`after` の書き方」](../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md)は、`/` の後ろを常に作業の名前として読むと定めている）。
+断りの文は輪になったレーンの名前の並び（`la → lb → la`）だけを示し、辺を作った `after` の値（どのレーンのどの値か）を示さない。`after` に `<スプリント実行計画を指すレーン>/<行のキー>` を書くと「after の先 … がレーンの作業に無い（I21）」と断られるが、作業の名前で書くことは示されない（[parallel-plan.md の「`after` の書き方」](../../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md)は、`/` の後ろを常に作業の名前として読むと定めている）。
 
 ## 何を足すか・変えるか
 
@@ -60,7 +60,7 @@ after が輪になる（I21）: la → lb → la
 - 移した後の作業どうしの順序を保つこと。前にあった作業が完了か中止になるまで、移した作業の実装を始めない。移した作業が完了か中止になるまで、後ろにあった作業の実装を始めない（前提 1）。設計にはこの待ちを当てない
 - `after` の輪の検査（I21）で断ったときの文に、輪を作った `after` の値を載せること。検査を通るコマンド（`ndf lanes init`・`start`・`lane add`・`set`）のどれで断っても同じ
 - スプリント実行計画を指すレーンの行を行のキーで指して断ったときの文に、作業の名前で書くことを載せること
-- 手順書（[parallel-plan.md](../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md)・[sprint-plan.md](../plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md)・[parallel.md](../plugins/ndf/skills/development-workflow/references/parallel.md)）とコマンドのコントラクト（[commands.md](../plugins/ndf/docs/contracts/commands.md)）を、変えた振る舞いに合わせること
+- 手順書（[parallel-plan.md](../../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md)・[sprint-plan.md](../../plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md)・[parallel.md](../../plugins/ndf/skills/development-workflow/references/parallel.md)）とコマンドのコントラクト（[commands.md](../../plugins/ndf/docs/contracts/commands.md)）を、変えた振る舞いに合わせること
 
 含まない:
 
@@ -72,7 +72,7 @@ after が輪になる（I21）: la → lb → la
 
 ## 前提
 
-- 前提 1: 「作業どうしの順序を保つ」とは、移す前の元のレーンで前にあった作業の実装のフェーズが終わる（完了か中止になる）まで、それより後ろにあった作業の実装のフェーズが始まらないことを指す。2 つの実装が並んで進み、前の作業が先に終わるだけの形は、順序を保ったことにならない（受け入れ条件 2・3 と同じ定義）。設計のフェーズは今までどおり `after` を待たない（[parallel-plan.md の「レーンごとに決めること」](../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md) の `after` の行）
+- 前提 1: 「作業どうしの順序を保つ」とは、移す前の元のレーンで前にあった作業の実装のフェーズが終わる（完了か中止になる）まで、それより後ろにあった作業の実装のフェーズが始まらないことを指す。2 つの実装が並んで進み、前の作業が先に終わるだけの形は、順序を保ったことにならない（受け入れ条件 2・3 と同じ定義）。設計のフェーズは今までどおり `after` を待たない（[parallel-plan.md の「レーンごとに決めること」](../../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md) の `after` の行）
 - 前提 2: 移した後の後ろの作業（例の `a4`）が元のレーンに残るか、移した先のレーンへ一緒に移るかは、受け入れ条件 1〜3 を満たせばどちらでもよい（「未決」の 1）
 
 ## 受け入れ条件
@@ -89,7 +89,7 @@ after が輪になる（I21）: la → lb → la
 - [ ] 10. スプリント実行計画を指すレーンの行を `after` に行のキーで書いて（例: `la/r3`）断るとき、断りの文に、作業の名前で書くことと、そのレーンで指せる作業の名前（中止した行の作業は除く）が載る
 - [ ] 11. 手順書の「作業を別のレーンへ移す」から、中ほどの行を断るという記述が消え、中ほどの行を移したときに順序がどう保たれるかが書かれる
 
-受け入れ条件 5・8 に出る番号は、計画の検査の決まりの番号で、次の場合に断る（決まりの一覧は [parallel-plan.md の「検査」](../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md) にある）。
+受け入れ条件 5・8 に出る番号は、計画の検査の決まりの番号で、次の場合に断る（決まりの一覧は [parallel-plan.md の「検査」](../../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md) にある）。
 
 | 番号 | 断る場合 | 起こす入力の例 |
 | --- | --- | --- |
@@ -141,8 +141,8 @@ after が輪になる（I21）: la → lb → la
 
 | 項目 | 参照先 / 決めたこと |
 | --- | --- |
-| プロジェクト構造 | 安定版の経路で変える（[AGENTS.md の「安定版と実験版」](../AGENTS.md)）。`--replace` と計画の決まりは安定版の振る舞いである |
-| テスト戦略 | `.md` の文言を確かめるテストは書かない（[AGENTS.md の「DON'T」](../AGENTS.md)）。断りの文はコマンドの出力として確かめる |
+| プロジェクト構造 | 安定版の経路で変える（[AGENTS.md の「安定版と実験版」](../../AGENTS.md)）。`--replace` と計画の決まりは安定版の振る舞いである |
+| テスト戦略 | `.md` の文言を確かめるテストは書かない（[AGENTS.md の「DON'T」](../../AGENTS.md)）。断りの文はコマンドの出力として確かめる |
 
 ## 未決
 

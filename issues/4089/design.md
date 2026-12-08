@@ -1,10 +1,10 @@
 # 文脈の量の読み手: どの応答の量かと古さを返し、圧縮の前の量と合成の応答の 0 で判定しない（#4089）
 
-hook の時点では、今の応答がまだ会話の記録に無いことが多い。そのため guard `context-limit` と中継のラッパーは、読んだ量が何の量かを見分けられない（[要求](./issue-4089-requirements.md)）。1 つ前の応答のものか、圧縮の前の量か、API の失敗の 0 かが分からない。読み手を 1 つの関数にまとめ、量とともに応答の ID・時刻・今の応答のものか（`current`・`behind`・`none`）を返す。今の応答は、呼ぶ側が必ず渡す手がかり（`tool_use_id`・`last_assistant_message`・無し）で見分ける。古い量は今の量のほぼ下限として「上限以上」の判定に使い、圧縮の境は越えず、合成の応答は数えない。実測したバージョンと結果は「測った結果」に、採らなかった案は各決定にある。
+hook の時点では、今の応答がまだ会話の記録に無いことが多い。そのため guard `context-limit` と中継のラッパーは、読んだ量が何の量かを見分けられない（[要求](requirements.md)）。1 つ前の応答のものか、圧縮の前の量か、API の失敗の 0 かが分からない。読み手を 1 つの関数にまとめ、量とともに応答の ID・時刻・今の応答のものか（`current`・`behind`・`none`）を返す。今の応答は、呼ぶ側が必ず渡す手がかり（`tool_use_id`・`last_assistant_message`・無し）で見分ける。古い量は今の量のほぼ下限として「上限以上」の判定に使い、圧縮の境は越えず、合成の応答は数えない。実測したバージョンと結果は「測った結果」に、採らなかった案は各決定にある。
 
 ## 今の姿
 
-要求と受け入れ条件は [issue-4089-requirements.md](./issue-4089-requirements.md) にある。パスは `plugins/ndf/src/ndf/` からの相対で書く（main の `ec8340675`）。
+要求と受け入れ条件は [issue-4089-requirements.md](requirements.md) にある。パスは `plugins/ndf/src/ndf/` からの相対で書く（main の `ec8340675`）。
 
 ```mermaid
 flowchart LR
@@ -237,7 +237,7 @@ flowchart TD
 ## 影響と危険
 
 - **働く範囲**: NDF を入れたどのリポジトリでも働く（guard `context-limit` と中継のラッパー）。設定と引数は増えない。当たるモードは全モード（hook とラッパーはモードを見ない）
-- **#3995 の実装と同じファイルを触る**: guard `context-limit` の `check` と、#3995 が足す `tool_use_id` ごとの覚えた値。#3995 の実装の中でこの関数へ置き換えるか、#3995 の後に続けて実装する。`verdict.advise` に `notes` の引数を足す（[詳細設計](./issue-4089-design-detail.md)）。#3995 の知らせ（`advise`）に `notes` を載せるためである
+- **#3995 の実装と同じファイルを触る**: guard `context-limit` の `check` と、#3995 が足す `tool_use_id` ごとの覚えた値。#3995 の実装の中でこの関数へ置き換えるか、#3995 の後に続けて実装する。`verdict.advise` に `notes` の引数を足す（[詳細設計](design-detail.md)）。#3995 の知らせ（`advise`）に `notes` を載せるためである
 - **#4068 の実装**: `keep_cache.last_turn` がこの関数を呼ぶ。#4068 を先に実装するなら、その中で `adapters/transcript.py` を作る。#4068 の寿命の補いと起床の費用の数え方の穴（設計レビューで見つけた）は #4199 が直し、この設計は触らない
 - **末尾に今の応答の行が入らないとき**: 大きな Tool の結果（呼ぶ側の宣言の読み取りの大きさを超える。既定は 256 KiB）の後では、末尾に応答が無く `none`（`empty`）になる。今も None で判定しないのと同じである
 - **形の変化**: Claude Code が `compact_boundary` や `<synthetic>` の形を変えると、境で止まらない・合成の応答を数える。今の振る舞いへ戻るだけで、止めすぎる側へ新しく倒れることは無い
@@ -266,7 +266,7 @@ flowchart TD
 | `isMeta` の行 | Claude Code が利用者の入力の形で会話へ差し込む内部の行（Skill の本文・Stop の hook の差し戻しの文など）。次の応答の入力に入るので利用者の行に数える | 追加 |
 | `isSidechain` の行 | サブエージェントの会話の行。親の会話の文脈ではないので数えない | 追加 |
 
-この設計は、既存の語（中継のラッパー・引継ぎ・運用上限・判断開始の値・起こす hook）を意味を変えずに使う。[要求](./issue-4089-requirements.md) の「用語」に 1 文ずつ定めた。運用上限は、記録から読めた量で次の判定から止める運用の閾値として使う（決定 5）。
+この設計は、既存の語（中継のラッパー・引継ぎ・運用上限・判断開始の値・起こす hook）を意味を変えずに使う。[要求](requirements.md) の「用語」に 1 文ずつ定めた。運用上限は、記録から読めた量で次の判定から止める運用の閾値として使う（決定 5）。
 
 ## テスト設計
 
@@ -294,7 +294,7 @@ flowchart TD
 
 ## どこを変えるか
 
-関数ごとの仕様と異常系は [詳細設計](./issue-4089-design-detail.md) にある。新設する関数が `last_context`・`timestamp_seconds` の 2 つで、既存の `verdict.advise` のシグネチャを変えるため、別ファイルにした。
+関数ごとの仕様と異常系は [詳細設計](design-detail.md) にある。新設する関数が `last_context`・`timestamp_seconds` の 2 つで、既存の `verdict.advise` のシグネチャを変えるため、別ファイルにした。
 
 契約と手順書は変えない。`contracts/hooks/guards.json` の `context-limit` と `relay.md` の引継ぎの判定は、「文脈の量が上限を超えた」とだけ書く。どの応答の量かは約束していない（main の `ec8340675` で確かめた）。
 
@@ -305,7 +305,7 @@ flowchart TD
 | 触るファイル | `plugins/ndf/src/ndf/adapters/transcript.py`（新設）・`plugins/ndf/src/ndf/domains/hooks/context.py`・`plugins/ndf/src/ndf/domains/hooks/verdict.py`・`plugins/ndf/src/ndf/domains/hooks/guards/context_limit.py`・`plugins/ndf/src/ndf/domains/relay/observe.py`・`plugins/ndf/src/ndf/domains/relay/wrapper.py`・`plugins/ndf/tests/adapters/test_transcript.py`（新設）・`plugins/ndf/tests/domains/hooks/test_context.py`・`plugins/ndf/tests/domains/hooks/test_guards.py`・`plugins/ndf/tests/domains/relay/` の `context_tokens` を差し替えるテスト |
 | 新設する関数 | 2（`last_context`・`timestamp_seconds`）。移して先頭の行の扱いを直す関数 1（`read_tail`） |
 | シグネチャを変える関数 | 1（`verdict.advise`） |
-| 詳細設計 | [issue-4089-design-detail.md](./issue-4089-design-detail.md) |
+| 詳細設計 | [issue-4089-design-detail.md](design-detail.md) |
 | 実装の順 | #3995 の実装と同時かその後。#4068 より前なら `last_turn` はこの関数を使って書く |
 
 ## 未確認のまま残ること
