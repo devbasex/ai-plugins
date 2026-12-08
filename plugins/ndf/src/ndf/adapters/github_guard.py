@@ -514,16 +514,20 @@ def lists_unread(commit: Any) -> Optional[str]:
     return None
 
 
+def has_next_page(conn: Any) -> bool:
+    """GraphQL の接続に次のページがあるか（`pageInfo.hasNextPage` が真か）。接続・`pageInfo` が dict でなければ偽。"""
+    page = conn.get("pageInfo") if isinstance(conn, dict) else None
+    return isinstance(page, dict) and page.get("hasNextPage") is True
+
+
 def pages_left(commit: dict) -> Optional[str]:
     """コミットの結果に読み残したページがあれば理由の文（無ければ None）。check suite の一覧の `hasNextPage` が真か、check suite の
     どれかの `checkRuns` の `hasNextPage` が真。読み残しがあると、後のページの失敗・再実行・`isRequired` を判定から漏らすので、
     `chosen_results`・`flagged_required` で判定するのは None のコミットだけにする（続きは `suite_runs_query` で読む）。"""
-    conn = commit.get("checkSuites")
-    if isinstance(conn, dict) and isinstance(conn.get("pageInfo"), dict) and conn["pageInfo"].get("hasNextPage") is True:
+    if has_next_page(commit.get("checkSuites")):
         return "check suite の一覧に読み残したページがある"
     for suite in _suites_of(commit):
-        runs = suite.get("checkRuns")
-        if isinstance(runs, dict) and isinstance(runs.get("pageInfo"), dict) and runs["pageInfo"].get("hasNextPage") is True:
+        if has_next_page(suite.get("checkRuns")):
             return f"check suite {text_of(suite.get('id'))} の CheckRun に読み残したページがある"
     return None
 
@@ -801,8 +805,7 @@ def _check_stop(req: Required, pull: dict, pin: Pin, now: float) -> Verdict:
 def _review_stop(req: Required, pull: dict) -> Verdict:
     """決定 6 の条件 3 を、照会の応答の PR から読んで確かめる。レビューの一覧に読み残したページがあれば `unknown`。"""
     conn = pull.get("latestOpinionatedReviews")
-    page = conn.get("pageInfo") if isinstance(conn, dict) else None
-    if req.approvals is not None and isinstance(page, dict) and page.get("hasNextPage") is True:
+    if req.approvals is not None and has_next_page(conn):
         return "unknown", "レビューの一覧に読み残したページがある"
     reviews = conn.get("nodes") if isinstance(conn, dict) else None
     decision = pull.get("reviewDecision")

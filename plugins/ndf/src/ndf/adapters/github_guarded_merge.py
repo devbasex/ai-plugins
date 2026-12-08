@@ -210,10 +210,9 @@ def _connection_cap() -> int:
 
 def _cursor_after(conn: Any) -> Optional[str]:
     """接続の次のページのカーソル。次のページが無ければ None、あるのにカーソルが無ければ空。"""
-    page = conn.get("pageInfo") if isinstance(conn, dict) else None
-    if not isinstance(page, dict) or page.get("hasNextPage") is not True:
+    if not github_guard.has_next_page(conn):
         return None
-    return text_of(page.get("endCursor"))
+    return text_of(conn["pageInfo"].get("endCursor"))
 
 
 def _read_pages(bound: _Bound, reader: Any, repo: dict[str, Any]) -> None:
