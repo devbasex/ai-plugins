@@ -36,7 +36,7 @@
     {"level": "sprint", "kind": "skipped", "actors": ["workflow"], "scope": "row", "from": ["pending"], "state": "disabled"},
     {"level": "sprint", "kind": "step_recorded", "actors": ["workflow"], "scope": "row", "from": ["running"]},
     {"level": "sprint", "kind": "completion_synced", "actors": ["workflow"], "scope": "row", "from": ["finished"]},
-    {"level": "sprint", "kind": "outputs_recorded", "actors": ["workflow", "conductor"], "scope": "row", "from": ["pending", "running", "failed", "finished"]},
+    {"level": "sprint", "kind": "outputs_recorded", "actors": ["workflow", "conductor"], "scope": "any", "from": ["pending", "running", "failed", "finished"]},
     {"level": "sprint", "kind": "disabled", "actors": ["conductor"], "scope": "row", "from": ["pending", "failed"], "state": "disabled"},
     {"level": "sprint", "kind": "enabled", "actors": ["conductor"], "scope": "row", "from": ["disabled"], "state": "pending"},
     {"level": "sprint", "kind": "retry", "actors": ["conductor"], "scope": "row", "from": ["failed"], "state": "pending"},
@@ -57,6 +57,7 @@
     {"level": "sprint", "kind": "recovery_applied", "actors": ["conductor"], "scope": "row", "from": ["failed"]},
     {"level": "sprint", "kind": "cancelled", "actors": ["conductor"], "scope": "any", "from": ["pending", "running", "failed"], "state": "cancelled"},
     {"level": "sprint", "kind": "completed", "actors": ["workflow"], "scope": "table", "state": "completed"},
+    {"level": "sprint", "kind": "issues_answered", "actors": ["conductor"], "scope": "table"},
     {"level": "lane", "kind": "created", "actors": ["conductor", "organizer"], "scope": "row", "from": ["new"], "state": "pending"},
     {"level": "lane", "kind": "row_added", "actors": ["conductor", "workflow", "organizer"], "scope": "row", "from": ["new"], "state": "pending"},
     {"level": "lane", "kind": "row_moved", "actors": ["conductor", "workflow", "organizer"], "scope": "row", "from": ["pending"]},
@@ -95,7 +96,11 @@
     {"level": "plan", "kind": "plan_started", "actors": ["organizer"], "scope": "table", "state": "running"},
     {"level": "plan", "kind": "plan_paused", "actors": ["organizer"], "scope": "table", "state": "paused"},
     {"level": "plan", "kind": "plan_completed", "actors": ["durable"], "scope": "table", "state": "completed"},
-    {"level": "plan", "kind": "plan_cancelled", "actors": ["organizer"], "scope": "table", "state": "cancelled"}
+    {"level": "plan", "kind": "plan_cancelled", "actors": ["organizer"], "scope": "table", "state": "cancelled"},
+    {"level": "repo", "kind": "issues_refused", "actors": ["conductor"], "scope": "table"},
+    {"level": "repo", "kind": "issues_purged", "actors": ["conductor"], "scope": "table"},
+    {"level": "repo", "kind": "issues_restore_ordered", "actors": ["conductor"], "scope": "table"},
+    {"level": "repo", "kind": "issues_migrated", "actors": ["conductor"], "scope": "table"}
   ],
   "reason_required": ["disabled", "enabled", "retry", "reopened", "finish_held", "manual_finished", "scope_changed", "mode_raised", "cancelled", "request_closed", "idle_adjusted"],
   "gates": {

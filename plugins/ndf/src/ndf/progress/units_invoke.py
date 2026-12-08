@@ -185,7 +185,7 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path) -> Optional[Lineup]:
         _push_sprint(g, remote, branch, checked)
     else:
         if sprint.new_definition:
-            detail = "実装計画にレビューの単位の欄があるのに、単位のファイル（issues/issue-<番号>-plan.units.json）が無い"
+            detail = "実装計画にレビューの単位の欄があるのに、単位のファイル（issues/<番号>/plan.units.json）が無い"
             raise UnitsStopped("invalid", detail)
         units = units_criteria.read_units(g, remote, seen.plans, issues, mode, root)
         _push_sprint(g, remote, branch, "HEAD")

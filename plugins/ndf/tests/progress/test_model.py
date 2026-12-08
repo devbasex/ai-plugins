@@ -187,3 +187,24 @@ def test_each_reopen_advances_the_generation_and_drops_the_progress():
     for ev in _reopened_events():
         prog.see(ev)
     assert (prog.generation, prog.done, prog.retries, prog.failed) == (2, {}, 0, False)
+
+
+def test_repo_machine_is_one_per_repository_and_takes_only_its_own_events_without_a_revision():
+    """リポジトリごとの記録（階層 repo）は工程も状態も持たず、定義の改訂の無い事象を書ける（#5300 の決定 5）。"""
+    assert model.repo_machine_id("git@x:a/b.git") == model.machine_id(model.REPO_LEVEL, "git@x:a/b.git", model.REPO_ISSUES)
+    assert model.repo_machine_id("git@x:a/b.git") != model.repo_machine_id("git@x:a/c.git")
+    assert model.table_state(model.REPO_LEVEL, []) is None
+    refused = model.EventDraft("issues_refused", "conductor", None, payload={"key": "k"})
+    model.check_event(model.REPO_LEVEL, {}, None, refused)
+    model.check_event(model.REPO_LEVEL, {}, None, model.EventDraft("issues_purged", "conductor", None, payload={}))
+    with pytest.raises(model.Refused):
+        model.check_event(model.REPO_LEVEL, {}, None, model.EventDraft("issues_answered", "conductor", None, rev=1))
+    with pytest.raises(model.Refused):
+        model.check_event(model.REPO_LEVEL, {}, None, model.EventDraft("issues_refused", "workflow", None))
+
+
+def test_issues_answered_is_a_sprint_table_event_and_cannot_follow_the_end_of_the_sprint():
+    answered = model.EventDraft("issues_answered", "conductor", None, payload={"value": "approved"}, rev=1)
+    model.check_event("sprint", {}, "running", answered)
+    with pytest.raises(model.Refused):
+        model.check_event("sprint", {}, "completed", answered)

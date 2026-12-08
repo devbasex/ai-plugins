@@ -43,7 +43,8 @@ DEFAULT_PROJECT = {"branch_strategy": strategy_fixture.section("web-develop"), "
 
 def _write_plan(repo: Path, n: int, target: str, reason: str = "3 つの単位が同じ関数へ足す") -> None:
     (repo / "issues").mkdir(exist_ok=True)
-    (repo / "issues" / f"issue-{n}-plan.md").write_text(SPRINT_END_PLAN.format(n=n, target=target, reason=reason), encoding="utf-8")
+    (repo / "issues" / str(n)).mkdir(parents=True, exist_ok=True)
+    (repo / "issues" / str(n) / "plan.md").write_text(SPRINT_END_PLAN.format(n=n, target=target, reason=reason), encoding="utf-8")
 
 
 def _refactor_values(tmp_path: Path, monkeypatch, issues: list[int], prepare, project: dict = REFACTOR_PROJECT) -> tuple[dict, Path]:
@@ -85,7 +86,8 @@ def test_cross_refactoring_without_sprint_end_candidates_keeps_the_launch_and_wr
     def prepare(repo: Path) -> None:
         _write_plan(repo, 1, "しない", "単位が 1 つ")
         # 「リファクタリングの時機」の見出しの無い実装計画（表の外のスプリントの終わりの行は読まない）
-        (repo / "issues" / "issue-2-plan.md").write_text("# 実装計画: #2\n\n| スプリントの終わり | x | y |\n", encoding="utf-8")
+        (repo / "issues" / "2").mkdir(parents=True, exist_ok=True)
+        (repo / "issues" / "2" / "plan.md").write_text("# 実装計画: #2\n\n| スプリントの終わり | x | y |\n", encoding="utf-8")
 
     values, work = _refactor_values(tmp_path, monkeypatch, [1, 2], prepare)
     assert values["refactor"] == ["ndf-refactor", "--pr", "7"]

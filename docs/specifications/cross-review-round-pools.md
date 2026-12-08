@@ -47,7 +47,7 @@ flowchart TB
 
 ## 背景
 
-2026-12-01、設計レビューが上限を使い切った PR で、ドキュメントレビューが設計承認ゲートへ着けない事象が 2 件起きた（ https://github.com/devbasex/ai-plugins/issues/5037 の設計 PR と https://github.com/devbasex/ai-plugins/issues/5007 の設計 PR。要求仕様は [issue-5042-requirements.md](../../issues/issue-5042-requirements.md)）。原因は、ラウンドの上限を PR 全体で 1 つだけ数えること、つまり工程ごとに上限を持たないことだった。
+2026-12-01、設計レビューが上限を使い切った PR で、ドキュメントレビューが設計承認ゲートへ着けない事象が 2 件起きた（ https://github.com/devbasex/ai-plugins/issues/5037 の設計 PR と https://github.com/devbasex/ai-plugins/issues/5007 の設計 PR。要求仕様は [issue-5042-requirements.md](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-5042-requirements.md)）。原因は、ラウンドの上限を PR 全体で 1 つだけ数えること、つまり工程ごとに上限を持たないことだった。
 
 | 起きること | 原因 |
 | --- | --- |
@@ -177,7 +177,7 @@ flowchart TB
 
 ## 関連リンク
 
-- 要求仕様: [issue-5042-requirements.md](../../issues/issue-5042-requirements.md)
+- 要求仕様: [issue-5042-requirements.md](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-5042-requirements.md)
 - 上限の数え方の元の決まり: [cross-review-bounded-rounds.md](cross-review-bounded-rounds.md)
 - 工程の止まり方と手で終える経路: [ndf-stage-failure-gaps-and-hand-finish-record.md](ndf-stage-failure-gaps-and-hand-finish-record.md)
 - 手順書: [SKILL.md](../../plugins/ndf/skills/cross-review/SKILL.md)・[03-rounds-and-tests.md](../../plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md)

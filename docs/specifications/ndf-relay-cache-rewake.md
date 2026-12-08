@@ -16,7 +16,7 @@ Claude Code のバージョンの子だけで、この一覧は空で出して�
 | 作業と監視の見分け・`NDF_RELAY_SESSION`・子を止めるロック | [ndf-relay-background-wait.md](ndf-relay-background-wait.md) |
 | 今の起動の記録・起動の ID・質問のファイル | [ndf-relay-pending-question-guard.md](ndf-relay-pending-question-guard.md) |
 | 判断開始の値の知らせの数え手 | [ndf-context-thresholds.md](ndf-context-thresholds.md) |
-| 会話の記録の末尾を読む部品の設計（#4089。未完了） | [issue-4089-design.md](../../issues/issue-4089-design.md)・[issue-4089-design-detail.md](../../issues/issue-4089-design-detail.md) |
+| 会話の記録の末尾を読む部品の設計（#4089。未完了） | [issue-4089-design.md](../../issues/4089/design.md)・[issue-4089-design-detail.md](../../issues/4089/design-detail.md) |
 
 ## 概要
 

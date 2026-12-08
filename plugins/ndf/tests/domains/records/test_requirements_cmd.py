@@ -14,8 +14,8 @@ from ndf.contracts import result
 from ndf.core import requirements_decide as rd
 from ndf.domains.records import requirements_cmd
 
-REQ = "issues/issue-7-requirements.md"
-PLAN = "issues/issue-7-plan.md"
+REQ = "issues/7/requirements.md"
+PLAN = "issues/7/plan.md"
 
 
 def _doc(number: int = 7, criteria: str = "- [ ] 甲が動く\n- [ ] 乙が動く\n") -> str:
@@ -55,7 +55,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git_sandbox.sh(root, "init", "-q", "-b", "main")
     git_sandbox.sh(root, "remote", "add", "origin", "https://github.com/o/r.git")
     git_sandbox.sh(root, "update-ref", "refs/remotes/origin/main", _commit(root, "root"))
-    (root / "issues").mkdir()
+    (root / REQ).parent.mkdir(parents=True)
     (root / REQ).write_text(_doc(), encoding="utf-8")
     return root
 
@@ -125,17 +125,54 @@ def test_show_out_writes_the_body_owner_only_and_returns_the_path(repo: Path, tm
 
 
 def test_show_out_refuses_the_issues_folder_of_the_worktree(repo: Path, tmp_path: Path, capsys, last_result) -> None:
-    (tmp_path / "alias").symlink_to(repo / "issues")
+    (tmp_path / "alias").symlink_to(repo / "issues" / "7")
     at = _commit(repo, "add")
     (repo / REQ).write_text(_doc(criteria="- [ ] 未コミットの直し\n"), encoding="utf-8")
-    for out in (repo / "issues", tmp_path / "alias"):
+    for out in (repo / "issues" / "7", tmp_path / "alias"):
         code, got = _show(capsys, last_result, repo, "--issue", "7", "--ref", at, "--out", str(out))
         assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
     assert "未コミットの直し" in (repo / REQ).read_text(encoding="utf-8")
 
 
+def _new_form(repo: Path, *numbers: int) -> str:
+    """番号ごとに新しい形の要求仕様書（`issues/<番号>/requirements.md`）を置いてコミットする。"""
+    for n in numbers:
+        (repo / "issues" / str(n)).mkdir(exist_ok=True)
+        (repo / "issues" / str(n) / "requirements.md").write_text(_doc(number=n), encoding="utf-8")
+    return _commit(repo, "新しい形")
+
+
+def test_show_out_names_each_new_form_body_by_its_number(repo: Path, tmp_path: Path, capsys, last_result) -> None:
+    at = _new_form(repo, 7, 8)
+    out = tmp_path / "out"
+    _, got = _show(capsys, last_result, repo, "--issue", "7", "--issue", "8", "--ref", at, "--out", str(out))
+    paths = {item["issue"]: Path(item["body_path"]) for item in got["items"]}
+    assert paths == {7: out / "issue-7-requirements.md", 8: out / "issue-8-requirements.md"}
+    assert {n: p.read_text(encoding="utf-8") for n, p in paths.items()} == {7: _doc(number=7), 8: _doc(number=8)}
+
+
+def test_show_out_refuses_the_issue_folder_of_the_new_form(repo: Path, tmp_path: Path, capsys, last_result) -> None:
+    at = _new_form(repo, 7)
+    edited = repo / "issues" / "7" / "requirements.md"
+    edited.write_text(_doc(criteria="- [ ] 未コミットの直し\n"), encoding="utf-8")
+    code, got = _show(capsys, last_result, repo, "--issue", "7", "--ref", at, "--out", str(repo / "issues" / "7"))
+    assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
+    assert "未コミットの直し" in edited.read_text(encoding="utf-8")
+
+
+def test_show_puts_the_left_legacy_form_in_the_warnings(repo: Path, capsys, last_result) -> None:
+    legacy = "issues/issue-7-requirements.md"
+    (repo / legacy).write_text(_doc(), encoding="utf-8")  # 旧い形も並んで残っている
+    at = _new_form(repo, 7)
+    code, got = _run(capsys, last_result, repo, "show", "--issue", "7", "--ref", at)
+    assert code == 0
+    assert [item["path"] for item in got["items"]] == [REQ]
+    assert any(legacy in warning for warning in got["warnings"])
+
+
 def test_show_out_writes_nothing_when_a_name_is_a_link(repo: Path, tmp_path: Path, capsys, last_result) -> None:
-    (repo / "issues" / "issue-8-requirements.md").write_text(_doc(number=8), encoding="utf-8")
+    (repo / "issues" / "8").mkdir()
+    (repo / "issues" / "8" / "requirements.md").write_text(_doc(number=8), encoding="utf-8")
     out = tmp_path / "out"
     out.mkdir()
     target = tmp_path / "target"
@@ -182,16 +219,18 @@ def test_stamp_writes_the_file_numbers_when_no_criterion_is_cited(repo: Path, ca
     ("name", "content"),
     [
         (REQ, None),
-        ("issues/issue-7-design.md", _plan()),
-        ("issues/issue-8-plan.md", _plan("7:1")),
-        ("docs/issue-7-plan.md", _plan()),
+        ("issues/7/design.md", _plan()),
+        ("issues/8/plan.md", _plan("7:1")),
+        ("docs/7/plan.md", _plan()),
+        ("issues/7/sub/plan.md", _plan()),
+        ("issues/issue-7-plan.md", _plan()),
         (PLAN, "# 単位のセクションが無い\n"),
         (PLAN, _plan("3")),
     ],
 )
 def test_stamp_refuses_what_is_not_a_plan_of_the_issue(repo: Path, capsys, last_result, name: str, content: str | None) -> None:
     if content is not None:
-        (repo / name).parent.mkdir(exist_ok=True)
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(content, encoding="utf-8")
     before = (repo / name).read_bytes()
     code, got = _stamp(capsys, last_result, repo, name)
@@ -201,13 +240,13 @@ def test_stamp_refuses_what_is_not_a_plan_of_the_issue(repo: Path, capsys, last_
 
 def test_stamp_refuses_a_path_through_a_missing_folder(repo: Path, capsys, last_result) -> None:
     (repo / PLAN).write_text(_plan(), encoding="utf-8")
-    code, got = _stamp(capsys, last_result, repo, "no-such-parent/../issues/issue-7-plan.md")
+    code, got = _stamp(capsys, last_result, repo, "no-such-parent/../issues/7/plan.md")
     assert (code != 0, got["cause"]["kind"]) == (True, "invalid")
     assert (repo / PLAN).read_text(encoding="utf-8") == _plan()
 
 
 def test_stamp_refuses_a_link_to_a_plan(repo: Path, tmp_path: Path, capsys, last_result) -> None:
-    real = tmp_path / "issue-7-plan.md"
+    real = tmp_path / "plan-real.md"
     real.write_text(_plan(), encoding="utf-8")
     (repo / PLAN).symlink_to(real)
     code, got = _stamp(capsys, last_result, repo)
@@ -216,7 +255,7 @@ def test_stamp_refuses_a_link_to_a_plan(repo: Path, tmp_path: Path, capsys, last
 
 
 def test_stamp_refuses_a_huge_span_by_the_number_of_criteria_without_expanding_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / "issues").mkdir()
+    (tmp_path / PLAN).parent.mkdir(parents=True)
     (tmp_path / PLAN).write_text(_plan("1〜999999999999"), encoding="utf-8")
     doc = rd.parse_doc(REQ, _doc().encode("utf-8"), source="worktree", commit=None, repo="o/r")
     monkeypatch.setattr(requirements_cmd.requirements_docs, "find", lambda numbers, **kw: [doc])

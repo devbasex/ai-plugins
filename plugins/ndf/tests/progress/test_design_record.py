@@ -178,7 +178,7 @@ def _put(root, name: str, content) -> None:
 
 
 def _design(root, *rows: str) -> None:
-    _put(root, "issue-7-8-9-design.md", "\n".join(["## 設計の結果", "", "| 課題 | 扱い | 統合先 |", "| --- | --- | --- |", *rows, ""]))
+    _put(root, "7-8-9/design.md", "\n".join(["## 設計の結果", "", "| 課題 | 扱い | 統合先 |", "| --- | --- | --- |", *rows, ""]))
 
 
 def _commit(root) -> str:
@@ -196,8 +196,8 @@ def work(tmp_path):
     root = tmp_path / "repo"
     root.mkdir()
     git_sandbox.sh(root, "init", "-q", identity=True)
-    _put(root, "issue-7-plan.units.json", _unit_doc(7))
-    _put(root, "issue-8-plan.units.json", _unit_doc(8))
+    _put(root, "7/plan.units.json", _unit_doc(7))
+    _put(root, "8/plan.units.json", _unit_doc(8))
     _design(root, "| #7 | 実装する | — |")
     _commit(root)
     return root
@@ -220,15 +220,15 @@ def _mismatches(root, record, context=CONTEXT) -> list[str]:
 
 def test_mismatches_ignores_actual_lines_only(work):
     record = _record(work)
-    _put(work, "issue-7-plan.units.json", _unit_doc(7, actual_lines=33))
+    _put(work, "7/plan.units.json", _unit_doc(7, actual_lines=33))
     _commit(work)
 
     compared = dr.mismatches(record, uf.Tree(work, "HEAD"), CONTEXT)
     assert compared.differences == []
     # 比較が読んで解析した対象。単位のファイルは今の中身（実際の行数を含む）を持つ
     files = (
-        ud.parse(_unit_doc(7, actual_lines=33), "issues/issue-7-plan.units.json"),
-        ud.parse(_unit_doc(8), "issues/issue-8-plan.units.json"),
+        ud.parse(_unit_doc(7, actual_lines=33), "issues/7/plan.units.json"),
+        ud.parse(_unit_doc(8), "issues/8/plan.units.json"),
     )
     handled = {n: ("実装する", None) for n in CONTEXT["issues"]}
     assert compared.targets is not None
@@ -238,10 +238,10 @@ def test_mismatches_ignores_actual_lines_only(work):
 @pytest.mark.parametrize(
     ("change", "context", "word"),
     [
-        (lambda r: _put(r, "issue-7-plan.units.json", _unit_doc(7, lines=11)), CONTEXT, "issue-7-plan.units.json"),
-        (lambda r: (r / "issues" / "issue-7-plan.units.json").unlink(), CONTEXT, "issue-7-plan.units.json"),
-        (lambda r: _put(r, "issue-9-plan.units.json", _unit_doc(9)), CONTEXT, "issue-9-plan.units.json"),
-        (lambda r: _put(r, "issue-7-plan.units.json", "壊れた"), CONTEXT, "issue-7-plan.units.json"),
+        (lambda r: _put(r, "7/plan.units.json", _unit_doc(7, lines=11)), CONTEXT, "7/plan.units.json"),
+        (lambda r: (r / "issues" / "7/plan.units.json").unlink(), CONTEXT, "7/plan.units.json"),
+        (lambda r: _put(r, "9/plan.units.json", _unit_doc(9)), CONTEXT, "9/plan.units.json"),
+        (lambda r: _put(r, "7/plan.units.json", "壊れた"), CONTEXT, "7/plan.units.json"),
         (lambda r: _design(r, "| #7 | 閉じる | — |"), CONTEXT, "扱い"),
         (lambda r: None, {**CONTEXT, "issues": [7, 8, 9, 10]}, "課題"),
         (lambda r: None, {**CONTEXT, "plan_omitted": []}, "省いた"),
@@ -285,11 +285,11 @@ def test_without_narrows_the_record_so_that_it_still_matches(work, drop, left):
 
 
 def test_narrowed_record_matches_while_stale_files_of_an_omitted_issue_remain(tmp_path, monkeypatch):
-    _put(tmp_path, "issue-7-plan.units.json", _unit_doc(7))
-    _put(tmp_path, "issue-8-plan.units.json", _unit_doc(8))
+    _put(tmp_path, "7/plan.units.json", _unit_doc(7))
+    _put(tmp_path, "8/plan.units.json", _unit_doc(8))
     # 実装計画を省いた #9 に、承認の記録に載らない古い単位のファイルが残っている（壊れていて、2 つある）
-    _put(tmp_path, "issue-9-plan.units.json", "壊れた")
-    _put(tmp_path, "issue-9-10-plan.units.json", "壊れた")
+    _put(tmp_path, "9/plan.units.json", "壊れた")
+    _put(tmp_path, "9-10/plan.units.json", "壊れた")
     tree = uf.Tree(tmp_path)
     report = uf.check(tree, CONTEXT["issues"], CONTEXT["plan_omitted"], LIMITS, {7: 0, 8: 0, 9: 0}, docs=False)
     record = _built(report, "a" * 40, CONTEXT)
@@ -306,9 +306,9 @@ def test_narrowed_record_matches_while_stale_files_of_an_omitted_issue_remain(tm
 def test_without_refuses_to_split_a_file_of_two_issues(work):
     doc = _unit_doc(7)
     both = {**doc, "issues": [7, 8], "tasks": [{**doc["tasks"][0], "issue": 7}]}
-    (work / "issues" / "issue-7-plan.units.json").unlink()
-    (work / "issues" / "issue-8-plan.units.json").unlink()
-    _put(work, "issue-7-8-plan.units.json", both)
+    (work / "issues" / "7/plan.units.json").unlink()
+    (work / "issues" / "8/plan.units.json").unlink()
+    _put(work, "7-8/plan.units.json", both)
     _commit(work)
     record = _record(work)
 
@@ -319,7 +319,7 @@ def test_without_refuses_to_split_a_file_of_two_issues(work):
 
 @pytest.mark.parametrize("drop", [[7], [8]])
 def test_without_refuses_to_drop_one_side_of_a_merged_issue(work, drop):
-    (work / "issues" / "issue-8-plan.units.json").unlink()
+    (work / "issues" / "8/plan.units.json").unlink()
     _design(work, "| #7 | 実装する | — |", "| #8 | マージする | #7 |")
     _commit(work)
     record = _record(work)
@@ -331,7 +331,7 @@ def test_without_refuses_to_drop_one_side_of_a_merged_issue(work, drop):
 
 def test_without_refuses_when_a_remaining_unit_needs_a_dropped_one(work):
     after = [{"unit": "単位7", "issue": 7, "reason": "形を使う"}]
-    _put(work, "issue-8-plan.units.json", _unit_doc(8, after=after))
+    _put(work, "8/plan.units.json", _unit_doc(8, after=after))
     _commit(work)
     record = _record(work)
 
