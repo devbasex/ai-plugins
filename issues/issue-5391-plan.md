@@ -41,9 +41,9 @@
 | `progress/plan/suspend.py`（新設） | 一時停止の進行と区切りの判定 `blockers`・`step`・`stop_reason`・`boundary_stop` |
 | `progress/plan/importing.py`（新設） | 登録から手元を作る `resume` ほか |
 | `progress/plan/reconcile.py`（新設） | GitHub と照合する `reconcile`・`approval_holds`・`passed_gates`・`lost_work` |
-| `progress/plan/listing.py`（新設） | 登録された計画を並べる `entries` |
+| `progress/plan/listing.py`（新設） | 登録された計画を並べる `entries` と、保持期間を過ぎたかを決める `expired` |
 | `progress/plan/__init__.py` | `suspend_plan`・`finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached` を足し、`start_plan` が一時停止からも始める |
-| `progress/plan/cli.py`・`cli_parser.py` | `_cmd_suspend`・`_cmd_list` を足し、`_check_start`・`_cmd_create`・`_cmd_request_answer`・`_stop_at_boundary` を変える |
+| `progress/plan/cli.py`・`cli_parser.py` | `_cmd_suspend`・`_cmd_list`・`_cmd_prune`・`_cmd_request_ask_handover` を足し、`_check_start`・`_cmd_create`・`_cmd_request_answer`・`_stop_at_boundary` を変える |
 | `progress/plan/{run,run_decide,run_state,run_acts}.py` | 書き出しの時機と一時停止の act |
 | `progress/plan/{deliver_decide,keep,keep_decide,wait,wait_decide,status_view}.py` | 足した計画の状態の扱い |
 | `progress/plan/{release_ports,release_settle,release_shared}.py` | 送らなかった CD の起動を `DispatchBlocked` で扱う |
@@ -57,7 +57,7 @@
 | `domains/relay/{cli,hub}.py` | 登録の保存先をレーンの環境へ渡す |
 | `domains/hooks/guards/launch_answer.py` | 再開の承認の回答を記録する |
 | `contracts/workflow/progress.json` | 計画の状態と事象（一時停止・保留・外した）を足す |
-| `contracts/limits/parallel-registry.export-interval.json`・`parallel-registry.lock-ttl.json`（新設） | 書き出しの間隔とロックの期限 |
+| `contracts/limits/parallel-registry.export-interval.json`・`parallel-registry.lock-ttl.json`・`parallel-registry.retention.json`（新設） | 書き出しの間隔とロックの期限と、完了・中止した計画の保持期間 |
 | `contracts/domains/{ndf-files,entrypoints,env}.json`・`contracts/hooks/guards.json`・`contracts/schemas/io/{lanes,relay}.args.schema.json` | 控えのファイル・新しいサブコマンド・レーンの環境変数・再開の回答の hook・引数 |
 | `docs/contracts/commands.md` | `ndf lanes suspend`・`ndf lanes list` |
 | `skills/development-workflow/schemas/project.schema.json` | `parallel.registry` の設定 |
@@ -109,7 +109,7 @@
 
 - **対象ファイル:**
   - `plugins/ndf/src/ndf/progress/registry/__init__.py`、`names.py`、`lock_decide.py`、`record.py`
-  - `plugins/ndf/contracts/limits/parallel-registry.export-interval.json`、`parallel-registry.lock-ttl.json`
+  - `plugins/ndf/contracts/limits/parallel-registry.export-interval.json`、`parallel-registry.lock-ttl.json`、`parallel-registry.retention.json`
   - `plugins/ndf/contracts/domains/ndf-files.json`
   - `plugins/ndf/skills/development-workflow/schemas/project.schema.json`
   - テスト `test_names.py`・`test_lock_decide.py`・`test_record.py`
@@ -260,15 +260,15 @@
 - **満たす受け入れ条件:** 5391:14・5391:16・5391:18
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
-### Task 19: 登録された計画を一覧で見る
+### Task 19: 登録された計画を一覧で見て、保持期間を過ぎた計画を人の承認で消す
 
 - **対象ファイル:**
-  - `plugins/ndf/src/ndf/progress/plan/listing.py`、`cli.py`（`_cmd_list`）、`cli_parser.py`
+  - `plugins/ndf/src/ndf/progress/plan/listing.py`、`cli.py`（`_cmd_list`・`_cmd_prune`）、`cli_parser.py`、`progress/registry/refs.py`（`RegistryRefs.delete`）
   - `plugins/ndf/contracts/schemas/io/lanes.args.schema.json`
   - `plugins/ndf/contracts/domains/entrypoints.json`
   - `plugins/ndf/docs/contracts/commands.md`
   - テスト `test_plan_listing.py`
-- **変更内容:** 詳細設計書の「一覧」のとおり
+- **変更内容:** 詳細設計書の「一覧」のとおり。保持期間を過ぎた完了・中止の計画に印を付け、`ndf lanes prune` で人の肯定の回答の後に 2 つの git ref を消す（決定 8）
 - **満たす受け入れ条件:** 5391:1・5391:3・5391:24・5391:25
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
