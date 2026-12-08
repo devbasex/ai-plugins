@@ -66,7 +66,7 @@
         "plugins/ndf/tests/domains/tickets/test_write.py",
         "plugins/ndf/contracts/domains/ndf-files.json"
       ],
-      "lines": 650,
+      "lines": 760,
       "criteria": [
         "5418:3",
         "5418:11",
@@ -88,7 +88,7 @@
         "plugins/ndf/src/ndf/domains/tickets/__init__.py",
         "plugins/ndf/tests/core/test_issue_body.py"
       ],
-      "lines": 380,
+      "lines": 420,
       "criteria": [
         "5418:4"
       ],
@@ -285,16 +285,18 @@
         "plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py",
         "plugins/ndf/src/ndf/domains/docrebuild/gate.py",
         "plugins/ndf/src/ndf/domains/release/assemble.py",
+        "plugins/ndf/src/ndf/domains/records/cleanup_stage.py",
         "plugins/ndf/src/ndf/adapters/git.py",
         "plugins/ndf/tests/domains/tickets/test_publish.py"
       ],
-      "lines": 760,
+      "lines": 800,
       "criteria": [
         "5418:21"
       ],
       "after": [
         "T6",
-        "T13"
+        "T13",
+        "T9"
       ]
     },
     {
@@ -506,6 +508,10 @@
         {
           "unit": "tickets のコマンド",
           "reason": "ndf tickets publish を同じ cli.py に足す"
+        },
+        {
+          "unit": "完了とクローズ",
+          "reason": "後片付けの cleanup_tickets（作業 9 が作る）に、残った公開の待ちを消す publish.drop_branch_waits の呼び出しを足す"
         }
       ]
     },

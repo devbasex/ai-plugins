@@ -21,7 +21,7 @@
 | 送る処理 | 960 | 作らない。書いた後の読み直しと、結果の分からない書き込みの探索は「チケットの読み書き」の単位に残す（決定 10） |
 | tickets のコマンド（`connect`・`revoke`・`add`・`pending`・`edit`・`sync`） | 560 | `show`・`search`・`create`・`note`・`status` だけの小さなコマンドに作り直す（Task 6） |
 
-代わりに、直接書くための「チケットの読み書き」（650 行）、本文に記録を書く「本文の NDF のセクション」（380 行）、小さくした「tickets のコマンド」（380 行）を置く。前の計画で承認の単位が持っていた回答の記録のうち、GitHub へ出す前の C5 の承認（決定 16）が使う部分は「公開の承認の回答」（320 行）に分けた。全体の見込みは約 8,580 行から約 6,770 行になる。
+代わりに、直接書くための「チケットの読み書き」（760 行）、本文に記録を書く「本文の NDF のセクション」（420 行）、小さくした「tickets のコマンド」（380 行）を置く。前の計画で承認の単位が持っていた回答の記録のうち、GitHub へ出す前の C5 の承認（決定 16）が使う部分は「公開の承認の回答」（320 行）に分けた。全体の見込みは約 8,580 行から約 6,960 行になる（2026-12-08 の round 22 の指摘で、書き込みのプロジェクトの照合・起票の再送の防止・上書きの報告の運び方・Redmine から得た部分の決め方を足し、作業 4・5・14 の見込みを増やした）。
 
 外した仕組みに頼っていた Factory と外部のオーガナイザーのレーンからの送信（前のレビューで保留にした 2 件）は、この計画で再評価した。これらの実行は API キーを持たず、送信待ちも無いので、`redmine` のリポジトリでは Redmine の読み書きが要る所で理由を出して止まる。キーを渡すかは受け入れ条件 22 の例外になるので、この計画では実装を予定しない。設計書の「人へ残す判断」で、`ndf relay run` が起動し直した会話・並列開発計画のレーンと合わせて利用者に問う。
 
@@ -97,9 +97,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/domains/tickets/write.py`
   - `plugins/ndf/tests/domains/tickets/test_write.py`
   - `plugins/ndf/contracts/domains/ndf-files.json`
-- **変更内容:** 詳細設計書の「チケットの読み書き」の `read.py`・`write.py` の節のとおり。キーの有無で Redmine かコピーかを選ぶ `client_of`・`ticket`・`ensure_copies` と、書いた後に読み直す `update_body`・`note`・`set_status`・`set_attrs`・`create` を作る。起票と注記には識別子と書き込みの記録を持たせ、結果の分からない 1 件だけを打ち直しのときに探す（`resolve_unknown`）。422・結果不明・読み直しの不一致では下書きを残す。`ndf-files.json` に `tickets-root` を足す
+- **変更内容:** 詳細設計書の「チケットの読み書き」の `read.py`・`write.py` の節のとおり。キーの有無で Redmine かコピーかを選ぶ `client_of`（ベースブランチにマージ済みの `url` と照らす）・`ticket`・`ensure_copies`（工程の開始より後のコピーを使い回す）と、書く前にプロジェクトを照らし、書いた後に読み直す `update_body`・`note`・`set_status`・`set_attrs`・`create` を作る。許可の表は `write.py` に置く。起票と注記には識別子と書き込みの記録を持たせ、結果の分からない 1 件だけを打ち直しのときに探す（`resolve_unknown`）。422・結果不明・読み直しの不一致では下書きを残す。`ndf-files.json` に `tickets-root` を足す
 - **満たす受け入れ条件:** 5418:3・5418:11・5418:12・5418:13・5418:16・5418:17・5418:22
-- **進め方:** 失敗するテスト → 実装 → 整理。失敗するテストで確かめるのは、キーの無い環境で接続が 0 件、204 で状態が変わらない応答は失敗、初回の起票で探索の GET が 0 回、応答を失った起票の打ち直しで 1 件のまま、見つからなければ送らずに止まる、422 で値を作らず下書きが残る、読み直しで別の利用者の本文の変更の履歴があれば上書きが結果に出る、の 7 つである。ロックは同じプロセスの中で取って確かめ、本物の時間を待たない
+- **進め方:** 失敗するテスト → 実装 → 整理。失敗するテストで確かめるのは、キーの無い環境で接続が 0 件、作業ツリーの `url` だけを書き換えると書き換えた先へ接続しない、ほかのプロジェクトのチケットへ書かない、204 で状態が変わらない応答と完了の後に `is_closed` が偽の応答は失敗、状態の変更の理由の注記を打ち直しで 2 件にしない、初回の起票で探索の GET が 0 回、応答を失った起票の打ち直しで 1 件のまま、番号を受け取った後の読み直しの不一致で打ち直しても POST しない、見つからなければ送らずに止まる、422 で値を作らず下書きが残る、許可の表に無い項目をどの経路でも断る、境目の後に別の本文の変更の履歴があれば同じ秒でも上書きが結果に出る、別の利用者のコピーを読まない、の 13 である。ロックは同じプロセスの中で取って確かめ、本物の時間を待たない
 
 ### Task 5: 本文の NDF のセクションを作る
 
@@ -107,9 +107,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/core/issue_body.py`
   - `plugins/ndf/src/ndf/domains/tickets/__init__.py`
   - `plugins/ndf/tests/core/test_issue_body.py`
-- **変更内容:** 詳細設計書の「本文の保存先（`core/issue_body.py`）」の節のとおり。`RedmineBodies`・`split_body`・`join_body`・`encode_block`・`decode_block`・`id_line`・`body_store` を作り、`domains/tickets/__init__.py` に `ticket_io` を足す。`BodyStore` に `read_many` を足す
+- **変更内容:** 詳細設計書の「本文の保存先（`core/issue_body.py`）」の節のとおり。`RedmineBodies`・`split_body`・`join_body`・`encode_block`・`decode_block`・`id_line`・`with_id_line`・`body_store` を作り、`domains/tickets/__init__.py` に `ticket_io` を足す。`BodyStore` に `read_many` を足し、`write` の戻り値を `Optional[Written]` にする。`rewrite` は `Written` の読み直した本文で確かめ（GET を増やさない）、上書きの報告を `Rewritten.overwritten` で返す。工程の結果まで運ぶのは作業 8・9・11
 - **満たす受け入れ条件:** 5418:4
-- **進め方:** 失敗するテスト（`## 進行` を差し替えても人が書いた部分が変わらない・目印の境界・CRLF・人の部分を変えた `change` は書かない）→ 実装 → 整理
+- **進め方:** 失敗するテスト（`## 進行` を差し替えても人が書いた部分が変わらない・目印の境界・CRLF・人の部分を変えた `change` は書かない・書いた後の GET が 1 回だけ・`Rewritten.overwritten` に上書きが入る）→ 実装 → 整理
 
 ### Task 6: `ndf tickets` のコマンドを作る
 
@@ -120,7 +120,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/contracts/domains/entrypoints.json`
   - `plugins/ndf/docs/contracts/commands.md`
   - `plugins/ndf/tests/domains/tickets/test_cli.py`
-- **変更内容:** `show`・`search`・`create`・`note`・`status` のサブコマンドと、引数と結果の形を作る。`--field` の許可の表を置く。`publish` は Task 14 で足す
+- **変更内容:** `show`・`search`・`create`・`note`・`status` のサブコマンドと、引数と結果の形を作る。`status` は `--key`・`--field`・`--draft`・`--resend` を、`note` は `--draft` を受ける。内容のファイル・下書き・`--field` は、経路の名前を付けて `write.py` へ渡す（許可の表は作業 4 の `write.allowed_fields` が当てる）。`--draft` の下書きの操作の種類と宛先を確かめる。`publish` は Task 14 で足す
 - **満たす受け入れ条件:** 5418:7・5418:13・5418:14
 - **進め方:** 失敗するテスト（書き込みのサブコマンドが質問を返さずに書く・`--draft` と `--field` で起票できる・表に無い `--field` を断る）→ 実装 → 整理
 
@@ -150,9 +150,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/core/refs/__init__.py`
   - `plugins/ndf/contracts/schemas/io/progress.args.schema.json`
   - `plugins/ndf/tests/progress/test_run.py`
-- **変更内容:** 詳細設計書の「工程の記録と差し込み」の節のとおり。`GitHubBodies()` を直に作る箇所を `body_store(main, tickets.ticket_io)` に、番号の引数の読み取りを `parse_ref` に置き換える。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` も `body_store(...).read_many` にする。子を起動する前に `read.ensure_copies` でコピーを置き、NDF が起動した AI が返した書き込みの案を起動したコマンドが書く。テストのファイルは転記元の表に無いが、工程の記録の書き直しを今のテストの隣で縛るために足す
+- **変更内容:** 詳細設計書の「工程の記録と差し込み」の節のとおり。`GitHubBodies()` を直に作る箇所を `body_store(main, tickets.ticket_io)` に、番号の引数の読み取りを `parse_ref` に置き換える。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` も `body_store(...).read_many` にする。工程に入るときに工程の開始の時刻を記録し、子を起動する前に `read.ensure_copies(since=<工程の開始>)` でコピーをそろえ、子の環境に `NDF_REDMINE_USER` を入れる。NDF が起動した AI が返した書き込みの案は、結果に載せて前景の会話の AI へ返し、範囲外の起票の手順で書かせる。`rewrite` の `overwritten` を工程の結果の JSON に足す。テストのファイルは転記元の表に無いが、工程の記録の書き直しを今のテストの隣で縛るために足す
 - **満たす受け入れ条件:** 5418:1・5418:4・5418:14・5418:17
-- **進め方:** 失敗するテスト（チケットを指して始めると題と本文が入力になる・工程に入るたびに本文の `## 進行` が更新され質問が出ない・書けなかった記録を次のコマンドが書き直す）→ 実装 → 整理
+- **進め方:** 失敗するテスト（チケットを指して始めると題と本文が入力になる・工程に入るたびに本文の `## 進行` が更新され質問が出ない・書けなかった記録を次のコマンドが書き直す・同じ工程で子を何度起動してもコピーの GET が 1 回・上書きが工程の結果に出る）→ 実装 → 整理
 
 ### Task 9: 受け入れ条件の確認・完了・クローズを管理先の部品に替える
 
@@ -167,7 +167,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/domains/release/record_read.py`
   - `plugins/ndf/src/ndf/domains/materials/cli.py`
   - `plugins/ndf/tests/domains/records/test_close_release.py`
-- **変更内容:** 詳細設計書の「受け入れ条件・完了・クローズ」の節のとおり。判定の規則は変えず、読み取りと書き込みだけを替える。`acceptance.py` の `GitHubBodies(...).read_many` は `body_store(...).read_many` にする。クローズは理由の注記を持つ `write.set_status` にし、まとめ用のチケットを閉じた後にだけ元を閉じる。テストのファイルは転記元の表に無いが、クローズの順序を今のテストの隣で縛るために足す
+- **変更内容:** 詳細設計書の「受け入れ条件・完了・クローズ」の節のとおり。判定の規則は変えず、読み取りと書き込みだけを替える。`acceptance.py` の `GitHubBodies(...).read_many` は `body_store(...).read_many` にする。クローズは理由の注記を持つ `write.set_status` にし、まとめ用のチケットを閉じた後にだけ元を閉じる。`cleanup_tickets` はコピーと下書きの削除だけを作る（公開の待ちを消す呼び出しは作業 14 が足す）。確認の表とクリーンアップの記録の `rewrite` の `overwritten` を結果に足す。テストのファイルは転記元の表に無いが、クローズの順序を今のテストの隣で縛るために足す
 - **満たす受け入れ条件:** 5418:5・5418:6・5418:9
 - **進め方:** 失敗するテスト（閉じてよい判定で完了の状態になり、閉じない判定では送らない・まとめ用の 1 行目に元の一覧）→ 実装 → 整理
 
@@ -178,9 +178,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/domains/crossreview/cli.py`
   - `plugins/ndf/src/ndf/domains/crossreview/cli_report.py`
   - `plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py`
-- **変更内容:** 詳細設計書の「起票」の節のとおり。`RedmineFiling` を新設し、`primary_of` が `redmine` を受ける。読み取りは `read.search_all`・`ticket_list`、書き込みは `write.create` だけを使う。PR のコメントへ書き戻すのは `redmine#<番号>` と公開できる理由だけにし、`post`・`edit` の前に `publish_check` を呼ぶ。テストのファイルは転記元の表に無いが、起票の既存のテストの隣で 2 回目の実行で増えないことを縛るために足す
+- **変更内容:** 詳細設計書の「起票」の節のとおり。`RedmineFiling` を新設し、`primary_of` が `redmine` を受ける。読み取りは `read.search_all`・`ticket_list`、書き込みは `write.create` だけを使う。起票した本文は `ndf-id` の行の後ろの最後の行を指摘の目印にし、記録の `redmine#<番号>` を `issues` で読めるようにする。PR のコメントへ書き戻すのは `redmine#<番号>` と公開できる理由だけにし、`post`・`edit` の前に `publish_check` を呼ぶ。テストのファイルは転記元の表に無いが、起票の既存のテストの隣で 2 回目の実行で増えないことを縛るために足す
 - **満たす受け入れ条件:** 5418:7・5418:8
-- **進め方:** 失敗するテスト（重複が無ければ 1 件・あれば由来の注記・2 回目で増えない・失敗の理由が記録に残る・記録に URL が残らない）→ 実装 → 整理
+- **進め方:** 失敗するテスト（重複が無ければ 1 件・あれば由来の注記・2 回目で増えない・別の worktree からの 2 回目でも増えない・失敗の理由が記録に残る・記録に URL が残らない）→ 実装 → 整理
 
 ### Task 11: 棚卸しを Redmine にする
 
@@ -240,11 +240,12 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py`
   - `plugins/ndf/src/ndf/domains/docrebuild/gate.py`
   - `plugins/ndf/src/ndf/domains/release/assemble.py`
+  - `plugins/ndf/src/ndf/domains/records/cleanup_stage.py`
   - `plugins/ndf/src/ndf/adapters/git.py`
   - `plugins/ndf/tests/domains/tickets/test_publish.py`
-- **変更内容:** 詳細設計書の「GitHub に書く参照」の節のとおり。`ticket_ref_hits` を新設し、`#<番号>` だけの参照と closing keywords の形を止める。C5 の承認（決定 16）の公開の待ち・`ndf tickets publish`・照合（`publish_check`）・シェルツールの公開を止める hook `tickets-publish`・NDF 自身が push する 5 つのファイルの push の直前の照合・`--run` による再開を作る。読み替えの設定とリモートの名前は公開の操作ごとに 1 回だけ読む（`adapters/git.py` に `Git.rewrite_rules` を足す）。テストのファイルのうち `test_issue_docs.py` は転記元の表に無いが、参照の読み書きの既存のテストの隣で縛るために足す
+- **変更内容:** 詳細設計書の「GitHub に書く参照」の節のとおり。`ticket_ref_hits` を新設し、`#<番号>` だけの参照と closing keywords の形を止める。C5 の承認（決定 16）の公開の待ち・`ndf tickets publish`・Redmine から得た部分の決め方（`redmine_marks`・`redmine_parts`。新しいコミットの 1 つずつを照らす）・照合（`publish_check`）・シェルツールの公開を止める hook `tickets-publish`・NDF 自身が push する 5 つのファイルの push の直前の照合・`--run` による再開を作る。読み替えの設定とリモートの名前は公開の操作ごとに 1 回だけ読む（`adapters/git.py` に `Git.rewrite_rules` を足す）。回答の記録（hook と `answer_row`）は作業 13 で作ったものを使い、この作業では変えない。作業 9 の `cleanup_tickets` に、残った公開の待ちを消す `publish.drop_branch_waits` の呼び出しを足す（`cleanup_stage.py`）。テストのファイルのうち `test_issue_docs.py` は転記元の表に無いが、参照の読み書きの既存のテストの隣で縛るために足す
 - **満たす受け入れ条件:** 5418:21
-- **進め方:** 失敗するテスト → 実装 → 整理。失敗するテストの観点は、詳細設計書の「GitHub に書く参照」の単体テストの観点の表にある（題だけに `#<番号>` がある PR の作成と更新も止まる・承認の前の push と PR のコメントが止まる・リポジトリ A 向けの承認でリポジトリ B への push が止まる・キーの無いプロセスの push は `--run` で出る など）
+- **進め方:** 失敗するテスト → 実装 → 整理。失敗するテストの観点は、詳細設計書の「GitHub に書く参照」の単体テストの観点の表にある（題だけに `#<番号>` がある PR の作成と更新も止まる・承認の前の push と PR のコメントが止まる・リポジトリ A 向けの承認でリポジトリ B への push が止まる・キーの無いプロセスの push は `--run` で出る・途中のコミットで足して後で消した題で止まる・コードだけの push は承認なしで出る など）
 
 ### Task 15: 手順書・共通原則・用語を書く
 
@@ -275,25 +276,25 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 
 ## レビューの単位
 
-分け方の理由: 課題は 1 つだが、見込みの差分は全体で約 6,770 行あり、上限の 1,000 行を超えるので、タスクの依存の向きで分ける。共通の部品（管理先の判定 → アダプター → チケットの読み書き → 本文の NDF のセクション・コマンド）を先に、それを使う工程の各所を後にする。工程の各所（記録・クローズ・起票・棚卸し・ブランチ・参照）は触るファイルが重ならないので、共通の部品の後に並べて流せる。手順書は、書く対象のコマンドとブランチの扱いができた後にする。目安の 400 行を超える単位は、アダプター・チケットの読み書き・棚卸し・GitHub への参照のように、1 つの部品の振る舞いを 1 か所のテストで縛るために分けない方がよいものである。
+分け方の理由: 課題は 1 つだが、見込みの差分は全体で約 6,960 行あり、上限の 1,000 行を超えるので、タスクの依存の向きで分ける。共通の部品（管理先の判定 → アダプター → チケットの読み書き → 本文の NDF のセクション・コマンド）を先に、それを使う工程の各所を後にする。工程の各所（記録・クローズ・起票・棚卸し・ブランチ・参照）は触るファイルが重ならないので、共通の部品の後に並べて流せる。手順書は、書く対象のコマンドとブランチの扱いができた後にする。目安の 400 行を超える単位は、アダプター・チケットの読み書き・棚卸し・GitHub への参照のように、1 つの部品の振る舞いを 1 か所のテストで縛るために分けない方がよいものである。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 退行テストと管理先の判定 | Task 1・2 | 5418:3・5418:23・5418:24 | 560 | 1 | 無し | 1 |  |
 | Redmine のアダプター | Task 3 | 5418:1・5418:3・5418:25 | 600 | 2 | 退行テストと管理先の判定（アダプターが管理先の判定の型（RedmineConfig・Ticket・Note）を使う） | 2 |  |
-| チケットの読み書き | Task 4 | 5418:3・5418:11・5418:12・5418:13・5418:16・5418:17・5418:22 | 650 | 3 | Redmine のアダプター（読み取りと書き込みがアダプターの Client と応答の変換を使う） | 4 |  |
-| 本文の NDF のセクション | Task 5 | 5418:4 | 380 | 4 | チケットの読み書き（RedmineBodies が read.ticket と write.update_body を TicketIO として使う） | 6 |  |
+| チケットの読み書き | Task 4 | 5418:3・5418:11・5418:12・5418:13・5418:16・5418:17・5418:22 | 760 | 3 | Redmine のアダプター（読み取りと書き込みがアダプターの Client と応答の変換を使う） | 4 |  |
+| 本文の NDF のセクション | Task 5 | 5418:4 | 420 | 4 | チケットの読み書き（RedmineBodies が read.ticket と write.update_body を TicketIO として使う） | 6 |  |
 | tickets のコマンド | Task 6 | 5418:7・5418:13・5418:14 | 380 | 4 | チケットの読み書き（サブコマンドが read.py と write.py を呼ぶ） | 7 |  |
 | API キーの保持 | Task 7 | 5418:16・5418:22 | 220 | 3 | Redmine のアダプター（起動の直後にアダプターの take_key でキーを取り出す） | 5 |  |
 | 工程の読み書き | Task 8 | 5418:1・5418:4・5418:14・5418:17 | 480 | 5 | 本文の NDF のセクション（進捗記録を body_store で本文の NDF のセクションに書く） | 9 |  |
 | 完了とクローズ | Task 9 | 5418:5・5418:6・5418:9 | 400 | 5 | 本文の NDF のセクション（確認の表とクリーンアップの記録を body_store で書き、クローズを write.set_status で送る） | 10 |  |
-| 起票 | Task 10 | 5418:7・5418:8 | 380 | 6 | チケットの読み書き（起票を write.create で送り、重複の探索に read.search_all を使う）、GitHub への参照（PR のコメントへの書き戻しの前に publish_check を呼ぶ） | 13 |  |
+| 起票 | Task 10 | 5418:7・5418:8 | 380 | 7 | チケットの読み書き（起票を write.create で送り、重複の探索に read.search_all を使う）、GitHub への参照（PR のコメントへの書き戻しの前に publish_check を呼ぶ） | 13 |  |
 | 棚卸し | Task 11 | 5418:10 | 600 | 5 | 本文の NDF のセクション（本文の訂正を BodyLocks と split_body を使って書き、一覧を read.py で読む） | 11 |  |
 | ブランチ | Task 12 | 5418:19・5418:20 | 380 | 2 | 退行テストと管理先の判定（is_work_branch と work_branch_name を使う） | 3 |  |
 | 公開の承認の回答 | Task 13 | 5418:21 | 320 | 4 | チケットの読み書き（質問と回答の保存先に TicketsContext を使う） | 8 |  |
-| GitHub への参照 | Task 14 | 5418:21 | 760 | 5 | 公開の承認の回答（C5 の承認の質問と回答の照合に answers.py を使う）、tickets のコマンド（ndf tickets publish を同じ cli.py に足す） | 12 |  |
-| 手順書 | Task 15 | 5418:15・5418:18 | 420 | 6 | tickets のコマンド（手順書が ndf tickets のサブコマンドを書く）、ブランチ（手順書が worktree create --ticket --summary を書く）、GitHub への参照（手順書が ndf tickets publish と公開の前の確かめを書く） | 14 |  |
-| 通しの確かめ | Task 16 | 5418:2・5418:14・5418:23 | 240 | 7 | API キーの保持（通しのテストがこの単位の振る舞いを通る）、工程の読み書き（通しのテストがこの単位の振る舞いを通る）、完了とクローズ（通しのテストがこの単位の振る舞いを通る）、起票（通しのテストがこの単位の振る舞いを通る）、棚卸し（通しのテストがこの単位の振る舞いを通る）、ブランチ（通しのテストがこの単位の振る舞いを通る）、GitHub への参照（通しのテストがこの単位の振る舞いを通る） | 15 |  |
+| GitHub への参照 | Task 14 | 5418:21 | 800 | 6 | 公開の承認の回答（C5 の承認の質問と回答の照合に answers.py を使う）、tickets のコマンド（ndf tickets publish を同じ cli.py に足す）、完了とクローズ（後片付けの cleanup_tickets（作業 9 が作る）に、残った公開の待ちを消す publish.drop_branch_waits の呼び出しを足す） | 12 |  |
+| 手順書 | Task 15 | 5418:15・5418:18 | 420 | 7 | tickets のコマンド（手順書が ndf tickets のサブコマンドを書く）、ブランチ（手順書が worktree create --ticket --summary を書く）、GitHub への参照（手順書が ndf tickets publish と公開の前の確かめを書く） | 14 |  |
+| 通しの確かめ | Task 16 | 5418:2・5418:14・5418:23 | 240 | 8 | API キーの保持（通しのテストがこの単位の振る舞いを通る）、工程の読み書き（通しのテストがこの単位の振る舞いを通る）、完了とクローズ（通しのテストがこの単位の振る舞いを通る）、起票（通しのテストがこの単位の振る舞いを通る）、棚卸し（通しのテストがこの単位の振る舞いを通る）、ブランチ（通しのテストがこの単位の振る舞いを通る）、GitHub への参照（通しのテストがこの単位の振る舞いを通る） | 15 |  |
 
 ## 並列と直列
 
@@ -302,10 +303,11 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 | 1 | 退行テストと管理先の判定 | 退行テストと管理先の判定: 無し | 無し |
 | 2 | Redmine のアダプター、ブランチ | Redmine のアダプター: ブランチ<br>ブランチ: Redmine のアダプター、チケットの読み書き、本文の NDF のセクション、tickets のコマンド、API キーの保持、工程の読み書き、完了とクローズ、起票、棚卸し、公開の承認の回答、GitHub への参照 | 退行テストと管理先の判定 → Redmine のアダプター: アダプターが管理先の判定の型（RedmineConfig・Ticket・Note）を使う<br>退行テストと管理先の判定 → ブランチ: is_work_branch と work_branch_name を使う |
 | 3 | チケットの読み書き、API キーの保持 | チケットの読み書き: API キーの保持、ブランチ<br>API キーの保持: チケットの読み書き、本文の NDF のセクション、tickets のコマンド、工程の読み書き、完了とクローズ、起票、棚卸し、ブランチ、公開の承認の回答、GitHub への参照、手順書 | Redmine のアダプター → チケットの読み書き: 読み取りと書き込みがアダプターの Client と応答の変換を使う<br>Redmine のアダプター → API キーの保持: 起動の直後にアダプターの take_key でキーを取り出す |
-| 4 | 本文の NDF のセクション、tickets のコマンド、公開の承認の回答 | 本文の NDF のセクション: tickets のコマンド、API キーの保持、起票、ブランチ、公開の承認の回答、GitHub への参照、手順書<br>tickets のコマンド: 本文の NDF のセクション、API キーの保持、工程の読み書き、完了とクローズ、棚卸し、ブランチ、公開の承認の回答<br>公開の承認の回答: 本文の NDF のセクション、tickets のコマンド、API キーの保持、工程の読み書き、完了とクローズ、棚卸し、ブランチ | チケットの読み書き → 本文の NDF のセクション: RedmineBodies が read.ticket と write.update_body を TicketIO として使う<br>チケットの読み書き → tickets のコマンド: サブコマンドが read.py と write.py を呼ぶ<br>チケットの読み書き → 公開の承認の回答: 質問と回答の保存先に TicketsContext を使う |
-| 5 | 工程の読み書き、完了とクローズ、棚卸し、GitHub への参照 | 工程の読み書き: tickets のコマンド、API キーの保持、完了とクローズ、起票、棚卸し、ブランチ、公開の承認の回答、GitHub への参照、手順書<br>完了とクローズ: tickets のコマンド、API キーの保持、工程の読み書き、起票、棚卸し、ブランチ、公開の承認の回答、GitHub への参照、手順書<br>棚卸し: tickets のコマンド、API キーの保持、工程の読み書き、完了とクローズ、起票、ブランチ、公開の承認の回答、GitHub への参照、手順書<br>GitHub への参照: 本文の NDF のセクション、API キーの保持、工程の読み書き、完了とクローズ、棚卸し、ブランチ | 本文の NDF のセクション → 工程の読み書き: 進捗記録を body_store で本文の NDF のセクションに書く<br>本文の NDF のセクション → 完了とクローズ: 確認の表とクリーンアップの記録を body_store で書き、クローズを write.set_status で送る<br>本文の NDF のセクション → 棚卸し: 本文の訂正を BodyLocks と split_body を使って書き、一覧を read.py で読む<br>公開の承認の回答 → GitHub への参照: C5 の承認の質問と回答の照合に answers.py を使う<br>tickets のコマンド → GitHub への参照: ndf tickets publish を同じ cli.py に足す |
-| 6 | 起票、手順書 | 起票: 本文の NDF のセクション、API キーの保持、工程の読み書き、完了とクローズ、棚卸し、ブランチ、手順書<br>手順書: 本文の NDF のセクション、API キーの保持、工程の読み書き、完了とクローズ、起票、棚卸し、通しの確かめ | チケットの読み書き → 起票: 起票を write.create で送り、重複の探索に read.search_all を使う<br>GitHub への参照 → 起票: PR のコメントへの書き戻しの前に publish_check を呼ぶ<br>tickets のコマンド → 手順書: 手順書が ndf tickets のサブコマンドを書く<br>ブランチ → 手順書: 手順書が worktree create --ticket --summary を書く<br>GitHub への参照 → 手順書: 手順書が ndf tickets publish と公開の前の確かめを書く |
-| 7 | 通しの確かめ | 通しの確かめ: 手順書 | API キーの保持 → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る<br>工程の読み書き → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る<br>完了とクローズ → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る<br>起票 → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る<br>棚卸し → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る<br>ブランチ → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る<br>GitHub への参照 → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る |
+| 4 | 本文の NDF のセクション、tickets のコマンド、公開の承認の回答 | 本文の NDF のセクション: tickets のコマンド、API キーの保持、ブランチ、公開の承認の回答<br>tickets のコマンド: 本文の NDF のセクション、API キーの保持、工程の読み書き、完了とクローズ、棚卸し、ブランチ、公開の承認の回答<br>公開の承認の回答: 本文の NDF のセクション、tickets のコマンド、API キーの保持、工程の読み書き、完了とクローズ、棚卸し、ブランチ | チケットの読み書き → 本文の NDF のセクション: RedmineBodies が read.ticket と write.update_body を TicketIO として使う<br>チケットの読み書き → tickets のコマンド: サブコマンドが read.py と write.py を呼ぶ<br>チケットの読み書き → 公開の承認の回答: 質問と回答の保存先に TicketsContext を使う |
+| 5 | 工程の読み書き、完了とクローズ、棚卸し | 工程の読み書き: tickets のコマンド、API キーの保持、完了とクローズ、起票、棚卸し、ブランチ、公開の承認の回答、GitHub への参照、手順書<br>完了とクローズ: tickets のコマンド、API キーの保持、工程の読み書き、棚卸し、ブランチ、公開の承認の回答<br>棚卸し: tickets のコマンド、API キーの保持、工程の読み書き、完了とクローズ、起票、ブランチ、公開の承認の回答、GitHub への参照、手順書 | 本文の NDF のセクション → 工程の読み書き: 進捗記録を body_store で本文の NDF のセクションに書く<br>本文の NDF のセクション → 完了とクローズ: 確認の表とクリーンアップの記録を body_store で書き、クローズを write.set_status で送る<br>本文の NDF のセクション → 棚卸し: 本文の訂正を BodyLocks と split_body を使って書き、一覧を read.py で読む |
+| 6 | GitHub への参照 | GitHub への参照: API キーの保持、工程の読み書き、棚卸し、ブランチ | 公開の承認の回答 → GitHub への参照: C5 の承認の質問と回答の照合に answers.py を使う<br>tickets のコマンド → GitHub への参照: ndf tickets publish を同じ cli.py に足す<br>完了とクローズ → GitHub への参照: 後片付けの cleanup_tickets（作業 9 が作る）に、残った公開の待ちを消す publish.drop_branch_waits の呼び出しを足す |
+| 7 | 起票、手順書 | 起票: API キーの保持、工程の読み書き、棚卸し、ブランチ、手順書<br>手順書: API キーの保持、工程の読み書き、起票、棚卸し、通しの確かめ | チケットの読み書き → 起票: 起票を write.create で送り、重複の探索に read.search_all を使う<br>GitHub への参照 → 起票: PR のコメントへの書き戻しの前に publish_check を呼ぶ<br>tickets のコマンド → 手順書: 手順書が ndf tickets のサブコマンドを書く<br>ブランチ → 手順書: 手順書が worktree create --ticket --summary を書く<br>GitHub への参照 → 手順書: 手順書が ndf tickets publish と公開の前の確かめを書く |
+| 8 | 通しの確かめ | 通しの確かめ: 手順書 | API キーの保持 → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る<br>工程の読み書き → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る<br>完了とクローズ → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る<br>起票 → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る<br>棚卸し → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る<br>ブランチ → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る<br>GitHub への参照 → 通しの確かめ: 通しのテストがこの単位の振る舞いを通る |
 
 ## リファクタリングの時機
 
