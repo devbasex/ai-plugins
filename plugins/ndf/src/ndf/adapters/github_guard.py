@@ -10,6 +10,8 @@ PR の値を突き合わせる。ここは GraphQL・REST の応答の dict を�
 - 評価する結果の選び方（`chosen_results`）・結果を読むコミット（`evaluated_results`）・名前の索引（`results_by_name`）・
   必須チェック 1 つの合否（`check_verdict`）
 - 条件 1 の判定対象（`flagged_required`・`required_targets`。規則の必須チェックと、GitHub が PR ごとに必須と返すチェックの和）
+- 条件 3 の必須レビュー（`review_verdict`）・条件 4 の下書きとマージの状態（`state_verdict`）・最新化を求める規則（`requires_up_to_date`）
+- ページの間で値が動いていないかを確かめる値（`Pin`・`guard_pin`）と、止める順（`protection_stop`。決定 5 の本番の先頭と条件 5 → 1 → 3 → 4）
 
 `github_merge.py` は行数の上限に近いので、詳細設計書がそこへ置くとした保護の判定を、このファイルへ分けた。
 """
@@ -19,9 +21,17 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters.github_merge import _verify_fields, ruleset_merge_methods
-from ndf.adapters.github_pulls import CREATED_AT, DATABASE_ID, _time_of, graphql_string, text_of
-from ndf.adapters.github_rules import INTEGRATION_ID, PROTECTION, PULL_REQUEST_RULE, REQUIRED_RULE, REVIEW_COUNT, _review_count
+from ndf.adapters.github_merge import _REFUSAL_KINDS, MERGE_COMMIT, TARGET_MOVED, MergeOutcome, _verify_fields, ruleset_merge_methods
+from ndf.adapters.github_pulls import CREATED_AT, DATABASE_ID, _oid_of, _time_of, graphql_string, target_of, text_of
+from ndf.adapters.github_rules import (
+    INTEGRATION_ID,
+    PROTECTION,
+    PULL_REQUEST_RULE,
+    REQUIRED_RULE,
+    REVIEW_COUNT,
+    _review_count,
+    rule_facts_of,
+)
 
 # 必須チェックの結果の有効期間（秒）。GitHub は 7 日より前に完了した結果を必須チェックの合格に数えない
 CHECK_TTL = 7 * 24 * 3600
@@ -37,6 +47,9 @@ _RUNNING = frozenset({"QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "PENDING"
 ELIGIBLE_EVENTS = frozenset({"push", PULL_REQUEST_RULE, "pull_request_review", "pull_request_target", "deployment", "deployment_status"})
 # NDF が満たしたと確かめられない規則で止めるときの案内
 QUEUE_GUIDE = "merge.method を merge-queue にするか、merge.actor: human にしてください"
+# `direct` なのにマージ先の規則が最新化を求めるときの案内。`strict` なら NDF が最新化を確かめられるので、キューへは案内しない。
+# 初回の検査（`ci_plan.method_check`）と送る直前の確かめ（`protection_stop`）が同じ 1 つを使う
+STRICT_GUIDE = "マージ先の規則が最新化を求めるので、merge.method を strict にしてください"
 CHECK_RUN, STATUS = "check_run", "status"
 
 # ルールセットの `pull_request` の項目のうち、承認の数より細かいレビューの条件にしない項目。表に無い項目が真か空でない値なら細かい条件。
@@ -552,3 +565,199 @@ def check_verdict(req: RequiredCheck, by_name: Mapping[str, Sequence[CheckResult
         )
         return "refused", detail
     return "not_ci", f"必須チェック {req.context} が送り手の App {req.app_id} から報告されていない"
+
+
+# 決定 6 の条件 3 の `reviewDecision` のうち、止めない値（値なしは最新のレビューの数え上げで判定できるので止めない）と、止める値
+_DECISION_PASSES = frozenset({None, "APPROVED"})
+_DECISION_SHORT = frozenset({"REVIEW_REQUIRED", "CHANGES_REQUESTED"})
+# 決定 6 の条件 4 の送ってよいマージの状態。ほかの値の分類は `github_merge._REFUSAL_KINDS` の表を共有する（表に無ければ `unknown`）
+_STATES_TO_SEND = frozenset({"CLEAN", "HAS_HOOKS", "UNSTABLE"})
+
+
+def _review_states(reviews: Any) -> Optional[list[str]]:
+    """最新のレビューの状態の並び。一覧でない・要素が辞書でない・状態が文字列でないものがあれば None（読めない）。"""
+    if not isinstance(reviews, (list, tuple)) or not all(isinstance(r, dict) and isinstance(r.get("state"), str) for r in reviews):
+        return None
+    return [r["state"] for r in reviews]
+
+
+def review_verdict(req: Required, reviews: Optional[Sequence[dict]], decision: Optional[str]) -> Optional[tuple[str, str]]:
+    """決定 6 の条件 3（必須レビュー）。レビューの規則が無ければ None。細かいレビューの条件が規則にあれば `refused`。レビューの
+    一覧を読めない・`reviewDecision` が表に無い値なら `unknown`。最新のレビューの `APPROVED` の数が規則の承認の数に届かない・
+    `CHANGES_REQUESTED` がある（承認の数が 0 でも）・`reviewDecision` が未達を示すなら `not_ci`。満たせば None。"""
+    if req.fine:
+        names = ", ".join(req.fine)
+        return "refused", f"NDF はレビューの条件 {names} を満たしたと確かめられない。{QUEUE_GUIDE}"
+    if req.approvals is None:
+        return None
+    states = _review_states(reviews)
+    if states is None:
+        return "unknown", "レビューの一覧を読めない"
+    if decision not in _DECISION_PASSES | _DECISION_SHORT:
+        return "unknown", f"reviewDecision の値 {decision} を判定できない"
+    approved = states.count("APPROVED")
+    if approved < req.approvals:
+        return "not_ci", f"承認が {approved} 件で、必須の {req.approvals} 件に届かない"
+    if "CHANGES_REQUESTED" in states:
+        return "not_ci", "変更の要求が残っている"
+    if decision in _DECISION_SHORT:
+        return "not_ci", f"GitHub がレビューの未達（{decision}）を返している"
+    return None
+
+
+def state_verdict(is_draft: Optional[bool], merge_state: Optional[str]) -> Optional[tuple[str, str]]:
+    """決定 6 の条件 4（下書きとマージの状態）。下書きなら `mergeStateStatus` を問わず `not_ci`。`CLEAN`・`HAS_HOOKS`・`UNSTABLE` なら
+    None。`BLOCKED`・`BEHIND` は `not_ci`、`DIRTY` は `base_conflict`、`UNKNOWN`・表に無い値・値なし・`isDraft` が値なしは `unknown`。"""
+    if not isinstance(is_draft, bool):
+        return "unknown", "下書きかを読めない"
+    if is_draft:
+        return "not_ci", "下書きの PR である"
+    if merge_state in _STATES_TO_SEND:
+        return None
+    key = merge_state.lower() if isinstance(merge_state, str) else ""
+    kind = _REFUSAL_KINDS[key] if key in _REFUSAL_KINDS else "unknown"
+    return kind, f"マージの状態が {merge_state or '（値なし）'}"
+
+
+def requires_up_to_date(view: RuleView, repo: dict) -> bool:
+    """読み直した規則が最新化を求めるか。ルールセットの `required_status_checks` の `strict_required_status_checks_policy`
+    （`github_rules.rule_facts_of` と同じ読み方）、ブランチの GET の `protection.required_status_checks.strict`、照会の
+    `requiresStrictStatusChecks` のどれかが真なら真。"""
+    rules = rule_facts_of([r for r in view.rules if isinstance(r, dict)], ()).up_to_date
+    rsc = _classic_get(view).get(REQUIRED_RULE)
+    _, rule = _protection_of(repo)
+    return (
+        rules
+        or (isinstance(rsc, dict) and rsc.get("strict") is True)
+        or (rule is not None and rule.get("requiresStrictStatusChecks") is True)
+    )
+
+
+class Pin(NamedTuple):
+    """ページの間で変わっていないかを確かめる 5 つの値（決定 6 の「ページを足すときの結び付け」）。`test_merge` はテストマージ
+    コミット（GitHub が返さなければ空。空どうしは一致とみなす）。"""
+
+    head: str
+    base: str
+    base_tip: str
+    test_merge: str
+    updated_at: str
+
+
+def _pull_node(repo: dict) -> dict:
+    node = repo.get("pullRequest")
+    return node if isinstance(node, dict) else {}
+
+
+def guard_pin(repo: dict) -> Optional[Pin]:
+    """照会の応答から `Pin` を読む。head・マージ先・本番ブランチの先頭（別名 `protection` の `target.oid`）・更新時刻のどれかが
+    欠ければ None。テストマージコミットは計算中・下書き・競合のときに値なしで返ることがあるので、空のまま返す。詳細設計書の
+    `pin_of`（同じ名前の関数が `progress.plan.release_shared` にあるので名前を変えた）。"""
+    pull = _pull_node(repo)
+    base, head = target_of(pull)
+    ref = repo.get(PROTECTION)
+    tip = _oid_of(ref.get("target")) if isinstance(ref, dict) else ""
+    updated = text_of(pull.get("updatedAt"))
+    if not (head and base and tip and updated):
+        return None
+    return Pin(head, base, tip, _oid_of(pull.get("potentialMergeCommit")), updated)
+
+
+def _rule_stop(req: Required, view: RuleView, repo: dict, guard: Guard) -> Optional[str]:
+    """決定 6 の条件 5（NDF が確かめられる規則だけ）の理由の文（通れば None）。`direct` なのに最新化を求める規則は、キューへの
+    案内の判定より先に `STRICT_GUIDE` で返す。細かいレビューの条件も、実行し直しても進まないのでここで返す。"""
+    if not guard.strict and requires_up_to_date(view, repo):
+        return f"merge.method が direct で、{STRICT_GUIDE}"
+    reasons = [f"NDF が満たしたと確かめられない規則 {', '.join(req.unverifiable)}"] if req.unverifiable else []
+    if req.linear and guard.commit == MERGE_COMMIT:
+        reasons.append(f"直線の履歴を求める規則があり、承認した方式 {guard.commit} では満たせない")
+    if req.methods is not None and guard.commit not in req.methods:
+        reasons.append(f"規則が許す方式 {', '.join(req.methods) or '（無し）'} に承認した方式 {guard.commit} が無い")
+    if req.fine:
+        reasons.append(f"NDF が満たしたと確かめられないレビューの条件 {', '.join(req.fine)}")
+    return f"{'。'.join(reasons)}。{QUEUE_GUIDE}" if reasons else None
+
+
+Verdict = Optional[tuple[str, str]]
+
+
+def _target_stop(pin: Pin, req: Optional[Required], view: RuleView, repo: dict, guard: Guard) -> Verdict:
+    """必須チェックより先に確かめる条件。規則を読めない・従来の保護の読み漏れ（`classic_hidden`）は `unknown`、決定 5 の本番の
+    先頭（`strict` だけ）が動いていれば `TARGET_MOVED`、決定 6 の条件 5 は `refused`。"""
+    if req is None:
+        return "unknown", "マージ先の規則を読めない"
+    hidden = classic_hidden(view, repo)
+    if hidden is not None:
+        return "unknown", hidden
+    if guard.strict and pin.base_tip != guard.base_tip:
+        return TARGET_MOVED, f"本番ブランチの先頭が最新化を確かめた {guard.base_tip[:12]} から {pin.base_tip[:12]} へ動いた"
+    rule = _rule_stop(req, view, repo, guard)
+    return ("refused", rule) if rule is not None else None
+
+
+def _uncomputed_stop(pull: dict) -> tuple[str, str]:
+    """テストマージコミットが値なしのとき。下書きと競合という確定した状態を先に返し、どちらでもなければ計算中の `unknown`。"""
+    if pull.get("isDraft") is True:
+        return "not_ci", "下書きの PR である"
+    if pull.get("mergeStateStatus") == "DIRTY":
+        return "base_conflict", "マージ先と競合している"
+    return "unknown", "テストマージコミットが計算中"
+
+
+def _check_stop(req: Required, pull: dict, now: float) -> Verdict:
+    """決定 6 の条件 1（保護の必須チェック）。結果を読むコミットを PR につき 1 回選び、判定対象のすべてを確かめる。`refused` が
+    あればそれを、無ければ最初に当たった不合格を返す。結果に読み残したページがあれば `unknown`。"""
+    merge = pull.get("potentialMergeCommit")
+    nodes = _node_list(pull.get("commits"))
+    head = nodes[-1].get("commit") if nodes else None
+    commits = [c if isinstance(c, dict) else {} for c in (merge, head)]
+    for commit in commits:
+        left = pages_left(commit)
+        if left is not None:
+            return "unknown", left
+    merge_c, head_c = commits
+    results = evaluated_results(chosen_results(merge_c), any_results(merge_c), chosen_results(head_c))
+    by_name = results_by_name(results)
+    targets = required_targets(req, flagged_required(merge_c) | flagged_required(head_c))
+    verdicts = [v for v in (check_verdict(t, by_name, now) for t in targets) if v is not None]
+    refused = [v for v in verdicts if v[0] == "refused"]
+    return (refused or verdicts or [None])[0]
+
+
+def _review_stop(req: Required, pull: dict) -> Verdict:
+    """決定 6 の条件 3 を、照会の応答の PR から読んで確かめる。レビューの一覧に読み残したページがあれば `unknown`。"""
+    conn = pull.get("latestOpinionatedReviews")
+    page = conn.get("pageInfo") if isinstance(conn, dict) else None
+    if req.approvals is not None and isinstance(page, dict) and page.get("hasNextPage") is True:
+        return "unknown", "レビューの一覧に読み残したページがある"
+    reviews = conn.get("nodes") if isinstance(conn, dict) else None
+    decision = pull.get("reviewDecision")
+    return review_verdict(req, reviews, decision if isinstance(decision, str) else None)
+
+
+def _state_stop(pull: dict) -> Verdict:
+    draft, merge_state = pull.get("isDraft"), pull.get("mergeStateStatus")
+    return state_verdict(draft if isinstance(draft, bool) else None, merge_state if isinstance(merge_state, str) else None)
+
+
+def protection_stop(number: int, repo: dict, view: RuleView, guard: Guard, now: float) -> Optional[MergeOutcome]:
+    """送る直前の確かめ。`Pin` を読めない・規則を読めない・従来の保護の読み漏れ・決定 5 の本番の先頭（`strict` だけ）・決定 6 の
+    条件 5 → テストマージコミットが未計算なら下書きと競合 → 条件 1 → 3 → 4 の順に確かめ、最初に止まった条件の結果を返す。
+    すべて通れば None（送る）。条件 5 を先にするのは、実行し直しても進まない `refused` を、待って実行し直す `not_ci` より先に返すため。"""
+    pull = _pull_node(repo)
+    pin = guard_pin(repo)
+    if pin is None:
+        verdict: Verdict = ("unknown", "head・マージ先・本番ブランチの先頭・更新時刻のどれかを読めない")
+    else:
+        req = required_rules(view, repo)
+        verdict = _target_stop(pin, req, view, repo, guard)
+        if verdict is None and req is not None:
+            verdict = (
+                _uncomputed_stop(pull)
+                if not pin.test_merge
+                else _check_stop(req, pull, now) or _review_stop(req, pull) or _state_stop(pull)
+            )
+    if verdict is None:
+        return None
+    kind, reason = verdict
+    return MergeOutcome(False, kind, f"#{number} を送らない: {reason}", target_of(pull)[1])
