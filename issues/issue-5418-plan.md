@@ -112,7 +112,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/progress/plan/cli.py`
   - `plugins/ndf/contracts/schemas/io/lanes.args.schema.json`
   - `plugins/ndf/tests/domains/tickets/test_send.py`
-- **変更内容:** 詳細設計書の `send.py`・`read.py` と「計画のレーンへの知らせ」の節のとおり。承認を確かめた書き込みだけを送り、読み直して状態を足す。結果の分からない送信（5xx・番号の無い成功の応答・読み直しの失敗を含む）を保留にする。読み取りの窓口（`ensure_copies`・`ticket_list`・`search_all`・`version_list`）を作り、起票と棚卸しがこの窓口と `send_inner` だけで Redmine を読み書きできるようにする。リクエストの種類 `tickets_pending` と回答 `sent`・`not_sent` を足す。HTTP の差し替えには、`on_start`・`on_send` を呼ぶ trace を出す `TracingTransport` を使う
+- **変更内容:** 詳細設計書の `send.py`・`read.py` と「計画のレーンへの知らせ」の節のとおり。承認を確かめた書き込みだけを送り、読み直して状態を足す。結果の分からない送信（5xx・番号の無い成功の応答・読み直しの失敗を含む）を保留にする。読み取りの窓口（`ensure_copies`・`ticket_list`・`search_all`・`version_list`）と、承認の行を結び付けた `Client` を作る `client_for` を作り、起票と棚卸しがこの窓口と `send_inner` だけで Redmine を読み書きできるようにする。リクエストの種類 `tickets_pending` と回答 `sent`・`not_sent` を足す。HTTP の差し替えには、`on_start`・`on_send` を呼ぶ trace を出す `TracingTransport` を使う
 - **満たす受け入れ条件:** 5418:11・5418:12・5418:13・5418:15
 - **進め方:** 失敗するテスト → 実装 → 整理。失敗するテストで確かめるのは次のとおりである
   - 承認の無い書き込みの HTTP が 0 件
@@ -244,12 +244,13 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/domains/release/assemble.py`
   - `plugins/ndf/tests/domains/tickets/test_publish.py`
 - **変更内容:** 詳細設計書の「GitHub に書く参照」の節のとおり。`ticket_ref_hits` を新設し、`#<番号>` だけの参照と closing keywords の形を止める。C5 の承認を、次の 3 つに分けて作る
-  - 承認の取り方: `publish.py` の `publish_question`・`publish_request` と `ndf tickets publish --question|--request`。回答は `launch-answer` の hook が記録したものだけを読み、公開先のリポジトリと公開する内容の組のハッシュを `publish.jsonl` に署名つきで残す
-  - 照合: `publish_check`。公開先は、公開する処理が実際に使う宛先（push するリモートの URL・`gh` の対象のリポジトリ）から求める
+  - 承認の取り方: 止めた公開を `hold_publish` で公開の待ちとして保存し、`publish.py` の `publish_question`・`publish_request` と `ndf tickets publish --question|--request` で承認を取る。回答は `launch-answer` の hook が記録したものだけを読み、公開先の組と公開する内容のハッシュを `publish.jsonl` に署名つきで残す
+  - 照合: `publish_check`。公開先は、公開する処理が実際に使う宛先（push するリモートのすべての push URL と送り先の ref・`gh` の対象のリポジトリ）から求める。送り先の ref 名は差分が空でも照らす
   - 止める呼び出し元: シェルツールの `git push`・`gh pr create`・`gh pr edit`・`gh pr comment` を止める hook `tickets-publish` と、NDF 自身が push する 5 つのファイルの push の直前
+  - 再開: キーを持たないプロセスが止めた公開は、キーを持つ会話の `ndf tickets publish --run` が署名を確かめて出す
   - テストのファイルのうち `test_issue_docs.py` は転記元の表に無いが、参照の読み書きの既存のテストの隣で縛るために足す
 - **満たす受け入れ条件:** 5418:21
-- **進め方:** 失敗するテスト（題だけに `#<番号>` がある PR の作成と更新も止まる・承認の前の push と PR のコメントが止まる・リポジトリ A 向けの承認でリポジトリ B への push が止まる・回答の後に承認の行が足され、打ち直した push が通る）→ 実装 → 整理
+- **進め方:** 失敗するテスト（題だけに `#<番号>` がある PR の作成と更新も止まる・承認の前の push と PR のコメントが止まる・リポジトリ A 向けの承認でリポジトリ B への push が止まる・push URL を 2 つ持つリモートで 1 つ目だけの承認では止まる・差分の無い新しいブランチの名前の要約で止まる・回答の後に承認の行が足され、打ち直した push が通る・キーの無いプロセスの push は `--run` で出る）→ 実装 → 整理
 
 ### Task 15: 手順書・共通原則・用語を書く
 
