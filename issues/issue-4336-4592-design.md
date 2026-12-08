@@ -111,8 +111,9 @@ graph TD
 ### 決定 3: 古い失敗の記録でも `show` から欠けを読めるように、履歴の失敗の事象に補った欠けを足す
 
 - 質問: 受け入れ条件 5 は、欠けを持たない古い失敗の記録を `ndf progress show` で読んでも、補った欠けを返すことを求める。これまでの `show` は保存した事象をそのまま `metrics.history` に載せ、補いは `wait`・`next` の結果を組む所（`run._failed_report`）にしかない。どこで欠けを出すか
-- 選んだ案: `show` の入口（`run._cmd_show`。#4806 の分割の後は `run_cli.py`）で、`metrics.history` の失敗の事象（`kind` が `failed`）の要素に欄 `gaps` を足す。値は `wait`・`next` と同じ `run_failed.failed_gaps(cause, step, payload.gaps)` で組み、停止理由が `incomplete` 以外なら欄を足さない。保存した事象と `payload` は書き換えない
-- 理由: 補いの規則を `failed_gaps` の 1 か所に保ったまま、`show` を読む利用者と conductor が `wait`・`next` と同じ欠けを読める。欠けを持つ新しい事象でも同じ欄に同じ値が入るので、受け入れ条件 4 と 5 を 1 つの欄で確かめられる
+- 選んだ案: `show` の入口（`run._cmd_show`。#4806 の分割の後は `run_cli.py`）で、`metrics.history` の失敗の事象（`kind` が `failed`）のうち、欠けを補う必要があるものにだけ欄 `filled_gaps` を足す。値は `wait`・`next` と同じ `run_failed.failed_gaps(cause, step, payload.gaps)` で組み、その値が `payload.gaps` と違うとき（欠けを持たない古い事象と、形の崩れた欠けしか持たない事象）だけ足す。欠けを持つ新しい事象は `payload.gaps` をそのまま読み先にする。停止理由が `incomplete` 以外なら欄を足さない。保存した事象と `payload` は書き換えない（2026-12-08 のレビューで変更。それまでは、すべての失敗の事象に欄 `gaps` を足す案だった）
+- 理由: 補いの規則を `failed_gaps` の 1 か所に保ったまま、`show` を読む利用者と conductor が `wait`・`next` と同じ欠けを読める。補う必要がある事象にだけ欄を足すのは、`show` が既に履歴全体の `payload.gaps` を出しているためである。すべての事象に足すと、欠けを持つ事象ごとに、レビューの指摘の理由文などを含む同じ一覧がもう 1 組出て、conductor が `show` を読むたびに読む量が増える（Value 2「文脈は最適な量に保たれる」）
+- 採らなかった案: すべての失敗の事象に欄 `gaps` を足す（欠けを持つ事象では `payload.gaps` と同じ一覧を 2 回出す）
 - 採らなかった案: 古い事象を読み込むときに保存先の事象へ欠けを書き足す（追記だけの記録を書き換えることになり、移行が必要になる）
 - 採らなかった案: `payload.gaps` を表示のときに上書きする（保存した中身と表示が食い違い、補った値か保存した値かを見分けられない）
 - 代償: `show` の結果の形に任意の欄が 1 つ増える。#4806 が `run.py` から入口を `run_cli.py` へ移すので、この変更はその後に入れる（実装計画の「先に要る単位」）
@@ -120,7 +121,7 @@ graph TD
 
 ## 影響と危険
 
-- **働く範囲**: 利用先のリポジトリでも、`ndf progress show` の履歴の失敗の事象に欄 `gaps` が足される（決定 3）。ほかは、テストが通れば利用先のリポジトリで動く振る舞いは変わらない。テストが落ちて、受け渡しの経路の 5 つのファイルの中で製品のコードを直したとき（「解き方の全体像」）だけ、利用先のリポジトリでも、その経路で `incomplete` で止まったときの結果に欠けが載るようになる
+- **働く範囲**: 利用先のリポジトリでも、`ndf progress show` の履歴の、欠けを持たない古い失敗の事象に欄 `filled_gaps` が足される（決定 3）。ほかは、テストが通れば利用先のリポジトリで動く振る舞いは変わらない。テストが落ちて、受け渡しの経路の 5 つのファイルの中で製品のコードを直したとき（「解き方の全体像」）だけ、利用先のリポジトリでも、その経路で `incomplete` で止まったときの結果に欠けが載るようになる
 - **プロジェクトごとに違うもの**: 無し（設定も引数も足さない）
 - **当たるモード**: すべてのモード（`incomplete` で止まる工程はどのモードにもある）
 - テストが落ちた場合は、受け渡しの経路のどこかで欠けが抜け落ちていることを示す。直す場所は、「解き方の全体像」の手順で見つけた、欠けが最初に失われた所である。それが `plugins/ndf/src/ndf/core/plan/steps.py` なら、同じスプリントのほかの 3 つの設計と触るファイルが重なる。3 つは #5004 の打ち切り・#4806 のやり直し・#5164 の子の消失である。重なったときは、この設計を実装する担当が、差分から重なるファイルを拾い、3 つの設計の実装（#5004 → #4806 → #5164 の順に 1 つずつ）と同じファイルを同時に変えないように、この設計の実装の順序を付け直す（「解き方の全体像」の手順 4）
@@ -143,11 +144,11 @@ graph TD
 | 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
 | まとめ Issue の 2 | 工程のステップが `incomplete` と欠け 2 件で止まった後、`ndf progress next` の結果 JSON がコントラクトの検査を通り、欠け 2 件と次の手 `retry`・`finish`・`cancel` を持つ | 失敗の事象から欠けを外す・次の手から `finish` を外すと落ちる |
-| まとめ Issue の 4 | 同じ止まりの後、`ndf progress show` の `metrics.history` の失敗の事象の欄 `gaps` に、ステップが返した欠け 2 件が載る | `_failed_with` が欠けを載せない・`show` が欄 `gaps` を組まないように壊すと落ちる |
-| まとめ Issue の 6 | 記録の無い条件 2 件を持つ要求仕様書と Issue の本文に差し替えて、`ndf loop acceptance check` の CLI の入口を同じプロセスの中で呼ぶ。その標準出力をプランのステップの出力として読ませると、プランの停止結果と工程の `ndf progress wait` の結果の両方がコントラクトの検査を通り、欠けに条件が 1 件ずつ載る | プランの停止結果の欠けの引き継ぎ（`_stop_gaps`）か、工程の欠けのコピー（`_step_draft`）を外す・確かめのコマンドが `--no-criteria` を渡されたように `ok` を返す・停止結果を標準出力へ出さないように壊すと落ちる |
+| まとめ Issue の 4 | 同じ止まりの後、`ndf progress show` の `metrics.history` の失敗の事象の `payload.gaps` に、ステップが返した欠け 2 件が載り、欄 `filled_gaps` は無い | `_failed_with` が欠けを載せない・欠けを持つ事象にも `filled_gaps` を足すように壊すと落ちる |
+| まとめ Issue の 6 | 記録の無い条件 2 件を持つ要求仕様書と Issue の本文に差し替えて、`ndf loop acceptance check` の CLI の入口を同じプロセスの中で呼ぶ。その終了コードと標準出力を子の起動の代わりに返し、ステップの出力の解析から欠けの保存・読み戻しまで本物を通してプランを止めると、プランの停止結果と工程の `ndf progress wait` の結果の両方がコントラクトの検査を通り、欠けに条件が 1 件ずつ載る | プランの停止結果の欠けの引き継ぎ（`_stop_gaps`）・`run_step` の欠けの保存・`final_result` の読み戻し・工程の欠けのコピー（`_step_draft`）のどれかを外す・確かめのコマンドが `--no-criteria` を渡されたように `ok` を返す・停止結果を標準出力へ出さないように壊すと落ちる |
 | まとめ Issue の 1 | 工程のステップが `incomplete` と欠け 2 件で止まった後、`ndf progress wait` の標準出力が 1 行の結果 JSON で、コントラクトの検査を通り、欠け 2 件を持つ | 失敗の事象から欠けを外す・2 件目を落とすと落ちる |
 | まとめ Issue の 3 | 欠けを書かずに `incomplete` で止まった工程の後、`ndf progress wait` と `next` の結果がコントラクトの検査を通り、止まったステップの名前と理由の欠けを 1 件持つ | `failed_gaps` の補いを外すと落ちる |
-| まとめ Issue の 5 | 欠けを持たない古い失敗の事象を置いた工程で、`ndf progress wait`・`next`・`show` が終了コード 2 で終わらない。`wait`・`next` は結果の `gaps` に、`show` は `metrics.history` の失敗の事象の欄 `gaps` に、3 と同じ 1 件の欠けを補って返す | 古い事象で補いを飛ばす・`show` が保存した事象をそのまま出すように壊すと落ちる |
+| まとめ Issue の 5 | 欠けを持たない古い失敗の事象を置いた工程で、`ndf progress wait`・`next`・`show` が終了コード 2 で終わらない。`wait`・`next` は結果の `gaps` に、`show` は `metrics.history` の失敗の事象の欄 `filled_gaps` に、3 と同じ 1 件の欠けを補って返す | 古い事象で補いを飛ばす・`show` が保存した事象をそのまま出すように壊すと落ちる |
 | まとめ Issue の 7 | `incomplete` 以外（`mvv_unresolved`）で止まった工程の `ndf progress wait` の結果に、欠けの一覧が無い | どの停止理由にも欠けを足すように壊すと落ちる |
 
 1・3・5・7 の今のテスト（「今の姿」の表）は、結果を組む関数の単体テストとして残す。上の 4 行は、同じ振る舞いをコマンドの経路で確かめる。
@@ -158,8 +159,8 @@ graph TD
 
 | ファイル | 変える中身 | 決定 |
 | --- | --- | --- |
-| `plugins/ndf/tests/progress/test_incomplete_report.py` | 受け入れ条件 1〜7 のコマンドの経路のテストを足す。1〜5・7 は、工程を止めた後に `ndf progress wait`・`next`・`show` を打ち、終了コードと結果（`show` は履歴）をコントラクトの検査に通す。6 は、`ndf loop acceptance check` の CLI の入口（`ndf.domains.loop.cli.main` に `acceptance check --issue … --run …` の引数を渡す）を同じプロセスの中で呼び、標準出力に出た停止結果の 1 行を、プランのステップの出力として読ませる。そのうえで、プランの停止結果（`runner._result_of`）と工程の `ndf progress wait` の結果を検査に通す。差し替えるのは、要求仕様書の取得（`acceptance.find_docs`）と Issue の本文の取得（`acceptance.read_bodies`）、ほかに入口が git や GitHub を読む所があればそこだけである。引数の読み取り・`_check` から `_checked` への分かれ・標準出力への書き出しは本物を通す。子のプロセスは起動しない | 決定 1・2 |
-| `plugins/ndf/src/ndf/progress/run.py` の `_cmd_show`（#4806 の「run.py と command.py を分ける」の後は `run_cli.py` へ移る） | `ndf progress show` の `metrics.history` のうち、工程を失敗にした事象（`kind` が `failed`）の各要素に欄 `gaps` を足し、`run_failed.failed_gaps(cause, step, payload.gaps)` の値を入れる。停止理由が `incomplete` 以外なら欄を足さない。保存した事象は書き換えず、表示のときだけ組む。欠けを持つ新しい事象ではステップが返した欠けがそのまま入り（受け入れ条件 4）、欠けを持たない古い事象では `wait`・`next` と同じ 1 件が補われる（受け入れ条件 5） | 決定 3 |
+| `plugins/ndf/tests/progress/test_incomplete_report.py` | 受け入れ条件 1〜7 のコマンドの経路のテストを足す。1〜5・7 は、工程を止めた後に `ndf progress wait`・`next`・`show` を打ち、終了コードと結果（`show` は履歴）をコントラクトの検査に通す。6 は、`ndf loop acceptance check` の CLI の入口（`ndf.domains.loop.cli.main` に `acceptance check --issue … --run …` の引数を渡す）を同じプロセスの中で呼び、その終了コードと標準出力を、ステップの子のプロセスの代わりに返す。差し替えるのは子の起動だけで（今は `steps._launch`、#4806 の後は見張りの起動）、ステップの出力の解析（`steps.outcome_of`）・欠けの保存（`runner.run_step` の `_keep_step_gaps`）・読み戻し（`final_result` の `recorded_step_gaps`）・停止結果の組み立て（`_result_of`）は本物を通す。`_FinalRecords` などの途中の入力をテストで組まない。そのうえで、プランの停止結果と工程の `ndf progress wait` の結果を検査に通す。差し替えるのは、要求仕様書の取得（`acceptance.find_docs`）と Issue の本文の取得（`acceptance.read_bodies`）、ほかに入口が git や GitHub を読む所があればそこだけである。引数の読み取り・`_check` から `_checked` への分かれ・標準出力への書き出しは本物を通す。子のプロセスは起動しない | 決定 1・2 |
+| `plugins/ndf/src/ndf/progress/run.py` の `_cmd_show`（#4806 の「run.py と command.py を分ける」の後は `run_cli.py` へ移る） | `ndf progress show` の `metrics.history` のうち、工程を失敗にした事象（`kind` が `failed`）で、`run_failed.failed_gaps(cause, step, payload.gaps)` の値が `payload.gaps` と違うもの（欠けを持たない古い事象と、形の崩れた欠けしか持たない事象）にだけ、欄 `filled_gaps` を足してその値を入れる。欠けを持つ新しい事象は `payload.gaps` をそのまま読み先にし、欄を足さない（同じ欠けを 2 回出さない）。停止理由が `incomplete` 以外も欄を足さない。保存した事象は書き換えず、表示のときだけ組む。読み手は `payload.gaps` を読み、`filled_gaps` があればそちらを読む（受け入れ条件 4 は `payload.gaps`、5 は `filled_gaps`） | 決定 3 |
 
 この設計では、受け入れ条件 6 のテストも 2・4 と同じ `test_incomplete_report.py` に置く。このファイルは、`incomplete` の工程の失敗が `wait`・`next` から検査を通る結果で返ることを縛る（#4857）。同じ契約のテストを 1 か所にまとめるためである（決定 2 の根拠の Value 11）。
 
