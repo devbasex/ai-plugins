@@ -53,11 +53,11 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | `ndf ci merge` に `--ready` を足し、Draft の解除と読み分けを流れへ入れる | `ci_ready` | モジュール | `_add_merge_options`（変更）、`_invalid_args`（変更）、`_merge`（変更）、`_merge_checked`（新設）、`_after_refusal`（新設） |
 | `plugins/ndf/contracts/causes/checks_pending.json` | 新設 | 停止理由 `checks_pending` の意味と打ち直しの扱い | 無し | 契約のファイル | 無し |
 | `plugins/ndf/contracts/schemas/io/ci.args.schema.json` | 変更 | 生成し直す | — | 生成物 | — |
-| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | `merge_unit` が `--ready` と `--ready-budget` を渡し、`checks_pending` を待ちとして上げる | `units_flow` | モジュール | `merge_unit`（変更）、`_start_unit`（変更。前のバージョンの回を流し直す前に `review_base_blocks` を呼ぶ）、`review_base_blocks`（新設）、`_ci_budget`（新設）、`_watching`（変更）、`_start_unit` の中の `merge`（変更）、`_start_unit` の中の `land`（変更） |
+| `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | `merge_unit` が `--ready` と `--ready-budget` を渡し、`checks_pending` を待ちとして上げる | `units_flow` | モジュール | `merge_unit`（変更）、`_start_unit`（変更。前のバージョンの回で PR が Draft のときだけ、`review_base_blocks` を見てからレビューのステップから再開する）、`review_base_blocks`（新設）、`_ci_budget`（新設）、`_watching`（変更）、`_start_unit` の中の `merge`（変更）、`_start_unit` の中の `land`（変更） |
 | `plugins/ndf/src/ndf/progress/units_flow.py` | 変更 | チェックの待ちの例外を受け、時刻が来たら打ち直す。起動し直した後も打ち直しの時刻を守る | `units_queue` | `MergeRetry`（新設）、`RetryNote`（新設）、`_Flow` | `merge_only`（新設）、`resume_of`（変更）、`WAIT_KINDS`（変更）、`remerge`（変更）、`_Flow.settle`（変更）、`_Flow.poll`（変更）、`_Flow.result`（変更） |
 | `plugins/ndf/src/ndf/core/route/launch_scripts.py` | 変更 | ユニットのレビューの起動が、レビューが使った比較元を回の保存先（`reviewed-base`）へ書かせる | 無し | モジュール | `UNIT_REVIEW`（変更。`--reviewed-base-out` を足す） |
 | `plugins/ndf/src/ndf/domains/crossreview/cli_args.py`・`cli.py` | 変更 | `ndf cross-review run` が、差分を取った起点をブランチかコミットかを区別して `--reviewed-base-out` のファイルへ書く | `domains/crossreview/outputs` | モジュール | 引数 `--reviewed-base-out`（新設）、`_output_paths`（変更）、`_write_reviewed`（変更） |
-| `plugins/ndf/src/ndf/progress/units_queue.py` | 変更 | 待ちの一覧に、打ち直しの時刻を持つ「チェックの待ち」を足す | 無し | `Board` | `add_pending`（新設）、`due_pending`（新設）、`waiting`（変更）、`_target`（変更） |
+| `plugins/ndf/src/ndf/progress/units_queue.py` | 変更 | 待ちの一覧に、打ち直しの時刻を持つ「チェックの待ち」を足す | 無し | `Board`、`State` | `add_pending`（新設）、`due_pending`（新設）、`waiting`（変更）、`_target`（変更）、`_state_from_pull`（変更。`State.draft` に `Pull.draft` を入れる） |
 | `plugins/ndf/skills/development-workflow/SKILL.md` | 変更 | 「テストを CI に寄せる」の 4 から `pr-draft` を消し、ステップ `pr` の振る舞いを書く | 無し | 手順書 | 無し |
 
 クラス図は描き直さない。設計書には「構造」のセクションが無く、変える型は表の範囲に収まる。
@@ -205,7 +205,7 @@ plugins/ndf/
 
 - `round_evidence`
   - 読むもの: `units_flow.round_state(round_dir.parent)` が返す回の状態（実装のプランの結果・マージの結果の記録 `merge.json` の種類・`reviewed-head`）と、回の保存先の `reviewed-pr`・`reviewed-base`。`round_state` が選んだ最新の回が `round_dir` でなければ止まる。古い回の保存先を指せば、その後に始まった回の結果を見ずに済んでしまうためである。`ci_ready` → `progress.units_flow` の向きで、`progress` は `ci_ready` を import しないので循環しない
-  - 判定の共有: マージだけを打ち直せる回の条件は、`units_flow` に新設する `merge_only(state: RoundState, head: str) -> bool` 1 つに置き、`resume_of` と `round_evidence` の両方が使う。条件は、今の `resume_of` が `merge` を返す条件に、比較元の記録があることを足したものである。実装のプランが成功し、マージの結果の記録が無いか待ちの停止理由（`WAIT_KINDS`。この設計で `checks_pending` を足す）で、`reviewed-head` が `head` と同じで、`reviewed-base` があることである（比較元の記録の無い前のバージョンの回は、下の「前のバージョンの回」）。`round_evidence` は `head` に `--reviewed` を渡す。プランの成功と HEAD だけで判定すると、マージが `refused`・`check_failed` などで止まった回も通る。その回は、工程では静的解析などから流し直す（`resume_of` の表）。手で `--ready` を付けた呼び出しがその工程を飛ばして Draft を外し、マージへ進むことになる
+  - 判定の共有: マージだけを打ち直せる回の条件は、`units_flow` に新設する `merge_only(state: RoundState, head: str) -> bool` 1 つに置き、`resume_of` と `round_evidence` の両方が使う。条件は、今の `resume_of` が `merge` を返す条件そのままである。実装のプランが成功し、マージの結果の記録が無いか待ちの停止理由（`WAIT_KINDS`。この設計で `checks_pending` を足す）で、`reviewed-head` が `head` と同じことである。比較元の記録（`reviewed-base`）は条件にしない。Draft を外さない PR のマージ再開を、今と同じに保つためである。`round_evidence` は `head` に `--reviewed` を渡す。プランの成功と HEAD だけで判定すると、マージが `refused`・`check_failed` などで止まった回も通る。その回は、工程では静的解析などから流し直す（`resume_of` の表）。手で `--ready` を付けた呼び出しがその工程を飛ばして Draft を外し、マージへ進むことになる
   - 呼ぶ時点: Draft の PR で、承認と方式の確かめの後、`mark` の前に 1 回呼ぶ（下の「`ndf ci merge` の流れ」の順 9）。Draft でない PR では呼ばない。Draft を変えない PR のマージは、`--ready` が無い今のマージと同じ条件で進めるためである。解除の記録がある Draft でない PR は、記録を書いた呼び出しがこの確かめを通っている
   - 対象の照合: 回のレビューと CI の対象だったリポジトリ・PR の番号・比較元を、初回の解除の前に照合する。どれかの記録が無いか違えば止まる。`ready.json` による対象の照合は、記録のまだ無い初回には効かないためである。値ごとの記録は次のとおりである
     - リポジトリと PR の番号: 今の `reviewed-pr`（`<所有者>/<リポジトリ>#<番号>`）を、対象のリポジトリと `--pr` と比べる（所有者とリポジトリの名前は大文字と小文字を区別しない）。対象のリポジトリは、今の `ndf ci merge` が GitHub を照会する先と同じく `_target_repo` で決める。`--repo` があればその値、無ければ作業場所の remote から決めた値である。`_merge_checked` は 1 回だけ決め、GitHub の照会（`_hub`）・`round_evidence`・`ReadyRecord.load`・解除の記録の `repo` に同じ値を渡す。`--repo` を省いた手での呼び出しでも、照会する先と照合する先が食い違わない。`reviewed-pr` は、ユニットのレビューの起動（`launch_scripts.UNIT_REVIEW`）が `ndf cross-review run --reviewed-pr-out` で書かせ、`pr-number` の PR と同じだと確かめた値である。違えば今も `reviewed-head` を消してプランを止めるので、プランが成功した回には、レビューが読んだ PR として必ず残る。同じコミットを別のリポジトリや別の番号の PR に出しても、この値は変わらない
@@ -218,7 +218,7 @@ plugins/ndf/
     - 出力先の検査と片付け: `--reviewed-base-out` を今の `_output_paths` に加える。そのため、今の `_begin_run` の検査が、`--reviewed-out`・`--reviewed-pr-out` と同じく比較元の出力先にも当たる。出力先どうしが重なるか、どれかが `--findings` と同じファイルなら、片付けの前に止まる。前の起動が書いた比較元の出力も、`outputs.check` で確かめてから `outputs.clear_previous` で空に戻す。書くのは `outputs.write_recorded` で、ほかの 2 つの出力と同じ規則で記録を残す
     - ユニットのレビューの起動（`UNIT_REVIEW`）は、`--reviewed-pr-out` と並べて `--reviewed-base-out "$d/reviewed-base"` を足す。設定（`workflow.launch.review`）で起動を変えても、記録はレビューが実際に使った起点になる。PR のマージ先を後から変えても PR の番号と HEAD は変わらないが、`reviewed-base` はレビューの時点の値のまま残る。そのため、変更後のマージ先を `--base` に渡した手での呼び出しも止まる。`--base` を元のマージ先のままにすれば、読んだ PR のマージ先との照合（流れの順 4。`_foreign`）で `refused` になる
     - HEAD: `reviewed-head` と、読んだ PR の HEAD の両方で照合する（順 5 と順 9）
-  - 前のバージョンの回: `reviewed-base` を書く前のバージョンで作られた回は、`reviewed-base` を持たない。この回は `merge_only` が偽になり、工程はマージから再開せずにレビューをやり直す（下の「工程の待ち」の「前のバージョンの回」）。過去のレビューがどの比較元を読んだかは記録に無いので、今の設定から記録を補うことはしない。手で `--ready` を付けた呼び出しは、`round_evidence` が `precondition` で止まり、説明に工程から打ち直せばレビューをやり直すことを書く
+  - 前のバージョンの回: `reviewed-base` を書く前のバージョンで作られた回は、`reviewed-base` を持たない。工程は、PR が Draft のときだけレビューから再開して記録を作る（下の「工程の待ち」の「前のバージョンの回」）。過去のレビューがどの比較元を読んだかは記録に無いので、今の設定から記録を補うことはしない。手で `--ready` を付けた Draft の PR の呼び出しは、`round_evidence` が `precondition` で止まり、説明に工程から打ち直せばレビューをやり直すことを書く
   - 事後条件: None を返したとき、`round_dir` はユニットの最新の回で、その回はマージだけを打ち直せる状態（実装のプランが成功し、マージが止まっていない）で、レビューした HEAD は `--reviewed`、レビューが読んだ PR は `--repo` の `--pr`、レビューのマージ先は `--base` と同じである
   - 理由: `ndf ci merge` は公開のコマンドなので、`merge_unit` 以外から `--ready` を付けて呼ばれうる。`--reviewed` と `--pr` は呼び手が渡す値で、ユニットのレビューや CI を経た証拠にならない。回の保存先の記録を、工程と同じ条件で確かめれば、手で呼んだときも、レビューと CI を経ていない PR の Draft を外さない。`ready.json` による対象の照合は、記録のまだ無い初回には効かないので、初回の照合は `round_evidence` が受け持つ
 - `ReadyRecord.load`
@@ -451,22 +451,24 @@ GitHub が示した秒を切り詰めない理由: 期限の時刻に起動し�
 
 `MergeRetry` に載せるのは、チェックの待ち（`checks_pending`）だけでなく、`ndf ci merge --ready` が `retry_after` 付きで返した `infra_wait` も含める。Draft を外す要求や、解除の後の読み取りの一時的な失敗である。これまで `infra_wait` は `settle` でユニットの失敗として保存され、`WAIT_KINDS` によって工程を起動し直したときにマージだけを打ち直していた。その扱いのままだと、期限の内に GitHub が回復しても、利用者が工程を起動し直すまでマージが再開しない（Value 1「ワークフロー上の課題で、利用者に操作を求めない」）。`retry_after` の無い `infra_wait` は今と同じく失敗として保存する。
 
-前のバージョンの回: 版上げの前に実装・CI・レビューを済ませ、マージを待っていたユニットは、版上げの後に、足りない検証であるレビューからやり直して続ける（Value 3）。前のバージョンの回は、レビューの比較元の記録（`reviewed-base`）を持たない。過去のレビューがどの比較元を読んだかは、どの記録からも確かめられない。今の設定（`ctx.review`）は版上げの後に変わっているかもしれず、過去のレビューの証跡にならない。確かめていない比較元を、レビュー済みとして記録しないためである（Value 13）。
+前のバージョンの回: 版上げの前に実装・CI・レビューを済ませ、マージを待っていたユニットは、版上げの後もマージから再開する。Draft を外す必要がある PR だけ、足りない検証であるレビューから再開する（Value 3）。前のバージョンの回は、レビューの比較元の記録（`reviewed-base`）を持たない。過去のレビューがどの比較元を読んだかは、どの記録からも確かめられない。今の設定（`ctx.review`）は版上げの後に変わっているかもしれず、過去のレビューの証跡にならない。そこで、確かめていない比較元を記録に補わない（Value 13）。
 
-この設計では、新しい規則を足さず、今の打ち直しの表をそのまま使う。
+この設計では、次のように扱う。
 
-- `merge_only` の条件に「`reviewed-base` がある」を足す。`reviewed-head` があって `reviewed-base` が無い回は、マージだけを打ち直せる回にならない
-- そのため、`resume_of` は、成功した回を流し直す今の行に当たる。新しい回の保存先で、push の前の静的解析（合格の記録が今の設定と HEAD で使えれば push）から流し直す。実装のステップは流し直さない
-- `pr` のステップが、今と同じく既存の PR を見つけて新しい回の `pr-number` を書く。その後のレビューのステップ（`UNIT_REVIEW`）は、その番号の PR をレビューし、`reviewed-pr`・`reviewed-base`・`reviewed-head` を書く。新しい回に番号を引き継ぐ処理は要らない
-- 費用は、前のバージョンの回ごとに、push（変更が無ければ送らない）・PR の照会・レビュー・ユニットの CI の待ちが 1 回ずつ増える。版上げの時点でマージを待っていたユニットだけに当たる
+- `merge_only` は比較元の記録を条件にしない。前のバージョンの回も、今と同じく `resume_of` が `merge` を返し、マージから再開する。Draft でない PR は、`--ready` が無い今のマージと同じ条件でマージする（受け入れ条件 3）。比較元の記録を確かめるのは、Draft を外すときの `round_evidence` だけである
+- `_start_unit` は、`resume_of` が `merge` を返した回のうち、`reviewed-head` があり `reviewed-base` が無い回（以下「前のバージョンの回」）でだけ、`remerge` が読む PR の状態（`units_queue.read`）を先に読む。この設計で `units_queue.State` に `draft` を足す。`units_queue.read` が読む `Pull` は Task 1 で Draft を持つので、照会の文も回数も変わらない。読んだ状態は `remerge` に渡し、`remerge` は同じ PR を読み直さない
+- PR が Draft でなければ、今と同じくマージから再開する。Draft なら、下の表の比較元を見てから、新しい回でレビューのステップから再開する。再開の位置は `_start_unit` が `Resume("run", True, "review")` と明示して決める。`resume_of` の成功した回の行は通さない。その行は、プランが成功した直後で `land` が `stopped-head` を書く前に中断した回を、HEAD が動いたとみなして `test` から流し直すためである。前のバージョンの回では、レビューした HEAD（`reviewed-head`）が今の HEAD と同じことを `merge_only` が確かめている。そのため、実装・テスト・静的解析・push の結果はそのまま使え、足りないのは比較元を確かめたレビューだけである
+- 新しい回には、前の回の `pr-number` を書いてからプランを起動する。前の回の `reviewed-pr` が `<スプリントのリポジトリ>#<pr-number>` と同じことを確かめた値だけを書き、違えば `precondition` で止まる。`pr` のステップより後から始めるので、`UNIT_REVIEW` が読む番号を `pr` のステップが書かないためである。新しい回のレビューは、その番号の PR をレビューし、`reviewed-pr`・`reviewed-base`・`reviewed-head` を書く
+- レビューの後の CI の待ちのステップは、プランのとおりに流す。レビューが修正を push しなければ、HEAD は前の回と同じなので、そのステップは結論の出たチェックを読んで返る。CI は走らず、待ちも生じない。レビューが修正を push したときだけ、その HEAD の CI を待つ。新しいコミットを CI を経ずにマージしないためである
+- 費用は、前のバージョンの回で PR が Draft のユニットごとに、レビューが 1 回と、CI の結論の読み取りが 1 回増える。PR の状態の読み取りは、`remerge` が今も読む 1 回を先に回すだけである。Draft でない PR のユニットは、今と同じ回数である
 
-レビューをやり直しても Draft を外せない設定では、やり直す前に止める。やり直したレビューの比較元が `round_evidence` を通らず、レビューと CI の費用だけを使うためである。`_start_unit` は、前のバージョンの回で、PR を流し直す前に、レビューの起動（`ctx.review`）を次の表で見る。ここでは、これから起動するレビューの比較元を見るので、今の設定を使う。
+Draft の PR で、レビューをやり直しても Draft を外せない設定のときは、やり直す前に止める。やり直したレビューの比較元が `round_evidence` を通らず、レビューの費用だけを使うためである。`_start_unit` は、レビューから再開する前に、これから起動するレビュー（`ctx.review`）の比較元を次の表で見る（`review_base_blocks`）。ここで見るのは過去のレビューの証跡ではなく、これから起動するレビューなので、今の設定を使う。Draft でない PR では、この表を見ない。
 
 | これから起動するレビューの比較元 | 扱い |
 | --- | --- |
-| `--follow-base` を持つ | 流し直す。比較元は PR のマージ先になる |
-| `--base` がスプリントのブランチ（設定が無いときの既定の起動を含む） | 流し直す |
-| `--base` が別のブランチかコミット | 流し直さずに `precondition` で止まる。説明に、レビューの比較元が `<値>` で、スプリントのブランチとの差分の全体をレビューしないため Draft を外せないことと、`workflow.launch.review` の `--base` をスプリントのブランチにするか `--follow-base` にすれば続けられることを書く |
+| `--follow-base` を持つ | レビューから再開する。比較元は PR のマージ先になる |
+| `--base` がスプリントのブランチ（設定が無いときの既定の起動を含む） | レビューから再開する |
+| `--base` が別のブランチかコミット | 再開せずに `precondition` で止まる。説明に、レビューの比較元が `<値>` で、スプリントのブランチとの差分の全体をレビューしないため Draft を外せないことと、`workflow.launch.review` の `--base` をスプリントのブランチにするか `--follow-base` にすれば続けられることを書く |
 
 利用者の設定は書き換えない。設定どおりのレビューでは Draft を外す条件を満たせないことを、レビューを起動する前に返す。
 
@@ -504,11 +506,11 @@ GitHub が示した秒を切り詰めない理由: 期限の時刻に起動し�
 | `_ci_budget` | `plugins/ndf/src/ndf/progress/units_invoke.py` | 新設 | `(ctx: Context) -> float` | スプリントで有効な `ci_budget` の秒（`ctx.run.overrides` にあればその値、無ければ `params.json` の既定）。`_watching` と `merge_unit` が使う |
 | `_start_unit` の中の `merge` | `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | 変えない | `Queued` と同じく、`MergeRetry` にも打ち直しの `Ticket` を付けて上げ直す。`Ticket.retry_after` には `MergeRetry` の `retry_after`（`ndf ci merge` が返した秒）を入れる |
 | `MergeRetry` | `plugins/ndf/src/ndf/progress/units_flow.py` | 新設 | `class MergeRetry(UnitsStopped)`（項目 `ticket: units_queue.Ticket`。`kind` は `checks_pending` か `infra_wait`） | 時刻を置いてマージだけを打ち直すユニット（Draft を外した後のチェックの待ちと、Draft の解除・解除の後の読み取りの一時的な失敗） |
-| `remerge` | 同上 | 変更 | 引数 `retry: Optional[RetryNote] = None` を足す | PR を読む前に `retry.retry_at` を見る。まだ来ていなければ、PR を読まず `ndf ci merge` も打たずに、`retry.kind`・`retry.detail` と、残りの秒を `retry_after` に入れた `Ticket`（元の `Ticket` の `_replace`）を付けた `MergeRetry` を上げる。`ticket.resend()` が上げた `MergeRetry` は `Unconfirmed` に包まずにそのまま上げる |
+| `remerge` | 同上 | 変更 | 引数 `retry: Optional[RetryNote] = None` と `state: Optional[units_queue.State] = None` を足す。`state` があれば PR を読み直さずに使う（前のバージョンの回で `_start_unit` が先に読んだ状態） | PR を読む前に `retry.retry_at` を見る。まだ来ていなければ、PR を読まず `ndf ci merge` も打たずに、`retry.kind`・`retry.detail` と、残りの秒を `retry_after` に入れた `Ticket`（元の `Ticket` の `_replace`）を付けた `MergeRetry` を上げる。`ticket.resend()` が上げた `MergeRetry` は `Unconfirmed` に包まずにそのまま上げる |
 | `WAIT_KINDS` | 同上 | 変更 | `("infra_wait", MERGE_QUEUE_PENDING, CHECKS_PENDING)` | 打ち直しで続く停止理由に `checks_pending` を足す |
-| `merge_only` | 同上 | 新設 | `(state: RoundState, head: str) -> bool` | 回がマージだけを打ち直せる状態か（実装のプランが成功し、`merge.json` が無いか `WAIT_KINDS` の種類で、`reviewed-head` が `head` と同じで、`reviewed-base` がある）。`resume_of` の `merge` の行と `ci_ready.round_evidence` が使い、条件を 2 か所に書かない。`RoundState` に項目 `reviewed_base` を足し、`round_state` が回の保存先の `reviewed-base` を読む |
-| `review_base_blocks` | `plugins/ndf/src/ndf/progress/units_invoke.py` | 新設 | `(review: Sequence[str], base: str) -> Optional[str]` | これから起動するレビュー `review`（`ctx.review`）の比較元が、`--follow-base` かスプリントのブランチ `base` なら None、ほかの値（別のブランチかコミット）なら止める理由の説明。`_start_unit` が前のバージョンの回（`reviewed-head` があり `reviewed-base` が無い成功した回）を流し直す前に呼ぶ |
-| `resume_of` | 同上 | 変更 | 変えない | `merge` を返す行の条件を `merge_only` の呼び出しに置き換える。比較元の記録の無い前のバージョンの回が、成功した回を流し直す今の行に当たるようになるほかは、振る舞いを変えない |
+| `merge_only` | 同上 | 新設 | `(state: RoundState, head: str) -> bool` | 回がマージだけを打ち直せる状態か（実装のプランが成功し、`merge.json` が無いか `WAIT_KINDS` の種類で、`reviewed-head` が `head` と同じ）。`resume_of` の `merge` の行と `ci_ready.round_evidence` が使い、条件を 2 か所に書かない。比較元の記録は条件にしない。`RoundState` に項目 `reviewed_base` を足し、`round_state` が回の保存先の `reviewed-base` を読む（`_start_unit` が前のバージョンの回を見分けるのに使う） |
+| `review_base_blocks` | `plugins/ndf/src/ndf/progress/units_invoke.py` | 新設 | `(review: Sequence[str], base: str) -> Optional[str]` | これから起動するレビュー `review`（`ctx.review`）の比較元が、`--follow-base` かスプリントのブランチ `base` なら None、ほかの値（別のブランチかコミット）なら止める理由の説明。`_start_unit` が、前のバージョンの回で PR が Draft のときだけ、レビューから再開する前に呼ぶ |
+| `resume_of` | 同上 | 変更 | 変えない | `merge` を返す行の条件を `merge_only` の呼び出しに置き換える。振る舞いは変えない |
 | `_Flow.settle` | 同上 | 変更 | 変えない | `MergeRetry`（`checks_pending` と `infra_wait` のどちらも）を受けたら `board.add_pending` へ載せる |
 | `_Flow.poll` | 同上 | 変更 | 変えない | 打ち直しの時刻が来たチェックの待ちを一覧から外し、`settle(key, ticket.resend)` で打ち直す。キューの待ちの読み取りとは別に、時刻だけで決める |
 | `_Flow.result` | 同上 | 変更 | 変えない | 終わる時点で一覧に残る待ちを、`MergeRetry` の停止理由（`checks_pending` か `infra_wait`）の失敗にする（次の起動で `remerge` から打ち直す。`merge.json` の `retry_at` を守る） |
@@ -540,7 +542,7 @@ GitHub が示した秒を切り詰めない理由: 期限の時刻に起動し�
 | `land`（打ち直し） | 回の保存先の `merge.json` の値で `RetryNote` を作って `remerge` に渡す（`Ticket.record` の `queue.json` は読まない） | `merge.json` に `retry_at` が無ければ `RetryNote` は None | — |
 | `_Flow`（待ちとほかのユニット） | チェックの待ちの間に別のユニットの起動とマージが進み、`retry_after` 秒の後（差し替えた時計）に同じ `--ready` で打ち直す。`retry_after` 付きの `infra_wait` も同じく、工程を起動し直さずに `retry_after` 秒の後に打ち直す | 打ち直しの時刻ちょうどで打ち直す | チェックの待ちを `units_queue.action` で扱うと「キューから外れた」で失敗になるので、その経路を通らないことを確かめる |
 | `Board.due_pending` | 時刻が来たキーだけを返して一覧から外す | 時刻の前は空 | — |
-| `merge_only`（前のバージョンの回） | `reviewed-base` のある成功した回で真 | `reviewed-head` があり `reviewed-base` が無い成功した回で偽。`resume_of` は `Resume("run", True, "push")`（静的解析の合格を使えないときは `"lint"`）を返す。新しい回の `pr` のステップが `pr-number` を書き、レビューが空の新しい回から起動して 3 つの記録を書く | — |
+| `_start_unit`（前のバージョンの回） | `reviewed-base` の無い成功した回で PR が Draft でなければ、`resume_of` のとおりマージから再開し、`ndf ci merge` を今と同じ引数で打つ。PR の状態の読み取りは 1 回で、`remerge` は読み直さない | プランが成功した直後で `land` が `stopped-head` を書く前に中断した前のバージョンの回で、PR が Draft なら、`test` ではなく新しい回のレビューのステップから再開する（`Resume("run", True, "review")`）。新しい回には前の回の `pr-number` が書かれ、レビューは空の新しい回から起動する。レビューが HEAD を変えなければ、CI の待ちのステップは新しい CI を待たずに返る | 前の回の `reviewed-pr` が `pr-number` と合わなければ `precondition`。`review_base_blocks` が説明を返せばレビューを起動せずに `precondition` |
 | `review_base_blocks` | `--follow-base` の起動と、`--base` がスプリントのブランチの起動で None | 設定が無いときの既定の起動で None | `--base` が別のブランチかコミットの設定で説明を返し、`_start_unit` はレビューを起動せずに `precondition` で止まる |
 
 ## 手順書の記述
