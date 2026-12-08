@@ -72,7 +72,7 @@ def run_entry(argv: List[str], stdin: Optional[TextIO] = None, stdout: Optional[
         (stdout or sys.stdout).write(out)
     record["total_ms"] = round((time.monotonic() - started) * 1000, 3)
     if run.state_dir is not None:
-        _write_metrics(run.state_dir, record)
+        metrics.write_line(run.state_dir, record)
     return 0
 
 
@@ -80,12 +80,6 @@ def _state_dir() -> Optional[Path]:
     from ndf.domains.hooks import metrics
 
     return metrics.state_dir_or_none()
-
-
-def _write_metrics(state_dir: Path, record: dict) -> None:
-    from ndf.domains.hooks import metrics
-
-    metrics.write_line(state_dir, record)
 
 
 def _entry(argv: List[str], text: str, run: _Run) -> str:

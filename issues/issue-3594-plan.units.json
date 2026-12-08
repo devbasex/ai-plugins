@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "issues": [
+    3594
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "落ちた実行の後の skipped が落ちを隠す不具合の再現テスト",
+      "files": [
+        "plugins/ndf/tests/adapters/test_ci.py"
+      ],
+      "lines": 40,
+      "criteria": [
+        "3594:1",
+        "3594:2"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "同じ名前の実行を畳む前に skipped の実行を候補から外す",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/ci.py::latest",
+        "plugins/ndf/tests/adapters/test_ci.py"
+      ],
+      "lines": 50,
+      "criteria": [
+        "3594:1",
+        "3594:2",
+        "3594:3",
+        "3594:4",
+        "3594:5"
+      ],
+      "after": [
+        "T1"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "後の skipped が先の落ちを隠さない",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    }
+  ]
+}

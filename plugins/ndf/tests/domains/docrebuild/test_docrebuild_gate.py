@@ -26,8 +26,8 @@ from ndf.domains.release import forms_decide
 
 REPO = "o/r"
 BRANCH = "sprint/1-x"
-DESIGN = "issues/issue-1-design.md"
-PLAN = "issues/issue-1-plan.md"
+DESIGN = "issues/1/design.md"
+PLAN = "issues/1/plan.md"
 BODY = "## 目的\n\n設計を直す。\n\n## 決めたこと\n\n- A にする\n"
 H1, H2 = "1" * 40, "2" * 40
 
@@ -984,13 +984,13 @@ def test_a_redacted_quote_is_dropped_when_the_value_was_replaced_by_other_words(
 @pytest.mark.parametrize(
     ("path", "read"),
     [
-        ("issues/issue-12-requirements.md", True),
-        ("issues/issue-1-design.md", True),
-        ("issues/issue-1-2-design-detail.md", True),
+        ("issues/12/requirements.md", True),
+        ("issues/1/design.md", True),
+        ("issues/1-2/design-detail.md", True),
         # 要求仕様書の判定は cross-review と同じ（番号は 1 つ、ASCII の数字、パスの全体）
-        ("issues/issue-7-8-requirements.md", False),
-        ("issues/issue-1２-requirements.md", False),
-        ("issues/issue-012-requirements.md", False),
+        ("issues/7-8/requirements.md", False),
+        ("issues/1２/requirements.md", False),
+        ("issues/012/requirements.md", False),
         (PLAN, False),
     ],
 )

@@ -382,7 +382,7 @@ A の条件に既定の起動を含めるのは、書き換えた設定が次の
 
 ## 関連リンク
 
-- 要求仕様: [issue-5120-requirements.md](../../issues/issue-5120-requirements.md)
+- 要求仕様: [issue-5120-requirements.md](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-5120-requirements.md)
 - 既定の値を決めたときの集計: [cross-review-round-limits-evidence.md](cross-review-round-limits-evidence.md)
 - 区分の数え方: [cross-review-round-pools.md](cross-review-round-pools.md)
 - 通常・延長ラウンドと責了: [cross-review-bounded-rounds.md](cross-review-bounded-rounds.md)

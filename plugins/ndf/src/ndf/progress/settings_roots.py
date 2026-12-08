@@ -77,3 +77,29 @@ def ndf_settings(cwd: Path, name: str) -> dict[str, Any]:
 def ndf_settings_in(root: Path, name: str) -> dict[str, Any]:
     """解決済みのリポジトリの根 `root` の設定のファイル（`ndf_settings` と同じ読み方で、根を git で求め直さない）。"""
     return settings_file_at(root / name)
+
+
+def declared_stages(cwd: Path, project_file: str) -> dict[str, Any]:
+    """設定 `project_file`（`.ndf/project.json`）の `workflow.stages`（工程の名前 → 有効と理由）。ファイルか項目が無ければ空。"""
+    path = ndf_settings_path(cwd, project_file)
+    raw = settings_file_at(path)
+    workflow = raw.get("workflow")
+    declared = workflow.get("stages") if isinstance(workflow, dict) else None
+    if not isinstance(declared, dict):
+        return {}
+    errs = [f"workflow.stages.{name}: {e}" for name, value in declared.items() for e in _ndf_settings_errors(value)]
+    if errs:
+        raise contracts.ContractError(f"{path} の設定が形に合わない: {'; '.join(errs)}")
+    return declared
+
+
+def _ndf_settings_errors(value: Any) -> list[str]:
+    """工程の設定 1 つの形 `{"enabled": 真偽, "reason": 理由（無効のとき必須）}` を破る理由。"""
+    if not isinstance(value, dict):
+        return ['{"enabled": 真偽, "reason": 理由} の形でない']
+    if not isinstance(value.get("enabled"), bool):
+        return ["enabled が真偽でない"]
+    reason = value.get("reason")
+    if not value["enabled"] and not (isinstance(reason, str) and reason):
+        return ["無効にするときの reason が空か文字列でない"]
+    return []

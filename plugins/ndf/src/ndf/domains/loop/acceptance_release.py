@@ -101,7 +101,9 @@ def show_release(a: argparse.Namespace) -> dict[str, Any]:
         docs = acceptance_record.released_docs(g, remote, m, [n for n in issues if n in held], repo)
         written: dict[str, str] = {}
         if a.out is not None and docs:
-            written = requirements_cmd.write_out(a.out, docs, requirements_cmd.requirement_folders(root, g.main_and_remote()[0]))
+            written = requirements_cmd.write_out(
+                a.out, docs, requirements_cmd.requirement_folders(root, g.main_and_remote()[0], [d.issue for d in docs])
+            )
     except RequirementsError as exc:
         # 結果のコントラクトは、gaps を incomplete の停止にだけ許す
         return result.stopped(TOOL, exc.cause, exc.detail, **({"gaps": exc.gaps} if exc.cause == "incomplete" else {}))

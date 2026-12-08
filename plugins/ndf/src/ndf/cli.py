@@ -44,6 +44,9 @@ UNPREPARED = frozenset({"self"})
 # 結果 JSON の tool の名前（サブコマンドへ渡す前に止まったとき）
 TOOL = "cli"
 
+# `--dry-run`（何も書かずに結果だけ返す）の引数の名前。サブコマンドが同じ綴りを持たないよう、ここから読む
+DRY_RUN = "--dry-run"
+
 # サブコマンドの名前 → モジュールのパス
 COMMANDS: dict[str, str] = {
     "answer": "ndf.progress.gate",
