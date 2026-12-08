@@ -19,7 +19,7 @@ from ndf.adapters import write_gate
 from ndf.adapters.write_gate import CONTENT, WRITE
 
 from . import test_write_gate as base
-from .test_write_gate import NOW, W, _Executor, _send_lock_is_free, record, seed
+from .test_write_gate import NOW, W, _Executor, _send_lock_is_free, _settled, record, seed
 
 # 時計・記録の保存先・順番の fixture は `test_write_gate` のものを共用する（この名前に結んだ fixture を pytest が使う）
 clock, path, gate, failing_lock = base.clock, base.path, base.gate, base.failing_lock
@@ -236,12 +236,17 @@ def test_async_cleanup_runs_once_on_the_finisher_while_the_default_pool_is_stuck
         except write_gate.Unsent as exc:
             assert exc is error
 
-    async def main() -> None:
+    async def main() -> bool:
         asyncio.get_running_loop().set_default_executor(default)
-        await write()
+        task = asyncio.ensure_future(write())
+        settled = await _settled(task)
+        if not settled:  # クリーンアップが既定の実行器へ戻った退行。凍結を解いて終わらせ、待ち続けずに失敗にする
+            default.frozen = False
+            default.drain()
+            await task
+        return settled
 
-    asyncio.run(main())
-
+    assert asyncio.run(main()), "クリーンアップが既定の実行器を待った"
     if error is None:
         assert record(path)["sent_next"] == pytest.approx(NOW + W)
     else:
