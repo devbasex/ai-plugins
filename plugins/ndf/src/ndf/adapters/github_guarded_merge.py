@@ -234,9 +234,10 @@ def _read_pages(bound: _Bound, reader: Any, repo: dict[str, Any]) -> None:
         return data, page
 
     cap = _connection_cap()
-    pending = _first_connections(repo, pin, paged)
-    while pending:
-        pages = pending.pop(0)
+
+    def drain(pages: _Pages) -> list[_Pages]:
+        """接続 1 件の続きのページを読み切り、読んだページで見つけた接続を見つけた順で返す。"""
+        found: list[_Pages] = []
         for read in range(1, cap + 1):
             cursor = _cursor_after(pages.conn)
             if cursor is None:
@@ -248,9 +249,14 @@ def _read_pages(bound: _Bound, reader: Any, repo: dict[str, Any]) -> None:
             readable = isinstance(got, dict) and isinstance(got.get("nodes"), list) and isinstance(got.get("pageInfo"), dict)
             if not readable or not isinstance(pages.conn.get("nodes"), list):
                 raise _stop(bound, "unknown", "後続のページを読めない")
-            pending += _suite_connections(got["nodes"], paged)
+            found += _suite_connections(got["nodes"], paged)
             pages.conn["nodes"] += got["nodes"]
             pages.conn["pageInfo"] = got["pageInfo"]
+        return found
+
+    pending = _first_connections(repo, pin, paged)
+    while pending:
+        pending += drain(pending.pop(0))
 
 
 Paged = Callable[..., tuple[dict, dict]]
