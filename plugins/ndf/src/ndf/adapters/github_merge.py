@@ -224,6 +224,11 @@ PREMERGE_MARK = "マージの前に決める"
 _CHECKED_ITEM = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s")
 
 
+def already_merged(number: int) -> str:
+    """マージの要求を送る前にマージ済みだったときの知らせの文。"""
+    return f"#{number} は既にマージ済み"
+
+
 class PullFacts(Protocol):
     """要求を送らずに返す結果が読む PR の欄（`ndf.adapters.github.Pull` が満たす。import の輪を作らないための形）。"""
 
@@ -412,7 +417,7 @@ def preflight(pull: PullFacts, number: int, expect_head: Optional[str], expect_b
         if expect_base is not None and (pull.base_ref != expect_base or moved):
             detail = f"#{number} は {pull.base_ref} へ HEAD {pull.head_sha[:12]} でマージ済みで、決めたマージ先 {expect_base}・HEAD {expect_head} のマージでない"
             return MergeOutcome(False, "refused", detail, pull.head_sha)
-        return MergeOutcome(True, None, f"#{number} は既にマージ済み", pull.head_sha, pull.merge_sha)
+        return MergeOutcome(True, None, already_merged(number), pull.head_sha, pull.merge_sha)
     if expect_head and not git.sha_matches(expect_head, pull.head_sha):
         return MergeOutcome(False, "refused", f"#{number} の HEAD が {expect_head} でない（今は {pull.head_sha}）", pull.head_sha)
     if expect_base is not None and pull.base_ref != expect_base:

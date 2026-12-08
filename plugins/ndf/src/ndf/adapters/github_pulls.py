@@ -77,6 +77,16 @@ def text_of(value: Any) -> str:
     return value if isinstance(value, str) else ""
 
 
+def filled_text(value: Any) -> Optional[str]:
+    """空でない文字列ならそのまま、ほかの値は None。"""
+    return value if isinstance(value, str) and value else None
+
+
+def merged_at_of(node: Mapping[str, Any]) -> Optional[str]:
+    """GraphQL の PR の節点のマージの時刻（無ければ None）。"""
+    return filled_text(node.get("mergedAt"))
+
+
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
 
 
