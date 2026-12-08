@@ -18,13 +18,15 @@ contracts/        limits/redmine.read.json*
 skills/           development-workflow/references/redmine.md*
 ```
 
-依存の向き: `contracts` → `adapters` → `core` → `progress` → `domains` の順に下の層とし、上の層だけが下の層を import する（`src/ndf/checks/rules.json` の `structure.layers`）。名前が `_decide` で終わるモジュールは、ファイル・時刻・外部コマンドと `ndf.adapters` を import しない。`core` は承認ゲートの質問を作れないので、`core/publish.py` は「送った」か「承認が要る」かを返すだけにし、質問は `progress/publish_gate.py` が作る。
+依存の向き: 層は下から `contracts`・`adapters`・`core`・`progress`・`domains` の順に重なる。今の規則（`src/ndf/checks/rules.json` の `structure.layers`）のとおり、上の層だけが下の層を import する。名前が `_decide` で終わるモジュールは、ファイル・時刻・外部コマンドと `ndf.adapters` を import しない。`core` は承認ゲートの質問を作れない。そのため `core/publish.py` は「送った」か「承認が要る」かを返すだけにし、質問は `progress/publish_gate.py` が作る。
 
 分け方の理由:
 
 - 決定 2・決定 9: 管理先の判定のうち文字列だけで決まるものは `tracker_decide.py` に置く。`domains/worktree/merged_decide.py` のような判断のモジュールからも呼ぶためである
 - 公開の照合は、範囲とバージョンの判断（`publish_decide.py`）、台帳の読み書き（`publish_ledger.py`）、Git の起動と送信（`publish.py`）に分ける。判断は Git を起動せずにテストする
-- 行数の安全網（1,000 行）に近いファイル（`progress/run.py`・`adapters/git.py`・`domains/release/assemble.py`・`progress/units_invoke.py`・`core/worker.py`・`progress/command.py`・`progress/invoke.py`）には、呼び出しの行だけを足す。`progress/run.py` の `_prepare` は `progress/stage_prepare.py` へ移し、足す分の行を空ける
+- 行数の安全網（1,000 行）に近いファイルには、呼び出しの行だけを足す
+  - 当たるのは `progress/run.py`・`adapters/git.py`・`domains/release/assemble.py`・`progress/units_invoke.py`・`core/worker.py`・`progress/command.py`・`progress/invoke.py` である
+  - `progress/run.py` の `_prepare` は `progress/stage_prepare.py` へ移し、足す分の行を空ける
 - 設計書の「管理先の部品」は、この詳細設計では `tracker_decide.py` と `tracker.py` の 2 つである
 
 ### 新設するファイル
@@ -134,7 +136,7 @@ skills/           development-workflow/references/redmine.md*
 | `is_work_branch` | `redmine` × `^feature/[1-9][0-9]*-[a-z0-9]+(-[a-z0-9]+)*$` | 真。単位のブランチの `-u13-1a2b3c4d` もこの形に当たる |
 | `is_work_branch` | ほか | 偽 |
 
-接頭辞 `sprint/` は今の `progress.model.branch_prefix("sprint")` の値を呼ぶ側から受けず、同じ契約の表 `workflow/progress.json` の `branch_prefixes` から読む。値の保存先を 2 か所にしないためである。
+接頭辞 `sprint/` は、今の `progress.model.branch_prefix("sprint")` の値を呼ぶ側から受けない。同じ契約の表 `workflow/progress.json` の `branch_prefixes` から読む。値の保存先を 2 か所にしないためである。
 
 ### 内部のデータと定数
 
@@ -333,7 +335,7 @@ skills/           development-workflow/references/redmine.md*
 
 分け方の理由: 今の承認ゲートの質問は工程の定義のステップに結び付く。反映・起票・公開の質問はコマンドの途中で生じるので、同じ回答の経路（`ndf answer`）の下に、質問の作成と照合を `ticket_gate.py` として分ける。
 
-質問の id は `tq-` で始め、`ndf answer` はこの接頭辞で今の承認ゲートの質問と分ける。回答のコマンドの引数（`--presentation`・`--material-sha256`・`--require-presented`）は、質問を返す結果の `metrics.gate.answer`（`ndf answer` の引数の並び）に固定して載せる。conductor は回答を受けたらこの並びに `--result`・`--by`・`--key`・`--reason` を足して打ち、その後に `routes` のコマンドを打つ。`partial` の番号と `filed` の指定は、どちらも `--select` で渡す。
+質問の id は `tq-` で始め、`ndf answer` はこの接頭辞で今の承認ゲートの質問と分ける。回答のコマンドの引数（`--presentation`・`--material-sha256`・`--require-presented`）は、質問を返す結果の `metrics.gate.answer` に固定して載せる。`metrics.gate.answer` は `ndf answer` の引数の並びである。conductor は回答を受けたら、この並びに `--result`・`--by`・`--key`・`--reason` を足して打つ。その後に `routes` のコマンドを打つ。`partial` の番号と `filed` の指定は、どちらも `--select` で渡す。
 
 ### 関数の仕様
 
@@ -354,7 +356,11 @@ skills/           development-workflow/references/redmine.md*
   - 事後条件: 事象 `ticket_answered`（`id`・`result`・`select`・`by`・`key`）が 1 件ある。公開の質問は台帳にも記録する
   - 副作用: 事象の追記、台帳の書き込み
 
-契約の表に足すのは、`answers.json` の 5 語、`result.schema.json` の `outputs` のキー、`progress.json` の事象 `ticket_asked`・`ticket_answered`（`scope: table`、`actors: ["conductor"]`）である。
+契約の表に足すのは次の 3 つである。
+
+- `answers.json` の 5 語（設計書の「`gate` の結果の形」の回答の語彙）
+- `result.schema.json` の `outputs` のキー
+- `progress.json` の事象 `ticket_asked`・`ticket_answered`（`scope: table`、`actors: ["conductor"]`）
 
 ### 異常系の処理
 
@@ -624,7 +630,12 @@ SHA-256 は、管理先の行・`まとめ:`・`反映済み:` の行を除い�
 | `parse_trailer` | 同上 | 変更 | `(body: str, kind: str) -> Optional[Trailer]` | 管理先の形だけを読む |
 | `referenced_issues` | `domains/release/acceptance_record.py` | 変更 | `(body: str, repo: str, kind: str)` | `redmine` は closing keywords を数えない |
 
-`core/worker.py` の worker の規則の文と `contracts/worker/kinds.json` は、`redmine` のとき件名の参照を `件名 （redmine#<番号>）` にし、`requirements`・`worktree` の作業の定義に `references/redmine.md` を指す 1 文を足す。`contracts/templates/pr.json` の `refs` は、`redmine` では `ndf records requirements pr-body` が作る本文を使うので、テンプレートの `Refs #%s` の行へチケット番号を渡さない（`refs` を空にする）。
+`core/worker.py` の worker の規則の文と `contracts/worker/kinds.json` は、`redmine` のとき次のようにする。
+
+- 件名の参照を `件名 （redmine#<番号>）` にする
+- `requirements`・`worktree` の作業の定義に、`references/redmine.md` を指す 1 文を足す
+
+`contracts/templates/pr.json` の `refs` は、`redmine` では空にする。`redmine` では `ndf records requirements pr-body` が作る本文を使うので、テンプレートの `Refs #%s` の行へチケット番号を渡さない。
 
 ### 単体テストの観点
 
@@ -651,7 +662,7 @@ SHA-256 は、管理先の行・`まとめ:`・`反映済み:` の行を除い�
 
 `units_cli.py` と `cleanup`・`merged` の呼び出し元は、`tracker.load(main).kind` を 1 回だけ求めて渡す。
 
-`judge` は、今の設定で工程の PR と決まらないときだけ履歴を読む。`feature/` の名前はこの経路に入るので、`redmine` 以外のリポジトリで読み取りは増えない。設定の履歴を読めないとき（`UNDECIDED`）と、本番に含まれるか分からないとき（残す）の扱いは変えない。
+`judge` は、マージ先の現在の設定で工程の PR と決まらないときだけ、設定の履歴を読む。`feature/` の名前はこの経路に入るので、`redmine` 以外のリポジトリで読み取りは増えない。設定の履歴を読めないとき（`UNDECIDED`）と、本番に含まれるか分からないとき（残す）の扱いは変えない。
 
 ### 単体テストの観点
 
@@ -742,7 +753,7 @@ SHA-256 は、管理先の行・`まとめ:`・`反映済み:` の行を除い�
   - 副作用: `git push`（ブランチごとに 1 回）、必要なら `git commit-tree`、台帳の書き込み。終わりに一時の保存先を消す
 - `send_or_ask`: `core.publish` と質問の作成をつなぐ唯一の関数。`Waiting` のバージョンの全文と差分は `owner_only=True` で書く
 
-`push` を打ってよいモジュールは `core/publish.py` と `progress/plan/release_ports.py`（削除）の 2 つで、テストが一覧を固定する。
+`push` を打ってよいモジュールは、`core/publish.py` と、ブランチの削除だけを打つ `progress/plan/release_ports.py` の 2 つである。テストがこの一覧を固定する。
 
 ### 異常系の処理
 
@@ -806,7 +817,7 @@ SHA-256 は、管理先の行・`まとめ:`・`反映済み:` の行を除い�
 | `enforced`・`send_or_ask` | `domains/crossreview/push.push_fix` | コードを読んだ | 呼ぶ側として替える |
 | `adapters/publish.py` の `Publisher` | — | docstring を読んだ | Issue とコメントの本文の公開範囲の検査で、`git push` を扱わないので使わない |
 
-`push_url` の検査のうち読み替えの設定と同名のリモートは、設計書のとおり `config --null --list` の 1 回の出力から求める。このために `push_url` へ読んだ設定を渡す引数は足さず、`Git.rewrites_again` の判定を `publish.py` から同じ規則で呼べる関数に切り出して `adapters/git_remote.py` に置く。
+`push_url` の検査のうち読み替えの設定と同名のリモートは、設計書のとおり `config --null --list` の 1 回の出力から求める。このために `push_url` へ読んだ設定を渡す引数は足さない。代わりに、`Git.rewrites_again` の判定を、`publish.py` から同じ規則で呼べる関数に切り出して `adapters/git_remote.py` に置く。
 
 ### 単体テストの観点
 
@@ -875,7 +886,7 @@ SHA-256 は、管理先の行・`まとめ:`・`反映済み:` の行を除い�
 
 満たす決定: 決定 6、設計書の「既存の承認ゲートの承認を使う」「公開の対象」
 
-分け方の理由: 流用の 4 条件は承認の記録を読む `design_record.py`、送り先を示す文は資料を組む `gate/asking.py` が持つ。
+分け方の理由: 流用の 4 条件（設計書の「既存の承認ゲートの承認を使う」の 4 つ）は承認の記録を読む `design_record.py`、送り先を示す文は資料を組む `gate/asking.py` が持つ。
 
 ### 関数の仕様
 
