@@ -3,6 +3,7 @@
   "seconds": 60,
   "read_by": [
     "ndf.domains.relay.launch_inputs",
-    "ndf.domains.relay.account_dir"
+    "ndf.domains.relay.account_dir",
+    "ndf.domains.relay.account_files"
   ]
 }

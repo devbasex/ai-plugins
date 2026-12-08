@@ -92,10 +92,10 @@ def test_a_pattern_that_cannot_be_built_raises_value_error():
         build_merge_files(["!"])
 
 
-def test_the_six_paths_pass_the_settings_schema_of_this_repository():
-    # 受け入れ条件 1。この設定へ一覧を書く受け入れ条件 10 は、導入済みの NDF が新しいキーを読めるようになるリリースの後に行う
+def test_the_settings_of_this_repository_carry_the_six_paths_and_pass_the_schema():
+    # 受け入れ条件 1・10（#5370）。この設定の一覧は 6 つで、設定のスキーマを通る
     project = json.loads((REPO_ROOT / ".ndf" / "project.json").read_text(encoding="utf-8"))
-    project["workflow"] = {**project["workflow"], "merge_files": list(THE_SIX)}
+    assert project["workflow"]["merge_files"] == list(THE_SIX)
     assert contracts.schema_errors(project, "schemas/ndf-settings/project.schema.json") == []
 
 

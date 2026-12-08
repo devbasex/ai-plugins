@@ -1552,7 +1552,7 @@
     {
       "term": "カットポイント",
       "context": "ndf-context",
-      "meaning": "context window を切ってよい 4 点。3 層ではフェーズの境になる",
+      "meaning": "context window を切ってよい 4 点。Claude Code では、文脈の量が判断開始の値以上なら新しい会話へ切り替え、少なければ同じ会話で次の工程へ進む。Codex など中継の無いランタイムでは、これまでどおりこの点で会話を切り替える。3 層ではフェーズの境になる",
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
@@ -2253,6 +2253,24 @@
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
+      "term": "起動し直し",
+      "context": "ndf-relay",
+      "meaning": "同じ作業を続けるために claude を起動すること。経路は同じ会話の --resume と新しい会話の 2 つ。どちらの経路を選ぶかは、基準の SSOT（plugins/ndf/skills/development-workflow/references/context-window.md の「起動し直しの経路」）に従う",
+      "source": "issues/issue-5339-design.md"
+    },
+    {
+      "term": "ndf-resume",
+      "context": "ndf-relay",
+      "meaning": "同じ会話の起動し直しをラッパーへ頼む、情報文字列が ndf-resume のコードブロック。中身が開き直した会話の最初の入力になる",
+      "source": "issues/issue-5339-design.md"
+    },
+    {
+      "term": "引継ぎ文書の登録",
+      "context": "ndf-relay",
+      "meaning": "会話の ID と、その会話が ndf records handoff check を通した引継ぎ文書のパスの対応。--resume に失敗したときの戻り先を決める",
+      "source": "issues/issue-5339-design.md"
+    },
+    {
       "term": "step / alive / worker / attention",
       "context": "ndf-supervise",
       "meaning": "進捗ログの行の種類。ステップの切り替わり・動きの無い間の生存・worker の進み・conductor の判断が必要な出来事（止まった・承認ゲート・同じ失敗の繰り返し・judge のステップで stop が出そう）",
@@ -2580,7 +2598,7 @@
     {
       "term": "アカウントの切り替え",
       "context": "ndf-relay",
-      "meaning": "ラッパーが子の claude を、別の登録済みアカウントか従量の接続の認証で起動し直すこと（見回りの閾値・カットポイント・利用上限・認証の失敗の後）。動いているプロセスの認証は替えない。ndf plan の worker（claude -p）は、利用上限に当たったときだけ替え先のアカウントで実行し直す",
+      "meaning": "ラッパーが子の claude を、別の登録済みアカウントか従量の接続の認証で起動し直すこと（見回りの閾値・利用上限・認証の失敗の後）。同じ会話の --resume で行い、動いているプロセスの認証は替えない。ndf plan の worker（claude -p）は、利用上限に当たったときだけ替え先のアカウントで実行し直す",
       "source": "docs/specifications/ndf-relay-account-switching.md"
     },
     {
@@ -5068,7 +5086,7 @@
       "term": "プラグインの更新",
       "code": "plugin_update",
       "context": "ndf-relay",
-      "meaning": "ラッパーが最初のセグメントの前とカットポイントで、マーケットプレイスと NDF を claude plugin のコマンドで最新のバージョンへ上げること。失敗しても今のバージョンで次のセグメントを起動する",
+      "meaning": "ラッパーが claude を起動する前（回答の受け渡しを除く）に、マーケットプレイスと NDF を claude plugin のコマンドで最新のバージョンへ上げること。失敗しても今のバージョンで起動する",
       "source": "docs/specifications/ndf-relay-plugin-update.md"
     },
     {
@@ -5259,7 +5277,7 @@
     {
       "term": "判断開始の値",
       "context": "ndf-context",
-      "meaning": "これ以上になったら hook（guard `context-limit`）が conductor に利用者の入力ごとに 1 度知らせ、conductor が次の切りどころで引継ぎ文書を書いて切る文脈の量（既定 450,000。上限の設定の `context.decide-from`）。工程の途中の Tool は止めない",
+      "meaning": "これ以上になったら hook（guard `context-limit`）が conductor に利用者の入力ごとに 1 度知らせ、conductor が次の切りどころで引継ぎ文書を書いて切る文脈の量（既定 450,000。上限の設定の `context.decide-from`）。起動し直しの経路を選ぶ基準にも使う（基準の SSOT は plugins/ndf/skills/development-workflow/references/context-window.md の「起動し直しの経路」）。工程の途中の Tool は止めない",
       "source": "docs/specifications/ndf-context-thresholds.md"
     },
     {
@@ -8679,11 +8697,20 @@
     {
       "term": "稼働中のレーン",
       "context": "ndf-parallel",
-      "meaning": "実行中の行を持つか、ラッパーが動いているレーン。承認ゲート・質問の回答を待つ行を持つレーンを含む。マシン全体の同時実行の上限はこの数とほかの名前つきのラッパーを 1 本ずつ数える",
+      "meaning": "実行中の行を持つか、ラッパーが動いているレーンのうち、待機レーンでないもの。承認ゲートでない質問・CI・背景の作業を待つ行を持つレーンを含む。マシン全体の同時実行の上限はこの数とほかの名前つきのラッパーを 1 本ずつ数える",
       "deprecated": [
         "マシンのプランの本数"
       ],
-      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md",
+      "pending_source": "issues/issue-5151-design.md"
+    },
+    {
+      "term": "待機レーン",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画のスプリントの行を実行中に持ち、フェーズの待ちか、設計承認ゲート・リリース承認ゲートの回答待ちを 1 つ以上持つレーン。待ちごとに、その待ちを覆う待機を出た記録（standby_left）が書かれるまでは、回答や待ちの解消が記録された後も待機レーンとして数える。同じレーンで次の待ちが起きれば、その待ちで再び待機レーンになる。マシン全体の稼働中の数に入れない。claude は止めずに残す",
+      "code": "standby",
+      "source": "",
+      "pending_source": "issues/issue-5151-design.md"
     },
     {
       "term": "起動の許可",
@@ -8856,8 +8883,9 @@
     {
       "term": "フェーズ",
       "context": "ndf-parallel",
-      "meaning": "並列開発計画が排他と順序を決める区切りで、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語",
-      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
+      "meaning": "並列開発計画が排他と順序を決める区切りで、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語。計画がレーンに流す最小のまとまりで、待機レーンが待機を出て次のフェーズを始めるときに、マシン全体の上限の判定を通る",
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md",
+      "pending_source": "issues/issue-5151-design.md"
     },
     {
       "term": "フェーズの排他",
@@ -9197,6 +9225,30 @@
       "source": "",
       "pending_source": "issues/issue-5357-design.md",
       "code": "design_return"
+    },
+    {
+      "term": "子の記録",
+      "context": "ndf-durable",
+      "meaning": "プランのステップが起動した子のプロセスについて、状態の保存先の steps/<ステップ>.pid.json に書く記録。子が終われば消え、プランの親が落ちると残る。やり直しの前に読み、前の回の子が残っていれば止める",
+      "code": "steps/<ステップ>.pid.json",
+      "source": "",
+      "pending_source": "issues/issue-5004-design.md"
+    },
+    {
+      "term": "起動のマーカー",
+      "context": "ndf-durable",
+      "meaning": "プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（NDF_STEP_LAUNCH）。子孫は環境を引き継ぐので、別のセッションへ出た子孫もこの値で見つけて止める",
+      "code": "NDF_STEP_LAUNCH",
+      "source": "",
+      "pending_source": "issues/issue-5004-design.md"
+    },
+    {
+      "term": "子の記録の期限",
+      "context": "ndf-durable",
+      "meaning": "別のホストの子の記録を、その親がまだ動いているとみなす長さ。子の記録の最後に動いた時刻（seen）から数え、過ぎた記録は外してステップを打つ。値は contracts/limits/plan.child-lease.json に置く",
+      "code": "plan.child-lease",
+      "source": "",
+      "pending_source": "issues/issue-4806-design.md"
     }
   ]
 }
