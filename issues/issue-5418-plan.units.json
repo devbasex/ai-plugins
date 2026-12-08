@@ -299,7 +299,8 @@
         "plugins/ndf/src/ndf/progress/units_criteria.py",
         "plugins/ndf/src/ndf/core/plan/cli.py",
         "plugins/ndf/src/ndf/domains/materials/cli.py",
-        "plugins/ndf/tests/progress/test_tracker_redmine.py"
+        "plugins/ndf/tests/progress/test_tracker_redmine.py",
+        "plugins/ndf/src/ndf/domains/release/acceptance_prune.py"
       ],
       "lines": 380,
       "criteria": [

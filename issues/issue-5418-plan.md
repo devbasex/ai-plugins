@@ -44,7 +44,7 @@
 | `progress/gate/entry.py`・`progress/plan/cli.py`・`progress/plan/cli_parser.py`・`contracts/facts/answers.json`・`contracts/schemas/result.schema.json`・`contracts/workflow/progress.json` | 工程の定義に無い質問の回答を受ける（`_cmd_give`・`parser`・`_cmd_work`・`_cmd_request_answer`） | 質問と回答 |
 | `progress/records.py` | `sync_records`・`_targets`・`pr_section`・`pr_tables`・`failure_summary` で Issue の分をチケット記録へ書き分ける | 工程の記録 |
 | `progress/issue_values.py`・`progress/invoke.py`・`progress/run.py`・`progress/command.py`・`progress/units_invoke.py`・`contracts/workflow/context.schema.json` | 差し込みに Redmine の題と参照・URL の行を渡す。`representative`・`work_branch_error` を新設する | 工程の差し込みとコピー |
-| `core/plan/cli.py`・`progress/units_criteria.py`・`domains/loop/acceptance.py`・`domains/loop/acceptance_release.py`・`domains/materials/cli.py` | 確認の表をチケット記録で読み書きする | 受け入れ条件の確認 |
+| `core/plan/cli.py`・`progress/units_criteria.py`・`domains/loop/acceptance.py`・`domains/loop/acceptance_release.py`・`domains/release/acceptance_prune.py`・`domains/materials/cli.py` | 確認の表をチケット記録で読み書きし、`redmine` では確認の表を GitHub の Issue のコメントへ退避しない | 受け入れ条件の確認 |
 | `domains/records/cli.py`・`domains/records/close_release.py`・`domains/records/cleanup_stage.py`・`domains/release/record_read.py` | 完了の判定の入力の取り方を替え、クローズの代わりに反映の文面で `gate` にする | 完了の判定 |
 | `core/issue_docs.py`・`core/requirements_decide.py`・`core/requirements_docs.py`・`core/requirements_history.py`・`domains/records/requirements_cmd.py` | 「元の Issue」の行の URL を管理先の URL と突き合わせる | 要求仕様書の読み取り |
 | `core/run_trailer_decide.py`・`core/worker.py`・`contracts/worker/kinds.json`・`contracts/templates/pr.json`・`domains/release/acceptance_record.py` | 参照を `redmine#<番号>` で書き、読み戻す | Pull Request とコミットの参照 |
@@ -169,10 +169,10 @@
 
 ### Task 14: 受け入れ条件の確認をチケット記録で読み書きする
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/loop/acceptance.py`・`plugins/ndf/src/ndf/domains/loop/acceptance_release.py`・`plugins/ndf/src/ndf/progress/units_criteria.py`・`plugins/ndf/src/ndf/core/plan/cli.py`・`plugins/ndf/src/ndf/domains/materials/cli.py`・`plugins/ndf/tests/progress/test_tracker_redmine.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/loop/acceptance.py`・`plugins/ndf/src/ndf/domains/loop/acceptance_release.py`・`plugins/ndf/src/ndf/domains/release/acceptance_prune.py`・`plugins/ndf/src/ndf/progress/units_criteria.py`・`plugins/ndf/src/ndf/core/plan/cli.py`・`plugins/ndf/src/ndf/domains/materials/cli.py`・`plugins/ndf/tests/progress/test_tracker_redmine.py`
 - **変更内容:** 詳細設計書の「受け入れ条件の確認」のとおり
 - **満たす受け入れ条件:** 5418:2・5418:3
-- **進め方:** 失敗するテスト（確認の記録で GitHub の Issue を読まず書かない・`legacy-refactor` の条件をチケットの本文から数える）→ 最小の実装 → 整理
+- **進め方:** 失敗するテスト（確認の記録で GitHub の Issue を読まず書かない・`prune` がコピーの無い表を Issue のコメントへ退避せずチケット記録に残す・`legacy-refactor` の条件をチケットの本文から数える）→ 最小の実装 → 整理
 
 ### Task 15: 完了の判定を反映の文面にする
 

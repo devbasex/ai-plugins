@@ -61,7 +61,7 @@ skills/           development-workflow/references/redmine.md*
 | 質問と回答 | `progress/gate/entry.py`（`_cmd_give`・`parser`・`_cmd_work`）、`progress/plan/cli.py`（`_cmd_request_answer`）、`progress/plan/cli_parser.py`（`answer` の引数）、`contracts/facts/answers.json`、`contracts/schemas/result.schema.json`、`contracts/workflow/progress.json` |
 | 工程の記録 | `progress/records.py`（`sync_records`・`_targets`・`pr_section`・`pr_tables`・`failure_summary`） |
 | 工程の差し込みとコピー | `progress/issue_values.py`（`issue_values`・`requirements_refs`・`representative` 新・`work_branch_error` 新）、`progress/invoke.py`（`_prepared`・`plan_failure`）、`progress/run.py`（`_prepare` の移動・`_resume`・`launch_worker`・出力の検査）、`progress/command.py`（`_cmd_new`・`_prepare_new`）、`progress/units_invoke.py`（単位の値の組み立て）、`contracts/workflow/context.schema.json` |
-| 受け入れ条件の確認 | `core/plan/cli.py`（`_criteria_counts`）、`progress/units_criteria.py`、`domains/loop/acceptance.py`、`domains/loop/acceptance_release.py`（`prune`）、`domains/materials/cli.py`（`_body_reader`） |
+| 受け入れ条件の確認 | `core/plan/cli.py`（`_criteria_counts`）、`progress/units_criteria.py`、`domains/loop/acceptance.py`、`domains/loop/acceptance_release.py`（`prune`）、`domains/release/acceptance_prune.py`（`prune_one`）、`domains/materials/cli.py`（`_body_reader`） |
 | 完了の判定 | `domains/records/cli.py`（`_close_check`）、`domains/records/close_release.py`、`domains/records/cleanup_stage.py`、`domains/release/record_read.py` |
 | 要求仕様書の読み取り | `core/issue_docs.py`（`origin_issues`）、`core/requirements_decide.py`（`parse_doc`）、`core/requirements_docs.py`、`core/requirements_history.py`、`domains/records/requirements_cmd.py` |
 | Pull Request とコミットの参照 | `core/run_trailer_decide.py`、`core/worker.py`、`contracts/worker/kinds.json`、`contracts/templates/pr.json`、`domains/release/acceptance_record.py`（`referenced_issues`） |
@@ -512,13 +512,21 @@ skills/           development-workflow/references/redmine.md*
 | --- | --- | --- | --- | --- |
 | `read_body`・`read_bodies`・`write_body` | `domains/loop/acceptance.py` | 変更 | 今と同じ | `tracker.load(cwd).records()` を通す |
 | `_record` | 同上 | 変更 | 今と同じ | `require_same` の後に書く |
-| `prune` | `domains/loop/acceptance_release.py` | 変更 | 今と同じ | 保存先を `records()` にする |
+| `prune` | `domains/loop/acceptance_release.py` | 変更 | 今と同じ | 保存先を `records()` にする。`redmine` では `prune_one` に退避の関数を渡さない |
+| `prune_one` | `domains/release/acceptance_prune.py` | 変更 | 末尾に `post: Optional[Callable[[int, Mapping[Key, str]], dict[Key, str]]]` を足す | `post` が `None` なら、リリース記録にコピーの無い表を消さずにチケット記録に残す |
 | `all_recorded` | `progress/units_criteria.py` | 変更 | 今と同じ | 確認の表をチケット記録から読む |
 | `count_sprint_criteria` | 同上 | 変更 | `(g, remote, issues, read: Callable[[int], str]) -> dict[int, int]` | 本文の読み方を呼ぶ側から受ける |
 | `_criteria_counts` | `core/plan/cli.py` | 変更 | 今と同じ | `redmine` の本文は `Tracker.text` から数える |
 | `_body_reader` | `domains/materials/cli.py` | 変更 | `(name: str, tracker: Tracker)` | `redmine` はチケットの本文を返す |
 
 `count_sprint_criteria` の読み方は、工程の中ではコピー（`fetch_once`）、工程の外では `Tracker.text` を渡す。
+
+`redmine` の `prune` は、確認の表を GitHub の Issue のコメントへ退避しない。今の `prune_one` は、リリース記録にコピーの無い表を `_posted` で同じ番号の GitHub の Issue のコメントへ書いてから消す。`redmine` でこの経路を通ると、チケットの確認の表が無関係な Issue に公開される。そのため次のようにする。
+
+- `prune` は、`redmine` では `prune_one` に `post=None` を渡す。GitHub では今と同じく `_posted` を渡す
+- `post` が `None` のとき、`prune_one` はリリース記録にコピーがある表だけを消す。コピーの無い表はチケット記録に残し、結果の `left` に載せる。`saved` は空にする
+- 残した表は、完了の判定の反映の文面（チケット記録の中身）に入るので、人が Redmine へ反映できる
+- `prune` は `redmine` でも、リリース記録（Pull Request の本文）を読むために GitHub のクライアントを作る。Issue のコメントの読み書きには使わない
 
 ### 異常系の処理
 
@@ -534,6 +542,7 @@ skills/           development-workflow/references/redmine.md*
 | --- | --- | --- | --- |
 | `_record`・`all_recorded` | ファイルへ書いて読み戻す。偽の GitHub の呼び出し 0 件 | 記録が無い番号 | 管理先の食い違い |
 | `count_sprint_criteria` | コピーの本文から数える | 本文が空は 0 | コピーもキーも無い |
+| `prune`・`prune_one` | `redmine` でコピーのある表だけが消える | コピーの無い表は `left` に残る | `redmine` で Issue のコメントの読み書きが 0 件 |
 
 ## 完了の判定
 
