@@ -528,7 +528,7 @@ skills/           development-workflow/references/redmine.md*
 | --- | --- | --- | --- | --- |
 | `read_body`・`read_bodies`・`write_body` | `domains/loop/acceptance.py` | 変更 | 今と同じ | `tracker.load(cwd).records()` を通す |
 | `_record` | 同上 | 変更 | 今と同じ | `require_same` の後に書く |
-| `prune` | `domains/loop/acceptance_release.py` | 変更 | 今と同じ | 保存先を `records()` にする。`redmine` では `prune_one` に退避の関数を渡さない |
+| `prune` | `domains/loop/acceptance_release.py` | 変更 | 今と同じ | `--release` では対応の記録の管理先を今の設定と照らしてからコピーを使う。保存先を `records()` にする。`redmine` では `prune_one` に退避の関数を渡さない |
 | `prune_one` | `domains/release/acceptance_prune.py` | 変更 | 末尾に `post: Optional[Callable[[int, Mapping[Key, str]], dict[Key, str]]]` を足す | `post` が `None` なら、リリース記録にコピーの無い表を消さずにチケット記録に残す |
 | `all_recorded` | `progress/units_criteria.py` | 変更 | 今と同じ | 確認の表をチケット記録から読む |
 | `count_sprint_criteria` | 同上 | 変更 | `(g, remote, issues, read: Callable[[int], str]) -> dict[int, int]` | 本文の読み方を呼ぶ側から受ける |
@@ -543,6 +543,7 @@ skills/           development-workflow/references/redmine.md*
 - `post` が `None` のとき、`prune_one` はリリース記録にコピーがある表だけを消す。コピーの無い表はチケット記録に残し、結果の `left` に載せる。`saved` は空にする
 - 残した表は、完了の判定の反映の文面（チケット記録の中身）に入るので、人が Redmine へ反映できる
 - `prune` は `redmine` でも、リリース記録（Pull Request の本文）を読むために GitHub のクライアントを作る。Issue のコメントの読み書きには使わない
+- `--release` の照合: `prune` は `read_map` の代わりに `read_map_of` で、対応の記録とリリース記録の `tracker` を読む。表のコピーを使う前、保存先を書き換える前に、`require_same(tracker, 記録の tracker, 番号)` を呼ぶ。食い違えば、どの本文も変えずに `refused` で止まる。管理先を切り替えた後に前のリリースを指定しても、別の管理先の同じ番号の課題の表を退避したり消したりしない。この照合は GitHub の設定でも通る（`tracker` の無い記録は `github` として扱う）
 
 ### 異常系の処理
 
@@ -558,7 +559,7 @@ skills/           development-workflow/references/redmine.md*
 | --- | --- | --- | --- |
 | `_record`・`all_recorded` | ファイルへ書いて読み戻す。偽の GitHub の呼び出し 0 件 | 記録が無い番号 | 管理先の食い違い |
 | `count_sprint_criteria` | コピーの本文から数える | 本文が空は 0 | コピーもキーも無い |
-| `prune`・`prune_one` | `redmine` でコピーのある表だけが消える | コピーの無い表は `left` に残る | `redmine` で Issue のコメントの読み書きが 0 件 |
+| `prune`・`prune_one` | `redmine` でコピーのある表だけが消える | コピーの無い表は `left` に残る | `redmine` で Issue のコメントの読み書きが 0 件。`--release` で管理先の違うリリース記録を指すと、本文を変えずに止まる |
 
 ## 完了の判定
 
