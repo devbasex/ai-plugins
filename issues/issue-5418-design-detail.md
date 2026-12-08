@@ -315,7 +315,7 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Store.open` | `domains/tickets/outbox.py` | 新設 | `(owner: str, repo: str) -> Store` | `tickets/<所有者>/<リポジトリ>/` を `0700` で作り、所有者だけのディレクトリかを確かめて返す |
+| `Store.open` | `domains/tickets/outbox.py` | 新設 | `(owner: str, repo: str) -> Store` | 状態ディレクトリを環境変数まで解決した実際のパスが Git の作業ツリーの中でないかを確かめてから、`tickets/<所有者>/<リポジトリ>/` を `0700` で作り、所有者だけのディレクトリかを確かめて返す |
 | `base_of` | `domains/tickets/outbox.py` | 新設 | `(repo: str, endpoint: str, target: str, op: str, origin: str) -> str` | 識別子の基の値（並べた値の SHA-256 の先頭 16 文字）を返す |
 | `enqueue` | `domains/tickets/outbox.py` | 新設 | `(store: Store, entry: Entry, content: Mapping[str, Any]) -> Row` | `outbox.lock` の中で、設計書の「データ構造」の積む表に従って新しい世代を積むか既にある 1 件を返す。新しい世代を積むときは、送る最終の内容をこの時点で 1 回だけ確定して保存する |
 | `latest` | `domains/tickets/outbox.py` | 新設 | `(store: Store) -> dict[str, Row]` | 識別子ごとの最後の行を返す。同じ `Store` の 2 回目からは、前に読んだ位置から後ろだけを読む |
@@ -328,7 +328,7 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 | `write_copy` | `domains/tickets/outbox.py` | 新設 | `(store: Store, endpoint: str, number: int, raw: Mapping[str, Any], approval_line: int, started_at: datetime) -> bool` | `outbox.lock` の中で、最後の承認の行が `approval_line` と同じで、そのチケットに `started_at` より後の失効の記録が無いときだけコピーを置き換える。置き換えたら、`started_at` より前の失効の記録を消す |
 | `drop_copies` | `domains/tickets/outbox.py` | 新設 | `(store: Store, number: Optional[int] = None) -> None` | 1 件かすべてのコピーを消す |
 | `revoke_copy` | `domains/tickets/outbox.py` | 新設 | `(store: Store, endpoint: str, number: int, status: int) -> None` | `outbox.lock` の中で、そのチケットの失効の記録（状態の番号と今の時刻）を置いてからコピーを消す |
-| `prune` | `domains/tickets/outbox.py` | 新設 | `(store: Store, numbers: Collection[int]) -> None` | 後片付けの時点で、役目を終えた内容・質問・回答・コピーを消す。取り下げと見送りの 1 件の内容を消すときは、先に「片付け済み」の印を持つ行を足す |
+| `prune` | `domains/tickets/outbox.py` | 新設 | `(store: Store, numbers: Collection[int], branches: Collection[str] = ()) -> None` | 後片付けの時点で、役目を終えた内容・質問・回答・コピーを消す。取り下げと見送りの 1 件の内容を消すときは、先に「片付け済み」の印を持つ行を足す |
 | `record_queue` | `domains/tickets/outbox.py` | 新設 | `(main: Path) -> RecordQueue` | 記録の注記の読み取りと積む操作を `core/issue_body.RecordQueue` の形で包む。`rewrite` は `outbox.lock` の中で今の内容を読み、`change` を当て、積むまでを行う |
 
 `enqueue` を 1 つの関数にしたのは、「今の内容を読み、重ね、古い行を置き換え済みにし、追記する」までを 1 回のロックの中で行うためである（設計書の「送信待ちの排他」）。呼び出し側が `latest` と `append_state` を組み合わせると、その間にほかの処理の追記が入る。
@@ -501,6 +501,7 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `Store.open` | `PermissionError` | ディレクトリかファイルが所有者だけのものでない | `private_to_me` | 止める | 保存先と、所有者と権限を直す案内。終了コード 1 | 読まずに止まる。直して打ち直す |
+| `Store.open` | `StoreInWorktree(path)` | `NDF_STATE_HOME`・`XDG_STATE_HOME` で決まる保存先が Git の作業ツリーの中にある | 保存先の実際のパス（`Path.resolve`）から根まで親をたどり、`.git`（ディレクトリかファイル）を持つものがあるか | 何も作らずに止める | 保存先と、作業ツリーの外を指すように環境変数を直す案内。終了コード 1 | 直して打ち直す |
 | `enqueue`・`append_state`・`edit` | `LockTimeout` | `outbox.lock` を `locks.append` の秒まで取れない | `filelock.Timeout` | 止める | 待った秒と保存先。終了コード 1 | 何も足していない。打ち直せる |
 | `edit` | `EditRefused(reason)` | 送信中への `--drop`・置き換え済みや結果不明の保留への `--retry`・旧接続先の保留への `--retry`・許可の表に無い `--field` | 状態と許可の表 | 呼び出し元へ返す | 理由。終了コード 2 | 行は変わらない |
 | `edit` | `EditRefused("pruned")` | 後片付けで内容を消した取り下げ・見送りの 1 件への `--retry` | 最後の行の `pruned` | 呼び出し元へ返す | 「後片付けで送る内容を消した」と、次に取れる操作（積んだ工程のコマンドを打ち直すか `ndf tickets add` で積み直すと、新しい世代として積まれる）。終了コード 2 | 行は変わらない |
@@ -625,6 +626,7 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
+| `Store.open` | 作業ツリーの外の保存先を開く | — | `NDF_STATE_HOME` が worktree の中を指すと、何も作らずに `StoreInWorktree` |
 | `enqueue` | 世代 1 を積む。同じ内容の打ち直しで行が増えない。注記の最終の文を 1 回だけ作り、同じ世代を 2 回読んでも同じ文 | 送信中の上に記録の注記を積むと新しい世代が残る。取り下げと同じ内容は積まない。反映済みの後の 2 回目の完了は積む。片付け済みの取り下げの後は新しい世代を積む | ロックを持った状態で待ち、待ち切れずに何も足さない |
 | `current_record` | 未反映の最大の世代を返す | 古い世代の失敗の行が後から足されても新しい世代を返す。片付け済みの見送りの世代を飛ばし、コピーの記録を返す | 旧接続先で積んだ未反映の世代を、新しい接続先の同じ番号の今の内容にしない |
 | `edit` | `--retry` で失敗・見送り・取り下げを戻す。注記だけが反映された理由つきクローズの `--retry` は、`status_id` だけの新しい世代を積み、注記を送り直さない | 置き換え済みと結果不明の保留を断る。後片付けの後の取り下げへの `--retry` を理由と次の操作つきで断る | 送信中への `--drop`、許可の表に無い `--field`（`is_private`）で行が変わらない |
@@ -862,7 +864,7 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `cleanup_tickets` | `domains/records/cleanup_stage.py` | 新設 | `(main: Path, numbers: Collection[int]) -> None` | 未反映の送信待ちが無いチケットのコピーと、取り下げ・見送りの内容を消す（`outbox.prune`） |
+| `cleanup_tickets` | `domains/records/cleanup_stage.py` | 新設 | `(main: Path, numbers: Collection[int], branches: Collection[str]) -> None` | 未反映の送信待ちが無いチケットのコピーと、取り下げ・見送りの内容を消す（`outbox.prune`）。その作業のブランチを公開先に持つ、残った公開の待ちと質問・回答も消す（これも `outbox.prune` が `publish-pending/` を読んで消す。`cleanup_tickets` は `domains/tickets/publish.py` を読まない） |
 
 ほかのファイルは、読み取りを `body_store`・`read.ensure_copies` に、クローズとコメントを `enqueue` に置き換えるだけで、シグネチャと判定を変えない。`acceptance.py` の `GitHubBodies(...).read_many` は `body_store(...).read_many` にする。クローズとコメントは、理由の注記と状態の変更を 1 件の状態の変更（`notes` つき）として積む（「送信待ちと送る処理」の `prepare` の表）。対象は次のとおりである。
 
@@ -1037,50 +1039,96 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 | `publish_question` | `domains/tickets/publish.py` | 新設 | `(main: Path, pending: str, session: str) -> Question` | 公開の待ちから、公開先のすべてと公開する部分を並べた C5 の質問の文を作り、`approval.write_question`（種類 `publish`）で質問のリクエストに待ちの識別子とハッシュを残す |
 | `publish_request` | `domains/tickets/publish.py` | 新設 | `(main: Path, rid: str, key: str) -> PublishLine` | 公開の待ちから文を作り直し、`approval.verified_answer` で回答と照らす。承認なら `publish.jsonl` に署名つきの行を足す |
 | `publish_check` | `domains/tickets/publish.py` | 新設 | `(main: Path, targets: Sequence[PublishTarget], parts: Mapping[str, str], key: Optional[str]) -> Optional[str]` | 公開先の組と部分のハッシュが、署名の正しい承認の行と一致するかを照らす。キーが無ければ署名を確かめられないので、部分があれば「キーを持つ前景のコマンドで `--run`」を返す |
-| `publish_run` | `domains/tickets/publish.py` | 新設 | `(main: Path, pending: str, key: str) -> None` | キーを持つ前景のコマンドで、公開の待ちを `publish_check` で照らし、保存した入力のとおりに公開する |
+| `publish_run` | `domains/tickets/publish.py` | 新設 | `(main: Path, pending: str, key: str) -> PublishResult` | キーを持つ前景のコマンドで、公開の待ちを待ちのハッシュと承認のハッシュで照らし、URL を求め直して検査し、保存した入力のとおりに公開する。公開中と公開済みの行を `publish.jsonl` に足してから待ちを消す |
 | `check` | `domains/hooks/guards/tickets_publish.py` | 新設 | `(ctx, svc) -> Verdict` | `redmine` のリポジトリで、シェルツールのコマンドが `git push`・`gh pr create`・`gh pr edit`・`gh pr comment` なら、`publish_targets` と部分を求めて `publish_check` を呼び、通らなければ `hold_publish` で待ちを書いて止める |
 
 次のファイルは、参照の文字列を `github_ref` で作る・読むだけである。シグネチャは変えない。
 
 - `requirements_decide.py`・`run_trailer_decide.py`・`acceptance_record.py`・`record_read.py`
 
-**承認は、公開先と公開する内容の組に結び付ける。** `PublishTarget` は、公開先のリポジトリ（`<所有者>/<名前>`）と、公開の種類ごとの宛先を持つ。`push` では送り先の ref 名（`refs/heads/<ブランチ>`）と、その ref が公開先に既にあるか、`pr` では PR の番号か新規、`comment` では PR の番号と、編集ならコメントの ID である。承認の行と照合に使うハッシュは、公開先の組の全体と部分を合わせた値のハッシュである。部分とは、「チケットの要約」の節・送り先の ref 名・PR の題・URL・書き戻す本文のうち、Redmine から得たものである。そのため、あるリポジトリ向けの承認では、別のリポジトリへの公開は通らない。
+**公開の承認では、2 つのハッシュを分けて使う。** 1 つは、質問と回答を止めた 1 回の公開に結び付けるハッシュで、もう 1 つは、後の公開にも使える承認のハッシュである。
+
+| ハッシュ | 何を合わせた値か | 記録する場所 | 使う場面 |
+| --- | --- | --- | --- |
+| 待ちのハッシュ | 待ちの識別子・公開先の組の全体・送り出す予定の入力の全体（push する SHA と ref、PR とコメントの本文の全文） | 質問のリクエスト | `--request` が回答を照らすとき、`--run` が公開の待ちを出す直前 |
+| 承認のハッシュ | 公開先の組の全体と、承認した Redmine から得た部分 | `publish.jsonl` の承認の行（API キーで署名する） | `publish_check` が、後の push・PR の更新・コメントで同じ部分の公開を通すとき |
+
+`--run` は両方を照らす。待ちのハッシュで、公開の待ちが承認を取ったときから書き換わっていないことを確かめる。承認のハッシュで、その公開先と部分に署名つきの承認があることを確かめる。部分のハッシュだけで照らすと、承認の後に本文の Redmine 由来でない部分を書き換えた PR やコメントも出てしまうためである。
+
+**公開先の組は、公開先が同じかどうかだけを表す。** `PublishTarget` は、公開先のリポジトリ（`<所有者>/<名前>`）と、公開の種類ごとの宛先を持つ。`push` では送り先の ref 名（`refs/heads/<ブランチ>`）、`pr` では PR の番号か新規、`comment` では PR の番号と、編集ならコメントの ID である。送り先にその ref が既にあるかは、公開先の組に含めない。最初の push が成功しただけで変わる値なので、含めると、同じリポジトリと ref へコードだけを足す次の push でも、変えていないブランチ名を問い直すことになるためである。ref があるかは、下の「push で照らす部分」で差分の基点を決めるためだけに使う。そのため、あるリポジトリ向けの承認では別のリポジトリへの公開は通らず、同じ公開先への次の公開は、Redmine から得た部分が変わらなければ問い直さない。
 
 **公開先は、公開する処理が実際に使う宛先から、すべて求める。** 呼び出し側が名前で渡した値は使わない。
 
 | 公開の処理 | 公開先のリポジトリと宛先の求め方 |
 | --- | --- |
-| `git push <リモート> [<refspec>…]`（シェルツール・NDF 自身の push） | 送り先のリポジトリは、今の `Git.push_repos`（`git remote get-url --push --all`）で全部を求める。リモートが複数の push URL を持てば、git は同じ refspec を全部へ送るので、送り先ごとに同じ ref の組を公開先に並べる。ref は、refspec が書いてあればそれを読み、無ければ `git push --dry-run --porcelain` の出力から求める。どれかの送り先が GitHub の URL でない（`push_repos` が `None`）ときは、公開先を決められないので止める |
+| `git push <リモート> [<refspec>…]`（シェルツール・NDF 自身の push） | 送り先の URL は、今の `Git.push_urls`（`git remote get-url --push --all`）で全部を求め、URL ごとに今の `adapters/git_remote.push_url` と同じ検査を当てる。GitHub の受ける形でない URL、認証情報を含む URL、git がもう一度読み替える URL（`Git.rewrites_again`）が 1 つでもあれば、公開先を決められないので止める。通った URL からリポジトリ名を読み、送り先ごとに同じ ref の組を公開先に並べる（git は同じ refspec を全部の URL へ送る）。ref は、refspec が書いてあればそれを読み、無ければ `git push --dry-run --porcelain` の出力から求める |
 | `gh pr create`・`edit`・`comment`（シェルツール） | `--repo` があればその値、無ければ `gh` が使う既定のリポジトリ（`gh repo view --json nameWithOwner`） |
 | NDF の GitHub のアダプターの書き込み（`RedmineFiling.post`・`edit`） | 書き込む `GitHub` の `repo`、PR の番号、編集ならコメントの ID |
 
 **push で照らす部分には、送り先の ref 名をいつも含める。** 部分は、送り先の ref 名と、push するコミットの範囲（`<送り先の ref>..<push するコミット>`。送り先に無い ref ではベースブランチから）の差分とコミットメッセージから、`public_text` に当たらない文を抜き出したものである。ref 名は、差分が空でも、既存のコミットから新しいブランチを作って push するときでも照らす。作業の全体のブランチの名前（`<branch_prefix><番号>-<要約>`）の要約は Redmine の題から作るので、`public_text` に当たらず、承認が要る。抜き出した部分が無いとき（送り先の ref 名も含めて Redmine から得たものが無い）だけ、承認なしで通す。
 
-**止めた公開は、そのまま再現できる形で保存する。** 照合が通らないとき、止めた側（hook か NDF 自身の公開の直前）は、公開の待ちを `publish-pending/<待ちの識別子>.json`（状態ディレクトリの `tickets/<所有者>/<リポジトリ>/`、`0600`）に書く。公開の待ちは、公開先の組の全体と、送り出す予定の入力のすべてを持つ。
+**止めた公開は、そのまま再現できる形で保存する。ただし、URL と履歴を書き換える指定は保存しない。** 照合が通らないとき、止めた側（hook か NDF 自身の公開の直前）は、公開の待ちを `publish-pending/<待ちの識別子>.json`（状態ディレクトリの `tickets/<所有者>/<リポジトリ>/`、`0600`）に書く。公開の待ちは、公開先の組の全体と、送り出す予定の入力のすべてを持つ。
 
 | 公開の種類 | 保存する入力 |
 | --- | --- |
-| `push` | 送り先ごとの URL、送るコミットの SHA と送り先の ref 名の組（`<SHA>:<ref>`）、force などの指定 |
+| `push` | リモートの名前、送り先ごとのリポジトリ名（URL は保存しない）、送るコミットの SHA と送り先の ref 名の組（`<SHA>:<ref>`） |
 | `pr` | 題と本文の全文、ベースと head のブランチ、PR の番号（更新のとき） |
-| `comment` | 本文の全文、PR の番号、編集ならコメントの ID |
+| `comment` | 本文の全文、PR の番号、編集ならコメントの ID。投稿する本文の末尾には、待ちの識別子を持つ目印（`<!-- ndf-publish-id: <待ちの識別子> -->`）を付ける |
 
-停止理由には `ndf tickets publish --question <待ちの識別子>` を出す。PR の本文やコメントの本文はまだどこにも投稿されていないが、公開の待ちに全文があるので、利用者は実際に出そうとした文面で承認できる。
+- **URL を保存しない理由**: push の URL は認証情報を含みうる。保存すると、トークンが待ちのファイルに平文で残り、再開のときに git の引数として同じ利用者のほかのプロセスから見える。`--run` は、保存したリモートの名前から URL を求め直し、上の表と同じ検査（認証情報・読み替え・リポジトリ名が保存した名前と同じか）を通った URL だけを `git push` に渡す。検査を通らなければ公開しない。そのため、承認した送り先と、再開した git が実際に接続する送り先は同じである
+- **履歴を書き換える push は保存しない**: 強制 push（`--force`・`--force-with-lease`・`+` で始まる refspec）と ref の削除は、共通原則の C4（戻せない操作）に当たる。C5 の質問が承認するのは公開先と文面だけなので、`--run` では行わない。これらの push を照合で止めたときは、公開の待ちに `rewrite: true` だけを残し、`--run` は断る。C5 の承認を取った後、利用者の会話で元の push を打ち直す（C4 の承認は、その操作の今の規則で取る）
+
+停止理由には `ndf tickets publish --question <待ちの識別子>` を出す。PR の本文やコメントの本文はまだどこにも投稿されていないが、公開の待ちに全文があるので、利用者は実際に出そうとした文面で承認できる。同じ公開先の組への新しい公開の待ちを書くときは、同じ公開先の古い待ちと、その質問・回答を消す（新しい待ちに置き換わり、古い文面はもう出さないため）。
 
 **承認の記録と照合の流れは、接続の承認の質問と同じ部品を使う。**
 
-1. `ndf tickets publish --question <待ちの識別子>` は、公開の待ちから `publish_question` で区分 `ndf-ask:redline:C5` の質問を `gate` で返す。質問の文には、公開先のすべて（送り先のリポジトリと ref の組）と、Redmine から得た部分の全文を示す。質問のリクエストには、待ちの識別子と、公開先の組と入力のハッシュを残す
+1. `ndf tickets publish --question <待ちの識別子>` は、公開の待ちから `publish_question` で区分 `ndf-ask:redline:C5` の質問を `gate` で返す。質問の文には、公開先のすべて（送り先のリポジトリと ref の組）と、Redmine から得た部分の全文を示す。質問のリクエストには、待ちの識別子と待ちのハッシュを残す
 2. 利用者の回答は、`launch-answer` の hook が `answers/<リクエストの識別子>.jsonl` に署名つきで記録する（tickets の質問への回答と同じ。「回答の記録」）
-3. `ndf tickets publish --request <ID>` は `publish_request` で、公開の待ちから文を作り直して回答と照らす。一致すれば `publish.jsonl` に、公開先の組と部分のハッシュ・承認者・時刻・使ったリクエストの識別子を持つ行を、API キーで署名して足す
-4. 公開を打ち直すと、`publish_check` が、公開の待ちと同じ公開先の組と同じ入力から求めたハッシュで承認の行を探す。公開先か入力が変わっていれば一致しないので、もう一度止まる
+3. `ndf tickets publish --request <ID>` は `publish_request` で、公開の待ちから文を作り直し、待ちのハッシュが質問のリクエストと同じかと、回答を照らす。承認なら `publish.jsonl` に、承認のハッシュ・待ちの識別子・承認者・時刻・使ったリクエストの識別子を持つ承認の行を、API キーで署名して足す。見送りなら、承認の行を足さず、公開の待ちとその質問・回答を消す
+4. 公開を打ち直すと、`publish_check` が承認のハッシュで承認の行を探す。公開先か Redmine から得た部分が変わっていれば一致しないので、もう一度止まる
 
-**承認の署名を確かめられるのは、キーを持つプロセスだけである。そのため、キーを持たないプロセスの公開は、キーを持つ前景のコマンドに任せる。** NDF が起動した AI・レーン・前景のコマンドの子は、承認の行の署名を確かめられない。署名を確かめずに承認の行を信じると、キーを読まずに書いた偽の行でも公開が通ってしまう（設計書の「承認とキーで防げる範囲」）。そこで、キーを持たないプロセスで照合が必要な公開（Redmine から得た部分がある公開）は、承認の行があってもその場では出さず、公開の待ちを書いて止まる。停止理由には `ndf tickets publish --run <待ちの識別子>` を出す。キーを持つ前景のコマンドで `--run` を打つと、`publish_check` で署名つきの承認を確かめ、公開の待ちに保存した入力のとおりに公開する（`git push <URL> <SHA>:<ref>` か、GitHub のアダプターでの PR とコメントの書き込み）。承認が無ければ、先に `--question` の手順を案内する。Redmine から得た部分が無い公開（コードの push など）は照合が要らないので、キーを持たないプロセスでもそのまま出せる。キーを持たないプロセスの止まり方と再開の仕方は、送信待ちの「キーを持たないプロセスが結果を待つとき」と同じである（設計書の同じ節）。
+**`--run` は、公開の結果を記録してから公開の待ちを消す。** 公開の結果を `publish.jsonl` に残すのは、同じ承認でどのコミット・PR・コメントを出したかを後からたどるためと、途中で止まった `--run` の打ち直しで 2 回出さないためである。`--run` は次の順で進める。
+
+1. 待ちのハッシュと承認のハッシュを照らす（上の段落）
+2. `publish.jsonl` に「公開中」の行（待ちの識別子・承認の行の番号・公開先の組）を足す
+3. 公開する
+4. 「公開済み」の行（待ちの識別子・承認の行の番号・公開先の組・結果）を足す。結果は、push では送り先ごとの ref と送った SHA、PR では PR の番号と URL、コメントではコメントの ID である
+5. 公開の待ちと、その質問・回答を消す
+
+打ち直した `--run` は、同じ待ちの識別子に「公開中」の行があって「公開済み」の行が無ければ、結果が分からない 1 件として、出す前に既に出ているかを確かめる。
+
+| 公開の種類 | 既に出ているかの確かめ方 | 出ていたとき |
+| --- | --- | --- |
+| `push` | 送り先ごとに `git ls-remote <URL> <ref>` の SHA が送る SHA と同じか | 「公開済み」を足して終える。違う送り先だけを push する |
+| `pr`（新規） | head のブランチの開いた PR があるか | その PR を結果にする |
+| `pr`（更新） | PR の題と本文が保存した文と同じか | 「公開済み」を足して終える |
+| `comment` | PR のコメントに、待ちの識別子の目印を持つものがあるか | そのコメントを結果にし、もう投稿しない |
+
+確かめる読み取りが失敗したときは、出さずに止まり、理由を出す（打ち直せる）。
+
+**承認の署名を確かめられるのは、キーを持つプロセスだけである。そのため、キーを持たないプロセスの公開は、キーを持つ前景のコマンドに任せる。** NDF が起動した AI・レーン・前景のコマンドの子は、承認の行の署名を確かめられない。署名を確かめずに承認の行を信じると、キーを読まずに書いた偽の行でも公開が通ってしまう（設計書の「承認とキーで防げる範囲」）。そこで、キーを持たないプロセスで照合が必要な公開（Redmine から得た部分がある公開）は、承認の行があってもその場では出さず、公開の待ちを書いて止まる。停止理由には `ndf tickets publish --run <待ちの識別子>` を出す。キーを持つ前景のコマンドで `--run` を打つと、上の順で公開する（`git push <検査を通った URL> <SHA>:<ref>` か、GitHub のアダプターでの PR とコメントの書き込み）。承認が無ければ、先に `--question` の手順を案内する。Redmine から得た部分が無い公開（コードの push など）は照合が要らないので、キーを持たないプロセスでもそのまま出せる。キーを持たないプロセスの止まり方と再開の仕方は、送信待ちの「キーを持たないプロセスが結果を待つとき」と同じである（設計書の同じ節）。
+
+**公開の待ちと、公開の質問・回答は、次の時点で消す。**
+
+| 起きたこと | 消すもの | 消すコマンド |
+| --- | --- | --- |
+| `--run` が「公開済み」を足した | その待ち・質問・回答 | `publish --run` |
+| `--request` が見送りの回答を照らした | その待ち・質問・回答 | `publish --request` |
+| 同じ公開先の組へ新しい公開の待ちを書いた | 古い待ちと、その質問・回答 | 新しい待ちを書いた hook か NDF の処理（`hold_publish`） |
+| 承認の行を足した | 質問と回答（待ちは `--run` か打ち直しの公開まで残す） | `publish --request` |
+| 同じ公開先の組への打ち直しの公開が照合を通って出た | その公開先の待ち | 公開を通した hook か NDF の処理 |
+| 作業の後片付け | その作業のブランチを公開先に持つ、残った待ちと質問・回答のすべて | 後片付け（`domains/records/cleanup_stage.py` の `cleanup_tickets`） |
 
 - `publish_check`
   - 副作用: `publish.jsonl` の読み取り
 - `publish_request`
   - 副作用: `publish.jsonl` への追記（`approvals.lock` の中）、使った質問と回答の削除
 - `publish_run`
-  - 副作用: git の push か GitHub への書き込み、公開を終えた待ちのファイルの削除
+  - 事前条件: 公開の待ちに `rewrite: true` が無い（強制 push と ref の削除は行わない）
+  - 事後条件: 同じ待ちの識別子で何度打っても、push・PR・コメントは 1 回だけ出る
+  - 副作用: git の push か GitHub への書き込み、`publish.jsonl` への公開中と公開済みの行の追記、公開を終えた待ちと質問・回答の削除
+- `hold_publish`
+  - 副作用: `publish-pending/` への書き込み、同じ公開先の組の古い待ちと質問・回答の削除
 
 ### 異常系の処理
 
@@ -1089,7 +1137,11 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 | `closing_commits`・`ticket_ref_hits` | 当たりがある | `#<番号>` だけの参照 | 正規表現 | 止める（今の closing keywords と同じ） | 当たった語とコミット | 直して打ち直す |
 | `publish_check` | 変わった部分がある・承認が無い・公開先が違う | C5 の承認の前か後に部分が変わった、承認と別のリポジトリへ出そうとした、push 先の 1 つだけを承認した | ハッシュの比較 | 止めて公開の待ちを書く | 公開先・変わった部分と `ndf tickets publish --question <待ちの識別子>` | 承認の後に打ち直す |
 | `publish_check` | 署名を確かめられない | キーを持たないプロセスの、Redmine から得た部分がある公開 | キーの有無 | 止めて公開の待ちを書く | `ndf tickets publish --run <待ちの識別子>` をキーを持つ会話で打つ案内 | 前景のコマンドが公開する |
-| `publish_run` | 入力が今と違う | 待ちを書いた後に送るコミットが消えた・PR が閉じた | 公開の直前の確かめ | 止める | 理由と、公開をやり直す案内 | 待ちを消してやり直す |
+| `publish_run` | 入力が今と違う | 待ちを書いた後に送るコミットが消えた・PR が閉じた・待ちのハッシュが質問のリクエストと違う | 公開の直前の確かめ | 止める | 理由と、公開をやり直す案内 | 待ちを消してやり直す |
+| `publish_run` | 送り先の URL を使えない | 求め直した URL が認証情報を含む・git が読み替える・リポジトリ名が保存した名前と違う | `git_remote.push_url` と同じ検査 | 止める（公開しない） | 理由と、認証情報の無い URL を `git remote set-url --push` で設定する案内 | 直して打ち直す |
+| `publish_run` | 履歴を書き換える push | 待ちに `rewrite: true` がある | 待ちの読み取り | 断る | 強制 push と削除は `--run` で行わず、利用者の会話で打ち直す案内 | C5 の承認の後に元の push を打ち直す |
+| `publish_run` | 既に出ているかを確かめられない | 前の `--run` が公開中で止まり、確かめの読み取りが失敗した | 公開中の行と確かめの読み取り | 止める（出さない） | 理由 | 打ち直せる |
+| `hold_publish` | 保存しない | push の URL が認証情報を含む・読み替えられる | `git_remote.push_url` と同じ検査 | 待ちを書かずに止める | 理由と、URL を直す案内 | 直して打ち直す |
 | `publish_request` | `ApprovalRefused(reason)` | 回答が無い・見送り・署名の誤り・文のハッシュの不一致（回答の後に部分か公開先が変わった） | 照合 | 止める | 理由と、問い直す案内 | 承認の行は足さない |
 | `tickets_publish.check` | 公開先を求められない | リモートの URL が GitHub でない・`gh` の既定のリポジトリが無い | `git remote get-url`・`gh repo view` | 止める（公開先の分からない公開を通さない） | 理由と、`--repo` かリモートを指定する案内 | 指定して打ち直す |
 
@@ -1109,7 +1161,10 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 | `ticket_ref_hits` | `redmine#123` だけなら空 | 本文とコミットが正しく題だけに `#123` | 題の `#123` で止まる |
 | `publish_check` | 承認した公開先と文面のままなら `None` | 承認の後に「チケットの要約」の節を変えると止まる。差分の無い新しいブランチの push でも、要約を含むブランチ名で止まる | 承認の前の push で止まる。リポジトリ A 向けの承認で、リポジトリ B のリモートへの push が止まる。push URL を 2 つ持つリモートで 1 つ目だけの承認では止まる。キーが無いと、承認の行があっても `--run` を返す |
 | `publish_request` | 公開の待ちから作った質問への回答で承認の行を足し、打ち直した push が通る | 未投稿の PR の本文とコメントの本文の全文が質問に出る | 回答の後に push 先のリモートを変えると承認にならない |
-| `publish_run` | 承認のある待ちを、保存した SHA と ref のとおりに push する | — | 承認の無い待ちでは公開しない |
+| `publish_run` | 承認のある待ちを、保存した SHA と ref のとおりに push し、公開済みの行に SHA を残してから待ちを消す | 公開中で止めた後の打ち直しで、目印のあるコメントを見つけて 2 回目を投稿しない。push 済みの ref は送り直さない | 承認の無い待ち、承認の後に本文を書き換えた待ち、認証情報を含む URL・読み替えられる URL・強制 push の待ちでは公開しない |
+| `hold_publish` | 公開先と入力を保存し、URL とトークンを保存しない | 同じ公開先への新しい待ちで古い待ちと質問が消える | 認証情報を含む push URL では待ちを書かない |
+| `publish_check`（同じ公開先） | 承認した ref へコードだけを足す 2 回目の push は問い直さない | — | — |
+| `publish_request`（見送り） | — | — | 見送りで待ち・質問・回答が消え、承認の行は足されない |
 | `tickets_publish.check` | `redmine#<番号>` だけの PR の本文は通す | `github` のリポジトリでは何もしない | Redmine の URL を含む `gh pr comment` を承認の前に止める |
 
 ## ブランチの判定と作業場所の用意（`progress/model.py`・`units_guard.py`・`domains/worktree/`・`domains/release/process_pulls.py`）
