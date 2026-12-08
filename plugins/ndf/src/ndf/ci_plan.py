@@ -318,10 +318,10 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
     if pull.base_ref != strategy.production:
         return Plan(), None
     method, commit = strategy.merge_method, strategy.merge_commit
+    if bound and method in (merge_method.QUEUE, merge_method.DIRECT) and _lacks_approval(args):
+        return Plan(), _refused(pull, _NEEDS_APPROVAL)  # 規則の内容によらず断るので、規則を読む前に止める
     if bound and method == merge_method.QUEUE:
         return _queue_plan(args, hub, pull, pair, commit)
-    if bound and method == merge_method.DIRECT and (args.presentation is None or args.approval is None):
-        return Plan(), _refused(pull, _NEEDS_APPROVAL)  # 規則の内容によらず断るので、規則を読む前に止める
     facts = hub.method_rules(pull.base_ref, pair.strict_protected, pair.protected)
     if facts is None:
         return Plan(), _refused(pull, f"マージ先 {pull.base_ref} の規則を読めない（merge.method を確かめずにマージしない）")
@@ -340,10 +340,15 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
 _NEEDS_APPROVAL = "承認に結び付けるには --presentation と --approval も必要（--approved-config だけではマージしない）"
 
 
+def _lacks_approval(args: argparse.Namespace) -> bool:
+    """承認に結び付けるための `--presentation` か `--approval` が無い。"""
+    return args.presentation is None or args.approval is None
+
+
 def _plain_plan(args: argparse.Namespace, pull: Pull, plan: Plan, facts: MethodFacts) -> tuple[Plan, Optional[dict]]:
     """承認に結び付いた通常のマージの送り方 `plan`。承認の値が足りない・`direct` なのに規則が最新化を求める・`--require-method` の
     方式が設定の `merge.commit` と違うなら、記録を書く前に `refused`。"""
-    if args.presentation is None or args.approval is None:
+    if _lacks_approval(args):
         return Plan(), _refused(pull, _NEEDS_APPROVAL)
     if plan.method == merge_method.DIRECT and facts.up_to_date:
         return Plan(), _refused(pull, f"merge.method が direct で、{github_guard.STRICT_GUIDE}")
@@ -367,9 +372,7 @@ def _queue_plan(
 
     キューの検査が照らせる構成（`merge_method.CHECKED`）でなければ、キューへ入れずに止めず、NDF だけで照らす経路（`SELF`）で入れる（#5099）。
 
-    `--presentation` か `--approval` が無い呼び出しは、承認に結び付けられず、承認を読めないので、規則を読む前に止める（#5099）。"""
-    if args.presentation is None or args.approval is None:
-        return Plan(), _refused(pull, _NEEDS_APPROVAL)
+    `--presentation` か `--approval` が無い呼び出しは、呼び出し元の `method_check` が規則を読む前に止める（#5099）。"""
     try:
         rules = hub.branch_rules(pull.base_ref)
     except github_mod.GitHubError:  # 読めない規則ではキューへ入れずに止める
