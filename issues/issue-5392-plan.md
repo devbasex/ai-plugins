@@ -21,7 +21,8 @@
 | `plugins/ndf/contracts/domains/ndf-files.json` | 確認の記録・詳細のファイル・bundle の名前の行を足す |
 | `plugins/ndf/src/ndf/progress/stages.py` | `reading_flags` が、設計のレビューが読んだ head を `--reviewed` に渡す（決定 4） |
 | `plugins/ndf/src/ndf/progress/folding.py` | `reading_args` が `reading_flags` に済んだステップの結果を渡す |
-| `plugins/ndf/src/ndf/domains/worktree/merged.py` | `_held_bundles`・`_drop_delivered`・`_drop_stale_records` を新設し、`after_merge` がマージ先に届いた bundle と、作業場所の無い詳細のファイル・bundle の無い確認の記録を消す |
+| `plugins/ndf/src/ndf/domains/worktree/merged.py` | `_held_bundles`・`_drop_delivered`・`_drop_stale_records`・`discard_held` を新設し、`after_merge` がマージ先に届いた bundle と、作業場所の無い詳細のファイル・bundle の無い確認の記録を消す |
+| `plugins/ndf/src/ndf/domains/worktree/cli.py`・`plugins/ndf/skills/merged/SKILL.md` | `ndf worktree merged` に、利用者が捨ててよいと答えた届いていない直しを PR の番号と確認の id で消す引数 `--discard-held` を足し、conductor が問う手順を Skill に足す（決定 4） |
 | `plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`（新設）・`plugins/ndf/tests/progress/test_reading_hold_retry.py`（新設）・`plugins/ndf/tests/domains/worktree/test_worktree_merged.py` | 設計書のテスト設計の各行のテスト。設計書の表の「`plugins/ndf/tests/progress/` の工程の入口から `retry` を確かめるテスト」は `test_reading_hold_retry.py` に置く。`test_worktree_merged.py` は設計書の表に無いファイルで、足す理由は Task 7 にある |
 
 見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'`）。
@@ -74,10 +75,10 @@
 
 ### Task 7: 再レビューの解消を `--reviewed` で受け、役目を終えた記録と bundle を消す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/stages.py`・`plugins/ndf/src/ndf/progress/folding.py`・`plugins/ndf/src/ndf/domains/docrebuild/gate.py`・`plugins/ndf/src/ndf/domains/worktree/merged.py`・`plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`・`plugins/ndf/tests/progress/test_reading_hold_retry.py`・`plugins/ndf/tests/domains/worktree/test_worktree_merged.py`
-- **変更内容:** 詳細設計の「再レビューの解消と消す時点」のとおりにする。次の `design-reading` の起動が、設計のレビューが読んだ head を `--reviewed` に持ち、行を `review_resolved` にする。確認の記録は、bundle も詳細のファイルも無いときだけ消し、どちらかがあれば残す（push の後の bundle は PR のマージまで残るので、ふつうは後片付けまで残る）。スプリントの後片付けが、bundle を消す。後片付けが自動で消すのは、記録の PR がマージ済みで、後片付けの時点で取得したマージ先のブランチが bundle のコミットを含むときだけである。PR の head のブランチに届いただけでは自動で消さない（PR のブランチは書き換えや削除ができ、未マージの直しを復元する唯一のコピーを失うため）。届いていない bundle は自動では消さず、結果（`kept`）に PR の番号と確認の id を載せる。結果を受けた conductor が利用者にその直しを捨ててよいかを問い、捨ててよいと答えたときだけ、その bundle と確認の記録を消す（設計書の決定 4 の後片付けの箇条と、詳細設計の `_drop_delivered` の異常系の「届いていない bundle」の行）。作業場所を消した後に、作業場所の無い詳細のファイルと bundle の無い確認の記録を消す（決定 4）。後片付けのテストは、`after_merge` の既存のテストのファイル `test_worktree_merged.py` に足す（承認資料のコピーの片付けのテストが同じファイルにあるため）
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/stages.py`・`plugins/ndf/src/ndf/progress/folding.py`・`plugins/ndf/src/ndf/domains/docrebuild/gate.py`・`plugins/ndf/src/ndf/domains/worktree/merged.py`・`plugins/ndf/src/ndf/domains/worktree/cli.py`・`plugins/ndf/skills/merged/SKILL.md`・`plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`・`plugins/ndf/tests/progress/test_reading_hold_retry.py`・`plugins/ndf/tests/domains/worktree/test_worktree_merged.py`
+- **変更内容:** 詳細設計の「再レビューの解消と消す時点」のとおりにする。次の `design-reading` の起動が、設計のレビューが読んだ head を `--reviewed` に持ち、行を `review_resolved` にする。確認の記録は、bundle も詳細のファイルも無いときだけ消し、どちらかがあれば残す（push の後の bundle は PR のマージまで残るので、ふつうは後片付けまで残る）。スプリントの後片付けが、bundle を消す。後片付けが自動で消すのは、記録の PR がマージ済みで、後片付けの時点で取得したマージ先のブランチが bundle のコミットを含むときだけである。PR の head のブランチに届いただけでは自動で消さない（PR のブランチは書き換えや削除ができ、未マージの直しを復元する唯一のコピーを失うため）。届いていない bundle は自動では消さず、結果の `items`（`kind` が `held_fix`・`result` が `kept`）に PR の番号と確認の id を載せる。結果を受けた conductor が利用者にその直しを捨ててよいかを問い、捨ててよいと答えたときだけ、`ndf worktree merged --discard-held <PR 番号>:<確認の id>` でその bundle と確認の記録を消す。入口の `discard_held` と CLI の引数を足し、conductor の手順を `merged` の Skill に足す（詳細設計の「届いていない直しを捨てる手順」）。作業場所を消した後に、作業場所の無い詳細のファイルと bundle の無い確認の記録を消す（決定 4）。後片付けのテストは、`after_merge` の既存のテストのファイル `test_worktree_merged.py` に足す（承認資料のコピーの片付けのテストが同じファイルにあるため）
 - **満たす受け入れ条件:** 5392:3
-- **進め方:** 失敗するテスト（設計書のテスト設計の 3 の次の起動が `--reviewed <コミット>` を持ち、欠けていた確かめの記録が埋まること、決定 4 の各時点）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（設計書のテスト設計の 3 の次の起動が `--reviewed <コミット>` を持ち、欠けていた確かめの記録が埋まること、決定 4 の各時点。届いていない bundle は後片付けで `kept` に載り、`--discard-held` で指定した PR の番号と確認の id の bundle と記録だけが消え、打たなければ残ること）→ 通す最小の実装 → 整理
 
 ## レビューの単位
 

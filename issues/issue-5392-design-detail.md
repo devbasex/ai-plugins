@@ -22,7 +22,7 @@ plugins/ndf/
     │   │   ├── gate.py                             … 流れ（欠けの後の保存・やり直しの手順）
     │   │   └── held_fix.py*                        … 確認の記録・公開前の検査・コミット・bundle・取り込み
     │   ├── records/reading.py                      … 再レビュー待ちの行の選び方
-    │   └── worktree/merged.py                      … 後片付けで届いた bundle と、作業場所の無い詳細のファイル・確認の記録を消す
+    │   └── worktree/merged.py・cli.py              … 後片付けで届いた bundle と、作業場所の無い詳細のファイル・確認の記録を消す。承認を得た届いていない直しを --discard-held で消す
     └── progress/
         ├── stages.py                               … --reviewed に設計のレビューが読んだ head を渡す
         └── folding.py                              … reading_args が済んだステップの結果を渡す
@@ -41,7 +41,9 @@ plugins/ndf/
 | `plugins/ndf/contracts/domains/ndf-files.json` | 変更 | NDF が書くファイルの表 | 無し | 表 | 確認の記録・詳細のファイル・bundle の行（新設） |
 | `plugins/ndf/src/ndf/progress/stages.py` | 変更 | 工程の定義と読み手役の引数 | 無し | モジュール `stages` | `reading_flags`（変更） |
 | `plugins/ndf/src/ndf/progress/folding.py` | 変更 | 工程の記録の畳み込み | `stages` | モジュール `folding` | `reading_args`（変更） |
-| `plugins/ndf/src/ndf/domains/worktree/merged.py` | 変更 | マージの後の片付け | `facts`（表） | モジュール `merged` | `_held_bundles`・`_drop_delivered`（新設）、`after_merge`（変更） |
+| `plugins/ndf/src/ndf/domains/worktree/merged.py` | 変更 | マージの後の片付け | `facts`（表） | モジュール `merged` | `_held_bundles`・`_drop_delivered`・`_drop_stale_records`・`discard_held`（新設）、`after_merge`（変更） |
+| `plugins/ndf/src/ndf/domains/worktree/cli.py` | 変更 | `ndf worktree merged` の引数 | `merged` | 無し | `--discard-held`（新設の引数） |
+| `plugins/ndf/skills/merged/SKILL.md` | 変更 | 後片付けの結果を受けた conductor の手順 | 無し | 無し | 届いていない直しを捨ててよいかを問う手順 |
 
 ## 確認の記録と詳細のファイル
 
@@ -346,8 +348,10 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `reading_args` | `progress/folding.py` | 変更 | 変えない | `reading_flags` に `prog.done` を渡す |
 | `open_review_again` | `gate.py` | 変更 | 変えない | `--reviewed` の head が PR の今の head と同じで、行のコミットを含むときに `review_resolved` を書き、詳細のファイルも bundle も無ければ、行が持つ保存先の確認の記録を消す。`--reviewed` が無ければ、レビューが読んだ head が分からないので解消せず、直したバージョンのレビューへ戻す結果を返し直す。詳細のファイルがあるときに記録を消す時点は、設計書の決定 4 の表のとおりである。行が無いまま詳細のファイルも無い回は、`_resume_fix` の「どれにも当たらない」の行が消す（上の「やり直しでの取り込み」の分岐の表） |
 | `_held_bundles` | `worktree/merged.py` | 新設 | `_held_bundles(main_dir: Path, repo: str) -> dict[int, list[Path]]` | 作業の保存先の下の確認の記録を表の名前の形で探し、PR の番号ごとに bundle と記録のパスを返す |
-| `_drop_delivered` | `worktree/merged.py` | 新設 | `_drop_delivered(main: Git, held: Mapping[int, list[Path]], pulls: Mapping[int, Optional[Pull]], rec: Record) -> None` | マージ済みの PR だけについて、今のマージ先をその場で取得し、取得した SHA が bundle のコミットを含めば消す。開いている・マージせずに閉じた PR、含まない、確かめられないときは消さず、片付けの結果（`rec`）の `kept` に PR の番号と確認の id を載せる |
+| `_drop_delivered` | `worktree/merged.py` | 新設 | `_drop_delivered(main: Git, held: Mapping[int, list[Path]], pulls: Mapping[int, Optional[Pull]], rec: Record) -> None` | マージ済みの PR だけについて、今のマージ先をその場で取得し、取得した SHA が bundle のコミットを含めば消す。開いている・マージせずに閉じた PR、含まない、確かめられないときは消さず、片付けの結果（`rec`）の `items`（`kind` が `held_fix`・`result` が `kept`） に PR の番号と確認の id を載せる |
 | `_drop_stale_records` | `worktree/merged.py` | 新設 | `_drop_stale_records(held: Mapping[int, list[Path]], rec: Record) -> None` | 作業場所を消した後に呼ぶ。記録の `worktree` が無い確認の記録について、同じ保存先の詳細のファイルを消し、同じ確認の id の bundle が無ければ記録も消す。bundle があれば、記録は `_drop_delivered` に任せる |
+| `discard_held` | `worktree/merged.py` | 新設 | `discard_held(main_dir: Path, repo: str, pr: int, check: str) -> Record` | 利用者が捨ててよいと答えた、届いていない直しを 1 件だけ消す。PR の番号と確認の id で `_held_bundles` から bundle と確認の記録を引き、記録の PR の番号と確認の id が引数と一致するものだけを消す。見つからない・一致しないときは何も消さずに理由を返す。消す前に `_drop_delivered` と同じ確かめをし直さない（届いていないものを、承認を得て捨てる操作のため） |
+| `ndf worktree merged --discard-held` | `worktree/cli.py` | 変更 | 引数 `--discard-held <PR 番号>:<確認の id>` を足す（繰り返し可）。PR 番号の位置引数と同時には使わない | conductor が利用者の承認を得た後に打つ入口。`discard_held` を呼び、消したものと消さなかったものを結果の `items`（`kind` は `held_fix`）に載せる |
 | `after_merge` | `worktree/merged.py` | 変更 | 変えない | 作業場所を消した後に `_drop_stale_records` を呼ぶ。`_material_copies` の隣で `_held_bundles` を呼び、承認資料のコピーの PR の番号と bundle の PR の番号をまとめて、既存の 1 回の `hub.pulls(numbers, spare=...)` の `spare` に渡す。その結果を `_drop_closed_copies` と `_drop_delivered` の両方に渡す |
 
 `_drop_delivered` は、公開済みのコピーが残ると言える git ref だけを、bundle を消す根拠にする。根拠にするのは、マージ済みの PR の今のマージ先のブランチだけである。マージ先（`main` など）は履歴を書き換えない（設計書の決定 1 の手順 4 で bundle の前提に選んだ理由と同じ）。PR の head のブランチは、force push や削除で書き換えられる。確かめた後に設計 PR のブランチから直しが外れると、古い先頭を根拠に最後の復旧用のコピーを消すことになる。そのため、開いている PR とマージせずに閉じた PR の bundle は、head のブランチが含んでいても消さない。
@@ -362,17 +366,25 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 
 bundle の PR の番号を `spare` に足すのは、今の `after_merge` が、引数で明示した PR と承認資料のコピーのある PR だけを照会するためである。足さないと、明示されず承認資料のコピーも無い PR の bundle は、マージ済みでも状態を読めず、以後の片付けで回収されない。照会は今と同じ 1 回のままで、番号が増えるだけである。
 
-後片付けの場所は、マージの後の片付け（`ndf merged`。[merged.py](../plugins/ndf/src/ndf/domains/worktree/merged.py) の `after_merge`）にした。スプリントの作業場所を消す処理はここにある。承認資料のコピーを PR ごとに消す前例（`_material_copies`・`_drop_closed_copies`）も、同じ関数の中にある。設計書の「未確認のまま残ること」の「後片付けの工程の処理の場所」は、この場所に決めた。
+届いていない直しを捨てる手順は次のとおりである。データの削除は共通原則の C4 で人の承認が必要なので、後片付けは自動では消さず、conductor が利用者の答えを受けてから、別の起動で対象を 1 件ずつ消す。
+
+1. `ndf worktree merged` の結果の `items` のうち、`kind` が `held_fix`・`result` が `kept` のものを、conductor が読む。各項目は PR の番号と確認の id を持つ
+2. conductor は、PR の番号・確認の id・届いていない理由を示し、その直しを捨ててよいかを、`development-workflow` の `references/asking.md` のレッドラインの手順（区分 `ndf-ask:redline:C4`）で利用者に問う
+3. 捨ててよいと答えた項目だけ、`ndf worktree merged --discard-held <PR 番号>:<確認の id>` を打つ。答えが無いか、残すと答えた項目は打たない。残した項目は、次の後片付けで再び `kept` に載る
+
+この手順は `merged` の Skill（`plugins/ndf/skills/merged/SKILL.md`）の、後片付けの結果の扱いに足す。
+
+後片付けの場所は、マージの後の片付け（`ndf worktree merged`。[merged.py](../plugins/ndf/src/ndf/domains/worktree/merged.py) の `after_merge`）にした。スプリントの作業場所を消す処理はここにある。承認資料のコピーを PR ごとに消す前例（`_material_copies`・`_drop_closed_copies`）も、同じ関数の中にある。設計書の「未確認のまま残ること」の「後片付けの工程の処理の場所」は、この場所に決めた。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `reading_flags` | 設計のレビューの結果に `outputs.reviewed.head` が無い | 古い結果 | `isinstance` の確かめ | `--reviewed` を渡さない。`open_review_again` は解消せず、直したバージョンのレビューへ戻す結果を返し直す | 無し | 再レビューが読んだ head を記録してから解消する |
-| `_drop_delivered` | PR を読めない | GitHub の失敗 | `pulls` に無い | 消さずに残す | 片付けの結果（`rec`）の `kept` | 次の片付けで再び確かめる |
-| `_drop_delivered` | マージ先を取得できない | 通信の失敗 | `git fetch` の終了コード | 消さずに残す | 片付けの結果（`rec`）の `kept` | 次の片付けで再び確かめる |
-| `_drop_delivered` | PR がマージされていない | 開いている・マージせずに閉じた | `pulls` の状態 | 書き換えられる git ref しか根拠が無いので消さずに残す | 片付けの結果（`rec`）の `kept` | マージの後の片付けで確かめる。閉じた PR は、下の「届いていない bundle」と同じく利用者に問う |
-| `_drop_delivered` | 届いていない bundle | 直しがまだ PR に無い | `git merge-base --is-ancestor` | 消さずに残し、記録に PR の番号と確認の id を載せる（データの削除は人の承認が必要である。共通原則の C4） | 片付けの結果 | conductor が利用者に問い、利用者が捨ててよいと答えたときだけ消す |
+| `_drop_delivered` | PR を読めない | GitHub の失敗 | `pulls` に無い | 消さずに残す | 片付けの結果（`rec`）の `items`（`kind` が `held_fix`・`result` が `kept`） | 次の片付けで再び確かめる |
+| `_drop_delivered` | マージ先を取得できない | 通信の失敗 | `git fetch` の終了コード | 消さずに残す | 片付けの結果（`rec`）の `items`（`kind` が `held_fix`・`result` が `kept`） | 次の片付けで再び確かめる |
+| `_drop_delivered` | PR がマージされていない | 開いている・マージせずに閉じた | `pulls` の状態 | 書き換えられる git ref しか根拠が無いので消さずに残す | 片付けの結果（`rec`）の `items`（`kind` が `held_fix`・`result` が `kept`） | マージの後の片付けで確かめる。閉じた PR は、下の「届いていない bundle」と同じく利用者に問う |
+| `_drop_delivered` | 届いていない bundle | 直しがまだ PR に無い | `git merge-base --is-ancestor` | 消さずに残し、記録に PR の番号と確認の id を載せる（データの削除は人の承認が必要である。共通原則の C4） | 片付けの結果 | conductor が利用者に問い、利用者が捨ててよいと答えたときだけ、`ndf worktree merged --discard-held <PR 番号>:<確認の id>` で消す。問い方と入口は下の「届いていない直しを捨てる手順」 |
 
 ### 内部のデータと定数
 
@@ -400,4 +412,5 @@ bundle の PR の番号を `spare` に足すのは、今の `after_merge` が、
 | `open_review_again` の解消 | `review_resolved` の後、bundle も詳細のファイルも無ければ確認の記録が消える。巻き戻しで `--state-dir` が変わっても、行が持つ保存先の記録を見つける | bundle か詳細のファイルが残っていれば、`review_resolved` の後も確認の記録が残る（push の後の bundle は PR のマージまで残る）。`open_review_again` が `outputs.review_again`（直したバージョンのレビューへ戻す結果）を返した時点では、まだ消えない | `--reviewed` が行のコミットを含まなければ解消しない |
 | `drop` の時点 | すべての宛先が行のコミットを含んでも bundle は消えない（止まる時点の push と `retry` の両方）。`review_resolved` の後も bundle があれば確認の記録は残る | 決定 1 の手順 4 と 5 の間で止まった回は記録を消さずに補完へ進む。範囲の外の変更が無く、コミットの前に止まった後に利用者が直しを捨てた回は、次の確認の `_resume_fix` が「どれにも当たらない」に当たった時点で記録が消える | PR の番号の違う 3 種のファイルを消さない |
 | `_drop_delivered` | マージ済みで、取得した今のマージ先が含む bundle と記録を消す。`git fetch` は 1 回。明示した PR にも承認資料のコピーにも無い PR の bundle も、`spare` で照会されて消える | 開いている PR の head のブランチが bundle のコミットを含んでいても消さない | 届いていない bundle を消さず、結果に PR の番号と確認の id を載せる。手元のリモート追跡の git ref だけが bundle のコミットを含み、取得したマージ先が含まないときは消さない |
+| `discard_held` | 指定した PR の番号と確認の id の bundle と確認の記録だけが消える | 同じ PR のほかの確認の id の bundle は残る | 指定と一致する記録が無ければ何も消さず、理由を返す |
 | `_drop_stale_records` | 作業場所を消した後、bundle の無い確認の記録と詳細のファイルが消える（公開前の検査で保留した回を含む） | 作業場所が残っている記録は消さない | bundle のある記録は消さない |
