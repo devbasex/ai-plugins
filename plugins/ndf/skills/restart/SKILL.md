@@ -100,9 +100,19 @@ Pull Request から次のセッションが読み直す。
 
 ## 旧い形の文書の移行
 
-再開した作業場所に旧い形の Issue の文書（`issues/issue-<番号>-…`）があれば、工程を進める前に移す。工程は旧い形を読まない。
-ステートマシンで回す作業では、`ndf progress next`・`work` が移行の計画を見て、打つコマンドを `next` に返す。それを打ってから
-`next` をもう一度打つ。手で再開するときは次を打つ。追跡しているファイルは worktree で移る（メインディレクトリでは動かさない）。
+再開した作業場所に旧い形の Issue の文書（`issues/issue-<番号>-…`）があれば、新しい形へ移す。工程は旧い形を読まないためである。
+**工程を止めるのは、今回の工程が読む文書（このスプリントの Issue の文書）を移せないか、その移行が人の承認を待つときだけである。**
+ほかの Issue の文書の承認待ちでは止めず、承認の依頼と、返された工程を並行して進める。
+
+ステートマシンで回す作業では、`ndf progress next`・`work` が移行の計画を見て、次のどれかを返す。
+
+| `next` の結果 | すること |
+| --- | --- |
+| `next` に `migrate` のコマンド | それを打ってから `next` をもう一度打つ |
+| `stopped`（`needs_human`）で、今回の工程が読む文書が承認待ちか移せない | 工程を止める。承認待ちは下の「人に聞いて移す」をし、移せないものは理由を解いてから `next` を打ち直す |
+| 工程のコマンドと、`warnings` にほかの Issue の文書の承認待ち（`propose` のコマンド付き） | 返された工程を進める。並行して、`warnings` の `propose` で下の「人に聞いて移す」をする |
+
+手で再開するときは次を打つ。追跡しているファイルは worktree で移る（メインディレクトリでは動かさない）。
 
 ```bash
 ndf records issues migrate --root <作業場所> --dry-run   # 移すファイル（moved）と残すファイル（left と reason）を見る
@@ -116,8 +126,16 @@ ndf records issues migrate --root <作業場所>             # 移す。もう�
 | `settings_unapproved` | `--operation settings` で下の「人に聞いて移す」をしてから、`--with-settings` を付けて打つ |
 | ほか（`undetermined`・`conflict` など） | 移せないので残して報告する。番号が複数ある要求仕様書は [in-progress-work.md](../requirements-design/references/in-progress-work.md) で書き直す |
 
-**人に聞いて移す。** `propose` で一覧を保存し、結果の `items` の行と、識別子（`metrics.list`）・SHA-256（`metrics.sha256`）を
-添えて利用者に聞く。**利用者の回答を受けてから** `answer` で記録し、承認されたら `migrate` を打つ。回答が無いまま `answer` を打たない。
+**人に聞いて移す。** 承認する人が、何を許可するのかを読んで判断できる質問にする。`propose` で一覧を保存し、結果の `items` から
+次の内容を書いて利用者に聞く。
+
+1. 作業場所（`--root` に渡したパス）
+2. ファイルごとの移動元（`path`）・移動先（`target`）・リンクの変更（`changes` の変更前と変更後の行）
+3. 用語集の設定を変更するとき（`--operation settings`）は、設定ファイル（`.ndf/glossary.json`）の対象パスの変更前と変更後（`changes`）
+4. その変更を承認するか。一覧の識別子（`metrics.list`）と SHA-256（`metrics.sha256`）を添える
+
+識別子とハッシュ値だけを示して聞かない。**利用者の回答を受けてから** `answer` で記録し、承認されたら `migrate` を打つ。
+回答が無いまま `answer` を打たない。
 
 ```bash
 ndf records issues propose --operation migrate --root <作業場所> --machine <ステートマシンの ID> --path <パス>

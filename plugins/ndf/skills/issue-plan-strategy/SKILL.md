@@ -59,8 +59,10 @@ allowed-tools:
 最初に **既に plan ファイルが存在するか** で判定する。skill 内で `Glob` を使うのが第一選択 (例: `Glob('issues/*PLAN42*')`)。shell で確認する場合は:
 
 ```bash
-# Issue の番号がある plan は issues/<番号の並び>/plan.md (123 は実値に置換)
-find issues/ -path '*123*/plan.md'
+# Issue の番号がある plan は issues/<番号の並び>/plan.md (123 は実値に置換)。
+# issues/ の直下で、名前が番号を - でつないだだけのディレクトリのうち、123 と完全に一致する番号を含むものだけを拾う
+# (issues/1234/ や issues/9123/、番号で始まらない補助ディレクトリは拾わない)
+find issues -mindepth 2 -maxdepth 2 -name plan.md | grep -E '^issues/([0-9]+-)*123(-[0-9]+)*/plan\.md$'
 # 番号を持たない plan は issues/ の直下 (PLAN42 / feature-name 部分は実値に置換)
 find issues/ -maxdepth 1 -iname '*PLAN42*' -o -iname '*feature-name*'
 ```

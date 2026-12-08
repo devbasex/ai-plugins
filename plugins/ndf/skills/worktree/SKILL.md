@@ -118,11 +118,16 @@ main_dir=$(dirname "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)")   # �
    ```
 
 2. その Skill を起動して作成を任せる
-3. 戻ってきたら作られた worktree で依存の用意（[依存の用意](#依存の用意)）を打ち、手順 3 へ進む
+3. 戻ってきたら、外部 Skill が作った worktree の実際のパスを受け取る。受け取れなければ `git -C "$main_dir" worktree list` で
+   作ったブランチの行から読む。以降の `<ブランチ名>` の worktree のパスには、この値を使う
+4. そのパスで依存の用意（[依存の用意](#依存の用意)）を打つ
 
    ```bash
    ndf worktree deps "<作られた worktree のパス>"
    ```
+
+5. 2-4（要求仕様書を移す）と 2-5（Issue の文書を確かめる）を行ってから、手順 3 へ進む。外部 Skill は NDF を通らずに
+   worktree を作るので、2-4 と 2-5 を飛ばすと旧い形の文書が残り、後の工程が文書を見失う
 
 ### 2-2. `.worktrees/` の無視は NDF が済ませる
 
@@ -199,9 +204,19 @@ ndf progress move-requirements <ステートマシンの ID> --to "$main_dir/.wo
 ```bash
 wt="$main_dir/.worktrees/<ブランチ名>"
 ndf records issues migrate --root "$wt" --dry-run                    # 移すファイルと残すファイルを見る（何も書かない）
-ndf records issues migrate --root "$wt"                              # `moved` の行があるときだけ打つ（移行はコミットになる）
+ndf records issues migrate --root "$wt"                              # dry-run の結果で打つ（下の表。移行はコミットになる）
 ndf records issues check --root "$main_dir" --root "$wt"             # 閉じた Issue の文書と旧い形の残りを調べる（何も書かない）
 ```
+
+2 行目の `migrate` は、dry-run の結果で打ち方を変える。用語集の設定だけが旧い配置を指していても、`moved` は空になり、
+`left` に `with_settings` が出る。この場合に `migrate` を打たないと、用語集の検査は新しい配置の文書を対象にしない。
+
+| dry-run の結果 | 2 行目 |
+| --- | --- |
+| `left` のどれかの `reason` が `with_settings` | `--with-settings` を付けて打つ（`ndf records issues migrate --root "$wt" --with-settings`） |
+| `left` のどれかの `reason` が `settings_unapproved` | [旧い形の文書の移行](../restart/SKILL.md#旧い形の文書の移行)の「人に聞いて移す」を `--operation settings` で行い、承認されたら `--with-settings` を付けて打つ |
+| 上のどちらでもなく、`moved` の行がある | そのまま打つ |
+| どれにも当たらない | 打たない |
 
 **`check` の `stopped` は検査の結果で、工程の失敗ではない。** 作業場所の用意が止まるのは、このスプリント自身の要求仕様書を
 移せないときだけである。`items` の `category` ごとに次のように扱う。

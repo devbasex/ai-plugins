@@ -434,7 +434,7 @@ conductor がフェーズごとにプランをキューで流す（[references/w
 
 **棚卸しの報告を受けて工程を記録し終えたら、conductor は作業メモのフォルダも消す。** 消す前の確認とコマンドは [references/notes-dir.md](references/notes-dir.md) にある。
 
-出す時点・アナウンス・新しい会話が状態を戻す手順は、`context-window.md` の「新しい会話で戻す」にある。再開した作業場所に旧い形の Issue の文書があれば、工程の前に `restart` の[旧い形の文書の移行](../restart/SKILL.md#旧い形の文書の移行)のとおり `ndf records issues migrate` で移す。承認が必要なものは `propose` で一覧を保存して聞き、利用者の回答を受けてから `answer --sha256 --via` で記録する（回答が無いまま打たない）。
+出す時点・アナウンス・新しい会話が状態を戻す手順は、`context-window.md` の「新しい会話で戻す」にある。再開した作業場所に旧い形の Issue の文書があれば、`restart` の[旧い形の文書の移行](../restart/SKILL.md#旧い形の文書の移行)のとおり `ndf records issues migrate` で移す。工程を止めるのは、今回の工程が読む文書を移せないか、その移行が承認を待つときだけである。ほかの Issue の文書の承認待ちは、`next` が返した工程を進めながら並行して聞く。承認が必要なものは `propose` で一覧を保存して聞き、利用者の回答を受けてから `answer --sha256 --via` で記録する（回答が無いまま打たない）。
 
 **カットポイントの再起動はラッパーが自動で行う（Claude Code だけ）。** 利用者が `claude` と打つと alias がラッパーを挟む。
 ラッパーは conductor が出した `ndf-next` のブロックを拾い、`/exit`・プラグインの更新・次のセッションの起動を行う。始め方・止め方・上限は [references/relay.md](references/relay.md)、利用上限でのアカウントの切り替えは [references/relay-accounts.md](references/relay-accounts.md)、バックグラウンドの作業が残る間の待ち方は [references/relay-background.md](references/relay-background.md) にある。
