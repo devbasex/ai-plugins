@@ -64,7 +64,7 @@ plugins/ndf/
 
 分け方の理由:
 
-- 開き直し・失敗からの戻り・確認の画面・引継ぎ文書の 1 行は `wrapper_resume.py`（`Wrapper` の基底クラス `ResumeSteps`）に置く。`wrapper.py` は 926 行で、これまでも手ごとに `wrapper_answer.py` などへ分けてきたためである（設計書の「構成要素」の最後の画面落）
+- 開き直し・失敗からの戻り・確認の画面・引継ぎ文書の 1 行は `wrapper_resume.py`（`Wrapper` の基底クラス `ResumeSteps`）に置く。`wrapper.py` は 926 行で、これまでも手ごとに `wrapper_answer.py` などへ分けてきたためである（設計書の「構成要素」の最後の段落）
 - 引継ぎ文書の登録（`handoff_index.py`）と渡していない入力の保存（`pending_input.py`）は、ラッパーのほかからも呼ぶ。`ndf records handoff check`・hook・CLI である。`Wrapper` の状態を持たない関数のモジュールにし、hook がラッパーの重いモジュールを読み込まずに済むようにした（詳細設計で決めた）
 - バージョンの知らせの保存は、カットポイントの知らせを持つ `notice.py` に置く。会話ごとの小さなファイルで、hook からも読むためである（詳細設計で決めた）
 - ハブ（`hub.py`）は、開く会話の ID と作業の識別子をラッパーへ渡すだけにし、文脈の量で経路を選ぶのも、渡していない入力を読むのもラッパーが行う。経路の判定と入力の排他をラッパーの 1 か所に集めるためである（詳細設計で決めた）
@@ -102,7 +102,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/progress/plan/cli_parser.py` | 変更 | `ndf lanes confirm` の引数 | — | モジュール | `confirm` の parser（変更。`<名前>` と 2 回目の `--approved`。`--choice` は持たない。選んだ選択肢は承認の記録から読む） |
 | `plugins/ndf/contracts/hooks/guards.json` | 変更 | `relay-marker` の `params.resume_fence`、`approval-record` の guard の登録（`AskUserQuestion` の PostToolUse） | — | — | — |
 | `plugins/ndf/contracts/limits/relay.plugin-update.json` | 変更 | `fresh_seconds`・`recover_seconds` | — | — | — |
-| `plugins/ndf/contracts/limits/relay.resume-confirm.json` | 新設 | 画面ごとの画面の見出しのマーカー・選択中の行のマーカー・選択肢ごとの画面のキー列と確かめる文字・自動で選ぶ目的と選択肢、`step_seconds`・`appear_seconds`・`pending_days`・`prompt_marks` | — | — | — |
+| `plugins/ndf/contracts/limits/relay.resume-confirm.json` | 新設 | 画面ごとの見出しのマーカー・選択中の行のマーカー・選択肢ごと・画面ごとのキー列と確かめる文字・自動で選ぶ目的と選択肢、`step_seconds`・`appear_seconds`・`pending_days`・`prompt_marks`・`share_request_hours` | — | — | — |
 | `plugins/ndf/contracts/limits/relay.handoff-index.json` | 新設 | `sweep_count` | — | — | — |
 | `plugins/ndf/contracts/schemas/limits.schema.json` | 変更 | 上の 3 つの設定の形 | — | — | — |
 
@@ -1000,7 +1000,7 @@ stateDiagram-v2
 | `apply` | 要求の期限切れ | `share_request_hours` を過ぎた | 要求の作った時刻 | 書かずに `approval_expired` | 結果 JSON | 1 回目から打ち直す |
 | `apply`・`apply_now` | 承認の要求が古い | 人が材料を見た後に、登録名が別の本人へ付け直された・その組の記録か取り消しが先に行われた | 名前のロックと `share_lock` の中での、版と材料の識別子（`approval_digest`）の比較 | 書かずに `approval_stale` | 結果 JSON | 1 回目から打ち直し、新しい材料を人に示す |
 | `apply` | 記録の済んだ要求の打ち直し | 結果を受け取れずに打ち直した・履歴の追記の後、使用済みのフラグの前に中断した | 履歴の要求の ID | 何も書かず（マーカーが無ければマーカーだけ書く）、初めの結果を返す | 結果 JSON（初めと同じ `consent_id`） | — |
-| `_on_confirm_pick` | `appear_seconds` の間にマーカーが出ない | 確認が不要になった | 起動からの秒 | そのまま続ける | 無し | — |
+| `_on_confirm_pick` | `appear_seconds` の間に確認の画面のマーカーが出ない（保存した入力を渡す起動で入力欄のマーカーも出ないときは、先に「入力欄の判定」で `screen_unrecognized` として止まる） | 確認が不要になった | 起動からの秒 | そのまま続ける | 無し | — |
 | `_on_confirm_wait`・`_confirm_stuck` | 保存を書けない | 権限 | `OSError` | 子を止めずに端末のラッパーと同じ扱いにする | ログ | 次の見回りで再試行 |
 
 `_on_confirm_wait` と `_confirm_stuck` で保存を書けないときに子を止めないのは、止めると渡すはずだった入力が失われるためである（詳細設計で決めた）。抜けられないときにキーを送り直さないのは、当たらなかったキー列をもう一度送ると、ずれた位置からさらに別の選択肢へ移るためである（設計書の決定 18）。利用者のキーを受けたら自動の選択をやめるのは、両方のキーが同じ画面に混ざると、決まったキー列が前提にするカーソルの位置が崩れるためである。
@@ -1029,7 +1029,7 @@ stateDiagram-v2
 | 選択中の行のマーカー（`selected_mark`） | 設定値 | 同上 | 別アカウントの確認: `❯`（PRD7）。長い会話の確認: 実測で入れる |
 | 選べる選択肢（`choices[]`）。選択肢ごとに、示す文（`label`）と、画面ごとに送るキー（`stages[].keys`）と Enter の前に選択中の行で確かめる文字（`stages[].target`） | 設定値 | 同上 | 別アカウントの確認: 1 つ。`label` は `Copy to <今のアカウント> and continue`、1 つ目の画面は keys `["down", "down", "enter"]`・target `Copy to`、2 つ目の画面は keys `["up", "enter"]`・target `Continue`（PRD7）。確認待ちで `label` の並びを利用者に示し、画面の種類と並びから一覧の識別子を求める。予約の番号は `choices` の何番目か（1 から）。キーの名前からバイト列への対応（`down` は `ESC [ B`、`up` は `ESC [ A`、`enter` は `CR`）はコードの定数に置く |
 | 自動で選ぶ目的と選択肢（`pick_for`・`pick_choice`） | 設定値 | 同上 | 別アカウントの確認: `["account"]`・`1`（同意のある組だけ。「分岐の条件と結果」）。長い会話の確認: 実測で決める |
-| `step_seconds` | 設定値 | 同上 | 10 秒（実測していない）。キーを送ってから出力を待つ上限と、最後の画面の Enter から次の見出しを待つ上限 |
+| `step_seconds` | 設定値 | 同上 | 10 秒（実測していない）。キーを送ってから出力を待つ上限。各画面の最後のキー（Enter）から、次の画面の見出し（2 つ目の画面の後は入力欄のマーカー）を待つ上限にも使う |
 | 入力欄のマーカー（`prompt_marks`） | 設定値 | 同上 | 実装の前の実測で入れる。通常の入力欄が出ているときだけ画面に出て、確認の画面では出ない文字。空では出さない（決まらなければ設計へ戻す） |
 | `appear_seconds` | 設定値 | 同上 | 30 秒（実測していない） |
 | `share_request_hours` | 設定値 | 同上 | 24 時間（実測していない）。履歴の共有の承認の要求と承認の記録を残す時間。人がレッドラインの質問に答えるまでの待ちと、結果を受け取れなかったときの打ち直しに足りる長さ |
