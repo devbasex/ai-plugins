@@ -313,7 +313,12 @@ flowchart LR
 
 ## どこを変えるか
 
-詳細設計は [issue-4061-4062-4064-design-detail.md](design-detail.md) にある（新設する関数 1（`signals.relay_role`）・シグネチャを変える関数 3（`dispatch.run`・`ask.on_deadline`・`relay_busy.on_deadline`）のため。`GuardServices` に項目が 1 つ増え、#4049 の `relay_busy._target` は `signals.relay_role` へ移して消す）。
+詳細設計は [issue-4061-4062-4064-design-detail.md](design-detail.md) にある。#4061・#4062 の PR が変えるのは次のとおりで、公開する契約は環境変数の契約（`contracts/domains/env.json`）の 3 行だけである。
+
+- 新設する関数 1: `signals.relay_role`
+- guard の `check` の変更: `ask`・`ask_clear`・`relay_mark`・`relay_busy`・`context_limit`。#4049 の `relay_busy._target` は `signals.relay_role` へ移して消す
+
+当時の設計にあった、シグネチャを変える関数 3（`dispatch.run`・`ask.on_deadline`・`relay_busy.on_deadline`）、`GuardServices` に増やす項目、`contracts/hooks/guards.json` の `on_deadline` の第 3 引数の説明は、取りやめた #4064 のもので、履歴として残すだけである（決定 8）。#4061・#4062 の PR では変えない。
 
 ## 設計の結果
 

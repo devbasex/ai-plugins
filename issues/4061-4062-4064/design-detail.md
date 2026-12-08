@@ -4,6 +4,12 @@
 
 ## 地図
 
+2026-11-29 に #4064 は取りやめた（設計書の決定 8）。この文書で「#4064」と付けた箇所は当時の設計の履歴で、#4061・#4062 の PR では実装しない。当たるのは、次の箇所である。
+
+- 地図の `contracts/hooks/guards.json`・`docs/contracts/hooks.md`・`hooks/main.py`・`hooks/dispatch.py` と、`ask.py`・`relay_busy.py` の先の拒否（`denied`）と `on_deadline` の変更
+- 節「確定した拒否の受け渡し（`dispatch.run`・`main`）」と「先の拒否を見る guard（`ask-forward`・`relay-busy`）」の全体
+- 節「手順書と表の説明」の `guards.json` と docstring の箇条
+
 パッケージ・モジュール構成（触るファイルだけ。新設のファイルは無い）:
 
 ```text
@@ -204,8 +210,8 @@ plugins/ndf/
 
 ## 手順書と表の説明
 
-満たす決定: 決定 1・5
+満たす決定: 決定 1（決定 5 は #4064 の履歴）
 
 - `skills/development-workflow/references/relay.md` の「質問の hook とラッパーは、同じロックで順番をそろえる」の節に、hook が書く・消すのは子の会話（入力の `session_id` が `NDF_RELAY_SESSION`）だけで、入れ子の claude は中継の外として扱うことを 1 段落足す
-- `contracts/hooks/guards.json` の `summary` の `fail_closed` の文に、「締め切りで打ち切られた実行は、それまでに確定した拒否（案内へ下げないもの）を出し、`on_deadline` は先に拒否した guard の名前（確定した拒否の guard と、先に呼ばれて拒否を返した `on_deadline` の guard と、先に呼ばれて例外を出し `GUARD_FAILED` の拒否に変えた `on_deadline` の guard を拒否した順に）を第 3 引数で受ける」を足す。`docs/contracts/hooks.md` は `ndf check --write-spec` で作り直す
-- `hooks/main.py` と `hooks/dispatch.py` の冒頭の docstring の締め切りの記述を同じ約束に直す
+- （#4064 の履歴。#4061・#4062 の PR では変えない）`contracts/hooks/guards.json` の `summary` の `fail_closed` の文に、「締め切りで打ち切られた実行は、それまでに確定した拒否（案内へ下げないもの）を出し、`on_deadline` は先に拒否した guard の名前（確定した拒否の guard と、先に呼ばれて拒否を返した `on_deadline` の guard と、先に呼ばれて例外を出し `GUARD_FAILED` の拒否に変えた `on_deadline` の guard を拒否した順に）を第 3 引数で受ける」を足す。`docs/contracts/hooks.md` は `ndf check --write-spec` で作り直す
+- （#4064 の履歴。#4061・#4062 の PR では変えない）`hooks/main.py` と `hooks/dispatch.py` の冒頭の docstring の締め切りの記述を同じ約束に直す
