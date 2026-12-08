@@ -9,7 +9,6 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import errno
-import hashlib
 import os
 import posixpath
 import secrets
@@ -18,7 +17,7 @@ from pathlib import Path
 from typing import Optional
 
 from ndf.contracts import worker_paths
-from ndf.domains.records import issues_untracked
+from ndf.domains.records import issues_files, issues_untracked
 from ndf.domains.records.issues_migrate_moves import (
     NOREPLACE_UNSUPPORTED,
     NoReplaceUnsupported,
@@ -49,7 +48,7 @@ def approved_leaf(wd: worker_paths.WorkDir, name: str, expected: Optional[str]) 
         return None
     with os.fdopen(fd, "rb") as f:
         st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode) or hashlib.sha256(f.read()).hexdigest() != expected:
+        if not stat.S_ISREG(st.st_mode) or issues_files.body_sha256(f.read()) != expected:
             return None
         return st.st_dev, st.st_ino
 
@@ -77,7 +76,7 @@ def _move_verified(
     if mine is None or expected is None:  # `expected` が無ければ照らすバージョンが無く、`mine` も None になる
         return issues_untracked.REWRITE_CHANGED
     temp = f".ndf-migrate-park-{secrets.token_hex(8)}"
-    swap_dir, swap_name, swap_sha = (dst.dir.name, dst.name, hashlib.sha256(body).hexdigest()) if body is not None else ("", "", "")
+    swap_dir, swap_name, swap_sha = (dst.dir.name, dst.name, issues_files.body_sha256(body)) if body is not None else ("", "", "")
     try:
         with open_park_dir(issues, create=True) as park:
             assert park is not None
