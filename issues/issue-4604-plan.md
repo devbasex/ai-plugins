@@ -15,7 +15,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/adapters/ci.py` | `Watch._round` が判定 `missing` のときも監視に聞く。`NoChecks` に `until`・`unlisted`・`fresh_for` を足し、`__call__` は判定で振り分け、`missing` の処理を新設の `_unlisted` に置く。`detail` が衝突の説明に現れない必須のチェックの名前を添え、`infra_wait` の説明を足す。`stop_when_unlisted` が `stall.until` に `watch.until` を入れる。`Watch` に `exhausted` を足し、監視が読み直しを求めたまま予算が尽きたら `NoChecks.expire` で `infra_wait` にする。`NoChecks` は `remaining` で PR を読む直前に予算を確かめ、`short` で `infra_wait` の説明を分ける |
+| `plugins/ndf/src/ndf/adapters/ci.py` | `Watch._round` が判定 `missing` のときも監視に聞く。`NoChecks` に `until`・`unlisted`・`fresh_for` を足し、`__call__` は判定で振り分け、`missing` の処理を新設の `_unlisted` に置く。`detail` が衝突の説明に現れない必須のチェックの名前を添え、`infra_wait` の説明を足す。`stop_when_unlisted` が `stall.until` に `watch.until` を入れる。`Watch` に `exhausted` を足し、監視が読み直しを求めたまま予算が尽きたら `NoChecks.expire` を呼ぶ。`expire` が返す種類と説明は、読み直しを求めた理由で分かれる（詳細設計の「詳細設計で決めたこと」の表）。`NoChecks` は `remaining` で PR を読む直前に予算を確かめる。`Classifier.cause` は、引き継いだ落ちを判定 `missing` でも返す |
 | `plugins/ndf/src/ndf/ci_plan.py` | `known_cause` が、引き継いだ落ちがあり判定が `missing` なら真を返す |
 | `plugins/ndf/src/ndf/domains/release/land_outcome.py`・`land.py` | `stalled` が `infra_wait` に監視の説明を付けた `Landed` を返す。`Lander._watch` が待ちの `elapsed` を渡す |
 | `plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` | 設計書のテスト設計の行を足す |
@@ -48,10 +48,16 @@
 
 ### Task 3: GitHub が衝突の有無を計算中の間は、待ちの予算の残りで PR を読み直す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/ci.py`・`plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py`
-- **変更内容:** 詳細設計の `_unlisted` の順序の 4 と、6 のうち計算を待った後の扱い（false なら `base_conflict`、true なら偽、予算の終わりまで null なら `infra_wait`）を実装し、`stop_when_unlisted` を変える（設計書の決定 2）。計算を待った後は、`Watch` の次の周で同じ HEAD のチェックを読み直す。読み直す時間が予算に残っていなければ、予算の後に GitHub を読まずに上限の結果を返す。その停止理由は `infra_wait` で、説明は監視が組む（`Watch.exhausted` と `NoChecks.expire`）。PR を読む直前に予算が尽きていれば、PR を読まずに `infra_wait` を返す（`NoChecks.remaining`、詳細設計の手順 0）。`until` へ渡す読み取りの関数も、`hub.pull` の直前に毎回予算を確かめ、期限の後には読まない。読み直しを求めた理由を `NoChecks.reread` に残し、待つ間の push に追いついた後の予算切れは `ci_pending` にする。リリースのマージの待ちでは、`land_outcome.stalled` が `infra_wait` に監視の説明を付けて返す。引き継いだ落ちがある `ndf ci watch` は、判定 `missing` でも監視に聞かずに引き継いだ落ちを返す（`Classifier.cause`・`ci_plan.known_cause`）1 で読み直した PR が null なら、`until` の最初の読み取りにその PR を使い、続けて読み直さない
+- **対象ファイル:** 「修正対象」の表のすべてのファイルである。`ci.py` と `test_ci_cli_watch_stall.py` は Task 2 と共有する。`plugins/ndf/src/ndf/adapters/ci.py`・`plugins/ndf/src/ndf/ci_plan.py`・`plugins/ndf/src/ndf/domains/release/land_outcome.py`・`plugins/ndf/src/ndf/domains/release/land.py`・`plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py`・`plugins/ndf/tests/domains/release/test_release_strategy.py`
+- **変更内容:** 詳細設計の `_unlisted` の順序の 0・4、5 の `reread` と `before`、6 のうち計算を待った後の扱いを実装する。あわせて `Watch.run`・`NoChecks.expire`・`NoChecks.detail`・`stop_when_unlisted`・`Classifier.cause`・`ci_plan.known_cause`・`land_outcome.stalled` を変える（設計書の決定 2）。予算が尽きたときの種類と説明の正本は、詳細設計の「詳細設計で決めたこと」の 2 つの表である。ここでは種類を写さない
 - **満たす受け入れ条件:** 4604:4
-- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テストは、設計書のテスト設計の 4 と 4（待つ間に現れたチェック）の行である
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。テストの正本は、設計書のテスト設計の行のうち 4 で始まる行と「引き継いだ落ち」の行、詳細設計の「単体テストの観点」である。この Task の完了には、次の検証がすべて含まれる
+  - 計算中の読み直しと、待つ間に現れたチェック（4・4（待つ間に現れたチェック））
+  - 予算の末尾の照会と説明（4（予算の末尾の照会）・4（予算の末尾の説明）・4（予算の末尾））
+  - 期限の後に PR を読まないこと（4（期限の後の照会））。時計と眠りを差し替えて確かめる
+  - 対象の差し替えの後の予算切れ（4（待つ間の push））。HEAD が動いた場合と、マージ先だけが変わった場合（4（待つ間のマージ先の付け替え））の両方
+  - マージから引き継いだ落ち（引き継いだ落ち）
+  - リリースのマージの待ちの説明（4（リリースのマージの待ち））。`test_release_strategy.py` で確かめる
 
 ## レビューの単位
 
