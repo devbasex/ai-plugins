@@ -10,7 +10,9 @@
 
 ## 何が起きたか
 
-#4049 の設計（PR #4060）で見つけた。中継のラッパーが子へ渡す `NDF_RELAY_LAUNCH`（`relay/signals.py` の `LAUNCH_ENV`・`launch_env`）が、環境変数の契約 `plugins/ndf/contracts/domains/env.json` に無い。契約の要約は「コードは名前をこの表から引き、表に無い名前を読まない」と書くが、hook の経路は契約を import しない（`signals.py` の冒頭・決定 111）ため、名前を文字列で持ち、載せ漏れを落とす検査が無い。#4049 は同じ経路で `NDF_RELAY_SESSION` を足す。
+#4049 の設計（PR #4060）で見つけた。NDF が起動した Claude Code に渡す設定（環境変数）のうち、起動を見分ける `NDF_RELAY_LAUNCH` が、設定の一覧（環境変数の契約 `plugins/ndf/contracts/domains/env.json`）に載っていない。これまでは、NDF が実際に渡す設定と一覧を照らし合わせる検査が無かった。#4049 は同じ渡し方で `NDF_RELAY_SESSION` を足す。
+
+補足（実装上の理由）: この変数は中継のラッパーが子へ渡す（`relay/signals.py` の `LAUNCH_ENV`・`launch_env`）。契約の要約は「コードは名前をこの表から引き、表に無い名前を読まない」と書くが、hook の経路は契約を import しない（`signals.py` の冒頭・決定 111）ため、名前を文字列で持つ。そのため載せ漏れを落とす検査が無かった。
 
 ## 種類
 

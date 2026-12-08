@@ -37,9 +37,9 @@ plugins/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/domains/relay/signals.py` | 変更 | 中継の会話の役割を決める | 標準ライブラリ | モジュール | `relay_role`（新設） |
-| `src/ndf/domains/hooks/guards/ask.py` | 変更 | 中継へ質問を転送するのは子の会話だけとする。中継の外の会話（`OUTSIDE`）では、オーガナイザーと通知先への転送を今のとおり行う（先の拒否を見るのは #4064 の履歴） | `signals` | モジュール | `check`（変更。#4061）・`on_deadline`（#4061 は 2 引数のまま本体で子の会話を見分ける。第 3 引数 `denied` の追加は #4064 の履歴） |
+| `src/ndf/domains/hooks/guards/ask.py` | 変更 | 中継へ質問を転送するのは子の会話だけとする。中継への記録に成功した子の会話（`CHILD`）と、中継の外の会話（`OUTSIDE`）では、設定に従ってオーガナイザーと通知先へ今のとおり転送する（先の拒否を見るのは #4064 の履歴） | `signals` | モジュール | `check`（変更。#4061）・`on_deadline`（#4061 は 2 引数のまま本体で子の会話を見分ける。第 3 引数 `denied` の追加は #4064 の履歴） |
 | `src/ndf/domains/hooks/guards/ask_clear.py` | 変更 | 子の会話だけが閉じた質問を消す | `signals` | モジュール | `check`（変更） |
-| `src/ndf/domains/hooks/guards/relay_mark.py` | 変更 | 子の会話だけが次のセグメントのマーカーを書く | `signals` | モジュール | `check`（変更。`relay_role` を一度だけ呼び、`CHILD` のときだけ書き込みへ進む）・`_counts`（変更。Stop で件数を書くかの判定。`relay_busy.is_child` の呼び出しを消し、`relay_role` を呼び直さない。`check` で判定済みの会話の役割を使い、作業一覧の有無と `relay-busy` が有効かだけを確かめる。#4061） |
+| `src/ndf/domains/hooks/guards/relay_mark.py` | 変更 | 子の会話だけが次のセグメントのマーカーを書く | `signals` | モジュール | `check`（変更。`relay_role` を一度だけ呼び、`CHILD` のときだけ書き込みへ進む）・`_counts`（変更。Stop で件数を書くかの判定。`relay_busy.is_child` の呼び出しを消し、`relay_role` を呼び直さない。`check` で判定済みの会話の役割を使い、ほかは今の入力の区別のまま確かめる。`relay-busy` が有効で、Stop の入力 `background_tasks` がリストなら件数を書く。空のリストなら 0 件を書き、値が欠けているかリストでなければ件数を書かない。#4061） |
 | `src/ndf/domains/hooks/guards/relay_busy.py` | 変更 | 子の会話だけが開始を記録する（先の拒否を見るのは #4064 の履歴） | `signals` | モジュール | `check`（変更。#4061）・`is_child`（削除。#4061。#4049 の設計での名前は `_target`）・`on_deadline`（#4061 は引数を 2 つ（`env`・`payload`）のまま、`is_child` の呼び出しを `relay_role` に置き換える。第 3 引数 `denied` の追加は #4064 の履歴） |
 | `src/ndf/domains/hooks/guards/context_limit.py` | 変更 | 子の会話だけに中継の案内を出す | `signals` | モジュール | `check`（変更） |
 | `src/ndf/domains/hooks/dispatch.py` | 変更 | 確定した拒否を積み、後の guard へ渡す | `tables`・`verdict` | `GuardServices`・モジュール | `run`（変更） |
@@ -65,7 +65,7 @@ plugins/ndf/
 
 | guard | `OUTSIDE` | `NESTED` | `CHILD` |
 | --- | --- | --- | --- |
-| `ask-forward`（`check`） | 中継へ書かない。オーガナイザー・知らせは今のとおり | 中継・オーガナイザー・知らせのどれにも書かずに通す（質問は入れ子の claude の画面に出るだけ） | `relay_dir` で開き、起動の ID をロックの中で照らして書く。開けなければ拒否し、オーガナイザーと知らせにも書かない（今は中継の外として通す） |
+| `ask-forward`（`check`） | 中継へ書かない。オーガナイザー・知らせは今のとおり | 中継・オーガナイザー・知らせのどれにも書かずに通す（質問は入れ子の claude の画面に出るだけ） | `relay_dir` で開き、起動の ID をロックの中で照らして書く。書けたら、設定に従ってオーガナイザーと知らせへ今のとおり転送する。開けなければ拒否し、オーガナイザーと知らせにも書かない（今は中継の外として通す） |
 | `ask-forward`（`on_deadline`） | None | None | 保存先が開けなければ拒否。開ければ今のとおり（記録し終えた payload なら None、そうでなければ同じ `tool_use_id` の質問を消して拒否。消すのは起動の ID があるときだけ） |
 | `ask-answered`・`ask-closed` | 通す（消さない） | 通す（消さない） | 今のとおり |
 | `relay-marker` | 何もしない | 何もしない | 今のとおり（#4049 の Stop の件数の書き込みを含む） |
