@@ -673,7 +673,7 @@ def test_5099_a_stale_command_that_cannot_identify_the_entry_does_not_offer_a_re
 
 
 def _plain(monkeypatch: pytest.MonkeyPatch, method: str = "squash") -> tuple[merge_hub.MergeHub, object, object, list[str], dict]:
-    """マージ済みの PR と、突き合わせに使う待ちの値 `w`（承認した値の `BoundNow`）と記録の照合の値。設定は承認時（c1）のまま。"""
+    """マージ済みの PR と、突き合わせに使う待ちの値 `w`（承認した値の `BoundNow`）と記録の突き合わせの値。設定は承認時（c1）のまま。"""
     hub, bound, section = _setup(monkeypatch)
     w = _waiting(hub, bound)
     binding = ci_queue_merged.PlainBinding(int(bound[5]), int(bound[3]), "c1", method, "main", merge_hub.HEAD)
@@ -884,7 +884,7 @@ def test_4990_a_difference_keeps_the_result_ok(monkeypatch) -> None:
 
 
 def test_4990_a_result_without_a_difference_has_no_outputs() -> None:
-    """違いが無ければ `outputs` を置かない。打ち直しは `already` と返す。"""
+    """違いが無ければ `outputs` を置かない。もう一度実行すると `already` と返す。"""
     nothing = ci_queue_merged.PlainFound({}, [], ())
     got = ci_queue_merged.plain_result(7, merge_hub.MERGE_SHA, nothing, "already")
     assert got["status"] == "ok" and got["metrics"] == {"merge": "already"} and "outputs" not in got

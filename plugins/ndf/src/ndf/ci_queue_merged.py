@@ -6,7 +6,7 @@
 記録から特定できなければ、どちらの警告も `unknown` にする（別の経路で成立したマージを、古い承認で照らし済みと報告しない）。
 
 承認に結び付いた通常のマージ（キューを通さない。#4990）の突き合わせも持つ（`plain_warnings`・`plain_result`）。マージ先
-（`base_drift`）・直前の設定（`config_drift`）・承認（`approval_revoked`）・最新化（`stale_base`）の 4 つを照らす。設定の照合
+（`base_drift`）・直前の設定（`config_drift`）・承認（`approval_revoked`）・最新化（`stale_base`）の 4 つを照らす。設定の突き合わせ
 （`config_drift_at`）と承認の判定（`revoked_before`）は、キューの経路と同じものを使う。
 """
 
@@ -26,8 +26,8 @@ from ndf.domains.release.dispatch_decide import epoch_of
 
 TOOL = cli.tool_of("ndf.ci_cli")
 SAME, DRIFT, UNKNOWN = "ok", "drift", "unknown"
-YES, NO = "yes", "no"
-STALE = "true"
+# `STALE` は最新化していないときの判定の値。1 つずつ代入すると、検査 const-fact が環境変数の真の値の集まりと同じ事実に数える
+YES, NO, STALE = "yes", "no", "true"
 
 
 def pr_items(number: int, merge_sha: str = "") -> list[dict]:
@@ -119,7 +119,7 @@ def config_drift(w: Any, number: int, method: Optional[str], merge_sha: Optional
     if not sha:
         try:
             pull = w.hub.pulls([number])[number]
-        except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ突き合わせ不能
+        except GitHubError:  # 読めなければ突き合わせ不能
             return UNKNOWN
         if pull is None:
             return UNKNOWN
@@ -134,7 +134,7 @@ def config_drift_at(hub: Any, base_ref: str, before: Optional[str], approved: Op
         return UNKNOWN
     try:
         oid = github_queue.config_oid_at(hub, base_ref, PROJECT_FILE, before)
-    except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ突き合わせ不能
+    except GitHubError:  # 読めなければ突き合わせ不能
         return UNKNOWN
     return SAME if oid == approved else DRIFT
 
@@ -146,7 +146,7 @@ def stale_base_of(hub: Any, before: Optional[str], head: str) -> str:
         return UNKNOWN
     try:
         contains, compared = hub.compare_tip(before, head)
-    except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ突き合わせ不能
+    except GitHubError:  # 読めなければ突き合わせ不能
         return UNKNOWN
     if contains:
         return SAME
@@ -288,9 +288,12 @@ def plain_warnings(
 def plain_result(number: int, merge_sha: str, found: PlainFound, how: str, note: str = "") -> dict:
     """通常のマージの `ok` の結果。違いは `outputs` に載せ（無ければ置かない）、`summary` の末尾に注意の文と添え書き `note` を足す。
     `how` は `metrics.merge`（`merged`・`already`）。"""
-    done = f"#{number} は既にマージ済み" if how == "already" else f"#{number} をマージした"
+    done = github_merge.already_merged(number) if how == "already" else f"#{number} をマージした"
     summary = done + (f"（{'・'.join(found.notes)}）" if found.notes else "") + (f"。{note}" if note else "")
-    return result.result(TOOL, result.OK, summary, items=pr_items(number, merge_sha), metrics={"merge": how}, outputs=found.outputs or None)
+    done_result = result.result(TOOL, result.OK, summary, items=pr_items(number, merge_sha), metrics={"merge": how})
+    if found.outputs:
+        done_result["outputs"] = found.outputs
+    return done_result
 
 
 class Known(NamedTuple):

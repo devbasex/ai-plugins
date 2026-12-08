@@ -30,7 +30,17 @@ from urllib.parse import quote, urlsplit
 from ndf.adapters import github_merge, github_pulls
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_merge import Dequeued, MergeExpect, MergeOutcome
-from ndf.adapters.github_pulls import PER_PAGE, Pull, pin_pull_of, previous_name, repository_of, target_of, text_of
+from ndf.adapters.github_pulls import (
+    PER_PAGE,
+    Pull,
+    filled_text,
+    merged_at_of,
+    pin_pull_of,
+    previous_name,
+    repository_of,
+    target_of,
+    text_of,
+)
 
 
 class GitHub(Protocol):
@@ -773,8 +783,8 @@ def _history_page(hub: GitHub, number: int, sha: str, first: int, after: Optiona
         total if isinstance(total, int) else None,
         found if len(found) == len(steps) else [],
         info["endCursor"] if more else None,
-        text_of(pull.get("baseRefName")) or None,
-        text_of(pull.get("mergedAt")) or None,
+        filled_text(target_of(pull)[0]),
+        merged_at_of(pull),
     )
 
 
@@ -807,11 +817,11 @@ def merged_basis(hub: GitHub, number: int, merge_sha: str, method: str) -> Merge
     first = _HISTORY_PAGE if method == _REBASE else 1  # rebase 以外はマージのコミットの 1 件で決まる
     try:
         page = _history_page(hub, number, merge_sha, first, None)
-    except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ呼び手が突き合わせ不能（unknown）にする
+    except GitHubError:  # 読めなければ呼び手が突き合わせ不能（unknown）にする
         return unread
     try:
         before = _before_of(hub, number, merge_sha, method, page)
-    except GitHubError:  # noqa: NDF401 ネットワーク: 続きのページを読めなくても、読めた PR の値は残す
+    except GitHubError:  # 続きのページを読めなくても、読めた PR の値は残す
         before = None
     return MergedBasis(before, page.base_ref, page.merged_at)
 
