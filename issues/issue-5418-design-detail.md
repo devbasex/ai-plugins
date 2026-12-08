@@ -500,7 +500,8 @@ ndf/
 
 `progress/command.py`・`run.py`・`records.py`・`invoke.py`・`units_criteria.py` は、モジュールマップに名前だけを置く。シグネチャ・責務・失敗の扱いを変えないためである。置き換えるのは次の箇所である。
 
-- `GitHubBodies()` を直に作る箇所を `body_store(main, tickets.ticket_io)` にする。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` も、`body_store(...).read_many` にする（「本文の保存先」）
+- 課題の本文を読み書きするために `GitHubBodies()` を直に作る箇所を `body_store(main, tickets.ticket_io)` にする。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` も、`body_store(...).read_many` にする（「本文の保存先」）
+- **Pull Request の本文は、`redmine` でも `GitHubBodies` のまま書く。** 今の `records.sync_records` は、`_targets` が返す課題の `## 進行` と PR の `## 通した工程` の両方を、`make(cwd)` が作った 1 つの `BodyStore` に番号を渡して書いている。この 1 つを `body_store` に置き換えると、`redmine` では PR の番号と同じ番号のチケットの本文に「通した工程」が書かれ、PR の本文には書かれない。そこで `run.Env.records` の型を、書き先の種類（`issue`・`pr`）から保存先を返す関数（`Callable[[Path], Callable[[str], Records]]`）に変える。種類が `issue` の書き先は `body_store(main, tickets.ticket_io)`、種類が `pr` の書き先は管理先によらず今の `github_records` の `GitHubBodies` に書く
 - 番号の引数の読み取りを `parse_ref` にする
 - `command.py` は引数 `--pr-title <題>` を受け、工程の入力 `pr_title` に持つ（`progress.args.schema.json`）。`redmine` で無ければ工程に入らずに止まる。`invoke.py` は、`redmine` のとき差し込みの値 `ref_prefix` に `redmine` を入れる（`pr.json` が読む。「GitHub に書く参照」）。`progress/units_invoke.py` も `issue_values` を呼ぶが、分ける処理は `issue_values` の中にあるので変えない
 - `run.py` が工程に入るときに、工程の開始の時刻を手元の進行の状態に記録する。`invoke.py`（子を起動する前）で、`redmine` なら `read.ensure_copies(ctx, numbers, since=<工程の開始>)` を呼んで対象のチケットのコピーをそろえる。同じ工程の中で子を何度起動しても、書いた後と 401・403・404 の後を除いて読み直さない（設計書の「チケットのコピー」）
@@ -522,6 +523,7 @@ ndf/
 | `requirements_refs` | `cfg` を渡すと `Refs redmine#123`。`url_public` なら URL の行も | `cfg` が無ければ今のとおり `Refs #123` | — |
 | `units_criteria` の受け入れ条件の読み取り | `redmine` で複数のチケットを `RedmineBodies.read_many` で読む | — | GitHub の `read_many` を呼ばない |
 | 工程の記録 | 工程に入るたびに本文の `## 進行` が更新される | 書けなかった記録を、次の前景のコマンドが書き直す | — |
+| `sync_records` の PR の書き先 | `redmine` で PR を持つ工程を記録すると、`## 通した工程` が GitHub の PR の本文に書かれる | PR の番号と同じ番号のチケットがあっても、そのチケットの本文への PUT と GET が 0 件 | PR の書き先を `body_store` にすると落ちる |
 
 ## 受け入れ条件・完了・クローズ（`domains/loop/`・`domains/records/`・`domains/release/`・`domains/materials/`）
 

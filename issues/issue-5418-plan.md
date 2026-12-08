@@ -149,9 +149,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/core/refs/__init__.py`
   - `plugins/ndf/contracts/schemas/io/progress.args.schema.json`
   - `plugins/ndf/tests/progress/test_run.py`
-- **変更内容:** 詳細設計書の「工程の記録と差し込み」の節のとおり。`GitHubBodies()` を直に作る箇所を `body_store(main, tickets.ticket_io)` に、番号の引数の読み取りを `parse_ref` に置き換える。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` も `body_store(...).read_many` にする。工程に入るときに工程の開始の時刻を記録し、子を起動する前に `read.ensure_copies(since=<工程の開始>)` でコピーをそろえる。NDF が起動した AI が返した書き込みの案は、結果に載せて前景の会話の AI へ返し、範囲外の起票の手順で書かせる。`rewrite` の `overwritten` を工程の結果の JSON に足す。`redmine` では、`issue_values` がチケットの題と本文を `title`・`body_file` に写さない。`title` は新しい引数 `--pr-title`（AI がチケットの題を書き直した題。`redmine` では必須）から入れ、`body_file` は参照の行だけのファイルにする（決定 16）。`invoke.py` は差し込みの値 `ref_prefix` に `redmine` を入れ、`records.py` は `run_lines` に `prefix` を渡す。テストのファイルは転記元の表に無いが、工程の記録の書き直しを今のテストの隣で縛るために足す
+- **変更内容:** 詳細設計書の「工程の記録と差し込み」の節のとおり。`GitHubBodies()` を直に作る箇所を `body_store(main, tickets.ticket_io)` に、番号の引数の読み取りを `parse_ref` に置き換える。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` も `body_store(...).read_many` にする。`records.sync_records` の書き先は種類ごとに保存先を選び、PR の `## 通した工程` は `redmine` でも `GitHubBodies` で PR の本文に書く。工程に入るときに工程の開始の時刻を記録し、子を起動する前に `read.ensure_copies(since=<工程の開始>)` でコピーをそろえる。NDF が起動した AI が返した書き込みの案は、結果に載せて前景の会話の AI へ返し、範囲外の起票の手順で書かせる。`rewrite` の `overwritten` を工程の結果の JSON に足す。`redmine` では、`issue_values` がチケットの題と本文を `title`・`body_file` に写さない。`title` は新しい引数 `--pr-title`（AI がチケットの題を書き直した題。`redmine` では必須）から入れ、`body_file` は参照の行だけのファイルにする（決定 16）。`invoke.py` は差し込みの値 `ref_prefix` に `redmine` を入れ、`records.py` は `run_lines` に `prefix` を渡す。テストのファイルは転記元の表に無いが、工程の記録の書き直しを今のテストの隣で縛るために足す
 - **満たす受け入れ条件:** 5418:1・5418:4・5418:14・5418:17・5418:21
-- **進め方:** 失敗するテスト（チケットを指して始めると題と本文が入力になる・工程に入るたびに本文の `## 進行` が更新され質問が出ない・書けなかった記録を次のコマンドが書き直す・同じ工程で子を何度起動してもコピーの GET が 1 回・上書きが工程の結果に出る・`redmine` で `title` と `body_file` にチケットの題と本文が無い・`--pr-title` が無いと工程に入らない）→ 実装 → 整理
+- **進め方:** 失敗するテスト（チケットを指して始めると題と本文が入力になる・工程に入るたびに本文の `## 進行` が更新され質問が出ない・書けなかった記録を次のコマンドが書き直す・同じ工程で子を何度起動してもコピーの GET が 1 回・上書きが工程の結果に出る・`redmine` で `title` と `body_file` にチケットの題と本文が無い・`--pr-title` が無いと工程に入らない・PR の `## 通した工程` が PR の本文に書かれ、同じ番号のチケットへは書かれない）→ 実装 → 整理
 
 ### Task 9: 受け入れ条件の確認・完了・クローズを管理先の部品に替える
 
