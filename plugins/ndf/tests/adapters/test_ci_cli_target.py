@@ -536,24 +536,16 @@ def test_4795_a_bound_command_needs_all_three_values(monkeypatch, capsys, last_r
     assert hub.merged == []
 
 
-@pytest.mark.parametrize("method", ["direct", "strict"])
-def test_4795_a_bound_command_refuses_a_method_that_cannot_hold_the_approved_base(monkeypatch, capsys, last_result, method) -> None:
-    """`--approved-config` を受けたら、確定の時点で承認した条件を守れない `direct` と規則がある `strict` を送らずに止める。"""
-    section = _section(method=method)
-    hub = _bound_hub(monkeypatch, section)
-    bound = _bound(hub, section)
-    hub.rules_of = {"main": [{"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": True}}]}
-    assert ci_cli.main(_merge_cmd(*bound)) == causes.exit_code("refused")
-    assert "approval.via: review" in last_result(capsys.readouterr().out)["cause"]["detail"]
-    assert hub.merged == [] and "merge" not in hub.calls
-
-
-@pytest.mark.xfail(strict=True, reason="#4990: 承認に結び付いた direct は今は refused で止まる（Task 7 で外す）")
 def test_4990_a_bound_direct_with_classic_protection_merges_with_the_declared_method(monkeypatch) -> None:
     """#4990 の再現: 従来のブランチ保護がある `direct` の本番宛ての PR は、会話で承認した後の `ndf ci merge`
     （承認の値つき）で、設定の `merge.commit` の方式でマージされ、終了コード 0 になる。"""
     section = _section(method="direct", commit="squash")
-    hub = _bound_hub(monkeypatch, section, classic={"requiresStatusChecks": True, "requiresStrictStatusChecks": False})
+    classic = {
+        "requiresStatusChecks": True,
+        "requiresStrictStatusChecks": False,
+        "requiredStatusChecks": [{"context": "pytest", "app": None}],
+    }
+    hub = _bound_hub(monkeypatch, section, classic=classic)
     bound = _bound(hub, section)
     assert ci_cli.main(_merge_cmd(*bound, method="squash")) == 0
     assert hub.merged == [7] and hub.methods == ["squash"]

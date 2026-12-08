@@ -300,6 +300,45 @@ def test_4990_an_unconfirmed_send_record_holds_back_only_when_it_changes_the_rev
     assert ci_queue_merged.anchor_unsettled(w, records, hub.merged_at[7], hub.comments(7), anchor)
 
 
+def test_4990_candidates_that_keep_the_same_comments_are_not_judged_again(monkeypatch) -> None:
+    """候補を `anchor` に採っても判定に使うコメントの範囲が変わらなければ、取り消しを判定し直さない。判定済みの値を渡せば、今の `anchor`
+    の判定もし直さず、範囲の変わる候補だけを判定する。"""
+    hub, w, binding, bound, _ = _plain(monkeypatch)
+    mine, early = w.viewer.account_id, merge_hub.iso(hub.now - 50)
+    before = _comment(int(bound[5]) + 1, ci_queue_merged.render_send(binding), author_id=mine, created_at=early)
+    other = _comment(int(bound[5]) + 2, ci_queue_merged.render_send(binding._replace(approval=1)), author_id=mine, created_at=early)
+    records = ci_queue_merged.plain_records([before, other], w.viewer, {before.comment_id: False})
+    real, calls = ci_queue_merged.revocation, []
+
+    def counted(*args, **kwargs):  # type: ignore[no-untyped-def]
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ci_queue_merged, "revocation", counted)
+    merged_at = hub.merged_at[7]
+    assert not ci_queue_merged.anchor_unsettled(w, records, merged_at, hub.comments(7), before.comment_id)
+    assert calls == []
+    seen = [*hub.comments(7), before, other]
+    now = real(w, merged_at, seen, before.comment_id)
+    assert not ci_queue_merged.anchor_unsettled(w, records, merged_at, seen, before.comment_id, now)
+    assert len(calls) == 1
+
+
+def test_4990_a_held_merge_record_counts_only_for_the_actor() -> None:
+    """判定を保留したマージの記録は、突き合わせの記録のマーカーと「違い:」を持たず、返す値の選択と後の違いの知らせに使わない。
+    主体の確認にだけ数え、編集の有無を確かめられなければ数えない。"""
+    body = ci_queue_merged.render_held(_BINDING, merge_hub.MERGE_SHA, 1)
+    assert merge_approval.PLAIN_CHECK_MARK not in body and "違い:" not in body
+    records = _read(_comment(1, body))
+    assert records.checks == () and records.held == (ci_queue_merged.PlainHeld(1, _BINDING, merge_hub.MERGE_SHA),)
+    assert ci_queue_merged.pick_check(records, _BINDING, merge_hub.MERGE_SHA) is None
+    assert ci_queue_merged.attributed_check(records, _BINDING, merge_hub.MERGE_SHA)
+    assert not ci_queue_merged.attributed_check(_read(_comment(1, body), edited={}), _BINDING, merge_hub.MERGE_SHA)
+    settled = _read(_comment(1, body), _checked(2, attributed=False))
+    chosen = ci_queue_merged.pick_check(settled, _BINDING, merge_hub.MERGE_SHA)
+    assert chosen.comment_id == 2 and ci_queue_merged.later_confirmed(settled, _BINDING, merge_hub.MERGE_SHA, chosen) == {}
+
+
 def test_4990_differences_confirmed_by_later_records_are_collected_with_their_types() -> None:
     """返す記録で `unknown` か違い無しの項目のうち、後の記録が確かめた違いを、同じ型で古い順に集める。"""
     records = _read(
