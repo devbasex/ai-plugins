@@ -32,7 +32,7 @@ from ndf.child_command import ndf_command
 from ndf.contracts import result, text_view
 from ndf.core import durable_locks, issue_docs, places
 from ndf.domains.records import issues_ask, issues_cmd, issues_decide, issues_quarantine, issues_refs
-from ndf.domains.records.issues_migrate import check_recorded_commits
+from ndf.domains.records.issues_migrate import check_recorded_commits, check_renamed, check_rewrite_on
 from ndf.domains.records.issues_migrate_record import MigrateError, load_migrate_record, save_migrate_record
 from ndf.domains.records.issues_scan import ScanError
 from ndf.progress import store
@@ -458,29 +458,61 @@ def _rewrite_after_rename(
     git: Git, root: Path, record: issues_decide.MigrateRecord, head: str, rows: Sequence[Sequence[str]]
 ) -> Optional[issues_decide.MigrateRecord]:
     """名前の変更のコミットが送り先に届いた後で作り直された参照の書き換えを探し、その親の上の書き換えとして照らして通った記録を返す。
-    見つからなければ None。
-
-    まず送り先に無いコミットの先頭（`rows` の 1 つ目。同期の前に rebase しただけならこれが書き換え）を照らす。ここまでは送り先に無い
-    コミットの一覧のほかに git を起動しない。通らないとき（同期の外で書き換えを送った後や、送り先の編集が間に入ったとき）だけ、名前の
-    変更より後で書き換えたファイルに触れたコミットとその実際の親を 1 回の `git log` で読み（`%P` はパスで絞っても実際の親を返す）、
-    古い順に照らして、期待する書き換えと一致した最初のコミットを採る。この候補は送り先にあるコミットも含むので、送り先に無い
-    コミットの一覧（`tip..head`）からは求められず、別の起動が必要になる。"""
-
-    def candidates() -> Iterator[tuple[str, str]]:
-        if rows and len(rows[0]) == 2:
-            yield rows[0][0], rows[0][1]
-        if record.rewritten:
-            paths = sorted(record.rewritten)
-            out = git.run("log", "--no-show-signature", "--reverse", "--format=%H %P", f"{record.renamed}..{head}", "--", *paths)
-            yield from (
-                (c[0], c[1]) for c in (line.split() for line in out.splitlines()) if len(c) == 2 and (not rows or c[0] != rows[0][0])
-            )
-
-    for commit, parent in candidates():
-        moved = dataclasses.replace(record, commit=commit, rewrite_base=parent)
-        if _verified(git, root, moved) is None:
+    見つからなければ None。名前の変更は探索ごとに 1 回だけ確かめ（`check_renamed`）、候補は `_rewrite_candidates` の順に照らす。
+    候補の親から書き換えを求められない（その時点の用語集の設定が壊れていたなど）ときは、その候補の不一致として次へ進む。"""
+    try:
+        check_renamed(git, record)
+    except MigrateError:  # noqa: NDF401 外部コマンド: git で読んだ名前の変更が記録と合わなければ、呼び出し元が確かめられない理由を示して止まる
+        return None
+    for commit, parent in _rewrite_candidates(git, record, head, rows):
+        if _rewrite_fault(git, root, record, commit, parent) is None:
+            moved = dataclasses.replace(record, commit=commit, rewrite_base=parent)
+            _VERIFIED.add((moved.head, moved.renamed, moved.commit))
             return moved
     return None
+
+
+def _rewrite_fault(git: Git, root: Path, record: issues_decide.MigrateRecord, commit: str, parent: str) -> Optional[str]:
+    """候補 `commit` が `parent` の上の参照の書き換えと一致しない理由。一致すれば None。"""
+    try:
+        check_rewrite_on(git, record, parent, commit, issues_refs.settings_rel_of(root))
+    except ScanError as exc:  # `MigrateError` もここで受ける（その派生）
+        return exc.detail
+    return None
+
+
+def _rewrite_candidates(
+    git: Git, record: issues_decide.MigrateRecord, head: str, rows: Sequence[Sequence[str]]
+) -> Iterator[tuple[str, str]]:
+    """作り直した参照の書き換えの候補（コミット, 実際の親）を、照らす順に返す。
+
+    まず送り先に無いコミットの先頭（同期の前に rebase しただけならこれが書き換え。ここまでは git を起動しない）。通らなければ、
+    名前の変更より後のコミットとその変えたファイルを 1 回の `git log --raw` で読む（候補は送り先にあるコミットも含むので、送り先に
+    無いコミットの一覧からは求められない）。本文を読んで照らす前に、変えた後の blob が記録の書き換えた後の blob と一致するコミット
+    （送り先で文書を改名していても一致する）を、次に記録の書き換えたパスに触れたコミット（送り先の編集の上に載せ直したとき）を
+    古い順に返す。blob の ID は短縮した形と前方一致で比べる（並びを決めるだけで、採るかは本文を読んで照らした結果で決める）。マージのコミットと、
+    どちらにも当たらないコミットは照らさない。"""
+    first = rows[0][0] if rows and len(rows[0]) == 2 else None
+    if first is not None:
+        yield first, rows[0][1]
+    if not record.rewritten:
+        return
+    out = git.run("log", "--no-show-signature", "--reverse", "--raw", "--format=%x00%H %P", f"{record.renamed}..{head}")
+    after, paths = {v[2] for v in record.rewritten.values()}, set(record.rewritten)
+    by_blob: list[tuple[str, str]] = []
+    by_path: list[tuple[str, str]] = []
+    for chunk in out.split("\0")[1:]:
+        header, _, raw = chunk.partition("\n")
+        ids = header.split()
+        if len(ids) != 2 or ids[0] == first:
+            continue
+        changes = [line.split("\t", 1) for line in raw.splitlines() if line.startswith(":") and "\t" in line]
+        if any(blob.startswith(meta.split()[3].rstrip(".")) for meta, _ in changes for blob in after if blob):
+            by_blob.append((ids[0], ids[1]))
+        elif any(path in paths for _, path in changes):
+            by_path.append((ids[0], ids[1]))
+    yield from by_blob
+    yield from by_path
 
 
 def migration_commits(git: Git, root: Path, tip: str, head: str) -> tuple[list[str], list[str]]:

@@ -595,6 +595,21 @@ def _kept_record(monkeypatch: pytest.MonkeyPatch, first: Any) -> list[Any]:
     return saved
 
 
+def _rewrites_pass(monkeypatch: pytest.MonkeyPatch, ok: Any = lambda _commit: True) -> list[str]:
+    """名前の変更の確かめを通し、候補の確かめを `ok` が真の候補だけ通す（外れた候補は ScanError）。照らした候補の一覧を返す。"""
+    tried: list[str] = []
+
+    def check(_git: Any, _record: Any, _parent: str, commit: str, _rel: str) -> None:
+        tried.append(commit)
+        if not ok(commit):
+            raise issues_scan.ScanError("precondition", "この候補の親では書き換えを求められない")
+
+    renamed: list[Any] = []
+    monkeypatch.setattr(issues_entry, "check_renamed", lambda _git, record: renamed.append(record))
+    monkeypatch.setattr(issues_entry, "check_rewrite_on", check)
+    return tried
+
+
 def test_unsent_migration_sees_migration_commits_remade_by_a_rebase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root, shas = _history(tmp_path, monkeypatch)
     saved = _kept_record(monkeypatch, _Record(shas["base"], shas["old"], shas["old"]))
@@ -632,14 +647,14 @@ def test_a_rewrite_remade_after_the_rename_arrived_is_recorded_and_unsent(tmp_pa
     # 作り直した書き換えとその親を記録に残す（送った後の同期も、手元の HEAD の履歴にある記録のコミットとして確かめられる）
     root, shas = _history(tmp_path, monkeypatch)
     saved = _kept_record(monkeypatch, _TwoCommits(shas["base"], shas["tip"], shas["old"]))  # 名前の変更（tip）だけが届いた
-    checked: list[Any] = []
-    monkeypatch.setattr(issues_entry, "_verified", lambda _git, _root, record: checked.append(record))  # 照らすと通る
+    monkeypatch.setattr(issues_entry, "_verified", lambda *_a: None)  # 送った後の記録の確かめは通る
+    tried = _rewrites_pass(monkeypatch)
     git = _Counting(root)
     git.launches = []
 
     assert issues_entry.unsent_migration(git, root, shas["tip"]) is True
     remade = _TwoCommits(shas["base"], shas["tip"], shas["new"], rewrite_base=shas["tip"])
-    assert checked == [remade] and saved == [remade]
+    assert tried == [shas["new"]] and saved == [remade]
     # 送り先に無いコミットの先頭が書き換えなら、送り先に無いコミットとその親を読む 1 回のほかに起動しない（照らす分を除き 4 回）
     assert git.launches == ["cat-file", "rev-list", "rev-list", "rev-list"]
     assert issues_entry.migration_commits(Git(root), root, shas["tip"], "HEAD") == ([shas["tip"], shas["new"]], [])
@@ -652,11 +667,12 @@ def test_a_rewrite_remade_and_pushed_outside_the_sync_is_found_on_the_destinatio
     # 見つけて照らし、記録を書き換えて送信済みとする
     root, shas = _history(tmp_path, monkeypatch)
     saved = _kept_record(monkeypatch, _TwoCommits(shas["base"], shas["tip"], shas["old"]))
-    checked: list[Any] = []
-    monkeypatch.setattr(issues_entry, "_verified", lambda _git, _root, record: checked.append(record))  # 照らすと通る
+    monkeypatch.setattr(issues_entry, "_verified", lambda *_a: None)  # 送った後の記録の確かめは通る
+    tried = _rewrites_pass(monkeypatch)
 
     assert issues_entry.unsent_migration(Git(root), root, shas["new"]) is False
-    assert saved == checked == [_TwoCommits(shas["base"], shas["tip"], shas["new"], rewrite_base=shas["tip"])]
+    assert tried == [shas["new"]]
+    assert saved == [_TwoCommits(shas["base"], shas["tip"], shas["new"], rewrite_base=shas["tip"])]
     assert issues_entry.migration_commits(Git(root), root, shas["new"], "HEAD") == ([shas["tip"], shas["new"]], [])
 
 
@@ -667,17 +683,33 @@ def test_the_rewrite_is_taken_from_the_candidates_that_match_the_expected_rewrit
     _git(root, "commit", "-qam", "載せ直した参照の書き換え")
     rewrite = _git(root, "rev-parse", "HEAD")
     saved = _kept_record(monkeypatch, _TwoCommits(shas["base"], shas["tip"], shas["old"]))
-    tried: list[str] = []
-
-    def verified(_git: Any, _root: Any, record: Any) -> Optional[str]:
-        tried.append(record.commit)
-        return None if record.commit == rewrite else "期待する書き換えと違う"
-
-    monkeypatch.setattr(issues_entry, "_verified", verified)
+    # 送り先の編集（new）の親では書き換えを求められなくても（ScanError）、その候補の不一致として続く候補を照らす
+    tried = _rewrites_pass(monkeypatch, ok=lambda commit: commit == rewrite)
 
     assert issues_entry.unsent_migration(Git(root), root, rewrite) is False
-    assert tried == [shas["new"], rewrite]  # 送り先の編集（new）を照らして外れても、続く候補を照らす
+    assert tried == [shas["new"], rewrite]
     assert saved == [_TwoCommits(shas["base"], shas["tip"], rewrite, rewrite_base=shas["new"])]
+
+
+def test_a_rewrite_of_a_document_renamed_on_the_destination_is_found_by_its_blob(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 送り先で文書を改名した後に載せ直した書き換えは、記録のパスに触れなくても、書き換えた後の blob で候補に入り、先に照らす
+    root, shas = _history(tmp_path, monkeypatch)
+    (root / "m.txt").write_text("送り先の編集\n", encoding="utf-8")
+    _git(root, "commit", "-qam", "送り先の編集")
+    (root / "moved.md").write_text("書き換えた後\n", encoding="utf-8")
+    _git(root, "add", "moved.md")
+    _git(root, "commit", "-qm", "改名した文書の上の参照の書き換え")
+    rewrite = _git(root, "rev-parse", "HEAD")
+    after = _git(root, "rev-parse", "HEAD:moved.md")
+    record = _TwoCommits(shas["base"], shas["tip"], shas["old"], rewritten={"m.txt": ("100644", "", after)})
+    _kept_record(monkeypatch, record)
+    git = _Counting(root)
+    git.launches = []
+    tried = _rewrites_pass(monkeypatch, ok=lambda commit: commit == rewrite)
+
+    assert issues_entry.unsent_migration(git, root, rewrite) is False
+    assert tried == [rewrite]  # 記録のパスに触れただけの候補（new・送り先の編集）より先に照らし、照らすのは 1 回で済む
+    assert git.launches.count("log") == 1
 
 
 def test_an_empty_range_is_not_synced_until_the_rewrite_arrives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -686,6 +718,7 @@ def test_an_empty_range_is_not_synced_until_the_rewrite_arrives(tmp_path: Path, 
     _git(root, "reset", "-q", "--hard", shas["tip"])
     monkeypatch.setattr(issues_entry, "_done_record", lambda _root: _TwoCommits(shas["base"], shas["tip"], shas["old"]))
     monkeypatch.setattr(issues_entry, "save_migrate_record", lambda *_a: pytest.fail("確かめていない記録を書いた"))
+    _rewrites_pass(monkeypatch)  # 名前の変更の確かめは通す（候補が無いので書き換えは照らさない）
     assert issues_entry.unsent_migration(Git(root), root, shas["tip"]) is True
     commits, faults = issues_entry.migration_commits(Git(root), root, shas["tip"], "HEAD")
     assert commits == [] and faults

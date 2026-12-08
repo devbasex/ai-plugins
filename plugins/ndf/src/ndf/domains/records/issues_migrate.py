@@ -113,6 +113,23 @@ def _renamed_ok(git: Git, record: MigrateRecord) -> bool:
     )
 
 
+def check_renamed(git: Git, record: MigrateRecord) -> None:
+    """1 つ目のコミット（名前の変更）が記録どおりか。違えば `MigrateError`。作り直した書き換えを探すとき、候補ごとでなく 1 回だけ使う。"""
+    if record.renamed == record.head or record.legacy or not _renamed_ok(git, record):
+        raise MigrateError(
+            "precondition", f"移行の記録の名前の変更のコミット {record.renamed} が、記録の組の名前の変更だけのコミットでない"
+        )
+
+
+def check_rewrite_on(git: Git, record: MigrateRecord, parent: str, commit: str, settings_rel: str) -> None:
+    """`commit` が、`parent` のツリーから求め直した参照の書き換えだけのコミットか（`check_recorded_commits` の 2 つ目と同じ照らし方）。
+    違えば `MigrateError`、`parent` のツリーから書き換えを求められなければ `ScanError`。1 つ目は `check_renamed` で別に確かめる。"""
+    migration = dataclasses.replace(_migration_of(git, record), renamed=parent)
+    faults = issues_refs.check_migration_commits(migration, commit, settings=record.settings, settings_rel=settings_rel)
+    if faults:
+        raise MigrateError("precondition", f"{commit} が記録の組の参照の書き換えだけのコミットでない（{'; '.join(faults)}）")
+
+
 def _migration_of(git: Git, record: MigrateRecord) -> issues_refs.Migration:
     """記録から、2 つ目のコミットの書き換えを求め直す元を組む（作った直後ともう一度の実行で同じ値）。"""
     return issues_refs.Migration(
