@@ -2,6 +2,26 @@
 
 元の設計書は [issue-5357-design.md](./issue-5357-design.md)（以下「設計書」）である。この文書の「決定 N」「不変条件 IN」は設計書の決定と不変条件を、「受け入れ条件 N」は要求仕様の受け入れ条件を、「#5304」は先に実装される変更の詳細設計（[issue-5304-design-detail.md](./issue-5304-design-detail.md)）を指す。#5304 の関数は、その詳細設計の名前で書く。「時点 A〜D」は、設計書の「処理の流れ」の 2 つの表の時点を指す。
 
+この文書で使う、NDF の中の呼び名は次のとおりである。
+
+| 呼び名 | 意味 |
+| --- | --- |
+| ユニット・ユニットの PR | 実装計画で 1 つの課題を分けた実装の単位。ユニットごとに PR（ユニットの PR）を作り、スプリントのブランチへマージする |
+| スプリントの PR | ユニットの PR を集めたスプリントのブランチを、main へ出す PR |
+| conductor | 1 つのスプリントの工程（設計・実装・レビュー・承認の待ち）を進める AI のセッション |
+| オーガナイザー | 複数のスプリントを並行に進めるときに、それぞれの conductor を束ねて調整する AI のセッション |
+| 相手役・判定役・修正担当 | cross-review（複数の AI で PR をレビューする NDF の工程）の役。相手役は指摘を出すレビュー担当の AI（codex・kiro）、判定役は相手役の指摘が妥当かを確かめ、退けることもある AI、修正担当は指摘を直す AI である |
+| 保護の種類（`protect`） | 指摘に付く印で、秘密・認証認可・利用者のデータ・戻せない操作・人の安全の 5 つのどれに関わるかを示す。相手役と判定役が付ける |
+| C・P の番号・レッドライン | 「必ず人の承認が要る操作」の表の番号。C は NDF の共通原則の表（例: C1 は秘密に触れる操作、C7 は利用者の設定 `.ndf/` や指示書の運用のセクションを書き換える操作）、P はプロジェクト MVV の表（例: P4 は公開のリポジトリへ公開していない情報を置く操作）である。これらの操作をレッドラインと呼ぶ |
+| プロジェクト MVV・Value <番号> | プロジェクトの Mission・Vision・Value を書いた方針の文書（このリポジトリでは `.ndf/mvv.md`）。Value <番号> はその中の Value の項目を指す |
+| MVV 判定 | 進め方の設定（`pace` が `fast`・`auto`）によっては、承認ゲートを人に問わず、AI がプロジェクト MVV と照らして通す。この自動の承認の判定を MVV 判定と呼ぶ。C・P に当たる操作はこの判定で通さない |
+| 設計の不足（`design_gap`） | #5304 が足す、指摘の見送りの区分。修正担当が、承認済みの設計どおりでは直せない指摘を、コードを変えずに返すときに使う |
+| 決定 6 の (1)〜(3) | 設計書の決定 6 が「設計に関わる指摘」として数える 3 つ。(1) 設計の不足（指摘の行の `defer` が `design_gap`）、(2) 人に問う区分へ移した設計の不足（指摘の行の `origin` が `design_gap`）、(3) 保護の種類か、実在する C・P の番号を持つ指摘 |
+| 停止の台帳 | 止めた事実と、conductor が渡した受け取りを残す記録。`--state-dir` の指定によらず PR ごとに 1 つ置く（下の「駆動と結果」） |
+| 巻き直し | PR を作り直して、新しい番号の PR でレビューを続けること。作り直す前の最初の PR の番号を「元の番号」と呼ぶ |
+| 既定の配置（既定の保存先）・明示した保存先・選んだ保存先 | 既定の配置は `--state-dir` を省いたときの状態ファイルの保存先、明示した保存先は `--state-dir` で渡した保存先である。選んだ保存先は、その起動が実際に使う保存先（どちらか一方）を指す |
+| 責了 | cross-review の終わり方の 1 つ（`signed_off`）。最後のラウンドで critical の無い修正が入り、修正担当の自己レビューを残してレビュー済みとして終える |
+
 ## モジュールマップ
 
 ```text
@@ -46,7 +66,7 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | 時点ごとに `drive_design_return` を呼ぶ | `drive_design_return` | `drive` | `_start`（受け取りと停止の確かめを `_ingest_pending`・`_resend` の前へ）・`_drive_rounds`・`_round`・`_judged`・`_summary`・`_run_pool`（呼び出しを足す）・`Outcome`（欄） |
 | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 終わり方 `design_return` を足し、公開を絞る指摘の本文を欠けの欄に入れない | `mvv_decide` | `finish_decide` | `FINALS`・`_finish`・`Finding`（欄）・`_gap_text` |
 | `plugins/ndf/src/ndf/domains/crossreview/settings.py` | 変更 | 停止の例外が待ち秒を運ぶ | — | `DriveStopped` | `__init__`（`retry_after` を足す） |
-| `plugins/ndf/src/ndf/domains/crossreview/store.py` | 変更 | 巻き直しの番号を既定の配置と台帳にも書き、中断した巻き直しの続きを既定の配置の対応から書き、台帳のロックを台帳の元の番号で取り、掃除が台帳の今の番号で閉じたかを見る | — | `store` | `record_current`・`resolve`・`_sweep_pr_dir`（変更）、`ledger_lock`（新設） |
+| `plugins/ndf/src/ndf/domains/crossreview/store.py` | 変更 | 巻き直し（PR を作り直して新しい番号で続けること）の番号の対応を、既定の配置と台帳にも書き、中断した巻き直しの続きを既定の配置の対応から書き、台帳のロックを台帳の元の番号で取り、掃除が台帳の今の番号で閉じたかを見る | — | `store` | `record_current`・`resolve`・`_sweep_pr_dir`（変更）、`ledger_lock`（新設） |
 | `plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | 引数と結果の欄を足し、停止の待ち秒を結果へ載せる | `design_return_accept`・`drive_design_return` | `cli_args`・`cli` | `_run_parser`・`_hold_parser`・`_run_config`・`_emit_verdict`・`cmd_hold`・`cmd_state`・`_drive_or_stop` |
 | `plugins/ndf/src/ndf/adapters/git.py` | 変更 | 改名と複製の元と先の両方のパスを返す | — | `Git` | `touched_paths`（新設） |
 | `plugins/ndf/contracts/causes/design_return.json`、`plugins/ndf/contracts/limits/cross-review.design-return-rounds.json`、`plugins/ndf/contracts/limits/cross-review.design-return-renewals.json`、`plugins/ndf/contracts/limits/cross-review.boundary-rename-limit.json` | 新設 | 停止理由、続いたラウンドの上限 2、受け取り後に枠を新しくする回数の上限 2、改名と複製を照らす候補の上限 5000 | — | 表 | — |
@@ -194,7 +214,7 @@ plugins/ndf/src/ndf/
 | `check` | 同上 | 変更 | `check(targets: Sequence[Target], boundary: Optional[BoundaryInput] = None) -> dict[str, Any]` | 今の規則に、設計文書の組ごとの境界の規則を足す |
 
 - `BoundaryInput` は `layers`・`docs`・`shape`・`before_detail` を持つ。`records/cli` が組んで渡す。
-- 組の 2 つの文書は、同じスナップショットから読む。検査する文書の `Target.text` は、`--base` でもファイル指定でも作業場所（未コミットと未追跡を含む）から読まれる。そのため `read` も作業場所を読み、組の相方を HEAD から読まない。設計のプランは、worker が書いた作業場所で検査を打ち、通った後に push する。検査の入力と push の前の作業場所が同じものになる。
+- 組の 2 つの文書は、同じスナップショットから読む。検査する文書の `Target.text` は、`--base` でもファイル指定でも作業場所（未コミットと未追跡を含む）から読まれる。そのため `read` も作業場所を読み、組の相方を HEAD から読まない。今の設計のプランも、worker が書いた作業場所で検査を打ち、通った後に push している（この設計では変えない）。そのため、検査の入力と push の前の作業場所は同じものになる。
 - 起点の層は分岐点（`merge_base`）と `HEAD` の 2 つで、blob は `g.blobs` の 1 回でまとめて読む。層は設定の履歴を読むためのもので、文書の読み先とは別である。
 - `before_detail` は、詳細設計書をまだ書いていない時点の検査と、承認に渡す版の検査を分ける。既定（偽）は厳しい側で、`legacy-refactor` の形で詳細設計書が無ければ `boundary_unknown` で止める。設計の検査の手順は共有の部品（`contracts/templates/parts/steps.json` の `design-check`）にあり、設計・詳細設計・設計の PR のレビュー（`design-pr-review`）・文書のレビュー（`document-review`）の各プランが使う。承認に渡す最後の検査は、レビューの直しの後に `design-pr-review` が打つこの共有の検査である。そのため既定を厳しくし、緩めるのは、詳細設計を書く前に検査を打つ設計のプラン（`contracts/templates/design.json`）の手順だけにする。このプランは手順の `run` を上書きして新しい引数 `--before-detail` を付ける。`--before-detail` のとき、`legacy-refactor` の形で詳細設計書が無いことは止めず、`warnings` に「詳細設計書がそろった時点で触るファイルを確かめる」と書く。詳細設計書が読めない・モジュールマップが読めないときは、どちらでも `boundary_unknown` にする。詳細設計の工程を通った後のレビューの直しで詳細設計書が消えても、承認に渡す前の検査が止める。
 
@@ -248,10 +268,10 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- |
 | `design_line` | `domains/crossreview/criteria_decide.py` | 新設 | `design_line(key: str) -> str` | 表の `design_pr` の 1 項目を返す |
 | `criteria_lines` | 同上 | 変更 | `criteria_lines(focus, mvv=None, design_pr: bool = False) -> list[str]` | `design_pr` なら基準 7 を番号の順に入れる |
-| `reviewer_block` | 同上 | 変更 | `reviewer_block(focus, mvv=None, design_pr: bool = False) -> list[str]` | 基準の一覧の前に確かめる順（`reviewer_order`）を、書かないものの行の後に境界の時点の注記（`not_written_note`）を入れる |
+| `reviewer_block` | 同上 | 変更 | `reviewer_block(focus, mvv=None, design_pr: bool = False) -> list[str]` | 基準の一覧の前に確かめる順（`reviewer_order`）を入れる。指示の中の「指摘に書かないもの」（まず起きない条件での異常処理など）を並べた行の後に、境界の時点の注記（`not_written_note`）を入れる |
 | `fixer_block` | 同上 | 変更 | `fixer_block(focus, mvv=None, design_pr: bool = False) -> list[str]` | 直す順の 1 文と注記 |
 
-表のキー `design_pr` は `number`（`7`）・`criterion`・`not_written_note`・`reviewer_order`・`fixer_order`・`verify_result` を持つ。今の判定役の指示は、書かないものの行を持たない。そのため、この設計では `verify._prepare` が基準の行の末尾へ `verify_result` と `not_written_note` を 1 回ずつ足す。`verify_decide.instruction` は変えない。
+表のキー `design_pr` は `number`（`7`）・`criterion`・`not_written_note`・`reviewer_order`・`fixer_order`・`verify_result` を持つ。相手役への指示には「指摘に書かないもの」を並べた行があるが、今の判定役の指示にはこの行が無い。そのため、この設計では `verify._prepare` が基準の行の末尾へ `verify_result` と `not_written_note` を 1 回ずつ足す。`verify_decide.instruction` は変えない。
 
 ### 異常系の処理
 
@@ -294,7 +314,7 @@ plugins/ndf/src/ndf/
   - 事後条件: 同じ入力には同じ結果。`judge` は状態を持たず、保護だけで達した回数は並びを頭から読み直して数える。
 - 設計書の決定 6 の (2)（人に問う区分へ移した設計の不足）は、指摘ジャーナルの行の `origin` だけで見分ける。#5304 の取り込みは、修正担当の結果を読んだときに行へ `origin` を書き、MVV の記録の行はその同じ取り込みから作られる。正本はジャーナルの行で、MVV の記録は読まない。2 つの記録を突き合わせると、食い違ったときにどちらで数えるかが実装によって変わるためである。`origin` を持たない行（#5304 より前に書かれた行）は、出所が無いものとして読み、(2) に数えない。#5304 が先にマージされるので、この変更が数えるラウンドの行はすべて `origin` を持つ。
 - `mvv` は指摘の行の値そのもので、`C7` のような 1 つの文字列か `None` である。`safety_of` は値全体が `redlines` にあるかを見る。文字列を集合として走査すると `C`・`7` の文字に分かれ、実在する番号を見落とすためである。`findings[]` の `mvv` の配列は、真のときだけこの値 1 つを入れて作る。
-- `StopFinding` は設計書の `findings[]` の欄を持つ型である。`resolved` は、終わり方が直した・判定役が下げていない・理由が `protect` の 3 つがすべて成り立つときに真にする。
+- `StopFinding` は設計書の `findings[]` の欄を持つ型である。`resolved` は、次の 3 つがすべて成り立つときに真にする。指摘の終わり方が「直した」であること、判定役が指摘を退けていないこと、理由が `protect` であること。
 
 ### 分岐の条件と結果
 
@@ -406,7 +426,7 @@ plugins/ndf/src/ndf/
 - `check_boundary`
   - 副作用: git の読み出し、状態ファイル。
   - 読むもの: 差分のファイルは比較元と `head` の `git.Git.touched_paths` で、改名と複製では元と先の両方のパスを返す。`git diff --name-only` は改名の先だけを返し、利用先の `diff.renames` の設定で結果も変わる。そのため `--name-status -z --find-renames --find-copies-harder` を明示して打つ（コミット `05e29cdfe` の改名で、`--name-only` が先だけを、`--name-status --find-renames` が両方を返すことを確かめた）。`--find-renames` は複製を見つけない。`--find-copies`（`-C`）も、元のファイルがその差分で変わったときしか複製の元に選ばない。認証や秘密を扱うファイルを変えずにパターンの外へ複製した場合も元のパスを照らすため、変わっていないファイルも元の候補にする `--find-copies-harder` を使う。この差分は、どの層にもパターンがあるときだけ、HEAD が変わったときに 1 回読むので、設定の無いリポジトリでは増えない。
-  - 総当たりの上限: git は、類似度を比べる元と先の候補の数が `diff.renameLimit` を超えると、総当たりを省いて警告を出す。省かれると複製の元が照らされず、もっと大きいと改名の検出まで省かれる。終了コードはどちらも 0 である。そこで、上限は利用先の git の設定に任せず、毎回 `-c diff.renameLimit=<値>` で渡す。値の既定は上限の表 `cross-review.boundary-rename-limit`（`count` は 5000）で、プロジェクトは `.ndf/design.json` のキー `boundary_rename_limit`（正の整数。省ける）で上書きできる。上書きの値は分岐点の層の設定から読む。PR の側で値を下げても警告が出て止まるだけで、上げても照らす範囲が広がるだけなので、照合を逃れる向きには働かない。
+  - 総当たりの上限: git は、類似度を比べる元と先の候補の数が `diff.renameLimit` を超えると、総当たりを省いて警告を出す。省かれると複製の元が照らされず、もっと大きいと改名の検出まで省かれる。終了コードはどちらも 0 である。そこで、上限は利用先の git の設定に任せず、毎回 `-c diff.renameLimit=<値>` で渡す。値の既定は上限の表 `cross-review.boundary-rename-limit`（`count` は 5000）で、プロジェクトは `.ndf/design.json` のキー `boundary_rename_limit`（正の整数。省ける）で上書きできる。上書きの値は分岐点の層の設定だけから読み、PR が変えた値は使わない。仮に PR の側の値を使ったとしても、下げれば警告が出て止まり、上げれば照らす範囲が広がるだけなので、照合を逃れる向きには働かない。
   - 省いたことの見分け方: 警告の文は gettext で翻訳され、既定の git アダプターは利用者のロケールを引き継ぐ。英語の文で照らすと、英語以外のロケールでは見落とす。そこで `touched_paths` の git は環境変数 `LC_ALL=C` を付けて起動し、警告を英語に固定する。そのうえで、標準エラーに `diff.renameLimit` を含む行があるか（設定名は翻訳されない）で判定する。当たれば、終了コードが 0 でも照合を終えていないとして、当たらないとは見なさず `DriveStopped`（`precondition`。終了コード 3）で止める。メッセージには、差分を小さくするか `boundary_rename_limit` を見直すことを書く。
   - 費用の実測（2026-12-07、このリポジトリ。追跡するファイル 3,994 件）: 総当たりの比較は、照らし合わせていない元の候補と先の候補の積に比例する。差分の大きさごとに、`--find-renames` だけの場合と、`--find-copies-harder` と上限 5000 を足した場合の時間を測った。
 
@@ -423,7 +443,7 @@ plugins/ndf/src/ndf/
 - `outputs_of`
   - 事後条件: 指摘の本文は `run_log.redact` を通す。結果ファイルは状態の保存先の `design-return-result-pr<今の PR の番号>.json` で、`contracts/worker_paths.write_file(owner_only=True)` で書く。`private=True` はほかの利用者の書き込み権限を外すだけで、置き換える既存のファイルから読み取り権限を引き継ぐので使わない。`owner_only=True` は、置き換えるときも既存の権限をコピーせず 0600 にする。`outputs.py`（`--reviewed-out` の出力先の持ち主の確かめ）は使わない。
 - `at_a`
-  - 時点 A では、修正担当の結果が無いので、このラウンドの (3) と、前のラウンドまでに確定した記録を入力にする。止めるのは `design_gap` と `redline` に当たったときである。前のラウンドに確定した (1)・(2) があり、このラウンドに新しい (3) があれば、上限の 2 ラウンドに達して `design_gap` に当たるので止める。
+  - 時点 A では、修正担当の結果がまだ無いので、このラウンドで出た決定 6 の (3)（保護の種類か C・P の番号を持つ指摘）と、前のラウンドまでに確定した記録を入力にする。止めるのは `design_gap` と `redline` に当たったときである。前のラウンドに確定した (1)・(2) があり、このラウンドに新しい (3) があれば、上限の 2 ラウンドに達して `design_gap` に当たるので止める。
   - `second`（保護の種類だけで 2 回目に達した）は時点 A では止めない。修正担当を起動し、承認済みの設計の範囲で直す機会を残すためである。`second` は時点 B で判定する。
 - `at_b`・`catch_up`
   - `at_b` は、修正担当の結果を取り込んだ後に呼ぶ。修正担当を起動せずにラウンドを終える分岐（振動で終わる・`PreFix.STOP` で上限として終わる）でも、`_judged` が終わり方を返す前に呼ぶ。この分岐では修正担当の結果が無いので、(3) と前のラウンドまでの記録だけで確定する。止める条件のうち `design_gap` と `redline` に当たれば、その終わり方より `design_return` を先に返す（設計書の決定 7 の表の順）。
@@ -666,7 +686,7 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 7、受け入れ条件 10
 
-分け方の理由: `units_invoke.py` は 990 行なので、値の組み立てを新しいモジュールに置く。実装のプラン（`impl.json`）は変えない。理由は 2 つある。引数は、今のプランのままレビューの起動の値（`review`）の末尾に足せる。プランには停止理由 `design_return` の行き先を置かないので、この停止でプランが止まる。
+分け方の理由: `units_invoke.py` は 990 行なので、値の組み立てを新しいモジュールに置く。この設計では、実装のプラン（`impl.json`）を変えない。理由は 2 つある。1 つ目は、受け取りの引数を、今のプランのままレビューの起動の値（`review`）の末尾に足せることである。2 つ目は、今のプランに停止理由 `design_return` の行き先が無いことである。そのため、この停止でプランが止まり、conductor へ判断が渡る。これがこの設計で望む動きである。
 
 止まったユニットを conductor へ渡す経路は 2 つある。設計書の決定 7 は「設計の PR も同じ枠で動かす」とし、独立したユニットを流し続けながら設計をやり直す。これまで、`units_flow.flow` は独立ユニットも流し終えてから `stopped_stage` の結果を返していた。工程の結果だけに停止の参照を載せると、conductor は独立ユニットのレビューや CI が終わるまで停止を知れない。そのため、この設計では工程が動いている間の経路を主にし、工程の結果は工程が止まった後の経路にする。
 
