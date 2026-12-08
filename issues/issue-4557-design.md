@@ -56,16 +56,25 @@ uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress/gate/
 
 この設計では、確かめを次の手順で行う。
 
-1. スプリントの PR をマージする前に、conductor が次のコマンドで 2 件のテストのファイルを名指しで実行する。スプリントの PR の変更の種類によらず実行する
+1. スプリントの PR をマージする前に、conductor が次のコマンドで、対象の 2 つのテストをテスト名で指定して実行する。スプリントの PR の変更の種類によらず実行する。`-v` を付けるのは、パラメーターのケースごとの合否を出力に出すためである
 
    ```bash
-   uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress/gate/test_gate_mvv_lines.py plugins/ndf/tests/progress/gate/test_gate_present.py -q
+   uv run --frozen --project . --all-extras pytest -v \
+     "plugins/ndf/tests/progress/gate/test_gate_mvv_lines.py::test_the_mvv_lines_match_the_verdict_to_the_question_and_carry_no_citation" \
+     "plugins/ndf/tests/progress/gate/test_gate_present.py::test_the_plan_material_carries_the_verdict_of_the_head_it_was_made_for"
+   echo "exit=$?"
    ```
 
-2. 実行した日付・コミットの SHA・結果の行（`N passed` など）を、この設計書の「確かめた結果」に追記してコミットする。この追記が証跡である
-3. スプリントの完了判定は、この証跡があり、結果に失敗が 0 件のときだけ、この課題を閉じる課題として通す。証跡が無いか失敗があれば、スプリントの PR の本文の「閉じる課題」からこの課題を外し、確認待ちのまま残す
+2. 次の 4 つを、この設計書の「確かめた結果」に追記してコミットする。この追記が証跡である
+   - 実行した日付とコミットの SHA
+   - pytest の終了コード
+   - `PASSED` と出たテストの名前とパラメーターのケースの一覧。`test_gate_mvv_lines.py` のテストは `CASES` の全ケース（受け入れ条件 2 が見る `older-head`・`other-pr`・`other-pr-other-head`・`no-pr`・`no-head-read` を含む）、`test_gate_present.py` のテストは `private` の `True`・`False` の 2 ケースである
+   - 結果の行（`N passed`）
+3. スプリントの完了判定は、次の 2 つがそろうときだけ、この課題を閉じる課題として通す。そろわなければ、スプリントの PR の本文の「閉じる課題」からこの課題を外し、確認待ちのまま残す
+   - pytest の終了コードが 0 である。収集のエラーや、指定したテストが見つからない場合は 0 にならない
+   - 手順 2 の一覧に、2 つのテストとそのパラメーターのケースがすべて `PASSED` で載っている。失敗の件数が 0 件というだけでは通さない。テストが収集されずに 0 件のまま終わることがあるためである
 
-この設計では、この課題をスプリントの PR のマージで閉じる。上の手順 3 により、2 件が未実行か落ちたままで課題が閉じることは無い。
+この設計では、この課題をスプリントの PR のマージで閉じる。上の手順 3 により、2 つのテストが未実行・未収集か、落ちたままで課題が閉じることは無い。
 
 この設計では、2 件のどちらかが落ちたときは、設計の結果の扱いを「閉じる」から「実装する」へ改め、落ちた振る舞いを直す設計を足す。末尾の「設計の結果」の表の「扱い」の列は、課題の閉じ方を表す。`閉じる` は、実装の PR を持たずにスプリントの PR で閉じることである。
 
