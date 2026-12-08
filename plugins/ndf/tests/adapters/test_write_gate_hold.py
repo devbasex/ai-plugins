@@ -3,7 +3,7 @@
 - 文脈の中だけ `send_lock()` が送信のロックを取った結果を返し、出口（正常・例外・`Unsent`）で入る前の値へ戻す
 - `Unsent` は同じ例外のまま外へ出し、予約を取り消して（`withdraw`）送信のロックを放す。送り終えた時刻は記録しない
 - ほかの出口（正常・`Unsent` 以外の例外）は送り終えた時刻を記録して（`sent`）送信のロックを放す
-- 非同期の後片付けは専用のスレッド（`_FINISHER`）で進む
+- 非同期のクリーンアップは専用のスレッド（`_FINISHER`）で進む
 
 偽の時計と記録の読み書きは `test_write_gate` のものを使う。
 """
@@ -212,12 +212,12 @@ def test_a_base_exception_other_than_unsent_records_the_send(gate, path, monkeyp
     assert _send_lock_is_free(path)
 
 
-# 非同期の後片付けの置き場
+# 非同期のクリーンアップの保存先
 
 
 @pytest.mark.parametrize("raised", [None, _unsent], ids=["ok", "unsent"])
 def test_async_cleanup_runs_once_on_the_finisher_while_the_default_pool_is_stuck(gate, path, monkeypatch, raised):
-    # 送信のロックを待つ手順が既定のスレッドプールを埋めた状態（処理を進めない既定の実行器）でも、後片付けは専用のスレッドで 1 回進む
+    # 送信のロックを待つ手順が既定のスレッドプールを埋めた状態（処理を進めない既定の実行器）でも、クリーンアップは専用のスレッドで 1 回進む
     default, finisher = _Executor(), _Executor()
     monkeypatch.setattr(write_gate, "_FINISHER", finisher)
     seed(path)
@@ -252,7 +252,7 @@ def test_async_cleanup_runs_once_on_the_finisher_while_the_default_pool_is_stuck
 
 
 def test_async_unsent_cleanup_survives_a_cancelled_caller(gate, path, monkeypatch):
-    # 後片付けを投入した後に呼び出し元が取り消されても、投入済みの取り消しと放す処理は後で進む
+    # クリーンアップを投入した後に呼び出し元が取り消されても、投入済みの取り消しと放す処理は後で進む
     default, finisher = _Executor(), _Executor()
     monkeypatch.setattr(write_gate, "_FINISHER", finisher)
     seed(path)

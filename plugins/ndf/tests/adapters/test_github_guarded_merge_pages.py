@@ -44,7 +44,7 @@ def _repo(merge_suites: Optional[dict] = None, head_suites: Optional[dict] = Non
 
 
 class Reader:
-    """後続のページの照会に答える偽の reader。`pages` はカーソル → 返す接続。読んだ照会は `reads` に（種類, カーソル, 変数）で残す。"""
+    """後続のページの照会に回答する偽の reader。`pages` はカーソル → 返す接続。読んだ照会は `reads` に（種類, カーソル, 変数）で残す。"""
 
     def __init__(self, pages: dict[str, Optional[dict]]) -> None:
         self.pages = pages
