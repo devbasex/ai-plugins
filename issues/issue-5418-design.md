@@ -169,8 +169,9 @@ graph TB
 | 最初に読むもの | 工程の差し込み。キーを持つ前景のプロセス（下の「誰がいつ読むか」）で、ステップの起動の前に動き、試行の最初の 1 回だけ、そのステップが使うチケットを読んで写しを書く。読むチケットはステップで決まる。要求の工程と `legacy-refactor` の条件の数え上げは、要求仕様書を書くか本文を数えるために対象の全部の題と本文を使うので、対象の全部を読む（対象 1 件につき GET 1 回）。要求仕様書ができた後のステップは、題を要求仕様書の見出しから取り（「GitHub へ出す題と要約」）、本文も使わないので、何も読まない（GET 0 回）。工程の差し込みの値には題と、参照・URL の行だけを入れ、本文は写しのファイルにだけ置く |
 | 後から読むもの | 担当がステップの中で打つ `ndf issues show <番号> --machine <ID>` と `ndf issues draft --from <番号> --machine <ID>`。`--machine` はステップの指示に差し込みで渡す実行の ID で、その実行の今の試行の写しを読み、GET を送らない |
 | 写しが無いとき | `--machine` を付けずに打ったとき（人が単独で打つ場合など）は、そのコマンドが GET を 1 回送り、写しには書かない。`--machine` を付けて写しに無い番号を読むときは、キーがあるか（前景で打ったか）で分かれる。キーの無いプロセス（ステップの中の担当）は GET を送らずに止まり、conductor が同じコマンドを前景で打てば写しに足されると停止理由に示す。キーのあるプロセスは、その番号のロックを先に取る。ロックの中で写しを見直し、まだ無ければ GET を 1 回送って写しへ書き足してからロックを放す。ロックを待った呼び出しは、取った後の見直しで写しを見つけ、GET を送らない。同じ試行で同じ番号を 2 回目に読むときも、書き足した写しを使う |
-| 写しの権限 | 写しには Redmine の題・本文・プロジェクトが入るので、利用者本人だけが読めるようにする。ディレクトリは 0700、ファイルは 0600 で作る。今の `write_file(private=True)` はほかの利用者の書き込みを止めるだけなので、読み取りも止める指定を足す。既にある保存先を使うときも、開いた記述子で持ち主と権限（グループとほかの利用者の読み書きが無いこと）を確かめ、当たらなければ書かずに止まる |
-| 有効期間 | その試行の間だけ。前景のプロセスが次の試行（打ち直し・再開・別のステップ）を始めるときに、今の `clear_values` が写しを消してから読み直す。バックグラウンドの `ndf progress work` は写しを消さない。Redmine の題が人の手で変わりうるため、試行をまたいで使い回さない |
+| 写しの権限 | 写しには Redmine の題・本文・プロジェクトが入るので、利用者本人だけが読めるようにする。ファイルは、今の `contracts/worker_paths.py` の `write_file` の `owner_only=True`（0600 で作り、既存のファイルの権限を継がない）で書く。ファイルの保護の指定は新しく作らない。足すのは、ディレクトリを 0700 で作ることと、既にある保存先を使うときに開いた記述子で持ち主と権限（グループとほかの利用者の読み書きが無いこと）を確かめる読み取り側の検査だけである。当たらなければ書かずに止まる |
+| 同じ扱いにするファイル | Redmine の題か、Redmine の内容から書いた未承認の文書を含むファイルは、写しと同じく `owner_only=True` で書き、同じディレクトリの検査を通す。差し込みの値（`values.json`。`ticket_title` を持つ）、要求の工程の担当へ渡す起動の指示のファイル、公開の提示で書く各版の全文と差分のファイル（「提示と承認」）が当たる。今の入力の保存が使う `private=True` は、グループとほかの利用者の読み取りを残すので、これらには使わない |
+| 有効期間 | 本文を要するステップが終わるまで。写しは次の 2 つの時点で消す。1 つは、写しを読むステップ（要求の工程と `legacy-refactor` の条件の数え上げ）が終わり、工程が次のステップへ進む時点である。工程を進めるプロセス（前景かバックグラウンドの `ndf progress work`）が、次のステップを起動する前に今の `clear_values` で消す。後のステップは本文を使わない（GET 0 回）ので、消しても再開に困らない。もう 1 つは、前景のプロセスが次の試行（打ち直し・再開・別のステップ）を始める時点で、今と同じく消してから読み直す。Redmine の題が人の手で変わりうるため、試行をまたいで使い回さない。提示の全文と差分のファイルは、その質問へ回答を記録した時点で消す |
 
 本文（`description`）が要るのは、`show` と `legacy-refactor` の条件の数え上げだけで、どちらも上の写しを読む。
 
@@ -180,8 +181,10 @@ graph TB
 
 | 場面 | 入力をそろえるプロセス | 写しに無いチケットが要るとき |
 | --- | --- | --- |
-| 工程の開始（`ndf progress new`）と、止まった工程を進める `ndf progress next` | そのコマンド自身。差し込みの値（`values.json`）と写しを書いてから、バックグラウンドの `ndf progress work` を起動する | そのコマンドが GET を送って写しに足す |
-| バックグラウンドの `ndf progress work`（後続のステップを含む） | 前景が書いた `values.json` と写しを読むだけである。今の `invoke._prepared` は `values.json` が無いと差し込みを組み立て直すが、`redmine` で Redmine を読む必要があるときは組み立て直さない | GET を送らずに `stopped`（`precondition`）で止まり、前景で `ndf progress next` を打つよう示す。`next` が読み直して続ける |
+| 実行の記録の作成（`ndf progress new`） | 何もそろえない。今と同じく実行の記録を作って ID を返すだけで、Redmine を読まず、`work` も起動しない | — |
+| 最初のステップの起動と、止まった工程を進める `ndf progress next` | `next` 自身。今と同じく `next` が作業の開始を担い、最初の GET も `next` が送る。差し込みの値（`values.json`）と写しを書いてから、バックグラウンドの `ndf progress work` を起動する | `next` が GET を送って写しに足す |
+| バックグラウンドの `ndf progress work`（後続のステップを含む） | 前景が書いた `values.json` と写しを読むだけである。今の `invoke._prepared` は `values.json` が無いと差し込みを組み立て直すが、`redmine` で Redmine を読む必要があるときは組み立て直さない | GET を送らずに `stopped`（`precondition`）で止まる。止まるときに、足りない入力（ステップの id と、写しに無いチケットの番号）を実行の記録に書き、前景で `ndf progress next` を打つよう示す |
+| 足りない入力で止まった工程の `next` | `next` は、実行の記録に足りない入力が書かれていれば、今の `progress/run.py` の `_resume`（差し込みを用意する `_prepare` を通らずに `work` を起動し直す）を使わない。書かれた番号を GET で読んで写しへ足し、`_prepare` で `values.json` を組み立て直し、足りない入力の記録を消してから `work` を起動する | `next` が書かれた番号の分だけ GET を送る |
 | 再起動の後の再開 | 前景で打つ再開のコマンド。新しい試行として写しを読み直す | 同じく前景のコマンドが GET を送る |
 | ステップの中の担当が打つ `show --machine`・`draft --from --machine` | 写しを読むだけである | 上の「写しが無いとき」のとおり止まる |
 
@@ -273,7 +276,7 @@ classDiagram
 | `ndf issues draft --purpose <用途> --title <題> --body-file <パス> [--from <番号> [--machine <ID>]] [--project <ID か識別子>]` | 用途（`note`・`blocking`・`merge`。下の `gate` の表）、起票する題と本文、起票先のプロジェクト | `ticket_write`（`url`・`title`・`body`）。status は `gate` | `redmine` 以外は `not_applicable`。起票先のプロジェクトが決まらなければ停止 |
 | `ndf issues merge --machine <ID> --gate <質問の id> --from <元の番号>... --ref <新しい指定>` | まとめ用のチケットの `filed` の `routes` から打つ（決定 6）。`--gate` は `filed` と答えた質問 | `numbers`（入れ替えた後の工程の対象）・`reserved`（入れ替えの予約。`from`・`ref`・`state`） | 下の「まとめ用のチケット」の検査に当たれば停止 |
 | `ndf issues done --machine <ID> --gate <質問の id>` | 反映の `gate` の `routes` から打つ。`--gate` は人が回答した質問 | `cleaned`（片付けた番号の配列）・`kept`（版が変わって残した番号と理由の配列。要素は `number`・`reason`） | `redmine` 以外は `not_applicable`。その質問に人の回答（`reflected` か `partial`）の記録が無ければ停止 |
-| `ndf issues publish --machine <ID> --remote <リモート> --branch <ブランチ>... [--source <ref>]` | 実行の作業場所、実際に push する送り先と送り元 | `publish`（`repo`・`branches`・`remote_tips`・`commit`・`versions`・`material`。`versions` の要素は `path`・`sha256`・`commit`・`text_file`・`diff_file`、`material` は最初の画面の要約）。未承認の版があれば送らずに status `gate`、`routes` は `approved` が同じ `publish`、`rejected` が `null` | `redmine` 以外は `not_applicable`。未承認の版が無ければ送って `ok`。送り先の検査に当たる・送るコミットが先端の子孫でない・送り先の先端が手元に無い・公開の台帳を読めないときは停止 |
+| `ndf issues publish --machine <ID> --remote <リモート> --branch <ブランチ>... [--source <ref>]` | 実行の作業場所、実際に push する送り先と送り元 | `publish`（`repo`・`branches`・`remote_tips`・`commit`・`versions`・`material`。`commit` は実際に送った SHA、`branches` の要素は `name`・`sent`（送った SHA）・`remote_tip`・`status`（`sent`・`rejected_by_lease`・`waiting`）。`versions` の要素は `path`・`sha256`・`commit`・`text_file`・`diff_file`、`material` は最初の画面の要約）。未承認の版があれば送らずに status `gate`、`routes` は `approved` が同じ `publish`、`rejected` が `null` | `redmine` 以外は `not_applicable`。未承認の版が無ければ送って `ok`。送り先の検査に当たる・送るコミットが先端の子孫でない・送り先の先端が手元に無い・公開の台帳を読めないときは停止 |
 | `ndf issues branch <番号> --summary <要約>` | 要約は英小文字・数字をハイフンでつないだ 50 字以内 | `branch`（`feature/<番号>-<要約>`） | 形が違う要約は停止 |
 | `ndf records close-check <番号>` | 今と同じ | 閉じてよいときは status `gate` と `ticket_write`（`url`・`body`） | 閉じない判定は今と同じ `refused` |
 | `ndf records close-release` | 今と同じ | 対象ごとの判定と `ticket_writes`。閉じてよい対象があれば status `gate`。GitHub へは書き込まない。GitHub で閉じた後に再確認するための状態ファイル（`.ndf/closing/` の下。表 `ndf-files` の `close-release-state`）も作らない。チケット記録（`.ndf/tickets/`）は今の進捗記録と同じに読み書きする | — |
@@ -414,15 +417,17 @@ Redmine と GitHub では、見られる人の範囲が違いうる。たとえ�
 | 対象 | 決め方 |
 | --- | --- |
 | `issues/` の下のすべてのファイル | 要求・設計・実装計画の各工程が成果物を書く場所である。複数の番号を持つファイル名（`issue-7-8-design.md`）と作業単位の定義（`issue-7-8-plan.units.json`）を含め、番号の数と拡張子を問わない。規則で決めるので登録が要らず、`merge` で対象の番号を入れ替えた後も、元の番号で書いた文書は対象に残る |
-| 確定仕様化（`plan-to-spec`）の出力 | 計画の `next` が確定仕様化の手前で受ける `--spec-paths <パス>...`（glob を含む）を、`next` のコマンドが公開の台帳に記録する。AI が書いた後に別に申告する手順は作らない |
-| 上の 2 つから移動・改名したファイル | 照合のときに、範囲の差分を名前の変更の検出付き（`git diff --find-renames`）で読む。元のパスが対象なら移動先のパスも対象にし、公開の台帳に足す。以後の push では、移動先のパスが規則に当たらなくても対象のままである |
+| 確定仕様化（`plan-to-spec`）の出力 | `next` が確定仕様化の手前で受ける `--spec-paths <パス>...`（glob を含む）を、`next` のコマンドが公開の台帳に記録する。今の `next` が登録を求めるのは計画の行の工程だけだが、`redmine` では計画の外の単独のスプリントでも、確定仕様化の手前の `next` が同じ登録を求める（`progress/run_view.py` の登録の求めの条件を替える）。AI が書いた後に別に申告する手順は作らない |
+| 登録を通らない文書 | `redmine` では、範囲で増えたか変わった Markdown のファイル（`*.md`）は、上の規則と登録に当たらなくても公開の対象にする。`--spec-paths none` で登録した後に確定仕様を書いた場合や、登録と違う場所へ書いた場合も、送る前に人に示される。代償として、README などの変更でも未承認の版は提示される |
+| 上の規則から移動・改名したファイル | 名前の変更の検出（`git diff --find-renames`）は使わない。内容を大きく書き換えた移動は削除と追加として返り、移動を確定できないためである。代わりに、範囲の中で対象のパスが 1 つでも消えたら、同じ範囲で増えたパスをすべて対象とみなして提示し、公開の台帳に足す。移動と書き直しを別のコミットに分けても、同じ範囲にあれば当たる。以後の push では、足したパスが規則に当たらなくても対象のままである |
 
 公開の台帳は、別の実行が作った文書を後の実行の push でも対象として見つけるための記録で、メインディレクトリの `.ndf/tickets/publish.json` に置く。
 同じリポジトリの全 worktree・オーガナイザーのレーン・後続の実行が、同じファイルを読み書きする。中身は、記録したパスの一覧・提示の記録・人の回答・送信用のコミットの対応（下の「`rejected` の版が範囲に残るとき」）である。
 
 - 書き込みは「チケット記録の書き方」と同じロック・記述子・権限の確かめ・置き換えで行う。パスの一覧には足すだけで、消さない
-- 台帳は `issues.primary` が `redmine` の間は残す。チケット記録の片付け（`ndf issues done`）でも消さない
-- 台帳が無いとき（そのリポジトリで初めての実行）は空として扱う。台帳はあるのに読めない・形が違う・権限の確かめに当たらないときは、照合を止める
+- 台帳は、`issues.primary` を `redmine` から別の値へ切り替えた後も消さない。チケット記録の片付け（`ndf issues done`）でも消さない。台帳を消すのは人だけである
+- 照合を行うかは、今の `issues.primary` ではなく台帳の有無で決める。台帳があれば、`issues.primary` が `github` などへ切り替わった後の別の実行の push も、hook のガードと照合付きの送信を通る。切り替えの前に書いた作業ブランチを、切り替えた後に送っても、未承認の版は送られない
+- 台帳が無いとき（そのリポジトリで `redmine` の実行が 1 度も無い）は空として扱い、`issues.primary` が `redmine` でなければ照合しない。台帳はあるのに読めない・形が違う・権限の確かめに当たらないときは、照合を止める
 
 コードとテストは対象にしない。Redmine の内容を写すと決めているのは要求・設計の文書だけで、コードの差分は Pull Request のレビューで人が読むためである。
 Pull Request の題と本文・コミット・ブランチ名には、「GitHub へ出す題と要約」の決まりで Redmine の題と本文を書かない。それ以外の場所へ Redmine の内容を写すことは手順書（`references/redmine.md`）で禁じ、機械では照合しない。この残る範囲は「人へ残す判断」の C3 の行に書く。
@@ -434,12 +439,15 @@ Pull Request の題と本文・コミット・ブランチ名には、「GitHub 
 | 項目 | 決まり |
 | --- | --- |
 | 送り先 | 今の `adapters/git_remote.py` の `push_url` と同じ検査を通す。push に使う URL（`remote.<名前>.pushurl` があればそれ）が 1 つだけで、GitHub の受ける形（https・ssh・scp）で、認証情報を含まず、`insteadOf`・`pushInsteadOf` などで git が読み替え直さないときだけ、`<所有者>/<リポジトリ>` に直す。どれかに当たらなければ止める |
+| 送ってよいリポジトリ | GitHub の受ける形であることとは別に、直した `<所有者>/<リポジトリ>` が工程の送り先と同じことを求める。工程の送り先は、実行の記録の `repo`（実行を作った時点のリモートの URL）で、今の `progress/units_sync.py` の `destination_errors` が比べる値と同じである。`--remote` に別のリポジトリを指すリモートを渡すと、公開の対象のファイルが 0 件でも送らずに止まる。工程が別のリポジトリへ送る経路は作らない。別のリポジトリへ出すかは人が決め、人が自分の端末で送る |
 | 送るコミット | 送り元（既定は `HEAD`。`--source <ref>` で別のブランチを指せる）を `git rev-parse --verify` で 1 回だけ SHA に直す。範囲・提示・送信はこの SHA を使い、名前を解き直さない |
 | 送り先の ref | `refs/heads/<ブランチ>`。ブランチは `--branch` で受ける |
 | 送り先の今の先端 | 確かめた URL へ `git ls-remote --heads` を 1 回打ち、同じ結果から、送り先のブランチの有無と先端、ほかのブランチの先端を取る。手元の追跡のブランチ（`<リモート>/<ブランチ>`）は、送り先で消したり巻き戻したりした後も古いコミットを指しうるので使わない |
 | 範囲（ブランチが送り先にある） | 送り先の先端から送るコミットまでのコミット。送るコミットが先端の子孫でなければ止める（送り先の履歴を消す push はしない）。先端のコミットが手元に無ければ、取得し直すよう示して止める |
 | 範囲（新しいブランチ） | 送るコミットから届くコミットのうち、送り先の全部のブランチ（同じ `ls-remote` の結果のうち手元にあるコミット）から届かないもの。手元に無い先端は除けないので、範囲は広い側に倒れ、止まる側に寄る |
 | 送り先で既に見られる版 | 範囲の版のうち、照会したどれかの先端の木に同じ中身（blob）があるものは、同じリポジトリで既に見られるので提示しない |
+| 範囲の版の読み取り | 範囲の版とは、範囲の各コミットの木に現れる、公開の対象のパスとその中身（blob）の組の全部である。送り元と先端の 2 点の差分だけを読む方法と、マージコミットの差分を省く通常の `git diff-tree` は使わない。途中のコミットで足して後のコミットで消した版と、マージのときにだけ生じた版を取りこぼすためである。読み取りは `git log --format=%H --raw --no-abbrev --no-renames --root --diff-merges=separate <範囲>` の 1 回で行う。マージコミットはどの親との差分も出すので、どの親とも違う版が現れる。親と同じ版は、その親が範囲にあればその親の行に現れ、範囲の外なら送り先で既に見られる。中身は、出てきた blob の SHA を `git cat-file --batch` へ 1 回で渡して読む |
+| 複数のブランチ | `--branch` を複数受けたときも、送り先の URL・送るコミット・照会は 1 回ずつで、範囲と提示はブランチごとに求めて 1 つの提示にまとめる。送信はブランチごとに下のコマンドを 1 回ずつ打ち、lease・送った SHA・成否をブランチごとに公開の台帳に記録する。一括の更新（`--atomic`）は求めない。片方だけ拒まれたときは、送れたブランチを公開済みとして結果（`publish.branches` の要素ごとの `sent`・`remote_tip`・`status`）に示し、打ち直しの `publish` は送れていないブランチだけを照会し直して送る。送れたブランチは打ち直さない |
 
 送信は、照合した値に固定した次の 1 つのコマンドで行う。新しいブランチでは期待する先端を空にし、送り先にその ref が無いことを条件にする。
 
@@ -447,20 +455,25 @@ Pull Request の題と本文・コミット・ブランチ名には、「GitHub 
 git push --no-follow-tags --recurse-submodules=no --force-with-lease=refs/heads/<ブランチ>:<照会した先端> -- <確かめた URL> <送るコミット>:refs/heads/<ブランチ>
 ```
 
-- リモート名ではなく確かめた URL を渡すので、照合の後に git の設定が変わっても送り先は変わらない（今の `progress/units_sync.py` と同じ）
+- URL を直接渡しても、git は `url.<…>.insteadOf`・`pushInsteadOf` の設定を当てて読み替える（手元の Git で `ls-remote --get-url` に URL を渡して確かめた）。そのため、照会（`ls-remote`）と送信は、照合の後に変わりうる Git の設定を読まない形で打つ。照合のときに `git config --null --list` を 1 回打って今の設定を読み、`url.`・`remote.`・`include.`・`includeIf.` で始まる項目を除いた写しを（`--list` は取り込み先の設定を展開して出すので、取り込みの指定を写しに残すと送信のときに別のファイルを読み直す）、実行の保存先へ `owner_only=True` で書く。照会と送信は、環境変数 `GIT_CONFIG_NOSYSTEM=1` と `GIT_CONFIG_GLOBAL=<その写し>` を付け、手元のリポジトリの設定ファイルを読まない一時の Git ディレクトリ（`HEAD`・`refs/`・空の `config`・手元のリポジトリのオブジェクトを指す `objects/info/alternates` を、Git を起動せずに書いて作る）から打つ。認証の設定（`credential.helper` など）は写しに残るので、送信の認証は今と同じに通る。照合のときに読み替えの設定があれば、今の `push_url` の検査のとおり止める
 - `--no-follow-tags` と `--recurse-submodules=no` で、git の設定（`push.followTags`・`push.recurseSubmodules`）によるタグとサブモジュールの送信を止める
 - `--force-with-lease` は、送り先の ref が照会した値のままのときだけ更新させるために付ける。送るコミットが先端の子孫であることを先に確かめているので、更新は常に早送りになり、送り先の履歴は消えない。共通原則 C4 の強制 push には当たらない
-- 照会の後に送り先が進んだ・巻き戻った・消えたときは、git が push を拒む。拒まれたら `ls-remote` を打ち直し、範囲を求め直して照合し直す。新しい範囲に未承認の版があれば、送らずに提示へ戻る
+- 照会の後に送り先が進んだ・巻き戻った・消えたときは、git が push を拒む。拒まれたら `ls-remote` を打ち直し、範囲を求め直して照合し直す。新しい範囲に未承認の版があれば、送らずに提示へ戻る。打ち直しは 1 回の `publish` の中で 2 回までにし、それでも拒まれたら、送り先が動き続けていると示して止まる
+- 一時の Git ディレクトリと設定の写しは、送信の後（成功・失敗のどちらでも）に消す
 
 ##### 増える処理の回数
 
-この照合は push のたびに Git の起動とネットワークの照会を増やすので、回数と代わりの案を示す（Value 2）。`redmine` 以外のリポジトリでは照合しないので、回数は増えない。
+この照合は push のたびに Git の起動とネットワークの照会を増やすので、回数と代わりの案を示す（Value 2）。公開の台帳が無く、`issues.primary` が `redmine` でないリポジトリでは照合しないので、回数は増えない。
+今の `push_url` の検査は、`remote get-url`・`config --get-regexp`（読み替えの設定）・`remote`（URL と同じ名前のリモート）の 3 回 Git を起動する。この設計では、読み替えの設定と URL と同じ名前のリモートを、設定の写しを作る `config --null --list` の 1 回の出力から求め、`config --get-regexp` と `remote` を打たない。
 
 | 場合 | 増える Git の起動 | うちネットワークの照会 |
 | --- | --- | --- |
-| 既存のブランチへの push | URL の取得・送るコミットの解決・`ls-remote` の各 1 回と、範囲と差分の読み取り（手元だけ） | 1 回 |
+| 既存のブランチへの push | `remote get-url`・`config --null --list`・送るコミットの `rev-parse`・`ls-remote`・範囲の版の `log`・中身の `cat-file --batch` の 6 回（push 自体は今もある） | 1 回 |
 | 新しいブランチへの push | 既存のブランチと同じ。全ブランチの先端も同じ `ls-remote` で取る | 1 回 |
-| 照会の後に先端が変わり、push が拒まれたとき | 上に加えて、`ls-remote` 1 回と照合のやり直し | もう 1 回 |
+| 複数のブランチへの push | 上の 6 回のうち、範囲の版の `log` だけがブランチごとに増える | 1 回 |
+| 照会の後に先端が変わり、push が拒まれたとき | 打ち直し 1 回ごとに、`ls-remote`・`log`・`cat-file --batch` の 3 回と push 1 回。打ち直しは 2 回まで | 打ち直し 1 回ごとにもう 1 回（最大 2 回） |
+| 未承認の版を提示して、承認の後に打ち直すとき | 回答の後の `publish` は、最初から求め直すので上の行と同じ回数がもう 1 組かかる | もう 1 回 |
+| 設計の反映（`design-sync`） | 今の `units_sync` は送信の前後に送り先の先端を取得している。この設計では、送信の前の取得を照合の `ls-remote` に置き換え、送信の後の取得は git の push の結果（lease が通ったこと）で代えて打たない。増えるのは手元の 5 回（`ls-remote` 以外） | 増えない |
 
 | 案 | ネットワークの照会 | 採否 |
 | --- | --- | --- |
@@ -484,19 +497,25 @@ git push --no-follow-tags --recurse-submodules=no --force-with-lease=refs/heads/
 | 回答の信頼の強さ | 今の承認ゲートと同じである。工程を進める AI が同じ OS の利用者で回答のコマンドを打つことを、記録の仕組みでは区別できない。これは NDF の承認ゲート全体の課題で、この設計では強めない（「人へ残す判断」） |
 | `rejected` のとき | push しない。担当は人の指摘を受けて書き直し、新しいコミットとして足してから `publish` を打ち直す。担当は `git commit --amend`・`git reset`・リベースで手元の履歴を書き換えない。公開の却下は、履歴の書き換え（C4）の承認を含まないためである |
 | `rejected` の版が範囲に残るとき | `publish` は、手元の履歴を変えずに送信用のコミットを作って送る。送信用のコミットは、送り先の先端を親にし、送るコミットの木をそのまま持つ 1 つのコミットで、`git commit-tree` で作る。範囲はこのコミット 1 つになるので、`rejected` の版は送り先に届かない。手元のブランチと元のコミットは残り、手元の SHA と送った SHA の対応を公開の台帳に残す。以後このブランチの push は同じ作り方で送り、範囲は対応に残した手元の SHA から求める。手元の履歴そのものを直したいときは、人が自分で直す |
+| 送った SHA の受け渡し | 送信用のコミットで送ると、送り先の先端は手元の HEAD と違う SHA になる。そのため照合付きの送信は、実際に送った SHA を結果（`publish.commit` と `publish.branches` の要素の `sent`）に出し、公開の台帳の対応にも残す。送り先の先端と手元の HEAD を比べて送信済みかを確かめる箇所（プランの `push` の `probe` など）は、手元の HEAD ではなく、台帳の対応から引いた送った SHA と比べる。PR の作成・レビュー・cross-refactoring の記録など、送った後の作業が送り先のコミットを指すときも、この送った SHA を使う。手元で次の変更を積む起点は今と同じく手元のブランチである |
 
 ##### 既存の承認ゲートの承認を使う
 
-共通原則は、承認を既存の承認ゲートで取るよう求めている。そこでこの設計では、既存のゲートで人が同じ送り先と版を見て承認した場合、その回答を公開の承認として照合に使い、もう一度は問わない。
+共通原則は、承認を既存の承認ゲートで取るよう求めている。ただし、既存のゲートが問うのは設計の内容の可否で、Redmine だけで見られる内容を GitHub へ出してよいか（C3）とは問いが違う。
+そこでこの設計では、既存のゲートの資料が公開の可否も明示して問い、人がその資料に答えた場合に限り、その回答を公開の承認として照合に使い、もう一度は問わない。
 
-使えるのは、既存のゲートの提示の記録が次の 3 つをすべて持つ場合だけである。
+使えるのは、既存のゲートの提示と回答が次の 4 つをすべて満たす場合だけである。
 
-- 送り先のリポジトリとブランチ
-- 対象の各ファイルの版を一意に決める値（パスと SHA-256、または承認した版のコミットの SHA）
-- その提示への人の `approved` の回答
+- 承認資料が、「この内容を、次のリポジトリとブランチへ公開する」という文と、送り先のリポジトリとブランチを示している。提示の記録は、その資料の SHA-256 を持つ
+- 提示の記録が、対象の各ファイルの版を一意に決める値（パスと SHA-256、または承認した版のコミットの SHA）を持つ
+- 回答が、その提示（提示の識別値と資料の SHA-256）を指す `approved` である
+- 回答の事象の回答者が利用者（今の `progress/gate/answering.py` の区分の `user`。利用者自身か、利用者の回答を中継したと確かめたオーガナイザー）である。`fast`・`auto` で MVV の判定が承認を自動で通した `service:mvv` の回答は使わない
 
-照合は、範囲の各版がその提示に含まれ、送り先が同じかを確かめる。今これに当たるのは、設計承認ゲートの記録を使う設計の反映（`design-sync`）である。
-設計の PR を作る最初の push のように、人が送る前に版を見る場所が無い送信では、`publish` が実行の直前に問う。
+照合は、範囲の各版がその提示に含まれ、送り先が資料に示したリポジトリとブランチと同じかを確かめる。今これに当たりうるのは、設計承認ゲートの記録を使う設計の反映（`design-sync`）である。
+今の設計承認ゲートの資料が人に示す `base` は設計の PR のマージ先で、記録の `sprint_branch` は `design_units.branch` から入るので、人に送り先として示した証拠にならない。
+そのため `redmine` では、設計承認ゲートの資料（`domains/materials/cli.py` が組み立てる）に、上の公開の文と、送り先のリポジトリとスプリントブランチを足す。設計の PR のマージ先とスプリントブランチが違う経路でも、資料にはスプリントブランチを示す。
+今の `progress/design_record.py` の `approved_of` は `service:mvv` の承認も返すので、`design-sync` が照合へ渡す前に、回答の事象の回答者と資料の SHA-256 を確かめる。どれかが足りなければ流用せず、`publish` の提示で問う。
+設計の PR を作る最初の push のように、人が送る前に版を見る場所が無い送信でも、`publish` が実行の直前に問う。
 
 ##### 照合して送る場所
 
@@ -505,15 +524,15 @@ git push --no-follow-tags --recurse-submodules=no --force-with-lease=refs/heads/
 
 | 場所 | 決まり |
 | --- | --- |
-| AI が打つ `git push` | hook のガード（新設 `domains/hooks/guards/publish.py`）。表 `contracts/hooks/guards.json` で `fail_closed` を真にする（今の `domains/hooks/dispatch.py` は通常のガードの時間切れと例外を通す側へ倒すが、このガードは止める側へ倒す）。`redmine` のリポジトリでは、AI が打つ `git push` を形によらずすべて止め、`ndf issues publish` で打ち直すよう示す。ガードはコマンドを書き換えられず、打たれた引数のままでは、git が送り先・送り元・タグ・サブモジュールを設定から解き直すためである。引数を解釈して受ける形は作らない |
-| AI が打つ `gh api` | 同じガードが、`repos/<…>/contents/` か `repos/<…>/git/`（blob・tree・commit・ref）への書き込み（`-X`・`--method` の POST・PUT・PATCH・DELETE と、`-f`・`-F`・`--input` を付けて POST になる形）を止める |
+| AI が打つ `git push` | hook のガード（新設 `domains/hooks/guards/publish.py`）。表 `contracts/hooks/guards.json` で `fail_closed` を真にする（今の `domains/hooks/dispatch.py` は通常のガードの時間切れと例外を通す側へ倒すが、このガードは止める側へ倒す）。照合を行うリポジトリ（公開の台帳がある、か `issues.primary` が `redmine`）では、AI が打つ `git push` を形によらずすべて止め、`ndf issues publish` で打ち直すよう示す。ガードはコマンドを書き換えられず、打たれた引数のままでは、git が送り先・送り元・タグ・サブモジュールを設定から解き直すためである。引数を解釈して受ける形は作らない |
+| AI が打つ `gh api` | AI に許す GitHub への書き込みは、リポジトリの内容（ファイル・コミット・ブランチ）を変えない操作に限る。同じガードは、書き込み（`-X`・`--method` の POST・PUT・PATCH・DELETE と、`-f`・`-F`・`--input` を付けて POST になる形）を、表に挙げた REST のパスだけ通す。表に載せるのは、PR・Issue のコメント、レビュー、ラベルなど内容を変えないパスで、`repos/<…>/contents/`・`repos/<…>/git/`・`repos/<…>/merges` などの内容を変えるパスは載せない。`gh api graphql` は、クエリの本文を引数の文字列から読めて、`mutation` を含まないときだけ通す。`createCommitOnBranch` などの mutation と、`--input` やファイルからクエリを渡す形は止める。内容を変える操作は、照合付きの送信（`ndf issues publish`）だけが行う |
 | AI が打つ `gh pr create` | 同じガードが `--head` の無い形を止める。`--head` が無いと、`gh` が手元のブランチを push しうるためである。担当は先に `ndf issues publish` で送り、`--head <ブランチ>` を付けて打つ |
-| プランの `push` のステップ | `contracts/templates/parts/steps.json` の `push` は、`core/plan/steps.py` が hook を経ずに git を起動する。ここを照合付きの送信に替える。未承認なら push の失敗とは別の `gate`（`publish`）でステップを止め、承認の後は同じステップを打ち直して再開する |
+| プランの `push` のステップ | `contracts/templates/parts/steps.json` の `push` は、`core/plan/steps.py` が hook を経ずに git を起動する。ここを照合付きの送信に替える。未承認なら push の失敗とは別の `gate`（`publish`）でステップを止め、承認の後は同じステップを打ち直して再開する。`push` の `probe` は、送り先の先端を手元の HEAD ではなく、公開の台帳から引いた送った SHA と比べる（「送った SHA の受け渡し」） |
 | cross-review の修正の push | `domains/crossreview/push.py` を照合付きの送信に替える。未承認なら、今の `fixer.send_fix` が送れなかったときのように直した指摘を未解決へ戻すことはしない。修正のコミットを手元に残し、送れなかったのとは別の結果（公開待ち）として `gate`（`publish`）で止まる。承認の後は、残したコミットの push から再開する。リベースの後に送り直すときも範囲を求め直して照合し、リベースで未承認の版が入れば同じく公開待ちで止まる |
-| 設計の反映（`design-sync`） | `progress/units_sync.py` の送り先の確かめは今のまま使う。送る前に照合付きの送信の照合を通し、設計承認ゲートの記録（承認したリポジトリ・スプリントブランチ・承認した版のコミット）を既存のゲートの承認として渡す |
-| 作業単位のブランチの push | `progress/units_invoke.py` を照合付きの送信に替える |
-| リリースのまとめ・版上げのブランチの push | `domains/release/assemble.py` の 2 か所を照合付きの送信に替える。まとめるコミットの文書がマージ先で既に見られる版なら、「送り先で既に見られる版」に当たり提示しない |
-| cross-refactoring と文書の作り直しの push | `domains/crossrefactor/local_gate.py`・`final_gate.py`・`domains/docrebuild/gate.py` を照合付きの送信に替える |
+| 設計の反映（`design-sync`） | `progress/units_sync.py` の送り先の確かめは今のまま使う。送る前に照合付きの送信の照合を通し、設計承認ゲートの記録（承認したリポジトリ・スプリントブランチ・承認した版のコミット）を、上の「既存の承認ゲートの承認を使う」の 4 つの条件を満たすときだけ既存のゲートの承認として渡す。満たさなければ公開待ちの `gate`（`publish`）で止まり、承認の後は同じ `design-sync` を打ち直す |
+| 作業単位のブランチの push | `progress/units_invoke.py` を照合付きの送信に替える。未承認なら、単位の起動を失敗にせず公開待ちの `gate`（`publish`）で止め、単位の作業場所とコミットを残す。承認の後は、単位を作り直さずに、残したコミットの push から起動を再開する |
+| リリースのまとめ・版上げのブランチの push | `domains/release/assemble.py` の 2 か所を照合付きの送信に替える。まとめるコミットの文書がマージ先で既に見られる版なら、「送り先で既に見られる版」に当たり提示しない。未承認なら、組み立てを失敗にせず公開待ちの `gate`（`publish`）で止める。承認の後は、組み立て直さずに、作ったまとめと版上げのコミットの push から再開する |
+| cross-refactoring と文書の作り直しの push | `domains/crossrefactor/local_gate.py`・`final_gate.py`・`domains/docrebuild/gate.py` を照合付きの送信に替える。今の文書の作り直しは送れないときに `Precondition` で止めるが、未承認のときは `Precondition` にせず、公開待ちの `gate`（`publish`）を返す。cross-refactoring も同じにする。承認の後は、直しや作り直しをやり直さず、残したコミットの push から再開する。記録に残す SHA は、照合付きの送信が返した送った SHA（「送った SHA の受け渡し」）である |
 | ブランチの削除 | `progress/plan/release_ports.py` の削除は内容を送らないので照合しない |
 | 人が自分の端末で打つ `git push` | 人が自分で公開を決める操作なので検査しない |
 
@@ -636,6 +655,7 @@ C1 で承認を受けるのは「利用者が置いた Redmine へキーを送�
 | 無い（この変更より前に作った記録） | `redmine` 以外 | `github` として扱い、今までどおり再開する（この変更より前は GitHub の経路しか無かったため） |
 | 無い | `redmine` | 再開せずに止まる。この変更より前の記録の番号は GitHub の Issue の番号だからである |
 
+この比較が止めるのは、既存の記録を入力に使う入口だけである。切り替えた後の別の実行が、切り替えの前の作業ブランチを送る経路は、この比較では止まらない。そのため公開の照合は `issues.primary` ではなく公開の台帳の有無で行うかを決め、切り替えた後も台帳が残る限り照合する（「GitHub に置く前の承認」の「公開の対象」）。
 切り替えの手順は `references/redmine.md` に書く。切り替える前に、進行中の工程を完了させる。
 完了させられない工程は、今の取り消しの操作で止め、切り替えた後に新しい管理先の番号で始め直す。記録の `tracker` を書き換えて移す操作は作らない（番号の読み替えを機械が誤ると、別の課題の工程になるため）。
 
@@ -857,6 +877,7 @@ Pull Request を開いた後に `issues.primary` が `redmine` から変わっ�
 
 | 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
+| 1（入力の補い） | `ndf progress new` は記録を作って ID を返すだけで GET を送らず、最初の GET は `next` が送る。写しに無い番号でバックグラウンドの `work` が止まると、実行の記録に足りないステップの id と番号が残り、続けて打った `next` がその番号を GET で読み、`values.json` を組み立て直してから `work` を起動する。要求の工程のステップが終わって次のステップへ進むと写しが消える。`values.json`・起動の指示・提示の全文と差分のファイルは 0600 で作られる | `next` が足りない入力を見ずに `work` を起動し直すか、`new` が GET を送るか、写しが要求の工程の後も残るか、`private=True` で書くと落ちる |
 | 1（`show`） | `redmine#12` を解くと番号 12 になり、`show` が差し替えた Redmine の題と本文を返す | GitHub から読むと落ちる |
 | 1（工程の差し込み） | 差し込みが要求の工程へ `ticket_title`（Redmine の題）と、チケットの参照・URL の行を返し、本文を含まない。Pull Request を作る引数（題と本文）に、差し替えた Redmine の題と本文の目立つ文字列が現れず、題は要求仕様書の見出しか参照になる | 差し込みに本文を入れるか、テンプレートへ Redmine の題を渡すと落ちる |
 | 1（読み取りの回数） | 対象が 2 件（12 と 15）の実行の要求の工程で、実際の呼び出し順（前景の差し込み → ステップの中の代表でない 15 への `show --machine` → `draft --from 15 --machine`）で 1 回の試行を通すと、偽の Redmine が受ける GET はチケット 1 件につき 1 回である。対象の外の 20 への `show --machine` は、キーの無いステップの中では GET を送らずに止まり、前景で打つと GET 1 回で写しに足され、その後のステップの中の `show --machine 20`・`draft --from 20 --machine` は GET を送らない。バックグラウンドの `ndf progress work` は `values.json` が無いとき GET を送らずに止まる。要求仕様書ができた後のステップの差し込みは GET を送らない。前景が次の試行を始めると写しが消え、もう 1 回読む | `show` か `draft` が写しを読まずに GET を送るか、ロックの外で GET を送るか、キーの無いプロセスが GET を試みるか、後のステップで全件を読むと落ちる |
@@ -873,6 +894,8 @@ Pull Request を開いた後に `issues.primary` が `redmine` から変わっ�
 | 写しの権限と除外 | 写しのディレクトリが 0700・ファイルが 0600 で作られ、グループが読める既存の保存先では書かずに止まる。`.ndf/tickets/` を用意すると `*` の `.gitignore` が置かれる（git は起動せず、ファイルを確かめる） | 権限を確かめないか、`.gitignore` を置かないと落ちる |
 | 対応の記録が無いリリース | 対応の記録が無く、信用する書き手の PR の本文に `Refs redmine#12` だけがあるとき、`release-steps records --bodies` の対象に 12 が入り、`close-check 12` が反映の文面を返す | closing keywords だけから集めると落ちる |
 | 要求仕様書に載せるもの | `redmine` で要求の工程が書いた要求仕様書に、差し替えた Redmine の本文の目立つ文字列が無い。照合は、承認の記録に無い版の公開の対象のファイル（`issues/` の下の全部。複数の番号のファイル名と `plan.units.json` を含む。確定仕様化で登録したパス、`issues/` から移動したファイル、別の実行が作った文書を含む）を含む push を止める。`rejected` の後に書き直した版も、もう一度 `approved` になるまで止め、`rejected` の版が範囲に残ると手元の履歴を変えずに送信用のコミットで送る。承認した版の後に 1 行足した版、提示の後で回答の前に変わった版、承認と違うリポジトリかブランチへの push、`pushurl` が取得用の URL と違うリポジトリを指す push、GitHub 以外のホスト・認証情報を含む URL・読み替えの設定がある送り先、送り先の URL が 2 つある push、`HEAD` と違う送り元の push（送り元の SHA で範囲を求める）、照会の後に送り先の先端が巻き戻された push（lease で拒まれ、範囲を求め直して照合し直す）、承認の記録を読めないときも止める。送信のコマンドは確かめた URL・送り元の SHA・`--no-follow-tags`・`--recurse-submodules=no`・lease を持つ。新しいブランチの範囲は、1 回の `ls-remote` で得た送り先のどのブランチからも届かないコミットになる。範囲に承認済みの版と未承認の版が並ぶと、未承認の版だけを示す。設計承認ゲートで承認した版は、`design-sync` で問い直さない。hook のガードは、`redmine` のリポジトリで AI が打つ `git push`・`gh api` の内容の書き込み・`--head` の無い `gh pr create` を止める。プランの `push` のステップ・cross-review の修正の push（リベースの後の送り直しを含む）・`design-sync`・作業単位の push・リリースの組み立て・cross-refactoring・文書の作り直しも照合付きの送信を通り、`push` を打ってよいモジュールの一覧の外で push すると落ちる。プランと cross-review は push の失敗でなく公開待ちの `gate` で止まる。cross-review は公開待ちで直した指摘を未解決へ戻さず、承認の後に残したコミットの push から再開する。Claude Code の会話・Codex の会話・`ndf lanes answer` の回答で再開できる | 原文を写すか、どれかの経路が照合を通らずに push するか、照合の失敗を通す側へ倒すか、公開待ちを送れなかった扱いにするか、照合と送信で送り先か送り元を解き直すと落ちる |
+| 公開の照合の範囲と送り先 | 途中のコミットで足して後で消した未承認の版と、マージのときにだけ生じた未承認の版が提示される。`issues/` から移して同じコミットで書き直した文書と、登録の無い `*.md` も提示される。`issues.primary` を `github` へ切り替えた後でも、台帳があれば未承認の版を含む push は止まる。実行の記録の `repo` と違うリポジトリを指す `--remote` は、対象のファイルが 0 件でも止まる。照合の後に `insteadOf` の設定を足しても、照会と送信に渡した設定は照合の時点の写しで、送り先が変わらない（git は起動せず、照会と送信に渡す環境変数と引数を確かめる）。2 つのブランチの片方を lease で拒ませると、送れた方は `sent`、拒まれた方は打ち直しの対象として残り、打ち直しは拒まれた方だけを送る。送信用のコミットで送った後の `probe` と後続の作業は送った SHA を使う。lease の打ち直しは 2 回で止まる | 2 点の差分だけを読むか、マージの差分を省くか、改名の検出に頼るか、今の `issues.primary` だけで照合を決めるか、URL の形だけでリポジトリを受けるか、送信で手元の設定を読み直すか、送った SHA でなく HEAD と比べると落ちる |
+| 公開の承認の流用と GitHub の書き込み | 設計承認ゲートの資料に公開の文と送り先が無い場合、資料の SHA-256 が記録に無い場合、回答者が `service:mvv` の場合は、`design-sync` が流用せず公開待ちの `gate` で止まる。資料にスプリントブランチが示され、利用者が答えた場合だけ問い直さない。hook のガードは `gh api graphql` の mutation と、表に無い REST のパスへの書き込みを止め、PR のコメントの書き込みは通す。作業単位の起動・リリースの組み立て・cross-refactoring・文書の作り直しは、未承認のとき失敗や `Precondition` でなく公開待ちの `gate` を返し、承認の後は作り直さずに push から再開する | 回答の中身だけで流用するか、GraphQL を通すか、公開待ちを失敗として扱うと落ちる |
 | 6 | 棚卸しのサブコマンドが理由を出して停止し、`due` は `not_applicable` になる | GitHub の一覧を呼ぶと落ちる |
 | 7 | `branch` が `feature/12-<要約>` を返し、形の違うブランチを返した作業場所の用意は受け付けられない。対象が 12 と 15 の工程では、代表の 12 の名前だけが受け付けられる | 検査を外すか、作成と検査で代表の選び方が違うと落ちる |
 | 8・I3 | 目立つ値をキーに入れて、成功と失敗の出力・チケット記録・ログを検索すると 0 件になる | 停止理由にヘッダーや例外の文をそのまま入れると落ちる |
@@ -888,14 +911,14 @@ Pull Request を開いた後に `issues.primary` が `redmine` から変わっ�
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5418 | 実装する | — | `plugins/ndf/src/ndf/core/tracker.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/core/issue_body.py`、`plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/core/requirements_decide.py`、`plugins/ndf/src/ndf/core/requirements_docs.py`、`plugins/ndf/src/ndf/core/requirements_history.py`、`plugins/ndf/src/ndf/core/run_trailer_decide.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/src/ndf/core/refs/__init__.py`、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/progress/records.py`、`plugins/ndf/src/ndf/progress/issue_values.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_criteria.py`、`plugins/ndf/src/ndf/progress/units_guard.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/core/plan/steps.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/plan/report.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/src/ndf/domains/loop/acceptance.py`、`plugins/ndf/src/ndf/domains/loop/acceptance_release.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/records/cleanup_stage.py`、`plugins/ndf/src/ndf/domains/records/requirements_cmd.py`、`plugins/ndf/src/ndf/domains/materials/cli.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/release/record_read.py`、`plugins/ndf/src/ndf/domains/release/process_pulls.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/src/ndf/domains/worktree/cleanup.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_report.py`、`plugins/ndf/src/ndf/domains/crossreview/push.py`、`plugins/ndf/src/ndf/progress/units_sync.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/contracts/worker_paths_open.py`、`plugins/ndf/src/ndf/domains/hooks/guards/publish.py`、`plugins/ndf/src/ndf/progress/gate/entry.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/pr.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/facts/answers.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/locations.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/limits/redmine.read.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/development-workflow/references/redmine.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/requirements-design/references/spec-template.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/implementation-plan/SKILL.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/out-of-scope/SKILL.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/progress-tracking/references/bundle-close.md`、`plugins/ndf/skills/merged/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`plugins/ndf/skills/release-verification/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/estimate/SKILL.md`、`plugins/ndf/tests/core/test_tracker.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/progress/test_tracker_redmine.py`、`plugins/ndf/tests/domains/records/test_close_redmine.py`、`plugins/ndf/tests/domains/backlog/test_issues_redmine.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py` |
+| #5418 | 実装する | — | `plugins/ndf/src/ndf/core/tracker.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/core/issue_body.py`、`plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/core/requirements_decide.py`、`plugins/ndf/src/ndf/core/requirements_docs.py`、`plugins/ndf/src/ndf/core/requirements_history.py`、`plugins/ndf/src/ndf/core/run_trailer_decide.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/src/ndf/core/refs/__init__.py`、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/progress/records.py`、`plugins/ndf/src/ndf/progress/issue_values.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_criteria.py`、`plugins/ndf/src/ndf/progress/units_guard.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/core/plan/steps.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/plan/report.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/src/ndf/domains/loop/acceptance.py`、`plugins/ndf/src/ndf/domains/loop/acceptance_release.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/records/cleanup_stage.py`、`plugins/ndf/src/ndf/domains/records/requirements_cmd.py`、`plugins/ndf/src/ndf/domains/materials/cli.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/release/record_read.py`、`plugins/ndf/src/ndf/domains/release/process_pulls.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/src/ndf/domains/worktree/cleanup.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_report.py`、`plugins/ndf/src/ndf/domains/crossreview/push.py`、`plugins/ndf/src/ndf/progress/units_sync.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py`、`plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/contracts/worker_paths_open.py`、`plugins/ndf/src/ndf/domains/hooks/guards/publish.py`、`plugins/ndf/src/ndf/progress/gate/entry.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/run_view.py`、`plugins/ndf/src/ndf/progress/design_record.py`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/templates/pr.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/facts/answers.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/locations.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/limits/redmine.read.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/development-workflow/references/redmine.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/requirements-design/references/spec-template.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/implementation-plan/SKILL.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/out-of-scope/SKILL.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/progress-tracking/references/bundle-close.md`、`plugins/ndf/skills/merged/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`plugins/ndf/skills/release-verification/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/estimate/SKILL.md`、`plugins/ndf/tests/core/test_tracker.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/progress/test_tracker_redmine.py`、`plugins/ndf/tests/domains/records/test_close_redmine.py`、`plugins/ndf/tests/domains/backlog/test_issues_redmine.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py` |
 
 ## 人へ残す判断
 
 | 判断 | 当たるレッドライン | なぜ当たるか |
 | --- | --- | --- |
 | Redmine の API キーを環境変数から読み、設定の URL へヘッダーで送る。送るのは、設定の URL が利用者の環境変数 `REDMINE_URL` と一致したときだけにする | C1（秘密に触れる操作。漏れると取り消せない） | NDF が利用者の秘密を読んで外へ送る処理を新しく足す。承認の対象は「キーを、利用者が `REDMINE_URL` に置いた送り先へだけ送ること」で、追跡される設定の変更だけでは送り先が変わらない。NDF が起動する子のプロセスからはキーを除く。実行の基盤が自分で起動するサブエージェントやツールの子のプロセスには、NDF からはキーを除けず、読める状態が残る |
-| `redmine` のチケットから書いた要求仕様書・設計書・実装計画・確定仕様書の各版を、GitHub に初めて出す前に、送り先のリポジトリとブランチと版を示して置いてよいかを人に問う（「GitHub に置く前の承認」）。既存の承認ゲートで同じ送り先と版を承認していれば問い直さない | C3（利用者のデータを変える・移す） | Redmine で書かれた要求の内容を、見られる人の範囲が違いうる GitHub へ移す。何を置いてよいかは機械では決められない（「要求仕様書に載せるもの」）。機械で照合するのは `issues/` の下と確定仕様化の出力だけで、コード・テストなどほかのファイルへ Redmine の内容を写さないことは手順書と Pull Request のレビューに任せる |
+| `redmine` のチケットから書いた要求仕様書・設計書・実装計画・確定仕様書の各版を、GitHub に初めて出す前に、送り先のリポジトリとブランチと版を示して置いてよいかを人に問う（「GitHub に置く前の承認」）。既存の承認ゲートで同じ送り先と版を承認していれば問い直さない | C3（利用者のデータを変える・移す） | Redmine で書かれた要求の内容を、見られる人の範囲が違いうる GitHub へ移す。何を置いてよいかは機械では決められない（「要求仕様書に載せるもの」）。機械で照合するのは `issues/` の下・確定仕様化の出力・範囲で変わった Markdown のファイルと、そこから移したとみなしたファイルだけで、コード・テストなどほかのファイルへ Redmine の内容を写さないことは手順書と Pull Request のレビューに任せる |
 | `redmine` の公開の承認とチケット記録の削除（C3・C4）で、人の回答を今の承認ゲートと同じ経路と強さで受ける | C3・C4 | 今の承認ゲートは、工程を進める AI が同じ OS の利用者で回答のコマンドを打つことを、記録の仕組みでは区別できない。この設計は Codex・Factory・レーンでも同じ工程を使えるよう、今の経路に合わせた。回答元を AI から書き換えられないようにする仕組みは、NDF の承認ゲート全体の課題として別の Issue にする（起票の案は cross-review の結果に添えた） |
 
 ## 未確認のまま残ること
