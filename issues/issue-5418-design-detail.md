@@ -25,6 +25,7 @@ ndf/
 │   ├── tracker.py *                    管理先の設定・参照の書き方・作業の全体のブランチの判定
 │   ├── issue_body.py                   BodyStore の Redmine の実装・本文の NDF のセクションの形
 │   ├── refs/__init__.py                redmine では GitHub の Issue を番号で読まない
+│   ├── plan/cli.py                     redmine では受け入れ条件を数えるために GitHub の Issue を読まない
 │   ├── issue_docs.py / requirements_decide.py / run_trailer_decide.py / worker.py
 │   │                                   `redmine#<番号>` の参照を書いて読む・`#<番号>` の形を止める
 ├── domains/
@@ -65,6 +66,7 @@ ndf/
 | `domains/relay/session_env.py` | 変更 | 子の環境から `REDMINE_API_KEY` を外す | — | モジュール | `child_env`（変更） |
 | `domains/relay/hub.py` | 変更 | spawn する会話の環境で `REDMINE_API_KEY` を空文字にする | — | モジュール | `spawn_env`（変更） |
 | `progress/plan/idle.py`・`progress/plan/report.py`・`core/refs/__init__.py` | 変更 | `redmine` では GitHub の Issue を番号で読まない | `core/tracker.py` | モジュール | 名前だけ（呼ぶ前に `kind_of` を見る） |
+| `core/plan/cli.py` | 変更 | `redmine` では、受け入れ条件を数えるために GitHub の Issue の本文を読まない | `core/tracker.py` | モジュール | `_criteria_counts`（変更） |
 | `domains/worktree/create.py`・`domains/worktree/cli.py` | 変更 | `--ticket` と `--summary` から作業の全体のブランチを作る | `core/tracker.py` | モジュール | `create`（変更）、`ticket_branch`（新設） |
 | `progress/model.py`・`progress/units_guard.py`・`domains/worktree/merged_decide.py`・`domains/worktree/cleanup.py` | 変更 | `sprint/` の直接の比較をやめ、`is_work_branch` に聞く | `core/tracker.py` | モジュール | 名前だけ（`startswith(sprint)` の箇所を置き換える） |
 | `domains/release/process_pulls.py` | 変更 | 各版の設定から `branch_prefix` も読み、工程の PR を判定する | — | モジュール | `classify_with_history`・`judge`（変更） |
@@ -503,6 +505,7 @@ ndf/
 - 課題の本文を読み書きするために `GitHubBodies()` を直に作る箇所を `body_store(main, tickets.ticket_io)` にする。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` も、`body_store(...).read_many` にする（「本文の保存先」）
 - **Pull Request の本文は、`redmine` でも `GitHubBodies` のまま書く。** 今の `records.sync_records` は、`_targets` が返す課題の `## 進行` と PR の `## 通した工程` の両方を、`make(cwd)` が作った 1 つの `BodyStore` に番号を渡して書いている。この 1 つを `body_store` に置き換えると、`redmine` では PR の番号と同じ番号のチケットの本文に「通した工程」が書かれ、PR の本文には書かれない。そこで `run.Env.records` の型を、書き先の種類（`issue`・`pr`）から保存先を返す関数（`Callable[[Path], Callable[[str], Records]]`）に変える。種類が `issue` の書き先は `body_store(main, tickets.ticket_io)`、種類が `pr` の書き先は管理先によらず今の `github_records` の `GitHubBodies` に書く
 - 番号の引数の読み取りを `parse_ref` にする
+- **`ndf plan units` の受け入れ条件の数は、`redmine` ではチケットの本文から数える。** 今の `core/plan/cli._criteria_counts` は、エントリポイントが渡す `units_criteria.requirement_counts` が `None` を返すとき（要求仕様書を持たない `legacy-refactor`）に、`_hub(root).nodes(issues, "issue", "body")` で GitHub の Issue の本文を読んで数える。`redmine` でこのまま残すと、同じ番号の無関係な GitHub の Issue の条件数を使うか、「本文を読めない」で止まる。そこで `requirement_counts` は、`redmine` の `legacy-refactor` では `None` を返さず、`body_store(main, tickets.ticket_io).read_many` で読んだチケットの本文から `inputs_decide.criteria` で数えて返す（読めない番号は `CriteriaStopped` で止める）。`_criteria_counts` は、`tracker.kind_of(root)` が `redmine` なのに `None` を受けたときは `_hub` を呼ばずに止める（`core/` は `domains/` を読まないので、チケットは読まない）
 - `command.py` は引数 `--pr-title <題>` を受け、工程の入力 `pr_title` に持つ（`progress.args.schema.json`）。`redmine` で無ければ工程に入らずに止まる。`invoke.py` は、`redmine` のとき差し込みの値 `ref_prefix` に `redmine` を入れる（`pr.json` が読む。「GitHub に書く参照」）。`progress/units_invoke.py` も `issue_values` を呼ぶが、分ける処理は `issue_values` の中にあるので変えない
 - `run.py` が工程に入るときに、工程の開始の時刻を手元の進行の状態に記録する。`invoke.py`（子を起動する前）で、`redmine` なら `read.ensure_copies(ctx, numbers, since=<工程の開始>)` を呼んで対象のチケットのコピーをそろえる。同じ工程の中で子を何度起動しても、書いた後と 401・403・404 の後を除いて読み直さない（設計書の「チケットのコピー」）
 - NDF が起動した AI の結果に、書き込みの案（書き先・題・本文・由来の鍵）があれば、起動したコマンドは自分では書かず、結果に案をそのまま載せて前景の会話の AI へ返す。前景の会話の AI は、範囲外の起票の手順（`out-of-scope` の Skill。`ndf tickets search` で探し、重複があれば `ndf tickets note` で由来の注記、無ければ `ndf tickets create`）で書く。案を検索なしで `write.create` へ渡す経路は作らない（決定 12）。この結果の形は、今の `out-of-scope` の Skill が返す案と同じ項目にする
@@ -523,6 +526,7 @@ ndf/
 | `requirements_refs` | `cfg` を渡すと `Refs redmine#123`。`url_public` なら URL の行も | `cfg` が無ければ今のとおり `Refs #123` | — |
 | `units_criteria` の受け入れ条件の読み取り | `redmine` で複数のチケットを `RedmineBodies.read_many` で読む | — | GitHub の `read_many` を呼ばない |
 | 工程の記録 | 工程に入るたびに本文の `## 進行` が更新される | 書けなかった記録を、次の前景のコマンドが書き直す | — |
+| `_criteria_counts`・`requirement_counts`（`redmine`・`legacy-refactor`） | チケットの本文の受け入れ条件の数を返し、GitHub の読み取り（`_hub(...).nodes`）が 0 件 | `github` では今のとおり GitHub の Issue の本文から数える | `redmine` で `requirement_counts` が `None` を返すと、GitHub を読まずに止まる |
 | `sync_records` の PR の書き先 | `redmine` で PR を持つ工程を記録すると、`## 通した工程` が GitHub の PR の本文に書かれる | PR の番号と同じ番号のチケットがあっても、そのチケットの本文への PUT と GET が 0 件 | PR の書き先を `body_store` にすると落ちる |
 
 ## 受け入れ条件・完了・クローズ（`domains/loop/`・`domains/records/`・`domains/release/`・`domains/materials/`）

@@ -37,7 +37,7 @@
 | `src/ndf/domains/tickets/`（新設。`__init__.py`・`read.py`・`write.py`・`cli.py`） | 読み取りとコピー・書き込みと読み直し・`ndf tickets` のサブコマンド |
 | `src/ndf/core/issue_body.py` | `RedmineBodies`・本文の NDF のセクションの形（`split_body`・`join_body`・`encode_block`・`decode_block`）・`body_store` |
 | `src/ndf/cli.py`・`src/ndf/adapters/run_log.py`・`src/ndf/domains/relay/session_env.py`・`hub.py` | 起動の直後に API キーを取り出し、伏せ字にし、子の環境から外す |
-| `src/ndf/progress/command.py`・`run.py`・`records.py`・`issue_values.py`・`invoke.py`・`units_criteria.py`・`progress/plan/idle.py`・`progress/plan/report.py`・`src/ndf/core/refs/__init__.py` | チケットを指す書き方を受け、管理先の部品を通して読み書きする |
+| `src/ndf/progress/command.py`・`run.py`・`records.py`・`issue_values.py`・`invoke.py`・`units_criteria.py`・`progress/plan/idle.py`・`progress/plan/report.py`・`src/ndf/core/refs/__init__.py`・`src/ndf/core/plan/cli.py` | チケットを指す書き方を受け、管理先の部品を通して読み書きする |
 | `src/ndf/domains/loop/`・`domains/records/`・`domains/release/`（`acceptance_*`・`record_read.py`）・`domains/materials/cli.py` | 判定の規則は変えず、入力の読み取りと書き込みを管理先の部品に替える。`cleanup_stage.cleanup_tickets` を新設する |
 | `src/ndf/domains/crossreview/leftover.py`・`cli.py`・`cli_report.py` | 起票先の Redmine の実装 `RedmineFiling`。PR のコメントへは `redmine#<番号>` と公開できる理由だけを書き戻す |
 | `src/ndf/domains/backlog/issues_redmine.py`（新設）・`cli.py`・`actions.py`・`reparent.py`・`settle.py`・`tables.py` | 棚卸しの読み書きを Redmine の語で行い、対応先の無い操作の理由を報告に出す |
@@ -147,11 +147,12 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/progress/plan/idle.py`
   - `plugins/ndf/src/ndf/progress/plan/report.py`
   - `plugins/ndf/src/ndf/core/refs/__init__.py`
+  - `plugins/ndf/src/ndf/core/plan/cli.py`
   - `plugins/ndf/contracts/schemas/io/progress.args.schema.json`
   - `plugins/ndf/tests/progress/test_run.py`
-- **変更内容:** 詳細設計書の「工程の記録と差し込み」の節のとおり。`GitHubBodies()` を直に作る箇所を `body_store(main, tickets.ticket_io)` に、番号の引数の読み取りを `parse_ref` に置き換える。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` も `body_store(...).read_many` にする。`records.sync_records` の書き先は種類ごとに保存先を選び、PR の `## 通した工程` は `redmine` でも `GitHubBodies` で PR の本文に書く。工程に入るときに工程の開始の時刻を記録し、子を起動する前に `read.ensure_copies(since=<工程の開始>)` でコピーをそろえる。NDF が起動した AI が返した書き込みの案は、結果に載せて前景の会話の AI へ返し、範囲外の起票の手順で書かせる。`rewrite` の `overwritten` を工程の結果の JSON に足す。`redmine` では、`issue_values` がチケットの題と本文を `title`・`body_file` に写さない。`title` は新しい引数 `--pr-title`（AI がチケットの題を書き直した題。`redmine` では必須）から入れ、`body_file` は参照の行だけのファイルにする（決定 16）。`invoke.py` は差し込みの値 `ref_prefix` に `redmine` を入れ、`records.py` は `run_lines` に `prefix` を渡す。テストのファイルは転記元の表に無いが、工程の記録の書き直しを今のテストの隣で縛るために足す
+- **変更内容:** 詳細設計書の「工程の記録と差し込み」の節のとおり。`GitHubBodies()` を直に作る箇所を `body_store(main, tickets.ticket_io)` に、番号の引数の読み取りを `parse_ref` に置き換える。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` も `body_store(...).read_many` にする。`ndf plan units` の受け入れ条件の数は、`redmine` の `legacy-refactor` では `units_criteria.requirement_counts` がチケットの本文から数え、`core/plan/cli._criteria_counts` は GitHub の Issue の本文を読まない。`records.sync_records` の書き先は種類ごとに保存先を選び、PR の `## 通した工程` は `redmine` でも `GitHubBodies` で PR の本文に書く。工程に入るときに工程の開始の時刻を記録し、子を起動する前に `read.ensure_copies(since=<工程の開始>)` でコピーをそろえる。NDF が起動した AI が返した書き込みの案は、結果に載せて前景の会話の AI へ返し、範囲外の起票の手順で書かせる。`rewrite` の `overwritten` を工程の結果の JSON に足す。`redmine` では、`issue_values` がチケットの題と本文を `title`・`body_file` に写さない。`title` は新しい引数 `--pr-title`（AI がチケットの題を書き直した題。`redmine` では必須）から入れ、`body_file` は参照の行だけのファイルにする（決定 16）。`invoke.py` は差し込みの値 `ref_prefix` に `redmine` を入れ、`records.py` は `run_lines` に `prefix` を渡す。テストのファイルは転記元の表に無いが、工程の記録の書き直しを今のテストの隣で縛るために足す
 - **満たす受け入れ条件:** 5418:1・5418:4・5418:14・5418:17・5418:21
-- **進め方:** 失敗するテスト（チケットを指して始めると題と本文が入力になる・工程に入るたびに本文の `## 進行` が更新され質問が出ない・書けなかった記録を次のコマンドが書き直す・同じ工程で子を何度起動してもコピーの GET が 1 回・上書きが工程の結果に出る・`redmine` で `title` と `body_file` にチケットの題と本文が無い・`--pr-title` が無いと工程に入らない・PR の `## 通した工程` が PR の本文に書かれ、同じ番号のチケットへは書かれない）→ 実装 → 整理
+- **進め方:** 失敗するテスト（チケットを指して始めると題と本文が入力になる・工程に入るたびに本文の `## 進行` が更新され質問が出ない・書けなかった記録を次のコマンドが書き直す・同じ工程で子を何度起動してもコピーの GET が 1 回・上書きが工程の結果に出る・`redmine` で `title` と `body_file` にチケットの題と本文が無い・`--pr-title` が無いと工程に入らない・PR の `## 通した工程` が PR の本文に書かれ、同じ番号のチケットへは書かれない・`redmine` の `legacy-refactor` で `ndf plan units` がチケットの本文から条件を数え、GitHub の読み取りが 0 件）→ 実装 → 整理
 
 ### Task 9: 受け入れ条件の確認・完了・クローズを管理先の部品に替える
 
