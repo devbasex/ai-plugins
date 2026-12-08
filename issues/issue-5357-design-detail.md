@@ -12,9 +12,9 @@
 | オーガナイザー | 複数のスプリントを並行に進めるときに、それぞれの conductor を束ねて調整する AI のセッション |
 | 相手役・判定役・修正担当 | cross-review（複数の AI で PR をレビューする NDF の工程）の役。相手役は指摘を出すレビュー担当の AI（codex・kiro）、判定役は相手役の指摘が妥当かを確かめ、退けることもある AI、修正担当は指摘を直す AI である |
 | 保護の種類（`protect`） | 指摘に付く印で、秘密・認証認可・利用者のデータ・戻せない操作・人の安全のどれに関わるかを示す。相手役と判定役が付ける。種類の一覧と付け方の正本は、cross-review の指摘の基準（[review-criteria.json](../plugins/ndf/contracts/data/review-criteria.json) の `kinds.protect` と `protect`）にある |
-| C・P の番号・レッドライン | 「必ず人の承認が要る操作」の表の番号。C は NDF の共通原則（[ndf-common-principles.md](../plugins/ndf/contracts/data/ndf-common-principles.md)）の表、P はプロジェクト MVV の表にある。これらの操作をレッドラインと呼ぶ。定義の正本は用語集（[glossary.md](../plugins/ndf/skills/development-workflow/references/glossary.md)）の「レッドライン」にある |
+| C・P の番号・レッドライン | 「必ず人の承認が要る操作」の表の番号。C は NDF の共通原則（[ndf-common-principles.md](../plugins/ndf/contracts/data/ndf-common-principles.md)）の表、P はプロジェクト MVV の表にある。これらの操作をレッドラインと呼ぶ。この設計で照合する番号は、NDF の共通原則と承認済みのプロジェクト MVV にある「必ず人の承認が要る操作」の表で確認する |
 | プロジェクト MVV・Value <番号> | プロジェクトの Mission・Vision・Value を書いた方針の文書（このリポジトリでは `.ndf/mvv.md`）。Value <番号> はその中の Value の項目を指す |
-| MVV 判定 | 承認ゲートの前に、AI が変更をプロジェクト MVV と照らす判定。照らすのは進め方によらない。人への承認依頼を省けるのは、利用者が進め方（`pace`）に `fast` か `auto` を選んでいて、承認済みの MVV の版で機械の検査がすべて通り、AI が「従う」と判定し、その記録を PR に残せた場合に限る。今省けるのは設計承認ゲートだけである。レッドラインに当たる操作は省かない。条件と検査の正本は [pace.md](../plugins/ndf/skills/development-workflow/references/pace.md) の「MVV 判定」にある |
+| MVV 判定 | 承認ゲートの前に、AI が変更をプロジェクト MVV と照らす判定。利用者への承認依頼を省く条件は [pace.md](../plugins/ndf/skills/development-workflow/references/pace.md) の「MVV 判定」 にある。この設計が足すレビューの保留の扱いは設計書の決定 8 にある |
 | 設計の不足（`design_gap`） | #5304 が足す、指摘の見送りの区分。修正担当が、承認済みの設計どおりでは直せない指摘を、コードを変えずに返すときに使う |
 | 決定 6 の (1)〜(3) | 設計書の決定 6 が「設計に関わる指摘」として数える 3 つ。(1) 設計の不足（指摘の行の `defer` が `design_gap`）、(2) 人に問う区分へ移した設計の不足（指摘の行の `origin` が `design_gap`）、(3) 保護の種類か、実在する C・P の番号を持つ指摘 |
 | 停止の台帳 | 止めた事実と、conductor が渡した受け取りを残す記録。`--state-dir` の指定によらず PR ごとに 1 つ置く（下の「駆動と結果」） |
