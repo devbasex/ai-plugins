@@ -3,9 +3,10 @@
 方式を `guard.commit` に固定し、送信の記録（`record_send`）の後に `github_queue.send_guarded` で送る。マージの要求は
 クライアントの再試行を使わずに 1 回打ち、書き込みの順番を取った後・送る直前に、試行ごとに次を確かめる（`_check_in_turn`）。
 
-0. 書き込みの順番が送信のロックを持つか（持たなければ順番を放して取り直す。同じマシンの並行の実行と確認・送信を重ねない）
+0. 書き込みの順番が送信のロックを持つか（同じマシンの並行の実行と確認・送信を重ねない）。ほかの書き込みが持っていて取れ
+   なければ順番を放して取り直し、ロックのファイルを使えないなど待っても直らない失敗は、その理由で止める
 1. 保護つきの照会の最初の応答。マージ済みなら、マージ先と HEAD を照らして送らずに返す（ここで終わる）
-2. ブランチに適用される規則の一覧とブランチの GET（`_rule_view`。並行の 2 本）。規則が承認した方式を許すかもここで確かめる
+2. ブランチに適用される規則の一覧とブランチの GET（`_rule_view`。並行の 2 本）
 3. 後続のページ（`_read_pages`。ページごとに `Pin` の値が先頭のページから動いていないかを確かめる）
 4. 承認の再検査（`github_merge.verify`。`Rejudge.reading` で送り直さない接続で読む）
 5. 保護の判定（`github_guard.protection_stop`）
@@ -22,7 +23,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters import github_guard, github_merge, github_queue, github_rules, write_gate
+from ndf.adapters import git, github_guard, github_merge, github_queue, github_rules, write_gate
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_merge import MergeExpect, MergeOutcome, MergeRoute, NotSent
 from ndf.adapters.github_pulls import Pull, merge_commit_of, target_of, text_of
@@ -30,8 +31,7 @@ from ndf.contracts import limits
 
 
 class _Bound(NamedTuple):
-    """1 回の送信で変わらない値。`head` は承認した HEAD、`commits` は照会に並べる設定のバージョンのコミット。`allowed` は
-    リポジトリの設定が許すマージの方式（規則が絞る分は送る直前に読む規則の一覧で確かめる）。"""
+    """1 回の送信で変わらない値。`head` は承認した HEAD、`commits` は照会に並べる設定のバージョンのコミット。"""
 
     hub: Any
     pull: Pull
@@ -39,18 +39,33 @@ class _Bound(NamedTuple):
     head: str
     variables: dict[str, Any]
     commits: tuple[str, ...]
-    allowed: tuple[str, ...]
 
 
 def _stop(bound: _Bound, kind: str, reason: str) -> NotSent:
     return NotSent(MergeOutcome(False, kind, f"#{bound.pull.number} を送らない: {reason}", bound.head))
 
 
+def preflight(
+    pull: Pull, number: int, expect_head: Optional[str], expect_base: Optional[str], expect: Optional[MergeExpect]
+) -> Optional[MergeOutcome]:
+    """`GitHub._merge_with` の先の照合。`expect`（承認に結び付いた送り方）が無ければ `github_merge.preflight` のまま。
+
+    あれば送信の記録の前に、呼び手が HEAD `expect_head` を明示していれば承認した HEAD `expect.head` と同じかを先に確かめ、
+    違えば送らずに断る（片方だけで照らすと、承認と PR が別の HEAD で一致したときにそのコミットが入る）。続けて、承認した
+    マージ先と HEAD で `github_merge.preflight` を通す（マージ済みの PR も、承認したものと同じときだけ成功）。"""
+    if expect is None:
+        return github_merge.preflight(pull, number, expect_head, expect_base)
+    if expect_head and not git.sha_matches(expect_head, expect.head):
+        detail = f"#{number} の指定の HEAD {expect_head} が承認した HEAD {expect.head} と違う（どちらのコミットもマージしない）"
+        return MergeOutcome(False, "refused", detail, pull.head_sha)
+    return github_merge.preflight(pull, number, expect.head, expect.base)
+
+
 def send(hub: Any, pull: Pull, method: Optional[str], route: MergeRoute, expect: MergeExpect) -> MergeOutcome:
     """`expect.guard` のある送り方でマージする。`method` が承認した方式 `guard.commit` と違うか、その方式をリポジトリの設定が
     許さなければ、記録を書く前に断る。送信の記録（`expect.record_send`）を書く手段が無ければ、照会も要求も送らずに止める
-    （記録の無いマージを本番ブランチへ送らない）。規則が方式を絞るかは、送る直前に読む規則の一覧で確かめる（`_check`。規則の
-    一覧を事前と送る直前で 2 度読まない）。"""
+    （記録の無いマージを本番ブランチへ送らない）。規則が方式を絞るかは、送る直前に読む規則の一覧で `protection_stop` が
+    確かめる（規則の一覧を事前と送る直前で 2 度読まない）。"""
     assert expect.guard is not None
     chosen = expect.guard.commit
     if method is not None and method != chosen:
@@ -65,7 +80,7 @@ def send(hub: Any, pull: Pull, method: Optional[str], route: MergeRoute, expect:
     if stop is not None:
         return stop
     variables = {"number": pull.number, **github_merge.config_variables(expect.base, expect.config_path)}
-    bound = _Bound(hub, pull, expect, expect.head, variables, expect.before_verify(), tuple(allowed))
+    bound = _Bound(hub, pull, expect, expect.head, variables, expect.before_verify())
 
     def request(sender: Any) -> str:
         return sender._send_rest_merge(pull.number, pull, chosen)
@@ -112,11 +127,17 @@ def _check_in_turn(bound: _Bound, reader: Any) -> None:
     """書き込みの順番を取った後・送る直前の確かめ（モジュールの説明の順）。送らないときは `NotSent`、時間を置けば読める失敗は
     `GuardUnread`（`send_guarded` が順番を放してから取り直し、上限は呼び手へ返す）。
 
-    書き込みの順番が送信のロックを取れずに進んだとき（`github.write-send-lock` の待ちの上限。I5）は、確かめも送信もせずに
-    `GuardUnread` で順番を放して取り直す。同じマシンの先行の実行がマージを確定する前に、後続が確認を通して要求を打たない。"""
-    if write_gate.send_lock_held() is False:
-        unlocked = GitHubError("書き込みの送信のロックを取れない（同じマシンの先行の書き込みが終わっていない）", unreached=True)
-        raise github_queue.GuardUnread(unlocked)
+    書き込みの順番が送信のロックを取れずに進んだとき（I5）は、確かめも送信もしない。同じマシンの先行の実行がマージを確定する
+    前に、後続が確認を通して要求を打たない。ほかの書き込みが持っていて待ちの上限（`github.write-send-lock`）に達したときだけ
+    `GuardUnread` で順番を放して取り直し、ロックのファイルを使えないなど待っても直らない失敗は、その理由で `unknown` に止める。"""
+    lock = write_gate.send_lock()
+    if lock is not None and not lock.held:
+        if lock.contended:
+            busy = GitHubError(
+                f"書き込みの送信のロックを取れない（同じマシンの先行の書き込みが終わっていない。{lock.reason}）", unreached=True
+            )
+            raise github_queue.GuardUnread(busy)
+        raise _stop(bound, "unknown", f"書き込みの送信のロックを取れない（{lock.reason}）。ロックのファイルの権限と置き場を確かめる")
     try:
         _check(bound, reader)
     except GitHubError as exc:
@@ -138,9 +159,6 @@ def _check(bound: _Bound, reader: Any) -> None:
         after = bound.pull._replace(merged=True, base_ref=base, head_sha=head, merge_sha=merge_sha)
         raise NotSent(_merged_result(bound, after, github_merge.ALREADY_IN_TURN))
     view = _rule_view(reader, expect.base)
-    named = github_merge.ruleset_merge_methods(view.rules)
-    if named is not None and expect.guard.commit not in named:
-        raise NotSent(github_merge.method_refusal(bound.pull, number, expect.guard.commit, [m for m in bound.allowed if m in named]))
     _read_pages(bound, reader, repo)
     # 承認の再検査は、設定が同じでも試行ごとに必ず通し、送り直さない接続で読む
     reading = getattr(expect.rejudge, "reading", None)

@@ -910,12 +910,11 @@ class GitHub:
         """`merge`・`merge_as_admin` の共通の手順。先の確認と方式の選択を通り、`route.send` で要求を打つ。`route.refused` が
         真とみなした誤りは PR を読み直して種類を返し、ほかは投げ直す（`route` の各項目は `github_merge.MergeRoute`）。
         `expect` か `route.held`（`merge_onto` の呼び手が読んだ PR）があれば最初の読み直しをやめる。"""
-        expect_base = route.base
-        dest = github_queue.Destination(expect_base, route.recheck) if expect_base is not None else None
+        dest = github_queue.Destination(route.base, route.recheck) if route.base is not None else None
         pull = expect.pull if expect is not None else route.held if route.held is not None else self.pull(number)
-        # 照らすだけで終わる経路では方式を読まない。承認に結び付いた送り方は承認したマージ先と HEAD で照らす（方式は送る直前に確かめる）
+        # 照らすだけで終わる経路では方式を読まない。承認に結び付いた送り方は承認と呼び手の HEAD の両方で照らす（方式は送る直前に確かめる）
         guarded = expect if route.no_queue else None
-        early = github_merge.preflight(pull, number, *((guarded.head, guarded.base) if guarded else (expect_head, expect_base)))
+        early = github_guarded_merge.preflight(pull, number, expect_head, route.base, guarded)
         if early is not None:
             return early
         if guarded is not None:

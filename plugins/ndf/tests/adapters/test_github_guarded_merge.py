@@ -276,10 +276,26 @@ def test_4990_the_rules_are_read_once_per_attempt_and_only_in_the_turn() -> None
     assert server.count("rules") == 1 and server.log.index("rules") > server.log.index("guarded")
 
 
-def test_4990_a_method_that_a_rule_does_not_allow_is_stopped_in_the_turn() -> None:
+def test_4990_a_method_that_a_rule_does_not_allow_is_refused_by_the_protection_after_the_approval() -> None:
     server = Server()
     server.rules = [{"type": "pull_request", "parameters": {"allowed_merge_methods": ["squash"]}}]
-    _assert_not_sent(server, _merge(server), github_merge.METHOD_REFUSED)
+    judged: list[int] = []
+
+    def rejudge(*_a: Any, **_k: Any) -> Optional[MergeOutcome]:
+        judged.append(1)
+        return None
+
+    out = _merge(server, _expect(server, rejudge=rejudge))
+    _assert_not_sent(server, out, "refused")
+    assert "squash" in out.detail and judged == [1]
+
+
+def test_4990_a_head_given_by_the_caller_that_differs_from_the_approved_one_is_refused_before_the_record() -> None:
+    server = Server()
+    expect = _expect(server)
+    out = _hub(server).merge(7, expect_head=OTHER, method="merge", require_method=True, expect=expect)
+    _assert_not_sent(server, out, "refused")
+    assert "record" not in server.log and "guarded" not in server.log
 
 
 def test_4990_a_guard_without_a_send_record_stops_before_the_query() -> None:
@@ -299,17 +315,19 @@ def test_4990_a_pull_read_as_merged_elsewhere_before_the_record_is_refused(base,
 
 
 class _Unlocked(BaseThrottler):
-    """送信のロックを取れずに進んだ順番（I5）を作る throttler。最初の `unlocked` 回だけロックの無い順番を渡す。"""
+    """送信のロックを取れずに進んだ順番（I5）を作る throttler。最初の `unlocked` 回だけ `missed` の順番を渡す。"""
 
-    def __init__(self, unlocked: int) -> None:
-        self.unlocked = unlocked
+    def __init__(
+        self, unlocked: int, missed: write_gate.SendLock = write_gate.SendLock(False, True, "lock を 60 秒待っても取れない")
+    ) -> None:
+        self.unlocked, self.missed = unlocked, missed
 
     @contextmanager
     def acquire(self, request: httpx.Request) -> Iterator[None]:
         if request.method != "PUT":
             yield
             return
-        held = write_gate._SEND_HELD.set(self.unlocked <= 0)
+        held = write_gate._SEND_HELD.set(write_gate.HELD if self.unlocked <= 0 else self.missed)
         self.unlocked -= 1
         try:
             yield
@@ -332,6 +350,16 @@ def test_4990_a_send_lock_that_is_never_held_does_not_send() -> None:
     with pytest.raises(github.GitHubError):
         _merge(server, throttler=_Unlocked(github_queue.SEND_TRIES))
     assert server.sent == [] and "guarded" not in server.log
+
+
+def test_4990_a_send_lock_that_cannot_be_used_stops_at_once_with_the_reason(monkeypatch) -> None:
+    server = Server()
+    pauses: list[float] = []
+    monkeypatch.setattr(github_queue, "pause", pauses.append)
+    denied = write_gate.SendLock(False, False, "write-gate.send.lock を取れない（Permission denied）")
+    out = _merge(server, throttler=_Unlocked(github_queue.SEND_TRIES, denied))
+    _assert_not_sent(server, out, "unknown")
+    assert "Permission denied" in out.detail and pauses == [] and "guarded" not in server.log
 
 
 def test_4990_a_later_page_of_check_suites_does_not_ask_for_the_statuses_again() -> None:
