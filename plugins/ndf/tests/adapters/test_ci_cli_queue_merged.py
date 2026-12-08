@@ -797,10 +797,11 @@ def test_4990_the_base_is_stale_when_the_head_does_not_contain_the_commit_before
 
 @pytest.mark.parametrize("method", ["merge", "squash", "rebase"])
 def test_4990_a_merge_as_approved_carries_no_difference(monkeypatch, method) -> None:
-    """違いが無ければ、どのキーも載せない。適用前のコミットを求める履歴は 1 回だけ読む。"""
+    """違いが無ければ、どのキーも載せない。読んだ一覧で判定した取り消しの値（無い）は、使い回すために持つ。適用前のコミットを求める
+    履歴は 1 回だけ読む。"""
     hub, w, binding, *_ = _plain(monkeypatch, method)
     found = _found(hub, w, binding)
-    assert found == ci_queue_merged.PlainFound({}, [], ())
+    assert found == ci_queue_merged.PlainFound({}, [], (), ci_queue_merged.Revocation(ci_queue_merged.NO, ()))
     assert hub.calls.count("commit_history") == 1 and hub.calls.count("compare_tip") == 1
 
 
