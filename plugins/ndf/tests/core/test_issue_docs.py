@@ -206,6 +206,41 @@ def test_dir_numbers_compares_numbers_not_prefixes() -> None:
 
 
 @pytest.mark.parametrize(
+    ("path", "numbers"),
+    [
+        # ディレクトリの名前が番号の並びなら、並びの順・重複を問わず番号の集合
+        ("issues/9061-9062-9064/plan.md", {9061, 9062, 9064}),
+        ("issues/8-7/x.md", {7, 8}),
+        ("issues/7-7/design.md", {7}),
+        # ファイルの名前は `/` と改行を含まない 1 つの名前なら何でもよい
+        ("issues/7/design-api.md", {7}),
+        ("issues/7/a b.md", {7}),
+        ("issues/7/.md", {7}),
+        # 番号の並びでないディレクトリの名前
+        ("issues/0/x.md", set()),
+        ("issues/1-0/x.md", set()),
+        ("issues/007/x.md", set()),
+        ("issues/7-/x.md", set()),
+        ("issues/-7/x.md", set()),
+        ("issues/7--8/x.md", set()),
+        ("issues//x.md", set()),
+        ("issues/12\n/design.md", set()),
+        # ファイルの名前が無いか、改行を含む
+        ("issues/7", set()),
+        ("issues/7/", set()),
+        ("issues/7/x\n.md", set()),
+        ("issues/7/x\r.md", set()),
+        # パス全体が `issues/` から始まらない
+        ("./issues/7/x.md", set()),
+        ("/issues/7/x.md", set()),
+        ("xissues/7/x.md", set()),
+    ],
+)
+def test_dir_numbers_matches_the_whole_path(path: str, numbers: set[int]) -> None:
+    assert issue_docs.dir_numbers(path) == frozenset(numbers)
+
+
+@pytest.mark.parametrize(
     ("path", "parts"),
     [
         ("issues/issue-9300-design.md", ({9300}, "design.md")),
