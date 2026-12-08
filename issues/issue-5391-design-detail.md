@@ -305,7 +305,7 @@ clone の無いリポジトリのハッシュを持つステートマシンは�
 | `RegistryRefs.files` | 同上 | 新設 | `files(commit: str) -> dict[str, tuple[str, bytes]]` | 取得して、パス → モードと中身を返す |
 | `RegistryRefs.commit` | 同上 | 新設 | `commit(files, parent: Optional[str], message: str) -> str` | 公開用の値でコミットし、読み直して確かめる |
 | `push_target` | 同上 | 新設 | `push_target(git: Git, repo: str) -> tuple[Optional[str], list[str]]` | `git_remote.push_url` を呼び、確かめの途中の `GitError` も理由の付いた不一致（None, 理由）に変える。理由はリモートの名前・直す設定のキー・決まった文だけで作り、設定の値（URL）と例外の原文を入れない。登録の push と一時停止の作業ブランチの push の両方が使う唯一の確かめ |
-| `RegistryRefs.push` | 同上 | 新設 | `push(updates: Mapping[str, str]) -> Pushed` | 送り先を `push_target` で計画の保存先だと確かめ、その URL へ `--no-follow-tags --recurse-submodules=no` で直接送る。2 件なら `--atomic` で早送りし、受け付け・拒否・不明・送り先の不一致を返す |
+| `RegistryRefs.push` | 同上 | 新設 | `push(updates: Mapping[str, str]) -> Pushed` | 送り先を `push_target` で計画の保存先だと確かめ、その URL へ `--no-follow-tags --recurse-submodules=no` で直接送る。2 件なら `--atomic` で fast-forward し、受け付け・拒否・不明・送り先の不一致を返す |
 | `RegistryRefs.names` | 同上 | 新設 | `names() -> list[tuple[str, Optional[str], Optional[str]]]` | 登録された計画名と 2 つの最新を返す |
 | `RegistryRefs.read_paths` | 同上 | 新設 | `read_paths(commits: Sequence[str], paths: Sequence[str]) -> dict[tuple[str, str], Optional[bytes]]` | 渡したコミットをまとめて 1 回の `git fetch` で取得し、指定したパスのファイルだけを 1 回の `git cat-file --batch` で読む。コミットの全ファイルを展開しない |
 
@@ -314,7 +314,7 @@ clone の無いリポジトリのハッシュを持つステートマシンは�
   - 事後条件: 受け付けは、送ったすべての参照に成功が返ったときだけ
   - 副作用: リモートへの push
 
-git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジトリで確かめた。参照が無い `ls-remote` は終了コード 0 で出力が空、接続できないと 128 である。`push --porcelain --atomic` は片方が早送りでないと終了コード 1 で両方に `[rejected]` を返す。
+git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジトリで確かめた。参照が無い `ls-remote` は終了コード 0 で出力が空、接続できないと 128 である。`push --porcelain --atomic` は片方が fast-forward でないと終了コード 1 で両方に `[rejected]` を返す。
 
 ### 異常系の処理
 
@@ -322,7 +322,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | --- | --- | --- | --- | --- | --- | --- |
 | `heads`・`files`・`names`・`read_paths` | 読めない | 通信・認証 | 終了コード | `Unreadable` を送出（「無い」にしない） | 呼び手による（`work_stopped` か `registry_failed`） | 打ち直せる |
 | `commit` | 値が合わない | 利用者の Git の設定が混ざった | 読み直し | 送らない | `registry_failed` | 作ったオブジェクトは参照されない |
-| `push` | 拒否・応答なし | 早送りでない・通信 | `--porcelain` の行 | 呼び手が参照を読み直す | 呼び手による | 打ち直せる |
+| `push` | 拒否・応答なし | fast-forward でない・通信 | `--porcelain` の行 | 呼び手が参照を読み直す | 呼び手による | 打ち直せる |
 | `push`・`push_target` | 送り先が計画の保存先でないか、確かめられない | `pushurl`・`insteadOf`・`pushInsteadOf`・push の URL が複数・リモートが無く `git remote get-url` が `GitError` | 送る前の `push_target`（例外もここで不一致に変える） | 何も送らない（読み直さない） | `registry_failed`（`push_target_mismatch`） | 設定を直して打ち直せる |
 
 ### 既存の部品の再利用
@@ -404,7 +404,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `load` | 控えが壊れている | 手作業の編集など | 読み | 空と扱わず呼び手へ返す | `work_stopped` | 直して打ち直す |
 | `save`・`pc_id` | 書けない | ディスク・権限 | 書き込み | 呼び手へ返し、push しない | `registry_failed` | `write_json` の置き換えなので半端に残らない |
 | `acquire` | ほかの PC の期限内の保持・push の拒否 | I1 | 判定と読み直し | `Held` を返す | `gate`（持ち主・人・最後の更新） | `--force` で打ち直せる |
-| `release` | 早送りできない | ロックを取られた | 読み直し | 偽を返す | `lock_lost` | 何も変えない |
+| `release` | fast-forward できない | ロックを取られた | 読み直し | 偽を返す | `lock_lost` | 何も変えない |
 | `check` | ほかの PC の保持 | `lock_lost` | 判定 | `LandingRefused`、`hold_plan(lock_lost)` | `refused` | 保留を書けなくても送らない |
 | `check` | 期限切れ・読めない・項目の欠け | 通信・更新の遅れ | 判定 | `LandingRefused` | 一時的な失敗の結果 | 打ち直せる |
 | `attach` | 控えを読めない | 同上 | 読み | 必ず断る確認を付ける | `LandingRefused` と同じ | 打ち直せる |
@@ -423,7 +423,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 2 台の PC の取得と書き出し | 2 つの参照 | 早送りと `--atomic` | 拒否されたら読み直して自分のコミットかを見る |
+| 2 台の PC の取得と書き出し | 2 つの参照 | fast-forward と `--atomic` | 拒否されたら読み直して自分のコミットかを見る |
 | 耐久ワークフローと CLI の控えの更新 | `registry.json` | `store.run_lock`（計画の ID）の中で読んで書く | 置き換え書きで、落ちても前の内容が残る |
 
 ### 既存の部品の再利用
