@@ -7,7 +7,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5418-requirements.md](./issue-5418-requirements.md)。要求の正）にある。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5418-requirements.md](./issue-5418-requirements.md) 。要求の正本）にある。
 
 ```mermaid
 graph TB
@@ -22,9 +22,9 @@ graph TB
 
 | 今の構造 | 場所 |
 | --- | --- |
-| 題と本文を読む口は GitHub だけ | `adapters/github.py` の `issue_body`・`issue_text` |
-| 本文の読み書きの差し替え口はあるが、実装は GitHub の 1 つ | `core/issue_body.py` の `BodyStore`・`GitHubBodies` |
-| 本文の差し替え口は、Issue と Pull Request の両方の番号を受ける | `progress/records.py` の `sync_records` |
+| 題と本文を読む関数は GitHub 向けだけ | `adapters/github.py` の `issue_body`・`issue_text` |
+| 本文の読み書きを差し替えるインターフェースはあるが、実装は GitHub の 1 つ | `core/issue_body.py` の `BodyStore`・`GitHubBodies` |
+| 本文を同期する関数は、Issue と Pull Request の両方の番号を受ける | `progress/records.py` の `sync_records` |
 | 要求仕様書は「元の Issue」の行に GitHub の URL を求める | `core/issue_docs.py` の `origin_issues` |
 | `issues.primary` を読むのは 1 か所 | `domains/crossreview/leftover.py` の `primary_of` |
 | スプリントブランチを接頭辞 `sprint/` で見分ける | `progress/units_guard.py`・`domains/worktree/merged_decide.py`・`domains/release/process_pulls.py` |
@@ -67,7 +67,7 @@ graph TB
 
 | コンテキスト | 何の語が 1 つの意味に決まるか |
 | --- | --- |
-| NDF の課題の棚卸し（Issue とチケットの読み書き） | 課題の保存先・チケットの参照・チケット記録・反映の文面 |
+| NDF の課題の管理（Issue とチケットの読み書き） | 課題の保存先・チケットの参照・チケット記録・反映の文面 |
 
 Redmine との関係は順応者で、Redmine の公開 API の形に合わせる。API の形を NDF の語へ直すのはアダプター（腐敗防止層）だけが行う。
 
@@ -107,7 +107,7 @@ Redmine との関係は順応者で、Redmine の公開 API の形に合わせ�
 | # | 機能 | 誰が使うか |
 | --- | --- | --- |
 | F1 | `redmine#<番号>` を指して工程を始め、題と本文を読む | 開発者 |
-| F2 | 進捗と受け入れ条件の確認を手元で追う | 開発者・conductor |
+| F2 | 進捗と受け入れ条件の確認を手元で追う | 開発者・conductor（工程全体を進める AI のセッション） |
 | F3 | 完了の判定と起票の文面を受け取り、Redmine へ反映する | 開発者 |
 | F4 | チケット番号を持つブランチで作業する | 開発者 |
 | F5 | Redmine の接続を設定する | リポジトリの管理者 |
@@ -121,8 +121,8 @@ Redmine との関係は順応者で、Redmine の公開 API の形に合わせ�
 | 本文の保存先（`core/issue_body.py`） | `BodyStore` の実装に、チケット記録のファイルを読み書きするものを足す |
 | `ndf issues`（`domains/backlog/cli.py`） | サブコマンド `resolve`・`show`・`draft`・`branch` を足す。棚卸しのサブコマンドは `redmine` で止まる |
 | 工程の記録（`progress/records.py`） | Issue の分はチケット記録へ、Pull Request の分は GitHub へ書き分ける |
-| 工程の差し込み（`progress/issue_values.py`・`invoke.py`・`units_invoke.py`） | 題は Redmine から読み、本文の代わりにチケットの参照と URL の行を渡す |
-| 受け入れ条件の確認（`domains/loop/acceptance*.py`・`progress/units_criteria.py`・`core/plan/cli.py`・`domains/release/acceptance_record.py`・`domains/materials/cli.py`） | 確認の表はチケット記録で読み書きし、`legacy-refactor` の条件はチケットの本文から数える |
+| 工程の差し込み（工程のステップへ渡す指示に埋め込む値。`progress/issue_values.py`・`invoke.py`・`units_invoke.py`） | 題は Redmine から読み、本文の代わりにチケットの参照と URL の行を渡す |
+| 受け入れ条件の確認（`domains/loop/acceptance*.py`・`progress/units_criteria.py`・`core/plan/cli.py`・`domains/release/acceptance_record.py`・`domains/materials/cli.py`） | 確認の表はチケット記録で読み書きし、`legacy-refactor`（既存コードを振る舞いを変えずに組み替えるモード）の条件はチケットの本文から数える |
 | 完了の判定（`domains/records/cli.py`・`close_release.py`） | 判定は今の規則のまま。クローズの代わりに反映の文面を出して `gate` で止まる |
 | 要求仕様書の読み取り（`core/issue_docs.py`・`requirements_decide.py`・`requirements_docs.py`・`requirements_history.py`） | 「元の Issue」の行の URL を、管理先の URL と突き合わせる |
 | Pull Request とコミットの参照（`progress/issue_values.py`・`core/run_trailer_decide.py`・`contracts/templates/pr.json`・`core/worker.py`・`domains/release/acceptance_record.py`・`record_read.py`） | 参照を `redmine#<番号>` で書いて読む。closing keywords の番号をチケット番号に数えない |
@@ -197,10 +197,10 @@ classDiagram
 | `ndf issues draft --title <題> --body-file <パス>` | 起票する題と本文 | `ticket_write`（`url`・`title`・`body`）。status は `gate` | `redmine` 以外は `not_applicable` |
 | `ndf issues branch <番号> --summary <要約>` | 要約は英小文字・数字をハイフンでつないだ 50 字以内 | `branch`（`feature/<番号>-<要約>`） | 形が違う要約は停止 |
 | `ndf records close-check <番号>` | 今と同じ | 閉じてよいときは status `gate` と `ticket_write`（`url`・`body`） | 閉じない判定は今と同じ `refused` |
-| `ndf records close-release` | 今と同じ | 対象ごとの判定と `ticket_writes`。閉じてよい対象があれば status `gate` | GitHub への書き込みと状態ファイルを持たない |
-| `ndf issues candidates` など棚卸し | 今と同じ | — | `redmine` では理由を出して停止し、GitHub を呼ばない。`due` は `not_applicable` |
+| `ndf records close-release` | 今と同じ | 対象ごとの判定と `ticket_writes`。閉じてよい対象があれば status `gate`。GitHub へは書き込まず、状態ファイルも作らない | — |
+| `ndf issues candidates` など棚卸し | 今と同じ | — | `redmine` では理由を出して停止し、GitHub を呼ばない。棚卸しを起動するかの判定 `due` は `not_applicable` |
 
-`ticket_write` の `url` は、完了の反映ではチケットのページ（`<url>/issues/<番号>`）、起票では新規作成のページ（`<url>/issues/new`）である。
+`ticket_write` の `url` は、完了の反映ではチケットのページ（`<url>/issues/<番号>`）である。起票では新規作成のページ（`<url>/issues/new`）である。
 完了の反映の本文は、判定の理由・リリースの記録の Pull Request・チケット記録の中身を並べる。
 
 ### Redmine の読み取りの失敗
@@ -248,7 +248,7 @@ sequenceDiagram
 
 図に描くのは実行の順序に現れる相手だけで、構成要素の表の差し替え先のモジュール・設定・手順書は描かない。
 
-起票が必要になった工程は、`ndf issues draft` の結果を持って `gate` で返る。conductor は文面をそのまま利用者へ示して待つ。
+起票が必要になった工程は、`ndf issues draft` の結果を持って `gate` で返る。conductor（工程全体を進める AI のセッション）は、文面をそのまま利用者へ示して待つ。
 
 ## 非機能の実現方式
 
@@ -265,7 +265,7 @@ sequenceDiagram
 
 - 質問: Redmine のチケットを、工程の中でどう指すか
 - 選んだ案: 管理先はリポジトリごとに 1 つとする。内部の番号は整数のままにし、人が打つ指定と文書の中の参照を `redmine#<番号>` にする。分岐するのは `issues.primary` が `redmine` のときだけで、ほかの値は今の GitHub の経路を通る
-- 理由: コマンド・状態の記録・文書のファイル名がすでに整数で番号を持つ。管理先を設定が決めれば、番号の型を変えずに足りる。`redmine#12` は GitHub が自動でリンクする形（`#12`・`GH-12`・`<所有者>/<リポジトリ>#12`）に当たらず、closing keywords の検査にも当たらない
+- 理由: コマンド・状態の記録・文書のファイル名がすでに整数で番号を持つ。管理先を設定が決めれば、番号の型を変えずに足りる。`redmine#12` は、GitHub が自動でリンクする形（`#12`・`GH-12`・`<所有者>/<リポジトリ>#12`）に当たらない。closing keywords の検査にも当たらない
 - 採らなかった案: 番号ごとに管理先を持たせて混在させる（番号を受けるすべてのコマンドと記録の型が変わり、利用先に混在の要望が無い）
 - 採らなかった案: `markdown` などの値は理由を出して止める（今動いている利用先の工程が止まる）
 - 代償: 1 つのリポジトリで GitHub の Issue とチケットを同時に工程へ載せられない。進行中のスプリントがあるまま `primary` を切り替えると、番号の意味が変わる
@@ -274,9 +274,9 @@ sequenceDiagram
 ### 決定 2: 無関係な Issue を書き換えないため、番号の読み書きを管理先の部品に寄せ、本文の読み取りと NDF の記録を分ける
 
 - 質問: GitHub の Issue を相手にしている呼び出しを、どう Redmine へ切り替えるか
-- 選んだ案: `core/tracker.py` を作り、チケットの本文の読み取り（読むだけ）と NDF の記録の保存先（読み書き）を別の口にする。呼び出し側は Issue の番号にはこの部品を、Pull Request の番号には GitHub を明示して使う。GitHub の Issue を直に呼んでよいモジュールの一覧をテストで固定する
+- 選んだ案: `core/tracker.py` を作り、チケットの本文の読み取り（読むだけ）と NDF の記録の保存先（読み書き）を別のインターフェースにする。呼び出し側は Issue の番号にはこの部品を、Pull Request の番号には GitHub を明示して使う。GitHub の Issue を直に呼んでよいモジュールの一覧をテストで固定する
 - 理由: GitHub では Issue と Pull Request が番号を共有するので、どちらの番号かは呼び出し側だけが知っている。本文と記録を分けると、Redmine の本文を書き換える経路が型の上で無くなる
-- 採らなかった案: GitHub のクライアントの中で Issue の API を差し替える（同じ API が Pull Request の本文にも使われ、番号からは見分けられない）
+- 採らなかった案: GitHub のクライアントの中で Issue の API を差し替える（同じ API を Pull Request の本文にも使う。どちらの番号かは番号からは見分けられない）
 - 採らなかった案: 呼び出し箇所ごとに `primary` を読んで分岐する（判定が散らばり、足し忘れが同じ番号の Issue の書き換えになる）
 - 代償: 呼び出し箇所の差し替えが広い範囲に及ぶ。新しい呼び出しを足す人は、一覧のテストで気づく
 - 作り方: 自前で作る
@@ -308,8 +308,8 @@ sequenceDiagram
 ### 決定 5: 人が読んで反映できるように、進捗記録と確認の表を `.ndf/tickets/<番号>.md` に書く
 
 - 質問: Issue の本文の代わりに、進捗記録をどこへ、どの形で置くか
-- 選んだ案: メインディレクトリの `.ndf/tickets/` に、チケットごとに 1 ファイルを置く。中身は Issue の本文へ書くのと同じセクションで、Redmine の題と本文は写さない。保存先の表に追跡しない行を足す
-- 理由: 本文のセクションを読み書きする今の処理をそのまま使える。どの worktree からも同じファイルになる。チケットの本文を写さないので、同じ事実が 2 か所にならない
+- 選んだ案: メインディレクトリの `.ndf/tickets/` に、チケットごとに 1 ファイルを置く。中身は Issue の本文へ書くのと同じセクションで、Redmine の題と本文はコピーしない。保存先の表に追跡しない行を足す
+- 理由: 本文のセクションを読み書きする今の処理をそのまま使える。どの worktree からも同じファイルになる。チケットの本文をコピーしないので、同じ事実が 2 か所にならない
 - 採らなかった案: git で追跡してコミットする（工程の区切りごとに差分が出て、並列の作業ブランチで衝突する）
 - 採らなかった案: 機械の状態の保存先（`.ndf/var/`）に置く（利用者が読んで Redmine へ反映する記録である）
 - 採らなかった案: 状態の DB だけに持つ（確認の表の読み手は本文の形を読み、利用者も読めない）
@@ -354,19 +354,19 @@ sequenceDiagram
 - 代償: 利用先の人が手で作った `feature/<番号>-…` も、`ndf ci merge` では承認の証跡を求める
 - 根拠: Value 1 / Value 4（MVV バージョン 11）
 
-### 決定 10: GitHub の同じ番号へ結び付けないため、Pull Request には参照と URL だけを書き、チケットの本文を写さない
+### 決定 10: GitHub の同じ番号へ結び付けないため、Pull Request には参照と URL だけを書き、チケットの本文を載せない
 
 - 質問: Pull Request の本文とコミットに、チケットをどう書くか
 - 選んだ案: 「手元のファイルと Pull Request の参照」の表の形にする。本文の代わりに渡す差し込みは、参照と URL の行だけにする
-- 理由: Redmine の本文は `fixes #3` のような Redmine 流の参照を含みうる。写してマージすると、GitHub の同じ番号の Issue がクローズされる
-- 採らなかった案: 本文を写して番号の形を置き換える（置き換え漏れが誤ったクローズになる。要求は要求仕様書がリンクで示す）
+- 理由: Redmine の本文は `fixes #3` のような Redmine 流の参照を含みうる。本文に載せてマージすると、GitHub の同じ番号の Issue がクローズされる
+- 採らなかった案: 本文を載せて番号の形を置き換える（置き換え漏れが誤ったクローズになる。要求は要求仕様書がリンクで示す）
 - 代償: `legacy-refactor` の Pull Request には本文が載らず、読む人は Redmine を開く
 - 根拠: Value 7 / Value 8（MVV バージョン 11）。STD2 / STD3
 
 ### 決定 11: 他人の文を指示として実行しないため、チケットの本文はデータとして扱う
 
-- 質問: GitHub の「書き手の権限で信用を決める」確かめを、Redmine ではどうするか
-- 選んだ案: 書き手の権限は調べない。本文は工程の差し込みへ入れず、担当は `ndf issues show` で読み、データとして扱う
+- 質問: GitHub の「投稿者の権限で信用を決める」確かめを、Redmine ではどうするか
+- 選んだ案: 投稿者の権限は調べない。本文は工程の差し込みへ入れず、担当は `ndf issues show` で読み、データとして扱う
 - 理由: 本文が指示として渡る経路をふさげば、権限の確かめに頼らずに済む。要求にした内容は設計承認ゲートで人が見る
 - 採らなかった案: Redmine の役割を引いて信用を決める（役割の意味がプロジェクトごとに違い、読むには管理者の権限が必要になる場合がある）
 - 代償: 本文を読んだ担当が内容に引きずられる危険は残る
@@ -471,7 +471,7 @@ sequenceDiagram
 | --- | --- | --- | --- | --- |
 | STD1 | Redmine REST API | 管理画面で REST API を有効にする。API キーは `key` の引数・Basic 認証・ヘッダー `X-Redmine-API-Key` で渡せる。`GET /issues/[id].json` が 1 件を返す | ヘッダーで渡し、1 件の取得だけを使う | https://www.redmine.org/projects/redmine/wiki/Rest_api 、https://www.redmine.org/projects/redmine/wiki/Rest_Issues （2026-12-08） |
 | STD2 | GitHub の自動リンク | URL・`#番号`・`GH-番号`・`<所有者>/<リポジトリ>#番号` がリンクになる。外部のチケットは独自の自動リンクを設定できる | 参照を `redmine#番号` にする | https://raw.githubusercontent.com/github/docs/main/content/get-started/writing-on-github/working-with-advanced-formatting/autolinked-references-and-urls.md （2026-12-08） |
-| STD3 | Redmine のコミットの参照の語 | 既定で `refs`・`references`・`IssueID` が参照、`fixes`・`closes` が解決の語で、`#番号` を指す | Redmine の本文の写しを避ける理由にする | https://www.redmine.org/projects/redmine/wiki/RedmineSettings （2026-12-08） |
+| STD3 | Redmine のコミットの参照の語 | 既定で `refs`・`references`・`IssueID` が参照、`fixes`・`closes` が解決の語で、`#番号` を指す | Redmine の本文を載せない理由にする | https://www.redmine.org/projects/redmine/wiki/RedmineSettings （2026-12-08） |
 
 ### 主要な製品
 
