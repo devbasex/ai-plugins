@@ -94,7 +94,7 @@ plugins/ndf/pyproject.toml・plugins/ndf/uv.lock   NDF の開発用の依存に 
 | `Fetcher.put` | `start` を数える偽物を渡すと、2 回 `put` しても `start` は 1 回だけ呼ばれ、渡された本体は `_work` である。取得の関数は呼ばれない | 最初の `put` の前は `start` が呼ばれていない | — |
 | `Fetcher.run_pending` | 2 つの仕事を入れて呼ぶと、取得が 2 回呼ばれ、返りのキューに 2 つの結果があり、2 を返す | 仕事が無いときは 0 を返し、待たない | `close` の後に呼ぶと何も流さない |
 | `Fetcher._run_one` | 取得が使用率を返すと、その値が返りのキューに入る | — | 1 つ目の仕事で取得が例外を投げると、その例外がアカウント名と組で返りのキューに入り、2 つ目の仕事も流れて結果が入る（取得の関数が実際に例外を投げるテストを、`_work` の切り出しの前に置く）。`LOCK_BUSY` を返すと `accounts.Busy` が入る（今の `test_wrapper_fetch.py` の保留のテストがすべて通る）。2 つは別々のテストを根拠にする |
-| `Fetcher.close` | 起動済みのスレッド（`join` を差し替えた、起動しない `threading.Thread` の子クラス）を持つと、取得の門を閉じてから `accounts.fetch_wait()` の秒を上限に `join` する（変更の前に置く） | — | `start` が `None` を返した `Fetcher` で呼んでも待たずに返る |
+| `Fetcher.close` | 起動済みのスレッド（`join` を差し替えた、起動しない `threading.Thread` の子クラス）を持つと、取得の門を閉じてから `accounts.fetch_wait()` の秒を上限に `join` する（変更の前に置く）。偽の `join` は門の状態を変えない `gate.may_get()` で閉鎖を見る。`begin_refresh()` は予約を残し、順序を誤ったときに `FetchGate.close()` が返らなくなるので使わない | — | `start` が `None` を返した `Fetcher` で呼んでも待たずに返る |
 
 ## ラッパーのテストの補助（`tests/support/relay_children.py`）
 
