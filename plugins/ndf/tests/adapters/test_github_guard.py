@@ -275,6 +275,98 @@ def test_4990_classic_status_checks_required_but_unreadable_is_unknown(rows: Any
     assert gm.classic_hidden(_view(branch=branch), repo)
 
 
+_BAD_ROWS = [
+    None,
+    "x",
+    {"context": "ci"},
+    [{"app": None}],
+    ["ci"],
+    [None],
+    [{"context": 1}],
+    [{"context": None}],
+    [{"context": "ci"}, {"context": 2}],
+    [{"context": "ci"}, "e2e"],
+]
+
+
+@pytest.mark.parametrize("rows", _BAD_ROWS)
+def test_4990_classic_required_check_rows_of_a_wrong_shape_are_unreadable(rows: Any) -> None:
+    """照会の必須チェックの一覧は、一覧であり各行が context が文字列の辞書であるときだけ読める。1 行でも外れれば全体を読めない。"""
+    repo = _repo(_bpr(requiresStatusChecks=True, requiredStatusChecks=rows))
+    assert gm.required_rules(_view(), repo) is None
+    assert gm.classic_hidden(_view(), repo) == "照会の branchProtectionRule は必須チェックを求めるが、その一覧を読めない"
+
+
+@pytest.mark.parametrize("rows", _BAD_ROWS)
+def test_4990_classic_rows_are_not_read_when_status_checks_are_not_required(rows: Any) -> None:
+    """`requiresStatusChecks` が偽なら一覧の形を問わず必須チェックは無い。"""
+    repo = _repo(_bpr(requiresStatusChecks=False, requiredStatusChecks=rows))
+    req = gm.required_rules(_view(), repo)
+    assert req is not None and req.checks == ()
+    assert gm.classic_hidden(_view(), repo) is None
+
+
+def test_4990_classic_empty_required_check_rows_are_readable() -> None:
+    repo = _repo(_bpr(requiresStatusChecks=True, requiredStatusChecks=[]))
+    req = gm.required_rules(_view(), repo)
+    assert req is not None and req.checks == ()
+    assert gm.classic_hidden(_view(), repo) is None
+
+
+def test_4990_classic_rows_of_the_right_shape_are_read_with_their_apps() -> None:
+    rows = [
+        {"context": "ci", "app": {"databaseId": ACTIONS}},
+        {"context": "lint", "app": None},
+        {"context": "e2e"},
+        {"context": "neg", "app": {"databaseId": -1}},
+    ]
+    req = gm.required_rules(_view(), _repo(_bpr(requiresStatusChecks=True, requiredStatusChecks=rows)))
+    assert req is not None
+    assert req.checks == (
+        gm.RequiredCheck("ci", ACTIONS),
+        gm.RequiredCheck("lint", None),
+        gm.RequiredCheck("e2e", None),
+        gm.RequiredCheck("neg", None),
+    )
+
+
+def _ruleset_checks(rows: Any) -> dict:
+    return {"type": "required_status_checks", "parameters": {"required_status_checks": rows}}
+
+
+@pytest.mark.parametrize("rows", _BAD_ROWS)
+def test_4990_ruleset_required_check_rows_of_a_wrong_shape_are_unreadable(rows: Any) -> None:
+    """ルールセットの必須チェックの一覧も、一覧であり各行が context が文字列の辞書であるときだけ読める。"""
+    assert gm.required_rules(_view((_ruleset_checks(rows),)), _repo()) is None
+
+
+def test_4990_ruleset_wrong_rows_after_a_readable_rule_still_give_none() -> None:
+    rules = (_required_rule(("ci", ACTIONS)), _review_rule(1), _ruleset_checks([{"context": 3}]))
+    assert gm.required_rules(_view(rules), _repo()) is None
+
+
+def test_4990_ruleset_without_parameters_is_unreadable() -> None:
+    assert gm.required_rules(_view(({"type": "required_status_checks"},)), _repo()) is None
+    assert gm.required_rules(_view(({"type": "required_status_checks", "parameters": "x"},)), _repo()) is None
+
+
+def test_4990_ruleset_empty_required_check_rows_are_readable() -> None:
+    req = gm.required_rules(_view((_ruleset_checks([]),)), _repo())
+    assert req is not None and req.checks == ()
+
+
+def test_4990_ruleset_rows_of_the_right_shape_are_read_with_their_integrations() -> None:
+    rows = [{"context": "ci", "integration_id": ACTIONS}, {"context": "lint"}, {"context": "neg", "integration_id": 0}]
+    req = gm.required_rules(_view((_ruleset_checks(rows),)), _repo())
+    assert req is not None
+    assert req.checks == (gm.RequiredCheck("ci", ACTIONS), gm.RequiredCheck("lint", None), gm.RequiredCheck("neg", None))
+
+
+def test_4990_ruleset_wrong_rows_do_not_affect_classic_hidden() -> None:
+    """`classic_hidden` はルールセットを見ない（一覧の形が違っても理由を返さない）。"""
+    assert gm.classic_hidden(_view((_ruleset_checks("x"),)), _repo(None)) is None
+
+
 def test_4990_protected_without_classic_or_rules_is_hidden() -> None:
     assert gm.classic_hidden(_view(branch=_branch(protected=True)), _repo(None))
 
