@@ -12,7 +12,7 @@ import contextlib
 import functools
 import os
 import posixpath
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -24,8 +24,6 @@ from ndf.core.requirements_decide import Doc, Lookup, RequirementsError, missing
 # 結果 JSON の `source` の値（`requirements_history.SOURCES`）
 SOURCES = requirements_history.SOURCES
 _WORKTREE, _HISTORY, _TREE = SOURCES[:3]
-# 要求仕様書を置くディレクトリ
-_FOLDER = posixpath.dirname(issue_docs.requirements_path(1))
 
 
 def base_commit(git: Git, remote: str, base: str) -> str:
@@ -39,16 +37,17 @@ def base_commit(git: Git, remote: str, base: str) -> str:
 
 
 def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]:
-    """作業場所の `issues/` から、番号の要求仕様書をパスごとのバイト列で返す（追跡していないファイルを含む）。
+    """作業場所の `issues/<番号>/` から、番号の要求仕様書をパスごとのバイト列で返す（追跡していないファイルを含む）。
 
     ほかの利用者が用意・差し替え・書き換えできる名前は、内容を読まずに `RequirementsError("precondition")` で止まる。
     作業場所の根は祖先のリンクを検査しながら開き（`open_resolved`）、`issues/` はその記述子からリンクをたどらずに開く。
     `issues/` は所有者を問わずに開き（root の持ち物の読み取り専用のチェックアウトも読む）、`issues/` と祖先をほかの利用者が
     差し替えられないことを、候補を読む前に確かめる（候補を外されて、履歴や起点の古い要求仕様書へ進まないため）。
+    要求仕様書は `issues/<番号>/` の中にあるので、`issues/` から番号のディレクトリへ同じくリンクをたどらずに下りる。
     `issues/` が無いときも、根を同じく確かめてから無いとみなす。根そのものを開けなければ止まる
     （移された作業場所を「要求仕様書が無い」と読まない）。
     """
-    folder = Path(root) / _FOLDER
+    folder = Path(root) / issue_docs.folder()
     try:
         with contextlib.ExitStack() as stack:
             try:
@@ -60,24 +59,42 @@ def worktree_candidates(root: Path, numbers: frozenset[int]) -> dict[str, bytes]
             # （記述子は照会の間ずっと開いているので、照会の中で番号が別のディレクトリを指すことは無い）
             names = functools.cache(_entry_names)
             try:
-                wd = stack.enter_context(worker_paths.open_existing_subdir(top, _FOLDER)) if _recorded(top.fd, _FOLDER, names) else None
+                wd = (
+                    stack.enter_context(worker_paths.open_existing_subdir(top, issue_docs.folder()))
+                    if _recorded(top.fd, issue_docs.folder(), names)
+                    else None
+                )
             except FileNotFoundError:
                 wd = None
             if wd is None:
                 worker_paths.check_unshared(top)
                 return {}
             worker_paths.check_unshared(wd)
-            paths = [
-                path for path in map(issue_docs.requirements_path, sorted(numbers)) if _recorded(wd.fd, posixpath.basename(path), names)
-            ]
-            # 書き込み権限と ACL は、本文を読むのと同じ記述子で確かめる（種類とオーナーは開く前にも確かめる）。`check_owned` を
-            # 重ねると、同じファイルの所属の判定（アカウントとグループの全件の列挙）が 2 回になる
-            found = {path: worker_paths.read_bytes(wd, posixpath.basename(path), trusted=True) for path in paths}
+            found: dict[str, Optional[bytes]] = {}
+            for number in sorted(numbers):
+                path = issue_docs.requirements_path(number)
+                found[path] = _read_requirements(stack, wd, path, names)
     except worker_paths.EntryUnsafe as exc:
         raise _unsafe(str(folder), f"{exc.name}（{exc.kind}）") from None
     except (worker_paths.EntryError, OSError) as exc:
         raise _unsafe(str(folder), str(exc)) from None
     return {path: raw for path, raw in found.items() if raw is not None}
+
+
+def _read_requirements(
+    stack: contextlib.ExitStack, wd: worker_paths.WorkDir, path: str, names: Callable[[int], set[str]]
+) -> Optional[bytes]:
+    """`issues/` の記述子 `wd` から、番号の Issue のディレクトリへ 1 階層下りて、その中の要求仕様書を読む。無ければ None。"""
+    directory, name = posixpath.split(posixpath.relpath(path, issue_docs.folder()))
+    if not _recorded(wd.fd, directory, names):
+        return None
+    issue_wd = stack.enter_context(worker_paths.open_existing_subdir(wd, directory))
+    worker_paths.check_unshared(issue_wd)
+    if not _recorded(issue_wd.fd, name, names):
+        return None
+    # 書き込み権限と ACL は、本文を読むのと同じ記述子で確かめる（種類とオーナーは開く前にも確かめる）。`check_owned` を
+    # 重ねると、同じファイルの所属の判定（アカウントとグループの全件の列挙）が 2 回になる
+    return worker_paths.read_bytes(issue_wd, name, trusted=True)
 
 
 def _recorded(dir_fd: int, name: str, names: Callable[[int], set[str]]) -> bool:
@@ -96,7 +113,12 @@ def _recorded(dir_fd: int, name: str, names: Callable[[int], set[str]]) -> bool:
 
 
 def _folds_case(dir_fd: int, name: str, here: os.stat_result) -> bool:
-    """大文字と小文字を入れ替えた `name` が、`here` と同じエントリを指すか。"""
+    """大文字と小文字を入れ替えた `name` が、`here` と同じエントリを指すか。
+
+    番号のディレクトリ名（`7`）のように大文字と小文字の違いが無い名前は、別の名前の綴りで同じエントリを指すことが無いので、偽とする。
+    """
+    if name.swapcase() == name:
+        return False
     other = _entry_stat(dir_fd, name.swapcase())
     return other is not None and os.path.samestat(here, other)
 
@@ -122,9 +144,11 @@ def _unsafe(folder: str, reason: str) -> RequirementsError:
     return RequirementsError("precondition", f"{folder} の要求仕様書を安全に読めない: {reason}。権限を直して打ち直す")
 
 
-def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> dict[str, bytes]:
-    """`commit` のツリーから、番号の要求仕様書の通常ファイルをパスごとのバイト列で返す。git の起動は 2 回以下。
+def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> tuple[dict[str, bytes], list[str]]:
+    """`commit` のツリーから、番号の要求仕様書の通常ファイルを、採った 1 つのパスごとのバイト列で返す。git の起動は 2 回以下。
 
+    番号ごとに新しい形と旧い形の 2 つを候補にして `ls-tree` 1 回で調べ、どちらを採るかは `issue_docs.chosen_path` が決める
+    （新しい形が先で、旧い形が並んで残っていれば 2 つ目の値の警告に載せる）。採らなかった候補は読まない。
     ツリーと本文は、置換参照を読まず欠けたオブジェクトを取得しない環境（`Git.pinned`）で読む。返す `Doc.commit` と読んだ内容を
     一致させ、部分クローンで欠けたオブジェクトに通信を足さないためである。要求仕様書の名前のエントリが通常ファイルでなければ
     （リンク・ディレクトリ・サブモジュール）止まる。ツリーや本文を git で読めなければ、要求仕様書が無いとはみなさずに、
@@ -132,19 +156,35 @@ def tree_candidates(git: Git, commit: str, numbers: frozenset[int]) -> dict[str,
     """
     local = git.pinned()
     listed = _listed(local, commit, numbers)
-    wanted = [object_id for mode, object_id, _ in listed if mode in REGULAR_MODES]
+    present = {path for _, _, path in listed}
+    chosen, warnings = _pick_paths(numbers, present)
+    picked = [entry for entry in listed if entry[2] in chosen.values()]
+    wanted = [object_id for mode, object_id, _ in picked if mode in REGULAR_MODES]
     if not wanted:
-        return _blob_bodies(commit, listed, {})
+        return _blob_bodies(commit, picked, {}), warnings
     try:
         got = dict(zip(wanted, local.objects(*wanted)))
     except GitError as exc:
         raise _tree_unreadable(commit, _joined_lines(str(exc))) from None
-    return _blob_bodies(commit, listed, got)
+    return _blob_bodies(commit, picked, got), warnings
 
 
-def _listed(git: Git, commit: str, numbers: frozenset[int]) -> list[tuple[str, str, str]]:
-    """`commit` のツリーにある、番号の要求仕様書の名前のエントリの（モード・id・パス）。`ls-tree` 1 回で、番号のパスだけを渡す。"""
-    paths = [issue_docs.requirements_path(n) for n in sorted(numbers)]
+def _pick_paths(numbers: Iterable[int], present: Container[str]) -> tuple[dict[int, str], list[str]]:
+    """番号ごとに、`present`（そのコミットにあるパス）から `chosen_path` で採るパスと、警告の文。どちらの形も無い番号は含めない。"""
+    chosen: dict[int, str] = {}
+    warnings: list[str] = []
+    for number in sorted(numbers):
+        path, warning = issue_docs.chosen_path(*issue_docs.requirements_pair(number), present)
+        if path is not None:
+            chosen[number] = path
+        if warning is not None:
+            warnings.append(warning)
+    return chosen, warnings
+
+
+def _listed(git: Git, commit: str, numbers: Iterable[int]) -> list[tuple[str, str, str]]:
+    """`commit` のツリーにある、番号の要求仕様書の名前のエントリの（モード・id・パス）。`ls-tree` 1 回で、番号ごとの新旧の 2 つのパスだけを渡す。"""
+    paths = [path for n in sorted(numbers) for path in issue_docs.requirements_pair(n)]
     try:
         return [(mode, object_id, path) for mode, _, object_id, path in git.tree_entries(commit, *paths)]
     except GitError as exc:
@@ -167,7 +207,9 @@ def _blob_bodies(commit: str, listed: Sequence[tuple[str, str, str]], got: Mappi
 
 
 def _tree_unreadable(commit: str, reason: str) -> RequirementsError:
-    return RequirementsError("precondition", f"コミット {commit} の {_FOLDER}/ を読めない（要求仕様書が無いとはみなさない）: {reason}")
+    return RequirementsError(
+        "precondition", f"コミット {commit} の {issue_docs.folder()}/ を読めない（要求仕様書が無いとはみなさない）: {reason}"
+    )
 
 
 def _joined_lines(text: str) -> str:
@@ -184,6 +226,22 @@ class Place(NamedTuple):
     remote: str
 
 
+def _regular_ids(listed: Sequence[tuple[str, str, str]], wanted: Iterable[int]) -> list[str]:
+    """`wanted` の番号の、`chosen_path` で採る新旧どちらかの本文のうち通常ファイルの id（`listed` にあるものだけ）。"""
+    picked = set(_pick_paths(wanted, {path for _, _, path in listed})[0].values())
+    return [object_id for mode, object_id, path in listed if mode in REGULAR_MODES and path in picked]
+
+
+def _read_ref(git: Git, ref: str, numbers: frozenset[int]) -> tuple[str, Mapping[str, bytes], Sequence[str]]:
+    """`ref` が指すコミットと、そのツリーの `numbers` の候補（本文）と注記。解決できなければ `precondition`。"""
+    with _fetch_stops():
+        at = git.commit_or_none(ref)
+    if at is None:
+        raise RequirementsError("precondition", f"{ref} をコミットへ解決できない。`git fetch` の後で実行する")
+    read, notes = tree_candidates(git, at, numbers)
+    return at, read, notes
+
+
 def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -> Lookup:
     """読み先を順にたどって番号ごとの要求仕様書を返す。見つからない番号は `missing` に入れる。
 
@@ -193,21 +251,20 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
     root, git, repo, base, remote = Place(**place)
     left = set(numbers)
     found: dict[int, Doc] = {}
+    warnings: list[str] = []
 
-    def take(candidates: Mapping[str, bytes], source: str, commit: Optional[str]) -> None:
-        for number in sorted(left):
-            path = issue_docs.requirements_path(number)
-            if path in candidates:
-                found[number] = parse_doc(path, candidates[path], source=source, commit=commit, repo=repo)
-                left.remove(number)
+    def take(candidates: Mapping[str, bytes], source: str, commit: Optional[str], noted: Sequence[str] = ()) -> None:
+        # 候補の中から番号ごとに採る 1 つを `chosen_path` で決める（読み先ごとの候補の選び方を 1 つにするため）
+        chosen, notes = _pick_paths(left, candidates)
+        warnings.extend(noted or notes)
+        for number, path in chosen.items():
+            found[number] = parse_doc(path, candidates[path], source=source, commit=commit, repo=repo)
+            left.remove(number)
 
     if ref is not None:
-        with _fetch_stops():
-            at = git.commit_or_none(ref)
-        if at is None:
-            raise RequirementsError("precondition", f"{ref} をコミットへ解決できない。`git fetch` の後で打ち直す")
-        take(tree_candidates(git, at, frozenset(left)), _TREE, at)
-        return Lookup(found, tuple(sorted(left)))
+        at, read, notes = _read_ref(git, ref, frozenset(left))
+        take(read, _TREE, at, notes)
+        return Lookup(found, tuple(sorted(left)), tuple(warnings))
     take(worktree_candidates(root, frozenset(left)), _WORKTREE, None)
     if left:
         start = base_commit(git, remote, base)
@@ -219,35 +276,37 @@ def lookup(numbers: Sequence[int], *, ref: Optional[str] = None, **place: Any) -
         listed: list[tuple[str, str, str]] = []
         asked = False
 
-        def regular(paths: set[str]) -> list[str]:
-            return [object_id for mode, object_id, path in listed if mode in REGULAR_MODES and path in paths]
-
         def base_tree(local: Git, rest: frozenset[int]) -> list[str]:
             nonlocal asked
             asked = True
             listed.extend(_listed(local, start, pending))
-            return regular({issue_docs.requirements_path(n) for n in rest})
+            return _regular_ids(listed, rest)
 
         def base_bodies(local: Git, unchosen: frozenset[int]) -> list[str]:
             nonlocal asked
             if not asked:
                 asked = True
                 listed.extend(_listed(local, start, unchosen))
-            return regular({issue_docs.requirements_path(n) for n in unchosen})
+            return _regular_ids(listed, unchosen)
 
         deleted, read = requirements_history.branch_deleted_reading(git, start, pending, base_tree, base_bodies)
         for number, gone in deleted.items():
             found[number] = parse_doc(gone.path, gone.raw, source=_HISTORY, commit=gone.commit, repo=repo)
             left.discard(number)
         if left:
-            rest = {issue_docs.requirements_path(n) for n in left}
-            take(_blob_bodies(start, [entry for entry in listed if entry[2] in rest], read), _TREE, start)
-    return Lookup(found, tuple(sorted(left)))
+            chosen, notes = _pick_paths(left, {path for _, _, path in listed})
+            picked = [entry for entry in listed if entry[2] in chosen.values()]
+            take(_blob_bodies(start, picked, read), _TREE, start, notes)
+    return Lookup(found, tuple(sorted(left)), tuple(warnings))
 
 
 def find(numbers: Sequence[int], **kw: Any) -> list[Doc]:
     """`lookup` の結果を番号の指定の順に返す（同じ番号は 1 回）。見つからない番号があれば `incomplete` で止まる。"""
-    got = lookup(numbers, **kw)
+    return found_docs(numbers, lookup(numbers, **kw))
+
+
+def found_docs(numbers: Sequence[int], got: Lookup) -> list[Doc]:
+    """`lookup` の結果 `got` を番号の指定の順に返す（`find` と同じ）。警告（`got.warnings`）を結果へ載せる呼び出し元が使う。"""
     if got.missing:
         reason = "要求仕様書が無い"
         gaps = missing_gaps(got.missing, reason)

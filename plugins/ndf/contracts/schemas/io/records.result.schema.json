@@ -48,6 +48,25 @@
             "body_sha256": {"type": "string"}
           },
           "description": "記録と照らした PR の HEAD・マージ先・題と本文の sha256（本文が無い PR は空文字で計算する）。同じ 1 回の取得の値（reading check）"
+        },
+        "list": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "人に聞く一覧の識別子（issues propose・answer）。回答を記録するときに --list で渡す"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "一覧のファイルの SHA-256（issues propose・answer）。質問に添え、回答を記録するときに --sha256 で渡す"
+        },
+        "seqs": {
+          "type": "array",
+          "items": {"type": "integer"},
+          "description": "記録した回答の事象の番号（issues answer）。同じ回答の再送なら前に記録した番号"
+        },
+        "machine_id": {
+          "type": "string",
+          "description": "完全な削除が止まった一覧のスプリント（issues cleanup --purge が止まったとき）。もう一度実行するコマンドはこのスプリントを指す"
         }
       }
     },
@@ -64,7 +83,7 @@
           },
           "term": {
             "type": "string",
-            "description": "用語（glossary meanings・spec）"
+            "description": "用語（glossary meanings・spec）か、旧い形の参照を持つ用語集の語（issues check）"
           },
           "word": {
             "type": "string",
@@ -86,7 +105,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "語を決められない理由（spec）か、記録・判定の理由（cleanup-stage・close-check・close-release）"
+            "description": "語を決められない理由（spec）か、記録・判定の理由（cleanup-stage・close-check・close-release）か、旧い形の glob を拾った理由（issues check）か、移さずに残した理由（issues migrate。conflict・undetermined・awaiting_approval・symlink・noreplace_unsupported。別のファイルシステムで移せないときも、移行を戻して noreplace_unsupported にする。参照を書き換えたファイルに利用者の変更があって手元へ反映しなかったときは user_changed、設定の書き換えに今の承認が無いときは settings_unapproved、承認があるのに --with-settings が無いときは with_settings、承認した後にバージョンごとの本文かリンクを直した後の本文が変わったときは rewrite_changed、用語集の参照の旧いパスを同じ文書だと確かめられないときは unrecorded）か、退避せずに残した・退避先に残した理由（issues cleanup）"
           },
           "source": {
             "type": "string",
@@ -287,6 +306,100 @@
           "error": {
             "type": "string",
             "description": "入力の形の誤り（reading add・check・prompt）"
+          },
+          "category": {
+            "type": "string",
+            "enum": ["legacy_layout", "legacy_reference", "stale_docs", "unreadable", "moved", "left", "quarantined", "restoring", "restored", "preserved", "held", "missing", "skipped", "purged"],
+            "description": "issues check・migrate・cleanup の行の種類。旧い形のファイル・用語集か対象パスの旧い形の参照・閉じた Issue の文書・開閉を読めなかった Issue の文書・移したファイル・移さずに残したファイル（check・migrate）。退避して確認した・元へ戻す途中で止まった・元へ戻した・どちらも消さずに保全した・条件が崩れて保留にした・見つからないか消したか確かめられない・退避せずに残した・完全に削除した（cleanup）"
+          },
+          "numbers": {
+            "type": "array",
+            "items": {"type": "integer"},
+            "description": "Issue の番号（issues check・migrate。ディレクトリの名前か旧い形のファイル名の番号）"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path", "tracked", "glossary_terms"],
+              "properties": {
+                "path": {"type": "string"},
+                "tracked": {"type": "boolean", "description": "Git が追跡しているか"},
+                "glossary_terms": {
+                  "type": "array",
+                  "items": {"type": "string"},
+                  "description": "そのファイルを pending_source に持つ用語集の語"
+                }
+              }
+            },
+            "description": "閉じた Issue のディレクトリの中のファイル（issues check の stale_docs）"
+          },
+          "root": {
+            "type": "string",
+            "description": "行を見つけた作業場所（issues check・migrate・cleanup）"
+          },
+          "target": {
+            "type": "string",
+            "description": "移した先のパス（issues migrate）か、移す先・退避先のパス（issues propose・cleanup）"
+          },
+          "sha256": {
+            "type": "string",
+            "description": "一覧を作った時点のファイルの本文の SHA-256（issues propose）"
+          },
+          "before": {
+            "type": "string",
+            "description": "一覧の行のworktreeのバージョン（設定は書き換えるバージョン）の、書き換える前の本文の SHA-256（issues propose。worktreeに無いバージョンは省く）"
+          },
+          "after": {
+            "type": "string",
+            "description": "一覧の行のworktreeのバージョン（設定は書き換えるバージョン）の、相対リンク・対象パスを直した後の本文の SHA-256（issues propose）"
+          },
+          "index_before": {
+            "type": "string",
+            "description": "ステージした追加のインデックスのバージョンの、元の本文の SHA-256（issues propose。ステージしていなければ省く）"
+          },
+          "index_after": {
+            "type": "string",
+            "description": "ステージした追加のインデックスのバージョンの、相対リンクを直した後の本文の SHA-256（issues propose）"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["before", "after"],
+              "properties": {
+                "line": {"type": "integer", "description": "変わるリンク先のある行の番号（1 始まり。移す文書）"},
+                "term": {"type": ["string", "null"], "description": "pending_source が変わる語（用語集の SSOT）"},
+                "before": {"description": "書き換える前のリンク先のパス・glob・pending_source（リンク先のクエリとアンカー、行のほかの本文は載せない）"},
+                "after": {"description": "書き換えた後のリンク先のパス・glob・pending_source"}
+              }
+            },
+            "description": "承認する人に見せる、書き換えで変わる箇所（issues propose）。移す文書はworktreeのバージョンのリンク先のパス、設定は対象パスの glob、用語集の SSOT は語ごとの pending_source"
+          },
+          "index_changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["line", "before", "after"],
+              "properties": {
+                "line": {"type": "integer"},
+                "before": {"type": "string"},
+                "after": {"type": "string"}
+              }
+            },
+            "description": "ステージした追加のインデックスのバージョンで変わるリンク先のパス（issues propose。ステージしていなければ省く）"
+          },
+          "condition": {
+            "type": "string",
+            "enum": ["closed_with_destination", "destination_only"],
+            "description": "片付けの行の候補の条件（issues propose）。パスから決まる。Issue の番号を持つ文書は Issue が閉じていて中身を移した先があること、持たない文書は中身を移した先があることだけ"
+          },
+          "restore": {"type": "string", "description": "退避先に残した文書を元のパスへ戻す手順（issues cleanup）"}, "destination": {
+            "type": "string",
+            "description": "AI が確かめた、中身を移した先（issues propose）。確定仕様のパスか、このリポジトリの Issue・PR の URL"
           }
         }
       }

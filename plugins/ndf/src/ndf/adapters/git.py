@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
-from ndf.adapters.git_isolated import isolated_env
+from ndf.adapters.git_isolated import git_with_env, isolated_env
 
 # 出力と URL の読み取りは `git_parse` が持つ（行数の上限のため分けた）。呼ぶ側はこのモジュールから同じ名前で引く
 from ndf.adapters.git_parse import _COMMIT_MARK, SURROGATE
@@ -644,6 +644,16 @@ class Git:
         """blob の元のバイト列を、何件でも git を 1 回だけ起動して `names` の順に返す。無い・blob でないものは None。"""
         return [got[1] if got is not None and got[0] == "blob" else None for got in self.objects(*names)]
 
+    def checkout_bytes(self, name: str) -> Optional[bytes]:
+        """`name`（`<コミット>:<パス>`）をチェックアウトしたときに作業場所へ書かれるバイト列（`git cat-file --filters`。git の起動は 1 回）。
+
+        パスごとの属性（改行の変換・smudge）を当て、インデックスや追跡のフラグは読まない。無い・読めなければ None（終了コード 128）。ほかは `GitError`。"""
+        args = ("cat-file", "--filters", name)
+        done = _start(list(args), self.cwd, text=False, stdin=None, env=self.env, deadline=self.deadline)
+        if done.returncode not in (0, 128):
+            raise _failed(args, done.returncode, done.stderr.decode("utf-8", "replace"))
+        return done.stdout if done.returncode == 0 else None
+
     def tree_entries(self, commit: str, *paths: str) -> list[tuple[str, str, str, str]]:
         """`commit` のツリーで `paths`（リポジトリの根からのパス）に当たるエントリの（モード・種類・id・パス）。git の起動は 1 回。
 
@@ -670,8 +680,7 @@ class Git:
         `run_bytes` の起動（`tree_entries`・`objects`・`blobs`）に効く。指定したコミットのツリーと本文を、手元の置換参照に
         よらず同じ内容で読み、部分クローンで欠けたオブジェクトは取得せずに無いと分かるようにする。
         """
-        env = {**NO_LAZY_FETCH, "GIT_NO_REPLACE_OBJECTS": "1"}
-        return dataclasses.replace(self, env=env if self.env is None else {**self.env, **env})
+        return git_with_env(self, {**NO_LAZY_FETCH, "GIT_NO_REPLACE_OBJECTS": "1"})
 
     def history_start(self) -> tuple[bool, Path, str]:
         """（履歴が浅いか・オブジェクトの保存先・HEAD の完全な SHA）を git 1 回で返す。"""
@@ -775,16 +784,16 @@ class Git:
 
     def contained(self, shas: Iterable[str], of: str) -> frozenset[str]:
         """完全な SHA `shas` のうち、手元にあり `of` の履歴に含まれるコミット。件数によらず git の起動は 2 回までである。"""
+        return self.contained_in(shas, (of,))[of]
+
+    def contained_in(self, shas: Iterable[str], refs: Sequence[str]) -> dict[str, frozenset[str]]:
+        """`refs` の各々の履歴に含まれる、手元にある完全な SHA `shas`。手元にあるかの確かめを共用し、起動は `1 + len(refs)` 回まで。"""
         wanted = sorted({s for s in shas if FULL_SHA.match(s)})
-        if not wanted:
-            return frozenset()
         stdin = "".join(f"{s}\n" for s in wanted).encode("ascii")
-        kinds = self.run_bytes("cat-file", "--batch-check=%(objecttype)", stdin=stdin).split(b"\n")
-        held = [s for s, kind in zip(wanted, kinds) if kind == b"commit"]
-        if not held:
-            return frozenset()
-        # `of` から届かないコミットの一覧に無いものが、`of` の履歴にある
-        return frozenset(held) - frozenset(self.run("rev-list", END_OF_OPTIONS, *held, f"^{of}").split())
+        kinds = self.run_bytes("cat-file", "--batch-check=%(objecttype)", stdin=stdin).split(b"\n") if wanted else []
+        held = frozenset(s for s, kind in zip(wanted, kinds) if kind == b"commit")
+        # `ref` から届かないコミットの一覧に無いものが、`ref` の履歴にある
+        return {r: held - frozenset(self.run("rev-list", END_OF_OPTIONS, *sorted(held), f"^{r}").split()) if held else held for r in refs}
 
     def has_ref(self, ref: str) -> bool:
         """完全な参照の名前（`refs/heads/<名前>` など）があるか。git の失敗（終了コード 1 以外）は `GitError`。"""
@@ -939,25 +948,16 @@ class Git:
             return None
         return name[len(prefix) :]
 
-    def unmerged_entries(self) -> dict[tuple[str, str], tuple[str, str]]:
-        """インデックスの衝突の項目。（パス, ステージの番号。2 はマージされる側、3 はマージする側）→（モード, オブジェクト）。"""
-        found: dict[tuple[str, str], tuple[str, str]] = {}
-        for line in nul_paths(self.run("ls-files", "-u", "-z")):
-            meta, _, name = line.partition("\t")
-            if name:
-                mode, oid, stage = meta.split()
-                found[name, stage] = (mode, oid)
-        return found
+    def hash_files(self, *paths: str) -> list[str]:
+        """作業場所のファイル `paths` の blob の id を、並びのとおりに返す（`git hash-object` 1 回。書き込まない）。
+
+        パスごとの属性（改行の変換・clean フィルター）を当てるので、Git が同じ内容と扱う本文は同じ id になる。
+        """
+        return self.run("hash-object", "--", *paths).split() if paths else []
 
     def status_paths(self) -> list[str]:
         """未コミットの変更のパス（追跡していないファイルは中まで含める）。改名と複製は変更前のパスも含める。"""
         return parse_status_z(self.run("status", "--porcelain", "-z", "--untracked-files=all"))
-
-    def changed_among(self, *paths: str) -> list[str]:
-        """`paths` のうち HEAD と違うもの（未コミットの変更・追跡していない・無視している）。git の起動は 1 回。
-
-        比べるのは git なので、Git 属性の改行の変換などチェックアウトの規則を通す（変えていない旧版は含まない）。"""
-        return parse_status_z(self.run("status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all", "--", *paths))
 
     def worktrees(self) -> list[WorktreeEntry]:
         """このリポジトリの worktree の一覧（先頭はメインディレクトリ）。"""

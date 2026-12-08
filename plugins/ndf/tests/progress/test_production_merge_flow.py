@@ -119,7 +119,7 @@ def _flow(repo: Path, monkeypatch, hub: merge_hub.MergeHub) -> SimpleNamespace:
     }
     # 要求と受け入れ条件の工程が書いた要求仕様書（#4735）。工程の出力を照らすところがメインディレクトリから読む
     values["requirements_docs"] = [issue_docs.requirements_path(ISSUE)]
-    (repo / "issues").mkdir(exist_ok=True)
+    (repo / values["requirements_docs"][0]).parent.mkdir(parents=True, exist_ok=True)
     (repo / values["requirements_docs"][0]).write_text("# 要求仕様書\n", encoding="utf-8")
     values["delivery"] = {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True}
     plans: list[str] = []

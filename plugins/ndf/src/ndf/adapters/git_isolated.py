@@ -1,10 +1,15 @@
-"""利用者とリポジトリの設定・属性を読まない git の作業場所を作る（`ndf.adapters.git` の行数の上限のため分けた）。"""
+"""利用者とリポジトリの設定・属性・インデックスを読まない git の作業場所を作る（`ndf.adapters.git` の行数の上限のため分けた）。"""
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TypeVar
+
+# `ndf.adapters.git.Git`（そのモジュールがこのモジュールを読むので、型を読まずに受けて同じ型で返す）
+G = TypeVar("G")
 
 
 def isolated_env(root: Path, objects: Path, id_length: int, base: Mapping[str, str]) -> dict[str, str]:
@@ -37,3 +42,14 @@ def isolated_env(root: Path, objects: Path, id_length: int, base: Mapping[str, s
         # 警告と誤りの行を決まった文で読む
         "LC_ALL": "C",
     }
+
+
+def git_with_env(git: G, env: Mapping[str, str]) -> G:
+    """`git` の環境変数に `env` を重ねた `Git`（環境変数を渡せるのは `run_bytes` などの起動だけ）。"""
+    held = git.env
+    return dataclasses.replace(git, env=dict(env) if held is None else {**held, **env})
+
+
+def scratch_index(git: G, index: Path) -> G:
+    """利用者のインデックスの代わりに `index` を読み書きする `Git`。"""
+    return git_with_env(git, {"GIT_INDEX_FILE": str(index)})

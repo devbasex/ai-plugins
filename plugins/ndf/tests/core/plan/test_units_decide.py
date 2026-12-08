@@ -31,7 +31,7 @@ def _unit(name: str, *tasks: str, after=()):
     return {"name": name, "tasks": list(tasks), "after": edges}
 
 
-def _file(tasks, units, *, issues=(7,), path="issues/issue-7-plan.units.json"):
+def _file(tasks, units, *, issues=(7,), path="issues/7/plan.units.json"):
     return ud.parse({"version": 1, "issues": list(issues), "tasks": tasks, "units": units}, path)
 
 
@@ -110,7 +110,7 @@ def test_size_check_by_lines(lines, violations, warnings):
     j = _judge(_file([_task("T1", lines=lines)], [_unit("A", "T1")]))
     assert (_rules(j.violations), _rules(j.warnings)) == (violations, warnings)
     # タスクが 1 つの単位は区切れないので、上限を超えるときだけ切り直すタスクを返す
-    expected = [ud.Proposal("issues/issue-7-plan.units.json", "A", (), ("T1",), (), ())] if violations else []
+    expected = [ud.Proposal("issues/7/plan.units.json", "A", (), ("T1",), (), ())] if violations else []
     assert list(j.proposals) == expected
 
 
