@@ -359,7 +359,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `pc_id` | 同上 | 新設 | `pc_id() -> str` | 状態の保存先の UUID を返し、無ければ作る |
 | `checks_lock` | 同上 | 新設 | `checks_lock(record: Record) -> bool` | 一度受け付けられ、外し終えていないなら真。外し終えた後に再登録が受け付けられた（`plan_reattached` を書いた）なら、再び真 |
 | `lock_commit` | `progress/registry/lock.py` | 新設 | `lock_commit(refs, parent, holder: Holder, held: bool, now) -> str` | ロックの子のコミットを作る |
-| `acquire` | 同上 | 新設 | `acquire(refs, plan, holder, now, ttl, force) -> Acquired \| Held` | 判定して保持を push する |
+| `acquire` | 同上 | 新設 | `acquire(refs, plan, holder, now, ttl, force) -> Acquired \| Held` | ロックを読んで判定し、判定に使ったロックのコミットを親にして保持を push する。断られたら読み直して判定し直す。`Acquired` は直前の保持者を持つ |
 | `release` | 同上 | 新設 | `release(refs, plan, parent: str, holder, now) -> bool` | 自分の保持のコミットを親にして、解放のコミットを push する |
 | `attach` | `progress/registry/guard.py` | 新設 | `attach(hub: GitHub, env: Mapping[str, str], cwd: Path) -> GitHub` | 確認が必要な呼び出しなら `landing_check` を付けて返す |
 | `check` | 同上 | 新設 | `check(plan_hub: GitHub, plan: str, own: str, ttl, now) -> None` | ロックを GraphQL で 1 回読み、自分の期限内の保持でなければ `LandingRefused` |
@@ -388,6 +388,10 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
   - 事前条件: `GitHub` が書き込みの順番（throttler）を取った後、要求を送る直前に呼ぶ
   - 事後条件: 戻ったなら、読んだ時点で自分の期限内の保持
   - 副作用: GraphQL の読み出し 1 回
+- ロックと記録のコミットの親
+  - 取得（`acquire`）は、取得してよいかを判定したときに読んだロックのコミットを親にする
+  - 更新・書き出し（`run_once`・`final`・`detach`）・解放（`release`）は、控えにある、最後に受け付けられた自分のコミットを親にする。記録の側も、最後に受け付けられた記録のコミットを親にする
+  - push を断られたか応答が無いときに読み直した値は、受け付けの判定と `lock_lost` の判定にだけ使う。読み直した別の PC のコミットを親にして送り直さない
 - `acquire`・`release`・`pc_id`・`save`
   - 事後条件: `acquire`・`release` は push の受け付けを確かめた結果だけを成功にする
   - 副作用: リモートの参照か、状態の保存先と控えのファイル
@@ -489,7 +493,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `run_once` | 検査で送れない | I2・I9 | `build` | `failed` | `registry_failed` | 周回は続く |
-| `run_once`・`final`・`detach` | push が受け付けられない | 通信 | 読み直し | `failed` | `registry_failed` | 次の区切りか間隔の後に、読み直した最新を親にする |
+| `run_once`・`final`・`detach` | push が受け付けられない | 通信 | 読み直し | `failed` | `registry_failed` | 次の区切りか間隔の後に、控えにある最後に受け付けられた自分のコミットを親にして送り直す。読み直した値は親にしない |
 | `run_once`・`final`・`detach` | ロックがほかの PC | 取られた | 読み直し | `lock_lost` | `lock_lost`、`plan_held` | 以後送らない |
 | `detach` | 失敗が 1 回 | 通信 | 同上 | `plan_held(detach_pending)` | 保留の表示 | 受け付けまで打ち直す |
 
