@@ -203,15 +203,9 @@ def _remove_empty(root: Path, rel: str) -> bool:
     """空のディレクトリを消す。親へ進んでよければ真（空でないので残したら偽）。"""
     try:
         with _open_origin(root, rel) as found:
-            if found is not None:
-                os.rmdir(found[1], dir_fd=found[0].fd)
+            return found is None or issues_files.remove_empty_dir(found[0].fd, found[1], keep=(errno.ENOTDIR,))
     except FileNotFoundError:  # noqa: NDF401 ファイル: 既に無いディレクトリは消すものが無い
         return True
-    except OSError as exc:
-        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR):
-            raise
-        return False
-    return True
 
 
 def _drop_empty_dirs(run: _Run, row: QuarantineRow) -> None:
