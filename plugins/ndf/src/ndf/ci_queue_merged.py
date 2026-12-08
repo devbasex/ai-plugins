@@ -8,16 +8,20 @@
 承認に結び付いた通常のマージ（キューを通さない。#4990）の突き合わせも持つ（`plain_warnings`・`plain_result`）。マージ先
 （`base_drift`）・直前の設定（`config_drift`）・承認（`approval_revoked`）・最新化（`stale_base`）の 4 つを照らす。設定の突き合わせ
 （`config_drift_at`）と承認の判定（`revoked_before`）は、キューの経路と同じものを使う。
+
+通常のマージが PR へ書く 2 つの記録（送信の記録・突き合わせの記録）の書式と読み方、もう一度実行したときに使う記録の選び方も持つ。文字列と
+コメントの一覧だけを扱い、GitHub を呼ばない。数えるのは、実行アカウントが書き、編集されていない記録だけ。
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli
 from ndf.adapters import github_merge, github_queue
-from ndf.adapters.github import Authored
+from ndf.adapters.github import Authored, Viewer
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import result
 from ndf.core import merge_approval, merge_method, release_approval, release_config
@@ -301,6 +305,210 @@ def plain_result(number: int, merge_sha: str, found: PlainFound, how: str, note:
     if found.outputs:
         done_result["outputs"] = found.outputs
     return done_result
+
+
+# --- 通常のマージの送信と突き合わせの記録（#4990） ------------------------------------------------------------------
+#
+# どちらの記録も `ndf:release-approval` を含まないので、CD の workflow の承認の検査は起動しない。マーカーがキューの記録と違うので、
+# キューの記録の読み手（`merge_approval.queue_records_of`）はこの記録を数えない。
+
+_BASE_LINE, _HEAD_LINE, _COMMIT_LINE = "承認したマージ先:", "承認した先頭:", "マージのコミット:"
+_OUTPUTS_LINE, _REVOKED_LINE, _SEND_LINE, _ACTOR_LINE = "違い:", "根拠の却下:", "送信の記録:", "主体:"
+_NO_DIFFERENCE, _UNATTRIBUTED = "違い無し", "確定していない"
+# 突き合わせの項目 → 違いを確かめたときの `outputs` の値（ほかに載る値は `unknown` だけ）
+_CONFIRMED: dict[str, Any] = {"base_drift": DRIFT, "config_drift": DRIFT, "approval_revoked": True, "stale_base": True}
+
+
+class PlainSend(NamedTuple):
+    """送信の記録（`ndf:merge-send`）1 件。"""
+
+    comment_id: int
+    created_at: Optional[str]
+    binding: PlainBinding
+
+
+class PlainCheck(NamedTuple):
+    """突き合わせの記録（`ndf:merge-check`）1 件。`attributed` が偽なら、自分のマージの要求でマージしたと確かめずに書いた記録。"""
+
+    comment_id: int
+    binding: PlainBinding
+    merge_sha: str
+    outputs: dict[str, Any]
+    revoked_by: tuple[int, ...]
+    send_id: Optional[int]
+    attributed: bool
+
+
+class PlainRecords(NamedTuple):
+    """PR の通常のマージの記録。`edited_checks` は、実行アカウントが書いた突き合わせの記録のうち、編集されて値に使わないものの数。"""
+
+    sends: tuple[PlainSend, ...]
+    checks: tuple[PlainCheck, ...]
+    edited_checks: int
+
+
+def _binding_lines(b: PlainBinding) -> str:
+    heads = (merge_approval.APPROVAL_LINE, merge_approval.PRESENTED_LINE, merge_approval.CONFIG_LINE, merge_approval.METHOD_LINE)
+    return "".join(f"{head} {value}\n" for head, value in zip((*heads, _BASE_LINE, _HEAD_LINE), b))
+
+
+def render_send(b: PlainBinding) -> str:
+    """送信の記録の本文。"""
+    return f"{merge_approval.PLAIN_SEND_MARK}\n## 通常のマージの送信の記録\n\n{_binding_lines(b)}"
+
+
+def render_check(b: PlainBinding, merge_sha: str, found: PlainFound, send_id: Optional[int], attributed: bool = True) -> str:
+    """突き合わせの記録の本文。もう一度実行したときに記録を選ぶ値をすべて写すので、送信の記録が失われても読める。"""
+    outputs = json.dumps(found.outputs, ensure_ascii=False) if found.outputs else _NO_DIFFERENCE
+    revoked = f"{_REVOKED_LINE} {', '.join(str(i) for i in found.revoked_by)}\n" if found.revoked_by else ""
+    sent = f"{_SEND_LINE} {int(send_id)}\n" if send_id is not None else ""
+    actor = "" if attributed else f"{_ACTOR_LINE} {_UNATTRIBUTED}\n"
+    return (
+        f"{merge_approval.PLAIN_CHECK_MARK}\n## 通常のマージの突き合わせの記録\n\n{_binding_lines(b)}{_COMMIT_LINE} {merge_sha}\n"
+        f"{_OUTPUTS_LINE} {outputs}\n{revoked}{sent}{actor}"
+    )
+
+
+def _fields(body: str) -> dict[str, str]:
+    """本文の「見出し: 値」の行を、見出し（`:` まで）ごとに読む。同じ見出しは最初の行を採る。"""
+    out: dict[str, str] = {}
+    for line in body.splitlines():
+        head, colon, value = line.partition(":")
+        if colon:
+            out.setdefault(head + colon, value.strip())
+    return out
+
+
+def _number(value: Optional[str]) -> Optional[int]:
+    return int(value) if value is not None and value.isdigit() else None
+
+
+def _binding_of(fields: dict[str, str]) -> Optional[PlainBinding]:
+    approval = _number(fields.get(merge_approval.APPROVAL_LINE))
+    presentation = _number(fields.get(merge_approval.PRESENTED_LINE))
+    heads = (merge_approval.CONFIG_LINE, merge_approval.METHOD_LINE, _BASE_LINE, _HEAD_LINE)
+    texts = [fields[head] for head in heads if head in fields and fields[head]]
+    if approval is None or presentation is None or len(texts) != len(heads):
+        return None
+    return PlainBinding(approval, presentation, *texts)
+
+
+def _differences_of(value: Optional[str]) -> Optional[dict[str, Any]]:
+    """「違い:」の値。突き合わせの記録が書かない項目・値を持てば None（壊れた記録は数えない）。"""
+    if value is None:
+        return None
+    if value == _NO_DIFFERENCE:
+        return {}
+    try:
+        got = json.loads(value)
+    except ValueError:
+        got = None
+    if not isinstance(got, dict) or not got:
+        return None
+    known = all(
+        key in _CONFIRMED and (v == UNKNOWN or (type(v) is type(_CONFIRMED[key]) and v == _CONFIRMED[key])) for key, v in got.items()
+    )
+    return got if known else None
+
+
+def _plain_send_of(c: Authored) -> Optional[PlainSend]:
+    binding = _binding_of(_fields(c.body))
+    return PlainSend(c.comment_id, c.created_at, binding) if binding is not None else None
+
+
+def _plain_check_of(c: Authored) -> Optional[PlainCheck]:
+    fields = _fields(c.body)
+    binding, merge_sha = _binding_of(fields), fields.get(_COMMIT_LINE)
+    outputs = _differences_of(fields.get(_OUTPUTS_LINE))
+    if binding is None or not merge_sha or outputs is None:
+        return None
+    listed = fields[_REVOKED_LINE].split(",") if _REVOKED_LINE in fields else []
+    revoked = tuple(int(i) for i in (v.strip() for v in listed) if i.isdigit())
+    attributed = fields.get(_ACTOR_LINE) != _UNATTRIBUTED
+    return PlainCheck(c.comment_id, binding, merge_sha, outputs, revoked, _number(fields.get(_SEND_LINE)), attributed)
+
+
+def plain_records(comments: Sequence[Authored], viewer: Viewer) -> PlainRecords:
+    """コメントの一覧から、実行アカウント `viewer` が書き、編集されていない記録を読む（アカウント ID が 0 なら何も数えない）。
+
+    編集された突き合わせの記録は、本文が書き換えられているかもしれないので、承認とマージのコミットを確かめずに数だけを持つ。"""
+    sends: list[PlainSend] = []
+    checks: list[PlainCheck] = []
+    edited_checks = 0
+    for c in comments:
+        if viewer.account_id <= 0 or c.author_id != viewer.account_id or c.comment_id <= 0:
+            continue
+        if c.edited:
+            edited_checks += merge_approval.PLAIN_CHECK_MARK in c.body
+        elif release_approval.TRAIL_MARK in c.body:
+            continue
+        elif merge_approval.PLAIN_SEND_MARK in c.body:
+            sent = _plain_send_of(c)
+            sends += [sent] if sent is not None else []
+        elif merge_approval.PLAIN_CHECK_MARK in c.body:
+            checked = _plain_check_of(c)
+            checks += [checked] if checked is not None else []
+    return PlainRecords(tuple(sends), tuple(checks), edited_checks)
+
+
+def _same_approval(recorded: PlainBinding, b: PlainBinding) -> bool:
+    """記録の値が `b` と同じか。`b.method` が空（もう一度の実行。方式は引数でなく記録から取る）なら、方式を除く 5 つで照らす。"""
+    return (recorded if b.method else recorded._replace(method="")) == b
+
+
+def reusable_send(records: PlainRecords, b: PlainBinding) -> Optional[PlainSend]:
+    """送る前に、書き足さずに使い回す送信の記録（6 つの値がすべて同じもの。無ければ None）。"""
+    return max((s for s in records.sends if s.binding == b), key=lambda s: s.comment_id, default=None)
+
+
+def _checks_of(records: PlainRecords, b: PlainBinding, merge_sha: str) -> list[PlainCheck]:
+    """承認 `b` とマージのコミット `merge_sha` の突き合わせの記録（古い順）。"""
+    mine = (c for c in records.checks if c.merge_sha == merge_sha and _same_approval(c.binding, b))
+    return sorted(mine, key=lambda c: c.comment_id)
+
+
+def pick_check(records: PlainRecords, b: PlainBinding, merge_sha: str) -> Optional[PlainCheck]:
+    """もう一度実行したときに値を返す突き合わせの記録。主体を確定したかを問わず最初に書かれたもの（後の記録で返す値を変えない）。"""
+    mine = _checks_of(records, b, merge_sha)
+    return mine[0] if mine else None
+
+
+def attributed_check(records: PlainRecords, b: PlainBinding, merge_sha: str) -> bool:
+    """主体を確定した突き合わせの記録があるか。返す値の選択には使わない。"""
+    return any(c.attributed for c in _checks_of(records, b, merge_sha))
+
+
+def later_confirmed(records: PlainRecords, b: PlainBinding, merge_sha: str, chosen: PlainCheck) -> dict[str, Any]:
+    """`chosen` で `unknown` か違い無しの項目のうち、後の突き合わせの記録が確かめた違い（値の型は `outputs` と同じ）。"""
+    out: dict[str, Any] = {}
+    for later in _checks_of(records, b, merge_sha):
+        if later.comment_id <= chosen.comment_id:
+            continue
+        for key, value in later.outputs.items():
+            if value != UNKNOWN and (key not in chosen.outputs or chosen.outputs[key] == UNKNOWN):
+                out.setdefault(key, value)
+    return out
+
+
+def pick_send(records: PlainRecords, b: PlainBinding, merged_at: Optional[str]) -> tuple[Optional[PlainSend], int]:
+    """経路の証拠に使う送信の記録と、`revocation` の `anchor`。
+
+    マージより前と確かめられる記録があれば、最も新しいものとその ID。無ければ、前後を決められない記録（マージと同じ秒・時刻を
+    読めない）を `anchor` 0 で返す。マージより後の記録は、`anchor` にするとマージの後の却下がマージの時点にあったことになるので使わず、ほかに無ければ
+    `(None, 0)`。"""
+    merged = epoch_of(merged_at)
+    before: list[PlainSend] = []
+    unordered: list[PlainSend] = []
+    for sent in records.sends:
+        if not _same_approval(sent.binding, b):
+            continue
+        at = epoch_of(sent.created_at)
+        if at is None or merged is None or at == merged:
+            unordered.append(sent)
+        elif at < merged:
+            before.append(sent)
+    chosen = max(before or unordered, key=lambda s: s.comment_id, default=None)
+    return chosen, chosen.comment_id if chosen is not None and before else 0
 
 
 class Known(NamedTuple):
