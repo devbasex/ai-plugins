@@ -204,7 +204,9 @@
         "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py",
         "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py",
         "plugins/ndf/src/ndf/domains/crossreview/prior_decide.py",
-        "plugins/ndf/src/ndf/domains/crossreview/store.py"
+        "plugins/ndf/src/ndf/domains/crossreview/store.py",
+        "plugins/ndf/src/ndf/domains/crossreview/carry.py",
+        "plugins/ndf/src/ndf/domains/crossreview/cli_report.py"
       ],
       "lines": 280,
       "criteria": [
