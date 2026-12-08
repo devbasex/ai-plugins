@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "issues": [
+    4604
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "衝突した PR をほかのチェックがあるときに missing と読む不具合の再現テスト",
+      "files": [
+        "plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py"
+      ],
+      "lines": 60,
+      "criteria": [
+        "4604:1",
+        "4604:3"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "判定が missing のときも監視に聞き、監視が PR の衝突を読む",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/ci.py::Watch._round",
+        "plugins/ndf/src/ndf/adapters/ci.py::NoChecks",
+        "plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py"
+      ],
+      "lines": 130,
+      "criteria": [
+        "4604:1",
+        "4604:2",
+        "4604:3",
+        "4604:5",
+        "4604:6"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "GitHub が衝突の有無を計算中の間は、待ちの予算の残りで PR を読み直す",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/ci.py::NoChecks",
+        "plugins/ndf/src/ndf/adapters/ci.py::Watch.run",
+        "plugins/ndf/src/ndf/adapters/ci.py::stop_when_unlisted",
+        "plugins/ndf/src/ndf/adapters/ci.py::Classifier.cause",
+        "plugins/ndf/src/ndf/ci_plan.py::known_cause",
+        "plugins/ndf/src/ndf/domains/release/land_outcome.py::stalled",
+        "plugins/ndf/src/ndf/domains/release/land.py",
+        "plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py",
+        "plugins/ndf/tests/domains/release/test_release_strategy.py"
+      ],
+      "lines": 200,
+      "criteria": [
+        "4604:4"
+      ],
+      "after": [
+        "T2"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "必須のチェックが現れないときに衝突を読む",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3"
+      ],
+      "after": []
+    }
+  ]
+}
