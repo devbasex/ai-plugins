@@ -209,7 +209,7 @@
     },
     {
       "id": "T15",
-      "title": "レーンの続きの起動で直前の会話を開き、確認の予約を空いた枠で起動する",
+      "title": "レーンの続きの起動で直前の会話を開き、確認の予約を空いたスロットで起動する",
       "files": [
         "plugins/ndf/src/ndf/progress/lane/launch.py",
         "plugins/ndf/src/ndf/progress/lane/liveness.py",
