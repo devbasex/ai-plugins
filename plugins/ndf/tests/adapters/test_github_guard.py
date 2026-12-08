@@ -755,6 +755,37 @@ def test_4990_results_left_on_another_page_are_unknown() -> None:
     assert _kind(_full(_pull(potentialMergeCommit=merge)), _view((_required_rule(("ci", None)),))) == "unknown"
 
 
+def _without_runs(commit: dict) -> dict:
+    commit["checkSuites"]["nodes"][0]["checkRuns"] = None
+    return commit
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"potentialMergeCommit": _without_runs(_merge_commit(_suite([_run("ci", "FAILURE")])))},
+        {"potentialMergeCommit": {"oid": TEST_MERGE, "checkSuites": None}},
+        {"potentialMergeCommit": {**_merge_commit(), "status": {"contexts": None}}},
+        {"potentialMergeCommit": _merge_commit(), "commits": {"nodes": []}},
+    ],
+)
+def test_4990_unreadable_result_lists_are_unknown_not_empty(fields: dict) -> None:
+    pull = _pull(commits={"nodes": [{"commit": _commit(_suite([_run("ci")]))}]})
+    assert _kind(_full({**pull, **fields}), _view((_required_rule(("ci", None)),))) == "unknown"
+
+
+def test_4990_a_commit_without_statuses_is_an_empty_list() -> None:
+    merge = {**_merge_commit(_suite([_run("ci")])), "status": None}
+    assert _kind(_full(_pull(potentialMergeCommit=merge)), _view((_required_rule(("ci", None)),))) is None
+
+
+def test_4990_results_read_from_another_head_are_unknown() -> None:
+    moved = {**_commit(_suite([_run("ci")])), "oid": "d" * 40}
+    pull = _pull(potentialMergeCommit=_merge_commit(), commits={"nodes": [{"commit": moved}]})
+    got = _stop(_full(pull), _view((_required_rule(("ci", None)),)))
+    assert got.kind == "unknown" and "head" in got.detail
+
+
 def test_4990_failing_checks_come_before_missing_reviews() -> None:
     pull = _pull(potentialMergeCommit=_merge_commit(_suite([_run("ci", "FAILURE")])), mergeStateStatus="BLOCKED")
     got = _stop(_full(pull), _view((_required_rule(("ci", None)), _review_rule(1))))

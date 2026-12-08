@@ -6,7 +6,7 @@ PR の値を突き合わせる。ここは GraphQL・REST の応答の dict を�
 
 - 照会の文（`guarded_verify_query`）。フラグの無い送り方の `github_merge.verify_query` は変えない
 - 規則の種類による扱いと、ルールセット・従来の保護の重ね方（`required_rules`）、従来の保護の読み漏れ（`classic_hidden`）
-- 読み残したページ（`pages_left`。check suite ごとの CheckRun の次ページは `suite_runs_query` で読む）
+- 読めない結果の一覧（`lists_unread`）・読み残したページ（`pages_left`。check suite ごとの CheckRun の次ページは `suite_runs_query` で読む）
 - 評価する結果の選び方（`chosen_results`）・結果を読むコミット（`evaluated_results`）・名前の索引（`results_by_name`）・
   必須チェック 1 つの合否（`check_verdict`）
 - 条件 1 の判定対象（`flagged_required`・`required_targets`。規則の必須チェックと、GitHub が PR ごとに必須と返すチェックの和）
@@ -452,6 +452,29 @@ def _workflow_id(suite: dict) -> Optional[int]:
     return _whole(workflow.get(DATABASE_ID)) if isinstance(workflow, dict) else None
 
 
+def _listed(conn: Any, key: str = "nodes") -> bool:
+    """辞書 `conn` の `key` の値が、辞書だけの一覧として読めたか。"""
+    rows = conn.get(key) if isinstance(conn, dict) else None
+    return isinstance(rows, list) and all(isinstance(r, dict) for r in rows)
+
+
+def lists_unread(commit: Any) -> Optional[str]:
+    """コミットのチェックの結果の一覧を読めなければ理由の文（読めれば None）。コミット・check suite の一覧・check suite ごとの
+    `checkRuns` が一覧の形で返らないと、結果が無いのか取得できなかったのかを区別できないので、空の一覧とみなさず読めないとする。
+    コミットステータスは 1 つも無いと `status` が null で返るので空の一覧とし、`status` があって `contexts` を読めなければ読めないとする。"""
+    if not isinstance(commit, dict):
+        return "コミットが無い"
+    if not _listed(commit.get("checkSuites")):
+        return "check suite の一覧が無い"
+    for suite in commit["checkSuites"]["nodes"]:
+        if not _listed(suite.get("checkRuns")):
+            return f"check suite {text_of(suite.get('id'))} の CheckRun の一覧が無い"
+    status = commit.get("status")
+    if status is not None and not _listed(status, "contexts"):
+        return "コミットステータスの一覧が無い"
+    return None
+
+
 def pages_left(commit: dict) -> Optional[str]:
     """コミットの結果に読み残したページがあれば理由の文（無ければ None）。check suite の一覧の `hasNextPage` が真か、check suite の
     どれかの `checkRuns` の `hasNextPage` が真。読み残しがあると、後のページの失敗・再実行・`isRequired` を判定から漏らすので、
@@ -712,18 +735,23 @@ def _uncomputed_stop(pull: dict) -> tuple[str, str]:
     return "unknown", "テストマージコミットが計算中"
 
 
-def _check_stop(req: Required, pull: dict, now: float) -> Verdict:
+def _check_stop(req: Required, pull: dict, pin: Pin, now: float) -> Verdict:
     """決定 6 の条件 1（保護の必須チェック）。結果を読むコミットを PR につき 1 回選び、判定対象のすべてを確かめる。`refused` が
-    あればそれを、無ければ最初に当たった不合格を返す。結果に読み残したページがあれば `unknown`。"""
-    merge = pull.get("potentialMergeCommit")
+    あればそれを、無ければ最初に当たった不合格を返す。結果の一覧を読めない（`lists_unread`）・結果を読んだ head が `Pin.head` と
+    違う（照会の間に head が動いた）・読み残したページがあれば、評価する結果を確定できないので `unknown`。"""
     nodes = _node_list(pull.get("commits"))
-    head = nodes[-1].get("commit") if nodes else None
-    commits = [c if isinstance(c, dict) else {} for c in (merge, head)]
-    for commit in commits:
+    commits = (("テストマージコミット", pull.get("potentialMergeCommit")), ("head", nodes[-1].get("commit") if nodes else None))
+    for label, commit in commits:
+        unread = lists_unread(commit)
+        if unread is not None:
+            return "unknown", f"{label}のチェックの結果を読めない（{unread}）"
+    merge_c, head_c = commits[0][1], commits[1][1]
+    if _oid_of(head_c) != pin.head:
+        return "unknown", f"チェックの結果を読んだ head {_oid_of(head_c)[:12]} が PR の head {pin.head[:12]} と違う"
+    for commit in (merge_c, head_c):
         left = pages_left(commit)
         if left is not None:
             return "unknown", left
-    merge_c, head_c = commits
     by_name = results_by_name(evaluated_results(merge_c, head_c))
     targets = required_targets(req, flagged_required(merge_c) | flagged_required(head_c))
     verdicts = [v for v in (check_verdict(t, by_name, now) for t in targets) if v is not None]
@@ -762,7 +790,7 @@ def protection_stop(number: int, repo: dict, view: RuleView, guard: Guard, now: 
             verdict = (
                 _uncomputed_stop(pull)
                 if not pin.test_merge
-                else _check_stop(req, pull, now) or _review_stop(req, pull) or _state_stop(pull)
+                else _check_stop(req, pull, pin, now) or _review_stop(req, pull) or _state_stop(pull)
             )
     if verdict is None:
         return None
