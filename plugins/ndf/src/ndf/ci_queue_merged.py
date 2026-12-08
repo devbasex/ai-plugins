@@ -563,19 +563,30 @@ def send_unsettled(records: PlainRecords, merged_at: Optional[str]) -> bool:
     return False
 
 
-def anchor_unsettled(records: PlainRecords, merged_at: Optional[str], anchor: int) -> bool:
-    """`pick_send` が経路の証拠を返した後に、編集の有無が分からない送信の記録が `anchor` を変えうるか。マージより前と確かめられ、
-    今の `anchor`（0 ならマージより前の確かめた記録が無い）より新しい記録があるとき真。その記録を確かめられれば `pick_send` は
-    それを `anchor` に選ぶので、`revoked_before` の取り消しの判定が変わりうる。真なら呼び手は取り消しの判定を確定値として返さず、
-    確定した突き合わせの記録を書かない。"""
+def anchor_candidates(records: PlainRecords, merged_at: Optional[str], anchor: int) -> tuple[int, ...]:
+    """`pick_send` が経路の証拠を返した後に、`anchor` の代わりになりうる未確認の送信の記録の ID（マージより前と確かめられ、今の `anchor`
+    より新しいもの）。本文は書き換えられているかもしれないので、承認の値では絞らず、作成の時刻と ID だけで選ぶ。マージの時刻を読めなければ
+    空（`pick_send` は時刻が無ければ `anchor` を 0 にするので変わらない）。"""
     merged = epoch_of(merged_at)
     if merged is None:
-        return False
+        return ()
+    out = []
     for u in records.unconfirmed_sends:
         at = epoch_of(u.created_at)
         if at is not None and at < merged and u.comment_id > anchor:
-            return True
-    return False
+            out.append(u.comment_id)
+    return tuple(out)
+
+
+def anchor_unsettled(w: Any, records: PlainRecords, merged_at: Optional[str], seen: Sequence[Authored], anchor: int) -> bool:
+    """未確認の送信の記録を `anchor` に採ると、取り消しの判定（`revocation` の値と根拠の却下）が変わるか。変わる候補が 1 つでもあれば真で、
+    呼び手は取り消しの判定を確定値として返さず、突き合わせの記録を書かない。候補が別の承認の記録でも、判定が変わらなければ偽（保留しない）。
+    `seen` は呼び手が読み済みのコメントの一覧で、読み直さない。"""
+    candidates = anchor_candidates(records, merged_at, anchor)
+    if not candidates:
+        return False
+    now = revocation(w, merged_at, seen, anchor)
+    return any(revocation(w, merged_at, seen, alt) != now for alt in candidates)
 
 
 def later_confirmed(records: PlainRecords, b: PlainBinding, merge_sha: str, chosen: PlainCheck) -> dict[str, Any]:

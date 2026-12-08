@@ -263,19 +263,41 @@ def test_4990_a_rejection_after_the_merge_is_not_taken_in_by_a_late_send_record(
     assert ci_queue_merged.revoked_before(w, hub.merged_at[7], hub.comments(7), anchor) != "yes"
 
 
-def test_4990_an_unconfirmed_send_record_that_can_change_the_anchor_holds_back_the_revocation() -> None:
-    """確かめた送信の記録がマージと同じ秒（`anchor` 0）で、未確認の記録がマージより前なら、確かめられたときに `anchor` が変わるので保留する。
-    未確認の記録が今の `anchor` より古いか、マージと同じ秒・後なら、`anchor` は変わらないので保留しない。"""
-    records = _read(_sent(3, created_at=_SAME_SECOND), _sent(4, created_at=_BEFORE), edited={3: False})
+def test_4990_unconfirmed_send_records_that_can_replace_the_anchor_are_chosen_by_time_and_id() -> None:
+    """`anchor` の代わりになりうるのは、マージより前と確かめられ、今の `anchor` より新しい未確認の送信の記録。別の承認の値が書かれていても、
+    本文は確かめていないので除かない。"""
+    records = _read(_sent(3, created_at=_SAME_SECOND), _sent(4), _sent(6, _BINDING._replace(approval=101)), edited={3: False})
     chosen, anchor = ci_queue_merged.pick_send(records, _BINDING, _MERGED_AT)
     assert (chosen.comment_id, anchor) == (3, 0)
-    assert ci_queue_merged.anchor_unsettled(records, _MERGED_AT, anchor)
+    assert ci_queue_merged.anchor_candidates(records, _MERGED_AT, anchor) == (4, 6)
     older = _read(_sent(1), _sent(2), edited={2: False})
     assert ci_queue_merged.pick_send(older, _BINDING, _MERGED_AT)[1] == 2
-    assert not ci_queue_merged.anchor_unsettled(older, _MERGED_AT, 2)
+    assert ci_queue_merged.anchor_candidates(older, _MERGED_AT, 2) == ()
     for created_at in (_SAME_SECOND, _AFTER, ""):
-        assert not ci_queue_merged.anchor_unsettled(_read(_sent(5, created_at=created_at), edited={}), _MERGED_AT, 0), created_at
-    assert not ci_queue_merged.anchor_unsettled(_read(_sent(5), edited={}), None, 0)
+        assert ci_queue_merged.anchor_candidates(_read(_sent(5, created_at=created_at), edited={}), _MERGED_AT, 0) == (), created_at
+    assert ci_queue_merged.anchor_candidates(_read(_sent(5), edited={}), None, 0) == ()
+
+
+def test_4990_an_unconfirmed_send_record_holds_back_only_when_it_changes_the_revocation(monkeypatch) -> None:
+    """未確認の送信の記録を `anchor` に採ると取り消しの判定が変わるときだけ保留する。同じ PR に残った別の承認の送信の記録が未確認でも、
+    却下を挟まず判定が変わらなければ保留しない。"""
+    hub, w, binding, bound, section = _plain(monkeypatch)
+    mine = w.viewer.account_id
+    early = merge_hub.iso(hub.now - 50)
+    before = _comment(int(bound[5]) + 1, ci_queue_merged.render_send(binding), author_id=mine, created_at=early)
+    other = _comment(int(bound[5]) + 2, ci_queue_merged.render_send(binding._replace(approval=1)), author_id=mine, created_at=early)
+    records = ci_queue_merged.plain_records([before, other], w.viewer, {before.comment_id: False})
+    _, anchor = ci_queue_merged.pick_send(records, binding, hub.merged_at[7])
+    assert anchor == before.comment_id and ci_queue_merged.anchor_candidates(records, hub.merged_at[7], anchor) == (other.comment_id,)
+    assert not ci_queue_merged.anchor_unsettled(w, records, hub.merged_at[7], hub.comments(7), anchor)
+
+    hub.pulls_of[7] = hub.pulls_of[7]._replace(merged=False, state="open")
+    hub.now += 50
+    rejected = _revoke(hub, section, bound)
+    hub.pulls_of[7] = hub.pulls_of[7]._replace(merged=True, state="closed")
+    late = _comment(rejected + 1, ci_queue_merged.render_send(binding), author_id=mine, created_at=early)
+    records = ci_queue_merged.plain_records([before, late], w.viewer, {before.comment_id: False})
+    assert ci_queue_merged.anchor_unsettled(w, records, hub.merged_at[7], hub.comments(7), anchor)
 
 
 def test_4990_differences_confirmed_by_later_records_are_collected_with_their_types() -> None:
