@@ -456,7 +456,8 @@
         "plugins/ndf/tests/core/test_publish_check.py",
         "plugins/ndf/src/ndf/core/plan/runner.py",
         "plugins/ndf/tests/core/plan/test_publish_step.py",
-        "plugins/ndf/src/ndf/domains/docrebuild/cli.py"
+        "plugins/ndf/src/ndf/domains/docrebuild/cli.py",
+        "plugins/ndf/src/ndf/core/plan/transition_decide.py"
       ],
       "lines": 750,
       "criteria": [],
