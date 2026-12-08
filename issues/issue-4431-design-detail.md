@@ -25,7 +25,7 @@ plugins/ndf/
         ├── gate/entry.py                   … 起動指示と結果の契約に when_input を足す
         ├── gate/asking.py                  … 質問の文と承認資料に処理の記録を載せる
         ├── folding.py                      … 変更要求の head と、止めた後の流し直し
-        ├── run.py                          … 失敗の事象に流し直しの起点を載せる
+        ├── run.py                          … 失敗のイベントに流し直しの起点を載せる
         └── run_approval.py                 … 承認ゲートの待ちで判定して止める
 ```
 
@@ -222,7 +222,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `request_id` | `core/change_request.py` | 新設 | `request_id(stage_id: str, generation: int) -> str` | 変更要求の事象を識別する指摘 id `change-request-<工程の id>-g<世代>` を返す |
+| `request_id` | `core/change_request.py` | 新設 | `request_id(stage_id: str, generation: int) -> str` | 変更要求のイベントを識別する指摘 id `change-request-<工程の id>-g<世代>` を返す |
 | `is_request_id` | `core/change_request.py` | 新設 | `is_request_id(fid: str) -> bool` | 指摘 id が `request_id` の形かを返す |
 | `write_findings` | `progress/plan_runs.py` | 変更 | 変えない | 指摘の id を固定の `change-request` から `request_id(工程の id, 世代)` に変える |
 | `from_fixer` | `core/change_request.py` | 新設 | `from_fixer(row: Optional[Mapping[str, Any]]) -> Optional[dict[str, Any]]` | 今回の変更要求の id のジャーナルの行から、決定 3 の表の 1 項目か 2 項目の記録を組み、`request` に行の id を載せる。行が無いか決めていなければ None |
@@ -232,12 +232,12 @@ plugins/ndf/
 | `apply_fix` | `domains/crossreview/journal.py` | 変更 | 変えない | 項目の `split`・`withheld` を行に残し、`fixed_part`・`deferred_part` があれば行に残す（今の `reason` と同じ扱い） |
 | `cmd_run` | `domains/crossreview/cli.py` | 変更 | 変えない | `--findings` に `is_request_id` に当たる id があるときだけ、その id の行を `from_fixer` へ渡し、値を `outputs.change_request` に載せる。ほかの変更要求の id の行は読まない |
 
-指摘の id を変更要求の事象ごとに変えるのは、cross-review の状態が PR の番号で引き継がれるためである。固定の id `change-request` のままだと、同じ PR への 2 回目の変更要求で次のことが起きる。
+指摘の id を変更要求のイベントごとに変えるのは、cross-review の状態が PR の番号で引き継がれるためである。固定の id `change-request` のままだと、同じ PR への 2 回目の変更要求で次のことが起きる。
 
 - `FindingJournal.pending` は、同じ id の行が決定済みなら修正担当に渡さない。2 回目の指摘は修正担当に届かない
 - `from_fixer` は 1 回目の見送りの行を読み、2 回目の指摘を処理しないまま承認ゲートの待ちへ戻る
 
-今の仕組みでも、変更要求を受けると工程の世代が 1 つ上がる（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_answered`）。そのため、工程の id と世代の組は変更要求の事象ごとに 1 つに決まる。起動（`write_findings` が書く id）と出力（`cmd_run` が読む行）の両方を同じ id にそろえ、今回の要求に対応する行だけを使う。
+今の仕組みでも、変更要求を受けると工程の世代が 1 つ上がる（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_answered`）。そのため、工程の id と世代の組は変更要求のイベントごとに 1 つに決まる。起動（`write_findings` が書く id）と出力（`cmd_run` が読む行）の両方を同じ id にそろえ、今回の要求に対応する行だけを使う。
 
 - `_fix_record`
   - 一部を直したかどうかは、本文を伏せる前に決める。担当の結果に `fixed_part` があれば `split: true`、無ければ `split: false` を項目に付け、そのあとで `reason`・`fixed_part`・`deferred_part` を伏せる。公開範囲を照会できずに 3 つの本文がすべて null になっても、`split` と `outcome` は真偽値と固定の値なので伏せずに残す。こうすると、本文を失っても `from_fixer` が直した部分と見送った部分の 2 つの outcome を復元できる
@@ -285,16 +285,16 @@ plugins/ndf/
 
 満たす決定: 決定 3・5、受け入れ条件 3
 
-分け方の理由: 判定（決定 3 の表）は、事象を読まない純粋な関数 `change_request_verdict` にし、下の分岐の表の 6 行を単体テストで確かめられるようにする。判定に使う値は次の 4 つで、どれも呼び手が今の工程の記録から求めて引数で渡す。
+分け方の理由: 判定（決定 3 の表）は、イベントを読まない純粋な関数 `change_request_verdict` にし、下の分岐の表の 6 行を単体テストで確かめられるようにする。判定に使う値は次の 4 つで、どれも呼び手が今の工程の記録から求めて引数で渡す。
 
 | # | 値 | 読む場所 |
 | --- | --- | --- |
 | 1 | 今の世代の済んだステップの outputs の `change_request` | `stages.step_outputs`。今の仕組みでも、変更要求を受けると済んだステップの記録（`done`）が空になる（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_answered`）。そのため、前の世代の outputs は入らない |
-| 2 | 変更要求の事象の `seen.head` | `StepProgress` に `requested_head` として持たせる |
-| 3 | PR の今の head | 今の承認ゲートの待ちが承認の対象を照らすときと同じ経路で読む（`run_approval._standing` が呼ぶ `d.env.standing`。対象の PR は `approval_decide.target_pr` で決める） |
+| 2 | 変更要求のイベントの `seen.head` | `StepProgress` に `requested_head` として持たせる |
+| 3 | PR の今の head | 今の承認ゲートの待ちが承認の対象を照合するときと同じ経路で読む（`run_approval._standing` が呼ぶ `d.env.standing`。対象の PR は `approval_decide.target_pr` で決める） |
 | 4 | 今回の変更要求の id（`expected_request`） | 今の工程の id と世代から `request_id` で求める |
 
-この設計では、止めたときに、流し直しの起点を失敗の事象に載せる。次の開始で、`folding` がその起点から承認ゲートまでの済んだステップを未了に戻すようにする。これまでの打ち直しは、失敗したステップ（承認ゲート）だけを流し直し、済んだステップを残していた。この処理は [folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_started` にある。起点を載せないと、指摘を受ける担当（文書を直す worker と cross-review の直す担当）のステップが流れず、承認ゲートは同じ判定で止まり続ける。これは、設計書の「未確認のまま残ること」の「止まった後の打ち直し」を、コードで確かめた結果である。
+この設計では、止めたときに、流し直しの起点を失敗のイベントに載せる。次の開始で、`folding` がその起点から承認ゲートまでの済んだステップを未了に戻すようにする。これまでの打ち直しは、失敗したステップ（承認ゲート）だけを流し直し、済んだステップを残していた。この処理は [folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_started` にある。起点を載せないと、指摘を受ける担当（文書を直す worker と cross-review の直す担当）のステップが流れず、承認ゲートは同じ判定で止まり続ける。これは、設計書の「未確認のまま残ること」の「止まった後の打ち直し」を、コードで確かめた結果である。
 
 ### 関数の仕様
 
@@ -303,10 +303,10 @@ plugins/ndf/
 | `change_request_verdict` | `progress/run_approval.py` | 新設 | `change_request_verdict(record: Any, expected_request: str, requested_head: Optional[str], head: Optional[str]) -> Verdict` | 決定 3 の表で、質問するか止めるかと、止める理由の文を決める。`expected_request` は、呼び手の `prior_approval` が今の工程の id と世代から `request_id` で求めて渡す |
 | `Verdict` | `progress/run_approval.py` | 新設（型） | `NamedTuple(ask: bool, detail: str)` | 判定の結果 |
 | `prior_approval` | `progress/run_approval.py` | 変更 | 変えない | 今の世代が変更要求で始まった（`m.progress.notes` がある）ときだけ、先の承認を探す前に、`request_id(今の工程の id, 今の世代)` を求めて判定へ渡す。止めるなら `d.hold_change_request` を呼んで None を返す |
-| `Hands.hold_change_request` | `progress/run_approval.py`（Protocol）・`progress/run.py`（`Driver`） | 新設 | `hold_change_request(self, v: View, m: Move, detail: str) -> None` | 工程を `incomplete` で失敗にし、事象に流し直しの起点を載せる |
+| `Hands.hold_change_request` | `progress/run_approval.py`（Protocol）・`progress/run.py`（`Driver`） | 新設 | `hold_change_request(self, v: View, m: Move, detail: str) -> None` | 工程を `incomplete` で失敗にし、イベントに流し直しの起点を載せる |
 | `_failed_with` | `progress/run.py` | 変更 | 引数 `reopen_from: Optional[str] = None` を足す | 起点があれば payload の `reopen_from` に載せる |
 | `StepProgress._answered` | `progress/folding.py` | 変更 | 変えない | 変更要求のときに `seen.head` を `requested_head` に残す |
-| `StepProgress._failed`・`_started` | `progress/folding.py` | 変更 | 変えない | 失敗の事象の `reopen_from` を覚え、次の開始で起点から承認ゲートまでの済んだステップを未了に戻す |
+| `StepProgress._failed`・`_started` | `progress/folding.py` | 変更 | 変えない | 失敗のイベントの `reopen_from` を覚え、次の開始で起点から承認ゲートまでの済んだステップを未了に戻す |
 | `_handler_steps` | `progress/folding.py` | 新設 | `_handler_steps(stage: stages.StageDef) -> tuple[str, ...]` | 工程のステップのうち、指摘を受ける担当を流すプランのステップを定義の順に返す |
 | `change_request_lines` | `progress/gate/asking.py` | 新設 | `change_request_lines(record: Any) -> list[str]` | 伏せた記録から、直した指摘の一覧と見送った指摘ごとの理由（`withheld` は「伏せた」の文）の行を組む |
 | `question`・`material` | `progress/gate/asking.py` | 変更 | 変えない | 今の世代の outputs に `change_request` があれば、`change_request_lines` を質問の文と承認資料に載せる |
@@ -340,7 +340,7 @@ plugins/ndf/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 承認ゲートの待ちと回答の書き込み | 工程の事象 | 今の `prior_approval` と同じく、回答と共有する排他（`store.approval_lock`）の中で失敗を書く | 失敗を書く前に止まれば、次の `next` が同じ判定をやり直す。判定は記録と head だけで決まるので同じ結果になる |
+| 承認ゲートの待ちと回答の書き込み | 工程のイベント | 今の `prior_approval` と同じく、回答と共有する排他（`store.approval_lock`）の中で失敗を書く | 失敗を書く前に止まれば、次の `next` が同じ判定をやり直す。判定は記録と head だけで決まるので同じ結果になる |
 
 ### 既存の部品の再利用
 

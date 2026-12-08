@@ -21,12 +21,12 @@
 | `plugins/ndf/src/ndf/progress/gate/entry.py` | `_inputs_of`・`_outputs_of`・`work_prompt`・`work_argv`・`WorkHandoff`・`_work_handoff`・`_cmd_work` が `when_input` の指示と足す出力を運ぶ |
 | `plugins/ndf/src/ndf/core/change_request.py`（新設） | 処理の記録の形の確かめ（`check_items`）・秘匿（`guard_items`・`publisher_guard`）・cross-review の行からの組み立て（`from_fixer`）、型 `Guard`・定数 `OUTPUT_KEY` |
 | `plugins/ndf/src/ndf/core/worker_outcome.py` | `guard_change_request` を新設し、結果ファイルの `outputs.change_request` を形の確かめと秘匿に通す |
-| `plugins/ndf/src/ndf/core/worker.py` | `_cmd_run` が `require_outputs` の直後に、作業場所のリモートの口で組んだ `publisher_guard` を渡して `guard_change_request` を呼ぶ |
+| `plugins/ndf/src/ndf/core/worker.py` | `_cmd_run` が `require_outputs` の直後に、作業場所のリモートの GitHub クライアントで組んだ `publisher_guard` を渡して `guard_change_request` を呼ぶ |
 | `plugins/ndf/src/ndf/domains/crossreview/fixer.py` | `_fix_prompt` が結果の見本に `fixed_part`・`deferred_part` を足す。`_fix_record` が形を確かめて伏せてから取り込む。`FixRun.guard` を新設する |
 | `plugins/ndf/src/ndf/domains/crossreview/journal.py` | `FindingJournal.apply_fix` が `fixed_part`・`deferred_part` を行に残す |
 | `plugins/ndf/src/ndf/domains/crossreview/cli.py` | `cmd_run` が `--findings` に今回の変更要求の指摘（id は詳細設計の `request_id` の形）があるときだけ、その id の行から `outputs.change_request` を出す |
 | `plugins/ndf/src/ndf/progress/run_approval.py` | `change_request_verdict`・型 `Verdict`・`Hands.hold_change_request` を新設し、`prior_approval` が変更要求の世代で判定して止める |
-| `plugins/ndf/src/ndf/progress/run.py` | `Driver.hold_change_request` を新設し、`_failed_with` が流し直しの起点 `reopen_from` を事象に載せる |
+| `plugins/ndf/src/ndf/progress/run.py` | `Driver.hold_change_request` を新設し、`_failed_with` が流し直しの起点 `reopen_from` をイベントに載せる |
 | `plugins/ndf/src/ndf/progress/folding.py` | `StepProgress._answered` が変更要求の `seen.head` を残し、`_failed`・`_started` が起点から承認ゲートまでを未了に戻す。`_handler_steps` を新設する |
 | `plugins/ndf/src/ndf/progress/gate/asking.py` | `change_request_lines` を新設し、`question`・`material` に直した指摘と見送りの理由を載せる |
 | `plugins/ndf/tests/progress/test_change_request_notes.py`（新設） | 変更要求を記録したステートマシンから工程の作業を組むテスト（設計書のテスト設計の 1〜5） |
@@ -63,7 +63,7 @@
 ### Task 4: cross-review の直す担当の処理の記録を結果に出す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/change_request.py`・`plugins/ndf/src/ndf/progress/plan_runs.py`（`write_findings` だけ）・`plugins/ndf/src/ndf/domains/crossreview/fixer.py`・`plugins/ndf/src/ndf/domains/crossreview/journal.py`・`plugins/ndf/src/ndf/domains/crossreview/cli.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_fixer_sessions.py`
-- **変更内容:** 詳細設計の「cross-review の処理の記録」のとおりにする。変更要求の指摘の id を事象ごとの `request_id`（工程の id と世代）にし、`from_fixer` を足し、直す担当の結果の形に `fixed_part`・`deferred_part` を足して、初めて保存する `_fix_record` で伏せる。`cmd_run` が `outputs.change_request` を出す。テストは、ジャーナルと直す担当の既存のテストのファイルに足す（`test_change_request_notes.py` を触らず、Task 2 の単位と並列に流すため）
+- **変更内容:** 詳細設計の「cross-review の処理の記録」のとおりにする。変更要求の指摘の id をイベントごとの `request_id`（工程の id と世代）にし、`from_fixer` を足し、直す担当の結果の形に `fixed_part`・`deferred_part` を足して、初めて保存する `_fix_record` で伏せる。`cmd_run` が `outputs.change_request` を出す。テストは、ジャーナルと直す担当の既存のテストのファイルに足す（`test_change_request_notes.py` を触らず、Task 2 の単位と並列に流すため）
 - **満たす受け入れ条件:** 4431:2・4431:3
 - **進め方:** 失敗するテスト（設計書のテスト設計の「決定 3 の cross-review の一部の直し」と秘匿処理の cross-review の欄。`fixed_part` だけの結果を取り込まない）→ 通す最小の実装 → 整理
 
@@ -82,7 +82,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 指摘を担当へ渡す | Task 1・2 | 4431:1・4431:2・4431:4・4431:5 | 350 | 1 | 無し | 1 |  |
 | 処理の記録の形と秘匿 | Task 3 | 4431:3 | 280 | 1 | 無し | 2 |  |
-| cross-review の処理の記録 | Task 4 | 4431:2・4431:3 | 220 | 3 | 処理の記録の形と秘匿（cross-review の直す担当の結果を、共有の部品の形の確かめと秘匿の口（Guard・check_items）で取り込む。同じ core/change_request.py に from_fixer を足す）、再レビューが返せなかった理由（#4987。同じ crossreview/cli.py の cmd_run に、結果の outputs の項目を足す） | 9 |  |
+| cross-review の処理の記録 | Task 4 | 4431:2・4431:3 | 220 | 3 | 処理の記録の形と秘匿（cross-review の直す担当の結果を、共有の部品の形の確かめと秘匿のインターフェース（Guard・check_items）で取り込む。同じ core/change_request.py に from_fixer を足す）、再レビューが返せなかった理由（#4987。同じ crossreview/cli.py の cmd_run に、結果の outputs の項目を足す） | 9 |  |
 | 承認ゲートの前で止める | Task 5 | 4431:3 | 360 | 2 | 指摘を担当へ渡す（流し直しの起点（_handler_steps）を作業の定義の when_input から選ぶ。同じ test_change_request_notes.py に工程の入口からのテストを足す）、処理の記録の形と秘匿（承認ゲートの待ちの判定が、記録の形を共有の部品の check_items で確かめ、worker の結果を秘匿した値で読む） | 5 |  |
 
 ## 並列と直列
@@ -91,7 +91,7 @@
 | --- | --- | --- | --- |
 | 1 | 指摘を担当へ渡す、処理の記録の形と秘匿 | 指摘を担当へ渡す: 処理の記録の形と秘匿、cross-review の処理の記録、設計 PR を別のブランチから出す（#4912）、反映と承認の前の確認が設計 PR のブランチを読む（#4912）、再レビューが返せなかった理由（#4987）、直した head を再レビューする（#4987）、確認の記録と詳細のファイル（#5392）、公開前の検査の部品（#5392）、欠けの前に直しを残す（#5392）、やり直しで直しを補う（#5392）、やり直しで宛先へ送る（#5392）、再レビューの解消と消す時点（#5392）<br>処理の記録の形と秘匿: 指摘を担当へ渡す、設計 PR を別のブランチから出す（#4912）、反映と承認の前の確認が設計 PR のブランチを読む（#4912）、再レビューが返せなかった理由（#4987）、直した head を再レビューする（#4987）、確認の記録と詳細のファイル（#5392）、公開前の検査の部品（#5392）、欠けの前に直しを残す（#5392）、やり直しで直しを補う（#5392）、やり直しで宛先へ送る（#5392）、再レビューの解消と消す時点（#5392） | 無し |
 | 2 | 承認ゲートの前で止める | 承認ゲートの前で止める: cross-review の処理の記録、設計 PR を別のブランチから出す（#4912）、反映と承認の前の確認が設計 PR のブランチを読む（#4912）、再レビューが返せなかった理由（#4987）、直した head を再レビューする（#4987）、確認の記録と詳細のファイル（#5392）、公開前の検査の部品（#5392）、欠けの前に直しを残す（#5392）、やり直しで直しを補う（#5392）、やり直しで宛先へ送る（#5392）、再レビューの解消と消す時点（#5392） | 指摘を担当へ渡す → 承認ゲートの前で止める: 流し直しの起点（_handler_steps）を作業の定義の when_input から選ぶ。同じ test_change_request_notes.py に工程の入口からのテストを足す<br>処理の記録の形と秘匿 → 承認ゲートの前で止める: 承認ゲートの待ちの判定が、記録の形を共有の部品の check_items で確かめ、worker の結果を秘匿した値で読む |
-| 3 | cross-review の処理の記録 | cross-review の処理の記録: 指摘を担当へ渡す、承認ゲートの前で止める、反映と承認の前の確認が設計 PR のブランチを読む（#4912）、直した head を再レビューする（#4987）、確認の記録と詳細のファイル（#5392）、公開前の検査の部品（#5392）、欠けの前に直しを残す（#5392）、やり直しで直しを補う（#5392）、やり直しで宛先へ送る（#5392）、再レビューの解消と消す時点（#5392） | 処理の記録の形と秘匿 → cross-review の処理の記録: cross-review の直す担当の結果を、共有の部品の形の確かめと秘匿の口（Guard・check_items）で取り込む。同じ core/change_request.py に from_fixer を足す<br>再レビューが返せなかった理由（#4987） → cross-review の処理の記録: 同じ crossreview/cli.py の cmd_run に、結果の outputs の項目を足す |
+| 3 | cross-review の処理の記録 | cross-review の処理の記録: 指摘を担当へ渡す、承認ゲートの前で止める、反映と承認の前の確認が設計 PR のブランチを読む（#4912）、直した head を再レビューする（#4987）、確認の記録と詳細のファイル（#5392）、公開前の検査の部品（#5392）、欠けの前に直しを残す（#5392）、やり直しで直しを補う（#5392）、やり直しで宛先へ送る（#5392）、再レビューの解消と消す時点（#5392） | 処理の記録の形と秘匿 → cross-review の処理の記録: cross-review の直す担当の結果を、共有の部品の形の確かめと秘匿のインターフェース（Guard・check_items）で取り込む。同じ core/change_request.py に from_fixer を足す<br>再レビューが返せなかった理由（#4987） → cross-review の処理の記録: 同じ crossreview/cli.py の cmd_run に、結果の outputs の項目を足す |
 
 ## リファクタリングの時機
 
@@ -110,4 +110,4 @@
 ## 完了の定義
 
 - [ ] 受け入れ条件 4431:1〜5 をすべて満たし、条件ごとに確かめ方と結果が対応している
-- [ ] 単位ごとに `cross-review` が収束し、スプリントの完了判定がすべての受け入れ条件を照らして通る（詳しくは `quality-gates`）
+- [ ] 単位ごとに `cross-review` が収束し、スプリントの完了判定がすべての受け入れ条件を照合して通る（詳しくは `quality-gates`）

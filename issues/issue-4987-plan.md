@@ -17,7 +17,7 @@
 | `plugins/ndf/contracts/templates/design-pr-review.json` | 設計の検査の直しの後に、push の前の検査（`design-check-fixed`）→ push（`push-fixed`）→ 再レビュー（`review-fixed`）の順にする。`fix-push-fixed` を新設し、`fix-push` の次を `design-check-fixed` にする（設計書の決定 1） |
 | `plugins/ndf/contracts/templates/parts/steps.json` | 共通のステップ `design-check` に `probe` を足し、head と比較元が同じなら検査を打たずに通す |
 | `plugins/ndf/contracts/templates/params.json` | 差し込み `design_branch` を新設する |
-| `plugins/ndf/contracts/worker/kinds.json` | 作業 `fix-push` の `optional_inputs` に `design_branch` を足し、説明（`summary`）に 2 つの参照の取り込みの指示を足す |
+| `plugins/ndf/contracts/worker/kinds.json` | 作業 `fix-push` の `optional_inputs` に `design_branch` を足し、説明（`summary`）に 2 つの git ref の取り込みの指示を足す |
 | `plugins/ndf/skills/progress-tracking/SKILL.md`・`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`（新設） | 作業 `fix-push` がスプリントブランチにだけあるコミットで失敗して止まった工程を、conductor が利用者に問うて続ける手順を参照文書に置き、SKILL.md の「conductor の操作」の表から指す（設計書の決定 3） |
 | `plugins/ndf/src/ndf/progress/recover.py`・`plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/contracts/schemas/io/progress.args.schema.json`・`plugins/ndf/contracts/schemas/io/progress.result.schema.json`・`plugins/ndf/contracts/schemas/result.schema.json`・`plugins/ndf/contracts/causes/held_commits.json`（新設） | `ndf progress recover` に、スプリントブランチにだけあるコミットでの停止（原因 `held_commits`）と選択肢 `include`・`keep_private`・`exclude`・`hold` を足す。停止の値を `outputs.held` で構造化したまま渡し、原因 `held_commits` を宣言する。回答・承認した値・操作の進みを記録し、退避用のコミットと 1 回の atomic push でスプリントブランチを戻す（設計書の「処理の流れ」の「止まった工程を続ける入口」と決定 3） |
 | `plugins/ndf/src/ndf/progress/invoke.py` | #4912 が新設する `_fill_pr_branch` が、`pr_branch` が `branch` と違うときだけ `design_branch` にも値を入れる |
@@ -61,14 +61,14 @@
 - **対象ファイル:** `plugins/ndf/contracts/templates/design-pr-review.json`・`plugins/ndf/contracts/templates/parts/steps.json`・`plugins/ndf/contracts/templates/params.json`・`plugins/ndf/contracts/worker/kinds.json`・`plugins/ndf/skills/progress-tracking/SKILL.md`・`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`・`plugins/ndf/src/ndf/progress/invoke.py`・`plugins/ndf/src/ndf/domains/records/design_check.py`・`plugins/ndf/src/ndf/domains/records/cli.py`・`plugins/ndf/tests/progress/test_sprint_templates.py`・`plugins/ndf/tests/domains/records/test_design_check.py`
 - **変更内容:** 詳細設計の「テンプレート `design-pr-review` のステップの並び」「設計の検査の使い回し（`design-check` の `probe`）」「作業 `fix-push` への設計 PR のブランチの受け渡し」のとおりにする。作業 `fix-push` の説明には、取り込まずに終えるとき、原因を `held_commits` にし、設計書の「停止の結果に載せる値」のうち worker が載せる値を `outputs.held` に載せる指示を足す（宣言とスキーマは Task 4）。`checked_at` の単体テストは、設計の検査の既存のテストのファイル `test_design_check.py` に足す（検査の対象を集める処理のテストが同じファイルにあるため）
 - **満たす受け入れ条件:** 4987:1・4987:2・4987:4
-- **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・4、「二参照の push の拒否」「設計の検査の使い回し」「処理の流れの 9」「決定 1 の代償」）→ 通す最小の実装（Task 1 のテストも通る）→ 整理。受け入れ条件 4 は、既存の `design_pr_review` の 8 件のテストを変えずに通すことでも確かめる
+- **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・4、「2 つの git ref への push の拒否」「設計の検査の使い回し」「処理の流れの 9」「決定 1 の代償」）→ 通す最小の実装（Task 1 のテストも通る）→ 整理。受け入れ条件 4 は、既存の `design_pr_review` の 8 件のテストを変えずに通すことでも確かめる
 
 ### Task 4: スプリントブランチにだけあるコミットで止まった工程を、利用者の回答で続ける
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/recover.py`・`plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/contracts/schemas/io/progress.args.schema.json`・`plugins/ndf/contracts/schemas/io/progress.result.schema.json`・`plugins/ndf/contracts/schemas/result.schema.json`・`plugins/ndf/contracts/causes/held_commits.json`・`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`・`plugins/ndf/tests/progress/test_recover.py`
-- **変更内容:** 設計書の「処理の流れ」の「止まった工程を続ける入口」から「スプリントブランチを戻す操作」までのとおりにする。原因 `held_commits` を宣言し、共通の結果のスキーマに `outputs.held` を足す。worker の結果からプランの結果・工程の失敗の事象・`metrics.recovery` まで値を構造化したまま渡し、`recover` は記録した値だけで操作する。質問の本文は `held_questions` の 1 か所で組み、`include`・`exclude` は、組み直した質問のハッシュの記録（レーンでは回答の記録。経路は実行の状況から決める）を確かめてから記録する。push の URL を一度だけ解き、利用者の設定を読まない隔離した bare リポジトリの一時的なリモート `ndf-held` に固定して、照会・取得・push をそこへ打つ。認証情報を含む URL は通信の前に断る。操作の前の確かめを初回も再開も同じ順に行う。`include` は一時的な作業場所でマージのコミットを作り、強制せずに 2 つの git ref へ送り、`exclude` は退避用のコミットを退避先へ送る。参照文書は、2 つの質問（区分 `ndf-ask:redline:P4` と `ndf-ask:redline:C4`）と回答ごとのコマンド、人のいない実行での続け方、断られたときの扱いを書く
+- **変更内容:** 設計書の「処理の流れ」の「止まった工程を続ける入口」から「スプリントブランチを戻す操作」までのとおりにする。原因 `held_commits` を宣言し、共通の結果のスキーマに `outputs.held` を足す。worker の結果からプランの結果・工程の失敗のイベント・`metrics.recovery` まで値を構造化したまま渡し、`recover` は記録した値だけで操作する。質問の本文は `held_questions` の 1 か所で組み、`include`・`exclude` は、組み直した質問のハッシュの記録（レーンでは回答の記録。経路は実行の状況から決める）を確かめてから記録する。push の URL を一度だけ解き、利用者の設定を読まない隔離した bare リポジトリの一時的なリモート `ndf-held` に固定して、照会・取得・push をそこへ打つ。認証情報を含む URL は通信の前に断る。操作の前の確かめを初回も再開も同じ順に行う。`include` は一時的な作業場所でマージのコミットを作り、強制せずに 2 つの git ref へ送り、`exclude` は退避用のコミットを退避先へ送る。参照文書は、2 つの質問（区分 `ndf-ask:redline:P4` と `ndf-ask:redline:C4`）と回答ごとのコマンド、人のいない実行での続け方、断られたときの扱いを書く
 - **満たす受け入れ条件:** 無し（決定 1 の並べ替えで生じる停止を、利用者の承認を経て続けるための作業）
-- **進め方:** 失敗するテスト（設計書のテスト設計の「スプリントブランチにだけあるコミットでの停止」の 2 行。値の受け渡しは、実際の worker の結果の JSON をスキーマの検証からプランの結果・事象・`metrics.recovery` まで通す）→ 通す最小の実装 → 整理。テストは一時ディレクトリの bare リポジトリをリモートにし、ネットワークに出ない
+- **進め方:** 失敗するテスト（設計書のテスト設計の「スプリントブランチにだけあるコミットでの停止」の 2 行。値の受け渡しは、実際の worker の結果の JSON をスキーマの検証からプランの結果・イベント・`metrics.recovery` まで通す）→ 通す最小の実装 → 整理。テストは一時ディレクトリの bare リポジトリをリモートにし、ネットワークに出ない
 
 ## レビューの単位
 
@@ -109,4 +109,4 @@
 ## 完了の定義
 
 - [ ] 受け入れ条件 4987:1〜4 をすべて満たし、条件ごとに確かめ方と結果が対応している
-- [ ] 単位ごとに `cross-review` が収束し、スプリントの完了判定がすべての受け入れ条件を照らして通る（詳しくは `quality-gates`）
+- [ ] 単位ごとに `cross-review` が収束し、スプリントの完了判定がすべての受け入れ条件を照合して通る（詳しくは `quality-gates`）

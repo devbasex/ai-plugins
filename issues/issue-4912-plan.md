@@ -37,7 +37,7 @@
 | 順 | タスク | 理由 |
 | --- | --- | --- |
 | 1 | Task 1 | `standard` の工程から組んだ設計のプランの PR の head が、スプリントブランチのままであることを再現する |
-| 2 | Task 2 | ブランチ名の規則と、プランへの差し込み・テンプレートを変える。設計 PR を別のブランチから出し、2 つの参照へ送る（受け入れ条件 1・2 はここで満たす） |
+| 2 | Task 2 | ブランチ名の規則と、プランへの差し込み・テンプレートを変える。設計 PR を別のブランチから出し、2 つの git ref へ送る（受け入れ条件 1・2 はここで満たす） |
 | 3 | Task 3〜5 | 反映の確かめ・承認の前の確認が読む PR・確認の push は、どれもブランチ名の規則（`design_pr_branch`）を使う側である。3 つは互いに依存せず、1 つの読み手に閉じるように分ける |
 
 ### Task 1: 設計 PR の head がスプリントブランチのままである不具合の再現テスト
@@ -47,10 +47,10 @@
 - **満たす受け入れ条件:** 4912:1
 - **進め方:** 失敗するテストを書き、直す前のコードで落ちることを確かめてコミットする
 
-### Task 2: 設計 PR のブランチ名の規則を置き、設計のプランが別のブランチから PR を出して 2 つの参照へ送る
+### Task 2: 設計 PR のブランチ名の規則を置き、設計のプランが別のブランチから PR を出して 2 つの git ref へ送る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/branch_strategy.py`・`plugins/ndf/src/ndf/progress/invoke.py`・`plugins/ndf/src/ndf/core/route/__init__.py`・`plugins/ndf/src/ndf/core/route/launch_scripts.py`・`plugins/ndf/contracts/templates/params.json`・`plugins/ndf/contracts/templates/parts/steps.json`・`design.json`・`document-review.json`・`design-pr-review.json`・`docs-ci.json`・`design-detail.json`・`implementation-plan.json`・`document-rebuild.json`・`close.json`・`fix.json`・`impl.json`・`plan-to-spec.json`・`check.json`・`merge.json`・`design-merge.json`（テンプレートはどれも `plugins/ndf/contracts/templates/` の下）・`plugins/ndf/src/ndf/core/converge/workspace.py`（新設）・`plugins/ndf/src/ndf/domains/crossrefactor/workspace.py`・`plugins/ndf/src/ndf/domains/crossreview/cli.py`・`plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`・`plugins/ndf/src/ndf/domains/crossreview/drive.py`・`plugins/ndf/src/ndf/domains/crossreview/store.py`・`plugins/ndf/src/ndf/domains/crossreview/push.py`・`plugins/ndf/src/ndf/domains/crossreview/fixer.py`・`plugins/ndf/tests/progress/test_design_pr_branch.py`・`plugins/ndf/tests/progress/test_sprint_templates.py`
-- **変更内容:** 詳細設計の「設計 PR のブランチ名の規則」「設計のプランの push と PR を読むステップ」「レビューの起動が読むブランチ」のとおりにする。`push-design` は並びのブランチすべてへ同じ HEAD を `--atomic` で 1 回に送り、2 つが同じブランチなら 1 要素の並びにする。設計 PR をレビューするときは、cross-review の起動を設計 PR の head から作った専用の作業場所で行い、修正担当の直しの SHA だけを設計 PR へ送る。専用の作業場所は同じ PR の起動のあいだ使い回す。利用者の作業場所のコミットは送らず、終えるときに設計 PR の head へ早送りかマージでそろえ、そろえられなければ止める（詳細設計の「レビューの起動が読むブランチ」）。範囲の外のモードでは `pr_branch` がスプリントブランチ名のままである（決定 3）。`standard`・`legacy-refactor` でも、`design/` を付けるのは設計 PR を扱う 6 つのテンプレート（`DESIGN_PR_TEMPLATES`）だけで、`impl`・`fix` などの `pr_branch` はスプリントブランチ名（単位のブランチ名）のままである
+- **変更内容:** 詳細設計の「設計 PR のブランチ名の規則」「設計のプランの push と PR を読むステップ」「レビューの起動が読むブランチ」のとおりにする。`push-design` は並びのブランチすべてへ同じ HEAD を `--atomic` で 1 回に送り、2 つが同じブランチなら 1 要素の並びにする。設計 PR をレビューするときは、cross-review の起動を設計 PR の head から作った専用の作業場所で行い、修正担当の直しの SHA だけを設計 PR へ送る。専用の作業場所は同じ PR の起動のあいだ使い回す。利用者の作業場所のコミットは送らず、終えるときに設計 PR の head へ fast-forward かマージでそろえ、そろえられなければ止める（詳細設計の「レビューの起動が読むブランチ」）。範囲の外のモードでは `pr_branch` がスプリントブランチ名のままである（決定 3）。`standard`・`legacy-refactor` でも、`design/` を付けるのは設計 PR を扱う 6 つのテンプレート（`DESIGN_PR_TEMPLATES`）だけで、`impl`・`fix` などの `pr_branch` はスプリントブランチ名（単位のブランチ名）のままである
 - **満たす受け入れ条件:** 4912:1・4912:2・4912:4・4912:5
 - **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・4・5、範囲の外のモード、`standard` の `impl` で `pr_branch` が `branch` のままであること、レビューの起動が `pr_branch` で PR を探すこと）→ 通す最小の実装（Task 1 のテストも通る）→ 整理。受け入れ条件 5 は既存のテスト `test_a_push_after_the_approval_sends_the_gate_back_to_waiting` を変えずに通すことで確かめる
 
@@ -68,7 +68,7 @@
 - **満たす受け入れ条件:** 無し（設計書の決定 6 を縛る）
 - **進め方:** 失敗するテスト（設計書のテスト設計の決定 6。スプリントブランチを head にする別の PR が開いていても、そちらを読まない）→ 通す最小の実装 → 整理
 
-### Task 5: 承認の前の確認が直しを送るとき、同じコミットを 2 つの参照へ送る
+### Task 5: 承認の前の確認が直しを送るとき、同じコミットを 2 つの git ref へ送る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/docrebuild/gate.py`・`plugins/ndf/tests/progress/test_design_pr_branch.py`
 - **変更内容:** 詳細設計の「承認の前の確認の push」のとおり、`_push_refs` を新設し、`_push_head` がそのブランチすべてへ送る（決定 7）
@@ -107,7 +107,7 @@
 | --- | --- | --- |
 | 実装の前（プレリファクタリング） | しない | 触るコードで大きいのは `core/route/__init__.py`（1000 行）・`invoke.py`（940 行）・`docrebuild/gate.py`（868 行）で、変える関数はどれも 1〜4 個。5 タスクのうち同じコードのファイルを触るタスクは無く、同じテストのファイル `test_design_pr_branch.py` を触るのは 5 タスクすべて（新設のファイル）。覆うテストは、`core.route` を読み込むテストのファイルが 24 本（722 件）、`invoke` が 60 本（1221 件）、承認の前の確認が 2 本（`test_docrebuild_gate.py` 31 件・`test_docrebuild_gate_notes.py` 5 件）ある |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
-| スプリントの終わり（cross-refactoring） | `docrebuild/gate.py` の送る参照と送るコミットの決め方（この課題の `_push_refs`・`_push_head` と #5392 の `_send_row`）、`progress/invoke.py` の差し込みを組む処理（この課題の `_fill_pr_branch` と #4987 が足す `design_branch`） | どちらも別の課題の単位が同じ関数かその隣へ足す。宛先の決め方と差し込みの組み方が 2 か所に分かれていないかを、単位をまたいで見る候補にする |
+| スプリントの終わり（cross-refactoring） | `docrebuild/gate.py` の送る git ref と送るコミットの決め方（この課題の `_push_refs`・`_push_head` と #5392 の `_send_row`）、`progress/invoke.py` の差し込みを組む処理（この課題の `_fill_pr_branch` と #4987 が足す `design_branch`） | どちらも別の課題の単位が同じ関数かその隣へ足す。宛先の決め方と差し込みの組み方が 2 か所に分かれていないかを、単位をまたいで見る候補にする |
 
 ## リスクと対処
 
@@ -119,5 +119,5 @@
 ## 完了の定義
 
 - [ ] 受け入れ条件 4912:1〜5 をすべて満たし、条件ごとに確かめ方と結果が対応している
-- [ ] 単位ごとに `cross-review` が収束し、スプリントの完了判定がすべての受け入れ条件を照らして通る（詳しくは `quality-gates`）
+- [ ] 単位ごとに `cross-review` が収束し、スプリントの完了判定がすべての受け入れ条件を照合して通る（詳しくは `quality-gates`）
 - [ ] リリースの後に、要求仕様書の「リリース後の確認の計画」の条件 1・3 を確かめる

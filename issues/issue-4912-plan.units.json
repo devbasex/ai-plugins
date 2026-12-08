@@ -12,7 +12,7 @@
     },
     {
       "id": "T2",
-      "title": "設計 PR のブランチ名の規則を置き、設計のプランが別のブランチから PR を出して 2 つの参照へ送る",
+      "title": "設計 PR のブランチ名の規則を置き、設計のプランが別のブランチから PR を出して 2 つの git ref へ送る",
       "files": [
         "plugins/ndf/src/ndf/core/branch_strategy.py::design_pr_branch",
         "plugins/ndf/src/ndf/core/branch_strategy.py::DESIGN_PR_PREFIX",
@@ -80,7 +80,7 @@
     },
     {
       "id": "T5",
-      "title": "承認の前の確認が直しを送るとき、同じコミットを 2 つの参照へ送る",
+      "title": "承認の前の確認が直しを送るとき、同じコミットを 2 つの git ref へ送る",
       "files": [
         "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_push_refs",
         "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_push_head",

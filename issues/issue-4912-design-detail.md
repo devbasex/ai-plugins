@@ -74,7 +74,7 @@ plugins/ndf/
 
 満たす決定: 決定 1・3、受け入れ条件 1
 
-分け方の理由: 名前の規則と、規則を使うモードを分ける（上の「分け方の理由」）。規則は接頭辞を足すだけの純粋な関数にし、確認の push（決定 7 の条件 3。PR の head のブランチが規則で求めた名前と同じか。条件の一覧は下の「承認の前の確認の push」）と反映の確かめ（決定 5）が、同じ関数で名前を照らせるようにする。
+分け方の理由: 名前の規則と、規則を使うモードを分ける（上の「分け方の理由」）。規則は接頭辞を足すだけの純粋な関数にし、確認の push（決定 7 の条件 3。PR の head のブランチが規則で求めた名前と同じか。条件の一覧は下の「承認の前の確認の push」）と反映の確かめ（決定 5）が、同じ関数で名前を照合できるようにする。
 
 ### 関数の仕様
 
@@ -137,7 +137,7 @@ plugins/ndf/
 
 | ステップ | 扱い | 理由 |
 | --- | --- | --- |
-| 2 つの参照へ送る push | 別の共通のステップ `push-design` にし、設計 PR へ書き足すプランだけが使う | 共通の `push` は 19 のテンプレートが使い、そのほとんどは設計 PR と関係が無い |
+| 2 つの git ref へ送る push | 別の共通のステップ `push-design` にし、設計 PR へ書き足すプランだけが使う | 共通の `push` は 19 のテンプレートが使い、そのほとんどは設計 PR と関係が無い |
 | PR を番号でなくブランチで読む共通のステップ（`pr`・`ci`・`conflict-check`） | ブランチを `{{pr_branch}}` から読むように、1 つの定義のまま変える | PR を作るスクリプトは長い。設計のプラン用に写すと、同じ処理が 2 か所になる |
 
 単発の経路では、`pr_branch` を省くと `derived_locally` が `branch` と同じ値で補う。工程から組む設計の外のプラン（`DESIGN_PR_TEMPLATES` に無いテンプレート）では、`_fill_pr_branch` が `branch` と同じ値を入れる。どちらも振る舞いは変わらない。
@@ -163,19 +163,19 @@ plugins/ndf/
 | ステップ `ci` | `parts/steps.json` | 変更 | `pr_source.arg` を `"{{pr_branch}}"` にする | PR の head のブランチから PR を引いて CI を待つ |
 | ステップ `conflict-check` | `parts/steps.json` | 変更 | `"{{branch}}"` を `"{{pr_branch}}"` にする | PR の衝突の状態を読む |
 | ステップ `head-check` | `contracts/templates/design.json` | 変更 | `"{{branch}}"` を `"{{pr_branch}}"` にする | PR の head が手元の HEAD と同じかを確かめる |
-| 7 つのテンプレートの `push`（`design` は `push-reviewed` も） | 各テンプレート | 変更 | `{"use": "push-design", ...}`（`on_fail`・`next` は今のまま） | 設計 PR へ書き足すコミットを 2 つの参照へ送る |
+| 7 つのテンプレートの `push`（`design` は `push-reviewed` も） | 各テンプレート | 変更 | `{"use": "push-design", ...}`（`on_fail`・`next` は今のまま） | 設計 PR へ書き足すコミットを 2 つの git ref へ送る |
 
 `push-design` の 2 つのスクリプトは、次のとおりにする。
 
 1. `run`: `$0` をリモートとし、残りの引数のブランチごとに `HEAD:refs/heads/<ブランチ>` を組み、`git push --atomic -- <リモート> <組んだ並び>` を打つ。git の終了コードをそのまま返す（1 は `push_rejected`）
-2. `probe`: 残りの引数のブランチをすべて完全な参照名（`refs/heads/<ブランチ>`）にして、`git ls-remote -- <リモート> <参照名の並び>` を 1 回だけ打つ。同じリモートへの問い合わせを参照ごとに打つと、2 参照を送る設計のプランで起動の回数が倍になるためである。応答の各行を参照名で照合し、すべての参照の SHA が `git rev-parse HEAD` と同じなら 0 で終える。応答に無い参照が 1 つでもあるか、SHA が違うか、`ls-remote` が失敗すれば、終了コード 1（まだ）で終える
+2. `probe`: 残りの引数のブランチをすべて完全な git ref 名（`refs/heads/<ブランチ>`）にして、`git ls-remote -- <リモート> <参照名の並び>` を 1 回だけ打つ。同じリモートへの問い合わせを git ref ごとに打つと、2 つの git ref を送る設計のプランで起動の回数が倍になるためである。応答の各行を git ref 名で照合し、すべての git ref の SHA が `git rev-parse HEAD` と同じなら 0 で終える。応答に無い git ref が 1 つでもあるか、SHA が違うか、`ls-remote` が失敗すれば、終了コード 1（まだ）で終える
 
-`_fill_pr_branch` は、2 つが同じなら 1 要素の並びにする。同じ参照を 2 回並べた `git push --atomic` が失敗するためである。2026-12-07 に一時のリポジトリで確かめた結果は次のとおりである。
+`_fill_pr_branch` は、2 つが同じなら 1 要素の並びにする。同じ git ref を 2 回並べた `git push --atomic` が失敗するためである。2026-12-07 に一時のリポジトリで確かめた結果は次のとおりである。
 
 | 打ったコマンド | 結果 |
 | --- | --- |
 | `git push --atomic -- <bare> HEAD:refs/heads/x HEAD:refs/heads/x` | 受け側の `multiple updates for ref 'refs/heads/x' not allowed` で終了コード 1 |
-| 同じ参照を `--atomic` なしで 2 回並べる | `dst ref refs/heads/x receives from more than one src` で終了コード 1 |
+| 同じ git ref を `--atomic` なしで 2 回並べる | `dst ref refs/heads/x receives from more than one src` で終了コード 1 |
 
 PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は変えない。push の後は 2 つのブランチが同じコミットを指すので、どちらを読んでも同じ要求仕様書になる。
 
@@ -183,14 +183,14 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `push-design` の `run` | 片方の参照が拒まれる | リモートが先へ進んだ・`design` という名前のブランチがある（決定 1 の代償） | `git push` の終了コード 1 | `--atomic` なのでどちらも動かない。`push_rejected` で 1 回だけ再試行し、だめなら `fix-push` | プランの結果の `cause` | worker の解消の後に打ち直す |
+| `push-design` の `run` | 片方の git ref が拒まれる | リモートが先へ進んだ・`design` という名前のブランチがある（決定 1 の代償） | `git push` の終了コード 1 | `--atomic` なのでどちらも動かない。`push_rejected` で 1 回だけ再試行し、だめなら `fix-push` | プランの結果の `cause` | worker の解消の後に打ち直す |
 | `push-design` の `probe` | `git ls-remote` が失敗する | ネットワーク | 終了コード | `ls-remote` の失敗も 1（まだ）として `run` を打たせる（今の `push` の `probe` と同じ扱い） | 無し | — |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `push-design` | `standard`・`legacy-refactor` の 7 つのテンプレートで、引数が `HEAD:refs/heads/<branch>` と `HEAD:refs/heads/design/<branch>` の 2 つ。`probe` は `ls-remote` を 1 回だけ打つ | `light` の `design` で 1 つ（変更の前の `push` と同じ参照） | 片方だけが進んだリモート・片方の参照が無いリモートで `probe` が 1 |
+| `push-design` | `standard`・`legacy-refactor` の 7 つのテンプレートで、引数が `HEAD:refs/heads/<branch>` と `HEAD:refs/heads/design/<branch>` の 2 つ。`probe` は `ls-remote` を 1 回だけ打つ | `light` の `design` で 1 つ（変更の前の `push` と同じ git ref） | 片方だけが進んだリモート・片方の git ref が無いリモートで `probe` が 1 |
 | `pr`・`ci`・`conflict-check`・`head-check` | `standard`・`legacy-refactor` の `design` で `design/<branch>` を読む | `impl`・`fix` などで、組んだプランの値が変更の前と同じ | — |
 
 ## レビューの起動が読むブランチ
@@ -219,7 +219,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 - `sync_clean` は、次の順に進む
   1. 設計 PR のブランチと比較元のブランチを、今の `fetch_tips` と同じ 1 回の `git fetch` で取得する。比較元のブランチは、今の `reviewed_pr.synced_base` が決めるもの（`--follow-base` なら PR の今のマージ先、ほかは `--base`）をそのまま受け取る。比較元の先頭を `SyncResult.base` に入れて返し、差分の比較元と MVV の読み取りは今と同じくこの値を使う
   2. 前の起動の残りを確かめる。見るのは、追跡ファイルの未コミットの変更（`git status --porcelain --untracked-files=no`）、取得した先頭に無いコミット（`git rev-list <先頭>..HEAD`）、無視対象を含む未追跡のファイル（`git_untracked.untracked_paths`）の 3 つである。どれも今の同期が打っているコマンドで、増えない
-  3. 取得した先頭に無いコミットがあり、cross-review が PR ごとに書く状態ファイル（指摘の行と、レビューの回（ラウンド）ごとの修正の記録を持つ。行の形は `domains/crossreview/journal.py` が持つ）の最後のラウンドに、まだ送っていない修正の記録（`fix` があって、送った印の `pushed` が無い）があるか、修正担当が書いたがまだ状態ファイルへ取り込んでいない修正の結果ファイル（`drive.py` の `_ingest_pending` が読むもの）があれば、そのコミットを先頭の上へ載せ直す（今の `sync_fetched` と同じ `cherry-pick`）。載せ直せれば、今の `_ingest_pending` と `_resend` が記録から修正を取り込んで送り、止まった所から続く。専用の作業場所でコミットを作るのは修正担当だけなので、このコミットは前の起動の修正担当が作ったものである
+  3. 取得した先頭に無いコミットがあり、cross-review が PR ごとに書く状態ファイル（指摘の行と、レビューの回（ラウンド）ごとの修正の記録を持つ。行の形は `domains/crossreview/journal.py` が持つ）の最後のラウンドに、まだ送っていない修正の記録（`fix` があって、送ったフラグの `pushed` が無い）があるか、修正担当が書いたがまだ状態ファイルへ取り込んでいない修正の結果ファイル（`drive.py` の `_ingest_pending` が読むもの）があれば、そのコミットを先頭の上へ載せ直す（今の `sync_fetched` と同じ `cherry-pick`）。載せ直せれば、今の `_ingest_pending` と `_resend` が記録から修正を取り込んで送り、止まった所から続く。専用の作業場所でコミットを作るのは修正担当だけなので、このコミットは前の起動の修正担当が作ったものである
   4. 3 で載せ直さなかった残り（記録の無いコミット、載せ直しが衝突したコミット、追跡ファイルの未コミットの変更、未追跡のファイル）は、PR の保存先の `leftover/<日時>/` へ保存する。コミットは `git format-patch`、未コミットの変更は `git diff HEAD --binary`、未追跡のファイルは写しで残す。未追跡のファイルのうち、先頭へ合わせると上書きか削除されるもの（今の `untracked_in_the_way(g, <先頭>, since=HEAD)` が返すもの）は、無視対象のファイルも含めて必ず写す。未コミットの変更は、記録に結果の無い、途中で止まった修正担当の作業なので、正しさを確かめられず、再開には使わない
   5. 先頭に合わせる。`git reset --hard <先頭>` は、HEAD が先頭と違うか、追跡ファイルに未コミットの変更があるときだけ打つ。`git clean -fd` は、2 で無視対象でない未追跡のファイルがあったときだけ打つ。無視対象のファイルは、4 で写した後は消さずに残す（修正担当が作った調査のデータなど。上書きされるものは 4 で写してある）
 - 4 で残りを捨ててよいのは、修正担当の結果が push で設計 PR へ届くまで、指摘は解決にならないためである（`send_fix` は送れなければ直したとした指摘を未解決へ戻す）。次の起動の修正担当が同じ指摘を直し直す。保存するのは、止まった原因を後から調べられるようにするためである。保存した残りは PR の保存先と一緒に `store.sweep` で消える
@@ -227,13 +227,13 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 - 専用の作業場所を使うのは cross-review だけで、利用者は使わない。同期の後は、変更の無い先頭か、記録のある前の起動の修正を載せ直した状態になる。そのため、同期の後の先頭から修正担当の直しの後の先頭までのコミットは、今回の修正担当が作ったものだけになる。載せ直した前の修正は、`_resend` が `FixedRange(<取得した先頭>, <載せ直した後の HEAD>)` で送る
 - 修正の push は、HEAD という名前ではなく、修正担当の直しの後に読んだ SHA を固定して送る（`<SHA>:refs/heads/<設計 PR のブランチ>`）。許可した範囲は `synced.after..<SHA>` で、2 つの SHA だけを記録する。拒まれて載せ直す経路（`_rebase_onto_origin`）では、載せ直した後のコミットが許可した範囲の載せ直し（同じ patch-id）だけであることを確かめ、そうでなければ送らずに止める（`push.OUTSIDE_BOUNDARY`）。patch-id は、拒まれて載せ直したときだけ求める。最初の push が通る通常の経路では、範囲の中身を読まない
 
-この設計では、専用の作業場所を設計 PR の head から作るので、スプリントブランチにだけあるコミットも、手元の HEAD にだけあるコミットも含まない。同期で止まることは無く、利用者のブランチは手を加えないまま残る。スプリントブランチのリモートにだけあるコミットは、cross-review ではなく、設計のプランの push の拒否を解消する作業（別の設計の #4987 で足す、2 つの参照への push が拒まれたときに解消する作業）が扱う。
+この設計では、専用の作業場所を設計 PR の head から作るので、スプリントブランチにだけあるコミットも、手元の HEAD にだけあるコミットも含まない。同期で止まることは無く、利用者のブランチは手を加えないまま残る。スプリントブランチのリモートにだけあるコミットは、cross-review ではなく、設計のプランの push の拒否を解消する作業（別の設計の #4987 で足す、2 つの git ref への push が拒まれたときに解消する作業）が扱う。
 
 この設計では、起動を終えるときに、利用者の作業場所を、この起動で確定した設計 PR の head へ合わせる。直した後の設計の検査と push は、利用者の作業場所で動くためである。
 
 確定した head は、起動の終わりに次の 3 つがすべて同じ SHA を指すと確かめた値である。今の `outputs.reviewed` は、相手役が読んだ head が、起動の始めに読んだ PR の head か、この起動が送った修正のコミットであることしか確かめない（[reviewed_pr.py](../plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py) の `confirmed`）。レビューの途中に別の担当が設計 PR を進めても非 null のまま残るので、そのまま使うと利用者の作業場所を古い SHA へそろえてしまう。
 
-| 照らす値 | 読み方 |
+| 照合する値 | 読み方 |
 | --- | --- |
 | `outputs.reviewed.head` | 結果の値 |
 | 設計 PR のブランチのリモートの今の先頭 | 起動の終わりに `git ls-remote -- <リモート> refs/heads/<設計 PR のブランチ>` を 1 回打つ |
@@ -250,13 +250,13 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | 利用者の作業場所の状態 | 扱い |
 | --- | --- |
 | HEAD が確定した head と同じ | 何もしない |
-| HEAD が確定した head の祖先で、追跡ファイルに未コミットの変更が無い | 確定した head へ早送りする（`git merge --ff-only --no-overwrite-ignore <確定した head>`） |
-| HEAD に確定した head に無いコミットがあり（手元にだけあるコミット）、追跡ファイルに未コミットの変更が無い | 確定した head を手元へマージする（`git merge --no-edit --no-overwrite-ignore <確定した head>`）。設計 PR の側は公開済みの中身なので、取り込むのに判断は要らない |
+| HEAD が確定した head の祖先で、追跡ファイルに未コミットの変更が無い | 確定した head へ fast-forward する（`git merge --ff-only --no-overwrite-ignore <確定した head>`） |
+| HEAD に確定した head に無いコミットがあり（手元にだけあるコミット）、追跡ファイルに未コミットの変更が無い | 確定した head を手元へマージする（`git merge --no-edit --no-overwrite-ignore <確定した head>`）。設計 PR の側は公開済みの中身なので、取り込むのに判断は不要である |
 | 未コミットの変更がある・マージが衝突する・無視対象のファイルを上書きすることになる | 作業場所を動かさずに `precondition` で止める。停止の理由に、原因（未コミットの変更・衝突したパス・上書きを避けた無視対象のパス）を載せる。衝突したマージは `git merge --abort` で戻す |
 
 `--no-overwrite-ignore` を付けるのは、`git merge` が既定で、取り込む追跡ファイルと同じパスにある無視対象のファイル（`.gitignore` で除いた利用者の手元のファイル）を上書きするためである。付けると、そのようなファイルがあればマージは何も変えずに失敗する。
 
-早送りもマージもできないときに `warnings` だけで先へ進まないのは、設計のプランが次に、利用者の作業場所で設計の検査（`design-check`）を打つためである。作業場所がレビューで直した版と違うまま検査すると、直した箇所を検査せずに進むか、解消済みの指摘で止まる。止まった後は、利用者が原因を除いてからプランを打ち直す。
+fast-forward もマージもできないときに `warnings` だけで先へ進まないのは、設計のプランが次に、利用者の作業場所で設計の検査（`design-check`）を打つためである。作業場所がレビューで直した版と違うまま検査すると、直した箇所を検査せずに進むか、解消済みの指摘で止まる。止まった後は、利用者が原因を除いてからプランを打ち直す。
 
 手元にだけあるコミットをマージで残したときは、設計のプランの次の push（`push-design`）がそのコミットを設計 PR へ送る。設計のプランが利用者の作業場所の HEAD を送ることは、これまでも同じだった。この設計で新しく生まれる経路ではない。cross-review の起動は、そのコミットを送らない。
 
@@ -272,7 +272,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | 同期（前の修正の載せ直し） | 今の同期と同じ `git cherry-pick` 1 回 | 記録の無いコミットは載せ直さない |
 | 修正の push（最初の push が通る） | 増えない。送る SHA は `send_fix` が修正担当の後に読んだ値を使い、範囲の中身は読まない | — |
 | 修正の push（拒まれて載せ直す） | patch-id の算出が 2 回。それぞれ `git log -p <範囲>` と `git patch-id --stable` の 2 プロセスを 1 本のパイプでつなぎ、許可した範囲と載せ直した範囲に 1 回ずつ打つ。コミットごとには起動しない | 最初の push が通れば打たない |
-| 起動の終わり | 確定した head を確かめる `git ls-remote` と `git rev-parse HEAD` が各 1 回。利用者の HEAD を読む `git rev-parse HEAD` 1 回。利用者の HEAD が確定した head と違うときだけ、`git merge-base --is-ancestor` と `git status --porcelain` と `git merge` が各 1 回。確定した head の取得は要らない（オブジェクトストアを共有する） | `outputs.reviewed` が null なら何も打たない。利用者の HEAD が確定した head と同じなら、その後の処理を打たない |
+| 起動の終わり | 確定した head を確かめる `git ls-remote` と `git rev-parse HEAD` が各 1 回。利用者の HEAD を読む `git rev-parse HEAD` 1 回。利用者の HEAD が確定した head と違うときだけ、`git merge-base --is-ancestor` と `git status --porcelain` と `git merge` が各 1 回。確定した head の取得は不要である（オブジェクトストアを共有する） | `outputs.reviewed` が null なら何も打たない。利用者の HEAD が確定した head と同じなら、その後の処理を打たない |
 | PR の保存先の片付け | `git worktree remove` 1 回 | — |
 
 これまでの利用者の作業場所での同期（`git status`・`git fetch`・`git rev-list`・`git reset`）は、同じ回数のまま専用の作業場所へ移る。未送信のコミットを載せ直す `git cherry-pick` は、送れなかった修正の記録があるときだけ打つ。
@@ -328,7 +328,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 | `review_launch` | `review_branch` を渡すと末尾に `--branch <値>` がある | 省くと変更の前と同じ並び | — |
 | `_review_value` | `standard`・`legacy-refactor` の `design`・`document-review`・`design-pr-review` で `--branch design/<branch>` を持つ | `light` の `design`・`document-review` で `--branch` を持たない | — |
 | 工程の入口 | `standard` の `design-pr-review` で、作業場所がスプリントブランチにいて設計 PR の head が `design/<branch>` のとき、`outputs.reviewed` が決まる | — | `--branch` を外すと `reviewed` が `null` になる |
-| `cmd_run`（専用の作業場所） | 修正担当の直しが設計 PR へ届き、利用者の作業場所が設計 PR の head へ早送りされる。手元にだけあるコミットがあれば設計 PR の head がマージされる。2 回目の起動は `git worktree add` を打たない | 取り込むファイルと同じパスに無視対象のファイルがあると、上書きせずに止まる。修正が無く HEAD が設計 PR の head と同じなら、終わりの処理が `rev-parse` だけ。`--branch` がチェックアウト中のブランチと同じなら今のまま利用者の作業場所で動く | 起動の間に利用者が作業場所へ積んだコミットと、手元にだけあるコミットが設計 PR へ送られず、利用者のブランチが変わらない |
+| `cmd_run`（専用の作業場所） | 修正担当の直しが設計 PR へ届き、利用者の作業場所が設計 PR の head へ fast-forward される。手元にだけあるコミットがあれば設計 PR の head がマージされる。2 回目の起動は `git worktree add` を打たない | 取り込むファイルと同じパスに無視対象のファイルがあると、上書きせずに止まる。修正が無く HEAD が設計 PR の head と同じなら、終わりの処理が `rev-parse` だけ。`--branch` がチェックアウト中のブランチと同じなら今のまま利用者の作業場所で動く | 起動の間に利用者が作業場所へ積んだコミットと、手元にだけあるコミットが設計 PR へ送られず、利用者のブランチが変わらない |
 | `sync_clean` | 前の起動の修正担当がコミットを作り、記録を書いた後に送る前に止まった作業場所で、打ち直すと修正が載せ直され、`_resend` がそれを送って続く。`base` に比較元の先頭が入る | 記録の無いコミット・未コミットの変更は `leftover/` に保存され、先頭の変更の無い状態から始まる。残りが無ければ保存・`reset --hard`・`clean -fd` を打たない | 先頭で新しく追跡されるパスに無視対象のファイルがあれば、上書きの前に `leftover/` へ写される |
 | `cmd_run`（終わり） | 3 つの SHA が一致すれば、確定した head へ利用者の作業場所をそろえる | `reviewed` が null なら利用者の作業場所を動かさない | レビュー中に別の担当が設計 PR を進めると、`reviewed` が非 null でも利用者の作業場所を動かさずに `precondition` で止まる |
 | `push_fix` | `fixed` の SHA を送り、HEAD を送らない | `fixed` を省くと今のまま | 載せ直しで許可した集合の外のコミットが混ざると送らない |
@@ -337,13 +337,13 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 
 満たす決定: 決定 5、受け入れ条件 3
 
-分け方の理由: 照らすマージ先を決める条件に、PR の head が `design_pr_branch(s.branch)` と同じ場合を足すだけにする。規則を `branch_strategy` から呼ぶので、名前の組み立てを `units_sync` に写さない。
+分け方の理由: 照合するマージ先を決める条件に、PR の head が `design_pr_branch(s.branch)` と同じ場合を足すだけにする。規則を `branch_strategy` から呼ぶので、名前の組み立てを `units_sync` に写さない。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_check_merged` | `progress/units_sync.py` | 変更 | 変えない | PR の head がスプリントブランチか `design_pr_branch(スプリントブランチ)` なら PR の種類 `sprint` のマージ先、ほかは `doc` のマージ先と照らす |
+| `_check_merged` | `progress/units_sync.py` | 変更 | 変えない | PR の head がスプリントブランチか `design_pr_branch(スプリントブランチ)` なら PR の種類 `sprint` のマージ先、ほかは `doc` のマージ先と照合する |
 
 ### 異常系の処理
 
@@ -355,7 +355,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_check_merged` | head が `design/<branch>` でマージ済みの PR を、`doc_prs` が `base` と `sprint` のどちらの設定でも、`sprint` のマージ先で通す | head がスプリントブランチの PR は今のまま通る | head が `design/<別のブランチ>` の PR は `doc` のマージ先と照らす |
+| `_check_merged` | head が `design/<branch>` でマージ済みの PR を、`doc_prs` が `base` と `sprint` のどちらの設定でも、`sprint` のマージ先で通す | head がスプリントブランチの PR は今のまま通る | head が `design/<別のブランチ>` の PR は `doc` のマージ先と照合する |
 
 ## 承認の前の確認が読む PR
 
@@ -387,9 +387,9 @@ argv に `--pr` が既にあるときに足さないのは、設定で起動を�
 
 満たす決定: 決定 7
 
-分け方の理由: 送る参照の決め方（決定 7 の 3 つの条件）を `_push_refs` に分け、`_push_head` は送るだけにする。条件の判定は git の push を打たずに確かめられるので、単体テストで条件の組み合わせを縛れる。この設計では、`_push_head` は HEAD を送る。`_push_head` が送るコミットは、同じスプリントの別の詳細設計（#5392。承認の前の確認が記録の欠けで止まる前に、直しをコミットして push する変更）で、HEAD から「再レビューを待つ記録に残したコミット」へ変わる。この設計はその変更と両立し、どちらでも送る参照は `_push_refs` が決める。
+分け方の理由: 送る git ref の決め方（決定 7 の 3 つの条件）を `_push_refs` に分け、`_push_head` は送るだけにする。条件の判定は git の push を打たずに確かめられるので、単体テストで条件の組み合わせを縛れる。この設計では、`_push_head` は HEAD を送る。`_push_head` が送るコミットは、同じスプリントの別の詳細設計（#5392。承認の前の確認が記録の欠けで止まる前に、直しをコミットして push する変更）で、HEAD から「再レビューを待つ記録に残したコミット」へ変わる。この設計はその変更と両立し、どちらでも送る git ref は `_push_refs` が決める。
 
-送る参照を決める条件は、設計書の決定 7 の 3 つである。条件 2 は 2 つの値を見るので、2-1 と 2-2 に分ける。下の関数の仕様・分岐の表・単体テストは、この 4 つ（1・2-1・2-2・3）を参照する。
+送る git ref を決める条件は、設計書の決定 7 の 3 つである。条件 2 は 2 つの値を見るので、2-1 と 2-2 に分ける。下の関数の仕様・分岐の表・単体テストは、この 4 つ（1・2-1・2-2・3）を参照する。
 
 1. 確認が工程から起動され、工程の入力にスプリントブランチ（`branch`。文字列）と設計 PR の番号（`design_pr`。整数）がある
 2. 次の 2 つがどちらも当たる
@@ -412,8 +412,8 @@ argv に `--pr` が既にあるときに足さないのは、設定で起動を�
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_push_refs` | チェックアウト中のブランチを読めない | detached HEAD | `git.GitError` | 条件 2-2 が外れたとして 1 つの参照を返す | 無し | — |
-| `_push_head` | 拒まれる | どちらかの参照が先へ進んだ | git の終了コード | 今のまま `precondition` で止まる | 今のまま | 今のまま |
+| `_push_refs` | チェックアウト中のブランチを読めない | detached HEAD | `git.GitError` | 条件 2-2 が外れたとして 1 つの git ref を返す | 無し | — |
+| `_push_head` | 拒まれる | どちらかの git ref が先へ進んだ | git の終了コード | 今のまま `precondition` で止まる | 今のまま | 今のまま |
 
 ### 分岐の条件と結果
 

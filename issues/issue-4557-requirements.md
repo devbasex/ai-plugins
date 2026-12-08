@@ -1,4 +1,4 @@
-# 設計承認ゲート: 結果と承認資料が設計 PR を持ち、MVV 判定をその PR と head で照らす（#4557）
+# 設計承認ゲート: 結果と承認資料が設計 PR を持ち、MVV 判定をその PR と head で照合する（#4557）
 
 元の Issue: https://github.com/devbasex/ai-plugins/issues/4557
 
@@ -18,7 +18,7 @@
 
 報告の時点（NDF 11.0.39）の根本原因は、工程「設計」のどのステップも `design_pr` を出力に書かなかったことである。PR を作るステップは、PR の番号を出力（`outputs`）でなく結果の一覧（`items`）に返していた。そのため文脈に `design_pr` が無く、質問の PR が空になり、工程の出力の確かめが「文脈のキー design_pr が無い」で失敗した。
 
-この原因は、同じ事象を報告した #4455（ https://github.com/devbasex/ai-plugins/issues/4455 ）と #4495（ https://github.com/devbasex/ai-plugins/issues/4495 ）を直した PR #4595（ https://github.com/devbasex/ai-plugins/pull/4595 、2026-11-27 マージ、NDF 11.0.44 から）で取り除かれた。今は、工程が `design_pr` を出力に持ち、どのステップの出力にも無ければ、作業のステップの結果の一覧から補う。作業のステップとは、種類が `work` のステップ（工程の成果物を作るステップ。レビュー・記録・マージのステップは含まない）である。工程「設計」では、設計書を書いて PR を作るステップ `design` がこれに当たる。このステップの結果の一覧に PR が 1 つだけあれば、その PR の番号で補う（`plugins/ndf/src/ndf/progress/stages.py` の `step_outputs`）。補った PR は承認ゲートの回答の記録にも入る（`plugins/ndf/src/ndf/progress/gate/answering.py`）。2026-12-07 に、対応するテスト（`plugins/ndf/tests/progress/gate/test_gate_design_pr.py`）の 12 件が通ることを確かめた。
+この原因は、同じ現象を報告した #4455（ https://github.com/devbasex/ai-plugins/issues/4455 ）と #4495（ https://github.com/devbasex/ai-plugins/issues/4495 ）を直した PR #4595（ https://github.com/devbasex/ai-plugins/pull/4595 、2026-11-27 マージ、NDF 11.0.44 から）で取り除かれた。今は、工程が `design_pr` を出力に持ち、どのステップの出力にも無ければ、作業のステップの結果の一覧から補う。作業のステップとは、種類が `work` のステップ（工程の成果物を作るステップ。レビュー・記録・マージのステップは含まない）である。工程「設計」では、設計書を書いて PR を作るステップ `design` がこれに当たる。このステップの結果の一覧に PR が 1 つだけあれば、その PR の番号で補う（`plugins/ndf/src/ndf/progress/stages.py` の `step_outputs`）。補った PR は承認ゲートの回答の記録にも入る（`plugins/ndf/src/ndf/progress/gate/answering.py`）。2026-12-07 に、対応するテスト（`plugins/ndf/tests/progress/gate/test_gate_design_pr.py`）の 12 件が通ることを確かめた。
 
 この Issue で残る作業は、受け入れ条件が今のバージョンで満たされることを確かめることである。閉じる条件は、スプリントの PR の CI で、受け入れ条件を縛るテストが通ることである（下の「検証手段」）。
 
@@ -57,11 +57,11 @@ NDF 11.0.43 までは、承認ゲートの結果に PR が無いと、承認資�
 
 含む:
 - 設計承認ゲートの結果の PR の番号と URL
-- 承認資料の「MVV 判定」の欄が照らす PR と head
+- 承認資料の「MVV 判定」の欄が照合する PR と head
 - 今のバージョンで受け入れ条件が満たされているかの確かめ
 
 含まない:
-- リリース承認ゲートの PR の扱い（報告の事象は設計承認ゲートだけのため）
+- リリース承認ゲートの PR の扱い（報告された事例は設計承認ゲートだけのため）
 - 直す仕組みの作り直し（#4455・#4495 で直っており、確かめで満たされていれば変えないため）
 
 ## 受け入れ条件
@@ -101,7 +101,7 @@ NDF 11.0.43 までは、承認ゲートの結果に PR が無いと、承認資�
 | # | 条件 | 推した出所 | この要求での扱い |
 | --- | --- | --- | --- |
 | S1 | 原因は、設計の工程が `design_pr` を出力に書かないこと | Issue の本文「確かめたこと」（起票者が「推定で、直して確かめてはいない」と書いている） | 採る。#4455 で原因として確かめられ、PR #4595 で直された |
-| S2 | gh の標準エラーの案内は原因ではない | Issue の本文「確かめたこと」 | 採る。上の原因で事象を説明できる |
+| S2 | gh の標準エラーの案内は原因ではない | Issue の本文「確かめたこと」 | 採る。上の原因で現象を説明できる |
 
 ## この文書で使う語
 

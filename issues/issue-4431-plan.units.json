@@ -102,7 +102,7 @@
       "name": "cross-review の処理の記録",
       "tasks": ["T4"],
       "after": [
-        {"unit": "処理の記録の形と秘匿", "reason": "cross-review の直す担当の結果を、共有の部品の形の確かめと秘匿の口（Guard・check_items）で取り込む。同じ core/change_request.py に from_fixer を足す"},
+        {"unit": "処理の記録の形と秘匿", "reason": "cross-review の直す担当の結果を、共有の部品の形の確かめと秘匿のインターフェース（Guard・check_items）で取り込む。同じ core/change_request.py に from_fixer を足す"},
         {"unit": "再レビューが返せなかった理由", "issue": 4987, "reason": "同じ crossreview/cli.py の cmd_run に、結果の outputs の項目を足す"}
       ]
     },
