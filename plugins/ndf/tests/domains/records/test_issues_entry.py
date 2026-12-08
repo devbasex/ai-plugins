@@ -640,8 +640,8 @@ def test_a_rewrite_remade_after_the_rename_arrived_is_recorded_and_unsent(tmp_pa
     assert issues_entry.unsent_migration(git, root, shas["tip"]) is True
     remade = _TwoCommits(shas["base"], shas["tip"], shas["new"], rewrite_base=shas["tip"])
     assert checked == [remade] and saved == [remade]
-    # 送り先に無いコミットとその親を 1 回、名前の変更より後の書き換えとその親を 1 回で読む（照らす分を除き、起動は 5 回）
-    assert git.launches == ["cat-file", "rev-list", "rev-list", "rev-list", "log"]
+    # 送り先に無いコミットの先頭が書き換えなら、送り先に無いコミットとその親を読む 1 回のほかに起動しない（照らす分を除き 4 回）
+    assert git.launches == ["cat-file", "rev-list", "rev-list", "rev-list"]
     assert issues_entry.migration_commits(Git(root), root, shas["tip"], "HEAD") == ([shas["tip"], shas["new"]], [])
     # 作り直した書き換えが送り先に届いた後は、未送信は無い
     assert issues_entry.unsent_migration(Git(root), root, shas["new"]) is False
@@ -658,6 +658,26 @@ def test_a_rewrite_remade_and_pushed_outside_the_sync_is_found_on_the_destinatio
     assert issues_entry.unsent_migration(Git(root), root, shas["new"]) is False
     assert saved == checked == [_TwoCommits(shas["base"], shas["tip"], shas["new"], rewrite_base=shas["tip"])]
     assert issues_entry.migration_commits(Git(root), root, shas["new"], "HEAD") == ([shas["tip"], shas["new"]], [])
+
+
+def test_the_rewrite_is_taken_from_the_candidates_that_match_the_expected_rewrite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 送り先が書き換えるファイルを先に編集し、その上に参照の書き換えを載せ直して送った後も、期待する書き換えと一致した候補を採る
+    root, shas = _history(tmp_path, monkeypatch)
+    (root / "m.txt").write_text("書き換え\n", encoding="utf-8")
+    _git(root, "commit", "-qam", "載せ直した参照の書き換え")
+    rewrite = _git(root, "rev-parse", "HEAD")
+    saved = _kept_record(monkeypatch, _TwoCommits(shas["base"], shas["tip"], shas["old"]))
+    tried: list[str] = []
+
+    def verified(_git: Any, _root: Any, record: Any) -> Optional[str]:
+        tried.append(record.commit)
+        return None if record.commit == rewrite else "期待する書き換えと違う"
+
+    monkeypatch.setattr(issues_entry, "_verified", verified)
+
+    assert issues_entry.unsent_migration(Git(root), root, rewrite) is False
+    assert tried == [shas["new"], rewrite]  # 送り先の編集（new）を照らして外れても、続く候補を照らす
+    assert saved == [_TwoCommits(shas["base"], shas["tip"], rewrite, rewrite_base=shas["new"])]
 
 
 def test_an_empty_range_is_not_synced_until_the_rewrite_arrives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

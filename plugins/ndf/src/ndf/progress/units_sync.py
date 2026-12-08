@@ -583,11 +583,8 @@ def _both_forms_shelter(branch: str, pathspec: str) -> str:
 def _both_forms_push(s: _Sync) -> str:
     """`_both_forms` の、作ったコミットを送り先へ送る手順。
 
-    送り先・送信元の SHA とブランチの参照を fetch の直後に 1 回で読ませ、ブランチの参照が同期が確かめたスプリントブランチ
-    （`refs/heads/<sprint_branch>`。`destination_errors` が作業場所の今のブランチと照らした値）のときだけ進ませる。祖先の判定・
-    送るコミットの列挙・載せ直し・push には、その同じ組を使わせる（確かめた後に増えたコミットや、切り替えたブランチを扱わない）。
-    push は通常の同期と同じく、タグもサブモジュールも送らない。作ったコミットのほかにも送るコミットがあれば、人の承認を得てから
-    送らせる。送り先が先に進んでいれば、載せ直す手順（`_both_forms_rebase`）へ進ませる。"""
+    送り先・送信元の SHA とブランチの参照を fetch の直後に 1 回で読ませ、参照がスプリントブランチ（`destination_errors` が作業場所の
+    今のブランチと照らした値）のときだけ、その同じ組で確かめ・載せ直し・push をさせる。push はタグもサブモジュールも送らない。"""
     url, ref = shlex.quote(mask_urls(s.url)), shlex.quote(f"refs/heads/{s.branch}")
     return (
         f"送り先は、同期が確かめた {mask_urls(s.url)} の {s.branch} である。送る前に `git fetch {url} {ref}` を打つ。"
@@ -610,9 +607,9 @@ def _both_forms_rebase(s: _Sync) -> str:
 
     載せ直しは履歴の書き換え（共通原則 C4）なので、作ったコミットだけのときも、書き換えるコミットの一覧を人に示して承認を得てから
     進ませる。rebase は書き留めた送信元の SHA の上で detached HEAD にして行い、ブランチもほかの参照も動かさない（`--no-update-refs`）。
-    rebase が終わった直後に載せ直した先の SHA を書き留めさせ、その SHA で、ブランチが書き留めた送信元の SHA のままのときだけ
-    `git update-ref` で進めさせる（更新の値に `HEAD` を使うと、rebase の後に切り替えたブランチやコミットへ付け替えうる）。"""
-    branch_ref = f"refs/heads/{s.branch}"
+    載せ直したコミットは SHA が変わるので、`git range-diff` で元のコミットと対応づけ、差分がすべて同じときだけ、書き留めた載せ直した
+    先の SHA で `git update-ref` によりブランチを進めさせる（違えば人へ戻させる）。参照と名前はシェル用に引用する。"""
+    branch_ref, name = shlex.quote(f"refs/heads/{s.branch}"), shlex.quote(s.branch)
     return (
         "終了コードが 0 でなければ、送り先が先に進んでいる（送り先にだけあるコミットがある）。列挙したコミットを送り先の HEAD の上へ"
         "載せ直す必要がある。載せ直しは、列挙したコミットをすべて作り直して元の履歴から外す、履歴の書き換えである。作ったコミットだけが"
@@ -620,11 +617,14 @@ def _both_forms_rebase(s: _Sync) -> str:
         "承認を得たら、まず `git rebase --no-update-refs <送り先の SHA> <送信元の SHA>` を打つ。書き留めた送信元の SHA を detached HEAD で"
         "載せ直すので、ブランチもほかの参照も動かない（マージのコミットは作らない。衝突したら解いて `git rebase --continue` を打つ）。"
         "rebase が終わったら、すぐに `git rev-parse HEAD` を打ち、載せ直した先の SHA として書き留める。"
-        "`git log --oneline <送り先の SHA>..<載せ直した先の SHA>` を打ち、承認を得た一覧と同じコミットだけが出ることを確かめる。"
-        "違えば止める。同じなら "
-        f"`git update-ref {branch_ref} <載せ直した先の SHA> <送信元の SHA>` でブランチを進め、`git switch {shlex.quote(s.branch)}` で戻る。"
+        "載せ直したコミットは親が変わるので、SHA は承認した一覧と違ってよい。中身が同じかは "
+        "`git range-diff <送り先の SHA>..<送信元の SHA> <送り先の SHA>..<載せ直した先の SHA>` で確かめる。"
+        "この出力は元のコミットと載せ直したコミットを 1 行ずつ対応づける。すべての行が `=`（差分が同じ）なら進める。"
+        "`!`（差分が変わった。衝突を解いた結果など）か、片側にしか無いコミットの行（`<` か `>`）があれば、承認した内容から外れて"
+        "いるので、ブランチを更新せずに出力を人に示して判断を仰ぐ。すべて `=` なら "
+        f"`git update-ref {branch_ref} <載せ直した先の SHA> <送信元の SHA>` でブランチを進め、`git switch {name}` で戻る。"
         "`git update-ref` は、ブランチが書き留めた送信元の SHA のままのときだけ進める。失敗したら、一覧を確かめた後にブランチが進んで"
-        f"いるので、`git switch {shlex.quote(s.branch)}` で戻り、fetch からもう一度実行する。進めたら fetch からもう一度実行する。"
+        f"いるので、`git switch {name}` で戻り、fetch からもう一度実行する。進めたら fetch からもう一度実行する。"
     )
 
 

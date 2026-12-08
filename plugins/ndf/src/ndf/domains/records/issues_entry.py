@@ -425,47 +425,62 @@ def _remade_by_rebase(
     （範囲を読む 1 回で足り、手元にあるかの確かめを繰り返さない）。
 
     送り先に無いコミット（`span` の範囲）とその親は、1 回の `rev-list --parents` で読む。名前の変更のコミットが送り先に届いていれば、
-    参照の書き換えは送り先に無いコミットにも、同期の外で送った後の送り先の履歴にもありうる。そこで、名前の変更より後で、書き換えた
-    ファイルに触れた最初のコミットとその実際の親を 1 回の `git log` で読み、その親の上に作り直した参照の書き換えとして照らす
-    （`rewrite_base`）。届いていなければ、範囲の先頭の 1〜2 個をその実際の親と記録の移動の組で照らす。範囲が空でこれにも当たらなければ、
-    記録のコミットがすべて送り先にあるときだけ届いたとみなす（空の範囲だけでは、参照の書き換えが届いたとは言えない）。照らして通れば
-    記録をその値に書き換え（送った後も、手元の HEAD の履歴にある記録のコミットとして確かめられる）、そのうち送り先に無いものを返す。"""
+    作り直した参照の書き換えを `_rewrite_after_rename` で探す。届いていなければ、範囲の先頭の 1〜2 個をその実際の親と記録の移動の組で
+    照らす。範囲が空でどちらにも当たらなければ、記録のコミットがすべて送り先にあるときだけ届いたとみなす（空の範囲だけでは、参照の
+    書き換えが届いたとは言えない）。照らして通れば記録をその値に書き換え（送った後も、手元の HEAD の履歴にある記録のコミットとして
+    確かめられる）、そのうち送り先に無いものを返す。"""
     tip, head = span
     commits = _record_commits(record)
     rows = [line.split() for line in git.run("rev-list", "--reverse", "--parents", f"{tip}..{head}", "--").splitlines()]
     outside = [row[0] for row in rows]
     arrived = held[tip] if tip in held else held[head] - set(outside)
     if len(commits) == 2 and record.renamed in arrived:
-        found = _rewrite_after_rename(git, record, head)
-        if found is None:
+        moved = _rewrite_after_rename(git, root, record, head, rows)
+        if moved is None:
             return None
-        moved = dataclasses.replace(record, commit=found[0], rewrite_base=found[1])
-        outgoing = [found[0]] if found[0] in outside else []
-    elif not rows:
+        save_migrate_record(root, moved)
+        return [moved.commit] if moved.commit in outside else []
+    if not rows:
         return [] if arrived == frozenset(commits) else None
-    elif len(rows) < len(commits) or len(rows[0]) != 2:  # 親の無いコミットかマージのコミットは、移行のコミットではない
+    if len(rows) < len(commits) or len(rows[0]) != 2:  # 親の無いコミットかマージのコミットは、移行のコミットではない
         return None
-    else:
-        outgoing = outside[: len(commits)]
-        parent = rows[0][1]
-        renamed = parent if record.renamed == record.head else outgoing[0]  # 設定だけの移行は 1 つ目のコミットを持たない
-        moved = dataclasses.replace(record, head=parent, renamed=renamed, commit=outgoing[-1], rewrite_base="")
+    outgoing = outside[: len(commits)]
+    parent = rows[0][1]
+    renamed = parent if record.renamed == record.head else outgoing[0]  # 設定だけの移行は 1 つ目のコミットを持たない
+    moved = dataclasses.replace(record, head=parent, renamed=renamed, commit=outgoing[-1], rewrite_base="")
     if _verified(git, root, moved) is not None:
         return None
     save_migrate_record(root, moved)
     return outgoing
 
 
-def _rewrite_after_rename(git: Git, record: issues_decide.MigrateRecord, head: str) -> Optional[tuple[str, str]]:
-    """名前の変更のコミットより後で、参照の書き換えが変えたファイルに触れた最初のコミットと、その実際の親（親が 1 つのときだけ）。
-    無ければ None。`%P` はパスで絞っても実際の親を返す。git の起動は 1 回。"""
-    if not record.rewritten:
-        return None
-    out = git.run(
-        "log", "--no-show-signature", "--reverse", "--format=%H %P", f"{record.renamed}..{head}", "--", *sorted(record.rewritten)
-    ).splitlines()
-    first = out[0].split() if out else []
-    return (first[0], first[1]) if len(first) == 2 else None
+def _rewrite_after_rename(
+    git: Git, root: Path, record: issues_decide.MigrateRecord, head: str, rows: Sequence[Sequence[str]]
+) -> Optional[issues_decide.MigrateRecord]:
+    """名前の変更のコミットが送り先に届いた後で作り直された参照の書き換えを探し、その親の上の書き換えとして照らして通った記録を返す。
+    見つからなければ None。
+
+    まず送り先に無いコミットの先頭（`rows` の 1 つ目。同期の前に rebase しただけならこれが書き換え）を照らす。ここまでは送り先に無い
+    コミットの一覧のほかに git を起動しない。通らないとき（同期の外で書き換えを送った後や、送り先の編集が間に入ったとき）だけ、名前の
+    変更より後で書き換えたファイルに触れたコミットとその実際の親を 1 回の `git log` で読み（`%P` はパスで絞っても実際の親を返す）、
+    古い順に照らして、期待する書き換えと一致した最初のコミットを採る。この候補は送り先にあるコミットも含むので、送り先に無い
+    コミットの一覧（`tip..head`）からは求められず、別の起動が必要になる。"""
+
+    def candidates() -> Iterator[tuple[str, str]]:
+        if rows and len(rows[0]) == 2:
+            yield rows[0][0], rows[0][1]
+        if record.rewritten:
+            paths = sorted(record.rewritten)
+            out = git.run("log", "--no-show-signature", "--reverse", "--format=%H %P", f"{record.renamed}..{head}", "--", *paths)
+            yield from (
+                (c[0], c[1]) for c in (line.split() for line in out.splitlines()) if len(c) == 2 and (not rows or c[0] != rows[0][0])
+            )
+
+    for commit, parent in candidates():
+        moved = dataclasses.replace(record, commit=commit, rewrite_base=parent)
+        if _verified(git, root, moved) is None:
+            return moved
+    return None
 
 
 def migration_commits(git: Git, root: Path, tip: str, head: str) -> tuple[list[str], list[str]]:
