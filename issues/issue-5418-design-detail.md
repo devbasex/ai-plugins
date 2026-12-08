@@ -384,7 +384,9 @@ skills/           development-workflow/references/redmine.md*
 | `answer` | 質問が無い・語が `choices` に無い | 引数 | 事象の照合 | 記録しない | `invalid` | 打ち直せる |
 | `answer` | 提示の識別値か資料の SHA-256 が違う・省いた | 古い提示 | 同上 | 記録しない | `refused` | 新しい提示の値で打つ |
 | `answer` | `--by` が人でない | AI の回答 | 今の `_trail_by` と同じ区分 | 記録しない | `refused` | 人の回答を `--by human` で打つ |
-| `answer` | `partial` の `--select` が空・提示に無い番号・重なり、ほかの語に `--select` | 引数 | `payload` との照合 | 記録しない | `invalid`。提示した番号を示す | 打ち直せる |
+| `answer` | `partial` の選択が空・提示の範囲外・重複している | 引数 | `payload` との照合 | 記録しない | `invalid`。提示した番号を示す | 打ち直せる |
+| `answer` | `blocking`・`merge` の `filed` の指定が無い・2 つ以上・`resolve` を通らない | 引数 | `tracker_decide.resolve` | 記録しない | `invalid`。`redmine#<番号>` の形を示す | 正しい指定で打ち直せる |
+| `answer` | `partial` と、`blocking`・`merge` の `filed` 以外の回答に `--select` がある | 引数 | 回答の語との照合 | 記録しない | `invalid` | `--select` を外して打ち直せる |
 | `answer` | 提示のファイルを消せない | ファイル | 片付け | 回答は記録したまま続ける | `ok` と `warnings` | 次の片付けで消す |
 | `answered` | 人の回答が無い | 未回答・`rejected` 以外の語の欠け | 事象 | `None` | 呼び出し元が止まる | — |
 | `machine_for_branch` | 0 件か 2 件以上 | 実行が無い・重なる | 検索 | 止める | `precondition`。`--machine` を示す | 引数を足して打つ |
