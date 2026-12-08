@@ -545,6 +545,13 @@ def check_unsettled(records: PlainRecords, chosen: Optional[PlainCheck]) -> bool
     return any(chosen is None or u.comment_id < chosen.comment_id for u in records.unconfirmed_checks)
 
 
+def later_unsettled(records: PlainRecords, chosen: PlainCheck) -> bool:
+    """`chosen` より後に書かれた、編集の有無が分からない突き合わせの記録があるか。返す値（`chosen` の値）は変えないが、後の記録に頼る
+    知らせ（`later_confirmed` の違いと `attributed_check` の主体の確認）は、その記録を数えていないので欠けているかもしれない。
+    真なら呼び手は `later_unconfirmed: true` を添える。"""
+    return any(u.comment_id > chosen.comment_id for u in records.unconfirmed_checks)
+
+
 def send_unsettled(records: PlainRecords, merged_at: Optional[str]) -> bool:
     """編集の有無が分からない送信の記録のうち、経路の証拠になりうる（マージより後と確かめられない）ものがあるか。`pick_send` と同じく、
     マージと同じ秒・時刻を読めない記録も含める。マージより後の記録だけなら偽（送信の記録が無いときと同じに扱う）。"""

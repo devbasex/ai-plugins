@@ -123,6 +123,21 @@ def test_4990_an_unconfirmed_check_record_holds_back_only_when_it_can_change_the
     assert not ci_queue_merged.check_unsettled(_read(_checked(3)), None)
 
 
+def test_4990_an_unconfirmed_later_record_keeps_the_value_and_flags_the_later_notices() -> None:
+    """最初の記録より後の未確認の記録は、返す値を変えない。ただし、後の記録に頼る知らせ（取り消しの確認・主体の確認）が欠けうることを示す。"""
+    first = _checked(2, {"approval_revoked": "unknown"}, attributed=False)
+    later = _checked(3, {"approval_revoked": True})
+    records = _read(first, later, edited={2: False})
+    chosen = ci_queue_merged.pick_check(records, _BINDING, merge_hub.MERGE_SHA)
+    assert (chosen.comment_id, chosen.outputs) == (2, {"approval_revoked": "unknown"})
+    assert not ci_queue_merged.check_unsettled(records, chosen)
+    assert ci_queue_merged.later_unsettled(records, chosen)
+    assert ci_queue_merged.later_confirmed(records, _BINDING, merge_hub.MERGE_SHA, chosen) == {}
+    assert not ci_queue_merged.attributed_check(records, _BINDING, merge_hub.MERGE_SHA)
+    confirmed = _read(first, later)
+    assert not ci_queue_merged.later_unsettled(confirmed, ci_queue_merged.pick_check(confirmed, _BINDING, merge_hub.MERGE_SHA))
+
+
 @pytest.mark.parametrize(
     ("created_at", "merged_at", "unsettled"),
     [
