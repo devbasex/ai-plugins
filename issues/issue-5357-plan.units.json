@@ -318,15 +318,15 @@
       "after": [
         {
           "unit": "退行テスト",
-          "reason": "検査の入口を変える前に、当たらない設計書と設計文書でない名前の退行テストを置き、同じテストファイル test_design_check.py を触る"
+          "reason": "検査のエントリポイントを変える前に、当たらない設計書と設計文書でない名前の退行テストを置き、同じテストファイル test_design_check.py を触る"
         },
         {
           "unit": "正本と照合",
-          "reason": "検査の入口が boundary_match の照合と .ndf/design.json の設定を読む"
+          "reason": "検査のエントリポイントが boundary_match の照合と .ndf/design.json の設定を読む"
         },
         {
           "unit": "セクションと欄の判定",
-          "reason": "検査の入口が design_boundary_rules の判定と design_results の触るファイルの読み方を呼ぶ"
+          "reason": "検査のエントリポイントが design_boundary_rules の判定と design_results の触るファイルの読み方を呼ぶ"
         }
       ]
     },

@@ -10,7 +10,7 @@
 
 - 設計書（535 行）と詳細設計書（866 行）のうち、信頼の境界（未承認のコード・Git の hook・トークン）に触れた行は 3 行だけだった。設計レビューで直した点は、ほとんどが文の通じにくさと時制だった
 - 危険な抜けは実装に入ってから見つかった。ユニットの PR の 1 本（ https://github.com/devbasex/ai-plugins/pull/5177 ）のレビューは 8 ラウンドに及び、マージした未承認の PR の hook が承認の前に動く不具合（ https://github.com/devbasex/ai-plugins/issues/5187 ）もそこで起票された
-- 塞ぎ方は、hook → fsmonitor → 外部フィルター → シンボリック参照 → Git 2.41 未満、と危険な機能を 1 つずつ数え上げる形になった。この形では、レビューのたびに次の抜けが出た
+- 塞ぎ方は、hook → fsmonitor → 外部フィルター → symbolic ref → Git 2.41 未満、と危険な機能を 1 つずつ数え上げる形になった。この形では、レビューのたびに次の抜けが出た
 - スプリントの PR のレビュー（ラウンド 1〜4）でも設計の抜けが見つかり、12-07 に設計書へ書き戻した
 
 利用者はこれを見て、2026-12-07 に「こういう変更の開発を速くするには、どういう流れにすればよいか。プレリファクタリングか、設計の見直しか、後で抜けが見つかったときの戻り方か」と問うた（原文は末尾の「リクエスト（原文）」）。
@@ -34,10 +34,10 @@
 | conductor | 1 つのスプリントの工程（設計・実装・レビュー・承認の待ち）を進める AI のセッション |
 | オーガナイザー | 複数のスプリントを並行に進めるときに、それぞれの conductor を束ねて調整する AI のセッション |
 | 相手役・判定役・修正担当 | cross-review（複数の AI で PR をレビューする NDF の工程）の役。相手役は指摘を出すレビュー担当の AI（codex・kiro）、判定役は相手役の指摘が妥当かを確かめ、退けることもある AI、修正担当は指摘を直す AI である |
-| 保護の種類（`protect`） | 指摘に付く印で、秘密・認証認可・利用者のデータ・戻せない操作・人の安全のどれに関わるかを示す。相手役と判定役が付ける。種類の一覧と付け方の正本は、cross-review の指摘の基準（[review-criteria.json](../plugins/ndf/contracts/data/review-criteria.json) の `kinds.protect` と `protect`）にある |
+| 保護の種類（`protect`） | 指摘に付くマーカーで、秘密・認証認可・利用者のデータ・戻せない操作・人の安全のどれに関わるかを示す。相手役と判定役が付ける。種類の一覧と付け方の正本は、cross-review の指摘の基準（[review-criteria.json](../plugins/ndf/contracts/data/review-criteria.json) の `kinds.protect` と `protect`）にある |
 | C・P の番号・レッドライン | 「必ず人の承認が要る操作」の表の番号。C は NDF の共通原則（[ndf-common-principles.md](../plugins/ndf/contracts/data/ndf-common-principles.md)）の表、P はプロジェクト MVV の表にある。これらの操作をレッドラインと呼ぶ。この設計で照合する番号は、NDF の共通原則と承認済みのプロジェクト MVV にある「必ず人の承認が要る操作」の表で確認する |
 | プロジェクト MVV・Value <番号> | プロジェクトの Mission・Vision・Value を書いた方針の文書（このリポジトリでは `.ndf/mvv.md`）。Value <番号> はその中の Value の項目を指す |
-| MVV 判定 | 承認ゲートの前に、AI が変更をプロジェクト MVV と照らす判定。利用者への承認依頼を省く条件は [pace.md](../plugins/ndf/skills/development-workflow/references/pace.md) の「MVV 判定」 にある。この変更が足すレビューの保留の扱いは、設計書（[issue-5357-design.md](./issue-5357-design.md)）の決定 8 にある |
+| MVV 判定 | 承認ゲートの前に、AI が変更をプロジェクト MVV と照合する判定。利用者への承認依頼を省く条件は [pace.md](../plugins/ndf/skills/development-workflow/references/pace.md) の「MVV 判定」 にある。この変更が足すレビューの保留の扱いは、設計書（[issue-5357-design.md](./issue-5357-design.md)）の決定 8 にある |
 | 設計の不足（`design_gap`） | #5304 が足す、指摘の見送りの区分。修正担当が、承認済みの設計どおりでは直せない指摘を、コードを変えずに返すときに使う |
 | まとめたリリース | 複数のスプリントを 1 回のリリースの承認でまとめて出す仕組み |
 | 耐久ワークフロー | 中断しても止まった所から再開できるように、工程の進み方を記録しながら動かすワークフロー |
