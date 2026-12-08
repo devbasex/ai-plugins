@@ -348,7 +348,7 @@ def read_digest(wd: worker_paths.WorkDir, name: str) -> Optional[tuple[str, os.s
         st = os.fstat(f.fileno())
         if not stat.S_ISREG(st.st_mode):
             return None
-        return issues_files.body_sha256(f.read()), st
+        return issues_files.content_sha256(f.read()), st
 
 
 # --- 完全な削除の手元の記録と、利用者への報告 ----------------------------------------------------------------

@@ -14,7 +14,7 @@ import stat
 from pathlib import Path, PurePosixPath
 from typing import Literal, Optional, Union
 
-from ndf.domains.records.issues_files import body_sha256
+from ndf.domains.records.issues_files import content_sha256
 from ndf.domains.records.issues_files import open_parent as _open_parent
 from ndf.domains.records.issues_migrate_record import ASIDE_INFIX, Aside, MigrateError, load_asides, save_asides
 
@@ -50,7 +50,7 @@ def replace_verified(root: Path, rel: str, expected_sha256: Optional[str], body:
         seen = _checked_leaf(parent, target.name)
         if seen is False or (seen is None) != (expected_sha256 is None):
             return False
-        if seen is not None and body_sha256(seen[1]) != expected_sha256:
+        if seen is not None and content_sha256(seen[1]) != expected_sha256:
             return False
         return _write_over(target, seen, body)
     finally:
@@ -111,7 +111,7 @@ def _swap_if_unchanged(target: _Replacing, seen: tuple[os.stat_result, bytes], t
     - 戻す先に利用者のファイルがある、または置いた後に退避したファイルへ書き込まれた: 両方を残し、`MigrateError` で止まる"""
     aside, fd = _own_temp(target.parent, target.name, 0o600)
     os.close(fd)
-    row: Aside = (target.rel, aside, body_sha256(seen[1]))
+    row: Aside = (target.rel, aside, content_sha256(seen[1]))
     save_asides(target.root, [*load_asides(target.root), row])  # 退避する前に書き、止まっても次の実行が元へ戻せるようにする
     keep = False
     try:
@@ -212,7 +212,7 @@ def _recover_aside(root: Path, row: Aside) -> None:
                 "precondition", f"退避先 {target.path_of(aside)} が通常のファイルでない。確かめて片付けてからもう一度実行する"
             )
         occupied = _entry_exists(parent, target.name)
-        if occupied and body_sha256(got[1]) == sha:
+        if occupied and content_sha256(got[1]) == sha:
             _drop(parent, aside)  # 照らした元の中身のまま。元のパスにはそれより新しいファイルがある
             return
         if occupied or not _link_if_absent(parent, aside, target.name):

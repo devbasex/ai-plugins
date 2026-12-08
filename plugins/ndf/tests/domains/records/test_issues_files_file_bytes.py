@@ -83,7 +83,7 @@ def test_parent_that_is_a_file_is_none(root: Path) -> None:
 
 
 # 今は `os.fdopen` がディレクトリで `IsADirectoryError` を上げ、末尾の記述子も閉じない（docstring の「None」と違う既存の不具合）。
-# I-012 は親を開く処理の共有だけなので変えない。直したらこの印を外す。
+# I-012 は親を開く処理の共有だけなので変えない。直したらこの xfail のマークを外す。
 _DIR_LEAF_RAISES = pytest.mark.xfail(
     strict=True, raises=IsADirectoryError, reason="ディレクトリの末尾は None でなく IsADirectoryError（既存の不具合）"
 )
