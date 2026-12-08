@@ -16,7 +16,7 @@
 
 | 経路 | 選ぶ条件 | 承認と設定のバージョンを照らすもの | `outputs.queue_check` |
 | --- | --- | --- | --- |
-| キューの検査で照らす経路 | 下の 3 つの条件がそろう | キューの検査（マージの直前）と NDF の読み直し | `checked` |
+| キューの検査で照らす経路 | 下の 3 つの条件がそろう | キューの検査（マージの直前）と NDF の読み直し | 載らない |
 | NDF だけで照らす経路 | 3 つの条件のどれかが欠ける | NDF。入れる前・入れた後・キューを出るまでの読み直しと、マージ後の照合 | `self` |
 
 3 つの条件は、`core/merge_method.py` の `queue_checkable` が判定する。
@@ -122,7 +122,7 @@ graph TD
 | 場合 | 結果 |
 | --- | --- |
 | 3 つの条件のどれかが欠ける | NDF だけで照らす経路でキューへ入れる。`outputs.queue_check` は `self` |
-| 3 つの条件がそろう | キューの検査で照らす経路。`outputs.queue_check` は `checked` |
+| 3 つの条件がそろう | キューの検査で照らす経路。`outputs.queue_check` は載らない |
 | 規則を読めない・merge queue が無い | `refused` |
 | `direct`・規則のある `strict` | キューを使わない通常のマージで送る（[ndf-release-approval-plain-merge.md](ndf-release-approval-plain-merge.md)） |
 | `--approved-config` だけを受け、`--presentation` か `--approval` が無い | `refused`。停止理由に足りない引数を示す |
@@ -339,7 +339,7 @@ B1・B4・B5・B6 は、組織のルールセットが当たるすべてのリ�
 | `ci_budget` | 工程のパラメータ表（`--budget` で上書き） | キューの待ちの通算の秒 |
 | 変更前の JSON と会話の回答の原文 | `.ndf/var/queue-setup/` の下（追跡しない） | 手で戻すときの元と、回答の全文 |
 
-`ndf ci merge` の結果に足したキーは `outputs.queue_check`（`self`・`checked`）、`outputs.config_drift`（`drift`・`unknown`）、`outputs.approval_revoked`、`outputs.entry_unbound` である。既存の引数と返りのキーは消していない。`queue-setup` の引数の仕様記述は `plugins/ndf/contracts/schemas/io/ci.args.schema.json` にある。
+`ndf ci merge` の結果に足したキーは `outputs.queue_check`（`self`）、`outputs.config_drift`（`drift`・`unknown`）、`outputs.approval_revoked`、`outputs.entry_unbound` である。`outputs.queue_check` は NDF だけで照らす経路の結果にだけ載り、キューの検査で照らす経路の結果には載らない。結果のスキーマ（`plugins/ndf/contracts/schemas/result.schema.json`）の列挙には `checked` もあるが、今の実装は返さない。結果を読む側は `checked` を必須にしない。既存の引数と返りのキーは消していない。`queue-setup` の引数の仕様記述は `plugins/ndf/contracts/schemas/io/ci.args.schema.json` にある。
 
 PR のコメントの記録は次のとおりである。
 
