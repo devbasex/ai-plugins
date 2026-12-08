@@ -355,8 +355,16 @@ skills/           development-workflow/references/redmine.md*
   - 事後条件: 事象 `ticket_asked`（`id`・`purpose`・`choices`・`presentation`・`material_sha256`・`payload`）が 1 件ある。資料は 0600
   - 副作用: 事象の追記、資料のファイル。レーンの中ならレーンのリクエストも出す
 - `answer`
-  - 事後条件: 事象 `ticket_answered`（`id`・`result`・`select`・`by`・`key`）が 1 件ある。公開の質問は台帳にも記録する
-  - 副作用: 事象の追記、台帳の書き込み
+  - 事後条件: 事象 `ticket_answered`（`id`・`result`・`select`・`by`・`key`）が 1 件ある。公開の質問は台帳にも記録する。公開の質問では、提示で書いた各バージョンの全文と差分のファイルが残っていない
+  - 副作用: 事象の追記、台帳の書き込み、提示のファイルの削除
+- `--select` の検証: 回答を記録する前に、語ごとに次のとおり確かめる。当たらなければ何も記録せずに `invalid` で止まる
+  - `partial`: 1 つ以上の値が要る。どの値も 10 進の整数で、`ticket_asked` の `payload` に提示した番号の集合に含まれ、重ならない
+  - `filed`（`blocking`・`merge`）: 値は 1 つで、`tracker_decide.resolve` を通る指定
+  - ほかの語: `--select` を受けない
+- `done` が消してよい組: `payload` には、提示した番号ごとに提示のハッシュ（「完了の判定」）を組で残す。`done` が削除の候補にするのは、この組のうち `reflected` なら全部、`partial` なら記録した `select` の番号の組だけである。組に無い番号は、引数や記録の状態によらず候補にしない
+- 提示のファイルの片付け: 公開の質問では、回答（`approved`・`rejected` のどちらも）の事象と台帳を書いた後に、台帳の提示の記録にある全文と差分のファイル（`text_file`・`diff_file`）を消す。設計書の「有効期間」の「回答を記録した時点で消す」に当たる。消した後にファイルが要る処理は無い。承認の後の `publish` は範囲を求め直し、提示の記録の SHA-256 で照合する
+  - 片付けの前に中断しても、同じ `--key` で打ち直せば、事象を書かずに `ok` を返す前に片付けを行う。既に無いファイルは飛ばす
+  - 消せないファイルがあれば、回答の記録は取り消さず、結果の `warnings` にパスを載せる
 
 契約の表に足すのは次の 3 つである。
 
@@ -372,6 +380,8 @@ skills/           development-workflow/references/redmine.md*
 | `answer` | 質問が無い・語が `choices` に無い | 引数 | 事象の照合 | 記録しない | `invalid` | 打ち直せる |
 | `answer` | 提示の識別値か資料の SHA-256 が違う・省いた | 古い提示 | 同上 | 記録しない | `refused` | 新しい提示の値で打つ |
 | `answer` | `--by` が人でない | AI の回答 | 今の `_trail_by` と同じ区分 | 記録しない | `refused` | 人の回答を `--by human` で打つ |
+| `answer` | `partial` の `--select` が空・提示に無い番号・重なり、ほかの語に `--select` | 引数 | `payload` との照合 | 記録しない | `invalid`。提示した番号を示す | 打ち直せる |
+| `answer` | 提示のファイルを消せない | ファイル | 片付け | 回答は記録したまま続ける | `ok` と `warnings` | 次の片付けで消す |
 | `answered` | 人の回答が無い | 未回答・`rejected` 以外の語の欠け | 事象 | `None` | 呼び出し元が止まる | — |
 | `machine_for_branch` | 0 件か 2 件以上 | 実行が無い・重なる | 検索 | 止める | `precondition`。`--machine` を示す | 引数を足して打つ |
 
@@ -395,7 +405,7 @@ skills/           development-workflow/references/redmine.md*
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `answer` | 3 つの経路の回答が同じ事象になる | 同じ `--key` の打ち直し | 提示の値の違い・`conductor`・`--require-presented` の欠け |
+| `answer` | 3 つの経路の回答が同じ事象になる。公開の質問の回答の後に全文と差分のファイルが無い（承認・却下とも） | 同じ `--key` の打ち直しが、残った提示のファイルを片付ける | 提示の値の違い・`conductor`・`--require-presented` の欠け・`partial` の空の選択と提示に無い番号 |
 | `open_question` | `routes` と `metrics.gate.answer` | レーンの中 | 資料を書けない |
 | `machine_for_branch` | 単位のブランチから親の実行 | — | 0 件・2 件 |
 
