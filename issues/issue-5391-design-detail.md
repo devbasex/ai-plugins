@@ -34,7 +34,7 @@ progress/
 │   ├── lock_decide.py         *  ロックの判定（純粋）
 │   ├── compare.py             *  再開の比較と承認対象（純粋）
 │   ├── record.py              *  登録の控えと PC の識別値
-│   ├── refs.py                *  git の参照の読み書き
+│   ├── refs.py                *  git ref の読み書き
 │   ├── lock.py                *  ロックの取得と解放
 │   ├── export.py              *  書き出し
 │   └── guard.py               *  マージと CD の直前のロックの確認
@@ -82,7 +82,7 @@ ci_cli.py / ci_queue.py
 | `progress/registry/lock_decide.py` | 新設 | ロックの状態を判定する | 無し | `Lock` | `parse`・`judge`・`acquirable`（新設） |
 | `progress/registry/compare.py` | 新設 | 手元と登録を比べる | `model` | `Relation` | `branch`・`relation`・`approval_digest`・`unverified`（新設） |
 | `progress/registry/record.py` | 新設 | 控えと PC の識別値を持つ | `core/plan/files`・`identity` | `Record` | `load`・`save`・`pc_id`・`checks_lock`（新設） |
-| `progress/registry/refs.py` | 新設 | 参照を読み、コミットして送る | `adapters/git`・`scan` | `RegistryRefs`・`Unreadable` | `push_target`・`heads`・`files`・`read_paths`・`commit`・`push`・`names`（新設） |
+| `progress/registry/refs.py` | 新設 | git ref を読み、コミットして送る | `adapters/git`・`scan` | `RegistryRefs`・`Unreadable` | `push_target`・`heads`・`files`・`read_paths`・`commit`・`push`・`names`（新設） |
 | `progress/registry/lock.py` | 新設 | ロックを取り、手放す | `refs`・`lock_decide` | モジュール | `lock_commit`・`acquire`・`release`（新設） |
 | `progress/registry/export.py` | 新設 | 内容を組んで送る | `store_transfer`・`portable`・`scan`・`refs`・`lock`・`record` | `Context`・`Content`・`Outcome` | `due`・`build`・`run_once`・`final`・`detach`（新設） |
 | `progress/registry/guard.py` | 新設 | 送る直前にロックを確かめる | `lock_decide`・`record`・`adapters/github`・`plan` | モジュール | `attach`・`check`（新設） |
@@ -156,7 +156,7 @@ ci_cli.py / ci_queue.py
 | --- | --- | --- | --- | --- |
 | `name_errors` | `progress/registry/names.py` | 新設 | `name_errors(name: str, login: Optional[str], taken: bool) -> list[str]` | 合わない理由と正しい形の例を返す（空なら合格） |
 
-形は `<login の小文字>-<YYYYMMDD>-<主題>` である。login は `-` を含みうるので、区切り直さず login の頭の一致で見る。主題は英小文字・数字・`-`・`.` で、全体が git の参照名として使えることも見る。
+形は `<login の小文字>-<YYYYMMDD>-<主題>` である。login は `-` を含みうるので、区切り直さず login の頭の一致で見る。主題は英小文字・数字・`-`・`.` で、全体が git ref の名前として使えることも見る。
 
 ### 異常系の処理
 
@@ -247,12 +247,12 @@ clone の無いリポジトリのハッシュを持つステートマシンは�
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `redact_text` | `progress/registry/scan.py` | 新設 | `redact_text(text: str) -> tuple[str, list[str]]` | 秘密の形・メールアドレス・絶対パスを `{withheld:<種類>}` にし、種類を返す |
-| `blocked_names` | `progress/registry/scan.py` | 新設 | `blocked_names(strings: Iterable[str]) -> list[str]` | 参照名・パス・メッセージのうち検査に通らない種類を返す |
+| `blocked_names` | `progress/registry/scan.py` | 新設 | `blocked_names(strings: Iterable[str]) -> list[str]` | git ref の名前・パス・メッセージのうち検査に通らない種類を返す |
 | `inspect` | `progress/registry/scan.py` | 新設 | `inspect(content: Content, policy: Policy) -> Inspected` | 除くレーンを外し、承認の無い区分を伏せ、値を置き換え、残りを探し直す |
 
 `Policy` は、公開のリポジトリか（公開か確かめられないときも真）・`publish`・`cross_repo`・レーンのリポジトリの公開の範囲を持つ。公開の範囲は、呼び手（`export.build`）が `GET /repos/{repo}` の `visibility` で読む。
 
-公開の範囲の照会は、記録の参照へ内容を送る周回にだけ行う。ロックだけを更新する周回と何も送らない周回では照会しない。ロックの中身（`lock.json`）は公開の範囲で変わらず、新しい内容を送らない周回では、照会しても送る値が変わらないためである。判定の順序は次のとおりである。
+公開の範囲の照会は、記録の git ref へ内容を送る周回にだけ行う。ロックだけを更新する周回と何も送らない周回では照会しない。ロックの中身（`lock.json`）は公開の範囲で変わらず、新しい内容を送らない周回では、照会しても送る値が変わらないためである。判定の順序は次のとおりである。
 
 1. 登録の控えに残した前回の公開の範囲で内容を組み、内容の識別値を求める
 2. 識別値が前回受け付けられた値と同じなら、照会せずにロックだけの更新か何もしないへ進む
@@ -283,8 +283,8 @@ clone の無いリポジトリのハッシュを持つステートマシンは�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `redact_text` | 3 種類を伏せる | 複数行の鍵・`{main}`（持ち運べる形への変換がメインディレクトリまでの部分を置き換えたマーカー）で始まる値は伏せない | 伏せた後の文に元の値が無い |
-| `blocked_names` | 通る名前は空 | 主題にメールアドレスの形 | トークンの形を含む参照名 |
-| `inspect` | 非公開は全区分を送る | 表に無いキー・除くレーンが 1 本で自由記述を全部伏せる・`names` だけを承認したレーンを含めると、計画の全体の引継ぎ文書とほかのレーンの文書の自由記述も伏せる | `names` 未承認・参照が残る |
+| `blocked_names` | 通る名前は空 | 主題にメールアドレスの形 | トークンの形を含む git ref の名前 |
+| `inspect` | 非公開は全区分を送る | 表に無いキー・除くレーンが 1 本で自由記述を全部伏せる・`names` だけを承認したレーンを含めると、計画の全体の引継ぎ文書とほかのレーンの文書の自由記述も伏せる | `names` 未承認・git ref が残る |
 
 ## 登録の読み書き
 
@@ -301,7 +301,7 @@ clone の無いリポジトリのハッシュを持つステートマシンは�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `RegistryRefs.heads` | `progress/registry/refs.py` | 新設 | `heads(plan: str) -> tuple[Optional[str], Optional[str]]` | 記録とロックの参照の最新を読む |
+| `RegistryRefs.heads` | `progress/registry/refs.py` | 新設 | `heads(plan: str) -> tuple[Optional[str], Optional[str]]` | 記録とロックの git ref の最新を読む |
 | `RegistryRefs.files` | 同上 | 新設 | `files(commit: str) -> dict[str, tuple[str, bytes]]` | 取得して、パス → モードと中身を返す |
 | `RegistryRefs.commit` | 同上 | 新設 | `commit(files, parent: Optional[str], message: str) -> str` | 公開用の値でコミットし、読み直して確かめる |
 | `push_target` | 同上 | 新設 | `push_target(git: Git, repo: str) -> tuple[Optional[str], list[str]]` | `git_remote.push_url` を呼び、確かめの途中の `GitError` も理由の付いた不一致（None, 理由）に変える。理由はリモートの名前・直す設定のキー・決まった文だけで作り、設定の値（URL）と例外の原文を入れない。登録の push と一時停止の作業ブランチの push の両方が使う唯一の確かめ |
@@ -311,10 +311,10 @@ clone の無いリポジトリのハッシュを持つステートマシンは�
 
 - `push`
   - 事前条件: コミットは `commit` で作ったもの
-  - 事後条件: 受け付けは、送ったすべての参照に成功が返ったときだけ
+  - 事後条件: 受け付けは、送ったすべての git ref に成功が返ったときだけ
   - 副作用: リモートへの push
 
-git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジトリで確かめた。参照が無い `ls-remote` は終了コード 0 で出力が空、接続できないと 128 である。`push --porcelain --atomic` は片方が fast-forward でないと終了コード 1 で両方に `[rejected]` を返す。
+git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジトリで確かめた。git ref が無い `ls-remote` は終了コード 0 で出力が空、接続できないと 128 である。`push --porcelain --atomic` は片方が fast-forward でないと終了コード 1 で両方に `[rejected]` を返す。
 
 ### 異常系の処理
 
@@ -322,21 +322,21 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | --- | --- | --- | --- | --- | --- | --- |
 | `heads`・`files`・`names`・`read_paths` | 読めない | 通信・認証 | 終了コード | `Unreadable` を送出（「無い」にしない） | 呼び手による（`work_stopped` か `registry_failed`） | 打ち直せる |
 | `commit` | 値が合わない | 利用者の Git の設定が混ざった | 読み直し | 送らない | `registry_failed` | 作ったオブジェクトは参照されない |
-| `push` | 拒否・応答なし | fast-forward でない・通信 | `--porcelain` の行 | 呼び手が参照を読み直す | 呼び手による | 打ち直せる |
+| `push` | 拒否・応答なし | fast-forward でない・通信 | `--porcelain` の行 | 呼び手が git ref を読み直す | 呼び手による | 打ち直せる |
 | `push`・`push_target` | 送り先が計画の保存先でないか、確かめられない | `pushurl`・`insteadOf`・`pushInsteadOf`・push の URL が複数・リモートが無く `git remote get-url` が `GitError` | 送る前の `push_target`（例外もここで不一致に変える） | 何も送らない（読み直さない） | `registry_failed`（`push_target_mismatch`） | 設定を直して打ち直せる |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `heads`・`files`・`names`・`read_paths`・`commit`・`push` | `adapters/git.Git`（`run`・`run_bytes`・`attempt`・`fetch`・`remote`、`env`）、`git_isolated.isolated_env` | `grep -n 'def ' adapters/git*.py` | `Git` を使い、author・committer は `env` で渡す。ブランチの外の参照を組んで送る操作は無いので新設 |
+| `heads`・`files`・`names`・`read_paths`・`commit`・`push` | `adapters/git.Git`（`run`・`run_bytes`・`attempt`・`fetch`・`remote`、`env`）、`git_isolated.isolated_env` | `grep -n 'def ' adapters/git*.py` | `Git` を使い、author・committer は `env` で渡す。ブランチの外の git ref を組んで送る操作は無いので新設 |
 | `push` の送り先の確かめ | `adapters/git_remote.push_url`（`release_ports.delete_branch` が使う） | `adapters/git_remote.py` と `progress/plan/release_ports.py` を読んだ | `push_target` で包んで使う。一時停止の作業ブランチの push（`suspend.step`）も、レーンのリポジトリを対象に `push_target` で確かめ、登録の push と同じ `--no-follow-tags --recurse-submodules=no` で送る（`units_sync` の push と同じ形）。サブモジュールは `suspend.submodule_gaps` が push の前に確かめる |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `heads`・`names` | 2 つの最新を返す | 参照が無い | 接続できないと `Unreadable` |
+| `heads`・`names` | 2 つの最新を返す | git ref が無い | 接続できないと `Unreadable` |
 | `files` | 作った内容と一致 | シンボリックリンクのモードを返す | 無いコミット |
 | `commit` | 利用者の設定のメールアドレスと署名が入らない | 親の無いコミット | 検証に合わないと失敗 |
 | `push` | bare リポジトリで 2 つが進む。手元のタグとサブモジュールのコミットが送られない（`push.followTags`・`push.recurseSubmodules=on-demand` を設定しても） | 同じ名前の新規作成は拒否 | 片方が古いと両方拒否 |
@@ -396,7 +396,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
   - push を断られたか応答が無いときに読み直した値は、受け付けの判定と `lock_lost` の判定にだけ使う。読み直した別の PC のコミットを親にして送り直さない
 - `acquire`・`release`・`pc_id`・`save`
   - 事後条件: `acquire`・`release` は push の受け付けを確かめた結果だけを成功にする
-  - 副作用: リモートの参照か、状態の保存先と控えのファイル
+  - 副作用: リモートの git ref か、状態の保存先と控えのファイル
 
 詳細設計で決めたことは次のとおりである。
 
@@ -437,7 +437,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 2 台の PC の取得と書き出し | 2 つの参照 | fast-forward と `--atomic` | 拒否されたら読み直して自分のコミットかを見る |
+| 2 台の PC の取得と書き出し | 2 つの git ref | fast-forward と `--atomic` | 拒否されたら読み直して自分のコミットかを見る |
 | 耐久ワークフローと CLI の控えの更新 | `registry.json` | `store.run_lock`（計画の ID）の中で読んで書く | 置き換え書きで、落ちても前の内容が残る |
 
 ### 既存の部品の再利用
@@ -554,7 +554,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 - `step`
   - 事前条件: 状態が `suspending` で、このプロセスが耐久ワークフロー
   - 事後条件: `suspended` を返すのは I6 を満たしたときだけ
-  - 副作用: 停止シグナルファイル・作業ブランチの push・参照の push・DB
+  - 副作用: 停止シグナルファイル・作業ブランチの push・git ref の push・DB
 
 確認点は、ラッパーが終わり、コミットしていない変更が無く、HEAD を 2 回読んで同じことである。ラッパーの停止は `stop_signal.location_stop` を使い、tmux を落とす `launch.stop` は使わない（実行中の操作を切らないため）。保留の理由が `lock_lost` のときも同じ停止シグナルを置く。
 
@@ -589,7 +589,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | 方式 | git の起動の回数 | 通信 | 確かめられること | 採否 |
 | --- | --- | --- | --- | --- |
 | `push --recurse-submodules=check` | push の 1 回に加えて、リモート追跡ブランチがあるサブモジュールごとに `rev-list` が 1 回 | 無し | 手元のリモート追跡ブランチのどれかに含まれるか。追跡ブランチが無いサブモジュールは確かめない。追跡ブランチが古いと、消されたブランチで通り、公開済みでも断る。fork の追跡ブランチでも通る | 採らない。再開する PC が取得できるかを表さない |
-| ベースブランチとの差分で変わった gitlink だけを、利用者のサブモジュールのリポジトリへ取得して確かめる | merge-base と差分で 2 回に、変わった gitlink ごとに 4 回 | 変わった gitlink ごとに 1 回 | 変わった gitlink の取得先の今の状態。`.gitmodules` だけを変えた移転と、取得先で届かなくなった変わっていない gitlink を確かめない。利用者の参照を触り、未初期化のサブモジュールでは確かめられない | 採らない |
+| ベースブランチとの差分で変わった gitlink だけを、利用者のサブモジュールのリポジトリへ取得して確かめる | merge-base と差分で 2 回に、変わった gitlink ごとに 4 回 | 変わった gitlink ごとに 1 回 | 変わった gitlink の取得先の今の状態。`.gitmodules` だけを変えた移転と、取得先で届かなくなった変わっていない gitlink を確かめない。利用者の git ref を触り、未初期化のサブモジュールでは確かめられない | 採らない |
 | HEAD のすべての gitlink を、取得先ごとの一時的なリポジトリで確かめる（この設計） | 上の表。gitlink が無いレーンは 1 回 | 取得先ごとに 1 回（コミットだけ） | 別の PC の `git submodule update` が使う取得先の、今のブランチとタグから取得できるか | 採る。gitlink が無いレーンの増加は 1 回で済み、利用者のリポジトリに触れない |
 
 ### 異常系の処理
@@ -603,7 +603,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | `submodule_gaps` | 取得先のどのブランチとタグからも到達できない | サブモジュールのコミットを公開していない・個人の fork にだけある・取得先でブランチを整理した | 6 の照会が 0 行か、照会が失敗し `cat-file` でコミットが無い | `Gap(unpublished)`。`step` は `blocked`、ロックを保つ。サブモジュールを代わりに送らない | `suspend_blocked`（`submodule_unpublished`。レーン・サブモジュールのパス・コミット） | 人が公開した後に打ち直せる |
 | `submodule_gaps` | 確かめられない | `.gitmodules` に一致するパスか URL が無い（`url_missing`）・この PC の `insteadOf` が取得先を読み替える（`url_rewritten`）・取得先への通信か認証の失敗（`fetch_failed`）・照会の失敗か古い Git（`query_failed`） | 3〜6 | `Gap(unverified)`。`step` は `blocked` | `suspend_blocked`（`submodule_unverified`。レーン・パス・コミット・決まった語の原因） | 打ち直すと、新しい一時的なリポジトリで確かめ直す |
 | `step` | 最後の書き出しの失敗 | 通信・`lock_lost` | `final` | `blocked` | `suspend_blocked` | 同上 |
-| `step` | 受け付けの後に落ちた | PC の停止 | 次の実行で、控えの送ろうとした記録と解放のコミットが、今のリモートの 2 つの参照の履歴にそれぞれ含まれるかを見る（最新との等値では見ない。別の PC がその後に再開して参照を進めていても判定できる） | `finish_suspend` だけ行う。同じ PC の `start --resume` では、手元を `suspended` に確定してから通常の再開の比較へ進む | 完了 | 重複のキーで 1 回 |
+| `step` | 受け付けの後に落ちた | PC の停止 | 次の実行で、控えの送ろうとした記録と解放のコミットが、今のリモートの 2 つの git ref の履歴にそれぞれ含まれるかを見る（最新との等値では見ない。別の PC がその後に再開して git ref を進めていても判定できる） | `finish_suspend` だけ行う。同じ PC の `start --resume` では、手元を `suspended` に確定してから通常の再開の比較へ進む | 完了 | 重複のキーで 1 回 |
 | `finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached` | 書き込み元か遷移が合わない・同じ事象がある | 競合 | `append_events` | 重複は何もしない、ほかは `model.Refused` | `refused` | 打ち直せる |
 | `_stop_at_boundary` | ほかの PC がロックを持つ | 移った後 | `acquire` | 手元だけ中止する | `lock_lost` を `items` に出す | — |
 
@@ -649,7 +649,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 耐久ワークフロー・打ち直した `suspend`・同じ PC の再開 | 計画の状態 | `append_events` の期待番号と重複のキー | 同じ `plan_suspended` は 1 回 |
-| 耐久ワークフローの最後の push と、同じ PC の `start --resume`（一時停止の取りやめ） | 計画の状態と、リモートの 2 つの参照 | `step` は、確認点を通った後、最後の書き出しの push から `finish_suspend` までを `store.run_lock`（計画の ID）の中で行い、その中で状態が `suspending` のままかを読み直してから送る。`start_plan` で `suspending` から戻す再開も、同じ `run_lock` の中で状態を読んで書く | 取りやめが先なら、`step` は読み直しで `running` を見て送らない。push が先なら、再開はロックが外れた後に `suspended`（または受け付けを判定して確定した状態）から通常の再開としてロックを取り直す。`running` に戻した後に `suspended` を送り、ロックを解放する順序は起きない |
+| 耐久ワークフローの最後の push と、同じ PC の `start --resume`（一時停止の取りやめ） | 計画の状態と、リモートの 2 つの git ref | `step` は、確認点を通った後、最後の書き出しの push から `finish_suspend` までを `store.run_lock`（計画の ID）の中で行い、その中で状態が `suspending` のままかを読み直してから送る。`start_plan` で `suspending` から戻す再開も、同じ `run_lock` の中で状態を読んで書く | 取りやめが先なら、`step` は読み直しで `running` を見て送らない。push が先なら、再開はロックが外れた後に `suspended`（または受け付けを判定して確定した状態）から通常の再開としてロックを取り直す。`running` に戻した後に `suspended` を送り、ロックを解放する順序は起きない |
 
 ### 既存の部品の再利用
 
@@ -666,8 +666,8 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | --- | --- | --- | --- |
 | `suspend_plan`・`finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached`・`start_plan` | 状態の移り方の図どおり。再登録の後に完了すると最後の書き出しとロックの解放を送る | 同じキーの 2 回目 | 実行中でない計画の一時停止 |
 | `blockers` | 残り 0 | 回答待ちのレーン | 変更・止まらない・HEAD が動く |
-| `submodule_gaps` | 取得先（手元の bare リポジトリ）のブランチにあるコミットは空を返す。gitlink が無いと git の起動は 1 回。手元でサブモジュールを初期化していなくても確かめられる | 名前とパスが違うサブモジュール。コミット ID はそのままで `.gitmodules` の URL だけを移転先に変えると、移転先で確かめる。ベースブランチだけが参照し取得先から消えたコミットは `unpublished`。相対の URL は取得の URL を基にし、push の URL を使わない。1 回目の途中で止めた後に取得先のブランチを消して打ち直すと `unpublished` になる | 取得先に届かないと `unverified`（`fetch_failed`）。この PC の `insteadOf` が読み替えると `url_rewritten`。`.gitmodules` に一致が無いと `url_missing`。どちらの側にも無いコミットは `unpublished`。利用者のサブモジュールのリポジトリの参照と、`fetch.pruneTags` を有効にした手元のタグが変わらない。結果に URL と git の原文が入らない。終わった後に `probe_root` が空 |
-| `step`・`_cmd_suspend` | `suspended` まで。`suspend_blocked` の後の打ち直しが `plan_suspending` を書き足さずに続く | 受け付けの後で落とす・落とした後に別の PC が再開して参照を進めてから復旧する・マージの途中・同じ PC の取りやめを最後の push の前と後に挟む | 残り 4 種類のそれぞれで push と解放をしない・無効な設定・送り先が別のリポジトリのブランチを push しない。手元にしか無いサブモジュールのコミットを参照する作業ブランチでは、`suspend_blocked`（`submodule_unpublished`）になり、レーンとコミットが載り、作業ブランチもサブモジュールも送られず、`plan_suspended` を書かない。サブモジュールを公開した後の打ち直しで完了する |
+| `submodule_gaps` | 取得先（手元の bare リポジトリ）のブランチにあるコミットは空を返す。gitlink が無いと git の起動は 1 回。手元でサブモジュールを初期化していなくても確かめられる | 名前とパスが違うサブモジュール。コミット ID はそのままで `.gitmodules` の URL だけを移転先に変えると、移転先で確かめる。ベースブランチだけが参照し取得先から消えたコミットは `unpublished`。相対の URL は取得の URL を基にし、push の URL を使わない。1 回目の途中で止めた後に取得先のブランチを消して打ち直すと `unpublished` になる | 取得先に届かないと `unverified`（`fetch_failed`）。この PC の `insteadOf` が読み替えると `url_rewritten`。`.gitmodules` に一致が無いと `url_missing`。どちらの側にも無いコミットは `unpublished`。利用者のサブモジュールのリポジトリの git ref と、`fetch.pruneTags` を有効にした手元のタグが変わらない。結果に URL と git の原文が入らない。終わった後に `probe_root` が空 |
+| `step`・`_cmd_suspend` | `suspended` まで。`suspend_blocked` の後の打ち直しが `plan_suspending` を書き足さずに続く | 受け付けの後で落とす・落とした後に別の PC が再開して git ref を進めてから復旧する・マージの途中・同じ PC の取りやめを最後の push の前と後に挟む | 残り 4 種類のそれぞれで push と解放をしない・無効な設定・送り先が別のリポジトリのブランチを push しない。手元にしか無いサブモジュールのコミットを参照する作業ブランチでは、`suspend_blocked`（`submodule_unpublished`）になり、レーンとコミットが載り、作業ブランチもサブモジュールも送られず、`plan_suspended` を書かない。サブモジュールを公開した後の打ち直しで完了する |
 | `_stop_at_boundary` | 耐久ワークフローの無い計画の中止で解放 | 一度も登録していない計画 | 他人の保持 |
 
 ## 工程の区切りでの停止
@@ -741,7 +741,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 - `resume`
   - 事前条件: 登録が有効か、控えの `checks_lock` が真（設定を無効にした後、外しが受け付けられるまで。解除を送る前に止まった PC が、期限切れのロックを取った別の PC と同時に動かないため）
   - 事後条件: 承認が必要なものがあるのに回答が無ければ、DB と引継ぎ文書を変えずにロックを解放して終わる。レーンは照合が済んだものだけを返す
-  - 副作用: 参照の push・DB（段階 1 は 1 回のトランザクション）・引継ぎ文書・worktree
+  - 副作用: git ref の push・DB（段階 1 は 1 回のトランザクション）・引継ぎ文書・worktree
 - `resume` の CD の引き継ぎの保留
   - ロックを取った直後、固定した登録の計画の状態が `suspended` でなく、`acquire` が返した直前の保持者がこの PC でなければ、控えの `handover_from` に書く。書く時点は、計画の全体の承認で `gate` を返すより前である。控えに `handover_from` が既にあれば、打ち直しで直前の保持者がこの PC でも消さない
   - 段階 1 では、`handover_from` があるか `--adopt local` を選んだとき、`handover_targets` の結果を `release_handover_held` として書く。取り込むときは `plan_imported` と同じトランザクションで、取り込まないときはそれだけを 1 回のトランザクションで書く。重複のキーはリクエスト・直前の保持者・固定した記録のコミットである
@@ -768,7 +768,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `resume` | 参照を読めない | 通信 | `Unreadable` | 止める | `work_stopped` | 何も書き換えない。打ち直せる |
+| `resume` | git ref を読めない | 通信 | `Unreadable` | 止める | `work_stopped` | 何も書き換えない。打ち直せる |
 | `resume` | 他人の期限内のロック | I1 | `acquire` | 止める | `gate` | `--force` |
 | `resume` | 形のバージョン・`detached`・名前の重なり | 登録の内容 | 固定の直後 | ロックを解放して止める | `precondition`・`refused` | 更新するか元の PC で直す |
 | `resume` | 計画の全体に関わる承認が無いか合わない | C3・計画の定義と計画の引継ぎ文書の起動の入力 | 洗い出しの後 | ロックを解放して止める | `gate`（失うものと側ごとのダイジェスト） | 承認して打ち直す |
@@ -787,7 +787,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 同じ PC の 2 回の再開・動いている耐久ワークフロー | DB と控え | `store.run_lock`（計画の ID） | `plan_imported` が無く、控えに `handover_from` が残っていれば段階 1 は未実行 |
-| 別の PC の書き出し | 記録の参照 | ロックを取ってから固定する | 打ち直すと固定し直す |
+| 別の PC の書き出し | 記録の git ref | ロックを取ってから固定する | 打ち直すと固定し直す |
 
 ### 既存の部品の再利用
 
@@ -900,7 +900,7 @@ GitHub に承認者・権限・対象への結び付きの 3 つがそろって�
 
 `entries` が読むのは、目録（`manifest.json`）とロック（`lock.json`）の 2 つだけである。事象の記録のかたまりと引継ぎ文書は、一覧に出さないので読まない。1 回の一覧で外部へ出す呼び出しは、登録の件数によらず次の 3 回に固定する。
 
-1. `RegistryRefs.names` で、すべての参照の名前と最新を 1 回の `git ls-remote` で読む
+1. `RegistryRefs.names` で、すべての git ref の名前と最新を 1 回の `git ls-remote` で読む
 2. `read_paths` で、すべての計画の記録とロックの最新のコミットを 1 回の `git fetch` でまとめて取得する
 3. 同じ `read_paths` の中で、2 つのファイルだけを 1 回の `git cat-file --batch` で読む
 
@@ -910,7 +910,7 @@ GitHub に承認者・権限・対象への結び付きの 3 つがそろって�
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `entries`・`_cmd_list` | 参照を読めない | 通信 | `Unreadable` | 止める | `work_stopped` | 打ち直せる |
+| `entries`・`_cmd_list` | git ref を読めない | 通信 | `Unreadable` | 止める | `work_stopped` | 打ち直せる |
 | `entries` | 1 件の目録かロックが壊れている | 手作業の push | 解析 | その計画を「読めない」で出し、続ける | `items` に出る | — |
 
 ### 既存の部品の再利用
@@ -923,4 +923,4 @@ GitHub に承認者・権限・対象への結び付きの 3 つがそろって�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `entries`・`_cmd_list` | 受け入れ条件 24 の項目。前後で参照と DB が変わらない。計画が 3 件でも git の呼び出しは `ls-remote`・`fetch`・`cat-file` の 3 回で、記録のかたまりと引継ぎ文書を読まない | 作った人が空は「不明」・期限切れの実行中・0 件 | 接続できない・壊れた目録 |
+| `entries`・`_cmd_list` | 受け入れ条件 24 の項目。前後で git ref と DB が変わらない。計画が 3 件でも git の呼び出しは `ls-remote`・`fetch`・`cat-file` の 3 回で、記録のかたまりと引継ぎ文書を読まない | 作った人が空は「不明」・期限切れの実行中・0 件 | 接続できない・壊れた目録 |

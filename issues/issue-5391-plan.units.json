@@ -8,7 +8,7 @@
     {"id": "T4", "title": "登録の設定・名前の規則・ロックの判定・登録の控えを置く", "files": ["plugins/ndf/src/ndf/progress/registry/__init__.py", "plugins/ndf/src/ndf/progress/registry/names.py", "plugins/ndf/src/ndf/progress/registry/lock_decide.py", "plugins/ndf/src/ndf/progress/registry/record.py", "plugins/ndf/contracts/limits/parallel-registry.export-interval.json", "plugins/ndf/contracts/limits/parallel-registry.lock-ttl.json", "plugins/ndf/contracts/domains/ndf-files.json", "plugins/ndf/skills/development-workflow/schemas/project.schema.json", "plugins/ndf/tests/progress/registry/test_names.py", "plugins/ndf/tests/progress/registry/test_lock_decide.py", "plugins/ndf/tests/progress/registry/test_record.py"], "lines": 550, "criteria": ["5391:2", "5391:19", "5391:20", "5391:21"], "after": ["T3"]},
     {"id": "T5", "title": "計画の下のステートマシンを読み書きし、持ち運べる形へ変換する", "files": ["plugins/ndf/src/ndf/progress/store_transfer.py", "plugins/ndf/src/ndf/progress/registry/portable.py", "plugins/ndf/tests/progress/test_store_transfer.py", "plugins/ndf/tests/progress/registry/test_portable.py"], "lines": 450, "criteria": ["5391:15"], "after": []},
     {"id": "T6", "title": "書き出す内容を公開してよい形にする検査を置く", "files": ["plugins/ndf/src/ndf/progress/registry/scan.py", "plugins/ndf/tests/progress/registry/test_scan.py"], "lines": 300, "criteria": ["5391:26", "5391:27"], "after": []},
-    {"id": "T7", "title": "登録の参照を読み書きし、ロックを取って手放す", "files": ["plugins/ndf/src/ndf/progress/registry/refs.py", "plugins/ndf/src/ndf/progress/registry/lock.py", "plugins/ndf/tests/progress/registry/test_refs.py", "plugins/ndf/tests/progress/registry/test_lock.py"], "lines": 500, "criteria": ["5391:6", "5391:19", "5391:21"], "after": ["T4"]},
+    {"id": "T7", "title": "登録の git ref を読み書きし、ロックを取って手放す", "files": ["plugins/ndf/src/ndf/progress/registry/refs.py", "plugins/ndf/src/ndf/progress/registry/lock.py", "plugins/ndf/tests/progress/registry/test_refs.py", "plugins/ndf/tests/progress/registry/test_lock.py"], "lines": 500, "criteria": ["5391:6", "5391:19", "5391:21"], "after": ["T4"]},
     {"id": "T8", "title": "計画の記録と引継ぎ文書を組んで書き出す", "files": ["plugins/ndf/src/ndf/progress/registry/export.py", "plugins/ndf/tests/progress/registry/test_export.py"], "lines": 600, "criteria": ["5391:4", "5391:5", "5391:6", "5391:8", "5391:26", "5391:27"], "after": ["T5", "T6", "T7"]},
     {"id": "T9", "title": "登録を有効にしたリポジトリで、計画の作成で名前を判定して登録する", "files": ["plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_create", "plugins/ndf/tests/progress/registry/test_names.py"], "lines": 250, "criteria": ["5391:2", "5391:3", "5391:28"], "after": ["T8"]},
     {"id": "T10", "title": "耐久ワークフローが区切りと 10 分ごとに書き出し、ロックを更新する", "files": ["plugins/ndf/src/ndf/progress/plan/run.py", "plugins/ndf/src/ndf/progress/plan/run_decide.py", "plugins/ndf/src/ndf/progress/plan/run_state.py", "plugins/ndf/src/ndf/progress/plan/run_acts.py", "plugins/ndf/tests/progress/registry/test_export.py"], "lines": 450, "criteria": ["5391:7", "5391:8", "5391:9", "5391:19", "5391:22"], "after": ["T1", "T8"]},
@@ -29,11 +29,11 @@
     {"name": "登録の基礎", "tasks": ["T3", "T4"], "after": []},
     {"name": "持ち運べる形", "tasks": ["T5"], "after": []},
     {"name": "公開の検査", "tasks": ["T6"], "after": []},
-    {"name": "参照とロック", "tasks": ["T7"], "after": [{"unit": "登録の基礎", "reason": "ロックの取得が、ロックの判定と登録の控えの PC の識別値を使う"}]},
+    {"name": "git ref とロック", "tasks": ["T7"], "after": [{"unit": "登録の基礎", "reason": "ロックの取得が、ロックの判定と登録の控えの PC の識別値を使う"}]},
     {"name": "書き出し", "tasks": ["T8"], "after": [
       {"unit": "持ち運べる形", "reason": "書き出しが、ステートマシンの一式の読み出しと持ち運べる形への変換を使う"},
       {"unit": "公開の検査", "reason": "書き出しが、送る前に公開の検査を通す"},
-      {"unit": "参照とロック", "reason": "書き出しが、参照の不可分な push とロックの子のコミットを使う"}
+      {"unit": "git ref とロック", "reason": "書き出しが、git ref の不可分な push とロックの子のコミットを使う"}
     ]},
     {"name": "計画の作成の登録", "tasks": ["T9"], "after": [{"unit": "書き出し", "reason": "計画の作成が、初めての書き出しで登録する"}]},
     {"name": "書き出しの時機", "tasks": ["T10"], "after": [
@@ -43,7 +43,7 @@
     {"name": "保留と登録を外す移行", "tasks": ["T11"], "after": [{"unit": "書き出しの時機", "reason": "ロックを失ったことと外しの移行の失敗を、書き出しの結果から知る。同じ周回の判定と act のファイルも触る"}]},
     {"name": "直前のロックの確認", "tasks": ["T12"], "after": [
       {"unit": "プレリファクタリング: GitHub への送出", "reason": "GitHub の送出のモジュールを先に上限から離し、同じファイルを触る"},
-      {"unit": "参照とロック", "reason": "直前の確認が、ロックの判定と登録の控えを使う"},
+      {"unit": "git ref とロック", "reason": "直前の確認が、ロックの判定と登録の控えを使う"},
       {"unit": "保留と登録を外す移行", "reason": "直前の確認で送らなかったときに、計画の保留を書く"}
     ]},
     {"name": "送らなかった CD の起動", "tasks": ["T13"], "after": [{"unit": "直前のロックの確認", "reason": "直前の確認が投げる断りの例外を、CD の起動の側で受ける"}]},
@@ -61,7 +61,7 @@
     ]},
     {"name": "再開の照合", "tasks": ["T18"], "after": [{"unit": "取り込み", "reason": "照合を、取り込みの最後の段階として resume から呼ぶ"}]},
     {"name": "一覧", "tasks": ["T19"], "after": [
-      {"unit": "参照とロック", "reason": "一覧が、登録された計画名とロックを参照から読む"},
+      {"unit": "git ref とロック", "reason": "一覧が、登録された計画名とロックを git ref から読む"},
       {"unit": "取り込み", "reason": "同じ cli_parser.py と ndf lanes の引数のスキーマを触る"}
     ]},
     {"name": "手順書", "tasks": ["T20"], "after": [
