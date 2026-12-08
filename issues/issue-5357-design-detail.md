@@ -53,9 +53,11 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/domains/records/design_check_rules.py` | 変更 | 見出しの範囲とセルの正規化を公開する | — | `design_check_rules` | `section_ranges`・`normal_cell`（改名） |
 | `plugins/ndf/src/ndf/domains/records/boundary_match.py` | 新設 | パスが当たる種類を返す | `pathspec` | `boundary_match` | `layer_of`・`match`（新設） |
 | `plugins/ndf/src/ndf/core/design_results.py` | 変更 | 「実装する」行の触るファイルを公開する | `inputs_decide` | `design_results` | `implementing_files`・`compared_path`（新設） |
-| `plugins/ndf/src/ndf/domains/records/design_check.py` | 変更 | 設定と文書の組を読み、規則を当てる | `boundary_match`・`design_boundary_rules`・`design_results` | `design_check` | `boundary_layers`・`touched_of`・`pairs_of`（新設）・`check`（変更） |
+| `plugins/ndf/src/ndf/domains/records/design_check.py` | 変更 | 設定と文書の組を読み、規則を当てる | `boundary_match`・`design_boundary_rules`・`design_results` | `design_check` | `read_base`・`layers_from`・`boundary_layers`・`touched_of`・`pairs_of`（新設）・`from_base`・`check`（変更） |
 | `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | 検査に境界の入力を渡す | `design_check` | `cli` | 設計の検査のサブコマンド（呼び出しと引数 `--before-detail`） |
 | `plugins/ndf/contracts/templates/design.json` | 変更 | 詳細設計を書く前の検査だけを緩める | — | プランの雛形 | 設計の検査の手順（`design-check`・`design-check-reviewed`）に `--before-detail` を付ける |
+| `plugins/ndf/contracts/templates/document-review.json` | 変更 | 呼び出し元が設計の検査の引数を足せるようにする | — | プランの雛形 | 引数 `design_check_args`（既定は空）を足し、`design-check` の `run` の末尾に展開する |
+| `plugins/ndf/contracts/workflow/stages/design.json` | 変更 | 設計の工程のレビューの検査だけを緩める | — | 工程の定義 | 手順 `design-review` が `document-review` プランに `--before-detail` を渡す |
 | `plugins/ndf/contracts/schemas/ndf-settings/design-settings.schema.json` | 新設 | `.ndf/design.json` の形 | — | スキーマ | — |
 | `plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/entrypoints.json` | 変更 | 設定の行 `design-settings` を登録する | — | 表 | — |
 | `plugins/ndf/contracts/data/review-criteria.json` | 変更 | 設計の PR だけの項目を持つ | — | データ | — |
@@ -202,21 +204,58 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 1・2、受け入れ条件 3・5・15・16、不変条件 I3
 
-分け方の理由: ファイルと git を読むのはこのモジュールだけにする。`from_base`・`from_files` の返り値は変えず、設定の読み取りと文書の組は別の関数にする。
+分け方の理由: ファイルと git を読むのはこのモジュールだけにする。`from_base`・`from_files` の返り値は変えず、設定の読み取りと文書の組は別の関数にする。設定の blob は、`from_base` が変更前の文書を読む既存の `g.blobs` に加えて読む（下の「git の起動の回数」）。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `boundary_layers` | `domains/records/design_check.py` | 新設 | `boundary_layers(g: git.Git, root: Path, commits: Sequence[str]) -> BoundaryLayers` | `commits` の `.ndf/design.json` を層にする。空なら作業場所のファイルを 1 層にする。返り値の `BoundaryLayers` は、層ごとのパターン（`layers`。`tuple[Mapping[str, tuple[str, ...]], ...]`）と、改名と複製を照合する候補の上限（`rename_limit: int`）を持つ。上限は最初の層（分岐点）の `boundary_rename_limit` から読み、無ければ上限の表の値にする。パターンと上限を同じ blob の読み出しで返すのは、上限を別に読むと同じ設定を 2 回読み、片方だけが壊れた設定を見落とすためである |
-| `pairs_of` | 同上 | 新設 | `pairs_of(targets: Sequence[Target], read: Callable[[str], Optional[str]]) -> list[DesignDoc]` | 対象のうち設計文書の名前のものを、設計書と詳細設計書の組にする |
-| `touched_of` | 同上 | 新設 | `touched_of(doc: DesignDoc) -> ImplementedFiles` | 組の種類ごとの取り出し元から触るファイルを返す |
+| `read_base` | `domains/records/design_check.py` | 新設 | `read_base(root: Path, base: str, remote: str, settings: bool, git_of: Callable[[Path], git.Git] = git.Git) -> BaseRead` | 今の `from_base` の本体を移す。返り値の `BaseRead` は、検査する文書（`targets`）、分岐点から消えたか改名された設計文書の元のパス（`removed`）、分岐点と HEAD の設定の blob（`settings_blobs`。`settings` が偽なら空）を持つ。`from_base` は `read_base(..., settings=False).targets` を返す |
+| `layers_from` | 同上 | 新設 | `layers_from(raws: Sequence[Optional[bytes]], where: Sequence[str]) -> BoundaryLayers` | 読んだ設定の blob を層にする。git もファイルも読まない |
+| `boundary_layers` | 同上 | 新設 | `boundary_layers(g: git.Git, root: Path, commits: Sequence[str]) -> BoundaryLayers` | `commits` の `.ndf/design.json` を `g.blobs` の 1 回で読み、`layers_from` に渡す。`commits` が空なら作業場所のファイルを 1 層にする。止める条件 `boundary` の `check_boundary` とファイル指定の検査が使う。返り値の `BoundaryLayers` は、層ごとのパターン（`layers`。`tuple[Mapping[str, tuple[str, ...]], ...]`）と、改名と複製を照合する候補の上限（`rename_limit: int`）を持つ。上限は最初の層（分岐点）の `boundary_rename_limit` から読み、無ければ上限の表の値にする。パターンと上限を同じ blob の読み出しで返すのは、上限を別に読むと同じ設定を 2 回読み、片方だけが壊れた設定を見落とすためである |
+| `pairs_of` | 同上 | 新設 | `pairs_of(targets: Sequence[Target], removed: Sequence[str], read: Callable[[str], Optional[str]]) -> list[DesignDoc]` | 検査する文書と消えた文書のうち、設計書か詳細設計書の名前のものから、同じ番号の並びの組を作る |
+| `touched_of` | 同上 | 新設 | `touched_of(doc: DesignDoc) -> Touched` | 組の種類ごとの取り出し元から触るファイルを返す。返り値の `Touched` は、触るファイル（`files`）、確定できない理由（`unreadable`）、`legacy-refactor` の形で詳細設計書が無いか（`detail_missing: bool`）を持つ |
 | `check` | 同上 | 変更 | `check(targets: Sequence[Target], boundary: Optional[BoundaryInput] = None) -> dict[str, Any]` | 今の規則に、設計文書の組ごとの境界の規則を足す |
 
 - `BoundaryInput` は `layers`・`docs`・`shape`・`before_detail` を持つ。`records/cli` が組んで渡す。
+- `records/cli` は、先に文書を集めて `pairs_of` で組を作り、組が 1 つも無ければ設定を読まずに `check(targets)` を返す。設定を読むのは組があるときだけにする。`documentation` のレビューも共有の検査を通るので、設計文書を変えていない検査や設計文書の名前でないファイルの検査には、`config_broken` などの新しい止め方を及ぼさない。
 - 組の 2 つの文書は、同じスナップショットから読む。検査する文書の `Target.text` は、`--base` でもファイル指定でも作業場所（未コミットと未追跡を含む）から読まれる。そのため `read` も作業場所を読み、組の相方を HEAD から読まない。今の設計のプランも、worker が書いた作業場所で検査を打ち、通った後に push している（この設計では変えない）。そのため、検査の入力と push の前の作業場所は同じものになる。
-- 起点の層は分岐点（`merge_base`）と `HEAD` の 2 つで、blob は `g.blobs` の 1 回でまとめて読む。層は設定の履歴を読むためのもので、文書の読み先とは別である。
-- `before_detail` は、詳細設計書をまだ書いていない時点の検査と、承認に渡す版の検査を分ける。既定（偽）は厳しい側で、`legacy-refactor` の形で詳細設計書が無ければ `boundary_unknown` で止める。設計の検査の手順は共有の部品（`contracts/templates/parts/steps.json` の `design-check`）にあり、設計・詳細設計・設計の PR のレビュー（`design-pr-review`）・文書のレビュー（`document-review`）の各プランが使う。承認に渡す最後の検査は、レビューの直しの後に `design-pr-review` が打つこの共有の検査である。そのため既定を厳しくし、緩めるのは、詳細設計を書く前に検査を打つ設計のプラン（`contracts/templates/design.json`）の手順だけにする。このプランは手順の `run` を上書きして新しい引数 `--before-detail` を付ける。`--before-detail` のとき、`legacy-refactor` の形で詳細設計書が無いことは止めず、`warnings` に「詳細設計書がそろった時点で触るファイルを確かめる」と書く。詳細設計書が読めない・モジュールマップが読めないときは、どちらでも `boundary_unknown` にする。詳細設計の工程を通った後のレビューの直しで詳細設計書が消えても、承認に渡す前の検査が止める。
+- 自動で読むファイルにも、今の `_tree_text` と同じ制約を当てる。コマンドが自分で探して読むのは、組の相方とファイル指定のときの `.ndf/design.json` である。どこかの階層がシンボリックリンクのものや、作業場所の中の通常ファイルでないものは読まない。相方なら読めない理由を `unreadable` に入れ、設定なら `config_broken` で止める。作業場所の外の内容を `items[].text` と診断に出さないためである。
+- 起点の層は分岐点（`merge_base`）と `HEAD` の 2 つである。層は設定の履歴を読むためのもので、文書の読み先とは別である。
+
+#### 組の作り方
+
+組の起点は、同じ番号の並びを持つ設計書（`issues/issue-<番号の並び>-design.md`）と詳細設計書（`issues/issue-<番号の並び>-design-detail.md`）の 2 つの名前だけで確定する。`DESIGN_FILE` は `issue-4879-design-decisions.md` や `issue-4879-design-detail-2.md` のような補足の文書にも一致するが、補足の文書は組の起点にも相方にもしない。補足の文書だけが変わった検査では組を作らず、新しい規則を当てない。補足の文書にも、今の `unnamed_redline` は今のとおり当てる。
+
+- ファイル指定では、名前を判定する前に、リポジトリの中のパスをリポジトリのルートからの相対パスにそろえる。`issues/...`、`./issues/...`、同じファイルの絶対パスは、同じ組として扱う。そろえるのは名前の判定と組の照合だけで、`Target.path` と結果の `items[].name` は今のとおり指定された形のままにする
+- `--base` では、`read_base` が `--name-status` の削除（`D`）と改名（`R`）の元のパスのうち、設計書か詳細設計書の名前のものを `removed` に入れる（今の `_name_status` は削除を除くので、検査する文書には足さない）。`pairs_of` は `removed` の番号の並びも組の候補にし、作業場所に残る文書を `read` で読む。設計書を変えずに詳細設計書だけを消した PR も、作業場所に残る設計書の組として検査する
+
+#### 緩める検査（`before_detail`）
+
+`before_detail` は、詳細設計書をまだ書いていない時点の検査と、承認に渡す版の検査を分ける。既定（偽）は厳しい側で、`legacy-refactor` の形で詳細設計書が無ければ `boundary_unknown` で止める。設計の検査の手順は共有の部品（`contracts/templates/parts/steps.json` の `design-check`）にあり、設計・詳細設計・設計の PR のレビュー（`design-pr-review`）・文書のレビュー（`document-review`）の各プランが使う。承認に渡す最後の検査は、レビューの直しの後に `design-pr-review` が打つこの共有の検査である。そのため既定を厳しくする。
+
+`--before-detail` を付けるのは、詳細設計の工程より前の次の 3 か所の検査だけで、詳細設計の工程とそれより後の呼び出しには付けない。
+
+| 呼び出し | 付け方 |
+| --- | --- |
+| 設計のプラン（`contracts/templates/design.json`）の `design-check` と `design-check-reviewed` | 手順の `run` を上書きして付ける |
+| 設計の工程（`contracts/workflow/stages/design.json`）の手順 `design-review` が呼ぶ `document-review` プランの `design-check` | `document-review` の雛形に引数 `design_check_args`（既定は空）を足し、`design-check` の `run` の末尾に展開する。工程の手順 `design-review` だけが、プランを組むときに `--before-detail` を渡す |
+| 工程 `document-review`（詳細設計の後）が呼ぶ同じプラン、`design-pr-review` と詳細設計のプラン | 付けない |
+
+`--before-detail` のとき、`legacy-refactor` の形で詳細設計書が無いことは止めず、`warnings` に「詳細設計書がそろった時点で触るファイルを確かめる」と書く。詳細設計書が読めない・モジュールマップが読めないときは、どちらでも `boundary_unknown` にする。詳細設計の工程を通った後のレビューの直しで詳細設計書が消えても、承認に渡す前の検査が止める。
+
+#### git の起動の回数
+
+Value 2 の「費用が増える仕組みを足すときは、その理由と代わりの案が示される」に沿って、設計の検査で増える git の起動を比べる。今の `from_base` は、分岐点を解決し、追跡済みの対象があれば `g.blobs` で変更前の文書をまとめて読む。
+
+| 検査 | 案 A: 設定を別の `g.blobs` で読む | 案 B（採る）: 既存の読み出しに設定を加える |
+| --- | --- | --- |
+| 設計書・詳細設計書の組が無い（`documentation` のレビューなど） | 1 回増える | 増えない（組が無ければ設定を読まない） |
+| `--base` で、追跡済みの設計文書を変えた | 1 回増える | 増えない（変更前の文書と同じ `g.blobs` に、分岐点と HEAD の `.ndf/design.json` を足す） |
+| `--base` で、追加・未追跡の設計文書だけを変えた | 1 回増える | 1 回増える（今は `g.blobs` を打たないので、設定の 2 つの blob だけを読む） |
+| ファイル指定 | 増えない（作業場所のファイルを読む） | 増えない |
+
+案 B を採る。案 A は `--base` で組がある検査を 1 回打つたびに git を 1 回多く起動し、組が無い検査でも設定を読むためである。案 B では、`read_base` が `settings` が真のとき、組の候補（設計書か詳細設計書の名前の対象か `removed`）があるかを差分から先に判定し、候補があるときだけ設定の blob を既存の `g.blobs` に加える。分岐点は `read_base` が解決した値を使い、設定のために解決し直さない。
 
 ### 分岐の条件と結果
 
@@ -224,10 +263,14 @@ plugins/ndf/src/ndf/
 | --- | --- | --- |
 | `touched_of` | 「設計の結果」があり、詳細設計書が無い | 表の触るファイル |
 | `touched_of` | 両方ある | 表とモジュールマップの和 |
-| `touched_of` | 「設計の結果」が無く「現状の構造」「変更後の構造」がある（`legacy-refactor` の形。モードは読まない） | モジュールマップのパス。詳細設計書が読めなければ `unreadable`。詳細設計書が無ければ `unreadable`。ただし `before_detail` が真なら `pending_detail`（触るファイルを照合せず、`warnings` に出す） |
+| `touched_of` | 「設計の結果」が無く「現状の構造」「変更後の構造」がある（`legacy-refactor` の形。モードは読まない）。詳細設計書がある | モジュールマップのパス。詳細設計書かモジュールマップが読めなければ、その理由を `unreadable` に入れる |
+| `touched_of` | `legacy-refactor` の形で、詳細設計書が無い | `detail_missing` を真にし、`unreadable` には入れない |
+| `touched_of` | 「設計の結果」が無く、「現状の構造」「変更後の構造」の 2 つもそろわない（どの書式にも当てはまらない） | 触るファイルの取り出し元を確定できない理由を `unreadable` に入れる。空のファイル一覧だけを返さない |
+| `check` | 組が無い（設計文書の名前でないファイルと補足の文書だけ） | 今の `unnamed_redline` だけ。設定を読まない |
 | `check` | どの層にもパターンが無い | 触るファイルを読まず、セクションを書いた設計書だけを見る。`warnings` に「パスでは当てていない」 |
 | `check` | パターンがあり `unreadable` が空でない | `boundary_unknown` |
-| `check` | 設計文書の名前でないファイル | 今の `unnamed_redline` だけ |
+| `check` | パターンがあり、`detail_missing` が真で、`before_detail` が真 | 触るファイルを照合せず、`warnings` に「詳細設計書がそろった時点で触るファイルを確かめる」 |
+| `check` | パターンがあり、`detail_missing` が真で、`before_detail` が偽 | `boundary_unknown` |
 
 項目の `rule` は指摘ごとの規則名で、`summary` は規則ごとの件数にする。
 
@@ -235,26 +278,35 @@ plugins/ndf/src/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `boundary_layers` | JSON でない・スキーマに合わない・パターンが読めない | 設定の壊れ | `contracts.schema_errors` と `match` | `DesignCheckError` の子（`kind` が `config_broken`）で止める | `stopped`（`config_broken`） | 設定を直して再実行 |
-| `boundary_layers` | ある時点に設定が無い | 未導入・この PR で追加 | blob が `None` | 空の層にする | — | — |
+| `layers_from` | JSON でない・スキーマに合わない・パターンが読めない | 設定の壊れ | `contracts.broken_rules` と `match` | `DesignCheckError` の子（`kind` が `config_broken`）で止める | `stopped`（`config_broken`）。診断には、設定ファイルのパス（どの時点かを含む）と、破ったスキーマの場所と規則の名前（`contracts.broken_rules`）だけを載せる。JSON の読み取りの失敗とパターンの読み取りの失敗も、設定の値と例外の文を載せず、行の番号や配列の位置だけを書く | 設定を直して再実行 |
+| `boundary_layers`・`layers_from` | ある時点に設定が無い | 未導入・この PR で追加 | blob が `None` | 空の層にする | — | — |
+| ファイル指定の設定の読み取り | `.ndf/design.json` がシンボリックリンクか、作業場所の中の通常ファイルでない | 作業場所の構成 | `_tree_text` と同じ確かめ | 読まずに止める | `stopped`（`config_broken`）。リンク先の内容は載せない | 直して再実行 |
 | `pairs_of` | 組の設計書が無い（詳細設計書だけがある） | 書きかけ | `read` が `None` | 欠けた組として `boundary_unknown`（パターンがあるときだけ） | 検査の `check_failed` | 直して再実行 |
+| `pairs_of` | 相方がシンボリックリンクか、作業場所の中の通常ファイルでない | 作業場所の構成 | `_tree_text` と同じ確かめ | 読まず、理由を `unreadable` に入れる（パターンがあれば `boundary_unknown`） | 検査の `check_failed`。リンク先の内容は載せない | 直して再実行 |
+
+`contracts.schema_errors` は使わない。誤りの文に入力の値を含むので、型を間違えた設定の値（貼り付けた秘密や利用者のデータを含み得る）が、`DesignCheckError` の文字列を通じて標準出力と結果 JSON に出るためである。
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `boundary_layers` | `git.Git.blobs`、`contracts.schema_errors`、`core/places.file_relpath` | `design_check.from_base` と `places.py` を読んだ | 使う |
-| `pairs_of` | `core/issue_docs`（`DESIGN_FILE`・`design_issues`） | `grep -n "DESIGN_FILE" -r src/ndf` | 使う |
+| `read_base` | `design_check.from_base`・`_name_status`・`_tree_text`、`git.Git.blobs` | `design_check.py` を読んだ | 本体を移して使う |
+| `boundary_layers`・`layers_from` | `git.Git.blobs`、`contracts.broken_rules`、`core/places.file_relpath` | `design_check.from_base`・`contracts/__init__.py`・`places.py` を読んだ | 使う。`contracts.schema_errors` は値を含むので使わない |
+| `pairs_of` | `core/issue_docs`（`DESIGN_FILE`・`design_issues`）、`_tree_text` | `grep -n "DESIGN_FILE" -r src/ndf` | `DESIGN_FILE` は補足の文書にも一致するので、組の名前の確定には使わず、番号の並びの取り出しに使う |
 | `touched_of` | `implementing_files`・`map_paths` | — | 使う |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `boundary_layers` | 2 つの時点の層を返す | 片方の時点に無い | 壊れた JSON で `config_broken` |
-| `pairs_of` | 設計書と詳細設計書が 1 組 | 詳細設計書だけが変わった。作業場所で直した未コミットの設計書を、相方としてその内容のまま読む | 設計書が無い |
-| `touched_of` | 分岐の表の 3 行 | `legacy-refactor` の形で詳細設計書が無いとき、`before_detail` が真なら警告で通し、偽（既定）なら `boundary_unknown`。`design-pr-review` のレビューの直しで詳細設計書を消した版は、既定の検査で `boundary_unknown` になる | モジュールマップが読めない |
-| `check` | 設定なしで今と同じ結果 | ファイル指定の別名のファイル | `boundary_unknown` |
+| `read_base` | 追跡済みの設計文書を変えた `--base` で、設定の blob を変更前の文書と同じ `g.blobs` の 1 回で読む（git の起動を差し替えて回数を数える） | 組の候補が無ければ設定を読まない。追加の設計文書だけなら `g.blobs` が 1 回。詳細設計書だけを消すと `removed` に入る | 差分を読めない |
+| `layers_from`・`boundary_layers` | 2 つの時点の層を返す | 片方の時点に無い | 壊れた JSON で `config_broken`。型を間違えた設定の値が、診断の文と結果 JSON に出ない |
+| `pairs_of` | 設計書と詳細設計書が 1 組 | 詳細設計書だけが変わった。作業場所で直した未コミットの設計書を、相方としてその内容のまま読む。設計書を変えずに詳細設計書だけを消した `--base` で、残る設計書の組を検査し、`legacy-refactor` なら既定の検査で `boundary_unknown`。`./issues/...` と絶対パスの指定が同じ組になる。補足の文書（`-design-decisions.md`・`-design-detail-2.md`）だけが変わっても組を作らない | 設計書が無い。相方がシンボリックリンクなら読まず、リンク先の内容が `items[].text` に出ない |
+| `touched_of` | 分岐の表の各行 | `legacy-refactor` の形で詳細設計書が無いと `detail_missing` が真、読めないと `unreadable` | どの書式にも当てはまらない設計書で `unreadable` が空でない |
+| `check` | 設定なしで今と同じ結果 | ファイル指定の別名のファイル。`detail_missing` で `before_detail` が真なら警告で通し、偽（既定）なら `boundary_unknown`。`design-pr-review` のレビューの直しで詳細設計書を消した版は、既定の検査で `boundary_unknown` になる | `boundary_unknown`。組の無い検査は、`.ndf/design.json` が壊れていても今と同じ結果で `config_broken` にならない |
+| `records/cli`（ファイル指定） | — | — | `.ndf/design.json` がシンボリックリンクなら `config_broken` で、リンク先の内容が出ない |
+
+プランのテストでは、`legacy-refactor` で設定にパターンがある設計工程が、手順 `design` から `design-review` の `document-review` プランを通って詳細設計へ進めることを確かめる。`design-review` が組んだ `document-review` プランの `design-check` に `--before-detail` が付き、工程 `document-review` が組んだ同じプランには付かないことも確かめる。
 
 ## 指摘の基準
 

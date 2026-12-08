@@ -62,7 +62,9 @@
         "plugins/ndf/contracts/worker/kinds.json",
         "plugins/ndf/docs/contracts/commands.md",
         "plugins/ndf/tests/domains/records/test_design_check.py",
-        "plugins/ndf/contracts/templates/design.json"
+        "plugins/ndf/contracts/templates/design.json",
+        "plugins/ndf/contracts/templates/document-review.json",
+        "plugins/ndf/contracts/workflow/stages/design.json"
       ],
       "lines": 350,
       "criteria": [
