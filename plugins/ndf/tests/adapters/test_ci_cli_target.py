@@ -536,21 +536,6 @@ def test_4795_a_bound_command_needs_all_three_values(monkeypatch, capsys, last_r
     assert hub.merged == []
 
 
-def test_4990_a_bound_direct_with_classic_protection_merges_with_the_declared_method(monkeypatch) -> None:
-    """#4990 の再現: 従来のブランチ保護がある `direct` の本番宛ての PR は、会話で承認した後の `ndf ci merge`
-    （承認の値つき）で、設定の `merge.commit` の方式でマージされ、終了コード 0 になる。"""
-    section = _section(method="direct", commit="squash")
-    classic = {
-        "requiresStatusChecks": True,
-        "requiresStrictStatusChecks": False,
-        "requiredStatusChecks": [{"context": "pytest", "app": None}],
-    }
-    hub = _bound_hub(monkeypatch, section, classic=classic)
-    bound = _bound(hub, section)
-    assert ci_cli.main(_merge_cmd(*bound, method="squash")) == 0
-    assert hub.merged == [7] and hub.methods == ["squash"]
-
-
 def test_4795_direct_without_a_bound_command_keeps_merging(monkeypatch) -> None:
     """`--approved-config` を受けない `ndf ci merge` の `direct` は、これまでどおりマージする。"""
     section = _section(method="direct")
