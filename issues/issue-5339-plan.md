@@ -107,7 +107,7 @@
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/wrapper_resume.py`、`plugins/ndf/src/ndf/domains/relay/wrapper.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_answer.py`、`plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_resume.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_question.py`、`plugins/ndf/tests/domains/relay/test_relay_wrapper_version.py`
 - **変更内容:** `_delivered`・`_settle_delivered`・`_carry_to`・`_version_notice`、`_on_switch` の移し、`_start` の受理の環境変数、`_try` の API キーの子、`_on_answer`・`_note_answer` の渡し済みの決め方
-- **入力欄の判定との関係:** 保留した入力を端末へ送る経路（`_try` の `held`、`_first_payout`）は、見回りごとに入力欄の判定（`_prompt_ready`）を呼び、真を返した時点で `mark_typed` を書いてから送る。判定の本体（画面の復元と入力欄のマーカーの照合）は T13 で作る。T11 では `_prompt_ready` の呼び出しのエントリポイントだけを置き、本体はこれまでの描き終えの待ち（`TYPE_QUIET`）だけで真を返す形にし、テストでは差し替える。T13 の本体に替わるまで、スプリントブランチからリリースしない（スプリントは全単位をマージしてからリリースする）
+- **入力欄の判定との関係:** 保留した入力を端末へ送る経路（`_try` の `held`、`_first_payout`）は、見回りごとに入力欄の判定（`_prompt_ready`）を呼び、真を返した時点で `mark_typed` を書いてから送る。判定の本体（画面の復元と入力欄のマーカーの照合）は T13 で作る。T11 では `_prompt_ready` の呼び出しのエントリポイントだけを置き、本体はこれまでの描画が止まるまでの待ち（`TYPE_QUIET`）だけで真を返す形にし、テストでは差し替える。T13 の本体に替わるまで、スプリントブランチからリリースしない（スプリントは全単位をマージしてからリリースする）
 - **満たす受け入れ条件:** 無し（T12 の戻りが使う。9 を支える）
 - **進め方:** 設計書の「入力の受理」「切り替え先への移し」「打ち直しで 2 回送らない」の行ごとに失敗するテスト → 実装 → 整理
 
