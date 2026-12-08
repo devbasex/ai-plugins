@@ -40,7 +40,7 @@
     },
     {
       "id": "T3",
-      "title": "手順書と確定仕様の閾値を 80% と 80% にする",
+      "title": "手順書と確定仕様の閾値の記述を、上限の設定のファイルを指す形にする",
       "files": [
         "plugins/ndf/skills/development-workflow/references/relay-accounts.md",
         "docs/specifications/ndf-relay-account-switching.md"
