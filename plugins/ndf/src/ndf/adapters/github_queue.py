@@ -241,11 +241,13 @@ def enqueue_only(
 
 
 class Destination(NamedTuple):
-    """`merge_onto` が決めた書き込みの送り先。`base` はマージ先、`recheck` は書き込みを送り直す前に今の設定と承認を照らす
-    （`send_guarded`）。"""
+    """決めた書き込みの送り先。`base` はマージ先、`recheck` は書き込みを送り直す前に今の設定と承認を照らす
+    （`send_guarded`）。`check` があれば、試行ごとに `send_guard` の代わりに `check(送り直さない接続)` を、順番を取った後・
+    送る直前に呼ぶ（承認に結び付いた通常のマージの保護の確かめ。#4990）。"""
 
     base: str
     recheck: Optional[Recheck] = None
+    check: Optional[Callable[[Any], Callable[[], None]]] = None
 
 
 def enqueue(
@@ -363,7 +365,8 @@ def send_guarded(
         try:
             if attempt and dest.recheck is not None:
                 _recheck_before_turn(reader, dest.recheck)
-            return send(hub.sending_once(send_guard(reader, number, dest.base, expect_head)))
+            check = dest.check(reader) if dest.check is not None else send_guard(reader, number, dest.base, expect_head)
+            return send(hub.sending_once(check))
         except GuardUnread as unread:
             if not unsure_failure(unread.error):
                 raise unread.error from None

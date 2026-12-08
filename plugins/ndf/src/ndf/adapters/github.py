@@ -32,7 +32,7 @@ import httpx
 from githubkit import GitHub as Client
 from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded, RateLimitExceeded, RequestError, RequestFailed
 
-from ndf.adapters import cli_floor, git_parse, github_limits, github_merge, github_pulls, github_queue, write_gate
+from ndf.adapters import cli_floor, git_parse, github_guarded_merge, github_limits, github_merge, github_pulls, github_queue, write_gate
 from ndf.adapters.github_limits import GRAPHQL, REST, RetryWithin
 from ndf.adapters.github_limits import GitHubError as GitHubError
 from ndf.adapters.github_merge import Dequeued, FileAt, MergeExpect, MergeOutcome
@@ -47,6 +47,7 @@ from ndf.adapters.github_rules import (
     PROTECTION,
     MethodFacts,
     RuleFacts,
+    branch_path,
     classic_facts_of,
     merge_facts,
     method_facts_of,
@@ -638,7 +639,7 @@ class GitHub:
         """従来のブランチ保護の事実。保護が無ければ `present` が偽、有る（か有無を読めない）のに詳細を読めなければ None。
         先に読む権限で読める `branches/<b>` の `protection.enabled`（ruleset を含まない従来の保護だけの有無）を見て、
         偽なら保護の照会を省く（保護の照会は管理者でない利用者に 404 を返しうる）。"""
-        path = f"/repos/{self.repo}/branches/{quote(branch, safe='')}"
+        path = branch_path(self.repo, branch)
         info = self.rest("GET", path)
         protection = info.get(PROTECTION) if isinstance(info, dict) else None
         if isinstance(protection, dict) and protection.get("enabled") is False:
@@ -842,10 +843,11 @@ class GitHub:
         `jump` はキューへ入れるときに先頭へ入れる（版上げの PR。#3672 の決定 18）。
         `expect`（`ndf ci merge` の判定の値）があれば、PR を読み直さずに `expect.pull` で先の確認をし、要求を送る直前に
         マージ先・HEAD・設定の oid を照らす（#4409 の決定 8）。`expect.queue_only` なら REST のマージを送らず、キューへの追加だけを
-        送る（キューの無いマージ先は `refused`。#4795）。"""
+        送る（キューの無いマージ先は `refused`。#4795）。`expect.guard` があれば保護を確かめてから送り、キューへ切り替えない（#4990）。"""
         refused = lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS  # noqa: E731
         queue_only = expect is not None and expect.queue_only
-        route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump, queue_only)
+        no_queue = expect is not None and expect.guard is not None
+        route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump, queue_only, no_queue=no_queue)
         return self._merge_with(number, expect_head, method, route, expect)
 
     def merge_onto(self, number: int, onto: github_merge.Onto) -> MergeOutcome:
@@ -916,6 +918,8 @@ class GitHub:
         if early is not None:
             return early
         allowed = self.allowed_merge_methods(pull.base_ref)
+        if route.no_queue and expect is not None:
+            return github_guarded_merge.send(self, pull, method, allowed, route, expect)
         chosen = github_merge.pick_merge_method(method, allowed)
         if chosen is None:
             return github_merge.method_refusal(pull, number, method, allowed)
@@ -939,10 +943,7 @@ class GitHub:
             )
             if queued is not None:
                 return queued
-            after = self.pull(number)
-            kind = github_merge.refusal_kind(after, pull.head_sha)
-            behind = kind == "not_ci" and after.base_ref == pull.base_ref and after.merge_state == "behind"
-            return MergeOutcome(False, kind, str(exc), after.head_sha, behind=behind)
+            return github_merge.refused_outcome(pull, self.pull(number), str(exc))
         return MergeOutcome(True, None, f"#{number} を {chosen} で{route.how}マージした", pull.head_sha, landed)
 
     def _enqueue(

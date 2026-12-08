@@ -1,10 +1,11 @@
 """承認に結び付いた通常のマージの、送る直前の保護の判定（#4990 の決定 6。通信をしない部品）。
 
 マージを打つアカウントが保護を迂回できても、必須チェックや必須レビューの未達の PR を送らないよう、送る直前に読み直した規則と
-PR の値を突き合わせる。ここは GraphQL・REST の応答の dict を受けて判定するだけの純粋な関数で、照会と REST の読み取りは
-`ndf.adapters.github.GitHub` が打つ。判定は「キューへ切り替えない」送り方（承認に結び付いた `direct` と保護のある `strict`）だけが使う。
+PR の値を突き合わせる。ここは GraphQL・REST の応答の dict を受けて判定するだけの純粋な関数で、照会と REST の読み取りと
+マージの要求は `ndf.adapters.github_guarded_merge` が打つ。判定は「キューへ切り替えない」送り方（承認に結び付いた `direct` と保護のある `strict`）だけが使う。
 
-- 照会の文（`guarded_verify_query`）。フラグの無い送り方の `github_merge.verify_query` は変えない
+- 照会の文（`guarded_verify_query` と、後続のページの `commit_suites_query`・`suite_runs_query`・`reviews_query`）。
+  フラグの無い送り方の `github_merge.verify_query` は変えない
 - 規則の種類による扱いと、ルールセット・従来の保護の重ね方（`required_rules`）、従来の保護の読み漏れ（`classic_hidden`）
 - 読めない結果の一覧（`lists_unread`）・読み残したページ（`pages_left`。check suite ごとの CheckRun の次ページは `suite_runs_query` で読む）
 - 評価する結果の選び方（`chosen_results`）・結果を読むコミット（`evaluated_results`）・名前の索引（`results_by_name`）・
@@ -149,10 +150,36 @@ def _runs_conn(cursor: Optional[str]) -> str:
     )
 
 
+# `Pin`（`guard_pin`）の 5 つの値のうち、PR の節点とマージ先の ref から読む項目。後続のページの照会はどれもこれを並べる
+_PIN_PULL = "baseRefName headRefOid updatedAt potentialMergeCommit { oid }"
+_PIN_REF = "protection: ref(qualifiedName: $ref) { target { oid } }"
+_PAGE_VARIABLES = "$owner: String!, $name: String!, $number: Int!, $ref: String!"
+
+
+def _page_query(variables: str, root: str = "", pull: str = "", repository: str = "") -> str:
+    """後続のページの照会。`Pin` の値を同じ応答に並べる。`root` は最上位に、`pull`・`repository` は PR と `repository` の下に足す。"""
+    pinned = f"pullRequest(number: $number) {{ {_PIN_PULL}{pull} }} {_PIN_REF}{repository}"
+    return f"query({variables}) {{ {root}repository(owner: $owner, name: $name) {{ {pinned} }} }}"
+
+
 def suite_runs_query(after: str) -> str:
-    """1 つの check suite の CheckRun の後続のページを読む照会。変数は `$suite`（check suite の `id`）と `$number`（PR の番号）。
+    """1 つの check suite の CheckRun の後続のページを読む照会。変数は `$suite`（check suite の `id`）・`$owner`・`$name`・
+    `$number`（PR の番号）・`$ref`。
     コミットの照会は suite ごとの CheckRun の先頭のページしか読めないので、`checkRuns` の `hasNextPage` が真の suite はこれで続きを読む。"""
-    return "query($suite: ID!, $number: Int!) { node(id: $suite) { ... on CheckSuite { " + _runs_conn(after) + " } } }"
+    root = "node(id: $suite) { ... on CheckSuite { " + _runs_conn(after) + " } } "
+    return _page_query(f"$suite: ID!, {_PAGE_VARIABLES}", root=root)
+
+
+def commit_suites_query(oid: str, after: str) -> str:
+    """コミット `oid` の check suite の後続のページを読む照会（応答の `repository.object`）。先頭のページで読んだコミットを指定し、
+    後で動いた head やテストマージコミットの結果を混ぜない。"""
+    commit = f" object(oid: {graphql_string(oid)}) {{ ... on Commit {{ {_commit_checks(after)} }} }}"
+    return _page_query(_PAGE_VARIABLES, repository=commit)
+
+
+def reviews_query(after: str) -> str:
+    """最新のレビューの後続のページを読む照会（応答の `repository.pullRequest.latestOpinionatedReviews`）。"""
+    return _page_query(_PAGE_VARIABLES, pull=f" {_reviews_conn(after)}")
 
 
 def _commit_checks(cursor: Optional[str]) -> str:
@@ -164,16 +191,22 @@ def _commit_checks(cursor: Optional[str]) -> str:
     )
 
 
+def _reviews_conn(cursor: Optional[str]) -> str:
+    return (
+        f"latestOpinionatedReviews(first: 100, writersOnly: true{_cursor_arg(cursor)})"
+        " { pageInfo { hasNextPage endCursor } nodes { state author { login } } }"
+    )
+
+
 def guarded_verify_query(body: str = "", after: PageCursors = PageCursors()) -> str:
     """承認に結び付いた通常のマージの、送る直前の確かめの照会。`verify_query` の項目に、従来の保護の細目（別名 `protection`）・
     テストマージコミットと head のチェックの結果（`isRequired` と check suite の起動イベントを含む）・レビュー・下書き・マージの
     状態・更新時刻・マージ済みかを並べる。フラグの無い送り方の照会（`verify_query`）は変えない。"""
-    reviews = f"latestOpinionatedReviews(first: 100, writersOnly: true{_cursor_arg(after.reviews)})"
     pull = (
         "pullRequest(number: $number) { isDraft mergeStateStatus reviewDecision updatedAt merged mergeCommit { oid }"
         f" potentialMergeCommit {{ {_commit_checks(after.merge_suites)} }}"
         f" commits(last: 1) {{ nodes {{ commit {{ {_commit_checks(after.head_suites)} }} }} }}"
-        f" {reviews} {{ pageInfo {{ hasNextPage endCursor }} nodes {{ state author {{ login }} }} }} }}"
+        f" {_reviews_conn(after.reviews)} }}"
     )
     protection = f"protection: ref(qualifiedName: $ref) {{ target {{ oid }} branchProtectionRule {{ {_PROTECTION_FIELDS} }} }}"
     return (

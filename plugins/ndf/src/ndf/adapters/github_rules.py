@@ -55,6 +55,11 @@ class RuleFacts(NamedTuple):
 NO_RULES = RuleFacts(False, 0, False, False, None)
 
 
+def branch_path(repo: str, branch: str) -> str:
+    """ブランチの GET（`branches/<branch>`）のパス。ブランチ名の `/` もエンコードする。"""
+    return f"/repos/{repo}/branches/{quote(branch, safe='')}"
+
+
 def _weakest(bypasses: Iterable[Optional[str]]) -> Optional[str]:
     known = [b for b in bypasses if b in BYPASS_ORDER]
     return min(known, key=BYPASS_ORDER.index) if known else None
@@ -276,7 +281,7 @@ def _wild(pattern: str) -> bool:
 
 def _branch_exists(hub: Any, repo: str, name: str) -> bool:
     try:
-        hub.rest("GET", f"/repos/{repo}/branches/{quote(name, safe='')}")
+        hub.rest("GET", branch_path(repo, name))
     except GitHubError as exc:
         if exc.status == 404:
             return False
