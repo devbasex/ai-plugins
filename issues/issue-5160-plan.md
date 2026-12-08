@@ -43,7 +43,7 @@
 
 - **対象ファイル:** `plugins/ndf/src/ndf/identity.py`・`plugins/ndf/src/ndf/core/legacy_store.py`・`plugins/ndf/tests/core/test_legacy_store.py`
 - **変更内容:** 詳細設計の「来歴の記録」と「前のバージョンの記録の移し替え」の関数の仕様のとおり。対象は次の関数である
-  - `identity.py` の `ORIGIN_FILE`・`write_origin`・`read_origin`・`holds_data`
+  - `identity.py` の `ORIGIN_FILE`・`write_origin`・`read_origin`・`is_origin_work`・`sweep_origin_work`・`holds_data`
   - `legacy_store.py` の `moved_to`・`_migrate_target`・`_difference`
 - **満たす受け入れ条件:** 無し（条件 5 の材料を作る。条件 5 は Task 6 で満たす）
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは次のとおりである
@@ -54,7 +54,9 @@
   - 移し先に移し元と同じデータと、今回の移し元を指す `ndf-origin.json` があり、ほかの名前が無い形（名前を付けた後に止まった）から移し替えをやり直すと、移行が終わる
   - 移し元に `ndf-origin.json` があれば、`migrate` が何もコピーせず移し元を消さずに止まり、そのファイルを移して打ち直すと移行が終わる
   - `read_origin` がリンクと決まった形でない記録を返さない
-  - `holds_data` が一時ファイルの名前のリンクをデータとみなす
+  - `holds_data` が一時ファイルの名前のリンクをデータとみなし、表の正規表現に完全一致しない `.ndf-origin-work-` で始まる名前もデータとみなす
+  - `is_origin_work` が表の正規表現の完全一致とディレクトリの種類で判定する
+  - `sweep_origin_work` が、`owner` で帰属を確かめられ、排他を取れ、中身が `owner` と `record` だけの作業ディレクトリだけを消す
   - `migrate` が移した先に来歴の記録を書く
   - 記録を書いた後に止めた形から `migrate` をやり直せる
   - `moved_to` が目印の移し先を返す
@@ -93,7 +95,7 @@
 ### Task 5: 保存先の用意の最初に、NDF の保存先と見分けられるかを確かめる
 
 - **対象ファイル:** `plugins/ndf/contracts/domains/ndf-files.json`・`plugins/ndf/src/ndf/core/durable.py`・`plugins/ndf/tests/core/test_durable_store.py`
-- **変更内容:** 表に `ndf-state` の行と列 `legacy`・`match` を足す（設計書の決定 2）。`Seen`・`_ndf_names`・`_judge_store`・`_seen_store` を新設する（`_format_is_ndf` は Task 3 で足したものを使う）。`prepare_store` の繰り返しの各回の最初に `_seen_store` を呼ぶ（決定 1・決定 3 の最初の確かめ）
+- **変更内容:** 表に `ndf-state` の行と列 `legacy`・`match` を足す（設計書の決定 2）。`Seen`・`Judged`・`_ndf_names`・`_judge_store`・`_seen_store` を新設する（`_format_is_ndf` は Task 3 で足したものを使う）。`prepare_store` の繰り返しの各回の最初に `_seen_store` を呼ぶ（決定 1・決定 3 の最初の確かめ）
 - **満たす受け入れ条件:** 5160:1・5160:2・5160:3・5160:4
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは、設計書のテスト設計の次の行である
   - 1・I1、2・I2、2・I2・決定 3、3、4
@@ -108,13 +110,15 @@
 ### Task 6: 書く直前と退避の後にも確かめ、10 系の保存先を引き継ぐ
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/durable.py`・`plugins/ndf/tests/core/test_durable_store.py`
-- **変更内容:** `_open_seen` を新設する。書く直前の `format.json` の確かめを `_open_seen` の `_judge_store` へ集め、Task 3 で `_align_store` と `_hold_if_current` に置いた `_format_is_ndf` の直接の呼び出しを外す（詳細設計の「`_align_store` の分岐」の後の段落）。`_hold_if_current`・`_align_store`・`_retire_store`・`_write_format`・`_record_dbos` を変える。変え方は、詳細設計の「保存先の用意の流れ」の関数の仕様と「並行と排他」のとおりである（決定 3・決定 4）
+- **変更内容:** `_open_seen` を新設する。書く直前の `format.json` の確かめを `_open_seen` の `_judge_store` へ集め、Task 3 で `_align_store` と `_hold_if_current` に置いた `_format_is_ndf` の直接の呼び出しを外す（詳細設計の「`_align_store` の分岐」の後の段落）。`_open_seen` は `_judge_store` の判定の結果（`Judged`）も返し、呼び出し元はそれを使って `format.json` を読み直さない。`_hold_if_current`・`_align_store`・`_retire_store`・`_write_format`・`_record_dbos` を変える。変え方は、詳細設計の「保存先の用意の流れ」の関数の仕様と「並行と排他」のとおりである（決定 3・決定 4）
 - **満たす受け入れ条件:** 5160:2・5160:5・5160:7
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは、設計書のテスト設計の次の行である
   - 決定 3 の各行
     - 無い `root` の作成・作る直前の同じ名前の利用者のディレクトリ・リンクの `root`・確かめの後の差し替え
     - 旧いロックの取得の後の `.git`・排他の下の `_read_format` の後の `README.md`・共有のロックの下の今の形の確かめ
   - 決定 4: 退避の後の停止の `retired_to`
+  - 今の形の保存先を開く `prepare_store` の全体で、`format.json` を開いて解析するのが 2 回である（詳細設計の「`_align_store` の分岐」の後の段落）
+  - 作業ディレクトリが残った保存先を開くと、`sweep_origin_work` が回収する
   - 決定 3・I2
   - 5・I3 の各行: 通常の移行の経路・目印からの引き継ぎ・途中で止まった移し替えのやり直し・`dbos/` と来歴の記録を持つ保存先の退避
   - 決定 1・I3: ループの記録の後のプランの保存先の用意
