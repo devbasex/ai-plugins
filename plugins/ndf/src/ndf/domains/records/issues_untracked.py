@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters import git_index, markdown
+from ndf.adapters import markdown
 from ndf.adapters.git import SURROGATE, Git, main_worktree_of, repo_roots
 from ndf.domains.records import issues_decide, issues_refs
 from ndf.domains.records.issues_decide import MovedFile, UntrackedMove
@@ -51,10 +51,7 @@ class Writers:
 
 def _staged_entries(git: Git, paths: Sequence[str]) -> dict[str, tuple[str, str]]:
     """利用者のインデックスの `paths` のステージ 0 のエントリの パス → （モード, blob）。"""
-    if not paths:
-        return {}
-    entries = git_index.index_entries(git, *(f":(literal){p}" for p in paths))
-    return {path: (mode, sha) for mode, sha, stage, path in entries if stage == "0"}
+    return {path: (mode, sha) for path, (mode, sha, stage) in issues_refs._index_blobs(git, paths).items() if stage == "0"}
 
 
 def _existing(git: Git) -> frozenset[str]:
