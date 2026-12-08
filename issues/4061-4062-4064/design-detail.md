@@ -6,7 +6,7 @@
 
 2026-11-29 に #4064 は取りやめた（設計書の決定 8）。この文書で「#4064」と付けた箇所は当時の設計の履歴で、#4061・#4062 の PR では実装しない。当たるのは、次の箇所である。
 
-- 地図の `contracts/hooks/guards.json`・`docs/contracts/hooks.md`・`hooks/main.py`・`hooks/dispatch.py` と、`ask.py`・`relay_busy.py` の先の拒否（`denied`）と `on_deadline` の変更
+- 地図の `contracts/hooks/guards.json`・`docs/contracts/hooks.md`・`hooks/main.py`・`hooks/dispatch.py` と、`ask.py`・`relay_busy.py` の先の拒否（`denied`）の受け取りと、`on_deadline` への第 3 引数 `denied` の追加。`ask.on_deadline` の本体の子の会話の見分けは #4061 の変更で、実装する
 - 節「確定した拒否の受け渡し（`dispatch.run`・`main`）」と「先の拒否を見る guard（`ask-forward`・`relay-busy`）」の全体
 - 節「手順書と表の説明」の `guards.json` と docstring の箇条
 
@@ -37,10 +37,10 @@ plugins/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/domains/relay/signals.py` | 変更 | 中継の会話の役割を決める | 標準ライブラリ | モジュール | `relay_role`（新設） |
-| `src/ndf/domains/hooks/guards/ask.py` | 変更 | 子の会話で先の拒否が無いときだけ質問を転送する | `signals` | モジュール | `check`・`on_deadline`（変更） |
+| `src/ndf/domains/hooks/guards/ask.py` | 変更 | 子の会話だけが質問を転送する（先の拒否を見るのは #4064 の履歴） | `signals` | モジュール | `check`（変更。#4061）・`on_deadline`（#4061 は 2 引数のまま本体で子の会話を見分ける。第 3 引数 `denied` の追加は #4064 の履歴） |
 | `src/ndf/domains/hooks/guards/ask_clear.py` | 変更 | 子の会話だけが閉じた質問を消す | `signals` | モジュール | `check`（変更） |
 | `src/ndf/domains/hooks/guards/relay_mark.py` | 変更 | 子の会話だけが次のセグメントのマーカーを書く | `signals` | モジュール | `check`（変更） |
-| `src/ndf/domains/hooks/guards/relay_busy.py` | 変更 | 子の会話で先の拒否が無いときだけ開始を記録する | `signals` | モジュール | `check`・`on_deadline`（変更）・`_target`（削除） |
+| `src/ndf/domains/hooks/guards/relay_busy.py` | 変更 | 子の会話だけが開始を記録する（先の拒否を見るのは #4064 の履歴） | `signals` | モジュール | `check`（変更。#4061）・`_target`（削除。#4061）・`on_deadline`（第 3 引数 `denied` の追加は #4064 の履歴） |
 | `src/ndf/domains/hooks/guards/context_limit.py` | 変更 | 子の会話だけに中継の案内を出す | `signals` | モジュール | `check`（変更） |
 | `src/ndf/domains/hooks/dispatch.py` | 変更 | 確定した拒否を積み、後の guard へ渡す | `tables`・`verdict` | `GuardServices`・モジュール | `run`（変更） |
 | `src/ndf/domains/hooks/main.py` | 変更 | 締め切りで確定した拒否を出す | `dispatch`・`tables` | `_Run`・モジュール | `_guards`・`_deadline_out`（変更） |

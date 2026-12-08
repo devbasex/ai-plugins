@@ -317,6 +317,7 @@ flowchart LR
 
 - 新設する関数 1: `signals.relay_role`
 - guard の `check` の変更: `ask`・`ask_clear`・`relay_mark`・`relay_busy`・`context_limit`。#4049 の `relay_busy._target` は `signals.relay_role` へ移して消す
+- `ask.on_deadline` の本体の変更: 引数は今の 2 つ（`env`・`payload`）のまま、締め切りのときも `signals.relay_role` で子の会話かを見分ける。子の会話でなければ None を返し、子の会話で起動の ID があるときだけ質問を消す処理へ進む（詳細設計の「子の会話の見分け」の `ask-forward`（`on_deadline`）の行）
 
 当時の設計にあった、シグネチャを変える関数 3（`dispatch.run`・`ask.on_deadline`・`relay_busy.on_deadline`）、`GuardServices` に増やす項目、`contracts/hooks/guards.json` の `on_deadline` の第 3 引数の説明は、取りやめた #4064 のもので、履歴として残すだけである（決定 8）。#4061・#4062 の PR では変えない。
 
