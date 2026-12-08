@@ -388,6 +388,39 @@ def render_check(b: PlainBinding, merge_sha: str, found: PlainFound, send_id: Op
     )
 
 
+# 記録の値の欄の見出し。値は承認・GitHub から写した構造化した値（コメントの ID・設定のバージョン・方式・ブランチ名・コミット・
+# 決まった語の違い）で、自由記述を含まない
+_VALUE_HEADS = frozenset(
+    {
+        merge_approval.APPROVAL_LINE,
+        merge_approval.PRESENTED_LINE,
+        merge_approval.CONFIG_LINE,
+        merge_approval.METHOD_LINE,
+        _BASE_LINE,
+        _HEAD_LINE,
+        _COMMIT_LINE,
+        _OUTPUTS_LINE,
+        _REVOKED_LINE,
+        _SEND_LINE,
+        _ACTOR_LINE,
+    }
+)
+
+
+def record_values(body: str) -> list[tuple[int, int]]:
+    """記録の本文（`render_send`・`render_check`）のうち、値の欄（見出しの後ろから行末まで）の範囲。`Publisher.comment_unchanged` の
+    `steady` に渡し、書き先のリポジトリで公開済みのブランチ名などの値を手元のアカウント名と照らさない（秘密の形・秘密の環境変数の値・
+    メールなどは検査する）。"""
+    spans: list[tuple[int, int]] = []
+    at = 0
+    for line in body.splitlines(keepends=True):
+        head, colon, _ = line.partition(":")
+        if colon and head + colon in _VALUE_HEADS:
+            spans.append((at + len(head) + 1, at + len(line.rstrip("\n"))))
+        at += len(line)
+    return spans
+
+
 def _fields(body: str) -> dict[str, str]:
     """本文の「見出し: 値」の行を、見出し（`:` まで）ごとに読む。同じ見出しは最初の行を採る。"""
     out: dict[str, str] = {}

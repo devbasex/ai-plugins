@@ -22,7 +22,7 @@ from ndf import ci_queue_merged as records_of_merge
 from ndf.adapters import github_merge, github_queue, github_rules
 from ndf.adapters.github import Authored, MergeOutcome, Pull, Viewer
 from ndf.adapters.github_limits import GitHubError
-from ndf.adapters.publish import Publisher
+from ndf.adapters.publish import Publisher, SteadySecret
 from ndf.contracts import result
 from ndf.core import merge_approval
 from ndf.domains.release.dispatch_decide import epoch_of
@@ -108,7 +108,7 @@ def send_record(
 ) -> Callable[[], Optional[MergeOutcome]]:
     """送る直前の照会の前に呼ぶ、送信の記録を書く関数。承認の検査が読んだ一覧 `seen` に同じ値の記録があれば書かない（読み直さない）。
     使う記録のコメントの ID を `written` へ足す。書けないか、公開範囲の検査で本文が変わる（記録が承認と照らせなくなる）なら、
-    送らずに `unknown` で止める結果を返す。"""
+    送らずに `unknown` で止める結果を返す。値の欄は手元のアカウント名と照らさない（`ci_queue_merged.record_values`）。"""
 
     def record() -> Optional[MergeOutcome]:
         try:
@@ -119,9 +119,11 @@ def send_record(
             written.append(reused.comment_id)
             return None
         try:
-            posted = publisher.comment_unchanged(number, records_of_merge.render_send(binding))
+            posted = publisher.comment_unchanged(number, records_of_merge.render_send(binding), steady=records_of_merge.record_values)
         except GitHubError as exc:
             return MergeOutcome(False, "unknown", f"#{number} を送らない: 送信の記録を書けない（{exc}）", binding.head)
+        except SteadySecret:  # 値の欄に秘密の環境変数の値がある。伏せずに書かずに止める
+            return MergeOutcome(False, "unknown", f"#{number} を送らない: 送信の記録の値に秘密の値がある", binding.head)
         if posted is None:
             detail = f"#{number} を送らない: 送信の記録を書けない（公開範囲の検査で本文が変わり、承認と照らせる記録を残せない）"
             return MergeOutcome(False, "unknown", detail, binding.head)
@@ -135,7 +137,7 @@ def _with_records(run: Run, comments: list[Authored]) -> _Read:
     """一覧 `comments` と、その記録。編集の情報を読めなければ記録だけ None（一覧は捨てない）。"""
     try:
         return _Read(comments, _records_in(run.hub, comments, run.viewer))
-    except GitHubError:  # noqa: NDF401 ネットワーク: 記録を選べなければ呼び手が記録の選択を未確認として扱う
+    except GitHubError:  # 記録を選べなければ、呼び手が記録の選択を未確認として扱う
         return _Read(comments, None)
 
 
@@ -252,12 +254,15 @@ def _unverified_hold(
 
 def _post_check(run: Run, found: records_of_merge.PlainFound, send_id: Optional[int], attributed: bool) -> Optional[str]:
     """突き合わせの記録を書く。書けなければ、GitHub が拒んだ（4xx）か、保存されたかが分からないかを返す。公開範囲の検査で本文が
-    変わる（記録が承認と照らせなくなる）なら書かずに、書けなかった（`WRITE_FAILED`）とする。"""
+    変わる（記録が承認と照らせなくなる）か値の欄に秘密の環境変数の値があれば、書かずに、書けなかった（`WRITE_FAILED`）とする。
+    値の欄は手元のアカウント名と照らさない（`ci_queue_merged.record_values`）。"""
     body = records_of_merge.render_check(run.binding, run.merge_sha, found, send_id, attributed)
     try:
-        posted = run.publisher.comment_unchanged(run.pull.number, body)
+        posted = run.publisher.comment_unchanged(run.pull.number, body, steady=records_of_merge.record_values)
     except GitHubError as exc:
         return Hold.WRITE_FAILED if 400 <= exc.status < 500 else Hold.SAVE_UNCONFIRMED
+    except SteadySecret:  # 値の欄に秘密の環境変数の値がある。伏せずに書かない
+        return Hold.WRITE_FAILED
     return Hold.WRITE_FAILED if posted is None else None
 
 
@@ -293,11 +298,20 @@ def _confirm_over(
     return _recorded_result(run, records, chosen, MERGED, unsaved)
 
 
+def _anchor_may_change(run: Run, read: _Read, judged: _Judged) -> bool:
+    """編集の情報を読めず経路の証拠を選べなかった（`anchor` 0）判定が、一覧にある送信の記録のどれかを `anchor` に採ると変わるか。
+    真なら判定を最初の記録として保存しない（確かめていない値を確定値にしない）。"""
+    blind = records_of_merge.plain_records(read.comments, run.viewer, {})
+    return records_of_merge.anchor_unsettled(run, blind, judged.merged_at, read.comments, judged.anchor)
+
+
 def after_send(run: Run, send_id: Optional[int]) -> dict:
     """この実行の要求がマージした後の結果。`send_id` はこの実行が書いたか使い回した送信の記録のコメントの ID。"""
     read = _read(run)
     judged = _match_merge(run, read)
     sent = judged.send.comment_id if judged.send is not None else send_id
+    if read is not None and read.records is None and _anchor_may_change(run, read, judged):
+        return _unsettled_result(run, MERGED, judged.found.outputs, Hold.UNVERIFIED, None)
     if read is None or read.records is None:  # 先の記録を選べないので書いて読み直す（取り消しは読めた一覧で判定済み）
         return _write_and_confirm(run, read, judged, sent, MERGED)
     chosen = records_of_merge.pick_check(read.records, run.binding, run.merge_sha)

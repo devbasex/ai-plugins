@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import getpass
+
 import pytest
 
 from ndf import ci_cli, ci_queue_merged
@@ -51,12 +53,17 @@ def _checks(hub) -> list[str]:  # type: ignore[no-untyped-def]
     return _marks(hub, CHECK)
 
 
-def _other_check(hub, cmd: list[str], outputs: dict, attributed: bool = False) -> None:  # type: ignore[no-untyped-def]
-    """別の実行が書いた突き合わせの記録を足す。承認の値は、マージのコマンドの引数から組む。"""
+def _binding(cmd: list[str]) -> ci_queue_merged.PlainBinding:
+    """マージのコマンドの引数から組んだ承認の値。"""
     value = {cmd[i]: cmd[i + 1] for i in range(len(cmd)) if cmd[i].startswith("--") and i + 1 < len(cmd)}
-    b = ci_queue_merged.PlainBinding(
+    return ci_queue_merged.PlainBinding(
         int(value["--approval"]), int(value["--presentation"]), value["--approved-config"], value["--method"], "main", merge_hub.HEAD
     )
+
+
+def _other_check(hub, cmd: list[str], outputs: dict, attributed: bool = False) -> None:  # type: ignore[no-untyped-def]
+    """別の実行が書いた突き合わせの記録を足す。承認の値は、マージのコマンドの引数から組む。"""
+    b = _binding(cmd)
     body = ci_queue_merged.render_check(b, merge_hub.MERGE_SHA, ci_queue_merged.PlainFound(outputs, [], ()), None, attributed)
     hub.rest("POST", "/repos/o/r/issues/7/comments", {"body": body})
 
@@ -272,6 +279,17 @@ def test_4990_a_send_record_changed_by_the_scrub_stops(monkeypatch, capsys, last
     assert hub.sent == [] and hub.merged == [] and _marks(hub, SEND) == []
 
 
+def test_4990_a_branch_named_like_the_local_account_is_written_on_a_public_repository(monkeypatch, capsys, last_result) -> None:
+    """公開の書き先で、実行アカウント名とマージ先のブランチ名がどちらも `main` でも、記録の値の欄は伏せずに書いてマージする。"""
+    hub, cmd, _ = _approved(monkeypatch)
+    hub.visibilities = lambda repos: {r: PUBLIC for r in repos}  # type: ignore[method-assign]
+    monkeypatch.setattr(getpass, "getuser", lambda: "main")
+    found = _run(cmd, capsys, last_result)
+    assert found["status"] == "ok" and hub.merged == [7]
+    assert len(_marks(hub, SEND)) == 1 and len(_checks(hub)) == 1
+    assert all("承認したマージ先: main" in body for body in (*_marks(hub, SEND), *_checks(hub)))
+
+
 def test_4990_the_visibility_is_read_once_for_both_records(monkeypatch, capsys, last_result) -> None:
     """送信の記録と突き合わせの記録は、書き先の公開範囲の照会を 1 回で共有する。"""
     hub, cmd, _ = _approved(monkeypatch)
@@ -374,6 +392,32 @@ def test_4990_a_rejection_is_judged_from_comments_read_without_their_edits(monke
     hub.graphql = graphql  # type: ignore[method-assign]
     found = _run(cmd, capsys, last_result)
     assert found["outputs"] == {"approval_revoked": True} and len(_checks(hub)) == 1 and left["n"] == 0
+
+
+def test_4990_a_judgement_the_send_record_could_change_is_not_saved(monkeypatch, capsys, last_result) -> None:
+    """編集の情報を読めず、一覧の送信の記録を経路の証拠に採ると取り消しの判定が変わりうるなら、記録を書かずに判定を `provisional` に
+    留める（時刻を読めない却下の後に、同じ承認の送信の記録がマージより前に書かれた）。"""
+    hub, cmd, section = _approved(monkeypatch)
+
+    def reply(h) -> None:  # type: ignore[no-untyped-def]
+        start = h.made
+        _reject(h, section)
+        h.comments_of[7] = [c._replace(created_at="") if c.comment_id > start else c for c in h.comments_of[7]]
+        h.rest("POST", "/repos/o/r/issues/7/comments", {"body": ci_queue_merged.render_send(_binding(cmd))})
+
+    hub.merge_replies = [reply]
+    real, left = hub.graphql, {"n": 1}
+
+    def graphql(query, variables):  # type: ignore[no-untyped-def]
+        if query == github_rules.COMMENT_EDIT_NODES and hub.merged and left["n"]:
+            left["n"] -= 1
+            raise GitHubError("編集の情報を読めない")
+        return real(query, variables)
+
+    hub.graphql = graphql  # type: ignore[method-assign]
+    outputs = _pending(_run(cmd, capsys, last_result))
+    assert outputs["pending_cause"] == "unverified" and outputs["provisional"] == {"approval_revoked": "unknown"}
+    assert _checks(hub) == [] and hub.merged == [7]
 
 
 @pytest.mark.parametrize("when", ["before-reading", "before-writing"])
