@@ -20,6 +20,9 @@ _ME = Viewer("ndf", 11)
 _BINDING = ci_queue_merged.PlainBinding(100, 90, "c1", "squash", "main", merge_hub.HEAD)
 _MERGED_AT = "2026-11-30T00:00:10Z"
 _BEFORE, _SAME_SECOND, _AFTER = "2026-11-30T00:00:09Z", _MERGED_AT, "2026-11-30T00:00:11Z"
+# 秒未満・別のタイムゾーンの境界（マージの時刻 `_MERGED_AT` と比べて前・同じ時刻・後）
+_SUBSECOND_BEFORE, _SUBSECOND_AFTER = "2026-11-30T00:00:09.5Z", "2026-11-30T00:00:10.5Z"
+_ZONED_BEFORE, _ZONED_SAME, _ZONED_AFTER = "2026-11-30T09:00:09+09:00", "2026-11-30T09:00:10+09:00", "2026-11-30T09:00:11+09:00"
 
 
 def _comment(comment_id: int, body: str, *, author_id: int = _ME.account_id, edited: bool = False, created_at: str = _BEFORE) -> Authored:
@@ -142,10 +145,17 @@ def test_4990_an_unconfirmed_later_record_keeps_the_value_and_flags_the_later_no
     ("created_at", "merged_at", "unsettled"),
     [
         (_BEFORE, _MERGED_AT, True),
+        (_SUBSECOND_BEFORE, _MERGED_AT, True),
+        (_ZONED_BEFORE, _MERGED_AT, True),
         (_SAME_SECOND, _MERGED_AT, True),
+        (_ZONED_SAME, _MERGED_AT, True),
         ("", _MERGED_AT, True),
+        ("not-a-time", _MERGED_AT, True),
+        (_BEFORE, "not-a-time", True),
         (_AFTER, None, True),
         (_AFTER, _MERGED_AT, False),
+        (_SUBSECOND_AFTER, _MERGED_AT, False),
+        (_ZONED_AFTER, _MERGED_AT, False),
     ],
 )
 def test_4990_an_unconfirmed_send_record_holds_back_only_when_it_can_be_evidence(created_at, merged_at, unsettled) -> None:
@@ -227,23 +237,36 @@ def test_4990_a_rerun_without_the_method_matches_the_other_five_values() -> None
     assert ci_queue_merged.pick_send(records, rerun._replace(head="e" * 40), _MERGED_AT) == (None, 0)
 
 
-def test_4990_the_newest_send_record_before_the_merge_is_the_anchor() -> None:
+@pytest.mark.parametrize("created_at", [_BEFORE, _SUBSECOND_BEFORE, _ZONED_BEFORE])
+def test_4990_the_newest_send_record_before_the_merge_is_the_anchor(created_at) -> None:
     """マージより前の送信の記録の最も新しいものと、その ID。マージの後に書かれた記録は使わない。"""
-    records = _read(_sent(1), _sent(2), _sent(3, created_at=_SAME_SECOND), _sent(4, created_at=_AFTER))
+    records = _read(_sent(1), _sent(2, created_at=created_at), _sent(3, created_at=_SAME_SECOND), _sent(4, created_at=_AFTER))
     chosen, anchor = ci_queue_merged.pick_send(records, _BINDING, _MERGED_AT)
     assert (chosen.comment_id, anchor) == (2, 2)
 
 
-@pytest.mark.parametrize(("created_at", "merged_at"), [(_SAME_SECOND, _MERGED_AT), (_BEFORE, None), ("", _MERGED_AT)])
+@pytest.mark.parametrize(
+    ("created_at", "merged_at"),
+    [
+        (_SAME_SECOND, _MERGED_AT),
+        (_ZONED_SAME, _MERGED_AT),
+        (_BEFORE, None),
+        (_AFTER, None),
+        (_BEFORE, "not-a-time"),
+        ("", _MERGED_AT),
+        ("not-a-time", _MERGED_AT),
+    ],
+)
 def test_4990_a_send_record_of_unknown_order_is_evidence_without_an_anchor(created_at, merged_at) -> None:
-    """同じ秒・時刻を読めない記録しか無ければ、経路の証拠には使い、`anchor` は 0。"""
-    chosen, anchor = ci_queue_merged.pick_send(_read(_sent(5, created_at=created_at)), _BINDING, merged_at)
+    """同じ秒・時刻を読めない記録しか無ければ、経路の証拠には使い、そのうち最も新しいものを選んで `anchor` は 0。"""
+    chosen, anchor = ci_queue_merged.pick_send(_read(_sent(4, created_at=""), _sent(5, created_at=created_at)), _BINDING, merged_at)
     assert (chosen.comment_id, anchor) == (5, 0)
 
 
-def test_4990_a_send_record_written_after_the_merge_is_no_evidence() -> None:
+@pytest.mark.parametrize("created_at", [_AFTER, _SUBSECOND_AFTER, _ZONED_AFTER])
+def test_4990_a_send_record_written_after_the_merge_is_no_evidence(created_at) -> None:
     """マージより後の送信の記録しか無ければ、経路の証拠に使わない。"""
-    assert ci_queue_merged.pick_send(_read(_sent(5, created_at=_AFTER)), _BINDING, _MERGED_AT) == (None, 0)
+    assert ci_queue_merged.pick_send(_read(_sent(5, created_at=created_at)), _BINDING, _MERGED_AT) == (None, 0)
 
 
 def test_4990_a_rejection_after_the_merge_is_not_taken_in_by_a_late_send_record(monkeypatch) -> None:
@@ -273,9 +296,12 @@ def test_4990_unconfirmed_send_records_that_can_replace_the_anchor_are_chosen_by
     older = _read(_sent(1), _sent(2), edited={2: False})
     assert ci_queue_merged.pick_send(older, _BINDING, _MERGED_AT)[1] == 2
     assert ci_queue_merged.anchor_candidates(older, _MERGED_AT, 2) == ()
-    for created_at in (_SAME_SECOND, _AFTER, ""):
+    for created_at in (_SAME_SECOND, _ZONED_SAME, _AFTER, _SUBSECOND_AFTER, "", "not-a-time"):
         assert ci_queue_merged.anchor_candidates(_read(_sent(5, created_at=created_at), edited={}), _MERGED_AT, 0) == (), created_at
-    assert ci_queue_merged.anchor_candidates(_read(_sent(5), edited={}), None, 0) == ()
+    for created_at in (_SUBSECOND_BEFORE, _ZONED_BEFORE):
+        assert ci_queue_merged.anchor_candidates(_read(_sent(5, created_at=created_at), edited={}), _MERGED_AT, 0) == (5,), created_at
+    for merged_at in (None, "not-a-time"):
+        assert ci_queue_merged.anchor_candidates(_read(_sent(5), edited={}), merged_at, 0) == (), merged_at
 
 
 def test_4990_an_unconfirmed_send_record_holds_back_only_when_it_changes_the_revocation(monkeypatch) -> None:
