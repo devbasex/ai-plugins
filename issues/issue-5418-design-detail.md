@@ -62,7 +62,7 @@ skills/           development-workflow/references/redmine.md*
 | 工程の記録 | `progress/records.py`（`sync_records`・`_targets`・`pr_section`・`pr_tables`・`failure_summary`） |
 | 工程の差し込みとコピー | `progress/issue_values.py`（`issue_values`・`requirements_refs`・`representative` 新・`work_branch_error` 新）、`progress/invoke.py`（`_prepared`・`plan_failure`）、`progress/run.py`（`_prepare` の移動・`_resume`・`launch_worker`・出力の検査）、`progress/command.py`（`_cmd_new`・`_prepare_new`）、`progress/units_invoke.py`（単位の値の組み立て）、`contracts/workflow/context.schema.json` |
 | 受け入れ条件の確認 | `core/plan/cli.py`（`_criteria_counts`）、`progress/units_criteria.py`、`domains/loop/acceptance.py`、`domains/loop/acceptance_release.py`（`prune`）、`domains/release/acceptance_prune.py`（`prune_one`）、`domains/materials/cli.py`（`_body_reader`） |
-| 完了の判定 | `domains/records/cli.py`（`_close_check`）、`domains/records/close_release.py`、`domains/records/cleanup_stage.py`、`domains/release/record_read.py`、`core/release_record.py`（`Record`・`as_json`・`parse_record_json`）、`domains/release/record.py`、`domains/release/record_unversioned.py` |
+| 完了の判定 | `domains/records/cli.py`（`_close_check`）、`domains/records/close_release.py`、`domains/records/cleanup_stage.py`、`domains/release/record_read.py`、`core/release_record.py`（`Record`・`as_json`・`parse_record_json`）、`domains/release/record.py`、`domains/release/record_unversioned.py`、`domains/release/acceptance_record.py`（`build_map`・`record_acceptance`・`read_map_of` 新） |
 | 要求仕様書の読み取り | `core/issue_docs.py`（`origin_issues`）、`core/requirements_decide.py`（`parse_doc`）、`core/requirements_docs.py`、`core/requirements_history.py`、`domains/records/requirements_cmd.py` |
 | Pull Request とコミットの参照 | `core/run_trailer_decide.py`、`core/worker.py`、`contracts/worker/kinds.json`、`contracts/templates/pr.json`、`domains/release/acceptance_record.py`（`referenced_issues`） |
 | 作業ブランチの判定 | `progress/units_guard.py`、`progress/units_cli.py`、`domains/worktree/merged_decide.py`、`domains/worktree/cleanup.py`、`domains/release/process_pulls.py`、`progress/gate/finishing.py`（`_read_stage_output`） |
@@ -581,6 +581,9 @@ skills/           development-workflow/references/redmine.md*
 | `Record`・`as_json`・`parse_record_json` | `core/release_record.py` | 変更 | `Record` の末尾に `tracker: Optional[str] = None` を足す | リリース記録に管理先の識別を書き、読み戻す |
 | リリース記録の組み立て | `domains/release/record.py`（`made`・`by_unit`）・`domains/release/record_unversioned.py`（2 か所の `Record(…)`） | 変更 | 今と同じ | `tracker.load(main)` の `identity` を `tracker` に入れる |
 | `close_release`（記録の照合） | `domains/records/close_release.py` | 変更 | 今と同じ | 記録を選んだ後、番号を読む前に `require_same` を呼ぶ |
+| `build_map` | `domains/release/acceptance_record.py` | 変更 | 末尾に `bodies: Optional[BodyStore] = None` を足す | 確認の表を読む Issue の本文を、`bodies` があればそこから読む。無ければ今と同じく `hub.nodes(…, "issue", "body")` |
+| `build_map` の呼び出し 3 か所 | `domains/release/record.py`・`record_unversioned.py`・`acceptance_record.record_acceptance` | 変更 | 今と同じ | `redmine` では `require_same` の後に `tracker.records()` を `bodies` に渡す |
+| `read_map_of` 新 | `domains/release/acceptance_record.py` | 新設 | `(hub, pr, version, unit) -> tuple[AcceptanceMap, Optional[str]]` | 対応の記録と、それを持つリリース記録の `tracker` を返す。`read_map` はこれを呼び、対応の記録だけを返す |
 
 リリース記録の管理先の識別は次のように扱う。設計書の「管理先の切り替え」の表を、リリース記録にも当てるためである。
 
@@ -588,6 +591,12 @@ skills/           development-workflow/references/redmine.md*
 - 書き手: リリース記録を作る 2 つのモジュールが、記録を作る時点の `identity(kind, url)` を書く。GitHub のリポジトリでも `github` を書く
 - 照合の箇所: `close-release` は、`--release`・`--version`・`--unit` で記録を 1 件選んだ後、`included` と対応の記録の Issue の番号を読む前に `require_same(tracker, record.tracker, numbers)` を呼ぶ。食い違えば、状態ファイルも質問も作らずに `refused` で止まる。`tracker` の無い記録は、今の設定が `redmine` のときだけ止まる（設計書の表のとおり）
 - `redmine` 以外の経路も同じ照合を通る。`github` の設定で `tracker: github` の記録と `tracker` の無い記録は、今と同じに判定する
+
+リリースの対応の記録（確認の表のコピー）は、次のように作る。今の `build_map` は、工程の記録に書かれた確認の表の番号を GitHub の Issue として `hub.nodes` で読む。`redmine` でこのまま読むと、同じ番号の無関係な Issue の本文から表を探し、表の欠けた対応の記録を作る。
+
+- `redmine` では、記録を作る 3 か所（`release-steps` の記録の作成 2 か所と `record-acceptance`）が、リリース記録の `tracker` と今の設定を `require_same` で照らしてから、`tracker.records()` を `build_map` の `bodies` に渡す。食い違えば対応の記録を作らずに止まる
+- `bodies` から読んだチケット記録のうち、対応の記録に写すのは、今と同じ関数で取り出す確認の表だけである。チケット記録のほかの行（進行・振り返り・`まとめ:` など）は写さない。確認の表は、承認した要求仕様書の受け入れ条件と、その確認の結果だけを持つので、GitHub の記録の PR のコメントに載せてよい
+- GitHub の Issue の本文は読まない（不変条件 I1）
 
 - `close_one`・`close_many`
   - 事前条件: `--machine` がある。設計書の「`close-check` は今と同じ」に対して、質問を残す実行を指す引数を `redmine` でだけ足す
@@ -648,6 +657,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | 本文から対象を集める関数 | 信用する本文の `Refs` | 信用しない本文は数えない | closing keywords は読まない |
 | `as_json`・`parse_record_json` | `tracker` を書いて読み戻す | `tracker` の無い記録は `None` で読める | `tracker` が空の文字列・文字列でない |
 | `close_release`（記録の照合） | 同じ識別の記録で判定する | `tracker` の無い記録 × `github` は今と同じ | Redmine の URL だけが違う記録・`tracker` の無い記録 × `redmine` は番号を読む前に止まる |
+| `build_map`（`redmine`） | チケット記録の確認の表が対応の記録に入り、Issue の読み取りが 0 件 | 確認の表の無いチケット記録 | 管理先の違うリリース記録では作らない。進行・振り返りの行が対応の記録に現れない |
 
 ## 要求仕様書の読み取り
 

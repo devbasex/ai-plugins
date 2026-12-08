@@ -326,7 +326,8 @@
         "plugins/ndf/tests/domains/backlog/test_issues_redmine.py",
         "plugins/ndf/src/ndf/core/release_record.py",
         "plugins/ndf/src/ndf/domains/release/record.py",
-        "plugins/ndf/src/ndf/domains/release/record_unversioned.py"
+        "plugins/ndf/src/ndf/domains/release/record_unversioned.py",
+        "plugins/ndf/src/ndf/domains/release/acceptance_record.py"
       ],
       "lines": 750,
       "criteria": [
@@ -335,7 +336,8 @@
       ],
       "after": [
         "T12",
-        "T14"
+        "T14",
+        "T17"
       ]
     },
     {
@@ -690,6 +692,10 @@
         {
           "unit": "工程の記録と受け入れ条件の確認",
           "reason": "完了の判定が確認の表をチケット記録から読む"
+        },
+        {
+          "unit": "要求仕様書と参照の形",
+          "reason": "同じ domains/release/acceptance_record.py を触る（参照の読み方の後に、対応の記録の確認の表の読み方を替える）"
         }
       ]
     },
