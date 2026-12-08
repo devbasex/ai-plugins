@@ -220,7 +220,7 @@ plugins/ndf/
 | `_read_record` | 同上 | 新設 | `_read_record(path: Path) -> Optional[dict[str, Any]]` | 子の記録を読み、読めないか辞書でなければ None（`_live_start` と共有） |
 | `keep_outcome` | 同上 | 新設 | `keep_outcome(state_dir: Path, step_id: str, run_id: str, mark: FinishMark) -> bool` | 保存の止まりで打ち切った回（`run_id`）の読み終えた結果を、`{"run": run_id, "step": step_id, "nth": mark.nth, "input": mark.digest, "pid": mark.pid, "outcome": mark.outcome}` の形で `steps/<ステップ>.outcome.json` へ書き、書けたかを返す。呼ぶのは `runner._settle_vanished` だけ |
 | `_kept_outcome` | 同上 | 新設 | `_kept_outcome(ctx: StepContext, step: Step) -> Optional[KeptOutcome]` | 読み終えた結果のファイルを読み、下の表の「使う呼び出し」に当たるときだけ pid と結果を返す。`run` と `step` は合うが `nth` か入力が合わないときは、ファイルを消さずに None を返す。`run` が `ctx.stalled` の回でも `ctx.run_id` でもないか、`step` が合わなければ使わず、消すことを試みる |
-| `input_digest` | 同上 | 新設 | `input_digest(ctx: StepContext, step: Step) -> str` | ステップの入力の要約値。`assemble_decide.fill(step.run, ctx.values)` で埋めた引数の列と作業場所（`workdir`）を JSON にし、SHA-256 の 16 進を返す。子の環境（`ctx.env`）は回の識別子や何回目かを含み、回ごとに変わるので入れない |
+| `input_digest` | 同上 | 新設 | `input_digest(ctx: StepContext, step: Step) -> str` | ステップの入力の要約値。差し込みの値のすべて（`ctx.values` を名前で並べたもの）、`assemble_decide.fill(step.run, ctx.values)` で埋めた引数の列、作業場所（`workdir`）を JSON にし、SHA-256 の 16 進を返す。差し込みの値をすべて入れるのは、`mode` のように引数を通らず子の環境変数で渡る値があるためである（`runner._step_env`）。そのため、そのステップの引数に現れない値を変えても要約値は変わる。子の環境（`ctx.env`）は回の識別子や何回目かを含み、回ごとに変わるので入れない |
 | `drop_kept_outcomes` | 同上 | 新設 | `drop_kept_outcomes(state_dir: Path, runs: Collection[str]) -> None` | `steps/*.outcome.json` のうち、`run` が `runs` のどれかのファイルを消す。`runs` が空なら何もしない |
 | `_signal_outcome` | 同上 | 新設 | `_signal_outcome(step: Step, pid: int, code: int) -> dict[str, Any]` | 結果 JSON を出さずにシグナルで終わった子の結果（`exit_cause` に無ければ `interrupted`、説明にステップ・pid・シグナルの番号） |
 | `_keep_stderr` | 同上 | 変更 | 変えない（`(ctx, step, stderr) -> None`） | ログを書けない（`OSError`）ときは警告を出して戻る（変える前は例外が上がった） |
@@ -330,7 +330,7 @@ plugins/ndf/
 | `_keep_stderr` | 書ける保存先なら今と同じ | 標準エラーが空なら何もしない | 保存先が無いとき、`run` の結果はそのまま返る（決定 4） |
 | `own_children` | 自分の pid の記録だけ | 予約・`parent` の無い記録は返さない | 壊れた記録は返さない |
 | `keep_outcome` | 書けば真で、ファイルが `run`・`step`・`nth`・`input`・`pid` を持つ | — | 書けなければ偽 |
-| `input_digest` | 同じ引数の列と作業場所なら同じ値 | 子の環境（回の識別子・何回目か）だけが違っても同じ値 | 差し込みの値を変えて引数の列が変わると違う値 |
+| `input_digest` | 同じ差し込みの値・引数の列・作業場所なら同じ値 | 子の環境（回の識別子・何回目か）だけが違っても同じ値 | 差し込みの値を変えて引数の列が変わると違う値。そのステップの引数に現れない差し込みの値（`mode` など）だけを変えても違う値 |
 | `drop_kept_outcomes` | `run` が `runs` のどれかのファイルを、使ったかどうかによらず消す | `run` が別の回のファイルは残す。`runs` が空なら何も消さない | 消せなくても例外にならない。消せずに残ったファイルは、その後のやり直し（`prev` が違う）で使われず、失敗の結果を返し続けない |
 
 ## 耐久ワークフローの取り消し（`durable.py`）
