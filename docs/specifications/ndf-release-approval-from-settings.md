@@ -488,7 +488,7 @@ PR のコメントのマーカー（`<!-- ndf:… -->`）:
 - 古い形の提示への承認が、標準の古い資料で設定が変わっていなければ引き継がれ、`tag`・届け先・マージを許す規則のどれかが変わると問い直しになること
 - 設計 PR で、`approval_stale` の後に控えを書いて `routes.retry` を打つと、6 つの値がそろえば問い直さずに回答が記録されること。そろわなければ出し直すこと
 - 手順書の場合分け（受け入れ条件 10）は、`.md` の文言を固定するテストを書かず、レビューで確かめた
-- 主なテストは `plugins/ndf/tests/` の `domains/release/test_release_forms.py`・`test_release_materials.py`・`test_trail.py`・`test_trail_legacy.py`・`test_dispatch.py`、`domains/records/test_reading_docs.py`、`adapters/test_ci_cli_target.py`・`test_ci_cli_target_changed.py`・`test_ci_cli_queue_check.py`、`skills/test_release_workflows.py`、`progress/test_gate_answering.py`・`test_run.py`
+- 主なテストは `plugins/ndf/tests/` の `domains/release/test_release_forms.py`・`test_release_materials.py`・`test_trail.py`・`test_trail_legacy.py`・`test_dispatch.py`、`domains/records/test_reading_docs.py`、`adapters/test_ci_cli_target.py`・`test_ci_cli_target_queue_wait.py`・`test_ci_cli_target_changed.py`・`test_ci_cli_queue_check.py`、`skills/test_release_workflows.py`、`progress/test_gate_answering.py`・`test_run.py`
 
 ## 関連リンク
 
