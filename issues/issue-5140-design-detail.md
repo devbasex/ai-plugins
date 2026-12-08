@@ -5,9 +5,9 @@
 語と記号は元の設計書に合わせる。
 
 - 記号は設計書の「入出力のコントラクト」の例と同じである。スプリントの Issue を A・B・D、まとめ用の Issue を C・E と書く。`C→A・B` は、C の 1 行目が A と B を挙げることを表す
-- 「回」は、要求の工程の 1 回分の区切りである。工程の行で回を変える事象（開始・開き直し・有効に戻す・完了・出力の記録）のうち、最後のものの番号で表す（設計書の不変条件 I5）
+- 「回」は、要求の工程の 1 回分の区切りである。工程の行で回を変えるイベント（開始・開き直し・有効に戻す・完了・出力の記録）のうち、最後のものの番号で表す（設計書の不変条件 I5）
 - 「移送」は、`move-requirements` がメインディレクトリ（リポジトリを clone したディレクトリ）の要求仕様書を、作業場所の worktree へ移す処理である
-- 「工程の行」は、ステートマシンの中で工程ごとに事象を記録する単位（`row_key`）で、レーンの行（計画の中で並行して進める作業の系列の、実行順の表の 1 行）とは別のものである
+- 「工程の行」は、ステートマシンの中で工程ごとにイベントを記録する単位（`row_key`）で、レーンの行（計画の中で並行して進める作業の系列の、実行順の表の 1 行）とは別のものである
 
 ## モジュールマップ
 
@@ -21,7 +21,7 @@ plugins/ndf/src/ndf/
     ├── requirements_group.py *        # まとめの解決（受ける番号・対応・誤り）
     ├── requirements_wait.py *         # 照会の待ちの記録と再開の判定
     ├── repo_guard.py *                # 所属の照合と、リポジトリの識別
-    ├── requirements_stage.py          # 出力の検査・記録の事象・移送
+    ├── requirements_stage.py          # 出力の検査・記録のイベント・移送
     ├── reopening.py                   # 開き直しで戻す値・keep の比較・要求の工程の完了に共通の確定
     ├── recover.py                     # machine_repo を repo_guard から読む
     ├── command.py                     # new・enable・with_store の呼び出し
@@ -45,7 +45,7 @@ plugins/ndf/src/ndf/
 - **待ちの記録を `requirements_wait.py` に分けた。** 設計書は待ちの処理を `requirements_stage.py` に置くとした。今の 720 行に、検査の差し替え・移送の回の結び付け・待ちの記録を足すと、およそ 950 行になり、上限の 1000 行に近づく。待ちの記録は「照会が止まった後をどう再開するか」という独立した責務なので、別のモジュールにする（決定 3 の「照会だけをやり直す」）
 - **リポジトリの識別（`repo_id`）を `command.py` から `repo_guard.py` へ移す。** `requirements_stage.py`（`move-requirements` の入口）が照合を呼ぶ。`command.py` は `requirements_stage.py` を import するので、照合が `command.py` を import すると循環になる。`command.py` には `from ndf.progress.repo_guard import repo_id` の 1 行を残し、今の 7 か所の呼び出し（`command.repo_id`）は変えない。`command.py` の行数は約 20 行減り、`new` の停止の扱いを足す余地になる
 - **`recover.machine_repo` の本体も `repo_guard.py` へ移す。** `recover.py` は `command.py` を import するので、照合が `recover.py` を import すると同じ循環になる。`recover.py` は `repo_guard.machine_repo` を同じ名前で読み直すだけにし、今の 7 か所の呼び出しは変えない
-- **承認の取り消しの口（`revoker`）を `gate/finishing.py` から `reopening.py` へ移す。** 自動の完了（`run.py`）も、`keep` で開き直した要求の工程の完了で承認を取り消す。`run.py` は `gate/finishing.py` に読まれる側なので、`gate/finishing.py` を読むと輪になる。`gate/finishing.py` には同じ名前で読み直す 1 行を残し、今の 5 か所の呼び出しは変えない
+- **承認の取り消しのエントリポイント（`revoker`）を `gate/finishing.py` から `reopening.py` へ移す。** 自動の完了（`run.py`）も、`keep` で開き直した要求の工程の完了で承認を取り消す。`run.py` は `gate/finishing.py` に読まれる側なので、`gate/finishing.py` を読むと輪になる。`gate/finishing.py` には同じ名前で読み直す 1 行を残し、今の 5 か所の呼び出しは変えない
 - **GitHub の照会を `adapters/github_authors.py` に置く。** `adapters/github.py` は 989 行で足せない（設計書の「文脈と制約」）。照会は `GitHub.repository`（`every_error` を真にした別名のクエリ）と `GitHub.permission_strict` を呼ぶだけで、クライアントの中身を読まない。`adapters/github.py` で変えるのは、GraphQL の誤りの `path` と種類の組を `GitHubError` に残す 1 行だけで、989 行から 990 行になる（下の「別名ごとの不存在と、ほかの誤りの見分け」）
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
@@ -55,8 +55,8 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/progress/requirements_group.py` | 新設 | スプリントの番号と出力のパスから、受ける番号・まとめの対応・誤りを決める | `core/issue_docs`、`adapters/github_authors`、`adapters/github`、`adapters/git`（`repo_of_url`） | `Resolved`・`Lookup`（NamedTuple）、`LookupStopped`（例外）、モジュール | `resolve`、`github_lookup`、`replaced_issues`、`_extra_numbers`、`_checked_group`、`_overlaps`、`_trusted`、`_stopped_of` |
 | `plugins/ndf/src/ndf/progress/requirements_wait.py` | 新設 | 照会の待ちの記録を作り、読んで、再開してよいかを決める | `contracts/causes`、`contracts/result`、`progress/model`、`progress/store`（`run_lock`）、`progress/requirements_group` | `WaitRecord`（NamedTuple）、モジュール | `current_wait`、`wait_drafts`、`waiting_result`、`changed_paths`、`due`、`claimed_resume`、`retry_used`、`creation_retry` |
 | `plugins/ndf/src/ndf/progress/repo_guard.py` | 新設 | 保存済みのスプリントの所属と、作業場所のリポジトリが同じかを確かめる | `adapters/git`、`core/places`、`progress/store`、`progress/model` | `Affiliation`（NamedTuple）、モジュール | `repo_id`（移設）、`_without_userinfo`（移設）、`machine_repo`（移設）、`ensure_same_repo`、`same_repo`、`lazy_affiliation`、`GUARDED` |
-| `plugins/ndf/src/ndf/progress/requirements_stage.py` | 変更 | 要求の工程の出力の検査、記録の事象、移送 | `progress/requirements_group`、`progress/requirements_wait`、`progress/repo_guard` | モジュール | `stage_epoch`（新設）、`checked_output`（変更）、`converted`（変更）、`recorded_docs`（変更）、`creation_finish`（変更）、`finish_requirements`（変更）、`guarded_write`（新設）、`replayed_finish`（新設）、`end_of_stage`（新設）、`effective_completion`（新設）、`move_state`（新設）、`move_requirements`・`move_one`・`_last_step`・`_record_move`・`_continue_move`（変更）、`add_parser`（変更） |
-| `plugins/ndf/src/ndf/progress/reopening.py` | 変更 | 開き直しの事象と、開き直しで戻す値。要求の工程の完了に共通の比較と確定 | `progress/requirements_stage`、`progress/requirements_wait`、`progress/run_view`、`progress/store`、`adapters/github` | `RevokeStopped`（例外）、モジュール | `restored_issues`（新設）、`restore_draft`（新設）、`replayed_enable`（新設）、`approved_target`（新設）、`keep_reopen`（新設）、`complete_requirements`（新設）、`revoker`（移設）、`plan_reopen`（変更）、`committed_reopen`（変更）、`work_stopped`（変更） |
+| `plugins/ndf/src/ndf/progress/requirements_stage.py` | 変更 | 要求の工程の出力の検査、記録のイベント、移送 | `progress/requirements_group`、`progress/requirements_wait`、`progress/repo_guard` | モジュール | `stage_epoch`（新設）、`checked_output`（変更）、`converted`（変更）、`recorded_docs`（変更）、`creation_finish`（変更）、`finish_requirements`（変更）、`guarded_write`（新設）、`replayed_finish`（新設）、`end_of_stage`（新設）、`effective_completion`（新設）、`move_state`（新設）、`move_requirements`・`move_one`・`_last_step`・`_record_move`・`_continue_move`（変更）、`add_parser`（変更） |
+| `plugins/ndf/src/ndf/progress/reopening.py` | 変更 | 開き直しのイベントと、開き直しで戻す値。要求の工程の完了に共通の比較と確定 | `progress/requirements_stage`、`progress/requirements_wait`、`progress/run_view`、`progress/store`、`adapters/github` | `RevokeStopped`（例外）、モジュール | `restored_issues`（新設）、`restore_draft`（新設）、`replayed_enable`（新設）、`approved_target`（新設）、`keep_reopen`（新設）、`complete_requirements`（新設）、`revoker`（移設）、`plan_reopen`（変更）、`committed_reopen`（変更）、`work_stopped`（変更） |
 | `plugins/ndf/src/ndf/progress/recover.py` | 変更 | `machine_repo` を `repo_guard` から読み直す | `progress/repo_guard` | モジュール | `machine_repo`（移設先を読む） |
 | `plugins/ndf/src/ndf/progress/command.py` | 変更 | `new`・`enable` と、DB を開く共通の入口 | `progress/repo_guard`、`progress/reopening`、`progress/requirements_stage` | モジュール | `with_store`（変更）、`_new_drafts`（変更）、`_prepare_new`（変更）、`_check_carry`（変更）、`_cmd_new`（変更）、`_cmd_toggle`（変更） |
 | `plugins/ndf/src/ndf/progress/run.py` | 変更 | 工程の終わりの書き込みと、`next`・`work`・`wait` の待ちの判定 | `progress/requirements_stage`、`progress/requirements_wait`、`progress/reopening` | モジュール | `_finish_stage`（変更）、`_resume`（変更）、`_drive`（変更）、`advance`（変更）、`work`（変更）、`wait`（変更） |
@@ -66,7 +66,7 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/adapters/github_queue.py` | 変更 | キューの照会と取り外しの失敗に、操作と理由を入れる | `adapters/github_merge` | モジュール | `_failed`（変更。操作を受ける）、`dequeue`（変更） |
 | `plugins/ndf/src/ndf/progress/plan/touches.py` | 変更 | 設計書から行の触るファイルを決める | — | モジュール | `_design_from_merge`（変更） |
 | `plugins/ndf/contracts/workflow/context.schema.json` | 変更 | `issues` の説明に書き込み元を足す | — | — | — |
-| `plugins/ndf/contracts/workflow/progress.json` | 変更 | 事象の遷移 | — | — | `manual_finished` の `from` に `running` を足す（下の「入口の呼び出し」の `finish` の再提出） |
+| `plugins/ndf/contracts/workflow/progress.json` | 変更 | イベントの遷移 | — | — | `manual_finished` の `from` に `running` を足す（下の「入口の呼び出し」の `finish` の再提出） |
 
 型の関係は設計書の「構成要素」の図にある。
 
@@ -283,7 +283,7 @@ issueOrPullRequest(number: 5335) {
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `current_wait` | `plugins/ndf/src/ndf/progress/requirements_wait.py` | 新設 | `(events: Sequence[model.Event], rev: int, epoch: int) -> Optional[WaitRecord]` | 要求の工程の行の最後の待ちの記録が、今の回のもので閉じていなければ返す。待ちの記録より後に同じ行の `failed` か `retry` があれば、閉じたものとして None を返す |
-| `wait_drafts` | 同上 | 新設 | `(stop: Stopped, epoch: int, outputs: Sequence[Mapping[str, str]], previous: Optional[WaitRecord], now: datetime, rev: int) -> list[model.EventDraft]` | 待ちの記録を書き直す事象か、回数を使い切ったときの「待ちを閉じる事象と `transient` の失敗の事象」の組を返す |
+| `wait_drafts` | 同上 | 新設 | `(stop: Stopped, epoch: int, outputs: Sequence[Mapping[str, str]], previous: Optional[WaitRecord], now: datetime, rev: int) -> list[model.EventDraft]` | 待ちの記録を書き直すイベントか、回数を使い切ったときの「待ちを閉じるイベントと `transient` の失敗のイベント」の組を返す |
 | `retry_used` | 同上 | 新設 | `(failures: int) -> int` | `causes.retry_delay` に渡す再実行済みの回数（`failures - 1`）を返す |
 | `creation_retry` | 同上 | 新設 | `(stop: LookupStopped, attempt: int) -> Optional[float]` | `new` の照会が `transient` で止まったときの、打ち直すまでの秒を返す。`retry_delay({"kind": "transient"}, retry_used(attempt))` と `stop.retry_after` の長いほう。`retry_delay` が None（回数を使い切った）なら None。`wait_drafts` の時刻の求め方と同じ規則を使う |
 | `claimed_resume` | 同上 | 新設 | `(st: store.Store, machine_id: str, record: WaitRecord, *, held: bool) -> ContextManager[Optional[WaitRecord]]` | 照会の再開を 1 つの呼び出しに限る。`store.run_lock` を待たずに取り、取れなければ None を渡す。呼び出し元が既に同じ排他を持つとき（`held` が真。`work` と、`reopening.work_stopped` の中の `finish`）は取り直さない。取れたら待ちの記録を読み直し、`seq` が同じで時刻を過ぎていればその記録を、変わっていれば読み直した記録を渡す |
@@ -291,11 +291,11 @@ issueOrPullRequest(number: 5335) {
 | `due` | 同上 | 新設 | `(record: WaitRecord, now: datetime) -> bool` | やり直してよい時刻を過ぎたかを返す（`precondition` の記録は時刻を持たず、いつも真） |
 | `changed_paths` | 同上 | 新設 | `(record: WaitRecord, root: Path) -> list[str]` | 残した出力のパスのファイルをメインディレクトリから読み直し、SHA-256 が違うパスを返す |
 
-`WaitRecord` は `seq: int`（記録の事象の番号）、`step: str`（止まった処理。照会なら `lookup`、承認の取り消しなら `revoke`）、`kind: str`、`detail: str`、`targets: tuple[str, ...]`、`retry_after: Optional[float]`（GitHub が示した秒）、`revocations: tuple[dict[str, Any], ...]`（`step` が `revoke` のときの取り消しの対象。PR の番号と承認の記録）、`revoked: tuple[dict[str, Any], ...]`（コメントを書きキューから外したことまで応答で確かめた取り消しの識別子。PR の番号・承認の対象・`approvals` の組）、`merged_prs: tuple[dict[str, Any], ...]`（取り消しの途中でマージ済みと分かった PR の番号とマージのコミット。完了を書くときの警告に使う）、`epoch: int`、`issues: tuple[int, ...]`（検査に使った文脈の `issues`）、`outputs: tuple[dict[str, str], ...]`（パスと SHA-256）、`failures: int`、`retry_at: Optional[datetime]` を持つ。`Stopped` は `LookupStopped` と `reopening.RevokeStopped` のどちらかで、どちらも `kind`・`detail`・`targets`・`retry_after` を持つ。
+`WaitRecord` は `seq: int`（記録のイベントの番号）、`step: str`（止まった処理。照会なら `lookup`、承認の取り消しなら `revoke`）、`kind: str`、`detail: str`、`targets: tuple[str, ...]`、`retry_after: Optional[float]`（GitHub が示した秒）、`revocations: tuple[dict[str, Any], ...]`（`step` が `revoke` のときの取り消しの対象。PR の番号と承認の記録）、`revoked: tuple[dict[str, Any], ...]`（コメントを書きキューから外したことまで応答で確かめた取り消しの識別子。PR の番号・承認の対象・`approvals` の組）、`merged_prs: tuple[dict[str, Any], ...]`（取り消しの途中でマージ済みと分かった PR の番号とマージのコミット。完了を書くときの警告に使う）、`epoch: int`、`issues: tuple[int, ...]`（検査に使った文脈の `issues`）、`outputs: tuple[dict[str, str], ...]`（パスと SHA-256）、`failures: int`、`retry_at: Optional[datetime]` を持つ。`Stopped` は `LookupStopped` と `reopening.RevokeStopped` のどちらかで、どちらも `kind`・`detail`・`targets`・`retry_after` を持つ。
 
 - `wait_drafts`
   - 事後条件: `failures` は `previous` の値に 1 を足した値（`previous` が別の回のものなら 1）。`failures` は初回の失敗を含めた、続けて失敗した照会の数である。`retry_at` は、`stop.retry_after` の時刻と、`causes.retry_delay({"kind": "transient"}, retry_used(failures))` の秒の後の時刻の遅いほう
-  - 事後条件: `retry_delay` が None（回数を使い切った）なら、待ちの記録の代わりに、待ちを閉じる事象（payload の `closed` が真、`seq` は閉じる待ちの記録の番号）と停止理由 `transient` の工程の失敗の事象を、この順に同じ下書きで返す。閉じた後の `current_wait` は None を返す
+  - 事後条件: `retry_delay` が None（回数を使い切った）なら、待ちの記録の代わりに、待ちを閉じるイベント（payload の `closed` が真、`seq` は閉じる待ちの記録の番号）と停止理由 `transient` の工程の失敗のイベントを、この順に同じ下書きで返す。閉じた後の `current_wait` は None を返す
   - 事後条件: `precondition` は回数を数えず、`retry_at` を持たない
 - `claimed_resume`
   - 副作用: `store.run_lock` を照会の間だけ持つ。プロセスが中断すれば排他は外れる（SQLite は flock、PostgreSQL は接続ごとの advisory lock）。中断した照会は何も書いていないので、次の `next` か `finish` が同じ待ちの記録から引き継ぐ
@@ -369,11 +369,11 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 
 - `next` の再開では、残した出力（`outputs`。パスと SHA-256）のファイルを読み直し、SHA-256 が違えば、`lookup` の待ちと同じく `bad_report` で `finish` での渡し直しを案内する
 - やり直した検査の結果で、`keep` の比較から取り消しの対象を求め直す
-- 求め直した取り消しを 1 件ずつ、待ちの記録の `revoked` の識別子（PR の番号・承認の対象・`approvals`）と照らす。一致する取り消しは取り消し済みとして引き継ぎ、送り直さない。PR のすべての取り消しが一致したときだけ、その PR を飛ばし、コメント一覧も読まない。一致しない取り消しが 1 件でもある PR は送り直す（一致した取り消しの行は既にあるので、書き足されない）
+- 求め直した取り消しを 1 件ずつ、待ちの記録の `revoked` の識別子（PR の番号・承認の対象・`approvals`）と照合する。一致する取り消しは取り消し済みとして引き継ぎ、送り直さない。PR のすべての取り消しが一致したときだけ、その PR を飛ばし、コメント一覧も読まない。一致しない取り消しが 1 件でもある PR は送り直す（一致した取り消しの行は既にあるので、書き足されない）
 - 対象から外れた PR の `revoked` は捨てる（取り消した行は PR に残るが、取り消しは打ち直しても状態が変わらない）
 - 既に取り消しを書いた PR へ送り直しても状態は変わらない（`merge_approval.write_revocations` は、取り消しの記録が既にある PR には書き足さない。実装で確かめ、書き足すなら PR ごとに読んでから送る）
 
-**確定した結果は止まった処理の種類によらず持ち越す**: 再開は照会からやり直すので、取り消しで止まった後の再開で照会が一時的に失敗すると、新しい待ちの記録は `step` が `lookup` になる。`revoked` と `merged_prs` を `step` が `revoke` の記録だけに置くと、この時点で確定済みのマージと取り消しの記録が失われる。この設計では、`wait_drafts` が同じ回（`epoch` が同じ）の前の待ちの記録から、`step` によらず `merged_prs` と `revoked` を新しい記録へ写す。`merged_prs` は、完了を書くときに警告へ載せてから捨てる。`revoked` は、上のとおり再開の照らし合わせで一致するものだけを使う。回が変われば、どちらも写さない。
+**確定した結果は止まった処理の種類によらず持ち越す**: 再開は照会からやり直すので、取り消しで止まった後の再開で照会が一時的に失敗すると、新しい待ちの記録は `step` が `lookup` になる。`revoked` と `merged_prs` を `step` が `revoke` の記録だけに置くと、この時点で確定済みのマージと取り消しの記録が失われる。この設計では、`wait_drafts` が同じ回（`epoch` が同じ）の前の待ちの記録から、`step` によらず `merged_prs` と `revoked` を新しい記録へ写す。`merged_prs` は、完了を書くときに警告へ載せてから捨てる。`revoked` は、上のとおり再開の照合で一致するものだけを使う。回が変われば、どちらも写さない。
 
 出力のパスと SHA-256 は、待ちの記録の `outputs` の 1 か所だけに置く。検査の結果は記録しないので、同じ値を 2 か所に持たない。
 
@@ -381,7 +381,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `wait_drafts` | 回数を使い切った | `transient` が設定の回数だけ続いた | `retry_delay` が None | 待ちを閉じる事象と工程の失敗の事象を、同じ書き込みで返す | 停止理由 `transient`、`failed_routes` に従う続け方 | 待ちは閉じているので、次の `next` は古い待ちから照会を再開せず、失敗の続け方を返す。`ndf progress retry` か `finish` で続ける |
+| `wait_drafts` | 回数を使い切った | `transient` が設定の回数だけ続いた | `retry_delay` が None | 待ちを閉じるイベントと工程の失敗のイベントを、同じ書き込みで返す | 停止理由 `transient`、`failed_routes` に従う続け方 | 待ちは閉じているので、次の `next` は古い待ちから照会を再開せず、失敗の続け方を返す。`ndf progress retry` か `finish` で続ける |
 | `claimed_resume` | ほかの呼び出しが再開している | 同じ時刻に `next` と `finish` を打った | `store.run_lock` を取れない | None を渡す。呼び出し元は照会せず、`waiting_result`（残りの秒は 0）を返す | 停止理由 `transient`、再開に打つ `next` | 何も書かない。先の再開が終わった後に打ち直せる |
 | `changed_paths` | ファイルを読めない | 待つ間に消した・移した | `OSError` | 違うパスとして返す | 呼び出し元が `bad_report` と変わったパスを出す | 待ちの記録は残る。`finish` で渡し直せる |
 | `current_wait` | 記録の形が違う | 手で書いた記録・形の変更 | payload のキーの欠け | 待ちの記録が無いとして None を返さず、`internal.InternalError` で止める（黙って照会を始めると上限を越えて打つため） | 停止理由 `internal` | 記録を直すまで再実行できない |
@@ -390,8 +390,8 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| 待ちの記録の事象の種類 | 定数 | `plugins/ndf/src/ndf/progress/requirements_wait.py` | 設計書の「未確認のまま残ること」のとおり、今ある待ちの状態から実装で選ぶ。`requirements_stage.EPOCH_KINDS` に入れない |
-| 待ちの記録の payload | 型 | 同上 | `{"step": "lookup" \| "revoke", "cause": {"kind", "detail", "targets", "retry_after"?}, "revocations"?: [...], "revoked"?: [{"pr", "target", "approvals"}], "merged_prs"?: [{"pr", "commit"}], "epoch", "issues", "outputs": [{"path", "sha256"}], "failures", "retry_at"?}`。待ちを閉じる事象は `{"closed": true, "seq": <閉じる待ちの記録の番号>}` |
+| 待ちの記録のイベントの種類 | 定数 | `plugins/ndf/src/ndf/progress/requirements_wait.py` | 設計書の「未確認のまま残ること」のとおり、今ある待ちの状態から実装で選ぶ。`requirements_stage.EPOCH_KINDS` に入れない |
+| 待ちの記録の payload | 型 | 同上 | `{"step": "lookup" \| "revoke", "cause": {"kind", "detail", "targets", "retry_after"?}, "revocations"?: [...], "revoked"?: [{"pr", "target", "approvals"}], "merged_prs"?: [{"pr", "commit"}], "epoch", "issues", "outputs": [{"path", "sha256"}], "failures", "retry_at"?}`。待ちを閉じるイベントは `{"closed": true, "seq": <閉じる待ちの記録の番号>}` |
 | 回数・間隔の上限 | 設定値 | `plugins/ndf/contracts/limits/cause.transient.json` | 今の値（回数 5・最初の間隔 2 秒・倍率 2・頭打ち 60 秒）。新しい設定は足さない |
 
 ### 並行と排他
@@ -407,15 +407,15 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | `wait_drafts` | `causes.retry_delay`・`causes.policy_of` | `grep -n "def retry_delay\|def policy_of" contracts/causes.py` | `retry_delay` を使う |
 | `waiting_result` | `result.stopped`・`result.command` | `grep -n "def stopped\|def command" contracts/result.py` | 使う |
 | `changed_paths` | `requirements_docs.worktree_candidates`（`recorded_docs` が使う読み取り） | `grep -n "worktree_candidates" progress/requirements_stage.py` | 使う |
-| `current_wait` | `units_wait`（作業の単位の止まり） | `grep -n "^def " progress/units_wait.py` | 使えない。作業の単位のファイルを読み、工程の行の事象を読まない |
-| `due` | — | 時刻の比較だけで、部品は要らない | — |
+| `current_wait` | `units_wait`（作業の単位の止まり） | `grep -n "^def " progress/units_wait.py` | 使えない。作業の単位のファイルを読み、工程の行のイベントを読まない |
+| `due` | — | 時刻の比較だけで、部品は不要 | — |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `current_wait` | 今の回の記録を返す | 記録の後に回が変わった → None。閉じた記録 → None。記録の後に `failed` か `retry` → None | 形の違う記録 → `InternalError` |
-| `wait_drafts` | 1 回目 → `failures` 1、2 秒後 | 上の対応の表の各行の間隔。`retry_after` 60 秒と間隔 2 秒 → 60 秒後。時刻付きの失敗だけが続いても 6 回目の失敗で、待ちを閉じる事象と失敗の事象を同じ下書きで返す | `precondition` は回数を増やさない |
+| `wait_drafts` | 1 回目 → `failures` 1、2 秒後 | 上の対応の表の各行の間隔。`retry_after` 60 秒と間隔 2 秒 → 60 秒後。時刻付きの失敗だけが続いても 6 回目の失敗で、待ちを閉じるイベントと失敗のイベントを同じ下書きで返す | `precondition` は回数を増やさない |
 | `retry_used` | 1 → 0 | 6 → 5 | — |
 | `creation_retry` | 1 回目で GitHub が 60 秒 → 60。示さない → 2 | 5 回目 → 32 | 6 回目 → None |
 | `claimed_resume` | 排他が空いていれば記録を渡す | 取った後に `seq` が変わっていた → 読み直した記録 | 排他を取れない → None |
@@ -427,22 +427,22 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 
 満たす決定: 決定 1・2・5、受け入れ条件 1・2・7・8、不変条件 I1・I4〜I6
 
-分け方の理由: 出力の検査・記録の事象・移送は今のとおりこのモジュールが持つ（決定 2。置き換えは要求の工程の記録だけが行う）。受ける番号の決め方は `resolve` に任せ、このモジュールは結果を事象にする。
+分け方の理由: 出力の検査・記録のイベント・移送は今のとおりこのモジュールが持つ（決定 2。置き換えは要求の工程の記録だけが行う）。受ける番号の決め方は `resolve` に任せ、このモジュールは結果をイベントにする。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `stage_epoch` | `plugins/ndf/src/ndf/progress/requirements_stage.py` | 新設 | `(events: Sequence[model.Event], rev: int) -> int` | 要求の工程の行で回を変える事象（開始・開き直し・有効に戻す・完了・出力の記録）のうち最後のものの番号を返す |
+| `stage_epoch` | `plugins/ndf/src/ndf/progress/requirements_stage.py` | 新設 | `(events: Sequence[model.Event], rev: int) -> int` | 要求の工程の行で回を変えるイベント（開始・開き直し・有効に戻す・完了・出力の記録）のうち最後のものの番号を返す |
 | `recorded_docs` | 同上 | 変更 | `(root: Path, issues: Sequence[int], paths: Sequence[str], lookup: Optional[Callable[[], Lookup]]) -> tuple[list[dict[str, str]], Resolved]` | 渡されたパスのファイルを照会の前にすべて読み、パスと SHA-256 の組を確定してから `resolve` を呼ぶ。`resolve` が `LookupStopped` を投げれば、確定した組を `outputs` に詰めて投げ直す |
 | `converted` | 同上 | 変更 | `(output: Mapping[str, Any], cwd: Path, issues: Sequence[int], lookup: Callable[[], Lookup]) -> tuple[dict[str, Any], list[str], Optional[Resolved]]` | 渡された `issues` と `merged` を外して警告に載せ、`requirements_docs` を組にし、解決の結果を返す |
 | `checked_output` | 同上 | 変更 | `(stage, output, cwd, issues, *, handwritten=False, no_release=False, lookup=None) -> tuple[Any, list[str], list[tuple[str, Optional[str]]], Optional[Resolved]]` | 今の検査に、解決の結果を返す値を足す。`lookup` は呼び出し元が所属の照合の結果（`Affiliation`）から作って渡す。作業場所のリポジトリにリモートが無いときは None を渡す |
-| `end_of_stage` | 同上 | 新設 | `(v: View, s: stages.StageDef, out: Any, merged: Mapping[str, Any], cwd: Path, lookup: Optional[Callable[[], Lookup]]) -> StageEnd` | 工程の終わりの検査と、書く事象（出力・置き換え・終了）か失敗か待ちを決める。`run._finish_stage` から移す |
-| `creation_finish` | 同上 | 変更 | `(snap, path, output, cwd, issues, lookup) -> tuple[list[tuple[str, str]], dict[str, Any], Optional[model.EventDraft]]` | 今の 2 つの値に、置き換えと `merged` を載せた出力の事象（置き換えが無ければ None）を足す |
+| `end_of_stage` | 同上 | 新設 | `(v: View, s: stages.StageDef, out: Any, merged: Mapping[str, Any], cwd: Path, lookup: Optional[Callable[[], Lookup]]) -> StageEnd` | 工程の終わりの検査と、書くイベント（出力・置き換え・終了）か失敗か待ちを決める。`run._finish_stage` から移す |
+| `creation_finish` | 同上 | 変更 | `(snap, path, output, cwd, issues, lookup) -> tuple[list[tuple[str, str]], dict[str, Any], Optional[model.EventDraft]]` | 今の 2 つの値に、置き換えと `merged` を載せた出力のイベント（置き換えが無ければ None）を足す |
 | `finish_requirements` | 同上 | 変更 | `(rev, events, done, draft, created, *, epoch: int, issues: Sequence[int]) -> list[model.EventDraft]` | `guarded_write` と同じ照合をしたうえで、完了済みの工程へのパスの違う出力を断る |
 | `guarded_write` | 同上 | 新設 | `(end: StageEnd) -> Callable[[View], list[model.EventDraft]]` | 書き込みのトランザクションの中で `stage_epoch` と文脈の `issues` を読み直し、検査に使った値（`end.epoch`・`end.issues`）と違えば `EpochMoved` を投げ、同じなら `end.drafts` を返す `build` を作る |
-| `replayed_finish` | 同上 | 新設 | `(st: store.Store, events: Sequence[model.Event], rev: int, created: Mapping[str, Any], paths: Sequence[str], root: Path) -> Optional[Replay]` | 要求仕様書を記録した有効な完了がある要求の工程（行が完了済みか、引き継いで `disabled` のまま）へ、同じパスの集まりで `finish` が打ち直されたときを扱う。パスごとに `move_state` を呼ぶ。移送が進んでいる（下の「移送が進んでいるとみなす条件」）パスはファイルを読まず、記録の SHA-256 を使う。進んでいないパスだけを読んで SHA-256 を比べる。すべて同じ（か、すべて進んでいる）なら空の事象を返し、違うパスがあれば、そのパスだけ新しい SHA-256 にし、ほかのパスは記録の値のままの組で、1 つの事象を返す |
-| `effective_completion` | 同上 | 新設 | `(events: Sequence[model.Event], rev: int, created: Mapping[str, Any]) -> Optional[model.Event]` | 最後の開き直しか有効に戻す事象より後の、最後の完了の事象を返す。完了の事象が無く、要求仕様書を引き継いだ引き継ぎの事象（payload に `carried_requirements` を持つ。下の「入口の呼び出し」）があり、その後に開き直しも有効に戻す事象も無ければ、引き継ぎの事象を返す。どちらも無く、旧版の引き継ぎ（`created` に `requirements_docs` があり、要求の工程の行に作成と同じ書き込みの `disabled` がある。下の「旧版の記録から続ける」）なら、その `disabled` の事象を返す。`created` は作成の時点の定義の改訂のスナップショットの文脈で、旧版はこの値を事象に載せていないので引数で受ける |
+| `replayed_finish` | 同上 | 新設 | `(st: store.Store, events: Sequence[model.Event], rev: int, created: Mapping[str, Any], paths: Sequence[str], root: Path) -> Optional[Replay]` | 要求仕様書を記録した有効な完了がある要求の工程（行が完了済みか、引き継いで `disabled` のまま）へ、同じパスの集まりで `finish` が打ち直されたときを扱う。パスごとに `move_state` を呼ぶ。移送が進んでいる（下の「移送が進んでいるとみなす条件」）パスはファイルを読まず、記録の SHA-256 を使う。進んでいないパスだけを読んで SHA-256 を比べる。すべて同じ（か、すべて進んでいる）なら空のイベントを返し、違うパスがあれば、そのパスだけ新しい SHA-256 にし、ほかのパスは記録の値のままの組で、1 つのイベントを返す |
+| `effective_completion` | 同上 | 新設 | `(events: Sequence[model.Event], rev: int, created: Mapping[str, Any]) -> Optional[model.Event]` | 最後の開き直しか有効に戻すイベントより後の、最後の完了のイベントを返す。完了のイベントが無く、要求仕様書を引き継いだ引き継ぎのイベント（payload に `carried_requirements` を持つ。下の「入口の呼び出し」）があり、その後に開き直しも有効に戻すイベントも無ければ、引き継ぎのイベントを返す。どちらも無く、旧版の引き継ぎ（`created` に `requirements_docs` があり、要求の工程の行に作成と同じ書き込みの `disabled` がある。下の「旧版の記録から続ける」）なら、その `disabled` のイベントを返す。`created` は作成の時点の定義の改訂のスナップショットの文脈で、旧版はこの値をイベントに載せていないので引数で受ける |
 | `move_requirements` | 同上 | 変更 | 変えない | 始めに作成の時点の文脈（`created`）を読み、`effective_completion(events, rev, created)` の番号を覚え、移送の記録に載せる。`created` は `move_one` の退避の前の読み直しにも渡す |
 | `move_state` | 同上 | 新設 | `(events: Sequence[model.Event], completion: model.Event, entry: Mapping[str, str], place: StashPlace) -> MoveState` | 1 つのパスについて、採る進捗の記録と、使う退避先を決める。`move_one`・`_continue_move` と `replayed_finish` の両方がこの関数だけで決める（下の「採る進捗と退避先の選び方」） |
 | `move_one` | 同上 | 変更 | 変えない | 退避の前に `store.approval_lock` を取り、その内側で、始めと同じ `created` を渡した `effective_completion` で完了の番号を読み直す。退避先のファイルの名前に完了の番号を入れる。進捗と退避先は `move_state` で決める |
@@ -455,7 +455,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 
 **照会と読み取りの順**: 検査は、(1) 出力の形を確かめ、(2) 渡されたパスのファイルをすべて読んでパスと SHA-256 の組を確定し、(3) その後で `resolve` を呼んで照会する。照会が止まると、(2) で確定した組が `LookupStopped.outputs` に入り、`StageEnd.waiting` と `finish` の停止の結果から待ちの記録へ渡る。初回の照会で止まっても、比較元の SHA-256 が待ちの記録に残るので、再開のときに待つ間の直しを見つけられる（`changed_paths`）。(2) で読めないファイルがあれば、照会せずに今と同じ読み取りの誤りで断る。
 
-**書き込みの時点の照合を全経路に当てる**: 既存の `run._finish_stage` の `d.write` は、追記の時点で最新の履歴を読むが、渡された下書きを作り直さない。このため、検査の後に別の書き込みがあっても、古い検査の結果をそのまま書く。この設計では、要求の工程の完了を書く経路（自動の完了・待ちからの再開・`finish`）はすべて `guarded_write` の `build` で書く。照合するのは、要求の工程の回（`stage_epoch`）と文脈の `issues` の 2 つである。回が同じでも、別の工程の行の事象（設計承認ゲートで外す回答）が `issues` を変えることがあるので、`issues` も比べる。違えば検査からやり直し、2 回続けて違えば書かない。`finish` は断り、自動の完了と待ちからの再開は工程を失敗にせず、何も書かずに駆動のループへ戻して最新の状態から次の手を決め直す（開き直されていれば、開き直した後の工程を流す）。
+**書き込みの時点の照合を全経路に当てる**: 既存の `run._finish_stage` の `d.write` は、追記の時点で最新の履歴を読むが、渡された下書きを作り直さない。このため、検査の後に別の書き込みがあっても、古い検査の結果をそのまま書く。この設計では、要求の工程の完了を書く経路（自動の完了・待ちからの再開・`finish`）はすべて `guarded_write` の `build` で書く。照合するのは、要求の工程の回（`stage_epoch`）と文脈の `issues` の 2 つである。回が同じでも、別の工程の行のイベント（設計承認ゲートで外す回答）が `issues` を変えることがあるので、`issues` も比べる。違えば検査からやり直し、2 回続けて違えば書かない。`finish` は断り、自動の完了と待ちからの再開は工程を失敗にせず、何も書かずに駆動のループへ戻して最新の状態から次の手を決め直す（開き直されていれば、開き直した後の工程を流す）。
 
 **移送が進んでいるとみなす条件**: 移送の記録があるだけでは、移送が進んでいるとはみなさない。今の移送は「退避した」（`stashed`）を記録してから SHA-256 を確かめ、違えばファイルをメインディレクトリへ戻す（`_return_stash`）。このときも `stashed` の記録は残る。`replayed_finish` は、`move_state`（下の「採る進捗と退避先の選び方」。`move-requirements` と同じ関数）の結果が次のどれかのときだけ、移送が進んでいるとみなす。
 
@@ -463,17 +463,17 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 - 退避先が選ばれ（今の番号の名前の退避先か、条件を満たす旧い名前の退避先）、その退避先のファイル（か `.unlinking`）の SHA-256 が記録の SHA-256 と同じである。採った記録が無くても（旧版が元の名前を外した後、「退避した」を記録する前に中断した場合）、この 2 つを満たせば進んでいるとみなす
 - 最後の進捗が「書いた」で、退避ファイルが無く、記録の移送先に記録した内容があり、メインディレクトリの元の名前のファイルが追跡済みのコミット済みの旧版（`MoveTarget.committed` のそのパスの内容）と同じである。正常な移送では、`_restore_main` が空いた元の名前に追跡済みの旧版を戻し、その後に「終えた」を記録する。この間に中断すると、元の名前にはファイルがあるが、それは移した本文ではない。移送の仕上げ（「終えた」の記録）を再開できる状態なので、メインディレクトリの旧版を読まず、記録の SHA-256 を使う。元が未追跡（`committed` が None）なら `_restore_main` はファイルを作らないので、この場合には当たらない
 
-**退避先の存在と内容を分ける**: 今の移送は、SHA-256 を確かめる前にファイルを退避する（`_stash_original` の後に `_stash_verified`）。このため、今の番号の名前の退避先に、要求の工程の完了の後に編集した別の内容が残ることがある。退避先があるだけで進んでいるとみなすと、`replayed_finish` は本文に合わない SHA-256 のまま成功を返し、次の移送が SHA-256 の違いで止まる。この設計では、退避先の内容の SHA-256 が記録と違えば、`replayed_finish` は何も書かずに `precondition` で止まる。案内には退避先のパスを示し、`move-requirements` を打つと退避先の本文がメインディレクトリへ戻ること（既存の `_return_stash`）と、戻った後に同じ `finish` を打てば新しい SHA-256 を記録することを示す。`move_state` が退避先を選ぶ規則（下の 2）は変えない。内容を照らすのは `replayed_finish` の側である
+**退避先の存在と内容を分ける**: 今の移送は、SHA-256 を確かめる前にファイルを退避する（`_stash_original` の後に `_stash_verified`）。このため、今の番号の名前の退避先に、要求の工程の完了の後に編集した別の内容が残ることがある。退避先があるだけで進んでいるとみなすと、`replayed_finish` は本文に合わない SHA-256 のまま成功を返し、次の移送が SHA-256 の違いで止まる。この設計では、退避先の内容の SHA-256 が記録と違えば、`replayed_finish` は何も書かずに `precondition` で止まる。案内には退避先のパスを示し、`move-requirements` を打つと退避先の本文がメインディレクトリへ戻ること（既存の `_return_stash`）と、戻った後に同じ `finish` を打てば新しい SHA-256 を記録することを示す。`move_state` が退避先を選ぶ規則（下の 2）は変えない。内容を照合するのは `replayed_finish` の側である
 
 最後の進捗が「退避した」か「書いた」で、退避ファイルが無く、メインディレクトリに同じパスのファイルがあり、上の 3 つ目の箇条（移送の仕上げを再開できる状態）に当たらないときは、巻き戻した移送として扱い、SHA-256 を比べる。違えば新しい SHA-256 を記録し、続く `move-requirements` が新しい SHA-256 の記録として移し直す（移送の記録はパスと SHA-256 の組で引くので、古い記録に縛られない）。「書いた」の後でも巻き戻しは起きる。今の `move_one` は、「書いた」の後に移送先が替わったか書いた内容が無くなっていると、退避ファイルから書き直し、失敗すると `_return_stash` で本文をメインディレクトリへ戻す。このとき最後の進捗は「書いた」のまま残る（既存の `_written_resume` が、退避ファイルが無く元の名前に記録した内容があれば最初から移し直すのと同じ判定）。
 
-**退避先のファイルを完了に結び付ける**: これまで、退避先のファイルの名前は、ステートマシンの ID とパスだけで決まっていた（`STASH_PREFIX`＋`run_mark(machine_id)`＋ファイル名）。`_continue_move` は、有効な進捗の事象が無くても、残った退避ファイルを使う。このため、前回の移送が退避した直後に中断し、同じパスで要求の工程を完了し直すと、新しい移送が古い退避ファイルを今回の内容として使う。この設計では、退避先の名前に完了の番号を入れる（`STASH_PREFIX`＋`run_mark(machine_id)`＋`-c<完了の番号>-`＋ファイル名。`.unlinking` はその後ろに付くので同じく結び付く）。今回の移送は今回の番号の名前だけを使い、古い番号の退避ファイルは消さずに残して、そのパスを警告に載せる。古い退避ファイルは、前回の内容を保全するものとして利用者が確かめてから消す。
+**退避先のファイルを完了に結び付ける**: これまで、退避先のファイルの名前は、ステートマシンの ID とパスだけで決まっていた（`STASH_PREFIX`＋`run_mark(machine_id)`＋ファイル名）。`_continue_move` は、有効な進捗のイベントが無くても、残った退避ファイルを使う。このため、前回の移送が退避した直後に中断し、同じパスで要求の工程を完了し直すと、新しい移送が古い退避ファイルを今回の内容として使う。この設計では、退避先の名前に完了の番号を入れる（`STASH_PREFIX`＋`run_mark(machine_id)`＋`-c<完了の番号>-`＋ファイル名。`.unlinking` はその後ろに付くので同じく結び付く）。今回の移送は今回の番号の名前だけを使い、古い番号の退避ファイルは消さずに残して、そのパスを警告に載せる。古い退避ファイルは、前回の内容を保全するものとして利用者が確かめてから消す。
 
-**更新の時点で動いている旧版の移送**: 更新の前から動いている旧版のプロセスは、新しい排他（`store.approval_lock`）を取らず、新しい完了の後にも番号の無い移送の記録を書きうる。書いた時刻だけでは、その記録を今回の回の記録と見分けられない。この設計では、更新の後の版が書く完了の事象（`finished`・`manual_finished`・引き継ぎの事象）の payload に `move_binding: true` を載せる。`move_binding` を持つ完了が有効な間は、番号の無い記録を読まない。番号の無い記録を読むのは、有効な完了が更新より前の版のもの（`move_binding` が無い）のときだけである。旧版の移送がファイルを前回の作業場所へ動かしていたときは、今回の移送は元のファイルが無いとして `precondition` で止まり、読まなかった番号の無い記録の移送先を示す。利用者は、そのファイルをメインディレクトリへ戻してから `move-requirements` を打ち直す。旧版の移送も、パスごとの同じファイルの排他（`lock_path`）を取るので、同じパスを同時に動かすことは無い。
+**更新の時点で動いている旧版の移送**: 更新の前から動いている旧版のプロセスは、新しい排他（`store.approval_lock`）を取らず、新しい完了の後にも番号の無い移送の記録を書きうる。書いた時刻だけでは、その記録を今回の回の記録と見分けられない。この設計では、更新の後の版が書く完了のイベント（`finished`・`manual_finished`・引き継ぎのイベント）の payload に `move_binding: true` を載せる。`move_binding` を持つ完了が有効な間は、番号の無い記録を読まない。番号の無い記録を読むのは、有効な完了が更新より前の版のもの（`move_binding` が無い）のときだけである。旧版の移送がファイルを前回の作業場所へ動かしていたときは、今回の移送は元のファイルが無いとして `precondition` で止まり、読まなかった番号の無い記録の移送先を示す。利用者は、そのファイルをメインディレクトリへ戻してから `move-requirements` を打ち直す。旧版の移送も、パスごとの同じファイルの排他（`lock_path`）を取るので、同じパスを同時に動かすことは無い。
 
 **旧版の記録から続ける**: 有効な完了が `move_binding` を持たないときは、旧版が残した状態からも続ける（設計書の「更新より前の移送の記録」「更新より前の版で引き継いだスプリント」）。
 
-- 旧版の引き継ぎ: `effective_completion` は、完了の事象も要求仕様書を引き継いだ引き継ぎの事象も無く、`created`（作成の時点の定義の改訂のスナップショットの文脈）に `requirements_docs` があり、要求の工程の行に作成と同じ書き込みの `disabled` があり、その後に `reopened` も `enabled` も無ければ、その `disabled` を返す。旧版の作成の処理は `requirements_docs` をスナップショットに保存し、事象には載せないので、`created` を引数で受ける。移送の始めと、退避の前の排他の内側の読み直しには、同じ `created` を渡す。`disabled` は `move_binding` を持たないので、以後は印の無い完了として扱う
+- 旧版の引き継ぎ: `effective_completion` は、完了のイベントも要求仕様書を引き継いだ引き継ぎのイベントも無く、`created`（作成の時点の定義の改訂のスナップショットの文脈）に `requirements_docs` があり、要求の工程の行に作成と同じ書き込みの `disabled` があり、その後に `reopened` も `enabled` も無ければ、その `disabled` を返す。旧版の作成の処理は `requirements_docs` をスナップショットに保存し、イベントには載せないので、`created` を引数で受ける。移送の始めと、退避の前の排他の内側の読み直しには、同じ `created` を渡す。`disabled` は `move_binding` を持たないので、以後はマーカーの無い完了として扱う
 
 **採る進捗と退避先の選び方**: `move_state` は、1 つのパスについて次の順に決め、`MoveState`（採った最後の進捗、そのときの移送先、その記録が完了の番号を持っていたか、使う退避先: 今の名前・旧い名前・無し）を返す。`move_one`（パスごとのファイルの排他 `lock_path` の内側）と `replayed_finish` が同じ関数を呼ぶので、2 つの入口で採る記録と退避先が食い違わない。
 
@@ -486,14 +486,14 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
    - メインディレクトリの元の名前にファイルが無いか、退避先のファイルと同じ inode である（元の名前を外す途中）
 4. どれにも当たらなければ、退避先は無しとする。旧い名前の退避先が残っていれば（SHA-256 が違う旧版の別の回の退避物など）、触らずに残して警告にパスを載せる。メインディレクトリの元の名前に今回の SHA-256 と同じファイルがあれば、そのファイルから今と同じ手順で移送を続ける。元の名前にファイルが無く、使える退避先も無いときだけ `MoveStopped`（`precondition`）で止まり、残した退避先のパスを示す
 
-採った記録が無くても 3 で旧い名前の退避先を使うのは、旧版の `_stash_original` が、元の名前を `.unlinking` 経由で外してから「退避した」を記録するためである。外す途中で中断すると、記録が無いまま、元の名前が無く退避先に本文だけが残る。作成の時点から要求の工程が無効の旧版の引き継ぎでも、記録済みの SHA-256 と照らして同じなら、その本文は今回の内容である。
+採った記録が無くても 3 で旧い名前の退避先を使うのは、旧版の `_stash_original` が、元の名前を `.unlinking` 経由で外してから「退避した」を記録するためである。外す途中で中断すると、記録が無いまま、元の名前が無く退避先に本文だけが残る。作成の時点から要求の工程が無効の旧版の引き継ぎでも、記録済みの SHA-256 と照合して同じなら、その本文は今回の内容である。
 
 旧い名前の退避先を使うときは、`_continue_move` が今の番号の名前へ改名してから（同じ親ディレクトリの中の `rename`。退避先の中の `.unlinking` も一緒に移る）、完了の番号を載せた「退避した」を記録し、今と同じ手順で続ける。改名は退避先の名前だけを変え、メインディレクトリの元の名前には触れない。改名の後に中断しても、次の移送は今の番号の名前の退避先から続ける。
 
-`end_of_stage` を新設して `run._finish_stage` の本体を移す理由: `run.py` は 1000 行で、待ちの扱いを足す行が無い。工程の終わりの検査と事象の組み立てを移し、`run._finish_stage` は書くか失敗か待ちかの振り分けだけにする。`run.py` の行数は今より増やさない。
+`end_of_stage` を新設して `run._finish_stage` の本体を移す理由: `run.py` は 1000 行で、待ちの扱いを足す行が無い。工程の終わりの検査とイベントの組み立てを移し、`run._finish_stage` は書くか失敗か待ちかの振り分けだけにする。`run.py` の行数は今より増やさない。
 
 - `converted`
-  - 事後条件: 返す `outputs` に `issues` と `merged` は無い。置き換えがあれば、置き換えの値は `Resolved` から事象を組む側が載せる
+  - 事後条件: 返す `outputs` に `issues` と `merged` は無い。置き換えがあれば、置き換えの値は `Resolved` からイベントを組む側が載せる
 - `end_of_stage`
   - 事後条件: 置き換えがあれば、`outputs_recorded` の payload を `{"outputs": {..., "issues": [...]}, "merged": {"<C>": [A, B]}}` にし、終了と同じ並びで返す。`merged` は文脈へ入れない（`stages.recorded_outputs` が `outputs` だけを重ねる）
   - 副作用: メインディレクトリのファイルを読む。余分な番号があれば GitHub を読む
@@ -518,18 +518,18 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `EPOCH_KINDS` | 定数 | `plugins/ndf/src/ndf/progress/requirements_stage.py` | 開始・`reopened`・`enabled`・完了（`finished`・`manual_finished`）・`outputs_recorded` の種類の名前。待ちの記録の種類は入れない |
-| `MERGED` | 定数 | 同上 | `"merged"`（出力の事象の payload のキー。文脈のキーではない） |
-| 移送の記録の `completion` | payload のキー | `requirements_move` の事象 | 有効な完了の事象の番号。更新より前の記録には無い |
-| 完了の事象の `move_binding` | payload のキー | `finished`・`manual_finished`・引き継ぎの事象 | 真。更新の後の版が書いた完了であることを表す |
+| `MERGED` | 定数 | 同上 | `"merged"`（出力のイベントの payload のキー。文脈のキーではない） |
+| 移送の記録の `completion` | payload のキー | `requirements_move` のイベント | 有効な完了のイベントの番号。更新より前の記録には無い |
+| 完了のイベントの `move_binding` | payload のキー | `finished`・`manual_finished`・引き継ぎのイベント | 真。更新の後の版が書いた完了であることを表す |
 | 退避先のファイルの名前 | 形 | `requirements_stage.py` | `STASH_PREFIX`＋`run_mark(machine_id)`＋`-c<完了の番号>-`＋ファイル名 |
 
-`merged` のキーを文字列の番号にする理由: 事象の payload は JSON で保存するので、整数のキーは文字列に変わる。書く側で文字列にし、読む側で整数へ戻す 1 か所の関数を `requirements_stage.py` に置く。
+`merged` のキーを文字列の番号にする理由: イベントの payload は JSON で保存するので、整数のキーは文字列に変わる。書く側で文字列にし、読む側で整数へ戻す 1 か所の関数を `requirements_stage.py` に置く。
 
 ### 並行と排他
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 要求の工程の完了（自動の完了・待ちからの再開・`finish`）と、`retry` の開き直し・ほかの `finish`・設計承認ゲートの回答 | 要求の工程の行の事象と文脈の `issues` | `guarded_write` の `build` の中で `stage_epoch` と文脈の `issues` を読み直す | 両方が同じなら書く。違えば検査からやり直す |
+| 要求の工程の完了（自動の完了・待ちからの再開・`finish`）と、`retry` の開き直し・ほかの `finish`・設計承認ゲートの回答 | 要求の工程の行のイベントと文脈の `issues` | `guarded_write` の `build` の中で `stage_epoch` と文脈の `issues` を読み直す | 両方が同じなら書く。違えば検査からやり直す |
 | 古い `move-requirements` と、開き直しの後の `move-requirements` | メインディレクトリの要求仕様書 | 退避の前に `store.approval_lock` を取り、内側で完了の番号を読み直す | 番号の違う移送はファイルを動かさない。今の回の移送は記録の進捗から続ける |
 
 `store.approval_lock` を選ぶ理由: 開き直し（`finishing._append_reopen`）が既に同じ排他を取る。新しい排他を作ると、開き直しの側も取り直す必要があり、取る順序の取り違えでデッドロックしうる。
@@ -545,8 +545,8 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `stage_epoch` | `stages.reopened_at`、`model.fold` | `grep -n "def reopened_at" progress/stages.py` | 使えない。`reopened_at` は開き直しの番号だけを返し、完了や有効に戻す事象を数えない |
-| `end_of_stage` | `stages.outputs_draft` | `grep -n "def outputs_draft" progress/stages.py` | 使う。返した事象の payload に `merged` を足す |
+| `stage_epoch` | `stages.reopened_at`、`model.fold` | `grep -n "def reopened_at" progress/stages.py` | 使えない。`reopened_at` は開き直しの番号だけを返し、完了や有効に戻すイベントを数えない |
+| `end_of_stage` | `stages.outputs_draft` | `grep -n "def outputs_draft" progress/stages.py` | 使う。返したイベントの payload に `merged` を足す |
 | `replayed_finish` | `finish_requirements` の「同じ値なら書かない」 | 読んで確かめた | 使えない。ファイルを読む前に移送の記録を見る必要がある |
 | `effective_completion` | `reopening._since_reopened` | 読んで確かめた | 使えない。`enabled` を区切りに数えない |
 
@@ -556,15 +556,15 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | --- | --- | --- | --- |
 | `stage_epoch` | 完了の後 → 完了の番号 | 待ちの記録の後でも変わらない。番号が同じ並びのまま開き直す → 変わる | — |
 | `converted` | `outputs.issues`・`outputs.merged` を外し警告を出す | 置き換えの無い経路でも外す | 形の誤り → 今と同じ誤り |
-| `end_of_stage` | C の 1 本 → 出力・置き換え・終了の 3 つの事象 | A・B だけ → 照会せず今と同じ事象。C・B の出力に `merge_edits` がある → `lookup` を呼ばずに `precondition` の失敗。作業の結果を記録してから工程を終える経路（`run._finish_stage` が `folding.stage_output` で `out` と `merged` を作る）で、工程の出力に `merge_edits` を宣言していなくても、`lookup` を呼ばずに `precondition` で止まる | 初回の照会の停止 → `waiting` の `outputs` に照会の前に読んだパスと SHA-256。誤り → `bad_report` |
-| `creation_finish` | C の 1 本 → 置き換えの事象 | 置き換えが無い → None | 照会の停止 → `LookupStopped` が上がる |
-| `finish_requirements` | 未完了 → 終了と出力 | 回が変わる → `EpochMoved`。要求の工程の行の事象は変わらず、設計の行の外す回答で `issues` だけが変わる → `EpochMoved` | 完了済みにパスの違う出力 → `Refused` |
-| `guarded_write` | 回と `issues` が同じ → 下書きを返す | 要求の工程の行の事象は変わらず、別の行の設計承認の回答で `issues` が変わる → `EpochMoved`（自動の完了と待ちからの再開の両方で、外された Issue を戻さない） | 回が変わる → `EpochMoved` |
-| `replayed_finish` | 有効な完了の記録が「書いた」か「終えた」→ 空の事象（成功）。2 本のうち 1 本だけを移した後、移していない 1 本を直して `finish` → 移した 1 本は読まずに記録の SHA-256 のまま、直した 1 本だけ新しい SHA-256 の事象。続く `move-requirements` が直した 1 本を移す。旧版の完了の後に旧版が「終えた」を書き、版を上げてから同じ `finish` → メインディレクトリのファイルを読まずに空の事象 | 移送の記録が無く同じ SHA-256 → 空。「退避した」で今回の番号の退避ファイルがあり、内容が記録の SHA-256 と同じ → 空。追跡済みの要求仕様書を移し、`_restore_main` が元の名前に旧版を戻した直後で「終えた」の記録の前に中断した → メインディレクトリの旧版を読まずに空の事象 | 今回の番号の退避ファイルの内容が、完了の後に編集した別の内容 → 何も書かずに `precondition`、退避先のパスと `move-requirements` で戻す案内。「退避した」の後に SHA-256 の違いで巻き戻され、退避ファイルが無い → 新しい SHA-256 の事象を返し、続く `move-requirements` が新しい内容を移す。「書いた」の後に別の移送先への書き直しが失敗して本文がメインディレクトリへ戻り、利用者がそのファイルを直した → メインディレクトリを読み、新しい SHA-256 の事象。旧版が元の名前を `.unlinking` へ外した直後で進捗の事象が無く、記録と同じ SHA-256 の旧い名前の退避先がある → メインディレクトリを読まずに空の事象。移送の記録が無く違う SHA-256 → 新しい SHA-256 と前回の `issues`・`merged` |
-| `effective_completion` | 開き直しの後の完了 | `enabled` の後の完了。完了が無く要求仕様書を引き継いだ引き継ぎの事象だけ → 引き継ぎの事象。要求の工程を無効にしない `--carry` の引き継ぎの事象（`origin` だけ）→ 完了として扱わない。引き継ぎの後に `enabled` → None。旧版の `--carry --disable` の記録（完了も引き継ぎの事象も無く、文脈に `requirements_docs`）→ 作成の書き込みの `disabled`。その後に `enabled` → None | 開き直しの後に完了が無い → None。文脈に `requirements_docs` が無い `disabled` → None |
+| `end_of_stage` | C の 1 本 → 出力・置き換え・終了の 3 つのイベント | A・B だけ → 照会せず今と同じイベント。C・B の出力に `merge_edits` がある → `lookup` を呼ばずに `precondition` の失敗。作業の結果を記録してから工程を終える経路（`run._finish_stage` が `folding.stage_output` で `out` と `merged` を作る）で、工程の出力に `merge_edits` を宣言していなくても、`lookup` を呼ばずに `precondition` で止まる | 初回の照会の停止 → `waiting` の `outputs` に照会の前に読んだパスと SHA-256。誤り → `bad_report` |
+| `creation_finish` | C の 1 本 → 置き換えのイベント | 置き換えが無い → None | 照会の停止 → `LookupStopped` が上がる |
+| `finish_requirements` | 未完了 → 終了と出力 | 回が変わる → `EpochMoved`。要求の工程の行のイベントは変わらず、設計の行の外す回答で `issues` だけが変わる → `EpochMoved` | 完了済みにパスの違う出力 → `Refused` |
+| `guarded_write` | 回と `issues` が同じ → 下書きを返す | 要求の工程の行のイベントは変わらず、別の行の設計承認の回答で `issues` が変わる → `EpochMoved`（自動の完了と待ちからの再開の両方で、外された Issue を戻さない） | 回が変わる → `EpochMoved` |
+| `replayed_finish` | 有効な完了の記録が「書いた」か「終えた」→ 空のイベント（成功）。2 本のうち 1 本だけを移した後、移していない 1 本を直して `finish` → 移した 1 本は読まずに記録の SHA-256 のまま、直した 1 本だけ新しい SHA-256 のイベント。続く `move-requirements` が直した 1 本を移す。旧版の完了の後に旧版が「終えた」を書き、版を上げてから同じ `finish` → メインディレクトリのファイルを読まずに空のイベント | 移送の記録が無く同じ SHA-256 → 空。「退避した」で今回の番号の退避ファイルがあり、内容が記録の SHA-256 と同じ → 空。追跡済みの要求仕様書を移し、`_restore_main` が元の名前に旧版を戻した直後で「終えた」の記録の前に中断した → メインディレクトリの旧版を読まずに空のイベント | 今回の番号の退避ファイルの内容が、完了の後に編集した別の内容 → 何も書かずに `precondition`、退避先のパスと `move-requirements` で戻す案内。「退避した」の後に SHA-256 の違いで巻き戻され、退避ファイルが無い → 新しい SHA-256 のイベントを返し、続く `move-requirements` が新しい内容を移す。「書いた」の後に別の移送先への書き直しが失敗して本文がメインディレクトリへ戻り、利用者がそのファイルを直した → メインディレクトリを読み、新しい SHA-256 のイベント。旧版が元の名前を `.unlinking` へ外した直後で進捗のイベントが無く、記録と同じ SHA-256 の旧い名前の退避先がある → メインディレクトリを読まずに空のイベント。移送の記録が無く違う SHA-256 → 新しい SHA-256 と前回の `issues`・`merged` |
+| `effective_completion` | 開き直しの後の完了 | `enabled` の後の完了。完了が無く要求仕様書を引き継いだ引き継ぎのイベントだけ → 引き継ぎのイベント。要求の工程を無効にしない `--carry` の引き継ぎのイベント（`origin` だけ）→ 完了として扱わない。引き継ぎの後に `enabled` → None。旧版の `--carry --disable` の記録（完了も引き継ぎのイベントも無く、文脈に `requirements_docs`）→ 作成の書き込みの `disabled`。その後に `enabled` → None | 開き直しの後に完了が無い → None。文脈に `requirements_docs` が無い `disabled` → None |
 | `move_one` | 同じ完了の番号 → 移す | `move_binding` の無い完了の後の番号の無い記録 → 続ける。前 → 読まない。`move_binding` のある完了の後の番号の無い記録 → 読まない | 排他の内側で番号が違う → `precondition` で止まりファイルは動かない。旧版の移送が元のファイルを動かした → `precondition` で移送先を示す |
 | `_continue_move` | 今回の番号の退避ファイルから続ける | 旧い回の移送を退避の直後に中断し、同じパスで完了し直す → 旧い退避ファイルを残したまま、今回のメインディレクトリのファイルを移す。`move_binding` の無い完了の後、旧版の移送が退避した直後（`.unlinking` が残った場合も）→ 旧い名前の退避ファイルを今の番号の名前へ改名して移し終える。旧版の引き継ぎで、旧版の移送が元の名前を `.unlinking` へ外した直後（「退避した」の記録が無い）に版を上げる → 記録済みの SHA-256 と同じなら旧い名前の退避先から移し終える | 旧い名前の退避ファイルの SHA-256 が記録と違い、メインディレクトリに今回の SHA-256 のファイルがある → 退避ファイルを残して警告し、メインディレクトリのファイルを移す。旧い名前の退避ファイルの SHA-256 が記録と違い、メインディレクトリにもファイルが無い → 触らずに `precondition`。`move_binding` のある完了の後の旧い名前の退避ファイル → 使わずに残す。採った最後の記録が完了の番号を持つ（更新の後に書いた）とき → 旧い名前の退避先を使わない |
-| `move_state` | 今の名前の退避先 → 今の名前 | 採った記録が無く、旧い名前の退避先の SHA-256 が記録と同じ → 旧い名前。`move_one` と `replayed_finish` に同じ事象と退避先を渡すと同じ結果 | 採った最後の記録が番号付き → 旧い名前を選ばない |
+| `move_state` | 今の名前の退避先 → 今の名前 | 採った記録が無く、旧い名前の退避先の SHA-256 が記録と同じ → 旧い名前。`move_one` と `replayed_finish` に同じイベントと退避先を渡すと同じ結果 | 採った最後の記録が番号付き → 旧い名前を選ばない |
 
 ## 開き直しで戻す値と keep の比較
 
@@ -572,7 +572,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 
 `keep` は、`ndf progress retry` の `--later keep` である。完了済みの設計と承認を残したまま、要求の工程だけを開き直す（設計書の「`--later keep` で開き直したとき」）。
 
-分け方の理由: 戻す値を求める関数（`restored_issues`）と、事象を組む関数（`restore_draft`）を分ける。`retry` の開き直しと `enable` は、どちらも同じ値を別の事象に結び付けて書くので、値の求め方を 1 か所に置く。
+分け方の理由: 戻す値を求める関数（`restored_issues`）と、イベントを組む関数（`restore_draft`）を分ける。`retry` の開き直しと `enable` は、どちらも同じ値を別のイベントに結び付けて書くので、値の求め方を 1 か所に置く。
 
 ### 関数の仕様
 
@@ -580,16 +580,16 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | --- | --- | --- | --- | --- |
 | `restored_issues` | `plugins/ndf/src/ndf/progress/reopening.py` | 新設 | `(v: View, created: Mapping[str, Any]) -> list[int]` | 起点の番号（引き継ぎの起点か作成の時点の `issues`）から、設計承認ゲートで外した番号を古い順に引いた値を返す |
 | `restore_draft` | 同上 | 新設 | `(v: View, created: Mapping[str, Any], bound_seq: int, bound_kind: str) -> model.EventDraft` | 戻した値の `outputs_recorded` を、同じ書き込みの `reopened` か `enabled` の番号を payload に載せて組む |
-| `replayed_enable` | 同上 | 新設 | `(v: View) -> bool` | 要求の工程の最後の事象が、`enabled` と、それに結び付いた戻した値の `outputs_recorded` の組であり、その後に工程の開始が無いかを返す |
-| `approved_target` | 同上 | 新設 | `(v: View) -> Target` | 前回の完了の記録から、その後の設計承認ゲートで外した番号を除いた `issues`・パスと SHA-256・`merged` を返す。パスと SHA-256 は、設計承認ゲートの承認の回答の事象より前の事象だけを重ねた文脈から復元する（下の「`--carry` の引き継ぎの事象」）。承認の後に `replayed_finish` が記録した SHA-256 は使わない |
+| `replayed_enable` | 同上 | 新設 | `(v: View) -> bool` | 要求の工程の最後のイベントが、`enabled` と、それに結び付いた戻した値の `outputs_recorded` の組であり、その後に工程の開始が無いかを返す |
+| `approved_target` | 同上 | 新設 | `(v: View) -> Target` | 前回の完了の記録から、その後の設計承認ゲートで外した番号を除いた `issues`・パスと SHA-256・`merged` を返す。パスと SHA-256 は、設計承認ゲートの承認の回答のイベントより前のイベントだけを重ねた文脈から復元する（下の「`--carry` の引き継ぎのイベント」）。承認の後に `replayed_finish` が記録した SHA-256 は使わない |
 | `keep_reopen` | 同上 | 新設 | `(v: View, done: Target) -> Optional[Reopen]` | `keep` で開き直した要求の工程の完了の対象が `approved_target` と違えば、後の工程を `--later reopen` と同じに開き直す `Reopen` を返す |
 | `complete_requirements` | 同上 | 新設 | `(st: store.Store, machine_id: str, end: StageEnd, revoke: Revoke) -> CompletionResult` | 要求の工程の完了に共通の比較と確定。`keep_reopen` で比べ、開き直しが必要なら `store.approval_lock` の内側で承認の取り消しを送り、`guarded_write` の下書きに開き直しの下書きを足して 1 回で書く。取り消しを送れなければ何も書かずに `RevokeStopped` を返す |
 | `revoker` | 同上 | 移設 | `(get_hub: Callable[[], GitHub], not_done: str) -> Revoke` | `gate/finishing.py` から移す。送れなければ `RevokeStopped` を投げる |
 | `work_stopped` | 同上 | 変更 | 変えない | `run.launching` の代わりに `store.launching` を呼ぶ（`run` への依存を外す） |
 | `plan_reopen` | 同上 | 変更 | 変えない | 開き直す工程に要求の工程が入るとき、`restore_draft` を同じ下書きに足す |
-| `committed_reopen` | 同上 | 変更 | 変えない | 開き直しの後に別の記録があるかで、再送かどうかを見分ける。戻した値の事象のうち、payload の `bound_seq` がその開き直しを指すものは、この「その後の記録」に数えない |
+| `committed_reopen` | 同上 | 変更 | 変えない | 開き直しの後に別の記録があるかで、再送かどうかを見分ける。戻した値のイベントのうち、payload の `bound_seq` がその開き直しを指すものは、この「その後の記録」に数えない |
 
-`Target` は `issues: frozenset[int]`、`paths: frozenset[str]`、`digests: frozenset[tuple[str, str]]`（パスと SHA-256 の組）、`merged: frozenset[tuple[int, frozenset[int]]]` を持つ。`CompletionResult` は `seqs: list[int]`（書いた事象の番号。書かなければ空）と `stopped: Optional[RevokeStopped]` を持つ。`RevokeStopped` は `model.Refused` の派生の例外で、`kind`（`transient`・`precondition`）・`detail`・`targets`（送れなかった PR の番号）・`retry_after`・`revocations`（送る対象のすべて）・`revoked`（この呼び出しで、「承認の取り消しで止まったときの再開」の表のとおり取り消し済みと確かめた取り消しの識別子。PR の番号・承認の対象・`approvals` の組）を持つ。`model.Refused` の派生にするので、今の 5 か所の呼び出し元（開き直し・回答・承認の待ちの書き直し）は、これまでどおり断りとして扱える。
+`Target` は `issues: frozenset[int]`、`paths: frozenset[str]`、`digests: frozenset[tuple[str, str]]`（パスと SHA-256 の組）、`merged: frozenset[tuple[int, frozenset[int]]]` を持つ。`CompletionResult` は `seqs: list[int]`（書いたイベントの番号。書かなければ空）と `stopped: Optional[RevokeStopped]` を持つ。`RevokeStopped` は `model.Refused` の派生の例外で、`kind`（`transient`・`precondition`）・`detail`・`targets`（送れなかった PR の番号）・`retry_after`・`revocations`（送る対象のすべて）・`revoked`（この呼び出しで、「承認の取り消しで止まったときの再開」の表のとおり取り消し済みと確かめた取り消しの識別子。PR の番号・承認の対象・`approvals` の組）を持つ。`model.Refused` の派生にするので、今の 5 か所の呼び出し元（開き直し・回答・承認の待ちの書き直し）は、これまでどおり断りとして扱える。
 
 **完了の経路をすべて `complete_requirements` に通す**: `keep_reopen` を `_cmd_finish` だけに置くと、自動の完了（`run._finish_stage`）と、待ちからの再開（`run.advance`・`run.work`）には当たらない。すると、`finish` では承認を取り直す対象の変更を、`next` と `work` では以前の承認のまま進められる。この設計では、要求の工程の完了を書く経路（`run._finish_stage`・待ちからの再開・`finishing._cmd_finish`）は、`end_of_stage` の結果を `complete_requirements` に渡して書く。`complete_requirements` は `reopening.py` にあり、`run.py` と `gate/finishing.py` のどちらからも上から下へ読む（モジュールマップの依存の向き）。
 
@@ -597,7 +597,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 
 **取り消しの失敗の区分を残す**: これまでの `finishing.revoker` は、`GitHubError` を `model.Refused` に包むので、通信の失敗と権限の不足の区別と、GitHub が示した待ちの秒が失われていた。この設計では、`revoker` が `GitHubError.passing` で区分を決め（真なら `transient`、偽なら `precondition`。`TrailError`・`GitError` は `precondition`）、`retry_after` と送る対象を `RevokeStopped` に載せる。`complete_requirements` は、これを待ちの記録（`step` が `revoke`）にして返す。
 
-`restore_draft` が `bound_seq` を受ける理由: 事象の番号は追記の時点で決まる。`store.append_events` は、読んだ最後の番号の続きから番号を振るので、組む側が「最後の番号＋並びの位置」で同じ書き込みの `reopened` か `enabled` の番号を求められる。
+`restore_draft` が `bound_seq` を受ける理由: イベントの番号は追記の時点で決まる。`store.append_events` は、読んだ最後の番号の続きから番号を振るので、組む側が「最後の番号＋並びの位置」で同じ書き込みの `reopened` か `enabled` の番号を求められる。
 
 - `restored_issues`
   - 事後条件: 外した番号がまとめ用の番号なら、その回の記録の `merged` で元の番号へ広げてから引く
@@ -625,7 +625,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `restored_issues` | `answering._kept`・`_dropped` | `grep -n "def _kept\|def _dropped" progress/gate/answering.py` | 使えない。今の文脈から外すだけで、起点から求め直さない。外した番号は `_dropped` が書いた事象から読む |
+| `restored_issues` | `answering._kept`・`_dropped` | `grep -n "def _kept\|def _dropped" progress/gate/answering.py` | 使えない。今の文脈から外すだけで、起点から求め直さない。外した番号は `_dropped` が書いたイベントから読む |
 | `keep_reopen` | `plan_reopen` | 読んで確かめた | 使う。次の工程を `later=REOPEN` で渡す |
 | `complete_requirements` | `finishing._append_reopen`・`reopening.revoke_approvals` | 読んで確かめた | `revoke_approvals` を使う。`_append_reopen` は `retry` の引数を読むので使えない |
 | `approved_target` | `stages.recorded_outputs` | 読んで確かめた | 使えない。`merged` は `outputs` の外にある |
@@ -644,7 +644,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | `complete_requirements` | `keep` の後の対象の変更で、自動の完了（`run._finish_stage`）・待ちからの再開（`next`）・`finish` のどれでも後の工程が開き直され、以前の承認が使われない | 開き直しが必要でない → 取り消しを送らずに完了だけを書く | 2 件の PR の 1 件目の取り消しとキューからの取り外しを確かめた後、2 件目で `transient` で止まる → 待ちの記録に区分・`retry_after`・2 件の対象と、`revoked` に 1 件目が残る。再開した `next` は検査をやり直し、1 件目へ送らず（1 件目のコメント一覧を読まない）、2 件目を送り終えてから完了を書く。2 件目で `write_revocations` が例外を投げる → 1 件目の結果が `RevocationsStopped.outcomes` から `revoked` に入る。2 件目の応答が分からないまま止まる → 2 件目は `revoked` に入らず、再開で送り直す。403 → `precondition` |
 | 取り消しの待ちからの再開 | C→A・B と E→D を確かめた後に取り消しで止まり、同じプロセスで待ちの記録から `next` の入口（`run.main`）を呼ぶと、照会を含む検査をやり直し、C・E と同じ `merged` で完了を書く（プロセスの起こし直しは、待ちの記録が DB にあることだけで表し、テストは同じプロセスで入口を呼ぶ） | 待つ間に要求仕様書の SHA-256 が変わった → `bad_report`。`finish` に違うパスを渡す → 前の `revoked` のうち同じ PR・同じ承認の記録の PR へは送らない。`precondition` で止まっている間に、write の無い人が C の 1 行目を書き換えた → 再開の検査で断る。1 件目の PR が `merged` で 2 件目の取り消しで止まり、再開の照会が `transient` で止まり（`step` が `lookup` になる）、次の再開で完了する → 完了の警告に 1 件目の PR とマージのコミットが載る（`revoke → lookup → 完了`）。同じ PR の取り消しが承認 X で成功し、開き直しの後の再開で取り消す承認が Y に変わって失敗した → 次の再開は Y の取り消しを送り直す（X の取り消し済みの記録で飛ばさない） | 回か文脈の `issues` が変わった → 古い結果を書かずに検査からやり直す |
 | `revoker` | 送れたら何も投げない。`write_revocations` の PR ごとの結果が `removed`・`not_queued`・`superseded`・外す必要なしの PR だけが `revoked` に入る | `dequeue` が `failed`（原因 `transient`、`retry_after` 30 秒）を返す（例外は投げない）→ その PR は `revoked` に入らず `RevokeStopped`（`transient`、`retry_after` 30）で、待ちの記録の時刻が 30 秒以上後。原因 `permission` → `RevokeStopped`（`precondition`）で、再開までに試行しない。`entry_changed` → `transient`。`merged` → 取り消し済みで警告に PR とマージのコミット。`merged` の後に別の PR で止まる → 待ちの記録の `merged_prs` に残り、再開の完了の結果の警告に載る。`retry` の開き直しで `merged` → その結果の警告に載る。未確定の取り消しで承認も失効の行も無い（`absent`）PR → 取り消し済み。確定済みの承認のコメントが削除・編集され、失効の行も無い（`gone`）PR → キューの結果が問題なければ取り消し済み。原因 `other` → 案内に権限の語が無く、失敗した操作（照会か取り外し）と理由が載る。照会の応答で `isInMergeQueue` が欠けた → 操作が照会、理由に欠けた項目の名前。確定済みの承認のコメントが削除され（`gone`）、残すべき承認も無い PR → キューから外す（`dequeue` を呼ぶ）。別のアカウントの承認が残る PR → `dequeue` が `removed` でも `revoked` に入らず `precondition`。2 件目で例外が出て `RevocationsStopped.outcomes` から回収した 1 件目に別のアカウントの承認が残る → 1 件目も `revoked` に入らない | 5xx → `RevokeStopped`（`transient`、`retry_after`）。権限の不足 → `RevokeStopped`（`precondition`）。既存の呼び出し元は `model.Refused` として受ける |
-| `committed_reopen` | 戻した値があっても再送と見分ける | 戻した値の後に別の事象 → 空 | — |
+| `committed_reopen` | 戻した値があっても再送と見分ける | 戻した値の後に別のイベント → 空 | — |
 
 ## 所属の照合
 
@@ -662,7 +662,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | `machine_repo` | 同上 | 移設 | 変えない | `recover.py` から移す |
 | `with_store` | `plugins/ndf/src/ndf/progress/command.py` | 変更 | 変えない | `a.action` が `GUARDED` にあれば、`handler` を呼ぶ前に `repo_guard.lazy_affiliation` を `a.affiliation` に置く。照合はまだ行わない |
 | `lazy_affiliation` | `plugins/ndf/src/ndf/progress/repo_guard.py` | 新設 | `(st: store.Store, machine_id: str, cwd: Path) -> Callable[[], Affiliation]` | 最初に呼ばれたときだけ `ensure_same_repo` を呼び、結果をプロセスの中で保存して返す関数を作る。呼ぶのは、`end_of_stage`（要求の工程のときだけ）・待ちからの再開（`claimed_resume` の前）・要求の工程への `_cmd_finish`・`_cmd_check`・`move_requirements` で、どれもファイルか本文を読む前に呼ぶ。照会先の `github_lookup` は、返った `remote_url` から作る |
-| `guard_new_data` | 同上 | 新設 | `(affiliation: Callable[[], Affiliation], payloads: Iterable[Mapping[str, Any]]) -> None` | `show`（`run._cmd_show`）と `wait`（`run._cmd_wait`）が返す前に呼ぶ。返す事象か結果に、この設計で足すデータ（要求の工程の待ちの記録、出力の事象の `merged`・`split_notes`）があるときだけ `affiliation()` を呼び、違えば所属を伏せて `Refused` を投げる。無ければ照合しない（Git を起動しない） |
+| `guard_new_data` | 同上 | 新設 | `(affiliation: Callable[[], Affiliation], payloads: Iterable[Mapping[str, Any]]) -> None` | `show`（`run._cmd_show`）と `wait`（`run._cmd_wait`）が返す前に呼ぶ。返すイベントか結果に、この設計で足すデータ（要求の工程の待ちの記録、出力のイベントの `merged`・`split_notes`）があるときだけ `affiliation()` を呼び、違えば所属を伏せて `Refused` を投げる。無ければ照合しない（Git を起動しない） |
 
 `Affiliation` は `remote_url: Optional[str]`（照合に使った、userinfo を外したリモートの URL。リモートの無いリポジトリでは None）を持つ。結果 JSON・警告・ログには載せない。
 
@@ -717,27 +717,27 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | `advance` | 同上 | 変更 | 変えない | 作業のプロセスを起こす前に `current_wait` を読み、時刻の前なら `waiting_result` を返し、後なら `claimed_resume` を取ってから照会だけをやり直す |
 | `work` | 同上 | 変更 | 変えない | 排他を取った後、駆動のループに入る前に `current_wait` を読み、`advance` と同じく時刻と回数で判定する。時刻の前なら照会せずに `waiting_result` を返し、後なら照会だけをやり直す（`claimed_resume` は `held` を真で呼ぶ） |
 | `wait` | 同上 | 変更 | 変えない | 作業のプロセスが止まった後、今の回の待ちの記録があれば `waiting_result` を返す |
-| `_new_drafts` | `plugins/ndf/src/ndf/progress/command.py` | 変更 | 変えない | `--carry` のとき、引き継ぎの事象（要求の工程の行の `outputs_recorded`）を、`created` の直後で `disabled` より前に置く |
-| `_prepare_new` | 同上 | 変更 | 変えない | `creation_finish` の置き換えの事象を完了と同じ書き込みに載せ、`--carry` では引き継ぎの起点と `merged` を引き継ぎの事象にコピーし、要求の工程を無効にしたときだけ印 `carried_requirements` と `move_binding` も載せる（要求仕様書の値は作成の時点の文脈だけに置く） |
+| `_new_drafts` | `plugins/ndf/src/ndf/progress/command.py` | 変更 | 変えない | `--carry` のとき、引き継ぎのイベント（要求の工程の行の `outputs_recorded`）を、`created` の直後で `disabled` より前に置く |
+| `_prepare_new` | 同上 | 変更 | 変えない | `creation_finish` の置き換えのイベントを完了と同じ書き込みに載せ、`--carry` では引き継ぎの起点と `merged` を引き継ぎのイベントにコピーし、要求の工程を無効にしたときだけマーカー `carried_requirements` と `move_binding` も載せる（要求仕様書の値は作成の時点の文脈だけに置く） |
 | `_cmd_new` | 同上 | 変更 | `--lookup-attempt <回>`（既定 1）を受ける | `LookupStopped` を受け、ステートマシンを作らずに停止理由を返す。`transient` なら `requirements_wait.creation_retry` で待つ秒を求め、`cause.retry_after` にその秒、`next` に `--lookup-attempt` を 1 つ増やした同じ `new` を載せる。秒が None なら `next` を載せない。`precondition` なら `--lookup-attempt` を付けない同じ `new` を載せる |
 | `_cmd_toggle` | 同上 | 変更 | 変えない | `enable` で要求の工程を有効に戻すとき、`replayed_enable` が真なら何も書かずに成功し、偽なら `restore_draft` を同じ書き込みに足す |
-| `_finish_refusal` | `plugins/ndf/src/ndf/progress/gate/finishing.py` | 変更 | 変えない | 要求の工程に要求仕様書を記録した有効な完了がある（`effective_completion` が完了の事象・`carried_requirements` を持つ引き継ぎの事象・旧版の引き継ぎの `disabled` のどれかを返す。行が `disabled` のままでもよい）ときの `finish` は、パスが同じなら通し（`replayed_finish` が扱う）、違えば開き直し（無効の行なら `enable`）を案内して断る。実行中の要求の工程への `finish` は、今の回の待ちの記録（`current_wait`）があるときだけ通し、無ければ今と同じく断る |
+| `_finish_refusal` | `plugins/ndf/src/ndf/progress/gate/finishing.py` | 変更 | 変えない | 要求の工程に要求仕様書を記録した有効な完了がある（`effective_completion` が完了のイベント・`carried_requirements` を持つ引き継ぎのイベント・旧版の引き継ぎの `disabled` のどれかを返す。行が `disabled` のままでもよい）ときの `finish` は、パスが同じなら通し（`replayed_finish` が扱う）、違えば開き直し（無効の行なら `enable`）を案内して断る。実行中の要求の工程への `finish` は、今の回の待ちの記録（`current_wait`）があるときだけ通し、無ければ今と同じく断る |
 | `_cmd_finish` | 同上 | 変更 | 変えない | 待ちの記録の判定、`claimed_resume`、`replayed_finish`、`EpochMoved` のやり直し、`complete_requirements` を呼ぶ |
 | `_cmd_finish`（`--from-work`） | 同上 | 変更 | `--output` と排他の `--from-work` を受ける（`command._add_stage_writes`） | `--from-work` なら、要求の工程の最後の回の作業の結果（`step_progress`）から `folding.stage_output` で工程の出力を組み立て、`--output` で渡されたときと同じ検査に渡す。済んでいないステップがあれば `precondition` で断り、何も書かない。要求の工程のほかの工程では受けない |
 | `_cmd_check` | 同上 | 変更 | 変えない | 今の回の待ちの記録があれば GitHub を呼ばずに `waiting_result` を返す |
-| `_append_reopen` | 同上 | 変更 | 変えない | 要求の工程を開き直す下書きには、`restore_draft` の事象も入る。再送の判定では、`committed_reopen` と同じ規則でこの事象を数えない |
+| `_append_reopen` | 同上 | 変更 | 変えない | 要求の工程を開き直す下書きには、`restore_draft` のイベントも入る。再送の判定では、`committed_reopen` と同じ規則でこのイベントを数えない |
 | `_design_from_merge` | `plugins/ndf/src/ndf/progress/plan/touches.py` | 変更 | 変えない | 設計書を探す番号を `target.row.issues()` から `target.context["issues"]` に変える（文脈に無ければ行の番号） |
 
-**`--carry` の引き継ぎの事象**: 作成の書き込みで、要求の工程の行に `outputs_recorded` を 1 つ書き、payload を `{"outputs": {}, "origin": [A, B], "merged": {...}}` にする。要求の工程を無効にした `--carry`（写し元の `requirements_docs` を文脈へコピーする経路）に限り、`"carried_requirements": true` と `"move_binding": true` を足す。要求仕様書のパスと SHA-256 は事象に写さず、同じ書き込みの作成の時点の文脈の `requirements_docs`（既存の `_carried` がコピーする値）だけに置く。移送と打ち直し（`replayed_finish`）がこの完了の要求仕様書を読むときは、今の文脈の `requirements_docs`（作成の時点の値に、後の `outputs_recorded` を重ねた値。最新の値）から読む。`keep` の比較（`approved_target`）は今の文脈から読まない。`replayed_finish` は承認を取り消さずに SHA-256 を更新するので、今の文脈には人が承認の時に見ていない版の SHA-256 が入りうるためである。`approved_target` は、後の工程の承認（設計承認ゲートの承認の回答）の事象より前の事象だけを重ねた文脈から `requirements_docs` を復元する。承認の回答が無ければ、有効な完了の事象の時点の値（引き継ぎなら作成の時点の文脈）を使う。要求の工程を無効にしない `--carry` は `requirements_docs` を求めないので、写し元に無くても作成は今と同じく通る（既存の `test_carry_copies_the_run_of_the_source`）。`origin`・`merged`・`carried_requirements` は `outputs` の外に置くので、文脈のキーにならない。文脈の定義（`context.schema.json`）に新しいキーを足さずに済む。
+**`--carry` の引き継ぎのイベント**: 作成の書き込みで、要求の工程の行に `outputs_recorded` を 1 つ書き、payload を `{"outputs": {}, "origin": [A, B], "merged": {...}}` にする。要求の工程を無効にした `--carry`（写し元の `requirements_docs` を文脈へコピーする経路）に限り、`"carried_requirements": true` と `"move_binding": true` を足す。要求仕様書のパスと SHA-256 はイベントに写さず、同じ書き込みの作成の時点の文脈の `requirements_docs`（既存の `_carried` がコピーする値）だけに置く。移送と打ち直し（`replayed_finish`）がこの完了の要求仕様書を読むときは、今の文脈の `requirements_docs`（作成の時点の値に、後の `outputs_recorded` を重ねた値。最新の値）から読む。`keep` の比較（`approved_target`）は今の文脈から読まない。`replayed_finish` は承認を取り消さずに SHA-256 を更新するので、今の文脈には人が承認の時に見ていない版の SHA-256 が入りうるためである。`approved_target` は、後の工程の承認（設計承認ゲートの承認の回答）のイベントより前のイベントだけを重ねた文脈から `requirements_docs` を復元する。承認の回答が無ければ、有効な完了のイベントの時点の値（引き継ぎなら作成の時点の文脈）を使う。要求の工程を無効にしない `--carry` は `requirements_docs` を求めないので、写し元に無くても作成は今と同じく通る（既存の `test_carry_copies_the_run_of_the_source`）。`origin`・`merged`・`carried_requirements` は `outputs` の外に置くので、文脈のキーにならない。文脈の定義（`context.schema.json`）に新しいキーを足さずに済む。
 
-- **書く順序**: 作成の書き込みでは、要求の工程の行に `created`、引き継ぎの `outputs_recorded`、`disabled` の順に書く。既存の `_new_drafts` は `created` の後に `disabled` を書く。これまでの状態遷移の表（`contracts/workflow/progress.json`）では、`outputs_recorded` を書けるのは `pending`・`running`・`failed`・`finished` の行で、`disabled` の行には書けなかった。このため、引き継ぎの事象は、行が `pending` の間、つまり `created` の直後で `disabled` より前に置く。末尾に足すと、要求の工程を無効にして `--carry` したときに作成のトランザクションが断られる。下の「無効のまま直したときの記録」で `disabled` からの `outputs_recorded` を許した後も、作成の書き込みではこの順序を変えない
-- **無効のまま直したときの記録**: 引き継いで無効のままの要求の工程へ、移す前に同じパスのファイルを直して `finish` すると、`replayed_finish` は新しい SHA-256 を記録する。今の状態遷移の表では、`disabled` の行に `outputs_recorded` を書けない。この設計では、`progress.json` の `outputs_recorded` を書ける状態に `disabled` を足す。`disabled` の行へ書くのは `replayed_finish` だけで、ほかの経路は今と同じく書かない（`outputs_recorded` は状態を変えない遷移なので、行は `disabled` のまま）。事象の payload は `{"outputs": {"requirements_docs": [<パスと SHA-256 の組>]}}` で、`stages.recorded_outputs` が文脈に重ねる。移送は、作成の時点の値でなく今の文脈の `requirements_docs` を読むので、直した SHA-256 で移す。有効な完了（`effective_completion` が返す引き継ぎの事象か旧版の `disabled`）は変わらないので、移送の記録と退避先の結び付きも変わらない。つまり、`disabled` からの `outputs_recorded` を許すのは、無効にした後の同じパスへの `finish` で、`disabled` のまま SHA-256 だけを記録するときに限る。作成の時点の引き継ぎの事象は、上の「書く順序」のとおり `disabled` より前に書く
-- **移送の完了の識別子**: 要求の工程を無効にして引き継ぐ既存の経路は、文脈に `requirements_docs` をコピーするが、要求の工程の行には `finished` も `manual_finished` も無い。この設計では、`carried_requirements` を持つ引き継ぎの事象の番号を、移送が使う完了の識別子にする（`effective_completion` が返す）。`carried_requirements` を持たない引き継ぎの事象は、移送の完了にしない。要求の工程を `enable` で有効に戻すと、`enabled` が後に来るので、引き継ぎの事象は有効な完了でなくなる
+- **書く順序**: 作成の書き込みでは、要求の工程の行に `created`、引き継ぎの `outputs_recorded`、`disabled` の順に書く。既存の `_new_drafts` は `created` の後に `disabled` を書く。これまでの状態遷移の表（`contracts/workflow/progress.json`）では、`outputs_recorded` を書けるのは `pending`・`running`・`failed`・`finished` の行で、`disabled` の行には書けなかった。このため、引き継ぎのイベントは、行が `pending` の間、つまり `created` の直後で `disabled` より前に置く。末尾に足すと、要求の工程を無効にして `--carry` したときに作成のトランザクションが断られる。下の「無効のまま直したときの記録」で `disabled` からの `outputs_recorded` を許した後も、作成の書き込みではこの順序を変えない
+- **無効のまま直したときの記録**: 引き継いで無効のままの要求の工程へ、移す前に同じパスのファイルを直して `finish` すると、`replayed_finish` は新しい SHA-256 を記録する。今の状態遷移の表では、`disabled` の行に `outputs_recorded` を書けない。この設計では、`progress.json` の `outputs_recorded` を書ける状態に `disabled` を足す。`disabled` の行へ書くのは `replayed_finish` だけで、ほかの経路は今と同じく書かない（`outputs_recorded` は状態を変えない遷移なので、行は `disabled` のまま）。イベントの payload は `{"outputs": {"requirements_docs": [<パスと SHA-256 の組>]}}` で、`stages.recorded_outputs` が文脈に重ねる。移送は、作成の時点の値でなく今の文脈の `requirements_docs` を読むので、直した SHA-256 で移す。有効な完了（`effective_completion` が返す引き継ぎのイベントか旧版の `disabled`）は変わらないので、移送の記録と退避先の結び付きも変わらない。つまり、`disabled` からの `outputs_recorded` を許すのは、無効にした後の同じパスへの `finish` で、`disabled` のまま SHA-256 だけを記録するときに限る。作成の時点の引き継ぎのイベントは、上の「書く順序」のとおり `disabled` より前に書く
+- **移送の完了の識別子**: 要求の工程を無効にして引き継ぐ既存の経路は、文脈に `requirements_docs` をコピーするが、要求の工程の行には `finished` も `manual_finished` も無い。この設計では、`carried_requirements` を持つ引き継ぎのイベントの番号を、移送が使う完了の識別子にする（`effective_completion` が返す）。`carried_requirements` を持たない引き継ぎのイベントは、移送の完了にしない。要求の工程を `enable` で有効に戻すと、`enabled` が後に来るので、引き継ぎのイベントは有効な完了でなくなる
 
 **`finish` の再提出**: 待ちの記録が残った要求の工程は実行中（`running`）である。これまでの `_finish_refusal` は実行中の工程への `finish` を断り、`manual_finished` の遷移の `from` にも `running` が無かった。このため、待つ間に要求仕様書を直した利用者が案内どおり `finish` を打っても断られる。この設計では、次の 2 つを変える。
 
 - `_finish_refusal` は、要求の工程が実行中で、今の回の待ちの記録があるときだけ `finish` を通す。待ちの記録が無い実行中の工程（作業が流れている）は、今と同じく断る
-- `progress.json` の `manual_finished` の `from` に `running` を足す。実行中の行からの `manual_finished` を書くのは、上の条件を通った `finish` だけである（ほかの工程は `_finish_refusal` が今と同じく断る）。照会が通れば、`manual_finished` と出力の事象と待ちを閉じる事象を 1 回で書き、その回を完了させる
+- `progress.json` の `manual_finished` の `from` に `running` を足す。実行中の行からの `manual_finished` を書くのは、上の条件を通った `finish` だけである（ほかの工程は `_finish_refusal` が今と同じく断る）。照会が通れば、`manual_finished` と出力のイベントと待ちを閉じるイベントを 1 回で書き、その回を完了させる
 
 - `advance`・`work`
   - 副作用: 時刻を過ぎていれば GitHub を読む（作業のプロセスは起こさない）
@@ -761,8 +761,8 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | `advance` | 時刻の後に照会が通り、出力と終了を 1 回で書く | 時刻の前は作業も照会も起こさない | SHA-256 の違い → `bad_report`。上限に達した直後の `next` → 照会せず、失敗の続け方を返す。明示的な `retry` の後の `next` → 古い待ちから照会を再開しない |
 | 照会の再開の競合 | 同じ時刻に `next` と `finish` を打つ → GitHub の呼び出しは 1 組だけ、書き込みは 1 回だけ（呼び出しと書き込みの件数を数えて確かめる） | 照会の途中で中断 → 次の `next` が同じ待ちの記録から引き継ぐ | — |
 | `wait` | 待ちの記録 → `transient` と残りの秒と `next` | `precondition` の記録 | — |
-| `_cmd_new` | `--requirements` で C → 作成の時点の `issues` は A・B、`show` に `merged` | `--carry` で起点がコピーされる。要求の工程を無効にしない `--carry` で、写し元に `requirements_docs` が無くても作成が通り、引き継ぎの事象に `carried_requirements` が無い。要求の工程を無効にした `--carry` の引き継ぎの事象に、要求仕様書のパスと SHA-256 が無い（作成の時点の文脈にだけある）。`new --carry --disable` の実際の作成の処理で、引き継ぎの事象が `disabled` より前に書かれ、トランザクションが通る。`--lookup-attempt 1` の `transient`（GitHub が 60 秒を示す）→ `cause.retry_after` が 60、`next` が `--lookup-attempt 2`。示さない → 2。`--lookup-attempt 6` → `next` が無い | 停止 → ステートマシンが無い |
+| `_cmd_new` | `--requirements` で C → 作成の時点の `issues` は A・B、`show` に `merged` | `--carry` で起点がコピーされる。要求の工程を無効にしない `--carry` で、写し元に `requirements_docs` が無くても作成が通り、引き継ぎのイベントに `carried_requirements` が無い。要求の工程を無効にした `--carry` の引き継ぎのイベントに、要求仕様書のパスと SHA-256 が無い（作成の時点の文脈にだけある）。`new --carry --disable` の実際の作成の処理で、引き継ぎのイベントが `disabled` より前に書かれ、トランザクションが通る。`--lookup-attempt 1` の `transient`（GitHub が 60 秒を示す）→ `cause.retry_after` が 60、`next` が `--lookup-attempt 2`。示さない → 2。`--lookup-attempt 6` → `next` が無い | 停止 → ステートマシンが無い |
 | `_cmd_toggle` | `enable` で A・B に戻る | 打ち直し → 何も書かない | — |
 | `_cmd_finish`・`_cmd_check` | 待ちの記録の前後の扱い（設計書の「`finish` と `check` の扱い」） | `check` は時刻の後も GitHub を呼ばない。待ちのある実行中の要求の工程へ、直した出力で `finish` → 照会が通れば `manual_finished` でその回が完了する | パスの違う出力 → `Refused`。待ちの無い実行中の要求の工程への `finish` → 今と同じく断る |
-| 移送（`--carry`） | 要求を無効にして `--carry` で引き継いだ後、`move-requirements` が引き継ぎの事象の番号で要求仕様書を移す。旧版の `--carry` で作った記録でも、作成の書き込みの `disabled` の番号で移す（作成の時点の文脈はスナップショットから読む） | 要求の工程を `enable` した後 → 引き継ぎの事象の番号では移さない | — |
+| 移送（`--carry`） | 要求を無効にして `--carry` で引き継いだ後、`move-requirements` が引き継ぎのイベントの番号で要求仕様書を移す。旧版の `--carry` で作った記録でも、作成の書き込みの `disabled` の番号で移す（作成の時点の文脈はスナップショットから読む） | 要求の工程を `enable` した後 → 引き継ぎのイベントの番号では移さない | — |
 | `_design_from_merge` | 文脈の C で設計書を探す | 文脈に `issues` が無い → 行の番号 | — |
