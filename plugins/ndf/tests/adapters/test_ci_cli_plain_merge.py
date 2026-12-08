@@ -7,8 +7,9 @@ from __future__ import annotations
 import pytest
 
 from ndf import ci_cli, ci_queue_merged
-from ndf.adapters import github_queue
+from ndf.adapters import github_queue, github_rules
 from ndf.adapters.github import GitHubError
+from ndf.adapters.github_pulls import PUBLIC
 from ndf.contracts import causes, exit_codes, result
 from ndf.core import merge_approval
 
@@ -128,6 +129,15 @@ def test_4990_approved_config_alone_does_not_merge(monkeypatch, capsys, last_res
         found = _run(only, capsys, last_result)
         assert found["kind"] == "refused" and "--presentation と --approval" in found["cause"]["detail"]
         assert hub.sent == [] and "merge" not in hub.calls and _marks(hub, SEND) == []
+
+
+def test_4990_approved_config_alone_on_direct_is_refused_before_reading_the_rules(monkeypatch, capsys, last_result) -> None:
+    """`direct` は規則の内容によらず `--approved-config` だけの呼び出しを断るので、規則を読まずに止める。"""
+    hub, cmd, _ = _approved(monkeypatch)
+    hub.calls.clear()
+    found = _run(cmd[: cmd.index("--presentation")], capsys, last_result)
+    assert found["kind"] == "refused" and "--presentation と --approval" in found["cause"]["detail"]
+    assert "method_rules" not in hub.calls and "branch_rules" not in hub.calls
 
 
 @pytest.mark.parametrize("method", ["direct", "strict"])
@@ -251,6 +261,31 @@ def test_4990_a_send_record_that_cannot_be_written_stops(monkeypatch, capsys, la
     assert hub.sent == [] and "guarded_query" not in hub.calls
 
 
+def test_4990_a_send_record_changed_by_the_scrub_stops(monkeypatch, capsys, last_result) -> None:
+    """公開の書き先で送信の記録の本文が伏せ字で変わるなら、書かずに送らない（承認と照らせない記録を残してマージしない）。"""
+    hub, cmd, _ = _approved(monkeypatch)
+    hub.visibilities = lambda repos: {r: PUBLIC for r in repos}  # type: ignore[method-assign]
+    real = ci_queue_merged.render_send
+    monkeypatch.setattr(ci_queue_merged, "render_send", lambda b: f"{real(b)}送り手: someone@example.com\n")
+    found = _run(cmd, capsys, last_result)
+    assert found["kind"] == "unknown" and "公開範囲の検査" in found["cause"]["detail"]
+    assert hub.sent == [] and hub.merged == [] and _marks(hub, SEND) == []
+
+
+def test_4990_the_visibility_is_read_once_for_both_records(monkeypatch, capsys, last_result) -> None:
+    """送信の記録と突き合わせの記録は、書き先の公開範囲の照会を 1 回で共有する。"""
+    hub, cmd, _ = _approved(monkeypatch)
+    real, asked = hub.visibilities, []
+
+    def visibilities(repos):  # type: ignore[no-untyped-def]
+        asked.append(set(repos))
+        return real(repos)
+
+    hub.visibilities = visibilities  # type: ignore[method-assign]
+    _run(cmd, capsys, last_result)
+    assert len(asked) == 1 and len(_marks(hub, SEND)) == 1 and len(_checks(hub)) == 1
+
+
 def test_4990_an_unreadable_viewer_stops(monkeypatch, capsys, last_result) -> None:
     hub, cmd, _ = _approved(monkeypatch)
     real = hub.viewer
@@ -322,6 +357,51 @@ def test_4990_comments_unreadable_after_the_merge_are_judged_as_unknown(monkeypa
     hub.on_comments = fail
     found = _run(cmd, capsys, last_result)
     assert found["outputs"] == {"approval_revoked": "unknown"} and hub.calls.count("comments_since") == 0
+
+
+def test_4990_a_rejection_is_judged_from_comments_read_without_their_edits(monkeypatch, capsys, last_result) -> None:
+    """マージの後に一覧を読めて編集の情報だけを読めなくても、読めた一覧の却下で `approval_revoked: true` を確定する。"""
+    hub, cmd, section = _approved(monkeypatch)
+    hub.merge_replies = [lambda h: _reject(h, section)]
+    real, left = hub.graphql, {"n": 1}
+
+    def graphql(query, variables):  # type: ignore[no-untyped-def]
+        if query == github_rules.COMMENT_EDIT_NODES and hub.merged and left["n"]:
+            left["n"] -= 1
+            raise GitHubError("編集の情報を読めない")
+        return real(query, variables)
+
+    hub.graphql = graphql  # type: ignore[method-assign]
+    found = _run(cmd, capsys, last_result)
+    assert found["outputs"] == {"approval_revoked": True} and len(_checks(hub)) == 1 and left["n"] == 0
+
+
+@pytest.mark.parametrize("when", ["before-reading", "before-writing"])
+def test_4990_a_held_result_carries_this_runs_judgement(monkeypatch, capsys, last_result, when) -> None:
+    """編集の有無が分からない古い記録のために確定値を返さないとき、`provisional` は候補の記録の値でなく、この実行の判定。"""
+    hub, cmd, section = _approved(monkeypatch)
+
+    def earlier(h) -> None:  # type: ignore[no-untyped-def]
+        _other_check(h, cmd, {})
+        h.edit_unknown = {h.made}
+        _other_check(h, cmd, {"config_drift": "drift"})
+
+    def interrupt(h) -> None:  # type: ignore[no-untyped-def]
+        _reject(h, section)
+        if when == "before-reading":
+            earlier(h)
+            return
+
+        def between(hh, body: str) -> None:  # type: ignore[no-untyped-def]
+            if CHECK in body:
+                hh.before_post = None
+                earlier(hh)
+
+        h.before_post = between
+
+    hub.merge_replies = [interrupt]
+    outputs = _pending(_run(cmd, capsys, last_result))
+    assert outputs["pending_cause"] == "unverified" and outputs["provisional"] == {"approval_revoked": True}
 
 
 def test_4990_a_record_whose_edits_are_unknown_holds_the_result(monkeypatch, capsys, last_result) -> None:

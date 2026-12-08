@@ -60,7 +60,8 @@ _UNSAVED = {
 
 
 class Run(NamedTuple):
-    """マージ済みの PR を承認と突き合わせる 1 回の実行。`pull` と `bound` は承認した値（`ci_queue_merged.plain_warnings` が読む）。"""
+    """マージ済みの PR を承認と突き合わせる 1 回の実行。`pull` と `bound` は承認した値（`ci_queue_merged.plain_warnings` が読む）。
+    `publisher` は送信の記録を書いたエントリポイントで、突き合わせの記録にも使う（公開範囲の照会を 1 回で済ませる）。"""
 
     hub: Any
     pull: Pull
@@ -68,12 +69,15 @@ class Run(NamedTuple):
     viewer: Viewer
     binding: records_of_merge.PlainBinding
     strict: bool
+    publisher: Publisher
     merge_sha: str = ""
 
 
 class _Read(NamedTuple):
+    """読んだコメントの一覧と記録。`records` は編集の情報を読めなければ None（一覧は取り消しの判定に使う）。"""
+
     comments: list[Authored]
-    records: records_of_merge.PlainRecords
+    records: Optional[records_of_merge.PlainRecords]
 
 
 class _Judged(NamedTuple):
@@ -95,23 +99,31 @@ def _records_in(
 
 
 def send_record(
-    hub: Any, number: int, viewer: Viewer, binding: records_of_merge.PlainBinding, seen: Sequence[Authored], written: list[int]
+    publisher: Publisher,
+    number: int,
+    viewer: Viewer,
+    binding: records_of_merge.PlainBinding,
+    seen: Sequence[Authored],
+    written: list[int],
 ) -> Callable[[], Optional[MergeOutcome]]:
     """送る直前の照会の前に呼ぶ、送信の記録を書く関数。承認の検査が読んだ一覧 `seen` に同じ値の記録があれば書かない（読み直さない）。
-    使う記録のコメントの ID を `written` へ足す。書けなければ、送らずに `unknown` で止める結果を返す。"""
+    使う記録のコメントの ID を `written` へ足す。書けないか、公開範囲の検査で本文が変わる（記録が承認と照らせなくなる）なら、
+    送らずに `unknown` で止める結果を返す。"""
 
     def record() -> Optional[MergeOutcome]:
         try:
-            reused = records_of_merge.reusable_send(_records_in(hub, seen, viewer, send_for=binding), binding)
+            reused = records_of_merge.reusable_send(_records_in(publisher.hub, seen, viewer, send_for=binding), binding)
         except GitHubError:  # 編集の有無を確かめられない記録は使い回さず、新しい記録を書いて進める
             reused = None
         if reused is not None:
             written.append(reused.comment_id)
             return None
         try:
-            posted = Publisher(hub).comment(number, records_of_merge.render_send(binding))
+            posted = publisher.comment_unchanged(number, records_of_merge.render_send(binding))
         except GitHubError as exc:
-            detail = f"#{number} を送らない: 送信の記録を書けない（{exc}）"
+            return MergeOutcome(False, "unknown", f"#{number} を送らない: 送信の記録を書けない（{exc}）", binding.head)
+        if posted is None:
+            detail = f"#{number} を送らない: 送信の記録を書けない（公開範囲の検査で本文が変わり、承認と照らせる記録を残せない）"
             return MergeOutcome(False, "unknown", detail, binding.head)
         written.append(posted.comment_id)
         return None
@@ -119,13 +131,21 @@ def send_record(
     return record
 
 
+def _with_records(run: Run, comments: list[Authored]) -> _Read:
+    """一覧 `comments` と、その記録。編集の情報を読めなければ記録だけ None（一覧は捨てない）。"""
+    try:
+        return _Read(comments, _records_in(run.hub, comments, run.viewer))
+    except GitHubError:  # noqa: NDF401 ネットワーク: 記録を選べなければ呼び手が記録の選択を未確認として扱う
+        return _Read(comments, None)
+
+
 def _read(run: Run) -> Optional[_Read]:
-    """PR のコメントと記録。コメントか編集の情報を読めなければ None。"""
+    """PR のコメントと記録。コメントを読めなければ None。"""
     try:
         comments = run.hub.comments(run.pull.number)
-        return _Read(comments, _records_in(run.hub, comments, run.viewer))
     except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ呼び手が監査を未確定にする
         return None
+    return _with_records(run, comments)
 
 
 def _newer_since(comments: Sequence[Authored]) -> str:
@@ -142,22 +162,25 @@ def _overlay_by_id(old: Sequence[Authored], newer: Sequence[Authored]) -> list[A
 
 
 def _read_after_write(run: Run, before: Optional[_Read]) -> Optional[_Read]:
-    """記録を書いた後の一覧。書く前の一覧があれば増えた分だけを読んで重ね、無ければ全ページを読む。読めなければ None。"""
+    """記録を書いた後の一覧。書く前の一覧があれば増えた分だけを読んで重ね、無ければ全ページを読む。一覧か記録を読めなければ None。"""
     since = _newer_since(before.comments) if before is not None else ""
     if before is None or not since:
-        return _read(run)
-    try:
-        newer = [Authored.from_rest(c) for c in github_rules.comments_since(run.hub, run.pull.number, since)]
-        comments = _overlay_by_id(before.comments, newer)
-        return _Read(comments, _records_in(run.hub, comments, run.viewer))
-    except GitHubError:  # noqa: NDF401 ネットワーク: 書いた後に読めなければ呼び手が監査を未確定にする
-        return None
+        after = _read(run)
+    else:
+        try:
+            newer = [Authored.from_rest(c) for c in github_rules.comments_since(run.hub, run.pull.number, since)]
+        except GitHubError:  # noqa: NDF401 ネットワーク: 書いた後に読めなければ呼び手が監査を未確定にする
+            return None
+        after = _with_records(run, _overlay_by_id(before.comments, newer))
+    return after if after is not None and after.records is not None else None
 
 
 def _match_merge(run: Run, read: Optional[_Read]) -> _Judged:
-    """マージの後の事実を 1 回読み、今の一覧で突き合わせる（一覧が無ければ、承認の取り消しは `unknown`）。"""
+    """マージの後の事実を 1 回読み、今の一覧で突き合わせる（一覧が無ければ、承認の取り消しは `unknown`）。記録を読めなければ、
+    経路の証拠を選ばず（`anchor` 0）、読めた一覧で取り消しを判定する。"""
     basis = github_queue.merged_basis(run.hub, run.pull.number, run.merge_sha, run.binding.method)
-    send, anchor = records_of_merge.pick_send(read.records, run.binding, basis.merged_at) if read is not None else (None, 0)
+    records = read.records if read is not None else None
+    send, anchor = records_of_merge.pick_send(records, run.binding, basis.merged_at) if records is not None else (None, 0)
     seen = read.comments if read is not None else None
     found = records_of_merge.plain_warnings(run, basis, run.binding, run.strict, seen, anchor)
     return _Judged(found, send, anchor, basis.merged_at)
@@ -211,9 +234,11 @@ def _recorded_result(
     return records_of_merge.plain_result(run.pull.number, run.merge_sha, found, how, "。".join(notes))
 
 
-def _unverified_hold(run: Run, read: _Read, chosen: Optional[records_of_merge.PlainCheck], judged: _Judged, how: str) -> Optional[dict]:
-    """編集の有無が分からない記録が返す値を変えうるときの `pending`（記録は書き足さない）。変えなければ None。"""
-    records = read.records
+def _unverified_hold(
+    run: Run, read: _Read, records: records_of_merge.PlainRecords, chosen: Optional[records_of_merge.PlainCheck], judged: _Judged, how: str
+) -> Optional[dict]:
+    """編集の有無が分からない記録が返す値を変えうるときの `pending`（記録は書き足さない）。変えなければ None。`records` は
+    `read` の記録。`provisional` は、候補の記録の値でなく、この実行の判定 `judged` を載せる。"""
     unsettled = records_of_merge.check_unsettled(records, chosen)
     if not unsettled and chosen is None:
         if judged.send is None:
@@ -222,18 +247,18 @@ def _unverified_hold(run: Run, read: _Read, chosen: Optional[records_of_merge.Pl
             unsettled = records_of_merge.anchor_unsettled(run, records, judged.merged_at, read.comments, judged.anchor)
     if not unsettled:
         return None
-    provisional = chosen.outputs if chosen is not None else judged.found.outputs
-    return _unsettled_result(run, how, provisional, Hold.UNVERIFIED, records)
+    return _unsettled_result(run, how, judged.found.outputs, Hold.UNVERIFIED, records)
 
 
 def _post_check(run: Run, found: records_of_merge.PlainFound, send_id: Optional[int], attributed: bool) -> Optional[str]:
-    """突き合わせの記録を書く。書けなければ、GitHub が拒んだ（4xx）か、保存されたかが分からないかを返す。"""
+    """突き合わせの記録を書く。書けなければ、GitHub が拒んだ（4xx）か、保存されたかが分からないかを返す。公開範囲の検査で本文が
+    変わる（記録が承認と照らせなくなる）なら書かずに、書けなかった（`WRITE_FAILED`）とする。"""
     body = records_of_merge.render_check(run.binding, run.merge_sha, found, send_id, attributed)
     try:
-        Publisher(run.hub).comment(run.pull.number, body)
+        posted = run.publisher.comment_unchanged(run.pull.number, body)
     except GitHubError as exc:
         return Hold.WRITE_FAILED if 400 <= exc.status < 500 else Hold.SAVE_UNCONFIRMED
-    return None
+    return Hold.WRITE_FAILED if posted is None else None
 
 
 def _write_and_confirm(run: Run, before: Optional[_Read], judged: _Judged, send_id: Optional[int], how: str) -> dict:
@@ -244,24 +269,27 @@ def _write_and_confirm(run: Run, before: Optional[_Read], judged: _Judged, send_
     if failed is not None:
         return _unsettled_result(run, how, provisional, failed, before.records if before is not None else None)
     after = _read_after_write(run, before)
-    if after is None:
+    if after is None or after.records is None:
         return _unsettled_result(run, how, provisional, Hold.SAVE_UNCONFIRMED, before.records if before is not None else None)
-    chosen = records_of_merge.pick_check(after.records, run.binding, run.merge_sha)
-    if records_of_merge.check_unsettled(after.records, chosen):
-        return _unsettled_result(run, how, chosen.outputs if chosen is not None else provisional, Hold.UNVERIFIED, after.records)
+    records = after.records
+    chosen = records_of_merge.pick_check(records, run.binding, run.merge_sha)
+    if records_of_merge.check_unsettled(records, chosen):
+        return _unsettled_result(run, how, provisional, Hold.UNVERIFIED, records)
     if chosen is None:
-        return _unsettled_result(run, how, provisional, Hold.SAVE_UNCONFIRMED, after.records)
-    return _recorded_result(run, after.records, chosen, how)
+        return _unsettled_result(run, how, provisional, Hold.SAVE_UNCONFIRMED, records)
+    return _recorded_result(run, records, chosen, how)
 
 
-def _confirm_over(run: Run, read: _Read, chosen: records_of_merge.PlainCheck, judged: _Judged, send_id: Optional[int]) -> dict:
+def _confirm_over(
+    run: Run, read: records_of_merge.PlainRecords, chosen: records_of_merge.PlainCheck, judged: _Judged, send_id: Optional[int]
+) -> dict:
     """先の記録 `chosen` があるとき、この実行がマージしたと示す記録を足す。返す値は先の記録のままで、この実行が確かめた違いは、
     保存できなくても `later_confirmed` で知らせる（読み直さない）。"""
     unsaved = _post_check(run, judged.found, send_id, True)
     mine = records_of_merge.PlainCheck(
         sys.maxsize, run.binding, run.merge_sha, judged.found.outputs, judged.found.revoked_by, send_id, True
     )
-    records = read.records._replace(checks=(*read.records.checks, mine))
+    records = read._replace(checks=(*read.checks, mine))
     return _recorded_result(run, records, chosen, MERGED, unsaved)
 
 
@@ -270,14 +298,14 @@ def after_send(run: Run, send_id: Optional[int]) -> dict:
     read = _read(run)
     judged = _match_merge(run, read)
     sent = judged.send.comment_id if judged.send is not None else send_id
-    if read is None:
-        return _write_and_confirm(run, None, judged, sent, MERGED)
+    if read is None or read.records is None:  # 先の記録を選べないので書いて読み直す（取り消しは読めた一覧で判定済み）
+        return _write_and_confirm(run, read, judged, sent, MERGED)
     chosen = records_of_merge.pick_check(read.records, run.binding, run.merge_sha)
-    held = _unverified_hold(run, read, chosen, judged, MERGED)
+    held = _unverified_hold(run, read, read.records, chosen, judged, MERGED)
     if held is not None:
         return held
     if chosen is not None:
-        return _confirm_over(run, read, chosen, judged, sent)
+        return _confirm_over(run, read.records, chosen, judged, sent)
     return _write_and_confirm(run, read, judged, sent, MERGED)
 
 
@@ -287,13 +315,13 @@ def found_merged(run: Run, route: str) -> dict:
     経路の証拠の送信の記録が無ければ（別の操作で先にマージされた）、突き合わせずにこれまでの `ok` を返す。順番の中で見つけたか
     要求を断られた実行は記録を書かない（マージした実行が書く）。"""
     read = _read(run)
-    if read is None:
-        return _unsettled_result(run, ALREADY, _unattributed(_match_merge(run, None)).found.outputs, None, None)
+    if read is None or read.records is None:
+        return _unsettled_result(run, ALREADY, _unattributed(_match_merge(run, read)).found.outputs, None, None)
     chosen = records_of_merge.pick_check(read.records, run.binding, run.merge_sha)
     if chosen is not None and not records_of_merge.check_unsettled(read.records, chosen):
         return _recorded_result(run, read.records, chosen, ALREADY)
     judged = _unattributed(_match_merge(run, read))
-    held = _unverified_hold(run, read, chosen, judged, ALREADY)
+    held = _unverified_hold(run, read, read.records, chosen, judged, ALREADY)
     if held is not None:
         return held
     number = run.pull.number

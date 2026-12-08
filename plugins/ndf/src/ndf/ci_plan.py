@@ -29,6 +29,7 @@ from ndf.adapters import github_guard, github_merge, github_queue
 from ndf.adapters.ci import MOVED, NO_CHECKS, NO_CHECKS_KEY, Classifier, NoChecks, Reading, Watch, no_checks_limit, stop_when_unlisted
 from ndf.adapters.github import GitHub, MergeOutcome, Pull
 from ndf.adapters.github_rules import MethodFacts, method_facts_of
+from ndf.adapters.publish import Publisher
 from ndf.contracts import result
 from ndf.core import branch_strategy, merge_approval, merge_method, release_config
 from ndf.core.production_merge import Verdict
@@ -319,6 +320,8 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
     method, commit = strategy.merge_method, strategy.merge_commit
     if bound and method == merge_method.QUEUE:
         return _queue_plan(args, hub, pull, pair, commit)
+    if bound and method == merge_method.DIRECT and (args.presentation is None or args.approval is None):
+        return Plan(), _refused(pull, _NEEDS_APPROVAL)  # 規則の内容によらず断るので、規則を読む前に止める
     facts = hub.method_rules(pull.base_ref, pair.strict_protected, pair.protected)
     if facts is None:
         return Plan(), _refused(pull, f"マージ先 {pull.base_ref} の規則を読めない（merge.method を確かめずにマージしない）")
@@ -408,14 +411,15 @@ def plain_merge(args: argparse.Namespace, hub: GitHub, got: Any, rejudge: merge_
         args.approval, args.presentation, args.approved_config, plan.commit, pull.base_ref, pull.head_sha
     )
     sent: list[int] = []
-    record = ci_plain_settle.send_record(hub, pull.number, viewer, binding, got.seen if got.seen is not None else [], sent)
+    publisher = Publisher(hub)  # 送信の記録と突き合わせの記録で、書き先の公開範囲の照会を共有する
+    record = ci_plain_settle.send_record(publisher, pull.number, viewer, binding, got.seen if got.seen is not None else [], sent)
     strict = plan.method == merge_method.STRICT
     guard = github_guard.Guard(plan.commit, strict, plan.base_tip)
     expect = got.expect(rejudge, always=True)._replace(guard=guard, record_send=record)
     outcome = hub.merge(pull.number, expect_head=expect_head, method=plan.commit, require_method=True, expect=expect)
     if not outcome.merged:
         return got.merged(args, outcome, rejudge)
-    run = ci_plain_settle.Run(hub, pull, bound, viewer, binding, strict, outcome.merge_sha)
+    run = ci_plain_settle.Run(hub, pull, bound, viewer, binding, strict, publisher, outcome.merge_sha)
     if outcome.already:
         return ci_plain_settle.found_merged(run, outcome.already)
     found = ci_plain_settle.after_send(run, sent[-1] if sent else None)
