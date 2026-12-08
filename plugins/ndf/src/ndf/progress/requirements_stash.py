@@ -53,8 +53,13 @@ def inode_of(wd: worker_paths.WorkDir, name: str) -> Optional[os.stat_result]:
         return None
 
 
+def inode_key(st: Optional[os.stat_result]) -> Optional[tuple[int, int]]:
+    """ファイルを見分ける (デバイス, i ノード)。無ければ None。"""
+    return (st.st_dev, st.st_ino) if st is not None else None
+
+
 def same_inode(a: Optional[os.stat_result], b: Optional[os.stat_result]) -> bool:
-    return a is not None and b is not None and (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+    return a is not None and b is not None and inode_key(a) == inode_key(b)
 
 
 @contextlib.contextmanager

@@ -21,6 +21,7 @@ from ndf.contracts import noreplace, worker_paths
 from ndf.core import issue_docs
 from ndf.domains.records.issues_decide import MigrateRecord, Move
 from ndf.domains.records.issues_migrate_record import STAGING_PREFIX, MigrateError, make_dir, save_migrate_record
+from ndf.progress import requirements_stash
 
 NOREPLACE_UNSUPPORTED = "noreplace_unsupported"
 
@@ -80,15 +81,8 @@ def noreplace_usable(root: Path, moves: Sequence[Move]) -> bool:
     return usable
 
 
-def stat_entry(wd: worker_paths.WorkDir, name: str) -> Optional[os.stat_result]:
-    try:
-        return os.stat(name, dir_fd=wd.fd, follow_symlinks=False)
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 無い名前は無いものとして扱う
-        return None
-
-
-def file_key(st: Optional[os.stat_result]) -> Optional[tuple[int, int]]:
-    return (st.st_dev, st.st_ino) if st is not None else None
+stat_entry = requirements_stash.inode_of  # リンクをたどらない stat。無い名前は None
+file_key = requirements_stash.inode_key  # (デバイス, i ノード)。same_inode と同じ取り出し
 
 
 def folder_of(path: str) -> str:
