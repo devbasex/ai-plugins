@@ -16,7 +16,7 @@ from pathlib import Path
 from ndf.adapters.git import Git
 from ndf.contracts import worker_paths
 from ndf.core import issue_docs
-from ndf.domains.records import files, glossary
+from ndf.domains.records import files, glossary, issues_files
 from ndf.domains.records import glossary_decide as gd
 from ndf.domains.records import spec_decide as sd
 
@@ -111,13 +111,8 @@ def _remove_empty_dirs(dirs: Mapping[tuple[str, ...], worker_paths.WorkDir], rem
     """
     gone: list[str] = []
     for parent in sorted({Path(p).parts[:-1] for p in removed if issue_docs.dir_numbers(p)}):
-        try:
-            os.rmdir(parent[-1], dir_fd=dirs[parent[:-1]].fd)
-        except OSError as exc:
-            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
-                raise
-            continue
-        gone.append("/".join(parent))
+        if issues_files.remove_empty_dir(dirs[parent[:-1]].fd, parent[-1], keep=(errno.ENOENT,)):
+            gone.append("/".join(parent))
     return gone
 
 
