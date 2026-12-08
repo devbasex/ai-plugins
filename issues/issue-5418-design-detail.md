@@ -544,7 +544,7 @@ ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `closing_issues` | `domains/records/cleanup_stage.py` | 変更 | `(hub: GitHub, prs: Iterable[int], prefix: str = "") -> dict[int, list[int]]` | `prefix` が空なら今のとおり PR の `closingIssuesReferences` から集める。`redmine` では PR が closing keywords を持たず結果が常に 0 件になるので、`prefix` が `redmine` のときは同じ 1 回の照会で PR の `body` を読み、`acceptance_record.referenced_issues(body, prefix)` で `Refs redmine#<番号>` の番号を集める。呼ぶ `ndf records cleanup-stage <PR番号>` は、`kind_of` が `redmine` のとき `redmine` を渡す |
+| `closing_issues` | `domains/records/cleanup_stage.py` | 変更 | `(hub: GitHub, prs: Iterable[int], prefix: str = "") -> dict[int, list[int]]` | `prefix` が空なら今のとおり PR の `closingIssuesReferences` から集める。`redmine` では PR が closing keywords を持たず結果が常に 0 件になるので、`prefix` が `redmine` のときは同じ 1 回の照会で PR の `body` を読み、`acceptance_record.referenced_issues(body, hub.repo, prefix=prefix)` で `Refs redmine#<番号>` の番号を集める。呼ぶ `ndf records cleanup-stage <PR番号>` は、`kind_of` が `redmine` のとき `redmine` を渡す |
 | `cleanup_tickets` | `domains/records/cleanup_stage.py` | 新設 | `(main: Path, numbers: Collection[int]) -> None` | そのチケットのコピーと反映済みの下書きを消す（`read.prune_copies`）。送れていない下書きと、書き込みの記録の行は残す。下書きが反映済みかは、書き込みの記録の同じ識別子の最後の行で決める |
 
 ほかのファイルは、読み取りを `body_store`・`read.ticket` に、クローズを `write.set_status` に、コメントを `write.note` に置き換えるだけで、シグネチャと判定を変えない。`acceptance.py` の `GitHubBodies(...).read_many` は `body_store(...).read_many` にする。受け入れ条件の確認の表とクリーンアップの記録は、GitHub と同じく本文の NDF のセクションに書く（`rewrite` を通す）。クローズとその理由のコメントは、理由の注記を持つ 1 回の状態の変更（`set_status(..., notes=...)`）にする。対象は次のとおりである。
