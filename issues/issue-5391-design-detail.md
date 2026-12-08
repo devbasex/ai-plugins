@@ -550,7 +550,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `start_plan` | 同上 | 変更 | 変えない | `suspending`・`suspended` からも始める |
 | `blockers` | `progress/plan/suspend.py` | 新設 | `blockers(probes: Sequence[Probe]) -> list[Blocker]` | 残りのレーンと理由を返す |
 | `step` | 同上 | 新設 | `step(ctx) -> str` | 停止シグナル → 確認点 → サブモジュールの確かめ → push → `final` → `finish_suspend` を進め、`suspended` か `blocked` を返す |
-| `submodule_gaps` | 同上 | 新設 | `submodule_gaps(lane_git: Git, head: str, remote: str, probe_root: Path) -> list[Gap]` | HEAD の tree のすべての gitlink のコミットを、`.gitmodules` から決めた再開の取得先の今のブランチとタグから取得できるかを、`probe_root` の下に作る一時的なリポジトリで確かめ、取得できないものを `Gap(path, commit, reason, cause)` で返す。`reason` は `unpublished` か `unverified` |
+| `submodule_gaps` | 同上 | 新設 | `submodule_gaps(lane_git: Git, head: str, remote: str, probe_root: Path, allowed: UrlPolicy = UrlPolicy.default()) -> list[Gap]` | HEAD の tree のすべての gitlink のコミットを、`.gitmodules` から決めた再開の取得先のうち許可する取得先（`allowed`。既定は `https` と `ssh` で、ホストがリモートと同じもの）の今のブランチとタグから取得できるかを、`probe_root` の下に作る一時的なリポジトリで確かめ、取得できないものを `Gap(path, commit, reason, cause)` で返す。`reason` は `unpublished` か `unverified` |
 | `_cmd_suspend` | `progress/plan/cli.py` | 新設 | `_cmd_suspend(a) -> int` | `running` なら `suspend_plan` で指示を書く。`suspending` なら `plan_suspending` を書き直さず、残りの確認から続ける（`suspend_blocked` の後の打ち直し）。どちらも見守りプロセスを確かめる |
 | `_stop_at_boundary` | 同上 | 変更 | 変えない | 耐久ワークフローの無い計画の `--now` は、ロックを取って最後の書き出しと解放まで行う |
 
@@ -566,8 +566,10 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 1. `probe_root` の下を消す（前の確かめの残り。ファイルの操作で、git を起動しない）
 2. `git ls-tree -r -z --full-tree <head>` で、モードが `160000` の項目だけを取り出す。値は HEAD の側のパスと完全なコミット ID（`ls-tree` は ID を省略しない）である。項目が無ければ、ここで終わる。知らせのパスとコミットは、この出力の値を使う
 3. `git config --blob <head>:.gitmodules -z --get-regexp '^submodule\..*\.(path|url)$'` で、名前ごとの `path` と `url` を読む。gitlink のパスと `path` が一致する名前の `url` を取得先にする。一致する名前か `url` が無ければ `unverified`（`url_missing`）にする
-4. 相対の URL は、`git config --get remote.<名前>.url`（取得の URL。`insteadOf` を当てる前の値）を基に解決する。そのうえで、相対・絶対のどちらの URL も、`Git.rewrites_again` が真と判定すれば `unverified`（`url_rewritten`）にする
-5. 取得先の URL ごとに 1 回、`probe_root/<連番>/` へ `git -c submodule.recurse=false -c fetch.recurseSubmodules=false -c maintenance.auto=false -c gc.auto=0 clone --bare --filter=tree:0 --no-recurse-submodules <URL> <場所>` を打つ。コミットだけを取得し（tree と中身は取得しない）、ブランチとタグは新しいリポジトリの中にだけできる。終了コードが 0 でなければ、その取得先の gitlink を `unverified`（`fetch_failed`）にする
+4. `git config --get remote.<名前>.url`（取得の URL。`insteadOf` を当てる前の値）を読み、相対の URL はこれを基に解決する。そのうえで、相対・絶対のどちらの URL も、次の順で確かめる。どちらかに当たれば、その取得先には接続しない
+   - 取得の方式が `https` か `ssh`（`ssh://` と `git@<ホスト>:<パス>` の形）でないか、ホストがリモートの取得の URL のホストと違えば、`unverified`（`url_not_allowed`）にする。文字列の判定で、git を起動しない。`.gitmodules` は作業ブランチの内容で、作業ブランチを変更できる人が書き換えられるので、`ext::`・`file://` などの方式や、承認していない接続先への接続と資格情報の提示を、一時停止を打った利用者の権限で始めさせないためである
+   - `Git.rewrites_again` が真と判定すれば `unverified`（`url_rewritten`）にする
+5. 取得先の URL ごとに 1 回、`probe_root/<連番>/` へ `git -c protocol.allow=never -c protocol.https.allow=always -c protocol.ssh.allow=always -c http.followRedirects=false -c submodule.recurse=false -c fetch.recurseSubmodules=false -c maintenance.auto=false -c gc.auto=0 clone --bare --filter=tree:0 --no-recurse-submodules <URL> <場所>` を打つ。`protocol.*` は 4 の判定を git の側でも強制し、`http.followRedirects=false` は、許可したホストからのリダイレクトで別のホストへ接続し資格情報を渡すことを防ぐ。コミットだけを取得し（tree と中身は取得しない）、ブランチとタグは新しいリポジトリの中にだけできる。終了コードが 0 でなければ、その取得先の gitlink を `unverified`（`fetch_failed`）にする
 6. 同じ取得先の gitlink ごとに、一時的なリポジトリで `GIT_NO_LAZY_FETCH=1 git for-each-ref --count=1 --contains <コミット> --format=%(refname)` を打つ。環境変数は、手元に無いコミットを照会したときに取得先から取りに行かせない（Git 2.44 から）。結果は次のとおりである
    - 終了コード 0 で 1 行 → 到達できる
    - 終了コード 0 で 0 行 → `unpublished`
@@ -581,9 +583,12 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | 場合 | git の起動 | 通信 |
 | --- | --- | --- |
 | HEAD に gitlink が無い（多くの計画） | 1（2 の `ls-tree`） | 0 |
-| gitlink があるとき、レーンごとに | 1（2）＋ 1（3）＋ 相対の URL があれば 1（4） | 0 |
-| 取得先ごとに | 1（5 の `clone`） | 1 |
+| gitlink があるとき、レーンごとに | 1（2）＋ 1（3）＋ 1（4 の取得の URL の読み出し） | 0 |
+| 取得先の URL ごとに（4 の許可の判定に通ったもの） | 最大 2（4 の `Git.rewrites_again`。読み替えの設定の読み出し `config --get-regexp` と、読み替えに当たらなければリモートの一覧 `remote`）＋ 1（5 の `clone`）。読み替えに当たれば `clone` を打たない | 1 |
+| 取得先の URL ごとに（4 の許可の判定に当たらなかったもの） | 0 | 0 |
 | gitlink ごとに | 1（6）。照会が失敗したときだけ ＋1 | 0 |
+
+gitlink が無いレーンでも `ls-tree` を 1 回打つのは、停止の確認点で読む作業ツリーの状態からは、gitlink の有無を判断できないためである。確認点の `status` は HEAD との違いだけを返し、変えていない gitlink を出さない。HEAD の読み出しはコミットの ID だけを返す。`.gitmodules` の有無でも判断できない。`.gitmodules` の無い gitlink は `url_missing` で止める対象なので、gitlink を見落とすと、別の PC で作業ツリーを作れない計画の一時停止を完了してしまう。対象は HEAD の tree の全体で、出力のうちモードが `160000` の項目だけを使う。
 
 `clone` は 1 つの取得先から 1 回だけ取得し、入れ子のサブモジュールを取得しない。自動の保守（`gc`・`maintenance`）も動かない。
 
@@ -604,7 +609,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | `_cmd_suspend` | 登録が無効 | 設定 | 先頭 | 止める | `precondition`（`stop` を案内） | — |
 | `step` | 残りがある・push できない | 止まらないレーン・変更・権限 | 確認点と push の後 | `blocked`、ロックを保つ | `suspend_blocked`（対象と理由） | 変更を捨てない。打ち直せる |
 | `submodule_gaps` | 取得先のどのブランチとタグからも到達できない | サブモジュールのコミットを公開していない・個人の fork にだけある・取得先でブランチを整理した | 6 の照会が 0 行か、照会が失敗し `cat-file` でコミットが無い | `Gap(unpublished)`。`step` は `blocked`、ロックを保つ。サブモジュールを代わりに送らない | `suspend_blocked`（`submodule_unpublished`。レーン・サブモジュールのパス・コミット） | 人が公開した後に打ち直せる |
-| `submodule_gaps` | 確かめられない | `.gitmodules` に一致するパスか URL が無い（`url_missing`）・この PC の `insteadOf` が取得先を読み替える（`url_rewritten`）・取得先への通信か認証の失敗（`fetch_failed`）・照会の失敗か古い Git（`query_failed`） | 3〜6 | `Gap(unverified)`。`step` は `blocked` | `suspend_blocked`（`submodule_unverified`。レーン・パス・コミット・決まった語の原因） | 打ち直すと、新しい一時的なリポジトリで確かめ直す |
+| `submodule_gaps` | 確かめられない | `.gitmodules` に一致するパスか URL が無い（`url_missing`）・取得の方式が `https` か `ssh` でないか、ホストがリモートの取得の URL と違う（`url_not_allowed`。接続しない）・この PC の `insteadOf` が取得先を読み替える（`url_rewritten`）・取得先への通信か認証の失敗（`fetch_failed`）・照会の失敗か古い Git（`query_failed`） | 3〜6 | `Gap(unverified)`。`step` は `blocked` | `suspend_blocked`（`submodule_unverified`。レーン・パス・コミット・決まった語の原因） | 打ち直すと、新しい一時的なリポジトリで確かめ直す |
 | `step` | 最後の書き出しの失敗 | 通信・`lock_lost` | `final` | `blocked` | `suspend_blocked` | 同上 |
 | `step` | 受け付けの後に落ちた | PC の停止 | 次の実行で、控えの送ろうとした記録と解放のコミットが、今のリモートの 2 つの git ref の履歴にそれぞれ含まれるかを見る（最新との等値では見ない。別の PC がその後に再開して git ref を進めていても判定できる） | `finish_suspend` だけ行う。同じ PC の `start --resume` では、手元を `suspended` に確定してから通常の再開の比較へ進む | 完了 | 重複のキーで 1 回 |
 | `finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached` | 書き込み元か遷移が合わない・同じ事象がある | 競合 | `append_events` | 重複は何もしない、ほかは `model.Refused` | `refused` | 打ち直せる |
@@ -670,7 +675,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | --- | --- | --- | --- |
 | `suspend_plan`・`finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached`・`start_plan` | 状態の移り方の図どおり。再登録の後に完了すると最後の書き出しとロックの解放を送る | 同じキーの 2 回目 | 実行中でない計画の一時停止 |
 | `blockers` | 残り 0 | 回答待ちのレーン | 変更・止まらない・HEAD が動く |
-| `submodule_gaps` | 取得先（手元の bare リポジトリ）のブランチにあるコミットは空を返す。gitlink が無いと git の起動は 1 回。手元でサブモジュールを初期化していなくても確かめられる | 名前とパスが違うサブモジュール。コミット ID はそのままで `.gitmodules` の URL だけを移転先に変えると、移転先で確かめる。ベースブランチだけが参照し取得先から消えたコミットは `unpublished`。相対の URL は取得の URL を基にし、push の URL を使わない。1 回目の途中で止めた後に取得先のブランチを消して打ち直すと `unpublished` になる | 取得先に届かないと `unverified`（`fetch_failed`）。この PC の `insteadOf` が読み替えると `url_rewritten`。`.gitmodules` に一致が無いと `url_missing`。どちらの側にも無いコミットは `unpublished`。利用者のサブモジュールのリポジトリの git ref と、`fetch.pruneTags` を有効にした手元のタグが変わらない。結果に URL と git の原文が入らない。終わった後に `probe_root` が空 |
+| `submodule_gaps` | 取得先（手元の bare リポジトリ。正常と境界値のテストに限り、許可する取得の方式に手元のパスを足した判定を引数で渡す）のブランチにあるコミットは空を返す。gitlink が無いと git の起動は 1 回。手元でサブモジュールを初期化していなくても確かめられる | 名前とパスが違うサブモジュール。コミット ID はそのままで `.gitmodules` の URL だけを移転先に変えると、移転先で確かめる。ベースブランチだけが参照し取得先から消えたコミットは `unpublished`。相対の URL は取得の URL を基にし、push の URL を使わない。1 回目の途中で止めた後に取得先のブランチを消して打ち直すと `unpublished` になる | 取得先に届かないと `unverified`（`fetch_failed`）。この PC の `insteadOf` が読み替えると `url_rewritten`。`.gitmodules` の URL が `ext::`・`file://`・`http://` の方式か、リモートと違うホストなら `url_not_allowed` で、`clone` を打たない（git の起動の回数で確かめる）。許可したホストが別のホストへリダイレクトしても接続しない。`.gitmodules` に一致が無いと `url_missing`。どちらの側にも無いコミットは `unpublished`。利用者のサブモジュールのリポジトリの git ref と、`fetch.pruneTags` を有効にした手元のタグが変わらない。結果に URL と git の原文が入らない。終わった後に `probe_root` が空 |
 | `step`・`_cmd_suspend` | `suspended` まで。`suspend_blocked` の後の打ち直しが `plan_suspending` を書き足さずに続く | 受け付けの後で落とす・落とした後に別の PC が再開して git ref を進めてから復旧する・マージの途中・同じ PC の取りやめを最後の push の前と後に挟む | 残り 4 種類のそれぞれで push と解放をしない・無効な設定・送り先が別のリポジトリのブランチを push しない。手元にしか無いサブモジュールのコミットを参照する作業ブランチでは、`suspend_blocked`（`submodule_unpublished`）になり、レーンとコミットが載り、作業ブランチもサブモジュールも送られず、`plan_suspended` を書かない。サブモジュールを公開した後の打ち直しで完了する |
 | `_stop_at_boundary` | 耐久ワークフローの無い計画の中止で解放 | 一度も登録していない計画 | 他人の保持 |
 
