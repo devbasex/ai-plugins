@@ -6,9 +6,7 @@
 
 この文書は、#4061・#4062・#4064 をまとめた要求仕様書（https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4061-4062-4064-requirements.md ）から、#4061 の分を書き直したものである（#5300 の移行で、要求仕様書を Issue ごとに 1 本にした）。受け入れ条件の番号は、まとめた設計書（[design.md](../4061-4062-4064/design.md)・[design-detail.md](../4061-4062-4064/design-detail.md)）が番号で指すので、まとめた文書の番号のまま残す。#4062 の要求は [../4062/requirements.md](../4062/requirements.md) にある。
 
-これまでは、NDF で作業中の会話の中から別に起動した Claude Code が、その会話の質問の記録を上書きすることがあった。この変更では、質問などを記録できるのを、その会話を実行している Claude Code に限る。
-
-実装の言葉で言うと、中継のラッパーの子（中継の下で動く claude）の hook と、その子のシェルから起動した別の claude（入れ子の claude）の hook を見分け、中継の保存先へ書くのを子の会話の hook だけにする。
+中継のラッパーの子（中継の下で動く claude）の hook と、その子のシェルから起動した別の claude（入れ子の claude）の hook を見分け、中継の保存先へ書くのを子の会話の hook だけにする。
 
 ## 何が起きたか
 
