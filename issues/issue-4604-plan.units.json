@@ -42,10 +42,16 @@
       "title": "GitHub が衝突の有無を計算中の間は、待ちの予算の残りで PR を読み直す",
       "files": [
         "plugins/ndf/src/ndf/adapters/ci.py::NoChecks",
+        "plugins/ndf/src/ndf/adapters/ci.py::Watch.run",
         "plugins/ndf/src/ndf/adapters/ci.py::stop_when_unlisted",
-        "plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py"
+        "plugins/ndf/src/ndf/adapters/ci.py::Classifier.cause",
+        "plugins/ndf/src/ndf/ci_plan.py::known_cause",
+        "plugins/ndf/src/ndf/domains/release/land_outcome.py::stalled",
+        "plugins/ndf/src/ndf/domains/release/land.py",
+        "plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py",
+        "plugins/ndf/tests/domains/release/test_release_strategy.py"
       ],
-      "lines": 120,
+      "lines": 200,
       "criteria": [
         "4604:4"
       ],

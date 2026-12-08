@@ -7,8 +7,12 @@
 ```text
 plugins/ndf/
 ├── src/ndf/
-│   └── adapters/ci.py      Watch・NoChecks・stop_when_unlisted
-└── tests/adapters/test_ci_cli_watch_stall.py
+│   ├── adapters/ci.py      Watch・NoChecks・stop_when_unlisted・Classifier
+│   ├── ci_plan.py          known_cause
+│   └── domains/release/land_outcome.py   stalled
+└── tests/
+    ├── adapters/test_ci_cli_watch_stall.py
+    └── domains/release/test_release_strategy.py
 ```
 
 依存の向き: `ci_cli`・`ci_plan`・`domains/release/land` → `adapters/ci`。`adapters/ci` はこの 3 つを import しない。今と同じで、循環は無い。
@@ -17,12 +21,20 @@ plugins/ndf/
 
 `ci_plan.py` の 2 つの関数（`no_checks_watch_result`・`no_checks_merge_result`）は変えない。どちらも、止めた種類を `stall.kind` から、説明を `stall.detail` から受け取って結果を組むだけである。`base_conflict` の説明はこれまでどおり `NoChecks.detail` が組む。この設計で足す `infra_wait` の説明も、`NoChecks.detail` が組む。
 
-リリースのマージの待ち（`domains/release/land_outcome.stalled`）も変えない。この待ちは `stall.kind` をそのまま返す。呼び手（`Lander._blocker`）は今も、種類によらず止まった結果を返している。
+リリースのマージの待ち（`domains/release/land_outcome.stalled`）は変える。これまで、この待ちは `stall.kind` の文字列だけを返していた。呼び手の `Lander._blocker` は、その種類に「打ち直さずに人へ戻す」という決まった説明を付けて返す。そのままでは、再試行できる予算切れ（`infra_wait`）でも原因が示されず、人の判断へ戻すよう案内されてしまう。この設計では、監視の種類が `infra_wait` のとき、`stalled` が監視の説明（`NoChecks.detail`）を付けた結果（`Landed`）を返す。`_blocker` は `Landed` をそのまま返すので、`_blocker` は変えない。ほかの種類（`base_conflict`・`no_checks`）の扱いは変えない。
+
+マージから引き継いだ落ち（`ndf ci watch --after-merge --merge-failed`）と、この設計の `infra_wait` が重なったときは、引き継いだ落ちを優先する。引き継いだ落ちは確定した失敗で、打ち直しても残る。予算切れは、打ち直せば決まる未確定の状態である。これまでも、引き継いだ落ちはチェックの未出現（`NoChecks`）より先に返す決まりである（`Classifier.from_merge` の docstring）。この設計では、その決まりを判定 `missing` にも広げる。変えるのは次の 2 か所で、出力の条件（`ci_cli._watch` の `classifier.from_merge() is None`）とそろえる。
+
+- `Classifier.cause`: 引き継いだ落ちがあれば、判定 `missing` でもその種類（`check_failed`）を返す。これまでは `pending` と `passed` のときだけ返し、`missing` では `precondition` を返していた
+- `ci_plan.known_cause`: 引き継いだ落ちがあり、判定が `missing` なら真を返す。`Watch` は監視に聞かずに待ちを終えるので、PR の照会も `infra_wait` も起きない
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/adapters/ci.py` | 変更 | 判定が `missing` のときも監視に聞き、監視が PR の衝突を読む | `adapters/github`・`adapters/github_pulls` | `Watch`、`NoChecks` | `Watch._round`（変更）、`NoChecks`（項目を足す）、`NoChecks.__call__`（変更）、`NoChecks._unlisted`（新設）、`NoChecks.detail`（変更）、`stop_when_unlisted`（変更） |
+| `plugins/ndf/src/ndf/adapters/ci.py` | 変更 | 判定が `missing` のときも監視に聞き、監視が PR の衝突を読む | `adapters/github`・`adapters/github_pulls` | `Watch`、`NoChecks`、`Classifier` | `Watch._round`・`Watch.run`（変更）、`NoChecks`（項目を足す）、`NoChecks.__call__`（変更）、`NoChecks._unlisted`・`NoChecks.expire`（新設）、`NoChecks.detail`（変更）、`stop_when_unlisted`（変更）、`Classifier.cause`（変更） |
+| `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 引き継いだ落ちがあれば、判定 `missing` でも監視に聞かずに待ちを終える | `adapters/ci` | モジュール | `known_cause`（変更） |
+| `plugins/ndf/src/ndf/domains/release/land_outcome.py` | 変更 | 監視の `infra_wait` を、監視の説明を付けて返す | `adapters/ci` | モジュール | `stalled`（変更） |
 | `plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` | 変更 | 設計書のテスト設計の行を足す | — | — | — |
+| `plugins/ndf/tests/domains/release/test_release_strategy.py` | 変更 | リリースのマージの待ちで `infra_wait` の説明が返ることを確かめる | — | — | — |
 
 クラス図は描き直さない（設計書に「構造」のセクションは無い）。
 
@@ -41,10 +53,13 @@ plugins/ndf/
 | `Watch._round` | `plugins/ndf/src/ndf/adapters/ci.py` | 変更 | 変えない | 判定が `pending` か `missing` のとき `decided` に聞く。`missing` で `decided` が偽なら、次の周で同じ HEAD のチェックを読み直す。ほかの判定は今と同じく聞かずに返す |
 | `Watch` | 同上 | 変更 | 項目 `exhausted: Optional[Callable[[Reading], None]] = None` を足す | 監視がチェックの読み直しを求めたまま予算が尽きたことを、監視へ知らせる関数を持つ |
 | `Watch.run` | 同上 | 変更 | 変えない | 上限に達した周の判定が `missing`（`decided` が偽を返したときだけそこへ来る）で `exhausted` があれば、上限の結果を返す前に `exhausted(reading)` を呼ぶ。予算の後には GitHub を読まない（「詳細設計で決めたこと」） |
-| `NoChecks` | 同上 | 変更 | 項目 `until: Optional[Callable[[Callable[[], Pull], Callable[[Pull], bool]], Pull]] = None`、`remaining: Optional[Callable[[], float]] = None`、`unlisted: list[str] = field(default_factory=list)`、`fresh_for: Optional[Reading] = None`、`short: Optional[str] = None` を足す | 計算中の PR を待ちの予算の残りで読み直す関数、待ちの予算の残りの秒を返す関数、止めたときに現れていなかった必須のチェックの名前、`self.pull` をどのチェックの一覧より後に読んだか（その一覧の読み取り）、`infra_wait` で止めたときに予算内に済まなかった確かめの種類を持つ |
+| `NoChecks` | 同上 | 変更 | 項目 `until: Optional[Callable[[Callable[[], Pull], Callable[[Pull], bool]], Pull]] = None`、`remaining: Optional[Callable[[], float]] = None`、`unlisted: list[str] = field(default_factory=list)`、`fresh_for: Optional[Reading] = None`、`short: Optional[str] = None`、`reread: Optional[str] = None` を足す | 計算中の PR を待ちの予算の残りで読み直す関数、待ちの予算の残りの秒を返す関数、止めたときに現れていなかった必須のチェックの名前、`self.pull` をどのチェックの一覧より後に読んだか（その一覧の読み取り）、予算内に済まなかった確かめの種類、チェックの読み直しを求めた理由（`resolved` か `retargeted`）を持つ |
 | `NoChecks.__call__` | 同上 | 変更 | 変えない | 判定が `missing` なら `_unlisted` の結果を返す。`pending` の扱い（一覧が空の間の監視）は今と同じ |
 | `NoChecks._unlisted` | 同上 | 新設 | `(self, reading: Reading) -> bool` | 必須のチェックが現れないまま一覧が終わったとき、PR の `mergeable` で、衝突（止める）・衝突なし（`missing` のまま終える）・読み直しを決める |
-| `NoChecks.expire` | 同上 | 新設 | `(self, reading: Reading) -> None` | `kind` を `infra_wait`、`short` を `reread`、`unlisted` を `reading.missing` にする |
+| `NoChecks.expire` | 同上 | 新設 | `(self, reading: Reading) -> None` | `reread` が `resolved` なら、`kind` を `infra_wait`、`short` を `reread`、`unlisted` を `reading.missing` にする。`retargeted` なら、`kind` を `ci_pending`、`short` を `retargeted` にし、`unlisted` は空のままにする（`reading` は差し替える前の HEAD の一覧なので使わない） |
+| `Classifier.cause` | 同上 | 変更 | 変えない | 引き継いだ落ち（`from_merge`）が `check_failed` のとき、判定が `pending`・`passed` に加えて `missing` でもその種類を返す |
+| `known_cause` | `plugins/ndf/src/ndf/ci_plan.py` | 変更 | 変えない | 今の条件に加えて、引き継いだ落ちがあり判定が `missing` なら真を返す |
+| `stalled` | `plugins/ndf/src/ndf/domains/release/land_outcome.py` | 変更 | 引数 `elapsed: float` を足す | 監視の種類が `infra_wait` なら、`Landed(False, "infra_wait", stall.detail(elapsed))` を返す。ほかの種類は今と同じく種類の文字列を返す。呼び手の `Lander._watch` は待ちの結果の `elapsed` を渡す |
 | `NoChecks.detail` | 同上 | 変更 | 変えない | `base_conflict` で `unlisted` があれば「現れない必須のチェック（名前）」を添える。`infra_wait` の説明を、`short` ごとに足す（「詳細設計で決めたこと」の表） |
 | `stop_when_unlisted` | 同上 | 変更 | 変えない | 今は `watch.decided` と `watch.cap` に監視の値を入れている。この設計では、加えて `stall.until` に `watch.until`、`stall.remaining` に `watch.remaining`、`watch.exhausted` に `stall.expire` を入れる |
 
@@ -67,12 +82,13 @@ plugins/ndf/
 2. 読み直した（またはこの一覧より後に読んだ）PR がマージされずに衝突していれば（`mergeable` が false）、真。このとき `kind` を `base_conflict`、`unlisted` を `reading.missing` にする
 3. この一覧より後に読んだ PR の `mergeable` が true なら、`kind` を置かずに真（今と同じ `missing`）。ただし、1 で false から true に変わったときは 6 と同じく偽にする
 4. 計算中（null）なら、`self.until` で PR を読み直す。`done` は「`mergeable` が null でないか、PR が `target` から動いた」である。`stop_when_unlisted` を通さずに作った監視（`until` が None）は、`hub.pull` を 1 回だけ読む
-   - 1 で読み直した PR が null のときは、同じ PR を続けて読まない。`until` へ渡す読み取りの関数は、最初の呼び出しで 1 の PR を返し、2 回目から `hub.pull` を読む。`until` は眠る前に予算の残りを見るので、残りが 0 なら GitHub を読まずに null のまま返り、`infra_wait` になる。1 で読まずに `self.pull` が初めから null のときは、0 の確かめを通った後に、最初の呼び出しから `hub.pull` を読む
-5. 読み直した PR が `target` から動いていれば、今の `__call__` と同じく `retarget` に聞く。`retarget` が真か無ければ、`kind` を `MOVED` にして真。偽なら、対象を差し替えて偽
-6. 4 で読み直して false なら、2 と同じく真。true なら偽。1 で false から true に変わったときも偽。衝突が解けた後か計算を待った後は、必須のチェックが新しく登録されうるためである。このとき `Watch` が次の周で同じ HEAD のチェックを読み直す。予算が尽きて次の周が無いときは、`Watch.run` が `expire` を呼び、`missing` でなく `infra_wait` になる（「詳細設計で決めたこと」）。まだ欠けていれば、次の呼び出しの 1 で PR を 1 回読み直してから決まる。null のまま予算が尽きたら、`kind` を `infra_wait`、`short` を `undecided` にして真
+   - 1 で読み直した PR が null のときは、同じ PR を続けて読まない。`until` へ渡す読み取りの関数は、最初の呼び出しで 1 の PR を返し、2 回目から `hub.pull` を読む。1 で読まずに `self.pull` が初めから null のときは、0 の確かめを通った後に、最初の呼び出しから `hub.pull` を読む
+   - 読み取りの関数は、`hub.pull` を呼ぶたびに、その直前に `self.remaining` を確かめる。0 以下なら GitHub を読まずに、最後に読んだ PR（null のまま）を返す。`until` は眠った後、残りを確かめる前に読み取りの関数を呼ぶ（`Watch.until` は変えない）。そのため、残りの確かめを読み取りの関数の側に置く。こうすると、残りの秒まで眠って期限に達した後に PR を読むことが無くなる。`until` は null の PR を受け取り、残りが 0 なので返る。監視は `kind` を `infra_wait`、`short` を `undecided` にする
+5. 読み直した PR が `target` から動いていれば、今の `__call__` と同じく `retarget` に聞く。`retarget` が真か無ければ、`kind` を `MOVED` にして真。偽なら、対象を差し替え、`reread` を `retargeted` にして偽。偽になるのは、HEAD を固定しない `ndf ci watch` が待つ間の push に追いつくときである
+6. 4 で読み直して false なら、2 と同じく真。true なら偽。1 で false から true に変わったときも偽（3 の偽も同じ）。偽を返すときは `reread` を `resolved` にする。衝突が解けた後か計算を待った後は、必須のチェックが新しく登録されうるためである。このとき `Watch` が次の周で同じ HEAD のチェックを読み直す。予算が尽きて次の周が無いときは、`Watch.run` が `expire` を呼び、`missing` でなく `infra_wait` になる（「詳細設計で決めたこと」）。まだ欠けていれば、次の呼び出しの 1 で PR を 1 回読み直してから決まる。null のまま予算が尽きたら、`kind` を `infra_wait`、`short` を `undecided` にして真
 
 - `NoChecks._unlisted`
-  - 副作用: GitHub の PR の読み取り。判定が `missing` で `mergeable` が true か false のとき 1 回（一覧より前に読んだ値のときだけ）、計算中のときは `until` の間隔で予算の残りまで。1 の読み直しが null で予算の残りが 0 なら、読み取りは 1 の 1 回だけである
+  - 副作用: GitHub の PR の読み取り。判定が `missing` で `mergeable` が true か false のとき 1 回（一覧より前に読んだ値のときだけ）、計算中のときは `until` の間隔で予算の残りまで。1 の読み直しが null で予算の残りが 0 なら、読み取りは 1 の 1 回だけである。期限に達した後には、どの経路でも PR を読まない
 - `stop_when_unlisted`
   - 事後条件: `watch.decided` に監視、`watch.cap` に `stall.left`、`stall.until` に `watch.until`、`stall.remaining` に `watch.remaining`、`watch.exhausted` に `stall.expire` が入っている
 
@@ -80,10 +96,10 @@ plugins/ndf/
 
 - `until` を項目にして `stop_when_unlisted` が入れる理由: 監視は待ちの予算（`Watch.remaining`）を持たない。`Watch.until` を受ければ、`_confirm_target` と同じ予算・間隔・眠りで PR を読み直せる。項目の既定値は None にする。監視を作る 3 か所（`ci_plan.attach_no_checks`・`land.py`・テスト）の呼び方は変えない
 - 計算を待った後のチェックの読み直しを、`Watch` の次の周に任せる理由: 読み直しの手段（`Watch.reader`）は `Watch` が持つ。監視の中で読むと、読み取りの関数を監視へも渡すことになる。読み直しの後も `missing` なら、次の呼び出しの 1 で PR を 1 回読み直して決まる
-- 監視がチェックの読み直しを求めた（`_unlisted` が 6 で偽を返した）まま予算が尽きた場合は、その一覧で `missing`（`precondition`）を返さない。結果は再試行できる `infra_wait` にする。衝突の有無が決まった後に、チェックの一覧を待ちの予算内に読み直せなかったことを示す
+- 監視がチェックの読み直しを求めた（`_unlisted` が 3・5・6 で偽を返した）まま予算が尽きた場合は、その一覧で `missing`（`precondition`）を返さない。結果は再試行できる `infra_wait` にする。衝突の有無が決まった後に、チェックの一覧を待ちの予算内に読み直せなかったことを示す
   - 理由: その一覧は、衝突が解ける前か計算を待つ前に読んだものである。その後に必須のチェックが登録されていても、一覧には現れない。古い一覧のまま `missing` を返すと、チェックの登録を待つべき PR を設定の誤りとして止めてしまう
   - 予算の後に読み直さない理由: 利用者が `--budget` で渡した待ちの上限を超えて、チェックの一覧（ページ分割で複数の照会になりうる）と PR の照会を始めないためである（Value 2）。読み直す時間が予算に残っていれば、今と同じく `Watch` が上限の時刻に最後の 1 回を読む（`_next_wait` が上限までの残りに縮める）
-  - 置き場所: 上限に達したかは `Watch.run` が自分の時計で決める。上限に達した周の判定が `missing` なら（`decided` が偽を返したときだけそこへ来る）、`Watch.run` は `exhausted`（`stall.expire`）を呼んでから上限の結果を返す。`expire` は `kind` を `infra_wait` にする。3 つの呼び手（`ndf ci watch`・`ndf ci merge --required`・リリースのマージの待ち）は、`stall.kind` があれば今と同じく `NoChecks.detail` の説明で結果を組む（`ci_cli._watch`・`ci_cli` のマージ・`land.py`）。そのため、停止理由と説明の両方がそろって変わる。`_report` の `CI: missing` の文は出ない
+  - 置き場所: 上限に達したかは `Watch.run` が自分の時計で決める。上限に達した周の判定が `missing` なら（`decided` が偽を返したときだけそこへ来る）、`Watch.run` は `exhausted`（`stall.expire`）を呼んでから上限の結果を返す。`expire` は、読み直しを求めた理由（`reread`）で種類を決める。衝突の有無が決まった後（`resolved`）なら `infra_wait`、対象を新しい HEAD へ差し替えた後（`retargeted`）なら `ci_pending` である。差し替えた後は、新しい HEAD のチェックをまだ 1 度も読んでいない。そのため、差し替える前の一覧の `reading.missing` を新しい HEAD に結び付けず、衝突を確かめたとも書かない。CI がまだ終わっていないときと同じ種類にする。3 つの呼び手（`ndf ci watch`・`ndf ci merge --required`・リリースのマージの待ち）は、`stall.kind` があれば `NoChecks.detail` の説明で結果を組む。`ci_cli._watch` と `ci_cli` のマージは今のまま組む。リリースのマージの待ちは、`land_outcome.stalled` を変えて組む（モジュールマップの後の段落）。そのため、停止理由と説明の両方がそろって変わる。`_report` の `CI: missing` の文は出ない。引き継いだ落ちがある `ndf ci watch` は、監視に聞かずに引き継いだ落ちを返す（同じ段落）
   - 監視が決めずに `Watch` が決める理由: 監視が予算の残りを見て決めると、監視が見た後に時計が進み、`Watch` の側では予算が尽きていることがある。その場合は、`kind` の無いまま古い一覧で上限の結果が返ってしまう
   - 増える呼び出し: 無い。予算が尽きた後に GitHub を読まない
 
@@ -95,6 +111,8 @@ plugins/ndf/
 | `unchecked` | PR を読む前に予算が尽きた | 「#N がマージ先と衝突しているかを、待ちの予算内に確かめられなかった」 |
 | `reread` | 衝突なしと決まった後に、チェックの一覧を読み直す前に予算が尽きた | 「#N の衝突の有無が決まった後に、必須のチェックの一覧を待ちの予算内に読み直せなかった」 |
 
+対象を差し替えた後に予算が尽きたとき（`short` は `retargeted`）は、種類が `ci_pending` で、説明は「#N の HEAD が待つ間に <前の SHA> から <新しい SHA> へ動き、新しい HEAD の必須のチェックを待ちの予算内に読めなかった」である。現れていない必須のチェックの名前は添えない。新しい HEAD では、まだ確かめていないためである。
+
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
@@ -103,6 +121,8 @@ plugins/ndf/
 | `NoChecks._unlisted` | 予算の終わりまで計算中 | GitHub が衝突の有無を決めない | `until` が返した PR の `mergeable` が null | 止める | `infra_wait`。説明は上の表の `undecided` | 打ち直せる |
 | `NoChecks._unlisted` | PR を読む前に予算が尽きた | 上限の時刻に読んだ一覧で必須のチェックが欠けていた | 0 の `self.remaining` | 止める（PR を読まない） | `infra_wait`。説明は上の表の `unchecked` | 打ち直せる |
 | `NoChecks.expire` | チェックを読み直す前に予算が尽きた | 衝突が解けたか計算が終わった直後に上限が来た | `Watch.run` の上限の判定 | 止める（GitHub を読まない） | `infra_wait`。説明は上の表の `reread`。`CI: missing` の文は出ない | 打ち直せる |
+| `NoChecks.expire` | 新しい HEAD のチェックを読む前に予算が尽きた | 待つ間の push に追いついた直後に上限が来た | `Watch.run` の上限の判定（`reread` が `retargeted`） | 止める（GitHub を読まない） | `ci_pending`。説明は差し替えの文。前の HEAD の現れていないチェックの名前は出ない | 打ち直せる |
+| `land_outcome.stalled` | リリースのマージの待ちで予算が尽きた | 上の 3 つの `infra_wait` のどれか | `stall.kind` が `infra_wait` | 監視の説明を付けて返す | `Landed` の種類が `infra_wait`、説明は `NoChecks.detail`。「打ち直さずに人へ戻す」は付かない | 打ち直せる |
 | `NoChecks._unlisted` | 読み直した PR が動いた | 待つ間の push・マージ先の変更・クローズ | `moved_from` | 今の `__call__` と同じ（`retarget` に聞く） | 呼び手の突き合わせ（`no_checks_watch_result` など）が組む今の結果 | 今と同じ |
 
 ### 分岐の条件と結果
@@ -121,7 +141,12 @@ plugins/ndf/
 | `NoChecks._unlisted` | null → 読み直して false | 真・`base_conflict` |
 | `NoChecks._unlisted` | null → 読み直して true | 偽（次の周で読み直す） |
 | `NoChecks._unlisted` | null → 予算の終わりまで null | 真・`infra_wait` |
-| `Watch.run` | 眠る秒が 0 以下で、その周の判定が `missing`、`decided` が偽 | 読み直さずに `exhausted` を呼び、上限の結果を返す。監視の `kind` が `infra_wait`（`short` は `reread`）になる |
+| `Watch.run` | 眠る秒が 0 以下で、その周の判定が `missing`、`decided` が偽 | 読み直さずに `exhausted` を呼び、上限の結果を返す。監視の `reread` が `resolved` なら `infra_wait`（`short` は `reread`）、`retargeted` なら `ci_pending`（`short` は `retargeted`）になる |
+| `NoChecks._unlisted` | 4 の `until` が眠った後、読み取りの関数を呼んだ時点で予算の残りが 0 以下 | PR を読まずに最後の値（null）を返し、真・`infra_wait`（`short` は `undecided`） |
+| `Classifier.cause` | 引き継いだ落ちが `check_failed`、判定が `missing` | `check_failed`（これまでは `precondition`） |
+| `known_cause` | 引き継いだ落ちがあり、判定が `missing` | 真（監視に聞かない） |
+| `land_outcome.stalled` | 動いていない PR で、監視の種類が `infra_wait` | `Landed(False, "infra_wait", stall.detail(elapsed))` |
+| `land_outcome.stalled` | 動いていない PR で、監視の種類がそれ以外 | 今と同じく種類の文字列 |
 | `Watch.run` | 眠る秒が 0 以下で、上の条件に当たらない | 今と同じく上限の結果 |
 | `NoChecks._unlisted` | 1 で読み直して null、予算の残りが 0 | GitHub を読み直さずに真・`infra_wait`（`short` は `undecided`） |
 | `NoChecks._unlisted` | PR を読む直前（1 か、初めから null の 4）で予算の残りが 0 以下 | PR を読まずに真・`infra_wait`（`short` は `unchecked`） |
@@ -139,6 +164,10 @@ plugins/ndf/
 | `NoChecks._unlisted` | — | 予算の残りが 0 で、1 の読み直しが null なら、PR の読み取りが 1 回だけで `infra_wait`。上限の時刻に読んだ一覧で必須のチェックが欠け、予算の残りが 0 以下なら、PR の読み取りが 0 回で `infra_wait`（`mergeable` が手元で true か false の場合と、初めから null の場合の両方） | — |
 | 結果の出力（`ndf ci watch`・`ndf ci merge --required`） | — | 衝突なしと決まった直後に予算が尽きると、結果 JSON の停止理由が `infra_wait`、説明が `reread` の文と現れない必須のチェックの名前になり、`CI: missing` を含まない。PR を読む前に尽きたときは `unchecked` の文になる | — |
 | `NoChecks._unlisted` | 衝突した PR で、PR を 1 回読み直しても false なら `base_conflict`、`unlisted` に現れない必須のチェックの名前（受け入れ条件 1・3）。待ち始めに false で、待つ間にマージ先だけが変わって読み直した PR が true なら、`base_conflict` を返さず次の周でチェックを読み直す（HEAD は同じ） | 初めから true で、PR を 1 回だけ読み直して true なら `missing`（受け入れ条件 5）。待つ間にマージ先が進んで、読み直した PR が false なら `base_conflict`。null → true の間に必須のチェックが現れると、次の周の判定（待つ）を返す（受け入れ条件 4） | 予算の終わりまで null で `infra_wait`。null → false で `base_conflict`（受け入れ条件 4） |
+| `NoChecks._unlisted`（期限の後の照会） | — | 時計と眠りを差し替え、`mergeable` が null のまま 4 の `until` が残りの秒まで眠ると、期限の後の PR の照会が 0 回で、`infra_wait`（`undecided`） | — |
+| `NoChecks.expire`（差し替えの後） | — | HEAD を固定しない `ndf ci watch` で、1 の読み直しで PR の HEAD が動いて `retarget` が偽を返した直後に予算が尽きると、停止理由が `ci_pending`、説明が差し替えの文で、前の HEAD の現れていない必須のチェックの名前を含まない | — |
+| `Classifier.cause`・`known_cause`（引き継いだ落ち） | `--after-merge --merge-failed lint` で、必須のチェックが欠け、一覧に完了した別のチェックがあると、PR を読まずに停止理由が `check_failed` | — | — |
+| `land_outcome.stalled`（リリースのマージの待ち） | — | 衝突なしと決まった直後に予算が尽きると、`Landed` の種類が `infra_wait`、説明が `reread` の文で、「打ち直さずに人へ戻す」を含まない | — |
 | `NoChecks.detail` | `base_conflict` の説明に衝突と現れない必須のチェックの名前 | `unlisted` が空（一覧が空の場面。#5230）なら今の説明 | — |
 | 3 つの呼び手 | `ndf ci merge --required` でも、受け入れ条件 1 の場面で `base_conflict`（設計書の「同じ監視の呼び手」の行） | 一覧が空で衝突した PR は今と同じ `base_conflict`（受け入れ条件 6） | — |
 

@@ -131,12 +131,17 @@ graph TD
 | #5041（必須のチェックの並びを PR の HEAD の設定から読む） | `ci_cli.py` の `_watch_parser`・`HeadReader`・`_watch` |
 | この設計 | `ci.py` の `NoChecks`・`Watch`・`stop_when_unlisted` |
 
-`ci_plan.py` の `no_checks_watch_result`・`no_checks_merge_result` は変えない（詳細設計で確かめた）。この 2 つの関数は、監視が止めた種類と説明（`NoChecks.detail`）から結果 JSON を組む。組むのは `ndf ci watch` と `ndf ci merge --required` の結果 JSON である。この設計で増える説明は、次の 4 つである。どれも `NoChecks.detail` が組む。`infra_wait` の 3 つの説明は、再試行してよい停止であることと、現れていない必須のチェックの名前を示す。`CI: missing`（設定の不備）の文とは混ざらない。
+`ci_plan.py` の `no_checks_watch_result`・`no_checks_merge_result` は変えない（詳細設計で確かめた）。この 2 つの関数は、監視が止めた種類と説明（`NoChecks.detail`）から結果 JSON を組む。組むのは `ndf ci watch` と `ndf ci merge --required` の結果 JSON である。この設計で増える説明は、次の 5 つである。どれも `NoChecks.detail` が組む。`infra_wait` の 3 つの説明は、再試行してよい停止であることと、現れていない必須のチェックの名前を示す。`CI: missing`（設定の不備）の文とは混ざらない。
+
+リリースのマージの待ち（`domains/release/land_outcome.stalled`）は、これまで監視の種類だけを返していた。呼び手は、その種類に「打ち直さずに人へ戻す」という決まった説明を付ける。この設計では、`infra_wait` のときだけ、`stalled` が監視の説明を付けた結果を返すように変える。再試行できる予算切れで、担当者を人の判断へ戻さないためである（Value 1）。
 
 - 衝突を返すときの説明（PR が衝突していることと、現れない必須のチェック。受け入れ条件 3）
 - 計算中のまま予算が尽きたときの `infra_wait` の説明
 - PR の衝突を読む前に予算が尽きたときの `infra_wait` の説明
 - 衝突なしと決まった後に、チェックの一覧を読み直す前に予算が尽きたときの `infra_wait` の説明
+- HEAD を固定しない `ndf ci watch` が待つ間の push に追いついた直後に予算が尽きたときの `ci_pending` の説明。新しい HEAD のチェックをまだ読んでいないことを示し、前の HEAD の現れていない必須のチェックの名前は添えない
+
+マージから引き継いだ落ち（`ndf ci watch --after-merge --merge-failed`）がある待ちでは、この設計の判定より引き継いだ落ちを優先する。引き継いだ落ちは確定した失敗で、打ち直しても残るためである。これまでも、引き継いだ落ちはチェックの未出現より先に返している。この設計では、必須のチェックが欠けて一覧が終わったとき（`missing`）も同じにする。その待ちは監視に聞かず、PR の衝突も読まずに、引き継いだ落ちの種類（lint なら `check_failed`）を返す。これまでは、この場合に `precondition` を返していた
 
 ### 代表のリポジトリでの振る舞い
 
@@ -160,6 +165,10 @@ graph TD
 | 4 | `mergeable` が null の間は `missing` を返さずに PR を読み直し、false になれば `base_conflict`、true になれば `missing` を返す。予算の終わりまで null なら `infra_wait` | 計算中を衝突なしとみなすと、null → false の並びで `precondition` になり落ちる |
 | 4（待つ間に現れたチェック） | `mergeable` が null → true と変わる間に必須のチェックが一覧に現れたとき、`missing` を返さず、読み直した一覧の判定（実行中なら待つ）を返す | 待ち始めの一覧のまま `missing` を返すと落ちる |
 | 4（予算の末尾の照会） | 上限の時刻に読んだ一覧で必須のチェックが欠け、予算が尽きているとき、PR を読まずに `infra_wait` を返す | 予算の後に PR を読みにいくと落ちる |
+| 4（期限の後の照会） | 衝突の計算が続く PR で、残りの秒まで眠って期限に達した後、PR を読まずに `infra_wait` を返す | 眠った後に残りを確かめずに PR を読むと落ちる |
+| 4（待つ間の push） | HEAD を固定しない待ちで新しい HEAD へ移った直後に予算が尽きると、`ci_pending` と、新しい HEAD のチェックをまだ読んでいない説明を返す | 前の HEAD の現れていないチェックを新しい HEAD の未出現として返すと落ちる |
+| 4（リリースのマージの待ち） | 予算の末尾の `infra_wait` で、リリースのマージの待ちも監視の説明を返し、「打ち直さずに人へ戻す」を返さない | 種類だけを返して決まった説明を付けると落ちる |
+| 引き継いだ落ち | `--after-merge --merge-failed lint` で必須のチェックが欠けると、PR を読まずに `check_failed` を返す | `precondition` か `infra_wait` を返すと落ちる |
 | 4（予算の末尾の説明） | 予算の末尾の `infra_wait` で、結果 JSON の説明が再試行できる理由と現れない必須のチェックを示し、`CI: missing` を含まない | 停止理由だけを変えて説明を `missing` の文のまま返すと落ちる |
 | 4（予算の末尾） | 予算の末尾の照会で `mergeable` が null から true に変わり、チェックを読み直す時間が残っていないとき、予算の後に GitHub を読まずに `infra_wait` を返し、`missing` を返さない | 計算を待つ前の一覧のまま `missing` を返すと落ちる。予算の後にチェックの一覧か PR を読みにいっても落ちる |
 | 5 | 衝突していない PR（`mergeable` が true）で必須のチェックが現れないときは `missing`（`precondition`）を返す | 現れないときに常に `base_conflict` を返すと落ちる |
