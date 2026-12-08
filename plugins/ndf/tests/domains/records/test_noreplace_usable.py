@@ -65,6 +65,30 @@ def test_an_existing_name_at_the_probe_target_is_not_treated_as_unsupported(tmp_
     assert _names(root) == ["keep.md"]
 
 
+def test_an_existing_target_in_the_probe_directory_is_kept_with_its_content(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _root(tmp_path)
+    boxes: list[str] = []
+    targets: list[str] = []
+
+    def collide(_src_fd: int, _name: str, dst_fd: int, new: str) -> int:
+        # 同じ利用者の別のプロセスが、試験専用のディレクトリの移し先の名前へ先にファイルを置いた
+        fd = os.open(new, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=dst_fd)
+        os.write(fd, b"other process\n")
+        os.close(fd)
+        boxes.extend(n for n in _names(root) if n != "keep.md")
+        targets.append(new)
+        return errno.EEXIST
+
+    monkeypatch.setattr(noreplace, "renameat", collide)
+    with pytest.raises(FileExistsError):
+        issues_migrate_moves.noreplace_usable(root, [])
+    # 作った試験のファイルだけを消し、元からあった移し先はディレクトリごと中身も残す
+    assert len(boxes) == 1 and _names(root) == sorted(["keep.md", boxes[0]])
+    box = root / "issues" / boxes[0]
+    assert [p.name for p in box.iterdir()] == targets
+    assert (box / targets[0]).read_text(encoding="utf-8") == "other process\n"
+
+
 def test_files_placed_in_issues_under_the_probe_names_are_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _root(tmp_path)
     placed: list[str] = []
