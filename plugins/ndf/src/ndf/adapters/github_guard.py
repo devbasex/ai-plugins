@@ -518,9 +518,10 @@ def results_by_name(results: Iterable[CheckResult]) -> dict[str, tuple[CheckResu
     return {name: tuple(rows) for name, rows in index.items()}
 
 
-def evaluated_results(merge: Sequence[CheckResult], merge_has_any: bool, head: Sequence[CheckResult]) -> Sequence[CheckResult]:
-    """結果を読むコミットを PR につき 1 つ選ぶ。テストマージコミットに結果が 1 つでもあればその結果、無ければ head の結果。"""
-    return merge if merge_has_any else head
+def evaluated_results(merge: dict, head: dict) -> list[CheckResult]:
+    """結果を読むコミットを PR につき 1 つ選ぶ。テストマージコミットに結果が 1 つでもあればその結果、無ければ head の結果。
+    選別（`chosen_results`）は選んだ側だけで行い、使わない側の結果は選別しない。"""
+    return chosen_results(merge if any_results(merge) else head)
 
 
 def _grade(result: CheckResult, now: float) -> str:
@@ -723,8 +724,7 @@ def _check_stop(req: Required, pull: dict, now: float) -> Verdict:
         if left is not None:
             return "unknown", left
     merge_c, head_c = commits
-    results = evaluated_results(chosen_results(merge_c), any_results(merge_c), chosen_results(head_c))
-    by_name = results_by_name(results)
+    by_name = results_by_name(evaluated_results(merge_c, head_c))
     targets = required_targets(req, flagged_required(merge_c) | flagged_required(head_c))
     verdicts = [v for v in (check_verdict(t, by_name, now) for t in targets) if v is not None]
     refused = [v for v in verdicts if v[0] == "refused"]

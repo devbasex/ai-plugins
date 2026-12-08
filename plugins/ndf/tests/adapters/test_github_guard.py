@@ -425,15 +425,14 @@ def test_4990_the_named_app_reported_only_by_status_is_refused() -> None:
 
 
 def test_4990_head_results_are_used_when_the_test_merge_has_none() -> None:
-    head = gm.chosen_results(_commit(_suite([_run("ci")])))
-    assert gm.evaluated_results([], False, head) == head
+    head_commit = _commit(_suite([_run("ci")]))
+    assert gm.evaluated_results(_commit(), head_commit) == gm.chosen_results(head_commit)
 
 
 def test_4990_the_test_merge_is_used_alone_when_it_has_any_result() -> None:
     merge_commit = _commit(_suite([_run("a")]))
     head_commit = _commit(_suite([_run("b")]))
-    results = gm.evaluated_results(gm.chosen_results(merge_commit), gm.any_results(merge_commit), gm.chosen_results(head_commit))
-    index = gm.results_by_name(results)
+    index = gm.results_by_name(gm.evaluated_results(merge_commit, head_commit))
     assert gm.check_verdict(gm.RequiredCheck("a", None), index, NOW) is None
     assert gm.check_verdict(gm.RequiredCheck("b", None), index, NOW)[0] == "not_ci"
 
@@ -441,7 +440,7 @@ def test_4990_the_test_merge_is_used_alone_when_it_has_any_result() -> None:
 def test_4990_head_passing_and_test_merge_failing_stops() -> None:
     merge_commit = _commit(_suite([_run("ci", "FAILURE")]))
     head_commit = _commit(_suite([_run("ci")]))
-    results = gm.evaluated_results(gm.chosen_results(merge_commit), gm.any_results(merge_commit), gm.chosen_results(head_commit))
+    results = gm.evaluated_results(merge_commit, head_commit)
     assert gm.check_verdict(gm.RequiredCheck("ci", None), gm.results_by_name(results), NOW)[0] == "not_ci"
 
 
