@@ -69,7 +69,7 @@ skills/           development-workflow/references/redmine.md*
 | GitHub の Issue の一覧 | `progress/plan/idle.py`、`progress/plan/report.py`（`read_github`）、`core/refs/__init__.py`（`closing_prs`） |
 | cross-review の残した指摘 | `domains/crossreview/leftover.py`（`primary_of`）、`domains/crossreview/cli_report.py` |
 | 公開の照合 | `adapters/git_remote.py`（読み替えの判定の関数 新） |
-| 照合して送る経路 | `contracts/hooks/guards.json`、`core/plan/steps.py`（`_launch`・`_probe`・`outcome_of`）、`core/plan/transition_decide.py`（`_after_gate`・`_finish`・`StepState`）、`core/plan/runner.py`（`_result_of`・終わりの状態の保存）、`domains/crossreview/push.py`・`fixer.py`・`cli.py`、`progress/units_sync.py`（`_tip` の呼び出し・`_tip_after_checks`・`_check_outgoing`・`_push_documents`）、`progress/units_invoke.py`（`_push_sprint`）、`domains/release/assemble.py`・`cli.py`、`domains/crossrefactor/local_gate.py`・`final_gate.py`・`cli.py`、`domains/docrebuild/gate.py`（`_push_head`・`push_fixed`・`resume_push` 新）・`cli.py` |
+| 照合して送る経路 | `contracts/hooks/guards.json`、`contracts/schemas/io/` の `cross-review`・`refactor`・`release-steps`・`document-rebuild` の `.result.schema.json`（`metrics.gate`）、`core/plan/steps.py`（`_launch`・`_probe`・`outcome_of`）、`core/plan/transition_decide.py`（`_after_gate`・`_finish`・`StepState`）、`core/plan/runner.py`（`_result_of`・終わりの状態の保存）、`domains/crossreview/push.py`・`fixer.py`・`cli.py`、`progress/units_sync.py`（`_tip` の呼び出し・`_tip_after_checks`・`_check_outgoing`・`_push_documents`）、`progress/units_invoke.py`（`_push_sprint`）、`domains/release/assemble.py`・`cli.py`、`domains/crossrefactor/local_gate.py`・`final_gate.py`・`cli.py`、`domains/docrebuild/gate.py`（`_push_head`・`push_fixed`・`resume_push` 新）・`cli.py` |
 | 公開の承認の流用と登録 | `progress/design_record.py`（`public_approval` 新）、`progress/gate/asking.py`（`material`）、`progress/run_view.py`（`choose_phase`） |
 | 設定と表 | `contracts/domains/env.json`・`locations.json`・`ndf-files.json`、`contracts/schemas/ndf-settings/project.schema.json`、`skills/development-workflow/schemas/project.schema.json`、`docs/contracts/commands.md`・`env.md`・`files.md`・`ndf-settings.md` |
 | 手順書 | `skills/` の `SKILL.md`・`references/`（設計書の「設計の結果」の一覧） |
@@ -809,6 +809,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `prepare` | 同上 | 新設 | `(request: Request, remote: Optional[Remote] = None) -> Plan` | 送り元の SHA と範囲を求め、`remote` と合わせて `Plan` にする。`remote` が無ければ `locate` も打つ |
 | `send` | 同上 | 新設 | `(request: Request, remote: Optional[Remote] = None) -> Union[Sent, Waiting]` | 照合し、通れば固定した値で送る。`remote` を受けたら `locate` を打たずにその照会の結果を使い、送り元の SHA と範囲はこの呼び出しの時点で求める（lease の打ち直しでは照会し直す） |
 | `send_or_ask` | `progress/publish_gate.py` | 新設 | `(request: Request, st: Optional[Store] = None, machine_id: Optional[str] = None, resume: Optional[Sequence[str]] = None, remote: Optional[Remote] = None) -> Sent` | `Waiting` なら質問を作り `PublishWaiting(result)` を上げる。`resume` があれば `routes.approved` をそのコマンドにし、無ければ同じ `publish` にする |
+| `as_result` | 同上 | 新設 | `(tool: str, waiting: PublishWaiting) -> dict` | 公開待ちを、呼び出し元の CLI の名前の `gate` の結果に直す |
 
 - `enforced`: 台帳があるのに読めないときも真（照合の側で止まる）。管理先は自分で読まず、呼ぶ側が `tracker.load(main).kind` を `kind` に渡す。`core/publish.py` は `core/tracker.py` を import しないので、公開の照合の単位は管理先の部品の単位と並べて作れる。呼ぶ側（`guards/publish.check`・`cmd_publish`・`send_or_ask` を呼ぶ各経路）は、照合して送る経路の単位で `tracker.load` の値を渡す
 - `ensure`: Redmine の内容から未公開の文書を作り始める前に、台帳を作っておくための関数である。台帳は照合を始める条件なので、提示や登録の時点まで作らずにおくと、その前に実行を取り消して管理先を切り替えたリポジトリで照合が効かない
@@ -945,7 +946,9 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
   - 送信の後の `_tip` は打たず、`send` の結果（lease が通った・送った SHA）で届いたことを確かめる
   - 照合の対象外（`enforced` が偽）のときは、今と同じく `_tip` を使う
 - `check` の登録: `guards.json` の行は `events: ["PreToolUse"]`・`tools: ["Bash"]`・`fail_closed: true`・`deny_key: "none"`
-- `crossreview/cli.py`・`crossrefactor/cli.py`・`release/cli.py`・`docrebuild/cli.py` は `PublishWaiting` を受けて、その `result`（`gate`）をそのまま返す
+- `crossreview/cli.py`・`crossrefactor/cli.py`・`release/cli.py`・`docrebuild/cli.py` は `PublishWaiting` を受けて、公開待ちの `gate` を自分の結果の形に直して返す。`PublishWaiting.result` をそのまま返さないのは、4 つの CLI が出力の前に専用の結果スキーマ（`contracts/schemas/io/` の `cross-review`・`refactor`・`release-steps`・`document-rebuild` の `.result.schema.json`）で結果を検査するためである。専用のスキーマは `tool` を自分の名前に固定し、`document-rebuild` は `metrics` に `gate` を許さない
+  - 直し方は `publish_gate.as_result(tool: str, waiting: PublishWaiting) -> dict` の 1 か所に置く。`tool` は各 CLI の名前、`status` は `gate`、`metrics.gate.answer` は回答のコマンドの引数、`outputs.publish` は提示の情報、`routes` は `PublishWaiting` のものをそのまま使う
+  - 4 つの専用スキーマの `metrics` に `gate`（`answer`: 文字列の配列）を足す。`outputs.publish` は共通の結果のスキーマに足すもの（「質問と回答」）を使う
 - 文書の作り直しの公開待ちと再開: 今の `push_fixed` は、コミットを作り、再レビュー待ちの行（`review_pending`。`commit` を持つ）を書いてから `_push_head` を呼び、CI を待ってコミットを返す。この設計では次のようにする
   - 公開待ちのとき、`push_fixed` はコミットと再レビュー待ちの行を残したまま `PublishWaiting` を上げる。`_wait_ci` は呼ばない。`gate` の `routes.approved` は、汎用の `ndf issues publish` でなく、同じ文書の作り直しのコマンドである（`send_or_ask` の `resume`）
   - 承認の後に同じコマンドを打つと、文書を直す前に `resume_push` を呼ぶ。`resume_push` は、このブランチの最後の再レビュー待ちの行の `commit` が手元の HEAD と同じで、PR の head（送り先の先端）と違うときだけ動く。コミットを作らずに `_push_head` で送り、`_wait_ci` を待ち、そのコミットを返す。呼び出し元は、`push_fixed` の戻り値と同じく、そのコミットで PR を取得し直して再レビューへ進む
@@ -978,6 +981,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `_launch`・`_probe` | 置き換えた引数と、送った SHA の比較 | 対象外は今の引数 | 読めない形 |
 | `outcome_of`・`_result_of`（通し。新設 `tests/core/plan/test_publish_step.py`） | 未承認の文書でプランが公開待ちの `gate` で止まり、結果に `metrics.gate.answer` と `outputs.publish` がある。承認の回答の後に `approved` の経路を打つと、同じ `push` が照合して送ってから PR の作成へ進む | 承認済みのバージョンだけなら止まらない。保存した終わりの状態を読み直しても同じ回答の引数と再開先が出る | 承認の後も未送信のまま次のステップへ進むか、終わりの状態に `publish` が残らないと落ちる。起動は偽の `ndf issues publish` に差し替える |
 | `send_fix` | 公開待ちで指摘が残る | 再開で送る | 送信の失敗は今と同じ |
+| `as_result` と 4 つの CLI | 公開待ちの結果が各 CLI の専用の結果スキーマの検査を通り、`tool` が各 CLI の名前で、`metrics.gate.answer` と `outputs.publish` を持つ | — | スキーマに `gate` を足し忘れると、CLI の結果の検査で落ちる |
 | `design-sync` の送信の流れ | 照合の対象で、送り先への照会（`fetch` と `ls-remote`）が送信 1 回につき `ls-remote` の 1 回だけ。初回の `design-sync` で反映用のコミットが送られる | 対象外は今と同じ `_tip`。送信用のコミットで公開した後の次の反映で、前回送った手元のコミットを未送信と数えない | 事前検査と送信で別々に照会するか、`_commit` の前の送り元で送ると落ちる（Git の起動を差し替えて数える） |
 | `push_fixed`・`resume_push` | 公開待ちでコミットと行が残り `gate` の `approved` が同じ作り直しのコマンド。承認の後の打ち直しはコミットを作らずに送り、CI を待って再レビューへ進む | 既に送った後の打ち直しは今の手順 | 承認の後の打ち直しでコミットを作り直すか、`publish` だけで終わると落ちる |
 | ほかの経路 | `gate` を返し作り直さない | — | `push` を打つモジュールの一覧の外はテストが落ちる |
