@@ -289,7 +289,7 @@ issueOrPullRequest(number: 5335) {
 | `due` | 同上 | 新設 | `(record: WaitRecord, now: datetime) -> bool` | やり直してよい時刻を過ぎたかを返す（`precondition` の記録は時刻を持たず、いつも真） |
 | `changed_paths` | 同上 | 新設 | `(record: WaitRecord, root: Path) -> list[str]` | 残した出力のパスのファイルをメインディレクトリから読み直し、SHA-256 が違うパスを返す |
 
-`WaitRecord` は `seq: int`（記録の事象の番号）、`step: str`（止まった処理。照会なら `lookup`、承認の取り消しなら `revoke`）、`kind: str`、`detail: str`、`targets: tuple[str, ...]`、`retry_after: Optional[float]`（GitHub が示した秒）、`revocations: tuple[dict[str, Any], ...]`（`step` が `revoke` のときの取り消しの対象。PR の番号と承認の記録）、`checked: Optional[dict[str, Any]]`（`step` が `revoke` のとき、検査が確定した結果。置き換えた後の `issues`・`merged`・パスと SHA-256 の組・`split_notes`・`keep` の比較に使った対象。照会をやり直さずに完了を書くために使う）、`revoked: tuple[int, ...]`（`step` が `revoke` のとき、コメントを書きキューから外したことまで応答で確かめた PR の番号）、`epoch: int`、`issues: tuple[int, ...]`（検査に使った文脈の `issues`）、`outputs: tuple[dict[str, str], ...]`（パスと SHA-256）、`failures: int`、`retry_at: Optional[datetime]` を持つ。`Stopped` は `LookupStopped` と `reopening.RevokeStopped` のどちらかで、どちらも `kind`・`detail`・`targets`・`retry_after` を持つ。
+`WaitRecord` は `seq: int`（記録の事象の番号）、`step: str`（止まった処理。照会なら `lookup`、承認の取り消しなら `revoke`）、`kind: str`、`detail: str`、`targets: tuple[str, ...]`、`retry_after: Optional[float]`（GitHub が示した秒）、`revocations: tuple[dict[str, Any], ...]`（`step` が `revoke` のときの取り消しの対象。PR の番号と承認の記録）、`revoked: tuple[int, ...]`（`step` が `revoke` のとき、コメントを書きキューから外したことまで応答で確かめた PR の番号）、`merged_prs: tuple[dict[str, Any], ...]`（`step` が `revoke` のとき、取り消しの途中でマージ済みと分かった PR の番号とマージのコミット。完了を書くときの警告に使う）、`epoch: int`、`issues: tuple[int, ...]`（検査に使った文脈の `issues`）、`outputs: tuple[dict[str, str], ...]`（パスと SHA-256）、`failures: int`、`retry_at: Optional[datetime]` を持つ。`Stopped` は `LookupStopped` と `reopening.RevokeStopped` のどちらかで、どちらも `kind`・`detail`・`targets`・`retry_after` を持つ。
 
 - `wait_drafts`
   - 事後条件: `failures` は `previous` の値に 1 を足した値（`previous` が別の回のものなら 1）。`failures` は初回の失敗を含めた、続けて失敗した照会の数である。`retry_at` は、`stop.retry_after` の時刻と、`causes.retry_delay({"kind": "transient"}, retry_used(failures))` の秒の後の時刻の遅いほう
@@ -319,29 +319,40 @@ GitHub が回復までの秒を示したときは、表の間隔とその秒の�
 
 これまでの `merge_approval.write_revocations` は、`hub.dequeue` の戻り値を捨てていた。`hub.dequeue` は、照会や取り外しに失敗しても例外を投げず、結果 `failed` を返すことがある。このため、関数が正常に戻っても、PR をキューから外せたとは言えない。この設計では、`write_revocations` が PR ごとの結果（`RevokeOutcome`。PR の番号、取り消しごとの行の状態、`hub.dequeue` の結果。外す必要が無かった PR は None）を返すように変え、`revoker` がそれを次の表で振り分ける。
 
-PR ごとの行の状態は、`written`（この呼び出しで書いた）・`present`（既にあった）・`absent`（未確定の取り消しで、PR に承認の行も失効の行も無く、取り消す承認がもともと無いと確かめた。既存の `_traced` が偽で何も書かない場合）の 3 つである。1 つの PR に取り消しが複数あれば、すべての状態がこの 3 つのどれかのときに「行がそろった」とする。
+PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消しが複数あれば、すべての状態がこの 4 つのどれかのときに「行がそろった」とする。
+
+- `written`: この呼び出しで書いた
+- `present`: 既にあった
+- `absent`: 未確定の取り消しで、PR に承認の行も失効の行も無く、取り消す承認がもともと無いと確かめた（既存の `_traced` が偽で何も書かない場合）
+- `gone`: 確定済みの取り消しで、取り消す承認のコメントが削除か編集されて承認の行として数えられず、失効の行も無い（既存の `_not_voided` が偽で何も書かない場合）。`merge_approval` は編集・削除されたコメントを承認に数えないので（`_unedited_rows`）、取り消す承認はもう効いていない。書く行が無いので、行がそろったとして扱い、キューの結果で振り分ける
 
 | PR ごとの結果 | 扱い |
 | --- | --- |
-| 行がそろった。外す必要が無かった（`dequeue` の結果が None。`absent` だけの PR もここに入る） | 取り消し済み（`revoked` に入れる） |
+| 行がそろった。外す必要が無かった（`dequeue` の結果が None。`absent` か `gone` だけの PR もここに入る） | 取り消し済み（`revoked` に入れる） |
 | 行がそろった。`dequeue` の結果が `removed`（外した）か `not_queued`（キューに無い） | 取り消し済み |
 | 行がそろった。`dequeue` の結果が `superseded`（今のマージ先と HEAD に有効な別の承認があり、外さないと決めた） | 取り消し済み。既存の `_queued_on_another` の判断のとおり |
-| 行がそろった。`dequeue` の結果が `merged`（マージ済み） | 取り消し済み。キューに外す対象が無いので待っても変わらない。結果の警告に PR の番号とマージのコミットを載せ、conductor が利用者へ伝える。開き直した設計の工程は、マージ済みの設計を作り直す既存の経路（`progress/redo_decide.py` の `redo_needed`）で進む。以前からマージ済みの設計でも、取り消しの途中でマージされた設計でも、マージは戻せず、作り直しで直すことは同じなので、2 つを分けずに作り直しへ進める |
+| 行がそろった。`dequeue` の結果が `merged`（マージ済み） | 取り消し済み。キューに外す対象が無いので待っても変わらない。PR の番号とマージのコミットを `RevokeOutcome` から集める。後の PR で止まったときは、待ちの記録の `merged_prs` に残し、再開で完了を書くときの警告に載せる。止まらなければ、その呼び出しの結果の警告に載せる。どちらも conductor が利用者へ伝える。既存の呼び出し元（`retry` の開き直し・設計承認ゲートの回答・承認の待ちの書き直し）も、`revoker` が返す警告を結果の警告に足す。開き直した設計の工程は、マージ済みの設計を作り直す既存の経路（`progress/redo_decide.py` の `redo_needed`）で進む。以前からマージ済みの設計でも、取り消しの途中でマージされた設計でも、マージは戻せず、作り直しで直すことは同じなので、2 つを分けずに作り直しへ進める |
 | `dequeue` の結果が `failed` で、原因（`Dequeued.cause`）が `transient` | 取り消し済みにしない。`RevokeStopped`（`transient`）で止め、`Dequeued.retry_after` を `RevokeStopped.retry_after` に載せて待ちの記録の時刻まで引き継ぐ（設定の間隔との長いほう）。再開でこの PR から送り直す |
-| `dequeue` の結果が `failed` で、原因が `permission`（キューを操作する権限が無い）か `other` | 取り消し済みにしない。`RevokeStopped`（`precondition`）で止め、自動ではやり直さない。token の権限を直した後の `next` か `finish` が、この PR から送り直す |
+| `dequeue` の結果が `failed` で、原因が `permission`（キューを操作する権限が無い） | 取り消し済みにしない。`RevokeStopped`（`precondition`）で止め、自動ではやり直さない。案内は、マージキューを操作する権限が無いことと PR の番号を示し、リポジトリの権限を管理する人に権限の確認を頼み、直った後に同じ `next` か `finish` を打つ |
+| `dequeue` の結果が `failed` で、原因が `other`（読めなかった応答・想定外の状態） | 取り消しにしない。`RevokeStopped`（`precondition`）で止め、自動ではやり直さない。案内は、権限の問題とは書かず、PR の番号と、失敗した操作（キューの状態の照会か取り外し）と、`Dequeued` が示した理由をそのまま示し、原因を解消してから同じ `next` か `finish` を打つ |
 | `dequeue` の結果が `entry_changed`（照会の間にキューの項目が変わった） | 取り消し済みにしない。`RevokeStopped`（`transient`）で止め、再開でこの PR から送り直す |
-| 行を書く前に例外で止まった・応答が分からない | 取り消し済みにしない。例外の区分（`GitHubError.passing`）で `transient` か `precondition` にし、再開で送り直す |
+| 行を書く前に例外で止まった・応答が分からない | 取り消し済みにしない。例外の区分（`GitHubError.passing`）で `transient` か `precondition` にし、再開で送り直す。例外より前の PR の結果は捨てない（下の「途中で例外が出たときの結果」） |
+
+**途中で例外が出たときの結果**: `write_revocations` は PR を順に処理するので、2 件目で `GitHubError` が出ても、1 件目の行とキューの結果は確定している。例外だけを上げると、1 件目の結果が失われ、再開で 1 件目へも送り直す。このため、例外を `RevocationsStopped`（`outcomes`: 例外までに確定した PR ごとの `RevokeOutcome`、`cause`: 元の例外）に包んで投げる。`revoker` は `outcomes` を上の表で振り分けて `revoked` と `merged_prs` に入れ、`cause` の区分で `RevokeStopped` を作る。例外が出た PR は結果を持たないので、再開で送り直す。
 
 `write_revocations` の結果を見て止めるのは、既存の開き直し（`retry` の開き直し・設計承認ゲートの回答）の取り消しにも当たる。これらも `revoker` を通るので、キューから外せなかった PR を外せたと扱うことは、どの経路でも無くなる。
 
-止まったときは、集めた番号を `RevokeStopped.revoked` に載せ、待ちの記録の `revoked` に残す（前の待ちの記録の `revoked` に足す）。応答が分からないまま止まった PR は載せない。再開した `next` か `finish` は、`step` が `revoke` なら照会をやり直さず、`revocations` のうち `revoked` に無い PR だけに取り消しを送り、すべて送れてから工程の完了を書く。
+止まったときは、集めた番号を `RevokeStopped.revoked` に載せ、待ちの記録の `revoked` に残す（前の待ちの記録の `revoked` に足す）。応答が分からないまま止まった PR は載せない。
 
-完了を照会なしで書くために、取り消しで止まったときは、検査が確定した結果（`checked`。置き換えた後の `issues`・`merged`・パスと SHA-256 の組・`split_notes`・`keep` の比較に使った対象）を待ちの記録に残す。待ちの記録の `issues` は検査の前の文脈の値なので、それだけでは、たとえば C と E が元の Issue をどう分けたかを復元できない。`checked` を使ってよいのは、次がすべて同じときだけである。
+**再開は検査からやり直す**: 再開した `next` か `finish` は、`step` が `revoke` でも、`lookup` の待ちと同じく、照会を含む検査を最初からやり直す。検査の結果を待ちの記録に残して照会を飛ばすと、待つ間に C の本文が編集されても気づかない（たとえば `precondition` で止まっている間に、write の無い人が C の 1 行目を書き換える）。I3 の本文と書き手の権限は、完了を書く回ごとに確かめる必要がある。照会は、余分なパスがある回だけで、回数は「GitHub を読む回数の上限」の 1 回分の検査と同じである。
 
-- 要求の工程の回（`stage_epoch`）と文脈の `issues`（`guarded_write` と同じ照合）
-- 出力のパスの集まりと、メインディレクトリのファイルの SHA-256（`changed_paths` が空）
+- `next` の再開では、残した出力（`outputs`。パスと SHA-256）のファイルを読み直し、SHA-256 が違えば、`lookup` の待ちと同じく `bad_report` で `finish` での渡し直しを案内する
+- やり直した検査の結果で、`keep` の比較から取り消しの対象を求め直す
+- 求め直した対象のうち、待ちの記録の `revoked` にある PR で、取り消す承認の記録（承認の識別子）も同じものは、取り消し済みとして引き継ぎ、送り直さない。コメント一覧も読まない
+- 対象から外れた PR の `revoked` は捨てる（取り消した行は PR に残るが、取り消しは打ち直しても状態が変わらない）
+- 既に取り消しを書いた PR へ送り直しても状態は変わらない（`merge_approval.write_revocations` は、取り消しの記録が既にある PR には書き足さない。実装で確かめ、書き足すなら PR ごとに読んでから送る）
 
-`next` の再開でどれかが違えば、`checked` を使わず、照会を含む検査からやり直す（待つ間に要求仕様書が直されたときは、`lookup` の待ちと同じく `bad_report` で `finish` での渡し直しを案内する）。`finish` に違うパスか違う内容の出力が渡されたときも、検査を照会からやり直し、`keep` の比較で取り消しの対象を求め直す。求め直した対象のうち、前の待ちの記録の `revoked` にある PR で、取り消す承認の記録（承認の識別子）も同じものは、取り消し済みとして引き継ぎ、送り直さない。対象から外れた PR の `revoked` は捨てる（取り消した行は PR に残るが、取り消しは打ち直しても状態が変わらない）。既に取り消しを書いた PR へ送り直しても状態は変わらない（`merge_approval.write_revocations` は、取り消しの記録が既にある PR には書き足さない。実装で確かめ、書き足すなら PR ごとに読んでから送る）。
+出力のパスと SHA-256 は、待ちの記録の `outputs` の 1 か所だけに置く。検査の結果は記録しないので、同じ値を 2 か所に持たない。
 
 ### 異常系の処理
 
@@ -357,7 +368,7 @@ PR ごとの行の状態は、`written`（この呼び出しで書いた）・`p
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | 待ちの記録の事象の種類 | 定数 | `plugins/ndf/src/ndf/progress/requirements_wait.py` | 設計書の「未確認のまま残ること」のとおり、今ある待ちの状態から実装で選ぶ。`requirements_stage.EPOCH_KINDS` に入れない |
-| 待ちの記録の payload | 型 | 同上 | `{"step": "lookup" \| "revoke", "cause": {"kind", "detail", "targets", "retry_after"?}, "revocations"?: [...], "checked"?: {"issues", "merged", "outputs", "split_notes"?, "target"}, "revoked"?: [<PR の番号>], "epoch", "issues", "outputs": [{"path", "sha256"}], "failures", "retry_at"?}`。待ちを閉じる事象は `{"closed": true, "seq": <閉じる待ちの記録の番号>}` |
+| 待ちの記録の payload | 型 | 同上 | `{"step": "lookup" \| "revoke", "cause": {"kind", "detail", "targets", "retry_after"?}, "revocations"?: [...], "revoked"?: [<PR の番号>], "merged_prs"?: [{"pr", "commit"}], "epoch", "issues", "outputs": [{"path", "sha256"}], "failures", "retry_at"?}`。待ちを閉じる事象は `{"closed": true, "seq": <閉じる待ちの記録の番号>}` |
 | 回数・間隔の上限 | 設定値 | `plugins/ndf/contracts/limits/cause.transient.json` | 今の値（回数 5・最初の間隔 2 秒・倍率 2・頭打ち 60 秒）。新しい設定は足さない |
 
 ### 並行と排他
@@ -402,7 +413,7 @@ PR ごとの行の状態は、`written`（この呼び出しで書いた）・`p
 | `stage_epoch` | `plugins/ndf/src/ndf/progress/requirements_stage.py` | 新設 | `(events: Sequence[model.Event], rev: int) -> int` | 要求の工程の行で回を変える事象（開始・開き直し・有効に戻す・完了・出力の記録）のうち最後のものの番号を返す |
 | `recorded_docs` | 同上 | 変更 | `(root: Path, issues: Sequence[int], paths: Sequence[str], lookup: Optional[Callable[[], Lookup]]) -> tuple[list[dict[str, str]], Resolved]` | 渡されたパスのファイルを照会の前にすべて読み、パスと SHA-256 の組を確定してから `resolve` を呼ぶ。`resolve` が `LookupStopped` を投げれば、確定した組を `outputs` に詰めて投げ直す |
 | `converted` | 同上 | 変更 | `(output: Mapping[str, Any], cwd: Path, issues: Sequence[int], lookup: Callable[[], Lookup]) -> tuple[dict[str, Any], list[str], Optional[Resolved]]` | 渡された `issues` と `merged` を外して警告に載せ、`requirements_docs` を組にし、解決の結果を返す |
-| `checked_output` | 同上 | 変更 | `(stage, output, cwd, issues, *, handwritten=False, no_release=False, lookup=None) -> tuple[Any, list[str], list[tuple[str, Optional[str]]], Optional[Resolved]]` | 今の検査に、解決の結果を返す値を足す。`lookup` は呼び出し元が所属の照合の結果（`Affiliation`）から作って渡す。所属を確定できないときは None を渡す |
+| `checked_output` | 同上 | 変更 | `(stage, output, cwd, issues, *, handwritten=False, no_release=False, lookup=None) -> tuple[Any, list[str], list[tuple[str, Optional[str]]], Optional[Resolved]]` | 今の検査に、解決の結果を返す値を足す。`lookup` は呼び出し元が所属の照合の結果（`Affiliation`）から作って渡す。作業場所のリポジトリにリモートが無いときは None を渡す |
 | `end_of_stage` | 同上 | 新設 | `(v: View, s: stages.StageDef, out: Any, merged: Mapping[str, Any], cwd: Path, lookup: Optional[Callable[[], Lookup]]) -> StageEnd` | 工程の終わりの検査と、書く事象（出力・置き換え・終了）か失敗か待ちを決める。`run._finish_stage` から移す |
 | `creation_finish` | 同上 | 変更 | `(snap, path, output, cwd, issues, lookup) -> tuple[list[tuple[str, str]], dict[str, Any], Optional[model.EventDraft]]` | 今の 2 つの値に、置き換えと `merged` を載せた出力の事象（置き換えが無ければ None）を足す |
 | `finish_requirements` | 同上 | 変更 | `(rev, events, done, draft, created, *, epoch: int, issues: Sequence[int]) -> list[model.EventDraft]` | `guarded_write` と同じ照合をしたうえで、完了済みの工程へのパスの違う出力を断る |
@@ -572,7 +583,7 @@ PR ごとの行の状態は、`written`（この呼び出しで書いた）・`p
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `complete_requirements` | GitHub へ送れない | 通信の失敗・5xx・利用上限（`transient`）、権限の不足・証跡の誤り（`precondition`） | `revoke` が投げる `RevokeStopped` | 何も書かずに `RevokeStopped` を返し、呼び出し元が出力・取り消しの対象・区分・`retry_after` を待ちの記録（`step` が `revoke`）に残す | 停止理由（`transient` は残りの秒も）と `next` | 打ち直した `next` か `finish` は照会をやり直さず、`revoked` に無い PR だけに取り消しを送ってから完了を書く。一部の PR へ送った後に止まっても、取り消し済みの PR を飛ばし、残りを送り終えてから確定する |
+| `complete_requirements` | GitHub へ送れない | 通信の失敗・5xx・利用上限（`transient`）、権限の不足・証跡の誤り（`precondition`） | `revoke` が投げる `RevokeStopped` | 何も書かずに `RevokeStopped` を返し、呼び出し元が出力・取り消しの対象・区分・`retry_after` を待ちの記録（`step` が `revoke`）に残す | 停止理由（`transient` は残りの秒も）と `next` | 打ち直した `next` か `finish` は照会を含む検査をやり直し、求め直した対象のうち `revoked` に無い PR だけに取り消しを送ってから完了を書く。一部の PR へ送った後に止まっても、同じ PR・同じ承認の取り消し済みの PR を飛ばし、残りを送り終えてから確定する |
 | `restored_issues` | 起点が無い | 記録の欠け | 作成の時点の文脈に `issues` が無い | `internal.InternalError` | 停止理由 `internal` | 記録を直すまで再実行できない |
 
 ### 分岐の条件と結果
@@ -603,9 +614,9 @@ PR ごとの行の状態は、`written`（この呼び出しで書いた）・`p
 | `replayed_enable` | 組の後に開始が無い → 真 | 組の後に開始がある → 偽 | — |
 | `approved_target` | C・D の後に D を外す → C | 外した番号が無い | — |
 | `keep_reopen` | C → A・B → 開き直す | C→A・B・E→D と C→A・D・E→B → 開き直す。同じ番号・同じパスで受け入れ条件だけを書き換える（SHA-256 が違う）→ 開き直す | 番号・パス・SHA-256・`merged` がすべて同じ → None |
-| `complete_requirements` | `keep` の後の対象の変更で、自動の完了（`run._finish_stage`）・待ちからの再開（`next`）・`finish` のどれでも後の工程が開き直され、以前の承認が使われない | 開き直しが必要でない → 取り消しを送らずに完了だけを書く | 2 件の PR の 1 件目の取り消しとキューからの取り外しを確かめた後、2 件目で `transient` で止まる → 待ちの記録に区分・`retry_after`・2 件の対象と、`revoked` に 1 件目が残る。再開した `next` は 1 件目へ送らず（1 件目のコメント一覧を読まない）、2 件目を送り終えてから完了を書く。2 件目の応答が分からないまま止まる → 2 件目は `revoked` に入らず、再開で送り直す。403 → `precondition` |
-| 取り消しの待ちからの再開 | C→A・B と E→D を確かめた後に取り消しで止まり、プロセスを起こし直した `next` が、照会せずに `checked` から C・E と同じ `merged` で完了を書く | 待つ間に要求仕様書の SHA-256 が変わった → `checked` を使わず `bad_report`。`finish` に違うパスを渡す → 照会からやり直し、前の `revoked` のうち同じ PR・同じ承認の記録の PR へは送らない | 回か文脈の `issues` が変わった → `checked` を使わない |
-| `revoker` | 送れたら何も投げない。`write_revocations` の PR ごとの結果が `removed`・`not_queued`・`superseded`・外す必要なしの PR だけが `revoked` に入る | `dequeue` が `failed`（原因 `transient`、`retry_after` 30 秒）を返す（例外は投げない）→ その PR は `revoked` に入らず `RevokeStopped`（`transient`、`retry_after` 30）で、待ちの記録の時刻が 30 秒以上後。原因 `permission` → `RevokeStopped`（`precondition`）で、再開までに試行しない。`entry_changed` → `transient`。`merged` → 取り消し済みで警告に PR とマージのコミット。未確定の取り消しで承認も失効の行も無い（`absent`）PR → 取り消し済み | 5xx → `RevokeStopped`（`transient`、`retry_after`）。権限の不足 → `RevokeStopped`（`precondition`）。既存の呼び出し元は `model.Refused` として受ける |
+| `complete_requirements` | `keep` の後の対象の変更で、自動の完了（`run._finish_stage`）・待ちからの再開（`next`）・`finish` のどれでも後の工程が開き直され、以前の承認が使われない | 開き直しが必要でない → 取り消しを送らずに完了だけを書く | 2 件の PR の 1 件目の取り消しとキューからの取り外しを確かめた後、2 件目で `transient` で止まる → 待ちの記録に区分・`retry_after`・2 件の対象と、`revoked` に 1 件目が残る。再開した `next` は検査をやり直し、1 件目へ送らず（1 件目のコメント一覧を読まない）、2 件目を送り終えてから完了を書く。2 件目で `write_revocations` が例外を投げる → 1 件目の結果が `RevocationsStopped.outcomes` から `revoked` に入る。2 件目の応答が分からないまま止まる → 2 件目は `revoked` に入らず、再開で送り直す。403 → `precondition` |
+| 取り消しの待ちからの再開 | C→A・B と E→D を確かめた後に取り消しで止まり、同じプロセスで待ちの記録から `next` の入口（`run.main`）を呼ぶと、照会を含む検査をやり直し、C・E と同じ `merged` で完了を書く（プロセスの起こし直しは、待ちの記録が DB にあることだけで表し、テストは同じプロセスで入口を呼ぶ） | 待つ間に要求仕様書の SHA-256 が変わった → `bad_report`。`finish` に違うパスを渡す → 前の `revoked` のうち同じ PR・同じ承認の記録の PR へは送らない。`precondition` で止まっている間に、write の無い人が C の 1 行目を書き換えた → 再開の検査で断る | 回か文脈の `issues` が変わった → 古い結果を書かずに検査からやり直す |
+| `revoker` | 送れたら何も投げない。`write_revocations` の PR ごとの結果が `removed`・`not_queued`・`superseded`・外す必要なしの PR だけが `revoked` に入る | `dequeue` が `failed`（原因 `transient`、`retry_after` 30 秒）を返す（例外は投げない）→ その PR は `revoked` に入らず `RevokeStopped`（`transient`、`retry_after` 30）で、待ちの記録の時刻が 30 秒以上後。原因 `permission` → `RevokeStopped`（`precondition`）で、再開までに試行しない。`entry_changed` → `transient`。`merged` → 取り消し済みで警告に PR とマージのコミット。`merged` の後に別の PR で止まる → 待ちの記録の `merged_prs` に残り、再開の完了の結果の警告に載る。`retry` の開き直しで `merged` → その結果の警告に載る。未確定の取り消しで承認も失効の行も無い（`absent`）PR → 取り消し済み。確定済みの承認のコメントが削除・編集され、失効の行も無い（`gone`）PR → キューの結果が問題なければ取り消し済み。原因 `other` → 案内に権限の語が無く、失敗した操作と理由が載る | 5xx → `RevokeStopped`（`transient`、`retry_after`）。権限の不足 → `RevokeStopped`（`precondition`）。既存の呼び出し元は `model.Refused` として受ける |
 | `committed_reopen` | 戻した値があっても再送と見分ける | 戻した値の後に別の事象 → 空 | — |
 
 ## 所属の照合
