@@ -11,7 +11,7 @@ plugins/ndf/
 ├── contracts/
 │   ├── limits/plan.child-lease.json *        … 期限・更新の間隔・止める上限・ロックの待ち（新設）
 │   ├── schemas/io/plan.result.schema.json    … metrics.child_record を足す（変更）
-│   └── workflow/progress.json                … 事象 child_released の行を足す（変更）
+│   └── workflow/progress.json                … イベント child_released の行を足す（変更）
 ├── src/ndf/
 │   ├── child_command.py                      … 見張りの起動の argv を組む module_command（変更）
 │   ├── process_group.py                      … stop_marked の期限 deadline を使う（引数は #5004 の詳細設計で足す）・still_alive を足す
@@ -21,7 +21,7 @@ plugins/ndf/
 │   │   ├── records.py                        … 止まったステップの child_record を保存先へ残す（変更）
 │   │   └── runner.py                         … 停止結果に metrics.child_record を載せる（変更）
 │   └── progress/
-│       ├── run.py                            … 失敗の事象へ child_record を写し、結果の次の手を変える（変更）
+│       ├── run.py                            … 失敗のイベントへ child_record を写し、結果の次の手を変える（変更）
 │       ├── run_failed.py                     … child_record の確かめ・説明・次の手（変更）
 │       ├── command.py                        … retry の引数 --release-child・--stop・--confirm（変更）
 │       └── gate/
@@ -36,13 +36,13 @@ plugins/ndf/
 
 依存の向き: `core/plan/steps` → `core/plan/lease`・`child_command`。`lease` は標準ライブラリと `core/plan/files` だけを読み、ほかの `ndf` を先頭で読み込まない。`lease` が子孫を止めるときだけ、関数の中で `process_group` を読み込む。`runner` → `records`・`steps`。`progress/gate/finishing` → `progress/gate/release_child` → `progress/run`・`progress/run_failed`・`core/plan/lease`。`progress` から `core/plan` への向きは今と同じ一方向で、`core/plan` は `progress` を読まない。輪は無い。
 
-分け方の理由: 見張りは、ステップごとに起動する別のプロセスである。そのため起動を速くするよう、標準ライブラリだけで動くモジュールに置く（設計書の「入出力のコントラクト」の見張りの起動）。子の記録のロック・起動の識別値・起動からの時計の読み方は、見張りとプランの親（`steps`）の両方が使う。そのため、これらも `lease` に置き、`steps` はそれを読む。同じ事実（ロックの取り方・識別値の読み方）を 2 か所に持たないためである。記録を外すやり直しは、新しいモジュール `release_child` に分ける。`retry` の受け口（`finishing`）が 700 行あり、条件と手順の数が多いためである。
+分け方の理由: 見張りは、ステップごとに起動する別のプロセスである。そのため起動を速くするよう、標準ライブラリだけで動くモジュールに置く（設計書の「入出力のコントラクト」の見張りの起動）。子の記録のロック・起動の識別値・起動からの時計の読み方は、見張りとプランの親（`steps`）の両方が使う。そのため、これらも `lease` に置き、`steps` はそれを読む。同じ事実（ロックの取り方・識別値の読み方）を 2 か所に持たないためである。記録を外すやり直しは、新しいモジュール `release_child` に分ける。`retry` のエントリポイント（`finishing`）が 700 行あり、条件と手順の数が多いためである。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/contracts/limits/plan.child-lease.json` | 新設 | 子の記録の期限の方針 | — | JSON | `seconds`・`interval`・`stop`・`lock`・`read_by` |
 | `plugins/ndf/contracts/schemas/io/plan.result.schema.json` | 変更 | プランの結果の形 | — | JSON | `metrics.child_record`（新設。任意の欄） |
-| `plugins/ndf/contracts/workflow/progress.json` | 変更 | 進行の事象の種類 | — | JSON | `child_released` の行（新設） |
+| `plugins/ndf/contracts/workflow/progress.json` | 変更 | 進行のイベントの種類 | — | JSON | `child_released` の行（新設） |
 | `plugins/ndf/src/ndf/child_command.py` | 変更 | このプラグインのモジュールを子のプロセスで打つ argv | 標準ライブラリ | モジュール | `module_command`（新設）、`_boot`（変更: 引数 `module`） |
 | `plugins/ndf/src/ndf/process_group.py` | 変更 | プロセスの組と、マーカーを持つプロセスを止める | `psutil` | モジュール | `stop_marked`（引数 `deadline` を使う。引数は #5004 の詳細設計で定め、#5004 の実装で入る）、`still_alive`（新設。止め終えられないまま呼び直しの上限に達した後に、確かめたプロセスの生存だけを見る） |
 | `plugins/ndf/src/ndf/core/plan/lease.py` | 新設 | 見張りのプロセスと、記録のロック・識別値・時計 | 標準ライブラリ・`core/plan/files`（`process_group` は関数の中で） | モジュール、`Lease`・`Marks` | `main`・`claim`・`renew`・`beat_decide`・`patrol_decide`・`exit_plan`・`die_like`・`notify`・`held`・`machine_marks`・`boottime`・`clock`・`Lease.from_arg`（いずれも新設） |
@@ -52,7 +52,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/progress/run.py` | 変更 | 工程を流し、結果を返す | `run_failed` | モジュール | `_step_draft`（変更）、`_failed_with`（変更: 引数 `child_record`）、`_failed_report`（変更） |
 | `plugins/ndf/src/ndf/progress/run_failed.py` | 変更 | 失敗した工程の次の手 | — | モジュール | `checked_child_record`（新設）、`child_record_detail`（新設）、`child_record_routes`（新設） |
 | `plugins/ndf/src/ndf/progress/command.py` | 変更 | サブコマンドの引数 | — | モジュール | `_add_stage_writes`（変更） |
-| `plugins/ndf/src/ndf/progress/gate/finishing.py` | 変更 | `retry`・`finish` の受け口 | `release_child` | モジュール | `_cmd_retry`（変更）、`_retry_stopped`（変更） |
+| `plugins/ndf/src/ndf/progress/gate/finishing.py` | 変更 | `retry`・`finish` のエントリポイント | `release_child` | モジュール | `_cmd_retry`（変更）、`_retry_stopped`（変更） |
 | `plugins/ndf/src/ndf/progress/gate/release_child.py` | 新設 | 記録を外すやり直しの条件と手順 | `run`・`run_failed`・`store`・`reopening`・`carry`・`lease` | モジュール、`Releasing` | `release`・`replayed_release`・`releasing_of`・`_check`・`_move_aside`（いずれも新設） |
 | `plugins/ndf/tests/core/plan/test_lease.py` | 新設 | 見張りの判定の単体テスト | `lease` | テスト | — |
 | `plugins/ndf/tests/core/plan/test_steps.py` | 変更 | 判定・予約・知らせのテスト | `steps` | テスト | — |
@@ -98,7 +98,7 @@ plugins/ndf/
   - 事前条件: `module_command` の形で、新しいセッションで起動され、知らせのパイプの fd を `pass_fds` で受け取っている。環境に `NDF_STEP_LAUNCH` がある
   - 事後条件: コマンドが終わり、親が生きていたか、マーカーを持つプロセスがほかに残っていない。終了コードかシグナルはコマンドと同じ
   - 副作用: コマンドの起動（知らせのパイプは渡さない）・記録の書き込み・シグナル・知らせのパイプへの書き込み・標準エラーへの 1 行
-  - SIGUSR1（親がステップの上限で打ち切るときの止める頼み）か SIGTERM（利用者など外からの停止）を受けたら、ハンドラーは印と、最初に受けたきっかけ（`parent` か `signal`）を残すだけにする。後から別のシグナルが届いても、きっかけは変えない。主の見回りは印を見て、決定 4 と同じ手順でコマンドを止める。止め終えたら、知らせのパイプへ `stopped`（`by` にきっかけ）を書いてから `die_like` でコマンドと同じ終わり方で終わる。止め終えたと確かめられなければ、下の「止め終えたと確かめられないとき」に進む
+  - SIGUSR1（親がステップの上限で打ち切るときの止める頼み）か SIGTERM（利用者など外からの停止）を受けたら、ハンドラーはマーカーと、最初に受けたきっかけ（`parent` か `signal`）を残すだけにする。後から別のシグナルが届いても、きっかけは変えない。主の見回りはマーカーを見て、決定 4 と同じ手順でコマンドを止める。止め終えたら、知らせのパイプへ `stopped`（`by` にきっかけ）を書いてから `die_like` でコマンドと同じ終わり方で終わる。止め終えたと確かめられなければ、下の「止め終えたと確かめられないとき」に進む
 - `claim`・`renew`
   - 副作用: ロックのファイル（`steps/.lock`）と記録の書き込み（`files.write_json`。一時ファイルを書いてから置き換える）
 
@@ -141,7 +141,7 @@ plugins/ndf/
 | `renew` | ロックの上限・`OSError` | 保存先の遅れ・障害 | `held`・`write_json` | 例外を外へ出さずに `("failed", None)` を返す。書き込みのスレッドは最後に更新できた時刻を変えない | 無し | 次の間隔で再び試す |
 | `main` | 経過が「期限 − 更新の間隔」に達した | 保存先の障害・一時停止 | `patrol_decide` | 止める（`stop_marked` で SIGTERM・猶予・SIGKILL・探し直し）。止め終えたら `expired` を知らせる | 親が `interrupted`「ステップ <ステップ> は見張りが止めた（expired）」 | やり直しで流し直す |
 | `main` | `renew` が `taken`（引き継がれた・外された） | 別のやり直しが予約した | `renew` の返り | 同上で、理由は `taken` | 同上（taken） | 同上 |
-| `main` | SIGUSR1 か SIGTERM を受けた | 親のステップの上限（SIGUSR1）・利用者の停止（SIGTERM） | ハンドラーの印 | 決定 4 と同じ手順で止め、止め終えたら最初のきっかけを `by` に入れた `stopped` を知らせてから `die_like` で終わる | `by` が `parent` なら打ち切りの結果（`interrupted`「N 秒で打ち切った」）、`signal` なら `interrupted`「見張りが外から止められた」 | やり直しで流し直す |
+| `main` | SIGUSR1 か SIGTERM を受けた | 親のステップの上限（SIGUSR1）・利用者の停止（SIGTERM） | ハンドラーのマーカー | 決定 4 と同じ手順で止め、止め終えたら最初のきっかけを `by` に入れた `stopped` を知らせてから `die_like` で終わる | `by` が `parent` なら打ち切りの結果（`interrupted`「N 秒で打ち切った」）、`signal` なら `interrupted`「見張りが外から止められた」 | やり直しで流し直す |
 | `main` | `stop` の内に止め終えたと確かめられない | 止まらないプロセス | `stop_marked` の返り | `stop_unconfirmed` を知らせ、標準エラーへ 1 行。終わらずに、更新と止める試みを 30 秒ごとに続ける。全体を探す呼び直しは `retries`（10 回）までで、その後は確かめたプロセスの生存だけを見る。止め終えたら自分の記録を消して終わる | 親が待ちの途中で `interrupted`（stop_unconfirmed）を返す | 記録は見張りが動く間残り、次のやり直しは `active`・`lease` で止まる |
 | `notify` | `OSError`（`EPIPE`） | 親が先に落ちた | `os.write` | 無視して続ける | 無し | 無し |
 
@@ -218,7 +218,7 @@ plugins/ndf/
 | `die_like` | `os.kill`・`signal.signal`・`os._exit` を差し替え、`("signal", 15)` で扱いを既定に戻してから自分へ 15 を送る | `("signal", 9)` では `signal.signal` を呼ばずに自分へ 9 を送る（監視が猶予の後に SIGKILL で子を止めた場合） | `("signal", 9)` で `signal.signal` を呼ぶように壊すと落ちる |
 | `boottime`・`clock` | `CLOCK_BOOTTIME` があれば `boottime` はその値 | `time` から `CLOCK_BOOTTIME` を消すと `boottime` は None、`clock` は `time.monotonic` の値 | — |
 | `claim`・`renew`（時計と識別値の無い OS） | `boottime` と `machine_marks` を両方 None に差し替えても、受け取りと更新が通り、`seen_boot` が null で `seen` が書かれる | — | どちらかが None で例外が出るように壊すと落ちる |
-| `main`（止める手順） | SIGUSR1 か SIGTERM の印を立てると、`stop_marked` の差し替えが期限・自分の組の番号つきで呼ばれ、`done` なら `stopped` を知らせてから `die_like` へ進む | `stop_marked` が `done` でなければ `stop_unconfirmed` を知らせ、更新を続ける。次の呼び直しには前の返りの `known` が渡り、`done` になると記録を消して終わる。`stop_marked` の差し替えが `retries` 回 `done` でないと、それ以降は呼ばれず `still_alive` の差し替えだけが呼ばれ、更新は続く。`still_alive` が空を返すと `stop_marked` が 1 回だけ呼ばれる | 記録の `launch` が違えば、止め終えても記録を消さない。上限の後も `stop_marked` を呼び続けるように壊すと落ちる |
+| `main`（止める手順） | SIGUSR1 か SIGTERM のマーカーを立てると、`stop_marked` の差し替えが期限・自分の組の番号つきで呼ばれ、`done` なら `stopped` を知らせてから `die_like` へ進む | `stop_marked` が `done` でなければ `stop_unconfirmed` を知らせ、更新を続ける。次の呼び直しには前の返りの `known` が渡り、`done` になると記録を消して終わる。`stop_marked` の差し替えが `retries` 回 `done` でないと、それ以降は呼ばれず `still_alive` の差し替えだけが呼ばれ、更新は続く。`still_alive` が空を返すと `stop_marked` が 1 回だけ呼ばれる | 記録の `launch` が違えば、止め終えても記録を消さない。上限の後も `stop_marked` を呼び続けるように壊すと落ちる |
 | `held` | 上限の内に取れれば真 | — | 取る関数を「取れない」に差し替えると、上限で偽を返し待ち続けない |
 
 ## やり直しの前の判定と予約（`core/plan/steps.py`）
@@ -326,7 +326,7 @@ plugins/ndf/
 | `judge_record` | 判定の表の各行（設計書のテスト設計の受け入れ条件 1・2・E4・5、「pid の使い回し」の行） | `seen_boot` からちょうど 120 秒で `release`。`boot_id` が同じなら実時間の時計を 45 秒進めても `lease` | 読めない記録は `fingerprint` を持たない `inaccessible`。保存先を NFS に差し替えると期限を過ぎても `remote_store` |
 | `ensure_previous_stopped` | 記録が無ければ予約を書く。期限を過ぎた記録は外して予約を書く | ロックの中の読み直しで `seen_boot` が新しくなっていれば `lease`。消えていれば予約 | ロックを取る関数を上限で取れないに差し替えると `locked` で、記録は変わらない |
 | `ensure_previous_stopped`（回収） | 親の生存を「落ちた」に差し替えた `running` の記録は、組が終わっていても `stop_marked` が呼ばれ、止め終えたら予約 | 回収の後に記録が同じなら `stop_marked` は 1 回だけ | 回収の後に別の予約へ変わっていれば `active`。`stop_marked` が止めきれなければ `refused` で記録が残る |
-| `child_record_metrics` | 決めた欄だけを持つ | `pid` が文字列なら写さない | `host` に目印の文字列を入れても結果に出ない |
+| `child_record_metrics` | 決めた欄だけを持つ | `pid` が文字列なら写さない | `host` にマーカーの文字列を入れても結果に出ない |
 | `_parent_alive` | 作成時刻が同じなら真 | — | 別のプロセスに使い回された pid（作成時刻が違う）は偽。読めなければ真 |
 | `judge_record`・`_reserve`（時計と識別値の無い OS） | `here` と `now_boot` を両方 None にすると、同じホストの予約は親が動いていれば `active`、落ちていれば `recover`。`_reserve` は `boot_id`・`pidns`・`seen_boot` を null で書く | `state` の無い同じホストの記録は `legacy` | 別のホストの記録は `no_seen`。`now_boot` が None でも例外にならない |
 
@@ -434,28 +434,28 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_result_of` | `refused` で止まった回の停止結果に `metrics.child_record` が載り、結果の形の検査を通る | `child_record` の無い `refused` は今と同じ | `host` に目印の文字列を入れた記録でも、停止結果にその文字列が無い |
+| `_result_of` | `refused` で止まった回の停止結果に `metrics.child_record` が載り、結果の形の検査を通る | `child_record` の無い `refused` は今と同じ | `host` にマーカーの文字列を入れた記録でも、停止結果にその文字列が無い |
 
 ## 工程の失敗の結果（`progress/run.py`・`progress/run_failed.py`）
 
 満たす決定: 決定 3、受け入れ条件 3・4
 
-分け方の理由: `child_record` の欄の確かめ・説明・次の手を `run_failed` に置く。失敗の結果の次の手（`failed_routes`・`stale_routes`）をすでにここが持つためである。`_failed_with` は、失敗の事象の payload に `child_record` を写すために引数を 1 つ足す。
+分け方の理由: `child_record` の欄の確かめ・説明・次の手を `run_failed` に置く。失敗の結果の次の手（`failed_routes`・`stale_routes`）をすでにここが持つためである。`_failed_with` は、失敗のイベントの payload に `child_record` を写すために引数を 1 つ足す。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_step_draft` | `plugins/ndf/src/ndf/progress/run.py` | 変更 | 変えない | 停止したステップの結果の `metrics.child_record` を `checked_child_record` で確かめ、失敗の事象へ渡す |
+| `_step_draft` | `plugins/ndf/src/ndf/progress/run.py` | 変更 | 変えない | 停止したステップの結果の `metrics.child_record` を `checked_child_record` で確かめ、失敗のイベントへ渡す |
 | `_failed_with` | 同上 | 変更 | `_failed_with(s, step, rev, cause, gaps=(), child_record: Optional[Mapping[str, Any]] = None) -> model.EventDraft` | `child_record` があれば payload に残す |
-| `_failed_report` | 同上 | 変更 | 変えない | 事象が `child_record` を持てば、説明と `routes.retry` と `metrics.needs_user` を `reason` ごとに組む。工程が解除の途中なら、同じ解除のコマンドを打ち直す手を載せる |
+| `_failed_report` | 同上 | 変更 | 変えない | イベントが `child_record` を持てば、説明と `routes.retry` と `metrics.needs_user` を `reason` ごとに組む。工程が解除の途中なら、同じ解除のコマンドを打ち直す手を載せる |
 | `checked_child_record` | `plugins/ndf/src/ndf/progress/run_failed.py` | 新設 | `checked_child_record(raw: Any) -> Optional[dict[str, Any]]` | 決めた欄だけを、型を確かめて写す。`reason` が知らない値なら None |
 | `child_record_detail` | 同上 | 新設 | `child_record_detail(rec: Mapping[str, Any]) -> str` | 説明に足す文（記録の絶対パス・確かめた数の欄・`reason` ごとの文。決定 3 の「利用者に確かめてもらうこと」の表） |
 | `child_record_routes` | 同上 | 新設 | `child_record_routes(machine_id: str, stage: str, stop: int, rec: Mapping[str, Any]) -> tuple[dict[str, Any], Optional[str]]` | 次の手と、利用者に頼むこと（`metrics.needs_user` の値）を返す |
 
 `needs_user` は結果の最上位の欄にせず、`metrics.needs_user`（利用者に頼むことの文）にする。理由は、結果のスキーマ（`contracts/schemas/result.schema.json`）が最上位に知らない欄を許さず、`metrics` は欄を決めていないためである。設計書の「停止理由の種類と結果 JSON のコントラクトの形は保つ」を、スキーマを変えずに満たす。
 
-`routes.retry` の `<利用者の回答>` は、今の `ask`（`run_failed.cmd` の `ask=("reason",)`）で空けておく。`--release-child`・`--stop`・`--confirm` の値は事象から埋める。
+`routes.retry` の `<利用者の回答>` は、今の `ask`（`run_failed.cmd` の `ask=("reason",)`）で空けておく。`--release-child`・`--stop`・`--confirm` の値はイベントから埋める。
 
 ### 異常系の処理
 
@@ -470,7 +470,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `_failed_report` | `no_seen` の失敗で `routes.retry` が `--release-child <パス> --stop <番号> --confirm <fingerprint>` を持ち、`reason` が空いていて、`metrics.needs_user` がある | `lease` は今の `retry` で `needs_user` なし。`inaccessible` は今の `retry` で `needs_user` あり | 結果がコントラクトの検査を通る |
 | `checked_child_record` | 決めた欄を写す | 任意の欄が無くても写す | `host` などほかの欄は写さない。型の違う欄は捨てる |
-| `_step_draft` | `child_record` が失敗の事象の payload に載る | — | 記録の文字列が事象に入らない |
+| `_step_draft` | `child_record` が失敗のイベントの payload に載る | — | 記録の文字列がイベントに入らない |
 
 ## 記録を外すやり直し（`command.py`・`gate/finishing.py`・`gate/release_child.py`・`progress.json`）
 
@@ -486,20 +486,20 @@ plugins/ndf/
 | `_cmd_retry` | `plugins/ndf/src/ndf/progress/gate/finishing.py` | 変更 | 変えない | `--release-child` があれば `release_child.release` へ渡す。`--reason` の検証は今のまま最初に行う |
 | `_retry_stopped` | 同上 | 変更 | 変えない | 工程が解除の途中（`releasing_of` が値を返す）なら、`--release-child` の無い `retry` を `invalid` で断り、同じ解除のコマンドを案内する |
 | `release` | `plugins/ndf/src/ndf/progress/gate/release_child.py` | 新設 | `release(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]` | 手順 2〜7 を行い、成功なら今の `retry` と同じ形の結果を返す |
-| `replayed_release` | 同上 | 新設 | `replayed_release(a: argparse.Namespace, v: run.View) -> Optional[dict[str, Any]]` | 同じ失敗・パス・`fingerprint` の解除の事象と、それを指す retry の事象（payload の `released` がその解除の事象の番号）があれば、確定したときと同じ結果を返す。手順 2（排他の外）と手順 4 の最初（排他の中で読み直した事象）の 2 回呼ぶ |
-| `releasing_of` | 同上 | 新設 | `releasing_of(v: run.View, stage: str) -> Optional[Releasing]` | 工程の最後の事象が解除の事象なら、その事象の値を返す |
-| `_check` | 同上 | 新設 | `_check(a: argparse.Namespace, v: run.View, st: store.Store) -> dict[str, Any]` | 手順 4 の条件をすべて確かめ、指す失敗の事象の `child_record` を返す。`child_record.reason` は許す値の一覧（`no_seen`・`corrupt`・`remote_store`）にあるときだけ通し、ほかの値（`lease`・`active`・`locked`・`inaccessible`・知らない値）はすべて断る。外れれば `model.Refused` |
+| `replayed_release` | 同上 | 新設 | `replayed_release(a: argparse.Namespace, v: run.View) -> Optional[dict[str, Any]]` | 同じ失敗・パス・`fingerprint` の解除のイベントと、それを指す retry のイベント（payload の `released` がその解除のイベントの番号）があれば、確定したときと同じ結果を返す。手順 2（排他の外）と手順 4 の最初（排他の中で読み直したイベント）の 2 回呼ぶ |
+| `releasing_of` | 同上 | 新設 | `releasing_of(v: run.View, stage: str) -> Optional[Releasing]` | 工程の最後のイベントが解除のイベントなら、そのイベントの値を返す |
+| `_check` | 同上 | 新設 | `_check(a: argparse.Namespace, v: run.View, st: store.Store) -> dict[str, Any]` | 手順 4 の条件をすべて確かめ、指す失敗のイベントの `child_record` を返す。`child_record.reason` は許す値の一覧（`no_seen`・`corrupt`・`remote_store`）にあるときだけ通し、ほかの値（`lease`・`active`・`locked`・`inaccessible`・知らない値）はすべて断る。外れれば `model.Refused` |
 | `_move_aside` | 同上 | 新設 | `_move_aside(path: Path, dest: Path) -> None` | `steps/released/` を 0700 で作り、記録を 0600 にして移す |
-| `child_released` の行 | `plugins/ndf/contracts/workflow/progress.json` | 新設 | `{"level": "sprint", "kind": "child_released", "actors": ["conductor"], "scope": "row", "from": ["failed"]}` | 工程の状態を変えない事象（`state` を持たない）として、失敗の工程にだけ書ける |
+| `child_released` の行 | `plugins/ndf/contracts/workflow/progress.json` | 新設 | `{"level": "sprint", "kind": "child_released", "actors": ["conductor"], "scope": "row", "from": ["failed"]}` | 工程の状態を変えないイベント（`state` を持たない）として、失敗の工程にだけ書ける |
 
 `Releasing` は `@dataclass(frozen=True)` で、`stop: int`・`path: str`・`fingerprint: str` を持つ。
 
-解除を確定する retry の事象は、payload に `{"released": <解除の事象 child_released の番号>}` を持つ。`replayed_release` は、この番号で解除の事象と retry の事象を結び、確定済みかを決める。`--carry` の retry の payload（`carry`）と欄が重ならないので、同じ事象の種類のまま読み分けられる。`child_released` の行を `reason_required` に入れ、`--reason` の文を事象の理由に残す。
+解除を確定する retry のイベントは、payload に `{"released": <解除の事象 child_released の番号>}` を持つ。`replayed_release` は、この番号で解除のイベントと retry のイベントを結び、確定済みかを決める。`--carry` の retry の payload（`carry`）と欄が重ならないので、同じイベントの種類のまま読み分けられる。`child_released` の行を `reason_required` に入れ、`--reason` の文をイベントの理由に残す。
 
 - `release`
   - 事前条件: `--reason` は空白だけでない（`_cmd_retry` が確かめた）
-  - 事後条件: 成功なら、解除の事象と、それを指す retry の事象があり、記録は退避先にある
-  - 副作用: 作業の排他（`reopening.work_stopped`）と `steps/.lock` を取る。事象を追記する。ファイルを移す
+  - 事後条件: 成功なら、解除のイベントと、それを指す retry のイベントがあり、記録は退避先にある
+  - 副作用: 作業の排他（`reopening.work_stopped`）と `steps/.lock` を取る。イベントを追記する。ファイルを移す
 - `_move_aside`
   - 副作用: ディレクトリとファイルの権限を変え、`os.replace` で移す（同じファイルシステムの中なので不可分）
 
@@ -514,43 +514,43 @@ plugins/ndf/
 | `_check` | 工程が `child_record` を持つ失敗でない・`--stop` が直近の失敗でない・`reason` が `no_seen`・`corrupt`・`remote_store` のどれでもない（`lease`・`active`・`locked`・`inaccessible`・知らない値）・パスが違う・`--confirm` が違う | 古い確認・打ち間違い | `_check` | `model.Refused`（`invalid`）。何も消さない | どの条件に外れたか | 正しい値で打ち直す |
 | `release` | 記録のバイト列の SHA-256 が `--confirm` と違う | 記録が書き換わった（子が動いている見込み） | 手順 5 | `invalid`。何も消さない | 「記録が確認の後に書き換わった」 | 結果を読み直して確かめ直す |
 | `release` | `steps/.lock` を上限の内に取れない | 見張りの書き込みが止まっている | `lease.held` | 何も変えずに止まる | 後で打ち直すよう伝える | 打ち直せる |
-| `release` | 記録が既に無く、解除の事象も無い | 別の処理が消した | 手順 5 | `invalid`。事象を書かない | 「外す記録が無い」 | `ndf progress next` の判定に任せる |
-| `_move_aside` | `OSError` | 権限・保存先の障害 | `os.replace` | 例外を上げる。解除の事象は書いた後なので、工程は解除の途中のまま | 誤りの文 | 同じコマンドの打ち直しで手順 5 から続く |
-| `_retry_stopped` | 解除の途中の工程への通常の `retry`（`--carry` を含む） | 解除の事象を書いた直後に落ちた | `releasing_of` | `invalid` | 同じ解除のコマンド（パス・`--stop`・`fingerprint`）を案内する | 案内のコマンドで続く |
+| `release` | 記録が既に無く、解除のイベントも無い | 別の処理が消した | 手順 5 | `invalid`。イベントを書かない | 「外す記録が無い」 | `ndf progress next` の判定に任せる |
+| `_move_aside` | `OSError` | 権限・保存先の障害 | `os.replace` | 例外を上げる。解除のイベントは書いた後なので、工程は解除の途中のまま | 誤りの文 | 同じコマンドの打ち直しで手順 5 から続く |
+| `_retry_stopped` | 解除の途中の工程への通常の `retry`（`--carry` を含む） | 解除のイベントを書いた直後に落ちた | `releasing_of` | `invalid` | 同じ解除のコマンド（パス・`--stop`・`fingerprint`）を案内する | 案内のコマンドで続く |
 
 ### 分岐の条件と結果
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `release` | 確定済みの送り直し（排他の外の `replayed_release` が値を返す） | 記録にも事象にも触らず、同じ結果 |
-| `release` | 排他を取った後、読み直した事象で `replayed_release` が値を返す | 同上。手順 4 の「直近の失敗」の確かめに進まない |
-| `release` | 記録あり・解除の事象なし | 解除の事象を追記 → 移す → retry の事象を追記 |
-| `release` | 記録あり・解除の事象あり | 移す → retry の事象を追記 |
-| `release` | 記録なし・解除の事象あり | retry の事象を追記 |
-| `release` | 記録なし・解除の事象なし | `invalid` |
+| `release` | 確定済みの送り直し（排他の外の `replayed_release` が値を返す） | 記録にもイベントにも触らず、同じ結果 |
+| `release` | 排他を取った後、読み直したイベントで `replayed_release` が値を返す | 同上。手順 4 の「直近の失敗」の確かめに進まない |
+| `release` | 記録あり・解除のイベントなし | 解除のイベントを追記 → 移す → retry のイベントを追記 |
+| `release` | 記録あり・解除のイベントあり | 移す → retry のイベントを追記 |
+| `release` | 記録なし・解除のイベントあり | retry のイベントを追記 |
+| `release` | 記録なし・解除のイベントなし | `invalid` |
 
 ### 並行と排他
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| `release` と工程を流す作業・ほかの `retry` | 工程の事象 | `reopening.work_stopped`（今の `retry` と同じ） | 手順のどこで止まっても、同じコマンドの打ち直しで続きから進む |
+| `release` と工程を流す作業・ほかの `retry` | 工程のイベント | `reopening.work_stopped`（今の `retry` と同じ） | 手順のどこで止まっても、同じコマンドの打ち直しで続きから進む |
 | `release` と、同じ保存先のやり直し・見張り | 子の記録 | `steps/.lock` | バイト列の一致を確かめてから移す |
-| 同じ `release` の 2 つの打ち込み | 事象と記録 | 作業の排他で 1 つずつ。2 つ目は、排他の中で読み直した事象の `replayed_release` で成功を返す（手順 2 の確かめの後に 1 つ目が確定しても同じ） | 事象を重ねない |
+| 同じ `release` の 2 つの打ち込み | イベントと記録 | 作業の排他で 1 つずつ。2 つ目は、排他の中で読み直したイベントの `replayed_release` で成功を返す（手順 2 の確かめの後に 1 つ目が確定しても同じ） | イベントを重ねない |
 
 ### ログと記録の出力
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `release` | 解除の事象の payload（`stop`・`path`・`fingerprint`・バイト数・退避先・`--reason` の文・経路 `ndf progress retry --release-child`） | 工程の事象 | 記録の中身 |
+| `release` | 解除のイベントの payload（`stop`・`path`・`fingerprint`・バイト数・退避先・`--reason` の文・経路 `ndf progress retry --release-child`） | 工程のイベント | 記録の中身 |
 | `release` | 外したことの要約 | 結果 JSON の説明 | 記録の中身 |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `release` | `finishing._cmd_retry`・`carry.retry_failed`・`command.write_stage_event` | `finishing.py`・`carry.py`・`command.py` を読んだ | retry の事象は `write_stage_event(a, st, "retry", {"released": <解除の事象の番号>})` で書く。`carry.retry_failed` は payload を None で書くので、そのままは使わない。解除の事象も同じ `write_stage_event` で書く |
+| `release` | `finishing._cmd_retry`・`carry.retry_failed`・`command.write_stage_event` | `finishing.py`・`carry.py`・`command.py` を読んだ | retry のイベントは `write_stage_event(a, st, "retry", {"released": <解除の事象の番号>})` で書く。`carry.retry_failed` は payload を None で書くので、そのままは使わない。解除のイベントも同じ `write_stage_event` で書く |
 | `replayed_release` | `finishing._replayed_reopen` | `finishing.py` を読んだ | 形を倣う（開き直しの送り直しの判定で、解除には使えない） |
-| `releasing_of` | `run_view` の事象の種類 | `run_view.py` を読んだ | 事象の種類の読み方（`_event_kind`）を使う |
+| `releasing_of` | `run_view` のイベントの種類 | `run_view.py` を読んだ | イベントの種類の読み方（`_event_kind`）を使う |
 | `_check` | `run.step_dir` | `run.py` を読んだ | 使う（工程の状態の保存先を求める） |
 | `_move_aside` | 無し | `grep -rn 'chmod\|0o700' plugins/ndf/src/ndf/progress` | 新設する |
 
@@ -558,7 +558,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `release` | `routes.retry` のコマンドに回答を入れて打つと、記録が退避先（0600）へ移り、解除の事象に `fingerprint` と回答が残り、中身は事象に無く、続く `ndf progress next` でステップが打たれる | 解除の事象の後に止まった状態から打ち直すと、事象を重ねずに retry まで進む。確定後に同じコマンドを打つと、工程が進んでいても成功を返し何も変えない。同じ記録で失敗が再発した後に前の解除と同じコマンドを打ち直すと、前の成功を返し、新しい失敗の記録は元の場所に残り、事象も増えない（この 2 つは別のテストで確かめる）。retry の事象の payload が解除の事象の番号を持つ。手順 2 の確かめを「未確定」に差し替え、排他を取るまでの間に別の打ち込みを確定させても、2 つ目は成功を返す | 設計書のテスト設計の決定 3 の行（パス・別の工程・`--confirm`・`reason`・バイト列・作業の排他・前の失敗の `--stop`）。`reason` が `active` の失敗を渡すと `invalid` で、事象も記録も変わらない |
+| `release` | `routes.retry` のコマンドに回答を入れて打つと、記録が退避先（0600）へ移り、解除のイベントに `fingerprint` と回答が残り、中身はイベントに無く、続く `ndf progress next` でステップが打たれる | 解除のイベントの後に止まった状態から打ち直すと、イベントを重ねずに retry まで進む。確定後に同じコマンドを打つと、工程が進んでいても成功を返し何も変えない。同じ記録で失敗が再発した後に前の解除と同じコマンドを打ち直すと、前の成功を返し、新しい失敗の記録は元の場所に残り、イベントも増えない（この 2 つは別のテストで確かめる）。retry のイベントの payload が解除のイベントの番号を持つ。手順 2 の確かめを「未確定」に差し替え、排他を取るまでの間に別の打ち込みを確定させても、2 つ目は成功を返す | 設計書のテスト設計の決定 3 の行（パス・別の工程・`--confirm`・`reason`・バイト列・作業の排他・前の失敗の `--stop`）。`reason` が `active` の失敗を渡すと `invalid` で、イベントも記録も変わらない |
 | `_retry_stopped` | 解除の途中でなければ今と同じ | `finish`・`cancel` は解除の途中でも受ける | 解除の途中の通常の `retry` と `--carry` は `invalid` |
 | `_add_stage_writes` | 3 つをそろえれば受ける | — | `--reason` が空白だけなら何も消さずに止まる |
 | `_move_aside` | 退避先が 0700、ファイルが 0600 | 同じ内容で失敗が再発しても、`--stop` の番号で名前が分かれる | — |

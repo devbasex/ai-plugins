@@ -3,7 +3,7 @@
   "issues": [4806],
   "tasks": [
     {"id": "T1", "title": "runner.py から回答と提示・状態の保存先の解決を移す", "files": ["plugins/ndf/src/ndf/core/plan/runner.py", "plugins/ndf/src/ndf/core/plan/presentation.py", "plugins/ndf/src/ndf/core/plan/state_dirs.py", "plugins/ndf/src/ndf/core/plan/cli.py", "plugins/ndf/tests/core/plan/test_runner.py"], "lines": 640, "criteria": [], "after": []},
-    {"id": "T2", "title": "run.py からサブコマンドの入口を移す", "files": ["plugins/ndf/src/ndf/progress/run.py", "plugins/ndf/src/ndf/progress/run_cli.py"], "lines": 190, "criteria": [], "after": []},
+    {"id": "T2", "title": "run.py からサブコマンドのエントリポイントを移す", "files": ["plugins/ndf/src/ndf/progress/run.py", "plugins/ndf/src/ndf/progress/run_cli.py"], "lines": 190, "criteria": [], "after": []},
     {"id": "T3", "title": "command.py から引き継ぎの確かめを carry.py へ移す", "files": ["plugins/ndf/src/ndf/progress/command.py", "plugins/ndf/src/ndf/progress/carry.py"], "lines": 120, "criteria": [], "after": []},
     {"id": "T4", "title": "同じホストの記録の今の扱いを退行テストで縛る", "files": ["plugins/ndf/tests/core/plan/test_steps.py"], "lines": 60, "criteria": [], "after": []},
     {"id": "T5", "title": "子の記録の期限の方針を置く", "files": ["plugins/ndf/contracts/limits/plan.child-lease.json"], "lines": 20, "criteria": [], "after": []},
@@ -18,8 +18,8 @@
     {"name": "runner.py を分ける", "tasks": ["T1"], "after": []},
     {"name": "run.py と command.py を分ける", "tasks": ["T2", "T3"], "after": []},
     {"name": "期限の方針と見張り", "tasks": ["T4", "T5", "T6"], "after": [{"unit": "打ち切りで子孫を止める", "issue": 5004, "reason": "見張りが #5004 の process_group.stop_marked を呼び、退行テストが #5004 の後の ensure_previous_stopped を縛る。test_steps.py を両方が足す"}]},
-    {"name": "やり直しの前の判定と起動", "tasks": ["T7", "T8"], "after": [{"unit": "期限の方針と見張り", "reason": "判定と起動が lease.py のロック・識別値・時計と見張りの入口を使う"}]},
+    {"name": "やり直しの前の判定と起動", "tasks": ["T7", "T8"], "after": [{"unit": "期限の方針と見張り", "reason": "判定と起動が lease.py のロック・識別値・時計と見張りのエントリポイントを使う"}]},
     {"name": "停止結果と工程の失敗の結果", "tasks": ["T9", "T10"], "after": [{"unit": "やり直しの前の判定と起動", "reason": "停止結果が steps.child_record_metrics の欄を運ぶ"}, {"unit": "runner.py を分ける", "reason": "runner.py を 1,000 行の上限より下げてから停止結果の欄を足す"}, {"unit": "run.py と command.py を分ける", "reason": "run.py を 1,000 行の上限より下げてから失敗の結果を変える"}]},
-    {"name": "記録を外すやり直し", "tasks": ["T11"], "after": [{"unit": "停止結果と工程の失敗の結果", "reason": "解除の手順が失敗の事象の child_record と run_failed の次の手を読み、test_release_child.py を両方が足す"}, {"unit": "run.py と command.py を分ける", "reason": "command.py を 1,000 行の上限より下げてから retry の引数を足す"}]}
+    {"name": "記録を外すやり直し", "tasks": ["T11"], "after": [{"unit": "停止結果と工程の失敗の結果", "reason": "解除の手順が失敗のイベントの child_record と run_failed の次の手を読み、test_release_child.py を両方が足す"}, {"unit": "run.py と command.py を分ける", "reason": "command.py を 1,000 行の上限より下げてから retry の引数を足す"}]}
   ]
 }

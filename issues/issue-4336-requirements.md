@@ -14,6 +14,6 @@ Issue の題: 「ndf progress: 工程が incomplete で止まると wait・next 
 
 詳しい完了条件は、下にリンクしたまとめ Issue の要求仕様書の受け入れ条件 1〜7 にある。
 
-この Issue の要求と受け入れ条件は、まとめ Issue（ https://github.com/devbasex/ai-plugins/issues/5393 ）の要求仕様書 [issues/issue-5393-requirements.md](issue-5393-requirements.md) に書いた。まとめ Issue は #4336 と #4592（読み手役のステップと、実装のプランの受け入れ条件の確かめのステップが `incomplete` で止まると、`ndf progress wait` が同じ形の誤りで終わった報告）を束ねる。2 つに共通の根本原因は、工程を失敗にする記録（工程の事象）が欠けを持たず、待ちのコマンドがその記録から欠けの無い結果を組んだことである。
+この Issue の要求と受け入れ条件は、まとめ Issue（ https://github.com/devbasex/ai-plugins/issues/5393 ）の要求仕様書 [issues/issue-5393-requirements.md](issue-5393-requirements.md) に書いた。まとめ Issue は #4336 と #4592（読み手役のステップと、実装のプランの受け入れ条件の確かめのステップが `incomplete` で止まると、`ndf progress wait` が同じ形の誤りで終わった報告）を束ねる。2 つに共通の根本原因は、工程を失敗にする記録（工程のイベント）が欠けを持たず、待ちのコマンドがその記録から欠けの無い結果を組んだことである。
 
 このファイルは、検査を通すためだけに置いている。要求と受け入れ条件を書く工程の出力を調べる検査は、Issue ごとのパス（`issue-<番号>-requirements.md`）にファイルがあることを求め、まとめ Issue の要求仕様書のパスだけでは通らないためである（ https://github.com/devbasex/ai-plugins/issues/5140 ）。

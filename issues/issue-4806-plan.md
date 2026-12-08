@@ -14,11 +14,11 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/core/plan/runner.py` | プレリファクタリング: 回答と提示・待ちの印（`_routes`〜`_record_run`、`waiting_path`〜`stored_result`）と、状態の保存先の解決（`resolve_state_dir`〜`_select_run`）を新しいモジュールへ移す。本体: `run_step`・`_result_of`・`final_result` が停止結果に `metrics.child_record` を載せる |
-| `plugins/ndf/src/ndf/core/plan/presentation.py` | 新設（プレリファクタリング）。`runner.py` から移した回答と提示・待ちの印 |
+| `plugins/ndf/src/ndf/core/plan/runner.py` | プレリファクタリング: 回答と提示・待ちのマーカー（`_routes`〜`_record_run`、`waiting_path`〜`stored_result`）と、状態の保存先の解決（`resolve_state_dir`〜`_select_run`）を新しいモジュールへ移す。本体: `run_step`・`_result_of`・`final_result` が停止結果に `metrics.child_record` を載せる |
+| `plugins/ndf/src/ndf/core/plan/presentation.py` | 新設（プレリファクタリング）。`runner.py` から移した回答と提示・待ちのマーカー |
 | `plugins/ndf/src/ndf/core/plan/state_dirs.py` | 新設（プレリファクタリング）。`runner.py` から移した状態の保存先の解決 |
-| `plugins/ndf/src/ndf/progress/run.py` | プレリファクタリング: サブコマンドの入口（`_cmd_next`〜`with_env`）を新しいモジュールへ移す。本体: `_step_draft`・`_failed_with`（引数 `child_record`）・`_failed_report` |
-| `plugins/ndf/src/ndf/progress/run_cli.py` | 新設（プレリファクタリング）。`run.py` から移したサブコマンドの入口 |
+| `plugins/ndf/src/ndf/progress/run.py` | プレリファクタリング: サブコマンドのエントリポイント（`_cmd_next`〜`with_env`）を新しいモジュールへ移す。本体: `_step_draft`・`_failed_with`（引数 `child_record`）・`_failed_report` |
+| `plugins/ndf/src/ndf/progress/run_cli.py` | 新設（プレリファクタリング）。`run.py` から移したサブコマンドのエントリポイント |
 | `plugins/ndf/src/ndf/progress/command.py` | プレリファクタリング: 引き継ぎの確かめ（`Carry`・`_read_carry`・`_check_carry`・`_carried`）を `carry.py` へ移す。本体: `_add_stage_writes` が `retry` に `--release-child`・`--stop`・`--confirm` を足す |
 | `plugins/ndf/src/ndf/progress/carry.py` | プレリファクタリング: `command.py` から移した引き継ぎの確かめを受け取る |
 | `plugins/ndf/contracts/limits/plan.child-lease.json` | 新設。期限・更新の間隔・止める上限・ロックの待ち |
@@ -27,7 +27,7 @@
 | `plugins/ndf/src/ndf/core/plan/records.py` | `_keep_step_child`・`recorded_step_child` を新設 |
 | `plugins/ndf/contracts/schemas/io/plan.result.schema.json` | `metrics.child_record` を足す |
 | `plugins/ndf/src/ndf/progress/run_failed.py` | `checked_child_record`・`child_record_detail`・`child_record_routes` を新設 |
-| `plugins/ndf/contracts/workflow/progress.json` | 事象 `child_released` の行を足す |
+| `plugins/ndf/contracts/workflow/progress.json` | イベント `child_released` の行を足す |
 | `plugins/ndf/src/ndf/progress/gate/finishing.py` | `_cmd_retry`・`_retry_stopped` が解除の手順へ振り分け、解除の途中の通常の `retry` を断る |
 | `plugins/ndf/src/ndf/progress/gate/release_child.py` | 新設。`release`・`replayed_release`・`releasing_of`・`_check`・`_move_aside`・`Releasing` |
 | `plugins/ndf/tests/core/plan/test_lease.py` | 新設。見張りの判定の単体テスト |
@@ -55,11 +55,11 @@
 ### Task 1: `runner.py` から回答と提示・状態の保存先の解決を移す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/plan/runner.py`、`plugins/ndf/src/ndf/core/plan/presentation.py`（新設）、`plugins/ndf/src/ndf/core/plan/state_dirs.py`（新設）、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/tests/core/plan/test_runner.py`
-- **変更内容:** 回答と提示・待ちの印（約 225 行）を `presentation.py` へ移す。状態の保存先の解決（約 70 行）を `state_dirs.py` へ移す。呼ぶ側と差し替えるテストの読み込み先を直す。振る舞いは変えない。コピー元に無いファイルを足す理由は、`runner.py` が 952 行あり、上限を超えるためである。超えるのは、この課題（Task 9）と #5164 の差分（見回りと消えた子の結果、約 250 行）を足したときである。設計書が名前を挙げた関数（`run_step`・`_result_of`・`final_result`・`_watch`・`advance`・`_finish`）は移さない
+- **変更内容:** 回答と提示・待ちのマーカー（約 225 行）を `presentation.py` へ移す。状態の保存先の解決（約 70 行）を `state_dirs.py` へ移す。呼ぶ側と差し替えるテストの読み込み先を直す。振る舞いは変えない。コピー元に無いファイルを足す理由は、`runner.py` が 952 行あり、上限を超えるためである。超えるのは、この課題（Task 9）と #5164 の差分（見回りと消えた子の結果、約 250 行）を足したときである。設計書が名前を挙げた関数（`run_step`・`_result_of`・`final_result`・`_watch`・`advance`・`_finish`）は移さない
 - **満たす受け入れ条件:** 無し（振る舞いを変えないプレリファクタリング）
 - **進め方:** 移す前と後で、`plugins/ndf/tests/core/plan/` と `plugins/ndf/tests/progress/` のテストが同じ結果になることを確かめる。振る舞いを変えないので、テストを新しく書かない
 
-### Task 2: `run.py` からサブコマンドの入口を移す
+### Task 2: `run.py` からサブコマンドのエントリポイントを移す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/run_cli.py`（新設）
 - **変更内容:** `_cmd_next`〜`with_env`（`_cmd_*`・`add_driving`・`parser`・`main`・`with_env`、約 85 行）を `run_cli.py` へ移し、呼ぶ側の読み込み先を直す。振る舞いは変えない。足す理由は、`run.py` がちょうど 1,000 行あり、Task 10 の差分で上限を超えるためである
@@ -118,14 +118,14 @@
 ### Task 10: 工程の失敗の結果に、記録の場所と次の手を載せる
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/run_failed.py`、`plugins/ndf/tests/progress/test_release_child.py`（新設）
-- **変更内容:** `checked_child_record`・`child_record_detail`・`child_record_routes` を新設する。`_step_draft`・`_failed_with`・`_failed_report` は、`child_record` を失敗の事象と `ndf progress wait` の結果へ運ぶ。`no_seen` の止まりの `routes.retry` は利用者の回答を空けたままにし、`metrics.needs_user` を載せる
+- **変更内容:** `checked_child_record`・`child_record_detail`・`child_record_routes` を新設する。`_step_draft`・`_failed_with`・`_failed_report` は、`child_record` を失敗のイベントと `ndf progress wait` の結果へ運ぶ。`no_seen` の止まりの `routes.retry` は利用者の回答を空けたままにし、`metrics.needs_user` を載せる
 - **満たす受け入れ条件:** 4806:3・4806:4
-- **進め方:** 次の 3 つを失敗するテストとして先に書き、実装する。受け入れ条件 3 の `ndf progress wait` の側、「4」の行の前半（`routes.retry` と `needs_user`）、「ログと結果（C1）」の結果と事象の行である
+- **進め方:** 次の 3 つを失敗するテストとして先に書き、実装する。受け入れ条件 3 の `ndf progress wait` の側、「4」の行の前半（`routes.retry` と `needs_user`）、「ログと結果（C1）」の結果とイベントの行である
 
 ### Task 11: 記録を外すやり直しを作る
 
 - **対象ファイル:** `plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/src/ndf/progress/gate/release_child.py`（新設）、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/tests/progress/test_release_child.py`
-- **変更内容:** 事象 `child_released` の行を足し、`retry` に `--release-child`・`--stop`・`--confirm` を足す。`release`・`replayed_release`・`releasing_of`・`_check`・`_move_aside` を新設する。`finishing` は `--release-child` があれば解除の手順へ渡し、解除の途中の通常の `retry` を断る。`run._failed_report` は、工程が解除の途中だと `releasing_of` で分かれば、同じ解除のコマンドを打ち直す手を載せる。`releasing_of` をこのタスクで作るので、Task 10 ではなくここで足す
+- **変更内容:** イベント `child_released` の行を足し、`retry` に `--release-child`・`--stop`・`--confirm` を足す。`release`・`replayed_release`・`releasing_of`・`_check`・`_move_aside` を新設する。`finishing` は `--release-child` があれば解除の手順へ渡し、解除の途中の通常の `retry` を断る。`run._failed_report` は、工程が解除の途中だと `releasing_of` で分かれば、同じ解除のコマンドを打ち直す手を載せる。`releasing_of` をこのタスクで作るので、Task 10 ではなくここで足す
 - **満たす受け入れ条件:** 4806:4
 - **進め方:** 「4」の行の後半（回答を入れて打つと記録が退避先へ移り、続く `next` でステップが打たれる）と「決定 3」の行を失敗するテストとして先に書き、実装する
 
@@ -136,9 +136,9 @@
 | runner.py を分ける | Task 1 | 無し | 640 | 1 | 無し | 1 |  |
 | run.py と command.py を分ける | Task 2・3 | 無し | 310 | 1 | 無し | 2 |  |
 | 期限の方針と見張り | Task 4・5・6 | 無し | 680 | 2 | 打ち切りで子孫を止める（#5004。見張りが #5004 の process_group.stop_marked を呼び、退行テストが #5004 の後の ensure_previous_stopped を縛る。test_steps.py を両方が足す） | 6 |  |
-| やり直しの前の判定と起動 | Task 7・8 | 4806:1・4806:2・4806:5 | 600 | 3 | 期限の方針と見張り（判定と起動が lease.py のロック・識別値・時計と見張りの入口を使う） | 8 |  |
+| やり直しの前の判定と起動 | Task 7・8 | 4806:1・4806:2・4806:5 | 600 | 3 | 期限の方針と見張り（判定と起動が lease.py のロック・識別値・時計と見張りのエントリポイントを使う） | 8 |  |
 | 停止結果と工程の失敗の結果 | Task 9・10 | 4806:3・4806:4 | 380 | 4 | やり直しの前の判定と起動（停止結果が steps.child_record_metrics の欄を運ぶ）、runner.py を分ける（runner.py を 1,000 行の上限より下げてから停止結果の欄を足す）、run.py と command.py を分ける（run.py を 1,000 行の上限より下げてから失敗の結果を変える） | 9 |  |
-| 記録を外すやり直し | Task 11 | 4806:4 | 640 | 5 | 停止結果と工程の失敗の結果（解除の手順が失敗の事象の child_record と run_failed の次の手を読み、test_release_child.py を両方が足す）、run.py と command.py を分ける（command.py を 1,000 行の上限より下げてから retry の引数を足す） | 11 |  |
+| 記録を外すやり直し | Task 11 | 4806:4 | 640 | 5 | 停止結果と工程の失敗の結果（解除の手順が失敗のイベントの child_record と run_failed の次の手を読み、test_release_child.py を両方が足す）、run.py と command.py を分ける（command.py を 1,000 行の上限より下げてから retry の引数を足す） | 11 |  |
 
 分け方の理由: 課題 1 つの見込みは約 3,100 行で、上限 1,000 行を超える。そのため詳細設計の依存の向きで分ける。
 
@@ -152,17 +152,17 @@
 
 | 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
-| 1 | runner.py を分ける、run.py と command.py を分ける | runner.py を分ける: incomplete の欠けの受け渡しのテスト（#4336）、run.py と command.py を分ける、期限の方針と見張り、やり直しの前の判定と起動、worker の入口を分ける（#5004）、打ち切りで子孫を止める（#5004）、worker の SIGTERM（#5004）、終わりを受けた印と読み終えた結果（#5164）<br>run.py と command.py を分ける: runner.py を分ける、期限の方針と見張り、やり直しの前の判定と起動、worker の入口を分ける（#5004）、打ち切りで子孫を止める（#5004）、worker の SIGTERM（#5004）、終わりを受けた印と読み終えた結果（#5164） | 無し |
-| 2 | 期限の方針と見張り | 期限の方針と見張り: incomplete の欠けの受け渡しのテスト（#4336）、runner.py を分ける、run.py と command.py を分ける、worker の入口を分ける（#5004）、worker の SIGTERM（#5004） | 打ち切りで子孫を止める（#5004） → 期限の方針と見張り: 見張りが #5004 の process_group.stop_marked を呼び、退行テストが #5004 の後の ensure_previous_stopped を縛る。test_steps.py を両方が足す |
-| 3 | やり直しの前の判定と起動 | やり直しの前の判定と起動: incomplete の欠けの受け渡しのテスト（#4336）、runner.py を分ける、run.py と command.py を分ける、worker の入口を分ける（#5004）、worker の SIGTERM（#5004） | 期限の方針と見張り → やり直しの前の判定と起動: 判定と起動が lease.py のロック・識別値・時計と見張りの入口を使う |
-| 4 | 停止結果と工程の失敗の結果 | 停止結果と工程の失敗の結果: incomplete の欠けの受け渡しのテスト（#4336）、worker の入口を分ける（#5004）、worker の SIGTERM（#5004）、終わりを受けた印と読み終えた結果（#5164） | やり直しの前の判定と起動 → 停止結果と工程の失敗の結果: 停止結果が steps.child_record_metrics の欄を運ぶ<br>runner.py を分ける → 停止結果と工程の失敗の結果: runner.py を 1,000 行の上限より下げてから停止結果の欄を足す<br>run.py と command.py を分ける → 停止結果と工程の失敗の結果: run.py を 1,000 行の上限より下げてから失敗の結果を変える |
-| 5 | 記録を外すやり直し | 記録を外すやり直し: incomplete の欠けの受け渡しのテスト（#4336）、worker の入口を分ける（#5004）、worker の SIGTERM（#5004）、終わりを受けた印と読み終えた結果（#5164）、子の消失の見回りと結果（#5164） | 停止結果と工程の失敗の結果 → 記録を外すやり直し: 解除の手順が失敗の事象の child_record と run_failed の次の手を読み、test_release_child.py を両方が足す<br>run.py と command.py を分ける → 記録を外すやり直し: command.py を 1,000 行の上限より下げてから retry の引数を足す |
+| 1 | runner.py を分ける、run.py と command.py を分ける | runner.py を分ける: incomplete の欠けの受け渡しのテスト（#4336）、run.py と command.py を分ける、期限の方針と見張り、やり直しの前の判定と起動、worker のエントリポイントを分ける（#5004）、打ち切りで子孫を止める（#5004）、worker の SIGTERM（#5004）、終わりを受けたマーカーと読み終えた結果（#5164）<br>run.py と command.py を分ける: runner.py を分ける、期限の方針と見張り、やり直しの前の判定と起動、worker のエントリポイントを分ける（#5004）、打ち切りで子孫を止める（#5004）、worker の SIGTERM（#5004）、終わりを受けたマーカーと読み終えた結果（#5164） | 無し |
+| 2 | 期限の方針と見張り | 期限の方針と見張り: incomplete の欠けの受け渡しのテスト（#4336）、runner.py を分ける、run.py と command.py を分ける、worker のエントリポイントを分ける（#5004）、worker の SIGTERM（#5004） | 打ち切りで子孫を止める（#5004） → 期限の方針と見張り: 見張りが #5004 の process_group.stop_marked を呼び、退行テストが #5004 の後の ensure_previous_stopped を縛る。test_steps.py を両方が足す |
+| 3 | やり直しの前の判定と起動 | やり直しの前の判定と起動: incomplete の欠けの受け渡しのテスト（#4336）、runner.py を分ける、run.py と command.py を分ける、worker のエントリポイントを分ける（#5004）、worker の SIGTERM（#5004） | 期限の方針と見張り → やり直しの前の判定と起動: 判定と起動が lease.py のロック・識別値・時計と見張りのエントリポイントを使う |
+| 4 | 停止結果と工程の失敗の結果 | 停止結果と工程の失敗の結果: incomplete の欠けの受け渡しのテスト（#4336）、worker のエントリポイントを分ける（#5004）、worker の SIGTERM（#5004）、終わりを受けたマーカーと読み終えた結果（#5164） | やり直しの前の判定と起動 → 停止結果と工程の失敗の結果: 停止結果が steps.child_record_metrics の欄を運ぶ<br>runner.py を分ける → 停止結果と工程の失敗の結果: runner.py を 1,000 行の上限より下げてから停止結果の欄を足す<br>run.py と command.py を分ける → 停止結果と工程の失敗の結果: run.py を 1,000 行の上限より下げてから失敗の結果を変える |
+| 5 | 記録を外すやり直し | 記録を外すやり直し: incomplete の欠けの受け渡しのテスト（#4336）、worker のエントリポイントを分ける（#5004）、worker の SIGTERM（#5004）、終わりを受けたマーカーと読み終えた結果（#5164）、子の消失の見回りと結果（#5164） | 停止結果と工程の失敗の結果 → 記録を外すやり直し: 解除の手順が失敗のイベントの child_record と run_failed の次の手を読み、test_release_child.py を両方が足す<br>run.py と command.py を分ける → 記録を外すやり直し: command.py を 1,000 行の上限より下げてから retry の引数を足す |
 
 ## リファクタリングの時機
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | `runner.py` の回答と提示・状態の保存先の解決を移す（Task 1）。`run.py` のサブコマンドの入口を移す（Task 2）。`command.py` の引き継ぎの確かめを `carry.py` へ移す（Task 3） | 測った値: `runner.py` 952 行・`run.py` 1,000 行・`command.py` 985 行・`finishing.py` 706 行・`steps.py` 319 行・`records.py` 244 行・`run_failed.py` 277 行。3 つは、この課題と #5164 の差分で行数の上限（1,000 行）を超える。同じファイルを触るタスクの割合は `steps.py` が 11 のうち 2 つ（Task 7・8）、`runner.py` が 11 のうち 2 つ（Task 1・9）。既存のテストは `test_steps.py` 12 件・`test_runner.py` 40 件 |
+| 実装の前（プレリファクタリング） | `runner.py` の回答と提示・状態の保存先の解決を移す（Task 1）。`run.py` のサブコマンドのエントリポイントを移す（Task 2）。`command.py` の引き継ぎの確かめを `carry.py` へ移す（Task 3） | 測った値: `runner.py` 952 行・`run.py` 1,000 行・`command.py` 985 行・`finishing.py` 706 行・`steps.py` 319 行・`records.py` 244 行・`run_failed.py` 277 行。3 つは、この課題と #5164 の差分で行数の上限（1,000 行）を超える。同じファイルを触るタスクの割合は `steps.py` が 11 のうち 2 つ（Task 7・8）、`runner.py` が 11 のうち 2 つ（Task 1・9）。既存のテストは `test_steps.py` 12 件・`test_runner.py` 40 件 |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `steps.py` の子の記録の読み書き（この課題の `judge_record`・`_read_bytes`、#5004 の `_created_of`、#5164 の `_read_record`）。子の終わりの受け取り（この課題の `_read_notice` と、#5164 の `runner._watch`・`_signal_outcome`）。`test_steps.py` と `test_runner.py` の時計・子の起動・プロセスの一覧の差し替え | 同じスプリントの 3 つの課題が、同じ子の記録と子の終わり方を別々の関数で読み、同じテストのファイルに似た差し替えを足す。単位をまたいだ重複を見る |
 

@@ -14,41 +14,41 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/core/plan/steps.py` | `run`・`_keep_stderr` を変え、`finish_mark`・`_mark_finished`・`clear_mark`・`own_children`・`_read_record`（`_live_start` と共有）・`keep_outcome`・`_kept_outcome`・`drop_used_outcomes`・`_signal_outcome`・`FinishMark` を新設する。終わりを受けた印・読み終えた結果のファイル・シグナルの停止理由・ログの失敗の扱い |
-| `plugins/ndf/src/ndf/core/plan/runner.py` | `_watch`・`advance`（引数名 `on_gate` → `exit_with`）・`_finish` を変え、`judge_children`・`_observe`・`_settle_vanished`・`_vanished_result`・`_cancel_leftover`・`ChildSight`・`Vanish`・`Streak` を新設する。主の流れの見回り・消えた子の結果・取り消せなかった印 |
+| `plugins/ndf/src/ndf/core/plan/steps.py` | `run`・`_keep_stderr` を変え、`finish_mark`・`_mark_finished`・`clear_mark`・`own_children`・`_read_record`（`_live_start` と共有）・`keep_outcome`・`_kept_outcome`・`drop_used_outcomes`・`_signal_outcome`・`FinishMark` を新設する。終わりを受けたマーカー・読み終えた結果のファイル・シグナルの停止理由・ログの失敗の扱い |
+| `plugins/ndf/src/ndf/core/plan/runner.py` | `_watch`・`advance`（引数名 `on_gate` → `exit_with`）・`_finish` を変え、`judge_children`・`_observe`・`_settle_vanished`・`_vanished_result`・`_cancel_leftover`・`ChildSight`・`Vanish`・`Streak` を新設する。主の流れの見回り・消えた子の結果・取り消せなかったマーカー |
 | `plugins/ndf/src/ndf/core/durable.py` | 動いている耐久ワークフローを取り消す `cancel` を新設 |
 | `plugins/ndf/contracts/limits/plan.step-finish.json` | 新設。子の終わりを受けてから `steps.run` が戻るまでを待つ上限（`seconds` 30） |
 | `plugins/ndf/contracts/schemas/io/plan.result.schema.json` | `metrics.step_outcome` を足す |
-| `plugins/ndf/tests/core/plan/test_steps.py` | 印・読み終えた結果・シグナル・ログの失敗のテスト |
-| `plugins/ndf/tests/core/plan/test_runner.py` | 見回り・取り消し・取り消せなかった印のテスト |
+| `plugins/ndf/tests/core/plan/test_steps.py` | マーカー・読み終えた結果・シグナル・ログの失敗のテスト |
+| `plugins/ndf/tests/core/plan/test_runner.py` | 見回り・取り消し・取り消せなかったマーカーのテスト |
 
 ## タスク分解
 
 分け方と順番の理由:
 
 - 変更の種類は不具合なので、子が消えたことの再現テストを、見回りを足すタスク（Task 2）の最初に置く
-- その前に、終わりを受けた印と読み終えた結果（Task 1）を作る。主の流れの見回り（Task 2）は、子が結果を書いて終わった途中の状態を印で見分ける。印が無いと、受け入れ条件 6（退行しない）を確かめられないためである
+- その前に、終わりを受けたマーカーと読み終えた結果（Task 1）を作る。主の流れの見回り（Task 2）は、子が結果を書いて終わった途中の状態をマーカーで見分ける。マーカーが無いと、受け入れ条件 6（退行しない）を確かめられないためである
 - 消えた子の結果と取り消し（Task 3）は、見回りが「消えた」と決めた後の処理なので最後に置く
 - `steps.py`・`runner.py`・`plan.result.schema.json` は、同じスプリントの #5004 と #4806 が先に変える。そのため、この課題は #4806 の単位の後に始める（設計書の「影響と危険」の実装の順 #5004 → #4806 → #5164）
 
-### Task 1: 終わりを受けた印と読み終えた結果を残す
+### Task 1: 終わりを受けたマーカーと読み終えた結果を残す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/plan/steps.py`、`plugins/ndf/tests/core/plan/test_steps.py`
-- **変更内容:** `run` が子の終わりを受けたら印を書き（`_mark_finished`）、結果を読み終えたら印に足す。`run` は結果をファイルへ書かず、印も消さない。印を消すのは、耐久ステップの結果の保存が終わった後の `runner._perform`（Task 2）である。読み終えた結果を `steps/<ステップ>.outcome.json` に書く `keep_outcome` は、保存の止まりで打ち切ったときに `runner._settle_vanished`（Task 3）だけが呼ぶ。このタスクでは関数とその単体テストだけを足す。`run` は、その回の前の回（`after`）に向けて残された結果があれば、それを返す（`_kept_outcome`）。子が普通に終わったときと普通に失敗したときはファイルを書かないので、普通の失敗の後のやり直しはコマンドを打ち直す。シグナルで終わった子の停止理由を `_signal_outcome` で決める。ステップのログの保存先が無いときは、`_keep_stderr` が例外を上げずに結果を返す。`own_children` と `_read_record` は Task 2 の見回りが読む
-- **満たす受け入れ条件:** 無し（Task 2・3 が読む印と結果。設計書の「テスト設計」の「決定 1（保存の止まり）」の steps の側と「決定 4」の行をここで縛る）
-- **進め方:** 「決定 4」の行と、印と読み終えた結果の単体テストを失敗するテストとして先に書き、通す最小の実装を足す。テストには次を入れる。子が普通に終わったときと普通に失敗したときに `steps/<ステップ>.outcome.json` が書かれないこと。普通の失敗の後に同じステップをやり直すと、子の起動の差し替えが呼ばれること。前の回と違う回に向けた結果のファイルは使われないこと
+- **変更内容:** `run` が子の終わりを受けたらマーカーを書き（`_mark_finished`）、結果を読み終えたらマーカーに足す。`run` は結果をファイルへ書かず、マーカーも消さない。マーカーを消すのは、耐久ステップの結果の保存が終わった後の `runner._perform`（Task 2）である。読み終えた結果を `steps/<ステップ>.outcome.json` に書く `keep_outcome` は、保存の止まりで打ち切ったときに `runner._settle_vanished`（Task 3）だけが呼ぶ。このタスクでは関数とその単体テストだけを足す。`run` は、その回の前の回（`after`）に向けて残された結果があれば、それを返す（`_kept_outcome`）。子が普通に終わったときと普通に失敗したときはファイルを書かないので、普通の失敗の後のやり直しはコマンドを打ち直す。シグナルで終わった子の停止理由を `_signal_outcome` で決める。ステップのログの保存先が無いときは、`_keep_stderr` が例外を上げずに結果を返す。`own_children` と `_read_record` は Task 2 の見回りが読む
+- **満たす受け入れ条件:** 無し（Task 2・3 が読むマーカーと結果。設計書の「テスト設計」の「決定 1（保存の止まり）」の steps の側と「決定 4」の行をここで縛る）
+- **進め方:** 「決定 4」の行と、マーカーと読み終えた結果の単体テストを失敗するテストとして先に書き、通す最小の実装を足す。テストには次を入れる。子が普通に終わったときと普通に失敗したときに `steps/<ステップ>.outcome.json` が書かれないこと。普通の失敗の後に同じステップをやり直すと、子の起動の差し替えが呼ばれること。前の回と違う回に向けた結果のファイルは使われないこと
 
 ### Task 2: 主の流れの見回りで、子が消えたことに気づく
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/plan/runner.py`、`plugins/ndf/tests/core/plan/test_runner.py`
-- **変更内容:** 見回りごとの観測（記録の有無・組の生死・終わりを受けた印・時刻）を引数に取る純粋な関数 `judge_children` を新設する。型 `ChildSight`・`Vanish`・`Streak`・`RecordCache` も新設する。`_watch` は 1 秒ごとに `_observe` で観測し（記録は stat が変わったときだけ読み直す）、2 回続けて「消えた」と見たら待ちを抜ける。`parent` が別の pid の記録は対象にしない。`_perform` は `run_step` の後に `steps.clear_mark` で印を消す
+- **変更内容:** 見回りごとの観測（記録の有無・組の生死・終わりを受けたマーカー・時刻）を引数に取る純粋な関数 `judge_children` を新設する。型 `ChildSight`・`Vanish`・`Streak`・`RecordCache` も新設する。`_watch` は 1 秒ごとに `_observe` で観測し（記録は stat が変わったときだけ読み直す）、2 回続けて「消えた」と見たら待ちを抜ける。`parent` が別の pid の記録は対象にしない。`_perform` は `run_step` の後に `steps.clear_mark` でマーカーを消す
 - **満たす受け入れ条件:** 5164:1・5164:2・5164:5・5164:6
 - **進め方:** 受け入れ条件 1 の再現テスト（組の生死を「終わった」に差し替えても今は待ちを抜けずに落ちる）を先に書き、続けて 2・5・6 と「決定 1」の行のテストを書いてから実装する。時計と観測を差し替え、見回りを回数で進める
 
 ### Task 3: 消えた子の結果を返し、耐久ワークフローを取り消す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/src/ndf/core/plan/runner.py`、`plugins/ndf/contracts/limits/plan.step-finish.json`、`plugins/ndf/contracts/schemas/io/plan.result.schema.json`、`plugins/ndf/tests/core/plan/test_runner.py`
-- **変更内容:** `durable.cancel` を新設する。`_settle_vanished`・`_vanished_result`・`_cancel_leftover` は、停止結果を回の結果のファイルへ書いてから `exit_with` で抜け、残った耐久ワークフローを `<run_id>-plan` で取り消す。取り消せなければ印を残し、取り消しが失敗し続ける間は次の `ndf plan next` を `refused` で止める。印と結果を置いたまま結果の保存の上限を過ぎたら `interrupted` を返し、`metrics.step_outcome` に印の結果を載せる
+- **変更内容:** `durable.cancel` を新設する。`_settle_vanished`・`_vanished_result`・`_cancel_leftover` は、停止結果を回の結果のファイルへ書いてから `exit_with` で抜け、残った耐久ワークフローを `<run_id>-plan` で取り消す。取り消せなければマーカーを残し、取り消しが失敗し続ける間は次の `ndf plan next` を `refused` で止める。マーカーと結果を置いたまま結果の保存の上限を過ぎたら `interrupted` を返し、`metrics.step_outcome` にマーカーの結果を載せる
 - **満たす受け入れ条件:** 5164:3・5164:4
 - **進め方:** 受け入れ条件 3・4 と「決定 1（保存の止まり）」「決定 2」の行を失敗するテストとして先に書き、実装する
 
@@ -56,12 +56,12 @@
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 終わりを受けた印と読み終えた結果 | Task 1 | 無し | 320 | 4 | やり直しの前の判定と起動（#4806。#4806 が steps.run を見張り経由に変えた後に、終わりを受けた印を足す。steps.py と test_steps.py を両方が変える） | 10 |  |
-| 子の消失の見回りと結果 | Task 2・3 | 5164:1・5164:2・5164:3・5164:4・5164:5・5164:6 | 560 | 5 | 終わりを受けた印と読み終えた結果（見回りが steps の終わりを受けた印・own_children・_read_record を読む）、停止結果と工程の失敗の結果（#4806。runner.py・plan.result.schema.json・test_runner.py を両方が変える。#4806 の停止結果の欄の後に足す）、runner.py を分ける（#4806。runner.py を 1,000 行の上限より下げてから見回りを足す） | 12 |  |
+| 終わりを受けたマーカーと読み終えた結果 | Task 1 | 無し | 320 | 4 | やり直しの前の判定と起動（#4806。#4806 が steps.run を見張り経由に変えた後に、終わりを受けたマーカーを足す。steps.py と test_steps.py を両方が変える） | 10 |  |
+| 子の消失の見回りと結果 | Task 2・3 | 5164:1・5164:2・5164:3・5164:4・5164:5・5164:6 | 560 | 5 | 終わりを受けたマーカーと読み終えた結果（見回りが steps の終わりを受けたマーカー・own_children・_read_record を読む）、停止結果と工程の失敗の結果（#4806。runner.py・plan.result.schema.json・test_runner.py を両方が変える。#4806 の停止結果の欄の後に足す）、runner.py を分ける（#4806。runner.py を 1,000 行の上限より下げてから見回りを足す） | 12 |  |
 
 分け方の理由: 課題 1 つの見込みは約 850 行で、目安 400 行を超える。そのため、詳細設計の依存の向き（`runner` → `steps`。`steps` は `runner` を読まない）で 2 つに分ける。
 
-- 印と読み終えた結果（Task 1）は `steps.py` だけを変え、単独でテストが通る
+- マーカーと読み終えた結果（Task 1）は `steps.py` だけを変え、単独でテストが通る
 - 見回りと消えた子の結果（Task 2・3）は、どちらも `runner.py` の `_watch` から続く 1 つの流れである。見回りだけでは待ちを抜けた後の結果を確かめられないので、1 つの単位にまとめる
 
 数えないパスは無い。
@@ -70,8 +70,8 @@
 
 | 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
-| 4 | 終わりを受けた印と読み終えた結果 | 終わりを受けた印と読み終えた結果: incomplete の欠けの受け渡しのテスト（#4336）、runner.py を分ける（#4806）、run.py と command.py を分ける（#4806）、停止結果と工程の失敗の結果（#4806）、記録を外すやり直し（#4806）、worker の入口を分ける（#5004）、worker の SIGTERM（#5004） | やり直しの前の判定と起動（#4806） → 終わりを受けた印と読み終えた結果: #4806 が steps.run を見張り経由に変えた後に、終わりを受けた印を足す。steps.py と test_steps.py を両方が変える |
-| 5 | 子の消失の見回りと結果 | 子の消失の見回りと結果: incomplete の欠けの受け渡しのテスト（#4336）、記録を外すやり直し（#4806）、worker の入口を分ける（#5004）、worker の SIGTERM（#5004） | 終わりを受けた印と読み終えた結果 → 子の消失の見回りと結果: 見回りが steps の終わりを受けた印・own_children・_read_record を読む<br>停止結果と工程の失敗の結果（#4806） → 子の消失の見回りと結果: runner.py・plan.result.schema.json・test_runner.py を両方が変える。#4806 の停止結果の欄の後に足す<br>runner.py を分ける（#4806） → 子の消失の見回りと結果: runner.py を 1,000 行の上限より下げてから見回りを足す |
+| 4 | 終わりを受けたマーカーと読み終えた結果 | 終わりを受けたマーカーと読み終えた結果: incomplete の欠けの受け渡しのテスト（#4336）、runner.py を分ける（#4806）、run.py と command.py を分ける（#4806）、停止結果と工程の失敗の結果（#4806）、記録を外すやり直し（#4806）、worker のエントリポイントを分ける（#5004）、worker の SIGTERM（#5004） | やり直しの前の判定と起動（#4806） → 終わりを受けたマーカーと読み終えた結果: #4806 が steps.run を見張り経由に変えた後に、終わりを受けたマーカーを足す。steps.py と test_steps.py を両方が変える |
+| 5 | 子の消失の見回りと結果 | 子の消失の見回りと結果: incomplete の欠けの受け渡しのテスト（#4336）、記録を外すやり直し（#4806）、worker のエントリポイントを分ける（#5004）、worker の SIGTERM（#5004） | 終わりを受けたマーカーと読み終えた結果 → 子の消失の見回りと結果: 見回りが steps の終わりを受けたマーカー・own_children・_read_record を読む<br>停止結果と工程の失敗の結果（#4806） → 子の消失の見回りと結果: runner.py・plan.result.schema.json・test_runner.py を両方が変える。#4806 の停止結果の欄の後に足す<br>runner.py を分ける（#4806） → 子の消失の見回りと結果: runner.py を 1,000 行の上限より下げてから見回りを足す |
 
 ## リファクタリングの時機
 

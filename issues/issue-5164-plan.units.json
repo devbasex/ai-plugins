@@ -2,12 +2,12 @@
   "version": 1,
   "issues": [5164],
   "tasks": [
-    {"id": "T1", "title": "終わりを受けた印と読み終えた結果を残す", "files": ["plugins/ndf/src/ndf/core/plan/steps.py", "plugins/ndf/tests/core/plan/test_steps.py"], "lines": 320, "criteria": [], "after": []},
+    {"id": "T1", "title": "終わりを受けたマーカーと読み終えた結果を残す", "files": ["plugins/ndf/src/ndf/core/plan/steps.py", "plugins/ndf/tests/core/plan/test_steps.py"], "lines": 320, "criteria": [], "after": []},
     {"id": "T2", "title": "主の流れの見回りで、子が消えたことに気づく", "files": ["plugins/ndf/src/ndf/core/plan/runner.py", "plugins/ndf/tests/core/plan/test_runner.py"], "lines": 300, "criteria": ["5164:1", "5164:2", "5164:5", "5164:6"], "after": ["T1"]},
     {"id": "T3", "title": "消えた子の結果を返し、耐久ワークフローを取り消す", "files": ["plugins/ndf/src/ndf/core/durable.py", "plugins/ndf/src/ndf/core/plan/runner.py", "plugins/ndf/contracts/limits/plan.step-finish.json", "plugins/ndf/contracts/schemas/io/plan.result.schema.json", "plugins/ndf/tests/core/plan/test_runner.py"], "lines": 260, "criteria": ["5164:3", "5164:4"], "after": ["T2"]}
   ],
   "units": [
-    {"name": "終わりを受けた印と読み終えた結果", "tasks": ["T1"], "after": [{"unit": "やり直しの前の判定と起動", "issue": 4806, "reason": "#4806 が steps.run を見張り経由に変えた後に、終わりを受けた印を足す。steps.py と test_steps.py を両方が変える"}]},
-    {"name": "子の消失の見回りと結果", "tasks": ["T2", "T3"], "after": [{"unit": "終わりを受けた印と読み終えた結果", "reason": "見回りが steps の終わりを受けた印・own_children・_read_record を読む"}, {"unit": "停止結果と工程の失敗の結果", "issue": 4806, "reason": "runner.py・plan.result.schema.json・test_runner.py を両方が変える。#4806 の停止結果の欄の後に足す"}, {"unit": "runner.py を分ける", "issue": 4806, "reason": "runner.py を 1,000 行の上限より下げてから見回りを足す"}]}
+    {"name": "終わりを受けたマーカーと読み終えた結果", "tasks": ["T1"], "after": [{"unit": "やり直しの前の判定と起動", "issue": 4806, "reason": "#4806 が steps.run を見張り経由に変えた後に、終わりを受けたマーカーを足す。steps.py と test_steps.py を両方が変える"}]},
+    {"name": "子の消失の見回りと結果", "tasks": ["T2", "T3"], "after": [{"unit": "終わりを受けたマーカーと読み終えた結果", "reason": "見回りが steps の終わりを受けたマーカー・own_children・_read_record を読む"}, {"unit": "停止結果と工程の失敗の結果", "issue": 4806, "reason": "runner.py・plan.result.schema.json・test_runner.py を両方が変える。#4806 の停止結果の欄の後に足す"}, {"unit": "runner.py を分ける", "issue": 4806, "reason": "runner.py を 1,000 行の上限より下げてから見回りを足す"}]}
   ]
 }

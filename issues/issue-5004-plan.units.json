@@ -8,8 +8,8 @@
     {"id": "T4", "title": "ndf worker run が SIGTERM を受けたら、worker を止めてから終わる", "files": ["plugins/ndf/src/ndf/core/worker.py", "plugins/ndf/tests/core/test_worker_launch.py"], "lines": 80, "criteria": ["5004:2"], "after": ["T1"]}
   ],
   "units": [
-    {"name": "worker の入口を分ける", "tasks": ["T1"], "after": []},
+    {"name": "worker のエントリポイントを分ける", "tasks": ["T1"], "after": []},
     {"name": "打ち切りで子孫を止める", "tasks": ["T2", "T3"], "after": []},
-    {"name": "worker の SIGTERM", "tasks": ["T4"], "after": [{"unit": "worker の入口を分ける", "reason": "worker.py を 1,000 行の上限より下げてから SIGTERM の受け口を足す"}]}
+    {"name": "worker の SIGTERM", "tasks": ["T4"], "after": [{"unit": "worker のエントリポイントを分ける", "reason": "worker.py を 1,000 行の上限より下げてから SIGTERM のハンドラを足す"}]}
   ]
 }

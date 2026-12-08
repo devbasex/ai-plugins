@@ -5,6 +5,6 @@
     {"id": "T1", "title": "止まった工程の欠けが、wait・next・show・受け入れ条件の確かめの経路で結果に届くことをテストで縛る", "files": ["plugins/ndf/tests/progress/test_incomplete_report.py", "plugins/ndf/src/ndf/progress/run_cli.py"], "lines": 220, "criteria": [], "after": []}
   ],
   "units": [
-    {"name": "incomplete の欠けの受け渡しのテスト", "tasks": ["T1"], "after": [{"unit": "run.py と command.py を分ける", "issue": 4806, "reason": "#4806 が _cmd_show を run.py から run_cli.py へ移した後に、show の履歴の失敗の事象へ欄 filled_gaps を足す"}]}
+    {"name": "incomplete の欠けの受け渡しのテスト", "tasks": ["T1"], "after": [{"unit": "run.py と command.py を分ける", "issue": 4806, "reason": "#4806 が _cmd_show を run.py から run_cli.py へ移した後に、show の履歴の失敗のイベントへ欄 filled_gaps を足す"}]}
   ]
 }
