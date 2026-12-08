@@ -301,7 +301,8 @@
         "plugins/ndf/src/ndf/core/plan/cli.py",
         "plugins/ndf/src/ndf/domains/materials/cli.py",
         "plugins/ndf/tests/progress/test_tracker_redmine.py",
-        "plugins/ndf/src/ndf/domains/release/acceptance_prune.py"
+        "plugins/ndf/src/ndf/domains/release/acceptance_prune.py",
+        "plugins/ndf/src/ndf/domains/release/acceptance_record.py"
       ],
       "lines": 380,
       "criteria": [
@@ -309,7 +310,8 @@
         "5418:3"
       ],
       "after": [
-        "T13"
+        "T13",
+        "T17"
       ]
     },
     {
@@ -676,6 +678,10 @@
         {
           "unit": "工程の差し込みとコピー",
           "reason": "同じ test_tracker_redmine.py を触る"
+        },
+        {
+          "unit": "要求仕様書と参照の形",
+          "reason": "同じ domains/release/acceptance_record.py を触る（read_map_of を足す）"
         }
       ]
     },
