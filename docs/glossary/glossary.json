@@ -9230,7 +9230,7 @@
     {
       "term": "本文の NDF のセクション",
       "context": "ndf-workflow",
-      "meaning": "Redmine のチケットの本文の末尾に NDF が置く <pre> のまとまり。GitHub の Issue の本文の ## 進行 などに当たる進捗記録と確認の表を置く",
+      "meaning": "Redmine のチケットの本文に NDF が置く `<pre>` のまとまり。GitHub の Issue の本文の `## 進行` などに当たる進捗記録と確認の表を置く",
       "source": "",
       "pending_source": "issues/issue-5418-design.md"
     },
