@@ -47,10 +47,10 @@ progress/
     ├── importing.py           *  取り込み（段階 1〜3）
     ├── reconcile.py           *  再開の照合（段階 4）
     ├── listing.py             *  一覧
-    └── {__init__,cli,cli_parser,run,run_decide,run_state,run_acts,deliver_decide,keep,keep_decide,wait,wait_decide,status_view,release_ports,release_settle,release_shared}.py
+    └── {__init__,cli,cli_parser,run,run_decide,run_state,run_acts,deliver_decide,keep,keep_decide,wait,wait_decide,status_view,release_ports,release_settle,release_shared,release_assemble}.py
 adapters/{github,github_queue,github_actions}.py
 core/release_approval.py
-domains/release/{cli,dispatch,dispatch_decide,approval_decide}.py
+domains/release/{cli,dispatch,dispatch_decide,approval_decide,land}.py
 domains/{loop/cli,relay/cli,relay/hub,hooks/guards/launch_answer}.py
 ci_cli.py / ci_queue.py
 ```
@@ -660,7 +660,7 @@ gitlink が無いレーンでも `ls-tree` を 1 回打つのは、停止の確�
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 耐久ワークフロー・打ち直した `suspend`・同じ PC の再開 | 計画の状態 | `append_events` の期待番号と重複のキー | 同じ `plan_suspended` は 1 回 |
-| 耐久ワークフローの最後の push と、同じ PC の `start --resume`（一時停止の取りやめ） | 計画の状態と、リモートの 2 つの git ref | `step` は、確認点を通った後、最後の書き出しの push から `finish_suspend` までを `store.run_lock`（計画の ID）の中で行い、その中で状態が `suspending` のままかを読み直してから送る。`start_plan` で `suspending` から戻す再開も、同じ `run_lock` の中で状態を読んで書く | 取りやめが先なら、`step` は読み直しで `running` を見て送らない。push が先なら、再開はロックが外れた後に `suspended`（または受け付けを判定して確定した状態）から通常の再開としてロックを取り直す。`running` に戻した後に `suspended` を送り、ロックを解放する順序は起きない |
+| 耐久ワークフローの最後の push と、同じ PC の `start --resume`（一時停止の取りやめ） | 計画の状態と、リモートの 2 つの git ref | `step` は全体を `store.run_lock`（計画の ID）の中で呼ぶ（上の `submodule_gaps` の手順の段落）。確認点を通った後は、同じ `run_lock` の中で状態が `suspending` のままかを読み直してから、最後の書き出しを push し、`finish_suspend` まで進める。`start_plan` で `suspending` から戻す再開も、同じ `run_lock` の中で状態を読んで書く | 取りやめが先なら、`step` は読み直しで `running` を見て送らない。push が先なら、再開はロックが外れた後に `suspended`（または受け付けを判定して確定した状態）から通常の再開としてロックを取り直す。`running` に戻した後に `suspended` を送り、ロックを解放する順序は起きない |
 
 ### 既存の部品の再利用
 
