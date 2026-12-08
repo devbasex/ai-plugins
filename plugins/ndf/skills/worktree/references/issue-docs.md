@@ -55,9 +55,10 @@ Issue の文書は `issues/<番号の並び>/` に置く。`ndf records issues c
 4. **利用者の回答を受けてから**、回答を記録する。回答が無いまま `answer` を打たない
 
    ```bash
-   ndf records issues answer --list <識別子> --sha256 <SHA-256> --value approved|refused --by <回答者> --via chat
+   ndf records issues answer --list <識別子> --sha256 <SHA-256> --value <回答の値> --by <回答者> --via chat
    ```
 
+   `<回答の値>` には、利用者が承認したら `approved`、拒否したら `refused` のどちらか一方を渡す。
    レーンの質問のリクエストで回答を受けたときは `--via lane --answer-id <ID>` にする。拒否した文書は残り、
    同じ中身のうちは聞き直さない
 

@@ -109,6 +109,7 @@ Pull Request から次のセッションが読み直す。
 | `next` の結果 | すること |
 | --- | --- |
 | `next` に `migrate` のコマンド | それを打ってから `next` をもう一度打つ |
+| `next` に `propose` のコマンド（`stopped` の `needs_human`） | すぐに `next` をもう一度打たない。`propose` を打って一覧を保存し、下の「人に聞いて移す」で利用者に聞き、回答を `answer` で記録してから `next` をもう一度打つ |
 | `stopped`（`needs_human`）で、今回の工程が読む文書が承認待ちか移せない | 工程を止める。承認待ちは下の「人に聞いて移す」をし、移せないものは理由を解いてから `next` をもう一度実行する |
 | 工程のコマンドと、`warnings` にほかの Issue の文書の承認待ち（`propose` のコマンド付き） | 返された工程を進める。並行して、`warnings` の `propose` で下の「人に聞いて移す」をする |
 | 工程のコマンドと、`warnings` に用語集の設定の対象パスの書き換えの承認待ち（`propose --operation settings` のコマンド付き） | 返された工程を進める。並行して、`warnings` のコマンドで下の「人に聞いて移す」をする。承認されたら `--with-settings` を付けて `migrate` を打つ。聞かずにおくと、新しい配置の文書が用語の検査から外れたままになる |
@@ -146,9 +147,10 @@ ndf records issues migrate --root <作業場所>             # 移す。もう�
 
 ```bash
 ndf records issues propose --operation migrate --root <作業場所> --machine <ステートマシンの ID> --path <パス>
-ndf records issues answer --list <識別子> --sha256 <SHA-256> --value approved|refused --by <回答者> --via chat
+ndf records issues answer --list <識別子> --sha256 <SHA-256> --value <回答の値> --by <回答者> --via chat
 ```
 
+`<回答の値>` には、利用者が承認したら `approved`、拒否したら `refused` のどちらか一方を渡す。
 `propose` は回答を記録するスプリントを受けるので、ステートマシンを使わない作業では打てない。その場合は、利用者が
 自分でファイルを移す。レーンの質問のリクエストで回答を受けたときは `--via lane --answer-id <ID>` にする。
 
