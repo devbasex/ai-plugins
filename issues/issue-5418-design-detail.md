@@ -221,7 +221,7 @@ skills/           development-workflow/references/redmine.md*
 | `LocalBodies.read` | `core/issue_body.py` | 新設 | `(number: int) -> str` | 記録を読む。無ければ管理先の行だけの本文を返す |
 | `LocalBodies.read_many` | 同上 | 新設 | `(numbers: Iterable[int]) -> dict[int, Optional[str]]` | `GitHubBodies` と同じ形で返す |
 | `LocalBodies.write` | 同上 | 新設 | `(number: int, body: str) -> None` | 一時ファイルから置き換える |
-| `LocalBodies.remove_if` | 同上 | 新設 | `(number: int, digest: str, locks: BodyLocks) -> bool` | ロックの中で SHA-256 が同じときだけ消す |
+| `LocalBodies.remove_if` | 同上 | 新設 | `(number: int, accept: Callable[[str], bool], locks: BodyLocks) -> bool` | ロックの中で読み直したファイル全体を `accept` に渡し、真のときだけ消す |
 | `prepare_tickets` | `core/places.py` | 新設 | `(cwd: Path) -> Path` | `.ndf/tickets/` を 0700 で作り、`*` の `.gitignore` を置く |
 | `check_private` | `contracts/worker_paths_open.py` | 新設 | `(wd: WorkDir) -> None` | 持ち主が自分で、グループとほかに権限が無いことを確かめる |
 | `read_file` | `contracts/worker_paths.py` | 変更 | `(wd, name, *, owned: bool = False, private: bool = False) -> Optional[str]` | `private` ならグループとほかの読み取りも拒む |
@@ -229,7 +229,7 @@ skills/           development-workflow/references/redmine.md*
 - `LocalBodies.write`
   - 事後条件: ファイルは 0600 で、1 行目は `<!-- ndf-tracker: redmine <URL> -->`
   - 副作用: `worker_paths.write_file(owner_only=True)` で書く
-- `LocalBodies.remove_if`: 副作用はファイルの削除（`worker_paths.remove_file`）
+- `LocalBodies.remove_if`: 副作用はファイルの削除（`worker_paths.remove_file`）。通常の削除では、呼ぶ側が「ファイル全体の SHA-256 が提示のハッシュと同じ」を `accept` に渡す。まとめ用のチケットの最後の削除で渡す判定は「完了の判定」にある
 - `prepare_tickets`: 副作用はディレクトリと `.gitignore` の作成。権限は直さない
 
 ### 異常系の処理
@@ -239,7 +239,7 @@ skills/           development-workflow/references/redmine.md*
 | `LocalBodies.read` | リンク・持ち主や権限が違う | ファイル | `read_file(owned=True, private=True)` | `TicketStoreError` | `precondition`。パスと条件 | 直した後に打ち直せる |
 | `LocalBodies.read` | 管理先の行が今の設定と違う | 切り替え | 1 行目の比較 | `TicketStoreError` | `refused` | 設定を戻す |
 | `LocalBodies.write` | 書けない | ディスク・権限 | `write_file` | `TicketStoreError` | `precondition` | 置き換え前なら元の中身が残る |
-| `LocalBodies.remove_if` | SHA-256 が違う | 提示の後の書き足し | ロックの中の読み直し | 偽を返す | 呼び出し元が `kept` に載せる | 記録は残る |
+| `LocalBodies.remove_if` | `accept` が偽（SHA-256 が違うなど） | 提示の後の書き足し | ロックの中の読み直し | 偽を返す | 呼び出し元が `kept` に載せる | 記録は残る |
 | `prepare_tickets` | 既存の保存先がリンクか権限違い | ファイル | `check_private` | `PlaceError` | `precondition` | 直した後に打ち直せる |
 
 `TicketStoreError` は `OSError` の下位にする。今 `GitHubError`・`Timeout`・`LockError` を受けて失敗の項目にしている呼び出し（`sync_records`・`record_issue`・確認の記録）は、受ける型にこれを足す。
@@ -263,7 +263,7 @@ skills/           development-workflow/references/redmine.md*
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `LocalBodies.write` | 0600・0700、2 つの書き込み元の行が残る | 記録が無い番号 | リンク・グループが読めるファイル・管理先の違う行 |
-| `LocalBodies.remove_if` | 同じ SHA-256 で消える | 記録が無い | 書き足した後は残る |
+| `LocalBodies.remove_if` | 同じ SHA-256 で消える | 記録が無い | 書き足した後は残る。`まとめ:` の行だけを足した後も残る |
 | `prepare_tickets` | `.gitignore` が `*` | 2 回目の呼び出し | 0755 の既存のディレクトリ |
 
 ## `ndf issues`
@@ -598,7 +598,22 @@ skills/           development-workflow/references/redmine.md*
 | `close_many` | 同上で SHA-256 が違う | まとめ用の未反映の文面も出す |
 | `close_many` | `まとめ:` の行の元のチケットが直っていない | 行から外し、理由を報告に載せる |
 
-SHA-256 は、管理先の行・`まとめ:`・`反映済み:` の行を除いた本文で取る。この除き方の関数は `close_ticket.py` の 1 か所に置き、`cmd_done` も呼ぶ。
+SHA-256 は用途ごとに 2 つあり、混ぜない。
+
+| ハッシュ | 取り方 | 使う所 |
+| --- | --- | --- |
+| 提示のハッシュ | 提示した時点のチケット記録のファイル全体の SHA-256。行を除かない | 質問の `payload` に残す。`cmd_done` の通常の削除で、`BodyLocks` の中で読み直したファイル全体と比べる |
+| 反映済みのハッシュ | 管理先の行・`まとめ:` の行・`反映済み:` の行を除いた本文の SHA-256 | `反映済み:` の行に書く。`close_many` の分岐（上の表）と、まとめ用のチケットの記録を最後に消すときの比較 |
+
+反映済みのハッシュを取る関数（行の除き方）は `close_ticket.py` の 1 か所に置き、`cmd_done` も呼ぶ。通常の削除には使わない。行を除いて比べると、提示の後に `まとめ:` の行へ足した関連付けが比較に入らず、人が見ていない行を消してしまうためである。
+
+まとめ用のチケットの記録を反映済みのハッシュで消すときは、同じ `BodyLocks` の中で次の 3 つをすべて確かめる。1 つでも当たらなければ消さずに `kept` に載せる。
+
+- 読み直した本文の反映済みのハッシュが、`反映済み:` の行のハッシュと同じ
+- 読み直した `まとめ:` の行に、元のチケットが 1 件も残っていない
+- 1 行目の管理先の識別が、今の設定の `identity` と同じ
+
+`LocalBodies.remove_if` はこの 2 つの削除を 1 つの関数で扱うために、ハッシュの代わりに判定の関数を受ける（「本文の保存先とチケット記録」）。
 
 ### 既存の部品の再利用
 
@@ -612,6 +627,7 @@ SHA-256 は、管理先の行・`まとめ:`・`反映済み:` の行を除い�
 | --- | --- | --- | --- |
 | `close_one` | `gate` と文面 | Redmine で閉じ済みでも出す | `--machine` なし・閉じない判定 |
 | `close_many` | 2 件を 1 つの質問にする | 0 件・まとめ用の 3 分岐 | 状態ファイルと GitHub の書き込みが無い |
+| まとめ用の記録の最後の削除 | 反映済みのハッシュが同じで元のチケットが 0 件なら消える | — | 提示の後に `まとめ:` の行へ元のチケットを足した・管理先の行が今の設定と違うと残る |
 | `record_cleanup_stage` | `Refs redmine#12` の記録に時刻 | 行が無い PR | 同じ番号の Issue を読まない |
 | 本文から対象を集める関数 | 信用する本文の `Refs` | 信用しない本文は数えない | closing keywords は読まない |
 | `as_json`・`parse_record_json` | `tracker` を書いて読み戻す | `tracker` の無い記録は `None` で読める | `tracker` が空の文字列・文字列でない |
