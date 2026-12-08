@@ -8,7 +8,8 @@
   - 課題: https://github.com/devbasex/ai-plugins/issues/5418
   - 受け入れ条件は `5418:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である（取り消し線で変更した条件は、変更後の条件の番号を使う）
 - 設計書: [issue-5418-design.md](./issue-5418-design.md)
-- 詳細設計書: [issue-5418-design-detail.md](./issue-5418-design-detail.md)（決定の中身は [issue-5418-design-decisions.md](./issue-5418-design-decisions.md)）
+- 詳細設計書: [issue-5418-design-detail.md](./issue-5418-design-detail.md)
+  - 決定の中身: [issue-5418-design-decisions.md](./issue-5418-design-decisions.md)
 - モード: `standard`（設定のスキーマと工程の始め方という公開インタフェースに触れ、新設する関数が多いため）
 
 ## 修正対象
@@ -45,105 +46,208 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 
 ### Task 1: 今の振る舞いを縛る退行テストを足す
 
-- **対象ファイル:** `plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`・`plugins/ndf/tests/core/test_issue_body.py`
-- **変更内容:** `issues.primary` が未設定・`github`・`markdown` のとき、cross-review の起票の判定と Issue の本文の読み書きが今と同じ GitHub の呼び出しになることを縛るテストを足す。どちらのファイルも引き写し元の表に無いが、受け入れ条件 23・24 の退行を、今の振る舞いを持つ既存のテストの隣で縛るために足す
+- **対象ファイル:**
+  - `plugins/ndf/tests/domains/crossreview/test_crossreview_report.py`
+  - `plugins/ndf/tests/core/test_issue_body.py`
+- **変更内容:** cross-review の起票の判定と Issue の本文の読み書きを縛るテストを足す。`issues.primary` が未設定・`github`・`markdown` のとき、どちらも今と同じ GitHub の呼び出しになることを縛る。どちらのファイルも転記元の表に無いが、受け入れ条件 23・24 の退行を、今の振る舞いを持つ既存のテストの隣で縛るために足す
 - **満たす受け入れ条件:** 5418:23・5418:24
 - **進め方:** 今のコードで通るテストを書く（退行テストなので最初から通る）。後のタスクで管理先の分岐を入れても通り続けることを確かめる
 
 ### Task 2: 管理先の判定と設定のスキーマを作る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/tracker.py`・`plugins/ndf/tests/core/test_tracker.py`・`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`・`plugins/ndf/skills/development-workflow/schemas/project.schema.json`・`plugins/ndf/contracts/domains/env.json`
-- **変更内容:** 詳細設計書の「Issue の管理先（`core/tracker.py`）」の関数を新設する。設定のスキーマに `issues.redmine`（`url`・`project`・`statuses`・`approval`・`branch_prefix`）を足し、`env.json` に `REDMINE_API_KEY`（`secret: true`）を足す
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/core/tracker.py`
+  - `plugins/ndf/tests/core/test_tracker.py`
+  - `plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`
+  - `plugins/ndf/skills/development-workflow/schemas/project.schema.json`
+  - `plugins/ndf/contracts/domains/env.json`
+- **変更内容:** 詳細設計書の「Issue の管理先（`core/tracker.py`）」の関数を新設する。設定のスキーマに `issues.redmine`（`url`・`project`・`statuses`・`approval`・`branch_prefix`）を足す。`env.json` には `REDMINE_API_KEY`（`secret: true`）を足す
 - **満たす受け入れ条件:** 5418:3・5418:24
 - **進め方:** 失敗するテスト（設定の欠けの理由・`markdown` を GitHub と同じに扱う・チケットを指す URL の比較・`is_work_branch` の履歴）→ 通す最小の実装 → 整理
 
 ### Task 3: Redmine のアダプターを作る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/http.py`・`plugins/ndf/src/ndf/adapters/redmine.py`・`plugins/ndf/tests/adapters/test_redmine.py`・`plugins/ndf/contracts/limits/redmine.request.json`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/adapters/http.py`
+  - `plugins/ndf/src/ndf/adapters/redmine.py`
+  - `plugins/ndf/tests/adapters/test_redmine.py`
+  - `plugins/ndf/contracts/limits/redmine.request.json`
 - **変更内容:** 詳細設計書の「Redmine のアダプター」の節のとおり。`request_json` に `strict_json` を足し、`Client` の読み書きと、401・403・404・422・無応答を原因の分かる `RedmineError` にする変換を作る
 - **満たす受け入れ条件:** 5418:1・5418:3・5418:25
 - **進め方:** 失敗するテスト（HTTP を差し替え、制御文字を含む応答・状態ごとの停止理由）→ 実装 → 整理
 
 ### Task 4: 送信待ちと記録の注記を作る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/tickets/__init__.py`・`plugins/ndf/src/ndf/domains/tickets/outbox.py`・`plugins/ndf/src/ndf/core/issue_body.py`・`plugins/ndf/tests/domains/tickets/test_outbox.py`・`plugins/ndf/tests/core/test_issue_body.py`・`plugins/ndf/contracts/domains/ndf-files.json`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/tickets/__init__.py`
+  - `plugins/ndf/src/ndf/domains/tickets/outbox.py`
+  - `plugins/ndf/src/ndf/core/issue_body.py`
+  - `plugins/ndf/tests/domains/tickets/test_outbox.py`
+  - `plugins/ndf/tests/core/test_issue_body.py`
+  - `plugins/ndf/contracts/domains/ndf-files.json`
 - **変更内容:** 詳細設計書の「送信待ちと送る処理」の `outbox.py` と「本文の保存先（`core/issue_body.py`）」の節のとおり。識別子・世代・置き換え済み・排他（`outbox.lock`・宛先ごとのロック）を作り、`ndf-files.json` に `tickets-root` を足す
 - **満たす受け入れ条件:** 5418:4・5418:12
 - **進め方:** 失敗するテスト（世代と置き換え・目印の境界・CRLF・同じ内容の打ち直しで行が増えない）→ 実装 → 整理。ロックは同じプロセスの中で取って確かめ、本物の時間を待たない
 
 ### Task 5: 承認と設定の変更の観測を作る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/tickets/approval.py`・`plugins/ndf/src/ndf/adapters/launch_records.py`・`plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`・`plugins/ndf/src/ndf/domains/hooks/guards/tickets_config.py`・`plugins/ndf/contracts/hooks/guards.json`・`plugins/ndf/tests/domains/tickets/test_approval.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/tickets/approval.py`
+  - `plugins/ndf/src/ndf/adapters/launch_records.py`
+  - `plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`
+  - `plugins/ndf/src/ndf/domains/hooks/guards/tickets_config.py`
+  - `plugins/ndf/contracts/hooks/guards.json`
+  - `plugins/ndf/tests/domains/tickets/test_approval.py`
 - **変更内容:** 詳細設計書の `approval.py`・「回答の記録」の節のとおり。接続の承認・質問（区分 `ndf-ask:redline:C8`）・署名と照合・取り消し・設定で許可の範囲を作り、全ツールに掛かる hook `tickets-config` を足す
 - **満たす受け入れ条件:** 5418:14・5418:16・5418:17
 - **進め方:** 失敗するテスト（未設定は都度承認・設定を戻しても承認が戻らない・写した行と削った行は承認にならない・範囲の外は問う）→ 実装 → 整理
 
 ### Task 6: 送る処理とレーンへの知らせを作る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/tickets/send.py`・`plugins/ndf/src/ndf/progress/plan/__init__.py`・`plugins/ndf/src/ndf/progress/plan/cli.py`・`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`・`plugins/ndf/tests/domains/tickets/test_send.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/tickets/send.py`
+  - `plugins/ndf/src/ndf/progress/plan/__init__.py`
+  - `plugins/ndf/src/ndf/progress/plan/cli.py`
+  - `plugins/ndf/contracts/schemas/io/lanes.args.schema.json`
+  - `plugins/ndf/tests/domains/tickets/test_send.py`
 - **変更内容:** 詳細設計書の `send.py` と「計画のレーンへの知らせ」の節のとおり。承認を確かめた書き込みだけを送り、読み直して状態を足す。結果の分からない送信を保留にする。リクエストの種類 `tickets_pending` と回答 `sent`・`not_sent` を足す
 - **満たす受け入れ条件:** 5418:11・5418:12・5418:13・5418:15
-- **進め方:** 失敗するテスト（承認の無い書き込みの HTTP が 0 件・204 で状態が変わらない応答は失敗・応答を失った起票のやり直しで 1 件のまま・422 で値を作らない・前提の変化で保留）→ 実装 → 整理
+- **進め方:** 失敗するテスト → 実装 → 整理。失敗するテストで確かめるのは次のとおりである
+  - 承認の無い書き込みの HTTP が 0 件
+  - 204 で状態が変わらない応答は失敗
+  - 応答を失った起票のやり直しで 1 件のまま
+  - 422 で値を作らない
+  - 前提の変化で保留
 
 ### Task 7: `ndf tickets` のコマンドを作る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/tickets/cli.py`・`plugins/ndf/contracts/schemas/io/tickets.args.schema.json`・`plugins/ndf/contracts/schemas/io/tickets.result.schema.json`・`plugins/ndf/contracts/domains/entrypoints.json`・`plugins/ndf/docs/contracts/commands.md`・`plugins/ndf/tests/domains/tickets/test_cli.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/tickets/cli.py`
+  - `plugins/ndf/contracts/schemas/io/tickets.args.schema.json`
+  - `plugins/ndf/contracts/schemas/io/tickets.result.schema.json`
+  - `plugins/ndf/contracts/domains/entrypoints.json`
+  - `plugins/ndf/docs/contracts/commands.md`
+  - `plugins/ndf/tests/domains/tickets/test_cli.py`
 - **変更内容:** `connect`・`revoke`・`show`・`search`・`add`・`pending`・`edit`・`sync` のサブコマンドと、引数と結果の形を作る。`--field` の許可の表を置く
 - **満たす受け入れ条件:** 5418:14・5418:15
 - **進め方:** 失敗するテスト（`sync --request` が質問を返す・人へ問えない実行は書かずに内容が残る・表に無い `--field` を断る）→ 実装 → 整理
 
 ### Task 8: API キーを保持し、子のプロセスへ渡さない
 
-- **対象ファイル:** `plugins/ndf/src/ndf/cli.py`・`plugins/ndf/src/ndf/adapters/run_log.py`・`plugins/ndf/src/ndf/domains/relay/session_env.py`・`plugins/ndf/src/ndf/domains/relay/hub.py`・`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`・`plugins/ndf/tests/domains/relay/test_relay_env_key.py`
-- **変更内容:** 詳細設計書の「API キーの保持」の節のとおり。起動の直後にキーを取り出して伏せ字の対象に足し、設定の変更を観測する。spawn の環境ではキーを空文字にする。テストのファイルは引き写し元の表に無いが、子の環境の既存のテストの隣で目立つ値のキーを検索するために足す
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/cli.py`
+  - `plugins/ndf/src/ndf/adapters/run_log.py`
+  - `plugins/ndf/src/ndf/domains/relay/session_env.py`
+  - `plugins/ndf/src/ndf/domains/relay/hub.py`
+  - `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`
+  - `plugins/ndf/tests/domains/relay/test_relay_env_key.py`
+- **変更内容:** 詳細設計書の「API キーの保持」の節のとおり。起動の直後にキーを取り出して伏せ字の対象に足し、設定の変更を観測する。spawn の環境ではキーを空文字にする。テストのファイルは転記元の表に無いが、子の環境の既存のテストの隣で目立つ値のキーを検索するために足す
 - **満たす受け入れ条件:** 5418:22
 - **進め方:** 失敗するテスト（目立つ値のキーが出力・書いたファイル・子の環境と引数に現れない）→ 実装 → 整理
 
 ### Task 9: 工程の読み書きを管理先の部品に替える
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/command.py`・`plugins/ndf/src/ndf/progress/run.py`・`plugins/ndf/src/ndf/progress/records.py`・`plugins/ndf/src/ndf/progress/issue_values.py`・`plugins/ndf/src/ndf/progress/invoke.py`・`plugins/ndf/src/ndf/progress/units_criteria.py`・`plugins/ndf/src/ndf/progress/plan/idle.py`・`plugins/ndf/src/ndf/progress/plan/report.py`・`plugins/ndf/src/ndf/core/refs/__init__.py`・`plugins/ndf/contracts/schemas/io/progress.args.schema.json`・`plugins/ndf/tests/progress/test_run.py`
-- **変更内容:** 詳細設計書の「工程の記録と差し込み」の節のとおり。`GitHubBodies()` を直に作る箇所を `body_store(main)` に、番号の引数の読み取りを `parse_ref` に置き換える。`progress next` は承認の要る送信待ちがあれば `ndf tickets sync` を次の手にする。テストのファイルは引き写し元の表に無いが、次の手の決定を今のテストの隣で縛るために足す
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/progress/command.py`
+  - `plugins/ndf/src/ndf/progress/run.py`
+  - `plugins/ndf/src/ndf/progress/records.py`
+  - `plugins/ndf/src/ndf/progress/issue_values.py`
+  - `plugins/ndf/src/ndf/progress/invoke.py`
+  - `plugins/ndf/src/ndf/progress/units_criteria.py`
+  - `plugins/ndf/src/ndf/progress/plan/idle.py`
+  - `plugins/ndf/src/ndf/progress/plan/report.py`
+  - `plugins/ndf/src/ndf/core/refs/__init__.py`
+  - `plugins/ndf/contracts/schemas/io/progress.args.schema.json`
+  - `plugins/ndf/tests/progress/test_run.py`
+- **変更内容:** 詳細設計書の「工程の記録と差し込み」の節のとおり。`GitHubBodies()` を直に作る箇所を `body_store(main)` に、番号の引数の読み取りを `parse_ref` に置き換える。`progress next` は承認の要る送信待ちがあれば `ndf tickets sync` を次の手にする。テストのファイルは転記元の表に無いが、次の手の決定を今のテストの隣で縛るために足す
 - **満たす受け入れ条件:** 5418:1・5418:4
 - **進め方:** 失敗するテスト（チケットを指して始めると題と本文が入力になる・工程に入るたびに記録の注記が積まれる）→ 実装 → 整理
 
 ### Task 10: 受け入れ条件の確認・完了・クローズを管理先の部品に替える
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/loop/acceptance.py`・`plugins/ndf/src/ndf/domains/loop/acceptance_release.py`・`plugins/ndf/src/ndf/domains/records/cli.py`・`plugins/ndf/src/ndf/domains/records/close_release.py`・`plugins/ndf/src/ndf/domains/records/cleanup_stage.py`・`plugins/ndf/src/ndf/domains/release/acceptance_prune.py`・`plugins/ndf/src/ndf/domains/release/acceptance_record.py`・`plugins/ndf/src/ndf/domains/release/record_read.py`・`plugins/ndf/src/ndf/domains/materials/cli.py`・`plugins/ndf/tests/domains/records/test_close_release.py`
-- **変更内容:** 詳細設計書の「受け入れ条件・完了・クローズ」の節のとおり。判定の規則は変えず、読み取りと書き込みだけを替える。まとめ用のチケットを閉じた後にだけ元を閉じる。テストのファイルは引き写し元の表に無いが、クローズの順序を今のテストの隣で縛るために足す
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/loop/acceptance.py`
+  - `plugins/ndf/src/ndf/domains/loop/acceptance_release.py`
+  - `plugins/ndf/src/ndf/domains/records/cli.py`
+  - `plugins/ndf/src/ndf/domains/records/close_release.py`
+  - `plugins/ndf/src/ndf/domains/records/cleanup_stage.py`
+  - `plugins/ndf/src/ndf/domains/release/acceptance_prune.py`
+  - `plugins/ndf/src/ndf/domains/release/acceptance_record.py`
+  - `plugins/ndf/src/ndf/domains/release/record_read.py`
+  - `plugins/ndf/src/ndf/domains/materials/cli.py`
+  - `plugins/ndf/tests/domains/records/test_close_release.py`
+- **変更内容:** 詳細設計書の「受け入れ条件・完了・クローズ」の節のとおり。判定の規則は変えず、読み取りと書き込みだけを替える。まとめ用のチケットを閉じた後にだけ元を閉じる。テストのファイルは転記元の表に無いが、クローズの順序を今のテストの隣で縛るために足す
 - **満たす受け入れ条件:** 5418:5・5418:6・5418:9
 - **進め方:** 失敗するテスト（閉じてよい判定で完了の状態が積まれ、閉じない判定では積まれない・まとめ用の 1 行目に元の一覧）→ 実装 → 整理
 
 ### Task 11: cross-review と範囲外の起票を Redmine にする
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/leftover.py`・`plugins/ndf/src/ndf/domains/crossreview/cli.py`・`plugins/ndf/src/ndf/domains/crossreview/cli_report.py`・`plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py`
-- **変更内容:** 詳細設計書の「起票」の節のとおり。`RedmineFiling` を新設し、`primary_of` が `redmine` を受ける。テストのファイルは引き写し元の表に無いが、起票の既存のテストの隣で 2 回目の実行で増えないことを縛るために足す
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/crossreview/leftover.py`
+  - `plugins/ndf/src/ndf/domains/crossreview/cli.py`
+  - `plugins/ndf/src/ndf/domains/crossreview/cli_report.py`
+  - `plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py`
+- **変更内容:** 詳細設計書の「起票」の節のとおり。`RedmineFiling` を新設し、`primary_of` が `redmine` を受ける。テストのファイルは転記元の表に無いが、起票の既存のテストの隣で 2 回目の実行で増えないことを縛るために足す
 - **満たす受け入れ条件:** 5418:7・5418:8
 - **進め方:** 失敗するテスト（重複が無ければ 1 件・あれば由来の注記・2 回目で増えない・失敗の理由が記録に残る）→ 実装 → 整理
 
 ### Task 12: 棚卸しを Redmine にする
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/backlog/issues_redmine.py`・`plugins/ndf/src/ndf/domains/backlog/cli.py`・`plugins/ndf/src/ndf/domains/backlog/actions.py`・`plugins/ndf/src/ndf/domains/backlog/reparent.py`・`plugins/ndf/src/ndf/domains/backlog/settle.py`・`plugins/ndf/src/ndf/domains/backlog/tables.py`・`plugins/ndf/tests/domains/backlog/test_issues_redmine.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/backlog/issues_redmine.py`
+  - `plugins/ndf/src/ndf/domains/backlog/cli.py`
+  - `plugins/ndf/src/ndf/domains/backlog/actions.py`
+  - `plugins/ndf/src/ndf/domains/backlog/reparent.py`
+  - `plugins/ndf/src/ndf/domains/backlog/settle.py`
+  - `plugins/ndf/src/ndf/domains/backlog/tables.py`
+  - `plugins/ndf/tests/domains/backlog/test_issues_redmine.py`
 - **変更内容:** 詳細設計書の「棚卸し」の節のとおり。開いているチケットを全ページ読み、本文の訂正は訂正の案の注記にし、対応先の無い操作の理由を報告に出す
 - **満たす受け入れ条件:** 5418:10
 - **進め方:** 失敗するテスト（1 回の応答の上限を超える件数を全件読む・本文を送らない・行わなかった操作が報告に出る）→ 実装 → 整理
 
 ### Task 13: 作業の全体のブランチを設定の接頭辞で作り、`sprint/` と同じに扱う
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/worktree/create.py`・`plugins/ndf/src/ndf/domains/worktree/cli.py`・`plugins/ndf/contracts/schemas/io/worktree.args.schema.json`・`plugins/ndf/src/ndf/progress/model.py`・`plugins/ndf/src/ndf/progress/units_guard.py`・`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`・`plugins/ndf/src/ndf/domains/worktree/cleanup.py`・`plugins/ndf/src/ndf/domains/release/process_pulls.py`・`plugins/ndf/tests/domains/worktree/test_worktree_cli.py`
-- **変更内容:** 詳細設計書の「ブランチの判定と作業場所の用意」の節のとおり。`worktree create --ticket --summary` を足し、`startswith(sprint)` の箇所を `is_work_branch` に置き換える。テストのファイルは引き写し元の表に無いが、作業場所の用意の既存のテストの隣で名前の形を縛るために足す
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/worktree/create.py`
+  - `plugins/ndf/src/ndf/domains/worktree/cli.py`
+  - `plugins/ndf/contracts/schemas/io/worktree.args.schema.json`
+  - `plugins/ndf/src/ndf/progress/model.py`
+  - `plugins/ndf/src/ndf/progress/units_guard.py`
+  - `plugins/ndf/src/ndf/domains/worktree/merged_decide.py`
+  - `plugins/ndf/src/ndf/domains/worktree/cleanup.py`
+  - `plugins/ndf/src/ndf/domains/release/process_pulls.py`
+  - `plugins/ndf/tests/domains/worktree/test_worktree_cli.py`
+- **変更内容:** 詳細設計書の「ブランチの判定と作業場所の用意」の節のとおり。`worktree create --ticket --summary` を足し、`startswith(sprint)` の箇所を `is_work_branch` に置き換える。テストのファイルは転記元の表に無いが、作業場所の用意の既存のテストの隣で名前の形を縛るために足す
 - **満たす受け入れ条件:** 5418:19・5418:20
 - **進め方:** 失敗するテスト（`<branch_prefix><番号>-<要約>` になる・旧接頭辞の PR も工程の PR と判定される）→ 実装 → 整理
 
 ### Task 14: GitHub に書く参照を `redmine#<番号>` にする
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/issue_docs.py`・`plugins/ndf/src/ndf/core/requirements_decide.py`・`plugins/ndf/src/ndf/core/run_trailer_decide.py`・`plugins/ndf/src/ndf/core/worker.py`・`plugins/ndf/tests/core/test_issue_docs.py`
-- **変更内容:** 詳細設計書の「GitHub に書く参照」の節のとおり。`ticket_ref_hits`・`publish_check` を新設し、`#<番号>` だけの参照と closing keywords の形を止める。テストのファイルは引き写し元の表に無いが、参照の読み書きの既存のテストの隣で縛るために足す
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/core/issue_docs.py`
+  - `plugins/ndf/src/ndf/core/requirements_decide.py`
+  - `plugins/ndf/src/ndf/core/run_trailer_decide.py`
+  - `plugins/ndf/src/ndf/core/worker.py`
+  - `plugins/ndf/tests/core/test_issue_docs.py`
+- **変更内容:** 詳細設計書の「GitHub に書く参照」の節のとおり。`ticket_ref_hits`・`publish_check` を新設し、`#<番号>` だけの参照と closing keywords の形を止める。テストのファイルは転記元の表に無いが、参照の読み書きの既存のテストの隣で縛るために足す
 - **満たす受け入れ条件:** 5418:21
 - **進め方:** 失敗するテスト（題だけに `#<番号>` がある PR の作成と更新も止まる）→ 実装 → 整理
 
 ### Task 15: 手順書・共通原則・用語を書く
 
-- **対象ファイル:** `plugins/ndf/skills/development-workflow/references/redmine.md`・`plugins/ndf/skills/development-workflow/SKILL.md`・`plugins/ndf/skills/out-of-scope/SKILL.md`・`plugins/ndf/skills/requirements-design/SKILL.md`・`plugins/ndf/skills/backlog-refinement/SKILL.md`・`plugins/ndf/skills/progress-tracking/SKILL.md`・`plugins/ndf/skills/retrospective/SKILL.md`・`plugins/ndf/skills/worktree/SKILL.md`・`plugins/ndf/contracts/data/ndf-common-principles.md`・`docs/glossary/glossary.json`・`docs/glossary.md`・`docs/glossary/ndf-workflow.md`
+- **対象ファイル:**
+  - `plugins/ndf/skills/development-workflow/references/redmine.md`
+  - `plugins/ndf/skills/development-workflow/SKILL.md`
+  - `plugins/ndf/skills/out-of-scope/SKILL.md`
+  - `plugins/ndf/skills/requirements-design/SKILL.md`
+  - `plugins/ndf/skills/backlog-refinement/SKILL.md`
+  - `plugins/ndf/skills/progress-tracking/SKILL.md`
+  - `plugins/ndf/skills/retrospective/SKILL.md`
+  - `plugins/ndf/skills/worktree/SKILL.md`
+  - `plugins/ndf/contracts/data/ndf-common-principles.md`
+  - `docs/glossary/glossary.json`
+  - `docs/glossary.md`
+  - `docs/glossary/ndf-workflow.md`
 - **変更内容:** `redmine` の手順の参照 1 本と各 Skill からの 1 行を書き、共通原則に C8 の承認の取り方の 1 文（決定 6）を足し、用語を足す。承認ゲートの定義は変えない
 - **満たす受け入れ条件:** 5418:18
 - **進め方:** 文書なのでテスト駆動にしない。書いたコマンドは打って結果を確かめ、承認ゲートの定義が 2 つのままであることを既存の検査で確かめる
@@ -151,7 +255,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 ### Task 16: 要求から棚卸しまでを通して確かめる
 
 - **対象ファイル:** `plugins/ndf/tests/domains/tickets/test_workflow.py`
-- **変更内容:** Redmine の応答を差し替え、要求・記録・完了・クローズ・起票・棚卸しを通して、GitHub の Issue の作成・読み取り・書き換えが 0 件であることと、チケット番号と同じ番号の GitHub の Issue と PR を読まないことを確かめる
+- **変更内容:** Redmine の応答を差し替え、要求・記録・完了・クローズ・起票・棚卸しを通す。GitHub の Issue の作成・読み取り・書き換えが 0 件であることを確かめる。チケット番号と同じ番号の GitHub の Issue と PR を読まないことも確かめる
 - **満たす受け入れ条件:** 5418:2・5418:23
 - **進め方:** 通しのテストを書き、落ちたらその箇所のタスクの側を直す
 
@@ -208,5 +312,11 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 ## 完了の定義
 
 - [ ] 受け入れ条件（5418:1〜5418:25）をすべて満たし、条件ごとに確かめ方と結果が対応している
-- [ ] 範囲のテスト（`uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf <変更した範囲のテスト> -q`）が単位ごとに通り、スプリントの終わりに全体のテストが通る（受け入れ条件 23）
+- [ ] 範囲のテストが単位ごとに通り、スプリントの終わりに全体のテストが通る（受け入れ条件 23）
+  - 範囲のテストのコマンドは次のとおりである
+
+    ```bash
+    uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf <変更した範囲のテスト> -q
+    ```
+
 - [ ] テストが実際の Redmine のサーバーに接続しない（受け入れ条件 25）

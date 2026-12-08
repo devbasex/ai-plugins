@@ -1,8 +1,10 @@
 # development-workflow: Redmine のチケットを、GitHub の Issue と同じ運用で読み書きできるの詳細設計（#5418）
 
-元の設計書: [issue-5418-design.md](./issue-5418-design.md)（決定の中身は [issue-5418-design-decisions.md](./issue-5418-design-decisions.md)、受け入れ条件は [issue-5418-requirements.md](./issue-5418-requirements.md)）
+- 元の設計書: [issue-5418-design.md](./issue-5418-design.md)
+- 決定の中身: [issue-5418-design-decisions.md](./issue-5418-design-decisions.md)
+- 受け入れ条件: [issue-5418-requirements.md](./issue-5418-requirements.md)
 
-この詳細設計は、設計書の構成要素をファイルと関数の粒度へ下ろす。新設する関数は 2 つ以上あり、既存の関数のシグネチャも変える（`request_json` の任意の指定・`worktree create`・`answerable_request` の受ける値）ので、設計書に畳まずに別ファイルにした。以下の「新設」「変更」は、この設計で作る関数・変える関数を指す。
+この詳細設計は、設計書の構成要素をファイルと関数の粒度へ下ろす。新設する関数は 2 つ以上あり、既存の関数のシグネチャも変える（`request_json` の任意の指定・`worktree create`・`answerable_request` の受ける値）。そのため、設計書に畳まずに別ファイルにした。以下の「新設」「変更」は、この設計で作る関数・変える関数を指す。
 
 ## モジュールマップ
 
@@ -35,9 +37,21 @@ ndf/
                                         units_criteria.py・units_guard.py・model.py・plan/（__init__.py・cli.py・idle.py・report.py）
 ```
 
-依存の向き: `cli.py`・`progress/`・`domains/<工程>/` → `domains/tickets/` → `core/tracker.py`・`core/issue_body.py` → `adapters/redmine.py` → `adapters/http.py`。`domains/crossreview/` と `domains/backlog/` は `core/tracker.py` と `domains/tickets/outbox.py`（積む操作）だけを読み、`adapters/redmine.py` を直接読まない（設計書の「構成要素」の図）。`domains/tickets/` から `progress/plan/` へは、`tickets_pending` の回答を記録する 1 本の呼び出しだけがある。`progress/plan/` は `domains/tickets/` を読まないので循環しない。`core/tracker.py` は HTTP も状態ディレクトリも読まない。
+依存の向きは次の順である（各行が次の行へ依存する）。
 
-分け方の理由: 決定 2（管理先の部品にインターフェースを集め、Redmine の呼び出しは既存の HTTP の層に作る）・決定 3（書き込みは送信待ちに積み、1 つの処理だけが送る）。`domains/tickets/` を 4 つに分けたのは、ロックを取って行を足す処理（`outbox.py`）、署名と照合（`approval.py`）、HTTP を出す処理（`send.py`）を別のテストで縛るためである。HTTP を出す関数を `send.py` の中だけに置くと、不変条件 I1 を「`adapters/redmine.py` の書き込みの関数を呼ぶのは `send.py` だけ」という import の検査で確かめられる。設定の変更の観測の hook は、`launch_answer.py` が `AskUserQuestion` だけに掛かる hook なので、すべてのツールに掛かる別の hook（`tickets_config.py`）に分けた。
+1. `cli.py`・`progress/`・`domains/<工程>/`
+2. `domains/tickets/`
+3. `core/tracker.py`・`core/issue_body.py`
+4. `adapters/redmine.py`
+5. `adapters/http.py`
+
+`domains/crossreview/` と `domains/backlog/` は `core/tracker.py` と `domains/tickets/outbox.py`（積む操作）だけを読む。`adapters/redmine.py` は直接読まない（設計書の「構成要素」の図）。`domains/tickets/` から `progress/plan/` へは、`tickets_pending` の回答を記録する 1 本の呼び出しだけがある。`progress/plan/` は `domains/tickets/` を読まないので循環しない。`core/tracker.py` は HTTP も状態ディレクトリも読まない。
+
+分け方の理由: 決定 2（管理先の部品にインターフェースを集め、Redmine の呼び出しは既存の HTTP の層に作る）・決定 3（書き込みは送信待ちに積み、1 つの処理だけが送る）。
+
+`domains/tickets/` は 4 つに分けた。ロックを取って行を足す処理（`outbox.py`）、署名と照合（`approval.py`）、HTTP を出す処理（`send.py`）を別のテストで縛るためである。HTTP を出す関数は `send.py` の中だけに置く。そうすると、不変条件 I1 を「`adapters/redmine.py` の書き込みの関数を呼ぶのは `send.py` だけ」という import の検査で確かめられる。
+
+`launch_answer.py` は `AskUserQuestion` だけに掛かる hook である。そのため、設定の変更の観測の hook は、すべてのツールに掛かる別の hook（`tickets_config.py`）に分けた。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -71,7 +85,15 @@ ndf/
 | `domains/backlog/issues_redmine.py` | 新設 | 棚卸しの読み書きを Redmine の語で行う | `domains/tickets/` | モジュール | `open_issues`・`closed_since`・`versions`・`issue`・`set_version`・`create_issue`・`parent_of`・`set_parent`・`close_with_comment`・`correction_note`・`UNSUPPORTED`（新設） |
 | `domains/backlog/cli.py`・`actions.py`・`reparent.py`・`settle.py`・`tables.py` | 変更 | 読み書きのモジュールを管理先で差し替え、対応先の無い操作の理由を報告に出す | `issues_gh.py`・`issues_redmine.py` | モジュール | `issues_module`（新設）、ほかは名前だけ |
 
-設定と表（`contracts/` のスキーマ・`env.json`・`entrypoints.json`・`ndf-files.json`・`hooks/guards.json`・`limits/redmine.request.json`・`tickets.*.schema.json`）、手順書、テストのファイルは、関数を持たないので表に載せない。どれを足すかは設計書の「設計の結果」と「内部のデータと定数」（各節）にある。
+次のファイルは関数を持たないので、表に載せない。
+
+- 設定と表
+  - `contracts/` のスキーマ・`env.json`・`entrypoints.json`・`ndf-files.json`
+  - `hooks/guards.json`・`limits/redmine.request.json`・`tickets.*.schema.json`
+- 手順書
+- テストのファイル
+
+どれを足すかは設計書の「設計の結果」と「内部のデータと定数」（各節）にある。
 
 ## Issue の管理先（`core/tracker.py`）
 
@@ -95,7 +117,7 @@ ndf/
 | `is_work_branch` | `core/tracker.py` | 新設 | `(branch: str, main: Path, base: str) -> bool` | 作業の全体のブランチか（`sprint/`、今の接頭辞、履歴の接頭辞のどれかで `<接頭辞><数字>-` に当たるか）を返す |
 | `work_branch_name` | `core/tracker.py` | 新設 | `(cfg: RedmineConfig, number: int, summary: str) -> str` | `<branch_prefix><番号>-<要約>` を組み立て、要約の形を確かめる |
 
-`kind_of` の返り値を文字列のままにしたのは、`markdown` など今の値を `github` に丸めると、今の分岐（`leftover.primary_of`）と違う振る舞いになるためである（受け入れ条件 24）。工程の各コマンドは `kind_of(main) == "redmine"` だけで分け、ほかの値では今の経路を通す。
+`kind_of` の返り値は文字列のままにした。`markdown` など今の値を `github` に丸めると、今の分岐（`leftover.primary_of`）と違う振る舞いになるためである（受け入れ条件 24）。工程の各コマンドは `kind_of(main) == "redmine"` だけで分け、ほかの値では今の経路を通す。
 
 - `prefix_history`
   - 事後条件: 同じプロセスで同じ `(main, base)` を 2 回呼んでも `git log` は 1 回だけ打つ（`functools.lru_cache`）
@@ -135,7 +157,7 @@ ndf/
 | NDF の接頭辞 | 表の値 | `contracts/workflow/progress.json` の `branch_prefixes`（今の唯一の保存先を読む） | — |
 | 要約の形 | 定数 | `core/tracker.py` の `SUMMARY_FORM` | `[a-z0-9]+(-[a-z0-9]+)*` |
 
-`Ticket` を `core/` に置くのは、`core/issue_body.py` と `domains/` の両方が読む型だからである。今の `adapters/` は `core/` を import しないので、`adapters/redmine.py` の `to_ticket` は `Ticket` でなく NDF の語のキーを持つ `dict` を返し、`Ticket` を組み立てるのは `domains/tickets/outbox.py` の `read_copy` にする（下の「Redmine のアダプター」の分け方の理由）。
+`Ticket` を `core/` に置くのは、`core/issue_body.py` と `domains/` の両方が読む型だからである。今の `adapters/` は `core/` を import しない。そのため、`adapters/redmine.py` の `to_ticket` は `Ticket` でなく NDF の語のキーを持つ `dict` を返す。`Ticket` を組み立てるのは `domains/tickets/outbox.py` の `read_copy` にする（下の「Redmine のアダプター」の分け方の理由）。
 
 ### 既存の部品の再利用
 
@@ -290,7 +312,7 @@ ndf/
 | `confirm_terminal` | `domains/tickets/approval.py` | 新設 | `(text: str) -> Optional[str]` | 標準入力と標準エラーが tty のときだけ全文を示し、承認者の名前とハッシュの先頭 8 文字を打たせる |
 | `in_scope` | `domains/tickets/approval.py` | 新設 | `(op: str, content: Mapping[str, Any], ticket_project: Optional[int], cfg_project: Optional[int]) -> bool` | 設定で許可で質問なしに送れる書き込みかを返す |
 
-`connect_request` が設定を `main` から自分で読むのは、呼び出し側が先に読んだ写しを渡すと、読んだ時点と承認の行を書く時点の間に設定が変わりうるためである（設計書の手順 1）。`confirm_terminal` は `domains/settings/launch_config_cli.py` の `_confirm_terminal` と同じ確かめ方だが、起動の設定の `Target` を受ける形なので共通化せず、tty の判定だけを共有する（下の「既存の部品の再利用」）。
+`connect_request` が設定を `main` から自分で読むのは、呼び出し側が先に読んだ写しを渡すと、読んだ時点と承認の行を書く時点の間に設定が変わりうるためである（設計書の手順 1）。`confirm_terminal` は `domains/settings/launch_config_cli.py` の `_confirm_terminal` と同じ確かめ方である。ただし、起動の設定の `Target` を受ける形なので共通化せず、tty の判定だけを共有する（下の「既存の部品の再利用」）。
 
 - `revoke`・`observe`
   - 事後条件: `approvals.jsonl` の最後の行が取り消しの行で、`copies/` が空
@@ -314,7 +336,13 @@ ndf/
 | `resolve_unknown` | `domains/tickets/send.py` | 新設 | `(ctx: TicketsContext, row: Row) -> str` | 「送信中」のまま残った 1 件と結果の分からない 1 件を、`on_send` の記録・読み直し・`ndf-id` の探索で分ける |
 | `settle_plan_requests` | `domains/tickets/send.py` | 新設 | `(store: Store) -> None` | 結果を書き戻す先を持つ行をリクエストごとにまとめ、決まったものに回答を 1 回だけ記録する |
 
-`prepare` が `subject`・`description` を作れない形（操作ごとの項目の許可の表から組み立て、表に無い名前で `ValueError`）にするのは、不変条件 I6 をコードの形で守るためである。記録の注記と注記は `notes` だけ、状態は `status_id` と `--field` の項目だけ、起票は `project_id`・`subject`・`description`・`parent_issue_id` と `--field` の項目だけを持つ。起票の `subject`・`description` は新しいチケットの値で、既存のチケットの題と本文を送ることにはならない。
+`prepare` は、操作ごとの項目の許可の表から組み立て、表に無い名前で `ValueError` にする。こうして `subject`・`description` を作れない形にするのは、不変条件 I6 をコードの形で守るためである。操作ごとに持つ項目は次のとおりである。
+
+- 記録の注記と注記: `notes` だけ
+- 状態: `status_id` と `--field` の項目だけ
+- 起票: `project_id`・`subject`・`description`・`parent_issue_id` と `--field` の項目だけ
+
+起票の `subject`・`description` は新しいチケットの値で、既存のチケットの題と本文を送ることにはならない。
 
 - `sync`
   - 事前条件: `held_key()` がある。無ければ呼び出し側（`cli._sync`）が止まる
@@ -473,7 +501,7 @@ ndf/
 
 満たす決定: 決定 9・10、受け入れ条件 4・5、不変条件 I6
 
-分け方の理由: 決定 9 のとおり、NDF はチケットの本文を書かず、記録は記録の注記で追記する。今の `BodyStore` の `read`・`write` を保ったまま Redmine の実装を足すと、進捗記録を書く呼び出し側（`progress/records.py` など）は管理先を判定せずに済む（決定 2）。記録の注記の形（目印・エスケープ）は、読む側（`RedmineBodies.read`・`resolve_unknown`）と書く側（`RedmineBodies.write`・注記を積む各コマンド）の両方が使うので、このモジュールの関数にまとめる。
+分け方の理由: 決定 9 のとおり、NDF はチケットの本文を書かず、記録は記録の注記で追記する。Redmine の実装は、今の `BodyStore` の `read`・`write` を保ったまま足す。そうすると、進捗記録を書く呼び出し側（`progress/records.py` など）は管理先を判定せずに済む（決定 2）。記録の注記の形（目印・エスケープ）は、このモジュールの関数にまとめる。読む側（`RedmineBodies.read`・`resolve_unknown`）と書く側（`RedmineBodies.write`・注記を積む各コマンド）の両方が使うためである。
 
 ### 関数の仕様
 
@@ -487,7 +515,7 @@ ndf/
 | `id_line` | `core/issue_body.py` | 新設 | `(ident: str) -> str` | 起票と注記の末尾に書く `ndf-id` の行を返す |
 | `body_store` | `core/issue_body.py` | 新設 | `(main: Path, queue_of: Callable[[Path], RecordQueue]) -> BodyStore` | `kind_of` が `redmine` なら `RedmineBodies(queue_of(main))`、そのほかは `GitHubBodies` を返す |
 
-今の `core/` は `domains/` を import しないので、`RedmineBodies` は送信待ちを直接読まず、`core/issue_body.py` に置く Protocol `RecordQueue`（`current(number) -> Optional[str]` と `put(number, text) -> None` の 2 つ）を受ける。実装は `domains/tickets/outbox.py` の `record_queue(main)` で、`current_record` と `enqueue` を呼ぶ。呼び出し側（`progress/records.py` など）は `body_store(main, outbox.record_queue)` と呼ぶ。
+今の `core/` は `domains/` を import しない。そのため、`RedmineBodies` は送信待ちを直接読まず、`core/issue_body.py` に置く Protocol `RecordQueue` を受ける。`RecordQueue` は `current(number) -> Optional[str]` と `put(number, text) -> None` の 2 つを持つ。実装は `domains/tickets/outbox.py` の `record_queue(main)` で、`current_record` と `enqueue` を呼ぶ。呼び出し側（`progress/records.py` など）は `body_store(main, outbox.record_queue)` と呼ぶ。
 
 - `RedmineBodies.write`
   - 事後条件: 同じ内容を 2 回書いても送信待ちの行は 1 件
@@ -522,7 +550,7 @@ ndf/
 
 満たす決定: 決定 4・5、受け入れ条件 14・17
 
-分け方の理由: 決定 4 のとおり、承認として読むのは hook が記録した回答だけにする。tickets の回答を起動の承認と同じ hook（`launch-answer`）で記録するのは、`AskUserQuestion` の回答を読んで照らす手順が同じで、hook を 2 つにすると同じ回答を 2 回読むためである。記録の先は起動の承認と別のファイル（`answers/<識別子>.jsonl`）にし、起動の承認の行の形は変えない（設計書の「データ構造」）。設定の変更の観測は、すべてのツールに掛かる別の hook にする（モジュールマップの分け方の理由）。
+分け方の理由: 決定 4 のとおり、承認として読むのは hook が記録した回答だけにする。tickets の回答は、起動の承認と同じ hook（`launch-answer`）で記録する。`AskUserQuestion` の回答を読んで照らす手順が同じで、hook を 2 つにすると同じ回答を 2 回読むためである。記録の先は起動の承認と別のファイル（`answers/<識別子>.jsonl`）にし、起動の承認の行の形は変えない（設計書の「データ構造」）。設定の変更の観測は、すべてのツールに掛かる別の hook にする（モジュールマップの分け方の理由）。
 
 ### 関数の仕様
 
@@ -571,7 +599,7 @@ ndf/
 
 満たす決定: 決定 8、受け入れ条件 22、不変条件 I2
 
-分け方の理由: 決定 8 のとおり、`ndf` は起動の直後にキーを環境から取り出すので、子を起動する箇所ごとにキーを外す必要は無い。それでも `session_env.child_env` と `hub.spawn_env` に明示の除外と上書きを足すのは、利用者のシェルや tmux のグローバル環境から入るキーを止めるためである（設計書の「キーの有無と読み書き」）。
+分け方の理由: 決定 8 のとおり、`ndf` は起動の直後にキーを環境から取り出すので、子を起動する箇所ごとにキーを外す必要は無い。それでも `session_env.child_env` と `hub.spawn_env` には明示の除外と上書きを足す。利用者のシェルや tmux のグローバル環境から入るキーを止めるためである（設計書の「キーの有無と読み書き」）。
 
 ### 関数の仕様
 
@@ -625,7 +653,7 @@ ndf/
 | `requirements_refs` | `progress/issue_values.py` | 変更 | 変えない | `redmine` では `redmine#<番号>` で参照の行を作る |
 | `progress next`・`wait` の手の決定 | `progress/run.py` | 変更 | 名前だけ | ゲートの手を返す前に承認の要る送信待ちがあれば `ndf tickets sync` を次の手にする。キーがあれば `send_inner` を呼ぶ |
 
-`progress/command.py`・`records.py`・`invoke.py`・`units_criteria.py` は、`GitHubBodies()` を直に作る箇所を `body_store(main)` に、番号の引数の読み取りを `parse_ref` に置き換えるだけで、シグネチャ・責務・失敗の扱いを変えないので、モジュールマップに名前だけを置く。
+`progress/command.py`・`records.py`・`invoke.py`・`units_criteria.py` は、モジュールマップに名前だけを置く。`GitHubBodies()` を直に作る箇所を `body_store(main)` に、番号の引数の読み取りを `parse_ref` に置き換えるだけで、シグネチャ・責務・失敗の扱いを変えないためである。
 
 ### 異常系の処理
 
@@ -653,7 +681,14 @@ ndf/
 | --- | --- | --- | --- | --- |
 | `cleanup_tickets` | `domains/records/cleanup_stage.py` | 新設 | `(main: Path, numbers: Collection[int]) -> None` | 未反映の送信待ちが無いチケットのコピーと、取り下げ・見送りの内容を消す（`outbox.prune`） |
 
-ほかのファイル（`acceptance.py`・`acceptance_release.py`・`records/cli.py`・`close_release.py`・`acceptance_prune.py`・`acceptance_record.py`・`record_read.py`・`materials/cli.py`）は、読み取りを `body_store`・`read_copy` に、クローズとコメントを `enqueue` に置き換えるだけで、シグネチャと判定を変えない。まとめ用のチケットを閉じた後にだけ元を閉じる順序（受け入れ条件 9）は、`close_release.py` が元のチケットの状態の変更を、まとめ用の状態の変更が反映済みになるまで積まないことで守る。
+ほかのファイルは、読み取りを `body_store`・`read_copy` に、クローズとコメントを `enqueue` に置き換えるだけで、シグネチャと判定を変えない。対象は次のとおりである。
+
+- `acceptance.py`・`acceptance_release.py`
+- `records/cli.py`・`close_release.py`
+- `acceptance_prune.py`・`acceptance_record.py`・`record_read.py`
+- `materials/cli.py`
+
+まとめ用のチケットを閉じた後にだけ元を閉じる順序（受け入れ条件 9）は、`close_release.py` が元のチケットの状態の変更を、まとめ用の状態の変更が反映済みになるまで積まないことで守る。
 
 - `cleanup_tickets`
   - 副作用: ファイルの削除
@@ -682,7 +717,7 @@ ndf/
 
 満たす決定: 決定 10・12、受け入れ条件 7・8
 
-分け方の理由: 今の `leftover.Port` の起票の 4 つ（`search`・`recent`・`issues`・`create`）を Redmine で実装し、PR のコメントの 4 つ（`comments`・`comment`・`post`・`edit`）は GitHub のまま使う。そのため Redmine の実装は `Port` 全体を持たず、GitHub の実装を受け取って起票の 4 つだけを差し替えるクラスにする。
+分け方の理由: 今の `leftover.Port` の起票の 4 つ（`search`・`recent`・`issues`・`create`）は Redmine で実装する。PR のコメントの 4 つ（`comments`・`comment`・`post`・`edit`）は GitHub のまま使う。そのため Redmine の実装は `Port` 全体を持たず、GitHub の実装を受け取って起票の 4 つだけを差し替えるクラスにする。
 
 ### 関数の仕様
 
@@ -694,7 +729,7 @@ ndf/
 | `RedmineFiling.create` | `domains/crossreview/leftover.py` | 新設 | `(self, title: str, body: str, mark: str) -> str` | PR の番号と指摘の識別子を由来の鍵にして起票を積み、反映済みなら URL、送信待ちなら識別子を返す |
 | `primary_of` | `domains/crossreview/leftover.py` | 変更 | 変えない | `core/tracker.kind_of` を呼ぶ（中身を移す） |
 
-`RedmineFiling.create` が送信待ちのとき URL でなく識別子を返すのは、今の `_Filing.fail` に「Redmine への送信待ち」を理由として記録し、PR の起票の記録に残すためである（受け入れ条件 8 の「失敗の理由とともにレビューの記録に残る」）。
+`RedmineFiling.create` は、送信待ちのとき URL でなく識別子を返す。今の `_Filing.fail` に「Redmine への送信待ち」を理由として記録し、PR の起票の記録に残すためである（受け入れ条件 8 の「失敗の理由とともにレビューの記録に残る」）。
 
 - `RedmineFiling.create`
   - 副作用: 送信待ちへの追記。キーがあれば `send_inner`
@@ -791,7 +826,9 @@ ndf/
 | `ticket_ref_hits` | `core/worker.py` | 新設 | `(title: str, body: str, numbers: Collection[int]) -> tuple[str, ...]` | PR の題と本文の `#<番号>` だけの形と closing keywords を返す（題だけでも止める） |
 | `publish_check` | `core/worker.py` | 新設 | `(main: Path, parts: Mapping[str, str]) -> Optional[str]` | Redmine から得た部分（「チケットの要約」の節・ブランチ名・PR の題・URL）を承認した文面のハッシュと照らし、変わった部分を返す |
 
-`requirements_decide.py`・`run_trailer_decide.py`・`acceptance_record.py`・`record_read.py` は、参照の文字列を `github_ref` で作る・読むだけで、シグネチャを変えない。
+次のファイルは、参照の文字列を `github_ref` で作る・読むだけである。シグネチャは変えない。
+
+- `requirements_decide.py`・`run_trailer_decide.py`・`acceptance_record.py`・`record_read.py`
 
 - `publish_check`
   - 副作用: 承認の記録（承認した文面のハッシュ）の読み取り
@@ -832,7 +869,11 @@ ndf/
 | `classify_with_history` | `domains/release/process_pulls.py` | 変更 | 変えない | 各版の設定から `issues.primary` と `issues.redmine.branch_prefix` も読む |
 | `judge` | `domains/release/process_pulls.py` | 変更 | 変えない | 接頭辞を読めない版があり、ほかの版で決まらなければ `UNDECIDED` を返す |
 
-`progress/model.py`・`units_guard.py`・`merged_decide.py`・`cleanup.py` は、`startswith(branch_prefix("sprint"))` の箇所を `is_work_branch` に置き換えるだけである。`merged_decide.SPRINT_PREFIX` は定数のまま残すと別の判定が増えるので消す。
+次のモジュールは、`startswith(branch_prefix("sprint"))` の箇所を `is_work_branch` に置き換えるだけである。
+
+- `progress/model.py`・`units_guard.py`・`merged_decide.py`・`cleanup.py`
+
+`merged_decide.SPRINT_PREFIX` は定数のまま残すと別の判定が増えるので消す。
 
 ### 異常系の処理
 
@@ -869,7 +910,7 @@ ndf/
 
 満たす決定: 決定 3・7、受け入れ条件 15
 
-分け方の理由: 設計書の「キーを持たないプロセスが結果を待つとき」のとおり、レーンの工程ごとに種類 `tickets_pending` のリクエストを 1 つ開き、回答は NDF のコマンド（`settle_plan_requests`）が記録する。`answerable_request` を広げるのは、オーガナイザーの回答に今は `returned` しか許さないためである。
+分け方の理由: 設計書の「キーを持たないプロセスが結果を待つとき」のとおり、レーンの工程ごとに種類 `tickets_pending` のリクエストを 1 つ開く。回答は NDF のコマンド（`settle_plan_requests`）が記録する。`answerable_request` を広げるのは、オーガナイザーの回答に今は `returned` しか許さないためである。
 
 ### 関数の仕様
 
@@ -877,7 +918,7 @@ ndf/
 | --- | --- | --- | --- | --- |
 | `answerable_request` | `progress/plan/__init__.py` | 変更 | 変えない（受ける `answer` の値に `sent`・`not_sent` を足す） | 種類 `tickets_pending` のリクエストに限り `sent`・`not_sent` を許し、一覧の状態がその値に合うかを確かめる |
 
-`answerable_request` がリクエストの中身の一覧と送信待ちの状態を照らすには `domains/tickets` を読む必要があるが、`progress/plan` から `domains/tickets` を読むと循環する。そこで一覧の状態は `settle_plan_requests` が回答に添え、`answerable_request` は添えた 1 件ずつの結果が値に合うか（すべて `sent` なら `sent`、見送りか取り下げがあれば `not_sent`）だけを確かめる。
+`answerable_request` がリクエストの中身の一覧と送信待ちの状態を照らすには、`domains/tickets` を読む必要がある。しかし、`progress/plan` から `domains/tickets` を読むと循環する。そこで一覧の状態は `settle_plan_requests` が回答に添える。`answerable_request` は、添えた 1 件ずつの結果が値に合うか（すべて `sent` なら `sent`、見送りか取り下げがあれば `not_sent`）だけを確かめる。
 
 ### 異常系の処理
 
