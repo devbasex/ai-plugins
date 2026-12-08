@@ -1,25 +1,21 @@
 """要求仕様書の移送（`ndf.progress.requirements_stage`）が使う退避先の部品（`requirements_stage` から分けた）。
 
 退避先のディレクトリを開くこと、元の名前を外す途中（`.unlinking`）の片付け、退避ファイルを元の名前へ上書きせずに戻すこと、
-上書きしない名前の変更（Linux の `renameat2`、macOS の `renameatx_np`）とその試験を持つ。今の形の移送（`requirements_stage`）と、
+上書きしない名前の変更（呼び出しと errno の分け方は `ndf.contracts.noreplace` と共通）とその試験を持つ。今の形の移送（`requirements_stage`）と、
 移行の前のバージョンが残した退避先の引き継ぎ（`requirements_stage_legacy`）が同じ処理を使う（PR 5371 の r3-3）。
 """
 
 from __future__ import annotations
 
 import contextlib
-import ctypes
-import errno
-import functools
 import hashlib
 import os
-import sys
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import NoReturn, Optional, Protocol
 
-from ndf.contracts import worker_paths
+from ndf.contracts import noreplace, worker_paths
 
 UNLINKING = ".unlinking"  # 元の名前を外すときに一度移す名前の接尾辞（退避先と同じディレクトリ）
 
@@ -115,44 +111,19 @@ def detach_original(place: Names) -> None:
         _finish_stash(place)
 
 
-_RENAME_NOREPLACE = {"linux": ("renameat2", 1), "darwin": ("renameatx_np", 0x4)}  # RENAME_NOREPLACE・RENAME_EXCL
-_RENAME_UNSUPPORTED = (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP)
-
-
 class NoAtomicRename(Exception):
     """OS かファイルシステムが上書きしない名前の変更を持たない。呼ぶ側は何も変えずに止まる。"""
-
-
-@functools.cache
-def _rename_call() -> Optional[Callable[..., int]]:
-    """上書きしない名前の変更の libc の関数（Linux の `renameat2`、macOS の `renameatx_np`）。無ければ None。"""
-    known = _RENAME_NOREPLACE.get(sys.platform)
-    if known is None:
-        return None
-    try:
-        call = getattr(ctypes.CDLL(None, use_errno=True), known[0])
-    except (OSError, AttributeError):  # noqa: NDF401 ファイル: 古い libc は関数を持たないので、未対応として扱い移す前に止まる
-        return None
-    call.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    call.restype = ctypes.c_int
-    return call
 
 
 def rename_without_overwrite(src: worker_paths.WorkDir, name: str, dst: worker_paths.WorkDir, new_name: str) -> None:
     """`src/name` を `dst/new_name` へ、既にある名前を上書きせずに原子的に移す。`new_name` があれば `FileExistsError`。
 
-    OS かファイルシステムが持たなければ `NoAtomicRename`（何も変えない）。"""
-    call = _rename_call()
-    if call is None:
-        raise NoAtomicRename
-    if call(src.fd, os.fsencode(name), dst.fd, os.fsencode(new_name), _RENAME_NOREPLACE[sys.platform][1]) == 0:
-        return
-    code = ctypes.get_errno()
-    if code == errno.EEXIST:
-        raise FileExistsError(code, os.strerror(code), new_name)
-    if code in _RENAME_UNSUPPORTED:
-        raise NoAtomicRename
-    raise OSError(code, os.strerror(code), new_name)
+    OS かファイルシステムが持たなければ `NoAtomicRename`（何も変えない）。呼び出しと errno の分け方は
+    `noreplace.rename_noreplace` と共通で、ほかの errno の `OSError` には移し先の `new_name` を添える。"""
+    try:
+        noreplace.rename_noreplace(src, name, dst, new_name, named=new_name)
+    except noreplace.NoReplaceUnsupported:
+        raise NoAtomicRename from None
 
 
 PROBE = ".ndf-probe-"  # 上書きしない名前の変更を試す空のディレクトリの名前の頭（後ろに乱数。退避先の中だけに作る）

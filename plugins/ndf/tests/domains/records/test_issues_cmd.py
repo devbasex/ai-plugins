@@ -13,7 +13,7 @@ import pytest
 from ndf import cli
 from ndf.adapters.github import GitHubError
 from ndf.adapters.github_pulls import Unread
-from ndf.contracts import result
+from ndf.contracts import noreplace, result
 from ndf.domains.records import issues_cmd, issues_migrate, issues_migrate_moves, issues_migrate_plan
 
 
@@ -517,7 +517,7 @@ def test_rename_noreplace_does_not_fall_back_to_link_and_unlink(tmp_path: Path, 
     from ndf.contracts import worker_paths
 
     (tmp_path / "a").write_text("A", encoding="utf-8")
-    monkeypatch.setattr(issues_migrate_moves, "_renameat2", lambda *a: getattr(errno, code))
+    monkeypatch.setattr(noreplace, "renameat", lambda *a: getattr(errno, code))
     with worker_paths.open_resolved(tmp_path) as wd, pytest.raises(issues_migrate_moves.NoReplaceUnsupported):
         issues_migrate_moves.rename_noreplace(wd, "a", wd, "c")
     assert (tmp_path / "a").read_text(encoding="utf-8") == "A" and not (tmp_path / "c").exists()
@@ -529,7 +529,7 @@ def test_rename_noreplace_leaves_the_source_when_the_filesystems_differ(tmp_path
     from ndf.contracts import worker_paths
 
     (tmp_path / "a").write_text("A", encoding="utf-8")
-    monkeypatch.setattr(issues_migrate_moves, "_renameat2", lambda *a: errno.EXDEV)
+    monkeypatch.setattr(noreplace, "renameat", lambda *a: errno.EXDEV)
     with worker_paths.open_resolved(tmp_path) as wd, pytest.raises(OSError) as exc:
         issues_migrate_moves.rename_noreplace(wd, "a", wd, "c")
     assert exc.value.errno == errno.EXDEV and not isinstance(exc.value, issues_migrate_moves.NoReplaceUnsupported)
@@ -540,13 +540,13 @@ def _renameat2_fails_from(monkeypatch: pytest.MonkeyPatch, call: int, *, forever
     """`call` 回目の名前の変更で `EINVAL` を返し、その後は本物へ戻す（`forever` なら以後もずっと `EINVAL`）。呼ばれた回数を返す。"""
     import errno
 
-    real, calls = issues_migrate_moves._renameat2, [0]
+    real, calls = noreplace.renameat, [0]
 
     def fake(*args: Any) -> int:
         calls[0] += 1
         return errno.EINVAL if calls[0] == call or (forever and calls[0] > call) else real(*args)
 
-    monkeypatch.setattr(issues_migrate_moves, "_renameat2", fake)
+    monkeypatch.setattr(noreplace, "renameat", fake)
     return calls
 
 
@@ -555,7 +555,7 @@ def test_migrate_without_noreplace_changes_nothing_and_is_not_retried(tmp_path: 
 
     _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
     before, status = _git(wt, "rev-parse", "HEAD"), _git(wt, "status", "--porcelain")
-    monkeypatch.setattr(issues_migrate_moves, "_renameat2", lambda *a: errno.EINVAL)
+    monkeypatch.setattr(noreplace, "renameat", lambda *a: errno.EINVAL)
     got = _migrate(wt)
     assert {i["reason"] for i in got["items"] if i["category"] == "left"} == {"noreplace_unsupported"}
     assert (_git(wt, "rev-parse", "HEAD"), _git(wt, "status", "--porcelain")) == (before, status)
@@ -634,13 +634,13 @@ def test_migrate_rolls_back_when_the_target_is_on_another_filesystem(tmp_path: P
 
     _, wt = _worktree(tmp_path, monkeypatch, LEGACY)
     before, status = _git(wt, "rev-parse", "HEAD"), _git(wt, "status", "--porcelain")
-    real, calls = issues_migrate_moves._renameat2, [0]
+    real, calls = noreplace.renameat, [0]
 
     def cross_device_on_the_second_move(*args: Any) -> int:
         calls[0] += 1
         return errno.EXDEV if calls[0] == 5 else real(*args)
 
-    monkeypatch.setattr(issues_migrate_moves, "_renameat2", cross_device_on_the_second_move)
+    monkeypatch.setattr(noreplace, "renameat", cross_device_on_the_second_move)
     got = _migrate(wt)
     assert got["status"] == "ok" and set(_left(got).values()) == {"noreplace_unsupported"}
     assert _git(wt, "rev-parse", "HEAD") == before and _git(wt, "status", "--porcelain") == status

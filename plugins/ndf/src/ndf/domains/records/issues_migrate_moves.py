@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import dataclasses
 import errno
 import os
@@ -18,7 +17,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Optional
 
-from ndf.contracts import worker_paths
+from ndf.contracts import noreplace, worker_paths
 from ndf.core import issue_docs
 from ndf.domains.records.issues_decide import MigrateRecord, Move
 from ndf.domains.records.issues_migrate_record import STAGING_PREFIX, MigrateError, make_dir, save_migrate_record
@@ -26,16 +25,7 @@ from ndf.domains.records.issues_migrate_record import STAGING_PREFIX, MigrateErr
 NOREPLACE_UNSUPPORTED = "noreplace_unsupported"
 
 
-class NoReplaceUnsupported(OSError):
-    """OS かファイルシステムが、上書きしない名前の変更（`RENAME_NOREPLACE`）を使えない。元は動いていない。"""
-
-
-def _renameat2(src_fd: int, src: str, dst_fd: int, dst: str) -> int:
-    """`renameat2(RENAME_NOREPLACE)` を 1 回打ち、成功なら 0、失敗なら errno を返す。`renameat2` を持たない環境（macOS など）は `ENOSYS`。"""
-    fn = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
-    if fn is None:
-        return errno.ENOSYS
-    return 0 if fn(src_fd, os.fsencode(src), dst_fd, os.fsencode(dst), 0x1) == 0 else ctypes.get_errno()  # 0x1 は RENAME_NOREPLACE
+NoReplaceUnsupported = noreplace.NoReplaceUnsupported
 
 
 def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.WorkDir, new: str) -> None:
@@ -43,15 +33,9 @@ def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.Wor
 
     使えない環境でも `link` と `unlink` に切り替えない（`link` の後に元のパスへ保存し直された新しいファイルを `unlink` が消すため）。
     別のファイルシステムでも、コピーに切り替えずに `OSError`（`EXDEV`）で返す。どの失敗でも元は動いていない。
+    呼び出しと errno の分け方は `noreplace.rename_noreplace` と共通で、失敗には移す元の `name` を添える。
     """
-    code = _renameat2(src.fd, name, dst.fd, new)
-    if code == 0:
-        return
-    if code == errno.EEXIST:
-        raise FileExistsError(code, os.strerror(code), new)
-    if code in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
-        raise NoReplaceUnsupported(code, os.strerror(code), name)
-    raise OSError(code, os.strerror(code), name)
+    noreplace.rename_noreplace(src, name, dst, new, named=name)
 
 
 @contextlib.contextmanager

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ndf.contracts import worker_paths
+from ndf.contracts import noreplace, worker_paths
 from ndf.domains.records import issues_migrate_moves
 from ndf.domains.records.issues_decide import MigrateRecord
 
@@ -23,7 +23,7 @@ def test_remove_created_dir_removes_only_its_own_empty_directory_without_norepla
     (tmp_path / "filled/notes.md").write_text("user's work\n", encoding="utf-8")
     made = {name: _key(tmp_path / name) for name in ("mine", "filled")}
     # 上書きしない名前の変更をずっと使えない戻しでも片付けられる
-    monkeypatch.setattr(issues_migrate_moves, "_renameat2", lambda *args: errno.EINVAL)
+    monkeypatch.setattr(noreplace, "renameat", lambda *args: errno.EINVAL)
     with worker_paths.open_workdir(tmp_path) as issues:
         for name, key in {**made, "replaced": (0, 0)}.items():
             issues_migrate_moves.remove_created_dir(issues, name, key)

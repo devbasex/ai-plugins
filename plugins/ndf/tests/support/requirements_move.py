@@ -14,9 +14,9 @@ import subprocess
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
-from ndf.contracts import worker_paths
+from ndf.contracts import noreplace, worker_paths
 from ndf.core import issue_docs
-from ndf.progress import command, requirements_stage, requirements_stash, store
+from ndf.progress import command, requirements_stage, store
 from ndf.progress.gate import entry
 
 ISSUE = 3369
@@ -74,7 +74,7 @@ def no_atomic_rename(monkeypatch) -> None:
         ctypes.set_errno(errno.EINVAL)
         return -1
 
-    monkeypatch.setattr(requirements_stash, "_rename_call", lambda: call)
+    monkeypatch.setattr(noreplace, "_rename_call", lambda: call)
 
 
 # --- Git を起動せずに移送処理を直接呼ぶ（PR 5371 の r10-5） -------------------------------------------------

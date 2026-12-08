@@ -12,7 +12,8 @@ import git_sandbox
 import pytest
 from issues_sandbox import OTHER_BLOB, SPEC, Sandbox, sandbox, valid  # noqa: F401
 
-from ndf.domains.records import issues_ask, issues_cleanup, issues_cmd, issues_migrate_moves
+from ndf.contracts import noreplace
+from ndf.domains.records import issues_ask, issues_cleanup, issues_cmd
 
 
 def _run(box: Sandbox, list_id: str) -> dict[str, Any]:
@@ -180,7 +181,7 @@ def test_cleanup_keeps_the_original_when_it_cannot_rename_without_overwriting(
 ) -> None:
     rel = sandbox.memo()
     list_id = sandbox.approved(rel)
-    monkeypatch.setattr(issues_migrate_moves, "_renameat2", lambda *_a: code)
+    monkeypatch.setattr(noreplace, "renameat", lambda *_a: code)
     got = _run(sandbox, list_id)
     assert _rows(got) == [("skipped", rel, reason)] and (sandbox.root / rel).is_file()
 
