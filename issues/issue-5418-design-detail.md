@@ -759,9 +759,18 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | --- | --- | --- | --- | --- |
 | `primary_of` | `domains/crossreview/leftover.py` | 変更 | 今と同じ | `core.tracker` の `Tracker.declared` を返す。未設定・`unknown` は今と同じく `None` と注意 `UNDECLARED`、`markdown` は `"markdown"` のまま返し、`github` には読み替えない |
 | `_filing_target` | `domains/crossreview/cli_report.py` | 変更 | 今と同じ | `redmine` の見送りの理由を返す |
-| `_file_leftovers` | 同上 | 変更 | 今と同じ | 候補ごとの起票先・題・本文を記録と `warnings` に足す |
+| `_file_leftovers` | 同上 | 変更 | 今と同じ | 候補ごとの題・本文を記録と `warnings` に足し、プロジェクトを含む起票先の URL は結果の `outputs.ticket_writes` にだけ載せる |
 
 起票先は `issues.redmine.project` があれば `new_page`、無ければ「起票先のプロジェクトを決められなかった」と書いて URL を載せない。
+
+起票先の URL には Redmine のプロジェクトの ID か識別子が入る。プロジェクトの識別子は、設計書の「要求仕様書に載せるもの」で GitHub に載せないと決めた「チケットの参照以外の Redmine の識別子」に当たる。そのため、GitHub に出す所と手元に残す所で載せるものを分ける。
+
+| 載せる所 | 起票先 | 題・本文 |
+| --- | --- | --- |
+| 手元の結果（`ndf cross-review report` の結果 JSON の `outputs.ticket_writes`。GitHub へは投稿しない） | `new_page` の完全な URL | 載せる |
+| 起票の記録のコメントと `warnings`（どちらも PR のコメントに載る） | URL を載せず、「起票先の URL は手元の `ndf cross-review report` の結果（`outputs.ticket_writes`）にある」と書く | 載せる（レビューの指摘で、Redmine の内容を含まない） |
+
+`warnings` は報告のコメントへそのまま載るので、`warnings` にもプロジェクトを含む URL を入れない。
 
 ### 異常系の処理
 
@@ -773,7 +782,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_file_leftovers` | 文面が載り起票 0 件 | `project` なし | 候補 0 件は何も足さない |
+| `_file_leftovers` | 文面が載り起票 0 件。完全な URL は `outputs.ticket_writes` にだけある | `project` なし | 候補 0 件は何も足さない。記録のコメントと `warnings` にプロジェクトの識別子が現れない |
 | `primary_of`・`_filing_target` | 明記された `github` だけが起票を許可する | 未設定・`unknown` は `UNDECLARED` | `markdown` で起票しない（`kind` が `github` でも） |
 
 ## 公開の照合
