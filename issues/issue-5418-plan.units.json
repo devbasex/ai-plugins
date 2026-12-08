@@ -289,9 +289,10 @@
         "plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py",
         "plugins/ndf/src/ndf/domains/docrebuild/gate.py",
         "plugins/ndf/src/ndf/domains/release/assemble.py",
+        "plugins/ndf/src/ndf/adapters/git.py",
         "plugins/ndf/tests/domains/tickets/test_publish.py"
       ],
-      "lines": 680,
+      "lines": 760,
       "criteria": [
         "5418:21"
       ],

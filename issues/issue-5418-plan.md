@@ -31,7 +31,7 @@
 | `src/ndf/domains/backlog/issues_redmine.py`（新設）・`cli.py`・`actions.py`・`reparent.py`・`settle.py`・`tables.py` | 棚卸しの読み書きを Redmine の語で行い、対応先の無い操作の理由を報告に出す |
 | `src/ndf/progress/model.py`・`units_guard.py`・`domains/worktree/`（`create.py`・`cli.py`・`merged_decide.py`・`cleanup.py`）・`domains/release/process_pulls.py` | `sprint/` との直接の比較をやめて `is_work_branch` に聞く。`worktree create --ticket --summary` |
 | `src/ndf/core/issue_docs.py`・`requirements_decide.py`・`run_trailer_decide.py`・`worker.py` | `redmine#<番号>` を書いて読み、`#<番号>` だけの参照を止める |
-| `src/ndf/domains/hooks/guards/tickets_publish.py`（新設）・`domains/crossreview/push.py`・`domains/crossrefactor/local_gate.py`・`final_gate.py`・`domains/docrebuild/gate.py`・`domains/release/assemble.py` | push・PR の作成と更新・PR のコメントの前に、C5 の承認を公開先と内容の組で照らす |
+| `src/ndf/domains/hooks/guards/tickets_publish.py`（新設）・`domains/crossreview/push.py`・`domains/crossrefactor/local_gate.py`・`final_gate.py`・`domains/docrebuild/gate.py`・`domains/release/assemble.py`・`src/ndf/adapters/git.py` | push・PR の作成と更新・PR のコメントの前に、C5 の承認を公開先と内容の組で照らす。読み替えの設定を公開の操作ごとに 1 回だけ読む（`Git.rewrite_rules`） |
 | `contracts/` の設定・表・スキーマ（`project.schema.json` 2 つ・`env.json`・`entrypoints.json`・`ndf-files.json`・`hooks/guards.json`・`tickets.*.schema.json`・`progress.args`・`worktree.args`・`lanes.args`・`limits/redmine.request.json`・`data/ndf-common-principles.md`）・`docs/contracts/commands.md` | 詳細設計書の「設定と表・手順書」の表のとおり |
 | `skills/development-workflow/references/redmine.md`（新設）と各 Skill、`docs/glossary*`（リポジトリの根） | `redmine` の手順の参照 1 本と各 Skill からの 1 行、用語 |
 
@@ -242,15 +242,16 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py`
   - `plugins/ndf/src/ndf/domains/docrebuild/gate.py`
   - `plugins/ndf/src/ndf/domains/release/assemble.py`
+  - `plugins/ndf/src/ndf/adapters/git.py`
   - `plugins/ndf/tests/domains/tickets/test_publish.py`
 - **変更内容:** 詳細設計書の「GitHub に書く参照」の節のとおり。`ticket_ref_hits` を新設し、`#<番号>` だけの参照と closing keywords の形を止める。C5 の承認を、次の 3 つに分けて作る
-  - 承認の取り方: 止めた公開を `hold_publish` で公開の待ちとして保存し、`publish.py` の `publish_question`・`publish_request` と `ndf tickets publish --question|--request` で承認を取る。回答は `launch-answer` の hook が記録したものだけを読み、公開先の組と公開する内容のハッシュを `publish.jsonl` に署名つきで残す
-  - 照合: `publish_check`。公開先は、公開する処理が実際に使う宛先（push するリモートのすべての push URL と送り先の ref・`gh` の対象のリポジトリ）から求める。送り先の ref 名は差分が空でも照らす
-  - 止める呼び出し元: シェルツールの `git push`・`gh pr create`・`gh pr edit`・`gh pr comment` を止める hook `tickets-publish` と、NDF 自身が push する 5 つのファイルの push の直前
-  - 再開: キーを持たないプロセスが止めた公開は、キーを持つ会話の `ndf tickets publish --run` が署名を確かめて出す
+  - 承認の取り方: 止めた公開を `hold_publish` で公開の待ちとして保存し、`publish.py` の `publish_question`・`publish_request` と `ndf tickets publish --question|--request` で承認を取る。回答は `launch-answer` の hook が記録したものだけを読み、待ちのハッシュと承認のハッシュを `publish.jsonl` の承認の行に署名つきで残す。見送りは見送りの行として残す
+  - 照合: `publish_check`。公開先は、公開する処理が実際に使う宛先（push するリモートのすべての push URL と送り先の ref・`gh` の対象のリポジトリ）から求める。送り先の ref 名は差分が空でも照らす。読み替えの設定とリモートの名前は公開の操作ごとに 1 回だけ読む（`adapters/git.py` に `Git.rewrite_rules` を足す）
+  - 止める呼び出し元: シェルツールの `git push`・`gh pr create`・`gh pr edit`・`gh pr comment` を止める hook `tickets-publish`（`PreToolUse`。成功した後の待ちの削除は `PostToolUse`）と、NDF 自身が push する 5 つのファイルの push の直前
+  - 再開: キーを持たないプロセスが止めた公開は、キーを持つ会話の `ndf tickets publish --run` が署名を確かめて出す。`--run` は待ちごとのロックの中で進め、照らすハッシュは待ちの出どころで決める（詳細設計書の「`--run` が照らすハッシュ」の表）
   - テストのファイルのうち `test_issue_docs.py` は転記元の表に無いが、参照の読み書きの既存のテストの隣で縛るために足す
 - **満たす受け入れ条件:** 5418:21
-- **進め方:** 失敗するテスト（題だけに `#<番号>` がある PR の作成と更新も止まる・承認の前の push と PR のコメントが止まる・リポジトリ A 向けの承認でリポジトリ B への push が止まる・push URL を 2 つ持つリモートで 1 つ目だけの承認では止まる・差分の無い新しいブランチの名前の要約で止まる・回答の後に承認の行が足され、打ち直した push が通る・キーの無いプロセスの push は `--run` で出る・`--run` を公開中で止めて打ち直してもコメントが 1 件・認証情報を含む push URL と強制 push は待ちに保存せず `--run` もしない・見送りで待ちが消える）→ 実装 → 整理
+- **進め方:** 失敗するテスト（題だけに `#<番号>` がある PR の作成と更新も止まる・承認の前の push と PR のコメントが止まる・リポジトリ A 向けの承認でリポジトリ B への push が止まる・push URL を 2 つ持つリモートで 1 つ目だけの承認では止まる・差分の無い新しいブランチの名前の要約で止まる・回答の後に承認の行が足され、打ち直した push が通る・キーの無いプロセスの push は `--run` で出る・`--run` を公開中で止めて打ち直してもコメントが 1 件・同じ待ちの `--run` を 2 つ同時に打ってもコメントが 1 件・目印の見つからない新規のコメントは `--repost` が無ければ投稿しない・承認を待つ間に GitHub で編集された PR を上書きしない・`push.followTags` が真でもタグを送らない・認証情報を含む URL では待ちを作らない・強制 push では C5 の質問に要る待ちを `rewrite: true` 付きで作り、`--run` は断る・見送りで待ちが消え、同じ公開を古い承認で通さない・別のブランチの新規の PR の待ちで古い待ちが消えない・`PreToolUse` で通った push が失敗すると待ちが残る）→ 実装 → 整理
 
 ### Task 15: 手順書・共通原則・用語を書く
 
@@ -296,7 +297,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 | 起票 | Task 11 | 5418:7・5418:8 | 420 | 8 | 送る処理（起票を積んで send_inner で送り、重複の探索に read.search_all を使う）、GitHub への参照（PR のコメントへの書き戻しの前に publish_check を呼ぶ） | 13 |  |
 | 棚卸し | Task 12 | 5418:10 | 640 | 6 | 送る処理（一覧と対象バージョンを read.py で読み、書き込みを積んで send_inner で送る） | 9 |  |
 | ブランチ | Task 13 | 5418:19・5418:20 | 380 | 2 | 退行テストと管理先の判定（is_work_branch と work_branch_name を使う） | 3 |  |
-| GitHub への参照 | Task 14 | 5418:21 | 680 | 7 | tickets のコマンド（C5 の承認を ndf tickets publish のサブコマンドで取り、承認の質問と回答の照合の部品を使う） | 12 |  |
+| GitHub への参照 | Task 14 | 5418:21 | 760 | 7 | tickets のコマンド（C5 の承認を ndf tickets publish のサブコマンドで取り、承認の質問と回答の照合の部品を使う） | 12 |  |
 | 手順書 | Task 15 | 5418:18 | 450 | 8 | tickets のコマンド（手順書が ndf tickets のサブコマンドを書く）、ブランチ（手順書が worktree create --ticket --summary を書く）、GitHub への参照（手順書が ndf tickets publish と公開の前の確かめを書く） | 14 |  |
 | 通しの確かめ | Task 16 | 5418:2・5418:23 | 260 | 9 | API キーの保持（通しのテストがこの単位の振る舞いを通る）、工程の読み書き（通しのテストがこの単位の振る舞いを通る）、完了とクローズ（通しのテストがこの単位の振る舞いを通る）、起票（通しのテストがこの単位の振る舞いを通る）、棚卸し（通しのテストがこの単位の振る舞いを通る）、ブランチ（通しのテストがこの単位の振る舞いを通る）、GitHub への参照（通しのテストがこの単位の振る舞いを通る） | 15 |  |
 
