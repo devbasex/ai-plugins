@@ -549,7 +549,7 @@ def _both_forms(s: _Sync, both: Sequence[_Doc], local: str) -> str:
         f"{s.branch} の手元に、同じ文書の旧い形のパスと新しい形のパスが両方ある: {pairs}。同期はどちらの中身を残すかを決められないので止めた。"
         f"同期を続けられるのは、新しい形のパスの中身が、承認した本文（承認した HEAD {s.head}）か、手元の HEAD との共通の祖先 {base} の"
         "本文と同じときだけである。どちらを残すかを人に確かめ、次のどちらかの手順で直す。"
-        + _both_forms_shelter(shlex.join(paths))
+        + _both_forms_shelter(s.branch, shlex.join(paths))
         + f"(1) 承認した本文を残す: {back} で両方のパスを共通の祖先の状態へ戻す。承認した本文は、もう一度実行した同期が新しい形のパスへ反映する。"
         "(2) 別の本文（手元の旧い形の編集など）を残す: 残す中身を新しい形のパスに置き、"
         f"`git rm -q -- {olds}` で旧い形のパスを消す。その本文を設計の PR に入れて設計の承認を取り直す。"
@@ -560,14 +560,17 @@ def _both_forms(s: _Sync, both: Sequence[_Doc], local: str) -> str:
     )
 
 
-def _both_forms_shelter(pathspec: str) -> str:
+def _both_forms_shelter(branch: str, pathspec: str) -> str:
     """`_both_forms` の、始める前に対象のパスの未コミットの変更を保全する手順。
 
     `git diff HEAD` は worktree と HEAD の差分しか残さず、ステージした内容を失いうるので、インデックスと worktree の内容を別々に
-    残す `git stash push` を使わせ、残ったことを `git status` で確かめさせる。"""
+    残す `git stash push` を使わせ、残ったことを `git status` で確かめさせる。その前に、作業場所が同期が確かめたスプリントブランチに
+    居ることを確かめさせる（案内の後に切り替えたブランチで手順を進めない）。"""
     stash = f"git stash push -m '同期の復旧の前の保全' -- {pathspec}"
     return (
-        f"どちらの手順でも、始める直前に `git status --porcelain -- {pathspec}` を打つ。何か出たら（この案内の後に保存した編集か"
+        f"どちらの手順でも、始める直前に `git symbolic-ref HEAD` を打ち、`refs/heads/{branch}`（同期が確かめたスプリントブランチ）が"
+        "出ることを確かめる。違えば、この案内の後に別のブランチへ切り替わっているので、ここで止める。"
+        f"次に `git status --porcelain -- {pathspec}` を打つ。何か出たら（この案内の後に保存した編集か"
         f"ステージした内容がある）、`{stash}` でインデックスと worktree の内容を別々に保全する。もう一度 "
         f"`git status --porcelain -- {pathspec}` を打ち、何も出ないことを確かめてから続ける（出たら保全できていないので先へ進まない）。"
         "保全した内容は、`git stash list` で同じ名前の項目を探し、`git stash apply --index <その項目>` で戻せる。"
@@ -580,33 +583,48 @@ def _both_forms_shelter(pathspec: str) -> str:
 def _both_forms_push(s: _Sync) -> str:
     """`_both_forms` の、作ったコミットを送り先へ送る手順。
 
-    送り先・送信元の SHA とブランチの参照を fetch の直後に 1 回で読ませ、祖先の判定・送るコミットの列挙・rebase・push にその同じ組を
-    使わせる（確かめた後に増えたコミットや、切り替えたブランチを扱わない）。rebase は書き留めた送信元の SHA の上で detached HEAD に
-    して行い、ほかのブランチを動かさない（`--no-update-refs`）。ブランチは、書き留めた SHA のままのときだけ `git update-ref` で
-    進める。push は通常の同期と同じく、タグもサブモジュールも送らない。作ったコミットのほかにも送る・書き換えるコミットがあれば、
-    人の承認を得てから進めさせる。"""
+    送り先・送信元の SHA とブランチの参照を fetch の直後に 1 回で読ませ、ブランチの参照が同期が確かめたスプリントブランチ
+    （`refs/heads/<sprint_branch>`。`destination_errors` が作業場所の今のブランチと照らした値）のときだけ進ませる。祖先の判定・
+    送るコミットの列挙・載せ直し・push には、その同じ組を使わせる（確かめた後に増えたコミットや、切り替えたブランチを扱わない）。
+    push は通常の同期と同じく、タグもサブモジュールも送らない。作ったコミットのほかにも送るコミットがあれば、人の承認を得てから
+    送らせる。送り先が先に進んでいれば、載せ直す手順（`_both_forms_rebase`）へ進ませる。"""
     url, ref = shlex.quote(mask_urls(s.url)), shlex.quote(f"refs/heads/{s.branch}")
     return (
         f"送り先は、同期が確かめた {mask_urls(s.url)} の {s.branch} である。送る前に `git fetch {url} {ref}` を打つ。"
         "fetch が失敗したら FETCH_HEAD は前の取得の値なので使わず、理由を解いて fetch からもう一度実行する。成功したら "
         "`git rev-parse FETCH_HEAD HEAD --symbolic-full-name HEAD` を 1 回だけ打ち、1 行目を送り先の SHA、2 行目を送信元の SHA、"
-        "3 行目をブランチの参照として書き留める。3 行目が `refs/heads/` で始まらなければ（ブランチに居ない）、ここで止める。"
-        "以降の確かめ・rebase・push には、書き留めたこの組だけを使う。後で HEAD を読み直すと、確かめた後に同じ作業場所で増えたコミットや、"
+        f"3 行目をブランチの参照として書き留める。3 行目が `refs/heads/{s.branch}`（同期が確かめたスプリントブランチ）でなければ、"
+        "別のブランチに切り替わっているので、ここで止める。"
+        "以降の確かめ・載せ直し・push には、書き留めたこの組だけを使う。後で HEAD を読み直すと、確かめた後に同じ作業場所で増えたコミットや、"
         "切り替えた先のブランチまで扱ってしまうからである。"
         "`git log --oneline <送り先の SHA>..<送信元の SHA>` を打ち、送り先にまだ無い手元のコミットを列挙する。"
         "次に `git merge-base --is-ancestor <送り先の SHA> <送信元の SHA>` を打つ。"
         "終了コードが 0 なら、push は列挙したコミットをすべて送る。作ったコミットだけが出たときに、タグもサブモジュールも送らない "
         f"`git push --no-follow-tags --recurse-submodules=no {url} <送信元の SHA>:{ref}` で送り、同期をもう一度実行する。"
-        "ほかのコミットも出たら、それらも送ってよいかを人に確かめ、承認を得てから送る。"
+        "ほかのコミットも出たら、それらも送ってよいかを人に確かめ、承認を得てから送る。" + _both_forms_rebase(s)
+    )
+
+
+def _both_forms_rebase(s: _Sync) -> str:
+    """`_both_forms_push` の、送り先が先に進んでいたときに手元のコミットを送り先の HEAD の上へ載せ直す手順。
+
+    載せ直しは履歴の書き換え（共通原則 C4）なので、作ったコミットだけのときも、書き換えるコミットの一覧を人に示して承認を得てから
+    進ませる。rebase は書き留めた送信元の SHA の上で detached HEAD にして行い、ブランチもほかの参照も動かさない（`--no-update-refs`）。
+    rebase が終わった直後に載せ直した先の SHA を書き留めさせ、その SHA で、ブランチが書き留めた送信元の SHA のままのときだけ
+    `git update-ref` で進めさせる（更新の値に `HEAD` を使うと、rebase の後に切り替えたブランチやコミットへ付け替えうる）。"""
+    branch_ref = f"refs/heads/{s.branch}"
+    return (
         "終了コードが 0 でなければ、送り先が先に進んでいる（送り先にだけあるコミットがある）。列挙したコミットを送り先の HEAD の上へ"
-        "載せ直す。作ったコミットのほかも出たら、載せ直しはそれらの履歴も書き換えるので、一覧を人に示し、書き換えてよいかの承認を得てから"
-        "進める。承認が得られなければ載せ直さずに止める。載せ直すときは、まず "
-        "`git rebase --no-update-refs <送り先の SHA> <送信元の SHA>` を打つ。書き留めた送信元の SHA を detached HEAD で載せ直すので、"
-        "ブランチもほかの参照も動かない（マージのコミットは作らない。衝突したら解いて `git rebase --continue` を打つ）。終わったら "
-        "`git update-ref <ブランチの参照> HEAD <送信元の SHA>` でブランチを載せ直した先へ進め、`git switch <ブランチの名前>` で戻る"
-        "（ブランチの名前は、参照から `refs/heads/` を除いたもの）。"
+        "載せ直す必要がある。載せ直しは、列挙したコミットをすべて作り直して元の履歴から外す、履歴の書き換えである。作ったコミットだけが"
+        "出たときも、列挙した一覧を人に示し、書き換えてよいかの承認を得てから進める。承認が得られなければ載せ直さずに止める。"
+        "承認を得たら、まず `git rebase --no-update-refs <送り先の SHA> <送信元の SHA>` を打つ。書き留めた送信元の SHA を detached HEAD で"
+        "載せ直すので、ブランチもほかの参照も動かない（マージのコミットは作らない。衝突したら解いて `git rebase --continue` を打つ）。"
+        "rebase が終わったら、すぐに `git rev-parse HEAD` を打ち、載せ直した先の SHA として書き留める。"
+        "`git log --oneline <送り先の SHA>..<載せ直した先の SHA>` を打ち、承認を得た一覧と同じコミットだけが出ることを確かめる。"
+        "違えば止める。同じなら "
+        f"`git update-ref {branch_ref} <載せ直した先の SHA> <送信元の SHA>` でブランチを進め、`git switch {shlex.quote(s.branch)}` で戻る。"
         "`git update-ref` は、ブランチが書き留めた送信元の SHA のままのときだけ進める。失敗したら、一覧を確かめた後にブランチが進んで"
-        "いるので、`git switch <ブランチの名前>` で戻り、fetch からもう一度実行する。進めたら fetch からもう一度実行する。"
+        f"いるので、`git switch {shlex.quote(s.branch)}` で戻り、fetch からもう一度実行する。進めたら fetch からもう一度実行する。"
     )
 
 
