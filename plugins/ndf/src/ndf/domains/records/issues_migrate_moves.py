@@ -19,6 +19,7 @@ from typing import Optional
 
 from ndf.contracts import noreplace, worker_paths
 from ndf.core import issue_docs
+from ndf.domains.records import issues_files
 from ndf.domains.records.issues_decide import MigrateRecord, Move
 from ndf.domains.records.issues_migrate_record import STAGING_PREFIX, MigrateError, make_dir, save_migrate_record
 from ndf.progress import requirements_stash
@@ -277,8 +278,4 @@ def remove_created_dir(issues: worker_paths.WorkDir, name: str, made: Optional[t
     ディレクトリは中身ごと残り、移されもしない。上書きしない名前の変更を使えなくなった戻しでも、作った空のディレクトリを片付けられる。"""
     if made is None or file_key(stat_entry(issues, name)) != made:
         return
-    try:
-        os.rmdir(name, dir_fd=issues.fd)
-    except OSError as exc:
-        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT, errno.ENOTDIR):
-            raise
+    issues_files.remove_empty_dir(issues.fd, name, keep=(errno.ENOENT, errno.ENOTDIR))

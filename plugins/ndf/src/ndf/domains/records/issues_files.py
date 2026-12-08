@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 from pathlib import Path, PurePosixPath
@@ -32,6 +33,23 @@ def file_bytes(root: Path, rel: str) -> Optional[bytes]:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             return None
         return f.read()
+
+
+NOT_EMPTY = (errno.ENOTEMPTY, errno.EEXIST)  # `rmdir` が空でないディレクトリに返す errno（OS で違う）
+
+
+def remove_empty_dir(dir_fd: int, name: str, keep: tuple[int, ...] = ()) -> bool:
+    """開いたディレクトリ `dir_fd` の直下の `name` を `rmdir` で消し、消したら真。
+
+    空でなければ（`NOT_EMPTY`）か、呼び出し側が許す errno（`keep`。無い `ENOENT`・ディレクトリでない `ENOTDIR` など）なら
+    残して偽。ほかの失敗は `OSError` のまま上げる。`rmdir` は空のディレクトリしか消さず、リンクもたどらない。"""
+    try:
+        os.rmdir(name, dir_fd=dir_fd)
+    except OSError as exc:
+        if exc.errno not in NOT_EMPTY + keep:
+            raise
+        return False
+    return True
 
 
 def relative_inside(rel: str) -> bool:
