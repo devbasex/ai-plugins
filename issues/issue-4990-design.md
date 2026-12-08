@@ -180,6 +180,7 @@ graph LR
 | `provisional` | 上の 4 つのキーと同じ形の値の組 | `pending` のときだけ載せる、この実行の未確定の判定。確定した値として扱わない | 新設 |
 | `later_confirmed` | 上の 4 つのキーのうち該当するものと、その値の組。値の型は上の同じキーと同じで、`approval_revoked`・`stale_base` は JSON の真偽値 `true`、`base_drift`・`config_drift` は文字列 `"drift"` | 通常のマージの経路だけで使う。返した値（最初に保存された記録の値）が `unknown` か違い無しなのに、同じ承認とマージのコミットの後から保存された記録が違いを確かめた項目。たとえば、最初の記録が `approval_revoked: unknown` で、後からマージした実行が取り消しを確かめて `true` を保存したとき、`approval_revoked: true` が載る。上の 4 つのキーの値は最初の記録のまま変えない | 新設 |
 | `stale_base` | `true` / `unknown` | `strict` で、マージの時点の本番ブランチの最新を head が含んでいなかった / 確かめられない | 新設 |
+| `check_unsaved` | `true` | 通常のマージの経路だけで使う。先の突き合わせの記録の値を返したが、この実行の突き合わせの記録を保存できなかった。この実行が確かめた違いは `later_confirmed` に載るが、打ち直しでは返らないことがある | 新設 |
 
 `merge-queue` の突き合わせが載せる `queue_check`・`entry_unbound` は、通常のマージでは載せない（キューの記録を持たないため）。
 
