@@ -292,7 +292,7 @@
   - `plugins/ndf/src/ndf/domains/release/{cli,land}.py`（`release-steps merge --expected-head`）、`.github/workflows/release-cd.yml`（入力 `expected_head`）
   - 利用先へ配る CD の workflow の雛形 `plugins/ndf/skills/release/assets/workflows/ndf-release.yml`（入力 `expected_head` を足し、`step=merge` で `release-steps merge --expected-head` に渡す）と、そのテスト `test_release_cd.py`
   - テスト `test_plan_release_handover.py`
-- **変更内容:** 詳細設計書の `_settle_seen`・`_after_dispatch`・`_stuck_reason`・`handover_digest`・`resume_handover`・`_cmd_request_close`・`_cmd_request_ask_handover`・`_fold_closed`・`_fold`・`handover_targets`・`handover_answer`・`_assembling_seen`・`release-steps merge`・CD の workflow・`acquire`・`release` の行のとおり。テストは、取得の直後に落として打ち直しても保留が残ること、承認前・組み立て中・開き直した PR にも保留が効くこと、否定の回答と取り込んだ閉じる事象では送らないこと、GitHub が断った後に送り直さないこと、HEAD が動いたら CD がマージしないこと、配る雛形から作った workflow が入力 `expected_head` をマージの工程に渡すことを確かめる。計画自体の再開（`ndf lanes start --resume`）は CD の再起動の承認に数えず、計画を再開しただけでは CD を起動しないことも確かめる
+- **変更内容:** 詳細設計書の `_settle_seen`・`_after_dispatch`・`_stuck_reason`・`handover_digest`・`resume_handover`・`_cmd_request_close`・`_cmd_request_ask_handover`・`_fold_closed`・`_fold`・`handover_targets`・`handover_answer`・`_assembling_seen`・`release-steps merge`・CD の workflow・`acquire`・`release` の行のとおり。テストは、取得の直後に落として打ち直しても保留が残ること、承認前・組み立て中・開き直した PR にも保留が効くこと、否定の回答と取り込んだ閉じる事象では送らないこと、GitHub が断った後に送り直さないこと、HEAD が動いたら CD がマージしないこと、配る雛形から作った workflow が入力 `expected_head` をマージの工程に渡すことを確かめる。計画自体の再開（`ndf lanes start --resume`）は CD の再起動の承認に数えず、計画を再開しただけでは CD を起動しないことも確かめる。引き継ぐ前から止まりの知らせが開いていた計画で `ask-handover` を使えること、同じ会話で 2 つの PR の質問を登録しても回答が取り違えられないこと、PR の番号の無い複数の世代の保留が別々に残ること、マージ済みで後処理が済んでいない PR が既存の判定で続くことも確かめる
 - **満たす受け入れ条件:** 5391:18
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
