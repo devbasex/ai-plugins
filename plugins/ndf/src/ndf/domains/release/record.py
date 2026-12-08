@@ -332,10 +332,12 @@ def _landed_by(hub: GitHub, number: int, production: str, production_sha: Option
     return landed if landed is not None and landed.number == number else None
 
 
-def landed_commit(hub: GitHub, number: int, production: str, production_sha: Optional[str]) -> tuple[Pull, str]:
+def landed_commit(
+    hub: GitHub, number: int, production: str, production_sha: Optional[str], pull: Optional[Pull] = None
+) -> tuple[Pull, str]:
     """確かめ 1。本番ブランチ `production` へ入った PR `number`（マージ済みか、`production_sha` が正規の squash）と、反映したコミット
-    （GitHub が返さなければ空）。head の名前は問わない。入っていなければ `NotReleased`。"""
-    pull = hub.pull(number)
+    （GitHub が返さなければ空）。head の名前は問わない。入っていなければ `NotReleased`。`pull` を渡すと PR を読み直さない。"""
+    pull = hub.pull(number) if pull is None else pull
     landed = pull if pull.merged else _landed_by(hub, number, production, production_sha)
     if landed is None or pull.base_ref != production:
         raise NotReleased(f"#{number} は {production} へマージした PR でない（{pull.base_ref}・merged={pull.merged}）")
@@ -348,6 +350,7 @@ def released(
     production: str,
     formats: names_decide.NameFormats = names_decide.NameFormats(None),
     production_sha: Optional[str] = None,
+    pull: Optional[Pull] = None,
 ) -> tuple[Pull, record_decide.Record, tuple[record_decide.Record, ...]]:
     """本番ブランチへマージしたリリースの PR と、そのバージョンのリリース記録と、単位ごとのリリース記録。そうでなければ `NotReleased`。
 
@@ -355,7 +358,7 @@ def released(
     `strict` の squash は PR を閉じる（マージ済みにならない）ので、本番へ入れたコミット `production_sha` が正規の squash
     （`landed_squash`）なら、マージしたものとして読む。単位ごとのリリース記録は、組み立てがリリースのコミットへ書いた単位ごとの
     行（単位が 2 つ以上のとき）から、その単位のバージョンとその単位の範囲の PR で組む（行が無ければ空）。"""
-    landed, _commit = landed_commit(hub, number, production, production_sha)
+    landed, _commit = landed_commit(hub, number, production, production_sha, pull)
     version = formats.branch_version(landed.head_ref)
     if version is None:
         raise NotReleased(f"#{number} の head {landed.head_ref} はリリースブランチ（{formats.branch}）でない")
@@ -377,7 +380,7 @@ def _squashed_commit(hub: GitHub, production: str, number: int) -> Optional[str]
 
 
 def release_holders(
-    hub: GitHub, number: int, production: str, formats: names_decide.NameFormats
+    hub: GitHub, number: int, production: str, formats: names_decide.NameFormats, pull: Optional[Pull] = None
 ) -> tuple[str, tuple[int, ...], tuple[int, ...]]:
     """本番ブランチへマージした版上げの PR `number` の（バージョン, 含めた PR, そのバージョンのリリース記録を持つ PR）。番号は小さい順。
 
@@ -385,14 +388,14 @@ def release_holders(
     同じ対象）。`records --landed` が読み、耐久ワークフローがまとめたリリースの結果を確かめる（#4304）。
 
     `strict` の squash は PR を閉じる（マージ済みにならない）ので、マージ済みと読めないときだけ、本番へ入れたコミットを
-    本番ブランチから探して読み直す。"""
+    本番ブランチから探して読み直す。`pull` は呼び手が読んだ PR `number`（渡すと読み直さない）。"""
     try:
-        _pull, made, by_unit = released(hub, number, production, formats)
+        _pull, made, by_unit = released(hub, number, production, formats, pull=pull)
     except NotReleased:
         sha = _squashed_commit(hub, production, number)
         if sha is None:
             raise
-        _pull, made, by_unit = released(hub, number, production, formats, sha)
+        _pull, made, by_unit = released(hub, number, production, formats, sha, pull)
     wanted: dict[int, set[str]] = {}
     for rec in by_unit or (made,):
         for n in rec.included:

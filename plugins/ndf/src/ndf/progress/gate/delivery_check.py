@@ -20,7 +20,7 @@ from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION
 from ndf.core import branch_strategy, production_merge, release_record
 from ndf.progress import command, delivery_decide, model, run
 from ndf.progress.gate.targets import TargetReader
-from ndf.progress.run_view import DEPLOY_STAGE_ID, NO_RELEASE, RECORD_PR, RELEASE_PR
+from ndf.progress.run_view import DEPLOY_STAGE_ID, NO_RELEASE, RECORD_PR, RELEASE_PR, unrecorded_release
 
 # PR を読む口（承認の対象の読み取りと同じ応答を使い回すときに渡す）
 ReadPull = Callable[[int], Pull]
@@ -141,7 +141,10 @@ def pull_number(value: Any) -> Optional[int]:
 
 
 def default_record_pr(context: Mapping[str, Any]) -> Optional[int]:
-    """記録を持つ PR の既定。文脈の `release_pr`、無ければ `pr`。"""
+    """記録を持つ PR の既定。文脈の `release_pr`、無ければ `pr`。まとめの PR で入ったリリース（`unrecorded_release`）は
+    リリース記録を持たないので None（スプリントの PR の記録を探さない。#5119 の決定 5）。"""
+    if unrecorded_release(context):
+        return None
     released_by = pull_number(context.get(RELEASE_PR))
     return released_by if released_by is not None else pull_number(context.get("pr"))
 
@@ -158,6 +161,8 @@ def check(hub: Callable[[], GitHub], cwd: Path, context: Mapping[str, Any], aske
     """文脈（手で終える出力を重ねたもの）の PR・バージョン・届け先で `confirm` を打つ。読めなければ `delivery_decide.Unreadable`。"""
     sprint_pr = pull_number(context.get("pr"))
     record_pr, no_release, since = asked
+    if record_pr is None and not no_release and unrecorded_release(context):
+        return delivery_decide.Verdict(True)  # まとめの PR で入ったリリースは記録を持たない（#5119 の決定 5）
     if sprint_pr is None or record_pr is None:
         return delivery_decide.Verdict(False, "スプリントの PR（文脈の pr）が無く、リリース記録を確かめられない")
     delivery = context.get(DELIVERY)

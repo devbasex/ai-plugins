@@ -11,7 +11,7 @@
     ndf loop lap <名前> --session <S> [--failed] [--failure-key <キー>] [--version <バージョン>...] [--returned] [--unreadable <文>]
     ndf loop stop <名前> --by human|organizer [--reason <文>] [--now]   # 止める要求（#2820）・その場で止める（#2435）
     ndf loop get <名前> [--field <名前>]                      # 読むだけ。次の 1 手を next に返す
-    ndf loop close-plan --pace <P> --route <ステップ>... [--mvv] [--record-pr <N>] [--retrospective-due]
+    ndf loop close-plan --pace <P> --route <ステップ>... [--mvv] [--record-pr <N>] [--retrospective-due] [--machine <ID>]
     ndf loop review-args --purpose design|code --pr <N> --state-dir <D> --base <B>
     ndf loop acceptance record|show|check|new-run --issue <N> --run <値> ...  # 受け入れ条件の確認の区分（#2144・#1682・#4735。`acceptance`）
     ndf loop design-tests (--issue <N>... | --design <パス>...)   # 設計に名前の出るテストが HEAD にあるか（#2118。`design_tests`）
@@ -43,7 +43,8 @@ from ndf.domains.loop import control_decide as ctl
 from ndf.domains.loop import lap_decide, select_decide, sprint_decide, store
 from ndf.domains.loop import record_decide as rec
 from ndf.domains.release.approval_decide import APPROVED, REJECTED
-from ndf.progress import definition
+from ndf.progress import command, definition, model, run_view
+from ndf.progress import store as store_db
 
 TOOL = cli.tool_of(__name__)
 # オーナーのキーの期限のコントラクトの名前
@@ -161,11 +162,32 @@ def _get(a: argparse.Namespace) -> dict[str, Any]:
     )
 
 
+def machine_bundle(cwd: Path, machine_id: Optional[str]) -> Optional[int]:
+    """ステートマシン `machine_id` の文脈が、まとめの PR で入ったリリース（`run_view.unrecorded_release`）なら、まとめの PR の番号。
+    ID が無ければ None（文脈を読まない）。番号が正の整数でなければ `model.Refused`（呼び手が停止の結果にする）。"""
+    if machine_id is None:
+        return None
+    context = command.machine_context(command.read_own_current(cwd, machine_id))
+    if not run_view.unrecorded_release(context):
+        return None
+    raw = str(context[run_view.RELEASE_BUNDLE])
+    # 番号の形は文脈のスキーマ（`release_bundle`）で確かめる。スキーマが断る値は読めない文脈として止める
+    if contracts.schema_errors({run_view.RELEASE_BUNDLE: raw}, definition.CONTEXT):
+        raise model.Refused(f"文脈の {run_view.RELEASE_BUNDLE} {raw!r} が正の PR 番号でない")
+    return int(raw)
+
+
 def _close_plan(a: argparse.Namespace) -> dict[str, Any]:
     paces = [p for name in ("plain_pace", "mvv_pace") for p in contracts.schema_enum(definition.CONTEXT, f"/$defs/{name}")]
-    facts = sprint_decide.CloseFacts(a.pace, tuple(a.route), a.mvv, a.record_pr, a.retrospective_due)
+    try:
+        bundle = machine_bundle(a.cwd, a.machine)
+    except (model.Refused, store_db.StoreNotReady) as exc:
+        return result.stopped(TOOL, "precondition", f"ステートマシン {a.machine} の文脈を読めない: {exc}")
+    facts = sprint_decide.CloseFacts(a.pace, tuple(a.route), a.mvv, a.record_pr, a.retrospective_due, bundle)
     plan = sprint_decide.close_plan(facts, paces)
     metrics = {"record_pr": plan.record_pr, "verify": plan.verify, "pace": plan.pace}
+    if plan.bundle is not None:
+        metrics["bundle"] = plan.bundle
     return result.result(TOOL, result.OK, f"閉じの手順 {len(plan.steps)} 件", [{"steps": list(plan.steps)}], metrics)
 
 
@@ -242,6 +264,12 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--mvv", action="store_true", help="MVV の判定がある")
     c.add_argument("--record-pr", type=int, default=None, help="リリース記録の PR の番号（0 は記録なし）")
     c.add_argument("--retrospective-due", action="store_true")
+    c.add_argument(
+        model.MACHINE_FLAG,
+        default=None,
+        help="スプリントのステートマシンの ID。文脈がまとめの PR で入ったリリース（release_bundle があり release_pr が無い）なら、"
+        "記録なしで組み、まとめの PR の番号を metrics の bundle に載せる",
+    )
     r = sub.add_parser("review-args", help="レビューの起動の引数を組む")
     r.set_defaults(handler=_review_args)
     r.add_argument("--purpose", required=True, choices=("design", "code"), help="cross-review run の --purpose")

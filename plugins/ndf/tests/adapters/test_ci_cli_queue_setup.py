@@ -250,7 +250,7 @@ def _world(grouping: str = "HEADGREEN", org: bool = False) -> World:
     r[("GET", f"/repos/{PINNED}/actions/permissions/access")] = {"access_level": "organization"}
     r[("GET", f"/repos/{PINNED}/commits")] = [{"sha": PIN_SHA}]
     r[("GET", f"/repos/{PINNED}/contents/{PIN_PATH}")] = _b64(_copy_text())
-    r[("GET", f"/repos/{NDF_REPO}/git/ref/tags/{TAG}")] = {"ref": f"refs/tags/{TAG}"}
+    r[("GET", f"/repos/{NDF_REPO}/git/ref/tags/{TAG}")] = {"ref": f"refs/tags/{TAG}", "object": {"type": "commit", "sha": "c" * 40}}
     source = ci_setup._QUEUE_CHECK_SOURCE
     r[("GET", f"/repos/{NDF_REPO}/contents/{source}")] = _b64(open(ci_queue_check.__file__, encoding="utf-8").read())
     return w

@@ -48,7 +48,7 @@ from ndf.domains.worktree import (
     trash,
     write_target,
 )
-from ndf.progress import command, stages, store
+from ndf.progress import command, model, stages, store
 
 TOOL = cli.tool_of(__name__)
 COMMANDS = {
@@ -96,7 +96,7 @@ def _parser() -> argparse.ArgumentParser:
         help="スプリントの開始時のブランチ戦略のスナップショット（create --state-dir が書いたファイル）",
     )
     r = sub.add_parser(cleanup_decide.REMOVE, help=COMMANDS[cleanup_decide.REMOVE])
-    r.add_argument("--machine", required=True, help="作り直しを記録したステートマシンの ID")
+    r.add_argument(model.MACHINE_FLAG, required=True, help="作り直しを記録したステートマシンの ID")
     r.add_argument("--redo", required=True, type=int, help="`ndf progress show <ID>` の履歴にある `redo_recorded` の `payload.redo` の値")
     r.add_argument("--no-wait", action="store_true", help="メインディレクトリの排他を待たず、取れなければすぐに止まる")
     t = sub.add_parser("trash", help=COMMANDS["trash"])

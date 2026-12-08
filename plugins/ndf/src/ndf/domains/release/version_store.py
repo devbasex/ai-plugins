@@ -23,7 +23,7 @@ import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import NamedTuple, Optional, Protocol
+from typing import ClassVar, NamedTuple, Optional, Protocol
 
 import semver
 
@@ -60,6 +60,8 @@ class VersionStore(Protocol):
 
     def units(self) -> list[Unit]: ...
 
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]: ...
+
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]: ...
 
     def write(self, unit: Unit, new: str) -> list[str]: ...
@@ -69,6 +71,10 @@ class VersionStore(Protocol):
     def version_paths(self, unit: Unit) -> frozenset[str]: ...
 
     def require_consistent(self, unit: Unit) -> None: ...
+
+    def file_for(self, unit: Unit) -> Optional[str]: ...
+
+    def version_from(self, text: str) -> Optional[str]: ...
 
 
 def tags_at(repo_git: git_mod.Git, ref: str) -> list[str]:
@@ -88,6 +94,22 @@ def _show(repo_git: git_mod.Git, ref: str, path: str) -> Optional[str]:
     """`ref` の `path` の中身。`ref` に無ければ None。"""
     done = repo_git.attempt("show", git_mod.END_OF_OPTIONS, f"{ref}:{path}")
     return done.stdout if done.returncode == 0 else None
+
+
+def version_file(store: "VersionStore", unit: Unit) -> Optional[str]:
+    """`unit` のバージョンを 1 つのファイルから読む種類なら、そのリポジトリの根からのパス。タグ・バージョンを持たない種類は None
+    （`read` で読む）。呼び手は、ほかの blob と一緒に 1 回の `cat-file --batch` で読み、`version_in` で値にする。"""
+    return store.file_for(unit)
+
+
+def version_in(store: "VersionStore", text: Optional[str]) -> Optional[str]:
+    """`version_file` の中身 `text`（ファイルが無ければ None）のバージョン。各種類の `read` と同じ値を返し、git を起動しない。"""
+    return None if text is None else store.version_from(text)
+
+
+def _no_version_file(kind: str) -> StoreError:
+    """ファイルからバージョンを読まない種類（`tag`・`none`）へ `version_from` を呼んだときの誤り。"""
+    return StoreError(f"保存先の種類 {kind} はファイルからバージョンを読まない")
 
 
 def pubspec_version(text: str) -> Optional[str]:
@@ -119,6 +141,7 @@ class PluginStore:
     root: Path
     files: tuple[dict, ...] = ()
     kind: str = "plugin"
+    holds_files: ClassVar[bool] = True
 
     @classmethod
     def from_setting(cls, root: Path, name: str, store: dict, release: dict) -> "PluginStore":
@@ -129,6 +152,19 @@ class PluginStore:
 
     def units(self) -> list[Unit]:
         return [Unit(p.name, p.dir) for p in plugins_mod.load(self.root)]
+
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
+        """`ref`（コミットかツリー）のマーケットプレイスの登録のプラグイン。作業場所の登録は読まず、`git show` を 1 回打つ。"""
+        return self.units_of(ref, _show(repo_git, ref, plugins_mod.MARKETPLACE.as_posix()))
+
+    def units_of(self, ref: str, text: Optional[str]) -> list[Unit]:
+        """読み済みの `ref` の登録の本文 `text`（無ければ None）のプラグイン。git を起動しない（公開が複数のコミットを一括で読む）。"""
+        if text is None:
+            raise StoreError(f"{ref} に {plugins_mod.MARKETPLACE} が無い")
+        try:
+            return [Unit(p.name, p.dir) for p in plugins_mod.entries(json.loads(text))]
+        except (ValueError, AttributeError, plugins_mod.PluginsError) as exc:
+            raise StoreError(f"{ref} の {plugins_mod.MARKETPLACE} を読めない: {exc}") from None
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         return plugins_mod.version_at(repo_git, ref, plugins_mod.Plugin(unit.name, unit.dir))
@@ -152,6 +188,15 @@ class PluginStore:
         except plugins_mod.PluginsError as exc:
             raise StoreError(str(exc)) from None
 
+    def file_for(self, unit: Unit) -> Optional[str]:
+        return plugins_mod.manifest_path(plugins_mod.Plugin(unit.name, unit.dir))
+
+    def version_from(self, text: str) -> Optional[str]:
+        try:
+            return plugins_mod.manifest_version(text, "プラグインの定義")
+        except plugins_mod.PluginsError as exc:
+            raise StoreError(str(exc)) from None
+
 
 @dataclass
 class JsonStore:
@@ -163,6 +208,7 @@ class JsonStore:
     pointer: str
     files: tuple[dict, ...] = ()
     kind: str = "json"
+    holds_files: ClassVar[bool] = True
 
     @classmethod
     def from_setting(cls, root: Path, name: str, store: dict, release: dict) -> "JsonStore":
@@ -171,6 +217,9 @@ class JsonStore:
 
     def units(self) -> list[Unit]:
         return [Unit(self.name, "")]
+
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
+        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
 
     def _value(self, text: str) -> str:
         try:
@@ -204,6 +253,12 @@ class JsonStore:
     def require_consistent(self, unit: Unit) -> None:
         return None  # バージョンを 1 か所にだけ持つ
 
+    def file_for(self, unit: Unit) -> Optional[str]:
+        return self.path
+
+    def version_from(self, text: str) -> Optional[str]:
+        return self._value(text)
+
 
 @dataclass
 class PubspecStore:
@@ -213,6 +268,7 @@ class PubspecStore:
     name: str
     path: str
     kind: str = "pubspec"
+    holds_files: ClassVar[bool] = True
 
     @classmethod
     def from_setting(cls, root: Path, name: str, store: dict, release: dict) -> "PubspecStore":
@@ -220,6 +276,9 @@ class PubspecStore:
 
     def units(self) -> list[Unit]:
         return [Unit(self.name, "")]
+
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
+        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         text = _show(repo_git, ref, self.path)
@@ -245,6 +304,12 @@ class PubspecStore:
     def require_consistent(self, unit: Unit) -> None:
         return None  # バージョンを 1 か所にだけ持つ
 
+    def file_for(self, unit: Unit) -> Optional[str]:
+        return self.path
+
+    def version_from(self, text: str) -> Optional[str]:
+        return pubspec_version(text)
+
 
 @dataclass
 class TagStore:
@@ -256,6 +321,7 @@ class TagStore:
     name: str
     formats: names_decide.NameFormats
     kind: str = "tag"
+    holds_files: ClassVar[bool] = False
     published: Optional[Callable[[], Collection[str]]] = None
 
     @classmethod
@@ -264,6 +330,9 @@ class TagStore:
 
     def units(self) -> list[Unit]:
         return [Unit(self.name, "")]
+
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
+        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         tags = tags_at(repo_git, ref)
@@ -285,6 +354,12 @@ class TagStore:
     def require_consistent(self, unit: Unit) -> None:
         return None  # バージョンを 1 か所にだけ持つ
 
+    def file_for(self, unit: Unit) -> Optional[str]:
+        return None  # タグから読む（`read`）
+
+    def version_from(self, text: str) -> Optional[str]:
+        raise _no_version_file(self.kind)
+
 
 @dataclass
 class NoneStore:
@@ -292,6 +367,7 @@ class NoneStore:
 
     name: str
     kind: str = "none"
+    holds_files: ClassVar[bool] = False
 
     @classmethod
     def from_setting(cls, root: Path, name: str, store: dict, release: dict) -> "NoneStore":
@@ -299,6 +375,9 @@ class NoneStore:
 
     def units(self) -> list[Unit]:
         return [Unit(self.name, "")]
+
+    def units_at(self, repo_git: git_mod.Git, ref: str) -> list[Unit]:
+        return self.units()  # ユニットが設定だけで決まるので、git を起動しない
 
     def read(self, repo_git: git_mod.Git, ref: str, unit: Unit) -> Optional[str]:
         return None
@@ -315,9 +394,23 @@ class NoneStore:
     def require_consistent(self, unit: Unit) -> None:
         return None  # バージョンを 1 か所にだけ持つ
 
+    def file_for(self, unit: Unit) -> Optional[str]:
+        return None  # バージョンを持たない
+
+    def version_from(self, text: str) -> Optional[str]:
+        raise _no_version_file(self.kind)
+
 
 # 種類 → アダプターのクラス（設定のスキーマの `version_store` の `oneOf` の種類と同じ集合。テストが照らす）
 KINDS: dict[str, type] = {cls.kind: cls for cls in (PluginStore, JsonStore, PubspecStore, TagStore, NoneStore)}
+
+
+def reads_files(kind: str) -> bool:
+    """保存先の種類が版数をファイルから読むか（`plugin`・`json`・`pubspec` で真。`tag`・`none` は偽）。アダプターのクラスの属性から決め、
+    ファイルも git も読まない。表に無い種類は `StoreError`。"""
+    if kind not in KINDS:
+        raise StoreError(f"バージョンの保存先の種類 {kind!r} は扱えない。取れる種類: {', '.join(KINDS)}")
+    return bool(KINDS[kind].holds_files)
 
 
 def only_published(store: VersionStore, published: Callable[[], Collection[str]]) -> VersionStore:

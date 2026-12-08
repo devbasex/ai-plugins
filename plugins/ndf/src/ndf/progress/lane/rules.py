@@ -1,4 +1,4 @@
-"""計画の決まり（#3097）: レーンをまたぐ制約（I13・I18・I19・I21・I12a）と、次に始める行・レーンの状態の判定。
+"""計画の決まり（#3097）: レーンをまたぐ制約（I13・I18・I19・I21・I12a）と触る場所の重なりの判定。次に始める行・レーンの状態・待ちの判定は `lane.waits` にある。
 
 どれも計画のステートマシンとレーンのステートマシンの畳み込み（`ndf.progress.lane.types`）を受ける純粋な関数で、DB を読まない。
 """
@@ -10,22 +10,20 @@ import dataclasses
 import fnmatch
 import graphlib
 import itertools
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core.plan import queue_decide
-from ndf.progress import definition, model, stages
+from ndf.progress import model, stages
 from ndf.progress.store import TOUCHES
+from ndf.progress.lane.merge_files import MergeFiles
 from ndf.progress.lane.types import (
-    CANCELLED,
-    COMPLETED,
     DONE_STATES,
     FAILURES,
     PENDING,
     RUNNING,
     TOUCHES_OVERLAP,
-    WAITING_AFTER,
     Lanes,
     LaneRow,
     LaneSpec,
@@ -42,11 +40,16 @@ def _rows_of(lanes: Lanes, name: str) -> list[LaneRow]:
     return list(lanes[name]) if name in lanes else []
 
 
+def find_row(lanes: Lanes, name: str, key: str) -> Optional[LaneRow]:
+    """レーン `name` の行のうちキーが `key` のもの（無ければ None）。"""
+    return next((r for r in _rows_of(lanes, name) if r.key == key), None)
+
+
 def _next_of(edges: Mapping[tuple[str, str], set[tuple[str, str]]], node: tuple[str, str]) -> set[tuple[str, str]]:
     return edges[node] if node in edges else set()
 
 
-def _target(ref: str) -> tuple[str, Optional[str]]:
+def target(ref: str) -> tuple[str, Optional[str]]:
     lane, _, row = ref.partition("/")
     return lane, (row if row else None)  # noqa: NDF501 ファイル: 計画の参照に行の名前が無ければレーン全体を指す
 
@@ -58,7 +61,7 @@ def _rows_matching(rows: list[LaneRow], row: Optional[str]) -> list[LaneRow]:
 
 def after_met(ref: str, lanes: Lanes) -> bool:
     """`after` の 1 つが満たされたか。行なら完了か中止、レーンなら全行が完了か中止。"""
-    lane, row = _target(ref)
+    lane, row = target(ref)
     rows = _rows_matching(_rows_of(lanes, lane), row)
     return bool(rows) and all(r.state in DONE_STATES for r in rows)
 
@@ -66,12 +69,12 @@ def after_met(ref: str, lanes: Lanes) -> bool:
 def _after_errors(view: PlanView, lanes: Lanes) -> list[str]:
     errs = []
     for spec in view.lanes.values():
-        for lane, row in map(_target, spec.after):
+        for lane, row in map(target, spec.after):
             if lane not in view.lanes or lane == spec.name:
                 errs.append(f"レーン {spec.name} の after の先 {lane} が計画に無い")
             elif row is not None and row not in {r.key for r in _rows_of(lanes, lane)}:
                 errs.append(f"レーン {spec.name} の after の先 {lane}/{row} がレーンの順番表に無い")
-    graph = {s.name: {_target(a)[0] for a in s.after} for s in view.lanes.values()}
+    graph = {s.name: {target(a)[0] for a in s.after} for s in view.lanes.values()}
     try:
         graphlib.TopologicalSorter(graph).prepare()
     except graphlib.CycleError as exc:
@@ -87,6 +90,13 @@ def _live_lanes(view: PlanView, lanes: Lanes) -> list[str]:
 def _same_repo(view: PlanView, a: str, b: str) -> bool:
     """2 つのレーンが同じリポジトリで動くか（`repo` を定義しないレーンは計画のリポジトリ。規則は `PlanView.lane_repo`）。"""
     return view.lane_repo(a) == view.lane_repo(b)
+
+
+def in_plan_repo(view: PlanView, a: str, b: str) -> bool:
+    """2 本のレーンがどちらも計画のリポジトリで動くか。マージで解けるファイルの一覧は計画のリポジトリのものなので、
+    `merge_solvable` の `same_repo` にはこの値を渡す（規則は `PlanView.lane_repo`）。
+    """
+    return view.lane_repo(a) == view.repo and view.lane_repo(b) == view.repo
 
 
 def _issue_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
@@ -130,7 +140,7 @@ def _after_sources(ref: str, lanes: Lanes, ended: bool) -> list[tuple[str, str]]
     `ended` が真なら、起点のうち終わった（完了か中止の）行だけを採る。設計中でない（実装を始めた・終わった）行の前に
     あるのは、その時点で終わっていた起点の行だけだからである（決定 14）。
     """
-    lane, row = _target(ref)
+    lane, row = target(ref)
     return [(lane, key) for key in _after_source_keys(_rows_of(lanes, lane), row, ended)]
 
 
@@ -184,8 +194,9 @@ def _reach(edges: Mapping[tuple[str, str], set[tuple[str, str]]], start: tuple[s
     return seen
 
 
-# 触る場所の重なりの知らせ（`TOUCHES_OVERLAP`。開くのは `touches_decide`）の、既定の順序の結果の語（#4304 の決定 10）
-ORDERED, BASE_SYNC, CYCLE = "ordered", "base_sync", "cycle"
+# 触る場所の重なりの知らせ（`TOUCHES_OVERLAP`。開くのは `touches_decide`）の、既定の順序の結果の語（#4304 の決定 10）。
+# `LISTED` は、設計の重なりがすべてマージで解ける（一覧のファイルだけ）ので `after` を足さずに閉じた結果（#5298 の決定 4）
+ORDERED, BASE_SYNC, CYCLE, LISTED = "ordered", "base_sync", "cycle", "listed"
 
 
 def _in_implementation(lanes: Lanes, name: str, row: str) -> bool:
@@ -207,6 +218,7 @@ def default_order(view: PlanView, lanes: Lanes, notice: Mapping[str, Any]) -> tu
     どちらかの行が比較から外した作業（`view.released`。#4304 の I6）なら、`after` を足さず `base_sync` にする。
     片方だけが実装のフェーズに入っていれば入っていない側を、そうでなければレーンの名前の辞書順で後の側を後にする。
     後にする側が `reorderable` に無ければ先と後を入れ替える。足せなければ `base_sync`、足すと輪になれば `cycle`。
+    `reorderable` を確かめた後で、設計の重なりがすべてマージで解ける（`design_listed`）なら `after` を足さず `listed` にする（#5298）。
     """
     reorderable = set(notice["reorderable"]) if "reorderable" in notice else set()
     pair = sorted(zip(notice["lanes"], notice["rows"]))
@@ -214,6 +226,8 @@ def default_order(view: PlanView, lanes: Lanes, notice: Mapping[str, Any]) -> tu
         return BASE_SYNC, None, None
     if not reorderable or len(pair) != 2:
         return BASE_SYNC, None, None
+    if design_listed(view, notice):
+        return LISTED, None, None
     first, later = pair
     if _in_implementation(lanes, *later) and not _in_implementation(lanes, *first):
         first, later = later, first
@@ -265,9 +279,68 @@ def touches_meet(a: Touch, b: Touch) -> bool:
     return covers(pattern.value, queue_decide._norm(literal.value))
 
 
-def _touch_hits(xs: Sequence[Touch], ys: Sequence[Touch]) -> list[str]:
+def overlap_path(a: Touch, b: Touch) -> Optional[tuple[str, bool]]:
+    """重なった 2 つの値の中身が 1 つのパスに決まるときだけ、（パス, 狭い側がリテラルか）を返す（#5298 の決定 2）。
+
+    狭い側（もう一方に含まれる側）は、リテラルを先に試す（同じパスのリテラルとパターンは、引数の順によらずリテラルを採る）。
+    ディレクトリ（`/` で終わる値）と glob のパターンは 1 つのパスを指さない。リテラルの `[`・`*`・`?` はファイル名の一部である。
+    """
+    for narrow, wide in sorted(((a, b), (b, a)), key=lambda p: not p[0].literal):
+        if queue_decide.declares_dir(narrow.value) or (not narrow.literal and _literal_prefix(narrow.value) is not None):
+            continue
+        path = queue_decide._norm(narrow.value)
+        if touches_meet(Touch(path, True), wide):
+            return path, narrow.literal
+    return None
+
+
+def merge_solvable(files: MergeFiles, a: Touch, b: Touch, same_repo: bool) -> bool:
+    """重なりをマージで解けるものと数えるか。I13・既定の順序・外す判断が同じこの判定を使う（#5298）。
+
+    一覧は計画のリポジトリのものなので、`same_repo`（2 本のレーンがどちらも計画のリポジトリ）でなければ数えない。
+    計画に書いた接頭辞はディレクトリかもしれず、否定のパターンのある一覧は下の一部を外せるので、解けると数えない。
+    """
+    if not same_repo or files.spec is None:
+        return False
+    found = overlap_path(a, b)
+    if found is None:
+        return False
+    path, literal = found
+    return files.matches(path) and (literal or not files.negated)
+
+
+def pair_solvable(view: PlanView, pair: Mapping[str, Any]) -> bool:
+    """重なりの知らせの材料 1 件（`design_pairs` の要素）を、今の一覧で判定し直す。"""
+    a, b = (Touch(pair[side]["value"], pair[side]["literal"]) for side in ("a", "b"))
+    return merge_solvable(view.merge_files, a, b, pair["same_repo"])
+
+
+def design_listed(view: PlanView, body: Mapping[str, Any]) -> bool:
+    """知らせの設計の重なり（`design_files`）がすべてマージで解けるか（#5298）。
+
+    表示値ごとに、判定の材料（`design_pairs` の同じ `label` の要素）が 1 つ以上あり、すべて `pair_solvable` が真のときだけ真。
+    材料の無い表示値と、材料を持たない前の形の知らせは、マージで解けないとして数える。
+    """
+    if "design_pairs" not in body or "design_files" not in body or not body["design_files"]:
+        return False
+    by_label: dict[Any, list[Any]] = collections.defaultdict(list)
+    for p in body["design_pairs"]:
+        by_label[p["label"]].append(p)
+    for label in body["design_files"]:
+        found = by_label.get(label)
+        if not found or not all(pair_solvable(view, p) for p in found):
+            return False
+    return True
+
+
+def touch_pairs(xs: Sequence[Touch], ys: Sequence[Touch]) -> list[tuple[Touch, Touch]]:
     """2 つの触る場所の並びの重なる組。"""
-    return sorted({f"{x.value}・{y.value}" for x, y in itertools.product(xs, ys) if touches_meet(x, y)})
+    return [(x, y) for x, y in itertools.product(xs, ys) if touches_meet(x, y)]
+
+
+def _touch_hits(pairs: Sequence[tuple[Touch, Touch]]) -> list[str]:
+    """重なる組の、誤りの文に載せる表示。"""
+    return sorted({f"{x.value}・{y.value}" for x, y in pairs})
 
 
 def row_touches(spec: LaneSpec, row: LaneRow) -> tuple[str, ...]:
@@ -313,6 +386,70 @@ def touches_unsettled(view: PlanView, lane: str, row: LaneRow) -> bool:
     """設計の値を待つ行か。`touches_from_design` のレーンの、設計の結果を持つモードの実装前のスプリントの行で、設計の記録がまだ無い。"""
     key = (lane, row.key)
     return _uses_design_touches(view, lane, row) and (key not in view.touches or view.touches[key].design_seq == 0)
+
+
+def _design_pr_changed(view: PlanView, key: tuple[str, str]) -> bool:
+    """行の今の設計 PR（`view.current_design_prs`）が、記録した設計 PR と違うか。項目が無い（文脈を読めなかった・読む
+    対象でない）だけなら偽。項目があり値が None（開き直しで文脈から PR 番号が消えた）なら、記録した番号と違うので真。"""
+    return key in view.current_design_prs and view.current_design_prs[key] != view.touches[key].design_pr
+
+
+def design_record_pending(view: PlanView, lane: str, row: LaneRow) -> bool:
+    """設計の記録を待つ行か（`touches_wait` の `touches_design`）。設計の値を待つ行か、開き直しで設計 PR が作り直され、
+    今の設計 PR（`view.current_design_prs`）が記録した PR と違う行。"""
+    if touches_unsettled(view, lane, row):
+        return True
+    return _uses_design_touches(view, lane, row) and _design_pr_changed(view, (lane, row.key))
+
+
+def recorded_design_stale(view: PlanView, lane: str, row: LaneRow) -> bool:
+    """行の触る場所に使う設計の記録（`row_scope` が使う `_recorded`）が、今の設計 PR と違う PR の記録か。
+
+    実装に入った後で設計を開き直した行も対象にする（`touches_from_design` の有無と設計中かを問わない）。"""
+    return _recorded(view, lane, row) is not None and _design_pr_changed(view, (lane, row.key))
+
+
+def refused_pairs(view: PlanView) -> frozenset[tuple[str, str, str]]:
+    """前に断った組（レーン, 行のキー, ref）のうち、その後に判定の入力が変わっていないもの。入力が変わっていれば空（#5298）。
+    `Lift` の候補（`lift.lift_candidates`）と、設計 PR を読む行（`lift_rows`）が共用する。"""
+    checked = view.checked
+    return frozenset(checked.refused) if checked is not None and checked.basis == view.input_seqs else frozenset()
+
+
+def lift_pairs(view: PlanView, lanes: Lanes) -> list[tuple[str, str, str]]:
+    """`Lift` が判定に回す、既定の順序が足した組（レーン, 行のキー, ref）。辞書順。同じ入力で断っておらず
+    （`refused_pairs` に無い）、参照先が終わっていない（`after_met` が偽）組。`lift_rows` と `lift._found` が共用する。"""
+    refused = refused_pairs(view)
+    pairs = sorted((name, p.row, p.ref) for name, spec in view.lanes.items() for p in spec.default_after)
+    return [pair for pair in pairs if pair not in refused and not after_met(pair[2], lanes)]
+
+
+def lift_rows(view: PlanView, lanes: Lanes) -> frozenset[tuple[str, str]]:
+    """`Lift` が今の設計 PR と突き合わせる行の（レーン, 行のキー）。判定に回す組（`lift_pairs`）のうち、どちらの行も
+    比較から外れていない（`view.released` に無い）組の、触る場所に設計の記録を使う（`_recorded` がある）行。ほかの組は
+    `Lift` が設計 PR を見ずに決めるので、文脈を読まない。`view.input_seqs` はレーンの番号を足した後の値を渡す。"""
+    return frozenset(end for name, row_key, ref in lift_pairs(view, lanes) for end in _lift_ends(view, lanes, name, row_key, ref))
+
+
+_PairEnd = tuple[tuple[str, str], Optional[LaneRow]]
+
+
+def pair_ends(lanes: Lanes, name: str, row_key: str, ref: str) -> Optional[tuple[_PairEnd, _PairEnd]]:
+    """組（レーン, 行のキー, ref）の両端の（（レーン, 行のキー）, 行）。後にした側、参照先の順。行が無い端は行が None。
+    `ref` が行を指さない（レーン全体を指す）なら None。`_lift_ends` と `lift._lift_basis` が共用する。"""
+    other, key = target(ref)
+    if key is None:
+        return None
+    return ((name, row_key), find_row(lanes, name, row_key)), ((other, key), find_row(lanes, other, key))
+
+
+def _lift_ends(view: PlanView, lanes: Lanes, name: str, row_key: str, ref: str) -> list[tuple[str, str]]:
+    """組 1 つの、`lift_rows` に入る行。参照先が終わっていないこと（`after_met` が偽）は `lift_pairs` が済ませている。"""
+    ends = pair_ends(lanes, name, row_key, ref)
+    if ends is None or any(end in view.released for end, _ in ends):
+        return []
+    rows = dict(ends)
+    return [end for end, row in rows.items() if row is not None and _recorded(view, end[0], row) is not None]
 
 
 _Origin = tuple[tuple[Touch, ...], list[LaneRow]]
@@ -406,15 +543,29 @@ def _lane_pair_errors(
     return [((pa, pb, xi, yi), f"同時に動き得る行 {' / '.join(found)} の触る場所が重なる（I13）: {', '.join(hits)}")]
 
 
-def _id_pair_errors(index: _TouchIndex, x: int, y: int, hits: list[str]) -> list[tuple[tuple[int, int, int, int], str]]:
+def _id_pair_errors(
+    index: _TouchIndex, x: int, y: int, pairs: Sequence[tuple[Touch, Touch]], view: PlanView
+) -> list[tuple[tuple[int, int, int, int], str]]:
     """重なった並びの組 (x, y) について、リポジトリごとにその組を持つレーンの組を列挙して結果を当てる。
 
     結果を当てるのは同じリポジトリのレーンの組だけで、別のリポジトリの組は走査しない。
+    マージで解ける重なりを除くのは、リポジトリが決まるここである（共有の比較の結果から先に落とすと、同じパスを定義した
+    別のリポジトリの組でも重なりが消える。#5298）。除いた後に重なりが残らなければ誤りにしない。
+    一覧が空か計画の外のリポジトリでは何も除かないので、判定を打たず、除かない表示を組 (x, y) につき 1 回だけ作って共有する。
     """
     found = []
+    whole: Optional[list[str]] = None
     for repo, firsts in index.holders[x].items():
         if repo not in index.holders[y]:
             continue
+        if view.merge_files.spec is None or repo != view.repo:
+            whole = _touch_hits(pairs) if whole is None else whole
+            hits = whole
+        else:
+            left = [(a, b) for a, b in pairs if not merge_solvable(view.merge_files, a, b, True)]
+            if not left:
+                continue
+            hits = _touch_hits(left)
         for first, second in itertools.product(firsts, index.holders[y][repo]):
             if first[0] < second[0]:
                 found.extend(_lane_pair_errors(index, first, second, hits))
@@ -429,7 +580,8 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     触る場所の重なりは、触る場所の並びの組（先のレーンの並び, 後のレーンの並び）ごとに計画全体で 1 回だけ比べ、
     重なった組についてだけ、リポジトリごとにその組を持つレーンの組を列挙して結果を当てる（別のリポジトリの組は走査しない）。
     比べた結果は保持せず、次の組へ進む前に捨てる。レーンの組の一覧は展開して持たない。
-    重なった組の行だけで同時に動き得るかを調べ、誤りはレーンの組と並びの組ごとに 1 件にする。行の組は出どころの組ごとに
+    重なった組のうちマージで解けるもの（`merge_solvable`）はリポジトリごとに除き、残りがあるときだけ、
+    その組の行が同時に動き得るかを調べる。誤りはレーンの組と並びの組ごとに 1 件にする。行の組は出どころの組ごとに
     分けて並べ、重なるパスの一覧はその 1 件に 1 回だけ載せる（同じ一覧を出どころの組ごとに繰り返さない）。
     誤りはレーンの組・並びの組の順に並べ直して返す（#4550）。
     """
@@ -437,9 +589,9 @@ def _touch_errors(view: PlanView, lanes: Lanes, live: list[str]) -> list[str]:
     found: list[tuple[tuple[int, int, int, int], str]] = []
     for x in index.holders:
         for y in _later_ids(index, x):
-            hits = _touch_hits(index.keys[x], index.keys[y])
-            if hits:
-                found.extend(_id_pair_errors(index, x, y, hits))
+            pairs = touch_pairs(index.keys[x], index.keys[y])
+            if pairs:
+                found.extend(_id_pair_errors(index, x, y, pairs, view))
     return [err for _, err in sorted(found)]
 
 
@@ -451,7 +603,7 @@ def plan_errors(view: PlanView, lanes: Lanes) -> list[str]:
 
 def _referenced(view: PlanView, lane: str) -> set[str]:
     """別のレーンの after が指す、このレーンの行のキー。"""
-    refs = (_target(a) for s in view.lanes.values() if s.name != lane for a in s.after)
+    refs = (target(a) for s in view.lanes.values() if s.name != lane for a in s.after)
     return {row for name, row in refs if name == lane and row is not None}
 
 
@@ -473,64 +625,6 @@ def change_errors(view: PlanView, rows: list[LaneRow], lane: str, draft: model.E
         if draft.kind == "row_cancelled" or moved_back:
             errs.append(f"行 {lane}/{draft.row_key} は別のレーンの after が指していて、消せず後ろへも回せない（I18）")
     return errs
-
-
-def next_row(view: PlanView, lanes: Lanes, lane: str) -> Optional[dict[str, Any]]:
-    """レーンの次に始める行（最初の未着手の行）と、満たされていない after。無ければ None。
-
-    スプリントの行は `after` を見ずに始まる（`after` は実装のフェーズを始める条件。`implementation_wait`）ので、
-    `waiting_after` は常に空である。開発ループの行は `after` を満たすまで始まらない（#4050）。
-    """
-    rows = _rows_of(lanes, lane)
-    if any(r.state == RUNNING for r in rows):
-        return None
-    pending = [r for r in rows if r.state == PENDING]
-    if not pending:
-        return None
-    row = pending[0]
-    sprint = row.input.get("kind") == "sprint"
-    waiting = [] if sprint else implementation_wait(view, lanes, lane, row.key)
-    return {"lane": lane, "row": row.key, "input": row.input, "waiting_after": waiting}
-
-
-def _after_depth(view: PlanView) -> dict[str, int]:
-    """レーンの `after` の辺の深さ（起点の無いレーンが 0）。輪があっても止まる（輪は書き込みの検査 I21 が断る）。"""
-    depth: dict[str, int] = {}
-
-    def walk(name: str, seen: frozenset[str]) -> int:
-        if name in depth:
-            return depth[name]
-        if name in seen or name not in view.lanes:
-            return -1
-        got = 1 + max((walk(_target(a)[0], seen | {name}) for a in view.lanes[name].after), default=-1)
-        depth[name] = got
-        return got
-
-    for name in view.lanes:
-        walk(name, frozenset())
-    return depth
-
-
-def _source_pending(ref: str, lanes: Lanes) -> bool:
-    """`after` の 1 つが指す起点に、まだ始めていない行が残るか。"""
-    lane, row = _target(ref)
-    return any(r.state == PENDING for r in _rows_matching(_rows_of(lanes, lane), row))
-
-
-def wakeable_lanes(view: PlanView, lanes: Lanes, free: Optional[int] = None) -> list[tuple[str, str]]:
-    """始めてよい未着手の行を持つレーンを（レーン, 行のキー）で、`after` の起点が先に来る順（同じ順位は計画の並び）で返す。
-
-    待つ行は席を返さないので、`after` の起点に未着手の行が残るスプリントの行は、マシンの空き `free` が 2 以上のときだけ返す
-    （起点が始めるスロットを 1 つ残す）。`free` が None の呼び手は空きで絞らない（#4050 の決定 15）。
-    """
-    if view.state != RUNNING:
-        return []
-    depth = _after_depth(view)
-    names = sorted(view.lanes, key=lambda n: depth[n])
-    found = [n for n in (next_row(view, lanes, name) for name in names) if n is not None and not n["waiting_after"]]
-    if free is not None and free < 2:
-        found = [n for n in found if not any(_source_pending(a, lanes) for a in view.lanes[n["lane"]].after)]
-    return [(n["lane"], n["row"]) for n in found]
 
 
 def plan_complete(view: PlanView, lanes: Lanes, require_final: bool = False) -> bool:
@@ -576,156 +670,6 @@ def _observed_to_the_end(view: PlanView, lanes: Lanes) -> bool:
     return all(o[FAILURES] >= attempts and (o["skipped"] == 0 or "final_tried" in o) for o in view.owed.values())
 
 
-def observation_urgent(view: PlanView, lanes: Lanes) -> bool:
-    """触る場所の観測を、観測の間隔を待たずに読み直しのたびに打つか（#4295）。
-
-    観測だけが先へ進める次のどれかがある間は真: 設計の記録か比較を待つ待ちの行・終わって最後の観測の無いスプリントの行・
-    全行が終わった後の、完了に要る比較の残り。設計の記録を待つ行でも、取得の失敗が上限に届いた行は数えない。
-    """
-    rows = [(name, r) for name in view.lanes for r in _rows_of(lanes, name)]
-    attempts = int(limits.value(TOUCHES, "attempts"))
-
-    def waiting(name: str, row: LaneRow) -> set[str]:
-        waits = {"touches_design", "touches_compare"} & set(touches_wait(view, lanes, name, row.key))
-        held = view.retries.get((name, row.key, "design"))
-        return waits - {"touches_design"} if held is not None and held[0] >= attempts else waits
-
-    if any(r.holding and waiting(name, r) for name, r in rows):
-        return True
-    if any(
-        r.input.get("kind") == "sprint" and r.started_seq > 0 and r.state in DONE_STATES and final_seq(view, name, r.key) is None
-        for name, r in rows
-    ):
-        return True
-    return all(r.state in DONE_STATES for _, r in rows) and not _observed_to_the_end(view, lanes)
-
-
-def lane_state(view: PlanView, lanes: Lanes, lane: str) -> str:
-    """レーンの状態（持たずに行から出す）: 実行中・未着手・after 待ち・完了・中止。"""
-    rows = _rows_of(lanes, lane)
-    if any(r.state == RUNNING for r in rows):
-        return RUNNING
-    nxt = next_row(view, lanes, lane)
-    if nxt is not None:
-        return WAITING_AFTER if nxt["waiting_after"] else PENDING
-    return COMPLETED if any(r.state == COMPLETED for r in rows) else CANCELLED
-
-
-# --- フェーズの排他（#4050） ---------------------------------------------------------------------------
-
-
-def phase_of(row: LaneRow) -> Optional[str]:
-    """行が占めるフェーズ。実行中で、最後の `row_entered` が最後の `row_held` より新しければそのフェーズ（I14）。"""
-    if row.state != RUNNING or row.entered_seq <= row.held_seq:
-        return None
-    return row.phase
-
-
-def occupants(view: PlanView, lanes: Lanes, lane: str, phase: str) -> list[str]:
-    """同じリポジトリの別のレーンで、`phase` を占める実行中のスプリントの行（`<レーン>/<行>`）。開発ループの行は数えない。"""
-    return [
-        f"{name}/{r.key}"
-        for name in view.lanes
-        if name != lane and _same_repo(view, name, lane)
-        for r in _rows_of(lanes, name)
-        if r.input.get("kind") != "loop" and phase_of(r) == phase
-    ]
-
-
-def registered_phases() -> set[str]:
-    """登録したパスの重なりで排他するフェーズ（確定仕様化）の id。入る前に登録が要る。"""
-    return {p.id for p in definition.load_phases().values() if p.registered}
-
-
-def spec_overlaps(view: PlanView, lanes: Lanes, lane: str, paths: Optional[Sequence[str]]) -> list[str]:
-    """確定仕様化を占める別のレーンの行のうち、登録したパスが `paths` と重なる行（`touch_hit` の規則）。`paths` が空か None なら空。"""
-    if paths is None:
-        return []
-    taken = {o for phase in registered_phases() for o in occupants(view, lanes, lane, phase)}
-    return [
-        f"{name}/{r.key}"
-        for name in view.lanes
-        for r in _rows_of(lanes, name)
-        if f"{name}/{r.key}" in taken and any(touch_hit(p, q) for p in paths for q in r.spec_paths)
-    ]
-
-
-def implementation_wait(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]:
-    """実装のフェーズに入る前に待つ先: レーンの `after` のうち満たしていない値を設定の順に返し（#4050 の決定 2）、後ろに
-    触る場所の待ち（`touches_wait`）を足す（#4295）。"""
-    return [a for a in view.lanes[lane].after if not after_met(a, lanes)] + touches_wait(view, lanes, lane, key)
-
-
-def _has_released_end(view: PlanView, notice: Mapping[str, Any]) -> bool:
-    """重なりの知らせの端（自分の計画の行）に、比較から外した作業があるか（#4304 の I6）。"""
-    other = notice["with"]
-    ends = {(notice["lane"], notice["row"])}
-    if other["plan"] == view.name:
-        ends.add((other["lane"], other["row"]))
-    return bool(view.released & ends)
-
-
-def _notice_waits(view: PlanView, lane: str, key: str) -> list[str]:
-    """行 `key` を待たせる、設計で確定した値どうしの重なりの開いた知らせ（`touches_overlap:<リクエストのキー>`）。"""
-    waits: list[str] = []
-    for request in view.open_requests():
-        body = request.body
-        if body.get("kind") != TOUCHES_OVERLAP or not body.get("design_files"):
-            continue
-        other = body["with"]
-        if _has_released_end(view, body):
-            continue
-        mine = (body["lane"], body["row"]) == (lane, key)
-        theirs = (other["plan"], other["lane"], other["row"]) == (view.name, lane, key)
-        if mine or theirs:
-            waits.append(f"{TOUCHES_OVERLAP}:{request.key}")
-    return waits
-
-
-def touches_wait(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]:
-    """行 `key` が実装のフェーズに入る前に触る場所のために待つ先（#4295 の I8・決定 3）。空なら待たない。
-
-    `touches_design`（設計の記録が無い・開き直しで設計 PR が作り直された）、`touches_compare`（自分の比較が記録に届いて
-    いない）、`touches_overlap:<リクエストのキー>`（設計で確定した値どうしの重なりの知らせが開いている）。
-    """
-    row = next((r for r in _rows_of(lanes, lane) if r.key == key), None)
-    if row is None:
-        return []
-    waits: list[str] = []
-    got = view.touches.get((lane, key))
-    if _uses_design_touches(view, lane, row):
-        if got is None or got.design_seq == 0:
-            waits.append("touches_design")
-        else:
-            current = view.current_design_prs
-            if (lane, key) in current and current[(lane, key)] != got.design_pr:
-                waits.append("touches_design")
-            if seq_of(view.seen, view.machine_id) < got.design_seq:
-                waits.append("touches_compare")
-    return waits + _notice_waits(view, lane, key)
-
-
-PhaseWait = Callable[[PlanView, Lanes, str, LaneRow, str, Optional[tuple[str, ...]]], list[str]]
-
-
-# 排他の規則（phases.json の exclusion）→ 待つ先を求める判定。表に無い規則（none・organizer_batch）は待たない
-EXCLUSION_WAITS: dict[str, PhaseWait] = {
-    stages.AFTER_TOUCHES: lambda view, lanes, lane, row, _phase, _paths: implementation_wait(view, lanes, lane, row.key),
-    stages.REGISTERED_PATHS: lambda view, lanes, lane, _row, _phase, paths: spec_overlaps(view, lanes, lane, paths),
-}
-
-
-def phase_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow, phase: str, paths: Optional[tuple[str, ...]]) -> list[str]:
-    """行が `phase` に入る前に待つ先。フェーズの表の排他の規則から判定を引く。空なら入ってよい。"""
-    rule = definition.load_phases()[phase].exclusion
-    return EXCLUSION_WAITS[rule](view, lanes, lane, row, phase, paths) if rule in EXCLUSION_WAITS else []
-
-
-def held_waits(view: PlanView, lanes: Lanes, lane: str, row: LaneRow) -> dict[str, list[str]]:
-    """待ちの行が待ったフェーズのそれぞれで、保存した登録のまま求め直した待つ先（フェーズ → 待つ先）。"""
-    return {p: phase_wait(view, lanes, lane, row, p, row.held_paths) for p in row.held_phase}
-
-
 # --- 変えたファイルと触る場所の重なり（#4295） ---------------------------------------------------------
 
 
@@ -753,12 +697,16 @@ class PlanSide:
 
 class Overlap(NamedTuple):
     """重なった組。`files` は重なったファイルの表示の値、`scope_files` はそのうち触る場所どうしで当たった分
-    （`{"label", "own", "other"}`。own は `own` の行の値、other は相手の行の値）。"""
+    （`{"label", "own", "other"}`。own は `own` の行の値、other は相手の行の値）。
+
+    `design_pairs` は触る場所どうしの重なりを作った値の組ごとの判定の材料（`{"label", "a", "b", "same_repo"}`。`a`・`b` は
+    `{"value", "literal"}`）。表示値が同じでもまとめない（同じ表示値でも組によってマージで解けるかが違う。#5298）。"""
 
     own: RowRef
     other: RowRef
     files: tuple[str, ...]
     scope_files: tuple[dict[str, str], ...] = ()
+    design_pairs: tuple[dict[str, Any], ...] = ()
 
 
 def _trimmed(value: str) -> str:
@@ -839,19 +787,25 @@ def _comparable(own: PlanView, x: _Side, y: _Side) -> bool:
     return True
 
 
-def _hits(x: _Side, y: _Side) -> tuple[list[str], list[dict[str, str]]]:
-    """2 つの行の重なったファイルと、触る場所どうしで当たった分。"""
+def _touch_item(t: Touch) -> dict[str, Any]:
+    return {"value": t.value, "literal": t.literal}
+
+
+def _hits(x: _Side, y: _Side) -> tuple[list[str], list[dict[str, str]], list[dict[str, Any]]]:
+    """2 つの行の重なったファイルと、触る場所どうしで当たった分と、その分を作った値の組（`label`・`a`・`b`）。"""
     files: set[str] = set()
     for changed, against in ((x.changed, (*y.scope, *y.changed)), (y.changed, x.scope)):
         files.update(_shown_value(c, t) for c, t in itertools.product(changed, against) if touches_meet(t, c))
     scoped: dict[tuple[str, str, str], dict[str, str]] = {}
+    pairs: dict[tuple[str, Touch, Touch], dict[str, Any]] = {}
     if not x.unsettled and not y.unsettled:
         for s, t in itertools.product(x.scope, y.scope):
             if touches_meet(s, t):
                 label = _shown_value(s, t)
                 scoped[(label, s.value, t.value)] = {"label": label, "own": s.value, "other": t.value}
+                pairs[(label, s, t)] = {"label": label, "a": _touch_item(s), "b": _touch_item(t)}
     files.update(label for label, _, _ in scoped)
-    return sorted(files), [scoped[k] for k in sorted(scoped)]
+    return sorted(files), [scoped[k] for k in sorted(scoped)], [pairs[k] for k in sorted(pairs)]
 
 
 def still_retained(own: PlanSide, peer: PlanSide) -> bool:
@@ -864,29 +818,38 @@ def overlap_pairs(own: PlanSide, others: Sequence[PlanSide], dirty: Collection[R
     """比べ直す行（`dirty`）を含む組の重なり（設計の「重なりの知らせの組の規則」）。重なりの無い組は返さない。
 
     同じ計画の組は、前後の鎖の無い別のレーンの行どうしで、レーンの名前の辞書順で先の行を自分の行にする。
+    組の判定の材料の `same_repo` は、2 本のレーンがどちらも計画のリポジトリで動くか（それぞれの計画の `lane_repo` が、
+    自分の計画の `repo` と等しいか）で、I13 と同じ比べ方にする（#5298 の決定 6）。
     """
     mine = _sides(own)
     found: list[Overlap] = []
+    home = own.view.repo
 
-    def add(x: _Side, y: _Side) -> None:
+    def add(x: _Side, y: _Side, peer: PlanView) -> None:
         if x.repo != y.repo or (x.ref not in dirty and y.ref not in dirty) or not _comparable(own.view, x, y):
             return
-        files, scoped = _hits(x, y)
+        files, scoped, pairs = _hits(x, y)
         if files:
-            found.append(Overlap(x.ref, y.ref, tuple(files), tuple(scoped)))
+            same = own.view.lane_repo(x.ref.lane) == home and peer.lane_repo(y.ref.lane) == home
+            design = tuple({**p, "same_repo": same} for p in pairs)
+            found.append(Overlap(x.ref, y.ref, tuple(files), tuple(scoped), design))
 
     edges = _order_graph(own.view, own.lanes)
     for x, y in itertools.combinations(sorted(mine, key=lambda s: (s.ref.lane, s.ref.row)), 2):
         if x.ref.lane != y.ref.lane and _concurrent(edges, (x.ref.lane, x.ref.row), (y.ref.lane, y.ref.row)):
-            add(x, y)
+            add(x, y, own.view)
     for peer in others:
         for x, y in itertools.product(mine, _sides(peer)):
-            add(x, y)
+            add(x, y, peer.view)
     return found
 
 
 def ordered_since(view: PlanView, lanes: Lanes, a: RowRef, b: RowRef, seq: int) -> bool:
-    """事象 `seq` より後の `after` の変更を順に当て、途中で 2 つの行の間に前後の鎖があったか。別の計画の組は偽。"""
+    """事象 `seq` より後の `after` の変更を順に当て、途中で 2 つの行の間に前後の鎖があったか。別の計画の組は偽。
+
+    同じ `batch` を持つ連続した変更（1 回で複数のレーンを変えた操作）はまとめて当て、まとめの後でだけ鎖を調べる。
+    操作の中の並びで現れる途中の状態は、利用者の意図に無いため（#5299）。
+    """
     if a.plan != view.machine_id or b.plan != view.machine_id:
         return False
     changes = [c for c in view.scope_log if c.row is None and c.after is not None and c.lane in view.lanes]
@@ -897,9 +860,10 @@ def ordered_since(view: PlanView, lanes: Lanes, a: RowRef, b: RowRef, seq: int) 
         edges = _order_graph(dataclasses.replace(view, lanes=specs), lanes)
         return not _concurrent(edges, (a.lane, a.row), (b.lane, b.row))
 
-    for change in changes:
-        if change.seq > seq:
-            after[change.lane] = change.after
-            if ordered():
-                return True
+    # 一括のまとまり: 同じ `batch` の連続した変更は 1 まとまり、`batch` の無い変更は 1 件ずつ（object() は互いに等しくない）
+    units = itertools.groupby((c for c in changes if c.seq > seq), key=lambda c: object() if c.batch is None else c.batch)
+    for _, unit in units:
+        after.update((c.lane, c.after) for c in unit)
+        if ordered():
+            return True
     return False

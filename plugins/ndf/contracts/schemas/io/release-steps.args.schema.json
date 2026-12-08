@@ -174,7 +174,7 @@
         },
         "--plugin": {
           "type": "string",
-          "description": "ブランチの名前にバージョンを使う単位（省けば単位の順の先頭）"
+          "description": "ブランチの名前にバージョンを使うユニット（省けばユニットの順の先頭）"
         },
         "--units": {
           "type": "array",
@@ -186,6 +186,13 @@
         "--pr": {
           "type": "integer",
           "description": "既にある PR の番号（承認の対象が production_pr の設定で必須。materials では、版上げの PR の今の HEAD とマージ先で資料を作り直す）"
+        },
+        "--prs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "スプリントの PR を <番号>@<HEAD の SHA> で指定する（範囲の種類が trunk の設定だけ）。本番ブランチの最新コミットを起点に、一時的な作業場所で指定順にマージし、承認用の版上げ PR を作る（本番ブランチは変えない）"
         }
       },
       "required": [
@@ -344,6 +351,43 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "guide-head",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "<所有者>/<リポジトリ>。省けば origin"
+        },
+        "--remote": {
+          "type": "string",
+          "description": "版上げのブランチを取得するリモートの名前"
+        },
+        "--branch": {
+          "type": "string",
+          "description": "版上げのブランチ"
+        },
+        "--worktree": {
+          "type": "string",
+          "description": "書き足しの作業場所"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--remote",
+        "--branch",
+        "--worktree"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "materials",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -382,7 +426,7 @@
         },
         "--plugin": {
           "type": "string",
-          "description": "ブランチの名前にバージョンを使う単位（省けば単位の順の先頭）"
+          "description": "ブランチの名前にバージョンを使うユニット（省けばユニットの順の先頭）"
         },
         "--units": {
           "type": "array",
@@ -754,6 +798,10 @@
         "--pr-body-only": {
           "type": "boolean",
           "description": "リリース記録を選ばず、--pr の PR の本文だけを返す（デプロイを飛ばした経路）"
+        },
+        "--merged-commit": {
+          "type": "boolean",
+          "description": "--pr-body-only で本文を PR として読み、マージのコミットも返す"
         },
         "--landed": {
           "type": "boolean",

@@ -53,6 +53,8 @@ class Snapshot:
     release: Optional[dict[str, Any]] = None
     # 触る場所の観測を読み直しのたびに打つか（`lane.observation_urgent`。#4295）。前のバージョンの写しには無いので、偽で補う
     urgent: bool = False
+    # 外す候補（`lift.lift_candidates`）がある動いている計画か（#5298）。前のバージョンの写しには無いので、偽で補う
+    lifts: bool = False
 
     @classmethod
     def of(cls, doc: dict[str, Any]) -> Snapshot:
@@ -121,7 +123,7 @@ def with_release(snap: dict[str, Any], release: Optional[dict[str, Any]]) -> dic
 
 
 def with_merged(snap: dict[str, Any], merged: Sequence[Sequence[Any]]) -> dict[str, Any]:
-    """写しへ、触る場所を外す・比較へ戻す作業（`run.merged_rows` の並び。#4304 の I6）を載せる。"""
+    """写しへ、触る場所を外す・比較へ戻す作業（`run_merged.merged_rows` の並び。#4304 の I6）を載せる。"""
     return replace(Snapshot.of(snap), merged=[list(m) for m in merged]).as_dict()
 
 
@@ -133,6 +135,11 @@ def with_released(snap: dict[str, Any], released: Sequence[tuple[str, str, str, 
 def with_urgent(snap: dict[str, Any], urgent: bool) -> dict[str, Any]:
     """写しへ、触る場所の観測を読み直しのたびに打つかを載せる（#4295）。"""
     return replace(Snapshot.of(snap), urgent=urgent).as_dict()
+
+
+def with_lifts(snap: dict[str, Any], lifts: bool) -> dict[str, Any]:
+    """写しへ、既定の順序が足した `after` を外す候補があるかを載せる（#5298）。"""
+    return replace(Snapshot.of(snap), lifts=lifts).as_dict()
 
 
 def with_idle(

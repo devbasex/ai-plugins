@@ -75,6 +75,22 @@ def _continue_key(
     return None
 
 
+def instruction_token(sid: Any, seq: Any) -> str:
+    """再開の指示の文字列 `<子の ID>:<番号>` を組み立てる。"""
+    return f"{sid}:{seq}"
+
+
+def instruction_sprint(token: str) -> str:
+    """再開の指示の文字列 `<子の ID>:<番号>` から子の ID を取り出す。"""
+    return token.rsplit(":", 1)[0]
+
+
+def _of_work(key: str, sid: str) -> bool:
+    """起動のキーが、スプリント `sid` の続きの起動（回答の後・中止・目標の再設定・起動し直し）のものか。"""
+    exact = (_continue_key(cancel=sid), _continue_key(goal=sid), _continue_key(goal=sid, recovery=True))
+    return key.startswith(_next_stem(sid)) or key in exact
+
+
 @dataclass(frozen=True)
 class Launch:
     """レーン `lane` の conductor を、行 `row` を始める入力で起動する手。`cancel` があればそのスプリントを中止する入力、
@@ -205,6 +221,11 @@ class Order:
     request: str
 
 
+@dataclass(frozen=True)
+class Lift:
+    """既定の順序が足した `after` のうち、外せるものを外す手（#5298）。何を外すかは書き込みの側がロックの下で決める。"""
+
+
 # まとめたリリースの進み（`release_assemble.PHASES`）のうち、組み立てを進める語（組み立ての前で対象がある・組み立て中）
 PHASE_NONE, PHASE_ASSEMBLING = "none", "assembling"
 ASSEMBLE_PHASES = (PHASE_NONE, PHASE_ASSEMBLING)
@@ -219,9 +240,12 @@ class Assemble:
     failure: Optional[dict[str, Any]] = None
 
 
-# まとめたリリースの進みのうち、承認の後の手を進める語（回答の後で結果の記録の前・記録の後でクローズか片付けの前）
-PHASE_ANSWERED, PHASE_SETTLING = "answered", "settling"
-SETTLE_PHASES = (PHASE_ANSWERED, PHASE_SETTLING)
+# まとめたリリースの進みのうち、承認の質問と承認の後の手を進める語（質問を出している間・回答の後で結果の記録の前・記録の後でクローズか
+# 片付けの前）。質問の間も観測のたびに、まとめたスプリントの PR の HEAD を照らす（#5119 の I6）
+PHASE_READY, PHASE_ANSWERED, PHASE_SETTLING = "ready", "answered", "settling"
+SETTLE_PHASES = (PHASE_READY, PHASE_ANSWERED, PHASE_SETTLING)
+# 写しの `release` の、質問の間（`ready`）に HEAD を照らす PR（開始の記録の `prs`）がある世代かのキー。無ければ `Settle` を出さない
+WATCHED = "watched"
 
 
 @dataclass(frozen=True)
@@ -238,4 +262,4 @@ class Touches:
     """レーンの触る場所の観測を 1 周打つ手（#4295）。"""
 
 
-Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Assemble, Settle, Touches, Sleep]
+Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Lift, Assemble, Settle, Touches, Sleep]

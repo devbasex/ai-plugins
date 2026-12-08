@@ -30,7 +30,6 @@ merge queue があればその方式でキューへの追加だけを送り、�
 
 from __future__ import annotations
 
-import base64
 import json
 import time
 from collections.abc import Callable
@@ -40,14 +39,14 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 from urllib.parse import quote
 
-from ndf.adapters import ci, github_merge, merge_queue
+from ndf.adapters import ci, github_merge, github_queue, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
 from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
 from ndf.adapters.publish import Publisher
 from ndf.core import branch_strategy, merge_method, release_config
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
 from ndf.domains.release import approval_decide, done_read, included_decide, names_decide, record, route_decide, trail
-from ndf.domains.release import required_checks
+from ndf.domains.release import queue_guard, required_checks
 from ndf.domains.release.land_judge import Gauged as Gauged
 from ndf.domains.release.land_judge import admin_bypasses, approval_state, config_of, gauge
 from ndf.domains.release.land_judge import read_release_settings as read_release_settings
@@ -98,9 +97,8 @@ def ruleset_mismatch(strategy: Strategy, facts: RuleFacts) -> list[dict]:
         return out
     if (method == merge_method.QUEUE) != facts.queue:
         out.append({"key": "merge.method", "declared": method, "ruleset": "merge queue あり" if facts.queue else "merge queue なし"})
-    queue_commit = facts.queue_merge_method.lower() if facts.queue_merge_method else None
-    if method == merge_method.QUEUE and facts.queue and queue_commit is not None and queue_commit != sec["merge"]["commit"]:
-        # キューは自分の merge_method でマージする。設定の履歴の作り方（merge.commit）と違えば投入前に止める
+    queue_commit = route_decide.queue_commit_mismatch(strategy, facts.queue_merge_method) if facts.queue else None
+    if queue_commit is not None:
         out.append({"key": "merge.commit", "declared": sec["merge"]["commit"], "ruleset": f"merge queue のマージ方式 {queue_commit}"})
     if method == "strict" and not facts.up_to_date:
         out.append({"key": "merge.method", "declared": method, "ruleset": "最新のマージを求めない"})
@@ -435,15 +433,7 @@ class Lander:
 
     def _file_at(self, ref: str, path: str) -> Optional[str]:
         """`ref` の時点のファイルの中身（無ければ None）。"""
-        try:
-            got = self.hub.rest("GET", f"/repos/{self.hub.repo}/contents/{quote(path)}", params={"ref": ref})
-        except GitHubError as exc:
-            if exc.status == NOT_FOUND:
-                return None
-            raise
-        if not isinstance(got, dict) or got.get("encoding") != "base64":
-            return None
-        return base64.b64decode(text_of(got["content"])).decode("utf-8", errors="replace")
+        return github_queue.contents_text(self.hub, self.hub.repo, path, ref)
 
     def _version_rows(self, ref: str) -> list[tuple[str, str]]:
         """`ref` の時点の登録から求めた版数の候補（`version_rows`）。"""
@@ -491,15 +481,35 @@ class Lander:
                 out.append({"number": n, "bump": True, "approved_release": True})
         return out
 
+    def _is_bundle(self, pull: Pull) -> bool:
+        """PR がまとめの PR（上げるユニットが無いまとめたリリース。#5119）か。ブランチ名だけでなく設定でも決める（`is_bundle_pull`）。"""
+        return route_decide.is_bundle_pull(self.strategy, pull.head_ref)
+
     def _gate(self, pull: Pull) -> Gate:
         """本番の PR を入れる前の確かめ（ruleset とセクションの一致・マージの方式ごとの確かめ）。"""
-        rules = self.hub.rule_facts(self.production)
+        # 規則の一覧は 1 回だけ読み、ruleset の事実とまとめの PR の確かめ（`queue_guard`）で共有する（PR 5319 の r2-9）
+        try:
+            listed: Optional[list[dict]] = self.hub.branch_rules(self.production)
+        except GitHubError:
+            listed = None
+        rules = self.hub.rule_facts(self.production, listed) if listed is not None else None
         if rules is None:
             return Gate(Landed(False, "refused", f"本番ブランチ {self.production} の ruleset を読めない（比べずに入れない）"))
         mismatch = ruleset_mismatch(self.strategy, rules)
         if mismatch:
             return Gate(Landed(False, "refused", "セクションと ruleset が食い違う: " + json.dumps(mismatch, ensure_ascii=False)))
         landing = self.landing
+        if landing.method == merge_method.QUEUE and self._is_bundle(pull) and rules.queue_grouping != merge_method.ALLGREEN:
+            # HEADGREEN は末尾の項目のチェックだけでグループを入れ、版数の確かめに落ちたまとめの PR も後ろの項目と一緒に入る（PR 5197 の r3-3）
+            why = f"本番ブランチの merge queue のグループの方式が {merge_method.ALLGREEN} でない（{rules.queue_grouping}）"
+            return Gate(Landed(False, "refused", f"#{pull.number} はまとめの PR だが、{why}。{merge_method.ALLGREEN} にしてから入れる"))
+        if landing.method == merge_method.QUEUE and self._is_bundle(pull):
+            # 先に並ぶ PR と合わせて版数が変わるかは、キューの検査だけが確かめる。検査が必須でない・まとめの PR を確かめないバージョンに
+            # 固定されていれば入れない（PR 5319 の r1-1）
+            assert listed is not None
+            unchecked = queue_guard.bundle_check_problem(self.hub, listed)
+            if unchecked is not None:
+                return Gate(Landed(False, "refused", f"#{pull.number} はまとめの PR だが、本番ブランチの{unchecked}"))
         pr: Optional[dict] = None
         if landing.method != "direct":
             # 版数を比べるのは merge-queue で版数を持つ設定だけ。strict は HEAD を含むかだけを見て版数の保存先とファイルを読まず、
@@ -837,7 +847,9 @@ class Lander:
         """`--approval` を受けた実行で、本番の PR のマージを確かめた直後（戻す PR より先）に、リリース記録を書く（これまで共通の
         workflow が `release-steps record` で書いたもの）。書けたか要らなければ None、書けなければ理由の文。版上げの PR を作らない
         設定（`route_of` の `release_pr`・`bump` が偽）では書かない。記録は既にある記録を重ねずに書く（`record.write`）。"""
-        if self.approval is None:
+        # まとめの PR は版数を上げないので、リリース記録を書かない。入れた後の再開では、入れた時点の設定が今と違いうるので
+        # ブランチ名で決める（まとめの書式の名前からは版数を読めず、記録はどの設定でも書けない。PR 5197 の r1-20）
+        if self.approval is None or names_decide.is_bundle_branch(pull.head_ref):
             return None
         if self.record is not None:
             return self.record(pull, sha)
@@ -909,14 +921,27 @@ class Lander:
         if landed is not None:
             return self._already_done(landed) or self._resume_merged(number, landed, deadline)
         route = route_decide.route_of(self.strategy)
-        if route.release_pr and route.bump:
+        if route.release_pr and route.bump and not self._is_bundle(pull):
             # 版上げの PR はリリースのブランチから出す。`production_pr` ではスプリントの PR が本番の PR を兼ね、
-            # 版数を持たない `merge_base_branch`（bump が偽）ではベースブランチから本番への PR そのものを入れる
+            # 版数を持たない `merge_base_branch`（bump が偽）ではベースブランチから本番への PR そのものを入れる。
+            # まとめの PR（#5119）はブランチ名の検査を通さず、版数を変えないことをキューの検査（`ndf ci queue-check`）が確かめる
+            if names_decide.is_bundle_branch(pull.head_ref):  # まとめの書式でも、設定が対象外なら入れない
+                why = route_decide.bundle_pull_unsupported(self.strategy)
+                return Landed(False, "refused", f"#{pull.number} はまとめの PR のブランチ名だが、この設定ではまとめの PR を入れない: {why}")
             names_decide.formats_of(self.strategy.section["release"]).version_of_branch(pull.head_ref)
         if pull.base_ref != self.production:
             moved = self._moved_away(pull) if self.config_oid is not None else None
             return moved if moved is not None else self._merge(pull, deadline, SYNC_METHOD)
         return self._land_production(pull, deadline)
+
+    def _enter(self, pull: Pull, deadline: float, gate: Gate) -> Landed:
+        """通常の入れ方: ruleset の無い `strict` は早送り、ほかは方式の GitHub のマージ（キューなら先頭へ）。"""
+        landing = self.landing
+        if landing.method == "strict" and gate.rules is not None and not gate.rules.present and gate.pr is not None:
+            return self._fast_forward(pull, deadline, gate.pr["tip"])
+        queue = landing.method == merge_method.QUEUE
+        jump = queue and gate.pr is not None and may_bump(gate.pr)
+        return self._merge(pull, deadline, landing.commit, How(gate.bypass, jump, queue))
 
     def _land_production(self, pull: Pull, deadline: float) -> Landed:
         """本番ブランチ宛ての PR を、主体・token・ruleset・方式の確かめの後に入れ、要ればベースブランチへ戻す。"""
@@ -934,12 +959,7 @@ class Lander:
         gate = self._gate(pull)
         if gate.stop is not None:
             return gate.stop
-        if landing.method == "strict" and gate.rules is not None and not gate.rules.present and gate.pr is not None:
-            done = self._fast_forward(pull, deadline, gate.pr["tip"])
-        else:
-            queue = landing.method == merge_method.QUEUE
-            jump = queue and gate.pr is not None and may_bump(gate.pr)
-            done = self._merge(pull, deadline, landing.commit, How(gate.bypass, jump, queue))
+        done = self._enter(pull, deadline, gate)
         if not done.merged:
             return done
         sha = done.production_sha

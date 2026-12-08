@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Optional
+
+from ndf.progress.lane.merge_files import MergeFiles
 
 # 計画のステートマシンの中の、計画そのものの行のキー（規則・形の番号を持つ）。レーン名の形に当たらない語にする
 PLAN_ROW = "@plan"
@@ -16,8 +18,13 @@ PAUSED = "paused"
 DONE_STATES = (COMPLETED, CANCELLED)
 # レーンの状態の語のうち、行の状態に無いもの（after 待ち）
 WAITING_AFTER = "waiting_after"
-# まとめたリリースが止まったことを知らせるリクエストの種類。閉じると `ready` が指すリクエストの起動の記録が空に戻る
+# まとめたリリースが止まったことを知らせるリクエストの種類。閉じると `ready` が指すリクエストの起動の記録は、打った回数を 0 に戻し、
+# 再開の項目（`RESUMED`）を付けて残る（結び付けた実行と後処理の結果を捨てずに、止まった所から実行し直す。#5119）
 RELEASE_STUCK = "release_stuck"
+RESUMED = "resumed"
+# 止まりを閉じるときに再開を指定した、取り消された実行の id（`ndf lanes request close --resume-run`）。この項目の実行の取り消しでは止めない。
+# 知らせを閉じるだけでは立たず、人が取り消した CD を再開の指示なしに起動し直さない（#5119 の r3-5）
+RESUMED_RUN = "resumed_run"
 # 起動の記録（`release_dispatched`）の `step` のうち、組み立ての起動の語。この記録は組み立ての開始の記録へ畳み、リクエストへは畳まない
 DISPATCH_ASSEMBLE = "assemble"
 # フェーズへの出入りの事象（#4050）。行がフェーズに入った・候補の全部が待った（レーン）と、待ちの知らせ（計画）
@@ -38,6 +45,24 @@ FAILURES, UNVERIFIED = "failures", "unverified"
 DEFAULT_MODE = "standard"
 # 空いた時間にやることの一覧の事象（計画。#4050 の決定 7）と、一覧を作り直す時点になる行の終わりの知らせ（計画）
 IDLE_LISTED, IDLE_ADJUSTED, LANE_ROW_ENDED = "idle_listed", "idle_adjusted", "lane_row_ended"
+# 重なってもマージで解くファイルの一覧の記録の事象（計画。#5298）。設定ファイルの一覧を同期した最後の値を持つ
+MERGE_FILES_SET = "merge_files_set"
+# `lane_changed` の中身の `rule` の値（#5298）: 既定の順序が `after` を足した変更と、足した `after` を外した変更。
+# `rule` の無い変更はオーガナイザーのもの
+ORDER_RULE, LIFT_RULE = "default_order", "default_order_lifted"
+# 足した `after` を外さなかった理由（組ごと）と、断った組と判定の入力の番号を残す事象（計画。#5298）
+ORDER_KEPT, ORDER_CHECKED = "default_order_kept", "default_order_checked"
+# レーンの設定の変更の事象（計画）と、順番表の行を足す・動かす事象（レーン）
+LANE_CHANGED, ROW_ADDED, ROW_MOVED = "lane_changed", "row_added", "row_moved"
+# 足した `after` を外せるかの判定の入力を変える事象の種類（#5298）。計画の事象と、レーンのステートマシンの事象。
+# `touches_found` は設計の記録だけを数える（`fold._note_input`）。外す判断は差分を読まない
+PLAN_INPUT_KINDS = frozenset(
+    {"created", "lane_added", LANE_CHANGED, TOUCHES_FOUND, "touches_released", "touches_restored", MERGE_FILES_SET}
+)
+LANE_INPUT_KINDS = frozenset({ROW_ADDED, ROW_MOVED, "row_cancelled", "row_started", "row_ended"})
+# `lane_changed` の中身の、`lane add --replace` が移した元の行 `<レーン>/<行>`（#5298）。この変更は `after` を付け替えるだけで、
+# オーガナイザーが `after` を書いた変更と違い、既定の順序が足した組を手放さない
+MOVED = "moved_from"
 
 
 @dataclass(frozen=True)
@@ -60,6 +85,27 @@ class IdleFold:
 
 
 @dataclass(frozen=True)
+class DefaultAfter:
+    """既定の順序が足した `after` の組 1 つ（#5298）。`row` は後にした側の行のキー、`ref` は足した `after` の値、
+    `kept` は最後に記録した、外さなかった理由（記録が無ければ None）。
+    """
+
+    row: str
+    ref: str
+    kept: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class Checked:
+    """最後の `default_order_checked`（#5298）。`basis` はステートマシンの ID → 判定の入力を変えた最後の事象の番号、
+    `refused` はそのとき断った組（レーン, 行のキー, ref）。
+    """
+
+    basis: Mapping[str, int]
+    refused: tuple[tuple[str, str, str], ...]
+
+
+@dataclass(frozen=True)
 class LaneSpec:
     """計画のステートマシンのレーンの行。`after` の要素は `<レーン>`（レーンの全行）か `<レーン>/<行のキー>`。
 
@@ -78,6 +124,8 @@ class LaneSpec:
     goal: Optional[str] = None
     # 設計で触る場所を決めるレーン。設計の記録の無い設計中の行を I13 の触る場所の比較から外す（#4295）
     touches_from_design: bool = False
+    # 既定の順序が足し、自動で外してよい `after` の組。どの組の `ref` も `after` にある（#5298 の不変条件 I38）
+    default_after: tuple[DefaultAfter, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -102,13 +150,17 @@ class RowTouches:
 
 @dataclass(frozen=True)
 class ScopeChange:
-    """触る場所か `after` を変えた事象 1 件。`row` が None ならレーンの設定の変更。変えていない項目は None。"""
+    """触る場所か `after` を変えた事象 1 件。`row` が None ならレーンの設定の変更。変えていない項目は None。
+
+    `batch` は、複数のレーンを 1 回で変えた操作（`plan.change_lanes`）の事象どうしが同じ値を持つ識別子（#5299）。
+    """
 
     seq: int
     lane: str
     row: Optional[str] = None
     files: Optional[tuple[str, ...]] = None
     after: Optional[tuple[str, ...]] = None
+    batch: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +169,7 @@ class Request:
 
     `answer` は回答の記録（`request_answered`。`result`・`reason`・`by`・`row`・`sprint_id`）、`delivered` は回答を渡した記録の
     `via`（`answer_delivered`）、`level` は閉じるときに指定した上げる桁、`dispatched` はマージの起動の記録（`release_dispatched`）。
+    `closed_rule` は既定の順序が閉じたときの結果の語（閉じるイベントの `rule`。#5298）で、それ以外の閉じ方は None。
     """
 
     key: str
@@ -131,6 +184,7 @@ class Request:
     delivered: Optional[str] = None
     level: Optional[str] = None
     dispatched: Optional[dict[str, Any]] = None
+    closed_rule: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -163,7 +217,7 @@ class PlanView:
     design_overlaps: tuple[dict[str, Any], ...] = ()
     places: tuple[dict[str, str], ...] = ()
     owed: dict[str, dict[str, Any]] = field(default_factory=dict)
-    # （レーン, 行）→ スプリントの文脈の今の design_pr（`lane.read_view` が埋める。実装前の記録を持つ行だけ）
+    # （レーン, 行）→ スプリントの文脈の今の design_pr（`lane.read_view` が埋める。記録を持つ実行中の行のうち、実装前の行と既定の順序が足した組の行だけ）
     current_design_prs: dict[tuple[str, str], Optional[int]] = field(default_factory=dict)
     # 比べられないまま完了した相手（`plan_completed` の unverified）
     unverified: tuple[dict[str, Any], ...] = ()
@@ -177,6 +231,14 @@ class PlanView:
     decided: tuple[dict[str, Any], ...] = ()
     # まとめたリリースの組み立ての開始の記録（`release_assembly_started` の中身）。書いた順
     assemblies: tuple[dict[str, Any], ...] = ()
+    # 重なってもマージで解くファイルの一覧と、同期の失敗の診断・最後の `merge_files_set` の事象の番号（無ければ空・None・0。#5298）
+    merge_files: MergeFiles = field(default_factory=MergeFiles)
+    merge_files_invalid: Optional[str] = None
+    merge_files_seq: int = 0
+    # 足した `after` を外さなかった最後の判定と、ステートマシンの ID → 判定の入力を変えた最後の事象の番号（#5298。
+    # レーンのステートマシンの番号は `lane.read_view` が足す）
+    checked: Optional[Checked] = None
+    input_seqs: dict[str, int] = field(default_factory=dict)
 
     def open_requests(self) -> list[Request]:
         return [r for r in self.requests.values() if r.closed is None]
@@ -188,6 +250,10 @@ class PlanView:
         """
         declared = self.lanes[name].repo
         return declared if declared is not None else self.repo
+
+    def with_after(self, name: str, after: tuple[str, ...]) -> PlanView:
+        """レーン `name` の `after` を `after` に置き換えた計画。元の計画は変えない。"""
+        return replace(self, lanes={**self.lanes, name: replace(self.lanes[name], after=after)})
 
 
 @dataclass(frozen=True)

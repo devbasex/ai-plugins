@@ -65,7 +65,7 @@ SHORT_SHA = 12
 
 def _versions(planned: Sequence[version_decide.Planned]) -> list[str]:
     if not planned:
-        return ["- バージョンを上げる単位は無い"]
+        return ["- バージョンを上げるユニットは無い"]
     return [f"- {p.plugin}: {p.current} → {p.next}（範囲の起点 {p.since[:SHORT_SHA]}）" for p in planned]
 
 

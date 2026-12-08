@@ -15,7 +15,6 @@ import email.utils
 import json
 import re
 import subprocess
-import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -31,9 +30,10 @@ from ndf.core import design_results
 from ndf.core.plan import units_files
 from ndf.progress import command, lane, model, stages, store
 from ndf.progress import plan as table
-from ndf.progress.lane import launch, machine
-from ndf.progress.plan import run_decide
+from ndf.progress.lane import machine
+from ndf.progress.plan import merge_sync, run_decide
 from ndf.progress.plan import touches_decide as decide
+from ndf.progress.plan.touches_peers import _all_rows, _dirty, _owed, _Peers, _read_peers, _tell
 from ndf.progress.store import TOUCHES
 
 POLL = "parallel-run.poll"
@@ -102,14 +102,12 @@ class Cycle:
     failed_peers: set[str] = field(default_factory=set)
     # 直近の `_observed_rows` でスプリントの記録を読めなかった（レーン, 行, 理由）
     unreadable: list[tuple[str, lane.LaneRow, str]] = field(default_factory=list)
+    # 1 周に 1 回だけ読んだ、マージで解くファイルの一覧の設定（`_one_round` が置き、比べ直しがロックの下で同期する。#5298）
+    merge_source: Optional[merge_sync.MergeSource] = None
 
     @property
     def pid(self) -> str:
         return self.spec["plan_id"]
-
-
-def _tell(text: str) -> None:
-    print(f"ndf lanes: 触る場所の観測: {text}", file=sys.stderr)
 
 
 def _on_own_db(ctx: Cycle, body: Any) -> Any:
@@ -675,108 +673,9 @@ def _write_repo(
 # --- 比較 ---------------------------------------------------------------------------------------
 
 
-def _peer_sources(ctx: Cycle) -> list[machine.PeerSource]:
-    """マシンの索引・中継の登録簿・記録した所在の、ほかの計画の開き先。"""
-    listed = launch.wrappers()
-    if listed is None:
-        listed = dict()
-    places = [(str(cwd), name) for cwd, name in machine.discover(listed)]
-    places += [(p.cwd, p.plan) for p in machine.indexed()]
-    places += [(p["cwd"], p["plan"]) for p in ctx.view.places]
-    return machine.peer_sources(ctx.pid, places)
-
-
 def _named_side(ctx: Cycle, side: lane.PlanSide, cwd: str) -> lane.PlanSide:
     repos = {name: _repository_of(ctx, _clone_of(ctx, side.view, name, cwd))[0] for name in side.view.lanes}
     return dataclasses.replace(side, repos=repos)
-
-
-@dataclass
-class _Peers:
-    sides: list[lane.PlanSide] = field(default_factory=list)
-    places: dict[str, dict[str, str]] = field(default_factory=dict)
-    unreadable: dict[str, str] = field(default_factory=dict)
-    skipped: set[str] = field(default_factory=set)
-
-
-def _read_peers(ctx: Cycle) -> _Peers:
-    """ほかの計画を、開かなかった周が続いた順に読む。相手ごとの締め切りで区切り、自分の追記の予算を残す。"""
-    got = _Peers()
-    owed = ctx.view.owed
-    sources = _peer_sources(ctx)
-    for source in sorted(sources, key=lambda s: (-(owed[s.place.plan_id]["skipped"] if s.place.plan_id in owed else 0), s.place.plan_id)):
-        pid, place = source.place.plan_id, source.place
-        got.places[pid] = {"plan_id": pid, "cwd": place.cwd, "plan": place.plan}
-        budget = store.budget(source.url, ctx.peer_wait)
-        now = time.monotonic()
-        last = ctx.deadline - ctx.own_budget
-        if last - now < budget:
-            got.skipped.add(pid)
-            continue
-        try:
-            side = machine.read_peer(source, min(now + budget, last))
-        except machine.UNREADABLE as exc:
-            _tell(f"計画 {place.plan}（{place.cwd}）を読めない: {type(exc).__name__}")
-            got.unreadable[pid] = type(exc).__name__
-            continue
-        got.sides.append(_named_side(ctx, side, place.cwd))
-    return got
-
-
-def _dirty(side: lane.PlanSide, seen: Mapping[str, int]) -> set[lane.RowRef]:
-    """比較済みの事象番号より後に、比べ直す事象のある行（I7）。"""
-    view = side.view
-    plan_base = lane.seq_of(seen, view.machine_id)
-    changed = {c.lane for c in view.scope_log if c.row is None and c.seq > plan_base}
-    out: set[lane.RowRef] = set()
-    for name, spec in view.lanes.items():
-        base = lane.seq_of(seen, spec.machine_id)
-        for row in side.lanes[name]:
-            got = view.touches.get((name, row.key))
-            found = got is not None and got.seq > plan_base
-            # 比較から外した・戻した行は比べ直す（外した行の前の重なりを消し、戻した行を知らせ直せるようにする）
-            found = found or ((name, row.key) in view.release_seqs and view.release_seqs[(name, row.key)] > plan_base)
-            if name in changed or found or row.added_seq > base or row.started_seq > base:
-                out.add(lane.RowRef(view.machine_id, name, row.key))
-    return out
-
-
-def _all_rows(side: lane.PlanSide) -> set[lane.RowRef]:
-    return {lane.RowRef(side.view.machine_id, name, r.key) for name in side.view.lanes for r in side.lanes[name]}
-
-
-def _final_tried(view: Any, rows: Mapping[str, list[lane.LaneRow]]) -> bool:
-    """自分の計画の始まったスプリントの行すべてに最後の観測があるか。"""
-    return all(
-        lane.final_seq(view, name, r.key) is not None
-        for name in view.lanes
-        for r in rows[name]
-        if r.input.get("kind") == "sprint" and r.started_seq > 0
-    )
-
-
-def _owed(ctx: Cycle, view: Any, rows: Mapping[str, list[lane.LaneRow]], peers: _Peers) -> dict[str, dict[str, Any]]:
-    """読めなかった・開かなかった計画の持ち越し。読めた計画は外す。失敗の回数は周に 1 回だけ増やす。"""
-    out = {k: dict(v) for k, v in view.owed.items()}
-    mine = {view.machine_id, *(spec.machine_id for spec in view.lanes.values())}
-    boundary = {k: v for k, v in view.seen.items() if k in mine}
-
-    def entry(pid: str) -> dict[str, Any]:
-        return out.setdefault(pid, {"plan_id": pid, "since": boundary, lane.FAILURES: 0, "reason": "", "skipped": 0})
-
-    for side in peers.sides:
-        out.pop(side.view.machine_id, None)
-    for pid, reason in peers.unreadable.items():
-        item = entry(pid)
-        if pid not in ctx.failed_peers:
-            item[lane.FAILURES] += 1
-            ctx.failed_peers.add(pid)
-        item.update(reason=reason, skipped=0)
-        if _final_tried(view, rows):
-            item["final_tried"] = True
-    for pid in peers.skipped:
-        entry(pid)["skipped"] += 1
-    return out
 
 
 def _seen_now(conn: Any, view: Any, sides: Sequence[lane.PlanSide], before: Mapping[str, int]) -> dict[str, int]:
@@ -795,14 +694,18 @@ def _compared_pairs(own: lane.PlanSide, peers: _Peers) -> tuple[list[lane.Overla
     view = own.view
     since = lane.seq_of(view.seen, view.machine_id)
     mine = _dirty(own, view.seen)
-    if any(c.after is not None and c.row is None and c.seq > since for c in view.scope_log):
+    # 一覧が変わった（前回の比較より後に `merge_files_set` がある）ときも、すべての行を比べ直す（#5298）
+    relisted = view.merge_files_seq > since
+    if relisted or any(c.after is not None and c.row is None and c.seq > since for c in view.scope_log):
         mine = _all_rows(own)
+    # 一覧が変わったときの mine は自計画の全行なので、ほかの計画との組でも使い回す
+    relisted_rows = mine if relisted else set()
     dirty = set(mine)
     found = [o for o in lane.overlap_pairs(own, (), mine) if o.other.plan == view.machine_id]
     for side in peers.sides:
         other = side.view.machine_id
         base = view.owed[other]["since"] if other in view.owed else view.seen
-        rows = _dirty(own, base) | _dirty(side, base)
+        rows = _dirty(own, base) | _dirty(side, base) | relisted_rows
         dirty |= rows
         found += [o for o in lane.overlap_pairs(own, [side], rows) if o.other.plan == other]
     return found, dirty
@@ -841,8 +744,8 @@ def _behind(view: Any, rows: Mapping[str, list[lane.LaneRow]]) -> bool:
 
 
 def _write_compared(ctx: Cycle, conn: Any, notice: decide.Notices, payload: dict[str, Any]) -> None:
-    for key in notice.close:
-        table.close_request(conn, ctx.pid, key, "重なるファイルが増えた", ACTOR)
+    for key, reason in notice.close:
+        table.close_request(conn, ctx.pid, key, reason, ACTOR)
     for body in notice.open:
         table.open_request(conn, ctx.pid, body, f"レーン {body['lane']} の触る場所が重なる", ACTOR)
     store.append_latest(conn, ctx.pid, [model.EventDraft(lane.TOUCHES_COMPARED, ACTOR, payload=payload)])
@@ -852,13 +755,16 @@ def _write_compared(ctx: Cycle, conn: Any, notice: decide.Notices, payload: dict
 def _compare_body(ctx: Cycle, conn: Any, peers: _Peers, fresh: bool) -> None:
     lane.lock_plan(conn, ctx.pid)
     view, rows = lane.read_view(conn, ctx.pid)
+    if ctx.merge_source is not None:
+        # ロックの下で読み込んだ計画の一覧と比べて同期し、同期後の計画で続ける
+        view = merge_sync.sync_view(conn, ctx.pid, ctx.merge_source, ACTOR, view)
     if view.state not in run_decide.WATCHED_STATES:
         return
     repos = {name: _repository_of(ctx, _clone_of(ctx, view, name, ctx.spec["cwd"]))[0] for name in view.lanes}
     own = lane.PlanSide(view, rows, repos)
     overlaps, dirty = _compared_pairs(own, peers)
     notice = decide.overlap_notices(view, overlaps, dirty, _notice_context(view, rows, overlaps, peers))
-    owed = _owed(ctx, view, rows, peers)
+    owed = _owed(ctx.failed_peers, view, rows, peers)
     listed_owed = [owed[k] for k in sorted(owed)]
     places = _written_places(own, peers, owed)
     # 比べ直すものが無ければ書かない（毎周の事象を増やさない）
@@ -887,7 +793,7 @@ def compare_overlaps(ctx: Cycle, others: Optional[_Peers] = None) -> _Peers:
     `others` を渡せば、ほかの計画を探さず読み直さずに相手にする（`fresh: false`）。読んだほかの計画を返す。
     """
     fresh = others is None
-    peers = _read_peers(ctx) if others is None else others
+    peers = _read_peers(ctx, lambda side, cwd: _named_side(ctx, side, cwd)) if others is None else others
     try:
         if time.monotonic() >= ctx.deadline:
             raise store.StoreBusy("比較を始める前に周の締め切りに届いた")
@@ -933,6 +839,8 @@ def _cycle(spec: Mapping[str, Any], memory: Memory) -> Cycle:
 
 def _one_round(ctx: Cycle) -> None:
     record_designs(ctx)
+    # 一覧の設定は 1 周に 1 回だけ、ロックの外で読む（比べ直しを 2 回行う周も同じ入れ物を使う。#5298）
+    ctx.merge_source = merge_sync.MergeSource(merge_sync.read_merge_files(Path(ctx.spec["cwd"])))
     _read_own(ctx)
     if ctx.memory.diff_first:
         record_diffs(ctx)

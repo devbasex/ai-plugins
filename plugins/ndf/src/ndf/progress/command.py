@@ -381,6 +381,21 @@ def read_current(conn: Any, machine_id: str) -> Current:
     return Current(rev, raw, definition.with_current_optional_inputs(stages.snapshot_from(raw)), store.read_events(conn, machine_id))
 
 
+def read_own_current(cwd: Path, machine_id: str) -> Current:
+    """`cwd` のリポジトリのステートマシン `machine_id` を読むだけで読む（保存先を作らない。無ければ `store.StoreNotReady`）。
+
+    ステートマシンが無い・別のリポジトリのものなら `model.Refused`。リポジトリの突き合わせは定義も事象も読む前に行い、
+    拒否の文にどちらのリポジトリの識別も載せない（`NDF_PROGRESS_DB` で共有する DB でも所属を漏らさない）。"""
+    root = store_root_of(cwd)
+    with store.open_existing(store.default_url(root), root) as st, store.transaction(st) as conn:
+        meta = store.read_machine(conn, machine_id)
+        if meta is None:
+            raise model.Refused(f"ステートマシン {machine_id} は無い")
+        if meta["repo"] != repo_id(cwd):
+            raise model.Refused(f"ステートマシン {machine_id} はこのリポジトリのものでない")
+        return read_current(conn, machine_id)
+
+
 # 追記の打ち直し（`requirements_stage` も使うので store が持つ）。呼び手は今の名前で読む
 append_attempts, retrying_transaction = store.append_attempts, store.retrying_transaction
 

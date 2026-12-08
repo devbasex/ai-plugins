@@ -56,6 +56,10 @@
           "type": "boolean",
           "description": "リリース後テストを打つか（close-plan）"
         },
+        "bundle": {
+          "type": "integer",
+          "description": "まとめの PR で入ったリリースの、まとめの PR の番号。リリース後テストの結果と閉じの根拠を置く（close-plan）"
+        },
         "pace": {
           "type": "string",
           "description": "pace（close-plan）"

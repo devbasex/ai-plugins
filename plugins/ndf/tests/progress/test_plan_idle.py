@@ -485,7 +485,7 @@ def test_only_the_organizer_writes_the_list(opened, refused, actor):
      ({"NDF_LANES_RUN": "p6", "NDF_RELAY_PLAN": "p6"}, "conductor")],
 )  # fmt: skip
 def test_caller_actor_reads_the_markers_of_who_is_not_the_organizer(environ, actor):
-    assert plan_cli.caller_actor(environ) == actor
+    assert idle.caller_actor(environ) == actor
 
 
 @pytest.fixture
@@ -522,7 +522,7 @@ def test_lanes_run_marks_itself_and_its_children_as_the_workflow(where, capsys, 
     seen = []
 
     def fake_advance(where, name, pol, before=None):
-        seen.append(plan_cli.caller_actor(os.environ))
+        seen.append(idle.caller_actor(os.environ))
         return {"outcome": "completed", "launched": [], "failed": [], "errors": []}
 
     monkeypatch.setattr(plan_cli.run, "advance", fake_advance)
@@ -540,8 +540,8 @@ def test_relay_children_of_the_workflow_do_not_inherit_its_marker(tmp_path):
 
     parent = {"NDF_LANES_RUN": "p6", "PATH": "/usr/bin"}
     organizer = hub.spawn_env(parent, tmp_path, "o1", {})
-    assert "NDF_LANES_RUN" not in organizer and plan_cli.caller_actor(organizer) == "organizer"
-    assert plan_cli.caller_actor(hub.spawn_env(parent, tmp_path, "a", {"plan": "p6"})) == "conductor"
+    assert "NDF_LANES_RUN" not in organizer and idle.caller_actor(organizer) == "organizer"
+    assert idle.caller_actor(hub.spawn_env(parent, tmp_path, "a", {"plan": "p6"})) == "conductor"
 
 
 def test_cli_lets_the_organizer_set_refresh_and_show(where, capsys, monkeypatch):

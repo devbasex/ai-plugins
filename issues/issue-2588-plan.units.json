@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "issues": [
+    2588
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "テストの閾値を上限の設定から読む",
+      "files": [
+        "plugins/ndf/tests/domains/relay/test_relay_decide.py",
+        "plugins/ndf/tests/support/relay_children.py::make_settings"
+      ],
+      "lines": 40,
+      "criteria": [
+        "2588:5",
+        "2588:8"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "切り替えの閾値を 80% と 80% にする",
+      "files": [
+        "plugins/ndf/contracts/limits/relay.five-hour-guard.json",
+        "plugins/ndf/contracts/limits/relay.weekly-guard.json",
+        "plugins/ndf/tests/domains/relay/test_relay_decide.py"
+      ],
+      "lines": 50,
+      "criteria": [
+        "2588:1",
+        "2588:2",
+        "2588:3",
+        "2588:4",
+        "2588:8"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "手順書と確定仕様の閾値の記述を、上限の設定のファイルを指す形にする",
+      "files": [
+        "plugins/ndf/skills/development-workflow/references/relay-accounts.md",
+        "docs/specifications/ndf-relay-account-switching.md"
+      ],
+      "lines": 30,
+      "criteria": [
+        "2588:6",
+        "2588:7"
+      ],
+      "after": []
+    }
+  ],
+  "units": [
+    {
+      "name": "切り替えの閾値を 80% にする",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3"
+      ],
+      "after": []
+    }
+  ]
+}

@@ -103,7 +103,7 @@ def branch_state(repo: git.Git, declared: tuple[str, ...] = (), remote: Optional
     """
     remote = remote if remote is not None else repo.remote()
     head = repo.remote_default_branch(remote)
-    refs_done = repo.attempt("for-each-ref", "--format=%(refname:short)", f"refs/remotes/{remote}")
+    refs_done = repo.ref_rows("%(refname:short)", f"refs/remotes/{remote}")
     refs = refs_done.stdout.split() if refs_done.returncode == 0 else []
     names = set(KNOWN_BRANCHES) | {d for d in declared if d}
     present = sorted(n for n in names if f"{remote}/{n}" in refs)

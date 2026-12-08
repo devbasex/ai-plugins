@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import graphlib
+import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass
@@ -24,14 +25,13 @@ import semver
 import sqlalchemy as sa
 
 from ndf import contracts
-from ndf.contracts import internal
-from ndf.contracts.worker_kinds import PRODUCT_VERSION, store_kind_of
-from ndf.core import approval_words, branch_strategy, production_delivery
+from ndf.core import approval_words
 from ndf.progress import lane, model, store
 from ndf.progress.lane import launch, liveness
 from ndf.progress.plan import idle as idle_list
 from ndf.progress.plan.run_decide import not_skipped
 from ndf.progress.plan.files import (
+    LANE_CHANGES_SCHEMA as LANE_CHANGES_SCHEMA,
     LANE_SCHEMA as LANE_SCHEMA,
     PARALLEL_PLAN as PARALLEL_PLAN,
     PLAN_KINDS as PLAN_KINDS,
@@ -50,7 +50,13 @@ from ndf.progress.plan.files import (
     read_plan_file as read_plan_file,
 )
 from ndf.progress.plan import keep_decide
+from ndf.progress.plan.after_refs import gone_works, resolve_after as resolve_after, works_by_lane
+from ndf.progress.plan.merge_sync import MergeSource, sync_merge_files
+from ndf.progress.plan.release_answer import ReleaseAnswer as ReleaseAnswer
+from ndf.progress.plan.release_answer import release_answer_errors as release_answer_errors
+from ndf.progress.plan.release_answer import released_where as released_where
 from ndf.progress.plan.run_decide import RELEASE_READY
+from ndf.progress.lane.types import MOVED
 from ndf.progress.plan.status_view import (
     ANSWER_NEXT as ANSWER_NEXT,
     REJECTED as REJECTED,
@@ -214,64 +220,6 @@ def source_of(inputs: PlanInputs) -> dict[str, Any]:
     return {"kind": inputs.head.kind, "digest": inputs.head.digest, "sprint_plans": {n: f.digest for n, f in inputs.sprint_plans.items()}}
 
 
-def resolve_after(
-    refs: Sequence[str], works: Mapping[str, Mapping[str, str]], gone: Optional[Mapping[str, Mapping[str, str]]] = None
-) -> tuple[list[str], list[str]]:
-    """`after` のうち作業のレーン（`works` のレーン → 作業の名前 → 行のキー）を指す `<レーン>/<作業の名前>` を行のキーへ置き換える。
-
-    作業のレーンでは `/` の後ろを常に作業の名前として読む（行のキーでは指せない）。ほかのレーンを指す値とレーン全体を指す値は
-    そのまま残す。`gone`（レーン → 中止した行の作業の名前 → 案内の文）に当たる値は、中止した行を指すので断り、案内を添える。
-    置き換えた並びと誤りを返す。
-    """
-    out, errs = [], []
-    for ref in refs:
-        name, _, rest = ref.partition("/")
-        key = works[name].get(rest) if rest and name in works else None
-        hint = gone[name].get(rest) if rest and gone is not None and name in gone else None
-        if hint is not None and key is None:
-            errs.append(f"after の先 {ref} は中止した行を指す。{hint}（I21）")
-        elif rest and name in works and key is None:
-            errs.append(f"after の先 {ref} がレーンの作業に無い（I21）")
-        out.append(ref if key is None else f"{name}/{key}")
-    return out, errs
-
-
-def _works_by_lane(view: lane.PlanView, rows: lane.Lanes) -> dict[str, dict[str, str]]:
-    """保存済みの、スプリント実行計画を指すレーンごとの、中止していない行の作業の名前 → 行のキー。
-
-    中止した行は after を満たしたとみなされるので、名前で指せる先から外す（`--replace` で移した作業を元のレーンの名前で
-    指すと、移した先の作業を待たずに起動するため。#4550）。
-    """
-    pointing = [name for name, spec in view.lanes.items() if spec.sprint_plan is not None]
-    return {name: {r.work: r.key for r in rows[name] if r.work is not None and r.state != lane.CANCELLED} for name in pointing}
-
-
-def _gone_works(view: lane.PlanView, rows: lane.Lanes) -> dict[str, dict[str, str]]:
-    """スプリント実行計画を指すレーンごとの、中止した行の作業の名前 → 案内の文。
-
-    同じ課題の集まりを持つ終わっていない作業の行が別のレーンにあれば（`--replace` で移した先）、その `<レーン>/<作業の名前>` を案内する。
-    """
-    pointing = _pointing_lanes(view)
-    out: dict[str, dict[str, str]] = {}
-    for name in pointing:
-        for r in rows[name]:
-            if r.work is None or r.state != lane.CANCELLED:
-                continue
-            moved = _moved_to(r, name, pointing, rows)
-            out.setdefault(name, {})[r.work] = f"作業は {', '.join(moved)} へ移したので、そちらを指す" if moved else "この作業は中止した"
-    return out
-
-
-def _pointing_lanes(view: lane.PlanView) -> list[str]:
-    """スプリント実行計画を指すレーンの名前（計画の並びの順）。"""
-    return [name for name, spec in view.lanes.items() if spec.sprint_plan is not None]
-
-
-def _moved_to(row: lane.LaneRow, name: str, pointing: Sequence[str], rows: lane.Lanes) -> list[str]:
-    """中止した行 `row`（レーン `name`）の作業の移し先。同じ課題の集まりを持つ終わっていない作業の行の `<レーン>/<作業の名前>`。"""
-    return [f"{n}/{m.work}" for n in pointing if n != name for m in rows[n] if m.work is not None and m.live and m.issues() == row.issues()]
-
-
 # --- 計画のステートマシンの読み書き（オーガナイザーと耐久ワークフロー） -----------------------------------------
 
 
@@ -335,6 +283,18 @@ def create_plan(
     sprint_plans: Optional[Mapping[str, Mapping[str, Any]]] = None,
     source: Optional[Mapping[str, Any]] = None,
 ) -> str:
+    """`make_plan` で作り、作成の検査をかける（一覧は同期しない。同期するコマンドは `make_plan` と `check_created` を続けて打つ）。"""
+    return check_created(conn, make_plan(conn, repo, doc, start, sprint_plans, source))
+
+
+def make_plan(
+    conn: sa.Connection,
+    repo: str,
+    doc: dict[str, Any],
+    start: bool,
+    sprint_plans: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    source: Optional[Mapping[str, Any]] = None,
+) -> str:
     """計画のステートマシンと各レーンのステートマシン（最初の順番表）を 1 つのトランザクションで作る。決まりに当たれば何も残さない。
 
     スプリント実行計画を指すレーンは、`sprint_plans`（名前 → 中身）の作業から最初の順番表を作る。書く前に I31〜I34 と
@@ -358,18 +318,46 @@ def create_plan(
     store.create_machine(conn, ("plan", repo, name), None, None, drafts)
     for d in doc["lanes"]:
         lane.create_lane(conn, (repo, name, d["name"]), pid, seeds[d["name"]])
+    return pid
+
+
+def check_created(conn: sa.Connection, pid: str, merge: Optional[MergeSource] = None) -> str:
+    """作ったばかりの計画に作成の検査を 1 回かけ、誤りがあれば `Refused`（作ったものを残さない）。計画の ID を返す。
+
+    `merge` があれば、検査の前に重なってもマージで解くファイルの一覧を同期する（#5298。検査が同期した後の一覧を読むため）。
+    """
+    _sync_if_given(conn, pid, merge)
     _refuse_if(_new_errors(conn, pid, set()))
     return pid
 
 
-def start_plan(conn: sa.Connection, pid: str) -> str:
+def _sync_if_given(conn: sa.Connection, pid: str, merge: Optional[MergeSource]) -> None:
+    """`merge` があれば、重なってもマージで解くファイルの一覧を同期する（#5298）。"""
+    if merge is not None:
+        sync_merge_files(conn, pid, merge, "organizer")
+
+
+def _lock_and_sync(conn: sa.Connection, pid: str, merge: Optional[MergeSource]) -> None:
+    """計画の排他（`lock_plan`）を取り、`merge` があれば直後に重なってもマージで解くファイルの一覧を同期する（#5298）。"""
+    lane.lock_plan(conn, pid)
+    _sync_if_given(conn, pid, merge)
+
+
+def _locked_view(conn: sa.Connection, pid: str, merge: Optional[MergeSource]) -> tuple[lane.PlanView, lane.Lanes]:
+    """ロックを取り、`merge` があれば一覧を同期し、計画を読み直す（`_lock_and_sync` の後の `lane.read_view`）。"""
+    _lock_and_sync(conn, pid, merge)
+    return lane.read_view(conn, pid)
+
+
+def start_plan(conn: sa.Connection, pid: str, merge: Optional[MergeSource] = None) -> str:
     """計画を始める（オーガナイザー）。区切りで止めた計画は、同じ名前のまま止めた所から再開する。前の状態を返す。
 
     実行中の計画は断らず、何も書かない（再開の指示は呼び手が書く。#4575 の決定 1）。排他（`lock_plan`）を状態を
     読むより前に取り、`stop --now`（`cancel_pending`）と追記の順をそろえる。読んでから書くと、PostgreSQL で 2 つが
-    計画の同じ次の事象の番号を待ち合い、片方がデッドロックで落ちる。
+    計画の同じ次の事象の番号を待ち合い、片方がデッドロックで落ちる。`merge` があれば、ロックの直後に一覧を同期する
+    （計画の検査はかけず、断らない。#5298）。
     """
-    lane.lock_plan(conn, pid)
+    _lock_and_sync(conn, pid, merge)
     view, _ = lane.read_plan(conn, pid)
     if view.state not in (lane.PENDING, lane.PAUSED, lane.RUNNING):
         raise model.Refused(f"計画 {view.name} は{model.label(view.state)}で、始められない", current_id=pid)
@@ -403,7 +391,7 @@ def source_mismatch(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> O
     )
 
 
-def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs) -> tuple[str, Optional[str]]:
+def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs, merge: Optional[MergeSource] = None) -> tuple[str, Optional[str]]:
     """渡したファイルから計画を始める。計画が無ければ作って始め、あれば要約を比べてから始めるか再開する（#4550）。
 
     計画の ID と前の状態（作ったときは None）を返す。
@@ -411,12 +399,12 @@ def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs) -> tuple[str,
     doc, sprint_plans = plan_doc_of(inputs)
     pid = plan_id(repo, doc["name"])
     if store.read_machine(conn, pid) is None:
-        return create_plan(conn, repo, doc, True, sprint_plans, source_of(inputs)), None
+        return check_created(conn, make_plan(conn, repo, doc, True, sprint_plans, source_of(inputs)), merge), None
     view, _ = lane.read_plan(conn, pid)
     reason = source_mismatch(view.source, inputs)
     if reason is not None:
         raise PlanInputError(reason)
-    return pid, start_plan(conn, pid)
+    return pid, start_plan(conn, pid, merge)
 
 
 def missing_plan(name: str) -> model.Refused:
@@ -434,17 +422,19 @@ def saved_plan(conn: sa.Connection, repo: str, name: str) -> tuple[str, lane.Pla
     return pid, view
 
 
-def resume_plan(conn: sa.Connection, repo: str, name: str) -> tuple[str, str]:
+def resume_plan(conn: sa.Connection, repo: str, name: str, merge: Optional[MergeSource] = None) -> tuple[str, str]:
     """ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画が無ければ作らずに断る（#4550）。
 
     計画の ID と前の状態を返す。
     """
     pid, _ = saved_plan(conn, repo, name)
-    return pid, start_plan(conn, pid)
+    return pid, start_plan(conn, pid, merge)
 
 
-def _close_request(request: Optional[str], reason: str) -> list[model.EventDraft]:
-    return [model.EventDraft("request_closed", "organizer", request, reason=reason)] if request else []
+def _close_request(
+    request: Optional[str], reason: str, actor: str = "organizer", payload: Optional[dict[str, Any]] = None
+) -> list[model.EventDraft]:
+    return [model.EventDraft("request_closed", actor, request, reason=reason, payload=payload)] if request else []
 
 
 def _check_request(view: lane.PlanView, request: Optional[str]) -> None:
@@ -508,14 +498,16 @@ def _replace_afters(view: lane.PlanView, rows: lane.Lanes, src: tuple[str, str],
 
 
 @dataclass(frozen=True)
-class _Adding:
-    """`add_lane`・`assign_lane` の足し方。`actor` は `lane_added` の書き手、`idle` は一覧から割り当てた課題（#4050 の Task 12）。"""
+class Adding:
+    """`add_lane`・`assign_lane`・`add_lane_with` の足し方。`actor` は `lane_added` の書き手、`idle` は一覧から割り当てた課題（#4050 の
+    Task 12）、`merge` はロックの直後に同期する、重なってもマージで解くファイルの一覧（#5298。`ndf lanes lane add` が渡す）。"""
 
     request: Optional[str] = None
     sprint_plan: Optional[PlanFile] = None
     replace: Optional[tuple[str, str]] = None
     actor: str = "organizer"
     idle: Optional[int] = None
+    merge: Optional[MergeSource] = None
 
 
 def add_lane(
@@ -532,19 +524,18 @@ def add_lane(
     合わせて確かめる。`after` の作業の名前は行のキーへ置き換える。`replace`（元のレーン, 行）があれば、元の行の中止・`after` の
     付け替えと待ち・レーンの追加を同じトランザクションで書き、どれかが決まりに当たればすべてを戻す（#4550）。
     """
-    return _add_lane(conn, pid, decl, _Adding(request, sprint_plan, replace))
+    return add_lane_with(conn, pid, decl, Adding(request, sprint_plan, replace))
 
 
 def assign_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], issue: int) -> str:
     """一覧から割り当てた課題のレーンを足す（耐久ワークフロー）。`lane_added` に書き手と課題 `idle` を載せる（#4050 の Task 12）。"""
-    return _add_lane(conn, pid, decl, _Adding(actor=model.WORKFLOW_ACTOR, idle=int(issue)))
+    return add_lane_with(conn, pid, decl, Adding(actor=model.WORKFLOW_ACTOR, idle=int(issue)))
 
 
-def _add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], how: _Adding) -> str:
-    """`add_lane` の本体。"""
+def add_lane_with(conn: sa.Connection, pid: str, decl: dict[str, Any], how: Adding) -> str:
+    """`add_lane` の本体。`how.merge` があれば、ロックの直後に一覧を同期する（#5298。変更前の検査が同期した後の一覧を読むため）。"""
     request, sprint_plan, replace = how.request, how.sprint_plan, how.replace
-    lane.lock_plan(conn, pid)
-    view, rows = lane.read_view(conn, pid)
+    view, rows = _locked_view(conn, pid, how.merge)
     meta = store.read_machine(conn, pid)
     if decl["name"] in view.lanes:
         raise model.Refused(f"計画 {view.name} にレーン {decl['name']} は既にある")
@@ -553,7 +544,7 @@ def _add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], how: _Adding)
     given = {} if sprint_plan is None else {sprint_plan.doc["name"]: sprint_plan.doc}
     existing = [spec.sprint_plan for spec in view.lanes.values() if spec.sprint_plan is not None]
     _refuse_if(_sprint_input_errors([decl], given, existing))
-    after, errs = resolve_after(_after_of(decl), _works_by_lane(view, rows), _gone_works(view, rows))
+    after, errs = resolve_after(_after_of(decl), works_by_lane(view, rows), gone_works(view, rows))
     _refuse_if(errs)
     changed: dict[str, list[str]] = {}
     if replace is not None:
@@ -562,12 +553,8 @@ def _add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], how: _Adding)
         after = list(dict.fromkeys([*after, *waits]))
     seeds = lane_seeds(decl, given)
     tid, added = _lane_added(meta["repo"], view.name, decl, after, given, seeds)
-    assert added.payload is not None  # `lane_added` は中身を必ず持つ（`lane_payload`）
-    payload = added.payload if how.idle is None else {**added.payload, "idle": how.idle}
-    drafts = [dataclasses.replace(added, actor=how.actor, payload=payload)]
     why = f"行 {replace[0]}/{replace[1]} をレーン {decl['name']} へ移す" if replace is not None else None
-    drafts += [model.EventDraft("lane_changed", "organizer", n, reason=why, payload={"after": a}) for n, a in changed.items()]
-    _append(conn, pid, drafts + _close_request(request, f"レーン {decl['name']} を足した"))
+    _append(conn, pid, _add_drafts(added, decl, changed, why, how))
     lane.create_lane(conn, (meta["repo"], view.name, decl["name"]), pid, seeds)
     if replace is not None:
         # 行の状態は checked_write を通して書く。付け替えた後の after で、元の行を別のレーンが指さないこと（I18）も確かめる
@@ -576,23 +563,130 @@ def _add_lane(conn: sa.Connection, pid: str, decl: dict[str, Any], how: _Adding)
     return tid
 
 
+def _add_drafts(
+    added: model.EventDraft, decl: Mapping[str, Any], changed: Mapping[str, list[str]], why: Optional[str], how: Adding
+) -> list[model.EventDraft]:
+    """`add_lane_with` が追記する事象: `lane_added`（書き手と `idle` を載せる）、付け替えの `lane_changed`、閉じるリクエスト。"""
+    assert added.payload is not None  # `lane_added` は中身を必ず持つ（`lane_payload`）
+    payload = added.payload if how.idle is None else {**added.payload, "idle": how.idle}
+    drafts = [dataclasses.replace(added, actor=how.actor, payload=payload)]
+    # 付け替えの変更は移した元の行を載せ、既定の順序が足した組を残す（`fold._default_after`。#5298 の受け入れ条件 7）
+    moved = None if how.replace is None else f"{how.replace[0]}/{how.replace[1]}"
+    drafts += [model.EventDraft("lane_changed", "organizer", n, reason=why, payload={"after": a, MOVED: moved}) for n, a in changed.items()]
+    return drafts + _close_request(how.request, f"レーン {decl['name']} を足した")
+
+
+@dataclass(frozen=True)
+class Changing:
+    """`change_lanes` の変え方。`quote` は拒否の文に入力の値を載せるか（`--from` の変更のファイルでは偽。#5299）、`merge` はロックの直後に
+    同期する、重なってもマージで解くファイルの一覧（#5298。`ndf lanes set` が渡す）。"""
+
+    quote: bool = True
+    merge: Optional[MergeSource] = None
+
+
 def change_lane(conn: sa.Connection, pid: str, name: str, changes: dict[str, Any], reason: str, request: Optional[str] = None) -> None:
-    """レーンの触る場所・after を変える。after の作業の名前は行のキーへ置き換えて書く（#4550）。決まりで新しく当たれば断る。"""
-    lane.lock_plan(conn, pid)
-    view, rows = lane.read_view(conn, pid)
-    if name not in view.lanes:
-        raise model.Refused(f"計画 {view.name} にレーン {name} は無い")
-    if not changes:
-        raise model.Refused("変える値が無い")
-    _check_request(view, request)
-    if "after" in changes:
-        after, errs = resolve_after(changes["after"], _works_by_lane(view, rows), _gone_works(view, rows))
-        _refuse_if(errs)
-        changes = {**changes, "after": after}
+    """レーンの触る場所・after を変える。1 件の `change_lanes` で、引数・結果・断り方は複数のときと同じ手順で決まる。"""
+    change_lanes(conn, pid, [(name, changes)], reason, request)
+
+
+def change_lanes(
+    conn: sa.Connection,
+    pid: str,
+    changes: Sequence[tuple[str, dict[str, Any]]],
+    reason: str,
+    request: Optional[str] = None,
+    how: Changing = Changing(),
+) -> None:
+    """複数のレーンの触る場所・after を 1 回で変える（#5299）。`changes` はレーンの名前と変える値（`after` は入力した値）の組。
+
+    すべての変更を当てた後の計画に検査を 1 回だけかけ、変更前に無い誤りがあれば断る（トランザクションごと戻すので、
+    どのレーンも記録されない）。入れ替えの途中の状態は I13・I21 に当たるので、1 本ずつ変えると入れ替えられない。
+    after の作業の名前は行のキーへ置き換えて書く（#4550）。2 件以上のとき、全件の `lane_changed` に同じ `batch` を入れる。
+    after を書いたレーンは、既定の順序が足した組の記録を手放す（`fold._changed_spec`。自動では外れない。#5298 の受け入れ条件 7）。
+    `how.quote` が偽（`--from` の変更のファイル）なら、計画に無いレーンと after の先を、入力の値でなく変更の位置
+    （`changes[<i>].after[<j>]`）と誤りの種類で断る。取り違えて貼った認証情報を拒否の文に載せないためで、計画の検査へは
+    計画にある名前だけが届く。リリース承認のリクエストは、レーンの変更では閉じない（承認の経路で回答する）。
+    `how.merge` があれば、ロックの直後に重なってもマージで解くファイルの一覧を同期する（#5298。変更前の検査が同期した後の一覧を読むため）。
+    """
+    quote = how.quote
+    # ロックを取り、一覧を同期し、読み直す
+    view, rows = _locked_view(conn, pid, how.merge)
+    # レーン・重複・変える値・リクエストを確かめ、after を置き換える
+    _check_lanes(view, changes, quote)
+    _check_change_request(view, request)
+    resolved = _resolved_after(view, rows, changes, quote)
     before = _errors_now(conn, pid)
-    drafts = [model.EventDraft("lane_changed", "organizer", name, reason=reason, payload=changes)]
-    _append(conn, pid, drafts + _close_request(request, reason))
+    _append(conn, pid, _lane_changed_drafts(resolved, reason, request))
+    # すべての追記の後に 1 回だけ検査する
     _refuse_if(_new_errors(conn, pid, before))
+
+
+def _lane_changed_drafts(resolved: Sequence[tuple[str, dict[str, Any]]], reason: str, request: Optional[str]) -> list[model.EventDraft]:
+    """`change_lanes` が追記する事象: 件ごとの `lane_changed`（2 件以上なら全件に同じ `batch`）と閉じるリクエスト。"""
+    batch = {"batch": uuid.uuid4().hex} if len(resolved) > 1 else {}
+    drafts = [model.EventDraft("lane_changed", "organizer", name, reason=reason, payload={**body, **batch}) for name, body in resolved]
+    return drafts + _close_request(request, reason)
+
+
+def _check_change_request(view: lane.PlanView, request: Optional[str]) -> None:
+    """レーンの変更と一緒に閉じるリクエストが開いていて、リリース承認のもの（回答を記録する種類）でないか。当たれば `Refused`。"""
+    _check_request(view, request)
+    kind = None if request is None else view.requests[request].body.get("kind")
+    if kind in (RELEASE_KIND, RELEASE_READY):
+        raise model.Refused(f"リクエスト {request} はリリース承認のリクエストで、レーンの変更では閉じない。ndf lanes answer で回答する")
+
+
+def _check_lanes(view: lane.PlanView, changes: Sequence[tuple[str, dict[str, Any]]], quote: bool = True) -> None:
+    """渡したレーンが計画にあり、重ならず、それぞれ変える値を持つか。当たれば `Refused`。"""
+    if not changes:
+        raise model.Refused("変えるレーンが無い")
+    seen: set[str] = set()
+    for i, (name, body) in enumerate(changes):
+        if name not in view.lanes:
+            raise model.Refused(f"計画 {view.name} にレーン {name} は無い" if quote else f"changes[{i}].lane のレーンが計画に無い")
+        if name in seen:
+            raise model.Refused(f"レーン {name} を 2 回渡した")
+        seen.add(name)
+        if not body:
+            raise model.Refused("変える値が無い")
+
+
+def _resolved_after(
+    view: lane.PlanView, rows: lane.Lanes, changes: Sequence[tuple[str, dict[str, Any]]], quote: bool = True
+) -> list[tuple[str, dict[str, Any]]]:
+    """after の作業の名前を行のキーへ置き換えた組を返す。置き換えられない値があれば、すべての誤りを載せて `Refused`。
+
+    索引（レーンごとの作業と中止した作業）は、after を変える件があるときだけ作る（触る場所だけの変更に走査を足さない）。
+    `quote=False` では、置き換えた後に計画のレーンと行を指さない値も、入力の値でなく位置で断る（`change_lanes`）。"""
+    if not any("after" in body for _, body in changes):
+        return list(changes)
+    works, gone = works_by_lane(view, rows), gone_works(view, rows)
+    out, errs = [], []
+    for i, (name, body) in enumerate(changes):
+        if "after" in body:
+            after = []
+            for j, ref in enumerate(body["after"]):
+                (got,), found = resolve_after([ref], works, gone)
+                errs += found if quote else _after_errors_at(f"changes[{i}].after[{j}]", got, bool(found), gone, view, rows)
+                after.append(got)
+            body = {**body, "after": after}
+        out.append((name, body))
+    _refuse_if(errs)
+    return out
+
+
+def _after_errors_at(
+    at: str, ref: str, bad: bool, gone: Mapping[str, Mapping[str, str]], view: lane.PlanView, rows: lane.Lanes
+) -> list[str]:
+    """after の 1 つの誤りを、入力の値でなく位置（`at`）と種類で書く。`bad` は `resolve_after` が断ったか。断っていなければ、
+    置き換えた値（`ref`）が計画のレーン（か、そのレーンの行）を指すかを見る。"""
+    name, _, row = ref.partition("/")
+    if bad:
+        return [f"{at}: {'中止した行を指す' if name in gone and row in gone[name] else 'レーンの作業に無い'}（I21）"]
+    if name in view.lanes and (not row or (name in rows and row in {r.key for r in rows[name]})):
+        return []
+    return [f"{at}: 計画のレーンか行を指さない"]
 
 
 def move_row(conn: sa.Connection, pid: str, src: tuple[str, str], dest: str, reason: str) -> str:
@@ -735,6 +829,18 @@ def close_request(conn: sa.Connection, pid: str, key: str, reason: str, actor: s
     _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason, payload=payload)])
 
 
+def resume_cancelled(conn: sa.Connection, pid: str, key: str, reason: str, run: int) -> None:
+    """取り消された CD の実行 `run` で止まった `release_stuck`（`key`）を閉じ、その実行の再開を指示する（`ndf lanes request close
+    --resume-run`）。止まりの `cancelled_run` が `run` のときだけ受け、閉じる事象に `resume_run` を載せる（#5119 の r3-5）。"""
+    view, _ = lane.read_plan(conn, pid)
+    _check_request(view, key)
+    if view.requests[key].body.get("cancelled_run") != run:
+        raise model.Refused(
+            f"--resume-run は、取り消された実行で止まった {key} の実行の id（cancelled_run）と同じ値にする（渡された値: {run}）"
+        )
+    _append(conn, pid, [model.EventDraft("request_closed", "organizer", key, reason=reason, payload={"resume_run": run})])
+
+
 # --- リクエストへの回答（`ndf lanes answer`。#4304） ----------------------------------------------------------
 
 # 利用者に問わずにレーンへ戻す回答の語と、回答した者の語
@@ -749,6 +855,8 @@ class RequestAnswer:
     result: str
     reason: str
     by: str
+    # まとめたリリースの承認で、`merge_on: dispatch` の CD の起動に渡す承認の SSOT のコメントの ID（PR 5319 の r1-2。ほかは None）
+    approval: Optional[int] = None
 
 
 def gate_question(request: lane.Request) -> bool:
@@ -817,47 +925,12 @@ def answer_request(conn: sa.Connection, pid: str, key: str, answer: RequestAnswe
     found = answered_row(conn, pid, rows, request)
     row, sprint_id = found if found is not None else (None, None)
     payload = {"result": answer.result, "reason": answer.reason, "by": answer.by, "row": row, "sprint_id": sprint_id}
+    if answer.approval is not None:
+        payload["approval"] = answer.approval
     _append(conn, pid, [model.EventDraft("request_answered", BY_ORGANIZER, key, reason=answer.reason, payload=payload)])
     if sprint_id is not None:
         lane.record_answer(conn, sprint_id, {"answer": answer.result, "request": key, "reason": answer.reason})
     return True, sprint_id is not None
-
-
-@dataclass(frozen=True)
-class ReleaseAnswer:
-    """まとめたリリースの回答。`result` は released か rejected、`version` と `release` は出したバージョンとリリース記録の PR。
-
-    `store` と `delivery` は、オーガナイザーがリリースしたリポジトリの設定から記録の時点に決めた、バージョンの保存先の種類
-    （`none`・`versioned`・`unknown`）と本番の届け先の 1 行（#4513）。レーンは回答を受け取る時点の設定で決め直さない。
-    """
-
-    result: str
-    reason: str
-    version: Optional[str] = None
-    release: Optional[str] = None
-    store: Optional[str] = None
-    delivery: Optional[dict[str, Any]] = None
-
-
-def released_where(strategy: Optional[branch_strategy.Strategy]) -> tuple[str, Optional[dict[str, Any]]]:
-    """リリースしたリポジトリの設定 `strategy`（読めなければ None）から決まる、バージョンの保存先の種類と本番の届け先の 1 行（#4513）。
-
-    届け先は種類が `none` で、本番に届く行が 1 つに決まるときだけ返す（`none` 以外は worker が `delivery` を返す）。
-    """
-    kind = store_kind_of(None if strategy is None else strategy.has_version_number)
-    row = production_delivery.production_delivery(strategy.section) if strategy is not None and not strategy.has_version_number else None
-    return kind, row
-
-
-def release_answer_errors(result: str, version: Optional[str]) -> list[str]:
-    """まとめたリリースの回答の `version` が、文脈の `product_version`（1 行のリリースの識別子）に合わない誤り（#4513）。
-
-    `released` の回答だけを確かめる（`rejected` は `version` を持たなくてよい）。オーガナイザーの記録（`record_release`）と
-    外のオーガナイザーの回答のファイル（`external.read_answer`）の 2 つの受け口で同じ規則を使う。
-    """
-    if result != RELEASED:
-        return []
-    return contracts.schema_errors({PRODUCT_VERSION: version}, internal.CONTEXT)
 
 
 def record_release(conn: sa.Connection, pid: str, keys: list[str], answer: ReleaseAnswer) -> None:

@@ -63,6 +63,7 @@ class Failure(NamedTuple):
     reasons: tuple[str, ...] = ()
     recorded: bool = False  # `retry_after` 以上の待ちを同じ応答について知らせ済み（`tell` が知らせ直さない）
     types: tuple[str, ...] = ()  # GraphQL の誤りの種類（`errors[].type`）
+    unsent: bool = False  # 要求を送り出す前に失敗した（接続できない・順番の待ちが予算を越えた）。応答の読み取りの失敗は偽
 
 
 class GitHubError(Exception):
@@ -77,6 +78,9 @@ class GitHubError(Exception):
     secondary = hinted = recorded = False
     reasons: tuple[str, ...] = ()
     types: tuple[str, ...] = ()  # GraphQL の誤りの種類（`of` が書く）
+    # 要求を送り出す前に失敗した（`of` が書く）。`unreached` は応答が無い失敗をすべて含み、送った後の読み取りの切れ目も真になる。
+    # 一度きりの書き込み（CD の起動）は、これが真のときだけ GitHub が受けていないと決められる（PR 5319 の r3-1）
+    unsent = False
     partial: Optional[dict[str, Any]] = None
     paths: tuple[Optional[tuple[int | str, ...]], ...] = ()
 
@@ -109,7 +113,7 @@ class GitHubError(Exception):
         """写した失敗（`Failure`）から作る。"""
         made = cls(failure.detail, failure.status, failure.retry_after, failure.quota, failure.unreached)
         made.secondary, made.hinted, made.reasons, made.recorded = failure.secondary, failure.hinted, failure.reasons, failure.recorded
-        made.types = failure.types
+        made.types, made.unsent = failure.types, failure.unsent
         return made
 
 
@@ -386,6 +390,11 @@ def quota_of(label: str) -> str:
     return GRAPHQL if label == GRAPHQL else REST
 
 
+# 要求を送り出す前に起きる httpx の失敗（接続・接続の待ち・接続の取り合い・プロキシ・URL の形）。読み取りと書き込みの
+# 切れ目（`ReadTimeout`・`ReadError`・`WriteTimeout`・`RemoteProtocolError` など）は、GitHub が要求を受けた後でも起きる
+BEFORE_SEND = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
+
+
 def failure_of(exc: RequestFailed | RequestError | write_gate.Busy, label: str, detail_body: bool, now: float) -> Failure:
     """githubkit の失敗の写し。上限（`RateLimitExceeded`）と二次レート制限（本文で見分けた通常の 403 も）は回復までの秒を、
     HTTP の拒否は状態を添える。`detail_body` なら拒否の文へ応答の本文の先頭 300 字を足す。理由の全文は `reasons` が持つ。
@@ -393,7 +402,7 @@ def failure_of(exc: RequestFailed | RequestError | write_gate.Busy, label: str, 
     if isinstance(exc, write_gate.Busy):
         return busy_failure(exc.seconds, label)
     if not isinstance(exc, RequestFailed):
-        return Failure(f"GitHub へ届かない: {label}: {exc}", unreached=True)
+        return Failure(f"GitHub へ届かない: {label}: {exc}", unreached=True, unsent=isinstance(exc.exc, BEFORE_SEND))
     status, text = exc.response.status_code, exc.response.raw_response.text
     reasons, limit = reasons_of(text), limit_of_failure(exc, now)
     if limit is not None:  # 二次の上限は待てば戻る（#3941）。0 秒の待ちは `limit_of` が読み替え済み
@@ -429,7 +438,7 @@ def graphql_limited(exc: RateLimitExceeded) -> Optional[Failure]:
 
 def busy_failure(seconds: float, label: str) -> Failure:
     """順番の待ちが予算に収まらない（`write_gate.Busy`）の写し。上限の待ちが予算を越えたときと同じく `retry_after` を持つ。"""
-    return Failure(f"書き込みの順番の待ち（{seconds:.1f} 秒）が予算に収まらない: {label}", 0, seconds, quota_of(label))
+    return Failure(f"書き込みの順番の待ち（{seconds:.1f} 秒）が予算に収まらない: {label}", 0, seconds, quota_of(label), unsent=True)
 
 
 def tell(gate: Optional[WriteGate], secondary: bool, retry_after: Optional[float], recorded: bool = False) -> None:

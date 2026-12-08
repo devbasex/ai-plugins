@@ -18,7 +18,6 @@ Issue・コメント・PR の本文を書く操作は、公開範囲を読むエ
 from __future__ import annotations
 
 import dataclasses
-import json
 import os
 import subprocess
 import time
@@ -50,8 +49,6 @@ T = TypeVar("T")
 NUMBERED_NODES = ("pullRequest", "issue", "issueOrPullRequest")  # GraphQL のエイリアスで引ける番号つきの節点
 # `issueOrPullRequest`（union）から本文を選ぶ選択。union なので、body は型ごとのインラインフラグメントで選ぶ（#3908 の r2-1）
 BODY_FIELDS = "... on Issue { body } ... on PullRequest { body }"
-# 1 つのファイルの本文を切り詰めの有無と合わせて読む選択（`object(expression:)` の後ろに置く。`whole_text` で取り出す）
-WHOLE_BLOB = "{ ... on Blob { oid text isTruncated } }"
 # head のブランチごとに読む PR の件数（新しい順）
 PULLS_PER_HEAD = 5
 # 認証の値を読む環境変数（先のものを優先する。利用者の手順へ渡さないときに消す名前も同じ）
@@ -125,17 +122,6 @@ class Viewer(NamedTuple):
 
     login: str
     account_id: int
-
-
-def whole_blob_at(rev: str, path: str) -> str:
-    """コミット `rev` のファイル `path` の本文を、切り詰めの有無と合わせて読む `repository` の下の選択（`WHOLE_BLOB`）。"""
-    return f"object(expression: {json.dumps(f'{rev}:{path}')}) {WHOLE_BLOB}"
-
-
-def whole_text(node: Any) -> Optional[str]:
-    """`whole_blob_at` で読んだ応答の節点の本文。Blob でない・応答に無い・切り詰められた（`isTruncated`）本文は None。"""
-    text = node.get("text") if isinstance(node, dict) and node.get("isTruncated") is False else None
-    return text if isinstance(text, str) else None
 
 
 def _response_body(resp: Any) -> Any:
@@ -619,14 +605,15 @@ class GitHub:
             return None
         return method_facts_of(rules, classic_strict, classic_present)
 
-    def rule_facts(self, branch: str) -> Optional[RuleFacts]:
+    def rule_facts(self, branch: str, listed: Optional[Sequence[dict]] = None) -> Optional[RuleFacts]:
         """本番ブランチの ruleset と従来のブランチ保護から、有無・承認の数・merge queue の有無・最新のマージの要否・
         迂回の可否を読む（10 系の `release_case.read_rule_facts` と同じ値。#3672 の I10）。
 
         GitHub は両方を重ねて効かせるため両方を読んで重ねる（保護のある本番ブランチを「保護なし」の経路へ入れない）。
-        規則も保護も無ければ `present` が偽。権限・ネットワークで読めなければ None（呼び手が止める）。"""
+        規則も保護も無ければ `present` が偽。権限・ネットワークで読めなければ None（呼び手が止める）。`listed` は呼び手が
+        すでに読んだ規則の一覧（`branch_rules`）で、渡せば読み直さない（同じ一覧を別の確かめにも使う呼び手が要求を 1 回減らす）。"""
         try:
-            rules = self.branch_rules(branch)
+            rules = list(listed) if listed is not None else self.branch_rules(branch)
             bypasses = []
             for rid in sorted({r["ruleset_id"] for r in rules if isinstance(r.get("ruleset_id"), int)}):
                 got = self.rest("GET", f"/repos/{self.repo}/rulesets/{rid}")
@@ -738,6 +725,16 @@ class GitHub:
     def workflow_run(self, run_id: int) -> dict:
         """ワークフローの実行（`GET /actions/runs/<id>`。`path` が `.github/workflows/<ファイル>@<ref>` の形）の本文。"""
         return self.rest("GET", f"/repos/{self.repo}/actions/runs/{int(run_id)}")
+
+    def run_jobs(self, run_id: int) -> list[dict]:
+        """実行 `run_id` のジョブ（`GET /actions/runs/<id>/jobs` の 1 ページ目）。"""
+        body = self.rest("GET", f"/repos/{self.repo}/actions/runs/{int(run_id)}/jobs", params={"per_page": PER_PAGE})
+        return list(body["jobs"]) if isinstance(body, dict) and isinstance(body.get("jobs"), list) else []
+
+    def check_annotations(self, check_run_id: int) -> list[str]:
+        """check run `check_run_id`（ジョブの ID と同じ）の注記の文（`GET /check-runs/<id>/annotations`）。"""
+        body = self.rest("GET", f"/repos/{self.repo}/check-runs/{int(check_run_id)}/annotations", params={"per_page": PER_PAGE})
+        return [r["message"] for r in (body if isinstance(body, list) else []) if isinstance(r, dict) and isinstance(r.get("message"), str)]
 
     def commit_workflow_runs(self, workflow: str, *, branch: str, head_sha: str) -> list[dict]:
         """workflow のファイル名 `workflow` の、ブランチ `branch` のコミット `head_sha` に対する、起動のイベントを問わない実行の

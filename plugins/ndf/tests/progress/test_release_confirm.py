@@ -291,6 +291,28 @@ def test_a_deploy_without_a_record_is_not_finished_with_or_without_an_approval(r
     assert "リリース記録" in out["cause"]["detail"] and manual._kinds(st, tid, DEPLOY) == ["created"]
 
 
+def test_5119_a_handwritten_bundle_pr_does_not_stand_for_the_release(repo, st, env, capsys):
+    """まとめの PR で入った根拠（`release_bundle`）は承認ゲートの記録からだけ取る。手で書いた出力では記録の確かめを省けない。"""
+    tid = _new(capsys, repo, env, st)
+
+    out = _deploy(capsys, repo, tid, outputs={**manual._released_values(repo), "release_bundle": "900"})
+
+    assert out["status"] == "stopped" and "リリース記録" in out["cause"]["detail"], out
+
+
+def test_5119_a_bundle_release_is_finished_only_with_the_version_the_gate_recorded():
+    """まとめの PR の反映を根拠に手で終えるときは、手で書いたバージョンを承認ゲートの記録したバージョンと比べる（r2-1）。"""
+    from ndf.contracts.worker_kinds import Recorded
+
+    recorded = Recorded("1.0.0", None, None)
+    finishing._same_bundle_version("deploy", {"product_version": "1.0.0"}, recorded)
+    finishing._same_bundle_version("deploy", {}, recorded)
+    with pytest.raises(model.Refused, match="1.0.0"):
+        finishing._same_bundle_version("deploy", {"product_version": "9.9.9"}, recorded)
+    with pytest.raises(model.Refused):
+        finishing._same_bundle_version("deploy", {"product_version": "1.0.0"}, None)
+
+
 def test_the_record_pull_of_a_hand_finish_is_read_again_by_next(repo, st, env, capsys):
     tid = _new(capsys, repo, env, st)
     env.hub.pulls_of[30] = merge_hub.pull(30, merged=True)
@@ -495,3 +517,35 @@ def test_the_production_settings_are_read_once_with_the_target(repo):
     assert delivery_check.declared(reader.config, repo)["branches"]["production"] == "main"
 
     assert hub.calls.count("branch_file") == 1, hub.calls
+
+
+# --- まとめの PR で入ったリリース（#5119 の決定 5） ---------------------------------------------------
+
+
+def _no_hub():
+    raise AssertionError("まとめの PR で入ったリリースは記録を読まない")
+
+
+@pytest.mark.parametrize(
+    "context, expected",
+    [
+        ({"pr": SPRINT, "release_bundle": "900"}, None),
+        ({"pr": SPRINT, "release_bundle": "900", "release_pr": "https://x/pull/30"}, 30),
+        ({"pr": SPRINT, "release_pr": "https://x/pull/30"}, 30),
+        ({"pr": SPRINT}, SPRINT),
+    ],
+    ids=["まとめの PR", "記録の PR が先", "記録の PR", "まとめの PR の番号の無い古い文脈"],
+)
+def test_5119_the_default_record_pr_is_not_searched_for_a_bundle(context, expected):
+    assert delivery_check.default_record_pr(context) == expected
+
+
+def test_5119_a_bundle_release_passes_the_check_without_reading_records(repo):
+    context = {"pr": SPRINT, "product_version": VERSION, "release_bundle": "900"}
+    reader = targets.TargetReader(lambda *_: _no_hub())
+
+    got = delivery_check.check(_no_hub, repo, context, delivery_check.Asked(None), reader)
+
+    assert got.ok
+    # まとめの PR の番号の無い文脈で記録の PR が決まらなければ、これまでどおり通さない
+    assert not delivery_check.check(_no_hub, repo, {"product_version": VERSION}, delivery_check.Asked(None), reader).ok

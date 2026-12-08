@@ -34,6 +34,7 @@ class RuleFacts(NamedTuple):
 
     `bypass` は当たった ruleset の `current_user_can_bypass`（どれか 1 つでも越えられない値なら、その値。ruleset が無ければ None）。
     `queue_merge_method` は merge queue の規則の `parameters.merge_method`（`MERGE`・`SQUASH`・`REBASE`）。
+    `queue_grouping` は merge queue の規則の `parameters.grouping_strategy`（`ALLGREEN`・`HEADGREEN`）。
     """
 
     present: bool
@@ -42,6 +43,7 @@ class RuleFacts(NamedTuple):
     up_to_date: bool
     bypass: Optional[str]
     queue_merge_method: Optional[str] = None
+    queue_grouping: Optional[str] = None
 
 
 NO_RULES = RuleFacts(False, 0, False, False, None)
@@ -66,8 +68,9 @@ def rule_facts_of(rules: Sequence[dict], bypasses: Sequence[Optional[str]]) -> R
     up_to_date = any(kind == REQUIRED_RULE and p.get("strict_required_status_checks_policy") for kind, p in params)
     queues = [p for kind, p in params if kind == "merge_queue"]
     queue_method = queues[0].get("merge_method") if queues else None
+    grouping = queues[0].get("grouping_strategy") if queues else None
     queue = bool(queues)
-    return RuleFacts(True, max(reviews) if reviews else 0, queue, bool(up_to_date), _weakest(bypasses), queue_method)
+    return RuleFacts(True, max(reviews) if reviews else 0, queue, bool(up_to_date), _weakest(bypasses), queue_method, grouping)
 
 
 def classic_facts_of(protection: dict) -> RuleFacts:
@@ -86,7 +89,8 @@ def merge_facts(a: RuleFacts, b: RuleFacts) -> RuleFacts:
     if not a.present or not b.present:
         return a if a.present else b
     bypass, queue_method = _weakest((a.bypass, b.bypass)), a.queue_merge_method or b.queue_merge_method
-    return RuleFacts(True, max(a.approvals, b.approvals), a.queue or b.queue, a.up_to_date or b.up_to_date, bypass, queue_method)
+    grouping = a.queue_grouping or b.queue_grouping
+    return RuleFacts(True, max(a.approvals, b.approvals), a.queue or b.queue, a.up_to_date or b.up_to_date, bypass, queue_method, grouping)
 
 
 class MethodFacts(NamedTuple):
