@@ -471,15 +471,14 @@ def _plain_reconciled(args: argparse.Namespace, w: ci_queue.Waiting, seen: Seque
 
     承認側の値は引数と記録から取る。PR の今の値を使うと、承認していないブランチへ入った PR の違いが出ない。`--approved-head` は初回と
     同じく短い SHA も受け、`--approved-head`・`--approved-base` を省いた初回（記録には PR の値を保存した）をもう一度実行したときも、記録に
-    保存した完全な値で照らす（`ci_queue_merged.recorded_binding`）。記録の編集の情報を読めなければ、経路を決められないので `_unreconciled`。"""
+    保存した完全な値で照らす（記録を選んだ後に補う。`ci_plain_settle.plain_reconcile`）。記録の編集の情報を読めなければ、経路を決められないので `_unreconciled`。"""
     try:
         records = ci_plain_settle.records_in(w.hub, seen, w.viewer)
     except github_mod.GitHubError:
         return _unreconciled(w.pull)
     base = args.approved_base if args.approved_base is not None else ""
     head = args.approved_head if args.approved_head is not None else ""
-    given = ci_queue_merged.PlainBinding(args.approval, args.presentation, args.approved_config, "", base, head)
-    binding = ci_queue_merged.recorded_binding(records, given, w.pull.merge_sha)
+    binding = ci_queue_merged.PlainBinding(args.approval, args.presentation, args.approved_config, "", base, head)
 
     def approved() -> Optional[branch_strategy.Strategy]:
         try:

@@ -583,34 +583,19 @@ def plain_records(comments: Sequence[Authored], viewer: Viewer, edited: Mapping[
 
 
 def _same_approval(recorded: PlainBinding, b: PlainBinding) -> bool:
-    """記録の値が `b` と同じか。`b.method` が空（もう一度の実行。方式は引数でなく記録から取る）なら、方式を除く 5 つで照らす。"""
-    return (recorded if b.method else recorded._replace(method="")) == b
+    """記録の値が `b` と同じか。回答・提示・設定は必ず照らす。`b` の空の欄は照らさない: 方式が空（もう一度の実行。方式は引数でなく
+    記録から取る）・マージ先と HEAD が空（引数を省いた。記録を選んだ後に記録の値で補う）。HEAD は初回と同じ規則（`git.sha_matches`）で
+    照らすので、短い SHA・大文字の引数も記録の完全な SHA に当たる。"""
+    if recorded[:3] != b[:3] or (b.method and recorded.method != b.method) or (b.base and recorded.base != b.base):
+        return False
+    return not b.head or _points_to(b.head, recorded.head)
 
 
 def _points_to(given: str, recorded: str) -> bool:
-    """引数の HEAD `given`（短い SHA・大文字を含む）が記録の完全な SHA `recorded` を指すか。初回の照らし合わせ（`git.sha_matches`）と同じ規則。
-    SHA の形でない値は、どの記録も指さない。"""
-    if git_parse.SHORT_SHA.match(given.strip().lower()) is None or git_parse.FULL_SHA.match(recorded.strip().lower()) is None:
+    try:
+        return git_parse.sha_matches(given, recorded)
+    except git_parse.GitError:  # noqa: NDF401 利用者の入力: SHA の形でない --approved-head は、どの記録も指さない
         return False
-    return git_parse.sha_matches(given, recorded)
-
-
-def recorded_binding(records: PlainRecords, b: PlainBinding, merge_sha: str) -> PlainBinding:
-    """引数の承認 `b` を、記録に保存した承認の値へ揃えたもの（PR の今の値からは補わない）。
-
-    回答・提示・設定が同じで、`b.head` を渡していれば初回と同じ規則で指す HEAD、`b.base` を渡していれば同じマージ先の記録を、マージした
-    実行の証拠の強い順に選ぶ: マージのコミット `merge_sha` の突き合わせの記録（`pick_check` と同じく最初のもの）→ 同じコミットの判定を保留した
-    マージの記録 → 最も新しい送信の記録（マージされた送信の後は、同じ承認の送信は書かれない）。断られた送信の後にマージ先を変えて送り直した
-    PR でも、断られた送信の記録がマージした実行の値を隠さない。選んだ記録のマージ先と HEAD の完全な値に置き換え、無ければ `b` のまま返す。"""
-
-    def fits(r: PlainBinding) -> bool:
-        return r[:3] == b[:3] and (not b.base or r.base == b.base) and (not b.head or _points_to(b.head, r.head))
-
-    checks = [(c.comment_id, c.binding) for c in records.checks if c.merge_sha == merge_sha and fits(c.binding)]
-    held = [(h.comment_id, h.binding) for h in records.held if h.merge_sha == merge_sha and fits(h.binding)]
-    sends = [(s.comment_id, s.binding) for s in records.sends if fits(s.binding)]
-    chosen = min(checks, default=None) or min(held, default=None) or max(sends, default=None)
-    return b if chosen is None else b._replace(base=chosen[1].base, head=chosen[1].head)
 
 
 def same_sends(records: PlainRecords, b: PlainBinding) -> list[PlainSend]:

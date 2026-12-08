@@ -137,21 +137,31 @@ def test_4990_a_merge_without_the_approved_head_and_base_finds_the_record(monkey
     assert _again(hub, other, capsys, last_result)["outputs"] == first["outputs"]
 
 
+_MADE = ci_queue_merged.PlainBinding(1, 2, "c1", "squash", "main", merge_hub.HEAD)
+_OMITTED = ci_queue_merged.PlainBinding(1, 2, "c1", "", "", "")
+
+
 def test_4990_a_refused_send_to_another_base_does_not_hide_the_merged_check() -> None:
-    """断られた送信の後にマージ先を変えて同じ承認でマージした PR は、引数を省いても、マージのコミットの突き合わせの記録の値で照らす
-    （PR 5438 の r2-1）。突き合わせの記録が無ければ、最も新しい送信の記録の値で照らす。"""
-    made = ci_queue_merged.PlainBinding(1, 2, "c1", "squash", "main", merge_hub.HEAD)
-    moved = made._replace(base="other")
-    refused, merged = ci_queue_merged.PlainSend(10, None, made), ci_queue_merged.PlainSend(20, None, moved)
+    """断られた送信の後にマージ先を変えて同じ承認でマージした PR は、引数を省いても、マージのコミットの突き合わせの記録を選ぶ
+    （PR 5438 の r2-1）。マージ先を渡せば、その組の記録だけを照らす。"""
+    moved = _MADE._replace(base="other")
+    sends = (ci_queue_merged.PlainSend(10, None, _MADE), ci_queue_merged.PlainSend(20, None, moved))
     check = ci_queue_merged.PlainCheck(30, moved, merge_hub.MERGE_SHA, {"approval_revoked": True}, (), 20, True)
-    old = ci_queue_merged.PlainCheck(5, made, "9" * 40, {}, (), 10, True)
-    given = ci_queue_merged.PlainBinding(1, 2, "c1", "", "", "")
-    records = ci_queue_merged.PlainRecords((merged, refused), (check, old), 0)
-    found = ci_queue_merged.recorded_binding(records, given, merge_hub.MERGE_SHA)
-    assert (found.base, found.head) == ("other", merge_hub.HEAD)
-    sent_only = ci_queue_merged.PlainRecords((merged, refused), (), 0)
-    assert ci_queue_merged.recorded_binding(sent_only, given, merge_hub.MERGE_SHA).base == "other"
-    assert ci_queue_merged.recorded_binding(records, given._replace(base="main"), merge_hub.MERGE_SHA).base == "main"
+    old = ci_queue_merged.PlainCheck(5, _MADE, "9" * 40, {}, (), 10, True)
+    records = ci_queue_merged.PlainRecords(sends, (check, old), 0)
+    assert ci_queue_merged.pick_check(records, _OMITTED, merge_hub.MERGE_SHA) == check
+    assert ci_queue_merged.pick_check(records, _OMITTED._replace(base="main"), merge_hub.MERGE_SHA) is None
+
+
+@pytest.mark.parametrize("head", ["", merge_hub.HEAD[:12], merge_hub.HEAD.upper()], ids=["omitted", "short", "upper"])
+def test_4990_a_send_after_the_merge_of_another_pair_does_not_hide_the_one_before(head) -> None:
+    """送信の記録だけの PR は、組を先に決めずにマージの時刻で選ぶ。マージの後に書かれた別の組の記録があっても、マージより前の記録が
+    選ばれる（PR 5438 の r3-1）。HEAD は初回と同じ規則で照らす。"""
+    late = ci_queue_merged.PlainSend(20, "2026-01-02T00:00:00Z", _MADE._replace(base="other", head="b" * 40))
+    early = ci_queue_merged.PlainSend(10, "2025-12-31T00:00:00Z", _MADE)
+    records = ci_queue_merged.PlainRecords((early, late), (), 0)
+    given = _OMITTED._replace(method="squash", head=head)
+    assert ci_queue_merged.pick_send(records, given, "2026-01-01T00:00:00Z") == (early, 10)
 
 
 def test_4990_the_record_of_the_attempt_that_merged_is_returned(monkeypatch, capsys, last_result) -> None:

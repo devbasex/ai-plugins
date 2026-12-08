@@ -392,6 +392,12 @@ def found_merged(run: Run, route: str) -> dict:
     return _write_and_confirm(run, read, judged, judged.send.comment_id, ALREADY)
 
 
+def _as_recorded(run: Run, recorded: records_of_merge.PlainBinding) -> Run:
+    """選んだ記録の承認したマージ先と HEAD（完全な SHA）で、`run` の承認の値を補ったもの。PR の今の値からは補わない。"""
+    binding = run.binding._replace(base=recorded.base, head=recorded.head)
+    return run._replace(binding=binding, bound=run.bound._replace(base=recorded.base, head=recorded.head))
+
+
 def plain_reconcile(
     w: Any,
     records: records_of_merge.PlainRecords,
@@ -403,7 +409,10 @@ def plain_reconcile(
     """マージ済みの PR へもう一度実行したときの結果。通常のマージの経路と決まらなければ None（呼び手がこれまでの `ok` を返す）。
 
     `w` は PR と、承認した値の `bound`（PR の今の値でなく引数の値）を持つ。`records` は一覧 `seen` の記録、`b` は引数の承認の値
-    （方式は空。方式は引数でなく記録から取る）、`approved` は承認したバージョンの設定を読む関数（読めなければ None）。
+    （方式は空。方式は引数でなく記録から取る。省いたマージ先と HEAD も空）、`approved` は承認したバージョンの設定を読む関数（読めなければ None）。
+    記録は空の欄を照らさずに選び（突き合わせの記録はマージのコミット、送信の記録はマージの時刻で）、選んだ記録のマージ先と HEAD の
+    完全な値を判定と保存に使う（`_as_recorded`）。送信の記録だけのときに組を先に決めないので、マージの後に書かれた別の組の記録が、
+    マージより前の記録を隠さない。
 
     突き合わせの記録があれば、ほかを読まずにその値を返す。送信の記録だけなら、経路の証拠の記録があるときだけ承認した設定を読み、
     判定し直した値を主体を確定しない記録に保存して、保存された最初の記録の値を返す。"""
@@ -417,7 +426,7 @@ def plain_reconcile(
         return unverified()
     run = Run(w.hub, w.pull, w.bound, w.viewer, b, True, Publisher(w.hub), merge_sha)
     if chosen is not None:
-        return _recorded_result(run, records, chosen, ALREADY)
+        return _recorded_result(_as_recorded(run, chosen.binding), records, chosen, ALREADY)
     sends = records_of_merge.same_sends(records, b)
     if not sends and not records.unconfirmed_sends:
         return None
@@ -428,6 +437,7 @@ def plain_reconcile(
     send, anchor = records_of_merge.pick_send(records, run.binding, basis.merged_at)
     if send is None:
         return unverified() if records_of_merge.send_unsettled(records, basis.merged_at) else None
+    run = _as_recorded(run, send.binding)
     strategy = approved()
     if strategy is None:
         return plain_unreconciled(number, merge_sha, None, records=records)
