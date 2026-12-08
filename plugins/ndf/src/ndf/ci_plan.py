@@ -340,6 +340,11 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
 _NEEDS_APPROVAL = "承認に結び付けるには --presentation と --approval も必要（--approved-config だけではマージしない）"
 
 
+def _rules_unreadable(pull: Pull) -> str:
+    """マージ先の規則を読めないときの停止理由。"""
+    return f"マージ先 {pull.base_ref} の規則を読めない（merge.method を確かめずにマージしない）"
+
+
 def _lacks_approval(args: argparse.Namespace) -> bool:
     """承認に結び付けるための `--presentation` か `--approval` が無い。"""
     return args.presentation is None or args.approval is None
@@ -376,7 +381,7 @@ def _queue_plan(
     try:
         rules = hub.branch_rules(pull.base_ref)
     except github_mod.GitHubError:  # 読めない規則ではキューへ入れずに止める
-        return Plan(), _refused(pull, f"マージ先 {pull.base_ref} の規則を読めない（merge.method を確かめずにマージしない）")
+        return Plan(), _refused(pull, _rules_unreadable(pull))
     facts = method_facts_of(rules, pair.strict_protected, pair.protected)
     flow = merge_method.queue_workflow(rules)
     text = github_queue.rule_workflow_text(hub, flow.repository_id, flow.path, flow.sha) if flow is not None else None
