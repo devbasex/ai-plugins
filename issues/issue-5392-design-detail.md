@@ -28,7 +28,7 @@ plugins/ndf/
         └── folding.py                              … reading_args が済んだステップの結果を渡す
 ```
 
-依存の向き: `docrebuild/gate.py` → `docrebuild/held_fix.py` → `adapters/git`・`adapters/publish` の一方向である。`held_fix.py` は `gate.py` の型（`Run`・`Plan`）を import せず、git のインターフェース・保存先・値だけを引数にとる。`worktree/merged.py` は `docrebuild` を import せず、ファイルの名前を表（`ndf-files`）から引く。今の `_material_copies` も、書く側の `records.reading` を import せずに、表から名前を引いて承認資料のコピーを探している。`merged.py` は同じ形にして、子の表（`src/ndf/checks/children.json`。サブパッケージどうしの import の向きを決める表）の依存の向きを保つ。`progress/folding.py` → `progress/stages.py` は今のままである。
+依存の向き: `docrebuild/gate.py` → `docrebuild/held_fix.py` → `adapters/git`・`adapters/publish` の一方向である。`held_fix.py` は `gate.py` の型（`Run`・`Plan`）を import せず、git のインターフェース・保存先・値だけを引数にとる。この設計でも `worktree/merged.py` は `docrebuild` を import せず、新しく足すファイルの名前を表（`ndf-files`）から引くようにする。今の `_material_copies` も、書く側の `records.reading` を import せずに、表から名前を引いて承認資料のコピーを探している。`merged.py` は同じ形にして、子の表（`src/ndf/checks/children.json`。サブパッケージどうしの import の向きを決める表）の依存の向きを保つ。`progress/folding.py` → `progress/stages.py` は今のままである。
 
 分け方の理由: 今の `gate.py` は 868 行あり、確認の流れ（PR の固定・読ませる・記録・提示）を持っている。この設計で足す処理の多くは、確認の流れと関係の無い git の操作である。たとえば一時のインデックスでのコミット、bundle の書き出しと取り込み、4 点の照合、一時の作業場所でのマージがある。これらを `held_fix.py` に分け、`gate.py` には決定 1 と決定 3 の手順の順序だけを置く。git の操作は一時のリポジトリで単体に確かめられ、手順の順序は偽の GitHub を使う既存のテストの形で確かめられる。
 
@@ -74,7 +74,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `write_record`・`write_outside` | 書けない | 保存先の権限・リンク | `OSError` | 呼び手へ上げる（`drive_gate` の今の捕捉が `precondition` にする） | `precondition` | 作業場所は動いていないので、`retry` で決定 1 の手順 1 からやり直す |
-| `read_record`・`records_for` | 形が違う | 手で書き換えた・古い形 | JSON と欄の確かめ | その記録を無いものとして扱い、結果の `warnings` に確認の id を載せる | `warnings` | 記録を使わずに進む。やり直しで、再レビュー待ちの行を記録から補うことはしない |
+| `read_record`・`records_for` | 形が違う | 手で書き換えた・古い形 | JSON と欄の確かめ | その記録を無いものとして扱い、結果の `warnings` に確認の id を載せる | `warnings` | その記録は使わずに進む。形の違う記録から、再レビュー待ちの行を補うことはしない（形の正しい記録からは、`_resume_fix` が今までどおり補う） |
 
 ### 既存の部品の再利用
 
@@ -148,7 +148,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
     2. インデックスを `scratch` の下の写しへコピーし、`GIT_INDEX_FILE=<写し>` で `git ls-files -s -- <候補>` を読み、`old_index` と照合する
     3. 照合が合えば `git update-ref HEAD <commit> <old_head>` を打ち、`GIT_INDEX_FILE=<写し>` で候補のパスの行だけを新しい HEAD の blob にそろえる（`git update-index --index-info`）
     4. 写しをロックファイルへ書き、ロックファイルをインデックスへ置き換える（`os.replace`。git がインデックスを書くときと同じ手順）
-  - 候補のパスのインデックスが `old_index` と違えば、ロックファイルを消し、インデックスを上書きせずに `IndexMoved`（違ったパスを持つ）を上げる。照合は HEAD を進める前に行うので、このとき HEAD も動かさない。手順 3 で HEAD を進めた後、手順 4 の置き換えの前に処理が止まったときは、ロックファイルが残り、インデックスは古いままになる。次の `retry` は、残ったロックファイルが NDF の失効したロックだと判定できれば、利用者に操作を求めずに回収し、`fix_index` が同じ照合をして先へ進む（設計書のテスト設計の「決定 1（中断）」）
+  - 候補のパスのインデックスが `old_index` と違えば、ロックファイルを消し、インデックスを上書きせずに `IndexMoved`（違ったパスを持つ）を上げる。照合は HEAD を進める前に行うので、このとき HEAD も動かさない。`advance` の手順 3 で HEAD を進めた後、`advance` の手順 4 の置き換えの前に処理が止まったときは、ロックファイルが残り、インデックスは古いままになる。次の `retry` は、残ったロックファイルが NDF の失効したロックだと判定できれば、利用者に操作を求めずに回収し、`fix_index` が同じ照合をして先へ進む（設計書のテスト設計の「決定 1（中断）」）
 
 - NDF が作ったロックの所有と失効
   - ロックファイル（`index.lock`）の中身は git の形のインデックスなので、所有者を書き込めない。そのため、所有の記録を確認の保存先に別のファイル（`index-lock-<確認の id>.json`。名前は `ndf-files` の表に置く）として書く。中身は、ホスト名、プロセス ID、プロセスの開始時刻、ロックファイルの `st_dev` と `st_ino` である
@@ -165,7 +165,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `public_check` | 伏せる値か新しい識別子がある | 直しの中身 | 2 つの検査 | 保留にして止める（決定 1 の手順 2） | `incomplete`。停止の理由に検査の種類と文書の相対パスだけ | 工程を進める AI（conductor）が後始末をする。値か識別子を消してから `retry` を打つ。識別子を公開してよいと利用者が答えたときは、直しをコミットして PR のブランチへ push してから `retry` を打つ（決定 1） |
-| `public_check` | 共有のストアへ書いた id が一時のストアの id と違う | 手順 1 と 4 の間に変換の設定が変わった | id の比較 | 送らずに止める。一時のストアは消す | `precondition` | `retry` で手順 2 からやり直す |
+| `public_check` | 共有のストアへ書いた id が一時のストアの id と違う | `public_check` の手順 1（一時のストアへの書き込み）と手順 4（共有のストアへの書き込み）の間に変換の設定が変わった | id の比較 | 送らずに止める。一時のストアは消す | `precondition` | `retry` で設計書の決定 1 の手順 2（公開前の検査）からやり直す |
 | `public_check` | 公開範囲を照会できない | GitHub の失敗 | `run.publish_all` の `Precondition` | 保留と同じく送らずに止める | `precondition` | `retry` で手順 2 からやり直す |
 | `commit_blobs` | コミットを作れない | git の失敗 | `git.GitError` | 呼び手へ上げる（`precondition`） | `precondition` | 作業場所は動いていないので `retry` で手順 2 から |
 | `write_bundle` | bundle を書けない | 保存先の権限・git の失敗 | 終了コード | 呼び手へ上げる（`precondition`）。一時の bare リポジトリは消す | `precondition` | HEAD を進める前なので作業場所は動いていない。`retry` で決定 1 の手順 2 から |
@@ -188,7 +188,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 確認と、同じ作業場所での利用者の操作 | 作業場所の HEAD とインデックス | `git update-ref` の旧値つきの更新（HEAD が手順 1 の後に動いていれば断る）。インデックスは候補のパスだけを触り、触る直前に候補のパスのインデックスが記録の `index` と同じかを確かめる（違えば触らない） | 手順 3 か手順 4 の HEAD を進める前に止まれば、作業場所は動いていない。HEAD を進めた後に止まれば、決定 3 の手順 2 が候補のパスのインデックスだけをそろえる |
+| 確認と、同じ作業場所での利用者の操作 | 作業場所の HEAD とインデックス | `git update-ref` の旧値つきの更新（HEAD が手順 1 の後に動いていれば断る）。インデックスは候補のパスだけを触り、触る直前に候補のパスのインデックスが記録の `index` と同じかを確かめる（違えば触らない） | `advance` の手順 3 か手順 4 で HEAD を進める前に止まれば、作業場所は動いていない。HEAD を進めた後に止まれば、決定 3 の手順 2 が候補のパスのインデックスだけをそろえる |
 
 ### ログと記録の出力
 
@@ -266,7 +266,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `_resume_fix` | 行があり、行のコミットが手元に無く、`fetch_bundle` が `unavailable` | 行も bundle も残し、`transient` で止める（打ち直せば続けられる） |
 | `_resume_fix` | 行があり、行のコミットが手元に無く、`fetch_bundle` が `lost` | 行を取り消して SHA を `warnings` に載せ、None |
 | `_resume_fix` | 行が無く、記録があり、HEAD が記録の head のままで、変更が候補のパスと、詳細のファイルに載る範囲の外のパスの中だけ | `hold_fixes` の手順 2 から（コミットの前に止まった回・保留の回） |
-| `_resume_fix` | 行が無く、HEAD のコミットが `own_fix` に当たり、`fix_index` が真（決定 1 の手順 4 で HEAD を進めた後、インデックスをそろえる前に止まった回） | `fix_index` が候補のパスのインデックスを HEAD にそろえる。続けて、`fix_index` が偽の行と同じく HEAD のコミットで行を書き足す |
+| `_resume_fix` | 行が無く、HEAD のコミットが `own_fix` に当たり、`fix_index` が真（決定 1 の手順 4 で HEAD を進めた後、インデックスをそろえる前に止まった回） | `fix_index` が候補のパスのインデックスを HEAD にそろえる。続けて、この表の「`fix_index` が偽」の場合と同じく、HEAD のコミットで再レビュー待ちの行を書き足す |
 | `_resume_fix` | 行が無く、HEAD のコミットが `own_fix` に当たり、`fix_index` が `IndexMoved` を上げる（利用者が中断の後に候補の文書をステージした） | インデックスを上書きせずに `precondition` で止める（「欠けで止まる前の直しの保存」の異常系の表） |
 | `_resume_fix` | 行が無く、HEAD のコミットが `own_fix` に当たり、`fix_index` が偽（候補のパスのインデックスがすでに HEAD と同じ。決定 1 の手順 4 を終えた後、手順 5 の行を書く前に止まった回） | HEAD のコミットで行を書き足す |
 | `_resume_fix` | 行が無く、bundle の先頭のコミットが `own_fix` に当たる | bundle のコミットで行を書き足す |

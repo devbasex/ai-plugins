@@ -2,7 +2,7 @@
 
 これまで、設計 PR のレビューで設計の検査の指摘を直した後の再レビューが、レビューした対象を空で返していた。そのため、工程「ドキュメントレビュー」が `approval_stale` で失敗していた。元の設計書（[issue-4987-design.md](./issue-4987-design.md)）は、テンプレート `design-pr-review` で、直したコミットを PR へ push してから再レビューする順に並べ替えると決めた。あわせて、再レビューがレビューした対象を返せないときは、前のステップの値で補わずに、返せなかった理由を載せて止めると決めた。この文書は、その実装の詳細を決める。
 
-新設する関数が 2 つ（`reviewed_pr.why_unreviewed`・`design_check.checked_at`）あるので、別ファイルにした。
+新設する関数が 2 つ（`reviewed_pr.why_unreviewed`・`design_check.checked_at`）あり、詳細を書く量が多いので、この詳細設計を設計書とは別のファイルにした。2 つの関数は、モジュールマップのとおり既存のファイルに置く。
 
 ## モジュールマップ
 
@@ -86,7 +86,7 @@ plugins/ndf/
 | `push-fixed` | push が拒まれる | リモートが先へ進んだ・スプリントブランチ側の拒否 | `git push` の終了コード 1（`push_rejected`） | 1 回だけ再試行し、だめなら `fix-push-fixed` | 無し（worker へ渡る） | worker の解消の後、`design-check-fixed` から流れ直す |
 | `fix-push-fixed`・`fix-push` | worker が取り込みを断る（注 2） | スプリントブランチのリモートにだけコミットがある | worker の結果が `stopped` | プランを止める | プランの結果の `cause.detail` にコミットの SHA と題の一覧 | conductor が利用者に問うてから打ち直す（注 2） |
 
-注 2: 設計 PR のブランチは `design/<スプリントブランチ名>` である。#4912 の実装の後は、設計の工程の push が、同じコミットをスプリントブランチと設計 PR のブランチの 2 つへ送る。`fix-push` の worker は、push の拒否を解消するため、2 つのブランチのリモートの先頭のうち、手元の HEAD に無いコミットを持つ側を手元へマージする。ただし、スプリントブランチのリモートに、設計 PR のブランチのリモートにも手元の HEAD にも無いコミットがあるときは、そのコミットを手元へ取り込まない。取り込むと、次の push でそのコミットが設計 PR のブランチへ送られ、設計 PR に載るためである。このとき worker は作業を失敗として終え、プランは止まる。工程を進める AI（conductor）は、そのコミットを設計 PR に含めてよいかを利用者に問い、答えに従ってから打ち直す（設計書の「処理の流れ」の「2 つの参照への push の拒否を解消する」）。conductor が読む手順は `progress-tracking` の `references/design-push-held-commits.md` にあり、SKILL.md の「conductor の操作」の表から引く（設計書の決定 3）。
+注 2: 設計 PR のブランチは `design/<スプリントブランチ名>` である。#4912 の実装の後は、設計の工程の push が、同じコミットをスプリントブランチと設計 PR のブランチの 2 つへ送る。この設計では、`fix-push` の worker が入力 `design_branch` を受けたとき、push の拒否を解消するため、2 つのブランチのリモートの先頭のうち、手元の HEAD に無いコミットを持つ側を手元へマージするようにする。ただし、スプリントブランチのリモートに、設計 PR のブランチのリモートにも手元の HEAD にも無いコミットがあるときは、そのコミットを手元へ取り込まないようにする。取り込むと、次の push でそのコミットが設計 PR のブランチへ送られ、設計 PR に載るためである。このとき worker は作業を失敗として終え、プランは止まる。工程を進める AI（conductor）は、そのコミットを設計 PR に含めてよいかを利用者に問い、答えに従ってから打ち直す（設計書の「処理の流れ」の「2 つの参照への push の拒否を解消する」）。conductor が読む手順は `progress-tracking` の `references/design-push-held-commits.md` にあり、SKILL.md の「conductor の操作」の表から引く（設計書の決定 3）。
 
 ### 単体テストの観点
 
@@ -248,4 +248,4 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 | --- | --- | --- | --- |
 | `why_unreviewed` | 3 つがそろえば None（分岐の表の 7） | 分岐の表の 2〜5 の行ごとに、その文が返る | 文に PR の番号と SHA 以外の値（ブランチ名・コマンドの出力）が入らない |
 | `cmd_run` | `--follow-base` で決まれば `reviewed_reason` が None | 駆動の結果を得ずに止まったとき、`reviewed` が None で `reviewed_reason` が分岐の表の 1 の文。`why_unreviewed` が None を返したのに `reviewed` が None なら 6 の文 | 原因の元の文にトークンの形の値と認証情報の付いた URL を入れても、`reviewed_reason` に生の値が無い |
-| `require_reviewed` | 再レビューの `reviewed_reason` が停止の詳細に載る | 最初の `review` が別の理由を返し、後の検査が `warnings` を返していても、載るのは再レビューの理由だけ | `reviewed_reason` が無いと「再レビューが理由を返さなかった」が載る |
+| `require_reviewed` | 再レビューの `reviewed_reason` が停止の詳細に載る | 最初の `review` が別の `reviewed_reason` を返し、その後の `design-check-fixed` の結果に `warnings` があっても、停止の詳細に載るのは `review-fixed` の `reviewed_reason` だけ | `reviewed_reason` が無いと「再レビューが理由を返さなかった」が載る |

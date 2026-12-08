@@ -33,7 +33,7 @@ plugins/ndf/
 
 分け方の理由: 次の 2 つは、3 か所が同じ規則で扱う。3 か所は、文書を直す worker の経路・cross-review の経路・承認ゲートの待ちである。
 
-- 処理の記録の形（決定 3 の JSON）
+- 処理の記録（変更要求の指摘を受けた担当が、指摘ごとに直した `fixed` か、理由を付けて見送った `deferred` かを書く JSON）の形。形は設計書の決定 3 にある
 - 秘匿の順序（形の確かめ → `run_log.redact` → `Publisher.guarded`。照会に失敗したら `withheld`）
 
 1 か所に置かないと、片方だけが古い規則のまま残る。3 か所すべてが依存できる層は `core` だけなので、`core/change_request.py` を新設する。`Publisher` は GitHub クライアントを受け取って作る。`core/change_request.py` が GitHub に依存しないよう、伏せる処理は関数（型 `Guard`。本文の並びを受けて伏せた並びを返す）として引数で受け取る。`Publisher` と `Guard` を組むのは呼び出し元（`core/worker.py` と cross-review）にする。
@@ -67,7 +67,7 @@ plugins/ndf/
 | 入力を組む | `values.json` を書く `prepare_plan` | 1 回だけ |
 | ファイルを書く | プランを書く `_written_plan` | 試行のたびに書き直す（`findings.json` の `write_findings` と同じ扱い） |
 
-`values.json` は同じ世代の打ち直しで読み直される。保存先のパス（`<作業の保存先>/<工程の id>/<ステップの id>-g<世代>`）は世代の番号を含む。そのため、世代が変わればパスも変わり、同じ世代の打ち直しでは同じパスを指す。
+今の仕組みでは、変更要求を受けるたびに工程の「世代」（承認ゲートを持つ工程を流し直すたびに 1 つ増える番号）が 1 つ上がる。保存先のパス（`<作業の保存先>/<工程の id>/<ステップの id>-g<世代>`）は世代の番号を含むので、世代が変わればパスも変わる。同じ世代の打ち直しでは、同じパスの `values.json` が読み直される。そのため、入力 `change_request` のパスは世代ごとに組めば足りる。
 
 ### 関数の仕様
 
@@ -176,7 +176,7 @@ plugins/ndf/
     | `finding` が無い・空 | 誤り | `withheld: true` の項目なら有効。ほかは誤り |
 
 - `guard_items`
-  - 事後条件: 返す項目の `finding`・`reason` は、2 つの秘匿を通した値か、`withheld` の項目である。`withheld` の項目は `{"finding": null, "outcome": "deferred", "reason": null, "withheld": true}` である。`fixed` の項目に `withheld` が付くときは、`outcome` を `fixed` のまま残す（決定 3）
+  - 事後条件: 返す項目の `finding`・`reason` は、2 つの秘匿を通した値か、`withheld` の項目である。`withheld` の項目は、`finding` と `reason` を null にし、`withheld: true` を付ける。`outcome` は元の値（`fixed` か `deferred`）のまま残す（決定 3）。例: 見送りの項目なら `{"finding": null, "outcome": "deferred", "reason": null, "withheld": true}`
 - `guard_change_request`
   - 副作用: GitHub の公開範囲の照会（`Publisher` による。1 回の起動で同じリポジトリは 1 回）
 
@@ -291,10 +291,10 @@ plugins/ndf/
 | --- | --- | --- |
 | 1 | 今の世代の済んだステップの outputs の `change_request` | `stages.step_outputs`。今の仕組みでも、変更要求を受けると済んだステップの記録（`done`）が空になる（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_answered`）。そのため、前の世代の outputs は入らない |
 | 2 | 変更要求の事象の `seen.head` | `StepProgress` に `requested_head` として持たせる |
-| 3 | PR の今の head | 承認ゲートの対象を読む既存の関数 |
+| 3 | PR の今の head | 今の承認ゲートの待ちが承認の対象を照らすときと同じ経路で読む（`run_approval._standing` が呼ぶ `d.env.standing`。対象の PR は `approval_decide.target_pr` で決める） |
 | 4 | 今回の変更要求の id（`expected_request`） | 今の工程の id と世代から `request_id` で求める |
 
-この設計では、止めたときに、流し直しの起点を失敗の事象に載せる。次の開始で、`folding` がその起点から承認ゲートまでの済んだステップを未了に戻すようにする。これまでの打ち直しは、失敗したステップ（承認ゲート）だけを流し直し、済んだステップを残していた。処理は [folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_started` にある。そのため、起点を載せないと、指摘を受ける担当が流れずに同じ判定で止まり続ける（設計書の「未確認のまま残ること」の「止まった後の打ち直し」をこう確かめた）。
+この設計では、止めたときに、流し直しの起点を失敗の事象に載せる。次の開始で、`folding` がその起点から承認ゲートまでの済んだステップを未了に戻すようにする。これまでの打ち直しは、失敗したステップ（承認ゲート）だけを流し直し、済んだステップを残していた。この処理は [folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_started` にある。起点を載せないと、指摘を受ける担当（文書を直す worker と cross-review の直す担当）のステップが流れず、承認ゲートは同じ判定で止まり続ける。これは、設計書の「未確認のまま残ること」の「止まった後の打ち直し」を、コードで確かめた結果である。
 
 ### 関数の仕様
 
@@ -346,7 +346,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `change_request_verdict` | `approval_decide` の対象の照合 | `grep -n "def stage_revocations\|class Standing" progress/approval_decide.py` | 承認と対象の照合で、変更要求の記録を見ないので使わない。PR の今の head は同じ関数で読む |
+| `change_request_verdict` | `approval_decide` の対象の照合 | `grep -n "def stage_revocations\|class Standing" progress/approval_decide.py` | `approval_decide` の照合は承認と対象を比べるもので、変更要求の記録を見ないので使わない。PR の今の head は、上の表の 3 の経路（`d.env.standing`）で読む |
 | `_handler_steps` | `folding._reopened_steps`（`approval_stale` の後に戻すステップ） | `grep -n "def _reopened_steps" progress/folding.py` | 戻す仕組み（`resets` を数えて `done` から外す）を同じにし、選ぶステップだけを変える |
 | `change_request_lines` | `asking.mvv_lines` | `grep -n "def mvv_lines" progress/gate/asking.py` | 承認資料の欄の行を組む形（行の並びを返す）を同じにする |
 | `Hands.hold_change_request` | `Hands.refuse`・`run._failed` | `grep -n "def refuse\|def _failed" progress/run.py` | `refuse` は種類が `refused` に決まっているので、`_failed_with` を使う別のメソッドにする |
