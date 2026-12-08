@@ -62,3 +62,6 @@
 | 書き込みの順番の記録 | `write-gate` | NDF の GitHub への書き込みがマシン全体で順番を取るための記録（<OS のユーザーのホーム>/.local/state/ndf-github/write-gate.json）。次の書き込みの時刻・内容を作る書き込みの時刻の一覧・待ちの終わりを持つ | — | — | `docs/specifications/ndf-github-write-gate.md` |
 | 内容を作る書き込み | `content` | REST の POST と、GraphQL の create・add で始まる mutation。マシン全体で 1 分 80 件・1 時間 500 件のウィンドウで数え（github.content-window.minute・github.content-window.hour）、上限に達したときだけウィンドウが空くまで待つ | — | — | `docs/specifications/ndf-github-write-gate.md` |
 | 二次レート制限 | — | GitHub が一次の上限とは別に、短い間の書き込みの多さ・同時の要求の多さで断る上限。403 か 429 と本文の secondary rate limit で返る | — | — | `docs/specifications/ndf-github-write-gate.md` |
+| 子の記録 | `steps/<ステップ>.pid.json` | プランのステップが起動した子のプロセスについて、状態の保存先の steps/<ステップ>.pid.json に書く記録。子が終われば消え、プランの親が落ちると残る。やり直しの前に読み、前の回の子が残っていれば止める | — | — | — |
+| 起動のマーカー | `NDF_STEP_LAUNCH` | プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（NDF_STEP_LAUNCH）。子孫は環境を引き継ぐので、別のセッションへ出た子孫もこの値で見つけて止める | — | — | — |
+| 子の記録の期限 | `plan.child-lease` | 別のホストの子の記録を、その親がまだ動いているとみなす長さ。子の記録の最後に動いた時刻（seen）から数え、過ぎた記録は外してステップを打つ。値は contracts/limits/plan.child-lease.json に置く | — | — | — |
