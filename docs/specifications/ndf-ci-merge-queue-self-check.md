@@ -382,7 +382,7 @@ PR のコメントの記録は次のとおりである。
 
 ## テスト観点
 
-テストは `plugins/ndf/tests/` の `adapters/test_ci_cli_queue_self.py`・`test_ci_cli_queue_merged.py`・`test_ci_queue_after_check.py`・`test_ci_cli_queue_setup.py`・`test_ci_cli_queue_setup_apply.py`・`test_ci_cli_target.py`・`test_ci_cli_queue_check.py`・`test_merge_queue.py`・`test_github_rules.py`・`test_github_merge.py`、`core/test_ruleset_permission.py`・`test_merge_queue_records.py` にある。待ちは偽の時計で確かめ、実際の時間を待たない。
+テストは `plugins/ndf/tests/` の `adapters/test_ci_cli_queue_self.py`・`test_ci_cli_queue_merged.py`・`test_ci_queue_after_check.py`・`test_ci_cli_queue_setup.py`・`test_ci_cli_queue_setup_apply.py`・`test_ci_cli_target.py`・`test_ci_cli_target_queue_wait.py`・`test_ci_cli_queue_check.py`・`test_merge_queue.py`・`test_github_rules.py`・`test_github_merge.py`、`core/test_ruleset_permission.py`・`test_merge_queue_records.py` にある。待ちは偽の時計で確かめ、実際の時間を待たない。
 
 - 3 つの条件を 1 つずつ欠いた場合とすべて欠いた場合で、`refused` にならずキューへの追加が送られ、`outputs.queue_check` が `self` になること。条件 3 は SHA 固定だけで形が違う場合と定義の取得の失敗も `self` を選ぶこと
 - 3 つの条件がそろうとき、先行 PR の確認を行わず、キューの検査が先に並んだ PR の設定の変更を失敗にすること
