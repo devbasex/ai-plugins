@@ -137,7 +137,7 @@ plugins/ndf/src/ndf/
 | `Rejudge.reading` | `plugins/ndf/src/ndf/domains/release/merge_rejudge.py` | 新設 | `(reader: GitHub) -> Rejudge` | 読み取りに使う接続だけを `reader` に差し替えた写し。書き込みの順番の中の承認の再検査を、再試行しない接続で読むために使う |
 | `guarded_verify_query` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(body: str = "", after: PageCursors = PageCursors()) -> str` | `verify_query` の項目に、従来の保護の細目（`branchProtectionRule`）・チェックの結果（check suite の `workflowRun.event` を含む）・レビュー・`isDraft`・`mergeStateStatus`・本番の先頭・テストマージコミット・`updatedAt`・`merged`・`mergeCommit { oid }` を並べた照会の文 |
 | `Pin` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(head: str, base: str, base_tip: str, test_merge: str, updated_at: str)` | ページの間で変わっていないかを照らす 5 つの値（決定 6 の「ページを足すときの結び付け」） |
-| `pin_of` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(repo: dict) -> Optional[Pin]` | 応答から `Pin` を読む。どれかが欠ければ None |
+| `pin_of` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(repo: dict) -> Optional[Pin]` | 応答から `Pin` を読む。`head`・`base`・`base_tip`・`updated_at` のどれかが欠ければ None。テストマージコミット（`potentialMergeCommit`）が値なしなら `test_merge` を空にして返す。GitHub はマージされていない PR でも、計算中・下書き・競合のときにテストマージコミットを返さないことがあるためである（[GitHub GraphQL の PullRequest](https://docs.github.com/en/graphql/reference/pulls#pullrequest)）。空の `test_merge` は、ページの間の照らし合わせでも空どうしで一致とみなす |
 | `RequiredCheck` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(context: str, app_id: Optional[int])` | 必須チェック 1 つ（名前と送り手の App） |
 | `Required` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `NamedTuple(checks: tuple[RequiredCheck, ...], approvals: Optional[int], fine: tuple[str, ...], linear: bool, methods: Optional[tuple[str, ...]], unverifiable: tuple[str, ...])` | 読み直した規則を、NDF が照らす形へまとめたもの。`checks` は規則に載る必須チェックだけで、GitHub が PR ごとに必須と返すチェックは含まない（`required_targets` で足す） |
 | `required_of` | `plugins/ndf/src/ndf/adapters/github_merge.py` | 新設 | `(view: RuleView, repo: dict) -> Optional[Required]` | ルールセットの規則（REST の一覧 `view.rules`。種類は REST の表記 `required_status_checks` などのまま扱う）と従来の保護（照会の `Ref.branchProtectionRule` と、ブランチの GET の `view.branch.protection` が返した細目を項目ごとに厳しい方へ重ねたもの。承認の数は大きい方、真偽の条件はどちらかが真なら真、必須チェックは両方の名前を合わせる。GET が返さない項目は照会の値だけを使う）を、決定 6 の「規則の種類による扱い」の表で分ける。同じ種類の規則が適用元ごとに複数あれば、必須チェックはすべて足し、承認の数は最大、細かいレビューの条件はどれかが真なら真、方式は `ruleset_merge_methods` と同じくどの規則も許すものだけにする。読めなければ None |
@@ -192,7 +192,7 @@ plugins/ndf/src/ndf/
 1. 保護つきの照会の最初の応答を読む
 2. 最初の応答でマージ済み（`merged` が真）なら、`merged`・`mergeCommit`・`baseRefName`・`headRefOid` を `github_merge.preflight(..., expect_head, expect.base)` で照らし、下の表の結果を返す。`Pin` は作らず、後続のページも規則（`_rule_view`）も読まず、`verify` と `protection_stop` も呼ばない。マージ済みの PR では GitHub がテストマージコミット（`potentialMergeCommit`）を返さないことがあり、`Pin` を作れないためである（[GitHub GraphQL の PullRequest リファレンス](https://docs.github.com/en/graphql/reference/pulls#pullrequest)）。承認の再検査で止めると、`already` を返すべき呼び出しを止めてしまうためでもある
 3. マージされていなければ、`_rule_view` で、ブランチに適用される規則の一覧とブランチの GET を並行で読み、両方がそろってから次へ進む。マージ済みの PR では読まない
-4. `Pin` を作り、保護の判定に必要な後続のページを読む
+4. `Pin` を作り、保護の判定に必要な後続のページを読む。`pin_of` が None なら `unknown` で止める。テストマージコミットが未計算（`Pin.test_merge` が空）でも止めずに進め、扱いは `protection_stop` で決める（下の「テストマージコミットが未計算のとき」）
 5. `verify`（承認の再検査。`reader` で読む）を照らす
 6. `protection_stop` を照らす
 7. どれも止めなければ、同じ順番の中でマージの要求を 1 回打つ
@@ -306,6 +306,9 @@ plugins/ndf/src/ndf/
 | `protection_stop` | `classic_hidden` が理由を返す（従来の保護の読み漏れ） | `unknown`。理由の文に、ブランチの GET と照会が食い違った項目を書く |
 | `protection_stop` | `guard.strict` で `Pin.base_tip != guard.base_tip` | `TARGET_MOVED` |
 | `protection_stop` | 条件 5 が未達 | `refused` |
+| `protection_stop` | `Pin.test_merge` が空（テストマージコミットが未計算）で、`isDraft` が真 | `not_ci`（下書き） |
+| `protection_stop` | `Pin.test_merge` が空で、`mergeStateStatus` が `DIRTY` | `base_conflict` |
+| `protection_stop` | `Pin.test_merge` が空で、上の 2 つに当たらない | `unknown`（計算中。打ち直すと計算を終えた値で判定し直す） |
 | `protection_stop` | 必須チェックのどれかで `check_verdict` が値を返す | その値（`refused` があれば `not_ci` より先に返す） |
 | `protection_stop` | `review_verdict` が値を返す | その値 |
 | `protection_stop` | `state_verdict` が値を返す | その値 |
@@ -313,6 +316,8 @@ plugins/ndf/src/ndf/
 | `evaluated_results` | テストマージコミットに結果が 1 つでもある | テストマージコミットの結果だけを返す。テストマージコミットに名前の無い必須チェックは、head にあっても未報告になる |
 | `evaluated_results` | テストマージコミットに結果が 1 つも無い | head の結果だけを返す |
 | `check_verdict` | `results` に同じ名前の結果が無い | `not_ci`（未報告） |
+
+テストマージコミットが未計算のとき: `pin_of` と `protection_stop` は、下書きと競合という確定した状態を、テストマージコミットの有無より先に判定する。テストマージコミットが無いと条件 1 の「結果を読むコミット」を決められないが、下書きや競合の PR では、GitHub がテストマージコミットを作らないまま値が確定していることがある。この順にしないと、確定した拒否の理由（`not_ci`・`base_conflict`）に届かず、打ち直しを促す `unknown` を返してしまう。照らす順は、条件 5（打ち直しても進まない `refused`）→ テストマージコミットが空なら条件 4 の下書きと `DIRTY` → それにも当たらなければ `unknown` → 条件 1 → 3 → 4 である。テストマージコミットが空のときに head の結果で条件 1 を判定することはしない。計算を終えるとテストマージコミットに結果が付き、判定に使うコミットが変わりうるためである。
 
 - 繰り返しの終わる条件: `_guarded_read` は、チェックとレビューのそれぞれで `pageInfo.hasNextPage` が偽になるまで読む。ページ数の上限は今の `_page_cap` と同じ値を使い、超えたら `unknown` で止める
 - 計算量の注意: `chosen_results` は 1 つのコミットの結果を 1 回なめて辞書にまとめる。必須チェックごとに全結果を探し直さない
@@ -372,7 +377,7 @@ plugins/ndf/src/ndf/
 | `flagged_required`・`required_targets` | `isRequired` が真の名前を集め、規則の必須チェックに足す | 規則と同じ名前は重ねない。`isRequired` が古い check suite の結果にだけある → 名前は残る | 規則に無く、`isRequired` だけで必須と分かるチェックが失敗 → `protection_stop` が `not_ci` |
 | `review_verdict` | 規則なし → None。承認の数を満たし変更の要求なし・`reviewDecision` 値なし → None | 承認の数 0 で `CHANGES_REQUESTED` あり → `not_ci` | 承認の不足（`reviewDecision` が `APPROVED` でも）→ `not_ci`。一覧なし・表に無い値 → `unknown`。細かい条件 → `refused` |
 | `state_verdict` | `isDraft` 偽で `CLEAN`・`HAS_HOOKS`・`UNSTABLE` → None | `isDraft` 真で `CLEAN` → `not_ci` | `BLOCKED`・`BEHIND` → `not_ci`、`DIRTY` → `base_conflict`、`UNKNOWN`・表に無い値・値なし・`isDraft` 値なし → `unknown` |
-| `protection_stop` | すべて通れば None | `direct` で規則なし → 条件 1・3 なしで送る | `strict` で本番の先頭が違う → `TARGET_MOVED`。条件 5 と条件 1 が両方未達 → `refused`。`direct` で `requires_up_to_date` が真 → `STRICT_GUIDE` の `refused`（`method_check` の同じ場合の文と一致する。`QUEUE_GUIDE` を含まない） |
+| `protection_stop` | すべて通れば None | `direct` で規則なし → 条件 1・3 なしで送る | `strict` で本番の先頭が違う → `TARGET_MOVED`。条件 5 と条件 1 が両方未達 → `refused`。`direct` で `requires_up_to_date` が真 → `STRICT_GUIDE` の `refused`（`method_check` の同じ場合の文と一致する。`QUEUE_GUIDE` を含まない）。テストマージコミットが値なしの応答で、`isDraft` が真 → `not_ci`、`mergeStateStatus` が `DIRTY` → `base_conflict`、どちらでもない（計算中）→ `unknown`。`pin_of` は、テストマージコミットだけが値なしなら None を返さない |
 | `GitHub._guarded_read` | ページ 1 つで照会 1 回 | チェック 101 件で 2 ページ。後続のページは先頭のページの SHA で読む | ページの間に `Pin` の 5 つのどれかが変わる → `TARGET_MOVED`。足した保護の項目だけが誤りを返し、部分応答で PR がキューにある → `unknown` で止まり、キューから外す要求を送らない |
 | `GitHub._merge_with` | フラグのある送り方で、記録 → 順番を取る → 照会 → 要求の順に打つ。要求の方式が `guard.commit` | フラグの無い送り方は `verify_query` のまま、100 件を超えてもページを読まない（受け入れ条件 9） | 記録を書けない → 照会も要求も送らない。別のマシンの実行が照会と要求の間にマージし、この実行の要求が 405 で断られる（代役は PR をマージ済みにしてから 405 を返す）→ `merge_sha` 付きの `ALREADY_REJECTED` の成功を返し、キューの状態を読まず、拒否として返さない。断られた後に別のマージ先か別の head でマージされている → `refused`。405 でキューあり → `refused`、キューなし → 今の分類。必須の `--method` が `guard.commit` と違う → 記録も要求も無い。要求が 5xx で、その後に承認が取り消される → 送り直しの前の確かめが止め、要求は 1 回だけ。要求が 5xx でも実はマージ済み → 送り直さずに成功。要求が 5xx の後、別のマージ先か別の head でマージされている → `refused` で、成功として返さない。初回の承認検査の後・順番の中の再検査の前に承認が取り消される → `approval_stale` で要求を送らない。順番の中の再検査のコメント取得が 5xx → 順番を放して取り直す。順番の中の照会で、承認したマージ先と head でマージ済み（代役は `potentialMergeCommit: null` を返す）→ `Pin` を作らず、`verify` も呼ばず、要求を送らず `already` の成功、保護の条件で止めない。要求が 5xx の後、承認したマージ先と head でマージ済み → `already`（`ALREADY_SETTLED`）と `merge_sha` を返す。`_merge_with` 自身は突き合わせの記録を書かない（書くのは呼び手の `plain_merge`。下の `plain_merge` の行） |
 
