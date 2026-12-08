@@ -94,7 +94,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `design-check-fixed` | 検査が落ちる | 直しが足りない | `ndf records design check` の `check_failed` | `design-check-repeat` へ戻る（止める回数は今の `ndf route repeat` が決める） | プランの結果の `cause` | 打ち直してよい |
 | `push-fixed` | push が拒まれる | リモートが先へ進んだ・スプリントブランチ側の拒否 | `git push` の終了コード 1（`push_rejected`） | 1 回だけ再試行し、だめなら `fix-push-fixed` | 無し（worker へ渡る） | worker の解消の後、`design-check-fixed` から流れ直す |
-| `fix-push-fixed`・`fix-push` | worker が取り込みを断る（注 2） | スプリントブランチのリモートにだけコミットがある | worker の結果が `stopped`、原因が `held_commits` | プランを止める | プランの結果の `cause.kind` が `held_commits`、`outputs.held` に宛先・2 つの参照・コミットの SHA と秘匿処理を通した題・2 つの先頭（`cause.detail` は文字列のまま） | conductor が利用者に問い、`ndf progress recover` で続ける（注 2） |
+| `fix-push-fixed`・`fix-push` | worker が取り込みを断る（注 2） | スプリントブランチのリモートにだけコミットがある | worker の結果が `stopped`、原因が `held_commits` | プランを止める | プランの結果の `cause.kind` が `held_commits`、`outputs.held` に宛先・作業場所・2 つの参照・コミットの SHA・2 つの先頭（`cause.detail` は文字列のまま） | conductor が利用者に問い、`ndf progress recover` で続ける（注 2） |
 
 注 2: 設計 PR のブランチは `design/<スプリントブランチ名>` である。#4912 の実装の後は、設計の工程の push が、同じコミットをスプリントブランチと設計 PR のブランチの 2 つへ送る。この設計では、`fix-push` の worker が入力 `design_branch` を受けたとき、push の拒否を解消するため、2 つのブランチのリモートの先頭のうち、手元の HEAD に無いコミットを持つ側を手元へマージするようにする。ただし、スプリントブランチのリモートに、設計 PR のブランチのリモートにも手元の HEAD にも無いコミットがあるときは、そのコミットを手元へ取り込まないようにする。取り込むと、次の push でそのコミットが設計 PR のブランチへ送られ、設計 PR に載るためである。このとき worker は作業を失敗として終え、プランは止まる。工程を進める AI（conductor）は、そのコミットを設計 PR に載せてよいか（P4）と、載せないならリモートのスプリントブランチの履歴を書き換えてよいか（C4）を、別の質問で利用者に問う。回答は `ndf progress recover` に渡し、操作と打ち直しはこのコマンドが行う（設計書の「処理の流れ」の「2 つの参照への push の拒否を解消する」と、下の「止まった工程を回答で続ける」）。conductor が読む手順は `progress-tracking` の `references/design-push-held-commits.md` にあり、SKILL.md の「conductor の操作」の表から引く（設計書の決定 3）。
 
@@ -270,36 +270,38 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `outputs.held` | `contracts/schemas/result.schema.json` | 新設 | 宛先・対象の参照・設計 PR の参照・対象のコミット（SHA と題）・更新前後の SHA を持つ object | worker の結果からプランの結果・工程の失敗の事象まで、停止の値を構造化したまま運ぶ |
+| `outputs.held` | `contracts/schemas/result.schema.json` | 新設 | リモート・宛先・作業場所（パス・ブランチ・HEAD）・対象の参照・設計 PR の参照・対象のコミットの SHA・更新前後の SHA を持つ object。題は持たない | worker の結果からプランの結果・工程の失敗の事象まで、停止の値を構造化したまま運ぶ |
 | 原因 `held_commits` | `contracts/causes/held_commits.json` | 新設 | 既存の宣言と同じ形（`exit` は `failed`） | 停止の理由を宣言する |
 | `recovery_target` | `progress/run_failed.py` | 変更 | 変えない | `design-pr-review` の失敗の原因が `held_commits` の停止も対象にする |
-| `recovery_of` | `progress/run_failed.py` | 変更 | 変えない | `held_commits` の停止では、事象の `outputs.held` に停止の番号・公開先・退避先を足す。記録済みの回答から、今答えを待つ質問（質問 1 は `include`・`keep_private`、質問 2 は `exclude`・`hold`）の選択肢・区分・質問の鍵を返す |
-| `recover` の承認の確かめ | `progress/recover.py` | 変更 | 変えない | 回答を記録する前に、質問の鍵を持つ質問の記録（`ndf records reading add`）があるか、レーンの回答なら `--answer-id` の回答の記録の選択肢と鍵が一致するかを確かめる |
-| `recover` の操作の前の確かめ | `progress/recover.py` | 変更 | 変えない | 設計書の「操作の前の確かめ」の 1〜4 を、初回も再開も同じ順に行う |
-| `recover` の操作 | `progress/recover.py` | 変更 | 変えない | `include` は宛先から取得して手元へマージし、打ち直す。`exclude` は退避用のコミットを作り、宛先の URL へ 1 回の atomic push を打ち、打ち直す。`keep_private`・`hold` は記録だけ |
+| `held_questions` | `progress/run_failed.py` | 新設 | `held_questions(held: Mapping[str, Any], stop: int, answered: Optional[str]) -> Optional[list[dict[str, Any]]]` | 停止の値と記録済みの回答から、今答えを待つ質問の `questions` を組む。答えを待たなければ None。`recovery_of` と `recover` の両方がこれを呼ぶので、質問の本文は 1 か所で決まる |
+| `recovery_of` | `progress/run_failed.py` | 変更 | 変えない | `held_commits` の停止では、事象の `outputs.held` に停止の番号・公開先・退避先と、`held_questions` の質問・受け付ける選択肢（設計書の「問い方」の表）を足す |
+| `recover` の承認の確かめ | `progress/recover.py` | 変更 | 変えない | `held_questions` の `questions` から `reading` と同じ計算で `question_key` を求め、記録の行にあるかを確かめる。経路は `NDF_RELAY_NAME` と計画から決め、レーンの中では `--answer-id` の回答の記録の選択肢と `question_key` を照合する |
+| `recover` の操作の前の確かめ | `progress/recover.py` | 変更 | 変えない | 設計書の「操作の前の確かめ」の 1〜6 を、初回も再開も同じ順に行う |
+| `recover` の操作 | `progress/recover.py` | 変更 | 変えない | `include` はマージと 2 つの参照への atomic push、`exclude` は退避用のコミットと atomic push を、どちらもリモートの名前で打ち、打ち直す。`keep_private`・`hold` は記録だけ |
 
 - `recover`（`held_commits`）
-  - 事前条件: 回答は `--answer`・`--by`・`--via` を持つ。`--via lane` なら `--answer-id` も持つ。`include`・`exclude` は、上の承認の確かめを通る
-  - 事後条件: `recovery_answered` に、選択肢・回答・質問の鍵と停止の値を残す。操作の前に `recovery_applying`、済んだ後に `recovery_applied` を残す
-  - 副作用: `git remote get-url --push`・`git ls-remote`、`git fetch`・`git merge`（`include`）、`git commit-tree`・`git push --atomic`（`exclude`）
+  - 事前条件: 回答は `--answer`・`--by` を持つ。レーンの中では `--answer-id` も持つ。`include`・`exclude` は、承認の確かめを通る
+  - 事後条件: `recovery_answered` に、選択肢・回答・`question_key` を残す。`include` はマージのコミットの SHA を `recovery_applying` に残す。済んだ後に `recovery_applied` を残す
+  - 副作用: `git remote get-url --push --all`・`git ls-remote`・`git fetch`、`git merge`（`include`）、`git commit-tree`（`exclude`）、`git push --atomic`
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `recover` の承認の確かめ | 質問の記録が無い・鍵が違う・レーンの回答と食い違う | 質問を出し忘れた・値が変わった後の古い質問への回答 | 質問の記録とレーンの回答の記録 | 回答を記録せずに断る | 理由 | 今の `metrics.recovery` で問い直す |
-| `recover` の操作の前の確かめ | push の URL が宛先と違う・退避先がある・先頭が停止の値と違う | 停止の後のリモートの設定の変更・前の push の後の戻し・承認の後の push | `git remote get-url`・`git ls-remote` | 操作せずに断る（回答が未記録なら記録もしない） | 理由と `ndf progress retry` の route | 工程を打ち直し、新しい停止で問い直す |
-| `recover`（`include`） | マージが衝突する | 手元とスプリントブランチの同じ箇所の変更 | `git merge` の終了コード | 手元を元に戻して止める | 衝突したファイルの一覧 | 利用者が衝突を解いた後、同じ `recover` を打ち直す |
-| `recover`（`exclude`） | push が拒まれる | 先頭の変化・退避先の名前の重なり・保護や権限 | `git push` の終了コード | 操作の前の確かめの 2〜4 をやり直し、当たらなければ git の標準エラー（認証情報は伏せる）を示して止める | 理由 | 原因を除いた後、同じ `recover` を打ち直す |
+| `recover` の承認の確かめ | 質問の記録が無い・レーンで会話の回答・レーンの回答と食い違う | 質問を出し忘れた・値が変わった後の古い質問への回答 | 質問の記録とレーンの回答の記録 | 回答を記録せずに断る | 理由 | 今の `metrics.recovery` の質問で問い直す |
+| `recover` の操作の前の確かめ | push の URL が宛先と違う・複数ある・退避先がある・先頭が停止の値と違う | 停止の後のリモートの設定の変更・前の push の後の戻し・承認の後の push | `git remote get-url`・`git ls-remote` | 操作せずに断る（回答が未記録なら記録もしない） | 理由と `ndf progress retry` の route | 工程を打ち直し、新しい停止で問い直す |
+| `recover` の操作の前の確かめ | コミットが取れない・作業場所が停止と違うか変更がある | 別の clone での再開・承認を待つ間の利用者の作業 | `git fetch`・`git cat-file`・`git status` | 何も変えずに断る | 理由 | 原因を除いた後、同じ `recover` を打ち直す |
+| `recover`（`include`） | マージが衝突する | 手元とスプリントブランチの同じ箇所の変更 | `git merge` の終了コード | `git merge --abort` で戻して止める | 衝突したファイルの一覧 | 利用者が衝突を解いた後、同じ `recover` を打ち直す |
+| `recover`（`include`・`exclude`） | push が拒まれる | 先頭の変化・退避先の名前の重なり・保護や権限 | `git push` の終了コード | 確かめをやり直し、当たらなければ git の標準エラー（認証情報は伏せる）を示して止める | 理由 | 原因を除いた後、同じ `recover` を打ち直す |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| 値の受け渡し | `fix-push` の worker の結果の JSON（`held_commits`・`outputs.held`）を共通の結果のスキーマで検証し、プランの結果と工程の失敗の事象を通した `metrics.recovery` に同じ値が載る | 同じ停止を 2 回読んでも、退避先と値が同じ。閲覧範囲を利用者に限れない保存先では題が無い | 題の秘密の形の値が伏せられる |
-| `recovery_of` | 回答が無ければ質問 1、`keep_private` の後は質問 2 の選択肢と鍵 | `hold` の後は問い直しを返さない | 延長ラウンドの停止の選択肢は今のまま |
-| `recover`（承認の確かめ） | 鍵の合う質問の記録があれば記録して操作する | レーンの回答の記録の鍵と選択肢が一致すれば通る | 質問の記録が無い・鍵が違うと、操作も記録もしない |
-| `recover`（`exclude`） | 退避先が退避用のコミットを指し、スプリントブランチが更新後の SHA になる | push の後に中断して打ち直すと、push を打たずに済んだと記録する | 退避先の名前の参照が先にあれば（更新前の SHA・退避用のコミットを指していても）push しない。push の URL が宛先と違えば断る |
-| `recover`（`include`・`keep_private`・`hold`） | `include` は手元へマージして打ち直す | `hold` の後に `exclude` を打てる | `keep_private`・`hold` は何も操作しない |
+| 値の受け渡し | `fix-push` の worker の結果の JSON を共通の結果のスキーマで検証し、プランの結果と工程の失敗の事象を通した `metrics.recovery` に同じ値が載る | 同じ停止を 2 回読んでも、退避先と質問が同じ | 題とメッセージがどこにも無い |
+| `held_questions` | 回答が無ければ質問 1、`keep_private` の後は質問 2 | `hold`・`include`・`exclude` の後は None | — |
+| `recover`（承認の確かめ） | 組み直した質問の `question_key` の記録があれば記録して操作する | `keep_private` の後の `exclude`・`hold`、`hold` の後の `include`・`exclude` を受け付ける | 記録が無い・レーンの中の `--via chat` は、操作も記録もしない |
+| `recover`（`include`） | マージして 2 つの参照へ atomic push し、打ち直した工程の push が `probe` で済む | 作業場所に未追跡のファイルが 1 つあるだけで断り、何も変えない | 衝突すると `merge --abort` で元の HEAD に戻る |
+| `recover`（`exclude`） | 2 つの SHA を取得し、退避先が退避用のコミットを指し、スプリントブランチが戻し先になる | push の後に中断して打ち直すと、push を打たずに済んだと記録する | 退避先の名前の参照が先にあれば push しない。push の URL が 2 つあれば断る。git の引数に URL が無い |
 
 テストのリモートは一時ディレクトリの bare リポジトリにし、ネットワークに出ない。

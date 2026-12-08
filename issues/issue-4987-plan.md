@@ -66,7 +66,7 @@
 ### Task 4: スプリントブランチにだけあるコミットで止まった工程を、利用者の回答で続ける
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/recover.py`・`plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/contracts/schemas/io/progress.args.schema.json`・`plugins/ndf/contracts/schemas/io/progress.result.schema.json`・`plugins/ndf/contracts/schemas/result.schema.json`・`plugins/ndf/contracts/causes/held_commits.json`・`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`・`plugins/ndf/tests/progress/test_recover.py`
-- **変更内容:** 設計書の「処理の流れ」の「止まった工程を続ける入口」から「スプリントブランチを戻す操作」までのとおりにする。原因 `held_commits` を宣言し、共通の結果のスキーマに `outputs.held` を足す。worker の結果からプランの結果・工程の失敗の事象・`metrics.recovery` まで値を構造化したまま渡し、`recover` は記録した値だけで操作する。`include`・`exclude` は質問の記録（レーンでは回答の記録）を確かめてから記録し、操作の前の確かめを初回も再開も同じ順に行う。`exclude` は退避用のコミットを宛先の URL へ送る。参照文書は、2 つの質問（区分 `ndf-ask:redline:P4` と `ndf-ask:redline:C4`）と回答ごとのコマンド、人のいない実行での続け方、断られたときの扱いを書く
+- **変更内容:** 設計書の「処理の流れ」の「止まった工程を続ける入口」から「スプリントブランチを戻す操作」までのとおりにする。原因 `held_commits` を宣言し、共通の結果のスキーマに `outputs.held` を足す。worker の結果からプランの結果・工程の失敗の事象・`metrics.recovery` まで値を構造化したまま渡し、`recover` は記録した値だけで操作する。質問の本文は `held_questions` の 1 か所で組み、`include`・`exclude` は、組み直した質問のハッシュの記録（レーンでは回答の記録。経路は実行の状況から決める）を確かめてから記録する。操作の前の確かめを初回も再開も同じ順に行い、push と取得はリモートの名前で打つ。`include` はマージの後に 2 つの参照へ atomic push し、`exclude` は退避用のコミットを退避先へ送る。参照文書は、2 つの質問（区分 `ndf-ask:redline:P4` と `ndf-ask:redline:C4`）と回答ごとのコマンド、人のいない実行での続け方、断られたときの扱いを書く
 - **満たす受け入れ条件:** 無し（決定 1 の並べ替えで生じる停止を、利用者の承認を経て続けるための作業）
 - **進め方:** 失敗するテスト（設計書のテスト設計の「スプリントブランチにだけあるコミットでの停止」の 2 行。値の受け渡しは、実際の worker の結果の JSON をスキーマの検証からプランの結果・事象・`metrics.recovery` まで通す）→ 通す最小の実装 → 整理。テストは一時ディレクトリの bare リポジトリをリモートにし、ネットワークに出ない
 
