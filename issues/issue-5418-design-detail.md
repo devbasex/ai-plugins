@@ -451,7 +451,7 @@ ndf/
 
 満たす決定: 決定 8、受け入れ条件 22、不変条件 I1・I2
 
-分け方の理由: 決定 8 のとおり、`ndf` は起動の直後にキーを環境から取り出すので、子を起動する箇所ごとにキーを外す必要は無い。それでも `session_env.child_env` と `hub.spawn_env` には明示の除外と上書きを足す。利用者のシェルや tmux のグローバル環境から入るキーを止めるためである（設計書の「キーの有無と読み書き」）。`ndf relay run` が起動し直す会話へキーを戻す関数は作らない。キーを渡すかは利用者の判断に残す（設計書の「人へ残す判断」）。
+分け方の理由: 決定 8 のとおり、`ndf` は起動の直後にキーを環境から取り出すので、子を起動する箇所ごとにキーを外す必要は無い。それでも `session_env.child_env` と `hub.spawn_env` には明示の除外と上書きを足す。利用者のシェルや tmux のグローバル環境から入るキーを止めるためである（設計書の「キーの有無と読み書き」）。`ndf relay run` が起動する会話（最初の会話を含む）へキーを戻す関数は作らない。`ndf relay run` も `ndf` のプロセスなので、`main` の `take_key` で最初の会話の起動の前にキーが環境から外れる。キーを渡すかは利用者の判断に残す（設計書の「人へ残す判断」）。
 
 ### 関数の仕様
 
@@ -470,7 +470,7 @@ ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `main` | キーを保持しない | 環境に無い・空文字 | `take_key` | 既定値で続ける（キーを持たないプロセスとして動く） | 無し（Redmine へ接続するコマンドが `no_key` で止まる） | キーを入れた会話で打ち直す |
+| `main` | キーを保持しない | 環境に無い・空文字 | `take_key` | 既定値で続ける（キーを持たないプロセスとして動く） | 無し（Redmine へ接続するコマンドが `no_key` で止まる。`NDF_RELAY_DIR` があれば、停止理由に `ndf relay run` が起動した会話にはキーを渡さないことと `command claude` からの起動を出す） | キーを入れたシェルから `command claude` で起動した会話で打ち直す |
 
 ### 既存の部品の再利用
 
@@ -484,7 +484,7 @@ ndf/
 | --- | --- | --- | --- |
 | `main`・`add_secret` | 目立つ値のキーが出力・書いたファイル・子の環境と引数に現れない | — | — |
 | `child_env`・`spawn_env` | 子の環境にキーが無い。spawn の環境は空文字 | 親の環境にキーが残っていても外す | — |
-| `ndf relay run` | 起動し直す会話の環境にキーが無い | — | — |
+| `ndf relay run` | 利用者のシェルにキーがあっても、最初の会話と起動し直す会話の環境にキーが無い | — | `NDF_RELAY_DIR` のある環境の `no_key` の停止理由が `command claude` を案内する |
 
 ## 工程の記録と差し込み（`progress/`）
 
@@ -823,7 +823,7 @@ ndf/
 | `contracts/schemas/io/worker.args.schema.json` | `closing-check` の `--ticket`・`--title`・`--body-file` |
 | `skills/pr/SKILL.md`・`skills/merged/SKILL.md` | `redmine` では、コミットで `（redmine#<番号>）`、PR の本文で `Refs redmine#<番号>` と書き、`closing-check` に `--ticket` と PR の `--title`・`--body-file` を渡すこと。`merged` は `Refs redmine#<番号>` から課題を拾うこと |
 | `contracts/data/ndf-common-principles.md` | C8 の行の改訂（決定 6） |
-| `skills/development-workflow/references/redmine.md` と各 Skill | `redmine` の手順の参照 1 本と、各 Skill からの 1 行。キーを入れて起動した会話で工程を進めること、`ndf relay run`・並列開発計画のレーン・Factory では工程を通せないことを書く |
+| `skills/development-workflow/references/redmine.md` と各 Skill | `redmine` の手順の参照 1 本と、各 Skill からの 1 行。キーを入れたシェルからラッパーを通さずに（`command claude` で）起動した会話で工程を進めること、`ndf relay run` が起動した会話（`ndf self install` が置くラッパーで `claude` と打った会話を含む）・並列開発計画のレーン・Factory では工程を通せないことを書く |
 
 ### 単体テストの観点
 
