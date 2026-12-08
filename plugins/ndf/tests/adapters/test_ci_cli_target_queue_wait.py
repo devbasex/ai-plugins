@@ -167,7 +167,7 @@ def test_5099_approved_config_alone_is_refused_without_reading_the_rules(monkeyp
     hub = _bound_hub(monkeypatch, section)
     found = _run(_merge_cmd("--approved-config", "c1"), capsys, last_result)
     assert found["kind"] == "refused" and "--presentation" in found["cause"]["detail"] and "--approval" in found["cause"]["detail"]
-    assert hub.enqueued == [] and hub.merged == [] and "branch_rules" not in hub.calls
+    assert hub.enqueued == [] and hub.merged == [] and "branch_rules" not in hub.calls and "method_rules" not in hub.calls
 
 
 def test_5099_a_pinned_definition_that_does_not_run_the_check_takes_the_self_route(monkeypatch, capsys, last_result) -> None:

@@ -129,13 +129,16 @@ def test_4990_a_mismatch_is_refused_before_any_record(monkeypatch, capsys, last_
 
 
 def test_4990_approved_config_alone_does_not_merge(monkeypatch, capsys, last_result) -> None:
-    """`--approved-config` だけの `direct` と保護のある `strict` は、承認に結び付けられないので送らない。"""
+    """`--approved-config` だけの `direct` と保護のある `strict` は、承認に結び付けられないので送らない。規則のある `strict` は規則を読んで
+    照らした後に断る（`direct` が規則を読まずに断ることは次のテスト）。"""
     for method in ("direct", "strict"):
         hub, cmd, _ = _approved(monkeypatch, method)
         only = cmd[: cmd.index("--presentation")]
+        hub.calls.clear()
         found = _run(only, capsys, last_result)
         assert found["kind"] == "refused" and "--presentation と --approval" in found["cause"]["detail"]
         assert hub.sent == [] and "merge" not in hub.calls and _marks(hub, SEND) == []
+        assert ("method_rules" in hub.calls) == (method == "strict")
 
 
 def test_4990_approved_config_alone_on_direct_is_refused_before_reading_the_rules(monkeypatch, capsys, last_result) -> None:

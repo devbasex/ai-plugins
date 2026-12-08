@@ -18,7 +18,7 @@ from ndf.core import merge_approval, release_config
 import merge_hub
 
 from .test_ci_cli_plain_merge import _approved
-from .test_ci_cli_target import _bound, _bound_hub, _marks, _merge_cmd, _run, _section
+from .test_ci_cli_target import _marks, _merge_cmd, _run, _section
 
 NEEDS = "承認に結び付けるには --presentation と --approval も必要（--approved-config だけではマージしない）"
 CLASSIC_STRICT = {
@@ -40,36 +40,7 @@ def _assert_nothing_sent(hub) -> None:  # type: ignore[no-untyped-def]
     assert _marks(hub, merge_approval.PLAIN_SEND_MARK) == []
 
 
-# --- `ndf ci merge` から: `--approved-config` だけの呼び出し ----------------------------------------------------------
-
-
-def test_direct_with_only_the_config_is_refused_before_reading_the_rules(monkeypatch, capsys, last_result) -> None:
-    hub, cmd, _ = _approved(monkeypatch, "direct")
-    hub.calls.clear()
-    found = _run(_only_config(cmd), capsys, last_result)
-    assert found["kind"] == "refused" and found["cause"]["detail"] == f"#7: {NEEDS}"
-    assert "method_rules" not in hub.calls and "branch_rules" not in hub.calls
-    _assert_nothing_sent(hub)
-
-
-def test_queue_with_only_the_config_is_refused_before_reading_the_rules(monkeypatch, capsys, last_result) -> None:
-    section = _section(deliveries="manual")
-    hub = _bound_hub(monkeypatch, section)
-    cmd = _merge_cmd(*_bound(hub, section))
-    hub.calls.clear()
-    found = _run(_only_config(cmd), capsys, last_result)
-    assert found["kind"] == "refused" and found["cause"]["detail"] == f"#7: {NEEDS}"
-    assert "method_rules" not in hub.calls and "branch_rules" not in hub.calls
-    _assert_nothing_sent(hub)
-
-
-def test_protected_strict_with_only_the_config_is_refused_after_reading_the_rules(monkeypatch, capsys, last_result) -> None:
-    hub, cmd, _ = _approved(monkeypatch, "strict")
-    hub.calls.clear()
-    found = _run(_only_config(cmd), capsys, last_result)
-    assert found["kind"] == "refused" and found["cause"]["detail"] == f"#7: {NEEDS}"
-    assert "method_rules" in hub.calls
-    _assert_nothing_sent(hub)
+# --- `ndf ci merge` から（`--approved-config` だけで断る経路は test_ci_cli_plain_merge と test_ci_cli_target_queue_wait） -----------
 
 
 def test_protected_strict_reports_a_rule_mismatch_before_the_missing_approval(monkeypatch, capsys, last_result) -> None:
