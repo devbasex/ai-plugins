@@ -47,7 +47,7 @@
     },
     {
       "id": "T4",
-      "title": "印のある送り方で、送る直前に保護を照らしてから送る",
+      "title": "フラグのある送り方で、送る直前に保護を照合してから送る",
       "files": [
         "plugins/ndf/src/ndf/adapters/github.py::GitHub._merge_with",
         "plugins/ndf/src/ndf/adapters/github.py::GitHub.merge",
