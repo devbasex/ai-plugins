@@ -305,6 +305,7 @@ ndf/
 | `allowed_fields` | `domains/tickets/write.py` | 新設 | `(op: str, fields: Mapping[str, Any], source: str) -> dict[str, Any]` | 操作ごとの許可の表（`FIELDS`）と、操作が自分で決める名前（`OWNED`）で照らす。表に無い名前と `OWNED` の名前は、渡した経路（`--file`・`--note-file`・下書き・`--field`）を示して `WriteError("field")` |
 | `note` | `domains/tickets/write.py` | 新設 | `(ctx: TicketsContext, number: int, kind: str, text: str, origin: str, resend: bool = False) -> WriteResult` | 識別子を決め、書き込みの記録を見て、注記を書いて読み直す。読み直しで見えなければ「結果不明」 |
 | `set_status` | `domains/tickets/write.py` | 新設 | `(ctx: TicketsContext, number: int, which: str, origin: str, notes: Optional[str] = None, fields: Mapping[str, Any] = {}, resend: bool = False) -> WriteResult` | `check_statuses` の後に今の状態と履歴を読む。前提（設計書の「操作ごとの書き方」）に合えば `status_id` と理由の注記を 1 回の更新で送る。理由の注記は `origin` から識別子を決めて書き込みの記録に行を足し、同じ `ndf-id` の注記が既にあれば送らない。状態が既に送る先なら、理由の注記だけを送る。読み直しで、状態の ID と `is_closed` と理由の注記を別々に確かめ、結果に分けて返す |
+| `edit_human` | `domains/tickets/write.py` | 新設 | `(ctx: TicketsContext, number: int, human: str, since: int) -> WriteResult` | `include=journals` で読み、`since` より後に本文を変えた履歴があれば書かずに `WriteError("conflict")`。無ければ、`human` の目印の行 `<!-- ndf-block -->` の位置に今の NDF のまとまりを戻した本文を作り（目印の行が無ければ末尾、2 つ以上なら `WriteError("invalid")`）、`update_body` と同じく送って読み直し、上書きの報告を返す。NDF のまとまりの中身は変えない |
 | `set_attrs` | `domains/tickets/write.py` | 新設 | `(ctx: TicketsContext, number: int, attrs: Mapping[str, Any]) -> WriteResult` | 対象バージョン・親チケットを、今の値と違うときだけ送り、読み直す |
 | `create` | `domains/tickets/write.py` | 新設 | `(ctx: TicketsContext, fields: Mapping[str, Any], origin: str, resend: bool = False, keep_last: Optional[str] = None) -> WriteResult` | `allowed_fields` で照らし、`project_id` を設定のプロジェクト（`read.project_id`）にする。識別子を決め、書き込みの記録を見て起票し、返った番号のチケットで送ったすべての項目を確かめる |
 | `resolve_unknown` | `domains/tickets/write.py` | 新設 | `(ctx: TicketsContext, row: WriteRow) -> Optional[WriteResult]` | 結果の分からない起票か注記を識別子で探す（設計書の「結果の分からない送信」）。見つかれば反映済みの結果、見つからなければ `None` |
@@ -326,6 +327,7 @@ ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `main` | `domains/tickets/cli.py` | 新設 | `(argv: Sequence[str]) -> int` | 設計書の「コマンド」の表のサブコマンドを受け、結果 JSON を出す |
+| `_show`・`_edit` | `domains/tickets/cli.py` | 新設 | `(ctx, args) -> int` | `_show` は本文を `split_body` で分け、`before`・目印の行 `<!-- ndf-block -->`・`after` をつないだ人の文と、最後の履歴の番号を返す。`_edit` は `--file` の文と `--since` を `write.edit_human` へ渡す |
 | `_create`・`_status`・`_note` | `domains/tickets/cli.py` | 新設 | `(ctx, args) -> int` | 内容のファイルか `--draft` の下書きを読み、`--field` の項目と合わせて、経路の名前を付けたまま `write.create`・`write.set_status`・`write.note` へ渡す。許可の表はここで当てない（`write.allowed_fields`）。`--draft` の下書きの操作の種類と宛先が、サブコマンドと番号に合わなければ止まる |
 
 ### 異常系の処理
@@ -347,6 +349,7 @@ ndf/
 | `note`・`create`・`set_status` の理由の注記 | `RedmineError`（接続の失敗・401・403・404・5xx・無応答） | 接続・権限・宛先・サーバー | アダプター | 下書きを残して止める（成功と記録しない） | HTTP の状態か時間の上限の秒と、チケット番号・下書きの識別子 | 原因を直して `--draft <識別子>` で打ち直す |
 | `note`・`create` | `LockTimeout` | 同じ識別子をほかの処理が書いている | `writes-<識別子>.lock` | 止める | 待った秒 | 打ち直せる |
 | `update_body` | 上書きの報告 | 読んでから書くまでの間に別の利用者が本文を変えた | 読み直しの履歴 | 書き込みは成功として続け、結果に `overwritten` を出す | 上書きした履歴の番号・利用者・時刻と、Redmine の履歴から戻す案内 | 自動では戻さない（設計書の「人の編集との重なり」） |
+| `edit_human` | `WriteError("conflict")` | `show` の後に本文を変えた履歴がある | 書く前の読み取りの履歴 | 書かずに止める | 本文を変えた履歴の番号・利用者・時刻と、`show` から読み直す案内。終了コード 2 | 読み直して直し、打ち直す |
 | `_create`・`_status`・`_note` | 断る | `--draft` の下書きの操作の種類か宛先が合わない | 下書き | 止める | 下書きの種類と宛先 | 合うサブコマンドで打ち直す |
 
 ### 内部のデータと定数
@@ -379,6 +382,7 @@ ndf/
 | `note`・`create` | 初回は探索の GET が 0 回で送る | 反映済みの記録があれば送らずに結果を返す。結果不明の後の打ち直しで見つかれば 1 件のまま | 見つからなければ送らずに止まり、`--resend` で送る。キーの利用者が変わると見つからなくても送らない。5 ページで終えられなければ止まる。成功の応答の後に注記が見えなければ「失敗」でなく「結果不明」 |
 | `create`（作成済み・未確認） | 番号を受け取った後の読み直しで違う項目を、打ち直しで更新して反映済みにする | 読み直しの前にプロセスが止まっても、打ち直しで POST しない | `--resend` でも POST しない。`--field` の `custom_fields` が読めなければ反映済みにしない |
 | `set_status` | 開いたチケットを完了にし、状態の ID と `is_closed` と理由の注記を別々に確かめる | 既に閉じていれば送らない。状態だけ反映された後の打ち直しで、理由の注記だけを 1 件送る | 204 で状態が変わらなければ `mismatch`。完了の後に `is_closed` が偽なら `mismatch`。`reopen` に閉じた状態の ID を設定すると `ConfigError` |
+| `edit_human`・`_show` | `show` の本文を直して `edit` すると、人の部分だけが変わり、NDF のまとまりは同じ位置に同じ中身で残る | 目印の行が無い本文ではまとまりが末尾に置かれる | `show` の後に人が本文を変えていると、書かずに `conflict`。目印の行が 2 つで `invalid` |
 | `allowed_fields` | 表の名前を通す | `--file`・下書き・`--field` のどれから来ても同じ結果 | `is_private`・`deleted_attachment_ids`・`project_id`・`status_id` を、どの経路でも断る |
 
 テストは `RequestOptions.transport` に差し替えの転送（`TracingTransport`）を渡し、実際のサーバーへ接続しない（受け入れ条件 25）。
@@ -549,6 +553,8 @@ ndf/
 - `acceptance_prune.py`・`acceptance_record.py`・`record_read.py`
 - `materials/cli.py`
 
+**振り返りの判定は、`redmine` ではチケットの注記から読む（設計書の「振り返りの記録」）。** `close_release._retro_after` に引数 `notes: Sequence[Note] = ()` を足す。`redmine` のとき、呼ぶ `_judge` は `read.ticket` で読んだチケットの注記を渡し、`_retro_after` は本文の `RETRO_LINE` を読まずに、`decode_block` が種類 `retro` を返す注記の `created_on` を最後のリリースの記録の時刻と比べる。時刻はどちらも `datetime` に直して比べる（Redmine は `2026-12-08T01:02:03Z`、記録は今の形）。`github` では今のとおり `RETRO_LINE` と `hub.comment` を使う。
+
 まとめ用のチケットを閉じた後にだけ元を閉じる順序（受け入れ条件 9）は、`close_release.py` が、まとめ用の `set_status` が反映済みを返した後にだけ、元のチケットの `set_status` を呼ぶことで守る。
 
 - `cleanup_tickets`
@@ -572,6 +578,7 @@ ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `cleanup_tickets` | コピーと反映済みの下書きが消え、書き込みの記録の行は残る | 送れていない（反映済みでない）下書きは残る | 消せないファイルで止まらない |
+| `_retro_after`（`redmine`） | 最後のリリースの記録より後に書いた種類 `retro` の注記があれば真で、最終工程が `振り返り` のチケットが閉じる | リリースの記録より前の注記だけなら偽。種類 `retro` でない注記・人が目印を書き写しただけの注記は数えない。GitHub の `hub.comment` の呼び出しが 0 件 | 注記を読まずに本文の `RETRO_LINE` だけを見ると、`NO_RETRO` で閉じずに落ちる |
 | クローズ（`close_release.py`） | 閉じてよい判定で `done` になる | 閉じない判定で状態を送らない。人が先に閉じたチケットに送らない | まとめ用が反映済みにならなければ元を閉じない |
 
 ## 起票（`domains/crossreview/`）
@@ -824,7 +831,7 @@ ndf/
 | `contracts/schemas/io/worker.args.schema.json` | `closing-check` の `--ticket`・`--title`・`--body-file` |
 | `skills/pr/SKILL.md`・`skills/merged/SKILL.md` | `redmine` では、コミットで `（redmine#<番号>）`、PR の本文で `Refs redmine#<番号>` と書き、`closing-check` に `--ticket` と PR の `--title`・`--body-file` を渡すこと。`merged` は `Refs redmine#<番号>` から課題を拾うこと |
 | `contracts/data/ndf-common-principles.md` | C8 の行の改訂（決定 6） |
-| `skills/development-workflow/references/redmine.md` と各 Skill | `redmine` の手順の参照 1 本と、各 Skill からの 1 行。キーを入れたシェルからラッパーを通さずに（`command claude` で）起動した会話で工程を進めること、`ndf relay run` が起動した会話（`ndf self install` が置くラッパーで `claude` と打った会話を含む）・並列開発計画のレーン・Factory では工程を通せないことを書く |
+| `skills/development-workflow/references/redmine.md` と各 Skill（`estimate/references/rules.md` を含む） | `redmine` の手順の参照 1 本と、各 Skill からの 1 行。振り返りは注記に書いて「振り返り:」の行を足さないこと、`gh issue edit --body` の代わりに `ndf tickets show` と `ndf tickets edit` を使うことを書く。キーを入れたシェルからラッパーを通さずに（`command claude` で）起動した会話で工程を進めること、`ndf relay run` が起動した会話（`ndf self install` が置くラッパーで `claude` と打った会話を含む）・並列開発計画のレーン・Factory では工程を通せないことを書く |
 
 ### 単体テストの観点
 
