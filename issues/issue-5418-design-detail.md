@@ -39,7 +39,7 @@ skills/           development-workflow/references/redmine.md*
 | `src/ndf/core/tracker.py` | 新設 | 設定を読み、管理先ごとの読み取りと記録の保存先を返す | `tracker_decide`・`adapters.redmine`・`issue_body` | `Tracker`・`GitHubTracker`・`RedmineTracker` | `load`・`text`・`records`・`url`・`require_same` |
 | `src/ndf/core/ticket_copy.py` | 新設 | 試行の中のコピーを読み書きする | `contracts.worker_paths` | モジュール | `read`・`write`・`fetch_once`・`clear` |
 | `src/ndf/core/publish_decide.py` | 新設 | 公開の対象と未承認のバージョンを決める | 標準ライブラリ | `Version`・`Plan` | `parse_raw_log`・`is_target`・`versions`・`unapproved`・`plain_push`・`gh_write_refusal` |
-| `src/ndf/core/publish_ledger.py` | 新設 | 公開の台帳を読み書きする | `worker_paths`・`places` | `Ledger`・`LedgerError` | `exists`・`load`・`update`・`record_presented`・`record_answer`・`record_sent` |
+| `src/ndf/core/publish_ledger.py` | 新設 | 公開の台帳を読み書きする | `worker_paths`・`places` | `Ledger`・`LedgerError` | `exists`・`load`・`update`・`ensure`・`record_presented`・`record_answer`・`record_sent` |
 | `src/ndf/core/publish.py` | 新設 | 送り先を固定して照合し、送る | `publish_decide`・`publish_ledger`・`adapters.git_remote`・`adapters.git_isolated` | `Request`・`Sent`・`Waiting`・`PublishError` | `enforced`・`prepare`・`send` |
 | `src/ndf/progress/stage_prepare.py` | 新設 | 工程の入力を用意し、足りないチケットを前景で読み足す | `issue_values`・`ticket_copy` | モジュール | `prepare`（`run._prepare` の移動）・`record_missing`・`refill`・`current_copy_dir`・`after_step` |
 | `src/ndf/progress/ticket_gate.py` | 新設 | 工程の定義に無い質問を作り、回答を記録して引く | `progress.store`・`progress.gate.asking`・`publish_ledger` | `Ask`・`Answered` | `open_question`・`answer`・`answered`・`machine_for_branch` |
@@ -512,7 +512,7 @@ skills/           development-workflow/references/redmine.md*
 | `issue_values` | `title` と `ticket_title` の分かれ | 要求仕様書が無い | 本文の文字列が値に現れない |
 | `refill` | 足りない番号を読んで `work` を起動し、補完したコピーが残る | 記録が無ければ今の再開 | 2 件のうち 2 件目の読み取りに失敗して記録が残り、前景の `next` の打ち直しで 2 件目だけを GET で読む（1 件目の GET は 1 回のまま） |
 | `after_step` | 要求の工程の後にコピーが消える | コピーを読まないステップ | 消せない |
-| `_cmd_new` | `--refs` で番号と `tracker` | `new` は GET 0 回 | `--issues`（`redmine`） |
+| `_cmd_new` | `--refs` で番号と `tracker`。台帳が作られる | `new` は GET 0 回 | `--issues`（`redmine`）・台帳を作れないと実行を作らない |
 | `work_branch_error` | 代表の番号の名前 | 対象が 2 件 | 別の番号・`sprint/`（`redmine`） |
 
 ## 受け入れ条件の確認
@@ -792,6 +792,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `plain_push` | 同上 | 新設 | `(argv: Sequence[str]) -> Optional[tuple[str, str, str]]` | 決まった形の `git push` から（リモート・送り元・ブランチ）を読む |
 | `gh_write_refusal` | 同上 | 新設 | `(argv: Sequence[str]) -> Optional[str]` | `gh api`・`gh pr create` を止める理由を返す |
 | `exists`・`load`・`update` | `core/publish_ledger.py` | 新設 | `(cwd) -> bool`・`(cwd) -> Ledger`・`(cwd, change: Callable[[Ledger], Ledger]) -> Ledger` | 台帳の有無・読み取り・ロックの中の書き換え |
+| `ensure` | 同上 | 新設 | `(cwd) -> None` | 台帳が無ければ空の台帳を作る。あれば何もしない |
 | `record_presented`・`record_answer`・`record_sent` | 同上 | 新設 | `(cwd, ...) -> None` | 提示・回答・送った SHA の対応を足す |
 | `enforced` | `core/publish.py` | 新設 | `(cwd: Path) -> bool` | 台帳があるか `redmine` なら真 |
 | `prepare` | 同上 | 新設 | `(request: Request) -> Plan` | 送り先・SHA・先端・範囲を 1 回だけ求める |
@@ -799,6 +800,10 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `send_or_ask` | `progress/publish_gate.py` | 新設 | `(request: Request, st: Optional[Store] = None, machine_id: Optional[str] = None) -> Sent` | `Waiting` なら質問を作り `PublishWaiting(result)` を上げる |
 
 - `enforced`: 台帳があるのに読めないときも真（照合の側で止まる）
+- `ensure`: Redmine の内容から未公開の文書を作り始める前に、台帳を作っておくための関数である。台帳は照合を始める条件なので、提示や登録の時点まで作らずにおくと、その前に実行を取り消して管理先を切り替えたリポジトリで照合が効かない
+  - 呼ぶ所: `redmine` の実行を作る `progress/command.py` の `_prepare_new`（`ndf progress new --refs`）と、Redmine を読む前景の処理（`stage_prepare.prepare`・`refill`・`tickets_cli` の `cmd_show`・`cmd_draft`・`cmd_merge`）。どれも GET を送る前に呼ぶ
+  - 作れないとき（権限・ディスク）は、GET を送らず、実行も作らずに `precondition` で止まる
+  - 中身は空の台帳（パスの一覧・提示・回答・送信の対応がどれも空）で、ロックと権限の扱いは `update` と同じ
 - `prepare`
   - 事後条件: URL は `push_url` の検査を通り、`<所有者>/<リポジトリ>` が実行の `repo` と同じ
   - 副作用: Git の起動 6 回（設計書の「増える処理の回数」）。一時の Git ディレクトリと設定のコピーを作る
@@ -868,7 +873,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `prepare`・`send` | `git_remote.push_url`、`git_isolated.isolated_env`、`units_sync` の push の引数 | コードを読んだ | `push_url` を使う。`isolated_env` は設定を `/dev/null` にするので、コピーした設定を渡す引数を足さず、返る辞書の `GIT_CONFIG_GLOBAL` を上書きして使う |
 | `parse_raw_log`・`versions`・`is_target`・`unapproved` | `units_sync.outgoing_errors`、`adapters/git_parse.parse_name_status_log` | `grep -rn "diff-merges\|--raw" src/ndf` とコードを読んだ | `parse_name_status_log` は `git log --raw` を読むが、返すのは変更前の blob で、`_decide` のモジュールは `ndf.adapters` を import できないので使わない |
 | `plain_push`・`gh_write_refusal` | `hooks/guards/shell`、`hooks/strict_shell` | コードを読んだ | コマンドの語への分割は今のものを使う |
-| `exists`・`load`・`update`・`record_*` | `worker_paths`、`LocalBodies` の保存先 | コードを読んだ | 同じ書き方を使う |
+| `exists`・`load`・`update`・`ensure`・`record_*` | `worker_paths`、`LocalBodies` の保存先 | コードを読んだ | 同じ書き方を使う |
 | `enforced`・`send_or_ask` | `domains/crossreview/push.push_fix` | コードを読んだ | 呼ぶ側として替える |
 | `adapters/publish.py` の `Publisher` | — | docstring を読んだ | Issue とコメントの本文の公開範囲の検査で、`git push` を扱わないので使わない |
 
@@ -884,6 +889,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `gh_write_refusal` | コメントの POST は通す | `-f` だけで POST になる形 | mutation・`contents/`・`--head` なし |
 | `prepare`・`send` | 固定した引数と環境 | 新しいブランチ | 別のリポジトリ・読めない台帳・lease の 3 回目 |
 | `send_or_ask` | 質問と提示が台帳に残る | バージョンが複数 | 実行が決まらない |
+| `ensure` | 無ければ空の台帳を作る | 既にあれば変えない | 作れなければ例外 |
 
 ## 照合して送る経路
 

@@ -249,7 +249,8 @@
       "after": [
         "T8",
         "T5",
-        "T1"
+        "T1",
+        "T9"
       ]
     },
     {
@@ -632,6 +633,10 @@
         {
           "unit": "子のプロセスの環境",
           "reason": "同じ progress/run.py と progress/invoke.py を触る"
+        },
+        {
+          "unit": "公開の照合",
+          "reason": "Redmine を読む前に publish_ledger.ensure で公開の台帳を作る"
         }
       ]
     },
