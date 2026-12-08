@@ -263,6 +263,16 @@ _PLAIN_NOTES = {
 _PLAIN_SHOWN: dict[str, Any] = {DRIFT: DRIFT, UNKNOWN: UNKNOWN, YES: True, STALE: True}
 
 
+def audit_keys(strict: bool) -> tuple[str, ...]:
+    """通常のマージが突き合わせる項目のキー（最新化の `stale_base` は `strict` だけ）。"""
+    return tuple(key for key in _PLAIN_NOTES if strict or key != "stale_base")
+
+
+def plain_notes(outputs: Mapping[str, Any]) -> list[str]:
+    """突き合わせの項目の違いと `unknown` の注意の文（`outputs` の並びの順）。"""
+    return [_PLAIN_NOTES[key][value == UNKNOWN] for key, value in outputs.items() if key in _PLAIN_NOTES]
+
+
 def _base_drift(merged_to: Optional[str], approved: str) -> str:
     if merged_to is None:
         return UNKNOWN
@@ -289,12 +299,8 @@ def plain_warnings(
         "approval_revoked": revoked.verdict,
         "stale_base": stale_base_of(w.hub, basis.before, bound.head) if strict else SAME,
     }
-    differing = {key: verdict for key, verdict in judged.items() if verdict in _PLAIN_SHOWN}
-    return PlainFound(
-        {key: _PLAIN_SHOWN[verdict] for key, verdict in differing.items()},
-        [_PLAIN_NOTES[key][verdict == UNKNOWN] for key, verdict in differing.items()],
-        revoked.rejected_by,
-    )
+    outputs = {key: _PLAIN_SHOWN[verdict] for key, verdict in judged.items() if verdict in _PLAIN_SHOWN}
+    return PlainFound(outputs, plain_notes(outputs), revoked.rejected_by)
 
 
 def plain_result(number: int, merge_sha: str, found: PlainFound, how: str, note: str = "") -> dict:

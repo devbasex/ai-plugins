@@ -4,6 +4,8 @@
 - `bound_check`: `--approved-config`・`--presentation`・`--approval` を今のマージ先の設定と有効な最新の承認に照らす
 - `expire_entry`: 承認か設定が失効した投入済みの PR の項目を、結び付けを確かめて外す（失効を見つける 3 つの経路が共有する。#5099）
 - `method_check`: 本番のブランチ宛ての PR で、マージ先の設定の `merge.method` を GitHub の規則と照らし、送り方（`Plan`）を決める
+- `plain_merge`: 承認に結び付いた通常のマージ（`direct` と保護のある `strict`。#4990）。送信の記録を書いてから保護を確かめて送り、
+  マージの後の突き合わせと記録（`ci_plain_settle`）へ渡す
 - `strict_fast_forward`: 規則の無い `strict` の早送り
 - `attach_no_checks`: `ndf ci watch` と `ndf ci merge --required` の待ちに、チェックの一覧が空の PR の見張り（`NoChecks`）を差し込む
   （上限は `--no-checks`（`add_no_checks_argument`）、作業場所の設定、上限の設定の順に決める。#5230）。見張りが止めたときの結果は
@@ -21,9 +23,9 @@ from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf import ci_queue, ci_queue_expiry, ci_queue_merged
+from ndf import ci_plain_settle, ci_queue, ci_queue_expiry, ci_queue_merged
 from ndf.adapters import github as github_mod
-from ndf.adapters import github_merge, github_queue
+from ndf.adapters import github_guard, github_merge, github_queue
 from ndf.adapters.ci import MOVED, NO_CHECKS, NO_CHECKS_KEY, Classifier, NoChecks, Reading, Watch, no_checks_limit, stop_when_unlisted
 from ndf.adapters.github import GitHub, MergeOutcome, Pull
 from ndf.adapters.github_rules import MethodFacts, method_facts_of
@@ -284,6 +286,11 @@ class Plan(NamedTuple):
     queue: bool = False
     # キューの承認と設定を照らす経路（`merge_method.CHECKED`・`SELF`。#5099）
     route: str = merge_method.CHECKED
+    # 真なら承認に結び付いた通常のマージ（`plain_merge`。#4990）。`commit` は送る方式、`method` は設定の `merge.method`、
+    # `base_tip` は `strict` で最新を含むと確かめたマージ先の先頭
+    bound: bool = False
+    method: str = ""
+    base_tip: str = ""
 
 
 def _strategy_of(text: Optional[str]) -> Optional[branch_strategy.Strategy]:
@@ -294,19 +301,13 @@ def _strategy_of(text: Optional[str]) -> Optional[branch_strategy.Strategy]:
         return None
 
 
-# `--approved-config` を受けたマージで、確定の時点で承認した条件（マージ先・その HEAD・設定のバージョン）を強制できない進め方の直し方
-UNENFORCEABLE = {
-    merge_method.DIRECT: "merge.method を merge-queue か規則の無い strict にするか、approval.via: review か merge.actor: human を使う",
-    merge_method.STRICT: "merge.method を merge-queue にするか、approval.via: review か merge.actor: human を使う",
-}
-
-
 def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: release_config.ConfigPair) -> tuple[Plan, Optional[dict]]:
     """本番のブランチ宛ての PR で、マージ先の設定の `merge.method` を GitHub の規則と照らす（#4795 の条件 5）。
 
-    食い違えば、マージの要求を送らずに `refused` で止まる結果。`--approved-config` を受けたら、確定の時点で承認した条件を
-    強制できない `direct` と規則がある `strict` を、確かめる前に止める。設定を読めないときは、`--approved-config` を受けたら
-    止め、受けなければ確かめずにこれまでどおり進む。本番宛てでなければ確かめない。"""
+    食い違えば、マージの要求を送らずに `refused` で止まる結果。承認の値（`--presentation`・`--approval`・`--approved-config`）が
+    そろった `direct` と規則のある `strict` は、承認に結び付いた通常のマージ（`Plan.bound`。#4990）にする。`--approved-config` だけの
+    それらは、承認に結び付けられないので止める。設定を読めないときは、`--approved-config` を受けたら止め、受けなければ確かめずに
+    これまでどおり進む。本番宛てでなければ確かめない。"""
     strategy = _strategy_of(pair.base.text)
     bound = args.approved_config is not None
     if strategy is None:
@@ -316,23 +317,36 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
     if pull.base_ref != strategy.production:
         return Plan(), None
     method, commit = strategy.merge_method, strategy.merge_commit
-    if bound and method == merge_method.DIRECT:
-        return Plan(), _refused(pull, f"merge.method が direct では承認した条件をマージの確定の時点で守れない。{UNENFORCEABLE[method]}")
     if bound and method == merge_method.QUEUE:
         return _queue_plan(args, hub, pull, pair, commit)
     facts = hub.method_rules(pull.base_ref, pair.strict_protected, pair.protected)
     if facts is None:
         return Plan(), _refused(pull, f"マージ先 {pull.base_ref} の規則を読めない（merge.method を確かめずにマージしない）")
-    if bound and method == merge_method.STRICT and facts.present:
-        detail = f"規則がある strict では承認したマージ先をマージの確定の時点で守れない。{UNENFORCEABLE[method]}"
-        return Plan(), _refused(pull, detail)
     contains, tip = hub.compare_tip(pull.base_ref, pull.head_sha) if method == merge_method.STRICT else (None, "")
     why = merge_method.rule_refusal(method, commit, facts, contains)
     if why is not None:
         return Plan(), _refused(pull, why)
     if method == merge_method.STRICT and not facts.present:
         return _fast_forward_plan(args, pull, commit, tip)
+    if bound and method in (merge_method.DIRECT, merge_method.STRICT):
+        return _plain_plan(args, pull, Plan(branch=pull.base_ref, commit=commit, bound=True, method=method, base_tip=tip), facts)
     return Plan(), None
+
+
+# 承認に結び付けられない呼び出し（`--approved-config` だけ）の停止理由
+_NEEDS_APPROVAL = "承認に結び付けるには --presentation と --approval も必要（--approved-config だけではマージしない）"
+
+
+def _plain_plan(args: argparse.Namespace, pull: Pull, plan: Plan, facts: MethodFacts) -> tuple[Plan, Optional[dict]]:
+    """承認に結び付いた通常のマージの送り方 `plan`。承認の値が足りない・`direct` なのに規則が最新化を求める・`--require-method` の
+    方式が設定の `merge.commit` と違うなら、記録を書く前に `refused`。"""
+    if args.presentation is None or args.approval is None:
+        return Plan(), _refused(pull, _NEEDS_APPROVAL)
+    if plan.method == merge_method.DIRECT and facts.up_to_date:
+        return Plan(), _refused(pull, f"merge.method が direct で、{github_guard.STRICT_GUIDE}")
+    if args.require_method and args.method != plan.commit:
+        return Plan(), _refused(pull, f"指定した方式 {args.method} ではマージしない。設定の方式は {plan.commit}")
+    return plan, None
 
 
 def _fast_forward_plan(args: argparse.Namespace, pull: Pull, commit: str, tip: str) -> tuple[Plan, Optional[dict]]:
@@ -352,7 +366,7 @@ def _queue_plan(
 
     `--presentation` か `--approval` が無い呼び出しは、承認に結び付けられず、承認を読めないので、規則を読む前に止める（#5099）。"""
     if args.presentation is None or args.approval is None:
-        return Plan(), _refused(pull, "承認に結び付けるには --presentation と --approval も要る（--approved-config だけではマージしない）")
+        return Plan(), _refused(pull, _NEEDS_APPROVAL)
     try:
         rules = hub.branch_rules(pull.base_ref)
     except github_mod.GitHubError:  # 読めない規則ではキューへ入れずに止める
@@ -374,6 +388,39 @@ def _queue_method_mismatch(args: argparse.Namespace, pull: Pull, facts: MethodFa
     if not args.require_method:
         return None
     return github_merge.queue_method_mismatch(pull, args.method, facts.queue_method)
+
+
+def plain_merge(args: argparse.Namespace, hub: GitHub, got: Any, rejudge: merge_rejudge.Rejudge, expect_head: str, plan: Plan) -> dict:
+    """承認に結び付いた通常のマージ（#4990）: 送信の記録 → 送る直前の保護と承認の確かめ → マージの要求 → 突き合わせと記録。
+
+    `got` は `ndf ci merge` が読んだ PR・承認の対象・設定の組と、承認の検査が読んだコメントの一覧（`ci_cli._Reading`）。記録を
+    書き手で照らせないと、もう一度実行したときに読めないので、実行アカウントを読めなければ送らない。方式は設定の `merge.commit` に固定する。"""
+    pull = got.pull
+    bound = rejudge.held.bound
+    assert bound is not None  # `method_check` が `Plan.bound` を返すのは承認の値がそろったときだけ
+    try:
+        viewer = hub.viewer()
+    except github_mod.GitHubError as exc:
+        return pr_stopped(pull, "unknown", f"実行アカウントを読めないので送らない（{exc}）", {})
+    if viewer.account_id <= 0:
+        return pr_stopped(pull, "unknown", "実行アカウントの ID を読めないので送らない（記録の書き手を照らせない）", {})
+    binding = ci_queue_merged.PlainBinding(
+        args.approval, args.presentation, args.approved_config, plan.commit, pull.base_ref, pull.head_sha
+    )
+    sent: list[int] = []
+    record = ci_plain_settle.send_record(hub, pull.number, viewer, binding, got.seen if got.seen is not None else [], sent)
+    strict = plan.method == merge_method.STRICT
+    guard = github_guard.Guard(plan.commit, strict, plan.base_tip)
+    expect = got.expect(rejudge, always=True)._replace(guard=guard, record_send=record)
+    outcome = hub.merge(pull.number, expect_head=expect_head, method=plan.commit, require_method=True, expect=expect)
+    if not outcome.merged:
+        return got.merged(args, outcome, rejudge)
+    run = ci_plain_settle.Run(hub, pull, bound, viewer, binding, strict, outcome.merge_sha)
+    if outcome.already:
+        return ci_plain_settle.found_merged(run, outcome.already)
+    found = ci_plain_settle.after_send(run, sent[-1] if sent else None)
+    by = {"approved_by": rejudge.approved_by} if rejudge.approved_by is not None else {}
+    return {**found, "metrics": {**found["metrics"], "verdict": rejudge.verdict.value, **by}}
 
 
 def _never_sent(_before: Any) -> MergeOutcome:

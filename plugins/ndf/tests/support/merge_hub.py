@@ -2,6 +2,8 @@
 
 PR・マージ先のブランチごとの設定（`.ndf/project.json` の本文と blob の oid）・コメントを持ち、マージとコメントの投稿を
 記録する。`GitHub.merge` の確かめ（`expect`）は、PR の今のマージ先・HEAD と設定の oid を照らすだけの単純な形で真似る。
+`ReleaseHub` は、承認に結び付いた通常のマージ（`expect.guard`。#4990）だけを本物の `GitHub.merge` で送り、送る直前の照会・規則・
+マージの要求・記録のコメントの読み書きに応える。
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
-from ndf.adapters import github_merge, github_queue
+from ndf.adapters import github, github_merge, github_queue, github_rules
 from ndf.adapters.github import Authored, FileAt, GitHubError, MergeExpect, MergeOutcome, Pull, Viewer
 from ndf.adapters.github_rules import MethodFacts, method_facts_of
 
@@ -82,6 +84,8 @@ class MergeHub:
     # 書いたコメントの数（コメントの ID に使う）と、本文にこの文字列を含む投稿を失敗させる（写しの投稿の失敗を作る）
     made: int = 0
     failing_posts: tuple[str, ...] = ()
+    # 失敗させる投稿の HTTP の状態（0 は届いたか分からない失敗）
+    post_status: int = 0
     # 古い形の記録のときだけ打つタイムラインの照会（`repository`）の応答。None なら読めない（`GitHubError`）
     timeline: Optional[dict[str, Any]] = None
     # ブランチ → 規則の一覧（`method_rules`。無いブランチは規則が無い）と、読めないことにするブランチ
@@ -289,10 +293,13 @@ class MergeHub:
             if self.before_post is not None:
                 self.before_post(self, payload["body"])
             if any(mark in payload["body"] for mark in self.failing_posts):
-                raise GitHubError("コメントを投稿できない（偽の失敗）")
+                raise GitHubError("コメントを投稿できない（偽の失敗）", status=self.post_status)
             number = int(path.split("/")[-2])
             self.made += 1
-            made = Authored(self.login, "OWNER", payload["body"], author_id=self.account_id, comment_id=self.made, created_at=iso(self.now))
+            made = Authored(
+                self.login, "OWNER", payload["body"], author_id=self.account_id, comment_id=self.made, created_at=iso(self.now),
+                node_id=f"IC_{self.made}",
+            )  # fmt: skip
             self.comments_of.setdefault(number, []).append(made)
             return {"html_url": f"https://example.invalid/{number}", "id": self.made}
         if path == f"/repositories/{FLOWS_REPO_ID}":
@@ -444,8 +451,173 @@ class MergeHub:
         return MergeOutcome(True, None, f"#{number} をマージした", now.head_sha)
 
 
+@dataclass
 class ReleaseHub(MergeHub):
-    """`release-steps present`・`answer` も打てる偽物。信用する書き手の扱い（`trusts`）は `MergeHub` と同じ。"""
+    """`release-steps present`・`answer` も打てる偽物。信用する書き手の扱い（`trusts`）は `MergeHub` と同じ。
+
+    承認に結び付いた通常のマージ（`expect.guard`。#4990）は本物の `GitHub.merge` で送る。規則は `rules_of`、従来の保護は `classic`、
+    チェックの結果は `conclusions`・`check_names` から応える。`before_verify` は送る直前の照会のたびに呼ぶ。"""
+
+    # マージの要求（方式, 送った HEAD）の並びと、要求のたびに先頭から呼ぶ関数（応答の失敗は `GitHubError` を投げて作る）
+    sent: list[tuple[str, str]] = field(default_factory=list)
+    merge_replies: list[Callable[["ReleaseHub"], None]] = field(default_factory=list)
+    # HEAD のコミットが持つチェックの名前、下書きか、本番ブランチの GET の従来の保護の有無
+    check_names: tuple[str, ...] = ("pytest",)
+    draft: bool = False
+    # コメントを読むたび（`comments` と `since` 付きの読み取り）に呼ぶ関数（読み取りの失敗や割り込みの書き込みを作る）
+    on_comments: Optional[Callable[["ReleaseHub", str], None]] = None
+    # 編集の情報を返さないコメントの ID
+    edit_unknown: set[int] = field(default_factory=set)
+
+    _merge_with = github.GitHub._merge_with
+
+    def merge(
+        self,
+        number: int,
+        expect_head: Optional[str] = None,
+        method: Optional[str] = None,
+        require_method: bool = False,
+        jump: bool = False,
+        expect: Optional[MergeExpect] = None,
+    ) -> MergeOutcome:
+        if expect is None or expect.guard is None:
+            return super().merge(number, expect_head, method, require_method, jump, expect)
+        self.calls.append("merge")
+        return github.GitHub.merge(self, number, expect_head, method, require_method, jump, expect)  # type: ignore[arg-type]
+
+    def sending_once(self, before_send: Callable[[], None]) -> "ReleaseHub":
+        once = _Once(self)
+        once.before_send = before_send
+        return once  # type: ignore[return-value]
+
+    def _send_rest_merge(self, number: int, pull: Pull, method: str) -> str:
+        self.calls.append("merge_request")
+        self.sent.append((method, pull.head_sha))
+        if self.merge_replies:
+            self.merge_replies.pop(0)(self)
+        self.land(number, method)
+        return MERGE_SHA
+
+    def land(self, number: int = 7, method: str = "merge", at: Optional[float] = None) -> None:
+        """PR が通常のマージで入った。時刻は前後のコメントと分かれるように、偽の壁時計を進めてから刻む（`at` があればその時刻）。"""
+        self.now += 5
+        head = self.pulls_of[number].head_sha
+        self.pulls_of[number] = self.pulls_of[number]._replace(merged=True, state="closed", merge_sha=MERGE_SHA)
+        self.parents_of[MERGE_SHA] = [BEFORE_SHA, head] if method == "merge" else [BEFORE_SHA]
+        self.merged_at[number] = iso(self.now if at is None else at)
+        self.merged.append(number)
+        self.methods.append(method)
+        self.now += 5
+
+    def repository(self, query: str, variables: Optional[dict[str, Any]] = None, every_error: bool = False) -> dict[str, Any]:
+        if "reviewDecision" not in query:
+            return super().repository(query, variables)
+        self.calls.append("guarded_query")
+        if self.before_verify is not None:
+            self.before_verify(self)
+        return self._guarded(int((variables or {})["number"]))
+
+    def _guarded(self, number: int) -> dict[str, Any]:
+        """保護つきの照会（`github_guard.guarded_verify_query`）の応答。"""
+        held = self.pull_at_merge or self.pulls_of[number]
+        text, oid = (self.files_at_merge or self.files).get(held.base_ref, (None, None))
+        done = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        runs = [
+            {"databaseId": i + 1, "name": name, "status": "COMPLETED", "conclusion": self.conclusions.get(held.head_sha, "success").upper(),
+             "completedAt": done, "isRequired": False}
+            for i, name in enumerate(self.check_names)
+        ]  # fmt: skip
+        suite = {
+            "id": "S1", "databaseId": 1, "createdAt": done, "app": {"databaseId": 15368},
+            "workflowRun": {"event": "pull_request", "workflow": {"databaseId": 1}}, "checkRuns": _one_page(runs),
+        }  # fmt: skip
+        pulled = {
+            "id": f"PR_{number}", "baseRefName": held.base_ref, "headRefOid": held.head_sha, "updatedAt": iso(self.now),
+            "isInMergeQueue": held.queued, "mergeQueueEntry": None, "isDraft": self.draft, "mergeStateStatus": "CLEAN",
+            "reviewDecision": None, "merged": held.merged, "mergeCommit": {"oid": held.merge_sha} if held.merged else None,
+            "potentialMergeCommit": {"oid": "9" * 40, "checkSuites": _one_page([suite]), "status": None},
+            "commits": {"nodes": [{"commit": {"oid": held.head_sha, "checkSuites": _one_page([]), "status": None}}]},
+            "latestOpinionatedReviews": _one_page([]),
+        }  # fmt: skip
+        return {
+            "nameWithOwner": self.file_repo or self.repo,
+            "pullRequest": pulled,
+            "protection": {"target": {"oid": self.tip}, "branchProtectionRule": self.classic},
+            "config": {"target": {"oid": self.tip, "file": {"object": {"oid": oid, "text": text}}}},
+        }
+
+    def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> Any:
+        if path.startswith(f"/repos/{self.repo}/branches/"):
+            self.calls.append("branch_get")
+            contexts = [c["context"] for c in (self.classic or {}).get("requiredStatusChecks", [])]
+            protection: dict[str, Any] = {"enabled": self.classic is not None}
+            if self.classic is not None:
+                protection["required_status_checks"] = {"contexts": contexts, "checks": [{"context": c, "app_id": None} for c in contexts]}
+            ruled = bool(self.rules_of.get(path.rsplit("/", 1)[-1]))
+            return {"protected": self.classic is not None or ruled, "protection": protection}
+        return super().rest(method, path, payload, params)
+
+    def comments(self, number: int) -> list[Authored]:
+        if self.on_comments is not None:
+            self.on_comments(self, "comments")
+        return super().comments(number)
+
+    def pages(self, path: str, query: Optional[dict] = None) -> list[dict]:
+        """`since` 付きのコメントの読み取り（`github_rules.comments_since`）の応答。"""
+        self.calls.append("comments_since")
+        if self.on_comments is not None:
+            self.on_comments(self, "comments_since")
+        since = str((query or {}).get("since", ""))
+        found = self.comments_of.get(int(path.split("/")[-2]), [])
+        return [_rest_comment(c) for c in found if c.created_at >= since]
+
+    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if query != github_rules.COMMENT_EDIT_NODES:
+            return super().graphql(query, variables)
+        self.calls.append("comment_edits")
+        known = {c.node_id: c for found in self.comments_of.values() for c in found if c.comment_id not in self.edit_unknown}
+        return {
+            "nodes": [
+                {
+                    "comment_id": c.comment_id,
+                    "body": c.body,
+                    "url": c.url,
+                    "last_edited_at": c.created_at if c.edited else None,
+                    "includes_created_edit": False,
+                    "created_at": c.created_at,
+                    "author": {"login": c.author, "databaseId": c.author_id},
+                }
+                for c in (known.get(i) for i in variables["ids"])
+                if c is not None
+            ]  # fmt: skip
+        }
+
+
+class _Once:
+    """`GitHub.sending_once` の真似: 読み書きは元の偽物へ渡し、マージの要求の直前にだけ `before_send` を呼ぶ。"""
+
+    def __init__(self, hub: ReleaseHub) -> None:
+        self.hub = hub
+        self.before_send: Callable[[], None] = lambda: None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.hub, name)
+
+    def _send_rest_merge(self, number: int, pull: Pull, method: str) -> str:
+        self.before_send()
+        return self.hub._send_rest_merge(number, pull, method)
+
+
+def _one_page(nodes: list) -> dict[str, Any]:
+    return {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}
+
+
+def _rest_comment(c: Authored) -> dict[str, Any]:
+    return {
+        "id": c.comment_id, "node_id": c.node_id, "body": c.body, "author_association": c.association, "html_url": c.url,
+        "user": {"login": c.author, "id": c.author_id}, "created_at": c.created_at,
+        "updated_at": c.created_at + ("+edited" if c.edited else ""),
+    }  # fmt: skip
 
 
 def _pull_node(p: Pull, entry_at: Optional[str] = None, merged_at: Optional[str] = None) -> dict[str, Any]:
