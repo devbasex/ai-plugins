@@ -401,8 +401,8 @@ def required_rules(view: RuleView, repo: dict) -> Optional[Required]:
     if query is None:
         return None
     get = _classic_get(view)
-    rows = _get_checks(get) if get else GetChecks((), frozenset())
-    got = _get_part(get, rows.checks) if get else NOTHING_REQUIRED
+    rows = _get_checks(get)
+    got = _get_part(get, rows.checks)
     classic = query._replace(checks=_classic_checks(query.checks + got.checks, rows.any_sender))
     return _stricter((ruleset, classic, got._replace(checks=())), ruleset.methods)
 
