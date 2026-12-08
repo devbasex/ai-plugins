@@ -312,7 +312,7 @@ ndf/
 | `confirm_terminal` | `domains/tickets/approval.py` | 新設 | `(text: str) -> Optional[str]` | 標準入力と標準エラーが tty のときだけ全文を示し、承認者の名前とハッシュの先頭 8 文字を打たせる |
 | `in_scope` | `domains/tickets/approval.py` | 新設 | `(op: str, content: Mapping[str, Any], ticket_project: Optional[int], cfg_project: Optional[int]) -> bool` | 設定で許可で質問なしに送れる書き込みかを返す |
 
-`connect_request` が設定を `main` から自分で読むのは、呼び出し側が先に読んだ写しを渡すと、読んだ時点と承認の行を書く時点の間に設定が変わりうるためである（設計書の「接続の承認の質問への回答」の手順 1）。`confirm_terminal` は `domains/settings/launch_config_cli.py` の `_confirm_terminal` と同じ確かめ方である。ただし、起動の設定の `Target` を受ける形なので共通化せず、tty の判定だけを共有する（下の「既存の部品の再利用」）。
+`connect_request` は設定を `main` から自分で読む（設計書の「接続の承認の質問への回答」の手順 1）。呼び出し側が先に読んだ写しを渡すと、読んだ時点と承認の行を書く時点の間に設定が変わりうるためである。`confirm_terminal` は `domains/settings/launch_config_cli.py` の `_confirm_terminal` と同じ確かめ方である。ただし、起動の設定の `Target` を受ける形なので共通化せず、tty の判定だけを共有する（下の「既存の部品の再利用」）。
 
 - `revoke`・`observe`
   - 事後条件: `approvals.jsonl` の最後の行が取り消しの行で、`copies/` が空
