@@ -69,7 +69,7 @@ skills/           development-workflow/references/redmine.md*
 | GitHub の Issue の一覧 | `progress/plan/idle.py`、`progress/plan/report.py`（`read_github`）、`core/refs/__init__.py`（`closing_prs`） |
 | cross-review の残した指摘 | `domains/crossreview/leftover.py`（`primary_of`）、`domains/crossreview/cli_report.py` |
 | 公開の照合 | `adapters/git_remote.py`（読み替えの判定の関数 新） |
-| 照合して送る経路 | `contracts/hooks/guards.json`、`core/plan/steps.py`（`_launch`・`_probe`）、`domains/crossreview/push.py`・`fixer.py`・`cli.py`、`progress/units_sync.py`（`_push_documents`）、`progress/units_invoke.py`（`_push_sprint`）、`domains/release/assemble.py`・`cli.py`、`domains/crossrefactor/local_gate.py`・`final_gate.py`・`cli.py`、`domains/docrebuild/gate.py`（`_push_head`） |
+| 照合して送る経路 | `contracts/hooks/guards.json`、`core/plan/steps.py`（`_launch`・`_probe`・`outcome_of`）、`core/plan/runner.py`（`_result_of`）、`domains/crossreview/push.py`・`fixer.py`・`cli.py`、`progress/units_sync.py`（`_push_documents`）、`progress/units_invoke.py`（`_push_sprint`）、`domains/release/assemble.py`・`cli.py`、`domains/crossrefactor/local_gate.py`・`final_gate.py`・`cli.py`、`domains/docrebuild/gate.py`（`_push_head`） |
 | 公開の承認の流用と登録 | `progress/design_record.py`（`public_approval` 新）、`progress/gate/asking.py`（`material`）、`progress/run_view.py`（`choose_phase`） |
 | 設定と表 | `contracts/domains/env.json`・`locations.json`・`ndf-files.json`、`contracts/schemas/ndf-settings/project.schema.json`、`skills/development-workflow/schemas/project.schema.json`、`docs/contracts/commands.md`・`env.md`・`files.md`・`ndf-settings.md` |
 | 手順書 | `skills/` の `SKILL.md`・`references/`（設計書の「設計の結果」の一覧） |
@@ -909,6 +909,8 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | --- | --- | --- | --- | --- |
 | `check` | `domains/hooks/guards/publish.py` | 新設 | `(ctx, svc) -> Verdict \| None` | `git push` と内容を変える `gh` を止める |
 | `_launch`・`_probe` | `core/plan/steps.py` | 変更 | 今と同じ | 照合の対象の `push` のステップを `ndf issues publish` と台帳の照合に置き換える |
+| `outcome_of` | 同上 | 変更 | 今と同じ | 結果 JSON の `metrics.gate.answer`（回答のコマンドの引数）と `outputs.publish` を、ステップの結果の `answer`・`publish` に残す |
+| `_result_of` | `core/plan/runner.py` | 変更 | 今と同じ | 公開待ちの `gate` では、`routes.approved` を次のステップでなく同じ `push` のステップの打ち直し（`_restart_of`）にし、`metrics.gate.answer` と `outputs.publish` をプランの結果へ載せる |
 | `push_fix` | `domains/crossreview/push.py` | 変更 | `PushResult` に `waiting: Optional[dict] = None` を足す | 公開待ちを理由 `awaiting_publish` で返す |
 | `send_fix` | `domains/crossreview/fixer.py` | 変更 | 今と同じ | 公開待ちは指摘を未解決へ戻さない |
 | `_push_documents` | `progress/units_sync.py` | 変更 | 今と同じ | 承認の流用を渡して送る |
@@ -917,6 +919,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `_push_tested`・`send` | `domains/crossrefactor/local_gate.py`・`final_gate.py` | 変更 | 今と同じ | 送った SHA を記録する |
 | `_push_head` | `domains/docrebuild/gate.py` | 変更 | 今と同じ | `Precondition` でなく公開待ちを上げる |
 
+- プランの公開待ちの流れ: `push` のステップが `ndf issues publish` の `gate`（`publish`）を返すと、`outcome_of` が回答の引数と提示の情報を保ち、`_result_of` がそれをプランの結果の `metrics.gate.answer`・`outputs.publish` に載せる。利用者はこの引数で提示に対応する回答を返す。今の `_result_of` は `gate` の `approved` を次のステップへ進めるが、公開待ちではこれを使わない。承認の後は同じ `push` のステップを打ち直し、`ndf issues publish` が範囲を求め直して照合し、送れたときだけ次のステップ（PR の作成など）へ進む。公開待ちかは、ステップの結果の `kind` が `publish` かで見分ける
 - `steps.py` は `core` の層なので、`plain_push(step.run)` で形を読んで `ndf issues publish` の引数にする。`contracts/templates/parts/steps.json` は変えない（`redmine` 以外で打つコマンドを今と同じに保つため）
 - `check` の登録: `guards.json` の行は `events: ["PreToolUse"]`・`tools: ["Bash"]`・`fail_closed: true`・`deny_key: "none"`
 - `crossreview/cli.py`・`crossrefactor/cli.py`・`release/cli.py` は `PublishWaiting` を受けて、その `result`（`gate`）をそのまま返す
@@ -946,6 +949,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | --- | --- | --- | --- |
 | `check` | `redmine` で `git push` を拒否 | 台帳だけがある `github` | 例外は拒否。照合の対象外は通す |
 | `_launch`・`_probe` | 置き換えた引数と、送った SHA の比較 | 対象外は今の引数 | 読めない形 |
+| `outcome_of`・`_result_of`（通し。新設 `tests/core/plan/test_publish_step.py`） | 未承認の文書でプランが公開待ちの `gate` で止まり、結果に `metrics.gate.answer` と `outputs.publish` がある。承認の回答の後に `approved` の経路を打つと、同じ `push` が照合して送ってから PR の作成へ進む | 承認済みのバージョンだけなら止まらない | 承認の後も未送信のまま次のステップへ進むと落ちる。起動は偽の `ndf issues publish` に差し替える |
 | `send_fix` | 公開待ちで指摘が残る | 再開で送る | 送信の失敗は今と同じ |
 | ほかの経路 | `gate` を返し作り直さない | — | `push` を打つモジュールの一覧の外はテストが落ちる |
 
