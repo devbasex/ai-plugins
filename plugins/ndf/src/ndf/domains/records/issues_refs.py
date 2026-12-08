@@ -17,11 +17,11 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters import markdown
+from ndf.adapters import git_index, git_isolated, markdown
 from ndf.adapters.git import FULL_TREE, REGULAR_MODES, SURROGATE, Git
 from ndf.domains.records import glossary, issues_decide
 from ndf.domains.records import glossary_decide as gd
-from ndf.domains.records.issues_files import body_sha256, file_bytes, relative_inside
+from ndf.domains.records.issues_files import content_sha256, file_bytes, relative_inside
 from ndf.domains.records.issues_replace import replace_verified
 from ndf.domains.records.issues_decide import GlossaryRef, MovedFile
 from ndf.domains.records.issues_scan import ScanError
@@ -55,11 +55,6 @@ class Migration:
     pairs: tuple[Pair, ...]
     extra: tuple[MovedFile, ...] = ()
     linked: tuple[Pair, ...] = ()
-
-
-def scratch_index(git: Git, index: Path) -> Git:
-    """利用者のインデックスの代わりに `index` を読み書きする git。"""
-    return git.scratch_index(index)
 
 
 def _json_bytes(data: Any) -> bytes:
@@ -140,8 +135,8 @@ def _glossary_rewrites(m: Migration, tree: Mapping[str, tuple[str, str]], settin
     refs = [
         GlossaryRef(str(t["term"]), t["pending_source"]) for t in terms if isinstance(t, dict) and isinstance(t.get("pending_source"), str)
     ]
-    moved = [MovedFile(s, t, body_sha256(blobs[f"h:{s}"])) for s, t in m.pairs if f"h:{s}" in blobs] + list(m.extra)
-    present = {t: body_sha256(blobs[f"r:{t}"]) for _, t in m.pairs if f"r:{t}" in blobs} | {e.target: e.sha256 for e in m.extra}
+    moved = [MovedFile(s, t, content_sha256(blobs[f"h:{s}"])) for s, t in m.pairs if f"h:{s}" in blobs] + list(m.extra)
+    present = {t: content_sha256(blobs[f"r:{t}"]) for _, t in m.pairs if f"r:{t}" in blobs} | {e.target: e.sha256 for e in m.extra}
     new_paths = issues_decide.ref_rewrites(refs, moved, present)
     new_terms = [_moved_term(t, new_paths, {**{e.source: e.target for e in m.extra}, **dict(m.pairs)}) for t in terms]
     if new_terms == terms:
@@ -231,12 +226,8 @@ def _write_tree(m: Migration, files: Mapping[str, bytes]) -> tuple[str, dict[str
             bodies.append(str(body))
         blobs = m.git.run_bytes("hash-object", "-w", "--stdin-paths", stdin="\n".join(bodies).encode()).decode().split() if paths else []
         rewrites = {p: Rewrite(*(modes[p] if p in modes else (_NEW_FILE_MODE, "")), blob) for p, blob in zip(paths, blobs)}
-        scratch = scratch_index(m.git, Path(td) / "index")
-        scratch.run_bytes("read-tree", m.renamed)
-        info = b"".join(f"{rw.mode} {rw.new}\t{p}\0".encode() for p, rw in rewrites.items())
-        if info:
-            scratch.run_bytes("update-index", "-z", "--add", "--index-info", stdin=info)
-        return scratch.run_bytes("write-tree").decode().strip(), rewrites
+    info = b"".join(f"{rw.mode} {rw.new}\t{p}\0".encode() for p, rw in rewrites.items())
+    return git_index.scratch_tree(m.git, m.renamed, info, "-z", "--add"), rewrites
 
 
 def commit_rewrites(m: Migration, *, settings: bool, settings_rel: str) -> tuple[str, dict[str, Rewrite]]:
@@ -245,7 +236,7 @@ def commit_rewrites(m: Migration, *, settings: bool, settings_rel: str) -> tuple
     if not files:
         return m.renamed, {}
     tree, rewrites = _write_tree(m, files)
-    return m.git.run_bytes("commit-tree", tree, "-p", m.renamed, "-m", _REWRITE_MESSAGE).decode().strip(), rewrites
+    return git_index.commit_tree(m.git, tree, m.renamed, message=_REWRITE_MESSAGE), rewrites
 
 
 def check_migration_commits(m: Migration, commit: str, *, settings: bool, settings_rel: str) -> list[str]:
@@ -323,7 +314,7 @@ def index_snapshot(git: Git) -> Iterator[IndexSnapshot]:
     scratch_path = index.with_name(f"{index.name}.ndf-migrate.{os.getpid()}")
     try:
         scratch_path.write_bytes(before)
-        yield IndexSnapshot(index, before, scratch_path, scratch_index(git, scratch_path))
+        yield IndexSnapshot(index, before, scratch_path, git_isolated.scratch_index(git, scratch_path))
     finally:
         scratch_path.unlink(missing_ok=True)
 
@@ -332,7 +323,7 @@ def _index_blobs(git: Git, paths: Sequence[str]) -> dict[str, tuple[str, str, st
     """インデックスの `paths` の パス → （モード, blob, ステージ）。"""
     if not paths:
         return {}
-    return {path: (mode, sha, stage) for mode, sha, stage, path in git.index_entries(*(f":(literal){p}" for p in paths))}
+    return {path: (mode, sha, stage) for mode, sha, stage, path in git_index.index_entries(git, *(f":(literal){p}" for p in paths))}
 
 
 def _index_line(path: str, rw: Rewrite, got: Optional[tuple[str, str, str]]) -> Optional[bytes]:
@@ -505,10 +496,10 @@ def _reflect_file(root: Path, path: str, rw: Rewrite, old: Optional[bytes], new:
     if here == new:
         return True
     if old is not None and here == old:
-        return replace_verified(root, path, body_sha256(old), new)
+        return replace_verified(root, path, content_sha256(old), new)
     cand = relink(path, old, new, here) if relink is not None and old is not None else None
     # 旧い値が残っていない（直す箇所が無い）利用者のバージョンは触らずに `user_changed` で返す（詳細設計の「参照のファイルの反映」）
-    return cand is not None and cand != here and replace_verified(root, path, body_sha256(here), cand)
+    return cand is not None and cand != here and replace_verified(root, path, content_sha256(here), cand)
 
 
 def reflect_worktree(
@@ -539,7 +530,7 @@ def _settings_at(git: Git, head: str, settings_rel: str) -> Optional[bytes]:
 def settings_sha(git: Git, head: str, settings_rel: str) -> Optional[str]:
     """`head` のバージョンの設定の SHA-256（承認した「書き換える前」と照らす値）。無ければ None。"""
     got = _settings_at(git, head, settings_rel)
-    return body_sha256(got) if got is not None else None
+    return content_sha256(got) if got is not None else None
 
 
 def legacy_globs_in(git: Git, head: str, settings_rel: str) -> bool:
@@ -594,14 +585,14 @@ def settings_plan(
     if data is None or renewed(data) is None or (tracked and in_main):
         return SettingsPlan()
     by_gate = tracked and gate
-    approval = approved(root, body_sha256(data)) if not by_gate and approved is not None else None
+    approval = approved(root, content_sha256(data)) if not by_gate and approved is not None else None
     if not by_gate and approval is None:
         return unapproved_plan(rel)
     if not with_settings:
         return SettingsPlan(rows=({"path": rel, "reason": WITH_SETTINGS},))
     if tracked:
         return SettingsPlan(commit=True, approval=approval)
-    return SettingsPlan(write=(body_sha256(data), _renewed_or_fail(data)), approval=approval)
+    return SettingsPlan(write=(content_sha256(data), _renewed_or_fail(data)), approval=approval)
 
 
 def _renewed_or_fail(data: bytes) -> bytes:
@@ -629,7 +620,7 @@ def write_settings(root: Path, git: Git, plan: SettingsPlan, publish: Publish) -
     rel = settings_rel_of(root)
     before, after = plan.write
     data = _plain_file(root, rel)
-    if data is None or body_sha256(data) != before or not replace_verified(root, rel, before, after):
+    if data is None or content_sha256(data) != before or not replace_verified(root, rel, before, after):
         return [{"path": rel, "reason": SETTINGS_UNAPPROVED}]
     with index_snapshot(git) as snap:
         staged = snap.entries([rel]).get(rel)

@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import os
 import posixpath
@@ -20,7 +19,7 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple, Optional, Union
 
 from ndf import contracts
-from ndf.adapters import github
+from ndf.adapters import git_index, git_isolated, github
 from ndf.adapters.git import END_OF_OPTIONS, REGULAR_MODES, SURROGATE, Git, github_target, mask_urls, parse_status_z
 from ndf.adapters.git_remote import push_url
 from ndf.contracts import result
@@ -784,7 +783,7 @@ def _sort_converted(s: _Sync, out: _Sorted, found: Mapping[str, tuple[bytes, boo
     """
     entries = "".join(f"{approved[path][0]} {approved[path][2]}\t{path}\n" for path in found)
     with tempfile.TemporaryDirectory() as tmp:
-        scratch = _scratch_index(s, Path(tmp) / "index")
+        scratch = git_isolated.scratch_index(s.git, Path(tmp) / "index")
         scratch.run_bytes("update-index", "--add", "--index-info", stdin=entries.encode("utf-8"))
         dest = Path(tmp) / "out"
         scratch.run_bytes("checkout-index", "-a", f"--prefix={dest}{os.sep}")
@@ -819,12 +818,6 @@ def _unchanged_since_check(s: _Sync, paths: Sequence[str], checked: Mapping[str,
 def _digest(held: tuple[bytes, bool]) -> list[Any]:
     """ファイルの（中身, 実行ビット）を、記録に書ける形（JSON の配列）にする。"""
     return [hashlib.sha256(held[0]).hexdigest(), held[1]]
-
-
-def _scratch_index(s: _Sync, index: Path) -> Git:
-    """利用者の索引の代わりに `index` を読み書きする `Git`（環境変数を渡せるのは `run_bytes` の起動だけ）。"""
-    base_env = {} if s.git.env is None else s.git.env
-    return dataclasses.replace(s.git, env={**base_env, "GIT_INDEX_FILE": str(index)})
 
 
 def _on_disk(s: Union[_Sync, Path], path: str) -> Union[None, Literal[False], tuple[bytes, bool]]:
@@ -906,21 +899,16 @@ def _commit_moved(s: _Sync, files: Sequence[_Doc], local: str, checked: Mapping[
             entries.append(f"0 {'0' * len(oid)}\t{doc.source}\n")
             removed.append(doc.source)
     head = local
-    with tempfile.TemporaryDirectory() as tmp:
-        _write_bodies(s, [oid for oid in s.bodies if oid in {o for _, o in approved.values()}])
-        scratch = _scratch_index(s, Path(tmp) / "index")
-        # 環境変数を渡せるのは `run_bytes` の起動だけ（`run` は渡さず、利用者の索引を読み書きしてしまう）
-        scratch.run_bytes("read-tree", head)
-        scratch.run_bytes("update-index", "--add", "--index-info", stdin="".join(entries).encode("utf-8"))
-        tree = scratch.run_bytes("write-tree").decode().strip()
-    new = s.git.run("commit-tree", tree, "-p", head, "-m", _COMMIT_MESSAGE.format(head=s.head)).strip()
+    _write_bodies(s, [oid for oid in s.bodies if oid in {o for _, o in approved.values()}])
+    tree = git_index.scratch_tree(s.git, head, "".join(entries).encode("utf-8"), "--add")
+    new = git_index.commit_tree(s.git, tree, head, message=_COMMIT_MESSAGE.format(head=s.head))
     # HEAD を進める前に記録する。中断した次の実行は、この記録があるときだけ索引と worktree をそろえ直す（`_resume_moved`）
     # worktree の中身も記録し、中断の後に変わっていないファイルだけを上書きする根拠にする
     # 消す旧いパスも記録し、中断の後の続き（`_resume_moved`）が、消した旧いパスの索引と worktree を照らしてそろえられるようにする
     worktree = _unchanged_since_check(s, [*(doc.dest for doc in files), *removed], checked)
     pending = {"from": head, "to": new, "worktree": worktree, "removed": {p: list(s.verified[p]) for p in removed}}
     plan_files.write_json(s.saved, {"record_head": s.head, "pending": pending})
-    s.git.run("update-ref", "-m", "承認した文書を反映する", "HEAD", new, head)
+    git_index.move_head(s.git, new, head, "承認した文書を反映する")
     # 利用者の索引とworktreeは、対象のパスだけを新しいコミットの中身にそろえる。ここで中断しても、次の実行の
     # `_resume_moved` が跡を見分けてそろえ直す
     _checkout_changed_paths(s, head, new)

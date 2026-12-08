@@ -1,4 +1,4 @@
-"""上書きしない名前の変更の 2 つの入口（`issues_migrate_moves.rename_noreplace` と `requirements_stash.rename_without_overwrite`）の
+"""上書きしない名前の変更の 2 つのエントリポイント（`issues_migrate_moves.rename_noreplace` と `requirements_stash.rename_without_overwrite`）の
 今の振る舞いを固定する（I-001 の共通化の前）。
 
 内部の差し替え口（`_renameat2`・`_rename_call`）には頼らず、実際のファイルシステムか、`ctypes.CDLL` が返す libc を差し替えて確かめる。
@@ -35,7 +35,7 @@ UNSUPPORTED_CODES = ["ENOSYS", "EINVAL", "ENOTSUP", "EOPNOTSUPP"]
 
 
 def _clear_rename_caches() -> None:
-    """libc の関数を覚えておく `functools.cache` を、ndf のモジュールから探して捨てる（共通化の後の置き場にも追従する）。"""
+    """libc の関数を覚えておく `functools.cache` を、ndf のモジュールから探して捨てる（共通化の後の保存先にも追従する）。"""
     for name, module in list(sys.modules.items()):
         if not name.startswith("ndf"):
             continue

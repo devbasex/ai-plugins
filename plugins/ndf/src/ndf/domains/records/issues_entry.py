@@ -11,7 +11,7 @@
   新しい配置に写し、送る前に移行のコミットを確かめるための部品
 
 下の層の `progress` は domains を読めないので、一番上のエントリポイント（`ndf.__main__`）がこのモジュールを
-`progress.command.set_issue_docs` で差し込む（`progress.command.IssueDocs` を満たす）。
+`progress.command.set_issue_docs` で差し込む（`progress.issue_docs_port.IssueDocs` を満たす）。
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import cli
 from ndf.adapters import markdown
 from ndf.adapters.git import Git
 from ndf.adapters.github import GitHub
@@ -35,8 +34,8 @@ from ndf.domains.records import issues_ask, issues_cmd, issues_decide, issues_qu
 from ndf.domains.records.issues_migrate import check_recorded_commits, check_renamed, check_rewrite_on
 from ndf.domains.records.issues_migrate_record import MigrateError, load_migrate_record, save_migrate_record
 from ndf.domains.records.issues_scan import ScanError
-from ndf.progress import store
-from ndf.progress.command import MigrationDrive
+from ndf.progress import model, store
+from ndf.progress.issue_docs_port import MigrationDrive
 
 # 完全な削除が条件を確かめ直す GitHub（`<所有者>/<リポジトリ>` → GitHub）。テストが差し替える
 hub_of: Callable[[str], GitHub] = issues_cmd.named_hub
@@ -87,7 +86,7 @@ def purge_ended(st: store.Store, cwd: Path, machine_id: str) -> tuple[list[str],
     metrics = out["metrics"] if isinstance(out.get("metrics"), dict) else {}
     stopped_at = str(metrics["machine_id"]) if isinstance(metrics.get("machine_id"), str) else machine_id
     # 今回のスプリントで止まったなら、ほかの終わったスプリントの行も含めた元と同じ対象をもう一度扱う
-    retry = _cleanup_command(main, cli.MACHINE, stopped_at, *((issues_cmd.WITH_RETRIES,) if stopped_at == machine_id else ()))
+    retry = _cleanup_command(main, model.MACHINE_FLAG, stopped_at, *((issues_cmd.WITH_RETRIES,) if stopped_at == machine_id else ()))
     cause = out["cause"]
     warnings.append(
         f"スプリント {stopped_at} の完全な削除が止まった（{cause['kind']}: {cause['detail']}）。完了・中止はそのまま。"
@@ -125,7 +124,7 @@ def _launch_after_end(st: store.Store, cwd: Path, machine_id: str, warnings: lis
     if main is None or not issues_ask.has_lists(main):
         return
     # 手でもう一度実行するコマンドも、起動する子と同じ対象（--with-retries）を扱う
-    retry = _cleanup_command(main, cli.MACHINE, machine_id, issues_cmd.WITH_RETRIES)
+    retry = _cleanup_command(main, model.MACHINE_FLAG, machine_id, issues_cmd.WITH_RETRIES)
     try:
         if not issues_cmd.ended_targets(st, main, machine_id):
             return

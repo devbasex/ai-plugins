@@ -306,7 +306,7 @@ _AWAITING = "awaiting_approval"
 
 
 def _machine_args(machine: Optional[str]) -> tuple[str, ...]:
-    return (cli.MACHINE, machine) if machine else ()
+    return (model.MACHINE_FLAG, machine) if machine else ()
 
 
 def migrate_command(root: Path, *, with_settings: bool, machine: Optional[str] = None) -> dict[str, Any]:
@@ -327,7 +327,7 @@ def _migrate_cmd(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     where = (args.root or root).resolve()
     env = os.environ.get("NDF_MACHINE_ID")
     if args.machine and env and args.machine != env:
-        return result.stopped(TOOL, "precondition", f"{cli.MACHINE} {args.machine} と NDF_MACHINE_ID {env} が違うスプリントを指す")
+        return result.stopped(TOOL, "precondition", f"{model.MACHINE_FLAG} {args.machine} と NDF_MACHINE_ID {env} が違うスプリントを指す")
     return migrate(where, dry_run=args.dry_run, with_settings=args.with_settings, approvals=approvals(where, args.machine))
 
 
@@ -438,7 +438,7 @@ def _add_cleanup_parser(issues: Any) -> None:
     )
     target = c.add_mutually_exclusive_group()
     machine = target.add_argument(
-        cli.MACHINE,
+        model.MACHINE_FLAG,
         help="--purge と一緒に渡す（--due とどちらか一方）。--with-retries を省くと、指定したスプリントの一覧だけを扱う。"
         "付けると、削除の再試行が必要な一覧を持つほかの完了・中止済みスプリントも削除処理の対象にする",
     )
@@ -459,10 +459,10 @@ def _add_cleanup_parser(issues: Any) -> None:
     # 引数のスキーマ: --list か --purge のどちらか 1 つ、かつ --list・--machine・--due のどれか 1 つ（--purge には対象が 1 つ必要）
     purge.ndf_one_of = ("--list", "--purge")
     for action in (listed, machine, due):
-        action.ndf_one_of = ("--list", cli.MACHINE, "--due")
+        action.ndf_one_of = ("--list", model.MACHINE_FLAG, "--due")
     for action in (machine, due, report, lock):
         action.ndf_requires = ("--purge",)
-    retries.ndf_requires = ("--purge", cli.MACHINE)
+    retries.ndf_requires = ("--purge", model.MACHINE_FLAG)
     c.set_defaults(handler=_cleanup_cmd)
     r = issues.add_parser("restore")
     r.add_argument("--list", required=True, help="退避した一覧の識別子（片付けの結果の restore に書いたもの）")
@@ -483,7 +483,7 @@ def _add_ask_parsers(issues: Any) -> None:
     p = issues.add_parser("propose")
     p.add_argument("--operation", required=True, choices=issues_ask.OPERATIONS, help="一覧の操作（移行・設定の書き換え・片付け）")
     p.add_argument("--root", type=Path, help="一覧を作る作業場所（既定は --cwd のリポジトリのルート）")
-    p.add_argument(cli.MACHINE, help="回答を記録し、完全に削除する契機にするスプリント（無ければ環境変数 NDF_MACHINE_ID）")
+    p.add_argument(model.MACHINE_FLAG, help="回答を記録し、完全に削除する契機にするスプリント（無ければ環境変数 NDF_MACHINE_ID）")
     p.add_argument("--path", action="append", default=[], help="一覧に載せる元のパス（繰り返せる。片付けでは省けない）")
     p.add_argument(
         "--destination",
@@ -538,7 +538,7 @@ def add_parsers(sub: Any) -> None:
         "追跡していない設定は、個別の承認があるときだけ書き換える",
     )
     m.add_argument(
-        cli.MACHINE,
+        model.MACHINE_FLAG,
         help="設定の差分をスプリントの PR の承認ゲートで人が見るかを確かめるスプリント（無ければ環境変数 NDF_MACHINE_ID。両方あれば同じであること）",
     )
     m.set_defaults(handler=_migrate_cmd)

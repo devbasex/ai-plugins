@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
-from ndf.adapters.git_isolated import isolated_env
+from ndf.adapters.git_isolated import git_with_env, isolated_env
 
 # 出力と URL の読み取りは `git_parse` が持つ（行数の上限のため分けた）。呼ぶ側はこのモジュールから同じ名前で引く
 from ndf.adapters.git_parse import _COMMIT_MARK, SURROGATE
@@ -674,31 +674,13 @@ class Git:
                     out.append((mode, kind, object_id, path))
         return out
 
-    def index_entries(self, *pathspecs: str) -> list[tuple[str, str, str, str]]:
-        """インデックスの `pathspecs` に当たるエントリの（モード・blob・ステージ・パス）を `git ls-files -s -z` の順に返す。git の起動は 1 回。
-
-        パスは `os.fsdecode` で読む。`pathspecs` は git へそのまま渡す（空ならインデックスの全体）。"""
-        out = []
-        for rec in self.run_bytes("ls-files", "-s", "-z", "--", *pathspecs).split(b"\0"):
-            if b"\t" in rec:
-                meta, path = rec.split(b"\t", 1)
-                mode, sha, stage = meta.decode().split(" ")
-                out.append((mode, sha, stage, os.fsdecode(path)))
-        return out
-
     def pinned(self) -> Git:
         """置換参照（`refs/replace/`）を読まず、手元に無いオブジェクトをリモートから取得しない `Git`。
 
         `run_bytes` の起動（`tree_entries`・`objects`・`blobs`）に効く。指定したコミットのツリーと本文を、手元の置換参照に
         よらず同じ内容で読み、部分クローンで欠けたオブジェクトは取得せずに無いと分かるようにする。
         """
-        env = {**NO_LAZY_FETCH, "GIT_NO_REPLACE_OBJECTS": "1"}
-        return dataclasses.replace(self, env=env if self.env is None else {**self.env, **env})
-
-    def scratch_index(self, index: Path) -> Git:
-        """利用者のインデックスの代わりに `index` を読み書きする `Git`（環境変数を渡せるのは `run_bytes` の起動だけ）。"""
-        env = {"GIT_INDEX_FILE": str(index)}
-        return dataclasses.replace(self, env=env if self.env is None else {**self.env, **env})
+        return git_with_env(self, {**NO_LAZY_FETCH, "GIT_NO_REPLACE_OBJECTS": "1"})
 
     def history_start(self) -> tuple[bool, Path, str]:
         """（履歴が浅いか・オブジェクトの保存先・HEAD の完全な SHA）を git 1 回で返す。"""
@@ -965,16 +947,6 @@ class Git:
         if not name.startswith(prefix) or name == prefix:
             return None
         return name[len(prefix) :]
-
-    def unmerged_entries(self) -> dict[tuple[str, str], tuple[str, str]]:
-        """インデックスの衝突の項目。（パス, ステージの番号。2 はマージされる側、3 はマージする側）→（モード, オブジェクト）。"""
-        found: dict[tuple[str, str], tuple[str, str]] = {}
-        for line in nul_paths(self.run("ls-files", "-u", "-z")):
-            meta, _, name = line.partition("\t")
-            if name:
-                mode, oid, stage = meta.split()
-                found[name, stage] = (mode, oid)
-        return found
 
     def hash_files(self, *paths: str) -> list[str]:
         """作業場所のファイル `paths` の blob の id を、並びのとおりに返す（`git hash-object` 1 回。書き込まない）。

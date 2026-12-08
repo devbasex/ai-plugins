@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Optional
 
 from ndf.contracts import noreplace, worker_paths
+from ndf.contracts.noreplace import rename_noreplace  # 失敗には移す元の名前を添える
 from ndf.core import issue_docs
 from ndf.domains.records import issues_files
 from ndf.domains.records.issues_decide import MigrateRecord, Move
@@ -28,16 +29,6 @@ NOREPLACE_UNSUPPORTED = "noreplace_unsupported"
 
 
 NoReplaceUnsupported = noreplace.NoReplaceUnsupported
-
-
-def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.WorkDir, new: str) -> None:
-    """`src` の `name` を `dst` の `new` へ移す。移し先があれば `FileExistsError`、上書きしない名前の変更を使えなければ `NoReplaceUnsupported`。
-
-    使えない環境でも `link` と `unlink` に切り替えない（`link` の後に元のパスへ保存し直された新しいファイルを `unlink` が消すため）。
-    別のファイルシステムでも、コピーに切り替えずに `OSError`（`EXDEV`）で返す。どの失敗でも元は動いていない。
-    呼び出しと errno の分け方は `noreplace.rename_noreplace` と共通で、失敗には移す元の `name` を添える。
-    """
-    noreplace.rename_noreplace(src, name, dst, new, named=name)
 
 
 @contextlib.contextmanager

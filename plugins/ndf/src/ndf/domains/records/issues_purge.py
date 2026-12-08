@@ -19,7 +19,6 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional, TypedDict, Unpack
 
-from ndf import cli
 from ndf.adapters.github import GitHub
 from ndf.contracts import causes, result, text_view, worker_paths
 from ndf.core import durable_locks, places
@@ -689,7 +688,7 @@ def _retry(main_dir: Path, machine_id: Optional[str], retries_of: Optional[str] 
 
     `retries_of` は、ほかの終わったスプリントの行も扱った実行（`include_retries`）で指定したスプリント。止まったのがそのスプリントなら
     `--with-retries` を付け、元と同じ対象をもう一度扱う。"""
-    target = ("--due",) if machine_id is None else (cli.MACHINE, machine_id)
+    target = ("--due",) if machine_id is None else (model.MACHINE_FLAG, machine_id)
     more = (WITH_RETRIES,) if machine_id is not None and machine_id == retries_of else ()
     return result.command(TOOL, "--cwd", str(main_dir), "issues", "cleanup", "--purge", *target, *more)
 

@@ -39,7 +39,7 @@ import subprocess
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, NamedTuple, Optional, Protocol
+from typing import Any, NamedTuple, Optional
 
 import sqlalchemy as sa
 
@@ -49,6 +49,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, facts, internal, result
 from ndf.core import branch_strategy, durable, places
 from ndf.progress import definition, model, requirements_stage, stages, store
+from ndf.progress.issue_docs_port import IssueDocs
 from ndf.progress.settings_roots import declared_stages, ndf_settings, read_json, roots_once, settings_root
 from ndf.testing import means
 
@@ -851,37 +852,6 @@ def parser(driving: Optional[AddSubcommands] = None, extra: Iterable[AddSubcomma
     for add in extra:
         add(sub)
     return ap
-
-
-class MigrationDrive(Protocol):
-    """移行の計画を見る 1 回の駆動（`run.Drive` が満たす）。`st` と `machine_id` は計画の承認の読み出しと返すコマンドの `--machine` に、
-    `scans` は作業場所ごとに読んだ計画（1 回の駆動で 1 回だけ読む）に、`warnings` は結果に載せる警告に使う。"""
-
-    st: store.Store
-    machine_id: str
-    cwd: Path
-    scans: dict[Path, Any]
-    warnings: list[str]
-
-
-class IssueDocs(Protocol):
-    """Issue の文書の移行と片付け（`ndf.domains.records.issues_entry` が満たす。#5300 の決定 3・5）。progress は上の層の domains を
-    読めないので、一番上のエントリポイントが `set_issue_docs` で差し込む。差し込まれていなければ移行も片付けもしない。"""
-
-    def drive_entry(self, st: store.Store, cwd: Path, warnings: list[str]) -> bool: ...
-    def migration_move(self, tool: str, context: Mapping[str, Any], action: str, drive: MigrationDrive) -> Optional[dict[str, Any]]: ...
-    def with_purge(
-        self, out: dict[str, Any], st: store.Store, cwd: Path, machine_id: str, warnings: list[str], *, launched: bool = False
-    ) -> dict[str, Any]: ...
-    def unsent_migration(self, git: Git, root: Path, tip: str) -> bool: ...
-    def collecting(self) -> contextlib.AbstractContextManager[Callable[[], None]]: ...
-    def migration_pairs(self, root: Path) -> tuple[tuple[str, str], ...]: ...
-    def relink(
-        self, docs: Mapping[str, str], pairs: Sequence[tuple[str, str]], existing: Iterable[str], pointed: Optional[dict[str, set[str]]]
-    ) -> dict[str, str]: ...
-    def migration_commits(self, git: Git, root: Path, tip: str, head: str) -> tuple[list[str], list[str]]: ...
-    def raw_blobs(self, git: Git, bodies: Sequence[bytes]) -> list[str]: ...
-    def link_targets(self, base: str, text: str) -> set[str]: ...
 
 
 issue_docs: Optional[IssueDocs] = None

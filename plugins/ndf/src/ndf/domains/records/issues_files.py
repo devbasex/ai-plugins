@@ -36,7 +36,7 @@ def file_bytes(root: Path, rel: str) -> Optional[bytes]:
         return f.read()
 
 
-def body_sha256(data: bytes) -> str:
+def content_sha256(data: bytes) -> str:
     """中身の SHA-256（16 進）。人に聞く一覧・移行・片付けが中身の一致を確かめる値。"""
     return hashlib.sha256(data).hexdigest()
 

@@ -12,11 +12,11 @@ import dataclasses
 import errno
 import hashlib
 import os
-import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.adapters import git_index
 from ndf.adapters.git import FULL_SHA, REGULAR_MODES, Git, GitError, main_worktree_of, repo_roots
 from ndf.contracts import result
 from ndf.core import issue_docs, places
@@ -65,15 +65,10 @@ def commit_moves(git: Git, head: str, pairs: Sequence[tuple[str, str]]) -> str:
     for src in sources:
         if src not in found or found[src][:2] not in {(m, "blob") for m in REGULAR_MODES}:
             raise MigrateError("precondition", f"{src} が {head} のツリーに通常のファイルとしてない")
-    with tempfile.TemporaryDirectory() as td:
-        scratch = issues_refs.scratch_index(git, Path(td) / "index")
-        scratch.run_bytes("read-tree", head)
-        zero = "0" * len(head)
-        info = b"".join(f"0 {zero}\t{src}\0".encode() for src in sources)
-        info += b"".join(f"{found[src][0]} {found[src][2]}\t{dst}\0".encode() for src, dst in pairs)
-        scratch.run_bytes("update-index", "-z", "--index-info", stdin=info)
-        tree = scratch.run_bytes("write-tree").decode().strip()
-    commit = git.run_bytes("commit-tree", tree, "-p", head, "-m", _MIGRATE_MESSAGE).decode().strip()
+    zero = "0" * len(head)
+    info = b"".join(f"0 {zero}\t{src}\0".encode() for src in sources)
+    info += b"".join(f"{found[src][0]} {found[src][2]}\t{dst}\0".encode() for src, dst in pairs)
+    commit = git_index.commit_tree(git, git_index.scratch_tree(git, head, info, "-z"), head, message=_MIGRATE_MESSAGE)
     if not _renames_only(_diff_entries(git, head, commit), pairs):
         raise MigrateError("precondition", "名前の変更だけのコミットにならなかった。何も変えずに止める")
     return commit
@@ -146,7 +141,7 @@ def _index_entries(git: Git) -> tuple[dict[str, tuple[str, str]], frozenset[str]
     """利用者のインデックスの `issues/` の下の、ステージ 0 のエントリの パス → （モード, blob）と、未解決の競合（ステージ 1〜3）のパス。"""
     found: dict[str, tuple[str, str]] = {}
     unmerged: set[str] = set()
-    for mode, sha, stage, path in git.index_entries(issue_docs.folder()):
+    for mode, sha, stage, path in git_index.index_entries(git, issue_docs.folder()):
         if stage == "0":
             found[path] = (mode, sha)
         else:
@@ -223,7 +218,7 @@ def _move_checked_out_branch(git: Git, record: MigrateRecord, new: str, old: str
         )
     if head != old:
         return False
-    git.run("update-ref", "-m", message, "HEAD", new, old)
+    git_index.move_head(git, new, old, message)
     return True
 
 

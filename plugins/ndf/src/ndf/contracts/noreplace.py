@@ -1,6 +1,6 @@
 """上書きしない名前の変更（Linux の `renameat2(RENAME_NOREPLACE)`、macOS の `renameatx_np(RENAME_EXCL)`）の呼び出しと errno の分け方。
 
-Issue の記録の移行（`issues_migrate_moves.rename_noreplace`）と要求仕様書の移送の退避（`requirements_stash.rename_without_overwrite`）が
+Issue の記録の移行（`issues_migrate_moves` が名前のまま使う）と要求仕様書の移送の退避（`requirements_stash.rename_without_overwrite`）が
 同じ関数（`rename_noreplace`）を使う（I-001）。使えない環境でも `link` と `unlink` やコピーには切り替えない。どの失敗でも元は動いていない。
 """
 
@@ -49,16 +49,16 @@ def renameat(src_fd: int, name: str, dst_fd: int, new: str) -> int:
     return ctypes.get_errno()
 
 
-def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.WorkDir, new: str, *, named: str) -> None:
+def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.WorkDir, new: str, *, named: Optional[str] = None) -> None:
     """`src` の `name` を `dst` の `new` へ、既にある名前を上書きせずに原子的に移す。
 
     移し先があれば `FileExistsError`（`new` を添える）、上書きしない名前の変更を使えなければ `NoReplaceUnsupported`、
-    ほかの errno（別のファイルシステムの `EXDEV` など）はその errno の `OSError`。後の 2 つには `named` を添える。"""
+    ほかの errno（別のファイルシステムの `EXDEV` など）はその errno の `OSError`。後の 2 つには `named`（無ければ移す元の `name`）を添える。"""
     code = renameat(src.fd, name, dst.fd, new)
     if code == 0:
         return
     if code == errno.EEXIST:
         raise FileExistsError(code, os.strerror(code), new)
     if code in _UNSUPPORTED:
-        raise NoReplaceUnsupported(code, os.strerror(code), named)
-    raise OSError(code, os.strerror(code), named)
+        raise NoReplaceUnsupported(code, os.strerror(code), name if named is None else named)
+    raise OSError(code, os.strerror(code), name if named is None else named)
