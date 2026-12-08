@@ -283,15 +283,16 @@
 - **満たす受け入れ条件:** 無し（手順書。振る舞いは Task 1〜19 と Task 21 が満たす）
 - **進め方:** 手順書の変更なのでテスト駆動にしない。`.md` の文言を照合するテストは書かない
 
-### Task 21: 起動の記録が欠けうる引き継ぎの後、まとめたリリースの CD を人の再開 1 回につき 1 回だけ送る
+### Task 21: 引き継ぎ後に起動済みか分からないリリース CD は、人が CD の再起動を承認するたびに、起動要求を最大 1 回送る
 
 - **対象ファイル:**
   - `plugins/ndf/src/ndf/progress/plan/{release_settle,release_assemble}.py`、`progress/lane/fold.py`
   - `plugins/ndf/src/ndf/progress/plan/__init__.py`（`resume_handover`）、`cli.py`（`_cmd_request_close`・`_cmd_request_ask_handover`）、`importing.py`（`handover_targets`・`handover_answer`）
   - `plugins/ndf/src/ndf/progress/registry/lock.py`（取得と解放のコミットの `handover_from`・`released_by`）
   - `plugins/ndf/src/ndf/domains/release/{cli,land}.py`（`release-steps merge --expected-head`）、`.github/workflows/release-cd.yml`（入力 `expected_head`）
+  - 利用先へ配る CD の workflow の雛形 `plugins/ndf/skills/release/assets/workflows/ndf-release.yml`（入力 `expected_head` を足し、`step=merge` で `release-steps merge --expected-head` に渡す）と、そのテスト `test_release_cd.py`
   - テスト `test_plan_release_handover.py`
-- **変更内容:** 詳細設計書の `_settle_seen`・`_after_dispatch`・`_stuck_reason`・`handover_digest`・`resume_handover`・`_cmd_request_close`・`_cmd_request_ask_handover`・`_fold_closed`・`_fold`・`handover_targets`・`handover_answer`・`_assembling_seen`・`release-steps merge`・CD の workflow・`acquire`・`release` の行のとおり。テストは、取得の直後に落として打ち直しても保留が残ること、承認前・組み立て中・開き直した PR にも保留が効くこと、否定の回答と取り込んだ閉じる事象では送らないこと、GitHub が断った後に送り直さないこと、HEAD が動いたら CD がマージしないことを確かめる
+- **変更内容:** 詳細設計書の `_settle_seen`・`_after_dispatch`・`_stuck_reason`・`handover_digest`・`resume_handover`・`_cmd_request_close`・`_cmd_request_ask_handover`・`_fold_closed`・`_fold`・`handover_targets`・`handover_answer`・`_assembling_seen`・`release-steps merge`・CD の workflow・`acquire`・`release` の行のとおり。テストは、取得の直後に落として打ち直しても保留が残ること、承認前・組み立て中・開き直した PR にも保留が効くこと、否定の回答と取り込んだ閉じる事象では送らないこと、GitHub が断った後に送り直さないこと、HEAD が動いたら CD がマージしないこと、配る雛形から作った workflow が入力 `expected_head` をマージの工程に渡すことを確かめる。計画自体の再開（`ndf lanes start --resume`）は CD の再起動の承認に数えず、計画を再開しただけでは CD を起動しないことも確かめる
 - **満たす受け入れ条件:** 5391:18
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 

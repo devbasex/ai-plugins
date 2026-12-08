@@ -360,7 +360,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `checks_lock` | 同上 | 新設 | `checks_lock(record: Record) -> bool` | 一度受け付けられ、外し終えていないなら真。外し終えた後に再登録が受け付けられた（`plan_reattached` を書いた）なら、再び真 |
 | `lock_commit` | `progress/registry/lock.py` | 新設 | `lock_commit(refs, parent, holder: Holder, held: bool, now, released_by: Optional[str] = None, handover_from: Optional[str] = None) -> str` | ロックの子のコミットを作る |
 | `acquire` | 同上 | 新設 | `acquire(refs, plan, holder, now, ttl, force, resuming: bool) -> Acquired \| Held` | ロックを読んで判定し、判定に使ったロックのコミットを親にして保持を push する。`resuming` が真なら、取得のコミットの `handover_from` を親から決める（データ構造と処理の流れの「引き継ぎの疑いの見分け方」の表）。断られたら読み直して判定し直す。`Acquired` は `handover_from` を持つ |
-| `release` | 同上 | 新設 | `release(refs, plan, parent: str, holder, now, released_by: str, handover_from: Optional[str] = None) -> bool` | 自分の保持のコミットを親にして、解放のコミットを push する。`released_by` は `final_export`・`resume_gate`・`resume_abort`・`detach` のどれかで、ほかの値は `ValueError` にする。`final_export` 以外では、取得のコミットの `handover_from` を写し、空なら `detach` だけは自分の識別値を書く |
+| `release` | 同上 | 新設 | `release(refs, plan, parent: str, holder, now, released_by: str, handover_from: Optional[str] = None) -> bool` | 自分の保持のコミットを親にして、解放のコミットを push する。`released_by` は `final_export`・`resume_gate`・`resume_abort`・`detach` のどれかで、ほかの値は `ValueError` にする。`final_export` 以外では、取得のコミットの `handover_from` を写す（空なら空） |
 | `attach` | `progress/registry/guard.py` | 新設 | `attach(hub: GitHub, env: Mapping[str, str], cwd: Path) -> GitHub` | 確認が必要な呼び出しなら `landing_check` を付けて返す |
 | `check` | 同上 | 新設 | `check(plan_hub: GitHub, plan: str, own: str, ttl, now) -> None` | ロックを GraphQL で 1 回読み、自分の期限内の保持でなければ `LandingRefused` |
 | `GitHub.landing` | `adapters/github.py` | 新設 | `landing() -> GitHub` | `landing_check` があれば `sending_once(landing_check)` を返し、無ければ自身を返す |
@@ -733,7 +733,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | `write_question` | 同上 | 新設 | `write_question(state_dir, plan, sides: Mapping[str, str], items) -> dict` | 承認の質問と、ラベル → ダイジェストのリクエストを残す |
 | `approved_digests` | 同上 | 新設 | `approved_digests(state_dir, plan) -> dict[str, str]` | 人の回答の記録にあるダイジェスト → 選んだ側を返す |
 | `resume` | 同上 | 新設 | `resume(ctx, plan, *, force, adopt, approved) -> ResumeResult` | ロック（取得のコミットに引き継ぎの疑いを書く）→ 固定（読む記録のコミットを 1 つに決める）→ 洗い出し → 段階 1〜3 → `reconcile` を進める |
-| `handover_targets` | 同上 | 新設 | `handover_targets(view, from_holder: Optional[str], side: str, registry_dispatches, local_dispatches) -> HandoverTargets` | CD の引き継ぎの保留にする PR と組み立ての世代を返す。`from_holder` があれば、まとめたリリースのリクエスト（承認の有無と起動の記録の有無を問わない）が指す、結果の記録の無い PR のすべてと、結果の記録の無い組み立ての世代（版上げの PR の番号を記録していないものを含む）。`--adopt local` では、登録にある `release_dispatched` の起動の識別子のうち手元に無いものが指す PR |
+| `handover_targets` | 同上 | 新設 | `handover_targets(view, from_holder: Optional[str], side: str, registry_dispatches, local_dispatches, registry_holds, local_holds) -> HandoverTargets` | CD の引き継ぎの保留にする PR と組み立ての世代を返す。`from_holder` があれば、まとめたリリースのリクエスト（承認の有無と起動の記録の有無を問わない）が指す、結果の記録の無い PR のすべてと、結果の記録の無い組み立ての世代（版上げの PR の番号を記録していないものを含む）。`--adopt local` では、登録にある `release_dispatched` の起動の識別子のうち手元に無いものが指す PR と、登録にある終わっていない `release_handover_held` のうち手元に無いもの（PR と組み立ての世代。元の保持者と理由を写す） |
 | `_assembling_seen`・`_plan_ended` | `progress/plan/release_assemble.py` | 変更 | 変えない | 保留のある組み立ての世代で、開いた版上げの PR（`open_bump`）を見つけ直したら、`release_ready` を開く前に、世代の保留をその PR へ移す事象 `release_handover_held`（PR と元の世代）を書く。書けなければ `release_ready` を開かない |
 | `release-steps merge` | `domains/release/cli.py`・`land.py` | 変更 | `--expected-head <SHA>` を足す | 渡されたときは、PR の今の HEAD が同じときだけマージし、違えば理由を返してマージしない。通常の承認が新しい HEAD にそろっていても通さない |
 | CD の workflow | `.github/workflows/release-cd.yml`・利用先へ配る CD の workflow の雛形 | 変更 | 入力 `expected_head` を足す | `step=merge` で `expected_head` があれば `release-steps merge --expected-head` に渡す |
@@ -815,7 +815,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | `placeable`・`place_handoffs` | 置いて 2 回目は飛ばす | 伏せた本文は手元を残す。退避先へのコピーと置き換えの間で止めて打ち直すと、元のパスに手元の文書が残っていて、置き換えを完了する | `..`・シンボリックリンク・承認の後の書き換え |
 | `find_clone`・`lane_head` | データ構造と処理の流れの「レーンの作業場所（段階 3）」の表の 6 行 | worktree は clone に数えない | 2 個の clone。起動の直前に作業場所の HEAD が承認した組と違えば起動しない |
 | `write_question`・`approved_digests`・hook の `check` | 選んだ側のダイジェストが残る | 同じ質問の 2 回目 | 自由入力の回答・無人の会話は記録しない |
-| `handover_targets`・`acquire`・`release` | ほかの PC の保持から取ると、承認の有無と起動の記録の有無によらず、結果の記録の無い PR と組み立ての世代を返す | `final_export` の解放の後は空。`resume_gate`・`resume_abort`・`detach` と、種類の分からない解放の後は疑いが残る。取得の直後に落として打ち直しても保留が書かれる。`--adopt local` で、両方に初回の記録があり登録にだけ再試行がある | 未知の `released_by` は書けない |
+| `handover_targets`・`acquire`・`release` | ほかの PC の保持から取ると、承認の有無と起動の記録の有無によらず、結果の記録の無い PR と組み立ての世代を返す | `final_export` の解放の後は空。ほかの PC の `resume_gate`・`resume_abort`・`detach` と、種類の分からない解放の後は疑いが残る。この PC の `resume_gate` の解放の後に同じ PC で打ち直すと、疑いが無ければ付かず、あれば残る。取得の直後に落として打ち直しても保留が書かれる。`--adopt local` で、両方に初回の記録があり登録にだけ再試行がある。登録にだけ終わっていない保留があり、`release_dispatched` は無い | 未知の `released_by` は書けない |
 | `resume`・`_check_start`・`_cmd_create` | 別の clone で次の工程から続く。計画の全体の承認で `gate` を返して打ち直しても、ほかの PC から取った再開の保留が書かれる。`--adopt local` を選んだ再開でも保留が書かれる | 各段階の後で落として打ち直す・初回の push を通信で失敗させた計画を手元から再開する・設定を無効にした直後（外しの受け付けの前）の再開がロックを取る | 異常系の表の行ごと |
 | `relaunch_lane`・`_cmd_request_answer` | 1 本のレーンの承認待ちの間、依存の無いほかのレーンが起動する。人の回答の後にそのレーンだけが起動する | 承認待ちのレーンの後に続くレーンも待つ | `--by human` だけの回答・ダイジェストの違う回答・承認の後に起動するコミットを変えた登録では起動しない |
 
@@ -902,9 +902,9 @@ GitHub に承認者・権限・対象への結び付きの 3 つがそろって�
 | --- | --- | --- | --- | --- |
 | `entries` | `progress/plan/listing.py` | 新設 | `entries(refs, now, ttl) -> list[Entry]` | 計画ごとの作った人・時刻・状態の表示名・ロックの持ち主と最後の更新・期限切れを返し、完了と中止を後ろに並べる |
 | `_cmd_list` | `progress/plan/cli.py` | 新設 | `_cmd_list(a) -> int` | 結果の形にして返す |
-| `expired` | `progress/plan/listing.py` | 新設 | `expired(entry: Entry, now, retention) -> bool` | 完了か中止で、最後の書き出しから保持期間を過ぎたか |
-| `_cmd_prune` | `progress/plan/cli.py` | 新設 | `_cmd_prune(a) -> int` | `expired` を確かめ、削除先のリポジトリ（`push_target` で正規化した `<所有者>/<リポジトリ>`）・計画名・2 つの git ref の最新のコミットから削除の対象のダイジェストを求める。人の回答の記録（`importing.write_question`・`approved_digests`）に、そのダイジェストで肯定の回答があるときだけ、`RegistryRefs.delete` で消す。消す直前に `push_target` をもう一度呼び、実際の push 先がダイジェストに入れたリポジトリと同じでなければ消さない |
-| `RegistryRefs.delete` | `progress/registry/refs.py` | 新設 | `delete(plan: str, repo: str, expected: tuple[str, str]) -> Pushed` | `push_target` が返す URL のリポジトリが `repo` と同じことを確かめてから、2 つの git ref を、問うたときの最新のコミットを前提に `git push --atomic --force-with-lease=<git ref>:<コミット>` の削除で消す。前提と違えば両方断られ、両方とも残る |
+| `expired` | `progress/plan/listing.py` | 新設 | `expired(entry: Entry, now, retention) -> bool` | 完了か中止で、完了または中止の状態を書き出した最後の時刻（目録の `exported_at`）から保持期間を過ぎたか。ロックの `updated_at` は使わない |
+| `_cmd_prune` | `progress/plan/cli.py` | 新設 | `_cmd_prune(a) -> int` | `expired` を確かめ、削除の対象のダイジェストを、削除先のリポジトリ（`push_target` で正規化した `<所有者>/<リポジトリ>`）・計画名・2 つの git ref の最新のコミットから求める。`push_target` を呼ぶのは、このダイジェストを求めるときの 1 回だけである。人の回答の記録（`importing.write_question`・`approved_digests`）に、そのダイジェストで肯定の回答があるときだけ、`RegistryRefs.delete` を呼ぶ。消す直前の push 先の確かめは `delete` の中で行い、`_cmd_prune` では繰り返さない |
+| `RegistryRefs.delete` | `progress/registry/refs.py` | 新設 | `delete(plan: str, repo: str, expected: tuple[str, str]) -> Pushed` | 中で `push_target` を 1 回呼び、返った URL のリポジトリが `repo` と同じことを確かめる。その URL をそのまま `git push` に渡し（リモートの名前は渡さず、送るときに push 先を解決し直させない）、2 つの git ref を、問うたときの最新のコミットを前提に `git push --atomic --force-with-lease=<git ref>:<コミット>` の削除で消す。前提と違えば両方断られ、両方とも残る |
 
 `entries` が読むのは、目録（`manifest.json`）とロック（`lock.json`）の 2 つだけである。事象の記録のかたまりと引継ぎ文書は、一覧に出さないので読まない。1 回の一覧で外部へ出す呼び出しは、登録の件数によらず次の 3 回に固定する。
 
@@ -931,5 +931,5 @@ GitHub に承認者・権限・対象への結び付きの 3 つがそろって�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `expired`・`_cmd_prune`・`delete` | 保持期間を過ぎた完了の計画を、肯定の回答の後に消す | 保持期間ちょうど・一時停止と実行中は期限の対象にしない | 回答が無い・否定の回答・問うた後に git ref が進んだ・削除先のリポジトリが問うたときと違う（同じ計画名とコミットを持つ複製でも）ときは、両方の git ref が残る |
+| `expired`・`_cmd_prune`・`delete` | 保持期間を過ぎた完了の計画を、肯定の回答の後に消す。`git push` に渡る宛先が、`push_target` で照らした URL そのものである。承認の後の削除 1 件で `push_target` は `delete` の中の 1 回だけ呼ばれる | 保持期間ちょうど・一時停止と実行中は期限の対象にしない | 回答が無い・否定の回答・問うた後に git ref が進んだ・削除先のリポジトリが問うたときと違う（同じ計画名とコミットを持つ複製でも）・照らした後に push 先の設定を変えたときは、両方の git ref が残る |
 | `entries`・`_cmd_list` | 受け入れ条件 24 の項目。保持期間を過ぎた計画に印が付く。前後で git ref と DB が変わらない。計画が 3 件でも git の呼び出しは `ls-remote`・`fetch`・`cat-file` の 3 回で、記録のかたまりと引継ぎ文書を読まない | 作った人が空は「不明」・期限切れの実行中・0 件 | 接続できない・壊れた目録 |
