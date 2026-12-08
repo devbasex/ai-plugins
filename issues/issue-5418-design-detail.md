@@ -40,7 +40,7 @@ skills/           development-workflow/references/redmine.md*
 | `src/ndf/core/ticket_copy.py` | 新設 | 試行の中のコピーを読み書きする | `contracts.worker_paths` | モジュール | `read`・`write`・`fetch_once`・`clear` |
 | `src/ndf/core/publish_decide.py` | 新設 | 公開の対象と未承認のバージョンを決める | 標準ライブラリ | `Version`・`Plan` | `parse_raw_log`・`is_target`・`versions`・`unapproved`・`plain_push`・`gh_write_refusal` |
 | `src/ndf/core/publish_ledger.py` | 新設 | 公開の台帳を読み書きする | `worker_paths`・`places` | `Ledger`・`LedgerError` | `exists`・`load`・`update`・`ensure`・`record_presented`・`record_answer`・`record_sent` |
-| `src/ndf/core/publish.py` | 新設 | 送り先を固定して照合し、送る | `publish_decide`・`publish_ledger`・`adapters.git_remote`・`adapters.git_isolated` | `Request`・`Sent`・`Waiting`・`PublishError` | `enforced`・`prepare`・`send` |
+| `src/ndf/core/publish.py` | 新設 | 送り先を固定して照合し、送る | `publish_decide`・`publish_ledger`・`adapters.git_remote`・`adapters.git_isolated` | `Request`・`Remote`・`Sent`・`Waiting`・`PublishError` | `enforced`・`locate`・`prepare`・`send` |
 | `src/ndf/progress/stage_prepare.py` | 新設 | 工程の入力を用意し、足りないチケットを前景で読み足す | `issue_values`・`ticket_copy` | モジュール | `prepare`（`run._prepare` の移動）・`record_missing`・`refill`・`current_copy_dir`・`after_step` |
 | `src/ndf/progress/ticket_gate.py` | 新設 | 工程の定義に無い質問を作り、回答を記録して引く | `progress.store`・`progress.gate.asking`・`publish_ledger` | `Ask`・`Answered` | `open_question`・`answer`・`answered`・`machine_for_branch` |
 | `src/ndf/progress/publish_gate.py` | 新設 | 照合付きの送信を呼び、承認が要れば質問を作る | `core.publish`・`ticket_gate` | `PublishWaiting` | `send_or_ask` |
@@ -805,9 +805,10 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `ensure` | 同上 | 新設 | `(cwd) -> None` | 台帳が無ければ空の台帳を作る。あれば何もしない |
 | `record_presented`・`record_answer`・`record_sent` | 同上 | 新設 | `(cwd, ...) -> None` | 提示・回答・送った SHA の対応を足す |
 | `enforced` | `core/publish.py` | 新設 | `(cwd: Path, kind: str) -> bool` | 台帳があるか、`kind` が `redmine` なら真 |
-| `prepare` | 同上 | 新設 | `(request: Request) -> Plan` | 送り先・SHA・先端・範囲を 1 回だけ求める |
-| `send` | 同上 | 新設 | `(request: Request, plan: Optional[Plan] = None) -> Union[Sent, Waiting]` | 照合し、通れば固定した値で送る。`plan` を受けたら `prepare` を打たずにその値を使う（lease の打ち直しでは求め直す） |
-| `send_or_ask` | `progress/publish_gate.py` | 新設 | `(request: Request, st: Optional[Store] = None, machine_id: Optional[str] = None, resume: Optional[Sequence[str]] = None, plan: Optional[Plan] = None) -> Sent` | `Waiting` なら質問を作り `PublishWaiting(result)` を上げる。`resume` があれば `routes.approved` をそのコマンドにし、無ければ同じ `publish` にする |
+| `locate` | 同上 | 新設 | `(request: Request) -> Remote` | 送り先の URL と、`ls-remote` の 1 回の照会で得た先端（全ブランチ）と、台帳の対応から決めた検査の起点を求める |
+| `prepare` | 同上 | 新設 | `(request: Request, remote: Optional[Remote] = None) -> Plan` | 送り元の SHA と範囲を求め、`remote` と合わせて `Plan` にする。`remote` が無ければ `locate` も打つ |
+| `send` | 同上 | 新設 | `(request: Request, remote: Optional[Remote] = None) -> Union[Sent, Waiting]` | 照合し、通れば固定した値で送る。`remote` を受けたら `locate` を打たずにその照会の結果を使い、送り元の SHA と範囲はこの呼び出しの時点で求める（lease の打ち直しでは照会し直す） |
+| `send_or_ask` | `progress/publish_gate.py` | 新設 | `(request: Request, st: Optional[Store] = None, machine_id: Optional[str] = None, resume: Optional[Sequence[str]] = None, remote: Optional[Remote] = None) -> Sent` | `Waiting` なら質問を作り `PublishWaiting(result)` を上げる。`resume` があれば `routes.approved` をそのコマンドにし、無ければ同じ `publish` にする |
 
 - `enforced`: 台帳があるのに読めないときも真（照合の側で止まる）。管理先は自分で読まず、呼ぶ側が `tracker.load(main).kind` を `kind` に渡す。`core/publish.py` は `core/tracker.py` を import しないので、公開の照合の単位は管理先の部品の単位と並べて作れる。呼ぶ側（`guards/publish.check`・`cmd_publish`・`send_or_ask` を呼ぶ各経路）は、照合して送る経路の単位で `tracker.load` の値を渡す
 - `ensure`: Redmine の内容から未公開の文書を作り始める前に、台帳を作っておくための関数である。台帳は照合を始める条件なので、提示や登録の時点まで作らずにおくと、その前に実行を取り消して管理先を切り替えたリポジトリで照合が効かない
@@ -884,7 +885,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `prepare`・`send` | `git_remote.push_url`、`git_isolated.isolated_env`、`units_sync` の push の引数 | コードを読んだ | `push_url` を使う。`isolated_env` は設定を `/dev/null` にするので、コピーした設定を渡す引数を足さず、返る辞書の `GIT_CONFIG_GLOBAL` を上書きして使う |
+| `locate`・`prepare`・`send` | `git_remote.push_url`、`git_isolated.isolated_env`、`units_sync` の push の引数 | コードを読んだ | `push_url` を使う。`isolated_env` は設定を `/dev/null` にするので、コピーした設定を渡す引数を足さず、返る辞書の `GIT_CONFIG_GLOBAL` を上書きして使う |
 | `parse_raw_log`・`versions`・`is_target`・`unapproved` | `units_sync.outgoing_errors`、`adapters/git_parse.parse_name_status_log` | `grep -rn "diff-merges\|--raw" src/ndf` とコードを読んだ | `parse_name_status_log` は `git log --raw` を読むが、返すのは変更前の blob で、`_decide` のモジュールは `ndf.adapters` を import できないので使わない |
 | `plain_push`・`gh_write_refusal` | `hooks/guards/shell`、`hooks/strict_shell` | コードを読んだ | コマンドの語への分割は今のものを使う |
 | `exists`・`load`・`update`・`ensure`・`record_*` | `worker_paths`、`LocalBodies` の保存先 | コードを読んだ | 同じ書き方を使う |
@@ -922,7 +923,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `_result_of` | `core/plan/runner.py` | 変更 | 今と同じ | 公開待ちの `gate` では、`routes.approved` を次のステップでなく同じ `push` のステップの打ち直し（`_restart_of`）にし、`metrics.gate.answer` と `outputs.publish` をプランの結果へ載せる |
 | `push_fix` | `domains/crossreview/push.py` | 変更 | `PushResult` に `waiting: Optional[dict] = None` を足す | 公開待ちを理由 `awaiting_publish` で返す |
 | `send_fix` | `domains/crossreview/fixer.py` | 変更 | 今と同じ | 公開待ちは指摘を未解決へ戻さない |
-| `_tip`・`_push_documents`・送信の手前の流れ | `progress/units_sync.py` | 変更 | `_push_documents(s, files, plan: Plan)` | 照合の `prepare` で固定した先端と送り先を、既存の事前検査と送信の全体で使う。承認の流用を渡して送る |
+| `_tip`・`_push_documents`・送信の手前の流れ | `progress/units_sync.py` | 変更 | `_push_documents(s, files, remote: Remote)` | 照合の `locate` で固定した送り先と先端を、既存の事前検査と送信の全体で使う。送り元と範囲は `_commit` の後に求める。承認の流用を渡して送る |
 | `_push_sprint` | `progress/units_invoke.py` | 変更 | 今と同じ | 公開待ちで単位の作業場所を残す |
 | push の 2 か所 | `domains/release/assemble.py` | 変更 | 今と同じ | 作ったコミットを残して公開待ちにする |
 | `_push_tested`・`send` | `domains/crossrefactor/local_gate.py`・`final_gate.py` | 変更 | 今と同じ | 送った SHA を記録する |
@@ -933,8 +934,10 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 - プランの公開待ちの流れ: `push` のステップが `ndf issues publish` の `gate`（`publish`）を返すと、`outcome_of` が回答の引数と提示の情報を保ち、`_result_of` がそれをプランの結果の `metrics.gate.answer`・`outputs.publish` に載せる。利用者はこの引数で提示に対応する回答を返す。今の `_result_of` は `gate` の `approved` を次のステップへ進めるが、公開待ちではこれを使わない。承認の後は同じ `push` のステップを打ち直し、`ndf issues publish` が範囲を求め直して照合し、送れたときだけ次のステップ（PR の作成など）へ進む。公開待ちかは、ステップの結果の `kind` が `publish` かで見分ける
 - `steps.py` は `core` の層なので、`plain_push(step.run)` で形を読んで `ndf issues publish` の引数にする。`contracts/templates/parts/steps.json` は変えない（`redmine` 以外で打つコマンドを今と同じに保つため）
 - `design-sync` の照会の共有: 今の `units_sync` は、送信の前に `_tip`（送り先のブランチの `git fetch`）を呼び、その先端で届いたかの判定・`_check_outgoing`・`_push_documents` を行い、送信の後にもう一度 `_tip` を呼ぶ。設計書の「増える処理の回数」は、この照会を照合の `ls-remote` に置き換える前提である。そのため照合の対象のときは次のようにする
-  - 送り先の確かめ（`destination_errors`）の後、`_tip` の代わりに `publish.prepare` を 1 回呼ぶ。返る `Plan` の先端と確かめた URL を `_Sync` に持たせ、届いたかの判定・`_tip_after_checks`・`_check_outgoing` はその先端を使う。`_tip` は呼ばない
-  - `_push_documents` は同じ `Plan` を `send_or_ask(…, plan=plan)` に渡す。`send` は `prepare` を打ち直さない
+  - 送り先の確かめ（`destination_errors`）の後、`_tip` の代わりに `publish.locate` を 1 回呼ぶ。返る `Remote` を `_Sync` に持たせる。送り元の SHA と範囲は、ここではまだ求めない。`_commit` が反映用のコミットを作る前だからである
+  - `Remote` は 2 つの値を持つ。1 つは送り先の先端（`tip`）で、送り先の確かめと送信の lease に使う。もう 1 つは検査の起点（`base`）で、台帳にこのブランチの対応（手元の SHA `L`・送った SHA `S`）があり先端が `S` のときは `L`、ほかのときは先端と同じである
+  - 届いたかの判定（承認したコミットが含まれるか）・`_tip_after_checks`・`_check_outgoing` は、手元のコミットと比べるので `base` を使う。送信用のコミットで公開したブランチでは、手元のコミットは `S` の子孫にならないためである。`_tip` は呼ばない
+  - `_push_documents` は、`_commit` の後に同じ `Remote` を `send_or_ask(…, remote=remote)` に渡す。`send` は照会を打ち直さず、その時点の HEAD（反映用のコミット）を送り元の SHA にして範囲を求め、照合して送る。反映用のコミットは照合と送信の両方の対象に入る
   - 送信の後の `_tip` は打たず、`send` の結果（lease が通った・送った SHA）で届いたことを確かめる
   - 照合の対象外（`enforced` が偽）のときは、今と同じく `_tip` を使う
 - `check` の登録: `guards.json` の行は `events: ["PreToolUse"]`・`tools: ["Bash"]`・`fail_closed: true`・`deny_key: "none"`
@@ -971,7 +974,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `_launch`・`_probe` | 置き換えた引数と、送った SHA の比較 | 対象外は今の引数 | 読めない形 |
 | `outcome_of`・`_result_of`（通し。新設 `tests/core/plan/test_publish_step.py`） | 未承認の文書でプランが公開待ちの `gate` で止まり、結果に `metrics.gate.answer` と `outputs.publish` がある。承認の回答の後に `approved` の経路を打つと、同じ `push` が照合して送ってから PR の作成へ進む | 承認済みのバージョンだけなら止まらない | 承認の後も未送信のまま次のステップへ進むと落ちる。起動は偽の `ndf issues publish` に差し替える |
 | `send_fix` | 公開待ちで指摘が残る | 再開で送る | 送信の失敗は今と同じ |
-| `design-sync` の送信の流れ | 照合の対象で、送り先への照会（`fetch` と `ls-remote`）が送信 1 回につき `ls-remote` の 1 回だけ | 対象外は今と同じ `_tip` | 事前検査と送信で別々に照会すると落ちる（Git の起動を差し替えて数える） |
+| `design-sync` の送信の流れ | 照合の対象で、送り先への照会（`fetch` と `ls-remote`）が送信 1 回につき `ls-remote` の 1 回だけ。初回の `design-sync` で反映用のコミットが送られる | 対象外は今と同じ `_tip`。送信用のコミットで公開した後の次の反映で、前回送った手元のコミットを未送信と数えない | 事前検査と送信で別々に照会するか、`_commit` の前の送り元で送ると落ちる（Git の起動を差し替えて数える） |
 | `push_fixed`・`resume_push` | 公開待ちでコミットと行が残り `gate` の `approved` が同じ作り直しのコマンド。承認の後の打ち直しはコミットを作らずに送り、CI を待って再レビューへ進む | 既に送った後の打ち直しは今の手順 | 承認の後の打ち直しでコミットを作り直すか、`publish` だけで終わると落ちる |
 | ほかの経路 | `gate` を返し作り直さない | — | `push` を打つモジュールの一覧の外はテストが落ちる |
 

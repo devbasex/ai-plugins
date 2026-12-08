@@ -25,7 +25,7 @@
 | `core/ticket_copy.py` | 試行の中のコピーの読み書き（`read`・`write`・`fetch_once`・`clear`） | 工程の差し込みとコピー |
 | `core/publish_decide.py` | 公開の対象と未承認のバージョンの判断（`parse_raw_log`・`is_target`・`versions`・`unapproved`・`plain_push`・`gh_write_refusal`） | 公開の照合 |
 | `core/publish_ledger.py` | 公開の台帳の読み書き（`exists`・`load`・`update`・`ensure`・`record_presented`・`record_answer`・`record_sent`） | 公開の照合 |
-| `core/publish.py` | 送り先を固定して照合し、送る（`enforced`・`prepare`・`send`） | 公開の照合 |
+| `core/publish.py` | 送り先を固定して照合し、送る（`enforced`・`locate`・`prepare`・`send`） | 公開の照合 |
 | `progress/stage_prepare.py` | 工程の入力の用意（`run._prepare` を移した `prepare`）と、足りないチケットを前景で読み足す `record_missing`・`refill`・`current_copy_dir`・`after_step` | 工程の差し込みとコピー |
 | `progress/ticket_gate.py` | 工程の定義に無い質問を作り、回答を記録して引く（`open_question`・`answer`・`answered`・`machine_for_branch`） | 質問と回答 |
 | `progress/publish_gate.py` | 照合付きの送信を呼び、承認が要れば質問を作る `send_or_ask` | 公開の照合 |
