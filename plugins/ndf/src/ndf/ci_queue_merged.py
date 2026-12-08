@@ -4,6 +4,10 @@
 警告の値（`outputs.config_drift`・`outputs.approval_revoked`）で知らせる。方式・承認・設定は、マージされた項目に結び付いた記録
 （投入時の追加の記録と、投入の応答の追加時刻で書いた結び付け）の値を使う（規則・設定はマージの後に変わり得るため）。マージされた項目を
 記録から特定できなければ、どちらの警告も `unknown` にする（別の経路で成立したマージを、古い承認で照らし済みと報告しない）。
+
+承認に結び付いた通常のマージ（キューを通さない。#4990）の突き合わせも持つ（`plain_warnings`・`plain_result`）。マージ先
+（`base_drift`）・直前の設定（`config_drift`）・承認（`approval_revoked`）・最新化（`stale_base`）の 4 つを照らす。設定の照合
+（`config_drift_at`）と承認の判定（`revoked_before`）は、キューの経路と同じものを使う。
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from ndf.domains.release.dispatch_decide import epoch_of
 TOOL = cli.tool_of("ndf.ci_cli")
 SAME, DRIFT, UNKNOWN = "ok", "drift", "unknown"
 YES, NO = "yes", "no"
+STALE = "true"
 
 
 def pr_items(number: int, merge_sha: str = "") -> list[dict]:
@@ -110,20 +115,52 @@ def config_drift(w: Any, number: int, method: Optional[str], merge_sha: Optional
     if method is None:
         return UNKNOWN
     approved = config if config is not None else w.bound.config
-    try:
-        sha, base_ref = merge_sha, w.pull.base_ref
-        if not sha:
+    sha, base_ref = merge_sha, w.pull.base_ref
+    if not sha:
+        try:
             pull = w.hub.pulls([number])[number]
-            if pull is None:
-                return UNKNOWN
-            sha, base_ref = pull.merge_sha, pull.base_ref
-        before = github_queue.pre_merge_commit(w.hub, number, sha, method)
-        if before is None:
+        except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ突き合わせ不能
             return UNKNOWN
-        oid = github_queue.config_oid_at(w.hub, base_ref, PROJECT_FILE, before)
-    except GitHubError:
+        if pull is None:
+            return UNKNOWN
+        sha, base_ref = pull.merge_sha, pull.base_ref
+    return config_drift_at(w.hub, base_ref, github_queue.pre_merge_commit(w.hub, number, sha, method), approved)
+
+
+def config_drift_at(hub: Any, base_ref: str, before: Optional[str], approved: Optional[str]) -> str:
+    """適用前のコミット `before` の設定のバージョンが承認した値 `approved` と同じなら `ok`、違えば `drift`、どちらかの値が無い・
+    設定を読めなければ `unknown`。"""
+    if before is None or approved is None:
+        return UNKNOWN
+    try:
+        oid = github_queue.config_oid_at(hub, base_ref, PROJECT_FILE, before)
+    except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ突き合わせ不能
         return UNKNOWN
     return SAME if oid == approved else DRIFT
+
+
+def stale_base_of(hub: Any, before: Optional[str], head: str) -> str:
+    """適用前のコミット `before` を PR の HEAD `head` が含めば `ok`、含まなければ `true`（最新化していないままマージされた）、
+    確かめられなければ `unknown`。比較の GET を 1 回打つ。"""
+    if before is None:
+        return UNKNOWN
+    try:
+        contains, compared = hub.compare_tip(before, head)
+    except GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ突き合わせ不能
+        return UNKNOWN
+    if contains:
+        return SAME
+    return STALE if compared else UNKNOWN  # 比べたコミットの無い応答は、含まないと言えない
+
+
+def _rejection_at(w: Any, comments: Sequence[Authored]) -> Optional[release_approval.Trail]:
+    """コメント `comments` だけがあった時点で、承認した提示への有効な最新の回答が却下なら、その回答。ほか（提示の更新・記録の欠落も）は None。"""
+    shown, trails = merge_approval.release_records(comments, w.viewer, w.bound.head, w.hub.trusts)
+    latest = release_approval.latest_presentation(shown, w.bound.head)
+    if latest is None or latest.comment_id != w.bound.presentation:
+        return None
+    answered = release_approval.answer_chain(trails, latest).latest
+    return answered if answered is not None and answered.answer == merge_approval.REJECTED else None
 
 
 def _state_at(w: Any, comments: Sequence[Authored], held: bool) -> str:
@@ -134,12 +171,23 @@ def _state_at(w: Any, comments: Sequence[Authored], held: bool) -> str:
     残るかでなく、投入の時点で有効だったか（`held`）と、この時点の有効な回答が却下かで判定する。"""
     if merge_approval.bound_void(comments, w.viewer, w.hub.trusts, w.bound) is None:
         return NO
-    shown, trails = merge_approval.release_records(comments, w.viewer, w.bound.head, w.hub.trusts)
-    latest = release_approval.latest_presentation(shown, w.bound.head)
-    if latest is None or latest.comment_id != w.bound.presentation or not held:
-        return UNKNOWN
-    rejection = release_approval.answer_chain(trails, latest).latest
-    return YES if rejection is not None and rejection.answer == merge_approval.REJECTED else UNKNOWN
+    return YES if held and _rejection_at(w, comments) is not None else UNKNOWN
+
+
+def _split_at_merge(found: Sequence[Authored], merged_at: Optional[str], floor: int) -> tuple[list[Authored], list[Authored]]:
+    """コメントの一覧 `found` から、マージの時点にあったとみなすもの（ID が `floor` 以下か、作成がマージより前）と、それに時点を
+    決められないもの（時刻がマージと同じ・読めない）を足した一覧。"""
+    merged = epoch_of(merged_at)
+    sure: list[Authored] = []
+    possible: list[Authored] = []
+    for c in found:
+        at = epoch_of(c.created_at)
+        if c.comment_id <= floor or (at is not None and merged is not None and at < merged):
+            sure.append(c)
+            possible.append(c)
+        elif at is None or merged is None or at == merged:
+            possible.append(c)
+    return sure, possible
 
 
 def revoked_before(w: Any, merged_at: Optional[str], seen: Optional[Sequence[Authored]] = None, anchor: int = 0) -> str:
@@ -151,25 +199,98 @@ def revoked_before(w: Any, merged_at: Optional[str], seen: Optional[Sequence[Aut
     取り消しを `unknown` にしない）。時刻がマージと同じ・読めないコメントは、入れても入れなくても結果が同じときだけその結果を返し、違えば `unknown`。
     `seen` は呼び手が読み済みのコメントの一覧（無ければ読む。読めなければ `GitHubError`）。"""
     found = list(seen) if seen is not None else w.hub.comments(w.pull.number)
-    merged = epoch_of(merged_at)
     floor = max(anchor, w.bound.approval)
     held = any(
         merge_approval.bound_void([c for c in found if c.comment_id <= cut], w.viewer, w.hub.trusts, w.bound) is None
         for cut in sorted({w.bound.approval, floor})
     )
-    sure: set[int] = set()
-    unsure: set[int] = set()
-    for c in found:
-        at = epoch_of(c.created_at)
-        if c.comment_id <= floor or (at is not None and merged is not None and at < merged):
-            sure.add(c.comment_id)
-        elif at is None or merged is None or at == merged:
-            unsure.add(c.comment_id)
-    without = _state_at(w, [c for c in found if c.comment_id in sure], held)
-    if not unsure:
+    sure, possible = _split_at_merge(found, merged_at, floor)
+    without = _state_at(w, sure, held)
+    if len(possible) == len(sure):
         return without
-    within = _state_at(w, [c for c in found if c.comment_id in sure or c.comment_id in unsure], held)
-    return without if within == without else UNKNOWN
+    return without if _state_at(w, possible, held) == without else UNKNOWN
+
+
+def rejection_ids(w: Any, merged_at: Optional[str], seen: Sequence[Authored], anchor: int) -> tuple[int, ...]:
+    """`revoked_before` が `yes` と判定するときに、判定に使った却下のコメントの ID。ほかの判定なら空。"""
+    if revoked_before(w, merged_at, seen, anchor) != YES:
+        return ()
+    rejection = _rejection_at(w, _split_at_merge(seen, merged_at, max(anchor, w.bound.approval))[0])
+    return (rejection.comment_id,) if rejection is not None else ()
+
+
+class PlainBinding(NamedTuple):
+    """承認に結び付いた通常のマージで、承認と引数を照らす値。`approval`・`presentation` は回答と提示のコメントの ID、`config` は承認した
+    設定のバージョン、`method` はマージの方式、`base`・`head` は承認したマージ先と HEAD。"""
+
+    approval: int
+    presentation: int
+    config: str
+    method: str
+    base: str
+    head: str
+
+
+class PlainFound(NamedTuple):
+    """通常のマージの突き合わせの結果。`outputs` は違いか `unknown` の項目だけ、`notes` は `summary` に添える注意の文、
+    `revoked_by` は取り消しの判定に使った却下のコメントの ID。"""
+
+    outputs: dict[str, Any]
+    notes: list[str]
+    revoked_by: tuple[int, ...]
+
+
+# 突き合わせの項目 → （違うときの注意の文, 確かめられないときの注意の文）
+_PLAIN_NOTES = {
+    "base_drift": ("マージされた先が承認したマージ先と違う", "マージされた先が承認したマージ先と同じか確かめられなかった"),
+    "config_drift": ("マージ直前の設定が承認時と違う", "マージ直前の設定が承認時と同じか確かめられなかった"),
+    "approval_revoked": ("マージより前に承認が取り消されていた", "承認の取り消しがマージより前かを確かめられなかった"),
+    "stale_base": ("PR がマージ直前のマージ先の最新を含んでいなかった", "PR がマージ直前のマージ先の最新を含んでいたか確かめられなかった"),
+}
+# 判定の値 → `outputs` の値（違いの無い `ok`・`no` は載せない）
+_PLAIN_SHOWN: dict[str, Any] = {DRIFT: DRIFT, UNKNOWN: UNKNOWN, YES: True, STALE: True}
+
+
+def _base_drift(merged_to: Optional[str], approved: str) -> str:
+    if merged_to is None:
+        return UNKNOWN
+    return SAME if merged_to == approved else DRIFT
+
+
+def plain_warnings(
+    w: Any,
+    basis: github_queue.MergedBasis,
+    bound: PlainBinding,
+    strict: bool,
+    seen: Optional[Sequence[Authored]],
+    anchor: int,
+) -> PlainFound:
+    """通常のマージの後に、マージ先・直前の設定・承認・（`strict` のときだけ）最新化を承認と突き合わせる。読めない項目は `unknown` で、
+    マージの成否は変えない。
+
+    `w.bound` は PR の今の値でなく承認した値で組んだ `merge_approval.BoundNow`。`basis` は呼び手が 1 回だけ読んだ値で、設定と最新化で
+    共有する。`seen` はマージの後に読んだコメントの一覧（読めなければ None で、読み直さない）、`anchor` は `revoked_before` の `anchor`。"""
+    judged = {
+        "base_drift": _base_drift(basis.base_ref, bound.base),
+        "config_drift": config_drift_at(w.hub, basis.base_ref or bound.base, basis.before, bound.config),
+        "approval_revoked": UNKNOWN if seen is None else revoked_before(w, basis.merged_at, seen, anchor),
+        "stale_base": stale_base_of(w.hub, basis.before, bound.head) if strict else SAME,
+    }
+    differing = {key: verdict for key, verdict in judged.items() if verdict in _PLAIN_SHOWN}
+    revoked_by = rejection_ids(w, basis.merged_at, seen, anchor) if seen is not None and judged["approval_revoked"] == YES else ()
+    return PlainFound(
+        {key: _PLAIN_SHOWN[verdict] for key, verdict in differing.items()},
+        [_PLAIN_NOTES[key][verdict == UNKNOWN] for key, verdict in differing.items()],
+        revoked_by,
+    )
+
+
+def plain_result(number: int, merge_sha: str, found: PlainFound, how: str, note: str = "") -> dict:
+    """通常のマージの `ok` の結果。違いは `outputs` に載せ（無ければ置かない）、`summary` の末尾に注意の文と添え書き `note` を足す。
+    `how` は `metrics.merge`（`merged`・`already`）。"""
+    done = f"#{number} は既にマージ済み" if how == "already" else f"#{number} をマージした"
+    summary = done + (f"（{'・'.join(found.notes)}）" if found.notes else "") + (f"。{note}" if note else "")
+    return result.result(TOOL, result.OK, summary, items=pr_items(number, merge_sha), metrics={"merge": how}, outputs=found.outputs or None)
 
 
 class Known(NamedTuple):

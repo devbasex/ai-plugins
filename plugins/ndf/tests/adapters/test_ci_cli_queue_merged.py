@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from ndf import ci_plan, ci_queue
-from ndf.adapters import github_merge
+from ndf import ci_plan, ci_queue, ci_queue_merged
+from ndf.adapters import github_merge, github_queue
 from ndf.adapters.github import GitHubError
 
 import merge_hub
@@ -150,8 +150,8 @@ def test_5099_a_rebase_whose_commits_are_not_in_a_line_is_not_identified(monkeyp
     assert ci_queue.config_drift(_waiting(hub, bound), 7, "rebase") == "unknown"
 
 
-def _revoke(hub: merge_hub.MergeHub, section: dict, bound: list[str]) -> None:
-    """承認した提示への回答として、承認を却下へ変える（回答の連なりで有効な最新の回答になる）。"""
+def _revoke(hub: merge_hub.MergeHub, section: dict, bound: list[str]) -> int:
+    """承認した提示への回答として、承認を却下へ変え（回答の連なりで有効な最新の回答になる）、その回答のコメントの ID を返す。"""
     from ndf.core.merge_approval import REJECTED
     from ndf.core.branch_strategy import Strategy
     from ndf.domains.release import trail
@@ -159,7 +159,7 @@ def _revoke(hub: merge_hub.MergeHub, section: dict, bound: list[str]) -> None:
     from .test_ci_cli_target import _material
 
     shown = trail.Shown(merge_hub.HEAD, trail.material_digest(_material()), int(bound[3]), int(bound[5]))
-    trail.answer(hub, 7, REJECTED, "user", shown, Strategy(section))
+    return trail.answer(hub, 7, REJECTED, "user", shown, Strategy(section)).origin
 
 
 def test_5099_the_revocation_before_the_merge_is_reported_and_after_the_merge_is_not(monkeypatch) -> None:
@@ -667,3 +667,225 @@ def test_5099_a_stale_command_that_cannot_identify_the_entry_does_not_offer_a_re
     found = _run_cli(_merge_cmd(*old), capsys, last_result)
     assert found["kind"] == "transient" and found["outputs"]["dequeue"] == "failed" and "next" not in found
     assert "キューの画面" in found["cause"]["detail"] and hub.pulls_of[7].queued and hub.dequeued == []
+
+
+# --- 通常のマージの後の突き合わせの部品（#4990 の Task 5。受け入れ条件 7） -------------------------------------------------------
+
+
+def _plain(monkeypatch: pytest.MonkeyPatch, method: str = "squash") -> tuple[merge_hub.MergeHub, object, object, list[str], dict]:
+    """マージ済みの PR と、突き合わせに使う待ちの値 `w`（承認した値の `BoundNow`）と記録の照合の値。設定は承認時（c1）のまま。"""
+    hub, bound, section = _setup(monkeypatch)
+    w = _waiting(hub, bound)
+    binding = ci_queue_merged.PlainBinding(int(bound[5]), int(bound[3]), "c1", method, "main", merge_hub.HEAD)
+    hub.now += 100
+    hub.land_queue(7)
+    if method == "merge":
+        hub.parents_of = {merge_hub.MERGE_SHA: [PRE, merge_hub.HEAD]}
+    _pre_config(hub, "c1")
+    hub.calls.clear()
+    return hub, w, binding, bound, section
+
+
+def _basis(hub: merge_hub.MergeHub, method: str = "squash") -> github_queue.MergedBasis:
+    return github_queue.merged_basis(hub, 7, merge_hub.MERGE_SHA, method)
+
+
+def _found(hub: merge_hub.MergeHub, w: object, binding: object, strict: bool = True) -> object:
+    """マージの後の読み取りと突き合わせ（呼び手と同じく、履歴・コメントの順に読む）。"""
+    basis = _basis(hub, binding.method)
+    return ci_queue_merged.plain_warnings(w, basis, binding, strict, hub.comments(7), 0)
+
+
+@pytest.mark.parametrize("method", ["merge", "squash", "rebase"])
+def test_4990_the_merged_basis_reads_the_target_the_time_and_the_commit_before_in_one_request(monkeypatch, method) -> None:
+    """適用前のコミットと、PR のマージ先・マージの時刻を、1 回の照会で返す。"""
+    hub, *_ = _plain(monkeypatch, method)
+    assert _basis(hub, method) == github_queue.MergedBasis(PRE, "main", hub.merged_at[7])
+    assert hub.calls.count("commit_history") == 1 and "pulls" not in hub.calls
+
+
+def _long_rebase(hub: merge_hub.MergeHub, count: int = 101) -> None:
+    """`count` 個のコミットの rebase（履歴の 1 ページ 100 件を超える）。"""
+    chain = [merge_hub.MERGE_SHA, *(f"{i:040x}" for i in range(1, count))]
+    hub.commit_count = count
+    hub.parents_of = {sha: [after] for sha, after in zip(chain, [*chain[1:], PRE])}
+
+
+def test_4990_a_rebase_longer_than_a_page_follows_the_history(monkeypatch) -> None:
+    """100 件を超える rebase は続きのページを読み、適用前の設定を拾う。最新化済みなら `stale_base` を載せない。"""
+    hub, w, binding, *_ = _plain(monkeypatch, "rebase")
+    _long_rebase(hub)
+    _pre_config(hub, "c2")
+    found = _found(hub, w, binding)
+    assert found.outputs == {"config_drift": "drift"}
+    assert hub.calls.count("commit_history") == 2
+
+
+def test_4990_a_continuation_that_cannot_be_read_keeps_the_target_and_the_time(monkeypatch) -> None:
+    """続きのページを読めなくても、最初のページで読んだマージ先と時刻は残し、適用前のコミットだけを None にする。"""
+    hub, *_ = _plain(monkeypatch, "rebase")
+    _long_rebase(hub)
+    history = hub._commit_history
+
+    def first_page_only(variables: dict) -> dict:
+        if variables.get("after"):
+            raise GitHubError("続きを読めない（偽の失敗）")
+        return history(variables)
+
+    monkeypatch.setattr(hub, "_commit_history", first_page_only)
+    assert _basis(hub, "rebase") == github_queue.MergedBasis(None, "main", hub.merged_at[7])
+
+
+def test_4990_a_history_that_does_not_fit_the_method_keeps_the_target_and_the_time(monkeypatch) -> None:
+    """履歴が方式と合わない（rebase なのに線形でない・merge なのに親が 1 つ）ときは、適用前のコミットだけを None にする。"""
+    hub, *_ = _plain(monkeypatch)
+    expected = github_queue.MergedBasis(None, "main", hub.merged_at[7])
+    assert _basis(hub, "merge") == expected
+    hub.commit_count = 2
+    hub.parents_of = {merge_hub.MERGE_SHA: ["e" * 40], "e" * 40: ["f" * 40, PRE]}
+    assert _basis(hub, "rebase") == expected
+
+
+def test_4990_an_unreadable_history_gives_no_basis(monkeypatch) -> None:
+    """照会そのものを読めない・マージのコミットが無いときは、どの値も None。"""
+    hub, *_ = _plain(monkeypatch)
+    nothing = github_queue.MergedBasis(None, None, None)
+    hub.parents_of = {}
+    assert _basis(hub) == nothing
+    assert github_queue.merged_basis(hub, 7, "", "squash") == nothing
+
+
+def test_4990_the_config_just_before_the_merge_is_compared_with_the_approved_version(monkeypatch) -> None:
+    """適用前のコミットの設定の oid が承認した値なら `ok`、違えば `drift`、決められなければ `unknown`。"""
+    hub, *_ = _plain(monkeypatch)
+    assert ci_queue_merged.config_drift_at(hub, "main", PRE, "c1") == "ok"
+    assert ci_queue_merged.config_drift_at(hub, "main", PRE, "c2") == "drift"
+    assert ci_queue_merged.config_drift_at(hub, "main", PRE, None) == "unknown"
+    assert ci_queue_merged.config_drift_at(hub, "main", None, "c1") == "unknown"
+
+    def unreadable(*_a: object, **_k: object) -> object:
+        raise GitHubError("設定を読めない（偽の失敗）")
+
+    hub.branch_file_with = unreadable  # type: ignore[method-assign]
+    assert ci_queue_merged.config_drift_at(hub, "main", PRE, "c1") == "unknown"
+
+
+def test_4990_the_base_is_stale_when_the_head_does_not_contain_the_commit_before_the_merge(monkeypatch) -> None:
+    """適用前のコミットを head が含むかを比較の GET 1 回で照らす（含めば `ok`、含まなければ `true`、読めなければ `unknown`）。"""
+    hub, *_ = _plain(monkeypatch)
+    asked: list[tuple[str, str]] = []
+
+    def compare(base: str, head: str) -> tuple[bool, str]:
+        asked.append((base, head))
+        return hub.contains, hub.tip
+
+    monkeypatch.setattr(hub, "compare_tip", compare)
+    assert ci_queue_merged.stale_base_of(hub, PRE, merge_hub.HEAD) == "ok"
+    hub.contains = False
+    assert ci_queue_merged.stale_base_of(hub, PRE, merge_hub.HEAD) == "true"
+    assert asked == [(PRE, merge_hub.HEAD)] * 2
+    hub.tip = ""  # 比べたコミットを応答から読めない
+    assert ci_queue_merged.stale_base_of(hub, PRE, merge_hub.HEAD) == "unknown"
+    assert ci_queue_merged.stale_base_of(hub, None, merge_hub.HEAD) == "unknown"
+
+    def unreadable(_base: str, _head: str) -> object:
+        raise GitHubError("比較を読めない（偽の失敗）")
+
+    monkeypatch.setattr(hub, "compare_tip", unreadable)
+    assert ci_queue_merged.stale_base_of(hub, PRE, merge_hub.HEAD) == "unknown"
+
+
+@pytest.mark.parametrize("method", ["merge", "squash", "rebase"])
+def test_4990_a_merge_as_approved_carries_no_difference(monkeypatch, method) -> None:
+    """違いが無ければ、どのキーも載せない。適用前のコミットを求める履歴は 1 回だけ読む。"""
+    hub, w, binding, *_ = _plain(monkeypatch, method)
+    found = _found(hub, w, binding)
+    assert found == ci_queue_merged.PlainFound({}, [], ())
+    assert hub.calls.count("commit_history") == 1 and hub.calls.count("compare_tip") == 1
+
+
+def _retargeted(hub: merge_hub.MergeHub, section: dict, bound: list[str]) -> None:
+    hub.pulls_of[7] = hub.pulls_of[7]._replace(base_ref="develop")
+
+
+def _config_changed(hub: merge_hub.MergeHub, section: dict, bound: list[str]) -> None:
+    _pre_config(hub, "c2")
+
+
+def _rejected_before_the_merge(hub: merge_hub.MergeHub, section: dict, bound: list[str]) -> int:
+    """マージの時刻の前に却下を書く（却下はマージ済みの PR へ書けないので、書く間だけ未マージに戻す）。"""
+    merged = hub.pulls_of[7]
+    hub.pulls_of[7] = merged._replace(merged=False, state="open")
+    hub.now -= 10
+    rejected = _revoke(hub, section, bound)
+    hub.now += 10
+    hub.pulls_of[7] = merged
+    return rejected
+
+
+def _production_moved(hub: merge_hub.MergeHub, section: dict, bound: list[str]) -> None:
+    hub.contains = False
+
+
+@pytest.mark.parametrize(
+    ("happens", "expected"),
+    [
+        (_retargeted, {"base_drift": "drift"}),
+        (_config_changed, {"config_drift": "drift"}),
+        (_rejected_before_the_merge, {"approval_revoked": True}),
+        (_production_moved, {"stale_base": True}),
+    ],
+    ids=["base", "config", "revoked", "stale"],
+)
+def test_4990_each_difference_after_the_merge_is_reported_alone(monkeypatch, happens, expected) -> None:
+    """マージ先・直前の設定・承認・最新化の違いは、該当するキーだけを載せ、注意の文を 1 つ添える。"""
+    hub, w, binding, bound, section = _plain(monkeypatch)
+    happens(hub, section, bound)
+    found = _found(hub, w, binding)
+    assert found.outputs == expected and len(found.notes) == 1
+
+
+def test_4990_the_rejection_used_for_the_revocation_is_named(monkeypatch) -> None:
+    """取り消しと判定したときだけ、判定に使った却下のコメントの ID を返す。マージより後の却下は取り消しにしない。"""
+    hub, w, binding, bound, section = _plain(monkeypatch)
+    assert ci_queue_merged.rejection_ids(w, hub.merged_at[7], hub.comments(7), 0) == ()
+    rejected = _rejected_before_the_merge(hub, section, bound)
+    assert _found(hub, w, binding).revoked_by == (rejected,)
+    earlier = merge_hub.iso(hub.now - 50)
+    assert ci_queue_merged.rejection_ids(w, earlier, hub.comments(7), 0) == ()
+    assert ci_queue_merged.rejection_ids(w, None, hub.comments(7), 0) == ()  # 時刻を読めなければ取り消しと言わない
+
+
+def test_4990_a_direct_merge_does_not_check_the_up_to_date(monkeypatch) -> None:
+    """`strict` でなければ、比較を読まず `stale_base` を載せない。"""
+    hub, w, binding, *_ = _plain(monkeypatch)
+    hub.contains = False
+    assert _found(hub, w, binding, strict=False).outputs == {}
+    assert "compare_tip" not in hub.calls
+
+
+def test_4990_what_cannot_be_read_after_the_merge_is_unknown(monkeypatch) -> None:
+    """どれも読めなければ 4 つとも `unknown`。コメントの一覧が無ければ読み直さず、承認を `unknown` にする。"""
+    hub, w, binding, *_ = _plain(monkeypatch)
+    nothing = github_queue.MergedBasis(None, None, None)
+    found = ci_queue_merged.plain_warnings(w, nothing, binding, True, None, 0)
+    assert found.outputs == dict.fromkeys(["base_drift", "config_drift", "approval_revoked", "stale_base"], "unknown")
+    assert len(found.notes) == 4 and found.revoked_by == () and "comments" not in hub.calls
+
+
+def test_4990_a_difference_keeps_the_result_ok(monkeypatch) -> None:
+    """違いがあっても `ok` のまま、値を `outputs` に、注意の文と添え書きを `summary` の末尾に置く。"""
+    found = ci_queue_merged.PlainFound({"config_drift": "drift"}, ["マージ直前の設定が承認時と違う"], ())
+    got = ci_queue_merged.plain_result(7, merge_hub.MERGE_SHA, found, "merged", "添え書き")
+    assert got["status"] == "ok" and got["metrics"] == {"merge": "merged"}
+    assert got["items"] == [{"kind": "pr", "number": 7, "merge_sha": merge_hub.MERGE_SHA}]
+    assert got["outputs"] == {"config_drift": "drift"}
+    assert got["summary"].endswith("（マージ直前の設定が承認時と違う）。添え書き")
+
+
+def test_4990_a_result_without_a_difference_has_no_outputs() -> None:
+    """違いが無ければ `outputs` を置かない。打ち直しは `already` と返す。"""
+    nothing = ci_queue_merged.PlainFound({}, [], ())
+    got = ci_queue_merged.plain_result(7, merge_hub.MERGE_SHA, nothing, "already")
+    assert got["status"] == "ok" and got["metrics"] == {"merge": "already"} and "outputs" not in got
+    assert got["summary"] == "#7 は既にマージ済み"
