@@ -210,7 +210,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `hold_fixes` | 候補を直したまま欠けで止まると、HEAD のコミットが直しと `NDF-Reading-Check` の行を持ち、偽の GitHub の PR の head がそれを指し、行があり、bundle が無く、CI を待たない | 候補が空なら HEAD も行も変わらない。承認資料だけの変更で Git に何も渡さない | push が拒まれると行と bundle が残る |
+| `hold_fixes` | 候補を直したまま欠けで止まると、HEAD のコミットが直しと `NDF-Reading-Check` の行を持ち、偽の GitHub の PR の head がそれを指し、行があり、bundle が残り、CI を待たない | 候補が空なら HEAD も行も変わらない。承認資料だけの変更で Git に何も渡さない | push が拒まれると行と bundle が残る |
 | `public_check` | 秘密の形の値で保留になり、PR が変わらず、その中身の blob がオブジェクトストアに無い（`git cat-file -e` が失敗する）。通ったときの blob の中身が検査したバイト列と同じ | PR の head にすでにある URL を使うだけなら保留にならない | 照会できないと送らない |
 | `public_check`（変換） | `core.autocrlf=true` で CRLF の文書が、LF に変換した blob で検査され、同じ blob がコミットされる | clean フィルタを設定した候補で、フィルタの出力を検査する | 保留のとき、一時のオブジェクトストアが消え、共有のストアに blob が無い |
 | `new_identifiers` | PR にも要求仕様書にも無いホスト名を返す | 同じ識別子が `known` にあれば返さない | — |
@@ -232,7 +232,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `pending_review` | `records/reading.py` | 変更 | `pending_review(rows: Iterable[Mapping[str, Any]], repo: str, branch: str, pr: int, gate: str) -> Optional[Mapping[str, Any]]` | リポジトリ・ブランチ・PR の番号・ゲートが同じ、解消していない再レビュー待ちの行を返す |
 | `open_review_again` | `gate.py` | 変更 | 変えない | 決定 3 の手順 1〜6 を順に行う。`--gate design` のときだけ手順 2・3・3a・3b・4・5 を通る |
 | `_resume_fix` | `gate.py` | 新設 | `_resume_fix(run: Run) -> Optional[Mapping[str, Any]]` | 手順 2 の例外の 2 つ（コミットの前・インデックスの前に止まった回）と手順 3 の行の補完を行い、使う行を返す。行があっても、行のコミットが手元に無ければ bundle から取り込んでから返す |
-| `_send_row` | `gate.py` | 新設 | `_send_row(run: Run, row: Mapping[str, Any]) -> Mapping[str, Any]` | 手順 3b と 4。最初に PR の head のブランチのリモートの先頭を取り直し、記録の `head` がその祖先か同じかを確かめる。外れていれば、何も送らずに記録へ `withdrawn` を書き、行を取り消して `precondition` で止める。宛先ごとにリモートの先頭を取り直し、宛先の表のとおりに送る。マージで行のコミットが変われば、書き換えた行を返す |
+| `_send_row` | `gate.py` | 新設 | `_send_row(run: Run, row: Mapping[str, Any]) -> Mapping[str, Any]` | 手順 3b と 4。最初に宛先ごとのリモートの先頭を 1 回だけ取得し、記録の `head` が PR の head のブランチの取得した先頭の祖先か同じかを確かめる。以後の判定・マージ・push の期待値（`--force-with-lease=<git ref>:<取得した SHA>`）は、すべて取得した SHA を使い、先頭を取り直さない。スプリントブランチだけへ送るときは、push の直前に PR のブランチの先頭を照会し、取得した SHA と違えば送らずに止める。外れていれば、何も送らずに記録へ `withdrawn` を書き、行を取り消して `precondition` で止める。宛先ごとにリモートの先頭を取り直し、宛先の表のとおりに送る。マージで行のコミットが変われば、書き換えた行を返す |
 | `_align_local` | `gate.py` | 新設 | `_align_local(run: Run) -> None` | 手順 5。手元の HEAD が PR の今の head の祖先なら、`git merge --ff-only --no-overwrite-ignore` で fast-forward する。無視対象のファイルとぶつかれば、ファイルを残して `precondition` で止める |
 | `own_fix` | `held_fix.py` | 新設 | `own_fix(g: git.Git, commit: str, rec: CheckRecord) -> bool` | 設計書の決定 3 の 4 点がすべて当たるかを返す。4 点は、(1) コミットメッセージの `NDF-Reading-Check: <確認の id>` の行の id が `rec` の確認の id と同じ、(2) `rec` のゲートが `design`、(3) コミットの親が `rec` の PR の head、(4) コミットが変えたパスがすべて `rec` の直してよいファイルの一覧の中にある、である |
 | `fix_index` | `held_fix.py` | 新設 | `fix_index(g: git.Git, scratch: Path, paths: Sequence[str], old_index: Sequence[str]) -> bool` | `index_locked` の下で、候補のパスのインデックスを 1 つずつ HEAD と `old_index`（記録の `index`）に照合する。`old_index` と同じパスがあれば、そのパスのインデックスだけを HEAD にそろえて真を返す。すべてのパスのインデックスがすでに HEAD と同じなら、何も変えずに偽を返す。どちらとも違うパスがあれば、利用者がステージした版として何も変えずに `IndexMoved` を上げる（照合と更新の手順は `advance` と同じ） |
@@ -250,7 +250,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `_send_row` | 行の元の PR の head が、PR の今の先頭の祖先でない | 利用者が PR の履歴を差し替えた | `git merge-base --is-ancestor <記録の head> <取り直した先頭>` | 何も送らず、記録に `withdrawn` を書いて行を取り消す。bundle と記録は消さない | `precondition`（PR の履歴が差し替えられたので直しを送らなかったこと、次の `retry` は今の head を読み直すこと） | `retry` で行の無い確認として続ける。bundle は後片付けで扱う |
 | `_align_local` | fast-forward が無視対象のファイルを上書きする | 作業場所の無視対象のファイルと同じパスを PR の head が追跡している | `git merge --ff-only --no-overwrite-ignore` の終了コード | ファイルを残し、作業場所を動かさずに止める | `precondition`（ぶつかったパス） | 利用者がファイルを移してから `retry` |
 | `_send_row` | マージが衝突する | PR のブランチの側が進んだ | `merge_detached` が None | 一時の作業場所を消し、行と bundle を残して `precondition`（決定 3 の停止の手順の文を載せる） | `precondition` | 利用者が解いて送ってから `retry` |
-| `_send_row` | 送れない | 取り直した後にまた進んだ | git の終了コード | 行と bundle を残して `precondition` | `precondition` | `retry` で取り直す |
+| `_send_row` | 送れない | 取得した後に宛先が進んだか差し替えられた（期待値の不一致）・スプリントブランチだけへ送る前の照会で PR の先頭が変わっていた | git の終了コード・直前の照会 | 行と bundle を残して `precondition` | `precondition` | `retry` で取り直す |
 | `fetch_bundle` | 一時的に確かめられない（`unavailable`） | マージ先の取得の失敗（通信・認証）・git の起動の失敗 | `git fetch` の終了コード | 行も bundle も消さず、補完もしない | `_resume_fix` が `transient` で止める。停止の理由に、打ち直せば続けられること | 原因が除かれた後に `retry` |
 | `fetch_bundle` | 前提のコミットが手元にそろわない（`unavailable`） | 浅い clone・前提のコミットの取得の失敗 | ヘッダの前提と `git cat-file -e` | 行も bundle も消さない | `_resume_fix` が `transient` で止める | 履歴を取得できるようになってから `retry` |
 | `fetch_bundle` | 失われた（`lost`） | bundle のファイルが無い・ヘッダを読めない・前提がすべて手元にそろった後も `git bundle verify` が通らない（bundle が壊れた） | ファイルの有無・ヘッダの形・`git bundle verify` の終了コード | 取り込まない | 下の分岐の表の扱い | — |
@@ -329,7 +329,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `_resume_fix` | 行を書いた後に push が拒まれ、作業場所を作り直した clone で、bundle から行のコミットを取り込んで行を返す | 行のコミットが手元にあれば bundle を読まない | 行のコミットが bundle にも無ければ行を取り消す |
 | `_send_row` のマージの保存 | マージの後、bundle の先頭と行のコミットがマージのコミットになる | 1 と 2 の間で止めて作業場所を作り直すと、元の行のコミットを bundle から取り込んで送り直せる | 一時の名前の bundle が書けなければ、元の bundle と行が残る |
 | `merge_detached` | 衝突しなければマージのコミットを返し、利用者の作業場所のブランチが動かない | 前の一時の作業場所が残っていても作り直せる | 衝突なら None で、一時の作業場所が無い |
-| `_send_row` | 設計書のテスト設計の「決定 3（宛先）」の 5 つの場合 | 片方の宛先だけが進んだときに、進んでいない宛先だけへ送る | 送る引数が HEAD でなく行のコミット |
+| `_send_row` | 設計書のテスト設計の「決定 3（宛先）」の 5 つの場合 | 片方の宛先だけが進んだときに、進んでいない宛先だけへ送る | 送る引数が HEAD でなく行のコミット。push の期待値が手順 3b で取得した SHA で、取得の後に PR のブランチを差し替えると送られない |
 | `open_review_again` | 決定 3 の手順の順で進み、CI を待って `outputs.review_again` を返す | `--gate release` で設計の行を選ばない | 範囲の外の変更で、作業場所を動かさずに止まる |
 
 ## 再レビューの解消と消す時点
@@ -397,7 +397,7 @@ bundle の PR の番号を `spare` に足すのは、今の `after_merge` が、
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `reading_flags` | 行のコミットにマージを重ねた head を設計のレビューが読んだとき、`--reviewed` がその head | 戻した記録が無ければ今と同じく空 | レビューの結果が古い形なら `--reviewed` を渡さず、PR の head が行のコミットと同じでも `review_resolved` が書かれない |
-| `open_review_again` の解消 | `review_resolved` の後に確認の記録が消える。巻き戻しで `--state-dir` が変わっても、行が持つ保存先の記録が消える | `open_review_again` が `outputs.review_again`（直したバージョンのレビューへ戻す結果）を返した時点では、まだ消えない | `--reviewed` が行のコミットを含まなければ解消しない |
+| `open_review_again` の解消 | `review_resolved` の後、bundle も詳細のファイルも無ければ確認の記録が消える。巻き戻しで `--state-dir` が変わっても、行が持つ保存先の記録を見つける | bundle か詳細のファイルが残っていれば、`review_resolved` の後も確認の記録が残る（push の後の bundle は PR のマージまで残る）。`open_review_again` が `outputs.review_again`（直したバージョンのレビューへ戻す結果）を返した時点では、まだ消えない | `--reviewed` が行のコミットを含まなければ解消しない |
 | `drop` の時点 | すべての宛先が行のコミットを含んでも bundle は消えない（止まる時点の push と `retry` の両方）。`review_resolved` の後も bundle があれば確認の記録は残る | 決定 1 の手順 4 と 5 の間で止まった回は記録を消さずに補完へ進む。範囲の外の変更が無く、コミットの前に止まった後に利用者が直しを捨てた回は、次の確認の `_resume_fix` が「どれにも当たらない」に当たった時点で記録が消える | PR の番号の違う 3 種のファイルを消さない |
 | `_drop_delivered` | マージ済みで、取得した今のマージ先が含む bundle と記録を消す。`git fetch` は 1 回。明示した PR にも承認資料のコピーにも無い PR の bundle も、`spare` で照会されて消える | 開いている PR の head のブランチが bundle のコミットを含んでいても消さない | 届いていない bundle を消さず、結果に PR の番号と確認の id を載せる。手元のリモート追跡の git ref だけが bundle のコミットを含み、取得したマージ先が含まないときは消さない |
 | `_drop_stale_records` | 作業場所を消した後、bundle の無い確認の記録と詳細のファイルが消える（公開前の検査で保留した回を含む） | 作業場所が残っている記録は消さない | bundle のある記録は消さない |
