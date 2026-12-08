@@ -795,12 +795,12 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `exists`・`load`・`update` | `core/publish_ledger.py` | 新設 | `(cwd) -> bool`・`(cwd) -> Ledger`・`(cwd, change: Callable[[Ledger], Ledger]) -> Ledger` | 台帳の有無・読み取り・ロックの中の書き換え |
 | `ensure` | 同上 | 新設 | `(cwd) -> None` | 台帳が無ければ空の台帳を作る。あれば何もしない |
 | `record_presented`・`record_answer`・`record_sent` | 同上 | 新設 | `(cwd, ...) -> None` | 提示・回答・送った SHA の対応を足す |
-| `enforced` | `core/publish.py` | 新設 | `(cwd: Path) -> bool` | 台帳があるか `redmine` なら真 |
+| `enforced` | `core/publish.py` | 新設 | `(cwd: Path, kind: str) -> bool` | 台帳があるか、`kind` が `redmine` なら真 |
 | `prepare` | 同上 | 新設 | `(request: Request) -> Plan` | 送り先・SHA・先端・範囲を 1 回だけ求める |
 | `send` | 同上 | 新設 | `(request: Request) -> Union[Sent, Waiting]` | 照合し、通れば固定した値で送る |
 | `send_or_ask` | `progress/publish_gate.py` | 新設 | `(request: Request, st: Optional[Store] = None, machine_id: Optional[str] = None) -> Sent` | `Waiting` なら質問を作り `PublishWaiting(result)` を上げる |
 
-- `enforced`: 台帳があるのに読めないときも真（照合の側で止まる）
+- `enforced`: 台帳があるのに読めないときも真（照合の側で止まる）。管理先は自分で読まず、呼ぶ側が `tracker.load(main).kind` を `kind` に渡す。`core/publish.py` は `core/tracker.py` を import しないので、公開の照合の単位は管理先の部品の単位と並べて作れる。呼ぶ側（`guards/publish.check`・`cmd_publish`・`send_or_ask` を呼ぶ各経路）は、照合して送る経路の単位で `tracker.load` の値を渡す
 - `ensure`: Redmine の内容から未公開の文書を作り始める前に、台帳を作っておくための関数である。台帳は照合を始める条件なので、提示や登録の時点まで作らずにおくと、その前に実行を取り消して管理先を切り替えたリポジトリで照合が効かない
   - 呼ぶ所: `redmine` の実行を作る `progress/command.py` の `_prepare_new`（`ndf progress new --refs`）と、Redmine を読む前景の処理（`stage_prepare.prepare`・`refill`・`tickets_cli` の `cmd_show`・`cmd_draft`・`cmd_merge`）。どれも GET を送る前に呼ぶ
   - 作れないとき（権限・ディスク）は、GET を送らず、実行も作らずに `precondition` で止まる
@@ -889,6 +889,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `plain_push` | テンプレートの形 | `--` の有無 | `--force`・refspec が 2 つは `None` |
 | `gh_write_refusal` | コメントの POST は通す | `-f` だけで POST になる形 | mutation・`contents/`・`--head` なし |
 | `prepare`・`send` | 固定した引数と環境 | 新しいブランチ | 別のリポジトリ・読めない台帳・lease の 3 回目 |
+| `enforced` | `kind` が `redmine`・台帳がある | 台帳が無く `kind` が `github` は偽 | 台帳が読めなくても真 |
 | `send_or_ask` | 質問と提示が台帳に残る | バージョンが複数 | 実行が決まらない |
 | `ensure` | 無ければ空の台帳を作る | 既にあれば変えない | 作れなければ例外 |
 

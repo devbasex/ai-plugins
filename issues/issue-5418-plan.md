@@ -135,7 +135,7 @@
 ### Task 9: 公開の照合を作る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/publish_decide.py`・`plugins/ndf/src/ndf/core/publish_ledger.py`・`plugins/ndf/src/ndf/core/publish.py`・`plugins/ndf/src/ndf/adapters/git_remote.py`・`plugins/ndf/tests/core/test_publish_check.py`
-- **変更内容:** 詳細設計書の「公開の照合」の関数を新設する。判断は `publish_decide` に置き、Git を起動せずにテストする
+- **変更内容:** 詳細設計書の「公開の照合」の関数を新設する。判断は `publish_decide` に置き、Git を起動せずにテストする。`enforced` は管理先の種類を引数 `kind` で受け、`core/tracker.py` を使わない。そのため Task 8 と並べて作れる。`tracker.load` の値を渡すのは Task 21 である
 - **満たす受け入れ条件:** 5418:3
 - **進め方:** 失敗するテスト（設計書のテスト設計の「要求仕様書に載せるもの」「公開の照合の範囲と送り先」の入力どおり）→ 最小の実装 → 整理。見込みが単位の上限に近いので、800 行を超えそうなら判断（`publish_decide`）と送信（`publish.py`）の間でタスクを分け直すかを、実装を始める前に conductor へ返す
 
@@ -219,7 +219,7 @@
 ### Task 21: 照合して送る経路と GitHub への書き込みの hook
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/publish_gate.py`・`plugins/ndf/src/ndf/domains/hooks/guards/publish.py`・`plugins/ndf/contracts/hooks/guards.json`・`plugins/ndf/src/ndf/core/plan/steps.py`・`plugins/ndf/src/ndf/domains/crossreview/push.py`・`fixer.py`・`cli.py`・`plugins/ndf/src/ndf/progress/units_sync.py`・`plugins/ndf/src/ndf/progress/units_invoke.py`・`plugins/ndf/src/ndf/domains/release/assemble.py`・`cli.py`・`plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py`・`final_gate.py`・`cli.py`・`plugins/ndf/src/ndf/domains/docrebuild/gate.py`・`plugins/ndf/src/ndf/domains/backlog/tickets_cli.py`・`plugins/ndf/tests/domains/hooks/test_publish_guard.py`・`plugins/ndf/tests/core/test_publish_check.py`
-- **変更内容:** 詳細設計書の「照合して送る経路」のとおり、push を `send_or_ask` に替え、hook のガードを足し、`ndf issues publish` を足す
+- **変更内容:** 詳細設計書の「照合して送る経路」のとおり、push を `send_or_ask` に替え、hook のガードを足し、`ndf issues publish` を足す。ガード・`cmd_publish`・各経路は、`tracker.load(main).kind` を `publish.enforced` に渡す
 - **満たす受け入れ条件:** 無し（設計書の「GitHub に置く前の承認」。人へ残す判断の C3 を守る仕組みで、受け入れ条件の番号を持たない）
 - **進め方:** 失敗するテスト（設計書のテスト設計の「公開の承認の流用と GitHub の書き込み」の hook と公開待ちの `gate` の分）→ 最小の実装 → 整理
 
