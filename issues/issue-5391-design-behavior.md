@@ -379,7 +379,7 @@ stateDiagram-v2
 
 確かめるかどうかは、設定 `parallel.registry.enabled` の今の値だけでは決めない。登録の控えで、一度でも登録が受け付けられ、`plan_detached` がまだ無い計画では、設定を無効にした後も確かめる。実行中に登録を外すと、`detached` のフラグとロックの解放が受け付けられるまでは移行の途中で、その間に別の PC が期限切れのロックを取りうるためである。一度も受け付けられていない計画と、`plan_detached` がある計画では確かめず、読み出しの回数は今と同じである。
 
-ロックは、どの経路でも、GitHub クライアントが書き込みの順番を取った後、要求を送る直前に読む。今の GitHub クライアントは、書き込みを送る前に、書き込みの順番（throttler）を待つ。順番を待つ間にもロックは移りうるので、順番を待つより前の照会で確かめても、順番が来た旧い PC は要求を送れるためである。今のコードには、順番を取った後・送る直前に呼び手の処理を挟むフック（`GitHub.sending_once` の `before_send`。`github_limits.once_client`）がある。この設計では、マージの要求・キューへの追加・CD の起動の要求をすべてこのフックを通して送り、フックの中で計画の保存先のリポジトリへ GraphQL の読み出しを 1 回打ってロックを確かめる。送り直す経路では、送るたびに順番を取り直してフックを通るので、送るたびに確かめる。今フックを通らずに送る経路（下の表の管理者の迂回と本番ブランチの fast-forward）は、フックを通す形に変える。
+ロックは、どの経路でも、GitHub クライアントが書き込みの順番を取った後、要求を送る直前に読む。今の GitHub クライアントは、書き込みを送る前に、書き込みの順番（throttler）を待つ。順番を待つ間にもロックは移りうるので、順番を待つより前の照会で確かめても、順番が来た旧い PC は要求を送れるためである。今のコードには、順番を取った後・送る直前に呼び手の処理を挟むフック（`GitHub.sending_once` の `before_send`。`github_limits.once_client`）がある。この設計では、マージの要求・キューへの追加・CD の起動の要求をすべてこのフックを通して送り、フックの中で計画の保存先のリポジトリへ GraphQL の読み出し（照会の形は下の表の後）を 1 回打ってロックを確かめる。送り直す経路では、送るたびに順番を取り直してフックを通るので、送るたびに確かめる。今フックを通らずに送る経路（下の表の管理者の迂回と本番ブランチの fast-forward）は、フックを通す形に変える。
 
 `ndf ci merge` の既存の GraphQL の照会には、ロックの項目を足さない。対象は次の 3 つである。
 
@@ -394,6 +394,16 @@ stateDiagram-v2
 | `ndf ci merge` と `ndf release merge`（本番へのマージ） | `github_queue.send_guarded`（順番を取った後に REST で PR を読み直してから送る）、管理者の迂回 `merge_as_admin`、本番ブランチの fast-forward `merge_method.fast_forward`、キューへの追加 | フックの中。`send_guarded` では、順番を取った後の PR の読み直しの直後に読む | 送る 1 回ごとに 1 回。`send_guarded` が送り直せば、その分だけ増える |
 | CD の起動（`release.cd.merge_on: dispatch`）を、レーンの会話が `ndf release-steps dispatch-merge` で送る経路 | `dispatch.send_once` が起動の意図の記録を書き、コメントの一覧を REST で読み直した後、`github_actions.dispatch_workflow` で送る | `dispatch_workflow` の要求のフックの中 | 1 回 |
 | CD の起動（`release.cd.merge_on: dispatch`）を、まとめたリリースの承認の後に耐久ワークフローが送る経路 | `release_settle._dispatch_merge` が起動の記録（事象 `release_dispatched`）を書いた後、`release_ports.dispatch` が GitHub Actions へ直接 POST する。今もフックを通しているが、フックは何もしない（`sending_once(lambda: None)`） | 同じフックの中。耐久ワークフローは計画を動かしている本人なので、計画の保存先と自分の保持者の識別値は、計画の設定と登録の控えから渡す | 1 回 |
+
+上の表の「ロックを読む位置」で打つ照会は、どの経路でも同じ形で、ロックの git ref のファイルを `object(expression:)` で読む。
+
+```graphql
+repository(owner: "<所有者>", name: "<リポジトリ>") {
+  object(expression: "refs/ndf/locks/<計画名>:lock.json") { ... on Blob { text } }
+}
+```
+
+ブランチの照会と同じ `repository.ref(qualifiedName: "refs/ndf/locks/<計画名>")` は使わない。GraphQL の `ref` はブランチとタグしか引けず、ブランチでもタグでもない専用の git ref には null を返すためである。2026-12-08 に非公開の検証用リポジトリで、`ref(qualifiedName:)` が null を返し、`object(expression:)` では `lock.json` の本文を読めることを確かめた（設計書の「配布前の確認」）。`ref(qualifiedName:)` で作ると、下の「直前の確認の結果の扱い」の「応答にロックの項目が欠けている」に毎回当たり、登録した計画のマージと CD の起動がすべて止まる。応答の `object` が null・Blob でない・`text` が空のときも、ロックの項目が欠けているものとして扱う（詳細設計の `check`）。
 
 CD の workflow は GitHub Actions で動き、レーンの PC を見分けられないので、どちらの CD の経路でも起動の要求の前で止める。レーンの会話の経路は、マージと同じく、レーンの環境から計画名と計画の保存先を受け取る。
 
