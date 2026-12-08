@@ -147,6 +147,9 @@ class MergeHub:
     files_read_fails: bool = False
     # PR がキューから外れた出来事（時刻, 理由）。外すと `manual`、キューがマージすると `merged`（`github_queue.queue_removals` の応答）
     removals_of: dict[int, list[tuple[str, str]]] = field(default_factory=dict)
+    # blob の oid → 本文（`github_rules.blob_text_by_oid`。無い oid は `files` の同じ oid の本文）と、読み取りを失敗させるか
+    blobs: dict[str, Optional[str]] = field(default_factory=dict)
+    blob_read_fails: bool = False
 
     def _commit_history(self, variables: dict[str, Any]) -> dict[str, Any]:
         """`github_queue.HISTORY_QUERY` の応答: PR のコミット数・マージ先・マージの時刻と、`sha` から第 1 親をたどる履歴
@@ -179,6 +182,8 @@ class MergeHub:
     def repository(self, query: str, variables: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         if query == github_queue.HISTORY_QUERY:
             return self._commit_history(variables or {})
+        if query == github_rules.BLOB_TEXT_QUERY:
+            return self._blob(str((variables or {})["oid"]))
         if query == github_queue.REMOVALS_QUERY:
             self.calls.append("queue_removals")
             nodes = [{"removedAt": at, "reason": why} for at, why in self.removals_of.get(int((variables or {})["number"]), [])]
@@ -187,6 +192,13 @@ class MergeHub:
         if self.timeline is None:
             raise GitHubError("タイムラインを読めない（偽の失敗）")
         return self.timeline
+
+    def _blob(self, oid: str) -> dict[str, Any]:
+        self.calls.append("approved_blob")
+        if self.blob_read_fails:
+            raise GitHubError("blob を読めない（偽の失敗）")
+        text = self.blobs.get(oid) or next((t for t, held in self.files.values() if held == oid), None)
+        return {"object": None if text is None else {"oid": oid, "text": text, "isTruncated": False}}
 
     def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         """キューの項目の読み取り（`github_queue.queue_items`）の応答。先行項目の後ろに、キューにいる自分（PR 7）が並ぶ。"""

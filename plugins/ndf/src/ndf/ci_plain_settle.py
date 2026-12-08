@@ -1,4 +1,4 @@
-"""承認に結び付いた通常のマージ（#4990）の、PR の記録の読み書きと、返す値の確定（`ci_plan.plain_merge` が呼ぶ）。
+"""承認に結び付いた通常のマージ（#4990）の、PR の記録の読み書きと、返す値の確定（`ci_plan.plain_merge` と `ci_plan.reconcile_merged` が呼ぶ）。
 
 返す値の SSOT は、PR に保存された突き合わせの記録（`ndf:merge-check`）である。同じ承認とマージのコミットの記録が複数あれば最初の
 記録の値を返し、保存された記録を確かめられなければ、監査のキーを `pending` にしてこの実行の判定を `provisional` に載せる。記録の書式と
@@ -8,6 +8,9 @@
 - `after_send`: この実行の要求がマージした後。突き合わせて記録を書き、返す値を決める
 - `found_merged`: この実行の要求がマージしたと決められないマージ済み（`MergeOutcome.already`）。書くのは、要求の結果が分からず
   （`ALREADY_SETTLED`）経路の証拠の送信の記録だけがあるときの、主体を確定しない記録 1 件だけ
+- `plain_reconcile`: マージ済みの PR へ同じコマンドをもう一度実行したとき。突き合わせの記録があればその値、送信の記録だけなら
+  判定し直して主体を確定しない記録に保存した値
+- `plain_unreconciled`: 通常のマージの経路で、突き合わせを確定できないときの `pending`
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from ndf.adapters.github import Authored, MergeOutcome, Pull, Viewer
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.publish import Publisher, SteadySecret
 from ndf.contracts import result
-from ndf.core import merge_approval
+from ndf.core import branch_strategy, merge_approval, merge_method
 from ndf.domains.release.dispatch_decide import epoch_of
 
 
@@ -89,7 +92,7 @@ class _Judged(NamedTuple):
     merged_at: Optional[str]
 
 
-def _records_in(
+def records_in(
     hub: Any, comments: Sequence[Authored], viewer: Viewer, send_for: Optional[records_of_merge.PlainBinding] = None
 ) -> records_of_merge.PlainRecords:
     """コメントの一覧の記録。記録の候補があるときだけ、編集の情報を GraphQL で読む（読めなければ `GitHubError`）。"""
@@ -112,7 +115,7 @@ def send_record(
 
     def record() -> Optional[MergeOutcome]:
         try:
-            reused = records_of_merge.reusable_send(_records_in(publisher.hub, seen, viewer, send_for=binding), binding)
+            reused = records_of_merge.reusable_send(records_in(publisher.hub, seen, viewer, send_for=binding), binding)
         except GitHubError:  # 編集の有無を確かめられない記録は使い回さず、新しい記録を書いて進める
             reused = None
         if reused is not None:
@@ -136,7 +139,7 @@ def send_record(
 def _with_records(run: Run, comments: list[Authored]) -> _Read:
     """一覧 `comments` と、その記録。編集の情報を読めなければ記録だけ None（一覧は捨てない）。"""
     try:
-        return _Read(comments, _records_in(run.hub, comments, run.viewer))
+        return _Read(comments, records_in(run.hub, comments, run.viewer))
     except GitHubError:  # 記録を選べなければ、呼び手が記録の選択を未確認として扱う
         return _Read(comments, None)
 
@@ -197,15 +200,41 @@ def _unattributed(judged: _Judged) -> _Judged:
 def _unsettled_result(
     run: Run, how: str, provisional: dict[str, Any], cause: Optional[str], records: Optional[records_of_merge.PlainRecords]
 ) -> dict:
-    """監査の結果が未確定の `ok`。監査のキーを `pending` にし、この実行の判定は `provisional` にだけ載せる。"""
-    outputs: dict[str, Any] = dict.fromkeys(records_of_merge.audit_keys(run.strict), Hold.PENDING.value)
+    """この実行 `run` の、監査の結果が未確定の `ok`。"""
+    outputs = _pending_outputs(run.strict, provisional, cause, records)
+    return _pending_result(run.pull.number, run.merge_sha, how, outputs)
+
+
+def _pending_outputs(
+    strict: bool, provisional: dict[str, Any], cause: Optional[str], records: Optional[records_of_merge.PlainRecords]
+) -> dict[str, Any]:
+    """監査の結果が未確定の `outputs`。監査のキーを `pending` にし、判定は `provisional` にだけ載せる。"""
+    outputs: dict[str, Any] = dict.fromkeys(records_of_merge.audit_keys(strict), Hold.PENDING.value)
     outputs["provisional"] = dict(provisional)
     if cause is not None:
         outputs["pending_cause"] = str(cause)
     if records is not None and records.edited_checks:
         outputs["record_edited"] = True
+    return outputs
+
+
+def _pending_result(number: int, merge_sha: str, how: str, outputs: dict[str, Any]) -> dict:
     found = records_of_merge.PlainFound(outputs, [], ())
-    return records_of_merge.plain_result(run.pull.number, run.merge_sha, found, how, _PENDING_NOTE)
+    return records_of_merge.plain_result(number, merge_sha, found, how, _PENDING_NOTE)
+
+
+def plain_unreconciled(
+    number: int,
+    merge_sha: str,
+    strict: Optional[bool],
+    cause: Optional[str] = None,
+    records: Optional[records_of_merge.PlainRecords] = None,
+) -> dict:
+    """通常のマージの経路で、突き合わせを確定できないマージ済みの `ok`。記録は書かない（読めない間の `unknown` を保存すると、読める
+    ようになった後も `unknown` が返る）。`strict` が分からなければ（None）最新化の `stale_base` も未確定にする。"""
+    up_to_date = strict is not False
+    provisional = dict.fromkeys(records_of_merge.audit_keys(up_to_date), records_of_merge.UNKNOWN)
+    return _pending_result(number, merge_sha, ALREADY, _pending_outputs(up_to_date, provisional, cause, records))
 
 
 def _recorded_result(
@@ -361,3 +390,52 @@ def found_merged(run: Run, route: str) -> dict:
     if route != github_merge.ALREADY_SETTLED:
         return _unsettled_result(run, ALREADY, judged.found.outputs, None, read.records)
     return _write_and_confirm(run, read, judged, judged.send.comment_id, ALREADY)
+
+
+def plain_reconcile(
+    w: Any,
+    records: records_of_merge.PlainRecords,
+    b: records_of_merge.PlainBinding,
+    seen: Sequence[Authored],
+    merge_sha: str,
+    approved: Callable[[], Optional[branch_strategy.Strategy]],
+) -> Optional[dict]:
+    """マージ済みの PR へもう一度実行したときの結果。通常のマージの経路と決まらなければ None（呼び手がこれまでの `ok` を返す）。
+
+    `w` は PR と、承認した値の `bound`（PR の今の値でなく引数の値）を持つ。`records` は一覧 `seen` の記録、`b` は引数の承認の値
+    （方式は空。方式は引数でなく記録から取る）、`approved` は承認したバージョンの設定を読む関数（読めなければ None）。
+
+    突き合わせの記録があれば、ほかを読まずにその値を返す。送信の記録だけなら、経路の証拠の記録があるときだけ承認した設定を読み、
+    判定し直した値を主体を確定しない記録に保存して、保存された最初の記録の値を返す。"""
+    number = w.pull.number
+
+    def unverified() -> dict:  # 編集の有無が分からない記録が、返す値を変えうる
+        return plain_unreconciled(number, merge_sha, None, Hold.UNVERIFIED, records)
+
+    chosen = records_of_merge.pick_check(records, b, merge_sha)
+    if records_of_merge.check_unsettled(records, chosen):
+        return unverified()
+    run = Run(w.hub, w.pull, w.bound, w.viewer, b, True, Publisher(w.hub), merge_sha)
+    if chosen is not None:
+        return _recorded_result(run, records, chosen, ALREADY)
+    sends = records_of_merge.same_sends(records, b)
+    if not sends and not records.unconfirmed_sends:
+        return None
+    # 履歴の照会の方式は、最も新しい送信の記録の値。送信の記録を確かめられないときは、時刻だけを使うので空
+    method = max(sends, key=lambda s: s.comment_id).binding.method if sends else ""
+    run = run._replace(binding=b._replace(method=method))
+    basis = github_queue.merged_basis(w.hub, number, merge_sha, method)
+    send, anchor = records_of_merge.pick_send(records, run.binding, basis.merged_at)
+    if send is None:
+        return unverified() if records_of_merge.send_unsettled(records, basis.merged_at) else None
+    strategy = approved()
+    if strategy is None:
+        return plain_unreconciled(number, merge_sha, None, records=records)
+    if strategy.merge_commit != method:  # 承認した方式と違う記録は、経路の証拠に数えない
+        return None
+    run = run._replace(strict=strategy.merge_method == merge_method.STRICT)
+    found = records_of_merge.plain_warnings(run, basis, run.binding, run.strict, seen, anchor)
+    judged = _unattributed(_Judged(found, send, anchor, basis.merged_at))
+    if records_of_merge.anchor_unsettled(run, records, basis.merged_at, seen, anchor, found.revocation):
+        return _unsettled_result(run, ALREADY, judged.found.outputs, Hold.UNVERIFIED, records)
+    return _write_and_confirm(run, _Read(list(seen), records), judged, send.comment_id, ALREADY)

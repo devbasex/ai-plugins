@@ -25,7 +25,7 @@ from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf import ci_plain_settle, ci_queue, ci_queue_expiry, ci_queue_merged
 from ndf.adapters import github as github_mod
-from ndf.adapters import github_guard, github_merge, github_queue
+from ndf.adapters import github_guard, github_merge, github_queue, github_rules
 from ndf.adapters.ci import MOVED, NO_CHECKS, NO_CHECKS_KEY, Classifier, NoChecks, Reading, Watch, no_checks_limit, stop_when_unlisted
 from ndf.adapters.github import GitHub, MergeOutcome, Pull
 from ndf.adapters.github_rules import MethodFacts, method_facts_of
@@ -436,10 +436,11 @@ def _never_finished(_outcome: MergeOutcome) -> dict:
 
 
 def reconcile_merged(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optional[dict]:
-    """マージ済みの PR（中断の後に `ndf ci merge --pr` を打ち直した）を、投入時の追加の記録で突き合わせた結果。
+    """マージ済みの PR（中断の後に `ndf ci merge --pr` を打ち直した）を、投入時の追加の記録か通常のマージの記録で突き合わせた結果。
 
-    `--presentation`・`--approval`・`--approved-config` を受け、同じ書き手の追加の記録のうち経路が `self` のものがあるときだけ返す。無ければ
-    None（呼び手がこれまでの `ok` を返す。キューの検査が照らせる構成で入れた・NDF が入れていない PR は突き合わせない）。突き合わせは、
+    `--presentation`・`--approval`・`--approved-config` を受け、同じ書き手の追加の記録のうち経路が `self` のものがあるときは、キューの経路で
+    返す。無ければ通常のマージの記録を探し（`_plain_reconciled`。#4990）、どちらでもなければ None（呼び手がこれまでの `ok` を返す。キューの
+    検査が照らせる構成で入れた・NDF が入れていない PR は突き合わせない）。キューの経路の突き合わせは、
     現在の設定でなく記録した方式と承認時の設定を使うので、マージの後に `merge.method` が変わってもチェックが導入されても結果は同じになる。
     経路を決めたコメントの一覧とマージのコミット（`pull.merge_sha`）を突き合わせへ渡し、読み直さない。マージの時刻を読めなくても設定は
     照らし、時刻が要る承認の判定だけ `unknown` になり得る。記録を読めなければ、突き合わせできなかったことを載せた `ok` を返す。"""
@@ -456,13 +457,38 @@ def reconcile_merged(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optio
     except github_mod.GitHubError:  # 実行アカウントか記録を読めなければ経路を決められない。突き合わせできなかったことを載せて返す
         return _unreconciled(pull)
     if ci_queue.recorded_method(records, bound.approval) is None:
-        return None
+        return _plain_reconciled(args, w, seen)
     try:
         merged_at = release_config.read_pair_of(hub, pull).pull.merged_at
     except (release_config.PairMoved, github_mod.GitHubError):  # 時刻を読めなくても、設定はマージのコミットから照らす
         merged_at = None
     detail = f"#{pull.number} は既にマージ済み。マージ時の設定と承認を突き合わせた"
     return ci_queue.merged_result(w, merged_at, detail, "already", ci_queue_merged.Known(pull.merge_sha, seen))
+
+
+def _plain_reconciled(args: argparse.Namespace, w: ci_queue.Waiting, seen: Sequence[github_mod.Authored]) -> Optional[dict]:
+    """キューの追加の記録が無いマージ済みの PR を、通常のマージの記録で突き合わせる（`ci_plain_settle.plain_reconcile`。#4990）。
+
+    承認側の値は引数（`--approved-head`・`--approved-base` を含む）から取る。PR の今の値を使うと、承認していないブランチへ入った PR の違いが
+    出ない。記録の編集の情報を読めなければ、経路を決められないので `_unreconciled`。"""
+    if args.approved_head is None or args.approved_base is None:
+        return None
+    try:
+        records = ci_plain_settle.records_in(w.hub, seen, w.viewer)
+    except github_mod.GitHubError:
+        return _unreconciled(w.pull)
+    binding = ci_queue_merged.PlainBinding(
+        args.approval, args.presentation, args.approved_config, "", args.approved_base, args.approved_head
+    )
+
+    def approved() -> Optional[branch_strategy.Strategy]:
+        try:
+            return _strategy_of(github_rules.blob_text_by_oid(w.hub, args.approved_config))
+        except github_mod.GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ呼び手が監査を未確定にする
+            return None
+
+    held = w._replace(bound=w.bound._replace(head=args.approved_head, base=args.approved_base))
+    return ci_plain_settle.plain_reconcile(held, records, binding, seen, w.pull.merge_sha, approved)
 
 
 def _unreconciled(pull: Pull) -> dict:

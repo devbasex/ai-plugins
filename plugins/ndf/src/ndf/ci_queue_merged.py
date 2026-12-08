@@ -587,6 +587,11 @@ def _same_approval(recorded: PlainBinding, b: PlainBinding) -> bool:
     return (recorded if b.method else recorded._replace(method="")) == b
 
 
+def same_sends(records: PlainRecords, b: PlainBinding) -> list[PlainSend]:
+    """承認 `b` の送信の記録（`b.method` が空なら方式を問わない）。"""
+    return [s for s in records.sends if _same_approval(s.binding, b)]
+
+
 def reusable_send(records: PlainRecords, b: PlainBinding) -> Optional[PlainSend]:
     """送る前に、書き足さずに使い回す送信の記録（6 つの値がすべて同じもの。無ければ None）。"""
     return max((s for s in records.sends if s.binding == b), key=lambda s: s.comment_id, default=None)
@@ -696,9 +701,7 @@ def pick_send(records: PlainRecords, b: PlainBinding, merged_at: Optional[str]) 
     merged = epoch_of(merged_at)
     before: list[PlainSend] = []
     unordered: list[PlainSend] = []
-    for sent in records.sends:
-        if not _same_approval(sent.binding, b):
-            continue
+    for sent in same_sends(records, b):
         at = epoch_of(sent.created_at)
         if at is None or merged is None or at == merged:
             unordered.append(sent)
