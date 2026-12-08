@@ -206,6 +206,15 @@ def _moved_back_state(issues: worker_paths.WorkDir, folder: Optional[worker_path
     return "stuck" if stat_entry(issues, posixpath.basename(m.source)) is not None else "move"
 
 
+def _each_issue_dir(issues: worker_paths.WorkDir, moves: Sequence[Move]) -> Iterator[tuple[Optional[worker_paths.WorkDir], list[Move]]]:
+    """`moves` を移し先の Issue のディレクトリごとに、作らずに開いた（無ければ None）ディレクトリと組で返す。
+
+    ディレクトリは 1 つずつ開き、次へ進む前に閉じる（記述子を件数に比例して持たない）。"""
+    for name, group in by_folder(moves).items():
+        with contextlib.ExitStack() as stack:  # 処理し終えたディレクトリから閉じる
+            yield open_issue_dir(issues, stack, name, create=False), group
+
+
 def move_back(root: Path, record: MigrateRecord) -> list[str]:
     """移した組のファイルを旧いパスへ戻し、この移行が作った空のディレクトリを消して、戻せない組の旧いパスを返す。
 
@@ -215,9 +224,9 @@ def move_back(root: Path, record: MigrateRecord) -> list[str]:
         return []
     with issues_dir(root) as issues:
         stuck: list[str] = []
-        for name, group in by_folder([m for m in record.moves if m.source in record.inodes]).items():
-            with contextlib.ExitStack() as stack:  # 戻し終えたディレクトリから閉じる
-                folder = open_issue_dir(issues, stack, name, create=False)
+        moved = [m for m in record.moves if m.source in record.inodes]
+        with contextlib.closing(_each_issue_dir(issues, moved)) as folders:  # 途中で失敗しても、開いたディレクトリを issues/ より先に閉じる
+            for folder, group in folders:
                 stuck += [m.source for m in group if not _move_back_one(issues, folder, m, record.inodes[m.source])]
         for name, made in settle_staging(issues, record).created.items():
             remove_created_dir(issues, name, made)
