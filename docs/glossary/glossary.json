@@ -9196,6 +9196,41 @@
       "meaning": "Issue のディレクトリのうち、名前のすべての番号の Issue が GitHub で閉じているものの中の文書",
       "source": "",
       "pending_source": "issues/issue-5300-design.md"
+    },
+    {
+      "term": "Issue の管理先",
+      "context": "ndf-workflow",
+      "meaning": "Issue かチケットを読み書きする先。.ndf/project.json の issues.primary が決める",
+      "source": "",
+      "pending_source": "issues/issue-5418-design.md"
+    },
+    {
+      "term": "記録ブロック",
+      "context": "ndf-workflow",
+      "meaning": "Redmine のチケットの本文の末尾に NDF が持つ 1 区画。進捗記録と受け入れ条件の確認の表を置く",
+      "source": "",
+      "pending_source": "issues/issue-5418-design.md"
+    },
+    {
+      "term": "送信待ち",
+      "context": "ndf-workflow",
+      "meaning": "外部のチケット管理へまだ送っていない書き込みの記録。承認を確かめる処理だけが送る",
+      "source": "",
+      "pending_source": "issues/issue-5418-design.md"
+    },
+    {
+      "term": "接続の承認",
+      "context": "ndf-workflow",
+      "meaning": "利用者がそのマシンで、Redmine の接続先と書き込みの許可の設定を認めた記録。設定のハッシュで持つ",
+      "source": "",
+      "pending_source": "issues/issue-5418-design.md"
+    },
+    {
+      "term": "チケットのコピー",
+      "context": "ndf-workflow",
+      "meaning": "前景のコマンドが Redmine から読んで手元に置いた題・本文・状態。API キーを持たないプロセスが読む",
+      "source": "",
+      "pending_source": "issues/issue-5418-design.md"
     }
   ]
 }
