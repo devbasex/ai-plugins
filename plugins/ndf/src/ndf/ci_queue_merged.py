@@ -163,15 +163,17 @@ def _rejection_at(w: Any, comments: Sequence[Authored]) -> Optional[release_appr
     return answered if answered is not None and answered.answer == merge_approval.REJECTED else None
 
 
-def _state_at(w: Any, comments: Sequence[Authored], held: bool) -> str:
-    """コメント `comments` だけがあった時点の承認の状態: 有効なら `no`、承認した提示への有効な最新の回答が却下で、投入の時点
-    （`held`）で承認が有効だったなら `yes`、ほか（提示の更新・書き手の違い・記録の欠落・投入の時点で承認が有効だったと言えない）は `unknown`。
+def _state_at(w: Any, comments: Sequence[Authored], held: bool) -> tuple[str, tuple[int, ...]]:
+    """コメント `comments` だけがあった時点の承認の状態と、`yes` のときに判定に使った却下のコメントの ID: 有効なら `no`、承認した
+    提示への有効な最新の回答が却下で、投入の時点（`held`）で承認が有効だったなら `yes`、ほか（提示の更新・書き手の違い・記録の欠落・
+    投入の時点で承認が有効だったと言えない）は `unknown`。
 
     同じ提示への承認と却下が同じ前の回答で並んで書かれると、回答の連なりは却下を採り、承認を連なりから外す。そのため、承認が連なりに
     残るかでなく、投入の時点で有効だったか（`held`）と、この時点の有効な回答が却下かで判定する。"""
     if merge_approval.bound_void(comments, w.viewer, w.hub.trusts, w.bound) is None:
-        return NO
-    return YES if held and _rejection_at(w, comments) is not None else UNKNOWN
+        return NO, ()
+    rejection = _rejection_at(w, comments) if held else None
+    return (YES, (rejection.comment_id,)) if rejection is not None else (UNKNOWN, ())
 
 
 def _split_at_merge(found: Sequence[Authored], merged_at: Optional[str], floor: int) -> tuple[list[Authored], list[Authored]]:
@@ -190,13 +192,21 @@ def _split_at_merge(found: Sequence[Authored], merged_at: Optional[str], floor: 
     return sure, possible
 
 
-def revoked_before(w: Any, merged_at: Optional[str], seen: Optional[Sequence[Authored]] = None, anchor: int = 0) -> str:
-    """マージされた時刻 `merged_at` の時点で承認が取り消されていたかを、その時点までのコメントから `yes`・`no`・`unknown` で返す。
+class Revocation(NamedTuple):
+    """承認の取り消しの判定。`verdict` は `yes`・`no`・`unknown`、`rejected_by` は `yes` のときに判定に使った却下のコメントの ID（ほかは空）。"""
+
+    verdict: str
+    rejected_by: tuple[int, ...]
+
+
+def revocation(w: Any, merged_at: Optional[str], seen: Optional[Sequence[Authored]] = None, anchor: int = 0) -> Revocation:
+    """マージされた時刻 `merged_at` の時点で承認が取り消されていたかを、その時点までのコメントから判定し、根拠の却下の ID と一緒に返す。
 
     マージの後の回答（再承認・却下）は判定に入れない。コメントの ID が `anchor`（マージより前に書いた投入の追加の記録）か承認以下のものと、
     作成の時刻がマージより前のものを、マージの時点にあったとみなす。承認を書いた時点（承認以下のコメント）か `anchor` の時点の
     どちらかで承認が有効だったなら、承認が有効だったとする（投入の直前の確かめから追加の記録までの間に却下が入っても、
     取り消しを `unknown` にしない）。時刻がマージと同じ・読めないコメントは、入れても入れなくても結果が同じときだけその結果を返し、違えば `unknown`。
+    根拠の却下は、マージの時点にあったとみなすコメントから取る。
     `seen` は呼び手が読み済みのコメントの一覧（無ければ読む。読めなければ `GitHubError`）。"""
     found = list(seen) if seen is not None else w.hub.comments(w.pull.number)
     floor = max(anchor, w.bound.approval)
@@ -205,18 +215,15 @@ def revoked_before(w: Any, merged_at: Optional[str], seen: Optional[Sequence[Aut
         for cut in sorted({w.bound.approval, floor})
     )
     sure, possible = _split_at_merge(found, merged_at, floor)
-    without = _state_at(w, sure, held)
-    if len(possible) == len(sure):
-        return without
-    return without if _state_at(w, possible, held) == without else UNKNOWN
+    without, rejected_by = _state_at(w, sure, held)
+    if len(possible) == len(sure) or _state_at(w, possible, held)[0] == without:
+        return Revocation(without, rejected_by)
+    return Revocation(UNKNOWN, ())
 
 
-def rejection_ids(w: Any, merged_at: Optional[str], seen: Sequence[Authored], anchor: int) -> tuple[int, ...]:
-    """`revoked_before` が `yes` と判定するときに、判定に使った却下のコメントの ID。ほかの判定なら空。"""
-    if revoked_before(w, merged_at, seen, anchor) != YES:
-        return ()
-    rejection = _rejection_at(w, _split_at_merge(seen, merged_at, max(anchor, w.bound.approval))[0])
-    return (rejection.comment_id,) if rejection is not None else ()
+def revoked_before(w: Any, merged_at: Optional[str], seen: Optional[Sequence[Authored]] = None, anchor: int = 0) -> str:
+    """`revocation` の判定の値（`yes`・`no`・`unknown`）だけを返す。"""
+    return revocation(w, merged_at, seen, anchor).verdict
 
 
 class PlainBinding(NamedTuple):
@@ -269,19 +276,19 @@ def plain_warnings(
     マージの成否は変えない。
 
     `w.bound` は PR の今の値でなく承認した値で組んだ `merge_approval.BoundNow`。`basis` は呼び手が 1 回だけ読んだ値で、設定と最新化で
-    共有する。`seen` はマージの後に読んだコメントの一覧（読めなければ None で、読み直さない）、`anchor` は `revoked_before` の `anchor`。"""
+    共有する。`seen` はマージの後に読んだコメントの一覧（読めなければ None で、読み直さない）、`anchor` は `revocation` の `anchor`。"""
+    revoked = Revocation(UNKNOWN, ()) if seen is None else revocation(w, basis.merged_at, seen, anchor)
     judged = {
         "base_drift": _base_drift(basis.base_ref, bound.base),
         "config_drift": config_drift_at(w.hub, basis.base_ref or bound.base, basis.before, bound.config),
-        "approval_revoked": UNKNOWN if seen is None else revoked_before(w, basis.merged_at, seen, anchor),
+        "approval_revoked": revoked.verdict,
         "stale_base": stale_base_of(w.hub, basis.before, bound.head) if strict else SAME,
     }
     differing = {key: verdict for key, verdict in judged.items() if verdict in _PLAIN_SHOWN}
-    revoked_by = rejection_ids(w, basis.merged_at, seen, anchor) if seen is not None and judged["approval_revoked"] == YES else ()
     return PlainFound(
         {key: _PLAIN_SHOWN[verdict] for key, verdict in differing.items()},
         [_PLAIN_NOTES[key][verdict == UNKNOWN] for key, verdict in differing.items()],
-        revoked_by,
+        revoked.rejected_by,
     )
 
 

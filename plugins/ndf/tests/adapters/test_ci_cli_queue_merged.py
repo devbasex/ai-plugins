@@ -848,12 +848,12 @@ def test_4990_each_difference_after_the_merge_is_reported_alone(monkeypatch, hap
 def test_4990_the_rejection_used_for_the_revocation_is_named(monkeypatch) -> None:
     """取り消しと判定したときだけ、判定に使った却下のコメントの ID を返す。マージより後の却下は取り消しにしない。"""
     hub, w, binding, bound, section = _plain(monkeypatch)
-    assert ci_queue_merged.rejection_ids(w, hub.merged_at[7], hub.comments(7), 0) == ()
+    assert ci_queue_merged.revocation(w, hub.merged_at[7], hub.comments(7), 0).rejected_by == ()
     rejected = _rejected_before_the_merge(hub, section, bound)
     assert _found(hub, w, binding).revoked_by == (rejected,)
     earlier = merge_hub.iso(hub.now - 50)
-    assert ci_queue_merged.rejection_ids(w, earlier, hub.comments(7), 0) == ()
-    assert ci_queue_merged.rejection_ids(w, None, hub.comments(7), 0) == ()  # 時刻を読めなければ取り消しと言わない
+    assert ci_queue_merged.revocation(w, earlier, hub.comments(7), 0).rejected_by == ()
+    assert ci_queue_merged.revocation(w, None, hub.comments(7), 0).rejected_by == ()  # 時刻を読めなければ取り消しと言わない
 
 
 def test_4990_a_direct_merge_does_not_check_the_up_to_date(monkeypatch) -> None:
