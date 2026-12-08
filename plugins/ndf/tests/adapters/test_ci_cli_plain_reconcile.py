@@ -117,7 +117,7 @@ def _without(cmd: list[str], flag: str) -> list[str]:
 
 @pytest.mark.parametrize("form", ["short", "upper"])
 def test_4990_a_short_or_upper_approved_head_finds_the_record(monkeypatch, capsys, last_result, form) -> None:
-    """初回と同じ規則で HEAD を照らすので、短い・大文字の `--approved-head` の打ち直しも初回の `outputs` が返る（PR 5438 の r1-1）。"""
+    """初回と同じ規則で HEAD を照らすので、短い・大文字の `--approved-head` でもう一度実行しても初回の `outputs` が返る（PR 5438 の r1-1）。"""
     hub, cmd, section = _approved(monkeypatch)
     at = cmd.index("--approved-head") + 1
     other = [*cmd[:at], merge_hub.HEAD[:12] if form == "short" else merge_hub.HEAD.upper(), *cmd[at + 1 :]]
@@ -128,13 +128,30 @@ def test_4990_a_short_or_upper_approved_head_finds_the_record(monkeypatch, capsy
 
 
 def test_4990_a_merge_without_the_approved_head_and_base_finds_the_record(monkeypatch, capsys, last_result) -> None:
-    """`--approved-head`・`--approved-base` を省いてマージした初回の打ち直しも、記録の値で初回の `outputs` が返る（PR 5438 の r1-2）。"""
+    """`--approved-head`・`--approved-base` を省いてマージした初回をもう一度実行しても、記録の値で初回の `outputs` が返る（PR 5438 の r1-2）。"""
     hub, cmd, section = _approved(monkeypatch)
     other = _without(_without(cmd, "--approved-head"), "--approved-base")
     hub.merge_replies = [lambda h: _reject(h, section)]
     first = _run(other, capsys, last_result)
     assert first["outputs"] == {"approval_revoked": True}
     assert _again(hub, other, capsys, last_result)["outputs"] == first["outputs"]
+
+
+def test_4990_a_refused_send_to_another_base_does_not_hide_the_merged_check() -> None:
+    """断られた送信の後にマージ先を変えて同じ承認でマージした PR は、引数を省いても、マージのコミットの突き合わせの記録の値で照らす
+    （PR 5438 の r2-1）。突き合わせの記録が無ければ、最も新しい送信の記録の値で照らす。"""
+    made = ci_queue_merged.PlainBinding(1, 2, "c1", "squash", "main", merge_hub.HEAD)
+    moved = made._replace(base="other")
+    refused, merged = ci_queue_merged.PlainSend(10, None, made), ci_queue_merged.PlainSend(20, None, moved)
+    check = ci_queue_merged.PlainCheck(30, moved, merge_hub.MERGE_SHA, {"approval_revoked": True}, (), 20, True)
+    old = ci_queue_merged.PlainCheck(5, made, "9" * 40, {}, (), 10, True)
+    given = ci_queue_merged.PlainBinding(1, 2, "c1", "", "", "")
+    records = ci_queue_merged.PlainRecords((merged, refused), (check, old), 0)
+    found = ci_queue_merged.recorded_binding(records, given, merge_hub.MERGE_SHA)
+    assert (found.base, found.head) == ("other", merge_hub.HEAD)
+    sent_only = ci_queue_merged.PlainRecords((merged, refused), (), 0)
+    assert ci_queue_merged.recorded_binding(sent_only, given, merge_hub.MERGE_SHA).base == "other"
+    assert ci_queue_merged.recorded_binding(records, given._replace(base="main"), merge_hub.MERGE_SHA).base == "main"
 
 
 def test_4990_the_record_of_the_attempt_that_merged_is_returned(monkeypatch, capsys, last_result) -> None:
