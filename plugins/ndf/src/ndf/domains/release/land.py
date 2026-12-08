@@ -41,7 +41,7 @@ from urllib.parse import quote
 
 from ndf.adapters import ci, github_merge, github_queue, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
-from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
+from ndf.adapters.github_rules import BYPASS_ORDER, INTEGRATION_ID, REQUIRED_RULE, RuleFacts
 from ndf.adapters.publish import Publisher
 from ndf.core import branch_strategy, merge_method, release_config
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
@@ -276,7 +276,7 @@ class Lander:
     def required(self, branch: str) -> Required:
         """マージ先のブランチの規則（ruleset。全ページ）と従来の保護の必須のチェック（承認の commit status を除く）。"""
         pairs: list[tuple[str, int | None]] = [
-            (text_of(check["context"]), required_checks.app_of_id(check.get("integration_id")))
+            (text_of(check["context"]), required_checks.app_of_id(check.get(INTEGRATION_ID)))
             for rule in self.hub.branch_rules(branch)
             if rule.get("type") == REQUIRED_RULE
             for check in rule["parameters"][REQUIRED_RULE]

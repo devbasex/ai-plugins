@@ -42,7 +42,16 @@ from ndf.adapters.github_merge import landed as landed
 from ndf.adapters.github_pulls import same_repo as same_repo
 from ndf.adapters.github_pulls import Unread as Unread
 from ndf.adapters.github_pulls import PER_PAGE, PULL_FIELDS, Authored, Pull, account_id_of, graphql_string, text_of
-from ndf.adapters.github_rules import NO_RULES, MethodFacts, RuleFacts, classic_facts_of, merge_facts, method_facts_of, rule_facts_of
+from ndf.adapters.github_rules import (
+    NO_RULES,
+    PROTECTION,
+    MethodFacts,
+    RuleFacts,
+    classic_facts_of,
+    merge_facts,
+    method_facts_of,
+    rule_facts_of,
+)
 from ndf.contracts import limits
 
 T = TypeVar("T")
@@ -631,7 +640,7 @@ class GitHub:
         偽なら保護の照会を省く（保護の照会は管理者でない利用者に 404 を返しうる）。"""
         path = f"/repos/{self.repo}/branches/{quote(branch, safe='')}"
         info = self.rest("GET", path)
-        protection = info.get("protection") if isinstance(info, dict) else None
+        protection = info.get(PROTECTION) if isinstance(info, dict) else None
         if isinstance(protection, dict) and protection.get("enabled") is False:
             return NO_RULES
         try:

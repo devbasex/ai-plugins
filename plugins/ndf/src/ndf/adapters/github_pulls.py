@@ -56,6 +56,7 @@ def closing_keyword_issues(body: str, repo: str) -> list[int]:
 PER_PAGE = 100
 
 CREATED_AT = "createdAt"  # GraphQL の節点の作成時刻の項目（PR・コメント・イベント）
+DATABASE_ID = "databaseId"  # GraphQL の節点の数値の ID の項目（アカウント・App・check suite・CheckRun）
 
 PULL_FIELDS = (  # PR を読むときの GraphQL の選択（`Pull.from_graphql` が読む項目）
     "number state merged headRefOid headRefName baseRefName body mergeStateStatus author { login } authorAssociation mergeCommit { oid }"
@@ -115,7 +116,7 @@ def account_id_of(raw: Any) -> int:
     """GitHub が発行するアカウント ID（REST の `user.id`・GraphQL の `databaseId`）。無い・読めなければ 0。"""
     if not isinstance(raw, dict):
         return 0
-    got = raw["id"] if "id" in raw else raw["databaseId"] if "databaseId" in raw else None
+    got = raw["id"] if "id" in raw else raw[DATABASE_ID] if DATABASE_ID in raw else None
     return got if isinstance(got, int) and not isinstance(got, bool) and got > 0 else 0
 
 

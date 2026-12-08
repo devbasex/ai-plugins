@@ -27,6 +27,12 @@ BYPASS_ORDER = ("never", "exempt", "pull_requests_only", "always")
 PULL_REQUEST_RULE = "pull_request"
 # 規則の種類（必須のチェック）。従来のブランチ保護の必須のチェックのキーも同じ名前
 REQUIRED_RULE = "required_status_checks"
+# 必須の承認の数の項目（ルールセットの `pull_request` の `parameters` と、従来の保護の `required_pull_request_reviews`）
+REVIEW_COUNT = "required_approving_review_count"
+# ブランチの GET（`branches/<branch>`）の従来の保護の項目
+PROTECTION = "protection"
+# ルールセットの必須チェックの送り手の GitHub App の項目（`parameters.required_status_checks` の要素）
+INTEGRATION_ID = "integration_id"
 
 
 class RuleFacts(NamedTuple):
@@ -55,7 +61,7 @@ def _weakest(bypasses: Iterable[Optional[str]]) -> Optional[str]:
 
 
 def _review_count(raw: Any) -> int:
-    value = raw.get("required_approving_review_count") if isinstance(raw, dict) else None
+    value = raw.get(REVIEW_COUNT) if isinstance(raw, dict) else None
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
