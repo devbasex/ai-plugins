@@ -79,17 +79,17 @@ def commit_moves(git: Git, head: str, pairs: Sequence[tuple[str, str]]) -> str:
     return commit
 
 
-def _check_commit(git: Git, record: MigrateRecord, settings_rel: str) -> None:
-    """記録のコミットが、記録の元の `HEAD` を親にした名前の変更だけのコミットと、その上の参照の書き換えだけのコミットか。
+def check_recorded_commits(git: Git, record: MigrateRecord, settings_rel: str) -> None:
+    """記録のコミットが、記録の元の `HEAD` を親にした名前の変更だけのコミットと、その上の参照の書き換えだけのコミットか
+    （`rewrite_base` があれば、2 つ目はその親の上の参照の書き換えだけのコミットか）。
 
     書き換えは、1 つ目のコミットのツリーと移動の組から求め直した期待する書き換えと一致を見る（`check_migration_commits`）。
     違えば `MigrateError`（何も変えない）。"""
-    pairs = [(m.source, m.target) for m in record.moves]
     renamed = record.renamed
-    first_ok = renamed == record.head or (
-        git.run("rev-parse", f"{renamed}^@").split() == [record.head] and _renames_only(_diff_entries(git, record.head, renamed), pairs)
-    )
+    first_ok = renamed == record.head or _renamed_ok(git, record)
     migration = _migration_of(git, record)
+    if record.rewrite_base:  # 1 つ目が送り先に届いた後で作り直した 2 つ目は、その親のツリーから求め直した書き換えと照らす
+        migration = dataclasses.replace(migration, renamed=record.rewrite_base)
     faults = (
         issues_refs.check_migration_commits(migration, record.commit, settings=record.settings, settings_rel=settings_rel)
         if first_ok and not record.legacy
@@ -103,6 +103,31 @@ def _check_commit(git: Git, record: MigrateRecord, settings_rel: str) -> None:
             f"移行の記録のコミット {record.commit} が、記録の組の名前の変更と参照の書き換えだけのコミットでない"
             f"（{'; '.join(faults) or '名前の変更のコミットが違う'}）。記録を確かめて消してからもう一度実行する",
         )
+
+
+def _renamed_ok(git: Git, record: MigrateRecord) -> bool:
+    """1 つ目のコミットが、記録の元の `HEAD` を親にした、記録の組の名前の変更だけのコミットか。"""
+    pairs = [(m.source, m.target) for m in record.moves]
+    return git.run("rev-parse", f"{record.renamed}^@").split() == [record.head] and _renames_only(
+        _diff_entries(git, record.head, record.renamed), pairs
+    )
+
+
+def check_renamed(git: Git, record: MigrateRecord) -> None:
+    """1 つ目のコミット（名前の変更）が記録どおりか。違えば `MigrateError`。作り直した書き換えを探すとき、候補ごとでなく 1 回だけ使う。"""
+    if record.renamed == record.head or record.legacy or not _renamed_ok(git, record):
+        raise MigrateError(
+            "precondition", f"移行の記録の名前の変更のコミット {record.renamed} が、記録の組の名前の変更だけのコミットでない"
+        )
+
+
+def check_rewrite_on(git: Git, record: MigrateRecord, parent: str, commit: str, settings_rel: str) -> None:
+    """`commit` が、`parent` のツリーから求め直した参照の書き換えだけのコミットか（`check_recorded_commits` の 2 つ目と同じ照らし方）。
+    違えば `MigrateError`、`parent` のツリーから書き換えを求められなければ `ScanError`。1 つ目は `check_renamed` で別に確かめる。"""
+    migration = dataclasses.replace(_migration_of(git, record), renamed=parent)
+    faults = issues_refs.check_migration_commits(migration, commit, settings=record.settings, settings_rel=settings_rel)
+    if faults:
+        raise MigrateError("precondition", f"{commit} が記録の組の参照の書き換えだけのコミットでない（{'; '.join(faults)}）")
 
 
 def _migration_of(git: Git, record: MigrateRecord) -> issues_refs.Migration:
@@ -512,7 +537,7 @@ class _Resumed:
 
 def _resume_recorded(root: Path, git: Git, record: MigrateRecord, steps: Sequence[str], *, dry_run: bool, approvals: Approvals) -> _Resumed:
     """記録の段階から前の移行を続ける。追跡していない文書を先に移す段階で止まっていたら、移し終えた文書をコミットの段階へ引き渡す。"""
-    _check_commit(git, record, issues_refs.settings_rel_of(root))
+    check_recorded_commits(git, record, issues_refs.settings_rel_of(root))
     if dry_run:
         if steps == ("rollback",):
             return _Resumed(_rollback_preview(root, record), record, (), [])

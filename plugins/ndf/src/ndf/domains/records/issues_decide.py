@@ -74,6 +74,8 @@ class MigrateRecord:
     `carried` は前の実行が先に移し終え、参照を直すコミットへまだ引き渡していない文書で、新しい組を移し始める前の記録に書く
     （移す処理には渡さない。引き渡す前に、移し終えたままかを確かめ直す）。
     `legacy` は参照の書き換えより前のバージョンの NDF が書いた記録で、そのコミットは名前の変更だけである（もう一度実行するときに参照の書き換えを求めない）。
+    `rewrite_base` は、1 つ目のコミットが送り先に届いた後で、2 つ目のコミットだけが rebase で作り直されたときの、その親である。
+    空でなければ 2 つ目のコミットは `renamed` ではなくこの親の上の参照の書き換えとして照らす（同期が作り直しを確かめて書く）。
     """
 
     head: str
@@ -96,6 +98,7 @@ class MigrateRecord:
     history: tuple[tuple[str, str, str], ...] = ()
     legacy: bool = False
     carried: tuple["UntrackedMove", ...] = ()
+    rewrite_base: str = ""
 
 
 @dataclass(frozen=True)
@@ -546,12 +549,14 @@ def _link_target(base: str, link: str) -> Optional[tuple[str, str]]:
     return joined, suffix
 
 
-def _rewritten_link(link: str, origin: str, here: str, moved: Mapping[str, str], known: Collection[str]) -> str:
+def _rewritten_link(
+    link: str, origin: str, here: str, moved: Mapping[str, str], known: Collection[str], seen: Optional[set[str]] = None
+) -> str:
     """文書 `here`（移す前は `origin`）の中の 1 つのリンク先の、移した後の書き方。変えないときは元のまま。
 
     パスだけを照らして書き換え、元のクエリとアンカーはそのまま後ろへ付け直す（`?plain=1#背景` など）。山括弧で囲んだリンク先は
     囲んだまま、パーセントエンコーディングで書いたリンク先はエンコードして書く。囲まない形で空白を含むパスになるときは山括弧で
-    囲む（囲まないと Markdown のリンクにならない）。"""
+    囲む（囲まないと Markdown のリンクにならない）。`seen` を渡せば、書き換えたリンクの移動後の指し先（根からのパス）を足す。"""
     angled = len(link) >= 2 and link.startswith("<") and link.endswith(">")
     raw = link[1:-1] if angled else link
     found = _link_target(origin, raw)
@@ -560,7 +565,10 @@ def _rewritten_link(link: str, origin: str, here: str, moved: Mapping[str, str],
     target, suffix = found
     if origin == here and target not in moved:
         return link  # 文書も指し先も動かない（`./x.md` などの書き方も保つ）
-    new = posixpath.relpath(moved[target] if target in moved else target, posixpath.dirname(here) or ".")
+    pointed = moved[target] if target in moved else target
+    if seen is not None:
+        seen.add(pointed)
+    new = posixpath.relpath(pointed, posixpath.dirname(here) or ".")
     path = _link_parts(raw)[0]
     if "%" in path:
         new = _percent_encoded(new)
@@ -569,9 +577,12 @@ def _rewritten_link(link: str, origin: str, here: str, moved: Mapping[str, str],
 
 
 def link_targets(base: str, text: str) -> set[str]:
-    """`base` にある Markdown の本文の相対リンクが指す、リポジトリの根からのパスの集合（コードの中のリンクも数える。多めに当てる）。"""
+    """`base` にある Markdown の本文の相対リンクが指す、リポジトリの根からのパスの集合（コードの中のリンクも数える。多めに当てる）。
+
+    行は書き換え（`link_rewrites`）と同じく `\r\n`・`\r`・`\n` で分ける（単独の `\r` の後ろの参照の定義も拾う）。"""
     out: set[str] = set()
-    for m in (*_INLINE_LINK.finditer(text), *_REF_DEF.finditer(text)):
+    lines = _LINE_END.split(text)
+    for m in (*_INLINE_LINK.finditer(text), *(d for line in lines for d in _REF_DEF.finditer(line))):
         dest = m.group(2)
         found = _link_target(base, dest[1:-1] if dest.startswith("<") and dest.endswith(">") else dest)
         if found is not None:
@@ -613,13 +624,15 @@ def link_rewrites(
     existing: Collection[str],
     *,
     code_lines: Callable[[str], Sequence[bool]],
+    pointed: Optional[dict[str, set[str]]] = None,
 ) -> dict[str, str]:
     """移動の組から、指し先の変わる Markdown の相対リンクを直した文書を パス → 後の本文 で返す（変わる文書だけ）。
 
     `docs` は移した後のパスの Markdown。移した文書の中のリンクは移す前のパスを起点に解決し、移した後のパスからの相対パスに直す。
     ほかの文書から移す前のパスを指すリンクは、移した後のパスへ向ける。指し先が `existing`（移す前のツリーのファイル）にも、
     そのファイルを持つディレクトリにも無いリンク・URL・アンカーだけのリンク・コードの中のリンクは書き換えない。
-    コードブロック（囲み・インデント）の行は `code_lines`（Markdown の解析器が行ごとにコードかを返す関数）で決める。"""
+    コードブロック（囲み・インデント）の行は `code_lines`（Markdown の解析器が行ごとにコードかを返す関数）で決める。
+    `pointed` を渡せば、変わる文書ごとに、書き換えたリンクの移動後の指し先（根からのパス）を パス → 集合 で入れる。"""
     if not pairs:
         return {}
     moved = dict(pairs)
@@ -628,18 +641,22 @@ def link_rewrites(
     out: dict[str, str] = {}
     for here, text in docs.items():
         origin = back[here] if here in back else here
-
-        def rewrite(link: str, origin: str = origin, here: str = here) -> str:
-            return _rewritten_link(link, origin, here, moved, known)
-
         parts = [p for p in _LINE_END.split(text) if p]
-        rewritten = [_rewrite_line(line, rewrite) for line in parts]
+        # 指し先は行ごとに集め、コードブロックの外で採った書き換えの分だけを `pointed` に入れる
+        seen: list[set[str]] = [set() for _ in parts]
+        rewritten = [
+            _rewrite_line(line, lambda link, origin=origin, here=here, got=got: _rewritten_link(link, origin, here, moved, known, got))
+            for line, got in zip(parts, seen)
+        ]
         if rewritten == parts:
             continue  # コードブロックの中も含めて直すリンクが無ければ、文書を構文解析しない
         code = code_lines(text)
-        new = "".join(line if i < len(code) and code[i] else got for i, (line, got) in enumerate(zip(parts, rewritten)))
+        kept = [i < len(code) and code[i] for i in range(len(parts))]
+        new = "".join(line if keep else got for line, got, keep in zip(parts, rewritten, kept))
         if new != text:
             out[here] = new
+            if pointed is not None:
+                pointed[here] = {p for found, keep in zip(seen, kept) if not keep for p in found}
     return out
 
 

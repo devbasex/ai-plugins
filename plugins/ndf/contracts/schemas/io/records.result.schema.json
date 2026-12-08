@@ -63,6 +63,10 @@
           "type": "array",
           "items": {"type": "integer"},
           "description": "記録した回答の事象の番号（issues answer）。同じ回答の再送なら前に記録した番号"
+        },
+        "machine_id": {
+          "type": "string",
+          "description": "完全な削除が止まった一覧のスプリント（issues cleanup --purge が止まったとき）。もう一度実行するコマンドはこのスプリントを指す"
         }
       }
     },

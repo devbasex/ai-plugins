@@ -532,6 +532,15 @@ def test_link_rewrites_leaves_urls_anchors_broken_links_and_code() -> None:
     assert decide.link_rewrites({"issues/README.md": text}, _PAIRS, _EXISTING, code_lines=markdown.code_lines) == {}
 
 
+def test_link_rewrites_records_only_the_targets_of_links_it_rewrote_outside_code() -> None:
+    """本文とコードブロックの両方にリンクがある文書では、コードブロックの中にだけある指し先を書き換えた先に数えない（PR 5403 の r1-16）。"""
+    text = "[d](issue-5-design.md)\n```\n[r](issue-5-requirements.md)\n```\n"
+    pointed: dict[str, set[str]] = {}
+    got = decide.link_rewrites({"issues/README.md": text}, _PAIRS, _EXISTING, code_lines=markdown.code_lines, pointed=pointed)
+    assert got == {"issues/README.md": "[d](5/design.md)\n```\n[r](issue-5-requirements.md)\n```\n"}
+    assert pointed == {"issues/README.md": {"issues/5/design.md"}}
+
+
 def test_link_rewrites_follows_angle_bracket_and_percent_encoded_destinations() -> None:
     """空白を含むファイル名へのリンク（山括弧で囲む形とパーセントエンコーディングの形）も、書き方を保って直す。"""
     pairs = [("issues/issue-5-a b-design.md", "issues/5/a b-design.md")]
@@ -539,6 +548,11 @@ def test_link_rewrites_follows_angle_bracket_and_percent_encoded_destinations() 
     text = "[x](<../issues/issue-5-a b-design.md>) [y](../issues/issue-5-a%20b-design.md#用語)\n"
     got = decide.link_rewrites({"docs/guide.md": text}, pairs, existing, code_lines=markdown.code_lines)
     assert got == {"docs/guide.md": "[x](<../issues/5/a b-design.md>) [y](../issues/5/a%20b-design.md#用語)\n"}
+
+
+def test_link_targets_finds_reference_definitions_after_a_lone_cr_as_the_rewrite_does() -> None:
+    text = "# 実装計画\r[設計]: ../docs/design.md\r[x](../README.md)\r"
+    assert decide.link_targets("issues/issue-3-plan.md", text) == {"docs/design.md", "README.md"}
 
 
 def test_link_rewrites_returns_nothing_without_pairs() -> None:

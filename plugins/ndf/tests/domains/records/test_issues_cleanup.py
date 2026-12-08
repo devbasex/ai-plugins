@@ -366,6 +366,8 @@ def test_cleanup_command_runs_from_the_command_line(
     assert last_result(capsys.readouterr().out)["items"][0]["category"] == "quarantined"
     assert cli.main(["issues", "cleanup", "--purge"]) != 0  # --machine か --due が必要
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == "invalid"
+    assert cli.main(["issues", "cleanup", "--purge", "--due", "--with-retries"]) != 0  # 再試行を含めるのは --machine のときだけ
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "invalid"
     assert cli.main(["issues", "cleanup", "--purge", "--machine", sandbox.sprint]) != 0
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == "precondition"
     sandbox.end()

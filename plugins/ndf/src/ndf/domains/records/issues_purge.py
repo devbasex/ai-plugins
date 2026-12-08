@@ -21,7 +21,7 @@ from typing import Any, Optional, TypedDict, Unpack
 
 from ndf import cli
 from ndf.adapters.github import GitHub
-from ndf.contracts import causes, result, worker_paths
+from ndf.contracts import causes, result, text_view, worker_paths
 from ndf.core import durable_locks, places
 from ndf.domains.records import issues_ask, issues_conditions, issues_decide, issues_quarantine
 from ndf.domains.records.issues_decide import Answer, QuarantineRow
@@ -37,6 +37,8 @@ _IN_USE, _CHANGED, _LEASE_BROKEN, _BOTH_NAMES = "lease_unavailable", "changed", 
 _SHARED = "shared_directory"
 _REPLACED = issues_decide.J_REPLACED
 # 利用者へ届ける状態（背景の処理はこの状態に決めた行へ「未通知」のフラグを付ける）
+# ほかの終わったスプリントの一時的に確かめられなかった行も扱う、`cleanup --purge --machine` の引数（`issues_cmd` が登録する）
+WITH_RETRIES = "--with-retries"
 _REPORTED = frozenset({issues_decide.HELD, issues_decide.PRESERVED, issues_decide.MISSING})
 # 処理の途中で起こりうる失敗（その一覧の残りは次の実行で続ける）
 _FAILURES = (OSError, ValueError, durable_locks.StoreStopped, store.Conflict, model.Refused)
@@ -51,6 +53,7 @@ class _Run:
     st: store.Store
     main: Path
     background: bool
+    retries_of: Optional[str] = None  # ほかの終わったスプリントの行も扱う実行（`include_retries`）の、指定したスプリント
     items: dict[tuple[str, int], dict[str, Any]] = dataclasses.field(default_factory=dict)
     journal: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
     delivered: set[Any] = dataclasses.field(default_factory=set)  # 報告のファイルに書いた行と名前
@@ -424,6 +427,13 @@ def due_lists(st: store.Store, main_dir: Path) -> list[str]:
     return sorted({listed.machine_id for listed, _ in _select_lists(run, None, include_retries=False)})
 
 
+def ended_targets(st: store.Store, main_dir: Path, machine_id: str) -> bool:
+    """完了・中止の後の削除（`purge(machine_id, include_retries=True)`）が扱う一覧があるか。手元のファイルと進捗の記録だけで決め、
+    GitHub と Git は読まない。背景の削除を足して起動するかを、完了時と同じ選び方で決めるために使う。"""
+    run = _Run(st, main_dir, background=False, journal=_latest(issues_quarantine.read_journal(main_dir)))
+    return bool(_select_lists(run, machine_id, include_retries=True))
+
+
 def _latest(entries: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     return {e["id"]: dict(e) for e in entries}
 
@@ -458,7 +468,7 @@ def _report(run: _Run, lists: Sequence[tuple[Listed, str]], stop: Optional[tuple
     report: dict[str, Any] = {"items": list(items.values()), "status": result.OK}
     if stop is not None:
         kind, detail, machine_id = stop
-        retry = " ".join(_retry(machine_id)["argv"])
+        retry = text_view.command_line(_retry(run.main, machine_id, run.retries_of))
         report.update(status=result.STOPPED, cause=causes.cause(kind, detail), machine_id=machine_id, retry=retry)
     issues_quarantine.write_purge_report(run.main, report)
     run.delivered |= set(items)
@@ -674,10 +684,14 @@ def _left_items(run: _Run, lists: Sequence[tuple[Listed, str]]) -> list[dict[str
     return [items[k] for k in sorted(items)] + [run.unknown[k] for k in sorted(run.unknown)]
 
 
-def _retry(machine_id: Optional[str]) -> dict[str, Any]:
-    """止まった後にもう一度実行するコマンド。"""
+def _retry(main_dir: Path, machine_id: Optional[str], retries_of: Optional[str] = None) -> dict[str, Any]:
+    """止まった後にもう一度実行するコマンド。別のディレクトリから打っても同じリポジトリを指すよう、`--cwd` に一覧の保存先のメインディレクトリを入れる。
+
+    `retries_of` は、ほかの終わったスプリントの行も扱った実行（`include_retries`）で指定したスプリント。止まったのがそのスプリントなら
+    `--with-retries` を付け、元と同じ対象をもう一度扱う。"""
     target = ("--due",) if machine_id is None else (cli.MACHINE, machine_id)
-    return result.command(TOOL, "issues", "cleanup", "--purge", *target)
+    more = (WITH_RETRIES,) if machine_id is not None and machine_id == retries_of else ()
+    return result.command(TOOL, "--cwd", str(main_dir), "issues", "cleanup", "--purge", *target, *more)
 
 
 def _run_purge(run: _Run, hub: Callable[[str], GitHub], machine_id: Optional[str], include_retries: bool) -> dict[str, Any]:
@@ -699,8 +713,19 @@ def _run_purge(run: _Run, hub: Callable[[str], GitHub], machine_id: Optional[str
     if stop is None:
         return result.result(TOOL, result.OK, f"完全な削除: 一覧 {len(lists)} 件、残した行を含めて {len(items)} 行", items=items)
     kind, detail, failed_machine = stop
-    extra = {} if kind == "precondition" else {"next": _retry(failed_machine)}
-    return result.stopped(TOOL, kind, detail, items=items, **extra)
+    extra = {} if kind == "precondition" else {"next": _retry(run.main, failed_machine, run.retries_of)}
+    # 止まった一覧のスプリント。完了・中止の後の削除（`issues_entry.purge_ended`）が、前に終わったスプリントの行で止まったときにそこを指す
+    return result.stopped(TOOL, kind, detail, items=items, metrics={"machine_id": failed_machine}, **extra)
+
+
+def report_stop(main_dir: Path, kind: str, detail: str, machine_id: Optional[str], retries_of: Optional[str] = None) -> None:
+    """背景の起動（`--report-file`）が行を扱う前に止まったときに、停止理由ともう一度実行するコマンドを報告のファイルに書く。
+
+    子の標準出力は捨てるので、書かなければ次の `next`・`work` に理由が届かない。報告も書けないときは、結果の JSON だけが理由を持つ。"""
+    retry = text_view.command_line(_retry(main_dir, machine_id, retries_of))
+    report = {"items": [], "status": result.STOPPED, "cause": causes.cause(kind, detail), "machine_id": machine_id, "retry": retry}
+    with contextlib.suppress(OSError, places.PlaceError):  # noqa: NDF402 ファイル: 報告も書けないときは、結果の JSON が停止理由を持つ
+        issues_quarantine.write_purge_report(main_dir, report)
 
 
 class PurgeFlags(TypedDict, total=False):
@@ -719,17 +744,23 @@ def purge(
     `machine_id` があればそのスプリントの一覧だけ（契機に達していなければ `precondition`）、None なら続きの必要な一覧すべて。
     `include_retries` は、ほかの終わったスプリントの一時的に確かめられなかった行も確かめ直す。`report_file` は背景の起動で、
     利用者へ届ける結果をファイルに書く。`lock_fd` は呼び出し元から引き継いだ一覧の保存先のロックである。"""
-    run = _Run(st, main_dir, background=flags.get("report_file") is True)
+    retries = flags.get("include_retries") is True
+    run = _Run(st, main_dir, background=flags.get("report_file") is True, retries_of=machine_id if retries else None)
     try:
         with issues_quarantine.list_lock(main_dir, flags.get("lock_fd")):
-            return _run_purge(run, hub, machine_id, flags.get("include_retries") is True)
+            return _run_purge(run, hub, machine_id, retries)
     except (issues_ask.AskError, places.PlaceError) as exc:
+        if run.background:  # 一覧のロックや保存先の前提で止まっても、背景の起動の利用者へ停止理由ともう一度実行するコマンドを届ける
+            report_stop(main_dir, exc.kind, exc.detail, machine_id, run.retries_of)
         return result.stopped(TOOL, exc.kind, exc.detail)
     except durable_locks.StoreStopped as exc:
-        return exc.stopped(TOOL)
+        out = exc.stopped(TOOL)
+        if run.background:
+            report_stop(main_dir, str(out["cause"]["kind"]), str(out["cause"]["detail"]), machine_id, run.retries_of)
+        return out
     except _FAILURES as exc:
         detail = f"完全な削除の途中で止まった: {exc}"
         if run.background:
             with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 報告も書けないときは、結果の JSON が停止理由を持つ
                 _report(run, [], ("interrupted", detail, machine_id))
-        return result.stopped(TOOL, "interrupted", detail, next=_retry(machine_id))
+        return result.stopped(TOOL, "interrupted", detail, next=_retry(main_dir, machine_id, run.retries_of))

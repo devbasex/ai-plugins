@@ -213,7 +213,7 @@ def _declare(repo: Path, raw: str) -> Path:
 
 
 def test_declared_is_empty_without_the_project_file(repo):
-    assert command._declared(repo) == {}
+    assert settings_roots.declared_stages(repo, command.PROJECT_FILE) == {}
 
 
 @pytest.mark.parametrize(
@@ -230,26 +230,26 @@ def test_declared_is_empty_without_the_project_file(repo):
 )
 def test_declared_is_empty_when_the_workflow_stages_are_not_an_object(repo, raw):
     _declare(repo, raw)
-    assert command._declared(repo) == {}
+    assert settings_roots.declared_stages(repo, command.PROJECT_FILE) == {}
 
 
 def test_declared_returns_the_stages_as_written(repo):
     stages = {"リファクタリング": {"enabled": False, "reason": "止めている"}, "振り返り": {"enabled": True}}
     _declare(repo, json.dumps({"workflow": {"stages": stages, "other": 1}, "test": {}}))
-    assert command._declared(repo) == stages
+    assert settings_roots.declared_stages(repo, command.PROJECT_FILE) == stages
 
 
 def test_declared_reads_the_file_at_the_top_of_the_checkout_from_a_subdirectory(repo):
     _declare(repo, json.dumps({"workflow": {"stages": {"実装": {"enabled": False, "reason": "外す"}}}}))
     sub = repo / "a" / "b"
     sub.mkdir(parents=True)
-    assert command._declared(sub) == {"実装": {"enabled": False, "reason": "外す"}}
+    assert settings_roots.declared_stages(sub, command.PROJECT_FILE) == {"実装": {"enabled": False, "reason": "外す"}}
 
 
 def test_declared_raises_a_contract_error_naming_the_file_when_it_is_not_json(repo):
     path = _declare(repo, "{壊れている")
     with pytest.raises(contracts.ContractError) as caught:
-        command._declared(repo)
+        settings_roots.declared_stages(repo, command.PROJECT_FILE)
     assert str(caught.value).startswith(f"{path} を読めない: ")
 
 

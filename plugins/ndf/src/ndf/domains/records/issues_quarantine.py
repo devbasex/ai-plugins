@@ -18,7 +18,7 @@ import secrets
 import shlex
 import stat
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
@@ -441,6 +441,45 @@ def write_purge_report(main: Path, report: Mapping[str, Any]) -> None:
     path = issues_ask.declared(_REPORT_ROW, main, uuid.uuid4().hex)
     path.parent.mkdir(mode=0o700, exist_ok=True)
     places.publish_new(path, json.dumps(report, ensure_ascii=False).encode("utf-8"))
+
+
+def stored_purge_reports(main: Path) -> list[tuple[Path, dict[str, Any]]]:
+    """背景の処理が置いた報告のファイルと中身（置いた順）。保存先が無ければ作らずに空。読めないファイルは消さずに飛ばす。"""
+    folder = places.file_path(_REPORT_ROW, main).parent
+    if not folder.is_dir():
+        return []
+    found = []
+    for path in folder.glob("*.json"):
+        try:  # 並行する別の next・work が届けて消した報告は、更新時刻を読む前に無くなることがある
+            found.append((path.stat().st_mtime_ns, path.name, path, json.loads(path.read_text(encoding="utf-8"))))
+        except (OSError, ValueError):  # noqa: S112 ファイル: 消えた報告と書き手が壊した報告は飛ばし、ほかの報告を届ける
+            continue
+    return [(path, report) for _, _, path, report in sorted(found, key=lambda f: f[:2]) if isinstance(report, dict)]
+
+
+def drop_purge_reports(paths: Sequence[Path]) -> None:
+    """結果に載せて届けた報告のファイルを消す（既に無いものは飛ばす）。"""
+    for path in paths:
+        path.unlink(missing_ok=True)
+
+
+def report_warnings(report: Mapping[str, Any]) -> list[str]:
+    """報告か完全な削除の結果の中身を、結果の `warnings` に載せる文にする（退避先に残した行と、背景の処理が止まったときの理由ともう一度
+    実行するコマンド）。消した行は載せない。"""
+    out = []
+    for row in report["items"] if isinstance(report.get("items"), list) else []:
+        if not isinstance(row, dict) or row.get("category") == "purged":  # 消した行は残した行でない
+            continue
+        why = f"（{row['reason']}）" if "reason" in row else ""
+        line = f"完全な削除で消さずに残した文書{why}: 元のパス {row.get('path')}、今ある場所 {row.get('target')}"
+        out.append(f"{line}。{row['restore']}" if "restore" in row else line)
+    cause = report.get("cause")
+    if report.get("status") == "stopped" and isinstance(cause, dict):
+        where = f"がスプリント {report['machine_id']} で" if report.get("machine_id") else "が"
+        out.append(
+            f"背景で起動した完全な削除{where}止まった（{cause.get('kind')}: {cause.get('detail')}）。続きは次のコマンドで行う: {report.get('retry')}"
+        )
+    return out
 
 
 def category(row: QuarantineRow) -> str:

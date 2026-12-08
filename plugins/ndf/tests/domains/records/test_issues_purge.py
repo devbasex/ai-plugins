@@ -672,7 +672,17 @@ def test_purge_run_again_after_a_stop_does_not_duplicate_records(
     _stop_at(monkeypatch, point)
     first = _purge(sandbox, sandbox.sprint)
     assert (first["status"], first["cause"]["kind"]) == ("stopped", "interrupted")
-    assert first["next"]["argv"] == ["ndf", "records", "issues", "cleanup", "--purge", "--machine", sandbox.sprint]
+    assert first["next"]["argv"] == [
+        "ndf",
+        "records",
+        "--cwd",
+        str(sandbox.root),
+        "issues",
+        "cleanup",
+        "--purge",
+        "--machine",
+        sandbox.sprint,
+    ]
     assert issues_purge.due_lists(sandbox.st, sandbox.root) == [sandbox.sprint]
     got = _purge(sandbox, sandbox.sprint)
     assert got["status"] == "ok" and _categories(got) in ([category], [])
@@ -720,7 +730,8 @@ def test_purge_writes_the_stop_and_the_retry_command_into_the_report(sandbox: Sa
     _purge(sandbox, report_file=True)
     [report] = sandbox.reports()
     assert (report["status"], report["cause"]["kind"], report["machine_id"]) == ("stopped", "interrupted", sandbox.sprint)
-    assert report["retry"] == f"ndf records issues cleanup --purge --machine {sandbox.sprint}"
+    # 別のディレクトリから貼り付けても、止まったリポジトリを指す
+    assert report["retry"] == f"ndf records --cwd {sandbox.root} issues cleanup --purge --machine {sandbox.sprint}"
 
 
 def test_purge_uses_the_inherited_lock_descriptor_only_for_the_list_lock(sandbox: Sandbox, tmp_path: Path) -> None:  # noqa: F811
