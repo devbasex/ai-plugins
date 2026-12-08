@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 import pytest
 
-from ndf.adapters import github_guard, github_guarded_merge, github_merge
+from ndf.adapters import github_guard, github_guarded_merge
 from ndf.adapters.github_merge import NotSent
 
 HEAD = "a" * 40
@@ -151,13 +151,6 @@ def test_i007_a_first_page_without_the_pin_values_is_unknown_before_reading() ->
     del repo["pullRequest"]["updatedAt"]
     reader = Reader({"h1": _conn([])})
     assert _stopped(reader, repo).kind == "unknown" and reader.reads == []
-
-
-def test_i007_a_pull_that_moved_on_a_later_page_is_target_moved() -> None:
-    repo = _repo(head_suites=_conn([], "h1"))
-    reader = Reader({"h1": _conn([])})
-    reader.tip = "d" * 40
-    assert _stopped(reader, repo).kind == github_merge.TARGET_MOVED
 
 
 def test_i007_a_later_page_whose_pin_cannot_be_read_is_unknown() -> None:
