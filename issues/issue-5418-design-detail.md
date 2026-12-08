@@ -279,7 +279,7 @@ ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `client_of` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> Client` | `RedmineConfig.endpoint`（環境変数 `REDMINE_URL`）と `held_key()` から `Client` を作る。キーが無ければ `RedmineError("no_key")`、`REDMINE_URL` が無ければ `RedmineError("no_endpoint")`。設定に `url` があれば、スキーム・ホスト・ポート・ベースパスをそろえて `REDMINE_URL` と比べ、違えば `RedmineError("endpoint_mismatch")` で、`Client` を作らずに止める（キーを送らない）。メインディレクトリと今の作業ツリー（`TicketsContext` に `main` と作業ツリーの根の 2 つのパスを持たせ、`client_of` では git を呼ばない）の `.claude/settings.json`・`.claude/settings.local.json` を読み、どれかの `env` に `REDMINE_URL` があれば `RedmineError("endpoint_from_project")` で止める。読めない・JSON でないファイルは、Claude Code も使わないので飛ばす。接続先を GitHub の設定や承認の証跡と照らすことはしない（決定 5） |
+| `client_of` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> Client` | `RedmineConfig.endpoint`（環境変数 `REDMINE_URL`）と `held_key()` から `Client` を作る。キーが無ければ `RedmineError("no_key")`、`REDMINE_URL` が無ければ `RedmineError("no_endpoint")`。設定に `url` があれば、スキーム・ホスト・ポート・ベースパスをそろえて `REDMINE_URL` と比べ、違えば `RedmineError("endpoint_mismatch")` で、`Client` を作らずに止める（キーを送らない）。メインディレクトリと今の作業ツリー（`TicketsContext` に `main` と作業ツリーの根の 2 つのパスを持たせ、`client_of` では git を呼ばない）の `.claude/settings.json`・`.claude/settings.local.json` を読み、どれかの `env` に `REDMINE_URL` があれば `RedmineError("endpoint_from_project")` で止める。読めない・JSON でないファイルは、Claude Code も使わないので飛ばす。同じく、メインディレクトリと、作業ツリーの根から今の作業ディレクトリまでの各 `.codex/config.toml` を `tomllib` で読み、`shell_environment_policy.set` に `REDMINE_URL` があれば `endpoint_from_project` で止める（信頼したかどうかは読まない。読めない・TOML でないファイルは飛ばす）。`TicketsContext` に今の作業ディレクトリも持たせる。接続先を GitHub の設定や承認の証跡と照らすことはしない（決定 5） |
 | `project_id` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> int` | 設定の `project`（識別子）の ID を `GET /projects/<識別子>.json` で 1 プロセスに 1 回読んで返す。起票の `project_id` と、起票の探索の絞り込みに使う |
 | `current_user` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> int` | キーの利用者の ID を `GET /users/current.json` で 1 プロセスに 1 回読む。書き込みの記録の行と、結果の分からない起票の探索の絞り込みに使う。キーが必須 |
 | `ticket` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, number: int) -> Ticket` | キーがあれば Redmine を `include=journals` で読んでコピーを置き換え、無ければ `read_copy` を返す |
@@ -336,7 +336,7 @@ ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `client_of` | `RedmineError("no_key")` | キーを持たないプロセス | `held_key()` | 呼び出し元へ返す | `REDMINE_API_KEY` と、キーを入れて起動した会話で工程を進めること。終了コード 2 | 接続しない |
 | `client_of` | `RedmineError("no_endpoint" / "endpoint_mismatch")` | `REDMINE_URL` が無い・設定の `url` と違う | `client_of` | 呼び出し元へ返す | `REDMINE_URL` と、比べた 2 つの値。終了コード 2 | 接続しない。利用者が `REDMINE_URL` か設定を確かめて打ち直す |
-| `client_of` | `RedmineError("endpoint_from_project")` | プロジェクトの `.claude/settings*.json` の `env` が `REDMINE_URL` を定義している | `client_of` | 呼び出し元へ返す | そのファイルのパスと、`REDMINE_URL` を利用者のシェルか `~/.claude/settings.json` に置く案内。終了コード 2 | 接続しない。ファイルから定義を外すか、信頼できない作業ツリーなら使わない |
+| `client_of` | `RedmineError("endpoint_from_project")` | プロジェクトの `.claude/settings*.json` の `env`、またはプロジェクトの `.codex/config.toml` の `shell_environment_policy.set` が `REDMINE_URL` を定義している | `client_of` | 呼び出し元へ返す | そのファイルのパスと、`REDMINE_URL` を利用者のシェルか `~/.claude/settings.json`・`~/.codex/config.toml` に置く案内。終了コード 2 | 接続しない。ファイルから定義を外すか、信頼できない作業ツリーなら使わない |
 | `set_status` | `ConfigError` | 状態の ID が無い・`is_closed` が設定の役目と合わない | `check_statuses` | 送らずに止める | 設定の項目名と、その ID の `is_closed` | 設定を直して打ち直す |
 | `create`・`set_status` | `WriteError("field")` | 許可の表に無い名前・操作が決める名前を、どれかの経路で渡した | `allowed_fields` | 送らずに止める | 断った名前・渡した経路・許可の表 | 名前を直して打ち直す |
 | `read_copy` | `CopyUnavailable` | コピーが無い | ファイルの有無 | 呼び出し元へ返す | キーを持つ会話で打つ `ndf tickets show <番号>` | 読み直した後に打ち直す |
@@ -374,7 +374,7 @@ ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `client_of` | キーがあれば、`REDMINE_URL` へつなぐ `Client` を作る。設定の `url` が無くても作る | 末尾の `/` だけが違う `url` と `REDMINE_URL` は同じとみなす | `NDF_AI_CHILD` のある環境でキーが無く、接続のリクエストが 0 件。停止理由にキーの値が出ない。`REDMINE_URL` が無い、または設定の `url` と違うと、リクエストが 0 件のまま止まる。メインディレクトリか今の作業ツリーの `.claude/settings.json`・`.claude/settings.local.json` の `env` に `REDMINE_URL` があると、値によらずリクエストが 0 件のまま止まる |
+| `client_of` | キーがあれば、`REDMINE_URL` へつなぐ `Client` を作る。設定の `url` が無くても作る | 末尾の `/` だけが違う `url` と `REDMINE_URL` は同じとみなす | `NDF_AI_CHILD` のある環境でキーが無く、接続のリクエストが 0 件。停止理由にキーの値が出ない。`REDMINE_URL` が無い、または設定の `url` と違うと、リクエストが 0 件のまま止まる。メインディレクトリか今の作業ツリーの `.claude/settings.json`・`.claude/settings.local.json` の `env` に `REDMINE_URL` があると、値によらずリクエストが 0 件のまま止まる。メインディレクトリか、作業ツリーの根から作業ディレクトリまでの `.codex/config.toml` の `[shell_environment_policy]` の `set` に `REDMINE_URL` があっても同じく止まる。壊れた TOML は飛ばす |
 | `read_copy` | 今の接続先のコピーを返す | — | コピーが無いと `CopyUnavailable`。接続先を変えると旧接続先のコピーを読まない |
 | `ensure_copies` | 工程の開始より後のコピーがあれば GET が 0 回 | 同じ工程で子を 3 回起動しても GET は 1 回 | 工程の開始より前のコピー・書いた後・404 の後は読み直す |
 | `update_body` | NDF のセクションだけが変わった本文を送り、読み直しで一致する。結果に読み直した本文が入る | CRLF で返る本文も一致にする。同じアカウント・同じ秒の別の本文の変更も `overwritten` に出る | 境目の後に別の本文の変更の履歴があると `overwritten` が出る |

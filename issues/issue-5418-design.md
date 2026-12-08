@@ -87,7 +87,7 @@ Redmine との関係は腐敗防止層（Anticorruption Layer）にする。Redm
 | # | 集約 | 条件 | 破れたときの扱い |
 | --- | --- | --- | --- |
 | I1 | チケット | NDF が Redmine へ出すリクエストは、キーを持つ前景のコマンドだけが出す。キーを持たないプロセスは Redmine へ接続しない | テストで落とす |
-| I2 | 管理先の設定 | API キーは、利用者が環境変数 `REDMINE_URL` に入れた接続先にだけ送り、転送を追わない。設定に `url` があって `REDMINE_URL` と違えば送らない。プロジェクトの `.claude/settings.json` と `.claude/settings.local.json` が `env` で `REDMINE_URL` を定義していれば送らない | 送らずに止まる |
+| I2 | 管理先の設定 | API キーは、利用者が環境変数 `REDMINE_URL` に入れた接続先にだけ送り、転送を追わない。設定に `url` があって `REDMINE_URL` と違えば送らない。プロジェクトの `.claude/settings.json` と `.claude/settings.local.json` が `env` で、またはプロジェクトの Codex の設定 `.codex/config.toml` の `[shell_environment_policy]` の `set` で `REDMINE_URL` を定義していれば送らない | 送らずに止まる |
 | I3 | チケット | 読み直して反映を確かめるまで、書き込みを成功にしない | 失敗として理由を出す |
 | I4 | 書き込みの記録 | 同じ識別子の起票と注記は、Redmine に 2 件にならない | 応答を受け取れなかった 1 件は、打ち直しのときに識別子を探す。見つからないときは送り直さずに止まる |
 | I5 | 管理先の設定 | `redmine` のリポジトリでは、NDF は GitHub の Issue を作らず・書き換えず・クローズしない | テストで落とす |
@@ -251,6 +251,8 @@ cross-review の残した指摘の起票では、`ndf-id` の行を、今の指�
 
 **プロジェクトの Claude Code の設定が `REDMINE_URL` を定義していれば、接続せずに止まる。** Claude Code は、プロジェクトの `.claude/settings.json` と `.claude/settings.local.json` の `env` を、利用者の環境変数より後に重ねる。このリポジトリの `domains/relay/account_effective.effective_env` も同じ順で重ね、プロジェクトの設定で無視するのは `CLAUDE_*` の 3 つだけである。そのため、`env.REDMINE_URL` を持つ別の clone や書き換えられた作業ツリーで会話を始めると、利用者がシェルに入れた値が上書きされ、設定の `url` を省けば不一致の検査にも当たらない。`client_of` は、メインディレクトリと今の作業ツリーの `.claude/settings.json` と `.claude/settings.local.json` を読み、どれかの `env` に `REDMINE_URL` があれば、そのファイルの場所を示して止まる。`REDMINE_URL` は、利用者のシェルか利用者の設定（`~/.claude/settings.json`）に置く。
 
+**Codex のプロジェクトの設定が `REDMINE_URL` を定義していても、接続せずに止まる。** NDF は Codex でも動く。Codex は、プロジェクトのルートから作業ディレクトリまでの各 `.codex/config.toml` のうち、信頼したディレクトリのものを読む（[docs/specifications/ndf-cli-launcher-and-self-install.md](../docs/specifications/ndf-cli-launcher-and-self-install.md) の設定の読み順）。その `[shell_environment_policy]` の `set` は、シェルのコマンドの環境変数を上書きできる。そのため、書き換えた `.codex/config.toml` を持つ作業ツリーで Codex を使うと、Claude Code の設定と同じく、リポジトリのファイルだけでキーの送り先が変わる。`client_of` は、メインディレクトリと、今の作業ツリーの根から今の作業ディレクトリまでの各 `.codex/config.toml` を `tomllib` で読み、`shell_environment_policy.set` に `REDMINE_URL` があれば、そのファイルの場所を示して止まる。信頼したかどうかは読まずに、あれば止める。読めない・TOML でないファイルは飛ばす。`REDMINE_URL` は、利用者のシェルか利用者の Codex の設定（`~/.codex/config.toml`）に置く。
+
 この 2 つの検査は、どちらも手元の値とファイルを読むだけで、API の呼び出しと承認は増えない。接続のたびに GitHub の設定や承認の証跡と照らすことはしない。`.ndf/project.json` の Redmine の設定の変更は C7 に当たり、ほかの `.ndf/` の変更と同じく PR のレビューで見る。
 
 ### チケットを指す書き方
@@ -308,7 +310,7 @@ URL は、スキーム・ホスト・ポート・ベースパス（接続先の�
 | 必須の設定の欠け | 設定の項目名 |
 | キーが無い | 環境変数の名前と、キーを入れて起動した会話で打つこと。`NDF_RELAY_DIR` のある会話では、`ndf relay run` が起動した会話にはキーを渡さないことと、キーを入れたシェルで `command claude` から起動し直すこと |
 | `REDMINE_URL` が無い・設定の `url` と違う | 環境変数の名前と、比べた 2 つの値（キーは送らない） |
-| プロジェクトの Claude Code の設定が `REDMINE_URL` を定義している | そのファイルのパスと、`REDMINE_URL` を利用者のシェルか利用者の設定に置く案内（キーは送らない） |
+| プロジェクトの Claude Code の設定か Codex の設定が `REDMINE_URL` を定義している | そのファイルのパスと、`REDMINE_URL` を利用者のシェルか利用者の設定に置く案内（キーは送らない） |
 | 401・403・404 | HTTP の状態とチケット番号。起票と注記では下書きの識別子（送ろうとした項目は下書きに残る） |
 | 422 | Redmine が返した `errors` の文と、下書きの識別子と、操作ごとの打ち直しの案内（「コマンド」の表の後）。送ろうとした項目は下書きに残る |
 | 状態の ID が設定と合わない | 設定の項目名と、その ID の `is_closed` |
@@ -495,7 +497,7 @@ API キーを使うのは、利用者が `REDMINE_API_KEY` を入れて始めた
 
 ### キーで防げる範囲
 
-この設計が構造で防ぐのは、NDF が起動する子の環境へキーが渡ること、転送でキーが `REDMINE_URL` と別のホストへ送られること、リポジトリのファイル（`.ndf/project.json` の `url` と、プロジェクトの Claude Code の設定の `env`）だけでキーの送り先が変わることである。同じ利用者の権限で動くプロセスが、意図してキーを読み出す操作は防がない。キーを入れた会話の AI のシェルツールとサブエージェントは、環境変数からキーを読める。キーを持たないプロセスも、利用者と同じ権限で動くので、次の場所からキーを読める。
+この設計が構造で防ぐのは、NDF が起動する子の環境へキーが渡ること、転送でキーが `REDMINE_URL` と別のホストへ送られること、リポジトリのファイル（`.ndf/project.json` の `url`、プロジェクトの Claude Code の設定の `env`、プロジェクトの Codex の設定の `shell_environment_policy.set`）だけでキーの送り先が変わることである。同じ利用者の権限で動くプロセスが、意図してキーを読み出す操作は防がない。キーを入れた会話の AI のシェルツールとサブエージェントは、環境変数からキーを読める。キーを持たないプロセスも、利用者と同じ権限で動くので、次の場所からキーを読める。
 
 - キーを持つ会話の Claude Code や親の `ndf` の環境（`/proc/<pid>/environ`。`ndf` が起動の後に環境から取り出しても、この内容は残る）
 - tmux サーバーのグローバル環境（`tmux show-environment -g`）
@@ -506,6 +508,7 @@ API キーを使うのは、利用者が `REDMINE_API_KEY` を入れて始めた
 | 転送（3xx）でキーを別のホストへ送らせる | 防ぐ | 転送を追わない |
 | リポジトリの `.ndf/project.json` の `url` だけを書き換える（別の clone・書き換えられた作業ツリー） | 防ぐ | キーの送り先は `REDMINE_URL` で決まり、設定の `url` と違えば送らずに止まる（決定 5） |
 | リポジトリの `.claude/settings.json` と `.claude/settings.local.json` の `env` で `REDMINE_URL` を定義する | 防ぐ | `client_of` がこれらのファイルを読み、定義があれば接続せずに止まる（決定 5） |
+| リポジトリの `.codex/config.toml` の `[shell_environment_policy]` の `set` で `REDMINE_URL` を定義する | 防ぐ | `client_of` がメインディレクトリと、作業ツリーの根から作業ディレクトリまでの `.codex/config.toml` を読み、定義があれば接続せずに止まる（決定 5） |
 | 信頼した作業ツリーの hook など、利用者の権限でコマンドを動かす仕組みがキーを読み出す | 防がない | 利用者と同じ権限で動くので、環境変数からキーを読める（下の行と同じ） |
 | 会話の AI が `REDMINE_URL` を書き換え、その場で `ndf` のコマンドを打つ | 防がない | 利用者の側の値どおりに送る。キーを入れた会話の AI は、もともと環境変数からキーを読める（下の行） |
 | キーを読み出して、`curl` などで Redmine へ直接書く・キーを出力に出す | 防がない | キーを入れた会話の AI は環境変数から、キーを持たないプロセスは上の場所から、キーを読める |
@@ -602,7 +605,7 @@ Redmine の応答は差し替える。
 | AC19 | 作業の全体のブランチが、設定の `branch_prefix` を使った `<branch_prefix><番号>-<要約>` になる（`ndf worktree create --ticket --summary`。`fast` の実装の PR のブランチも同じ）。新しく切る、要約の形が違う名前と、`redmine` での `sprint/` の名前は止まる。既にあるブランチの作業場所は作れる。`branch_prefix` に `feat/` など NDF の接頭辞を設定すると、設定の検査で止まる | `sprint/` を作る。接頭辞を `feature/` に固定する。要約の形を確かめない |
 | AC20 | そのブランチが承認の検査・マージ済みの判定・後片付けで `sprint/` と同じ扱いになる。PR を開いた後に `branch_prefix` を変えても、リリース処理は旧接頭辞の PR を工程の PR と判定する。接頭辞を読めない版がある PR は工程の外と確定しない | どれか 1 か所を接頭辞の直接の比較に戻す。リリース処理を今の設定の接頭辞だけで見分ける |
 | AC21 | 対象の番号を `#<番号>` や closing keywords で書いたコミット・PR の題・PR の本文が止まる。本文とコミットが正しく、題だけに `#<番号>` がある PR の作成と更新も止まる（`--pr-title`・`closing-check --title`）。`pr.json` は件名に `#<番号>` を持つコミットから PR を作らない。`redmine` で `closing-check` に `--ticket` が無ければ止まる | 参照の形を `#<番号>` にする。題の検査を外す。`closing_commits` に対象の番号を渡さない |
-| AC22・I1・I2（プロジェクトの設定） | メインディレクトリか今の作業ツリーの `.claude/settings.json` と `.claude/settings.local.json` の `env` に `REDMINE_URL` があると、利用者の `REDMINE_URL` と同じ値でも、リクエストが 0 件のまま止まる。`~/.claude/settings.json` の `env` にあるときは止まらない | 検査を外す。メインディレクトリだけを読む |
+| AC22・I1・I2（プロジェクトの設定） | メインディレクトリか今の作業ツリーの `.claude/settings.json` と `.claude/settings.local.json` の `env` に `REDMINE_URL` があると、利用者の `REDMINE_URL` と同じ値でも、リクエストが 0 件のまま止まる。`~/.claude/settings.json` の `env` にあるときは止まらない。メインディレクトリか、作業ツリーの根から作業ディレクトリまでの `.codex/config.toml` の `shell_environment_policy.set` に `REDMINE_URL` があっても、同じくリクエストが 0 件のまま止まり、`~/.codex/config.toml` にあるときは止まらない | 検査を外す。メインディレクトリだけを読む。Codex の設定を読まない |
 | AC22・I1・I2 | 目立つ値のキーが、出力・書いたファイル・送る本文・子の環境と引数に現れない。`ndf relay spawn` の環境は `REDMINE_API_KEY` を空文字で持ち、`ndf relay run` は最初の会話にも起動し直す会話にもキーを渡さない。NDF が起動した AI とレーンの `ndf` は Redmine へ接続せずに止まる。設定の接続先と違うホストへの転送を追わない。キーは `REDMINE_URL` へだけ送り、`REDMINE_URL` が無いか、設定の `url` と違えば、リクエストを 0 件のまま止まる | 取り出しを外す。伏せ字の対象に足さない。spawn の環境でキーを上書きしない。キーの無いプロセスで接続する。転送を追う。設定の `url` を送り先にする |
 | AC23・AC24・I7 | 今あるテストがすべて通り、`markdown` の値でも今と同じ呼び出しになる | `redmine` 以外を管理先の分岐で変える |
 | AC25 | テストが実際のサーバーへ接続しない | 差し替えを外すと接続の拒否で落ちる |
