@@ -1320,7 +1320,7 @@
     {
       "term": "計画の登録",
       "context": "ndf-parallel",
-      "meaning": "登録を有効にしたリポジトリで、並列開発計画の記録と引継ぎ文書を、同じリポジトリのブランチでない git ref（refs/ndf/plans/<計画名>）へ送り、ほかの PC とほかの人が読めるようにすること。送るかどうかの承認の条件は 設計 issues/issue-5391-design-behavior.md の「公開する値の扱い（I9）」と「公開の範囲の確認（I3）」に従う。送る値に残った秘密・メールアドレス・絶対パスなどを伏せる規則は 設計 issues/issue-5391-design-detail.md の「公開の検査」に従う。登録を外す手順は 設計 issues/issue-5391-design-behavior.md の「実行中に登録を外すとき」に従う",
+      "meaning": "登録を有効にしたリポジトリで、並列開発計画の記録と引継ぎ文書を、同じリポジトリのブランチでない git ref（refs/ndf/plans/<計画名>）へ送り、ほかの PC とほかの人が読めるようにすること。送るかどうかの承認の条件は 設計 issues/issue-5391-design-behavior.md の「公開する値の扱い（I9）」と「公開の範囲の確認（I3）」に従う。送る値は 設計 issues/issue-5391-design-detail.md の「公開の検査」にかける。この検査は、記録の中身に残った秘密・メールアドレス・絶対パスなどを伏せる。git ref の名前・tree の中のパス・コミットのメッセージは伏せられないので、どれかが検査に通らなければ、登録を何も送らない。登録を外す手順は 設計 issues/issue-5391-design-behavior.md の「実行中に登録を外すとき」に従う",
       "pending_source": "issues/issue-5391-design.md"
     },
     {
