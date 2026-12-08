@@ -223,7 +223,7 @@ issueOrPullRequest(number: 5335) {
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `resolve` | 照会の一時的な失敗 | 通信の失敗・5xx・利用上限 | `read_authors` か `permission` の `GitHubError`（`passing` が真） | `LookupStopped`（`transient`）を投げる | 呼び出し元が停止理由 `transient`、番号、残りの秒を出す | 何も書かない。待ちの記録から照会だけをやり直せる |
-| `resolve` | 照会する側の不足 | 401・`repository` が null・`PermissionUnknown` | `GitHubError`（`passing` が偽）、`PermissionUnknown` | `LookupStopped`（`precondition`）を投げる | 停止理由 `precondition`、番号か書き手と理由 | 照会する側を直した後、同じ出力でやり直せる |
+| `resolve` | 照会する側の不足 | 401・`repository` が null・`PermissionUnknown` | `GitHubError`（`passing` が偽）、`PermissionUnknown` | `LookupStopped`（`precondition`）を投げる | 停止理由 `precondition`、番号か書き手と理由。認証か権限の不足なら、GitHub の token とリポジトリの権限を管理する人に確認と修正を頼む案内（conductor は token も権限も変えない） | 権限を管理する人が直した後、同じ出力でやり直せる |
 | `resolve` | 照会先が無い | 作業場所のリポジトリにリモートが無い（`Affiliation.remote_url` が None） | `lookup` が None で余分な番号がある | 照会せずに `LookupStopped`（`precondition`）を投げる | 停止理由 `precondition`、照会先のリポジトリを求められないのでまとめによる対象の置き換えをしないこと | 何も書かない。リモートを設定してから同じ出力でやり直せる。スプリントの Issue のパスだけの出力なら今と同じく完了できる |
 | `_checked_group` | 確定した誤り | Issue が無い・PR・1 行目が形でない・スプリントの Issue を挙げない・スプリントの外の番号・書き手（作成者か編集した人）を特定できない・権限が write 未満 | `IssueAuthors` の値と `permission` の戻り | 誤りの文を返す | 呼び出し元が工程を完了にせず、誤りを並べる | 何も書かない。出力か本文を直して再実行できる |
 | `_overlaps` | 重なり | C と A を並べた・2 つの C が同じ A を挙げた | 対応と出力の番号の突き合わせ | 誤りの文を返す | 同上 | 同上 |
@@ -481,6 +481,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | --- | --- | --- | --- | --- | --- | --- |
 | `end_of_stage` | 照会が止まった | `LookupStopped` | `checked_output` | `waiting` に入れて返す。`run` が待ちの記録を書き、工程は失敗にしない | `wait` と `next` が `transient` か `precondition`、残りの秒、`next` | 待ちの記録から照会だけをやり直せる |
 | `end_of_stage` | 確定した誤り | `resolve` の `errors`・パスの欠け | `checked_output` の誤り | `failure` に `bad_report` を入れる（今と同じ） | 工程の失敗 | 今と同じく `retry` か `finish` |
+| `end_of_stage` | C の 1 行目の編集が先に必要 | 作業の結果の出力に `merge_edits`（C の番号・変える前と後の 1 行目）がある（設計書の「一部の番号だけを外す回の流れ」） | `checked_output` の前に `out` の `outputs.merge_edits` を見る | 検査も照会もせずに、`failure` に `precondition` を入れる | 工程の失敗。理由に変更案 | conductor が利用者の権限を確かめて編集を頼み、`merge_edits` を外した出力を `finish` で渡す |
 | `finish_requirements`・`guarded_write` | 回か `issues` が変わった | 検査の後に開き直し・ほかの `finish`・設計承認ゲートで外す回答 | `stage_epoch` と文脈の `issues` の読み直し | `EpochMoved` を投げる。呼び出し元が検査からやり直す（2 回続けば、`finish` は断り、自動の完了と待ちからの再開は何も書かずに最新の状態から決め直す） | `finish` の 2 回目は `refused`、打ち直しを求める | 何も書かない。打ち直せる |
 | `move_one` | 元のファイルが無い | 更新の前から動いていた旧版の移送が、前回の作業場所へ動かした | 退避の前の存在の確かめ | `MoveStopped`（`precondition`） | 読まなかった番号の無い記録の移送先と、ファイルを戻して打ち直す案内 | ファイルを戻せば今の回で打ち直せる |
 | `finish_requirements` | 完了済みにパスの違う出力 | 開き直さずに対象を変えようとした | 記録の `requirements_docs` のパスの集まりとの比較 | `model.Refused` | `refused`、`ndf progress retry <ID> 要求と受け入れ条件 --reason '<理由>' --later reopen` の案内 | 何も書かない |
@@ -529,7 +530,7 @@ PR ごとの行の状態は、次の 4 つである。1 つの PR に取り消�
 | --- | --- | --- | --- |
 | `stage_epoch` | 完了の後 → 完了の番号 | 待ちの記録の後でも変わらない。番号が同じ並びのまま開き直す → 変わる | — |
 | `converted` | `outputs.issues`・`outputs.merged` を外し警告を出す | 置き換えの無い経路でも外す | 形の誤り → 今と同じ誤り |
-| `end_of_stage` | C の 1 本 → 出力・置き換え・終了の 3 つの事象 | A・B だけ → 照会せず今と同じ事象 | 初回の照会の停止 → `waiting` の `outputs` に照会の前に読んだパスと SHA-256。誤り → `bad_report` |
+| `end_of_stage` | C の 1 本 → 出力・置き換え・終了の 3 つの事象 | A・B だけ → 照会せず今と同じ事象。C・B の出力に `merge_edits` がある → `lookup` を呼ばずに `precondition` の失敗 | 初回の照会の停止 → `waiting` の `outputs` に照会の前に読んだパスと SHA-256。誤り → `bad_report` |
 | `creation_finish` | C の 1 本 → 置き換えの事象 | 置き換えが無い → None | 照会の停止 → `LookupStopped` が上がる |
 | `finish_requirements` | 未完了 → 終了と出力 | 回が変わる → `EpochMoved`。要求の工程の行の事象は変わらず、設計の行の外す回答で `issues` だけが変わる → `EpochMoved` | 完了済みにパスの違う出力 → `Refused` |
 | `guarded_write` | 回と `issues` が同じ → 下書きを返す | 要求の工程の行の事象は変わらず、別の行の設計承認の回答で `issues` が変わる → `EpochMoved`（自動の完了と待ちからの再開の両方で、外された Issue を戻さない） | 回が変わる → `EpochMoved` |
