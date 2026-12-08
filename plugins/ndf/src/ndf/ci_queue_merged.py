@@ -340,16 +340,24 @@ class PlainCheck(NamedTuple):
     attributed: bool
 
 
+class Unconfirmed(NamedTuple):
+    """編集の有無を確かめられず値に使わない記録 1 件。本文は書き換えられているかもしれないので、承認の値は持たず、コメントの ID と作成の
+    時刻（REST の `created_at`。本文によらない）だけを持つ。"""
+
+    comment_id: int
+    created_at: str
+
+
 class PlainRecords(NamedTuple):
     """PR の通常のマージの記録。`edited_checks` は、実行アカウントが書いた突き合わせの記録のうち、編集されたと分かり値に使わないものの数。
-    `unconfirmed_checks`・`unconfirmed_sends` は、突き合わせ・送信の記録のうち、編集の有無を確かめられず値に使わないものの数
-    （編集されたとは言えないので `edited_checks` に混ぜない）。"""
+    `unconfirmed_checks`・`unconfirmed_sends` は、突き合わせ・送信の記録のうち、編集の有無を確かめられず値に使わないもの
+    （編集されたとは言えないので `edited_checks` に混ぜない）。返す値を保留するかは `check_unsettled`・`send_unsettled` で決める。"""
 
     sends: tuple[PlainSend, ...]
     checks: tuple[PlainCheck, ...]
     edited_checks: int
-    unconfirmed_checks: int = 0
-    unconfirmed_sends: int = 0
+    unconfirmed_checks: tuple[Unconfirmed, ...] = ()
+    unconfirmed_sends: tuple[Unconfirmed, ...] = ()
 
 
 def _binding_lines(b: PlainBinding) -> str:
@@ -480,7 +488,9 @@ def plain_records(comments: Sequence[Authored], viewer: Viewer, edited: Mapping[
     編集された記録は本文が書き換えられているかもしれないので、承認とマージのコミットを確かめずに数だけを持つ。"""
     sends: list[PlainSend] = []
     checks: list[PlainCheck] = []
-    edited_checks = unconfirmed_checks = unconfirmed_sends = 0
+    edited_checks = 0
+    unconfirmed_checks: list[Unconfirmed] = []
+    unconfirmed_sends: list[Unconfirmed] = []
     for c in comments:
         if not _by_viewer(c, viewer):
             continue
@@ -491,13 +501,14 @@ def plain_records(comments: Sequence[Authored], viewer: Viewer, edited: Mapping[
         if release_approval.TRAIL_MARK in c.body:
             continue
         if c.comment_id not in edited:
-            unconfirmed_checks += is_check
-            unconfirmed_sends += not is_check and merge_approval.PLAIN_SEND_MARK in c.body
+            unknown = Unconfirmed(c.comment_id, c.created_at)
+            unconfirmed_checks += [unknown] if is_check else []
+            unconfirmed_sends += [unknown] if not is_check and merge_approval.PLAIN_SEND_MARK in c.body else []
             continue
         value = _plain_send_of(c) if merge_approval.PLAIN_SEND_MARK in c.body else _plain_check_of(c) if is_check else None
         sends += [value] if isinstance(value, PlainSend) else []
         checks += [value] if isinstance(value, PlainCheck) else []
-    return PlainRecords(tuple(sends), tuple(checks), edited_checks, unconfirmed_checks, unconfirmed_sends)
+    return PlainRecords(tuple(sends), tuple(checks), edited_checks, tuple(unconfirmed_checks), tuple(unconfirmed_sends))
 
 
 def _same_approval(recorded: PlainBinding, b: PlainBinding) -> bool:
@@ -525,6 +536,24 @@ def pick_check(records: PlainRecords, b: PlainBinding, merge_sha: str) -> Option
 def attributed_check(records: PlainRecords, b: PlainBinding, merge_sha: str) -> bool:
     """主体を確定した突き合わせの記録があるか。返す値の選択には使わない。"""
     return any(c.attributed for c in _checks_of(records, b, merge_sha))
+
+
+def check_unsettled(records: PlainRecords, chosen: Optional[PlainCheck]) -> bool:
+    """編集の有無が分からない突き合わせの記録が、`pick_check` の選ぶ最初の記録を変えうるか。`chosen` より前に書かれた（ID が小さい）
+    記録があるとき、`chosen` が None なら 1 件でもあるとき真。真なら呼び手は確定値を返さない。`chosen` より後の記録は最初の記録を
+    変えないので数えない（後から書かれた記録の欠けで、初回の確定値を保留にしない）。"""
+    return any(chosen is None or u.comment_id < chosen.comment_id for u in records.unconfirmed_checks)
+
+
+def send_unsettled(records: PlainRecords, merged_at: Optional[str]) -> bool:
+    """編集の有無が分からない送信の記録のうち、経路の証拠になりうる（マージより後と確かめられない）ものがあるか。`pick_send` と同じく、
+    マージと同じ秒・時刻を読めない記録も含める。マージより後の記録だけなら偽（送信の記録が無いときと同じに扱う）。"""
+    merged = epoch_of(merged_at)
+    for u in records.unconfirmed_sends:
+        at = epoch_of(u.created_at)
+        if at is None or merged is None or at <= merged:
+            return True
+    return False
 
 
 def later_confirmed(records: PlainRecords, b: PlainBinding, merge_sha: str, chosen: PlainCheck) -> dict[str, Any]:

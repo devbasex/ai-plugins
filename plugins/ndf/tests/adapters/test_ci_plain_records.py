@@ -91,7 +91,7 @@ def test_4990_only_unedited_records_of_the_running_account_are_values() -> None:
 
 def test_4990_a_record_edited_in_the_second_it_was_written_is_not_a_value() -> None:
     """REST の時刻では見分けられない作成と同じ秒の編集も、GraphQL の編集の情報で編集されたと分かれば値に使わず `edited_checks` に数える。
-    編集の情報が返らなかった記録は、編集されたとは言えないので `unconfirmed_checks`・`unconfirmed_sends` に分けて数え、値には使わない。"""
+    編集の情報が返らなかった記録は、編集されたとは言えないので `unconfirmed_checks`・`unconfirmed_sends` に分けて持ち、値には使わない。"""
     edits = [
         {"comment_id": 1, "last_edited_at": None, "includes_created_edit": False},
         {"comment_id": 2, "last_edited_at": _BEFORE, "includes_created_edit": False},
@@ -100,8 +100,43 @@ def test_4990_a_record_edited_in_the_second_it_was_written_is_not_a_value() -> N
     flags = ci_queue_merged.edit_flags(edits)
     assert flags == {1: False, 2: True, 3: True}
     got = _read(_sent(1), _checked(2, {"approval_revoked": True}), _checked(3), _checked(4), _sent(5), edited=flags)
-    assert got == ci_queue_merged.PlainRecords((ci_queue_merged.PlainSend(1, _BEFORE, _BINDING),), (), 2, 1, 1)
+    assert got == ci_queue_merged.PlainRecords(
+        (ci_queue_merged.PlainSend(1, _BEFORE, _BINDING),),
+        (),
+        2,
+        (ci_queue_merged.Unconfirmed(4, _BEFORE),),
+        (ci_queue_merged.Unconfirmed(5, _BEFORE),),
+    )
     assert ci_queue_merged.pick_check(got, _BINDING, merge_hub.MERGE_SHA) is None
+
+
+def test_4990_an_unconfirmed_check_record_holds_back_only_when_it_can_change_the_first_record() -> None:
+    """編集の有無が分からない突き合わせの記録は、選んだ最初の記録より前に書かれたときだけ確定値を保留させる。後から書かれた記録の欠けでは、
+    初回の確定値をそのまま返す。"""
+    records = _read(_checked(2), _checked(1), _checked(3), edited={2: False})
+    chosen = ci_queue_merged.pick_check(records, _BINDING, merge_hub.MERGE_SHA)
+    assert chosen.comment_id == 2
+    assert ci_queue_merged.check_unsettled(records, chosen)
+    later_only = _read(_checked(2), _checked(3), edited={2: False})
+    assert not ci_queue_merged.check_unsettled(later_only, ci_queue_merged.pick_check(later_only, _BINDING, merge_hub.MERGE_SHA))
+    assert ci_queue_merged.check_unsettled(_read(_checked(3), edited={}), None)
+    assert not ci_queue_merged.check_unsettled(_read(_checked(3)), None)
+
+
+@pytest.mark.parametrize(
+    ("created_at", "merged_at", "unsettled"),
+    [
+        (_BEFORE, _MERGED_AT, True),
+        (_SAME_SECOND, _MERGED_AT, True),
+        ("", _MERGED_AT, True),
+        (_AFTER, None, True),
+        (_AFTER, _MERGED_AT, False),
+    ],
+)
+def test_4990_an_unconfirmed_send_record_holds_back_only_when_it_can_be_evidence(created_at, merged_at, unsettled) -> None:
+    """編集の有無が分からない送信の記録は、マージより後と確かめられないときだけ保留させる。マージより後の記録だけなら、送信の記録が無いときと同じ。"""
+    records = _read(_sent(5, created_at=created_at), edited={})
+    assert ci_queue_merged.send_unsettled(records, merged_at) is unsettled
 
 
 def test_4990_only_record_candidates_are_sent_to_the_edit_lookup() -> None:
