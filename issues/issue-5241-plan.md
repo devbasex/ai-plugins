@@ -31,7 +31,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclu
 
 ## タスク分解
 
-分け方と順番の理由: 種類は不具合なので、最初に落ち方を再現する手段を置く。落ちるのはスレッドの前後が OS に左右されるときだけで、今のコードでは毎回落ちる再現のテストを書けない。そのため、要求の検証手段の 100 回の繰り返しを打てるようにすることを最初のタスクにし、今のテストが繰り返しの中で落ちうることを確かめる。次に、本番の部品 `Fetcher` に走らせ方を差し替える口を作る（詳細設計の依存の向きで、テストの補助がこの口を使うため）。続いて補助を足し、最後に対象のテストを補助の上へ書き換える。どのタスクも、終えた時点で中継のテストがすべて通る。
+分け方と順番の理由: 種類は不具合なので、最初に落ち方を再現する手段を置く。落ちるのはスレッドの前後が OS に左右されるときだけで、今のコードでは毎回落ちる再現のテストを書けない。そのため、要求の検証手段の 100 回の繰り返しを打てるようにすることを最初のタスクにし、今のテストが繰り返しの中で落ちうることを確かめる。次に、本番の部品 `Fetcher` に走らせ方を差し替えるインターフェースを作る（詳細設計の依存の向きで、テストの補助がこのインターフェースを使うため）。続いて補助を足し、最後に対象のテストを補助の上へ書き換える。どのタスクも、終えた時点で中継のテストがすべて通る。
 
 ### Task 1: 100 回の繰り返しを打てるようにし、今の落ち方を再現する
 
@@ -40,7 +40,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclu
 - **満たす受け入れ条件:** 無し（条件 4 の確かめの手段を用意する）
 - **進め方:** テスト駆動にしない（依存の追加だけで、振る舞いを持たない）。足した後、今の形で落ちうるかを確かめるため、書き換える対象の 4 つのテストを 100 回ずつ、1 回の pytest の起動で打って記録する。4 つは、上限の行を取り直しで確かめる 2 つ（条件 1・2）と、取得の完了を待たずに見回りが続くテスト、取り直した使用率が 100% の間は従量課金の接続に留まるテストである。コマンドは次のとおりで、条件 4 の確かめ（要求仕様書の検証手段の「テスト（繰り返し）」。条件 1・2 の 2 つだけを指定する）とは対象が違う: `cd plugins/ndf && uv run --frozen --project . pytest -q --count 100 tests/domains/relay/test_relay_wrapper_guard.py::test_4404_a_limit_line_confirmed_by_the_refetch_switches tests/domains/relay/test_relay_wrapper_guard.py::test_4404_a_limit_line_refuted_by_the_refetch_keeps_the_account tests/domains/relay/test_relay_wrapper_guard.py::test_d4_a_fetch_that_waits_does_not_stop_the_patrol_or_the_relay tests/domains/relay/test_relay_wrapper_guard.py::test_d8_d11_a_fetch_that_returns_100_keeps_the_patrol_on_metered`。落ちなかったときも、その回数と結果を記録して次へ進む
 
-### Task 2: 取得の部品に走らせ方の口と溜まった仕事を流すメソッドを足す
+### Task 2: 取得の部品に走らせ方のインターフェースと溜まった仕事を流すメソッドを足す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py`・`plugins/ndf/tests/domains/relay/test_wrapper_fetch.py`
 - **変更内容:** 詳細設計の「取得の部品」の関数の仕様のとおり（設計書の決定 1・3）。`_Host` は `Fetcher(fetch, start=…)` で起動を止め、`run_jobs` は `run_pending` を呼ぶ
@@ -86,7 +86,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclu
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（準備のリファクタリング） | しない | 触るコードのファイルは `wrapper_fetch.py`（171 行）、`relay_children.py`（312 行）、`test_relay_wrapper_guard.py`（520 行・テスト 20 件）、`test_wrapper_fetch.py`（114 行・テスト 4 件）。同じファイルを触るタスクは最大で 4 つのうち 2 つ（`test_relay_wrapper_guard.py`）。どれも 600 行を下回り、`Fetcher` の口の追加は今の `_work` の中身を `_run_one` へ切り出すだけで済む |
+| 実装の前（準備のリファクタリング） | しない | 触るコードのファイルは `wrapper_fetch.py`（171 行）、`relay_children.py`（312 行）、`test_relay_wrapper_guard.py`（520 行・テスト 20 件）、`test_wrapper_fetch.py`（114 行・テスト 4 件）。同じファイルを触るタスクは最大で 4 つのうち 2 つ（`test_relay_wrapper_guard.py`）。どれも 600 行を下回り、`Fetcher` のインターフェースの追加は今の `_work` の中身を `_run_one` へ切り出すだけで済む |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `plugins/ndf/tests/support/relay_children.py` | #2588 の単位（`make_settings`）と #5241 の単位（`run_wrapper`・`FakeWall`・`FetchingChild`）が同じ補助のファイルを触る。単位をまたいで、ラッパーのテストの設定と時計の組み立てに重複が出ていないかを見る |
 
