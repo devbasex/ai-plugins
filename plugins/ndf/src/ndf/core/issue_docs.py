@@ -25,6 +25,7 @@ from ndf.core.plan.issue_paths import (  # noqa: F401
     PREFIX,
     REQUIREMENTS_SUFFIX,
     UNITS_SUFFIX,
+    _doc_pattern,
     design_issues,
     design_only_issues,
     document_issues,
@@ -46,7 +47,7 @@ KINDS = {suffix: suffix.removeprefix("-") for suffix in (REQUIREMENTS_SUFFIX, DE
 @cache
 def _new_shape() -> re.Pattern[str]:
     """新しい形 `issues/<Issue のディレクトリ>/<名前>`（第 1 グループがディレクトリの番号の並び）。"""
-    return re.compile(f"{re.escape(folder())}/({NUMBER_SEQUENCE})/{NAME}")
+    return _doc_pattern(NUMBER_SEQUENCE, NAME)
 
 
 @cache
