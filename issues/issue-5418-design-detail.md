@@ -605,7 +605,8 @@ ndf/
 | `RedmineFiling.create` | `domains/crossreview/leftover.py` | 新設 | `(self, title: str, body: str, mark: str) -> str` | PR の番号と指摘の識別子を由来の鍵にして `write.create` で起票し、`redmine#<番号>` を返す。本文は、`body` の後ろに `ndf-id` の行、最後の行に目印（`mark`）の順に並べる |
 | `RedmineFiling.issues_url` | `domains/crossreview/leftover.py` | 新設 | `(self) -> str` | `"redmine#"` を返す。`record_body` と `record_entries` が記録の番号を `redmine#<番号>` の形で書いて読む |
 | `RedmineFiling.ticket_trusted` | `domains/crossreview/leftover.py` | 新設 | `(self, listed: Listed, recorded: Collection[int]) -> bool` | Redmine のチケットの作者を信用するか。下の「チケットの作者の信用」 |
-| `GitHubFiling.ticket_trusted` | `domains/crossreview/leftover.py` | 新設 | 同上 | 今の `_trusts(listed.author, listed.author_id, listed.association)` と同じ判定（`me`・`issue_account_ids`・`port.trusts`） |
+| `Port.ticket_trusted`・`GitHubIssues.ticket_trusted` | `domains/crossreview/leftover.py` | 新設 | 同上 | `Port` に足す。`recorded` は、`_Filing` が記録の `Port.account_key` の並びから渡す。GitHub の実装は、今の `_trusts` と同じ判定（作者の ID が `viewer().account_id` か `recorded` にあるか、`trusts(author, association)` が真）にする |
+| `Port.account_key` | `domains/crossreview/leftover.py` | 新設 | 属性 `account_key: str` | 起票に使った利用者の ID を記録に持つキー。`GitHubIssues` は今の `issue_account_ids`、`RedmineFiling` は `ticket_account_ids`。`_Filing.done` は、このキーの並びに今の利用者の ID を足す |
 | `primary_of` | `domains/crossreview/leftover.py` | 変更 | 変えない | `core/tracker.kind_of` を呼ぶ（中身を移す） |
 
 **起票した本文の最後の行は、指摘の目印にする。** 今の `leftover_decide.matches_finding` は、目印が本文の最後の行であることを求める（`_final_line(listed.body) == issue_mark(ident)`）。`write.create` が本文の末尾に `ndf-id` の行を足すと、目印が最後の行でなくなり、次の cross-review の実行で自分の起票を見つけられずに 2 件目を起票する。そこで `RedmineFiling.create` は目印を `write.create` の `keep_last` に渡し、`write.create` は `with_id_line` で `ndf-id` の行を目印の行の前に入れる（「本文の保存先」）。`matches_finding` は変えない。
