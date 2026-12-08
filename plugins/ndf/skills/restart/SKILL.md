@@ -111,6 +111,7 @@ Pull Request から次のセッションが読み直す。
 | `next` に `migrate` のコマンド | それを打ってから `next` をもう一度打つ |
 | `stopped`（`needs_human`）で、今回の工程が読む文書が承認待ちか移せない | 工程を止める。承認待ちは下の「人に聞いて移す」をし、移せないものは理由を解いてから `next` を打ち直す |
 | 工程のコマンドと、`warnings` にほかの Issue の文書の承認待ち（`propose` のコマンド付き） | 返された工程を進める。並行して、`warnings` の `propose` で下の「人に聞いて移す」をする |
+| 工程のコマンドと、`warnings` に用語集の設定の対象パスの書き換えの承認待ち（`propose --operation settings` のコマンド付き） | 返された工程を進める。並行して、`warnings` のコマンドで下の「人に聞いて移す」をする。承認されたら `--with-settings` を付けて `migrate` を打つ。聞かずにおくと、新しい配置の文書が用語の検査から外れたままになる |
 
 手で再開するときは次を打つ。追跡しているファイルは worktree で移る（メインディレクトリでは動かさない）。
 
@@ -130,9 +131,13 @@ ndf records issues migrate --root <作業場所>             # 移す。もう�
 次の内容を書いて利用者に聞く。
 
 1. 作業場所（`--root` に渡したパス）
-2. ファイルごとの移動元（`path`）・移動先（`target`）・リンクの変更（`changes` の変更前と変更後の行）
-3. 用語集の設定を変更するとき（`--operation settings`）は、設定ファイル（`.ndf/glossary.json`）の対象パスの変更前と変更後（`changes`）
-4. その変更を承認するか。一覧の識別子（`metrics.list`）と SHA-256（`metrics.sha256`）を添える
+2. ファイルごとの移動元（`path`）と移動先（`target`）
+3. ファイルごとのリンクの変更。`changes` と `index_changes` は、変わるリンクごとに行番号（`line`）と、変更前と変更後の
+   リンク先（`before`・`after`）を返すので、その値を示す。`changes` は作業ツリーのファイルに、`index_changes` はステージ済みの版に
+   適用する変更である。`index_changes` があれば、ステージ済みの版の変更であることを添えて、`changes` と分けて示す
+4. 用語集の設定を変更するとき（`--operation settings`）は、設定ファイル（`.ndf/glossary.json`）の対象パスの変更前と変更後
+   （`changes` の `before`・`after`）
+5. その変更を承認するか。一覧の識別子（`metrics.list`）と SHA-256（`metrics.sha256`）を添える
 
 識別子とハッシュ値だけを示して聞かない。**利用者の回答を受けてから** `answer` で記録し、承認されたら `migrate` を打つ。
 回答が無いまま `answer` を打たない。
