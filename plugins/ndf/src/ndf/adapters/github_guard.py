@@ -581,13 +581,19 @@ def _review_states(reviews: Any) -> Optional[list[str]]:
     return [r["state"] for r in reviews]
 
 
+def _fine_reason(req: Required) -> Optional[str]:
+    """細かいレビューの条件（`Required.fine`）が規則にあれば拒否の理由の文（無ければ None）。`review_verdict` と、送る直前に
+    必須チェックより先に確かめる `_rule_stop` の両方がこれを使う。"""
+    return f"NDF が満たしたと確かめられないレビューの条件 {', '.join(req.fine)}" if req.fine else None
+
+
 def review_verdict(req: Required, reviews: Optional[Sequence[dict]], decision: Optional[str]) -> Optional[tuple[str, str]]:
     """決定 6 の条件 3（必須レビュー）。レビューの規則が無ければ None。細かいレビューの条件が規則にあれば `refused`。レビューの
     一覧を読めない・`reviewDecision` が表に無い値なら `unknown`。最新のレビューの `APPROVED` の数が規則の承認の数に届かない・
     `CHANGES_REQUESTED` がある（承認の数が 0 でも）・`reviewDecision` が未達を示すなら `not_ci`。満たせば None。"""
-    if req.fine:
-        names = ", ".join(req.fine)
-        return "refused", f"NDF はレビューの条件 {names} を満たしたと確かめられない。{QUEUE_GUIDE}"
+    fine = _fine_reason(req)
+    if fine is not None:
+        return "refused", f"{fine}。{QUEUE_GUIDE}"
     if req.approvals is None:
         return None
     states = _review_states(reviews)
@@ -673,8 +679,9 @@ def _rule_stop(req: Required, view: RuleView, repo: dict, guard: Guard) -> Optio
         reasons.append(f"直線の履歴を求める規則があり、承認した方式 {guard.commit} では満たせない")
     if req.methods is not None and guard.commit not in req.methods:
         reasons.append(f"規則が許す方式 {', '.join(req.methods) or '（無し）'} に承認した方式 {guard.commit} が無い")
-    if req.fine:
-        reasons.append(f"NDF が満たしたと確かめられないレビューの条件 {', '.join(req.fine)}")
+    fine = _fine_reason(req)
+    if fine is not None:
+        reasons.append(fine)
     return f"{'。'.join(reasons)}。{QUEUE_GUIDE}" if reasons else None
 
 
