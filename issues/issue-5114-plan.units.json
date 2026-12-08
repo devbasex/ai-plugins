@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "issues": [
+    5114
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "設定の順で最初の suite がテストのファイルを取る振る舞いをテストで縛る",
+      "files": [
+        "plugins/ndf/tests/testing/test_scoped.py"
+      ],
+      "lines": 45,
+      "criteria": [
+        "5114:1",
+        "5114:2",
+        "5114:3"
+      ],
+      "after": []
+    }
+  ],
+  "units": [
+    {
+      "name": "関連テストの suite の選び方を縛る",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    }
+  ]
+}
