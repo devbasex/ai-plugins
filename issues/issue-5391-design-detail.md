@@ -89,15 +89,15 @@ ci_cli.py / ci_queue.py
 | `progress/store_transfer.py` | 新設 | 計画の下のステートマシンを読み書きする | `store` | `MachineRecord` | `read_tree`・`write_machine`（新設） |
 | `progress/store.py` | 変更 | 事象の保存 | 今と同じ | モジュール | `read_last_of_kinds`（新設） |
 | `progress/plan/suspend.py` | 新設 | 一時停止を進める | `export`・`plan`・`lane/launch`・`relay/stop_signal`・`adapters/git` | `Probe`・`Blocker`・`Gap` | `blockers`・`step`・`submodule_gaps`・`stop_reason`・`boundary_stop`（新設） |
-| `progress/plan/importing.py` | 新設 | 登録から手元を作る | `refs`・`lock`・`portable`・`compare`・`record`・`store_transfer`・`worktree/create` | `ResumeResult` | `resume`・`relaunch_lane`・`placeable`・`place_handoffs`・`find_clone`・`lane_head`・`write_question`・`approved_digests`（新設） |
+| `progress/plan/importing.py` | 新設 | 登録から手元を作る | `refs`・`lock`・`portable`・`compare`・`record`・`store_transfer`・`worktree/create` | `ResumeResult` | `resume`・`relaunch_lane`・`placeable`・`place_handoffs`・`find_clone`・`lane_head`・`write_question`・`approved_digests`・`handover_targets`（新設） |
 | `progress/plan/reconcile.py` | 新設 | GitHub と照合する | `adapters/github`・`land_judge`・`reopening`・`plan` | `Evidence` | `reconcile`・`approval_holds`・`passed_gates`・`lost_work`（新設） |
 | `progress/plan/listing.py` | 新設 | 登録された計画を並べる | `refs`・`lock_decide` | `Entry` | `entries`（新設） |
-| `progress/plan/__init__.py` | 変更 | 計画の遷移 | 今と同じ | モジュール | `suspend_plan`・`finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached`（新設）、`start_plan`（変更） |
-| `progress/plan/cli.py`・`cli_parser.py` | 変更 | `ndf lanes` のエントリポイント | 上の要素 | モジュール | `_cmd_suspend`・`_cmd_list`（新設）、`_check_start`・`_cmd_create`・`_cmd_request_answer`・`_stop_at_boundary`（変更） |
+| `progress/plan/__init__.py` | 変更 | 計画の遷移 | 今と同じ | モジュール | `suspend_plan`・`finish_suspend`・`hold_plan`・`lift_hold`・`mark_detached`・`mark_reattached`・`resume_handover`（新設）、`start_plan`（変更） |
+| `progress/plan/cli.py`・`cli_parser.py` | 変更 | `ndf lanes` のエントリポイント | 上の要素 | モジュール | `_cmd_suspend`・`_cmd_list`（新設）、`_check_start`・`_cmd_create`・`_cmd_request_answer`・`_cmd_request_close`・`_stop_at_boundary`（変更） |
 | `progress/plan/{run,run_decide,run_state,run_acts}.py` | 変更 | 書き出しの時機と一時停止、承認を待っていたレーンの起動 | `export`・`suspend`・`importing` | `Export`・`SuspendStep`（新設の act） | `_after_observe`・`_end_of`・`_perform`（変更） |
 | `progress/plan/{deliver_decide,keep,keep_decide,wait,wait_decide,status_view}.py` | 変更 | 足した状態の扱い | 今と同じ | モジュール | 状態の分岐（変更） |
-| `progress/plan/{release_ports,release_settle,release_shared}.py` | 変更 | 送らなかった CD の起動 | `adapters/github` | `DispatchBlocked`（新設） | `dispatch`・`_dispatch_merge`（変更） |
-| `progress/lane/{__init__,types,fold,waits}.py` | 変更 | 足した事象の畳み込み | 今と同じ | `PlanView` に `hold`・`detached` | `_fold` の表・作業単位の開始と起床の判定（変更） |
+| `progress/plan/{release_ports,release_settle,release_shared}.py` | 変更 | 送らなかった CD の起動と、CD の引き継ぎの保留 | `adapters/github` | `DispatchBlocked`（新設） | `handover_digest`（新設）、`dispatch`・`_dispatch_merge`・`_settle_seen`・`_after_dispatch`・`_stuck_reason`（変更） |
+| `progress/lane/{__init__,types,fold,waits}.py` | 変更 | 足した事象の畳み込み | 今と同じ | `PlanView` に `hold`・`detached` | `_fold` の表・`_fold_closed`・作業単位の開始と起床の判定（変更） |
 | `progress/lane/launch.py` | 変更 | レーンの起動 | 今と同じ | `LaneEnv`（新設） | `spawn`・`replace`・`_spawn_args`（変更） |
 | `progress/run.py` | 変更 | `ndf progress next` | `suspend` | モジュール | next のエントリポイント（変更） |
 | `domains/loop/cli.py` | 変更 | `ndf loop get` | `suspend` | モジュール | `_get`（変更） |
@@ -372,9 +372,16 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `render_dispatch_unsent` | `core/release_approval.py` | 新設 | `render_dispatch_unsent(intent: DispatchIntent, reason: str) -> str` | 状態の代わりに「送らなかった」と理由を持つ応答の記録を作る |
 | `DispatchSlots.next_turn` | `domains/release/approval_decide.py` | 新設 | `next_turn(slot: str) -> int` | 送らなかったものを含む全部の意図の次の番号を返す |
 | `DispatchSlots.segment` | 同上 | 変更 | 変えない | 送らなかった意図を外す（`used`・待ち・期限に数えない） |
-| `_dispatch_merge` | `progress/plan/release_settle.py` | 変更 | 変えない | `DispatchBlocked` を試行に数えず `release_unsent` を書く |
+| `_dispatch_merge` | `progress/plan/release_settle.py` | 変更 | 変えない | `DispatchBlocked` を試行に数えず `release_unsent` を書く。引き継ぎの保留の間に送るときは、`release_dispatched` に `handover_resume`（使った許可のダイジェスト）を書く。記録を書く排他の中で許可が残っていることを確かめ直し、残っていなければ送らない |
 | `_observe_run` | `progress/plan/release_settle.py` | 変更 | 変えない | 取り込んだ範囲（`plan_imported`）にある `release_dispatched` では、一覧への反映の待ちの起点を、記録の `at` と取り込んだ時刻の遅い方にする |
-| `_observe_merge` | `progress/plan/release_settle.py` | 変更 | 変えない | 承認済みで PR が開き、`release_dispatched` の無いリクエストが、記録が欠けうる再開（`plan_imported` に、直前のロックの保持者がこの PC でないか、`--adopt local` で捨てた登録にそのリクエストの `release_dispatched` があったことを残す）に当たれば、`unlinked` を返す。人が `--resume-run 0` で閉じた後は今と同じ |
+| `_settle_seen` | `progress/plan/release_settle.py` | 変更 | 変えない | 承認のリクエストの CD の引き継ぎの保留（`handover_held`）と、残っている送信の許可（`handover_allow`。人の再開のダイジェスト）を観測に足す |
+| `_after_dispatch` | 同上 | 変更 | 変えない | 送信（`merge`）を返す前に `handover_held` を見る。保留の間は、送信の許可があり、そのダイジェストを今の値から求め直して一致するときだけ `merge` を返し、ほかは `stuck` を返す。起動の記録の有無（初回の送信か送り直しか）によらず、この判定を先にする。待ち（`wait`）と結果の記録は変えない |
+| `_stuck_reason` | 同上 | 変更 | 変えない | 引き継ぎの保留で止めたときは、新しい理由の文 `HANDOVER_HELD` とダイジェストを返す。文は、起動の記録が欠けうることと、実行の一覧を確かめ、人の回答の後に `--resume-handover` で閉じる手順を案内する |
+| `handover_digest` | 同上 | 新設 | `handover_digest(plan: str, stuck: str, ready: lane.Request, head: str) -> str` | 計画名・止まりのリクエスト・承認のリクエスト・PR の番号・PR の HEAD・承認資料のダイジェスト・最後に記録された試行の起動の識別子から、再開の承認対象のダイジェストを求める（`launch_records.canonical_sha`） |
+| `resume_handover` | `progress/plan/__init__.py` | 新設 | `resume_handover(conn, pid: str, key: str, reason: str, digest: str, answered: Callable[[str], Optional[str]]) -> None` | 引き継ぎの保留で止まった `release_stuck` を閉じる。`answered` が人の回答の記録に同じダイジェストを見つけ（記録の位置を返す）、今の値から求め直したダイジェストと一致するときだけ、`request_closed` を `human` として書き、中身に `resume_handover`（ダイジェスト）と `answer`（回答の記録の位置）を載せる。合わなければ `Refused`。`registry` を import しないため、記録の読み口は呼び手が渡す |
+| `_cmd_request_close` | `progress/plan/cli.py`・`cli_parser.py` | 変更 | `--resume-handover <ダイジェスト>` を足す | `importing.approved_digests` で人の回答の記録を引いて `resume_handover` を呼ぶ。合わなければ `gate` を返す。`--resume-run` と同時には指定できない |
+| `_fold_closed` | `progress/lane/fold.py` | 変更 | 変えない | `resume_handover` を持つ閉じる事象は、承認のリクエストに送信の許可を 1 回分（`handover_allow` にダイジェスト）置く。試行の回数を 0 に戻さず、`RESUMED`・`RESUMED_RUN` も立てない。`resume_run` を持つ閉じる事象は今と同じで、保留を解かない |
+| `_fold`（`release_handover_held`・`release_dispatched`） | 同上 | 変更 | 変えない | `release_handover_held` は承認のリクエストに `handover_held`（理由・直前の保持者・登録にだけあった試行）を置く。`handover_resume` を持つ `release_dispatched` は、同じダイジェストの `handover_allow` を消す（許可を使い切る）。保留は、結果の記録か、承認のリクエストが閉じるまで残る |
 | `spawn`・`replace` | `progress/lane/launch.py` | 変更 | 引数に `registry: Optional[LaneEnv] = None` を足す | レーンの環境へ計画の保存先と控えの場所を渡す |
 
 - `check`
@@ -395,6 +402,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 - **番号の取り方**: 今の `used(slot) + 1` のままだと、送らなかった意図を数えない分だけ打ち直しが同じ番号になり、`first_per_key` が後の記録を無効にする。そこで番号だけは全部の意図から取る
 - **まとめたリリースの事象**: まとめたリリース（複数の PR をまとめた承認の後に、耐久ワークフローが `release_settle._dispatch_merge` で CD を起動する経路）で、ロックの確認のために送らなかった起動は、事象 `release_unsent` に記録する。中身は起動の識別子・理由・その前の起動の記録である。事象を畳み込むと、リクエストの起動の記録はこの事象の前の値へ戻る。そのため、送らなかった起動は起動の回数に入らず、`attempts_of` と待ちの判定は変えなくてよい。次の起動は、この事象より後のロックの更新が受け付けられるまで行わない。同じ事象が積み上がるのを防ぐためである
 - **`LandingRefused` は `GitHubError` の下に置かない**: `send_guarded` の送り直しに拾われないようにするためである
+- **CD の引き継ぎの保留**: 保留は、起動の可否の判定（`_after_dispatch`）で、起動の記録の有無より先に見る。既存の `unlinked` は起動の記録がある前提の状態で、記録の無いリクエストでは `_after_dispatch` が `unlinked` を見る前に送信へ進む。そのため、`_observe_merge` から `unlinked` を返す形にはしない。再開も、既存の `resume_cancelled`（実行 ID の一致だけを確かめ、`organizer` として書く）とは別の `resume_handover` にする。人の回答の記録とダイジェストを確かめ、1 回分の送信の許可だけを置く（データ構造と処理の流れの「起動の記録が欠けうる引き継ぎでは自動で起動しない」）
 
 ### 異常系の処理
 
@@ -417,7 +425,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | --- | --- | --- | --- |
 | `parallel-registry.export-interval` | 閾値 | `contracts/limits/parallel-registry.export-interval.json` | 600 秒 |
 | `parallel-registry.lock-ttl` | 閾値 | `contracts/limits/parallel-registry.lock-ttl.json` | 1800 秒 |
-| `Record` | 型 | `progress/registry/record.py` | 作った人・保存先・送ろうとしたコミット・受け付けられたコミット・ロックの受け付けの時刻・内容の識別値・最後の番号・済んでいない最後の書き出しと理由・済んでいない外し・承認した入力と引継ぎ文書の選択・`skipped`・最後に送った内容を組んだときのリポジトリごとの公開の範囲 |
+| `Record` | 型 | `progress/registry/record.py` | 作った人・保存先・送ろうとしたコミット・受け付けられたコミット・ロックの受け付けの時刻・内容の識別値・最後の番号・済んでいない最後の書き出しと理由・済んでいない外し・承認した入力と引継ぎ文書の選択・`skipped`・最後に送った内容を組んだときのリポジトリごとの公開の範囲・CD の引き継ぎの保留を書く前の、ロックの直前の保持者（`handover_from`。計画ごと） |
 
 ### 並行と排他
 
@@ -448,6 +456,8 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `attach`・`check`・`landing` | 経路ごとに送る 1 回につき照会 1 回 | 環境の値が無いと今と同じ呼び出し数・別のリポジトリの PR | 他人・期限切れ・読めないで要求が出ない。送り直しの前にも確かめる |
 | `_put_in_queue`・`send_once`・`render_dispatch_unsent`・`next_turn`・`segment` | 打ち直しが新しい番号で送れる | 送らなかった後の起動の上限 | 応答を書けないと数える |
 | `dispatch`・`_dispatch_merge` | `release_unsent` の後に起動し直せる | `assemble` のステップは確かめない | `lock_lost` で起動しない |
+| `_after_dispatch`・`_settle_seen`・`_stuck_reason` | 保留の無いリクエストは今と同じ | 起動の記録が無い保留のリクエストも、記録がある保留のリクエストも送らず `stuck`。保留の間も実行中の CD は待ち、本番へ入れば結果を記録する | 許可のダイジェストが今の PR の HEAD と合わなければ送らない |
+| `resume_handover`・`_cmd_request_close`・`_fold_closed` | 人の回答の記録があれば `human` で閉じ、1 回だけ送る | 送った後の起動未成立でも自動で送り直さない。`--resume-run 0` で閉じても保留は残る | 回答の記録が無い・ダイジェストが違うと閉じない |
 | `spawn`・`replace` | 2 つの環境変数が渡る | `registry` が None | — |
 
 ## 書き出し
@@ -617,7 +627,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | 種類 | 足すもの | 書き込み元 |
 | --- | --- | --- |
 | 状態 | `suspending`・`suspended` と表示名 | — |
-| 事象 | `plan_suspending`・`plan_imported`・`plan_reconciled`・`approval_verified` | organizer |
+| 事象 | `plan_suspending`・`plan_imported`・`plan_reconciled`・`approval_verified`・`release_handover_held` | organizer |
 | 事象 | `plan_suspended` | durable |
 | 事象 | `plan_held` | durable・conductor |
 | 事象 | `plan_hold_released` | organizer・durable |
@@ -714,7 +724,8 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | `lane_head` | 同上 | 新設 | `lane_head(lane, fetchable, suspended: bool) -> tuple[Optional[str], Optional[str]]` | 作業場所の HEAD と起動しない理由を返す |
 | `write_question` | 同上 | 新設 | `write_question(state_dir, plan, sides: Mapping[str, str], items) -> dict` | 承認の質問と、ラベル → ダイジェストのリクエストを残す |
 | `approved_digests` | 同上 | 新設 | `approved_digests(state_dir, plan) -> dict[str, str]` | 人の回答の記録にあるダイジェスト → 選んだ側を返す |
-| `resume` | 同上 | 新設 | `resume(ctx, plan, *, force, adopt, approved) -> ResumeResult` | ロック → 固定（読む記録のコミットを 1 つに決める）→ 洗い出し → 段階 1〜3 → `reconcile` を進める |
+| `resume` | 同上 | 新設 | `resume(ctx, plan, *, force, adopt, approved) -> ResumeResult` | ロック → 固定（読む記録のコミットを 1 つに決める）→ 直前の保持者を控えに残す → 洗い出し → 段階 1〜3 → `reconcile` を進める |
+| `handover_targets` | 同上 | 新設 | `handover_targets(view, side: str, registry_dispatches, local_dispatches) -> dict[str, HandoverHold]` | CD の引き継ぎの保留にするリクエストを返す。ロックを取った再開では、承認済みで PR が開き結果の記録の無いリクエストのすべて。`--adopt local` では、登録にある `release_dispatched` の起動の識別子のうち手元に無いものを持つリクエスト |
 | `relaunch_lane` | 同上 | 新設 | `relaunch_lane(ctx, plan, lane) -> Optional[str]` | `resume_inputs` で待っていたレーンを、人の回答の記録とダイジェストを確かめ、組（起動するコミットを含む）と段階 2〜4 のそのレーンの分を照合し直してから起動できるかを返す（起動しない理由か None） |
 | `_check_start` | `progress/plan/cli.py` | 変更 | 変えない | 登録が有効なら、手元に無い計画の `--resume` を断らない。設定が無効でも、控えの `checks_lock` が真（外しが受け付けられていない）なら `resume` を通す |
 | `_cmd_request_answer` | 同上 | 変更 | 変えない | 種類 `resume_inputs` の回答は `--by human` の申告を根拠にせず、`--approved <ダイジェスト>` を求め、`approved_digests` の人の回答の記録に同じダイジェストが無ければ `gate` で断る |
@@ -725,6 +736,10 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
   - 事前条件: 登録が有効か、控えの `checks_lock` が真（設定を無効にした後、外しが受け付けられるまで。解除を送る前に止まった PC が、期限切れのロックを取った別の PC と同時に動かないため）
   - 事後条件: 承認が必要なものがあるのに回答が無ければ、DB と引継ぎ文書を変えずにロックを解放して終わる。レーンは照合が済んだものだけを返す
   - 副作用: 参照の push・DB（段階 1 は 1 回のトランザクション）・引継ぎ文書・worktree
+- `resume` の CD の引き継ぎの保留
+  - ロックを取った直後、固定した登録の計画の状態が `suspended` でなく、`acquire` が返した直前の保持者がこの PC でなければ、控えの `handover_from` に書く。書く時点は、計画の全体の承認で `gate` を返すより前である。控えに `handover_from` が既にあれば、打ち直しで直前の保持者がこの PC でも消さない
+  - 段階 1 では、`handover_from` があるか `--adopt local` を選んだとき、`handover_targets` の結果を `release_handover_held` として書く。取り込むときは `plan_imported` と同じトランザクションで、取り込まないときはそれだけを 1 回のトランザクションで書く。重複のキーはリクエスト・直前の保持者・固定した記録のコミットである
+  - トランザクションが確定した後に `handover_from` を消す。耐久ワークフローの起動は、その後である
 - `place_handoffs`
   - 事前条件: 段階 1 が済んでいる
   - 事後条件: `.ndf/handoff/` の外に書かない
@@ -754,6 +769,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | `resume` | 1 本のレーンにだけ関わる承認が無いか合わない | そのレーンと子の定義・引継ぎ文書・起動するコミット | 洗い出しの後 | そのレーンと順序の上で後に続くレーンだけを起動しない。ロックは保ち、ほかのレーンは段階 1〜4 を通して起動する | レーンごとの `resume_inputs`（ダイジェストを載せる） | 人の回答の後、耐久ワークフローが `relaunch_lane` で照合し直して起動する |
 | `relaunch_lane` | 回答の記録が無い・ダイジェストか組が合わない・照合で読めない | 申告だけの回答・承認の後の変更・通信 | 起動の直前 | 起動しない | 合わなければ `resume_inputs` を開き直す。読めなければ `lane_not_resumable`（`reconcile_unreachable`） | 次の周回で読み直す |
 | `resume` | 途中の失敗 | 任意の段階 | 各段階 | 止める | 失敗の結果 | 済んでいない最初の段階から打ち直せる |
+| `resume` | 控えに直前の保持者を書けない | ディスク・権限 | ロックを取った直後 | ロックを解放して止める | `registry_failed` | 直して打ち直せる |
 | `place_handoffs` | 手元の内容が承認の後に変わった | 人の編集 | 書く直前 | 置かずに止める | `gate` | 段階 2 から続ける |
 | `place_handoffs` | 置けないファイル | I10 | `placeable` | 飛ばす | `items` に名前を出す | — |
 | `find_clone` | 0 個か 2 個以上 | clone の置き方 | 走査 | None | `lane_not_resumable`（`lane_repo_missing`） | ほかのレーンは続ける |
@@ -764,7 +780,7 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 同じ PC の 2 回の再開・動いている耐久ワークフロー | DB と控え | `store.run_lock`（計画の ID） | `plan_imported` が無ければ段階 1 は未実行 |
+| 同じ PC の 2 回の再開・動いている耐久ワークフロー | DB と控え | `store.run_lock`（計画の ID） | `plan_imported` が無く、控えに `handover_from` が残っていれば段階 1 は未実行 |
 | 別の PC の書き出し | 記録の参照 | ロックを取ってから固定する | 打ち直すと固定し直す |
 
 ### 既存の部品の再利用
@@ -788,7 +804,8 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | `placeable`・`place_handoffs` | 置いて 2 回目は飛ばす | 伏せた本文は手元を残す。退避先へのコピーと置き換えの間で止めて打ち直すと、元のパスに手元の文書が残っていて、置き換えを完了する | `..`・シンボリックリンク・承認の後の書き換え |
 | `find_clone`・`lane_head` | データ構造と処理の流れの「レーンの作業場所（段階 3）」の表の 6 行 | worktree は clone に数えない | 2 個の clone。起動の直前に作業場所の HEAD が承認した組と違えば起動しない |
 | `write_question`・`approved_digests`・hook の `check` | 選んだ側のダイジェストが残る | 同じ質問の 2 回目 | 自由入力の回答・無人の会話は記録しない |
-| `resume`・`_check_start`・`_cmd_create` | 別の clone で次の工程から続く | 各段階の後で落として打ち直す・初回の push を通信で失敗させた計画を手元から再開する・設定を無効にした直後（外しの受け付けの前）の再開がロックを取る | 異常系の表の行ごと |
+| `handover_targets` | ロックを取った再開で、起動の記録の有無によらず承認済みで開いた PR のリクエストを返す | 一時停止を経た再開は空。`--adopt local` で、両方に初回の記録があり登録にだけ再試行がある | — |
+| `resume`・`_check_start`・`_cmd_create` | 別の clone で次の工程から続く。計画の全体の承認で `gate` を返して打ち直しても、ほかの PC から取った再開の保留が書かれる。`--adopt local` を選んだ再開でも保留が書かれる | 各段階の後で落として打ち直す・初回の push を通信で失敗させた計画を手元から再開する・設定を無効にした直後（外しの受け付けの前）の再開がロックを取る | 異常系の表の行ごと |
 | `relaunch_lane`・`_cmd_request_answer` | 1 本のレーンの承認待ちの間、依存の無いほかのレーンが起動する。人の回答の後にそのレーンだけが起動する | 承認待ちのレーンの後に続くレーンも待つ | `--by human` だけの回答・ダイジェストの違う回答・承認の後に起動するコミットを変えた登録では起動しない |
 
 ## 再開の照合
