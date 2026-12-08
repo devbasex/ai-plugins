@@ -102,7 +102,7 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
    | `answer` が提示の書き手の違いで止まった | マージを打つ token と同じ GitHub アカウントで、同じ資料の `present` を実行し直し、手順 2 |
    | `answer` が「問うた後に別の回答が記録された」で止まった | 同じ資料で `present` を実行し直し、記録済みの回答を利用者に伝える。利用者が回答を改めるときは `present --reask` の `routes` で手順 2 |
    | `answer`（却下）・`answer --resume` が PR をマージキューから外せない | `next` があれば `--by user` を足して打つ。無ければ、PR がキューに残っていること（本番へマージされうる）と理由の文を利用者にそのまま伝え、下の `outputs.dequeue_cause` の表で分ける |
-   | `ndf ci merge` が `ci_pending` | release-workflow.md の「[NDF だけで照らす経路の結果](../../release/references/release-workflow.md#ndf-だけで照らす経路の結果)」の表に当たる行があれば、その手順に従う。当たる行が無く `next` も無ければ、自動で打ち直さず、結果の理由と、返っていれば `outputs.dequeue` を利用者に伝える |
+   | `ndf ci merge` が `ci_pending` | release-workflow.md の「[NDF だけで照らす経路の結果](../../release/references/release-workflow.md#ndf-だけで照らす経路の結果)」の表に当たる行があれば、その手順に従う。当たる行が無く `next` も無ければ、自動で実行し直さず、結果の理由と、返っていれば `outputs.dequeue` を利用者に伝える |
    | `ndf ci merge` が `refused` | 理由に書かれた直し方（`merge.method` と GitHub の規則の食い違いなど）を利用者に伝える |
    | `dispatch-merge` が `stopped`（`approval_stale` 以外）で `next` がある | `next` を問わずに打つ |
    | `dispatch-merge` が `ci_pending` で `next` が無い | 自動では実行し直さず、理由の URL を利用者に伝える。後で確かめるときは、同じ `--approval` で `--recheck` を 1 回打つ |
