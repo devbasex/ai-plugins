@@ -395,13 +395,16 @@ def test_4990_a_rejection_is_judged_from_comments_read_without_their_edits(monke
 
 
 def test_4990_a_judgement_the_send_record_could_change_is_not_saved(monkeypatch, capsys, last_result) -> None:
-    """編集の情報を読めず、一覧の送信の記録を経路の証拠に採ると取り消しの判定が変わりうるなら、記録を書かずに判定を `provisional` に
-    留める（時刻を読めない却下の後に、同じ承認の送信の記録がマージより前に書かれた）。"""
+    """編集の情報を読めず、一覧の送信の記録を経路の証拠に採ると取り消しの判定が変わりうるなら、判定を `provisional` に留め、
+    この実行がマージした事実だけを判定を保留した記録で残す（時刻を読めない却下の後に、同じ承認の送信の記録がマージより前に書かれた）。
+    照会が戻った後にもう一度実行すると、保留の記録を見て判定を確かめ直し、主体を確定した記録を書く。"""
     hub, cmd, section = _approved(monkeypatch)
+    rejected: list[int] = []
 
     def reply(h) -> None:  # type: ignore[no-untyped-def]
         start = h.made
         _reject(h, section)
+        rejected.extend((start, h.made))
         h.comments_of[7] = [c._replace(created_at="") if c.comment_id > start else c for c in h.comments_of[7]]
         h.rest("POST", "/repos/o/r/issues/7/comments", {"body": ci_queue_merged.render_send(_binding(cmd))})
 
@@ -417,7 +420,11 @@ def test_4990_a_judgement_the_send_record_could_change_is_not_saved(monkeypatch,
     hub.graphql = graphql  # type: ignore[method-assign]
     outputs = _pending(_run(cmd, capsys, last_result))
     assert outputs["pending_cause"] == "unverified" and outputs["provisional"] == {"approval_revoked": "unknown"}
-    assert _checks(hub) == [] and hub.merged == [7]
+    assert len(_checks(hub)) == 1 and "判定: 保留" in _checks(hub)[0] and hub.merged == [7]
+    hub.comments_of[7] = [c for c in hub.comments_of[7] if not rejected[0] < c.comment_id <= rejected[1]]
+    again = _run_again(hub, cmd, capsys, last_result)
+    assert again["metrics"]["merge"] == "already" and "マージしたと確かめた記録があります" in again["summary"]
+    assert len(_checks(hub)) == 2 and "判定: 保留" not in _checks(hub)[1] and "主体:" not in _checks(hub)[1]
 
 
 @pytest.mark.parametrize("when", ["before-reading", "before-writing"])

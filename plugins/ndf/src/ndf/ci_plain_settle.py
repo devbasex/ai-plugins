@@ -246,17 +246,20 @@ def _unverified_hold(
         if judged.send is None:
             unsettled = records_of_merge.send_unsettled(records, judged.merged_at)
         else:
-            unsettled = records_of_merge.anchor_unsettled(run, records, judged.merged_at, read.comments, judged.anchor)
+            now = judged.found.revocation
+            unsettled = records_of_merge.anchor_unsettled(run, records, judged.merged_at, read.comments, judged.anchor, now)
     if not unsettled:
         return None
     return _unsettled_result(run, how, judged.found.outputs, Hold.UNVERIFIED, records)
 
 
-def _post_check(run: Run, found: records_of_merge.PlainFound, send_id: Optional[int], attributed: bool) -> Optional[str]:
-    """突き合わせの記録を書く。書けなければ、GitHub が拒んだ（4xx）か、保存されたかが分からないかを返す。公開範囲の検査で本文が
-    変わる（記録が承認と照らせなくなる）か値の欄に秘密の環境変数の値があれば、書かずに、書けなかった（`WRITE_FAILED`）とする。
-    値の欄は手元のアカウント名と照らさない（`ci_queue_merged.record_values`）。"""
-    body = records_of_merge.render_check(run.binding, run.merge_sha, found, send_id, attributed)
+def _post_check(
+    run: Run, found: records_of_merge.PlainFound, send_id: Optional[int], attributed: bool, held: bool = False
+) -> Optional[str]:
+    """突き合わせの記録を書く（`held` なら判定を保留した記録）。書けなければ、GitHub が拒んだ（4xx）か、保存されたかが分からないかを
+    返す。公開範囲の検査で本文が変わる（記録が承認と照らせなくなる）か値の欄に秘密の環境変数の値があれば、書かずに、書けなかった
+    （`WRITE_FAILED`）とする。値の欄は手元のアカウント名と照らさない（`ci_queue_merged.record_values`）。"""
+    body = records_of_merge.render_check(run.binding, run.merge_sha, found, send_id, attributed, held)
     try:
         posted = run.publisher.comment_unchanged(run.pull.number, body, steady=records_of_merge.record_values)
     except GitHubError as exc:
@@ -266,11 +269,13 @@ def _post_check(run: Run, found: records_of_merge.PlainFound, send_id: Optional[
     return Hold.WRITE_FAILED if posted is None else None
 
 
-def _write_and_confirm(run: Run, before: Optional[_Read], judged: _Judged, send_id: Optional[int], how: str) -> dict:
+def _write_and_confirm(
+    run: Run, before: Optional[_Read], judged: _Judged, send_id: Optional[int], how: str, attributed: Optional[bool] = None
+) -> dict:
     """同じ承認の記録がまだ無いとき: 自分の判定を書き、書いた後に読んだ最初の記録の値を返す（読めなければ `pending`）。
-    主体を確定した記録かは、この実行の要求がマージした（`how` が `merged`）かで決まる。"""
+    主体を確定した記録かは、`attributed` を渡さなければ、この実行の要求がマージした（`how` が `merged`）かで決まる。"""
     provisional = judged.found.outputs
-    failed = _post_check(run, judged.found, send_id, how == MERGED)
+    failed = _post_check(run, judged.found, send_id, how == MERGED if attributed is None else attributed)
     if failed is not None:
         return _unsettled_result(run, how, provisional, failed, before.records if before is not None else None)
     after = _read_after_write(run, before)
@@ -302,7 +307,17 @@ def _anchor_may_change(run: Run, read: _Read, judged: _Judged) -> bool:
     """編集の情報を読めず経路の証拠を選べなかった（`anchor` 0）判定が、一覧にある送信の記録のどれかを `anchor` に採ると変わるか。
     真なら判定を最初の記録として保存しない（確かめていない値を確定値にしない）。"""
     blind = records_of_merge.plain_records(read.comments, run.viewer, {})
-    return records_of_merge.anchor_unsettled(run, blind, judged.merged_at, read.comments, judged.anchor)
+    return records_of_merge.anchor_unsettled(run, blind, judged.merged_at, read.comments, judged.anchor, judged.found.revocation)
+
+
+def _held_merge(run: Run, judged: _Judged, send_id: Optional[int]) -> dict:
+    """判定を確定できないマージした実行の `pending`。判定は `provisional` に留め、この実行がマージした事実だけを、判定を保留した記録で
+    残す（返す値には使わない。同じコマンドをもう一度実行するとその記録を見て、判定を確かめ直した記録を書く）。保留の記録を書けなければ、そのことも知らせる。"""
+    failed = _post_check(run, judged.found, send_id, True, held=True)
+    found = _unsettled_result(run, MERGED, judged.found.outputs, Hold.UNVERIFIED, None)
+    if failed is not None:
+        found["outputs"][_UNSAVED[failed][0]] = True
+    return found
 
 
 def after_send(run: Run, send_id: Optional[int]) -> dict:
@@ -311,7 +326,7 @@ def after_send(run: Run, send_id: Optional[int]) -> dict:
     judged = _match_merge(run, read)
     sent = judged.send.comment_id if judged.send is not None else send_id
     if read is not None and read.records is None and _anchor_may_change(run, read, judged):
-        return _unsettled_result(run, MERGED, judged.found.outputs, Hold.UNVERIFIED, None)
+        return _held_merge(run, judged, sent)
     if read is None or read.records is None:  # 先の記録を選べないので書いて読み直す（取り消しは読めた一覧で判定済み）
         return _write_and_confirm(run, read, judged, sent, MERGED)
     chosen = records_of_merge.pick_check(read.records, run.binding, run.merge_sha)
@@ -327,17 +342,22 @@ def found_merged(run: Run, route: str) -> dict:
     """この実行の要求がマージしたと決められないマージ済みの結果。`route` は見つけた経路（`MergeOutcome.already`）。
 
     経路の証拠の送信の記録が無ければ（別の操作で先にマージされた）、突き合わせずにこれまでの `ok` を返す。順番の中で見つけたか
-    要求を断られた実行は記録を書かない（マージした実行が書く）。"""
+    要求を断られた実行は記録を書かない（マージした実行が書く）。ただし、マージした実行が判定を保留した記録だけを残していれば、
+    判定を確かめ直して主体を確定した記録を書く。"""
     read = _read(run)
     if read is None or read.records is None:
         return _unsettled_result(run, ALREADY, _unattributed(_match_merge(run, read)).found.outputs, None, None)
     chosen = records_of_merge.pick_check(read.records, run.binding, run.merge_sha)
     if chosen is not None and not records_of_merge.check_unsettled(read.records, chosen):
         return _recorded_result(run, read.records, chosen, ALREADY)
-    judged = _unattributed(_match_merge(run, read))
+    matched = _match_merge(run, read)
+    judged = _unattributed(matched)
     held = _unverified_hold(run, read, read.records, chosen, judged, ALREADY)
     if held is not None:
         return held
+    if records_of_merge.held_merge_record(read.records, run.binding, run.merge_sha):
+        sent = matched.send.comment_id if matched.send is not None else None
+        return _write_and_confirm(run, read, matched, sent, ALREADY, attributed=True)
     number = run.pull.number
     if judged.send is None:
         items = records_of_merge.pr_items(number, run.merge_sha)

@@ -245,11 +245,13 @@ class PlainBinding(NamedTuple):
 
 class PlainFound(NamedTuple):
     """通常のマージの突き合わせの結果。`outputs` は違いか `unknown` の項目だけ、`notes` は `summary` に添える注意の文、
-    `revoked_by` は取り消しの判定に使った却下のコメントの ID。"""
+    `revoked_by` は取り消しの判定に使った却下のコメントの ID。`revocation` は一覧を読んで判定した取り消しの値（読まなければ None。
+    `anchor_unsettled` が判定し直さずに使う）。"""
 
     outputs: dict[str, Any]
     notes: list[str]
     revoked_by: tuple[int, ...]
+    revocation: Optional[Revocation] = None
 
 
 # 突き合わせの項目 → （違うときの注意の文, 確かめられないときの注意の文）
@@ -300,7 +302,7 @@ def plain_warnings(
         "stale_base": stale_base_of(w.hub, basis.before, bound.head) if strict else SAME,
     }
     outputs = {key: _PLAIN_SHOWN[verdict] for key, verdict in judged.items() if verdict in _PLAIN_SHOWN}
-    return PlainFound(outputs, plain_notes(outputs), revoked.rejected_by)
+    return PlainFound(outputs, plain_notes(outputs), revoked.rejected_by, revoked if seen is not None else None)
 
 
 def plain_result(number: int, merge_sha: str, found: PlainFound, how: str, note: str = "") -> dict:
@@ -322,6 +324,8 @@ def plain_result(number: int, merge_sha: str, found: PlainFound, how: str, note:
 _BASE_LINE, _HEAD_LINE, _COMMIT_LINE = "承認したマージ先:", "承認した先頭:", "マージのコミット:"
 _OUTPUTS_LINE, _REVOKED_LINE, _SEND_LINE, _ACTOR_LINE = "違い:", "根拠の却下:", "送信の記録:", "主体:"
 _NO_DIFFERENCE, _UNATTRIBUTED = "違い無し", "確定していない"
+# 判定を保留した突き合わせの記録の行（この実行がマージした事実だけを残し、「違い:」は返す値に使わない）
+_STATE_LINE, _HELD = "判定:", "保留"
 # 突き合わせの項目 → 違いを確かめたときの `outputs` の値（ほかに載る値は `unknown` だけ）
 _CONFIRMED: dict[str, Any] = {"base_drift": DRIFT, "config_drift": DRIFT, "approval_revoked": True, "stale_base": True}
 
@@ -335,7 +339,8 @@ class PlainSend(NamedTuple):
 
 
 class PlainCheck(NamedTuple):
-    """突き合わせの記録（`ndf:merge-check`）1 件。`attributed` が偽なら、自分のマージの要求でマージしたと確かめずに書いた記録。"""
+    """突き合わせの記録（`ndf:merge-check`）1 件。`attributed` が偽なら、自分のマージの要求でマージしたと確かめずに書いた記録。
+    `held` が真なら、判定を確定できずに、この実行がマージした事実だけを残した記録（返す値の選択に使わず、主体の確認にだけ数える）。"""
 
     comment_id: int
     binding: PlainBinding
@@ -344,6 +349,7 @@ class PlainCheck(NamedTuple):
     revoked_by: tuple[int, ...]
     send_id: Optional[int]
     attributed: bool
+    held: bool = False
 
 
 class Unconfirmed(NamedTuple):
@@ -376,15 +382,19 @@ def render_send(b: PlainBinding) -> str:
     return f"{merge_approval.PLAIN_SEND_MARK}\n## 通常のマージの送信の記録\n\n{_binding_lines(b)}"
 
 
-def render_check(b: PlainBinding, merge_sha: str, found: PlainFound, send_id: Optional[int], attributed: bool = True) -> str:
-    """突き合わせの記録の本文。もう一度実行したときに記録を選ぶ値をすべて写すので、送信の記録が失われても読める。"""
+def render_check(
+    b: PlainBinding, merge_sha: str, found: PlainFound, send_id: Optional[int], attributed: bool = True, held: bool = False
+) -> str:
+    """突き合わせの記録の本文。もう一度実行したときに記録を選ぶ値をすべて写すので、送信の記録が失われても読める。`held` なら
+    判定を保留した記録（「違い:」は確定していない判定）。"""
     outputs = json.dumps(found.outputs, ensure_ascii=False) if found.outputs else _NO_DIFFERENCE
     revoked = f"{_REVOKED_LINE} {', '.join(str(i) for i in found.revoked_by)}\n" if found.revoked_by else ""
     sent = f"{_SEND_LINE} {int(send_id)}\n" if send_id is not None else ""
     actor = "" if attributed else f"{_ACTOR_LINE} {_UNATTRIBUTED}\n"
+    state = f"{_STATE_LINE} {_HELD}\n" if held else ""
     return (
         f"{merge_approval.PLAIN_CHECK_MARK}\n## 通常のマージの突き合わせの記録\n\n{_binding_lines(b)}{_COMMIT_LINE} {merge_sha}\n"
-        f"{_OUTPUTS_LINE} {outputs}\n{revoked}{sent}{actor}"
+        f"{_OUTPUTS_LINE} {outputs}\n{revoked}{sent}{actor}{state}"
     )
 
 
@@ -403,6 +413,7 @@ _VALUE_HEADS = frozenset(
         _REVOKED_LINE,
         _SEND_LINE,
         _ACTOR_LINE,
+        _STATE_LINE,
     }
 )
 
@@ -477,7 +488,8 @@ def _plain_check_of(c: Authored) -> Optional[PlainCheck]:
     listed = fields[_REVOKED_LINE].split(",") if _REVOKED_LINE in fields else []
     revoked = tuple(int(i) for i in (v.strip() for v in listed) if i.isdigit())
     attributed = fields.get(_ACTOR_LINE) != _UNATTRIBUTED
-    return PlainCheck(c.comment_id, binding, merge_sha, outputs, revoked, _number(fields.get(_SEND_LINE)), attributed)
+    held = fields.get(_STATE_LINE) == _HELD
+    return PlainCheck(c.comment_id, binding, merge_sha, outputs, revoked, _number(fields.get(_SEND_LINE)), attributed, held)
 
 
 def _by_viewer(c: Authored, viewer: Viewer) -> bool:
@@ -560,9 +572,9 @@ def reusable_send(records: PlainRecords, b: PlainBinding) -> Optional[PlainSend]
     return max((s for s in records.sends if s.binding == b), key=lambda s: s.comment_id, default=None)
 
 
-def _checks_of(records: PlainRecords, b: PlainBinding, merge_sha: str) -> list[PlainCheck]:
-    """承認 `b` とマージのコミット `merge_sha` の突き合わせの記録（古い順）。"""
-    mine = (c for c in records.checks if c.merge_sha == merge_sha and _same_approval(c.binding, b))
+def _checks_of(records: PlainRecords, b: PlainBinding, merge_sha: str, held: bool = False) -> list[PlainCheck]:
+    """承認 `b` とマージのコミット `merge_sha` の突き合わせの記録（古い順）。判定を保留した記録は `held` が真のときだけ含める。"""
+    mine = (c for c in records.checks if c.merge_sha == merge_sha and _same_approval(c.binding, b) and (held or not c.held))
     return sorted(mine, key=lambda c: c.comment_id)
 
 
@@ -573,8 +585,14 @@ def pick_check(records: PlainRecords, b: PlainBinding, merge_sha: str) -> Option
 
 
 def attributed_check(records: PlainRecords, b: PlainBinding, merge_sha: str) -> bool:
-    """主体を確定した突き合わせの記録があるか。返す値の選択には使わない。"""
-    return any(c.attributed for c in _checks_of(records, b, merge_sha))
+    """主体を確定した突き合わせの記録（判定を保留した記録を含む）があるか。返す値の選択には使わない。"""
+    return any(c.attributed for c in _checks_of(records, b, merge_sha, held=True))
+
+
+def held_merge_record(records: PlainRecords, b: PlainBinding, merge_sha: str) -> bool:
+    """この承認の実行がマージした事実だけを残した、判定を保留した記録があるか。あれば、もう一度実行した側が判定を確かめ直して主体を確定した
+    記録を書く。"""
+    return any(c.held and c.attributed for c in _checks_of(records, b, merge_sha, held=True))
 
 
 def check_unsettled(records: PlainRecords, chosen: Optional[PlainCheck]) -> bool:
@@ -617,15 +635,29 @@ def anchor_candidates(records: PlainRecords, merged_at: Optional[str], anchor: i
     return tuple(out)
 
 
-def anchor_unsettled(w: Any, records: PlainRecords, merged_at: Optional[str], seen: Sequence[Authored], anchor: int) -> bool:
+def anchor_unsettled(
+    w: Any, records: PlainRecords, merged_at: Optional[str], seen: Sequence[Authored], anchor: int, now: Optional[Revocation] = None
+) -> bool:
     """未確認の送信の記録を `anchor` に採ると、取り消しの判定（`revocation` の値と根拠の却下）が変わるか。変わる候補が 1 つでもあれば真で、
     呼び手は取り消しの判定を確定値として返さず、突き合わせの記録を書かない。候補が別の承認の記録でも、判定が変わらなければ偽（保留しない）。
-    `seen` は呼び手が読み済みのコメントの一覧で、読み直さない。"""
+    `seen` は呼び手が読み済みのコメントの一覧で、読み直さない。`now` は `anchor` で判定済みの値（あれば判定し直さない）。
+
+    判定は `anchor` 以下の ID のコメントの範囲で決まるので、一覧のコメントの範囲が同じになる候補はまとめ、今の `anchor` と範囲の変わる
+    候補だけを判定する。"""
     candidates = anchor_candidates(records, merged_at, anchor)
     if not candidates:
         return False
-    now = revocation(w, merged_at, seen, anchor)
-    return any(revocation(w, merged_at, seen, alt) != now for alt in candidates)
+    ids = sorted({c.comment_id for c in seen})
+
+    def cut(at: int) -> int:
+        floor = max(at, w.bound.approval)
+        return max((i for i in ids if i <= floor), default=0)
+
+    changed = {cut(alt) for alt in candidates} - {cut(anchor)}
+    if not changed:
+        return False
+    current = now if now is not None else revocation(w, merged_at, seen, anchor)
+    return any(revocation(w, merged_at, seen, alt) != current for alt in sorted(changed))
 
 
 def later_confirmed(records: PlainRecords, b: PlainBinding, merge_sha: str, chosen: PlainCheck) -> dict[str, Any]:
