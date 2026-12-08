@@ -37,6 +37,8 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 
 判定を GitHub から切り離して先に作るのは、確かめやすくするためである。設計書のテスト設計の決定 1 の行の多くを、ワークフローの本文を直接与えて確かめられる。この課題は、#5041 の `--required-key` の経路と `HeadReader._project_at` の上に載る。そのため、#5041 の単位の後に始める。
 
+#4604 との順序は、タスクごとに決める。#4604 のマージを待つのは、#4604 と同じ `adapters/ci.py` の `Classifier.cause` を変える Task 2 と、Task 2 を使う Task 4 だけである。Task 3 は `adapters/github.py` とそのテストだけを変え、#4604 の変更ファイルと重ならない。そのため、#4604 のマージを待たずに進める。
+
 ### Task 1: 分割した pytest のジョブの落ちを CI の待ちが `check_failed` と読む不具合の再現テスト
 
 - **対象ファイル:** `plugins/ndf/tests/adapters/test_ci_cli_watch_tests.py`
