@@ -264,7 +264,7 @@
     {
       "term": "要求仕様書",
       "context": "ndf-design",
-      "meaning": "Issue の報告をもとに現状と根本原因を調べ、解決の要求と受け入れ条件を書く、要求の正のファイル（`issues/issue-<番号>-requirements.md`）。Issue と 1 対 1 で、Issue の本文へは写さない",
+      "meaning": "Issue の報告をもとに現状と根本原因を調べ、解決の要求と受け入れ条件を書く、要求の正のファイル（`issues/<番号>/requirements.md`）。Issue と 1 対 1 で、Issue の本文へは写さない",
       "source": "docs/specifications/ndf-requirements-doc-as-source.md"
     },
     {
@@ -3324,13 +3324,13 @@
     {
       "term": "決定を分けたファイル",
       "context": "ndf-design",
-      "meaning": "設計文書から決定の記録のセクションだけを別に置いたファイル。名前は `issue-<番号>-design-decisions.md`",
+      "meaning": "設計文書から決定の記録のセクションだけを別に置いたファイル。名前は `design-decisions.md`",
       "source": "docs/specifications/ndf-workflow-unit-and-gates.md"
     },
     {
       "term": "決定を読めない文書",
       "context": "ndf-design",
-      "meaning": "設計 PR で変更した .md のうち、`## 決定の記録` で始まる H2 を持つか決定を分けたファイルであるのに、決定の見出しが 0 件のもの。文書自身の名前が `-design-decisions.md` で終わらないときに限り、決定を分けたファイルの名前だけを示すセクションは除く。pr-body-decisions.sh の check / sync が 1 で止まる",
+      "meaning": "設計 PR で変更した .md のうち、`## 決定の記録` で始まる H2 を持つか決定を分けたファイルであるのに、決定の見出しが 0 件のもの。文書自身が決定を分けたファイル（`issues/<番号>/design-decisions.md`。旧い形では名前が `-design-decisions.md` で終わるもの）でないときに限り、決定を分けたファイルの名前だけを示すセクションは除く。pr-body-decisions.sh の check / sync が 1 で止まる",
       "source": "docs/specifications/ndf-workflow-unit-and-gates.md"
     },
     {
@@ -5939,7 +5939,7 @@
     {
       "term": "分割した文書",
       "context": "ndf-design",
-      "meaning": "1 つの Issue の設計を複数ファイルに分けたときの、先頭以外の設計文書（`issue-<番号>-design-<名前>.md`）",
+      "meaning": "1 つの Issue の設計を複数ファイルに分けたときの、先頭以外の設計文書（`design-<名前>.md`）",
       "source": "docs/specifications/ndf-design-results-docs-and-cell-format.md"
     },
     {
