@@ -246,12 +246,12 @@
 ### Task 17: 別の PC の再開で、登録から手元の記録と作業場所を作る
 
 - **対象ファイル:**
-  - `plugins/ndf/src/ndf/progress/plan/importing.py`、`cli.py`（`_check_start`・`_cmd_request_answer`）、`cli_parser.py`
+  - `plugins/ndf/src/ndf/progress/plan/importing.py`、`cli.py`（`_check_start`・`_cmd_request_answer`・`_cmd_request_confirm`）、`cli_parser.py`
   - `plugins/ndf/contracts/schemas/io/lanes.args.schema.json`
   - `plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`（`check`）
   - `plugins/ndf/contracts/hooks/guards.json`
   - テスト `test_plan_registry_resume.py`
-- **変更内容:** 詳細設計書の「取り込み」の段階 1〜3 と、`--force`・`--adopt`・`--approved` の引数を入れる。種類 `resume_inputs` の回答は、`ndf lanes answer` でも hook が残した人の回答の記録とダイジェストで確かめる（`_cmd_request_answer`）。テストは 2 つの clone（それぞれ別の状態の保存先）で確かめる
+- **変更内容:** 詳細設計書の「取り込み」の段階 1〜3 と、`--force`・`--adopt`・`--approved` の引数を入れる。種類 `resume_inputs` の回答は、`ndf lanes answer` でも人の回答の記録とダイジェストで確かめる（`_cmd_request_answer`）。人の回答は、hook が残す記録に加えて、人が端末で打つ `ndf lanes request confirm`（`confirm_terminal`）でも残せるようにし、Codex・Factory から再開した計画でも承認を完結できることをテストで確かめる。テストは 2 つの clone（それぞれ別の状態の保存先）で確かめる
 - **満たす受け入れ条件:** 5391:13・5391:15・5391:16・5391:17・5391:20・5391:21
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理
 
