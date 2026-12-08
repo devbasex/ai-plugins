@@ -47,6 +47,21 @@
       "lines": 300,
       "criteria": ["4987:1", "4987:2", "4987:4"],
       "after": ["T1"]
+    },
+    {
+      "id": "T4",
+      "title": "スプリントブランチにだけあるコミットで止まった工程を、利用者の回答で続ける",
+      "files": [
+        "plugins/ndf/src/ndf/progress/recover.py",
+        "plugins/ndf/src/ndf/progress/run_failed.py",
+        "plugins/ndf/contracts/schemas/io/progress.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/progress.result.schema.json",
+        "plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md",
+        "plugins/ndf/tests/progress/test_recover.py"
+      ],
+      "lines": 250,
+      "criteria": [],
+      "after": ["T3"]
     }
   ],
   "units": [
@@ -59,7 +74,7 @@
     },
     {
       "name": "直した head を再レビューする",
-      "tasks": ["T1", "T3"],
+      "tasks": ["T1", "T3", "T4"],
       "after": [
         {"unit": "設計 PR を別のブランチから出す", "issue": 4912, "reason": "増やす push-fixed が #4912 の共通のステップ push-design を使い、design_branch を #4912 が新設する _fill_pr_branch で組む。同じテンプレートのファイルも触る"},
         {"unit": "再レビューが返せなかった理由", "reason": "同じ test_sprint_templates.py にテストを足す。並べ替えた後に再レビューが対象を返せないときの停止の理由を、先に入れておく"}

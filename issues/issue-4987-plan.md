@@ -19,6 +19,7 @@
 | `plugins/ndf/contracts/templates/params.json` | 差し込み `design_branch` を新設する |
 | `plugins/ndf/contracts/worker/kinds.json` | 作業 `fix-push` の `optional_inputs` に `design_branch` を足し、説明（`summary`）に 2 つの参照の取り込みの指示を足す |
 | `plugins/ndf/skills/progress-tracking/SKILL.md`・`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`（新設） | 作業 `fix-push` がスプリントブランチにだけあるコミットで失敗して止まった工程を、conductor が利用者に問うて続ける手順を参照文書に置き、SKILL.md の「conductor の操作」の表から指す（設計書の決定 3） |
+| `plugins/ndf/src/ndf/progress/recover.py`・`plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/contracts/schemas/io/progress.args.schema.json`・`plugins/ndf/contracts/schemas/io/progress.result.schema.json` | `ndf progress recover` に、スプリントブランチにだけあるコミットでの停止（原因 `held_commits`）と選択肢 `include`・`exclude`・`hold` を足す。回答・承認した値・操作の進みを記録し、退避用のコミットと 1 回の atomic push でスプリントブランチを戻す（設計書の「処理の流れ」の「止まった工程を続ける入口」と決定 3） |
 | `plugins/ndf/src/ndf/progress/invoke.py` | #4912 が新設する `_fill_pr_branch` が、`pr_branch` が `branch` と違うときだけ `design_branch` にも値を入れる |
 | `plugins/ndf/src/ndf/domains/records/design_check.py` | `checked_at` を新設し、検査した head と比較元を返す |
 | `plugins/ndf/src/ndf/domains/records/cli.py` | `_design_check` が検査の結果に `outputs.checked` を載せる |
@@ -32,7 +33,7 @@
 
 ## タスク分解
 
-分け方と順番の理由: 種類は不具合なので、最初に、設計の検査の直しの後の再レビューが直したコミットを読まず `reviewed` を返さないことを再現するテストを置く。解き方は 2 つの決定に分かれ、互いに依存しない。
+分け方と順番の理由: 種類は不具合なので、最初に、設計の検査の直しの後の再レビューが直したコミットを読まず `reviewed` を返さないことを再現するテストを置く。解き方は 2 つの決定に分かれ、互いに依存しない。決定 3 の `recover` の拡張（Task 4）は、Task 3 が作業 `fix-push` に足す失敗の原因 `held_commits` を読むので、Task 3 の後に置く。
 
 | 決定 | 何に依存するか |
 | --- | --- |
@@ -62,9 +63,16 @@
 - **満たす受け入れ条件:** 4987:1・4987:2・4987:4
 - **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・4、「二参照の push の拒否」「設計の検査の使い回し」「処理の流れの 9」「決定 1 の代償」）→ 通す最小の実装（Task 1 のテストも通る）→ 整理。受け入れ条件 4 は、既存の `design_pr_review` の 8 件のテストを変えずに通すことでも確かめる
 
+### Task 4: スプリントブランチにだけあるコミットで止まった工程を、利用者の回答で続ける
+
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/recover.py`・`plugins/ndf/src/ndf/progress/run_failed.py`・`plugins/ndf/contracts/schemas/io/progress.args.schema.json`・`plugins/ndf/contracts/schemas/io/progress.result.schema.json`・`plugins/ndf/skills/progress-tracking/references/design-push-held-commits.md`・`plugins/ndf/tests/progress/test_recover.py`
+- **変更内容:** 設計書の「処理の流れ」の「止まった工程を続ける入口」から「スプリントブランチを戻す操作」までのとおりにする。停止の値は止まった工程の失敗の事象から読み、`recover` は記録した値だけで操作する。`exclude` は退避用のコミットを退避先へ送る。参照文書は、2 つの質問（区分 `ndf-ask:redline:P4` と `ndf-ask:redline:C4`）と回答ごとのコマンド、断られたときの扱いを書く
+- **満たす受け入れ条件:** 無し（決定 1 の並べ替えで生じる停止を、利用者の承認を経て続けるための作業）
+- **進め方:** 失敗するテスト（設計書のテスト設計の「スプリントブランチにだけあるコミットでの停止」）→ 通す最小の実装 → 整理。テストは一時ディレクトリの bare リポジトリをリモートにし、ネットワークに出ない
+
 ## レビューの単位
 
-分け方の理由: 見込みの差分は合わせて約 600 行で、1,000 行を下回る。ただし 1 単位の目安の 400 行を超えるので、互いに依存しない 2 つの決定で分ける。Task 1 の再現テストは、それを通す並べ替え（Task 3）と同じ単位にする。
+分け方の理由: 見込みの差分は合わせて約 840 行で、1,000 行を下回る。ただし 1 単位の目安の 400 行を超えるので、互いに依存しない 2 つの決定で分ける。Task 1 の再現テストは、それを通す並べ替え（Task 3）と同じ単位にする。Task 4 も同じ単位に入れる。Task 4 が読む失敗の原因 `held_commits` と参照文書の置き場所は Task 3 が作り、分けると、Task 3 だけが入った間は、止まった工程を続ける入口が無いまま止まりうるためである。そのため、この単位は 1 単位の目安の 400 行を超える。
 
 順番は次のとおりである。
 
@@ -75,7 +83,7 @@
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 再レビューが返せなかった理由 | Task 2 | 4987:3 | 230 | 2 | 設計 PR を別のブランチから出す（#4912。同じ test_sprint_templates.py に、工程「ドキュメントレビュー」のテストを足す） | 7 |  |
-| 直した head を再レビューする | Task 1・3 | 4987:1・4987:2・4987:4 | 360 | 3 | 設計 PR を別のブランチから出す（#4912。増やす push-fixed が #4912 の共通のステップ push-design を使い、design_branch を #4912 が新設する _fill_pr_branch で組む。同じテンプレートのファイルも触る）、再レビューが返せなかった理由（同じ test_sprint_templates.py にテストを足す。並べ替えた後に再レビューが対象を返せないときの停止の理由を、先に入れておく） | 10 |  |
+| 直した head を再レビューする | Task 1・3・4 | 4987:1・4987:2・4987:4 | 610 | 3 | 設計 PR を別のブランチから出す（#4912。増やす push-fixed が #4912 の共通のステップ push-design を使い、design_branch を #4912 が新設する _fill_pr_branch で組む。同じテンプレートのファイルも触る）、再レビューが返せなかった理由（同じ test_sprint_templates.py にテストを足す。並べ替えた後に再レビューが対象を返せないときの停止の理由を、先に入れておく） | 10 |  |
 
 ## 並列と直列
 
@@ -88,7 +96,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（プレリファクタリング） | しない | 触るコードで大きいのは `crossreview/drive.py`（988 行）・`crossreview/cli.py`（949 行）・`invoke.py`（940 行）・`records/cli.py`（832 行）で、変える関数はどれも 1〜3 個。3 タスクのうち同じコードのファイルを触るタスクは無く、同じテストのファイル `test_sprint_templates.py` を触るのは 3 タスクすべて（100%。テストを足すだけ）。覆うテストは、`test_sprint_templates.py` が 20 件、`crossreview.cli` を読み込むテストのファイルが 13 本（266 件）、`invoke` が 60 本（1221 件）ある |
+| 実装の前（プレリファクタリング） | しない | 触るコードで大きいのは `crossreview/drive.py`（988 行）・`crossreview/cli.py`（949 行）・`invoke.py`（940 行）・`records/cli.py`（832 行）で、変える関数はどれも 1〜3 個。4 タスクのうち同じコードのファイルを触るタスクは無い。同じテストのファイル `test_sprint_templates.py` を触るのは Task 1〜3 の 3 タスク（Task 4 は `test_recover.py`。テストを足すだけ）。`recover.py`（677 行）は Task 4 だけが触る。覆うテストは、`test_sprint_templates.py` が 20 件、`crossreview.cli` を読み込むテストのファイルが 13 本（266 件）、`invoke` が 60 本（1221 件）ある |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `progress/invoke.py` の `_fill_pr_branch`（#4912 が新設し、この課題が `design_branch` を足す）と、`crossreview/cli.py` の `cmd_run` の `outputs` の組み立て（この課題の `reviewed_reason` と #4431 の `change_request`） | どちらも 2 つの課題の単位が同じ関数へ足す。差し込みと outputs の項目が、単位ごとに別の形で足されていないかを、単位をまたいで見る候補にする |
 
