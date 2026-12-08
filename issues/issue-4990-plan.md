@@ -14,7 +14,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/adapters/github_merge.py` | 保護の判定の純粋な関数（`Guard`・`RuleView`・`Pin`・`RequiredCheck`・`Required`・`CheckResult`・`guarded_verify_query`・`pin_of`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`・`review_verdict`・`state_verdict`・`classic_hidden`・`requires_up_to_date`・`protection_stop`）と、`method_check` と共有する案内の文 `STRICT_GUIDE` を足し、`MergeExpect`・`MergeRoute`・`MergeOutcome` に欄を足す |
+| `plugins/ndf/src/ndf/adapters/github_merge.py` | 保護の判定の純粋な関数（`Guard`・`RuleView`・`Pin`・`RequiredCheck`・`Required`・`CheckResult`・`guarded_verify_query`・`pin_of`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`evaluated_results`・`check_verdict`・`review_verdict`・`state_verdict`・`classic_hidden`・`requires_up_to_date`・`protection_stop`）と、`method_check` と共有する案内の文 `STRICT_GUIDE` を足し、`MergeExpect`・`MergeRoute`・`MergeOutcome` に欄を足す |
 | `plugins/ndf/src/ndf/domains/release/merge_rejudge.py` | `Rejudge.reading` を足す |
 | `plugins/ndf/src/ndf/adapters/github.py` | `GitHub._merge_with`・`GitHub.merge` を変え、`_rule_view`・`_guarded_read`・`_guarded_check`・`_guarded_refusal`・`_queue_refusal` を足す |
 | `plugins/ndf/src/ndf/adapters/github_queue.py` | `MergedBasis`・`merged_basis` を足し、`pre_merge_commit` の中身を `merged_basis` へ移す。`send_guarded` が確かめの関数を受け取れるようにする |
@@ -40,7 +40,7 @@
 
 ### Task 2: 規則の読み直しと必須チェックの判定を足す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/github_merge.py`（`Guard`・`RequiredCheck`・`Required`・`CheckResult`・`guarded_verify_query`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`check_verdict`・`RuleView`・`classic_hidden`）、`plugins/ndf/tests/adapters/test_github_merge.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/adapters/github_merge.py`（`Guard`・`RequiredCheck`・`Required`・`CheckResult`・`guarded_verify_query`・`required_of`・`flagged_required`・`required_targets`・`chosen_results`・`evaluated_results`・`check_verdict`・`RuleView`・`classic_hidden`）、`plugins/ndf/tests/adapters/test_github_merge.py`
 - **変更内容:** 詳細設計書の「マージの送信」の関数の仕様のうち、次の 3 つを、GraphQL の応答の dict を受ける純粋な関数で足す。1 つ目は規則の種類による扱い（決定 6 の「規則の種類による扱い」の表）である。2 つ目は、評価する結果の選び方・送り手・同じ名前の結果・7 日の有効期間・テストマージコミットの判定である。3 つ目は、決定 6 の条件 1 の判定対象である。規則に載る必須チェックに加えて、GitHub が当該 PR で必須と返すチェックも判定対象にする。そのため、照会の文で各結果に `isRequired(pullRequestNumber:)` を並べ、`CheckResult.required` に持たせる。`flagged_required` が結果の選び方で残す前に必須の名前を集め、`required_targets` が規則の必須チェックへ足す
 - **満たす受け入れ条件:** 11
 - **進め方:** 設計書のテスト設計の「I1・11（決定 6）」「評価する結果の選び方」「送り手と同じ名前の結果」「規則の種類」の行を、代役なしの単体テストで先に書き、通る最小の実装を足して整える。規則に無く、`isRequired` だけで必須と分かるチェックが失敗している応答で、判定対象に入り `not_ci` になるテストも先に書く。`isRequired` が古い check suite の結果にだけある応答で、名前が判定対象に残るテストも書く。`required_of` は REST の実際の表記（`required_status_checks`・`pull_request`）の規則の一覧で判定し、組織とリポジトリのルールセットが同じ種類の規則を別々に返す一覧で、両方の必須チェックが判定対象に入るテストを先に書く。従来の保護の読み漏れ（ブランチの GET の `protection.enabled` が真で照会の `branchProtectionRule` が値なし・ブランチの GET の必須チェックの一部が照会に無い・ブランチの GET の `checks` が指定した `app_id` が照会で値なしか違う）が `classic_hidden` で理由を返すテストを先に書く。従来の保護の承認の数が照会で 1、ブランチの GET で 2 のとき、`required_of` が 2 で判定し、承認が 1 件の PR が止まるテストも先に書く。保護が本当に無い応答とルールセットだけの応答で `classic_hidden` が None を返すテストも先に書く
