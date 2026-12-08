@@ -18,7 +18,7 @@ from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
 from ndf.adapters.github_limits import GitHubError
-from ndf.adapters.github_pulls import account_id_of
+from ndf.adapters.github_pulls import WHOLE_BLOB, account_id_of, whole_text
 
 # 迂回の可否（ruleset の `current_user_can_bypass`）の強さ。弱いほうを全体の値にする。`always`・`pull_requests_only` だけが
 # 本番の PR を越えられる（10 系の `release_case._BYPASS_ORDER` と同じ並び）
@@ -428,6 +428,19 @@ def _comment_edit(node: Any) -> Optional[dict]:
     edited, created = node["last_edited_at"], node.get("created_at")
     values = (cid, login, account_id_of(author), body, url, edited if isinstance(edited, str) else None, node["includes_created_edit"])
     return dict(zip(EDIT_KEYS, (*values, created if isinstance(created, str) else None)))
+
+
+# blob を oid で読む照会。無い oid は `object` が null で返る
+BLOB_TEXT_QUERY = (
+    "query($owner: String!, $name: String!, $oid: GitObjectID!) { repository(owner: $owner, name: $name) {"
+    f" object(oid: $oid) {WHOLE_BLOB} }} }}"
+)
+
+
+def blob_text_by_oid(hub: Any, oid: str) -> Optional[str]:
+    """blob `oid` の本文（承認したバージョンの設定を、今のブランチによらず読む。#4990）。無い・Blob でない・切り詰められた本文は None、
+    照会の失敗は `GitHubError`。"""
+    return whole_text(hub.repository(BLOB_TEXT_QUERY, {"oid": oid}).get("object"))
 
 
 def comments_since(hub: Any, number: int, since: str = "") -> list[dict]:

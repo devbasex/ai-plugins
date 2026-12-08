@@ -21,7 +21,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli
-from ndf.adapters import github_merge, github_queue
+from ndf.adapters import git_parse, github_merge, github_queue
 from ndf.adapters.github import Authored, Viewer
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import result
@@ -583,8 +583,24 @@ def plain_records(comments: Sequence[Authored], viewer: Viewer, edited: Mapping[
 
 
 def _same_approval(recorded: PlainBinding, b: PlainBinding) -> bool:
-    """記録の値が `b` と同じか。`b.method` が空（もう一度の実行。方式は引数でなく記録から取る）なら、方式を除く 5 つで照らす。"""
-    return (recorded if b.method else recorded._replace(method="")) == b
+    """記録の値が `b` と同じか。回答・提示・設定は必ず照らす。`b` の空の欄は照らさない: 方式が空（もう一度の実行。方式は引数でなく
+    記録から取る）・マージ先と HEAD が空（引数を省いた。記録を選んだ後に記録の値で補う）。HEAD は初回と同じ規則（`git.sha_matches`）で
+    照らすので、短い SHA・大文字の引数も記録の完全な SHA に当たる。"""
+    if recorded[:3] != b[:3] or (b.method and recorded.method != b.method) or (b.base and recorded.base != b.base):
+        return False
+    return not b.head or _points_to(b.head, recorded.head)
+
+
+def _points_to(given: str, recorded: str) -> bool:
+    try:
+        return git_parse.sha_matches(given, recorded)
+    except git_parse.GitError:  # noqa: NDF401 利用者の入力: SHA の形でない --approved-head は、どの記録も指さない
+        return False
+
+
+def same_sends(records: PlainRecords, b: PlainBinding) -> list[PlainSend]:
+    """承認 `b` の送信の記録（`b.method` が空なら方式を問わない）。"""
+    return [s for s in records.sends if _same_approval(s.binding, b)]
 
 
 def reusable_send(records: PlainRecords, b: PlainBinding) -> Optional[PlainSend]:
@@ -696,9 +712,7 @@ def pick_send(records: PlainRecords, b: PlainBinding, merged_at: Optional[str]) 
     merged = epoch_of(merged_at)
     before: list[PlainSend] = []
     unordered: list[PlainSend] = []
-    for sent in records.sends:
-        if not _same_approval(sent.binding, b):
-            continue
+    for sent in same_sends(records, b):
         at = epoch_of(sent.created_at)
         if at is None or merged is None or at == merged:
             unordered.append(sent)
