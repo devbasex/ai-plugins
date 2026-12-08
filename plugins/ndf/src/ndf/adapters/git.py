@@ -670,6 +670,18 @@ class Git:
                     out.append((mode, kind, object_id, path))
         return out
 
+    def index_entries(self, *pathspecs: str) -> list[tuple[str, str, str, str]]:
+        """インデックスの `pathspecs` に当たるエントリの（モード・blob・ステージ・パス）を `git ls-files -s -z` の順に返す。git の起動は 1 回。
+
+        パスは `os.fsdecode` で読む。`pathspecs` は git へそのまま渡す（空ならインデックスの全体）。"""
+        out = []
+        for rec in self.run_bytes("ls-files", "-s", "-z", "--", *pathspecs).split(b"\0"):
+            if b"\t" in rec:
+                meta, path = rec.split(b"\t", 1)
+                mode, sha, stage = meta.decode().split(" ")
+                out.append((mode, sha, stage, os.fsdecode(path)))
+        return out
+
     def pinned(self) -> Git:
         """置換参照（`refs/replace/`）を読まず、手元に無いオブジェクトをリモートから取得しない `Git`。
 

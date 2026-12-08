@@ -335,16 +335,9 @@ def index_snapshot(git: Git) -> Iterator[IndexSnapshot]:
 
 def _index_blobs(git: Git, paths: Sequence[str]) -> dict[str, tuple[str, str, str]]:
     """インデックスの `paths` の パス → （モード, blob, ステージ）。"""
-    out: dict[str, tuple[str, str, str]] = {}
     if not paths:
-        return out
-    raw = git.run_bytes("ls-files", "-s", "-z", "--", *(f":(literal){p}" for p in paths))
-    for rec in raw.split(b"\0"):
-        if b"\t" in rec:
-            meta, path = rec.split(b"\t", 1)
-            mode, sha, stage = meta.decode().split(" ")
-            out[os.fsdecode(path)] = (mode, sha, stage)
-    return out
+        return {}
+    return {path: (mode, sha, stage) for mode, sha, stage, path in git.index_entries(*(f":(literal){p}" for p in paths))}
 
 
 def _index_line(path: str, rw: Rewrite, got: Optional[tuple[str, str, str]]) -> Optional[bytes]:

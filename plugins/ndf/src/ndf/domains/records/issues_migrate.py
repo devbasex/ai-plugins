@@ -144,17 +144,13 @@ def _migration_of(git: Git, record: MigrateRecord) -> issues_refs.Migration:
 
 def _index_entries(git: Git) -> tuple[dict[str, tuple[str, str]], frozenset[str]]:
     """利用者のインデックスの `issues/` の下の、ステージ 0 のエントリの パス → （モード, blob）と、未解決の競合（ステージ 1〜3）のパス。"""
-    out = git.run_bytes("ls-files", "-s", "-z", "--", issue_docs.folder())
     found: dict[str, tuple[str, str]] = {}
     unmerged: set[str] = set()
-    for rec in out.split(b"\0"):
-        if b"\t" in rec:
-            head, path = rec.split(b"\t", 1)
-            mode, sha, stage = head.decode().split(" ")
-            if stage == "0":
-                found[os.fsdecode(path)] = (mode, sha)
-            else:
-                unmerged.add(os.fsdecode(path))
+    for mode, sha, stage, path in git.index_entries(issue_docs.folder()):
+        if stage == "0":
+            found[path] = (mode, sha)
+        else:
+            unmerged.add(path)
     return found, frozenset(unmerged)
 
 

@@ -57,15 +57,8 @@ def _staged_entries(git: Git, paths: Sequence[str]) -> dict[str, tuple[str, str]
     """利用者のインデックスの `paths` のステージ 0 のエントリの パス → （モード, blob）。"""
     if not paths:
         return {}
-    raw = git.run_bytes("ls-files", "-s", "-z", "--", *(f":(literal){p}" for p in paths))
-    out: dict[str, tuple[str, str]] = {}
-    for rec in raw.split(b"\0"):
-        if b"\t" in rec:
-            meta, path = rec.split(b"\t", 1)
-            mode, sha, stage = meta.decode().split(" ")
-            if stage == "0":
-                out[os.fsdecode(path)] = (mode, sha)
-    return out
+    entries = git.index_entries(*(f":(literal){p}" for p in paths))
+    return {path: (mode, sha) for mode, sha, stage, path in entries if stage == "0"}
 
 
 def _existing(git: Git) -> frozenset[str]:
