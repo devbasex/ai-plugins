@@ -72,6 +72,7 @@ ndf/
 | `domains/release/process_pulls.py` | 変更 | 各版の設定から `branch_prefix` も読み、工程の PR を判定する | — | モジュール | `classify_with_history`・`judge`（変更） |
 | `progress/command.py`・`progress/run.py`・`progress/records.py`・`progress/issue_values.py`・`progress/invoke.py`・`progress/units_criteria.py` | 変更 | チケットを指す書き方を受け、管理先の部品を通して読み書きする。子を起動する前にコピーを置く | `core/tracker.py`・`core/issue_body.py`・`domains/tickets/` | モジュール | `issue_values`・`issue_text`・`requirements_refs`（変更）、ほかは名前だけ |
 | `core/issue_docs.py`・`core/requirements_decide.py`・`core/run_trailer_decide.py`・`core/worker.py` | 変更 | `redmine#<番号>` を書いて読み、`#<番号>` だけの参照を止める | `core/tracker.py` | モジュール | `origin_issues`・`closing_commits`・`_cmd_closing`・`_closing_detail`・`system_prompt`・`run_lines`・`parse_trailer`（変更）、`ticket_ref_hits`（新設） |
+| `core/worker_outcome.py`・`core/worker.py`・`contracts/worker_kinds.py` | 変更 | 作業の定義の `optional_outputs` を、あれば形を確かめて結果の `outputs` に載せ、無ければ欠けにしない | — | モジュール | `require_outputs`（変更。引数 `optional: Sequence[str] = ()` を足す）、`work_kinds`（変更。`optional_outputs` を持つ作業だけ返す）、ほかは名前だけ（`core/worker.py` は `work_kinds()[kind]` の `optional_outputs` を `require_outputs` へ渡す） |
 | `domains/loop/acceptance.py`・`acceptance_release.py`・`domains/records/cli.py`・`close_release.py`・`cleanup_stage.py`・`domains/release/acceptance_prune.py`・`acceptance_record.py`・`record_read.py`・`domains/materials/cli.py` | 変更 | 判定の規則は変えず、入力の読み取りと書き込みを管理先の部品に替える | `core/tracker.py`・`domains/tickets/` | モジュール | `cleanup_stage.cleanup_tickets`（新設）、`acceptance_record.referenced_issues`（変更）、ほかは名前だけ |
 | `domains/crossreview/leftover.py`・`cli.py`・`cli_report.py` | 変更 | 起票先のインターフェースの Redmine の実装を使う。PR のコメントへは `redmine#<番号>` と公開できる理由だけを書き戻す | `core/tracker.py`・`domains/tickets/read.py`・`write.py` | `RedmineFiling` | `RedmineFiling.search`・`recent`・`issues`・`create`（新設）、`primary_of`（変更） |
 | `domains/backlog/issues_redmine.py` | 新設 | 棚卸しの読み書きを Redmine の語で行う | `domains/tickets/` | モジュール | `open_issues`・`closed_since`・`versions`・`issue`・`set_version`・`create_issue`・`parent_of`・`set_parent`・`close_with_comment`・`edit_body`・`resolve_version`・`UNSUPPORTED`（新設） |
@@ -83,6 +84,7 @@ ndf/
   - `contracts/` のスキーマ・`env.json`・`entrypoints.json`・`ndf-files.json`
   - `limits/redmine.request.json`・`tickets.*.schema.json`
   - `templates/pr.json`・`templates/params.json`・`worker.args.schema.json`・`worker/kinds.json`
+  - `schemas/result.schema.json`・`workflow/context.schema.json`・`workflow/stages/retrospective.json`
 - 手順書
 - テストのファイル
 
@@ -385,7 +387,7 @@ ndf/
 | `set_status` | 開いたチケットを完了にし、状態の ID と `is_closed` と理由の注記を別々に確かめる | 既に閉じていれば送らない。状態だけ反映された後の打ち直しで、理由の注記だけを 1 件送る | 204 で状態が変わらなければ `mismatch`。完了の後に `is_closed` が偽なら `mismatch`。`reopen` に閉じた状態の ID を設定すると `ConfigError` |
 | `edit_human`・`_show` | `show` の本文を直して `edit` すると、人の部分だけが変わり、NDF のまとまりは同じ位置に同じ中身で残る | 目印の行が無い本文ではまとまりが末尾に置かれる | `show` の後に人が本文を変えていると、書かずに `conflict`。目印の行が 2 つで `invalid` |
 | `allowed_fields` | 表の名前を通す | `--file`・下書き・`--field` のどれから来ても同じ結果 | `is_private`・`deleted_attachment_ids`・`project_id`・`status_id` を、どの経路でも断る |
-| `_note` | `--kind retro --key <コメントの識別子>` で書いた注記が種類 `retro` のまとまりで包まれ、その注記で `close_release._retro_after` が真になる | 同じ `--kind` と `--key` で打ち直すと送らずに前の番号を返す。`--key` だけを変えると新しい注記を書く | `--kind close`・表に無い種類・`--kind` の無い `--file` は、リクエストが 0 件のまま止まる。`--draft` と違う `--kind` を渡すと止まる |
+| `_note` | `--kind retro --key <コメントの識別子>` で書いた注記が種類 `retro` のまとまりで包まれ、その注記で `close_release._retro_after` が真になる | 同じ `--kind` と `--key` で打ち直すと送らずに前の番号を返す。`--key` だけを変えると新しい注記を書く。`--kind origin` で、由来のチケット番号が同じで範囲外の項目の短い名前が違う 2 件は、同じチケットへ別の注記として 2 件書かれる | `--kind close`・表に無い種類・`--kind` の無い `--file` は、リクエストが 0 件のまま止まる。`--draft` と違う `--kind` を渡すと止まる |
 
 テストは `RequestOptions.transport` に差し替えの転送（`TracingTransport`）を渡し、実際のサーバーへ接続しない（受け入れ条件 25）。
 
@@ -515,8 +517,8 @@ ndf/
 - **`ndf plan units` の受け入れ条件の数は、`redmine` ではチケットの本文から数える。** 今の `core/plan/cli._criteria_counts` は、エントリポイントが渡す `units_criteria.requirement_counts` が `None` を返すとき（要求仕様書を持たない `legacy-refactor`）に、`_hub(root).nodes(issues, "issue", "body")` で GitHub の Issue の本文を読んで数える。`redmine` でこのまま残すと、同じ番号の無関係な GitHub の Issue の条件数を使うか、「本文を読めない」で止まる。そこで `requirement_counts` は、`redmine` の `legacy-refactor` では `None` を返さず、`body_store(main, tickets.ticket_io).read_many` で読んだチケットの本文から `inputs_decide.criteria` で数えて返す（読めない番号は `CriteriaStopped` で止める）。`_criteria_counts` は、`tracker.kind_of(root)` が `redmine` なのに `None` を受けたときは `_hub` を呼ばずに止める（`core/` は `domains/` を読まないので、チケットは読まない）
 - `command.py` は引数 `--pr-title <題>` を受け、工程の入力 `pr_title` に持つ（`progress.args.schema.json`）。`redmine` で無ければ工程に入らずに止まる。`invoke.py` は、`redmine` のとき差し込みの値 `ref_prefix` に `redmine` を入れる（`pr.json` が読む。「GitHub に書く参照」）。`progress/units_invoke.py` も `issue_values` を呼ぶが、分ける処理は `issue_values` の中にあるので変えない
 - `run.py` が工程に入るときに、工程の開始の時刻を手元の進行の状態に記録する。`invoke.py`（子を起動する前）で、`redmine` なら `read.ensure_copies(ctx, numbers, since=<工程の開始>)` を呼んで対象のチケットのコピーをそろえる。同じ工程の中で子を何度起動しても、書いた後と 401・403・404 の後を除いて読み直さない（設計書の「チケットのコピー」）
-- **工程 `振り返り` では、worker の結果の `retro_url` から、対象のチケットごとに指す注記を書く（設計書の「振り返りの記録」）。** `progress/records.py` に `retro_notes(ctx, numbers: Sequence[int], url: str) -> list[WriteResult]` を足す。`url` が `https://github.com/<このリポジトリ>/pull/<番号>#issuecomment-<識別子>` の形でなければ、書かずに止まる。形が合えば、番号ごとに `write.note(ctx, number, "retro", "振り返り: <url>", origin="retro:<識別子>")` を呼ぶ。`run.py` は、`振り返り` の工程の worker の結果を受けた後に、`redmine` なら `retro_url` を手元の進行の状態に残してから `retro_notes` を呼ぶ。`RedmineError("no_key")` なら書かずに続け、次の前景のコマンドが、残った URL から工程の記録と同じく書き直す。`retro_url` が無ければ、注記を書かずに工程を止め、worker が全文を投稿していないことを停止理由に出す
-- NDF が起動した AI の結果に、書き込みの案（書き先・題・本文・由来の鍵）があれば、起動したコマンドは自分では書かず、結果に案をそのまま載せて前景の会話の AI へ返す。前景の会話の AI は、範囲外の起票の手順（`out-of-scope` の Skill。`ndf tickets search` で探し、重複があれば `ndf tickets note` で由来の注記、無ければ `ndf tickets create`）で書く。案を検索なしで `write.create` へ渡す経路は作らない（決定 12）。この結果の形は、今の `out-of-scope` の Skill が返す案と同じ項目にする
+- **工程 `振り返り` では、worker の結果の `retro_url` から、対象のチケットごとに指す注記を書く（設計書の「振り返りの記録」）。** `progress/records.py` に `retro_notes(ctx, numbers: Sequence[int], pr: int, url: str) -> list[WriteResult]` を足す。`url` が `https://github.com/<このリポジトリ>/pull/<pr>#issuecomment-<識別子>` の形でなければ（別の PR のコメントを含む）、書かずに止まる。形が合えば、番号ごとに `write.note(ctx, number, "retro", "振り返り: <url>", origin="retro:<識別子>")` を呼ぶ。`run.py` は、`振り返り` の工程の worker の結果を受けた後に、`redmine` なら `retro_url` を手元の進行の状態に残してから `retro_notes` を呼ぶ。`RedmineError("no_key")` なら書かずに続け、次の前景のコマンドが、残った URL から工程の記録と同じく書き直す。`retro_url` が無ければ、注記を書かずに工程を止め、worker が全文を投稿していないことを停止理由に出す `redmine` で文脈に `pr` が無ければ、`run.py` は工程 `振り返り` の worker を起動する前に止まる。`github` では `retro_url` も `pr` も求めず、今のとおり進める
+- NDF が起動した AI の結果に、書き込みの案（書き先・題・本文・由来の鍵）があれば、起動したコマンドは自分では書かず、結果に案をそのまま載せて前景の会話の AI へ返す。前景の会話の AI は、範囲外の起票の手順（`out-of-scope` の Skill。`ndf tickets search` で探し、重複があれば `ndf tickets note <重複先> --kind origin --key <元のチケット番号>-<範囲外の項目の短い名前>` で由来の注記、無ければ `ndf tickets create`）で書く。由来の注記の `--key` は起票の `--key` と同じ値にし、同じ重複先へ別の項目を足すときに別の注記になるようにする。案を検索なしで `write.create` へ渡す経路は作らない（決定 12）。この結果の形は、今の `out-of-scope` の Skill が返す案と同じ項目にする
 
 ### 異常系の処理
 
@@ -525,7 +527,7 @@ ndf/
 | `issue_text` | `CopyUnavailable` | キーを持たないプロセスでコピーが使えない | `read_copy` | 止める | キーを持つ会話で打つ `ndf tickets show <番号>` | 読んだ後に打ち直す |
 | 工程の記録 | `RedmineError("no_key")` | キーを持たないプロセス（バックグラウンドで続く工程など） | `client_of` | その記録を書かずに続ける | 無し。手元の進行の状態は残る | 次の前景のコマンドが、手元の進行の状態から記録を書き直す |
 | 工程の記録 | `RedmineError`（401・403・無応答） | 接続・権限 | アダプター | 止める（成功と記録しない） | 理由 | 直して打ち直すと、手元の進行の状態から書き直す |
-| `retro_notes` | 止める | `retro_url` が無い、またはこのリポジトリの PR のコメントの URL でない | `run.py`・`retro_notes` | 注記を書かずに工程を止める | 受け取った値と、全文を PR のコメントへ投稿し直すこと | 振り返りの工程を打ち直す（新しいコメントになり、新しい識別子で書く） |
+| `retro_notes` | 止める | `redmine` で `retro_url` が無い、または文脈の `pr` の PR のコメントの URL でない | `run.py`・`retro_notes` | 注記を書かずに工程を止める | 受け取った値と、全文を PR のコメントへ投稿し直すこと | 振り返りの工程を打ち直す（新しいコメントになり、新しい識別子で書く） |
 
 ### 単体テストの観点
 
@@ -536,7 +538,10 @@ ndf/
 | `units_criteria` の受け入れ条件の読み取り | `redmine` で複数のチケットを `RedmineBodies.read_many` で読む | — | GitHub の `read_many` を呼ばない |
 | 工程の記録 | 工程に入るたびに本文の `## 進行` が更新される | 書けなかった記録を、次の前景のコマンドが書き直す | — |
 | `_criteria_counts`・`requirement_counts`（`redmine`・`legacy-refactor`） | チケットの本文の受け入れ条件の数を返し、GitHub の読み取り（`_hub(...).nodes`）が 0 件 | `github` では今のとおり GitHub の Issue の本文から数える | `redmine` で `requirement_counts` が `None` を返すと、GitHub を読まずに止まる |
-| `retro_notes` | `retro_url` を受けると、対象のチケットごとに `振り返り: <URL>` の 1 行の種類 `retro` の注記が 1 件ずつ書かれ、全文は書かれない | 同じ URL で工程を打ち直しても注記は増えない。振り返りの後にリリースの記録が新しくなり、打ち直しで新しいコメントの URL を受けると、新しい注記が書かれて `_retro_after` が真になる | キーが無いと書かずに URL が手元に残り、次の前景のコマンドが書く。別のリポジトリの URL・形の違う URL・`retro_url` の無い結果では、リクエストが 0 件のまま止まる |
+| `retro_notes` | `retro_url` を受けると、対象のチケットごとに `振り返り: <URL>` の 1 行の種類 `retro` の注記が 1 件ずつ書かれ、全文は書かれない | 同じ URL で工程を打ち直しても注記は増えない。振り返りの後にリリースの記録が新しくなり、打ち直しで新しいコメントの URL を受けると、新しい注記が書かれて `_retro_after` が真になる | キーが無いと書かずに URL が手元に残り、次の前景のコマンドが書く。別のリポジトリの URL・形の違う URL・`retro_url` の無い結果では、リクエストが 0 件のまま止まる。`redmine` で文脈に `pr` が無いと worker を起動しない |
+| 振り返りの出力の受け渡し（本物の定義を読む） | `redmine` で、実際の `kinds.json`・`result.schema.json`・`context.schema.json`・`stages/retrospective.json` を読み、worker の結果ファイルの `retro_url` が `require_outputs` と `plan_runs.finished` を通って `retro_notes` に届く | `github` で `retro_url` の無い結果が ok のまま通り、注記の書き込みも停止も起きない | 結果 JSON の形か文脈の語彙か工程の `outputs` のどれかに `retro_url` が無いと、incomplete になるか値が捨てられて落ちる |
+| `require_outputs`（`optional`） | `optional` の名前が結果ファイルにあれば、形を確かめて `outputs` に載せる | 無ければ欠けにしない | 形の違う値は欠けにする |
+| 振り返りの起動指示（`redmine`） | 起動指示の作業の行が、`kinds.json` から読んだ `retrospective` の `summary`（公開の制限を含む）と一致する。入力の `pr` が起動指示に載る | — | — |
 | `sync_records` の PR の書き先 | `redmine` で PR を持つ工程を記録すると、`## 通した工程` が GitHub の PR の本文に書かれる | PR の番号と同じ番号のチケットがあっても、そのチケットの本文への PUT と GET が 0 件 | PR の書き先を `body_store` にすると落ちる |
 
 ## 受け入れ条件・完了・クローズ（`domains/loop/`・`domains/records/`・`domains/release/`・`domains/materials/`）
@@ -850,7 +855,10 @@ ndf/
 | `contracts/limits/redmine.request.json` | 時間の上限・探索のページの上限 |
 | `contracts/templates/pr.json`・`params.json` | 差し込みの値 `ref_prefix` と、それで切り替える `Refs` の行の書き方・確かめ方・件名の検査（「GitHub に書く参照」） |
 | `contracts/schemas/io/worker.args.schema.json` | `closing-check` の `--ticket`・`--title`・`--body-file` |
-| `contracts/worker/kinds.json` | `retrospective` の `outputs` に `retro_url`（振り返りの全文を投稿した PR のコメントの URL）。`summary` に、`redmine` では全文を記録の PR のコメントへ 1 件投稿して URL を返し、Redmine には書かないこと（設計書の「振り返りの記録」） |
+| `contracts/worker/kinds.json` | 作業の定義の欄 `optional_outputs`（結果ファイルにあれば形を確かめて渡し、無くても欠けにしないキー。先頭の `summary` の欄の説明にも足す）。`retrospective` は `outputs` を空のまま、`optional_inputs` に `pr`、`optional_outputs` に `retro_url`（振り返りの全文を投稿した PR のコメントの URL）を持つ。`summary` には、`redmine` では全文を入力の `pr` の PR のコメントへ 1 件投稿して URL を返し、Redmine には書かないことと、決定 16 の公開の制限（チケットの本文と注記の原文を引用しない・チケットは `redmine#<番号>` で指す・設定に `url` が無ければ Redmine の URL を書かない）を足す（設計書の「振り返りの記録」） |
+| `contracts/schemas/result.schema.json` | `$defs/outputs` の `retro_url`（`https://github.com/<所有者>/<リポジトリ>/pull/<番号>#issuecomment-<識別子>` の形の文字列）。`additionalProperties: false` なので、無いと `require_outputs` が形の違う値と判定する |
+| `contracts/workflow/context.schema.json` | 文脈のキー `retro_url`（同じ形）。工程の値の確かめが閉じた語彙で照らすため |
+| `contracts/workflow/stages/retrospective.json` | `metadata.ndf` の `optional_inputs` に `pr`、`outputs` と `optional_outputs` に `retro_url`。`outputs` に無いと、`plan_runs.finished` が結果の `retro_url` を捨てる |
 | `skills/pr/SKILL.md`・`skills/merged/SKILL.md` | `redmine` では、コミットで `（redmine#<番号>）`、PR の本文で `Refs redmine#<番号>` と書き、`closing-check` に `--ticket` と PR の `--title`・`--body-file` を渡すこと。`merged` は `Refs redmine#<番号>` から課題を拾うこと |
 | `contracts/data/ndf-common-principles.md` | C8 の行の改訂（決定 6） |
 | `skills/development-workflow/references/redmine.md` と各 Skill（`estimate/references/rules.md` を含む） | `redmine` の手順の参照 1 本と、各 Skill からの 1 行。振り返りの全文は記録の PR のコメントに 1 件だけ置き、チケットには工程のコマンドが種類 `retro` の指す注記を書くので「振り返り:」の行を足さないこと（工程を通さないときは `ndf tickets note --kind retro --key <コメントの識別子>` で書く）、`progress-tracking` の手で閉じる条件 3 を `redmine` では「最後のリリースの記録より後の種類 `retro` の注記がある」と書くこと、`gh issue edit --body` の代わりに `ndf tickets show` と `ndf tickets edit` を使うことを書く。キーを入れたシェルからラッパーを通さずに（`command claude` で）起動した会話で工程を進めること、`ndf relay run` が起動した会話（`ndf self install` が置くラッパーで `claude` と打った会話を含む）・並列開発計画のレーン・Factory では工程を通せないことを書く |

@@ -151,6 +151,12 @@
         "plugins/ndf/src/ndf/core/refs/__init__.py",
         "plugins/ndf/contracts/schemas/io/progress.args.schema.json",
         "plugins/ndf/contracts/worker/kinds.json",
+        "plugins/ndf/contracts/schemas/result.schema.json",
+        "plugins/ndf/contracts/workflow/context.schema.json",
+        "plugins/ndf/contracts/workflow/stages/retrospective.json",
+        "plugins/ndf/src/ndf/core/worker_outcome.py",
+        "plugins/ndf/src/ndf/core/worker.py",
+        "plugins/ndf/src/ndf/contracts/worker_kinds.py",
         "plugins/ndf/tests/progress/test_run.py"
       ],
       "lines": 460,
