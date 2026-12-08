@@ -245,6 +245,47 @@ def test_migration_plan_names_a_supplement_after_the_number() -> None:
     assert [m.target for m in plan.ready] == ["issues/159/telemetry.md"]
 
 
+def test_migration_plan_rows_carry_the_same_target_that_decided_the_reason() -> None:
+    files = [
+        _seen("issues/issue-4061-4062-requirements.md"),
+        _seen("issues/issue-5-6-plan.md"),
+        _seen("issues/issue-6-5-plan.md"),
+        _seen("issues/issue-7-design.md", head=False),
+    ]
+    plan = _plan(files)
+    assert list(plan.blocked) == [
+        {"path": "issues/issue-4061-4062-requirements.md", "target": None, "reason": "undetermined"},
+        {"path": "issues/issue-5-6-plan.md", "target": "issues/5-6/plan.md", "reason": "conflict"},
+        {"path": "issues/issue-6-5-plan.md", "target": "issues/5-6/plan.md", "reason": "conflict"},
+    ]
+    assert list(plan.awaiting) == [{"path": "issues/issue-7-design.md", "target": "issues/7/design.md", "reason": "awaiting_approval"}]
+
+
+def test_migration_plan_does_not_count_undetermined_targets_as_a_shared_target() -> None:
+    plan = _plan([_seen("issues/issue-4061-4062-requirements.md"), _seen("issues/issue-4061-4062-requirements.md", head=False)])
+    assert [r["reason"] for r in plan.blocked] == ["undetermined", "undetermined"]
+
+
+def test_migration_plan_counts_a_shared_target_across_head_and_files_outside_head() -> None:
+    plan = _plan([_seen("issues/issue-5-6-plan.md"), _seen("issues/issue-6-5-plan.md", head=False, index=False)])
+    assert [(r["path"], r["reason"]) for r in plan.blocked] == [
+        ("issues/issue-5-6-plan.md", "conflict"),
+        ("issues/issue-6-5-plan.md", "conflict"),
+    ]
+    assert plan.ready == () and plan.awaiting == ()
+
+
+def test_migration_plan_in_the_main_directory_does_not_count_the_target_of_a_head_file_it_skips() -> None:
+    plan = _plan([_seen("issues/issue-5-6-plan.md"), _seen("issues/issue-6-5-plan.md", head=False, index=False)], in_main=True)
+    assert plan.blocked == ()
+    assert list(plan.awaiting) == [{"path": "issues/issue-6-5-plan.md", "target": "issues/5-6/plan.md", "reason": "awaiting_approval"}]
+
+
+def test_migration_plan_does_not_count_a_file_already_in_the_new_form_as_a_candidate() -> None:
+    plan = _plan([_seen("issues/5-6/plan.md", worktree=False), _seen("issues/issue-5-6-plan.md")])
+    assert [(m.source, m.target) for m in plan.ready] == [("issues/issue-5-6-plan.md", "issues/5-6/plan.md")]
+
+
 def _record(stage: str) -> decide.MigrateRecord:
     return decide.MigrateRecord(head="aaa", commit="bbb", stage=stage, ref="refs/heads/feat")
 
