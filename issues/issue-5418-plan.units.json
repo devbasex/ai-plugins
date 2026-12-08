@@ -150,12 +150,14 @@
         "plugins/ndf/src/ndf/progress/plan/report.py",
         "plugins/ndf/src/ndf/core/refs/__init__.py",
         "plugins/ndf/contracts/schemas/io/progress.args.schema.json",
+        "plugins/ndf/contracts/worker/kinds.json",
         "plugins/ndf/tests/progress/test_run.py"
       ],
       "lines": 460,
       "criteria": [
         "5418:1",
         "5418:4",
+        "5418:5",
         "5418:14",
         "5418:17"
       ],

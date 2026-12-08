@@ -119,9 +119,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/contracts/domains/entrypoints.json`
   - `plugins/ndf/docs/contracts/commands.md`
   - `plugins/ndf/tests/domains/tickets/test_cli.py`
-- **変更内容:** `show`・`search`・`create`・`note`・`edit`・`status` のサブコマンドと、引数と結果の形を作る。`show` は人の部分と目印の行・最後の履歴の番号を返し、`edit` は `write.edit_human` で人の部分だけを置き換える（`gh issue edit --body` の代わり）。`status` は `--key`・`--field`・`--draft`・`--resend` を、`note` は `--draft` を受ける。内容のファイル・下書き・`--field` は、経路の名前を付けて `write.py` へ渡す（許可の表は作業 4 の `write.allowed_fields` が当てる）。`--draft` の下書きの操作の種類と宛先を確かめる
+- **変更内容:** `show`・`search`・`create`・`note`・`edit`・`status` のサブコマンドと、引数と結果の形を作る。`show` は人の部分と目印の行・最後の履歴の番号を返し、`edit` は `write.edit_human` で人の部分だけを置き換える（`gh issue edit --body` の代わり）。`status` は `--key`・`--field`・`--draft`・`--resend` を、`note` は `--kind`（`retro`・`origin` だけ。ほかは送らずに止める）と `--draft` を受け、由来の鍵を `<種類>:<--key の値>` にする。内容のファイル・下書き・`--field` は、経路の名前を付けて `write.py` へ渡す（許可の表は作業 4 の `write.allowed_fields` が当てる）。`--draft` の下書きの操作の種類と宛先を確かめる
 - **満たす受け入れ条件:** 5418:7・5418:13・5418:14
-- **進め方:** 失敗するテスト（書き込みのサブコマンドが質問を返さずに書く・`--draft` と `--field` で起票できる・表に無い `--field` を断る・`edit` が NDF のまとまりを同じ位置に残し、`show` の後の人の編集があれば書かずに止まる）→ 実装 → 整理
+- **進め方:** 失敗するテスト（書き込みのサブコマンドが質問を返さずに書く・`--draft` と `--field` で起票できる・表に無い `--field` を断る・`edit` が NDF のまとまりを同じ位置に残し、`show` の後の人の編集があれば書かずに止まる・`note --kind retro` で書いた注記を `_retro_after` が数える・`--kind close` と表に無い種類を送らずに断る）→ 実装 → 整理
 
 ### Task 7: API キーを保持し、子のプロセスへ渡さない
 
@@ -149,10 +149,11 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/core/refs/__init__.py`
   - `plugins/ndf/src/ndf/core/plan/cli.py`
   - `plugins/ndf/contracts/schemas/io/progress.args.schema.json`
+  - `plugins/ndf/contracts/worker/kinds.json`
   - `plugins/ndf/tests/progress/test_run.py`
-- **変更内容:** 詳細設計書の「工程の記録と差し込み」の節のとおり。`GitHubBodies()` を直に作る箇所を `body_store(main, tickets.ticket_io)` に、番号の引数の読み取りを `parse_ref` に置き換える。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` も `body_store(...).read_many` にする。`ndf plan units` の受け入れ条件の数は、`redmine` の `legacy-refactor` では `units_criteria.requirement_counts` がチケットの本文から数え、`core/plan/cli._criteria_counts` は GitHub の Issue の本文を読まない。`records.sync_records` の書き先は種類ごとに保存先を選び、PR の `## 通した工程` は `redmine` でも `GitHubBodies` で PR の本文に書く。工程に入るときに工程の開始の時刻を記録し、子を起動する前に `read.ensure_copies(since=<工程の開始>)` でコピーをそろえる。NDF が起動した AI が返した書き込みの案は、結果に載せて前景の会話の AI へ返し、範囲外の起票の手順で書かせる。`rewrite` の `overwritten` を工程の結果の JSON に足す。`redmine` では、`issue_values` がチケットの題と本文を `title`・`body_file` に写さない。`title` は新しい引数 `--pr-title`（AI がチケットの題を書き直した題。`redmine` では必須）から入れ、`body_file` は参照の行だけのファイルにする（決定 16）。`invoke.py` は差し込みの値 `ref_prefix` に `redmine` を入れ、`records.py` は `run_lines` に `prefix` を渡す。テストのファイルは転記元の表に無いが、工程の記録の書き直しを今のテストの隣で縛るために足す
-- **満たす受け入れ条件:** 5418:1・5418:4・5418:14・5418:17・5418:21
-- **進め方:** 失敗するテスト（チケットを指して始めると題と本文が入力になる・工程に入るたびに本文の `## 進行` が更新され質問が出ない・書けなかった記録を次のコマンドが書き直す・同じ工程で子を何度起動してもコピーの GET が 1 回・上書きが工程の結果に出る・`redmine` で `title` と `body_file` にチケットの題と本文が無い・`--pr-title` が無いと工程に入らない・PR の `## 通した工程` が PR の本文に書かれ、同じ番号のチケットへは書かれない・`redmine` の `legacy-refactor` で `ndf plan units` がチケットの本文から条件を数え、GitHub の読み取りが 0 件）→ 実装 → 整理
+- **変更内容:** 詳細設計書の「工程の記録と差し込み」の節のとおり。`GitHubBodies()` を直に作る箇所を `body_store(main, tickets.ticket_io)` に、番号の引数の読み取りを `parse_ref` に置き換える。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` も `body_store(...).read_many` にする。`ndf plan units` の受け入れ条件の数は、`redmine` の `legacy-refactor` では `units_criteria.requirement_counts` がチケットの本文から数え、`core/plan/cli._criteria_counts` は GitHub の Issue の本文を読まない。`records.sync_records` の書き先は種類ごとに保存先を選び、PR の `## 通した工程` は `redmine` でも `GitHubBodies` で PR の本文に書く。工程に入るときに工程の開始の時刻を記録し、子を起動する前に `read.ensure_copies(since=<工程の開始>)` でコピーをそろえる。NDF が起動した AI が返した書き込みの案は、結果に載せて前景の会話の AI へ返し、範囲外の起票の手順で書かせる。`rewrite` の `overwritten` を工程の結果の JSON に足す。`redmine` では、`issue_values` がチケットの題と本文を `title`・`body_file` に写さない。`title` は新しい引数 `--pr-title`（AI がチケットの題を書き直した題。`redmine` では必須）から入れ、`body_file` は参照の行だけのファイルにする（決定 16）。`invoke.py` は差し込みの値 `ref_prefix` に `redmine` を入れ、`records.py` は `run_lines` に `prefix` を渡す。工程 `振り返り` では、worker `retrospective` が全文を記録の PR のコメントへ 1 件投稿して `retro_url` を返し（`kinds.json` の `outputs`）、`records.retro_notes` が対象のチケットごとに `振り返り: <URL>` の種類 `retro` の注記を、由来の鍵 `retro:<コメントの識別子>` で書く。キーが無ければ URL を手元の進行の状態に残し、次の前景のコマンドが書く。テストのファイルは転記元の表に無いが、工程の記録の書き直しを今のテストの隣で縛るために足す
+- **満たす受け入れ条件:** 5418:1・5418:4・5418:5・5418:14・5418:17・5418:21
+- **進め方:** 失敗するテスト（チケットを指して始めると題と本文が入力になる・工程に入るたびに本文の `## 進行` が更新され質問が出ない・書けなかった記録を次のコマンドが書き直す・同じ工程で子を何度起動してもコピーの GET が 1 回・上書きが工程の結果に出る・`redmine` で `title` と `body_file` にチケットの題と本文が無い・`--pr-title` が無いと工程に入らない・PR の `## 通した工程` が PR の本文に書かれ、同じ番号のチケットへは書かれない・`redmine` の `legacy-refactor` で `ndf plan units` がチケットの本文から条件を数え、GitHub の読み取りが 0 件・振り返りの工程で対象のチケットごとに指す注記が 1 件ずつ書かれ、全文は写されない・振り返りの後にリリースの記録が新しくなっても、打ち直しで新しい注記が書かれる）→ 実装 → 整理
 
 ### Task 9: 受け入れ条件の確認・完了・クローズを管理先の部品に替える
 
@@ -248,7 +249,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `docs/glossary/glossary.json`
   - `docs/glossary.md`
   - `docs/glossary/ndf-workflow.md`
-- **変更内容:** `redmine` の手順の参照 1 本と各 Skill からの 1 行を書く。キーを入れたシェルからラッパーを通さずに（`command claude` で）起動した会話で工程を進めることと、`ndf relay run` が起動した会話（`ndf self install` が置くラッパーで `claude` と打った会話を含む）・並列開発計画のレーン・Factory では工程を通せないことを書く。`REDMINE_URL` に接続先を入れること（設定に `url` を置くリポジトリでも要る）と、作業の全体のブランチが残っている間は `branch_prefix` を変えないことを書く。Skill `pr` には、`redmine` ではコミットで `（redmine#<番号>）`、PR の本文で `Refs redmine#<番号>` と書くことと、`closing-check` に `--ticket` と PR の `--title`・`--body-file` を渡すことを書く。Skill `merged` には、`redmine` では本文の `Refs redmine#<番号>` から課題を拾うことを書く。Skill `retrospective` には、`redmine` では振り返りを対象のチケットごとに `ndf tickets note --key retro:<PR の番号>` で注記に書き、本文に「振り返り:」の行を足さないことを書く。Skill `progress-tracking`（まとめ用の 1 行目の一覧の直し）と `estimate` の `references/rules.md`（本文の書き直し）には、`redmine` では `gh issue edit --body` の代わりに `ndf tickets show` で読み `ndf tickets edit --since <履歴の番号>` で書くことを書く。共通原則の C8 の行の操作の列を「GitHub Issues と、`.ndf/project.json` の `issues.primary` で設定した課題管理を除く、外部の課題管理（Redmine・Notion など）へ書き込む」（決定 6）に改め、用語を足す。承認ゲートの定義は変えない
+- **変更内容:** `redmine` の手順の参照 1 本と各 Skill からの 1 行を書く。キーを入れたシェルからラッパーを通さずに（`command claude` で）起動した会話で工程を進めることと、`ndf relay run` が起動した会話（`ndf self install` が置くラッパーで `claude` と打った会話を含む）・並列開発計画のレーン・Factory では工程を通せないことを書く。`REDMINE_URL` に接続先を入れること（設定に `url` を置くリポジトリでも要る）と、作業の全体のブランチが残っている間は `branch_prefix` を変えないことを書く。Skill `pr` には、`redmine` ではコミットで `（redmine#<番号>）`、PR の本文で `Refs redmine#<番号>` と書くことと、`closing-check` に `--ticket` と PR の `--title`・`--body-file` を渡すことを書く。Skill `merged` には、`redmine` では本文の `Refs redmine#<番号>` から課題を拾うことを書く。Skill `retrospective` には、`redmine` では振り返りの全文を記録の PR のコメントに 1 件だけ置き、チケットへは工程のコマンドが指す注記を書くので本文に「振り返り:」の行を足さないことと、工程を通さないときは対象のチケットごとに `ndf tickets note <番号> --kind retro --key <コメントの識別子>` で `振り返り: <URL>` の 1 行を書くことを書く。Skill `progress-tracking` には、AI が手で閉じる条件を確かめる経路（`close-release` が `not_applicable` のときと、デプロイを飛ばした実行）の条件 3 を、`redmine` では「最後のリリースの記録より後に書いた、種類 `retro` の注記がある」と読み替え、`ndf tickets show` の注記の種類と作成時刻で確かめることを書く（「スプリントを閉じる」の表と、閉じる条件の表の両方）。Skill `progress-tracking`（まとめ用の 1 行目の一覧の直し）と `estimate` の `references/rules.md`（本文の書き直し）には、`redmine` では `gh issue edit --body` の代わりに `ndf tickets show` で読み `ndf tickets edit --since <履歴の番号>` で書くことを書く。共通原則の C8 の行の操作の列を「GitHub Issues と、`.ndf/project.json` の `issues.primary` で設定した課題管理を除く、外部の課題管理（Redmine・Notion など）へ書き込む」（決定 6）に改め、用語を足す。承認ゲートの定義は変えない
 - **満たす受け入れ条件:** 5418:15・5418:18
 - **進め方:** 文書なのでテスト駆動にしない。書いたコマンドは打って結果を確かめ、承認ゲートの定義が 2 つのままであることを既存の検査で確かめる
 
@@ -273,7 +274,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 | tickets のコマンド | Task 6 | 5418:7・5418:13・5418:14 | 260 | 4 | チケットの読み書き（サブコマンドが read.py と write.py を呼ぶ） | 8 |  |
 | 起票 | Task 10 | 5418:7・5418:8 | 300 | 4 | チケットの読み書き（起票を write.create で送り、重複の探索に read.search_all を使う） | 9 |  |
 | API キーの保持 | Task 7 | 5418:16・5418:22 | 180 | 3 | Redmine のアダプター（起動の直後にアダプターの take_key でキーを取り出す） | 6 |  |
-| 工程の読み書き | Task 8 | 5418:1・5418:4・5418:14・5418:17 | 460 | 5 | 本文の NDF のセクション（進捗記録を body_store で本文の NDF のセクションに書く）、GitHub への参照（requirements_refs と ticket_ref_hits を使い、同じ issue_values.py を後から触る） | 10 |  |
+| 工程の読み書き | Task 8 | 5418:1・5418:4・5418:5・5418:14・5418:17 | 460 | 5 | 本文の NDF のセクション（進捗記録を body_store で本文の NDF のセクションに書く）、GitHub への参照（requirements_refs と ticket_ref_hits を使い、同じ issue_values.py を後から触る） | 10 |  |
 | 完了とクローズ | Task 9 | 5418:5・5418:6・5418:9 | 340 | 5 | 本文の NDF のセクション（確認の表とクリーンアップの記録を body_store で書き、クローズを write.set_status で送る）、GitHub への参照（referenced_issues の prefix を使い、同じ acceptance_record.py を後から触る） | 11 |  |
 | 棚卸し | Task 11 | 5418:10 | 520 | 5 | 本文の NDF のセクション（本文の訂正を BodyLocks と split_body を使って書き、一覧を read.py で読む） | 12 |  |
 | ブランチ | Task 12 | 5418:19・5418:20 | 260 | 2 | 退行テストと管理先の判定（is_work_branch と work_branch_name を使う） | 3 |  |
