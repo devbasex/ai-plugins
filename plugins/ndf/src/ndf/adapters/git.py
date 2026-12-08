@@ -691,6 +691,11 @@ class Git:
         env = {**NO_LAZY_FETCH, "GIT_NO_REPLACE_OBJECTS": "1"}
         return dataclasses.replace(self, env=env if self.env is None else {**self.env, **env})
 
+    def scratch_index(self, index: Path) -> Git:
+        """利用者のインデックスの代わりに `index` を読み書きする `Git`（環境変数を渡せるのは `run_bytes` の起動だけ）。"""
+        env = {"GIT_INDEX_FILE": str(index)}
+        return dataclasses.replace(self, env=env if self.env is None else {**self.env, **env})
+
     def history_start(self) -> tuple[bool, Path, str]:
         """（履歴が浅いか・オブジェクトの保存先・HEAD の完全な SHA）を git 1 回で返す。"""
         args = ("rev-parse", "--is-shallow-repository", "--git-path", "objects", "--verify", "--quiet", END_OF_OPTIONS, "HEAD^{commit}")

@@ -60,7 +60,7 @@ class Migration:
 
 def scratch_index(git: Git, index: Path) -> Git:
     """利用者のインデックスの代わりに `index` を読み書きする git。"""
-    return dataclasses.replace(git, env={"GIT_INDEX_FILE": str(index)})
+    return git.scratch_index(index)
 
 
 def _json_bytes(data: Any) -> bytes:
