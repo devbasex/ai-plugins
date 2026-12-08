@@ -22,10 +22,10 @@
 | `plugins/ndf/src/ndf/ci_cli.py` | `_add_merge_options` に `--ready` と `--ready-budget` を足し、`_invalid_args` が 4 つの引数のそろいを確かめる。今の `_merge` の本体を `_merge_checked` へ移し、`_merge` は `--ready` があれば `ci_ready.finish` で包む。断られた後の読み分けと送り直しを `_after_refusal` に置く |
 | `plugins/ndf/contracts/causes/checks_pending.json`（新設） | 停止理由 `checks_pending` の定義（`ci_pending.json` と同じ扱い） |
 | `plugins/ndf/contracts/schemas/io/ci.args.schema.json` | `plugins/ndf/bin/ndf check --write-spec` で作り直す（手で直さない） |
-| `plugins/ndf/src/ndf/progress/units_invoke.py` | `merge_unit` が `--ready <回の保存先>` と `--ready-budget <スプリントで有効な ci_budget の秒>` を渡し。`_start_unit` は打ち直しの判定の前に `migrate_reviewed_base` を呼ぶ。`merge_unit` は `checks_pending` で `MergeRetry` を上げる。`_start_unit` の中の `merge` が `MergeRetry` にも打ち直しの `Ticket` を付ける |
-| `plugins/ndf/src/ndf/progress/units_flow.py` | マージだけを打ち直せる回の判定 `merge_only` を新設し、`resume_of` と `ci_ready.round_evidence` が使う。比較元の記録の無い前のバージョンの回を移す `migrate_reviewed_base` を新設する。`MergeRetry` を新設し、`WAIT_KINDS` に `checks_pending` を足す。`_Flow.settle`・`poll`・`result` が、チェックの待ちと `retry_after` 付きの `infra_wait` を時刻で打ち直す。`RetryNote` を新設し、`remerge` が PR を読む前に打ち直しの時刻を確かめ、`MergeRetry` を `Unconfirmed` に包まない |
+| `plugins/ndf/src/ndf/progress/units_invoke.py` | `merge_unit` が `--ready <回の保存先>` と `--ready-budget <スプリントで有効な ci_budget の秒>` を渡し。`_start_unit` は、比較元の記録の無い前のバージョンの回を流し直す前に `review_base_blocks` で、これから起動するレビューの比較元を確かめる。`merge_unit` は `checks_pending` で `MergeRetry` を上げる。`_start_unit` の中の `merge` が `MergeRetry` にも打ち直しの `Ticket` を付ける |
+| `plugins/ndf/src/ndf/progress/units_flow.py` | マージだけを打ち直せる回の判定 `merge_only` を新設し、`resume_of` と `ci_ready.round_evidence` が使う。`merge_only` は比較元の記録（`reviewed-base`）があることも条件にし、`RoundState` に `reviewed_base` を足す。`MergeRetry` を新設し、`WAIT_KINDS` に `checks_pending` を足す。`_Flow.settle`・`poll`・`result` が、チェックの待ちと `retry_after` 付きの `infra_wait` を時刻で打ち直す。`RetryNote` を新設し、`remerge` が PR を読む前に打ち直しの時刻を確かめ、`MergeRetry` を `Unconfirmed` に包まない |
 | `plugins/ndf/src/ndf/core/route/launch_scripts.py` | ユニットのレビューの起動 `UNIT_REVIEW` が、`--reviewed-pr-out` と並べて `--reviewed-base-out "$d/reviewed-base"` を足す |
-| `plugins/ndf/src/ndf/domains/crossreview/cli_args.py`・`outputs.py`・`drive.py` | `ndf cross-review run` に `--reviewed-base-out` を足し、差分を取った比較元のブランチの名前を `--reviewed-out` と同じ時点と書き方で書く |
+| `plugins/ndf/src/ndf/domains/crossreview/cli_args.py`・`cli.py` | `ndf cross-review run` に `--reviewed-base-out` を足し、差分を取った起点を `branch <名前>` か `commit <SHA>` で、`--reviewed-out` より先に同じ書き方で書く。出力先を `_output_paths` に加え、重なりと `--findings` との重複を片付けの前に断る |
 | `plugins/ndf/src/ndf/progress/units_queue.py` | `Board.add_pending`・`due_pending` を新設し、`waiting`・`_target` に打ち直しの時刻を含める |
 | `plugins/ndf/skills/development-workflow/SKILL.md` | 「テストを CI に寄せる」の 4 から `pr-draft` を消し、ステップ `pr` の振る舞いと、マージの前に工程が Draft を外すことを書く |
 | `plugins/ndf/tests/adapters/test_github_mark_ready.py`（新設） | `Pull` の読み方と adapter の問い合わせのテスト |
@@ -89,10 +89,10 @@
 
 ### Task 6: `merge_unit` が `--ready` を渡し、チェックの待ちのユニットを待ちの一覧に載せて打ち直す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/units_invoke.py`・`plugins/ndf/src/ndf/progress/units_flow.py`・`plugins/ndf/src/ndf/progress/units_queue.py`・`plugins/ndf/src/ndf/core/route/launch_scripts.py`・`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`・`plugins/ndf/src/ndf/domains/crossreview/outputs.py`・`plugins/ndf/src/ndf/domains/crossreview/drive.py`・`plugins/ndf/tests/progress/test_units_invoke_draft.py`
-- **変更内容:** 詳細設計の「工程の待ち」のとおりに変える。`_watching` の `ci_budget` の求め方を `_ci_budget` に移し、`merge_unit` が `--ready` と `--ready-budget` を渡して `MergeRetry` を上げ、`_Flow` と `Board` が打ち直しの時刻だけでチェックの待ちと `retry_after` 付きの `infra_wait` を扱う。`merge_unit` は打ち直しの時刻と再試行を始めた時刻を `merge.json` に書き、`ci_budget` を超える打ち直しは予約しない。`land` は `merge.json` から `RetryNote` を作って `remerge` に渡し、`remerge` は PR を読む前にその時刻を確かめる。`units_queue.action` の経路は通さない。`ndf cross-review run` が `--reviewed-base-out` に比較元のブランチを書き、ユニットのレビューの起動（`UNIT_REVIEW`）がその出力先を回の保存先の `reviewed-base` にする（`ndf ci merge --ready` の初回の照合に使う）。`_start_unit` は打ち直しの判定の前に `migrate_reviewed_base` で前のバージョンの回を移す
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/units_invoke.py`・`plugins/ndf/src/ndf/progress/units_flow.py`・`plugins/ndf/src/ndf/progress/units_queue.py`・`plugins/ndf/src/ndf/core/route/launch_scripts.py`・`plugins/ndf/src/ndf/domains/crossreview/cli_args.py`・`plugins/ndf/src/ndf/domains/crossreview/cli.py`・`plugins/ndf/tests/progress/test_units_invoke_draft.py`
+- **変更内容:** 詳細設計の「工程の待ち」のとおりに変える。`_watching` の `ci_budget` の求め方を `_ci_budget` に移し、`merge_unit` が `--ready` と `--ready-budget` を渡して `MergeRetry` を上げ、`_Flow` と `Board` が打ち直しの時刻だけでチェックの待ちと `retry_after` 付きの `infra_wait` を扱う。`merge_unit` は打ち直しの時刻と再試行を始めた時刻を `merge.json` に書き、`ci_budget` を超える打ち直しは予約しない。`land` は `merge.json` から `RetryNote` を作って `remerge` に渡し、`remerge` は PR を読む前にその時刻を確かめる。`units_queue.action` の経路は通さない。`ndf cross-review run` が `--reviewed-base-out` に差分の起点（`branch <名前>` か `commit <SHA>`）を書き、ユニットのレビューの起動（`UNIT_REVIEW`）がその出力先を回の保存先の `reviewed-base` にする（`ndf ci merge --ready` の初回の照合に使う）。比較元の記録の無い前のバージョンの回は、記録を補わずに push の前から流し直してレビューをやり直す。その前に `review_base_blocks` が、これから起動するレビューの比較元で Draft を外せるかを確かめる
 - **満たす受け入れ条件:** 4594:1・4594:2
-- **進め方:** 失敗するテスト（設計書のテスト設計の受け入れ条件 1（工程の待ちとほかのユニット）・1（一時的な失敗の打ち直し）と 2（呼び出し元）・2（前のバージョンの回）の行。時刻は差し替えた時計で進める）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（設計書のテスト設計の受け入れ条件 1（工程の待ちとほかのユニット）・1（一時的な失敗の打ち直し）と 2（呼び出し元）・2（前のバージョンの回）・2（比較元の出力先）の行。時刻は差し替えた時計で進める）→ 通す最小の実装 → 整理
 
 ### Task 7: 手順書から `pr-draft` を消し、ステップ `pr` と Draft の解除の振る舞いを書く
 
