@@ -83,7 +83,7 @@ GitHub Release を作る（CD のある場合は workflow が作り、会話の�
 
    | `outputs.merger` | 打つもの |
    | --- | --- |
-   | `ndf_ci_merge` | 結果の `next`（`ndf ci merge …`）を、引数を足さず削らずに打つ。承認した HEAD とマージ先を固定し、提示への利用者の回答なら設定のバージョン・提示・回答に結び付ける。方式はマージ先の設定の `merge.commit`、待つチェックは `ci.required_checks`。CI とマージキューを長く待つので、背景（`run_in_background: true`。時間の上限は指定できる最大）で 1 回起動し、終わりの通知で結果を読む |
+   | `ndf_ci_merge` | 結果の `next`（`ndf ci merge …`）を、引数を足さず削らずに打つ。承認した HEAD とマージ先を固定し、提示への利用者の回答なら設定のバージョン・提示・回答に結び付ける。方式はマージ先の設定の `merge.commit`、待つチェックは `ci.required_checks`。CI とマージキューを長く待つので、背景（`run_in_background: true`。時間の上限は指定できる最大）で 1 回起動し、終わりの通知で結果を読む。結果は `merge.method` に合わせて、[release-workflow.md の「`direct` と `strict` の承認の後のマージ」](../../release/references/release-workflow.md#direct-と-strict-の承認の後のマージ)か「[merge queue の検査を置く](../../release/references/release-workflow.md#merge-queue-の検査を置く)」に従って扱う。`ok` で終わっても、`outputs` に載った監査の値（承認の取り消し・マージ先や設定の違い・`pending` など）を確かめ、利用者に知らせてから、マージの完了を報告する |
    | `workflow` | 何も打たない |
    | `workflow_dispatch` で `next` がある | `next`（`ndf release-steps dispatch-merge …`）を打つ。待ちは下の表 |
    | `workflow_dispatch` で `next` が無い（`merge_on` を書かない設定） | `gh workflow run <release.cd.workflow> --repo <outputs.repo> -f step=merge -f pr=<番号>` |
