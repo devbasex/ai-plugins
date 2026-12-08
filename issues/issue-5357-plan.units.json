@@ -64,7 +64,10 @@
         "plugins/ndf/tests/domains/records/test_design_check.py",
         "plugins/ndf/contracts/templates/design.json",
         "plugins/ndf/contracts/templates/document-review.json",
-        "plugins/ndf/contracts/workflow/stages/design.json"
+        "plugins/ndf/contracts/workflow/stages/design.json",
+        "plugins/ndf/contracts/templates/params.json",
+        "plugins/ndf/src/ndf/progress/invoke.py",
+        "plugins/ndf/tests/progress/test_invoke.py"
       ],
       "lines": 350,
       "criteria": [

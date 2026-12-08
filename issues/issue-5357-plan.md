@@ -47,15 +47,15 @@
 
 ### Task 4: 設計の検査に境界の規則をつなぐ
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/design_check.py`（`read_base`・`layers_from`・`boundary_layers`・`touched_of`・`pairs_of`・`from_base`・`check`）・`plugins/ndf/src/ndf/domains/records/cli.py`（設計の検査のサブコマンドの呼び出しと引数 `--before-detail`）・`plugins/ndf/contracts/templates/design.json`（詳細設計を書く前の検査の手順に `--before-detail` を付ける）・`plugins/ndf/contracts/templates/document-review.json`（引数 `design_check_args`）・`plugins/ndf/contracts/workflow/stages/design.json`（手順 `design-review` が `--before-detail` を渡す）・`plugins/ndf/contracts/schemas/io/records.result.schema.json`・`plugins/ndf/contracts/worker/kinds.json`（`design-check-fix`）・`plugins/ndf/docs/contracts/commands.md`・`plugins/ndf/tests/domains/records/test_design_check.py`
-- **変更内容:** 詳細設計書の「設計の検査のエントリポイント」。分岐点と HEAD の設定を読み、設計文書の種類ごとに触るファイルを取り出して、Task 2 の照合と Task 3 の判定へ渡す。`design-check-fix` の worker が雛形からセクションを書けるようにする。組の 2 つの文書は検査する文書と同じ作業場所から読む。`legacy-refactor` の詳細設計書の欠けは、詳細設計を書く前の設計のプランの検査（`--before-detail`）だけで警告にし、承認に渡す版の検査を含むほかの検査（既定）で止める。生成する文書は生成し直す
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/records/design_check.py`（`read_base`・`layers_from`・`boundary_layers`・`touched_of`・`pairs_of`・`from_base`・`check`）・`plugins/ndf/src/ndf/domains/records/cli.py`（設計の検査のサブコマンドの呼び出しと引数 `--before-detail`）・`plugins/ndf/contracts/templates/design.json`（詳細設計を書く前の検査の手順に `--before-detail` を付ける）・`plugins/ndf/contracts/templates/document-review.json`（引数 `design_check_args`）・`plugins/ndf/contracts/workflow/stages/design.json`（手順 `design-review` が `with.set` で `design_check_args` に `["--before-detail"]` を渡す）・`plugins/ndf/contracts/templates/params.json`（差し込み `design_check_args` を、既定を空の並びとして登録する）・`plugins/ndf/src/ndf/progress/invoke.py`（`_fill_from_sources` が `with.set` の値を差し込みに足す）・`plugins/ndf/tests/progress/test_invoke.py`（工程の定義から描画したプランの argv まで）・`plugins/ndf/contracts/schemas/io/records.result.schema.json`・`plugins/ndf/contracts/worker/kinds.json`（`design-check-fix`）・`plugins/ndf/docs/contracts/commands.md`・`plugins/ndf/tests/domains/records/test_design_check.py`
+- **変更内容:** 詳細設計書の「設計の検査のエントリポイント」。分岐点と HEAD の設定を読み、設計文書の種類ごとに触るファイルを取り出して、Task 2 の照合と Task 3 の判定へ渡す。`design-check-fix` の worker が雛形からセクションを書けるようにする。組の 2 つの文書は検査する文書と同じ作業場所から読む。`legacy-refactor` の詳細設計書の欠けは、詳細設計を書く前の検査（`--before-detail`。設計のプランの検査と、設計の工程の `design-review` が組む `document-review` プランの検査）だけで警告にし、承認に渡す版の検査を含むほかの検査（既定）で止める。生成する文書は生成し直す
 - **満たす受け入れ条件:** 5357:3・5357:5・5357:6
-- **進め方:** 失敗するテスト（セクションの無い設計書が `stopped`（`check_failed`）になる・設定の無いリポジトリでは今と同じ）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（セクションの無い設計書が `stopped`（`check_failed`）になる・設定の無いリポジトリでは今と同じ・工程の定義 `design-review` から描画した `document-review` プランの `design-check` の argv に `--before-detail` が載る）→ 通す最小の実装 → 整理
 
 ### Task 5: 設計書のテンプレートと書き方を足す
 
 - **対象ファイル:** `plugins/ndf/skills/design/references/design-template.md`・`plugins/ndf/skills/design/references/trust-boundary.md`（新設）・`plugins/ndf/skills/design/references/deliverables.md`・`plugins/ndf/skills/design/references/design-writing.md`・`plugins/ndf/skills/design/SKILL.md`
-- **変更内容:** 詳細設計書の「手順書・契約・用語集」の `design` の行（決定 3・4）。テンプレートはセクションの置き場所と雛形の出し方だけを書き、列の名前は写さない。書き方に、構造で断つ案を先に挙げる手順・境界の時点の例・応答の形の残し方を書く
+- **変更内容:** 詳細設計書の「手順書・契約・用語集」の `design` の行（決定 3・4）。テンプレートはセクションの置き場所と雛形の出し方だけを書き、列の名前は写さない。書き方に、構造で断つ案を先に挙げる手順・境界の時点の例・応答の形の残し方を書く。`SKILL.md` では、プランを使わずに単独で使うときの手順 5 の検査（詳細設計を書くモード）に `--before-detail` を付け、手順 6 で詳細設計を書いた後の検査は付けずに既定で打つ
 - **満たす受け入れ条件:** 5357:1・5357:2・5357:4
 - **進め方:** 手順書の変更でテストは置かない（`.md` の文言を照合するテストを書かない決まり）。Task 4 の検査が出す雛形で、#5119 の設計書と #5381 の状況を例にセクションを書いて検査を通し、要求仕様の「検証手段」の手動確認（マージ前）に使う
 

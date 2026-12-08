@@ -57,7 +57,10 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | 検査に境界の入力を渡す | `design_check` | `cli` | 設計の検査のサブコマンド（呼び出しと引数 `--before-detail`） |
 | `plugins/ndf/contracts/templates/design.json` | 変更 | 詳細設計を書く前の検査だけを緩める | — | プランの雛形 | 設計の検査の手順（`design-check`・`design-check-reviewed`）に `--before-detail` を付ける |
 | `plugins/ndf/contracts/templates/document-review.json` | 変更 | 呼び出し元が設計の検査の引数を足せるようにする | — | プランの雛形 | 引数 `design_check_args`（既定は空）を足し、`design-check` の `run` の末尾に展開する |
-| `plugins/ndf/contracts/workflow/stages/design.json` | 変更 | 設計の工程のレビューの検査だけを緩める | — | 工程の定義 | 手順 `design-review` が `document-review` プランに `--before-detail` を渡す |
+| `plugins/ndf/contracts/workflow/stages/design.json` | 変更 | 設計の工程のレビューの検査だけを緩める | — | 工程の定義 | 手順 `design-review` が `document-review` プランに `with.set` で `--before-detail` を渡す |
+| `plugins/ndf/contracts/templates/params.json` | 変更 | 差し込み `design_check_args` を登録する | — | 表 | — |
+| `plugins/ndf/src/ndf/progress/invoke.py` | 変更 | 工程の手順の `with.set` を差し込みへ渡す | `route` | `invoke` | `_fill_from_sources`（変更） |
+| `plugins/ndf/skills/design/SKILL.md` | 変更 | 単独で使うときの詳細設計を書く前の検査を緩める | — | 手順書 | 手順 5 の検査に `--before-detail` を付け、手順 6 の後の検査は既定のままにする |
 | `plugins/ndf/contracts/schemas/ndf-settings/design-settings.schema.json` | 新設 | `.ndf/design.json` の形 | — | スキーマ | — |
 | `plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/entrypoints.json` | 変更 | 設定の行 `design-settings` を登録する | — | 表 | — |
 | `plugins/ndf/contracts/data/review-criteria.json` | 変更 | 設計の PR だけの項目を持つ | — | データ | — |
@@ -228,19 +231,31 @@ plugins/ndf/src/ndf/
 組の起点は、同じ番号の並びを持つ設計書（`issues/issue-<番号の並び>-design.md`）と詳細設計書（`issues/issue-<番号の並び>-design-detail.md`）の 2 つの名前だけで確定する。`DESIGN_FILE` は `issue-4879-design-decisions.md` や `issue-4879-design-detail-2.md` のような補足の文書にも一致するが、補足の文書は組の起点にも相方にもしない。補足の文書だけが変わった検査では組を作らず、新しい規則を当てない。補足の文書にも、今の `unnamed_redline` は今のとおり当てる。
 
 - ファイル指定では、名前を判定する前に、リポジトリの中のパスをリポジトリのルートからの相対パスにそろえる。`issues/...`、`./issues/...`、同じファイルの絶対パスは、同じ組として扱う。そろえるのは名前の判定と組の照合だけで、`Target.path` と結果の `items[].name` は今のとおり指定された形のままにする
-- `--base` では、`read_base` が `--name-status` の削除（`D`）と改名（`R`）の元のパスのうち、設計書か詳細設計書の名前のものを `removed` に入れる（今の `_name_status` は削除を除くので、検査する文書には足さない）。`pairs_of` は `removed` の番号の並びも組の候補にし、作業場所に残る文書を `read` で読む。設計書を変えずに詳細設計書だけを消した PR も、作業場所に残る設計書の組として検査する
+- `--base` では、`read_base` が `--name-status` の削除（`D`）と改名（`R`）の元のパスのうち、設計書か詳細設計書の名前のものを `removed` に入れる（今の `_name_status` は削除を除くので、検査する文書には足さない）。`pairs_of` は `removed` の番号の並びも組の候補にし、その番号の設計書と詳細設計書を作業場所から `read` で読む。その番号でどちらの文書も作業場所に残っていなければ、組を作らない。片方でも残っていれば、その番号の組として検査する。そのため、完了した設計書と詳細設計書をそろって確定仕様（`docs/`）へ移した差分は検査されず、設計書を変えずに詳細設計書だけを消した PR は、作業場所に残る設計書の組として検査される
 
 #### 緩める検査（`before_detail`）
 
 `before_detail` は、詳細設計書をまだ書いていない時点の検査と、承認に渡す版の検査を分ける。既定（偽）は厳しい側で、`legacy-refactor` の形で詳細設計書が無ければ `boundary_unknown` で止める。設計の検査の手順は共有の部品（`contracts/templates/parts/steps.json` の `design-check`）にあり、設計・詳細設計・設計の PR のレビュー（`design-pr-review`）・文書のレビュー（`document-review`）の各プランが使う。承認に渡す最後の検査は、レビューの直しの後に `design-pr-review` が打つこの共有の検査である。そのため既定を厳しくする。
 
-`--before-detail` を付けるのは、詳細設計の工程より前の次の 3 か所の検査だけで、詳細設計の工程とそれより後の呼び出しには付けない。
+`--before-detail` を付けるのは、詳細設計を書く前の検査だけである。詳細設計の工程とそれより後の呼び出し、詳細設計を書いた後の検査には付けない。呼び出しごとの扱いは次の表のとおりである。
 
 | 呼び出し | 付け方 |
 | --- | --- |
 | 設計のプラン（`contracts/templates/design.json`）の `design-check` と `design-check-reviewed` | 手順の `run` を上書きして付ける |
-| 設計の工程（`contracts/workflow/stages/design.json`）の手順 `design-review` が呼ぶ `document-review` プランの `design-check` | `document-review` の雛形に引数 `design_check_args`（既定は空）を足し、`design-check` の `run` の末尾に展開する。工程の手順 `design-review` だけが、プランを組むときに `--before-detail` を渡す |
+| 設計の工程（`contracts/workflow/stages/design.json`）の手順 `design-review` が呼ぶ `document-review` プランの `design-check` | `document-review` の雛形に差し込み `design_check_args` を足し、`design-check` の `run` の末尾に展開する。工程の手順 `design-review` だけが値 `["--before-detail"]` を渡す（下の「工程の定義からプランへ値を渡す経路」） |
 | 工程 `document-review`（詳細設計の後）が呼ぶ同じプラン、`design-pr-review` と詳細設計のプラン | 付けない |
+| プランを使わずに `design` の Skill を単独で使うとき、手順 5（詳細設計を書く前）の `ndf records design check --base` | 詳細設計を書くモード（`standard`・`legacy-refactor`）では、手順 5 の検査に `--before-detail` を付ける。手順 6 で詳細設計を書いた後、push の前に打つ検査には付けず、厳しい既定で打つ |
+
+Skill の単独の手順を分けるのは、プランから進める利用者と Skill を単独で使う利用者が、同じ段階で同じ判定を受けるようにするためである（Value 15「人も AI も同じ入口から使える」）。手順 5 に付けなければ、パターンを設定したプロジェクトの `legacy-refactor` で、単独の利用者だけが詳細設計を書く前に `boundary_unknown` で止まる。
+
+工程の定義からプランへ値を渡す経路: これまで、`invoke.stage_run` は工程の手順の `with` の値を `StageRun.args` に入れていたが、プランの差し込みを決める `_fill_from_sources` は工程の入力（`run.inputs`）と上書き（`run.overrides`）だけを読み、`args` を読んでいなかった。また、差し込みは `contracts/templates/params.json` に定義が無ければ、テンプレートの読み込み時に断られる。そのため、雛形と工程の定義を変えるだけでは `--before-detail` が描画されたプランまで届かない。この設計では次の 3 つを変える。
+
+| 変える所 | 変え方 |
+| --- | --- |
+| `contracts/templates/params.json` | 差し込み `design_check_args` を、文字列の並び（`list` が真）で既定を空の並びとして登録する。既定が空なので、ほかの工程と単発のプランの描画は変わらない |
+| `contracts/workflow/stages/design.json` | 手順 `design-review` の `with` に、`plan` と並べて `set`（差し込みの名前から値への対応）を置き、`{"design_check_args": ["--before-detail"]}` を書く |
+| `progress/invoke.py` の `_fill_from_sources` | 工程の入力の値の後、上書きの値の前に、`run.args` の `set` のうちテンプレートの差し込みにある名前の値を足す。テンプレートの差し込みに無い名前は、黙って捨てずに `model.Refused` で断る |
+
 
 `--before-detail` のとき、`legacy-refactor` の形で詳細設計書が無いことは止めず、`warnings` に「詳細設計書がそろった時点で触るファイルを確かめる」と書く。詳細設計書が読めない・モジュールマップが読めないときは、どちらでも `boundary_unknown` にする。詳細設計の工程を通った後のレビューの直しで詳細設計書が消えても、承認に渡す前の検査が止める。
 
@@ -253,6 +268,7 @@ Value 2 の「費用が増える仕組みを足すときは、その理由と代
 | 設計書・詳細設計書の組が無い（`documentation` のレビューなど） | 1 回増える | 増えない（組が無ければ設定を読まない） |
 | `--base` で、追跡済みの設計文書を変えた | 1 回増える | 増えない（変更前の文書と同じ `g.blobs` に、分岐点と HEAD の `.ndf/design.json` を足す） |
 | `--base` で、追加・未追跡の設計文書だけを変えた | 1 回増える | 1 回増える（今は `g.blobs` を打たないので、設定の 2 つの blob だけを読む） |
+| `--base` で、詳細設計書を消しただけで、設計書は作業場所に残る | 1 回増える | 1 回増える（今の `_name_status` は削除を除くので変更前の文書を読む `g.blobs` は打たれない。`removed` から組の候補を拾うので、設定の 2 つの blob を読む `g.blobs` が 1 回要る） |
 | ファイル指定 | 増えない（作業場所のファイルを読む） | 増えない |
 
 案 B を採る。案 A は `--base` で組がある検査を 1 回打つたびに git を 1 回多く起動し、組が無い検査でも設定を読むためである。案 B では、`read_base` が `settings` が真のとき、組の候補（設計書か詳細設計書の名前の対象か `removed`）があるかを差分から先に判定し、候補があるときだけ設定の blob を既存の `g.blobs` に加える。分岐点は `read_base` が解決した値を使い、設定のために解決し直さない。
@@ -263,7 +279,7 @@ Value 2 の「費用が増える仕組みを足すときは、その理由と代
 | --- | --- | --- |
 | `touched_of` | 「設計の結果」があり、詳細設計書が無い | 表の触るファイル |
 | `touched_of` | 両方ある | 表とモジュールマップの和 |
-| `touched_of` | 「設計の結果」が無く「現状の構造」「変更後の構造」がある（`legacy-refactor` の形。モードは読まない）。詳細設計書がある | モジュールマップのパス。詳細設計書かモジュールマップが読めなければ、その理由を `unreadable` に入れる |
+| `touched_of` | 「設計の結果」が無く「現状の構造」「変更後の構造」がある（`legacy-refactor` の形。モードは読まない）。詳細設計書がある | モジュールマップのパス。詳細設計書かモジュールマップが読めなければ、その理由を `unreadable` に入れる。モジュールマップにファイルの行が 1 つも無いとき（`map_paths` が空の並びを返すとき）も、「モジュールマップにファイルの行が無い」を `unreadable` に入れる。このモードではモジュールマップが触るファイルの唯一の取り出し元なので、空の並びを「触るファイルが無い」と読まない |
 | `touched_of` | `legacy-refactor` の形で、詳細設計書が無い | `detail_missing` を真にし、`unreadable` には入れない |
 | `touched_of` | 「設計の結果」が無く、「現状の構造」「変更後の構造」の 2 つもそろわない（どの書式にも当てはまらない） | 触るファイルの取り出し元を確定できない理由を `unreadable` に入れる。空のファイル一覧だけを返さない |
 | `check` | 組が無い（設計文書の名前でないファイルと補足の文書だけ） | 今の `unnamed_redline` だけ。設定を読まない |
@@ -299,14 +315,14 @@ Value 2 の「費用が増える仕組みを足すときは、その理由と代
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `read_base` | 追跡済みの設計文書を変えた `--base` で、設定の blob を変更前の文書と同じ `g.blobs` の 1 回で読む（git の起動を差し替えて回数を数える） | 組の候補が無ければ設定を読まない。追加の設計文書だけなら `g.blobs` が 1 回。詳細設計書だけを消すと `removed` に入る | 差分を読めない |
+| `read_base` | 追跡済みの設計文書を変えた `--base` で、設定の blob を変更前の文書と同じ `g.blobs` の 1 回で読む（git の起動を差し替えて回数を数える） | 組の候補が無ければ設定を読まない。追加の設計文書だけなら `g.blobs` が 1 回。詳細設計書だけを消すと `removed` に入り、設定を読む `g.blobs` が 1 回 | 差分を読めない |
 | `layers_from`・`boundary_layers` | 2 つの時点の層を返す | 片方の時点に無い | 壊れた JSON で `config_broken`。型を間違えた設定の値が、診断の文と結果 JSON に出ない |
-| `pairs_of` | 設計書と詳細設計書が 1 組 | 詳細設計書だけが変わった。作業場所で直した未コミットの設計書を、相方としてその内容のまま読む。設計書を変えずに詳細設計書だけを消した `--base` で、残る設計書の組を検査し、`legacy-refactor` なら既定の検査で `boundary_unknown`。`./issues/...` と絶対パスの指定が同じ組になる。補足の文書（`-design-decisions.md`・`-design-detail-2.md`）だけが変わっても組を作らない | 設計書が無い。相方がシンボリックリンクなら読まず、リンク先の内容が `items[].text` に出ない |
-| `touched_of` | 分岐の表の各行 | `legacy-refactor` の形で詳細設計書が無いと `detail_missing` が真、読めないと `unreadable` | どの書式にも当てはまらない設計書で `unreadable` が空でない |
+| `pairs_of` | 設計書と詳細設計書が 1 組 | 詳細設計書だけが変わった。作業場所で直した未コミットの設計書を、相方としてその内容のまま読む。設計書を変えずに詳細設計書だけを消した `--base` で、残る設計書の組を検査し、`legacy-refactor` なら既定の検査で `boundary_unknown`。設計書と詳細設計書をそろって `docs/` へ移した `--base` では、組を作らず、`.ndf/design.json` も読まない。`./issues/...` と絶対パスの指定が同じ組になる。補足の文書（`-design-decisions.md`・`-design-detail-2.md`）だけが変わっても組を作らない | 設計書が無い。相方がシンボリックリンクなら読まず、リンク先の内容が `items[].text` に出ない |
+| `touched_of` | 分岐の表の各行 | `legacy-refactor` の形で詳細設計書が無いと `detail_missing` が真、読めないと `unreadable`。モジュールマップが見出しと区切りの行だけの表なら `unreadable` で、パターンがあれば既定の検査でも `--before-detail` でも `boundary_unknown` | どの書式にも当てはまらない設計書で `unreadable` が空でない |
 | `check` | 設定なしで今と同じ結果 | ファイル指定の別名のファイル。`detail_missing` で `before_detail` が真なら警告で通し、偽（既定）なら `boundary_unknown`。`design-pr-review` のレビューの直しで詳細設計書を消した版は、既定の検査で `boundary_unknown` になる | `boundary_unknown`。組の無い検査は、`.ndf/design.json` が壊れていても今と同じ結果で `config_broken` にならない |
 | `records/cli`（ファイル指定） | — | — | `.ndf/design.json` がシンボリックリンクなら `config_broken` で、リンク先の内容が出ない |
 
-プランのテストでは、`legacy-refactor` で設定にパターンがある設計工程が、手順 `design` から `design-review` の `document-review` プランを通って詳細設計へ進めることを確かめる。`design-review` が組んだ `document-review` プランの `design-check` に `--before-detail` が付き、工程 `document-review` が組んだ同じプランには付かないことも確かめる。
+プランのテストでは、`legacy-refactor` で設定にパターンがある設計工程が、手順 `design` から `design-review` の `document-review` プランを通って詳細設計へ進めることを確かめる。`design-review` が組んだ `document-review` プランの `design-check` に `--before-detail` が付き、工程 `document-review` が組んだ同じプランには付かないことも確かめる。工程の定義（`stages/design.json` の `with.set`）から、`_fill_from_sources` の差し込みを経て、描画されたプランの `design-check` の argv の末尾に `--before-detail` が載るまでを、描画した結果で確かめる。`params.json` に無い名前を `with.set` に書いた工程は、`model.Refused` で断られることも確かめる。
 
 ## 指摘の基準
 
@@ -447,7 +463,7 @@ Value 2 の「費用が増える仕組みを足すときは、その理由と代
 | `hold_stop` | 同上 | 新設 | `hold_stop(data: dict, key: str, reason: str, by: str) -> Mapping[str, Any]` | `boundary` の停止を保留の対象にする |
 | `_finish` | `domains/crossreview/finish_decide.py` | 変更 | シグネチャは同じ | `final` が `design_return` なら `stopped`（`design_return`）を、予備延長枠・保留の判定より前に返す |
 
-- ユニットの経路は `NDF_REVIEW_UNIT` があり、課題の番号が決まるときである。`cli._run_config` が `RunConfig` の欄 `review_unit`（課題の番号の組。空ならユニットでない）にする。環境変数が決めるのは、新しい停止を判定するかだけである。ユニットでなければ `check_boundary`・`at_a`・`at_b`・`catch_up`・`withhold` は何もせず、停止の台帳も作らない。下の「累積の上限」（台帳でのクォータの確保と累計の上限の判定）は、ユニットの経路か、PR の台帳が既にあるときだけ効く。そのため、設計の PR やスプリントの PR のように台帳の無い PR の `run` は、ラウンドを台帳で数えず、累計の上限でも止まらない。一方、`pending_stop` と `accept` は環境変数によらず、下の停止の台帳に記録された停止を読む。そのため、環境変数の無い `cross-review run`（手で打った再開など）でも、受け取っていない停止があればラウンドを始めずに同じ停止を返す。停止の記録には課題の番号（`issue`）も書き、`accept` は環境変数が無くてもこの番号で設計書を選ぶ。
+- ユニットの経路は `NDF_REVIEW_UNIT` があり、課題の番号が決まるときである。`cli._run_config` が `RunConfig` の欄 `review_unit`（課題の番号の組。空ならユニットでない）にする。環境変数が決めるのは、新しい停止を判定するかだけである。ユニットでなければ `check_boundary`・`at_a`・`at_b`・`catch_up` は何もせず、停止の台帳も作らない。`withhold` は、ユニットの経路か、PR の停止の台帳が既にあるときに行う。台帳はユニットの経路でしか作らないので、台帳がある PR はユニットの PR である。環境変数を渡さずにユニットの PR を手で再開しても、台帳があれば `withhold` が新しい指摘に `withheld` を書き、PR のコメントとスレッドに本文を出さない。新しい保護の種類だけを持つ指摘は、`restricted` のほかの条件に当たらないことがあり、`withhold` を省くと本文が公開されるためである（Value 17「他社の実データをリポジトリ・Issue・PR・CI の記録に置かない」）。下の「累積の上限」（台帳でのクォータの確保と累計の上限の判定）は、ユニットの経路か、PR の台帳が既にあるときだけ効く。そのため、設計の PR やスプリントの PR のように台帳の無い PR の `run` は、ラウンドを台帳で数えず、累計の上限でも止まらない。一方、`pending_stop` と `accept` は環境変数によらず、下の停止の台帳に記録された停止を読む。そのため、環境変数の無い `cross-review run`（手で打った再開など）でも、受け取っていない停止があればラウンドを始めずに同じ停止を返す。停止の記録には課題の番号（`issue`）も書き、`accept` は環境変数が無くてもこの番号で設計書を選ぶ。
 - 停止と受け取りの記録の置き場（停止の台帳）: 状態ファイルは `--state-dir` で選んだ保存先にあり、`store.layout_for` と `state_pr` はその保存先のファイルだけを読む。別の `--state-dir` で同じ PR を起動すると、前の保存先の停止は読まれない。この設計では、停止に関わる記録を、`--state-dir` によらずリポジトリと PR で決まる 1 つの台帳に書く。
   - 置き場: 既定の配置（`store.layout_for(None, <repo>, <main>)`）の、PR のディレクトリ `pr-<元の番号>/` の中の `design-return-ledger.json`。0600 で書く。「元の番号」は、PR を作り直す前の最初の PR の番号である。どのエントリポイントも、既定の配置の番号の対応のファイル（`aliases/pr-<渡された番号>.json`）を直接読んで元の番号を決め、ファイルが無ければ渡された番号を元の番号にする。`store.resolve` は使わない。`resolve` は、対応の先の状態ファイルが同じ配置に無いと対応を捨てるので、明示した保存先でだけ巻き直した PR では、新しい番号を元の番号と取り違えるためである。選んだ保存先の `StateRef.origin_pr` も使わない。
   - 番号の対応の書き方: 番号の対応は `store.record_current` が書き、既定の配置の対応と選んだ保存先の対応は別の値になることがある。別の `--state-dir` で新しい番号から開くと、選んだ保存先の状態は新しい番号を元の番号として始まるためである。`record_current` は次の 2 つを書く。
@@ -610,7 +626,7 @@ Value 2 の「費用が増える仕組みを足すときは、その理由と代
 | `at_a`・`at_b` | 設計書のテスト設計「10・I4」「10・I4（確定）」 | 同じ番号の処理し直し。前のラウンドの `design_gap` と今のラウンドの新しい (3) で時点 A が止まる。保護の種類だけの 2 回目は時点 A で止まらず、修正担当を起動した後の時点 B で `second` になる。振動と `PreFix.STOP` の分岐でも B を確定し、`design_gap`・`redline` なら `design_return` を先に返す。同じ分岐で保護の種類だけの続きが 2 回目に達しても `second` で止めず、今の上限・振動の終わり方を返す | — |
 | `catch_up` | 修正を記録して push した直後に中断したラウンドを、次の起動で B として確定する | `_ingest_pending`・`_resend` で回復したラウンドも確定する。中断を挟まない起動と同じ判定になる | — |
 | `round_pool` | 受け取りの後のラウンドが新しい区分で数えられ、クォータの最後のラウンドで止まった PR でも既定のクォータでレビューできる | 受け取り前は今の区分のまま。前のラウンドの記録は残る。3 つ目の受け取りの後は新しい区分を作らず、クォータを使い切ると今の「クォータを使い切った」停止で止まる | — |
-| `withhold` | 該当の行に書く | 下げられた指摘にも書く | ユニットでなければ書かない |
+| `withhold` | 該当の行に書く | 下げられた指摘にも書く。環境変数 `NDF_REVIEW_UNIT` を渡さずに、停止の台帳があるユニットの PR を再開すると、受け取った後の最初のラウンドの保護の種類を持つ新しい指摘にも書き、PR のコメントとスレッドに本文が出ない | ユニットでなく台帳も無い PR では書かない |
 | `outputs_of`・`_emit_verdict`・`_finding_gaps`・`_held_gaps`・`_gap_text` | 結果ファイルの欄がそろい 0600。結果 JSON の全体（`outputs.design_return`・`outputs.design_gaps`・`outputs.gaps` を含む）とプランの `outputs.json` に、公開を絞る指摘の本文・`design_decision`・`design_missing` が含まれない。停止の指摘に重なる `defer=design_gap` の指摘、停止の前に上限で未解決のまま残った保護の種類の指摘、`--stop-on-hold` で止まった保留の指摘で確かめる。`--findings` で受け渡された保護の種類の指摘を見送ったときも、結果 JSON の `decisions` に受け渡し元の本文と修正担当の理由が含まれない。受け渡した指摘を修正担当が扱わなかったとき（`GAP_UNHANDLED`）も、`outputs.gaps` の `reason` に受け渡し元の本文が含まれず、固定の文と指摘の id だけになる | `boundary` で `rounds` が空。0644 の既存のファイルを置き換えても 0600 になる | 書けない |
 | `hold_stop` | 停止に `hold_uid` を結ぶ | 打ち直しで同じ値 | `boundary` でない `key` |
 | `_finish` | `stopped`（`design_return`） | `stop_on_hold` と同時でも `design_return` | 今の止まりが先 |
