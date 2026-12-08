@@ -469,17 +469,17 @@ def reconcile_merged(args: argparse.Namespace, hub: GitHub, pull: Pull) -> Optio
 def _plain_reconciled(args: argparse.Namespace, w: ci_queue.Waiting, seen: Sequence[github_mod.Authored]) -> Optional[dict]:
     """キューの追加の記録が無いマージ済みの PR を、通常のマージの記録で突き合わせる（`ci_plain_settle.plain_reconcile`。#4990）。
 
-    承認側の値は引数（`--approved-head`・`--approved-base` を含む）から取る。PR の今の値を使うと、承認していないブランチへ入った PR の違いが
-    出ない。記録の編集の情報を読めなければ、経路を決められないので `_unreconciled`。"""
-    if args.approved_head is None or args.approved_base is None:
-        return None
+    承認側の値は引数と記録から取る。PR の今の値を使うと、承認していないブランチへ入った PR の違いが出ない。`--approved-head` は初回と
+    同じく短い SHA も受け、`--approved-head`・`--approved-base` を省いた初回（記録には PR の値を保存した）の打ち直しも、記録に保存した
+    完全な値で照らす（`ci_queue_merged.recorded_binding`）。記録の編集の情報を読めなければ、経路を決められないので `_unreconciled`。"""
     try:
         records = ci_plain_settle.records_in(w.hub, seen, w.viewer)
     except github_mod.GitHubError:
         return _unreconciled(w.pull)
-    binding = ci_queue_merged.PlainBinding(
-        args.approval, args.presentation, args.approved_config, "", args.approved_base, args.approved_head
+    given = ci_queue_merged.PlainBinding(
+        args.approval, args.presentation, args.approved_config, "", args.approved_base or "", args.approved_head or ""
     )
+    binding = ci_queue_merged.recorded_binding(records, given)
 
     def approved() -> Optional[branch_strategy.Strategy]:
         try:
@@ -487,7 +487,7 @@ def _plain_reconciled(args: argparse.Namespace, w: ci_queue.Waiting, seen: Seque
         except github_mod.GitHubError:  # noqa: NDF401 ネットワーク: 読めなければ呼び手が監査を未確定にする
             return None
 
-    held = w._replace(bound=w.bound._replace(head=args.approved_head, base=args.approved_base))
+    held = w._replace(bound=w.bound._replace(head=binding.head, base=binding.base))
     return ci_plain_settle.plain_reconcile(held, records, binding, seen, w.pull.merge_sha, approved)
 
 

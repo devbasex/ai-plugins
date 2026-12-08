@@ -21,7 +21,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli
-from ndf.adapters import github_merge, github_queue
+from ndf.adapters import git_parse, github_merge, github_queue
 from ndf.adapters.github import Authored, Viewer
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import result
@@ -585,6 +585,31 @@ def plain_records(comments: Sequence[Authored], viewer: Viewer, edited: Mapping[
 def _same_approval(recorded: PlainBinding, b: PlainBinding) -> bool:
     """記録の値が `b` と同じか。`b.method` が空（もう一度の実行。方式は引数でなく記録から取る）なら、方式を除く 5 つで照らす。"""
     return (recorded if b.method else recorded._replace(method="")) == b
+
+
+def _points_to(given: str, recorded: str) -> bool:
+    """引数の HEAD `given`（短い SHA・大文字を含む）が記録の完全な SHA `recorded` を指すか。初回の照らし合わせ（`git.sha_matches`）と同じ規則。"""
+    try:
+        return git_parse.sha_matches(given, recorded)
+    except git_parse.GitError:  # SHA の形でない値は、どの記録も指さない
+        return False
+
+
+def recorded_binding(records: PlainRecords, b: PlainBinding) -> PlainBinding:
+    """引数の承認 `b` を、記録に保存した承認の値へ揃えたもの。
+
+    回答・提示・設定が同じ記録のうち、`b.head` を渡していれば初回と同じ規則で指す HEAD、`b.base` を渡していれば同じマージ先のものを
+    探し、マージ先と HEAD の組が 1 つに決まれば記録の完全な値に置き換える（PR の今の値からは補わない）。決まらなければ `b` のまま返し、
+    どの記録とも照らし合わない。"""
+    found = {
+        (r.base, r.head)
+        for r in (*(s.binding for s in records.sends), *(c.binding for c in records.checks), *(h.binding for h in records.held))
+        if r[:3] == b[:3] and (not b.base or r.base == b.base) and (not b.head or _points_to(b.head, r.head))
+    }
+    if len(found) != 1:
+        return b
+    base, head = found.pop()
+    return b._replace(base=base, head=head)
 
 
 def same_sends(records: PlainRecords, b: PlainBinding) -> list[PlainSend]:

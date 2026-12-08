@@ -110,6 +110,33 @@ def test_4990_the_method_of_the_arguments_is_not_compared(monkeypatch, capsys, l
     assert _again(hub, other, capsys, last_result)["outputs"] == first["outputs"]
 
 
+def _without(cmd: list[str], flag: str) -> list[str]:
+    at = cmd.index(flag)
+    return [*cmd[:at], *cmd[at + 2 :]]
+
+
+@pytest.mark.parametrize("form", ["short", "upper"])
+def test_4990_a_short_or_upper_approved_head_finds_the_record(monkeypatch, capsys, last_result, form) -> None:
+    """初回と同じ規則で HEAD を照らすので、短い・大文字の `--approved-head` の打ち直しも初回の `outputs` が返る（PR 5438 の r1-1）。"""
+    hub, cmd, section = _approved(monkeypatch)
+    at = cmd.index("--approved-head") + 1
+    other = [*cmd[:at], merge_hub.HEAD[:12] if form == "short" else merge_hub.HEAD.upper(), *cmd[at + 1 :]]
+    hub.merge_replies = [lambda h: _reject(h, section)]
+    first = _run(other, capsys, last_result)
+    assert first["outputs"] == {"approval_revoked": True}
+    assert _again(hub, other, capsys, last_result)["outputs"] == first["outputs"]
+
+
+def test_4990_a_merge_without_the_approved_head_and_base_finds_the_record(monkeypatch, capsys, last_result) -> None:
+    """`--approved-head`・`--approved-base` を省いてマージした初回の打ち直しも、記録の値で初回の `outputs` が返る（PR 5438 の r1-2）。"""
+    hub, cmd, section = _approved(monkeypatch)
+    other = _without(_without(cmd, "--approved-head"), "--approved-base")
+    hub.merge_replies = [lambda h: _reject(h, section)]
+    first = _run(other, capsys, last_result)
+    assert first["outputs"] == {"approval_revoked": True}
+    assert _again(hub, other, capsys, last_result)["outputs"] == first["outputs"]
+
+
 def test_4990_the_record_of_the_attempt_that_merged_is_returned(monkeypatch, capsys, last_result) -> None:
     """1 回目が断られ、同じコマンドの 2 回目でマージできた PR は、2 回目の記録の値が返る。"""
     hub, cmd, section = _approved(monkeypatch)
