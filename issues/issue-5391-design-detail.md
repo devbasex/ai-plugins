@@ -386,6 +386,8 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 
 - `check`
   - 事前条件: `GitHub` が書き込みの順番（throttler）を取った後、要求を送る直前に呼ぶ
+  - 照会: 計画の保存先のリポジトリに、`repository(owner:, name:) { object(expression: "refs/ndf/locks/<計画名>:lock.json") { ... on Blob { text } } }` を 1 回打ち、Blob の本文（`text`）を `parse` で読む。ブランチの照会と同じ `repository.ref(qualifiedName:)` は使わない。GraphQL の `ref` はブランチとタグしか引けず、専用の git ref では null を返すためである（2026-12-08 に非公開の検証用リポジトリで確かめた。設計書の「配布前の確認」）
+  - 断る条件: `object` が null（ロックの git ref か `lock.json` が無い）・Blob でない・`text` が null か空（バイナリか大きすぎる本文）・`parse` が失敗した、のどれかなら、保持と期限を確かめられないので `LandingRefused` を送出し、要求を送らない
   - 事後条件: 戻ったなら、読んだ時点で自分の期限内の保持
   - 副作用: GraphQL の読み出し 1 回
 - ロックと記録のコミットの親
@@ -418,7 +420,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `acquire` | ほかの PC の期限内の保持・push の拒否 | I1 | 判定と読み直し | `Held` を返す | `gate`（持ち主・人・最後の更新） | `--force` で打ち直せる |
 | `release` | fast-forward できない | ロックを取られた | 読み直し | 偽を返す | `lock_lost` | 何も変えない |
 | `check` | ほかの PC の保持 | `lock_lost` | 判定 | `LandingRefused`、`hold_plan(lock_lost)` | `refused` | 保留を書けなくても送らない |
-| `check` | 期限切れ・読めない・項目の欠け | 通信・更新の遅れ | 判定 | `LandingRefused` | 一時的な失敗の結果 | 打ち直せる |
+| `check` | 期限切れ・読めない・項目の欠け・`object` が null か Blob の本文が無い | 通信・更新の遅れ・ロックの git ref が無い | 判定 | `LandingRefused` | 一時的な失敗の結果 | 打ち直せる |
 | `attach` | 控えを読めない | 同上 | 読み | 必ず断る確認を付ける | `LandingRefused` と同じ | 打ち直せる |
 | `send_once` | 応答の記録を書けない | 通信 | コメントの投稿 | 送ったか不明として数える（今と同じ） | `LandingRefused` の結果 | 打ち直せる |
 | `_dispatch_merge` | `release_unsent` を書けない | DB | 追記 | 同上 | 同上 | 次の周回で続ける |
