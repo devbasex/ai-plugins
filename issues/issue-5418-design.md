@@ -166,9 +166,10 @@ graph TB
 | 項目 | 決まり |
 | --- | --- |
 | 置き場 | 今の `progress/issue_values.py` が GitHub の題と本文を写すファイル（プランの実行の保存先の下。試行ごとに 1 組）と同じ場所。`redmine` では題・本文・プロジェクトの ID を写す |
-| 最初に読むもの | 工程の差し込み。ステップの起動の前に動き、試行の最初の 1 回だけ GET を送って写しを書く。工程の差し込みの値には題と、参照・URL の行だけを入れ、本文は写しのファイルにだけ置く |
+| 最初に読むもの | 工程の差し込み。ステップの起動の前に動き、試行の最初の 1 回だけ、実行の対象のチケットを全部（代表だけでなく）読んで写しを書く。対象 1 件につき GET は 1 回である。工程の差し込みの値には題と、参照・URL の行だけを入れ、本文は写しのファイルにだけ置く |
 | 後から読むもの | 担当がステップの中で打つ `ndf issues show <番号> --machine <ID>` と `ndf issues draft --from <番号> --machine <ID>`。`--machine` はステップの指示に差し込みで渡す実行の ID で、その実行の今の試行の写しを読み、GET を送らない |
-| 写しが無いとき | `--machine` を付けずに打ったとき（人が単独で打つ場合など）と、写しにそのチケットが無いときは、そのコマンドが GET を 1 回送る。写しには書き足さない |
+| 写しが無いとき | `--machine` を付けずに打ったとき（人が単独で打つ場合など）は、そのコマンドが GET を 1 回送り、写しには書かない。`--machine` を付けて、写しに無い番号（実行の対象の外のチケット）を読んだときは、GET を 1 回送り、その試行の写しへ番号ごとのロックを取って書き足す。同じ試行で同じ番号を 2 回目に読むときは、書き足した写しを使う |
+| 写しの権限 | 写しには Redmine の題・本文・プロジェクトが入るので、利用者本人だけが読めるようにする。ディレクトリは 0700、ファイルは 0600 で作る。今の `write_file(private=True)` はほかの利用者の書き込みを止めるだけなので、読み取りも止める指定を足す。既にある保存先を使うときも、開いた記述子で持ち主と権限（グループとほかの利用者の読み書きが無いこと）を確かめ、当たらなければ書かずに止まる |
 | 有効期間 | その試行の間だけ。次の試行（打ち直し・再開・別のステップ）の始まりに、今の `clear_values` が写しを消す。Redmine の題が人の手で変わりうるため、試行をまたいで使い回さない |
 
 本文（`description`）が要るのは、`show` と `legacy-refactor` の条件の数え上げだけで、どちらも上の写しを読む。
@@ -189,7 +190,7 @@ graph TB
 | 経路 | 今（GitHub） | `redmine` での対象の取り方 | 判定と出力 |
 | --- | --- | --- | --- |
 | リリースの対応の記録がある | `ndf records close-release` が判定し、`gh issue close` まで行う | 対応の記録の Issue の番号（チケット番号として読む） | `close-release` が判定し、`ticket_writes` を返して `gate` |
-| 対応の記録が無いリリース（`close-release` が `stopped`（`not_applicable`）を返す） | 手順書の手順 2 から AI が判定し、手順 4 で `gh issue close` | 今と同じく `release-steps records --bodies` の出力から取る | 手順 4 を、対象ごとの `ndf records close-check <番号>` に替える。`close-check` が反映の文面を返して `gate` |
+| 対応の記録が無いリリース（`close-release` が `stopped`（`not_applicable`）を返す） | 手順書の手順 2 から AI が判定し、手順 4 で `gh issue close` | `release-steps records --bodies` の出力から取る。今の `domains/release/record_read.py` は、対応の記録が無いとき、信用する書き手の PR の本文の closing keywords から対象を集める。`redmine` では closing keywords を書かないので、同じ信用する書き手の本文の `Refs redmine#<番号>` の行から集める（`record_read.py` を管理先の部品の参照の読み取りに替える） | 手順 4 を、対象ごとの `ndf records close-check <番号>` に替える。`close-check` が反映の文面を返して `gate` |
 | `approval.target: production_pr` でバージョンの保存先がある設定、まとめの Pull Request で入った実行（「機械が読むリリース記録を書けない設定」と `references/bundle-close.md`） | Pull Request の closing keywords から対象を取り、`gh issue close` | Pull Request の本文の `Refs redmine#<番号>` の行 | 対象ごとの `ndf records close-check <番号>`。反映の文面を返して `gate` |
 
 `progress-tracking` の手順書と `references/bundle-close.md` は、`redmine` のときにこの表の「判定と出力」へ進むよう、該当の手順の頭から `references/redmine.md` を指す。
@@ -260,7 +261,8 @@ classDiagram
 | `ndf issues show <番号> [--machine <ID>]` | 番号と、写しを読む実行の ID | `ref`・`url`・`project`（チケットが属する Redmine のプロジェクトの ID）・`title`・`description` | `redmine` 以外は `not_applicable`。読めなければ次の表 |
 | `ndf issues draft --purpose <用途> --title <題> --body-file <パス> [--from <番号> [--machine <ID>]] [--project <ID か識別子>]` | 用途（`note`・`blocking`・`merge`。下の `gate` の表）、起票する題と本文、起票先のプロジェクト | `ticket_write`（`url`・`title`・`body`）。status は `gate` | `redmine` 以外は `not_applicable`。起票先のプロジェクトが決まらなければ停止 |
 | `ndf issues merge --machine <ID> --from <元の番号>... --ref <新しい指定>` | まとめ用のチケットの `filed` の `routes` から打つ（決定 6） | `numbers`（入れ替えた後の工程の対象） | 下の「まとめ用のチケット」の検査に当たれば停止 |
-| `ndf issues done --expect <番号>=<SHA-256>... [--numbers <番号>,...]` | 反映の `gate` の `routes` から打つ。`--expect` は提示したチケット記録の版、`--numbers` は反映した番号（省くと `--expect` の全部） | 片付けた番号と、版が変わって残した番号 | `redmine` 以外は `not_applicable`。`--expect` が無ければ停止 |
+| `ndf issues done --machine <ID> --gate <質問の id> [--numbers <番号>,...]` | 反映の `gate` の `routes` から打つ。`--gate` は回答した質問、`--numbers` は `partial` のときに人が答えた反映済みの番号 | 片付けた番号と、版が変わって残した番号 | `redmine` 以外は `not_applicable`。その質問に人の回答（`reflected` か `partial`）の記録が無ければ停止 |
+| `ndf issues publish --machine <ID>` | 実行の作業場所 | `gate`。承認を求める版のファイルごとの全文と、前に承認した版からの差分。`routes` は `approved`（承認の記録を書く `ndf answer` の後に何も打たない）・`rejected`（`null`） | `redmine` 以外は `not_applicable`。未承認の版が無ければ `ok` |
 | `ndf issues branch <番号> --summary <要約>` | 要約は英小文字・数字をハイフンでつないだ 50 字以内 | `branch`（`feature/<番号>-<要約>`） | 形が違う要約は停止 |
 | `ndf records close-check <番号>` | 今と同じ | 閉じてよいときは status `gate` と `ticket_write`（`url`・`body`） | 閉じない判定は今と同じ `refused` |
 | `ndf records close-release` | 今と同じ | 対象ごとの判定と `ticket_writes`。閉じてよい対象があれば status `gate`。GitHub へは書き込まない。GitHub で閉じた後に再確認するための状態ファイル（`.ndf/closing/` の下。表 `ndf-files` の `close-release-state`）も作らない。チケット記録（`.ndf/tickets/`）は今の進捗記録と同じに読み書きする | — |
@@ -306,8 +308,8 @@ Redmine の新規作成のページは、プロジェクトを指定しないと
 
 | コマンド | 回答 | 次に打つもの | 工程 |
 | --- | --- | --- | --- |
-| `close-check`・`close-release` | `reflected`（提示した全部を反映した） | `ndf issues done --expect <番号>=<SHA-256>...`（提示した全チケット分。決定 5） | その工程を終える |
-| `close-check`・`close-release` | `partial`（一部だけ反映した） | `ndf issues done --expect …`（`ask` に `numbers`。反映した番号を人が答える） | その工程を終える。答えなかった番号の記録は残す |
+| `close-check`・`close-release` | `reflected`（提示した全部を反映した） | `ndf issues done --machine <ID> --gate <質問の id>`（提示した全チケット分。決定 5） | その工程を終える |
+| `close-check`・`close-release` | `partial`（一部だけ反映した） | `ndf issues done --machine <ID> --gate <質問の id>`（`ask` に `numbers`。反映した番号を人が答える） | その工程を終える。答えなかった番号の記録は残す |
 | `close-check`・`close-release` | `kept_open`（反映しない） | `null` | その工程を終える。チケット記録は残す |
 | `draft --purpose note`（範囲外の起票。後の作業は番号を要らない） | `filed`・`skipped` | `null` | 待たせた作業は無いので、そのまま続ける |
 | `draft --purpose blocking`（範囲外の起票。後の作業が新しい番号を要る） | `filed` | `ndf issues resolve --ref …`（`ask` に `ref`） | 解いた番号を、起票を待っていた作業へ渡して再開する |
@@ -316,7 +318,7 @@ Redmine の新規作成のページは、プロジェクトを指定しないと
 | `draft --purpose merge` | `skipped` | `null` | まとめずに、チケットごとに要求仕様書を書く |
 
 `close-release` は 1 つの `gate` で複数のチケットを返すので、回答はチケットごとではなく、`reflected`（全部）・`partial`（答えた番号だけ）・`kept_open`（どれも反映しない）の 3 つで表す。
-`--expect` には、提示した各チケット記録の中身の SHA-256 を `gate` を返すときに入れる（決定 5 の「保持の期間」）。
+`gate` を返すとき、提示した各チケット記録の中身の SHA-256 を、その質問の提示として実行の記録に残す（決定 5 の「保持の期間」）。
 
 範囲外の起票の呼び出しと結果の例:
 
@@ -349,7 +351,7 @@ ndf issues draft --purpose note --title "…" --body-file /tmp/draft.md --from 1
 
 | もの | `redmine` での形 |
 | --- | --- |
-| チケット記録 | `.ndf/tickets/<番号>.md`（メインディレクトリ。git は追跡しない）。中身は NDF のセクションだけで、Issue の本文に書くものと同じ形。書き方は下の「チケット記録の書き方」 |
+| チケット記録 | `.ndf/tickets/<番号>.md`（メインディレクトリ。git は追跡しない。除外の仕方は「チケット記録の書き方」）。中身は NDF のセクションだけで、Issue の本文に書くものと同じ形。書き方は下の「チケット記録の書き方」 |
 | 要求仕様書の先頭の行 | `元の Issue: <url>/issues/<番号>` |
 | Pull Request の本文 | `Refs redmine#<番号>` の行と `チケット: <url>/issues/<番号>` の行。closing keywords のセクションを置かない |
 | 「通した工程」 | `対象の Issue: redmine#<番号>` |
@@ -380,8 +382,28 @@ Redmine と GitHub では、見られる人の範囲が違いうる。たとえ�
 
 - 「リクエスト（原文）」には、Redmine の題と本文を写さない。チケットの参照と URL の行を置き、「原文は Redmine のチケットにある」と書く
 - ほかの欄は、担当が自分の言葉で書く。Redmine の本文の文を引用しない
-- 要求の工程は、要求仕様書を初めて push する前に `gate` で止まり、「この文面を GitHub に置いてよいか」を人に問う（回答は今の語彙の `approved`・`rejected`）。`rejected` なら push せず、人の指摘を受けて書き直す
+- 載せる情報と伏せる情報は、下の表のとおりにする
 - この決まりは `requirements-design` の手順書から `references/redmine.md` を指して書く
+
+| 区分 | 中身 |
+| --- | --- |
+| 載せる | 製品・システムのどの振る舞いを変えるか、受け入れ条件、設計に要る制約。いずれも、GitHub のリポジトリのコードと文書から読み取れる語で書く |
+| 伏せる | 顧客・取引先・個人の名前、Redmine の添付ファイルや社内のほかのシステムの URL、チケットの参照（`redmine#<番号>`）以外の Redmine の識別子（ほかのチケットの番号・利用者名など）、金額や契約の条件、認証情報 |
+| 伏せた情報が要件に要るとき | 「（Redmine のチケットに記載。GitHub には載せない）」と書き、中身を書かない。判断に要る人は Redmine で読む |
+
+#### GitHub に置く前の承認
+
+要求仕様書と設計書など、`issues/issue-<番号>-*.md`（`<番号>` が `redmine` のチケット番号）は、Redmine の内容から書く。
+そのため、どの版も、人が承認した版でなければ GitHub に出さない。初めての push だけでなく、設計の PR と、後の直しの push も同じにする。
+
+| 項目 | 決まり |
+| --- | --- |
+| 問う時点 | 未承認の版を含むコミットを初めて push する直前。担当は `ndf issues publish --machine <ID>` を打ち、`gate` で止まる |
+| 人に示すもの | 実際に GitHub に置く文面（該当のファイルの、その版の全文）と、前に承認した版からの差分 |
+| 承認の記録 | 人が `approved` と答えると、ファイルごとにその版の中身の SHA-256 を、実行の記録に承認として残す（`ndf answer --by human` の記録） |
+| `rejected` のとき | push しない。人の指摘を受けて書き直したら、同じ `gate` でもう一度問い、`approved` になるまで push しない |
+| 照合する関数 | 管理先の部品に 1 つ置く。push する範囲のコミットに含まれる該当のファイルの各版の SHA-256 が、承認の記録に無ければ止め、`ndf issues publish` を打つよう示す |
+| 照合する場所 | 今の NDF には push の前に文書を検査する仕組みが無いので、2 か所に足す。1 つは AI のツール呼び出しを検査する hook のガード（新設 `domains/hooks/guards/publish.py`）で、担当が `git push` を打つ前に上の関数で照合する。もう 1 つは NDF 自身が push する経路（cross-review の修正の push の `domains/crossreview/push.py` など）で、push の前に同じ関数を呼ぶ。人が自分の端末で打つ `git push` は、人が自分で公開を決める操作なので検査しない |
 
 #### チケット記録の書き方
 
@@ -393,6 +415,7 @@ Redmine と GitHub では、見られる人の範囲が違いうる。たとえ�
 - 記述子は、今の `contracts/worker_paths_open.py` の `WorkDir` と同じ方法で `.ndf/tickets/` を開いて得る。開いた後に `check_unshared` で、持ち主が実行している利用者で、グループとほかの利用者が書き込めないことを確かめる。当たらなければ、書かずに止まる
 - ファイルは記述子からの相対名（`dir_fd`）で `O_NOFOLLOW` を付けて開き、`follow_symlinks=False` で種類（通常のファイル）・持ち主・書き込みの権限を確かめる。当たらなければ止まる。停止理由にはパスと、どの条件に当たったかを示す
 - 書き込みは同じディレクトリの一時ファイルへ書いてから、`os.replace` を `src_dir_fd`・`dst_dir_fd` 付きで呼んで置き換え、途中で止まっても半端な中身を残さない。削除も `os.unlink(…, dir_fd=…)` で行う
+- git に追跡させないために、保存先の表に行を足すだけでなく、今の `.ndf/closing/` と同じく `places` の用意の関数で `.ndf/tickets/` を作り、`*` だけを書いた `.gitignore` をそのディレクトリに置く。利用者がメインディレクトリで `git add -A` を打っても、チケット記録はステージされない
 - チケット記録の 1 行目には、記録を作ったときの管理先の識別（`<!-- ndf-tracker: redmine <正規化した URL> -->`）を書く（決定 1 の「管理先の切り替え」）
 
 ## 処理の流れ
@@ -426,7 +449,7 @@ sequenceDiagram
 
 | 大項目 | 実現方式 |
 | --- | --- |
-| セキュリティ（キー） | 環境変数からアダプターの引数へ渡すだけにし、値を持つ構造を作らない。転送（3xx）は追わず、キーを別のホストへ送らない。キーを読むのは、工程の差し込みと、`--machine` の写しが無いときの `show`・`draft` だけにする（下の「子のプロセスへキーを渡さない」） |
+| セキュリティ（キー） | 環境変数からアダプターの引数へ渡すだけにし、値を持つ構造を作らない。転送（3xx）は追わず、キーを別のホストへ送らない。キーを読むのは、工程の差し込み、`--machine` の写しが無いときの `show`・`draft`、`merge` の新しいチケットの確認だけにする（下の「子のプロセスへキーを渡さない」） |
 | セキュリティ（子のプロセス） | 下の「子のプロセスへキーを渡さない」 |
 | セキュリティ（送り先） | URL はメインディレクトリの設定だけから読み、`https` だけを受ける。作業ブランチの設定は読まないので、Pull Request で送り先を差し替えられない。メインディレクトリの設定が pull で変わっても、利用者の環境変数 `REDMINE_URL` と一致しなければキーを送らない（「設定」の送信前の検査） |
 | 効率（読み取りの回数） | 1 回の試行の中では、チケット 1 件につき GET を 1 回にする（「Redmine の読み取りの回数」） |
@@ -439,7 +462,9 @@ sequenceDiagram
 このままだと、`REDMINE_API_KEY` が、Redmine と関係のないステップ・worker・リポジトリのテストの子のプロセスからも読める。
 C1 で承認を受けるのは「利用者が置いた Redmine へキーを送ること」だけなので、次のようにする。
 
-- NDF が子のプロセスの環境を組み立てる箇所（`core/plan/steps.py`、worker の起動、テストのコマンドの起動）は、共通の関数で `REDMINE_API_KEY` を除いた環境を渡す。除く名前は表 `env` の秘密の行から引く
+- NDF が子のプロセスを起動するすべての箇所は、共通の関数が組み立てた環境を明示して渡す。`env` を省いて親の環境をそのまま引き継ぐ起動を残さない。今その形の箇所には、`core/plan/steps.py` のステップの起動と `_probe`、`progress/run.py` のバックグラウンドの起動、worker の起動、テストのコマンドの起動がある
+- 除く変数は、表 `env` の列 `child`（子へ渡すかの宣言）で決める。`REDMINE_API_KEY` の行に新しい値 `redmine-only` を置き、この値の変数だけを除く。列 `secret` は使わない。`GH_TOKEN` のように秘密でも子が使う変数は、今と同じく渡す
+- キーを読んでよいのは、Redmine を読む処理（工程の差し込み、写しの無いときの `show`・`draft`、`merge` の新しいチケットの確認）だけである。どれも conductor か人が直に打つ `ndf` のプロセスで、ステップの子のプロセスではない
 - ステップの中の担当は、キーが無くても Redmine の内容を読める。工程の差し込みが親のプロセスで読んで写しに置き、担当は `--machine` で写しを読むためである（「Redmine の読み取りの回数」）
 - 実行の基盤（Claude Code・Codex）が自分で起動するサブエージェントやツールの子のプロセスは、NDF が環境を組み立てないので除けない。この残る範囲は「人へ残す判断」の C1 の行に書き、承認する人に示す
 
@@ -531,9 +556,12 @@ C1 で承認を受けるのは「利用者が置いた Redmine へキーを送�
 - 採らなかった案: 状態の DB だけに持つ（確認の表の読み手は本文の形を読み、利用者も読めない）
 - 保持の期間: チケット記録は、完了の判定で人へ渡す反映の文面の材料なので、反映が済むまでは残す。表 `ndf-files` の行にもこの期間を書く
   - `close-check` か `close-release` の `gate` に人が `reflected` か `partial` と答えたら、`routes` から `ndf issues done` が打たれ、反映したチケットの記録だけが片付く
-  - `gate` を返すとき、提示した各チケット記録の中身の SHA-256 を `--expect <番号>=<SHA-256>` として `routes` に入れる。`done` は番号ごとのロック（`BodyLocks`）を取ってから記録を読み直し、SHA-256 が同じときだけ消す
+  - チケット記録を消すのはデータの削除で、共通原則の C4（戻せない操作）に当たる。そのため、人の回答の記録と提示した版の両方がそろったときだけ消す
+  - `gate` を返すとき、提示した各チケット記録の中身の SHA-256 を、その質問の提示として実行の記録に残す。`routes` の引数には入れない。引数に入れると、回答を経ずに同じ値を渡すだけで消せるためである
+  - `done` は、`--gate` の質問に人の回答（`ndf answer --by human` の `reflected` か `partial`）が記録されているかを実行の記録で確かめる。無ければ、何も消さずに止まる。AI が直に打っても、回答の無い質問では消せない
+  - `partial` のときは、`--numbers` が提示した番号に含まれるかを確かめ、答えた番号を回答の記録に足す
+  - 消す前に、番号ごとのロック（`BodyLocks`）を取って記録を読み直し、SHA-256 が提示の記録と同じときだけ消す
   - 提示の後に別の worktree が書き足して SHA-256 が違えば、消さずに残し、「提示の後に書き足された」と結果に示す。人が見ていない行を消さないためである。人は次の完了の判定で、書き足した分を含む文面を受け取る
-  - `--expect` の無い `done` は停止する。回答を経ずに直に打っても、何を見て反映したかが分からないので消さない
   - 反映の文面はチケット記録の中身を含むので、片付けても人が反映した内容は失われない。`kept_open` と答えたチケットと、まだ判定していないチケットの記録は残す
   - まとめ用のチケットの記録は、元のチケットの扱いが済むまで消さない（「まとめ用のチケット」）
 - 代償: 記録はその clone にだけあり、別のマシンからは読めない。人が `reflected` と答えずに放置したチケットの記録は残り続ける
@@ -553,11 +581,14 @@ C1 で承認を受けるのは「利用者が置いた Redmine へキーを送�
 
 1. 要求の工程は、まとめ用のチケットの題と本文（1 行目は `まとめ: redmine#7 redmine#8`）を `ndf issues draft --purpose merge --title <題> --body-file <パス> --from <元のチケットの最小の番号> --machine <ID>` で出し、`gate` で止まる
 2. 人が Redmine に起票し、`filed` と新しいチケットの指定を答えると、`routes` から `ndf issues merge --machine <ID> --from 7 --from 8 --ref redmine#<新しい番号>` が打たれる
-3. `merge` は次を確かめ、どれかに当たれば何も変えずに止まる。新しい番号が元の番号のどれとも違うこと。新しいチケットのプロジェクトが `draft` の起票先と同じこと（新しいチケットを GET で 1 回読む）。実行の今の対象が元の番号の並びか、既に同じ新しい番号へ入れ替え済みであること
-4. 確かめた後、`merge` は同じロックの中で次の 2 つを行う。新しいチケットのチケット記録（`.ndf/tickets/<新しい番号>.md`）の管理先の行の次に `まとめ: redmine#7 redmine#8` を書く。実行の状態の対象（今の `progress/gate/finishing.py` が要求仕様書の検査に使う `issues`）を新しい番号の 1 つに入れ替え、回答を記録する
+3. `merge` は、次の条件をすべて満たす場合にだけ記録を更新する。満たさない条件があれば、どの条件かを示して何も変えずに止まる
+   - 新しい番号が、元の番号のどれとも違う
+   - 新しいチケットのプロジェクトが、`draft` の起票先と同じである（新しいチケットを GET で 1 回読む）
+   - 実行の記録に入れ替えの予約が無いか、あっても同じ元の番号と同じ新しい番号の組である
+4. 条件を満たしたら、`merge` は最初に、元の番号と新しい番号の組を入れ替えの予約として実行の記録に書く。その後、同じロックの中で次の 2 つを行い、終えたら予約を「済み」にする。新しいチケットのチケット記録（`.ndf/tickets/<新しい番号>.md`）の管理先の行の次に `まとめ: redmine#7 redmine#8` を書く。実行の状態の対象（今の `progress/gate/finishing.py` が要求仕様書の検査に使う `issues`）を新しい番号の 1 つに入れ替え、回答を記録する
 5. 要求の工程は新しい番号で再開し、要求仕様書を `issue-<新しい番号>-requirements.md` の 1 本にする。先頭の行は `元の Issue: <url>/issues/<新しい番号>` にする
 
-途中で止まって `merge` を打ち直したときは、3 の最後の検査で「既に同じ新しい番号へ入れ替え済み」なら、足りない方（記録の行か対象の入れ替え）だけを行って `ok` を返す。違う新しい番号で打ち直すと止まる。
+途中で止まって `merge` を打ち直したときは、実行の記録の予約を読む。予約と同じ組なら、足りない方（記録の行か対象の入れ替え）だけを行って `ok` を返す。予約と違う新しい番号で打ち直すと、記録の行を書いた後で止まっていても止まる。予約は対象の入れ替えより前に書くので、同じ元のチケットが 2 つのまとめ用のチケットに結び付くことは無い。
 元のチケットとの対応の正は、チケット記録の `まとめ:` の行にする。Redmine の本文は人が変えうるためである。
 
 まとめ用のチケットの完了の判定は、今の `progress-tracking` の「まとめ用の Issue を閉じた後」に当たる手順を、次の順に替える。
@@ -566,7 +597,8 @@ GitHub の `gh issue close` と `gh issue edit` は打たない。記録を消�
 1. まとめ用のチケットの `close-check`（か `close-release`）は、まとめ用のチケットの記録の確認の表から、元のチケットごとに直ったかを判定する
 2. 同じ `gate` の結果の `ticket_writes` に、まとめ用のチケットの反映の文面と、直った元のチケットごとの反映の文面（チケットの URL と、まとめ用のチケットで直したという本文）を並べる。直っていない元のチケットは、`まとめ:` の行から外し、閉じなかった理由を報告に載せる
 3. 人の回答で `ndf issues done` が打たれると、反映した元のチケットを `まとめ:` の行から外す。まとめ用のチケットの記録は、`まとめ:` の行に元のチケットが 1 件も残っておらず、まとめ用のチケット自身も反映したときだけ消す。一部だけ反映して再開したときも、残った元のチケットの判定に要る一覧と確認の表は残る
-4. 棚卸しは `redmine` では止まる（決定 12）ので、反映の文面を人へ渡した時点で工程を終える
+4. まとめ用のチケット自身を先に反映したと答え、元のチケットが残るときは、`done` はまとめ用のチケットの記録を消さずに、`まとめ:` の次の行へ `反映済み: <時刻>（質問 <質問の id>）` を書く。次の完了の判定は、この行があればまとめ用のチケット自身の文面を出さず、残った元のチケットの文面だけを出す。最後の元のチケットを外した `done` が、この行を根拠にまとめ用のチケットの記録を消す
+5. 棚卸しは `redmine` では止まる（決定 12）ので、反映の文面を人へ渡した時点で工程を終える
 
 この決定で採らなかった案・代償・根拠は次のとおりである。
 
@@ -696,18 +728,20 @@ Pull Request を開いた後に `issues.primary` が `redmine` から変わっ�
 | --- | --- | --- |
 | 1（`show`） | `redmine#12` を解くと番号 12 になり、`show` が差し替えた Redmine の題と本文を返す | GitHub から読むと落ちる |
 | 1（工程の差し込み） | 差し込みが要求の工程へ `ticket_title`（Redmine の題）と、チケットの参照・URL の行を返し、本文を含まない。Pull Request を作る引数（題と本文）に、差し替えた Redmine の題と本文の目立つ文字列が現れず、題は要求仕様書の見出しか参照になる | 差し込みに本文を入れるか、テンプレートへ Redmine の題を渡すと落ちる |
-| 1（読み取りの回数） | 実際の呼び出し順（差し込み → `show --machine` → `draft --from --machine`）で 1 回の試行を通すと、偽の Redmine が受ける GET はチケット 1 件につき 1 回である。次の試行の始まりに写しが消え、もう 1 回読む | `show` か `draft` が写しを読まずに GET を送ると落ちる |
+| 1（読み取りの回数） | 対象が 2 件（12 と 15）の実行で、実際の呼び出し順（差し込み → 代表でない 15 への `show --machine` → `draft --from 15 --machine`）と、対象の外の 20 への `show --machine` を 2 回打って 1 回の試行を通すと、偽の Redmine が受ける GET はチケット 1 件につき 1 回である。次の試行の始まりに写しが消え、もう 1 回読む | `show` か `draft` が写しを読まずに GET を送ると落ちる |
 | 受理表 | `resolve` と `progress new --refs` の両方で、`redmine` で `#12` が停止、`github` と未設定で `redmine#12` が停止、混在が停止し、どの場合も他の管理先の番号として読まない。`redmine` で `progress new --issues 12` は停止する | 読み替えて受けるか、`--issues` の整数をそのまま工程の状態にすると落ちる |
 | 結果と回答の契約 | `resolve`・`show`・`draft`・`merge`・`done`・`close-check`・`close-release` の結果を、今の結果のスキーマの検証と、`routes` を読む今の読み手（`ndf answer`）に通すと受理される | スキーマか回答の語彙に足し忘れると落ちる |
 | 2・I1 | `redmine` の設定で進捗の同期・確認の記録・クリーンアップ（PR 番号から `cleanup-stage` を通し、`Refs redmine#` のチケット記録に時刻が付く）・クローズの判定の 3 つの経路（対応の記録がある・無い・`production_pr` とまとめの PR）・まとめ用のチケットの完了後の手順を通すと、偽の GitHub への書き込みは Pull Request の番号だけになり、Issue の読み取りもしない。同じ番号の GitHub の Issue を開いた状態と振り返りの行つきで置いても、`close-release` の判定は変わらない | どれか 1 つが Issue の API を読むか書く（`gh issue close`・`gh issue edit` を含む）と落ちる。直に呼んでよいモジュールの外に呼び出しを足すと落ちる |
 | 3・I2 | 進捗記録がチケット記録のファイルに書かれ、偽の Redmine が受けるのは GET だけである | 記録を書かない、または GET 以外を送ると落ちる |
 | 4 | 閉じてよい判定で、`gate` と、チケットの URL と本文を持つ反映の文面が返る。`close-release` は状態ファイルも GitHub の書き込みも作らない | クローズの API を呼ぶか `ok` を返すと落ちる |
 | 5 | `draft` が、プロジェクトを指定した起票先・題・本文をそのまま返して `gate` になる。`--purpose` ごとに `routes` が表のとおりになる（`blocking` と `merge` の `filed` だけが `ask: ["ref"]` を持つ）。cross-review の候補は記録に文面が載り、起票は 0 件でレビューは止まらない。`issues.redmine.project` が無いときは「起票先のプロジェクトを決められなかった」と URL の無い文面になる。上流リポジトリへの起票は今と同じ | どちらかで起票の API を呼ぶと落ちる。用途と `routes` が食い違うか、起票先がプロジェクトを持たないと落ちる |
-| 決定 6（まとめ用のチケット） | `merge` で新しい番号を受けると、実行の対象が新しい番号に入れ替わり、チケット記録に `まとめ:` の行が書かれ、新しい番号の要求仕様書が完了の検査を通る。元の番号と同じ番号・別のプロジェクトのチケットは止まる。打ち直しは同じ番号なら `ok`、違う番号なら停止。完了の判定では元のチケットの文面がそろうまでまとめ用の記録が消えない | 対象を入れ替えないか、元のチケットの扱いの前に記録を消すと落ちる |
-| 決定 5（保持） | `close-release` が 2 件を返し、`partial` で 1 件だけ答えると、その 1 件の記録だけが消える。`reflected` では両方、`kept_open` ではどちらも消えない。提示の後に書き足した記録は SHA-256 が違うので消えない。`--expect` の無い `done` は停止する | 答えていない番号か、書き足した記録を消すと落ちる |
+| 決定 6（まとめ用のチケット） | `merge` で新しい番号を受けると、実行の対象が新しい番号に入れ替わり、チケット記録に `まとめ:` の行が書かれ、新しい番号の要求仕様書が完了の検査を通る。元の番号と同じ番号・別のプロジェクトのチケットは止まる。記録の行を書いた後・対象を入れ替える前で止めてから打ち直すと、同じ番号なら `ok`、違う番号なら停止。完了の判定では元のチケットの文面がそろうまでまとめ用の記録が消えない。まとめ用のチケット自身を先に反映したと答えると、次の判定でその文面は出ず、最後の元のチケットの `done` で記録が消える | 対象を入れ替えないか、元のチケットの扱いの前に記録を消すと落ちる |
+| 決定 5（保持） | `close-release` が 2 件を返し、`partial` で 1 件だけ答えると、その 1 件の記録だけが消える。`reflected` では両方、`kept_open` ではどちらも消えない。提示の後に書き足した記録は SHA-256 が違うので消えない。人の回答の記録が無い質問で `done` を打つと、提示と同じ質問の id でも止まり、何も消えない | 答えていない番号か、書き足した記録か、回答の無い質問の記録を消すと落ちる |
 | チケット記録の書き方 | 2 つの書き手が同じチケットへ同時に書いても両方の行が残る。シンボリックリンク・持ち主の違うファイル・グループが書き込めるディレクトリかファイルを置くと書かずに止まる | ロックを外すか、リンクをたどるか、共有されたディレクトリへ書くと落ちる |
-| 子のプロセスへキーを渡さない | 工程のステップ・worker・テストのコマンドへ渡す環境を組み立てる関数の戻り値に、`REDMINE_API_KEY` が無い（子のプロセスは起動せず、組み立てた環境を確かめる） | 親の環境をそのまま渡すと落ちる |
-| 要求仕様書に載せるもの | `redmine` で要求の工程が書いた要求仕様書に、差し替えた Redmine の本文の目立つ文字列が無く、push の前に `gate` で止まる | 原文を写すか、問わずに push すると落ちる |
+| 子のプロセスへキーを渡さない | ステップの起動・`_probe`・`progress/run.py` のバックグラウンドの起動・worker・テストのコマンドのそれぞれが、共通の関数の環境を明示して渡し、その環境に `REDMINE_API_KEY` が無く `GH_TOKEN` は残る（子のプロセスは起動せず、起動の関数を差し替えて渡された環境を確かめる） | `env` を省いて親の環境を引き継ぐか、`secret` の行を全部除くと落ちる |
+| 写しの権限と除外 | 写しのディレクトリが 0700・ファイルが 0600 で作られ、グループが読める既存の保存先では書かずに止まる。`.ndf/tickets/` を用意すると `*` の `.gitignore` が置かれる（git は起動せず、ファイルを確かめる） | 権限を確かめないか、`.gitignore` を置かないと落ちる |
+| 対応の記録が無いリリース | 対応の記録が無く、信用する書き手の PR の本文に `Refs redmine#12` だけがあるとき、`release-steps records --bodies` の対象に 12 が入り、`close-check 12` が反映の文面を返す | closing keywords だけから集めると落ちる |
+| 要求仕様書に載せるもの | `redmine` で要求の工程が書いた要求仕様書に、差し替えた Redmine の本文の目立つ文字列が無い。push の前の検査は、承認の記録に無い版の `issues/issue-<番号>-*.md` を含む push を止める。`rejected` の後に書き直した版も、もう一度 `approved` になるまで止める。承認した版の後に 1 行足した版も止める | 原文を写すか、初回の後や書き直しの後の版を承認なしで通すと落ちる |
 | 6 | 棚卸しのサブコマンドが理由を出して停止し、`due` は `not_applicable` になる | GitHub の一覧を呼ぶと落ちる |
 | 7 | `branch` が `feature/12-<要約>` を返し、形の違うブランチを返した作業場所の用意は受け付けられない。対象が 12 と 15 の工程では、代表の 12 の名前だけが受け付けられる | 検査を外すか、作成と検査で代表の選び方が違うと落ちる |
 | 8・I3 | 目立つ値をキーに入れて、成功と失敗の出力・チケット記録・ログを検索すると 0 件になる | 停止理由にヘッダーや例外の文をそのまま入れると落ちる |
@@ -723,14 +757,14 @@ Pull Request を開いた後に `issues.primary` が `redmine` から変わっ�
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5418 | 実装する | — | `plugins/ndf/src/ndf/core/tracker.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/core/issue_body.py`、`plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/core/requirements_decide.py`、`plugins/ndf/src/ndf/core/requirements_docs.py`、`plugins/ndf/src/ndf/core/requirements_history.py`、`plugins/ndf/src/ndf/core/run_trailer_decide.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/src/ndf/core/refs/__init__.py`、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/progress/records.py`、`plugins/ndf/src/ndf/progress/issue_values.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_criteria.py`、`plugins/ndf/src/ndf/progress/units_guard.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/core/plan/steps.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/plan/report.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/src/ndf/domains/loop/acceptance.py`、`plugins/ndf/src/ndf/domains/loop/acceptance_release.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/records/cleanup_stage.py`、`plugins/ndf/src/ndf/domains/records/requirements_cmd.py`、`plugins/ndf/src/ndf/domains/materials/cli.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/release/record_read.py`、`plugins/ndf/src/ndf/domains/release/process_pulls.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/src/ndf/domains/worktree/cleanup.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_report.py`、`plugins/ndf/contracts/templates/pr.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/facts/answers.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/locations.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/limits/redmine.read.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/development-workflow/references/redmine.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/requirements-design/references/spec-template.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/implementation-plan/SKILL.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/out-of-scope/SKILL.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/progress-tracking/references/bundle-close.md`、`plugins/ndf/skills/merged/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/release-verification/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/estimate/SKILL.md`、`plugins/ndf/tests/core/test_tracker.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/progress/test_tracker_redmine.py`、`plugins/ndf/tests/domains/records/test_close_redmine.py`、`plugins/ndf/tests/domains/backlog/test_issues_redmine.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py` |
+| #5418 | 実装する | — | `plugins/ndf/src/ndf/core/tracker.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/core/issue_body.py`、`plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/core/requirements_decide.py`、`plugins/ndf/src/ndf/core/requirements_docs.py`、`plugins/ndf/src/ndf/core/requirements_history.py`、`plugins/ndf/src/ndf/core/run_trailer_decide.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/src/ndf/core/refs/__init__.py`、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/progress/records.py`、`plugins/ndf/src/ndf/progress/issue_values.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_criteria.py`、`plugins/ndf/src/ndf/progress/units_guard.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/core/plan/steps.py`、`plugins/ndf/src/ndf/progress/gate/finishing.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/plan/report.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/src/ndf/domains/loop/acceptance.py`、`plugins/ndf/src/ndf/domains/loop/acceptance_release.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/records/cleanup_stage.py`、`plugins/ndf/src/ndf/domains/records/requirements_cmd.py`、`plugins/ndf/src/ndf/domains/materials/cli.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/release/record_read.py`、`plugins/ndf/src/ndf/domains/release/process_pulls.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/src/ndf/domains/worktree/cleanup.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_report.py`、`plugins/ndf/src/ndf/domains/crossreview/push.py`、`plugins/ndf/src/ndf/domains/hooks/guards/publish.py`、`plugins/ndf/contracts/templates/pr.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/facts/answers.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/locations.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/limits/redmine.read.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/development-workflow/references/redmine.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/requirements-design/references/spec-template.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/implementation-plan/SKILL.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/out-of-scope/SKILL.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/progress-tracking/references/bundle-close.md`、`plugins/ndf/skills/merged/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/release-verification/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/estimate/SKILL.md`、`plugins/ndf/tests/core/test_tracker.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/progress/test_tracker_redmine.py`、`plugins/ndf/tests/domains/records/test_close_redmine.py`、`plugins/ndf/tests/domains/backlog/test_issues_redmine.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report.py` |
 
 ## 人へ残す判断
 
 | 判断 | 当たるレッドライン | なぜ当たるか |
 | --- | --- | --- |
 | Redmine の API キーを環境変数から読み、設定の URL へヘッダーで送る。送るのは、設定の URL が利用者の環境変数 `REDMINE_URL` と一致したときだけにする | C1（秘密に触れる操作。漏れると取り消せない） | NDF が利用者の秘密を読んで外へ送る処理を新しく足す。承認の対象は「キーを、利用者が `REDMINE_URL` に置いた送り先へだけ送ること」で、追跡される設定の変更だけでは送り先が変わらない。NDF が起動する子のプロセスからはキーを除く。実行の基盤が自分で起動するサブエージェントやツールの子のプロセスには、NDF からはキーを除けず、読める状態が残る |
-| `redmine` の要求の工程で、要求仕様書を初めて push する前に、GitHub に置いてよいかを人に問う | C3（利用者のデータを変える・移す） | Redmine で書かれた要求の内容を、見られる人の範囲が違いうる GitHub へ移す。何を置いてよいかは機械では決められない（「要求仕様書に載せるもの」） |
+| `redmine` のチケットから書いた要求仕様書・設計書の各版を、GitHub に初めて出す前に、その版を置いてよいかを人に問う（「GitHub に置く前の承認」） | C3（利用者のデータを変える・移す） | Redmine で書かれた要求の内容を、見られる人の範囲が違いうる GitHub へ移す。何を置いてよいかは機械では決められない（「要求仕様書に載せるもの」） |
 
 ## 未確認のまま残ること
 
