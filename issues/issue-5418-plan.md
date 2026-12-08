@@ -178,9 +178,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/domains/crossreview/cli.py`
   - `plugins/ndf/src/ndf/domains/crossreview/cli_report.py`
   - `plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py`
-- **変更内容:** 詳細設計書の「起票」の節のとおり。`RedmineFiling` を新設し、`primary_of` が `redmine` を受ける。読み取りは `read.search_all`・`ticket_list`、書き込みは `write.create` だけを使う。起票した本文は `ndf-id` の行の後ろの最後の行を指摘の目印にし、記録の `redmine#<番号>` を `issues` で読めるようにする。PR のコメントへ書き戻すのは `redmine#<番号>` と公開できる理由だけにする。テストのファイルは転記元の表に無いが、起票の既存のテストの隣で 2 回目の実行で増えないことを縛るために足す
+- **変更内容:** 詳細設計書の「起票」の節のとおり。`RedmineFiling` を新設し、`primary_of` が `redmine` を受ける。読み取りは `read.search_all`・`ticket_list`、書き込みは `write.create` だけを使う。起票した本文は `ndf-id` の行の後ろの最後の行を指摘の目印にし、記録の `redmine#<番号>` を `issues` で読めるようにする。`issues_url` も差し替えて `redmine#` を返し、記録の番号を往復させる。見つけたチケットの作者は `ticket_trusted` で Redmine の利用者 ID（今の利用者と記録の `ticket_account_ids`）と照らし、GitHub のアカウント ID とは混ぜない。PR のコメントへ書き戻すのは `redmine#<番号>` と公開できる理由だけにする。テストのファイルは転記元の表に無いが、起票の既存のテストの隣で 2 回目の実行で増えないことを縛るために足す
 - **満たす受け入れ条件:** 5418:7・5418:8
-- **進め方:** 失敗するテスト（重複が無ければ 1 件・あれば由来の注記・2 回目で増えない・別の worktree からの 2 回目でも増えない・失敗の理由が記録に残る・記録に URL が残らない）→ 実装 → 整理
+- **進め方:** 失敗するテスト（重複が無ければ 1 件・あれば由来の注記・2 回目で増えない・別の worktree からの 2 回目でも増えない・失敗の理由が記録に残る・記録に URL が残らない・記録の `redmine#<番号>` が読み戻せる・別の利用者が状態の無い環境で打ち直しても増えない・ほかの利用者が目印を書いたチケットを信用しない）→ 実装 → 整理
 
 ### Task 11: 棚卸しを Redmine にする
 

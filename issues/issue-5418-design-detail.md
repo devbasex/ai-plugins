@@ -603,11 +603,22 @@ ndf/
 | `RedmineFiling.recent` | `domains/crossreview/leftover.py` | 新設 | `(self, since: str) -> list[Listed]` | 設定のプロジェクトで `since` 以降に作られたチケットを返す |
 | `RedmineFiling.issues` | `domains/crossreview/leftover.py` | 新設 | `(self, urls: Sequence[str]) -> dict[str, Optional[Listed]]` | 記録にある参照（`redmine#<番号>`。設定の `url` のチケットの URL も受ける）ごとに読んだ結果を、受け取った文字列をキーにして返す。`Listed.url` も `redmine#<番号>` にする |
 | `RedmineFiling.create` | `domains/crossreview/leftover.py` | 新設 | `(self, title: str, body: str, mark: str) -> str` | PR の番号と指摘の識別子を由来の鍵にして `write.create` で起票し、`redmine#<番号>` を返す。本文は、`body` の後ろに `ndf-id` の行、最後の行に目印（`mark`）の順に並べる |
+| `RedmineFiling.issues_url` | `domains/crossreview/leftover.py` | 新設 | `(self) -> str` | `"redmine#"` を返す。`record_body` と `record_entries` が記録の番号を `redmine#<番号>` の形で書いて読む |
+| `RedmineFiling.ticket_trusted` | `domains/crossreview/leftover.py` | 新設 | `(self, listed: Listed, recorded: Collection[int]) -> bool` | Redmine のチケットの作者を信用するか。下の「チケットの作者の信用」 |
+| `GitHubFiling.ticket_trusted` | `domains/crossreview/leftover.py` | 新設 | 同上 | 今の `_trusts(listed.author, listed.author_id, listed.association)` と同じ判定（`me`・`issue_account_ids`・`port.trusts`） |
 | `primary_of` | `domains/crossreview/leftover.py` | 変更 | 変えない | `core/tracker.kind_of` を呼ぶ（中身を移す） |
 
 **起票した本文の最後の行は、指摘の目印にする。** 今の `leftover_decide.matches_finding` は、目印が本文の最後の行であることを求める（`_final_line(listed.body) == issue_mark(ident)`）。`write.create` が本文の末尾に `ndf-id` の行を足すと、目印が最後の行でなくなり、次の cross-review の実行で自分の起票を見つけられずに 2 件目を起票する。そこで `RedmineFiling.create` は目印を `write.create` の `keep_last` に渡し、`write.create` は `with_id_line` で `ndf-id` の行を目印の行の前に入れる（「本文の保存先」）。`matches_finding` は変えない。
 
-**記録の参照は `redmine#<番号>` のまま往復する。** `_Filing.done` が記録に書いた `redmine#<番号>` は、次の実行で `issues` に渡る。`RedmineFiling.issues` は、この形を受けて番号を読み、返す辞書のキーを受け取った文字列のままにする。別の worktree で同じ PR の cross-review を走らせても、記録（PR のコメント）だけを読んで同じ結果になる。
+**記録の参照は `redmine#<番号>` のまま往復する。** 今の `leftover_decide.record_body` は、`port.issues_url()`（GitHub の Issue の URL の番号より前）で始まる URL からだけ番号を取り出して記録に書き、ほかの形は捨てる。読み戻す `_entry` は `issues_url` に番号をつないで URL を組む。そのため、起票の 4 つだけを差し替えると、`redmine#<番号>` は記録に残らない。そこで `RedmineFiling` は `issues_url` も差し替え、`"redmine#"` を返す。`record_body` は `redmine#123` から 123 を記録に書き、`_entry` は `redmine#123` を組み直す。`leftover_decide` の 2 つの関数は変えない。`_Filing.done` が記録に書いた `redmine#<番号>` は、次の実行で `issues` に渡る。`RedmineFiling.issues` は、この形を受けて番号を読み、返す辞書のキーを受け取った文字列のままにする。別の worktree で同じ PR の cross-review を走らせても、記録（PR のコメント）だけを読んで同じ結果になる。
+
+**チケットの作者の信用は、Redmine の利用者 ID で照らす。** 今の `_Filing._match`・`_named` は、見つけた Issue の作者を `_trusts` で確かめる。`_trusts` は、作者のアカウント ID が実行中の GitHub のアカウント（`port.viewer()`）か、前に起票に使ったアカウント（記録の `issue_account_ids`）なら信用し、外れれば GitHub の権限（`port.trusts`）で確かめる。Redmine の作者の ID は GitHub のアカウント ID と別の番号なので、このままでは自分の起票がすべて捨てられる。逆に無条件で信用すると、目印を書いたチケットを誰でも作って起票を抑えられる。そこで次のように分ける。
+
+- PR のコメント（起票の記録）の作者は、今のとおり GitHub のアカウントで `_trusts` を当てる
+- 検索・一覧・記録で見つけたチケットの作者は、`port.ticket_trusted(listed, recorded)` で確かめる。`_match`・`_named` はこれを呼ぶ。GitHub の実装は今の `_trusts` と同じ判定にする
+- `RedmineFiling` の `Listed` は、`author` を Redmine の `author.name`、`author_id` を `author.id`、`association` を空文字で埋める
+- `RedmineFiling.ticket_trusted` は、`author_id` が 0 より大きく、今のキーの Redmine の利用者（`read.current_user`。1 プロセスに 1 回読む）か、記録の `ticket_account_ids` の値のときだけ真を返す。GitHub の権限では確かめない
+- `_Filing.done` は、`redmine` のとき今の Redmine の利用者 ID を記録の `ticket_account_ids` に足す。GitHub の ID の `issue_account_ids` と同じ並びに入れないのは、別の番号の空間で、同じ数が別の人を指しうるためである。この記録は GitHub の信用できるアカウントが書いた PR のコメントにあるので、別のマシンや状態の無い環境で別の利用者が打ち直しても、前に起票した利用者のチケットを信用できる
 
 `RedmineFiling.create` の失敗（`WriteError`・`RedmineError`）は、今の `_Filing.create` の例外の経路で `fail(ident, reason)` として記録する。次の cross-review の実行では、今の経路どおり `search` が指摘の識別子でチケットを探す。応答を受け取れなかった起票も、`write.create` が同じ識別子の書き込みの記録で見つけるので、2 件にならない（受け入れ条件 8）。
 
@@ -632,6 +643,8 @@ ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `RedmineFiling.create` | 残した指摘を 1 件起票し、記録に `redmine#<番号>` が残り URL が残らない。起票した本文の最後の行が目印で、`matches_finding` が真 | 2 回目の cross-review で増えない。別の worktree で、手元の書き込みの記録が無いまま同じ PR の cross-review を走らせても増えない（記録の `redmine#<番号>` を `issues` で読み、検索でも目印で見つける）。応答を失った起票の打ち直しで 1 件のまま | 422 で `_Filing` の記録に公開できる理由が残る |
+| `record_body`・`record_entries`（`RedmineFiling.issues_url`） | `redmine#123` を書いた記録を読み戻すと `redmine#123` になる | — | `issues_url` を GitHub の URL のままにすると記録から番号が消えて落ちる |
+| `RedmineFiling.ticket_trusted` | 今の Redmine の利用者か、記録の `ticket_account_ids` の利用者が作ったチケットを信用し、同じ指摘を 2 件にしない | 別の利用者が状態の無い環境で打ち直しても、記録の `ticket_account_ids` の利用者のチケットを信用する。GitHub の ID と同じ数の Redmine の利用者 ID は、`issue_account_ids` にあっても信用しない | ほかの利用者が目印を書いたチケットは信用せず、起票を抑えられない。`author_id` が 0 なら信用しない |
 | `RedmineFiling.issues` | `redmine#<番号>` を受けて、同じ文字列をキーにした結果を返す | チケットの URL でも同じ番号を読む | 404 のチケットは `None` |
 | `RedmineFiling.search` | 閉じたチケットも見つける | 検索の 2 ページ目にある重複も見つける | 読み切れない検索で重複なしとしない。401 で理由 |
 
