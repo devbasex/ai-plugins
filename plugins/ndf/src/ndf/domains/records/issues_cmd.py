@@ -14,7 +14,7 @@ import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional, TypeVar
 
 from ndf import cli
 from ndf.adapters import github
@@ -184,7 +184,7 @@ _RELEASE_GATE, _PR_KEY = "release", "pr"
 def _read_store(main: Path, read: Callable[[store.Store], Any], default: Any) -> Any:
     """進捗の保存先から読む。保存先がまだ無い・一覧を読めないときは `default`（承認は無いものとする）。"""
     try:
-        return _with_store(main, lambda st: {"v": read(st)})["v"]
+        return _with_store(main, read)
     except (store.StoreNotReady, issues_ask.AskError):
         return default
 
@@ -225,7 +225,7 @@ def approvals(where: Path, machine: Optional[str] = None, opened: Optional[store
 
     def consume(_root: Path, refs: Sequence[issues_ask.RowRef]) -> None:
         if refs:
-            _with_store(main, lambda st: {"v": issues_ask.record_migrated(st, main, refs)})
+            _with_store(main, lambda st: issues_ask.record_migrated(st, main, refs))
 
     gate = bool(read(lambda st: settings_gate(where, st, machine), False))
     return issues_migrate.Approvals(settings=settings, rows=rows, gate=gate, hold=hold, consume=consume)
@@ -338,7 +338,10 @@ def _path_pairs(values: Iterable[str], flag: str) -> dict[str, str]:
     return out
 
 
-def _with_store(root: Path, work: Callable[[store.Store], dict[str, Any]]) -> dict[str, Any]:
+_T = TypeVar("_T")
+
+
+def _with_store(root: Path, work: Callable[[store.Store], _T]) -> _T:
     """進捗の保存先（`NDF_PROGRESS_DB`、無ければチェックアウトの SQLite）を開いて `work` を打つ。"""
     with _opened_store(root) as st:
         return work(st)
