@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-3594-requirements.md](./issue-3594-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/3594 ）。受け入れ条件は `3594:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-3594-design.md](./issue-3594-design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 0・シグネチャを変える関数 0）
+- 要求仕様: [issue-3594-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/3594 ）。受け入れ条件は `3594:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-3594-design.md](design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 0・シグネチャを変える関数 0）
 - モード: `standard`（CI の結果を読むすべての処理の読み方が変わり、スプリントの課題が 6 件あるため）
 
 ## 修正対象

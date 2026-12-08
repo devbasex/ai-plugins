@@ -1321,25 +1321,25 @@
       "term": "計画の登録",
       "context": "ndf-parallel",
       "meaning": "登録を有効にしたリポジトリで、並列開発計画の記録と引継ぎ文書を、同じリポジトリのブランチでない git ref（refs/ndf/plans/<計画名>）へ送り、ほかの PC とほかの人が読めるようにすること。送るかどうかの承認の条件は 設計 issues/issue-5391-design-behavior.md の「公開する値の扱い（I9）」と「公開の範囲の確認（I3）」に従う。送る値は 設計 issues/issue-5391-design-detail.md の「公開の検査」にかける。この検査は、記録の中身に残った秘密・メールアドレス・絶対パスなどを伏せる。git ref の名前・tree の中のパス・コミットのメッセージは伏せられないので、どれかが検査に通らなければ、登録を何も送らない。登録を外す手順は 設計 issues/issue-5391-design-behavior.md の「実行中に登録を外すとき」に従う",
-      "pending_source": "issues/issue-5391-design.md"
+      "pending_source": "issues/5391/design.md"
     },
     {
       "term": "計画の書き出し",
       "context": "ndf-parallel",
       "meaning": "手元のステートマシンと引継ぎ文書から計画の登録の内容を組み、公開の検査を通して送ること。区切りの事象の後と 10 分ごとに耐久ワークフローが行う。計画の記録は、書き出しの時刻を除いた内容が変わったときだけ送る。内容が同じでも、ロックの更新の時機になればロックだけを送る",
-      "pending_source": "issues/issue-5391-design.md"
+      "pending_source": "issues/5391/design.md"
     },
     {
       "term": "計画の一時停止",
       "context": "ndf-parallel",
       "meaning": "別の PC へ引き継げる状態にして計画を止めること（ndf lanes suspend）。レーンを工程の区切りで止め、作業ブランチの push・最後の計画の書き出し・計画のロックの解放が済んだら完了する。待機中のレーンの一時停止とは別",
-      "pending_source": "issues/issue-5391-design.md"
+      "pending_source": "issues/5391/design.md"
     },
     {
       "term": "計画のロック",
       "context": "ndf-parallel",
       "meaning": "どの PC が計画を動かしているかを示す、期限のある記録（refs/ndf/locks/<計画名>）。PC の識別値と最後の更新の時刻を持ち、期限は最後の更新から 30 分",
-      "pending_source": "issues/issue-5391-design.md"
+      "pending_source": "issues/5391/design.md"
     },
     {
       "term": "計画の作業",
@@ -9211,42 +9211,42 @@
       "context": "ndf-workflow",
       "meaning": "issues/ の直下にある、名前が Issue の番号か番号の並びのディレクトリ。単独の Issue の文書、または複数の Issue が共有する設計・計画などを置く",
       "source": "",
-      "pending_source": "issues/issue-5300-design.md"
+      "pending_source": "issues/5300/design.md"
     },
     {
       "term": "閉じた Issue の文書",
       "context": "ndf-workflow",
       "meaning": "Issue のディレクトリのうち、名前のすべての番号の Issue が GitHub で閉じているものの中の文書",
       "source": "",
-      "pending_source": "issues/issue-5300-design.md"
+      "pending_source": "issues/5300/design.md"
     },
     {
       "term": "信頼の境界と失敗の形",
       "context": "ndf-design",
       "meaning": "設計書に置くセクション。信頼の境界を扱う変更には、信頼できない入力・実行され得る場所・近くにある権限・塞ぎ方（構造で断つ案を先に書く）の表を置く。外部の入力を扱う変更には、実測の回数と時点・境界の時点での振る舞い・一時的な失敗と続く失敗の区別の表を置く。設計の検査は、当たる種類の表の必須の欄を確かめる",
       "source": "",
-      "pending_source": "issues/issue-5357-design.md"
+      "pending_source": "issues/5357/design.md"
     },
     {
       "term": "境界の時点",
       "context": "ndf-design",
       "meaning": "外部の入力の値が切り替わる、定期的に必ず来る時点（使用率の窓の切り替わり・トークンの更新・日付の変わり目など）。cross-review の「まず起きない条件」には含めない",
       "source": "",
-      "pending_source": "issues/issue-5357-design.md"
+      "pending_source": "issues/5357/design.md"
     },
     {
       "term": "危険を扱う変更",
       "context": "ndf-design",
       "meaning": "設計文書の触るファイルが .ndf/design.json の boundary_paths に当たるか、「信頼の境界と失敗の形」のセクションを書いた変更。設計の検査が当たる種類の表と必須の欄を求める",
       "source": "",
-      "pending_source": "issues/issue-5357-design.md"
+      "pending_source": "issues/5357/design.md"
     },
     {
       "term": "設計へ戻る",
       "context": "ndf-cross-review",
       "meaning": "ユニットの PR で設計に関わる指摘（設計の不足か、保護の種類の付いた指摘）が新しく出たラウンドが 2 つ続き、止める条件に当たったときに、cross-review がレビューを止め、conductor が設計書への追記を設計の PR として通してから実装を再開すること。保護の種類だけによる最初の 2 ラウンドでは止めない",
       "source": "",
-      "pending_source": "issues/issue-5357-design.md",
+      "pending_source": "issues/5357/design.md",
       "code": "design_return"
     },
     {
@@ -9255,7 +9255,7 @@
       "meaning": "プランのステップが起動した子のプロセスについて、状態の保存先の steps/<ステップ>.pid.json に書く記録。子が終われば消え、プランの親が落ちると残る。やり直しの前に読み、前の回の子が残っていれば止める",
       "code": "steps/<ステップ>.pid.json",
       "source": "",
-      "pending_source": "issues/issue-5004-design.md"
+      "pending_source": "issues/5004/design.md"
     },
     {
       "term": "起動のマーカー",
@@ -9263,7 +9263,7 @@
       "meaning": "プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（NDF_STEP_LAUNCH）。子孫は環境を引き継ぐので、別のセッションへ出た子孫もこの値で見つけて止める",
       "code": "NDF_STEP_LAUNCH",
       "source": "",
-      "pending_source": "issues/issue-5004-design.md"
+      "pending_source": "issues/5004/design.md"
     },
     {
       "term": "子の記録の期限",
@@ -9271,7 +9271,7 @@
       "meaning": "別のホストの子の記録を、その親がまだ動いているとみなす長さ。子の記録の最後に動いた時刻（seen）から数え、過ぎた記録は外してステップを打つ。値は contracts/limits/plan.child-lease.json に置く",
       "code": "plan.child-lease",
       "source": "",
-      "pending_source": "issues/issue-4806-design.md"
+      "pending_source": "issues/4806/design.md"
     }
   ]
 }

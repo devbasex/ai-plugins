@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5357-requirements.md](./issue-5357-requirements.md)
-- 設計書: [issue-5357-design.md](./issue-5357-design.md)。詳細設計書: [issue-5357-design-detail.md](./issue-5357-design-detail.md)
+- 要求仕様: [issue-5357-requirements.md](requirements.md)
+- 設計書: [issue-5357-design.md](design.md)。詳細設計書: [issue-5357-design-detail.md](design-detail.md)
 - モード: `standard`（スプリントの判定のまま。公開インタフェースが変わり、新設する関数が 2 つ以上ある）
 - 先に入る変更: 修正担当が設計どおりでは直せない指摘を「設計の不足」として見送る仕組み（ https://github.com/devbasex/ai-plugins/issues/5304 、実装計画は [issue-5304-plan.md](./issue-5304-plan.md)）
 

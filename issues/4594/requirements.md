@@ -88,7 +88,7 @@ PR #4587 で、cross-review が収束した後に `ndf ci merge --branch <ユニ
 
 | 対象 | 影響 |
 | --- | --- |
-| 公開インタフェース | 要求を書いた時点では、変わらない（`ndf ci merge` と `ndf progress` の引数と結果 JSON の形は同じ）と見積もった。設計（[issue-4594-design.md](./issue-4594-design.md) の決定 1）で、この Issue の修正により `ndf ci merge` に引数 `--ready` が 1 つ増えることになった。渡さない呼び出しの振る舞いと、結果 JSON の形は変わらない |
+| 公開インタフェース | 要求を書いた時点では、変わらない（`ndf ci merge` と `ndf progress` の引数と結果 JSON の形は同じ）と見積もった。設計（[issue-4594-design.md](design.md) の決定 1）で、この Issue の修正により `ndf ci merge` に引数 `--ready` が 1 つ増えることになった。渡さない呼び出しの振る舞いと、結果 JSON の形は変わらない |
 | 重さ | これまで、Draft のユニットの PR があると、実装の工程が最後のマージで止まっていた。修正までの回避の手段は、手で `gh pr ready <番号>` を実行してから工程を実行し直すことである |
 | データ | 変わらない |
 | 既存の振る舞い | この Issue の修正により、Draft のユニットの PR が、マージの前に Draft でない状態になる。Draft でない PR の流れは変わらない |
