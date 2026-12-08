@@ -4,7 +4,7 @@
 - 決定の中身: [issue-5418-design-decisions.md](./issue-5418-design-decisions.md)
 - 受け入れ条件: [issue-5418-requirements.md](./issue-5418-requirements.md)
 
-この詳細設計は、設計書の構成要素をファイルと関数の粒度へ下ろす。新設する関数は 2 つ以上あり、既存の関数のシグネチャも変える（`request_json` の任意の指定・`worktree create`・`answerable_request` の受ける値）。そのため、設計書に畳まずに別ファイルにした。以下の「新設」「変更」は、この設計で作る関数・変える関数を指す。
+この詳細設計は、設計書の構成要素をファイルと関数の粒度へ下ろす。新設する関数は 2 つ以上あり、既存の関数の受ける値も変える。`worktree create` は引数を足す。`request_json` は `RequestOptions` に項目を足し、`answerable_request` は受ける値を足すが、この 2 つのシグネチャは変えない。そのため、設計書に畳まずに別ファイルにした。以下の「新設」「変更」は、この設計で作る関数・変える関数を指す。
 
 ## モジュールマップ
 
@@ -15,6 +15,7 @@ ndf/
 ├── cli.py                              起動の直後に API キーを取り出す・設定の変更を観測する
 ├── adapters/
 │   ├── http.py                         制御文字を許す JSON の読み取りの指定を足す
+│   ├── git.py                          読み替えの設定（insteadOf）を 1 回で読む関数を足す
 │   ├── redmine.py *                    REST API の呼び出しと応答の変換・キーの保持
 │   ├── launch_records.py               回答の記録の共通部分を tickets の回答にも使う
 │   └── run_log.py                      保持したキーを伏せ字の対象に足す
@@ -50,24 +51,25 @@ ndf/
 
 分け方の理由: 決定 2（管理先の部品にインターフェースを集め、Redmine の呼び出しは既存の HTTP の層に作る）・決定 3（書き込みは送信待ちに積み、1 つの処理だけが送る）。
 
-`domains/tickets/` は役割ごとにファイルを分けた。ロックを取って行を足す処理（`outbox.py`）、署名と照合（`approval.py`）、Redmine を読んでコピーを置く処理（`read.py`）、書き込みを出す処理（`send.py`）、GitHub へ出す前の承認（`publish.py`）を別のテストで縛るためである。Redmine へ書き込む関数を呼ぶのは `send.py` の中だけにする。そうすると、不変条件 I1 を「`adapters/redmine.py` の書き込みの関数（`Client.create`・`update`）を呼ぶのは `send.py` だけ」という import の検査で確かめられる。読み取りの関数（`Client.ticket`・`tickets`・`search`・`project_id`・`versions`・`current_user`）を呼ぶのは `read.py` と `send.py` だけにする。起票（`domains/crossreview/`）と棚卸し（`domains/backlog/`）は、この 2 つのファイルの公開する関数だけを使い、Redmine の呼び出しを自分では作らない。
+この設計では、`domains/tickets/` を役割ごとのファイルに分ける。ロックを取って行を足す処理（`outbox.py`）、署名と照合（`approval.py`）、Redmine を読んでコピーを置く処理（`read.py`）、書き込みを出す処理（`send.py`）、GitHub へ出す前の承認（`publish.py`）を別のテストで縛るためである。Redmine へ書き込む関数を呼ぶのは `send.py` の中だけにする。そうすると、不変条件 I1 を「`adapters/redmine.py` の書き込みの関数（`Client.create`・`update`）を呼ぶのは `send.py` だけ」という import の検査で確かめられる。読み取りの関数（`Client.ticket`・`tickets`・`search`・`project_id`・`versions`・`current_user`）を呼ぶのは `read.py` と `send.py` だけにする。起票（`domains/crossreview/`）と棚卸し（`domains/backlog/`）は、この 2 つのファイルの公開する関数だけを使い、Redmine の呼び出しを自分では作らない。
 
-`launch_answer.py` は `AskUserQuestion` だけに掛かる hook である。そのため、設定の変更の観測の hook は、すべてのツールに掛かる別の hook（`tickets_config.py`）に分けた。
+`launch_answer.py` は `AskUserQuestion` だけに掛かる hook である。そのため、設定の変更の観測の hook は、この設計では、すべてのツールに掛かる別の hook（`tickets_config.py`）に分ける。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `core/tracker.py` | 新設 | 管理先の種類と Redmine の設定を読み、参照の書き方・作業の全体のブランチを判定する | `adapters/git`・表 `progress.json` | モジュール | `RedmineConfig`・`ConfigError`・`RefError`・`Ticket`・`Note`（新設）、`kind_of`・`redmine_config`・`config_raw`・`endpoint_of`・`parse_ref`・`ticket_url`・`github_ref`・`bare_refs`・`is_work_branch`・`prefix_history`・`work_branch_name`（新設） |
 | `adapters/redmine.py` | 新設 | REST API を呼び、応答を NDF の語へ変換し、失敗を原因の分かる理由にする | `adapters/http.py` | `Client`・`RedmineError`・`Reply` | `take_key`・`held_key`・`Client.ticket`・`Client.tickets`・`Client.search`・`Client.project_id`・`Client.versions`・`Client.current_user`・`Client.create`・`Client.update`・`to_ticket`・`to_version`（新設） |
 | `adapters/http.py` | 変更 | 制御文字を含む JSON を読めるようにする | — | `RequestOptions` | `RequestOptions.strict_json`（新設の項目）、`request_json`（変更） |
+| `adapters/git.py` | 変更 | push の読み替えの設定とリモートの名前を 1 回で読む | — | `Git` | `Git.rewrite_rules`（新設）、`Git.rewrites_again`（変更） |
 | `domains/tickets/__init__.py` | 新設 | 状態ディレクトリと設定をまとめた文脈を作る | `core/tracker.py`・`outbox.py` | `TicketsContext` | `context_of`（新設） |
-| `domains/tickets/outbox.py` | 新設 | 送信待ち・内容・コピーを保存し、識別子・世代・状態を決める | `core/tracker.py`・`core/issue_body.py`・`adapters/launch_records.py` | `Store`・`Row`・`Entry` | `Store.open`・`base_of`・`enqueue`・`latest`・`append_state`・`current_record`・`pending_rows`・`edit`・`read_copy`・`write_copy`・`drop_copies`・`revoke_copy`・`prune`・`record_queue`（新設） |
+| `domains/tickets/outbox.py` | 新設 | 送信待ち・内容・コピーを保存し、識別子・世代・状態を決める | `core/tracker.py`・`core/issue_body.py`・`adapters/launch_records.py` | `Store`・`Row`・`Entry` | `Store.open`・`base_of`・`enqueue`・`latest`・`append_state`・`current_record`・`pending_rows`・`edit`・`read_copy`・`write_copy`・`drop_copies`・`revoke_copy`・`prune`・`record_queue`・`reject_secrets`（新設） |
 | `domains/tickets/approval.py` | 新設 | 接続の承認・質問・回答の署名と照合・端末の確認・設定で許可の範囲を扱う | `outbox.py`・`adapters/launch_records.py` | `ApprovalLine`・`Question` | `SCOPE`・`SCOPE_VERSION`・`config_digest`・`sign`・`current_approval`・`unsigned_approval`・`revoke`・`observe`・`connect_terminal`・`connect_question`・`connect_request`・`write_question`・`write_question_text`・`verified_answer`・`confirm_terminal`・`in_scope`（新設） |
 | `domains/tickets/read.py` | 新設 | キーを持つプロセスで Redmine を読んでコピーを置き、キーを持たないプロセスではコピーを返す。起票と棚卸しの読み取りの窓口 | `outbox.py`・`approval.py`・`adapters/redmine.py` | `CopyResult` | `ensure_copies`・`ticket_list`・`search_all`・`version_list`・`client_for`（新設） |
-| `domains/tickets/publish.py` | 新設 | GitHub へ出す前の C5 の承認の質問・回答の照合・承認の記録・公開の前の照合 | `approval.py`・`core/tracker.py` | `PublishTarget`・`PublishLine` | `publish_targets`・`hold_publish`・`publish_question`・`publish_request`・`publish_check`・`publish_run`・`public_text`（新設） |
-| `domains/hooks/guards/tickets_publish.py` | 新設 | シェルツールの `git push`・`gh pr create`・`gh pr edit`・`gh pr comment` の前に `publish_check` を呼び、通らなければ止める。成功した後に、置き換えの鍵が同じ待ちを消す | `domains/tickets/publish.py` | モジュール | `check`（新設） |
+| `domains/tickets/publish.py` | 新設 | GitHub へ出す前の C5 の承認の質問・回答の照合・承認の記録・公開の前の照合 | `approval.py`・`core/tracker.py` | `PublishTarget`・`PublishLine` | `publish_targets`・`hold_publish`・`publish_question`・`publish_request`・`publish_check`・`publish_run`・`public_text`・`superseded_ids`・`drop_superseded`（新設） |
+| `domains/hooks/guards/tickets_publish.py` | 新設 | シェルツールの `git push`・`gh pr create`・`gh pr edit`・`gh pr comment` の前に `publish_check` を呼び、通らなければ公開の待ちを書いて止める。待ちは消さない（消すのは NDF 自身の公開の処理の `drop_superseded`） | `domains/tickets/publish.py` | モジュール | `check`（新設） |
 | `domains/tickets/send.py` | 新設 | 承認を確かめた書き込みだけを送り、読み直して状態を足す唯一の処理 | `outbox.py`・`approval.py`・`adapters/redmine.py`・`progress/plan` | `SyncResult`・`Prepared` | `sync`・`send_inner`・`send_one`・`prepare`・`precondition`・`verify`・`resolve_unknown`・`settle_plan_requests`（新設） |
 | `domains/tickets/cli.py` | 新設 | `ndf tickets` のサブコマンドを受ける | `domains/tickets/*` | モジュール | `main`・`_connect`・`_revoke`・`_show`・`_search`・`_add`・`_pending`・`_edit`・`_sync`・`_publish`（新設） |
-| `core/issue_body.py` | 変更 | Redmine では最新の記録の注記を読み、新しい記録の注記を送信待ちに積む | `domains/tickets/outbox.py` は呼び出し側が渡す | `RedmineBodies`・`RecordQueue` | `RedmineBodies.read`・`RedmineBodies.read_many`・`RedmineBodies.write`・`encode_block`・`decode_block`・`latest_block`・`id_line`・`body_store`（新設）、`BodyStore`・`rewrite`（変更） |
+| `core/issue_body.py` | 変更 | Redmine では最新の記録の注記を読み、新しい記録の注記を送信待ちに積む。記録の注記は、GitHub では Issue の本文の `## 進行` などに書いていた NDF の記録を、Redmine のチケットへ注記（journal）として追記したもの | `domains/tickets/outbox.py` は呼び出し側が渡す | `RedmineBodies`・`RecordQueue` | `RedmineBodies.read`・`RedmineBodies.read_many`・`RedmineBodies.write`・`encode_block`・`decode_block`・`latest_block`・`id_line`・`body_store`（新設）、`BodyStore`・`rewrite`（変更） |
 | `adapters/launch_records.py` | 変更 | 起動の承認と tickets の承認が同じ記録の仕組みを使う | — | モジュール | `answer_row`・`write_row_at`・`rows_at`（新設。基点のディレクトリの fd と名前で開く）、`write_row`・`whole_rows`（シグネチャは変えず、パスの親を開いて新設の口を呼ぶ） |
 | `domains/hooks/guards/launch_answer.py` | 変更 | tickets の質問への回答も、署名を付けて記録する | `domains/tickets/approval.py` | モジュール | `check`（変更）、`_tickets_request`（新設） |
 | `domains/hooks/guards/tickets_config.py` | 新設 | ツールの呼び出しのたびに設定のハッシュを照らし、変わっていれば取り消しの行を足す | `domains/tickets/approval.py` | モジュール | `check`（新設） |
@@ -87,7 +89,7 @@ ndf/
 | `domains/crossreview/push.py`・`domains/crossrefactor/local_gate.py`・`final_gate.py`・`domains/docrebuild/gate.py`・`domains/release/assemble.py` | 変更 | `redmine` のリポジトリで、NDF 自身が push する前に公開の承認を照らす | `domains/tickets/publish.py` | モジュール | 名前だけ（push の直前に `publish_check` を呼ぶ） |
 | `domains/loop/acceptance.py`・`acceptance_release.py`・`domains/records/cli.py`・`close_release.py`・`cleanup_stage.py`・`domains/release/acceptance_prune.py`・`acceptance_record.py`・`record_read.py`・`domains/materials/cli.py` | 変更 | 判定の規則は変えず、入力の読み取りと書き込みを管理先の部品に替える | `core/tracker.py`・`domains/tickets/` | モジュール | `cleanup_stage.cleanup_tickets`（新設）、ほかは名前だけ |
 | `domains/crossreview/leftover.py`・`cli.py`・`cli_report.py` | 変更 | 起票先のインターフェースの Redmine の実装を使う。PR のコメントへ書き戻す前に公開の承認を照らす | `core/tracker.py`・`domains/tickets/outbox.py`・`read.py`・`send.py`・`publish.py` | `RedmineFiling`・`TicketPending` | `RedmineFiling.search`・`recent`・`issues`・`create`・`post`・`edit`（新設）、`primary_of`（変更） |
-| `domains/backlog/issues_redmine.py` | 新設 | 棚卸しの読み書きを Redmine の語で行う | `domains/tickets/` | モジュール | `open_issues`・`closed_since`・`versions`・`issue`・`set_version`・`create_issue`・`parent_of`・`set_parent`・`close_with_comment`・`correction_note`・`UNSUPPORTED`（新設） |
+| `domains/backlog/issues_redmine.py` | 新設 | 棚卸しの読み書きを Redmine の語で行う | `domains/tickets/` | モジュール | `open_issues`・`closed_since`・`versions`・`issue`・`set_version`・`create_issue`・`parent_of`・`set_parent`・`close_with_comment`・`correction_note`・`resolve_version`・`UNSUPPORTED`（新設） |
 | `domains/backlog/cli.py`・`actions.py`・`reparent.py`・`settle.py`・`tables.py` | 変更 | 読み書きのモジュールを管理先で差し替え、対応先の無い操作の理由を報告に出す | `issues_gh.py`・`issues_redmine.py` | モジュール | `issues_module`（新設）、ほかは名前だけ |
 
 次のファイルは関数を持たないので、表に載せない。
@@ -104,7 +106,7 @@ ndf/
 
 満たす決定: 決定 1・2・15・16、受け入れ条件 2・19・20・21・23・24
 
-分け方の理由: 決定 2 のとおり、GitHub か Redmine かを判定するのはこのモジュールだけにする。HTTP と状態ディレクトリを読まない純粋な関数にしたのは、設定と参照の判定を Redmine のサーバー無しで縛るためである。作業の全体のブランチの判定（`is_work_branch`）は、ブランチの判定を使う 5 か所（設計書の「構成要素」のブランチの判定）が同じ答えを返すように、1 つの関数にした。
+分け方の理由: 決定 2 のとおり、GitHub か Redmine かを判定するのはこのモジュールだけにする。この設計で HTTP と状態ディレクトリを読まない純粋な関数にするのは、設定と参照の判定を Redmine のサーバー無しで縛るためである。作業の全体のブランチの判定（`is_work_branch`）は、ブランチの判定を使う 5 か所（設計書の「構成要素」のブランチの判定）が同じ答えを返すように、1 つの関数にする。
 
 ### 関数の仕様
 
@@ -122,7 +124,7 @@ ndf/
 | `is_work_branch` | `core/tracker.py` | 新設 | `(branch: str, main: Path, base: str) -> bool` | 作業の全体のブランチか（`sprint/`、今の接頭辞、履歴の接頭辞のどれかで `<接頭辞><数字>-` に当たるか）を返す。今の管理先が `redmine` でなくても、履歴の接頭辞で照らす |
 | `work_branch_name` | `core/tracker.py` | 新設 | `(cfg: RedmineConfig, number: int, summary: str) -> str` | `<branch_prefix><番号>-<要約>` を組み立て、要約の形を確かめる |
 
-`kind_of` の返り値は文字列のままにした。`markdown` など今の値を `github` に丸めると、今の分岐（`leftover.primary_of`）と違う振る舞いになるためである（受け入れ条件 24）。工程の各コマンドは `kind_of(main) == "redmine"` だけで分け、ほかの値では今の経路を通す。
+この設計では、`kind_of` の返り値を文字列のままにする。`markdown` など今の値を `github` に丸めると、今の分岐（`leftover.primary_of`）と違う振る舞いになるためである（受け入れ条件 24）。工程の各コマンドは `kind_of(main) == "redmine"` だけで分け、ほかの値では今の経路を通す。
 
 - `prefix_history`
   - 事後条件: git の子プロセスの数は、設定を変えたコミットの数によらない。結果の保存先に同じベースのコミットの結果があれば 1 回（`git rev-parse <base>`）、無ければ 3 回（`rev-parse`・`git log`・`git cat-file --batch`）である。同じプロセスで同じ `(main, base)` を 2 回呼んでも 2 回目は git を打たない（`functools.lru_cache`）
@@ -555,7 +557,7 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 | `resolve_unknown` | 起票・注記で `ndf-id` の行が見つかった | 反映済み（起票では見つけたチケットの URL を結果の URL にする） |
 | `resolve_unknown` | 起票・注記で見つからない | 保留のまま |
 | `in_scope` | `approval` が `setting`、操作が記録の注記・注記、`C3_NOTES_ALLOWED` が真、チケットのプロジェクトの ID が設定のプロジェクトの ID と同じ | `True` |
-| `in_scope` | 操作が記録の注記・注記、`C3_NOTES_ALLOWED` が偽（設計の承認で C3 の扱いが決まるまでの既定） | `False` |
+| `in_scope` | 操作が記録の注記・注記、`C3_NOTES_ALLOWED` が偽（下の「内部のデータと定数」の表。C3 の扱いが決まるまでの既定） | `False` |
 | `in_scope` | `approval` が `setting`、起票、`--field` の項目が無い、親が無いか同じプロジェクト | `True` |
 | `in_scope` | 状態・属性の変更、`--field` の項目がある、プロジェクトの ID を解決できない、`each` | `False` |
 
@@ -571,7 +573,7 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 | 起票の探索のページの上限 | 設定値 | `contracts/limits/redmine.request.json` の `search_pages` | 5 |
 | ロックの待ち | 設定値 | 今の `locks.append` の秒を使う | 今の値 |
 | `SCOPE`・`SCOPE_VERSION` | 定数 | `domains/tickets/approval.py` | 設計書の「設定で許可の範囲」の 3 行、版 1 |
-| `C3_NOTES_ALLOWED` | 定数 | `domains/tickets/approval.py` | 偽（設計の承認で、既存のチケットへの注記の C3 の扱いが決まるまで）。真にする版上げは範囲を広げるので `SCOPE_VERSION` も上げる |
+| `C3_NOTES_ALLOWED` | 定数 | `domains/tickets/approval.py` | 偽。C3 は、利用者のデータを変える操作に人の承認を求める共通原則のレッドラインである。既存のチケットへの注記を C3 として 1 件ずつ問うかは、この設計では決めず、設計の承認で決める（設計書の「人へ残す判断」）。決まるまでは偽にして、注記を 1 件ずつ問う。真にする版上げは範囲を広げるので `SCOPE_VERSION` も上げる |
 | `--field` の許可の表 | 定数 | `domains/tickets/outbox.py` の `FIELDS` | 設計書の「`edit --field` で足せる項目」の表 |
 | 状態の名前 | 定数 | `domains/tickets/outbox.py` の `States` | 8 つ（設計書の「データ構造」の表） |
 | 識別子の長さ | 定数 | `domains/tickets/outbox.py` | SHA-256 の先頭 16 文字 |
@@ -654,7 +656,7 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 | `resolve_unknown`（状態・属性） | 履歴に送った記録があれば、今の値が違っても反映済みで送り直さない | 履歴に誰の変更の記録も無く今の値が `before` なら送り直す。今の値が送った値で記録が無ければ保留 | 履歴を読めないと、今の値が `before` でも保留。ほかの利用者の変更の記録があれば保留 |
 | `prepare` | 属性の変更で `fixed_version_id` だけ・`parent_issue_id` だけを持つ。理由つきの状態の変更で `status_id` と `notes` を 1 回で送る | 値を外す `""` を送る | 1 件に 2 つの属性があれば `ValueError` |
 | `settle_plan_requests` | 20 件がすべて反映済みで `sent` を 1 回。20 件目を反映済みにした同じ `sync` の中で記録される | 一部の見送りで `not_sent`。別の工程が先に積んだ同じ書き込みを待つリクエストにも回答する | 保留が残る間は回答しない。既に回答があれば何もしない |
-| `ensure_copies` | キーがあれば読んでコピーを置き、コピーの無いチケットでも要求の工程を始められる | 404 のチケットは `None` | キーが無くコピーも無いと `CopyUnavailable` |
+| `ensure_copies` | キーがあれば読んでコピーを置き、コピーの無いチケットでも要求の工程を始められる | 404 のチケットは `gone` | キーが無くコピーも無いと `unavailable` |
 | `main`（伏せ字） | 422 の `errors` に目立つ値のキーを入れた応答で、結果 JSON にキーが出ない | — | — |
 
 ## 本文の保存先（`core/issue_body.py`）
@@ -1072,11 +1074,11 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 | その待ちの識別子を持つ行が 1 つでもある（質問で承認を取った待ち） | 待ちの識別子が同じ最後の承認の行で、待ちのハッシュが今の待ちから計算した値と同じであること。加えて、その行より後に、同じ承認のハッシュの見送りの行が無いこと | 待ちのハッシュが変わるので止め、公開をやり直す案内を出す。Redmine 由来でない部分だけを変えても止める。部分のハッシュの照合へは切り替えない |
 | その待ちの識別子を持つ行が無い（キーを持たないプロセスが止めた待ち） | 承認のハッシュが、今の待ちの公開先の組と Redmine から得た部分から計算した値と同じ行があること。同じ承認のハッシュの最後の行が見送りなら、承認は無いものとする。PR の更新とコメントの編集では、この経路で出さない（下の「更新と編集の前の本文のハッシュ」） | Redmine から得た部分か公開先が変わっていれば止め、`--question` を案内する。Redmine 由来でない文（AI が書いた本文やコード）だけの書き換えは止めない |
 
-承認の行が無ければ、どちらの待ちでも出さずに止め、`ndf tickets publish --question <待ちの識別子>` を案内する。質問で承認を取った後は、その待ちは 1 行目の扱いになり、2 行目へは戻らない。
+承認の行が無ければ、どちらの待ちでも出さずに止め、`ndf tickets publish --question <待ちの識別子>` を案内する。質問で承認を取った後は、その待ちは「質問で承認を取った待ち」として扱い、「キーを持たないプロセスが止めた待ち」の扱いへは戻さない。
 
 2 つの扱いを分けるのは、利用者が承認した文面が違うためである。
 
-- **質問で承認を取った待ち**: 利用者は、質問に載せた待ちの全文を見て承認した。そのため、見た文面のとおりにだけ出す。部分のハッシュだけで照らすと、承認の後に Redmine 由来でない部分を書き換えた PR やコメントも出てしまう。照らし方を署名の無い `held` で選ぶと、待ちを書けるプロセスが `held` を書き換えて 2 行目へ切り替え、承認の後に差し替えた文面を出させられる。そのため、署名つきの行に待ちの識別子があることだけで 1 行目に決める
+- **質問で承認を取った待ち**: 利用者は、質問に載せた待ちの全文を見て承認した。そのため、見た文面のとおりにだけ出す。部分のハッシュだけで照らすと、承認の後に Redmine 由来でない部分を書き換えた PR やコメントも出てしまう。照らし方を署名の無い `held` で選ぶと、待ちを書けるプロセスが `held` を書き換えて「キーを持たないプロセスが止めた待ち」の扱いへ切り替え、承認の後に差し替えた文面を出させられる。そのため、署名つきの行に待ちの識別子があることだけで「質問で承認を取った待ち」に決める
 - **見送りは、どちらの経路でも止める**: 質問で承認を取った待ちでも、その承認の行より後に同じ承認のハッシュの見送りの行があれば出さない。利用者が、別の待ちの質問で同じ公開先と Redmine から得た部分を見送ったことを表すためである
 - **キーを持たないプロセスが止めた待ち**: 承認は、前の質問で Redmine から得た部分に対して取ったもので、利用者はこの待ちの全文を見ていない。キーを持つプロセスが同じ公開を直接打てば、`publish_check` は承認のハッシュだけで通す。`--run` もそれと同じ範囲だけを通す。C5 が守るのは Redmine から得た内容の公開で、AI が書いた文はその対象でないためである
 
@@ -1148,7 +1150,10 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 - **書き込みの間の編集は防げず、書いた後に見つける**: 本文を読む操作と書き込む操作は別の API 呼び出しで、GitHub の PR とコメントの更新には、版を照らして書く方式が無い。そのため、`--run` の読み取りと書き込みの間に保存された編集は、上の照合では防げない。`--run` は、書き込みの後に編集の履歴（GraphQL の `userContentEdits`）を 1 回読み、読み取りの後・自分の書き込みの前に別の編集者の編集があれば、「上書きした可能性がある」と出す。出力には、上書きされた本文と編集者を添え、利用者が戻せるようにする。書き込みの結果と、この確かめの結果は別の行に記録する。「公開済み」の行には、書き込みの結果と、読み取りと書き込みの時刻を入れ、確かめが済んでいないこと（`edits_checked: false`）を残す。確かめが済んだら「上書きの確認」の行（待ちの識別子・`overwrite_suspected`・見つけた編集）を足す。履歴の読み取りが失敗したときは、「上書きの確認」の行を足さず、待ちも消さずに止め、理由と打ち直しの案内を出す。打ち直した `--run` は、「公開済み」の行があり「上書きの確認」の行が無いことを見て、公開を繰り返さずに確かめだけを行う（下の手順 2）。この確かめは、更新と編集の `--run` 1 回につき GitHub の読み取りを 1 回増やす
 - **push の基点を保存する理由**: push が成功した後、「公開済み」の行を書く前に `--run` が止まると、送り先の ref は送った SHA まで進んでいる。打ち直した `--run` が今の送り先の ref から部分を計算すると、差分が空か別のものになり、承認の照合に通らず、既に公開したかを確かめる所まで進めない。そこで、待ちを書いた時点の基点を保存して部分を計算する。保存した基点は待ちを書けるプロセスが変えうるので、`--run` は、基点が既に公開されたコミットであることを `git merge-base --is-ancestor` で確かめ、辿れなければ止める。辿る元は、送り先にその ref があれば今の送り先の ref の SHA、無ければ待ちに保存した「基点を取った ref」（ベースブランチ）の今の送り先の SHA である。初回の push では送り先の ref がまだ無いので、ベースブランチから辿る。push が成功した後に止まった `--run` の打ち直しでは、送り先の ref が送った SHA になっており、基点はその祖先なので通る。既に公開されたコミットを基点にすれば、基点より前の内容は新たに公開されないので、照らす部分から漏れない
 - **URL を保存しない理由**: push の URL は認証情報を含みうる。保存すると、トークンが待ちのファイルに平文で残り、再開のときに git の引数として同じ利用者のほかのプロセスから見える。`--run` は、保存したリモートの名前から URL を求め直し、上の表と同じ検査（認証情報・読み替え・リポジトリ名が保存した名前と同じか）を通った URL だけを `git push` に渡す。検査を通らなければ公開しない。そのため、承認した送り先と、再開した git が実際に接続する送り先は同じである。認証情報を含む URL のリモートでは、公開の待ちを作らずに止める
-- **履歴を書き換える push は `--run` で行わない**: 強制 push と ref の削除（上の「push で変わる ref」の正規化で、強制か削除の指定があった push。`-f`・`--mirror`・`--prune`・`remote.<name>.mirror` を含み、試行の結果によらない）は、共通原則の C4（戻せない操作）に当たる。`tickets-publish` の hook は止めるか何もしないかだけを返し、許可は出さない。そのため、C5 の照合が通っても、強制か削除を含む push の C4 の承認は、その操作の今の規則で取る。変わる ref を確定できない push は、C5 の照合の前に止める。C5 の質問が承認するのは公開先と文面だけなので、`--run` では行わない。これらの push を照合で止めたときも、C5 の質問を開けるように公開の待ちは作り、`rewrite: true` を付ける。`--run` はこの待ちを断る。C5 の承認を取った後、利用者の会話で元の push を打ち直す（C4 の承認は、その操作の今の規則で取る）
+- **履歴を書き換える push は `--run` で行わない**: 強制 push と ref の削除（上の「push で変わる ref」の正規化で、強制か削除の指定があった push。`-f`・`--mirror`・`--prune`・`remote.<name>.mirror` を含み、試行の結果によらない）は、共通原則の C4（戻せない操作）に当たる。`tickets-publish` の hook は止めるか何もしないかだけを返し、許可は出さない。扱いは次の 3 つである
+  - 強制 push と ref の削除は `--run` で行わない。C5 の質問が承認するのは公開先と文面だけで、C4 の承認を含まないためである。これらの push を照合で止めたときも、C5 の質問を開けるように公開の待ちは作り、`rewrite: true` を付ける。`--run` はこの待ちを断る
+  - C5 の承認を取った後、利用者の会話で元の push を打ち直す。C4 の承認は、その操作の今の規則で取る
+  - 変わる ref を確定できない push は、C5 の照合の前に止める
 
 停止理由には `ndf tickets publish --question <待ちの識別子>` を出す。PR の本文やコメントの本文はまだどこにも投稿されていないが、公開の待ちに全文があるので、利用者は実際に出そうとした文面で承認できる。
 
@@ -1337,7 +1342,7 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 
 満たす決定: 決定 3・7、受け入れ条件 15
 
-分け方の理由: 設計書の「キーを持たないプロセスが結果を待つとき」のとおり、レーンの工程ごとに種類 `tickets_pending` のリクエストを 1 つ開く。回答は NDF のコマンド（`settle_plan_requests`）が記録する。`answerable_request` を広げるのは、オーガナイザーの回答に今は `returned` しか許さないためである。
+分け方の理由: 設計書の「キーを持たないプロセスが結果を待つとき」のとおり、レーンの工程ごとに種類 `tickets_pending` のリクエストを 1 つ開く。回答は NDF のコマンド（`settle_plan_requests`）が記録する。レーンは、並列開発の計画で 1 つの作業を受け持つ別の会話である。計画のリクエストは、レーンが計画を進める側（オーガナイザー）へ判断や作業を頼む記録である。`answerable_request` を広げるのは、オーガナイザーがリクエストに付ける回答の値として、今は `returned` しか許さないためである。
 
 **待つ書き込みの正本は、リクエストが持つ識別子の一覧である。** 工程のコマンドは、結果を待つ書き込みをすべて `enqueue` で積んだ後に、返った識別子のすべて（新しく積んだものも、既にあって返されたものも）を中身に持つリクエストを開く。リクエストのキーは工程から決まるので、積んだ後・開く前に止まった工程を打ち直すと、`enqueue` は同じ識別子を返し、同じキーのリクエストを開き直す（既にあれば開かない）。`settle_plan_requests` は、送信待ちの行からリクエストを逆に引かず、開いている `tickets_pending` のリクエストを読み、その一覧の識別子ごとの最新の状態で回答を決める。そのため、別の工程が先に積んだ同じ書き込みを待つ 2 つ目のリクエストにも、同じ送信の結果で回答が付く。
 
