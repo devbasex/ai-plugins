@@ -14,7 +14,7 @@ plugins/ndf/
 │   └── workflow/progress.json                … 事象 child_released の行を足す（変更）
 ├── src/ndf/
 │   ├── child_command.py                      … 見張りの起動の argv を組む module_command（変更）
-│   ├── process_group.py                      … stop_marked の期限 deadline を使う（引数は #5004 の詳細設計で足す）
+│   ├── process_group.py                      … stop_marked の期限 deadline を使う（引数は #5004 の詳細設計で足す）・still_alive を足す
 │   ├── core/plan/
 │   │   ├── lease.py *                        … 見張りのプロセスと、子の記録のロック・起動の識別値（新設）
 │   │   ├── steps.py                          … やり直しの前の判定・予約・見張りの起動・知らせの読み取り（変更）
@@ -44,7 +44,7 @@ plugins/ndf/
 | `plugins/ndf/contracts/schemas/io/plan.result.schema.json` | 変更 | プランの結果の形 | — | JSON | `metrics.child_record`（新設。任意の欄） |
 | `plugins/ndf/contracts/workflow/progress.json` | 変更 | 進行の事象の種類 | — | JSON | `child_released` の行（新設） |
 | `plugins/ndf/src/ndf/child_command.py` | 変更 | このプラグインのモジュールを子のプロセスで打つ argv | 標準ライブラリ | モジュール | `module_command`（新設）、`_boot`（変更: 引数 `module`） |
-| `plugins/ndf/src/ndf/process_group.py` | 変更 | プロセスの組と、マーカーを持つプロセスを止める | `psutil` | モジュール | `stop_marked`（引数 `deadline` を使う。引数は #5004 の詳細設計で定め、#5004 の実装で入る。この設計がこのファイルを変えるのは、#5004 の実装に `deadline` が無かったときだけである） |
+| `plugins/ndf/src/ndf/process_group.py` | 変更 | プロセスの組と、マーカーを持つプロセスを止める | `psutil` | モジュール | `stop_marked`（引数 `deadline` を使う。引数は #5004 の詳細設計で定め、#5004 の実装で入る）、`still_alive`（新設。止め終えられないまま呼び直しの上限に達した後に、確かめたプロセスの生存だけを見る） |
 | `plugins/ndf/src/ndf/core/plan/lease.py` | 新設 | 見張りのプロセスと、記録のロック・識別値・時計 | 標準ライブラリ・`core/plan/files`（`process_group` は関数の中で） | モジュール、`Lease`・`Marks` | `main`・`claim`・`renew`・`beat_decide`・`patrol_decide`・`exit_plan`・`die_like`・`notify`・`held`・`machine_marks`・`boottime`・`clock`・`Lease.from_arg`（いずれも新設） |
 | `plugins/ndf/src/ndf/core/plan/steps.py` | 変更 | ステップを打ち、結果を読む | `lease`・`process_group`・`psutil` | モジュール、`StepRefused`・`Verdict`・`Notice`・`Waited` | `run`（変更）、`ensure_previous_stopped`（変更: 返りと引数）、`StepRefused`（変更）、`judge_record`（新設）、`_read_bytes`（新設）、`_store_is_local`（新設）、`_parent_alive`（新設）、`_reserve`（新設）、`_drop_if_ours`（新設）、`_note_created`（新設）、`_spawn_watcher`（新設）、`_wait_watcher`（新設）、`_read_notice`（新設）、`_after_lost`（新設）、`child_record_metrics`（新設）、`_write_pid`（削除。予約と見張りの受け取りが代わる） |
 | `plugins/ndf/src/ndf/core/plan/records.py` | 変更 | 状態の保存先の記録 | `files` | モジュール | `_keep_step_child`（新設）、`recorded_step_child`（新設） |
@@ -111,12 +111,17 @@ plugins/ndf/
 
 止める対象を選ぶ規則（組とマーカーの和から自分と祖先を除く）は、`process_group.pick_targets` の 1 か所に置く。`stop_marked` は探しのたびにこの関数で対象を選び、単体テストも同じ関数を縛る。見張りの側に同じ規則の関数を置かない。
 
-止め終えたと確かめられないとき（`stop_marked` が `done` でない）は、次のとおりにする。
+止め終えたと確かめられないとき（`stop_marked` が `done` でない）は、プロセスの一覧全体を探す呼び直しを上限の回数までにし、上限の後は止める対象と確かめたプロセスだけを見る。止まらないプロセスのために、見張り 1 つにつき 30 秒ごとの全体の探索が無期限に続かないようにするためである（Value 2「費用・時間・繰り返しの上限に当たれば、手を広げずにやめるか縮める」）。
 
 - 知らせのパイプへ `stop_unconfirmed` を書き、標準エラーへ残りの数を 1 行書く
-- 終わらずに、記録の `launch` が自分と同じ間は `seen` の更新を続ける（設計書の決定 4）。あわせて、更新の間隔（30 秒）ごとに新しい期限で `stop_marked` を呼び直す。呼び直しには、前の呼び出しの `MarkedStop.known` を渡す
-- 呼び直しで止め終えたと確かめられたら、ロックの中で記録の `launch` が自分と同じときだけ記録を消し、`die_like` で終わる。親はこの時点で戻っていることがある（下の「ステップの起動と知らせ」）ので、記録を消すのは見張りの役目にする
-- 記録の `launch` が自分と違うと分かったら（外された・引き継がれた）、更新をやめ、止める試みだけを続ける
+- 終わらずに、記録の `launch` が自分と同じ間は `seen` の更新を続ける（設計書の決定 4）。記録の更新はファイル 1 つの書き込みなので、上限の後も続け、停止を確かめていない記録を引き継がせない
+- 更新の間隔（30 秒）ごとに、新しい期限で `stop_marked` を呼び直す。呼び直しには、前の呼び出しの `MarkedStop.known` を渡す。呼び直しは、期限の方針の `retries`（10 回。約 5 分）までにする
+- 呼び直しが `retries` 回に達しても止め終えたと確かめられなければ、全体の探索をやめる。標準エラーへ、復旧の判断に使う 1 行（残った pid と作成時刻・子の記録の絶対パス・「止め終えたと確かめられないので記録を残す」）を書く。この後は、更新の間隔ごとに `process_group.still_alive(known)` で、前の返りの `known` の各プロセスが同じ pid と作成時刻で残っているかだけを見る。一覧全体も環境も読まない
+- 上限の後に `known` のプロセスがすべて終わったと分かったときだけ、`stop_marked` を 1 回呼んで最後の確かめをする。`done` なら下の手順で記録を消して終わる。`done` でなければ、返りの `known` で同じ見方に戻る。返りの `known` が空のまま `done` でない（一覧の取得が戻らないなど）ときは、探しも止める試みもせず、記録の更新だけを続ける。記録は残るので、次のやり直しは `active`・`lease` で止まり、利用者は標準エラーの 1 行と記録のパスから復旧を判断する
+- 止め終えたと確かめられたら、ロックの中で記録の `launch` が自分と同じときだけ記録を消し、`die_like` で終わる。親はこの時点で戻っていることがある（下の「ステップの起動と知らせ」）ので、記録を消すのは見張りの役目にする
+- 記録の `launch` が自分と違うと分かったら（外された・引き継がれた）、更新をやめ、止める試みだけを続ける。この試みにも同じ上限を当てる
+
+`still_alive(known: Collection[Ident]) -> tuple[Ident, ...]` は `process_group` に足す。`known` の各 `Ident` について、その pid のプロセスが今あり、作成時刻が同じものだけを返す。pid ごとに 1 つのプロセスを読むだけで、プロセスの一覧は取らない。作成時刻を比べるのは、`pick_targets` と同じく、使い回された pid を残りに数えないためである。
 
 時計と識別値を読めない OS（macOS など。`time.CLOCK_BOOTTIME` と `/proc` が無い）では、次のとおりにする。この扱いは設計書に無く、この詳細設計で決めた。
 
@@ -137,7 +142,7 @@ plugins/ndf/
 | `main` | 経過が「期限 − 更新の間隔」に達した | 保存先の障害・一時停止 | `patrol_decide` | 止める（`stop_marked` で SIGTERM・猶予・SIGKILL・探し直し）。止め終えたら `expired` を知らせる | 親が `interrupted`「ステップ <ステップ> は見張りが止めた（expired）」 | やり直しで流し直す |
 | `main` | `renew` が `taken`（引き継がれた・外された） | 別のやり直しが予約した | `renew` の返り | 同上で、理由は `taken` | 同上（taken） | 同上 |
 | `main` | SIGUSR1 か SIGTERM を受けた | 親のステップの上限（SIGUSR1）・利用者の停止（SIGTERM） | ハンドラーの印 | 決定 4 と同じ手順で止め、止め終えたら最初のきっかけを `by` に入れた `stopped` を知らせてから `die_like` で終わる | `by` が `parent` なら打ち切りの結果（`interrupted`「N 秒で打ち切った」）、`signal` なら `interrupted`「見張りが外から止められた」 | やり直しで流し直す |
-| `main` | `stop` の内に止め終えたと確かめられない | 止まらないプロセス | `stop_marked` の返り | `stop_unconfirmed` を知らせ、標準エラーへ 1 行。終わらずに、更新と止める試みを 30 秒ごとに続ける。止め終えたら自分の記録を消して終わる | 親が待ちの途中で `interrupted`（stop_unconfirmed）を返す | 記録は見張りが動く間残り、次のやり直しは `active`・`lease` で止まる |
+| `main` | `stop` の内に止め終えたと確かめられない | 止まらないプロセス | `stop_marked` の返り | `stop_unconfirmed` を知らせ、標準エラーへ 1 行。終わらずに、更新と止める試みを 30 秒ごとに続ける。全体を探す呼び直しは `retries`（10 回）までで、その後は確かめたプロセスの生存だけを見る。止め終えたら自分の記録を消して終わる | 親が待ちの途中で `interrupted`（stop_unconfirmed）を返す | 記録は見張りが動く間残り、次のやり直しは `active`・`lease` で止まる |
 | `notify` | `OSError`（`EPIPE`） | 親が先に落ちた | `os.write` | 無視して続ける | 無し | 無し |
 
 更新できなかったときに最後に更新できた時刻を変えないのは、主の見回り（`patrol_decide`）が経過だけで止めると決めるためである（決定 4）。
@@ -168,7 +173,7 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| 期限の値 | 設定値 | `plugins/ndf/contracts/limits/plan.child-lease.json`（親が読み、見張りへ引数で渡す） | `seconds` 120・`interval` 30・`stop` 10・`lock` 10 |
+| 期限の値 | 設定値 | `plugins/ndf/contracts/limits/plan.child-lease.json`（親が読み、見張りへ引数で渡す） | `seconds` 120・`interval` 30・`stop` 10・`lock` 10・`retries` 10 |
 | 見回りの間隔 | 定数 | `lease.py` の `PATROL_SECONDS` | 1 |
 | ロックのファイル | 定数 | `lease.py` の `LOCK_NAME` | `.lock`（`steps/` の下） |
 | 知らせの理由 | 定数 | `lease.py` の `LOST`・`EXPIRED`・`TAKEN`・`STOP_UNCONFIRMED`・`STOPPED` | `lost`・`expired`・`taken`・`stop_unconfirmed`・`stopped` |
@@ -213,7 +218,7 @@ plugins/ndf/
 | `die_like` | `os.kill`・`signal.signal`・`os._exit` を差し替え、`("signal", 15)` で扱いを既定に戻してから自分へ 15 を送る | `("signal", 9)` では `signal.signal` を呼ばずに自分へ 9 を送る（監視が猶予の後に SIGKILL で子を止めた場合） | `("signal", 9)` で `signal.signal` を呼ぶように壊すと落ちる |
 | `boottime`・`clock` | `CLOCK_BOOTTIME` があれば `boottime` はその値 | `time` から `CLOCK_BOOTTIME` を消すと `boottime` は None、`clock` は `time.monotonic` の値 | — |
 | `claim`・`renew`（時計と識別値の無い OS） | `boottime` と `machine_marks` を両方 None に差し替えても、受け取りと更新が通り、`seen_boot` が null で `seen` が書かれる | — | どちらかが None で例外が出るように壊すと落ちる |
-| `main`（止める手順） | SIGUSR1 か SIGTERM の印を立てると、`stop_marked` の差し替えが期限・自分の組の番号つきで呼ばれ、`done` なら `stopped` を知らせてから `die_like` へ進む | `stop_marked` が `done` でなければ `stop_unconfirmed` を知らせ、更新を続ける。次の呼び直しには前の返りの `known` が渡り、`done` になると記録を消して終わる | 記録の `launch` が違えば、止め終えても記録を消さない |
+| `main`（止める手順） | SIGUSR1 か SIGTERM の印を立てると、`stop_marked` の差し替えが期限・自分の組の番号つきで呼ばれ、`done` なら `stopped` を知らせてから `die_like` へ進む | `stop_marked` が `done` でなければ `stop_unconfirmed` を知らせ、更新を続ける。次の呼び直しには前の返りの `known` が渡り、`done` になると記録を消して終わる。`stop_marked` の差し替えが `retries` 回 `done` でないと、それ以降は呼ばれず `still_alive` の差し替えだけが呼ばれ、更新は続く。`still_alive` が空を返すと `stop_marked` が 1 回だけ呼ばれる | 記録の `launch` が違えば、止め終えても記録を消さない。上限の後も `stop_marked` を呼び続けるように壊すと落ちる |
 | `held` | 上限の内に取れれば真 | — | 取る関数を「取れない」に差し替えると、上限で偽を返し待ち続けない |
 
 ## やり直しの前の判定と予約（`core/plan/steps.py`）
@@ -568,7 +573,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| 期限の方針 | `plugins/ndf/contracts/limits/plan.child-lease.json` | 新設 | `{"summary", "seconds": 120, "interval": 30, "stop": 10, "lock": 10, "read_by": ["ndf.core.plan.steps"]}` | 期限・更新の間隔・止める上限・ロックの待ちを持つ |
+| 期限の方針 | `plugins/ndf/contracts/limits/plan.child-lease.json` | 新設 | `{"summary", "seconds": 120, "interval": 30, "stop": 10, "lock": 10, "retries": 10, "read_by": ["ndf.core.plan.steps"]}` | 期限・更新の間隔・止める上限・ロックの待ち・止め終えられないときに全体を探し直す回数の上限を持つ |
 
 ### 異常系の処理
 

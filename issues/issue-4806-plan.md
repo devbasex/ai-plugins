@@ -83,14 +83,14 @@
 ### Task 5: 子の記録の期限の方針を置く
 
 - **対象ファイル:** `plugins/ndf/contracts/limits/plan.child-lease.json`
-- **変更内容:** `seconds`（120）・`interval`（30）・`stop`・`lock`・`read_by` を持つ方針のファイルを新設する（設計書の決定 2）
+- **変更内容:** `seconds`（120）・`interval`（30）・`stop`・`lock`・`retries`（10。止め終えられないときに全体を探し直す回数の上限）・`read_by` を持つ方針のファイルを新設する（設計書の決定 2・4）
 - **満たす受け入れ条件:** 無し（Task 6・7 が読む値）
 - **進め方:** Task 6 のテストがこの値を読むので、Task 6 の最初の失敗するテストと一緒に置く
 
 ### Task 6: 見張りのプロセスと、記録のロック・識別値・時計を作る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/plan/lease.py`（新設）、`plugins/ndf/tests/core/plan/test_lease.py`（新設）
-- **変更内容:** 詳細設計の「見張り（`core/plan/lease.py`）」の関数を新設する。判断は純粋な関数（`beat_decide`・`patrol_decide`・`exit_plan`）に分ける。ファイルとロックを触る関数（`claim`・`renew`・`held`）と、エントリポイント（`main`）も分ける。子孫を止めるときは #5004 の `process_group.stop_marked` を関数の中で読み込む
+- **変更内容:** 詳細設計の「見張り（`core/plan/lease.py`）」の関数を新設する。判断は純粋な関数（`beat_decide`・`patrol_decide`・`exit_plan`）に分ける。ファイルとロックを触る関数（`claim`・`renew`・`held`）と、エントリポイント（`main`）も分ける。子孫を止めるときは #5004 の `process_group.stop_marked` を関数の中で読み込む。止め終えられないまま呼び直しが `retries` 回に達した後の生存の確かめに使う `process_group.still_alive` も、このタスクで足す
 - **満たす受け入れ条件:** 無し（Task 7・8 が使う部品。設計書の決定 1・4 の行をここで縛る）
 - **進め方:** 設計書の「テスト設計」の「決定 1」「決定 1（終わり方）」「決定 4」の行を失敗するテストとして先に書き、通す最小の実装を足す。時計・プロセスの一覧・ロックは差し替え、子のプロセスを起動しない
 
