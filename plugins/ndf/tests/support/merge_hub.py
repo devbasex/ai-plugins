@@ -145,9 +145,10 @@ class MergeHub:
     removals_of: dict[int, list[tuple[str, str]]] = field(default_factory=dict)
 
     def _commit_history(self, variables: dict[str, Any]) -> dict[str, Any]:
-        """`github_queue.HISTORY_QUERY` の応答: PR のコミット数と、`sha` から第 1 親をたどる履歴（`parents_of` に無いコミットで終わる）。"""
+        """`github_queue.HISTORY_QUERY` の応答: PR のコミット数・マージ先・マージの時刻と、`sha` から第 1 親をたどる履歴
+        （`parents_of` に無いコミットで終わる）。次のページの位置は、続きの最初のコミットの SHA。"""
         self.calls.append("commit_history")
-        sha = variables["sha"]
+        sha = variables.get("after") or variables["sha"]
         if sha not in self.parents_of:
             raise GitHubError(f"コミット {sha[:12]} を読めない（偽の失敗）")
         nodes: list[dict[str, Any]] = []
@@ -155,8 +156,13 @@ class MergeHub:
             parents = self.parents_of[sha]
             nodes.append({"oid": sha, "parents": {"parentCount": len(parents), "nodes": [{"oid": p} for p in parents[:2]]}})
             sha = parents[0] if parents else ""
-        history = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}
-        return {"pullRequest": {"commits": {"commitCount": self.commit_count}}, "object": {"history": history}}
+        more = sha in self.parents_of
+        history = {"pageInfo": {"hasNextPage": more, "endCursor": sha if more else None}, "nodes": nodes}
+        number = int(variables["number"])
+        held = self.pulls_of.get(number)
+        base = held.base_ref if held is not None else None
+        pulled = {"commits": {"commitCount": self.commit_count}, "baseRefName": base, "mergedAt": self.merged_at.get(number)}
+        return {"pullRequest": pulled, "object": {"history": history}}
 
     def compare_commits(self, base: str, head: str) -> list[dict]:
         self.calls.append("compare_commits")
