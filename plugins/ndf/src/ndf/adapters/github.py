@@ -914,7 +914,7 @@ class GitHub:
         pull = expect.pull if expect is not None else route.held if route.held is not None else self.pull(number)
         # 照らすだけで終わる経路では方式を読まない。承認に結び付いた送り方は承認と呼び手の HEAD の両方で照らす（方式は送る直前に確かめる）
         guarded = expect if route.no_queue else None
-        early = github_guarded_merge.preflight(pull, number, expect_head, route.base, guarded)
+        early = github_guarded_merge.first_stop(pull, number, expect_head, route.base, guarded)
         if early is not None:
             return early
         if guarded is not None:

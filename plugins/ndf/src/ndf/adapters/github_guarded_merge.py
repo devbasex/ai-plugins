@@ -45,10 +45,10 @@ def _stop(bound: _Bound, kind: str, reason: str) -> NotSent:
     return NotSent(MergeOutcome(False, kind, f"#{bound.pull.number} を送らない: {reason}", bound.head))
 
 
-def preflight(
+def first_stop(
     pull: Pull, number: int, expect_head: Optional[str], expect_base: Optional[str], expect: Optional[MergeExpect]
 ) -> Optional[MergeOutcome]:
-    """`GitHub._merge_with` の先の照合。`expect`（承認に結び付いた送り方）が無ければ `github_merge.preflight` のまま。
+    """`GitHub._merge_with` の先の確かめ。`expect`（承認に結び付いた送り方）が無ければ `github_merge.preflight` のまま。
 
     あれば送信の記録の前に、呼び手が HEAD `expect_head` を明示していれば承認した HEAD `expect.head` と同じかを先に確かめ、
     違えば送らずに断る（片方だけで照らすと、承認と PR が別の HEAD で一致したときにそのコミットが入る）。続けて、承認した
@@ -137,7 +137,7 @@ def _check_in_turn(bound: _Bound, reader: Any) -> None:
                 f"書き込みの送信のロックを取れない（同じマシンの先行の書き込みが終わっていない。{lock.reason}）", unreached=True
             )
             raise github_queue.GuardUnread(busy)
-        raise _stop(bound, "unknown", f"書き込みの送信のロックを取れない（{lock.reason}）。ロックのファイルの権限と置き場を確かめる")
+        raise _stop(bound, "unknown", f"書き込みの送信のロックを取れない（{lock.reason}）。ロックのファイルの権限と保存先を確かめる")
     try:
         _check(bound, reader)
     except GitHubError as exc:

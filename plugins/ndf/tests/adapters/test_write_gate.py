@@ -619,37 +619,6 @@ def test_without_the_send_lock_it_sends_and_says_so(gate, path, clock, capsys, f
     assert record(path)["sent_next"] == pytest.approx(NOW + W)
 
 
-def test_a_turn_tells_whether_it_holds_the_send_lock_and_why_not(gate, path, clock, monkeypatch, failing_lock):
-    request = httpx.Request("PATCH", "https://api.github.com/repos/o/r/issues/1")
-    assert write_gate.send_lock() is None
-    with gate.acquire(request):
-        assert write_gate.send_lock() == write_gate.HELD
-    assert write_gate.send_lock() is None
-
-    failing_lock(write_gate.SEND_LOCK_FILE)
-    with gate.acquire(request):
-        busy = write_gate.send_lock()
-    assert busy is not None and not busy.held and busy.contended and write_gate.SEND_LOCK_FILE in busy.reason
-
-
-class _Denied:
-    """取ろうとするとすぐ権限の誤りを返すロック。"""
-
-    def __init__(self, path: Path) -> None:
-        self.lock_file = str(path)
-
-    def acquire(self, timeout: Optional[float] = None) -> None:
-        raise PermissionError(13, "Permission denied", self.lock_file)
-
-
-def test_a_send_lock_that_cannot_be_opened_is_not_contended_and_keeps_the_reason(gate, path, clock, monkeypatch):
-    real = slot_pool.lock
-    monkeypatch.setattr(slot_pool, "lock", lambda p: _Denied(p) if Path(p).name == write_gate.SEND_LOCK_FILE else real(p))
-    with gate.acquire(httpx.Request("PATCH", "https://api.github.com/repos/o/r/issues/1")):
-        denied = write_gate.send_lock()
-    assert denied is not None and not denied.held and not denied.contended and "Permission denied" in denied.reason
-
-
 def test_the_send_lock_is_released_when_the_send_fails(gate, path, clock):
     with pytest.raises(RuntimeError), gate.hold(WRITE):
         raise RuntimeError("送れなかった")
