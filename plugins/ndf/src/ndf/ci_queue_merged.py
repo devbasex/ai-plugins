@@ -181,6 +181,18 @@ def _state_at(w: Any, comments: Sequence[Authored], held: bool) -> tuple[str, tu
     return (YES, (rejection.comment_id,)) if rejection is not None else (UNKNOWN, ())
 
 
+_BEFORE, _UNORDERED, _AFTER = "before", "unordered", "after"
+
+
+def _merge_order(created_at: Optional[str], merged: Optional[float]) -> str:
+    """記録の作成時刻 `created_at` を、マージの時刻（`epoch_of` 済みの `merged`）と比べた前後。マージより前なら `_BEFORE`、
+    後なら `_AFTER`、前後を決められない（マージと同じ秒・どちらかの時刻を読めない）なら `_UNORDERED`。"""
+    at = epoch_of(created_at)
+    if at is None or merged is None or at == merged:
+        return _UNORDERED
+    return _BEFORE if at < merged else _AFTER
+
+
 def _split_at_merge(found: Sequence[Authored], merged_at: Optional[str], floor: int) -> tuple[list[Authored], list[Authored]]:
     """コメントの一覧 `found` から、マージの時点にあったとみなすもの（ID が `floor` 以下か、作成がマージより前）と、それに時点を
     決められないもの（時刻がマージと同じ・読めない）を足した一覧。"""
@@ -188,11 +200,11 @@ def _split_at_merge(found: Sequence[Authored], merged_at: Optional[str], floor: 
     sure: list[Authored] = []
     possible: list[Authored] = []
     for c in found:
-        at = epoch_of(c.created_at)
-        if c.comment_id <= floor or (at is not None and merged is not None and at < merged):
+        order = _merge_order(c.created_at, merged)
+        if c.comment_id <= floor or order == _BEFORE:
             sure.append(c)
             possible.append(c)
-        elif at is None or merged is None or at == merged:
+        elif order == _UNORDERED:
             possible.append(c)
     return sure, possible
 
@@ -644,11 +656,7 @@ def send_unsettled(records: PlainRecords, merged_at: Optional[str]) -> bool:
     """編集の有無が分からない送信の記録のうち、経路の証拠になりうる（マージより後と確かめられない）ものがあるか。`pick_send` と同じく、
     マージと同じ秒・時刻を読めない記録も含める。マージより後の記録だけなら偽（送信の記録が無いときと同じに扱う）。"""
     merged = epoch_of(merged_at)
-    for u in records.unconfirmed_sends:
-        at = epoch_of(u.created_at)
-        if at is None or merged is None or at <= merged:
-            return True
-    return False
+    return any(_merge_order(u.created_at, merged) != _AFTER for u in records.unconfirmed_sends)
 
 
 def anchor_candidates(records: PlainRecords, merged_at: Optional[str], anchor: int) -> tuple[int, ...]:
@@ -658,12 +666,7 @@ def anchor_candidates(records: PlainRecords, merged_at: Optional[str], anchor: i
     merged = epoch_of(merged_at)
     if merged is None:
         return ()
-    out = []
-    for u in records.unconfirmed_sends:
-        at = epoch_of(u.created_at)
-        if at is not None and at < merged and u.comment_id > anchor:
-            out.append(u.comment_id)
-    return tuple(out)
+    return tuple(u.comment_id for u in records.unconfirmed_sends if _merge_order(u.created_at, merged) == _BEFORE and u.comment_id > anchor)
 
 
 def anchor_unsettled(
@@ -713,10 +716,10 @@ def pick_send(records: PlainRecords, b: PlainBinding, merged_at: Optional[str]) 
     before: list[PlainSend] = []
     unordered: list[PlainSend] = []
     for sent in same_sends(records, b):
-        at = epoch_of(sent.created_at)
-        if at is None or merged is None or at == merged:
+        order = _merge_order(sent.created_at, merged)
+        if order == _UNORDERED:
             unordered.append(sent)
-        elif at < merged:
+        elif order == _BEFORE:
             before.append(sent)
     chosen = max(before or unordered, key=lambda s: s.comment_id, default=None)
     return chosen, chosen.comment_id if chosen is not None and before else 0
