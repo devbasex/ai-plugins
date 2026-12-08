@@ -107,7 +107,7 @@
         },
         {
           "unit": "1 つのコミットの複数のファイルを 1 回の GraphQL の要求で読む",
-          "reason": "T4 の HeadReader が、テストのチェックを決めるときに GitHub.files_in で設定とワークフローを 1 回の要求で読む"
+          "reason": "Task 4 の HeadReader._tests_for は、同じ SHA で読み取り済みの設定の ci_jobs を参照し、ci_jobs が指すワークフローだけを GitHub.files_in でまとめて読む"
         }
       ]
     }
