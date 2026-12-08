@@ -63,17 +63,21 @@ def dir_name(numbers: Iterable[int]) -> str:
     return "-".join(str(n) for n in ordered)
 
 
-def doc_path(numbers: Iterable[int], kind: str) -> str:
-    """`issues/<dir_name>/<kind>`。`kind` が空か `/` を含めば ValueError（`issues/` の直下に名前の無い文書を書かない）。"""
+def _check_kind(kind: str) -> None:
+    """文書の名前が空か `/` を含めば ValueError（`issues/` の直下に名前の無い文書を書かない）。"""
     if not kind or "/" in kind:
         raise ValueError(f"文書の名前は `/` を含まない 1 つの名前にする: {kind!r}")
+
+
+def doc_path(numbers: Iterable[int], kind: str) -> str:
+    """`issues/<dir_name>/<kind>`。`kind` が空か `/` を含めば ValueError（`issues/` の直下に名前の無い文書を書かない）。"""
+    _check_kind(kind)
     return f"{folder()}/{dir_name(numbers)}/{kind}"
 
 
 def legacy_doc_path(numbers: Iterable[int], kind: str) -> str:
     """旧い形のパス `issues/issue-<番号の並び>-<kind>`。`migrated_path` の逆で、履歴の旧い形の候補を作るために使う。"""
-    if not kind or "/" in kind:
-        raise ValueError(f"文書の名前は `/` を含まない 1 つの名前にする: {kind!r}")
+    _check_kind(kind)
     return f"{folder()}/{PREFIX}{dir_name(numbers)}-{kind}"
 
 
