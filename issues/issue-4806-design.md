@@ -143,8 +143,8 @@ sequenceDiagram
 | プランの停止結果（`contracts/schemas/io/plan.result.schema.json`） | 停止理由 `refused` で前の子の記録に止まったときだけ、`metrics.child_record` を足す。中身は、プランが決めた値（ステップの名前 `step`・記録の絶対パス `path`）と、記録から読んだ値のうち整数か数と確かめられたもの（`pid`・`started`・`seen`）と、記録のバイト列の SHA-256（`fingerprint`。バイト列を読めたときだけ）と、止まった理由 `reason` である。記録から読んだ文字列（`host`・`launch` など）は、JSON として読める記録でも中身を検証できず、秘密が混ざりうるので載せない（C1。起動の手順の 2 のログと同じ扱い）。ホスト名が必要な利用者は、記録のファイルを開いて読む。`reason` は `lease`（期限の内）・`active`（記録を書いたプランの親が動いている）・`locked`（`steps/.lock` を上限の内に取れない）・`no_seen`（判定の欄が無いか数でない）・`corrupt`（バイト列は読めたが JSON として壊れている）・`inaccessible`（ファイルを読めない）・`remote_store`（状態の保存先がローカルのファイルシステムと確かめられない）のどれかで、`lease` のときだけ期限が切れる時刻 `expires` を持つ。任意の欄で、今の結果はそのまま検査を通る |
 | 工程の失敗のイベント | プランの停止結果が `metrics.child_record` を持てば、イベントの payload に `child_record` として残す。コピーするのは上の欄だけで、記録から読んだ文字列はイベントにも入らない |
 | 工程の失敗の結果（`ndf progress wait`・`next`） | `child_record` のある失敗では、説明に記録の絶対パスと、確かめた数の欄（`pid` など）を載せる。ホスト名は載せない。次の手は `reason` ごとに次の表のとおりにする。`finish`・`cancel` は今と同じ |
-| `ndf progress retry --release-child <パス> --stop <失敗の事象の番号> --confirm <fingerprint> --reason <利用者の回答>` | 新しい引数。`--stop` は、止まった工程の失敗のイベントの番号で、`ndf progress recover --stop` と同じ値である。条件と手順は下の「記録を外すやり直しの条件と手順」のとおり |
-| 外した記録の退避先 `<状態の保存先>/steps/released/` | 新しく足す。`--release-child` で外した記録を、`<ステップ>-<失敗の事象の番号>-<fingerprint>.pid.json` の名前で移す。同じ内容の記録で失敗が再発しても、前の解除の退避先と重ならない。ディレクトリは持ち主だけが読める権限（0700）、ファイルは 0600 にする。工程のイベント・`ndf progress show`・ログには中身をコピーしない。状態の保存先と一緒に消える |
+| `ndf progress retry --release-child <パス> --stop <失敗のイベントの番号> --confirm <fingerprint> --reason <利用者の回答>` | 新しい引数。`--stop` は、止まった工程の失敗のイベントの番号で、`ndf progress recover --stop` と同じ値である。条件と手順は下の「記録を外すやり直しの条件と手順」のとおり |
+| 外した記録の退避先 `<状態の保存先>/steps/released/` | 新しく足す。`--release-child` で外した記録を、`<ステップ>-<失敗のイベントの番号>-<fingerprint>.pid.json` の名前で移す。同じ内容の記録で失敗が再発しても、前の解除の退避先と重ならない。ディレクトリは持ち主だけが読める権限（0700）、ファイルは 0600 にする。工程のイベント・`ndf progress show`・ログには中身をコピーしない。状態の保存先と一緒に消える |
 
 工程の失敗の結果の次の手は、止まった理由ごとに次のとおりにする。
 
@@ -152,7 +152,7 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | `lease` | 期限が切れる時刻 | 今と同じ `retry`。そのまま打てる | 無し |
 | `active`・`locked` | 動いている親の pid（`active`）か、ロックを取れなかったこと（`locked`） | 今と同じ `retry`。流れている実行が終わった後か、少し後に打つ | 無し |
-| `no_seen`・`corrupt`・`remote_store` | 記録の `fingerprint` と、利用者に確かめてもらうこと（決定 3 の「利用者に確かめてもらうこと」の表のどれか） | `ndf progress retry <ID> <工程> --release-child <パス> --stop <失敗の事象の番号> --confirm <fingerprint> --reason <利用者の回答>`。`<利用者の回答>` は空けたままで、そのままでは打てない | 有り。conductor は利用者の確認を受け、その回答（例「旧いコンテナは再起動で消えた」）を `--reason` に入れてから打つ |
+| `no_seen`・`corrupt`・`remote_store` | 記録の `fingerprint` と、利用者に確かめてもらうこと（決定 3 の「利用者に確かめてもらうこと」の表のどれか） | `ndf progress retry <ID> <工程> --release-child <パス> --stop <失敗のイベントの番号> --confirm <fingerprint> --reason <利用者の回答>`。`<利用者の回答>` は空けたままで、そのままでは打てない | 有り。conductor は利用者の確認を受け、その回答（例「旧いコンテナは再起動で消えた」）を `--reason` に入れてから打つ |
 | `inaccessible` | 読めない理由（OS の誤り） | 今と同じ `retry`。記録を読めるようにした後に打つ | 有り。利用者に記録を読めるようにしてもらう |
 
 ### 記録を外すやり直しの条件と手順

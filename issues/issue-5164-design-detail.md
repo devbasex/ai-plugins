@@ -120,7 +120,7 @@ plugins/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `judge_children` | マーカーあり・`now - finished_at >= finish_limit`（記録の有無によらない） | `Vanish(kind="stuck", outcome=印の結果)` |
+| `judge_children` | マーカーあり・`now - finished_at >= finish_limit`（記録の有無によらない） | `Vanish(kind="stuck", outcome=マーカーの結果)` |
 | `judge_children` | マーカーあり・上限の前 | 判定なし。その子の続き具合を消す |
 | `judge_children` | マーカーなし・記録なし | 観測に現れない（流れが戻った） |
 | `judge_children` | マーカーなし・組が生きている | 判定なし。続き具合を消す |
@@ -128,7 +128,7 @@ plugins/ndf/
 | `judge_children` | マーカーなし・組が終わっている・`count + 1 >= 2` かつ `now - first >= grace` | `Vanish(kind="vanished", outcome=None)` |
 | `judge_children` | マーカーなし・組が終わっている・上の条件に足りない | 判定なし。`count` を 1 増やす |
 | `_watch` | 耐久ワークフローが実行中（PENDING）でない（終わった） | `("done", None)`（今と同じ。見回りより先に見る） |
-| `_watch` | 承認待ちのマーカーが新しく書かれた | `(GATE, 目印)`（今と同じ） |
+| `_watch` | 承認待ちのマーカーが新しく書かれた | `(GATE, マーカー)`（今と同じ） |
 
 - 繰り返しの終わる条件: `_watch` は耐久ワークフローの終わり・マーカー・判定のどれかで返る。子が動き続ける間は、ステップの上限で `steps.run` が打ち切るまで返らない（受け入れ条件 5）
 - 計算量の注意: 子の見回り（`_observe` と `judge_children`）は 1 秒ごとにし、耐久ワークフローの状態を見る 0.2 秒ごとの見回り（今の `durable.poll`）とは分ける。観測に現れなくなったステップの続き具合は、返す `memo` から外す

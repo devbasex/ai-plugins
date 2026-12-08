@@ -494,7 +494,7 @@ plugins/ndf/
 
 `Releasing` は `@dataclass(frozen=True)` で、`stop: int`・`path: str`・`fingerprint: str` を持つ。
 
-解除を確定する retry のイベントは、payload に `{"released": <解除の事象 child_released の番号>}` を持つ。`replayed_release` は、この番号で解除のイベントと retry のイベントを結び、確定済みかを決める。`--carry` の retry の payload（`carry`）と欄が重ならないので、同じイベントの種類のまま読み分けられる。`child_released` の行を `reason_required` に入れ、`--reason` の文をイベントの理由に残す。
+解除を確定する retry のイベントは、payload に `{"released": <解除のイベント child_released の番号>}` を持つ。`replayed_release` は、この番号で解除のイベントと retry のイベントを結び、確定済みかを決める。`--carry` の retry の payload（`carry`）と欄が重ならないので、同じイベントの種類のまま読み分けられる。`child_released` の行を `reason_required` に入れ、`--reason` の文をイベントの理由に残す。
 
 - `release`
   - 事前条件: `--reason` は空白だけでない（`_cmd_retry` が確かめた）
