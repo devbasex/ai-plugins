@@ -398,8 +398,8 @@ ndf/
 | `RedmineBodies.write` | `core/issue_body.py` | 新設 | `(self, number: int, body: str) -> Written` | 受け取った文を、直前の `read` の人が書いた部分と NDF のセクションに分け、NDF のセクションを包み直した本文を `TicketIO.update_body` で書く。返す `Written` は、読み直した本文を `read` と同じ形にした文（`body`）と、`WriteResult.overwritten` を持つ |
 | `BodyStore.write` | `core/issue_body.py` | 変更 | `(self, number: int, body: str) -> Optional[Written]` | Protocol の戻り値を変える。`GitHubBodies.write` は今のとおり `None` を返す |
 | `rewrite` | `core/issue_body.py` | 変更 | 変えない（戻り値の `Rewritten` に `overwritten: tuple[Overwrite, ...] = ()` を足す） | `store.write` が `Written` を返したら、その `body` を書いた後の本文として `verify` に当て、`store.read` で読み直さない（GET を増やさない）。`overwritten` を `Rewritten` に集めて返す。`None` なら今のとおり読み直す |
-| `split_body` | `core/issue_body.py` | 新設 | `(description: str) -> SplitBody` | 本文を、人が書いた部分と、末尾の NDF のまとまりの中身に分ける。目印のそろったまとまりが無ければ、中身は空 |
-| `join_body` | `core/issue_body.py` | 新設 | `(split: SplitBody) -> str` | 人が書いた部分の後ろに、区切りの行（`<!-- ndf-sections -->`）と NDF のセクションの中身を並べる |
+| `split_body` | `core/issue_body.py` | 新設 | `(description: str) -> SplitBody` | 本文を、まとまりの前の人の文（`before`）・NDF のまとまりの中身（`sections`）・まとまりの後ろの人の文（`after`）に分ける。まとまりは位置を問わず、同じ乱数の開始と終了の目印がそろうものを探す。2 つ以上あれば最後のものを使い、ほかは `before` に含める。無ければ `before` が本文の全体で、`sections` と `after` は空 |
+| `join_body` | `core/issue_body.py` | 新設 | `(split: SplitBody) -> str` | `before` と `after` をつないだ人の文の後ろに、区切りの行（`<!-- ndf-sections -->`）と NDF のセクションの中身を並べる（`read` が返す形） |
 | `encode_block`・`decode_block` | `core/issue_body.py` | 新設 | `(text: str, kind: str) -> str`・`(text: str) -> Optional[Block]` | 中身をエスケープし、種類と乱数の目印を付けて `<pre>` で囲む・取り出す |
 | `id_line` | `core/issue_body.py` | 新設 | `(ident: str) -> str` | 起票と注記の末尾に書く `ndf-id` の行を返す |
 | `with_id_line` | `core/issue_body.py` | 新設 | `(body: str, ident: str, keep_last: Optional[str] = None) -> str` | 本文の末尾に `ndf-id` の行を足す。`keep_last` の行（cross-review の指摘の目印）で本文が終わるときは、その行の前に入れる |
@@ -407,7 +407,7 @@ ndf/
 
 今の `core/` は `domains/` を import しない。そのため、`RedmineBodies` は `domains/tickets` を直接読まず、`core/issue_body.py` に置く Protocol `TicketIO` を受ける。`TicketIO` は `ticket(number) -> Ticket`（`read.ticket`）と `update_body(number, description, read) -> WriteResult`（`write.update_body`）の 2 つを持つ。実装は `domains/tickets/__init__.py` の `ticket_io(main)` である。呼び出し側は `body_store(main, tickets.ticket_io)` と呼ぶ。
 
-**`write` が受け取る文は、`join_body` の区切りの行で分ける。** 呼び出し側の `change` は、`read` が返した文の NDF のセクション（`## 進行` など）を差し替えるか、末尾に足す。区切りの行より前は人が書いた部分で、`read` のときと同じでなければならない。同じでなければ、`write` は書かずに `ValueError` を投げる（呼び出し側が人の部分を変えたことになるため。棚卸しの本文の訂正は、人の部分を変える専用の関数 `issues_redmine.edit_body` で行う）。区切りの行の後ろが NDF のセクションで、`encode_block` で包み直す。
+**`write` が受け取る文は、`join_body` の区切りの行で分ける。** 呼び出し側の `change` は、`read` が返した文の NDF のセクション（`## 進行` など）を差し替えるか、末尾に足す。区切りの行より前は人が書いた部分で、`read` のときと同じでなければならない。同じでなければ、`write` は書かずに `ValueError` を投げる（呼び出し側が人の部分を変えたことになるため。棚卸しの本文の訂正は、人の部分を変える専用の関数 `issues_redmine.edit_body` で行う）。区切りの行の後ろが NDF のセクションで、`encode_block` で包み直す。送る本文は、`read` のときの `before`・包み直したまとまり・`after` の順につなぐ。まとまりが無かった本文では `after` が空なので、末尾に足すことになる。
 
 **`BodyStore` に `read_many` を足し、複数のチケットを読む呼び出し元は `body_store` を通す。** 今の `progress/units_criteria.py`（2 か所）と `domains/loop/acceptance.py` は、`GitHubBodies(...).read_many` を直に呼ぶ。`redmine` でこのまま残すと、同じ番号の GitHub の Issue を読んでしまう。そこで `BodyStore` の Protocol に `read_many` を足し、3 か所を `body_store(main, tickets.ticket_io).read_many` に置き換える。
 
@@ -441,7 +441,8 @@ ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `encode_block`・`decode_block` | 書いて読むと元の種類と中身に戻る | 中身に `</pre>`・`&`・目印と同じ行。CRLF の本文 | 乱数か種類の違う開始と終了の目印で `None` |
-| `split_body`・`join_body` | 人が書いた部分と NDF のセクションに分け、つなぐと元に戻る | まとまりが無い本文。人が目印を書き写した本文 | — |
+| `split_body`・`join_body` | 人が書いた部分と NDF のセクションに分け、つなぐと元に戻る | まとまりが無い本文。人が目印を書き写した本文。まとまりの後ろに人が追記した本文（`after` に入る） | — |
+| `RedmineBodies.write`（後ろへの追記） | まとまりの後ろに人の追記がある本文で `## 進行` を差し替えると、追記がまとまりの後ろにそのまま残り、まとまりは 1 つのまま | 目印のそろったまとまりが 2 つある本文は、最後のものだけを差し替え、前のものは人の文として残す | 追記を落とすか、末尾に 2 つ目のまとまりを足すと落ちる |
 | `rewrite`（`redmine`） | `## 進行` を差し替えた本文を送り、人が書いた部分は変わらない。書いた後の GET が `update_body` の読み直しの 1 回だけ | 2 つの工程が続けて `rewrite` しても、後の方が前の方の進捗を土台にする。`Rewritten.overwritten` に上書きが入る | 人の部分を変えた `change` は `ValueError` |
 | `rewrite`（`github`） | 今のとおり書いた後に読み直す | `Rewritten.overwritten` は空 | — |
 | `RedmineBodies.read_many` | 番号の順に文を返す | 404 のチケットは `None` | キーが無くコピーも無いと `CopyUnavailable` |
