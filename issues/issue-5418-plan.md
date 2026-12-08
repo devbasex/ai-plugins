@@ -167,9 +167,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/domains/release/record_read.py`
   - `plugins/ndf/src/ndf/domains/materials/cli.py`
   - `plugins/ndf/tests/domains/records/test_close_release.py`
-- **変更内容:** 詳細設計書の「受け入れ条件・完了・クローズ」の節のとおり。判定の規則は変えず、読み取りと書き込みだけを替える。`acceptance.py` の `GitHubBodies(...).read_many` は `body_store(...).read_many` にする。`redmine` では、振り返りの判定（`close_release._retro_after`）がチケットの種類 `retro` の注記の `created_on` を最後のリリースの記録と比べる。クローズは理由の注記を持つ `write.set_status` にし、まとめ用のチケットを閉じた後にだけ元を閉じる。`cleanup_tickets` はコピーと反映済みの下書きを消し、送れていない下書きは残す。確認の表とクリーンアップの記録の `rewrite` の `overwritten` を結果に足す。テストのファイルは転記元の表に無いが、クローズの順序を今のテストの隣で縛るために足す
+- **変更内容:** 詳細設計書の「受け入れ条件・完了・クローズ」の節のとおり。判定の規則は変えず、読み取りと書き込みだけを替える。`acceptance.py` の `GitHubBodies(...).read_many` は `body_store(...).read_many` にする。`redmine` では、振り返りの判定（`close_release._retro_after`）がチケットの種類 `retro` の注記の `created_on` を最後のリリースの記録と比べる。クローズは理由の注記を持つ `write.set_status` にし、まとめ用のチケットを閉じた後にだけ元を閉じる。`cleanup_stage.closing_issues` は、`redmine` では PR の本文の `Refs redmine#<番号>` からクリーンアップの記録の対象を集め、`cleanup-stage` は記録を書けたチケットについてだけ `cleanup_tickets` を呼ぶ。`cleanup_tickets` はコピーと反映済みの下書きを消し、送れていない下書きは残す。確認の表とクリーンアップの記録の `rewrite` の `overwritten` を結果に足す。テストのファイルは転記元の表に無いが、クローズの順序を今のテストの隣で縛るために足す
 - **満たす受け入れ条件:** 5418:5・5418:6・5418:9
-- **進め方:** 失敗するテスト（閉じてよい判定で完了の状態になり、閉じない判定では送らない・リリースの後の振り返りの注記で最終工程が `振り返り` のチケットが閉じる・まとめ用の 1 行目に元の一覧・後片付けの後も送れていない下書きが残る）→ 実装 → 整理
+- **進め方:** 失敗するテスト（閉じてよい判定で完了の状態になり、閉じない判定では送らない・リリースの後の振り返りの注記で最終工程が `振り返り` のチケットが閉じる・まとめ用の 1 行目に元の一覧・後片付けの後も送れていない下書きが残る・`redmine` で PR の本文の `Refs redmine#<番号>` のチケットにクリーンアップの記録が書かれる）→ 実装 → 整理
 
 ### Task 10: cross-review と範囲外の起票を Redmine にする
 

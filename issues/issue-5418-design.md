@@ -325,12 +325,12 @@ URL は、スキーム・ホスト・ポート・ベースパス（接続先の�
 | --- | --- |
 | PR の題 | AI がチケットの題を書き直した題（工程の引数 `--pr-title`）。チケットの題をそのまま使わない |
 | PR の本文 | `Refs redmine#123` の行と、要求仕様書を持つモードでは要求仕様書へのリンク。チケットの本文を入れない。要求仕様書へのリンクで本文を作る場合（`requirements_refs`）は、設定に `url` を置いたリポジトリでチケットの URL も足す |
-| PR の本文の参照の行を読む所 | `pr.json` の既存の PR の確かめ・`acceptance_record.referenced_issues`・Skill `merged` は `Refs redmine#123` を読む |
+| PR の本文の参照の行を読む所 | `pr.json` の既存の PR の確かめ・`acceptance_record.referenced_issues`・クリーンアップの記録の対象を集める `cleanup_stage.closing_issues`・Skill `merged` は `Refs redmine#123` を読む |
 | コミットの件名と本文 | `件名 （redmine#123）` |
 | 要求仕様書の「元の Issue」の行 | `元の Issue: redmine#123`。設定に `url` を置いたリポジトリでは `<url>/issues/123` も足す |
 | 作業の全体のブランチ | `<branch_prefix>123-<要約>`（設定の例では `feature/123-<要約>`。要約は英小文字・数字・ハイフン） |
 
-**この設計では、`Refs` の行を、書く所と読む所の両方で同じ形に切り替える。** 片方だけを切り替えると、書いた参照を読む所が見つけられない。書く所は、通常の PR 作成のテンプレート `contracts/templates/pr.json` と、要求仕様書へのリンクで本文を作る `progress/issue_values.requirements_refs` である。読む所は、`pr.json` の既存の PR の確かめ（`probe`）、対応の記録の `domains/release/acceptance_record.referenced_issues`、Skill `merged` である。管理先は次のとおり渡す。
+**この設計では、`Refs` の行を、書く所と読む所の両方で同じ形に切り替える。** 片方だけを切り替えると、書いた参照を読む所が見つけられない。書く所は、通常の PR 作成のテンプレート `contracts/templates/pr.json` と、要求仕様書へのリンクで本文を作る `progress/issue_values.requirements_refs` である。読む所は、`pr.json` の既存の PR の確かめ（`probe`）、対応の記録の `domains/release/acceptance_record.referenced_issues`、クリーンアップの記録の対象を集める `domains/records/cleanup_stage.closing_issues`、Skill `merged` である。管理先は次のとおり渡す。
 
 | 場所 | 管理先の渡し方 |
 | --- | --- |

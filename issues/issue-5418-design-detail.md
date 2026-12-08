@@ -538,12 +538,13 @@ ndf/
 
 満たす決定: 決定 9・13、受け入れ条件 5・6・9
 
-分け方の理由: 決定 13 のとおり判定の規則は変えず、状態の ID を設定から使う。クローズは `write.set_status` で直接送り、読み直す。後片付けの時点のコピーと下書きの削除は、今の後片付けのステージ（`cleanup_stage.py`）に 1 つの関数を足して行う。
+分け方の理由: 決定 13 のとおり判定の規則は変えず、状態の ID を設定から使う。クローズは `write.set_status` で直接送り、読み直す。後片付けの時点のコピーと下書きの削除は、今の後片付けのステージ（`cleanup_stage.py`）に 1 つの関数を足して行う。`ndf records cleanup-stage` は、`redmine` では `closing_issues` が集めたチケットごとにクリーンアップの記録を本文の NDF のセクションへ書き、書けたチケットについてだけ、その後に `cleanup_tickets` を呼ぶ（記録を書けなかったチケットのコピーと下書きは、打ち直しのために残す）。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
+| `closing_issues` | `domains/records/cleanup_stage.py` | 変更 | `(hub: GitHub, prs: Iterable[int], prefix: str = "") -> dict[int, list[int]]` | `prefix` が空なら今のとおり PR の `closingIssuesReferences` から集める。`redmine` では PR が closing keywords を持たず結果が常に 0 件になるので、`prefix` が `redmine` のときは同じ 1 回の照会で PR の `body` を読み、`acceptance_record.referenced_issues(body, prefix)` で `Refs redmine#<番号>` の番号を集める。呼ぶ `ndf records cleanup-stage <PR番号>` は、`kind_of` が `redmine` のとき `redmine` を渡す |
 | `cleanup_tickets` | `domains/records/cleanup_stage.py` | 新設 | `(main: Path, numbers: Collection[int]) -> None` | そのチケットのコピーと反映済みの下書きを消す（`read.prune_copies`）。送れていない下書きと、書き込みの記録の行は残す。下書きが反映済みかは、書き込みの記録の同じ識別子の最後の行で決める |
 
 ほかのファイルは、読み取りを `body_store`・`read.ticket` に、クローズを `write.set_status` に、コメントを `write.note` に置き換えるだけで、シグネチャと判定を変えない。`acceptance.py` の `GitHubBodies(...).read_many` は `body_store(...).read_many` にする。受け入れ条件の確認の表とクリーンアップの記録は、GitHub と同じく本文の NDF のセクションに書く（`rewrite` を通す）。クローズとその理由のコメントは、理由の注記を持つ 1 回の状態の変更（`set_status(..., notes=...)`）にする。対象は次のとおりである。
@@ -577,6 +578,7 @@ ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
+| `closing_issues`（`redmine`） | PR の本文の `Refs redmine#7` と `Refs redmine#9` から `[7, 9]` を返し、`cleanup-stage` がその 2 件にクリーンアップの記録を書いて `cleanup_tickets` を呼ぶ | `prefix` が空なら今のとおり `closingIssuesReferences` から集める。GitHub の照会は今と同じ 1 回 | `redmine` で `closingIssuesReferences` だけを読むと 0 件になって落ちる。`Refs #7` の行は拾わない |
 | `cleanup_tickets` | コピーと反映済みの下書きが消え、書き込みの記録の行は残る | 送れていない（反映済みでない）下書きは残る | 消せないファイルで止まらない |
 | `_retro_after`（`redmine`） | 最後のリリースの記録より後に書いた種類 `retro` の注記があれば真で、最終工程が `振り返り` のチケットが閉じる | リリースの記録より前の注記だけなら偽。種類 `retro` でない注記・人が目印を書き写しただけの注記は数えない。GitHub の `hub.comment` の呼び出しが 0 件 | 注記を読まずに本文の `RETRO_LINE` だけを見ると、`NO_RETRO` で閉じずに落ちる |
 | クローズ（`close_release.py`） | 閉じてよい判定で `done` になる | 閉じない判定で状態を送らない。人が先に閉じたチケットに送らない | まとめ用が反映済みにならなければ元を閉じない |
