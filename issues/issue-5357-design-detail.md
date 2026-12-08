@@ -71,7 +71,7 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 変更 | 時点ごとに `drive_design_return` を呼ぶ | `drive_design_return` | `drive` | `_start`（受け取りと停止の確かめを `_ingest_pending`・`_resend` の前へ）・`_drive_rounds`・`_round`・`_judged`・`_summary`・`_run_pool`（呼び出しを足す）・`Outcome`（欄） |
 | `plugins/ndf/src/ndf/domains/crossreview/finish_decide.py` | 変更 | 終わり方 `design_return` を足し、公開を絞る指摘の本文を欠けの欄に入れない | `mvv_decide` | `finish_decide` | `FINALS`・`_finish`・`Finding`（欄）・`_gap_text` |
 | `plugins/ndf/src/ndf/domains/crossreview/settings.py` | 変更 | 停止の例外が待ち秒を運ぶ | — | `DriveStopped` | `__init__`（`retry_after` を足す） |
-| `plugins/ndf/src/ndf/domains/crossreview/store.py` | 変更 | 巻き直し（PR を作り直して新しい番号で続けること）の番号の対応を、既定の配置と台帳にも書き、中断した巻き直しの続きを既定の配置の対応から書き、台帳のロックを台帳の元の番号で取り、掃除が台帳の今の番号で閉じたかを見る | — | `store` | `record_current`・`resolve`・`_sweep_pr_dir`（変更）、`ledger_lock`（新設） |
+| `plugins/ndf/src/ndf/domains/crossreview/store.py` | 変更 | 巻き直し（PR を作り直して新しい番号で続けること）の番号の対応を、既定の配置と台帳にも書き、中断した巻き直しの続きを既定の配置の対応から書き、台帳のロックを台帳の元の番号で取り、掃除が台帳の今の番号で閉じたかを見る | — | `store` | `record_current`・`resolve`・`_sweep_pr_dir`（変更）、`ledger_lock`・`recover_withheld`（新設） |
 | `plugins/ndf/src/ndf/domains/crossreview/cli_args.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py` | 変更 | 引数と結果の欄を足し、停止の待ち秒を結果へ載せる | `design_return_accept`・`drive_design_return` | `cli_args`・`cli` | `_run_parser`・`_hold_parser`・`_run_config`・`_emit_verdict`・`cmd_hold`・`cmd_state`・`_drive_or_stop` |
 | `plugins/ndf/src/ndf/adapters/git.py` | 変更 | 改名と複製の元と先の両方のパスを返す | — | `Git` | `touched_paths`（新設） |
 | `plugins/ndf/contracts/causes/design_return.json`、`plugins/ndf/contracts/limits/cross-review.design-return-rounds.json`、`plugins/ndf/contracts/limits/cross-review.design-return-renewals.json`、`plugins/ndf/contracts/limits/cross-review.boundary-rename-limit.json` | 新設 | 停止理由、続いたラウンドの上限 2、受け取り後にラウンドのクォータを新しくする回数の上限 2、改名と複製を照合する候補の上限 5000 | — | 表 | — |
@@ -79,7 +79,7 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/adapters/github_queue.py` | 変更 | PR 本体と、マージ済みの PR の変えたファイルを読む | `github` | `github_queue` | `pull_body`・`merged_files`（新設） |
 | `plugins/ndf/src/ndf/adapters/github_pulls.py` | 変更 | 番号の Issue のラベルと本文を読む | `github` | `github_pulls` | `issue_marks`（新設） |
 | `plugins/ndf/src/ndf/progress/gate/answering.py` | 変更 | PR と head への承認が含む保留を返す | — | `answering` | `answered_holds_on`（新設） |
-| `plugins/ndf/src/ndf/domains/crossreview/journal.py` | 変更 | `hold` が停止の指摘も受ける。`Finding` へ公開を絞る判定の欄を写す | `mvv_decide` | `FindingJournal` | `hold`・`findings`（変更） |
+| `plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/prior_decide.py` | 変更 | `hold` が停止の指摘も受ける。`Finding` へ公開を絞る判定の欄を写す。本文を伏せた指摘を、固定の文を本文にせずに引き継ぐ | `mvv_decide`・`store` | `FindingJournal`・`prior_decide` | `hold`・`findings`・`carry`（変更）、`Carried`（`withheld`・`withheld_ref` の欄） |
 | `plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/threads.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py` | 変更 | 公開を絞る行の本文を外へ出さない | — | 各モジュール | `public_row`（新設）・`_finding_rows`・`_open_item`・`opening`・`replying`・`closing`・`candidates` |
 | `plugins/ndf/src/ndf/domains/records/mvv_decide.py`、`plugins/ndf/src/ndf/domains/records/mvv_gate.py`、`plugins/ndf/src/ndf/progress/gate/checks.py`、`plugins/ndf/contracts/schemas/internal/mvv-validation.schema.json` | 変更 | 出所の集合で保留を選び、公開を絞る行の条件を持つ | `mvv_decide` | 各モジュール | `GAP_ORIGINS`・`restricted`（新設）・`release_gap_holds`・`design_gate_holds`・`check_design_gap_holds`・`_judge_pull` |
 | `plugins/ndf/src/ndf/progress/units_design_return.py` | 新設 | ユニットの経路の値を作る | `design_return_accept` | `units_design_return` | `unit_env`・`stop_ref`・`accept_values`・`accept_args`（新設） |
@@ -715,7 +715,7 @@ Value 2 の「費用が増える仕組みを足すときは、その理由と代
 
 満たす決定: 決定 8、受け入れ条件 12・13
 
-分け方の理由: 公開を絞るかは、状態の行の `withheld`、`defer` が `design_gap`、出所が `GAP_ORIGINS`、受け渡しの行（`by` が `BY_HANDED`）、の 4 つのどれかで決める。受け渡しの行を含めるのは、`--findings` で受け渡す指摘に、設計承認ゲートで利用者が出した変更要求（`plan_runs.write_findings` が id `change-request` で書く）が含まれ、本文を公開してよいかを機械で判定できないためである。読み手役の AI の指摘も同じ経路で受け渡されるので、区別せずに伏せる。`withheld` を書く場所は `withhold` だけにする。公開用の値を作る処理は `report_decide.public_row` の 1 つにし、記録のコメントの表・スレッド・末尾の埋め込み一覧の 3 つの書き先がどれもこれを通す。保留の出所の集合は `mvv_decide.GAP_ORIGINS` の 1 か所に置く。
+分け方の理由: 公開を絞るかは、状態の行の `withheld`、`defer` が `design_gap`、出所が `GAP_ORIGINS`、受け渡しの行（`by` が `BY_HANDED`）、保護の種類か実在する C・P の番号を持つ行（`withhold` が `withheld` を書く条件と同じ）、の 5 つのどれかで決める。5 つ目を公開の直前にも判定するのは、`withheld` が書かれる前の版で記録した行が状態ファイルに残るためである。`cross-review report` はラウンドを回さずに状態ファイルを読んで公開するので、`withheld` だけで判定すると、旧版の行を `report` で公開し直したときに本文が出る。受け渡しの行を含めるのは、`--findings` で受け渡す指摘に、設計承認ゲートで利用者が出した変更要求（`plan_runs.write_findings` が id `change-request` で書く）が含まれ、本文を公開してよいかを機械で判定できないためである。読み手役の AI の指摘も同じ経路で受け渡されるので、区別せずに伏せる。`withheld` を書く場所は `withhold` だけにする。公開用の値を作る処理は `report_decide.public_row` の 1 つにし、記録のコメントの表・スレッド・末尾の埋め込み一覧の 3 つの書き先がどれもこれを通す。保留の出所の集合は `mvv_decide.GAP_ORIGINS` の 1 か所に置く。
 
 これまで、記録のコメント（`report_decide.comment`）は、表のほかに、末尾の HTML コメント（`open_block`）へ未解決の指摘の一覧を埋めていた。一覧の項目（`_open_item`）は指摘の `text` をそのまま写す。HTML コメントは画面に出ないが、PR のコメントを API で取得できる読者には本文が見える。表とスレッドだけを絞ると、この経路から本文が出る。#5304 の詳細設計もこの経路を変えていない。
 
@@ -724,14 +724,18 @@ Value 2 の「費用が増える仕組みを足すときは、その理由と代
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `hold` | `domains/crossreview/journal.py` | 変更 | `FindingJournal.hold(fid, reason, by, returned: AbstractSet[str] = frozenset())` | `design_gap` でなくても `returned`（停止の指摘の id）なら保留へ移し、出所を `design_return` にする。`cmd_hold` は `--stop <key> --finding <id>` を受け、台帳のその停止の指摘で `returned` を作る（結果 JSON の `outputs.design_return` からは作らない）。保留は台帳の `holds` へ先に書いて確定し、その後に今の保存先のジャーナルへ写す。写すのは、停止の `state_path` が今の状態ファイルのパスと同じときだけである。違う（別の `--state-dir` で止まった）ときは、同じ id の行が今の保存先にあってもジャーナルを変えず、台帳の停止の指摘から保留の行と `holds` を書く。id は保存先ごとの連番なので、同じ id でも別の指摘のことがあるためである |
-| `public_row` | `domains/crossreview/report_decide.py` | 新設 | `public_row(f: Mapping[str, Any]) -> Mapping[str, Any]` | `mvv_decide.restricted` が真の行（`withheld` の行、`defer` が `design_gap` の行、出所が `GAP_ORIGINS` の行、`by` が `BY_HANDED` の行）なら、#5304 が非公開とする項目（`text`・`design_missing`・修正担当の `reason`・`hold` の理由）を外し、#5304 の公開用の内容（固定の文と `public_decision` の値、PR と指摘の id の参照）に置き換えた行を返す。ほかの行はそのまま返す。#5304 の `_finding_rows`・`threads` が持つ条件と置き換えはこの関数へ移し、両方がこれを呼ぶ |
+| `public_row` | `domains/crossreview/report_decide.py` | 新設 | `public_row(f: Mapping[str, Any]) -> Mapping[str, Any]` | `mvv_decide.restricted` が真の行（`withheld` の行、`defer` が `design_gap` の行、出所が `GAP_ORIGINS` の行、`by` が `BY_HANDED` の行、保護の種類か実在する C・P の番号を持つ行）なら、公開してよい項目の許可リスト（`PUBLIC_KEYS`）にある項目だけを残し、#5304 の公開用の内容（固定の文と `public_decision` の値、PR と指摘の id の参照）を足した行を返す。許可リストは `id`・`by`・`severity`・`round`・`outcome`・`thread`・`withheld_ref`・`MARKS`・許可した値の保護の種類・対象のリポジトリの Issue の URL で、`text`・`design_missing`・修正担当の `reason`・`hold` の理由と、相手役が書いた `section`・`path`・`line` は入れない。表の「場所」は固定の文（「非公開」）にする。スレッドを差分の行に結び付ける場所は、スレッドの計画（`threads` の `plan`）が PR の差分にあるパスだけで使い、本文には書かない。ほかの行はそのまま返す。許可リストにするのは、相手役が自由に書ける欄が後から増えても、公開の側へ漏れないようにするためである。#5304 の `_finding_rows`・`threads` が持つ条件と置き換えはこの関数へ移し、両方がこれを呼ぶ |
 | `_finding_rows` | 同上 | 変更 | シグネチャは #5304 のまま | 行を `public_row` に通してから表にする |
-| `_open_item` | 同上 | 変更 | シグネチャは同じ | 行を `public_row` に通してから項目にする。同じ保存先の次の実行は状態ファイルの行を使う（`prior_decide` が状態ファイルにある id を一覧から戻さない）。別の保存先の実行が一覧から引き継ぐ指摘は、本文の代わりに固定の文と指摘の id を受け取る |
+| `_open_item` | 同上 | 変更 | シグネチャは同じ | 行を `public_row` に通してから項目にする。公開を絞った行の項目には、本文を伏せた印（`withheld: true`）と、伏せた本文を手元で探すための参照（`withheld_ref`）を載せる。同じ保存先の次の実行は状態ファイルの行を使う（`prior_decide` が状態ファイルにある id を一覧から戻さない） |
+| `carry` | `domains/crossreview/journal.py` | 変更 | `FindingJournal.carry(carried, items=(), mvv=None, recover: Callable[[str], Optional[Mapping[str, Any]]] = ...)` | 一覧かスレッドから引き継ぐ指摘のうち、本文を伏せた印のあるものは、固定の文を本文として登録しない。`recover` で `withheld_ref` の行を探し、見つかれば本文・場所・自由記述を戻して `withheld` を真にした行として入れる。見つからなければ、本文の無い行（`text_withheld` が真）として入れる |
+| `recover_withheld` | `domains/crossreview/store.py` | 新設 | `recover_withheld(layout: Layout, pr: int, ref: str) -> Optional[Mapping[str, Any]]` | 既定の配置と台帳に記録された同じ PR の状態ファイルから、`withheld_ref` が一致する行を探す。読めない・無いときは `None` |
+| `withhold` | `domains/crossreview/drive_design_return.py` | 変更 | シグネチャは同じ | `withheld` を書くときに、推測できない参照（`withheld_ref`。無作為の 12 桁の値）を一度だけ発行して行に書く。本文や `finding_key`（本文の先頭から作る）から作らないのは、公開の一覧に載る値から本文を推測させないためである |
 | `opening`・`replying`・`closing` | `domains/crossreview/threads.py` | 変更 | シグネチャは同じ | 行を `public_row` に通してから本文にする |
 | `candidates` | `domains/crossreview/leftover.py` | 変更 | シグネチャは同じ | `withheld` の行を自動の起票の候補にしない |
 | `release_gap_holds`・`design_gate_holds`・`_judge_pull` | `domains/records/mvv_gate.py` | 変更 | シグネチャは #5304 のまま | 出所を `GAP_ORIGINS` で選び、公開の値と閲覧を限る理由を分ける |
 | `check_design_gap_holds` | `progress/gate/checks.py` | 変更 | 同上 | 同上 |
 
+- 本文を伏せた指摘を別の保存先で再開したとき: これまで、`prior_decide` と `FindingJournal.carry` は、スレッドや一覧から読んだ文を指摘の本文としてジャーナルに入れていた。伏せた指摘では固定の文が本文になり、修正担当に固定の文だけが渡る。この設計では、`carry` が本文を回復できない行（`text_withheld` が真）を修正担当へ渡さない。次のラウンドの相手役の指示に「本文を伏せた未解決の指摘 <id> を見直し、まだ当たるなら出し直す」を足す。相手役が同じ指摘を出し直せば、新しい行の本文で直す。出し直さなければ解消したとして閉じる。それまで、その行を `fixed`・`skipped` にしない。止まった所から続けられるようにするためである（Value 3）
 - `leftover.candidates` を足すのは、自動の起票が指摘の本文（`text`）を Issue に写すためである。設計書の表「信頼の境界」は、公開されうる場所へ本文を流す経路を作らないとする。固定の文の Issue は読む人が中身を知れないので作らず、起票しなかった指摘の id を `cross-review` の結果の `warnings` に出す。
 - MVV の記録のスキーマの `origin` に `design_return` を足す。
 
@@ -747,7 +751,8 @@ Value 2 の「費用が増える仕組みを足すときは、その理由と代
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `hold` | 保護の指摘を移し出所が `design_return` で、台帳の `holds` に `hold_uid` が入る | `design_gap` の行は今の出所のまま。止めたときと別の `--state-dir` の `hold` でも、台帳の停止の指摘を受ける。別の保存先に同じ id の別の指摘があっても、その行は変わらない。台帳の保留を `pending` で書いた後に中断しても、次の `hold` か `run` が保留の行と理由のファイルを書き、`recorded` にする。`--stop --finding` で指摘を指定した保留でも、版上げの PR の承認の取り消しが済むまで `pending` のままで、取り消しの前に中断すると、次の `hold` か `run` が版上げの PR の確かめからやり直す。`recorded` にした後の台帳に理由が残らず、#5304 の `hold-close --restate` で理由のファイルを書き直しても、台帳に古い理由が無い | `returned` に無い id。受け取り済みの停止の指摘 |
-| `public_row`・`_finding_rows`・`_open_item`・`opening`・`replying`・`closing` | `withheld` の行の本文と理由が、`report_decide.comment` が返す公開コメントの全文（末尾の埋め込み一覧を含む）とスレッドの本文のどこにも含まれない | 最初のラウンドの公開。未解決のまま一覧に載る行。`origin` も `withheld` も無い `defer=design_gap` の行で、本文と `design_missing` が公開コメントの全文とスレッドに出ない | 4 つの条件のどれにも当たらない行は今のまま。`by` が `BY_HANDED` の行（保護の種類の無い id `change-request` の変更要求）を修正担当が見送ったときも、本文と修正担当の理由が公開コメント・スレッド・結果 JSON の `decisions` に出ない |
+| `public_row`・`_finding_rows`・`_open_item`・`opening`・`replying`・`closing` | `withheld` の行の本文と理由が、`report_decide.comment` が返す公開コメントの全文（末尾の埋め込み一覧を含む）とスレッドの本文のどこにも含まれない。公開を絞った行の `section` と `path` に入れた文字列も、公開コメントの全文とスレッドの本文に含まれない。`withheld` が無く保護の種類だけを持つ旧版の行を、ラウンドを回さずに `cross-review report` だけで公開し直しても、本文が出ない | 最初のラウンドの公開。未解決のまま一覧に載る行。`origin` も `withheld` も無い `defer=design_gap` の行で、本文と `design_missing` が公開コメントの全文とスレッドに出ない | 4 つの条件のどれにも当たらない行は今のまま。`by` が `BY_HANDED` の行（保護の種類の無い id `change-request` の変更要求）を修正担当が見送ったときも、本文と修正担当の理由が公開コメント・スレッド・結果 JSON の `decisions` に出ない |
+| `carry`・`recover_withheld` | 別の保存先で再開したとき、埋め込み一覧の `withheld_ref` で元の状態ファイルの行を見つけ、本文を戻す | 元の状態ファイルが無いと `text_withheld` の行になり、修正担当へ渡らず、相手役が出し直すか解消と判定するまで `fixed`・`skipped` にならない | 一致しない参照では何も戻さない |
 | `candidates` | `withheld` の行を除く | 手の公開（`manual`）でも除く | — |
 | `release_gap_holds`・`design_gate_holds`・`check_design_gap_holds` | 出所 `design_return` を選ぶ | マーカーから漏れた保留をリリースで拾う | 出所の無い行は選ばない |
 

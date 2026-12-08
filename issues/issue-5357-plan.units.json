@@ -202,7 +202,9 @@
         "plugins/ndf/contracts/schemas/io/cross-review.result.schema.json",
         "plugins/ndf/docs/contracts/commands.md",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_design_return.py",
-        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py"
+        "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/prior_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/store.py"
       ],
       "lines": 280,
       "criteria": [
