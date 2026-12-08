@@ -158,6 +158,19 @@ def test_4990_classic_contexts_only_on_the_get_take_the_app_of_the_query() -> No
     assert [_verdict(c, commit) for c in req.checks] == [None]
 
 
+@pytest.mark.parametrize("app_id", [-1, None])
+def test_4990_classic_any_sender_on_the_get_and_an_app_in_the_query_keep_both(app_id: Optional[int]) -> None:
+    """GET が `checks` で送り手を問わないと明示し、照会が App を指定 → 両方の条件を残し、食い違いとして止める。
+    別の App の同名の失敗を見落とさない。"""
+    repo = _repo(_bpr(requiresStatusChecks=True, requiredStatusChecks=[{"context": "ci", "app": {"databaseId": ACTIONS}}]))
+    branch = _branch(True, True, required_status_checks={"contexts": ["ci"], "checks": [{"context": "ci", "app_id": app_id}]})
+    req = gm.required_rules(_view(branch=branch), repo)
+    assert req is not None and set(req.checks) == {gm.RequiredCheck("ci", ACTIONS), gm.RequiredCheck("ci", None)}
+    commit = _commit(_suite([_run("ci")], app=ACTIONS), _suite([_run("ci", "FAILURE", rid=2)], sid=2, app=OTHER_APP, workflow=None))
+    assert [v[0] for v in (_verdict(c, commit) for c in req.checks) if v is not None] == ["not_ci"]
+    assert gm.classic_hidden(_view(branch=branch), repo)
+
+
 def test_4990_no_protection_rule_without_error_has_no_classic_conditions() -> None:
     req = gm.required_rules(_view(), _repo(None))
     assert req == gm.NOTHING_REQUIRED
@@ -208,7 +221,7 @@ def test_4990_fine_review_conditions_of_rulesets(extra: dict) -> None:
 
 
 def test_4990_dismissing_stale_reviews_is_not_a_fine_condition() -> None:
-    """古い承認の取り消しは、GitHub が最新のレビューを `DISMISSED` にするので承認の数で照合できる。再承認がそろえば
+    """古い承認の取り消しは、GitHub が最新のレビューを `DISMISSED` にするので承認の数で確かめられる。再承認がそろえば
     承認の数だけで判定する（細かい条件で `refused` にしない）。"""
     req = gm.required_rules(_view((_review_rule(1, dismiss_stale_reviews_on_push=True),)), _repo())
     assert req is not None and req.fine == () and req.approvals == 1

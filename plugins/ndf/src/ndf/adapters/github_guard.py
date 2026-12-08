@@ -40,7 +40,7 @@ QUEUE_GUIDE = "merge.method を merge-queue にするか、merge.actor: human �
 CHECK_RUN, STATUS = "check_run", "status"
 
 # ルールセットの `pull_request` の項目のうち、承認の数より細かいレビューの条件にしない項目。表に無い項目が真か空でない値なら細かい条件。
-# `dismiss_stale_reviews_on_push` は、GitHub が取り消した承認を最新のレビューで `DISMISSED` にするので、承認の数で照合できる
+# `dismiss_stale_reviews_on_push` は、GitHub が取り消した承認を最新のレビューで `DISMISSED` にするので、承認の数で確かめられる
 _PLAIN_REVIEW_KEYS = frozenset({REVIEW_COUNT, "allowed_merge_methods", "dismiss_stale_reviews_on_push"})
 # 従来の保護の、NDF が満たしたと確かめられない項目（照会の名前 → ブランチの GET の名前）
 _CLASSIC_UNVERIFIABLE = {
@@ -243,12 +243,21 @@ def _query_checks(rule: dict) -> Optional[list[RequiredCheck]]:
     return [RequiredCheck(r["context"], _app_id(r)) for r in rows]
 
 
-def _classic_checks(checks: Iterable[RequiredCheck]) -> tuple[RequiredCheck, ...]:
+def _get_any_sender(protection: dict) -> frozenset[str]:
+    """ブランチの GET の `checks` で、送り手を問わないと明示した必須チェックの名前（`app_id` が -1 などの 0 以下か値なし）。
+    `contexts` だけに載る名前は、送り手の指定を返していないだけなので含めない。"""
+    rsc = protection.get(REQUIRED_RULE)
+    rows = _dicts(rsc.get("checks")) if isinstance(rsc, dict) else []
+    return frozenset(c["context"] for c in rows if isinstance(c.get("context"), str) and _sender(c.get("app_id")) is None)
+
+
+def _classic_checks(checks: Iterable[RequiredCheck], any_sender: frozenset[str]) -> tuple[RequiredCheck, ...]:
     """従来の保護の照会とブランチの GET の必須チェックを名前で突き合わせる。同じ名前で片方だけが送り手を指定していれば、その指定の
-    1 件にまとめる（同じ規則を 2 つの応答が別の形で返しただけなので、送り手を問わない 1 件を足さない）。"""
+    1 件にまとめる（GET が `contexts` だけを返し、送り手の指定を省いただけの場合）。GET が送り手を問わないと明示した名前
+    （`any_sender`）はまとめず、送り手を問わない条件と App の条件の両方を残す（食い違いは `classic_hidden` が理由を返す）。"""
     checks = list(checks)
     named = {c.context for c in checks if c.app_id is not None}
-    return tuple(dict.fromkeys(c for c in checks if c.app_id is not None or c.context not in named))
+    return tuple(dict.fromkeys(c for c in checks if c.app_id is not None or c.context not in named or c.context in any_sender))
 
 
 def _enabled(value: Any) -> bool:
@@ -339,14 +348,16 @@ def required_rules(view: RuleView, repo: dict) -> Optional[Required]:
         return None
     get = _classic_get(view)
     got = _get_part(get) if get else NOTHING_REQUIRED
-    classic = query._replace(checks=_classic_checks(query.checks + got.checks))
+    classic = query._replace(checks=_classic_checks(query.checks + got.checks, _get_any_sender(get) if get else frozenset()))
     return _stricter((ruleset, classic, got._replace(checks=())), ruleset.methods)
 
 
 def classic_hidden(view: RuleView, repo: dict) -> Optional[str]:
-    """従来の保護を照会で読めていないと見なす理由の文（無ければ None）。ブランチの GET が有効な保護を返すのに照会の
-    `branchProtectionRule` が値なし・照会が必須チェックを求めるのにその一覧を読めない・GET の必須チェックが照会に無い・GET が送り手を指定した必須チェックの照会の `app` が値なしか
-    違う・`protected` が真なのに従来の保護もルールセットの規則も無い、のどれか。ルールセットは `view.rules` を基準にし、ここでは見ない。"""
+    """従来の保護を照会で読めていないと見なす理由の文（無ければ None）。次のどれかに当たれば理由を返す。
+    ブランチの GET が有効な保護を返すのに照会の `branchProtectionRule` が値なし。照会が必須チェックを求めるのにその一覧を読めない。
+    GET の必須チェックが照会に無い。GET が送り手を指定した必須チェックの照会の `app` が値なしか違う。GET が `checks` で送り手を
+    問わないと明示した必須チェックに、照会が App を指定している。`protected` が真なのに従来の保護もルールセットの規則も無い。
+    ルールセットは `view.rules` を基準にし、ここでは見ない。"""
     get = _classic_get(view)
     _, rule = _protection_of(repo)
     if get and rule is None:
@@ -361,6 +372,9 @@ def classic_hidden(view: RuleView, repo: dict) -> Optional[str]:
                 return f"ブランチの GET の必須チェック {check.context} が照会の branchProtectionRule に無い"
             if check.app_id is not None and apps[check.context] != check.app_id:
                 return f"ブランチの GET の必須チェック {check.context} の送り手 {check.app_id} が照会では {apps[check.context]}"
+        for name in sorted(_get_any_sender(get)):
+            if apps.get(name) is not None:
+                return f"ブランチの GET は必須チェック {name} の送り手を問わないと返すが、照会では App {apps[name]} を指定している"
     if isinstance(view.branch, dict) and view.branch.get("protected") is True and not get and not view.rules:
         return "ブランチは保護されているが、従来の保護もルールセットの規則も読めない"
     return None
@@ -521,7 +535,7 @@ def _graded(req: RequiredCheck, results: Sequence[CheckResult], now: float, note
 def check_verdict(req: RequiredCheck, by_name: Mapping[str, Sequence[CheckResult]], now: float) -> Optional[tuple[str, str]]:
     """必須チェック 1 つの合否（決定 6 の「合格とする結果」と「送り手と同じ名前の結果」の表）。`by_name` は `evaluated_results` が
     返した 1 つのコミットの結果を `results_by_name` で索引にしたもの。合格なら None、不合格なら（拒否の分類, 理由の文）。"""
-    same = by_name.get(req.context, ())
+    same = by_name[req.context] if req.context in by_name else ()
     if req.app_id is None:
         return _graded(req, same, now) if same else ("not_ci", f"必須チェック {req.context} が報告されていない")
     runs = [r for r in same if r.kind == CHECK_RUN and r.app_id == req.app_id]
