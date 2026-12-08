@@ -425,15 +425,14 @@ def test_4990_the_named_app_reported_only_by_status_is_refused() -> None:
 
 
 def test_4990_head_results_are_used_when_the_test_merge_has_none() -> None:
-    head = gm.chosen_results(_commit(_suite([_run("ci")])))
-    assert gm.evaluated_results([], False, head) == head
+    head_commit = _commit(_suite([_run("ci")]))
+    assert gm.evaluated_results(_commit(), head_commit) == gm.chosen_results(head_commit)
 
 
 def test_4990_the_test_merge_is_used_alone_when_it_has_any_result() -> None:
     merge_commit = _commit(_suite([_run("a")]))
     head_commit = _commit(_suite([_run("b")]))
-    results = gm.evaluated_results(gm.chosen_results(merge_commit), gm.any_results(merge_commit), gm.chosen_results(head_commit))
-    index = gm.results_by_name(results)
+    index = gm.results_by_name(gm.evaluated_results(merge_commit, head_commit))
     assert gm.check_verdict(gm.RequiredCheck("a", None), index, NOW) is None
     assert gm.check_verdict(gm.RequiredCheck("b", None), index, NOW)[0] == "not_ci"
 
@@ -441,7 +440,7 @@ def test_4990_the_test_merge_is_used_alone_when_it_has_any_result() -> None:
 def test_4990_head_passing_and_test_merge_failing_stops() -> None:
     merge_commit = _commit(_suite([_run("ci", "FAILURE")]))
     head_commit = _commit(_suite([_run("ci")]))
-    results = gm.evaluated_results(gm.chosen_results(merge_commit), gm.any_results(merge_commit), gm.chosen_results(head_commit))
+    results = gm.evaluated_results(merge_commit, head_commit)
     assert gm.check_verdict(gm.RequiredCheck("ci", None), gm.results_by_name(results), NOW)[0] == "not_ci"
 
 
@@ -507,3 +506,313 @@ def test_4990_the_guarded_query_asks_is_required_and_keeps_the_plain_query() -> 
         assert item in text
     assert "isRequired" not in github_merge.verify_query()
     assert 'after: "c1"' in gm.guarded_verify_query(after=gm.PageCursors(reviews="c1"))
+
+
+# 必須レビュー（`review_verdict`。決定 6 の条件 3）
+
+REVIEWS_OF_TWO = [{"state": "APPROVED"}, {"state": "APPROVED"}]
+
+
+def _req(**fields: Any) -> "gm.Required":
+    return gm.NOTHING_REQUIRED._replace(**fields)
+
+
+def test_4990_no_review_rule_has_no_review_condition() -> None:
+    assert gm.review_verdict(gm.NOTHING_REQUIRED, [{"state": "CHANGES_REQUESTED"}], "CHANGES_REQUESTED") is None
+
+
+@pytest.mark.parametrize("decision", [None, "APPROVED"])
+def test_4990_enough_approvals_without_change_requests_pass(decision: Optional[str]) -> None:
+    assert gm.review_verdict(_req(approvals=2), REVIEWS_OF_TWO, decision) is None
+
+
+def test_4990_a_change_request_stops_even_with_zero_required_approvals() -> None:
+    assert gm.review_verdict(_req(approvals=0), [{"state": "CHANGES_REQUESTED"}], None)[0] == "not_ci"
+
+
+def test_4990_too_few_approvals_stop_even_when_the_decision_is_approved() -> None:
+    reviews = [{"state": "APPROVED"}, {"state": "DISMISSED"}, {"state": "COMMENTED"}]
+    kind, detail = gm.review_verdict(_req(approvals=2), reviews, "APPROVED")
+    assert kind == "not_ci" and "1" in detail and "2" in detail
+
+
+@pytest.mark.parametrize("decision", ["REVIEW_REQUIRED", "CHANGES_REQUESTED"])
+def test_4990_a_decision_short_of_approval_stops(decision: str) -> None:
+    assert gm.review_verdict(_req(approvals=0), [], decision)[0] == "not_ci"
+
+
+@pytest.mark.parametrize("reviews", [None, [{"state": None}], ["APPROVED"]])
+def test_4990_unreadable_reviews_are_unknown(reviews: Any) -> None:
+    assert gm.review_verdict(_req(approvals=1), reviews, None)[0] == "unknown"
+
+
+def test_4990_a_decision_outside_the_table_is_unknown() -> None:
+    assert gm.review_verdict(_req(approvals=1), REVIEWS_OF_TWO, "SOMETHING_NEW")[0] == "unknown"
+
+
+def test_4990_fine_review_conditions_are_refused() -> None:
+    kind, detail = gm.review_verdict(_req(approvals=1, fine=("require_code_owner_review",)), REVIEWS_OF_TWO, None)
+    assert kind == "refused" and "require_code_owner_review" in detail and gm.QUEUE_GUIDE in detail
+
+
+# 下書きとマージの状態（`state_verdict`。決定 6 の条件 4）
+
+
+@pytest.mark.parametrize("state", ["CLEAN", "HAS_HOOKS", "UNSTABLE"])
+def test_4990_states_that_may_merge_pass(state: str) -> None:
+    assert gm.state_verdict(False, state) is None
+
+
+@pytest.mark.parametrize("state", ["CLEAN", "DIRTY", None])
+def test_4990_a_draft_is_not_ci_whatever_the_state(state: Optional[str]) -> None:
+    assert gm.state_verdict(True, state)[0] == "not_ci"
+
+
+@pytest.mark.parametrize(("state", "kind"), [("BLOCKED", "not_ci"), ("BEHIND", "not_ci"), ("DIRTY", "base_conflict")])
+def test_4990_states_that_block_give_their_kind(state: str, kind: str) -> None:
+    assert gm.state_verdict(False, state)[0] == kind
+
+
+@pytest.mark.parametrize(("draft", "state"), [(False, "UNKNOWN"), (False, "SOMETHING_NEW"), (False, None), (None, "CLEAN")])
+def test_4990_states_not_yet_known_are_unknown(draft: Optional[bool], state: Optional[str]) -> None:
+    assert gm.state_verdict(draft, state)[0] == "unknown"
+
+
+# ページの間で確かめる値（`guard_pin`）
+
+BASE_TIP = "b" * 40
+TEST_MERGE = "c" * 40
+
+
+def _pull(**fields: Any) -> dict:
+    base = {
+        "baseRefName": "main", "headRefOid": HEAD, "updatedAt": "2027-01-15T07:00:00Z", "isDraft": False,
+        "mergeStateStatus": "CLEAN", "reviewDecision": None, "merged": False, "mergeCommit": None,
+        "potentialMergeCommit": {**_commit(_suite([_run("ci")])), "oid": TEST_MERGE},
+        "commits": {"nodes": [{"commit": _commit()}]},
+        "latestOpinionatedReviews": {"pageInfo": {"hasNextPage": False}, "nodes": []},
+    }  # fmt: skip
+    return {**base, **fields}
+
+
+def _full(pull: Optional[dict] = None, bpr: Optional[dict] = None, tip: Optional[str] = BASE_TIP) -> dict:
+    return {
+        "pullRequest": pull if pull is not None else _pull(),
+        "protection": {"target": {"oid": tip} if tip is not None else None, "branchProtectionRule": bpr},
+    }
+
+
+def test_4990_guard_pin_reads_the_five_values() -> None:
+    assert gm.guard_pin(_full()) == gm.Pin(HEAD, "main", BASE_TIP, TEST_MERGE, "2027-01-15T07:00:00Z")
+
+
+def test_4990_guard_pin_keeps_an_empty_test_merge() -> None:
+    assert gm.guard_pin(_full(_pull(potentialMergeCommit=None))).test_merge == ""
+
+
+@pytest.mark.parametrize(
+    "repo",
+    [_full(_pull(headRefOid=None)), _full(_pull(baseRefName=None)), _full(_pull(updatedAt=None)), _full(tip=None), {}],
+)
+def test_4990_guard_pin_without_a_needed_value_is_none(repo: dict) -> None:
+    assert gm.guard_pin(repo) is None
+
+
+# 止める順（`protection_stop`。決定 5 の本番の先頭と、決定 6 の条件 5 → 1 → 3 → 4）
+
+DIRECT = gm.Guard("merge", False, BASE_TIP)
+STRICT = gm.Guard("merge", True, BASE_TIP)
+
+
+def _stop(repo: dict, view: Optional["gm.RuleView"] = None, guard: "gm.Guard" = DIRECT) -> Optional[Any]:
+    return gm.protection_stop(7, repo, view if view is not None else _view(), guard, NOW)
+
+
+def _kind(repo: dict, view: Optional["gm.RuleView"] = None, guard: "gm.Guard" = DIRECT) -> Optional[str]:
+    got = _stop(repo, view, guard)
+    return None if got is None else got.kind
+
+
+def _merge_commit(*suites: dict, statuses: tuple[dict, ...] = ()) -> dict:
+    return {**_commit(*suites, statuses=statuses), "oid": TEST_MERGE}
+
+
+def test_4990_all_conditions_met_send() -> None:
+    view = _view((_required_rule(("ci", None)), _review_rule(1)))
+    assert _stop(_full(_pull(latestOpinionatedReviews={"nodes": [{"state": "APPROVED"}]})), view) is None
+
+
+def test_4990_direct_without_rules_sends_without_checks_or_reviews() -> None:
+    pull = _pull(potentialMergeCommit=_merge_commit(_suite([_run("ci", "FAILURE")])), reviewDecision="REVIEW_REQUIRED")
+    assert _stop(_full(pull)) is None
+
+
+def test_4990_strict_with_a_moved_base_tip_is_target_moved() -> None:
+    got = _stop(_full(tip="d" * 40), guard=STRICT)
+    assert got.kind == github_merge.TARGET_MOVED and not got.merged
+
+
+def test_4990_direct_does_not_compare_the_base_tip() -> None:
+    assert _stop(_full(tip="d" * 40)) is None
+
+
+def test_4990_unverifiable_rules_are_refused_before_failing_checks() -> None:
+    pull = _pull(potentialMergeCommit=_merge_commit(_suite([_run("ci", "FAILURE")])))
+    view = _view((_required_rule(("ci", None)), {"type": "workflows", "parameters": {}}))
+    got = _stop(_full(pull), view)
+    assert got.kind == "refused" and "workflows" in got.detail and gm.QUEUE_GUIDE in got.detail
+
+
+def test_4990_fine_review_conditions_are_refused_before_failing_checks() -> None:
+    pull = _pull(potentialMergeCommit=_merge_commit(_suite([_run("ci", "FAILURE")])))
+    view = _view((_required_rule(("ci", None)), _review_rule(1, require_code_owner_review=True)))
+    assert _kind(_full(pull), view) == "refused"
+
+
+def test_4990_linear_history_refuses_a_merge_commit_and_allows_squash() -> None:
+    view = _view(({"type": "required_linear_history", "parameters": {}},))
+    assert _kind(_full(), view) == "refused"
+    assert _kind(_full(), view, gm.Guard("squash", False, BASE_TIP)) is None
+
+
+def test_4990_a_method_the_rules_do_not_allow_is_refused() -> None:
+    view = _view((_review_rule(0, allowed_merge_methods=["squash"]),))
+    assert _kind(_full(), view) == "refused"
+
+
+def test_4990_direct_with_a_rule_requiring_up_to_date_is_refused_with_the_strict_guide() -> None:
+    rule = {"type": "required_status_checks", "parameters": {"required_status_checks": [], "strict_required_status_checks_policy": True}}
+    got = _stop(_full(), _view((rule,)))
+    assert got.kind == "refused" and got.detail.endswith(gm.STRICT_GUIDE) and gm.QUEUE_GUIDE not in got.detail
+
+
+@pytest.mark.parametrize(
+    ("view", "bpr"),
+    [
+        (
+            _view(
+                (
+                    _required_rule(),
+                    {
+                        "type": "required_status_checks",
+                        "parameters": {"strict_required_status_checks_policy": True, "required_status_checks": []},
+                    },
+                )
+            ),
+            None,
+        ),
+        (_view(branch=_branch(True, True, required_status_checks={"strict": True, "contexts": [], "checks": []})), _bpr()),
+        (_view(), _bpr(requiresStrictStatusChecks=True)),
+    ],
+)
+def test_4990_requires_up_to_date_reads_rulesets_the_branch_get_and_the_query(view: "gm.RuleView", bpr: dict) -> None:
+    assert gm.requires_up_to_date(view, _full(bpr=bpr))
+    assert not gm.requires_up_to_date(_view(), _full())
+
+
+def test_4990_strict_with_a_rule_requiring_up_to_date_is_not_refused() -> None:
+    assert _kind(_full(bpr=_bpr(requiresStrictStatusChecks=True)), guard=STRICT) is None
+
+
+@pytest.mark.parametrize(("pull", "kind"), [
+    (_pull(potentialMergeCommit=None, isDraft=True, mergeStateStatus="UNKNOWN"), "not_ci"),
+    (_pull(potentialMergeCommit=None, mergeStateStatus="DIRTY"), "base_conflict"),
+    (_pull(potentialMergeCommit=None, mergeStateStatus="UNKNOWN"), "unknown"),
+])  # fmt: skip
+def test_4990_an_uncomputed_test_merge_judges_draft_and_conflict_first(pull: dict, kind: str) -> None:
+    view = _view((_required_rule(("ci", None)),))
+    assert _kind(_full(pull), view) == kind
+
+
+def test_4990_failing_required_checks_are_not_ci() -> None:
+    pull = _pull(potentialMergeCommit=_merge_commit(_suite([_run("ci", "FAILURE")])))
+    got = _stop(_full(pull), _view((_required_rule(("ci", None)),)))
+    assert got.kind == "not_ci" and "ci" in got.detail
+
+
+def test_4990_a_check_required_only_by_is_required_is_judged() -> None:
+    pull = _pull(potentialMergeCommit=_merge_commit(_suite([_run("hidden", "FAILURE", required=True)])))
+    assert _kind(_full(pull)) == "not_ci"
+
+
+def test_4990_a_refused_check_comes_before_a_not_ci_check() -> None:
+    merge = _merge_commit(_suite([_run("a", "FAILURE")]), statuses=(_status("b"),))
+    view = _view((_required_rule(("a", None), ("b", ACTIONS)),))
+    assert _kind(_full(_pull(potentialMergeCommit=merge)), view) == "refused"
+
+
+def test_4990_a_check_only_on_head_is_not_reported_when_the_test_merge_has_results() -> None:
+    pull = _pull(
+        potentialMergeCommit=_merge_commit(_suite([_run("a")])),
+        commits={"nodes": [{"commit": _commit(_suite([_run("b")]))}]},
+    )
+    assert _kind(_full(pull), _view((_required_rule(("a", None), ("b", None)),))) == "not_ci"
+
+
+def test_4990_results_left_on_another_page_are_unknown() -> None:
+    merge = _merge_commit(_suite([_run("ci")]))
+    merge["checkSuites"]["pageInfo"] = {"hasNextPage": True}
+    assert _kind(_full(_pull(potentialMergeCommit=merge)), _view((_required_rule(("ci", None)),))) == "unknown"
+
+
+def _without_runs(commit: dict) -> dict:
+    commit["checkSuites"]["nodes"][0]["checkRuns"] = None
+    return commit
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"potentialMergeCommit": _without_runs(_merge_commit(_suite([_run("ci", "FAILURE")])))},
+        {"potentialMergeCommit": {"oid": TEST_MERGE, "checkSuites": None}},
+        {"potentialMergeCommit": {**_merge_commit(), "status": {"contexts": None}}},
+        {"potentialMergeCommit": {k: v for k, v in _merge_commit().items() if k != "status"}},
+        {"potentialMergeCommit": _merge_commit(), "commits": {"nodes": []}},
+    ],
+)
+def test_4990_unreadable_result_lists_are_unknown_not_empty(fields: dict) -> None:
+    pull = _pull(commits={"nodes": [{"commit": _commit(_suite([_run("ci")]))}]})
+    assert _kind(_full({**pull, **fields}), _view((_required_rule(("ci", None)),))) == "unknown"
+
+
+def test_4990_a_commit_without_statuses_is_an_empty_list() -> None:
+    merge = {**_merge_commit(_suite([_run("ci")])), "status": None}
+    assert _kind(_full(_pull(potentialMergeCommit=merge)), _view((_required_rule(("ci", None)),))) is None
+
+
+def test_4990_results_read_from_another_head_are_unknown() -> None:
+    moved = {**_commit(_suite([_run("ci")])), "oid": "d" * 40}
+    pull = _pull(potentialMergeCommit=_merge_commit(), commits={"nodes": [{"commit": moved}]})
+    got = _stop(_full(pull), _view((_required_rule(("ci", None)),)))
+    assert got.kind == "unknown" and "head" in got.detail
+
+
+def test_4990_failing_checks_come_before_missing_reviews() -> None:
+    pull = _pull(potentialMergeCommit=_merge_commit(_suite([_run("ci", "FAILURE")])), mergeStateStatus="BLOCKED")
+    got = _stop(_full(pull), _view((_required_rule(("ci", None)), _review_rule(1))))
+    assert got.kind == "not_ci" and "必須チェック" in got.detail
+
+
+def test_4990_missing_reviews_come_before_the_merge_state() -> None:
+    got = _stop(_full(_pull(mergeStateStatus="DIRTY")), _view((_review_rule(1),)))
+    assert got.kind == "not_ci" and "承認" in got.detail
+
+
+def test_4990_reviews_left_on_another_page_are_unknown() -> None:
+    reviews = {"pageInfo": {"hasNextPage": True}, "nodes": [{"state": "APPROVED"}]}
+    assert _kind(_full(_pull(latestOpinionatedReviews=reviews)), _view((_review_rule(1),))) == "unknown"
+
+
+@pytest.mark.parametrize(("pull", "kind"), [(_pull(isDraft=True), "not_ci"), (_pull(mergeStateStatus="BEHIND"), "not_ci")])
+def test_4990_the_merge_state_is_judged_last(pull: dict, kind: str) -> None:
+    assert _kind(_full(pull)) == kind
+
+
+def test_4990_unreadable_rules_or_a_hidden_classic_protection_are_unknown() -> None:
+    assert _kind(_full(), _view(("not a rule",))) == "unknown"  # type: ignore[arg-type]
+    hidden = _stop(_full(bpr=None), _view(branch=_branch(True, True)))
+    assert hidden.kind == "unknown" and "branchProtectionRule" in hidden.detail
+
+
+def test_4990_a_missing_pin_is_unknown() -> None:
+    assert _kind(_full(_pull(headRefOid=None))) == "unknown"
