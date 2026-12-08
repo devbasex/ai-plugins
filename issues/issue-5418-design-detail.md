@@ -69,7 +69,7 @@ skills/           development-workflow/references/redmine.md*
 | GitHub の Issue の一覧 | `progress/plan/idle.py`、`progress/plan/report.py`（`read_github`）、`core/refs/__init__.py`（`closing_prs`） |
 | cross-review の残した指摘 | `domains/crossreview/leftover.py`（`primary_of`）、`domains/crossreview/cli_report.py` |
 | 公開の照合 | `adapters/git_remote.py`（読み替えの判定の関数 新） |
-| 照合して送る経路 | `contracts/hooks/guards.json`、`core/plan/steps.py`（`_launch`・`_probe`・`outcome_of`）、`core/plan/runner.py`（`_result_of`）、`domains/crossreview/push.py`・`fixer.py`・`cli.py`、`progress/units_sync.py`（`_push_documents`）、`progress/units_invoke.py`（`_push_sprint`）、`domains/release/assemble.py`・`cli.py`、`domains/crossrefactor/local_gate.py`・`final_gate.py`・`cli.py`、`domains/docrebuild/gate.py`（`_push_head`） |
+| 照合して送る経路 | `contracts/hooks/guards.json`、`core/plan/steps.py`（`_launch`・`_probe`・`outcome_of`）、`core/plan/runner.py`（`_result_of`）、`domains/crossreview/push.py`・`fixer.py`・`cli.py`、`progress/units_sync.py`（`_push_documents`）、`progress/units_invoke.py`（`_push_sprint`）、`domains/release/assemble.py`・`cli.py`、`domains/crossrefactor/local_gate.py`・`final_gate.py`・`cli.py`、`domains/docrebuild/gate.py`（`_push_head`・`push_fixed`・`resume_push` 新）・`cli.py` |
 | 公開の承認の流用と登録 | `progress/design_record.py`（`public_approval` 新）、`progress/gate/asking.py`（`material`）、`progress/run_view.py`（`choose_phase`） |
 | 設定と表 | `contracts/domains/env.json`・`locations.json`・`ndf-files.json`、`contracts/schemas/ndf-settings/project.schema.json`、`skills/development-workflow/schemas/project.schema.json`、`docs/contracts/commands.md`・`env.md`・`files.md`・`ndf-settings.md` |
 | 手順書 | `skills/` の `SKILL.md`・`references/`（設計書の「設計の結果」の一覧） |
@@ -798,7 +798,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `enforced` | `core/publish.py` | 新設 | `(cwd: Path, kind: str) -> bool` | 台帳があるか、`kind` が `redmine` なら真 |
 | `prepare` | 同上 | 新設 | `(request: Request) -> Plan` | 送り先・SHA・先端・範囲を 1 回だけ求める |
 | `send` | 同上 | 新設 | `(request: Request) -> Union[Sent, Waiting]` | 照合し、通れば固定した値で送る |
-| `send_or_ask` | `progress/publish_gate.py` | 新設 | `(request: Request, st: Optional[Store] = None, machine_id: Optional[str] = None) -> Sent` | `Waiting` なら質問を作り `PublishWaiting(result)` を上げる |
+| `send_or_ask` | `progress/publish_gate.py` | 新設 | `(request: Request, st: Optional[Store] = None, machine_id: Optional[str] = None, resume: Optional[Sequence[str]] = None) -> Sent` | `Waiting` なら質問を作り `PublishWaiting(result)` を上げる。`resume` があれば `routes.approved` をそのコマンドにし、無ければ同じ `publish` にする |
 
 - `enforced`: 台帳があるのに読めないときも真（照合の側で止まる）。管理先は自分で読まず、呼ぶ側が `tracker.load(main).kind` を `kind` に渡す。`core/publish.py` は `core/tracker.py` を import しないので、公開の照合の単位は管理先の部品の単位と並べて作れる。呼ぶ側（`guards/publish.check`・`cmd_publish`・`send_or_ask` を呼ぶ各経路）は、照合して送る経路の単位で `tracker.load` の値を渡す
 - `ensure`: Redmine の内容から未公開の文書を作り始める前に、台帳を作っておくための関数である。台帳は照合を始める条件なので、提示や登録の時点まで作らずにおくと、その前に実行を取り消して管理先を切り替えたリポジトリで照合が効かない
@@ -917,12 +917,18 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `_push_sprint` | `progress/units_invoke.py` | 変更 | 今と同じ | 公開待ちで単位の作業場所を残す |
 | push の 2 か所 | `domains/release/assemble.py` | 変更 | 今と同じ | 作ったコミットを残して公開待ちにする |
 | `_push_tested`・`send` | `domains/crossrefactor/local_gate.py`・`final_gate.py` | 変更 | 今と同じ | 送った SHA を記録する |
-| `_push_head` | `domains/docrebuild/gate.py` | 変更 | 今と同じ | `Precondition` でなく公開待ちを上げる |
+| `_push_head` | `domains/docrebuild/gate.py` | 変更 | 今と同じ | `Precondition` でなく公開待ちを上げる。`resume` に同じ文書の作り直しのコマンドを渡す |
+| `push_fixed`・`resume_push` 新 | 同上 | 変更・新設 | `push_fixed` は今と同じ。`resume_push(run) -> Optional[str]` | `push_fixed` は公開待ちでコミットと再レビュー待ちの行を残して上げる。`resume_push` は残したコミットの送信から CI 待ちまでを行い、送ったコミットを返す |
+| 公開待ちの受け取り | `domains/docrebuild/cli.py` | 変更 | 今と同じ | `PublishWaiting` を受けて、その `result`（`gate`）をそのまま返す |
 
 - プランの公開待ちの流れ: `push` のステップが `ndf issues publish` の `gate`（`publish`）を返すと、`outcome_of` が回答の引数と提示の情報を保ち、`_result_of` がそれをプランの結果の `metrics.gate.answer`・`outputs.publish` に載せる。利用者はこの引数で提示に対応する回答を返す。今の `_result_of` は `gate` の `approved` を次のステップへ進めるが、公開待ちではこれを使わない。承認の後は同じ `push` のステップを打ち直し、`ndf issues publish` が範囲を求め直して照合し、送れたときだけ次のステップ（PR の作成など）へ進む。公開待ちかは、ステップの結果の `kind` が `publish` かで見分ける
 - `steps.py` は `core` の層なので、`plain_push(step.run)` で形を読んで `ndf issues publish` の引数にする。`contracts/templates/parts/steps.json` は変えない（`redmine` 以外で打つコマンドを今と同じに保つため）
 - `check` の登録: `guards.json` の行は `events: ["PreToolUse"]`・`tools: ["Bash"]`・`fail_closed: true`・`deny_key: "none"`
-- `crossreview/cli.py`・`crossrefactor/cli.py`・`release/cli.py` は `PublishWaiting` を受けて、その `result`（`gate`）をそのまま返す
+- `crossreview/cli.py`・`crossrefactor/cli.py`・`release/cli.py`・`docrebuild/cli.py` は `PublishWaiting` を受けて、その `result`（`gate`）をそのまま返す
+- 文書の作り直しの公開待ちと再開: 今の `push_fixed` は、コミットを作り、再レビュー待ちの行（`review_pending`。`commit` を持つ）を書いてから `_push_head` を呼び、CI を待ってコミットを返す。この設計では次のようにする
+  - 公開待ちのとき、`push_fixed` はコミットと再レビュー待ちの行を残したまま `PublishWaiting` を上げる。`_wait_ci` は呼ばない。`gate` の `routes.approved` は、汎用の `ndf issues publish` でなく、同じ文書の作り直しのコマンドである（`send_or_ask` の `resume`）
+  - 承認の後に同じコマンドを打つと、文書を直す前に `resume_push` を呼ぶ。`resume_push` は、このブランチの最後の再レビュー待ちの行の `commit` が手元の HEAD と同じで、PR の head（送り先の先端）と違うときだけ動く。コミットを作らずに `_push_head` で送り、`_wait_ci` を待ち、そのコミットを返す。呼び出し元は、`push_fixed` の戻り値と同じく、そのコミットで PR を取得し直して再レビューへ進む
+  - 当たらないとき（行が無い・既に送った・HEAD が違う）は `None` を返し、今の手順（直してから `push_fixed`）へ進む。もう一度公開待ちになれば、同じく `gate` を返す
 
 ### 異常系の処理
 
@@ -951,6 +957,7 @@ SHA-256 は用途ごとに 2 つあり、混ぜない。
 | `_launch`・`_probe` | 置き換えた引数と、送った SHA の比較 | 対象外は今の引数 | 読めない形 |
 | `outcome_of`・`_result_of`（通し。新設 `tests/core/plan/test_publish_step.py`） | 未承認の文書でプランが公開待ちの `gate` で止まり、結果に `metrics.gate.answer` と `outputs.publish` がある。承認の回答の後に `approved` の経路を打つと、同じ `push` が照合して送ってから PR の作成へ進む | 承認済みのバージョンだけなら止まらない | 承認の後も未送信のまま次のステップへ進むと落ちる。起動は偽の `ndf issues publish` に差し替える |
 | `send_fix` | 公開待ちで指摘が残る | 再開で送る | 送信の失敗は今と同じ |
+| `push_fixed`・`resume_push` | 公開待ちでコミットと行が残り `gate` の `approved` が同じ作り直しのコマンド。承認の後の打ち直しはコミットを作らずに送り、CI を待って再レビューへ進む | 既に送った後の打ち直しは今の手順 | 承認の後の打ち直しでコミットを作り直すか、`publish` だけで終わると落ちる |
 | ほかの経路 | `gate` を返し作り直さない | — | `push` を打つモジュールの一覧の外はテストが落ちる |
 
 ## 公開の承認の流用と登録
