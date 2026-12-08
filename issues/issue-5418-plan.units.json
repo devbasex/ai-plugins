@@ -1,0 +1,784 @@
+{
+  "version": 1,
+  "issues": [
+    5418
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "工程の入力を用意する処理を工程の実行のモジュールから新しいモジュールへ移す（振る舞いを変えない）",
+      "files": [
+        "plugins/ndf/src/ndf/progress/run.py",
+        "plugins/ndf/src/ndf/progress/stage_prepare.py"
+      ],
+      "lines": 140,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "`issues.primary` が github・未設定・ほかの値のときの今の振る舞いを縛る退行テスト",
+      "files": [
+        "plugins/ndf/tests/core/test_tracker.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_report.py"
+      ],
+      "lines": 150,
+      "criteria": [
+        "5418:10",
+        "5418:11"
+      ],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "Redmine の接続の設定項目・環境変数・保存先・読み取りの時間の上限を表に足す",
+      "files": [
+        "plugins/ndf/contracts/schemas/ndf-settings/project.schema.json",
+        "plugins/ndf/skills/development-workflow/schemas/project.schema.json",
+        "plugins/ndf/contracts/domains/env.json",
+        "plugins/ndf/contracts/domains/locations.json",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/contracts/limits/redmine.read.json"
+      ],
+      "lines": 90,
+      "criteria": [
+        "5418:8",
+        "5418:10"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "子のプロセスへ渡す環境から Redmine の API キーを除く共通の関数を置く",
+      "files": [
+        "plugins/ndf/src/ndf/contracts/child_env.py",
+        "plugins/ndf/tests/contracts/test_child_env.py"
+      ],
+      "lines": 130,
+      "criteria": [
+        "5418:8"
+      ],
+      "after": []
+    },
+    {
+      "id": "T5",
+      "title": "NDF が起動するすべての子のプロセスへ共通の関数の環境を渡す",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/agents.py",
+        "plugins/ndf/src/ndf/adapters/claude.py",
+        "plugins/ndf/src/ndf/adapters/cli_floor.py",
+        "plugins/ndf/src/ndf/adapters/git.py",
+        "plugins/ndf/src/ndf/adapters/github.py",
+        "plugins/ndf/src/ndf/adapters/github_pulls.py",
+        "plugins/ndf/src/ndf/adapters/keychain.py",
+        "plugins/ndf/src/ndf/adapters/training_cache.py",
+        "plugins/ndf/src/ndf/checks/lint.py",
+        "plugins/ndf/src/ndf/checks/run.py",
+        "plugins/ndf/src/ndf/testing/behavior.py",
+        "plugins/ndf/src/ndf/testing/command.py",
+        "plugins/ndf/src/ndf/testing/slots.py",
+        "plugins/ndf/src/ndf/core/plan/queue_run.py",
+        "plugins/ndf/src/ndf/core/plan/steps.py",
+        "plugins/ndf/src/ndf/core/route/local_tests.py",
+        "plugins/ndf/src/ndf/progress/gate/entry.py",
+        "plugins/ndf/src/ndf/progress/invoke.py",
+        "plugins/ndf/src/ndf/progress/lane/launch.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/src/ndf/progress/plan/deliver.py",
+        "plugins/ndf/src/ndf/progress/plan/keep.py",
+        "plugins/ndf/src/ndf/progress/plan/release_ports.py",
+        "plugins/ndf/src/ndf/progress/plan/touches.py",
+        "plugins/ndf/src/ndf/progress/release_local.py",
+        "plugins/ndf/src/ndf/progress/run.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/cli.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/drive.py",
+        "plugins/ndf/src/ndf/domains/entry/cli.py",
+        "plugins/ndf/src/ndf/domains/entry/place.py",
+        "plugins/ndf/src/ndf/domains/gws/__init__.py",
+        "plugins/ndf/src/ndf/domains/gws/check.py",
+        "plugins/ndf/src/ndf/domains/gws/thumbnails.py",
+        "plugins/ndf/src/ndf/domains/hooks/env.py",
+        "plugins/ndf/src/ndf/domains/hooks/outbox.py",
+        "plugins/ndf/src/ndf/domains/hooks/reply_judge.py",
+        "plugins/ndf/src/ndf/domains/project/measure_ci.py",
+        "plugins/ndf/src/ndf/domains/project/measure_repo.py",
+        "plugins/ndf/src/ndf/domains/records/gws.py",
+        "plugins/ndf/src/ndf/domains/records/preflight.py",
+        "plugins/ndf/src/ndf/domains/records/requirements_cmd.py",
+        "plugins/ndf/src/ndf/domains/relay/account_login.py",
+        "plugins/ndf/src/ndf/domains/relay/account_metered.py",
+        "plugins/ndf/src/ndf/domains/relay/lane_question.py",
+        "plugins/ndf/src/ndf/domains/relay/pending.py",
+        "plugins/ndf/src/ndf/domains/relay/seats.py",
+        "plugins/ndf/src/ndf/domains/relay/subcommand.py",
+        "plugins/ndf/src/ndf/domains/release/delivery_confirm.py",
+        "plugins/ndf/src/ndf/domains/release/ndf_settings.py",
+        "plugins/ndf/src/ndf/domains/settings/delegate_run_cli.py",
+        "plugins/ndf/src/ndf/domains/worktree/container.py",
+        "plugins/ndf/tests/contracts/test_child_env.py"
+      ],
+      "lines": 330,
+      "criteria": [
+        "5418:8"
+      ],
+      "after": [
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "Redmine のチケット 1 件を GET で読むアダプターを作る",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/redmine.py",
+        "plugins/ndf/tests/adapters/test_redmine.py"
+      ],
+      "lines": 230,
+      "criteria": [
+        "5418:3",
+        "5418:8",
+        "5418:9",
+        "5418:12"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "チケット記録を手元のファイルへ読み書きする本文の保存先を足す",
+      "files": [
+        "plugins/ndf/src/ndf/core/issue_body.py",
+        "plugins/ndf/src/ndf/core/places.py",
+        "plugins/ndf/src/ndf/contracts/worker_paths.py",
+        "plugins/ndf/src/ndf/contracts/worker_paths_open.py",
+        "plugins/ndf/tests/core/test_tracker.py"
+      ],
+      "lines": 330,
+      "criteria": [
+        "5418:3",
+        "5418:8"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "設定から管理先を決め、番号・参照・ブランチ名・URL を管理先ごとに扱う部品を作る",
+      "files": [
+        "plugins/ndf/src/ndf/core/tracker_decide.py",
+        "plugins/ndf/src/ndf/core/tracker.py",
+        "plugins/ndf/tests/core/test_tracker.py"
+      ],
+      "lines": 480,
+      "criteria": [
+        "5418:1",
+        "5418:7",
+        "5418:9",
+        "5418:11",
+        "5418:13"
+      ],
+      "after": [
+        "T6",
+        "T7"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "GitHub に置く前の公開の照合（対象の判断・台帳・送り先を固定した送信）を作る",
+      "files": [
+        "plugins/ndf/src/ndf/core/publish_decide.py",
+        "plugins/ndf/src/ndf/core/publish_ledger.py",
+        "plugins/ndf/src/ndf/core/publish.py",
+        "plugins/ndf/src/ndf/adapters/git_remote.py",
+        "plugins/ndf/tests/core/test_publish_check.py"
+      ],
+      "lines": 850,
+      "criteria": [
+        "5418:3"
+      ],
+      "after": [
+        "T7"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "工程の定義に無い質問を作り、人の回答を記録して引けるようにする",
+      "files": [
+        "plugins/ndf/src/ndf/progress/ticket_gate.py",
+        "plugins/ndf/src/ndf/progress/gate/entry.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py",
+        "plugins/ndf/src/ndf/progress/plan/cli_parser.py",
+        "plugins/ndf/contracts/facts/answers.json",
+        "plugins/ndf/contracts/schemas/result.schema.json",
+        "plugins/ndf/contracts/workflow/progress.json",
+        "plugins/ndf/tests/progress/test_ticket_gate.py"
+      ],
+      "lines": 420,
+      "criteria": [
+        "5418:4",
+        "5418:5"
+      ],
+      "after": [
+        "T9",
+        "T8",
+        "T5"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "工程の差し込みで Redmine の題を読み、本文の代わりに参照と URL を渡す（試行の中のコピーを含む）",
+      "files": [
+        "plugins/ndf/src/ndf/core/ticket_copy.py",
+        "plugins/ndf/src/ndf/progress/stage_prepare.py",
+        "plugins/ndf/src/ndf/progress/issue_values.py",
+        "plugins/ndf/src/ndf/progress/invoke.py",
+        "plugins/ndf/src/ndf/progress/run.py",
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/src/ndf/progress/units_invoke.py",
+        "plugins/ndf/contracts/workflow/context.schema.json",
+        "plugins/ndf/tests/progress/test_tracker_redmine.py"
+      ],
+      "lines": 700,
+      "criteria": [
+        "5418:1",
+        "5418:13"
+      ],
+      "after": [
+        "T8",
+        "T5",
+        "T1"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "`ndf issues` に指定の解決・本文の表示・起票の文面・ブランチ名のサブコマンドを足し、棚卸しを redmine で止める",
+      "files": [
+        "plugins/ndf/src/ndf/domains/backlog/tickets_cli.py",
+        "plugins/ndf/src/ndf/domains/backlog/cli.py",
+        "plugins/ndf/tests/domains/backlog/test_issues_redmine.py"
+      ],
+      "lines": 650,
+      "criteria": [
+        "5418:1",
+        "5418:5",
+        "5418:6",
+        "5418:7"
+      ],
+      "after": [
+        "T10",
+        "T11"
+      ]
+    },
+    {
+      "id": "T13",
+      "title": "工程の記録を、Issue の分はチケット記録へ、Pull Request の分は GitHub へ書き分ける",
+      "files": [
+        "plugins/ndf/src/ndf/progress/records.py",
+        "plugins/ndf/tests/progress/test_tracker_redmine.py"
+      ],
+      "lines": 200,
+      "criteria": [
+        "5418:2",
+        "5418:3",
+        "5418:13"
+      ],
+      "after": [
+        "T8",
+        "T11"
+      ]
+    },
+    {
+      "id": "T14",
+      "title": "受け入れ条件の確認の表をチケット記録で読み書きする",
+      "files": [
+        "plugins/ndf/src/ndf/domains/loop/acceptance.py",
+        "plugins/ndf/src/ndf/domains/loop/acceptance_release.py",
+        "plugins/ndf/src/ndf/progress/units_criteria.py",
+        "plugins/ndf/src/ndf/core/plan/cli.py",
+        "plugins/ndf/src/ndf/domains/materials/cli.py",
+        "plugins/ndf/tests/progress/test_tracker_redmine.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "5418:2",
+        "5418:3"
+      ],
+      "after": [
+        "T13"
+      ]
+    },
+    {
+      "id": "T15",
+      "title": "redmine の完了の判定を、クローズの代わりに反映の文面と質問にする（まとめ用のチケットと記録の削除を含む）",
+      "files": [
+        "plugins/ndf/src/ndf/domains/records/close_ticket.py",
+        "plugins/ndf/src/ndf/domains/records/cli.py",
+        "plugins/ndf/src/ndf/domains/records/close_release.py",
+        "plugins/ndf/src/ndf/domains/records/cleanup_stage.py",
+        "plugins/ndf/src/ndf/domains/release/record_read.py",
+        "plugins/ndf/src/ndf/domains/backlog/tickets_cli.py",
+        "plugins/ndf/tests/domains/records/test_close_redmine.py",
+        "plugins/ndf/tests/domains/backlog/test_issues_redmine.py"
+      ],
+      "lines": 750,
+      "criteria": [
+        "5418:2",
+        "5418:4"
+      ],
+      "after": [
+        "T12",
+        "T14"
+      ]
+    },
+    {
+      "id": "T16",
+      "title": "要求仕様書の「元の Issue」の行の URL を管理先の URL と突き合わせる",
+      "files": [
+        "plugins/ndf/src/ndf/core/issue_docs.py",
+        "plugins/ndf/src/ndf/core/requirements_decide.py",
+        "plugins/ndf/src/ndf/core/requirements_docs.py",
+        "plugins/ndf/src/ndf/core/requirements_history.py",
+        "plugins/ndf/src/ndf/domains/records/requirements_cmd.py",
+        "plugins/ndf/tests/core/test_tracker.py"
+      ],
+      "lines": 200,
+      "criteria": [
+        "5418:1",
+        "5418:13"
+      ],
+      "after": [
+        "T8",
+        "T5"
+      ]
+    },
+    {
+      "id": "T17",
+      "title": "Pull Request とコミットの参照を `redmine#<番号>` で書き、読み戻す",
+      "files": [
+        "plugins/ndf/src/ndf/core/run_trailer_decide.py",
+        "plugins/ndf/src/ndf/core/worker.py",
+        "plugins/ndf/src/ndf/domains/release/acceptance_record.py",
+        "plugins/ndf/contracts/worker/kinds.json",
+        "plugins/ndf/contracts/templates/pr.json",
+        "plugins/ndf/tests/core/test_tracker.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "5418:13"
+      ],
+      "after": [
+        "T16"
+      ]
+    },
+    {
+      "id": "T18",
+      "title": "`feature/<番号>-<要約>` を工程の作業ブランチと見分け、作業場所の用意で形を確かめる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/units_guard.py",
+        "plugins/ndf/src/ndf/progress/units_cli.py",
+        "plugins/ndf/src/ndf/domains/worktree/merged_decide.py",
+        "plugins/ndf/src/ndf/domains/worktree/cleanup.py",
+        "plugins/ndf/src/ndf/domains/release/process_pulls.py",
+        "plugins/ndf/src/ndf/progress/gate/finishing.py",
+        "plugins/ndf/tests/core/test_tracker.py"
+      ],
+      "lines": 260,
+      "criteria": [
+        "5418:7"
+      ],
+      "after": [
+        "T17"
+      ]
+    },
+    {
+      "id": "T19",
+      "title": "redmine では GitHub の Issue の一覧を読まない",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/idle.py",
+        "plugins/ndf/src/ndf/progress/plan/report.py",
+        "plugins/ndf/src/ndf/core/refs/__init__.py",
+        "plugins/ndf/tests/core/test_tracker.py"
+      ],
+      "lines": 150,
+      "criteria": [
+        "5418:2",
+        "5418:6"
+      ],
+      "after": [
+        "T18"
+      ]
+    },
+    {
+      "id": "T20",
+      "title": "cross-review が残した指摘を起票せず、起票の文面を記録に足す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/crossreview/leftover.py",
+        "plugins/ndf/src/ndf/domains/crossreview/cli_report.py",
+        "plugins/ndf/tests/domains/crossreview/test_crossreview_report.py"
+      ],
+      "lines": 160,
+      "criteria": [
+        "5418:5"
+      ],
+      "after": [
+        "T8"
+      ]
+    },
+    {
+      "id": "T21",
+      "title": "GitHub への push を照合付きの送信に替え、AI が打つ GitHub への内容の書き込みを hook で止める",
+      "files": [
+        "plugins/ndf/src/ndf/progress/publish_gate.py",
+        "plugins/ndf/src/ndf/domains/hooks/guards/publish.py",
+        "plugins/ndf/src/ndf/core/plan/steps.py",
+        "plugins/ndf/src/ndf/domains/crossreview/push.py",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py",
+        "plugins/ndf/src/ndf/progress/units_sync.py",
+        "plugins/ndf/src/ndf/progress/units_invoke.py",
+        "plugins/ndf/src/ndf/domains/release/assemble.py",
+        "plugins/ndf/src/ndf/domains/release/cli.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/cli.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py",
+        "plugins/ndf/src/ndf/domains/backlog/tickets_cli.py",
+        "plugins/ndf/contracts/hooks/guards.json",
+        "plugins/ndf/tests/domains/hooks/test_publish_guard.py",
+        "plugins/ndf/tests/core/test_publish_check.py"
+      ],
+      "lines": 750,
+      "criteria": [],
+      "after": [
+        "T9",
+        "T10",
+        "T12"
+      ]
+    },
+    {
+      "id": "T22",
+      "title": "既存の承認ゲートの承認を公開の承認に使い、公開待ちを登録する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/design_record.py",
+        "plugins/ndf/src/ndf/progress/gate/asking.py",
+        "plugins/ndf/src/ndf/progress/run_view.py",
+        "plugins/ndf/tests/progress/test_ticket_gate.py"
+      ],
+      "lines": 300,
+      "criteria": [],
+      "after": [
+        "T21"
+      ]
+    },
+    {
+      "id": "T23",
+      "title": "コマンド・環境変数・ファイル・設定の契約の文書に redmine の項目を足す",
+      "files": [
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/docs/contracts/env.md",
+        "plugins/ndf/docs/contracts/files.md",
+        "plugins/ndf/docs/contracts/ndf-settings.md"
+      ],
+      "lines": 250,
+      "criteria": [
+        "5418:8",
+        "5418:10"
+      ],
+      "after": [
+        "T15",
+        "T19",
+        "T20",
+        "T22"
+      ]
+    },
+    {
+      "id": "T24",
+      "title": "redmine の手順を 1 本の手順書にまとめ、各 Skill の該当の手順の頭から指す",
+      "files": [
+        "plugins/ndf/skills/development-workflow/references/redmine.md",
+        "plugins/ndf/skills/development-workflow/SKILL.md",
+        "plugins/ndf/skills/requirements-design/SKILL.md",
+        "plugins/ndf/skills/requirements-design/references/spec-template.md",
+        "plugins/ndf/skills/worktree/SKILL.md",
+        "plugins/ndf/skills/implementation-plan/SKILL.md",
+        "plugins/ndf/skills/pr/SKILL.md",
+        "plugins/ndf/skills/out-of-scope/SKILL.md",
+        "plugins/ndf/skills/progress-tracking/SKILL.md",
+        "plugins/ndf/skills/progress-tracking/references/bundle-close.md",
+        "plugins/ndf/skills/merged/SKILL.md",
+        "plugins/ndf/skills/retrospective/SKILL.md",
+        "plugins/ndf/skills/plan-to-spec/SKILL.md",
+        "plugins/ndf/skills/release-verification/SKILL.md",
+        "plugins/ndf/skills/backlog-refinement/SKILL.md",
+        "plugins/ndf/skills/estimate/SKILL.md"
+      ],
+      "lines": 600,
+      "criteria": [
+        "5418:5",
+        "5418:6"
+      ],
+      "after": [
+        "T23"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "準備のリファクタリング",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "退行テストと設定の項目",
+      "tasks": [
+        "T2",
+        "T3"
+      ],
+      "after": []
+    },
+    {
+      "name": "子のプロセスの環境",
+      "tasks": [
+        "T4",
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "準備のリファクタリング",
+          "reason": "同じ progress/run.py を触り、移した後の起動に環境を渡す"
+        },
+        {
+          "unit": "退行テストと設定の項目",
+          "reason": "共通の関数が環境変数の表の child の列を読む"
+        }
+      ]
+    },
+    {
+      "name": "Redmine の読み取りとチケット記録",
+      "tasks": [
+        "T6",
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "退行テストと設定の項目",
+          "reason": "読み取りの時間の上限と保存先の表を読む。同じ test_tracker.py も触る"
+        }
+      ]
+    },
+    {
+      "name": "管理先の部品",
+      "tasks": [
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "Redmine の読み取りとチケット記録",
+          "reason": "管理先の部品がアダプターと本文の保存先を使う"
+        }
+      ]
+    },
+    {
+      "name": "公開の照合",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "Redmine の読み取りとチケット記録",
+          "reason": "公開の台帳が保存先の権限の検査（check_private）と保存先の表を使う"
+        }
+      ]
+    },
+    {
+      "name": "質問と回答",
+      "tasks": [
+        "T10"
+      ],
+      "after": [
+        {
+          "unit": "公開の照合",
+          "reason": "質問の記録が公開の台帳を読む"
+        },
+        {
+          "unit": "管理先の部品",
+          "reason": "質問が管理先の種類を読む"
+        },
+        {
+          "unit": "子のプロセスの環境",
+          "reason": "同じ progress/gate/entry.py と progress/plan/cli.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "工程の差し込みとコピー",
+      "tasks": [
+        "T11"
+      ],
+      "after": [
+        {
+          "unit": "管理先の部品",
+          "reason": "差し込みが管理先の部品で題を読む"
+        },
+        {
+          "unit": "子のプロセスの環境",
+          "reason": "同じ progress/run.py と progress/invoke.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "ndf issues の読み取りと起票",
+      "tasks": [
+        "T12"
+      ],
+      "after": [
+        {
+          "unit": "質問と回答",
+          "reason": "起票の文面が質問を作って gate で止まる"
+        },
+        {
+          "unit": "工程の差し込みとコピー",
+          "reason": "show が試行の中のコピーを読む"
+        }
+      ]
+    },
+    {
+      "name": "工程の記録と受け入れ条件の確認",
+      "tasks": [
+        "T13",
+        "T14"
+      ],
+      "after": [
+        {
+          "unit": "工程の差し込みとコピー",
+          "reason": "同じ test_tracker_redmine.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "完了の判定",
+      "tasks": [
+        "T15"
+      ],
+      "after": [
+        {
+          "unit": "ndf issues の読み取りと起票",
+          "reason": "同じ tickets_cli.py にサブコマンドを足す"
+        },
+        {
+          "unit": "工程の記録と受け入れ条件の確認",
+          "reason": "完了の判定が確認の表をチケット記録から読む"
+        }
+      ]
+    },
+    {
+      "name": "要求仕様書と参照の形",
+      "tasks": [
+        "T16",
+        "T17"
+      ],
+      "after": [
+        {
+          "unit": "管理先の部品",
+          "reason": "参照の形と URL を管理先の部品から作る。同じ test_tracker.py も触る"
+        },
+        {
+          "unit": "子のプロセスの環境",
+          "reason": "同じ domains/records/requirements_cmd.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "作業ブランチと GitHub の一覧と残した指摘",
+      "tasks": [
+        "T18",
+        "T19",
+        "T20"
+      ],
+      "after": [
+        {
+          "unit": "要求仕様書と参照の形",
+          "reason": "同じ test_tracker.py を触る"
+        },
+        {
+          "unit": "退行テストと設定の項目",
+          "reason": "同じ test_crossreview_report.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "照合して送る経路",
+      "tasks": [
+        "T21"
+      ],
+      "after": [
+        {
+          "unit": "質問と回答",
+          "reason": "承認が要るときに質問を作る"
+        },
+        {
+          "unit": "ndf issues の読み取りと起票",
+          "reason": "同じ tickets_cli.py に publish を足す"
+        },
+        {
+          "unit": "完了の判定",
+          "reason": "同じ tickets_cli.py のサブコマンドの登録を触る"
+        },
+        {
+          "unit": "工程の差し込みとコピー",
+          "reason": "同じ progress/units_invoke.py を触る"
+        },
+        {
+          "unit": "子のプロセスの環境",
+          "reason": "同じ core/plan/steps.py を触る"
+        },
+        {
+          "unit": "公開の照合",
+          "reason": "照合付きの送信を呼ぶ。同じ test_publish_check.py も触る"
+        }
+      ]
+    },
+    {
+      "name": "公開の承認の流用と登録",
+      "tasks": [
+        "T22"
+      ],
+      "after": [
+        {
+          "unit": "照合して送る経路",
+          "reason": "公開待ちの gate の後の再開に承認の流用を足す。同じ test_ticket_gate.py も触る"
+        }
+      ]
+    },
+    {
+      "name": "契約の文書と手順書",
+      "tasks": [
+        "T23",
+        "T24"
+      ],
+      "after": [
+        {
+          "unit": "完了の判定",
+          "reason": "文書が完了の判定のコマンドの契約を書く"
+        },
+        {
+          "unit": "作業ブランチと GitHub の一覧と残した指摘",
+          "reason": "文書がブランチ名と棚卸しの扱いを書く"
+        },
+        {
+          "unit": "公開の承認の流用と登録",
+          "reason": "文書が公開の承認の手順を書く"
+        },
+        {
+          "unit": "要求仕様書と参照の形",
+          "reason": "文書が参照の形を書く"
+        }
+      ]
+    }
+  ]
+}
