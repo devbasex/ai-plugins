@@ -336,6 +336,15 @@ def plain_result(number: int, merge_sha: str, found: PlainFound, how: str, note:
 _BASE_LINE, _HEAD_LINE, _COMMIT_LINE = "承認したマージ先:", "承認した先頭:", "マージのコミット:"
 _OUTPUTS_LINE, _REVOKED_LINE, _SEND_LINE, _ACTOR_LINE = "違い:", "根拠の却下:", "送信の記録:", "主体:"
 _NO_DIFFERENCE, _UNATTRIBUTED = "違い無し", "確定していない"
+# 承認の 6 項目の見出し。`PlainBinding` の欄の順に並べ、`_binding_lines` が書き `_binding_of` が読み戻す
+_BINDING_HEADS = (
+    merge_approval.APPROVAL_LINE,
+    merge_approval.PRESENTED_LINE,
+    merge_approval.CONFIG_LINE,
+    merge_approval.METHOD_LINE,
+    _BASE_LINE,
+    _HEAD_LINE,
+)
 # 突き合わせの項目 → 違いを確かめたときの `outputs` の値（ほかに載る値は `unknown` だけ）
 _CONFIRMED: dict[str, Any] = {"base_drift": DRIFT, "config_drift": DRIFT, "approval_revoked": True, "stale_base": True}
 
@@ -392,8 +401,7 @@ class PlainRecords(NamedTuple):
 
 
 def _binding_lines(b: PlainBinding) -> str:
-    heads = (merge_approval.APPROVAL_LINE, merge_approval.PRESENTED_LINE, merge_approval.CONFIG_LINE, merge_approval.METHOD_LINE)
-    return "".join(f"{head} {value}\n" for head, value in zip((*heads, _BASE_LINE, _HEAD_LINE), b))
+    return "".join(f"{head} {value}\n" for head, value in zip(_BINDING_HEADS, b))
 
 
 def render_send(b: PlainBinding) -> str:
@@ -468,9 +476,9 @@ def _number(value: Optional[str]) -> Optional[int]:
 
 
 def _binding_of(fields: dict[str, str]) -> Optional[PlainBinding]:
-    approval = _number(fields.get(merge_approval.APPROVAL_LINE))
-    presentation = _number(fields.get(merge_approval.PRESENTED_LINE))
-    heads = (merge_approval.CONFIG_LINE, merge_approval.METHOD_LINE, _BASE_LINE, _HEAD_LINE)
+    approval_head, presented_head, *heads = _BINDING_HEADS
+    approval = _number(fields.get(approval_head))
+    presentation = _number(fields.get(presented_head))
     texts = [fields[head] for head in heads if head in fields and fields[head]]
     if approval is None or presentation is None or len(texts) != len(heads):
         return None
