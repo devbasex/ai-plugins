@@ -290,12 +290,17 @@ def _get_checks(protection: dict) -> GetChecks:
     return GetChecks(tuple(found + added), frozenset(c.context for c in found if c.app_id is None))
 
 
+def _check_rows(rows: Any) -> bool:
+    """必須チェックの一覧の形か（一覧であり、各行が `context` が文字列の辞書）。"""
+    return isinstance(rows, list) and all(isinstance(r, dict) and isinstance(r.get("context"), str) for r in rows)
+
+
 def _query_checks(rule: dict) -> Optional[list[RequiredCheck]]:
     """照会の `branchProtectionRule` の必須チェック（`requiresStatusChecks` が真のときだけ）。真なのに一覧を読めなければ None。"""
     if not rule.get("requiresStatusChecks"):
         return []
     rows = rule.get("requiredStatusChecks")
-    if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("context"), str) for r in rows):
+    if not _check_rows(rows):
         return None
     return [RequiredCheck(r["context"], _app_id(r)) for r in rows]
 
@@ -327,7 +332,7 @@ def _ruleset_part(rules: Sequence[dict]) -> Optional[Required]:
         params = params if isinstance(params, dict) else {}
         if kind == REQUIRED_RULE:
             rows = params.get(REQUIRED_RULE)
-            if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("context"), str) for r in rows):
+            if not _check_rows(rows):
                 return None
             checks += [RequiredCheck(r["context"], _sender(r.get(INTEGRATION_ID))) for r in rows]
         elif kind == PULL_REQUEST_RULE:
