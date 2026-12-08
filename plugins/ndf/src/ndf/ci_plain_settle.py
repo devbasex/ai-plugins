@@ -26,7 +26,6 @@ from ndf.adapters import github_merge, github_queue, github_rules
 from ndf.adapters.github import Authored, MergeOutcome, Pull, Viewer
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.publish import Publisher, SteadySecret
-from ndf.contracts import result
 from ndf.core import branch_strategy, merge_approval, merge_method
 from ndf.domains.release.dispatch_decide import epoch_of
 
@@ -382,11 +381,8 @@ def found_merged(run: Run, route: str) -> dict:
     held = _unverified_hold(run, read, read.records, chosen, judged, ALREADY)
     if held is not None:
         return held
-    number = run.pull.number
     if judged.send is None:
-        items = records_of_merge.pr_items(number, run.merge_sha)
-        detail = github_merge.already_merged(number)
-        return result.result(records_of_merge.TOOL, result.OK, detail, items=items, metrics={"merge": ALREADY})
+        return records_of_merge.plain_result(run.pull.number, run.merge_sha, records_of_merge.PlainFound({}, [], ()), ALREADY)
     if route != github_merge.ALREADY_SETTLED:
         return _unsettled_result(run, ALREADY, judged.found.outputs, None, read.records)
     return _write_and_confirm(run, read, judged, judged.send.comment_id, ALREADY)
