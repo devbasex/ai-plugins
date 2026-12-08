@@ -151,23 +151,40 @@ graph TB
 | データ | 保存先（`tickets/<所有者>/<リポジトリ>/` の下） | 形 | 主な項目 | 書き方 |
 | --- | --- | --- | --- | --- |
 | 送信待ち | `outbox.jsonl` | JSON Lines | 識別子・操作（記録ブロック / 注記 / 状態 / 起票 / 属性の変更 / 本文の差し替え）・宛先・内容・結果を待つか・承認の取り方と承認の識別子・状態・理由・結果の URL・結果を書き戻す先・本文の差し替えでは積んだ時点の区画の外の本文のハッシュ | 状態が変わるたびに 1 行足す。今の値は同じ識別子の最後の行 |
-| 接続の承認 | `approvals.jsonl` | JSON Lines | 設定のハッシュ・承認か取り消しか・承認者・時刻 | 追記だけ。有効なのは最後の 1 行だけ（下の段落） |
+| 接続の承認 | `approvals.jsonl` | JSON Lines | 設定のハッシュ・承認か取り消しか・承認者・時刻・承認の行の署名 | 追記だけ。有効なのは最後の 1 行だけ（下の段落） |
 | チケットのコピー | `copies/<番号>.json` | チケットごとの JSON | 題・本文・注記・状態と `is_closed`・`closed_on`・プロジェクト・読んだ時刻 | 読んだら置き換える |
 
-送信待ちの行は消さない。書き込みを後から「対象・操作・承認の取り方」でたどる記録を兼ねる（要求仕様の非機能の条件）。送信待ちの 1 件の状態は、次の 8 つである。
+送信待ちの行は消さない。書き込みを後から「対象・操作・承認の取り方」でたどる記録を兼ねる（要求仕様の非機能の条件）。
+
+**送信待ちの識別子は、同じ書き込みなら何度積んでも同じ値になるように決める。** 識別子は、リポジトリ・宛先・操作・由来の鍵を並べた値のハッシュ（SHA-256 の先頭 16 文字）である。内容（AI が書く本文や題）は、打ち直しのたびに言い回しが変わりうるので含めない。由来の鍵は、積むコマンドが次の表のとおりに作る。
+
+| 操作 | 由来の鍵 |
+| --- | --- |
+| 記録ブロック | 無し（宛先ごとに 1 件で、新しい内容は古い行を置き換える。下の段落） |
+| 注記 | 注記の種類（振り返り・クリーンアップ・起票の由来など）と、その注記の元になった工程の対象（PR の番号や由来のチケット番号） |
+| 状態 | 変える先の状態の ID |
+| 起票 | cross-review の残した指摘では PR の番号と指摘の識別子。まとめでは元のチケット番号の並び。範囲外の起票では、`add create --key <鍵>` で呼び出し側の AI が渡す鍵（元のチケット番号と、範囲外の項目の短い名前） |
+| 属性の変更 | 属性の名前と変えた後の値 |
+| 本文の差し替え | 差し替えた後の本文のハッシュ |
+
+積む操作は、同じ識別子の行が「取り下げ」以外の状態で既にあれば、積まずにその行の状態と結果の URL を返す。「取り下げ」なら積まずに、取り下げ済みと返す（利用者が取り下げたものを AI の打ち直しで戻さない。戻すのは `edit --retry` だけ）。起票と注記の末尾に書く `ndf-id` の行（決定 10）にも、この識別子を使う。そのため、止まった工程のコマンドを打ち直しても、応答を失った後に打ち直しても、cross-review を打ち直しても、行は増えず、反映済みなら結果の URL を読んで先へ進める。
+
+送信待ちの 1 件の状態は、次の 8 つである。
 
 | 状態 | 意味 | 送る処理が送るか | `pending` に出すか |
 | --- | --- | --- | --- |
-| 送信待ち | まだ送っていない | 承認があれば送る | 出す |
+| 送信待ち | まだ送っていない。キーを持たないプロセスが積んだ行と、人へ問えない実行で積んだ行もこの状態のまま残る | 承認があれば送る | 出す |
 | 送信中 | 送る処理が送り始めた | — | 出す |
 | 保留 | 重複の候補か、積んだ後に前提が変わった | 送らない | 出す |
 | 失敗 | 拒否・無応答・読み直しの不一致 | 送らない | 出す |
-| 見送り | 利用者が承認しなかった・人へ問えない実行だった | 送らない | 出す |
+| 見送り | `sync` が承認の質問を返し、利用者が「見送り」と答えた（`sync --request` が照らした回答）。または端末の確認で利用者が承認しなかった | 送らない | 出す |
 | 反映済み | 読み直しで反映を確かめた | 送らない | 出さない |
 | 置き換え済み | 同じ宛先の記録ブロックの新しい 1 件に中身を引き継いだ | 送らない | 出さない |
 | 取り下げ | 利用者が取り下げた | 送らない | 出さない |
 
-**接続の承認は、リポジトリごとに最後の 1 行だけが有効である。** 最後の行が承認で、そのハッシュが今の設定のハッシュと同じときだけ承認がある。設定のハッシュが最後の承認と違うことに気づいたコマンドは、取り消しの行を足す。そのため、設定を変えた後にブランチの切り替え・revert・AI の編集で前の内容へ戻っても、前の承認は戻らない。利用者は `ndf tickets revoke` で、いつでも取り消しの行を足せる。
+「見送り」になるのは、利用者に問うて断られたときだけである。キーを持たないプロセスや人へ問えない実行（「キーの有無と読み書き」の表の 3 行目以降）は質問を作らないので、その書き込みは「送信待ち」のまま残り、後でキーを持つ会話の `sync` が送る。受け入れ条件 15 の「人へ問えない実行のときは書き込まない。内容は残り、成功と記録しない」は、この「送信待ちのまま残り、積んだ工程は成功と記録せずに止まる」ことで満たす。
+
+**接続の承認は、リポジトリごとに最後の 1 行だけが有効である。** 最後の行が承認で、そのハッシュが今の設定のハッシュと同じで、署名が正しいときだけ承認がある。署名は、承認の行の中身に対する API キーを鍵にした HMAC-SHA256 である。承認の行を書く `connect` と、都度承認の回答を記録する hook は、キーを持つ会話の中で動くので署名を作れる。キーを持たないレーンや NDF が起動した AI が承認の記録のファイルへ直接行を書いても、署名を作れないので承認にならない。利用者がキーを替えたときは、前の承認は無効になり、承認し直す。設定のハッシュが最後の承認と違うことに気づいたコマンドは、取り消しの行を足す。そのため、設定を変えた後にブランチの切り替え・revert・AI の編集で前の内容へ戻っても、前の承認は戻らない。利用者は `ndf tickets revoke` で、いつでも取り消しの行を足せる。
 
 記録ブロックは、チケットの本文の末尾に NDF が持つ 1 区画で、`<pre>` と `</pre>` で囲み、内側の 1 行目に区画の目印を置く。中身は GitHub の Issue の本文に書くのと同じ Markdown（`## 進行`・受け入れ条件の確認の表など）である。
 
@@ -179,8 +196,16 @@ graph TB
 
 | ロック | 持つ処理 | 守ること | 取れないとき |
 | --- | --- | --- | --- |
-| `outbox.lock` | 積む操作（今の内容を読み、重ね、古い行を置き換え済みにし、追記するまで）と、送る処理が行の状態を足す 1 回ずつ | 読んでから追記するまでの間に、別の積む操作の追記が入らない | `locks.append` の秒まで待ち、待ち切れなければ積まずに止まる |
+| `outbox.lock` | 積む操作（今の内容を読み、重ね、古い行を置き換え済みにし、追記するまで）・`edit` のすべて（`--field`・`--duplicate-of`・`--new`・`--retry`・`--drop`）・送る処理が行の状態を足す 1 回ずつ | 読んでから追記するまでの間に、ほかの処理の追記が入らない | `locks.append` の秒まで待ち、待ち切れなければ何も足さずに止まる |
 | `send.lock` | 送る処理（`sync` と、前景のコマンドが内側で呼ぶ送信）の全体 | 同じ行を 2 つの処理が読んで、起票や注記を 2 回送らない | 待たずに送信を飛ばし、結果に「ほかの処理が送信中」と出す。積んだ内容は残る |
+
+送る処理は、1 件ごとに次の順で進める。HTTP のリクエストを出す間は `outbox.lock` を持たない。
+
+1. `outbox.lock` の中で、その行の最新の状態を読み直す。「送信待ち」でなければ（取り下げ・置き換え済みなど）送らない。「送信待ち」なら「送信中」の行を足す
+2. ロックの外で送り、読み直す
+3. `outbox.lock` の中で、読み直した内容でチケットのコピーを置き換え、その後に「反映済み」か「失敗」の行を足す
+
+`edit --drop` と、新しい記録ブロックによる置き換えは、「送信中」の行には効かない（`edit --drop` は理由を示して断る）。3 のとおりコピーの置き換えと「反映済み」を同じロックの中で行うので、「反映済み」を見た積む操作は、必ず新しいコピーを土台にする。
 
 Redmine の本文を書き換えるのは `send.lock` を持つ送る処理だけなので、`redmine` のリポジトリでは今の `core/issue_body.py` の番号ごとの本文のロックの代わりに、この 2 つを使う。
 
@@ -216,10 +241,12 @@ Redmine の本文を書き換えるのは `send.lock` を持つ送る処理だ�
 | 記録ブロック | 設定の `project` のチケットの、記録ブロックの中だけ |
 | 注記 | 設定の `project` のチケットへの注記の追加 |
 | 状態 | 設定の `project` のチケットを、`statuses` の 3 つの ID のどれかへ変える |
-| 起票 | 設定の `project` への起票で、題・本文・親チケットだけを持つもの |
-| 属性の変更 | 設定の `project` のチケットの、対象バージョン（既にあるもの）と親チケットの付け替えだけ |
+| 起票 | 設定の `project` への起票で、題・本文・親チケットだけを持つもの。親チケットを付けるときは、親も設定の `project` のチケットに限る |
+| 属性の変更 | 設定の `project` のチケットの、対象バージョン（既にあるもの）と親チケットの付け替えだけ。付け替え先の親も設定の `project` のチケットに限る |
 
-範囲の外として必ず問うのは、本文の差し替え（人が書いた本文を書き換える）、`edit --field` で項目を足した書き込み（受け入れ条件 13 のとおり人が値を渡したことを、値を示した質問で確かめる）、設定の `project` 以外のチケットへの書き込みである。チケットのプロジェクトは、送る直前に読んだチケットの応答の `project` で確かめる。DELETE はどの操作にも無く、送る処理は出さない。
+範囲の外として必ず問うのは、本文の差し替え（人が書いた本文を書き換える）、`edit --field` で項目を足した書き込み（受け入れ条件 13 のとおり人が値を渡したことを、値を示した質問で確かめる）、設定の `project` 以外のチケットへの書き込みである。DELETE はどの操作にも無く、送る処理は出さない。
+
+チケットが設定の `project` のものかは、数値の ID どうしで比べる。設定の `project` は識別子（`sample` など）だが、チケットの応答の `project` は数値の `id` と `name` しか持たないためである。送る処理は、設定の識別子を `GET /projects/<識別子>.json` で数値の `id` に解決し（同じ `sync` の中では 1 回だけ読む）、送る直前に読んだチケット（親チケットを付けるときは親も）の `project.id` と比べる。解決できなければ、すべての書き込みを範囲の外として問う。テストの差し替えの応答も、この実際の形（`project` に `id` と `name`）にする。
 
 ### チケットを指す書き方
 
@@ -234,13 +261,13 @@ Redmine の本文を書き換えるのは `send.lock` を持つ送る処理だ�
 
 | コマンド | すること | キー |
 | --- | --- | --- |
-| `connect [--question \| --request <ID>]` | 接続先・プロジェクト・状態の ID・承認の取り方・設定のハッシュを示し、接続の承認を取る。引数が無ければ端末の確認で取る（「端末の確認」）。`--question` は、端末の確認の代わりに区分 `ndf-ask:redline:C7` の質問を `gate` で返し、質問のリクエストの識別子を残す。`--request <ID>` は、その識別子の質問に hook が記録した回答を照らし、承認なら承認の行を足す | 不要 |
+| `connect [--question \| --request <ID>]` | 接続先・プロジェクト・状態の ID・承認の取り方・設定のハッシュを示し、接続の承認を取る。引数が無ければ端末の確認で取る（「端末の確認」）。`--question` は、端末の確認の代わりに区分 `ndf-ask:redline:C7` の質問を `gate` で返し、質問のリクエストの識別子を残す。`--request <ID>` は、その識別子の質問に hook が記録した回答を照らし、承認なら承認の行を足す | 必須（承認の行に署名する） |
 | `revoke` | このリポジトリの接続の承認を取り消す（取り消しの行を足す） | 不要 |
 | `show <番号>` | 題・本文・状態を返す。キーがあれば読んでコピーを置き換える | あれば使う |
 | `search <語>` | 開いたチケットと閉じたチケットを検索する | 必須 |
-| `add <操作> <宛先> --file <内容>` | 書き込みを送信待ちに積む。`<操作>` は `block`・`note`・`status`・`create`・`attr`・`body`、`<宛先>` はチケット番号（起票ではプロジェクト）、`<内容>` は操作ごとの項目を持つ JSON のファイル（形は `tickets.args.schema.json`）。`--wait` を付けると結果を待つ書き込みになる | 不要 |
-| `pending` | 送らない状態を除いた送信待ちの一覧（宛先・操作・送る項目と値・状態・理由） | 不要 |
-| `edit <識別子> --field k=v \| --duplicate-of <番号> \| --new \| --retry \| --drop` | 必須の項目の値を足す・重複の判断・やり直し・取り下げ。`<識別子>` は送信待ちの識別子 | 不要 |
+| `add <操作> <宛先> --file <内容> [--key <鍵>] [--wait]` | 書き込みを送信待ちに積む。`<操作>` は `block`・`note`・`status`・`create`・`attr`・`body`、`<宛先>` はチケット番号（起票ではプロジェクト）、`<内容>` は操作ごとの項目を持つ JSON のファイル（形は `tickets.args.schema.json`）。`--key` は識別子の由来の鍵（「データ構造」の表。範囲外の起票では必須）。`--wait` を付けると結果を待つ書き込みになる。同じ識別子の行が既にあれば積まずにその状態を返す | 不要 |
+| `pending` | 反映済み・置き換え済み・取り下げを除いた送信待ちの一覧（送信待ち・送信中・保留・失敗・見送りを、識別子・宛先・操作・送る項目と値・状態・理由とともに出す） | 不要 |
+| `edit <識別子> --field k=v \| --duplicate-of <番号> \| --new \| --retry \| --drop` | 必須の項目の値を足す・重複の判断・やり直し・取り下げ。`<識別子>` は送信待ちの識別子。`--retry` は、失敗・見送り・前提が変わった保留を、今の Redmine から前提を取り直して送信待ちへ戻す | 不要 |
 | `sync [<番号>…] [--request <ID>]` | `<番号>` のチケット（省けば送信待ちの宛先すべて）のコピーを読み直し、承認の要らない送信待ちを送る。承認の要る書き込みがあれば、端末なら端末の確認で 1 件ずつ問い、端末でなければ `gate` で質問を返して質問のリクエストの識別子を残す。`--request <ID>` は、その識別子の質問に hook が記録した回答を照らし、承認ならその質問に並べた書き込みだけを送り、見送りならそれらを見送りにする | 必須 |
 
 **端末の確認**は、標準入力と標準エラーがどちらも端末（tty）のときだけ受ける。今の起動の承認（`domains/settings/launch_config_cli.py` の `_confirm_terminal`）と同じ形で、内容の全文を表示し、承認者の名前と内容のハッシュの先頭 8 文字を打たせる。パイプ・引数・環境変数からは受けない。Claude Code のシェルツールは端末を持たないので、AI がシェルツールで打っても端末の確認は成り立たない。
@@ -259,6 +286,7 @@ Redmine の本文を書き換えるのは `send.lock` を持つ送る処理だ�
 | 応答が無い・接続できない | 時間の上限の秒と、送信待ちの識別子 |
 | 成功の応答だが読み直しで違う | 対象と、反映されていない項目 |
 | キーを持たないプロセスでコピーが無い | `ndf tickets sync <番号>` |
+| 送る直前に前提が変わった | 変わった前提と、`ndf tickets edit <識別子> --retry` |
 
 ### GitHub に書く形
 
@@ -270,6 +298,21 @@ Redmine の本文を書き換えるのは `send.lock` を持つ送る処理だ�
 | 作業の全体のブランチ | `<branch_prefix>123-<要約>`（設定の例では `feature/123-<要約>`。要約は英小文字・数字・ハイフン） |
 
 対象のチケット番号を `#123` だけの形や closing keywords の形で書いたコミットと PR の本文は、push と PR の作成の前に止める。止める場所は、今の closing keywords の検査と同じである。
+
+### 作業の全体のブランチを作るコマンド
+
+`redmine` のリポジトリでは、作業の全体のブランチの名前を NDF が組み立てて確かめる。受け取るのは今の `ndf worktree create` で、引数を足す。
+
+| 引数・場面 | 扱い |
+| --- | --- |
+| `ndf worktree create --ticket <番号> --summary <要約>` | 名前を `<branch_prefix><番号>-<要約>` に組み立てて作る。`<要約>` は英小文字・数字を `-` でつないだ形（`[a-z0-9]+(-[a-z0-9]+)*`）だけを受け、違えば形を示して止まる |
+| 名前を丸ごと渡す `ndf worktree create <ブランチ名>` で、`sprint/` から始まる名前 | `redmine` のリポジトリでは止め、`--ticket` と `--summary` を示す |
+| 名前を丸ごと渡す形で、`<branch_prefix>` から始まるが `<branch_prefix><数字>-<要約>` の形でない名前 | 形を示して止める（作業の全体のブランチと判定されない名前を作らない） |
+| 課題ごとのブランチ（`feat/issue-<番号>-<名前>`） | 今のまま名前を丸ごと受ける |
+| 1 つのスプリントに複数のチケットがある | `<番号>` には、スプリント実行計画の対象の先頭のチケット番号を使う。ほかのチケットは今と同じく計画と PR の本文の参照で結び付ける |
+| 進め方 `fast`（スプリントブランチを作らず、実装の PR がベースブランチへ直接入る） | その実装の PR のブランチを `<branch_prefix><番号>-<要約>` にする。利用先の規約のブランチ名は、ベースブランチへ入るブランチに付くためである。作業の全体のブランチと同じく承認の検査と後片付けの保護の対象になる |
+
+`<要約>` は呼び出し側の AI が題から作って渡す（決定 15）。
 
 ## 処理の流れ
 
@@ -300,7 +343,7 @@ stateDiagram-v2
     送信中 --> 失敗: 拒否・無応答・不一致
     送信中 --> 送信待ち: 止まった送信で、反映されていなかった
     失敗 --> 送信待ち: やり直し・値の追加
-    保留 --> 送信待ち: 重複かを判断した
+    保留 --> 送信待ち: 重複かを判断した・前提を取り直した（edit --retry）
     見送り --> 送信待ち: やり直し
     送信待ち --> 置き換え済み: 同じ宛先の記録ブロックを新しく積んだ
     保留 --> 置き換え済み: 同じ
@@ -347,23 +390,38 @@ API キーを持つのは、利用者が `REDMINE_API_KEY` を入れて始めた
 | 並列開発計画のレーン（リレーハブが `ndf relay spawn --plan` で起動する Claude Code と、外のオーガナイザーのレーン） | `NDF_RELAY_PLAN` か `NDF_ORGANIZER_DIR` がある | 持たない | コピーを読む | 積むだけ |
 | 人のいない実行（サービスの実行ジョブ） | `NDF_FACTORY_RUN` がある | 持たない | コピーを読む | 積むだけ |
 
-`ndf relay run` は、利用者の端末で Claude Code を動かし続けるラッパーで、会話の文脈が一杯になる前に会話を起動し直して作業を続けさせる。ラッパー自身も `ndf` なので起動の直後にキーを取り出しており、そのままでは起動し直した会話がキーを失い、利用者の会話から Redmine へ何も送れなくなる。そこで、ラッパーは起動したときの環境にキーがあった場合に限り、起動し直す利用者の会話（4 つの変数のどれも無い会話）の環境へだけキーを戻す。レーン（`ndf relay spawn --plan`）・NDF が起動した AI・ほかの子には戻さない。戻す相手は、利用者が最初にキーを入れた会話の続きだけなので、キーを持つプロセスの範囲は起動し直す前と変わらない。
+`ndf relay run` は、利用者の端末で Claude Code を動かし続けるラッパーで、会話の文脈が一杯になる前に会話を起動し直して作業を続けさせる。ラッパー自身も `ndf` なので起動の直後にキーを取り出しており、そのままでは起動し直した会話がキーを失い、利用者の会話から Redmine へ何も送れなくなる。そこで、キーを戻すのは端末で利用者が起動したラッパー（`NDF_RELAY_SPAWNED` が無い `ndf relay run`）に限り、起動したときの環境にキーがあった場合だけ、起動し直す利用者の会話の環境へ戻す。リレーハブが `ndf relay spawn` で起動する名前つきのラッパー（`--plan` の有無によらず `NDF_RELAY_SPAWNED` がある）は、キーを戻さない。さらに `domains/relay/hub.py` の `spawn_env` は `REDMINE_API_KEY` を空文字で明示的に入れる。tmux の `new-session` は渡した名前だけを上書きするので、渡さないと、利用者がキーを入れたシェルで立てた tmux サーバーのグローバル環境のキーが、spawn した会話に残るためである。NDF が起動した AI・ほかの子にも戻さない。戻す相手は、利用者が最初にキーを入れた会話の続きだけなので、キーを持つプロセスの範囲は起動し直す前と変わらない。
 
 前景のコマンドは、子を起動する前に対象のチケットのコピーを用意する。クローズの判定などをキーを持たないプロセスが行うときは、コピーで判定する。
 
-送る処理は、送る直前に Redmine を読み、積んだ時点の前提が変わっていないかを確かめる。前提は、チケットが開いているか、`closed_on` が積んだ時点と同じか、本文の差し替えでは記録ブロックの外の本文のハッシュが積んだ時点と同じか、である。違えば送らずに保留にし、変わった前提を理由に出す。記録ブロックの書き込みは、送る直前に読んだ本文の区画だけを差し替えるので、積んだ後の人の編集は残る。直前の読み取りから送るまでの間の編集だけは上書きしうる（決定 9 の代償）。
+**送る処理は、送る直前に Redmine を読み、その操作が積んだ時点の前提に立っているかを確かめる。** 確かめる前提は操作ごとに違う。前提が変わっていれば送らずに保留にし、変わった前提と `edit --retry` を理由に出す。利用者が内容を見て `edit --retry` を打つと、今の Redmine から前提を取り直して送信待ちへ戻る。
+
+| 操作 | 確かめる前提 |
+| --- | --- |
+| 記録ブロック・注記 | 無し（閉じたチケットへの完了後の記録も送る）。記録ブロックは送る直前に読んだ本文の区画だけを差し替える |
+| 状態（`done`・`rejected`） | 積んだ時点で開いていて、今も開いている |
+| 状態（`reopen`） | 積んだ時点で閉じていて、`closed_on` が積んだ時点と同じ |
+| 起票 | 無し（重複は識別子と検索で見る） |
+| 属性の変更 | 無し |
+| 本文の差し替え | 記録ブロックの外の本文のハッシュが、積んだ時点と同じ |
+
+同じ送る処理の中で NDF 自身が送った書き込み（完了への変更など）で変わった値は、前提の変化に数えない。送る処理は、反映済みにした書き込みの読み直しの値で、同じチケットの後の行の前提を取り直す。記録ブロックは、積んだ後の人の編集も残る。直前の読み取りから送るまでの間の編集だけは上書きしうる（決定 9 の代償）。
 
 ### キーを持たないプロセスが結果を待つとき
 
-キーを持たないプロセスが結果を待つ書き込み（起票・クローズなど）を積んだときは、止まったことを知らせ、キーを持つ会話に送らせてから続ける。
+キーを持たないプロセスが結果を待つ書き込み（起票・クローズなど）を積んだときは、止まったことを知らせ、キーを持つ会話に送らせてから続ける。どのプロセスでも、積んだコマンドは「Redmine への送信待ち」を停止理由にし、送信待ちの識別子とチケットの URL を結果に出し、成功とは記録しない。打ち直したコマンドは、識別子が同じなので新しい行を積まず、反映済みなら結果の URL を読んで先へ進む（「データ構造」）。保留・失敗・見送りになったときも、同じ経路で知らせる。
 
-1. 積んだコマンドは「Redmine への送信待ち」を停止理由にし、送信待ちの識別子とチケットの URL を結果に出す。成功とは記録しない
-2. 並列開発計画のレーンでは、計画のリクエスト（`ndf lanes question` がレーンの質問を載せるのと同じ仕組み）に、送信待ちの識別子と URL を載せる。外のオーガナイザーのレーンでは、オーガナイザーとのやり取りの保存先（`NDF_ORGANIZER_DIR`）へ同じ内容を書く
-3. キーを持つ会話（conductor を動かす利用者の会話）が `ndf tickets sync` を打つ。承認が要れば利用者に問う。送れたら、リクエストに結果の URL を添えて答える（`ndf lanes answer`）
-4. レーンは回答を受けて、止まった工程のコマンドを打ち直す。打ち直したコマンドは送信待ちの結果（反映済みと結果の URL）を読んで先へ進む
-5. 待つ間、レーンはその結果を使わない作業を先に進める。無ければ止まって待つ
+| プロセス | 知らせる先と手段 | 送る人 | 再開の仕方 |
+| --- | --- | --- | --- |
+| 前景のコマンドが起動する子（バックグラウンドで続く工程） | 工程の記録の停止理由。利用者の会話が `ndf progress wait` で読む | 利用者の会話の AI が `ndf tickets sync` を打つ（承認が要れば利用者に問う） | `wait` の次の手に従い、利用者の会話が工程のコマンドを打ち直す |
+| NDF が起動した AI | その AI を起動したコマンドの結果（worker の報告など）。呼び出し元の会話が読む | 呼び出し元が利用者の会話なら、その AI が `ndf tickets sync` を打つ。呼び出し元がレーンなら、下のレーンの行と同じ | 呼び出し元が止まった工程のコマンドを打ち直す |
+| 並列開発計画のレーン（`NDF_RELAY_PLAN`） | 計画のリクエスト。新しい種類 `tickets_pending` を足し、中身に送信待ちの識別子・状態・チケットの URL を持つ | 計画を動かす conductor（利用者の会話。キーを持つ）が `ndf tickets sync` を打つ。都度承認なら利用者に問い、設定で許可なら問わない。保留の重複の判断も conductor の会話の AI が行う | conductor が送信の結果を `ndf lanes answer <計画> <リクエスト> --result sent --by organizer` で記録する。回答は今の返送の仕組み（`progress/plan/deliver.py`。開いた質問の画面への入力か、起動し直し）でレーンへ届き、レーンは止まった工程のコマンドを打ち直す |
+| 外のオーガナイザーのレーン（`NDF_ORGANIZER_DIR`） | オーガナイザーへの知らせ（`organizer-notice`）に、送信待ちの識別子・URL と「このマシンのキーを持つ会話で `ndf tickets sync` を打つ」を書く | 扱えない。送信待ちはレーンのマシンの状態の保存先にあり、外のオーガナイザー（サービス）は送れない | 送れないので止まったままにする。そのマシンで利用者がキーを持つ会話から `sync` を打った後に、レーンの工程を打ち直す |
+| 人のいない実行（`NDF_FACTORY_RUN`） | 実行の結果の停止理由 | 扱えない。人も、キーを持つ会話もいない | 止まったままにし、理由を出す。送信待ちは残る |
 
-設定で許可でも、レーンはキーを持たないので同じ流れになる。
+`tickets_pending` の回答は承認ではなく「送信が終わった」ことの記録なので、回答者はオーガナイザー（`--by organizer`）とし、回答の値は `sent` だけにする。今の `progress/plan/__init__.py` の `answerable_request` は、`--by organizer` に `returned` しか許さない。この設計では、種類が `tickets_pending` のリクエストに限り `--by organizer` の `sent` を許すように広げる。利用者に問うていない回答を `--by human` として記録しない。`sent` を記録する前に、`ndf lanes answer` はリクエストの識別子の送信待ちが反映済みかを確かめ、違えば断る。
+
+待つ間、レーンはその結果を使わない作業を先に進める。無ければ止まって待つ。設定で許可でも、レーンはキーを持たないので同じ流れになる。
 
 ### 承認とキーで防げる範囲
 
@@ -375,11 +433,15 @@ API キーを持つのは、利用者が `REDMINE_API_KEY` を入れて始めた
 | `.ndf/project.json` を書き換えて `setting` にする・接続先を変える | 防ぐ | 設定のハッシュが変わり、接続の承認がやり直しになる |
 | AI が返しうる会話（4 つの変数のどれかがある会話）で質問に自分で答える | 防ぐ | hook がその会話の回答を記録しない |
 | シェルツールから端末の確認を通す | 防ぐ | 端末の確認は tty でしか受けず、シェルツールは tty を持たない |
-| 擬似端末（`script` など）を作って端末の確認を打つ | 防がない | 利用者の権限のプロセスの tty と人の操作は見分けられない |
-| 承認の記録のファイルを直接書き換える | 防がない | 利用者の権限で書ける（今の起動の承認と同じ） |
-| 環境変数のキーを読み、`curl` などで Redmine へ直接書く・キーを出力に出す | 防がない | キーを入れた会話では、AI のシェルツールとサブエージェントが環境変数を読める |
+| キーを持たないプロセス（レーン・NDF が起動した AI など）が、承認の記録のファイル（接続の承認と回答の記録）へ偽の行を書く | 防ぐ | 承認の行と、tickets の質問への回答の行は、API キーを鍵にした署名（HMAC-SHA256）を持つ。キーを持たないプロセスは署名を作れず、送る処理は署名の無い行・合わない行を承認にしない |
+| キーを持たないプロセスが、擬似端末を作って端末の確認を打つ | 防ぐ | 端末の確認を受ける `sync` はキーが無いと動かない |
+| キーを入れた会話の AI が、擬似端末（`script` など）を作って端末の確認を打つ | 防がない | 利用者の権限のプロセスの tty と人の操作は見分けられない |
+| キーを入れた会話の AI が、署名を作って承認の記録のファイルを直接書く | 防がない | その会話はキーを読めるので署名を作れる |
+| キーを入れた会話の AI が、環境変数のキーを読み、`curl` などで Redmine へ直接書く・キーを出力に出す | 防がない | キーを入れた会話では、AI のシェルツールとサブエージェントが環境変数を読める |
 
-最後の 3 つは、会話にキーを入れる限り残る危険である。防ぐには、会話の AI がキーを読めない置き方（会話の外のプロセスだけがキーを持つ）が要り、要求仕様書の「API キーは環境変数からだけ読む」（受け入れ条件 22）と両立しない。この危険をどう扱うかは「人へ残す判断」に置く。
+防がない 3 つは、どれもキーを入れた会話の AI がキーを読めることから生じ、会話にキーを入れる限り残る危険である。防ぐには、会話の AI がキーを読めない置き方（会話の外のプロセスだけがキーを持つ）が要り、要求仕様書の「API キーは環境変数からだけ読む」（受け入れ条件 22）と両立しない。この危険をどう扱うかは「人へ残す判断」に置く。
+
+回答を記録する hook は、利用者の会話の Claude Code の子として動き、会話の環境のキーを読めるので、tickets の質問への回答の行に署名を足す。起動の承認の回答の行は今のまま（署名を持たない）で、起動の承認の振る舞いは変えない。
 
 ## 非機能の実現方式
 
@@ -444,8 +506,8 @@ Redmine の応答は差し替える。
 | AC2・I5 | 要求から完了・クローズ・棚卸しまで通して、GitHub の Issue の作成・読み取り・書き換えが 0 件 | どれか 1 つの呼び出しを GitHub の実装に固定する |
 | AC3 | 設定の欠け・キーの欠け・401・403・404・422・無応答が、それぞれ原因の分かる停止理由になる | 状態を 1 つの文にまとめる |
 | AC4・I6 | 工程に入るたびに記録ブロックの進行が変わり、区画の外の本文と注記は変わらない。送信待ち・失敗・見送りの上に重ねた変更が落ちず、古い行は置き換え済みになって送られず `pending` にも出ない。改行が CRLF で返る本文でも区画を特定できる | 本文全体を差し替える。重ね合わせを外す。古い行を送信待ちのまま残す。改行をそろえずに比べる |
-| 排他 | `outbox.lock` を持った状態で積む操作を呼ぶと待ち、`send.lock` を持った状態で `sync` を呼ぶと送らずに「ほかの処理が送信中」を返す（ロックは同じプロセスの中で取って確かめ、本物の時間を待たない） | ロックを外す |
-| 前提の変化 | 積んだ後に区画の外の本文が変わった本文の差し替えと、`closed_on` が変わった書き込みは送らずに保留になる | 送る直前の確かめを外す |
+| 排他 | `outbox.lock` を持った状態で積む操作と `edit` を呼ぶと待ち、`send.lock` を持った状態で `sync` を呼ぶと送らずに「ほかの処理が送信中」を返す。「送信中」を足す前に取り下げた行は送らない。コピーの置き換えより先に「反映済み」が見えない（ロックは同じプロセスの中で取って確かめ、本物の時間を待たない） | ロックを外す。送信中へ進める前の読み直しを外す。反映済みをコピーの置き換えより先に足す |
+| 前提の変化 | 積んだ後に区画の外の本文が変わった本文の差し替え、人が閉じたチケットへの `done`、`closed_on` が変わったチケットへの `reopen` は送らずに保留になり、`edit --retry` で送信待ちへ戻る。閉じたチケットへの記録ブロックと注記、同じ `sync` で NDF が完了にした後の記録ブロックは保留にならない | 送る直前の確かめを外す。どの操作にも開いていることを求める |
 | AC5 | 受け入れ条件の確認・クリーンアップ・振り返り・起票の由来がチケットに残る | 記録 1 種類を GitHub のままにする |
 | AC6 | 閉じてよい判定で完了の状態になり、閉じない判定では状態が変わらない | 判定を見ずに状態を送る |
 | AC7 | 重複が無ければ 1 件起票し、あれば起票せず由来の注記になる | 検索を閉じたチケット抜きにする。保留を外す |
@@ -453,17 +515,18 @@ Redmine の応答は差し替える。
 | AC9 | まとめ用のチケットの 1 行目に元の一覧があり、まとめ用を閉じた後にだけ元を閉じる | 順序を入れ替える |
 | AC10 | 1 回の応答の上限を超える件数の開いたチケットを全件読み、行わなかった操作と理由が報告に出る | 1 ページだけ読む。対応先の無い操作を黙って捨てる |
 | AC11・I3 | 204 で状態が変わらない応答を失敗にする。CRLF で返る本文は、反映されていれば一致にする | 読み直しを外す。改行をそろえずに比べる |
-| AC12・I4 | 応答を失った起票と注記をやり直しても 1 件のまま | 送る前の識別子の検索を外す |
+| AC12・I4 | 応答を失った起票と注記をやり直しても 1 件のまま。同じコマンドを打ち直しても（止まった工程の打ち直し・cross-review の打ち直し）送信待ちの行が増えず、反映済みなら結果の URL を返す | 送る前の識別子の検索を外す。識別子を呼び出しごとの乱数にする |
 | AC13 | 422 で値を作らず内容が残り、値を足すと起票できる | 既定値を入れる。失敗の行を消す |
 | AC14・I1 | 都度承認で承認の記録が無いとき、POST・PUT・PATCH・DELETE が 0 件。質問は宛先の URL・メソッドと、送る項目と値のすべて（題・本文・状態・属性・`--field` の項目）を持ち、区分は C8。質問の後で送る内容が変わると送らない。1 件で質問に収まらない書き込みは質問を返さず、端末の確認を求める。標準入力が端末でない `sync` は端末の確認を受けない | 承認の確認を外す。質問の後で内容を変える。質問から題や状態を省く。本文を切り詰めて問う |
-| AC15 | 見送りと人へ問えない実行で書かず、内容が残り、成功と記録しない | 見送りを反映済みにする |
-| AC16 | 承認した設定の `setting` では、「設定で許可の範囲」の書き込みを質問なしで送る。範囲の外（本文の差し替え・`--field` を足した書き込み・別のプロジェクトのチケット）は問う | 常に質問を返す。範囲の検査を外す |
-| AC17 | 未設定・読めない値・承認後に書き換えた設定では、質問なしで送らない。承認の後に設定を変えてから前の内容へ戻しても、`revoke` の後も、承認し直すまで質問なしで送らない | ハッシュを照らさない。最後の行でなく、同じハッシュの承認の行を探す |
+| AC15 | 見送りと人へ問えない実行で書かず、内容が残り、成功と記録しない。人へ問えない実行とキーを持たないプロセスが積んだ行は「送信待ち」のまま残り、後でキーを持つ会話の `sync` が送る | 見送りを反映済みにする。キーを持たないプロセスの行を見送りにする |
+| AC16 | 承認した設定の `setting` では、「設定で許可の範囲」の書き込みを質問なしで送る。範囲の外（本文の差し替え・`--field` を足した書き込み・別のプロジェクトのチケットと親チケット）は問う。プロジェクトは識別子を数値の ID に解決して比べ、解決できなければ問う（差し替えの応答の `project` は `id` と `name` だけを持つ） | 常に質問を返す。範囲の検査を外す。`name` と識別子を比べる |
+| AC17 | 未設定・読めない値・承認後に書き換えた設定では、質問なしで送らない。承認の後に設定を変えてから前の内容へ戻しても、`revoke` の後も、承認し直すまで質問なしで送らない。署名の無い・合わない承認の行と回答の行は承認にならない | ハッシュを照らさない。最後の行でなく、同じハッシュの承認の行を探す。署名を確かめない |
 | AC18 | 承認ゲートの定義が 2 つのまま | 承認ゲートを足す |
-| AC19 | 作業の全体のブランチが、設定の `branch_prefix` を使った `<branch_prefix><番号>-<要約>` になる | `sprint/` を作る。接頭辞を `feature/` に固定する |
+| AC19 | 作業の全体のブランチが、設定の `branch_prefix` を使った `<branch_prefix><番号>-<要約>` になる（`ndf worktree create --ticket --summary`。`fast` の実装の PR のブランチも同じ）。要約の形が違う名前と、`redmine` での `sprint/` の名前は止まる | `sprint/` を作る。接頭辞を `feature/` に固定する。要約の形を確かめない |
 | AC20 | そのブランチが承認の検査・マージ済みの判定・後片付けで `sprint/` と同じ扱いになる | どれか 1 か所を接頭辞の直接の比較に戻す |
 | AC21 | 対象の番号を `#<番号>` や closing keywords で書いたコミットと PR の本文が止まる | 参照の形を `#<番号>` にする |
-| AC22・I2 | 目立つ値のキーが、出力・書いたファイル・送る本文・子の環境と引数に現れない。承認していない URL へ送らない | 取り出しを外す。伏せ字の対象に足さない |
+| AC22・I2 | 目立つ値のキーが、出力・書いたファイル・送る本文・子の環境と引数に現れない。承認していない URL へ送らない。`ndf relay spawn` の環境は `REDMINE_API_KEY` を空文字で持ち、`NDF_RELAY_SPAWNED` のあるラッパーは起動し直す会話にキーを戻さない | 取り出しを外す。伏せ字の対象に足さない。spawn の環境でキーを上書きしない。spawn のラッパーでもキーを戻す |
+| レーンの送信待ち | レーンが結果を待つ書き込みを積むと、種類 `tickets_pending` のリクエストが開く。`ndf lanes answer --result sent --by organizer` は、その送信待ちが反映済みのときだけ記録でき、ほかの種類のリクエストでは今のとおり `returned` しか受けない。外のオーガナイザーのレーンと人のいない実行は、送らずに理由を出して止まる | `sent` を `--by human` で記録する。反映済みを確かめない。ほかの種類にも `sent` を許す |
 | AC23・AC24・I7 | 今あるテストがすべて通り、`markdown` の値でも今と同じ呼び出しになる | `redmine` 以外を管理先の分岐で変える |
 | AC25 | テストが実際のサーバーへ接続しない | 差し替えを外すと接続の拒否で落ちる |
 
@@ -471,7 +534,7 @@ Redmine の応答は差し替える。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5418 | 実装する | — | `plugins/ndf/src/ndf/core/tracker.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/adapters/http.py`、`plugins/ndf/src/ndf/domains/tickets/__init__.py`、`plugins/ndf/src/ndf/domains/tickets/cli.py`、`plugins/ndf/src/ndf/domains/tickets/outbox.py`、`plugins/ndf/src/ndf/domains/tickets/approval.py`、`plugins/ndf/src/ndf/domains/tickets/send.py`、`plugins/ndf/src/ndf/core/issue_body.py`、`plugins/ndf/src/ndf/adapters/launch_records.py`、`plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`、`plugins/ndf/src/ndf/cli.py`、`plugins/ndf/src/ndf/adapters/run_log.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/records.py`、`plugins/ndf/src/ndf/progress/issue_values.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/units_criteria.py`、`plugins/ndf/src/ndf/progress/units_guard.py`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/plan/report.py`、`plugins/ndf/src/ndf/core/refs/__init__.py`、`plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/core/requirements_decide.py`、`plugins/ndf/src/ndf/core/run_trailer_decide.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/src/ndf/domains/loop/acceptance.py`、`plugins/ndf/src/ndf/domains/loop/acceptance_release.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/records/cleanup_stage.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/release/acceptance_prune.py`、`plugins/ndf/src/ndf/domains/release/record_read.py`、`plugins/ndf/src/ndf/domains/release/process_pulls.py`、`plugins/ndf/src/ndf/domains/materials/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_report.py`、`plugins/ndf/src/ndf/domains/backlog/issues_redmine.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/src/ndf/domains/backlog/actions.py`、`plugins/ndf/src/ndf/domains/backlog/reparent.py`、`plugins/ndf/src/ndf/domains/backlog/settle.py`、`plugins/ndf/src/ndf/domains/backlog/tables.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/src/ndf/domains/worktree/cleanup.py`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/schemas/io/tickets.args.schema.json`、`plugins/ndf/contracts/schemas/io/tickets.result.schema.json`、`plugins/ndf/contracts/schemas/io/progress.args.schema.json`、`plugins/ndf/contracts/limits/redmine.request.json`、`plugins/ndf/contracts/data/ndf-common-principles.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/development-workflow/references/redmine.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/out-of-scope/SKILL.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/tests/core/test_tracker.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/domains/tickets/test_outbox.py`、`plugins/ndf/tests/domains/tickets/test_approval.py`、`plugins/ndf/tests/domains/tickets/test_send.py`、`plugins/ndf/tests/domains/tickets/test_cli.py`、`plugins/ndf/tests/domains/tickets/test_workflow.py`、`plugins/ndf/tests/domains/backlog/test_issues_redmine.py`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-workflow.md` |
+| #5418 | 実装する | — | `plugins/ndf/src/ndf/core/tracker.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/adapters/http.py`、`plugins/ndf/src/ndf/domains/tickets/__init__.py`、`plugins/ndf/src/ndf/domains/tickets/cli.py`、`plugins/ndf/src/ndf/domains/tickets/outbox.py`、`plugins/ndf/src/ndf/domains/tickets/approval.py`、`plugins/ndf/src/ndf/domains/tickets/send.py`、`plugins/ndf/src/ndf/core/issue_body.py`、`plugins/ndf/src/ndf/adapters/launch_records.py`、`plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`、`plugins/ndf/src/ndf/cli.py`、`plugins/ndf/src/ndf/adapters/run_log.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/domains/worktree/create.py`、`plugins/ndf/src/ndf/domains/worktree/cli.py`、`plugins/ndf/contracts/schemas/io/worktree.args.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/records.py`、`plugins/ndf/src/ndf/progress/issue_values.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/units_criteria.py`、`plugins/ndf/src/ndf/progress/units_guard.py`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/plan/report.py`、`plugins/ndf/src/ndf/core/refs/__init__.py`、`plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/core/requirements_decide.py`、`plugins/ndf/src/ndf/core/run_trailer_decide.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/src/ndf/domains/loop/acceptance.py`、`plugins/ndf/src/ndf/domains/loop/acceptance_release.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/records/cleanup_stage.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/release/acceptance_prune.py`、`plugins/ndf/src/ndf/domains/release/record_read.py`、`plugins/ndf/src/ndf/domains/release/process_pulls.py`、`plugins/ndf/src/ndf/domains/materials/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_report.py`、`plugins/ndf/src/ndf/domains/backlog/issues_redmine.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/src/ndf/domains/backlog/actions.py`、`plugins/ndf/src/ndf/domains/backlog/reparent.py`、`plugins/ndf/src/ndf/domains/backlog/settle.py`、`plugins/ndf/src/ndf/domains/backlog/tables.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/src/ndf/domains/worktree/cleanup.py`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/schemas/io/tickets.args.schema.json`、`plugins/ndf/contracts/schemas/io/tickets.result.schema.json`、`plugins/ndf/contracts/schemas/io/progress.args.schema.json`、`plugins/ndf/contracts/limits/redmine.request.json`、`plugins/ndf/contracts/data/ndf-common-principles.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/development-workflow/references/redmine.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/out-of-scope/SKILL.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/tests/core/test_tracker.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/domains/tickets/test_outbox.py`、`plugins/ndf/tests/domains/tickets/test_approval.py`、`plugins/ndf/tests/domains/tickets/test_send.py`、`plugins/ndf/tests/domains/tickets/test_cli.py`、`plugins/ndf/tests/domains/tickets/test_workflow.py`、`plugins/ndf/tests/domains/backlog/test_issues_redmine.py`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-workflow.md` |
 
 ## 人へ残す判断
 
@@ -483,8 +546,8 @@ Redmine の応答は差し替える。
 | 共通原則に、設定の承認で C8 の書き込みを先に許す 1 文を足す（決定 6） | C8 | 外部のチケット管理への書き込みで、1 件ずつの人の承認が無い経路を認める |
 | 「設定で許可」で質問なしに送るのを「設定で許可の範囲」の表の書き込みに限り、範囲の外は問う。受け入れ条件 16 の「この要求の範囲の書き込み」を、この表の範囲と読む | C8 | 1 件ずつの人の承認が無い書き込みの範囲を決める |
 | 「設定で許可」は、承認ゲートの通過ではなく接続の承認の質問への回答で成り立たせる（決定 5）。要求仕様書の表の「承認ゲートで承認した」とは、承認を取る場所が違う | C7 | 書き込みの許可を持つ `.ndf/` の設定を、人がどこで承認するかを決める |
-| `ndf relay run`（利用者の端末で Claude Code を動かし、文脈が一杯になる前に会話を起動し直すラッパー）が起動し直す利用者の会話にだけ API キーを戻し、レーン・NDF が起動した AI・ほかの子には渡さない（決定 8。「キーの有無と読み書き」）。受け入れ条件 22 の「子のプロセス」から、この会話を除く読み方になる | C1 | 秘密を渡すプロセスの範囲を決める |
-| キーを入れた会話の AI が、シェルツールやサブエージェントからキーを読み、NDF を通さずに Redmine へ書く・キーを出力に出す危険を残す（「承認とキーで防げる範囲」）。この設計はこれを防がない。手当ての候補は、hook でシェルツールの `REDMINE_API_KEY` の参照と設定の URL への直接の呼び出しを止めること（言い換えた呼び出しは止められない）と、会話にキーを入れない置き方へ要求を変えること（受け入れ条件 22 の「環境変数からだけ読む」を変える）である | C1・C8 | 秘密が会話の AI に見え、承認を経ない外部の課題管理への書き込みの経路が残る |
+| `ndf relay run`（利用者の端末で Claude Code を動かし、文脈が一杯になる前に会話を起動し直すラッパー）を利用者が端末で起動したとき（`NDF_RELAY_SPAWNED` が無い）にだけ、起動し直す利用者の会話へ API キーを戻し、`ndf relay spawn` が起動する会話・レーン・NDF が起動した AI・ほかの子には渡さない（決定 8。「キーの有無と読み書き」）。受け入れ条件 22 の「子のプロセス」から、この会話を除く読み方になる | C1 | 秘密を渡すプロセスの範囲を決める |
+| キーを入れた会話の AI が、シェルツールやサブエージェントからキーを読み、NDF を通さずに Redmine へ書く・キーを出力に出す・キーで署名した偽の承認の行を書く・擬似端末から端末の確認を打つ危険を残す（「承認とキーで防げる範囲」）。この設計はこれを防がない。キーを持たないレーンや NDF が起動した AI が偽の承認の行を書く経路は、承認の行の署名で防ぐ。手当ての候補は、hook でシェルツールの `REDMINE_API_KEY` の参照と設定の URL への直接の呼び出しを止めること（言い換えた呼び出しは止められない）と、会話にキーを入れない置き方へ要求を変えること（受け入れ条件 22 の「環境変数からだけ読む」を変える）である | C1・C8 | 秘密が会話の AI に見え、承認を経ない外部の課題管理への書き込みの経路が残る |
 
 ## 未確認のまま残ること
 
