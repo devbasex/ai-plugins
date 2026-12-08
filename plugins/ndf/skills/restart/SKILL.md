@@ -135,9 +135,11 @@ ndf records issues migrate --root <作業場所>             # 移す。もう�
 3. ファイルごとのリンクの変更。`changes` と `index_changes` は、変わるリンクごとに行番号（`line`）と、変更前と変更後の
    リンク先（`before`・`after`）を返すので、その値を示す。`changes` は作業ツリーのファイルに、`index_changes` はステージ済みの版に
    適用する変更である。`index_changes` があれば、ステージ済みの版の変更であることを添えて、`changes` と分けて示す
-4. 用語集の設定を変更するとき（`--operation settings`）は、設定ファイル（`.ndf/glossary.json`）の対象パスの変更前と変更後
+4. 移動先（`target`）が無く、`changes` の要素が `term` を持つ行は、追跡していない用語集のファイルの書き換えである。
+   `changes` に行番号は無い。用語集のパス（`path`）と、用語ごとの出典パスの変更前と変更後（`term` ごとの `before`・`after`）を示す
+5. 用語集の設定を変更するとき（`--operation settings`）は、設定ファイル（`.ndf/glossary.json`）の対象パスの変更前と変更後
    （`changes` の `before`・`after`）
-5. その変更を承認するか。一覧の識別子（`metrics.list`）と SHA-256（`metrics.sha256`）を添える
+6. その変更を承認するか。一覧の識別子（`metrics.list`）と SHA-256（`metrics.sha256`）を添える
 
 識別子とハッシュ値だけを示して聞かない。**利用者の回答を受けてから** `answer` で記録し、承認されたら `migrate` を打つ。
 回答が無いまま `answer` を打たない。
