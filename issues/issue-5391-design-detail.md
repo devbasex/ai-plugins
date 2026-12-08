@@ -433,7 +433,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | `parallel-registry.export-interval` | 閾値 | `contracts/limits/parallel-registry.export-interval.json` | 600 秒 |
 | `parallel-registry.retention` | 閾値 | `contracts/limits/parallel-registry.retention.json` | 30 日 |
 | `parallel-registry.lock-ttl` | 閾値 | `contracts/limits/parallel-registry.lock-ttl.json` | 1800 秒 |
-| `Record` | 型 | `progress/registry/record.py` | 作った人・保存先・送ろうとしたコミット・受け付けられたコミット・ロックの受け付けの時刻・内容の識別値・最後の番号・済んでいない最後の書き出しと理由・済んでいない外し・承認した入力と引継ぎ文書の選択・`skipped`・最後に送った内容を組んだときのリポジトリごとの公開の範囲 |
+| `Record` | 型 | `progress/registry/record.py` | 作った人・保存先・送ろうとしたコミット・受け付けられたコミット・ロックの受け付けの時刻・内容の識別値・最後の番号・済んでいない最後の書き出しと理由・自動の打ち直しの回数・済んでいない外し・承認した入力と引継ぎ文書の選択・`skipped`・最後に送った内容を組んだときのリポジトリごとの公開の範囲 |
 
 ### 並行と排他
 
@@ -626,8 +626,9 @@ Git が 2.44 より古く `GIT_NO_LAZY_FETCH` が効かない PC では、5 へ�
 | `deliver_decide` の `_deliveries`・`_reportable` | `suspending` | 指示を配らない。知らせは一時停止と登録の種類だけ（停止したレーンの `lane_stalled` を出さない） |
 | `release_settle` | `suspending` か保留 | 新しいマージの起動をせず、途中のものを待つ |
 | `_end_of` | `suspended` | 結果 `SUSPENDED` で終わる（`OUTCOMES_RESTARTABLE` と `keep_decide.FINAL_OUTCOMES` に足す） |
-| `_end_of` | 控えに済んでいない最後の書き出し | 終わらず、間隔ごとに打ち直す |
-| `keep.ensure` | `suspending` か済んでいない最後の書き出し | 耐久ワークフローを起動し直す |
+| `_end_of` | 控えに済んでいない最後の書き出しがあり、前の失敗が回復しうるもので、打ち直しの回数が上限（`contracts/limits/`、既定 6 回）未満 | 終わらず、間隔ごとに打ち直す |
+| `_end_of` | 控えに済んでいない最後の書き出しがあり、前の失敗が同じ操作では直らないものか、打ち直しの回数が上限に当たった | 控えの送ろうとしたコミットと理由を残し、`registry_failed` を知らせて終わる |
+| `keep.ensure` | `suspending` か、打ち直しを続ける（上の 1 行目の）済んでいない最後の書き出し | 耐久ワークフローを起動し直す。止めた後の済んでいない書き出しでは起動し直さない |
 | `wait`・`wait_decide` | `suspended` | 見守りプロセスが終わったことを確かめてから完了を返す |
 | `status_view` | 足した状態・保留・済んでいない書き出し | 表示名「一時停止の途中」「一時停止」と理由を出す |
 
