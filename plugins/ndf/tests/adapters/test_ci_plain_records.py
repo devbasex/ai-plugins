@@ -324,15 +324,16 @@ def test_4990_candidates_that_keep_the_same_comments_are_not_judged_again(monkey
     assert len(calls) == 1
 
 
-def test_4990_a_held_check_counts_only_for_the_actor() -> None:
-    """判定を保留した記録は、返す値の選択と後の違いの知らせに使わず、主体の確認にだけ数える。"""
-    held = ci_queue_merged.PlainFound({"approval_revoked": "unknown"}, [], ())
-    body = ci_queue_merged.render_check(_BINDING, merge_hub.MERGE_SHA, held, 1, True, held=True)
+def test_4990_a_held_merge_record_counts_only_for_the_actor() -> None:
+    """判定を保留したマージの記録は、突き合わせの記録のマーカーと「違い:」を持たず、返す値の選択と後の違いの知らせに使わない。
+    主体の確認にだけ数え、編集の有無を確かめられなければ数えない。"""
+    body = ci_queue_merged.render_held(_BINDING, merge_hub.MERGE_SHA, 1)
+    assert merge_approval.PLAIN_CHECK_MARK not in body and "違い:" not in body
     records = _read(_comment(1, body))
-    assert records.checks[0].held
+    assert records.checks == () and records.held == (ci_queue_merged.PlainHeld(1, _BINDING, merge_hub.MERGE_SHA),)
     assert ci_queue_merged.pick_check(records, _BINDING, merge_hub.MERGE_SHA) is None
     assert ci_queue_merged.attributed_check(records, _BINDING, merge_hub.MERGE_SHA)
-    assert ci_queue_merged.held_merge_record(records, _BINDING, merge_hub.MERGE_SHA)
+    assert not ci_queue_merged.attributed_check(_read(_comment(1, body), edited={}), _BINDING, merge_hub.MERGE_SHA)
     settled = _read(_comment(1, body), _checked(2, attributed=False))
     chosen = ci_queue_merged.pick_check(settled, _BINDING, merge_hub.MERGE_SHA)
     assert chosen.comment_id == 2 and ci_queue_merged.later_confirmed(settled, _BINDING, merge_hub.MERGE_SHA, chosen) == {}
