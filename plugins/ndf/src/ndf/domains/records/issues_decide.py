@@ -705,12 +705,12 @@ def migration_plan(
     taken = frozenset({f.path for f in files if f.in_worktree} | occupied)
     parents = _parent_dirs(taken)
     candidates = [f for f in files if issue_docs.legacy_parts(f.path) is not None and not (f.in_head and in_main)]
-    shared = Counter(t for t in (issue_docs.migrated_path(f.path) for f in candidates) if t is not None)
+    targets = [issue_docs.migrated_path(f.path) for f in candidates]
+    shared = Counter(t for t in targets if t is not None)
     ready: list[Move] = []
     awaiting: list[dict[str, Any]] = []
     blocked: list[dict[str, Any]] = []
-    for f in candidates:
-        target = issue_docs.migrated_path(f.path)
+    for f, target in zip(candidates, targets):
         reason = _held_reason(f, target, _Taken(taken, parents, shared, irregular), links, unmovable)
         row = {"path": f.path, "target": target, "reason": reason}
         if reason is None and target is not None:
