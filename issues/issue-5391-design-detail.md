@@ -431,6 +431,7 @@ git の返り値の読み方は、2026-12-07 に git 2.53 と bare リポジト�
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `parallel-registry.export-interval` | 閾値 | `contracts/limits/parallel-registry.export-interval.json` | 600 秒 |
+| `parallel-registry.retention` | 閾値 | `contracts/limits/parallel-registry.retention.json` | 30 日 |
 | `parallel-registry.lock-ttl` | 閾値 | `contracts/limits/parallel-registry.lock-ttl.json` | 1800 秒 |
 | `Record` | 型 | `progress/registry/record.py` | 作った人・保存先・送ろうとしたコミット・受け付けられたコミット・ロックの受け付けの時刻・内容の識別値・最後の番号・済んでいない最後の書き出しと理由・済んでいない外し・承認した入力と引継ぎ文書の選択・`skipped`・最後に送った内容を組んだときのリポジトリごとの公開の範囲 |
 
@@ -898,6 +899,9 @@ GitHub に承認者・権限・対象への結び付きの 3 つがそろって�
 | --- | --- | --- | --- | --- |
 | `entries` | `progress/plan/listing.py` | 新設 | `entries(refs, now, ttl) -> list[Entry]` | 計画ごとの作った人・時刻・状態の表示名・ロックの持ち主と最後の更新・期限切れを返し、完了と中止を後ろに並べる |
 | `_cmd_list` | `progress/plan/cli.py` | 新設 | `_cmd_list(a) -> int` | 結果の形にして返す |
+| `expired` | `progress/plan/listing.py` | 新設 | `expired(entry: Entry, now, retention) -> bool` | 完了か中止で、最後の書き出しから保持期間を過ぎたか |
+| `_cmd_prune` | `progress/plan/cli.py` | 新設 | `_cmd_prune(a) -> int` | `expired` を確かめ、人の回答の記録（`importing.write_question`・`approved_digests`）に削除の対象のダイジェストの肯定の回答があるときだけ、`RegistryRefs.delete` で 2 つの git ref を消す |
+| `RegistryRefs.delete` | `progress/registry/refs.py` | 新設 | `delete(plan: str, expected: tuple[str, str]) -> Pushed` | 2 つの git ref を、問うたときの最新のコミットを前提に `git push --atomic --force-with-lease=<git ref>:<コミット>` の削除で消す。前提と違えば両方断られる |
 
 `entries` が読むのは、目録（`manifest.json`）とロック（`lock.json`）の 2 つだけである。事象の記録のかたまりと引継ぎ文書は、一覧に出さないので読まない。1 回の一覧で外部へ出す呼び出しは、登録の件数によらず次の 3 回に固定する。
 
@@ -924,4 +928,5 @@ GitHub に承認者・権限・対象への結び付きの 3 つがそろって�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `entries`・`_cmd_list` | 受け入れ条件 24 の項目。前後で git ref と DB が変わらない。計画が 3 件でも git の呼び出しは `ls-remote`・`fetch`・`cat-file` の 3 回で、記録のかたまりと引継ぎ文書を読まない | 作った人が空は「不明」・期限切れの実行中・0 件 | 接続できない・壊れた目録 |
+| `expired`・`_cmd_prune`・`delete` | 保持期間を過ぎた完了の計画を、肯定の回答の後に消す | 保持期間ちょうど・一時停止と実行中は期限の対象にしない | 回答が無い・否定の回答・問うた後に git ref が進んだときは消さない |
+| `entries`・`_cmd_list` | 受け入れ条件 24 の項目。保持期間を過ぎた計画に印が付く。前後で git ref と DB が変わらない。計画が 3 件でも git の呼び出しは `ls-remote`・`fetch`・`cat-file` の 3 回で、記録のかたまりと引継ぎ文書を読まない | 作った人が空は「不明」・期限切れの実行中・0 件 | 接続できない・壊れた目録 |
