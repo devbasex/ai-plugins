@@ -564,7 +564,7 @@
     {
       "term": "進捗記録",
       "context": "ndf-workflow",
-      "meaning": "工程に入った時点で 1 回打つ記録。リリース後テストだけは、受け入れ条件ごとの記録を投稿してその工程を終えた時点で打つ。Issue の本文の「進行」も同じ 1 回で更新される",
+      "meaning": "工程に入った時点で 1 回打つ記録。リリース後テストだけは、受け入れ条件ごとの記録を投稿してその工程を終えた時点で打つ。Issue の本文の「進行」も同じ 1 回で更新される。`issues.primary` が `redmine` のリポジトリでは、Issue の本文の代わりにチケット記録へ書く",
       "deprecated": [
         "進行の記録",
         "記録のコマンド"
@@ -2789,7 +2789,7 @@
     {
       "term": "スプリントブランチ",
       "context": "ndf-branch-strategy",
-      "meaning": "Issue の Pull Request を集め、ベースブランチへの Pull Request をスプリントで 1 本にするブランチ（`sprint/<名前>`）",
+      "meaning": "Issue の Pull Request を集め、ベースブランチへの Pull Request をスプリントで 1 本にするブランチ（`sprint/<名前>`）。`issues.primary` が `redmine` のリポジトリでは、名前が `feature/<番号>-<要約>` になる",
       "deprecated": [
         "ミッションブランチ",
         "ミッションのブランチ"
@@ -9196,6 +9196,27 @@
       "meaning": "Issue のディレクトリのうち、名前のすべての番号の Issue が GitHub で閉じているものの中の文書",
       "source": "",
       "pending_source": "issues/issue-5300-design.md"
+    },
+    {
+      "term": "チケットの参照",
+      "context": "ndf-issue-upkeep",
+      "meaning": "Redmine のチケットを指す書き方 `redmine#<番号>`",
+      "source": "",
+      "pending_source": "issues/issue-5418-design.md"
+    },
+    {
+      "term": "チケット記録",
+      "context": "ndf-issue-upkeep",
+      "meaning": "`issues.primary` が `redmine` のとき、Issue の本文の代わりに NDF が進捗記録と確認の表を書くファイル（`.ndf/tickets/<番号>.md`）",
+      "source": "",
+      "pending_source": "issues/issue-5418-design.md"
+    },
+    {
+      "term": "反映の文面",
+      "context": "ndf-issue-upkeep",
+      "meaning": "NDF が外部の課題管理ツールへ書き込まずに人へ渡す、送り先の URL と題・本文",
+      "source": "",
+      "pending_source": "issues/issue-5418-design.md"
     }
   ]
 }

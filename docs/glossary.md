@@ -24,7 +24,7 @@
 | NDF のラッパー（`ndf-relay`） | ラッパーがセッションを切り替え、シェルの設定へ組み込まれるときの語 | 101 | `docs/glossary/ndf-relay.md` |
 | NDF のリリース（`ndf-release`） | release が走らせるリリースの種別・リリースコマンド・公開操作・リリース記録の語 | 126 | `docs/glossary/ndf-release.md` |
 | NDF の指示書チェック（`ndf-instructions`） | instructions-check.py が見る指示書・スコープ・読み込み量・リリース済みバージョンの語 | 7 | `docs/glossary/ndf-instructions.md` |
-| NDF の課題の棚卸し（`ndf-issue-upkeep`） | backlog-refinement と out-of-scope が Issue を分類し、起票するときの語。区分・現象レイヤー・修正レイヤー・起票先 | 75 | `docs/glossary/ndf-issue-upkeep.md` |
+| NDF の課題の棚卸し（`ndf-issue-upkeep`） | backlog-refinement と out-of-scope が Issue を分類し、起票するときの語。区分・現象レイヤー・修正レイヤー・起票先 | 78 | `docs/glossary/ndf-issue-upkeep.md` |
 | NDF の worktree（`ndf-worktree`） | worktree の設定・セッション開始 hook・テスト環境の割り当ての語 | 35 | `docs/glossary/ndf-worktree.md` |
 | playwright-kit のテスト計画（`playwright-kit`） | 探索的テストとテスト設計技法の語。page role・oracle・HTSM など業界の定訳をそのまま使う | 6 | `docs/glossary/playwright-kit.md` |
 | このリポジトリの開発の検査（`repo-dev-checks`） | ai-plugins の開発で formatter と静的解析を手元と CI で走らせるときの語。NDF が利用者へ配る振る舞いではない | 9 | `docs/glossary/repo-dev-checks.md` |

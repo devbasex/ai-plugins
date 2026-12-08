@@ -81,3 +81,6 @@ backlog-refinement と out-of-scope が Issue を分類し、起票するとき�
 | 見積の根拠 | — | 見積の入力の列ごとの why。段階を付けた理由の 1 行 | — | — | `docs/specifications/ndf-issues-rank-estimate-input-and-sources.md` |
 | 実害の区分 | — | 見積の入力の ubv.impact。UBV の帯（実害の目安）を引く区分 | — | — | `docs/specifications/ndf-issues-rank-estimate-input-and-sources.md` |
 | Issue | — | GitHub の Issue。課題管理ツールのチケットと合わせて指すときだけ `課題` と呼ぶ。コマンドの入出力や設定で定めた値は書き換えない。説明の文でその値を引くときはバッククォートで囲む。設計書の「設計の結果」の表の列名は、テンプレートどおりバッククォートで囲まずに `\| 課題 \|` と書く（囲むと NDF が表を読み取れない） | 課題 | — | `docs/specifications/ndf-glossary-deprecated-meaning.md` |
+| チケットの参照 | — | Redmine のチケットを指す書き方 `redmine#<番号>` | — | — | — |
+| チケット記録 | — | `issues.primary` が `redmine` のとき、Issue の本文の代わりに NDF が進捗記録と確認の表を書くファイル（`.ndf/tickets/<番号>.md`） | — | — | — |
+| 反映の文面 | — | NDF が外部の課題管理ツールへ書き込まずに人へ渡す、送り先の URL と題・本文 | — | — | — |
