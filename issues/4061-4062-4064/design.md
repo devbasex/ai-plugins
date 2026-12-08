@@ -316,7 +316,7 @@ flowchart LR
 詳細設計は [issue-4061-4062-4064-design-detail.md](design-detail.md) にある。#4061・#4062 の PR が変えるのは次のとおりで、公開する契約は環境変数の契約（`contracts/domains/env.json`）の 3 行だけである。
 
 - 新設する関数 1: `signals.relay_role`
-- guard の `check` の変更: `ask`・`ask_clear`・`relay_mark`・`relay_busy`・`context_limit`。#4049 の `relay_busy.is_child`（#4049 の設計での名前は `_target`）の判定は `signals.relay_role` へ移して消す。`is_child` は `relay_busy.check` のほか、`relay_busy.on_deadline` と `relay_mark` の Stop の処理（`_counts`）からも呼ばれているので、3 か所の呼び出しをすべて `relay_role` に置き換えてから消す
+- guard の `check` の変更: `ask`・`ask_clear`・`relay_mark`・`relay_busy`・`context_limit`。#4049 の `relay_busy.is_child`（#4049 の設計での名前は `_target`）の判定は `signals.relay_role` へ移して消す。`is_child` は `relay_busy.check` のほか、`relay_busy.on_deadline` と `relay_mark` の Stop の処理（`_counts`）からも呼ばれているので、3 か所の呼び出しをすべて外してから消す。`relay_busy.check` と `relay_busy.on_deadline` は `relay_role` に置き換える。`_counts` は `relay_role` を呼び直さず、`relay_mark.check` の頭で判定済みの会話の役割を使う（同じ判定を 1 回の Stop で 2 回しない）
 - `relay_busy.on_deadline` の本体の変更: 引数は今の 2 つ（`env`・`payload`）のまま、子の会話かの見分けだけを `signals.relay_role` に置き換える
 - `ask.on_deadline` の本体の変更: 引数は今の 2 つ（`env`・`payload`）のまま、締め切りのときも `signals.relay_role` で子の会話かを見分ける。子の会話でなければ None を返し、子の会話で起動の ID があるときだけ質問を消す処理へ進む（詳細設計の「子の会話の見分け」の `ask-forward`（`on_deadline`）の行）
 

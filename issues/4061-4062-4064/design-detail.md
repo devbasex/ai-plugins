@@ -39,7 +39,7 @@ plugins/ndf/
 | `src/ndf/domains/relay/signals.py` | 変更 | 中継の会話の役割を決める | 標準ライブラリ | モジュール | `relay_role`（新設） |
 | `src/ndf/domains/hooks/guards/ask.py` | 変更 | 中継へ質問を転送するのは子の会話だけとする。中継の外の会話（`OUTSIDE`）では、オーガナイザーと通知先への転送を今のとおり行う（先の拒否を見るのは #4064 の履歴） | `signals` | モジュール | `check`（変更。#4061）・`on_deadline`（#4061 は 2 引数のまま本体で子の会話を見分ける。第 3 引数 `denied` の追加は #4064 の履歴） |
 | `src/ndf/domains/hooks/guards/ask_clear.py` | 変更 | 子の会話だけが閉じた質問を消す | `signals` | モジュール | `check`（変更） |
-| `src/ndf/domains/hooks/guards/relay_mark.py` | 変更 | 子の会話だけが次のセグメントのマーカーを書く | `signals` | モジュール | `check`（変更）・`_counts`（Stop で件数を書くかの判定。`relay_busy.is_child` の呼び出しを `signals.relay_role` に置き換える。#4061） |
+| `src/ndf/domains/hooks/guards/relay_mark.py` | 変更 | 子の会話だけが次のセグメントのマーカーを書く | `signals` | モジュール | `check`（変更。`relay_role` を一度だけ呼び、`CHILD` のときだけ書き込みへ進む）・`_counts`（変更。Stop で件数を書くかの判定。`relay_busy.is_child` の呼び出しを消し、`relay_role` を呼び直さない。`check` で判定済みの会話の役割を使い、作業一覧の有無と `relay-busy` が有効かだけを確かめる。#4061） |
 | `src/ndf/domains/hooks/guards/relay_busy.py` | 変更 | 子の会話だけが開始を記録する（先の拒否を見るのは #4064 の履歴） | `signals` | モジュール | `check`（変更。#4061）・`is_child`（削除。#4061。#4049 の設計での名前は `_target`）・`on_deadline`（#4061 は引数を 2 つ（`env`・`payload`）のまま、`is_child` の呼び出しを `relay_role` に置き換える。第 3 引数 `denied` の追加は #4064 の履歴） |
 | `src/ndf/domains/hooks/guards/context_limit.py` | 変更 | 子の会話だけに中継の案内を出す | `signals` | モジュール | `check`（変更） |
 | `src/ndf/domains/hooks/dispatch.py` | 変更 | 確定した拒否を積み、後の guard へ渡す | `tables`・`verdict` | `GuardServices`・モジュール | `run`（変更） |
