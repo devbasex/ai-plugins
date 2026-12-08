@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-実装対象の受け入れ条件は、[子の会話だけが中継へ書く条件](../4061/requirements.md)（#4061）と [環境変数の契約をそろえる条件](../4062/requirements.md)（#4062）にある。正は各課題の本文である。締め切り時の拒否に関する条件は、閉じた #4064 の要求仕様の履歴（[3 つの課題をまとめていた元の要求仕様](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4061-4062-4064-requirements.md)）を参照する。この文書は「どう解くか」と「なぜその解き方か」だけを書く。パスは `plugins/ndf/` からの相対で書く。
+この設計は、3 つの課題（#4061・#4062・#4064）を対象に書いた当時の設計である。2026-11-29 に、締め切り時の拒否を扱う #4064 は棚卸しで取りやめて閉じた（ https://github.com/devbasex/ai-plugins/issues/4064 ）。そのため、いま実装の対象は #4061・#4062 だけで、#4064 の設計を引き継ぐ課題は無い（決定 8）。実装対象の受け入れ条件は、[子の会話だけが中継へ書く条件](../4061/requirements.md)（#4061）と [環境変数の契約をそろえる条件](../4062/requirements.md)（#4062）にある。正は各課題の本文である。締め切り時の拒否に関する条件は、履歴として #4064 の元の要求仕様（[3 つの課題をまとめていた元の要求仕様](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4061-4062-4064-requirements.md)）を参照する。この文書は「どう解くか」と「なぜその解き方か」だけを書く。パスは `plugins/ndf/` からの相対で書く。
 
 **3 つを 1 本にまとめた理由**: どれも hook の guard が「自分が何に対して書いてよいか」を入力から決められないことが原因である。#4061 は会話を、#4064 は先の guard の判定を知らない。#4062 は #4061 が頼る環境変数の契約の載せ漏れである。直すファイル（`hooks/guards/ask.py`・#4049 の `relay_busy.py`・`relay/signals.py`）も重なる。
 
@@ -233,6 +233,7 @@ flowchart LR
 - 採らなかった案: 3 課題を 1 本の PR にする（#4064 はエントリポイントと dispatch の契約で、中継の見分けとレビューの観点が違う。1 本だと差分が 600 行を越えうる）
 - 採らなかった案: #4064 を #4049 より前に置く（`relay-busy` が無いので決定 6 の半分を後で足し直す）
 - **代償**: #4049 のマージを待つ。待つ間はほかのレーンの設計を進める（#4069 の方針）
+- **2026-11-29 の変更**: #4064 は棚卸しで取りやめて閉じた。実際の運用で起きた記録が無く、直す費用に見合わないと判断したためである。そのため 2 本目の PR は出さず、実装は 1 本目（#4061・#4062）だけにする。表の「1 本目の後」の行と、この設計のうち締め切り時の拒否に関わる部分は、当時の設計の履歴として残すだけで、引き継ぐ課題は無い。同じ事象が運用で起きて #4064 を開き直したときは、この設計を起点に 2 本目の PR を出す
 - 根拠: Value 5 / Value 2（MVV バージョン 11）。Value 5「並べられる作業は並べて進め、待つだけで止まらない」・Value 2（rebase と衝突の手直しに費用を使わない）
 
 ### 決定 9: 利用者の全体の設計方針（#4069）に照らし、この設計は文脈とリソースの方針を変えず、待ちの誤りを減らす側に働く
@@ -320,7 +321,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | #4061 | 実装する | — | `plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask_clear.py`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_busy.py`、`plugins/ndf/src/ndf/domains/hooks/guards/context_limit.py`、`plugins/ndf/skills/development-workflow/references/relay.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`plugins/ndf/tests/domains/hooks/test_guards.py`、`plugins/ndf/tests/domains/hooks/test_ask_clear.py`、`plugins/ndf/tests/domains/hooks/_hooks.py`、`plugins/ndf/tests/domains/relay/test_relay_parts.py` |
 | #4062 | 実装する | — | `plugins/ndf/contracts/domains/env.json`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/tests/domains/relay/test_relay_parts.py` |
-| #4064 | 実装する | — | `plugins/ndf/src/ndf/domains/hooks/main.py`、`plugins/ndf/src/ndf/domains/hooks/dispatch.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask.py`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_busy.py`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/docs/contracts/hooks.md`、`plugins/ndf/tests/domains/hooks/test_dispatch.py`、`plugins/ndf/tests/domains/hooks/test_guards.py` |
+| #4064 | 実装しない（2026-11-29 に取りやめ。決定 8。下の触るファイルは当時の設計） | — | `plugins/ndf/src/ndf/domains/hooks/main.py`、`plugins/ndf/src/ndf/domains/hooks/dispatch.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask.py`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_busy.py`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/docs/contracts/hooks.md`、`plugins/ndf/tests/domains/hooks/test_dispatch.py`、`plugins/ndf/tests/domains/hooks/test_guards.py` |
 
 ## 未確認のまま残ること
 
