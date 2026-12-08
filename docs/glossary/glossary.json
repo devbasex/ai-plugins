@@ -9196,6 +9196,30 @@
       "meaning": "Issue のディレクトリのうち、名前のすべての番号の Issue が GitHub で閉じているものの中の文書",
       "source": "",
       "pending_source": "issues/issue-5300-design.md"
+    },
+    {
+      "term": "子の記録",
+      "context": "ndf-durable",
+      "meaning": "プランのステップが起動した子のプロセスについて、状態の保存先の steps/<ステップ>.pid.json に書く記録。子が終われば消え、プランの親が落ちると残る。やり直しの前に読み、前の回の子が残っていれば止める",
+      "code": "steps/<ステップ>.pid.json",
+      "source": "",
+      "pending_source": "issues/issue-5004-design.md"
+    },
+    {
+      "term": "起動のマーカー",
+      "context": "ndf-durable",
+      "meaning": "プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（NDF_STEP_LAUNCH）。子孫は環境を引き継ぐので、別のセッションへ出た子孫もこの値で見つけて止める",
+      "code": "NDF_STEP_LAUNCH",
+      "source": "",
+      "pending_source": "issues/issue-5004-design.md"
+    },
+    {
+      "term": "子の記録の期限",
+      "context": "ndf-durable",
+      "meaning": "別のホストの子の記録を、その親がまだ動いているとみなす長さ。子の記録の最後に動いた時刻（seen）から数え、過ぎた記録は外してステップを打つ。値は contracts/limits/plan.child-lease.json に置く",
+      "code": "plan.child-lease",
+      "source": "",
+      "pending_source": "issues/issue-4806-design.md"
     }
   ]
 }
